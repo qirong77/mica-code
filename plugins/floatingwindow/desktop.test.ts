@@ -127,6 +127,8 @@ it('renders a starred toolbar action for the current site', () => {
   expect(html).toContain('floatingwindow-address-wrap');
   expect(html).toContain('floatingwindow-address-favorite');
   expect(html).toContain('aria-label="拖动窗口"');
-  expect(html).not.toContain('aria-label="刷新"');
+  // 顶栏要有刷新：欢迎页没有网页可刷，按钮在场但禁用。
+  expect(html).toContain('aria-label="刷新"');
+  expect(html).toMatch(/aria-label="刷新"[^>]*disabled/);
   expect(html).not.toContain('aria-label="关闭"');
 });

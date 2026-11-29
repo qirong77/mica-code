@@ -21,7 +21,7 @@ export function resolveWarmAction(runs, nodeId) {
   return 'spawn'
 }
 
-// stdin 可写就是宿主还能接 turn 的判据，与 ensureBtwRun / ensureCapabilityRun 一致。
+// stdin 可写就是宿主还能接 turn 的判据，与 ensureCapabilityRun 一致。
 function isAlive(run) {
   return run?.child?.stdin?.writable === true
 }

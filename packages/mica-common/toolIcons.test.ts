@@ -5,13 +5,13 @@ describe('toolIcon', () => {
   const declared: Record<string, string> = {
     read_file: '📖',
     skill: '✨',
-    memory: '🧠',
+    notes: '🧠',
   };
   const lookup = (name: string) => declared[name];
 
   it('uses the icon the tool itself declares', () => {
     expect(toolIcon('read_file', lookup)).toBe('📖');
-    expect(toolIcon('memory', lookup)).toBe('🧠');
+    expect(toolIcon('notes', lookup)).toBe('🧠');
   });
 
   it('renders every MCP tool with the plug, whatever the server calls it', () => {

@@ -9,7 +9,10 @@
   设置进入插件详情。macOS 浮窗使用非激活式 `panel`：只接收键盘焦点，
   不激活主应用；它自带跨 Space / 全屏显示，不再调用会改变整个应用进程类型的
   `setVisibleOnAllWorkspaces`。只有设置才经主窗口的 `__micaDesktopAction` 接管。插件停用后释放快捷键、
-  销毁浮窗并 dispose 后端。
+  销毁浮窗并 dispose 后端。浮窗位置按插件记在 `$MICA_HOME/launcher-windows.json`：拖动中攒、
+  停手或隐藏时落盘，再次显示或重启后回到用户拖到的位置；坐标只在建窗时从记录里取，
+  已存在的窗口不动它。只有窗口与所有屏幕的可见重叠都不足 80×40 时（拔掉副屏、换分辨率）才
+  挪回最近那块屏幕；部分探出屏幕边缘是用户的选择，照旧保留。从没打开过才在光标所在屏幕居中偏上。
 - 启动器可通过清单 `webContent` 显式申请同窗内嵌的隔离网页视图；视图布局跟随窗口尺寸，
   保留顶部插件工具栏。网页与插件 UI 使用不同上下文，窗口失焦不隐藏，停用时随启动器释放。
   状态推送按「页面参数 `pluginLauncher` 等于本启动器 + 同源」判定目标页面，不比对整条 URL：
@@ -42,7 +45,7 @@
 - `package.json` 的 `dependencies` 只放主进程/运行时真正 require 的包；renderer 依赖全部归 `devDependencies`。
 - `electron.vite.config.mjs` 的 `resolve.dedupe: ['react', 'react-dom']` 不能删。
 - `tablerIconDeepImports()` 只影响 build，新增图标无需同步清单。
-- 更新入口在 `AppUpdateAction`，安装状态机在 `main/app-update.js`；窗口集合是 `Set`，授权复用 `isClientSenderAllowed`（主框架 / origin）并额外限制本机页面。可安装能力不仅看 `app.isPackaged`，还看发布架构、`Resources/app-update.yml` 与 Linux AppImage 环境；本机 `--dir` 包不当正式安装器，新提交提示不等于有平台包。**桌面发布目标只有 Linux x64 AppImage**，`darwin` 直接返回「暂未发布」（系统安装器只认 Developer ID，自签 / adhoc 都不可分发），Windows、Linux arm64 也要明确说明原因而不是等到 404。`status` 与定时检查不能覆盖已下载 / 下载中状态。安装前由主进程读 `/api/update/activity` 和原生窗口、页面未保存状态，空闲后确认、确认后再检查；忙或未知时拒绝，不强杀、不预约自动重启。活动判据复用 `chat-idle.js` 的 `isBusy`，涵盖队列、BTW 和后台任务，不能只用 `countBusyChatHosts()`。源码 / 远程页面不直接安装；桌面包不更新外置 CLI，完整边界见 `docs/desktop-auto-update.md`。
+- 更新入口在 `AppUpdateAction`，安装状态机在 `main/app-update.js`；窗口集合是 `Set`，授权复用 `isClientSenderAllowed`（主框架 / origin）并额外限制本机页面。可安装能力不仅看 `app.isPackaged`，还看发布架构、`Resources/app-update.yml` 与 Linux AppImage 环境；本机 `--dir` 包不当正式安装器，新提交提示不等于有平台包。**桌面发布目标只有 Linux x64 AppImage**，`darwin` 直接返回「暂未发布」（系统安装器只认 Developer ID，自签 / adhoc 都不可分发），Windows、Linux arm64 也要明确说明原因而不是等到 404。`status` 与定时检查不能覆盖已下载 / 下载中状态。安装前由主进程读 `/api/update/activity` 和原生窗口、页面未保存状态，空闲后确认、确认后再检查；忙或未知时拒绝，不强杀、不预约自动重启。活动判据复用 `chat-idle.js` 的 `isBusy`，涵盖队列和后台任务，不能只用 `countBusyChatHosts()`。源码 / 远程页面不直接安装；桌面包不更新外置 CLI，完整边界见 `docs/desktop-auto-update.md`。
 - 页面根节点必须套 `renderer/src/ErrorBoundary.jsx`。按需视图统一用 `renderer/src/lazy-view.jsx` 的 `lazyView(loader, name)`：校验导出、局部捕获失败，重试时重建 lazy 实例；外层仍由 `Suspense` 提供加载占位，单个视图失败不能卸掉整个对话页面。
 - 统计页与文件视图都是首次打开才挂载、之后隐藏保留：只有动态 import 但首屏无条件渲染 lazy 组件仍会下载其依赖，不算按需加载。整页插件入口先按清单显示，`plugin-entries.js` 只在页面实际渲染时加载其模块；卡片所需的 summary/width 仍读插件模块，但逐个到位即发布，不等所有入口一起完成。
 - 运行时启动即 `stripContainerEnv()`；受控浏览器与终端 socket 只在 `will-quit` 关闭。
@@ -57,7 +60,7 @@
 - Web 事件流没有断线补放：页面从隐藏恢复、SSE 重连或桥报告事件缺口时，`transport.js` 发 `mica:transport-resync`，聊天视图重读历史和运行态并合并读取期间的事件，`ui-state.js` 重读共享状态并保护本地待写与并发广播。恢复请求可合并，不能用旧快照覆盖恢复期间的新事件。
 - 首屏的 `/api/env` 与只读 `ui-state:get` 没有数据依赖，由 `runtime-boot-v2.js` 提前并发发起，主模块认领在途请求；脚本未到时由主模块并发发送。界面仍等初始共享状态，事件订阅先于 SSE 建连，重连走新快照，不再消费启动响应。两个请求沿用原来的权限和 `no-store` 响应。
 - 普通终端恢复用 `terminal:snapshot` 只读现存 PTY 的输出尾部和全局序号，不创建新进程；`terminal:data` / `terminal:exit` 带序号，渲染层回放快照并合并快照之后的事件。尾部长度有限，不是完整屏幕快照，恢复不主动调整 PTY 尺寸。
-- 条目补丁用 `setUiStateEntries`，null 表示删除；回声在 store 的 `applyRemote` 认领一次，组件不得各自认领。By The Way 抽屉开关按会话以独立 `btwOpen:<sessionId>` 键保存，多窗口共享，关闭时删除键；线程内容仍由自身落盘，空线程不持久化。
+- 条目补丁用 `setUiStateEntries`，null 表示删除；回声在 store 的 `applyRemote` 认领一次，组件不得各自认领。
 - 同一 session 在所有页面是同一 node、run、终端；`dedupeSessionNodes` 合并重复页签。
 - 默认 `0.0.0.0:8787`，没有账号体系，只有一道可选的口令；README 保留风险说明。非回环（且不在 `MICA_DESKTOP_TRUSTED_CLIENTS` 里）的连接**只公开别人手上那条分享链接**：`/share?session=<存在的会话>`，其余页面、`/remote/*`、`/mcp/*` 回 404 或登录页，**`/api/*` 没有凭据也回 404/401**（它等于整台机器）。唯一例外是探活指纹 `GET /api/health`（只回 `{ ok, app, access }`）：侧栏 Connections 连另一台机器必须先探通它，`access` 说明对方要不要口令，没开时由卡片直接给出可操作的提示而不是打开一个 404 窗口。路径分类唯一实现在 `host/access-core.js` 的 `classifyRemotePath`，放行判定在 `host/remote-access-core.js` 的 `remoteAccessDecision`，不要另写第二份白名单。
 - 端口常量唯一出口 `mica-web-shared/runtime-port.js`；页面路径约定唯一出口 `app-paths.ts`。
@@ -75,9 +78,9 @@
 
 ## 对话与输入
 
-- chat run 按 nodeId 存于 `host/chat.js`，由它管理宿主选择、turn 与队列。`chat-host-ipc.js` 将输入信号、后台任务、子代理、By The Way 与会话能力/插件设置转发给常驻宿主。会话文件读取在 `chat-session-read.js`，模型目录、角色与压缩命令在 `chat-commands.js`。请求级发送错误走 `chat:queue-error`，回滚乐观消息并恢复草稿。host 进程在应答 `turn/start` 之前就退出时走同一条路径（`chat-host-requests.js` 结算未应答请求）：那一轮从未跑过，气泡必须撤回，否则消息看起来已发送、会话里却不存在，双击编辑只会得到「找不到要编辑的消息」。
+- chat run 按 nodeId 存于 `host/chat.js`，由它管理宿主选择、turn 与队列。`chat-host-ipc.js` 将输入信号、后台任务、子代理与会话能力/插件设置转发给常驻宿主。会话文件读取在 `chat-session-read.js`，模型目录、角色与压缩命令在 `chat-commands.js`。请求级发送错误走 `chat:queue-error`，回滚乐观消息并恢复草稿。host 进程在应答 `turn/start` 之前就退出时走同一条路径（`chat-host-requests.js` 结算未应答请求）：那一轮从未跑过，气泡必须撤回，否则消息看起来已发送、会话里却不存在，双击编辑只会得到「找不到要编辑的消息」。
 - 常驻宿主预热：渲染层每换到一个节点调一次 `chat:warm`，宿主侧只保证「App 开着就至少有一个宿主」（`chat-warm.js` 的 `resolveWarmAction`，已有活着的宿主就跳过，切页签不会各自养一个进程）。插件只载在会话宿主里，而宿主是按需 spawn 的——没有预热时重启桌面端后不发消息就没有宿主，桥与定时循环停摆，手机端显示「暂时不可用」。
-- 闲置宿主回收（`chat-idle.js` 的 `resolveIdleReap`，每分钟扫一次）：开着不用的页签会一直占着 app-server（一个 50–270MB），一天下来能堆到几百 MB。判定只收「没在干活」的：有轮次 / 压缩 / 中止进行中、`hostPending` 或本地排队里有消息、btw 线程在跑的一律不动；按最近活动时间留最新的一个（插件只活在会话宿主里，收干净会让手机桥与定时循环停摆）；默认闲置 30 分钟才收，`MICA_CHAT_IDLE_REAP_MS` 可调。另有一条硬上限 `IDLE_MAX_KEEP = 3`：排在前 3 之外的宿主不看闲置时长、只要空着就收——进程数量本身就是代价，而插件只活在最近活动的那个里。收掉之后用户再发消息由 `startRun` 按需 spawn 并带原 sessionId 续跑，只多一次冷启动，历史不受影响。
+- 闲置宿主回收（`chat-idle.js` 的 `resolveIdleReap`，每分钟扫一次）：开着不用的页签会一直占着 app-server（一个 50–270MB），一天下来能堆到几百 MB。判定只收「没在干活」的：有轮次 / 压缩 / 中止进行中、`hostPending` 或本地排队里有消息的一律不动；按最近活动时间留最新的一个（插件只活在会话宿主里，收干净会让手机桥与定时循环停摆）；默认闲置 30 分钟才收，`MICA_CHAT_IDLE_REAP_MS` 可调。另有一条硬上限 `IDLE_MAX_KEEP = 3`：排在前 3 之外的宿主不看闲置时长、只要空着就收——进程数量本身就是代价，而插件只活在最近活动的那个里。收掉之后用户再发消息由 `startRun` 按需 spawn 并带原 sessionId 续跑，只多一次冷启动，历史不受影响。
 - 队列唯一投影 `chat-queue.js.mergeQueuedItems`：host after_iteration 在前，本地 after_turn 在后；宿主占着会话时（轮次之外的会话压缩）条目带 `waitingFor: 'maintenance'` 与 `waitingLabel`，排队行据此说「<label>结束后发送」而不是等迭代边界。
 - 宿主报告 `mica/host/maintenance active` 期间（会话压缩占着会话：压缩期间宿主读不到 stdin，模型摘要是几秒到几十秒的等待——两种都不能让发送插进去）新输入走 `startRun` 的维护窗口分支：第一条进本地队列并如实回 `queued`，已有排队就按单槽就地拒绝。窗口关闭（`active: false`）时 `replayMaintenanceQueue` 只补发 `waitingFor: 'maintenance'` 的那一条，按宿主此刻状态分流——这一轮还在跑就 steer 进当前 turn（排队行原地变成「工具调用结束后发送」），已经空闲才 `turn/start`；`run.aborting` 时只刷新队列、不替用户发出去。渲染层拿到 `queued` 时若这一条本来没在排队，要把乐观的「正在运行」收回去——它确实还没跑。
 - 排队消息只在输入框上方的 dock 里出现（`ChatView` 的 `transcriptMessages` 过滤带 `queued` 的行），每条一张卡片：头部是编号 / 「排队中」/ 时机芯片 / 右侧「撤回并编辑 ⇧←」，正文两行截断、悬停看全文；整卡双击与按钮同为一次撤回。时机芯片按 `items[0]` 取文案（`queueSendTiming`）：维护窗口 → 「<label>结束后发送」、轮次已结束 → 「下一轮开始时发送」、`after_iteration` → 「工具调用结束后发送」、其余 → 「本轮结束后发送」。文案是中文（与其它排队提示一致），不要再写成整句英文加 `shift + ← or double click to re-edit` 那种会折行的长句。
@@ -103,7 +106,7 @@
 - 粘贴共用 `composer-paste.js`：图片转 `[Image](路径)`，文件插绝对路径。
 - 浏览器图片与附件共用 `renderer/src/attachment-upload.js` → `/api/uploads`：先 POST `{ name, type, size, kind }`，再 PUT `/<id>?offset=<字节偏移>` 上传 512 KiB 原始二进制块（最多三路并行），最后 POST `/<id>/complete` 返回图片 ref 或附件 path。分块与完成请求幂等，瞬时网络失败最多重试两次；失败 DELETE 清理，服务端闲置十分钟清理未完成素材。单文件上限 64 MiB，临时状态只在进程内、不改变现有图片/附件引用及持久化形态。旧 `/api/paste-image`、`/api/attachment` JSON 上传不再支持；升级后刷新旧页面。输入框显示附件进度，粘贴失败必须通知用户。
 - `server/json-response.js` 统一发送 JSON：客户端接受 gzip 时，≥2 KiB 的响应异步低级别压缩，压后更小才采用，并按实际字节填写 Content-Length、带 Vary。SSE 独立发送，不经过 JSON 压缩；这减少远程会话列表/历史等大响应的传输量，不降低跨境基础 RTT。
-- 主对话与 By The Way 共用 `ChatComposer`：文字与选区由原生 textarea 显示，`composer-cursor.js` 只测量插入点并叠加 1.8px 竖线（CSS 闪烁，无定时器或文字显示层）；选区、失焦与组合输入时恢复原生光标。组合输入期间不分发发送与补全快捷键。
+- 主对话用 `ChatComposer`：文字与选区由原生 textarea 显示，`composer-cursor.js` 只测量插入点并叠加 1.8px 竖线（CSS 闪烁，无定时器或文字显示层）；选区、失焦与组合输入时恢复原生光标。组合输入期间不分发发送与补全快捷键。
 - 插件也能往输入框动作区放控件（`renderer/src/PluginComposerControls.jsx`，清单 `desktop.composer` + 插件目录 `desktop.jsx` 的 `Composer` 导出，排在「+」之前）：宿主只给 `isMobile` / `appendText` / `onOpenSettings` 与插件 api，`appendText` 走 `ChatView.appendComposerText`——以 textarea 当前值为准追加、保留已输入草稿、不发送。插件就是这么往输入区加控件的，宿主里不出现具体插件名词。
 - 角色入口在输入条左侧箭头，选择浮层靠左显示在输入条上方（模型与推理强度选择仍靠右），随下一次发送/编辑的 role 参数持久化。
 - 对话右键菜单里的「耗时分析」（`TurnTimingDialog`，入口**不在**「+」里：它是一份只读报告，不是往对话里加东西的动作）：一轮按「等模型 / 输出 / 跑工具」首尾相接切成区间，界面先给三类合计条 + 图例（占比、次数、累计耗时）与工具耗时排行，明细默认按发生时间排列，可切换「按耗时」从长到短排序（同耗时按发生时间）；两种排序均保留原始开始偏移、内容、耗时与最慢标记，耗时排序不画时间线连线。切分、聚合与落盘形态的唯一实现在 `packages/mica-common/turnTiming.ts`；`AppRuntime` 每轮跑完把记录写进会话快照（`snapshot.turnTimings`，最近 50 轮，新的在后；fork / 新会话清空），所以重开应用、换进程也看得到历史轮次。桌面端的弹窗读这份记录 + 正在跑的那一轮（它还没落盘，由 `ChatView` 现场传进来，`renderer/src/turn-timing.js` 只做 Codex 事件 → 通用事件的适配），视图本身（`@mica-config-ui/web` 的 `TurnTimingView`）与会话详情的「耗时」页签共用一份。没有记录时如实说「还没有记录」，不要用当前事件流空跑一份冒充。
@@ -120,7 +123,7 @@
 
 - 清单 `desktop.panel.status: true` 的插件额外给一行**常驻状态行**（视图返回 `statusBar`，画在输入框正上方、面板关着也在），用来说「这个能力此刻生效没有」。宿主里快捷栏与抽屉各存一份视图，抽屉的动作改完要经 `plugin-panels.js` 的 `notifyPluginPanelStatusChanged()` 广播一次，状态行立刻跟着变，不要等 30 秒轮询。
 - 面板缓存只作首屏展示：fresh view 更新未编辑字段，保留用户已输入或主动清空的字段；快捷栏与抽屉共享含 node/session/cwd/role 的视图身份。自动提交按面板串行、每分区只保留最新待交值，忙时不丢弃；切分区或关闭补交尾部，显式动作废弃本分区旧待交任务。编辑器正文超过 200000 字符时只读告知，超限提交显式拒绝并保留草稿，不把裁剪结果写回文件。
-- 输入框动作区只有一个「+」按钮：展开后是添加附件 / By The Way / 定时任务 / 每个插件面板（按清单顺序，标签取 `desktop.panel.label`；声明了 `open` 的入口点下去是把那个动作交给插件——手机访问因此直接弹二维码，不打开抽屉）。只读的分析与详情不进这里（耗时分析、会话详情都在对话右键菜单）。面板入口在这里也有，所以配置类插件不必为「能被打开」而声明一个常驻胶囊；宿主不认识任何具体插件 id，列表来自 `readPluginsDetails`。「添加附件」是文件按钮（`host/attachments.js` 把文件存进 `$MICA_HOME/attachments/` 并插入绝对路径，图片同样走这条路），不是只选图片。
+- 输入框动作区只有一个「+」按钮：展开后是添加附件 / 定时任务 / 每个插件面板（按清单顺序，标签取 `desktop.panel.label`；声明了 `open` 的入口点下去是把那个动作交给插件——手机访问因此直接弹二维码，不打开抽屉）。只读的分析与详情不进这里（耗时分析、会话详情都在对话右键菜单）。面板入口在这里也有，所以配置类插件不必为「能被打开」而声明一个常驻胶囊；宿主不认识任何具体插件 id，列表来自 `readPluginsDetails`。「添加附件」是文件按钮（`host/attachments.js` 把文件存进 `$MICA_HOME/attachments/` 并插入绝对路径，图片同样走这条路），不是只选图片。
 - 双击用户消息就地编辑，仅空闲且非空时提交，经 `chat:edit-message` 截断重跑；失败保留编辑文本。
 - 主对话右键「重试」保留历史与草稿，将最近一条已发送的用户消息作为新消息发送；运行中、没有消息或图片只有无法还原的占位符时禁用。模型仍能看到上轮回答，也可能再次执行工具。
 - **会话详情只有一个组件**：`mica-config-ui` 的 `SessionDetailView`（头部 + 对话记录 / Context 分析 / 耗时 / 系统提示词，原始文件自动保存；「耗时」页签读会话快照里的 `turnTimings`，与「耗时分析」弹窗共用 `@mica-config-ui/web` 的 `TurnTimingView`）。配置页 Sessions 页、Stats 的会话详情弹窗（额外带「用量」页签）与状态栏上下文弹窗都渲染它，桌面端只包一层 `.mica-config-ui.is-embed` 的外壳与 `chat-modal-session-detail` 尺寸；**弹窗壳传 `bare`**，不画自己的标题 / meta——会话身份（标题、路径、事实）只由详情头部给出，两处各画一遍就是四行表头压在一屏内容上。原始 JSON 不是页签而是标签条右端那个开关（再点一次回到刚才那个视图）；对话记录 / 系统提示词 / 原始 JSON 三个 pane 共用 `.session-pane-toolbar`。不要再写第二套会话详情或上下文分组，上下文分类 / 信封 / 差额的唯一计算在 `mica-config-ui/src/server/contextBreakdown.ts`。
@@ -139,7 +142,7 @@
 - 日聚合与区间裁剪仍在 `scope.js`，`overview.js` 从这份结果投影总量 / 模型 / 项目，账本只加用量、不计会话；项目身份用完整 cwd。`usage-charts.jsx` / `chart-model.js` 按需使用现有 ECharts SVG 模块，颜色与顺序只认 `stats/usage-series.js` 的共享定义，订阅主题即时重绘并在卸载时清理实例 / observer。日期点选仅展示精确值，不暗改全页筛选；缺失日期补零，单日不推测小时数据，缓存命中率以输入为分母、环图占比以全部 Tokens 为分母。模型点击进入模型明细、项目点击筛出它的会话。`StatsPanel` 与 `stats.css` 只负责本页 Arco 卡片和布局，不叠旧自绘卡片皮肤。
 - 模型速度按请求的 `providerId` 与模型分组，一行固定显示「供应商 / 模型」（未记录供应商如实标明），不能把同名模型在不同供应商下并成一行；响应等待是从原请求开始到最终成功尝试首个正文或思考增量的平均时间，包含 provider 内重试；生成速率是有效样本的 `generationOutputTokens` 总量除以正文首末增量时间总和，分子扣除推理与首 token，仅为客户端估算（仍受格式 tokens 与网络分块影响）。只采纳推理明细明确、至少 32 个非推理输出 tokens、两个正文增量、500ms 且无工具/其它输出的成功请求，旧时长没有新分子不参与，不从总用量补算。呈现是**一模型一行的进度条**（`stats/SpeedBars.jsx`）：条长按同批最大值等比缩放、数值同时用文字给出，行按指标从优到劣排（响应等待升序、生成速率降序），首行标「最快 / 最高」，每行给样本数；不做时间序列折线，也不再按分钟/按天聚合出趋势（`scope.js` 只留 `modelSpeed`）。缺少服务商身份不从协议或父会话推断。统计索引版本变更时重建聚合。
 - 「By source」是**两层树**（`stats/source-groups.js`）：父行是「谁发起的」——主对话（App 自己）、某个插件；子行是它底下的具体请求，缩进一层挂在父行后面。所有请求都要经过 App，只摊成一串 `Implementer` / `compact` 时看不出这笔钱是谁花的，所以父级优先：组间顺序固定为「主对话 → 各插件（按组总量）→ 内核」，指标排序只作用在组内子项（分组是结构，不是排序）。父行数字是整组之和（插件自身请求、以及功能 id 就等于插件 id 的后台请求都并进父行，不单列成子项），卡片总量只累父行，展开时不重复计数；卡片因此不分页（分页会把父行与子项劈到两页）。
-- **名字一律用插件自己的**：父行取清单里的 `name`（`By The Way`，不是「旁问」），子行用记账里原样的 id / 类型名（`Explore`、`btw`）。统计页不翻译、不起别名——同一个东西在插件页、日志与统计页叫三个名字时，用户对不上账。父级靠记账里的 `pluginId`（委派记录写提供者、插件触发的摘要写触发它的插件）；真正没有插件的只剩内核自带命令（`/compact`、`mica compact`），它按功能 id 自成一组，Type 写「内核」。来源的类别名只有一份（`mica-web-shared/usage-source` 的 `USAGE_SOURCE_LABELS`），表格、图例与会话详情共用；卡片底部图例解释四类各自是什么（`SOURCE_KIND_HINTS`）。
+- **名字一律用插件自己的**：父行取清单里的 `name`（`Subagent`，不是「子代理」），子行用记账里原样的 id / 类型名（`Explore`）。统计页不翻译、不起别名——同一个东西在插件页、日志与统计页叫三个名字时，用户对不上账。父级靠记账里的 `pluginId`（委派记录写提供者、插件触发的摘要写触发它的插件）；真正没有插件的只剩内核自带命令（`/compact`、`mica compact`），它按功能 id 自成一组，Type 写「内核」。来源的类别名只有一份（`mica-web-shared/usage-source` 的 `USAGE_SOURCE_LABELS`），表格、图例与会话详情共用；卡片底部图例解释四类各自是什么（`SOURCE_KIND_HINTS`）。
 - 表格统一用 `@mica-config-ui/web` 的 `DataTable`（列定义、受控排序、内置翻页、窄容器退列）：统计页的 By source 与 By session 都用它，宿主负责包一层 `.mica-config-ui`。**不横向滚动**——卡片变窄时先让次要列退场（`narrow: 'secondary'` 在 ≤720px 退，`'tertiary'` 在 ≤540px 再退），表头在窄容器换 `narrowLabel`。规则按容器宽度写在 `styles.css` 的 `.data-table-scope` 下，不看视口；分页的页码夹紧与区间文案在 `dataTableModel.ts`（有单测）。
 
 ## 展示

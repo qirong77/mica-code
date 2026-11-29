@@ -2,11 +2,11 @@ import { findImageReferences } from './chat-paths'
 import { IconLoader2 } from '@tabler/icons-react'
 
 /**
- * 输入框里的图片素材：`[Image](路径)` 引用 → 可点缩略图。**主对话输入条与 By The Way
- * 抽屉共用这一份**（抽屉是另一条对话，输入条该和主对话长得一样，图片粘贴也该一样能用）。
+ * 输入框里的图片素材：`[Image](路径)` 引用 → 可点缩略图。**凡是渲染输入草稿的地方
+ * 都共用这一份**（行为必须一致，图片粘贴也该一样能用）。
  *
- * 抽成独立文件是因为两个消费者是平级组件（ChatView 渲染 BtwDrawer），从 ChatView 导出
- * 会让抽屉反过来 import 对话区、形成循环依赖。
+ * 抽成独立文件是因为消费者是平级组件，从 ChatView 导出会让它们反过来 import 对话区、
+ * 形成循环依赖。
  */
 
 /** 把草稿里的图片引用解析成页面真的能加载的地址（本地路径在 http 部署下走 /api/image）。 */

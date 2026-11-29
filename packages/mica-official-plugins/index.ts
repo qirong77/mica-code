@@ -1,22 +1,17 @@
 import type { MicaPlugin } from '@packages/mica-plugin/index.js';
 import askSetup from '../../plugins/ask/index.js';
-import btwSetup from '../../plugins/btw/index.js';
 import browserCookieSyncSetup from '../../plugins/browser-cookie-sync/index.js';
 import commitSetup from '../../plugins/commit/index.js';
 import computerUseSetup from '../../plugins/computer-use/index.js';
 import connectionsSetup from '../../plugins/connections/index.js';
-import deepseekHarnessSetup from '../../plugins/deepseek-harness/index.js';
 import floatingWindowSetup from '../../plugins/floatingwindow/index.js';
 import globalSearchSetup from '../../plugins/global-search/index.js';
-import harnessReviewSetup from '../../plugins/harness-review/index.js';
-import memorySetup from '../../plugins/memory/index.js';
 import maccySetup from '../../plugins/mica-maccy/index.js';
 import quickButtonsSetup from '../../plugins/quick-buttons/index.js';
 import replyDigestSetup from '../../plugins/reply-digest/index.js';
 import scheduleSetup from '../../plugins/schedule/index.js';
 import sessionCompactSetup from '../../plugins/session-compact/index.js';
 import sessionRenameSetup from '../../plugins/session-rename/index.js';
-import sessionCopySetup from '../../plugins/session-copy/index.js';
 import sshSetup from '../../plugins/ssh/index.js';
 import subagentSetup from '../../plugins/subagent/index.js';
 import todoSetup from '../../plugins/todo/index.js';
@@ -35,20 +30,15 @@ export { OFFICIAL_PLUGINS_DIR, officialPluginIds, officialPluginManifests } from
 const officialSetups: Record<string, MicaPlugin['setup']> = {
   'session-compact': sessionCompactSetup,
   ask: askSetup,
-  btw: btwSetup,
   'browser-cookie-sync': browserCookieSyncSetup,
   commit: commitSetup,
-  'harness-review': harnessReviewSetup,
-  memory: memorySetup,
   'web-search': webSearchSetup,
   todo: todoSetup,
-  'session-copy': sessionCopySetup,
   'session-rename': sessionRenameSetup,
   ssh: sshSetup,
   subagent: subagentSetup,
   'computer-use': computerUseSetup,
   connections: connectionsSetup,
-  'deepseek-harness': deepseekHarnessSetup,
   floatingwindow: floatingWindowSetup,
   'global-search': globalSearchSetup,
   'mica-maccy': maccySetup,

@@ -11,7 +11,7 @@
 | **按需扩展**   | [插件与能力管理](https://qirong77.github.io/mica-code/docs/plugins/) · [Skills、MCP 与角色](https://qirong77.github.io/mica-code/docs/extensions/)                                                                                                                                     |
 | **集成与原理** | [自动化与协议](https://qirong77.github.io/mica-code/docs/headless/) · [架构概览](https://qirong77.github.io/mica-code/docs/architecture/)                                                                                                                                              |
 
-第一次使用从快速开始进入；需要连接手机、管理记忆或协调子会话时，直接查看对应的日常工作与扩展指南。
+第一次使用从快速开始进入；需要连接手机、调整插件或协调子会话时，直接查看对应的日常工作与扩展指南。
 
 ## 设计与维护参考
 

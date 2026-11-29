@@ -14,7 +14,7 @@ import { buildSubagentToolFilter } from './subagentToolFilter.js';
  *
  * 与 `run` / `background` 的区别只有一处，但很关键：这些都是「派一次任务」，跑完就
  * 丢掉；线程是被插件持有的一整个子代理，它的消息数组就是这条线程的上下文，所以
- * 追问能看到上一轮读过什么。旁问（`/btw` 与桌面端抽屉）就是这种形态。
+ * 追问能看到上一轮读过什么。
  *
  * 三件事由宿主负责，插件拿不到也不需要：
  * - **建子代理**：从当前会话的 agent 上拷一份 client 配置，system prompt 整体替换；
@@ -47,8 +47,8 @@ export function createPluginThread(input: PluginSubagentThreadHostOptions): Plug
       toolFilter: buildSubagentToolFilter(options),
       ...(options.model ? { model: options.model } : {}),
     },
-    // 旁问线程（BTW 等）是插件发起的 helper 运行：每次 ask 都该在轨迹里留一条，
-    // 否则抽屉里那几次问答的花费与耗时谁也说不清。
+    // 插件线程是插件发起的 helper 运行：每次 ask 都该在轨迹里留一条，
+    // 否则那几次问答的花费与耗时谁也说不清。
     { helper: { kind: 'thread', pluginId } },
   );
   const taskId = `plugin:${pluginId}:thread:${threadId}`;

@@ -1,8 +1,17 @@
-import { watchFile, unwatchFile } from 'node:fs'
+import { mkdirSync, readFileSync, renameSync, watchFile, unwatchFile, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { createPluginSettingsStore } from '@packages/mica-plugin/PluginSettings.js'
 import { resolveMicaHome } from '@packages/mica-config/index.js'
 import { resolveEditorTarget } from './editor-window.js'
 import { createLauncherFavicons, inlineIconDataUrl } from './launcher-favicon.js'
+
+/** 浮窗位置：`{ "<pluginId>": { x, y } }`，键是启动器，值是窗口左上角。 */
+const WINDOW_POSITIONS_FILE = 'launcher-windows.json'
+/** macOS 拖窗时 move 事件很密；停手后再落盘，Linux 没有 moved 事件所以还得靠它。 */
+const POSITION_WRITE_DELAY_MS = 300
+/** 窗口至少要和一块屏幕重叠这么多，才算「用户还够得着」。 */
+const REACHABLE_WIDTH = 80
+const REACHABLE_HEIGHT = 40
 
 /**
  * Native lifecycle for manifest-declared launchers. No session process is needed.
@@ -32,7 +41,58 @@ export function createPluginLaunchers({
 }) {
   const records = new Map()
   const settingsStores = new Map()
+  const positionsPath = join(home, WINDOW_POSITIONS_FILE)
   let disposed = false
+
+  function readWindowPositions() {
+    try {
+      const parsed = JSON.parse(readFileSync(positionsPath, 'utf-8'))
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}
+    } catch {
+      // 坏文件不能挡住浮窗打开：当作没记过位置，下一次拖动会重写它。
+      return {}
+    }
+  }
+
+  function savedPosition(id) {
+    const value = readWindowPositions()[id]
+    if (!value || typeof value !== 'object') return null
+    const { x, y } = value
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return null
+    return { x: Math.round(x), y: Math.round(y) }
+  }
+
+  function rememberPosition(id, point) {
+    try {
+      mkdirSync(dirname(positionsPath), { recursive: true })
+      const temporary = join(dirname(positionsPath), `.${WINDOW_POSITIONS_FILE}.${process.pid}.tmp`)
+      const next = { ...readWindowPositions(), [id]: point }
+      writeFileSync(temporary, `${JSON.stringify(next, null, 2)}\n`, 'utf-8')
+      renameSync(temporary, positionsPath)
+    } catch (error) {
+      onError(`无法保存浮窗位置：${error?.message || error}`)
+    }
+  }
+
+  /**
+   * 记住的落点只有真的够不着时才挪：拔掉副屏或换了分辨率之后，旧坐标可能整块落在
+   * 屏幕外，那种窗口用户只能靠系统的「窗口归位」才找得回来。部分探出屏幕边缘是用户
+   * 自己的选择，照旧留在那儿。
+   */
+  function placeablePoint(point, [width, height], displays, nearest) {
+    const rect = { x: point.x, y: point.y, width, height }
+    const reachable = displays.some(({ workArea: area }) => {
+      const across = Math.min(rect.x + width, area.x + area.width) - Math.max(rect.x, area.x)
+      const down = Math.min(rect.y + height, area.y + area.height) - Math.max(rect.y, area.y)
+      return across >= REACHABLE_WIDTH && down >= REACHABLE_HEIGHT
+    })
+    if (reachable) return point
+    const area = nearest.workArea
+    return {
+      x: Math.round(Math.min(Math.max(point.x, area.x), area.x + Math.max(0, area.width - width))),
+      y: Math.round(Math.min(Math.max(point.y, area.y), area.y + Math.max(0, area.height - height)))
+    }
+  }
 
   function settingsStore(manifest) {
     let store = settingsStores.get(manifest.id)
@@ -162,7 +222,9 @@ export function createPluginLaunchers({
       webFaviconFor: '',
       webIcons: null,
       settingsPath: null,
-      onSettings: null
+      onSettings: null,
+      positionTracking: false,
+      positionTimer: null
     }
   }
 
@@ -327,7 +389,13 @@ export function createPluginLaunchers({
     // A failed or occupied shortcut is retried when the user opens the launcher, and
     // a settings change made in the meantime is picked up here too.
     applyShortcut(id, record, { retry: true })
+    // 位置以用户拖到的地方为准。建窗时窗口会先落在系统默认位置，所以记录要在建窗
+    // 之前读出来，免得那一次默认位置被当成用户的选择。
+    let remembered = null
+    let created = false
     if (!record.win || record.win.isDestroyed()) {
+      created = true
+      remembered = savedPosition(id)
       const spec = record.spec
       const win = new BrowserWindow({
         width: spec.width,
@@ -348,6 +416,9 @@ export function createPluginLaunchers({
       record.win = win
       win.on('closed', () => {
         if (record.win !== win) return
+        clearTimeout(record.positionTimer)
+        record.positionTimer = null
+        record.positionTracking = false
         if (record.view && !record.view.webContents.isDestroyed()) record.view.webContents.close()
         record.view = null
         record.webAttached = false
@@ -396,12 +467,45 @@ export function createPluginLaunchers({
     // Loading can finish after the plugin was disabled or the application quit.
     if (disposed || records.get(id) !== record || !record.win || record.win.isDestroyed()) return
     const win = record.win
-    const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea
     const [width, height] = win.getSize()
-    win.setPosition(
-      Math.round(area.x + (area.width - width) / 2),
-      Math.round(area.y + Math.max(0, (area.height - height) / 3))
-    )
+    // 已经存在的窗口本来就在用户拖到的位置，保持不动；新开的窗口落回上次记录的位置，
+    // 从没打开过时才在光标所在屏幕居中偏上。只有坐标真的够不着任何屏幕时才挪。
+    const [left, top] = win.getPosition()
+    const point = created ? remembered : { x: left, y: top }
+    const nearest = screen.getDisplayNearestPoint(point || screen.getCursorScreenPoint())
+    const target = point
+      ? placeablePoint(point, [width, height], screen.getAllDisplays(), nearest)
+      : {
+          x: Math.round(nearest.workArea.x + (nearest.workArea.width - width) / 2),
+          y: Math.round(nearest.workArea.y + Math.max(0, (nearest.workArea.height - height) / 3))
+        }
+    win.setPosition(target.x, target.y)
+    if (!record.positionTracking) {
+      record.positionTracking = true
+      const track = () => {
+        if (win.isDestroyed() || records.get(id) !== record) return
+        const [x, y] = win.getPosition()
+        rememberPosition(id, { x, y })
+      }
+      // 拖动过程中 move 事件很密，停手后再落盘；moved 在 macOS / Windows 上只在
+      // 拖完时来一次，Linux 没有它，所以两条路都留着。
+      win.on('move', () => {
+        clearTimeout(record.positionTimer)
+        record.positionTimer = setTimeout(track, POSITION_WRITE_DELAY_MS)
+      })
+      win.on('moved', () => {
+        clearTimeout(record.positionTimer)
+        record.positionTimer = null
+        track()
+      })
+      // 拖完马上按 Esc 隐藏时不能把最后这段位移丢掉。
+      win.on('hide', () => {
+        if (!record.positionTimer) return
+        clearTimeout(record.positionTimer)
+        record.positionTimer = null
+        track()
+      })
+    }
     win.show()
     win.focus()
   }
@@ -415,6 +519,9 @@ export function createPluginLaunchers({
   function remove(id, record = records.get(id)) {
     if (!record) return
     if (records.get(id) === record) records.delete(id)
+    clearTimeout(record.positionTimer)
+    record.positionTimer = null
+    record.positionTracking = false
     if (record.settingsPath && record.onSettings) unwatchFile(record.settingsPath, record.onSettings)
     record.settingsPath = null
     record.onSettings = null

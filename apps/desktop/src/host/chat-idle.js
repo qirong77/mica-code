@@ -6,7 +6,7 @@
  * 好几百 MB —— 在这台 swap 已经用满的机器上这是实打实的代价。
  *
  * 回收的边界：
- * - 任何「正在干活」的宿主都不碰（轮次、压缩、中止、排队、btw 线程）；
+ * - 任何「正在干活」的宿主都不碰（轮次、压缩、中止、排队）；
  * - 永远留至少 `minKeep` 个宿主，按最近活动时间取最新的。插件只载在会话宿主里
  *   （手机桥、定时循环），全收干净会让它们凭空停摆；
  * - 只在没有活动超过 `idleMs` 之后才收。收掉之后用户再发消息，宿主按需重新 spawn，
@@ -81,7 +81,6 @@ export function isBusy(entry) {
   if (run.currentTurnId) return true
   if (run.pendingRequests?.size) return true
   if (run.hostPending?.length) return true
-  if (run.btwBusyThreads?.size) return true
   // 后台任务可比父 turn 更长寿。停止被动快照续期之后，要显式保护仍在执行的任务；
   // 已结束的任务行只供查看，不阻止回收。
   for (const type of ['background_tasks', 'subagent_tasks', 'wait_tasks']) {

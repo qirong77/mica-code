@@ -9,13 +9,9 @@
 
 `browser-cookie-sync` 通过随包 Chrome 扩展与本机口令服务自动双向同步 cookie，不读取 Chrome 数据库；安装说明与安全边界见 [Browser Cookie Sync](browser-cookie-sync/README.md)。
 
-`deepseek-harness` 监管独立的 DeepSeek Harness `dsh web` 进程；它不启动 Electron GUI，也不把 Harness 页面嵌入 Mica，地址和进程状态只通过插件设置展示。实现与生命周期边界见 [DeepSeek Harness](deepseek-harness/README.md)。
-
 [Long Reply Digest](reply-digest/README.md) 在成功回合结束后识别过长的 Agent 回复，先展示运行中摘要卡，再调用模型并原位更新简短摘要；失败或取消会停止运行态，各轮摘要分别保留，短回复不会额外调用模型。
 
 [Mica Maccy](mica-maccy/README.md) 提供 macOS 本地剪贴板历史：⇧⌘C 或菜单栏图标唤出，搜索与预览文字、富文本、图片和文件引用，点一下复制、⌥ 点击回贴，固定与整理在右键菜单里，历史按 31 天自动过期。监听由桌面启动器独立承载，不依赖聊天会话；隐私过滤、存储与菜单栏行为都在插件内。
-
-[Harness Review](harness-review/README.md) 记录运行轨迹并聚合问题候选，工具错误与健康率共用分类并标出数据覆盖缺口；同端口的 `/plugins/harness-review/console` 是 Arco 只读运行控制台，也可从插件详情打开。条件命令链无法确定非零退出来源时记为未知，不当成功或已确认工具故障。评估按历史追加，验证后的新证据提醒复核但不自动宣判回归。用户纠正独立持久化，仅由下一次同会话主运行消费。它不自动修改代码、提示词或记忆，也不把运行完成当成验收通过。
 
 所有插件（含用户插件和一次性动作）自动接入宿主的 `operation.start/finish` 元数据日志， 新信封绑定装载版本及 pid/generation，后台重复 success/skipped/waiting合并为每分钟心跳计数；首次终态、失败、取消与状态转换不采样。覆盖工具/命令、面板/动作、菜单、后台 tick、数据、hook 与装配/释放；独立 MCP/launcher 不依赖主对话轨迹。内部步骤可调用 `ctx.operations?.run('固定操作名', task, { signal })`。禁止传正文、命令、路径、地址或异常原文；处理器完成不代表业务验收。随包页面/卡片/启动器的实际曝光与点击由共享容器记录，预取和轮询不算曝光。
 
@@ -154,7 +150,6 @@ setup 先注册不依赖会话的动作，再检查 `ctx.tools/session` 等能�
 装配失败只记宿主装配报告，不写共享运行健康；钩子错误的健康记录带当前插件版本。
 旧启动错误不再当作当前运行健康；成功装配不清除真实运行故障。
 `ctx.pluginStatus?.()` 提供本宿主内存里的装配快照（包含动态启停），用于运行归因；不要读取共享 `plugin-status.json` 来推断当前会话装了什么。
-Harness Review 的插件页状态是所有工作区的全局汇总，工具与新会话复盘仍按明确的工作区筛选；候选不等于已确认缺陷，未登记评估也不等于从未讨论过。
 
 插件有运行态要给人看（连没连上、现在是哪台机器、链接是什么）时，在 `plugin.json` 里声明
 「页面有哪几行」，值自己写进 `$MICA_HOME/plugin-data/<id>/data.json`：
@@ -192,7 +187,7 @@ Harness Review 的插件页状态是所有工作区的全局汇总，工具与�
 
 ### 模型接口（`llm`）
 
-插件要自己问一次模型（起标题、写提交说明、整理记忆）时，不要在 `settings` 里手写那四项：
+插件要自己问一次模型（起标题、写提交说明）时，不要在 `settings` 里手写那四项：
 
 ```json
 "llm": {
@@ -346,7 +341,7 @@ notice 分两种，用 `replace` 区分：**事件**（命令输出、提交结�
 
 ## 模型请求的底层入口（`ctx.models`）
 
-后台请求（自动起标题、写 commit message、整理记忆…）的**默认写法是声明 `llm` 并用
+后台请求（自动起标题、写 commit message…）的**默认写法是声明 `llm` 并用
 `ctx.llm.request()`**：配置页与会话设置渲染同一份模型表单，失败时自动降级到会话模型，
 插件不必自己拼地址 / Key。`ctx.llm` 背后调的就是 `ctx.models.request()`，后者是宿主提供的
 低层执行器：
@@ -1033,7 +1028,7 @@ ctx.desktop.panel({
 ```json
 {
   "requires": ["desktop", "session"],
-  "desktop": { "sessionMenu": [{ "action": "copy", "label": "复制会话 Markdown" }] }
+  "desktop": { "sessionMenu": [{ "action": "copy", "label": "复制会话摘要" }] }
 }
 ```
 
@@ -1092,9 +1087,9 @@ ctx.desktop.sessionMenu({
 
 ## 日志
 
-需要观察运行的插件可以订阅只读 `agent:observe` hook（类型 `AgentObservationEvent`）：宿主提供 owner/runId、运行开始与终态、实际请求边界（含耗时与首字延迟）与工具定义、最终 prompt、工具调用与结果、用量、重试、历史改写与压缩（策略 / 原因 / 前后规模 / 是否真的改了历史）；委派运行额外带 `delegation: { type, parentSessionId }`，runId 取负数与父运行分开。不在任何一轮里的工作也在观察范围内，只是带 `helper: { kind, pluginId?, purpose? }`：压缩摘要（`compaction`）、`ctx.subagents.thread` 开的旁问线程（`thread`）、桌面 BTW（`btw`）、插件经 `ctx.llm` 问模型（`plugin-llm`）。它们与主运行一样有请求边界、用量与终态，归并成本时按 `helper.kind` 分开，不要和用户轮次混在一起；helper 的输入是宿主或插件生成的文本，观察方不能拿它做「用户是不是在重试同一件事」的判断。「用户纠正」不是运行内事件，走运行时事件 `input:corrected`（`ctx.events`）：改写已发消息重跑、撤回排队消息，撤回没取回时不发。通过 `HookRegistry.notify()` 派发：按顺序调用但不等待异步 handler；失败或挂起不阻塞任务，观察插件自己维护 IO 队列并在 dispose 时 flush。观察者不得修改事件中的运行输入。
+需要观察运行的插件可以订阅只读 `agent:observe` hook（类型 `AgentObservationEvent`）：宿主提供 owner/runId、运行开始与终态、实际请求边界（含耗时与首字延迟）与工具定义、最终 prompt、工具调用与结果、用量、重试、历史改写与压缩（策略 / 原因 / 前后规模 / 是否真的改了历史）；委派运行额外带 `delegation: { type, parentSessionId }`，runId 取负数与父运行分开。不在任何一轮里的工作也在观察范围内，只是带 `helper: { kind, pluginId?, purpose? }`：压缩摘要（`compaction`）、`ctx.subagents.thread` 开的插件线程（`thread`）、插件经 `ctx.llm` 问模型（`plugin-llm`）。它们与主运行一样有请求边界、用量与终态，归并成本时按 `helper.kind` 分开，不要和用户轮次混在一起；helper 的输入是宿主或插件生成的文本，观察方不能拿它做「用户是不是在重试同一件事」的判断。「用户纠正」不是运行内事件，走运行时事件 `input:corrected`（`ctx.events`）：改写已发消息重跑、撤回排队消息，撤回没取回时不发。通过 `HookRegistry.notify()` 派发：按顺序调用但不等待异步 handler；失败或挂起不阻塞任务，观察插件自己维护 IO 队列并在 dispose 时 flush。观察者不得修改事件中的运行输入。
 
-插件**自身**的运行事件（不属于任何一条 run）走 `plugin:observe` hook（类型 `PluginObservationEvent`）：宿主在 `ctx.background.register()` 的常驻任务抛错时发出 `{ type: 'background:failed', taskId, tick, failures, error }`（`tick` 是这次尝试的序号、`failures` 是累计失败次数——健康状态只留最后一句话，事件才看得出「它一直在坏」），插件的钩子处理函数抛错时发出 `{ type: 'hook:failed', hook, failures, error }`（默认 `failPolicy: 'continue'` 会吞掉异常，「每轮都在炸」与「功能没反应」只有事件流分得开；观察通道自己的 handler 失败不回灌）。订阅方式与 `agent:observe` 相同（`ctx.hooks.on<PluginObservationEvent>('plugin:observe', …)`），同样是只读通知。官方 [Harness Review](harness-review/README.md) 用这两个接口异步记录并生成复盘报告；它的运行状态与「待复盘」提示点走清单 `status` / `attention`，「打开复盘」是一个清单 `actions` 里的动作（回 `newSession`，只把提示词放进输入框）。
+插件**自身**的运行事件（不属于任何一条 run）走 `plugin:observe` hook（类型 `PluginObservationEvent`）：宿主在 `ctx.background.register()` 的常驻任务抛错时发出 `{ type: 'background:failed', taskId, tick, failures, error }`（`tick` 是这次尝试的序号、`failures` 是累计失败次数——健康状态只留最后一句话，事件才看得出「它一直在坏」），插件的钩子处理函数抛错时发出 `{ type: 'hook:failed', hook, failures, error }`（默认 `failPolicy: 'continue'` 会吞掉异常，「每轮都在炸」与「功能没反应」只有事件流分得开；观察通道自己的 handler 失败不回灌）。订阅方式与 `agent:observe` 相同（`ctx.hooks.on<PluginObservationEvent>('plugin:observe', …)`），同样是只读通知。
 
 观察类插件最该防的是**误报**：把工具的语义化退出码当失败、把轮询当重复调用，会让用户去修一个不存在的 bug。判定规则要写成可测的纯函数，并让实时采集与 `rebuild` 重放共用同一份逻辑，否则改一次分类就得靠人工对账。
 
@@ -1224,7 +1219,7 @@ const child = spawn(micaExecutable, ['app-server', '--dir', cwd, '--parent', thi
 用户正文覆盖，界面快照带对应可用性。仅返回空正文不代表不可用，仍允许用户覆盖。
 
 工具参数、操作顺序与调用纪律统一写在工具描述中，不再额外注入同一份提示词或用 skill 包装同一个工具。
-提示词段落保留工具无法提供的动态事实和额外策略：例如 Memory 的适用记忆与历史回查、SSH 的会话主机范围、并发会话提醒。Todo 的计划纪律与 Web Search 的查证步骤归工具描述；Video 的抽帧用法与 Schedule 的调用纪律写在各自 `api.ts` 的 `description` / `guide` 里（接口文档即说明书，不再分发重复的说明 skill）。历史回查归 Memory。
+提示词段落保留工具无法提供的动态事实和额外策略：例如 SSH 的会话主机范围、并发会话提醒。Todo 的计划纪律与 Web Search 的查证步骤归工具描述；Video 的抽帧用法与 Schedule 的调用纪律写在各自 `api.ts` 的 `description` / `guide` 里（接口文档即说明书，不再分发重复的说明 skill）。
 
 Capabilities 会显示当前会话各插件的工具、技能与提示词来源。用户可在 Plugins 页签开关整个插件的提示词注入，或在提示词控制中逐段开关、覆盖正文与恢复原文；插件的工具保持注册。控制存全局 `prompt-controls.json`，下一轮开始生效。覆盖正文后该段使用固定内容，恢复原文后继续由 `render()` 动态生成；完整预览与最近实际发送的存档分开。
 

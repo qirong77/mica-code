@@ -524,8 +524,8 @@ function joinLines(lines: string[], trailingNewline: boolean): string {
 }
 
 function hunkNotFoundError(filePath: string): Error {
-  // 这里刻意不贴完整补丁骨架：harness-review 的错误分类按文本匹配，
-  // 「找不到 hunk」的报错里一旦出现补丁首行标记，就会被归成「补丁头缺失」那一类。
+  // 这里刻意不贴完整补丁骨架：报错正文里一旦出现补丁首行标记，读的人（和模型）
+  // 都容易把它当成一份可以直接套用的补丁，而不是「最小改法」示例。
   return new Error(
     [
       `Update File 失败：${filePath} 中找不到 hunk 对应内容（- 行与上下文行必须与文件原文逐字一致）。`,

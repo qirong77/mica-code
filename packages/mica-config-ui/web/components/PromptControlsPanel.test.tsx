@@ -43,16 +43,16 @@ describe('提示词来源展示', () => {
     const html = render(
       [
         section('builtin.session-autonomy', '并发会话', 'Built-in Session Autonomy'),
-        section('memory', '历史会话', 'Memory'),
+        section('notes', '历史会话', 'Notes'),
         section('user.notes', '项目笔记', 'Project Notes'),
       ],
-      { memory: '过时的名称' },
+      { notes: '过时的名称' },
     );
     expect(html).toContain('并发会话');
     expect(html).not.toContain('builtin.session-autonomy');
     expect(html).not.toContain('Built-in Session Autonomy');
     expect(html).toContain('ui-tag');
-    expect(html).toContain('>Memory</span>');
+    expect(html).toContain('>Notes</span>');
     expect(html).toContain('>Project Notes</span>');
     expect(html).not.toContain('过时的名称');
   });

@@ -66,7 +66,7 @@ the `/model` / `/compact` command suite). `mica exec` also skips user file
 plugins (a one-shot run has no resident host for panels or desktop entries);
 `mica app-server` loads them with `loadUserPlugins: true`, because it is the
 per-session host those capabilities live in. The agent-shaping plugins —
-`session_*` autonomy, message queueing, command-memory guide, the `todo` plugin
+`session_*` autonomy, message queueing, the `todo` plugin
 (`todo_write`), app-notify — behave identically on both surfaces.
 
 Differences are deliberate and documented:
@@ -179,9 +179,6 @@ or a replaced session history. Mica adds these as **incremental extensions**
   (`attempt`, `maxAttempts`, `delayMs`, `error`). It is a turn-level delta, not
   a Codex `error` (which would end the run on the client), so the desktop app
   can render "retrying n/5" instead of looking frozen for ten seconds.
-- `mica/btw/updated` (`MICA_BTW_NOTIFICATIONS`): streaming state of a By The Way
-  thread. `mica/btw/ask` acks immediately and answers out of band, so an answer
-  never blocks interrupt / steer / recall.
 - `mica/capabilities/updated` (`MICA_CAPABILITY_NOTIFICATIONS`) and
   `mica/notes/updated`: another window changed this session's capability
   selection or its notes.
@@ -216,10 +213,6 @@ methods with `-32601`):
 - `mica/queue/hold`: freeze the queued input so its iteration boundary cannot
   inject it while the client moves it back into the composer (`held: false`
   releases). Without it, "re-edit" on a queued message races the boundary.
-- `mica/btw/{ask,compact,interrupt,recall,threads,close}`: the By The Way drawer.
-  Threads are host-side subagents, so asking, stopping one answer, taking a
-  queued question back, listing tabs after a reload and closing a tab all go
-  through the host.
 - `mica/session/rename`: rename the session on the host. A turn running (or the
   host merely idle but alive) holds the in-memory snapshot, so a client-side
   read-modify-write would be overwritten by the host's next save. Renaming also

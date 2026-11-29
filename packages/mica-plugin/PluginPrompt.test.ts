@@ -43,16 +43,16 @@ describe('validatePluginStateValue', () => {
 describe('PluginPromptSections', () => {
   it('adds readable names without changing control keys or transmitted prompt text', () => {
     const registry = new PluginPromptSections();
-    registry.add('memory', { id: 'history', label: '历史会话', render: () => 'recall relevant context' }, 'Memory');
+    registry.add('notes', { id: 'history', label: '历史会话', render: () => 'recall relevant context' }, 'Notes');
     expect(registry.inspect()[0]).toMatchObject({
-      id: 'plugin:memory/history',
+      id: 'plugin:notes/history',
       label: '历史会话',
-      pluginName: 'Memory',
-      pluginId: 'memory',
+      pluginName: 'Notes',
+      pluginId: 'notes',
       sectionId: 'history',
     });
-    expect(registry.render()).toBe('<injection source="plugin" plugin="memory" section="history">\nrecall relevant context\n</injection>');
-    expect(registry.render({ version: 1, disabledPlugins: [], sections: { 'plugin:memory/history': { enabled: false } } })).toBe('');
+    expect(registry.render()).toBe('<injection source="plugin" plugin="notes" section="history">\nrecall relevant context\n</injection>');
+    expect(registry.render({ version: 1, disabledPlugins: [], sections: { 'plugin:notes/history': { enabled: false } } })).toBe('');
   });
 
   it('does not let a content override enable a section unavailable in its plugin', () => {

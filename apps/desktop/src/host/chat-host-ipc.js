@@ -1,9 +1,8 @@
-import { readBtwState } from '@packages/mica-common/btwState.js'
 import { MICA_METHODS } from '@packages/mica-runtime/codexProtocol.js'
 import { unwrapHostResult } from './chat-capabilities.js'
 
 /** Forward requests to the resident app-server. Host selection and turn state belong to chat.js. */
-export function registerChatHostIpc(ipc, { runs, request, ensureBtwRun, ensureCapabilityRun }) {
+export function registerChatHostIpc(ipc, { runs, request, ensureCapabilityRun }) {
   function inputSignal(method) {
     return (event, { id } = {}) => {
       const run = runs.get(id)
@@ -40,45 +39,6 @@ export function registerChatHostIpc(ipc, { runs, request, ensureBtwRun, ensureCa
   ipc.handle('chat:subagent-detail', taskRequest(MICA_METHODS.subagentTaskDetail))
   ipc.handle('chat:kill-subagent', taskRequest(MICA_METHODS.killSubagentTask))
   ipc.handle('chat:restart-subagent', taskRequest(MICA_METHODS.restartSubagentTask))
-
-  function btwRequest(event, { id, sessionId, cwd }, method, params) {
-    const { run, error } = ensureBtwRun(id, event, { sessionId, cwd })
-    return run ? request(run, method, params) : { ok: false, error }
-  }
-  ipc.handle('chat:btw-ask', (event, payload = {}) => {
-    if (!payload.id) return { ok: false, error: 'chat id 缺失' }
-    const question = typeof payload.question === 'string' ? payload.question.trim() : ''
-    const threadId = typeof payload.threadId === 'string' ? payload.threadId.trim() : ''
-    return btwRequest(event, payload, MICA_METHODS.btwAsk, {
-      question,
-      ...(threadId ? { threadId } : {}),
-      ...(payload.queue ? { queue: true } : {})
-    })
-  })
-  const threadParams = (threadId) => ({ threadId: typeof threadId === 'string' ? threadId : '' })
-  function btwThreadCommand(method) {
-    return (event, payload = {}) =>
-      btwRequest(event, payload, method, threadParams(payload.threadId))
-  }
-  ipc.handle('chat:btw-compact', btwThreadCommand(MICA_METHODS.btwCompact))
-  ipc.handle('chat:btw-interrupt', btwThreadCommand(MICA_METHODS.btwInterrupt))
-  ipc.handle('chat:btw-recall', btwThreadCommand(MICA_METHODS.btwRecall))
-  ipc.handle('chat:btw-close', (event, { id, threadId } = {}) => {
-    const run = runs.get(id)
-    if (!run?.child) return { ok: true }
-    run.sender = event.sender
-    return request(run, MICA_METHODS.btwClose, threadParams(threadId))
-  })
-  ipc.handle('chat:btw-threads', (event, { id, sessionId } = {}) => {
-    const run = runs.get(id)
-    if (run?.child) {
-      run.sender = event.sender
-      return request(run, MICA_METHODS.btwThreads, {})
-    }
-    const target = typeof sessionId === 'string' ? sessionId.trim() : ''
-    const stored = target ? readBtwState(target) : []
-    return { ok: true, threads: stored.map(({ id, entries }) => ({ id, entries })) }
-  })
 
   async function sessionRequest(event, { id, sessionId, cwd }, method, params, role) {
     if (!id) return { ok: false, error: 'chat id 缺失' }

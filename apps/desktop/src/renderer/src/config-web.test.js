@@ -21,14 +21,14 @@ describe('plugin action workspace transport', () => {
       }
     }
     const client = createDesktopConfigWebClient()
-    await client.runPluginAction('harness-review', 'open-review', {}, '/workspace/current')
-    await client.runPluginAction('video', 'check')
+    await client.runPluginAction('video', 'check', {}, '/workspace/current')
+    await client.runPluginAction('browser-cookie-sync', 'connection')
     expect(calls).toEqual([
       [
         'runPluginAction',
-        { id: 'harness-review', action: 'open-review', values: {}, cwd: '/workspace/current' }
+        { id: 'video', action: 'check', values: {}, cwd: '/workspace/current' }
       ],
-      ['runPluginAction', { id: 'video', action: 'check', values: undefined, cwd: undefined }]
+      ['runPluginAction', { id: 'browser-cookie-sync', action: 'connection', values: undefined, cwd: undefined }]
     ])
   })
 })

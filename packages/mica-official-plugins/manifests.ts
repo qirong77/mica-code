@@ -1,22 +1,17 @@
 import { parsePluginManifest, type PluginManifest } from '@packages/mica-plugin/PluginManifest.js';
 import askManifest from '../../plugins/ask/plugin.json';
-import btwManifest from '../../plugins/btw/plugin.json';
 import browserCookieSyncManifest from '../../plugins/browser-cookie-sync/plugin.json';
 import commitManifest from '../../plugins/commit/plugin.json';
 import computerUseManifest from '../../plugins/computer-use/plugin.json';
 import connectionsManifest from '../../plugins/connections/plugin.json';
-import deepseekHarnessManifest from '../../plugins/deepseek-harness/plugin.json';
 import floatingWindowManifest from '../../plugins/floatingwindow/plugin.json';
 import globalSearchManifest from '../../plugins/global-search/plugin.json';
-import harnessReviewManifest from '../../plugins/harness-review/plugin.json';
-import memoryManifest from '../../plugins/memory/plugin.json';
 import maccyManifest from '../../plugins/mica-maccy/plugin.json';
 import quickButtonsManifest from '../../plugins/quick-buttons/plugin.json';
 import replyDigestManifest from '../../plugins/reply-digest/plugin.json';
 import scheduleManifest from '../../plugins/schedule/plugin.json';
 import sessionCompactManifest from '../../plugins/session-compact/plugin.json';
 import sessionRenameManifest from '../../plugins/session-rename/plugin.json';
-import sessionCopyManifest from '../../plugins/session-copy/plugin.json';
 import sshManifest from '../../plugins/ssh/plugin.json';
 import subagentManifest from '../../plugins/subagent/plugin.json';
 import todoManifest from '../../plugins/todo/plugin.json';
@@ -35,20 +30,15 @@ export const OFFICIAL_PLUGINS_DIR = 'plugins';
 export const officialPluginManifests: PluginManifest[] = [
   readManifest(sessionCompactManifest),
   readManifest(askManifest),
-  readManifest(btwManifest),
   readManifest(browserCookieSyncManifest),
   readManifest(commitManifest),
-  readManifest(harnessReviewManifest),
-  readManifest(memoryManifest),
   readManifest(webSearchManifest),
   readManifest(todoManifest),
-  readManifest(sessionCopyManifest),
   readManifest(sessionRenameManifest),
   readManifest(sshManifest),
   readManifest(subagentManifest),
   readManifest(computerUseManifest),
   readManifest(connectionsManifest),
-  readManifest(deepseekHarnessManifest),
   readManifest(floatingWindowManifest),
   readManifest(globalSearchManifest),
   readManifest(maccyManifest),

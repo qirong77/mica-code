@@ -362,32 +362,6 @@ function postNotify(terminalId, type, extra = {}) {
     .finally(() => clearTimeout(timer))
 }
 
-/**
- * By The Way 线程在回答时点亮侧栏那颗呼吸绿点。
- *
- * btw 是一个隔离子代理，没有 `turn/started` 事件，所以它自己的运行态必须
- * 单独往 notify 里写一份（`setBtwRunning`）；否则抽屉里字在流、侧栏却是静的。
- * 只认最后一条 entry：完成/失败都会把它转成 completed/error，灯随之熄灭。
- */
-function applyBtwRunning(nodeId, snapshotEvent) {
-  if (!notifyServer || !snapshotEvent) return
-  const run = runs.get(nodeId)
-  if (!run) return
-  const entries = Array.isArray(snapshotEvent.thread?.entries) ? snapshotEvent.thread.entries : []
-  const threadKey = snapshotEvent.thread?.id || ''
-  // 多个 tab 各自在跑：任一条在回答就点亮。所以按线程 id 记一份，全部熄灭才灭灯
-  // （只看「最后一条 entry」，另一个 tab 在跑时一刷新就会把灯关掉）。
-  const answered = entries.some((entry) => entry.status === 'running')
-  const busy = new Set(run.btwBusyThreads || [])
-  if (answered) {
-    if (threadKey) busy.add(threadKey)
-  } else if (threadKey) {
-    busy.delete(threadKey)
-  }
-  run.btwBusyThreads = busy
-  notifyServer.setBtwRunning(`${nodeId}:mica`, busy.size > 0 || (!threadKey && answered))
-}
-
 function startCommitRun(sender, commitId, payload) {
   const cwd = typeof payload.cwd === 'string' && payload.cwd.trim() ? payload.cwd.trim() : ''
   if (!cwd) return { ok: false, error: '缺少工作目录' }
@@ -953,8 +927,6 @@ function spawnChatHost(id, sender, payload) {
     // 最近一次后台任务 / subagent 快照（随 is-running 回给中途附着的客户端）
     lastSnapshots: {},
     subagentDisplay: createSubagentDisplay(),
-    // 正在回答的 By The Way 线程 id（抽屉的多个 tab 各自在跑，任一条在跑就点亮侧栏）
-    btwBusyThreads: new Set()
   }
   run.sender = sender
   run.eventPacer = createChatEventPacer(({ sequence, event }) => {
@@ -1299,12 +1271,11 @@ function handleHostNotification(id, run, notification) {
   } else if (
     method === 'mica/backgroundTasks/updated' ||
     method === 'mica/subagentTasks/updated' ||
-    method === 'mica/waitTasks/updated' ||
-    method === 'mica/btw/updated'
+    method === 'mica/waitTasks/updated'
   ) {
     // Long-lived host state snapshots: background shell tasks / running
-    // subagents / pending `wait_for` waits / the By The Way（btw）thread survive
-    // the parent turn and arrive on their own cadence, so
+    // subagents / pending `wait_for` waits survive the parent turn and arrive on
+    // their own cadence, so
     // they must NOT go through the turn event buffer (appendBufferedEvent would
     // let frequent snapshots evict text/step_finish events and replay stale
     // lists on restore). Deliver directly; the renderer replaces the whole
@@ -1313,7 +1284,6 @@ function handleHostNotification(id, run, notification) {
     if (method === 'mica/subagentTasks/updated' && snapshotEvent) {
       snapshotEvent.tasks = run.subagentDisplay.update(snapshotEvent.tasks)
     }
-    if (method === 'mica/btw/updated') applyBtwRunning(id, snapshotEvent)
     // 任务状态也是闲置回收的依据：即使页面已关，仍须保护活着的后台任务。
     if (snapshotEvent) {
       run.lastSnapshots = { ...(run.lastSnapshots || {}), [snapshotEvent.type]: snapshotEvent }
@@ -1328,7 +1298,7 @@ function handleHostNotification(id, run, notification) {
     }
     return
   } else if (method === 'mica/ask/updated') {
-    // 插件（工具）抛出了一道选择题，或者这道题已经有答案（ask 变成 null）。和 btw /
+    // 插件（工具）抛出了一道选择题，或者这道题已经有答案（ask 变成 null）。和
     // 背景任务一样活得比一轮长、只在当下有意义，所以不进事件缓冲；但要在 run 上留一份，
     // 页面切走再切回来时能从运行态快照把卡片补回来。
     run.ask = normalizeAsk(params.ask)
@@ -1502,9 +1472,6 @@ function replayMaintenanceQueue(id, run) {
 
 function sendChatExit(id, run, payload) {
   if (run.exitSent) return
-  // 同一盏 btw 呼吸灯：host 退出时线程不再有人回答，必须熄灭。
-  run.btwBusyThreads?.clear()
-  notifyServer?.setBtwRunning(`${id}:mica`, false)
   run.eventPacer.flush()
   run.exitSent = true
   completedRuns.delete(id)
@@ -1534,9 +1501,6 @@ function disposeHost(id) {
   runs.delete(id)
   settlePendingHostRequests(run, 'chat host 已关闭，请重试')
   queuedRuns.clear(id)
-  // host 一走 btw 就没有执行者了：不熄灭这盏灯，侧栏会永远显示「在跑」。
-  run.btwBusyThreads?.clear()
-  notifyServer?.setBtwRunning(`${id}:mica`, false)
   try {
     writeHostRequest(run, { method: 'shutdown' })
   } catch {
@@ -1698,7 +1662,7 @@ async function abortRun(id) {
 
 export function registerChatIpc() {
   startIdleReaper()
-  registerChatHostIpc(ipcMain, { runs, request: hostTaskRequest, ensureBtwRun, ensureCapabilityRun })
+  registerChatHostIpc(ipcMain, { runs, request: hostTaskRequest, ensureCapabilityRun })
   ipcMain.handle('chat:start', (event, payload = {}) => {
     rememberChatSender(event)
     const id = payload.id
@@ -1754,22 +1718,9 @@ export function registerChatIpc() {
     return run ? { run } : { error: 'chat host 启动失败' }
   }
 
-  // A cold BTW host needs a saved session for its conversation context and usage.
-  function ensureBtwRun(id, event, { sessionId, cwd } = {}) {
-    const run = runs.get(id)
-    if (run?.child?.stdin?.writable) {
-      run.sender = event.sender
-      return { run }
-    }
-    if (!(typeof sessionId === 'string' && sessionId.trim()))
-      return { error: '先发一条消息，有了会话才能用 By The Way 提问' }
-    return startResidentHost(id, event, { sessionId, cwd })
-  }
-
   /**
-   * 能力面板用的 host：与 By The Way 的区别是允许草稿会话（选择只存在内存里，首轮保存
-   * 带上它），以及角色变了要换一个宿主（插件的角色门槛在启动时定）——但正在跑的那一轮
-   * 不能被打断，等它结束再换。
+   * 能力面板用的 host：允许草稿会话（选择只存在内存里，首轮保存带上它），以及角色变了
+   * 要换一个宿主（插件的角色门槛在启动时定）——但正在跑的那一轮不能被打断，等它结束再换。
    */
   function ensureCapabilityRun(id, event, { sessionId, cwd, role } = {}) {
     const run = runs.get(id)

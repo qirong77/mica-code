@@ -55,7 +55,7 @@ export const THEMES: readonly ThemeDefinition[] = [
   {
     id: 'light',
     label: '浅色',
-    description: '白底近黑正文，DeepSeek harness 配色',
+    description: '白底近黑正文，DeepSeek 开源设计配色',
     appearance: 'light',
     pair: 'dark',
     canvas: '#ffffff'

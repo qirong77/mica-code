@@ -108,7 +108,7 @@ describe('ToolApplyPatch 报错里的自引用指引', () => {
     expect(message).toContain('缩进');
     expect(message).toContain('read_file');
     expect(message).toContain('上下文行越少越不容易错');
-    // 分类器（harness-review）按文本区分「补丁头缺失」，这里不能出现补丁首行标记
+    // 报错正文里不能出现补丁首行标记，否则会被当成一份可直接套用的补丁
     expect(message).not.toContain('*** Begin Patch');
     expect(readFileSync(filePath, 'utf-8')).toBe('alpha\nbeta\n');
   });

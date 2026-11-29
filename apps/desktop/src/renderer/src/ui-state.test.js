@@ -36,14 +36,14 @@ function broadcast(keys) {
 }
 
 describe('ui-state 回声认领', () => {
-  it('按会话独立保存并同步 By The Way 抽屉状态', async () => {
+  it('按会话独立保存并同步界面状态', async () => {
     await ensureUiState()
-    setUiState('btwOpen:session-a', true)
-    setUiState('btwOpen:session-b', true)
+    setUiState('panelOpen:session-a', true)
+    setUiState('panelOpen:session-b', true)
     await flushUiState()
-    broadcast({ 'btwOpen:session-a': null })
-    expect(uiStateKeys()['btwOpen:session-a']).toBeUndefined()
-    expect(uiStateKeys()['btwOpen:session-b']).toBe(true)
+    broadcast({ 'panelOpen:session-a': null })
+    expect(uiStateKeys()['panelOpen:session-a']).toBeUndefined()
+    expect(uiStateKeys()['panelOpen:session-b']).toBe(true)
   })
 
   it('丢掉自己的回声，不让它把本地值拽回去', async () => {

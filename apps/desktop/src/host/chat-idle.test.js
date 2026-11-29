@@ -124,12 +124,11 @@ describe('resolveIdleReap', () => {
     expect(resolveIdleReap(entries, NOW)).toEqual([])
   })
 
-  it('never reaps a host that still has queued input or a btw thread', () => {
+  it('never reaps a host that still has queued input', () => {
     const stale = NOW - IDLE_REAP_MS * 5
     const entries = [
       entry('keep', host(NOW)),
-      entry('host-pending', host(stale, { hostPending: [{ prompt: 'hi' }] })),
-      entry('btw', host(stale, { btwBusyThreads: new Set(['t1']) }))
+      entry('host-pending', host(stale, { hostPending: [{ prompt: 'hi' }] }))
     ]
     expect(resolveIdleReap(entries, NOW)).toEqual([])
   })

@@ -250,7 +250,7 @@ export class Application {
           onIterationRewrite: (pluginId, handler) => registerIterationRewrite(pluginId, handler),
         },
         subagentsFor: (pluginId) => pluginSubagents.forPlugin(pluginId),
-        // 插件自己的模型请求（起标题、写 commit message、整理记忆）由宿主代发：
+        // 插件自己的模型请求（起标题、写 commit message）由宿主代发：
         // 记账只有宿主做得到，请求实现也只该有一份。
         pluginModels: createPluginModels({
           captureRecorder: (owner) => {

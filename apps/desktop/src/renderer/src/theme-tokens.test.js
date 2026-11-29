@@ -414,7 +414,7 @@ describe('app.css 颜色 token 主题契约', () => {
   })
 
   /**
-   * 亮色主题的取值来自 DSH（deepseek-harness）的 `--dsw-static-*` / `--dsw-alias-*`
+   * 亮色主题的取值来自 DeepSeek 开源设计的 `--dsw-static-*` / `--dsw-alias-*`
    * 调色板。这几个是最容易被「看着调一下」改走的锚点，钉死它们：
    * 正文与菜单是 label-primary（近黑），不是中灰；用户消息带是 deepseek-50 淡蓝；
    * 面板是 neutral-bluish-50，选中行是 neutral-bluish-100。

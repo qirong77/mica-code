@@ -5,7 +5,6 @@ const cases = [
   ['./ChatFind.jsx', 3],
   ['./GitComparePanel.jsx', 9],
   ['./FilesView.jsx', 9],
-  ['./BtwDrawer.jsx', 5],
   ['./FileSidePanels.jsx', 4],
   ['./EditorTerminal.jsx', 3],
   ['./chat-modal.jsx', 2],

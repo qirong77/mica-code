@@ -8,19 +8,17 @@ function fixture() {
   const request = mock(async (target, method, params) =>
     target ? { ok: true, result: { method, params } } : { ok: false, error: 'offline' }
   )
-  const ensureBtwRun = mock(() => ({ run }))
   const ensureCapabilityRun = mock(() => ({ run }))
   registerChatHostIpc(
     { handle: (key, fn) => handlers.set(key, fn) },
     {
       runs: new Map([['node', run]]),
       request,
-      ensureBtwRun,
       ensureCapabilityRun
     }
   )
   const invoke = (name, payload) => handlers.get(`chat:${name}`)(event, payload)
-  return { invoke, request, ensureBtwRun, ensureCapabilityRun, run, event }
+  return { invoke, request, ensureCapabilityRun, run, event }
 }
 
 it('only forwards input signals to a writable host', async () => {
@@ -85,15 +83,3 @@ it('opens a session host after validation and only uses the requested role for c
   expect(ensureCapabilityRun.mock.lastCall[2].role).toBe('reviewer')
 })
 
-it('lists and closes offline BTW threads without starting a host and preserves command failures', async () => {
-  const { invoke, ensureBtwRun } = fixture()
-  expect(await invoke('btw-threads', { id: 'missing' })).toEqual({ ok: true, threads: [] })
-  expect(await invoke('btw-close', { id: 'missing' })).toEqual({ ok: true })
-  expect(ensureBtwRun).not.toHaveBeenCalled()
-  expect(await invoke('btw-recall', { id: 'node', threadId: 42 })).toEqual({
-    ok: true,
-    result: { method: 'mica/btw/recall', params: { threadId: '' } }
-  })
-  ensureBtwRun.mockReturnValue({ error: 'busy' })
-  expect(await invoke('btw-interrupt', { id: 'node' })).toEqual({ ok: false, error: 'busy' })
-})

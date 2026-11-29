@@ -6,8 +6,8 @@ import { formatLogElapsed, toolCallText, toolDurationMs } from './chat-tool-disp
 /**
  * 「一个 mica 运行实例正在做什么」的那几行——思考、工具调用。
  *
- * 单独成文件是因为它有两个消费者：主对话的回合日志（`TurnLogDock`）与 By The Way 抽屉
- * （btw 也是一个运行实例，跑工具的样子就该和主对话一模一样）。抽屉不能 import
+ * 单独成文件是因为它有两个消费者：主对话的回合日志（`TurnLogDock`）与插件面板
+ * （任何运行实例跑工具的样子都该和主对话一模一样）。调用方不能 import
  * `ChatView.jsx`（那是循环依赖），所以这些展示件必须抽出来，而不是各写一份。
  *
  * 两条硬约束：
@@ -15,9 +15,9 @@ import { formatLogElapsed, toolCallText, toolDurationMs } from './chat-tool-disp
  *   终端那边（`mica-ui/agentTurnLogItems.tsx`）同一套规则。
  * - 思考照旧整段折行（它不是日志行，是这一轮想了什么）；工具行想看详情就点开，
  *   完整入参/输出在 `chat-tool-detail.jsx` 的弹窗里，`onOpen` 由调用方决定弹哪个
- *   （主对话与 btw 各持一份状态，避免互相干扰）。
+ *   （每个消费者各持一份状态，避免互相干扰）。
  *
- * 只用 `.chat-turn-log-*` 那套类，容器（`.chat-turn-log` / `.chat-btw-activity`）由调用方给。
+ * 只用 `.chat-turn-log-*` 那套类，容器（`.chat-turn-log`）由调用方给。
  */
 
 /** 工具行文案：多行命令先收成一行，超长部分交给 CSS 的 text-overflow。 */

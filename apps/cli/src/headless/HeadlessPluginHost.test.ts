@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import mitt from 'mitt';
@@ -38,7 +38,7 @@ function mockAgent(overrides: Record<string, unknown> = {}): AgentRuntime {
     abort: () => {},
     preserveAbortedTurn: () => true,
     promptSections: new micaPlugin.PluginPromptSections(),
-    // 官方插件在渲染提示词段落时读自己的会话状态（memory 就这么做）。
+    // 官方插件在渲染提示词段落时读自己的会话状态。
     getPluginState: () => undefined,
     setPluginState: () => {},
     clearPluginState: () => {},
@@ -54,7 +54,7 @@ function mockSessionController(saveSpy: ReturnType<typeof vi.fn>): SessionContro
     getCurrentDisplayTitle: () => 'headless test session',
     getCurrentTitleSource: () => 'derived',
     // describe() 会读它：桩缺了这个方法，插件 setup 里的 describe() 直接抛，
-    // 整批插件注册中断（表现为「memory 工具不见了」）。
+    // 整批插件注册中断。
     getParentSessionId: () => null,
     getConversationMessages: () => [],
     saveCurrent: saveSpy,
@@ -147,40 +147,6 @@ describe('HeadlessPluginHost (headless === TUI plugin surface)', () => {
     // session_info / session_compact were removed: the model must not see them again.
     expect(names).not.toContain('session_info');
     await host.dispose();
-  });
-
-  it('loads the memory plugin: `memory` tool plus a session-scoped prompt section', async () => {
-    // 自带的 MICA_HOME：不读用户真实的 ~/.mica/memory，内容也由这条用例决定。
-    const home = mkdtempSync(join(tmpdir(), 'mica-memory-host-'));
-    vi.stubEnv('MICA_HOME', home);
-    mkdirSync(join(home, 'memory'), { recursive: true });
-    writeFileSync(join(home, 'memory', 'PROFILE.md'), '用户偏好中文\n', 'utf-8');
-    try {
-      const { agent, host } = await mount();
-      expect(toolNames()).toContain('memory');
-      // 段落按会话读盘并冻结；headless 宿主与 TUI 共用同一份能力面。
-      const prompt = agent.promptSections.render();
-      expect(prompt).toContain('### 用户档案');
-      expect(prompt).toContain('用户偏好中文');
-      await host.dispose();
-      expect(agent.promptSections.render()).not.toContain('### 用户档案');
-    } finally {
-      vi.unstubAllEnvs();
-      rmSync(home, { recursive: true, force: true });
-    }
-  });
-
-  it('attributes history recall to Memory and keeps only dynamic host concurrency context', async () => {
-    const { agent, host } = await mount();
-    const prompt = agent.promptSections.render();
-    expect(prompt).toContain('<injection source="plugin" plugin="memory" section="history">');
-    expect(prompt).toContain('# 历史会话');
-    expect(prompt).not.toContain('builtin.command-memory');
-    const sections = agent.promptSections.inspect();
-    expect(sections.filter((section) => section.pluginId === 'builtin.session-autonomy').map((section) => section.sectionId))
-      .toEqual(['concurrency']);
-    await host.dispose();
-    expect(agent.promptSections.render()).not.toContain('# 历史会话');
   });
 
   it('fires turn:before / prompt:build / turn:after in order around a turn', async () => {

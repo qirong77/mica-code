@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, Globe, GripVertical, House, Star } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Globe, GripVertical, House, RotateCw, Star } from 'lucide-react';
 import { ArcoAction, Input } from '@mica-config-ui/web';
 import { compactUrl, filterRecent, isRecentUrl, moveHighlight } from '@packages/mica-web-shared/index.js';
 import { normalizeAddress, persistableAddress, persistableOrigin } from './address.js';
@@ -142,7 +142,7 @@ export function Launcher({ api }) {
   const [error, setError] = useState('');
   const [saveNotice, setSaveNotice] = useState('');
   const [status, setStatus] = useState(null);
-  const available = status?.native !== false && !!web && ['state', 'navigate', 'home', 'back', 'forward', 'subscribe'].every((key) => typeof web[key] === 'function');
+  const available = status?.native !== false && !!web && ['state', 'navigate', 'home', 'back', 'forward', 'reload', 'subscribe'].every((key) => typeof web[key] === 'function');
   const dirty = useRef(false);
   const latest = useRef('');
   const editVersion = useRef(0);
@@ -401,6 +401,7 @@ export function Launcher({ api }) {
       <form className="floatingwindow-toolbar" onSubmit={navigate}>
         <ArcoAction iconOnly title="后退" aria-label="后退" disabled={!available || state.home || !state.canGoBack} onClick={() => void run('back')}><ArrowLeft size={15} /></ArcoAction>
         <ArcoAction iconOnly title="前进" aria-label="前进" disabled={!available || state.home || !state.canGoForward} onClick={() => void run('forward')}><ArrowRight size={15} /></ArcoAction>
+        <ArcoAction iconOnly title="刷新" aria-label="刷新" disabled={!available || state.home} onClick={() => void run('reload')}><RotateCw size={15} /></ArcoAction>
         <ArcoAction iconOnly title="欢迎页" aria-label="欢迎页" disabled={!available || state.home} onClick={() => void run('home')}><House size={15} /></ArcoAction>
         <ArcoAction iconOnly className="floatingwindow-drag" title="拖动窗口" aria-label="拖动窗口"><GripVertical size={15} /></ArcoAction>
         <div className="floatingwindow-address-wrap">

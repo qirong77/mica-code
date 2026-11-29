@@ -96,8 +96,8 @@ export function inspectSystemPrompt(options: BuildSystemPromptOptions = {}): {
 /**
  * skills 索引正文（不含 `<skills>` 包裹）。
  *
- * By The Way 的隔离子代理要拿到与主流程一致的 skills 索引（它替换了系统提示词，
- * 否则模型不知道有哪些 skill 可用），所以这段必须只有一份实现。
+ * 替换了系统提示词的隔离子代理也要拿到与主流程一致的 skills 索引（否则模型不知道
+ * 有哪些 skill 可用），所以这段必须只有一份实现。
  */
 export function formatSkillsIndex(skills: Skill[] = micaSkills.getLoaded()): string {
   return [...skills]

@@ -5,8 +5,8 @@ import { ReasoningRow, ToolActivityRow } from './chat-tool-views'
 import { subagentToolOf } from './chat-task-detail'
 
 /**
- * 回合日志那两行（思考 / 工具调用）现在有三个消费者：主对话、BTW 抽屉、subagent
- * 详情。它们拿到的是三种不同形状的数据（app-server 工具事件、btw 活动、subagent
+ * 回合日志那两行（思考 / 工具调用）现在有多个消费者：主对话、侧栏详情、subagent
+ * 详情。它们拿到的是不同形状的数据（app-server 工具事件、插件活动、subagent
  * 时间线），所以这里盯住「subagent 的步骤转成工具行之后仍然是一条日志行」这件事。
  */
 describe('ToolActivityRow', () => {

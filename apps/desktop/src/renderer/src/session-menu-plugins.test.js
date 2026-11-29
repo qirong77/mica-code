@@ -8,11 +8,11 @@ import {
 } from './session-menu-plugins'
 
 const plugin = (overrides = {}) => ({
-  id: 'session-copy',
-  name: 'Copy Session',
+  id: 'example-copy',
+  name: 'Example Copy',
   icon: 'file-text',
   state: 'enabled',
-  desktopSessionMenu: [{ label: '复制会话 Markdown', action: 'copy' }],
+  desktopSessionMenu: [{ label: '复制会话摘要', action: 'copy' }],
   ...overrides
 })
 
@@ -25,9 +25,9 @@ describe('sessionMenuPluginItems', () => {
     ])
     expect(items).toEqual([
       {
-        action: 'session-menu:session-copy:copy',
-        label: '复制会话 Markdown',
-        pluginId: 'session-copy',
+        action: 'session-menu:example-copy:copy',
+        label: '复制会话摘要',
+        pluginId: 'example-copy',
         pluginAction: 'copy',
         icon: 'file-text'
       }
@@ -44,8 +44,8 @@ describe('sessionMenuPluginItems', () => {
       })
     ])
     expect(items.map((item) => item.action)).toEqual([
-      'session-menu:session-copy:copy',
-      'session-menu:session-copy:copy-plain'
+      'session-menu:example-copy:copy',
+      'session-menu:example-copy:copy-plain'
     ])
   })
 
@@ -122,8 +122,8 @@ describe('parseSessionMenuAction', () => {
       pluginId: 'user.demand-dev',
       pluginAction: 'copy'
     })
-    expect(parseSessionMenuAction('session-menu:session-copy:copy-plain')).toEqual({
-      pluginId: 'session-copy',
+    expect(parseSessionMenuAction('session-menu:example-copy:copy-plain')).toEqual({
+      pluginId: 'example-copy',
       pluginAction: 'copy-plain'
     })
   })
@@ -139,7 +139,7 @@ describe('parseSessionMenuAction', () => {
 })
 
 describe('runSessionMenuPluginAction', () => {
-  const item = { pluginId: 'session-copy', pluginAction: 'copy' }
+  const item = { pluginId: 'example-copy', pluginAction: 'copy' }
   const target = { id: 'tab-1', sessionId: 's-1', cwd: '/tmp/repo' }
 
   test('forwards the action to the host and copies the returned text', async () => {
@@ -158,7 +158,7 @@ describe('runSessionMenuPluginAction', () => {
       }
     })
     expect(calls).toEqual([
-      { id: 'tab-1', pluginId: 'session-copy', action: 'copy', sessionId: 's-1', cwd: '/tmp/repo' }
+      { id: 'tab-1', pluginId: 'example-copy', action: 'copy', sessionId: 's-1', cwd: '/tmp/repo' }
     ])
     expect(copied).toEqual(['# 标题'])
     expect(result).toEqual({ ok: true, message: '已复制 2 条对话' })
@@ -189,7 +189,7 @@ describe('runSessionMenuPluginAction', () => {
     const result = await runSessionMenuPluginAction({
       item,
       target,
-      run: async () => ({ ok: true, copyText: '# 会话', message: '已复制会话 Markdown' }),
+      run: async () => ({ ok: true, copyText: '# 会话', message: '已复制会话摘要' }),
       copy: async () => false
     })
     expect(result).toEqual({ ok: false, message: '复制失败：剪贴板不可用' })

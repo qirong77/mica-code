@@ -47,10 +47,6 @@ export { createForkCommand } from './commands/fork.js';
 export { createNewCommand } from './commands/new.js';
 export { createRenameCommand } from './commands/rename.js';
 export { createResumeCommand, formatResumeSessionTitle } from './commands/resume.js';
-// btw 的纯逻辑单独成文件：headless 的 btw 面板（app-server）与官方插件 `btw`
-// 各自按需从这个子路径取，见那里的说明（插件不能经本入口，那会把 Ink 拖进去）。
-export { buildBtwSystemPrompt, createBtwThread, messagesToTranscript } from './shared/btwThread.js';
-export type { BtwPromptContext, BtwRoleContext, BtwSubagent, BtwThread } from './shared/btwThread.js';
 
 export type {
   ClearIdleAgentsResult,

@@ -292,15 +292,8 @@ describe('session turn lease', () => {
       const lockPath = resolve(SESSION_DIR, '.turn-locks', 'to-delete.lock');
       mkdirSync(resolve(SESSION_DIR, '.turn-locks'), { recursive: true });
       writeFileSync(lockPath, JSON.stringify({ pid: 999_999_999, token: 'stale' }), 'utf-8');
-      const btwPath = resolve(micaHome, 'btw', 'to-delete.json');
-      mkdirSync(resolve(micaHome, 'btw'), { recursive: true });
-      writeFileSync(btwPath, JSON.stringify({ version: 1, threads: [] }), 'utf-8');
-      expect(existsSync(btwPath)).toBe(true);
-
       expect(store.delete('to-delete')).toBe(true);
       expect(existsSync(lockPath)).toBe(false);
-      // By The Way 的线程按会话落盘，删会话必须一起删掉（否则重开同名 id 会捡到幽灵线程）。
-      expect(existsSync(btwPath)).toBe(false);
     } finally {
       rmSync(micaHome, { recursive: true, force: true });
     }
@@ -342,9 +335,6 @@ describe('SessionStore deletion lease', () => {
       if (persisted) store.save(session);
       const lockPath = join(SESSION_DIR, '.turn-locks', `${session.id}.lock`);
       const lock = readFileSync(lockPath, 'utf8');
-      const btwPath = join(micaHome, 'btw', `${session.id}.json`);
-      mkdirSync(join(micaHome, 'btw'), { recursive: true });
-      writeFileSync(btwPath, JSON.stringify({ version: 1, threads: [] }));
       const deleteInAnotherProcess = () =>
         execFileSync(
           'bun',
@@ -363,13 +353,11 @@ describe('SessionStore deletion lease', () => {
       expect(store.load(session.id)).toEqual(persisted ? session : null);
       expect(readFileSync(lockPath, 'utf8')).toBe(lock);
       expect(writer.isHeld()).toBe(true);
-      expect(existsSync(btwPath)).toBe(true);
 
       writer.release();
       expect(deleteInAnotherProcess()).toBe(String(persisted));
       expect(store.load(session.id)).toBeNull();
       expect(existsSync(lockPath)).toBe(false);
-      expect(existsSync(btwPath)).toBe(false);
     } finally {
       rmSync(micaHome, { recursive: true, force: true });
     }

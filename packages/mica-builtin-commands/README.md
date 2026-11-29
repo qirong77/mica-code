@@ -1,12 +1,11 @@
 # mica-builtin-commands
 
-`mica-builtin-commands` 是 Mica Code 的内置命令与宿主扩展包。它定义全部产品命令实现（`commands/`）、运行期插件装配（`plugins/`，含 `command-*.ts`、MCP、message queue、文件 mention、`mica-code-app-notify.ts`、session-autonomy、loop）、启动扩展（`startup/`，validate-config、process-diagnostics、file-plugins、model-effort-context）以及 command host 契约与运行时服务类型。运行期插件与启动扩展统一从本包 `index.ts` 导出。历史会话回查由官方 Memory 插件提供，旧 `setupCommandMemory` 入口不再支持。
+`mica-builtin-commands` 是 Mica Code 的内置命令与宿主扩展包。它定义全部产品命令实现（`commands/`）、运行期插件装配（`plugins/`，含 `command-*.ts`、MCP、message queue、文件 mention、`mica-code-app-notify.ts`、session-autonomy、loop）、启动扩展（`startup/`，validate-config、process-diagnostics、file-plugins、model-effort-context）以及 command host 契约与运行时服务类型。运行期插件与启动扩展统一从本包 `index.ts` 导出。旧 `setupCommandMemory` 入口不再支持。
 
 ## 主要能力
 
-- 提供全部产品内置命令实现：`/cd`、`/clear`、`/compact`、`/config`、`/exit`、`/fork`、`/model`、`/effort`、`/role`、`/capabilities`、`/mcp`、`/skills`、`/status`、`/task`、`/context`、`/new`、`/rename`、`/resume`、`/loop`。`/commit` 由官方插件 `plugins/commit`、`/btw` 由官方插件 `plugins/btw` 提供，不在本包；本包只保留它们共用的 `shared/btwThread.ts`。
-- `/harness-review list|report|assess <id> <状态> <依据>` 由官方插件 `plugins/harness-review` 提供：查看当前工作区运行与整机系统/插件日志旁证的有界摘要、导出完整报告、记录人工评估；运行中可用。机器级旁证不冒充工作区根因，截断/未知覆盖单独说明。
-- `/todo [show|hide|clear]` 由官方插件 `plugins/todo` 提供，运行中可用；`/memory [status|list|review|refresh|path]` 由 `plugins/memory` 提供，运行中不可用。两者均不在本包实现，停用插件后命令消失。
+- 提供全部产品内置命令实现：`/cd`、`/clear`、`/compact`、`/config`、`/exit`、`/fork`、`/model`、`/effort`、`/role`、`/capabilities`、`/mcp`、`/skills`、`/status`、`/task`、`/context`、`/new`、`/rename`、`/resume`、`/loop`。`/commit` 由官方插件 `plugins/commit` 提供，不在本包。
+- `/todo [show|hide|clear]` 由官方插件 `plugins/todo` 提供，运行中可用；不在本包实现，停用插件后命令消失。
 - 通过 `CommandHostService` 支持 `plugins/command-*.ts` 装配层注册全部命令（TUI 与 headless 共用）。
 - 提供命令所需的服务类型与注入入口。
 - 支持带 UI 面板的命令，例如 `model`、`resume`、`mcp`、`skills`、`task`。
@@ -56,10 +55,9 @@ packages/mica-builtin-commands/
   - `commandInput.ts`：列表选择键盘导航。
   - `selectCommand.tsx`：通用选择面板。
   - `configSwitch.ts`：provider/model/effort 切换辅助。
-  - `btwThread.ts`：旁问线程的纯逻辑（对话记录、system prompt 拼装、子代理线程构造），`plugins/btw` 与 desktop「By The Way」抽屉共用。
   - `ScrollableCommandDialog.tsx`：命令面板共用的滚动容器与滚动控制器。
 - `services.ts`：`CommandRuntimeServices` 与相关类型，避免命令直接依赖应用层。
-- `subagentUsage.ts`：helper 子代理（desktop 旁问抽屉 / compact 摘要）的用量记账入口（`recordHelperSubagentUsage`），写进当前会话的 `subagentUsageHistory`；`/btw` 命令的用量由插件线程的宿主记账（`origin: 'plugin'`）。
+- `subagentUsage.ts`：helper 子代理（compact 摘要等）的用量记账入口（`recordHelperSubagentUsage`），写进当前会话的 `subagentUsageHistory`。
 - `commandHost.ts`：向单文件命令插件暴露 active agent、session controller、runtime services 和统一注册函数。
 - `index.ts`：稳定公共导出入口；应用层只应从这里引用。
 

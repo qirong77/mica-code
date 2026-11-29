@@ -76,7 +76,7 @@ export type SubagentUsageOwner = {
 };
 
 export type SubagentUsageTaskMeta = {
-  /** 任务 id；Agent 工具里等于 `task_id`，helper 子代理（commit/btw/compact 摘要）用工具名。 */
+  /** 任务 id；Agent 工具里等于 `task_id`，helper 子代理（commit/compact 摘要等）用工具名。 */
   taskId: string;
   parentTaskId?: string;
   initiatedByCallId?: string;
@@ -89,7 +89,7 @@ export type SubagentUsageTaskMeta = {
   status: SubagentUsageRecord['status'];
   startedAt: string;
   finishedAt?: string;
-  /** 该子代理此前已记账的请求数；复用一个子代理时只记新增部分（如 `/btw -continue`）。 */
+  /** 该子代理此前已记账的请求数；复用一个子代理时只记新增部分。 */
   fromIndex?: number;
 };
 
@@ -110,19 +110,19 @@ export function buildSubagentUsageRecord(
     startedAt: options.startedAt,
     ...(options.finishedAt ? { finishedAt: options.finishedAt } : {}),
     // Deep copy: records outlive the subagent client, whose usageHistory may be
-    // reused by later tasks (e.g. `/btw -continue` keeps one subagent around).
+    // reused by later tasks (a persistent helper subagent keeps one around).
     requests: cloneUsageRecords(options.requests),
     summary: summarizeUsageHistory(options.requests),
   };
 }
 
 /**
- * 把一次 helper 子代理（commit / btw / compact 摘要 等）的模型请求记进 owner 会话的
+ * 把一次 helper 子代理（commit / compact 摘要等）的模型请求记进 owner 会话的
  * `subagentUsageHistory`：这些请求走 `createSubAgent`，其 usageHistory 不会并进 owner 的
  * `usageHistory`（那会污染主上下文的 ctx 与 lastUsage），但确实是本会话产生的开销，
  * 不记账就会从 Stats 里漏掉。
  *
- * `fromIndex` 用于复用的子代理（`/btw -continue`）只记新增请求。返回写入的记录；
+ * `fromIndex` 用于复用的子代理只记新增请求。返回写入的记录；
  * 没有新增请求或没有 owner 时返回 null（不写空记录）。
  */
 export function recordSubagentTaskUsage(

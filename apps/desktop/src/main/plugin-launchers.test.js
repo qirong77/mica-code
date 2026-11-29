@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { EventEmitter } from 'node:events'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createPluginLaunchers } from './plugin-launchers.js'
@@ -19,10 +19,11 @@ function fixture({
   settingsFile,
   settingsValues,
   extraManifests = [],
+  home: existingHome,
   pageUrl = 'http://127.0.0.1:8787/?existing=1'
 } = {}) {
   let shortcutOccupied = occupied
-  const home = mkdtempSync(join(tmpdir(), 'mica-launcher-test-'))
+  const home = existingHome || mkdtempSync(join(tmpdir(), 'mica-launcher-test-'))
   const settingsPath = join(home, 'plugin-settings', 'sample.json')
   if (settingsFile) {
     mkdirSync(join(home, 'plugin-settings'), { recursive: true })
@@ -81,6 +82,9 @@ function fixture({
     }
     getSize() {
       return [720, 480]
+    }
+    getPosition() {
+      return this.position || [0, 0]
     }
     getContentSize() { return this.contentSize || [720, 480] }
     setPosition(x, y) {
@@ -145,7 +149,8 @@ function fixture({
     },
     screen: {
       getCursorScreenPoint: () => ({ x: -500, y: 500 }),
-      getDisplayNearestPoint: () => ({ workArea: { x: -1920, y: 100, width: 1920, height: 1080 } })
+      getDisplayNearestPoint: () => ({ workArea: { x: -1920, y: 100, width: 1920, height: 1080 } }),
+      getAllDisplays: () => [{ workArea: { x: -1920, y: 100, width: 1920, height: 1080 } }]
     },
     pageUrl,
     backgroundColor: () => '#ffffff',
@@ -300,6 +305,42 @@ describe('manifest desktop launchers', () => {
     expect(f.windows[0].position[0]).toBeLessThan(0)
     f.windows[0].emit('blur')
     expect(f.windows[0].visible).toBe(false)
+  })
+
+  test('reopens where the user dragged the window instead of recentring it', async () => {
+    const f = fixture()
+    await f.control('show')
+    const win = f.windows[0]
+    expect(win.position).toEqual([-1320, 300])
+    // 探出屏幕右边缘一点是用户自己的选择，再次显示时不能被拉回去。
+    win.position = [-500, 240]
+    win.emit('moved')
+    await f.control('close')
+    await f.control('show')
+    expect(f.windows).toHaveLength(1)
+    expect(win.position).toEqual([-500, 240])
+  })
+
+  test('a fresh window starts at the position saved by the previous run', async () => {
+    const f = fixture()
+    await f.control('show')
+    f.windows[0].position = [-1100, 260]
+    f.windows[0].emit('moved')
+    expect(JSON.parse(readFileSync(join(f.home, 'launcher-windows.json'), 'utf-8'))).toEqual({ sample: { x: -1100, y: 260 } })
+    const restarted = fixture({ home: f.home })
+    await restarted.control('show')
+    expect(restarted.windows[0].position).toEqual([-1100, 260])
+  })
+
+  test('pulls an unreachable saved position back on screen and survives a broken file', async () => {
+    const f = fixture()
+    writeFileSync(join(f.home, 'launcher-windows.json'), JSON.stringify({ sample: { x: -99999, y: 99999 } }))
+    await f.control('show')
+    expect(f.windows[0].position).toEqual([-1920, 700])
+    const broken = fixture()
+    writeFileSync(join(broken.home, 'launcher-windows.json'), '{not json')
+    await broken.control('show')
+    expect(broken.windows[0].position).toEqual([-1320, 300])
   })
 
   test('reports shortcut conflicts and still permits opening from settings', async () => {

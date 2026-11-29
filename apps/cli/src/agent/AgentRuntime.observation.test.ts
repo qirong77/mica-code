@@ -716,7 +716,7 @@ describe('agent:observe', () => {
 
   it('marks a helper run aborted when its client throws an abort', async () => {
     const { runtime, events } = setup();
-    const child = runtime.createSubAgent({ model: 'sub-model' }, { helper: { kind: 'btw' } }) as TestClient;
+    const child = runtime.createSubAgent({ model: 'sub-model' }, { helper: { kind: 'helper' } }) as TestClient;
     const abort = new Error('aborted');
     abort.name = 'AbortError';
     child.queryImpl = async () => {

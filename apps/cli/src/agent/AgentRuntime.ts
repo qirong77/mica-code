@@ -357,7 +357,7 @@ export class AgentRuntime {
   /**
    * 最近一次真正发给模型的主请求 system prompt。
    *
-   * 只在主 client 的 resolver 里记录（子代理 / BTW 有自己的提示词，不覆盖会话视图），
+   * 只在主 client 的 resolver 里记录（子代理有自己的提示词，不覆盖会话视图），
    * 随快照落盘后界面就能回答「这次请求到底带了什么」。
    */
   private lastSystemPrompt: string | undefined;
@@ -572,7 +572,7 @@ export class AgentRuntime {
 
   /**
    * 让一次「不经过 turn loop」的宿主工作也进观察流：插件经 `ctx.llm` 问模型（起标题、
-   * 写提交说明、整理记忆）走的就是这条。
+   * 写提交说明）走的就是这条。
    *
    * 调用方把 `callbacks` 交给模型客户端（`runModelTextRequest` 的 `onRequestStart` /
    * `onRequestEnd`），并在 `finally` 里调一次 `finish()`：没有 finish 的运行会一直挂在
@@ -788,7 +788,7 @@ export class AgentRuntime {
       },
       overrides,
     );
-    // 会话能力与调用方自己的过滤（子代理类型、BTW 模式）取交集：任何一方说不
+    // 会话能力与调用方自己的过滤（子代理类型）取交集：任何一方说不
     // 可用，工具就不会出现在本轮请求里，也不会被执行。
     const callerFilter = overrides.toolFilter;
     merged.toolFilter = (name) => this.isToolEnabledByCapabilities(name) && (!callerFilter || callerFilter(name));

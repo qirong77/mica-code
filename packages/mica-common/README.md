@@ -51,7 +51,6 @@ import { prepareImageForApi } from '@packages/mica-common/index.js';
 - `loopArgs.ts`：`/loop` 参数解析与间隔上下限，CLI 与桌面端斜杠命令共用同一套写法。
 - `todoState.ts`：待办解析归一化与展示投影的唯一实现，TUI 面板与 desktop 计划 dock 共用；宿主只渲染，不改写模型给的状态。
 - `subagentState.ts`：子代理任务按 `subagent-tasks/<sessionId>/<taskId>.json` 独立原子写入，目录指纹供轮询跳过未变记录；`isStoredSubagentTask` 统一校验记录。旧单文件数组不再支持。
-- `btwState.ts`：By The Way 线程的落盘路径与读写（`$MICA_HOME/btw/<sessionId>.json`），常驻 host 写入与会话删除时的清理共用。
 - `image.ts`：共享图片准备入口 `prepareImageForApi`：识别实际格式和有效尺寸；PNG 先完整解码验证，再按面积平均把长边缩到 1568、无损重编码。够小的 PNG 保留原始字节；16bit 解码降到 8bit，不透明重编码图去掉 alpha。源 PNG 超过 16,777,216 像素在解码前拒绝，损坏 PNG 拒绝；不支持的 PNG 编码变体在尺寸安全时原样透传。JPEG/GIF/WebP 不重编码，WebP 覆盖 VP8/VP8L/VP8X。所有格式最终长边不得超过 8192，否则提示裁剪/分段。MCP 工具与 provider 请求副本共用这份策略。
 - `imagePng.ts`：PNG 解码/编码（非隔行，灰度 / RGB / 灰度+alpha / RGBA 的 8bit 与 16bit，以及任意位深调色板）；在像素分配前检查上限，zlib 解压以声明扫描线字节数为输出上限。`imageResample.ts`：沿两个轴的面积平均降采样，半透明按预乘 alpha 平均。两者不依赖原生图像库。
 - `index.ts`：公共 API 聚合导出。

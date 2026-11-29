@@ -7,7 +7,6 @@ const probe = vi.hoisted(() => ({ warmUp: vi.fn(), disposed: vi.fn() }));
 vi.mock('@packages/mica-official-plugins/index.js', async () => {
   const { parsePluginManifest } = await import('@packages/mica-plugin/PluginManifest.js');
   const { readFileSync } = await import('node:fs');
-  const { default: reviewSetup } = await import('../../../../plugins/harness-review/index.js');
   const { default: videoSetup } = await import('../../../../plugins/video/index.js');
   const manifest = (id: string) => {
     const parsed = parsePluginManifest(
@@ -18,7 +17,20 @@ vi.mock('@packages/mica-official-plugins/index.js', async () => {
   };
   return {
     officialPlugins: [
-      { id: 'harness-review', setup: reviewSetup, manifest: manifest('harness-review') },
+      {
+        id: 'demo-handoff',
+        manifest: {
+          actions: [{ key: 'open-review' }],
+        },
+        setup(ctx: any) {
+          const action = ctx.actions?.register('open-review', (input: { cwd?: string }) =>
+            input.cwd
+              ? { newSession: { prompt: '去复盘', cwd: input.cwd, send: false } }
+              : { message: '无法确定复盘工作区' },
+          );
+          if (action) ctx.onDispose(() => action.dispose());
+        },
+      },
       { id: 'video', setup: videoSetup, manifest: manifest('video') },
       {
         id: 'broken',
@@ -61,15 +73,15 @@ describe('one-shot plugin action host', () => {
   it('opens review for the supplied workspace without starting recording or rebuilding', async () => {
     const root = home();
     const cwd = join(root, 'workspace with spaces');
-    const result = await runPluginAction({ pluginId: 'harness-review', action: 'open-review', cwd });
+    const result = await runPluginAction({ pluginId: 'demo-handoff', action: 'open-review', cwd });
     expect(result).toMatchObject({ ok: true, newSession: { cwd, send: false } });
-    expect(existsSync(join(root, 'plugin-data', 'harness-review', 'state.json'))).toBe(false);
-    expect(existsSync(join(root, 'plugin-health', 'harness-review.json'))).toBe(false);
+    expect(existsSync(join(root, 'plugin-data', 'demo-handoff', 'state.json'))).toBe(false);
+    expect(existsSync(join(root, 'plugin-health', 'demo-handoff.json'))).toBe(false);
   });
 
   it('does not invent a workspace when no context was provided', async () => {
     home();
-    const result = await runPluginAction({ pluginId: 'harness-review', action: 'open-review' });
+    const result = await runPluginAction({ pluginId: 'demo-handoff', action: 'open-review' });
     expect(result.ok).toBe(true);
     expect(result.newSession).toBeUndefined();
     expect(result.message).toBeTruthy();

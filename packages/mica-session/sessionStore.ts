@@ -13,7 +13,6 @@ import {
 import type { Message } from '@earendil-works/pi-ai';
 import { basename, resolve } from 'node:path';
 import { resolveMicaHome } from '@packages/mica-config/brand.js';
-import { deleteBtwState } from '@packages/mica-common/btwState.js';
 import { stripMediaPlaceholders } from '@packages/mica-common/promptText.js';
 import { PI_MESSAGE_FORMAT, PI_MESSAGE_FORMAT_ERROR } from '@packages/mica-common/messageFormat.js';
 import { readHeadString, readSessionFileHead } from './sessionFileHead.js';
@@ -376,8 +375,6 @@ export class SessionStore implements SessionStoreLike {
     try {
       const path = sessionPath(safeId);
       if (!existsSync(path)) {
-        // 会话文件已经没了，但它的 btw 线程可能还在（另一进程删的会话）。
-        deleteBtwState(safeId);
         return false;
       }
       rmSync(path, { force: true });
@@ -386,8 +383,6 @@ export class SessionStore implements SessionStoreLike {
       } catch {
         // best-effort metadata index; a rebuild reconciles it on the next list.
       }
-      // By The Way threads belong to the session too（$MICA_HOME/btw/<id>.json）。
-      deleteBtwState(safeId);
       return true;
     } finally {
       lease.release();

@@ -421,141 +421,6 @@ export type MicaTurnRetrying = {
 };
 
 /**
- * Mica extension notification: By The Way（btw）线程的快照。
- *
- * CLI 里 btw 是 `/btw <问题>` 命令——一个隔离子代理，拿主流程的对话记录当背景回答
- * 问题，不写回主流程、不进主请求上下文，主流程运行中也能问；`/btw -continue` 复用
- * 同一个子代理追问。桌面端的等价物是输入条上的一个面板：面板里连续追问就是
- * `-continue`，所以「一条线程」在两边是同一个东西（那唯一的子代理活在 host 进程里）。
- *
- * 回答要发一次模型请求，可能几十秒，而 host 的请求处理是逐行 await 的：同步等一个
- * btw 会把 `turn/interrupt`、`turn/steer`、`mica/queue/recall` 堵在它后面——主流程
- * 运行中恰恰最需要它们。所以 `mica/btw/ask` 只收下问题就返回，答案经这里推回：
- *
- * btw 就是一个 mica 运行实例（隔离子代理跑同一套 agent 循环），所以它不是「问完再出
- * 结果」：思考、工具调用、正文都按 delta **流式**推回（host 侧按 ~80ms 合并一次），
- * 抽屉里看到的就是主对话那套实时渲染。也就是说这条通知是高频的，而且**每次推的仍是
- * 整份快照**（客户端整体替换，不做增量合并）。
- *
- * 与主对话的回合日志同款：思考与工具行**只描述正在发生的那一轮**——新问题开始时
- * 上一条的 `thinking`/`tools` 会被清掉（回答留在 `answer` 里），所以快照不会随轮次
- * 线性变大；每条字段还有各自的上限（host 侧截断）。
- *
- * - 与任务快照同样是「整份快照」推送（客户端整体替换），不是增量；
- * - 与任务快照一样**不进 turn 事件缓冲**：btw 不属于任何 turn，回答可能要好几个
- *   turn 之后才到，走事件缓冲只会把 text/step_finish 这类真事件挤掉。
- */
-export const MICA_BTW_NOTIFICATIONS = {
-  updated: 'mica/btw/updated',
-} as const;
-
-export type MicaBtwEntry = {
-  id: string;
-  question: string;
-  /**
-   * `aborted`：用户主动停止（面板的停止按钮）。
-   *
-   * 与 `error` 分开是有意义的：中断不是失败，界面上不该显示成一次报错；
-   * 已经流出来的那段正文仍然是这一问的答案（见下面的 `answer`）。
-   */
-  status: 'running' | 'completed' | 'error' | 'aborted';
-  /**
-   * 回答正文。`status === 'completed'` 时是最终答案；还在跑时是**已经流出的那一部分**
-   * （面板据此像主对话一样逐字渲染，而不是干等一次请求结束）。
-   */
-  answer?: string;
-  /**
-   * 思考过程（`running` 或刚完成的那一条才有，见下面的「日志只描述当前一轮」）。
-   *
-   * 与主对话的回合日志同款：它是**流式**的，也是**有界的**（host 侧按字符数截断尾部）。
-   */
-  thinking?: string;
-  /** 这一轮回答里已经发生的工具调用（同上有界、只属于当前一轮）。 */
-  tools?: MicaBtwToolCall[];
-  /** 失败原因（`status === 'error'` 时才有）。 */
-  error?: string;
-  startedAt: string;
-  finishedAt?: string | null;
-};
-
-/**
- * By The Way 里的一次工具调用。
- *
- * 字段与桌面端回合日志里那份工具行（`chat-tool-display.js` 的 `toolCallText`/`toolOutput`）
- * 一一对应，所以抽屉可以直接用同一套组件渲染——btw 是一个 mica 运行实例，它跑工具的样子
- * 就该和主对话里一模一样。
- */
-export type MicaBtwToolCall = {
-  /** 工具调用 id（host 侧用来把「开始」与「结果」两个回调对上）。 */
-  id: string;
-  /** 工具名（`read_file` 等）。 */
-  tool: string;
-  /** 已经解析好的入参；解析失败时是 `{ value: 原始文本 }`。 */
-  input?: unknown;
-  /** app-server 给的展示文案（带工具语义），缺失时渲染层回退到「工具名 + 摘要」。 */
-  displayText?: string | null;
-  status: 'running' | 'completed';
-  /** 工具结果（host 侧按字符数截断）。 */
-  output?: string;
-  startedAt: string;
-  finishedAt?: string | null;
-};
-
-/** 一整条 btw 线程（问答 + 线程 id）。 */
-export type MicaBtwThread = {
-  /** 线程 id。`newThread` 重置后换一个，客户端据此丢弃上一串问答。 */
-  id: string;
-  /** 有界：只保留最近若干条（host 侧裁剪），顺序即时间顺序。 */
-  entries: MicaBtwEntry[];
-  /**
-   * 这条线程自己的模型与上下文占用（子代理是独立的一次运行，与主对话的
-   * `meta`/`tokenUsage` 没有关系，所以必须单独带一份）。
-   *
-   * 没有线程（还没问过）时缺省。
-   */
-  context?: MicaBtwContext;
-  /**
-   * 排队等这一条答完的问题（见 `MicaBtwAskParams.queue`）。
-   *
-   * 只有一格：面板据此显示「排队中」，答完自动接上、撤回后字段消失。
-   */
-  pendingQuestion?: string;
-};
-
-/**
- * By The Way 线程的上下文占用。
- *
- * 口径与主对话状态栏一致：`tokens` 是**最近一次请求的上下文占用**
- * （`lastUsage.inputTokens`），而不是累计值——累计值会随轮次线性上涨，看不出
- * 「这一条线程还有多少余量」。压缩之后到下一次请求之前，`tokens` 换成压缩的估算值
- * 并置 `estimated: true`（否则界面会一直停在压缩前那个数字）。
- */
-export type MicaBtwContext = {
-  model?: string;
-  effort?: string;
-  providerId?: string;
-  /** 最近一次请求的上下文占用（压缩后未再请求时是估算值）。 */
-  tokens?: number;
-  /** `tokens` 是不是压缩后的估算（还没被真实请求刷新）。 */
-  estimated?: boolean;
-  /** 最近一次请求里命中的缓存前缀 token 数。 */
-  cachedTokens?: number;
-  /** 模型的上下文窗口。 */
-  contextWindowSize?: number;
-  /** 本线程累计请求数。 */
-  requests: number;
-  /** 本线程累计 input/output token（用于提示「这条线程一共花了多少」）。 */
-  totalInputTokens: number;
-  totalOutputTokens: number;
-};
-
-/** `MICA_BTW_NOTIFICATIONS.updated` 的 payload。 */
-export type MicaBtwThreadUpdated = MicaBtwThread & {
-  /** 会话 id（其余 Mica 通知同款字段），客户端据此把线程归到对应会话。 */
-  threadId?: string;
-};
-
-/**
  * Mica extension requests (client -> host). The Codex protocol has no request
  * for these, so the desktop app needs Mica-specific ones:
  *
@@ -572,19 +437,10 @@ export type MicaBtwThreadUpdated = MicaBtwThread & {
  *   (prompt, streamed timeline, result, usage) live in the host's
  *   `SubagentTaskManager` and are never persisted, so the desktop's detail modal
  *   reads them from the host.
- * - `mica/btw/ask`: By The Way（CLI 的 `/btw`）。收下问题立刻返回，答案走
- *   `MICA_BTW_NOTIFICATIONS.updated`——见那里的说明（同步等会把 interrupt/steer
- *   一起堵住）。
  * - `mica/session/rename`: the resident host owns the session file and writes it
  *   from its in-memory snapshot, so renaming while a turn runs (or while the host
  *   is merely idle but still alive) has to go through it — a client-side
  *   read-modify-write would be overwritten by the host's next save.
- * - `mica/btw/compact`: the By The Way thread is a reusable subagent living in the
- *   host, so its own history can only be shrunk there. Local only (`toolResultsOnly`
- *   semantics): no model request, no round dropped, repeatable.
- * - `mica/btw/threads` / `mica/btw/close`: the drawer's tabs are host-side threads
- *   (each with its own subagent), so listing them after a reload and closing one can
- *   only go through the host.
  *
  * Codex clients never send them; the host answers unknown methods with
  * method-not-found, so a Codex driver is unaffected.
@@ -622,20 +478,6 @@ export const MICA_METHODS = {
   subagentTaskDetail: 'mica/subagentTasks/detail',
   killSubagentTask: 'mica/subagentTasks/kill',
   restartSubagentTask: 'mica/subagentTasks/restart',
-  btwAsk: 'mica/btw/ask',
-  btwCompact: 'mica/btw/compact',
-  /**
-   * 停止正在回答的那一问（面板输入条的停止按钮）。
-   *
-   * 与 `btwAsk` 一样是**能打断的请求**：主流程在跑也要能调，所以 handler 不能等回答结束。
-   */
-  btwInterrupt: 'mica/btw/interrupt',
-  /** Take the queued question back out of the slot (the drawer's queue ✕). */
-  btwRecall: 'mica/btw/recall',
-  /** List the session's By The Way threads (one per drawer tab) with their transcripts. */
-  btwThreads: 'mica/btw/threads',
-  /** Close one By The Way thread (the drawer's tab ✕). Refused while it is answering. */
-  btwClose: 'mica/btw/close',
   renameSession: 'mica/session/rename',
   /**
    * 切换本会话的工作目录（页面右下角那个项目路径）。宿主自己 `process.chdir` 并按新
@@ -705,28 +547,6 @@ export const MICA_METHODS = {
    */
   pluginSessionMenuRun: 'mica/sessionMenu/run',
 } as const;
-
-export type MicaBtwAskParams = {
-  /**
-   * 问题。留空表示「只建这条线程」——面板点 `+` 开一个新 tab 时会把 id 先拿到手，
-   * 上下文要等第一次提问才取（这样空 tab 不会被算成一次问答）。
-   */
-  question?: string;
-  /**
-   * 要续问的线程（同一个 tab 里追问 = CLI 的 `/btw -continue`）。
-   *
-   * 不传就是**新开一条线程**（面板上的 `+`）。带了但 host 里没有这条（重启过、
-   * 或者已经被淘汰）时按同一个 id 重建，客户端不必自己处理「线程丢了」。
-   */
-  threadId?: string;
-  /**
-   * 这条线程还在回答时排队等它答完（面板回答期间按 Enter/Tab）。
-   *
-   * 不带它就是「在跑就拒绝」：btw 复用同一个子代理，消息数组不是并发安全的，
-   * 所以只有单槽位排队这一条路，不会并发开两次提问。
-   */
-  queue?: boolean;
-};
 
 export type MicaEditMessageParams = {
   /** Original text of the message being edited (matched against user messages). */

@@ -92,7 +92,7 @@ export type PluginManifest = {
    */
   settings: PluginSettingField[];
   /**
-   * 插件要自己调模型时的声明（起标题、写提交说明、整理记忆）。
+   * 插件要自己调模型时的声明（起标题、写提交说明）。
    *
    * 四个配置字段已经展开进 `settings`（`group: 'llm'`），这里只留声明本身：页面用它
    * 生成面板标题、说明、是否允许「跟随主配置」，插件用 `ctx.llm` 拿到解析好的配置。

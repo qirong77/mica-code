@@ -7,13 +7,13 @@ import { IconX } from '@tabler/icons-react'
  * 当前打开的弹窗（后打开的在栈顶）。
  *
  * Esc 只关栈顶那一层：套一层的详情弹窗（会话设置 → 能力详情）以前各自监听 window，
- * 一次 Esc 会把两层一起关掉。BTW 抽屉的 capture 监听也据此判断是否让位。
+ * 一次 Esc 会把两层一起关掉。外层的 capture 监听也据此判断是否让位。
  */
 const modalStack = []
 const ModalParent = createContext(null)
 const getModalContainer = () => document.body
 
-/** 有弹窗打开时，外层容器（BTW 抽屉）的 Esc 要让位给栈顶弹窗。 */
+/** 有弹窗打开时，外层容器的 Esc 要让位给栈顶弹窗。 */
 export function isModalOpen() {
   return modalStack.length > 0
 }
@@ -57,7 +57,7 @@ export function registerModal(entry, target = window, ownerDocument = document) 
  * 看起来像四个产品。这里收成一套：head 固定（标题 + 副标题 + 动作 + 关闭），meta 行固定，
  * body 是唯一滚动层。
  *
- * 走 portal 挂到 body：调用方可能在回合日志、BTW 抽屉这些自带 overflow 的容器里，
+ * 走 portal 挂到 body：调用方可能在回合日志这类自带 overflow 的容器里，
  * 留在原地会被裁掉或跟着容器滚动。
  */
 export function ModalShell({

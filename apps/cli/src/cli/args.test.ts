@@ -160,8 +160,8 @@ describe('parseCliArgs', () => {
     expect(
       parseCliArgs([
         'plugin-action',
-        '--plugin=harness-review',
-        '--action=open-review',
+        '--plugin=video',
+        '--action=check',
         '--dir',
         '/project with spaces',
       ]),

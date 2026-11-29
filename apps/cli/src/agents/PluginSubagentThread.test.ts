@@ -6,7 +6,7 @@ import { createPluginThread } from './PluginSubagentThread.js';
 
 /**
  * 旁问线程的宿主机制：建子代理时的工具边界、每次提问只记新增用量、以及「一次只答
- * 一个问题」这条不变量。插件侧（`/btw` 怎么问、怎么显示）不在这里测。
+ * 一个问题」这条不变量。插件侧怎么问、怎么显示不在这里测。
  */
 
 describe('createPluginThread', () => {
@@ -16,9 +16,9 @@ describe('createPluginThread', () => {
     try {
       createPluginThread({
         owner: harness.owner,
-        pluginId: 'btw',
+        pluginId: 'demo',
         threadId: '1',
-        options: { type: 'btw', systemPrompt: '你是旁问', description: '问题' },
+        options: { type: 'demo', systemPrompt: '你是旁问', description: '问题' },
       });
 
       const options = harness.createSubAgent.mock.calls[0]?.[0] as {
@@ -42,9 +42,9 @@ describe('createPluginThread', () => {
     const harness = makeHarness();
     createPluginThread({
       owner: harness.owner,
-      pluginId: 'btw',
+      pluginId: 'demo',
       threadId: '1',
-      options: { type: 'btw', systemPrompt: 'p', tools: false, allowedTools: ['read_file'], model: 'other-model' },
+      options: { type: 'demo', systemPrompt: 'p', tools: false, allowedTools: ['read_file'], model: 'other-model' },
     });
 
     const options = harness.createSubAgent.mock.calls[0]?.[0] as {
@@ -62,9 +62,9 @@ describe('createPluginThread', () => {
     const harness = makeHarness();
     const thread = createPluginThread({
       owner: harness.owner,
-      pluginId: 'btw',
+      pluginId: 'demo',
       threadId: '1',
-      options: { type: 'btw', systemPrompt: 'p' },
+      options: { type: 'demo', systemPrompt: 'p' },
     });
     const onText = vi.fn();
 
@@ -82,9 +82,9 @@ describe('createPluginThread', () => {
     const persistUsage = vi.fn();
     const thread = createPluginThread({
       owner: harness.owner,
-      pluginId: 'btw',
+      pluginId: 'demo',
       threadId: '7',
-      options: { type: 'btw', systemPrompt: 'p', description: '默认描述' },
+      options: { type: 'demo', systemPrompt: 'p', description: '默认描述' },
       persistUsage,
     });
 
@@ -103,10 +103,10 @@ describe('createPluginThread', () => {
       status: string;
       requests: Array<{ requestIndex: number }>;
     };
-    expect(first.taskId).toBe('plugin:btw:thread:7');
+    expect(first.taskId).toBe('plugin:demo:thread:7');
     expect(first.origin).toBe('plugin');
-    expect(first.pluginId).toBe('btw');
-    expect(first.subagentType).toBe('btw');
+    expect(first.pluginId).toBe('demo');
+    expect(first.subagentType).toBe('demo');
     expect(first.description).toBe('默认描述');
     expect(first.status).toBe('completed');
     expect(first.requests.map((request) => request.requestIndex)).toEqual([1]);
@@ -125,9 +125,9 @@ describe('createPluginThread', () => {
     const harness = makeHarness();
     const thread = createPluginThread({
       owner: harness.owner,
-      pluginId: 'btw',
+      pluginId: 'demo',
       threadId: '1',
-      options: { type: 'btw', systemPrompt: 'p' },
+      options: { type: 'demo', systemPrompt: 'p' },
     });
 
     await thread.ask('具体问题', { description: '具体问题' });
@@ -144,9 +144,9 @@ describe('createPluginThread', () => {
     });
     const thread = createPluginThread({
       owner: harness.owner,
-      pluginId: 'btw',
+      pluginId: 'demo',
       threadId: '1',
-      options: { type: 'btw', systemPrompt: 'p' },
+      options: { type: 'demo', systemPrompt: 'p' },
     });
 
     await expect(thread.ask('问题')).rejects.toThrow('boom');
@@ -165,9 +165,9 @@ describe('createPluginThread', () => {
     );
     const thread = createPluginThread({
       owner: harness.owner,
-      pluginId: 'btw',
+      pluginId: 'demo',
       threadId: '1',
-      options: { type: 'btw', systemPrompt: 'p' },
+      options: { type: 'demo', systemPrompt: 'p' },
     });
 
     const first = thread.ask('第一问');
@@ -180,9 +180,9 @@ describe('createPluginThread', () => {
     const harness = makeHarness();
     const thread = createPluginThread({
       owner: harness.owner,
-      pluginId: 'btw',
+      pluginId: 'demo',
       threadId: '1',
-      options: { type: 'btw', systemPrompt: 'p' },
+      options: { type: 'demo', systemPrompt: 'p' },
     });
 
     await expect(thread.ask('   ')).rejects.toThrow('问题不能为空');
@@ -203,9 +203,9 @@ describe('createPluginThread', () => {
     );
     const thread = createPluginThread({
       owner: harness.owner,
-      pluginId: 'btw',
+      pluginId: 'demo',
       threadId: '1',
-      options: { type: 'btw', systemPrompt: 'p' },
+      options: { type: 'demo', systemPrompt: 'p' },
     });
 
     const pending = thread.ask('问题');
@@ -219,7 +219,7 @@ describe('createPluginThread', () => {
 function registerOwnerOnlyTool(): MicaTool {
   class OwnerOnlyTool extends MicaTool {
     constructor() {
-      super('btw_thread_owner_only', 'test', { type: 'object', properties: {} }, { readOnly: true });
+      super('thread_owner_only', 'test', { type: 'object', properties: {} }, { readOnly: true });
     }
 
     async execute() {

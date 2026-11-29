@@ -32,7 +32,6 @@ import {
   IconInfoCircle,
   IconLoader2,
   IconClock,
-  IconMessageChatbot,
   IconPaperclip,
   IconPhoto,
   IconPlus,
@@ -118,7 +117,6 @@ import { applyTurnTimingEvent, createTurnTimingState, summarizeTurnTiming } from
 import { CodeView } from './CodeView'
 import { DigestNotice, DigestNoticeContent } from './DigestNotice'
 import { restoreChatNotices, upsertChatNotice } from './chat-notices'
-import { newlyAnsweredBtwEntries } from './btw-thread'
 import { canCollapseMessage, measureChatCollapse } from './chat-collapse'
 import { useChatTooltip } from './chat-hover-tooltip'
 import { displayedModelId, selectedModelEntry } from './chat-model-identity'
@@ -140,16 +138,6 @@ function formatTokens(value) {
  * 输入框每变一次就发一次请求，打一行字就是十几次往返。
  */
 const INPUT_ACTIVITY_INTERVAL_MS = 2000
-
-/**
- * By The Way 草稿的键：`节点:线程`。
- *
- * 一个节点可以有多个 tab，每个 tab 都是另一条对话，所以半句话必须按 tab 分开存
- * （只按节点存的话，切个 tab 就把没发出去的问题带到别人嘴里去了）。
- */
-function btwDraftKey(nodeId, threadId) {
-  return `${nodeId || ''}:${threadId || ''}`
-}
 
 /** 补全浮层的空态文案：加载中 / 失败 / 没有匹配（文件侧与 CLI 的措辞一致）。 */
 function completionEmptyText(kind, loading, failed, filter) {
@@ -173,7 +161,6 @@ import {
   slashCompletionOptions
 } from './chat-completions'
 import ComposerCompletionPalette from './ComposerCompletionPalette'
-import { BtwDrawer } from './BtwDrawer'
 import { PluginPanels, PluginQuickBar } from './PluginPanels'
 import { applyPanelResult, usePluginPanels } from './plugin-panels'
 import { queuePluginLaunch, subscribePluginLaunch, takePluginLaunch } from './plugin-launch'
@@ -213,7 +200,7 @@ import {
 } from './chat-turn-log-state'
 import { mergeRecalledDraft, resolveQueueRecall } from './chat-recall'
 import { uid } from './workspace'
-import { setUiState, setUiStateEntries, subscribeUiState, uiStateKeys, useSharedState, useUiStateValue } from './ui-state'
+import { setUiStateEntries, subscribeUiState, uiStateKeys, useSharedState } from './ui-state'
 import {
   findQuoteBlocks,
   quoteIntoDraft,
@@ -2656,7 +2643,7 @@ function readTranscriptSelection() {
 }
 
 /** 选中对话文字后浮在选区上方的操作条，替代右键菜单里的「引用」。 */
-function ChatSelectionBar({ bar, onQuote, onAskBtw, canAskBtw = true, onCopy, copied }) {
+function ChatSelectionBar({ bar, onQuote, onCopy, copied }) {
   const ref = useRef(null)
   const [pos, setPos] = useState({ left: bar.x, top: bar.y })
   useLayoutEffect(() => {
@@ -2683,18 +2670,6 @@ function ChatSelectionBar({ bar, onQuote, onAskBtw, canAskBtw = true, onCopy, co
         onClick={onQuote}
       >
         引用
-      </ArcoAction>
-      {/* 选中的这段字正好想问一句时，不必先引用到主输入框再回头开抽屉：直接开抽屉、
-          把这段字作为引用块带进去。btw 的意义就是「顺手问一句」。 */}
-      <ArcoAction
-        type="button"
-        className="chat-selection-bar-btn"
-        title="用选中的这段字向 By The Way 提问"
-        disabled={!canAskBtw}
-        onMouseDown={(event) => event.preventDefault()}
-        onClick={onAskBtw}
-      >
-        问 btw
       </ArcoAction>
       <ArcoAction
         type="button"
@@ -3577,7 +3552,7 @@ const scrollCache = new Map()
 
 /**
  * 重放时会往消息列表上「追加」的事件类型：重放它们必须从磁盘历史重建，否则会与本轮
- * 已渲染的内容重复。其余事件（用量、后台任务/subagent/等待/btw 快照）是整体替换语义，
+ * 已渲染的内容重复。其余事件（用量、后台任务/subagent/等待 快照）是整体替换语义，
  * 可以安全地叠加在已有的 transcript 之上。
  */
 const ACCUMULATING_EVENT_TYPES = new Set([
@@ -3809,93 +3784,6 @@ export function ChatView({
   // 输入框右侧齿轮点开的「会话设置」弹窗。存当前分类（能力 / 压缩 / 定时任务），
   // null 表示关闭；三块开关都落在会话快照，不落到应用设置。
   const [settingsSection, setSettingsSection] = useState(null)
-  // By The Way（CLI 的 /btw）：线程活在 app-server 里，这里只存投影。
-  // 一个会话可以有多个 tab（= 多条线程），按线程 id 存各自的快照；`btwActiveId` 是当前
-  // 显示的那一个。快照整份替换，所以这里只需要一张 id → thread 的表。
-  const [btwThreads, setBtwThreads] = useState({})
-  const [btwActiveId, setBtwActiveId] = useState('')
-  const btwThread = btwThreads[btwActiveId] || { id: btwActiveId, entries: [] }
-  const btwOpenKey = node?.sessionId ? `btwOpen:${node.sessionId}` : ''
-  const btwOpen = useUiStateValue(btwOpenKey, false) === true
-  const setBtwOpen = useCallback((open) => {
-    if (btwOpenKey) setUiState(btwOpenKey, open ? true : null)
-  }, [btwOpenKey])
-  const [btwDraft, setBtwDraft] = useState('')
-  const [btwSending, setBtwSending] = useState(false)
-  const [btwCompacting, setBtwCompacting] = useState(false)
-  /**
-   * 抽屉关着时有新回答落地：入口按钮上留一个点。
-   *
-   * 抽屉是后台能力（可以在主流程跑的时候问、也可以关了继续等），回答到达时**不**抢焦点
-   * 也不弹窗，但总得让人看得见——只靠对话里那条 notice 的话，滚上去就找不着了。
-   */
-  const [btwUnread, setBtwUnread] = useState(false)
-  /**
-   * 抽屉自己的提示（业务性失败：线程满了、host 不在、压缩不了…）。
-   *
-   * 抽屉开着时这些话必须出现在抽屉里：写到主对话的 notice 会落在抽屉背后，用户看到
-   * 的只是「点了没反应」。
-   */
-  const [btwNotice, setBtwNotice] = useState(null)
-  // 上一次渲染的线程快照（在 applyBtwThread 里比较「刚回答完的那一条」），
-  // 面板关着时补一条提示用；同时兼作「回答到达」的去重依据。
-  const btwThreadsRef = useRef({})
-  const btwActiveIdRef = useRef('')
-  btwActiveIdRef.current = btwActiveId
-  // 还没发出去的 By The Way 问题：按 `节点:线程` 存，切走再回来仍在（与主输入框的
-  // drafts 同款，但多一维——每个 tab 有自己半句话）。
-  const btwDraftsRef = useRef(new Map())
-  const btwOpenRef = useRef(false)
-  btwOpenRef.current = btwOpen
-
-  /**
-   * 打开抽屉时向 host 要一次 tab 清单。
-   *
-   * 线程活在 host 里（并落盘到 `$MICA_HOME/btw/<sessionId>.json`），所以页面刷新、
-   * 换个窗口打开、甚至关掉 app 再打开，抽屉里该有哪些 tab 都只能问 host。这里只在
-   * 「打开抽屉」时问一次：没打开时不需要为它起 host，也不需要维护一份可能过期的表。
-   */
-  useEffect(() => {
-    if (!btwOpen || !nodeIdRef.current) return undefined
-    let cancelled = false
-    const targetNodeId = nodeIdRef.current
-    void (async () => {
-      try {
-        const res = await window.mica.chat.btwThreads(targetNodeId, node?.sessionId || '')
-        if (cancelled || nodeIdRef.current !== targetNodeId) return
-        const list = Array.isArray(res?.threads) ? res.threads : []
-        if (list.length === 0) return
-        const table = {}
-        for (const thread of list) {
-          if (!thread?.id) continue
-          table[thread.id] = {
-            id: thread.id,
-            entries: Array.isArray(thread.entries) ? thread.entries : [],
-            ...(thread.context ? { context: thread.context } : {})
-          }
-        }
-        if (Object.keys(table).length === 0) return
-        // host 是权威的：整表替换（未回答完的 tab 在重开后会以 running 条目出现，
-        // 后续快照照常覆盖），但保留客户端认识的 tab 顺序感——这里以 host 顺序为准。
-        btwThreadsRef.current = table
-        setBtwThreads(table)
-        if (!btwActiveIdRef.current || !table[btwActiveIdRef.current]) {
-          const fallback = list[list.length - 1]?.id || ''
-          btwActiveIdRef.current = fallback
-          setBtwActiveId(fallback)
-          setBtwDraft(btwDraftsRef.current.get(btwDraftKey(targetNodeId, fallback)) || '')
-        }
-      } catch {
-        // 拿不到就当没有 tab（下一次提问会新建一条），不打扰用户
-      }
-    })()
-    return () => {
-      cancelled = true
-    }
-    // 依赖里带上 sessionId：从草稿发出第一条消息时节点会换成真会话，host 与落盘的
-    // 线程都挂在 sessionId 上，换到它之后要再问一次。
-  }, [btwOpen, node?.sessionId, nodeIdRef])
-
   const [killingTaskId, setKillingTaskId] = useState(null)
   const [stopping, setStopping] = useState(false)
   const [phase, setPhase] = useState('idle')
@@ -4301,315 +4189,6 @@ export function ChatView({
     [startLoop]
   )
 
-  const changeBtwDraft = useCallback(
-    (value) => {
-      btwDraftsRef.current.set(btwDraftKey(nodeIdRef.current, btwActiveIdRef.current), value)
-      setBtwDraft(value)
-    },
-    [nodeIdRef]
-  )
-
-  /**
-   * 报告一次 By The Way 的业务失败（线程满了、host 不在、压不动…）。
-   *
-   * 抽屉开着就写在抽屉自己的提示条里：写到主对话的 notice 会落在抽屉背后，用户看到的
-   * 只是「点了没反应」。抽屉关着时回答与失败本来就发生在后台，才走会话 notice 留痕。
-   */
-  const notifyBtw = useCallback(
-    (text, variant = 'error') => {
-      if (!text) return
-      if (btwOpenRef.current) {
-        setBtwNotice({ id: uid('btw-notice'), text, variant })
-        return
-      }
-      appendNotice(text, variant)
-    },
-    [appendNotice]
-  )
-
-  /** 打开抽屉的唯一入口：顺带清掉未读点与上一条过期的提示。 */
-  const openBtw = useCallback(() => {
-    setBtwOpen(true)
-    setBtwUnread(false)
-    setBtwNotice(null)
-  }, [setBtwOpen])
-
-  /**
-   * By The Way（CLI 的 `/btw`）。**不占队列、不改 run 状态**：host 收下问题立刻回，
-   * 回答随后作为 `btw_thread` 快照到达——所以主流程正在跑也能问，问完也不用等它。
-   * 失败（host 不在、已有问题在回答）时保留草稿，用户可以直接重试。
-   */
-  const askBtw = useCallback(
-    async (question, options = {}) => {
-      const text = String(question || '').trim()
-      const targetNodeId = nodeIdRef.current
-      // 提问落在当前 tab 上；没有 tab（第一次打开抽屉）时让 host 新建一条，
-      // 之后按它返回的 id 归位——所以这里不预先造 id。
-      const targetThreadId = btwActiveIdRef.current
-      // 回答期间提交是**排队**（单槽位），不是第二次并发提问：btw 复用同一个子代理，
-      // 它的消息数组不是并发安全的。
-      const queue = options.queue === true
-      if (!text || btwSending) return
-      setBtwSending(true)
-      try {
-        // 草稿在发送成功后才清：失败时留在输入框里，用户不用重打。
-        // sessionId/cwd 让 host 在没有常驻进程时按需起一个——「刚打开一条会话、
-        // 还没发消息就想问一句」正是 btw 最该成立的场景。
-        const res = await window.mica.chat.btwAsk(targetNodeId, text, {
-          threadId: targetThreadId,
-          queue,
-          sessionId: sessionIdRef.current || '',
-          cwd: cwdRef.current || ''
-        })
-        if (nodeIdRef.current !== targetNodeId) return
-        if (!res?.ok) {
-          notifyBtw(`By The Way 失败：${res?.error || '未知错误'}`, 'error')
-          return
-        }
-        if (res.result?.ok === false) {
-          notifyBtw(`By The Way 失败：${res.result.message || '未知错误'}`, 'warn')
-          return
-        }
-        // host 可能新开了一条线程（原先没有 tab），按它给的 id 切过去；
-        // 草稿也记在新 tab 名下（老的 key 上没有内容，留着也无害）。
-        const resolvedThreadId = res.result?.threadId || targetThreadId
-        if (resolvedThreadId && resolvedThreadId !== btwActiveIdRef.current) {
-          btwActiveIdRef.current = resolvedThreadId
-          setBtwActiveId(resolvedThreadId)
-        }
-        btwDraftsRef.current.set(btwDraftKey(targetNodeId, resolvedThreadId), '')
-        setBtwDraft('')
-      } catch (error) {
-        if (nodeIdRef.current === targetNodeId) {
-          notifyBtw(
-            `By The Way 失败：${error instanceof Error ? error.message : String(error)}`,
-            'error'
-          )
-        }
-      } finally {
-        setBtwSending(false)
-      }
-    },
-    // useLatest 返回的是稳定的 ref 盒子，列进来只为消掉 exhaustive-deps 的误报。
-    [notifyBtw, btwSending, cwdRef, nodeIdRef]
-  )
-
-  /**
-   * 开一个新 tab（= host 侧一条新线程）。
-   *
-   * 上下文要等第一次提问才取：空 tab 不该被算成一次问答，也不该白占一份子代理。
-   * 所以这里只让 host 把 id 建出来，然后切过去。
-   */
-  const addBtwThread = useCallback(async () => {
-    const targetNodeId = nodeIdRef.current
-    try {
-      const res = await window.mica.chat.btwAsk(targetNodeId, '', {
-        sessionId: sessionIdRef.current || '',
-        cwd: cwdRef.current || ''
-      })
-      if (nodeIdRef.current !== targetNodeId) return
-      if (!res?.ok) {
-        notifyBtw(`新建 By The Way 失败：${res?.error || '未知错误'}`, 'error')
-        return
-      }
-      // 业务性拒绝（例如已经开到线程上限）走 result，原因要原样告诉用户。
-      if (res.result?.ok === false) {
-        notifyBtw(`新建 By The Way 失败：${res.result.message || '未知错误'}`, 'warn')
-        return
-      }
-      const createdId = res.result?.threadId
-      if (!createdId) return
-      setBtwThreads((current) => ({
-        ...current,
-        [createdId]: current[createdId] || { id: createdId, entries: [] }
-      }))
-      btwActiveIdRef.current = createdId
-      setBtwActiveId(createdId)
-      btwDraftsRef.current.set(btwDraftKey(targetNodeId, createdId), '')
-      setBtwDraft('')
-    } catch (error) {
-      if (nodeIdRef.current === targetNodeId) {
-        notifyBtw(
-          `新建 By The Way 失败：${error instanceof Error ? error.message : String(error)}`,
-          'error'
-        )
-      }
-    }
-  }, [notifyBtw, cwdRef, nodeIdRef])
-
-  /** 切 tab：把当前 tab 的半句话存下、把目标 tab 的草稿取回来。 */
-  const selectBtwThread = useCallback(
-    (threadId) => {
-      const target = String(threadId || '')
-      if (!target || target === btwActiveIdRef.current) return
-      btwDraftsRef.current.set(btwDraftKey(nodeIdRef.current, btwActiveIdRef.current), btwDraft)
-      btwActiveIdRef.current = target
-      setBtwActiveId(target)
-      setBtwDraft(btwDraftsRef.current.get(btwDraftKey(nodeIdRef.current, target)) || '')
-    },
-    [btwDraft, nodeIdRef]
-  )
-
-  /**
-   * 主对话里选中的一段字 → 抽屉草稿（选区工具条的「问 btw」）。
-   *
-   * 引用块与主输入条同一套语法（`quoteIntoDraft`），所以模型看到的仍是「引用对话（我）：
-   * …」＋接下来的问题。同一段字再点一次不会重复插入，只把光标送回那个块。
-   */
-  const quoteSelectionIntoBtw = useCallback(
-    (selection) => {
-      const text = String(selection?.text || '').trim()
-      if (!text) return
-      const source = String(btwDraft || '')
-      const next = quoteIntoDraft(source, source.length, {
-        role: selection.role || null,
-        text
-      })
-      changeBtwDraft(next.text)
-      openBtw()
-    },
-    [btwDraft, changeBtwDraft, openBtw]
-  )
-
-  /** 关 tab：host 侧线程也要删（正在回答的那条会被拒绝，原因如实提示）。 */
-  const closeBtwThread = useCallback(
-    async (threadId) => {
-      const targetNodeId = nodeIdRef.current
-      const target = String(threadId || '')
-      if (!target) return
-      try {
-        const res = await window.mica.chat.btwClose(targetNodeId, target)
-        if (nodeIdRef.current !== targetNodeId) return
-        if (res?.result?.ok === false) {
-          notifyBtw(`关闭失败：${res.result.message || '未知错误'}`, 'warn')
-          return
-        }
-        if (!res?.ok) {
-          notifyBtw(`关闭失败：${res?.error || 'chat host 不可用'}`, 'error')
-          return
-        }
-        btwDraftsRef.current.delete(btwDraftKey(targetNodeId, target))
-        setBtwThreads((current) => {
-          const next = { ...current }
-          delete next[target]
-          return next
-        })
-        if (btwActiveIdRef.current === target) {
-          // 关掉当前 tab 就落在剩下最后一个上（没有就回到空态，下一次提问新建）
-          const remaining = Object.values(btwThreadsRef.current).filter(
-            (thread) => thread.id !== target
-          )
-          const fallback = remaining[remaining.length - 1]?.id || ''
-          btwActiveIdRef.current = fallback
-          setBtwActiveId(fallback)
-          setBtwDraft(btwDraftsRef.current.get(btwDraftKey(targetNodeId, fallback)) || '')
-        }
-      } catch (error) {
-        if (nodeIdRef.current === targetNodeId) {
-          notifyBtw(`关闭失败：${error instanceof Error ? error.message : String(error)}`, 'error')
-        }
-      }
-    },
-    [notifyBtw, nodeIdRef]
-  )
-
-  /**
-   * By The Way 的「快速压缩」：与主对话的本地压缩同源（`toolResultsOnly`），只清理
-   * 这条线程发给模型的历史——不调用模型、不丢轮次，所以可以反复点。
-   */
-  const compactBtw = useCallback(async () => {
-    const targetNodeId = nodeIdRef.current
-    const targetThreadId = btwActiveIdRef.current
-    if (!targetThreadId) return
-    if (btwCompacting) return
-    setBtwCompacting(true)
-    try {
-      const res = await window.mica.chat.btwCompact(targetNodeId, targetThreadId, {
-        sessionId: sessionIdRef.current || '',
-        cwd: cwdRef.current || ''
-      })
-      if (nodeIdRef.current !== targetNodeId) return
-      if (!res?.ok) {
-        notifyBtw(`压缩失败：${res?.error || 'chat host 不可用'}`, 'error')
-        return
-      }
-      if (res.result?.ok === false) {
-        notifyBtw(`压缩失败：${res.result.message || '未知错误'}`, 'warn')
-        return
-      }
-      const saved = Number(res.result?.savedTokens) || 0
-      notifyBtw(
-        saved > 0
-          ? `已压缩 By The Way 上下文，释放约 ${formatTokens(saved)} token`
-          : '已压缩 By The Way 上下文',
-        'info'
-      )
-    } catch (error) {
-      if (nodeIdRef.current === targetNodeId) {
-        notifyBtw(`压缩失败：${error instanceof Error ? error.message : String(error)}`, 'error')
-      }
-    } finally {
-      setBtwCompacting(false)
-    }
-  }, [notifyBtw, btwCompacting, nodeIdRef])
-
-  /** 停止正在回答的那一问（抽屉输入条的停止按钮）。只发中断、不 await 结果。 */
-  const stopBtw = useCallback(async () => {
-    const targetNodeId = nodeIdRef.current
-    const targetThreadId = btwActiveIdRef.current
-    if (!targetThreadId) return
-    try {
-      const res = await window.mica.chat.btwInterrupt(targetNodeId, targetThreadId, {
-        sessionId: sessionIdRef.current || '',
-        cwd: cwdRef.current || ''
-      })
-      if (nodeIdRef.current !== targetNodeId) return
-      // 收尾（aborted 状态）由 host 经 `mica/btw/updated` 推回，这里只报业务性失败。
-      if (!res?.ok) notifyBtw(`停止失败：${res?.error || 'chat host 不可用'}`, 'error')
-      else if (res.result?.ok === false) notifyBtw(res.result.message || '停止失败', 'warn')
-    } catch (error) {
-      if (nodeIdRef.current === targetNodeId) {
-        notifyBtw(`停止失败：${error instanceof Error ? error.message : String(error)}`, 'error')
-      }
-    }
-  }, [notifyBtw, nodeIdRef])
-
-  /**
-   * 撤回排队中的问题：把问题取回输入框（等价主对话的 shift+←），不丢字。
-   *
-   * 撤回后草稿里已有内容时**追加**而不是覆盖——用户可能已经写了下一句。
-   */
-  const recallBtw = useCallback(async () => {
-    const targetNodeId = nodeIdRef.current
-    const targetThreadId = btwActiveIdRef.current
-    if (!targetThreadId) return
-    try {
-      const res = await window.mica.chat.btwRecall(targetNodeId, targetThreadId, {
-        sessionId: sessionIdRef.current || '',
-        cwd: cwdRef.current || ''
-      })
-      if (nodeIdRef.current !== targetNodeId) return
-      if (!res?.ok) {
-        notifyBtw(`取回失败：${res?.error || 'chat host 不可用'}`, 'error')
-        return
-      }
-      if (res.result?.ok === false) {
-        notifyBtw(res.result.message || '没有排队中的问题', 'warn')
-        return
-      }
-      const recalled = String(res.result?.question || '')
-      if (!recalled) return
-      const key = btwDraftKey(targetNodeId, targetThreadId)
-      const current = btwDraftsRef.current.get(key) || ''
-      const next = current ? `${current}${current.endsWith('\n') ? '' : '\n'}${recalled}` : recalled
-      btwDraftsRef.current.set(key, next)
-      setBtwDraft(next)
-    } catch (error) {
-      if (nodeIdRef.current === targetNodeId) {
-        notifyBtw(`取回失败：${error instanceof Error ? error.message : String(error)}`, 'error')
-      }
-    }
-  }, [notifyBtw, nodeIdRef])
 
   // 路径菜单里的「在 Finder 中打开」：目录交给 Finder 打开、文件在文件管理器里定位。
   // 路径可能来自另一台机器（页面连的是远程运行时），失败必须提示而不是静默。
@@ -5051,54 +4630,6 @@ export function ChatView({
     })
   }, [])
 
-  /**
-   * 收下 host 推来的 btw 线程快照（整体替换，`mica/btw/updated`）。
-   *
-   * 面板关着时回答到达要补一条提示：btw 是后台发生的（可以在主流程运行中提问、
-   * 也可以关了面板再回来），没有提示的话用户只会在某次打开面板时才发现答案早就
-   * 到了。判定放在这里而不是「有事件就提」，是因为快照在恢复重放时也会来一次，
-   * 那时不该再提示——比较的基准是上一份快照里那条 entry 是否还在 running。
-   */
-  const applyBtwThread = useCallback(
-    (thread) => {
-      const next = {
-        id: typeof thread?.id === 'string' ? thread.id : '',
-        entries: Array.isArray(thread?.entries) ? thread.entries : [],
-        ...(thread?.context ? { context: thread.context } : {}),
-        // 排队那一问只活在这份快照里（不进会话文件），照抄即可。
-        ...(thread?.pendingQuestion ? { pendingQuestion: thread.pendingQuestion } : {})
-      }
-      const previous = next.id ? btwThreadsRef.current[next.id] : null
-      if (next.id) btwThreadsRef.current = { ...btwThreadsRef.current, [next.id]: next }
-      // 没有 id 的快照（理论上不该出现）不落表：tab 是按 id 组织的。
-      if (next.id) setBtwThreads((current) => ({ ...current, [next.id]: next }))
-      // 第一条线程到达时自动切过去：打开抽屉还没选过 tab 的场景（第一次提问）
-      if (next.id && !btwActiveIdRef.current) {
-        btwActiveIdRef.current = next.id
-        setBtwActiveId(next.id)
-      }
-      if (btwOpenRef.current) return
-      const answered = newlyAnsweredBtwEntries(previous, next)
-      // 抽屉关着时回答落地：入口按钮留一个点。通知只说明「有过一次」，而入口是用户
-      // 回头找它时唯一可靠的位置（notice 会随对话滚走）。
-      if (answered.length > 0) setBtwUnread(true)
-      for (const entry of answered) {
-        if (entry.status === 'error') {
-          appendNotice(
-            `By The Way 失败：${compactLine(entry.error || entry.question, 120)}`,
-            'error'
-          )
-        } else {
-          appendNotice(
-            `By The Way 已回答：${compactLine(entry.question, 80)}（输入条上打开「By The Way」查看）`,
-            'info'
-          )
-        }
-      }
-    },
-    [appendNotice]
-  )
-
   const applyCompactMeta = useCallback((result) => {
     const totalTokens = Number(result?.afterTokenEstimate) || 0
     if (totalTokens <= 0 && !result?.contextWindowSize) return
@@ -5346,10 +4877,6 @@ export function ChatView({
           // Host 快照：整体替换 wait_for 正在等待的条件（阻塞 turn 期间常驻）。
           setWaitTasks(Array.isArray(event.tasks) ? event.tasks : [])
           break
-        case 'btw_thread':
-          // Host 快照：整体替换 By The Way 线程（跨 turn 常驻，与对话流无关）。
-          applyBtwThread(event.thread)
-          break
         case 'session_history_replaced': {
           // host 侧替换了持久化历史（编辑重跑、压缩；主进程已重新
           // 读取会话文件）：立即用新历史替换消息列表，而不是保留旧记录直到
@@ -5387,7 +4914,6 @@ export function ChatView({
       updateMessages,
       setBackgroundTasks,
       setSubagentTasks,
-      applyBtwThread,
       upsertNotice
     ]
   )
@@ -5638,15 +5164,6 @@ export function ChatView({
     setRecallingQueueId(null)
     setBackgroundTasks([])
     setSubagentTasks([])
-    // btw 线程属于「这个会话的 host」，切节点必须换一份；半句话的草稿按
-    // `节点:线程` 存下来（切走再回来不丢），与主输入框的 drafts 同一套心智。
-    // 这里只清表并等 host 推回（恢复走 `chat:btw-threads` 的重放，见下面的 effect）：
-    // 立刻按旧节点残留的 id 去猜会打到别的会话的线程上。
-    btwThreadsRef.current = {}
-    setBtwThreads({})
-    btwActiveIdRef.current = ''
-    setBtwActiveId('')
-    setBtwDraft(btwDraftsRef.current.get(btwDraftKey(nodeId, '')) || '')
     setStopping(false)
     setPhase('idle')
     setRunStartedAt(0)
@@ -7464,7 +6981,7 @@ export function ChatView({
     role: activeRole
   })
   const closeContextMenu = useCallback(() => setContextMenu(null), [])
-  // 选中对话里的文字时浮出「引用 / 问 btw / 复制」条。这条浮层的状态**只跟选区走**：
+  // 选中对话里的文字时浮出「引用 / 复制」条。这条浮层的状态**只跟选区走**：
   // 选区还在就显示（滚动、改窗口大小都重算位置，跟着选区跑），选区没了才收起。
   // 别写成「按下 / 滚动就 hide」——那两件事都发生在指针事件里，之后不一定有新的
   // selectionchange（例如按住又松开同一段字、或流式输出时的自动贴底滚动），
@@ -7758,51 +7275,6 @@ export function ChatView({
   // 挂着定时任务时输入框整体走提示色（与 CLI 的 loop prompt 同款），一眼看出这条会话在
   // 按间隔自动发送；颜色只跟「有没有循环」有关，不随倒计时每秒变化。
   const loopTone = activeLoop ? 'chat-composer-loop' : ''
-  // By The Way（btw）：入口在输入条动作区，线程状态是 host 的快照投影。
-  // 有会话才有 host、才有「主流程记录」可作背景（草稿会话还没有 sessionId）。
-  const hasSession = Boolean(node?.sessionId || sessionIdRef.current)
-  // 任一 tab 在回答都算「在跑」：入口按钮的呼吸态说的是「这个抽屉里有活」，不是某个 tab。
-  const btwTabList = Object.values(btwThreads).filter((item) => item?.id)
-  const btwRunning = btwTabList.some((item) =>
-    (item.entries || []).some((entry) => entry.status === 'running')
-  )
-  // 入口按钮的悬停说明：「为什么点不了 / 现在是什么状态 / 它能做什么」三选一。
-  const btwEntryTitle = !hasSession
-    ? 'By The Way 需要先有一条会话'
-    : remoteRunning
-      ? '该会话正在另一个进程里运行'
-      : btwRunning
-        ? 'By The Way：正在回答…（点击查看）'
-        : btwUnread && !btwOpen
-          ? 'By The Way：有新的回答（点击查看）'
-          : 'By The Way：不打扰主流程地问一句（回答不进入本会话上下文，Cmd/Ctrl+Shift+B）'
-  // 抽屉宽度是界面状态（所有窗口一致、重启还在）；拖动期间只改 DOM，松手才写回。
-  const [btwWidth, setBtwWidth] = useSharedState('btwWidth', null)
-  // 切到别的对话时清除属于上一个会话的临时提示。
-  useEffect(() => {
-    setSettingsSection(null)
-    setBtwUnread(false)
-    setBtwNotice(null)
-  }, [nodeId])
-
-  // Cmd/Ctrl+Shift+B 打开 / 收起 By The Way（与输入条上那个按钮同一动作）。
-  // 焦点在这块对话区（或没有焦点）时才接管：终端、编辑器里的同名快捷键不属于这里。
-  useEffect(() => {
-    if (!visible || !hasSession || remoteRunning) return undefined
-    const onKeyDown = (event) => {
-      if (!(event.metaKey || event.ctrlKey) || !event.shiftKey || event.altKey) return
-      if (event.key?.toLocaleLowerCase() !== 'b') return
-      const active = document.activeElement
-      if (active && active !== document.body && !active.closest?.('.chat-view')) return
-      event.preventDefault()
-      event.stopPropagation()
-      if (btwOpenRef.current) setBtwOpen(false)
-      else openBtw()
-    }
-    window.addEventListener('keydown', onKeyDown, true)
-    return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [visible, hasSession, remoteRunning, openBtw, setBtwOpen])
-
   // 输入框行首标记（与 CLI 的 prompt 同款）：非默认角色时在标记前显示角色名。
   // 内容与 tooltip 在「可点 / 只读」两种形态之间共用，只有外层元素不同——分享范围里
   // 角色是分享者的会话配置（服务端也锁着），所以只留展示、不给切换入口。
@@ -7934,16 +7406,6 @@ export function ChatView({
     }),
     [revealPathInFinder, transcriptOpenFile]
   )
-  // btw 的回答同样过 Markdown（代码块、路径可点）：由 ChatView 传下去，面板自己不去
-  // import ChatView（那会形成循环依赖），引用保持稳定以免废掉 Markdown 的 memo。
-  const renderBtwAnswer = useCallback(
-    (text) => <Markdown text={text || ''} onOpenFile={transcriptOpenFile} />,
-    [transcriptOpenFile]
-  )
-  // btw 的问题按对话区「你说的话」渲染（同一个 MessageText：图片引用降级成链接、路径
-  // 可点）——抽屉里原样显示 `[Image](~/.mica/images/x.png)` 会和主对话分叉。
-  const renderBtwQuestion = useCallback((text) => <MessageText text={text || ''} />, [])
-
   // 悬浮 tip 的两个按钮：在相邻的两轮对话（用户消息）之间跳转，下方没有对话时回落到最新消息。
   const jumpConversation = useCallback((direction) => {
     const list = listRef.current
@@ -7993,25 +7455,10 @@ export function ChatView({
   return (
     <ChatPathContext.Provider value={pathActions}>
       <div
-        // 抽屉打开时让自己让出右侧那一条（内边距会把对话区与输入条一起收窄），
-        // 所以它是「并排」而不是「盖住」——主流程照常看得见、发得出。
-        className={`chat-view no-drag ${visible ? 'flex' : 'hidden'} ${btwOpen ? 'chat-btw-open' : ''}`}
+        className={`chat-view no-drag ${visible ? 'flex' : 'hidden'}`}
         // 性能探针（`perf-probe.js`）按它把采样归到具体会话：嵌在 DOM 里比让探针去问
         // 状态更省事，也不需要在页面里维护第二份「当前会话」。
         data-perf-session={visible && node?.sessionId ? node.sessionId : undefined}
-        // 宽度是共享界面状态（拖动后写回，所有窗口一致）。变量挂在根上，抽屉与它让出的
-        // 右侧内边距读的是同一个值——两边不会对不上。
-        style={
-          btwOpen && btwWidth
-            ? {
-                // 拖过的宽度也要被视口夹住：把窗口拖窄后不能让它盖住整块对话区
-                '--chat-btw-width': `${Math.min(
-                  Math.max(btwWidth, 240),
-                  Math.round((typeof window === 'undefined' ? 1200 : window.innerWidth) * 0.85)
-                )}px`
-              }
-            : undefined
-        }
         onPointerDownCapture={focusComposerFromShell}
         onPointerMoveCapture={trackShellPointerMove}
         onMouseUp={focusComposerFromShell}
@@ -8475,9 +7922,9 @@ export function ChatView({
                 appendText={appendComposerText}
                 onOpenPluginSettings={onOpenPluginSettings}
               />
-              {/* 附件、By The Way、定时任务、SSH、耗时以前是五个常驻图标，把输入框右侧
-                  挤满；现在收进一个「+」：悬停展开（触屏点击也能开），菜单项写全名字，
-                  比五个只有 tooltip 的图标好认。 */}
+              {/* 附件、定时任务、SSH、耗时以前是几个常驻图标，把输入框右侧挤满；
+                  现在收进一个「+」：悬停展开（触屏点击也能开），菜单项写全名字，
+                  比几个只有 tooltip 的图标好认。 */}
               <div
                 className="chat-composer-more"
                 onMouseEnter={() => {
@@ -8500,12 +7947,8 @@ export function ChatView({
                 <ArcoAction
                   type="button"
                   iconOnly
-                  className={`chat-composer-more-trigger${moreOpen ? ' is-active' : ''}${
-                    btwUnread && !btwOpen ? ' has-unread' : ''
-                  }`}
-                  title={
-                    btwRunning ? 'By The Way 正在回答' : '更多：附件、By The Way、定时任务、SSH'
-                  }
+                  className={`chat-composer-more-trigger${moreOpen ? ' is-active' : ''}`}
+                  title="更多：附件、定时任务、SSH"
                   aria-label="更多"
                   aria-haspopup="menu"
                   aria-expanded={moreOpen}
@@ -8517,14 +7960,7 @@ export function ChatView({
                     setMoreOpen((value) => !value)
                   }}
                 >
-                  {btwRunning ? (
-                    <IconLoader2 size={13} className="animate-spin" />
-                  ) : (
-                    <IconPlus size={13} />
-                  )}
-                  {btwUnread && !btwOpen ? (
-                    <span className="chat-composer-more-dot" aria-hidden="true" />
-                  ) : null}
+                  <IconPlus size={13} />
                 </ArcoAction>
                 {moreOpen ? (
                   <div className="chat-composer-more-menu" role="menu">
@@ -8551,21 +7987,6 @@ export function ChatView({
                     >
                       <IconPaperclip size={13} />
                       <span>添加附件</span>
-                    </ArcoAction>
-                    <ArcoAction
-                      type="button"
-                      role="menuitem"
-                      title={btwEntryTitle}
-                      disabled={!hasSession || remoteRunning}
-                      className="mica-arco-row"
-                      onClick={() => {
-                        setMoreOpen(false)
-                        if (btwOpen) setBtwOpen(false)
-                        else openBtw()
-                      }}
-                    >
-                      <IconMessageChatbot size={13} />
-                      <span>By The Way</span>
                     </ArcoAction>
                     <ArcoAction
                       type="button"
@@ -8764,15 +8185,6 @@ export function ChatView({
               window.getSelection?.()?.removeAllRanges?.()
               setSelectionBar(null)
             }}
-            // 选中的就是「想问的那段字」：开抽屉、把它带进草稿，用户接着打问题。
-            onAskBtw={() => {
-              quoteSelectionIntoBtw(selectionBar)
-              window.getSelection?.()?.removeAllRanges?.()
-              setSelectionBar(null)
-            }}
-            // 与入口按钮同一条门槛：没有会话就没有 host，没有主流程记录可当背景；
-            // 会话正在别的进程里跑时抽屉也打不开。
-            canAskBtw={hasSession && !remoteRunning}
             onCopy={() => {
               navigator.clipboard?.writeText?.(selectionBar.text)?.then?.(
                 () => setSelectionCopied(true),
@@ -8781,10 +8193,8 @@ export function ChatView({
             }}
           />
         )}
-        {/* By The Way 的抽屉：挂在 `.chat-view` 直属子节点上（不是输入条里），这样它
-            能占满对话区的高度，而不是像浮层那样被输入条那一条盒子限住。 */}
         {/* 插件声明的对话右侧面板（清单 `desktop.panel`）：抽屉挂在 `.chat-view` 直属
-            子节点上（和下面的 BTW 同理），入口是输入框上方那排快捷按钮。角色条件由插件
+            子节点上（不是输入条里），入口是输入框上方那排快捷按钮。角色条件由插件
             在清单里声明，宿主只按当前会话角色过滤。 */}
         <PluginPanels
           nodeId={nodeId}
@@ -8833,36 +8243,6 @@ export function ChatView({
                 { closeDialog: true }
               )
             }
-          />
-        )}
-        {btwOpen && (
-          <BtwDrawer
-            thread={btwThread}
-            visible={visible}
-            tabs={btwTabList}
-            width={btwWidth}
-            onResizeWidth={setBtwWidth}
-            draft={btwDraft}
-            sending={btwSending}
-            compacting={btwCompacting}
-            notice={btwNotice}
-            onDismissNotice={() => setBtwNotice(null)}
-            onDraftChange={changeBtwDraft}
-            onAsk={askBtw}
-            onStop={stopBtw}
-            onRecall={recallBtw}
-            onNewThread={addBtwThread}
-            onSelectThread={selectBtwThread}
-            onCloseThread={closeBtwThread}
-            onCompact={compactBtw}
-            // 把 btw 的这段字引用进主输入框（署名「By The Way」：它不在主对话历史里，
-            // 标成「模型」会让人以为是从对话里引的）。发不发由用户决定。
-            onQuoteToMain={(text) => quoteMessage({ role: 'assistant', text, label: 'By The Way' })}
-            renderAnswer={renderBtwAnswer}
-            renderQuestion={renderBtwQuestion}
-            onPreviewImage={pathActions.preview}
-            onOpenDocument={openToolDocument}
-            onClose={() => setBtwOpen(false)}
           />
         )}
       </div>

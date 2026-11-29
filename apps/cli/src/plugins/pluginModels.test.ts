@@ -209,7 +209,7 @@ describe('createPluginModels', () => {
       },
       createClient,
     });
-    const result = await models('memory', baseRequest);
+    const result = await models('demo', baseRequest);
     expect(result.text).toBe('already paid result');
     expect(createClient).toHaveBeenCalledTimes(1);
   });
@@ -223,7 +223,7 @@ describe('createPluginModels', () => {
       },
       createClient: (options) => fakeClient(options, { error: failure, usage }),
     });
-    await expect(models('memory', baseRequest)).rejects.toBe(failure);
+    await expect(models('demo', baseRequest)).rejects.toBe(failure);
   });
 
   it('waits for an asynchronous usage recorder without running the paid request again', async () => {
@@ -233,7 +233,7 @@ describe('createPluginModels', () => {
     const createClient = vi.fn((options: ModelClientOptions) => fakeClient(options, { text: 'paid', usage }));
     const models = createPluginModels({ record, createClient });
     let settled = false;
-    const result = models('memory', baseRequest).then((value) => { settled = true; return value; });
+    const result = models('demo', baseRequest).then((value) => { settled = true; return value; });
     await vi.waitFor(() => expect(record).toHaveBeenCalledOnce());
     expect(settled).toBe(false);
     expect(createClient).toHaveBeenCalledOnce();
@@ -278,7 +278,7 @@ describe('createPluginModels', () => {
           }) as unknown as PluginModelClient,
       });
 
-      const request = models('memory', baseRequest);
+      const request = models('demo', baseRequest);
       if (failed) await expect(request).rejects.toThrow('late failure');
       else await request;
 

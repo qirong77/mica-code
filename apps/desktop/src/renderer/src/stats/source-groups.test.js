@@ -29,8 +29,7 @@ function row(overrides = {}) {
 const pluginNames = new Map([
   ['session-rename', 'Auto Session Rename'],
   ['subagent', 'Subagent'],
-  ['btw', 'By The Way'],
-  ['memory', 'Memory']
+  ['demo', 'Demo']
 ])
 const pluginDescriptions = new Map([
   ['session-rename', '每轮开始前把最近的对话交给另一个模型起标题。'],
@@ -52,7 +51,7 @@ describe('sourceTitle', () => {
     expect(sourceTitle(row({ kind: 'delegation', id: 'general-purpose' }), pluginNames)).toBe(
       'general-purpose'
     )
-    expect(sourceTitle(row({ kind: 'helper', id: 'btw' }), pluginNames)).toBe('By The Way')
+    expect(sourceTitle(row({ kind: 'helper', id: 'demo' }), pluginNames)).toBe('Demo')
     expect(sourceTitle(row({ kind: 'helper', id: 'compact' }), pluginNames)).toBe('compact')
   })
 
@@ -79,7 +78,7 @@ describe('sourceDetail', () => {
     expect(sourceDetail(row({ kind: 'helper', id: 'compact', sessions: 2, purposes: ['压缩摘要'] }))).toBe(
       '2 sessions · 压缩摘要'
     )
-    expect(sourceDetail(row({ kind: 'helper', id: 'btw', purposes: ['a', 'b', 'c'] }))).toBe('a +2')
+    expect(sourceDetail(row({ kind: 'helper', id: 'demo', purposes: ['a', 'b', 'c'] }))).toBe('a +2')
   })
 })
 
@@ -108,13 +107,13 @@ describe('sourceGroupOf', () => {
     )
   })
 
-  test('插件的后台功能挂到自己名下（btw → By The Way）', () => {
-    expect(sourceGroupOf(row({ kind: 'helper', id: 'btw', pluginId: 'btw' }), pluginNames)).toEqual({
-      key: 'plugin:btw',
-      title: 'By The Way',
-      pluginId: 'btw',
+  test('插件的后台功能挂到自己名下（demo → Demo）', () => {
+    expect(sourceGroupOf(row({ kind: 'helper', id: 'demo', pluginId: 'demo' }), pluginNames)).toEqual({
+      key: 'plugin:demo',
+      title: 'Demo',
+      pluginId: 'demo',
       kind: 'plugin',
-      selfId: 'btw'
+      selfId: 'demo'
     })
   })
 
@@ -142,7 +141,7 @@ describe('flattenSourceRows', () => {
       tasks: 3
     }),
     row({ kind: 'delegation', id: 'Explore', pluginId: 'subagent', totalTokens: 50, tasks: 1 }),
-    row({ kind: 'helper', id: 'btw', pluginId: 'btw', totalTokens: 80, sessions: 1 }),
+    row({ kind: 'helper', id: 'demo', pluginId: 'demo', totalTokens: 80, sessions: 1 }),
     row({ kind: 'helper', id: 'compact', totalTokens: 100 })
   ]
 
@@ -155,13 +154,13 @@ describe('flattenSourceRows', () => {
       '0:Subagent',
       '1:Implementer',
       '1:Explore',
-      '0:By The Way',
+      '0:Demo',
       '0:compact'
     ])
     expect(flat[2].childCount).toBe(2)
     expect(flat[3].isGroup).toBe(false)
-    expect(flat[5].title).toBe('By The Way')
-    // btw 只有一条自身请求，不占子行。
+    expect(flat[5].title).toBe('Demo')
+    // demo 只有一条自身请求，不占子行。
     expect(flat[5].childCount).toBe(0)
     expect(flat[6].isGroup).toBe(true)
   })
@@ -188,7 +187,7 @@ describe('flattenSourceRows', () => {
       '主对话',
       'Auto Session Rename',
       'Subagent',
-      'By The Way',
+      'Demo',
       'compact'
     ])
     // 内核组的类型标签不叫「内核后台」，避免和标题重复。

@@ -112,7 +112,7 @@ npm run start:web -- --host 127.0.0.1 --port 8787 --no-share
 
 桌面插件通过清单声明入口、整页、输入控件、面板或会话菜单。随包插件的页面来自各自 `desktop.jsx`，宿主不按具体插件 id 分派产品逻辑。插件 API、版本化文档保存、关闭前保存钩子与原生启动器见 [插件开发文档](../../plugins/README.md)。
 
-整页可用 `desktop.page.route` 注册 `/plugins/<id>/<route>`，只读数据模块用 `web: true` 与随包 `web.ts` 注册 `GET /plugins/<id>/api/<query>`；两者均复用主端口和访问守卫，不启动聊天会话或额外服务。Harness Review 的 [Arco 运行控制台](../../plugins/harness-review/README.md#web-运行控制台) 位于 `/plugins/harness-review/console`，从 Plugins 详情也能打开。分享 cookie 不开放该私有命名空间，Mobile Relay 不会自动转发新增接口。
+整页可用 `desktop.page.route` 注册 `/plugins/<id>/<route>`，只读数据模块用 `web: true` 与随包 `web.ts` 注册 `GET /plugins/<id>/api/<query>`；两者均复用主端口和访问守卫，不启动聊天会话或额外服务。分享 cookie 不开放该私有命名空间，Mobile Relay 不会自动转发新增接口。
 
 文件视图的 Markdown 与配置页 Role/Skill 共用同一份编辑器能力：它运行在 sandbox iframe 中，第三方依赖首次从 CDN 加载，说明见 [mica-editor](../../packages/mica-editor/README.md)。
 

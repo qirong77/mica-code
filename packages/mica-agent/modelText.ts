@@ -8,7 +8,7 @@ import type { ProviderProtocol } from '@packages/mica-config/providerProtocol.js
  *
  * 两个调用方共用它：
  *
- * - CLI 的 `createPluginModels`：插件自己问模型（起标题、写提交说明、整理记忆），
+ * - CLI 的 `createPluginModels`：插件自己问模型（起标题、写提交说明），
  *   请求结束把用量记进会话；
  * - 配置页的「测试连接」：同样的一次最小请求，只是不记账。
  *

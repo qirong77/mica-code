@@ -22,7 +22,7 @@ const pluginTree = `~/.mica/plugins/
 >
   <h1>插件与能力管理</h1>
   <p class="lead">
-    记忆、联网搜索、子代理和手机访问等能力通过插件提供。在设置中选择需要的插件，再按会话调整工具与参数，让每项工作使用合适的能力。
+    联网搜索、子代理和手机访问等能力通过插件提供。在设置中选择需要的插件，再按会话调整工具与参数，让每项工作使用合适的能力。
   </p>
 
   <h2>从 Settings → Plugins 开始</h2>
@@ -55,7 +55,7 @@ const pluginTree = `~/.mica/plugins/
         <tr>
           <td>Settings → Plugins</td>
           <td>插件是否加载，以及插件参数的默认值。</td>
-          <td>停用整项功能，配置搜索地址、记忆整理或插件模型。</td>
+          <td>停用整项功能，配置搜索地址或插件模型。</td>
         </tr>
         <tr>
           <td>Settings → Capabilities</td>
@@ -99,13 +99,6 @@ const pluginTree = `~/.mica/plugins/
       </thead>
       <tbody>
         <tr>
-          <td>记住偏好与项目经验</td>
-          <td>
-            <code>memory</code>
-          </td>
-          <td>跨会话保存用户、通用与项目记忆；可配置自动整理与字符预算。</td>
-        </tr>
-        <tr>
           <td>保留当前任务的目标与决策</td>
           <td>
             <code>todo</code>
@@ -138,22 +131,6 @@ const pluginTree = `~/.mica/plugins/
           <td>独立上下文与会话历史，主代理可继续发消息、观察和收尾。</td>
         </tr>
         <tr>
-          <td>主任务进行时问一个旁支问题</td>
-          <td>
-            <code>btw</code>
-          </td>
-          <td>
-            终端提供 <code>/btw</code>；桌面端使用 By The Way 抽屉。
-          </td>
-        </tr>
-        <tr>
-          <td>复盘 agent 的运行问题</td>
-          <td>
-            <code>harness-review</code>
-          </td>
-          <td>查看有证据的问题候选并导出报告；人工记录评估结论。</td>
-        </tr>
-        <tr>
           <td>生成提交说明并完成 Git 提交</td>
           <td>
             <code>commit</code>
@@ -163,12 +140,12 @@ const pluginTree = `~/.mica/plugins/
           </td>
         </tr>
         <tr>
-          <td>整理与导出会话</td>
+          <td>整理会话</td>
           <td>
-            <code>session-rename</code>、<code>session-copy</code>
+            <code>session-rename</code>
           </td>
           <td>
-            自动命名会话，从桌面会话菜单复制 Markdown。
+            每轮开始前自动给会话起一个标题。
           </td>
         </tr>
         <tr>
@@ -212,7 +189,7 @@ const pluginTree = `~/.mica/plugins/
     </table>
   </div>
   <p>
-    会话笔记、记忆、压缩与三种协作方式的具体分工，见 <a href={`${base}docs/workflows/`}>日常开发流程</a>。
+    会话笔记、压缩与协作方式的具体分工，见 <a href={`${base}docs/workflows/`}>日常开发流程</a>。
     手机与其他机器的接入步骤见 <a href={`${base}docs/remote-access/`}>远程与手机访问</a>。
   </p>
 
@@ -234,7 +211,7 @@ const pluginTree = `~/.mica/plugins/
 
   <h2>插件使用哪个模型</h2>
   <p>
-    自动命名、压缩摘要、记忆整理和提交说明等功能可能发起额外模型请求。声明了模型接口的插件会显示“复用当前会话模型”开关，通常默认开启；以插件详情中的实际设置为准。
+    自动命名、压缩摘要和提交说明等功能可能发起额外模型请求。声明了模型接口的插件会显示“复用当前会话模型”开关，通常默认开启；以插件详情中的实际设置为准。
     复用时使用当前会话选择的服务与模型，没有会话的一次性插件操作使用全局模型配置。
   </p>
   <p>
@@ -276,7 +253,6 @@ const pluginTree = `~/.mica/plugins/
   </p>
   <p>
     需要继续定位时，插件详情会提供跳过或错误原因；加载记录位于 <code>$MICA_HOME/plugin-status.json</code>，插件设置位于{' '}
-    <code>$MICA_HOME/plugin-settings/</code>。 Harness Review
-    适合复盘运行记录中的重复调用、失败与重试；其候选需要人工判断，不会自动修改指令、工具或记忆，也不替你执行评测。
+    <code>$MICA_HOME/plugin-settings/</code>。
   </p>
 </DocLayout>

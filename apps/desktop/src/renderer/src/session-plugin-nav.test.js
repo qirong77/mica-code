@@ -4,10 +4,10 @@ import { countPluginOverrides, pickActivePlugin } from './sessionPluginNav'
 const plugin = (id, overrides = {}) => ({ id, name: id, overrides })
 
 describe('pickActivePlugin', () => {
-  const plugins = [plugin('session-compact'), plugin('memory')]
+  const plugins = [plugin('session-compact'), plugin('web-search')]
 
   test('选中的插件还在就继续用', () => {
-    expect(pickActivePlugin(plugins, 'memory').id).toBe('memory')
+    expect(pickActivePlugin(plugins, 'web-search').id).toBe('web-search')
   })
 
   test('选中的插件不在了回到第一个，不留在空页签上', () => {
@@ -16,8 +16,8 @@ describe('pickActivePlugin', () => {
   })
 
   test('还没加载时什么都不选', () => {
-    expect(pickActivePlugin(null, 'memory')).toBeNull()
-    expect(pickActivePlugin([], 'memory')).toBeNull()
+    expect(pickActivePlugin(null, 'web-search')).toBeNull()
+    expect(pickActivePlugin([], 'web-search')).toBeNull()
   })
 })
 

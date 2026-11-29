@@ -21,7 +21,6 @@ import {
 } from './git.js';
 import { comparableContentText, comparableMessageText, comparableText, stripMediaPlaceholders } from './promptText.js';
 import { splitAutolinkPunctuation } from './autolink.js';
-import { BTW_STATE_VERSION, btwStatePath, deleteBtwState, readBtwState, writeBtwState } from './btwState.js';
 import {
   CAPABILITY_SELECTION_VERSION,
   capabilityCounts,
@@ -59,11 +58,6 @@ export const micaCommon = {
   comparableText,
   stripMediaPlaceholders,
   splitAutolinkPunctuation,
-  BTW_STATE_VERSION,
-  btwStatePath,
-  deleteBtwState,
-  readBtwState,
-  writeBtwState,
   CAPABILITY_SELECTION_VERSION,
   capabilityCounts,
   capabilitySelectionEquals,
@@ -97,8 +91,6 @@ export type { ProcessedImage, SupportedImageMediaType } from './image.js';
 export { comparableContentText, comparableMessageText, comparableText, stripMediaPlaceholders } from './promptText.js';
 export { findAutolinks, splitAutolinkPunctuation } from './autolink.js';
 export type { AutolinkMatch, AutolinkPunctuationSplit } from './autolink.js';
-export { BTW_STATE_VERSION, btwStatePath, deleteBtwState, readBtwState, writeBtwState } from './btwState.js';
-export type { StoredBtwThread } from './btwState.js';
 export { isValidSubagentSessionId, readStoredSubagentTasks, storedSubagentTasksStamp, writeStoredSubagentTasks } from './subagentState.js';
 export { resolveUseMainProvider } from './pluginLlm.js';
 export {

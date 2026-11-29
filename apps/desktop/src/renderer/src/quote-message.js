@@ -23,8 +23,8 @@ export function buildQuoteBlock({ role, text, label }) {
  * 同一条消息重复引用不重复插入：草稿里已经有同样的块就把光标移到它后面，
  * 否则连点两下会攒出两段一模一样的引用。
  *
- * `label` 覆盖署名（默认按 role 取「我」/「模型」）。By The Way 的回答用它标成
- * 「By The Way」——那段字**不在**主对话历史里，标成「模型」会让人以为是从对话里引的。
+ * `label` 覆盖署名（默认按 role 取「我」/「模型」）。引用**不在**主对话历史里的回答时
+ * 用它标出真实来源，标成「模型」会让人以为是从对话里引的。
  */
 export function quoteIntoDraft(draft, caret, { role, text, label }) {
   const source = String(draft ?? '')

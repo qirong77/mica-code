@@ -262,7 +262,7 @@ context.onDispose(() => registration.dispose());
 </injection>
 ```
 
-属性由宿主转义；正文保留插件自己的 XML 结构，但 `injection` 是宿主保留标签，其开闭标签会被转义，避免提前关闭或伪造外层边界。这些段落不会写入 user message 或 session provider history。Memory 的历史回查与 Loop 分别使用 -300、-100，动态记忆 / 笔记 / 并发提醒放在末尾；会话自治不再另注入静态工具教程。
+属性由宿主转义；正文保留插件自己的 XML 结构，但 `injection` 是宿主保留标签，其开闭标签会被转义，避免提前关闭或伪造外层边界。这些段落不会写入 user message 或 session provider history。Loop 使用 -100，动态笔记 / 并发提醒放在末尾；会话自治不再另注入静态工具教程。
 
 ### 模型请求之间的扩展
 

@@ -73,11 +73,11 @@ describe('writePluginStatus', () => {
     const status = write({
       loaded: ['todo'],
       failed: [],
-      skipped: [{ pluginId: 'session-copy', missing: ['desktop'] }],
+      skipped: [{ pluginId: 'browser-cookie-sync', missing: ['desktop'] }],
     });
 
     expect(status.plugins).toEqual([
-      { id: 'session-copy', status: 'skipped', error: '缺少宿主能力：desktop' },
+      { id: 'browser-cookie-sync', status: 'skipped', error: '缺少宿主能力：desktop' },
       { id: 'todo', status: 'loaded' },
     ]);
   });

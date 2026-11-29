@@ -15,7 +15,7 @@ export const micaAgent = {
   createSubAgent,
   /** 构建运行时系统提示词，包含工具、项目说明和环境上下文。 */
   buildSystemPrompt,
-  /** skills 索引正文；构建系统提示词与 By The Way 的隔离子代理共用。 */
+  /** skills 索引正文；构建系统提示词与替换了系统提示词的隔离子代理共用。 */
   formatSkillsIndex,
   roles: {
     /** 列出内置 default role 与用户 role 文件。 */

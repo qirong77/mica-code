@@ -2,12 +2,12 @@
 // 并定下显示名与副标题。命名与排序收在这里，表只负责画，便于单测。
 //
 // 这一层回答的是「这笔请求是谁发起的」。所有请求都要经过 App，但发起者不同：主对话、
-// 某个插件（起标题、压缩摘要、整理记忆、旁问）、主对话派出去的子代理（类型由 subagent
+// 某个插件（起标题、压缩摘要）、主对话派出去的子代理（类型由 subagent
 // 插件提供）。只摊成一串 `Implementer` / `compact` 时，用户看不出这些名字从哪来，也看不出
 // 同一个功能为什么会有两行。所以按插件归组：父行是插件，子行是它触发的具体请求。
 //
-// **名字一律用插件自己的**：父行取清单里的 `name`（`By The Way`，不是「旁问」），子行用
-// 记账里原样的 id / 类型名（`Explore`、`btw`）。这里不翻译也不起别名——同一个东西在插件
+// **名字一律用插件自己的**：父行取清单里的 `name`，子行用
+// 记账里原样的 id / 类型名（`Explore`）。这里不翻译也不起别名——同一个东西在插件
 // 页、日志与统计页叫三个名字时，用户对不上账。
 import { USAGE_KIND_COLORS } from './usage-series'
 import { USAGE_SOURCE_LABELS } from '@packages/mica-web-shared/usage-source.js'
@@ -19,7 +19,7 @@ export const SOURCE_KIND_LABELS = USAGE_SOURCE_LABELS
 export const SOURCE_KIND_HINTS = {
   main: '这条会话自己的请求：每轮对话、每次工具迭代各算一次',
   delegation: '主对话用 agent 工具派出去的子代理，类型由 subagent 插件提供',
-  plugin: '插件自己发的请求：起标题、压缩摘要、记忆整理、旁问……',
+  plugin: '插件自己发的请求：起标题、压缩摘要……',
   helper: '内核自带命令发的请求（/compact、mica compact），不经过插件'
 }
 
@@ -142,8 +142,8 @@ function sumField(members, field) {
 }
 
 /**
- * 并进父行的成员：id 与父行同一个的那些（插件自己的请求；`btw` 的旁问线程挂在
- * `By The Way` 下，功能 id 就等于插件 id；内核命令的 `compact` 也是同一条）。
+ * 并进父行的成员：id 与父行同一个的那些（插件自己的请求；功能 id 就等于插件 id；
+ * 内核命令的 `compact` 也是同一条）。
  */
 function selfRowsOf(group, members) {
   if (!group.selfId) return []

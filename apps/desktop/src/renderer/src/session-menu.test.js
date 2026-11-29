@@ -102,7 +102,7 @@ describe('withExtraMenuItems', () => {
 
   it('puts plugin items right before the danger action, never after it', () => {
     const items = withExtraMenuItems(sessionMenuItems({ pinned: false, inProject: false }), [
-      { action: 'session-menu:session-copy:copy', label: '复制会话 Markdown' }
+      { action: 'session-menu:example-copy:copy', label: '复制会话摘要' }
     ])
     expect(labels(items)).toEqual([
       '置顶',
@@ -112,7 +112,7 @@ describe('withExtraMenuItems', () => {
       '复制会话 ID',
       '重命名',
       '---',
-      '复制会话 Markdown',
+      '复制会话摘要',
       '---',
       '删除对话'
     ])
@@ -133,7 +133,7 @@ describe('withExtraMenuItems', () => {
     const items = withExtraMenuItems(sessionMenuItems({ pinned: false, inProject: false }), [
       { action: 'session-menu:session-compact:quick', label: '快速压缩', position: 'top' },
       { action: 'session-menu:session-compact:model', label: '模型压缩', position: 'top' },
-      { action: 'session-menu:session-copy:copy', label: '复制会话 Markdown' }
+      { action: 'session-menu:example-copy:copy', label: '复制会话摘要' }
     ])
     expect(labels(items)).toEqual([
       '快速压缩',
@@ -146,7 +146,7 @@ describe('withExtraMenuItems', () => {
       '复制会话 ID',
       '重命名',
       '---',
-      '复制会话 Markdown',
+      '复制会话摘要',
       '---',
       '删除对话'
     ])

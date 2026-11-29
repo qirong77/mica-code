@@ -22,7 +22,7 @@ pruneTestTemp();
 if (extra.length > 0) process.exit(runVitest(extra));
 
 // 两个 project 串行：process project 里是真实子进程、PTY 与 TUI，和 unit 的
-// worker 抢 CPU 时，对时序敏感的用例（btw.pty、turn lease）会偶发失败。
+// worker 抢 CPU 时，对时序敏感的用例（turn lease）会偶发失败。
 // unit 先跑，它失败时就不再花时间启动进程级 E2E。
 let code = runVitest(['--project', 'unit']);
 if (code === 0) code = runVitest(['--project', 'process']);

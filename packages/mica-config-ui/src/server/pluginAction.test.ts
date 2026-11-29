@@ -31,13 +31,13 @@ describe('config page plugin actions', () => {
       '#!/bin/sh\nfor arg in "$@"; do printf "%s\\n" "$arg"; done > "$0.args"\nprintf \'{"ok":true,"message":"done"}\\n\'\n',
     );
     const cwd = join(tmpdir(), 'workspace with spaces');
-    await runPluginAction({ id: 'harness-review', action: 'open-review', cwd }, { cliPath });
+    await runPluginAction({ id: 'video', action: 'check', cwd }, { cliPath });
     expect(readFileSync(`${cliPath}.args`, 'utf8').split('\n')).toEqual([
       'plugin-action',
       '--plugin',
-      'harness-review',
+      'video',
       '--action',
-      'open-review',
+      'check',
       '--dir',
       cwd,
       '',
@@ -46,7 +46,7 @@ describe('config page plugin actions', () => {
 
   it('rejects relative workspace context instead of resolving against the server directory', async () => {
     await expect(
-      runPluginAction({ id: 'harness-review', action: 'open-review', cwd: 'wrong' }, { cliPath: '/must-not-start' }),
+      runPluginAction({ id: 'video', action: 'check', cwd: 'wrong' }, { cliPath: '/must-not-start' }),
     ).rejects.toThrow('绝对路径');
   });
   it('把「交给新会话」的交接单原样带回页面', async () => {

@@ -675,11 +675,11 @@ describe('SessionController', () => {
       };
       const controller = new SessionController({ agent, store });
       const record = buildSubagentUsageRecord({
-        taskId: 'plugin:memory',
+        taskId: 'plugin:demo',
         origin: 'plugin',
-        pluginId: 'memory',
-        subagentType: 'plugin:memory',
-        description: '整理记忆',
+        pluginId: 'demo',
+        subagentType: 'plugin:demo',
+        description: '整理标题',
         model: 'mini',
         status: 'completed',
         startedAt: new Date(0).toISOString(),

@@ -94,9 +94,9 @@ describe('splitPromptSections', () => {
 
   it('显示每次 injection 的插件和段落，保留发送内容与体积', () => {
     const first = '<injection source="plugin" plugin="requirements" section="workflow">\nplan\n</injection>';
-    const second = "<injection section='notes' plugin='memory' source='plugin'>\nremember\n</injection>";
+    const second = "<injection section='notes' plugin='notes' source='plugin'>\nremember\n</injection>";
     const parts = splitPromptSections(`${first}\n\n${second}`);
-    expect(parts.map((part) => part.label)).toEqual(['requirements / workflow', 'memory / notes']);
+    expect(parts.map((part) => part.label)).toEqual(['requirements / workflow', 'notes / notes']);
     expect(parts.map((part) => part.tag)).toEqual(['injection', 'injection']);
     expect(parts.map((part) => part.content)).toEqual([first, second]);
     expect(parts[0]!.chars).toBe(first.length);

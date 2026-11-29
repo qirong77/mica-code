@@ -130,7 +130,7 @@
 }
 
 /*
- * 亮色主题 — 参考 DeepSeek harness web 客户端的设计系统（`--dsw-static-*` 调色板与
+ * 亮色主题 — 参考 DeepSeek 开源 web 客户端的设计系统（`--dsw-static-*` 调色板与
  * `--dsw-alias-*` 语义层，见 dsh-client-ui-theme 的 design-platform 样式）。
  *
  * 暗色 token 继续留在上面的 @theme 里，这里只覆盖取值：切换主题只改 `<html data-theme>`
@@ -1077,7 +1077,7 @@ html[data-appearance='light'] .chat-modal-arco-wrap {
  *   `max-width`（560），不再像之前那样任何内容都被撑成一条与消息等宽的横板；
  * - 比对话底色亮一档的浮起面板，圆角 + 双层阴影，出现时轻微淡入；
  * - 自己可滚动（长文本必须能滚，这正是原生 title 做不到的事）。z-index 低于弹窗
- *   （10000）与 BTW 抽屉，高于对话内容。
+ *   （10000），高于对话内容。
  */
 .chat-tooltip {
   position: fixed;
@@ -1313,8 +1313,6 @@ html[data-appearance='light'] .chat-modal-arco-wrap {
   font-size: 11.5px;
   white-space: nowrap;
 }
-
-/* 「问 btw」在不可用时只掉颜色，尺寸与位置不动（与其它禁用态同一条规则） */
 
 /* 点「引用」插进用户消息里的引用块：只在渲染上包一层引用区，原文没有改动。 */
 .chat-quote {
@@ -2341,12 +2339,7 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
   font-size: 11.5px;
 }
 
-/* 抽屉打开时对话区让出了右侧那一条，查找条跟着让，别钻到抽屉底下。 */
-.chat-view.chat-btw-open .chat-find {
-  right: calc(var(--chat-btw-width) + 22px);
-}
-
-/* 查找条现在相对内部布局定位，BTW 的空间已由外层扣除。 */
+/* 查找条相对内部布局定位。 */
 .chat-view .chat-conversation-layout > .chat-find {
   right: 22px;
 }
@@ -5167,472 +5160,6 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
   place-items: center;
 }
 
-/* By The Way（btw）入口：正在回答时点亮（旋转图标自带反馈，这里只给颜色）。 */
-.chat-composer-btw {
-  /* 未读点挂在右上角，不占动作条的格子 */
-  position: relative;
-}
-
-.chat-composer-btw.is-active {
-  color: var(--color-warn);
-}
-
-/* 抽屉关着时有回答落地：入口留一个点。通知那条字会随对话滚走，入口才是回头找它的
-   地方；打开抽屉（或换会话）即清除。 */
-.chat-composer-btw-dot {
-  position: absolute;
-  top: 3px;
-  right: 3px;
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--color-teal);
-  /* 描一圈底色，压在图标上时也分得清（动作条是外框面） */
-  box-shadow: 0 0 0 1px var(--color-panel);
-}
-
-/* -------------------------------------------------------- By The Way（btw）抽屉
-
-   它是**右侧抽屉**，不是浮层：自己占满对话区的高度，右侧那一条由
-   `.chat-view.chat-btw-open` 的内边距让出来（对话区与主输入条一起收窄），所以主流程
-   照常看得见也发得出——「主流程正在跑时问一句」正是它的用途，盖住对话区就把它废了。
-   宽度只有一份：`--chat-btw-width` 同时给内边距和抽屉自身，两边永远等宽。
-
-   问答复用对话区的行语法（`.chat-message` / `-user` / `-assistant` 与 .chat-markdown），
-   尺寸沿用 `--chat-text-size`：抽屉是**另一条对话**，就该和对话区长一个样。这也是它不再
-   沿用 `.chat-popover` 那套 10.5px 小字号的原因——那里是浮层，这里是阅读面。
-
-   滚动只有一处：`.chat-btw-body`。输入条与标题行固定，所以「滚到底」打在 body 上。 */
-.chat-view.chat-btw-open {
-  /* 未拖动过时按比例给一个默认宽度；拖动过一次就换成界面状态里的像素值。
-     `--chat-btw-width` 是唯一来源：内边距与抽屉自身都读它，所以永远等宽、不留缝。 */
-  --chat-btw-width: min(400px, 45%);
-  padding-right: var(--chat-btw-width);
-}
-
-.chat-btw {
-  position: absolute;
-  z-index: 9;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  display: flex;
-  width: var(--chat-btw-width, min(400px, 45%));
-  flex-direction: column;
-  overflow: hidden;
-  border-left: 1px solid var(--color-line-strong);
-  background: var(--color-panel);
-  color: var(--color-fg);
-  font-family: var(--chat-font);
-  font-size: var(--chat-text-size);
-  /* 滑进来而不是「啪」地出现：抽屉改变的是布局（对话区跟着收窄），一瞬间的跳变看不出
-     是谁挤走了谁。 */
-  animation: chat-btw-drawer-in 160ms ease-out;
-}
-
-@keyframes chat-btw-drawer-in {
-  from {
-    transform: translateX(16px);
-    opacity: 0;
-  }
-
-  to {
-    transform: translateX(0);
-    opacity: 1;
-  }
-}
-
-/* 宽度手柄：绝对定位压在左边缘上，不占布局（与终端面板/输入框那两个同一套做法）。
-   命中区比那条发丝线宽，鼠标才容易抓住。 */
-.chat-btw-resizer {
-  position: absolute;
-  z-index: 3;
-  top: 0;
-  bottom: 0;
-  left: -3px;
-  width: 6px;
-  cursor: col-resize;
-  background: transparent;
-}
-
-.chat-btw-resizer:hover,
-body.is-resizing-btw .chat-btw-resizer {
-  background: var(--color-line-strong);
-}
-
-body.is-resizing-btw {
-  cursor: col-resize;
-  user-select: none;
-}
-
-/* tab 条：一个 tab 一条线程。与标题行同为外框面（panel），靠底部发丝线与内容面分开。 */
-.chat-btw-tabs {
-  display: flex;
-  min-height: 26px;
-  flex: none;
-  align-items: stretch;
-  gap: 2px;
-  overflow-x: auto;
-  padding: 0 6px;
-  border-bottom: 1px solid var(--color-line);
-  background: var(--color-panel);
-}
-
-.chat-btw-tab {
-  display: flex;
-  min-width: 0;
-  max-width: 150px;
-  flex: 0 1 auto;
-  align-items: center;
-  border-bottom: 2px solid transparent;
-  color: var(--color-fg-ghost);
-}
-
-.chat-btw-tab.is-active {
-  border-bottom-color: var(--color-fg-dim);
-  color: var(--color-fg);
-}
-
-.chat-btw-tab-label {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: 4px;
-  overflow: hidden;
-  padding: 0 4px;
-  font-size: 10.5px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* 到线程上限时「+」是禁用的：上限在点之前就该看得见，而不是点了才收到一句拒绝 */
-
-/* 提示条：固定在 tab 与正文之间。失败原因属于「刚才那一下」，不该随正文滚走，
-   更不该写到抽屉背后的主对话里。 */
-.chat-btw-notice {
-  display: flex;
-  flex: none;
-  align-items: flex-start;
-  gap: 6px;
-  padding: 6px 10px 6px 12px;
-  border-bottom: 1px solid var(--color-line);
-  background: color-mix(in srgb, var(--color-fg-max) 4%, transparent);
-  color: var(--color-fg-dim);
-  font-size: 11px;
-  line-height: 1.45;
-}
-
-.chat-btw-notice.is-error {
-  background: color-mix(in srgb, var(--color-danger) 10%, transparent);
-  color: var(--color-danger);
-}
-
-.chat-btw-notice.is-warn {
-  background: color-mix(in srgb, var(--color-warn) 8%, transparent);
-  color: var(--color-warn);
-}
-
-.chat-btw-notice-icon {
-  flex: none;
-  margin-top: 1px;
-}
-
-.chat-btw-notice-text {
-  min-width: 0;
-  flex: 1 1 auto;
-  overflow-wrap: anywhere;
-}
-
-.chat-btw-head {
-  display: flex;
-  min-height: 34px;
-  flex: none;
-  align-items: center;
-  gap: 6px;
-  padding: 0 8px 0 12px;
-  border-bottom: 1px solid var(--color-line);
-  background: var(--color-panel);
-  font-size: 11.5px;
-}
-
-/* 图标列定宽：让标题与关闭按钮两端对齐，换标题也不跳 */
-.chat-btw-mark {
-  display: grid;
-  width: 14px;
-  flex: none;
-  place-items: center;
-  color: var(--color-fg-dim);
-}
-
-.chat-btw-title {
-  flex: none;
-  color: var(--color-fg-max);
-  font-weight: 600;
-}
-
-.chat-btw-sub {
-  min-width: 0;
-  overflow: hidden;
-  margin-left: auto;
-  color: var(--color-fg-ghost);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* 输入条上方那行：模型 · 上下文占用 + 快速压缩。
-   与主对话状态行同一个位置（贴着输入条），读法也一样——它描述的正是「接着聊还剩多少余量」。 */
-.chat-btw-status {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 8px;
-  min-height: 20px;
-  padding: 0 12px;
-  border-top: 1px solid var(--color-line);
-  background: var(--color-panel);
-  color: var(--color-fg-ghost);
-  font-size: 10.5px;
-}
-
-.chat-btw-context {
-  min-width: 0;
-  overflow: hidden;
-  flex: 1 1 auto;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* 与标题行「新话题」同档的浅灰文字按钮（同一抽屉里同一层级的动作不该有两种样子） */
-
-.chat-btw-body {
-  min-height: 0;
-  flex: 1 1 auto;
-  overflow-x: hidden;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding: 12px 12px 14px;
-  /* 线程是**内容面**（canvas），标题行与输入条才是外框面（panel）：问答在这里是拿来读的，
-     而且「你说的话」那条高亮带（--chat-user = --color-bubble）在暗色里只比 canvas 高 27 级，
-     铺在 panel 上就只剩 2 级、整条带子看不见了。 */
-  background: var(--color-canvas);
-}
-
-/* 「回到最新」：上翻之后才能看到。贴在正文右下角、状态行与输入条之上（那两块固定，
-   所以用一个足够大的 bottom 落在它们上面），不改布局高度。 */
-
-.chat-btw-thread {
-  display: flex;
-  flex-direction: column;
-}
-
-/* 一轮问答一组：组内紧（问题贴着它的回答），组间松（与对话区同一条节奏）。 */
-.chat-btw-entry {
-  margin-top: 16px;
-}
-
-.chat-btw-entry:first-child {
-  margin-top: 0;
-}
-
-/* 复用 `.chat-message` 的行语法时不需要它那第三列（复制/引用按钮的位置在这里是空的），
-   否则每行都会在右边空出 22px。 */
-.chat-btw .chat-message {
-  grid-template-columns: var(--chat-row-marker-width) minmax(0, 1fr);
-}
-
-/* `.chat-message` 的首尾间距是为「一整篇对话」排的，抽屉里由上面的 entry 决定节奏。 */
-.chat-btw .chat-message:first-child {
-  margin-top: 0;
-}
-
-.chat-btw-question {
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
-}
-
-.chat-btw-thinking,
-.chat-btw-error {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  font-size: inherit;
-}
-
-.chat-btw-thinking {
-  color: var(--color-fg-faint);
-}
-
-.chat-btw-error {
-  color: var(--color-danger);
-}
-
-/* 失败 / 被停止的那一条：一个贴着正文的小按钮，不抢答案的份量 */
-
-/* 这个回答正在跑（标题行右侧的呼吸点，与侧栏「运行中」同一个 keyframes） */
-.chat-btw-live {
-  display: inline-block;
-  width: 5px;
-  height: 5px;
-  margin-right: 5px;
-  border-radius: 50%;
-  background: var(--color-teal);
-  animation: chat-dot-breathe 1.6s ease-in-out infinite;
-}
-
-/* 不跑的 tab 也要说明它现在是什么状态：失败过的留红点、被停止的留黄点。
-   与呼吸点同尺寸同位置，切换状态时 tab 标题不会跳。 */
-.chat-btw-tab-mark {
-  display: inline-block;
-  width: 5px;
-  height: 5px;
-  flex: none;
-  margin-right: 5px;
-  border-radius: 50%;
-}
-
-.chat-btw-tab-mark.is-error {
-  background: var(--color-danger);
-}
-
-.chat-btw-tab-mark.is-aborted {
-  background: var(--color-warn);
-}
-
-/* 思考与工具行：直接复用回合日志那套（`chat-tool-views.jsx`），这里只负责把它
-   从「一整块日志」变成回答正文上方的一小块——左侧一条细线标出「这是过程，不是回答」，
-   并且限高自己滚动，免得一次长回答的工具日志把正文挤出视野。 */
-.chat-btw-activity {
-  max-height: 220px;
-  overflow-x: hidden;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  margin: 0 0 7px;
-  padding: 2px 0 1px 8px;
-  border-left: 1px solid color-mix(in srgb, var(--color-fg-max) 9%, transparent);
-  color: var(--color-fg-dim);
-  font-size: var(--chat-log-font-size);
-  line-height: var(--chat-log-line-height);
-}
-
-/* 抽屉更窄，行首再收一点，免得图标离左边那条细线太远 */
-.chat-btw-activity .chat-turn-log-row {
-  padding-left: 1px;
-}
-
-/* 正在流式输出的正文末尾那颗光标：它不是输入框，只是「还在写」的信号。
-
-   必须落在**最后一段文字的末尾**：回答过 Markdown，把光标记成块级兄弟节点会被顶到
-   下一行、看着像多出一个空段。所以有 `.chat-markdown` 时用伪元素挂在最后一个块的
-   行内末尾，`span.chat-btw-caret` 只服务纯文本那条路径（`renderAnswer` 缺失时它本来
-   就是行内兄弟）——两条路都指同一个 `--color-fg-dim` 方块，改尺寸/颜色时一起改。 */
-.chat-btw-answer.is-streaming .chat-markdown > :last-child::after {
-  content: '';
-  display: inline-block;
-  width: 6px;
-  height: 1em;
-  margin-left: 2px;
-  translate: 0 2px;
-  background: var(--color-fg-dim);
-  animation: chat-dot-breathe 1.2s ease-in-out infinite;
-}
-
-.chat-btw-answer.is-streaming > .chat-btw-caret {
-  display: inline-block;
-  width: 6px;
-  height: 1em;
-  margin-left: 2px;
-  translate: 0 2px;
-  background: var(--color-fg-dim);
-  animation: chat-dot-breathe 1.2s ease-in-out infinite;
-}
-
-/* 走伪元素那条路时把 span 收掉（它会被顶到下一行），非流式时也收掉 */
-.chat-btw-answer > .chat-markdown + .chat-btw-caret {
-  display: none;
-}
-
-.chat-btw-answer > .chat-btw-caret {
-  display: none;
-}
-
-.chat-btw-empty {
-  color: var(--color-fg-faint);
-  line-height: 1.55;
-}
-
-.chat-btw-foot {
-  display: flex;
-  flex: none;
-  flex-direction: column;
-  gap: 6px;
-  padding: 8px 10px 10px;
-  border-top: 1px solid var(--color-line);
-}
-
-.chat-btw-composer {
-  border: 1px solid var(--color-line);
-  border-radius: 4px;
-  background: var(--color-canvas);
-}
-
-.chat-btw-composer:focus-within {
-  border-color: var(--color-line-strong);
-}
-
-/* 抽屉里的图片缩略条自己带左右内边距（主输入条里它是独立的 dock 行） */
-.chat-btw-foot .chat-composer-images {
-  padding: 0;
-}
-
-/* 发送是这一行唯一的主操作，给它强调色（其余图标按钮都是灰的）。
-   选择器带上 `.chat-composer-actions`：那条动作区规则（class + 元素）的优先级比单个
-   类高，只写 `.chat-btw-send` 会被它压成灰的。 */
-.chat-composer-actions button:not(.arco-btn).chat-btw-send {
-  color: color-mix(in srgb, var(--color-accent) 82%, transparent);
-}
-
-.chat-composer-actions button:not(.arco-btn).chat-btw-send:hover:not(:disabled) {
-  background: var(--color-accent-subtle);
-  color: var(--color-accent-hover);
-}
-
-.chat-composer-actions button:not(.arco-btn).chat-btw-send:disabled {
-  background: transparent;
-  color: color-mix(in srgb, var(--color-fg-max) 15%, transparent);
-}
-
-/* 回答中同一个位置变成「停止」：红色与主输入条的停止按钮同源，一眼分得出
-   「这是在停」而不是「发不出去」。 */
-.chat-composer-actions button:not(.arco-btn).chat-btw-send.is-stop {
-  background: color-mix(in srgb, var(--color-danger) 12%, transparent);
-  color: var(--color-danger);
-}
-
-.chat-composer-actions button:not(.arco-btn).chat-btw-send.is-stop:hover {
-  background: color-mix(in srgb, var(--color-danger) 20%, transparent);
-  color: var(--color-danger);
-}
-
-/* 排队中的那一问：贴在被喂给输入条上方的一条窄带，等这一轮答完自动发出。 */
-.chat-btw-queued {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 8px;
-  color: var(--color-warn);
-  font-size: 11px;
-  border-top: 1px solid var(--color-line);
-}
-
-.chat-btw-queued-text {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: color-mix(in srgb, var(--color-warn) 82%, transparent);
-}
-
 .chat-loop-form {
   display: flex;
   flex-direction: column;
@@ -6101,29 +5628,11 @@ html body #root {
 
   /* 查找条在窄屏铺满一行：右上角那 240px 的输入框会把方向键与关闭键挤出屏幕。
      输入框走的是上面 #root input 的 16px 下限，所以条与输入框都要抬高一点才装得下。 */
-  .chat-view .chat-find,
-.chat-view.chat-btw-open .chat-find {
+  .chat-view .chat-find {
     top: 4px;
     right: 8px;
     left: 8px;
     height: 34px;
-  }
-
-  /* 手机上抽屉铺满整屏（窄屏里再让出一条 45% 的对话区只剩几十像素，两边都不能用），
-     所以这时不再用内边距挤压对话区，靠关闭按钮回主流程。 */
-  .chat-view.chat-btw-open {
-    padding-right: 0;
-  }
-
-  .chat-btw {
-    width: 100%;
-    border-left: 0;
-  }
-
-  /* 手机上一拖动就把整屏抽屉压成一条缝，所以宽度手柄只在桌面出现
-     （铺满整屏时它也没有可拖的方向）。 */
-  .chat-btw-resizer {
-    display: none;
   }
 
   /* 终端字号不要写在这里：xterm 的 DOM 渲染器给 `.xterm-rows` 写内联 font-size
@@ -6182,8 +5691,7 @@ html body #root {
 @media (prefers-reduced-motion: reduce) {
   .chat-message-assistant.chat-message-active .chat-message-marker,
 .chat-dot-running,
-.chat-dot-unread,
-.chat-btw {
+.chat-dot-unread {
     animation: none;
   }
   /* 侧栏定位提示不闪，改成一段常亮的高亮：它说的是「就是这一条」，不是装饰。 */
@@ -6515,7 +6023,7 @@ html body #root {
 
 /* -------------------------------------------------- 插件面板（对话右侧）
 
-   清单 `desktop.panel` 声明的插件在对话右侧有一条按钮，点开是一块抽屉。与 btw 抽屉
+   清单 `desktop.panel` 声明的插件在对话右侧有一条按钮，点开是一块抽屉。与其它抽屉
    的区别是**内容由插件给数据**（`ctx.desktop.panel()` 的视图：行、条目、输入框、按钮），
    宿主不认识任何具体插件——所以这里只有一套通用排版，没有插件名出现在样式里。
 

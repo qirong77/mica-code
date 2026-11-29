@@ -83,7 +83,7 @@
 }
 
 /* 亮色皮肤：只覆盖颜色变量与 color-scheme，尺寸、间距、字体沿用暗色那一套。
-   基础色板沿用 DeepSeek harness；说明文字加深，禁用态由 Arco 适配层单独派生。
+   基础色板沿用 DeepSeek 开源设计；说明文字加深，禁用态由 Arco 适配层单独派生。
    新增颜色变量必须同步写进这一块，appearance-tokens.test.ts 会拦漏项。 */
 html[data-theme='light'] .mica-config-ui {
   color-scheme: light;

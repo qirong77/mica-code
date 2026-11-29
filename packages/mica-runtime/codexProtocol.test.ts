@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
   CODEX_METHODS,
   CODEX_ERROR_METHOD_NOT_FOUND,
-  MICA_BTW_NOTIFICATIONS,
   MICA_CAPABILITY_NOTIFICATIONS,
   MICA_METHODS,
   MICA_SESSION_STATE_NOTIFICATIONS,
@@ -31,12 +30,6 @@ describe('codex protocol framing', () => {
       subagentTaskDetail: 'mica/subagentTasks/detail',
       killSubagentTask: 'mica/subagentTasks/kill',
       restartSubagentTask: 'mica/subagentTasks/restart',
-      btwAsk: 'mica/btw/ask',
-      btwCompact: 'mica/btw/compact',
-      btwInterrupt: 'mica/btw/interrupt',
-      btwRecall: 'mica/btw/recall',
-      btwThreads: 'mica/btw/threads',
-      btwClose: 'mica/btw/close',
       renameSession: 'mica/session/rename',
       sessionCwd: 'mica/session/cwd',
       capabilitiesGet: 'mica/capabilities/get',
@@ -57,12 +50,6 @@ describe('codex protocol framing', () => {
   it('pins the Mica capability and session-state notification names', () => {
     expect(MICA_CAPABILITY_NOTIFICATIONS).toEqual({ updated: 'mica/capabilities/updated' });
     expect(MICA_SESSION_STATE_NOTIFICATIONS).toEqual({ updated: 'mica/sessionState/updated' });
-  });
-
-  // Same reason: the desktop host matches this literal string to route a By The Way
-  // (btw) answer into the panel; renaming one side silently drops every answer.
-  it('pins the Mica btw notification name', () => {
-    expect(MICA_BTW_NOTIFICATIONS).toEqual({ updated: 'mica/btw/updated' });
   });
 
   it('parses a JSON-RPC request with id/method/params', () => {

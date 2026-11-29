@@ -6,7 +6,7 @@ import { resolveUseMainProvider } from '@packages/mica-common/index.js';
 /**
  * 插件需要自己调模型时的那一份配置。
  *
- * 起标题、写 commit message、整理记忆都属于「后台自己问一次模型」：它们各自有接口地址、
+ * 起标题、写 commit message 都属于「后台自己问一次模型」：它们各自有接口地址、
  * Key、协议和模型，插件里不该把这件事再抄一遍。所以配置只有一个来源——清单里的 `llm`
  * 声明，字段（`baseUrl` / `apiKey` / `protocol` / `model`）由这里统一生成：
  *
@@ -233,7 +233,7 @@ export type PluginLlmRequest = {
 /**
  * 插件侧的模型入口：配置与请求合成一件事。
  *
- * 三个插件（起标题 / 提交说明 / 记忆整理）原先各自把 `baseUrl + apiKey + protocol +
+ * 两个插件（起标题 / 提交说明）原先各自把 `baseUrl + apiKey + protocol +
  * model` 拼进 `ctx.models.request`，每处都要记得补齐四项、记得判断「没配就别发」。
  * 现在它们只声明 `llm`，读 `ctx.llm.config()`、发 `ctx.llm.request()`：
  *

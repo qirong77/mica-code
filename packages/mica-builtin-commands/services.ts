@@ -32,23 +32,23 @@ export type CommandAgent = {
   createSubAgent(
     options?: { systemPrompt?: string | (() => string); [key: string]: unknown },
     /**
-     * 这次 helper 在运行轨迹里的来源（`btw` / `compaction` …）。宿主按它归类，
+     * 这次 helper 在运行轨迹里的来源（`compaction` / `thread` …）。宿主按它归类，
      * 命令层不传也没关系：缺省归类成通用的 helper，开销照样记。
      */
     observation?: { helper?: { kind: string; pluginId?: string; purpose?: string } },
   ): {
     /**
-     * 问题可以是纯文本，也可以是文本 + 图片的多模态内容块（桌面端 By The Way 的粘贴
-     * 图片走后者：`[Image](路径)` 由调用方解析成 content block 再传进来）。
+     * 问题可以是纯文本，也可以是文本 + 图片的多模态内容块（图片走后者：
+     * `[Image](路径)` 由调用方解析成 content block 再传进来）。
      */
     query(input: AgentQueryContent): Promise<string>;
     /** 该子代理已发出的模型请求；命令据此把 helper 子代理的开销记进会话。 */
     readonly usageHistory?: AgentUsageRecord[];
     /**
-     * 流式回调（与 `IAgent` 同款，可选设置）。桌面端的 By The Way 抽屉靠它们把
-     * 思考 / 工具调用 / 正文实时推给界面——btw 就是一个 mica 运行实例，跑起来该和
-     * 主对话一样是流式的。不设置时子代理照常只返回最终文本（CLI 的 `/btw`、
-     * commit 消息、compact 摘要都不设置）。
+     * 流式回调（与 `IAgent` 同款，可选设置）。需要把思考 / 工具调用 / 正文实时推给
+     * 界面的调用方靠它们流式渲染——子代理就是一个 mica 运行实例，跑起来该和主对话
+     * 一样是流式的。不设置时子代理照常只返回最终文本（commit 消息、compact 摘要
+     * 都不设置）。
      */
     onText?: (text: string) => void;
     onThinking?: (thinking: string) => void;
@@ -56,7 +56,7 @@ export type CommandAgent = {
     onToolResult?: (name: string, result: string, id?: string) => void;
   };
   /**
-   * 把 helper 子代理（commit / btw / compact 摘要）的用量写进当前会话的
+   * 把 helper 子代理（commit / compact 摘要等）的用量写进当前会话的
    * `subagentUsageHistory`。主请求仍走 `usageHistory`，两者不混。
    */
   recordSubagentUsage?(record: SubagentUsageRecord): void;
