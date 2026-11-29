@@ -231,6 +231,7 @@ describe('PluginManager robustness', () => {
           roles: [],
           display: 'drawer',
           status: false,
+          menu: true,
           dynamicShortcuts: false,
           shortcuts: [],
         },

@@ -238,6 +238,7 @@ describe('selectPluginPanels', () => {
         id: 'user.demand-dev',
         label: '巡检',
         icon: 'messages-square',
+        menu: true,
         display: 'drawer',
         status: false,
         dynamicShortcuts: false,
@@ -253,6 +254,19 @@ describe('selectPluginPanels', () => {
     )
     expect(panels[0].dynamicShortcuts).toBe(true)
     expect(panels[0].shortcuts).toEqual([])
+  })
+
+  test('carries menu through, defaulting to the「＋」menu row', () => {
+    const panels = selectPluginPanels(
+      [
+        plugin({ id: 'subagent', desktopPanel: { label: 'Subagent', roles: [], menu: false } }),
+        plugin({ id: 'no_menu_field', desktopPanel: { label: '巡检', roles: [] } })
+      ],
+      'default'
+    )
+    // 只关「＋」菜单那一行：面板本身照旧选出来（抽屉、快捷按钮、状态行都要用它）。
+    expect(panels.map((panel) => panel.id)).toEqual(['subagent', 'no_menu_field'])
+    expect(panels.map((panel) => panel.menu)).toEqual([false, true])
   })
 
   test('carries the declared quick-bar shortcuts through', () => {

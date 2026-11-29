@@ -5,7 +5,6 @@ import { ArcoAction, Input } from '@mica-config-ui/web'
 import {
   IconCheck,
   IconChevronRight,
-  IconClock,
   IconDots,
   IconFilter,
   IconFolder,
@@ -21,7 +20,6 @@ import {
 } from '@tabler/icons-react'
 import { activeTimeLabel, relativeTimeShort } from './relative-time'
 import Collapse from './Collapse'
-import { loopForNode, loopProgressLabel, loopStatusLabel, loopTooltip } from './loop-command'
 import { collectGroupStates, liveSessionRowState, mergeRowStates } from './session-state'
 import {
   byUpdatedDesc,
@@ -469,7 +467,6 @@ export function SessionTree({
   unread,
   terminalSessions,
   draftNodes,
-  loops,
   annotations,
   sessionMenuPlugins,
   sidebarIntent,
@@ -538,13 +535,6 @@ export function SessionTree({
   const tokens = useMemo(() => tokenizeSearchQuery(query), [query])
   const searching = tokens.length > 0
   const searchSinceMs = useMemo(() => sessionSearchSinceMs(rangeId, Date.now()), [rangeId])
-  const loopBySession = useMemo(() => {
-    const map = new Map()
-    for (const loop of Array.isArray(loops) ? loops : []) {
-      if (loop?.sessionId) map.set(loop.sessionId, loop)
-    }
-    return map
-  }, [loops])
   const sectionOf = useCallback(
     (sessionId) => sessionSectionOf(sessionId, { pins, projects }),
     [pins, projects]
@@ -986,7 +976,7 @@ export function SessionTree({
   }, [tokens, searchSinceMs])
 
   // 搜索态是**一张按相关度排的平铺列表**，不再钻回四个分区里去找：命中的会话可能原本在
-  // 置顶、某个分组、定时任务或 Recent，按分区渲染就等于让最相关的那条排在第 5 屏。
+  // 置顶、某个分组或 Recent，按分区渲染就等于让最相关的那条排在第 5 屏。
   // 它原来属于哪里，由行尾的标签说明。
   const searchResults = useMemo(() => {
     if (!tokens.length) return { items: [], overflow: 0 }
@@ -996,7 +986,6 @@ export function SessionTree({
         tokens,
         sinceMs: searchSinceMs,
         contentMatches,
-        loopOf: (id) => loopBySession.get(id) || null,
         groupOf: (id) => groupNamesBySession.get(id) || null,
         sectionLabelOf: resultLabelOf
       }),
@@ -1006,7 +995,6 @@ export function SessionTree({
     contentMatches,
     draftTabs,
     groupNamesBySession,
-    loopBySession,
     resultLabelOf,
     searchSinceMs,
     sessions,
@@ -1321,11 +1309,6 @@ export function SessionTree({
     // Recent 行尾显示工作目录名，方便区分同名会话。筛选结果的平铺行不给：那一列已经是
     // 时间，再挤一个目录名就把标题截得只剩两三个字。
     const cwdLabel = !filtered && section === 'recent' ? baseName(session.cwd) : ''
-    // 定时循环按会话认领，侧栏没有单独的「定时任务」分区，所以行**在任何分区**都带时钟标记
-    // 与行尾进度——这是「它挂着定时任务」的唯一提示。`running` 只用来区分「这一轮正在跑」
-    // 与「在等下一次触发」，两种状态都点亮图标。
-    const loop = loopBySession.get(session.id) || null
-    const loopRunning = state === 'running'
     const flashing = reveal?.key === `s:${session.id}`
     const longPress = longPressHandlers((event) =>
       openMenu(event, { session, items: menuItemsFor(session) })
@@ -1343,11 +1326,9 @@ export function SessionTree({
           } ${draggingThis ? 'opacity-40' : ''} ${flashing ? 'session-row-flash' : ''}`}
           style={{ paddingLeft: rowIndent(indent) + childDepth * NEST_STEP }}
           title={
-            loop
-              ? `${session.title || session.id}\n${loopTooltip(loop, Date.now(), loopRunning)}`
-              : session.cwd
-                ? `${session.title || session.id} — ${session.cwd}`
-                : session.title || session.id
+            session.cwd
+              ? `${session.title || session.id} — ${session.cwd}`
+              : session.title || session.id
           }
           // 子会话跟着父会话走：整行不能拖，拖走就会把父子关系拆散、树跟着乱。
           // 要把子会话挪出去走右键菜单的「移出父会话」，那是一次明确的动作。
@@ -1447,33 +1428,24 @@ export function SessionTree({
                   <IconPin size={12} stroke={2} />
                 </span>
               )}
-              {loop && (
-                <span className="shrink-0 text-warn">
-                  <IconClock size={12} stroke={2} />
-                </span>
-              )}
               <span className="min-w-0 truncate">{session.title || session.id}</span>
               <RowAnnotationDots badges={annotationBadges(annotations, session.id)} />
             </span>
           )}
           <RowTail
-            label={loop ? loopProgressLabel(loop) : cwdLabel}
-            labelTitle={loop ? loop.task : session.cwd}
-            relativeTime={loop ? loopStatusLabel(loop, loopRunning) : relativeTime}
+            label={cwdLabel}
+            labelTitle={session.cwd}
+            relativeTime={relativeTime}
           />
         </div>
       </li>
     )
   }
 
-  /**
-   * 草稿行。`loop` 传入时表示这条草稿已经挂着定时循环：标题前加时钟、行尾换成循环进度与
-   * 状态（与挂着循环的会话行一致）。循环本身只在输入框的时钟面板里改。
-   */
-  const renderDraftRow = (node, indent = 0, groupId = null, loop = null, filtered = false) => {
+  /** 草稿行：还没绑定真实会话的新对话，只有名称与状态位。 */
+  const renderDraftRow = (node, indent = 0, groupId = null, filtered = false) => {
     const active = node.id === activeSessionId || node.id === selectedId
     const state = rowStateOfDraft(node)
-    const loopRunning = state === 'running'
     const editingThis = editing?.kind === 'draft' && editing.id === node.id
     const dropSection = groupId ? 'project' : 'recent'
     const isOver = rowOverState(dropSection, node.id, groupId)
@@ -1492,11 +1464,7 @@ export function SessionTree({
                 : 'text-nav-fg'
           } ${drag?.kind === 'draft' && drag.id === node.id ? 'opacity-40' : ''} ${flashing ? 'session-row-flash' : ''}`}
           style={{ paddingLeft: rowIndent(indent) }}
-          title={
-            loop
-              ? `尚未关联真实会话的新对话\n${loopTooltip(loop, Date.now(), loopRunning)}`
-              : '尚未关联真实会话的新对话'
-          }
+          title="尚未关联真实会话的新对话"
           draggable={!editingThis && !filtered}
           {...longPress}
           onDragStart={(event) => {
@@ -1529,19 +1497,10 @@ export function SessionTree({
             />
           ) : (
             <span className="flex min-w-0 flex-1 items-center gap-1.5">
-              {loop && (
-                <span className="shrink-0 text-warn">
-                  <IconClock size={12} stroke={2} />
-                </span>
-              )}
               <span className="min-w-0 truncate">{node.text}</span>
             </span>
           )}
-          <RowTail
-            label={loop ? loopProgressLabel(loop) : ''}
-            labelTitle={loop ? loop.task : ''}
-            relativeTime={loop ? loopStatusLabel(loop, loopRunning) : ''}
-          />
+          <RowTail label="" labelTitle="" relativeTime="" />
         </div>
       </li>
     )
@@ -1563,10 +1522,9 @@ export function SessionTree({
     const tabId = session ? openBySession[session.id] : item.id
     const active = session ? !!tabId && activeSessionId === session.id : item.id === activeSessionId
     const state = session ? rowStateOfSession(session) : rowStateOfDraft(item.draft)
-    const loop = session ? loopBySession.get(session.id) || null : null
     const snippet = item.snippet
     const cwdLine = !snippet && item.cwdRanges.length ? item.cwd : null
-    const label = loop ? loopProgressLabel(loop) : item.label || baseName(item.cwd)
+    const label = item.label || baseName(item.cwd)
     const openMenuHere = (event) =>
       session
         ? openMenu(event, { session, items: menuItemsFor(session) })
@@ -1586,8 +1544,7 @@ export function SessionTree({
           title={[
             item.title,
             snippet?.text,
-            item.cwd,
-            loop ? loopTooltip(loop, Date.now(), state === 'running') : null
+            item.cwd
           ]
             .filter(Boolean)
             .join('\n')}
@@ -1608,11 +1565,6 @@ export function SessionTree({
           />
           <span className="flex min-w-0 flex-1 flex-col gap-0.5">
             <span className="flex min-w-0 items-center gap-1.5">
-              {loop && (
-                <span className="shrink-0 text-warn">
-                  <IconClock size={12} stroke={2} />
-                </span>
-              )}
               {editingThis ? (
                 <RenameInput
                   value={session ? session.title || session.id : item.draft.text}
@@ -1645,14 +1597,8 @@ export function SessionTree({
           </span>
           <RowTail
             label={label}
-            labelTitle={loop ? loop.task : session?.cwd || ''}
-            relativeTime={
-              loop
-                ? loopStatusLabel(loop, state === 'running')
-                : session
-                  ? relativeTimeShort(session.updatedAtMs)
-                  : ''
-            }
+            labelTitle={session?.cwd || ''}
+            relativeTime={session ? relativeTimeShort(session.updatedAtMs) : ''}
           />
         </div>
       </li>
@@ -2079,7 +2025,7 @@ export function SessionTree({
               {/* 新对话（草稿）排在最前，和 Recent 里同一套规则：它们没有时间戳，
                   但「刚刚开的」本来就该在每个窗口里都算一条。 */}
               {filterDraftRows.map((node) =>
-                renderDraftRow(node, 0, null, loopForNode(loops, node.id), true)
+                renderDraftRow(node, 0, null, true)
               )}
               {filterBlocks.length ? (
                 filterBlocks.map((block) =>
@@ -2185,11 +2131,8 @@ export function SessionTree({
                   <>
                     <ul role="tree" className="flex flex-col gap-px">
                       {/* 草稿全部排在最近会话之前（正在用的那条最前）：新建会话还没落盘时
-                          它只存在于这里，排在列表末尾等于让用户找不到刚开的对话。挂着循环的
-                          草稿同样留在 Recent，只靠行首时钟与行尾进度区分。 */}
-                      {recentDrafts.map((node) =>
-                        renderDraftRow(node, 0, null, loopForNode(loops, node.id))
-                      )}
+                          它只存在于这里，排在列表末尾等于让用户找不到刚开的对话。 */}
+                      {recentDrafts.map((node) => renderDraftRow(node, 0, null))}
                       {recentBlocks.map((block) =>
                         block.kind === 'label' ? (
                           <li

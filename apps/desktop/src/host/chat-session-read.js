@@ -10,6 +10,7 @@ import { join } from 'path'
 import { resolveDefaultChatMeta } from './chat-meta'
 import { resolveModelProtocol, resolveProviderProtocol } from './chat-protocol'
 import { readTopLevelCwd } from './session-file-head'
+import { applyTurnDurations } from './chat-turn-durations'
 
 export function normalizedTurnState(value) {
   return value === 'running' || value === 'completed' || value === 'aborted' || value === 'error'
@@ -83,6 +84,16 @@ export function messageText(content) {
   return ''
 }
 
+/**
+ * Recorded message time (Unix ms) for the row's footer. Only a value the session
+ * file actually kept counts: older transcripts, provider records pi never timed
+ * and synthetic rows stay without the field, and the renderer shows no time
+ * instead of inventing one from the file's mtime or the clock.
+ */
+function recordedMs(value) {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.round(value) : undefined
+}
+
 /** 读取会话文件里的 UI 层对话消息，转成 renderer 友好的轻量结构 */
 export function readHistory(sessionId) {
   const file = sessionFile(sessionId)
@@ -91,18 +102,26 @@ export function readHistory(sessionId) {
     const raw = JSON.parse(readFileSync(file, 'utf8'))
     const messages = raw?.snapshot?.conversationMessages
     if (!Array.isArray(messages)) return []
-    return messages.map((message) => ({
-      role: message.role,
-      text: messageText(message.displayContent ?? message.content),
-      ...(message.role === 'notice' && message.displayContent != null && messageText(message.displayContent) !== messageText(message.content)
-        ? { fullText: messageText(message.content) }
-        : {}),
-      variant: message.variant ?? null,
-      command: message.command ?? null,
-      status: message.status ?? null,
-      usage: message.usage ?? null,
-      stop_reason: message.stop_reason ?? null
-    }))
+    const rows = messages.map((message) => {
+      const sentAt = message.role === 'user' ? recordedMs(message.sentAt) : undefined
+      const finishedAt = message.role === 'assistant' ? recordedMs(message.finishedAt) : undefined
+      return {
+        role: message.role,
+        text: messageText(message.displayContent ?? message.content),
+        ...(message.role === 'notice' && message.displayContent != null && messageText(message.displayContent) !== messageText(message.content)
+          ? { fullText: messageText(message.content) }
+          : {}),
+        variant: message.variant ?? null,
+        command: message.command ?? null,
+        status: message.status ?? null,
+        usage: message.usage ?? null,
+        stop_reason: message.stop_reason ?? null,
+        ...(sentAt !== undefined ? { sentAt } : {}),
+        ...(finishedAt !== undefined ? { finishedAt } : {})
+      }
+    })
+    // 轮次总时长来自会话快照里已落盘的 `turnTimings`，挂在本轮最后一条正文行上。
+    return applyTurnDurations(rows, raw?.snapshot?.turnTimings)
   } catch {
     return []
   }

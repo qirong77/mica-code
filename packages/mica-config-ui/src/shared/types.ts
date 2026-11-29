@@ -621,6 +621,12 @@ export type ConfigWebPluginStatusField = {
 export type ConfigWebPluginDesktopPanel = {
   label: string;
   roles: string[];
+  /**
+   * 「＋」菜单里有没有这一行（清单 `desktop.panel.menu`，缺省＝有）。
+   *
+   * 只影响那一个入口：抽屉本身、快捷按钮、状态行与设置页里的「打开面板」都不受影响。
+   */
+  menu?: boolean;
   /** 面板外壳：抽屉（默认）或整窗弹窗（清单 `desktop.panel.display`）。 */
   display?: 'drawer' | 'modal';
   /** 输入框上方那行状态（「这个能力现在生效没有」）是否来自这块面板。 */

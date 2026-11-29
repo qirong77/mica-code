@@ -104,7 +104,6 @@ export function PluginConversation({
   const [recent, setRecent] = useState([])
   const [recentLoading, setRecentLoading] = useState(false)
   const [recentError, setRecentError] = useState('')
-  const [loops, setLoops] = useState([])
   const creating = useRef(false)
   const mounted = useRef(true)
   useEffect(() => {
@@ -223,37 +222,6 @@ export function PluginConversation({
   // a different node after a refresh; writing the reference to the old node would make it look
   // as if the reference disappeared from the visible composer.
   currentRef.current = { stateKey, itemKey: active?.key || null, nodeId: nodeId || null, visible }
-
-  // Keep the full ChatView's timer/session settings useful in a standalone page too. Loops are
-  // runtime-owned, so this only reads and subscribes to the generic loop channel; it does not
-  // create a plugin-specific scheduler.
-  useEffect(() => {
-    if (
-      !nodeId ||
-      typeof window === 'undefined' ||
-      typeof window.mica?.loops?.list !== 'function'
-    ) {
-      setLoops([])
-      return undefined
-    }
-    let alive = true
-    const apply = (result) => {
-      if (!alive) return
-      const rows = Array.isArray(result?.loops) ? result.loops : []
-      setLoops(rows.filter((row) => row?.nodeId === nodeId))
-    }
-    const refresh = () =>
-      void window.mica.loops
-        .list()
-        .then(apply)
-        .catch(() => {})
-    refresh()
-    const off = window.mica.loops.onChanged?.((payload) => apply(payload))
-    return () => {
-      alive = false
-      off?.()
-    }
-  }, [nodeId])
 
   const addConversation = useCallback(
     (result, options = {}) => {
@@ -597,7 +565,6 @@ export function PluginConversation({
               cwd={cwd}
               visible={visible}
               isMobile={isMobile}
-              loops={loops}
               onSessionBound={onSessionBound}
               onOpenFile={callbacks.onOpenFile}
               onOpenDocument={callbacks.onOpenDocument}

@@ -93,7 +93,7 @@ describe('buildSessionSearchResults', () => {
     expect(items.map((item) => item.id)).toEqual(['title', 'body'])
   })
 
-  test('searches the group name and the loop task as weak extras', () => {
+  test('searches the group name as a weak extra', () => {
     const items = buildSessionSearchResults({
       sessions: [session('grouped', { title: '无关', cwd: '/work/grouped' })],
       tokens,

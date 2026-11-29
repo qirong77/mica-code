@@ -52,7 +52,7 @@
 - 插件面板编辑器的正文上限为 200000 字符：超限读取只读告知、超限提交拒绝且不调用处理器，空字符串正文可正常提交；不静默截断可写内容。
 - `mica-official-plugins`：官方插件目录。清单来自仓库根 `plugins/<id>/plugin.json`，入口静态登记；只想列清单的宿主用 `manifests.js`，避免把插件实现拖进进程。
 - 会话体验扩展使用 `mica-plugin` 的 `PluginPanelView.cards` 摘要卡与 `createPluginExperience()` 本地元数据记录；`summarizePluginExperience()` 提供可自动化分析的版本化聚合。Mobile Relay 已使用统一事件记录面板操作，格式见 [埋点与导出](../docs/plugin-experience.md)。
-- `mica-common`：跨包共享的底层工具，包括图片格式与尺寸识别、`loopArgs.ts` 的 `/loop` 参数解析、`chatQuote.ts` 的「引用对话」文本约定、`promptText.ts` 的消息定位归一化（CLI 与桌面端共用的 `comparableText`）、`capabilities.ts` 的会话能力开关、`todoState.ts` 的待办解析归一化与展示投影（TUI 面板与 desktop 计划 dock 共用）。
+- `mica-common`：跨包共享的底层工具，包括图片格式与尺寸识别、`chatQuote.ts` 的「引用对话」文本约定、`promptText.ts` 的消息定位归一化（CLI 与桌面端共用的 `comparableText`）、`capabilities.ts` 的会话能力开关、`todoState.ts` 的待办解析归一化与展示投影（TUI 面板与 desktop 计划 dock 共用）。
 - `mica-common/subagentState.ts` 的 `isStoredSubagentTask` 统一校验任务记录；任务只使用每任务独立文件，旧会话级数组不再支持。
 - `mica-diagnostics`： 操作、插件日志和失败通知以装载版本及 pid/generation 归属，独立 writer-health 持久检查点保留采集丢失下界，不以零样本冒充健康。诊断日志的唯一写入器（node-only）。JSONL 落 `resolveLogDir()`、2s 批量 flush、7 天与 256MB 保留策略、环形缓冲与慢操作聚合；`startMemorySampler()` 让每个常驻进程每 30s 上报自己的 `memoryUsage()`，`readPerformanceSummary()` 把渲染采样、通道耗时与进程内存聚合成配置页 Performance 用的形状。桌面运行时、Electron 主进程、`mica app-server`、TUI、`mica exec` 共用这一份。
 - `mica-pty`：PTY 能力包。`PtyDriver` 是基于 node-pty 的测试驱动（Node/vitest 环境）；`PtyManager` 是 Bun-safe 的程序化会话管理器，通过懒启动的 Node helper 和 JSONL IPC 管理 PTY 会话，node-pty 只在 Node 子进程中加载。

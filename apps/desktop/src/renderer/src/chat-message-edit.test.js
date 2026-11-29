@@ -82,4 +82,11 @@ describe('edit box text', () => {
     expect(messageEditText('看这个[图片]')).toBe('看这个[图片]')
     expect(messageEditText(undefined)).toBe('')
   })
+
+  it('restores adjacent uploads without repeating their stored image blocks', () => {
+    const first = '[Image](/Users/me/Application Support/preview/first.png)'
+    const second = '[Image](/tmp/second.png)'
+    expect(messageEditText(`${first}[Image]${second}[Image] 看看`)).toBe(`${first}${second} 看看`)
+    expect(messageEditText(`${first} 看看正文里的 [图片]`)).toBe(`${first} 看看正文里的 [图片]`)
+  })
 })

@@ -5,38 +5,38 @@ const user = (id, text) => ({ id, kind: 'message', role: 'user', text, done: tru
 const assistant = (id, text) => ({ id, kind: 'message', role: 'assistant', text, done: true })
 
 describe('appendRunStartedMessage', () => {
-  it('appends the user message of a host-initiated turn (scheduled task)', () => {
+  it('appends the user message of a host-initiated turn', () => {
     const messages = [user('p1', '写个测试'), assistant('a1', '好的')]
 
     const next = appendRunStartedMessage(messages, {
-      prompt: '定时任务内容',
-      clientMessageId: 'loop:term-default:2'
+      prompt: '另一个窗口发来的内容',
+      clientMessageId: 'host:term-default:2'
     })
 
     expect(next).toHaveLength(3)
     expect(next.at(-1)).toEqual({
-      id: 'loop:term-default:2',
+      id: 'host:term-default:2',
       kind: 'message',
       role: 'user',
-      text: '定时任务内容',
+      text: '另一个窗口发来的内容',
       done: true
     })
   })
 
-  it('keeps every round of a repeated task visible', () => {
-    // 定时任务每一轮的文本都一样：不能按文本全局去重，否则第二轮起用户行消失。
+  it('keeps every round of the same text visible', () => {
+    // 同一段话重复发送时每轮的文本都一样：不能按文本全局去重，否则第二轮起用户行消失。
     const afterFirst = appendRunStartedMessage([assistant('a1', '第 1 次回答')], {
-      prompt: '定时任务内容',
-      clientMessageId: 'loop:n:2'
+      prompt: '同一段话',
+      clientMessageId: 'host:n:2'
     })
     const afterSecond = appendRunStartedMessage([...afterFirst, assistant('a2', '第 2 次回答')], {
-      prompt: '定时任务内容',
-      clientMessageId: 'loop:n:3'
+      prompt: '同一段话',
+      clientMessageId: 'host:n:3'
     })
 
     expect(afterSecond.filter((message) => message.role === 'user').map((m) => m.id)).toEqual([
-      'loop:n:2',
-      'loop:n:3'
+      'host:n:2',
+      'host:n:3'
     ])
   })
 

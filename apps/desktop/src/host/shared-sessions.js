@@ -11,7 +11,7 @@ import {
 /**
  * 分享链接登记表的宿主：磁盘上的 `userData/shared-sessions.json` 与 `share:*` 这组 IPC。
  *
- * 数据模型在 shared-sessions-core.js。放在运行时而不是页面里，理由和 loops/ui-state 一样：
+ * 数据模型在 shared-sessions-core.js。放在运行时而不是页面里，理由和 ui-state 一样：
  * 页面只是运行时的一个视口，换台设备打开分享端口时列表必须是同一份。
  */
 

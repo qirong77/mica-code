@@ -1021,10 +1021,12 @@ function sanitizeConversationMessage(value: unknown): MicaUiConversationMessage 
   const display = displayContent === null ? {} : { displayContent };
 
   if (record.role === 'user') {
-    return { role: 'user', content, ...display };
+    const sentAt = unixMs(record.sentAt);
+    return { role: 'user', content, ...display, ...(sentAt !== undefined ? { sentAt } : {}) };
   }
   if (record.role === 'assistant') {
-    return { role: 'assistant', content, ...display };
+    const finishedAt = unixMs(record.finishedAt);
+    return { role: 'assistant', content, ...display, ...(finishedAt !== undefined ? { finishedAt } : {}) };
   }
   if (record.role === 'notice') {
     return {
@@ -1048,6 +1050,11 @@ function sanitizeConversationMessage(value: unknown): MicaUiConversationMessage 
 
 function isNoticeStatus(value: unknown): value is MicaUiCommandStatus {
   return value === 'running' || value === 'success' || value === 'warning' || value === 'error' || value === 'info';
+}
+
+/** Recorded message time (Unix ms). Anything else means "no time recorded" — never guess one. */
+function unixMs(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.round(value) : undefined;
 }
 
 function sanitizeConversationContent(value: unknown): MicaUiConversationMessage['content'] | null {

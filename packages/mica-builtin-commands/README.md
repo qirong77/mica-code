@@ -1,16 +1,16 @@
 # mica-builtin-commands
 
-`mica-builtin-commands` 是 Mica Code 的内置命令与宿主扩展包。它定义全部产品命令实现（`commands/`）、运行期插件装配（`plugins/`，含 `command-*.ts`、MCP、message queue、文件 mention、`mica-code-app-notify.ts`、session-autonomy、loop）、启动扩展（`startup/`，validate-config、process-diagnostics、file-plugins、model-effort-context）以及 command host 契约与运行时服务类型。运行期插件与启动扩展统一从本包 `index.ts` 导出。旧 `setupCommandMemory` 入口不再支持。
+`mica-builtin-commands` 是 Mica Code 的内置命令与宿主扩展包。它定义全部产品命令实现（`commands/`）、运行期插件装配（`plugins/`，含 `command-*.ts`、MCP、message queue、文件 mention、`mica-code-app-notify.ts`、session-autonomy）、启动扩展（`startup/`，validate-config、process-diagnostics、file-plugins、model-effort-context）以及 command host 契约与运行时服务类型。运行期插件与启动扩展统一从本包 `index.ts` 导出。旧 `setupCommandMemory` 入口不再支持。
 
 ## 主要能力
 
-- 提供全部产品内置命令实现：`/cd`、`/clear`、`/compact`、`/config`、`/exit`、`/fork`、`/model`、`/effort`、`/role`、`/capabilities`、`/mcp`、`/skills`、`/status`、`/task`、`/context`、`/new`、`/rename`、`/resume`、`/loop`。`/commit` 由官方插件 `plugins/commit` 提供，不在本包。
+- 提供全部产品内置命令实现：`/cd`、`/clear`、`/compact`、`/config`、`/exit`、`/fork`、`/model`、`/effort`、`/role`、`/capabilities`、`/mcp`、`/skills`、`/status`、`/task`、`/context`、`/new`、`/rename`、`/resume`。`/commit` 由官方插件 `plugins/commit` 提供，不在本包。
 - `/todo [show|hide|clear]` 由官方插件 `plugins/todo` 提供，运行中可用；不在本包实现，停用插件后命令消失。
 - 通过 `CommandHostService` 支持 `plugins/command-*.ts` 装配层注册全部命令（TUI 与 headless 共用）。
 - 客户端可以用 `mica app-server --ask-host` 声明交互式问答能力。远程会话里选项附带的命令由执行端插件在该会话目录运行。[app-server 协议](../../agent/headless.md)
 - 提供命令所需的服务类型与注入入口。
 - 支持带 UI 面板的命令，例如 `model`、`resume`、`mcp`、`skills`、`task`。
-- 支持运行时控制类命令，例如切换模型/effort、恢复会话、日志导出、上下文压缩、任务切换与分叉、定时循环任务（`/loop`，每轮执行前自动做一次本地压缩）；`/task` 会按 session 展示全部 retained subagent 与 active background shell，并可打开任务详情。
+- 支持运行时控制类命令，例如切换模型/effort、恢复会话、日志导出、上下文压缩、任务切换与分叉；`/task` 会按 session 展示全部 retained subagent 与 active background shell，并可打开任务详情。
 - `/task clear` 清理的是当前终端内非当前、空闲的主会话，保留当前与运行中的会话；它不清空所有已完成的子代理或后台 shell 记录。
 - 导出 `cycleNextRole`，供输入框 `Shift+Tab` 快捷键循环切换 role。
 - 支持通过 `exclusive task` 执行耗时且会改上下文/文件的命令，避免用户并发切换配置导致状态抖动。
@@ -51,7 +51,7 @@ packages/mica-builtin-commands/
   tests/                   包内全部测试
 ```
 
-- `commands/`：全部命令工厂，`capabilities`、`cd`、`clear`、`compact`、`config`、`context`、`effort`、`exit`、`fork`、`loop`（含 loop 工具）、`mcp`、`model`、`new`、`rename`、`resume`、`role`、`skills`、`status`、`task`。
+- `commands/`：全部命令工厂，`capabilities`、`cd`、`clear`、`compact`、`config`、`context`、`effort`、`exit`、`fork`、`mcp`、`model`、`new`、`rename`、`resume`、`role`、`skills`、`status`、`task`。
 - `shared/`：
   - `commandInput.ts`：列表选择键盘导航。
   - `selectCommand.tsx`：通用选择面板。

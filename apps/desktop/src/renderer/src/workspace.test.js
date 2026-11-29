@@ -112,13 +112,6 @@ describe('pickReusableDraft', () => {
       pickReusableDraft(nodes, { cwd: '/tmp/a', isRunning: (id) => id === 'term-1' })?.id
     ).toBe('term-2')
   })
-
-  it('skips a draft reserved by a scheduled loop', () => {
-    const nodes = [draft('term-1'), draft('term-2')]
-    expect(pickReusableDraft(nodes, { cwd: '/tmp/a', excludedIds: new Set(['term-1']) })?.id).toBe(
-      'term-2'
-    )
-  })
 })
 
 describe('dedupeSessionNodes', () => {

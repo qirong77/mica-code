@@ -1,4 +1,4 @@
-# 多 Agent、压缩与循环
+# 多 Agent、压缩与运行观察
 
 ## Subagent
 
@@ -27,7 +27,7 @@
 | ------------------------------------------------------------ | ------------------------------------------ |
 | `/compact`、桌面快速压缩、`mica compact --tool-results-only` | 本地清理，不调用模型，可重复执行；压缩区里全部工具调用与结果聚合成「一条调用 + 一条结果」的占位说明（工具名 × 次数），思考一并丢弃 |
 | `/compact llm`、`mica compact --session`                     | 模型摘要 checkpoint，会重写历史            |
-| `--prune-only`、loop 轮前压缩                                | 本地清理，无可清理内容时可丢最早轮次       |
+| `--prune-only`                                               | 本地清理，无可清理内容时可丢最早轮次       |
 
 - 快速压缩（`toolResultsOnly`）只动「压缩区」（受保护区之前的历史）：工具调用与结果聚合成一对 `call_id: mica_compact` 的占位消息，参数为 `{}`，说明文本形如 `[Mica compact] Placeholder for 42 collapsed tool calls (not a real result): read_file × 18, bash × 12, …; re-run or re-read if needed.`；压缩区的思考（Responses `reasoning` 条目、Chat `reasoning_content`）一律丢弃——call_id 全变了，留着就是无效引用。
 - 会话压缩是官方插件 `plugins/session-compact/`，有两个手动入口（会话右键菜单）；模型配置变更后下一次发送前自动快速压缩，没有阈值、次数与定时触发：
@@ -39,12 +39,6 @@
 - 写盘被拒不算压缩成功：`compactIdleSessionHistory` 把 `saveCurrent` 返回 false（或写盘抛错）当失败——先退回压缩前的快照，再把错误交出去。否则内存里是压过的历史、磁盘上还是旧的，下一轮 `refreshFromStore()` 照磁盘把压缩结果整份丢掉，看起来就是「压了又回去」。
 - 压缩失败只提示、不牵动这一轮：轮次之外的菜单动作把错误折成一句 `message`；轮前的 `turn:prepare` 处理器自己 catch（`failPolicy: 'continue'` 会把异常吞成一条插件日志，用户只看到「什么都没发生」），写一条 `variant: 'compact'` 的 warning notice 说明原因，这一轮照常发送；被这一轮的中止带出的 `AbortError` / `AgentAbortError` 不算压缩失败，不写 notice。跳过的原因（`empty`：没有可清理的工具过程）只进插件日志 `compact.turn-prepare`，不打扰对话。
 - 所有压缩保留 usage 记账；需要模型的 compact / review 走 subagent 或 exclusive task，不污染运行中的主 turn。插件自带摘要请求时（`compact(..., { summarize })`）走 `ctx.llm`，用量以 `origin: 'plugin'` 记进同一份 `subagentUsageHistory`。
-
-## 定时循环
-
-- CLI / desktop 共用 `mica-common/loopArgs.ts`：省略间隔默认 30 分钟，最短 10 秒，最长一周。
-- CLI `LoopController` 只活在 TUI 进程；每轮前 prune-only，失败提示但不中断；停止时移除 system prompt 指引。
-- desktop 调度在 `host/loop-state.js` + `host/loops.js`（`userData/loops.json`），不在页面 setInterval；忙时 skip 不计次数，重启只追赶一轮。
 
 ## 运行观察
 

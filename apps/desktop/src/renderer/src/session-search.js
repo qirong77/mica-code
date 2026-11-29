@@ -70,15 +70,13 @@ function itemFor(
  * 已存在的会话：时间范围之外的一律不参与（标题命中也不例外——范围就是这个开关的语义，
  * 否则「最近 3 天」会把两年前的旧会话也捞出来，范围形同虚设）。
  *
- * `extras` 是分组名与定时任务内容：会话被放进分组、或者挂着定时循环时，用户会用那几个
- * 词来找它。
+ * `extras` 是分组名：会话被放进分组时，用户会用那个词来找它。
  */
 export function buildSessionSearchResults({
   sessions,
   tokens,
   sinceMs = 0,
   contentMatches,
-  loopOf = () => null,
   groupOf = () => null,
   sectionLabelOf = () => ''
 }) {
@@ -87,7 +85,6 @@ export function buildSessionSearchResults({
   for (const session of Array.isArray(sessions) ? sessions : []) {
     if (!session?.id) continue
     if (sinceMs > 0 && (Number(session.updatedAtMs) || 0) < sinceMs) continue
-    const loop = loopOf(session.id)
     const group = groupOf(session.id)
     const title = session.title || session.id
     const item = itemFor(
@@ -97,7 +94,7 @@ export function buildSessionSearchResults({
         session,
         title,
         cwd: session.cwd || '',
-        extras: [group, loop?.task],
+        extras: [group],
         content: contentMatches?.get(session.id),
         label: sectionLabelOf(session.id, group),
         updatedAtMs: session.updatedAtMs

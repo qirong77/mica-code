@@ -70,9 +70,9 @@ describe('Cursor.render highlight', () => {
   });
 
   it('highlights a non-cursor line independently of the cursor line', () => {
-    const c = cursorAt('/loop\nsecond line', 14);
+    const c = cursorAt('/task\nsecond line', 14);
     const rendered = c.render(' ', invert, undefined, { start: 0, end: 5 }, wrap);
-    expect(rendered).toContain('[/loop]');
+    expect(rendered).toContain('[/task]');
     expect(rendered).toContain('second l');
     expect(rendered).toContain('~i~');
   });
@@ -86,12 +86,12 @@ describe('Cursor.render highlight', () => {
 });
 
 describe('command highlight range', () => {
-  const commands = [{ name: 'rename' }, { name: 'loop' }];
+  const commands = [{ name: 'rename' }, { name: 'task' }];
 
   it('extracts the command token from the first line', () => {
     expect(getCommandHighlightRange('/rename xxx')).toEqual({ start: 0, end: 7 });
-    expect(getCommandHighlightRange('/loop stop')).toEqual({ start: 0, end: 5 });
-    expect(getCommandHighlightRange('/loop')).toEqual({ start: 0, end: 5 });
+    expect(getCommandHighlightRange('/task stop')).toEqual({ start: 0, end: 5 });
+    expect(getCommandHighlightRange('/task')).toEqual({ start: 0, end: 5 });
   });
 
   it('returns null for non-command or ambiguous input', () => {
@@ -99,12 +99,12 @@ describe('command highlight range', () => {
     expect(getCommandHighlightRange('plain text')).toBeNull();
     expect(getCommandHighlightRange('/')).toBeNull();
     expect(getCommandHighlightRange('// comment')).toBeNull();
-    expect(getCommandHighlightRange('second line\n/loop')).toBeNull();
+    expect(getCommandHighlightRange('second line\n/task')).toBeNull();
   });
 
   it('only highlights known commands', () => {
     expect(resolveCommandHighlight('/rename xxx', true, commands)).toEqual({ start: 0, end: 7 });
-    expect(resolveCommandHighlight('/loop', true, commands)).toEqual({ start: 0, end: 5 });
+    expect(resolveCommandHighlight('/task', true, commands)).toEqual({ start: 0, end: 5 });
     expect(resolveCommandHighlight('/unknown xxx', true, commands)).toBeNull();
     expect(resolveCommandHighlight('/rename xxx', false, commands)).toBeNull();
   });

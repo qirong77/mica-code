@@ -61,7 +61,7 @@ function writeSession(id, fields = {}) {
 beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), 'mica-chat-foreign-'))
   process.env.MICA_HOME = home
-  // pin / 项目分组 / 排序 / 循环都落在 userData：指到临时目录，别碰真实的那一份。
+  // pin / 项目分组 / 排序都落在 userData：指到临时目录，别碰真实的那一份。
   process.env.MICA_DESKTOP_USER_DATA = join(home, 'user-data')
   mkdirSync(join(home, 'sessions'), { recursive: true })
   writeFileSync(
@@ -256,59 +256,6 @@ it('refuses to re-parent a read-only copy, and keeps local nesting working', asy
   expect(JSON.parse(readFileSync(join(home, 'sessions', 'mine.json'), 'utf8')).parentSessionId).toBe(
     'legacy'
   )
-})
-
-it('refuses to schedule or resume a loop for a read-only copy', async () => {
-  // 升级前留下的调度（挂在只读副本上）：让宿主把它当自己的数据读回来。
-  const userData = process.env.MICA_DESKTOP_USER_DATA
-  mkdirSync(userData, { recursive: true })
-  writeFileSync(
-    join(userData, 'loops.json'),
-    JSON.stringify({
-      version: 1,
-      loops: [
-        {
-          nodeId: 'node-theirs',
-          sessionId: 'theirs',
-          cwd: join(home, 'project'),
-          intervalMs: 60_000,
-          task: 'keep going',
-          status: 'paused'
-        }
-      ]
-    })
-  )
-  // 用独立实例：它的调度缓存是模块级的，不能和别的测试文件共用同一份。
-  const { registerLoopIpc } = await import('./loops.js?session-origin-entries')
-  registerLoopIpc()
-
-  const start = await invoke('loops:start', {
-    nodeId: 'node-new',
-    sessionId: 'theirs',
-    cwd: join(home, 'project'),
-    intervalMs: 60_000,
-    task: 'x'
-  })
-  expect(start.ok).toBe(false)
-  expect(start.error).toContain('只读副本')
-
-  const resume = await invoke('loops:set-status', { nodeId: 'node-theirs', status: 'active' })
-  expect(resume.ok).toBe(false)
-  expect(resume.error).toContain('只读副本')
-  // 两条都没写进调度：文件里仍是那条暂停的。
-  const stored = JSON.parse(readFileSync(join(userData, 'loops.json'), 'utf8'))
-  expect(stored.loops.map((loop) => loop.nodeId)).toEqual(['node-theirs'])
-  expect(stored.loops[0].status).toBe('paused')
-
-  // 本机会话照常能建循环（这个实例没有执行器，首轮只记一条「执行器不可用」）。
-  const local = await invoke('loops:start', {
-    nodeId: 'node-local',
-    sessionId: 'mine',
-    cwd: join(home, 'project'),
-    intervalMs: 60_000,
-    task: 'x'
-  })
-  expect(local.ok).toBe(true)
 })
 
 it('still lets the sidebar pin and file a read-only copy locally', async () => {

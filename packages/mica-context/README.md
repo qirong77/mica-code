@@ -45,6 +45,5 @@ const result = await service.compact({
 - `CompactionProtection.test.ts`：最近轮次、完整工具批次与最新用户请求保护测试。
 - `CompactionCancellation.test.ts`：压缩取消与重试中止测试。
 - `tokenEstimate.ts` / `tokenEstimate.test.ts`：本地 token 估算与验证。
-- `loopMemoryProfile.test.ts`：循环 prune-only 的历史大小与 usage 保留验证。
 - `testFixtures.ts`：统一 pi 消息测试工厂。
 - `index.ts`：公共 API 聚合导出。

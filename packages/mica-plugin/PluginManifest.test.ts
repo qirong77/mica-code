@@ -515,6 +515,7 @@ describe('parsePluginManifest desktop panel', () => {
         roles: ['需求开发', '辅助'],
         display: 'drawer',
         status: false,
+        menu: true,
         dynamicShortcuts: false,
         shortcuts: [],
       });
@@ -530,6 +531,7 @@ describe('parsePluginManifest desktop panel', () => {
         roles: [],
         display: 'drawer',
         status: false,
+        menu: true,
         dynamicShortcuts: false,
         shortcuts: [],
       });
@@ -577,6 +579,25 @@ describe('parsePluginManifest desktop panel', () => {
     const bad = parsePluginManifest(base({ desktop: { panel: { dynamicShortcuts: 'yes' } } }));
     expect(bad.ok).toBe(false);
     if (!bad.ok) expect(bad.error).toContain('dynamicShortcuts');
+  });
+
+  it('reads menu so a panel can stay out of the composer「＋」menu', () => {
+    const off = parsePluginManifest(base({ desktop: { panel: { label: 'Subagent', menu: false } } }));
+    expect(off.ok).toBe(true);
+    if (off.ok) expect(off.manifest.desktopPanel?.menu).toBe(false);
+
+    // 没写这一位＝照旧进菜单：老清单不该因为多了这个字段就换位置。
+    const on = parsePluginManifest(base({ desktop: { panel: { label: 'Subagent' } } }));
+    expect(on.ok).toBe(true);
+    if (on.ok) expect(on.manifest.desktopPanel?.menu).toBe(true);
+
+    const shorthand = parsePluginManifest(base({ desktop: { panel: true } }));
+    expect(shorthand.ok).toBe(true);
+    if (shorthand.ok) expect(shorthand.manifest.desktopPanel?.menu).toBe(true);
+
+    const bad = parsePluginManifest(base({ desktop: { panel: { menu: 'no' } } }));
+    expect(bad.ok).toBe(false);
+    if (!bad.ok) expect(bad.error).toContain('desktop.panel.menu');
   });
 
   it('rejects a malformed panel instead of silently hiding the entry', () => {

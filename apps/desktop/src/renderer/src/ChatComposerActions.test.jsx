@@ -29,7 +29,10 @@ describe('chat composer icon actions', () => {
 
   it('keeps labeled composer menu items as full-width Arco rows', () => {
     const menu = actions.filter((action) => action.includes('role="menuitem"'))
-    expect(menu).toHaveLength(4)
+    expect(menu).toHaveLength(2) // unified attachment action and manifest-provided actions
+    expect(menu[0]).toContain('添加附件')
+    expect(menu[0]).toContain('attachInputRef.current?.click()')
+    expect(source.match(/ref=\{attachInputRef\}/g)).toHaveLength(1)
     for (const action of menu) {
       expect(action).not.toMatch(/^\s+iconOnly\s*$/m)
       expect(action).toContain('<span>')

@@ -2,7 +2,6 @@ import { createCapabilitiesCommand } from './commands/capabilities.js';
 import { createConfigCommand } from './commands/config.js';
 import { createContextCommand } from './commands/context.js';
 import { createEffortCommand } from './commands/effort.js';
-import { createLoopCommand } from './commands/loop.js';
 import { createMcpCommand } from './commands/mcp.js';
 import { createModelCommand } from './commands/model.js';
 import { createRoleCommand, cycleNextRole } from './commands/role.js';
@@ -17,7 +16,6 @@ export const micaBuiltinCommands = {
   createConfigCommand,
   createContextCommand,
   createEffortCommand,
-  createLoopCommand,
   createMcpCommand,
   createModelCommand,
   createRoleCommand,
@@ -27,18 +25,6 @@ export const micaBuiltinCommands = {
   syncConfigFromAgent,
 };
 
-export {
-  createLoopCommand,
-  DEFAULT_LOOP_INTERVAL_MS,
-  formatDuration,
-  LoopController,
-  MIN_LOOP_INTERVAL_MS,
-  parseDuration,
-  parseLoopArgs,
-} from './commands/loop.js';
-export type { LoopParseResult, LoopStartParams, LoopState } from './commands/loop.js';
-export { ToolLoopSetInterval, ToolLoopSetTask, ToolLoopStatus, ToolLoopStop } from './commands/loop.js';
-export type { LoopToolDeps } from './commands/loop.js';
 export { collectRecentCwds, createCdCommand } from './commands/cd.js';
 export { createClearCommand } from './commands/clear.js';
 export { createCompactCommand } from './commands/compact.js';
@@ -78,7 +64,6 @@ export { default as setupCommandFork } from './plugins/command-fork.js';
 export { default as setupCommandNew } from './plugins/command-new.js';
 export { default as setupCommandRename } from './plugins/command-rename.js';
 export { default as setupCommandResume } from './plugins/command-resume.js';
-export { default as setupLoop } from './plugins/loop.js';
 export { default as setupMcp } from './plugins/mcp.js';
 export { default as setupMessageQueue } from './plugins/message-queue.js';
 export { default as setupFileMention } from './plugins/file-mention.js';

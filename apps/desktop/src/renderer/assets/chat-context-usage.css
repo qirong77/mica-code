@@ -1,0 +1,257 @@
+/* 上下文圆环和它的悬停卡片（`renderer/src/ChatContextUsage.jsx`）。
+
+   颜色全部走 `--color-*` 与 `currentColor`。**这个文件不给带 `chat-status-*` 的节点声明
+   `color`**：那些类来自宿主按旧阈值算好的高亮（app.css 里定义），本文件后加载、特异性
+   又相同，一旦重复声明就会把高亮盖掉。需要默认色的地方都带 `:not([class*='chat-status-'])`
+   守卫——档位类在场时这条规则整个不生效，两套颜色不会为同一个节点抢。 */
+
+.chat-context-usage {
+  display: grid;
+  width: 19px;
+  height: 19px;
+  flex: none;
+  padding: 2px;
+  place-items: center;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  /* 圆环没有档位类时的默认色；有 chat-status-* 的弧线自己带 color，不受这一行影响。 */
+  color: var(--color-fg-muted);
+  cursor: pointer;
+}
+
+.chat-context-usage:hover {
+  background: color-mix(in srgb, var(--color-fg-max) 9%, transparent);
+  color: var(--color-fg-strong);
+}
+
+.chat-context-usage[data-state='empty'] {
+  color: var(--color-fg-dim);
+}
+
+.chat-context-usage-ring {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.chat-context-usage-track {
+  fill: none;
+  stroke: currentColor;
+}
+
+/* 轨道与弧线的默认色：没有档位类（阈值都没过）时用的中性档。挂上 chat-status-* 的
+   节点不受这两条影响，`stroke: currentColor` 直接吃到档位色。 */
+.chat-context-usage-track:not([class*='chat-status-']) {
+  color: color-mix(in srgb, var(--color-fg-max) 18%, transparent);
+}
+
+.chat-context-usage-arc {
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+}
+
+.chat-context-usage-arc:not([class*='chat-status-']) {
+  color: var(--color-fg-soft);
+}
+
+/* 卡片 portal 到 body：拿不到 `.chat-view` 上的局部变量，排版与配色都用根上的 token，
+   并自己声明字号行高（不声明就继承 body 的 16px，正文会比标题还大）。
+   宽度是「一屏读完的摘要」：300–380px，上下限由组件按视口再收一次。 */
+.chat-context-usage-panel {
+  position: fixed;
+  z-index: 4000;
+  box-sizing: border-box;
+  width: max-content;
+  min-width: 300px;
+  overflow: hidden auto;
+  padding: 11px 13px 10px;
+  border: 1px solid color-mix(in srgb, var(--color-fg-max) 13%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--color-fg-max) 4%, var(--color-panel));
+  box-shadow:
+    0 18px 40px rgb(0 0 0 / 48%),
+    0 2px 6px rgb(0 0 0 / 38%);
+  color: var(--color-fg);
+  font-family: var(--chat-font);
+  font-size: calc(var(--chat-text-size) - 1px);
+  line-height: 1.55;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  user-select: text;
+}
+
+html[data-appearance='light'] .chat-context-usage-panel {
+  box-shadow:
+    0 10px 32px rgb(0 0 0 / 16%),
+    0 2px 6px rgb(0 0 0 / 11%);
+}
+
+.chat-context-usage-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.chat-context-usage-title {
+  color: var(--color-fg-strong);
+}
+
+.chat-context-usage-capacity {
+  color: var(--color-fg-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* 进度条：轨道给默认色，填充块用 currentColor 取自己的颜色（档位类挂在填充块上）。 */
+.chat-context-usage-bar {
+  height: 5px;
+  margin: 8px 0 0;
+  overflow: hidden;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--color-fg-max) 10%, transparent);
+  color: var(--color-fg-muted);
+}
+
+.chat-context-usage-fill {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: currentColor;
+}
+
+.chat-context-usage-bar[data-state='unknown-window'] .chat-context-usage-fill,
+.chat-context-usage-bar[data-state='empty'] .chat-context-usage-fill {
+  display: none;
+}
+
+.chat-context-usage-facts {
+  display: grid;
+  gap: 2px;
+  margin: 9px 0 0;
+}
+
+.chat-context-usage-fact {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: baseline;
+}
+
+.chat-context-usage-fact dt {
+  color: var(--color-fg-muted);
+}
+
+.chat-context-usage-fact dd {
+  display: flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 7px;
+  margin: 0;
+  /* 数值的默认色给在 dd 上（子节点只继承）：带 chat-status-* 的数值自己声明 color，
+     两处不会为同一个节点抢色。 */
+  color: var(--color-fg-strong);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.chat-context-usage-hint {
+  color: var(--color-fg-dim);
+  font-size: inherit;
+}
+
+.chat-context-usage-note {
+  margin: 7px 0 0;
+  color: var(--color-fg-dim);
+  overflow-wrap: anywhere;
+}
+
+.chat-context-usage-note[data-tone='warn'] {
+  color: var(--color-warn-soft);
+}
+
+.chat-context-usage-section {
+  margin-top: 10px;
+  padding-top: 9px;
+  border-top: 1px solid color-mix(in srgb, var(--color-fg-max) 10%, transparent);
+}
+
+.chat-context-usage-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 14px;
+  color: var(--color-fg-muted);
+  white-space: nowrap;
+}
+
+.chat-context-usage-section-value {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.chat-context-usage-rows {
+  display: grid;
+  gap: 2px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* 一行 = 一条占比条 + 三层文字。条是绝对定位的背景层（`inset-block: 0`），宽高由行决定，
+   文字压在它上面并保持自己的前景色，所以深浅主题下都只是「淡主题色打底」。 */
+.chat-context-usage-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 12px;
+  align-items: baseline;
+  padding: 1px 5px;
+  margin-inline: -5px;
+}
+
+.chat-context-usage-row-bar {
+  position: absolute;
+  inset: 0 auto 0 0;
+  z-index: 0;
+  /* 极小项也有个起笔，不然 0.x% 看起来像没画。 */
+  min-width: 2px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--color-accent) 16%, transparent);
+  pointer-events: none;
+}
+
+/* 亮色底上同样的透明度会更重，压一档保住文字对比度。 */
+html[data-appearance='light'] .chat-context-usage-row-bar {
+  background: color-mix(in srgb, var(--color-accent) 13%, transparent);
+}
+
+.chat-context-usage-row-label,
+.chat-context-usage-row-tokens,
+.chat-context-usage-row-share {
+  position: relative;
+  z-index: 1;
+}
+
+.chat-context-usage-row-label {
+  color: var(--color-fg);
+  overflow-wrap: anywhere;
+}
+
+.chat-context-usage-row-tokens {
+  color: var(--color-fg-muted);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.chat-context-usage-row-share {
+  min-width: 3.2em;
+  color: var(--color-fg-muted);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}

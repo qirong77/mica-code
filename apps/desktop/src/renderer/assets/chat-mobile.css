@@ -1,0 +1,161 @@
+/* Touch controls for the main chat. Keep the transcript and composer on the same gutter. */
+@media (hover: none) {
+  .main-chat :is(textarea, input):not(.inputarea) {
+    font-size: max(16px, var(--chat-text-size));
+  }
+
+  .main-chat .chat-prompt-rail {
+    --rail-left: 0px;
+    --rail-handle: 12px;
+  }
+
+  .main-chat .chat-prompt-handle {
+    min-height: 44px;
+    justify-content: center;
+  }
+
+  .main-chat .chat-prompt-dot {
+    width: 6px;
+    height: 6px;
+  }
+
+  .main-chat .chat-prompt-more {
+    width: 3px;
+    height: 10px;
+  }
+
+  .main-chat .chat-prompt-panel :is(.chat-prompt-row, .chat-prompt-older) {
+    min-height: 36px;
+    padding-block: 8px;
+  }
+
+  .main-chat .chat-context-usage {
+    position: relative;
+  }
+
+  /* Enlarge the ring's touch target without shifting the model and send controls. */
+  .main-chat .chat-context-usage::after {
+    position: absolute;
+    inset: 50% auto auto 50%;
+    width: 32px;
+    height: 32px;
+    content: '';
+    transform: translate(-50%, -50%);
+  }
+
+  .main-chat .chat-ask-head .arco-btn {
+    width: 32px;
+    height: 32px;
+  }
+
+  .main-chat .chat-ask-input {
+    height: 36px;
+  }
+
+  .main-chat .chat-ask-bar .arco-btn {
+    height: 32px;
+  }
+
+  .main-chat .chat-ask-option {
+    min-height: 44px;
+    padding-block: 9px;
+  }
+
+  .main-chat .chat-composer-input > textarea {
+    max-height: min(var(--chat-composer-max-h, 180px), 30dvh);
+  }
+
+  /* Keep the last few lines of conversation visible while a question or attachment is open. */
+  .main-chat .chat-conversation-layout:not(.chat-start) > .chat-bottom-dock {
+    max-height: calc(100% - min(20%, 7rem));
+  }
+
+  .main-chat .chat-bottom-scroll:has(> .chat-ask-card) {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .main-chat .chat-bottom-scroll:has(.chat-ask-body:not([hidden])) {
+    container: ask-viewport / size;
+    contain-intrinsic-block-size: min(360px, 60dvh);
+  }
+
+  .main-chat .chat-bottom-scroll:has(> .chat-ask-card) > :not(.chat-ask-card) {
+    flex: none;
+  }
+
+  .main-chat .chat-bottom-scroll > .chat-ask-card {
+    flex: none;
+    max-height: min(360px, 60dvh);
+  }
+
+  @container ask-viewport (min-height: 1px) {
+    .main-chat .chat-ask-card:has(.chat-ask-body:not([hidden])) {
+      max-height: min(360px, calc(100cqb - 14px));
+    }
+  }
+
+  .main-chat .chat-ask-body {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-fg-muted) transparent;
+  }
+
+  .main-chat .chat-ask-body::-webkit-scrollbar {
+    display: block;
+    width: 4px;
+  }
+}
+
+@media (hover: none) and (max-height: 500px) {
+  .main-chat .chat-bottom-dock:has(.chat-ask-card) .chat-composer-input > textarea {
+    min-height: 32px;
+    padding-block: 3px;
+  }
+
+  .main-chat .chat-bottom-dock:has(.chat-ask-card) .chat-workspace-toolbar {
+    margin-bottom: 4px;
+  }
+
+  .main-chat .chat-bottom-scroll > .chat-ask-card {
+    margin-block: 3px 4px;
+  }
+
+  .main-chat .chat-ask-head,
+  .main-chat .chat-ask-bar {
+    padding-block: 2px;
+  }
+
+  @container ask-viewport (min-height: 1px) {
+    .main-chat .chat-ask-card:has(.chat-ask-body:not([hidden])) {
+      max-height: min(360px, calc(100cqb - 7px));
+    }
+  }
+}
+
+@container chat-pane (max-width: 380px) {
+  .main-chat .composer-execute-tools {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+}
+
+/* The touch summary is a body portal, outside .main-chat. */
+.chat-context-usage-panel .chat-context-usage-detail {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 32px;
+  margin-top: 9px;
+  padding: 0 8px;
+  border: 1px solid var(--color-line-strong);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-fg-strong);
+  font: inherit;
+  cursor: pointer;
+}
+
+.chat-context-usage-panel .chat-context-usage-detail:active {
+  background: var(--color-active);
+}

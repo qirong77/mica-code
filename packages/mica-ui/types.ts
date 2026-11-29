@@ -27,6 +27,10 @@ export interface MicaUiMessageParam {
   variant?: 'commit' | 'config' | 'compact' | 'digest' | 'error' | 'success';
   command?: string;
   status?: MicaUiCommandStatus;
+  /** Unix ms when the user message was sent (optional, user rows only). */
+  sentAt?: number;
+  /** Unix ms when the reply finished (optional, assistant rows only). */
+  finishedAt?: number;
 }
 
 // ── UI state types ──
@@ -118,8 +122,16 @@ export type MicaUiConversationMessage =
       displayContent?: string | MicaUiContentBlockParam[];
       usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
       stop_reason?: 'end_turn' | 'tool_use' | 'max_tokens' | 'error';
+      /** Unix ms when this reply finished. Absent when no timing was recorded. */
+      finishedAt?: number;
     }
-  | { role: 'user'; content: string | MicaUiContentBlockParam[]; displayContent?: string | MicaUiContentBlockParam[] }
+  | {
+      role: 'user';
+      content: string | MicaUiContentBlockParam[];
+      displayContent?: string | MicaUiContentBlockParam[];
+      /** Unix ms when the user message was sent. Absent for records without one. */
+      sentAt?: number;
+    }
   | {
       role: 'notice';
       content: string | MicaUiContentBlockParam[];
@@ -192,12 +204,3 @@ export interface MicaUiStartupBannerState {
   workdir: string;
   tips: string;
 }
-
-/** 定时循环（/loop）的 UI 展示状态；未运行时为 null。 */
-export type MicaUiLoopStatus = {
-  intervalLabel: string;
-  task: string;
-  fireCount: number;
-  nextFireAt: number;
-  ownerSessionId: string | undefined;
-} | null;

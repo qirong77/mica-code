@@ -23,7 +23,7 @@ function node({ attrs = {}, contains = [] } = {}) {
 
 describe('popover trigger selector', () => {
   it('scopes to one popover when a name is given', () => {
-    expect(popoverTriggerSelector('loop')).toBe('[data-popover-trigger="loop"]')
+    expect(popoverTriggerSelector('picker')).toBe('[data-popover-trigger="picker"]')
     expect(popoverTriggerSelector()).toBe('[data-popover-trigger]')
   })
 })
@@ -37,20 +37,20 @@ describe('isInsidePopover', () => {
 
   it('accepts the panel itself and its trigger button', () => {
     expect(isInsidePopover('inside', { popover: panel })).toBe(true)
-    const trigger = node({ attrs: { 'data-popover-trigger': 'loop' } })
-    expect(isInsidePopover(trigger, { popover: null, trigger: 'loop' })).toBe(true)
+    const trigger = node({ attrs: { 'data-popover-trigger': 'picker' } })
+    expect(isInsidePopover(trigger, { popover: null, trigger: 'picker' })).toBe(true)
   })
 
   it('keeps another popover trigger as outside', () => {
-    // 时钟面板开着时点模型选择器：它不是时钟的触发按钮，先关掉时钟再让它打开自己的面板。
-    const other = node({ attrs: { 'data-popover-trigger': 'picker' } })
-    expect(isInsidePopover(other, { popover: null, trigger: 'loop' })).toBe(false)
+    // 一个浮层开着时点另一个触发按钮：它不是这个浮层的触发按钮，先关掉再让它打开自己的面板。
+    const other = node({ attrs: { 'data-popover-trigger': 'other' } })
+    expect(isInsidePopover(other, { popover: null, trigger: 'picker' })).toBe(false)
     // 不给名字时才按「任意触发按钮」放行（没接 ref 的调用方）
     expect(isInsidePopover(other, { popover: null })).toBe(true)
   })
 
   it('survives targets without closest', () => {
-    expect(isInsidePopover({ nodeType: 3 }, { popover: panel, trigger: 'loop' })).toBe(false)
+    expect(isInsidePopover({ nodeType: 3 }, { popover: panel, trigger: 'picker' })).toBe(false)
   })
 })
 

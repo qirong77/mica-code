@@ -5,8 +5,76 @@ import { join } from 'node:path'
 import { EventEmitter } from 'node:events'
 import { execFileSync } from 'node:child_process'
 import { createSessionReader, filterCurrentThinking } from './session-reader'
+import { historyPage } from './chat-history-page'
 
 describe('session reader', () => {
+  it('marks the completed turn duration on its last reply, and pages keep it', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'session-reader-duration-'))
+    const file = join(dir, 'session.json')
+    try {
+      writeFileSync(file, JSON.stringify({ snapshot: {
+        conversationMessages: [
+          { role: 'user', content: 'question', sentAt: 1795968863240 },
+          { role: 'assistant', content: '工具前说明', finishedAt: 1795968864500 },
+          { role: 'assistant', content: 'answer', finishedAt: 1795968871688 }
+        ],
+        turnTimings: [
+          { startedAt: 1795968863264, endedAt: 1795968871694, outcome: 'completed', segments: [] },
+          { startedAt: 1795968900000, endedAt: 1795968910000, outcome: 'aborted', segments: [] }
+        ]
+      } }))
+      // The worker path serializes the projection helpers; a broken one would log
+      // and silently fall back to reading in process.
+      const errors = []
+      const original = console.error
+      console.error = (...args) => errors.push(args.join(' '))
+      let page
+      try {
+        page = historyPage((await createSessionReader()(file)).history)
+      } finally {
+        console.error = original
+      }
+      expect(errors).toEqual([])
+      expect(page.rows.map(({ role, turnDurationMs }) => ({ role, turnDurationMs }))).toEqual([
+        { role: 'user', turnDurationMs: undefined },
+        // 工具前的那段说明不打时长，只有这一轮最后一条正文带。
+        { role: 'assistant', turnDurationMs: undefined },
+        { role: 'assistant', turnDurationMs: 8430 }
+      ])
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps the recorded send and finish times and drops the ones nobody recorded', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'session-reader-times-'))
+    const file = join(dir, 'session.json')
+    try {
+      writeFileSync(file, JSON.stringify({ snapshot: { conversationMessages: [
+        { role: 'user', content: 'question', sentAt: 1_760_000_000_000 },
+        { role: 'assistant', content: 'answer', finishedAt: 1_760_000_002_500 },
+        { role: 'user', content: 'legacy question' },
+        { role: 'assistant', content: 'legacy answer' },
+        { role: 'user', content: 'broken time', sentAt: 'yesterday' },
+        { role: 'assistant', content: 'negative time', finishedAt: -1 },
+        { role: 'notice', content: 'note', sentAt: 1_760_000_000_000 }
+      ] } }))
+      const rows = (await createSessionReader()(file)).history
+      expect(rows.map(({ role, text, sentAt, finishedAt }) => ({ role, text, sentAt, finishedAt }))).toEqual([
+        { role: 'user', text: 'question', sentAt: 1_760_000_000_000, finishedAt: undefined },
+        { role: 'assistant', text: 'answer', sentAt: undefined, finishedAt: 1_760_000_002_500 },
+        { role: 'user', text: 'legacy question', sentAt: undefined, finishedAt: undefined },
+        { role: 'assistant', text: 'legacy answer', sentAt: undefined, finishedAt: undefined },
+        { role: 'user', text: 'broken time', sentAt: undefined, finishedAt: undefined },
+        { role: 'assistant', text: 'negative time', sentAt: undefined, finishedAt: undefined },
+        // Notices are not messages: they never carry a send or finish time.
+        { role: 'notice', text: 'note', sentAt: undefined, finishedAt: undefined }
+      ])
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it('restores notice previews and complete text from the session', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'session-reader-notice-'))
     const file = join(dir, 'session.json')

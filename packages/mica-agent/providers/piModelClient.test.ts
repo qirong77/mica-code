@@ -856,7 +856,60 @@ describe('pi timeout and terminal guards', () => {
     expect(client.messages.filter((m) => m.role === 'assistant')).toMatchObject([
       { content: [{ type: 'thinking', thinkingSignature: 'signature' }] },
     ]);
-    expect(client.toConversationMessages()).toEqual([{ role: 'user', content: 'question' }]);
+    expect(client.toConversationMessages()).toMatchObject([{ role: 'user', content: 'question' }]);
+  });
+});
+
+describe('conversation message times', () => {
+  it('projects the recorded send and finish times from the provider messages', async () => {
+    const startedAt = 1_760_000_000_000;
+    scripts.push(() => text('answer', { timestamp: startedAt, durationMs: 1_500 }));
+    const client = new PiModelClient(options());
+    await expect(client.query('question')).resolves.toBe('answer');
+    const messages = client.toConversationMessages();
+    expect(messages[0]).toMatchObject({ role: 'user', content: 'question' });
+    expect(Number.isInteger((messages[0] as { sentAt?: number }).sentAt)).toBe(true);
+    // `timestamp` is when the request started; pi's `durationMs` carries the
+    // monotonic length of the response, so the finish time is their sum.
+    expect(messages[1]).toMatchObject({ role: 'assistant', content: 'answer', finishedAt: startedAt + 1_500 });
+  });
+
+  it('omits a time the provider record never kept instead of inventing one', () => {
+    const client = new PiModelClient(options());
+    client.loadSnapshot({
+      messageFormat: 'pi-ai-v1',
+      model: 'pi-loop-model',
+      messages: [
+        { role: 'user', content: 'legacy question', timestamp: 0 },
+        { ...assistant([{ type: 'text', text: 'legacy answer' }]), timestamp: 1_760_000_000_000 },
+      ],
+      usageHistory: [],
+      lastUsage: undefined,
+      conversationMessages: [],
+    });
+    expect(client.toConversationMessages()).toEqual([
+      { role: 'user', content: 'legacy question' },
+      { role: 'assistant', content: 'legacy answer' },
+    ]);
+  });
+
+  it('keeps the send time of a turn aborted before the provider saw it', async () => {
+    scripts.push(async function* () {
+      await new Promise<void>(() => {});
+    });
+    const controller = new AbortController();
+    const client = new PiModelClient(options());
+    const before = Date.now();
+    const query = client.query('question', { signal: controller.signal });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    controller.abort();
+    await expect(query).rejects.toMatchObject({ name: 'AbortError' });
+    const abortedAt = Date.now();
+    client.preserveAbortedTurn('question');
+    const user = client.messages.find((message) => message.role === 'user');
+    // Rebuilding the message here would stamp the abort time instead of the send time.
+    expect(user?.timestamp).toBeGreaterThanOrEqual(before);
+    expect(user?.timestamp).toBeLessThan(abortedAt);
   });
 });
 

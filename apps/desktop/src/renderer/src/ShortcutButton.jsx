@@ -39,7 +39,7 @@ export function ShortcutButton({
       className={`${look.className} ${className}`.trim()}
     >
       {look.icon && <PluginIcon name={look.icon} size={13} />}
-      {!look.iconOnly && look.label}
+      {!look.iconOnly && <span className="chat-plugin-quickbar-label">{look.label}</span>}
       {loading && <span aria-label="执行中">{'\u2026'}</span>}
       {badge && <span className="chat-plugin-quickbar-badge">{badge}</span>}
       {hasMenu && (

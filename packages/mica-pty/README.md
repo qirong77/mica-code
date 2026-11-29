@@ -183,7 +183,6 @@ packages/mica-pty/
     driver.test.ts    单元/集成测试（vitest，Node 环境）
     manager.test.ts   PtyManager 集成测试（真实 PTY 进程）
     serverSource.test.ts  校验 server.mjs 与 ptyServerSource.ts 同步
-    loop-memory-measure.test.ts  RSS 与历史数组增长的测量脚本（`MICA_PTY_MEASURE=1` 才跑）
     mica.smoke.test.ts  真实 mica 端到端冒烟（默认跳过）
     user-flows.smoke.test.ts  真实用户流冒烟（命令/对话/多 agent/压测，默认跳过）
 ```

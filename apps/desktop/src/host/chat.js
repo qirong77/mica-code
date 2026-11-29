@@ -65,7 +65,6 @@ import {
 export { sessionExists } from './chat-session-read'
 import { listModels, listRoles, mergeShellEnv, runCompactSession } from './chat-commands'
 import { notifySessionListChanged } from './stats'
-import { bindLoopSessionId } from './loops'
 import { browserOwnerEnv } from './browser-control'
 import { terminalOwnerEnv } from './terminal-control'
 import {
@@ -266,27 +265,6 @@ async function recallQueuedRun(sender, id, clientMessageId) {
 
 export function setChatNotifyServer(server) {
   notifyServer = server
-}
-
-/**
- * 最近一次页面调用的 sender：定时任务是在页面之外触发的，需要一个「往哪里推事件」的
- * 目标。页面还开着时这里就是最近交互的那个窗口（shim 模式下它是广播所有 SSE 客户端的
- * 单例）；一个窗口都没有时退回静默 sender —— turn 照样跑、历史照样落盘，通知也会经
- * notify server 补上，只是没有实时的流式回放。
- */
-let lastChatSender = null
-const silentSender = { send() {}, isDestroyed: () => false }
-
-function rememberChatSender(event) {
-  if (event?.sender) lastChatSender = event.sender
-}
-
-function fallbackChatSender() {
-  if (lastChatSender && !lastChatSender.isDestroyed?.()) return lastChatSender
-  for (const run of runs.values()) {
-    if (run.sender && !run.sender.isDestroyed?.()) return run.sender
-  }
-  return silentSender
 }
 
 export function isChatSessionRunning(sessionId) {
@@ -723,47 +701,6 @@ function startRun(sender, id, payload) {
   return { ok: true }
 }
 
-/**
- * 定时循环触发的一轮发送（loops.js 注入的 runner）。
- *
- * 语义上等同于用户此刻按了一下回车：走同一条 startRun，因此排队/steer/会话忙拦截都一致。
- *
- * 目标节点就是启动循环的那个工作区节点——用户能实时看到输出，也能中断。节点已被关掉时
- * 退回 `loop:<nodeId>` 起一个独立 run，历史照样落到会话文件里，下次打开就能看到。
- * 草稿节点（还没 sessionId）也允许：第一轮会创建会话，`turn/started` 再把 sessionId 绑回循环。
- */
-export function runLoopTurn(loop) {
-  const nodeId = typeof loop?.nodeId === 'string' ? loop.nodeId.trim() : ''
-  const prompt = String(loop?.task || '').trim()
-  if (!nodeId) return { ok: false, error: '定时任务没有归属的会话' }
-  if (!prompt) return { ok: false, error: '定时任务的内容为空' }
-
-  const sessionId = typeof loop.sessionId === 'string' ? loop.sessionId.trim() : ''
-  // 会话文件没了（被另一个进程删掉）：把原因留给循环展示，别 spawn 一个必然报
-  // "Session not found" 的 app-server。删除会话时会连循环一起清掉，这里只是兜底。
-  if (sessionId) {
-    const target = sessionFile(sessionId)
-    if (!target || !existsSync(target)) return { ok: false, error: '会话不存在，可能已被删除' }
-    // 会话已经在跑（用户正在聊 / 上一轮循环还没结束 / 别的进程持有 turn lease）：
-    // 这一轮不发，交给调度器推后一个间隔重试，不计入执行次数。
-    const unavailable = sessionBusyElsewhere(sessionId)
-    if (unavailable) return { ok: false, error: '会话正在运行，本次已跳过' }
-  }
-
-  const existing = runs.get(nodeId)
-  const sender =
-    existing?.sender && !existing.sender.isDestroyed() ? existing.sender : fallbackChatSender()
-  const accepted = startRun(sender, nodeId, {
-    sessionId: sessionId || null,
-    cwd: loop.cwd || null,
-    prompt,
-    clientMessageId: `loop:${nodeId}:${loop.fireCount + 1}`,
-    maxTurns: 9999
-  })
-  if (!accepted?.ok) return { ok: false, error: accepted?.error || '发送失败' }
-  return { ok: true, nodeId }
-}
-
 function writeHostRequest(run, request) {
   if (!run?.child?.stdin?.writable) return false
   run.child.stdin.write(`${JSON.stringify(request)}\n`)
@@ -788,9 +725,8 @@ function sendTurnStart(run, payload) {
   // turn's prompt (or its buffered events) makes it replay an answer the
   // session file already contains, which renders the same message twice.
   run.prompt = String(payload.prompt || '').trim()
-  // 本轮的用户消息 id（渲染层乐观行的 id / 循环的 `loop:<nodeId>:<n>`）：随
-  // `chat:run-started` 回传，渲染层据此判断这一轮的用户气泡是否已经在列表里，
-  // 而不是按文本猜——定时任务每一轮的文本都一样。
+  // 本轮的用户消息 id（渲染层乐观行的 id）：随 `chat:run-started` 回传，渲染层据此
+  // 判断这一轮的用户气泡是否已经在列表里，而不是按文本猜（同一段文本可能连发两次）。
   run.clientMessageId = payload.clientMessageId || null
   run.events = []
   const params = buildTurnStartParams({
@@ -1239,15 +1175,13 @@ function handleHostNotification(id, run, notification) {
     const sessionID = params.threadId
     if (sessionID) postNotify(`${id}:mica`, 'turn.started', { sessionId: sessionID })
     if (sessionID) run.sessionId = sessionID
-    // 草稿节点上启动的循环在这里才拿到 sessionId：补上绑定，归属与忙判定随后按会话工作。
-    if (sessionID) bindLoopSessionId(id, sessionID)
     run.currentTurnId = params.turn?.id || null
     run.running = true
     run.aborting = false
     run.startedAt = notification.emittedAtMs || Date.now()
     run.exitSent = false
     run.toolOutputs.clear()
-    // 与 turn/started 同步发出：渲染层只有在这一轮不是自己发起的时候（定时任务、
+    // 与 turn/started 同步发出：渲染层只有在这一轮不是自己发起的时候（插件提交、
     // after_turn 排队重放、另一个窗口发起的发送）才需要它，见 pushRunStarted。
     pushRunStarted(id, run)
   } else if (method === 'mica/turn/input') {
@@ -1257,6 +1191,11 @@ function handleHostNotification(id, run, notification) {
     const text = typeof params.text === 'string' ? params.text.trim() : ''
     if (text) {
       run.prompt = text
+      // This turn has no `turn/started` yet (it is emitted right after this
+      // notification), so `run.startedAt` may still hold the previous drained
+      // turn's time. Take the host's clock now: the renderer uses this value as
+      // the user row's send time.
+      run.startedAt = notification.emittedAtMs || Date.now()
       pushRunStarted(id, run)
     }
   } else if (method === 'turn/completed') {
@@ -1503,7 +1442,7 @@ function pushChatEvent(run, event) {
 /**
  * 把本轮的起始信息（用户消息 + 起始时间）实时推给渲染层。
  *
- * 只有经过页面 `send()` 的一轮才有本地乐观气泡；host 主动发起的一轮（定时任务、
+ * 只有经过页面 `send()` 的一轮才有本地乐观气泡；host 主动发起的一轮（插件提交、
  * after_turn 排队重放、另一个窗口发起的发送、编辑重发）没有任何本地插入，渲染层只能
  * 从这里拿到用户消息——否则运行中只看到回答，用户气泡要等重新加载会话才出现。
  *
@@ -1758,7 +1697,6 @@ export function registerChatIpc() {
   startIdleReaper()
   registerChatHostIpc(ipcMain, { runs, request: hostTaskRequest, ensureCapabilityRun })
   ipcMain.handle('chat:start', (event, payload = {}) => {
-    rememberChatSender(event)
     const id = payload.id
     if (!id) throw new Error('chat id is required')
     return startRun(event.sender, id, payload)
@@ -1833,7 +1771,6 @@ export function registerChatIpc() {
   }
 
   ipcMain.handle('chat:history', (_event, { sessionId } = {}) => {
-    rememberChatSender(_event)
     if (!sessionId) return []
     return readSessionAsync(sessionFile(sessionId)).then((result) =>
       filterCurrentThinking(result.history, configuredProvider(result.meta?.providerId))
@@ -1850,8 +1787,7 @@ export function registerChatIpc() {
     })
   }
 
-  ipcMain.handle('chat:history-page', (event, payload) => {
-    rememberChatSender(event)
+  ipcMain.handle('chat:history-page', (_event, payload) => {
     return readChatHistoryPage(payload)
   })
 
@@ -2061,21 +1997,19 @@ export function registerChatIpc() {
     )
   }
 
-  ipcMain.handle('chat:meta', (event, payload) => {
-    rememberChatSender(event)
+  ipcMain.handle('chat:meta', (_event, payload) => {
     return readChatMeta(payload)
   })
 
   /**
    * 常驻宿主预热：App 起来后问一次「现在有没有宿主」，一个都没有才起当前节点。
    *
-   * 插件（mobile-relay 的桥、定时循环等）只活在会话宿主里，而宿主是按需 spawn 的：
+   * 插件（mobile-relay 的桥等）只活在会话宿主里，而宿主是按需 spawn 的：
    * 重启桌面端后只要没人发消息就没有宿主，桥随之停摆，手机端看到的是「暂时不可用」。
    * 这里只保证「App 开着就至少有一个宿主」——切页签不会各自养一个进程，内存不随页签数
    * 增长；关掉最后一个页签后新起的草稿会再补一个。
    */
   ipcMain.handle('chat:warm', (event, { id, sessionId, cwd } = {}) => {
-    rememberChatSender(event)
     const nodeId = typeof id === 'string' ? id.trim() : ''
     if (!nodeId) return { ok: false, error: '缺少节点 id' }
     const action = resolveWarmAction(runs, nodeId)
@@ -2102,7 +2036,6 @@ export function registerChatIpc() {
   })
 
   function readChatState(event, { id, sessionId } = {}) {
-    rememberChatSender(event)
     const run = runs.get(id)
     if (run?.child) run.sender = event.sender
     const leaseSessionId = (typeof sessionId === 'string' && sessionId) || runSessionId(run) || ''
@@ -2172,7 +2105,6 @@ export function registerChatIpc() {
 
   // Uses the same HTTP invoke access policy as the other readers.
   ipcMain.handle('chat:restore', async (event, { id, sessionId, from } = {}) => {
-    rememberChatSender(event)
     const errors = {}
     const read = async (field, load) => {
       try {

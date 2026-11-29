@@ -68,7 +68,7 @@ describe('resolveIdleReap', () => {
   })
 
   it('keeps the only host alive even when it has been idle for a day', () => {
-    // 手机桥、定时循环只活在会话宿主里：全收干净它们就凭空停摆。
+    // 手机桥依赖一个活动的会话宿主。
     expect(resolveIdleReap([entry('a', host(NOW - IDLE_REAP_MS * 48))], NOW)).toEqual([])
   })
 

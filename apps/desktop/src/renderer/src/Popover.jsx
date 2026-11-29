@@ -5,10 +5,10 @@ import { isInsidePopover, isPointerDrivenFocusChange } from './popover-dismiss'
 import { useLatest } from './hooks'
 
 /**
- * 输入框上方的通用浮层外壳（模型选择、定时任务、自动压缩三处共用）。
+ * 输入框上方的通用浮层外壳（模型选择与自动压缩共用）。
  *
  * 存在两个理由：
- * - 尺寸只有一份。三处锚在同一个位置（`.chat-popover` 的右下角），宽度、内边距、标题行高
+ * - 尺寸只有一份。两处锚在同一个位置（`.chat-popover` 的右下角），宽度、内边距、标题行高
  *   与动作区都由外壳给，切换面板时框不会左右跳。
  * - 关闭时机只有一份。行为像 tooltip：点浮层以外的地方、焦点离开浮层、按 Esc 都关掉，
  *   见 `usePopoverDismiss`。触发按钮自己负责开合（点一下切换），所以要带
@@ -40,7 +40,7 @@ export function usePopoverDismiss({ active = true, name, ref, onDismiss }) {
       dismissRef.current?.()
     }
     const onKeyDown = (event) => {
-      if (event.key === 'Escape') dismissRef.current?.()
+      if (event.key === 'Escape' && !event.isComposing) dismissRef.current?.(event)
     }
 
     document.addEventListener('pointerdown', onPointerDown, true)
@@ -60,6 +60,7 @@ export function Popover({
   icon = null,
   meta = null,
   headerExtra = null,
+  footer = null,
   onClose,
   closable = true,
   role = 'dialog',
@@ -93,6 +94,8 @@ export function Popover({
       </header>
       {/* body 是整个面板唯一滚动的地方（head 不动）。 */}
       <div className="chat-popover-body">{children}</div>
+      {/* 固定行：与 body 平级，所以列表滚到底也不会把它带走（模型浮层底部的档位行）。 */}
+      {footer}
     </section>
   )
 }

@@ -133,7 +133,7 @@ describe('scoreSessionSearch', () => {
     expect(scoreSessionSearch({}, [])).toBe(-1);
   });
 
-  it('counts extras (group name, loop task) as a weak local hit', () => {
+  it('counts extras (group name) as a weak local hit', () => {
     const extras = scoreSessionSearch({ extras: ['mica 搜索相关的会话'], hasContent: true }, tokens);
     expect(extras).toBeGreaterThan(0);
     expect(extras).toBeLessThan(scoreSessionSearch({ cwd: '/work/mica-搜索' }, tokens));

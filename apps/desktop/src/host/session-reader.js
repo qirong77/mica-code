@@ -1,6 +1,8 @@
 import { Worker } from 'node:worker_threads'
 import { readFile } from 'node:fs/promises'
 import { statSync } from 'node:fs'
+// 这个文件也会被 Node 直接 `import`（没有打包器解析），所以显式写扩展名。
+import { applyTurnDurations } from './chat-turn-durations.js'
 
 // Inline worker source survives both Electron's packaged bundle and the web server
 // bundle without relying on a separately emitted worker file or an asar path.
@@ -14,17 +16,29 @@ function projectSession(raw) {
   const text = (content) => typeof content === 'string' ? content : Array.isArray(content)
     ? content.map((block) => block?.type === 'text' ? block.text : block?.type === 'image' ? '[图片]' : '').join('')
     : ''
+  // 行上的时刻只认会话文件记下的那份（Unix ms）。旧记录、provider 没计时的回复、
+  // 合成行都没有这个字段，界面就不显示时间——绝不拿文件 mtime 或当前时钟补一个。
+  const recordedMs = (value) =>
+    typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.round(value) : undefined
   let history = []
-  try { history = Array.isArray(messages) ? messages.map((message) => ({
-    role: message.role, text: text(message.displayContent ?? message.content),
-    ...(message.role === 'notice' && message.displayContent != null && text(message.displayContent) !== text(message.content)
-      ? { fullText: text(message.content) } : {}),
-    variant: message.variant ?? null, command: message.command ?? null,
-    status: message.status ?? null, usage: message.usage ?? null,
-    stop_reason: message.stop_reason ?? null
-  })) : [] } catch {
+  try { history = Array.isArray(messages) ? messages.map((message) => {
+    const sentAt = message.role === 'user' ? recordedMs(message.sentAt) : undefined
+    const finishedAt = message.role === 'assistant' ? recordedMs(message.finishedAt) : undefined
+    return {
+      role: message.role, text: text(message.displayContent ?? message.content),
+      ...(message.role === 'notice' && message.displayContent != null && text(message.displayContent) !== text(message.content)
+        ? { fullText: text(message.content) } : {}),
+      variant: message.variant ?? null, command: message.command ?? null,
+      status: message.status ?? null, usage: message.usage ?? null,
+      stop_reason: message.stop_reason ?? null,
+      ...(sentAt !== undefined ? { sentAt } : {}),
+      ...(finishedAt !== undefined ? { finishedAt } : {})
+    }
+  }) : [] } catch {
     // 历史里混进读不动的形状时不要连整条会话一起读坏：留空历史，元信息照常取。
   }
+  // 每轮耗时来自已落盘的 `turnTimings`，只挂在本轮最后一条有完成时刻的正文行上。
+  history = applyTurnDurations(history, snapshot?.turnTimings)
   for (const [thinking, active] of [
     [snapshot?.interruptedThinking, false],
     [snapshot?.activeThinking, true]
@@ -107,6 +121,8 @@ function projectSession(raw) {
 const WORKER_SOURCE = String.raw`
 const { parentPort, workerData } = require('node:worker_threads')
 const { readFileSync } = require('node:fs')
+// projectSession 在 worker 里没有模块作用域，它引用的纯函数要一起带过去。
+const applyTurnDurations = ${applyTurnDurations.toString()}
 const projectSession = ${projectSession.toString()}
 try {
   parentPort.postMessage(projectSession(JSON.parse(readFileSync(workerData, 'utf8'))))

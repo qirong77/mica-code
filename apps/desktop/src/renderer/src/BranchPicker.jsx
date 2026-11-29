@@ -99,7 +99,9 @@ export function BranchPicker({ cwd, askText, canOperate, onChanged, onClose, anc
   }, [query, refs])
 
   useEffect(() => setSelected(0), [query, refs])
-  useEffect(() => selectedRef.current?.scrollIntoView({ block: 'nearest' }), [selected])
+  useEffect(() => {
+    selectedRef.current?.scrollIntoView({ block: 'nearest' })
+  }, [selected])
 
   const restoreFocus = () => requestAnimationFrame(() => inputRef.current?.focus())
   const operate = useCallback(

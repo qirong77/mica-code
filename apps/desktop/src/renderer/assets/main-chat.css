@@ -1,0 +1,1121 @@
+/*! Session layouts adapted from microsoft/vscode @ 03643810775dbd9182e542164153de9cd1cc2e3e
+ * src/vs/workbench/contrib/sessions/browser/chat/media/{chatWidget,chatView,defaultNewSessionPresentation}.css
+ * src/vs/workbench/contrib/chat/browser/widget/media/chat.css
+ * src/vs/workbench/contrib/chat/browser/widget/chatContentParts/media/chatConfirmationWidget.css
+ * src/vs/workbench/contrib/chat/browser/widget/chatContentParts/media/chatQuestionCarousel.css
+ * src/vs/workbench/contrib/chat/browser/promptTimeline/{promptTimelineGutterRail.ts,media/promptTimeline.css}
+ * src/vs/workbench/contrib/chat/browser/widgetHosts/viewPane/chatContextUsageWidget.ts
+ * src/vs/platform/actionWidget/browser/actionWidget.css
+ * MIT License
+ *
+ * Copyright (c) 2015 - present Microsoft Corporation
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+
+.main-chat .chat-conversation-layout {
+  container: chat-pane / inline-size;
+  --session-column: 950px;
+  --session-gutter: 24px;
+  --chat-control-height: 22px;
+  --reading-font: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+}
+
+/* chatView.css gives transcript and input the same border-box measure. Use the pane
+   width for both, including while the native transcript scrollbar is visible. */
+.main-chat :is(.chat-transcript, .chat-bottom-dock) {
+  box-sizing: border-box;
+  width: calc(min(100cqi, var(--session-column)) - 2 * var(--session-gutter));
+  margin-inline: auto;
+  padding-inline: 0;
+}
+
+.main-chat .chat-scroll {
+  scrollbar-gutter: stable both-edges;
+}
+
+.chat-transcript-pane {
+  position: relative;
+  display: flex;
+  flex: 1 1 0%;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.chat-prompt-rail {
+  --rail-left: 4px;
+  --rail-handle: 16px;
+  position: absolute;
+  inset: 0 auto 0 0;
+  z-index: 5;
+  width: min(300px, 100%);
+  pointer-events: none;
+  font: 13px/1.45 var(--reading-font);
+}
+.chat-prompt-handle, .chat-prompt-panel {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  box-sizing: border-box;
+  max-height: calc(100% - 24px);
+  pointer-events: auto;
+}
+.chat-prompt-handle {
+  left: var(--rail-left);
+  display: flex;
+  width: var(--rail-handle);
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  overflow: hidden;
+  padding: 8px 0;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.chat-prompt-handle:is(:hover, [aria-expanded='true']) { background: var(--color-overlay-strong); }
+.chat-prompt-dot, .chat-prompt-more {
+  width: 4px;
+  height: 4px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--color-fg-muted);
+  opacity: .65;
+}
+.chat-prompt-dot[data-active] { background: var(--color-accent); }
+.chat-prompt-dot:is([data-active], [data-preview]) { transform: scale(1.5); opacity: 1; }
+.chat-prompt-more { width: 2px; height: 8px; border-radius: 2px; }
+.chat-prompt-panel:not([hidden]) {
+  left: calc(var(--rail-left) + var(--rail-handle));
+  display: flex;
+  width: min(260px, calc(100% - var(--rail-left) - var(--rail-handle) - 8px));
+  flex-direction: column;
+  gap: 2px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px;
+  border: 1px solid var(--color-line-strong);
+  border-radius: 8px;
+  background: var(--color-panel-hi);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 18%);
+  color: var(--color-fg-strong);
+}
+.chat-prompt-row, .chat-prompt-older {
+  flex: none;
+  min-width: 0;
+  padding: 6px 8px;
+  overflow: hidden;
+  border-radius: 4px;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.chat-prompt-row:is(:hover, [data-preview]), .chat-prompt-older:hover { background: var(--color-overlay-strong); }
+.chat-prompt-row[aria-current] { background: var(--color-active); color: var(--color-fg-max); }
+.chat-prompt-older { display: flex; align-items: center; justify-content: center; gap: 4px; color: var(--color-fg-muted); }
+.chat-prompt-error { padding: 4px 8px; color: var(--color-danger); }
+.chat-prompt-rail button:focus-visible { outline: 1px solid var(--color-accent); outline-offset: -1px; }
+@container chat-pane (max-width: 580px) {
+  .chat-prompt-rail { --rail-left: 0px; --rail-handle: 12px; }
+}
+@container chat-pane (width < 320px) {
+  .chat-prompt-rail { display: none; }
+}
+
+.main-chat .chat-transcript {
+  padding-block: 22px 12px;
+  font-family: var(--reading-font);
+}
+
+.main-chat .chat-bottom-dock {
+  padding-block: 4px max(8px, env(safe-area-inset-bottom));
+}
+
+.main-chat .chat-bottom-dock > .chat-jump {
+  inset: auto 0 calc(100% + 6px) auto;
+}
+
+/* chatWidget.css centers the welcome group with a 16px inset and an 800px input. */
+.main-chat .chat-start {
+  justify-content: center;
+  padding-block: 16px max(20px, env(safe-area-inset-bottom));
+}
+
+.main-chat .chat-start > .chat-bottom-dock {
+  width: min(800px, calc(100cqi - 32px));
+  padding-block: 0;
+}
+
+.main-chat .chat-start > .chat-transcript-pane {
+  flex: none;
+  height: 0;
+}
+
+.main-chat .chat-start-title {
+  flex: none;
+  margin: 0 0 40px;
+  text-align: center;
+  color: var(--color-fg-strong);
+  font: 600 26px/1.4 var(--reading-font);
+  letter-spacing: -0.025em;
+}
+
+.main-chat .chat-workspace-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  min-width: 0;
+  padding: 0 4px;
+  margin: 0 0 8px;
+}
+
+.main-chat .chat-workspace-toolbar .arco-btn {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: min(40%, 260px);
+  height: 24px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--color-fg-soft);
+  font: 400 13px/16px var(--reading-font);
+  cursor: pointer;
+}
+
+.main-chat .chat-workspace-toolbar .arco-btn span {
+  margin-inline: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.main-chat .chat-workspace-toolbar svg {
+  flex: none;
+}
+
+.main-chat .chat-workspace-toolbar .arco-btn:is(:hover, [aria-expanded='true']) {
+  background: var(--color-active);
+  color: var(--color-fg-strong);
+}
+
+.main-chat .chat-workspace-toolbar .arco-btn-status-danger {
+  color: var(--color-danger);
+}
+
+.main-chat .chat-start :is(.chat-select-palette, .chat-completion-palette, .chat-composer-more-menu) {
+  max-height: min(36vh, 320px);
+}
+
+.main-chat .chat-transcript > .chat-message {
+  display: block;
+  margin-block: 0;
+  padding: 6px 0;
+}
+
+.main-chat .chat-transcript > .chat-message-user {
+  --chat-message-line-height: 1.5;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  width: fit-content;
+  max-width: 90%;
+  margin-left: auto;
+  background: transparent;
+  box-shadow: none;
+}
+
+.main-chat .chat-transcript > .chat-message-user > .chat-message-body,
+.main-chat .chat-message-editing > .chat-message-edit {
+  max-width: 100%;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: var(--chat-user);
+}
+
+.main-chat .chat-transcript > .chat-message-editing {
+  width: 90%;
+  align-items: stretch;
+}
+
+.main-chat .chat-message-images {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  max-width: 100%;
+  gap: 6px;
+  margin-bottom: 5px;
+}
+
+.main-chat .chat-message-image {
+  display: block;
+  width: 140px;
+  height: 96px;
+  /* 图与边框之间留一圈等宽的底，缩略图不再贴边（与输入框上方的附件缩略图同一套） */
+  padding: 2px;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--color-fg-max) 12%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--color-fg-max) 4%, transparent);
+  cursor: zoom-in;
+  transition: border-color 90ms ease-in-out;
+}
+
+/* 多图时收小一号：一行放得下两三张，换行也不至于一张图占满一屏 */
+.main-chat .chat-message-images-many .chat-message-image {
+  width: 108px;
+  height: 76px;
+}
+
+.main-chat .chat-message-image:hover {
+  border-color: color-mix(in srgb, var(--color-info) 70%, transparent);
+}
+
+.main-chat .chat-message-image:focus-visible {
+  border-color: color-mix(in srgb, var(--color-info) 70%, transparent);
+  outline: 1px solid var(--color-accent);
+  outline-offset: 1px;
+}
+
+.main-chat .chat-message-image img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  /* contain：屏幕截图整张都要看得见，cover 会裁掉一块文字 */
+  object-fit: contain;
+}
+
+.main-chat .chat-message-image-failed {
+  display: grid;
+  place-content: center;
+  gap: 3px;
+  border-style: dashed;
+  color: var(--color-fg-muted);
+  font-family: var(--chat-font);
+  font-size: 10.5px;
+  text-align: center;
+  cursor: pointer;
+}
+
+.main-chat .chat-message-assistant > .chat-message-body > .chat-markdown {
+  font-family: var(--reading-font);
+  line-height: 1.6;
+}
+
+/* Reserve a footer so moving between text and copy never moves the message.
+   整块脚注不再统一藏起来：「已完成 · 8.4s」那份本轮耗时是常显的，显隐只落在复制按钮
+   与时间上，否则 opacity:0 会把常显的耗时一起遮掉。 */
+.main-chat .chat-message-footer {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-top: 6px;
+}
+
+.main-chat .chat-message-footer .arco-btn {
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--color-fg-muted);
+  box-shadow: none;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 100ms ease-in-out;
+}
+
+.main-chat .chat-message-footer .arco-btn:is(:hover, :focus-visible) {
+  background: var(--color-active);
+  color: var(--color-fg-strong);
+}
+
+/* 发送 / 完成时间：悬停或聚焦到消息（含 Tab 到复制按钮）才亮，触摸屏常显，
+   空读对话时不会满屏堆时间戳。 */
+.main-chat .chat-message-time {
+  flex: none;
+  color: var(--color-fg-muted);
+  font-family: var(--chat-font);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 22px;
+  white-space: nowrap;
+  cursor: default;
+  user-select: none;
+}
+
+@media (hover: hover) {
+  .main-chat .chat-message:not(:hover, :focus-within) .chat-message-time { visibility: hidden; }
+}
+
+/* 复制按钮照老规矩：悬停、键盘聚焦（Tab 到按钮即触发 focus-within）、最新一条回复、
+   触摸屏才出现。显隐在按钮自己身上，常显的耗时不受影响。 */
+.main-chat .chat-message:is(:hover, :focus-within, [data-latest-reply]) .chat-message-footer .arco-btn {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* 这一轮花的时间：常显，夹在复制按钮与悬停才出现的日期时间之间。 */
+.main-chat .chat-message-elapsed {
+  flex: none;
+  color: var(--color-fg-muted);
+  font-family: var(--chat-font);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 22px;
+  white-space: nowrap;
+  cursor: default;
+  user-select: none;
+}
+
+@media (hover: none) {
+  .main-chat .chat-message-footer .arco-btn {
+    width: 32px;
+    height: 32px;
+    opacity: 1;
+    pointer-events: auto;
+  }
+  /* 触摸屏没有悬停：复制按钮常显，时间跟着放大到与 32px 按钮同一行高 */
+  .main-chat .chat-message-time,
+  .main-chat .chat-message-elapsed {
+    font-size: 11.5px;
+    line-height: 32px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .main-chat .chat-message-footer .arco-btn { transition: none; }
+}
+
+.main-chat .chat-selection-bar {
+  border-color: var(--color-line);
+  border-radius: 8px;
+  background: var(--color-panel);
+}
+
+html .main-chat .chat-selection-bar {
+  box-shadow: none;
+}
+
+.main-chat .chat-composer-dock {
+  padding: 0;
+}
+
+.main-chat .chat-composer {
+  box-sizing: border-box;
+  display: flex;
+  width: 100%;
+  flex-direction: column;
+  align-items: stretch;
+  padding: 0 6px 6px 6px;
+  border: 1px solid var(--color-line-strong);
+  border-radius: 8px;
+  background: var(--color-canvas);
+}
+
+.main-chat .chat-composer:focus-within {
+  border-color: var(--color-accent);
+}
+
+.main-chat .chat-composer.chat-composer-queue {
+  border-color: var(--color-warn);
+}
+
+.main-chat .chat-composer-resizer {
+  opacity: 0;
+  border-radius: 6px;
+}
+
+.main-chat .chat-composer:hover .chat-composer-resizer,
+.main-chat .chat-composer-resizer:focus-visible,
+.main-chat .chat-composer-resizer.is-dragging {
+  opacity: 1;
+}
+
+.main-chat .chat-composer-attachments {
+  max-height: min(110px, 16dvh);
+  overflow: auto;
+}
+
+.main-chat .chat-composer-input > textarea {
+  min-height: var(--chat-composer-min-h, 50px);
+  padding: 10px 4px 4px;
+  font-family: var(--reading-font);
+  font-size: max(14px, var(--chat-text-size));
+  line-height: 1.55;
+}
+
+.main-chat .chat-composer-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+  height: auto;
+  min-height: var(--chat-control-height);
+  padding: 0;
+  color: var(--color-fg-muted);
+  font: 12px var(--reading-font);
+}
+
+.main-chat .composer-input-tools,
+.main-chat .composer-execute-tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.main-chat .composer-input-tools {
+  min-width: 0;
+  flex: 1 1 0;
+  flex-wrap: wrap;
+}
+
+.main-chat .composer-execute-tools {
+  min-width: 0;
+  max-width: 68%;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  flex: 0 1 auto;
+  align-self: flex-end;
+}
+
+.main-chat .composer-divider {
+  height: 14px;
+  width: 1px;
+  background: var(--color-line-strong);
+}
+
+.main-chat .composer-picker.arco-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: min(100%, 220px);
+  height: var(--chat-control-height);
+  padding-inline: 6px;
+  color: var(--color-fg-muted);
+  font-size: 12px;
+}
+
+.main-chat .composer-picker-value {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.main-chat .composer-picker svg {
+  flex: none;
+}
+
+.main-chat .composer-picker:is(:hover, [aria-expanded='true']) {
+  color: var(--color-fg-strong);
+  background: var(--color-active);
+}
+
+.main-chat .chat-composer-more-trigger,
+.main-chat .composer-execute-tools .arco-btn:not(.composer-picker) {
+  width: var(--chat-control-height);
+  height: var(--chat-control-height);
+  display: inline-grid;
+  place-content: center;
+  padding: 0;
+  color: var(--color-fg-muted);
+}
+
+.main-chat .chat-composer-more-menu {
+  left: 0;
+  right: auto;
+}
+
+.main-chat .composer-execute-tools .composer-submit,
+.main-chat .composer-execute-tools .chat-composer-stop {
+  border-radius: 4px;
+}
+
+.main-chat .composer-submit.arco-btn:not(:disabled) {
+  color: var(--color-fg-strong);
+}
+
+.main-chat .composer-submit.arco-btn:disabled {
+  background: transparent;
+  color: var(--color-fg-faint);
+}
+
+.main-chat .composer-execute-tools .chat-composer-stop {
+  color: var(--color-danger);
+}
+
+.main-chat .chat-status-line {
+  min-height: 0;
+  padding: 0;
+  color: var(--color-fg-muted);
+  font: 11px var(--reading-font);
+}
+
+.main-chat .chat-status-meta {
+  color: inherit;
+}
+
+.main-chat .chat-status-line:has(.chat-status-primary:not(:empty), .chat-status-meta:not(:empty)) {
+  padding-block: 4px;
+}
+
+@container chat-pane (max-width: 580px) {
+  .main-chat :is(.chat-transcript, .chat-bottom-dock) {
+    --session-gutter: 12px;
+  }
+  .main-chat .chat-workspace-toolbar {
+    gap: 2px;
+    padding-inline: 2px;
+  }
+  .main-chat .chat-context-action.arco-btn {
+    flex: none;
+    justify-content: center;
+    width: 28px;
+    padding: 0;
+  }
+  .main-chat .chat-context-action span,
+  .main-chat .composer-input-tools > .composer-picker .composer-picker-value {
+    display: none;
+  }
+  .main-chat .composer-input-tools {
+    flex: 0 1 auto;
+    max-width: 40%;
+  }
+  .main-chat .composer-execute-tools {
+    flex: 1 1 0;
+    max-width: none;
+    flex-wrap: nowrap;
+    align-self: center;
+  }
+  .main-chat .composer-execute-tools > :not(.composer-picker:first-child) {
+    flex: none;
+  }
+}
+
+@media (pointer: coarse) {
+  .main-chat .chat-conversation-layout {
+    --chat-control-height: 32px;
+  }
+  .main-chat .chat-workspace-toolbar .arco-btn,
+  .main-chat .composer-picker.arco-btn,
+  .main-chat .composer-execute-tools .arco-btn,
+  .main-chat .chat-composer-more-trigger {
+    min-width: 32px;
+    min-height: 32px;
+  }
+}
+
+/* Chat rows use the same reading measure. Plugin panels keep their own typography. */
+.main-chat .chat-transcript > :is(.chat-notice, .chat-command-result) {
+  --notice-accent: var(--color-info);
+  align-items: start;
+  gap: 8px;
+  padding: 9px 12px;
+  border: 1px solid var(--color-line);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--notice-accent) 3%, var(--color-canvas));
+  box-shadow: none;
+  color: var(--color-fg);
+  font: var(--chat-text-size)/1.55 var(--reading-font);
+  overflow-wrap: anywhere;
+}
+
+.main-chat .chat-transcript > :is([data-tone='error'], .chat-command-error) {
+  --notice-accent: var(--color-danger);
+}
+
+.main-chat .chat-transcript > [data-tone='warning'] {
+  --notice-accent: var(--color-warn);
+}
+
+.main-chat .chat-transcript > [data-tone='success'] {
+  --notice-accent: var(--color-success);
+}
+
+.main-chat .chat-notice-icon {
+  margin-top: 2px;
+  color: var(--notice-accent);
+}
+
+.main-chat .chat-retry-result {
+  padding-block: 6px;
+  color: var(--color-fg-muted);
+}
+
+.main-chat div.chat-retry-result,
+.main-chat .chat-retry-result summary {
+  display: flex;
+  width: fit-content;
+  align-items: center;
+  gap: 6px;
+  min-height: 22px;
+  cursor: pointer;
+}
+
+.main-chat .chat-retry-result svg:first-child {
+  flex: none;
+  color: var(--notice-accent);
+}
+
+.main-chat .chat-retry-result[data-tone='error'],
+.main-chat .chat-status-error {
+  color: var(--color-danger);
+}
+
+.main-chat .chat-retry-result[data-tone='warning'] {
+  color: var(--color-warn);
+}
+
+.main-chat .chat-status-aborted {
+  color: var(--color-fg-muted);
+}
+
+.main-chat .chat-retry-result[open] summary > svg:last-child {
+  rotate: 180deg;
+}
+
+.main-chat .chat-retry-result .chat-notice-text {
+  margin: 4px 0 0 21px;
+  overflow-wrap: anywhere;
+}
+
+.main-chat .chat-notice-title {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 2px;
+  color: var(--color-fg-strong);
+}
+
+.main-chat .chat-notice-status {
+  color: var(--color-fg-muted);
+  font-weight: 400;
+}
+
+.main-chat .chat-transcript > .chat-digest-notice {
+  --color-bg-2: transparent;
+  --color-fill-1: transparent;
+  margin: 12px 0 4px;
+  border-block-start: 1px solid var(--color-line);
+  font-family: var(--reading-font);
+}
+
+.main-chat .chat-digest-notice :is(.collapsible-card, .arco-collapse-item, .arco-collapse-item-header) {
+  border: 0;
+  background: transparent;
+}
+
+.main-chat .chat-digest-notice .collapsible-summary {
+  position: relative;
+  justify-content: flex-start;
+  gap: 10px;
+  padding: 8px 0 8px 20px;
+}
+
+.main-chat .chat-digest-notice .collapsible-chevron {
+  position: absolute;
+  left: 0;
+  top: calc(50% - 7.5px);
+}
+
+.main-chat .chat-digest-notice .table-panel-title strong {
+  font-weight: 600;
+}
+
+.main-chat .chat-digest-notice .collapsible-body {
+  padding: 0 0 8px;
+}
+
+.main-chat .chat-digest-notice:is([data-status='warning'], [data-status='error']) .chat-digest-meta {
+  color: var(--color-warn);
+}
+
+.main-chat .chat-transcript > .chat-digest-notice .chat-markdown {
+  font-family: var(--reading-font);
+}
+
+.main-chat .chat-plugin-quickbar {
+  padding: 4px 0 8px;
+  gap: 6px;
+  overscroll-behavior-inline: contain;
+  font-family: var(--reading-font);
+}
+
+.main-chat .chat-plugin-quickbar-group {
+  max-width: min(80%, 260px);
+}
+
+.main-chat .chat-plugin-quickbar-group .arco-btn,
+.main-chat .chat-plugin-statusbar.arco-btn {
+  max-width: 100%;
+  border-radius: 999px;
+}
+
+.main-chat .chat-plugin-quickbar :is(.shape-plain, .shape-soft) {
+  border-radius: 5px;
+}
+
+.main-chat .chat-plugin-quickbar-button.arco-btn-outline {
+  border-color: color-mix(in srgb, currentColor 28%, transparent);
+}
+
+.main-chat .chat-plugin-quickbar-button.arco-btn-outline:hover:not(:disabled) {
+  background: var(--color-overlay);
+  border-color: currentColor;
+}
+
+.main-chat .chat-queue-dock {
+  font-family: var(--reading-font);
+}
+
+.main-chat .chat-select-palette {
+  width: min(336px, calc(100% - 8px));
+  right: 0;
+  max-height: min(360px, 44dvh);
+  border: 1px solid var(--color-line-strong);
+  border-radius: 7px;
+  background: var(--color-panel);
+  color: var(--color-fg);
+  font: 13px/1.4 var(--reading-font);
+}
+
+.main-chat .chat-role-palette { right: auto; left: 0; }
+.main-chat .chat-select-palette .chat-popover-head { padding: 6px; border: 0; }
+.main-chat .chat-select-palette .chat-popover-title { display: none; }
+.main-chat .chat-select-palette .chat-popover-body { padding: 0 4px 4px; }
+
+.chat-picker-search {
+  display: flex;
+  width: 100%;
+  gap: 6px;
+  align-items: center;
+  padding: 4px 7px;
+  border: 1px solid var(--color-line-strong);
+  border-radius: 4px;
+  background: var(--color-canvas);
+  color: var(--color-fg-muted);
+}
+.chat-picker-search:focus-within { border-color: var(--color-accent); }
+.chat-picker-search input {
+  width: 100%; min-width: 0; border: 0; outline: 0;
+  background: transparent; color: var(--color-fg); font: 13px/20px var(--reading-font);
+}
+.chat-picker-option {
+  display: flex; width: 100%; min-width: 0; align-items: center; gap: 8px;
+  min-height: 28px; padding: 3px 8px; border-radius: 4px; text-align: left;
+}
+.chat-picker-option.is-highlighted { background: var(--color-active); }
+.chat-picker-option .chat-select-label { color: var(--color-fg-strong); }
+.chat-picker-option .chat-select-detail {
+  min-width: 0; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--color-fg-muted); font-size: 12px;
+}
+.chat-picker-option svg { flex: none; margin-left: auto; color: var(--color-accent); }
+.chat-picker-option .chat-select-detail + svg { margin-left: 0; }
+.main-chat .chat-select-empty { color: var(--color-fg-muted); font-size: 12px; }
+.main-chat .chat-select-error { color: var(--color-danger); }
+
+/* 模型浮层：一条两行（名字 / 提供商），底部一行是这个模型自己声明的档位。
+   档位行画在 body 外面（`Popover` 的 footer），模型列表滚到底也不会把它带走。 */
+.main-chat .chat-model-palette .chat-popover-head { display: none; }
+.main-chat .chat-model-palette .chat-popover-body { padding: 4px; }
+
+/* 模型条目：名字在主行、提供商在副行，当前的打勾贴右侧。 */
+.main-chat .chat-model-palette .chat-model-option {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  min-height: 38px;
+  padding: 5px 8px;
+}
+.main-chat .chat-model-palette .chat-model-option .chat-model-option-text {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 1px;
+}
+.main-chat .chat-model-palette .chat-model-option .chat-select-label {
+  font-size: 12.5px;
+}
+.main-chat .chat-model-palette .chat-model-option .chat-select-detail {
+  margin-left: 0;
+  color: var(--color-fg-muted);
+  font-size: 11px;
+}
+.main-chat .chat-model-palette .chat-model-option svg {
+  flex: none;
+  color: var(--color-accent);
+}
+
+.chat-effort-strip {
+  display: flex;
+  flex: none;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  align-items: center;
+  gap: 2px;
+  padding: 5px 8px;
+  border-top: 1px solid var(--color-line);
+  background: var(--color-panel);
+}
+.chat-effort-strip-label {
+  margin-right: 4px;
+  color: var(--color-fg-muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.chat-effort-chip {
+  flex: none;
+  height: 22px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--color-fg-muted);
+  font: 11px/22px var(--reading-font);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.chat-effort-chip:hover { background: var(--color-active); color: var(--color-fg-strong); }
+.chat-effort-chip.is-selected {
+  background: color-mix(in srgb, var(--color-accent) 16%, transparent);
+  color: var(--color-fg-strong);
+}
+.chat-effort-chip:focus-visible { outline: 1px solid var(--color-accent); outline-offset: -1px; }
+.chat-effort-empty { color: var(--color-fg-muted); font-size: 11px; }
+
+.main-chat .chat-completion-palette { font-family: var(--reading-font); border-radius: 7px; }
+
+.main-chat .chat-bottom-scroll > .chat-ask-card {
+  max-height: min(360px, 42dvh);
+  margin: 6px 0 8px;
+  border: 1px solid var(--color-line-strong);
+  border-radius: 7px;
+  background: var(--color-panel);
+  box-shadow: none;
+  font: 13px/1.5 var(--reading-font);
+}
+.main-chat .chat-ask-head {
+  flex: none; min-height: 34px;
+  padding: 4px 8px 4px 16px; gap: 6px;
+  border-color: var(--color-line); background: transparent;
+}
+.main-chat .chat-ask-head:has([aria-expanded='false']) { border-bottom-color: transparent; }
+.main-chat .chat-ask-title { min-width: 0; overflow: auto; max-height: 4.5em; overflow-wrap: anywhere; }
+.main-chat .chat-ask-mark {
+  width: 15px; height: 15px; color: var(--color-ask); background: transparent;
+  border: 1px solid currentColor; box-shadow: none;
+}
+.main-chat .chat-ask-meta, .main-chat .chat-ask-countdown {
+  border: 0; background: transparent; color: var(--color-fg-muted); font-family: inherit;
+}
+.main-chat .chat-ask-countdown { white-space: nowrap; }
+.main-chat .chat-ask-head .arco-btn { flex: none; width: 24px; height: 24px; color: var(--color-fg-muted); }
+.main-chat .chat-ask-meta { flex: none; }
+.chat-ask-body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.main-chat .chat-ask-detail {
+  margin: 0; padding: 8px 16px 0;
+  white-space: pre-wrap; overflow-wrap: anywhere; color: var(--color-fg); font-size: 13px;
+}
+.main-chat .chat-ask-detail .code-view {
+  margin: 0; padding: 4px 0; max-width: 100%; overflow: auto; font-size: 13px;
+}
+.chat-ask-answers { display: flex; flex-direction: column; padding: 8px 16px 16px; }
+.chat-ask-detail + .chat-ask-answers { padding-top: 4px; }
+.main-chat .chat-ask-option, .main-chat .chat-ask-input-row {
+  display: flex; flex-direction: row; align-items: baseline; gap: 8px;
+  min-width: 0; padding: 6px 8px; border: 0; border-radius: 4px; background: transparent;
+}
+.main-chat .chat-ask-option:hover:not(:disabled) { background: var(--color-overlay-strong); }
+.main-chat .chat-ask-option[aria-pressed='true'] { background: var(--color-active); }
+.main-chat .chat-ask-option:focus-visible { outline: 1px solid var(--color-ask); outline-offset: -1px; }
+.chat-ask-number { flex: none; min-width: 1.1em; text-align: center; font-variant-numeric: tabular-nums; font-weight: 600; }
+.chat-ask-option-copy { min-width: 0; flex: 1; display: flex; flex-direction: column; overflow-wrap: anywhere; }
+.chat-ask-option > svg { align-self: center; flex: none; color: var(--color-ask); }
+.main-chat .chat-ask-input-row { margin-top: 4px; align-items: center; padding-block: 0; }
+.main-chat .chat-ask-input-row:only-child { padding-inline: 0; }
+.main-chat .chat-ask-input { flex: 1; min-width: 0; height: 30px; border: 1px solid var(--color-line-strong); border-radius: 4px; background: transparent; }
+.main-chat .chat-ask-input:focus { border-color: var(--color-ask); }
+.main-chat .chat-ask-bar { flex: none; flex-wrap: wrap; gap: 5px; padding: 5px 8px; border-color: var(--color-line); background: transparent; }
+.main-chat .chat-ask-hint { flex: 1; color: var(--color-fg-muted); }
+.main-chat .chat-ask-submit { margin-left: auto; }
+.main-chat .chat-ask-bar .arco-btn { height: 24px; max-width: 100%; white-space: normal; }
+@container chat-pane (max-width: 480px) {
+  .main-chat .chat-ask-head { padding-left: 8px; gap: 3px; }
+  .main-chat .chat-ask-meta { display: none; }
+  .main-chat .chat-ask-answers { padding-inline: 8px; }
+  .main-chat .chat-ask-detail { padding-inline: 8px; }
+}
+
+.main-chat .chat-transcript > .chat-message-assistant .chat-markdown :is(h1, h2) {
+  font-size: 1.18em;
+  line-height: 1.4;
+}
+
+.main-chat .chat-transcript > .chat-message-assistant .chat-code-block,
+.main-chat .chat-transcript > .chat-message-assistant .chat-table-wrap {
+  border: 1px solid var(--color-line);
+  border-radius: 8px;
+}
+
+.main-chat .chat-transcript > .chat-message-assistant .chat-code-header {
+  color: var(--color-fg-muted);
+  font: 12px var(--reading-font);
+}
+
+.main-chat .chat-transcript > .chat-compact-block {
+  border-radius: 8px;
+  padding-inline: 10px;
+  box-shadow: none;
+}
+
+.main-chat .composer-input-tools > * {
+  max-width: 100%;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .main-chat [data-tone='running'] > .chat-notice-icon {
+    animation: chat-composer-image-paste-spin 1.4s linear infinite;
+  }
+}
+
+/* --------------------------------------------------------- 回合日志（思考区）
+
+   折叠标题按 microsoft/vscode @ 0364381 的 thinking-box 标题来做
+   （src/vs/workbench/contrib/chat/browser/widget/chatContentParts/chatThinkingContentPart.ts
+   与 media/chatThinkingContent.css）：一条**紧凑 disclosure**——箭头 + 状态词 + 最近一条
+   活动 + 步数 / 耗时，展开后每一行展示细节。标题用正文色，小字号的活动摘要与耗时
+   共用次要文字色，保证在各主题的面板底色上都能读清。
+
+   与停靠区其它行（todo / subagent / 后台 / 等待）的差别只在**这一行**：思考区是给人读的
+   过程，用正文的字体与字号，不再是一条 11.5px 等宽终端行。箭头列宽与文字起点仍取轨道
+   变量（`--chat-rail-*`），所以收起箭头与下面几行的箭头落在同一条竖线上。
+
+   只作用于主对话（`.main-chat`）：工具详情弹窗复用同一套 `.chat-turn-log-*` 类，但它
+   portal 到 body、不在 `.main-chat` 里，下面这些规则不会把它一起改掉。 */
+.main-chat .chat-turn-log {
+  --chat-log-detail-fg: color-mix(in srgb, var(--color-fg-muted) 50%, var(--color-fg));
+  /* 一条线画在整块日志的上边：收起时那一行不再是上下各夹一条线的「终端小条」。 */
+  border-top: 1px solid var(--color-line-soft);
+  border-bottom: 0;
+}
+
+.main-chat .chat-turn-log-head {
+  /* 比终端行高一档（20 → 26），仍是一行、仍贴着输入区。 */
+  height: calc(var(--chat-log-row-height) + 6px);
+  border-top: 0;
+  color: var(--color-fg-muted);
+  font-family: var(--reading-font);
+  font-size: 12.5px;
+  line-height: 1.4;
+  letter-spacing: 0;
+}
+
+/* 摘要允许省略，状态词保持完整。 */
+.main-chat .chat-turn-log-head-label {
+  color: var(--color-fg);
+  font-weight: 500;
+}
+
+.main-chat .chat-turn-log-head-doing,
+.main-chat .chat-turn-log-head-meta {
+  color: var(--chat-log-detail-fg);
+}
+
+.main-chat .chat-turn-log-head-meta {
+  font-size: 11.5px;
+  letter-spacing: 0.01em;
+}
+
+/* 状态只取自宿主：在跑 / 停在 Ask 上等用户选 / 中断后回看。箭头同时是 disclosure 与
+   状态位——它就在轨道那一格里，不再另添一枚图标把状态词挤离标签列。
+   等选择用 ask 的青（与侧栏「等你做一个选择」的圆点、Ask 卡片同一个信号色）。 */
+.main-chat .chat-turn-log[data-turn-state='running'] .chat-turn-log-toggle {
+  color: var(--color-accent);
+}
+
+.main-chat .chat-turn-log[data-turn-state='waiting']
+  :is(.chat-turn-log-toggle, .chat-turn-log-head-label) {
+  color: color-mix(in srgb, var(--color-ask) 55%, var(--color-fg));
+}
+
+.main-chat .chat-turn-log[data-turn-state='interrupted']
+  :is(.chat-turn-log-toggle, .chat-turn-log-head-label) {
+  color: color-mix(in srgb, var(--color-warn) 55%, var(--color-fg));
+}
+
+.main-chat .chat-turn-log-toggle {
+  border-radius: 3px;
+}
+
+.main-chat .chat-turn-log-toggle:focus-visible {
+  outline: 1px solid var(--color-accent);
+  outline-offset: -1px;
+}
+
+/* 在跑的时候箭头缓慢呼吸（只动透明度，与侧栏运行灯同一份 keyframes）。
+   `prefers-reduced-motion: reduce` 下这条整个不生效——不靠全局兜底的那 1ms。 */
+@media (prefers-reduced-motion: no-preference) {
+  .main-chat .chat-turn-log[data-turn-state='running'] .chat-turn-log-toggle {
+    animation: chat-dot-breathe 2.4s ease-in-out infinite;
+  }
+}
+
+/* 思考是这一轮在想的什么，不是日志行：用正文的字体读，行仍落在同一格
+   （`line-height` 就是 `--chat-log-row-height`，一行思考与一行工具调用一样高）。 */
+.main-chat .chat-turn-log-thinking {
+  font-family: var(--reading-font);
+  font-size: 12.5px;
+  line-height: var(--chat-log-row-height);
+  letter-spacing: 0;
+}
+
+/* 工具行行尾的耗时与上面的步数 / 耗时同属辅助层。 */
+.main-chat .chat-turn-log-duration {
+  color: var(--chat-log-detail-fg);
+}
+
+/* 历史轮次的标题行也是 disclosure：标签可读、数值退到辅助层，与最新那一行的层级一致。 */
+.main-chat .chat-turn-log-round-head {
+  border-radius: 4px;
+}
+
+.main-chat .chat-turn-log-round-label {
+  color: var(--color-fg);
+}
+
+.main-chat .chat-turn-log-round-doing,
+.main-chat .chat-turn-log-round-meta {
+  color: var(--chat-log-detail-fg);
+}
+
+.main-chat .chat-turn-log-rounds-toggle {
+  color: var(--chat-log-detail-fg);
+}
+
+.main-chat .chat-turn-log-rounds-toggle:hover {
+  color: var(--color-fg);
+}

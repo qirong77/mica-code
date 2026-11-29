@@ -51,6 +51,8 @@ export class PiModelClient extends BaseAgent<ModelClientOptions, Message, AgentU
   private settings!: ModelClientOptions;
   private turnId = 0;
   private turnCommitted = false;
+  /** The user message this turn was started with, kept so an aborted turn keeps its send time. */
+  private turnUser: Message | undefined;
 
   constructor(options: ModelClientOptions) {
     super();
@@ -83,6 +85,7 @@ export class PiModelClient extends BaseAgent<ModelClientOptions, Message, AgentU
     this.lastUsage = undefined;
     this.turnId = 0;
     this.turnCommitted = false;
+    this.turnUser = undefined;
   }
 
   override getSnapshot(options: { includeConversation?: boolean } = {}): AgentSnapshot<Message> {
@@ -93,24 +96,48 @@ export class PiModelClient extends BaseAgent<ModelClientOptions, Message, AgentU
     if (snapshot.messageFormat !== PI_MESSAGE_FORMAT && snapshot.messages.length)
       throw new Error(PI_MESSAGE_FORMAT_ERROR);
     this.turnCommitted = false;
+    this.turnUser = undefined;
     this.turnId = this.loadSnapshotState({ ...snapshot, messages: prepareHistory(snapshot.messages) });
   }
 
   toConversationMessages(): AgentConversationMessage[] {
     return this.messages.flatMap((message): AgentConversationMessage[] => {
       if (message.role !== 'user' && message.role !== 'assistant') return [];
-      if (typeof message.content === 'string')
-        return message.content ? [{ role: message.role, content: message.content }] : [];
-      const content = message.content
-        .flatMap((part) => (part.type === 'text' ? [part.text] : part.type === 'image' ? ['[Image]'] : []))
-        .join('');
-      return content ? [{ role: message.role, content }] : [];
+      const content =
+        typeof message.content === 'string'
+          ? message.content
+          : message.content
+              .flatMap((part) => (part.type === 'text' ? [part.text] : part.type === 'image' ? ['[Image]'] : []))
+              .join('');
+      if (!content) return [];
+      // Timing comes from the provider record itself, never from the clock at
+      // projection time: `timestamp` is when the message was created for a user
+      // turn and when the request started for an assistant reply, and pi adds
+      // `durationMs` only to replies it timed end to end. Records without them
+      // (older sessions, aborted preserve paths, synthetic text) keep no field.
+      if (message.role === 'user') {
+        const sentAt = unixMs(message.timestamp);
+        return [{ role: 'user', content, ...(sentAt !== undefined ? { sentAt } : {}) }];
+      }
+      const startedAt = unixMs(message.timestamp);
+      const durationMs =
+        typeof message.durationMs === 'number' && Number.isFinite(message.durationMs) && message.durationMs >= 0
+          ? message.durationMs
+          : undefined;
+      const finishedAt = startedAt !== undefined && durationMs !== undefined ? unixMs(startedAt + durationMs) : undefined;
+      return [{ role: 'assistant', content, ...(finishedAt !== undefined ? { finishedAt } : {}) }];
     });
   }
 
   preserveAbortedTurn(question: AgentQueryContent, partialAnswer?: string): boolean {
     this.messages = prepareHistory(this.messages);
-    const user = userMessage(question);
+    // A turn that never reached the provider still owns the moment the user sent it:
+    // rebuilding the message here would stamp the abort time instead and the UI would
+    // show a "sent" time minutes later than the send. Reuse the turn's own message when
+    // it still describes this question; otherwise fall back to a fresh one.
+    const rebuilt = userMessage(question);
+    const user =
+      this.turnUser && sameSessionUserContent(this.turnUser.content, rebuilt.content) ? this.turnUser : rebuilt;
     const tail = this.messages.at(-1);
     // 按正文判定「这一问已经在历史里」，而不是逐字节比较块结构：迁移过来的图片块
     // 字段顺序与新建的不同，快速压缩又把图片换成了占位文本，两者都还是同一问。
@@ -130,7 +157,8 @@ export class PiModelClient extends BaseAgent<ModelClientOptions, Message, AgentU
       typeof settings.systemPrompt === 'function'
         ? settings.systemPrompt()
         : (settings.systemPrompt ?? buildSystemPrompt());
-    let messages = [...prepareHistory(this.messages), userMessage(question)];
+    this.turnUser = userMessage(question);
+    let messages = [...prepareHistory(this.messages), this.turnUser];
     let requestIndex = 0;
     let totalContent = '';
     let endsWithBlankLine = false;
@@ -407,6 +435,7 @@ export class PiModelClient extends BaseAgent<ModelClientOptions, Message, AgentU
       if (response.content.length) messages.push(response);
       if (!calls.length) {
         await commit(false);
+        this.turnUser = undefined;
         return totalContent;
       }
       if (totalContent && !endsWithBlankLine) {
@@ -516,6 +545,11 @@ function userMessage(content: AgentQueryContent): Message {
             part.type === 'text' ? part : { type: 'image', data: part.source.data, mimeType: part.source.media_type },
           ),
   };
+}
+
+/** Unix ms as recorded by the provider layer; anything else counts as "not recorded". */
+function unixMs(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.round(value) : undefined;
 }
 
 function prepareHistory(messages: Message[]): Message[] {

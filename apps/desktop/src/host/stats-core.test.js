@@ -656,9 +656,9 @@ describe('parseSessionText', () => {
 
   test('includes displayContent so plugin-injected messages stay searchable', () => {
     const parsed = parseSessionText(
-      session([{ role: 'user', content: '现在是几点', displayContent: '定时任务：检查构建状态' }])
+      session([{ role: 'user', content: '现在是几点', displayContent: '检查构建状态' }])
     )
-    expect(parsed.text).toContain('定时任务：检查构建状态')
+    expect(parsed.text).toContain('检查构建状态')
     expect(parsed.text).toContain('现在是几点')
   })
 

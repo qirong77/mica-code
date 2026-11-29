@@ -6,6 +6,7 @@ import {
   IconBlocks,
   IconBrandVscode,
   IconChartBar,
+  IconFolder,
   IconGitBranch,
   IconLayoutSidebarLeftCollapse,
   IconMenu2,
@@ -58,10 +59,9 @@ const { FilesView, QuickSearch, SettingsView, StatsView, TerminalHost } = {
   StatsView: lazyView(() => import('./stats/StatsView'), 'StatsView'),
   TerminalHost: lazyView(() => import('./TerminalHost'), 'TerminalHost')
 }
-import { longPressHandlers, useIsMobile, useLatest, useVisualViewportHeight } from './hooks'
-import { collectRecentCwds } from './cwd-recents'
+import { CHAT_MOBILE_QUERY, longPressHandlers, useIsMobile, useLatest, useVisualViewportHeight } from './hooks'
+import { collectRecentCwds, normalizeCwd, splitCwd } from './cwd-recents'
 import { gitChangeBadge } from './git-badge'
-import { loopNodeIds } from './loop-command'
 import {
   collapseTerminalStates,
   normalizeTerminalState,
@@ -690,7 +690,7 @@ export default function App() {
   useEffect(() => {
     if (terminalOpen) setTerminalMounted(true)
   }, [terminalOpen])
-  // 常驻宿主预热：插件（mobile-relay 的桥、定时循环）只活在会话宿主里，而宿主是按需
+  // 常驻宿主预热：插件（mobile-relay 的桥）只活在会话宿主里，而宿主是按需
   // spawn 的——重启桌面端后只要没人发消息就没有宿主，桥随之停摆，手机端看到「暂时不可用」。
   // 每次换到新节点都要一次；宿主侧只保证「至少有一个」，已有宿主时直接跳过，所以切页签
   // 不会各自养一个进程。失败静默：预热不该在界面上留下任何痕迹。
@@ -706,7 +706,7 @@ export default function App() {
       .catch(() => {})
   }, [activeId, nodesRef])
   // 移动端：三栏（这里是两栏）退化为单栏，侧栏改为覆盖式抽屉
-  const isMobile = useIsMobile()
+  const isMobile = useIsMobile(view === 'chat' ? CHAT_MOBILE_QUERY : undefined)
   // 软键盘弹起时让根容器跟着可见区缩，否则底部输入条/终端键栏会被键盘盖住
   useVisualViewportHeight()
   const [sessionsOpen, setSessionsOpen] = useState(false)
@@ -815,10 +815,6 @@ export default function App() {
   const [projects, setProjects] = useState({ version: 1, groups: [], assignments: {} })
   const projectsRef = useLatest(projects)
   const sessionsRef = useLatest(sessions)
-  // 定时任务活在运行时里（页签关掉也继续跑），页面只是视图：启动时拉一次，之后跟着
-  // `schedule:changed` 广播更新——侧栏分区与输入框右侧的图标读的是同一份。
-  const [loops, setLoops] = useState([])
-  const loopsRef = useLatest(loops)
   // 新建但还没绑定真实会话的草稿归属：草稿是界面状态里的临时节点，归属等它拿到
   // sessionId 才落盘（见 moveSession），在那之前只记在渲染层。
   const [draftGroups, setDraftGroups] = useState({})
@@ -927,10 +923,6 @@ export default function App() {
     [applyAnnotations]
   )
 
-  const applyLoops = useCallback((loops) => {
-    setLoops(Array.isArray(loops) ? loops : [])
-  }, [])
-
   // 会话右键里的插件项来自清单（页面同步就能画出来），点了才去这条会话的常驻 host
   // 转发一次动作。结果里的 `copyText` 在这里写剪贴板——写的是「用户眼前这台机器」的
   // 剪贴板，运行时可能跑在另一台机器上。
@@ -947,19 +939,6 @@ export default function App() {
     },
     [showToast]
   )
-
-  const refreshLoops = useCallback(() => {
-    window.mica.loops
-      .list()
-      .then((result) => applyLoops(result?.loops))
-      .catch((error) => console.error('load loops failed', error))
-  }, [applyLoops])
-
-  useEffect(() => {
-    // 变更广播由运行时发（启动/暂停/停止/每轮跑完都会发），别的窗口改了这里也跟着变。
-    const off = window.mica.loops.onChanged((payload) => applyLoops(payload?.loops))
-    return () => off?.()
-  }, [applyLoops])
 
   const applyBrowsers = useCallback((list) => {
     setBrowsers(Array.isArray(list) ? list : [])
@@ -1277,7 +1256,6 @@ export default function App() {
     refreshPins()
     refreshSort()
     refreshProjects()
-    refreshLoops()
     const timer = window.setInterval(() => {
       if (document.visibilityState === 'visible' && document.hasFocus())
         refreshSessions({ trailing: false })
@@ -1307,7 +1285,7 @@ export default function App() {
       offStats?.()
       offAnnotations?.()
     }
-  }, [refreshPins, refreshProjects, refreshLoops, refreshAnnotations, refreshSessions, refreshSort])
+  }, [refreshPins, refreshProjects, refreshAnnotations, refreshSessions, refreshSort])
 
   const refreshGit = useCallback(
     async ({ quiet = false, cwd: requestedCwd = null, forceCounts = false, invalidateCounts = forceCounts } = {}) => {
@@ -1573,9 +1551,7 @@ export default function App() {
           cwd,
           groupId,
           draftGroups: draftGroupsRef.current,
-          isRunning: (nodeId) => !!notificationStatesRef.current?.[nodeId]?.running,
-          // 挂着定时循环的草稿是被循环占着的会话，不是可以随便复用的空位。
-          excludedIds: loopNodeIds(loopsRef.current)
+          isRunning: (nodeId) => !!notificationStatesRef.current?.[nodeId]?.running
         })
         if (reusable) {
           setSelectedId(reusable.id)
@@ -1622,7 +1598,7 @@ export default function App() {
       setActiveId(id)
       return id
     },
-    [applyMoveResult, draftGroupsRef, loopsRef, nodesRef, notificationStatesRef]
+    [applyMoveResult, draftGroupsRef, nodesRef, notificationStatesRef]
   )
 
   const createRightTerm = useCallback((target = {}) => {
@@ -2521,6 +2497,10 @@ export default function App() {
     setBranchPickerOpen(false)
     requestAnimationFrame(() => branchButtonRef.current?.focus())
   }, [])
+  const closeCwdPicker = useCallback(() => {
+    setCwdModalOpen(false)
+    requestAnimationFrame(() => cwdButtonRef.current?.focus())
+  }, [])
   const setCollapsed = () => {
     setSidebarCollapsed((value) => !value)
   }
@@ -2714,6 +2694,51 @@ export default function App() {
     shareSession
   ])
 
+  const contextInComposer = view === 'chat' && !!activeId && !pluginPage
+  const cwdButton = (contextInComposer || activeCwd) && (
+    <StatusBarAction
+      ref={cwdButtonRef}
+      type="button"
+      title={cwdValid
+        ? activeCwd || '选择工作目录'
+        : `${activeCwd}\n当前目录不存在或已被移动，点击切换正确的项目目录`}
+      aria-label="选择工作目录"
+      aria-haspopup="dialog"
+      aria-expanded={cwdModalOpen}
+      tone={cwdValid ? undefined : 'danger'}
+      className={contextInComposer ? undefined : `ml-auto min-w-0 truncate px-1.5 py-0.5 text-right ${cwdValid ? 'text-fg-dim' : ''}`}
+      onClick={() => {
+        setCwdSwitchError('')
+        setCwdModalOpen(true)
+      }}
+    >
+      {contextInComposer ? (
+        <>
+          <IconFolder size={15} />
+          <span>{splitCwd(normalizeCwd(activeCwd)).tail || activeCwd || '选择工作目录'}</span>
+        </>
+      ) : activeCwd}
+    </StatusBarAction>
+  )
+  const branchName = gitIsCurrent && git.status?.root ? git.status.branch || 'detached' : null
+  const branchButton = branchName && (
+    <StatusBarAction
+      ref={branchButtonRef}
+      type="button"
+      title={`切换或创建 Git 分支 · ${branchName}`}
+      aria-label="选择 Git 分支"
+      aria-haspopup="dialog"
+      aria-expanded={branchPickerOpen}
+      className={contextInComposer ? undefined : `-ml-1.5 flex h-full items-center gap-1.5 px-1.5 mica-arco-row text-left ${
+        activeCwd ? 'max-w-[min(45vw,20rem)] shrink-0' : 'min-w-0'
+      }`}
+      onClick={() => setBranchPickerOpen(true)}
+    >
+      <IconGitBranch size={contextInComposer ? 15 : 13} className="shrink-0" />
+      <span className="truncate">{branchName}</span>
+    </StatusBarAction>
+  )
+
   return (
     <>
       <div
@@ -2861,7 +2886,6 @@ export default function App() {
               unread={notifications.states}
               terminalSessions={sessionsWithRunningTerminal}
               draftNodes={draftNodes}
-              loops={loops}
               annotations={annotations}
               sessionMenuPlugins={sessionMenuPlugins}
               sidebarIntent={sidebarIntent}
@@ -3127,9 +3151,9 @@ export default function App() {
                 key={node.id}
                 node={node}
                 cwd={terminalCwd(node.id)}
+                workspaceActions={contextInComposer && node.id === activeId && <>{cwdButton}{branchButton}</>}
                 visible={view === 'chat' && node.id === activeId && !pluginPage}
                 isMobile={isMobile}
-                loops={loops}
                 findRequest={findRequest?.nodeId === node.id ? findRequest : null}
                 onFindRequestHandled={handleFindRequestHandled}
                 onSessionBound={setSessionId}
@@ -3275,54 +3299,12 @@ export default function App() {
               </div>
             </section>
           )}
-          {/* 编辑器视图的底栏由 EditorWorkspace 自己画（它描述的是页面目录，不是会话目录）。 */}
-          <footer
-            className={`safe-bottom h-7 shrink-0 items-center justify-between gap-4 border-t border-line-soft bg-shade px-3 text-xs text-fg-soft no-drag ${
-              view === 'files' ? 'hidden' : 'flex'
-            }`}
-          >
-            <div className="flex min-w-0 items-center gap-1">
-              {gitIsCurrent && git.status?.root ? (
-                <StatusBarAction
-                  ref={branchButtonRef}
-                  type="button"
-                  title="切换或创建 Git 分支"
-                  aria-haspopup="dialog"
-                  aria-expanded={branchPickerOpen}
-                  // 有路径时给分支名封顶并把宽度让给路径；没有路径就用满可用宽度。
-                  // 封顶不能用百分比：这层包裹 div 只按内容撑开，百分比的 max-width 在这里
-                  // 退化成 0，分支名被截成 0 宽就只剩图标。min(45vw,20rem) 是确定值，
-                  // 宽屏封 320px，窄屏（手机）跟着视口一起收。
-                  className={`-ml-1.5 flex h-full items-center gap-1.5 px-1.5 mica-arco-row text-left ${
-                    activeCwd ? 'max-w-[min(45vw,20rem)] shrink-0' : 'min-w-0'
-                  }`}
-                  onClick={() => setBranchPickerOpen(true)}
-                >
-                  <IconGitBranch size={13} className="shrink-0" />
-                  <span className="truncate">{git.status.branch || 'detached'}</span>
-                </StatusBarAction>
-              ) : null}
-            </div>
-            {activeCwd && (
-              <StatusBarAction
-                ref={cwdButtonRef}
-                type="button"
-                title={
-                  cwdValid
-                    ? activeCwd
-                    : `${activeCwd}\n当前目录不存在或已被移动，点击切换正确的项目目录`
-                }
-                tone={cwdValid ? undefined : 'danger'}
-                className={`ml-auto min-w-0 truncate px-1.5 py-0.5 text-right ${cwdValid ? 'text-fg-dim' : ''}`}
-                onClick={() => {
-                  setCwdSwitchError('')
-                  setCwdModalOpen(true)
-                }}
-              >
-                {activeCwd}
-              </StatusBarAction>
-            )}
-          </footer>
+          {!contextInComposer && view !== 'files' && (
+            <footer className="safe-bottom flex h-7 shrink-0 items-center justify-between gap-4 border-t border-line-soft bg-shade px-3 text-xs text-fg-soft no-drag">
+              <div className="flex min-w-0 items-center gap-1">{branchButton}</div>
+              {cwdButton}
+            </footer>
+          )}
         </main>
       </div>
       {/* 编辑器与统计页里侧栏由视图让出，这枚开关此刻没有可切换的东西——留着只会点了没反应。 */}
@@ -3375,11 +3357,12 @@ export default function App() {
           error={cwdSwitchError}
           recent={recentCwds}
           anchorRef={isMobile ? null : cwdButtonRef}
-          onClose={() => setCwdModalOpen(false)}
+          anchorAlign={contextInComposer ? 'start' : 'end'}
+          onClose={closeCwdPicker}
           onApply={async (dir) => {
             // 成功才收起：失败时用户就在这个面板里看到原因并直接改路径，
             // 否则「点了应用、面板关掉、目录没变」没有任何线索。
-            if (await changeChatCwd(dir)) setCwdModalOpen(false)
+            if (await changeChatCwd(dir)) closeCwdPicker()
           }}
         />
       )}

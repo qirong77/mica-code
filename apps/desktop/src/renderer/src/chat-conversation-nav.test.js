@@ -4,11 +4,37 @@ import {
   CONVERSATION_ANCHOR_TOLERANCE,
   canGoToPreviousConversation,
   conversationAnchorIndex,
-  conversationNavTarget
+  conversationNavTarget,
+  timelineDotIndices,
+  timelineUserMessages
 } from './chat-conversation-nav.js'
 
 // 四条用户消息在滚动坐标系里的位置
 const TOPS = [5, 300, 700, 1200]
+
+describe('提问时间线', () => {
+  it('只列可跳转的用户消息，流式更新回答沿用现有列表', () => {
+    const row = { kind: 'message', role: 'user', id: 'u1', text: '第一轮' }
+    const reply = { kind: 'message', role: 'assistant', text: '回复' }
+    const rows = [row, reply, { ...row, queued: true }, { ...row, compactNote: true }]
+    const prompts = timelineUserMessages(rows)
+    expect(prompts).toEqual([row])
+    expect(timelineUserMessages([row, { ...reply, text: '新的片段' }], prompts)).toBe(prompts)
+    const edited = { ...row, text: '已修改' }
+    expect(timelineUserMessages([edited, reply], prompts)).toEqual([edited])
+  })
+
+  it('短会话逐条显示，长会话按可用高度均匀取点并保留首尾', () => {
+    expect(timelineDotIndices(0, 500)).toEqual([])
+    expect(timelineDotIndices(4, 500)).toEqual([0, 1, 2, 3])
+    expect(timelineDotIndices(100, 72)).toEqual([0, 50, 99])
+    const long = timelineDotIndices(150, 1000)
+    expect(long).toHaveLength(50)
+    expect(long[0]).toBe(0)
+    expect(long.at(-1)).toBe(149)
+    expect(new Set(long).size).toBe(long.length)
+  })
+})
 
 describe('conversationAnchorIndex', () => {
   it('停在最顶上时上方什么也没有', () => {

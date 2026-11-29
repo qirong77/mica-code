@@ -75,6 +75,7 @@ export type ContextSegment = {
   key: string;
   label: string;
   tokens: number;
+  count: number | null;
   kind: ConfigWebContextKind | 'overhead';
 };
 
@@ -161,17 +162,30 @@ export function contextBarSegments(analysis: ConfigWebContextAnalysis | null | u
   for (const kind of CONTEXT_KIND_ORDER) {
     const row = byKind.get(kind);
     if (!row || !row.tokens) continue;
-    segments.push({ key: kind, label: CONTEXT_KIND_LABELS[kind], tokens: row.tokens, kind });
+    segments.push({ key: kind, label: CONTEXT_KIND_LABELS[kind], tokens: row.tokens, count: row.count, kind });
   }
   if (analysis.overheadTokens > 0) {
     segments.push({
       key: 'overhead',
       label: OVERHEAD_LABEL,
       tokens: analysis.overheadTokens,
+      count: null,
       kind: 'overhead',
     });
   }
   return segments;
+}
+
+/** The hover card and session details show the same ordered sources and measure every bar against the same total. */
+export function contextSourceRows(analysis: ConfigWebContextAnalysis, total = contextTotalTokens(analysis)) {
+  return contextBarSegments(analysis)
+    .sort((left, right) => right.tokens - left.tokens)
+    .map((source) => ({
+      ...source,
+      tokensLabel: `~${formatTokens(source.tokens)}`,
+      shareLabel: formatShare(source.tokens, total),
+      sharePct: sharePct(source.tokens, total),
+    }));
 }
 
 function formatTimestamp(value?: string): string {

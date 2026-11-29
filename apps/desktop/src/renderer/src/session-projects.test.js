@@ -40,17 +40,6 @@ describe('sessionSectionOf', () => {
     const stale = { ...projects, groups: projects.groups.slice(0, 1) }
     expect(sessionSectionOf('s2', { pins: {}, projects: stale }).section).toBe('recent')
   })
-
-  // 侧栏没有「定时任务」分区：挂着循环的会话留在原分区，只由行首时钟图标标识，
-  // 所以归属只认手动放置（pins / projects）。
-  it('leaves a session running a loop in its manual section', () => {
-    expect(sessionSectionOf('s1', { pins: { s1: 1 }, projects }).section).toBe('pinned')
-    expect(sessionSectionOf('s2', { pins: {}, projects })).toEqual({
-      section: 'project',
-      groupId: 'child'
-    })
-    expect(sessionSectionOf('s9', { pins: {}, projects }).section).toBe('recent')
-  })
 })
 
 describe('sessionsByGroup', () => {

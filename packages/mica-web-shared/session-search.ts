@@ -132,7 +132,7 @@ export interface SessionSearchFields {
   title?: string | null;
   cwd?: string | null;
   id?: string | null;
-  /** 分组名、定时任务内容这类附加可搜字段。 */
+  /** 分组名等附加可搜字段。 */
   extras?: Array<string | null | undefined>;
   /** 运行时已确认这个词在会话内容里出现过。 */
   hasContent?: boolean;
