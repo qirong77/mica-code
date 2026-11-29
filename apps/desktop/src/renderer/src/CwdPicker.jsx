@@ -5,7 +5,7 @@ import { normalizeCwd, rankCwdMatches, splitCwd } from './cwd-recents'
 import { useQuickPickAnchor } from './quick-pick-anchor'
 
 export function CwdPicker({
-  cwd, invalid, recent = [], onClose, onApply, anchorRef = null,
+  cwd, invalid, recent = [], onClose, onApply, anchorRef = null, anchorAlign = 'end',
   error = '', busy = false, ariaLabel = '切换项目目录'
 }) {
   const [value, setValue] = useState(cwd || '')
@@ -13,8 +13,7 @@ export function CwdPicker({
   const [highlight, setHighlight] = useState(0)
   const [pickerOpen, setPickerOpen] = useState(false)
   const inputRef = useRef(null)
-  // 面板贴在底栏的目录按钮上方展开（右下角），与左下角的分支切换一致。
-  const anchorStyle = useQuickPickAnchor(anchorRef, { align: 'end' })
+  const anchorStyle = useQuickPickAnchor(anchorRef, { align: anchorAlign })
   useEffect(() => {
     const onKey = (event) => {
       if (event.key === 'Escape') onClose()

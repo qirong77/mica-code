@@ -24,7 +24,6 @@ const EVENT_CHANNELS = [
   'chat:commit-exit',
   'notify:changed',
   'ui-state:changed',
-  'loops:changed',
   'stats:changed',
   'git:changed',
   'browser:changed',
@@ -421,7 +420,7 @@ function createWebApi(env) {
       onExit: (callback) => subscribe('chat:exit', callback),
       onQueueState: (callback) => subscribe('chat:queue-state', callback),
       onQueueError: (callback) => subscribe('chat:queue-error', callback),
-      // host 主动发起的一轮（定时任务等）的起始信息：渲染层据此补上用户气泡
+      // host 主动发起的一轮（插件提交、排队重放等）的起始信息：渲染层据此补上用户气泡
       onRunStarted: (callback) => subscribe('chat:run-started', callback),
       commit: (payload) => invoke('chat:commit', payload),
       onCommitExit: (callback) => subscribe('chat:commit-exit', callback),
@@ -446,20 +445,6 @@ function createWebApi(env) {
       list: () => invoke('notify:list'),
       markRead: (id) => invoke('notify:mark-read', { id }),
       onChanged: (callback) => subscribe('notify:changed', callback)
-    },
-
-    // 定时循环任务（CLI `/loop` 的桌面端等价物，每隔 N 分钟把同一段任务重发一次）：
-    // 循环本身活在运行时里、按 nodeId 归属，页面只是读写视图，变更经 `loops:changed`
-    // 广播给所有窗口。`start` 会立刻跑第一轮（与 CLI「启动即执行第一次」一致）。
-    loops: {
-      list: () => invoke('loops:list'),
-      start: (payload) => invoke('loops:start', payload),
-      stop: (nodeId) => invoke('loops:stop', { nodeId }),
-      setStatus: (nodeId, status) => invoke('loops:set-status', { nodeId, status }),
-      setInterval: (nodeId, intervalMs) => invoke('loops:set-interval', { nodeId, intervalMs }),
-      setTask: (nodeId, task) => invoke('loops:set-task', { nodeId, task }),
-      fireNow: (nodeId) => invoke('loops:fire-now', { nodeId }),
-      onChanged: (callback) => subscribe('loops:changed', callback)
     },
 
     app: {

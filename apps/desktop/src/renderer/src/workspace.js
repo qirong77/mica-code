@@ -76,20 +76,10 @@ export function createColdStartTerminal(nodes, activeId, now = Date.now()) {
  *
  * 正在跑的草稿不算：绑定 sessionId 之后本来就会被第一条排除，`isRunning` 只是兜住
  * 「turn 已经在跑、会话 id 还没绑上」的那一瞬间。
- *
- * `excludedIds` 是留给调用方的保留位（桌面端用它排掉挂着定时循环的草稿）：那不是空位，
- * 是被循环占着的会话。
  */
 export function pickReusableDraft(
   nodes = [],
-  {
-    drafts = {},
-    cwd = null,
-    groupId = null,
-    draftGroups = {},
-    isRunning = null,
-    excludedIds = null
-  } = {}
+  { drafts = {}, cwd = null, groupId = null, draftGroups = {}, isRunning = null } = {}
 ) {
   const targetCwd = normalizeCwd(cwd)
   const targetGroup = typeof groupId === 'string' && groupId ? groupId : null
@@ -97,7 +87,6 @@ export function pickReusableDraft(
     if (node?.type !== 'terminal' || node.sessionId) continue
     if (String(drafts?.[node.id] ?? '').trim()) continue
     if (typeof isRunning === 'function' && isRunning(node.id)) continue
-    if (excludedIds?.has?.(node.id)) continue
     if ((draftGroups?.[node.id] || null) !== targetGroup) continue
     if (normalizeCwd(node.cwd) !== targetCwd) continue
     return node

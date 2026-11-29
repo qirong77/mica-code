@@ -31,7 +31,6 @@ const groups = [
       ['/new', '创建独立代理；/new <任务描述> 在新代理中后台执行任务。', true],
       ['/fork', '从当前历史分叉新代理；/fork <任务描述> 在分叉代理中后台执行。', true],
       ['/task', '查看主会话、子代理与运行中的后台 shell；/task clear 移除当前终端里非当前、空闲的主会话。', true],
-      ['/loop', '启动定时任务；/loop status 查看状态，/loop stop 停止。', false],
       [
         '/capabilities',
         '本会话设置：选择可用的工具、Skills 与 MCP 服务；只影响当前会话，不改变配置页的默认值。',
@@ -112,13 +111,6 @@ const groups = [
     }
     lang="text"
   />
-
-  <h3>定时执行重复任务</h3>
-  <CodeBlock code={'/loop 30m 检查测试结果，汇报新增失败\n/loop status\n/loop stop'} lang="text" />
-  <p>
-    省略间隔时默认每 30 分钟执行；支持 <code>90s</code>、<code>1h30m</code> 和表示秒的纯数字。间隔范围为 10
-    秒至一周。终端循环依赖当前 Mica 进程保持运行，每轮开始前会进行本地上下文清理。
-  </p>
 
   <h3>提交 Git 改动</h3>
   <p>

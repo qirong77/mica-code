@@ -3,6 +3,8 @@ import { syncVisualViewport } from './viewport-sync'
 
 /** 移动端断点：< 768px 时 shell 从三栏网格切换为单栏 + 抽屉 */
 export const MOBILE_QUERY = '(max-width: 767px)'
+export const CHAT_MOBILE_QUERY =
+  `${MOBILE_QUERY}, (pointer: coarse) and (hover: none) and (max-width: 1024px) and (max-height: 500px)`
 
 /** `?layout=mobile` / `?layout=desktop` 可强制布局，便于在大屏上预览紧凑布局 */
 function forcedMobileLayout() {
@@ -13,17 +15,17 @@ function forcedMobileLayout() {
   return null
 }
 
-export function useIsMobile() {
+export function useIsMobile(media = MOBILE_QUERY) {
   const [mobile, setMobile] = useState(
-    () => typeof window !== 'undefined' && window.matchMedia(MOBILE_QUERY).matches
+    () => typeof window !== 'undefined' && window.matchMedia(media).matches
   )
   useEffect(() => {
-    const query = window.matchMedia(MOBILE_QUERY)
+    const query = window.matchMedia(media)
     const onChange = (event) => setMobile(event.matches)
     setMobile(query.matches)
     query.addEventListener('change', onChange)
     return () => query.removeEventListener('change', onChange)
-  }, [])
+  }, [media])
   const forced = forcedMobileLayout()
   return forced === null ? mobile : forced
 }

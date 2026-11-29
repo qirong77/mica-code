@@ -6,6 +6,7 @@
 
 - 提供 `IAgent`、conversation message 等公共 agent 类型。
 - `IAgent.getSnapshot({ includeConversation: false })` 只取 provider 状态，省去展示消息投影；默认仍包含 `conversationMessages`。保存和回滚热路径可按需关闭投影。
+- `toConversationMessages()` 的每行按 provider 记录带上时刻：用户行 `sentAt`（pi 用户消息 `timestamp`），助手行 `finishedAt`（`timestamp` + pi 的 `durationMs`）。`durationMs` 只由 pi 为它看到起止的响应填写，所以旧记录、中止后补的正文与合成文本都不带该字段——读端按「不知道」处理，不补时钟。
 - `PiModelClient` 通过 `@earendil-works/pi-ai` 统一支持 OpenAI Chat Completions、OpenAI Responses、Anthropic Messages 和 Google Generative AI；请求编码、SSE、思考重放、工具参数的增量 JSON 解析和多模态工具结果编码由 pi 处理。
 - `ModelMessage` 是 pi-ai 的消息类型，所有协议使用同一种历史；`PiHistoryNormalizer` 投影成展示用的正文与工具记录。快照写 `messageFormat: 'pi-ai-v1'`，旧 OpenAI 原生历史不再读取。
 - `AgentCallbacks.onToolInput` 提供模型生成工具输入的 start/delta/end 事件；`onToolCall` / `onToolResult` 继续表示实际执行。思考显示按 pi 内容块有序提交 checkpoint，签名与加密数据保存在模型历史中。

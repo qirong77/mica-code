@@ -1212,82 +1212,9 @@ html[data-appearance='light'] .chat-modal-arco-wrap {
   }
 }
 
-/* 悬停操作（引用 / 复制）：两个按钮装在同一块面板里，整行悬浮时才一起淡入——
-   指针从消息文字移向按钮的途中不会闪，读起来是一个模块而不是两个各自出现的图标。
-   整块绝对定位落在行的右侧留白（上面 grid 的第三列）里，既不参与行高计算，
-   也不会盖住正文；默认透明且不接收指针，不挡选区与双击编辑。 */
-.chat-message-actions {
-  position: absolute;
-  top: -3px;
-  right: 0;
-  z-index: 2;
-  display: flex;
-  align-items: center;
-  gap: 1px;
-  padding: 1px;
-  border: 1px solid transparent;
-  border-radius: 7px;
-  opacity: 0;
-  /* 从右侧轻轻滑进来：出现的动作比"啪地冒出来"安静，也不抢正在读的那行文字。 */
-  transform: translateX(4px) scale(0.96);
-  transition:
-    opacity var(--motion-fast) var(--ease-soft),
-    transform var(--motion-fast) var(--ease-soft),
-    border-color var(--motion-fast) var(--ease-soft),
-    background-color var(--motion-fast) var(--ease-soft),
-    box-shadow var(--motion-fast) var(--ease-soft);
-  pointer-events: none;
-}
-
-.chat-message:hover .chat-message-actions,
-.chat-message:focus-within .chat-message-actions {
-  border-color: color-mix(in srgb, var(--color-fg-max) 11%, transparent);
-  background: color-mix(in srgb, var(--color-panel-hi) 86%, transparent);
-  box-shadow: 0 3px 12px rgb(0 0 0 / 26%);
-  opacity: 1;
-  transform: none;
-  pointer-events: auto;
-}
-
-.chat-message-copy,
-.chat-message-quote {
-  display: grid;
-  flex: none;
-  width: 21px;
-  height: 21px;
-  min-width: 0;
-  padding: 0;
-  place-items: center;
-  border-radius: 5px;
-}
-
-.chat-message-user .chat-message-actions {
-  /* 跟着第一行文字走，而不是高亮块的顶边（用户消息有 5px 的上下内边距）。 */
-  top: 2px;
-}
-
-/* 触屏没有 hover：没有"悬浮"这一步，操作只能常驻。收起面板的底与边（常驻的
-   芯片会在每行右侧堆一排），并把留白列与按钮一起收窄，保住正文宽度。 */
 @media (hover: none) {
   .chat-message {
     grid-template-columns: var(--chat-row-marker-width) minmax(0, 1fr) 38px;
-  }
-
-  .chat-message-actions {
-    gap: 0;
-    padding: 0;
-    border-color: transparent;
-    background: none;
-    box-shadow: none;
-    opacity: 1;
-    transform: none;
-    pointer-events: auto;
-  }
-
-  .chat-message-copy,
-  .chat-message-quote {
-    width: 18px;
-    height: 18px;
   }
 }
 
@@ -3173,8 +3100,7 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
   display: flex;
   gap: 5px;
   overflow-x: auto;
-  /* 预览条和输入框属于两个视觉层，底部留出一点呼吸空间，避免缩略图贴住输入框边框。 */
-  padding: 5px 8px 6px;
+  padding: 5px 8px 0;
 }
 
 .chat-composer-images button:not(.arco-btn) {
@@ -3400,7 +3326,7 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
 
 /* -------------------------------------------------------- 输入框上方的通用浮层
 
-   模型选择、定时任务、自动压缩三处共用同一个壳（`src/renderer/src/Popover.jsx`）：尺寸与
+   模型选择与自动压缩两处共用同一个壳（`src/renderer/src/Popover.jsx`）：尺寸与
    锚点只有一份（输入框上方右侧），切换面板时框体不左右跳。关闭时机同样只有一份——点浮层
    以外的地方、焦点离开浮层、按 Esc，判定在 `popover-dismiss.js`。
 
@@ -4952,18 +4878,6 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-warn) 12%, transparent);
 }
 
-/* 挂着定时任务的会话：输入框整体走提示色（与 CLI 的 loop prompt 边框同款），一眼看出
-   这条会话在按间隔自动发送。排在 running/queue 之后，所以运行中与排队时它仍然生效。 */
-.chat-composer-loop {
-  border-color: color-mix(in srgb, var(--color-warn) 70%, var(--color-line-strong));
-  background: color-mix(in srgb, var(--color-warn) 4%, transparent);
-}
-
-.chat-composer-loop:focus-within {
-  border-color: var(--color-warn);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-warn) 12%, transparent);
-}
-
 .chat-composer-frame-label {
   position: absolute;
   right: 10px;
@@ -4979,12 +4893,6 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
   text-overflow: ellipsis;
   white-space: nowrap;
   pointer-events: none;
-}
-
-/* 定时循环徽标复用队列提示那条边框标签的位置与字形，但走完整的提示色——它是常驻状态，
-   不是「现在有排队消息」那种一次性提示。 */
-.chat-loop-badge {
-  color: var(--color-warn);
 }
 
 .chat-prompt-mark {
@@ -5011,8 +4919,6 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
 .chat-prompt-mark.arco-btn {
   border: 0;
 }
-
-/* 与 CLI 的 loop prompt 同款：挂着定时任务时行首标记换成 ⏰ 并走提示色 */
 
 /* 角色名跟 CLI 的 prompt 前缀一样用标记同色、更小一号；过长不换行，直接省略 */
 .chat-prompt-role {
@@ -5158,142 +5064,6 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
   width: 25px;
   height: 25px;
   place-items: center;
-}
-
-.chat-loop-form {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 8px 6px 2px;
-}
-
-.chat-loop-field {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  min-width: 0;
-}
-
-/* 字段标题：小块灰字，不参与控件对齐，避免「每隔 60 分钟 自动发送」挤成一行 */
-.chat-loop-label {
-  color: var(--color-fg-muted);
-  font-size: 12px;
-  line-height: 1.4;
-}
-
-.chat-loop-row {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: 8px;
-}
-
-/* 数字 + 单位是同一个控件：共用一条边框，两者行高一致才不会看着歪 */
-
-/* 原生 select 的下拉箭头各平台字号不同，会把这一行顶得高低不一：
-   关掉箭头，自己画一个，右边距按箭头宽度留出来 */
-
-/* 数字 + 单位是同一个控件：单位下拉跟着外面这条边框走，自己不再画一层。
-   选择器写到 .is-compact 一层，压过配置页里的紧凑尺寸定义。 */
-
-.chat-loop-every {
-  min-width: 0;
-  overflow: hidden;
-  color: var(--color-fg-dim);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.chat-loop-status {
-  /* 不用 flex：中文文本会按字符换行，窄面板里「下次 12 分 40 秒」会被拆成两行残句。
-     单行 + 省略号，圆点用 inline-block 跟上文同一行。 */
-  display: block;
-  overflow: hidden;
-  margin: 0;
-  padding: 8px 6px 4px;
-  color: color-mix(in srgb, var(--color-fg-max) 38%, transparent);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.chat-loop-status-sep {
-  margin: 0 4px;
-  color: color-mix(in srgb, var(--color-fg-max) 18%, transparent);
-}
-
-.chat-loop-dot {
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  margin-right: 5px;
-  border-radius: 50%;
-  background: var(--color-fg-ghost);
-  vertical-align: 1px;
-}
-
-.chat-loop-dot-active {
-  background: var(--color-success);
-}
-
-.chat-loop-dot-paused {
-  background: var(--color-warn);
-}
-
-.chat-loop-dot-running {
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-success) 26%, transparent);
-}
-
-.chat-loop-error {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  margin: 0;
-  padding: 6px 6px 4px;
-  color: var(--color-danger);
-}
-
-.chat-loop-list {
-  margin-top: 2px;
-  border-top: 1px solid color-mix(in srgb, var(--color-fg-max) 7%, transparent);
-  padding-top: 4px;
-}
-
-.chat-loop-list-title {
-  padding: 2px 6px;
-  color: color-mix(in srgb, var(--color-fg-max) 28%, transparent);
-  font-size: 9.5px;
-}
-
-.chat-loop-item {
-  display: flex;
-  min-height: 30px;
-  align-items: center;
-  gap: 6px;
-  padding: 0 6px;
-  border-radius: 3px;
-}
-
-.chat-loop-item:hover {
-  background: color-mix(in srgb, var(--color-fg-max) 6%, transparent);
-}
-
-.chat-loop-item-main {
-  display: flex;
-  min-width: 0;
-  flex: 1;
-  flex-direction: column;
-}
-
-.chat-loop-item-line {
-  color: var(--color-fg);
-}
-
-.chat-loop-item-meta {
-  overflow: hidden;
-  color: color-mix(in srgb, var(--color-fg-max) 30%, transparent);
-  font-size: 9.5px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* 危险色只给「停止生成」；上传按钮与运行态无关，排队按钮走下面的 warn 配色 */
@@ -5716,16 +5486,16 @@ html body #root {
    样式由那边的作用域提供，这里不再复制第二套。 */
 
 /* 会话设置弹窗：左侧分类菜单 + 右侧内容，只有内容区滚动。
-   三个分类（能力 / 压缩 / 定时任务）都是会话级设置，与详情弹窗共用 `.chat-modal` 外壳。 */
+   两个分类（能力 / 插件）都是会话级设置，与详情弹窗共用 `.chat-modal` 外壳。 */
 .session-settings-modal {
   max-width: 720px;
-  /* 高度固定：切换分类（能力 / 压缩 / 定时任务）时弹窗不能跟着内容变高变矮 */
+  /* 高度固定：切换分类（能力 / 插件）时弹窗不能跟着内容变高变矮 */
   height: min(60dvh, 540px);
 }
 
 .session-settings-modal .chat-modal-body {
   display: grid;
-  /* 菜单列按最宽的一行算：「定时任务 + 未设置」「会话能力 + 46/51」都要整行放下，
+  /* 菜单列按最宽的一行算：「会话能力 + 46/51」和插件名都要整行放下，
      否则标签被省略成「会话能…」，读不出是哪一项。 */
   grid-template-columns: 176px minmax(0, 1fr);
   /* 内容区自己滚：菜单固定在左侧，不跟着长列表一起滚走 */
@@ -6139,6 +5909,13 @@ html body #root {
   justify-content: center;
 }
 
+.chat-plugin-quickbar-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* 动作在跑：文字换成三点，宽度不变（按钮不因状态抖动，整排不位移）。 */
 .chat-plugin-quickbar-button.is-busy {
   letter-spacing: 0.12em;
@@ -6201,10 +5978,8 @@ html body #root {
   max-height: min(456px, calc(100vh - 48px));
   flex-direction: column;
   overflow: hidden;
-  /* 卡片是浮层，不是对话正文：标题、说明与按钮跟随界面字体，只有内容区沿用对话区的
-     等宽（下面单独给 `.chat-plugin-quickbar-preview-body`）。整张卡片都用等宽时，
-     它看起来像从另一个产品里弹出来的一块终端输出。 */
-  font-family: inherit;
+  overflow-wrap: anywhere;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
   /* 字号取浮层那一档（对话字号 - 1px，与 `.chat-tooltip` 同一个来源），
      对话字号改了这里跟着改。 */
   font-size: calc(var(--chat-text-size) - 1px);
@@ -6242,7 +6017,7 @@ html body #root {
 
 .chat-plugin-quickbar-preview-body {
   min-height: 0;
-  font-family: var(--chat-font);
+  font-family: inherit;
   font-size: inherit;
   line-height: 1.62;
   overflow: auto;
@@ -6260,6 +6035,7 @@ html body #root {
    算），不抹平的话同一张卡片里换个写法字号就变一次。间距也在卡片里收紧一档。 */
 .chat-plugin-quickbar-preview-body .chat-markdown {
   color: inherit;
+  font-family: inherit;
   font-size: inherit;
   line-height: inherit;
 }
@@ -7134,33 +6910,6 @@ html body #root {
   width: min(var(--modal-w-wide), calc(100vw - 48px));
 }
 
-.chat-loop-interval.arco-input-group {
-  --control-h: 28px;
-  display: inline-flex;
-  flex: none;
-  width: 148px;
-}
-
-.chat-loop-interval > .chat-loop-amount {
-  width: 64px;
-  height: 28px;
-  text-align: right;
-}
-
-.chat-loop-interval > .chat-loop-unit {
-  width: 84px;
-}
-
-.chat-loop-task.arco-textarea-wrapper {
-  min-width: 0;
-  width: 100%;
-}
-
-.chat-loop-task .arco-textarea {
-  min-height: 72px;
-  max-height: 148px;
-}
-
 /* ------------------------------------------------------------------ 动效
 
    目标是「按下有回应、切页有交代」，不是让界面自己跳舞。三条约束：
@@ -7255,7 +7004,7 @@ html body #root {
   animation: motion-fade-in var(--motion-base) var(--ease-soft) backwards;
 }
 
-/* 浮层：输入框上方的模型/定时任务面板、命令与补全面板、快捷菜单、quick pick。
+/* 浮层：输入框上方的模型选择面板、命令与补全面板、快捷菜单、quick pick。
    `transform-origin` 跟着各自的锚点走，统一成 center 会让它们像"从中间弹出来"。 */
 .chat-popover,
 .chat-command-palette,

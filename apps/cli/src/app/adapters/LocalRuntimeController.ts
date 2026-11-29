@@ -519,7 +519,10 @@ export class LocalRuntimeController implements RuntimeController {
           conversationMessages:
             input.source === 'system'
               ? previousConversationMessages
-              : [...previousConversationMessages, { role: 'user', content: displayedUserContent, displayContent }],
+              : [
+                  ...previousConversationMessages,
+                  { role: 'user', content: displayedUserContent, displayContent, sentAt: Date.now() },
+                ],
           responseText: '',
           pendingInputs: [],
           pendingQueueMode: null,
@@ -791,7 +794,10 @@ export class LocalRuntimeController implements RuntimeController {
     if (session && next.source !== 'system') {
       session.uiState = normalizeUiState({
         ...session.uiState,
-        conversationMessages: [...session.uiState.conversationMessages, { role: 'user', content, displayContent }],
+        conversationMessages: [
+          ...session.uiState.conversationMessages,
+          { role: 'user', content, displayContent, sentAt: Date.now() },
+        ],
       });
     }
     if (this.isActiveAgent(agent) && next.source !== 'system') {
@@ -920,17 +926,21 @@ function createFinalErrorNoticeMessage(error: unknown, retries: number): MicaUiN
   };
 }
 
-function createAssistantTextMessage(text: string): ReturnType<AgentRuntime['toConversationMessages']>[number] {
-  return { role: 'assistant', content: [{ type: 'text', text }] };
+function createAssistantTextMessage(
+  text: string,
+  finishedAt = Date.now(),
+): ReturnType<AgentRuntime['toConversationMessages']>[number] {
+  return { role: 'assistant', content: [{ type: 'text', text }], finishedAt };
 }
 
 function appendAssistantResponseForDisplay(
   messages: ReturnType<AgentRuntime['toConversationMessages']>,
   responseText: string,
+  finishedAt = Date.now(),
 ): ReturnType<AgentRuntime['toConversationMessages']> {
   const text = responseText.trim();
   if (!text) return messages;
-  return [...messages, createAssistantTextMessage(responseText)];
+  return [...messages, createAssistantTextMessage(responseText, finishedAt)];
 }
 
 function appendBoundedText(previous: string, chunk: string, maxChars: number, marker: string): string {

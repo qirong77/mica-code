@@ -32,8 +32,8 @@ describe('retry labels', () => {
   const retry = { attempt: 2, maxAttempts: 5, delayMs: 10000, error: 'provider 503' }
 
   it('shows the attempt out of the cap plus the wait in seconds', () => {
-    expect(retryStatusLabel(retry)).toBe('retrying 2/5 · 10s')
-    expect(retryStatusLabel({ ...retry, delayMs: 2500 })).toBe('retrying 2/5 · 3s')
+    expect(retryStatusLabel(retry)).toBe('等待重试 2/5 · 间隔 10 秒')
+    expect(retryStatusLabel({ ...retry, delayMs: 2500 })).toBe('等待重试 2/5 · 间隔 3 秒')
     expect(retryStatusLabel(null)).toBe('')
   })
 

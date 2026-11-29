@@ -38,11 +38,9 @@ import {
   describeChatHosts,
   disposeAllChatRuns,
   registerChatIpc,
-  runLoopTurn,
   sessionExists,
   setChatNotifyServer
 } from '../host/chat.js'
-import { disposeLoops, registerLoopIpc, setLoopBroadcaster, setLoopRunner } from '../host/loops.js'
 import {
   registerBrowserControlIpc,
   setBrowserControlBroadcaster,
@@ -767,9 +765,6 @@ export async function startDesktopServer(options = {}) {
   setBroadcast(broadcast)
   // 页面 UI 状态（草稿/工作区/面板布局）由 host 持有并广播，第二个窗口看到的是同一份
   setUiStateSender(broadcast)
-  // 定时循环跑在运行时里（页签关掉也继续），发送走 chat host 的同一条链路
-  setLoopBroadcaster(broadcast)
-  setLoopRunner(runLoopTurn)
   // 会话统计索引在后台构建：页面的会话列表与统计页跟着进度刷新，不用轮询等它
   setStatsBroadcaster(broadcast)
   // 插件在自己的页面里改了会话行标记的色板（标签的增删改）：侧栏的点与右键菜单跟着变
@@ -787,7 +782,6 @@ export async function startDesktopServer(options = {}) {
 
   registerTerminalIpc()
   registerChatIpc()
-  registerLoopIpc()
   registerBrowserControlIpc()
   registerTerminalControlIpc()
   registerUiStateIpc()
@@ -939,7 +933,6 @@ export async function startDesktopServer(options = {}) {
     await attachmentUploads.dispose()
     disposeAllTerminals()
     disposeAllChatRuns()
-    disposeLoops()
     disposeGitWatchers()
     stopBrowserControl()
     stopTerminalControl()

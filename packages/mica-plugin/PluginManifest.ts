@@ -767,6 +767,7 @@ function readDesktopPanel(
           value: {
             label: pluginName,
             roles: [],
+            menu: true,
             display: 'drawer',
             status: false,
             dynamicShortcuts: false,
@@ -804,6 +805,9 @@ function readDesktopPanel(
   if (input.status !== undefined && typeof input.status !== 'boolean') {
     return { ok: false, error: 'desktop.panel.status 必须是布尔值' };
   }
+  if (input.menu !== undefined && typeof input.menu !== 'boolean') {
+    return { ok: false, error: 'desktop.panel.menu 必须是布尔值' };
+  }
   if (input.dynamicShortcuts !== undefined && typeof input.dynamicShortcuts !== 'boolean') {
     return { ok: false, error: 'desktop.panel.dynamicShortcuts 必须是布尔值' };
   }
@@ -817,6 +821,7 @@ function readDesktopPanel(
       ...(typeof open === 'string' ? { open } : {}),
       display: display.value,
       status: input.status === true,
+      menu: input.menu !== false,
       dynamicShortcuts: input.dynamicShortcuts === true,
       shortcuts: shortcuts.value,
     },

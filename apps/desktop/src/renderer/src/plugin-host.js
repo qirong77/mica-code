@@ -477,7 +477,7 @@ export function createPluginHostApi(pluginId, session = null, { createSession, b
               chat.onQueueState((payload) =>
                 callback({ ...payload, nodeId: payload.id, id: eventSession(payload) })
               ),
-            /** 定时任务或其他页面发起的一轮；用来补用户行，而不是拼接提示词。 */
+            /** 宿主或其他页面发起的一轮；用来补用户行，而不是拼接提示词。 */
             onRunStarted: (callback) =>
               chat.onRunStarted((payload) =>
                 callback({ ...payload, nodeId: payload.id, id: eventSession(payload) })

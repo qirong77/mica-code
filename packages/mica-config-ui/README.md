@@ -31,7 +31,7 @@ web/                     页面组件（React）
   api.ts                 数据源接口 ConfigWebClient + 模块级注册与转发
   actionClient.ts        共享客户端方法，把页面参数交给宿主传输
   editor.ts              编辑器接口与注册（默认给一个朴素文本域兜底）
-  contextView.ts         上下文分解 → 堆叠条 / 类别表 / 工具定义与差额提示（纯换算，可单测）
+  contextView.ts         上下文分解 → 桌面悬浮卡和会话详情共用的分类、占比、工具定义与差额提示
   App.tsx styles.css 等  页面本体
 ```
 

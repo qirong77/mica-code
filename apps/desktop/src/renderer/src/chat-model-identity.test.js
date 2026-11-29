@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 import { readFileSync } from 'node:fs'
-import { displayedModelId, selectedModelEntry } from './chat-model-identity'
+import { displayedModelId, modelOptionRows, modelTriggerLabel } from './chat-model-identity'
 
 describe('status line model identity', () => {
   it('shows the provider and model for new and restored sessions', () => {
@@ -21,22 +21,37 @@ describe('status line model identity', () => {
     expect(displayedModelId(undefined, undefined, 'gateway')).toBe('')
   })
 
-  it('looks up the exact provider for effort options rather than the first matching suffix', () => {
-    const models = [
-      { id: 'krill/gpt-6-sol', efforts: ['low'] },
-      { id: 'us-codexgo/gpt-6-sol', efforts: ['high'] }
-    ]
-    expect(selectedModelEntry(models, undefined, 'gpt-6-sol', 'us-codexgo')).toBe(models[1])
-    expect(selectedModelEntry(models, 'krill/gpt-6-sol', 'gpt-6-sol', 'us-codexgo')).toBe(models[0])
-    expect(selectedModelEntry(models, undefined, 'gpt-6-sol', undefined)).toBeUndefined()
-  })
-
-  it('connects the same identity to the status, selected option and effort picker', () => {
+  it('connects the same identity to the status, the picker rows and the effort row', () => {
     const chat = readFileSync(new URL('./ChatView.jsx', import.meta.url), 'utf8')
     expect(chat).toContain('displayedModelId(activeOverrides.model, meta?.model, meta?.providerId)')
     expect(chat).toContain('const activeEffortKey = activeModel')
-    expect(chat).toContain(': activeModel) ||')
-    expect(chat.match(/selectedModelEntry\(/g)).toHaveLength(2)
-    expect(chat).toContain('{activeModel}')
+    expect(chat).toContain('modelTriggerLabel(activeModel, activeEffortLabel)')
+    expect(chat).toContain("efforts={picker.kind === 'model' ? activeEffortLevels : undefined}")
+    // 档位不再是第二个入口：它的选项只在模型浮层底部那一行里出现。
+    expect(chat).not.toContain("openPicker('variant')")
+  })
+})
+
+describe('model picker rows', () => {
+  it('splits an id into name and provider without inventing a provider', () => {
+    expect(
+      modelOptionRows([
+        { id: 'us-codexgo/gpt-6-sol' },
+        { id: 'gateway/openai/gpt-6' },
+        { id: 'local-model' }
+      ])
+    ).toEqual([
+      { value: 'us-codexgo/gpt-6-sol', label: 'gpt-6-sol', detail: 'us-codexgo' },
+      { value: 'gateway/openai/gpt-6', label: 'openai/gpt-6', detail: 'gateway' },
+      { value: 'local-model', label: 'local-model', detail: '' }
+    ])
+  })
+
+  it('puts the model name and the effort that will be sent on the trigger', () => {
+    expect(modelTriggerLabel('us-codexgo/gpt-6-sol', 'max')).toBe('gpt-6-sol max')
+    expect(modelTriggerLabel('local-model', null)).toBe('local-model')
+    // `—` 是「这个模型没有档位」，不写进按钮
+    expect(modelTriggerLabel('us-codexgo/gpt-6-sol', '—')).toBe('gpt-6-sol')
+    expect(modelTriggerLabel('', 'high')).toBe('')
   })
 })

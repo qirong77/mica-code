@@ -126,6 +126,47 @@ describe('SessionController', () => {
     expect(disk.snapshot.lastToolSchemas).toEqual(snapshot.lastToolSchemas);
   });
 
+  it('keeps recorded message times on the persisted conversation', async () => {
+    const { SessionController } = await import('./SessionController.js');
+    const conversationMessages: MicaUiConversationMessage[] = [
+      { role: 'user', content: 'question', sentAt: 1_760_000_000_000 },
+      { role: 'assistant', content: 'answer', finishedAt: 1_760_000_002_500 },
+      // Malformed or missing times must not survive a save: the reader shows
+      // "unknown" instead of a footer nobody recorded.
+      { role: 'user', content: 'legacy', sentAt: Number.NaN },
+      { role: 'assistant', content: 'legacy answer', finishedAt: -1 },
+    ];
+    let disk = persistedSession('message-times', { turnState: 'completed' });
+    const agent: SessionAgentAdapter = {
+      getSnapshot: () => baseSnapshot,
+      loadSnapshot: vi.fn(),
+      reloadConfig: vi.fn(),
+      toConversationMessages: () => conversationMessages,
+    };
+    const controller = new SessionController({
+      agent,
+      store: {
+        list: () => [],
+        listRecent: () => [],
+        delete: () => false,
+        load: () => disk,
+        save: (value) => {
+          disk = value;
+        },
+      },
+      config: { apply: () => undefined },
+      ui: { restore: vi.fn() },
+    });
+
+    expect(controller.saveCurrent({ turnState: 'completed' })).toBe(true);
+    expect(disk.snapshot.conversationMessages).toEqual([
+      { role: 'user', content: 'question', sentAt: 1_760_000_000_000 },
+      { role: 'assistant', content: 'answer', finishedAt: 1_760_000_002_500 },
+      { role: 'user', content: 'legacy' },
+      { role: 'assistant', content: 'legacy answer' },
+    ]);
+  });
+
   it('preserves an unpublished plugin role through resume, refresh and save', async () => {
     const { SessionController } = await import('./SessionController.js');
     const { micaAgent } = await import('@packages/mica-agent/index.js');

@@ -201,6 +201,9 @@ export function selectPluginPanels(plugins, role) {
       id: plugin.id,
       label: plugin.desktopPanel.label || plugin.name || plugin.id,
       icon: plugin.icon || '',
+      // 清单 `menu: false` 的面板不进输入框的「＋」菜单（只关这一个入口：抽屉、快捷按钮、
+      // 状态行与设置页里的「打开面板」照旧）。缺省＝进，与没写这一位的老清单一致。
+      menu: plugin.desktopPanel.menu !== false,
       // 清单 `open`：点入口时执行那个动作，而不是打开抽屉（见 PluginPanels 的入口动作）。
       ...(typeof plugin.desktopPanel.open === 'string' && plugin.desktopPanel.open.trim()
         ? { openAction: plugin.desktopPanel.open.trim() }

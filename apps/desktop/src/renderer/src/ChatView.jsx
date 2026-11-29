@@ -1,8 +1,10 @@
+import { copyText } from './transport'
 import { confirmAction } from './desktop-dialog'
 import Collapse from './Collapse'
 import {
   Suspense,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   memo,
@@ -16,14 +18,19 @@ import {
 import { createPortal } from 'react-dom'
 import {
   IconAdjustments,
+  IconAlertCircle,
+  IconAlertTriangle,
+  IconCircleCheck,
+  IconLayersSubtract,
   IconArrowDown,
   IconArrowUp,
   IconCheck,
   IconChevronDown,
   IconChevronRight,
-  IconCommand,
+  IconSearch,
   IconCopy,
-  IconCornerDownRight,
+  IconRobot,
+  IconAt,
   IconCornerUpLeft,
   IconDots,
   IconExternalLink,
@@ -33,12 +40,12 @@ import {
   IconLoader2,
   IconClock,
   IconPaperclip,
-  IconPhoto,
+  IconPhotoOff,
   IconPlus,
   IconPuzzle,
   IconQuote,
   IconRefresh,
-  IconSend,
+  IconListDetails,
   IconShare,
   IconSquareFilled,
   IconStopwatch,
@@ -61,6 +68,8 @@ import {
 import { ArcoAction, Button, Checkbox, Input, PluginIcon, QrCode, resolvePluginIcon } from '@mica-config-ui/web'
 import { ChatLink, ChatPathContext, PathText, PathToken } from './PathToken'
 import { ChatFind } from './ChatFind'
+import { ChatPromptTimeline } from './ChatPromptTimeline'
+import { ChatContextUsage } from './ChatContextUsage'
 import { readRestoreTranscript, takeCachedTranscript, writeCachedTranscript } from './chat-cache'
 import { createReadQueue } from './read-queue'
 import { createChatResyncQueue } from './chat-resync'
@@ -77,7 +86,8 @@ import {
   parsePathHref,
   remarkPathLinks,
   splitTextByCapabilityRefs,
-  splitTextByImages
+  splitTextByImages,
+  splitUserMessageImages
 } from './chat-paths'
 import { protectEmphasisAutolinks, remarkAutolinkPunctuation } from './chat-autolink'
 import { ComposerImageStrip, resolveImageSource } from './composer-images'
@@ -119,7 +129,7 @@ import { DigestNotice, DigestNoticeContent } from './DigestNotice'
 import { restoreChatNotices, upsertChatNotice } from './chat-notices'
 import { canCollapseMessage, measureChatCollapse } from './chat-collapse'
 import { useChatTooltip } from './chat-hover-tooltip'
-import { displayedModelId, selectedModelEntry } from './chat-model-identity'
+import { displayedModelId, modelOptionRows, modelTriggerLabel } from './chat-model-identity'
 import {
   parseSessionMenuAction,
   retainPendingMenuNotices,
@@ -164,9 +174,7 @@ import ComposerCompletionPalette from './ComposerCompletionPalette'
 import { PluginPanels, PluginQuickBar } from './PluginPanels'
 import { applyPanelResult, usePluginPanels } from './plugin-panels'
 import { queuePluginLaunch, subscribePluginLaunch, takePluginLaunch } from './plugin-launch'
-import { LoopBadge } from './LoopBadge'
 import { Popover } from './Popover'
-import { formatLoopInterval, loopForNode } from './loop-command'
 import {
   backgroundTaskStatusLabel,
   buildSubagentTimeline,
@@ -184,7 +192,7 @@ import {
   waitTaskTooltip
 } from './chat-task-detail'
 import { longPressHandlers, useLatest } from './hooks'
-import { canGoToPreviousConversation, conversationNavTarget } from './chat-conversation-nav'
+import { canGoToPreviousConversation, conversationNavTarget, timelineUserMessages } from './chat-conversation-nav'
 import {
   readScrollEntry,
   resolveScrollRestore,
@@ -196,7 +204,10 @@ import {
   DEFAULT_TURN_LOG_OPEN,
   TURN_LOG_OPEN_STATE_KEY,
   toggleTurnLogOpen,
-  turnLogContentCollapsed
+  turnLogContentCollapsed,
+  turnLogHeadFollowsTurn,
+  turnLogHeadLabel,
+  turnLogHeadMeta
 } from './chat-turn-log-state'
 import { mergeRecalledDraft, resolveQueueRecall } from './chat-recall'
 import { uid } from './workspace'
@@ -208,6 +219,8 @@ import {
   splitQuoteSegments
 } from './quote-message'
 import ChatComposer from './ChatComposer'
+import '../assets/main-chat.css'
+import '../assets/chat-mobile.css'
 import { PluginComposerControls } from './PluginComposerControls'
 
 const MAX_INPUT_ROWS = 10
@@ -259,20 +272,6 @@ const EFFORT_LABELS = {
   on: '开启推理'
 }
 
-function copyText(text) {
-  if (!text) return Promise.resolve()
-  if (navigator.clipboard?.writeText) return navigator.clipboard.writeText(text).catch(() => {})
-  const textarea = document.createElement('textarea')
-  textarea.value = text
-  textarea.style.position = 'fixed'
-  textarea.style.opacity = '0'
-  document.body.appendChild(textarea)
-  textarea.select()
-  document.execCommand('copy')
-  textarea.remove()
-  return Promise.resolve()
-}
-
 /**
  * 各条用户消息（一轮对话的起点）在滚动坐标系里的位置。`offsetTop` 的起点依赖最近的定位
  * 祖先，这里统一用「相对滚动容器视口的差值 + scrollTop」算，结果与 `scrollTop` 同口径。
@@ -304,7 +303,8 @@ function useCopied(resetMs = 1400) {
   const [copied, setCopied] = useState(false)
   const copy = useCallback(
     (text) => {
-      void copyText(text).then(() => {
+      void copyText(text).then((ok) => {
+        if (!ok) return
         setCopied(true)
         window.setTimeout(() => setCopied(false), resetMs)
       })
@@ -393,11 +393,12 @@ const IMAGE_URL_SCHEME = /^[a-z][a-z0-9+.-]*:/i
 const IMAGE_LOCAL_PATH = /^(?:~[\\/]|\/|[a-zA-Z]:[\\/]|\.{1,2}[\\/])/
 
 /**
- * 对话区不内联渲染图片：图片引用一律降级成可点的链接文本。
+ * 正文里不内联渲染图片：图片引用降级成可点的链接文本。
  *
  * 本地图片交给 PathToken（单击弹预览、⌘ 单击开编辑器，与正文里的图片路径同一套手感），
  * 远程图片按外链打开发送，`data:` 只留一个可读标签——否则满屏 base64。
- * 输入框上方的附件缩略图（ComposerImageStrip）不受影响，发送之后才只剩链接文本。
+ * 只有「已发送的用户消息」把图片抽成气泡上方的缩略图行（见 UserMessageImages）；
+ * 助手正文、引用块、notice 仍然走这里，段落中间不插图。
  */
 function ImageLink({ source, alt }) {
   const value = String(source || '').trim()
@@ -425,7 +426,9 @@ function ImageLink({ source, alt }) {
  * 消息正文里的图片引用只保留链接文本（见 ImageLink），其余文本照旧走路径识别。
  *
  * 用户上传的图片在会话里就是一段 `[Image](~/.mica/images/xxx.jpg)` 文本，直接原样显示
- * 会带上多余的 `[Image](...)` 包装，所以按引用切成片段单独渲染。
+ * 会带上多余的 `[Image](...)` 包装，所以按引用切成片段单独渲染。已发送的用户消息
+ * 在到达这里之前就已经把图片抽成单独一行（见 splitUserMessageImages），这段链路留给
+ * 助手正文、引用块与 notice。
  */
 export function MessageText({ text }) {
   const segments = useMemo(() => splitTextByImages(text), [text])
@@ -560,6 +563,88 @@ function UserMessageBody({ text }) {
   )
 }
 
+// 远程/内联地址：预览与加载都原样用，不能被当成会话相对路径拼到 cwd 上。
+const REMOTE_IMAGE_SOURCE = /^(?:https?:|data:|blob:)/i
+
+/** 缩略图的读屏/悬停标签：alt 有信息量就用它，否则用文件名（`[Image](路径)` 的 alt 就是
+ *  没有信息量的「Image」，path 本身又太长，贴成 title 会把气泡撑爆）。 */
+function userImageLabel(image) {
+  const alt = String(image.alt || '').trim()
+  if (alt && !GENERIC_IMAGE_ALT.has(alt)) return alt
+  const tail = String(image.source || '').split(/[\\/]/).filter(Boolean).pop() || ''
+  return tail.split(/[?#]/)[0] || '图片'
+}
+
+/**
+ * 已发送消息里的一张图片。
+ *
+ * 点开的是对话里原有的那个图片预览（与正文里的图片路径同一个弹窗，见 ChatView 的
+ * `previewImage`），所以这里只做排版与降级：本地相对路径按会话 cwd 解析，远程地址
+ * 原样交给预览；文件被删掉/读不动时缩成一个「图片已不可用」的占位，不留破图。
+ */
+function UserMessageImage({ image, actions }) {
+  const [failed, setFailed] = useState(false)
+  const label = userImageLabel(image)
+  const remote = REMOTE_IMAGE_SOURCE.test(image.source)
+  const source = remote ? image.source : (actions?.resolvePath?.(image.source) ?? image.source)
+  const open = () => {
+    if (!actions) return
+    if (actions.previewImage) actions.previewImage(image.source, label)
+    else actions.preview?.(source, label)
+  }
+  return (
+    <button
+      type="button"
+      className={`chat-message-image${failed ? ' chat-message-image-failed' : ''}`}
+      title={failed ? `图片已不可用：${image.source}` : `预览图片：${source}`}
+      aria-label={`预览图片 ${label}`}
+      onClick={(event) => {
+        // 这一层是「打开预览」，不是消息本身的点击（消息上的双击是编辑）
+        event.stopPropagation()
+        open()
+      }}
+    >
+      {failed ? (
+        <span className="chat-message-image-fallback">
+          <IconPhotoOff size={16} aria-hidden="true" />
+          <span>图片已不可用</span>
+        </span>
+      ) : (
+        <img
+          src={resolveImageSource(source)}
+          alt={label}
+          loading="lazy"
+          decoding="async"
+          draggable={false}
+          onError={() => setFailed(true)}
+        />
+      )}
+    </button>
+  )
+}
+
+/**
+ * 已发送消息的独立图片行：缩略图靠右、压在文字气泡上方（参考 VSCode 的用户消息）。
+ *
+ * 图片是从原文里抽出来的（见 splitUserMessageImages），所以纯图片消息没有空气泡；
+ * 多张图换行排在同一个右对齐的行里。
+ */
+export function UserMessageImages({ images }) {
+  const actions = useContext(ChatPathContext)
+  if (!images.length) return null
+  return (
+    <div
+      className={`chat-message-images${images.length > 1 ? ' chat-message-images-many' : ''}`}
+      aria-label={`消息里的 ${images.length} 张图片`}
+      data-chat-user-images={images.length}
+    >
+      {images.map((image) => (
+        <UserMessageImage key={`${image.source}`} image={image} actions={actions} />
+      ))}
+    </div>
+  )
+}
+
 // 「这条什么时候会发出去」。忙时的 Enter/Tab/Shift+Tab 都走 host 的 after_iteration
 // 单槽（mica/queue/queued 扩展通知，注入活跃 turn），after_turn 只留给显式请求；
 // 轮次已经结束（点了停止 / 这一轮失败）时排队条目仍留在单槽里等撤回，此刻已经
@@ -620,17 +705,6 @@ function QueueDock({ items, onRecall, recallingId, running }) {
   )
 }
 
-// 插件（工具）抛出的一道选择题。
-//
-// 版式：一张扁平卡，头部是「? + 标题 + 元信息」，中间选项两列排开，底部一条独立确认条
-// 写「已选 A · 转账」并给出「确定」。把「选了什么」和「确定」收进同一条，是为了让
-// 选择与提交分成两层看得清——鼠标点一下选项不会立刻生效，误点也还有反悔的余地。
-//
-// 画哪几个元素由宿主下发（ask.display），组件不自己判断：同一套界面要同时服务
-// 「两行文字 + 输入框」和「只有一个确认按钮」这两种完全不同的场合。**自由输入框例外**：
-// 它永远在（见下面那段），选项是模型想出来的，它想不全的时候用户要有地方说自己的答案。
-//
-// 位置固定挂在输入框上方（和排队行同一个位置，都是「这一轮卡在这里」的东西）。
 function AskCountdown({ ask }) {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
@@ -643,8 +717,7 @@ function AskCountdown({ ask }) {
   return (
     <span
       className={`chat-ask-countdown${ask.timeoutPaused ? ' is-paused' : ''}`}
-      role="status"
-      aria-live="polite"
+      role="timer"
       title={ask.timeoutPaused ? '你正在输入，倒计时已暂停' : '未输入时继续倒计时'}
     >
       {ask.timeoutPaused ? '已暂停 · ' : '剩余 '}
@@ -653,203 +726,153 @@ function AskCountdown({ ask }) {
   )
 }
 
-export function AskDock({ ask, submitting, onSubmit, onCancel, onActivity }) {
+export function AskDock({ ask, ...props }) {
+  return ask ? <AskQuestion key={ask.id} ask={ask} {...props} /> : null
+}
+
+function AskQuestion({ ask, visible = true, submitting, onSubmit, onCancel, onActivity }) {
   const [selected, setSelected] = useState([])
   const [custom, setCustom] = useState('')
-  const typingTimerRef = useRef(null)
-  const typingAskIdRef = useRef(null)
+  const [collapsed, setCollapsed] = useState(false)
+  const bodyId = useId()
+  const typingTimer = useRef(null)
+  const display = {
+    icon: true, meta: ask.options.length > 1, detail: true, options: true,
+    confirm: Boolean(ask.multiple), hint: true, dismiss: true, ...ask.display
+  }
+  const immediate = !ask.multiple && !display.confirm
+  const actionRow = display.options && immediate && ask.options.length <= 2 &&
+    ask.options.length > 0 && ask.options.every((option) => !option.description)
+  const numbered = display.options && !actionRow && ask.options.length > 0
+  const canSubmit = selected.length > 0 || Boolean(custom.trim())
+  const showConfirm = display.confirm || Boolean(custom.trim()) || (ask.multiple && selected.length > 0)
+  const picked = ask.options.filter((option) => selected.includes(option.id)).map((option) => option.label)
+  const hint = display.hint && (picked.length ? `已选 ${picked.join('、')}` : immediate && numbered ? '点选后立即提交' : '')
+
+  useEffect(() => () => {
+    if (typingTimer.current === null) return
+    window.clearTimeout(typingTimer.current)
+    onActivity?.({ askId: ask.id, active: false })
+  }, [ask.id, onActivity])
+
   useEffect(() => {
-    setSelected([])
-    setCustom('')
-    typingAskIdRef.current = ask?.id || null
-    return () => {
-      if (typingTimerRef.current) window.clearTimeout(typingTimerRef.current)
-      typingTimerRef.current = null
-      if (typingAskIdRef.current) onActivity?.({ askId: typingAskIdRef.current, active: false })
-      typingAskIdRef.current = null
-    }
-  }, [ask?.id])
-  // 元素开关要在提前 return 之前算出来（下面那个 effect 依赖它），否则 ask 从无到有时
-  // 两次渲染的 hook 数量不同，React 会直接抛错。
-  const dismiss = ask?.display?.dismiss !== false
-  // 关闭按钮的 title 写着「不用了（Esc）」：键盘用户按 Esc 就该和点它一样。
-  useEffect(() => {
-    if (!ask || !dismiss) return undefined
-    const onKeyDown = (event) => {
-      if (event.key !== 'Escape') return
-      if (submitting) return
+    if (!visible || !display.dismiss || submitting) return
+    const escape = (event) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return
+      if (event.target?.closest?.('.chat-popover, [role="dialog"]')) return
       event.preventDefault()
       onCancel?.()
     }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [ask?.id, dismiss, submitting, onCancel])
-  if (!ask) return null
-  const display = {
-    icon: true,
-    meta: false,
-    detail: true,
-    options: true,
-    confirm: false,
-    hint: true,
-    dismiss: true,
-    ...(ask.display || {})
-  }
-  const multiple = Boolean(ask.multiple)
-  const canSubmit = selected.length > 0 || custom.trim().length > 0
-  // 打了字之后要有看得见的提交入口：选项点了就交，自己写的那句靠回车或这个「确定」。
-  const showConfirm = display.confirm || custom.trim().length > 0
+    window.addEventListener('keydown', escape)
+    return () => window.removeEventListener('keydown', escape)
+  }, [visible, display.dismiss, submitting, onCancel])
+
   const submit = (optionIds = selected, text = custom) => {
-    if (submitting) return
-    onSubmit({ optionIds, custom: String(text || '').trim() })
+    if (!submitting) onSubmit({ optionIds, custom: text.trim() })
   }
-  const cancel = () => {
-    if (submitting) return
-    onCancel?.()
-  }
-  const toggle = (optionId) => {
-    if (submitting) return
-    // 单选且不需要二次确认时点一下就交；否则先记下来，等「确定」。
-    if (!multiple && !display.confirm) {
-      submit([optionId], '')
-      return
-    }
+  const choose = (id) => {
+    if (immediate) return submit([id], '')
     setSelected((previous) => {
-      if (!multiple) return previous.includes(optionId) ? [] : [optionId]
-      return previous.includes(optionId)
-        ? previous.filter((value) => value !== optionId)
-        : [...previous, optionId]
+      if (!ask.multiple) return [id]
+      return previous.includes(id) ? previous.filter((value) => value !== id) : [...previous, id]
     })
   }
-  const picked = ask.options.filter((option) => selected.includes(option.id))
-  const pickedText = picked.map((option) => option.label).join('、')
-  const summaryText = pickedText || custom.trim()
-  const handleCustomChange = (value) => {
+  const edit = (value) => {
     setCustom(value)
-    if (!ask || !onActivity) return
-    typingAskIdRef.current = ask.id
+    if (!onActivity) return
     onActivity({ askId: ask.id, active: true })
-    if (typingTimerRef.current) window.clearTimeout(typingTimerRef.current)
-    typingTimerRef.current = window.setTimeout(() => {
-      typingTimerRef.current = null
-      if (typingAskIdRef.current === ask.id) {
-        onActivity({ askId: ask.id, active: false })
-        typingAskIdRef.current = null
-      }
+    window.clearTimeout(typingTimer.current)
+    typingTimer.current = window.setTimeout(() => {
+      typingTimer.current = null
+      onActivity({ askId: ask.id, active: false })
     }, 800)
   }
+  const navigateAnswers = (event) => {
+    if (!event.target.closest('.chat-ask-option') || event.nativeEvent.isComposing ||
+        event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return
+    const fields = Array.from(event.currentTarget.querySelectorAll('.chat-ask-option, input'))
+    const current = fields.indexOf(event.target.closest('button'))
+    let next
+    switch (event.key) {
+      case 'ArrowDown': next = Math.min(current + 1, fields.length - 1); break
+      case 'ArrowUp': next = Math.max(0, current - 1); break
+      case 'Home': next = 0; break
+      case 'End': next = fields.length - 1; break
+      default:
+        if (!/^[1-9]$/.test(event.key)) return
+        next = Number(event.key) - 1
+    }
+    if (!fields[next]) return
+    event.preventDefault()
+    fields[next].focus()
+  }
 
-  const card = (
-    <section
-      className="chat-ask-card"
-      role="region"
-      aria-label={ask.passive ? '需要你确认' : '等你做一个选择'}
-    >
+  return (
+    <section className="chat-ask-card" data-actions={actionRow || undefined} role="region"
+      aria-label={ask.passive ? '需要你确认' : '等你做一个选择'} data-no-chat-focus>
       <div className="chat-ask-head">
-        {display.icon ? (
-          <span className="chat-ask-mark" aria-hidden="true">
-            ?
-          </span>
-        ) : null}
+        {display.icon && <span className="chat-ask-mark" aria-hidden="true">?</span>}
         <span className="chat-ask-title">{ask.title}</span>
-        {display.meta ? (
-          <span className="chat-ask-meta">
-            {ask.options.length} 个方案 · {multiple ? '可多选' : '单选'}
-          </span>
-        ) : null}
+        {display.meta && <span className="chat-ask-meta">{ask.multiple ? '多选' : '单选'} · {ask.options.length} 项</span>}
+        <span className="chat-ask-spacer" />
         <AskCountdown ask={ask} />
-        <span className="chat-ask-spacer" aria-hidden="true" />
-        {display.dismiss ? (
-          <ArcoAction iconOnly
-            type="button"
-            className="chat-ask-close"
-            title="不用了（Esc）"
-            aria-label="取消这个问题"
-            disabled={submitting}
-            onClick={cancel}
-          >
-            <IconX size={11} />
-          </ArcoAction>
-        ) : null}
+        {display.dismiss && <ArcoAction iconOnly className="chat-ask-close" title="取消这个问题（Esc）"
+          aria-label="取消这个问题" disabled={submitting} onClick={onCancel}>
+          <IconX size={14} />
+        </ArcoAction>}
+        <ArcoAction iconOnly className="chat-ask-collapse" aria-controls={bodyId} aria-expanded={!collapsed}
+          aria-label={collapsed ? '展开提问' : '折叠提问'} title={collapsed ? '展开提问' : '折叠提问'}
+          onClick={() => setCollapsed((value) => !value)}>
+          {collapsed ? <IconChevronRight size={15} /> : <IconChevronDown size={15} />}
+        </ArcoAction>
       </div>
-      {display.detail && ask.detail ? <div className="chat-ask-detail">{ask.detail}</div> : null}
-      {display.options ? (
-        <div className="chat-ask-grid">
-          {ask.options.map((option, index) => {
-            const active = selected.includes(option.id)
-            return (
-              <button
-                key={option.id}
-                type="button"
-                className={`chat-ask-option${active ? ' is-selected' : ''}`}
-                aria-pressed={active}
-                disabled={submitting}
-                onClick={() => toggle(option.id)}
-              >
-                <span className="chat-ask-option-head">
-                  <span className="chat-ask-option-key">
-                    {String.fromCharCode(65 + (index % 26))}
-                  </span>
-                  <span className="chat-ask-option-label">{option.label}</span>
-                </span>
-                {option.description ? (
-                  <span className="chat-ask-option-desc">{option.description}</span>
-                ) : null}
-              </button>
-            )
+      <div id={bodyId} className="chat-ask-body" hidden={collapsed}>
+        {display.detail && ask.detail && <div className="chat-ask-detail">
+          {ask.detail.split(/(```[^\n`]*\n[\s\S]*?\n```)/g).map((part, index) => {
+            const block = /^```([^\n`]*)\n([\s\S]*)\n```$/.exec(part)
+            return block ? <CodeView key={index} language={block[1].trim() || 'text'} text={block[2]} /> : part
           })}
+        </div>}
+        <div className="chat-ask-answers" onKeyDown={navigateAnswers}>
+          {numbered && ask.options.map((option, index) => (
+            <button key={option.id} type="button" className="chat-ask-option"
+              aria-pressed={immediate ? undefined : selected.includes(option.id)}
+              disabled={submitting} onClick={() => choose(option.id)}>
+              <span className="chat-ask-number" aria-hidden="true">{index + 1}</span>
+              <span className="chat-ask-option-copy">
+                <span className="chat-ask-option-label">{option.label}</span>
+                {option.description && <span className="chat-ask-option-desc">{option.description}</span>}
+              </span>
+              {selected.includes(option.id) && <IconCheck size={15} aria-hidden="true" />}
+            </button>
+          ))}
+          <label className="chat-ask-input-row">
+            {numbered && <span className="chat-ask-number" aria-hidden="true">{ask.options.length + 1}</span>}
+            <Input className="chat-ask-input" value={custom} aria-label="自定义回答" placeholder="输入自定义答案"
+              disabled={submitting} onChange={edit} onKeyDown={(event) => {
+                if (event.key !== 'Enter' || event.nativeEvent.isComposing || !canSubmit) return
+                event.preventDefault()
+                submit()
+              }} />
+          </label>
         </div>
-      ) : null}
-      {/* 自由输入框没有开关：选项是模型想的，想不全时（「先别改，等我问一下产品」）
-          用户得有地方说话。宿主下发的是 `input: true`，这里也不再读它。 */}
-      <div className="chat-ask-input-row">
-        <Input
-          className="chat-ask-input"
-          value={custom}
-          placeholder={display.options ? '或者直接说你的想法…' : '写下来…'}
-          disabled={submitting}
-          onChange={handleCustomChange}
-          onKeyDown={(event) => {
-            if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
-            if (!canSubmit) return
-            event.preventDefault()
-            submit()
-          }}
-        />
       </div>
-      {showConfirm || display.hint ? (
-        <div className="chat-ask-bar">
-          {display.hint ? (
-            <span className="chat-ask-hint" title={summaryText}>
-              {summaryText
-                ? `已选 ${summaryText}`
-                : display.options
-                  ? '选一个继续，或直接写下来'
-                  : '直接写下来，比如「先别动，等我确认」'}
-            </span>
-          ) : null}
-          <span className="chat-ask-spacer" aria-hidden="true" />
-          {showConfirm ? (
-            <>
-              <kbd className="chat-ask-keycap">↵</kbd>
-              <ArcoAction
-                type="button"
-                className="chat-ask-submit"
-                appearance="primary"
-                disabled={submitting || !canSubmit}
-                onClick={() => submit()}
-              >
-                {submitting ? <IconLoader2 size={11} className="animate-spin" /> : null}
-                <span>{submitting ? '提交中' : '确定'}</span>
-              </ArcoAction>
-            </>
-          ) : null}
-        </div>
-      ) : null}
+      {!collapsed && (actionRow || showConfirm || hint) ? <div className="chat-ask-bar">
+        {actionRow && ask.options.map((option, index) => (
+          <ArcoAction key={option.id} type="button" appearance={index === 0 ? 'primary' : 'secondary'}
+            tone={index === 0 ? 'accent' : undefined} disabled={submitting} onClick={() => choose(option.id)}>
+            {option.label}
+          </ArcoAction>
+        ))}
+        {hint && <span className="chat-ask-hint">{hint}</span>}
+        {showConfirm && <ArcoAction type="button" className="chat-ask-submit"
+          appearance="primary" disabled={submitting || !canSubmit} onClick={() => submit()}>
+          {submitting && <IconLoader2 size={12} className="animate-spin" />}
+          {submitting ? '提交中' : '提交'}
+        </ArcoAction>}
+      </div> : null}
     </section>
   )
-
-  return card
 }
 
 function isLocalPath(value) {
@@ -2035,28 +2058,141 @@ function tokenCount(value) {
   return `${(number / 1000).toFixed(number < 10_000 ? 1 : 0)}K`
 }
 
-function MessageActions({ text, role, onQuote }) {
+// ECMAScript 时间值的上限：再大的 Date 是 Invalid Date，`toISOString()` 会抛 RangeError。
+// 一条坏数据（宿主的 recordedMs 只挡了 NaN / 负数）不能把整篇对话炸掉，所以在这里挡住。
+const MAX_MESSAGE_TIME_MS = 8.64e15
+
+/** 脚注时间只认 Unix ms：用户行是宿主的 `sentAt`（发送时刻），助手行是 `finishedAt`
+ *  （完成时刻）。旧历史里没有记录就是「不知道」——绝不用 `Date.now()` 补，那样每次重开
+ *  会话时间都会变，而且会让人以为那条消息是刚发的。 */
+export function messageTimeMs(value) {
+  const number =
+    typeof value === 'number'
+      ? value
+      : typeof value === 'string' && /^\d+$/.test(value.trim())
+        ? Number(value)
+        : Number.NaN
+  return Number.isFinite(number) && number > 0 && number <= MAX_MESSAGE_TIME_MS ? number : null
+}
+
+/** 悬停/聚焦时那一行本地时间：`发送 11-29 16:05:10`（助手侧说「完成」）。
+ *  脚注只放月日与时分秒，完整年份与「发送于 / 完成于」留给悬停与无障碍文本。 */
+export function messageTimeLabel(value, kind = 'user') {
+  const at = messageTimeMs(value)
+  if (at == null) return null
+  const date = new Date(at)
+  const pad = (number) => String(number).padStart(2, '0')
+  const day = `${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+  const clock = `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+  const verb = kind === 'assistant' ? '完成' : '发送'
+  return {
+    at,
+    chip: `${verb} ${day} ${clock}`,
+    full: `${verb}于 ${date.getFullYear()}-${day} ${clock}`,
+    dateTime: date.toISOString()
+  }
+}
+
+// 消息对象上的时间字段只在真有时刻时才写进去（历史行可能根本没有），
+// 这样「没有时间」不会被一个假值顶成「刚发」。
+function timeField(value, key) {
+  const at = messageTimeMs(value)
+  return at == null ? {} : { [key]: at }
+}
+
+/** 脚注上那一轮耗时只认正数：0、缺失或没法解释的值都不占位置（不写「已完成 · 0ms」）。 */
+function durationField(value) {
+  const ms = messageTimeMs(value)
+  return ms == null ? {} : { turnDurationMs: Math.floor(ms) }
+}
+
+function turnElapsedLabel(value) {
+  const ms = messageTimeMs(value)
+  return ms == null ? '' : `已完成 · ${formatLogElapsed(Math.floor(ms))}`
+}
+
+/** 本轮最后一条「已经收尾的正文」是哪一行：脚注上的耗时挂在它上面。
+ *  只认本轮（`turnId` 必须给得上）的助手消息——历史行没有 turnId，所以重放、恢复
+ *  出来的旧行永远轮不到；notice / 工具行 / 还在流式输出那条不算正文。 */
+function turnDurationRowIndex(messages, turnId) {
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index]
+    if (message?.kind !== 'message' || message.role !== 'assistant') continue
+    if (message.turnId !== turnId) continue
+    if (message.done !== true || !String(message.text || '').trim()) continue
+    return index
+  }
+  return -1
+}
+
+/**
+ * 把这一轮的耗时标到它最后一条已完成正文行上——那个脚注常显「已完成 · 8.4s」。
+ *
+ * 没得标就原样返回：耗时缺失 / 为 0、这一轮只有工具或 notice、没有正文、`turnId` 说不清
+ * 是哪一轮，都算没有证据，宁可不显示。
+ */
+export function markTurnDuration(messages, { turnId, durationMs } = {}) {
+  const ms = messageTimeMs(durationMs)
+  if (!turnId || ms == null || !Array.isArray(messages)) return messages
+  const index = turnDurationRowIndex(messages, turnId)
+  if (index < 0) return messages
+  const total = Math.floor(ms)
+  if (messages[index].turnDurationMs === total) return messages
+  return messages.map((message, rowIndex) =>
+    rowIndex === index ? { ...message, turnDurationMs: total } : message
+  )
+}
+
+/**
+ * 状态行还要不要报上一轮的结果。
+ *
+ * 完成的一轮把耗时交给对话里那条脚注（`turnDurationMs`），状态行不再重复一遍；只有
+ * 「完成了但没有正文可以挂」时才留在状态行——否则这段时间会凭空消失。失败与中断
+ * 跟完成与否无关，照旧报。
+ */
+export function statusLineLastRun(lastRun) {
+  if (!lastRun?.state) return null
+  if (lastRun.state === 'completed' && lastRun.inTranscript) return null
+  const label =
+    lastRun.state === 'completed' ? '已完成' : lastRun.state === 'aborted' ? '已停止' : '请求失败'
+  return {
+    state: lastRun.state,
+    label,
+    elapsed: lastRun.durationMs > 0 ? formatLogElapsed(lastRun.durationMs) : ''
+  }
+}
+
+/** 一段流式内容收尾。`recorded` 说的是这个时刻到底是事件带来的，还是本地补的：
+ *  补出来的时刻只用来排序与测耗时，不写进 `finishedAt`——脚注宁可空着，
+ *  也不要给一条旧回答盖上「刚刚」的完成时间。
+ *  已经收尾的行（从存档恢复出来的那份带着存档时刻）也不改写：重放 buffered 事件时
+ *  `step_finish` 只是「宿主发出这条事件」的时刻，比 provider 记的完成时刻粗，
+ *  拿它覆盖存档会让脚注在重开后跳一下。 */
+export function finishedStreamMessage(message, finishedAt, recorded = true) {
+  const archived = message?.done === true && messageTimeMs(message?.finishedAt) != null
+  return { ...message, done: true, ...(recorded && !archived ? { finishedAt } : {}) }
+}
+
+function MessageCopy({ text, at, kind = 'user', turnDurationMs }) {
   const [copied, copy] = useCopied()
+  const time = messageTimeLabel(at, kind)
+  const elapsed = turnElapsedLabel(turnDurationMs)
+  const label = copied ? '已复制' : '复制消息'
+  // 复制按钮自己的 title / aria-label 也带上时间：悬停或聚焦在图标上就知道什么时候发/答的，
+  // 不必先看见脚注那行字。
+  const title = time ? `${label} · ${time.full}` : label
   return (
-    <div className="chat-message-actions">
-      <ArcoAction iconOnly
-        type="button"
-        className="chat-message-quote"
-        aria-label="引用这条消息"
-        title="引用到输入框"
-        onClick={() => onQuote?.({ role, text })}
-      >
-        <IconQuote size={12} />
+    <div className="chat-message-footer">
+      <ArcoAction iconOnly type="button" aria-label={title} title={title} onClick={() => copy(text)}>
+        {copied ? <IconCheck size={15} /> : <IconCopy size={15} />}
       </ArcoAction>
-      <ArcoAction iconOnly
-        type="button"
-        className="chat-message-copy"
-        aria-label="复制消息"
-        title={copied ? '已复制' : '复制'}
-        onClick={() => copy(text)}
-      >
-        {copied ? <IconCheck size={12} /> : <IconCopy size={12} />}
-      </ArcoAction>
+      {/* 这一轮的耗时常年可见（不跟着悬停出现），位置固定在复制按钮与时间之间 */}
+      {elapsed ? <span className="chat-message-elapsed">{elapsed}</span> : null}
+      {time ? (
+        <time className="chat-message-time" dateTime={time.dateTime} title={time.full}>
+          {time.chip}
+        </time>
+      ) : null}
     </div>
   )
 }
@@ -2093,8 +2229,9 @@ export function promptOccurrenceFromEnd(messages = [], messageId) {
  *  当成正文再发一次。没有引用的消息（外部写进来的历史）保留占位符，那是它唯一的痕迹。 */
 export function messageEditText(text) {
   const value = String(text ?? '')
-  if (!/\[Image\]\(/.test(value)) return value
-  return value.replace(/[ \t]*\[图片\][ \t]*/g, (match) => (match === '[图片]' ? '' : ' '))
+  // A restored image block may follow its reference in either language. An adjacent
+  // [Image](...) starts another attachment and must survive editing and resending.
+  return value.replace(/(\[Image\]\([^)]+\))(?:[ \t]*(?:\[图片\]|\[Image\](?!\()))+/g, '$1')
 }
 
 export function retryPrompt(messages = []) {
@@ -2260,9 +2397,7 @@ export function TodoDock({ panel }) {
 function CommandRow({ message, onCommandAction }) {
   return (
     <div className={`chat-command-result chat-command-${message.variant || 'info'}`}>
-      <span className="chat-command-marker" aria-hidden="true">
-        ▌
-      </span>
+      <IconTerminal className="chat-notice-icon" size={16} aria-hidden="true" />
       <div className="chat-command-result-body">
         <div className="chat-command-result-title">{message.title}</div>
         {message.detail && (
@@ -2348,9 +2483,12 @@ function TurnLogRoundBody({ messages, now, onOpenActivity }) {
 function TurnLogRound({ round, live, framed = true, expanded, onToggle, now, onOpenActivity }) {
   const settled = useMemo(() => turnActivitySettledAt(round.messages) ?? now, [round.messages, now])
   const head = useMemo(() => turnLogHeadSummary(round.messages, settled), [round.messages, settled])
-  const steps = `${head?.steps ?? round.messages.length} 步`
-  const elapsed = head?.elapsedMs == null ? '' : formatLogElapsed(head.elapsedMs)
-  const meta = [steps, elapsed].filter(Boolean).join(' · ')
+  // 步数用这一轮真实的条目数，耗时只在算得出来且不为 0 时才写（单条活动的中断轮
+  // 里首条活动与收尾时刻相同，写「0ms」比不写更像算错了）。
+  const meta = turnLogHeadMeta({
+    steps: head?.steps ?? round.messages.length,
+    elapsed: head?.elapsedMs > 0 ? formatLogElapsed(head.elapsedMs) : ''
+  })
   // 摊开的那一轮没有标题行：它就在下面摊着，再加一行「轮次N」只是噪声；收起时才有一行
   // （正在跑的也一样）。
   const open = expanded
@@ -2372,7 +2510,7 @@ function TurnLogRound({ round, live, framed = true, expanded, onToggle, now, onO
           <IconChevronRight size={12} />
           <span className="chat-turn-log-round-label">{round.label}</span>
           {head?.doing && <span className="chat-turn-log-round-doing">{head.doing}</span>}
-          <span className="chat-turn-log-round-meta">{meta}</span>
+          {meta && <span className="chat-turn-log-round-meta">{meta}</span>}
         </button>
       )}
       {open && (
@@ -2387,7 +2525,11 @@ export function TurnLogDock({
   now = Date.now(),
   running = false,
   onOpenActivity,
-  interrupted = false
+  interrupted = false,
+  waiting = false,
+  // 当前轮次的键（宿主的 `step_start`，按下发送后是 `pending:<乐观 id>`）：用来判断
+  // 最新那一块活动到底属不属于这一轮。
+  liveTurnKey = null
 }) {
   const scrollRef = useRef(null)
   const roundsRef = useRef(null)
@@ -2428,10 +2570,19 @@ export function TurnLogDock({
       : null
   const liveExpanded = viewingRound == null
   const liveKey = liveRound?.key ?? null
+  // 新一轮刚开跑、模型还没吐出第一段思考时，最新那一块活动仍是上一轮的：那一刻
+  // 标题行只留状态词，不把上一轮的原文与耗时挂到「正在思考」旁边。
+  const headFollowsLiveTurn =
+    liveRound == null || turnLogHeadFollowsTurn({ roundKey: liveRound.key, turnKey: liveTurnKey })
   const head = useMemo(() => {
+    if (!headFollowsLiveTurn) return null
     const messages = liveRound?.messages ?? []
     return turnLogHeadSummary(messages, running ? now : turnActivitySettledAt(messages) ?? now)
-  }, [liveRound, now, running])
+  }, [headFollowsLiveTurn, liveRound, now, running])
+  // 标题行只报宿主已经给出的状态：停在 Ask 上等用户选、这一轮在跑、中断后留着的回看。
+  // 这三档决定状态词与箭头颜色，渲染层不另算「模型在想什么」。
+  const headState = waiting ? 'waiting' : running ? 'running' : interrupted ? 'interrupted' : 'idle'
+  const headLabel = turnLogHeadLabel({ running, waiting, interrupted })
   // 新一轮开跑就回到最新那一轮：正在想什么才是这时候该看的，上一轮的选择只在那一刻成立。
   useEffect(() => {
     setOpenRoundKey(null)
@@ -2495,15 +2646,18 @@ export function TurnLogDock({
   // 所有宽度都停靠在输入区上方；正常结束后隐藏，中断日志保留供回看。
   if (!dockVisible) return null
 
-  const meta = [`${head?.steps ?? 0} 步`, head?.elapsedMs == null ? '' : formatLogElapsed(head.elapsedMs)]
-    .filter(Boolean)
-    .join(' · ')
+  // 还没跑出第一条活动时不写「0 步」：那一刻标题行该说的只有状态词。
+  const meta = turnLogHeadMeta({
+    steps: head?.steps ?? 0,
+    elapsed: head?.elapsedMs > 0 ? formatLogElapsed(head.elapsedMs) : ''
+  })
 
   return (
     <section
       className={`chat-turn-log${contentCollapsed ? ' is-collapsed' : ''}${
         roundsVisible ? ' has-rounds' : ''
       }${viewingRound ? ' is-reading-history' : ''}`}
+      data-turn-state={headState}
       aria-label="当前回合的思考与工具日志"
     >
       <header
@@ -2529,17 +2683,21 @@ export function TurnLogDock({
           }}
           onDoubleClick={(event) => event.stopPropagation()}
         >
-          {contentCollapsed ? <IconChevronRight size={12} /> : <IconChevronDown size={12} />}
+          {/* 一个箭头原地转 90°（与列表里其它 disclosure 同一套过渡），收起 / 展开之间
+              不会换一个图形重新出现。 */}
+          <IconChevronRight
+            size={12}
+            aria-hidden="true"
+            className={`transition-transform${contentCollapsed ? '' : ' rotate-90'}`}
+          />
         </ArcoAction>
-        <span className="chat-turn-log-head-label">
-          {running ? '模型思考中' : '本轮'}
-        </span>
+        <span className="chat-turn-log-head-label">{headLabel}</span>
         {contentCollapsed ? (
           // 摘要是收起时的替代品：展开后下面每一行都在，标题行只留把手与标签。
           // 收起时也没有列表可切，所以这个位置不放假开关。
           <>
             {head?.doing && <span className="chat-turn-log-head-doing">{head.doing}</span>}
-            <span className="chat-turn-log-head-meta">{meta}</span>
+            {meta && <span className="chat-turn-log-head-meta">{meta}</span>}
           </>
         ) : historyRounds.length > 0 ? (
           <button
@@ -2727,6 +2885,7 @@ function ChatContextMenu({ menu, onAction, onClose, commitRunning = false, plugi
     .filter((item) => item.position !== 'top')
     .map(pluginAction)
   const allItems = [
+    ...(menu.quote ? [{ id: 'quote-message', label: '引用这条消息', icon: IconQuote }] : []),
     ...topPluginActions,
     ...(topPluginActions.length ? [{ separator: true }] : []),
     {
@@ -2808,48 +2967,174 @@ function ChatContextMenu({ menu, onAction, onClose, commitRunning = false, plugi
   )
 }
 
-function SelectPalette({
-  kind,
+/**
+ * 输入框工具栏上的选择浮层，两种形态共用同一个壳与关闭时机：
+ * - `model`：模型与推理强度同一个入口（见 `ModelPickerPalette`）；
+ * - `role`：带搜索的单行列表（角色可能有几十个，按名字找最快）。
+ */
+function SelectPalette(props) {
+  return props.kind === 'model' ? <ModelPickerPalette {...props} /> : <OptionPalette {...props} />
+}
+
+function OptionPalette({ kind, title, options, onSelect, selectedValue, loading, error, onClose }) {
+  const [query, setQuery] = useState('')
+  const [highlight, setHighlight] = useState(null)
+  const field = useRef(null)
+  const list = useRef(null)
+  const listId = useId()
+  const needle = query.trim().toLocaleLowerCase()
+  const items = useMemo(() => options.filter((option) =>
+    [option.value, option.label, option.detail].some((text) => text?.toLocaleLowerCase().includes(needle))
+  ), [needle, options])
+  const index = Math.max(0, items.findIndex((item) => item.value === (highlight ?? selectedValue)))
+  useLayoutEffect(() => { field.current?.focus({ preventScroll: true }) }, [])
+  useLayoutEffect(() => {
+    list.current?.children[index]?.scrollIntoView({ block: 'nearest' })
+  }, [index, items])
+  const search = (
+    <div className="chat-picker-search">
+      <IconSearch size={15} aria-hidden="true" />
+      <input ref={field} role="combobox" aria-label={title} placeholder={title.replace('选择', '搜索')}
+        aria-controls={listId} aria-expanded="true" aria-autocomplete="list"
+        aria-activedescendant={items.length ? `${listId}-${index}` : undefined} value={query}
+        autoComplete="off" spellCheck={false} onChange={(event) => {
+          setQuery(event.target.value)
+          setHighlight(null)
+        }}
+        onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing || event.keyCode === 229) return
+          if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+            event.preventDefault()
+            const delta = event.key === 'ArrowDown' ? 1 : -1
+            if (items.length) setHighlight(items[(index + delta + items.length) % items.length].value)
+          } else if (event.key === 'Enter') {
+            event.preventDefault()
+            if (items[index]) onSelect(items[index])
+          }
+        }} />
+    </div>
+  )
+  return (
+    <Popover name="picker" title={title} headerExtra={search} closable={false} onClose={onClose}
+      className={`chat-select-palette${kind === 'role' ? ' chat-role-palette' : ''}`}>
+      <div id={listId} ref={list} role="listbox" aria-label={title}>
+        {items.map((option, position) => (
+          <button id={`${listId}-${position}`} key={option.value} type="button" role="option" tabIndex={-1}
+            title={option.value} aria-selected={option.value === selectedValue}
+            className={`chat-picker-option${position === index ? ' is-highlighted' : ''}`}
+            onMouseMove={() => setHighlight(option.value)} onClick={() => onSelect(option)}>
+            <span className="chat-select-label">{option.label || option.value}</span>
+            {option.detail && <span className="chat-select-detail">{option.detail}</span>}
+            {option.value === selectedValue && <IconCheck size={14} aria-hidden="true" />}
+          </button>
+        ))}
+      </div>
+      {loading || error || !items.length ? (
+        <div className={`chat-select-empty${error ? ' chat-select-error' : ''}`} role="status">
+          {loading ? '正在加载…' : error || (needle ? '没有匹配项' : '没有可用选项')}
+        </div>
+      ) : null}
+    </Popover>
+  )
+}
+
+/**
+ * 「模型 + 推理强度」同一个入口：上面是全部真实模型（名字 / 提供商两行，当前的打勾），
+ * 底部一行是这个模型自己声明的档位。
+ *
+ * - 模型列表带着搜索框就是「先让人找，再让人选」，模型通常只有几条：一次打开全列出来更快，
+ *   所以这里没有搜索、也没有「更多模型」这类二级入口。
+ * - 档位行画在 body 外面（`Popover` 的 `footer`），列表滚到底也不会把档位带走。
+ * - 选模型即生效但不关浮层：换完模型紧接着就能在同一处挑档位，挑完才收起。
+ */
+export function ModelPickerPalette({
   title,
   options,
-  activeIndex,
-  onActiveIndex,
   onSelect,
   selectedValue,
   loading,
   error,
-  onClose
+  onClose,
+  efforts,
+  effortValue,
+  onSelectEffort
 }) {
-  return (
-    <Popover
-      name="picker"
-      role="listbox"
-      icon={<IconCommand size={13} />}
-      title={title}
-      meta="↑↓ 选择 · Enter 确认 · Esc 关闭"
-      closable={false}
-      onClose={onClose}
-      className={`chat-select-palette${kind === 'role' ? ' chat-role-palette' : ''}`}
-    >
-      {loading && <div className="chat-select-empty">正在加载…</div>}
-      {!loading && error && <div className="chat-select-empty chat-select-error">{error}</div>}
-      {!loading &&
-        !error &&
-        options.map((option, index) => (
+  const [highlight, setHighlight] = useState(null)
+  const list = useRef(null)
+  const listId = useId()
+  const index = Math.max(0, options.findIndex((option) => option.value === (highlight ?? selectedValue)))
+  useLayoutEffect(() => { list.current?.focus({ preventScroll: true }) }, [])
+  useLayoutEffect(() => {
+    list.current?.children[index]?.scrollIntoView({ block: 'nearest' })
+  }, [index, options])
+  const levels = Array.isArray(efforts) ? efforts : null
+  const footer = levels ? (
+    <div className="chat-effort-strip" role="radiogroup" aria-label="推理强度">
+      <span className="chat-effort-strip-label">推理强度</span>
+      {levels.length ? (
+        levels.map((level, position) => (
+          // 档位名原样显示（`xhigh` 不写成 `max`）：那是模型自己声明的名字，换算会让
+          // 「浮层里显示什么」和「请求里发什么」对不上。说明文案进悬停提示。
           <button
-            key={option.value}
+            key={level}
             type="button"
-            role="option"
-            aria-selected={index === activeIndex}
-            className={index === activeIndex ? 'chat-command-active' : ''}
-            onMouseEnter={() => onActiveIndex(index)}
-            onClick={() => onSelect(option)}
+            role="radio"
+            aria-checked={level === effortValue}
+            tabIndex={level === (levels.includes(effortValue) ? effortValue : levels[0]) ? 0 : -1}
+            title={EFFORT_LABELS[level] || level}
+            className={`chat-effort-chip${level === effortValue ? ' is-selected' : ''}`}
+            onKeyDown={(event) => {
+              if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+              event.preventDefault()
+              const chips = [...event.currentTarget.parentElement.querySelectorAll('.chat-effort-chip')]
+              const delta = event.key === 'ArrowRight' ? 1 : -1
+              chips[(position + delta + chips.length) % chips.length]?.focus()
+            }}
+            onClick={() => onSelectEffort(level)}
           >
-            <span className="chat-select-check">{option.value === selectedValue ? '✓' : ''}</span>
-            <span className="chat-select-label">{option.label ?? option.value}</span>
-            {option.detail && <span className="chat-select-detail">{option.detail}</span>}
+            {level}
+          </button>
+        ))
+      ) : (
+        <span className="chat-effort-empty">这个模型没有推理强度选项</span>
+      )}
+    </div>
+  ) : null
+  return (
+    <Popover name="picker" title={title}
+      closable={false} onClose={onClose} footer={footer}
+      className="chat-select-palette chat-model-palette">
+      <div id={listId} ref={list} role="listbox" tabIndex={0} aria-label={title}
+        aria-activedescendant={options.length ? `${listId}-${index}` : undefined}
+        onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing || event.keyCode === 229) return
+          if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+            event.preventDefault()
+            const delta = event.key === 'ArrowDown' ? 1 : -1
+            if (options.length) setHighlight(options[(index + delta + options.length) % options.length].value)
+          } else if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault()
+            if (options[index]) onSelect(options[index])
+          }
+        }}>
+        {options.map((option, position) => (
+          <button id={`${listId}-${position}`} key={option.value} type="button" role="option" tabIndex={-1}
+            title={option.value} aria-selected={option.value === selectedValue}
+            className={`chat-picker-option chat-model-option${position === index ? ' is-highlighted' : ''}`}
+            onMouseMove={() => setHighlight(option.value)} onClick={() => onSelect(option)}>
+            <span className="chat-model-option-text">
+              <span className="chat-select-label">{option.label || option.value}</span>
+              {option.detail && <span className="chat-select-detail">{option.detail}</span>}
+            </span>
+            {option.value === selectedValue && <IconCheck size={14} aria-hidden="true" />}
           </button>
         ))}
+      </div>
+      {loading || error || !options.length ? (
+        <div className={`chat-select-empty${error ? ' chat-select-error' : ''}`} role="status">
+          {loading ? '正在加载…' : error || '没有可用选项'}
+        </div>
+      ) : null}
     </Popover>
   )
 }
@@ -2929,7 +3214,7 @@ function CompactNoteRow({ message }) {
   return (
     <>
       <div ref={anchorRef} className="chat-notice chat-notice-compact" {...anchorProps}>
-        <span>▌</span>
+        <IconLayersSubtract className="chat-notice-icon" size={16} aria-hidden="true" />
         <div className="chat-notice-body">
           <span className="chat-notice-text">{message.text}</span>
         </div>
@@ -2990,11 +3275,22 @@ function compactHeadline(meta) {
   return parts.join(' · ')
 }
 
-function MessageRowView({
+const warningNotice = { label: '提醒', tone: 'warning', icon: IconAlertTriangle }
+const noticeStates = {
+  info: { label: '提示', tone: 'info', icon: IconInfoCircle },
+  compact: { label: '上下文压缩', tone: 'info', icon: IconLayersSubtract },
+  running: { label: '进行中', tone: 'running', icon: IconLoader2 },
+  success: { label: '已完成', tone: 'success', icon: IconCircleCheck },
+  warn: warningNotice,
+  warning: warningNotice,
+  error: { label: '出错了', tone: 'error', icon: IconAlertCircle }
+}
+
+export function MessageRowView({
   message,
   onOpenFile,
   onCommandAction,
-  onQuote,
+  latestReply,
   edit,
   onEditStart,
   onEditChange,
@@ -3016,20 +3312,39 @@ function MessageRowView({
         </DigestNotice>
       )
     }
-    const title =
-      message.command ||
-      (message.variant === 'compact' ? '/compact' : message.variant === 'error' ? '/error' : '')
+    const state = noticeStates[message.status] || noticeStates[message.variant] || noticeStates.info
+    const command = message.command
+    const title = command && command !== '/error' ? command : state.label
     const noticeText = message.fullText ?? message.text
     const noticeLines = String(noticeText || '').split('\n')
+    // The host persists pending and exhausted retries with the same error variant.
+    // The first line states the outcome, the following lines carry the provider's diagnostic.
+    if (command === '/retry') {
+      const recovered = state.tone === 'success'
+      const pending = noticeLines[0].startsWith('请求暂时失败')
+      const tone = recovered ? 'success' : pending ? 'warning' : 'error'
+      const StatusIcon = recovered ? IconCircleCheck : pending ? IconClock : IconAlertCircle
+      const label = <><StatusIcon size={15} aria-hidden="true" /><span>{noticeLines[0]}</span></>
+      if (noticeLines.length === 1) return <div className="chat-retry-result" data-tone={tone}>{label}</div>
+      return (
+        <details key={tone} className="chat-retry-result" data-tone={tone} open={tone === 'error'}>
+          <summary>{label}<IconChevronDown size={12} aria-hidden="true" /></summary>
+          <div className="chat-notice-text"><PathText text={noticeLines.slice(1).join('\n')} /></div>
+        </details>
+      )
+    }
+    const Marker = state.icon
     return (
-      <div className={`chat-notice chat-notice-${message.variant || 'info'}`}>
-        <span>▌</span>
+      <div className={`chat-notice chat-notice-${message.variant || 'info'}`} data-tone={state.tone}>
+        <Marker className="chat-notice-icon" size={16} aria-hidden="true" />
         <div className="chat-notice-body">
-          {title && (
-            <span className="chat-notice-title">
+          {(command || state !== noticeStates.info) && (
+            <div className="chat-notice-title">
               {title}
-              {message.status ? ` ${message.status}` : ''}{' '}
-            </span>
+              {command && title !== state.label && message.status && (
+                <span className="chat-notice-status">{state.label}</span>
+              )}
+            </div>
           )}
           {message.variant === 'compact' && noticeLines.length > 1 ? (
             <>
@@ -3065,8 +3380,8 @@ function MessageRowView({
         <div
           className="chat-message chat-message-user chat-message-editing"
           data-chat-user-message=""
+          data-message-id={message.id}
         >
-          <div className="chat-message-marker">▌</div>
           <UserMessageEditor
             text={edit.text}
             busy={edit.busy}
@@ -3078,34 +3393,50 @@ function MessageRowView({
         </div>
       )
     }
+    const { images, text } = splitUserMessageImages(message.text)
     return (
       <div
-        className="chat-message chat-message-user"
+        className={`chat-message chat-message-user${images.length ? ' chat-message-user-images' : ''}`}
         data-chat-user-message=""
+        data-message-id={message.id}
         onDoubleClick={(event) => {
-          if (event.target.closest('button')) return
+          // 脚注上的时间与复制按钮不是正文：双击它们不该把消息切进编辑态
+          if (event.target.closest('button, .chat-message-footer')) return
           onEditStart?.(message)
         }}
       >
-        <div className="chat-message-marker">▌</div>
-        <div className="chat-message-body whitespace-pre-wrap break-words">
-          {/* 用户自己贴进来的路径同样可点：会话里读到的路径常常是用户先粘过来的；
-              图片引用只保留链接文本，点击弹预览（见 ImageLink） */}
-          <UserMessageBody text={message.text} />
-        </div>
-        <MessageActions text={message.text} role="user" onQuote={onQuote} />
+        {/* 图片单独一行（见 UserMessageImages），正文只剩抽掉引用之后的那段话：
+            纯图片消息因此没有空气泡，图片也不会在气泡里重复成一条路径链接 */}
+        <UserMessageImages images={images} />
+        {text ? (
+          <div className="chat-message-body whitespace-pre-wrap break-words">
+            {/* 用户自己贴进来的路径同样可点：会话里读到的路径常常是用户先粘过来的 */}
+            <UserMessageBody text={text} />
+          </div>
+        ) : null}
+        {/* 复制与编辑用的始终是消息原文（含 `[Image](路径)`），不是这里剥过的正文 */}
+        <MessageCopy text={messageEditText(message.text)} at={message.sentAt} />
       </div>
     )
   }
   return (
     <div
+      data-message-id={message.id}
+      data-latest-reply={latestReply || undefined}
       className={`chat-message chat-message-assistant ${message.done ? '' : 'chat-message-active'}`}
     >
-      <div className="chat-message-marker">●</div>
       <div className="chat-message-body">
         <Markdown text={message.text || ''} onOpenFile={onOpenFile} streaming={!message.done} />
       </div>
-      {message.done && <MessageActions text={message.text} role="assistant" onQuote={onQuote} />}
+      {/* 只有真的完成（done）才有「完成」时间：流式中的那条不能提前报一个不存在的时刻 */}
+      {message.done && (
+        <MessageCopy
+          text={message.text}
+          at={message.finishedAt}
+          kind="assistant"
+          turnDurationMs={message.turnDurationMs}
+        />
+      )}
     </div>
   )
 }
@@ -3120,7 +3451,7 @@ const MessageRow = memo(MessageRowView, (previous, next) => {
     previous.edit === next.edit &&
     previous.onOpenFile === next.onOpenFile &&
     previous.onCommandAction === next.onCommandAction &&
-    previous.onQuote === next.onQuote &&
+    previous.latestReply === next.latestReply &&
     previous.onEditStart === next.onEditStart &&
     previous.onEditChange === next.onEditChange &&
     previous.onEditCancel === next.onEditCancel &&
@@ -3128,20 +3459,23 @@ const MessageRow = memo(MessageRowView, (previous, next) => {
   )
 })
 
-function WelcomeHint({ cwd }) {
+function ComposerPicker({ label, value, fallback, icon, active, onClick, hint }) {
+  const text = value || fallback
   return (
-    <div className="chat-welcome">
-      <div className="chat-welcome-command">
-        <span>❯</span> mica
-      </div>
-      <p>输入任务开始对话。Mica 会直接在当前工作区读取代码、调用工具并持续汇报进度。</p>
-      {cwd && (
-        <code>
-          {/* 欢迎页上的工作目录直接可点：省掉「先去 Files 面板找目录」这一步 */}
-          <PathText text={cwd} />
-        </code>
-      )}
-    </div>
+    <ArcoAction
+      type="button"
+      className="composer-picker"
+      title={hint ? `${label} · ${hint}` : `${label} · ${text}`}
+      aria-label={`${label} · ${text}`}
+      aria-haspopup="listbox"
+      aria-expanded={active}
+      data-popover-trigger="picker"
+      onClick={onClick}
+    >
+      {icon}
+      <span className="composer-picker-value">{text}</span>
+      <IconChevronDown size={10} aria-hidden="true" />
+    </ArcoAction>
   )
 }
 
@@ -3156,17 +3490,17 @@ export function statusLinePhase(phase, toolNames = []) {
 function statusLabel(phase, toolNames = []) {
   switch (phase) {
     case 'connecting':
-      return 'waiting_model'
+      return '等待模型'
     case 'thinking':
-      return 'thinking'
+      return '思考中'
     case 'streaming':
-      return 'streaming'
+      return '正在回复'
     case 'working':
-      return toolNames.length ? toolNames.join(', ') : 'calling_tool'
+      return toolNames.length ? toolNames.join(', ') : '正在调用工具'
     case 'stopping':
-      return 'stopping'
+      return '正在停止'
     default:
-      return 'waiting_model'
+      return '等待模型'
   }
 }
 
@@ -3176,7 +3510,7 @@ function statusLabel(phase, toolNames = []) {
 export function retryStatusLabel(retryInfo) {
   if (!retryInfo) return ''
   const seconds = Math.max(1, Math.round((Number(retryInfo.delayMs) || 0) / 1000))
-  return `retrying ${retryInfo.attempt}/${retryInfo.maxAttempts} · ${seconds}s`
+  return `等待重试 ${retryInfo.attempt}/${retryInfo.maxAttempts} · 间隔 ${seconds} 秒`
 }
 
 export function retryNoticeText(retryInfo) {
@@ -3194,31 +3528,6 @@ export function turnFailureExplained(previous, text) {
   if (!sample) return false
   const last = previous.at(-1)
   return last?.kind === 'notice' && last.variant === 'error' && String(last.text).includes(sample)
-}
-
-function modelSummary(meta) {
-  if (!meta) return ''
-  const model = meta.model || meta.providerId || ''
-  const effort = meta.effort && meta.effort !== 'none' ? `_${meta.effort}` : ''
-  return `${model}${effort}`
-}
-
-function modelSummaryTitle(meta) {
-  if (!meta) return ''
-  const usage = usageValues(meta.lastUsage)
-  const context = usage?.total != null ? tokenCount(usage.total) : ''
-  const cached = meta.cachedRate > 0 ? `cached ${Math.round(meta.cachedRate * 100)}%` : ''
-  const contextPercent =
-    usage?.total != null && meta.contextWindowSize
-      ? `ctx ${Math.round((usage.total / meta.contextWindowSize) * 100)}%`
-      : ''
-  return [
-    modelSummary(meta),
-    context,
-    cached || contextPercent ? `(${[cached, contextPercent].filter(Boolean).join(', ')})` : ''
-  ]
-    .filter(Boolean)
-    .join(' ')
 }
 
 function eventKey(event) {
@@ -3316,6 +3625,12 @@ export function historyMessages(rows, key, noticeOffset = 0) {
     status: row.status ?? undefined,
     ...(row.role === 'notice' ? { noticeIndex: noticeIndex++ } : {}),
     usage: row.usage ?? null,
+    // 宿主按行给出时刻（Unix ms）：用户行 `sentAt`、助手行 `finishedAt`。分页缓存与
+    // resync 都会重读同一份 rows，值来自同一条历史，所以位置不会跳。缺就整条字段都不带。
+    ...(row.role === 'user' ? timeField(row.sentAt, 'sentAt') : {}),
+    ...(row.role === 'assistant' ? timeField(row.finishedAt, 'finishedAt') : {}),
+    // 一轮耗时只由宿主投影在「那轮最后一条回答」上；缺就不带，脚注也就不显示
+    ...(row.role === 'assistant' ? durationField(row.turnDurationMs) : {}),
     done: true
   })), key)
 }
@@ -3486,19 +3801,22 @@ export function reconcileInterruptedThinking(messages, restored, turnId, clearWh
 }
 
 /**
- * host 主动发起的一轮（定时任务、after_turn 排队重放、另一个窗口发起的发送）不经过本页的
+ * host 主动发起的一轮（after_turn 排队重放、另一个窗口发起的发送）不经过本页的
  * `send()`，用户气泡只能由 host 的 `chat:run-started` 补进对话——否则运行中只看得到回答，
  * 用户消息要等重新加载会话才出现。
  *
  * 幂等：本页已经为本轮插过行（乐观行的 id 就是 clientMessageId），或对话末尾还停着一条
  * 同样文本的用户消息（after_turn 排队行、编辑重发截断后留下的那一行）就不再追加。
- * 不能在整篇对话里按文本去重——定时任务每一轮的文本都一样，那样从第二轮起用户行会全部消失。
+ * 重复发送的同一句话仍是独立的用户消息。
  */
 export function appendRunStartedMessage(messages, run) {
   const text = String(run?.prompt || '').trim()
   if (!text) return messages
   const id = run?.clientMessageId || null
-  if (id && messages.some((message) => message.id === id)) return messages
+  // 宿主报告的开始时刻就是这条消息真正被送出去的那一刻。本页乐观插入时记的是「按下回车」
+  // （或排队创建）的时刻，排队过的消息可能隔了几分钟，所以宿主给了就以后者为准。
+  const startedAt = messageTimeMs(run?.startedAt)
+  if (id && messages.some((message) => message.id === id)) return withSentAt(messages, id, startedAt)
   // 末尾最后一条 user/assistant 消息就是这一轮的上文：它还是一条未被回答的用户消息
   // （文本相同）时，本轮的用户行已经在列表里了；如果是 assistant 回答，则是新一轮。
   const lastTurnMessage = [...messages]
@@ -3508,9 +3826,28 @@ export function appendRunStartedMessage(messages, run) {
         message?.kind !== 'reasoning' && (message?.role === 'user' || message?.role === 'assistant')
     )
   if (lastTurnMessage?.role === 'user' && promptKey(lastTurnMessage.text) === promptKey(text)) {
-    return messages
+    return withSentAt(messages, lastTurnMessage.id, startedAt)
   }
-  return [...messages, { id: id || uid('msg'), kind: 'message', role: 'user', text, done: true }]
+  return [
+    ...messages,
+    {
+      id: id || uid('msg'),
+      kind: 'message',
+      role: 'user',
+      text,
+      done: true,
+      ...timeField(startedAt, 'sentAt')
+    }
+  ]
+}
+
+// 把这一行的发送时刻校准成宿主给的值；值没变就原样返回（重放/resync 再来一次不会换引用，
+// 整篇对话也不会因此重渲染）。
+function withSentAt(messages, id, sentAt) {
+  if (sentAt == null || id == null) return messages
+  const target = messages.find((message) => message.id === id)
+  if (!target || target.sentAt === sentAt) return messages
+  return messages.map((message) => (message === target ? { ...message, sentAt } : message))
 }
 
 export function isPersistedRunComplete(meta, startedAt) {
@@ -3543,6 +3880,111 @@ export function canReuseVisualTranscript(cached, persisted, cachedMeta, persiste
   )
 }
 
+// 同一轮的助手片段按出现顺序匹配。进度通知可能只存在于重放中，不参与时间配对。
+function transcriptEntries(messages) {
+  const entries = []
+  for (const message of Array.isArray(messages) ? messages : []) {
+    if (message?.kind !== 'message') continue
+    const previous = entries.at(-1)
+    if (previous?.role === 'assistant' && message.role === 'assistant') previous.rows.push(message)
+    else entries.push({ role: message.role, rows: [message] })
+  }
+  return entries
+}
+
+function sameMessageText(first, second) {
+  const text = comparableText(first?.text)
+  // 剥掉媒体占位符后什么都不剩（纯图片消息）时没有可比文本，不能拿它当「这一行对上了」的证据
+  return text.length > 0 && text === comparableText(second?.text)
+}
+
+/** 一段回答里的助手行怎么配对：段数相同时按位置逐行比；段数不同才按文本游标找
+ *  「视觉行正好覆盖整数个磁盘行」的位置。配不上的行不配——宁可留着本地观察到的时刻，
+ *  也不能把一轮的完成时间摊给每个小片段。 */
+function pairEntryRows(visualRows, diskRows) {
+  if (visualRows.length === diskRows.length) {
+    // 段数相同也可能边界对不上（一半被改过），逐行核对正文再配
+    return visualRows
+      .map((row, index) => [row, diskRows[index]])
+      .filter(([row, diskRow]) => sameMessageText(row, diskRow))
+  }
+  const pairs = []
+  let cursor = 0
+  for (const row of visualRows) {
+    const target = comparableText(row.text)
+    if (!target) continue
+    let covered = ''
+    let taken = 0
+    while (cursor + taken < diskRows.length && covered.length < target.length) {
+      covered += comparableText(diskRows[cursor + taken].text)
+      taken += 1
+    }
+    // 正好覆盖整数个磁盘行才算配上：这一整块正文结束于最后一个磁盘行
+    if (taken > 0 && covered === target) {
+      pairs.push([row, diskRows[cursor + taken - 1]])
+      cursor += taken
+    }
+  }
+  return pairs
+}
+
+/**
+ * 把存档里的发送 / 完成时刻搬回正文能逐段配对的视觉行。
+ *
+ * 复用的视觉 transcript 带着最初实时的时刻：助手行的 `finishedAt` 是本地看到
+ * `step_finish` 的那一刻，存档里是 provider 记的（startedAt + duration），差几十毫秒
+ * 就会跨秒，重开一次会话时间还会变。所以按出现顺序把存档的值搬到对应的行上：
+ * - 只搬时间字段，视觉行的 id / 工具 / 思考 / 图片一概不动，也不换成磁盘行；
+ * - 同一段正文重复出现时按顺序对齐，不按文本全局查找；
+ * - 只有能一行对一行（或一行正好覆盖整数个磁盘行）的才校准，磁盘没记录的行保持原样。
+ */
+export function mergeArchivedMessageTimes(visual, persisted) {
+  if (visual === persisted) return visual
+  const visualEntries = transcriptEntries(visual)
+  const diskEntries = transcriptEntries(persisted)
+  if (!visualEntries.length || visualEntries.length !== diskEntries.length) return visual
+  const updates = new Map()
+  for (let index = 0; index < visualEntries.length; index += 1) {
+    const visualEntry = visualEntries[index]
+    const diskEntry = diskEntries[index]
+    const role = visualEntry.role
+    if (role !== diskEntry.role || (role !== 'user' && role !== 'assistant')) continue
+    const pairs =
+      role === 'assistant'
+        ? pairEntryRows(visualEntry.rows, diskEntry.rows)
+        : visualEntry.rows.length === 1 &&
+            diskEntry.rows.length === 1 &&
+            sameMessageText(visualEntry.rows[0], diskEntry.rows[0])
+          ? [[visualEntry.rows[0], diskEntry.rows[0]]]
+          : []
+    for (const [row, diskRow] of pairs) {
+      if (role === 'assistant' && !row.done) continue
+      const key = role === 'assistant' ? 'finishedAt' : 'sentAt'
+      const fields = {}
+      const at = messageTimeMs(diskRow[key])
+      if (at != null && row[key] !== at) fields[key] = at
+      // 一轮耗时同样以存档为准：实时那一份是本地 step_finish 现算的
+      if (role === 'assistant') {
+        const total = messageTimeMs(diskRow.turnDurationMs)
+        if (total != null && row.turnDurationMs !== Math.floor(total)) {
+          fields.turnDurationMs = Math.floor(total)
+        }
+      }
+      if (!Object.keys(fields).length) continue
+      updates.set(row, { ...(updates.get(row) || {}), ...fields })
+    }
+  }
+  if (!updates.size) return visual
+  return visual.map((message) =>
+    updates.has(message) ? { ...message, ...updates.get(message) } : message
+  )
+}
+
+// 重放会重建助手行。等最后一个事件处理完，再用存档校准脚注，并恢复插件通知。
+export function restoreReplayedTranscript(messages, archived, events) {
+  return restoreChatNotices(mergeArchivedMessageTimes(messages, archived), archived, events)
+}
+
 /**
  * 滚动位置按节点记。缓存实例切走时只是被加上 `hidden`（display:none），而 display:none 会把
  * 滚动容器的 `scrollTop` 清成 0，再显示回来也不会自己恢复；显示回来那一下 React 还可能重建
@@ -3569,7 +4011,7 @@ const ACCUMULATING_EVENT_TYPES = new Set([
   'session_history_replaced'
 ])
 
-export function activateQueuedMessage(messages, queuedMessageId) {
+export function activateQueuedMessage(messages, queuedMessageId, sentAt) {
   if (!queuedMessageId) return messages
   const index = messages.findIndex((message) => message.id === queuedMessageId)
   if (index < 0) return messages
@@ -3577,7 +4019,9 @@ export function activateQueuedMessage(messages, queuedMessageId) {
   return [
     ...messages.slice(0, index),
     ...messages.slice(index + 1),
-    { ...queuedMessage, queued: false }
+    // 排队的那一条此刻才真正被送进模型（迭代边界）：脚注时间跟着改成这一刻，
+    // 与「用户按下回车」区分开。
+    { ...queuedMessage, queued: false, ...timeField(sentAt, 'sentAt') }
   ]
 }
 
@@ -3647,9 +4091,9 @@ export function navigateChatHistory(drafts, history, cursorRef, direction, curre
 export function ChatView({
   node,
   cwd,
+  workspaceActions,
   visible,
   isMobile = false,
-  loops = [],
   findRequest = null,
   onFindRequestHandled,
   onSessionBound,
@@ -3781,7 +4225,7 @@ export function ChatView({
   const [taskDetail, setTaskDetail] = useState(null)
   // 点开的回合日志详情（单槽位）：存消息 id 而不是快照，行还在流式更新时弹窗跟着刷新。
   const [activityDetailId, setActivityDetailId] = useState(null)
-  // 输入框右侧齿轮点开的「会话设置」弹窗。存当前分类（能力 / 压缩 / 定时任务），
+  // 输入框右侧齿轮点开的「会话设置」弹窗。存当前分类（能力 / 插件），
   // null 表示关闭；三块开关都落在会话快照，不落到应用设置。
   const [settingsSection, setSettingsSection] = useState(null)
   const [killingTaskId, setKillingTaskId] = useState(null)
@@ -3856,7 +4300,6 @@ export function ChatView({
   // 「+」菜单里也要能打开插件面板（配置类入口不一定要一个常驻胶囊按钮）。
   const pluginPanels = usePluginPanels(activeRole)
   const [picker, setPicker] = useState(null) // { kind, title, options, loading, error }
-  const [pickerIndex, setPickerIndex] = useState(0)
   // 输入框补全（`@` 文件 / `/` skill）：选中后只往输入框插入文本，不执行任何动作
   const [completion, setCompletion] = useState(null) // { kind: 'file' | 'skill', start, query }
   const [completionItems, setCompletionItems] = useState([])
@@ -3896,7 +4339,6 @@ export function ChatView({
   const bottomScrollRef = useRef(null)
   const textareaRef = useRef(null)
   const attachInputRef = useRef(null)
-  const photoInputRef = useRef(null)
   // 动作区合并成一个「+」：悬停展开、点击也能开（触屏没有 hover）。
   const [moreOpen, setMoreOpen] = useState(false)
   // 悬停开菜单要等一会儿：立刻开会和原生点击打架——「先移入、再 click」会先被
@@ -4023,15 +4465,13 @@ export function ChatView({
   }, [node?.sessionId])
 
   const finishStream = useCallback(
-    (finishedAt = Date.now()) => {
+    (finishedAt = Date.now(), recorded = true) => {
       const activeId = streamRef.current.id
       if (!activeId) return
       updateMessages((previous) =>
-        updateStreamMessage(previous, activeId, (message) => ({
-          ...message,
-          done: true,
-          finishedAt
-        }))
+        updateStreamMessage(previous, activeId, (message) =>
+          finishedStreamMessage(message, finishedAt, recorded)
+        )
       )
       streamRef.current = { id: null, kind: null, turnId: streamRef.current.turnId }
     },
@@ -4066,7 +4506,7 @@ export function ChatView({
   )
 
   const appendPart = useCallback(
-    (kind, text, timestamp = Date.now(), attemptId = undefined) => {
+    (kind, text, timestamp = Date.now(), attemptId = undefined, recorded = true) => {
       if (!text) return
       updateMessages((previous) => {
         const active = streamRef.current
@@ -4079,11 +4519,9 @@ export function ChatView({
         }
 
         const finalized = active.id
-          ? updateStreamMessage(previous, active.id, (message) => ({
-              ...message,
-              done: true,
-              finishedAt: timestamp
-            }))
+          ? updateStreamMessage(previous, active.id, (message) =>
+              finishedStreamMessage(message, timestamp, recorded)
+            )
           : previous
         const id = uid(kind === 'reasoning' ? 'thought' : 'msg')
         streamRef.current = { id, kind, turnId: turnRef.current, attemptId }
@@ -4152,43 +4590,6 @@ export function ChatView({
   // 回合日志的点开动作也必须是引用稳定的：TurnLogItem 是 memo 的，闭包一变，
   // 已经跑完的行就会跟着 250ms 计时器重渲染。
   const openActivityDetail = useCallback((message) => setActivityDetailId(message?.id ?? null), [])
-
-  /**
-   * 启动（或替换）当前会话的定时循环——输入条时钟面板（唯一入口）走这条链路。
-   * 循环按 nodeId 归属，所以草稿会话也能启动：host 会立刻跑第一轮，那一轮创建会话。
-   */
-  const startLoop = useCallback(
-    async ({ intervalMs, task }) => {
-      const result = await window.mica.loops
-        .start({
-          nodeId,
-          sessionId: sessionIdRef.current || null,
-          cwd: cwdRef.current || null,
-          intervalMs,
-          task
-        })
-        .catch((error) => ({ ok: false, error: String(error?.message || error) }))
-      if (!result?.ok) {
-        appendNotice(`定时任务启动失败：${result?.error || '未知错误'}`, 'error')
-        return false
-      }
-      appendNotice(
-        `${result.replaced ? '定时任务已更新' : '定时循环已启动'}：每 ${formatLoopInterval(intervalMs)} 执行「${task}」，首轮已开始`,
-        'success'
-      )
-      return true
-    },
-    [appendNotice, nodeId]
-  )
-
-  const handleLoopStart = useCallback(
-    ({ intervalMs, task }) => {
-      void startLoop({ intervalMs, task })
-      setSettingsSection(null)
-    },
-    [startLoop]
-  )
-
 
   // 路径菜单里的「在 Finder 中打开」：目录交给 Finder 打开、文件在文件管理器里定位。
   // 路径可能来自另一台机器（页面连的是远程运行时），失败必须提示而不是静默。
@@ -4287,6 +4688,21 @@ export function ChatView({
     },
     [inputRef, nodeId]
   )
+
+  function startContextCompletion(marker) {
+    const draft = textareaRef.current?.value ?? input
+    const next = draft.endsWith(marker) && activeCompletion(draft, draft.length)?.query === ''
+      ? draft
+      : `${draft}${draft && !/\s$/.test(draft) ? ' ' : ''}${marker}`
+    draftsRef.current.set(nodeId, next)
+    setInput(next)
+    setPicker(null)
+    setCompletion(activeCompletion(next, next.length))
+    requestAnimationFrame(() => {
+      textareaRef.current?.focus()
+      textareaRef.current?.setSelectionRange(next.length, next.length)
+    })
+  }
 
   // 图片粘贴会先经过剪贴板路径解析或写入磁盘；这段时间保留一个稳定的占位项，
   // 让用户知道粘贴已经接住，而不是误以为输入框卡住。用计数器避免连续粘贴时
@@ -4503,13 +4919,12 @@ export function ChatView({
    * 拿不到原始路径，副本路径是模型唯一能读到的入口。
    */
   const attachFiles = useCallback(
-    async (files, { imagesOnly = false } = {}) => {
+    async (files) => {
       const list = Array.from(files || [])
       if (!list.length) return
-      const images = []
-      const paths = []
+      const parts = []
       for (const file of list) {
-        const isImage = imagesOnly || /^image\/(png|jpeg|webp|gif)$/i.test(file.type || '') ||
+        const isImage = /^image\/(png|jpeg|webp|gif)$/i.test(file.type || '') ||
           (!file.type && /\.(png|jpe?g|webp|gif)$/i.test(file.name || ''))
         const uploadId = uid('upload')
         const onProgress = (progress) => setAttachmentUploads((previous) => ({
@@ -4518,11 +4933,11 @@ export function ChatView({
         try {
           if (isImage) {
             const result = await window.mica.chat.savePastedImage({ file, onProgress })
-            if (result?.ok && result.ref) images.push(`[Image](${result.ref})`)
+            if (result?.ok && result.ref) parts.push(`[Image](${result.ref})`)
             else appendNotice(result?.error || `上传 ${file.name || '图片'} 失败`, 'error')
           } else {
             const result = await window.mica.chat.saveAttachment({ file, onProgress })
-            if (result?.ok && result.path) paths.push(result.path)
+            if (result?.ok && result.path) parts.push(result.path)
             else appendNotice(result?.error || `上传 ${file.name || '文件'} 失败`, 'error')
           }
         } catch (error) {
@@ -4535,7 +4950,6 @@ export function ChatView({
           })
         }
       }
-      const parts = [...images, ...paths]
       if (parts.length) insertComposerText(parts.join(' '))
     },
     [appendNotice, insertComposerText]
@@ -4655,7 +5069,10 @@ export function ChatView({
     (event) => {
       if (!event) return
       if (event.type === 'notice' || event.type === 'session_history_replaced') historyMutationRef.current += 1
-      const timestamp = Number(event.timestamp) || Date.now()
+      // 事件自带的时刻才作数；缺了就用「现在」只为内部排序与耗时，绝不拿它冒充某条消息的
+      // 发送 / 完成时间——重放一条没有时间戳的旧事件时，脚注该是空的而不是「刚刚」。
+      const eventTime = messageTimeMs(event.timestamp)
+      const timestamp = eventTime ?? Date.now()
       // 耗时分解跟着同一份事件流走：段结构变化（新一轮、新工具、本轮结束）才触发
       // 重渲染，流式 delta 只延长当前段——否则每个 token 都要重算一次弹窗。
       const previousTiming = turnTimingRef.current
@@ -4674,7 +5091,7 @@ export function ChatView({
         case 'step_start': {
           const queuedMessageId = queuedMessageIdsRef.current.shift()
           if (queuedMessageId) {
-            updateMessages((previous) => activateQueuedMessage(previous, queuedMessageId))
+            updateMessages((previous) => activateQueuedMessage(previous, queuedMessageId, timestamp))
           }
           if (event.sessionID && !sessionIdRef.current) {
             sessionIdRef.current = event.sessionID
@@ -4703,12 +5120,12 @@ export function ChatView({
         case 'reasoning':
           setPhase('thinking')
           setRetryInfo(null)
-          appendPart('reasoning', event.part?.text || '', timestamp, event.attemptId)
+          appendPart('reasoning', event.part?.text || '', timestamp, event.attemptId, eventTime != null)
           break
         case 'text':
           setPhase('streaming')
           setRetryInfo(null)
-          appendPart('text', event.part?.text || '', timestamp, event.attemptId)
+          appendPart('text', event.part?.text || '', timestamp, event.attemptId, eventTime != null)
           break
         case 'text_rollback':
         case 'reasoning_rollback': {
@@ -4728,7 +5145,7 @@ export function ChatView({
           ))
           break
         case 'tool_use': {
-          finishStream(timestamp)
+          finishStream(timestamp, eventTime != null)
           const part = event.part
           if (!part?.tool) break
           const callID = part.callID || uid('tool-call')
@@ -4771,7 +5188,7 @@ export function ChatView({
           break
         }
         case 'error':
-          finishStream(timestamp)
+          finishStream(timestamp, eventTime != null)
           appendNotice(event.error?.data?.message || event.error?.name || '运行出错', 'error')
           setPhase('error')
           break
@@ -4802,7 +5219,7 @@ export function ChatView({
           if (event.tokens) applyStreamingUsageMeta(event.tokens)
           break
         case 'step_finish': {
-          finishStream(timestamp)
+          finishStream(timestamp, eventTime != null)
           finishPendingTools(event.part?.reason === 'aborted' ? 'aborted' : 'error', timestamp)
           const finishedTurnId = turnRef.current
           updateMessages((previous) =>
@@ -4859,9 +5276,20 @@ export function ChatView({
           const turnStartedAt = turnStartedAtRef.current
           const durationMs = turnStartedAt ? Math.max(0, timestamp - turnStartedAt) : 0
           const reason = event.part?.reason
-          if (reason === 'completed') setLastRun({ state: 'completed', durationMs })
-          else if (reason === 'error') setLastRun({ state: 'error', durationMs })
-          else setLastRun(null) // aborted：对齐 CLI abort 后 idle 空白
+          if (reason === 'completed') {
+            // 耗时的落脚点是本轮最后一条正文行的脚注（常显「已完成 · 8.4s」）：只有真的
+            // 有正文、且确实是这一轮的行才标得上去，标上了状态行就不再重复。
+            const completedTurnId = turnRef.current
+            let inTranscript = false
+            updateMessages((previous) => {
+              const next = markTurnDuration(previous, { turnId: completedTurnId, durationMs })
+              inTranscript = next !== previous
+              return next
+            })
+            setLastRun({ state: 'completed', durationMs, inTranscript })
+          } else if (reason === 'error') setLastRun({ state: 'error', durationMs })
+          else if (reason === 'aborted') setLastRun({ state: 'aborted', durationMs })
+          else setLastRun(null)
           if (event.sessionID) refreshMetaSoon(event.sessionID)
           break
         }
@@ -4882,7 +5310,7 @@ export function ChatView({
           // 读取会话文件）：立即用新历史替换消息列表，而不是保留旧记录直到
           // 会话重开。流式行随替换一并丢弃（turn 已完成，紧随其后的
           // step_finish 只做收尾）。
-          finishStream(timestamp)
+          finishStream(timestamp, eventTime != null)
           updateHistoryPage(event.historyPage)
           const rows = historyPageMessages(event.historyPage, event.sessionID || nodeIdRef.current)
           updateMessages((previous) => {
@@ -4934,6 +5362,9 @@ export function ChatView({
       if (!finished) {
         todoInterruptedRef.current.set(nodeIdRef.current, true)
         setTodoInterrupted(true)
+        if (payload?.aborted || payload?.error || payload?.exitCode) {
+          setLastRun({ state: payload.aborted ? 'aborted' : 'error', durationMs: 0 })
+        }
         if (metaRef.current?.protocol) {
           const exitNodeId = nodeIdRef.current
           const exitTurnId = turnRef.current
@@ -5041,7 +5472,7 @@ export function ChatView({
     const offRunStarted = window.mica.chat.onRunStarted((payload) => {
       if (payload.id !== currentRunKey()) return
       // 恢复过程中先丢弃：restore() 自己会按运行态快照的 prompt 补这一行，
-      // 而且它要等磁盘历史读完才能确定位置（定时任务每轮文本相同，末尾那条用户行
+      // 而且它要等磁盘历史读完才能确定位置（不同轮次可能发送相同的文本，末尾那条用户行
       // 未必是本轮的）。
       if (restoringRef.current) {
         requestChatResyncRef.current?.()
@@ -5156,7 +5587,6 @@ export function ChatView({
     setTodoHidden(todoHiddenRef.current.get(nodeId) === true)
     setTodoInterrupted(todoInterruptedRef.current.get(nodeId) === true)
     setPicker(null)
-    setPickerIndex(0)
     queuedMessageIdsRef.current = []
     recallingQueueRef.current = null
     setRunning(false)
@@ -5197,11 +5627,11 @@ export function ChatView({
         : cachedTranscript && canReuseVisualTranscript(cachedTranscript, finalMessages, cachedEntry?.meta, finalMeta)
           ? cachedTranscript
           : finalMessages
-      updateMessages(
-        ['aborted', 'error'].includes(finalMeta?.turnState)
-          ? reconcileInterruptedThinking(visualTranscript, finalMessages, turnRef.current, true)
-          : visualTranscript
-      )
+      const transcript = ['aborted', 'error'].includes(finalMeta?.turnState)
+        ? reconcileInterruptedThinking(visualTranscript, finalMessages, turnRef.current, true)
+        : visualTranscript
+      updateMessages(restoreReplayedTranscript(transcript, finalMessages,
+        pendingEventsRef.current.map((record) => record.event || record)))
       if (finalMeta) setMeta(finalMeta)
       if (finalMeta) {
         const interrupted = restoredTodoInterrupted(finalMeta, { running: false, remoteRunning: false })
@@ -5214,9 +5644,6 @@ export function ChatView({
       setStopping(false)
       setPhase('idle')
       finishedRef.current = true
-      // history 读取与实时通知可能交错；已保存行先恢复，再用期间到达的状态覆盖。
-      updateMessages((previous) => restoreChatNotices(previous, finalMessages,
-        pendingEventsRef.current.map((record) => record.event || record)))
       if (pendingEventsRef.current.length || pendingExitRef.current) requestChatResyncRef.current?.()
       pendingEventsRef.current = []
       restoringRef.current = false
@@ -5356,7 +5783,11 @@ export function ChatView({
         const reusable = !needsRebuild && !restored.some((message) => message.activeCheckpoint) &&
           canReuseVisualTranscript(cachedTranscript, restored, cachedEntry?.meta, sessionMeta)
         usingCachedTranscript = reusable
-        updateMessages(thinkingBeforeReplay(reusable ? cachedTranscript : trimActiveTurn(restored), replayEvents, true))
+        updateMessages(thinkingBeforeReplay(
+          reusable ? cachedTranscript : trimActiveTurn(restored),
+          replayEvents,
+          true
+        ))
         // 裁剪后本轮用户消息仍在列表里；只有匹配不到边界（例如带图片的输入
         // 文本与会话展示文本不一致）时才补一条，避免重复渲染同一条用户消息。
         if (state.prompt) {
@@ -5367,7 +5798,16 @@ export function ChatView({
           if (!hasPrompt) {
             updateMessages((previous) => [
               ...previous,
-              { id: uid('msg'), kind: 'message', role: 'user', text: state.prompt, done: true }
+              {
+                id: uid('msg'),
+                kind: 'message',
+                role: 'user',
+                text: state.prompt,
+                done: true,
+                // 运行态里的 startedAt 就是这一轮开始跑的时刻；没给就什么都不写，
+                // 不用「现在」冒充历史里的发送时间。
+                ...timeField(state.startedAt, 'sentAt')
+              }
             ])
           }
         }
@@ -5377,7 +5817,11 @@ export function ChatView({
       } else if (cachedTranscript && !restored.some((message) => message.activeCheckpoint) &&
                  canReuseVisualTranscript(cachedTranscript, restored, cachedEntry?.meta, sessionMeta)) {
         usingCachedTranscript = true
-        updateMessages(thinkingBeforeReplay(trimActiveTurn(cachedTranscript), replayEvents, false))
+        updateMessages(thinkingBeforeReplay(
+          trimActiveTurn(cachedTranscript),
+          replayEvents,
+          false
+        ))
       } else {
         updateMessages(thinkingBeforeReplay(trimActiveTurn(restored), replayEvents, false))
       }
@@ -5391,7 +5835,7 @@ export function ChatView({
           hasStart: replayHasStart
         }))
       }
-      updateMessages((previous) => restoreChatNotices(previous, restored, replayEvents))
+      updateMessages((previous) => restoreReplayedTranscript(previous, restored, replayEvents))
       pendingEventsRef.current = []
       restoringRef.current = false
       if (pendingExitRef.current) {
@@ -5573,8 +6017,8 @@ export function ChatView({
         previousLayout = null
         return
       }
-      const log = target.parentElement?.querySelector(
-        ':scope > .chat-bottom-dock > .chat-bottom-scroll > .chat-turn-log'
+      const log = composerDock?.querySelector(
+        ':scope > .chat-bottom-scroll > .chat-turn-log'
       )
       const layout = { viewportHeight, logHeight: log?.getBoundingClientRect().height ?? 0 }
       const offset = turnLogScrollOffset(previousLayout, layout)
@@ -5600,11 +6044,11 @@ export function ChatView({
       if (composerMinHeight == null) return
       const available = layout.getBoundingClientRect().height
       if (available <= 0) return
-      const composer = dock.querySelector('.chat-composer')
       const textarea = dock.querySelector('.chat-composer textarea')
-      const chrome = composer && textarea
-        ? Math.max(0, composer.getBoundingClientRect().height - textarea.getBoundingClientRect().height)
-        : 54
+      if (!textarea) return
+      const scrollableHeight = bottomScrollRef.current?.offsetHeight ?? 0
+      // Reserve the title, workspace row, attachments and toolbars when resizing the editor.
+      const chrome = Math.max(0, dock.scrollHeight - scrollableHeight - textarea.offsetHeight)
       const maxHeight = Math.max(30, Math.min(400, available - chrome))
       if (composerMinHeight > maxHeight) setComposerMinHeight(maxHeight)
     }
@@ -5615,13 +6059,25 @@ export function ChatView({
     return () => observer.disconnect()
   }, [composerMinHeight])
 
-  // Ask 卡片是这一轮真正的阻塞点。底部动态区有自己的滚动边界，问题刚出现时把它
-  // 送到该边界的底部，确保用户不用先在长日志/任务列表里找卡片才能回答。
+  // Keep the pending question in view when a phone rotates or the composer changes height.
+  // Scrolling through earlier activity by hand releases the bottom pin.
   useLayoutEffect(() => {
     if (!pendingAsk?.id || !visible) return
     const scroll = bottomScrollRef.current
     if (!scroll) return
-    scroll.scrollTop = scroll.scrollHeight
+    let pinned = true
+    const follow = () => { if (pinned) scroll.scrollTop = scroll.scrollHeight }
+    const track = () => { pinned = scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop <= 2 }
+    follow()
+    scroll.addEventListener('scroll', track, { passive: true })
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(follow)
+    observer?.observe(scroll)
+    const card = scroll.querySelector('.chat-ask-card')
+    if (card) observer?.observe(card)
+    return () => {
+      observer?.disconnect()
+      scroll.removeEventListener('scroll', track)
+    }
   }, [pendingAsk?.id, visible])
 
   useEffect(() => {
@@ -5762,58 +6218,29 @@ export function ChatView({
         appendNotice('当前 turn 仍在运行，请完成或停止后再切换')
         return
       }
+      if (picker?.kind === kind) {
+        setPicker(null)
+        textareaRef.current?.focus({ preventScroll: true })
+        return
+      }
       // 选择面板与输入框补全不会同时用
       setCompletion(null)
-      setPickerIndex(0)
-      const titles = { model: '选择模型', variant: '选择推理强度', role: '选择角色' }
-      setPicker({ kind, title: titles[kind] || kind, options: [], loading: true, error: '' })
-      const needsModels = kind === 'model' || kind === 'variant'
-      const request =
-        kind === 'model' || kind === 'variant'
-          ? window.mica.chat.models()
-          : window.mica.chat.roles()
+      const titles = { model: '选择模型', role: '选择角色' }
+      const pending = { kind, title: titles[kind] || kind, options: [], loading: true, error: '' }
+      setPicker(pending)
+      const request = kind === 'model' ? window.mica.chat.models() : window.mica.chat.roles()
       request
         .then((result) => {
-          if (needsModels && result?.ok) rememberModelCatalog(result)
-          if (kind === 'variant' && result?.ok) {
-            // 条目存在但 efforts 为空 = 模型本身没有推理强度可选。这时不能再回落到
-            // 全部五档：界面看起来切了档，实际一条参数都发不出去。
-            const entry = selectedModelEntry(
-              result.models || [], overridesRef.current.get(nodeId)?.model, meta?.model, meta?.providerId
-            )
-            if (entry && Array.isArray(entry.efforts) && entry.efforts.length === 0) {
-              setPicker(null)
-              appendNotice('当前模型不提供推理强度选项')
-              return
-            }
-          }
+          // 模型目录同时喂给浮层里的模型行与底部的档位行：协议判定、档位展示、换模型收敛
+          // override 都读这一份（见 rememberModelCatalog）。
+          if (kind === 'model' && result?.ok) rememberModelCatalog(result)
           setPicker((current) => {
-            if (current?.kind !== kind) return current
+            if (current !== pending) return current
             if (!result?.ok)
               return { ...current, loading: false, error: result?.error || '加载失败' }
-            if (kind === 'variant') {
-              const entry = selectedModelEntry(
-                result.models || [], overridesRef.current.get(nodeId)?.model, meta?.model, meta?.providerId
-              )
-              // 选项就是模型自己声明的档位，原样展示（`max` 不显示成 `xhigh`）；
-              // 已知名字补一句说明，未知名字只显示原名。
-              const options = (entry?.efforts || []).map((level) => ({
-                value: level,
-                detail: EFFORT_LABELS[level] || ''
-              }))
-              return {
-                ...current,
-                loading: false,
-                options
-              }
-            }
             const options =
               kind === 'model'
-                ? (result.models || []).map((item) => ({
-                    value: item.id,
-                    label: item.id,
-                    protocol: item.protocol
-                  }))
+                ? modelOptionRows(result.models)
                 : [
                     { value: 'default', detail: '内置默认系统提示' },
                     ...(result.roles || []).map((role) => {
@@ -5831,7 +6258,7 @@ export function ChatView({
         })
         .catch((error) => {
           setPicker((current) =>
-            current?.kind === kind
+            current === pending
               ? {
                   ...current,
                   loading: false,
@@ -5841,7 +6268,7 @@ export function ChatView({
           )
         })
     },
-    [appendNotice, meta, nodeId, rememberModelCatalog, running]
+    [appendNotice, picker?.kind, rememberModelCatalog, running]
   )
 
   /** 换模型时收起不再适用的档位 override，返回被丢掉的档位（用于提示）。 */
@@ -5863,30 +6290,33 @@ export function ChatView({
       const kind = picker?.kind
       if (!kind) return
       const value = option.value
-      if (kind === 'model' && !canSwitchModelProtocol(value, messages.length)) return
-      applyOverride(kind, value)
-      // 换模型就把上一档的 override 收回来：档位名是模型自己声明的（`xhigh` 和 `max`
-      // 不是一回事），把 A 模型的档位套到 B 模型上，界面说"已切换"、请求里却什么都没发。
-      const droppedVariant = kind === 'model' ? dropUnsupportedVariant(value) : undefined
-      setPicker(null)
-      const title =
-        kind === 'model'
-          ? `模型已设置为 ${value}`
-          : kind === 'variant'
-            ? `推理强度已切换为 ${value}`
-            : value === 'default'
-              ? '已恢复默认角色'
-              : `角色已切换为 ${value}`
-      appendNotice(
-        `${title}（下次对话开始生效）。提示词缓存可能失效，如上下文较大可在 Chat 区域右键选择 Compact`
-      )
-      if (droppedVariant) {
+      if (kind === 'model') {
+        if (!canSwitchModelProtocol(value, messages.length)) return
+        applyOverride('model', value)
+        // 换模型就把上一档的 override 收回来：档位名是模型自己声明的（`xhigh` 和 `max`
+        // 不是一回事），把 A 模型的档位套到 B 模型上，界面说"已切换"、请求里却什么都没发。
+        const droppedVariant = dropUnsupportedVariant(value)
         appendNotice(
-          droppedVariant.hasLevels
-            ? `新模型没有「${droppedVariant.level}」档，推理强度已改回它自己的默认值`
-            : '新模型不提供推理强度选项，这一轮不会发送推理参数'
+          `模型已设置为 ${value}（下次对话开始生效）。提示词缓存可能失效，如上下文较大可在 Chat 区域右键选择 Compact`
         )
+        if (droppedVariant) {
+          appendNotice(
+            droppedVariant.hasLevels
+              ? `新模型没有「${droppedVariant.level}」档，推理强度已改回它自己的默认值`
+              : '新模型不提供推理强度选项，这一轮不会发送推理参数'
+          )
+        }
+        // 浮层不关：底部那行档位已经换成这个模型的，用户紧接着就能在同一处挑一档，
+        // 不用再点第二个按钮。
+        return
       }
+      applyOverride('role', value)
+      setPicker(null)
+      appendNotice(
+        `${
+          value === 'default' ? '已恢复默认角色' : `角色已切换为 ${value}`
+        }（下次对话开始生效）。提示词缓存可能失效，如上下文较大可在 Chat 区域右键选择 Compact`
+      )
       requestAnimationFrame(() => textareaRef.current?.focus())
     },
     [
@@ -5899,7 +6329,22 @@ export function ChatView({
     ]
   )
 
-  const closePicker = useCallback(() => setPicker(null), [])
+  /** 档位行的一次选择：模型已经在浮层里换好了，这里只补上档位并收起浮层。 */
+  const selectEffort = useCallback(
+    (level) => {
+      if (picker?.kind !== 'model' || !level) return
+      applyOverride('variant', level)
+      setPicker(null)
+      appendNotice(`推理强度已切换为 ${level}（下次对话开始生效）`)
+      requestAnimationFrame(() => textareaRef.current?.focus())
+    },
+    [appendNotice, applyOverride, picker?.kind]
+  )
+
+  const closePicker = useCallback((event) => {
+    setPicker(null)
+    if (event?.key === 'Escape') textareaRef.current?.focus({ preventScroll: true })
+  }, [])
 
   const appendCommandResult = useCallback(
     (command, title, detail = '', options = {}) => {
@@ -6287,9 +6732,12 @@ export function ChatView({
       let acceptedIntoQueue = false
       stickToBottomRef.current = true
       setShowJump(false)
+      // 按下发送的这一刻：排队时它只是「排队创建」时间，真正送出时由宿主的
+      // `chat:run-started.startedAt`（或 step_start）校准成语义上的发送时刻。
+      const sentAt = Date.now()
       updateMessages((previous) => [
         ...previous,
-        { id: optimisticId, kind: 'message', role: 'user', text, done: true, queued: queueing }
+        { id: optimisticId, kind: 'message', role: 'user', text, done: true, queued: queueing, sentAt }
       ])
       if (queueing) queuedMessageIdsRef.current.push(optimisticId)
       if (!options.preserveDraft) rememberInput(text)
@@ -6454,14 +6902,16 @@ export function ChatView({
         if (nodeIdRef.current !== targetNodeId) return
         if (!result?.ok) {
           setStopping(false)
-          setRunning(false)
-          setPhase('idle')
+          requestChatResyncRef.current?.()
         }
       })
-      .catch(() => {
-        if (nodeIdRef.current === targetNodeId) setStopping(false)
+      .catch((error) => {
+        if (nodeIdRef.current !== targetNodeId) return
+        setStopping(false)
+        appendNotice(error?.message || '停止请求未送达，请重试', 'warn')
+        requestChatResyncRef.current?.()
       })
-  }, [nodeId, nodeIdRef, restoreRecalledQueue, runKey, stopping])
+  }, [appendNotice, nodeId, nodeIdRef, restoreRecalledQueue, runKey, stopping])
 
   /**
    * 插件要求「把这段放进输入框」：填好、聚焦，**不发送**。
@@ -6723,6 +7173,11 @@ export function ChatView({
     },
     [messages]
   )
+  const promptMessagesRef = useRef([])
+  const promptMessages = useMemo(() => {
+    promptMessagesRef.current = timelineUserMessages(transcriptMessages, promptMessagesRef.current)
+    return promptMessagesRef.current
+  }, [transcriptMessages])
   // 停靠区按轮次留过程：最新一轮摊开（跟着流式长），更早的收成一行，所以一轮
   // 跑完不会连同模型的思考一起消失，也不会被下一轮顶掉。
   const turnLogRounds = useMemo(() => groupActivityRounds(messages), [messages])
@@ -6892,6 +7347,7 @@ export function ChatView({
   // 状态文本与阶段计时都按换算后的 displayPhase（理由见 statusLinePhase）：工具结果回来后
   // 它是 waiting_model 而不是 calling_tool，计时也从那一刻重新起算。
   const displayPhase = statusLinePhase(phase, runningToolNames)
+  const waitingForTurnStart = running && turnRef.current?.startsWith('pending:')
   // 当前工具（working）阶段的实时耗时：取最早 running 工具的 startedAt。
   const activeToolStartedAt = useMemo(() => {
     if (phase !== 'working') return null
@@ -6940,6 +7396,8 @@ export function ChatView({
     activeEffortLevels,
     modelEfforts?.[activeEffortKey]?.defaultEffort
   )
+  // 模型与推理强度是同一个入口：按钮上就是「模型名 + 这一轮真正会发出去的档位」。
+  const modelPickerValue = modelTriggerLabel(activeModel, activeEffortLabel)
   // 插件面板（清单 `desktop.panel`）的开合状态：按钮在状态行里，抽屉在 `.chat-view` 直属
   // 子节点上，两处共享这一份状态。
   // 插件面板：打开的是哪个插件、以及要展开它的哪一块（快捷按钮「频道设置」这类入口）。
@@ -6950,36 +7408,19 @@ export function ChatView({
     setPluginPanelSection('')
   }, [])
   const contextUsage = usageValues(meta?.lastUsage)
-  const contextTokens = contextUsage?.total ?? 0
+  const contextTokens = contextUsage?.total ?? (contextUsage?.input != null ? Number(contextUsage.input) + Number(contextUsage.output || 0) : null)
   const windowSize = meta?.contextWindowSize ?? 0
   const inputTokens = contextUsage?.input ?? 0
-  const cachedTokens = contextUsage?.cached ?? 0
   const hasContext = contextTokens > 0
-  const tokenStr = hasContext ? formatTokens(contextTokens) : ''
-  const metaCachedRate = Number(meta?.cachedRate)
-  const cachedPct = Math.min(
-    100,
-    Math.max(
-      0,
-      Number.isFinite(metaCachedRate)
-        ? Math.round(metaCachedRate * 100)
-        : inputTokens > 0
-          ? Math.round((cachedTokens / inputTokens) * 100)
-          : 0
-    )
-  )
+  const cacheRatio = meta?.cachedRate ?? (inputTokens > 0 && contextUsage?.cached != null ? contextUsage.cached / inputTokens : null)
+  const cachedPct = cacheRatio != null && Number.isFinite(Number(cacheRatio))
+    ? Math.min(100, Math.max(0, Math.round(cacheRatio * 100))) : null
   const hasContextWindow = hasContext && windowSize > 0
   const contextPct = hasContextWindow
     ? Math.min(100, Math.max(0, Math.round((contextTokens / windowSize) * 100)))
     : 0
   const tokenClass = hasContext ? TOKEN_LEVEL_CLASS[levelFor(contextTokens, TOKEN_THRESHOLDS)] : ''
   const ctxClass = hasContextWindow ? RATIO_LEVEL_CLASS[levelFor(contextPct, RATIO_THRESHOLDS)] : ''
-  const statusMetaTitle = modelSummaryTitle({
-    ...meta,
-    model: activeModel || null,
-    effort: activeEffortLabel === 'none' || activeEffortLabel === '—' ? null : activeEffortLabel,
-    role: activeRole
-  })
   const closeContextMenu = useCallback(() => setContextMenu(null), [])
   // 选中对话里的文字时浮出「引用 / 复制」条。这条浮层的状态**只跟选区走**：
   // 选区还在就显示（滚动、改窗口大小都重算位置，跟着选区跑），选区没了才收起。
@@ -7060,7 +7501,10 @@ export function ChatView({
     (event) => {
       event.preventDefault()
       setPicker(null)
+      const messageId = event.target?.closest?.('[data-message-id]')?.dataset.messageId
+      const row = messageId && messagesRef.current.find((item) => String(item.id) === messageId)
       setContextMenu({
+        quote: row?.text ? { role: row.role, text: row.text } : null,
         x: event.clientX,
         y: event.clientY,
         hasSession: Boolean(sessionIdRef.current),
@@ -7121,6 +7565,10 @@ export function ChatView({
   const runContextMenuAction = useCallback(
     async (action) => {
       setContextMenu(null)
+      if (action === 'quote-message' && contextMenu?.quote) {
+        quoteMessage(contextMenu.quote)
+        return
+      }
       // 插件提供的那几项：转发给这条会话的常驻 host（插件就在那个进程里），结果里的
       // `copyText` 在页面写剪贴板。和侧栏会话行共用同一个执行器，行为不会分叉。
       const pluginMenu = parseSessionMenuAction(action)
@@ -7206,6 +7654,8 @@ export function ChatView({
     },
     [
       appendNotice,
+      contextMenu,
+      quoteMessage,
       onResumeSessionRef,
       onSessionRenamedRef,
       onShareSessionRef,
@@ -7267,38 +7717,14 @@ export function ChatView({
     }
   }, [])
 
-  // 这条对话的定时循环：按 nodeId 认领（草稿会话还没有 sessionId，而循环在草稿上也能启动，
-  // 启动即触发第一轮、那一轮才创建会话）。
-  const activeLoop = useMemo(() => loopForNode(loops, nodeId), [loops, nodeId])
-  // 定时任务的两个状态：这一轮正在跑（徽标与侧栏都显示「运行中」），或在等下一次触发。
-  const loopRunning = Boolean(activeLoop) && running
-  // 挂着定时任务时输入框整体走提示色（与 CLI 的 loop prompt 同款），一眼看出这条会话在
-  // 按间隔自动发送；颜色只跟「有没有循环」有关，不随倒计时每秒变化。
-  const loopTone = activeLoop ? 'chat-composer-loop' : ''
-  // 输入框行首标记（与 CLI 的 prompt 同款）：非默认角色时在标记前显示角色名。
-  // 内容与 tooltip 在「可点 / 只读」两种形态之间共用，只有外层元素不同——分享范围里
-  // 角色是分享者的会话配置（服务端也锁着），所以只留展示、不给切换入口。
-  const promptMarkText = `当前角色：${activeRole}${
-    activeLoop ? ` · 定时任务：每 ${formatLoopInterval(activeLoop.intervalMs)}` : ''
-  }`
-  const promptMarkContent = (
-    <>
-      {activeRole !== 'default' && <span className="chat-prompt-role">{activeRole}</span>}
-      <span className="chat-prompt-caret" aria-hidden="true">
-        {/* 排队态用图标而不是 ↳ 字形：行首字号是 18px 粗体，那个字形比旁边的正文
-            大一截，看起来像挂了个箭头。图标跟着 .chat-prompt-caret 走自己的尺寸。 */}
-        {queueReady ? <IconCornerDownRight size={13} stroke={1.8} /> : activeLoop ? '⏰' : '›'}
-      </span>
-    </>
-  )
-
+  const lastRunNotice = statusLineLastRun(lastRun)
   const statusLine = (
     <div className="chat-status-line">
       <div className="chat-status-primary">
         {running ? (
           <>
             <IconLoader2 size={11} className="animate-spin" />
-            {retryInfo ? (
+            {retryInfo && !stopping ? (
               <span className="chat-status-retry">{retryStatusLabel(retryInfo)}</span>
             ) : (
               <span>{statusLabel(displayPhase, runningToolNames)}</span>
@@ -7313,61 +7739,19 @@ export function ChatView({
             <IconLoader2 size={11} className="animate-spin" />
             <span>正在另一个进程里运行</span>
           </>
-        ) : lastRun ? (
-          <span className={`chat-status-last-run chat-status-${lastRun.state}`}>
-            {lastRun.state === 'completed' ? 'completed' : 'error'}
-            {lastRun.durationMs > 0 && (
-              <span className="chat-status-elapsed"> {formatLogElapsed(lastRun.durationMs)}</span>
+        ) : lastRunNotice ? (
+          // 完成的一轮把「已完成 · 耗时」交给对话里那条脚注，状态行只在没有正文可挂、
+          // 失败或中断时才说话（判定见 statusLineLastRun）
+          <span className={`chat-status-last-run chat-status-${lastRunNotice.state}`}>
+            {lastRunNotice.label}
+            {lastRunNotice.elapsed && (
+              <span className="chat-status-elapsed"> {lastRunNotice.elapsed}</span>
             )}
           </span>
         ) : null}
       </div>
-      <div className="chat-status-meta" title={statusMetaTitle}>
-        {activeModel && (
-          <span className="chat-status-model-group">
-            <span
-              className="chat-status-model"
-              role="button"
-              tabIndex={0}
-              title={`切换模型 · ${activeModel}`}
-              data-popover-trigger="picker"
-              onClick={() => openPicker('model')}
-            >
-              {activeModel}
-            </span>
-            <span className="chat-status-sep">_</span>
-            <span
-              className="chat-status-model"
-              role="button"
-              tabIndex={0}
-              title="切换推理强度"
-              data-popover-trigger="picker"
-              onClick={() => openPicker('variant')}
-            >
-              {activeEffortLabel}
-            </span>
-          </span>
-        )}
-        {hasContext && (
-          <span
-            className="chat-status-context-trigger"
-            role="button"
-            tabIndex={0}
-            title="点击查看上下文使用详情"
-            onClick={() => setContextDetail(true)}
-          >
-            <span className={`chat-status-tokens ${tokenClass}`}>{tokenStr}</span>
-            <span className="chat-status-cached"> (cached {cachedPct}%, </span>
-            {hasContextWindow ? (
-              <span className={`chat-status-ctx ${ctxClass}`}>ctx {contextPct}%</span>
-            ) : (
-              <span className="chat-status-cached" title="当前会话尚未提供上下文窗口大小">
-                ctx —
-              </span>
-            )}
-            <span className="chat-status-cached">)</span>
-          </span>
-        )}
+      <div className="chat-status-meta">
+        {input.length > 4000 && <span>{input.length.toLocaleString()} 字符</span>}
         {running && <RunElapsedLabel runStartedAt={runStartedAt} visible={visible} />}
       </div>
     </div>
@@ -7402,6 +7786,14 @@ export function ChatView({
           source: resolveChatPath(path, cwdRef.current),
           alt: String(path).split(/[\\/]/).filter(Boolean).pop() || text || '图片'
         }),
+      // 已发送消息的缩略图与输入框上方的附件缩略图共用同一个预览弹窗；这里多留一个
+      // 不按 cwd 解析的入口：远程地址（`https://…/a.png`）交给 resolveChatPath 会被
+      // 拼成 `<cwd>/https://…`，本地相对路径才需要按 cwd 解析。
+      previewImage: (source, alt) =>
+        setImagePreview({
+          source: REMOTE_IMAGE_SOURCE.test(source) ? source : resolveChatPath(source, cwdRef.current),
+          alt
+        }),
       reveal: (path) => revealPathInFinder(resolveChatPath(path, cwdRef.current))
     }),
     [revealPathInFinder, transcriptOpenFile]
@@ -7425,37 +7817,48 @@ export function ChatView({
     list.scrollTo({ top: target.top, behavior: 'smooth' })
   }, [])
 
+  const jumpToPrompt = useCallback((row) => {
+    const list = listRef.current
+    if (!list || !list.contains(row)) return
+    stickToBottomRef.current = false
+    list.scrollTop += row.getBoundingClientRect().top - list.getBoundingClientRect().top
+    scrollStateRef.current = { top: list.scrollTop, stick: false }
+  }, [])
+
   // Composer input and task clocks don't change the transcript. Keep the element list as well
   // as MessageRow's memo stable, so those updates don't walk/reconcile the whole history.
   const transcriptRows = useMemo(
-    () => transcriptMessages.map((message) => (
-      <MessageRow
-        key={message.id}
-        message={message}
-        onOpenFile={transcriptOpenFile}
-        onCommandAction={handleCommandAction}
-        edit={messageEdit?.id === message.id ? {
-          text: messageEdit.text,
-          busy: running,
-          canSubmit: canSubmitMessageEdit({ running, text: messageEdit.text })
-        } : null}
-        onEditStart={startMessageEdit}
-        onEditChange={changeMessageEdit}
-        onEditCancel={cancelMessageEdit}
-        onEditSubmit={submitMessageEdit}
-        onQuote={quoteMessage}
-      />
-    )),
+    () => {
+      const lastReply = transcriptMessages.findLast((item) => item.role === 'assistant' && item.kind === 'message')
+      return transcriptMessages.map((message) => (
+        <MessageRow
+          key={message.id}
+          message={message}
+          onOpenFile={transcriptOpenFile}
+          onCommandAction={handleCommandAction}
+          edit={messageEdit?.id === message.id ? {
+            text: messageEdit.text,
+            busy: running,
+            canSubmit: canSubmitMessageEdit({ running, text: messageEdit.text })
+          } : null}
+          onEditStart={startMessageEdit}
+          onEditChange={changeMessageEdit}
+          onEditCancel={cancelMessageEdit}
+          onEditSubmit={submitMessageEdit}
+          latestReply={message === lastReply}
+        />
+      ))
+    },
     [
       transcriptMessages, transcriptOpenFile, handleCommandAction, messageEdit, running,
-      startMessageEdit, changeMessageEdit, cancelMessageEdit, submitMessageEdit, quoteMessage
+      startMessageEdit, changeMessageEdit, cancelMessageEdit, submitMessageEdit
     ]
   )
 
   return (
     <ChatPathContext.Provider value={pathActions}>
       <div
-        className={`chat-view no-drag ${visible ? 'flex' : 'hidden'}`}
+        className={`chat-view main-chat no-drag ${visible ? 'flex' : 'hidden'}`}
         // 性能探针（`perf-probe.js`）按它把采样归到具体会话：嵌在 DOM 里比让探针去问
         // 状态更省事，也不需要在页面里维护第二份「当前会话」。
         data-perf-session={visible && node?.sessionId ? node.sessionId : undefined}
@@ -7465,7 +7868,8 @@ export function ChatView({
         onContextMenu={openChatContextMenu}
         {...longPressHandlers(openChatContextMenu)}
       >
-        <div className="chat-conversation-layout">
+        <div className={`chat-conversation-layout${showEmpty ? ' chat-start' : ''}`}>
+        <div className="chat-transcript-pane">
         <div
           ref={listRef}
           className="chat-scroll"
@@ -7499,9 +7903,14 @@ export function ChatView({
                 {historyPageError && <span>{historyPageError}</span>}
               </div>
             )}
-            {showEmpty && <WelcomeHint cwd={cwd} />}
             {transcriptRows}
           </div>
+        </div>
+        {visible && historyLoaded && (promptMessages.length >= 2 || loadedHistoryPage?.nextBefore) && (
+          <ChatPromptTimeline key={nodeId} prompts={promptMessages} listRef={listRef} onJump={jumpToPrompt}
+            hasOlder={Boolean(loadedHistoryPage?.nextBefore)} loadingOlder={loadingEarlier}
+            historyError={historyPageError} onLoadOlder={loadEarlierHistory} />
+        )}
         </div>
 
         {findOpen && loadedHistoryPage?.nextBefore && (
@@ -7525,12 +7934,36 @@ export function ChatView({
         {/* 输入条本身固定在最底下；日志、任务与 Ask 卡片统一放进上面的可滚动区。
             这些区域再长也只能挤压自己的滚动视口，不能把真正的输入框推出聊天区域。 */}
         <div ref={composerDockRef} className="chat-bottom-dock">
+          {showEmpty && <h2 className="chat-start-title">今天想做点什么？</h2>}
+          {showJump && (
+            <div className="chat-jump">
+              <ArcoAction
+                type="button"
+                onClick={() => jumpConversation('previous')}
+                disabled={!canPrevConversation}
+                title="跳到上一轮对话"
+                aria-label="上一个对话"
+              >
+                <IconArrowUp size={13} /> 上一个对话
+              </ArcoAction>
+              <ArcoAction
+                type="button"
+                onClick={() => jumpConversation('next')}
+                title="跳到下一轮对话，已经在最后一轮时回到最新消息"
+                aria-label="下一个对话"
+              >
+                <IconArrowDown size={13} /> 下一个对话
+              </ArcoAction>
+            </div>
+          )}
           <div ref={bottomScrollRef} className="chat-bottom-scroll">
             {/* 回合日志仍在对话滚动区外，但与其它底部状态一起共享可滚动的剩余空间。 */}
             <TurnLogDock
               rounds={turnLogRounds}
               now={Date.now()}
               running={running}
+              waiting={Boolean(pendingAsk)}
+              liveTurnKey={activityTurnId}
               onOpenActivity={openActivityDetail}
               interrupted={todoInterrupted}
             />
@@ -7563,20 +7996,6 @@ export function ChatView({
             recallingId={recallingQueueId}
             running={running}
           />
-          <AskDock
-            ask={pendingAsk}
-            submitting={askSubmitting}
-            onSubmit={submitAsk}
-            onCancel={cancelAsk}
-            onActivity={updateAskActivity}
-          />
-          <ComposerImageStrip
-            text={input}
-            pending={imagePastePending}
-            uploads={Object.values(attachmentUploads)}
-            onPreview={(source, alt) => setImagePreview({ source, alt })}
-          />
-          <ComposerQuoteStrip text={input} onRemove={removeQuoteFromComposer} />
           {settingsSection && (
             <Suspense fallback={<DialogLoading onClose={() => setSettingsSection(null)} />}>
               <SessionSettingsDialog
@@ -7590,20 +8009,6 @@ export function ChatView({
                   setPluginPanelOpen(id)
                   setPluginPanelSection('')
                   setSettingsSection(null)
-                }}
-                loopProps={{
-                  loop: activeLoop,
-                  running: loopRunning,
-                  draft: input,
-                  onStart: handleLoopStart,
-                  onSetInterval: (intervalMs) =>
-                    activeLoop && window.mica.loops.setInterval(nodeId, intervalMs).catch(() => {}),
-                  onSetTask: (task) =>
-                    activeLoop && window.mica.loops.setTask(nodeId, task).catch(() => {}),
-                  onPause: () => window.mica.loops.setStatus(nodeId, 'paused').catch(() => {}),
-                  onResume: () => window.mica.loops.setStatus(nodeId, 'active').catch(() => {}),
-                  onFireNow: () => window.mica.loops.fireNow(nodeId).catch(() => {}),
-                  onStop: () => window.mica.loops.stop(nodeId).catch(() => {})
                 }}
                 onClose={() => setSettingsSection(null)}
               />
@@ -7634,31 +8039,35 @@ export function ChatView({
               onOpenReviewRef.current?.(review)
             }}
           />
+          <AskDock
+            ask={pendingAsk}
+            visible={visible}
+            submitting={askSubmitting}
+            onSubmit={submitAsk}
+            onCancel={cancelAsk}
+            onActivity={updateAskActivity}
+          />
           </div>
           <div className="chat-composer-dock">
-          {showJump && (
-            <div className="chat-jump">
+          {(workspaceActions || showEmpty) && (
+            <div className="chat-workspace-toolbar" role="group" aria-label="对话上下文">
+              {workspaceActions}
               <ArcoAction
-                type="button"
-                onClick={() => jumpConversation('previous')}
-                disabled={!canPrevConversation}
-                title="跳到上一轮对话"
-                aria-label="上一个对话"
+                className="chat-context-action" aria-label="引用文件" title="引用文件（@）"
+                onClick={() => startContextCompletion('@')}
               >
-                <IconArrowUp size={13} /> 上一个对话
+                <IconAt size={15} /><span>引用文件</span>
               </ArcoAction>
               <ArcoAction
-                type="button"
-                onClick={() => jumpConversation('next')}
-                title="跳到下一轮对话，已经在最后一轮时回到最新消息"
-                aria-label="下一个对话"
+                className="chat-context-action" aria-label="选择能力" title="选择能力（/）"
+                onClick={() => startContextCompletion('/')}
               >
-                <IconArrowDown size={13} /> 下一个对话
+                <IconPuzzle size={15} /><span>选择能力</span>
               </ArcoAction>
             </div>
           )}
           <div
-            className={`chat-composer ${running ? 'chat-composer-running' : ''} ${queueReady ? 'chat-composer-queue' : ''} ${loopTone}`}
+            className={`chat-composer ${running ? 'chat-composer-running' : ''} ${queueReady ? 'chat-composer-queue' : ''}`}
             style={
               composerMinHeight != null
                 ? {
@@ -7677,42 +8086,27 @@ export function ChatView({
             >
               <IconDots size={14} stroke={1.6} />
             </button>
-            {/* 边框右上角只留一条标签：定时循环徽标优先（它描述的是常驻状态，与 CLI 一致），
-                排队提示只在没有循环时出现。 */}
-            {activeLoop ? (
-              <LoopBadge loop={activeLoop} running={loopRunning} visible={visible} />
-            ) : queueReady ? (
+            {queueReady ? (
               <span className="chat-composer-frame-label">
-                Enter/Tab 在下一个工具调用迭代后发送
+                本次工具调用结束后发送
               </span>
             ) : null}
-            <ArcoAction
-              type="button"
-              className={`chat-prompt-mark ${activeLoop ? 'is-loop' : ''}`}
-              title={`${promptMarkText}（点击切换）`}
-              aria-label="切换角色"
-              data-popover-trigger="picker"
-              onClick={() => openPicker('role')}
-            >
-              {promptMarkContent}
-            </ArcoAction>
             {picker && (
               <SelectPalette
                 kind={picker.kind}
                 title={picker.title}
                 options={picker.options || []}
-                activeIndex={Math.min(pickerIndex, Math.max(0, (picker.options?.length || 1) - 1))}
-                onActiveIndex={setPickerIndex}
+                key={picker.kind}
                 onSelect={selectPickerOption}
                 selectedValue={
-                  (overridesRef.current.get(nodeId) || {})[picker.kind] ||
-                  (picker.kind === 'variant'
-                    ? activeEffortLabel
-                    : picker.kind === 'role'
-                      ? meta?.role || 'default'
-                      : activeModel) ||
-                  ''
+                  picker.kind === 'role'
+                    ? (overridesRef.current.get(nodeId) || {}).role || meta?.role || 'default'
+                    : activeModel || ''
                 }
+                // 档位行只属于模型入口：列表跟着当前模型（选完新模型立刻换成它自己的档位）。
+                efforts={picker.kind === 'model' ? activeEffortLevels : undefined}
+                effortValue={picker.kind === 'model' ? activeEffortLabel : undefined}
+                onSelectEffort={selectEffort}
                 loading={picker.loading}
                 error={picker.error}
                 onClose={closePicker}
@@ -7738,22 +8132,6 @@ export function ChatView({
                 )}
               />
             )}
-            {/* 图片入口声明支持的格式，让系统相册尽可能提供可读取的照片；
-              通用附件入口仍可选择任意文件。 */}
-            <input
-              ref={photoInputRef}
-              type="file"
-              accept="image/png,image/jpeg,image/webp,image/gif"
-              multiple
-              className="sr-only"
-              aria-hidden="true"
-              tabIndex={-1}
-              onChange={(event) => {
-                const files = Array.from(event.target.files || [])
-                event.target.value = ''
-                void attachFiles(files, { imagesOnly: true })
-              }}
-            />
             <input
               ref={attachInputRef}
               type="file"
@@ -7768,10 +8146,19 @@ export function ChatView({
                 void attachFiles(files)
               }}
             />
+            <div className="chat-composer-attachments">
+              <ComposerImageStrip
+                text={input}
+                pending={imagePastePending}
+                uploads={Object.values(attachmentUploads)}
+                onPreview={(source, alt) => setImagePreview({ source, alt })}
+              />
+              <ComposerQuoteStrip text={input} onRemove={removeQuoteFromComposer} />
+            </div>
             <ChatComposer
               value={input}
               placeholder={
-                running ? '消息会在下一个工具调用迭代后发送' : 'Type something and press Enter...'
+                running ? '消息会在下一个工具调用迭代后发送' : showEmpty ? '描述你想做的事…' : '继续对话…'
               }
               textareaRef={textareaRef}
               onFocus={handleComposerFocus}
@@ -7833,34 +8220,6 @@ export function ChatView({
                     return
                   }
                 }
-                if (picker) {
-                  const options = picker.options || []
-                  if (event.key === 'ArrowDown') {
-                    event.preventDefault()
-                    if (options.length) setPickerIndex((value) => (value + 1) % options.length)
-                    return
-                  }
-                  if (event.key === 'ArrowUp') {
-                    event.preventDefault()
-                    if (options.length) {
-                      setPickerIndex((value) => (value - 1 + options.length) % options.length)
-                    }
-                    return
-                  }
-                  if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-                    event.preventDefault()
-                    if (options.length) {
-                      selectPickerOption(options[Math.min(pickerIndex, options.length - 1)])
-                    }
-                    return
-                  }
-                  if (event.key === 'Escape') {
-                    event.preventDefault()
-                    setPicker(null)
-                    return
-                  }
-                  return
-                }
                 if (
                   event.key === 'ArrowLeft' &&
                   event.shiftKey &&
@@ -7915,180 +8274,180 @@ export function ChatView({
               }}
             />
             <div className="chat-composer-actions">
-              <PluginComposerControls
-                session={{ id: nodeId, sessionId: node?.sessionId || null, cwd }}
-                visible={pageVisible}
-                isMobile={isMobile}
-                appendText={appendComposerText}
-                onOpenPluginSettings={onOpenPluginSettings}
-              />
-              {/* 附件、定时任务、SSH、耗时以前是几个常驻图标，把输入框右侧挤满；
-                  现在收进一个「+」：悬停展开（触屏点击也能开），菜单项写全名字，
-                  比几个只有 tooltip 的图标好认。 */}
-              <div
-                className="chat-composer-more"
-                onMouseEnter={() => {
-                  if (moreHoverTimer.current) clearTimeout(moreHoverTimer.current)
-                  moreHoverTimer.current = setTimeout(() => {
-                    moreHoverTimer.current = null
-                    setMoreOpen(true)
-                  }, 140)
-                }}
-                onMouseLeave={() => {
-                  if (moreHoverTimer.current) clearTimeout(moreHoverTimer.current)
-                  // 收菜单留一点宽限：容器只有按钮那么大，指针斜着从「+」移向菜单时会
-                  // 短暂离开容器，立刻收会让人看着菜单凭空消失。
-                  moreHoverTimer.current = setTimeout(() => {
-                    moreHoverTimer.current = null
-                    setMoreOpen(false)
-                  }, 180)
-                }}
-              >
-                <ArcoAction
-                  type="button"
-                  iconOnly
-                  className={`chat-composer-more-trigger${moreOpen ? ' is-active' : ''}`}
-                  title="更多：附件、定时任务、SSH"
-                  aria-label="更多"
-                  aria-haspopup="menu"
-                  aria-expanded={moreOpen}
-                  onClick={() => {
-                    if (moreHoverTimer.current) {
-                      clearTimeout(moreHoverTimer.current)
+              <div className="composer-input-tools">
+                <PluginComposerControls
+                  session={{ id: nodeId, sessionId: node?.sessionId || null, cwd }}
+                  visible={pageVisible}
+                  isMobile={isMobile}
+                  appendText={appendComposerText}
+                  onOpenPluginSettings={onOpenPluginSettings}
+                />
+                <div
+                  className="chat-composer-more"
+                  onMouseEnter={() => {
+                    if (moreHoverTimer.current) clearTimeout(moreHoverTimer.current)
+                    moreHoverTimer.current = setTimeout(() => {
                       moreHoverTimer.current = null
-                    }
-                    setMoreOpen((value) => !value)
+                      setMoreOpen(true)
+                    }, 140)
+                  }}
+                  onMouseLeave={() => {
+                    if (moreHoverTimer.current) clearTimeout(moreHoverTimer.current)
+                    // 收菜单留一点宽限：容器只有按钮那么大，指针斜着从「+」移向菜单时会
+                    // 短暂离开容器，立刻收会让人看着菜单凭空消失。
+                    moreHoverTimer.current = setTimeout(() => {
+                      moreHoverTimer.current = null
+                      setMoreOpen(false)
+                    }, 180)
                   }}
                 >
-                  <IconPlus size={13} />
-                </ArcoAction>
-                {moreOpen ? (
-                  <div className="chat-composer-more-menu" role="menu">
-                    <ArcoAction
-                      type="button"
-                      role="menuitem"
-                      className="mica-arco-row"
-                      onClick={() => {
-                        setMoreOpen(false)
-                        photoInputRef.current?.click()
-                      }}
-                    >
-                      <IconPhoto size={13} />
-                      <span>添加图片</span>
-                    </ArcoAction>
-                    <ArcoAction
-                      type="button"
-                      role="menuitem"
-                      className="mica-arco-row"
-                      onClick={() => {
-                        setMoreOpen(false)
-                        attachInputRef.current?.click()
-                      }}
-                    >
-                      <IconPaperclip size={13} />
-                      <span>添加附件</span>
-                    </ArcoAction>
-                    <ArcoAction
-                      type="button"
-                      role="menuitem"
-                      className="mica-arco-row"
-                      onClick={() => {
-                        setMoreOpen(false)
-                        setSettingsSection('loop')
-                      }}
-                    >
-                      <IconClock size={13} />
-                      <span>定时任务</span>
-                    </ArcoAction>
-                    {/* 插件面板的入口在这里也要有：输入框上方那排胶囊只在插件给了快捷按钮
-                        时才出现，而「配置」这类常见用途不一定需要一个常驻按钮。入口来自清单
-                        （`desktop.panel`），宿主不认识任何具体插件。 */}
-                    {pluginPanels.map((panel) => (
+                  <ArcoAction
+                    type="button"
+                    iconOnly
+                    className={`chat-composer-more-trigger${moreOpen ? ' is-active' : ''}`}
+                    title="添加附件或使用插件"
+                    aria-label="更多"
+                    aria-haspopup="menu"
+                    aria-expanded={moreOpen}
+                    onClick={() => {
+                      if (moreHoverTimer.current) {
+                        clearTimeout(moreHoverTimer.current)
+                        moreHoverTimer.current = null
+                      }
+                      setMoreOpen((value) => !value)
+                    }}
+                  >
+                    <IconPlus size={13} />
+                  </ArcoAction>
+                  {moreOpen ? (
+                    <div className="chat-composer-more-menu" role="menu">
                       <ArcoAction
-                        key={`panel-${panel.id}`}
                         type="button"
                         role="menuitem"
                         className="mica-arco-row"
                         onClick={() => {
                           setMoreOpen(false)
-                          // 入口自己就是一个动作时不打开抽屉（「手机访问」只弹二维码）。
-                          if (panel.openAction) {
-                            void runPanelEntryAction(panel)
-                            return
-                          }
-                          setPluginPanelOpen(panel.id)
-                          setPluginPanelSection('')
+                          attachInputRef.current?.click()
                         }}
                       >
-                        {/* 图标来自插件清单：所有面板都画同一个插头时，「手机访问」和
-                            「SSH」在菜单里就只剩文字能区分。 */}
-                        <PluginIcon name={panel.icon} size={13} />
-                        <span>{panel.label}</span>
+                        <IconPaperclip size={13} />
+                        <span>添加附件</span>
                       </ArcoAction>
-                    ))}
-                  </div>
-                ) : null}
+                      {/* 插件面板的入口在这里也要有：输入框上方那排胶囊只在插件给了快捷按钮
+                          时才出现，而「配置」这类常见用途不一定需要一个常驻按钮。入口来自清单
+                          （`desktop.panel`），宿主不认识任何具体插件。 */}
+                      {pluginPanels.filter((panel) => panel.menu !== false).map((panel) => (
+                        <ArcoAction
+                          key={`panel-${panel.id}`}
+                          type="button"
+                          role="menuitem"
+                          className="mica-arco-row"
+                          onClick={() => {
+                            setMoreOpen(false)
+                            // 入口自己就是一个动作时不打开抽屉（「手机访问」只弹二维码）。
+                            if (panel.openAction) {
+                              void runPanelEntryAction(panel)
+                              return
+                            }
+                            setPluginPanelOpen(panel.id)
+                            setPluginPanelSection('')
+                          }}
+                        >
+                          {/* 图标来自插件清单：所有面板都画同一个插头时，「手机访问」和
+                              「SSH」在菜单里就只剩文字能区分。 */}
+                          <PluginIcon name={panel.icon} size={13} />
+                          <span>{panel.label}</span>
+                        </ArcoAction>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+                <span className="composer-divider" aria-hidden="true" />
+                <ComposerPicker
+                  label="切换角色"
+                  value={activeRole === 'default' ? '默认角色' : activeRole}
+                  icon={<IconRobot size={15} aria-hidden="true" />}
+                  active={picker?.kind === 'role'}
+                  onClick={() => openPicker('role')}
+                />
               </div>
-              {/* 超长输入才显示字数。空 span 也会占一个 gap，留着会把动作入口和右边
-                  拉开两倍的行距（动作区靠 gap 排布，没有 margin 可以抵消）。 */}
-              {input.length > 4000 && <span>{input.length.toLocaleString()}</span>}
-              {/* 电脑上用 Enter 发送，发送/排队按钮只在移动端保留（触屏没有回车键）。
-                  「停止生成」与运行态无关，两端都要有。 */}
-              {running ? (
-                <>
-                  {isMobile && queueReady && (
-                    <ArcoAction
-                      type="button"
-                      iconOnly
-                      className="chat-composer-queue-send"
-                      title="加入发送队列"
-                      aria-label="加入发送队列"
-                      onClick={send}
-                    >
-                      <IconSend size={13} />
-                    </ArcoAction>
-                  )}
-                  <ArcoAction
-                    type="button"
-                    iconOnly
-                    className="chat-composer-stop"
-                    title="停止生成"
-                    aria-label="停止生成"
-                    onClick={stop}
-                  >
-                    {stopping ? (
-                      <IconLoader2 size={13} className="animate-spin" />
-                    ) : (
-                      <IconSquareFilled size={12} />
-                    )}
-                  </ArcoAction>
-                </>
-              ) : isMobile && input.trim() ? (
+              <div className="composer-execute-tools">
+                {/* 模型与推理强度是同一个入口：点一次就同时看到「现在用的是哪个模型」与
+                    「这一轮会发哪一档」，档位在浮层底部挑（不再单独占一个按钮）。 */}
+                <ComposerPicker
+                  label="切换模型与推理强度"
+                  value={modelPickerValue}
+                  fallback="选择模型"
+                  hint={activeModel}
+                  active={picker?.kind === 'model'}
+                  onClick={() => openPicker('model')}
+                />
+                <ChatContextUsage
+                  key={nodeId}
+                  sessionId={node?.sessionId || sessionIdRef.current}
+                  usedTokens={contextTokens}
+                  windowSize={windowSize}
+                  cachedPct={cachedPct}
+                  tokenClass={tokenClass}
+                  ctxClass={ctxClass}
+                  onOpenDetail={sessionIdRef.current ? () => setContextDetail(true) : undefined}
+                />
                 <ArcoAction
                   type="button"
                   iconOnly
-                  title={remoteRunning ? '该会话正在另一个进程里运行' : '发送'}
-                  aria-label="发送"
-                  disabled={!input.trim() || remoteRunning}
-                  onClick={send}
+                  className={`chat-composer-capabilities${settingsSection ? ' is-active' : ''}`}
+                  title="会话设置（只影响当前会话）"
+                  aria-label="会话设置"
+                  aria-haspopup="dialog"
+                  aria-expanded={Boolean(settingsSection)}
+                  onClick={() => setSettingsSection((current) => (current ? null : 'capabilities'))}
                 >
-                  <IconSend size={13} />
+                  <IconAdjustments size={13} />
                 </ArcoAction>
-              ) : null}
-              {/* 会话设置固定排在动作区最右：它是常驻入口，不该跟着运行态（停止/发送）
-                  在两端浮动。 */}
-              <ArcoAction
-                type="button"
-                iconOnly
-                className={`chat-composer-capabilities${settingsSection ? ' is-active' : ''}`}
-                title="会话设置：能力、自动压缩、定时任务（只影响当前会话）"
-                aria-label="会话设置"
-                aria-haspopup="dialog"
-                aria-expanded={Boolean(settingsSection)}
-                onClick={() => setSettingsSection((current) => (current ? null : 'capabilities'))}
-              >
-                <IconAdjustments size={13} />
-              </ArcoAction>
+                {running ? (
+                  <>
+                    {queueReady && (
+                      <ArcoAction
+                        type="button"
+                        iconOnly
+                        className="chat-composer-queue-send"
+                        title="加入发送队列"
+                        aria-label="加入发送队列"
+                        onClick={() => send(null, { queueMode: 'after_iteration' })}
+                      >
+                        <IconListDetails size={16} />
+                      </ArcoAction>
+                    )}
+                    <ArcoAction
+                      type="button"
+                      iconOnly
+                      className="chat-composer-stop"
+                      title={waitingForTurnStart ? '正在建立会话' : '停止生成'}
+                      aria-label="停止生成"
+                      disabled={waitingForTurnStart || stopping}
+                      onClick={stop}
+                    >
+                      {stopping ? (
+                        <IconLoader2 size={13} className="animate-spin" />
+                      ) : (
+                        <IconSquareFilled size={12} />
+                      )}
+                    </ArcoAction>
+                  </>
+                ) : (
+                  <ArcoAction
+                    type="button"
+                    iconOnly
+                    className="composer-submit"
+                    title={remoteRunning ? '该会话正在另一个进程里运行' : '发送（Enter）'}
+                    aria-label="发送"
+                    disabled={!input.trim() || remoteRunning}
+                    onClick={send}
+                  >
+                    <IconArrowUp size={17} stroke={2} />
+                  </ArcoAction>
+                )}
+              </div>
             </div>
           </div>
           {imagePreview && (
@@ -8186,10 +8545,7 @@ export function ChatView({
               setSelectionBar(null)
             }}
             onCopy={() => {
-              navigator.clipboard?.writeText?.(selectionBar.text)?.then?.(
-                () => setSelectionCopied(true),
-                () => undefined
-              )
+              void copyText(selectionBar.text).then(setSelectionCopied)
             }}
           />
         )}

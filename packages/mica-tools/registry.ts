@@ -81,7 +81,6 @@ export type ToolParameterEntry = {
  */
 const TOOL_FAMILY_LABELS: Record<string, string> = {
   session: '会话自治',
-  loop: '定时循环',
   background_tasks: '后台任务',
 };
 

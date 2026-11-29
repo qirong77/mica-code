@@ -101,6 +101,27 @@ describe('real pi SDK over HTTP SSE', () => {
       }
     },
   );
+
+  it('keeps the real response timing on the message and its projection', async () => {
+    const wire = await server((response) => chat(response, false));
+    const client = new PiModelClient({
+      model: 'gpt-4.1',
+      provider: { id: 'wire-timing', protocol: 'openai_chat_completions', api_base: wire.url },
+      apiKey: 'local-test-key',
+      systemPrompt: 'wire system',
+      tools: false,
+    });
+    await expect(client.query('hello')).resolves.toBe('after');
+    const assistant = client.messages.find((m): m is AssistantMessage => m.role === 'assistant');
+    // pi times the stream it saw start: `timestamp` is the request start and
+    // `durationMs` the monotonic length of the response. Without the second
+    // value a finish time cannot be stated at all.
+    expect(typeof assistant?.durationMs).toBe('number');
+    const projected = client.toConversationMessages().find((row) => row.role === 'assistant') as
+      | { finishedAt?: number }
+      | undefined;
+    expect(projected?.finishedAt).toBe((assistant?.timestamp ?? 0) + (assistant?.durationMs ?? 0));
+  });
 });
 
 type Captured = { path: string; body: Record<string, unknown> };

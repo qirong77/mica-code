@@ -22,8 +22,15 @@ export type AgentConversationMessage =
       content: string | AgentContentBlockParam[];
       usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
       stop_reason?: 'end_turn' | 'tool_use' | 'max_tokens' | 'error';
+      /** Unix ms when this reply finished. Absent when the provider record had no timing. */
+      finishedAt?: number;
     }
-  | { role: 'user'; content: string | AgentContentBlockParam[] };
+  | {
+      role: 'user';
+      content: string | AgentContentBlockParam[];
+      /** Unix ms when the user message was created. Absent for records without one. */
+      sentAt?: number;
+    };
 
 export type AgentContentPartMapper = (
   part: Record<string, unknown>,

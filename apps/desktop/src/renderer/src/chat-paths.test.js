@@ -170,6 +170,18 @@ describe('image references', () => {
     expect(findImageReferences(text).map((item) => item.source)).toEqual(['a.png'])
   })
 
+  it('shows a saved image with spaces in the host path in the draft and the transcript', () => {
+    const source = '/Users/lee/Library/Application Support/Mica Preview/images/example.png'
+    const ref = `[Image](${source})`
+    expect(findImageReferences(ref)).toEqual([{ alt: 'Image', source }])
+    expect(splitTextByImages(`before ${ref} after`)).toEqual([
+      { type: 'text', text: 'before ' },
+      { type: 'image', alt: 'Image', source },
+      { type: 'text', text: ' after' }
+    ])
+    expect(findImageReferences(`![截图](${source} "预览")`)).toEqual([{ alt: '截图', source }])
+  })
+
   it('returns nothing for text without references', () => {
     expect(findImageReferences('')).toEqual([])
     expect(findImageReferences('看看 /Users/a/b.ts')).toEqual([])

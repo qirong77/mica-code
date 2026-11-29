@@ -14,7 +14,6 @@ import {
   setupCommandRename,
   setupCommandResume,
   setupFileMention,
-  setupLoop,
   setupMcp,
   setupMessageQueue,
   setupMicaCodeAppNotify,
@@ -57,7 +56,6 @@ function builtinCommandFilePlugins(): MicaPlugin[] {
     createBuiltinCommandFilePlugin('new', setupCommandNew),
     createBuiltinCommandFilePlugin('rename', setupCommandRename),
     createBuiltinCommandFilePlugin('resume', setupCommandResume),
-    createBuiltinCommandFilePlugin('loop', setupLoop),
   ];
 }
 

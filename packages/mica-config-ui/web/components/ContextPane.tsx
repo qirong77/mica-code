@@ -5,7 +5,7 @@ import {
   CONTEXT_KIND_ORDER,
   OVERHEAD_LABEL,
   bodyOverInputNote,
-  contextBarSegments,
+  contextSourceRows,
   contextItemCounts,
   contextToolSchemaSummary,
   contextItemSubtitle,
@@ -65,17 +65,21 @@ export function ContextPane({ sessionId, refreshToken }: { sessionId: string; re
     };
   }, [sessionId, refreshToken]);
 
+  const sources = useMemo(() => {
+    if (!analysis) return null;
+    const total = contextTotalTokens(analysis);
+    return { total, rows: contextSourceRows(analysis, total) };
+  }, [analysis]);
   if (loading && !analysis) return <div className="session-loading">正在分析上下文…</div>;
   if (error && !analysis) return <div className="ui-alert">{error}</div>;
-  if (!analysis) return null;
-
-  const total = contextTotalTokens(analysis);
+  if (!analysis || !sources) return null;
+  const { total, rows } = sources;
 
   return (
     <div className="context-pane">
-      <ContextOverview analysis={analysis} total={total} />
+      <ContextOverview analysis={analysis} total={total} rows={rows} />
       <ContextToolSchemaSection analysis={analysis} />
-      <ContextCategoryTable analysis={analysis} total={total} />
+      <ContextCategoryTable analysis={analysis} rows={rows} />
       <ContextEstimateNote analysis={analysis} />
       <ContextItemList items={analysis.items} total={total} />
       <ContextTurnList analysis={analysis} activeTurn={activeTurn} onOpenTurn={setActiveTurn} />
@@ -84,31 +88,32 @@ export function ContextPane({ sessionId, refreshToken }: { sessionId: string; re
   );
 }
 
-function ContextOverview({ analysis, total }: { analysis: ConfigWebContextAnalysis; total: number }) {
-  const segments = contextBarSegments(analysis);
+type ContextSourceRows = ReturnType<typeof contextSourceRows>;
+
+function ContextOverview({ analysis, total, rows }: { analysis: ConfigWebContextAnalysis; total: number; rows: ContextSourceRows }) {
   const staleNote = staleReferenceNote(analysis);
   const bodyNote = bodyOverInputNote(analysis);
   return (
     <section className="context-overview simple-card">
-      {segments.length > 0 && total > 0 ? (
+      {rows.length > 0 && total > 0 ? (
         <>
           <div className="context-stacked-bar" role="img" aria-label="上下文占用构成">
-            {segments.map((segment) => (
+            {rows.map((segment) => (
               <span
                 key={segment.key}
                 className={`context-seg ${contextKindClass(segment.kind)}`}
                 style={{ flexGrow: Math.max(segment.tokens, 1), flexBasis: 0 }}
-                title={`${segment.label} · ~${formatTokens(segment.tokens)} tokens · ${formatShare(segment.tokens, total)}`}
+                title={`${segment.label} · ~${formatTokens(segment.tokens)} tokens · ${segment.shareLabel}`}
               />
             ))}
           </div>
           <div className="context-legend">
-            {segments.map((segment) => (
+            {rows.map((segment) => (
               <span key={segment.key}>
                 <i className={`context-dot ${contextKindClass(segment.kind)}`} />
                 {segment.label}
                 <em>{formatTokens(segment.tokens)}</em>
-                <small>{formatShare(segment.tokens, total)}</small>
+                <small>{segment.shareLabel}</small>
               </span>
             ))}
           </div>
@@ -203,11 +208,8 @@ function ContextToolSchemaSection({ analysis }: { analysis: ConfigWebContextAnal
   );
 }
 
-function ContextCategoryTable({ analysis, total }: { analysis: ConfigWebContextAnalysis; total: number }) {
-  const rows = analysis.categories;
-  const overhead = analysis.overheadTokens;
-  if (rows.length === 0 && overhead <= 0) return null;
-  const maxTokens = Math.max(1, ...rows.map((row) => row.tokens), overhead);
+function ContextCategoryTable({ analysis, rows }: { analysis: ConfigWebContextAnalysis; rows: ContextSourceRows }) {
+  if (!rows.length) return null;
   const overheadNoteText = overheadNote(analysis);
 
   return (
@@ -231,39 +233,22 @@ function ContextCategoryTable({ analysis, total }: { analysis: ConfigWebContextA
         </thead>
         <tbody>
           {rows.map((row) => (
-            <tr key={row.kind}>
+            <tr key={row.key}>
               <td>
-                <span className={`context-badge ${contextKindClass(row.kind)}`}>{CONTEXT_KIND_LABELS[row.kind]}</span>
+                <span className={`context-badge ${contextKindClass(row.kind)}`}>{row.label}</span>
               </td>
-              <td className="is-num muted-text">{row.count}</td>
+              <td className="is-num muted-text">{row.count ?? '—'}</td>
               <td className="is-num">{row.tokens.toLocaleString()}</td>
               <td>
                 <span className="context-share">
-                  <span className="context-share-track">
-                    <i className={contextKindClass(row.kind)} style={{ width: `${(row.tokens / maxTokens) * 100}%` }} />
+                  <span className="context-share-track" aria-hidden="true">
+                    <i className={contextKindClass(row.kind)} style={{ width: `${row.sharePct}%` }} />
                   </span>
-                  <em>{formatShare(row.tokens, total)}</em>
+                  <em>{row.shareLabel}</em>
                 </span>
               </td>
             </tr>
           ))}
-          {overhead > 0 ? (
-            <tr>
-              <td>
-                <span className="context-badge context-kind-overhead">{OVERHEAD_LABEL}</span>
-              </td>
-              <td className="is-num muted-text">—</td>
-              <td className="is-num">{overhead.toLocaleString()}</td>
-              <td>
-                <span className="context-share">
-                  <span className="context-share-track">
-                    <i className="context-kind-overhead" style={{ width: `${(overhead / maxTokens) * 100}%` }} />
-                  </span>
-                  <em>{formatShare(overhead, total)}</em>
-                </span>
-              </td>
-            </tr>
-          ) : null}
         </tbody>
       </table>
       {overheadNoteText ? <p className="context-note context-note-warn">{overheadNoteText}</p> : null}

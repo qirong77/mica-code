@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
-import { IconAdjustments, IconClock, IconPuzzle } from '@tabler/icons-react'
+import { IconAdjustments, IconPuzzle } from '@tabler/icons-react'
 // 设置页的同一批控件：会话级开关与默认值表单必须是同一套 UI，不在两端各写一份
 import {
   CapabilityList,
@@ -9,16 +9,14 @@ import {
   capabilityToggleNames
 } from '@mica-config-ui/web'
 import { ModalShell } from './chat-modal'
-import { LoopPanel } from './LoopPanel'
 import { PluginSettingsPanel, usePluginSessionSettings } from './SessionPluginSettings'
 import { countPluginOverrides, pickActivePlugin } from './sessionPluginNav'
 
 /**
- * 输入框旁的「会话设置」弹窗：会话能力 / 定时任务 / 插件三块。
+ * 输入框旁的「会话设置」弹窗：会话能力 / 插件两块。
  *
- * 三块都属于**当前会话**，不是应用级设置——同一应用里另一条会话照旧按默认值走。
- * 能力默认值在设置页的 Capabilities、定时任务在 CLI `/loop` 里（定时任务本身也只挂在
- * 当前会话上）。插件一节按清单渲染：只有插件把设置项标成 `perSession`，它才会出现，
+ * 两块都属于**当前会话**，不是应用级设置——同一应用里另一条会话照旧按默认值走。
+ * 能力默认值在设置页的 Capabilities。插件一节按清单渲染：只有插件把设置项标成 `perSession`，它才会出现，
  * 因此自动压缩的阈值这类「每条会话可以不一样」的配置由插件自己声明，内核不认识它。
  * 那几个插件是**左侧导航的子项**（挂在「插件」下面），内容区只画选中的那一个。
  *
@@ -28,7 +26,6 @@ import { countPluginOverrides, pickActivePlugin } from './sessionPluginNav'
 
 const SECTIONS = [
   { id: 'capabilities', label: '会话能力', icon: IconAdjustments },
-  { id: 'loop', label: '定时任务', icon: IconClock },
   { id: 'plugins', label: '插件', icon: IconPuzzle }
 ]
 
@@ -81,7 +78,6 @@ function SessionSettingsContent({
   running,
   section,
   setSection,
-  loopProps = null,
   /** 打开插件面板：设置弹窗先关掉，再交给对话区去收起/展开右侧抽屉。 */
   onOpenPluginPanel,
   onClose
@@ -262,7 +258,6 @@ function SessionSettingsContent({
                 <span className="session-settings-nav-meta">
                   {sectionMeta(entry.id, {
                     catalog,
-                    loopProps,
                     totalCount,
                     disabledCount,
                     pluginCount: pluginSettings.plugins?.length ?? null
@@ -346,8 +341,6 @@ function SessionSettingsContent({
               <p className="capability-note">正在加载…</p>
             )
           ) : null}
-
-          {section === 'loop' ? <LoopPanel {...loopProps} /> : null}
 
           {section === 'plugins' ? (
             <PluginSettingsPanel
@@ -444,13 +437,11 @@ function CapabilityDetail({ detail, item, enabled, running, onToggle, onClose })
   )
 }
 
-function sectionMeta(id, { catalog, loopProps, totalCount, disabledCount, pluginCount }) {
+function sectionMeta(id, { catalog, totalCount, disabledCount, pluginCount }) {
   if (id === 'capabilities') return catalog ? `${totalCount - disabledCount}/${totalCount}` : ''
   // 插件一节按需加载：没读到之前留空，读到之后是插件数（0 也照实显示）。
   if (id === 'plugins') return pluginCount === null ? '' : `${pluginCount}`
-  const loop = loopProps?.loop
-  if (!loop) return '未设置'
-  return loop.status === 'active' ? '运行中' : '已暂停'
+  return ''
 }
 
 function listItems(catalog, kind) {

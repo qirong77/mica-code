@@ -54,7 +54,8 @@ export function isImagePath(value) {
  * 唯一实现：输入框上方的附件缩略图（还没发出去）与消息里的图片（已经发出去）都读它，
  * 两处不能各写一份正则——用户上传的图片在会话里就是以这个文本形式存下来的。
  */
-const IMAGE_REFERENCE = /!?(?:\[([^\]]*)\])\(([^)\s]+)(?:\s+"[^"]*")?\)/g
+// The host writes absolute paths verbatim, including spaces in directories such as Application Support.
+const IMAGE_REFERENCE = /!?\[([^\]\n]*)\]\(((?:~?\/|[A-Za-z]:[\\/])[^)"\r\n]*?|[^)\s]+)(?:[ \t]+"[^"\r\n]*")?\)/g
 
 /**
  * 这个引用到底是不是图片。
@@ -88,9 +89,10 @@ export function findImageReferences(text) {
 /**
  * 把文本切成「图片引用」与「其余文本」，供消息体把图片引用渲染成链接文本。
  *
- * 用户上传的图片在会话里就是一段 `[Image](~/.mica/images/xxx.svg)` 文本：对话区不内联
- * 渲染图片（见 ChatView 的 ImageLink），切成片段才能在去掉 `[Image](...)` 包装后
- * 只留下可点的路径链接。
+ * 用户上传的图片在会话里就是一段 `[Image](~/.mica/images/xxx.svg)` 文本：已发送的用户
+ * 消息会把它们单独抽成一行缩略图（见 ChatView 的 UserMessageImages 与下面的
+ * splitUserMessageImages），助手正文、引用块等区域仍然只留一个可点的路径链接
+ * （见 ChatView 的 ImageLink），切成片段才能在去掉 `[Image](...)` 包装后只留下链接。
  * 没有图片时返回单个文本片段，调用方据此保持原有渲染路径不变。
  */
 export function splitTextByImages(text) {
@@ -108,6 +110,179 @@ export function splitTextByImages(text) {
   }
   if (lastIndex < value.length) segments.push({ type: 'text', text: value.slice(lastIndex) })
   return segments
+}
+
+/**
+ * 说的是同一张图的占位符：provider 侧写 `[Image]`，桌面侧的历史投影写 `[图片]`，
+ * 读取失败与压缩各留一段 `[image omitted: …]` / `[image omitted during compact]`，
+ * 历史上真实出现过的一串是：
+ *
+ *     [Image](/…/Application Support/x.png) [image omitted: ENOENT: …]
+ *
+ *     [Image]
+ *
+ * 缩略图已经把这张图显示出来了（读不到时缩略图自己退化成「图片已不可用」），这些
+ * 占位符再进气泡就是同一张图的第三、第四种写法。`[Image not available]` 不是这里
+ * 的东西——它不跟在任何引用后面，留着是那段历史唯一的痕迹。
+ */
+const IMAGE_PLACEHOLDER = /\[(?:图片|Image|image omitted[^\]]*)\]/
+
+/** 一个引用后面可以跟一串占位符，中间允许空一两个换行（历史投影会把它们挤到别处）。 */
+const IMAGE_COMPANION_RUN = new RegExp(
+  `(?:[ \\t]*(?:\\n[ \\t]*){0,2}${IMAGE_PLACEHOLDER.source})+`,
+  'y'
+)
+
+/** 单独占一行的一串占位符（多个图片块的兜底文本会被历史投影并到末尾一行）。 */
+const IMAGE_PLACEHOLDER_LINE = new RegExp(`^(?:${IMAGE_PLACEHOLDER.source}[ \\t]*)+$`)
+
+function companionEnd(value, from) {
+  const pattern = new RegExp(IMAGE_COMPANION_RUN.source, 'y')
+  pattern.lastIndex = from
+  const match = pattern.exec(value)
+  return match ? from + match[0].length : from
+}
+
+/**
+ * 这个地址是不是可以当缩略图加载的图片。
+ *
+ * `!` 前缀是显式 markdown 图片，不看扩展名（`![图](https://host/image?id=1)`）；
+ * 其余按扩展名认，远程地址的 `?rev=1` 之类的查询串先剥掉再看。
+ */
+function isImageTarget(source, explicit = false) {
+  const value = String(source || '').trim()
+  if (!value) return false
+  if (explicit || /^data:image\//i.test(value)) return true
+  return isImagePath(value.split(/[?#]/)[0])
+}
+
+/**
+ * 整行只有一个本地图片路径（用户把路径单独贴成一行）。
+ *
+ * 散文里的 `/tmp/a.png` 不在此列：那仍然由 PathText 渲染成可点路径，不该把一句话
+ * 拆成一张缩略图加半句话。
+ */
+function bareLocalImageSource(line) {
+  const value = String(line ?? '').trim()
+  if (!/^(?:~?\/|[A-Za-z]:[\\/])/.test(value)) return ''
+  return isImagePath(value) ? value : ''
+}
+
+/**
+ * 抽走一段引用时真正删掉的区间。
+ *
+ * 整行只有这张图，就连同那一行一起去掉（再顺带吃掉紧邻的一个空行，抽走一行不会留下
+ * 双倍空行）；否则只收拾引用与前后文字之间的那一道空白：后面有空格就吃掉后面的，
+ * 后面直接是换行/文字时吃掉前面的——别把「看[Image](…)这个」粘成「看这个」。
+ *
+ * 只动被抽走的那一段和它两侧的空档，正文里原有的缩进、代码块与手打的多个空格一个
+ * 都不碰。
+ */
+function removalRange(value, from, to) {
+  const lineStart = value.lastIndexOf('\n', from - 1) + 1
+  const lineBreak = value.indexOf('\n', to)
+  const lineEnd = lineBreak === -1 ? value.length : lineBreak
+  if (!value.slice(lineStart, from).trim() && !value.slice(to, lineEnd).trim()) {
+    let end = lineBreak === -1 ? value.length : lineBreak + 1
+    if (value[end] === '\n') end += 1
+    return [lineStart, end]
+  }
+  let end = to
+  while (end < value.length && (value[end] === ' ' || value[end] === '\t')) end += 1
+  if (end > to) return [from, end]
+  let start = from
+  while (start > 0 && (value[start - 1] === ' ' || value[start - 1] === '\t')) start -= 1
+  return [start, end]
+}
+
+/**
+ * 一条已发送的用户消息里的图片行：把图片从正文里抽出来，正文只留文字。
+ *
+ * 会话里的用户消息有这几种形状，全部要认：
+ *
+ * - `[Image](~/.mica/images/x.png)`：自己刚发的，路径可能来自 `Application Support` 这种
+ *   带空格的目录；
+ * - `[Image](路径) [image omitted: ENOENT: …]\n\n[Image]`：重新载入历史后的原文（读取
+ *   失败 + 图片块的兜底文本）；
+ * - `![图](https://host/a.png)` / `![图](https://host/image?id=1)`：显式 markdown 图片；
+ * - 行文里直接贴的 `https://host/a.png?rev=1`（判定范围与可点链接共用 findAutolinks，
+ *   非图片地址与尾部标点原样留着）。
+ *
+ * 只做解析，不改任何原文——编辑重发与复制仍然用消息原文（见 messageEditText /
+ * MessageCopy）。返回 `{ images, text }`：`images` 按出现顺序（同一地址只留一次），
+ * `text` 是抠掉图片之后的气泡正文；全是图片时 `text` 是空串，调用方据此不画空气泡。
+ */
+export function splitUserMessageImages(text) {
+  const value = String(text ?? '')
+  const spans = []
+  const images = []
+  const overlaps = (from, to) => spans.some(([start, end]) => from < end && to > start)
+  if (value) {
+    const pattern = new RegExp(IMAGE_REFERENCE.source, 'g')
+    let match
+    while ((match = pattern.exec(value))) {
+      // `!` 开头的引用是作者明确写的图片，没有扩展名也算
+      if (!isImageTarget(match[2], value[match.index] === '!')) continue
+      images.push({ alt: match[1] || '', source: match[2], start: match.index })
+      spans.push([match.index, companionEnd(value, pattern.lastIndex)])
+    }
+    // 行文里直接贴的图片地址：范围与「可点链接」共用一份实现，图片之外的文件与
+    // 句尾标点都留在正文里
+    for (const link of findAutolinks(value)) {
+      if (overlaps(link.start, link.end) || !isImageTarget(link.url)) continue
+      images.push({ alt: '', source: link.url, start: link.start })
+      spans.push([link.start, link.end])
+    }
+    let lineStart = 0
+    for (const line of value.split('\n')) {
+      const start = lineStart
+      lineStart += line.length + 1
+      const source = bareLocalImageSource(line)
+      if (!source) continue
+      const at = start + line.indexOf(source)
+      if (overlaps(at, at + source.length)) continue
+      images.push({ alt: '', source, start: at })
+      spans.push([at, at + source.length])
+    }
+    // 和引用分家的占位符：只在「这条消息确实带图」且它自己占满一行时才清掉，
+    // 免得把正文里手打的「[图片]」也删了
+    if (images.length) {
+      let offset = 0
+      for (const line of value.split('\n')) {
+        const start = offset
+        offset += line.length + 1
+        if (!IMAGE_PLACEHOLDER_LINE.test(line.trim())) continue
+        const at = start + line.indexOf(line.trim())
+        if (overlaps(at, at + line.trim().length)) continue
+        spans.push([at, at + line.trim().length])
+      }
+    }
+  }
+  if (!images.length) return { images: [], text: value }
+  const unique = []
+  for (const image of images) {
+    if (unique.some((item) => item.source === image.source)) continue
+    unique.push(image)
+  }
+  unique.sort((left, right) => left.start - right.start)
+  spans.sort((left, right) => left[0] - right[0])
+  const ranges = spans.map(([from, to]) => removalRange(value, from, to))
+  let body = ''
+  let cursor = 0
+  for (const [from, to] of ranges) {
+    if (from < cursor) {
+      cursor = Math.max(cursor, to)
+      continue
+    }
+    if (from > cursor) body += value.slice(cursor, from)
+    cursor = to
+  }
+  body += value.slice(cursor)
+  return {
+    images: unique.map(({ alt, source }) => ({ alt, source })),
+    // 边界上多出来的空行与空格（引用正好在首尾）去掉；正文里的缩进与多个空格不动
+    text: body.replace(/^\n+/, '').replace(/\s+$/, '')
+  }
 }
 
 /**

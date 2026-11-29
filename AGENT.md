@@ -31,7 +31,7 @@
 | `agent/storage.md`      | 配置、会话快照字段、索引、turn lock、任何持久化形态                                               |
 | `agent/headless.md`     | `mica app-server`、Codex 协议与 `mica/*` 通知、headless turn                                      |
 | `agent/plugins.md`      | 插件系统与能力面、清单驱动的界面、命令、工具、MCP、skills、数据迁移                               |
-| `agent/agents.md`       | 子代理、压缩、定时循环、运行观察                                                                  |
+| `agent/agents.md`       | 子代理、压缩、运行观察                                                                            |
 | `agent/desktop.md`      | 桌面端三层边界、对话与输入、统计、文件 / Git / 侧栏、受控浏览器与终端、日志与性能                |
 | `agent/ui.md`           | Ink 组件、配置页、共享控件、主题、移动端与界面审查清单                                            |
 | `agent/build.md`        | 构建与发布命令、测试项目、验证尺度、对外文档                                                      |

@@ -46,6 +46,6 @@
     }
   ],
   "desktop": {
-    "panel": { "label": "Subagent" }
+    "panel": { "label": "Subagent", "menu": false }
   }
 }

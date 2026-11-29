@@ -15,14 +15,34 @@ export const CONVERSATION_ANCHOR_TOLERANCE = 8
 export function conversationAnchorIndex(
   tops,
   scrollTop,
-  tolerance = CONVERSATION_ANCHOR_TOLERANCE
+  tolerance = CONVERSATION_ANCHOR_TOLERANCE,
+  readTop = (top) => top
 ) {
-  let anchor = -1
-  for (let index = 0; index < tops.length; index += 1) {
-    if (tops[index] > scrollTop + tolerance) break
-    anchor = index
+  // DOM callers only measure the rows probed by the search, even in a long history.
+  let start = 0
+  let end = tops.length
+  while (start < end) {
+    const middle = Math.floor((start + end) / 2)
+    if (readTop(tops[middle]) <= scrollTop + tolerance) start = middle + 1
+    else end = middle
   }
-  return anchor
+  return start - 1
+}
+
+/** Keep the rail's message identities stable across assistant text and tool deltas. */
+export function timelineUserMessages(transcript, previous) {
+  const next = transcript.filter((row) => row.role === 'user' && row.kind === 'message' && !row.queued && !row.compactNote)
+  if (previous && previous.length === next.length && next.every((row, index) => row === previous[index])) return previous
+  return next
+}
+
+/** VS Code's gutter uses 4px dots, 4px gaps, 8px vertical padding and a 12px edge inset. */
+export function timelineDotIndices(count, height) {
+  const space = height - 2 * (12 + 8)
+  const fits = count <= 50 && count * 8 - 4 <= space
+  const limit = height > 0 && !fits ? Math.max(2, Math.floor((space - 8) / 8)) : 50
+  const dots = Math.min(count, 50, limit)
+  return Array.from({ length: dots }, (_, index) => dots === count ? index : Math.round(index * (count - 1) / (dots - 1)))
 }
 
 /** 上方还有对话（能往上跳）吗。只看前两条也成立：锚点大于 0 ⟺ 第二条已滚到顶部。 */

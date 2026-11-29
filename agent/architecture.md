@@ -28,7 +28,7 @@
 | `mica-commands`               | 通用命令机制                                                            |
 | `mica-builtin-commands`       | 产品命令、运行期插件、启动扩展                                          |
 | `mica-skills` / `mica-plugin` | skills 扫描解析缓存 / 插件机制与能力面                                  |
-| `mica-common`                 | 跨端纯逻辑（loop 参数、引用、消息定位、自动链接、能力开关等） |
+| `mica-common`                 | 跨端纯逻辑（引用、消息定位、自动链接、能力开关等）          |
 | `mica-pty`                    | PTY 驱动与 Node helper；native binding 只在 Node 子进程加载             |
 | `mica-web-shared`             | desktop renderer 与运行时共享的展示、状态、搜索、地址约定               |
 | `mica-file-mentions`          | CLI / desktop 共用的文件补全触发、扫描、排序、插入                      |

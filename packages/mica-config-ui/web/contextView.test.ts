@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   contextBarSegments,
+  contextSourceRows,
   contextItemSubtitle,
   contextToolSchemaSummary,
   contextItemTitle,
@@ -106,6 +107,21 @@ describe('contextBarSegments', () => {
 });
 
 describe('formatShare / formatTokens', () => {
+  it('uses the total estimated input for every source bar, including the largest one', () => {
+    const rows = contextSourceRows(analysis({
+      lastInputTokens: 200,
+      messageTokens: 120,
+      overheadTokens: 80,
+      categories: [
+        { kind: 'tool_result', count: 2, chars: 320, tokens: 80 },
+        { kind: 'user', count: 1, chars: 160, tokens: 40 },
+      ],
+    }));
+    expect(rows.map(({ key, count, sharePct, shareLabel }) => [key, count, sharePct, shareLabel])).toEqual([
+      ['tool_result', 2, 40, '40%'], ['overhead', null, 40, '40%'], ['user', 1, 20, '20%'],
+    ]);
+  });
+
   it('never shows a non-zero share as 0%', () => {
     expect(formatShare(1, 100_000)).toBe('<0.1%');
     expect(formatShare(0, 100)).toBe('0%');
