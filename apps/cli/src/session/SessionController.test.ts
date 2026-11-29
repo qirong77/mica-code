@@ -2035,3 +2035,43 @@ describe('SessionController', () => {
     expect(controller.getConversationMessages()).toEqual([{ role: 'user', content: '刚打的字' }]);
   });
 });
+
+describe('会话的机器来源', () => {
+  it('新会话写下本机机器 id，已有来源的会话原样保留', async () => {
+    const { SessionController } = await import('./SessionController.js');
+    const { readMachineIdentity } = await import('@packages/mica-config/index.js');
+    let disk: PersistedSession | null = null;
+    const controller = new SessionController({
+      agent: {
+        getSnapshot: () => baseSnapshot,
+        loadSnapshot: vi.fn(),
+        reloadConfig: vi.fn(),
+        toConversationMessages: () => [{ role: 'user', content: 'work' }],
+      },
+      store: {
+        list: () => [],
+        listRecent: () => [],
+        delete: () => false,
+        load: () => disk,
+        save: (value) => {
+          disk = value;
+        },
+      },
+      config: { apply: () => undefined },
+      ui: { restore: vi.fn() },
+    });
+
+    // 第一次保存：磁盘上还没有这条会话，应该补上当前机器。
+    expect(controller.saveCurrent({ allowEmpty: true })).toBe(true);
+    const machine = readMachineIdentity();
+    expect(machine).not.toBeNull();
+    expect((disk as unknown as PersistedSession).originMachineId).toBe(machine!.id);
+
+    // 已经是别的机器写下的会话：保存时不能被本机覆盖，否则同步会把两台机器的
+    // 会话归属改写成同一个，之后谁也说不清哪条是哪台写的。
+    const otherMachine = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+    disk = { ...(disk as unknown as PersistedSession), originMachineId: otherMachine };
+    expect(controller.saveCurrent({ allowEmpty: true })).toBe(true);
+    expect((disk as unknown as PersistedSession).originMachineId).toBe(otherMachine);
+  });
+});

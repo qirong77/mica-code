@@ -7,7 +7,7 @@ import {
 } from '@packages/mica-agent/index.js';
 import type { MicaUiCommandStatus, MicaUiConversationMessage, MicaUiTextBlock } from '@packages/mica-ui/index.js';
 import { AgentRuntime, type AgentRuntimeSnapshot } from '../agent/AgentRuntime.js';
-import { isProviderEnabled, micaConfig, providerSupportsModel } from '@packages/mica-config/index.js';
+import { ensureMachineIdentity, isProviderEnabled, micaConfig, providerSupportsModel } from '@packages/mica-config/index.js';
 import {
   micaSession,
   takeLastSerializedSession,
@@ -267,6 +267,17 @@ export class SessionController {
     return resolveParentField(existing ? existing.parentSessionId : this.currentParentSessionId);
   }
 
+  /**
+   * 会话的创建机器：已有值原样保留（包括从别的电脑同步来的），没有才补当前机器。
+   *
+   * 补在这里而不是同步层：早在配置同步之前写下的会话也该有归属，否则第一次同步
+   * 时整批老会话都会被当成「来源不明」。
+   */
+  private originMachineFieldFor(existing: PersistedSession | null | undefined): { originMachineId?: string } {
+    if (existing?.originMachineId) return { originMachineId: existing.originMachineId };
+    return { originMachineId: localMachineId() };
+  }
+
   saveCurrent(
     options: {
       allowEmpty?: boolean;
@@ -351,6 +362,7 @@ export class SessionController {
       updatedAt: existing?.updatedAt ?? now,
       cwd: process.cwd(),
       ...this.parentFieldFor(existing),
+      ...this.originMachineFieldFor(existing),
       turnState: this.currentTurnState,
       ...(this.currentAwaitingInput ? { awaitingInput: this.currentAwaitingInput } : {}),
       snapshot: {
@@ -428,6 +440,7 @@ export class SessionController {
       updatedAt: now,
       cwd: process.cwd(),
       ...this.parentFieldFor(existing),
+      ...this.originMachineFieldFor(existing),
       turnState: existing?.turnState ?? this.currentTurnState,
       // 改名不该顺手把「在等你选」抹掉：它描述的那一轮还在跑。
       ...(this.currentAwaitingInput ? { awaitingInput: this.currentAwaitingInput } : {}),
@@ -727,8 +740,8 @@ function matchingSessionSignature(left: PersistedSession, right: PersistedSessio
   )
     return null;
 
-  const comparableLeft = stripDerivedContextWindow(left);
-  const comparableRight = stripDerivedContextWindow(right);
+  const comparableLeft = stripComparableFields(left);
+  const comparableRight = stripComparableFields(right);
   // Parsed sessions and runtime snapshots use different sets of optional keys.
   // Ignore undefined keys at these two schema levels, just as JSON does. Native
   // structural equality avoids allocating full JSON strings in the common no-op
@@ -765,6 +778,19 @@ function jsonValuesEqual(left: unknown, right: unknown): boolean {
 function stripDerivedContextWindow(session: PersistedSession): PersistedSession {
   if (session.snapshot.contextWindowSize === undefined) return session;
   return { ...session, snapshot: { ...session.snapshot, contextWindowSize: undefined } };
+}
+
+/**
+ * 比「内容有没有变」时要去掉的字段。
+ *
+ * 机器来源是**补写**而不是变更：老会话第一次带上它不该被算成内容变了。否则每条
+ * 早于本字段的会话都会在下次打开时被静默重写一次——revision 涨、mtime 变、云同步
+ * 又要多传一遍整份会话。真正的保存（这一轮确实有新内容）仍然会把它写进文件。
+ */
+function stripComparableFields(session: PersistedSession): PersistedSession {
+  const stripped = stripDerivedContextWindow(session);
+  if (stripped.originMachineId === undefined) return stripped;
+  return { ...stripped, originMachineId: undefined };
 }
 
 function sessionSignature(session: PersistedSession): string {
@@ -855,6 +881,16 @@ function resolveDisplayUsage(
   const occurredAt = lastUsage?.occurredAt;
   if (!occurredAt) return existing;
   return existing.compactedAt > occurredAt ? existing : undefined;
+}
+
+/**
+ * 本机机器 id。一个进程里只解析一次：`machine.json` 在运行期不会变，而每保存一次
+ * 会话都读一次文件没有必要。
+ */
+let cachedLocalMachineId: string | null = null;
+function localMachineId(): string {
+  cachedLocalMachineId ??= ensureMachineIdentity().id;
+  return cachedLocalMachineId;
 }
 
 function toPersistedSnapshot(

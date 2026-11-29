@@ -46,8 +46,8 @@ bun run test -- packages/mica-agent/providers/piModelClient.test.ts
 | ----------------------------------- | ---------------------------------------------------------------------------------- |
 | `npm run build`                     | 并行构建并安装 CLI、构建 Electron 外壳/renderer、构建 Web 运行时                   |
 | `npm run build:server`              | 只构建 `out/server/index.mjs`                                                      |
-| `npm run build:app`                 | 完整构建、打包本机 `.app` 并执行本机快速签名（`--dir` 可运行包，不是正式自更新包） |
-| `npm run pack:app`                  | 将现有产物打包为应用目录，跳过 electron-builder 签名（不保证 `app-update.yml`）    |
+| `npm run build:app`                 | 完整构建、打包本机 `.app` 并执行本机快速签名（`--dir` 可运行包）                   |
+| `npm run pack:app`                  | 将现有产物打包为应用目录，跳过 electron-builder 签名                               |
 | `npm run sign:app`                  | 对现有 `.app` 执行本机签名；无证书时跳过                                           |
 | `npm run build:mac`                 | 完整构建并生成 macOS 发布包                                                        |
 | `npm run build:win` / `build:linux` | 构建对应平台发布包                                                                 |
@@ -55,7 +55,7 @@ bun run test -- packages/mica-agent/providers/piModelClient.test.ts
 
 `build` 会调用根目录的 `bun run build`，默认更新 `~/.local/lib/mica` 与 `~/.local/bin/mica`。保留发布版时使用根 README 中的独立安装目录。构建锁、macOS 签名与跨平台条件只在 [agent/build.md](../../agent/build.md) 维护。
 
-发布与自动更新目前只覆盖 **Linux x64 AppImage**：workflow 不构建也不发布 macOS 包，`build:mac` 只用于本机打包。macOS 自动更新需要 Developer ID 正式签名，自签与 adhoc 都不适合分发，原因与恢复步骤见 [`docs/desktop-auto-update.md`](../../docs/desktop-auto-update.md)。
+桌面端不提供应用内自动更新，CI 也不发布桌面安装包；`build:mac` / `build:linux` 只用于本机打包。
 
 独立 Web 工作区需要已有的 renderer 和 server 产物：
 

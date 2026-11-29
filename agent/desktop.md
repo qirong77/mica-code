@@ -45,7 +45,6 @@
 - `package.json` 的 `dependencies` 只放主进程/运行时真正 require 的包；renderer 依赖全部归 `devDependencies`。
 - `electron.vite.config.mjs` 的 `resolve.dedupe: ['react', 'react-dom']` 不能删。
 - `tablerIconDeepImports()` 只影响 build，新增图标无需同步清单。
-- 更新入口在 `AppUpdateAction`，安装状态机在 `main/app-update.js`；窗口集合是 `Set`，授权复用 `isClientSenderAllowed`（主框架 / origin）并额外限制本机页面。可安装能力不仅看 `app.isPackaged`，还看发布架构、`Resources/app-update.yml` 与 Linux AppImage 环境；本机 `--dir` 包不当正式安装器，新提交提示不等于有平台包。**桌面发布目标只有 Linux x64 AppImage**，`darwin` 直接返回「暂未发布」（系统安装器只认 Developer ID，自签 / adhoc 都不可分发），Windows、Linux arm64 也要明确说明原因而不是等到 404。`status` 与定时检查不能覆盖已下载 / 下载中状态。安装前由主进程读 `/api/update/activity` 和原生窗口、页面未保存状态，空闲后确认、确认后再检查；忙或未知时拒绝，不强杀、不预约自动重启。活动判据复用 `chat-idle.js` 的 `isBusy`，涵盖队列和后台任务，不能只用 `countBusyChatHosts()`。源码 / 远程页面不直接安装；桌面包不更新外置 CLI，完整边界见 `docs/desktop-auto-update.md`。
 - 页面根节点必须套 `renderer/src/ErrorBoundary.jsx`。按需视图统一用 `renderer/src/lazy-view.jsx` 的 `lazyView(loader, name)`：校验导出、局部捕获失败，重试时重建 lazy 实例；外层仍由 `Suspense` 提供加载占位，单个视图失败不能卸掉整个对话页面。
 - 统计页与文件视图都是首次打开才挂载、之后隐藏保留：只有动态 import 但首屏无条件渲染 lazy 组件仍会下载其依赖，不算按需加载。整页插件入口先按清单显示，`plugin-entries.js` 只在页面实际渲染时加载其模块；卡片所需的 summary/width 仍读插件模块，但逐个到位即发布，不等所有入口一起完成。
 - 运行时启动即 `stripContainerEnv()`；受控浏览器与终端 socket 只在 `will-quit` 关闭。

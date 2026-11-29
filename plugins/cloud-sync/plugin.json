@@ -1,0 +1,82 @@
+{
+  "id": "cloud-sync",
+  "name": "Cloud Sync",
+  "version": "0.1.0",
+  "description": "在多台电脑之间同步会话与配置：每台机器把改过的内容加密后推到自己的同步服务，再从那里拉回别的机器写下的部分。服务端只保存密文。",
+  "icon": "cloud",
+  "author": "Mica Code",
+  "main": "index.ts",
+  "assets": ["README.md"],
+  "mica": { "apiVersion": 1 },
+  "requires": ["desktop"],
+  "desktop": {
+    "entry": { "label": "Cloud Sync", "placement": "sidebar" },
+    "page": { "title": "Cloud Sync" },
+    "launcher": {
+      "title": "Cloud Sync",
+      "shortcut": "CommandOrControl+Shift+U",
+      "background": true,
+      "width": 760,
+      "height": 620
+    }
+  },
+  "settings": [
+    {
+      "key": "serverUrl",
+      "type": "text",
+      "label": "同步服务地址",
+      "description": "例如 https://sync.example.com。留空表示不使用云同步。",
+      "default": ""
+    },
+    {
+      "key": "accessKey",
+      "type": "password",
+      "label": "同步口令",
+      "description": "所有机器填同一个口令，它同时决定加密密钥与账号归属。口令只留在本机，不参与同步、也不会发给服务端（服务端只收到由它派生出的令牌）。",
+      "default": ""
+    },
+    {
+      "key": "spaceId",
+      "type": "text",
+      "label": "空间名",
+      "description": "同一个服务上区分不同用途的一组数据。默认 default；换一个名字就是换一个互不可见的空间。",
+      "default": "default"
+    },
+    {
+      "key": "machineName",
+      "type": "text",
+      "label": "这台机器的名字",
+      "description": "只在同步状态里显示，方便认出现在是哪台机器在同步。",
+      "default": ""
+    },
+    {
+      "key": "autoSync",
+      "type": "switch",
+      "label": "自动同步",
+      "description": "关闭后只有手动点「立即同步」才会收发。",
+      "default": "true"
+    },
+    {
+      "key": "syncInterval",
+      "type": "number",
+      "label": "同步间隔",
+      "description": "两轮之间的等待时间。默认 60 秒。",
+      "default": "60",
+      "min": 10,
+      "max": 3600,
+      "step": 10,
+      "unit": "秒"
+    },
+    {
+      "key": "maxDocumentMiB",
+      "type": "number",
+      "label": "单个文件上限",
+      "description": "超过上限的会话 / 图片不参与同步（会在状态里计数），避免一条超大会话把每轮同步都拖满。",
+      "default": "64",
+      "min": 1,
+      "max": 512,
+      "step": 1,
+      "unit": "MiB"
+    }
+  ]
+}

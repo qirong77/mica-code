@@ -33,9 +33,8 @@ import {
 } from '../host/remote-access-core.js'
 import { readRemoteAccessPolicy, setRemoteAccessPort } from '../host/remote-access.js'
 import { createNotifyServer } from '../host/notifyServer.js'
-import { countUpdateTerminals, disposeAllTerminals, registerTerminalIpc, setNotifyServer } from '../host/terminals.js'
+import { disposeAllTerminals, registerTerminalIpc, setNotifyServer } from '../host/terminals.js'
 import {
-  chatUpdateActivity,
   describeChatHosts,
   disposeAllChatRuns,
   registerChatIpc,
@@ -43,7 +42,6 @@ import {
   sessionExists,
   setChatNotifyServer
 } from '../host/chat.js'
-import { countUpdateLeases } from '../host/update-activity.js'
 import { disposeLoops, registerLoopIpc, setLoopBroadcaster, setLoopRunner } from '../host/loops.js'
 import {
   registerBrowserControlIpc,
@@ -123,7 +121,6 @@ import { initializeDesktopProcessPath, stripContainerEnv } from '../host/desktop
 import { warmShellEnv } from '../host/shell-env.js'
 import { createAttachmentUploads } from './attachment-uploads.js'
 import { sendJson } from './json-response.js'
-import { defaultUpdateChecker, UPDATE_BUILD_TIME, UPDATE_COMMIT } from './update-check.js'
 
 // host 通道统一计时：一次调用超过阈值就记 slow，并累计到 slowReport。
 const invokeLog = logger('invoke')
@@ -1128,9 +1125,7 @@ function createRequestHandler({
           return sendJson(res, 200, {
             ok: true,
             app: 'mica-code-app',
-            access: accessPolicy.enabled ? 'password' : 'off',
-            commit: UPDATE_COMMIT,
-            buildTime: UPDATE_BUILD_TIME
+            access: accessPolicy.enabled ? 'password' : 'off'
           })
         }
 
@@ -1139,21 +1134,6 @@ function createRequestHandler({
           // 任意网页替访客静默请求本机），过了这一关的客户端一律是对等的完整客户端。
           const origin = verifyRequestOrigin(req)
           if (!origin.ok) return sendJson(res, origin.status, { ok: false, error: origin.error })
-          if (req.method === 'GET' && url.pathname === '/api/update/check') {
-            return sendJson(res, 200, await defaultUpdateChecker.check({ force: url.searchParams.get('force') === '1' }))
-          }
-          if (req.method === 'GET' && url.pathname === '/api/update/activity') {
-            // 更新器在主进程里，模型宿主在这个运行时子进程里；安装前由主进程再次读取
-            // 这个只读快照，避免 renderer 的页签状态已经过期却直接 quitAndInstall。
-            const activity = chatUpdateActivity()
-            const leases = countUpdateLeases(join(resolveMicaHome(), 'sessions', '.turn-locks'))
-            return sendJson(res, 200, {
-              ok: true,
-              ...activity,
-              chats: Math.max(activity.chats, leases),
-              terminals: countUpdateTerminals()
-            })
-          }
           if (req.method === 'POST' && url.pathname === '/api/invoke')
             return await handleInvoke(req, res)
           if (attachmentUploads && await attachmentUploads.handle(req, res, url)) return
@@ -1166,8 +1146,6 @@ function createRequestHandler({
             return sendJson(res, 200, {
               platform: process.platform,
               homeDir: process.env.HOME || '',
-              commit: UPDATE_COMMIT,
-              buildTime: UPDATE_BUILD_TIME,
               // 当前绑定端口与分享视图的地址：页面用它拼分享链接（`shareBaseUrl` 在
               // access:info 里另有一份「别人能连到」的地址）。
               sharePath: SHARE_BASE_PATH,

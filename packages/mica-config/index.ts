@@ -131,6 +131,13 @@ export type {
 } from './config.js';
 export { isEffortLevelName, isProviderProtocol } from './types.js';
 export {
+  ensureMachineIdentity,
+  machineIdentityPath,
+  readMachineIdentity,
+  writeMachineIdentity,
+} from './machineIdentity.js';
+export type { MicaMachineIdentity } from './machineIdentity.js';
+export {
   MICA_STORAGE_PATH,
   appendInputHistory,
   readInputHistory,

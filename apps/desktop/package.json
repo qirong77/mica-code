@@ -32,7 +32,6 @@
   "dependencies": {
     "@electron-toolkit/utils": "^4.0.0",
     "@xterm/headless": "^6.0.0",
-    "electron-updater": "^6.8.11",
     "node-pty": "^1.1.0"
   },
   "devDependencies": {

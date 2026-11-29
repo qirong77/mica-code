@@ -9,6 +9,8 @@
 
 `browser-cookie-sync` 通过随包 Chrome 扩展与本机口令服务自动双向同步 cookie，不读取 Chrome 数据库；安装说明与安全边界见 [Browser Cookie Sync](browser-cookie-sync/README.md)。
 
+[Cloud Sync](cloud-sync/README.md) 在多台电脑之间同步会话与配置：每台机器把改过的内容加密后推到自己的同步服务，再拉回别的机器写下的部分。服务端只保存密文，账号由口令派生；冲突只按「最新的为准」——`updatedAt` 新的那份赢并回传，时间相同取服务端以免两台机器反复互相覆盖。会话带 `originMachineId` 记录创建机器，跨机器写回时原样保留。
+
 [Long Reply Digest](reply-digest/README.md) 在成功回合结束后识别过长的 Agent 回复，先展示运行中摘要卡，再调用模型并原位更新简短摘要；失败或取消会停止运行态，各轮摘要分别保留，短回复不会额外调用模型。
 
 [Mica Maccy](mica-maccy/README.md) 提供 macOS 本地剪贴板历史：⇧⌘C 或菜单栏图标唤出，搜索与预览文字、富文本、图片和文件引用，点一下复制、⌥ 点击回贴，固定与整理在右键菜单里，历史按 31 天自动过期。监听由桌面启动器独立承载，不依赖聊天会话；隐私过滤、存储与菜单栏行为都在插件内。

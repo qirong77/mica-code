@@ -47,9 +47,6 @@ import {
 } from './client-context.js'
 import { resolveMicaHome } from '@packages/mica-config/index.js'
 import { readPluginData, writePluginData } from '../host/plugin-data-store.js'
-import { autoUpdater } from 'electron-updater'
-import { createAppUpdateController, resolveUpdateCapability } from './app-update.js'
-import { updateActivityBlockers } from '../host/update-activity.js'
 import { retainHiddenWindow } from './window-retention.js'
 import { PAGE_STATE_PROBE, createBootGuard } from './page-boot.js'
 
@@ -104,7 +101,6 @@ applyBrowserRenderSwitch(app.commandLine, process.env)
 let runtime = null
 let quitting = false
 let pluginLaunchers = null
-let appUpdater = null
 
 /**
  * Deliver native intents to the local editor, including when its window was hidden.
@@ -224,45 +220,6 @@ function stateOfSender(event) {
     [...windows].find((item) => !item.win.isDestroyed() && item.win.webContents === contents) ||
     null
   )
-}
-
-async function readUpdateActivity() {
-  if (!runtime?.url) throw new Error('本机运行时尚未就绪')
-  let unsaved = 0
-  for (const state of windows) {
-    if (!state.local || state.win.isDestroyed()) continue
-    let timer
-    try {
-      const dirty = await Promise.race([
-        state.win.webContents.executeJavaScript('window.__micaHasUnsavedEdits?.()'),
-        new Promise((_, reject) => {
-          timer = setTimeout(() => reject(new Error('页面工作状态读取超时')), 1500)
-        })
-      ])
-      if (typeof dirty !== 'boolean') throw new Error('页面尚未就绪，无法确认文件是否保存')
-      if (dirty) unsaved += 1
-    } finally {
-      clearTimeout(timer)
-    }
-  }
-  // Read the live runtime last, after awaiting page state, not a snapshot from before that wait.
-  const response = await fetch(`${runtime.url}/api/update/activity`, {
-    headers: { origin: runtime.url },
-    signal: AbortSignal.timeout(1500)
-  })
-  if (!response.ok) throw new Error(`运行时返回 HTTP ${response.status}`)
-  const activity = await response.json()
-  return {
-    blockers: updateActivityBlockers({
-      ...activity,
-      terminals:
-        activity.terminals +
-        (terminalHost?.sessions.list().filter((item) => item.running).length || 0),
-      browsers: browserHost?.manager.listBrowsers().length || 0,
-      editors: editorWindows.size,
-      unsaved
-    })
-  }
 }
 
 /* ------------------------------------------------------------------ 运行时 */
@@ -1157,8 +1114,6 @@ app.whenReady().then(async () => {
   }
 
   localPageUrl = devPageUrl || runtime.url
-  // app-update.js 在主进程执行，但活动状态由运行时子进程维护。通过一个只读、同机的
-  // 地址传递给更新控制器，安装前会再次读取，不能只相信 renderer 看到的当前页签状态。
   const clientHome = process.env.MICA_HOME || resolveMicaHome()
   ipcMain.handle(
     CLIENT_CONTEXT_CHANNEL,
@@ -1181,44 +1136,6 @@ app.whenReady().then(async () => {
       localHost: () => localPageUrl
     })
   )
-  const updateCapability = resolveUpdateCapability({
-    isDev: is.dev,
-    isPackaged: app.isPackaged,
-    updater: autoUpdater,
-    platform: process.platform,
-    architecture: process.arch,
-    hasUpdateConfig:
-      app.isPackaged &&
-      typeof process.resourcesPath === 'string' &&
-      existsSync(join(process.resourcesPath, 'app-update.yml')),
-    isAppImage: Boolean(process.env.APPIMAGE)
-  })
-  appUpdater = createAppUpdateController({
-    ipcMain,
-    updater: autoUpdater,
-    getWindows: () => windows,
-    isDev: is.dev || !app.isPackaged,
-    capability: updateCapability,
-    getActivity: readUpdateActivity,
-    onInstalling: (value) => {
-      quitting = value
-    },
-    confirmInstall: async () => {
-      const result = await dialog.showMessageBox({
-        type: 'question',
-        title: '更新 Mica Code',
-        message: '现在重启并安装更新吗？',
-        detail:
-          '将关闭应用的所有窗口并安装更新，完成后重新打开。会话历史会保留，但不会自动续跑上一轮任务。',
-        buttons: ['取消', '重启更新'],
-        defaultId: 0,
-        cancelId: 0,
-        noLink: true
-      })
-      return result.response === 1
-    }
-  })
-  appUpdater.register()
   // 页面自己的「在新窗口打开」（文件树右键、编辑器顶栏）：只有自家窗口能要这一步，
   // 路径校验在 openEditorWindow 里做。
   ipcMain.handle(EDITOR_WINDOW_CHANNEL, async (event, payload = {}) => {
@@ -1264,7 +1181,6 @@ app.on('window-all-closed', (event) => {
 
 app.on('before-quit', () => {
   quitting = true
-  appUpdater?.dispose()
   app.setBadgeCount(0)
   if (process.platform === 'darwin' && app.dock) app.dock.setBadge('')
   for (const state of windows) stopUnreadWatcher(state)

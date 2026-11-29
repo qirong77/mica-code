@@ -1,0 +1,292 @@
+/*
+ * 同步状态页的样式。
+ *
+ * 只用现有的语义 token（`--panel` / `--line` / `--canvas` 等），不写死颜色：
+ * 页面在亮色与暗色下都跟着主题走，插件不该自己维护第二套色板。
+ */
+
+.cloud-sync-page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 20px 24px 28px;
+  min-height: 100%;
+  background: var(--canvas, transparent);
+  color: var(--text, inherit);
+  font-size: 13px;
+  overflow-y: auto;
+}
+
+.cloud-sync-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.cloud-sync-head-main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.cloud-sync-head h1 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.cloud-sync-sub {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--text-secondary, #6b7280);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 46ch;
+}
+
+.cloud-sync-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  flex: 0 0 auto;
+  background: var(--text-tertiary, #9ca3af);
+}
+
+.cloud-sync-dot-ok {
+  background: var(--success, #16a34a);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--success, #16a34a) 18%, transparent);
+}
+
+.cloud-sync-dot-error {
+  background: var(--danger, #dc2626);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--danger, #dc2626) 18%, transparent);
+}
+
+.cloud-sync-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+.cloud-sync-tiles {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.cloud-sync-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px;
+  border: 1px solid var(--line, #e5e7eb);
+  border-radius: 10px;
+  background: var(--panel, #fff);
+  min-width: 0;
+}
+
+.cloud-sync-tile-label {
+  font-size: 11px;
+  letter-spacing: 0.02em;
+  color: var(--text-secondary, #6b7280);
+}
+
+.cloud-sync-tile-value {
+  font-size: 22px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.15;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cloud-sync-tile-value-sm {
+  font-size: 14px;
+  padding-top: 5px;
+}
+
+.cloud-sync-tile-value-mono {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 16px;
+  letter-spacing: 0.02em;
+}
+
+.cloud-sync-tile-hint {
+  font-size: 11px;
+  color: var(--text-tertiary, #9ca3af);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cloud-sync-report {
+  border: 1px solid var(--line, #e5e7eb);
+  border-radius: 10px;
+  background: var(--panel, #fff);
+  overflow: hidden;
+}
+
+.cloud-sync-report-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  font-weight: 500;
+  border-bottom: 1px solid var(--line, #e5e7eb);
+}
+
+.cloud-sync-report-head em {
+  font-style: normal;
+  font-weight: 400;
+  font-size: 12px;
+  color: var(--text-secondary, #6b7280);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cloud-sync-report-ok {
+  color: var(--success, #16a34a);
+}
+
+.cloud-sync-report-error {
+  color: var(--danger, #dc2626);
+}
+
+.cloud-sync-report-idle {
+  color: var(--text-secondary, #6b7280);
+}
+
+.cloud-sync-report-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  padding: 12px 14px;
+  color: var(--text-secondary, #6b7280);
+}
+
+.cloud-sync-report-grid span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.cloud-sync-report-grid strong {
+  color: var(--text, inherit);
+  font-weight: 600;
+}
+
+.cloud-sync-notes {
+  border: 1px solid var(--line, #e5e7eb);
+  border-radius: 10px;
+  background: var(--panel, #fff);
+  padding: 4px 14px 10px;
+}
+
+.cloud-sync-notes h2 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 12px 0 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary, #6b7280);
+}
+
+.cloud-sync-notes p {
+  margin: 0 0 6px;
+  line-height: 1.65;
+  color: var(--text-secondary, #6b7280);
+}
+
+.cloud-sync-notes code {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11.5px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--canvas, #f3f4f6);
+  color: var(--text, inherit);
+}
+
+.cloud-sync-footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.cloud-sync-path {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--text-tertiary, #9ca3af);
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  max-width: 48%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cloud-sync-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 28px;
+  border: 1px dashed var(--line, #e5e7eb);
+  border-radius: 12px;
+  background: var(--panel, #fff);
+  color: var(--text-secondary, #6b7280);
+}
+
+.cloud-sync-empty h2 {
+  margin: 4px 0 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text, inherit);
+}
+
+.cloud-sync-empty p {
+  margin: 0 0 6px;
+  line-height: 1.7;
+  max-width: 62ch;
+}
+
+.cloud-sync-notice,
+.cloud-sync-error {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.cloud-sync-notice {
+  background: color-mix(in srgb, var(--success, #16a34a) 10%, transparent);
+  color: var(--success, #16a34a);
+}
+
+.cloud-sync-error {
+  background: color-mix(in srgb, var(--danger, #dc2626) 10%, transparent);
+  color: var(--danger, #dc2626);
+}
+
+@media (max-width: 760px) {
+  .cloud-sync-page {
+    padding: 16px;
+  }
+
+  .cloud-sync-tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .cloud-sync-path {
+    display: none;
+  }
+}

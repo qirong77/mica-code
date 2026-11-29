@@ -1001,6 +1001,60 @@ describe('SessionStore junk session cleanup', () => {
   });
 });
 
+describe('会话的创建机器', () => {
+  const machineA = '11111111-2222-4333-8444-555555555555';
+  const machineB = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+
+  it('保存后能从整份解析与列表摘要两处读回', async () => {
+    const micaHome = mkdtempSync(join(tmpdir(), 'mica-session-origin-'));
+    try {
+      process.env.MICA_HOME = micaHome;
+      vi.resetModules();
+      const { SessionStore } = await import('./sessionStore.js');
+      const store = new SessionStore();
+      const session = { ...makeSession('origin', '/tmp', '2026-01-01T00:00:00.000Z'), originMachineId: machineA };
+      store.save(session);
+
+      expect(store.load('origin')?.originMachineId).toBe(machineA);
+      // 列表走的是「只读文件头 + 索引缓存」这条快路径，字段必须一起带出来，
+      // 否则侧栏与同步扫描看到的归属会不一致。
+      expect(store.list(10).find((item) => item.id === 'origin')?.originMachineId).toBe(machineA);
+    } finally {
+      rmSync(micaHome, { recursive: true, force: true });
+    }
+  });
+
+  it('索引文件里已有的摘要能保留来源机器', async () => {
+    const micaHome = mkdtempSync(join(tmpdir(), 'mica-session-origin-index-'));
+    try {
+      process.env.MICA_HOME = micaHome;
+      vi.resetModules();
+      const { SessionStore } = await import('./sessionStore.js');
+      const store = new SessionStore();
+      store.save({ ...makeSession('indexed', '/tmp', '2026-01-01T00:00:00.000Z'), originMachineId: machineB });
+      // 先读一次让索引落盘，再重建一个实例读同一份索引。
+      expect(store.list(10)[0]?.originMachineId).toBe(machineB);
+      const reopened = new SessionStore();
+      expect(reopened.list(10)[0]?.originMachineId).toBe(machineB);
+    } finally {
+      rmSync(micaHome, { recursive: true, force: true });
+    }
+  });
+
+  it('解析时丢弃形状不对的机器 id，但不拒绝整条会话', async () => {
+    const { parsePersistedSession } = await import('./sessionStore.js');
+    const base = makeSession('bad-origin', '/tmp', '2026-01-01T00:00:00.000Z');
+    expect(parsePersistedSession({ ...base, originMachineId: machineA })?.originMachineId).toBe(machineA);
+    for (const bad of ['', '   ', 'not-a-uuid', '../../etc/passwd', 42, null, { id: machineA }]) {
+      const parsed = parsePersistedSession({ ...base, originMachineId: bad } as unknown as typeof base);
+      expect(parsed?.id).toBe('bad-origin');
+      expect(parsed?.originMachineId).toBeUndefined();
+    }
+    // 缺失（本字段出现之前写的会话）必须照常读出来。
+    expect(parsePersistedSession(base)?.originMachineId).toBeUndefined();
+  });
+});
+
 function makeSession(id: string, cwd: string, updatedAt: string): PersistedSession {
   return {
     version: 1,

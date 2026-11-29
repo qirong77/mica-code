@@ -12,7 +12,7 @@ files:
   - '!src/*'
   - '!electron.vite.config.{js,ts,mjs,cjs}'
   - '!electron-builder.config.cjs'
-  - '!{.eslintcache,eslint.config.mjs,.prettierignore,.prettierrc.yaml,dev-app-update.yml,CHANGELOG.md,README.md}'
+  - '!{.eslintcache,eslint.config.mjs,.prettierignore,.prettierrc.yaml,CHANGELOG.md,README.md}'
   - '!{.env,.env.*,.npmrc,pnpm-lock.yaml}'
 # 注意：app.asar 里只会出现 package.json 的 dependencies。renderer 的依赖全部归在
 # devDependencies（已由 Vite 打进 out/renderer），谁把前端包挪回 dependencies，asar 就会
@@ -61,8 +61,5 @@ linux:
 appImage:
   artifactName: ${name}-${version}.${ext}
 npmRebuild: false
-publish:
-  provider: generic
-  url: https://github.com/qirong77/mica-code/releases/latest/download
 electronDownload:
   mirror: https://npmmirror.com/mirrors/electron/

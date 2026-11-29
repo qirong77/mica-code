@@ -46,7 +46,6 @@ import { readAppUrl, sessionShareUrl, urlWithState } from './app-url'
 import { TextPrompt } from './text-prompt'
 import { copyText } from './transport'
 import { StatusBarAction } from './StatusBarAction'
-import { AppUpdateAction } from './AppUpdateAction'
 
 // 启动必需的三块留在入口：侧栏（会话列表）、对话视图、分支选择。
 // 其余视图各自带着自己的重依赖（FilesView→monaco、TerminalHost→xterm），
@@ -2483,14 +2482,6 @@ export default function App() {
     () => view === 'files' && !!filesRef.current?.closeActive(),
     [view]
   )
-  useEffect(() => {
-    // Installer preflight asks every local page, not just the footer's current tab.
-    const hasUnsaved = () => Boolean(filesRef.current?.hasDirty())
-    window.__micaHasUnsavedEdits = hasUnsaved
-    return () => {
-      if (window.__micaHasUnsavedEdits === hasUnsaved) delete window.__micaHasUnsavedEdits
-    }
-  }, [])
   const canChangeBranch = useCallback(
     () =>
       filesRef.current?.hasDirty()
@@ -3256,7 +3247,6 @@ export default function App() {
             }`}
           >
             <div className="flex min-w-0 items-center gap-1">
-              <AppUpdateAction />
               {gitIsCurrent && git.status?.root ? (
                 <StatusBarAction
                   ref={branchButtonRef}

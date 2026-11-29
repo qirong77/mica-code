@@ -138,6 +138,14 @@ export type PersistedSession = {
    * 下面，父会话不在当前列表里时子会话按顶层渲染。
    */
   parentSessionId?: string;
+  /**
+   * 这条会话是在哪台机器上创建的（`$MICA_HOME/machine.json` 的 id）。
+   *
+   * 云同步据此区分「本机写的」和「别的电脑同步来的」：同步读回时保留原值，绝不
+   * 用当前机器覆盖它，否则两台电脑会互相改写同一批会话的归属。可缺失：本字段
+   * 出现之前写下的会话没有它，第一次保存时补上当时所在的机器。
+   */
+  originMachineId?: string;
   turnState: PersistedSessionTurnState;
   /**
    * 这条会话正在等用户做一个选择（一句话，给侧栏看）；缺省表示没有在等。
@@ -157,6 +165,8 @@ export type SessionSummary = {
   cwd: string;
   /** 派生自哪条会话，见 {@link PersistedSession.parentSessionId}。 */
   parentSessionId?: string;
+  /** 这条会话的创建机器，见 {@link PersistedSession.originMachineId}。 */
+  originMachineId?: string;
   providerId: string;
   model: string;
   uncompleted: boolean;
@@ -683,6 +693,7 @@ function readHeadSummary(path: string): SessionSummary | null {
   const role = readHeadString(head, 'role');
   const effort = readHeadString(head, 'effort');
   const parentSessionId = readHeadString(head, 'parentSessionId');
+  const originMachineId = readHeadString(head, 'originMachineId');
   const createdAt = readHeadString(head, 'createdAt');
   const title = readHeadString(head, 'title');
   return {
@@ -692,6 +703,7 @@ function readHeadSummary(path: string): SessionSummary | null {
     updatedAt,
     cwd,
     ...(parentSessionId ? { parentSessionId } : {}),
+    ...(normalizeOriginMachineId(originMachineId) ? { originMachineId: normalizeOriginMachineId(originMachineId) } : {}),
     providerId,
     model,
     // 头里没有这个字段是「这个字段出现之前写的会话」，不是「上一轮没跑完」：整份解析
@@ -719,6 +731,7 @@ function toSessionSummary(session: PersistedSession): SessionSummary {
     updatedAt: session.updatedAt,
     cwd: session.cwd,
     ...(session.parentSessionId ? { parentSessionId: session.parentSessionId } : {}),
+    ...(session.originMachineId ? { originMachineId: session.originMachineId } : {}),
     providerId: session.snapshot.providerId,
     model: session.snapshot.model,
     uncompleted: session.turnState !== 'completed',
@@ -814,6 +827,7 @@ function isSessionSummary(value: unknown): value is SessionSummary {
     typeof session.uncompleted === 'boolean' &&
     // 侧栏按它做嵌套：非字符串的脏值会让渲染层把每个 id 都当父 id。
     (session.parentSessionId === undefined || typeof session.parentSessionId === 'string') &&
+    (session.originMachineId === undefined || typeof session.originMachineId === 'string') &&
     // Entries written before the junk rule started honouring conversation
     // content lack these fields. Rejecting them forces one rebuild (the index
     // is only a cache), which also guarantees the junk rule never reads an
@@ -950,6 +964,9 @@ export function parsePersistedSession(value: unknown): PersistedSession | null {
     // 父会话只是展示线索：坏值（不存在的形状、自指）丢掉就行，不为了一个
     // 可选的展示字段拒绝整条会话。
     parentSessionId: normalizeParentSessionId(session.parentSessionId, session.id),
+    // 机器归属同理：缺失表示「本字段出现之前写的会话」，由保存路径补当前机器；
+    // 形状不对也当缺失，不能让一个脏字符串把会话永久判成别的机器的。
+    originMachineId: normalizeOriginMachineId(session.originMachineId),
     turnState,
     ...(awaitingInput ? { awaitingInput } : { awaitingInput: undefined }),
     snapshot: {
@@ -1103,6 +1120,16 @@ function normalizeParentSessionId(value: unknown, selfId: string): string | unde
   const id = value.trim();
   if (id === selfId) return undefined;
   return sanitizeSessionId(id) === id ? id : undefined;
+}
+
+/**
+ * 机器 id 是同步用来判断归属的键，形状不对就当作没有：宁可在本机保存时补一个
+ * 当前机器，也不能让脏字符串把这条会话错判成「别人的」而在写回时被跳过。
+ */
+function normalizeOriginMachineId(value: unknown): string | undefined {
+  if (!isNonEmptyString(value)) return undefined;
+  const id = value.trim();
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id) ? id : undefined;
 }
 
 /**
