@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
@@ -21,7 +21,7 @@ import { createSyncServer } from './server.js';
  * 2. 长轮询有消息就立刻回，没消息才挂住。
  * 3. 通道的身份是 `(设备, 控制端)`：一对机器一条，多个控制端互不顶掉、互不串线。
  * 4. 缺 `controllerId` 的调用是 400，不存在「一条谁都能挤进来的通道」。
- * 5. 换个口令就是另一个账号，什么都看不见。
+ * 5. 两个已获授权的账号互相看不见。
  */
 
 type Harness = {
@@ -32,6 +32,7 @@ type Harness = {
 
 async function startServer(): Promise<Harness> {
   const dataDirectory = mkdtempSync(join(tmpdir(), 'mica-remote-'));
+  writeFileSync(join(dataDirectory, 'authorized-accounts'), `${keys().accountId}\n${keys('another-passphrase-here').accountId}\n`);
   const { server } = createSyncServer({ dataDirectory });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address() as AddressInfo;
@@ -211,7 +212,7 @@ describe('remote relay', () => {
     expect(asDevice.status).toBe(400);
   });
 
-  it('换一个口令就是另一个账号：看不到别人的设备，也开不了通道', async () => {
+  it('另一个已获授权的账号看不到别人的设备，也开不了通道', async () => {
     const home = keys();
     const stranger = deriveSpaceKeys('another-passphrase-here', 'default');
     const device = createRemoteClient({ serverUrl: harness.baseUrl, token: home.token });
@@ -248,6 +249,77 @@ describe('remote relay', () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
     await device.closeChannel(opened.channelId);
     expect((await waiting).frames).toEqual([]);
+  });
+
+  it('DELETE 设备可重复，重连获得新通道且没有离线前的帧', async () => {
+    const space = keys();
+    const client = createRemoteClient({ serverUrl: harness.baseUrl, token: space.token });
+    const device = { machineId: 'home', name: 'Home', platform: 'darwin' };
+    await client.registerDevice(device);
+    const open = () => client.openChannel('home', 'controller', 'office', 'office');
+    const old = await open();
+    await client.sendFrame(old.channelId, sealRemoteFrame(space, old.channelId, {
+      seq: 1, from: 'controller', payload: { kind: 'workspaces.list', queryId: 'old', workspaces: [], sessions: [] },
+    }));
+    const url = `${harness.baseUrl}/v1/remote/devices/home`;
+    const headers = { 'x-mica-sync-token': space.token };
+    for (let i = 0; i < 2; i++) {
+      const response = await fetch(url, { method: 'DELETE', headers });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ ok: true });
+    }
+    expect(await client.listDevices()).toEqual([]);
+    expect((await fetch(`${url}/heartbeat`, { method: 'POST', headers })).status).toBe(404);
+    await expect(open()).rejects.toMatchObject({ status: 404 });
+    await client.registerDevice(device);
+    const fresh = await open();
+    expect(fresh.channelId).not.toBe(old.channelId);
+    expect(fresh.cursor).toBe(0);
+    const poll = { since: 0, role: 'device' as const, waitMs: 0 };
+    expect((await client.pollFrames(fresh.channelId, poll)).frames).toEqual([]);
+    await expect(client.pollFrames(old.channelId, poll)).rejects.toMatchObject({ status: 404 });
+  });
+
+  it('重启可续用通道，迟到的注销不能断开新实例，显式注销后重连获得空通道', async () => {
+    const space = keys();
+    const client = createRemoteClient({ serverUrl: harness.baseUrl, token: space.token });
+    const device = { machineId: 'home', name: 'Home', platform: 'darwin' };
+    const register = (registrationId: string) => client.registerDevice({ ...device, registrationId });
+    const open = () => client.openChannel('home', 'controller', 'office', 'office');
+
+    expect(await register('first')).not.toHaveProperty('registrationId');
+    const first = await open();
+    await client.sendFrame(first.channelId, sealRemoteFrame(space, first.channelId, {
+      seq: 1, from: 'controller', payload: { kind: 'workspaces.list', queryId: 'old', workspaces: [], sessions: [] },
+    }));
+    await register('first');
+    expect(await open()).toMatchObject({ channelId: first.channelId, cursor: 1 });
+
+    await register('second');
+    const second = await open();
+    expect(second).toMatchObject({ channelId: first.channelId, cursor: 1 });
+
+    await client.unregisterDevice('home', 'first');
+    const wrong = createRemoteClient({ serverUrl: harness.baseUrl, token: keys('unauthorized-password').token });
+    await expect(wrong.unregisterDevice('home', 'second')).rejects.toMatchObject({ status: 401 });
+    const other = createRemoteClient({ serverUrl: harness.baseUrl, token: keys('another-passphrase-here').token });
+    await other.unregisterDevice('home', 'second');
+    const unqualified = await fetch(`${harness.baseUrl}/v1/remote/devices/home`, {
+      method: 'DELETE', headers: { 'x-mica-sync-token': space.token },
+    });
+    expect(unqualified.status).toBe(200);
+    await expect(client.registerDevice(device)).rejects.toMatchObject({ status: 409 });
+    expect(await open()).toMatchObject({ channelId: second.channelId });
+    expect((await client.listDevices())[0]).not.toHaveProperty('registrationId');
+    await client.unregisterDevice('home', 'second');
+    await client.unregisterDevice('home', 'second');
+    expect(await client.listDevices()).toEqual([]);
+    const poll = { since: 0, role: 'device' as const };
+    await expect(client.pollFrames(second.channelId, poll)).rejects.toMatchObject({ status: 404 });
+    await register('third');
+    const fresh = await open();
+    expect(fresh.channelId).not.toBe(second.channelId);
+    expect((await client.pollFrames(fresh.channelId, poll)).frames).toEqual([]);
   });
 
   it('一对机器一条通道：两个控制端同时连着同一台设备，互不顶掉', async () => {
@@ -329,6 +401,38 @@ describe('remote relay', () => {
 });
 
 describe('remote relay 的在线判定', () => {
+  it('机器断开时唤醒它作为执行端或控制端的轮询，保留无关通道和其他账号', async () => {
+    const relay = createRemoteRelay();
+    for (const account of ['home', 'other']) {
+      for (const machineId of ['a', 'b']) relay.registerDevice(account, { machineId, name: machineId, platform: '' });
+    }
+    const open = (account: string, deviceId: string, controllerId: string) =>
+      relay.openChannel(account, { deviceId, controllerId, role: 'controller', machineId: controllerId }).channelId;
+    const incoming = open('home', 'a', 'c');
+    const outgoing = open('home', 'b', 'a');
+    const unrelated = open('home', 'b', 'c');
+    const otherAccount = open('other', 'b', 'a');
+    const polls = [incoming, outgoing].map((channelId) =>
+      relay.pollFrames('home', { channelId, role: 'device', since: 0, waitMs: 25_000 }));
+    relay.unregisterDevice('home', 'a');
+    for (const result of await Promise.all(polls)) expect(result).toMatchObject({ frames: [], peerOnline: false });
+    expect(relay.listChannels('home', 'b').map((channel) => channel.channelId)).toEqual([unrelated]);
+    expect(relay.listChannels('other', 'b').map((channel) => channel.channelId)).toEqual([otherAccount]);
+    expect(relay.touchDevice('home', 'b')).toBe(true);
+    expect(relay.touchDevice('other', 'a')).toBe(true);
+  });
+
+  it('回收过期通道时也会结束正在等待的轮询', async () => {
+    let at = 0;
+    const relay = createRemoteRelay({ now: () => at, channelTtlMs: 100 });
+    relay.registerDevice('account', { machineId: 'home', name: 'Home', platform: '' });
+    const { channelId } = relay.openChannel('account', { deviceId: 'home', machineId: 'office', controllerId: 'office', role: 'controller' });
+    const waiting = relay.pollFrames('account', { channelId, role: 'device', since: 0, waitMs: 25_000 });
+    at = 101;
+    expect(relay.sweep()).toBe(1);
+    expect(await waiting).toMatchObject({ frames: [], peerOnline: false });
+  });
+
   it('心跳过期就离线，记录还在列表里；心跳回来又在线', () => {
     let at = 1_000;
     const relay = createRemoteRelay({ now: () => at, deviceOfflineMs: 1_000 });

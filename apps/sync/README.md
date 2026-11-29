@@ -1,168 +1,137 @@
-# mica-sync 服务端
+# 部署 Cloud Sync 和 Remote Workspace 服务
 
-Cloud Sync 插件（`plugins/cloud-sync`）的同步服务。**它保存的只有密文**：会话正文、配置里的 API key、插件口令都不以明文离开客户端，这里能看到的只有路径、大小、时间和上传它的机器 id。
+`MICA_SYNC_SERVICE` 默认为 `combined`，一台服务器运行一个实例即可供两个插件使用。准备一个指向这台服务器的域名，在下面的示例中用自己的域名替换 `sync.example.com`。电脑端只需安装 Mica，主动连到这个 HTTPS 地址。
 
-## 运行
+| 插件 | 在每台电脑的「设置 → 插件」中操作 | 接受的服务模式 |
+| --- | --- | --- |
+| [Cloud Sync](../../plugins/cloud-sync/README.md) | 填 API 地址和密码。插件默认启用，用插件开关暂停或恢复会话、配置同步。 | `sync`、`combined` |
+| [Remote Workspace](../../plugins/remote-workspace/README.md) | 填 API 地址和密码，点击「连接」。执行端选择本机共享目录，控制端可留空。点击「断开连接」退出。 | `workspace`、`combined` |
 
-```sh
-MICA_SYNC_DATA=/var/lib/mica-sync \
-MICA_SYNC_PORT=8788 \
-MICA_SYNC_HOST=127.0.0.1 \
-  bun run apps/sync/server/src/main.ts
+## Linux 部署
+
+以下以新装的 Debian 12、Bash、systemd 和可用 `sudo` 的账户为例。服务使用 Bun 直接运行仓库中的 TypeScript。若服务器已经有同步数据，请先阅读[已有实例升级](#已有实例升级)。
+
+### 1. 安装运行时并取得代码
+
+```bash
+sudo apt-get update
+sudo apt-get install -y git curl unzip ca-certificates
+if ! command -v bun >/dev/null; then
+  curl -fsSL https://bun.sh/install | bash
+  export PATH="$HOME/.bun/bin:$PATH"
+fi
+sudo install -D -m 0755 "$(command -v bun)" /opt/mica-sync-bin/bun
+sudo git clone --depth 1 --branch mica-services-setup https://github.com/qirong77/mica-code.git /opt/mica-code
+getent passwd mica-sync >/dev/null || sudo useradd --system --user-group --home-dir /var/lib/mica-sync --shell /usr/sbin/nologin mica-sync
+sudo install -d -m 0700 -o mica-sync -g mica-sync /var/lib/mica-sync
 ```
 
-默认只监听回环。口令走请求头（`x-mica-sync-token`），**明文暴露在公网等于把令牌借出去**，对外必须由 nginx / frp 之类终结 TLS。
+### 2. 为新实例设置密码
 
-### 部署到本机（launchd）
+通过 SSH 在服务器上运行下列命令，按提示输入同一密码两次，至少 8 个字符。输入不会回显。脚本通过标准输入接收密码，仅在数据目录中创建权限为 `0600` 的 `authorized-accounts` 验证文件，已有同名文件时会退出。
 
-```sh
-sh apps/sync/scripts/install.sh     # → ~/Library/LaunchAgents/com.qirong.mica-sync.plist
+```bash
+sudo -u mica-sync env PATH=/opt/mica-sync-bin:/usr/bin:/bin MICA_SYNC_DATA=/var/lib/mica-sync \
+  bash /opt/mica-code/apps/sync/scripts/set-password.sh
 ```
 
-它把启动脚本装到 `~/Library/Application Support/qirong/mica-sync/`，数据落
-`~/.mica-sync`，日志同目录 `server{,.err}.log`。脚本用 `command -v bun` 解析运行时，
-不钉死 node 版本。对外入口是 188 的 `/mica-sync-api/` → frp 隧道 19119 → 本机 8788：
+无人值守的新装也可从部署系统已提供的私有文件传入一行密码。下面是与上一步二选一的方式，`/run/secrets/mica-sync-password` 由管理员事先提供，服务账户只需要写数据目录。
 
-```
-其他机器 ──HTTPS──► qirong77.com/mica-sync-api/ ──► 188 nginx ──► 127.0.0.1:19119
-                                                                      │ frp
-                                                                      ▼
-                                                   本机 127.0.0.1:8788（密文落盘）
+```bash
+sudo sh -c 'exec sudo -u mica-sync env MICA_SYNC_DATA=/var/lib/mica-sync /opt/mica-sync-bin/bun run /opt/mica-code/apps/sync/scripts/set-password.ts < /run/secrets/mica-sync-password'
 ```
 
-188 上只转发、不落数据，与 `apps/store` 同一套思路。
+### 3. 安装 systemd 单元
 
-### 同步只走插件
+`%i` 是实例名。`combined` 和 `sync` 默认监听 `127.0.0.1:8788`，`workspace` 默认监听 `127.0.0.1:8789`。`MICA_SYNC_HOST`、`MICA_SYNC_PORT` 可覆盖监听地址和端口，`MICA_SYNC_AUTH_FILE` 可指定验证文件路径。
 
-增量同步由 `plugins/cloud-sync` 负责：扫描 → 内容哈希比对 → 只传变化的部分，
-服务端保存游标，另一台机器按游标拉增量。仓库里不再保留一次性的批量推送脚本——
-那种「一次把整台机器推上去」的工具既会重复数据，也让同步状态出现两个来源。
+```bash
+sudo tee /etc/systemd/system/mica-sync@.service >/dev/null <<'UNIT'
+[Unit]
+Description=Mica service (%i)
+After=network.target
 
+[Service]
+User=mica-sync
+Group=mica-sync
+WorkingDirectory=/opt/mica-code
+Environment=MICA_SYNC_SERVICE=%i
+Environment=MICA_SYNC_HOST=127.0.0.1
+Environment=MICA_SYNC_DATA=/var/lib/mica-sync
+ExecStart=/opt/mica-sync-bin/bun run apps/sync/server/src/main.ts
+Restart=on-failure
+RestartSec=3
+UMask=0077
 
-## 接口
-
-| 方法与路径 | 说明 |
-|---|---|
-| `GET /health` | 免鉴权，只看进程活着没 |
-| `POST /v1/handshake` | 登记机器（名称、平台、最后在线） |
-| `GET /v1/status` | 文档数、机器数、当前游标 |
-| `GET /v1/changes?since=&limit=` | 游标之后的变更，只给元数据，不给正文 |
-| `GET /v1/documents?key=` | 取一份文档（含密文） |
-| `PUT /v1/documents` | 推一份文档；`baseVersion` 对不上回 409 + 当前版本 |
-| `DELETE /v1/documents` | 推一个墓碑 |
-| `POST /v1/uploads` | 大文档开一个分片会话，返回 `uploadId` |
-| `PUT /v1/uploads/:id/parts?index=N` | 送第 N 片密文（单片 ≤ 4MB，实际用 256KB） |
-| `POST /v1/uploads/:id/commit` | 拼装 → 入库；缺片回 409 + `missing` 列表 |
-| `GET /v1/documents/chunk?key=&offset=&length=` | 分片读取密文（默认 256KB 一片，上限 512KB） |
-
-### 为什么读也要分片
-
-和写对称。单次 GET 一份 3–5MB 的会话，响应体会在隧道里被截断——写有分片、读
-没有，就会出现「上传成功、读不回来」。分片读返回的仍是密文，服务端全程看不到
-明文；调用方按 `total` 拼回整份再解密。
-
-实测：2700 个对象 / 1221MB 全量回读校验，`一致 2700、不一致 0、缺失 0`。
-
-> 早期版本有一个 `GET /v1/quick`，把写入伪装成读请求。它没有任何调用方，且
-> 让流量看起来不像它实际在做的事——这类规避检测的设计不该留在同步链路里，
-> 已删除。同步走固定的 `PUT` / `POST + PUT` 分片，压缩与端到端加密不变。
-
-### 分片上传
-
-隧道的实测边界是「单次 ≤1MB 稳定、10MB 必断」，而单个会话可能有 20MB。分片把
-密文当字节流切开，每片一个请求：断一片只重传那一片。语义与 `PUT /v1/documents`
-完全一致——提交时才入库，中途放弃不留半份文档。
-
-分片落在 `<data>/uploads/<账号>/<uploadId>/`，与文档目录分开；`meta.json` 里记
-`parts`/`iv`/`tag`，提交时按序号拼回 `ciphertext`。缺任何一片都返回 409 而不是
-用残缺密文覆盖已有版本。超过 6 小时没提交的上传由定时清理删除。
-
-账号 id = `sha256('mica-sync-account-v1:' + token)` 的前 32 位。服务端不存账号表，收到请求就能算出该读写哪个目录，也就没有「注册账号」这一步会出错。
-
-## 冲突
-
-`baseVersion` 与服务端当前版本不一致时**一律回 409**，由客户端裁决谁赢（`updatedAt` 新的那份，相同取服务端）。服务端不替用户判断时钟可信度。
-
-客户端确认覆盖时带 `force: true`，服务端在覆盖前把旧的那份写进 `conflicts/<key 哈希>/`，每个 key 保留最近 5 份。
-
-## 落盘
-
-```
-<data>/accounts/<账号 id>/
-  documents/<key 的 sha256 前 32 位>.json   当前版本
-  changes.jsonl                             只增的变更日志（游标就是行号）
-  machines.json                             注册过的机器
-  conflicts/…                               被覆盖的旧版本
-  meta.json                                 创建时间
+[Install]
+WantedBy=multi-user.target
+UNIT
+sudo systemctl daemon-reload
+sudo systemctl enable --now mica-sync@combined.service
+curl --retry 5 --retry-connrefused -fsS http://127.0.0.1:8788/health
 ```
 
-文档按 key 的哈希命名：key 里有路径分隔符和大小写差异，直接当文件名在部分文件系统上会撞车；给人看的 key 存在 JSON 里。
+应看到 `{"ok":true,"auth":"password","service":"combined"}`。服务启动失败时运行 `sudo journalctl -u mica-sync@combined -n 30 --no-pager` 查看原因。
 
-## 上限
+### 4. 配置 HTTPS 入口
 
-- 单请求体 96 MiB、单文档 128 MiB（`maxBodyBytes` / `maxDocumentBytes` 可调）。
-- 超出请求体上限回 413，并且**不 destroy 连接**——连接一断客户端只会看到「连接被重置」，拿不到原因。
+在新服务器上可使用 Caddy 自动申请证书。先将域名 DNS 指向服务器，并允许入站 TCP 80、443。安装 Caddy，将下面的站点块加入 `/etc/caddy/Caddyfile`，保留文件里的其他站点。如果已有 HTTPS 反向代理，可直接在原代理中配置同样的路由。
 
-## 测试
-
-```sh
-bunx vitest run apps/sync/server/src/server.test.ts
+```bash
+sudo apt-get install -y caddy
+sudoedit /etc/caddy/Caddyfile
 ```
 
-覆盖：无令牌拒绝、不同令牌互相看不见、版本连续递增且游标是账号级、409 不写任何东西、强制覆盖留副本、普通编辑不留副本、墓碑、拒绝穿越路径、413、机器注册。
-
-## 远程会话中转
-
-除了搬文件，这个服务还承担一件事：让 A 电脑操作 B 电脑。**它不打开任何一方的端口**，两台机器都主动连到这里；中转只做「给帧编号、按方向投递」，正文是客户端加密后的字符串。
-
-```text
-执行端（家里） ──POST 注册 / GET 长轮询──▶ 同步服务 ◀──POST 投帧 / GET 长轮询── 控制端（公司）
+```caddyfile
+sync.example.com {
+    handle_path /mica-sync-api/* {
+        reverse_proxy 127.0.0.1:8788
+    }
+}
 ```
 
-| 方法与路径 | 用途 |
-|---|---|
-| `POST /v1/remote/devices` | 执行端登记自己：机器 id、名字、平台（**目录列表不上传**） |
-| `GET /v1/remote/devices` | 控制端列出当前账号的设备与在线状态（未配对也可见） |
-| `POST /v1/remote/devices/:id/heartbeat` | 心跳（长轮询也会顺手刷新在线） |
-| `POST /v1/remote/channels` | 打开或加入一条通道；身份是 `(deviceId, controllerId)`，缺 `controllerId` 或它和 `machineId` 对不上都是 400 |
-| `GET /v1/remote/channels?deviceId=` | 执行端枚举「谁连过我」：通道 id、对端机器 id、游标、对端在不在 |
-| `POST /v1/remote/channels/:id/frames` | 投一帧（密文） |
-| `GET /v1/remote/channels/:id/frames?since=&role=&wait=` | 长轮询：有新帧立刻回，没有就挂到 `wait`（上限 25 秒） |
-| `POST /v1/remote/channels/:id/close` | 关闭通道，挂着的读请求立刻返回 |
+`handle_path` 会去掉 `/mica-sync-api`，例如 `/mica-sync-api/health` 转发到后端 `/health`。使用 Nginx 时，对应写法是在已配置 TLS 的 `server` 内加入 `location /mica-sync-api/ { proxy_pass http://127.0.0.1:8788/; }`，保留 `proxy_pass` 末尾的 `/`。
 
-约束：
-
-- **没有文件接口。** 这条链路只接受 JSON 请求体里的字符串，单帧密文上限 96 KiB；没有分片、没有上传、没有下载。
-- **服务端不落盘。** 设备、通道、帧都只在内存里（按账号隔离，闲置 6 小时的通道回收），进程重启即清空；客户端按游标重新对齐。
-- **服务端不知道有哪些项目。** 设备登记只有机器 id / 名字 / 平台 / 最后在线；授权目录由执行端在**配对后的加密通道**里发给控制端，所以这个进程被拿下也拿不到目录列表、密钥或正文。
-- **服务端读不到内容。** 帧的 AAD 绑定「通道 / 方向 / 序号」，搬到别的通道或重放旧序号都会解密失败。
-- **长轮询不进同步队列。** 它挂十几秒，排进 `serialize()` 会把同步一起堵死。
-- **一个控制端一条通道。** 通道的身份只有 `(设备, 控制端)` 一种形状：一台设备可以同时挂多个控制端，一方离开、关页面、通道被回收，都不影响另一个人那条，也没有「先到先得、后来者 409」这条路径。每台设备最多保留 24 条通道，到顶踢掉最久没动的那条（密钥在客户端，重开即恢复）。
-- **relay 不是信任边界。** 同一账号里的其他机器（知道同步口令的那些）能登记、能枚举通道、能读到密文、也能关掉一条通道；它们读不到也伪造不了任何一帧——真正的边界是配对后那对密钥。所以客户端必须容忍「解不开的帧」并按游标跳过，而不是把它当成协议错误。
-
-### 配对：通道密钥不是同步口令
-
-知道同步口令的每台机器都能算出同一把空间密钥，所以「谁在操作这台电脑」不能只靠口令。执行端 B 在界面上生成一个**一次性短期邀请码**，你把它抄到控制端 A：
-
-```text
-MICA1.<执行端机器 id 的 base64url>.<32 字节秘密的 base64url>
+```bash
+sudo caddy validate --config /etc/caddy/Caddyfile
+sudo systemctl reload caddy
+curl -fsS https://sync.example.com/mica-sync-api/health
+curl -sS -o /dev/null -w '%{http_code}\n' https://sync.example.com/mica-sync-api/v1/status
 ```
 
-- 码默认 10 分钟有效、用一次即焚；B 侧只保留它的秘密，不写明文码。**码只认证握手，不参与流量密钥。**
-- A 生成一次性 X25519 密钥对，把公钥、自己的机器 id、名字、平台用码派生出的 PSK（`HMAC-SHA256(秘密, "mica-pair-v2:psk")`）加密后投进通道；B 在心跳里枚举连过自己的通道，用待用码逐个试解，解开后生成自己的一次性密钥对，回一句带 `bPub` 与密钥确认码的 ACK。
-- 两边各自算同一段认证材料（协议版本、账号、两端机器 id、两把一次性公钥），
-  `通道密钥 = HKDF-SHA256(X25519 共享秘密, salt = PSK, info = 那段材料)`。**共享秘密需要两把私钥之一**，
-  所以码用过、过期之后，就算有人拿到旧码 + 两端公开 id + 两把公钥，也算不出通道密钥。
-- B 首次配对成功时**钉住 A 的公钥**：同一个控制端再来只对这把公钥补 ACK（同一把 `bPub`、同一个确认码，密钥不变）；
-  换一把公钥就是冒充——即使邀请码还没过期、机器 id 也抄对了。要换密钥只能先撤销再配对。
-- 私钥不进任何一帧：A 的握手私钥只在本机、只在重试窗口（30 分钟）内保存，供「ACK 丢了用同一个码重试」；B 的握手私钥用完即弃，不落盘。
-- B 可以随时撤销一个控制端：删掉本地记录（连同钉住的公钥）+ 关掉那条通道，A 手里的钥匙立刻变成没人认的钥匙（relay 上没有可吊销的东西，也不需要）。
+公网健康响应应与回环相同，未带凭据读取 `/v1/status` 应返回 `401`。两个插件现在都可以填 `https://sync.example.com/mica-sync-api/` 和第 2 步设置的密码。插件会先确认 `/health` 中的 `auth` 和 `service`，然后用密码派生的令牌请求 `/v1/status` 核实账号。
 
-配对与撤销的实现在 `plugins/cloud-sync/remote-pairing.js`（`createRemotePairing`），密钥只落在本机 `remote-pairing.json`（0600）。协议细节与边界由 `plugins/cloud-sync/remote-pairing.test.ts` 覆盖。
+## 分开部署两个服务
 
-```sh
-bunx vitest run apps/sync/server/src/remote.test.ts
-bunx vitest run plugins/cloud-sync/remote-pairing.test.ts
+若要独立管理同步服务与工作区中转，可以从上面的合并部署切换到两个实例。两个实例默认读取相同的 `authorized-accounts`，客户端沿用同一密码。
+
+```bash
+sudo systemctl disable --now mica-sync@combined.service
+sudo systemctl enable --now mica-sync@sync.service mica-sync@workspace.service
+curl --retry 5 --retry-connrefused -fsS http://127.0.0.1:8788/health
+curl --retry 5 --retry-connrefused -fsS http://127.0.0.1:8789/health
 ```
 
-覆盖：注册与列表（不含目录）、投递与解密、长轮询的即时返回与超时、多控制端分道互不串线、缺 `controllerId`／身份不一致 400、执行端枚举通道与 `controllerMachineId`、通道上限淘汰、心跳过期离线、跨账号隔离、超大帧 413、关闭通道唤醒等待者、线上字节里没有明文；以及配对的重放、过期、一次性（含 ACK 丢包重发）、**旧码 + 公开材料推不出流量密钥**、**公钥钉住后换钥即冒充**、跨账号、撤销后再授权、多控制端、枚举节流与落盘权限。
+| 对外 API 地址示例 | 去掉前缀后转发到 | `/health` 的 `service` |
+| --- | --- | --- |
+| `https://sync.example.com/mica-sync-api/` | `127.0.0.1:8788` | `sync` |
+| `https://sync.example.com/mica-workspace-api/` | `127.0.0.1:8789` | `workspace` |
+
+在同一个 Caddy 站点中再加一段 `handle_path /mica-workspace-api/*`，其中写 `reverse_proxy 127.0.0.1:8789`。分别访问两个 API 下的 `/health` 核对模式。若运营方另外提供 `/mica-sync/` 和 `/mica-workspace/` 用户说明页，插件应填写页面标明的 **API 地址**。
+
+## macOS 本机运行
+
+仓库内的 launchd 安装脚本使用 `~/.mica-sync`。新装时先在仓库根目录执行 `bash apps/sync/scripts/set-password.sh`，再执行 `sh apps/sync/scripts/install.sh`。已有验证文件的实例直接执行安装脚本重载服务。默认回环端口为 8788，对外访问仍需 HTTPS 反向代理。
+
+## 已有实例升级
+
+1. 记下运行服务实际使用的 `MICA_SYNC_DATA`、验证文件路径、服务账户和代理路径。停写后备份完整数据目录和验证文件。新服务继续指向原目录，保持服务账户的读写权限。
+2. 已有 `authorized-accounts` 或单独配置的 `MICA_SYNC_AUTH_FILE` 时，直接沿用它，跳过设置密码步骤。文件每行是一个由密码派生的账号验证值，用户仍在插件中输入原密码。新的密码会派生另一个账号与解密密钥。
+3. 老版本若只有 `accounts/<账号 ID>/`，先确认哪些账号应继续获准访问。管理员可将**已核实归属**的原账号 ID 各写一行到新验证文件，设为仅服务账户可读。客户端仍需原密码解密原数据，账号目录名本身无法还原密码。请保留原 `documents/`、`changes.jsonl` 和 `conflicts/`。
+4. 更新程序，重启对应实例，再核对公网 `/health`。在原电脑用原密码连接，确认原会话和文档数量与升级前一致。分开部署时，只有同步实例读取和写入同步文档。
+
+## 数据与接口
+
+同步接口在 `/v1/handshake`、`/v1/changes`、`/v1/documents` 和 `/v1/uploads` 下处理机器登记、增量游标、密文和分片传输。当前文档、变更日志和冲突副本保存在 `<数据目录>/accounts/<账号 ID>/`。服务能看到键名、大小、时间和机器标识，解密密钥留在客户端。
+
+工作区使用 `/v1/remote/devices` 登记、发现和注销设备，使用 `/v1/remote/channels` 投递加密帧、长轮询。中转在内存中维护在线状态、通道和近期帧，重启后客户端重新登记。项目目录、会话列表、Ask 和操作回执经加密通道传送，完整项目和执行会话保留在执行电脑。

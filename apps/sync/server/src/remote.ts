@@ -82,8 +82,9 @@ export function createRemoteRelay(options: RemoteRelayOptions = {}) {
   const maxFrameBytes = options.maxFrameBytes ?? 96 * 1024;
   const maxChannels = options.maxChannelsPerDevice ?? 24;
 
+  type RegisteredDevice = RemoteDevice & { registrationId?: string };
   /** accountId → deviceId → 设备。 */
-  const devices = new Map<string, Map<string, RemoteDevice>>();
+  const devices = new Map<string, Map<string, RegisteredDevice>>();
   /** accountId → channelId → 通道。 */
   const channels = new Map<string, Map<string, Channel>>();
 
@@ -119,7 +120,7 @@ export function createRemoteRelay(options: RemoteRelayOptions = {}) {
     waiters: Set<Waiter>;
   };
 
-  function deviceMap(accountId: string): Map<string, RemoteDevice> {
+  function deviceMap(accountId: string): Map<string, RegisteredDevice> {
     let map = devices.get(accountId);
     if (!map) {
       map = new Map();
@@ -141,7 +142,8 @@ export function createRemoteRelay(options: RemoteRelayOptions = {}) {
     return at - device.lastSeenAt <= deviceOfflineMs;
   }
 
-  function publicDevice(device: RemoteDevice): RemoteDevice & { online: boolean } {
+  function publicDevice(record: RegisteredDevice): RemoteDevice & { online: boolean } {
+    const { registrationId: _registrationId, ...device } = record;
     return { ...device, online: isOnline(device) };
   }
 
@@ -245,19 +247,27 @@ export function createRemoteRelay(options: RemoteRelayOptions = {}) {
   return {
     registerDevice(
       accountId: string,
-      input: { machineId: string; name: string; platform: string },
+      input: { machineId: string; name: string; platform: string; registrationId?: string },
     ): RemoteDevice & { online: boolean } {
       const machineId = String(input.machineId ?? '').trim();
       if (!machineId) throw badRequest('missing machineId');
       const id = machineId.slice(0, 128);
-      const record: RemoteDevice = {
+      const { registrationId } = input;
+      if (registrationId !== undefined && (!registrationId.trim() || registrationId.length > 128)) {
+        throw badRequest('invalid registrationId');
+      }
+      const map = deviceMap(accountId);
+      const previous = map.get(id);
+      if (previous?.registrationId && !registrationId) throw conflict('registrationId required for this device');
+      const record: RegisteredDevice = {
+        registrationId,
         deviceId: id,
         machineId: id,
         name: String(input.name ?? '').slice(0, 120) || id,
         platform: String(input.platform ?? '').slice(0, 40),
         lastSeenAt: now(),
       };
-      deviceMap(accountId).set(id, record);
+      map.set(id, record);
       return publicDevice(record);
     },
 
@@ -266,6 +276,20 @@ export function createRemoteRelay(options: RemoteRelayOptions = {}) {
       if (!device) return false;
       device.lastSeenAt = now();
       return true;
+    },
+
+    unregisterDevice(accountId: string, machineId: string, registrationId?: string): void {
+      const map = deviceMap(accountId);
+      // 旧进程的注销可能晚于新进程的登记。仅当前登记可移除它正在使用的通道。
+      if (map.get(machineId)?.registrationId !== registrationId) return;
+      map.delete(machineId);
+      const activeChannels = channelMap(accountId);
+      for (const [id, channel] of activeChannels) {
+        if (channel.deviceId === machineId || channel.controllerId === machineId) {
+          close(channel);
+          activeChannels.delete(id);
+        }
+      }
     },
 
     listDevices(accountId: string): Array<RemoteDevice & { online: boolean }> {
@@ -434,10 +458,7 @@ export function createRemoteRelay(options: RemoteRelayOptions = {}) {
       for (const map of channels.values()) {
         for (const [id, channel] of map) {
           if (at - channel.lastActivity > channelTtlMs) {
-            for (const waiter of [...channel.waiters]) {
-              clearTimeout(waiter.timer);
-              waiter.cleanup();
-            }
+            close(channel);
             map.delete(id);
             removed += 1;
           }
