@@ -2,19 +2,19 @@
   "id": "session-compact",
   "name": "会话压缩",
   "icon": "archive",
-  "version": "3.3.0",
-  "description": "右键会话手动压缩：快速压缩把历史里的工具过程聚合成一条占位调用，模型压缩把用户与助手的对话交给模型写摘要。上下文到阈值（默认 400K）时自动让模型写一份交接文档，再快速压缩，仍高于模型压缩阈值（默认 100K）就补一次模型压缩，压完接着继续任务。",
+  "version": "3.4.0",
+  "description": "右键会话手动压缩：快速压缩把历史里的工具过程聚合成一条占位调用，模型压缩把用户与助手的对话交给模型写摘要。上下文达到阈值时询问是否交接压缩。快速压缩与按需生成的模型摘要一起保存，压缩生效后可确认继续原任务。",
   "main": "index.js",
   "priority": 100,
   "required": false,
-  "requires": ["agent", "background", "hooks", "llm", "runtime", "session", "sessionMenu", "sessionState", "settings"],
+  "requires": ["agent", "background", "events", "hooks", "llm", "runtime", "session", "sessionMenu", "sessionState", "settings", "ui"],
   "settings": [
     {
       "key": "autoCompact",
       "label": "自动压缩",
       "type": "switch",
       "default": "true",
-      "description": "一轮进行中就检查上下文：每次模型请求前看最近一次请求的输入，到阈值就以插件身份发一条「暂停并写交接文档」，排进当前这一轮的排队槽（下一个迭代边界插入），之后自动压缩并继续任务。"
+      "description": "一轮进行中就检查上下文：每次模型请求前看最近一次请求的输入，达到阈值时询问是否发送交接请求。选择“我自己处理”会跳过本次压缩，原任务继续。"
     },
     {
       "key": "thresholdTokens",
@@ -54,7 +54,7 @@
       "label": "压缩后继续任务",
       "type": "switch",
       "default": "true",
-      "description": "压缩完成后自动发一条「继续」，让模型按交接文档里的待办接着做。你在这期间自己发了消息就不抢。"
+      "description": "压缩生效后询问是否发送“继续”。确认时会话仍然空闲才开始续跑。"
     },
     {
       "key": "saveHandover",

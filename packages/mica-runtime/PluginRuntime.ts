@@ -1,4 +1,5 @@
 import type { RuntimeInput } from './RuntimeInput.js';
+import type { SubmitGate } from './SubmitResult.js';
 
 /** Opaque identity used to keep plugin operations scoped to the agent that produced an event. */
 export type RuntimeOwner = object;
@@ -14,6 +15,14 @@ export type RuntimeInputReceivedHookEvent = {
   input: RuntimeInput;
   isCommand: boolean;
   owner: RuntimeOwner;
+  /**
+   * 提交方的准入条件（`SubmitOptions.ifIdle` / `shouldSubmit`），原样交给 guard。
+   *
+   * guard 是异步的：插件看到「忙」之后不一定马上入队，而这条消息可能已经过期（用户发了
+   * 新一轮、压缩改写了历史）。所以真正入队的那一方（message-queue）必须在同步入队前用
+   * 它再问一次，`ifIdle` 的提交则根本不进队列。普通输入没有这个字段。
+   */
+  gate?: SubmitGate;
 };
 
 /** `turn:before`：用户输入已落进会话，模型请求还没发出。 */
@@ -29,6 +38,8 @@ export type RuntimeTurnBeforeHookEvent = {
 
 export type RuntimeTurnAfterHookEvent = {
   input: RuntimeInput;
+  /** Still cancellable while a resident host waits for its finishing hooks. */
+  signal?: AbortSignal;
   elapsedMs: number;
   hasError: boolean;
   outcome: TurnOutcome;

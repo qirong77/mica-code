@@ -490,6 +490,8 @@ export function createCommandRuntimeServices(): CommandRuntimeServices {
         source: 'command',
         queueMode: options?.queueMode,
         displayText: options?.displayText,
+        ifIdle: options?.ifIdle,
+        shouldSubmit: options?.shouldSubmit,
       });
     },
     forkCurrentAgent() {

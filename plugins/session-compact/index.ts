@@ -1,3 +1,4 @@
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type {
@@ -6,7 +7,11 @@ import type {
   PluginTurnPrepareEvent,
   PluginAgentHandle,
 } from '@packages/mica-plugin/index.js';
-import type { RuntimeTurnAfterHookEvent, RuntimeTurnBeforeHookEvent } from '@packages/mica-runtime/index.js';
+import type {
+  RuntimeInputReceivedHookEvent,
+  RuntimeTurnAfterHookEvent,
+  RuntimeTurnBeforeHookEvent,
+} from '@packages/mica-runtime/index.js';
 import { formatTokenCount } from '@packages/mica-common/format.js';
 import type { OperationOutcome } from '@packages/mica-diagnostics/operation.js';
 import {
@@ -16,11 +21,10 @@ import {
   buildHandoffPrompt,
   buildResumePrompt,
   compactThreshold,
-  findLatestHandoff,
+  findHandoffReply,
   handoffDisplayText,
   isAutoInput,
-  isHandoffInput,
-  isResumeInput,
+  messageText,
   normalizeAutoCompactState,
   readAutoCompactSettings,
   shouldTrigger,
@@ -95,28 +99,50 @@ export default function setup(ctx: PluginContext): void {
 
   const settings = (): AutoCompactSettings => readAutoCompactSettings(ctx.settings?.get?.() ?? {});
 
-  // 宿主没有会话状态时退回进程内的一份：压缩还能跑，只是进程重启后从头判断。
-  let fallbackState: AutoCompactState = { phase: 'idle' };
+  type Flow = {
+    sessionId: string | null | undefined;
+    request: string;
+    display: string;
+    resumeText?: string;
+    releaseInput?: () => void;
+    reply?: string;
+    beforeTokens?: number;
+    history: string;
+    manual: boolean;
+    state: AutoCompactState;
+    controller: AbortController;
+  };
+  // Approval belongs to this process and this session. A reopened session keeps its
+  // cooldown and result, but an old checkpoint cannot authorize another message.
+  let active: Flow | undefined;
+  let skipThisTurn = false;
+  const sessionId = () => ctx.session?.describe()?.id;
+  const owns = (flow: Flow) => active === flow && sessionId() === flow.sessionId && !flow.controller.signal.aborted;
   const readState = (): AutoCompactState =>
-    normalizeAutoCompactState(ctx.sessionState?.get() ?? fallbackState);
-  const writeState = (patch: Partial<AutoCompactState>): AutoCompactState => {
-    const next: AutoCompactState = { ...readState(), ...patch };
-    fallbackState = next;
-    try {
-      ctx.sessionState?.set(next);
-    } catch (error) {
-      ctx.logger.warn('compact.auto-state-failed', { message: errorMessage(error) });
-    }
+    active?.state ?? {
+      ...normalizeAutoCompactState(ctx.sessionState?.get()),
+      phase: 'idle',
+    };
+  const writeState = (patch: Partial<AutoCompactState>) => {
+    const next = { ...readState(), ...patch };
+    ctx.sessionState?.set(next);
+    if (active) active.state = next;
     return next;
   };
-
-  // 进程重启时「等一轮消息回来」的阶段已经失去意义：那一轮要么没发出去，要么随旧进程
-  // 结束了。回到 idle 让下一轮重新判断；'compact' 保留——压缩本身可以接着做。
-  const initial = readState();
-  if (initial.phase === 'handoff' || initial.phase === 'resume' || initial.phase === 'resuming') {
-    writeState({ phase: 'idle', lastResult: '进程重启，放弃上一次未走完的自动压缩' });
-  }
-
+  const historyVersion = (flow: Flow, messages = ctx.session?.messages() ?? []) => {
+    const hash = createHash('sha256');
+    const session = ctx.session?.describe();
+    hash.update(JSON.stringify([session?.provider, session?.model, session?.role, session?.cwd]));
+    for (const message of messages) {
+      if (message.role === 'notice') continue;
+      // A later save can project the original prompt in place of its short label.
+      let content = message.content;
+      if (Array.isArray(content) && content.length === 1 && content[0]?.type === 'text') content = messageText(content);
+      if (message.role === 'user' && content === flow.display) content = flow.request;
+      hash.update(JSON.stringify([message.role, content]));
+    }
+    return hash.digest('hex');
+  };
   const lastUsageTokens = (): number | null => {
     const usage = ctx.agent?.lastUsage?.();
     return usage && Number.isFinite(usage.inputTokens) && usage.inputTokens > 0 ? usage.inputTokens : null;
@@ -124,38 +150,28 @@ export default function setup(ctx: PluginContext): void {
   const windowSize = (): number | undefined => ctx.agent?.contextWindowSize;
 
   /** 宿主排队槽里已有的输入条数：有用户消息在排就先让它跑。 */
-  const pendingQueued = (owner: unknown): number => {
-    const queue = ctx.runtime?.queue;
-    if (!queue) return 0;
+  const pendingQueued = (owner: object): number => ctx.runtime?.queue?.list(owner).length ?? 0;
+
+  const owner = () => (ctx.session?.captureOwner?.() ?? {}) as object;
+  const finish = (flow: Flow, reason: string) => {
+    if (active !== flow) return;
     try {
-      return queue.list((owner ?? {}) as object).length;
-    } catch {
-      return 0;
+      if (sessionId() === flow.sessionId) {
+        const queue = ctx.runtime?.queue;
+        const queued = queue?.list(owner())[0];
+        if (queued?.source === 'plugin' && queued.text === flow.request) queue?.dequeue(owner());
+        writeState({ phase: 'idle', lastResult: reason });
+      }
+    } finally {
+      active = undefined;
+      flow.releaseInput?.();
+      flow.controller.abort();
     }
   };
-
-  /** 队列里还留着我们那条交接请求吗：轮内排队时的「还没被这一轮吃掉」信号。 */
-  const handoffStillQueued = (owner: unknown): boolean => {
-    const queue = ctx.runtime?.queue;
-    if (!queue) return false;
-    try {
-      return queue.list((owner ?? {}) as object).some((input) => isHandoffInput(input));
-    } catch {
-      return false;
-    }
-  };
-
-  const submit = async (text: string, displayText: string, queueMode?: typeof HANDOFF_QUEUE_MODE | 'after_turn') => {
-    const runtime = ctx.runtime;
-    if (!runtime?.submit) return null;
-    return runtime.submit(text, { source: 'plugin', displayText, ...(queueMode ? { queueMode } : {}) });
-  };
-
-  /** 最近一次非自动消息的轮次：压缩窗口里用户补发的那条会先到，这时不该再抢着继续。 */
-  let lastForeignTurnAt = 0;
-  let lastOwner: unknown;
-
-  const notify = (content: string, status: 'running' | 'success' | 'warning' | 'error'): void => {
+  ctx.onDispose(() => {
+    if (active) finish(active, '自动压缩已停止');
+  });
+  const notify = (content: string, status: 'info' | 'success' | 'warning' | 'error'): void => {
     ctx.ui?.notice(content, { status, variant: 'compact', command: 'auto-compact', replace: true });
   };
 
@@ -211,413 +227,351 @@ export default function setup(ctx: PluginContext): void {
 
   /* ------------------------------------------------------------ 发起交接 */
 
-  /**
-   * 发一条交接请求，把状态推到 `handoff`。
-   *
-   * 这是整条流水线唯一「强制插话」的地方：消息以插件身份提交，会作为一条用户消息落进
-   * 对话，模型必须回答。排队槽被占时 submit 会失败（busy），我们退回 idle，等下一轮
-   * 再看——不抢、不吞用户那条。
-   *
-   * `queueMode: 'after_iteration'` 用于轮次还在跑的时候（`onIterationRewrite`）：消息
-   * 交给宿主的排队槽，下一个迭代边界就插进来，与用户自己排队的消息走同一条通路；
-   * 一轮结束时它会被 `turn:after` 取走，成为下一条输入。不传则直接开新一轮。
-   */
-  const startHandoff = async (
-    options: { queueMode?: typeof HANDOFF_QUEUE_MODE | 'after_turn' } = {},
-  ): Promise<{ message: string } & OperationOutcome> => {
-    if (!ctx.runtime?.submit) {
-      return { outcome: 'declined', code: 'unavailable', message: '当前宿主不能往会话里发消息，交接压缩不可用' };
-    }
-    const state = readState();
-    if (state.phase !== 'idle') {
-      return { outcome: 'busy', code: 'in_progress', message: '这条会话已经在自动压缩流程里，等它走完' };
-    }
-    // 宿主的排队槽只有一个位置：已经排着一条时再提交会被静默丢掉，不如先让那条跑。
-    if (pendingQueued(lastOwner) > 0) {
-      return { outcome: 'busy', code: 'queue_full', message: '还有一条消息在排队，等它发出去再交接' };
-    }
-    const usageTokens = lastUsageTokens();
-    if (!usageTokens) {
-      return { outcome: 'declined', code: 'no_usage', message: '这条会话还没有发出过模型请求，没有可交接的上下文' };
-    }
-    const current = settings();
-    const threshold = compactThreshold(current, windowSize());
-    const text = buildHandoffPrompt({ usageTokens, thresholdTokens: threshold, contextWindowSize: windowSize() });
-    const now = Date.now();
-    // 新的一轮从「当前这次真实用量」重新算：上一轮留下的 compactedTokens / staleUsageTokens
-    // 会把「现在有多大」说小（压缩后 lastUsage 不变，但那是上一轮的事）。
-    writeState({
-      phase: 'handoff',
-      phaseAt: now,
-      triggeredAt: now,
-      userIntervened: false,
-      compactedTokens: undefined,
-      staleUsageTokens: undefined,
-      attemptAt: undefined,
-      lastResult: undefined,
-    });
-    const result = await submit(text, handoffDisplayText(usageTokens, threshold), options.queueMode);
-    if (!result || !result.ok) {
-      const reason = result && !result.ok ? result.reason : 'unavailable';
-      writeState({ phase: 'idle', lastResult: `交接请求没发出去（${reason}）` });
-      ctx.logger.warn('compact.auto-handoff-failed', { reason, usageTokens });
-      return {
-        outcome: reason === 'busy' ? 'busy' : 'error',
-        code: 'submit_failed',
-        message: `交接请求没发出去（${reason}）`,
-      };
-    }
-    const queued = result.queued === true;
-    ctx.logger.info('compact.auto-handoff', {
-      usageTokens,
-      threshold,
-      queueMode: options.queueMode,
-      queued,
-    });
-    return {
-      outcome: 'success',
-      code: 'handoff_started',
-      message: queued
-        ? '已把交接请求排进当前这一轮：下一个迭代就停下写交接文档，之后自动压缩，压完接着继续任务'
-        : '已发送交接请求：这一轮先写交接文档，结束后自动压缩，压完接着继续任务',
-    };
+  const confirmSend = async (flow: Flow, stage: 'handoff' | 'resume', signal?: AbortSignal) => {
+    if (!ctx.ask) return false;
+    const handoff = stage === 'handoff';
+    const question = ctx.ask.post(
+      {
+        title: handoff ? '即将发送交接请求，开始自动压缩？' : '压缩已生效，发送“继续”接着做原任务？',
+        detail: handoff
+          ? `当前上下文约 ${show(lastUsageTokens() ?? 0)} tokens。确认后会先让模型写交接文档，再压缩历史。`
+          : '选择“我自己处理”会保留已压缩的历史，由你决定下一条消息。',
+        options: [
+          { id: 'send', label: handoff ? '继续自动压缩' : '发送“继续”' },
+          { id: 'manual', label: '我自己处理' },
+        ],
+        summary: handoff ? '等待确认自动压缩' : '等待确认继续任务',
+        timeoutMs: 60_000,
+      },
+      { signal: signal ? AbortSignal.any([signal, flow.controller.signal]) : flow.controller.signal },
+    );
+    const answer = await question.answered;
+    return (
+      owns(flow) &&
+      !signal?.aborted &&
+      answer.reason === 'answered' &&
+      !answer.cancelled &&
+      !answer.custom?.trim() &&
+      answer.optionIds.length === 1 &&
+      answer.optionIds[0] === 'send'
+    );
   };
 
-  /**
-   * 轮次进行中的触发判断，挂在 `ctx.agent.onIterationRewrite`（每个模型请求前跑一次）。
-   *
-   * 自动压缩原来只在 `turn:after` 判断，于是「上下文已经到 400K」要等这一轮彻底跑完才被
-   * 看到——一轮几十次工具调用时那条交接请求来得太晚。这里把它提前到请求之前：到阈值就
-   * 以 `after_iteration` 排进队列，下一个迭代边界插进来。
-   *
-   * 这一步不改历史（返回 null 由调用方处理），触发与否完全交给 `shouldTrigger`：本轮已经
-   * 在流程里、排队槽里有用户消息、刚压过还没新请求，都照旧不动。
-   */
-  const handoffDuringTurn = async (agent: PluginAgentHandle): Promise<void> => {
-    if (!ctx.runtime?.submit) return;
-    if (readState().phase !== 'idle') return;
-    const owner = ctx.session?.captureOwner?.();
-    // 重写表是进程级的：子代理与别的会话也走它，只有当前这条会话的请求才该往它的队列里塞。
-    if (owner !== undefined && agent.owner !== undefined && agent.owner !== owner) return;
+  const startHandoff = async (
+    options: { manual?: boolean; queueMode?: typeof HANDOFF_QUEUE_MODE; signal?: AbortSignal } = {},
+  ): Promise<{ message: string } & OperationOutcome> => {
+    const runtime = ctx.runtime;
+    if (!runtime?.submit || !ctx.background || (!options.manual && !ctx.ask)) {
+      return { outcome: 'declined', code: 'unavailable', message: '当前宿主无法启动交接压缩' };
+    }
+    if (active) return { outcome: 'busy', code: 'in_progress', message: '本次交接压缩仍在进行' };
+    if (pendingQueued(owner())) return { outcome: 'busy', code: 'queue_full', message: '请等排队消息发送后再交接' };
+    const usageTokens = lastUsageTokens();
+    if (!usageTokens) return { outcome: 'declined', code: 'no_usage', message: '当前会话还没有可交接的上下文' };
+    const threshold = compactThreshold(settings(), windowSize());
+    const tag = `〔${randomUUID().slice(0, 13)}〕`;
+    const flow: Flow = {
+      request: buildHandoffPrompt({ usageTokens, thresholdTokens: threshold, contextWindowSize: windowSize() }) + tag,
+      display: handoffDisplayText(usageTokens, threshold) + tag,
+      sessionId: sessionId(),
+      state: readState(),
+      history: '',
+      manual: options.manual === true,
+      controller: new AbortController(),
+    };
+    active = flow;
+    try {
+      writeState({ phase: 'confirm', phaseAt: Date.now(), triggeredAt: Date.now(), attemptAt: undefined });
+      flow.history = historyVersion(flow);
+      const shouldSubmit = () =>
+        owns(flow) &&
+        !options.signal?.aborted &&
+        !pendingQueued(owner()) &&
+        (flow.manual ||
+          (settings().enabled && (lastUsageTokens() ?? 0) >= compactThreshold(settings(), windowSize()))) &&
+        historyVersion(flow) === flow.history;
+      if ((!flow.manual && !(await confirmSend(flow, 'handoff', options.signal))) || !shouldSubmit()) {
+        if (owns(flow)) skipThisTurn = true;
+        finish(flow, '已跳过本次自动压缩');
+        return { outcome: 'cancelled', code: 'cancelled', message: '已跳过本次自动压缩' };
+      }
+      writeState({ phase: 'handoff', phaseAt: Date.now() });
+      if (ctx.agent?.withMaintenance) {
+        const untilCommitted = new Promise<void>((resolve) => {
+          flow.releaseInput = resolve;
+        });
+        void ctx.agent
+          .withMaintenance({ reason: 'compaction', label: '交接压缩', scope: 'input' }, () => untilCommitted)
+          .catch(() => finish(flow, '无法保留交接压缩的输入窗口'));
+      }
+      const result = await runtime.submit(flow.request, {
+        source: 'plugin',
+        displayText: flow.display,
+        queueMode: options.queueMode,
+        shouldSubmit,
+      });
+      if (!result.ok) {
+        finish(flow, `交接请求未发送（${result.reason}）`);
+        ctx.logger.warn('compact.auto-handoff-failed', { reason: result.reason });
+        return {
+          outcome: result.reason === 'busy' ? 'busy' : 'cancelled',
+          code: 'submit_failed',
+          message: '交接请求未发送',
+        };
+      }
+      ctx.logger.info('compact.auto-handoff', { usageTokens, threshold, queued: result.queued === true });
+      return { outcome: 'success', code: 'handoff_started', message: '已提交交接请求，收到本次交接文档后开始压缩' };
+    } catch (error) {
+      if (owns(flow)) skipThisTurn = true;
+      finish(flow, '交接请求未发送');
+      ctx.logger.warn('compact.auto-handoff-failed', { message: errorMessage(error) });
+      return { outcome: 'error', code: 'submit_failed', message: `交接请求未发送（${errorMessage(error)}）` };
+    }
+  };
+
+  const handoffDuringTurn = async (agent: PluginAgentHandle) => {
+    if (active || skipThisTurn || !ctx.ask || agent.mode !== 'session' || agent.signal?.aborted) return;
+    if (agent.owner !== undefined && agent.owner !== ctx.session?.captureOwner?.()) return;
     const decision = shouldTrigger({
       settings: settings(),
       state: readState(),
-      usage: agent.lastUsage?.() ?? ctx.agent?.lastUsage?.() ?? null,
+      usage: agent.lastUsage(),
       contextWindowSize: agent.contextWindowSize ?? windowSize(),
-      queued: pendingQueued(agent.owner ?? lastOwner),
+      queued: pendingQueued(owner()),
       now: Date.now(),
     });
-    if (!decision.trigger) return;
-    await startHandoff({ queueMode: HANDOFF_QUEUE_MODE });
+    if (decision.trigger) await startHandoff({ queueMode: HANDOFF_QUEUE_MODE, signal: agent.signal });
   };
 
   /* ------------------------------------------------------------ 压缩两段 */
 
-  const summarize = async (transcript: string, prompt: string): Promise<string> => {
+  const summarize = async (transcript: string, prompt: string, signal?: AbortSignal): Promise<string> => {
     if (!ctx.llm) throw new Error('当前宿主没有模型接口');
     const result = await ctx.llm.request({
       purpose: '会话压缩摘要',
       system: prompt,
       user: transcript,
       timeoutMs: 120_000,
+      signal,
     });
     if (!result.text.trim()) throw new Error('摘要请求返回了空内容');
     return result.text;
   };
 
-  const failCompaction = (state: AutoCompactState, error: unknown, step: string): void => {
-    if (isCancellation(error)) return;
-    const failures = (state.failures ?? 0) + 1;
-    const message = errorMessage(error);
-    ctx.logger.warn('compact.auto-failed', { step, message, failures });
-    if (failures >= MAX_FAILURES) {
-      writeState({ phase: 'idle', failures, phaseAt: Date.now(), lastResult: `${step}失败：${message}` });
-      notify(`自动压缩连续失败 ${failures} 次，已暂停：${message}。可以手动压缩，或调低阈值。`, 'warning');
+  const compactNow = async (flow: Flow, signal: AbortSignal) => {
+    const state = flow.state;
+    const current = settings();
+    if (state.attemptAt !== undefined && Date.now() - state.attemptAt < retryDelayMs(state.failures ?? 0)) return;
+    const shouldApply = () =>
+      owns(flow) &&
+      !signal.aborted &&
+      (flow.manual || settings().enabled) &&
+      !pendingQueued(owner()) &&
+      historyVersion(flow) === flow.history;
+    if (!shouldApply()) {
+      finish(flow, '会话已改变，本次自动压缩已取消');
       return;
     }
-    writeState({ phase: 'compact', failures, attemptAt: Date.now(), lastResult: `${step}失败：${message}` });
-    notify(`自动压缩没做成（${step}）：${message}。稍后自动重试。`, 'warning');
-  };
-
-  /**
-   * 压缩这一段：快速压缩 → 估算仍高于阈值再模型压缩。
-   *
-   * 两次都走 `compactIdleHistory`：宿主决定「现在能不能写」（turn lease、对齐磁盘），
-   * 并开一个维护窗口让客户端把发送留在排队行。`busy` 不是错误，下一拍再试。
-   */
-  const compactNow = async (): Promise<void> => {
-    const state = readState();
-    if (state.phase !== 'compact') return;
-    const current = settings();
-    const now = Date.now();
-    if (state.attemptAt !== undefined && now - state.attemptAt < retryDelayMs(state.failures ?? 0)) return;
-
-    writeState({ attemptAt: now });
-    const before = state.staleUsageTokens ?? lastUsageTokens() ?? 0;
-    // 上一拍已经压过的结果优先：`lastUsage` 压完不变，拿它当余量会把「已经变小」看成没变。
-    let after = state.compactedTokens ?? lastUsageTokens() ?? before;
-    let quickApplied = false;
-    let modelApplied = false;
-
-    let quick: PluginIdleCompactOutcome;
+    let result: PluginIdleCompactOutcome;
     try {
-      quick = await compact({
+      result = await compact({
         mode: 'quick',
-        afterApply: (result) => {
-          writeState({ compactedTokens: result.afterTokens, staleUsageTokens: lastUsageTokens() ?? undefined });
+        modelAboveTokens: current.modelCompactThreshold,
+        shouldApply,
+        ...(ctx.llm?.configured()
+          ? {
+              summarize: (transcript, prompt) =>
+                summarize(transcript, prompt, AbortSignal.any([signal, flow.controller.signal])),
+            }
+          : {}),
+        afterApply: ({ beforeTokens, afterTokens, appliedModes }) => {
+          // This checkpoint and the compacted provider history share the same save.
+          const modes = (appliedModes ?? []).map((mode) => (mode === 'quick' ? '快速压缩' : '模型压缩'));
+          const failures = afterTokens >= compactThreshold(current, windowSize()) ? (state.failures ?? 0) + 1 : 0;
+          const paused = failures >= MAX_FAILURES;
+          const resume = !paused && settings().autoResume && ctx.ask;
+          const summary = `自动压缩完成：${show(beforeTokens)} → ${show(afterTokens)}${modes.length ? `（${modes.join(' + ')}）` : ''}`;
+          writeState({
+            phase: resume ? 'resume' : 'idle',
+            phaseAt: Date.now(),
+            compactedTokens: afterTokens,
+            staleUsageTokens: lastUsageTokens() ?? undefined,
+            runs: (state.runs ?? 0) + 1,
+            failures,
+            lastResult: summary,
+            attemptAt: undefined,
+          });
+          const lines = [summary];
+          if (paused) lines.push('多次压缩后仍超过阈值，自动压缩已暂停。');
+          if (current.saveHandover && ctx.paths?.config)
+            lines.push(`交接文档备份目录：${join(ctx.paths.config, 'handovers')}`);
+          notify(lines.join('\n'), paused ? 'warning' : 'success');
         },
       });
     } catch (error) {
-      failCompaction(state, error, '快速压缩');
-      return;
-    }
-    if (quick.status === 'skipped' && quick.reason === 'busy') {
-      writeState({ attemptAt: undefined });
-      return;
-    }
-    if (quick.status === 'applied') {
-      after = quick.afterTokens;
-      quickApplied = true;
-    }
-
-    if (after > current.modelCompactThreshold) {
-      // 摘要模型默认复用会话模型；真没配置就让宿主用它的摘要子代理——那也是内核自己的
-      // 模型压缩路径，别把流水线卡在「先去配一个模型」上。
-      const useOwnLlm = ctx.llm?.configured?.() === true;
-      let model: PluginIdleCompactOutcome;
-      try {
-        model = await compact({
-          mode: 'model',
-          ...(useOwnLlm ? { summarize } : {}),
-          afterApply: (result) => {
-            writeState({ compactedTokens: result.afterTokens, staleUsageTokens: lastUsageTokens() ?? undefined });
-          },
-        });
-      } catch (error) {
-        failCompaction(state, error, '模型压缩');
+      if (!owns(flow)) return;
+      // afterApply can precede a rejected save. Restore its local mirror as well.
+      flow.state = state;
+      flow.releaseInput?.();
+      if (isCancellation(error) || signal.aborted) {
+        finish(flow, '自动压缩已取消');
         return;
       }
-      if (model.status === 'skipped' && model.reason === 'busy') {
-        writeState({ attemptAt: undefined });
-        return;
-      }
-      if (model.status === 'applied') {
-        after = model.afterTokens;
-        modelApplied = true;
-      }
-    }
-
-    const threshold = compactThreshold(current, windowSize());
-    const failures = after >= threshold ? (state.failures ?? 0) + 1 : 0;
-    const how = [quickApplied ? '快速压缩' : '快速压缩（无可清理内容）', ...(modelApplied ? ['模型压缩'] : [])].join(' + ');
-    const next = writeState({
-      phase: 'resume',
-      phaseAt: Date.now(),
-      attemptAt: undefined,
-      compactedTokens: after,
-      staleUsageTokens: lastUsageTokens() ?? state.staleUsageTokens,
-      failures,
-      runs: (state.runs ?? 0) + 1,
-      lastResult: `${how}：${before} → ${after}`,
-    });
-    ctx.logger.info('compact.auto-applied', { before, after, quick: quickApplied, model: modelApplied, failures });
-
-    if (failures >= MAX_FAILURES) {
-      writeState({ phase: 'idle', lastResult: `压缩后仍在阈值以上（${after}）` });
+      const failures = (state.failures ?? 0) + 1;
+      writeState({ failures, attemptAt: Date.now() });
+      ctx.logger.warn('compact.auto-failed', { failures, message: errorMessage(error) });
+      if (failures >= MAX_FAILURES) finish(flow, '自动压缩连续失败，已暂停');
       notify(
-        `自动压缩做了 ${failures} 次，上下文仍在阈值以上（${show(after)}），已暂停；请手动模型压缩或调低阈值。`,
+        `自动压缩未生效（${errorMessage(error)}）。${failures >= MAX_FAILURES ? '已暂停。' : '稍后重试。'}`,
         'warning',
       );
       return;
     }
-
-    const lines = [`自动压缩完成：${show(before)} → ${show(after)}（${how}）`];
-    if (!current.autoResume || next.userIntervened) {
-      // 用户已经接手这条会话：压缩照做，但不再替他发「继续」。
-      writeState({ phase: 'idle' });
-      lines.push('你已经在继续对话，不再自动接着跑。');
-    }
-    notify(lines.join('\n'), 'success');
-  };
-
-  /* ------------------------------------------------------------ 压缩完继续 */
-
-  const sendResume = async (): Promise<void> => {
-    const state = readState();
-    if (state.phase !== 'resume') return;
-    const current = settings();
-    if (!current.autoResume || state.userIntervened) {
-      writeState({ phase: 'idle', phaseAt: Date.now(), lastResult: '不自动继续（设置或用户已介入）' });
-      return;
-    }
-    const now = Date.now();
-    if (now - (state.phaseAt ?? 0) < RESUME_DELAY_MS) return;
-    // 一直 busy（另一个窗口持锁）时别每拍都戳一次；也给自己一个放弃的时刻。
-    if (state.phaseAt !== undefined && now - state.phaseAt > HANDOFF_TIMEOUT_MS) {
-      writeState({ phase: 'idle', lastResult: '继续指令一直没有送出，放弃自动继续' });
-      return;
-    }
-    if (state.attemptAt !== undefined && now - state.attemptAt < 5_000) return;
-    // 压缩窗口结束后用户自己补发了一条：这一轮已经由他接手，不要再塞一条「继续」。
-    if (lastForeignTurnAt > (state.phaseAt ?? 0)) {
-      writeState({ phase: 'idle', phaseAt: now, lastResult: '用户已接着发消息，不自动继续' });
-      return;
-    }
-    if (pendingQueued(lastOwner) > 0) return;
-
-    const afterTokens = state.compactedTokens ?? 0;
-    const text = buildResumePrompt({ beforeTokens: state.staleUsageTokens ?? afterTokens, afterTokens });
-    writeState({ attemptAt: now });
-    const result = await submit(text, RESUME_DISPLAY_TEXT);
-    if (!result) {
-      writeState({ phase: 'idle', phaseAt: now, lastResult: '宿主没有提交入口，不自动继续' });
-      return;
-    }
-    if (!result.ok) {
-      // busy：会话刚被别的输入占住，下一拍再看；其它原因重试也没意义。
+    if (!owns(flow)) return;
+    if (result.status === 'skipped') {
       if (result.reason === 'busy') return;
-      writeState({ phase: 'idle', phaseAt: now, lastResult: `继续指令没发出去（${result.reason}）` });
-      ctx.logger.warn('compact.auto-resume-failed', { reason: result.reason });
+      const reason = result.reason === 'changed' ? '会话已改变' : '历史没有可节省的内容';
+      finish(flow, reason);
+      notify(`已跳过自动压缩：${reason}。`, 'warning');
       return;
     }
-    writeState({ phase: 'resuming', phaseAt: now, lastResult: '已发出继续指令' });
-    ctx.logger.info('compact.auto-resume', { afterTokens, queued: result.queued === true });
+    flow.releaseInput?.();
+    flow.beforeTokens = result.beforeTokens;
+    if (current.saveHandover && flow.reply) saveHandover(flow.reply, flow.request, result.beforeTokens);
+    if (flow.state.phase === 'idle') finish(flow, flow.state.lastResult!);
+    ctx.logger.info('compact.auto-applied', {
+      before: result.beforeTokens,
+      after: result.afterTokens,
+      modes: result.appliedModes,
+    });
+    if (owns(flow)) flow.history = historyVersion(flow);
   };
 
-  /* ------------------------------------------------------------ 后台一拍 */
-
-  const tick = async (): Promise<void> => {
-    const state = readState();
-    if (state.phase === 'compact') {
-      await compactNow();
+  const sendResume = async (flow: Flow, signal: AbortSignal) => {
+    if (Date.now() - (flow.state.phaseAt ?? 0) < RESUME_DELAY_MS) return;
+    const shouldSubmit = () =>
+      owns(flow) &&
+      !signal.aborted &&
+      settings().autoResume &&
+      (flow.manual || settings().enabled) &&
+      !pendingQueued(owner()) &&
+      historyVersion(flow) === flow.history;
+    if (!shouldSubmit() || !(await confirmSend(flow, 'resume', signal)) || !shouldSubmit()) {
+      finish(flow, '压缩已生效，由用户继续');
       return;
     }
-    if (state.phase === 'resume') {
-      await sendResume();
-      return;
-    }
-    if (state.phase === 'handoff' || state.phase === 'resuming') {
-      if (Date.now() - (state.phaseAt ?? 0) > HANDOFF_TIMEOUT_MS) {
-        writeState({ phase: 'idle', lastResult: `${state.phase} 阶段超时` });
-      }
-    }
+    const afterTokens = flow.state.compactedTokens!;
+    flow.resumeText = buildResumePrompt({ beforeTokens: flow.beforeTokens ?? afterTokens, afterTokens });
+    writeState({ phase: 'resuming', phaseAt: Date.now() });
+    const result = await ctx.runtime!.submit(flow.resumeText, {
+      source: 'plugin',
+      displayText: RESUME_DISPLAY_TEXT,
+      ifIdle: true,
+      shouldSubmit,
+    });
+    if (!result.ok) finish(flow, `继续指令未发送（${result.reason}）`);
+    else ctx.logger.info('compact.auto-resume', { afterTokens });
   };
 
   const background = ctx.background?.register({
     id: 'auto-compact',
     immediate: true,
-    every: () => {
-      const phase = readState().phase;
-      return phase === 'compact' || phase === 'resume' ? ACTIVE_TICK_MS : IDLE_TICK_MS;
-    },
-    run: async () => {
+    every: () => (active ? ACTIVE_TICK_MS : IDLE_TICK_MS),
+    run: async ({ signal }) => {
+      const flow = active;
+      if (!flow) return;
       try {
-        await tick();
+        if (!owns(flow) || Date.now() - (flow.state.phaseAt ?? 0) > HANDOFF_TIMEOUT_MS) {
+          finish(flow, '自动压缩等待已结束');
+        } else if (flow.state.phase === 'compact') await compactNow(flow, signal);
+        else if (flow.state.phase === 'resume') await sendResume(flow, signal);
       } catch (error) {
-        if (!isCancellation(error)) ctx.logger.warn('compact.auto-tick-failed', { message: errorMessage(error) });
+        finish(flow, '本次自动压缩流程已停止');
+        ctx.logger.warn('compact.auto-tick-failed', { message: errorMessage(error) });
       }
     },
   });
   if (background) ctx.onDispose(() => background.dispose());
 
-  /* ------------------------------------------------------------ 轮次钩子 */
-
-  const onTurnBefore = ctx.hooks.on<RuntimeTurnBeforeHookEvent>('turn:before', (event) => {
-    lastOwner = event.owner ?? lastOwner;
-    if (isAutoInput(event.input)) return;
-    lastForeignTurnAt = Date.now();
-    const state = readState();
-    if (state.phase === 'idle') return;
-    // 流水线跑到一半用户插话了：压缩照做，但压完不要再自动「继续」。
-    if (!state.userIntervened) {
-      writeState({ userIntervened: true });
-      ctx.logger.info('compact.auto-user-intervened', { phase: state.phase, source: event.input.source });
-    }
-  });
-  ctx.onDispose(() => onTurnBefore.dispose());
-
-  /**
-   * 交接那一轮结束了：另存交接文档、进入 `compact` 阶段。
-   *
-   * 两个入口共用它——新一轮的 input 就是交接请求（`isHandoffInput`），或者交接请求是
-   * 在这一轮里被注入的（这时 input 还是用户原来那条）。
-   */
-  const completeHandoffTurn = (event: RuntimeTurnAfterHookEvent, options: { requireMatch?: boolean } = {}): void => {
-    if (event.outcome !== 'completed') {
-      writeState({ phase: 'idle', phaseAt: Date.now(), lastResult: `交接轮 ${event.outcome}` });
-      notify('自动压缩已取消：交接那一轮没有正常结束。上下文仍然很大，可以稍后手动压缩。', 'warning');
-      return;
-    }
-    // 轮内注入的交接认不出正文，只能从会话记录里取回「那条请求 + 它之后的回答」。
-    const match = findLatestHandoff(ctx.session?.messages?.() ?? [], event.input.text);
-    if (!match && options.requireMatch) {
-      // 队列里已经没有了、会话里却找不到那条请求：多半是用户把它撤回了。不拿别人的回答
-      // 当交接文档，也不硬压，回 idle 让下一轮重新判断。
-      writeState({ phase: 'idle', phaseAt: Date.now(), lastResult: '会话里找不到交接请求，放弃这次自动压缩' });
-      ctx.logger.warn('compact.auto-handoff-missing', { outcome: event.outcome });
-      return;
-    }
-    const current = settings();
-    const usageTokens = lastUsageTokens();
-    const request = match?.request ?? event.input.text;
-    const file = current.saveHandover && match ? saveHandover(match.reply, request, usageTokens) : null;
-    writeState({ phase: 'compact', phaseAt: Date.now(), attemptAt: undefined, lastResult: '交接完成，等待压缩' });
-    const lines = ['交接文档已写好，开始压缩…'];
-    if (file) lines.push(`已另存：${file}`);
-    notify(lines.join('\n'), 'running');
+  const intervene = () => {
+    if (!active) return;
+    const phase = active.state.phase;
+    finish(active, '用户已接管会话');
+    skipThisTurn = true;
+    ctx.logger.info('compact.auto-user-intervened', { phase });
   };
+  const foreign = (input: RuntimeTurnBeforeHookEvent['input']) =>
+    input.source !== 'plugin' || (input.text !== active?.request && input.text !== active?.resumeText);
+  const received = ctx.hooks.on<RuntimeInputReceivedHookEvent>(
+    'input:received',
+    ({ input }) => {
+      if (foreign(input)) intervene();
+    },
+    { priority: -200 },
+  );
+  ctx.onDispose(() => received.dispose());
+  const events = ctx.events.on('event', (event) => {
+    if (
+      event.type === 'input:corrected' ||
+      event.type === 'session:invalidated' ||
+      event.type === 'session:cleared' ||
+      event.type === 'session:disposed'
+    )
+      intervene();
+  });
+  ctx.onDispose(() => events.dispose());
+  const before = ctx.hooks.on<RuntimeTurnBeforeHookEvent>('turn:before', ({ input }) => {
+    skipThisTurn = false;
+    if (foreign(input)) intervene();
+  });
+  ctx.onDispose(() => before.dispose());
 
-  const onTurnAfter = ctx.hooks.on<RuntimeTurnAfterHookEvent>('turn:after', async (event) => {
-    lastOwner = event.owner ?? lastOwner;
-
-    if (isHandoffInput(event.input)) {
-      completeHandoffTurn(event);
+  const after = ctx.hooks.on<RuntimeTurnAfterHookEvent>('turn:after', async (event) => {
+    const flow = active;
+    if (flow) {
+      if (!owns(flow) || event.outcome !== 'completed') {
+        finish(flow, `交接轮 ${event.outcome}`);
+        if (sessionId() === flow.sessionId) notify('自动压缩已取消：本轮未正常完成。', 'warning');
+      } else if (flow.state.phase === 'handoff') {
+        if (ctx.runtime?.queue?.list(owner()).some((item) => item.source === 'plugin' && item.text === flow.request))
+          return;
+        const messages = ctx.session?.messages() ?? [];
+        const reply = findHandoffReply(messages, flow.request, flow.display);
+        if (!reply) {
+          finish(flow, '缺少本次交接回复');
+          notify('自动压缩已取消：未收到本次交接文档。', 'warning');
+          return;
+        }
+        flow.reply = reply;
+        flow.history = historyVersion(flow, messages);
+        writeState({ phase: 'compact', phaseAt: Date.now() });
+        notify('交接文档已写好。', 'info');
+      } else if (flow.state.phase === 'resuming' && !foreign(event.input)) finish(flow, '继续轮已结束');
       return;
     }
-
-    // 交接请求是排在队列里、被这一轮的下一次迭代吃掉的：这一轮的 input 还是用户原来那条，
-    // 认不出来，所以看队列里还有没有我们那条。已经没有了 = 它已经发出去并答完了。
-    if (readState().phase === 'handoff' && !handoffStillQueued(event.owner)) {
-      completeHandoffTurn(event, { requireMatch: true });
+    if (
+      skipThisTurn ||
+      isAutoInput(event.input) ||
+      event.outcome !== 'completed' ||
+      ctx.agent?.mode === 'one-shot' ||
+      !ctx.ask
+    )
       return;
+    const usage = ctx.agent?.lastUsage?.() ?? null;
+    if ((readState().failures ?? 0) > 0 && usage && usage.inputTokens < compactThreshold(settings(), windowSize())) {
+      writeState({ failures: 0 });
     }
-
-    if (isResumeInput(event.input)) {
-      if (readState().phase === 'resuming') {
-        writeState({ phase: 'idle', phaseAt: Date.now(), lastResult: `继续轮 ${event.outcome}` });
-      }
-      return;
-    }
-
-    if (event.outcome !== 'completed') return;
-    if (ctx.agent?.mode === 'one-shot') return;
-
-    // 连续失败会把自动压缩关掉；上下文既然已经回到阈值以下（多半是手动压过），重新启用。
-    const before = readState();
-    const usageNow = lastUsageTokens();
-    if (before.phase === 'idle' && (before.failures ?? 0) > 0 && usageNow !== null) {
-      if (usageNow < compactThreshold(settings(), windowSize())) {
-        writeState({ failures: 0, lastResult: '上下文已回到阈值以下，重新启用自动压缩' });
-      }
-    }
-
     const decision = shouldTrigger({
       settings: settings(),
       state: readState(),
-      usage: ctx.agent?.lastUsage?.() ?? null,
+      usage,
       contextWindowSize: windowSize(),
       queued: pendingQueued(event.owner),
       now: Date.now(),
     });
-    if (!decision.trigger) {
-      if (decision.reason !== 'disabled' && decision.reason !== 'below-threshold') {
-        ctx.logger.info('compact.auto-skip', { reason: decision.reason });
-      }
-      return;
-    }
-    await startHandoff();
+    if (decision.trigger && !event.signal?.aborted) await startHandoff({ signal: event.signal });
   });
-  ctx.onDispose(() => onTurnAfter.dispose());
+  ctx.onDispose(() => after.dispose());
 
   /* ------------------------------------------------------------ 轮内触发 */
 
@@ -636,48 +590,52 @@ export default function setup(ctx: PluginContext): void {
 
   /* ------------------------------------------------------------ 轮前压缩 */
 
-  const prepare = ctx.hooks.on<PluginTurnPrepareEvent>('turn:prepare', async ({ previous, current, compactHistory }) => {
-    if (previous.providerId === current.providerId && previous.model === current.model) return;
-    try {
-      const outcome = await compactHistory({ mode: 'quick' });
-      // 轮前这条路没有菜单可以回话：跳过（干净的会话、纯对话会话）是常态，留一行日志就
-      // 够，别往对话里塞噪音；压掉了多少也记在这里，事后能对上「这一轮为什么变小了」。
-      ctx.logger.info('compact.turn-prepare', {
-        status: outcome.status,
-        ...(outcome.status === 'skipped' ? { reason: outcome.reason } : { savedTokens: outcome.savedTokens }),
-      });
-    } catch (error) {
-      // 压缩失败只提示、不牵动这一轮（宿主的 failPolicy 也会吞掉异常，那样连原因都看不见）。
-      // 中止属于这一轮自己的事，不是压缩失败。
-      if (isCancellation(error)) return;
-      const message = errorMessage(error);
-      ctx.logger.warn('compact.turn-prepare-failed', { message });
-      ctx.ui?.notice(`切换模型后的自动快速压缩没做成：${message}。这一轮照常发送。`, {
-        status: 'warning',
-        variant: 'compact',
-      });
-    }
-  });
+  const prepare = ctx.hooks.on<PluginTurnPrepareEvent>(
+    'turn:prepare',
+    async ({ previous, current, compactHistory }) => {
+      if (previous.providerId === current.providerId && previous.model === current.model) return;
+      try {
+        const outcome = await compactHistory({ mode: 'quick' });
+        // 轮前这条路没有菜单可以回话：跳过（干净的会话、纯对话会话）是常态，留一行日志就
+        // 够，别往对话里塞噪音；压掉了多少也记在这里，事后能对上「这一轮为什么变小了」。
+        ctx.logger.info('compact.turn-prepare', {
+          status: outcome.status,
+          ...(outcome.status === 'skipped' ? { reason: outcome.reason } : { savedTokens: outcome.savedTokens }),
+        });
+      } catch (error) {
+        // 压缩失败只提示、不牵动这一轮（宿主的 failPolicy 也会吞掉异常，那样连原因都看不见）。
+        // 中止属于这一轮自己的事，不是压缩失败。
+        if (isCancellation(error)) return;
+        const message = errorMessage(error);
+        ctx.logger.warn('compact.turn-prepare-failed', { message });
+        ctx.ui?.notice(`切换模型后的自动快速压缩没做成：${message}。这一轮照常发送。`, {
+          status: 'warning',
+          variant: 'compact',
+        });
+      }
+    },
+  );
   ctx.onDispose(() => prepare.dispose());
 
   /* ------------------------------------------------------------ 菜单 */
 
   menu.register({
     run({ action }) {
+      if ((action === 'quick' || action === 'model') && active) intervene();
       if (action === 'quick') return quick(compact);
       if (action === 'model') return model(ctx, compact);
-      if (action === 'handoff') return startHandoff();
+      if (action === 'handoff') return startHandoff({ manual: true });
       return { outcome: 'declined' as const, code: 'unknown_action', message: `未知动作：${action}` };
     },
   });
 
-  const autoReady = Boolean(ctx.runtime?.submit && ctx.background);
+  const autoReady = Boolean(ctx.runtime?.submit && ctx.background && ctx.ask);
   ctx.health.report({
     issueKey: 'dependency:host',
     level: autoReady ? 'ok' : 'warn',
     message: autoReady
-      ? '会话压缩已就绪：会话菜单里可压缩，上下文到阈值会在当前这一轮里插入交接请求并自动压缩'
-      : '手动压缩可用；自动压缩需要宿主提供提交入口与后台调度',
+      ? '会话压缩已就绪：会话菜单里可压缩，上下文到阈值会在发送交接请求前询问你'
+      : '手动压缩可用；自动压缩需要宿主支持发送确认、消息提交与后台调度',
     ...(autoReady ? {} : { hint: '自动压缩只在常驻会话宿主（桌面端 / mica app-server）里生效' }),
   });
 }
@@ -688,9 +646,14 @@ function quick(compact: CompactHistory) {
 
 async function model(ctx: PluginContext, compact: CompactHistory) {
   const llm = ctx.llm;
-  if (!llm) return { outcome: 'declined' as const, code: 'unavailable', message: '当前宿主没有模型接口，模型压缩不可用' };
+  if (!llm)
+    return { outcome: 'declined' as const, code: 'unavailable', message: '当前宿主没有模型接口，模型压缩不可用' };
   if (!llm.configured())
-    return { outcome: 'declined' as const, code: 'unconfigured', message: '压缩摘要模型未配置：在插件设置里复用当前会话模型，或填写接口地址与模型' };
+    return {
+      outcome: 'declined' as const,
+      code: 'unconfigured',
+      message: '压缩摘要模型未配置：在插件设置里复用当前会话模型，或填写接口地址与模型',
+    };
   const summarize = async (transcript: string, prompt: string): Promise<string> => {
     const result = await llm.request({
       purpose: '会话压缩摘要',
@@ -719,16 +682,29 @@ async function report(
     outcome = await run();
   } catch (error) {
     const cancelled = isCancellation(error);
-    return { outcome: cancelled ? 'cancelled' : 'error', code: cancelled ? 'aborted' : 'compact_failed', message: `${label}失败：${errorMessage(error)}` };
+    return {
+      outcome: cancelled ? 'cancelled' : 'error',
+      code: cancelled ? 'aborted' : 'compact_failed',
+      message: `${label}失败：${errorMessage(error)}`,
+    };
   }
+  if (outcome.status === 'skipped' && outcome.reason === 'no-gain')
+    return { outcome: 'skipped', code: 'no_gain', message: '预计无法节省上下文，已保留原历史' };
+  if (outcome.status === 'skipped' && outcome.reason === 'changed')
+    return { outcome: 'skipped', code: 'changed', message: '会话已改变，本次压缩已取消' };
   if (outcome.status === 'skipped')
-    return { outcome: outcome.reason === 'busy' ? 'busy' : 'skipped', code: outcome.reason === 'busy' ? 'session_busy' : 'empty', message: outcome.reason === 'busy' ? '这条会话正忙，等这一轮结束再压' : emptyMessage };
+    return {
+      outcome: outcome.reason === 'busy' ? 'busy' : 'skipped',
+      code: outcome.reason === 'busy' ? 'session_busy' : 'empty',
+      message: outcome.reason === 'busy' ? '这条会话正忙，等这一轮结束再压' : emptyMessage,
+    };
   const show = (tokens: number) => formatTokenCount(tokens, { roundedThousands: true });
   // 压缩前的数字锚在会话上一次真实请求上，误差不到 1%；压缩后的余量只能从「清掉多少」反推，
   // 一次压掉七八成时它同时含固定开销（提示词 + 工具定义，每条会话 16k~40k）的估算偏差，
   // 所以标成「约」，把实测更稳的清掉量单独写出来。
   return {
-    outcome: 'success', code: 'applied',
+    outcome: 'success',
+    code: 'applied',
     message: `${label}完成：${show(outcome.beforeTokens)} → 约 ${show(outcome.afterTokens)}（清掉 ${show(outcome.savedTokens)}）`,
   };
 }

@@ -2,7 +2,12 @@ import type { AgentQueryContent } from '@packages/mica-agent/index.js';
 import { describeRequestError, REQUEST_MAX_RETRIES } from '@packages/mica-agent/core/retry.js';
 import type { MicaUiConversationMessage } from '@packages/mica-ui/index.js';
 import type { HookRegistry } from '@packages/mica-plugin/index.js';
-import { micaRuntime, type MessageQueueService, type RuntimeInput } from '@packages/mica-runtime/index.js';
+import {
+  micaRuntime,
+  type MessageQueueService,
+  type RuntimeInput,
+  type SubmitGate,
+} from '@packages/mica-runtime/index.js';
 import type { SessionTurnLease } from '@packages/mica-session/index.js';
 import { parseImageRefs } from '@packages/mica-ui/utils/imagePaste.js';
 import type { SessionController } from '../session/SessionController.js';
@@ -35,7 +40,11 @@ type TurnFinalization = {
  * `busy-remote`: another process (a second app-server, the desktop chat host or a
  * TUI terminal) holds this session's turn lease, so this turn must not run.
  */
-export type HeadlessTurnStartResult = 'started' | 'queued' | 'rejected' | 'busy-remote';
+/**
+ * `changed`: 提交方自己的 `shouldSubmit` 在最后一刻放弃了这一轮（会话已经变成另一份历史）。
+ * 输入没有被写进会话，也没有进队列 —— 宿主什么都没做。
+ */
+export type HeadlessTurnStartResult = 'started' | 'queued' | 'rejected' | 'busy-remote' | 'changed';
 
 export type HeadlessTurnEvent =
   | { type: 'turn:start'; input: RuntimeInput }
@@ -200,24 +209,32 @@ export class HeadlessTurnExecutor {
     this.queue = layer.queue;
   }
 
-  async start(input: RuntimeInput): Promise<HeadlessTurnStartResult> {
+  async start(input: RuntimeInput, gate?: SubmitGate): Promise<HeadlessTurnStartResult> {
     // 先让轮次之外的那次改写收尾：它持有 turn lease，抢在前面取锁只会让用户看到
     // 「该会话正在另一个窗口运行」，而这里明明是同一个进程。
     this.starting = true;
     try {
       if (this.idleTask) await this.idleTask;
-      return await this.startTurn(input);
+      return await this.startTurn(input, gate);
     } finally {
       this.starting = false;
     }
   }
 
-  private async startTurn(input: RuntimeInput): Promise<HeadlessTurnStartResult> {
+  private async startTurn(input: RuntimeInput, gate?: SubmitGate): Promise<HeadlessTurnStartResult> {
+    // 延迟生成的自动消息不许排队：这一轮在跑、或者排队槽已经有输入，就不算空闲。
+    // 排在别人的一轮后面意味着它会在那段结束时突然出现，那已经不是提交方看到的历史。
+    if (gate?.ifIdle && (this.running || this.queue.count() > 0)) return 'rejected';
+    // 入口先问一次，别让 hook（message-queue 会在那里入队）替我们收下这条消息。
+    if (!micaRuntime.passesSubmitGate(gate)) return 'changed';
     if (this.options.hooks) {
       const guardResult = await this.options.hooks.guard('input:received', {
         input,
         isCommand: false,
         owner: this.options.agent,
+        // guard 是异步的：真正入队的一方（message-queue）拿这个在同步入队前再问一次，
+        // `ifIdle` 的提交则根本不进队列。
+        gate,
       });
       // The message-queue plugin takes over queueing while busy; never let the
       // input fall through to the executor's own queue or it would be enqueued
@@ -231,10 +248,17 @@ export class HeadlessTurnExecutor {
             pending: this.queue.list(),
           });
         }
-        return guardResult.blocked ? 'rejected' : 'queued';
+        // `changed` 是提交方自己放弃（历史变了），`busy` / `queue_full` 是这会儿发不了。
+        if (guardResult.blocked) return guardResult.reason === 'changed' ? 'changed' : 'rejected';
+        return 'queued';
       }
     }
+    // 等 hook 回来时会话可能已经不空闲了（guard 里有人发了一轮、或刚好排进一条输入）：
+    // `ifIdle` 的提交到这一步仍要拒绝，而不是接着开一轮。
+    if (gate?.ifIdle && (this.running || this.queue.count() > 0)) return 'rejected';
     if (this.running) {
+      // 入队前的最后一次：排队意味着要等这一轮结束后才发，那已经不是提交方看到的历史。
+      if (!micaRuntime.passesSubmitGate(gate)) return 'changed';
       if (!this.queue.enqueue(input)) return 'rejected';
       this.options.onEvent({ type: 'queued', input, position: this.queue.count(), pending: this.queue.list() });
       return 'queued';
@@ -250,10 +274,38 @@ export class HeadlessTurnExecutor {
       return 'busy-remote';
     }
     this.lease = lease;
+    // 只有带 `shouldSubmit` 的提交才在播报前刷新+再问一次：普通输入照旧在 runTurn 里
+    // 刷新，失败走的还是「turn:start → turn:finish(error)」那条协议路径，行为不变。
+    let refreshedBeforeAnnounce = false;
+    let declined = false;
+    try {
+      if (this.persistsSession && gate?.shouldSubmit) {
+        // 拿锁之后先把磁盘上的会话对齐：最后一刻的准入检查要看到的就是这一轮真正要写的
+        // 那份历史（别处刚压缩过、刚换过模型）。
+        this.options.sessionController.refreshFromStore();
+        refreshedBeforeAnnounce = true;
+      }
+      declined = !micaRuntime.passesSubmitGate(gate);
+    } catch (error) {
+      // 刷新/检查失败也要把锁放回去：否则这条会话在磁盘上会一直显示「有人在跑」。
+      this.abandonTurnStart(cancellation);
+      throw error;
+    }
+    if (declined) {
+      // 播报之前就退出：客户端不该看到一轮从未发生的 turn，输入也不写进会话。
+      this.abandonTurnStart(cancellation);
+      return 'changed';
+    }
     this.running = true;
     this.options.onEvent({ type: 'turn:start', input });
-    void this.loop(input, cancellation);
+    void this.loop(input, cancellation, refreshedBeforeAnnounce);
     return 'started';
+  }
+
+  /** 播报前放弃这一轮：turn lease 放回去，取消标记清掉，什么都不留下。 */
+  private abandonTurnStart(cancellation: AbortController): void {
+    this.releaseTurnLease();
+    if (this.activeTurnCancellation === cancellation) this.activeTurnCancellation = null;
   }
 
   /**
@@ -327,7 +379,11 @@ export class HeadlessTurnExecutor {
     return held ? this.queue.holdQueued(clientMessageId) : this.queue.releaseQueued(clientMessageId);
   }
 
-  private async loop(firstInput: RuntimeInput, firstCancellation: AbortController): Promise<void> {
+  private async loop(
+    firstInput: RuntimeInput,
+    firstCancellation: AbortController,
+    firstRefreshed = false,
+  ): Promise<void> {
     let input: RuntimeInput | null = firstInput;
     let first = true;
     while (input) {
@@ -341,7 +397,8 @@ export class HeadlessTurnExecutor {
       // Each turn owns a fresh lease; the previous one was released before its
       // turn:after (see releaseTurnLease), so a queued input never inherits a
       // stale lock.
-      const lease = first ? this.lease : this.acquireTurnLease();
+      const isFirstTurn = first;
+      const lease = isFirstTurn ? this.lease : this.acquireTurnLease();
       first = false;
       let status: HeadlessTurnStatus = 'error';
       if (this.persistsSession && !lease) {
@@ -361,7 +418,7 @@ export class HeadlessTurnExecutor {
         this.lease = lease;
         const finalization = this.createTurnFinalization(input);
         try {
-          status = await this.runTurn(input, finalization, cancellation.signal);
+          status = await this.runTurn(input, finalization, cancellation.signal, isFirstTurn && firstRefreshed);
         } catch (error) {
           // runTurn normally settles itself.  A failing terminal hook/event is
           // already finalized, so this guard must never emit a second finish.
@@ -463,7 +520,12 @@ export class HeadlessTurnExecutor {
     }
   }
 
-  private async runTurn(input: RuntimeInput, finalization: TurnFinalization, signal: AbortSignal): Promise<HeadlessTurnStatus> {
+  private async runTurn(
+    input: RuntimeInput,
+    finalization: TurnFinalization,
+    signal: AbortSignal,
+    alreadyRefreshed = false,
+  ): Promise<HeadlessTurnStatus> {
     const { agent, onEvent } = this.options;
     this.responseBuffer = '';
     this.committedResponseBuffer = '';
@@ -484,7 +546,8 @@ export class HeadlessTurnExecutor {
       // save of this turn and the conversation would be lost on restart.
       // Must run before reserveRunId(): loadSnapshot inside the refresh bumps
       // the run id, and reserving first would make this turn look aborted.
-      this.options.sessionController.refreshFromStore();
+      // 首轮在 startTurn 里已经刷新过（拿锁之后、播报之前），这里不再重读一遍会话文件。
+      if (!alreadyRefreshed) this.options.sessionController.refreshFromStore();
       this.throwIfTurnStopped(signal);
       content =
         input.content !== undefined
@@ -518,9 +581,12 @@ export class HeadlessTurnExecutor {
               conversationMessages: () =>
                 this.options.getConversationMessages?.() ?? agent.toConversationMessages(),
               ...options,
+              shouldApply: () => !signal.aborted,
             });
             this.throwIfTurnStopped(signal);
-            return result ? { status: 'applied', ...result } : { status: 'skipped', reason: 'empty' };
+            // 结论原样交回去（applied 带 appliedModes，skipped 带真实原因）：插件要按
+            // afterTokens 判断下一次还要不要压，这里替它改写只会让判断失真。
+            return result;
           },
         };
         await this.options.hooks.emit('turn:prepare', event);
@@ -734,6 +800,7 @@ export class HeadlessTurnExecutor {
     } finally {
       await this.options.hooks?.emit('turn:after', {
         input,
+        signal: this.activeTurnCancellation?.signal,
         elapsedMs,
         hasError,
         outcome,

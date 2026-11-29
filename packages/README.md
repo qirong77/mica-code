@@ -25,6 +25,12 @@
 `mica-plugin` 的 `PluginTurnPrepareEvent` 描述持久 headless 会话的异步轮前维护钩子：
 在 lease 内、用户输入落盘前读取前后模型配置并可压缩历史。
 
+`mica-plugin` 的 `ctx.agent.compactIdleHistory()` 在轮次之外改会话文件：一次调用只占一个
+lease、一个维护窗口、一次落盘——`{ mode: 'quick', modelAboveTokens }` 先暂存本地清理结果，
+估算仍高于门槛才接模型压缩，任一步失败/取消、`shouldApply` 在提交前回 false、或估算没变小都
+整体放弃（`skipped: 'changed' | 'no-gain'`），`applied.appliedModes` 报实际压了哪几步。
+`afterApply` 里发的 notice 由同一次保存带下去（失败一起撤回），成功时客户端按历史重载同步。
+
 `mica-plugin` 的 `PluginManifest.desktopClientData` 由可选的清单 `desktop.clientData` 解析（默认 false），
 用于原生客户端插件数据授权。`api.client` 的本机数据、探活和窗口动作不随当前远程运行时切换；
 本机外壳仅开放显式声明且未停用的随包插件数据，浏览器里该能力为 null。
@@ -88,6 +94,7 @@
 - `mica-common` 不依赖任何产品业务包。
 - `mica-agent` 不依赖 UI、session、commands 或应用入口。
 - `mica-ui` 不直接调用模型 provider，不持有 agent 运行逻辑。
+- `mica-runtime` 的延迟提交可用 `ifIdle` 拒绝排队、`shouldSubmit` 检查历史是否仍匹配；`mica-plugin` 维护窗口支持 `scope: 'input'` 暂缓客户端发送。
 - `mica-runtime` 只定义协议和状态原语，不做具体 turn loop 编排。
 - `mica-commands` 只放通用命令机制，产品命令放在 `mica-builtin-commands`。
 - `mica-builtin-commands` 通过 services 注入外部能力，避免直接导入应用层单例。

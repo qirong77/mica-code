@@ -164,6 +164,23 @@ export class SessionController {
     return null;
   }
 
+  /** Synchronous metadata writes may borrow the active turn's lease. An idle writer must acquire its own. */
+  withCurrentWriteLease(write: (acquired: boolean) => void): boolean {
+    if (this.getHeldTurnLease(this.currentSessionId)) {
+      write(false);
+      return true;
+    }
+    const lease = this.acquireTurnLease();
+    if (!lease) return false;
+    try {
+      if (this.currentSessionHasBeenPersisted && !this.store.load(this.currentSessionId)) return false;
+      write(true);
+      return true;
+    } finally {
+      lease.release();
+    }
+  }
+
   /**
    * Charge the captured session, borrowing only our own live turn's lease. A
    * different writer (including another controller in this PID) must finish
@@ -417,15 +434,17 @@ export class SessionController {
   setAwaitingInput(text: string | null): void {
     const next = typeof text === 'string' && text.trim() ? text.trim() : null;
     if (this.currentAwaitingInput === next) return;
-    this.currentAwaitingInput = next;
     // 直接改盘上那一份的这一个字段，不走完整保存：完整保存要先过「还没有对话内容就
     // 别落盘」的保护，而提问恰好发生在第一个答案之前，标记会被那条保护一起挡掉。
     // 文件被改动之后，之前记下的签名不再描述它，下一次保存据此重新写一份完整快照。
-    if (this.store.patchAwaitingInput?.(this.currentSessionId, next)) {
-      this.currentSessionHasBeenPersisted = true;
-      this.currentPersistedSignature = null;
-      this.currentFileSignature = null;
-    }
+    this.withCurrentWriteLease(() => {
+      this.currentAwaitingInput = next;
+      if (this.store.patchAwaitingInput?.(this.currentSessionId, next)) {
+        this.currentSessionHasBeenPersisted = true;
+        this.currentPersistedSignature = null;
+        this.currentFileSignature = null;
+      }
+    });
   }
 
   /**

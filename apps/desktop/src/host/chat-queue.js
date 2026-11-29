@@ -87,6 +87,10 @@ export function resolveMaintenanceDispatch({ maintenance, queuedCount }) {
   return { action: 'enqueue' }
 }
 
+export function canReplayAfterTurn(reason, maintenance, waitingFor) {
+  return reason === 'completed' && !(maintenance && waitingFor === 'maintenance')
+}
+
 /**
  * Merge the host-side after_iteration slot (`mica/queue/*` notifications) with
  * the local after_turn queue into the single list the renderer renders. Host

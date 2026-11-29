@@ -26,6 +26,12 @@
 - `after_iteration` 在排队后的第一个完整工具迭代边界消费，不额外等待一轮；provider 先追加本批全部工具结果，再把输入作为 user 消息追加到末尾，保持已有 prompt cache 前缀。冻结撤回期间不消费，释放后等下一个边界；system 输入仍优先。
 - 当前 turn 没有后续迭代时由 message-queue 的 `turn:after` 兜底；仅 `completed` 自动发送，失败/中止保留输入供撤回。
 - 两端都支持 Shift+← 撤回；desktop 的 host 槽走 `mica/queue/recall`。
+- `submit` 带两个可选准入条件（`SubmitOptions.ifIdle` / `shouldSubmit`），给「生成完才发」的自动消息用（自动压缩交接、子代理唤醒）：它们在决定要发到真正发出去之间，用户可能已经自己发了一轮、压缩刚占过会话。`ifIdle` 只接受真正空闲（没有轮次、独占任务、排队输入），**绝不排队**——需要排队的场合回 `busy`；`shouldSubmit` 是同步的最后一刻检查，回 false 时整轮放弃、回 `changed`，输入既不写进会话也不进队列；它自己抛错按「不发」处理。
+- 检查点分三层，缺一层就会漏掉一种竞争：**入口**（`LocalRuntimeController.submitInputToAgent` / `HeadlessTurnExecutor.startTurn`，在 `input:received` 之前，`ifIdle` 也在这里先拒一次）、**真正入队的那一方**（gate 以 `gate` 字段随 `RuntimeInputReceivedHookEvent` 交给 guard：message-queue 在同步 `enqueue` 之前问 `shouldSubmit`——中间没有 await，问到的结论就是入队时的结论——并对 `ifIdle` 的提交一律不入队，忙就回 `block: busy`）、**写入前**（TUI 在 guard 之后再做一次 `ifIdle` 复检，并在拿到 lease + `refreshFromStore()` 之后问最后一次；headless 在 guard 之后复检 `ifIdle`，带 `shouldSubmit` 的提交则在播报 `turn:start` 之前取 lease、刷新会话、再问一次，首轮因此不在 `runTurn` 里重复刷新）。
+- 宿主必须按 block 的 reason 分开：`changed` → `SubmitResult.reason: 'changed'`（提交方自己放弃，别让调用方回去排队重试），其余（`busy` / `queue_full`）→ `busy`（headless 的 `start` 回 `rejected`）。没有 gate 的普通输入行为完全不变：刷新仍在 `runTurn` 里，失败照旧走 `turn:start` → `turn:finish(error)`；带 gate 的提交若在播报前的刷新抛错，则释放 turn lease 后原样抛出，不在磁盘上留下一个「有人在跑」的锁。
+- 并发：从最后一次同步检查到 `running` / `runningAgents.add` 之间没有 await，所以两条同时到达的 `ifIdle` 提交只有一条能开起来，另一条拿到 `busy`（两条都通过 guard 也一样）。
+- 包装层（`startAsSubmit`、`Application`/`headlessRuntimeServices` 的 `submit`、`submitAgentSessionInput`）只透传 gate，不做判断。
+- message-queue 排不进单槽时必须回 `block`（`busy`），不能回 `handled`：那会让提交方拿到 ok，以为消息已排在队列里等着发，实际上被丢掉了——自动消息尤其隐蔽，界面上什么都不显示。
 
 ## 重试与中止
 

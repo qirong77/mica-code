@@ -170,7 +170,7 @@ describe('自动压缩的文本', () => {
 describe('交接文档取回', () => {
   const request = buildHandoffPrompt({ usageTokens: 420_000, thresholdTokens: 400_000 });
 
-  it('取我们那条请求之后的第一条助手消息', () => {
+  it('取本次交接最后一条助手回复', () => {
     const messages = [
       { role: 'user', content: '帮我重构模块' },
       { role: 'assistant', content: '好的，先看代码' },
@@ -178,7 +178,7 @@ describe('交接文档取回', () => {
       { role: 'assistant', content: '## 任务目标\n重构' },
       { role: 'assistant', content: '后面补充的一句' },
     ];
-    expect(findHandoffReply(messages, request)).toBe('## 任务目标\n重构');
+    expect(findHandoffReply(messages, request)).toBe('后面补充的一句');
   });
 
   it('消息正文是内容块时只拼文本块', () => {
@@ -203,7 +203,8 @@ describe('交接文档取回', () => {
       { role: 'user', content: handoffDisplayText(420_000, 400_000) },
       { role: 'assistant', content: '新文档' },
     ];
-    expect(findHandoffReply(messages, request)).toBe('新文档');
+    expect(findHandoffReply(messages, request)).toBe('');
+    expect(findHandoffReply(messages, request, handoffDisplayText(420_000, 400_000))).toBe('新文档');
   });
 
   it('找不到请求或回复就返回空串，不拿别的助手消息凑数', () => {

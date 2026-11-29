@@ -50,6 +50,8 @@ export type PluginCompactOptions = {
  * 拼成「自动压缩结束后发送」给用户看。
  */
 export type PluginMaintenanceWindow = {
+  /** Defer client sends across turns while allowing normal RPCs such as interrupt and recall. */
+  scope?: 'input';
   /** 机器可读的原因；客户端按它区分同一类窗口。 */
   reason: string;
   /** 给人看的短名词，客户端拼成「<label>结束后发送」。 */
@@ -59,9 +61,11 @@ export type PluginMaintenanceWindow = {
 /**
  * 一次「轮次之外的压缩」的结果。
  *
- * `skipped` 不是错误：`busy` 是「现在不能写」（这一轮正在跑、另一个进程持有 turn
- * lease、用户刚好按下发送），`empty` 是「历史里没有可压的内容」。分开两种原因是为了
- * 让插件能给出能读的一句话，而不是把「本来就没得压」和「压不上」混成一句。
+ * `skipped` 不是错误，四种原因各自说的是不同的事：`busy` 是「现在不能写」（这一轮正在
+ * 跑、另一个进程持有 turn lease、用户刚好按下发送），`empty` 是「历史里没有可压的内
+ * 容」，`changed` 是「决定要压的那份历史在动手前后变了」（`shouldApply` 回了 false），
+ * `no-gain` 是「压完估算没变小」。分开它们是为了让插件能给出能读的一句话，也为了不把
+ * 「这次没做」说成「压了」——插件会拿 `afterTokens` 决定下一次还要不要压。
  */
 export type PluginIdleCompactOutcome =
   | {
@@ -71,8 +75,10 @@ export type PluginIdleCompactOutcome =
       /** 压缩前后的估算占用，用来在界面上写成「792.5K → 46.2K」而不是一个孤零零的节省量。 */
       beforeTokens: number;
       afterTokens: number;
+      /** 这次实际压了哪几步，按执行顺序；宿主没报时省略。 */
+      appliedModes?: PluginCompactKind[];
     }
-  | { status: 'skipped'; reason: 'busy' | 'empty' };
+  | { status: 'skipped'; reason: 'busy' | 'empty' | 'changed' | 'no-gain' };
 
 /**
  * 压缩哪一种：`quick` 只在本地清理工具过程（调用与结果聚合成一条占位调用、思考丢掉、
@@ -83,26 +89,63 @@ export type PluginCompactKind = 'quick' | 'model';
 /**
  * `compactIdleHistory` 的选项。
  *
+ * 一次调用只占一次租约、一个维护窗口、一次落盘：`modelAboveTokens` 让「先快速压缩、估算
+ * 还高再模型压缩」这件事在宿主内部完成，插件不必连着调两次（那会开两次窗口、写两次盘，
+ * 中间那次已经生效的快速压缩也没法跟着后面的失败一起回滚）。
+ *
  * `afterApply` 是压缩真正应用之后、落盘之前的那一刻：插件在这里写会话状态、发 notice，
  * 宿主随后会把压缩结果与这些写入**一起**存下来。回调抛错会让宿主回滚这次压缩并不落盘。
  */
 export type PluginIdleCompactOptions = {
-  /** 压哪一种；缺省 `quick`。 */
+  /** 第一步压哪一种；缺省 `quick`。 */
   mode?: PluginCompactKind;
+  /**
+   * 快速压缩之后估算仍高于这个 token 数，就接着在**同一次提交**里做模型压缩。
+   *
+   * 口径与 `applied.afterTokens` 一致（历史估算 + 系统提示词与工具定义），可以直接拿
+   * 界面上的 ctx 数字或 `lastUsage().inputTokens` 附近的值当门槛。不给就只压 `mode`
+   * 那一步。两步都算完才写一次盘：模型那一步失败或取消时，快速那一步也不落地。
+   */
+  modelAboveTokens?: number;
   /**
    * `mode: 'model'` 的摘要请求。插件自己发（`ctx.llm`）就能选模型；不给则由宿主用
    * 会话模型起一个摘要子代理。
    */
   summarize?: (transcript: string, prompt: string) => Promise<string>;
-  /** 字段含义与最终结果一致，压缩结果随这条回调一起落盘。 */
-  afterApply?: (result: { savedTokens: number; beforeTokens: number; afterTokens: number }) => void;
+  /**
+   * 动手之前与最终提交之前的核对：返回 false 表示「这条历史已经不是我提议压缩的那份」，
+   * 宿主整体放弃并回 `{ status: 'skipped', reason: 'changed' }`。
+   *
+   * 典型用法是拿会话里的消息条数 / 最后一条 id 与决定压缩时读到的那份比一比：模型压缩
+   * 要跑几秒到几十秒，这期间用户完全可能又发了一轮。它会被调用**两次**——一次紧跟宿主
+   * 对齐磁盘之后，一次在真正写盘之前——所以实现要是纯读的、便宜的。
+   */
+  shouldApply?: () => boolean;
+  /**
+   * 字段含义与最终结果一致，压缩结果随这条回调一起落盘。
+   *
+   * 这里发的 `ctx.ui.notice` 属于同一次提交：宿主只把它记进通知日志（不另开一次写、
+   * 不单条推送），由这次压缩的保存带下去——成功后客户端按「历史被替换」重载就能看到。
+   * 回调抛错会回滚这次压缩：会话状态退回去，这里发的 notice 也从日志里撤掉，对话里
+   * 不会留下一条只属于这次失败的提示。
+   */
+  afterApply?: (result: {
+    savedTokens: number;
+    beforeTokens: number;
+    afterTokens: number;
+    appliedModes?: PluginCompactKind[];
+  }) => void;
 };
 
 /** Emitted under a turn lease after refresh and before saving its input. */
 export type PluginTurnPrepareEvent = {
   previous: { providerId: string; model: string; effort: string };
   current: { providerId: string; model: string; effort: string };
-  compactHistory(options?: { mode?: 'quick' }): Promise<PluginIdleCompactOutcome>;
+  compactHistory(options?: {
+    mode?: 'quick';
+    /** 与 `compactIdleHistory` 的同名选项一致：提交前发现历史换了就整体放弃。 */
+    shouldApply?: () => boolean;
+  }): Promise<PluginIdleCompactOutcome>;
 };
 
 /** 一次模型请求所属 agent 的句柄。 */

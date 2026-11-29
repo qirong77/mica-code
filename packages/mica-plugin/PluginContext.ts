@@ -263,15 +263,22 @@ export type PluginContext = {
      * （调用与结果聚合成一条占位调用、思考丢掉、媒体块换占位符，不调模型），
      * `mode: 'model'` 把用户与助手的对话交给模型写摘要。
      *
+     * 「先快速、估算还高再模型」用 `modelAboveTokens` 一次说完：宿主把快速压缩的结果先
+     * 暂存在内存，估算仍高于门槛才接着做模型压缩，两步都算完只落一次盘。任一步失败或
+     * 被取消、`shouldApply` 回 false、或估算没变小，都整体放弃并回 `skipped`——调用方
+     * 不会拿到「压了一半」的历史。
+     *
      * 何时调用由插件自己决定（官方插件是会话右键菜单）；它改的是会话文件本身，所以
      * 调用之后紧接着发出的一轮请求会直接按压小的历史发送。
      *
      * 只在能独占写会话文件的常驻宿主里提供（`mica app-server`）。`skipped` 表示这一次
-     * 没压成（`busy`：会话正忙或另一个进程持有 turn lease；`empty`：历史里没有可压的
-     * 内容），不是错误。
+     * 没做（`busy`：会话正忙或另一个进程持有 turn lease；`empty`：历史里没有可压的
+     * 内容；`changed`：决定要压的那份历史已经变了；`no-gain`：压完估算没变小），不是
+     * 错误。
      *
      * 要在压缩结果旁边一并落盘的东西（notice）写在 `options.afterApply` 里：宿主会在
-     * **落盘之前**调用它，然后一次写下去；等 `await` 返回后再写就晚了。
+     * **落盘之前**调用它，期间发的 notice 只进通知日志，由那一次保存一起写下去（压缩
+     * 失败就连它一起撤回）；等 `await` 返回后再写就晚了。
      */
     compactIdleHistory?(options?: PluginIdleCompactOptions): Promise<PluginIdleCompactOutcome>;
     /**

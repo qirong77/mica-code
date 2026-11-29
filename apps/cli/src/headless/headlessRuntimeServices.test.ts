@@ -1,20 +1,31 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { MicaUiConversationMessage } from '@packages/mica-ui/index.js';
-import { TurnNoticeLog, type TurnNotice } from '../runtime/turnNotices.js';
+import {
+  createTurnNoticePublisher,
+  TurnNoticeLog,
+  type TurnNotice,
+  type TurnNoticePush,
+} from '../runtime/turnNotices.js';
 import { createHeadlessRuntimeServices, type HeadlessRuntimeServicesOptions } from './headlessRuntimeServices.js';
 
-function mount(onNotice?: HeadlessRuntimeServicesOptions['onNotice']) {
+function mount(onNotice?: TurnNoticePush) {
   const base: MicaUiConversationMessage[] = [];
   const log = new TurnNoticeLog(() => base);
   const saveCurrent = vi.fn();
+  const publisher = createTurnNoticePublisher({
+    log: () => log,
+    save: (conversationMessages) => {
+      saveCurrent({ allowEmpty: true, conversationMessages });
+    },
+    onNotice,
+  });
   const services = createHeadlessRuntimeServices({
     agent: {} as HeadlessRuntimeServicesOptions['agent'],
     sessionController: { saveCurrent } as unknown as HeadlessRuntimeServicesOptions['sessionController'],
     subagentTasks: {} as HeadlessRuntimeServicesOptions['subagentTasks'],
-    notices: { ensure: () => log },
+    notices: { ensure: () => log, show: publisher.show },
     isBusy: () => false,
     submit: async () => ({ ok: true }),
-    onNotice,
   });
   return { services, base, log, saveCurrent };
 }

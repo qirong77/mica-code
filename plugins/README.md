@@ -286,13 +286,7 @@ const { text } = await llm.request({ purpose: '自动起标题', system, user })
 checkpoint 摘要（工具过程不进摘要输入）。它只在能独占写会话文件的常驻宿主里提供——`mica exec`
 不落盘、TUI 走 `/compact`，两边都没有它，插件要当成可选能力。要不要在轮次之外动手由插件自己决定，
 会话压缩插件把它挂在会话菜单上（桌面右键，或远程会话宿主的菜单）；可订阅的客户端信号是 `input:activity`（用户在输入框敲字）与
-`input:focus`（焦点放回输入框）。它同时会在 `turn:after` 之后按阈值自动走一遍：先以插件身份发一条
-可见的交接请求，交接轮结束后快速压缩，估算仍高于模型压缩阈值再补一次模型压缩，最后发「继续」；
-阈值判断也从 `turn:after` 提前到了轮内每个模型请求前（`ctx.agent.onIterationRewrite`）：到阈值就以
-`queueMode: 'after_iteration'` 排进宿主的排队槽，下一个迭代边界就插入，不必等这一轮跑完，`turn:after`
-只做兜底；所以轮内注入的那条交接请求没有开启新一轮，`turn:after` 靠「队列里已经没有它了 + 会话记录
-里的那条请求」认回交接轮（`findLatestHandoff`）。
-所以插件确实会在你没有动作时改历史——那条交接消息本身是可见的，压缩前后的数字也留在 notice 里。
+`input:focus`（焦点放回输入框）。达到阈值后，插件在模型请求前或轮末通过 `ctx.ask` 询问是否发送交接。选择自动处理后，`withMaintenance({ scope: 'input' })` 在交接与压缩期间暂缓客户端发送，同时保留中止和撤回。`compactIdleHistory({ mode: 'quick', modelAboveTokens, shouldApply })` 在同一租约内暂存并提交有效结果，`appliedModes` 列出实际步骤，`changed` 和 `no-gain` 都会跳过。压缩后再次确认“继续”，`ctx.runtime.submit` 的 `ifIdle` 和 `shouldSubmit` 在宿主接收时复核。没有 `ask` 的宿主保留手动入口。
 判断「现在要不要压」时用 `ctx.agent.lastUsage()` 与 `ctx.agent.contextWindowSize`：前者是最近一次
 真实请求的输入量（与界面 ctx 徽标同源，压缩保留它），后者随会话切模型变化。插件不要自己估历史——
 估出来会和用户看到的数不一致。也正因为压缩保留 `lastUsage`，自动触发要自己记住「压缩那一刻的用量」，

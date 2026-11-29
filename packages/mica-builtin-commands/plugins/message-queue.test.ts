@@ -64,7 +64,7 @@ describe('message-queue', () => {
     expect(harness.queues.get(owner)).toEqual([input]);
   });
 
-  it('does not append a second pending input for the same owner', async () => {
+  it('refuses the second pending input for the same owner instead of pretending it queued', async () => {
     const owner = { id: 'owner' };
     const firstInput = micaRuntime.createRuntimeInput('first follow-up');
     const harness = createHarness({ busyOwner: owner, initialQueues: [[owner, [firstInput]]] });
@@ -76,9 +76,13 @@ describe('message-queue', () => {
       owner,
     });
 
-    expect(result).toMatchObject({ handled: true, blocked: false, reason: 'queue_full' });
+    // 排不进去就没接受：回 `handled` 会让提交方（尤其是自动消息）以为它在排队等着发。
+    expect(result).toMatchObject({ handled: false, blocked: true, reason: 'queue_full' });
     expect(harness.queue.enqueue).toHaveBeenCalledWith(owner, input);
     expect(harness.queues.get(owner)).toEqual([firstInput]);
+    expect(harness.published).not.toEqual(
+      expect.arrayContaining([expect.objectContaining({ type: 'queue:changed' })]),
+    );
     expect(harness.published).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
@@ -88,6 +92,99 @@ describe('message-queue', () => {
         }),
       ]),
     );
+  });
+
+  it('refuses an ifIdle submission instead of queueing it', async () => {
+    const owner = { id: 'owner' };
+    const harness = createHarness({ busyOwner: owner });
+    const input = micaRuntime.createRuntimeInput('automatic handoff', 'plugin');
+
+    const result = await harness.hooks.guard('input:received', {
+      input,
+      isCommand: false,
+      owner,
+      // guard 是异步的：读到这一刻已经有一轮在跑了，这条自动消息只能被拒绝。
+      gate: { ifIdle: true },
+    });
+
+    expect(result).toMatchObject({ handled: false, blocked: true, reason: 'busy' });
+    expect(harness.queue.enqueue).not.toHaveBeenCalled();
+    expect(harness.queues.get(owner)).toBeUndefined();
+    expect(harness.published).toEqual([]);
+  });
+
+  it('lets an ifIdle submission through untouched when the session is idle', async () => {
+    const owner = { id: 'owner' };
+    const harness = createHarness();
+    const input = micaRuntime.createRuntimeInput('automatic handoff', 'plugin');
+
+    const result = await harness.hooks.guard('input:received', {
+      input,
+      isCommand: false,
+      owner,
+      gate: { ifIdle: true },
+    });
+
+    // 空闲就该由宿主自己开一轮，不进队列。
+    expect(result).toMatchObject({ handled: false, blocked: false });
+    expect(harness.queue.enqueue).not.toHaveBeenCalled();
+    expect(harness.published).toEqual([]);
+  });
+
+  it('checks shouldSubmit right before the synchronous enqueue and refuses with changed', async () => {
+    const owner = { id: 'owner' };
+    const harness = createHarness({ busyOwner: owner });
+    const input = micaRuntime.createRuntimeInput('automatic follow-up', 'plugin', { queueMode: 'after_iteration' });
+    const order: string[] = [];
+    harness.queue.enqueue.mockImplementation(() => {
+      order.push('enqueue');
+      return true;
+    });
+
+    const result = await harness.hooks.guard('input:received', {
+      input,
+      isCommand: false,
+      owner,
+      // 入口那次通过，入队那一次发现历史已经变了。
+      gate: {
+        shouldSubmit: () => {
+          order.push('shouldSubmit');
+          return false;
+        },
+      },
+    });
+
+    expect(result).toMatchObject({ handled: false, blocked: true, reason: 'changed' });
+    expect(order).toEqual(['shouldSubmit']);
+    expect(harness.queues.get(owner)).toBeUndefined();
+    expect(harness.published).toEqual([]);
+  });
+
+  it('asks the enqueue-time gate exactly once per queued input', async () => {
+    const owner = { id: 'owner' };
+    const harness = createHarness({ busyOwner: owner });
+    const input = micaRuntime.createRuntimeInput('automatic follow-up', 'plugin');
+    const order: string[] = [];
+    harness.queue.enqueue.mockImplementation(() => {
+      order.push('enqueue');
+      return true;
+    });
+    const shouldSubmit = vi.fn(() => {
+      order.push('shouldSubmit');
+      return true;
+    });
+
+    const result = await harness.hooks.guard('input:received', {
+      input,
+      isCommand: false,
+      owner,
+      gate: { shouldSubmit },
+    });
+
+    expect(result).toMatchObject({ handled: true, reason: 'queued' });
+    expect(shouldSubmit).toHaveBeenCalledTimes(1);
+    // 检查紧挨着入队：中间没有任何 await，问到的结论就是入队时的结论。
+    expect(order).toEqual(['shouldSubmit', 'enqueue']);
   });
 
   it('dequeues and submits after-turn input for the turn owner', async () => {

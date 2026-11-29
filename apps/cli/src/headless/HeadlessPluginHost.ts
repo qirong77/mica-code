@@ -20,6 +20,7 @@ import type {
   MessageQueueService,
   RuntimeEventBus,
   RuntimeInput,
+  SubmitGate,
   SubmitOptions,
   SubmitResult,
 } from '@packages/mica-runtime/index.js';
@@ -45,8 +46,13 @@ import {
 } from '@packages/mica-builtin-commands/index.js';
 import { officialPlugins } from '@packages/mica-official-plugins/index.js';
 import { createHeadlessRuntimeServices } from './headlessRuntimeServices.js';
-import type { HeadlessRuntimeServicesOptions } from './headlessRuntimeServices.js';
-import { publishTurnNotice, TurnNoticeLog, type NoticeUpsertOptions, type TurnNotice } from '../runtime/turnNotices.js';
+import {
+  createTurnNoticePublisher,
+  TurnNoticeLog,
+  type NoticeUpsertOptions,
+  type TurnNotice,
+  type TurnNoticePush,
+} from '../runtime/turnNotices.js';
 import type { HeadlessTurnStartResult } from '../runtime/HeadlessTurnExecutor.js';
 import type { PluginAskHost } from './PluginAskBroker.js';
 
@@ -112,11 +118,10 @@ export type HeadlessPluginHostOptions = {
    */
   asks?: PluginAskHost;
   /** Push saved display-only notices with their derived notice slot, without replacing provider history. */
-  onNotice?: HeadlessRuntimeServicesOptions['onNotice'];
-  submit: (
-    text: string,
-    options?: { queueMode?: 'after_iteration' | 'after_turn'; displayText?: string },
-  ) => Promise<SubmitResult>;
+  /** 常驻宿主把一条已记录的 notice 推给客户端（`mica exec` 没有这一半）。 */
+  onNotice?: TurnNoticePush;
+  onQueueChanged?: (pending: RuntimeInput[]) => void;
+  submit: (text: string, options?: SubmitOptions) => Promise<SubmitResult>;
 };
 
 export type HeadlessPluginHost = {
@@ -157,13 +162,18 @@ export type HeadlessPluginHost = {
  * app surfaces the same state through the turn-level rejection.
  */
 export async function startAsSubmit(
-  start: (input: RuntimeInput) => Promise<HeadlessTurnStartResult>,
+  start: (input: RuntimeInput, gate?: SubmitGate) => Promise<HeadlessTurnStartResult>,
   text: string,
   options?: SubmitOptions,
 ): Promise<SubmitResult> {
   // 插件可以声明自己是系统输入（`source: 'system'`）：自动唤醒、后台任务回报这类
   // 消息不该在会话记录里长成一个「用户说的话」，但模型必须看得到。
-  const result = await start(micaRuntime.createRuntimeInput(text, options?.source ?? 'plugin', options));
+  const result = await start(micaRuntime.createRuntimeInput(text, options?.source ?? 'plugin', options), {
+    ifIdle: options?.ifIdle,
+    shouldSubmit: options?.shouldSubmit,
+  });
+  // `changed`：提交方的 `shouldSubmit` 在最后一刻放弃了这一轮，不是「忙」，别让它回去排队重试。
+  if (result === 'changed') return { ok: false, reason: 'changed' };
   if (result === 'rejected' || result === 'busy-remote') return { ok: false, reason: 'busy' };
   return { ok: true, handled: result === 'queued', queued: result === 'queued' };
 }
@@ -206,30 +216,34 @@ export function createHeadlessPluginHost(options: HeadlessPluginHostOptions): He
   // provider history: they are display-only and never reach the model.
   const noticeLog = new TurnNoticeLog(() => agent.toConversationMessages());
   let noticesSessionId: string | null = null;
-  const notices = {
-    ensure(): TurnNoticeLog {
-      // A resumed session (or a /new) brings its own persisted notices.
-      const sessionId = sessionController.getCurrentSessionId();
-      if (sessionId !== noticesSessionId) {
-        noticesSessionId = sessionId;
-        noticeLog.restore(sessionController.load(sessionId)?.snapshot.conversationMessages);
+  const ensureNotices = (): TurnNoticeLog => {
+    // A resumed session (or a /new) brings its own persisted notices.
+    const sessionId = sessionController.getCurrentSessionId();
+    if (sessionId !== noticesSessionId) {
+      noticesSessionId = sessionId;
+      noticeLog.restore(sessionController.load(sessionId)?.snapshot.conversationMessages);
+    }
+    return noticeLog;
+  };
+  // 所有会话通知都从这一个发布点出去：平时「落盘 + 推送」，压缩事务窗口里只暂存进日志，
+  // 交给那一次提交（或回滚）决定归宿——见 `createTurnNoticePublisher`。
+  const noticePublisher = createTurnNoticePublisher({
+    log: ensureNotices,
+    save: (conversationMessages) => {
+      if (!sessionController.saveCurrent({ allowEmpty: true, conversationMessages })) {
+        throw new Error('会话提示未能保存');
       }
-      return noticeLog;
     },
+    onNotice: options.onNotice,
+  });
+  const notices = {
+    ensure: ensureNotices,
     /**
      * 落盘 + 推给客户端。执行器用它写重试提示：那条提示先是「在重试」，重试成功后
      * 就地改成「重试成功」，客户端得跟着变，不能等重新打开会话才看到。
      */
     show(notice: TurnNotice, noticeOptions: NoticeUpsertOptions = {}): void {
-      publishTurnNotice(
-        notices.ensure(),
-        notice,
-        {
-          save: (conversationMessages) => sessionController.saveCurrent({ allowEmpty: true, conversationMessages }),
-          onNotice: options.onNotice,
-        },
-        noticeOptions,
-      );
+      noticePublisher.show(notice, noticeOptions);
     },
   };
 
@@ -239,7 +253,6 @@ export function createHeadlessPluginHost(options: HeadlessPluginHostOptions): He
     sessionController,
     subagentTasks,
     notices,
-    onNotice: options.onNotice,
     isBusy: options.isBusy,
     submit: options.submit,
   });
@@ -395,13 +408,18 @@ export function createHeadlessPluginHost(options: HeadlessPluginHostOptions): He
       },
       contextWindowSize: () => agent.getSnapshot()?.contextWindowSize,
       // 轮次之外的压缩走同一条落盘路径：由宿主决定「现在能不能写」（lease + 对齐磁盘），
-      // 插件只决定「什么时候值得压」。
+      // 插件只决定「什么时候值得压」。一次调用 = 一个租约 + 一个维护窗口 + 一次落盘：
+      // 快速压缩与「要不要接着模型压缩」都在宿主内部完成，失败一起回滚。
       ...(options.runIdleTask
         ? {
             compactIdleHistory: (pluginId, hook) =>
               options.runIdleTask!<PluginIdleCompactOutcome>(
-                async (): Promise<PluginIdleCompactOutcome> => {
-                  const applied = await compactIdleSessionHistory({
+                () =>
+                  // `afterApply` 里插件的 `ctx.ui.notice` 也属于这次压缩：窗口里它只进
+                  // notice 日志，由下面那一次 `saveCurrent` 一起写下去；压缩失败则连它
+                  // 一起撤回。成功不单独推送——客户端按 `historyReplaced` 重载这条会话。
+                  compactIdleSessionHistory({
+                    withNoticeTransaction: noticePublisher.transaction,
                     agent,
                     sessionController,
                     // 摘要请求要能归到发起它的插件：统计页按插件归组，缺了这个 id
@@ -409,20 +427,16 @@ export function createHeadlessPluginHost(options: HeadlessPluginHostOptions): He
                     pluginId,
                     conversationMessages: () => getConversationMessages(),
                     ...(hook?.mode ? { mode: hook.mode } : {}),
+                    ...(hook?.modelAboveTokens !== undefined
+                      ? { modelAboveTokens: hook.modelAboveTokens }
+                      : {}),
                     ...(hook?.summarize ? { summarize: hook.summarize } : {}),
+                    // 插件在「读到那份历史」时决定要压；宿主取到 lease 后先对齐磁盘，
+                    // 所以这一次核对看到的就是真要压的那份记录。
+                    ...(hook?.shouldApply ? { shouldApply: hook.shouldApply } : {}),
                     ...(hook?.afterApply ? { afterApply: hook.afterApply } : {}),
-                  });
-                  // 没有可压的内容是常态（干净的会话每次都会走到这里），与「压不上」
-                  // 分开报，日志才读得懂。
-                  return applied
-                    ? {
-                        status: 'applied',
-                        savedTokens: applied.savedTokens,
-                        beforeTokens: applied.beforeTokens,
-                        afterTokens: applied.afterTokens,
-                      }
-                    : { status: 'skipped', reason: 'empty' };
-                },
+                  }),
+                // 拿不到租约是「这次没做」，不是失败：插件据此等下一拍再试。
                 { status: 'skipped', reason: 'busy' },
               ),
           }
@@ -451,7 +465,11 @@ export function createHeadlessPluginHost(options: HeadlessPluginHostOptions): He
       queue: {
         isBusy: () => options.isBusy(),
         enqueue: (_owner, input) => queue.enqueue(input),
-        dequeue: () => queue.dequeue(),
+        dequeue: () => {
+          const removed = queue.dequeue();
+          if (removed) options.onQueueChanged?.(queue.list());
+          return removed;
+        },
         list: () => queue.list(),
       },
     },
@@ -474,7 +492,7 @@ export function createHeadlessPluginHost(options: HeadlessPluginHostOptions): He
       submit() {},
       showMessage() {},
       notice(content, noticeOptions = {}) {
-        runtimeServices.showNotice(content, undefined, {
+        const publish = () => runtimeServices.showNotice(content, undefined, {
           ...(noticeOptions.displayContent !== undefined ? { displayContent: noticeOptions.displayContent } : {}),
           ...(noticeOptions.variant ? { variant: noticeOptions.variant } : {}),
           ...(noticeOptions.command ? { command: noticeOptions.command } : {}),
@@ -482,6 +500,15 @@ export function createHeadlessPluginHost(options: HeadlessPluginHostOptions): He
           ...(noticeOptions.status ? { status: noticeOptions.status } : {}),
           ...(noticeOptions.replace ? { replace: true } : {}),
         });
+        if (!options.runIdleTask) return publish();
+        const written = sessionController.withCurrentWriteLease((acquired) => {
+          if (acquired) {
+            const loaded = sessionController.refreshFromStore();
+            if (loaded?.ok) notices.ensure().restore(loaded.session.snapshot.conversationMessages);
+          }
+          publish();
+        });
+        if (!written) throw new Error('会话已关闭或正在其他窗口写入，提示未保存');
       },
       status: {
         upsert() {},

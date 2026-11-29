@@ -1,7 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { MicaUiConversationMessage } from '@packages/mica-ui/index.js';
 import {
   TurnNoticeLog,
+  createTurnNoticePublisher,
   createRetryNotice,
   createRetryRecoveredNotice,
   createTurnErrorNotice,
@@ -274,5 +275,81 @@ describe('notice message builders', () => {
       variant: 'error',
       command: '/error',
     });
+  });
+});
+
+describe('createTurnNoticePublisher', () => {
+  function mount() {
+    const base: MicaUiConversationMessage[] = [];
+    const log = new TurnNoticeLog(() => base);
+    const save = vi.fn();
+    const push = vi.fn();
+    const publisher = createTurnNoticePublisher({ log: () => log, save, onNotice: push });
+    return { base, log, save, push, publisher };
+  }
+
+  it('saves and pushes outside a transaction', () => {
+    const h = mount();
+    h.base.push({ role: 'user', content: 'task' });
+    h.publisher.show({ role: 'notice', content: 'done' });
+
+    expect(h.save).toHaveBeenCalledOnce();
+    expect(h.save.mock.calls[0]?.[0]).toEqual([{ role: 'user', content: 'task' }, { role: 'notice', content: 'done' }]);
+    expect(h.push).toHaveBeenCalledOnce();
+  });
+
+  it('discards a notice whose ordinary save failed', () => {
+    const h = mount();
+    h.save.mockImplementationOnce(() => { throw new Error('save failed'); });
+    expect(() => h.publisher.show({ role: 'notice', content: 'draft' })).toThrow('save failed');
+    expect(h.log.compose()).toEqual([]);
+    expect(h.push).not.toHaveBeenCalled();
+  });
+
+  it('keeps a transaction notice in the log without a second write or push', () => {
+    const h = mount();
+    h.base.push({ role: 'user', content: 'task' });
+
+    h.publisher.transaction(() => {
+      h.publisher.show({ role: 'notice', content: '自动压缩完成' });
+      // 事务里的保存由调用方那一次完成：这里不该再单独写盘或推送。
+    });
+
+    expect(h.save).not.toHaveBeenCalled();
+    expect(h.push).not.toHaveBeenCalled();
+    // 通知已经在日志里，提交那一次保存（`compose()`）会带上它。
+    expect(h.log.compose()).toEqual([{ role: 'user', content: 'task' }, { role: 'notice', content: '自动压缩完成' }]);
+  });
+
+  it('drops the transaction notices again when the task fails', () => {
+    const h = mount();
+    h.log.restore([{ role: 'notice', content: 'earlier' }]);
+
+    expect(() =>
+      h.publisher.transaction(() => {
+        h.publisher.show({ role: 'notice', content: '自动压缩完成' });
+        throw new Error('save rejected');
+      }),
+    ).toThrow('save rejected');
+
+    // 这次压缩整体没发生：它顺带写的提示也撤掉，之前的通知还在。
+    expect(h.log.compose()).toEqual([{ role: 'notice', content: 'earlier' }]);
+    expect(h.save).not.toHaveBeenCalled();
+    expect(h.push).not.toHaveBeenCalled();
+  });
+
+  it('只回滚最外层：嵌套事务里失败的内部任务不会吃掉外层的通知', () => {
+    const h = mount();
+    h.publisher.transaction(() => {
+      h.publisher.show({ role: 'notice', content: 'outer' });
+      expect(() => h.publisher.transaction(() => {
+        h.publisher.show({ role: 'notice', content: 'inner' });
+        throw new Error('inner failed');
+      })).toThrow('inner failed');
+      h.publisher.show({ role: 'notice', content: 'after inner' });
+    });
+
+    expect(h.log.compose().map((message) => message.content)).toEqual(['outer', 'after inner']);
+    expect(h.save).not.toHaveBeenCalled();
   });
 });

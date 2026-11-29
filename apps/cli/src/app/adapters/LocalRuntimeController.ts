@@ -15,6 +15,7 @@ import {
   type RuntimeStatus,
   type RuntimeTurnAfterHookEvent,
   type RuntimeViewSnapshot,
+  type SubmitGate,
   type SubmitOptions,
   type SubmitResult,
   type TurnOutcome,
@@ -67,7 +68,7 @@ export class LocalRuntimeController implements RuntimeController {
   /** 本会话设置了压缩覆盖时才会创建（CLI 默认不自动压缩）。 */
   private readonly clearingAgents = new Set<AgentRuntime>();
   private readonly exclusiveTasks = new Map<AgentRuntime, { id: number; label: string }>();
-  private readonly activeTurns = new Set<Promise<void>>();
+  private readonly activeTurns = new Set<Promise<unknown>>();
   private hookAgent: AgentRuntime | null = null;
   private nextExclusiveTaskId = 1;
   private stopping = false;
@@ -345,6 +346,15 @@ export class LocalRuntimeController implements RuntimeController {
     targetSessionController: SessionController,
     options: SubmitOptions,
   ): Promise<SubmitResult> {
+    const gate: SubmitGate = { ifIdle: options.ifIdle === true, shouldSubmit: options.shouldSubmit };
+    // 延迟生成的自动消息不许排队：只要这一轮在跑、有独占任务或排队槽被占，就不算空闲，
+    // 直接拒绝——让它排进用户的队列，会在别人的一轮结束后突然插进一句没打算回的话。
+    if (gate.ifIdle && !this.isIdleForSubmission(targetAgent)) {
+      return { ok: false, reason: 'busy' };
+    }
+    // 入口就先问一次，避免过了 hook（message-queue 会在那里入队）才发现该放弃。
+    if (!micaRuntime.passesSubmitGate(gate)) return { ok: false, reason: 'changed' };
+
     const input = micaRuntime.createRuntimeInput(text, options.source ?? 'ui', {
       queueMode: options.queueMode,
       displayText: options.displayText,
@@ -364,15 +374,25 @@ export class LocalRuntimeController implements RuntimeController {
       input,
       isCommand: false,
       owner: targetAgent,
+      // guard 是异步的：交给插件的准入条件让真正入队的那一方（message-queue）在同步入队
+      // 前再问一次，别把一条已经过期的自动消息留在队列里。
+      gate,
     });
 
     if (inputHook.blocked) {
-      return { ok: false, reason: 'busy' };
+      // `changed` 是提交方自己放弃（历史变了），`busy` / `queue_full` 是这会儿发不了：
+      // 前者别让调用方回去排队重试，后者可以。
+      return { ok: false, reason: inputHook.reason === 'changed' ? 'changed' : 'busy' };
     }
     if (inputHook.handled) {
       return { ok: true, handled: true, queued: inputHook.reason === 'queued' };
     }
 
+    // 等 hook 回来时会话可能已经不空闲了（用户在 guard 里发了一轮、或刚好排进一条输入）：
+    // `ifIdle` 的提交到这一步仍要拒绝，而不是接着开一轮。
+    if (gate.ifIdle && !this.isIdleForSubmission(targetAgent)) {
+      return { ok: false, reason: 'busy' };
+    }
     if (this.runningAgents.has(targetAgent)) {
       this.events.publish({
         type: 'notification',
@@ -394,8 +414,10 @@ export class LocalRuntimeController implements RuntimeController {
       return { ok: false, reason: 'busy' };
     }
 
-    await this.trackTurn(this.runTurnWithLease(inputHook.event.input, targetAgent, targetSessionController, lease));
-    return { ok: true };
+    const outcome = await this.trackTurn(
+      this.runTurnWithLease(inputHook.event.input, targetAgent, targetSessionController, lease, gate),
+    );
+    return outcome === 'changed' ? { ok: false, reason: 'changed' } : { ok: true };
   }
 
   private async runTurnWithLease(
@@ -403,13 +425,18 @@ export class LocalRuntimeController implements RuntimeController {
     agent: AgentRuntime,
     sessionController: SessionController,
     lease: SessionTurnLease,
-  ): Promise<void> {
+    gate: SubmitGate,
+  ): Promise<'ran' | 'changed'> {
     try {
       const refreshed = sessionController.refreshFromStore();
       if (refreshed?.ok) {
         this.applyRefreshedSession(agent, refreshed.session.turnState);
       }
+      // 拿到锁、看过磁盘上最新的会话之后再问最后一次：这一轮真正要写的就是这份历史。
+      // 返回 false 就整轮不开始——不写用户消息、不播报 turn:started、输入也不进队列。
+      if (!micaRuntime.passesSubmitGate(gate)) return 'changed';
       await this.runTurn(input, agent, sessionController, lease);
+      return 'ran';
     } finally {
       lease.release();
     }
@@ -453,13 +480,18 @@ export class LocalRuntimeController implements RuntimeController {
     }
   }
 
-  private async trackTurn(turn: Promise<void>): Promise<void> {
+  private async trackTurn<T>(turn: Promise<T>): Promise<T> {
     this.activeTurns.add(turn);
     try {
-      await turn;
+      return await turn;
     } finally {
       this.activeTurns.delete(turn);
     }
+  }
+
+  /** 会话是否真的空闲：没有轮次、没有独占任务，排队槽里也没有待发的输入。 */
+  private isIdleForSubmission(agent: AgentRuntime): boolean {
+    return !this.isAgentBusy(agent) && this.queueFor(agent).count() === 0;
   }
 
   async abort(): Promise<AbortResult> {
@@ -950,7 +982,7 @@ function appendBoundedText(previous: string, chunk: string, maxChars: number, ma
   return `${marker}${body.slice(-(maxChars - marker.length))}`;
 }
 
-async function waitForActiveTurns(activeTurns: Set<Promise<void>>, timeoutMs: number): Promise<void> {
+async function waitForActiveTurns(activeTurns: Set<Promise<unknown>>, timeoutMs: number): Promise<void> {
   const timeout = new Promise<void>((resolve) => setTimeout(resolve, timeoutMs));
   await Promise.race([Promise.allSettled([...activeTurns]).then(() => undefined), timeout]);
 }

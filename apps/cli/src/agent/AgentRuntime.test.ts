@@ -973,7 +973,10 @@ describe('AgentRuntime tool status', () => {
           sessionController: controller,
           runtimeOverride: explicit ? { model: 'cli-model', effort: 'high' } : undefined,
           subagentTasks: {} as never,
-          notices: { ensure: () => ({ clear() {}, compose: () => [] }) as never },
+          notices: {
+            ensure: () => ({ clear() {}, compose: () => [] }) as never,
+            show: () => {},
+          },
           isBusy: () => false,
           submit: vi.fn(),
         });

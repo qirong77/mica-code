@@ -6,6 +6,38 @@ import type { SyncChange, SyncDocumentRecord } from './types.js';
  */
 const DEFAULT_PART_BYTES = 256 * 1024;
 
+/** `GET /v1/documents/chunk` 的一份切片。 */
+type ChunkPayload = {
+  key: string;
+  kind: SyncDocumentRecord['kind'];
+  hash: string;
+  size: number;
+  updatedAt: string;
+  version: number;
+  machineId: string;
+  algorithm?: 'aes-256-gcm';
+  iv?: string;
+  tag?: string;
+  total: number;
+  data: string;
+};
+
+function base64ToBytes(value: string): Uint8Array {
+  const binary = atob(value);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+  return bytes;
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const step = 0x8000;
+  for (let index = 0; index < bytes.length; index += step) {
+    binary += String.fromCharCode(...bytes.subarray(index, index + step));
+  }
+  return btoa(binary);
+}
+
 /**
  * 服务端的 HTTP 契约。
  *
@@ -85,6 +117,60 @@ export function createSyncClient(options: SyncClientOptions) {
     }
   }
 
+  /**
+   * 分片读回一份大文档。
+   *
+   * 单次 GET 一个 3–5MB 的会话，响应体会在隧道里被截断——写有分片、读没有，
+   * 就会出现「上传成功、另一台拉不回来」。这里按 offset 取到 total 再拼回。
+   */
+  async function readChunked(key: string): Promise<SyncDocumentRecord | null> {
+    const parts: Uint8Array[] = [];
+    let head: ChunkPayload | null = null;
+    let offset = 0;
+    for (;;) {
+      const query = `key=${encodeURIComponent(key)}&offset=${offset}&length=${DEFAULT_PART_BYTES}`;
+      const payload = await call<ChunkPayload>(`/v1/documents/chunk?${query}`);
+      head = payload;
+      if (!payload.total) {
+        return {
+          key: payload.key,
+          kind: payload.kind,
+          hash: payload.hash,
+          size: payload.size,
+          updatedAt: payload.updatedAt,
+          version: payload.version,
+          machineId: payload.machineId,
+          deleted: true,
+        };
+      }
+      const piece = base64ToBytes(payload.data);
+      parts.push(piece);
+      offset += piece.length;
+      if (piece.length === 0 || offset >= payload.total) break;
+    }
+    const merged = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
+    let at = 0;
+    for (const part of parts) {
+      merged.set(part, at);
+      at += part.length;
+    }
+    return {
+      key: head.key,
+      kind: head.kind,
+      hash: head.hash,
+      size: head.size,
+      updatedAt: head.updatedAt,
+      version: head.version,
+      machineId: head.machineId,
+      sealed: {
+        algorithm: head.algorithm ?? 'aes-256-gcm',
+        iv: head.iv ?? '',
+        tag: head.tag ?? '',
+        ciphertext: bytesToBase64(merged),
+      },
+    };
+  }
+
   return {
     async handshake(machine: { id: string; name: string; platform: string }): Promise<void> {
       await call('/v1/handshake', { method: 'POST', body: JSON.stringify(machine) });
@@ -96,8 +182,21 @@ export function createSyncClient(options: SyncClientOptions) {
       return call(`/v1/changes?since=${since}&limit=${limit}`);
     },
     async getDocument(key: string): Promise<SyncDocumentRecord | null> {
-      const payload = await call<{ document: SyncDocumentRecord | null }>(`/v1/documents?key=${encodeURIComponent(key)}`);
-      return payload.document ?? null;
+      try {
+        const payload = await call<{ document: SyncDocumentRecord | null }>(
+          `/v1/documents?key=${encodeURIComponent(key)}`,
+        );
+        if (payload.document) return payload.document;
+      } catch (error) {
+        // 404 是真的没有这份；其余（正文被截断、JSON 解析失败）退回分片读。
+        if (error instanceof SyncHttpError && error.status === 404) return null;
+      }
+      try {
+        return await readChunked(key);
+      } catch (error) {
+        if (error instanceof SyncHttpError && error.status === 404) return null;
+        throw error;
+      }
     },
     async pushDocument(body: PushDocumentBody): Promise<PushResult> {
       return pushOrConflict('/v1/documents', { method: 'PUT', body: JSON.stringify(body) });

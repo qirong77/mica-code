@@ -11,6 +11,9 @@ export const TURN_ERROR_NOTICE_COMMAND = '/error';
 
 type NoticeEntry = { message: TurnNotice; after: number };
 
+/** `TurnNoticeLog.snapshot()` 的产物：能原样塞回 `restoreSnapshot()` 的一份副本。 */
+export type TurnNoticeLogSnapshot = ReadonlyArray<{ message: TurnNotice; after: number }>;
+
 export type NoticeUpsertOptions = {
   /** 「同一个 command 只留最新一条」，并把新的放回当前位置。 */
   replace?: boolean;
@@ -107,6 +110,20 @@ export class TurnNoticeLog {
 
   clear(): void {
     this.entries = [];
+  }
+
+  /**
+   * 一份可回滚的副本（含每条 notice 的锚点）。
+   *
+   * 压缩这类「一次调用要么整体生效、要么什么都没发生」的宿主能力用它：事务窗口里发的
+   * 通知先只进日志，等提交失败就把日志退回到这里，磁盘上不会留下「压没成、提示却留着」。
+   */
+  snapshot(): TurnNoticeLogSnapshot {
+    return this.entries.map((entry) => ({ after: entry.after, message: entry.message }));
+  }
+
+  restoreSnapshot(snapshot: TurnNoticeLogSnapshot): void {
+    this.entries = snapshot.map((entry) => ({ after: entry.after, message: entry.message }));
   }
 
   /**
@@ -271,6 +288,70 @@ export function publishTurnNotice(
   host.save(messages);
   const noticeIndex = messages.filter((message) => message.role === 'notice').indexOf(notice);
   host.onNotice?.(notice, { ...(upsert.replace ? { replace: true } : {}), noticeIndex });
+}
+
+/** 常驻宿主把一条已记录的 notice 推给已连着的客户端；`mica exec` 没有这一半。 */
+export type TurnNoticePush = (notice: TurnNotice, options: { replace?: boolean; noticeIndex: number }) => void;
+
+/**
+ * 会话 notice 的唯一发布点。
+ *
+ * 平时就是「先落盘，再推给客户端」。`transaction` 是「一次调用必须整体生效」的宿主能力
+ * （轮次之外的压缩）用的窗口：里面发的通知只进日志——不落盘、不推送——由调用方自己那次
+ * 保存把它们一起写下去；失败就把这几条从日志里撤掉，磁盘上不会留下「压没成、提示却留着」。
+ * 成功也不用单独推送：宿主在压缩落地后发 `historyReplaced`，客户端重载到的记录里已经有它。
+ */
+export type TurnNoticePublisher = {
+  show(notice: TurnNotice, options?: NoticeUpsertOptions): void;
+  /**
+   * 把 `task` 里发布的通知暂存到日志里：成功时不额外落盘（调用方那次保存带上），
+   * 失败时连同这些通知一起退回。窗口可以嵌套，每一层只撤自己加的那几条。
+   */
+  transaction(task: () => void): void;
+};
+
+export function createTurnNoticePublisher(host: {
+  log: () => TurnNoticeLog;
+  save: (messages: MicaUiConversationMessage[]) => void;
+  onNotice?: TurnNoticePush;
+}): TurnNoticePublisher {
+  let depth = 0;
+  return {
+    show(notice, options = {}) {
+      const log = host.log();
+      if (depth) {
+        log.upsert(notice, options);
+        return;
+      }
+      const before = log.snapshot();
+      publishTurnNotice(log, notice, {
+        save(messages) {
+          try {
+            host.save(messages);
+          } catch (error) {
+            log.restoreSnapshot(before);
+            throw error;
+          }
+        },
+        onNotice: host.onNotice,
+      }, options);
+    },
+    transaction(task) {
+      const log = host.log();
+      // 每一层都留一份自己的基线：内层失败只撤它自己加的那几条，外层的通知照旧。
+      const before = log.snapshot();
+      depth += 1;
+      try {
+        task();
+      } catch (error) {
+        // 这次调用整体没发生：它顺带写的通知也一并撤掉，别在对话里留一条只属于它的提示。
+        log.restoreSnapshot(before);
+        throw error;
+      } finally {
+        depth -= 1;
+      }
+    },
+  };
 }
 
 /** Same field whitelist as SessionController's conversation sanitizer. */

@@ -86,6 +86,31 @@ async function sessionController(store: Pick<SessionStoreLike, 'load' | 'save'> 
 }
 
 describe('SessionController', () => {
+  it('protects idle confirmation metadata with the turn lease and leaves it retryable on contention', async () => {
+    const { micaSession } = await import('@packages/mica-session/index.js');
+    const patchAwaitingInput = vi.fn(() => true);
+    const store = { load: () => persistedSession('test'), save: vi.fn(), patchAwaitingInput };
+    const controller = await sessionController(store);
+    const sessionId = controller.getCurrentSessionId();
+    const foreign = micaSession.acquireTurnLease(sessionId)!;
+    try {
+      controller.setAwaitingInput('确认压缩');
+      expect(patchAwaitingInput).not.toHaveBeenCalled();
+    } finally {
+      foreign.release();
+    }
+    controller.setAwaitingInput('确认压缩');
+    expect(patchAwaitingInput).toHaveBeenCalledWith(sessionId, '确认压缩');
+    const owned = controller.acquireTurnLease()!;
+    try {
+      controller.setAwaitingInput(null);
+      expect(patchAwaitingInput).toHaveBeenCalledWith(sessionId, null);
+      expect(owned.isHeld()).toBe(true);
+    } finally {
+      owned.release();
+    }
+  });
+
   it('keeps a bound remote host from following changes of directory or ownership, or recreating a deleted conversation', async () => {
     const { SessionController } = await import('./SessionController.js');
     const machineId = '11111111-1111-4111-8111-111111111111';

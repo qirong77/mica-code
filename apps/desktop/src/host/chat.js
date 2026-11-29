@@ -33,6 +33,7 @@ import {
   resolveIdleReap
 } from './chat-idle'
 import {
+  canReplayAfterTurn,
   createChatQueue,
   mergeQueuedItems,
   resolveBusyDispatch,
@@ -1243,7 +1244,7 @@ function handleHostNotification(id, run, notification) {
     sendChatExit(id, run, { exitCode: reason === 'error' ? 1 : 0 })
     // 排队输入只在**真正完成**的一轮之后接着发；中止/失败时留在队列里等用户
     // 撤回或下一次完成（与 message-queue 插件的 turn:after 同一条规则）。
-    if (reason === 'completed') replayQueuedTurn(id, run)
+    if (canReplayAfterTurn(reason, run.maintenance, queuedRuns.values(id)[0]?.payload?.waitingFor)) replayQueuedTurn(id, run)
     else pushQueueState(id, run)
     return
   } else if (method === 'item/commandExecution/outputDelta') {
@@ -1462,14 +1463,12 @@ function pushRunStarted(id, run) {
 }
 
 function replayQueuedTurn(id, run) {
-  const next = queuedRuns.take(id)
-  if (!next) {
-    pushQueueState(id, run)
-    return
+  const [next] = queuedRuns.values(id)
+  if (next && sendTurnStart(run, next.payload)) {
+    queuedRuns.remove(id, item => item === next)
+    run.running = true
   }
   pushQueueState(id, run)
-  run.running = true
-  if (!sendTurnStart(run, next.payload)) run.running = false
 }
 
 /**

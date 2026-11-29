@@ -50,7 +50,7 @@ export type AutoCompactSettings = {
   saveHandover: boolean;
 };
 
-export type AutoCompactPhase = 'idle' | 'handoff' | 'compact' | 'resume' | 'resuming';
+export type AutoCompactPhase = 'idle' | 'confirm' | 'handoff' | 'compact' | 'resume' | 'resuming';
 
 /**
  * 按会话保存的流程状态（`ctx.sessionState`）。
@@ -76,8 +76,6 @@ export type AutoCompactState = {
   staleUsageTokens?: number;
   /** 连续失败次数（报错，或压完仍在阈值以上）。 */
   failures?: number;
-  /** 用户在这轮自动流程里插过话：压缩完不要再自动继续。 */
-  userIntervened?: boolean;
   /** 最近一次自动流程的结论，排查用。 */
   lastResult?: string;
   /** 完成过的自动压缩次数。 */
@@ -106,7 +104,9 @@ export function normalizeAutoCompactState(raw: unknown): AutoCompactState {
   const phase = record.phase;
   const state: AutoCompactState = {
     phase:
-      phase === 'handoff' || phase === 'compact' || phase === 'resume' || phase === 'resuming' ? phase : 'idle',
+      phase === 'confirm' || phase === 'handoff' || phase === 'compact' || phase === 'resume' || phase === 'resuming'
+        ? phase
+        : 'idle',
   };
   for (const key of ['phaseAt', 'triggeredAt', 'compactedTokens', 'attemptAt', 'staleUsageTokens'] as const) {
     const value = record[key];
@@ -116,8 +116,8 @@ export function normalizeAutoCompactState(raw: unknown): AutoCompactState {
     const value = record[key];
     if (typeof value === 'number' && Number.isInteger(value) && value >= 0) state[key] = value;
   }
-  if (record.userIntervened === true) state.userIntervened = true;
-  if (typeof record.lastResult === 'string' && record.lastResult.trim()) state.lastResult = record.lastResult.slice(0, 500);
+  if (typeof record.lastResult === 'string' && record.lastResult.trim())
+    state.lastResult = record.lastResult.slice(0, 500);
   return state;
 }
 
@@ -243,8 +243,7 @@ export const RESUME_DISPLAY_TEXT = `${RESUME_MARKER}继续执行交接文档里�
 
 /** 我们自己发出去的消息：来源是插件，且带标记。 */
 export function isAutoInput(input: { text: string; source?: string }): boolean {
-  if (input.source !== 'plugin') return false;
-  return input.text.startsWith(HANDOFF_MARKER) || input.text.startsWith(RESUME_MARKER);
+  return isHandoffInput(input) || isResumeInput(input);
 }
 
 export function isHandoffInput(input: { text: string; source?: string }): boolean {
@@ -270,55 +269,15 @@ export function messageText(content: unknown): string {
 
 export type UiMessageLike = { role: string; content: unknown };
 
-export type HandoffMatch = {
-  /** 会话记录里那条交接请求的正文。 */
-  request: string;
-  /** 模型写给它的交接文档；回复为空时是空串。 */
-  reply: string;
-};
-
-/**
- * 从会话记录里取回交接文档正文：我们那条请求之后的第一条助手消息。
- *
- * 用「从后往前找请求、再往后找回复」而不是「取最后一条助手消息」：交接轮之后用户可能
- * 已经又说了一句，最后一条助手消息就不一定是交接文档了。
- */
-export function findHandoffReply(messages: readonly UiMessageLike[], requestText: string): string {
-  return findLatestHandoff(messages, requestText)?.reply ?? '';
-}
-
-/**
- * 最近一次交接请求与它的回答。
- *
- * 轮内注入的那条交接（`queueMode: 'after_iteration'`）不是由新一轮开启的，`turn:after`
- * 拿不到它的正文，只能从会话记录里认回来——所以这里把「请求」与「回复」一起取出来。
- */
-export function findLatestHandoff(
-  messages: readonly UiMessageLike[],
-  requestText?: string,
-): HandoffMatch | null {
-  const request = requestText?.trim() ?? '';
-  // 会话文件里的那条用户消息可能与原文有细微差别（内容块、空白），所以「带标记」也算
-  // 命中；从后往前找，拿到的一定是最近一次交接。
-  const matches = (text: string) => (request !== '' && text === request) || text.startsWith(HANDOFF_MARKER);
-  let index = -1;
-  for (let i = messages.length - 1; i >= 0; i -= 1) {
+/** Only the latest user request can still own the assistant reply at the tip. */
+export function findHandoffReply(messages: readonly UiMessageLike[], request: string, display = request): string {
+  const index = messages.findLastIndex((message) => message.role === 'user');
+  if (index < 0) return '';
+  const text = messageText(messages[index]!.content);
+  if (text !== request && text !== display) return '';
+  for (let i = messages.length - 1; i > index; i--) {
     const message = messages[i]!;
-    if (message.role === 'user' && matches(messageText(message.content))) {
-      index = i;
-      break;
-    }
+    if (message.role === 'assistant') return messageText(message.content);
   }
-  if (index < 0) return null;
-  const match: HandoffMatch = { request: messageText(messages[index]!.content), reply: '' };
-  for (let i = index + 1; i < messages.length; i += 1) {
-    const message = messages[i]!;
-    if (message.role !== 'assistant') continue;
-    const text = messageText(message.content);
-    if (text) {
-      match.reply = text;
-      break;
-    }
-  }
-  return match;
+  return '';
 }

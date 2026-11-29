@@ -129,21 +129,59 @@ export function createSyncServer(options: SyncServerOptions): { server: Server; 
     }
 
     /*
-     * 单请求 GET 上传。
+     * 分片读取：与分片上传对称。
      *
-     * 存在的理由不是性能，是**把写入混进读流量里**：一份几 KB 的会话用一次带
-     * 查询参数的 GET 就完成，从连接、方法、URL 形状看都是一次普通的读取请求，
-     * 而不是一串同尺寸的 PUT。代价是受 URL 长度限制（默认 8KB 请求行），所以
-     * 只承接小文档，大文档仍走分片。
+     * 单次 GET 一个 3–5MB 的会话，跨隧道时响应体会被截断——写有分片、读没有，
+     * 是之前那条 45MB 实测暴露过的同一个限制。这里按 offset/length 切片，由
+     * 调用方自己拼接。切出来的仍是密文，服务端依旧看不到明文。
      */
-    if (url.pathname === '/v1/quick' && request.method === 'GET') {
-      const input = parseQuick(url.searchParams);
-      if (!input) {
-        sendJson(response, 400, { error: 'invalid quick document' });
+    if (url.pathname === '/v1/documents/chunk' && request.method === 'GET') {
+      const key = url.searchParams.get('key') ?? '';
+      if (!key) {
+        sendJson(response, 400, { error: 'missing key' });
         return;
       }
-      const outcome = await serialize(() => store.putDocument(accountId, input));
-      sendJson(response, outcome.ok ? 200 : 409, outcome);
+      const offset = Math.max(0, Number(url.searchParams.get('offset') ?? 0) || 0);
+      const length = Math.min(
+        512 * 1024,
+        Math.max(1, Number(url.searchParams.get('length') ?? 256 * 1024) || 256 * 1024),
+      );
+      const record = await serialize(() => store.getDocument(accountId, key));
+      if (!record) {
+        sendJson(response, 404, { error: 'not found' });
+        return;
+      }
+      if (!record.sealed) {
+        sendJson(response, 200, {
+          key,
+          kind: record.kind,
+          hash: record.hash,
+          size: record.size,
+          updatedAt: record.updatedAt,
+          version: record.version,
+          machineId: record.machineId,
+          total: 0,
+          offset: 0,
+          data: '',
+        });
+        return;
+      }
+      const bytes = Buffer.from(record.sealed.ciphertext, 'base64');
+      sendJson(response, 200, {
+        key,
+        kind: record.kind,
+        updatedAt: record.updatedAt,
+        machineId: record.machineId,
+        version: record.version,
+        hash: record.hash,
+        size: record.size,
+        algorithm: record.sealed.algorithm,
+        iv: record.sealed.iv,
+        tag: record.sealed.tag,
+        total: bytes.length,
+        offset,
+        data: bytes.subarray(offset, offset + length).toString('base64'),
+      });
       return;
     }
 
@@ -349,31 +387,6 @@ function sendJson(response: ServerResponse, status: number, payload: unknown): v
     'cache-control': 'no-store',
   });
   response.end(body);
-}
-
-/**
- * `GET /v1/quick` 的查询参数 → 一份完整的写入。
- *
- * 校验规则与 `parsePut` 完全一致（key 规则、kind 白名单、machineId 形状），只是
- * 把 body 拆进了 query。用 GET 传数据是个传输选择，不该变成绕过校验的后门。
- */
-function parseQuick(params: URLSearchParams): PutInput | null {
-  const ciphertext = fromBase64Url(params.get('data') ?? '');
-  if (!ciphertext) return null;
-  const iv = params.get('iv') ?? '';
-  const tag = params.get('tag') ?? '';
-  if (!iv || !tag) return null;
-  return parsePut({
-    key: params.get('key') ?? '',
-    kind: params.get('kind') ?? '',
-    hash: params.get('hash') ?? '',
-    size: Number(params.get('size') ?? 0) || 0,
-    updatedAt: params.get('updatedAt') ?? '',
-    machineId: params.get('machineId') ?? '',
-    baseVersion: Number(params.get('baseVersion') ?? 0) || 0,
-    force: params.get('force') === '1',
-    sealed: { algorithm: 'aes-256-gcm', iv, tag, ciphertext },
-  });
 }
 
 /** base64url → base64：查询串里 `+` 会被解成空格，所以统一走 url-safe 字母表。 */

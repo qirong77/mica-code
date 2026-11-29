@@ -7,6 +7,7 @@ import type {
 import type { EffortOption, ProviderDefinition } from '@packages/mica-config/index.js';
 import type { CompactOptions, CompactResult } from '@packages/mica-context/index.js';
 import type {
+  SubmitOptions,
   SubmitResult,
 } from '@packages/mica-runtime/index.js';
 import type { MicaUiWorkingStatus } from '@packages/mica-ui/index.js';
@@ -206,7 +207,7 @@ export type CommandRuntimeServices = {
   submitAgentSessionInput(
     id: string,
     text: string,
-    options?: { queueMode?: 'after_iteration' | 'after_turn'; displayText?: string },
+    options?: SubmitOptions,
   ): Promise<SubmitResult>;
   forkCurrentAgent(): ForkAgentResult;
   switchAgentSession(id: string): RunningAgentRecord;

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 import {
+  canReplayAfterTurn,
   createChatQueue,
   mergeQueuedItems,
   resolveBusyDispatch,
@@ -7,6 +8,14 @@ import {
 } from './chat-queue'
 
 describe('chat run queue', () => {
+  it('keeps the maintenance entry recallable across a completed handoff turn', () => {
+    const hold = { reason: 'compaction', label: '交接压缩' }
+    expect(canReplayAfterTurn('completed', hold, 'maintenance')).toBe(false)
+    expect(canReplayAfterTurn('completed', null, 'maintenance')).toBe(true)
+    expect(canReplayAfterTurn('aborted', null, 'maintenance')).toBe(false)
+    expect(canReplayAfterTurn('completed', hold, undefined)).toBe(true)
+  })
+
   it('keeps queued prompts FIFO and isolated by node', () => {
     const queue = createChatQueue()
     queue.enqueue('node-a', 'first')

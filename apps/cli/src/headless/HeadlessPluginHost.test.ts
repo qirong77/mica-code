@@ -49,6 +49,7 @@ function mockAgent(overrides: Record<string, unknown> = {}): AgentRuntime {
 function mockSessionController(saveSpy: ReturnType<typeof vi.fn>): SessionController {
   return {
     getCurrentSessionId: () => 'sess-headless',
+    withCurrentWriteLease: (write: (acquired: boolean) => void) => { write(false); return true; },
     acquireTurnLease: () => micaSession.acquireTurnLease('sess-headless'),
     // 官方插件会在 turn:before 里读展示标题（session-rename），桩缺了它整条 hook 会抛错。
     getCurrentDisplayTitle: () => 'headless test session',
@@ -100,7 +101,7 @@ async function mount(
     subagentTasks: subagentTasks as never,
     ...hostOptions,
     isBusy: () => executor.isBusy,
-    submit: (text, options) => startAsSubmit((input) => executor.start(input), text, options),
+    submit: (text, options) => startAsSubmit((input, gate) => executor.start(input, gate), text, options),
   });
   executor.attachPluginLayer({
     hooks: host.hooks,
@@ -262,6 +263,31 @@ describe('HeadlessPluginHost (headless === TUI plugin surface)', () => {
       vi.unstubAllEnvs();
       rmSync(home, { recursive: true, force: true });
     }
+  });
+});
+
+describe('startAsSubmit', () => {
+  it('forwards the submit gate and reports a gate refusal as changed', async () => {
+    const shouldSubmit = vi.fn(() => false);
+    const start = vi.fn(async () => 'changed' as const);
+
+    await expect(startAsSubmit(start, 'automatic handoff', { source: 'plugin', ifIdle: true, shouldSubmit })).resolves.toEqual({
+      ok: false,
+      reason: 'changed',
+    });
+    // 准入条件是「发不发」的判断，不随输入内容走：执行器要拿到同一个函数。
+    expect(start).toHaveBeenCalledWith(
+      expect.objectContaining({ text: 'automatic handoff', source: 'plugin' }),
+      { ifIdle: true, shouldSubmit },
+    );
+    expect(shouldSubmit).not.toHaveBeenCalled();
+  });
+
+  it('reports a blocked start as busy and a queued start as handled', async () => {
+    await expect(startAsSubmit(async () => 'rejected', 'x')).resolves.toEqual({ ok: false, reason: 'busy' });
+    await expect(startAsSubmit(async () => 'busy-remote', 'x')).resolves.toEqual({ ok: false, reason: 'busy' });
+    await expect(startAsSubmit(async () => 'queued', 'x')).resolves.toEqual({ ok: true, handled: true, queued: true });
+    await expect(startAsSubmit(async () => 'started', 'x')).resolves.toEqual({ ok: true, handled: false, queued: false });
   });
 });
 

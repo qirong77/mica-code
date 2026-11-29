@@ -71,6 +71,64 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+const CHUNK_BYTES = 256 * 1024;
+
+/**
+ * 分片读回一份大文档。
+ *
+ * 单次 GET 一个 3–5MB 的会话，响应体会在隧道里被截断；这里按 offset 一路取到
+ * total，拼出来的密文与上传时完全一致，再走同样的解密与比对。
+ */
+async function getChunked(key) {
+  const buffers = [];
+  let meta = null;
+  let offset = 0;
+  for (;;) {
+    const query = `key=${encodeURIComponent(key)}&offset=${offset}&length=${CHUNK_BYTES}`;
+    let payload;
+    for (let attempt = 0; attempt < RETRIES; attempt += 1) {
+      try {
+        const response = await fetch(`${SERVER}/v1/documents/chunk?${query}`, {
+          headers: { 'x-mica-sync-token': authToken },
+          signal: AbortSignal.timeout(120_000),
+        });
+        const body = await response.json().catch(() => ({}));
+        if (response.status === 404) return { status: 404, document: null };
+        if (response.status === 200 && typeof body.data === 'string') {
+          payload = body;
+          break;
+        }
+        await sleep(800 * 2 ** attempt);
+      } catch {
+        await sleep(800 * 2 ** attempt);
+      }
+    }
+    if (!payload) throw new Error('chunk read failed');
+    meta = payload;
+    if (payload.total === 0) {
+      return { status: 200, document: { version: payload.version, hash: payload.hash, size: payload.size, deleted: true } };
+    }
+    const piece = Buffer.from(payload.data, 'base64');
+    buffers.push(piece);
+    offset += piece.length;
+    if (piece.length === 0 || offset >= payload.total) break;
+  }
+  return {
+    status: 200,
+    document: {
+      version: meta.version,
+      hash: meta.hash,
+      size: meta.size,
+      sealed: {
+        algorithm: meta.algorithm,
+        iv: meta.iv,
+        tag: meta.tag,
+        ciphertext: Buffer.concat(buffers).toString('base64'),
+      },
+    },
+  };
+}
+
 const state = existsSync(STATE_FILE) ? JSON.parse(readFileSync(STATE_FILE, 'utf8')) : { documents: {} };
 const keys = KEYS_FILE
   ? readFileSync(KEYS_FILE, 'utf8').split(/\r?\n/).map((key) => key.trim()).filter(Boolean)
@@ -88,7 +146,10 @@ let missing = 0;
 // 校验速度，不改变判定口径。
 const verifyKey = async (key) => {
   try {
-    const remote = await get(key);
+    const known = state.documents[key];
+    // 超过 1MB 的文档单次 GET 会在隧道里被截断，直接走分片；小文档读残缺时也回退一次。
+    let remote = known && known.size > 1_000_000 ? await getChunked(key) : await get(key);
+    if (remote.status === 200 && !remote.document) remote = await getChunked(key);
     if (remote.status !== 200 || !remote.document) {
       missing += 1;
       console.log(`missing ${key} (status ${remote.status})`);

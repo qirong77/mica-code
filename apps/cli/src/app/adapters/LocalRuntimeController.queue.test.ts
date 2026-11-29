@@ -389,3 +389,230 @@ describe('LocalRuntimeController queue drain', () => {
     }
   });
 });
+
+/**
+ * 延迟生成的自动消息（自动压缩的交接请求、唤醒）在决定要发到真正发出去之间，用户可能
+ * 已经自己发了一轮、压缩刚占过会话。`ifIdle` / `shouldSubmit` 就是给这类提交用的两个
+ * 准入条件：前者不许排队，后者在写入前最后一刻还能反悔。
+ */
+describe('LocalRuntimeController submit gate', () => {
+  function createGateHarness(
+    run: (content: unknown) => Promise<{ runId: number; text: string }>,
+    options: { withMessageQueue?: boolean } = {},
+  ) {
+    const snapshot: AgentRuntimeSnapshot = {
+      providerId: 'openai',
+      protocol: 'openai_chat_completions',
+      model: 'test-model',
+      effort: 'none',
+      role: 'default',
+      messageFormat: 'pi-ai-v1' as const,
+      messages: [],
+      usageHistory: [],
+      lastUsage: undefined,
+    };
+    let runId = 0;
+    const runInputs: unknown[] = [];
+    const agent = {
+      events: { on: vi.fn(), off: vi.fn(), emit: vi.fn() },
+      reserveRunId: () => ++runId,
+      isCurrent: () => true,
+      captureClientSnapshot: () => undefined,
+      run: vi.fn((content: unknown) => {
+        runInputs.push(content);
+        return run(content);
+      }),
+      toConversationMessages: () => [],
+      getSnapshot: () => snapshot,
+      setSessionId: vi.fn(),
+      loadSnapshot: vi.fn(),
+      reloadConfig: vi.fn(),
+      preserveAbortedTurn: vi.fn(),
+    } as unknown as AgentRuntime;
+    const sessionController = new SessionController(agent);
+    const hooks = new micaPlugin.HookRegistry();
+    const commands = new micaCommands.CommandRegistry();
+    const runtime = new LocalRuntimeController(agent, sessionController, commands, hooks, new micaPlugin.ServiceContainer());
+    const published: unknown[] = [];
+    runtime.events.on('event', (event) => {
+      published.push(event);
+    });
+    // 真正接管排队的就是这个插件：它的 guard 是 gated 提交实际入队的地方。
+    if (options.withMessageQueue) {
+      setupMessageQueue({
+        pluginId: 'test.messageQueue',
+        hooks,
+        runtime: {
+          submit: (text: string, submitOptions?: SubmitOptions) => runtime.submit(text, submitOptions),
+          queue: {
+            isBusy: (owner: unknown) => runtime.isAgentBusy(owner as AgentRuntime),
+            enqueue: (owner: unknown, input: RuntimeInput) => runtime.enqueueForAgent(owner as AgentRuntime, input),
+            dequeue: (owner: unknown) => runtime.dequeueForAgent(owner as AgentRuntime),
+            list: (owner: unknown) => runtime.listQueueForAgent(owner as AgentRuntime),
+          },
+        },
+        events: { publish: (event: unknown) => runtime.events.publish(event as never) },
+        onDispose: () => {},
+      } as unknown as PluginContext);
+    }
+    return { agent, runtime, sessionController, published, runInputs, hooks };
+  }
+
+  const eventTypes = (published: unknown[]): Array<string | undefined> =>
+    published.map((event) => (event as { type?: string }).type);
+
+  it('refuses an ifIdle submission instead of queueing it behind a running turn', async () => {
+    let releaseFirstRun!: (result: { runId: number; text: string }) => void;
+    const firstRun = new Promise<{ runId: number; text: string }>((resolve) => {
+      releaseFirstRun = resolve;
+    });
+    const { agent, runtime, runInputs } = createGateHarness(() => firstRun);
+
+    const firstTurn = runtime.submit('first message');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    await expect(runtime.submit('automatic handoff', { source: 'plugin', ifIdle: true })).resolves.toEqual({
+      ok: false,
+      reason: 'busy',
+    });
+    // 没有排进队列：它会在这一轮结束后突然出现，插进模型的回答里。
+    expect(runtime.listQueueForAgent(agent)).toEqual([]);
+
+    releaseFirstRun({ runId: 1, text: 'first answer' });
+    await firstTurn;
+    expect(runInputs.map(String)).toEqual(['first message']);
+  });
+
+  it('treats an occupied queue slot as busy even when no turn is running', async () => {
+    const { micaRuntime } = await import('@packages/mica-runtime/index.js');
+    const { agent, runtime, runInputs } = createGateHarness(async () => ({ runId: 1, text: 'done' }));
+    runtime.enqueueForAgent(agent, micaRuntime.createRuntimeInput('user draft', 'ui'));
+
+    await expect(runtime.submit('automatic handoff', { source: 'plugin', ifIdle: true })).resolves.toEqual({
+      ok: false,
+      reason: 'busy',
+    });
+    expect(runtime.listQueueForAgent(agent).map((input) => input.text)).toEqual(['user draft']);
+    expect(runInputs).toEqual([]);
+  });
+
+  it('abandons the submission when shouldSubmit refuses before anything is written', async () => {
+    const { agent, runtime, published, runInputs, sessionController } = createGateHarness(async () => ({
+      runId: 1,
+      text: 'done',
+    }));
+    const saveCurrent = vi.spyOn(sessionController, 'saveCurrent');
+
+    await expect(runtime.submit('automatic follow-up', { source: 'plugin', shouldSubmit: () => false })).resolves.toEqual({
+      ok: false,
+      reason: 'changed',
+    });
+
+    expect(runInputs).toEqual([]);
+    expect(saveCurrent).not.toHaveBeenCalled();
+    expect(eventTypes(published)).not.toContain('turn:started');
+    expect(runtime.isAgentBusy(agent)).toBe(false);
+  });
+
+  it('asks shouldSubmit again after the lease and the session refresh', async () => {
+    const { micaSession } = await import('@packages/mica-session/index.js');
+    const steps: string[] = [];
+    const { agent, runtime, runInputs, sessionController } = createGateHarness(async () => ({ runId: 1, text: 'done' }));
+    vi.spyOn(sessionController, 'refreshFromStore').mockImplementation(() => {
+      steps.push('refresh');
+      return null;
+    });
+
+    const result = await runtime.submit('automatic follow-up', {
+      source: 'plugin',
+      shouldSubmit: () => {
+        steps.push('gate');
+        return steps.filter((step) => step === 'gate').length === 1;
+      },
+    });
+
+    // 第一次在入口（否则会先被 message-queue 收进队列），第二次在拿到锁并刷新之后：
+    // 第二次看到的才是这一轮真正要写的那份历史。
+    expect(steps).toEqual(['gate', 'refresh', 'gate']);
+    expect(result).toEqual({ ok: false, reason: 'changed' });
+    expect(runInputs).toEqual([]);
+    // 整轮没有开始，turn lease 也没有留在锁里。
+    expect(runtime.isAgentBusy(agent)).toBe(false);
+    const available = micaSession.acquireTurnLease(sessionController.getCurrentSessionId());
+    expect(available).not.toBeNull();
+    available?.release();
+  });
+
+  it('refuses a gated submission at the queue when shouldSubmit changes during the guard', async () => {
+    let releaseFirstRun!: (result: { runId: number; text: string }) => void;
+    const firstRun = new Promise<{ runId: number; text: string }>((resolve) => {
+      releaseFirstRun = resolve;
+    });
+    const { agent, runtime } = createGateHarness(() => firstRun, { withMessageQueue: true });
+
+    const firstTurn = runtime.submit('first message');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    let calls = 0;
+    // 入口那次还成立；等 guard 走到 message-queue 真正入队时历史已经变了。
+    const gated = await runtime.submit('automatic follow-up', {
+      source: 'plugin',
+      shouldSubmit: () => ++calls === 1,
+    });
+
+    expect(gated).toEqual({ ok: false, reason: 'changed' });
+    expect(calls).toBe(2);
+    // 没有留在队列里：turns 结束时不会有第二条消息被偷着发出去。
+    expect(runtime.listQueueForAgent(agent)).toEqual([]);
+
+    releaseFirstRun({ runId: 1, text: 'first answer' });
+    await firstTurn;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(runtime.listQueueForAgent(agent)).toEqual([]);
+  });
+
+  it('refuses an ifIdle submission that becomes busy while the guard is still awaiting', async () => {
+    // 起一轮之后永远等不到回答的模型：这条「用户自己的」轮次一直占着会话。
+    const racingRun = new Promise<{ runId: number; text: string }>(() => {});
+    const { agent, runtime, runInputs, hooks } = createGateHarness(() => racingRun, { withMessageQueue: true });
+
+    // 前一个 hook 在 guard 里发起了用户自己的一轮：等 message-queue 轮到这条自动消息时，
+    // 会话已经不空闲了（这条路径就是「hook await 期间用户又发了一轮」）。
+    hooks.on(
+      'input:received',
+      async (event: { input: { text: string } }) => {
+        if (event.input.text !== 'automatic handoff') return;
+        void runtime.submit('user turn that raced ahead');
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      },
+      { priority: -200 },
+    );
+
+    const result = await runtime.submit('automatic handoff', { source: 'plugin', ifIdle: true });
+
+    expect(result).toEqual({ ok: false, reason: 'busy' });
+    expect(runtime.listQueueForAgent(agent)).toEqual([]);
+    // 只有那条抢在前面开起来的轮次到了模型，自动消息没有写进会话。
+    expect(runInputs.map(String)).toEqual(['user turn that raced ahead']);
+  });
+
+  it('lets only one of two concurrent ifIdle submissions run', async () => {
+    let releaseRun!: (result: { runId: number; text: string }) => void;
+    const run = new Promise<{ runId: number; text: string }>((resolve) => {
+      releaseRun = resolve;
+    });
+    const { agent, runtime, runInputs } = createGateHarness(() => run, { withMessageQueue: true });
+
+    // 两条同时到（都通过了入口检查，都在 guard 里让出过执行权）：只有一条能开起来，
+    // 另一条必须被拒绝——而不是一起跑、或者把一条塞进队列。
+    const firstTurn = runtime.submit('automatic one', { source: 'plugin', ifIdle: true });
+    const second = await runtime.submit('automatic two', { source: 'plugin', ifIdle: true });
+
+    expect(second).toEqual({ ok: false, reason: 'busy' });
+    expect(runtime.listQueueForAgent(agent)).toEqual([]);
+
+    releaseRun({ runId: 1, text: 'done' });
+    await expect(firstTurn).resolves.toMatchObject({ ok: true });
+    expect(runInputs.map(String)).toEqual(['automatic one']);
+  });
+});

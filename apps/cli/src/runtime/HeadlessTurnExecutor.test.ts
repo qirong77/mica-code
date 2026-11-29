@@ -944,6 +944,150 @@ describe('HeadlessTurnExecutor', () => {
     const queued = events.find((event) => event.type === 'queued');
     expect(queued).toMatchObject({ position: 1 });
   });
+
+  it('refuses an idle-only submission instead of queueing it behind the running turn', async () => {
+    const harness = createHarness();
+    await expect(harness.executor.start(input('first'))).resolves.toBe('started');
+
+    // 延迟生成的自动消息不许排队：它会在这一轮结束后突然出现，插进模型的回答里。
+    await expect(harness.executor.start(input('automatic handoff'), { ifIdle: true })).resolves.toBe('rejected');
+    expect(harness.executor.pendingInputs).toEqual([]);
+
+    await vi.waitFor(() => expect(harness.getIdleCount()).toBe(1));
+    expect(harness.agent.runCalls.map((call) => call.content)).toEqual(['first']);
+  });
+
+  it('rechecks shouldSubmit right before the input goes into the queue', async () => {
+    const harness = createHarness();
+    await expect(harness.executor.start(input('first'))).resolves.toBe('started');
+
+    let calls = 0;
+    const result = await harness.executor.start(input('automatic handoff'), { shouldSubmit: () => ++calls === 1 });
+
+    // 入口那次通过了，真正入队那次发现历史已经变了：消息被丢掉，队列保持干净。
+    expect(result).toBe('changed');
+    expect(calls).toBe(2);
+    expect(harness.executor.pendingInputs).toEqual([]);
+    await vi.waitFor(() => expect(harness.getIdleCount()).toBe(1));
+    expect(harness.agent.runCalls.map((call) => call.content)).toEqual(['first']);
+  });
+
+  it('drops the turn when shouldSubmit changes its mind after the lease and refresh', async () => {
+    const harness = createHarness();
+    const steps: string[] = [];
+    vi.spyOn(harness.sessionController, 'refreshFromStore').mockImplementation(() => {
+      steps.push('refresh');
+      return null;
+    });
+    let calls = 0;
+
+    const result = await harness.executor.start(input('automatic handoff'), {
+      shouldSubmit: () => {
+        steps.push('gate');
+        return ++calls === 1;
+      },
+    });
+
+    // 拿锁 → 刷新 → 再问一次：最后一次看到的是这一轮真正要写的那份历史。
+    expect(steps).toEqual(['gate', 'refresh', 'gate']);
+    expect(result).toBe('changed');
+    // 什么都没发生：不播报一轮、不写会话、不请求模型，锁也放回去了。
+    expect(harness.events).toEqual([]);
+    expect(harness.savedStates).toEqual([]);
+    expect(harness.agent.runCalls).toEqual([]);
+    const available = micaSession.acquireTurnLease(harness.sessionId);
+    expect(available).not.toBeNull();
+    available?.release();
+  });
+
+  it('reports a guard-level gate refusal as changed instead of busy', async () => {
+    // message-queue 在同步入队前问过 shouldSubmit，回的是 `block: changed`：那是提交方自己
+    // 放弃，不该让调用方以为「忙、稍后重试」。
+    const harness = createHarness({ withPluginLayer: true });
+    harness.hooks!.on('input:received', () => ({ action: 'block' as const, reason: 'changed' }));
+
+    await expect(
+      harness.executor.start(input('automatic follow-up'), { shouldSubmit: () => true }),
+    ).resolves.toBe('changed');
+    expect(harness.executor.pendingInputs).toEqual([]);
+    expect(harness.agent.runCalls).toEqual([]);
+    expect(harness.events).toEqual([]);
+  });
+
+  it('refuses ifIdle when the guard let someone else start a turn meanwhile', async () => {
+    const harness = createHarness({ withPluginLayer: true });
+    // 前一个 hook 在 guard 里开起了用户自己的一轮（guard 是异步的，等于「await 期间用户
+    // 又发了一条」）。
+    harness.hooks!.on(
+      'input:received',
+      async (event: { input: { text: string } }) => {
+        if (event.input.text !== 'automatic handoff') return;
+        void harness.executor.start(input('user turn that raced ahead'));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      },
+      { priority: -200 },
+    );
+
+    await expect(harness.executor.start(input('automatic handoff'), { ifIdle: true })).resolves.toBe('rejected');
+
+    // 自动消息既没有排队，也没有跑到模型；会话归那条抢在前面的轮次。
+    expect(harness.executor.pendingInputs).toEqual([]);
+    expect(harness.agent.runCalls.map((call) => String(call.content))).toEqual(['user turn that raced ahead']);
+    expect(harness.events.filter((event) => event.type === 'turn:start')).toHaveLength(1);
+    await vi.waitFor(() => expect(harness.getIdleCount()).toBe(1));
+  });
+
+  it('releases the turn lease when the pre-flight refresh throws', async () => {
+    const harness = createHarness();
+    vi.spyOn(harness.sessionController, 'refreshFromStore').mockImplementation(() => {
+      throw new Error('session store read failed');
+    });
+
+    await expect(
+      harness.executor.start(input('automatic handoff'), { shouldSubmit: () => true }),
+    ).rejects.toThrow('session store read failed');
+
+    // 锁没有留在磁盘上：这条会话在别处还能正常开始下一轮。
+    const available = micaSession.acquireTurnLease(harness.sessionId);
+    expect(available).not.toBeNull();
+    available?.release();
+    expect(harness.executor.pendingInputs).toEqual([]);
+  });
+
+  it('lets only one of two concurrent ifIdle starts through the guard', async () => {
+    const harness = createHarness({ withPluginLayer: true });
+
+    // 两条都在 guard 里让出过执行权（都通过了入口的空闲检查）：先回来的那条开起一轮，
+    // 另一条回到 startTurn 时发现会话已经忙，必须被拒绝而不是一起跑。
+    const [first, second] = await Promise.all([
+      harness.executor.start(input('automatic one'), { ifIdle: true }),
+      harness.executor.start(input('automatic two'), { ifIdle: true }),
+    ]);
+
+    expect([first, second].filter((result) => result === 'started')).toHaveLength(1);
+    expect([first, second]).toContain('rejected');
+    expect(harness.executor.pendingInputs).toEqual([]);
+    await vi.waitFor(() => expect(harness.getIdleCount()).toBe(1));
+    expect(harness.agent.runCalls).toHaveLength(1);
+  });
+
+  it('keeps the ordinary turn-start protocol when a refresh fails without a gate', async () => {
+    const harness = createHarness();
+    vi.spyOn(harness.sessionController, 'refreshFromStore').mockImplementation(() => {
+      throw new Error('session store read failed');
+    });
+
+    // 普通输入没有准入条件：刷新仍发生在 turn 里，失败照旧走 turn:start → turn:finish(error)。
+    await expect(harness.executor.start(input('plain input'))).resolves.toBe('started');
+    await vi.waitFor(() => expect(harness.getIdleCount()).toBe(1));
+
+    const turnEvents = harness.events.filter((event) => event.type.startsWith('turn:'));
+    expect(turnEvents.map((event) => event.type)).toEqual(['turn:start', 'turn:finish']);
+    expect(turnEvents.at(-1)).toMatchObject({ status: 'error', error: 'session store read failed' });
+    // 终态仍然是 error（之前那次保存是错误 notice 的落盘，它是展示记录，不是这一轮的状态）。
+    expect(harness.savedStates.at(-1)).toBe('error');
+    expect(harness.agent.runCalls).toEqual([]);
+  });
 });
 
 describe('HeadlessTurnExecutor turn lease', () => {

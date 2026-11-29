@@ -304,10 +304,23 @@ context.onDispose(() => registration.dispose());
 这里把当前压缩结果写回会话文件，并据此同步 `conversationMessages`；对话区完整展示当前
 持久化记录，模型压缩后旧历史随之变为摘要加最近几轮，重开会话也读取这份记录。
 
+「先快速压缩、估算仍高再让模型压缩」这件事**一次调用就够**：传
+`{ mode: 'quick', modelAboveTokens }`，宿主先把快速压缩的结果暂存在内存里，估算（含系统提示词
+与工具定义的固定开销，与 `afterTokens`、界面上的 ctx 数字同一口径）仍高于 `modelAboveTokens`
+才接着做模型压缩，两步都算完只落一次盘。别连着调两次：那会开两个维护窗口、写两次盘，中间
+那次已经生效的快速压缩也没法跟着后面的失败一起回滚。第二步失败或被取消时整体放弃——
+会话文件与内存都还是压缩前那份，调用方拿到的是异常，不是「压了一半」的结果。
+`applied` 里 `appliedModes` 说明实际压了哪几步（`['quick']` / `['model']` / `['quick','model']`）。
+
 它只在能独占写会话文件的常驻宿主里提供（`mica app-server`）：没有 turn 在跑、没有别的进程
 持有 turn lease 时才会执行，否则回 `{ status: 'skipped', reason: 'busy' }`；历史里没有可
-清理的内容回 `reason: 'empty'`。两者都不是错误、不消耗次数。`mica exec` 不落盘、TUI 由
-`/compact` 负责，两边都不提供——插件应当把它当可选能力。
+清理的内容回 `reason: 'empty'`；压完估算没变小回 `reason: 'no-gain'`（不写盘）；`shouldApply`
+在宿主对齐磁盘之后与最终提交之前各问一次，回 `false` 就整体放弃并回 `reason: 'changed'`。
+四种 `skipped` 都不是错误、不消耗次数，区别只是「为什么这次没做」——都别报成「压过了」：
+调用方会拿 `afterTokens` 判断下一次还要不要压。`shouldApply` 要是纯读、便宜的（通常比一比
+消息条数或最后一条消息），模型压缩那几秒里用户完全可能又发了一轮。
+
+`mica exec` 不落盘、TUI 由 `/compact` 负责，两边都不提供——插件应当把它当可选能力。
 
 会话菜单这类**一次点击**的入口，插件回一句 `message` 就够了（要按结果分派就带上
 `outcome` / `code`）；要留一条对话里的记录就用
@@ -317,8 +330,11 @@ context.onDispose(() => registration.dispose());
 `ctx.ui.notice(content, { displayContent })` 可为 notice 指定短展示文本，完整正文仍保存在 `content`；摘要卡可让用户展开完整内容。
 
 要在压缩结果旁边一并落盘的写入（`context.ui.notice`）放在 `compactIdleHistory({ afterApply })`
-里：宿主在**落盘之前**调它，所以压缩与提示是同一次写。等 `await` 返回之后再写就晚了——那时文件
-已经写过，提示要等下一轮才带下去，而用户可能已经关掉页面了。
+里：宿主在**落盘之前**调它，期间发出的 notice 只进通知日志（宿主不开第二次写、也不单条推送），
+压缩与提示是同一次写；压缩失败则连这条提示一起撤回，磁盘上不会留下「压没成、提示却留着」。
+成功后客户端按「历史被替换」重载会话，看到的记录里已经有这条提示。回调之外发布的 notice 另行保存。
+
+`withMaintenance({ reason, label, scope: 'input' }, task)` 可在跨轮任务期间推迟客户端发送，同时保留正常的停止、撤回与问答 RPC。历史写入由会话 lease 独占。
 
 要不要在轮次之外动手由插件自己决定。可订阅的客户端信号是 `input:activity`（用户在输入框
 里敲了字，桌面端节流发 `mica/input/activity`）与 `input:focus`（焦点放回输入框、还没敲字，

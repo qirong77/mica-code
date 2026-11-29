@@ -6,27 +6,31 @@ import type {
   CommandSessionController,
   SubagentTaskSummary,
 } from '@packages/mica-builtin-commands/index.js';
-import type { SubmitResult } from '@packages/mica-runtime/index.js';
+import type { SubmitOptions, SubmitResult } from '@packages/mica-runtime/index.js';
 import type { AgentRuntime } from '../agent/AgentRuntime.js';
 import type { SubagentTaskManager } from '../agents/SubagentTaskManager.js';
 import type { SessionController } from '../session/SessionController.js';
 import { toCompactedConversationDisplay } from '../plugins/commands/compactConversation.js';
-import { publishTurnNotice, type TurnNotice, type TurnNoticeLog } from '../runtime/turnNotices.js';
+import type { NoticeUpsertOptions, TurnNotice, TurnNoticeLog } from '../runtime/turnNotices.js';
 
 export type HeadlessRuntimeServicesOptions = {
   runtimeOverride?: AgentRuntimeConfigOverride;
   agent: AgentRuntime;
   sessionController: SessionController;
   subagentTasks: SubagentTaskManager;
-  /** Session notices (retry hints, failures, command results) kept out of the provider history. */
-  notices: { ensure(): TurnNoticeLog };
-  /** Called only after a notice has been saved; resident hosts can push it to clients. */
-  onNotice?: (notice: TurnNotice, options: { replace?: boolean; noticeIndex: number }) => void;
+  /**
+   * Session notices (retry hints, failures, command results) kept out of the provider history.
+   *
+   * `show` 是宿主那一份唯一的发布点（`createTurnNoticePublisher`）：它决定提示是立刻落盘
+   * 并推给客户端，还是先在事务窗口里暂存。命令层不自己写盘，否则压缩期间发的提示会变成
+   * 第二次写入，压缩失败时也没法跟着一起撤回。
+   */
+  notices: {
+    ensure(): TurnNoticeLog;
+    show(notice: TurnNotice, options?: NoticeUpsertOptions): void;
+  };
   isBusy: () => boolean;
-  submit: (
-    text: string,
-    options?: { queueMode?: 'after_iteration' | 'after_turn'; displayText?: string },
-  ) => Promise<SubmitResult>;
+  submit: (text: string, options?: SubmitOptions) => Promise<SubmitResult>;
 };
 
 /** Notices appended to the conversation; cleared by rewrite (like the UI). */
@@ -42,15 +46,7 @@ export function createHeadlessRuntimeServices(options: HeadlessRuntimeServicesOp
   };
 
   const showNotice = (notice: TurnNotice, noticeOptions: { replace?: boolean } = {}): void => {
-    publishTurnNotice(
-      noticeLog(),
-      notice,
-      {
-        save: (conversationMessages) => sessionController.saveCurrent({ allowEmpty: true, conversationMessages }),
-        onNotice: options.onNotice,
-      },
-      noticeOptions,
-    );
+    options.notices.show(notice, noticeOptions);
   };
 
   return {

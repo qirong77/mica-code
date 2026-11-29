@@ -123,6 +123,25 @@ export function isNothingToCompact(error: unknown): boolean {
 }
 
 /**
+ * 轮次之外那一次压缩的结论。
+ *
+ * `skipped` 都不是错误：`busy` 由宿主在拿不到租约时给，`empty` 是「没有可压的东西」，
+ * `changed` 是「决定要压的那份历史已经变了」（`shouldApply` 回 false），`no-gain` 是
+ * 「压完估算没变小」——后两种都不能报成功：调用方会拿 `afterTokens` 去判断下一次要不要
+ * 再压，报一个假数字比什么都不做更糟。
+ */
+export type IdleCompactOutcome =
+  | {
+      status: 'applied';
+      savedTokens: number;
+      beforeTokens: number;
+      afterTokens: number;
+      /** 这次实际压了哪几步，按执行顺序：`['quick']` / `['model']` / `['quick','model']`。 */
+      appliedModes: CompactMessagesMode[];
+    }
+  | { status: 'skipped'; reason: 'empty' | 'changed' | 'no-gain' };
+
+/**
  * 一条请求里消息之外的开销（系统提示词 + 工具定义）。
  *
  * 确定性估算来自运行时（`estimateRequestOverheadTokens`，插件那边 `estimateTokens()`
@@ -154,123 +173,160 @@ export function requestOverheadTokens(
  * 不改对话正文；`model` 把用户与助手的对话交给模型写成一段 checkpoint 摘要，工具调用
  * 与结果不进摘要输入（它们只让摘要请求变长，不进结论）。
  *
+ * 一次调用最多两步、只写一次盘：给了 `modelAboveTokens` 时先暂存快速压缩的结果，估算
+ * 仍高于那个数才接着做模型压缩，两次都在内存里算完，最后 `loadSnapshot` + `saveCurrent`
+ * 各一次。中途任何一步失败、被取消、或 `shouldApply` 说不该动手，整体放弃——会话文件
+ * 与内存快照都保持原样，调用方不会拿到「压了一半」的历史。
+ *
  * 调用方必须已经独占这条会话（持有 turn lease）：这里会直接覆盖会话文件。
  */
 export async function compactIdleSessionHistory(input: {
   agent: AgentRuntime;
   sessionController: SessionController;
+  /** Stage notices only during the synchronous commit, after any model request has settled. */
+  withNoticeTransaction?: (commit: () => void) => void;
   /** 触发这次压缩的插件 id（插件经 `ctx.agent.compactIdleHistory` 调用时由宿主传入）。 */
   pluginId?: string;
-  /** 压哪一种；缺省 `quick`。 */
+  /** 压哪一种；缺省 `quick`。给了 `modelAboveTokens` 时这是第一步压哪一种。 */
   mode?: CompactMessagesMode;
+  /**
+   * 快速压缩之后估算仍高于这个 token 数，就在同一次提交里接着做模型压缩。
+   *
+   * 口径与结果里的 `afterTokens` 一致（历史估算 + 系统提示词与工具定义），所以插件可以
+   * 直接拿界面上的 ctx 数字当门槛。只有 `mode: 'quick'` 会用到它：`mode: 'model'` 已经
+   * 是最后一步，没有「再看一眼要不要压」的余地。
+   */
+  modelAboveTokens?: number;
   /** `mode: 'model'` 的摘要请求；不给就用宿主的摘要子代理（会话模型）。 */
   summarize?: (transcript: string, prompt: string) => Promise<string>;
   /** 落盘时要写回的对话记录（含 notice）；不给就退回 agent 自己的投影。 */
   conversationMessages?: () => MicaUiConversationMessage[] | undefined;
+  /**
+   * 动手之前与最终提交之前的两次核对：返回 false 表示「这条历史已经不是我提议压缩的
+   * 那一份了」，宿主整体放弃并回 `skipped: 'changed'`。
+   *
+   * 第一次核对紧跟在调用方对齐磁盘之后（宿主拿 lease 时会 `refreshFromStore()`），挡住
+   * 「决定要压之后、终于轮到写之前」被别人写过一版的情况；第二次在模型压缩那几秒之后、
+   * 真正 `loadSnapshot` 之前——那段时间足够另一个窗口改到这条会话。
+   */
+  shouldApply?: () => boolean;
   /**
    * 压缩已应用到内存、还没落盘的那一刻。插件在这里写会话状态与 notice，随后它们
    * 会和压缩结果一起被存下去——晚于落盘再写只能等下一轮，用户可能已经关了页面。
    *
    * 抛错会回滚这次压缩并不落盘。
    */
-  afterApply?: (result: { savedTokens: number; beforeTokens: number; afterTokens: number }) => void;
-}): Promise<{ savedTokens: number; beforeTokens: number; afterTokens: number } | null> {
+  afterApply?: (result: {
+    savedTokens: number;
+    beforeTokens: number;
+    afterTokens: number;
+    appliedModes?: CompactMessagesMode[];
+  }) => void;
+}): Promise<IdleCompactOutcome> {
   const { agent, sessionController } = input;
   const mode = input.mode ?? 'quick';
   const snapshot = agent.getSnapshot();
-  if (snapshot.messages.length < 2) return null;
+  if (snapshot.messages.length < 2) return { status: 'skipped', reason: 'empty' };
+  // 对齐磁盘之后的第一道核对：插件是在「读到那份历史」时决定要压的，中间可能已经有
+  // 一轮（或另一个进程）把它换掉了。这里回掉的话，连本地清理都不必跑。
+  if (input.shouldApply?.() === false) return { status: 'skipped', reason: 'changed' };
 
   const service = new micaContext.CompactionService();
-  let result: CompactResult;
-  try {
-    result =
-      mode === 'model'
-        ? await service.compact({
-            messages: snapshot.messages,
-            // 插件给了自己的摘要请求就用它（换模型是插件的策略），否则走会话模型的摘要子代理。
-            summarize:
-              input.summarize ??
-              ((transcript, prompt) => summarizeWithSubAgent(agent, transcript, prompt, undefined, input.pluginId)),
-            // 手动模型压缩即使只有一轮，也应能整理一段很长的请求/回复；最新用户请求
-            // 原样保留，避免摘要把用户刚说的约束、图片或精确措辞一起改写掉。
-            options: {
-              summaryInput: 'dialogue',
-              contextWindowSize: snapshot.contextWindowSize,
-              preserveLatestUserMessage: true,
-            },
-          })
-        : await service.compact({
-            messages: snapshot.messages,
-            // 与 `/compact` 同一个实现：整段工具过程聚合成一条占位调用、丢掉思考、
-            // 替换媒体块，对话正文原样保留。
-            options: { toolResultsOnly: true, contextWindowSize: snapshot.contextWindowSize },
-          });
-  } catch (error) {
-    // 「没有可压的内容」是常态（干净的会话每次都会走到这里），不是故障。
-    if (isNothingToCompact(error)) return null;
-    throw error;
-  }
-  if (result.messages.length === 0) return null;
+  const contextWindowSize = snapshot.contextWindowSize;
+  const appliedModes: CompactMessagesMode[] = [];
 
-  try {
-    agent.loadSnapshot({
-      ...snapshot,
-      messages: result.messages,
-      // 用量统计不跟着压缩走：清掉会把压缩前的开销从 Stats 里抹掉。
-      usageHistory: snapshot.usageHistory,
-      lastUsage: snapshot.lastUsage,
-      // loadSnapshot 整组替换该字段：显式带上，别丢掉摘要/插件请求刚记的用量。
-      subagentUsageHistory: agent.getSubagentUsageHistory(),
-    });
-  } catch (error) {
-    agent.loadSnapshot(snapshot);
-    throw error;
+  // 第一步：快速压缩只在内存里做。压过的历史先拿着，不落盘——后面模型压缩失败、被
+  // 取消、或者核对说不该动手时，这份中间结果跟着一起丢掉，磁盘与内存都不用回滚。
+  let messages = snapshot.messages;
+  let quick: CompactResult | null = null;
+  if (mode === 'quick') {
+    try {
+      // 与 `/compact` 同一个实现：整段工具过程聚合成一条占位调用、丢掉思考、
+      // 替换媒体块，对话正文原样保留。
+      quick = await service.compact({ messages, options: { toolResultsOnly: true, contextWindowSize } });
+    } catch (error) {
+      // 「没有可清理的内容」是常态（干净的会话每次都会走到这里），不是故障：这一步没
+      // 压出东西，但下面「估算还高不高」的判断照旧成立。
+      if (!isNothingToCompact(error)) throw error;
+    }
+    if (quick) {
+      messages = quick.messages;
+      appliedModes.push('quick');
+    }
   }
 
   // 估算只覆盖消息；真实请求还带系统提示词与工具定义。加回这块固定开销之后，notice 与
-  // ctx 徽标才和 provider 的 inputTokens 同一口径（压缩不改它，所以节省量不变）。
+  // ctx 徽标才和 provider 的 inputTokens 同一口径（压缩不改它，所以节省量不变），门槛
+  // 判断也才能和插件拿到的 `lastUsage` 直接比。
+  const beforeEstimate = quick ? quick.beforeTokenEstimate : micaContext.estimateContextTokens(snapshot.messages);
+  const beforeCount = quick ? quick.beforeCount : snapshot.messages.length;
   const overhead = requestOverheadTokens(agent, {
-    beforeTokenEstimate: result.beforeTokenEstimate,
-    beforeCount: result.beforeCount,
+    beforeTokenEstimate: beforeEstimate,
+    beforeCount,
     lastUsage: snapshot.lastUsage,
   });
-  const savedTokens = Math.max(0, result.savedTokenEstimate);
-  const beforeTokens = Math.max(0, result.beforeTokenEstimate + overhead);
-  const afterTokens = Math.max(0, result.afterTokenEstimate + overhead);
-  const summary = { savedTokens, beforeTokens, afterTokens };
-  try {
-    input.afterApply?.(summary);
-  } catch (error) {
-    // 回调里通常是插件写会话状态或发 notice 失败：退回压缩前的快照，别让磁盘上出现
-    // 「压了但没记账」的半状态。
-    agent.loadSnapshot(snapshot);
-    throw error;
-  }
+  const afterQuickEstimate = quick ? quick.afterTokenEstimate : beforeEstimate;
+  const needsModel =
+    mode === 'model' ||
+    (input.modelAboveTokens !== undefined && afterQuickEstimate + overhead > input.modelAboveTokens);
 
-  const conversationMessages = input.conversationMessages?.();
-  let saved = false;
-  try {
-    saved = sessionController.saveCurrent({
-      preserveTitle: true,
-      ...(conversationMessages ? { conversationMessages } : {}),
-      // 压缩后的上下文占用：`lastUsage` 仍是压缩前那次真实请求（Stats 的对账口径，
-      // 也是重试与自动压缩判断阈值的依据），所以界面上的 ctx 徽标读这一份，否则压完
-      // 输入框左下角还写着压缩前的数字，看着像「没生效」。与 `mica compact` 同一种写法：
-      // 下一次真实请求会把它替换掉。
-      ...(result.afterTokenEstimate > 0
-        ? { displayUsage: { totalTokens: afterTokens, compactedAt: new Date().toISOString() } }
-        : {}),
-    });
-  } catch (error) {
-    agent.loadSnapshot(snapshot);
-    throw error;
+  // 第二步：估算仍高于门槛才值得再让模型写一次摘要。内容少到不值得压时 `compact` 会报
+  // not-needed——那是「这一步没做」，不是失败，第一步的结果照旧成立。
+  let model: CompactResult | null = null;
+  if (needsModel) {
+    try {
+      model = await service.compact({
+        messages,
+        // 插件给了自己的摘要请求就用它（换模型是插件的策略），否则走会话模型的摘要子代理。
+        summarize:
+          input.summarize ??
+          ((transcript, prompt) => summarizeWithSubAgent(agent, transcript, prompt, undefined, input.pluginId)),
+        // 手动模型压缩即使只有一轮，也应能整理一段很长的请求/回复；最新用户请求
+        // 原样保留，避免摘要把用户刚说的约束、图片或精确措辞一起改写掉。
+        options: { summaryInput: 'dialogue', contextWindowSize, preserveLatestUserMessage: true },
+      });
+    } catch (error) {
+      // 摘要失败（请求报错、用户取消、摘要为空）就整体放弃：既然这一步是插件要的，
+      // 只把快速压缩那半段落盘，等于悄悄换了一个它没同意的结果。
+      if (!isNothingToCompact(error)) throw error;
+    }
+    if (model) {
+      messages = model.messages;
+      appliedModes.push('model');
+    }
   }
-  // 写盘被拒（会话已经没有可写的对话内容、文件被挪走…）时内存里是压缩后的历史、磁盘上
-  // 还是旧的。报成功是最糟的一种：用户以为生效了，而下一轮 `refreshFromStore()` 会照着
-  // 磁盘把这份压缩结果整份丢掉，看起来就是「压了又回去」。退回压缩前那份并如实失败。
-  if (!saved) {
-    agent.loadSnapshot(snapshot);
-    throw new Error('压缩结果没能写入会话文件，已保留原历史');
-  }
-  return summary;
+  if (appliedModes.length === 0 || messages.length === 0) return { status: 'skipped', reason: 'empty' };
+
+  const afterEstimate = model ? model.afterTokenEstimate : afterQuickEstimate;
+  const beforeTokens = Math.max(0, beforeEstimate + overhead);
+  const afterTokens = Math.max(0, afterEstimate + overhead);
+  const savedTokens = Math.max(0, beforeTokens - afterTokens);
+  const summary = { savedTokens, beforeTokens, afterTokens, appliedModes };
+
+  // 最终提交前的第二道核对。放在写盘之前：此刻放弃，会话文件与内存快照都还是原来的，
+  // 调用方拿到的是一句老实话（`changed`），而不是「压了但压错了版本」。
+  if (input.shouldApply?.() === false) return { status: 'skipped', reason: 'changed' };
+  // 估算没变小就别写盘：报「压过了」会让插件的阈值判断按一个假的 afterTokens 往下走，
+  // 用户也会看到一次没有效果的压缩。
+  if (savedTokens <= 0) return { status: 'skipped', reason: 'no-gain' };
+
+  const commit = () => {
+    try {
+      agent.loadSnapshot({ ...snapshot, messages, subagentUsageHistory: agent.getSubagentUsageHistory() });
+      input.afterApply?.(summary);
+      const conversationMessages = input.conversationMessages?.();
+      const saved = sessionController.saveCurrent({
+        preserveTitle: true,
+        ...(conversationMessages ? { conversationMessages } : {}),
+        ...(afterEstimate > 0 ? { displayUsage: { totalTokens: afterTokens, compactedAt: new Date().toISOString() } } : {}),
+      });
+      if (!saved) throw new Error('压缩结果没能写入会话文件，已保留原历史');
+    } catch (error) {
+      agent.loadSnapshot(snapshot);
+      throw error;
+    }
+  };
+  if (input.withNoticeTransaction) input.withNoticeTransaction(commit);
+  else commit();
+  return { status: 'applied', ...summary };
 }

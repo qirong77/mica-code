@@ -3,6 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type {
+  PluginAskAnswer,
+  PluginAskQuestion,
   PluginBackgroundTask,
   PluginContext,
   PluginIdleCompactOptions,
@@ -27,6 +29,10 @@ type UiMessage = { role: string; content: unknown };
 type HarnessOptions = {
   /** 最近一次请求的 inputTokens；null 表示还没发过请求。 */
   usage?: number | null;
+  answer?: (question: PluginAskQuestion, signal?: AbortSignal) => Promise<PluginAskAnswer>;
+  askHost?: boolean;
+  afterPrepare?: () => void;
+  rejectSave?: boolean;
   contextWindowSize?: number;
   /** 依次返回的压缩结果；用完就退回 createHarness 的第一个参数。 */
   compact?: Array<PluginIdleCompactOutcome | Error>;
@@ -50,6 +56,10 @@ type Harness = {
   /** 模拟一次模型请求前的重写（`ctx.agent.onIterationRewrite`）；传 owner 模拟别的会话/子代理。 */
   rewrite: (owner?: object) => Promise<unknown>;
   tick: () => Promise<void>;
+  questions: PluginAskQuestion[];
+  inputHeld: () => boolean;
+  correct: () => void;
+  receive: (input: RuntimeInput) => Promise<void>;
   calls: PluginIdleCompactOptions[];
   requests: Array<{ purpose: string; system: string; user: string }>;
   notices: Notice[];
@@ -73,10 +83,12 @@ const applied = (beforeTokens = 806_000, afterTokens = 46_000): PluginIdleCompac
 
 const skipped = (reason: 'busy' | 'empty'): PluginIdleCompactOutcome => ({ status: 'skipped', reason });
 
-function createHarness(
-  outcome: PluginIdleCompactOutcome | Error,
-  options: HarnessOptions = {},
-): Harness {
+const approve = (): PluginAskAnswer => ({ optionIds: ['send'], reason: 'answered', cancelled: false });
+
+function createHarness(outcome: PluginIdleCompactOutcome | Error, options: HarnessOptions = {}): Harness {
+  const questions: PluginAskQuestion[] = [];
+  let correct = () => {};
+  let inputHeld = false;
   const calls: PluginIdleCompactOptions[] = [];
   const requests: Harness['requests'] = [];
   const notices: Notice[] = [];
@@ -121,13 +133,21 @@ function createHarness(
 
   const compactIdleHistory = async (compactOptions: PluginIdleCompactOptions = {}) => {
     calls.push(compactOptions);
+    options.afterPrepare?.();
+    if (compactOptions.shouldApply?.() === false) return { status: 'skipped', reason: 'changed' };
     const result = nextOutcome();
     if (result.status === 'applied') {
+      const checkpoint = notices.length;
       compactOptions.afterApply?.({
+        appliedModes: result.appliedModes,
         savedTokens: result.savedTokens,
         beforeTokens: result.beforeTokens,
         afterTokens: result.afterTokens,
       });
+      if (options.rejectSave) {
+        notices.splice(checkpoint);
+        throw new Error('写入失败');
+      }
     }
     return result;
   };
@@ -140,7 +160,24 @@ function createHarness(
       warn: (event: string, data?: unknown) => logs.push({ event, data }),
       error: (event: string, data?: unknown) => logs.push({ event, data }),
     },
-    ui: { notice: (content: string, noticeOptions?: Notice['options']) => notices.push({ content, options: noticeOptions }) },
+    ui: {
+      notice: (content: string, noticeOptions?: Notice['options']) => notices.push({ content, options: noticeOptions }),
+    },
+    ask:
+      options.askHost === false
+        ? undefined
+        : {
+            post(question: PluginAskQuestion, { signal }: { signal?: AbortSignal }) {
+              questions.push(question);
+              return { answered: options.answer ? options.answer(question, signal) : Promise.resolve(approve()) };
+            },
+          },
+    events: {
+      on: (_name: string, handler: (event: { type: string }) => void) => {
+        correct = () => handler({ type: 'input:corrected' });
+        return { dispose() {} };
+      },
+    },
     hooks: {
       on: (name: string, hook: (event: never) => unknown) => {
         const list = hooks.get(name) ?? [];
@@ -158,6 +195,14 @@ function createHarness(
     },
     agent: {
       mode: 'session',
+      async withMaintenance(_window: unknown, task: () => Promise<void>) {
+        inputHeld = true;
+        try {
+          await task();
+        } finally {
+          inputHeld = false;
+        }
+      },
       compactIdleHistory,
       lastUsage: () => (usage === null ? null : { inputTokens: usage, model: 'test-model' }),
       contextWindowSize: options.contextWindowSize,
@@ -189,6 +234,7 @@ function createHarness(
     },
     runtime: {
       submit: async (text: string, submitOptions?: SubmitOptions) => {
+        if (submitOptions?.shouldSubmit?.() === false) return { ok: false, reason: 'changed' };
         submitted.push({ text, ...(submitOptions ? { options: submitOptions } : {}) });
         return submitQueue.shift() ?? { ok: true };
       },
@@ -200,8 +246,7 @@ function createHarness(
         },
         dequeue: () => (queue.length > 0 ? input(queue.shift()!) : null),
         // 排队槽里那条交接请求是真的以插件身份排进去的，标记要在读回来时保留。
-        list: () =>
-          queue.map((text) => input(text, text.startsWith(HANDOFF_MARKER) ? 'plugin' : 'ui')),
+        list: () => queue.map((text) => input(text, text.startsWith(HANDOFF_MARKER) ? 'plugin' : 'ui')),
       },
     },
     background: {
@@ -217,7 +262,13 @@ function createHarness(
       : undefined,
     llm: {
       configured: () => options.configured !== false,
-      config: () => ({ useMainProvider: true, baseUrl: '', apiKey: '', protocol: 'openai_chat_completions', model: '' }),
+      config: () => ({
+        useMainProvider: true,
+        baseUrl: '',
+        apiKey: '',
+        protocol: 'openai_chat_completions',
+        model: '',
+      }),
       describe: () => '测试模型',
       request: async (request: { purpose: string; system: string; user: string }) => {
         requests.push(request);
@@ -230,9 +281,7 @@ function createHarness(
     for (const hook of hooks.get(name) ?? []) await (hook as (value: unknown) => unknown)(event);
   };
 
-  const turnAfter = (
-    event: Pick<RuntimeTurnAfterHookEvent, 'input' | 'outcome'>,
-  ): RuntimeTurnAfterHookEvent => ({
+  const turnAfter = (event: Pick<RuntimeTurnAfterHookEvent, 'input' | 'outcome'>): RuntimeTurnAfterHookEvent => ({
     input: event.input,
     outcome: event.outcome,
     elapsedMs: 10,
@@ -260,6 +309,10 @@ function createHarness(
       if (!background) return;
       await background.run({ signal: new AbortController().signal, tick: ++ticks });
     },
+    inputHeld: () => inputHeld,
+    questions,
+    correct: () => correct(),
+    receive: (input) => runHooks('input:received', { input, owner: currentOwner }),
     calls,
     requests,
     notices,
@@ -279,7 +332,7 @@ function createHarness(
       queue.splice(0, queue.length, ...texts);
     },
     shiftPhase: (ms) => {
-      if (state?.phaseAt !== undefined) state = { ...state, phaseAt: state.phaseAt - ms };
+      if (state?.phaseAt !== undefined) state.phaseAt -= ms;
     },
     input,
   };
@@ -297,16 +350,16 @@ describe('session compaction menu', () => {
     await harness.prepare({ previous: config, current: { ...config }, compactHistory });
     expect(compactCalls).toEqual([]);
     await harness.prepare({ previous: config, current: { ...config, effort: 'high' }, compactHistory });
-    for (const current of [{ ...config, model: 'b' }, { ...config, providerId: 'q' }]) {
+    for (const current of [
+      { ...config, model: 'b' },
+      { ...config, providerId: 'q' },
+    ]) {
       await harness.prepare({ previous: config, current, compactHistory });
     }
     expect(compactCalls).toEqual([{ mode: 'quick' }, { mode: 'quick' }]);
     // 轮前这条路没有菜单可以回话：压了什么写日志，不往对话里发 notice。
     expect(harness.notices).toEqual([]);
-    expect(harness.logs.map((entry) => entry.event)).toEqual([
-      'compact.turn-prepare',
-      'compact.turn-prepare',
-    ]);
+    expect(harness.logs.map((entry) => entry.event)).toEqual(['compact.turn-prepare', 'compact.turn-prepare']);
   });
 
   it('keeps the turn alive and says so when the automatic compaction fails', async () => {
@@ -369,15 +422,18 @@ describe('session compaction menu', () => {
 
   it('reports why nothing happened instead of failing silently', async () => {
     expect(await createHarness(skipped('busy')).run('quick')).toEqual({
-      outcome: 'busy', code: 'session_busy',
+      outcome: 'busy',
+      code: 'session_busy',
       message: '这条会话正忙，等这一轮结束再压',
     });
     expect(await createHarness(skipped('empty')).run('quick')).toEqual({
-      outcome: 'skipped', code: 'empty',
+      outcome: 'skipped',
+      code: 'empty',
       message: '没有可清理的工具结果',
     });
     expect(await createHarness(skipped('empty')).run('model')).toEqual({
-      outcome: 'skipped', code: 'empty',
+      outcome: 'skipped',
+      code: 'empty',
       message: '当前没有可压缩的历史，或压缩后预计不会节省上下文',
     });
   });
@@ -386,7 +442,8 @@ describe('session compaction menu', () => {
     const harness = createHarness(applied(), { configured: false });
 
     expect(await harness.run('model')).toEqual({
-      outcome: 'declined', code: 'unconfigured',
+      outcome: 'declined',
+      code: 'unconfigured',
       message: '压缩摘要模型未配置：在插件设置里复用当前会话模型，或填写接口地址与模型',
     });
     expect(harness.calls).toEqual([]);
@@ -394,7 +451,8 @@ describe('session compaction menu', () => {
 
   it('turns a host failure into a readable menu message', async () => {
     expect(await createHarness(new Error('摘要请求超时')).run('model')).toEqual({
-      outcome: 'error', code: 'compact_failed',
+      outcome: 'error',
+      code: 'compact_failed',
       message: '模型压缩失败：摘要请求超时',
     });
   });
@@ -402,7 +460,11 @@ describe('session compaction menu', () => {
   it('ignores unknown actions', async () => {
     const harness = createHarness(applied());
 
-    expect(await harness.run('compact-everything')).toEqual({ outcome: 'declined', code: 'unknown_action', message: '未知动作：compact-everything' });
+    expect(await harness.run('compact-everything')).toEqual({
+      outcome: 'declined',
+      code: 'unknown_action',
+      message: '未知动作：compact-everything',
+    });
     expect(harness.calls).toEqual([]);
   });
 });
@@ -425,6 +487,129 @@ describe('自动交接压缩', () => {
     expect(handoff!.options).toMatchObject({ source: 'plugin' });
     expect(handoff!.options?.displayText).toContain('先写交接文档');
     expect(harness.state()).toMatchObject({ phase: 'handoff', triggeredAt: expect.any(Number) });
+  });
+
+  it.each<PluginAskAnswer>([
+    { ...approve(), optionIds: ['manual'] },
+    { ...approve(), custom: '稍后', optionIds: [] },
+    { reason: 'cancelled', cancelled: true, optionIds: [] },
+    { reason: 'timeout', cancelled: true, optionIds: [] },
+  ])('只有明确选择自动发送才提交（%j）', async (answer) => {
+    const h = createHarness(applied(), { usage: 420_000, answer: async () => answer });
+    await h.rewrite();
+    await h.rewrite();
+    await h.after({ input: turn(h), outcome: 'completed' });
+    expect(h.questions).toHaveLength(1);
+    expect(h.submitted).toEqual([]);
+    expect(h.state()?.phase).toBe('idle');
+  });
+
+  it('确认期间发生改写或新输入，迟到的同意无效', async () => {
+    for (const change of ['history', 'input', 'recall']) {
+      let release!: (answer: PluginAskAnswer) => void;
+      const h = createHarness(applied(), {
+        usage: 420_000,
+        answer: () =>
+          new Promise((resolve) => {
+            release = resolve;
+          }),
+      });
+      const pending = h.rewrite();
+      expect(h.submitted).toEqual([]);
+      expect(h.inputHeld()).toBe(false);
+      if (change === 'history') h.setMessages([{ role: 'user', content: '别的窗口里发的' }]);
+      else if (change === 'input') await h.receive(turn(h));
+      else h.correct();
+      release(approve());
+      await pending;
+      expect(h.submitted).toEqual([]);
+      expect(h.calls).toEqual([]);
+    }
+  });
+
+  it('缺少提问界面时保留手动入口', async () => {
+    const h = createHarness(applied(), { usage: 420_000, askHost: false });
+    await h.rewrite();
+    await h.after({ input: turn(h), outcome: 'completed' });
+    expect(h.submitted).toEqual([]);
+    expect(await h.run('quick')).toMatchObject({ outcome: 'success' });
+  });
+
+  it('被撤回的交接不能复用上次交接或无关回复', async () => {
+    const h = createHarness(applied(), { usage: 420_000 });
+    await h.rewrite();
+    h.setMessages([
+      { role: 'user', content: `${HANDOFF_MARKER}旧交接` },
+      { role: 'assistant', content: '旧回复' },
+      { role: 'user', content: '原任务' },
+      { role: 'assistant', content: '原回复' },
+    ]);
+    await h.after({ input: turn(h, '原任务'), outcome: 'completed' });
+    await h.tick();
+    expect(h.calls).toEqual([]);
+    expect(h.state()?.phase).toBe('idle');
+  });
+
+  async function completeHandoff(h: Harness) {
+    await h.rewrite();
+    const request = h.submitted[0]!.text;
+    h.setMessages([
+      { role: 'user', content: request },
+      { role: 'assistant', content: '## 下一步' },
+    ]);
+    await h.after({ input: h.input(request, 'plugin'), outcome: 'completed' });
+  }
+
+  it.each(['empty', 'changed', 'no-gain'] as const)('压缩跳过 %s 不记成功也不继续', async (reason) => {
+    const h = createHarness({ status: 'skipped', reason }, { usage: 420_000 });
+    await completeHandoff(h);
+    await h.tick();
+    expect(h.state()).toMatchObject({ phase: 'idle' });
+    expect(h.state()?.runs).toBeUndefined();
+    expect(h.submitted).toHaveLength(1);
+    expect(h.notices.at(-1)?.options?.status).toBe('warning');
+  });
+
+  it('准备压缩期间历史被替换，提交前放弃', async () => {
+    const h = createHarness(applied(), {
+      usage: 420_000,
+      afterPrepare: () => {
+        h.setMessages([{ role: 'user', content: '用户已接管' }]);
+      },
+    });
+    await completeHandoff(h);
+    await h.tick();
+    expect(h.state()?.phase).toBe('idle');
+    expect(h.state()?.runs).toBeUndefined();
+    expect(h.questions).toHaveLength(1);
+  });
+
+  it('写盘被拒绝后丢弃预提交的成功状态', async () => {
+    const h = createHarness(applied(), { usage: 420_000, rejectSave: true });
+    await completeHandoff(h);
+    await h.tick();
+    expect(h.inputHeld()).toBe(false);
+    expect(h.notices.some((n) => n.options?.status === 'success')).toBe(false);
+    expect(h.state()).toMatchObject({ phase: 'compact', failures: 1 });
+    expect(h.state()?.runs).toBeUndefined();
+    expect(h.submitted).toHaveLength(1);
+  });
+
+  it('继续发送前可以接管，压缩结果仍然有效', async () => {
+    let n = 0;
+    const h = createHarness(applied(), {
+      usage: 420_000,
+      answer: async () => (++n === 1 ? approve() : { ...approve(), optionIds: ['manual'] }),
+    });
+    await completeHandoff(h);
+    expect(h.inputHeld()).toBe(true);
+    await h.tick();
+    expect(h.inputHeld()).toBe(false);
+    h.shiftPhase(5_000);
+    await h.tick();
+    expect(h.questions).toHaveLength(2);
+    expect(h.submitted).toHaveLength(1);
+    expect(h.state()).toMatchObject({ phase: 'idle', runs: 1 });
   });
 
   it('窗口比阈值小时按窗口的 90% 提前触发', async () => {
@@ -516,7 +701,7 @@ describe('自动交接压缩', () => {
     const handoff = harness.submitted[0]!.text;
 
     harness.setMessages([
-      { role: 'user', content: turn(harness).text },
+      { role: 'user', content: handoff },
       { role: 'assistant', content: '## 待办\n- 改 cache' },
     ]);
     await harness.after({ input: harness.input(handoff, 'plugin'), outcome: 'completed' });
@@ -541,7 +726,7 @@ describe('自动交接压缩', () => {
     const harness = createHarness(applied(), {
       usage: 420_000,
       summary: '## Pending Tasks\n- 改 cache',
-      compact: [applied(420_000, 180_000), applied(180_000, 24_000)],
+      compact: [{ ...applied(420_000, 24_000), appliedModes: ['quick', 'model'] } as PluginIdleCompactOutcome],
     });
     await harness.after({ input: turn(harness), outcome: 'completed' });
     const handoff = harness.submitted[0]!.text;
@@ -553,9 +738,10 @@ describe('自动交接压缩', () => {
     await harness.after({ input: harness.input(handoff, 'plugin'), outcome: 'completed' });
     await harness.tick();
 
-    expect(harness.calls.map((call) => call.mode)).toEqual(['quick', 'model']);
+    expect(harness.calls).toHaveLength(1);
+    expect(harness.calls[0]).toMatchObject({ mode: 'quick', modelAboveTokens: 100_000 });
     expect(harness.state()).toMatchObject({ phase: 'resume', compactedTokens: 24_000, failures: 0 });
-    const modelCall = harness.calls[1]!;
+    const modelCall = harness.calls[0]!;
     await expect(modelCall.summarize!('用户：…', '写摘要')).resolves.toBe('## Pending Tasks\n- 改 cache');
     expect(harness.requests[0]).toMatchObject({ purpose: '会话压缩摘要' });
     const final = harness.notices.at(-1);
@@ -566,13 +752,18 @@ describe('自动交接压缩', () => {
   it('没有可清理的工具过程时直接从当前用量判断要不要模型压缩', async () => {
     const harness = createHarness(applied(), {
       usage: 420_000,
-      compact: [skipped('empty'), applied(420_000, 30_000)],
+      compact: [{ ...applied(420_000, 30_000), appliedModes: ['model'] } as PluginIdleCompactOutcome],
     });
     await harness.after({ input: turn(harness), outcome: 'completed' });
+    harness.setMessages([
+      { role: 'user', content: harness.submitted[0]!.text },
+      { role: 'assistant', content: '## 待办' },
+    ]);
     await harness.after({ input: harness.input(harness.submitted[0]!.text, 'plugin'), outcome: 'completed' });
     await harness.tick();
 
-    expect(harness.calls.map((call) => call.mode)).toEqual(['quick', 'model']);
+    expect(harness.calls).toHaveLength(1);
+    expect(harness.calls[0]).toMatchObject({ mode: 'quick', modelAboveTokens: 100_000 });
     expect(harness.state()).toMatchObject({ compactedTokens: 30_000 });
   });
 
@@ -582,6 +773,10 @@ describe('自动交接压缩', () => {
       compact: [skipped('busy'), applied(420_000, 30_000)],
     });
     await harness.after({ input: turn(harness), outcome: 'completed' });
+    harness.setMessages([
+      { role: 'user', content: harness.submitted[0]!.text },
+      { role: 'assistant', content: '## 待办' },
+    ]);
     await harness.after({ input: harness.input(harness.submitted[0]!.text, 'plugin'), outcome: 'completed' });
 
     await harness.tick();
@@ -600,20 +795,28 @@ describe('自动交接压缩', () => {
     expect(harness.state()).toBeUndefined();
   });
 
-  it('用户中途插话：照样压缩，但不再自动发「继续」', async () => {
+  it('用户中途插话时终止自动压缩，迟到的交接回复也无效', async () => {
     const harness = createHarness(applied(), { usage: 420_000, compact: [applied(420_000, 40_000)] });
     await harness.after({ input: turn(harness), outcome: 'completed' });
-    await harness.before({ runtime: {}, input: harness.input('我自己接着干'), content: undefined } as RuntimeTurnBeforeHookEvent);
+    await harness.before({
+      runtime: {},
+      input: harness.input('我自己接着干'),
+      content: undefined,
+    } as RuntimeTurnBeforeHookEvent);
+    harness.setMessages([
+      { role: 'user', content: harness.submitted[0]!.text },
+      { role: 'assistant', content: '## 待办' },
+    ]);
     await harness.after({ input: harness.input(harness.submitted[0]!.text, 'plugin'), outcome: 'completed' });
 
     await harness.tick();
-    expect(harness.calls.map((call) => call.mode)).toEqual(['quick']);
+    expect(harness.calls).toEqual([]);
     harness.shiftPhase(5_000);
     await harness.tick();
 
     expect(harness.state()).toMatchObject({ phase: 'idle' });
     expect(harness.submitted).toHaveLength(1);
-    expect(harness.notices.at(-1)?.content).toContain('不再自动接着跑');
+    expect(harness.state()?.lastResult).toContain('用户已接管');
   });
 
   it('交接那一轮被中止就取消这次自动压缩', async () => {
@@ -643,13 +846,14 @@ describe('自动交接压缩', () => {
     ]);
     await harness.after({ input: harness.input(handoff, 'plugin'), outcome: 'completed' });
 
+    await harness.tick();
     const files = readdirSync(join(configDir, 'handovers'));
     expect(files).toHaveLength(1);
     const text = readFileSync(join(configDir, 'handovers', files[0]!), 'utf-8');
     expect(text).toContain('# 自动压缩交接');
     expect(text).toContain('## 待办');
     expect(text).toContain('改 cache');
-    expect(harness.notices[0]?.content).toContain('已另存');
+    expect(harness.notices.at(-1)?.content).toContain(join(configDir, 'handovers'));
   });
 
   it('手动「交接并压缩」直接发交接请求', async () => {

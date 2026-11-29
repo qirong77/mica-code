@@ -171,7 +171,7 @@ export async function runAppServer(options: AppServerOptions): Promise<void> {
    */
   let maintenanceDepth = 0;
   const runMaintenance = async <T>(window: PluginMaintenanceWindow, task: () => Promise<T>): Promise<T> => {
-    return requests.withReadOnlyBypass(async () => {
+    const run = async () => {
       if (maintenanceDepth === 0) announceMaintenance(true, window);
       maintenanceDepth += 1;
       try {
@@ -180,7 +180,8 @@ export async function runAppServer(options: AppServerOptions): Promise<void> {
         maintenanceDepth -= 1;
         if (maintenanceDepth === 0) announceMaintenance(false, window);
       }
-    });
+    };
+    return window.scope === 'input' ? run() : requests.withReadOnlyBypass(run);
   };
   /**
    * Non-fatal degradation (stale --dir, failed MCP init, stray rejection).
@@ -502,6 +503,10 @@ export async function runAppServer(options: AppServerOptions): Promise<void> {
       sessionController,
       subagentTasks,
       asks: askHost ? pluginAsks : undefined,
+      onQueueChanged: (pending) => {
+        const change = turnEventToQueueNotification({ type: 'queue:changed', pending }, sessionId);
+        if (change) writeNotification(change.method, change.params);
+      },
       onNotice: (notice, noticeOptions) => {
         writeNotification(MICA_SESSION_NOTIFICATIONS.noticeUpdated, {
           threadId: sessionController!.getCurrentSessionId(),
@@ -544,7 +549,8 @@ export async function runAppServer(options: AppServerOptions): Promise<void> {
       // 宿主这段时间读得到 stdin，用户的发送会直接 steer 进正在跑的这一轮——正好被塞进
       // 正在重写的历史里。开窗口让客户端把这几秒的发送留在排队行，做完再补发。
       runMaintenance,
-      submit: (inputText, submitOptions) => startAsSubmit((input) => executor!.start(input), inputText, submitOptions),
+      submit: (inputText, submitOptions) =>
+        startAsSubmit((input, gate) => executor!.start(input, gate), inputText, submitOptions),
     });
     executor.attachPluginLayer({
       hooks: pluginHost.hooks,
@@ -1993,7 +1999,11 @@ async function readPluginPanel(ctx: HostContext, params: Record<string, unknown>
  * shows this message and rolls its optimistic message back.
  */
 function turnStartFailureMessage(result: HeadlessTurnStartResult): string {
-  return result === 'busy-remote' ? REMOTE_TURN_MESSAGE : '已有一条排队消息，等待发送或重新编辑';
+  if (result === 'busy-remote') return REMOTE_TURN_MESSAGE;
+  // `changed`：提交方的准入检查在最后一刻放弃了这一轮，输入没有排队、也没有写进会话。
+  // 以后端这条协议的 turn/start 不带准入条件，但别把这种情况说成「排队已满」。
+  if (result === 'changed') return '会话已经变了，这条消息没有发出去，请重新发送';
+  return '已有一条排队消息，等待发送或重新编辑';
 }
 
 /** Per-turn protocol lifecycle owned by the executor's event stream. */
