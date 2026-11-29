@@ -151,6 +151,15 @@ export type PluginBaseContext = Omit<
    */
   desktopSessionMenus?: PluginSessionMenuRegistry;
   /**
+   * 会话菜单动作的登记表（`ctx.sessionMenu`）。
+   *
+   * 与 `desktopSessionMenus` 的区别只在**宿主为什么提供它**：桌面端一直是前者（旧插件的
+   * 调用面），远程会话宿主（`mica app-server --session-menu-host`）只提供这一份，不开
+   * `desktop` 身份与面板。桌面宿主两份指向同一个登记表，所以插件走哪个入口注册都行，
+   * 协议层只认登记表里的那一个处理器。
+   */
+  sessionMenus?: PluginSessionMenuRegistry;
+  /**
    * 运行期启停同步。给了它，manager 就在每轮开始时跟着 `plugins-state.json` 对齐，
    * 并负责写 `plugin-status.json`；省略表示这个宿主只在启动时读一次名单。
    */
@@ -312,6 +321,8 @@ export class PluginManager {
       pluginModels: modelsHandler,
       desktopPanels,
       desktopSessionMenus,
+      // 登记表本身不进 ctx：插件拿到的只能是绑定好自己 id 的注册口（`ctx.sessionMenu`）。
+      sessionMenus: _sessionMenus,
       // 宿主专属的装配接线，不进 ctx：插件拿到它既没用，也会误以为能自己改名单。
       pluginStateSync: _stateSync,
       ...shared
@@ -577,12 +588,27 @@ export class PluginManager {
     if (modelsHandler) {
       ctx.models = { request: (request) => modelsHandler(plugin.id, request) };
     }
+    // 会话菜单的动作登记口。清单声明了 `desktop.sessionMenu` 才有可到达的动作，也才给注
+    // 册口；桌面端（旧的 `ctx.desktop.sessionMenu()`）与远程会话宿主（`ctx.sessionMenu`）
+    // 共用同一个包装，登记表里只会有这一个处理器。
+    const hasSessionMenuItems = (plugin.manifest?.desktopSessionMenu.length ?? 0) > 0;
+    const registerSessionMenu = (registry: PluginSessionMenuRegistry, handler: PluginSessionMenuHandler) =>
+      trackRegistration(registry.add(plugin.id, {
+        run: (input) => observePluginHandler(
+          { ...observation, operation: 'menu.execute', surface: 'menu' }, () => handler.run(input),
+        ),
+      }));
+    const sessionMenuRegistry = baseContext.sessionMenus;
+    if (sessionMenuRegistry && hasSessionMenuItems) {
+      ctx.sessionMenu = { register: (handler) => registerSessionMenu(sessionMenuRegistry, handler) };
+    }
     // desktop 能力面有两半：宿主身份（`host: 'desktop'`，由 host 提供）与对话右侧面板的
     // 注册口。面板只在清单声明了 `desktop.panel` 时才有位置可画——不声明却接受注册，
     // 插件会以为自己的界面已经出现，实际页面上什么都没有。
     if (baseContext.desktop) {
       const panels = baseContext.desktopPanels;
-      const sessionMenus = baseContext.desktopSessionMenus;
+      // 桌面的旧调用面：与 `ctx.sessionMenu` 是同一张登记表，插件改不改都不影响桌面。
+      const desktopSessionMenus = baseContext.desktopSessionMenus;
       ctx.desktop = {
         host: 'desktop',
         ...(panels && plugin.manifest?.desktopPanel
@@ -591,12 +617,10 @@ export class PluginManager {
               action: (...args) => observePluginHandler({ ...observation, operation: 'panel.action', surface: 'panel' }, () => handler.action(...args)),
             })) }
           : {}),
-        ...(sessionMenus && (plugin.manifest?.desktopSessionMenu.length ?? 0) > 0
+        ...(desktopSessionMenus && hasSessionMenuItems
           ? {
               sessionMenu: (handler: PluginSessionMenuHandler) =>
-                trackRegistration(sessionMenus.add(plugin.id, { run: (input) => observePluginHandler(
-                  { ...observation, operation: 'menu.execute', surface: 'menu' }, () => handler.run(input),
-                ) })),
+                registerSessionMenu(desktopSessionMenus, handler),
             }
           : {}),
       };

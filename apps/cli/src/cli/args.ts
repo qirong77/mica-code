@@ -61,6 +61,15 @@ export type AppServerCliInvocation = {
   strictMcpConfig: boolean;
   mcpInitTimeoutMs?: number;
   thinking: boolean;
+  /** This client can display and answer a pending plugin question. */
+  askHost: boolean;
+  /**
+   * 这个客户端能画会话菜单、并把一次动作转发回来（远程会话宿主用）。
+   *
+   * 只开会话菜单这一面：它不因此获得桌面能力（面板、桌面入口），也不需要
+   * `MICA_PLUGIN_DESKTOP_HOST`。与 `askHost` 相互独立。
+   */
+  sessionMenuHost: boolean;
 };
 
 export type CliInvocation =
@@ -86,7 +95,7 @@ export const CLI_USAGE = [
   `  ${RUNTIME_NAME} compact --session <id> [--dir <path>] [--force] [--prune-only] [--tool-results-only]`,
   `  ${RUNTIME_NAME} commit [--dir <path>]`,
   `  ${RUNTIME_NAME} app-server [--session <id>] [--dir <path>] [--model <id>] [--variant <effort>] [--role <name>]`,
-  '                                    [--parent <session-id>]',
+  '                                    [--parent <session-id>] [--ask-host] [--session-menu-host]',
   '',
   'Run options:',
   '  --session <id>                    Resume a Mica session',
@@ -97,6 +106,8 @@ export const CLI_USAGE = [
   '  --role <name>                     Override the agent role',
   '  --max-turns <count>               Limit model round trips',
   '  --thinking                        Include reasoning events in JSON output',
+  '  --ask-host                        Enable interactive plugin questions for an app-server client',
+  '  --session-menu-host               Let this app-server client run plugin session-menu actions',
   '  --json                            Emit Codex exec-style ThreadEvent JSONL',
   '  --no-save                         Run without persisting a session file',
   '  --dangerously-skip-permissions    Compatibility flag; headless mode already runs without prompts',
@@ -244,6 +255,8 @@ export function parseCliArgs(argv: string[]): CliInvocation {
     let strictMcpConfig = false;
     let mcpInitTimeoutMs: number | undefined;
     let thinking = false;
+    let askHost = false;
+    let sessionMenuHost = false;
     for (let index = 1; index < argv.length; index++) {
       const arg = argv[index]!;
       const valueOption = parseValueOption(arg, argv, index, [
@@ -290,6 +303,14 @@ export function parseCliArgs(argv: string[]): CliInvocation {
         thinking = true;
         continue;
       }
+      if (arg === '--ask-host') {
+        askHost = true;
+        continue;
+      }
+      if (arg === '--session-menu-host') {
+        sessionMenuHost = true;
+        continue;
+      }
       if (arg === '--help' || arg === '-h') return { mode: 'help' };
       return cliError(`Unknown app-server option: ${arg}`);
     }
@@ -306,6 +327,8 @@ export function parseCliArgs(argv: string[]): CliInvocation {
       strictMcpConfig,
       mcpInitTimeoutMs,
       thinking,
+      askHost,
+      sessionMenuHost,
     };
   }
   if (argv[0] !== 'exec') return { mode: 'interactive' };

@@ -213,6 +213,8 @@ if (invocation.mode === 'app-server') {
       strictMcpConfig: invocation.strictMcpConfig,
       mcpInitTimeoutMs,
       thinking: invocation.thinking,
+      askHost: invocation.askHost,
+      sessionMenuHost: invocation.sessionMenuHost,
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

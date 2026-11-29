@@ -1,8 +1,17 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { hostname } from 'node:os';
-import { join } from 'node:path';
+import { isAbsolute, join, resolve } from 'node:path';
 import { ensureMachineIdentity, resolveMicaHome } from '@packages/mica-config/index.js';
-import { classifyDocumentKey, createSyncClient, deriveSpaceKeys, emptyState, syncOnce } from '@packages/mica-sync/index.js';
+import {
+  classifyDocumentKey,
+  createRemoteClient,
+  createSyncClient,
+  deriveSpaceKeys,
+  emptyState,
+  syncOnce,
+} from '@packages/mica-sync/index.js';
+import { resolveRuntimeExecutable } from './remote-host.js';
+import { createRemoteWorkspaces } from './remote-workspaces.js';
 
 /**
  * 云同步插件的常驻部分。
@@ -176,6 +185,44 @@ export default function createLauncher(ctx) {
     },
   });
 
+  let remoteService = null;
+  let remoteAccount = '';
+  function remoteWorkspaces() {
+    const value = ctx.settings.get()?.remoteWorkspaces ?? '';
+    const paths = String(value).split(/\r?\n/).map((path) => path.trim())
+      .filter((path) => path.length <= 1024 && isAbsolute(path));
+    return [...new Set(paths.map((path) => resolve(path)))].slice(0, 16);
+  }
+
+  function remote() {
+    const current = config();
+    const keys = current.configured ? keysFor(current) : null;
+    const serverUrl = current.serverUrl.replace(/\/+$/, '');
+    const account = keys ? JSON.stringify([serverUrl, keys.accountId]) : '';
+    if (account !== remoteAccount) {
+      remoteService?.dispose();
+      remoteService = null;
+      remoteAccount = account;
+    }
+    if (!keys) return null;
+    remoteService ??= createRemoteWorkspaces({
+      dataDirectory: ctx.dataDirectory, serverUrl, accountId: keys.accountId, machineId: machineId(),
+      name: current.machineName, client: createRemoteClient({ serverUrl, token: keys.token }), workspaces: remoteWorkspaces,
+      executable: () => String(ctx.settings.get()?.remoteRuntime ?? '').trim() || resolveRuntimeExecutable(),
+    });
+    return remoteService;
+  }
+
+  const remoteTask = ctx.background.register({
+    id: 'remote',
+    every: () => (remoteWorkspaces().length ? 500 : 5_000),
+    immediate: true,
+    run: async ({ signal }) => {
+      if (disposed || signal.aborted) return;
+      await remote()?.tick();
+    },
+  });
+
   async function status() {
     const current = config();
     const documents = Object.keys(state.documents ?? {}).length;
@@ -241,6 +288,11 @@ export default function createLauncher(ctx) {
       await ctx.control?.('settings').catch?.(() => {});
       return { ok: true };
     }
+    if (action.startsWith('remote')) {
+      const service = remote();
+      if (!service) throw new Error('请先在插件设置里填写同步服务地址和口令');
+      return service.request(action, input, { signal });
+    }
     throw new Error(`未知同步动作：${action}`);
   }
 
@@ -250,6 +302,8 @@ export default function createLauncher(ctx) {
       if (disposed) return;
       disposed = true;
       task.dispose();
+      remoteTask.dispose();
+      remoteService?.dispose();
       await running?.catch(() => {});
     },
   };

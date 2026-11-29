@@ -9,6 +9,7 @@ import {
   projectBackgroundTasks,
   projectSubagentTaskDetail,
   projectSubagentTasks,
+  sessionMenuRequestError,
   turnEventToQueueNotification,
   ClientRollbackNegotiation,
 } from './runAppServer.js';
@@ -370,5 +371,37 @@ describe('subagent task detail projection (mica task extension)', () => {
     const exact = 'b'.repeat(40_000);
     const detail = projectSubagentTaskDetail(record({ status: 'completed', result: exact }));
     expect(detail.result).toBe(exact);
+  });
+});
+
+describe('session menu request gating (mica/sessionMenu/run)', () => {
+  const base = { action: 'quick', sessionId: 's1', requireThreadId: false, declaredActions: ['quick', 'model'] };
+
+  it('accepts a declared action on the session the host serves', () => {
+    expect(sessionMenuRequestError(base)).toBeNull();
+    // 桌面端的页面一直不带 threadId：这条请求就是「现在这条会话」。
+    expect(sessionMenuRequestError({ ...base, requireThreadId: false })).toBeNull();
+    // 带了就必须对得上，对得上就没问题。
+    expect(sessionMenuRequestError({ ...base, threadId: 's1' })).toBeNull();
+  });
+
+  // 远程宿主同一个客户端手里可能有好几条会话：不带就不知道压哪一条，不能猜。
+  it('requires a thread id from a session-menu host', () => {
+    expect(sessionMenuRequestError({ ...base, requireThreadId: true })).toContain('threadId');
+  });
+
+  // 压错一条会话是不可逆的：指向别的会话时宁可拒绝。
+  it('rejects a thread id that is not the session this host serves', () => {
+    expect(sessionMenuRequestError({ ...base, threadId: 's2' })).toContain('会话不匹配');
+    expect(sessionMenuRequestError({ ...base, threadId: 's2', requireThreadId: true })).toContain('会话不匹配');
+  });
+
+  // 清单是「有哪些项」的唯一事实来源：没声明的动作不该转发给插件。
+  it('rejects actions the manifest never declared', () => {
+    expect(sessionMenuRequestError({ ...base, action: 'handoff' })).toContain('handoff');
+  });
+
+  it('does not invent an allowlist when the plugin has no manifest', () => {
+    expect(sessionMenuRequestError({ action: 'anything', sessionId: 's1', requireThreadId: false })).toBeNull();
   });
 });

@@ -1,7 +1,7 @@
 // 会话文件头部的轻量读取：只为了拿顶层字段时，不要整份 JSON.parse。
 // 最大的一份会话实测 52MB，同步解析会把运行时主线程按住几百毫秒，期间所有
 // IPC 都排队；而顶层 `cwd` 写在 `snapshot` 之前（偏移 200–300 字节）。
-import { closeSync, openSync, readSync } from 'fs'
+import { closeSync, openSync, readFileSync, readSync } from 'fs'
 
 /** 头部读多少字节；够覆盖 version / revision / id / title / createdAt / cwd。 */
 export const HEAD_BYTES = 8192
@@ -57,5 +57,23 @@ export function readTopLevelCwd(file, bytes = HEAD_BYTES) {
 export function readTopLevelParentId(file, bytes = HEAD_BYTES) {
   const head = readHeadOrNull(file, bytes)
   return head === null ? null : readTopLevelString(head, 'parentSessionId')
+}
+
+/**
+ * 顶层 `originMachineId`：这条会话是哪台机器创建的（见 session-origin.js）。
+ *
+ * 与 `cwd` / `parentSessionId` 同位置（都在 `snapshot` 之前），所以侧栏那种「只看归属、
+ * 不看正文」的判断不必为一条 50MB 的会话整份 `JSON.parse`。
+ */
+export function readTopLevelOriginMachineId(file, bytes = HEAD_BYTES) {
+  const head = readHead(file, bytes)
+  // SessionStore writes metadata before snapshot. Parsing that prefix keeps a quoted
+  // title from being mistaken for a property or the end of the metadata.
+  const snapshot = /,\s*"snapshot"\s*:/.exec(head)
+  if (snapshot) {
+    try { return JSON.parse(head.slice(0, snapshot.index) + '}').originMachineId }
+    catch { /* Unusual property order: read the complete record below. */ }
+  }
+  return JSON.parse(readFileSync(file, 'utf8')).originMachineId
 }
 

@@ -18,6 +18,7 @@ import {
   setLoopTask,
   startLoop
 } from './loop-state'
+import { rejectForeignSession } from './session-origin'
 
 /**
  * 定时循环任务的宿主：磁盘上的 `userData/loops.json`、进程内的定时器，以及 `loops:*` 这组 IPC。
@@ -136,6 +137,13 @@ async function trigger(nodeId) {
   if (!loop) return { ok: false, error: '定时任务不存在' }
   if (loop.status !== 'active') return { ok: false, error: '定时任务已暂停' }
 
+  const foreign = rejectForeignSession(loop.sessionId)
+  if (foreign) {
+    const paused = setLoopStatus(load(), nodeId, 'paused')
+    if (paused.ok) persist(paused.loops, 'paused')
+    return { ok: false, error: foreign.error }
+  }
+
   let result
   try {
     result = runner ? await runner(loop) : { ok: false, error: '定时任务执行器不可用' }
@@ -157,6 +165,11 @@ export function registerLoopIpc() {
   ipcMain.handle('loops:list', () => getLoopSnapshot())
 
   ipcMain.handle('loops:start', async (_event, payload = {}) => {
+    // 同步来的只读副本起不了轮：先写进本机调度只会每轮报一次「只读副本」，不如在这里拒绝。
+    const foreign = rejectForeignSession(
+      typeof payload.sessionId === 'string' ? payload.sessionId.trim() : ''
+    )
+    if (foreign) return { ok: false, error: foreign.error, loops: load().loops }
     const result = startLoop(load(), {
       nodeId: payload.nodeId,
       sessionId: payload.sessionId || null,
@@ -178,6 +191,13 @@ export function registerLoopIpc() {
   })
 
   ipcMain.handle('loops:set-status', (_event, { nodeId, status } = {}) => {
+    // 恢复一条挂在只读副本上的循环（升级前留下的记录）：同样在入口拒绝，别让它回到
+    // 调度里再每轮失败。暂停/停止照常放行——停掉别人的调度是本机该做的事。
+    if (status === 'active') {
+      const target = findLoop(load(), nodeId)
+      const foreign = rejectForeignSession(target?.sessionId || '')
+      if (foreign) return { ok: false, error: foreign.error, loops: load().loops }
+    }
     const result = setLoopStatus(load(), nodeId, status)
     if (!result.ok) return { ok: false, error: result.error, loops: load().loops }
     persist(result.loops, status === 'active' ? 'resumed' : 'paused')

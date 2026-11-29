@@ -145,6 +145,8 @@ MICA_CLI_PATH="$HOME/.local/bin/mica-dev/mica" \
 
 ### 自动化与客户端集成
 
+在聊天输入框旁选择「设备」，可以通过自有中转打开另一台电脑上的项目。一次性配对后，会话的模型请求和工具在项目所属机器上运行，提问卡片回到当前窗口。[远程工作区设置](./plugins/cloud-sync/README.md#远程工作区)
+
 配置好模型后，在项目目录运行一次任务，或把结构化事件交给其他程序：
 
 ```bash
@@ -153,7 +155,7 @@ mica exec --json "分析测试失败原因"
 mica app-server
 ```
 
-`exec` 默认输出文本，`--json` 输出 ThreadEvent JSONL；`app-server` 通过 stdin/stdout 提供 Codex v2 风格协议子集，用于客户端持续会话。它不是浏览器 HTTP 服务。工具使用宿主的文件与命令环境；参数、事件和集成示例见[自动化与协议](https://qirong77.github.io/mica-code/docs/headless/)。
+`exec` 默认输出文本，`--json` 输出 ThreadEvent JSONL。`app-server` 通过 stdin/stdout 为持续会话提供 Codex v2 风格协议，工具使用宿主的文件与命令环境。支持展示和回答插件提问的客户端可以传入 `--ask-host`。[自动化与协议](https://qirong77.github.io/mica-code/docs/headless/)
 
 ## 扩展你的工作方式
 

@@ -176,6 +176,7 @@ describe('derived session menu', () => {
     const actions = sessionMenuItems({ pinned: true, inProject: true, isChild: true })
       .filter(Array.isArray)
       .map((item) => item[0])
-    expect(actions).toEqual(['detail', 'fork', 'share', 'copy-id', 'rename', 'delete'])
+    // 子会话不能拖：把父子关系挪回顶层只有这一项
+    expect(actions).toEqual(['unnest', 'detail', 'fork', 'share', 'copy-id', 'rename', 'delete'])
   })
 })

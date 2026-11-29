@@ -24,6 +24,7 @@ import { micaContext } from '@packages/mica-context/index.js';
 import { stripMediaPlaceholders } from '@packages/mica-common/promptText.js';
 import { bindTodoSessionOwner } from '@packages/mica-common/todoState.js';
 import { createHash } from 'node:crypto';
+import { realpathSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import type { ApplicationContext } from '../app/ApplicationContext.js';
 
@@ -64,6 +65,7 @@ export type SessionControllerOptions = {
   store?: SessionStoreLike;
   config?: SessionConfigAdapter;
   ui?: SessionUiAdapter;
+  boundWorkspace?: { cwd: string; machineId: string };
 };
 
 export class SessionController {
@@ -95,6 +97,7 @@ export class SessionController {
   private readonly store: SessionStoreLike;
   private readonly config: SessionConfigAdapter;
   private readonly ui: SessionUiAdapter;
+  private readonly boundWorkspace?: { cwd: string; machineId: string };
 
   constructor(agentOrOptions: SessionAgentAdapter | SessionControllerOptions, store?: SessionStoreLike) {
     const options = isSessionControllerOptions(agentOrOptions) ? agentOrOptions : { agent: agentOrOptions, store };
@@ -102,6 +105,7 @@ export class SessionController {
     this.store = options.store ?? micaSession.createStore();
     this.config = options.config ?? defaultSessionConfigAdapter;
     this.ui = options.ui ?? defaultSessionUiAdapter;
+    this.boundWorkspace = options.boundWorkspace;
     bindTodoSessionOwner(this.agent, () => ({ id: this.currentSessionId, persistent: this.todoPersistenceEnabled }));
     this.agent.events?.on('thinkingCheckpoint', () => this.saveThinkingProgress());
     this.agent.events?.on('textRollback', () => this.saveThinkingProgress());
@@ -275,7 +279,19 @@ export class SessionController {
    */
   private originMachineFieldFor(existing: PersistedSession | null | undefined): { originMachineId?: string } {
     if (existing?.originMachineId) return { originMachineId: existing.originMachineId };
+    if (this.boundWorkspace) return { originMachineId: this.boundWorkspace.machineId };
     return { originMachineId: localMachineId() };
+  }
+
+  private checkBoundWorkspace(session: PersistedSession | null): void {
+    const bound = this.boundWorkspace;
+    if (!bound) return;
+    if (!session) {
+      if (this.currentSessionHasBeenPersisted) throw new Error('执行端的会话已被移除，请重新选择会话。');
+      return;
+    }
+    if (session.originMachineId?.toLowerCase() !== bound.machineId.toLowerCase() || realpathSync(session.cwd) !== bound.cwd)
+      throw new Error('会话所属机器或目录已经改变，请重新选择远程工作区。');
   }
 
   saveCurrent(
@@ -292,6 +308,8 @@ export class SessionController {
   ): boolean {
     const snapshot = this.agent.getSnapshot();
     const conversationMessages = options.conversationMessages ?? getPersistableConversationMessages(this.agent);
+    const existing = this.store.load(this.currentSessionId);
+    this.checkBoundWorkspace(existing);
     this.currentTurnState = options.turnState ?? this.currentTurnState;
     if (options.awaitingInput !== undefined) this.currentAwaitingInput = options.awaitingInput;
     // 轮次真的结束了就不该还挂着「等你选」：它是那一轮停在中途的标记，进程也可能
@@ -320,7 +338,6 @@ export class SessionController {
     // `allowEmpty` 是「草稿也存一份」，不是「允许把已有历史写空」：resume 没把历史装进
     // agent 的进程（插件面板动作、能力开关这类不跑 turn 的入口）如果照原样存，
     // 用户几百条对话会被一次点击抹掉。宁可这次不落盘。
-    const existing = this.store.load(this.currentSessionId);
     if (existing) this.currentSessionHasBeenPersisted = true;
     if (
       options.allowEmpty &&
@@ -569,6 +586,7 @@ export class SessionController {
   }
 
   private applyLoadedSession(session: PersistedSession, leaseHeld: boolean): ResumeSessionResult {
+    this.checkBoundWorkspace(session);
     // Follow a cwd changed by another writer when reloading the current
     // session. A first resume may deliberately use an explicit startup cwd.
     const previousCwd = this.currentPersistedCwd ?? undefined;
@@ -630,6 +648,7 @@ export class SessionController {
     if (this.agent.isRunning) return null;
     const heldLease = this.getHeldTurnLease(this.currentSessionId);
     const session = this.store.load(this.currentSessionId);
+    this.checkBoundWorkspace(session);
     if (!session) return null;
     const signature = sessionSignature(session);
     if (

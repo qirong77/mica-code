@@ -99,6 +99,8 @@ export function renderSubagent(
     `标题：${entry.title}`,
     `目录：${entry.cwd}`,
   ];
+  // 用户配了默认模型之后，「这条到底用的哪个」是最容易出疑问的一项（配置改过就换）。
+  if (entry.model) lines.push(`模型：${entry.model}`);
   if (entry.attached) lines.push('来源：接管已有会话（历史来自会话文件，工具调用只有名字）');
   // 在跑但很久没输出，是「卡住」与「在干活」唯一能看出来的差别。
   const runningTool = transcript.runningTool;

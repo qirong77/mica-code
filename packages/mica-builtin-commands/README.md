@@ -7,6 +7,7 @@
 - 提供全部产品内置命令实现：`/cd`、`/clear`、`/compact`、`/config`、`/exit`、`/fork`、`/model`、`/effort`、`/role`、`/capabilities`、`/mcp`、`/skills`、`/status`、`/task`、`/context`、`/new`、`/rename`、`/resume`、`/loop`。`/commit` 由官方插件 `plugins/commit` 提供，不在本包。
 - `/todo [show|hide|clear]` 由官方插件 `plugins/todo` 提供，运行中可用；不在本包实现，停用插件后命令消失。
 - 通过 `CommandHostService` 支持 `plugins/command-*.ts` 装配层注册全部命令（TUI 与 headless 共用）。
+- 客户端可以用 `mica app-server --ask-host` 声明交互式问答能力。远程会话里选项附带的命令由执行端插件在该会话目录运行。[app-server 协议](../../agent/headless.md)
 - 提供命令所需的服务类型与注入入口。
 - 支持带 UI 面板的命令，例如 `model`、`resume`、`mcp`、`skills`、`task`。
 - 支持运行时控制类命令，例如切换模型/effort、恢复会话、日志导出、上下文压缩、任务切换与分叉、定时循环任务（`/loop`，每轮执行前自动做一次本地压缩）；`/task` 会按 session 展示全部 retained subagent 与 active background shell，并可打开任务详情。

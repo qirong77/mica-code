@@ -12,6 +12,7 @@ import {
 } from 'node:fs'
 import { basename, dirname, extname, join } from 'node:path'
 import { resolveMicaHomePath } from '@packages/mica-config/brand.js'
+import { assertLocalSessionEdit } from '@packages/mica-config/machineIdentity.js'
 import {
   buildSessionHeader,
   conversationItemAt,
@@ -342,6 +343,7 @@ function writeSession(id, content) {
   }
   const safeId = String(id ?? '').replace(/[^A-Za-z0-9._-]/g, '')
   if (!safeId || !existsSync(sessionPath(safeId))) throw new Error(`会话不存在：${id}`)
+  assertLocalSessionEdit(readJson(sessionPath(safeId)).originMachineId, parsed.originMachineId)
   writeTextAtomic(sessionPath(safeId), `${JSON.stringify(parsed, null, 2)}\n`)
   return readSessionDetails(safeId)
 }

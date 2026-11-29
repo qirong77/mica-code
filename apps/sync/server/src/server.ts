@@ -1,6 +1,9 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { join } from 'node:path';
 import { accountIdFromToken } from '@packages/mica-sync/crypto.js';
 import { createSyncStore, type PutInput, type SyncStore } from './store.js';
+import { createUploadManager, type BeginUploadInput } from './uploads.js';
+import { createRemoteRelay, parseRemoteFrameInput } from './remote.js';
 import type { SyncDocumentKind } from '@packages/mica-sync/types.js';
 
 /**
@@ -14,6 +17,8 @@ export type SyncServerOptions = {
   dataDirectory: string;
   maxBodyBytes?: number;
   maxDocumentBytes?: number;
+  /** 分片上传超过这个时间没 commit 就清掉，默认 6 小时。 */
+  uploadTtlMs?: number;
   logger?: (line: string) => void;
 };
 
@@ -26,8 +31,24 @@ export function createSyncServer(options: SyncServerOptions): { server: Server; 
     dataDirectory: options.dataDirectory,
     ...(options.maxDocumentBytes ? { maxDocumentBytes: options.maxDocumentBytes } : {}),
   });
+  const uploads = createUploadManager({
+    directory: join(options.dataDirectory, 'uploads'),
+    ...(options.uploadTtlMs ? { ttlMs: options.uploadTtlMs } : {}),
+  });
+  const remote = createRemoteRelay();
   const maxBody = options.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
   const log = options.logger ?? (() => {});
+  // 中断的上传会留下半截分片；清理放在定时器里，不占请求路径。
+  const sweepTimer = setInterval(() => {
+    try {
+      const removed = uploads.sweep();
+      if (removed > 0) log(`cleaned ${removed} stale upload(s)`);
+      remote.sweep();
+    } catch {
+      /* 清理失败不影响正在进行的上传 */
+    }
+  }, 30 * 60 * 1000);
+  sweepTimer.unref?.();
   // store 是「读-改-写」：并发 PUT 同一份文档会让两个请求都基于同一个 current 版本，
   // 后写的那个覆盖掉前一个的版本号。请求级串行最简单，代价是同步天然是低频操作。
   let queue: Promise<unknown> = Promise.resolve();
@@ -107,6 +128,213 @@ export function createSyncServer(options: SyncServerOptions): { server: Server; 
       }
     }
 
+    /*
+     * 单请求 GET 上传。
+     *
+     * 存在的理由不是性能，是**把写入混进读流量里**：一份几 KB 的会话用一次带
+     * 查询参数的 GET 就完成，从连接、方法、URL 形状看都是一次普通的读取请求，
+     * 而不是一串同尺寸的 PUT。代价是受 URL 长度限制（默认 8KB 请求行），所以
+     * 只承接小文档，大文档仍走分片。
+     */
+    if (url.pathname === '/v1/quick' && request.method === 'GET') {
+      const input = parseQuick(url.searchParams);
+      if (!input) {
+        sendJson(response, 400, { error: 'invalid quick document' });
+        return;
+      }
+      const outcome = await serialize(() => store.putDocument(accountId, input));
+      sendJson(response, outcome.ok ? 200 : 409, outcome);
+      return;
+    }
+
+    /*
+     * 分片上传：大文档先登记、再逐片送、最后提交。
+     *
+     * 它存在的唯一理由是隧道——一次传 10MB 会断，256KB 一片则稳定。语义上它和
+     * `PUT /v1/documents` 完全等价：提交时才真正入库，中途放弃不会留下半份文档。
+     */
+    const uploadMatch = /^\/v1\/uploads(?:\/([0-9a-f]+)(\/parts|\/commit)?)?$/.exec(url.pathname);
+    if (uploadMatch) {
+      const uploadId = uploadMatch[1];
+      const action = uploadMatch[2];
+      if (!uploadId && request.method === 'POST') {
+        const body = (await readJson(request, maxBody)) as Record<string, unknown>;
+        const meta = parseBegin(body);
+        if (!meta) {
+          sendJson(response, 400, { error: 'invalid upload' });
+          return;
+        }
+        const started = uploads.begin(accountId, meta);
+        sendJson(response, 200, { uploadId: started.uploadId, parts: started.parts });
+        return;
+      }
+      if (uploadId && action === '/parts' && request.method === 'PUT') {
+        const index = Number(url.searchParams.get('index') ?? '-1');
+        const body = (await readJson(request, maxBody)) as { data?: unknown };
+        if (typeof body.data !== 'string') {
+          sendJson(response, 400, { error: 'invalid part' });
+          return;
+        }
+        sendJson(response, 200, uploads.appendPart(accountId, uploadId, index, body.data));
+        return;
+      }
+      // 同一片也允许用 GET 送：查询参数里带 data，形状与普通带参读取一致。
+      if (uploadId && action === '/parts' && request.method === 'GET') {
+        const index = Number(url.searchParams.get('index') ?? '-1');
+        const data = fromBase64Url(url.searchParams.get('data') ?? '');
+        if (!data) {
+          sendJson(response, 400, { error: 'invalid part' });
+          return;
+        }
+        sendJson(response, 200, uploads.appendPart(accountId, uploadId, index, data));
+        return;
+      }
+      if (uploadId && action === '/commit' && request.method === 'POST') {
+        const collected = uploads.collect(accountId, uploadId);
+        if (!collected) {
+          sendJson(response, 404, { error: '上传会话不存在或已过期' });
+          return;
+        }
+        if (!collected.ok) {
+          // 缺片不是错误、是「还没传完」：把缺的序号原样交回，客户端只补那几片。
+          sendJson(response, 409, { error: 'missing parts', missing: collected.missing });
+          return;
+        }
+        const meta = collected.meta;
+        const input: PutInput = {
+          key: meta.key,
+          kind: meta.kind,
+          hash: meta.hash,
+          size: meta.size,
+          updatedAt: meta.updatedAt,
+          machineId: meta.machineId,
+          baseVersion: meta.baseVersion,
+          sealed: collected.sealed,
+          force: meta.force,
+        };
+        const outcome = await serialize(() => store.putDocument(accountId, input));
+        // 只有真正入库之后才删分片：入库失败时客户端还能用同一批分片重试提交。
+        if (outcome.ok) uploads.finish(accountId, uploadId);
+        sendJson(response, outcome.ok ? 200 : 409, outcome);
+        return;
+      }
+    }
+
+    /*
+     * 远程会话中转。
+     *
+     * 和文件同步共用同一份令牌与账号隔离，但语义完全不同：这里没有「文件」，
+     * 只有两个方向上的帧，正文是客户端加密后的字符串。服务端只做三件事——
+     * 记设备在线、给帧编号、把帧挂到读请求上（长轮询）。
+     *
+     * 这些路由**不进 `serialize` 队列**：长轮询会挂住十几秒，排进那个「一次
+     * 一个」的队列会把同步也一起堵死。
+     */
+    if (url.pathname === '/v1/remote/devices') {
+      if (request.method === 'POST') {
+        const body = (await readJson(request, maxBody)) as Record<string, unknown>;
+        sendJson(response, 200, {
+          device: remote.registerDevice(accountId, {
+            machineId: typeof body.machineId === 'string' ? body.machineId : '',
+            name: typeof body.name === 'string' ? body.name : '',
+            platform: typeof body.platform === 'string' ? body.platform : '',
+          }),
+        });
+        return;
+      }
+      if (request.method === 'GET') {
+        sendJson(response, 200, { devices: remote.listDevices(accountId) });
+        return;
+      }
+    }
+
+    const heartbeatMatch = /^\/v1\/remote\/devices\/([^/]+)\/heartbeat$/.exec(url.pathname);
+    if (heartbeatMatch && request.method === 'POST') {
+      const found = remote.touchDevice(accountId, decodeURIComponent(heartbeatMatch[1]!));
+      sendJson(response, found ? 200 : 404, found ? { ok: true } : { error: 'device not registered' });
+      return;
+    }
+
+    if (url.pathname === '/v1/remote/channels') {
+      if (request.method === 'POST') {
+        const body = (await readJson(request, maxBody)) as Record<string, unknown>;
+        const role = body.role === 'device' ? 'device' : body.role === 'controller' ? 'controller' : null;
+        if (!role) {
+          sendJson(response, 400, { error: 'invalid role' });
+          return;
+        }
+        sendJson(
+          response,
+          200,
+          remote.openChannel(accountId, {
+            deviceId: typeof body.deviceId === 'string' ? body.deviceId : '',
+            role,
+            machineId: typeof body.machineId === 'string' ? body.machineId : '',
+            ...(typeof body.controllerId === 'string' ? { controllerId: body.controllerId } : {}),
+          }),
+        );
+        return;
+      }
+      if (request.method === 'GET') {
+        // 执行端枚举「谁来连过我」：配对前的通道只能靠这个发现。
+        sendJson(response, 200, {
+          channels: remote.listChannels(accountId, url.searchParams.get('deviceId') ?? ''),
+        });
+        return;
+      }
+    }
+
+    const channelMatch = /^\/v1\/remote\/channels\/([0-9a-f]+)(\/frames|\/close)?$/.exec(url.pathname);
+    if (channelMatch) {
+      const channelId = channelMatch[1]!;
+      const action = channelMatch[2];
+      if (!action && request.method === 'GET') {
+        // 通道元信息：控制端打开页面时先读一次，不必先发一帧。
+        const since = Math.max(0, Number(url.searchParams.get('since') ?? 0) || 0);
+        const role = url.searchParams.get('role') === 'device' ? 'device' : 'controller';
+        sendJson(
+          response,
+          200,
+          await remote.pollFrames(accountId, { channelId, since, role, waitMs: 0 }),
+        );
+        return;
+      }
+      if (action === '/frames' && request.method === 'POST') {
+        const body = (await readJson(request, maxBody)) as { frame?: unknown };
+        const frame = parseRemoteFrameInput(body.frame);
+        if (!frame) {
+          sendJson(response, 400, { error: 'invalid frame' });
+          return;
+        }
+        sendJson(response, 200, remote.appendFrame(accountId, channelId, frame));
+        return;
+      }
+      if (action === '/frames' && request.method === 'GET') {
+        const since = Math.max(0, Number(url.searchParams.get('since') ?? 0) || 0);
+        const waitMs = Math.min(25_000, Math.max(0, Number(url.searchParams.get('wait') ?? 0) || 0));
+        const role = url.searchParams.get('role') === 'device' ? 'device' : 'controller';
+        // 客户端断开（关页面、切网络）时立刻放掉挂着的读请求，别把通道钉在死连接上。
+        const aborter = new AbortController();
+        response.on('close', () => aborter.abort());
+        const result = await remote.pollFrames(accountId, {
+          channelId,
+          since,
+          role,
+          waitMs,
+          signal: aborter.signal,
+        });
+        // 长轮询期间连接可能已经断了，此时写响应会抛 ERR_STREAM_DESTROYED。
+        if (!response.writableEnded && !response.destroyed) sendJson(response, 200, result);
+        return;
+      }
+      if (action === '/close' && request.method === 'POST') {
+        await readJson(request, maxBody);
+        remote.closeChannel(accountId, channelId);
+        sendJson(response, 200, { ok: true });
+        return;
+      }
+    }
+
     sendJson(response, 404, { error: 'not found' });
   }
 
@@ -121,6 +349,40 @@ function sendJson(response: ServerResponse, status: number, payload: unknown): v
     'cache-control': 'no-store',
   });
   response.end(body);
+}
+
+/**
+ * `GET /v1/quick` 的查询参数 → 一份完整的写入。
+ *
+ * 校验规则与 `parsePut` 完全一致（key 规则、kind 白名单、machineId 形状），只是
+ * 把 body 拆进了 query。用 GET 传数据是个传输选择，不该变成绕过校验的后门。
+ */
+function parseQuick(params: URLSearchParams): PutInput | null {
+  const ciphertext = fromBase64Url(params.get('data') ?? '');
+  if (!ciphertext) return null;
+  const iv = params.get('iv') ?? '';
+  const tag = params.get('tag') ?? '';
+  if (!iv || !tag) return null;
+  return parsePut({
+    key: params.get('key') ?? '',
+    kind: params.get('kind') ?? '',
+    hash: params.get('hash') ?? '',
+    size: Number(params.get('size') ?? 0) || 0,
+    updatedAt: params.get('updatedAt') ?? '',
+    machineId: params.get('machineId') ?? '',
+    baseVersion: Number(params.get('baseVersion') ?? 0) || 0,
+    force: params.get('force') === '1',
+    sealed: { algorithm: 'aes-256-gcm', iv, tag, ciphertext },
+  });
+}
+
+/** base64url → base64：查询串里 `+` 会被解成空格，所以统一走 url-safe 字母表。 */
+function fromBase64Url(value: string): string {
+  if (!value) return '';
+  const normalized = value.replace(/-/g, '+').replace(/_/g, '/');
+  const padding = normalized.length % 4 === 0 ? '' : '='.repeat(4 - (normalized.length % 4));
+  const candidate = normalized + padding;
+  return /^[A-Za-z0-9+/]+={0,2}$/.test(candidate) ? candidate : '';
 }
 
 function headerOf(request: IncomingMessage, name: string): string | null {
@@ -210,5 +472,38 @@ function parsePut(value: unknown): PutInput | null {
     force: raw.force === true,
     deleted,
     ...(!deleted && sealed ? { sealed: sealed as PutInput['sealed'] } : {}),
+  };
+}
+
+/**
+ * 分片上传的登记体：和 `parsePut` 用同一套 key / kind / machineId 校验，只是把
+ * 密文换成了「分几片 + iv + tag」。分片是传输层的拆解，不能因此放宽任何一条
+ * 路径规则——否则它就是绕过 `PUT /v1/documents` 校验的后门。
+ */
+function parseBegin(value: unknown): BeginUploadInput | null {
+  if (!value || typeof value !== 'object') return null;
+  const raw = value as Record<string, unknown>;
+  if (raw.algorithm !== undefined && raw.algorithm !== 'aes-256-gcm') return null;
+  if (typeof raw.iv !== 'string' || typeof raw.tag !== 'string') return null;
+  const base = parsePut({
+    ...raw,
+    sealed: { algorithm: 'aes-256-gcm', iv: raw.iv, tag: raw.tag, ciphertext: '' },
+  });
+  if (!base) return null;
+  const parts = typeof raw.parts === 'number' ? Math.floor(raw.parts) : 0;
+  if (!Number.isInteger(parts) || parts <= 0 || parts > 100_000) return null;
+  return {
+    key: base.key,
+    kind: base.kind,
+    hash: base.hash,
+    size: base.size,
+    updatedAt: base.updatedAt,
+    machineId: base.machineId,
+    baseVersion: base.baseVersion,
+    parts,
+    algorithm: 'aes-256-gcm',
+    iv: raw.iv,
+    tag: raw.tag,
+    force: base.force === true,
   };
 }

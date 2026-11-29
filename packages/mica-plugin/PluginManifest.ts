@@ -215,6 +215,7 @@ export const PLUGIN_REQUIREMENTS = [
   'prompt',
   'runtime',
   'session',
+  'sessionMenu',
   'sessionSettings',
   'models',
   'sessionState',

@@ -31,6 +31,7 @@ import { applySessionListUpdate } from './session-list-update'
 import { setConfigWebFileOpener } from './config-web'
 import { PluginEntries, PluginHeaderEntries } from './PluginEntries'
 import { loadPluginPageEntry } from './plugin-entries'
+import { createPageAddressPinner } from './plugin-page-address'
 import { PluginPage } from './PluginPage'
 import { usePluginAttention } from './plugin-attention'
 import { invalidatePluginsDetails } from './plugins-details'
@@ -596,24 +597,52 @@ export default function App() {
   // 插件的整页视图（清单 `desktop.page`）：和配置页一样盖住整个窗口。存的是入口本身
   // （含已加载的模块），所以页面里不再重读插件列表。
   const [pluginPage, setPluginPage] = useState(null)
+  /**
+   * 插件页可以把窗口地址「钉」在自己身上（`api.page.pin()`）。
+   *
+   * 应用里点开插件页时窗口地址还是 `/`，一刷新就掉回本地对话——对一条远程会话来说
+   * 等于人还在别的机器上干活、窗口自己走开了。钉住之后当前窗口地址换成那个页面的
+   * 真地址（`replaceState`，不重载），刷新由运行时按路径挂独立页；关掉页面（「回到
+   * 本机」）时地址还原成 `/`，下次刷新回到对话。只有插件自己要求时才这么做，其它
+   * 插件页的地址仍只在顶栏显示。
+   */
+  const pageAddressRef = useRef(null)
+  if (!pageAddressRef.current) pageAddressRef.current = createPageAddressPinner()
+  const pinPluginPage = useCallback((url) => pageAddressRef.current.pin(url), [])
+  const releasePluginPageAddress = useCallback(() => pageAddressRef.current.release(), [])
   const openPluginPage = useCallback((entry) => {
+    releasePluginPageAddress()
     setPluginPage(entry)
-  }, [])
-  const closePluginPage = useCallback(() => setPluginPage(null), [])
+  }, [releasePluginPageAddress])
+  const closePluginPage = useCallback(() => {
+    setPluginPage(null)
+    releasePluginPageAddress()
+  }, [releasePluginPageAddress])
+  // 不管是谁收起这一层（返回按钮、打开文件、进插件设置、Esc），窗口地址都跟着还原：
+  // 留着插件页的地址，下一次刷新就会把已经把页面关掉的人又送回去。
+  useEffect(() => {
+    if (!pluginPage) releasePluginPageAddress()
+  }, [pluginPage, releasePluginPageAddress])
   /**
    * 插件详情里的「打开整页」：那个插件可能没有侧栏入口（清单只写了 `desktop.page`），
    * 所以按 id 现取一次入口。整页盖在配置页之上，关掉它就回到那张插件卡片。
+   *
+   * `search` 是给页面的初始查询参数：输入框旁边的插件控件要「直达那一块」时，靠它把
+   * 页面开在远程工作区这类子视图上，而不是先落到默认页再让用户点一次。
+   * `pageOnly` 跳过「有启动器就开浮窗」那条退路——插件自己说了要整页（例如要占满主区
+   * 的对话视图），浮窗装不下。
    */
-  const openPluginPageById = useCallback(async (pluginId) => {
+  const openPluginPageById = useCallback(async (pluginId, options = {}) => {
     const entry = await loadPluginPageEntry(pluginId)
     if (!entry) return false
-    if (entry.launcher && isElectronShell(navigator.userAgent)) {
+    if (!options.pageOnly && entry.launcher && isElectronShell(navigator.userAgent)) {
       await window.mica.pluginHost.launcherControl(pluginId, 'show')
       return true
     }
-    setPluginPage(entry)
+    releasePluginPageAddress()
+    setPluginPage(options.search ? { ...entry, search: options.search } : entry)
     return true
-  }, [])
+  }, [releasePluginPageAddress])
   // 文件视图按需挂载：打开过一次后保持挂载（切回对话再切回来不丢已打开/未保存的文件），
   // 但没被打开过时它的 chunk（文件树、图标清单）不进启动路径。
   const [filesMounted, setFilesMounted] = useState(view === 'files')
@@ -1040,30 +1069,22 @@ export default function App() {
         target.section === 'pinned' ? 'pinned' : target.section === 'project' ? 'project' : 'recent'
       const groupId = section === 'project' ? target.groupId || null : null
       if (section === 'project' && !groupId) return
-      // 子会话的位置由父会话决定：先解除父子关系再从父会话下面拖出去，
-      // 否则服务端会以「不能移动子会话」拒绝这次移动。
-      const run = async () => {
-        if (target.clearParent) {
-          const detached = await window.mica.stats.setSessionParent(sessionId, null)
-          if (detached?.ok === false) throw new Error(detached.error || '解除父子关系失败')
-        }
-        return window.mica.stats.moveSession(sessionId, section, groupId)
-      }
-      run()
-        .then((result) => {
-          applyMoveResult(result)
-          if (target.clearParent) refreshSessions()
-        })
+      // 子会话不参与拖动（位置由父会话决定），所以这里只会收到顶层会话：
+      // 宿主对 `parentSessionId` 非空的会话本来就拒绝移动。
+      window.mica.stats
+        .moveSession(sessionId, section, groupId)
+        .then(applyMoveResult)
         .catch((error) => {
           console.error('move session failed', error)
           showToast(error?.message || '移动会话失败', true)
         })
     },
-    [applyMoveResult, refreshSessions, showToast]
+    [applyMoveResult, showToast]
   )
 
   /**
-   * 会话树的父子关系：拖一个会话到另一个会话上就是它的子会话，拖出来即解除。
+   * 会话树的父子关系：拖一个顶层会话到另一个会话上就是它的子会话。子会话行本身不能拖
+   * （位置由父会话决定），要拆开走右键菜单的「移出父会话」。
    * 只影响会话树怎么排——分区归属仍跟着父会话，恢复会话、派生子会话的行为都不变。
    */
   const setSessionParent = useCallback(
@@ -2302,7 +2323,14 @@ export default function App() {
   }, [desktopFileOpen, reviewTarget, filesReady, view])
   useEffect(() => {
     const handle = (intent) => {
-      if (intent?.type === 'closePluginPage') { setPluginPage(null); return true }
+      if (intent?.type === 'closePluginPage') { closePluginPage(); return true }
+      // 插件自己（输入框控件、卡片、启动器）请求打开它的整页：宿主按 id 现取入口，
+      // 页面内部用 `api.page.search()` 读回这里带的查询参数。
+      if (intent?.type === 'openPluginPage' && typeof intent.pluginId === 'string') {
+        setPluginPage(null)
+        void openPluginPageById(intent.pluginId, { search: intent.search, pageOnly: true })
+        return true
+      }
       if (intent?.type === 'openPath' && typeof intent.path === 'string') {
         closeConfigPage()
         setPluginPage(null)
@@ -2321,7 +2349,7 @@ export default function App() {
     }
     window.__micaDesktopAction = handle
     return () => { if (window.__micaDesktopAction === handle) delete window.__micaDesktopAction }
-  }, [closeConfigPage, openConfigPage, openFileInView])
+  }, [closeConfigPage, closePluginPage, openConfigPage, openFileInView, openPluginPageById])
   // 配置页里的路径（插件日志等）点「在 Mica 中打开」时落到这里：先收起设置那一层，
   // 再把文件交给主区编辑器——不收起的话文件在设置背后被打开，看着像没反应。
   useEffect(() => {
@@ -2582,8 +2610,10 @@ export default function App() {
   // 两个面板各自管各自的显隐，不用在一个地方判断「现在该切谁」。
   // 统计页里也不装：那页没有会话终端可切，装上只会把展开状态改成 true，什么都不显示，
   // 却在回到对话时突然多出一条终端。
+  // 插件整页（例如另一台机器的远程工作区）盖住对话时也不装：那时 `view` 仍是 chat，
+  // 但用户面对的不是本机这条会话，Ctrl+` 不该在背后拉起本机终端。
   useEffect(() => {
-    if (view !== 'chat') return undefined
+    if (view !== 'chat' || pluginPage) return undefined
     const onKey = (event) => {
       if (!isTerminalToggleShortcut(event)) return
       event.preventDefault()
@@ -2592,22 +2622,24 @@ export default function App() {
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
-  }, [toggleTerminalPanel, view])
+  }, [pluginPage, toggleTerminalPanel, view])
   // ⌘/Ctrl+P 快速打开会话。编辑器视图里这个组合归文件快速搜索（QuickSearch 在那里
   // 才启用），盖住的弹窗 / 分支选择器打开时也不抢——那时用户面对的是另一个上下文。
+  // 插件整页（含远程工作区那一页）盖着窗口时同样不抢：那里的会话在另一台机器上，
+  // 弹出本机的会话列表等于把两个工作区混在一起。
   useEffect(() => {
     const onKey = (event) => {
       if (event.repeat || event.altKey || event.shiftKey) return
       if (!(event.metaKey || event.ctrlKey)) return
       if (String(event.key || '').toLowerCase() !== 'p') return
-      if (view === 'files' || configPage || branchPickerOpen || prompt) return
+      if (view === 'files' || configPage || pluginPage || branchPickerOpen || prompt) return
       event.preventDefault()
       event.stopPropagation()
       setSessionQuickOpen((open) => !open)
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
-  }, [view, configPage, branchPickerOpen, prompt])
+  }, [view, configPage, pluginPage, branchPickerOpen, prompt])
   /**
    * ⌘/Ctrl+K 聚焦侧栏搜索框。它必须**在任何地方**都能用——最常见的位置恰恰是对话
    * 输入框（刚敲完一句话想翻旧会话），所以不能像以前那样见到 textarea 就放手。
@@ -2621,7 +2653,9 @@ export default function App() {
       if (event.repeat || event.altKey || event.shiftKey) return
       if (!(event.metaKey || event.ctrlKey)) return
       if (String(event.key || '').toLowerCase() !== 'k') return
-      if (shareView || configPage || branchPickerOpen || prompt) return
+      // 插件整页盖着窗口时不抢：那一页（例如另一台机器的远程工作区）的会话列表在下面，
+      // 把焦点送到被盖住的侧栏等于对着看不见的东西搜索。
+      if (shareView || configPage || pluginPage || branchPickerOpen || prompt) return
       const target = event.target instanceof Element ? event.target : null
       if (target?.closest('.xterm, .monaco-editor')) return
       const editable = target?.closest('input, textarea, [contenteditable="true"]')
@@ -2641,6 +2675,7 @@ export default function App() {
   }, [
     branchPickerOpen,
     configPage,
+    pluginPage,
     isMobile,
     prompt,
     sendSidebarIntent,
@@ -3387,6 +3422,7 @@ export default function App() {
           onClose={closePluginPage}
           onCreateSession={createPluginPageSession}
           onSessionBound={setSessionId}
+          onPin={pinPluginPage}
           conversationCallbacks={pluginConversationCallbacks}
         />
       )}

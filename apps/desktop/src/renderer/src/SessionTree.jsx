@@ -1087,6 +1087,7 @@ export function SessionTree({
       onToggleAnnotation?.(menuPayload.session.id, target)
     } else if (action === 'pin' || action === 'unpin') onTogglePin(menuPayload.session.id)
     else if (action === 'unassign') onMoveSession(menuPayload.session.id, { section: 'recent' })
+    else if (action === 'unnest') onSetSessionParent?.(menuPayload.session.id, null)
     else if (action === 'detail') setDetailSessionId(menuPayload.session.id)
     else if (action === 'fork') onForkSession?.(menuPayload.session.id)
     else if (action === 'share') onShareSession?.(menuPayload.session.id)
@@ -1147,9 +1148,9 @@ export function SessionTree({
     setDrag(null)
     setOver(null)
   }
-  const moveDragged = (source, target, options = {}) => {
+  const moveDragged = (source, target) => {
     if (source.kind === 'draft') onMoveDraft?.(source.id, target)
-    else onMoveSession?.(source.id, { ...target, ...options })
+    else onMoveSession?.(source.id, target)
   }
 
   /** 被拖动会话自己的子树：拖进子树会把父子关系弄成环，那种落点不亮也不生效。 */
@@ -1195,9 +1196,7 @@ export function SessionTree({
     })
     if (!plan) return
     if (plan.kind === 'nest') onSetSessionParent?.(source.id, plan.parentId)
-    else if (plan.kind === 'unnest') onSetSessionParent?.(source.id, null)
-    else if (plan.kind === 'move')
-      moveDragged(source, plan.target, { clearParent: plan.clearParent })
+    else if (plan.kind === 'move') moveDragged(source, plan.target)
     else if (plan.kind === 'move-group') onMoveGroup?.(plan.groupId, plan.parentId, plan.placement)
     else onReorderSessions(sectionOrderKey(section, groupId), plan.ids)
   }
@@ -1242,10 +1241,10 @@ export function SessionTree({
         setOver({ section, id, groupId, cross: true })
         return
       }
-      // 子会话的位置由父会话决定，Recent 按时间排：两种都不画「插到这一行前后」的条。
-      // 但刚才是从中间那条带子移出来的话，得把「拖进来」的高亮撤掉——否则光标已经离开
-      // 中间，底色还亮着，看起来像还会嵌套进去。
-      if (drag.parentSessionId || section === 'recent') {
+      // Recent 按时间排，没有手动顺序：不画「插到这一行前后」的条。但刚才是从中间那条
+      // 带子移出来的话，得把「拖进来」的高亮撤掉——否则光标已经离开中间，底色还亮着，
+      // 看起来像还会嵌套进去。
+      if (section === 'recent') {
         setOver((current) => (current?.into && current?.id === id ? null : current))
         return
       }
@@ -1350,7 +1349,9 @@ export function SessionTree({
                 ? `${session.title || session.id} — ${session.cwd}`
                 : session.title || session.id
           }
-          draggable={!editingThis && !filtered}
+          // 子会话跟着父会话走：整行不能拖，拖走就会把父子关系拆散、树跟着乱。
+          // 要把子会话挪出去走右键菜单的「移出父会话」，那是一次明确的动作。
+          draggable={!editingThis && !filtered && !session.parentSessionId}
           {...longPress}
           onDragStart={
             filtered

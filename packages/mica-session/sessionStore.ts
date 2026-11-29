@@ -13,6 +13,7 @@ import {
 import type { Message } from '@earendil-works/pi-ai';
 import { basename, resolve } from 'node:path';
 import { resolveMicaHome } from '@packages/mica-config/brand.js';
+import { assertLocalSessionEdit } from '@packages/mica-config/machineIdentity.js';
 import { stripMediaPlaceholders } from '@packages/mica-common/promptText.js';
 import { PI_MESSAGE_FORMAT, PI_MESSAGE_FORMAT_ERROR } from '@packages/mica-common/messageFormat.js';
 import { readHeadString, readSessionFileHead } from './sessionFileHead.js';
@@ -370,6 +371,7 @@ export class SessionStore implements SessionStoreLike {
       throw new Error(`Session id mismatch: expected ${safeId}, received ${session.id}`);
     }
     if (session.turnState === 'running') throw new Error(`Cannot save running session: ${safeId}`);
+    assertLocalSessionEdit(current.originMachineId, session.originMachineId);
 
     this.save(session);
     return session;

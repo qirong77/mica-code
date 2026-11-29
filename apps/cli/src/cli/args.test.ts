@@ -240,6 +240,26 @@ describe('parseCliArgs', () => {
     });
   });
 
+  it('enables the ask-only host capability for remote hosts', () => {
+    expect(parseCliArgs(['app-server', '--dir', '/work'])).toMatchObject({ mode: 'app-server', askHost: false });
+    expect(parseCliArgs(['app-server', '--ask-host', '--dir', '/work'])).toMatchObject({
+      mode: 'app-server',
+      askHost: true,
+      cwd: '/work',
+    });
+  });
+
+  // 远程会话宿主画菜单，但不是一个桌面端：这个开关只多开一面会话菜单能力。
+  it('enables the session-menu host capability for remote hosts', () => {
+    expect(parseCliArgs(['app-server', '--dir', '/work'])).toMatchObject({ mode: 'app-server', sessionMenuHost: false });
+    expect(parseCliArgs(['app-server', '--session-menu-host', '--ask-host', '--dir', '/work'])).toMatchObject({
+      mode: 'app-server',
+      sessionMenuHost: true,
+      askHost: true,
+      cwd: '/work',
+    });
+  });
+
   it('accepts a codex exec invocation verbatim', () => {
     expect(
       parseCliArgs([

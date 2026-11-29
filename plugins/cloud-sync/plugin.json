@@ -10,6 +10,7 @@
   "mica": { "apiVersion": 1 },
   "requires": ["desktop"],
   "desktop": {
+    "composer": true,
     "entry": { "label": "Cloud Sync", "placement": "sidebar" },
     "page": { "title": "Cloud Sync" },
     "launcher": {
@@ -77,6 +78,20 @@
       "max": 512,
       "step": 1,
       "unit": "MiB"
+    },
+    {
+      "key": "remoteWorkspaces",
+      "type": "directories",
+      "label": "允许被远程操作的目录",
+      "description": "已配对的电脑可以打开这些项目，在本机的 Mica 会话中运行任务。留空即可关闭本机的远程执行。",
+      "default": ""
+    },
+    {
+      "key": "remoteRuntime",
+      "type": "text",
+      "label": "本机 Mica 运行时路径",
+      "description": "默认使用本机安装的 Mica 运行时。自定义安装可指定可执行文件的完整路径。",
+      "default": ""
     }
   ]
 }

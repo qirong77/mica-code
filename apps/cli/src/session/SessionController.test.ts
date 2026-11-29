@@ -20,6 +20,7 @@ vi.mock('@packages/mica-agent/providers/piTransport.js', async (importOriginal) 
 const previousHome = process.env.HOME;
 const previousMicaHome = process.env.MICA_HOME;
 const tempHome = mkdtempSync(join(tmpdir(), 'mica-session-controller-'));
+const onePixelPng = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==';
 
 beforeAll(() => {
   process.env.HOME = tempHome;
@@ -85,6 +86,29 @@ async function sessionController(store: Pick<SessionStoreLike, 'load' | 'save'> 
 }
 
 describe('SessionController', () => {
+  it('keeps a bound remote host from following changes of directory or ownership, or recreating a deleted conversation', async () => {
+    const { SessionController } = await import('./SessionController.js');
+    const machineId = '11111111-1111-4111-8111-111111111111';
+    const original = persistedSession('remote-bound', { originMachineId: machineId });
+    let disk: PersistedSession | null = original;
+    const save = vi.fn();
+    const controller = new SessionController({
+      agent: { getSnapshot: () => baseSnapshot, loadSnapshot: vi.fn(), reloadConfig: vi.fn(), toConversationMessages: () => [] },
+      store: { list: () => [], listRecent: () => [], delete: () => false, load: () => disk, save },
+      boundWorkspace: { cwd: realpathSync(tempHome), machineId },
+      config: { apply: () => undefined }, ui: { restore: vi.fn() },
+    });
+    expect(controller.resume(original.id).ok).toBe(true);
+    disk = { ...original, cwd: tmpdir() };
+    expect(() => controller.refreshFromStore()).toThrow('目录已经改变');
+    disk = { ...original, originMachineId: '22222222-2222-4222-8222-222222222222' };
+    expect(() => controller.refreshFromStore()).toThrow('所属机器');
+    disk = null;
+    expect(() => controller.refreshFromStore()).toThrow('已被移除');
+    expect(() => controller.saveCurrent({ allowEmpty: true })).toThrow('已被移除');
+    expect(save).not.toHaveBeenCalled();
+  });
+
   it('persists last tool schemas with the next normal checkpoint', async () => {
     const { SessionController } = await import('./SessionController.js');
     let snapshot: AgentRuntimeSnapshot = {
@@ -355,11 +379,11 @@ describe('SessionController', () => {
     transportMocks.stream.mockReset();
     const input = [
       { type: 'text' as const, text: 'What is in this picture?' },
-      { type: 'image' as const, source: { type: 'base64' as const, media_type: 'image/png' as const, data: 'YWJj' } },
+      { type: 'image' as const, source: { type: 'base64' as const, media_type: 'image/png' as const, data: onePixelPng } },
     ];
     const expectedContent: UserMessage['content'] = [
       { type: 'text', text: 'What is in this picture?' },
-      { type: 'image', mimeType: 'image/png', data: 'YWJj' },
+      { type: 'image', mimeType: 'image/png', data: onePixelPng },
     ];
     const completed = piAssistant('', { provider: provider.id });
     const store = micaSession.createStore();

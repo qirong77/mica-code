@@ -1,9 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { resolveMicaHome } from '@packages/mica-config/brand.js';
 import type { MicaPlugin, PluginContext } from '@packages/mica-plugin/index.js';
-import { micaSkills } from '@packages/mica-skills/index.js';
-import SKILL_MD from './skill/SKILL.md' with { type: 'text' };
 import { renderSubagentEvents, type SubagentEvent } from './events.js';
 import { createPanelHandler } from './panel.js';
 import { SubagentRegistry } from './registry.js';
@@ -21,7 +16,12 @@ import {
  * 组成只有两块：
  * - **工具**（`subagent_*`）：开子会话、投消息、看进度、等条件、打断、收掉。每个子会话
  *   是一个常驻的 `mica app-server` 进程——结构化事件流，不是点界面；
- * - **skill**（`skill/SKILL.md`）：什么时候该派、怎么派、怎么读结果的操作手册。
+ * - **prompt 段落**：一段固定的「什么活值得派、派之前交代什么、结果谁来复核」，以及每轮
+ *   一条的「子会话动态」（未读事件，读后即清）。
+ *
+ * 不再分发 skill：工具本身已经进每次请求，模型知道它存在；再挂一份只在被加载时才生效的
+ * 手册，等于让「怎么派」这件事要么靠模型自己想起来去读，要么根本读不到。派活的判断交给
+ * 固定段落（内容稳定、前缀不变），参数与调用顺序交给工具描述，两处不重复。
  *
  * 子会话在自己的会话文件里记 `parentSessionId`，桌面端侧栏据此把它嵌在父会话下面——
  * 用户不需要任何操作就能看到「这条会话派生出了谁」。
@@ -30,32 +30,26 @@ import {
  * 烧 token 的幽灵进程。
  */
 
-export const RUNTIME_DIR_NAME = 'subagent';
-
-export const SKILL_NAME = 'subagent';
-
-const SKILL = micaSkills.parseMarkdown(SKILL_MD);
-
-const SKILL_FILE = 'SKILL.md';
-
-export function resolveRuntimeDir(configDir?: string): string {
-  return join(configDir || resolveMicaHome(), RUNTIME_DIR_NAME);
-}
-
-/** 落盘 SKILL.md：`skill` 工具与桌面端的 `/` 补全都要读真实的绝对路径。 */
-export function materializeSkill(dir: string, content: string): 'written' | 'unchanged' {
-  const target = join(dir, SKILL_FILE);
-  if (existsSync(target)) {
-    try {
-      if (readFileSync(target, 'utf-8') === content) return 'unchanged';
-    } catch {
-      // 读不了就当需要重写，写失败会在下面抛出来。
-    }
-  }
-  mkdirSync(dirname(target), { recursive: true });
-  writeFileSync(target, content, 'utf-8');
-  return 'written';
-}
+/**
+ * 「要不要派、派之前交代什么」这一段。
+ *
+ * 工具描述负责「怎么调」，这里只放它承载不了的判断：什么活值得整块交出去、交出去时
+ * 必须交代什么、结果回来之后谁负责复核。内容固定、放在 prompt 末尾（order 80），
+ * 不带动态部分——前缀稳定，prompt cache 不吃亏。
+ */
+const DELEGATION_PROMPT = [
+  '一整块活交给子会话去干（`subagent_drive`），通常比自己在同一条上下文里啃更快也更省：那是另一条独立的 mica 会话，有自己的上下文与进程，看不到我们这条对话，跑完把过程与结论回传给你。',
+  '',
+  '<when>',
+  '值得派：会把自己的上下文淹没的活（跑一遍全量测试、翻十几个文件找调用点、遍历一批文件改同一处）、可以并行的活、要等很久才有结果的活。',
+  '不值得派：一两步就能做完的（开一条会话比自己做完还贵）、必须跟你共用同一份可变状态的（同一个文件的连续编辑、同一条调试线索）、几个子会话同时改同一个仓库的（等于没人在管）。',
+  '</when>',
+  '<how>',
+  '目标、边界、相关路径、验收标准写进 `prompt`——它不知道你刚读到了什么，写不进去就先别派。写代码的活 `cwd` 写到具体目录，一次只派一个。',
+  '派完用 `subagent_wait` 等；不要 sleep 忙等，也不要反复 `subagent_inspect` 刷进度——它跑完、卡住都会自己回到这条对话。',
+  '结果拿回来先自己复核（它到底改了什么、测试真的跑过没有、结论和证据对不对得上），再决定报不报给用户；不要把它的自述当成事实转述。',
+  '</how>',
+].join('\n');
 
 /** 分钟 → 毫秒，容错：设置项里填了空、填了 0 或负数都按「不启用」处理。 */
 function minutesToMs(value: unknown, fallbackMinutes: number): number {
@@ -77,12 +71,11 @@ function shouldNotify(event: SubagentEvent): boolean {
 const plugin: MicaPlugin = {
   id: 'subagent',
   name: 'Subagent',
-  version: '3.0.0',
+  version: '3.1.0',
   priority: 205,
   required: false,
   setup(ctx: PluginContext) {
     if (!ctx.tools) throw new Error('subagent requires ctx.tools');
-    if (!ctx.skills) throw new Error('subagent requires ctx.skills');
     if (!ctx.session) throw new Error('subagent requires ctx.session');
 
     const describe = ctx.session.describe();
@@ -92,45 +85,12 @@ const plugin: MicaPlugin = {
     // 再派子会话，应该跟的是切完的那个。
     const currentRole = () => ctx.session?.describe()?.role;
 
-    const runtimeDir = resolveRuntimeDir(ctx.paths?.config);
-    const skillContent = SKILL.content;
-    try {
-      const result = materializeSkill(runtimeDir, skillContent);
-      ctx.logger.info('subagent:skill-ready', { runtimeDir, result });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      ctx.logger.error('subagent:skill-write-failed', { error: message });
-      ctx.health.report({
-        level: 'error',
-        message: `skill 落盘失败：${message}`,
-        hint: `检查 ${runtimeDir} 是否可写。`,
-      });
-      return;
-    }
-
-    const registration = ctx.skills.register({
-      name: SKILL.name || SKILL_NAME,
-      description: SKILL.description || SKILL_NAME,
-      whenToUse: SKILL.whenToUse,
-      argumentHint: SKILL.argumentHint,
-      content: skillContent,
-      baseDir: runtimeDir,
-    });
-
-    if (registration.skipped.length) {
-      // 磁盘上有同名 skill 时优先用磁盘那份。工具仍然注册（它们是产品能力），
-      // 但要让用户知道模型读到的手册不是随包这份。
-      const names = registration.skipped.map((entry) => entry.name).join('、');
-      ctx.logger.warn('subagent:skill-shadowed', { names });
-      ctx.health.report({
-        level: 'warn',
-        message: `内置 skill 被磁盘上的同名 skill 覆盖（${names}）`,
-        hint: '删掉 $MICA_HOME/skills 下的同名目录后重开会话，才会用内置这份。',
-      });
-    }
-
-    // 插件设置：两项阈值都从设置里读，改完立刻生效（不走重启）。
-    const readSettings = () => (ctx.settings?.get?.() ?? {}) as Record<string, unknown>;
+    // 插件设置：阈值与默认模型都从设置里读，改完立刻生效（不走重启）。
+    //
+    // 读的是「本会话生效的那一份」(`sessionSettings`)：`defaultModel` 标了 `perSession`，
+    // 用户可以在某条会话里单独指定子会话用哪个模型，其余项没标、两层值永远相等。
+    const readSettings = (owner?: unknown) =>
+      (ctx.sessionSettings?.get(owner) ?? ctx.settings?.get?.() ?? {}) as Record<string, unknown>;
     // 自动唤醒：默认开。关掉它，事件仍然会进下一轮的 prompt 段落，只是父会话空闲时
     // 不会自己起来处理——用户得自己回来问一句。
     const wakeEnabled = () => readSettings().wake !== 'false';
@@ -150,6 +110,11 @@ const plugin: MicaPlugin = {
           stallMs: minutesToMs(values.stallMinutes, 5),
           recycleMs: minutesToMs(values.recycleMinutes, 0),
         };
+      },
+      // 派生时（每次）重新读：设置页改完，下一个子会话就用新模型。
+      defaultModel: () => {
+        const value = readSettings().defaultModel;
+        return typeof value === 'string' ? value : undefined;
       },
       onEvent: (event) => {
         // 自动唤醒与「用户可见的提醒」是两件事：notify 关掉只少一条 notice，
@@ -236,6 +201,14 @@ const plugin: MicaPlugin = {
       ctx.tools.register(new SubagentWaitTool(registry), options),
       ctx.tools.register(new SubagentStopTool(registry), options),
     ];
+    // 固定的一段「什么活值得派」：工具描述讲怎么调，这里讲该不该派、派之前交代什么、
+    // 结果谁来复核。内容不变，用户可以在提示词控制里逐段关掉或改写。
+    const usage = ctx.prompt?.section({
+      id: 'subagent-usage',
+      label: '子会话派活指引',
+      order: 80,
+      render: () => DELEGATION_PROMPT,
+    });
     // 推送：子会话自己发生的事（跑完、退出、卡住）下一轮直接出现在 prompt 里。
     //
     // 放在其他插件段落之后（base prompt 的末尾），没有事件时渲染空串——整段消失，
@@ -261,6 +234,7 @@ const plugin: MicaPlugin = {
       turnBefore?.dispose();
       turnAfter?.dispose();
       for (const tool of tools) tool.dispose();
+      usage?.dispose();
       section?.dispose();
       guard?.dispose();
       panel?.dispose();
@@ -275,13 +249,11 @@ const plugin: MicaPlugin = {
       await registry.closeAll(3_000);
     });
 
-    if (!registration.skipped.length) {
-      ctx.health.report({
-        level: 'ok',
-        message: '可以派生并观测子会话（跑完/卡住会自动报到，不设迭代、token、并发与嵌套上限）',
-        hint: '用法见 skill「subagent」；子会话会挂在当前会话下面出现在侧栏，桌面端右侧面板可直接打断或收掉。',
-      });
-    }
+    ctx.health.report({
+      level: 'ok',
+      message: '可以派生并观测子会话（跑完/卡住会自动报到，不设迭代、token、并发与嵌套上限）',
+      hint: '派活指引与子会话动态会进提示词；子会话挂在当前会话下面出现在侧栏，桌面端右侧面板可直接打断或收掉。',
+    });
   },
 };
 

@@ -102,7 +102,9 @@ export class SubagentDriveTool extends MicaTool {
           },
           model: {
             type: 'string',
-            description: '模型 id（provider/model），默认沿用父会话；不确定就省略，别猜模型名（猜错第一轮就 400）。接管时忽略。',
+            description:
+              '模型 id（provider/model）。省略时用插件设置里的「子会话默认模型」，还没配就跟当前会话同一个模型；' +
+              '不确定就省略，别猜模型名（猜错第一轮就 400）。接管时忽略。',
           },
           effort: { type: 'string', description: '推理档位，取该模型声明的档位名；不确定就省略。接管时忽略。' },
         },
@@ -143,6 +145,7 @@ export class SubagentDriveTool extends MicaTool {
       `子会话已启动：${entry.id}`,
       `标题：${entry.title}`,
       `目录：${entry.cwd}`,
+      ...(entry.model ? [`模型：${entry.model}`] : []),
       '',
       '第一句话已经投出去了，它正在跑。接下来：',
       '· `subagent_wait` 等它这一轮结束（推荐，别用 sleep 忙等）',

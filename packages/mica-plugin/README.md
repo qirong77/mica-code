@@ -83,14 +83,20 @@ lease 并应用配置后、保存用户输入前执行，可通过事件上的 `
   它自己的文件列表与 monaco 差异视图；不给 `base` 就按仓库主分支（`origin/HEAD` → `main` →
   `master` → 当前分支）解析，不给 `head` 取该目录当前检出的分支。两边都只从提交里读，
   不读工作区、不切分支、也不改会话目录）。建会话、发送时机、弹窗排版都属于页面，插件只声明意图。
-- 会话右键菜单：清单的 `desktop.sessionMenu` 声明菜单项（`label` + `action`，可选
+- 会话菜单：清单的 `desktop.sessionMenu` 声明菜单项（`label` + `action`，可选
   `icon` 按行指定图标名（取值见 `mica-config-ui/web/pluginIcons.tsx`，省略回落到插件图标）、
   `position: "top"` 摆到菜单最上面，省略则排在宿主自己的项之后、删除之前），插件用
-  `ctx.desktop.sessionMenu({ run })` 交出按 `action` 分派的处理器。菜单项走清单是因为右键要
-  立刻画出菜单（不能为它冷启动一个 app-server），处理器留在插件所在进程里；`run()` 回
-  `{ copyText?, message? }`，剪贴板由页面写。`PluginSessionMenu.ts` 里是类型、进程内登记表
-  （`PluginSessionMenuRegistry`）与入参/结果归一化。只在清单声明了菜单项时才提供这个入口。
-  同一份清单同时喂两个入口（侧栏会话行与对话区右键），插件侧只有一套处理器。
+  `ctx.sessionMenu.register({ run })` 交出按 `action` 分派的处理器（`requires: ["sessionMenu"]`）。
+  菜单项走清单是因为右键要立刻画出菜单（不能为它冷启动一个 app-server），处理器留在插件所在
+  进程里；`run()` 回 `{ outcome?, code?, copyText?, message? }`，`outcome`/`code` 是
+  `OperationOutcome`（与工具、面板动作同一套词表，远程客户端据此分派），`copyText` 由页面写
+  剪贴板。`PluginSessionMenu.ts` 里是类型、进程内登记表（`PluginSessionMenuRegistry`）与
+  入参/结果归一化。只在清单声明了菜单项时才提供这个入口。同一份清单同时喂两个入口（侧栏会话
+  行与对话区右键），插件侧只有一套处理器。
+  这一面与 `desktop` 分开：桌面端画在自己的会话右键里，远程会话宿主
+  （`mica app-server --session-menu-host`）把同一批动作转给控制端的菜单，两处都只要
+  「能注册并跑一次动作」。桌面端保留 `ctx.desktop.sessionMenu({ run })` 这个旧调用面，与
+  `ctx.sessionMenu` 指向同一张登记表，旧插件不必改。
 - 用户插件装载：`loadUserPlugins()` 扫描 `$MICA_HOME/plugins` 并注册进 manager。常驻宿主
   （TUI、`mica app-server`）都要做这一步，`mica exec` 不装用户插件。
 - 装配结论：纯函数 `createPluginStatus()` 从装配报告、文件加载记录、宿主身份和显式 `updatedAt` 生成快照，
@@ -301,7 +307,8 @@ context.onDispose(() => registration.dispose());
 清理的内容回 `reason: 'empty'`。两者都不是错误、不消耗次数。`mica exec` 不落盘、TUI 由
 `/compact` 负责，两边都不提供——插件应当把它当可选能力。
 
-会话右键菜单这类**一次点击**的入口，插件回一句 `message` 就够了；要留一条对话里的记录就用
+会话菜单这类**一次点击**的入口，插件回一句 `message` 就够了（要按结果分派就带上
+`outcome` / `code`）；要留一条对话里的记录就用
 `ctx.ui.notice(content, { command, replace: true })`——同一个 command 只保留最新一条（见
 `plugins/README.md` 的「notice 槽」）。
 
@@ -326,7 +333,7 @@ context.onDispose(() => registration.dispose());
 - 插件通过 context、hooks 和 services 与外部交互，避免直接耦合应用层单例。
 - 官方运行期插件位于 `packages/mica-builtin-commands/plugins` 与仓库根 `plugins/`，都不应反向导入 `src/**`。
 - 插件包格式见仓库根 `plugins/README.md`：一个插件是一个目录，入口 `default` 导出 `setup(ctx)`。
-- 生命周期中注册的资源需要可释放，避免长期运行中的泄漏。`ctx.actions.register()`、`ctx.desktop.panel()` 与 `ctx.desktop.sessionMenu()` 的登记由 manager 自动回收，正常卸载与启动失败都生效；其余资源用 `ctx.onDispose()` 登记清理。
+- 生命周期中注册的资源需要可释放，避免长期运行中的泄漏。`ctx.actions.register()`、`ctx.desktop.panel()`、`ctx.sessionMenu.register()` 与旧的 `ctx.desktop.sessionMenu()` 的登记由 manager 自动回收，正常卸载与启动失败都生效；其余资源用 `ctx.onDispose()` 登记清理。
 
 ## 目录说明
 
@@ -346,7 +353,7 @@ context.onDispose(() => registration.dispose());
 - `PluginDesktop.ts`：桌面宿主的能力面——检查项目录（`DESKTOP_CHECKS`）、运行条件声明与
   skill 注册的类型。新增一项检查 = 在这里登记 + 桌面端（`apps/desktop/src/main/system/`）实现探测器。
 - `PluginPanel.ts`：对话右侧面板的视图类型、`PluginPanelRegistry` 与视图/动作归一化。
-- `PluginSessionMenu.ts`：会话右键菜单动作的类型、`PluginSessionMenuRegistry` 与入参/结果归一化。
+- `PluginSessionMenu.ts`：会话菜单动作的类型（含 `ctx.sessionMenu.register()` 的注册口）、`PluginSessionMenuRegistry` 与入参/结果归一化。
 - `UserPlugins.ts`：`$MICA_HOME/plugins` 的装载。
 - `PluginStatus.ts`：`plugin-status.json` 的形状与写盘（全部插件的装配结论 + 写它的宿主）。
 - `PluginSubagents.ts`：委派子代理的能力面类型（类型声明、spawn 入参、任务快照、`PluginSubagentRegistry`），宿主实现机制、插件提供策略。

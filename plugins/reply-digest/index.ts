@@ -69,6 +69,9 @@ export default function setup(ctx: PluginContext): void {
 
       const info = session.describe(event.owner);
       if (!info) return;
+      // 子代理派生的会话自己跑自己的回合：那里的最终回复是给派发方看的中间产物，
+      // 用户不会在侧栏里逐条读，再生成一次摘要只会把子会话顶满。
+      if (info.parentSessionId) return;
       const alreadyHandled = handled.has(inputKey(info.id, event.input.id));
       if (event.outcome !== 'completed') {
         const previous = states.get(info.id);

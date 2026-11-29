@@ -653,7 +653,7 @@ function AskCountdown({ ask }) {
   )
 }
 
-export function AskDock({ ask, submitting, onSubmit, onCancel, onActivity }) {
+export function AskDock({ ask, submitting, onSubmit, onCancel, onActivity, visible = true }) {
   const [selected, setSelected] = useState([])
   const [custom, setCustom] = useState('')
   const typingTimerRef = useRef(null)
@@ -674,16 +674,16 @@ export function AskDock({ ask, submitting, onSubmit, onCancel, onActivity }) {
   const dismiss = ask?.display?.dismiss !== false
   // 关闭按钮的 title 写着「不用了（Esc）」：键盘用户按 Esc 就该和点它一样。
   useEffect(() => {
-    if (!ask || !dismiss) return undefined
+    if (!visible || !ask || !dismiss) return undefined
     const onKeyDown = (event) => {
-      if (event.key !== 'Escape') return
+      if (event.key !== 'Escape' || event.defaultPrevented) return
       if (submitting) return
       event.preventDefault()
       onCancel?.()
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [ask?.id, dismiss, submitting, onCancel])
+  }, [ask?.id, dismiss, submitting, onCancel, visible])
   if (!ask) return null
   const display = {
     icon: true,
@@ -7078,7 +7078,10 @@ export function ChatView({
     commitTaskRef.current = { id: commitId, noticeId, cwd, nodeId: nodeIdRef.current }
     setCommitRunning(true)
     window.mica.chat
-      .commit({ commitId, cwd, sessionId: nodeIdRef.current })
+      // `sessionId` 必须是真会话 id：宿主按它核归属（只读副本不能在本机 commit）。
+      // 以前这里塞的是页签 id，宿主既认不出会话也升不起那道守卫。`id` 仍带上，草稿页签
+      // 与老宿主都能按它反查自己那条 run。
+      .commit({ commitId, cwd, id: nodeIdRef.current, sessionId: sessionIdRef.current || null })
       .then((result) => {
         if (!result?.ok) {
           const error = result?.error || 'commit 任务启动失败'
@@ -7407,6 +7410,7 @@ export function ChatView({
     [revealPathInFinder, transcriptOpenFile]
   )
   // 悬浮 tip 的两个按钮：在相邻的两轮对话（用户消息）之间跳转，下方没有对话时回落到最新消息。
+  // 一步到位（instant）：跳转不做滚动动画，否则长会话里要滑好一阵才停住。
   const jumpConversation = useCallback((direction) => {
     const list = listRef.current
     if (!list) return
@@ -7416,13 +7420,13 @@ export function ChatView({
       stickToBottomRef.current = true
       setShowJump(false)
       scrollStateRef.current = { top: list.scrollHeight, stick: true }
-      list.scrollTo({ top: list.scrollHeight, behavior: 'smooth' })
+      list.scrollTo({ top: list.scrollHeight, behavior: 'instant' })
       return
     }
     // 回头看旧消息时不能再贴着底部，否则流式回答一到就把视野拽回末尾
     stickToBottomRef.current = false
     scrollStateRef.current = { top: target.top, stick: false }
-    list.scrollTo({ top: target.top, behavior: 'smooth' })
+    list.scrollTo({ top: target.top, behavior: 'instant' })
   }, [])
 
   // Composer input and task clocks don't change the transcript. Keep the element list as well
@@ -7565,6 +7569,7 @@ export function ChatView({
           />
           <AskDock
             ask={pendingAsk}
+            visible={visible}
             submitting={askSubmitting}
             onSubmit={submitAsk}
             onCancel={cancelAsk}
@@ -7601,7 +7606,19 @@ export function ChatView({
                   onSetTask: (task) =>
                     activeLoop && window.mica.loops.setTask(nodeId, task).catch(() => {}),
                   onPause: () => window.mica.loops.setStatus(nodeId, 'paused').catch(() => {}),
-                  onResume: () => window.mica.loops.setStatus(nodeId, 'active').catch(() => {}),
+                  // 恢复可能被宿主拒绝（例如这条是另一台电脑同步来的只读副本）：结果要说出来，
+                  // 否则只是点了一下没反应。
+                  onResume: () =>
+                    window.mica.loops
+                      .setStatus(nodeId, 'active')
+                      .then((result) => {
+                        if (result?.ok === false) {
+                          appendNotice(`恢复定时任务失败：${result.error || '未知错误'}`, 'error')
+                        }
+                      })
+                      .catch((error) =>
+                        appendNotice(`恢复定时任务失败：${error?.message || error}`, 'error')
+                      ),
                   onFireNow: () => window.mica.loops.fireNow(nodeId).catch(() => {}),
                   onStop: () => window.mica.loops.stop(nodeId).catch(() => {})
                 }}

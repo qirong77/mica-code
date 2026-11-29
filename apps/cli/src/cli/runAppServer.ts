@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import setupModelEffortContext from '@packages/mica-builtin-commands/startup/model-effort-context/index.js';
-import { micaConfig } from '@packages/mica-config/index.js';
+import { ensureMachineIdentity, micaConfig } from '@packages/mica-config/index.js';
 import { VERSION_LABEL, resolveMicaHome } from '@packages/mica-config/brand.js';
 import { SLOW_MS } from '@packages/mica-diagnostics/index.js';
 import { micaMcp } from '@packages/mica-mcp/index.js';
@@ -110,6 +110,20 @@ export type AppServerOptions = {
   strictMcpConfig?: boolean;
   mcpInitTimeoutMs?: number;
   thinking?: boolean;
+  /** The attached client handles the ask notification and answer RPC. */
+  askHost?: boolean;
+  /**
+   * The attached client renders session menus and forwards one action back
+   * (`--session-menu-host`).
+   *
+   * Only opens the session-menu surface: plugins may register a handler and the
+   * protocol forwards `pluginId + action`, but this does not make the process a
+   * desktop host (no `desktop` identity, panels or desktop entries). Unlike
+   * `--ask-host` it also has to name the thread: a remote client may drive more
+   * than one session over its lifetime, so `mica/sessionMenu/run` must carry the
+   * `threadId` it means and it has to be the one this process serves.
+   */
+  sessionMenuHost?: boolean;
 };
 
 /**
@@ -189,6 +203,7 @@ export async function runAppServer(options: AppServerOptions): Promise<void> {
     try {
       process.chdir(resolve(options.cwd));
     } catch (error) {
+      if (options.sessionMenuHost) throw error;
       // A stale/deleted --dir must not kill the whole host: surface the real
       // reason and keep serving from the current directory.
       const message = error instanceof Error ? error.message : String(error);
@@ -211,6 +226,13 @@ export async function runAppServer(options: AppServerOptions): Promise<void> {
   let mcpInitPromise: Promise<unknown> | null = null;
   let sessionId = '';
   let currentTurnId: string | null = null;
+  /**
+   * 客户端能在别处画会话菜单并转发动作（`--session-menu-host`，远程会话宿主用）。
+   *
+   * 与 `MICA_PLUGIN_DESKTOP_HOST` 无关：它只开出 `ctx.sessionMenu`，请求处理器据此
+   * 要求菜单动作带上 `threadId`（同一个客户端手里可能有好几条会话）。
+   */
+  const sessionMenuHost = options.sessionMenuHost === true;
   let diagnostics: DiagnosticsHandle | null = null;
   let taskSnapshotTimer: NodeJS.Timeout | null = null;
   // Assigned inside the try block once the host state exists; the request
@@ -284,6 +306,9 @@ export async function runAppServer(options: AppServerOptions): Promise<void> {
     agent = new AgentRuntime(runtimeOverride, hooks);
     sessionController = new SessionController({
       agent,
+      ...(sessionMenuHost && options.cwd ? {
+        boundWorkspace: { cwd: process.cwd(), machineId: ensureMachineIdentity().id },
+      } : {}),
       config: { apply() {} },
       ui: {
         restore() {
@@ -467,17 +492,16 @@ export async function runAppServer(options: AppServerOptions): Promise<void> {
       markWaiting: (summary) => sessionController!.setAwaitingInput(summary),
       threadId: () => sessionId || null,
     });
-    // 只有桌面端的页面会回 `mica/ask/answer`（见 apps/desktop/src/host/chat.js）：侧车、
-    // Multica 这类客户端没有可点的地方，把 ask 能力给出去只会让 `ask_user` 挂满 15 分钟，
-    // 还顺手把会话标成「等你选」。没有这一面时 ask 插件按 requires 整块跳过。
+    // A command-line capability applies to this connection. Child app-servers require their own client.
     const desktopHost = process.env.MICA_PLUGIN_DESKTOP_HOST === '1';
+    const askHost = desktopHost || options.askHost === true;
     pluginHost = createHeadlessPluginHost({
       runtimeOverride,
       hooks,
       agent,
       sessionController,
       subagentTasks,
-      asks: desktopHost ? pluginAsks : undefined,
+      asks: askHost ? pluginAsks : undefined,
       onNotice: (notice, noticeOptions) => {
         writeNotification(MICA_SESSION_NOTIFICATIONS.noticeUpdated, {
           threadId: sessionController!.getCurrentSessionId(),
@@ -489,6 +513,9 @@ export async function runAppServer(options: AppServerOptions): Promise<void> {
       // 桌面端的运行时 spawn 这个进程时会带上标记（见 apps/desktop/src/host/chat.js）。
       // 插件据此决定自己要不要提供只有桌面页面能兑现的能力。
       desktopHost,
+      // 会话菜单的另一半宿主：远程会话宿主能画菜单、能转发动作，但不是桌面端。桌面宿主
+      // 天然也有这一面（同一张登记表，旧插件仍走 `ctx.desktop.sessionMenu()`）。
+      sessionMenuHost,
       // 桌面端常驻宿主：装上 `$MICA_HOME/plugins` 里的用户插件（面板、桌面入口都靠它）。
       loadUserPlugins: true,
       isBusy: () => executor!.isBusy,
@@ -661,6 +688,7 @@ export async function runAppServer(options: AppServerOptions): Promise<void> {
               plugins: pluginHost?.plugins,
               panels: pluginHost?.panels,
               sessionMenus: pluginHost?.sessionMenus,
+              sessionMenuHost,
               asks: pluginHost?.asks ?? undefined,
               events: pluginHost?.events,
               configDir: resolveMicaHome(),
@@ -736,6 +764,13 @@ type HostContext = {
    * 结果里的剪贴板内容交回页面去写。
    */
   sessionMenus?: import('@packages/mica-plugin/index.js').PluginSessionMenuRegistry;
+  /**
+   * 这个宿主是不是「能在别处画会话菜单」的宿主（`--session-menu-host`）。
+   *
+   * 只用来收紧协议：这类宿主一次服务一条会话，但客户端手里可能同时有几条，所以菜单
+   * 动作必须指名 `threadId`；桌面端不带（侧栏右键时常还没绑到页签上）。
+   */
+  sessionMenuHost?: boolean;
   /**
    * 插件的一次提问（`ctx.ask`）在这里等着被回答。
    *
@@ -1839,12 +1874,29 @@ async function handleCodexRequest(
         ctx.writeResponse({ ok: false, error: '插件菜单动作不可用（插件未加载或未声明菜单项）' });
         return;
       }
+      // 带 `threadId` 的调用指名要动哪条会话（远程客户端手里可能同时有几条）；不带就是
+      // 「这个宿主正在服务的那条」，桌面端页面一直是这样。
+      const threadId = paramString(params, 'threadId');
       const input = micaPlugin.normalizePluginSessionMenuInput({
         action: params.action,
-        sessionId: ctx.sessionId ?? '',
+        sessionId: threadId ?? ctx.sessionId ?? '',
       });
       if (!input) {
         ctx.writeResponse({ ok: false, error: '动作缺少 id' });
+        return;
+      }
+      const declaredActions = ctx.plugins
+        ?.list()
+        .find((entry) => entry.id === pluginId)?.manifest?.desktopSessionMenu.map((item) => item.action);
+      const rejection = sessionMenuRequestError({
+        action: input.action,
+        ...(threadId ? { threadId } : {}),
+        sessionId: ctx.sessionId ?? '',
+        requireThreadId: ctx.sessionMenuHost === true,
+        ...(declaredActions ? { declaredActions } : {}),
+      });
+      if (rejection) {
+        ctx.writeResponse({ ok: false, pluginId, error: rejection });
         return;
       }
       let outcome: unknown;
@@ -1869,6 +1921,41 @@ async function handleCodexRequest(
       ctx.writeError(CODEX_ERROR_METHOD_NOT_FOUND, `Method not found: ${method}`);
       return;
   }
+}
+
+/**
+ * 一次会话菜单动作能不能打到插件上：会话对不对、动作清单里有没有。
+ *
+ * 两条规则都与具体插件无关，所以不写在插件里，也不靠「调用方记得传对」：
+ *
+ * - **会话**：带了 `threadId` 就必须是宿主正在服务的那条。远程宿主（`--session-menu-host`）
+ *   还必须带——同一个客户端手里可能有好几条会话，不指名就可能压错一条；桌面端不带
+ *   （侧栏右键时会话可能还没绑到页签上），带了同样要对得上。
+ * - **动作**：清单 `desktop.sessionMenu` 是唯一白名单。清单是「有哪些项」的事实来源，
+ *   客户端只能点出其中一项；没声明的 action 一律不转发给插件（它本来也没有入口）。
+ *
+ * 返回错误正文，`null` 表示可以执行。规则本身是纯函数，单测直接对着它跑。
+ */
+export function sessionMenuRequestError(input: {
+  action: string;
+  threadId?: string;
+  /** 这个宿主正在服务的会话 id（还没有会话时为空串）。 */
+  sessionId: string;
+  /** 远程会话宿主：`threadId` 必填。 */
+  requireThreadId: boolean;
+  /** 清单声明过的动作；没有清单（内置插件、旧用户插件）时不传，表示不额外限制。 */
+  declaredActions?: readonly string[];
+}): string | null {
+  if (input.threadId && input.threadId !== input.sessionId) {
+    return `会话不匹配：这个宿主正在服务 \`${input.sessionId}\`，请求的是 \`${input.threadId}\``;
+  }
+  if (!input.threadId && input.requireThreadId) {
+    return '会话菜单动作要带 threadId：这个宿主可能同时服务多条会话';
+  }
+  if (input.declaredActions && !input.declaredActions.includes(input.action)) {
+    return `插件清单没有声明这个会话菜单动作：${input.action}`;
+  }
+  return null;
 }
 
 /**

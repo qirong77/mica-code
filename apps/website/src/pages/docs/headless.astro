@@ -205,6 +205,19 @@ const steerRequest = `{"id":4,"method":"turn/steer","params":{"expectedTurnId":"
   <h2>持续会话：app-server</h2>
   <CodeBlock code={'mica app-server --dir ./your-project --thinking'} lang="bash" />
   <p>
+    客户端支持交互式提问时，可以在启动 app-server 时传入 <code>--ask-host</code>。
+    收到 <code>mica/ask/updated</code> 后展示问题，将选择或自由输入连同原 <code>askId</code>
+    通过 <code>mica/ask/answer</code> 发回。等待中的工具会在同一轮继续执行。
+  </p>
+  <p>
+    客户端要在自己的界面里画会话菜单（例如远程控制端的会话操作）时，可以再传入{' '}
+    <code>--session-menu-host</code>：插件因此能注册会话菜单动作，客户端用{' '}
+    <code>mica/sessionMenu/run</code> 发 <code>{'{ pluginId, action, threadId }'}</code> 触发一次。
+    它只多开这一面——不是桌面端，没有面板与桌面入口；<code>threadId</code> 必须带上，并且要是这个
+    宿主正在服务的那条会话。结果里的 <code>outcome</code> / <code>code</code> 原样返回，
+    <code>busy</code>、<code>declined</code> 这类结论不必从提示文案里猜。
+  </p>
+  <p>
     为一个会话持有一个常驻进程，持续写入 stdin、逐行读取 stdout。请求带 <code>id</code>，响应以相同 ID 返回{' '}
     <code>result</code> 或 <code>error</code>；通知不带 ID。消息不需要 <code>jsonrpc</code> 字段。
   </p>

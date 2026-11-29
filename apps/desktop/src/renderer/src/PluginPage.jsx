@@ -1,11 +1,12 @@
 import { ArcoAction } from '@mica-config-ui/web'
-import { Suspense, useCallback, useMemo, useRef, useState } from 'react'
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { IconArrowLeft, IconCheck, IconCopy } from '@tabler/icons-react'
 import { pluginPagePath } from '@packages/mica-web-shared/index.js'
 import { createPluginHostApi } from './plugin-host'
 import { useIsMobile } from './hooks'
 import { notify } from './notify'
 import { lazyView } from './lazy-view'
+import { PluginAskDock } from './PluginUiViews'
 import { PluginSurface } from './PluginSurface'
 
 // 插件只依赖宿主组件能力，不直接 import ChatView 或另造对话渲染器。
@@ -14,6 +15,8 @@ const PageMarkdown = lazyView(() => import('./ChatView'), 'Markdown')
 // 不嵌入对话的插件页不应为 Conversation 把 ChatView 相关代码带进首屏。
 // 只有插件实际渲染 api.ui.Conversation 时，外层 PluginPage 的 Suspense 才会触发这次加载。
 const LazyPluginConversation = lazyView(() => import('./PluginConversation'), 'PluginConversation')
+// 选择题卡片与浮窗共用同一份（`PluginUiViews`）：远程那一侧抛回来的题与本机工具抛出的
+// 是同一道题，选项、自由输入、倒计时与关闭都必须一样，不能另画一套。
 
 function createLazyPluginConversation(api, callbacks = {}) {
   function Conversation(props) {
@@ -57,6 +60,7 @@ export function PluginPage({
   onCreateSession,
   conversationCallbacks = EMPTY_CALLBACKS,
   onSessionBound,
+  onPin,
   standalone = false
 }) {
   const isMobile = useIsMobile()
@@ -64,7 +68,22 @@ export function PluginPage({
   const beforeClose = useMemo(() => new Set(), [entry.id])
   const closing = useRef(false)
   // 当前地址的查询参数：初值来自浏览器地址（深链），之后由插件通过 `api.page.setSearch` 改写。
-  const [search, setSearch] = useState(() => (standalone ? window.location.search : ''))
+  // 从应用里打开时，入口可以带一份初始参数（`api.openPage({ search })`）：宿主要按 id
+  // 打开页面的同时把「开在哪一块」带进来，插件因此不必先落到默认页再自己跳一次。
+  const initialSearch = useMemo(() => {
+    if (standalone) return window.location.search
+    const raw = entry.search
+    if (typeof raw === 'string') return raw ? (raw.startsWith('?') ? raw : `?${raw}`) : ''
+    if (!raw || typeof raw !== 'object') return ''
+    const params = new URLSearchParams()
+    for (const [key, value] of Object.entries(raw)) {
+      const text = value == null ? '' : String(value)
+      if (key && text) params.set(key, text)
+    }
+    const query = params.toString()
+    return query ? `?${query}` : ''
+  }, [entry.search, standalone])
+  const [search, setSearch] = useState(initialSearch)
   const searchRef = useRef(search)
   searchRef.current = search
   const pagePath = pluginPagePath(entry.id, entry.page.route)
@@ -86,6 +105,8 @@ export function PluginPage({
       }
       const next = params.toString() ? `?${params.toString()}` : ''
       setSearch(next)
+      // 独立页本来就在这个地址上；被「钉住」的应用内页面（`api.page.pin()`）也一样，
+      // 下面那个 effect 会把窗口地址跟着改过去。
       if (standalone) {
         try {
           window.history.replaceState(null, '', `${pagePath}${next}`)
@@ -96,6 +117,27 @@ export function PluginPage({
     },
     [pagePath, standalone]
   )
+
+  /*
+   * 「把这个页面钉在窗口地址上」。
+   *
+   * 应用里点开插件页时窗口地址仍是 `/`，刷新就会掉回本地对话——对一条远程会话来说那
+   * 等于人还在开会、窗口自己走开了。插件说「这一块值得刷新后还在这里」之后，宿主把
+   * 当前窗口的地址换成这个页面的真地址（`replaceState`，不重载），此后页面内每次
+   * `setSearch` 都跟着改；刷新由运行时按路径挂独立页（`PluginPageWindow`），显式
+   * 「回到本机」才回根地址（`close` → `onClose`，宿主把地址还原成 `/`）。
+   */
+  const pinned = useRef(false)
+  const pin = useCallback(() => {
+    if (standalone) return true
+    if (typeof onPin !== 'function') return false
+    pinned.current = true
+    return onPin(address) !== false
+  }, [address, onPin, standalone])
+  useEffect(() => {
+    if (standalone || !pinned.current) return
+    onPin?.(address)
+  }, [address, onPin, standalone])
 
   const hostApi = useMemo(
     () =>
@@ -146,12 +188,21 @@ export function PluginPage({
   const api = useMemo(
     () => ({
       ...hostApi,
-      ui: { Markdown: PluginMarkdown, Conversation },
+      ui: { Markdown: PluginMarkdown, Conversation, AskDock: PluginAskDock },
       page: {
         beforeClose(handler) {
           beforeClose.add(handler)
           return () => beforeClose.delete(handler)
         },
+        /** 从页面内部回到它盖住的那一层（对话），与左上角「返回对话」同一条路。 */
+        close() {
+          void close()
+        },
+        /**
+         * 把这个页面钉在窗口地址上（刷新后仍在这里）；宿主不支持时回 false。
+         * 独立页本来就是它自己的地址，直接回 true。
+         */
+        pin,
         /** 这个页面可被打开的完整地址；带 `values` 时按它拼查询参数。 */
         url(values) {
           const params = new URLSearchParams()
@@ -170,7 +221,7 @@ export function PluginPage({
         setSearch: setPageSearch
       }
     }),
-    [Conversation, hostApi, beforeClose, pagePath, setPageSearch]
+    [Conversation, hostApi, beforeClose, close, pagePath, pin, setPageSearch]
   )
   const Page = entry.module.Page ?? entry.module.default
 

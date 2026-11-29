@@ -5,14 +5,8 @@ import { registerChatHostIpc } from './chat-host-ipc.js'
 import { resolveMicaHome } from '@packages/mica-config/index.js'
 import { spawn } from 'child_process'
 import { randomUUID } from 'crypto'
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  writeFileSync
-} from 'fs'
-import { join } from 'path'
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'fs'
+import { join, resolve } from 'path'
 import { resolveMicaExecutable } from './mica-cli'
 import { logger } from './log'
 import { createSessionReader, filterCurrentThinking } from './session-reader'
@@ -47,7 +41,7 @@ import {
 import { resolveWarmAction } from './chat-warm'
 import { requestHostTask, settlePendingHostRequests } from './chat-host-requests'
 import { createPanelViewCache } from './chat-panel-cache'
-import { resolvePanelRunId } from './chat-panel-routing'
+import { resolvePanelRunId, resolveSessionMenuRunId } from './chat-panel-routing'
 import { createCompletedRunCache } from './chat-replay-cache'
 import { createSubagentDisplay } from './chat-subagent-display'
 import { unwrapHostResult } from './chat-capabilities'
@@ -55,6 +49,7 @@ import { appendInputHistory, readInputHistory } from './input-history'
 import { isValidSessionId } from './session-delete'
 import { renameSessionFile } from './session-rename'
 import { updateSessionCwdFile } from './session-cwd'
+import { currentMachineId, rejectForeignSession } from './session-origin'
 import { createTurnLeaseProbe } from './session-lease'
 import {
   micaHomeDir,
@@ -62,6 +57,7 @@ import {
   readDefaultMeta,
   readHistory,
   readMicaConfig,
+  readSessionCwd,
   readSessionMeta,
   sessionFile,
   sessionsDir
@@ -141,6 +137,14 @@ let notifyServer = null
 /** 这个 run 属于哪个 session（还没绑定会话时是请求里带的那一个）。 */
 function runSessionId(run) {
   return run?.sessionId || run?.requestedSessionId || null
+}
+
+function rejectWrongChatSession(run, requested) {
+  const bound = runSessionId(run)
+  if (bound && requested && bound !== requested) {
+    return { ok: false, error: '当前页签与请求的会话不匹配，请重新打开这条对话。' }
+  }
+  return rejectForeignSession(requested || bound)
 }
 
 /**
@@ -333,6 +337,9 @@ function forkSession(sessionId) {
 
   const id = randomUUID()
   const fork = forkSessionSnapshot(source, id)
+  // fork 是本机新建的会话：源可能是只读副本，继承它的归属会让这条副本在本机永远起不了轮。
+  const machineId = currentMachineId()
+  if (machineId) fork.originMachineId = machineId
   const directory = sessionsDir()
   const file = join(directory, `${id}.json`)
   const temporary = `${file}.${process.pid}.tmp`
@@ -361,10 +368,100 @@ function postNotify(terminalId, type, extra = {}) {
     .finally(() => clearTimeout(timer))
 }
 
+/** 旧窗口的 commit 载荷没有会话字段：让它刷新，而不是猜它想提交哪条会话的仓库。 */
+const COMMIT_STALE_CLIENT_HINT =
+  '。这个窗口的提交入口拿不到会话归属，请刷新窗口或重新打开这条会话后再试。'
+
+/**
+ * commit 的目标校验：这一刀同时管三件事——收的是**本机这条会话**、页签与申报的会话是同一条、
+ * 提交的目录就是这条会话的工作目录。任何一条不成立都不起进程。
+ *
+ * 载荷契约（新页面）：`id` 是页签 id，`sessionId` 字段**必须存在**，草稿传 `null`。
+ * 旧窗口只有 `sessionId = 页签 id`、或者干脆没有这个字段——一律让它刷新：那条通路既核不出
+ * 归属，也分不清草稿与同步副本，不能靠猜。
+ *
+ * 返回 `{ sessionId, expectedCwd }` 或 `{ error }`。`sessionId` 为空表示草稿（没有会话可核），
+ * `expectedCwd` 是这条会话**已知**的工作目录（会话文件里的 cwd，其次活 run 的 cwd）。
+ *
+ * 导出是为了能在不起进程的前提下测这几条判定（`run` 用合成的宿主对象注入）。
+ */
+export function resolveCommitTarget(payload = {}, { run } = {}) {
+  const nodeId = typeof payload.id === 'string' ? payload.id.trim() : ''
+  if (!nodeId) return { error: `commit 请求缺少页签 id${COMMIT_STALE_CLIENT_HINT}` }
+  if (!Object.prototype.hasOwnProperty.call(payload, 'sessionId')) {
+    return { error: `commit 请求缺少会话字段${COMMIT_STALE_CLIENT_HINT}` }
+  }
+  const raw = payload.sessionId
+  if (raw !== null && typeof raw !== 'string') {
+    return { error: `commit 请求的会话 id 无效${COMMIT_STALE_CLIENT_HINT}` }
+  }
+  const claimed = raw ? raw.trim() : ''
+  if (raw !== null && !isValidSessionId(claimed)) {
+    return { error: `commit 请求的会话 id 无效${COMMIT_STALE_CLIENT_HINT}` }
+  }
+
+  const liveRun = run === undefined ? runs.get(nodeId) : run
+  const live = runSessionId(liveRun) || ''
+  // 页签里的宿主服务的是另一条会话（换了会话、或者页面记错了）：动作和归属都会落到错的
+  // 那条上，宁可拒绝。两者都指向同一条时才算「对得上」。
+  if (claimed && live && claimed !== live) {
+    return {
+      error:
+        '这个页签的宿主正在服务另一条会话，不能按页面上申报的会话提交。' +
+        '请刷新窗口或重新打开这条会话后再试。'
+    }
+  }
+  const sessionId = claimed || live
+  if (!sessionId) {
+    return { sessionId: '', ...(liveRun?.cwd ? { expectedCwd: liveRun.cwd } : {}) }
+  }
+  const file = sessionFile(sessionId)
+  const stored = Boolean(file) && existsSync(file)
+  // 非空 sessionId 必须真有存档，或者正是活 run 服务的那条（刚绑定、还没落盘）。
+  if (!stored && live !== sessionId) {
+    return {
+      error:
+        '这条会话在本机找不到存档（可能刚被移走或还没保存），不能按它提交。' +
+        '请刷新窗口或重新打开这条会话后再试。'
+    }
+  }
+  const expectedCwd = (stored ? readSessionCwd(sessionId) : null) || liveRun?.cwd
+  if (!expectedCwd) return { error: '无法确认会话的工作目录，请重新打开会话后再提交。' }
+  return { sessionId, expectedCwd }
+}
+
+/** 两个路径是否指向同一个目录（符号链接与 `..` 都算同一处）。拿不到的返回 true。 */
+function isSameDirectory(a, b) {
+  if (!a || !b) return true
+  const real = (value) => {
+    try {
+      return realpathSync(value)
+    } catch {
+      return resolve(value)
+    }
+  }
+  return real(a) === real(b)
+}
+
 function startCommitRun(sender, commitId, payload) {
   const cwd = typeof payload.cwd === 'string' && payload.cwd.trim() ? payload.cwd.trim() : ''
   if (!cwd) return { ok: false, error: '缺少工作目录' }
   if (commitRuns.has(commitId)) return { ok: false, error: 'commit 任务已存在' }
+  const target = resolveCommitTarget(payload)
+  if (target.error) return { ok: false, error: target.error }
+  // commit 只动**本机** `cwd` 那个仓库。会话是同步来的只读副本时，cwd 指的是另一台电脑
+  // 上的目录：在这里跑等于把本机同名路径的仓库当成那份工作提交并推送出去。
+  const sessionId = target.sessionId || ''
+  const foreign = rejectForeignSession(sessionId)
+  if (foreign) return foreign
+  // 菜单可能是几分钟前开的（页签在这期间换了会话、会话换了目录）：真正的 cwd 与请求的
+  // 不一致时，提交的会是另一个仓库。两边都拿得到就要求是同一个真实目录。
+  if (!isSameDirectory(target.expectedCwd, cwd)) {
+    return {
+      ok: false,
+      error: `这次提交指向 ${cwd}，但这条会话的工作目录是 ${target.expectedCwd}。请刷新窗口或重新打开菜单后再试。`
+    }
+  }
 
   const mica = resolveMicaExecutable()
   if (!mica) return { ok: false, error: '未找到 mica CLI，请先安装并确保 ~/.local/bin/mica 可用' }
@@ -379,10 +476,7 @@ function startCommitRun(sender, commitId, payload) {
       ['commit', '--format', 'json', '--dir', cwd],
       {
         cwd,
-        env: buildSpawnEnv(
-          process.env,
-          isValidSessionId(payload.sessionId) ? payload.sessionId : null
-        ),
+        env: buildSpawnEnv(process.env, sessionId || null),
         stdio: ['ignore', 'pipe', 'pipe']
       }
     )
@@ -462,10 +556,13 @@ function parseCommitResult(buffer) {
 }
 
 function startRun(sender, id, payload) {
+  // 只读副本不能在这里起一轮：本机没有那段历史的上下文，跑起来只会两边各存一份。
+  const existing = runs.get(id)
+  const foreign = rejectWrongChatSession(existing, payload?.sessionId)
+  if (foreign) return foreign
   const prompt = String(payload.prompt || '').trim()
   if (!prompt) return { ok: false, error: '消息内容为空' }
 
-  const existing = runs.get(id)
   if (existing?.child) {
     const requestedRole = typeof payload.role === 'string' && payload.role.trim() ? payload.role.trim() : 'default'
     // MCP 配置在宿主启动时生成。角色切换如果发生在空闲宿主上，先重启这一条宿主，
@@ -742,6 +839,8 @@ function editRunMessage(sender, id, payload = {}) {
   if (!prompt || !text) return Promise.resolve({ ok: false, error: '编辑内容为空' })
 
   const existingRun = runs.get(id)
+  const foreign = rejectWrongChatSession(existingRun, payload.sessionId)
+  if (foreign) return Promise.resolve(foreign)
   // 会话在别处跑着时不能编辑：截断历史会立刻落盘，而那一轮的持有者还在写同一个
   // session 文件。与 startRun 同一个判定，理由相同。
   const unavailable = sessionBusyElsewhere(
@@ -832,6 +931,9 @@ function spawnChatHost(id, sender, payload) {
     typeof payload.sessionId === 'string' && payload.sessionId.trim()
       ? payload.sessionId.trim()
       : ''
+  // 为会话起 app-server 的唯一入口：上面几处已各守一道，这里兜底，漏一处也拦得住。
+  const foreign = rejectForeignSession(sessionId)
+  if (foreign) return { ok: false, error: foreign.error }
   const cwd = typeof payload.cwd === 'string' && payload.cwd.trim() ? payload.cwd.trim() : ''
   const model =
     typeof payload.model === 'string' && payload.model.trim() ? payload.model.trim() : ''
@@ -895,6 +997,8 @@ function spawnChatHost(id, sender, payload) {
     sender: null,
     buffer: '',
     stderr: '',
+    // 这个宿主启动时的工作目录：会话动作（commit）据此核对请求的目录是不是同一个仓库。
+    cwd: cwd || null,
     sessionId: null,
     requestedSessionId: sessionId || null,
     role: role || 'default',
@@ -1700,6 +1804,9 @@ export function registerChatIpc() {
 
   function startResidentHost(id, event, { sessionId, cwd, role }) {
     const target = typeof sessionId === 'string' ? sessionId.trim() : ''
+    // 运行面板 / 插件会话菜单 / 预热：只读副本在本机没有可接管的宿主，起一个等于把它变成可写副本。
+    const foreign = rejectForeignSession(target)
+    if (foreign) return { error: foreign.error }
     const unavailable = sessionBusyElsewhere(target)
     if (unavailable) return { error: unavailable }
     const spawned = spawnChatHost(id, event.sender, { sessionId: target, cwd, role })
@@ -1715,6 +1822,8 @@ export function registerChatIpc() {
   function ensureCapabilityRun(id, event, { sessionId, cwd, role } = {}) {
     const run = runs.get(id)
     if (run?.child?.stdin?.writable) {
+      const rejection = rejectWrongChatSession(run, sessionId)
+      if (rejection) return { error: rejection.error }
       run.sender = event.sender
       const requestedRole = typeof role === 'string' && role.trim() ? role.trim() : 'default'
       if (run.running || run.role === requestedRole) return { run }
@@ -1837,8 +1946,20 @@ export function registerChatIpc() {
     const sessionId = typeof payload?.sessionId === 'string' ? payload.sessionId.trim() : ''
     // 侧栏右键不带 chat id：这条会话可能开在某个页签里（用它已有的常驻 host，插件状态
     // 就是内存里那份），也可能根本没打开过（按需起一个，从会话文件 resume）。
+    //
+    // 但「开在页签里」不等于「那个页签的宿主服务的就是它」：同一个目录里可以同时开着两条
+    // 真会话，页面传来的页签 id 属于另一条时借它的宿主压，压掉的是用户没点的那条。所以
+    // 先找**服务这条会话**的活 run；页签那条对不上就不借，另起一个（`session-menu:<id>`）。
+    const liveForSession = sessionId ? liveRunIdForSession(sessionId) : ''
+    const requestedRun = requested ? runs.get(requested) : null
     const id =
-      requested || liveRunIdForSession(sessionId) || `session-menu:${sessionId || randomUUID()}`
+      resolveSessionMenuRunId({
+        requested,
+        sessionId,
+        liveForSession,
+        hasRequestedRun: Boolean(requestedRun),
+        requestedRunSession: requestedRun ? runSessionId(requestedRun) : null
+      }) || `session-menu:${sessionId || randomUUID()}`
     const ensured = ensureCapabilityRun(id, event, {
       sessionId: payload?.sessionId,
       cwd: payload?.cwd
@@ -1847,7 +1968,12 @@ export function registerChatIpc() {
     const result = await hostTaskRequest(
       ensured.run,
       'mica/sessionMenu/run',
-      { pluginId, action },
+      {
+        pluginId,
+        action,
+        // 带上这个进程该服务的那条会话：app-server 自己也会核一遍，压错一条不可逆。
+        ...(sessionId ? { threadId: sessionId } : {})
+      },
       { timeoutMs: HOST_SESSION_MENU_TIMEOUT_MS }
     ).then(unwrapHostResult)
     return result
@@ -1888,6 +2014,10 @@ export function registerChatIpc() {
       }
     }
     if (!isValidSessionId(target)) return { ok: false, error: '会话标题无效' }
+    // 重命名会改写这份会话文件；同步把它当成一次本地修改推回原机器，那边会连这份副本
+    // 的内容一起被换掉。只读副本不改名——要留一份自己的，用 Fork。
+    const foreign = rejectForeignSession(target)
+    if (foreign) return foreign
     const liveRun = liveRunForSession(target)
     if (liveRun) {
       liveRun.sender = event.sender
@@ -2114,6 +2244,9 @@ export function registerChatIpc() {
 
   ipcMain.handle('chat:compact', async (_event, { sessionId, mode } = {}) => {
     if (!sessionId || typeof sessionId !== 'string') return { ok: false, error: 'sessionId 缺失' }
+    // 压缩会起进程并按本机看到的对话重写这份文件，等于把别人的历史改成本机版本。
+    const foreign = rejectForeignSession(sessionId)
+    if (foreign) return foreign
     const resolvedMode = mode === 'local' ? 'local' : 'model'
     const started = Date.now()
     const result = await runCompactSession(sessionId, resolvedMode)
@@ -2151,12 +2284,19 @@ export function registerChatIpc() {
     const nodeId = typeof id === 'string' ? id.trim() : ''
     if (!target && !nodeId) return { ok: false, error: '会话缺失，无法切换目录' }
     if (target && !isValidSessionId(target)) return { ok: false, error: '会话 id 无效' }
+    // 换目录会改写这份文件并把新 cwd 推回原机器，是最直接的「接管」。
+    const foreign = rejectForeignSession(target)
+    if (foreign) return foreign
 
     // 这条会话开在某个页签里：它的宿主同时持有快照与进程 cwd，交给它去做。
     const run = (nodeId && runs.get(nodeId)) || liveRunForSession(target)
     if (run?.child?.stdin?.writable) {
+      const rejection = rejectWrongChatSession(run, target)
+      if (rejection) return rejection
       run.sender = event.sender
-      return unwrapHostResult(await hostTaskRequest(run, 'mica/session/cwd', { cwd: dir }))
+      const result = unwrapHostResult(await hostTaskRequest(run, 'mica/session/cwd', { cwd: dir }))
+      if (result?.ok) run.cwd = result.cwd || dir
+      return result
     }
 
     // 还没落盘的草稿（新对话、没发过消息）：没有会话文件可改，下一轮 spawn 会按页面

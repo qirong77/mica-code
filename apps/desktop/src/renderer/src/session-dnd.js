@@ -46,10 +46,11 @@ function resolveGroupDrop({ drag, section, groupId, groups, position }) {
 
 /**
  * 一次 drop 该做什么：
+ * - 拖的是一条子会话 = 什么都不做：它在侧栏里的位置由父会话决定（行上 `draggable=false`），
+ *   被拖走就会把父子关系拆散、树跟着乱，所以这里连排序也不接；
  * - 跨分区（或跨分组）= 移动，目标分区由落点决定（Pinned / 某个分组 / Recent 三选一）；
  * - 拖的是分组 = 换父级（嵌套），见 resolveGroupDrop；
- * - 落到会话行中间那条带子 = 成为它的子会话（`parentSessionId`）；拖的是子会话时，
- *   落到别处 = 解除父子关系，见下面的 `kind: 'unnest'`；
+ * - 落到会话行中间那条带子 = 成为它的子会话（`parentSessionId`）；
  * - 同分区 = 手动重排（Recent 按时间排序，不参与）；
  * - 其余情况返回 null，表示这次 drop 不产生任何变更。
  *
@@ -69,23 +70,16 @@ export function resolveDrop({
 }) {
   if (!drag) return null
   if (drag.kind === 'group') return resolveGroupDrop({ drag, section, groupId, groups, position })
+  if (drag.parentSessionId) return null
   if (drag.id === targetId) return null
   // 落到会话行正中 = 拖进这个会话。草稿还没落盘，没有可以挂父级的会话文件。
   if (position === 'into') {
     if (drag.kind !== 'session') return null
-    if ((drag.parentSessionId ?? null) === targetId) return null
     if (descendantIds instanceof Set && descendantIds.has(targetId)) return null
     return { kind: 'nest', parentId: targetId }
   }
-  // 子会话在侧栏里的位置由父会话决定，所以它的每一次移动都先解除父子关系：
-  // 拖到别的分区 = 移出去，留在同分区 = 只把自己提到顶层。
-  const isChild = !!drag.parentSessionId
   const sameTarget = drag.section === section && (drag.groupId ?? null) === (groupId ?? null)
-  if (!sameTarget) {
-    const plan = { kind: 'move', target: { section, groupId } }
-    return isChild ? { ...plan, clearParent: true } : plan
-  }
-  if (isChild) return { kind: 'unnest' }
+  if (!sameTarget) return { kind: 'move', target: { section, groupId } }
   // Recent 按时间排，没有手动顺序可言；Pinned 与分组内则不看工作目录——
   // 侧栏是「我自己的清单」，跨目录的两个会话照样要能前后挪。
   if (drag.kind !== 'session' || section === 'recent') return null
@@ -119,7 +113,6 @@ export function sessionRowDropPosition({ ratio, drag, targetId, descendantIds, c
   const canNest =
     canNestInto &&
     drag?.kind === 'session' &&
-    (drag.parentSessionId ?? null) !== targetId &&
     !descendantIds?.has(targetId)
   return rowDropPosition({ ratio, canNest })
 }

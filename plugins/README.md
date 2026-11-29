@@ -11,6 +11,8 @@
 
 [Cloud Sync](cloud-sync/README.md) 在多台电脑之间同步会话与配置：每台机器把改过的内容加密后推到自己的同步服务，再拉回别的机器写下的部分。服务端只保存密文，账号由口令派生；冲突只按「最新的为准」——`updatedAt` 新的那份赢并回传，时间相同取服务端以免两台机器反复互相覆盖。会话带 `originMachineId` 记录创建机器，跨机器写回时原样保留。
 
+聊天输入框的「设备」入口可打开已配对机器上的工作区。模型与工具由工作区所属机器的 app-server 执行，控制端可回答问题和恢复会话。[远程工作区](cloud-sync/README.md#远程工作区)
+
 [Long Reply Digest](reply-digest/README.md) 在成功回合结束后识别过长的 Agent 回复，先展示运行中摘要卡，再调用模型并原位更新简短摘要；失败或取消会停止运行态，各轮摘要分别保留，短回复不会额外调用模型。
 
 [Mica Maccy](mica-maccy/README.md) 提供 macOS 本地剪贴板历史：⇧⌘C 或菜单栏图标唤出，搜索与预览文字、富文本、图片和文件引用，点一下复制、⌥ 点击回贴，固定与整理在右键菜单里，历史按 31 天自动过期。监听由桌面启动器独立承载，不依赖聊天会话；隐私过滤、存储与菜单栏行为都在插件内。
@@ -54,7 +56,7 @@ plugins/<id>/
 | `actions`         | 否   | 配置页上的按钮声明，见「配置页动作」一节；插件用 `ctx.actions.register()` 提供实现                                                                                         |
 | `llm`             | 否   | 需要自己调模型时声明一次，见「模型接口」一节；插件用 `ctx.llm` 读取与请求                                                                                                  |
 | `requires`        | 否   | 依赖的宿主能力，缺一个就整插件跳过，见下节                                                                                                                                 |
-| `desktop`         | 否   | 桌面端界面入口（`entry` / `panel` / `sessionMenu`）与运行条件；`panel` / `sessionMenu` / `checks` 要同时声明 `requires: ["desktop"]`，`entry` 不需要（页面是构建期打包的） |
+| `desktop`         | 否   | 桌面端界面入口（`entry` / `panel` / `sessionMenu`）与运行条件；`panel` / `checks` 要同时声明 `requires: ["desktop"]`，`entry` 不需要（页面是构建期打包的）；`sessionMenu` 声明的是「有哪些动作」，注册口要 `requires: ["sessionMenu"]`（桌面端与 `app-server --session-menu-host` 都提供） |
 
 ## 设置项
 
@@ -273,7 +275,7 @@ const { text } = await llm.request({ purpose: '自动起标题', system, user })
 插件应按 owner 隔离自己的临时状态。
 
 `requires` 要写全插件实际触碰的每一面 `ctx.*`：`actions`、`background`、`commands`、`data`、`desktop`、`events`、`hooks`、`prompt`、
-`session`、`sessionSettings`、`sessionState`、`settings`、`skills`、`subagents`、`tools`、`ui`、`git`、`runtime`、`agent`、`models`、`llm`、`operations`。宿主缺哪个，
+`session`、`sessionMenu`、`sessionSettings`、`sessionState`、`settings`、`skills`、`subagents`、`tools`、`ui`、`git`、`runtime`、`agent`、`models`、`llm`、`operations`。宿主缺哪个，
 插件就整块不装配，并在 `plugin-status.json` 里记一条 `skipped`（配置页显示「已跳过」与缺的能力名）。
 这条跳过**不写插件的健康状态**：缺哪一面取决于当前宿主（TUI / `mica exec` 没有 `desktop`），
 写进所有宿主共享的 `plugin-health` 会让桌面端显示一条别的宿主留下的「待配置」。
@@ -283,9 +285,13 @@ const { text } = await llm.request({ purpose: '自动起标题', system, user })
 对话正文与轮次结构不动，不调模型），`mode: 'model'` 把用户与助手的对话交给模型写
 checkpoint 摘要（工具过程不进摘要输入）。它只在能独占写会话文件的常驻宿主里提供——`mica exec`
 不落盘、TUI 走 `/compact`，两边都没有它，插件要当成可选能力。要不要在轮次之外动手由插件自己决定，
-会话压缩插件把它挂在会话右键菜单上；可订阅的客户端信号是 `input:activity`（用户在输入框敲字）与
+会话压缩插件把它挂在会话菜单上（桌面右键，或远程会话宿主的菜单）；可订阅的客户端信号是 `input:activity`（用户在输入框敲字）与
 `input:focus`（焦点放回输入框）。它同时会在 `turn:after` 之后按阈值自动走一遍：先以插件身份发一条
 可见的交接请求，交接轮结束后快速压缩，估算仍高于模型压缩阈值再补一次模型压缩，最后发「继续」；
+阈值判断也从 `turn:after` 提前到了轮内每个模型请求前（`ctx.agent.onIterationRewrite`）：到阈值就以
+`queueMode: 'after_iteration'` 排进宿主的排队槽，下一个迭代边界就插入，不必等这一轮跑完，`turn:after`
+只做兜底；所以轮内注入的那条交接请求没有开启新一轮，`turn:after` 靠「队列里已经没有它了 + 会话记录
+里的那条请求」认回交接轮（`findLatestHandoff`）。
 所以插件确实会在你没有动作时改历史——那条交接消息本身是可见的，压缩前后的数字也留在 notice 里。
 判断「现在要不要压」时用 `ctx.agent.lastUsage()` 与 `ctx.agent.contextWindowSize`：前者是最近一次
 真实请求的输入量（与界面 ctx 徽标同源，压缩保留它），后者随会话切模型变化。插件不要自己估历史——
@@ -309,6 +315,9 @@ checkpoint 摘要（工具过程不进摘要输入）。它只在能独占写会
 `models` 是宿主代发模型请求的底层入口（`ctx.models.request`）；插件要问模型时优先声明 `llm` 并用
 `ctx.llm`（见「模型接口」一节）——**插件不要自己 `fetch` 模型接口**。
 `skills` 是内置 skill 的注册面（`ctx.skills.register`），`desktop` 只有桌面端运行时才提供（见下节）。
+`sessionMenu` 是会话菜单的动作注册口（`ctx.sessionMenu.register`）：桌面端与远程会话宿主
+（`app-server --session-menu-host`）都提供，但它**不**连带 `desktop`——只开菜单这一面，
+没有面板与桌面入口（见「会话菜单」一节）。
 `ask` 是「问用户一个问题并等回答」（`ctx.ask.request`）：把一道选择题交给客户端画出来，用户在
 页面上点一个，答案回到**同一次迭代**——不追加消息、不开新一轮。插件给的是题目与选项，等多久、
 用户点了哪个、超时怎么结束都由宿主管；选项上的 `prompt`（选中后作为指令回到工具结果）和
@@ -319,9 +328,7 @@ checkpoint 摘要（工具过程不进摘要输入）。它只在能独占写会
 并要求模型继续安全、可逆的工作；超时不是执行选项命令或高风险操作的授权。
 `ctx.ask.post()` 是同一道题的非阻塞版本（回 `{ id, answered, dismiss() }`），适合「顺手问一句、
 不答也没关系」；同一时刻只显示一道题，阻塞提问可以顶掉正在显示的被动提问。
-只有能画问题、也能收回点选的宿主才提供它（桌面端 `mica app-server`）；TUI 与 `mica exec`
-没有可点的地方，**不提供**——插件应当把它写进 `requires`，让它整插件跳过，而不是装载成功却
-永远等不到回答。
+需要问答的插件在 `requires` 中声明 `ask`。桌面宿主与显式使用 `app-server --ask-host` 的交互客户端提供此能力。远程工作区把选项和自由输入发回原来的执行进程。
 `background` 是常驻工作的注册面（`ctx.background.register`）：周期轮询、心跳、增量同步这类
 「一直在跑」的东西交给宿主调度，插件停用或宿主退出时一起停。不要用 `setInterval` 自己起循环，
 也不要把它做成 launchd / systemd 单独安装的服务——那样插件关了它还在跑，用户根本不知道还有东西在外联。
@@ -1022,14 +1029,16 @@ ctx.desktop.panel({
 - 插件投递工作时用 `ctx.runtime.submit(text, { source: 'plugin', displayText })`：这一轮会像
   用户说的话一样进会话记录（`displayText` 是界面上那一句，`text` 是真正发给模型的提示词）。
 
-### 会话右键菜单
+### 会话菜单
 
-插件可以在会话右键菜单里加一行动作（复制、导出、投递到外部系统这类）。侧栏会话行与对话区右键
-读的是同一份清单，默认两处都会出现，插件不用分别声明：
+插件可以在会话菜单里加一行动作（复制、导出、压缩、投递到外部系统这类）。桌面端把它画在会话
+右键里：侧栏会话行与对话区右键读同一份清单，默认两处都会出现，插件不用分别声明。远程会话宿主
+（`mica app-server --session-menu-host`）把同一批动作交给控制端的菜单——两处都只是「转发一次
+`pluginId + action`」，插件侧只有一套处理器。
 
 ```json
 {
-  "requires": ["desktop", "session"],
+  "requires": ["sessionMenu", "session"],
   "desktop": { "sessionMenu": [{ "action": "copy", "label": "复制会话摘要" }] }
 }
 ```
@@ -1048,7 +1057,7 @@ ctx.desktop.panel({
 不必被它占位（`/compact` 在终端里同样能做这件事）。只认这两个值，别的算清单错误。
 
 ```ts
-ctx.desktop.sessionMenu({
+ctx.sessionMenu.register({
   run({ action }) {
     if (action !== 'copy') return { message: `未知动作：${action}` };
     const session = ctx.session.describe();
@@ -1060,14 +1069,22 @@ ctx.desktop.sessionMenu({
 - **有哪些项**写在清单里，**点了做什么**由插件在常驻宿主里注册：右键是同步交互，菜单要立刻
   画出来，不能为了「这个插件有没有菜单项」去冷启动一个 app-server。处理器只活在插件所在的
   进程里，所以页面永远只转发 `pluginId + action`，宿主不认识任何具体插件。
-- `run()` 的结果只有两个字段有用：`copyText` 写进系统剪贴板，`message` 作为一句话回给页面。
+- `run()` 的结果有三个字段有用：`copyText` 写进系统剪贴板、`message` 作为一句话回给页面、
+  `outcome` / `code`（`OperationOutcome`，与工具结果同一套词表）给按结果分派的调用方——
+  远程客户端拿 `busy` 就知道稍后再点、`declined` 就知道换一条路，不必去猜那句中文。
   剪贴板必须由页面写——插件跑在 `mica app-server` 里，那里面没有剪贴板，也不该为三个平台
   各调一次系统命令。
 - 动作要与面板里的按钮一样**立刻返回**：它是用户点菜单后的直接反馈，不要在处理器里等模型
   请求、外部命令或网络往返。需要模型参与的事让 `ctx.runtime.submit()` 投一段话进会话。
-- 只有清单声明了 `desktop.sessionMenu` 时 `ctx.desktop.sessionMenu` 才存在，因此同样要写
-  `requires: ["desktop"]`；处理器读会话信息时再声明 `requires: ["session"]`。
+- 只有清单声明了 `desktop.sessionMenu` 时 `ctx.sessionMenu` 才存在，因此要写
+  `requires: ["sessionMenu"]`（**不是** `desktop`：能画菜单的不一定是桌面端，远程会话宿主
+  只开这一面，不连面板和桌面入口一起开放）；处理器读会话信息时再声明 `requires: ["session"]`。
+  桌面端仍保留旧调用面 `ctx.desktop.sessionMenu({ run })`，与 `ctx.sessionMenu` 是同一张登记
+  表，旧插件不用改。
 - 一个插件一个处理器，按 `action` 自己分派（与面板一致）：清单是 JSON，只能放数据。
+- 协议层只跑清单声明过的动作：`mica/sessionMenu/run` 里的 `action` 不在 `desktop.sessionMenu`
+  里就直接拒绝，不转发给插件；带 `threadId` 时必须对得上宿主正在服务的那条会话，远程会话
+  宿主还要求必须带（同一个客户端手里可能有好几条会话，不指名就可能压错一条）。
 
 插件自身的故障要能被用户看见，而不是只落在日志里：
 
@@ -1209,8 +1226,8 @@ const child = spawn(micaExecutable, ['app-server', '--dir', cwd, '--parent', thi
 同一个插件在 TUI 里被跳过、在桌面宿主里正常运行都是正常的，页面因此把宿主一起说出来。
 
 用户插件没有构建步骤，入口是纯 JS：只用 Node 内置模块与 `ctx`，不要 `import` 仓库里的
-`@packages/*`（单二进制里没有那些路径）。要界面就用上面的 `desktop.panel`，要往右键菜单里加
-动作就用 `desktop.sessionMenu`；要定时逻辑就在
+`@packages/*`（单二进制里没有那些路径）。要界面就用上面的 `desktop.panel`，要往会话菜单里加
+动作就声明 `desktop.sessionMenu` 并写 `requires: ["sessionMenu"]`；要定时逻辑就在
 `setup()` 里起定时器，并用 `ctx.onDispose()` 收尾。
 
 ### 系统提示词段落
@@ -1230,6 +1247,8 @@ Capabilities 会显示当前会话各插件的工具、技能与提示词来源�
 插件界面从 `@mica-config-ui/web` 复用 Arco Design React 基础控件：`Button`、`Switch`、`Checkbox`、`SelectMenu`、`DateField`、`Tag`、`Input`、`InputNumber` 等。普通输入的 `onChange` 接收值，不是 DOM event；完整 App 的 `ArcoProvider` 与 `body.mica-arco-theme` 为基础控件及 Portal 提供统一主题；内嵌设置布局才套 `.mica-config-ui is-embed`。普通工具栏动作可用 `ArcoAction`（原生事件与 ref 透传，纯图标传 `iconOnly`），富内容悬浮卡片使用共享 `ArcoPopover`，不要用旧皮肤覆盖 Arco。不要在插件中自绘第二份基础控件；业务布局、专用编辑器与拖拽交互保持原有实现。模型通过 quick-buttons 建立的按钮默认使用主题强调色；其它插件的普通静态入口仍用中性色。
 
 ### 嵌入 Mica 对话
+
+随包的输入框控件可调用 `api.openPage({search})` 打开本插件页面。整页提供 `api.ui.AskDock`，通过 `ask`、`submitting`、`onSubmit`、`onCancel` 和 `onActivity` 接入已有问答。`api.page.pin()` 将当前页面及查询参数保存在窗口地址中，刷新后可以恢复。`api.page.close()` 返回原页面。
 
 随包插件的整页可使用宿主绑定好的 `api.ui.Conversation`，无需直接引用 ChatView 或自己维护模型请求、输入框和流式状态：
 

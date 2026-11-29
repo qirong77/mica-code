@@ -4,6 +4,7 @@ import type {
   PluginContext,
   PluginIdleCompactOutcome,
   PluginTurnPrepareEvent,
+  PluginAgentHandle,
 } from '@packages/mica-plugin/index.js';
 import type { RuntimeTurnAfterHookEvent, RuntimeTurnBeforeHookEvent } from '@packages/mica-runtime/index.js';
 import { formatTokenCount } from '@packages/mica-common/format.js';
@@ -15,7 +16,7 @@ import {
   buildHandoffPrompt,
   buildResumePrompt,
   compactThreshold,
-  findHandoffReply,
+  findLatestHandoff,
   handoffDisplayText,
   isAutoInput,
   isHandoffInput,
@@ -34,6 +35,14 @@ const ACTIVE_TICK_MS = 1000;
 const IDLE_TICK_MS = 15_000;
 /** 交接轮迟迟不回来（消息丢了 / 被别的进程吃掉）就放弃这次流程。 */
 const HANDOFF_TIMEOUT_MS = 30 * 60_000;
+
+/**
+ * 轮内提交交接请求用的排队方式：排进当前这一轮的排队槽，下一个迭代边界就插进来。
+ *
+ * 这是「插入快一点」的关键——`after_turn` 要等整轮跑完，而上下文到阈值时往往正是这
+ * 一轮最忙的时候。
+ */
+const HANDOFF_QUEUE_MODE = 'after_iteration' as const;
 
 /** 这一轮被中止（或宿主在准备期取消）：不算压缩失败，不该往对话里写红条。 */
 function isCancellation(error: unknown): boolean {
@@ -68,13 +77,16 @@ function retryDelayMs(failures: number): number {
  */
 export default function setup(ctx: PluginContext): void {
   const compact = ctx.agent?.compactIdleHistory;
-  const menu = ctx.desktop?.sessionMenu;
+  // 菜单动作走 `ctx.sessionMenu`（而不是桌面专用的 `ctx.desktop.sessionMenu`）：桌面端与
+  // 远程会话宿主（`mica app-server --session-menu-host`）都能注册，两边都只是「转发一次
+  // pluginId + action」，压的是这条会话自己的历史。
+  const menu = ctx.sessionMenu;
   if (!compact || !menu) {
     ctx.health.report({
       issueKey: 'dependency:host',
       level: 'warn',
-      message: '宿主没有提供会话历史压缩能力，会话压缩不可用',
-      hint: '需要桌面端（mica app-server）启动的会话宿主',
+      message: '宿主没有提供会话历史压缩或会话菜单能力，会话压缩不可用',
+      hint: '需要带会话菜单的常驻宿主（桌面端或 mica app-server --session-menu-host）',
     });
     return;
   }
@@ -122,10 +134,21 @@ export default function setup(ctx: PluginContext): void {
     }
   };
 
-  const submit = async (text: string, displayText: string) => {
+  /** 队列里还留着我们那条交接请求吗：轮内排队时的「还没被这一轮吃掉」信号。 */
+  const handoffStillQueued = (owner: unknown): boolean => {
+    const queue = ctx.runtime?.queue;
+    if (!queue) return false;
+    try {
+      return queue.list((owner ?? {}) as object).some((input) => isHandoffInput(input));
+    } catch {
+      return false;
+    }
+  };
+
+  const submit = async (text: string, displayText: string, queueMode?: typeof HANDOFF_QUEUE_MODE | 'after_turn') => {
     const runtime = ctx.runtime;
     if (!runtime?.submit) return null;
-    return runtime.submit(text, { source: 'plugin', displayText });
+    return runtime.submit(text, { source: 'plugin', displayText, ...(queueMode ? { queueMode } : {}) });
   };
 
   /** 最近一次非自动消息的轮次：压缩窗口里用户补发的那条会先到，这时不该再抢着继续。 */
@@ -194,8 +217,14 @@ export default function setup(ctx: PluginContext): void {
    * 这是整条流水线唯一「强制插话」的地方：消息以插件身份提交，会作为一条用户消息落进
    * 对话，模型必须回答。排队槽被占时 submit 会失败（busy），我们退回 idle，等下一轮
    * 再看——不抢、不吞用户那条。
+   *
+   * `queueMode: 'after_iteration'` 用于轮次还在跑的时候（`onIterationRewrite`）：消息
+   * 交给宿主的排队槽，下一个迭代边界就插进来，与用户自己排队的消息走同一条通路；
+   * 一轮结束时它会被 `turn:after` 取走，成为下一条输入。不传则直接开新一轮。
    */
-  const startHandoff = async (): Promise<{ message: string } & OperationOutcome> => {
+  const startHandoff = async (
+    options: { queueMode?: typeof HANDOFF_QUEUE_MODE | 'after_turn' } = {},
+  ): Promise<{ message: string } & OperationOutcome> => {
     if (!ctx.runtime?.submit) {
       return { outcome: 'declined', code: 'unavailable', message: '当前宿主不能往会话里发消息，交接压缩不可用' };
     }
@@ -227,7 +256,7 @@ export default function setup(ctx: PluginContext): void {
       attemptAt: undefined,
       lastResult: undefined,
     });
-    const result = await submit(text, handoffDisplayText(usageTokens, threshold));
+    const result = await submit(text, handoffDisplayText(usageTokens, threshold), options.queueMode);
     if (!result || !result.ok) {
       const reason = result && !result.ok ? result.reason : 'unavailable';
       writeState({ phase: 'idle', lastResult: `交接请求没发出去（${reason}）` });
@@ -238,12 +267,48 @@ export default function setup(ctx: PluginContext): void {
         message: `交接请求没发出去（${reason}）`,
       };
     }
-    ctx.logger.info('compact.auto-handoff', { usageTokens, threshold, queued: result.queued === true });
+    const queued = result.queued === true;
+    ctx.logger.info('compact.auto-handoff', {
+      usageTokens,
+      threshold,
+      queueMode: options.queueMode,
+      queued,
+    });
     return {
       outcome: 'success',
       code: 'handoff_started',
-      message: '已发送交接请求：这一轮先写交接文档，结束后自动压缩，压完接着继续任务',
+      message: queued
+        ? '已把交接请求排进当前这一轮：下一个迭代就停下写交接文档，之后自动压缩，压完接着继续任务'
+        : '已发送交接请求：这一轮先写交接文档，结束后自动压缩，压完接着继续任务',
     };
+  };
+
+  /**
+   * 轮次进行中的触发判断，挂在 `ctx.agent.onIterationRewrite`（每个模型请求前跑一次）。
+   *
+   * 自动压缩原来只在 `turn:after` 判断，于是「上下文已经到 400K」要等这一轮彻底跑完才被
+   * 看到——一轮几十次工具调用时那条交接请求来得太晚。这里把它提前到请求之前：到阈值就
+   * 以 `after_iteration` 排进队列，下一个迭代边界插进来。
+   *
+   * 这一步不改历史（返回 null 由调用方处理），触发与否完全交给 `shouldTrigger`：本轮已经
+   * 在流程里、排队槽里有用户消息、刚压过还没新请求，都照旧不动。
+   */
+  const handoffDuringTurn = async (agent: PluginAgentHandle): Promise<void> => {
+    if (!ctx.runtime?.submit) return;
+    if (readState().phase !== 'idle') return;
+    const owner = ctx.session?.captureOwner?.();
+    // 重写表是进程级的：子代理与别的会话也走它，只有当前这条会话的请求才该往它的队列里塞。
+    if (owner !== undefined && agent.owner !== undefined && agent.owner !== owner) return;
+    const decision = shouldTrigger({
+      settings: settings(),
+      state: readState(),
+      usage: agent.lastUsage?.() ?? ctx.agent?.lastUsage?.() ?? null,
+      contextWindowSize: agent.contextWindowSize ?? windowSize(),
+      queued: pendingQueued(agent.owner ?? lastOwner),
+      now: Date.now(),
+    });
+    if (!decision.trigger) return;
+    await startHandoff({ queueMode: HANDOFF_QUEUE_MODE });
   };
 
   /* ------------------------------------------------------------ 压缩两段 */
@@ -471,24 +536,49 @@ export default function setup(ctx: PluginContext): void {
   });
   ctx.onDispose(() => onTurnBefore.dispose());
 
+  /**
+   * 交接那一轮结束了：另存交接文档、进入 `compact` 阶段。
+   *
+   * 两个入口共用它——新一轮的 input 就是交接请求（`isHandoffInput`），或者交接请求是
+   * 在这一轮里被注入的（这时 input 还是用户原来那条）。
+   */
+  const completeHandoffTurn = (event: RuntimeTurnAfterHookEvent, options: { requireMatch?: boolean } = {}): void => {
+    if (event.outcome !== 'completed') {
+      writeState({ phase: 'idle', phaseAt: Date.now(), lastResult: `交接轮 ${event.outcome}` });
+      notify('自动压缩已取消：交接那一轮没有正常结束。上下文仍然很大，可以稍后手动压缩。', 'warning');
+      return;
+    }
+    // 轮内注入的交接认不出正文，只能从会话记录里取回「那条请求 + 它之后的回答」。
+    const match = findLatestHandoff(ctx.session?.messages?.() ?? [], event.input.text);
+    if (!match && options.requireMatch) {
+      // 队列里已经没有了、会话里却找不到那条请求：多半是用户把它撤回了。不拿别人的回答
+      // 当交接文档，也不硬压，回 idle 让下一轮重新判断。
+      writeState({ phase: 'idle', phaseAt: Date.now(), lastResult: '会话里找不到交接请求，放弃这次自动压缩' });
+      ctx.logger.warn('compact.auto-handoff-missing', { outcome: event.outcome });
+      return;
+    }
+    const current = settings();
+    const usageTokens = lastUsageTokens();
+    const request = match?.request ?? event.input.text;
+    const file = current.saveHandover && match ? saveHandover(match.reply, request, usageTokens) : null;
+    writeState({ phase: 'compact', phaseAt: Date.now(), attemptAt: undefined, lastResult: '交接完成，等待压缩' });
+    const lines = ['交接文档已写好，开始压缩…'];
+    if (file) lines.push(`已另存：${file}`);
+    notify(lines.join('\n'), 'running');
+  };
+
   const onTurnAfter = ctx.hooks.on<RuntimeTurnAfterHookEvent>('turn:after', async (event) => {
     lastOwner = event.owner ?? lastOwner;
-    const text = event.input.text;
 
     if (isHandoffInput(event.input)) {
-      if (event.outcome !== 'completed') {
-        writeState({ phase: 'idle', phaseAt: Date.now(), lastResult: `交接轮 ${event.outcome}` });
-        notify('自动压缩已取消：交接那一轮没有正常结束。上下文仍然很大，可以稍后手动压缩。', 'warning');
-        return;
-      }
-      const current = settings();
-      const reply = findHandoffReply(ctx.session?.messages?.() ?? [], text);
-      const usageTokens = lastUsageTokens();
-      const file = current.saveHandover ? saveHandover(reply, text, usageTokens) : null;
-      writeState({ phase: 'compact', phaseAt: Date.now(), attemptAt: undefined, lastResult: '交接完成，等待压缩' });
-      const lines = ['交接文档已写好，开始压缩…'];
-      if (file) lines.push(`已另存：${file}`);
-      notify(lines.join('\n'), 'running');
+      completeHandoffTurn(event);
+      return;
+    }
+
+    // 交接请求是排在队列里、被这一轮的下一次迭代吃掉的：这一轮的 input 还是用户原来那条，
+    // 认不出来，所以看队列里还有没有我们那条。已经没有了 = 它已经发出去并答完了。
+    if (readState().phase === 'handoff' && !handoffStillQueued(event.owner)) {
+      completeHandoffTurn(event, { requireMatch: true });
       return;
     }
 
@@ -529,6 +619,21 @@ export default function setup(ctx: PluginContext): void {
   });
   ctx.onDispose(() => onTurnAfter.dispose());
 
+  /* ------------------------------------------------------------ 轮内触发 */
+
+  const onIterationRewrite = ctx.agent?.onIterationRewrite?.(async (_messages, agent) => {
+    try {
+      await handoffDuringTurn(agent);
+    } catch (error) {
+      // 触发判断失败只影响这一次请求的「要不要开始交接」，绝不能把正在跑的 turn 弄挂。
+      if (!isCancellation(error)) {
+        ctx.logger.warn('compact.auto-handoff-in-turn-failed', { message: errorMessage(error) });
+      }
+    }
+    return null;
+  });
+  if (onIterationRewrite) ctx.onDispose(() => onIterationRewrite.dispose());
+
   /* ------------------------------------------------------------ 轮前压缩 */
 
   const prepare = ctx.hooks.on<PluginTurnPrepareEvent>('turn:prepare', async ({ previous, current, compactHistory }) => {
@@ -557,7 +662,7 @@ export default function setup(ctx: PluginContext): void {
 
   /* ------------------------------------------------------------ 菜单 */
 
-  menu({
+  menu.register({
     run({ action }) {
       if (action === 'quick') return quick(compact);
       if (action === 'model') return model(ctx, compact);
@@ -571,9 +676,9 @@ export default function setup(ctx: PluginContext): void {
     issueKey: 'dependency:host',
     level: autoReady ? 'ok' : 'warn',
     message: autoReady
-      ? '会话压缩已就绪：右键可压缩，上下文到阈值会自动交接并压缩'
+      ? '会话压缩已就绪：会话菜单里可压缩，上下文到阈值会在当前这一轮里插入交接请求并自动压缩'
       : '手动压缩可用；自动压缩需要宿主提供提交入口与后台调度',
-    ...(autoReady ? {} : { hint: '自动压缩只在桌面端（mica app-server）的常驻会话里生效' }),
+    ...(autoReady ? {} : { hint: '自动压缩只在常驻会话宿主（桌面端 / mica app-server）里生效' }),
   });
 }
 

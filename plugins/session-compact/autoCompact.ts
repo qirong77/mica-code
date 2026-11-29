@@ -270,6 +270,13 @@ export function messageText(content: unknown): string {
 
 export type UiMessageLike = { role: string; content: unknown };
 
+export type HandoffMatch = {
+  /** 会话记录里那条交接请求的正文。 */
+  request: string;
+  /** 模型写给它的交接文档；回复为空时是空串。 */
+  reply: string;
+};
+
 /**
  * 从会话记录里取回交接文档正文：我们那条请求之后的第一条助手消息。
  *
@@ -277,11 +284,23 @@ export type UiMessageLike = { role: string; content: unknown };
  * 已经又说了一句，最后一条助手消息就不一定是交接文档了。
  */
 export function findHandoffReply(messages: readonly UiMessageLike[], requestText: string): string {
-  const request = requestText.trim();
-  if (!request) return '';
+  return findLatestHandoff(messages, requestText)?.reply ?? '';
+}
+
+/**
+ * 最近一次交接请求与它的回答。
+ *
+ * 轮内注入的那条交接（`queueMode: 'after_iteration'`）不是由新一轮开启的，`turn:after`
+ * 拿不到它的正文，只能从会话记录里认回来——所以这里把「请求」与「回复」一起取出来。
+ */
+export function findLatestHandoff(
+  messages: readonly UiMessageLike[],
+  requestText?: string,
+): HandoffMatch | null {
+  const request = requestText?.trim() ?? '';
   // 会话文件里的那条用户消息可能与原文有细微差别（内容块、空白），所以「带标记」也算
   // 命中；从后往前找，拿到的一定是最近一次交接。
-  const matches = (text: string) => text === request || text.startsWith(HANDOFF_MARKER);
+  const matches = (text: string) => (request !== '' && text === request) || text.startsWith(HANDOFF_MARKER);
   let index = -1;
   for (let i = messages.length - 1; i >= 0; i -= 1) {
     const message = messages[i]!;
@@ -290,12 +309,16 @@ export function findHandoffReply(messages: readonly UiMessageLike[], requestText
       break;
     }
   }
-  if (index < 0) return '';
+  if (index < 0) return null;
+  const match: HandoffMatch = { request: messageText(messages[index]!.content), reply: '' };
   for (let i = index + 1; i < messages.length; i += 1) {
     const message = messages[i]!;
     if (message.role !== 'assistant') continue;
     const text = messageText(message.content);
-    if (text) return text;
+    if (text) {
+      match.reply = text;
+      break;
+    }
   }
-  return '';
+  return match;
 }

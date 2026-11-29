@@ -38,6 +38,7 @@
 - `@anthropic/ink`：仓库内 vendored 的 Ink 分支，`mica-ui` 各组件唯一的 Ink 来源。
 - `mica-session`：会话快照的本地保存、读取和列表；`SessionTurnLease.isHeld()` 按磁盘 token 校验句柄归属，删除与 turn 共用租约，活跃 writer 存在时拒绝删除。
 - `mica-config`：本地配置读写；provider 模型列表由用户手填，`defaultModel` 配置新会话的 provider/model/effort，`micaConfig.resetSessionModelDefaults()` 重读默认值。
+- `mica-sync` 提供自有同步服务的 HTTPS 客户端，以及配对设备之间的加密帧和长轮询接口。[协议](./mica-sync/README.md)
 - `mica-commands`：通用斜杠命令注册与分发。
 - `mica-builtin-commands`：Mica Code 内置产品命令。
 - `mica-context`：上下文管理能力，当前主要是 compact。

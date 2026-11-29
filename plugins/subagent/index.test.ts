@@ -1,10 +1,10 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { MicaTool } from '@packages/mica-tools/index.js';
 import type { PluginContext, PluginSkillDefinition } from '@packages/mica-plugin/index.js';
-import setup, { RUNTIME_DIR_NAME, SKILL_NAME, materializeSkill, resolveRuntimeDir } from './index.js';
+import setup from './index.js';
 
 const tempDirs: string[] = [];
 
@@ -70,41 +70,13 @@ function harness(options: { session?: { id: string; cwd: string } | null } = {})
   return { ctx, home, skills, tools, health, disposers, sections, background, hooks };
 }
 
-describe('materializeSkill', () => {
-  it('writes the body once and leaves an identical copy alone', () => {
-    const dir = resolveRuntimeDir(tempHome());
-    expect(materializeSkill(dir, 'body')).toBe('written');
-    expect(readFileSync(join(dir, 'SKILL.md'), 'utf-8')).toBe('body');
-    expect(materializeSkill(dir, 'body')).toBe('unchanged');
-  });
-
-  it('rewrites a file edited on disk', () => {
-    const dir = resolveRuntimeDir(tempHome());
-    materializeSkill(dir, 'body');
-    writeFileSync(join(dir, 'SKILL.md'), 'edited', 'utf-8');
-    expect(materializeSkill(dir, 'body')).toBe('written');
-    expect(readFileSync(join(dir, 'SKILL.md'), 'utf-8')).toBe('body');
-  });
-
-  it('lands under $MICA_HOME/subagent', () => {
-    const home = tempHome();
-    expect(resolveRuntimeDir(home)).toBe(join(home, RUNTIME_DIR_NAME));
-  });
-});
-
 describe('setup', () => {
-  it('registers the skill with a real on-disk path and the subagent tools', () => {
-    const { ctx, home, skills, tools, health } = harness({ session: { id: 'parent-1', cwd: '/tmp' } });
+  it('registers the four subagent tools and no skill', () => {
+    const { ctx, skills, tools, health } = harness({ session: { id: 'parent-1', cwd: '/tmp' } });
     setup(ctx);
 
-    expect(skills).toHaveLength(1);
-    const skill = skills[0]!;
-    expect(skill.name).toBe(SKILL_NAME);
-    expect(skill.baseDir).toBe(resolveRuntimeDir(home));
-    // 补全插入的是这条绝对路径，文件不存在的话 skill 工具与 `/` 补全都会指向空气。
-    expect(existsSync(join(skill.baseDir, 'SKILL.md'))).toBe(true);
-    expect(skill.content.length).toBeGreaterThan(200);
-    expect(skill.description).toContain('会话');
+    // 工具本身就是入口：模型从工具描述就知道有这个能力，不需要再挂一份按需加载的手册。
+    expect(skills).toHaveLength(0);
 
     // 四个动词，一个主语：给活 / 看 / 等 / 停。
     expect(tools.map((tool) => tool.name).sort()).toEqual([
@@ -114,6 +86,21 @@ describe('setup', () => {
       'subagent_wait',
     ]);
     expect(health.at(-1)?.level).toBe('ok');
+  });
+
+  it('injects a stable delegation prompt telling the model when to hand work off', () => {
+    const { ctx, sections } = harness({ session: { id: 'parent-1', cwd: '/tmp' } });
+    setup(ctx);
+    const usage = sections.find((entry) => entry.id === 'subagent-usage');
+    expect(usage).toBeDefined();
+    const text = usage!.render();
+    expect(text).toContain('subagent_drive');
+    // 「该不该派」的判断在这里，参数与调用顺序留给工具描述——两处不重复。
+    expect(text).toContain('值得派');
+    expect(text).toContain('不值得派');
+    expect(text).toContain('subagent_wait');
+    // 固定内容：连读两次一致，前缀不会因为段落自己变来变去而失效。
+    expect(usage!.render()).toBe(text);
   });
 
   it('reads the parent session once at setup', () => {

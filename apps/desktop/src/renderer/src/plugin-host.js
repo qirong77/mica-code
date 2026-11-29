@@ -273,6 +273,27 @@ export function createPluginHostApi(pluginId, session = null, { createSession, b
     /** 打开另一个运行时：外壳里当前窗口加载它，浏览器里开新标签页。 */
     open: (url) => openRuntimeTarget(url),
     /**
+     * 打开这个插件自己的整页（清单 `desktop.page`）。
+     *
+     * 输入框旁边的控件、卡片上常常只有一枚按钮，点了要进整页干正事——宿主按 id 打开
+     * 同一份页面（与侧栏入口是同一条路），插件不必自己拼地址，也不必知道此刻在哪个
+     * 窗口。`search` 是给页面的初始查询参数（页面用 `api.page.search()` 读回来），
+     * 所以「从这个按钮直达那一块」可以是一个真地址，刷新 / 复制都还在那一块。
+     *
+     * 返回 false 表示这个宿主没有整页这一层（浮窗、浏览器里的配置页），调用方据此
+     * 如实说一句，而不是静默无反应。
+     */
+    openPage: (options = {}) => {
+      const dispatch = window.__micaDesktopAction
+      if (typeof dispatch !== 'function') return false
+      const search = {}
+      for (const [key, value] of Object.entries(options?.search ?? {})) {
+        const text = value == null ? '' : String(value)
+        if (key && text) search[key] = text
+      }
+      return dispatch({ type: 'openPluginPage', pluginId, search }) === true
+    },
+    /**
      * 这个插件自己画在会话行上的标记（`session-annotations.json` 的 `options`）。
      *
      * 宿主不认识「标签」：它只知道某个插件声明了一组「id + 名字 + 颜色」，页面要维护这组

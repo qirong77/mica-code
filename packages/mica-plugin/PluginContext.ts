@@ -28,6 +28,7 @@ import type { PluginSettingIssue, PluginSettingValues } from './PluginSettings.j
 import type { PluginActionHandler } from './PluginActions.js';
 import type { PluginAskApi } from './PluginAsk.js';
 import type { PluginDesktopApi, PluginSkillsApi } from './PluginDesktop.js';
+import type { PluginSessionMenuApi } from './PluginSessionMenu.js';
 import type React from 'react';
 
 export type PluginStatusItem = {
@@ -218,6 +219,19 @@ export type PluginContext = {
    * 其它宿主会整插件跳过，而不是让插件在运行期踩空。
    */
   desktop?: PluginDesktopApi;
+  /**
+   * 会话菜单动作的注册口：宿主能把 `pluginId + action` 转发过来，插件在这里交出
+   * 按 `action` 分派的处理器。
+   *
+   * 与 `desktop` 分开是因为**画菜单的不一定是桌面端**：桌面端画在会话右键里，远程会话
+   * 宿主（`mica app-server --session-menu-host`）把同一批动作交给控制端的菜单。两处都
+   * 只兑现「注册并运行一次动作」，不代表宿主有面板、桌面入口这些界面，所以只需要菜单
+   * 的插件写 `requires: ['sessionMenu']` 就能在这些宿主里装上，而不必冒充整个桌面端。
+   *
+   * 清单没有声明 `desktop.sessionMenu` 时这个面不存在（没声明的动作没有入口可到达）。
+   * 桌面端仍保留 `ctx.desktop.sessionMenu()`（同一份登记表），旧插件不需要改。
+   */
+  sessionMenu?: PluginSessionMenuApi;
   /**
    * 向用户提一个带选项的问题，等他在界面上点一下再继续。
    *

@@ -220,6 +220,7 @@ export {
   normalizePluginSessionMenuResult,
 } from './PluginSessionMenu.js';
 export type {
+  PluginSessionMenuApi,
   PluginSessionMenuHandler,
   PluginSessionMenuInput,
   PluginSessionMenuItem,

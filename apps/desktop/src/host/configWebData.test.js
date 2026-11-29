@@ -67,6 +67,15 @@ test('cleans display titles and retains the usage and timing fields when paging 
   expect(JSON.parse(actions.readSessionContent({ id }).content).title).toBe(data.title)
 })
 
+test('raw session updates cannot edit a synced copy by stripping its stored owner', () => {
+  const { id, file } = session('default', 'sent prompt')
+  const original = fs.readFileSync(file, 'utf8')
+  const foreign = JSON.stringify({ ...JSON.parse(original), originMachineId: '11111111-1111-4111-8111-111111111111' })
+  fs.writeFileSync(file, foreign)
+  expect(() => actions.writeSession({ id, content: original })).toThrow('所属电脑')
+  expect(fs.readFileSync(file, 'utf8')).toBe(foreign)
+})
+
 test('replaces MCP entries together and preserves unrelated configuration and placeholders', async () => {
   const file = path.join(home, 'config.json')
   fs.writeFileSync(file, JSON.stringify({ other: 123, mcpServers: { old: { command: 'old' } } }))

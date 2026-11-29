@@ -540,10 +540,16 @@ export const MICA_METHODS = {
   pluginPanelView: 'mica/pluginPanel/view',
   pluginPanelAction: 'mica/pluginPanel/action',
   /**
-   * 会话右键菜单里的插件动作（清单 `desktop.sessionMenu` + `ctx.desktop.sessionMenu()`）。
+   * 会话菜单里的插件动作（清单 `desktop.sessionMenu` + `ctx.sessionMenu.register()`）。
    *
-   * 返回 `{ ok, copyText?, message? }`：`copyText` 由页面写进剪贴板——插件进程里没有
-   * 剪贴板，也不该为三个平台各调一次系统命令。
+   * 参数是 `{ pluginId, action, threadId? }`：`threadId` 指名要动哪条会话，带了就必须是
+   * 宿主正在服务的那条；远程会话宿主（`app-server --session-menu-host`）必填——同一个
+   * 客户端手里可能有好几条会话，不指名就可能压错一条。桌面端不传，就是当前页签那条。
+   *
+   * 返回 `{ ok, pluginId, outcome?, code?, copyText?, message? }`：`outcome` / `code` 是
+   * 插件自己的 `OperationOutcome`，原样带回给调用方分派（远程客户端据此判断 `busy` 稍后
+   * 再点、`declined` 换一条路）；`copyText` 由页面写进剪贴板——插件进程里没有剪贴板，
+   * 也不该为三个平台各调一次系统命令。动作不在清单里时回 `{ ok: false, error }`。
    */
   pluginSessionMenuRun: 'mica/sessionMenu/run',
 } as const;

@@ -45,6 +45,19 @@ export function readMachineIdentity(path = machineIdentityPath()): MicaMachineId
   }
 }
 
+/** Raw session edits must use the stored owner even when the submitted JSON omits it. */
+export function assertLocalSessionEdit(storedOrigin: unknown, submittedOrigin: unknown): void {
+  const normalize = (value: unknown) => {
+    const id = typeof value === 'string' ? value.trim().toLowerCase() : '';
+    return /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id) ? id : '';
+  };
+  const owner = normalize(storedOrigin);
+  if (owner && owner !== normalize(readMachineIdentity()?.id)) {
+    throw new Error('本机只能查看这份同步会话，请在所属电脑的工作区修改。');
+  }
+  if (normalize(submittedOrigin) !== owner) throw new Error('会话来源机器不能通过修改记录重新指定。');
+}
+
 /** Create the identity once, so even sessions made before sync is configured have provenance. */
 export function ensureMachineIdentity(path = machineIdentityPath()): MicaMachineIdentity {
   const existing = readMachineIdentity(path);

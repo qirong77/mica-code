@@ -73,6 +73,15 @@ export type HeadlessPluginHostOptions = {
    */
   desktopHost?: boolean;
   /**
+   * 这个宿主能把会话菜单动作转发给一个真实客户端，但它不是桌面端
+   * （`mica app-server --session-menu-host`，远程会话宿主用）。
+   *
+   * 只开出 `ctx.sessionMenu` 这一面：插件能注册处理器、协议层能转发一次动作，但**没有**
+   * `desktop` 身份、面板、桌面入口——那些要真的有人画。与 `desktopHost` 可以同时为真：
+   * 桌面宿主本身就是会话菜单宿主。
+   */
+  sessionMenuHost?: boolean;
+  /**
    * 是否加载 `$MICA_HOME/plugins` 下的用户插件。
    *
    * 常驻宿主（`mica app-server`）要加载；`mica exec` 这类一次性运行不加载，避免插件的
@@ -329,6 +338,9 @@ export function createHeadlessPluginHost(options: HeadlessPluginHostOptions): He
     ...(options.desktopHost ? { desktopPanels: panels } : {}),
     // 会话右键菜单同理：菜单在桌面上，动作处理器活在插件所在的这个进程里。
     ...(options.desktopHost ? { desktopSessionMenus: sessionMenus } : {}),
+    // 画菜单的不一定是桌面端：远程会话宿主只开「注册并运行一次动作」这一面，两份入口
+    // 指向同一个登记表，协议层只认里面那一个处理器。
+    ...(options.desktopHost || options.sessionMenuHost ? { sessionMenus } : {}),
     services,
     hooks,
     commands,

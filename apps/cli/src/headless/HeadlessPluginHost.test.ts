@@ -71,7 +71,12 @@ function mockSessionController(saveSpy: ReturnType<typeof vi.fn>): SessionContro
 async function mount(
   saveSpy = vi.fn(() => true),
   agentOverrides: Record<string, unknown> = {},
-  hostOptions: { desktopHost?: boolean; loadUserPlugins?: boolean } = {},
+  hostOptions: {
+    desktopHost?: boolean;
+    loadUserPlugins?: boolean;
+    sessionMenuHost?: boolean;
+    runIdleTask?: <T>(task: () => Promise<T>, busy: T) => Promise<T>;
+  } = {},
 ) {
   const hooks = new micaPlugin.HookRegistry();
   const agent = mockAgent(agentOverrides);
@@ -147,6 +152,18 @@ describe('HeadlessPluginHost (headless === TUI plugin surface)', () => {
     // session_info / session_compact were removed: the model must not see them again.
     expect(names).not.toContain('session_info');
     await host.dispose();
+  });
+
+  // 会话菜单是「宿主能转发一次动作」这一件事，不是桌面身份：远程会话宿主
+  // （`--session-menu-host`）只多开这一面，官方 session-compact 因此能装上并注册菜单。
+  it('opens the session-menu surface only for a menu host', async () => {
+    const plain = await mount();
+    expect(plain.host.sessionMenus.ids()).toEqual([]);
+    await plain.host.dispose();
+
+    const menuHost = await mount(vi.fn(() => true), {}, { sessionMenuHost: true, runIdleTask: (task) => task() });
+    expect(menuHost.host.sessionMenus.ids()).toContain('session-compact');
+    await menuHost.host.dispose();
   });
 
   it('fires turn:before / prompt:build / turn:after in order around a turn', async () => {

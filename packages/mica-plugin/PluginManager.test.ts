@@ -13,6 +13,7 @@ import { writePluginState } from './PluginState.js';
 import type { PluginStatusFile } from './PluginStatus.js';
 import { ServiceContainer } from './ServiceContainer.js';
 import { PluginPromptSections } from './PluginPrompt.js';
+import { PluginSessionMenuRegistry } from './PluginSessionMenu.js';
 import { flushLogs } from '@packages/mica-diagnostics/index.js';
 import { processIdentity } from '@packages/mica-diagnostics/identity.js';
 import { micaSkills } from '@packages/mica-skills/index.js';
@@ -351,6 +352,81 @@ describe('PluginManager host-local status', () => {
     expect(status().plugins).toEqual(initial.plugins);
     expect(initial.plugins).toEqual([{ id: 'observer', status: 'loaded' }]);
     expect(otherStatus().plugins).toEqual(initial.plugins);
+  });
+});
+
+describe('PluginManager session menu surface', () => {
+  const menuManifest = (id: string) =>
+    manifest(id, { desktop: { sessionMenu: [{ label: '快速压缩', action: 'quick' }] } });
+
+  // 远程会话宿主只开这一面：插件能注册、能跑，但拿不到 `desktop`（面板、桌面入口都
+  // 得真的有人画）。清单没声明菜单项时连注册口都不给——没入口，注册了也永远到不了。
+  it('gives a menu-only host the registration surface without a desktop identity', async () => {
+    const manager = createManager();
+    const sessionMenus = new PluginSessionMenuRegistry();
+    let seen: PluginContext | undefined;
+    manager.register({
+      id: 'compact',
+      manifest: menuManifest('compact'),
+      setup(ctx) {
+        seen = ctx;
+      },
+    });
+
+    const report = await manager.setupAll({ ...context(), sessionMenus }, { only: ['compact'] });
+    expect(report.loaded).toEqual(['compact']);
+    expect(seen?.desktop).toBeUndefined();
+    expect(seen?.sessionMenu).toBeDefined();
+    // 登记表本身不外漏：插件拿到的只是绑定好自己 id 的注册口。
+    expect(seen).not.toHaveProperty('sessionMenus');
+
+    seen!.sessionMenu!.register({ run: () => ({ outcome: 'success', code: 'applied', message: '压好了' }) });
+    expect(await sessionMenus.get('compact')!.run({ action: 'quick' })).toEqual({
+      outcome: 'success',
+      code: 'applied',
+      message: '压好了',
+    });
+  });
+
+  it('skips a plugin declaring the surface when the host does not provide it', async () => {
+    const manager = createManager();
+    manager.register({
+      id: 'compact',
+      manifest: manifest('compact', { requires: ['sessionMenu'] }),
+      setup: () => {},
+    });
+    const report = await manager.setupAll(context(), { only: ['compact'] });
+    expect(report.skipped).toEqual([{ pluginId: 'compact', missing: ['sessionMenu'] }]);
+  });
+
+  it('keeps the legacy desktop entry on the same registry', async () => {
+    const manager = createManager();
+    const sessionMenus = new PluginSessionMenuRegistry();
+    let seen: PluginContext | undefined;
+    manager.register({
+      id: 'compact',
+      manifest: menuManifest('compact'),
+      setup(ctx) {
+        seen = ctx;
+      },
+    });
+    await manager.setupAll(
+      {
+        ...context(),
+        desktop: { host: 'desktop' },
+        // 桌面宿主两份入口指向同一个登记表：旧插件走 `ctx.desktop.sessionMenu()`，
+        // 新插件走 `ctx.sessionMenu.register()`，协议层看到的只有一个处理器。
+        desktopSessionMenus: sessionMenus,
+        sessionMenus,
+      },
+      { only: ['compact'] },
+    );
+    expect(seen?.desktop?.sessionMenu).toBeDefined();
+    seen!.sessionMenu!.register({ run: () => ({ message: '新的' }) });
+    expect(await sessionMenus.get('compact')!.run({ action: 'quick' })).toEqual({ message: '新的' });
+    // 旧调用面换个处理器：同一张登记表，后注册的替换掉先注册的。
+    seen!.desktop!.sessionMenu!({ run: () => ({ message: '旧的' }) });
+    expect(await sessionMenus.get('compact')!.run({ action: 'quick' })).toEqual({ message: '旧的' });
   });
 });
 

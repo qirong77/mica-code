@@ -1,5 +1,7 @@
 # 配置、会话与存储
 
+桌面设置与配置 Web 保存会话原始 JSON 时，均从盘上的记录核对 `originMachineId`。在控制端打开的外机副本可读取；需要修改时从原电脑的工作区执行。
+
 - `MICA_HOME` 覆盖全部用户路径，默认 `~/.mica`；品牌目录经 `brand.ts` 解析。
 - `$MICA_HOME/prompt-controls.json` 是全局提示词控制（version 1）：`disabledPlugins` 关闭整插件注入，`sections[id]` 保存可选 `enabled` / `content`，插件段键为 `plugin:<pluginId>/<sectionId>`，基础段键为 role / project-instructions / skills / context；可选的 `order` 是用户拖拽出来的段落顺序，只装可编辑段落（写 `system` 直接报错），不含它时提示词排列保持原样，空数组不落盘。缺文件等于无覆盖，损坏内容显式报错，写入先校验整份再以 0600 原子替换；每段最多 200000 字符、整份最多 1 MiB。固定 system 不接受覆盖。它不进入会话快照，不随 resume/fork 复制。
 - `PersistedMicaConfig` 只存静态字段；运行时用 `stripRuntimeFields` 去除 provider/model/effort/contextWindowSize。新会话默认值唯一来自 `config.json.defaultModel: { provider, model, effort? }`；未配置取第一个启用 provider 的第一个模型，`providers[].disabled: true` 的服务商保留在配置里但不参与模型选择或请求；未填 effort 用模型默认档位；`providers[].models` 是纯手填数据，没有任何运行时拉取或缓存。`micaConfig.resetSessionModelDefaults()` 重读默认值，TUI `/new`、`/clear` 同样调用；恢复会话与显式选择保留自己的值。`storage.json` 不再读写目录模型偏好。
@@ -10,6 +12,8 @@
 - `parentSessionId` 是顶层元信息（与 `cwd` 同级），记录「谁派生的这条会话」：`--parent`、`thread/start`、fork（父会话换成源会话）。非法值（非字符串、id 形状不对、自指）丢弃而不是拒绝整个会话——它只影响侧栏嵌套。`$MICA_HOME/session-index.json` 的版本号跟着升，旧索引直接重建。
 - `originMachineId` 是顶层可选字符串，记录这条会话**在哪台机器上创建**（`$MICA_HOME/machine.json` 的 `id`）。它由 `SessionController` 在保存时补写：已有值原样保留（包括从别的机器同步来的），没有才写当前机器。它**不参与「内容有没有变」的比较**——否则每条早于本字段的会话都会在下次打开时被静默重写一次（revision 涨、mtime 变、同步再传一遍）；真正的保存仍然会把它落盘。旧会话的这个字段要等下一次保存才出现，同步层不替它猜归属。
 - `$MICA_HOME/machine.json` 是**这个数据目录**的身份（`{ version: 1, id: uuid, name, createdAt }`），由 `ensureMachineIdentity()` 首次调用时生成。它与同步账号无关（换账号不换机器），也永远不参与同步——否则第二台机器会把别人的身份带过来。`machineIdentityPath()` 每次调用都重新解析 `MICA_HOME`，不要在模块顶层把它存成常量：测试与隔离实例会在导入之后才设置这个变量。
+- 同步来的副本（`originMachineId` ≠ 本机）在桌面宿主里**只读**：`host/session-origin.js` 是唯一的归属判断，`chat:start`、运行面板与插件会话菜单（`ensureCapabilityRun`）、换目录 `chat:set-cwd`、压缩 `chat:compact` 都以它为准，`spawnChatHost`（起 app-server 的唯一入口）再兜一道。拒绝时返回 `{ ok: false, code: 'foreign-session' }` 与一句「回到原来那台电脑的工作区继续」的提示；查看（历史 / 元信息 / 恢复）不受限。缺 `originMachineId` 的旧会话按原路径当本机跑；但**有归属标记却核对不了本机身份**（`machine.json` 缺失 / 损坏 / 写不进去）时先补一个有效身份再比，补不出来就直接拒绝（`code: 'machine-identity-unverified'`），不能把已标注外机的快照当自己的。判断只读文件头（`session-file-head.js`），不解析整份会话；fork 一条副本会把它变成本机会话（归属改成本机），否则副本在本机永远打不开。
+- `plugins/cloud-sync/remote-history.js` 是给已配对电脑的**只读**历史投影（`listWorkspaceSessions` / `readWorkspaceSession` / `readWorkspaceHistory`）：投影在会话所属的那台机器上做，只把有界文本经加密帧回给控制端，因此不依赖文件同步（关掉同步同样可用）。只认 `originMachineId` 等于该机器身份的会话（同步来的副本与无归属的旧会话都不算它的历史），`cwd` 与授权目录逐字相同（只忽略结尾分隔符）；边界按 UTF-8 字节算（单条 8 KiB、整份 32 KiB、一页目录 24 KiB，都在 96 KiB 的加密帧内），只交 user/assistant 纯文本，图片与工具明细不出去。
 - `awaitingInput` 是顶层可选字符串（≤120 字符），表示「这条会话正在等用户做一个选择」（插件 `ctx.ask` 的 `summary`）；`turnState === 'completed'` 时读盘丢弃。它**不进快照、也不走完整保存**：`SessionStore.patchAwaitingInput` 只改这一个字段并原子写回，键位置固定在 `turnState` 之后、`snapshot` 之前——侧栏只读文件头 4KB，排在快照后面就永远看不到。绕开完整保存的原因是那一次保存会先过「还没有对话内容就别落盘」的保护，而提问恰好发生在第一个答案之前。轮次结束时 `saveCurrent` 清掉它，改名（`renameCurrent`）不动它。
 - 会话级状态都在快照里：`capabilitySelection` / `capabilitiesCustomized`、`pluginState`（插件自己的 JSON）、`pluginSessionSettings`（插件设置的会话覆盖，只存改过的键）。`startNewSession` 清空，resume/fork 沿用。`turnTimings`（最近 50 轮的耗时分解）是例外：它记录这条会话跑过的轮次，`startNewSession` 与 fork 都清空，读盘时坏掉的条目丢掉而不是判整份会话损坏。
 - Schedule 只存 `version: 1` 的扁平 `tasks`；读取、页面写入和导入都不保留旧 `plans/stages` 形态。Connections 只存 `{ version: 1, peers }`，不读也不写旧地址数组。

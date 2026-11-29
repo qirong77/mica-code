@@ -48,6 +48,22 @@ describe('normalizePluginSessionMenuResult', () => {
     expect(normalizePluginSessionMenuResult(undefined)).toEqual({});
     expect(normalizePluginSessionMenuResult({ copyText: 42 })).toEqual({});
   });
+
+  // 远程客户端按结果分派（busy 稍后再点、declined 换一条路）：outcome / code 必须原样
+  // 带回，而不是被压成一句 message 之后丢掉。
+  it('keeps the operation outcome and code', () => {
+    expect(normalizePluginSessionMenuResult({ outcome: 'busy', code: 'session_busy', message: '这条会话正忙' })).toEqual({
+      outcome: 'busy',
+      code: 'session_busy',
+      message: '这条会话正忙',
+    });
+  });
+
+  // 只认 OperationOutcome 那一套词表和结果码格式：别把插件的随手字符串当信号。
+  it('drops an outcome or code outside the contract', () => {
+    expect(normalizePluginSessionMenuResult({ outcome: 'done', code: 'Not A Code' })).toEqual({});
+    expect(normalizePluginSessionMenuResult({ outcome: 1, code: 2 })).toEqual({});
+  });
 });
 
 describe('PluginSessionMenuRegistry', () => {

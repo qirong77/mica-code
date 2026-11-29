@@ -1,6 +1,12 @@
 import type { SyncChange, SyncDocumentRecord } from './types.js';
 
 /**
+ * 单片密文字符数。256KB 的 base64 约 350KB 请求体，落在隧道稳定区间内；再大
+ * 就会踩到「单次 >1MB 断开」的坑，再小则请求数暴涨、每次握手的开销占主导。
+ */
+const DEFAULT_PART_BYTES = 256 * 1024;
+
+/**
  * 服务端的 HTTP 契约。
  *
  * 只有六个动作：注册、拉变更列表、取一份正文、推一份正文、删一份、看状态。没有
@@ -95,6 +101,43 @@ export function createSyncClient(options: SyncClientOptions) {
     },
     async pushDocument(body: PushDocumentBody): Promise<PushResult> {
       return pushOrConflict('/v1/documents', { method: 'PUT', body: JSON.stringify(body) });
+    },
+    /**
+     * 大文档走分片。
+     *
+     * 反向隧道对「一次传一个大对象」很不友好（实测 1MB 稳定、10MB 必断），所以
+     * 密文按 `partBytes` 切开逐片送，提交时才入库。断掉重跑会复用同一个密文，
+     * 已送达的分片不必重传——这也是它比「整个 20MB 再试一次」更可靠的原因。
+     */
+    async pushDocumentChunked(body: PushDocumentBody, partBytes = DEFAULT_PART_BYTES): Promise<PushResult> {
+      const sealed = body.sealed;
+      if (!sealed || body.deleted) return this.pushDocument(body);
+      const total = Math.max(1, Math.ceil(sealed.ciphertext.length / partBytes));
+      const started = await call<{ uploadId: string }>('/v1/uploads', {
+        method: 'POST',
+        body: JSON.stringify({
+          key: body.key,
+          kind: body.kind,
+          hash: body.hash,
+          size: body.size,
+          updatedAt: body.updatedAt,
+          machineId: body.machineId,
+          baseVersion: body.baseVersion,
+          force: body.force === true,
+          parts: total,
+          algorithm: sealed.algorithm,
+          iv: sealed.iv,
+          tag: sealed.tag,
+        }),
+      });
+      for (let index = 0; index < total; index += 1) {
+        const chunk = sealed.ciphertext.slice(index * partBytes, (index + 1) * partBytes);
+        await call(`/v1/uploads/${started.uploadId}/parts?index=${index}`, {
+          method: 'PUT',
+          body: JSON.stringify({ data: chunk }),
+        });
+      }
+      return pushOrConflict(`/v1/uploads/${started.uploadId}/commit`, { method: 'POST', body: '{}' });
     },
     async deleteDocument(body: PushDocumentBody): Promise<PushResult> {
       return pushOrConflict('/v1/documents', { method: 'DELETE', body: JSON.stringify(body) });

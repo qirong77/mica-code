@@ -30,6 +30,7 @@ import { HEAD_BYTES, readTopLevelString } from './session-file-head'
 import { readSessionUsageJson } from './session-usage-reader'
 import { logger } from './log'
 import { createSessionListVersions } from './session-list-versions.js'
+import { rejectForeignSession } from './session-origin'
 
 /**
  * mica 的对话 session 快照统计：直接扫描 ~/.mica/sessions/*.json（真实 AI 会话），
@@ -265,6 +266,22 @@ function turnLocksDir() {
 }
 
 /**
+ * 同步来的只读副本（`originMachineId` 指向另一台电脑）不能在本机会话动作里被改写或删除：
+ * 同步会把本机这次改动原样推回原机器。`stats:*` 里只有真正写会话文件的那几个要过这一关
+ * ——pin / 标签 / 分组 / 排序写的是本机索引，不禁。
+ *
+ * 抛错而不是回 `{ok:false}`：删除这条通路把「有返回」当成功（页面据此关页签、刷新列表），
+ * 拒绝必须是异常，页面才会把原因提示出来。
+ */
+function refuseForeignSession(sessionId) {
+  const foreign = rejectForeignSession(sessionId)
+  if (!foreign) return
+  const error = new Error(foreign.error)
+  error.code = foreign.code
+  throw error
+}
+
+/**
  * 删除一个会话：磁盘上的会话文件、它的 turn lease 锁，以及宿主的侧栏元数据（置顶 /
  * 项目归属 / 手动排序）。会话文件不存在也继续清理元数据，好让悬空条目收敛掉。
  *
@@ -274,6 +291,9 @@ function turnLocksDir() {
  */
 function deleteSession(sessionId) {
   if (!isValidSessionId(sessionId)) throw new Error('Invalid session id')
+  // 只读副本不能在本机删除：同步把「本机文件不见了」推成一条墓碑，原机器上那条会话
+  // 也跟着消失。删的是别人的记录，得在它自己的机器上删。
+  refuseForeignSession(sessionId)
   if (isChatSessionRunning(sessionId) || hasLiveTurnLease(sessionId))
     throw new Error('Cannot delete a session while its turn is running')
   deleteSessionFiles({ directory: sessionsDir(), lockDir: turnLocksDir(), sessionId })
@@ -445,6 +465,9 @@ export function registerStatsIpc() {
   ipcMain.handle('stats:set-session-parent', (_event, payload = {}) => {
     // 校验失败（会成环、目标不存在、文件被反复改写）要如实回给页面提示，不能静默什么都不发生。
     try {
+      // 改层级会整份重写这条会话文件（`parentSessionId` 是文件里的字段），同步会把它推回
+      // 原机器——只读副本不动。反过来把本机会话挂到副本下面只写本机这条，不用禁。
+      refuseForeignSession(payload?.sessionId)
       const result = setSessionParent(payload)
       broadcastStats('stats:changed', { reason: 'parent' })
       return { ok: true, ...result }

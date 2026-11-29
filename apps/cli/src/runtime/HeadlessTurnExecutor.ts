@@ -563,14 +563,24 @@ export class HeadlessTurnExecutor {
           reservedRunId,
           promptControls,
           maxTurns: this.options.maxTurns,
-          onIterationComplete: () => {
+          onIterationComplete: async () => {
             this.saveCurrent({ allowEmpty: true, turnState: 'running' });
             // The iteration that just completed pushed its text (and tool
             // results) into the provider history: everything streamed so far
             // is committed, so an abort from here on only owes the remainder.
             this.committedResponseBuffer = this.responseBuffer;
             if (signal.aborted || !agent.isCurrent(reservedRunId)) return null;
-            return this.takeQueuedIterationInput();
+            const queued = await this.takeQueuedIterationInput();
+            if (!queued) return null;
+            // 队列里的输入可以带一句短展示（插件排队的提示词往往有几百字）：换成它，否则
+            // 会话记录里会突然插进一整段提示词，与插件作为新一轮发出去时看到的不一样。
+            if (queued.input.source !== 'system' && queued.input.displayText?.trim()) {
+              inFlightUser = {
+                message: { role: 'user', content: displayUserContent(queued.input, queued.content) },
+                rawContent: queued.content,
+              };
+            }
+            return queued.content;
           },
           // 请求级重试是这条路径上唯一的重试层：它只重发当前这条请求，已经跑过的工具
           // 不重放，所以跑过写操作也不影响。每次重发都落一条 notice 并通知客户端，
@@ -778,12 +788,14 @@ export class HeadlessTurnExecutor {
     this.options.sessionController.saveCurrent(conversationMessages ? { ...options, conversationMessages } : options);
   }
 
-  private takeQueuedIterationInput(): Promise<AgentQueryContent | null> {
+  private takeQueuedIterationInput(): Promise<{ content: AgentQueryContent; input: RuntimeInput } | null> {
     const next = this.queue.dequeueAfterCompletedIteration(true);
     if (!next) return Promise.resolve(null);
     this.options.onEvent({ type: 'dequeue', input: next });
     this.options.onEvent({ type: 'queue:changed', pending: this.queue.list() });
-    return next.source === 'system' ? Promise.resolve(next.text) : this.parseImageRefs(next.text);
+    const content =
+      next.source === 'system' ? Promise.resolve(next.text) : this.parseImageRefs(next.text);
+    return content.then((resolved) => ({ content: resolved, input: next }));
   }
 }
 

@@ -120,6 +120,19 @@ reload, and MCP re-init.
   flags `--listen <v>` / `--listen=<v>` / `--stdio` (`apps/cli/src/cli/args.ts`
   `app-server` branch), because Mica's app-server is always stdio. Drivers that
   spawn `app-server --listen stdio://` (Multica does) are accepted.
+- **Client capability flags**: `--ask-host` tells the plugin layer the attached
+  client can render and answer `mica/ask/updated` (it exposes `ctx.ask` only —
+  no `desktop` surface). `--session-menu-host` tells it the client can render a
+  session menu and forward one action back, which exposes `ctx.sessionMenu`
+  (plugins register through `ctx.sessionMenu.register()`; `requires:
+  ["sessionMenu"]`) without making the process a desktop host: no `desktop`
+  identity, panels or desktop entries. Both are command-line flags rather than
+  environment because a plugin-spawned child inherits the environment but not
+  the arguments. With `--session-menu-host`, `mica/sessionMenu/run` must carry
+  the `threadId` it means (a remote client may drive several sessions) and it
+  has to be the session this process serves; the `action` must be declared in
+  the plugin's `desktop.sessionMenu`, and the plugin's `outcome` / `code` come
+  back verbatim next to `copyText` / `message`.
 - **Model routing**: the driver-selected model is honored on `thread/start`,
   `thread/resume`, **and** `turn/start` — each resolves `params.model` /
   `params.effort` with `resolveRuntimeConfigOverride` (longest configured

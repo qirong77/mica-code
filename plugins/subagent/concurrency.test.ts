@@ -198,4 +198,80 @@ describe('SubagentRegistry spawn overrides', () => {
     expect(options.model).toBe('deepseek/deepseek-flash');
     expect(options.effort).toBe('high');
   });
+
+  /** 插件设置里配了默认模型时，派生不用等模型自己想起来传 `model`。 */
+  it('uses the configured default model when the call omits one', async () => {
+    const ctx = {
+      session: { describe: () => ({ id: 'parent-1', cwd: '/tmp', role: 'default' }) },
+      logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+    } as unknown as PluginContext;
+    const registry = new SubagentRegistry(ctx, 'parent-1', '/tmp', () => 'default', {
+      defaultModel: () => 'deepseek/deepseek-flash',
+    });
+    const start = vi.spyOn(SubagentProcess, 'start').mockResolvedValue(processFor('configured-child'));
+    const result = await registry.spawn({ prompt: 'work' });
+    const options = start.mock.calls[0]?.[0] as { model?: string };
+    expect(options.model).toBe('deepseek/deepseek-flash');
+    expect(result.ok && result.entry.model).toBe('deepseek/deepseek-flash');
+    await registry.closeAll();
+  });
+
+  it('lets the call model win over the configured default', async () => {
+    const ctx = {
+      session: { describe: () => ({ id: 'parent-1', cwd: '/tmp', role: 'default' }) },
+      logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+    } as unknown as PluginContext;
+    const registry = new SubagentRegistry(ctx, 'parent-1', '/tmp', () => 'default', {
+      defaultModel: () => 'deepseek/deepseek-flash',
+    });
+    const start = vi.spyOn(SubagentProcess, 'start').mockResolvedValue(processFor('override-child'));
+    await registry.spawn({ prompt: 'work', model: 'anthropic/claude-sonnet-4' });
+    const options = start.mock.calls[0]?.[0] as { model?: string };
+    expect(options.model).toBe('anthropic/claude-sonnet-4');
+    await registry.closeAll();
+  });
+
+  /**
+   * 设置留空（或填了 `default` 这种占位值）时落到父会话正在用的模型。
+   *
+   * 以前这一档是「不传 --model」，子进程自己回落到全局配置默认模型：用户 `/model`
+   * 切过之后派出去的子会话会悄悄换模型，文档却写着「沿用父会话」。
+   */
+  it('falls through to the parent session model without the provider prefix', async () => {
+    const ctx = {
+      session: {
+        describe: () => ({
+          id: 'parent-1',
+          cwd: '/tmp',
+          role: 'default',
+          provider: 'openrouter',
+          model: 'anthropic/claude-sonnet-4',
+        }),
+      },
+      logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+    } as unknown as PluginContext;
+    const registry = new SubagentRegistry(ctx, 'parent-1', '/tmp', () => 'default', {
+      defaultModel: () => 'default',
+    });
+    const start = vi.spyOn(SubagentProcess, 'start').mockResolvedValue(processFor('parent-model-child'));
+    await registry.spawn({ prompt: 'work' });
+    const options = start.mock.calls[0]?.[0] as { model?: string };
+    expect(options.model).toBe('openrouter/anthropic/claude-sonnet-4');
+    await registry.closeAll();
+  });
+
+  it('does not double the provider prefix when the model already carries it', async () => {
+    const ctx = {
+      session: {
+        describe: () => ({ id: 'parent-1', cwd: '/tmp', provider: 'openrouter', model: 'openrouter/gpt-5' }),
+      },
+      logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+    } as unknown as PluginContext;
+    const registry = new SubagentRegistry(ctx, 'parent-1', '/tmp', () => 'default');
+    const start = vi.spyOn(SubagentProcess, 'start').mockResolvedValue(processFor('prefixed-child'));
+    await registry.spawn({ prompt: 'work' });
+    const options = start.mock.calls[0]?.[0] as { model?: string };
+    expect(options.model).toBe('openrouter/gpt-5');
+    await registry.closeAll();
+  });
 });

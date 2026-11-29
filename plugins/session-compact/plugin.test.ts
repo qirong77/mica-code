@@ -47,6 +47,8 @@ type Harness = {
   prepare: (event: PluginTurnPrepareEvent) => Promise<void>;
   before: (event: RuntimeTurnBeforeHookEvent) => Promise<void>;
   after: (event: { input: RuntimeInput; outcome: RuntimeTurnAfterHookEvent['outcome'] }) => Promise<void>;
+  /** 模拟一次模型请求前的重写（`ctx.agent.onIterationRewrite`）；传 owner 模拟别的会话/子代理。 */
+  rewrite: (owner?: object) => Promise<unknown>;
   tick: () => Promise<void>;
   calls: PluginIdleCompactOptions[];
   requests: Array<{ purpose: string; system: string; user: string }>;
@@ -91,6 +93,8 @@ function createHarness(
   let ticks = 0;
   let seq = 0;
   let handler: PluginSessionMenuHandler = { run: async () => ({ message: '未注册' }) };
+  const currentOwner = {};
+  let rewriteHandler: ((messages: unknown[], agent: never) => Promise<unknown[] | null>) | undefined;
 
   const input = (text: string, source: RuntimeInputSource = 'ui'): RuntimeInput => ({
     id: `in-${++seq}`,
@@ -146,9 +150,10 @@ function createHarness(
       },
     },
     onDispose: () => {},
-    desktop: {
-      sessionMenu: (value: PluginSessionMenuHandler) => {
+    sessionMenu: {
+      register: (value: PluginSessionMenuHandler) => {
         handler = value;
+        return { pluginId: 'session-compact', dispose() {} };
       },
     },
     agent: {
@@ -156,8 +161,13 @@ function createHarness(
       compactIdleHistory,
       lastUsage: () => (usage === null ? null : { inputTokens: usage, model: 'test-model' }),
       contextWindowSize: options.contextWindowSize,
+      onIterationRewrite: (rewrite: (messages: unknown[], agent: never) => Promise<unknown[] | null>) => {
+        rewriteHandler = rewrite;
+        return { dispose() {} };
+      },
     },
     session: {
+      captureOwner: () => currentOwner,
       describe: () => ({ id: options.sessionId ?? 'session-1', title: '测试会话', model: 'test-model' }),
       messages: () => messages,
       rename: () => true,
@@ -189,7 +199,9 @@ function createHarness(
           return true;
         },
         dequeue: () => (queue.length > 0 ? input(queue.shift()!) : null),
-        list: () => queue.map((text) => input(text)),
+        // 排队槽里那条交接请求是真的以插件身份排进去的，标记要在读回来时保留。
+        list: () =>
+          queue.map((text) => input(text, text.startsWith(HANDOFF_MARKER) ? 'plugin' : 'ui')),
       },
     },
     background: {
@@ -233,6 +245,17 @@ function createHarness(
     prepare: (event) => runHooks('turn:prepare', event) as Promise<void>,
     before: (event) => runHooks('turn:before', event) as Promise<void>,
     after: (event) => runHooks('turn:after', turnAfter(event)) as Promise<void>,
+    rewrite: async (owner) => {
+      if (!rewriteHandler) return null;
+      const last = usage === null ? null : { inputTokens: usage, model: 'test-model' };
+      return rewriteHandler([], {
+        sessionId: options.sessionId ?? 'session-1',
+        mode: 'session',
+        owner: owner ?? currentOwner,
+        lastUsage: () => last,
+        contextWindowSize: options.contextWindowSize,
+      } as never);
+    },
     tick: async () => {
       if (!background) return;
       await background.run({ signal: new AbortController().signal, tick: ++ticks });
@@ -409,6 +432,73 @@ describe('自动交接压缩', () => {
     await harness.after({ input: turn(harness), outcome: 'completed' });
     expect(harness.submitted).toHaveLength(1);
     expect(harness.submitted[0]!.text).toContain('180.0K');
+  });
+
+  it('轮次还在跑就到阈值：按排队的 after_iteration 提交，不等整轮结束', async () => {
+    const harness = createHarness(applied(), { usage: 420_000 });
+
+    expect(await harness.rewrite()).toBeNull();
+
+    expect(harness.submitted).toHaveLength(1);
+    const [handoff] = harness.submitted;
+    expect(handoff!.text.startsWith(HANDOFF_MARKER)).toBe(true);
+    // 复用宿主的排队槽：轮内下一个迭代边界就插进来，而不是等这一轮跑完。
+    expect(handoff!.options).toMatchObject({ source: 'plugin', queueMode: 'after_iteration' });
+    expect(harness.state()).toMatchObject({ phase: 'handoff' });
+
+    // 同一轮的下一个请求前不再重复提交。
+    await harness.rewrite();
+    expect(harness.submitted).toHaveLength(1);
+  });
+
+  it('轮内不到阈值、或排队槽被用户占着就不插话', async () => {
+    const quiet = createHarness(applied(), { usage: 399_000 });
+    await quiet.rewrite();
+    expect(quiet.submitted).toEqual([]);
+    expect(quiet.state()).toBeUndefined();
+
+    const occupied = createHarness(applied(), { usage: 420_000, queue: ['我自己补一句'] });
+    await occupied.rewrite();
+    expect(occupied.submitted).toEqual([]);
+    expect(occupied.state()).toBeUndefined();
+  });
+
+  it('子代理或别的会话的请求不往这条会话的队列里塞交接请求', async () => {
+    const harness = createHarness(applied(), { usage: 420_000 });
+    await harness.rewrite({});
+    expect(harness.submitted).toEqual([]);
+    expect(harness.state()).toBeUndefined();
+  });
+
+  it('轮内注入的交接：队列被这一轮吃掉并答完，这一轮结束时直接进压缩', async () => {
+    const harness = createHarness(applied(), { usage: 420_000, compact: [applied(420_000, 40_000)] });
+    await harness.rewrite();
+    const handoff = harness.submitted[0]!.text;
+    // 下一个迭代边界把它取走了：队列空，会话里留下请求与交接文档。
+    harness.setQueue([]);
+    harness.setMessages([
+      { role: 'user', content: '把构建改快一点' },
+      { role: 'assistant', content: '改好了，顺手跑了一遍' },
+      { role: 'user', content: handoff },
+      { role: 'assistant', content: '## 待办\n- 跑测试' },
+    ]);
+
+    // 这一轮的开头输入还是用户原来那条，认不出交接——靠队列是否被吃掉来认。
+    await harness.after({ input: turn(harness), outcome: 'completed' });
+    expect(harness.state()).toMatchObject({ phase: 'compact' });
+    expect(harness.notices.at(-1)?.content).toContain('交接文档已写好');
+  });
+
+  it('交接请求还排在队列里时本轮结束不动它，交给排队逻辑发下一轮', async () => {
+    const harness = createHarness(applied(), { usage: 420_000 });
+    await harness.rewrite();
+    harness.setQueue([harness.submitted[0]!.text]);
+
+    await harness.after({ input: turn(harness), outcome: 'completed' });
+
+    expect(harness.state()).toMatchObject({ phase: 'handoff' });
+    expect(harness.calls).toEqual([]);
+    expect(harness.notices).toEqual([]);
   });
 
   it('失败/中止的那一轮不作为触发点', async () => {

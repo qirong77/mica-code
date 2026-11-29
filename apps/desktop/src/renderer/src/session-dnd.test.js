@@ -9,7 +9,7 @@ import {
 } from './session-dnd'
 
 describe('sessionRowDropPosition', () => {
-  const drag = { kind: 'session', id: 'a', parentSessionId: 'parent' }
+  const drag = { kind: 'session', id: 'a' }
   const position = (ratio, extra = {}) =>
     sessionRowDropPosition({ ratio, drag, targetId: 'b', descendantIds: new Set(), ...extra })
 
@@ -20,7 +20,6 @@ describe('sessionRowDropPosition', () => {
   })
 
   it('uses the entire row for ordering when nesting is not allowed', () => {
-    expect(position(0.4, { targetId: 'parent' })).toBe('before')
     expect(position(0.6, { descendantIds: new Set(['b']) })).toBe('after')
     expect(position(0.4, { canNestInto: false })).toBe('before')
     expect(position(0.6, { drag: { kind: 'draft', id: 'a' } })).toBe('after')
@@ -161,7 +160,7 @@ describe('resolveDrop', () => {
       ).toEqual({ kind: 'nest', parentId: 'b' })
     })
 
-    it('refuses its own subtree and the parent it already has', () => {
+    it('refuses its own subtree', () => {
       expect(
         resolveDrop({
           drag: dragFrom('recent', 'a'),
@@ -169,14 +168,6 @@ describe('resolveDrop', () => {
           targetId: 'grandchild',
           position: 'into',
           descendantIds: new Set(['child', 'grandchild'])
-        })
-      ).toBeNull()
-      expect(
-        resolveDrop({
-          drag: childDrag('recent', 'child', null, 'a'),
-          section: 'recent',
-          targetId: 'a',
-          position: 'into'
         })
       ).toBeNull()
     })
@@ -192,24 +183,24 @@ describe('resolveDrop', () => {
       ).toBeNull()
     })
 
-    it('lifts a child out of its parent when dropped on a sibling or another section', () => {
-      // 同分区：只解除父子关系，不参与手动排序
+    it('ignores a child session drag: it stays where its parent puts it', () => {
+      const child = childDrag('pinned', 'child', null, 'a')
+      // 同分区：不参与手动排序
       expect(
         resolveDrop({
-          drag: childDrag('pinned', 'child', null, 'a'),
+          drag: child,
           section: 'pinned',
           targetId: 'b',
-          items: sessions
+          items: sessions,
+          position: 'after'
         })
-      ).toEqual({ kind: 'unnest' })
-      // 换分区：移动同时也解除父子关系
+      ).toBeNull()
+      // 换分区：不跟着光标走，父子关系也不解除
+      expect(resolveDrop({ drag: child, section: 'recent', targetId: null })).toBeNull()
+      // 挂到另一条会话下面
       expect(
-        resolveDrop({
-          drag: childDrag('recent', 'child', null, 'a'),
-          section: 'pinned',
-          targetId: null
-        })
-      ).toEqual({ kind: 'move', target: { section: 'pinned', groupId: null }, clearParent: true })
+        resolveDrop({ drag: child, section: 'recent', targetId: 'b', position: 'into' })
+      ).toBeNull()
     })
   })
 

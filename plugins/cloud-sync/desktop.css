@@ -277,6 +277,753 @@
   color: var(--danger, #dc2626);
 }
 
+.cloud-sync-remote {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--line, #e5e7eb);
+  border-radius: 12px;
+  background: var(--panel, transparent);
+}
+
+.cloud-sync-remote h2 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.cloud-sync-remote-hint {
+  margin: 0;
+  color: var(--text-muted, #6b7280);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.cloud-sync-remote-empty {
+  margin: 0;
+  color: var(--text-muted, #6b7280);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.cloud-sync-remote-serving {
+  color: var(--text-muted, #6b7280);
+  font-size: 11px;
+}
+
+/* ------------------------------------------------------------------ 远程工作区 */
+
+/*
+ * 远程工作区占满整个插件页：选设备那一段是「列表」，进会话之后是「对话」。
+ * 两段都只用语义 token，跟着主题走；不写死色值，也不另起一套排版尺度。
+ */
+
+.cloud-sync-remote-page {
+  gap: 14px;
+}
+
+.cloud-sync-spacer {
+  flex: 1 1 auto;
+}
+
+.cloud-sync-remote-list,
+.cloud-sync-remote-pair,
+.cloud-sync-remote-serve {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--line, #e5e7eb);
+  border-radius: 12px;
+  background: var(--panel, transparent);
+}
+
+.cloud-sync-remote-list > h2,
+.cloud-sync-remote-pair > h2,
+.cloud-sync-remote-serve > h2 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* 一台电脑一张卡：名字、在线状态、动作在头一行，目录与最近对话在下面 */
+.cloud-sync-device {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line, #e5e7eb);
+  border-radius: 10px;
+  background: var(--canvas, transparent);
+}
+
+.cloud-sync-device-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.cloud-sync-device-name {
+  font-size: 13px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cloud-sync-device-meta {
+  color: var(--text-muted, #6b7280);
+  font-size: 11px;
+  flex: 0 0 auto;
+}
+
+.cloud-sync-dirs {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* 一个目录一条：短名 + 完整路径（路径可截断，tooltip 里有全文），右侧「新对话」 */
+.cloud-sync-dir {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--line, #e5e7eb);
+  border-radius: 8px;
+  background: var(--panel, transparent);
+}
+
+.cloud-sync-dir-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.cloud-sync-dir-name {
+  font-size: 12px;
+  font-weight: 600;
+  flex: 0 0 auto;
+}
+
+.cloud-sync-dir-path {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11px;
+  color: var(--text-muted, #6b7280);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.cloud-sync-dir-recents {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* 同机同目录的多条会话：一排小胶囊，点一条就回到那条会话 */
+.cloud-sync-dir-recent {
+  max-width: 100%;
+  padding: 3px 9px;
+  border: 1px solid var(--line, #e5e7eb);
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font-size: 11.5px;
+  line-height: 1.5;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.cloud-sync-dir-recent:hover:not(:disabled) {
+  border-color: var(--accent, #2563eb);
+  color: var(--accent, #2563eb);
+}
+
+.cloud-sync-dir-recent:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.cloud-sync-dir-empty {
+  margin: 0;
+  font-size: 11px;
+  color: var(--text-tertiary, #9ca3af);
+}
+
+.cloud-sync-remote-pair-form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.cloud-sync-remote-pair-form .ui-select {
+  min-width: 160px;
+}
+
+.cloud-sync-remote-pair-form input {
+  min-width: 160px;
+}
+
+.cloud-sync-remote-auth-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cloud-sync-remote-auth-row code {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11.5px;
+  color: var(--text-secondary, #6b7280);
+  overflow-wrap: anywhere;
+}
+
+.cloud-sync-remote-serve-peer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--text-secondary, #6b7280);
+}
+
+.cloud-sync-remote-peers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cloud-sync-remote-peer-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px 2px 8px;
+  border: 1px solid var(--line, #e5e7eb);
+  border-radius: 999px;
+  font-size: 11.5px;
+}
+
+.cloud-sync-remote-peer-tag button {
+  display: inline-grid;
+  width: 18px;
+  height: 18px;
+  place-items: center;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--danger, #dc2626);
+  cursor: pointer;
+}
+
+.cloud-sync-remote-peer-tag button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger, #dc2626) 12%, transparent);
+}
+
+/* 撤销是破坏性动作：先问一句，再点确认（不弹系统对话框，免得在浮窗里被挡住） */
+.cloud-sync-remote-confirm {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  background: color-mix(in srgb, var(--danger, #dc2626) 8%, transparent);
+  color: var(--danger, #dc2626);
+}
+
+.cloud-sync-remote-code {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 13px;
+  letter-spacing: 0.12em;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--canvas, #f3f4f6);
+  user-select: all;
+}
+
+/* 对话面：占满插件页，头部一行身份，中间流，底部输入 */
+.cloud-sync-chat {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--canvas, transparent);
+  color: var(--text, inherit);
+  font-size: 13px;
+}
+
+.cloud-sync-chat-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line, #e5e7eb);
+  background: var(--panel, transparent);
+}
+
+/* 身份行：哪台机器、哪个目录。会话标题靠右收起，不再占一行。 */
+.cloud-sync-chat-target {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 60%;
+}
+
+.cloud-sync-chat-machine {
+  font-weight: 600;
+  font-size: 12.5px;
+  flex: 0 0 auto;
+}
+
+.cloud-sync-chat-cwd {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11px;
+  color: var(--text-muted, #6b7280);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.cloud-sync-chat-title {
+  min-width: 0;
+  color: var(--text-muted, #6b7280);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cloud-sync-chat-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 0 0 auto;
+  padding: 5px 14px;
+  border-bottom: 1px solid var(--line, #e5e7eb);
+  color: var(--text-tertiary, #9ca3af);
+  font-size: 11px;
+}
+
+.cloud-sync-chat-state.is-bad {
+  color: var(--danger, #dc2626);
+}
+
+.cloud-sync-chat-session {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+}
+
+.cloud-sync-chat-note {
+  margin-left: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cloud-sync-chat-stream {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px 16px;
+}
+
+/* 一条消息一块：用户靠右一条浅底，回答占满宽度交给 Markdown */
+.cloud-sync-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-width: 100%;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
+.cloud-sync-row-text {
+  white-space: pre-wrap;
+}
+
+.cloud-sync-row-user {
+  align-self: flex-end;
+  max-width: min(78%, 640px);
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--accent, #2563eb) 12%, transparent);
+}
+
+.cloud-sync-row-agent {
+  align-self: stretch;
+}
+
+.cloud-sync-row-reasoning {
+  color: var(--text-muted, #6b7280);
+  font-style: italic;
+  font-size: 12px;
+}
+
+.cloud-sync-row-command {
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--line, #e5e7eb) 40%, transparent);
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 12px;
+}
+
+.cloud-sync-row-command .cloud-sync-row-text {
+  white-space: pre-wrap;
+}
+
+.cloud-sync-row-sub {
+  color: var(--text-muted, #6b7280);
+  font-size: 11px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.cloud-sync-row-done {
+  color: var(--text-tertiary, #9ca3af);
+  font-size: 11px;
+}
+
+.cloud-sync-row-error {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--danger, #dc2626) 8%, transparent);
+  color: var(--danger, #dc2626);
+  font-size: 12px;
+}
+
+.cloud-sync-row-notice {
+  color: var(--text-muted, #6b7280);
+  font-size: 12px;
+}
+
+/* 选择题与输入条都贴在底部：和主对话一样的位置感 */
+.cloud-sync-chat-dock {
+  flex: 0 0 auto;
+  padding: 0 12px 8px;
+}
+
+.cloud-sync-chat-input {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  flex: 0 0 auto;
+  padding: 10px 14px 14px;
+  border-top: 1px solid var(--line, #e5e7eb);
+  background: var(--panel, transparent);
+}
+
+.cloud-sync-chat-input textarea {
+  flex: 1 1 auto;
+  min-height: 46px;
+  max-height: 200px;
+  resize: vertical;
+  padding: 8px 10px;
+  border: 1px solid var(--line, #e5e7eb);
+  border-radius: 8px;
+  background: var(--canvas, transparent);
+  color: var(--text, inherit);
+  font-size: 12.5px;
+  line-height: 1.6;
+  font-family: inherit;
+}
+
+.cloud-sync-chat-input textarea:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent, #2563eb) 45%, transparent);
+  outline-offset: -1px;
+}
+
+.cloud-sync-chat-send {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.cloud-sync-chat-block {
+  margin: 0;
+  padding: 0 14px 10px;
+  color: var(--text-tertiary, #9ca3af);
+  font-size: 11px;
+}
+
+.cloud-sync-chat-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 6px 14px;
+  color: var(--danger, #dc2626);
+  font-size: 12px;
+  background: color-mix(in srgb, var(--danger, #dc2626) 8%, transparent);
+}
+
+/* 行内可能跟着一枚「重新选择」：长句子先折行，别把按钮顶出窗口 */
+.cloud-sync-chat-error > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* 输入框动作区里的那一枚入口：与旁边的图标按钮同高，字色交给动作条 */
+.cloud-sync-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: color-mix(in srgb, var(--color-fg-max, #111) 38%, transparent);
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.cloud-sync-chip:hover {
+  background: color-mix(in srgb, var(--color-fg-max, #111) 7%, transparent);
+  color: color-mix(in srgb, var(--color-fg-max, #111) 70%, transparent);
+}
+
+.cloud-sync-chip-badge {
+  min-width: 14px;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--color-accent, #2563eb) 88%, transparent);
+  color: var(--color-panel, #fff);
+  font-size: 9.5px;
+  line-height: 14px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 「上次的会话」一行：从输入框回来时第一眼看到的就是它 */
+.cloud-sync-remote-last {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  border: 1px solid var(--line, #e5e7eb);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--accent, #2563eb) 6%, transparent);
+}
+
+.cloud-sync-remote-last-label {
+  color: var(--text-muted, #6b7280);
+  font-size: 11px;
+}
+
+.cloud-sync-remote-last-title {
+  max-width: 40%;
+  font-size: 12.5px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cloud-sync-remote-last code {
+  min-width: 0;
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11px;
+  color: var(--text-muted, #6b7280);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 最近的远程对话：设备离线时这是唯一能把窗口刷新后的会话找回来的路 */
+.cloud-sync-remote-recents-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cloud-sync-remote-recents-section h2 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.cloud-sync-remote-recents {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 8px;
+}
+
+.cloud-sync-remote-recent {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line, #e5e7eb);
+  border-radius: 8px;
+  background: var(--panel, transparent);
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.cloud-sync-remote-recent:hover:not(:disabled) {
+  border-color: var(--accent, #2563eb);
+}
+
+.cloud-sync-remote-recent:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.cloud-sync-remote-recent-title {
+  font-size: 12px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cloud-sync-remote-recent-meta {
+  font-size: 11px;
+  color: var(--text-muted, #6b7280);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 等待执行端确认：话已经发出去了，对面还没确认收到 */
+.cloud-sync-chat-wait {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+  padding: 6px 14px;
+  background: color-mix(in srgb, var(--accent, #2563eb) 8%, transparent);
+  color: var(--accent, #2563eb);
+  font-size: 11.5px;
+}
+
+.cloud-sync-chat-pulse {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: currentColor;
+  animation: cloud-sync-pulse 1.1s ease-in-out infinite;
+}
+
+/* 远程动作的那一行：投递中 / 进行中 / 最终结果，一次只占一行 */
+.cloud-sync-chat-op {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+  padding: 5px 14px;
+  border-bottom: 1px solid var(--line, #e5e7eb);
+  font-size: 11.5px;
+}
+
+.cloud-sync-chat-op.is-busy {
+  background: color-mix(in srgb, var(--accent, #2563eb) 8%, transparent);
+  color: var(--accent, #2563eb);
+}
+
+.cloud-sync-chat-op.is-ok {
+  background: color-mix(in srgb, var(--success, #16a34a) 8%, transparent);
+  color: var(--success, #16a34a);
+}
+
+.cloud-sync-chat-op.is-error {
+  background: color-mix(in srgb, var(--danger, #dc2626) 8%, transparent);
+  color: var(--danger, #dc2626);
+}
+
+.cloud-sync-chat-op.is-warn {
+  background: color-mix(in srgb, var(--warn, #d97706) 10%, transparent);
+  color: var(--warn, #d97706);
+}
+
+.cloud-sync-chat-op-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/*
+ * 远程动作菜单：内容（行高、图标格、分隔线、键盘导航）来自共享的 .mica-menu，
+ * 这里只负责把它钉在点击处，以及第一行那句「发给哪台、哪个目录」。
+ */
+.cloud-sync-menu {
+  position: fixed;
+  z-index: 40;
+}
+
+.cloud-sync-menu-target {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  padding: 4px 8px 2px;
+}
+
+.cloud-sync-menu-machine {
+  flex: 0 0 auto;
+  color: var(--text, inherit);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.cloud-sync-menu-cwd {
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 10.5px;
+  color: var(--text-muted, #6b7280);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cloud-sync-menu-note {
+  margin: 0;
+  padding: 0 8px 4px;
+  color: var(--text-tertiary, #9ca3af);
+  font-size: 10.5px;
+}
+
+@keyframes cloud-sync-pulse {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
 @media (max-width: 760px) {
   .cloud-sync-page {
     padding: 16px;

@@ -53,6 +53,12 @@ export type SubagentEntry = {
   lastReadAt?: number;
   /** 接管来的会话（历史来自会话文件，而不是通知流）。 */
   attached?: boolean;
+  /**
+   * 派生时定下的模型（`provider/model`，只记非默认解析出来的值）。
+   *
+   * 接管来的会话没有它：模型以会话文件里的为准，猜一个显示出来只会骗人。
+   */
+  model?: string;
 };
 
 export type SpawnResult = { ok: true; entry: SubagentEntry } | { ok: false; error: string };
@@ -71,6 +77,13 @@ export type SubagentRegistryOptions = {
    * 调完想马上看到效果的东西。
    */
   limits?: () => Partial<Pick<SubagentRegistryOptions, 'stallMs' | 'recycleMs'>>;
+  /**
+   * 插件设置里配的默认模型（`provider/model`）。
+   *
+   * 每次派生重新读：用户在设置里换一个便宜模型，下一个子会话就该用上，不必重启宿主。
+   * 留空 / 占位值（`default` 这类）表示「继续往下落」——轮到父会话当前模型。
+   */
+  defaultModel?: () => string | undefined;
   now?: () => number;
 };
 
@@ -132,6 +145,24 @@ export function resolveSubagentOverride(value: string | undefined): string | und
   const trimmed = value?.trim();
   if (!trimmed) return undefined;
   return INHERIT_PLACEHOLDERS.has(trimmed.toLowerCase()) ? undefined : trimmed;
+}
+
+/**
+ * 新子会话用哪个模型：工具参数 → 插件设置 → 父会话当前模型。
+ *
+ * 第三档是「文档一直这么写、行为却一直不是」的那一档：不传 `--model` 时子进程落回
+ * **全局配置的默认模型**，用户在会话里用 `/model` 切过之后派生出去的子会话会悄悄换一个
+ * 模型。父会话模型在这里显式传下去（`provider/model`），子会话才真是「同一个模型换个
+ * 上下文干活」。
+ *
+ * 三档都能省：都没值时返回 undefined，让宿主按配置文件解析（与以前完全一致）。
+ */
+export function resolveSubagentModel(
+  inputModel: string | undefined,
+  configuredModel: string | undefined,
+  parentModel: string | undefined,
+): string | undefined {
+  return resolveSubagentOverride(inputModel) ?? resolveSubagentOverride(configuredModel) ?? parentModel;
 }
 
 /**
@@ -197,6 +228,22 @@ export class SubagentRegistry {
       cwd: live?.cwd || this.defaultCwd,
       title: live?.title || '未命名会话',
     };
+  }
+
+  /**
+   * 父会话当前模型，写成 `--model` 认的形式。
+   *
+   * `describe()` 给的是「provider id + 模型名」两个字段，而 `--model` 只收一个字符串：
+   * 不带 provider 前缀时由 `providerForModel` 去猜，猜错就是另一家接口。拼成
+   * `provider/model` 才能保证子会话落在与父会话同一个 provider 上。
+   */
+  private parentModelRef(): string | undefined {
+    const live = this.ctx.session?.describe();
+    const model = live?.model?.trim();
+    if (!model) return undefined;
+    const provider = live?.provider?.trim();
+    if (!provider || model.startsWith(`${provider}/`)) return model;
+    return `${provider}/${model}`;
   }
 
   /**
@@ -401,7 +448,7 @@ export class SubagentRegistry {
     if (!task) return { ok: false, error: 'prompt 不能为空：子会话需要一句话才知道自己该做什么。' };
     const prompt = buildSubagentIssuePrompt({ parentId: parent.id, parentTitle: parent.title, task });
     const role = resolveSubagentRole(input.role, this.currentRole());
-    const model = resolveSubagentOverride(input.model);
+    const model = resolveSubagentModel(input.model, this.options.defaultModel?.(), this.parentModelRef());
     const effort = resolveSubagentOverride(input.effort);
 
     const options: SubagentProcessOptions = {
@@ -451,6 +498,7 @@ export class SubagentRegistry {
       createdAt: Date.now(),
       process: process_,
       seenFinishedTurns: 0,
+      ...(model ? { model } : {}),
     };
     this.entries.set(id, entry);
     this.watchEntry(entry);

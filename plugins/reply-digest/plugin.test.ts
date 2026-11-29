@@ -104,6 +104,14 @@ describe('reply-digest plugin', () => {
     expect(harness.notices).toEqual([]);
   });
 
+  it('leaves sessions spawned by a subagent alone', async () => {
+    const harness = createHarness();
+    harness.parentOf.set('session-1', 'parent-session');
+    await harness.emitAfter();
+    expect(harness.query).not.toHaveBeenCalled();
+    expect(harness.notices).toEqual([]);
+  });
+
   it.each(['failure', 'empty', 'cancelled'] as const)('stops the running card after a %s response', async (kind) => {
     const pending = deferred();
     const harness = createHarness();
@@ -261,6 +269,8 @@ function createHarness() {
     [owner, 'session-1'],
     [otherOwner, 'session-2'],
   ]);
+  // 子代理派生的会话在文件里带 `parentSessionId`，插件据此判断「这不是用户面前那条会话」。
+  const parentOf = new Map<string, string>();
   const notices: Array<{ content: string; options: PluginNoticeOptions }> = [];
   const displayed = new Map<unknown, typeof notices>();
   const disposers: Array<() => void> = [];
@@ -281,7 +291,12 @@ function createHarness() {
     services: new micaPlugin.ServiceContainer(),
     settings: { path: null, get: () => settings, validate: () => [] },
     session: {
-      describe: (target: object) => (sessions.has(target) ? { id: sessions.get(target), title: 'test' } : null),
+      describe: (target: object) => {
+        if (!sessions.has(target)) return null;
+        const id = sessions.get(target)!;
+        const parentSessionId = parentOf.get(id);
+        return { id, title: 'test', ...(parentSessionId ? { parentSessionId } : {}) };
+      },
       messages: () => currentMessages,
     },
     agent: { mode: 'session' },
@@ -311,6 +326,7 @@ function createHarness() {
     owner,
     otherOwner,
     sessions,
+    parentOf,
     notices,
     logger,
     query,

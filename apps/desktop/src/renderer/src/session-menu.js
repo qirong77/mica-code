@@ -11,6 +11,9 @@
 export function sessionMenuItems({ pinned, inProject, isChild = false }) {
   const items = isChild ? [] : [[pinned ? 'unpin' : 'pin', pinned ? '取消置顶' : '置顶']]
   if (inProject && !isChild) items.push(['unassign', '移出项目分组'])
+  // 子会话的位置跟着父会话，行本身不参与拖动（见 SessionTree 的 draggable）：要把它挪回顶层
+  // 只能走这一项，否则手动拖出来的嵌套就没有回头路。
+  if (isChild) items.push(['unnest', '移出父会话'])
   items.push(
     ['detail', '查看详情'],
     ['fork', 'Fork'],

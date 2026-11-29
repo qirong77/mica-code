@@ -96,6 +96,8 @@ class MockAgent {
     // Two completed tool iterations: a queued input is consumed at the first
     // boundary, and must not be injected again at the second.
     const first = options.onIterationComplete ? await options.onIterationComplete() : null;
+    // 真实的 provider 会把注入的输入合进历史，下一个请求才带着它发出去。
+    if (first != null) this.conversationHistory.push({ role: 'user', content: first });
     const second = options.onIterationComplete ? await options.onIterationComplete() : null;
     this.iterationBoundaryResults = [first, second];
     if (this.uncommittedText) this.events.emit('text', this.uncommittedText);
@@ -638,6 +640,21 @@ describe('HeadlessTurnExecutor', () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(agent.iterationBoundaryResults).toEqual(['queued', null]);
     expect(agent.runCalls).toHaveLength(1);
+  });
+
+  it('shows a queued input by its display text in the persisted conversation', async () => {
+    const { executor, savedConversations } = createHarness();
+    await executor.start(input('first'));
+    // 插件排队的提示词往往有几百字：正文进 provider 历史，会话记录里只留这一句短展示。
+    await executor.start({
+      ...input('［Mica 自动压缩］上下文已经到 420K tokens……', 'after_iteration'),
+      source: 'plugin',
+      displayText: '［Mica 自动压缩］暂停任务，先写交接文档（420K / 400K）',
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    const users = savedConversations.at(-1)?.filter((message) => message.role === 'user') ?? [];
+    expect(users).toEqual([{ role: 'user', content: '［Mica 自动压缩］暂停任务，先写交接文档（420K / 400K）' }]);
   });
 
   it('persists the in-flight prompt on the turn-start save so a killed turn is recoverable', async () => {

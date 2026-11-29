@@ -428,6 +428,9 @@ describe('SessionStore.replaceValidated', () => {
       expect(() => store.replaceValidated('completed', JSON.stringify({ ...completed, turnState: 'running' }))).toThrow(
         'Cannot save running session',
       );
+      store.save({ ...completed, originMachineId: '11111111-1111-4111-8111-111111111111' });
+      expect(() => store.replaceValidated('completed', JSON.stringify(completed))).toThrow('所属电脑');
+      expect(store.load('completed')?.originMachineId).toBe('11111111-1111-4111-8111-111111111111');
     } finally {
       rmSync(micaHome, { recursive: true, force: true });
     }

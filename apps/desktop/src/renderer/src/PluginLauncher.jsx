@@ -3,11 +3,21 @@ import { Button } from '@mica-config-ui/web'
 import { createPluginHostApi } from './plugin-host'
 import { pluginEntryLoader } from './plugin-entries'
 import { readPluginsDetails } from './plugins-details'
+import { PluginAskDock } from './PluginUiViews'
 import { PluginSurface } from './PluginSurface'
 
-/** Small standalone renderer for a manifest-declared launcher; never mounts a chat. */
+/**
+ * Small standalone renderer for a manifest-declared launcher; never mounts a chat.
+ *
+ * `api.ui.AskDock` 与整页共用同一份：浮窗里也可能是一条真的远程会话，而「这一轮在等
+ * 用户做一个选择」不能因为在浮窗里就没人能答——那样的输入框等于把话发进一个死胡同。
+ * 插件自己判断 `api.ui.AskDock` 在不在，不在就不让发（见 `plugins/cloud-sync`）。
+ */
 export function PluginLauncher({ pluginId }) {
-  const api = useMemo(() => createPluginHostApi(pluginId), [pluginId])
+  const api = useMemo(
+    () => ({ ...createPluginHostApi(pluginId), ui: { AskDock: PluginAskDock } }),
+    [pluginId]
+  )
   const [state, setState] = useState({ Component: null, error: '' })
   useEffect(() => {
     let alive = true
