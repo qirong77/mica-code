@@ -8,7 +8,8 @@ set -eu
 # 安装时由 install.sh 写死成仓库的绝对路径：脚本会被拷到 Application Support，
 # 从那里按相对层级反推仓库位置必然是错的（第一版就是这么挂的）。
 REPO="__REPO__"
-DATA="$HOME/.mica-sync"
+DATA="${MICA_SYNC_DATA:-$HOME/.mica-sync}"
+umask 077
 mkdir -p "$DATA"
 
 BUN="$(command -v bun || true)"
@@ -23,7 +24,7 @@ if [ -z "$BUN" ]; then
 fi
 
 export MICA_SYNC_PORT="${MICA_SYNC_PORT:-8788}"
-export MICA_SYNC_DATA="${MICA_SYNC_DATA:-$DATA}"
+export MICA_SYNC_DATA="$DATA"
 export PATH="$(dirname "$BUN"):$PATH"
 cd "$REPO"
 exec "$BUN" run apps/sync/server/src/main.ts

@@ -47,11 +47,11 @@ describe('config page plugin actions', () => {
   it('passes credential-bearing drafts through stdin and keeps them out of the process arguments', async () => {
     const cliPath = fakeCli('');
     writeFileSync(cliPath, '#!/bin/sh\nprintf "%s\\n" "$@" > "$0.args"\ncat > "$0.input"\nprintf \'{"ok":true,"message":"done"}\\n\'\n');
-    const values = { accessKey: 'private-test-value' };
-    await runPluginAction({ id: 'remote-workspace', action: 'connect', values }, { cliPath });
+    const values = { password: 'private-test-value' };
+    await runPluginAction({ id: 'cloud-sync', action: 'connect', values }, { cliPath });
     const args = readFileSync(`${cliPath}.args`, 'utf8');
     expect(args).toContain('--values\n-\n');
-    expect(args).not.toContain(values.accessKey);
+    expect(args).not.toContain(values.password);
     expect(JSON.parse(readFileSync(`${cliPath}.input`, 'utf8'))).toEqual(values);
   });
 

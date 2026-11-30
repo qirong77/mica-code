@@ -1,114 +1,195 @@
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { hostname } from 'node:os';
-import { join } from 'node:path';
-import { acquireProcessLock } from '@packages/mica-common/processLock.js';
-import { ensureMachineIdentity, resolveMicaHome } from '@packages/mica-config/index.js';
-import { createSyncClient, deriveSpaceKeys, emptyReport, emptyState, normalizeSyncServerUrl, syncOnce } from '@packages/mica-sync/index.js';
+import { isAbsolute, join, resolve } from 'node:path';
+import { ensureMachineIdentity } from '@packages/mica-config/index.js';
+import { createRemoteClient, createSyncClient, deriveSpaceKeys, normalizeSyncServerUrl } from '@packages/mica-sync/index.js';
+import { createFileSync } from './file-sync.js';
+import { readRecord } from './remote-conversations.js';
+import { resolveRuntimeExecutable } from './remote-host.js';
+import { createRemoteWorkspaces, offlineConversation, offlineDevices } from './remote-workspaces.js';
 
-/** The desktop host owns this backend for exactly as long as the plugin is enabled. */
+const disconnected = '远程工作区未连接，请在插件设置中连接服务器';
+const messageOf = (error) => error?.message || String(error);
+
 export default function createLauncher(ctx) {
-  const home = resolveMicaHome();
-  const stateFile = join(ctx.dataDirectory, 'state.json');
-  const stop = new AbortController();
-  let running = null;
-  let lastReport = null;
-  let cached = null;
+  const file = join(ctx.dataDirectory, 'data.json');
+  let active = null;
+  let invalid = null;
+  let savingInvalid = null;
+  let cleanup = Promise.resolve();
+  let cachedAccount = null;
+  let machineId;
+  let disposed = false;
 
-  function credentials() {
-    const { serverUrl, password } = ctx.settings.get();
-    if (!serverUrl?.trim() || !password?.trim()) return null;
-    return { serverUrl: normalizeSyncServerUrl(serverUrl), password: password.trim() };
-  }
-
-  function readState() {
-    if (!existsSync(stateFile)) return null;
-    const saved = JSON.parse(readFileSync(stateFile, 'utf8'));
-    if (saved?.version !== 1 || !saved.documents || typeof saved.documents !== 'object') {
-      throw new Error('本机同步进度文件无效');
+  function account() {
+    const raw = ctx.settings.get();
+    const password = raw.password?.trim();
+    if (!password || !raw.serverUrl?.trim()) {
+      cachedAccount = null;
+      return null;
     }
-    return saved;
+    const serverUrl = normalizeSyncServerUrl(raw.serverUrl);
+    if (cachedAccount?.serverUrl !== serverUrl || cachedAccount.password !== password) {
+      cachedAccount = { serverUrl, password, keys: deriveSpaceKeys(password, 'default') };
+    }
+    return cachedAccount;
   }
 
-  async function performSync() {
-    const current = credentials();
-    if (!current) return emptyReport('idle');
-    if (cached?.password !== current.password) cached = { password: current.password, keys: deriveSpaceKeys(current.password, 'default') };
-    const { keys } = cached;
-    const client = createSyncClient({ serverUrl: current.serverUrl, token: keys.token, signal: stop.signal });
-    const checkActive = () => {
-      stop.signal.throwIfAborted();
-      const latest = credentials();
-      if (latest?.serverUrl !== current.serverUrl || latest.password !== current.password) throw new Error('同步设置已更改');
-    };
-    // Several desktop runtimes may share a MICA_HOME. Only one may advance this cursor.
-    const release = acquireProcessLock(stateFile);
-    if (!release) return emptyReport('idle');
+  const fileSync = createFileSync(ctx, account);
+
+  function workspaces() {
+    const paths = String(ctx.settings.get()?.remoteWorkspaces ?? '').split(/\r?\n/)
+      .map((path) => path.trim()).filter((path) => path.length <= 1024 && isAbsolute(path));
+    return [...new Set(paths.map((path) => resolve(path)))].slice(0, 16);
+  }
+
+  function stop() {
+    if (!active) return;
+    const retiring = active;
+    active = null;
+    // Abort polls and execution synchronously. Wait for the old registration to retire
+    // before publishing a replacement, including a reconnect to the very same account.
+    const removal = retiring.service.dispose({ unregister: true });
+    cleanup = Promise.all([cleanup, removal]).then(() => {
+      if (ctx.health?.read?.('unregister')) ctx.health.clear('unregister');
+    }, (error) => {
+      ctx.health?.report({ issueKey: 'unregister', level: 'error', message: `本机已断开，服务器注销未确认。${messageOf(error)}` });
+    });
+  }
+
+  function invalidate(intent, text) {
+    if (!intent?.serverUrl || !intent.accountId || !intent.requestId) return;
+    invalid = { requestId: intent.requestId, text };
+    if (savingInvalid) return;
+    // A later settings action wins over any delayed failure or credential change.
+    savingInvalid = (async () => {
+      const { value, version } = await ctx.readData();
+      if (value?.requestId === intent.requestId && value.serverUrl === intent.serverUrl && value.accountId === intent.accountId) {
+        await ctx.writeData({ requestId: intent.requestId, connectionState: { text, tone: 'error' } }, { expectedVersion: version });
+      }
+    })().catch((error) => {
+      ctx.health?.report({ issueKey: 'connection-state', level: 'error', message: messageOf(error) });
+    }).finally(() => { savingInvalid = null; });
+  }
+
+  function reconcile(includeOffline = false) {
+    let identity = null;
+    let intent = null;
+    if (disposed) return { identity, error: disconnected };
     try {
-      await client.verifyPassword('sync');
-      checkActive();
-      const id = ensureMachineIdentity().id;
-      const saved = readState();
-      const state = saved?.serverUrl === current.serverUrl && saved.accountId === keys.accountId && saved.machineId === id
-        ? saved : emptyState({ machineId: id, serverUrl: current.serverUrl, spaceId: 'default' });
-      const result = await syncOnce({
-        home, state, client, encryptionKey: keys.encryptionKey,
-        machineId: id, machineName: hostname().replace(/\.local$/, '') || id, checkActive,
-      });
-      checkActive();
-      const temp = `${stateFile}.${process.pid}.tmp`;
-      writeFileSync(temp, `${JSON.stringify({ ...result.state, accountId: keys.accountId })}\n`, { mode: 0o600 });
-      renameSync(temp, stateFile);
-      return result.report;
-    } finally {
-      release();
+      const saved = readRecord(file, null);
+      intent = saved?.version === 1 && saved.serverUrl && saved.accountId && saved.requestId ? saved : null;
+      if (!intent) {
+        stop();
+        if (!includeOffline) return { identity, error: disconnected };
+      }
+      let current;
+      try { current = account(); } catch (error) {
+        invalidate(intent, messageOf(error));
+        throw error;
+      }
+      if (active && (current !== active.account || intent?.requestId !== active.requestId)) stop();
+      if (!current) {
+        invalidate(intent, disconnected);
+        return { identity, error: disconnected };
+      }
+      const { serverUrl, keys } = current;
+      machineId ??= ensureMachineIdentity().id;
+      identity = { dataDirectory: ctx.dataDirectory, machineId, serverUrl, accountId: keys.accountId };
+      if (!intent) return { identity, error: saved?.connectionState?.text || disconnected };
+      if (intent.machineId !== machineId || intent.serverUrl !== serverUrl || intent.accountId !== keys.accountId || invalid?.requestId === intent.requestId) {
+        stop();
+        const error = invalid?.requestId === intent.requestId ? invalid.text : disconnected;
+        invalidate(intent, error);
+        return { identity, error };
+      }
+      if (!active) {
+        const options = {
+          serverUrl, token: keys.token,
+          fetchImpl: async (url, init) => {
+            const response = await fetch(url, init);
+            if ((response.status === 401 || response.status === 403) && active?.requestId === intent.requestId) {
+              invalidate(intent, '服务器拒绝了密码，请在插件设置中重新连接');
+              stop();
+            }
+            return response;
+          },
+        };
+        const priorCleanup = cleanup;
+        const requestId = intent.requestId;
+        const service = createRemoteWorkspaces({
+          ...identity,
+          name: hostname().replace(/\.local$/, '') || machineId,
+          encryptionKey: keys.encryptionKey,
+          client: createRemoteClient(options),
+          verifyPassword: async (signal) => {
+            await priorCleanup;
+            signal.throwIfAborted();
+            await createSyncClient({ ...options, signal }).verifyPassword('combined');
+          },
+          isCurrent: () => {
+            if (disposed || active?.requestId !== requestId) return false;
+            try {
+              const saved = readRecord(file, null);
+              return account() === current && saved?.version === 1 && saved.requestId === requestId
+                && saved.machineId === machineId && saved.serverUrl === serverUrl && saved.accountId === keys.accountId;
+            } catch {
+              return false;
+            }
+          },
+          workspaces,
+          executable: resolveRuntimeExecutable,
+        });
+        active = { account: current, requestId, service };
+      }
+      return { service: active.service, identity };
+    } catch (error) {
+      stop();
+      return { identity, error: messageOf(error) };
     }
   }
 
-  function sync() {
-    stop.signal.throwIfAborted();
-    running ??= performSync().catch((error) => ({ ...emptyReport('error'), message: error.message }))
-      .then((report) => {
-        lastReport = report;
-        if (stop.signal.aborted) return report;
-        if (report.outcome === 'error' || report.outcome === 'offline') {
-          ctx.health.report({ issueKey: 'sync', level: 'error', message: report.message || '同步失败', hint: '请在 Cloud Sync 设置中核对服务器地址与密码。' });
-        } else if (report.outcome === 'ok' && ctx.health.read('sync')) ctx.health.clear('sync');
-        return report;
-      }).finally(() => { running = null; });
-    return running;
-  }
-
-  const task = ctx.background.register({
-    id: 'sync', immediate: true,
-    every: () => (ctx.settings.get().password ? 60_000 : 2_000),
-    run: async () => {
-      const report = await sync();
-      return { outcome: stop.signal.aborted ? 'cancelled' : report.outcome === 'ok' ? 'success' : report.outcome === 'idle' ? 'skipped' : 'failure', code: 'sync.ticked' };
+  // Settings must still revoke a live host while another task is waiting for HTTP.
+  const settingsTask = ctx.background.register({
+    id: 'connection', every: 500, immediate: true,
+    run: ({ signal }) => {
+      if (disposed || signal.aborted) return;
+      fileSync.cancelIfChanged();
+      reconcile().service?.maintain();
     },
+  });
+  const relayTask = ctx.background.register({
+    id: 'remote', every: () => workspaces().length ? 500 : 2_000, immediate: true,
+    run: async ({ signal }) => { if (!disposed && !signal.aborted) await reconcile().service?.tick(); },
   });
 
   return {
-    async request(action) {
-      stop.signal.throwIfAborted();
-      if (action === 'syncNow') return { report: await sync() };
-      if (action === 'status') {
-        const state = readState();
-        return { machine: { id: state?.machineId || '' }, cursor: state?.cursor ?? 0, lastSyncAt: state?.lastSyncAt ?? null, lastReport };
+    async request(action, input = {}, { signal } = {}) {
+      if (disposed) throw new Error('远程工作区插件已停用');
+      signal?.throwIfAborted();
+      if (action === 'syncNow' || action === 'status' || action === 'testConnection') return fileSync.request(action);
+      if (!input || typeof input !== 'object' || Array.isArray(input)) throw new TypeError('工作区动作参数必须是对象');
+      if (action === 'openSettings') return ctx.control('settings');
+      const { service, identity, error } = reconcile(true);
+      if (!service) {
+        if (action === 'remoteDevices') return offlineDevices(identity, error);
+        if (action === 'remoteOpen' || action === 'remotePoll') return offlineConversation(identity, input, error);
+        throw new Error(error);
       }
-      if (action === 'testConnection') {
-        const current = credentials();
-        if (!current) throw new Error('请填写服务器地址和密码');
-        const { token } = deriveSpaceKeys(current.password, 'default');
-        await createSyncClient({ serverUrl: current.serverUrl, token, signal: stop.signal }).verifyPassword('sync');
-        return { ok: true };
+      const result = await service.request(action, input, { signal });
+      const latest = reconcile(true);
+      if (latest.service !== service) {
+        if (action === 'remoteDevices') return offlineDevices(latest.identity, latest.error || '工作区连接已变更，请刷新');
+        throw new Error('工作区连接设置已变更');
       }
-      throw new Error(`未知同步动作：${action}`);
+      return result;
     },
     async dispose() {
-      stop.abort();
-      task.dispose();
-      await running;
-      cached = null;
+      disposed = true;
+      settingsTask.dispose();
+      relayTask.dispose();
+      stop();
+      cachedAccount = null;
+      await Promise.all([fileSync.dispose(), cleanup, savingInvalid]);
     },
   };
 }

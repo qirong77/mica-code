@@ -6,6 +6,15 @@ describe('official plugin manifests', () => {
     expect(officialPluginIds.size).toBe(officialPluginManifests.length);
   });
 
+  it('ships one background launcher and one credential form for sync and workspaces', () => {
+    expect(officialPluginIds.has('remote-workspace')).toBe(false);
+    const plugin = officialPluginManifests.find(({ id }) => id === 'cloud-sync');
+    expect(plugin).toMatchObject({ desktopComposer: true, desktopPage: { title: '远程工作区' }, desktopLauncher: { background: true } });
+    expect(plugin?.settings?.map(({ key }) => key)).toEqual(['serverUrl', 'password', 'syncEnabled', 'remoteWorkspaces']);
+    expect(plugin?.settings?.find(({ key }) => key === 'syncEnabled')).toMatchObject({ type: 'switch', default: 'true' });
+    expect(plugin?.actions?.map(({ key }) => key)).toEqual(['connect', 'disconnect']);
+  });
+
   it('declares a version, description and entry for every plugin', () => {
     for (const manifest of officialPluginManifests) {
       expect(manifest.version).toMatch(/^\d+\.\d+\.\d+/);

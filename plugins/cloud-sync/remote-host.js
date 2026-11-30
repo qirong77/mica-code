@@ -788,7 +788,7 @@ export function createRemoteHostPool(options) {
   async function handshake(connection, resumedSession) {
     await connection.request(
       'initialize',
-      { clientInfo: { name: 'remote-workspace', version: '1.0.0' } },
+      { clientInfo: { name: 'cloud-sync', version: '1.0.0' } },
       HANDSHAKE_TIMEOUT_MS,
     );
     connection.write({ method: 'initialized', params: {} });

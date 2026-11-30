@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { SyncChange, SyncDocumentKind, SyncDocumentRecord } from '@packages/mica-sync/types.js';
 
@@ -60,8 +60,8 @@ export type SyncStoreOptions = {
   now?: () => Date;
 };
 
-const DEFAULT_MAX_DOCUMENT_BYTES = 128 * 1024 * 1024;
-const DEFAULT_CONFLICT_HISTORY = 5;
+export const DEFAULT_MAX_DOCUMENT_BYTES = 128 * 1024 * 1024;
+export const DEFAULT_CONFLICT_HISTORY = 5;
 
 export function createSyncStore(options: SyncStoreOptions) {
   const root = options.dataDirectory;
@@ -72,18 +72,26 @@ export function createSyncStore(options: SyncStoreOptions) {
   const accountDirectory = (accountId: string) => join(root, 'accounts', safeName(accountId));
   const documentsDirectory = (accountId: string) => join(accountDirectory(accountId), 'documents');
   const documentPath = (accountId: string, key: string) =>
-    join(documentsDirectory(accountId), `${createHash('sha256').update(key).digest('hex').slice(0, 32)}.json`);
+    join(documentsDirectory(accountId), `${documentId(key)}.json`);
   const changesPath = (accountId: string) => join(accountDirectory(accountId), 'changes.jsonl');
   const metaPath = (accountId: string) => join(accountDirectory(accountId), 'meta.json');
   const machinesPath = (accountId: string) => join(accountDirectory(accountId), 'machines.json');
 
-  function readJson<T>(path: string): T | null {
-    if (!existsSync(path)) return null;
+  function readText(path: string): string | null {
     try {
-      return JSON.parse(readFileSync(path, 'utf8')) as T;
-    } catch {
-      return null;
+      return readFileSync(path, 'utf8');
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+      throw error;
     }
+  }
+
+  function readJson<T>(path: string): T | null {
+    const text = readText(path);
+    if (text === null) return null;
+    const value = JSON.parse(text);
+    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(`Invalid sync data at ${path}`);
+    return value as T;
   }
 
   function writeJson(path: string, value: unknown): void {
@@ -119,40 +127,23 @@ export function createSyncStore(options: SyncStoreOptions) {
   }
 
   function readChanges(accountId: string): SyncChange[] {
-    const path = changesPath(accountId);
-    if (!existsSync(path)) return [];
-    const lines = readFileSync(path, 'utf8').split('\n');
+    const lines = (readText(changesPath(accountId)) ?? '').split('\n');
     const entries: SyncChange[] = [];
     for (const line of lines) {
-      const text = line.trim();
-      if (!text) continue;
-      try {
-        entries.push(JSON.parse(text) as SyncChange);
-      } catch {
-        // 半行只可能是进程在写的时候被杀：丢掉这一行，后面的行仍然有效。
-      }
+      if (line.trim()) entries.push(JSON.parse(line) as SyncChange);
     }
     return entries;
   }
 
   function appendChange(accountId: string, cursor: number, record: SyncDocumentRecord): void {
     mkdirSync(accountDirectory(accountId), { recursive: true });
-    const entry: SyncChange = {
-      cursor,
-      key: record.key,
-      kind: record.kind,
-      hash: record.hash,
-      version: record.version,
-      updatedAt: record.updatedAt,
-      machineId: record.machineId,
-      deleted: record.deleted === true,
-    };
+    const entry = makeChange(cursor, record);
     writeFileSync(changesPath(accountId), `${JSON.stringify(entry)}\n`, { flag: 'a', mode: 0o600 });
   }
 
   function saveConflictCopy(accountId: string, record: SyncDocumentRecord): void {
     if (!record.sealed) return;
-    const directory = join(accountDirectory(accountId), 'conflicts', createHash('sha256').update(record.key).digest('hex').slice(0, 32));
+    const directory = join(accountDirectory(accountId), 'conflicts', documentId(record.key));
     mkdirSync(directory, { recursive: true });
     const file = join(directory, `${record.version}-${safeName(record.machineId)}.json`);
     writeFileSync(file, `${JSON.stringify(record)}\n`, { mode: 0o600 });
@@ -200,7 +191,11 @@ export function createSyncStore(options: SyncStoreOptions) {
       };
     },
 
-    listChanges(accountId: string, since: number, limit: number): { entries: SyncChange[]; nextCursor: number; hasMore: boolean } {
+    listChanges(
+      accountId: string,
+      since: number,
+      limit: number,
+    ): { entries: SyncChange[]; nextCursor: number; hasMore: boolean } {
       const changes = readChanges(accountId);
       const pending = changes.filter((entry) => entry.cursor > since);
       const entries = pending.slice(0, limit);
@@ -224,17 +219,7 @@ export function createSyncStore(options: SyncStoreOptions) {
       }
       if (input.force && current && current.hash !== input.hash) saveConflictCopy(accountId, current);
       const version = currentVersion + 1;
-      const record: SyncDocumentRecord = {
-        key: input.key,
-        kind: input.kind,
-        hash: input.deleted ? '' : input.hash,
-        size: input.deleted ? 0 : input.size,
-        updatedAt: input.updatedAt,
-        version,
-        machineId: input.machineId,
-        ...(input.deleted ? { deleted: true as const } : {}),
-        ...(!input.deleted && input.sealed ? { sealed: input.sealed } : {}),
-      };
+      const record = makeRecord(input, version);
       writeJson(documentPath(accountId, input.key), record);
       appendChange(accountId, nextCursor(accountId), record);
       return { ok: true, version, hash: record.hash };
@@ -251,4 +236,27 @@ export type SyncStore = ReturnType<typeof createSyncStore>;
 
 function safeName(value: string): string {
   return value.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 64) || 'default';
+}
+
+export function documentId(key: string): string {
+  return createHash('sha256').update(key).digest('hex').slice(0, 32);
+}
+
+export function makeRecord(input: PutInput, version: number): SyncDocumentRecord {
+  return {
+    key: input.key,
+    kind: input.kind,
+    hash: input.deleted ? '' : input.hash,
+    size: input.deleted ? 0 : input.size,
+    updatedAt: input.updatedAt,
+    version,
+    machineId: input.machineId,
+    ...(input.deleted ? { deleted: true as const } : {}),
+    ...(!input.deleted && input.sealed ? { sealed: input.sealed } : {}),
+  };
+}
+
+export function makeChange(cursor: number, record: SyncDocumentRecord): SyncChange {
+  const { key, kind, hash, version, updatedAt, machineId } = record;
+  return { cursor, key, kind, hash, version, updatedAt, machineId, deleted: record.deleted === true };
 }

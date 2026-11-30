@@ -9,6 +9,7 @@ import { createPluginAskBroker, type PluginAskHost } from '@apps/cli/src/headles
 import type { MicaAskAnswerParams, MicaAskPending } from '@packages/mica-runtime/index.js';
 import { readPluginData, writePluginData } from '@packages/mica-plugin/PluginData.js';
 import { writeTextFileAtomic } from '@packages/mica-config/atomicWrite.js';
+import { ensureMachineIdentity } from '@packages/mica-config/index.js';
 import { deriveSpaceKeys } from '@packages/mica-sync/index.js';
 import createLauncher from './launcher.js';
 import { AskUserTool } from '../ask/AskTool.js';
@@ -469,18 +470,18 @@ it('persists action acceptance before execution, reports an interrupted result a
 it('uses the verified connection file for menus and background tasks, including a disconnect during HTTP', async () => {
   const base = mkdtempSync(join(tmpdir(), 'mica-workspace-connection-'));
   vi.stubEnv('MICA_HOME', base);
-  const settings = { serverUrl: 'https://relay.test/', accessKey: 'workspace-test-password', remoteWorkspaces: '' };
-  const keys = deriveSpaceKeys(settings.accessKey, 'default');
-  const dataDirectory = join(base, 'plugin-data', 'remote-workspace');
+  const settings = { serverUrl: 'https://relay.test/', password: 'workspace-test-password', remoteWorkspaces: '' };
+  const keys = deriveSpaceKeys(settings.password, 'default');
+  const dataDirectory = join(base, 'plugin-data', 'cloud-sync');
   mkdirSync(dataDirectory, { recursive: true });
   const file = join(dataDirectory, 'data.json');
-  const connect = () => writeTextFileAtomic(file, JSON.stringify({ serverUrl: 'https://relay.test', accountId: keys.accountId, requestId: randomUUID(), connectionState: '已连接' }));
+  const connect = () => writeTextFileAtomic(file, JSON.stringify({ version: 1, machineId: ensureMachineIdentity().id, serverUrl: 'https://relay.test', accountId: keys.accountId, requestId: randomUUID(), connectionState: '已连接' }));
   const disconnect = () => writeTextFileAtomic(file, JSON.stringify({ connectionState: '已断开' }));
   const tasks = new Map<string, (context: { signal: AbortSignal }) => Promise<void> | void>();
   const launcher = () => createLauncher({
     dataDirectory,
-    readData: () => readPluginData(base, 'remote-workspace'),
-    writeData: (value: unknown, options: { expectedVersion: string | null }) => writePluginData(base, 'remote-workspace', value, options),
+    readData: () => readPluginData(base, 'cloud-sync'),
+    writeData: (value: unknown, options: { expectedVersion: string | null }) => writePluginData(base, 'cloud-sync', value, options),
     settings: { get: () => settings },
     background: { register: (task: { id: string; run: (context: { signal: AbortSignal }) => Promise<void> | void }) => {
       tasks.set(task.id, task.run);
@@ -535,7 +536,7 @@ it('uses the verified connection file for menus and background tasks, including 
     passwordMode = true;
     expect((await app.request('remoteDevices')).error).toContain('工作区');
     expect(calls).toEqual(['GET /health', 'GET /health']);
-    service = 'workspace';
+    service = 'combined';
     expect((await app.request('remoteDevices')).error).toContain('密码');
     expect(registrations).toHaveLength(0);
     rejectPassword = false;
@@ -564,7 +565,7 @@ it('uses the verified connection file for menus and background tasks, including 
     expect((await reconnected).error).toBe('');
     expect(registrations).toHaveLength(2);
     expect(registrations[0]).not.toBe(registrations[1]);
-    settings.accessKey = 'another-test-password';
+    settings.password = 'another-test-password';
     expect(await app.request('remoteDevices')).toMatchObject({ devices: [], error: expect.stringContaining('未连接') });
     await setImmediate();
     expect(removals).toEqual(registrations);

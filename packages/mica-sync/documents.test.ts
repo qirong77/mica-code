@@ -49,6 +49,11 @@ describe('可同步路径白名单', () => {
       'sessions/index.json',
       'plugin-settings/cloud-sync.json',
       'plugin-settings/remote-workspace.json',
+      'plugin-settings/CLOUD-SYNC.json',
+      'plugin-settings/remote-workspace.json.bak',
+      'plugin-data/cloud-sync/state.json',
+      'plugin-data/cloud-sync/data.json',
+      'plugin-data/remote-workspace/data.json',
       'plugin-data/ssh/secrets.json',
       'plugin-health/commit.json',
       'file-history/a.json',
@@ -83,6 +88,7 @@ describe('扫描本地可同步文件', () => {
     put(home, 'images/p.png', 'png');
     put(home, 'plugin-settings/web-search.json', '{}');
     put(home, 'plugin-settings/cloud-sync.json', '{}');
+    put(home, 'plugin-settings/remote-workspace.json', '{"accessKey":"retired-password"}');
     put(home, 'plugin-data/ssh/secrets.json', '{"key":"x"}');
 
     const { documents } = scanDocuments({ home });
@@ -137,16 +143,16 @@ describe('扫描本地可同步文件', () => {
 });
 
 describe('读写落盘', () => {
-  it('每台电脑保留两个网络插件的开关，其它插件的启停照常同步', () => {
+  it('合并插件和已移除插件的本机启停意图均不上传，也不接受其他机器覆盖', () => {
     const home = makeHome();
     const key = 'plugins-state.json';
-    put(home, key, JSON.stringify({ disabled: ['remote-workspace', 'todo'] }));
+    put(home, key, JSON.stringify({ disabled: ['cloud-sync', 'todo'] }));
     expect(JSON.parse(readDocument(home, key).toString()).disabled).toEqual(['todo']);
     expect(scanDocuments({ home }).documents.find((doc) => doc.key === key)?.size).toBe(readDocument(home, key).length);
-    writeDocument(home, key, Buffer.from('{"disabled":["cloud-sync","ask"]}'));
-    expect(JSON.parse(readFileSync(join(home, key), 'utf8')).disabled).toEqual(['ask', 'remote-workspace']);
+    writeDocument(home, key, Buffer.from('{"disabled":["remote-workspace","ask"]}'));
+    expect(JSON.parse(readFileSync(join(home, key), 'utf8')).disabled).toEqual(['ask', 'cloud-sync']);
     removeDocument(home, key);
-    expect(JSON.parse(readFileSync(join(home, key), 'utf8')).disabled).toEqual(['remote-workspace']);
+    expect(JSON.parse(readFileSync(join(home, key), 'utf8')).disabled).toEqual(['cloud-sync']);
   });
   it('写入是原子的，且不留下临时文件', () => {
     const home = makeHome();

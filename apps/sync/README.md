@@ -1,11 +1,6 @@
-# 部署 Cloud Sync 和 Remote Workspace 服务
+# 自托管 Cloud Sync & Workspaces
 
-`MICA_SYNC_SERVICE` 默认为 `combined`，一台服务器运行一个实例即可供两个插件使用。准备一个指向这台服务器的域名，在下面的示例中用自己的域名替换 `sync.example.com`。电脑端只需安装 Mica，主动连到这个 HTTPS 地址。
-
-| 插件 | 在每台电脑的「设置 → 插件」中操作 | 接受的服务模式 |
-| --- | --- | --- |
-| [Cloud Sync](../../plugins/cloud-sync/README.md) | 填 API 地址和密码。插件默认启用，用插件开关暂停或恢复会话、配置同步。 | `sync`、`combined` |
-| [Remote Workspace](../../plugins/remote-workspace/README.md) | 填 API 地址和密码，点击「连接」。执行端选择本机共享目录，控制端可留空。点击「断开连接」退出。 | `workspace`、`combined` |
+一个 `combined` 进程同时提供文件同步和远程工作区中转。每台电脑在「设置 → 插件 → Cloud Sync & Workspaces」填写同一个 HTTPS API 地址和密码。文件同步开关控制会话与配置同步。「连接工作区」单独控制本机的共享和远程访问。详见[插件使用说明](../../plugins/cloud-sync/README.md)。
 
 ## Linux 部署
 
@@ -21,7 +16,7 @@ if ! command -v bun >/dev/null; then
   export PATH="$HOME/.bun/bin:$PATH"
 fi
 sudo install -D -m 0755 "$(command -v bun)" /opt/mica-sync-bin/bun
-sudo git clone --depth 1 --branch mica-services-setup https://github.com/qirong77/mica-code.git /opt/mica-code
+sudo git clone --depth 1 https://github.com/qirong77/mica-code.git /opt/mica-code
 getent passwd mica-sync >/dev/null || sudo useradd --system --user-group --home-dir /var/lib/mica-sync --shell /usr/sbin/nologin mica-sync
 sudo install -d -m 0700 -o mica-sync -g mica-sync /var/lib/mica-sync
 ```
@@ -99,25 +94,50 @@ curl -fsS https://sync.example.com/mica-sync-api/health
 curl -sS -o /dev/null -w '%{http_code}\n' https://sync.example.com/mica-sync-api/v1/status
 ```
 
-公网健康响应应与回环相同，未带凭据读取 `/v1/status` 应返回 `401`。两个插件现在都可以填 `https://sync.example.com/mica-sync-api/` 和第 2 步设置的密码。插件会先确认 `/health` 中的 `auth` 和 `service`，然后用密码派生的令牌请求 `/v1/status` 核实账号。
+公网健康响应应与回环相同，未带凭据读取 `/v1/status` 应返回 `401`。合并插件中填写 `https://sync.example.com/mica-sync-api/` 和第 2 步设置的密码。客户端会先确认 `/health` 中的 `auth` 和 `service`，然后用密码派生的令牌请求 `/v1/status` 核实账号。
 
-## 分开部署两个服务
+## 使用 Qirong Store
 
-若要独立管理同步服务与工作区中转，可以从上面的合并部署切换到两个实例。两个实例默认读取相同的 `authorized-accounts`，客户端沿用同一密码。
+上例使用 `MICA_SYNC_DATA` 下的文件后端。使用 Store 时，先在 agent 注册专用可写命名空间 `mica-sync`，设置 `retentionDays: 0`，为迁入的数据、最大密文档案、临时提交副本和冲突历史预留配额。只运行一个写入该命名空间的同步进程，包括升级切换期间。
 
-```bash
-sudo systemctl disable --now mica-sync@combined.service
-sudo systemctl enable --now mica-sync@sync.service mica-sync@workspace.service
-curl --retry 5 --retry-connrefused -fsS http://127.0.0.1:8788/health
-curl --retry 5 --retry-connrefused -fsS http://127.0.0.1:8789/health
+用权限 `0600` 的 `/etc/mica-sync/store.env` 提供网关配置，替换示例令牌。URL 填写网关的 HTTP(S) origin。Store 网关令牌和用户输入的同步密码是独立凭据。
+
+```ini
+MICA_SYNC_STORE_URL=http://127.0.0.1:9718
+MICA_SYNC_STORE_TOKEN=replace-with-gateway-bearer-token
+MICA_SYNC_STORE_NAMESPACE=mica-sync
 ```
 
-| 对外 API 地址示例 | 去掉前缀后转发到 | `/health` 的 `service` |
-| --- | --- | --- |
-| `https://sync.example.com/mica-sync-api/` | `127.0.0.1:8788` | `sync` |
-| `https://sync.example.com/mica-workspace-api/` | `127.0.0.1:8789` | `workspace` |
+在 `systemctl edit mica-sync@combined` 的覆盖配置中指定环境文件、私有运行目录和既有准入文件。`EnvironmentFile` 必须可读。`MICA_SYNC_STORAGE=store` 要求完整 Store 配置，即使三个 Store 变量均遗漏也会拒绝启动。未指定后端时，填写任何 Store 变量都会要求另外两项齐全；全部省略则使用文件后端。显式 `MICA_SYNC_STORAGE=file` 与 Store 变量同时出现会阻止启动。
 
-在同一个 Caddy 站点中再加一段 `handle_path /mica-workspace-api/*`，其中写 `reverse_proxy 127.0.0.1:8789`。分别访问两个 API 下的 `/health` 核对模式。若运营方另外提供 `/mica-sync/` 和 `/mica-workspace/` 用户说明页，插件应填写页面标明的 **API 地址**。
+```ini
+[Service]
+Environment=MICA_SYNC_STORAGE=store
+EnvironmentFile=/etc/mica-sync/store.env
+RuntimeDirectory=mica-sync
+RuntimeDirectoryMode=0700
+Environment=MICA_SYNC_DATA=/run/mica-sync
+Environment=MICA_SYNC_AUTH_FILE=/var/lib/mica-sync/authorized-accounts
+```
+
+停止旧写入进程后再启动这个单元。运行目录只存放在途上传分片。文档、墓碑、冲突副本、机器登记、游标与提交恢复状态全部通过 Store HTTP 写入远端。网关无法访问、令牌错误、命名空间未登记或对象损坏时，相关请求会报错。`/health` 在 Store 模式下会通过网关核实命名空间可访问；带身份的 `/v1/status` 可核对账号的文档数、机器数和游标。
+
+### 从文件后端迁移到 Store
+
+1. 停止旧服务并备份数据与准入文件。以原始字节导入 `accounts/` 整棵树，Store 对象键使用相对数据根的路径，包括 `accounts/<id>/documents/<hash>.json`、`conflicts/`、`changes.jsonl`、`machines.json` 和 `meta.json`。保留原密码及独立的 `MICA_SYNC_AUTH_FILE`。上传缓存可丢弃。
+2. 对照源目录校验导入的键、对象长度及 SHA-256。保持旧服务和新服务都停止，在仓库根目录加载上述网关变量，然后运行离线转换。将 `ACCOUNT_ID` 设为账号 ID，`EXPECTED_CURSOR` 设为备份中最后一条变更的游标。
+
+   ```bash
+   MICA_SYNC_STORAGE=store bun run apps/sync/scripts/import-store.ts --account "$ACCOUNT_ID" --expect-cursor "$EXPECTED_CURSOR"
+   ```
+
+   多账号可用 `--all` 代替单账号参数。脚本核对连续的游标、文档版本和文档键集合，每 128 条生成一页 `accounts/<id>/changes/<页号>.json`，校验所有页后才发布 v2 `meta.json`。输出包含账号、文档数、页数、末页条数、末游标和源日志 SHA-256。中断后可在停写状态下用原命令重跑。`changes.jsonl` 保留原字节供备份，服务仅读取 v2 页。文档、机器登记和冲突副本沿用原键。
+3. `meta.json` 中的 `pending` 记录一个待完成的提交，大文档还会使用同账号下的 `staged.json`。读取和发布前会重放中断的提交。Store 备份应覆盖整个命名空间。需要回到旧版文件服务时，应恢复切换前的一致备份；切换后新增的分页历史需要转换才能供旧版读取。
+4. 用原账号检查游标和文档数，读取并解密已有样本，再验证新增、更新和删除。重启服务后复查。大对象按 256 KiB 写入，最多四块并发，末块等待前面各块完成；读回校验按 1 MiB Range 传输。验收时请把代理和客户端超时设到足以覆盖实测最大文档的上传、读回与重试。
+
+## 服务模式
+
+默认 `MICA_SYNC_SERVICE=combined` 在回环端口 8788 提供两组路由。自托管已有的单功能实例可继续使用 `sync`（同步，默认 8788）或 `workspace`（中转，默认 8789）。合并插件使用一个服务器地址，需要两项功能时填写 `combined` 的 HTTPS 入口。
 
 ## macOS 本机运行
 
@@ -132,6 +152,6 @@ curl --retry 5 --retry-connrefused -fsS http://127.0.0.1:8789/health
 
 ## 数据与接口
 
-同步接口在 `/v1/handshake`、`/v1/changes`、`/v1/documents` 和 `/v1/uploads` 下处理机器登记、增量游标、密文和分片传输。当前文档、变更日志和冲突副本保存在 `<数据目录>/accounts/<账号 ID>/`。服务能看到键名、大小、时间和机器标识，解密密钥留在客户端。
+同步接口在 `/v1/handshake`、`/v1/changes`、`/v1/documents` 和 `/v1/uploads` 下处理机器登记、增量游标、密文和分片传输。文件模式下，当前文档、变更日志和冲突副本保存在 `<数据目录>/accounts/<账号 ID>/`。服务能看到键名、大小、时间和机器标识，解密密钥留在客户端。
 
 工作区使用 `/v1/remote/devices` 登记、发现和注销设备，使用 `/v1/remote/channels` 投递加密帧、长轮询。中转在内存中维护在线状态、通道和近期帧，重启后客户端重新登记。项目目录、会话列表、Ask 和操作回执经加密通道传送，完整项目和执行会话保留在执行电脑。

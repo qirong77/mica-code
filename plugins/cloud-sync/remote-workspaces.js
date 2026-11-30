@@ -14,7 +14,8 @@ const messageOf = (error) => error?.message || String(error);
 const validPeer = (id, self) => validId(id) && id !== self && !(id in Object.prototype);
 
 function workspaceDirectory({ dataDirectory, serverUrl, accountId, machineId }) {
-  return join(dataDirectory, 'workspaces', digest(serverUrl, accountId, machineId));
+  // The retired pairing protocol stored pending actions under workspaces/.
+  return join(dataDirectory, 'connected-workspaces', digest(serverUrl, accountId, machineId));
 }
 
 function loadIndex(directory) {

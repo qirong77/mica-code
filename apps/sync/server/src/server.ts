@@ -1,8 +1,10 @@
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { accountIdFromToken } from '@packages/mica-sync/crypto.js';
-import { createSyncStore, type PutInput, type SyncStore } from './store.js';
+import { createSyncStore, type PutInput } from './store.js';
+import { createStoreClient, type StoreConfig } from './store-client.js';
+import { createObjectSyncStore } from './object-store.js';
 import { createUploadManager, type BeginUploadInput } from './uploads.js';
 import { createRemoteRelay, parseRemoteFrameInput } from './remote.js';
 import type { SyncDocumentKind } from '@packages/mica-sync/types.js';
@@ -17,6 +19,7 @@ import type { SyncDocumentKind } from '@packages/mica-sync/types.js';
 export type SyncServerOptions = {
   dataDirectory: string;
   service?: SyncService;
+  storeConfig?: StoreConfig;
   authFile?: string;
   maxBodyBytes?: number;
   maxDocumentBytes?: number;
@@ -36,7 +39,7 @@ export function parseSyncService(value: string = 'combined'): SyncService {
   throw new Error('MICA_SYNC_SERVICE must be sync, workspace or combined');
 }
 
-export function createSyncServer(options: SyncServerOptions): { server: Server; store: SyncStore } {
+export function createSyncServer(options: SyncServerOptions) {
   const service = parseSyncService(options.service);
   const authorizationFile = options.authFile ?? join(options.dataDirectory, 'authorized-accounts');
   const accountIds = readFileSync(authorizationFile, 'utf8').trim().split(/\r?\n/);
@@ -44,10 +47,10 @@ export function createSyncServer(options: SyncServerOptions): { server: Server; 
     throw new Error(`Invalid account ID in ${authorizationFile}. Expected one 32-character lowercase hex ID per line.`);
   }
   const authorizedAccounts = new Set(accountIds);
-  const store = createSyncStore({
-    dataDirectory: options.dataDirectory,
-    ...(options.maxDocumentBytes ? { maxDocumentBytes: options.maxDocumentBytes } : {}),
-  });
+  const objects = options.storeConfig && createStoreClient(options.storeConfig);
+  const store = objects
+    ? createObjectSyncStore(objects, options.maxDocumentBytes)
+    : createSyncStore({ dataDirectory: options.dataDirectory, maxDocumentBytes: options.maxDocumentBytes });
   const uploads = createUploadManager({
     directory: join(options.dataDirectory, 'uploads'),
     ...(options.uploadTtlMs ? { ttlMs: options.uploadTtlMs } : {}),
@@ -68,13 +71,18 @@ export function createSyncServer(options: SyncServerOptions): { server: Server; 
     }
   }, 30 * 60 * 1000);
   sweepTimer.unref?.();
-  // store 是「读-改-写」：并发 PUT 同一份文档会让两个请求都基于同一个 current 版本，
-  // 后写的那个覆盖掉前一个的版本号。请求级串行最简单，代价是同步天然是低频操作。
-  let queue: Promise<unknown> = Promise.resolve();
-  const serialize = <T>(task: () => T): Promise<T> => {
-    const run = queue.then(task, task);
-    queue = run.catch(() => {});
-    return run;
+  // Serialize publication and recovery within an account. Unrelated accounts
+  // and the workspace long polls can make progress during a tunnel retry.
+  const queues = new Map<string, Promise<unknown>>();
+  const serialize = async <T>(id: string, task: () => T | Promise<T>): Promise<T> => {
+    const before = queues.get(id) ?? Promise.resolve();
+    const run = before.then(task, task);
+    queues.set(id, run);
+    try {
+      return await run;
+    } finally {
+      if (queues.get(id) === run) queues.delete(id);
+    }
   };
 
   const server = createServer((request, response) => {
@@ -90,6 +98,7 @@ export function createSyncServer(options: SyncServerOptions): { server: Server; 
   async function handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
     const url = new URL(request.url ?? '/', 'http://localhost');
     if (url.pathname === '/health' && request.method === 'GET') {
+      if (objects) await objects.checkNamespace();
       sendJson(response, 200, { ok: true, auth: 'password', service });
       return;
     }
@@ -117,21 +126,21 @@ export function createSyncServer(options: SyncServerOptions): { server: Server; 
         sendJson(response, 400, { error: 'invalid machine' });
         return;
       }
-      await serialize(() => store.handshake(machine, accountId));
+      await serialize(accountId, () => store.handshake(machine, accountId));
       sendJson(response, 200, { ok: true });
       return;
     }
 
     if (statusProbe) {
-      const status = service === 'workspace' ? {} : await serialize(() => store.status(accountId));
+      const status = service === 'workspace' ? {} : await serialize(accountId, () => store.status(accountId));
       sendJson(response, 200, { ok: true, ...status });
       return;
     }
 
     if (url.pathname === '/v1/changes' && request.method === 'GET') {
       const since = Math.max(0, Number(url.searchParams.get('since') ?? 0) || 0);
-      const limit = Math.min(500, Math.max(1, Number(url.searchParams.get('limit') ?? 200) || 200));
-      sendJson(response, 200, await serialize(() => store.listChanges(accountId, since, limit)));
+      const limit = Math.min(500, Math.max(1, Math.floor(Number(url.searchParams.get('limit') ?? 200)) || 200));
+      sendJson(response, 200, await serialize(accountId, () => store.listChanges(accountId, since, limit)));
       return;
     }
 
@@ -142,7 +151,7 @@ export function createSyncServer(options: SyncServerOptions): { server: Server; 
           sendJson(response, 400, { error: 'missing key' });
           return;
         }
-        sendJson(response, 200, { document: await serialize(() => store.getDocument(accountId, key)) });
+        sendJson(response, 200, { document: await serialize(accountId, () => store.getDocument(accountId, key)) });
         return;
       }
       if (request.method === 'PUT' || request.method === 'DELETE') {
@@ -152,7 +161,7 @@ export function createSyncServer(options: SyncServerOptions): { server: Server; 
           return;
         }
         if (request.method === 'DELETE') input.deleted = true;
-        const outcome = await serialize(() => store.putDocument(accountId, input));
+        const outcome = await serialize(accountId, () => store.putDocument(accountId, input));
         sendJson(response, outcome.ok ? 200 : 409, outcome);
         return;
       }
@@ -176,7 +185,7 @@ export function createSyncServer(options: SyncServerOptions): { server: Server; 
         512 * 1024,
         Math.max(1, Number(url.searchParams.get('length') ?? 256 * 1024) || 256 * 1024),
       );
-      const record = await serialize(() => store.getDocument(accountId, key));
+      const record = await serialize(accountId, () => store.getDocument(accountId, key));
       if (!record) {
         sendJson(response, 404, { error: 'not found' });
         return;
@@ -196,7 +205,11 @@ export function createSyncServer(options: SyncServerOptions): { server: Server; 
         });
         return;
       }
-      const bytes = Buffer.from(record.sealed.ciphertext, 'base64');
+      const ciphertext = record.sealed.ciphertext;
+      const total = Buffer.byteLength(ciphertext, 'base64');
+      const start = Math.floor(offset / 3) * 4;
+      const end = Math.ceil(Math.min(total, offset + length) / 3) * 4;
+      const bytes = Buffer.from(ciphertext.slice(start, end), 'base64');
       sendJson(response, 200, {
         key,
         kind: record.kind,
@@ -208,9 +221,9 @@ export function createSyncServer(options: SyncServerOptions): { server: Server; 
         algorithm: record.sealed.algorithm,
         iv: record.sealed.iv,
         tag: record.sealed.tag,
-        total: bytes.length,
+        total,
         offset,
-        data: bytes.subarray(offset, offset + length).toString('base64'),
+        data: bytes.subarray(offset % 3, offset % 3 + length).toString('base64'),
       });
       return;
     }
@@ -258,32 +271,37 @@ export function createSyncServer(options: SyncServerOptions): { server: Server; 
         return;
       }
       if (uploadId && action === '/commit' && request.method === 'POST') {
-        const collected = uploads.collect(accountId, uploadId);
-        if (!collected) {
-          sendJson(response, 404, { error: '上传会话不存在或已过期' });
-          return;
-        }
-        if (!collected.ok) {
-          // 缺片不是错误、是「还没传完」：把缺的序号原样交回，客户端只补那几片。
-          sendJson(response, 409, { error: 'missing parts', missing: collected.missing });
-          return;
-        }
-        const meta = collected.meta;
-        const input: PutInput = {
-          key: meta.key,
-          kind: meta.kind,
-          hash: meta.hash,
-          size: meta.size,
-          updatedAt: meta.updatedAt,
-          machineId: meta.machineId,
-          baseVersion: meta.baseVersion,
-          sealed: collected.sealed,
-          force: meta.force,
-        };
-        const outcome = await serialize(() => store.putDocument(accountId, input));
-        // 只有真正入库之后才删分片：入库失败时客户端还能用同一批分片重试提交。
-        if (outcome.ok) uploads.finish(accountId, uploadId);
-        sendJson(response, outcome.ok ? 200 : 409, outcome);
+        const result = await serialize(accountId, async () => {
+          // Receipt lookup, collection, publication, and finish are one
+          // account transaction. A lost response can therefore be retried
+          // without collecting the same ciphertext concurrently or publishing
+          // the upload twice.
+          const receipt = uploads.committed(accountId, uploadId);
+          if (receipt) return { status: 200, body: receipt };
+          const collected = uploads.collect(accountId, uploadId);
+          if (!collected) return { status: 404, body: { error: '上传会话不存在或已过期' } };
+          if (!collected.ok) {
+            return { status: 409, body: { error: 'missing parts', missing: collected.missing } };
+          }
+          const meta = collected.meta;
+          const input: PutInput = {
+            key: meta.key,
+            kind: meta.kind,
+            hash: meta.hash,
+            size: meta.size,
+            updatedAt: meta.updatedAt,
+            machineId: meta.machineId,
+            baseVersion: meta.baseVersion,
+            sealed: collected.sealed,
+            force: meta.force,
+          };
+          const outcome = await store.putDocument(accountId, input);
+          // Keep the parts until the durable Store publication succeeds. A
+          // failed publication can then be retried with the same upload ID.
+          if (outcome.ok) uploads.finish(accountId, uploadId, outcome);
+          return { status: outcome.ok ? 200 : 409, body: outcome };
+        });
+        sendJson(response, result.status, result.body);
         return;
       }
     }
@@ -506,6 +524,7 @@ function parsePut(value: unknown): PutInput | null {
   if (typeof raw.kind !== 'string' || !KINDS.has(raw.kind as SyncDocumentKind)) return null;
   if (typeof raw.updatedAt !== 'string' || Number.isNaN(Date.parse(raw.updatedAt))) return null;
   if (typeof raw.machineId !== 'string' || !/^[0-9a-f-]{36}$/i.test(raw.machineId)) return null;
+  if (raw.size !== undefined && (typeof raw.size !== 'number' || !Number.isSafeInteger(raw.size) || raw.size < 0)) return null;
   const deleted = raw.deleted === true;
   if (!deleted && typeof raw.hash !== 'string') return null;
   const sealed = raw.sealed;

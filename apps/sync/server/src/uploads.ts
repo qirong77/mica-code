@@ -55,6 +55,8 @@ export function createUploadManager(options: UploadManagerOptions) {
   const ttlMs = options.ttlMs ?? DEFAULT_TTL_MS;
   const maxPartBytes = options.maxPartBytes ?? DEFAULT_MAX_PART_BYTES;
   const now = options.now ?? (() => new Date());
+  type Receipt = { ok: true; version: number; hash: string };
+  const receipts = new Map<string, { expiresAt: number; result: Receipt }>();
 
   // uploadId 由账号 + 随机数组成：同一个账号的多个上传互不干扰，跨账号也猜不到。
   const sessionDirectory = (accountId: string, uploadId: string) =>
@@ -144,12 +146,20 @@ export function createUploadManager(options: UploadManagerOptions) {
     };
   }
 
-  function finish(accountId: string, uploadId: string): void {
+  function finish(accountId: string, uploadId: string, result: Receipt): void {
+    receipts.set(`${accountId}/${uploadId}`, { result, expiresAt: now().getTime() + ttlMs });
     rmSync(sessionDirectory(accountId, uploadId), { recursive: true, force: true });
+  }
+
+  function committed(accountId: string, uploadId: string) {
+    const receipt = receipts.get(`${accountId}/${uploadId}`);
+    return receipt && receipt.expiresAt > now().getTime() ? receipt.result : null;
   }
 
   /** 清掉超时未完成的上传：客户端被杀、网络断掉都会留下半截目录。 */
   function sweep(): number {
+    const time = now().getTime();
+    for (const [id, receipt] of receipts) if (receipt.expiresAt <= time) receipts.delete(id);
     if (!existsSync(root)) return 0;
     let removed = 0;
     const cutoff = now().getTime() - ttlMs;
@@ -188,7 +198,7 @@ export function createUploadManager(options: UploadManagerOptions) {
     return createHash('sha256').update(parts.join('')).digest('hex');
   }
 
-  return { begin, readMeta, appendPart, collect, finish, sweep, digestOf };
+  return { begin, readMeta, appendPart, collect, finish, committed, sweep, digestOf };
 }
 
 export type UploadManager = ReturnType<typeof createUploadManager>;

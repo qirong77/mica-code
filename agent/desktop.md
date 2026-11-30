@@ -136,12 +136,14 @@
 
 ## 远程工作区
 
+Cloud Sync & Workspaces（`cloud-sync`）共用 `serverUrl`、`password`。`syncEnabled` 默认开启，仅控制文件同步。「连接工作区」「断开工作区」只管理工作区，桌面宿主加载同一个 `desktop.launcher.background` 启动器，停用时中止同步、停止远程执行并注销工作区连接。执行端在本机明确选择共享目录，控制端可留空。
+
 - 普通聊天的「设备」控件通过 `api.openPage({search})` 打开插件自己的页面。页面用 `api.page.pin()` 将当前设备和会话记入窗口的真实地址，刷新后由 `PluginPageWindow` 恢复。`api.page.close()` 返回本机视图。系统启动器复用同一远程工作区组件。
 - 远程视图仅调用 `launcher.request('remote…')`。执行机器和目录来自会话绑定，工具、模型、文件路径和终端动作只属于执行端。短草稿在控制端的 `sessionStorage` 按会话保存。
 - `remoteOpen` / `remotePoll` 返回当前会话的有界快照。重新打开时请求执行端的最新状态，显示机器、目录、轮次及仍在等待的问题。断线期间显示本机已有的预览，`awaitingConfirmation` 表示该消息仍缺少执行端回执。
 - 远程页面用同一组 `deviceId/cwd/conversationId` 读取快照、发消息、回答和停止。右键及菜单按钮的 `remoteAction` 另带菜单打开时的 `sessionId` 与请求编号。Commit 面向 B 的仓库，压缩只接受 B 已绑定的空闲会话。页面显示 B 确认的操作状态，重复投递共用同一回执。
 - 执行端报告已有会话换到新的授权目录时，设备列表按新目录展示它。新入口有独立的远程 `conversationId`，仍对应 B 的原 `sessionId`。已固定的旧窗口按原绑定读取历史和回执。
-- 整页和启动器通过 `api.ui.AskDock` 渲染同一份提问。选择、取消和编辑活动都携带原会话、轮次和问题标识。卡片由执行端的最新快照撤下。远程视图测试覆盖窗口地址恢复、草稿、点击入口和界面隔离。[插件文档](../plugins/remote-workspace/README.md)
+- 整页和启动器通过 `api.ui.AskDock` 渲染同一份提问。选择、取消和编辑活动都携带原会话、轮次和问题标识。卡片由执行端的最新快照撤下。远程视图测试覆盖窗口地址恢复、草稿、点击入口和界面隔离。[插件文档](https://github.com/qirong77/mica-code/blob/main/plugins/cloud-sync/README.md)
 
 ## 统计页
 

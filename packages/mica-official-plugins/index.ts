@@ -9,7 +9,6 @@ import floatingWindowSetup from '../../plugins/floatingwindow/index.js';
 import globalSearchSetup from '../../plugins/global-search/index.js';
 import maccySetup from '../../plugins/mica-maccy/index.js';
 import quickButtonsSetup from '../../plugins/quick-buttons/index.js';
-import remoteWorkspaceSetup from '../../plugins/remote-workspace/index.js';
 import replyDigestSetup from '../../plugins/reply-digest/index.js';
 import scheduleSetup from '../../plugins/schedule/index.js';
 import sessionCompactSetup from '../../plugins/session-compact/index.js';
@@ -34,7 +33,6 @@ const officialSetups: Record<string, MicaPlugin['setup']> = {
   ask: askSetup,
   'browser-cookie-sync': browserCookieSyncSetup,
   'cloud-sync': cloudSyncSetup,
-  'remote-workspace': remoteWorkspaceSetup,
   commit: commitSetup,
   'web-search': webSearchSetup,
   todo: todoSetup,

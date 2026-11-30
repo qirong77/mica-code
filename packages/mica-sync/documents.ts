@@ -32,7 +32,7 @@ const DIRECTORY_DOCUMENTS: Record<string, SyncDocumentKind> = {
  * 摘要」，同步它只会让两台机器互相覆盖对方的本地视图。
  */
 const EXCLUDED_BY_DIRECTORY: Record<string, (name: string) => boolean> = {
-  'plugin-settings': (name) => name === 'cloud-sync.json' || name === 'remote-workspace.json',
+  'plugin-settings': (name) => /^(cloud-sync|remote-workspace)\.json($|\.)/i.test(name),
   sessions: (name) => name === 'session-index.json' || name === 'index.json',
   images: (name) => name.startsWith('.'),
 };
@@ -78,7 +78,10 @@ export function resolveDocumentPath(home: string, key: string): string {
   return target;
 }
 
-const localPlugin = (id: string) => id === 'cloud-sync' || id === 'remote-workspace';
+// Keep the retired ID local too: older installations can still have its password and enablement.
+function localPlugin(id: string): boolean {
+  return id === 'cloud-sync' || id === 'remote-workspace';
+}
 
 /** Other plugins' switches sync normally. Each machine controls its own network services. */
 function pluginStateBytes(content: Buffer, local: string[] = []): Buffer {

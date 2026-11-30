@@ -9,9 +9,9 @@
 
 `browser-cookie-sync` 通过随包 Chrome 扩展与本机口令服务自动双向同步 cookie，不读取 Chrome 数据库；安装说明与安全边界见 [Browser Cookie Sync](browser-cookie-sync/README.md)。
 
-[Cloud Sync](cloud-sync/README.md) 默认启用，填好服务地址和密码后用插件开关控制同步。它在多台电脑之间同步会话与配置：每台机器把改过的内容加密后推到自己的同步服务，再拉回别的机器写下的部分。服务端只保存密文，账号由口令派生；冲突只按「最新的为准」——`updatedAt` 新的那份赢并回传，时间相同取服务端以免两台机器反复互相覆盖。会话带 `originMachineId` 记录创建机器，跨机器写回时原样保留。
+**Cloud Sync & Workspaces**（`cloud-sync`）用同一组 `serverUrl` 和 `password` 提供文件同步和远程工作区。文件同步（`syncEnabled`）默认开启，按内容变更加密同步会话、图片和配置。冲突时采用 `updatedAt` 更新的版本，时间相同取服务端版本。会话保留创建机器的 `originMachineId`。
 
-Remote Workspace 由两台电脑在插件设置中连接同一服务器。聊天输入框的「设备」入口可打开对端共享的项目。模型、工具和 Git 由该机器运行，控制端可回答问题和恢复会话。[远程工作区](remote-workspace/README.md)
+在执行电脑选好共享目录，两端连接后，从聊天输入框的「设备」打开对端的项目。模型、工具、Git 和会话压缩在执行电脑运行，控制端可回答 Ask 和恢复会话。「连接工作区」和「断开工作区」只影响工作区，停用插件会释放两项功能。[设置与升级步骤](https://github.com/qirong77/mica-code/blob/main/plugins/cloud-sync/README.md)
 
 [Long Reply Digest](reply-digest/README.md) 在成功回合结束后识别过长的 Agent 回复，先展示运行中摘要卡，再调用模型并原位更新简短摘要；失败或取消会停止运行态，各轮摘要分别保留，短回复不会额外调用模型。
 

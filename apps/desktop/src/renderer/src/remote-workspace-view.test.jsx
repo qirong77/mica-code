@@ -6,8 +6,8 @@ import { createElement } from '../../../../../node_modules/react/index.js'
 import { renderToStaticMarkup } from '../../../../../node_modules/react-dom/server.node.js'
 const { createPluginHostApi } = await import('./plugin-host.js')
 const { PluginPage } = await import('./PluginPage.jsx')
-const { Page, Composer, Launcher, RemoteActionMenu } = await import('../../../../../plugins/remote-workspace/desktop.jsx')
-const { remoteActionItems, remoteActionTarget } = await import('../../../../../plugins/remote-workspace/remote-workspace.js')
+const { Page, Composer, Launcher, RemoteActionMenu } = await import('../../../../../plugins/cloud-sync/desktop.jsx')
+const { remoteActionItems, remoteActionTarget } = await import('../../../../../plugins/cloud-sync/remote-workspace.js')
 
 /**
  * 远程工作区在渲染层这一侧的三件事：
@@ -245,7 +245,7 @@ describe('输入框入口', () => {
 })
 
 describe('界面边界', () => {
-  const source = readFileSync(new URL('../../../../../plugins/remote-workspace/desktop.jsx', import.meta.url), 'utf8')
+  const source = readFileSync(new URL('../../../../../plugins/cloud-sync/desktop.jsx', import.meta.url), 'utf8')
 
   test('只走启动器的 remote* 通道，不挂本机对话与发送', () => {
     for (const action of [

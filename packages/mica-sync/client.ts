@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import type { SyncChange, SyncDocumentRecord } from './types.js';
 
 /**
@@ -5,6 +6,7 @@ import type { SyncChange, SyncDocumentRecord } from './types.js';
  * 就会踩到「单次 >1MB 断开」的坑，再小则请求数暴涨、每次握手的开销占主导。
  */
 const DEFAULT_PART_BYTES = 256 * 1024;
+const DEFAULT_COMMIT_TIMEOUT_MS = 120_000;
 
 /** `GET /v1/documents/chunk` 的一份切片。 */
 type ChunkPayload = {
@@ -19,6 +21,7 @@ type ChunkPayload = {
   iv?: string;
   tag?: string;
   total: number;
+  offset: number;
   data: string;
 };
 
@@ -65,7 +68,8 @@ export function normalizeSyncServerUrl(value: string): string {
   if (url.protocol !== 'https:' && !(loopback && url.protocol === 'http:')) {
     throw new Error('服务器地址请使用 HTTPS，本机测试可以使用回环 HTTP 地址');
   }
-  if (url.username || url.password || url.search || url.hash) throw new Error('服务器地址不能包含账号、密码、查询参数或片段');
+  if (url.username || url.password || url.search || url.hash)
+    throw new Error('服务器地址不能包含账号、密码、查询参数或片段');
   return url.href.replace(/\/+$/, '');
 }
 
@@ -105,9 +109,9 @@ export function createSyncClient(options: SyncClientOptions) {
   const doFetch = options.fetchImpl ?? fetch;
   const timeoutMs = options.timeoutMs ?? 30_000;
 
-  async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
+  async function call<T>(path: string, init: RequestInit = {}, budget = timeoutMs): Promise<T> {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const timer = setTimeout(() => controller.abort(), budget);
     try {
       const response = await doFetch(`${base}${path}`, {
         ...init,
@@ -121,20 +125,33 @@ export function createSyncClient(options: SyncClientOptions) {
         },
       });
       if (response.status === 401 || response.status === 403) {
+        await response.body?.cancel();
         throw new SyncHttpError(response.status, '服务器拒绝了密码，请检查插件设置');
       }
-      const text = await response.text();
-      const payload = text ? (JSON.parse(text) as unknown) : {};
       if (!response.ok) {
-        const message =
-          typeof (payload as { error?: unknown }).error === 'string'
-            ? (payload as { error: string }).error
-            : `HTTP ${response.status}`;
+        const payload = (await response.json().catch(() => null)) as { error?: string } | null;
+        const message = typeof payload?.error === 'string' ? payload.error : `HTTP ${response.status}`;
         throw new SyncHttpError(response.status, message, payload);
       }
-      return payload as T;
+      const text = await response.text();
+      return (text ? JSON.parse(text) : {}) as T;
     } finally {
       clearTimeout(timer);
+    }
+  }
+
+  // Only replay a transfer identified by its read offset or by a known upload ID.
+  async function retryTransfer<T>(request: () => Promise<T>): Promise<T> {
+    for (let attempt = 0; ; attempt++) {
+      options.signal?.throwIfAborted();
+      try {
+        return await request();
+      } catch (error) {
+        options.signal?.throwIfAborted();
+        if (error instanceof SyncHttpError && error.status < 500 && ![408, 429].includes(error.status)) throw error;
+        if (attempt >= 3) throw error;
+        await delay(250 * 2 ** attempt, undefined, { signal: options.signal });
+      }
     }
   }
 
@@ -150,9 +167,18 @@ export function createSyncClient(options: SyncClientOptions) {
     let offset = 0;
     for (;;) {
       const query = `key=${encodeURIComponent(key)}&offset=${offset}&length=${DEFAULT_PART_BYTES}`;
-      const payload = await call<ChunkPayload>(`/v1/documents/chunk?${query}`);
-      head = payload;
-      if (!payload.total) {
+      const payload = await retryTransfer(() => call<ChunkPayload>(`/v1/documents/chunk?${query}`));
+      if (
+        payload.key !== key ||
+        payload.offset !== offset ||
+        !Number.isSafeInteger(payload.total) ||
+        payload.total < 0 ||
+        (head && (head.version !== payload.version || head.hash !== payload.hash || head.total !== payload.total))
+      ) {
+        throw new Error('分片与原文档版本或位置不一致，请重新读取');
+      }
+      head ??= payload;
+      if (payload.total === 0 && !payload.algorithm) {
         return {
           key: payload.key,
           kind: payload.kind,
@@ -165,9 +191,10 @@ export function createSyncClient(options: SyncClientOptions) {
         };
       }
       const piece = base64ToBytes(payload.data);
+      if (piece.length !== Math.min(DEFAULT_PART_BYTES, payload.total - offset)) throw new Error('文档分片长度不符');
       parts.push(piece);
       offset += piece.length;
-      if (piece.length === 0 || offset >= payload.total) break;
+      if (offset === payload.total) break;
     }
     const merged = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
     let at = 0;
@@ -193,12 +220,13 @@ export function createSyncClient(options: SyncClientOptions) {
   }
 
   return {
-    async verifyPassword(service?: 'sync' | 'workspace'): Promise<void> {
+    async verifyPassword(service?: 'sync' | 'workspace' | 'combined'): Promise<void> {
       const health = await call<{ ok?: boolean; auth?: string; service?: string }>('/health');
       if (health.ok !== true || health.auth !== 'password') {
         throw new Error('服务端尚未启用密码验证，请按插件配置文档更新服务');
       }
       if (service && health.service !== 'combined' && health.service !== service) {
+        if (service === 'combined') throw new Error('请填写同时提供同步和工作区的服务器地址（combined）');
         throw new Error(`请填写${service === 'sync' ? '云同步' : '电脑工作区'}服务的地址`);
       }
       const status = await call<{ ok?: boolean }>('/v1/status');
@@ -210,7 +238,10 @@ export function createSyncClient(options: SyncClientOptions) {
     async status(): Promise<{ ok: boolean; documents: number; machines: number }> {
       return call('/v1/status');
     },
-    async listChanges(since: number, limit = 200): Promise<{ entries: SyncChange[]; nextCursor: number; hasMore: boolean }> {
+    async listChanges(
+      since: number,
+      limit = 200,
+    ): Promise<{ entries: SyncChange[]; nextCursor: number; hasMore: boolean }> {
       return call(`/v1/changes?since=${since}&limit=${limit}`);
     },
     async getDocument(key: string): Promise<SyncDocumentRecord | null> {
@@ -218,10 +249,11 @@ export function createSyncClient(options: SyncClientOptions) {
         const payload = await call<{ document: SyncDocumentRecord | null }>(
           `/v1/documents?key=${encodeURIComponent(key)}`,
         );
-        if (payload.document) return payload.document;
+        if (payload.document !== undefined) return payload.document;
       } catch (error) {
-        // 404 是真的没有这份；其余（正文被截断、JSON 解析失败）退回分片读。
         if (error instanceof SyncHttpError && error.status === 404) return null;
+        if (error instanceof SyncHttpError && error.status < 500 && ![408, 429].includes(error.status)) throw error;
+        options.signal?.throwIfAborted();
       }
       try {
         return await readChunked(key);
@@ -247,7 +279,7 @@ export function createSyncClient(options: SyncClientOptions) {
       const sealed = body.sealed;
       if (!sealed || body.deleted) return this.pushDocument(body);
       const total = Math.max(1, Math.ceil(sealed.ciphertext.length / partBytes));
-      const started = await call<{ uploadId: string }>('/v1/uploads', {
+      const started = await call<{ uploadId: string; parts: number }>('/v1/uploads', {
         method: 'POST',
         body: JSON.stringify({
           key: body.key,
@@ -264,14 +296,25 @@ export function createSyncClient(options: SyncClientOptions) {
           tag: sealed.tag,
         }),
       });
+      if (!/^[a-f0-9]{32}$/.test(started.uploadId) || started.parts !== total) throw new Error('服务器未确认分片上传');
       for (let index = 0; index < total; index += 1) {
         const chunk = sealed.ciphertext.slice(index * partBytes, (index + 1) * partBytes);
-        await call(`/v1/uploads/${started.uploadId}/parts?index=${index}`, {
-          method: 'PUT',
-          body: JSON.stringify({ data: chunk }),
+        const path = `/v1/uploads/${started.uploadId}/parts?index=${index}`;
+        await retryTransfer(async () => {
+          const ack = await call<{ ok: boolean; received: number }>(path, {
+            method: 'PUT',
+            body: JSON.stringify({ data: chunk }),
+          });
+          if (ack.ok !== true || ack.received !== index) throw new Error('服务器未确认收到该分片');
         });
       }
-      return pushOrConflict(`/v1/uploads/${started.uploadId}/commit`, { method: 'POST', body: '{}' });
+      return retryTransfer(() =>
+        pushOrConflict(
+          `/v1/uploads/${started.uploadId}/commit`,
+          { method: 'POST', body: '{}' },
+          options.timeoutMs ?? DEFAULT_COMMIT_TIMEOUT_MS,
+        ),
+      );
     },
     async deleteDocument(body: PushDocumentBody): Promise<PushResult> {
       return pushOrConflict('/v1/documents', { method: 'DELETE', body: JSON.stringify(body) });
@@ -283,11 +326,17 @@ export function createSyncClient(options: SyncClientOptions) {
    * 值交给调用方裁决。当成异常抛出会让「两台机器同时改一份配置」这条最正常的
    * 路径直接走进错误分支。
    */
-  async function pushOrConflict(path: string, init: RequestInit): Promise<PushResult> {
+  async function pushOrConflict(path: string, init: RequestInit, budget?: number): Promise<PushResult> {
     try {
-      return await call<PushResult>(path, init);
+      return await call<PushResult>(path, init, budget);
     } catch (error) {
-      if (error instanceof SyncHttpError && error.status === 409) return error.payload as PushResult;
+      if (
+        error instanceof SyncHttpError &&
+        error.status === 409 &&
+        (error.payload as { conflict?: boolean } | null)?.conflict === true
+      ) {
+        return error.payload as PushResult;
+      }
       throw error;
     }
   }

@@ -1,18 +1,29 @@
 {
   "id": "cloud-sync",
-  "name": "Cloud Sync",
-  "version": "0.2.0",
-  "description": "通过自己的服务器同步会话和配置。填好地址和密码后自动同步，可用本页的插件开关暂停或恢复。",
+  "name": "Cloud Sync & Workspaces",
+  "version": "0.3.0",
+  "description": "在多台电脑之间自动同步会话和配置。连接工作区后，可在其他电脑共享的项目中对话、运行工具和提交 Git。",
   "icon": "cloud",
   "author": "Mica Code",
   "main": "index.ts",
   "assets": ["README.md"],
-  "documentationUrl": "https://github.com/qirong77/mica-code/blob/mica-services-setup/plugins/cloud-sync/README.md",
+  "documentationUrl": "https://github.com/qirong77/mica-code/blob/main/plugins/cloud-sync/README.md",
   "mica": { "apiVersion": 1 },
-  "requires": ["desktop"],
-  "desktop": { "background": true },
+  "requires": ["settings", "actions", "data"],
+  "desktop": {
+    "composer": true,
+    "page": { "title": "远程工作区" },
+    "launcher": { "title": "Remote Workspace", "shortcut": "CommandOrControl+Shift+U", "background": true, "width": 760, "height": 620 }
+  },
   "settings": [
-    { "key": "serverUrl", "type": "text", "label": "服务器地址", "format": "url", "placeholder": "https://sync.example.com" },
-    { "key": "password", "type": "password", "label": "服务器密码", "pattern": "^.{8,}$", "patternMessage": "服务器密码至少 8 个字符" }
-  ]
+    { "key": "serverUrl", "type": "text", "label": "服务器地址", "format": "url", "placeholder": "https://qirong77.com/mica-sync-api" },
+    { "key": "password", "type": "password", "label": "服务器密码", "pattern": "^.{8,}$", "patternMessage": "服务器密码至少 8 个字符" },
+    { "key": "syncEnabled", "type": "switch", "label": "同步会话与配置", "default": "true", "description": "填好地址和密码后自动同步。暂停时仍可使用已连接的工作区。" },
+    { "key": "remoteWorkspaces", "type": "directories", "label": "本机共享目录", "description": "选择其他已连接电脑可以打开的项目。只操作别的电脑时可留空。" }
+  ],
+  "actions": [
+    { "key": "connect", "label": "连接工作区", "tone": "primary" },
+    { "key": "disconnect", "label": "断开工作区" }
+  ],
+  "status": [{ "key": "connectionState", "label": "工作区连接", "type": "text" }]
 }

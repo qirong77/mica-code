@@ -1,0 +1,165 @@
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { setImmediate } from 'node:timers/promises';
+import { expect, it, vi } from 'vitest';
+import { ensureMachineIdentity } from '@packages/mica-config/index.js';
+import { PluginActionRegistry } from '@packages/mica-plugin/PluginActions.js';
+import type { PluginBackgroundTask } from '@packages/mica-plugin/PluginBackground.js';
+import { createPluginDataApi } from '@packages/mica-plugin/PluginData.js';
+import { parsePluginManifest } from '@packages/mica-plugin/PluginManifest.js';
+import { createPluginSettingsStore } from '@packages/mica-plugin/PluginSettings.js';
+import { deriveSpaceKeys, emptyState } from '@packages/mica-sync/index.js';
+import setup from './index.js';
+import createLauncher from './launcher.js';
+import manifest from './plugin.json';
+import * as remote from './remote-workspaces.js';
+
+it('uses one API base and preserves the sync cursor and independent controls across upgrade', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'mica-combined-'));
+  vi.stubEnv('MICA_HOME', home);
+  const base = 'https://relay.test/custom/api';
+  const password = 'combined-test-password';
+  const keys = deriveSpaceKeys(password, 'default');
+  const machineId = ensureMachineIdentity().id;
+  const dataDirectory = join(home, 'plugin-data', manifest.id);
+  const parsed = parsePluginManifest(manifest);
+  if (!parsed.ok) throw new Error(parsed.error);
+  const settings = createPluginSettingsStore(manifest.id, parsed.manifest.settings, { configDir: home });
+  const data = createPluginDataApi(home, manifest.id);
+  const actions = new PluginActionRegistry();
+  setup({ settings, data, actions: { register: (key, handler) => actions.add(manifest.id, key, handler) } });
+  mkdirSync(dataDirectory, { recursive: true });
+  mkdirSync(join(home, 'plugin-settings'), { recursive: true });
+  // Both previous plugins existed, with a live workspace on another server. Only the sync account carries over.
+  const retired = 'remote-workspace';
+  writeFileSync(join(home, 'plugin-settings', `${retired}.json`), JSON.stringify({ serverUrl: 'https://old.test', accessKey: 'older-password', remoteWorkspaces: '/old/share' }));
+  createPluginDataApi(home, retired).write({ serverUrl: 'https://old.test', accountId: keys.accountId, requestId: 'old' });
+  writeFileSync(settings.path!, JSON.stringify({ serverUrl: `${base}/`, password }));
+  const stateFile = join(dataDirectory, 'state.json');
+  writeFileSync(stateFile, JSON.stringify({ ...emptyState({ machineId, serverUrl: base, spaceId: 'default' }), accountId: keys.accountId, cursor: 17 }));
+
+  const tasks = new Map<string, PluginBackgroundTask>();
+  const launcher = createLauncher({
+    settings, dataDirectory, readData: data.read, writeData: data.write,
+    health: { read: vi.fn(), report: vi.fn(), clear: vi.fn() },
+    background: { register(task: PluginBackgroundTask) {
+      tasks.set(task.id, task);
+      return { dispose: () => tasks.delete(task.id) };
+    } },
+  });
+  const tick = (id: string) => tasks.get(id)!.run({ signal: new AbortController().signal, tick: 1 });
+  const action = (key: string, values = {}) => actions.run(manifest.id, key, { values });
+  const calls: string[] = [];
+  const cursors: number[] = [];
+  const workspaceService = vi.spyOn(remote, 'createRemoteWorkspaces');
+  let blockChanges = false;
+  let pendingSignal: AbortSignal | null = null;
+  let mode = 'combined';
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    expect(url.startsWith(`${base}/`)).toBe(true);
+    const path = url.slice(base.length).split('?')[0];
+    calls.push(`${init.method || 'GET'} ${path}`);
+    const token = new Headers(init.headers).get('x-mica-sync-token');
+    if (path === '/health') {
+      expect(token).toBeNull();
+      return Response.json({ ok: true, service: mode, auth: 'password' });
+    }
+    expect(token).toBe(keys.token);
+    if (path === '/v1/changes') {
+      const since = Number(new URL(url).searchParams.get('since'));
+      cursors.push(since);
+      if (blockChanges) {
+        pendingSignal = init.signal!;
+        await new Promise((_, reject) => init.signal!.addEventListener('abort', () => reject(init.signal!.reason), { once: true }));
+      }
+      return Response.json({ entries: [], nextCursor: since + 1, hasMore: false });
+    }
+    if (path === '/v1/status' || path === '/v1/handshake') return Response.json({ ok: true });
+    if (path === `/v1/remote/devices/${machineId}` && init.method === 'DELETE') return Response.json({ ok: true });
+    if (path === '/v1/remote/devices') {
+      if (init.method === 'POST') return Response.json({ device: { deviceId: machineId } });
+      return Response.json({ devices: [] });
+    }
+    throw new Error(`Unexpected ${path}`);
+  });
+  try {
+    expect(settings.get()).toMatchObject({ syncEnabled: 'true', remoteWorkspaces: '' });
+    expect(tasks.get('sync')?.immediate).toBe(true);
+    await tick('remote');
+    expect(calls).toEqual([]);
+    await tick('sync');
+    expect(cursors).toEqual([17]);
+    expect((await launcher.request('remoteDevices')).error).toContain('未连接');
+    expect(calls.some((call) => call.includes('/remote/'))).toBe(false);
+    expect(workspaceService).not.toHaveBeenCalled();
+
+    data.write({ version: 1, requestId: 'copied', accountId: keys.accountId, serverUrl: base, machineId: 'other-machine' });
+    await tick('remote');
+    expect((await launcher.request('remoteDevices')).error).toContain('未连接');
+    expect(calls.some((call) => call.includes('/remote/'))).toBe(false);
+
+    mode = 'workspace';
+    await expect(action('connect')).rejects.toThrow('combined');
+    expect((await launcher.request('syncNow')).report.outcome).toBe('error');
+    expect(calls.slice(-2)).toEqual(['GET /health', 'GET /health']);
+    mode = 'combined';
+    await action('connect', { remoteWorkspaces: '/explicit/project\nrelative-path\n/explicit/project/' });
+    expect((await launcher.request('remoteDevices')).error).toBe('');
+    expect(calls).toContain('POST /v1/remote/devices');
+    const connected: { workspaces(): string[] } = workspaceService.mock.calls[0]![0];
+    expect(connected.workspaces()).toEqual(['/explicit/project']);
+    settings.set({ remoteWorkspaces: '' });
+    expect(connected.workspaces()).toEqual([]);
+
+    blockChanges = true;
+    const pending = launcher.request('syncNow');
+    await setImmediate();
+    expect(pendingSignal).not.toBeNull();
+    settings.set({ syncEnabled: 'false' });
+    await tick('connection');
+    expect(pendingSignal!.aborted).toBe(true);
+    expect((await pending).report.outcome).toBe('idle');
+    expect(JSON.parse(readFileSync(stateFile, 'utf8')).cursor).toBe(18);
+    const count = calls.length;
+    await tick('sync');
+    expect((await launcher.request('syncNow')).report.outcome).toBe('idle');
+    expect(calls).toHaveLength(count);
+    expect((await launcher.request('remoteDevices')).error).toBe('');
+    expect(calls).not.toContain(`DELETE /v1/remote/devices/${machineId}`);
+
+    await action('disconnect');
+    await tick('connection');
+    expect((await launcher.request('remoteDevices')).error).toContain('未连接');
+    expect(calls).toContain(`DELETE /v1/remote/devices/${machineId}`);
+    settings.set({ syncEnabled: 'true' });
+    blockChanges = false;
+    await tick('sync');
+    expect(cursors).toEqual([17, 18, 18]);
+    expect(JSON.parse(readFileSync(stateFile, 'utf8')).cursor).toBe(19);
+    expect(calls.filter((call) => call === 'POST /v1/remote/devices')).toHaveLength(1);
+
+    // A copied sync cursor from another account must start from zero.
+    const saved = JSON.parse(readFileSync(stateFile, 'utf8'));
+    writeFileSync(stateFile, JSON.stringify({ ...saved, accountId: 'other-account' }));
+    await tick('sync');
+    expect(cursors.at(-1)).toBe(0);
+
+    await action('connect');
+    await launcher.request('remoteDevices');
+    blockChanges = true;
+    const last = launcher.request('syncNow');
+    await setImmediate();
+    await launcher.dispose();
+    expect((await last).report.outcome).toBe('idle');
+    expect(calls.filter((call) => call === `DELETE /v1/remote/devices/${machineId}`)).toHaveLength(2);
+    expect(tasks.size).toBe(0);
+    await expect(launcher.request('remoteDevices')).rejects.toThrow('停用');
+  } finally {
+    await launcher.dispose();
+    workspaceService.mockRestore();
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
