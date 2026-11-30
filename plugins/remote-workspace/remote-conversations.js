@@ -99,7 +99,7 @@ function applyHistory(record, history) {
   }
 }
 
-/** Only the serving machine constructs a host, after checking the paired controller and cwd. */
+/** Only the serving machine constructs a host, after checking the account channel and cwd. */
 export function createRemoteExecution({
   directory,
   machineId,

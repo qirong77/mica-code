@@ -46,7 +46,8 @@ export type ToolDisplayOptions = {
    * 工具行左侧的 emoji，终端与桌面共用同一个（`toolIcon()` 只查这个声明）。
    *
    * 内置工具在自己的类里直接写 `icon = '📖'`；插件在 `ctx.tools.register(tool, { icon })`
-   * 里给。不声明就是 `DEFAULT_TOOL_ICON`，所以新增工具时别忘了一起加上。
+   * 里给。不声明时界面会按工具名的词根推断一个（`list*` → 📂、`read*` → 📖），但那只
+   * 是兜底；新增工具时仍然要一起加上真正能说明它做什么的那一个。
    */
   icon?: string;
 };

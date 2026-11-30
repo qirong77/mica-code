@@ -161,7 +161,8 @@ const verifyKey = async (key) => {
       ok += 1;
       return;
     }
-    const plaintext = gunzipSync(open(record.sealed, key));
+    const bytes = open(record.sealed, key);
+    const plaintext = createHash('sha256').update(bytes).digest('hex') === record.hash ? bytes : gunzipSync(bytes, { maxOutputLength: record.size || 1 });
     const localPath = join(HOME, key);
     if (!existsSync(localPath)) {
       console.log(`skip ${key}（本地已没有这个文件）`);

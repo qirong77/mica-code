@@ -50,7 +50,24 @@ export type SyncClientOptions = {
   token: string;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
+  signal?: AbortSignal;
 };
+
+/** Keep a proxy path prefix and refuse URLs that would expose the derived credential. */
+export function normalizeSyncServerUrl(value: string): string {
+  let url: URL;
+  try {
+    url = new URL(value.trim());
+  } catch {
+    throw new Error('请填写完整的服务器地址');
+  }
+  const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+  if (url.protocol !== 'https:' && !(loopback && url.protocol === 'http:')) {
+    throw new Error('服务器地址请使用 HTTPS，本机测试可以使用回环 HTTP 地址');
+  }
+  if (url.username || url.password || url.search || url.hash) throw new Error('服务器地址不能包含账号、密码、查询参数或片段');
+  return url.href.replace(/\/+$/, '');
+}
 
 export type PushDocumentBody = {
   key: string;
@@ -84,7 +101,7 @@ export class SyncHttpError extends Error {
 }
 
 export function createSyncClient(options: SyncClientOptions) {
-  const base = options.serverUrl.replace(/\/+$/, '');
+  const base = normalizeSyncServerUrl(options.serverUrl);
   const doFetch = options.fetchImpl ?? fetch;
   const timeoutMs = options.timeoutMs ?? 30_000;
 
@@ -94,14 +111,18 @@ export function createSyncClient(options: SyncClientOptions) {
     try {
       const response = await doFetch(`${base}${path}`, {
         ...init,
-        signal: controller.signal,
+        redirect: 'error',
+        signal: options.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal,
         headers: {
           accept: 'application/json',
-          'x-mica-sync-token': options.token,
+          ...(path === '/health' ? {} : { 'x-mica-sync-token': options.token }),
           ...(init.body ? { 'content-type': 'application/json' } : {}),
           ...init.headers,
         },
       });
+      if (response.status === 401 || response.status === 403) {
+        throw new SyncHttpError(response.status, '服务器拒绝了密码，请检查插件设置');
+      }
       const text = await response.text();
       const payload = text ? (JSON.parse(text) as unknown) : {};
       if (!response.ok) {
@@ -172,6 +193,17 @@ export function createSyncClient(options: SyncClientOptions) {
   }
 
   return {
+    async verifyPassword(service?: 'sync' | 'workspace'): Promise<void> {
+      const health = await call<{ ok?: boolean; auth?: string; service?: string }>('/health');
+      if (health.ok !== true || health.auth !== 'password') {
+        throw new Error('服务端尚未启用密码验证，请按插件配置文档更新服务');
+      }
+      if (service && health.service !== 'combined' && health.service !== service) {
+        throw new Error(`请填写${service === 'sync' ? '云同步' : '电脑工作区'}服务的地址`);
+      }
+      const status = await call<{ ok?: boolean }>('/v1/status');
+      if (status.ok !== true) throw new Error('服务器未确认连接');
+    },
     async handshake(machine: { id: string; name: string; platform: string }): Promise<void> {
       await call('/v1/handshake', { method: 'POST', body: JSON.stringify(machine) });
     },
@@ -199,6 +231,9 @@ export function createSyncClient(options: SyncClientOptions) {
       }
     },
     async pushDocument(body: PushDocumentBody): Promise<PushResult> {
+      if (!body.deleted && (body.sealed?.ciphertext.length ?? 0) > DEFAULT_PART_BYTES) {
+        return this.pushDocumentChunked(body);
+      }
       return pushOrConflict('/v1/documents', { method: 'PUT', body: JSON.stringify(body) });
     },
     /**

@@ -5,9 +5,9 @@
  * 那份注册表活在跑 agent 的宿主里，页面拿不到；宿主每装配一次插件就把它投影到
  * `$MICA_HOME/tool-icons.json`，这里读那份投影（`window.mica.chat.toolIcons()`）。
  *
- * 页面里**没有**第二张名字→emoji 的表：抄一份进渲染层就会漂移，插件工具行永远显示默认齿轮。
- * 投影还没到（首帧、或这台机器还没跑过装配插件的宿主）时查不到，`toolIcon()` 回落默认图标，
- * 之后的重新渲染会自己补上。
+ * 页面里**没有**第二张名字→emoji 的表：没投影或没声明的工具由 `toolIcon()` 按名字里的
+ * 语义词推断（`list*` → 📂、`ssh*` → 🖥️），不会退化成所有工具都一样的齿轮。
+ * 投影还没到（首帧、或这台机器还没跑过装配插件的宿主）时先按推断画，投影到了再校正。
  */
 import { useSyncExternalStore, useEffect } from 'react'
 import { toolIcon as sharedToolIcon } from '@packages/mica-web-shared'
@@ -44,7 +44,7 @@ export async function refreshToolIcons() {
     icons = next
     emit()
   } catch {
-    // 图标只影响观感：读不到就按默认图标画，不打扰用户。
+    // 图标只影响观感：读不到就按名字推断，不打扰用户。
   }
 }
 
@@ -68,7 +68,7 @@ export function useToolIcons() {
   return useSyncExternalStore(subscribe, snapshot, snapshot)
 }
 
-/** 工具行的 emoji（MCP 工具按前缀统一成插头，其余查投影，缺省默认齿轮）。 */
+/** 工具行的 emoji（MCP 工具按前缀统一成插头，其余声明优先、名字推断兜底）。 */
 export function toolIcon(toolName, current = icons) {
   return sharedToolIcon(toolName, current)
 }

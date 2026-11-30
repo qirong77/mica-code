@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { toolIcon, toolLabel } from './tools.js';
 
 describe('tool display vocabulary', () => {
-  // 图标不再有静态表：它由宿主给的投影（已注册工具自己声明的 emoji）决定，这里只是查表。
+  // 图标由宿主投影（已注册工具自己声明的 emoji）决定；投影里没有时按名字推断。
   const icons: Record<string, string> = { run_shell: '⚡️', read_file: '📖', skill: '✨' };
 
   it('looks icons up in the host projection', () => {
@@ -10,10 +10,12 @@ describe('tool display vocabulary', () => {
     expect(toolIcon('read_file', icons)).toBe('📖');
   });
 
-  it('falls back to the default gear when the projection has no entry', () => {
-    expect(toolIcon('unknown_tool', icons)).toBe('⚙️');
-    expect(toolIcon('unknown_tool')).toBe('⚙️');
-    expect(toolIcon(null, icons)).toBe('⚙️');
+  it('infers a semantic icon when the projection has no entry', () => {
+    expect(toolIcon('list', icons)).toBe('📂');
+    expect(toolIcon('ssh_hosts')).toBe('🖥️');
+    expect(toolIcon('unknown_tool', icons)).toBe('🧩');
+    expect(toolIcon('unknown_tool')).not.toBe('⚙️');
+    expect(toolIcon(null, icons)).toBe('🧩');
   });
 
   it('labels renamed tools by their current name', () => {

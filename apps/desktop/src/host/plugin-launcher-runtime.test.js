@@ -162,6 +162,16 @@ test('initializes background launchers on sync while plain launchers stay lazy',
   expect(eager).toBe(1)
 })
 
+test('a settings-only plugin starts its backend without registering a window', async () => {
+  let initialized = 0
+  const { runtime } = fixture({ silent: () => { initialized++; return { request: () => 'ready' } } }, {
+    manifests: [{ id: 'silent', version: '1.0.0', settings: [], desktopBackground: true, desktopLauncher: null }]
+  })
+  await runtime.sync()
+  expect(initialized).toBe(1)
+  expect(await runtime.request('silent', 'status')).toBe('ready')
+})
+
 test('disabling stops scheduled work and the backend; reenabling rebuilds both', async () => {
   let created = 0
   let disposed = 0

@@ -5,16 +5,129 @@ import { REMOTE_LIMITS } from '@packages/mica-sync/index.js';
 import { createRemoteExecution, digest, readRecord, saveRecord, validId, workspaceActions } from './remote-conversations.js';
 import { listWorkspaceSessions } from './remote-history.js';
 import { createPeerLink } from './remote-link.js';
-import { createRemotePairing } from './remote-pairing.js';
+import { deriveWorkspaceKeys } from '@packages/mica-sync/remote.js';
 
 const RETRY_MS = 3_000;
 const REFRESH_MS = 15_000;
 const messageOf = (error) => error?.message || String(error);
 
+const validPeer = (id, self) => validId(id) && id !== self && !(id in Object.prototype);
+
+function workspaceDirectory({ dataDirectory, serverUrl, accountId, machineId }) {
+  return join(dataDirectory, 'workspaces', digest(serverUrl, accountId, machineId));
+}
+
+function loadIndex(directory) {
+  return readRecord(join(directory, 'recent.json'), { recent: {}, catalogs: {}, names: {} });
+}
+
+function knownDevices(index) {
+  const names = new Map(Object.entries(index.names ?? {}));
+  for (const row of Object.values(index.recent)) {
+    if (!names.has(row.deviceId)) names.set(row.deviceId, row.deviceName || row.deviceId);
+  }
+  for (const deviceId of Object.keys(index.catalogs)) {
+    if (!names.has(deviceId)) names.set(deviceId, deviceId);
+  }
+  return Array.from(names, ([deviceId, name]) => ({ deviceId, name }));
+}
+
+function recentRows(index) {
+  const rows = Object.values(index.recent);
+  const known = new Set(rows.map((r) => `${r.deviceId}:${r.sessionId}:${r.cwd}`));
+  const reportedDirectories = new Map();
+  for (const peer of knownDevices(index)) {
+    for (const row of index.catalogs[peer.deviceId]?.sessions ?? []) {
+      const sessionKey = `${peer.deviceId}:${row.sessionId}`;
+      reportedDirectories.set(sessionKey, row.cwd);
+      if (known.has(`${sessionKey}:${row.cwd}`)) continue;
+      rows.push({
+        conversationId: digest(peer.deviceId, row.sessionId, row.cwd),
+        deviceId: peer.deviceId,
+        deviceName: peer.name,
+        cwd: row.cwd,
+        title: row.title,
+        sessionId: row.sessionId,
+        updatedAt: row.updatedAt,
+      });
+    }
+  }
+  return rows
+    .filter((row) => {
+      const current = reportedDirectories.get(`${row.deviceId}:${row.sessionId}`);
+      return current === undefined || current === row.cwd;
+    })
+    .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
+}
+
+function deviceView(index, online, error) {
+  const devices = knownDevices(index).map(({ deviceId, name }) => ({
+    deviceId, name, online: online.has(deviceId), workspaces: index.catalogs[deviceId]?.workspaces ?? [],
+  })).sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name));
+  return { devices, recent: recentRows(index), error };
+}
+
+function metadata(state) {
+  const { conversationId, deviceId, deviceName, cwd, title, sessionId, updatedAt } = state;
+  return { conversationId, deviceId, deviceName, cwd, title, sessionId, updatedAt };
+}
+
+function view(chat) {
+  const { state } = chat;
+  const pending = state.turn?.status === 'running' ? state.turn.requestId : null;
+  const operation = state.actionOutbox
+    ? { ...state.actionOutbox, status: 'waiting' }
+    : state.actionFailure || state.operation || null;
+  const events = state.outbox
+    ? [
+        ...state.events,
+        {
+          seq: `${state.outbox.requestId}:user`,
+          payload: { kind: 'turn.local', requestId: state.outbox.requestId, text: state.outbox.text },
+        },
+      ]
+    : state.events;
+  return {
+    ...metadata(state),
+    pending,
+    events,
+    ask: chat.ask,
+    actions: chat.actions,
+    maintenance: chat.ready ? chat.maintenance : null,
+    operation,
+    error: chat.error,
+    peerOnline: chat.channel.online,
+    ready: chat.ready && chat.channel.online,
+    awaitingConfirmation: Boolean(state.outbox),
+    unconfirmedRequestId: state.outbox?.requestId ?? null,
+    stopRequested: state.outbox?.stopRequested === true,
+  };
+}
+
+export function offlineDevices(identity, error) {
+  return identity ? deviceView(loadIndex(workspaceDirectory(identity)), new Set(), error) : { devices: [], recent: [], error };
+}
+
+export function offlineConversation(identity, { deviceId, conversationId, cwd }, error) {
+  if (!identity || !validId(conversationId)) throw new Error(error);
+  const directory = workspaceDirectory(identity);
+  const index = loadIndex(directory);
+  const meta = Object.hasOwn(index.recent, conversationId) ? index.recent[conversationId]
+    : recentRows(index).find((row) => row.conversationId === conversationId);
+  if (!meta || meta.deviceId !== deviceId || meta.cwd !== cwd) throw new Error('会话绑定的机器或目录不匹配');
+  const state = readRecord(join(directory, 'conversations', `${conversationId}.json`), { ...meta, events: [] });
+  if (state.deviceId !== deviceId || state.cwd !== cwd || state.conversationId !== conversationId)
+    throw new Error('会话绑定的机器或目录不匹配');
+  return view({ state, channel: { online: false }, ask: null, actions: [], ready: false, error });
+}
+
 /** One instance per local identity and sync account. Project paths are opaque on the controller. */
 export function createRemoteWorkspaces({
   dataDirectory,
   accountId,
+  encryptionKey,
+  verifyPassword,
+  isCurrent = () => true,
   serverUrl,
   machineId,
   name,
@@ -26,14 +139,13 @@ export function createRemoteWorkspaces({
   availableActions,
   listSessions = listWorkspaceSessions,
 }) {
-  const directory = join(dataDirectory, 'workspaces', digest(serverUrl, accountId, machineId));
+  const directory = workspaceDirectory({ dataDirectory, serverUrl, accountId, machineId });
   const indexFile = join(directory, 'recent.json');
   const release = acquireProcessLock(join(directory, 'launcher'));
   if (!release) throw new Error('另一 Mica 实例正在管理这台机器的远程工作区');
-  let index, pairing;
+  let index;
   try {
-    index = readRecord(indexFile, { recent: {}, catalogs: {} });
-    pairing = createRemotePairing({ dataDirectory: directory, accountId, serverUrl, machineId, name, client });
+    index = loadIndex(directory);
   } catch (error) {
     release();
     throw error;
@@ -42,8 +154,11 @@ export function createRemoteWorkspaces({
   const links = new Map();
   const watching = new Map();
   const catalogs = new Map();
-  let devices = [];
-  let devicesError = '';
+  const controllers = new Map();
+  const registrationId = randomUUID();
+  let registeredAt = -Infinity;
+  let registration = null;
+  let attemptedRegistration = false;
   let listRequest = null;
 
   const execution = createRemoteExecution({
@@ -54,11 +169,37 @@ export function createRemoteWorkspaces({
     history,
     availableActions,
     authorized: (peerId, cwd) =>
-      !stop.signal.aborted && Boolean(pairing.keysFor(peerId, 'device')) && workspaces().includes(cwd),
+      !stop.signal.aborted && isCurrent() && controllers.has(peerId) && workspaces().includes(cwd),
   });
 
+  function assertActive() {
+    stop.signal.throwIfAborted();
+    if (!isCurrent()) throw new Error('工作区连接设置已变更');
+  }
+
+  function register(force = false) {
+    assertActive();
+    if (!force && Date.now() - registeredAt < REFRESH_MS) return;
+    registration ??= (async () => {
+      // The password-mode check must succeed before publishing this machine to a relay.
+      await verifyPassword(stop.signal);
+      assertActive();
+      attemptedRegistration = true;
+      const record = await client.registerDevice({ machineId, name, platform: process.platform, registrationId }, stop.signal);
+      assertActive();
+      if (record?.deviceId !== machineId) throw new Error('服务未确认本机工作区连接');
+      registeredAt = Date.now();
+    })().catch((error) => {
+      registeredAt = -Infinity;
+      controllers.clear();
+      execution.maintain();
+      throw error;
+    }).finally(() => { registration = null; });
+    return registration;
+  }
+
   function link(peerId, role) {
-    if (peerId === machineId || !validId(peerId)) throw new Error('请选择另一台已配对的电脑');
+    if (!validPeer(peerId, machineId)) throw new Error('请选择另一台电脑');
     const key = `${role}:${peerId}`;
     if (!links.has(key)) {
       links.set(
@@ -70,7 +211,8 @@ export function createRemoteWorkspaces({
           peerId,
           role,
           signal: stop.signal,
-          keys: () => pairing.keysFor(peerId, role),
+          assertActive,
+          keys: deriveWorkspaceKeys(encryptionKey, accountId, role === 'device' ? machineId : peerId, role === 'device' ? peerId : machineId),
           receive: (payload) => (role === 'device' ? serve(peerId, payload) : accept(peerId, payload)),
         }),
       );
@@ -97,6 +239,8 @@ export function createRemoteWorkspaces({
         if (bytes > REMOTE_LIMITS.maxFrameBytes) break;
         catalog.sessions.push(summary);
       }
+      assertActive();
+      if (dirs.some((cwd) => !workspaces().includes(cwd))) return;
       await outbound.send(catalog);
       return;
     }
@@ -118,23 +262,34 @@ export function createRemoteWorkspaces({
 
   async function tick() {
     execution.maintain();
-    if (!workspaces().length) return;
-    await pairing.tick({ signal: stop.signal });
-    stop.signal.throwIfAborted();
-    const matched = await Promise.allSettled(
-      pairing.controllers().map(async ({ deviceId }) => {
-        const channel = link(deviceId, 'device');
-        await execution.flush(deviceId, channel.send);
-        await channel.poll(800);
-        await execution.flush(deviceId, channel.send);
-      }),
-    );
+    await register();
+    let channels;
+    try {
+      channels = await client.listChannels(machineId, stop.signal);
+    } catch (error) {
+      if (error?.status !== 404) throw error;
+      await register(true);
+      channels = await client.listChannels(machineId, stop.signal);
+    }
+    assertActive();
+    const incoming = channels.filter((row) => row.deviceId === machineId && validPeer(row.controllerId, machineId) && row.peerOnline);
+    const current = new Map(incoming.map((row) => [row.controllerId, row.channelId]));
+    for (const [peerId, channelId] of controllers) {
+      if (current.get(peerId) === channelId) continue;
+      controllers.delete(peerId);
+      links.get(`device:${peerId}`)?.attach(null, 0, false);
+      links.delete(`device:${peerId}`);
+    }
+    execution.maintain();
+    const matched = await Promise.allSettled(incoming.map(async (row) => {
+      controllers.set(row.controllerId, row.channelId);
+      const channel = link(row.controllerId, 'device');
+      channel.attach(row.channelId, row.cursor, true);
+      await execution.flush(row.controllerId, channel.send);
+      await channel.poll(800);
+      await execution.flush(row.controllerId, channel.send);
+    }));
     for (const result of matched) if (result.status === 'rejected') throw result.reason;
-  }
-
-  function metadata(state) {
-    const { conversationId, deviceId, deviceName, cwd, title, sessionId, updatedAt } = state;
-    return { conversationId, deviceId, deviceName, cwd, title, sessionId, updatedAt };
   }
 
   function persist(chat) {
@@ -143,34 +298,6 @@ export function createRemoteWorkspaces({
     if (JSON.stringify(index.recent[meta.conversationId]) === JSON.stringify(meta)) return;
     index.recent[meta.conversationId] = meta;
     saveRecord(indexFile, index);
-  }
-
-  function recent() {
-    const rows = Object.values(index.recent);
-    const known = new Set(rows.map((r) => `${r.deviceId}:${r.sessionId}:${r.cwd}`));
-    const reportedDirectories = new Map();
-    for (const peer of pairing.devices()) {
-      for (const row of index.catalogs[peer.deviceId]?.sessions ?? []) {
-        const sessionKey = `${peer.deviceId}:${row.sessionId}`;
-        reportedDirectories.set(sessionKey, row.cwd);
-        if (known.has(`${sessionKey}:${row.cwd}`)) continue;
-        rows.push({
-          conversationId: digest(peer.deviceId, row.sessionId, row.cwd),
-          deviceId: peer.deviceId,
-          deviceName: peer.name,
-          cwd: row.cwd,
-          title: row.title,
-          sessionId: row.sessionId,
-          updatedAt: row.updatedAt,
-        });
-      }
-    }
-    return rows
-      .filter((row) => {
-        const current = reportedDirectories.get(`${row.deviceId}:${row.sessionId}`);
-        return current === undefined || current === row.cwd;
-      })
-      .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
   }
 
   function watch(meta) {
@@ -203,38 +330,6 @@ export function createRemoteWorkspaces({
   function target(chat) {
     const { conversationId, cwd } = chat.state;
     return { conversationId, cwd, syncId: chat.syncId };
-  }
-
-  function view(chat) {
-    const { state } = chat;
-    const pending = state.turn?.status === 'running' ? state.turn.requestId : null;
-    const operation = state.actionOutbox
-      ? { ...state.actionOutbox, status: 'waiting' }
-      : state.actionFailure || state.operation || null;
-    const events = state.outbox
-      ? [
-          ...state.events,
-          {
-            seq: `${state.outbox.requestId}:user`,
-            payload: { kind: 'turn.local', requestId: state.outbox.requestId, text: state.outbox.text },
-          },
-        ]
-      : state.events;
-    return {
-      ...metadata(state),
-      pending,
-      events,
-      ask: chat.ask,
-      actions: chat.actions,
-      maintenance: chat.ready ? chat.maintenance : null,
-      operation,
-      error: chat.error,
-      peerOnline: chat.channel.online,
-      ready: chat.ready && chat.channel.online,
-      awaitingConfirmation: Boolean(state.outbox),
-      unconfirmedRequestId: state.outbox?.requestId ?? null,
-      stopRequested: state.outbox?.stopRequested === true,
-    };
   }
 
   async function submitOutbox(chat) {
@@ -336,6 +431,7 @@ export function createRemoteWorkspaces({
 
   async function poll(chat, refresh) {
     try {
+      await register();
       await chat.channel.poll();
       const now = Date.now();
       const reconnected = chat.generation !== chat.channel.generation;
@@ -356,7 +452,7 @@ export function createRemoteWorkspaces({
       if (chat.ready && idle > REFRESH_MS + 10_000) {
         chat.ready = false;
         chat.ask = null;
-        chat.error = '等待执行端重新确认工作区。若等待时间较长，请检查对端的配对与目录授权。';
+        chat.error = '等待执行端重新确认工作区，请检查对端连接与目录授权。';
       }
       if ((!chat.ready || chat.state.outbox || chat.state.actionOutbox || idle >= REFRESH_MS) && now - chat.requestedAt >= RETRY_MS) {
         chat.requestedAt = now;
@@ -377,11 +473,19 @@ export function createRemoteWorkspaces({
 
   async function discover() {
     try {
-      devices = (await client.listDevices()).filter((device) => device.deviceId !== machineId);
-      devicesError = '';
-      await Promise.all(
-        pairing.devices().map(async ({ deviceId }) => {
-          if (!devices.some((device) => device.deviceId === deviceId && device.online)) return;
+      await register();
+      const records = await client.listDevices(stop.signal);
+      assertActive();
+      const peers = records.filter(({ deviceId }) => validPeer(deviceId, machineId));
+      const names = { ...index.names };
+      for (const { deviceId, name } of peers) names[deviceId] = String(name || deviceId);
+      if (JSON.stringify(names) !== JSON.stringify(index.names)) {
+        index.names = names;
+        saveRecord(indexFile, index);
+      }
+      const online = new Set(peers.filter((peer) => peer.online).map((peer) => peer.deviceId));
+      const results = await Promise.allSettled(
+        Array.from(online, async (deviceId) => {
           const channel = link(deviceId, 'controller');
           await channel.poll();
           const current = catalogs.get(deviceId);
@@ -392,31 +496,24 @@ export function createRemoteWorkspaces({
           await channel.send({ kind: 'workspaces.get', queryId });
         }),
       );
+      assertActive();
+      const failure = results.find((result) => result.status === 'rejected');
+      return deviceView(index, online, failure ? messageOf(failure.reason) : '');
     } catch (error) {
-      devicesError = messageOf(error);
-      devices = devices.map((device) => ({ ...device, online: false }));
+      return deviceView(index, new Set(), messageOf(error));
     }
-    return {
-      devices,
-      paired: pairing
-        .devices()
-        .map(({ deviceId, name }) => ({ deviceId, name, workspaces: index.catalogs[deviceId]?.workspaces ?? [] })),
-      recent: recent(),
-      serving: { workspaces: workspaces(), peers: pairing.controllers() },
-      error: devicesError,
-    };
   }
 
   async function open({ conversationId, deviceId, cwd }) {
     if (!validId(deviceId) || deviceId === machineId) throw new Error('请选择另一台电脑');
-    const peer = pairing.devices().find((p) => p.deviceId === deviceId);
-    if (!peer) throw new Error('请先配对这台电脑');
+    const peer = knownDevices(index).find((p) => p.deviceId === deviceId);
+    if (!peer) throw new Error('找不到这个工作区设备');
     let meta;
     if (conversationId) {
       // A pinned old window still owns its history and receipts. Only the device list follows moves.
       meta = Object.hasOwn(index.recent, conversationId)
         ? index.recent[conversationId]
-        : recent().find((r) => r.conversationId === conversationId);
+        : recentRows(index).find((r) => r.conversationId === conversationId);
       if (!meta || meta.deviceId !== deviceId || meta.cwd !== cwd) throw new Error('会话绑定的机器或目录不匹配');
     } else {
       if (!index.catalogs[deviceId]?.workspaces.includes(cwd)) throw new Error('请选择执行端授权的目录');
@@ -436,31 +533,13 @@ export function createRemoteWorkspaces({
   }
 
   async function request(action, input = {}, { signal } = {}) {
-    stop.signal.throwIfAborted();
+    assertActive();
+    signal?.throwIfAborted();
     if (action === 'remoteDevices') {
       listRequest ??= discover().finally(() => {
         listRequest = null;
       });
       return listRequest;
-    }
-    if (action === 'remotePairCode') {
-      if (!workspaces().length) throw new Error('请先在这台电脑上选择允许访问的工作区');
-      return pairing.createCode();
-    }
-    if (action === 'remotePair') {
-      if (!validId(input.deviceId) || input.deviceId === machineId) throw new Error('请选择另一台电脑');
-      const result = await pairing.pair(input.deviceId, input.code, {
-        signal: signal ? AbortSignal.any([stop.signal, signal]) : stop.signal,
-      });
-      stop.signal.throwIfAborted();
-      if (!result.ok) throw new Error(result.error);
-      catalogs.delete(input.deviceId);
-      return { ok: true };
-    }
-    if (action === 'remoteRevoke') {
-      const result = pairing.revoke(input.deviceId);
-      execution.maintain();
-      return result;
     }
     if (action === 'remoteOpen') return open(input);
     const meta = Object.hasOwn(index.recent, input.conversationId) ? index.recent[input.conversationId] : null;
@@ -481,6 +560,7 @@ export function createRemoteWorkspaces({
       if (chat.state.sentActionIds?.includes(input.requestId)) return poll(chat, false);
     }
     await poll(chat, false);
+    assertActive();
     if (!chat.ready || !chat.channel.online) throw new Error(chat.error || '正在等待执行端确认工作区');
     const { state } = chat;
     if (action === 'remoteAction') {
@@ -555,7 +635,7 @@ export function createRemoteWorkspaces({
     return view(chat);
   }
 
-  function dispose() {
+  function dispose({ unregister = false } = {}) {
     if (stop.signal.aborted) return;
     stop.abort();
     try {
@@ -563,7 +643,10 @@ export function createRemoteWorkspaces({
     } finally {
       release();
     }
+    if (unregister && attemptedRegistration) {
+      return Promise.resolve(registration).catch(() => {}).then(() => client.unregisterDevice(machineId, registrationId));
+    }
   }
 
-  return { tick, request, dispose };
+  return { tick, request, dispose, maintain: execution.maintain };
 }

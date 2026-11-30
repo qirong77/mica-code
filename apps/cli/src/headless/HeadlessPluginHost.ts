@@ -547,7 +547,7 @@ export function createHeadlessPluginHost(options: HeadlessPluginHostOptions): He
   // 长什么样（没启动会话的历史消息也要画对）。
   //
   // 只由常驻宿主写：`mica exec` 是回合一结束就退的一次性运行，它写出来的那份会少掉
-  // 「那里没装配的插件」（桌面专属的 `ask` 之类），反而让桌面工具行退化成默认图标。
+  // 「那里没装配的插件」（桌面专属的 `ask` 之类），反而让桌面工具行只能靠名字推断。
   if (!options.oneShot) {
     micaTools.publishIcons(paths.config);
     // 目录投影：配置页 / 桌面设置页不加载插件，靠 `$MICA_HOME/plugin-tools.json` 列出

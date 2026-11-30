@@ -8,8 +8,8 @@ import { toolIcon as resolveToolIcon } from '@packages/mica-common/toolIcons.js'
  * 工具行左侧的 emoji。
  *
  * `icons` 是宿主给的「已注册工具的图标」投影（`$MICA_HOME/tool-icons.json`，
- * 桌面经 `chat:tool-icons` 拿到）。**这里不存静态表**：emoji 的事实来源是工具自己的
- * 声明，抄一份到界面就会漂移，缺的那些行只能显示默认齿轮。
+ * 桌面经 `chat:tool-icons` 拿到）。**这里不存静态的名字→emoji 表**：声明优先，
+ * 没有投影或没声明的工具按名字里的语义词推断（`list*` → 📂、`ssh*` → 🖥️）。
  */
 export function toolIcon(
   toolName: string | null | undefined,

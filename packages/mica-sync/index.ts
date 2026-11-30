@@ -13,7 +13,7 @@ export {
   SELF_SETTINGS_KEY,
 } from './documents.js';
 export type { DocumentCache, LocalDocument, SkippedDocument } from './documents.js';
-export { createSyncClient, SyncHttpError } from './client.js';
+export { createSyncClient, normalizeSyncServerUrl, SyncHttpError } from './client.js';
 export type { PushDocumentBody, PushResult, SyncClient, SyncClientOptions } from './client.js';
 export {
   createRemoteClient,

@@ -9,6 +9,8 @@ lease 并应用配置后、保存用户输入前执行，可通过事件上的 `
 
 ## 主要能力
 
+- 清单 `documentationUrl` 指向 HTTPS 配置指南，宿主在插件设置页直接显示该链接。
+
 - 随包插件整页可使用宿主提供的 `api.ui.Conversation`，按稳定业务 `scope` 嵌入完整 Mica 对话；模型/角色/推理、工具过程、Ask、队列与会话设置复用同一个 ChatView。宿主保存范围到会话的指针并解析共享 node，正文仍在普通会话中。`reference: { label, getText }` 只在明确点击时读取并追加草稿，不自动发送；业务保存及写回保护由插件负责。完整前端契约见根 [插件文档](../../plugins/README.md#嵌入-mica-对话)，不是 app-server `PluginContext` 的新模型请求能力。
 
 - 客户端插件数据授权：清单 `desktop.clientData`（默认 false，解析为 `PluginManifest.desktopClientData`）
@@ -19,7 +21,7 @@ lease 并应用配置后、保存用户输入前执行，可通过事件上的 `
   `desktop.jsx` 的 `Launcher`，后端为 `launcher.js` 的 `createLauncher(context)`，
   类型见 `PluginLauncher.ts`。桌面运行时按插件持有唯一实例，不依赖会话；context 提供
   插件设置 get/set、版本化数据、私有 `dataDirectory`、`background`（最小 100ms）、`health` 和绑定插件身份的
-  原生 `control`。清单 `background: true` 在启用时初始化后端；`shortcutSetting` 指向设置键并即时重注册快捷键。
+  原生 `control`。清单 `desktop.background: true` 使无窗口插件在启用时初始化后端，浮窗插件使用 `desktop.launcher.background: true`。`shortcutSetting` 指向设置键并即时重注册快捷键。
   停用时中止任务并释放资源。可选 `webContent` 为启动器声明隔离的原生网页视图；
   插件界面通过 `api.launcher.web` 管理导航与订阅状态。完整约定见根 `plugins/README.md`。
 

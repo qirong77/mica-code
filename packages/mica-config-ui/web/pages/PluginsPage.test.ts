@@ -205,7 +205,7 @@ describe('插件详情页', () => {
   it('hero 只留一个开关，不再并排一枚状态标签', () => {
     const html = render(
       createElement(PluginDetail, {
-        plugin: plugin({ loadStatus: 'loaded', loadHost: 'tui' }),
+        plugin: plugin({ loadStatus: 'loaded', loadHost: 'tui', documentationUrl: 'https://github.com/example/project/blob/main/README.md' }),
         busy: false,
         canToggle: true,
         canSettings: true,
@@ -220,6 +220,7 @@ describe('插件详情页', () => {
     );
     expect(html.match(/role="switch"/g)).toHaveLength(1);
     expect(html).toContain('arco-switch');
+    expect(html).toContain('href="https://github.com/example/project/blob/main/README.md"');
     expect(html).not.toContain('已启用');
     expect(html).toContain('已加载');
   });

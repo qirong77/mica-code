@@ -1,6 +1,7 @@
 import { isRecord } from '@packages/mica-common/guards.js';
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 
 /**
  * 插件设置：清单里声明字段，值存在 `$MICA_HOME/plugin-settings/<id>.json`。
@@ -289,8 +290,14 @@ export function writePluginSettings(
   const issues = validatePluginSettingValues(fields, normalized);
   if (issues.length > 0) throw new PluginSettingsValidationError(pluginId, issues);
   const file = resolvePluginSettingsPath(pluginId, configDir);
-  mkdirSync(join(configDir, PLUGIN_SETTINGS_DIR), { recursive: true });
-  writeFileSync(file, `${JSON.stringify(normalized, null, 2)}\n`, 'utf-8');
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+  const temp = join(dirname(file), `.${basename(file)}.${randomUUID()}.tmp`);
+  try {
+    writeFileSync(temp, `${JSON.stringify(normalized, null, 2)}\n`, { mode: 0o600, flag: 'wx' });
+    renameSync(temp, file);
+  } finally {
+    rmSync(temp, { force: true });
+  }
   return normalized;
 }
 

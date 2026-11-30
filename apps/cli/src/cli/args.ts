@@ -45,6 +45,7 @@ export type PluginActionCliInvocation = {
   cwd?: string;
   /** 页面带上来的设置草稿；没传就是「按磁盘上的设置执行」。 */
   values?: Record<string, string>;
+  valuesFromStdin?: boolean;
 };
 
 export type AppServerCliInvocation = {
@@ -217,6 +218,7 @@ export function parseCliArgs(argv: string[]): CliInvocation {
     let action = '';
     let cwd: string | undefined;
     let values: Record<string, string> | undefined;
+    let valuesFromStdin = false;
     for (let index = 1; index < argv.length; index++) {
       const arg = argv[index]!;
       const valueOption = parseValueOption(arg, argv, index, ['--plugin', '--action', '--values', '--dir']);
@@ -227,21 +229,18 @@ export function parseCliArgs(argv: string[]): CliInvocation {
       if (valueOption.name === '--action') action = valueOption.value;
       if (valueOption.name === '--dir') cwd = valueOption.value;
       if (valueOption.name === '--values') {
-        let parsed: unknown;
+        valuesFromStdin = valueOption.value === '-';
+        if (valuesFromStdin) { values = undefined; continue; }
         try {
-          parsed = JSON.parse(valueOption.value);
+          values = parsePluginActionValues(valueOption.value);
         } catch {
           return cliError('--values 必须是 JSON 对象');
         }
-        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-          return cliError('--values 必须是 JSON 对象');
-        }
-        values = parsed as Record<string, string>;
       }
     }
     if (!pluginId) return cliError('plugin-action 缺少 --plugin');
     if (!action) return cliError('plugin-action 缺少 --action');
-    return { mode: 'plugin-action', pluginId, action, values, ...(cwd ? { cwd } : {}) };
+    return { mode: 'plugin-action', pluginId, action, values, ...(valuesFromStdin ? { valuesFromStdin } : {}), ...(cwd ? { cwd } : {}) };
   }
   if (argv[0] === 'app-server') {
     let sessionId: string | undefined;
@@ -527,6 +526,14 @@ function takeValue(
   const value = argv[index];
   if (!value) return { ok: false, error: cliError(`Missing value for ${name}.`) };
   return { ok: true, value };
+}
+
+export function parsePluginActionValues(text: string): Record<string, string> {
+  try {
+    const values: unknown = JSON.parse(text);
+    if (values && typeof values === 'object' && !Array.isArray(values)) return values as Record<string, string>;
+  } catch { /* Do not include input containing passwords in parse errors. */ }
+  throw new Error('--values 必须是 JSON 对象');
 }
 
 function cliError(message: string): { mode: 'error'; message: string } {

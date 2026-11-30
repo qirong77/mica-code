@@ -145,7 +145,9 @@ MICA_CLI_PATH="$HOME/.local/bin/mica-dev/mica" \
 
 ### 自动化与客户端集成
 
-在聊天输入框旁选择「设备」，可以通过自有中转打开另一台电脑上的项目。一次性配对后，会话的模型请求和工具在项目所属机器上运行，提问卡片回到当前窗口。[远程工作区设置](./plugins/cloud-sync/README.md#远程工作区)
+在两台电脑的 Remote Workspace 设置中连接同一服务器，在执行电脑选择共享项目。随后从聊天输入框旁的「设备」打开项目，模型、工具和 Git 在执行电脑上运行，提问卡片回到当前窗口。[远程工作区设置](./plugins/remote-workspace/README.md)
+
+若只需同步会话和配置，在 Cloud Sync 设置中填写地址和密码，用该插件的开关控制同步。[云同步设置](./plugins/cloud-sync/README.md)
 
 配置好模型后，在项目目录运行一次任务，或把结构化事件交给其他程序：
 

@@ -1,4 +1,5 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { accountIdFromToken } from '@packages/mica-sync/crypto.js';
 import { createSyncStore, type PutInput, type SyncStore } from './store.js';
@@ -15,6 +16,8 @@ import type { SyncDocumentKind } from '@packages/mica-sync/types.js';
  */
 export type SyncServerOptions = {
   dataDirectory: string;
+  service?: SyncService;
+  authFile?: string;
   maxBodyBytes?: number;
   maxDocumentBytes?: number;
   /** 分片上传超过这个时间没 commit 就清掉，默认 6 小时。 */
@@ -26,7 +29,21 @@ const TOKEN_HEADER = 'x-mica-sync-token';
 const DEFAULT_MAX_BODY_BYTES = 96 * 1024 * 1024;
 const KINDS = new Set<SyncDocumentKind>(['session', 'config', 'asset']);
 
+export type SyncService = 'sync' | 'workspace' | 'combined';
+
+export function parseSyncService(value: string = 'combined'): SyncService {
+  if (value === 'sync' || value === 'workspace' || value === 'combined') return value;
+  throw new Error('MICA_SYNC_SERVICE must be sync, workspace or combined');
+}
+
 export function createSyncServer(options: SyncServerOptions): { server: Server; store: SyncStore } {
+  const service = parseSyncService(options.service);
+  const authorizationFile = options.authFile ?? join(options.dataDirectory, 'authorized-accounts');
+  const accountIds = readFileSync(authorizationFile, 'utf8').trim().split(/\r?\n/);
+  if (accountIds.some((id) => !/^[0-9a-f]{32}$/.test(id))) {
+    throw new Error(`Invalid account ID in ${authorizationFile}. Expected one 32-character lowercase hex ID per line.`);
+  }
+  const authorizedAccounts = new Set(accountIds);
   const store = createSyncStore({
     dataDirectory: options.dataDirectory,
     ...(options.maxDocumentBytes ? { maxDocumentBytes: options.maxDocumentBytes } : {}),
@@ -41,9 +58,11 @@ export function createSyncServer(options: SyncServerOptions): { server: Server; 
   // 中断的上传会留下半截分片；清理放在定时器里，不占请求路径。
   const sweepTimer = setInterval(() => {
     try {
-      const removed = uploads.sweep();
-      if (removed > 0) log(`cleaned ${removed} stale upload(s)`);
-      remote.sweep();
+      if (service !== 'workspace') {
+        const removed = uploads.sweep();
+        if (removed > 0) log(`cleaned ${removed} stale upload(s)`);
+      }
+      if (service !== 'sync') remote.sweep();
     } catch {
       /* 清理失败不影响正在进行的上传 */
     }
@@ -70,8 +89,14 @@ export function createSyncServer(options: SyncServerOptions): { server: Server; 
 
   async function handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
     const url = new URL(request.url ?? '/', 'http://localhost');
-    if (url.pathname === '/health') {
-      sendJson(response, 200, { ok: true });
+    if (url.pathname === '/health' && request.method === 'GET') {
+      sendJson(response, 200, { ok: true, auth: 'password', service });
+      return;
+    }
+    const remoteRoute = url.pathname.startsWith('/v1/remote/');
+    const statusProbe = url.pathname === '/v1/status' && request.method === 'GET';
+    if ((service === 'sync' && remoteRoute) || (service === 'workspace' && !remoteRoute && !statusProbe)) {
+      sendJson(response, 404, { error: 'not found' });
       return;
     }
     const token = headerOf(request, TOKEN_HEADER);
@@ -80,6 +105,10 @@ export function createSyncServer(options: SyncServerOptions): { server: Server; 
       return;
     }
     const accountId = accountIdFromToken(token);
+    if (!authorizedAccounts.has(accountId)) {
+      sendJson(response, 401, { error: 'invalid sync token' });
+      return;
+    }
 
     if (url.pathname === '/v1/handshake' && request.method === 'POST') {
       const body = await readJson(request, maxBody);
@@ -93,8 +122,9 @@ export function createSyncServer(options: SyncServerOptions): { server: Server; 
       return;
     }
 
-    if (url.pathname === '/v1/status' && request.method === 'GET') {
-      sendJson(response, 200, { ok: true, ...(await serialize(() => store.status(accountId))) });
+    if (statusProbe) {
+      const status = service === 'workspace' ? {} : await serialize(() => store.status(accountId));
+      sendJson(response, 200, { ok: true, ...status });
       return;
     }
 
@@ -271,11 +301,16 @@ export function createSyncServer(options: SyncServerOptions): { server: Server; 
     if (url.pathname === '/v1/remote/devices') {
       if (request.method === 'POST') {
         const body = (await readJson(request, maxBody)) as Record<string, unknown>;
+        if (!body || (body.registrationId !== undefined && typeof body.registrationId !== 'string')) {
+          sendJson(response, 400, { error: 'invalid device registration' });
+          return;
+        }
         sendJson(response, 200, {
           device: remote.registerDevice(accountId, {
             machineId: typeof body.machineId === 'string' ? body.machineId : '',
             name: typeof body.name === 'string' ? body.name : '',
             platform: typeof body.platform === 'string' ? body.platform : '',
+            registrationId: body.registrationId,
           }),
         });
         return;
@@ -284,6 +319,13 @@ export function createSyncServer(options: SyncServerOptions): { server: Server; 
         sendJson(response, 200, { devices: remote.listDevices(accountId) });
         return;
       }
+    }
+
+    const deviceMatch = /^\/v1\/remote\/devices\/([^/]+)$/.exec(url.pathname);
+    if (deviceMatch && request.method === 'DELETE') {
+      remote.unregisterDevice(accountId, decodeURIComponent(deviceMatch[1]!), url.searchParams.get('registrationId') ?? undefined);
+      sendJson(response, 200, { ok: true });
+      return;
     }
 
     const heartbeatMatch = /^\/v1\/remote\/devices\/([^/]+)\/heartbeat$/.exec(url.pathname);
@@ -314,7 +356,7 @@ export function createSyncServer(options: SyncServerOptions): { server: Server; 
         return;
       }
       if (request.method === 'GET') {
-        // 执行端枚举「谁来连过我」：配对前的通道只能靠这个发现。
+        // 执行端枚举同账号内连向它的控制端。
         sendJson(response, 200, {
           channels: remote.listChannels(accountId, url.searchParams.get('deviceId') ?? ''),
         });
@@ -376,6 +418,7 @@ export function createSyncServer(options: SyncServerOptions): { server: Server; 
     sendJson(response, 404, { error: 'not found' });
   }
 
+  server.on('close', () => clearInterval(sweepTimer));
   return { server, store };
 }
 

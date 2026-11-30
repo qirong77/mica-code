@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve, sep } from 'node:path';
+import { normalizePluginState, PLUGIN_STATE_FILE, readPluginState } from '@packages/mica-plugin/PluginState.js';
 import type { SyncDocumentKind } from './types.js';
 
 /**
@@ -31,7 +32,7 @@ const DIRECTORY_DOCUMENTS: Record<string, SyncDocumentKind> = {
  * 摘要」，同步它只会让两台机器互相覆盖对方的本地视图。
  */
 const EXCLUDED_BY_DIRECTORY: Record<string, (name: string) => boolean> = {
-  'plugin-settings': (name) => name === 'cloud-sync.json',
+  'plugin-settings': (name) => name === 'cloud-sync.json' || name === 'remote-workspace.json',
   sessions: (name) => name === 'session-index.json' || name === 'index.json',
   images: (name) => name.startsWith('.'),
 };
@@ -77,9 +78,14 @@ export function resolveDocumentPath(home: string, key: string): string {
   return target;
 }
 
-function hashFile(path: string): string {
-  // 会话单文件实测可以到 45MB，一次读进来比流式哈希更省事；内存峰值由扫描串行兜住。
-  return createHash('sha256').update(readFileSync(path)).digest('hex');
+const localPlugin = (id: string) => id === 'cloud-sync' || id === 'remote-workspace';
+
+/** Other plugins' switches sync normally. Each machine controls its own network services. */
+function pluginStateBytes(content: Buffer, local: string[] = []): Buffer {
+  const value = JSON.parse(content.toString('utf8'));
+  if (!Array.isArray(value?.disabled)) throw new Error('插件启停记录无效');
+  const shared = normalizePluginState(value).disabled.filter((id) => !localPlugin(id));
+  return Buffer.from(`${JSON.stringify({ disabled: [...shared, ...local].sort() }, null, 2)}\n`);
 }
 
 /**
@@ -118,12 +124,15 @@ export function scanDocuments(input: {
       return;
     }
     const cached = cache[key];
+    let size = stat.size;
     let hash: string;
-    if (cached && cached.size === stat.size && cached.mtimeMs === stat.mtimeMs) {
+    if (key !== PLUGIN_STATE_FILE && cached && cached.size === stat.size && cached.mtimeMs === stat.mtimeMs) {
       hash = cached.hash;
     } else {
       try {
-        hash = hashFile(path);
+        const bytes = readDocument(input.home, key);
+        size = bytes.length;
+        hash = createHash('sha256').update(bytes).digest('hex');
       } catch {
         skipped.push({ key, reason: 'unreadable' });
         return;
@@ -137,7 +146,7 @@ export function scanDocuments(input: {
       key,
       kind,
       hash,
-      size: stat.size,
+      size,
       mtimeMs: stat.mtimeMs,
       updatedAt: new Date(stat.mtimeMs).toISOString(),
     });
@@ -196,7 +205,8 @@ export function sessionIsRunning(home: string, key: string): boolean {
 }
 
 export function readDocument(home: string, key: string): Buffer {
-  return readFileSync(resolveDocumentPath(home, key));
+  const content = readFileSync(resolveDocumentPath(home, key));
+  return key === PLUGIN_STATE_FILE ? pluginStateBytes(content) : content;
 }
 
 /** 原子落盘：先写同目录临时文件再 rename，进程被杀不会留下半份会话。 */
@@ -205,7 +215,9 @@ export function writeDocument(home: string, key: string, content: Buffer): void 
   mkdirSync(dirname(target), { recursive: true });
   const temp = `${target}.sync-${process.pid}-${Date.now()}.tmp`;
   try {
-    writeFileSync(temp, content);
+    const bytes = key === PLUGIN_STATE_FILE
+      ? pluginStateBytes(content, readPluginState({ path: target }).disabled.filter(localPlugin)) : content;
+    writeFileSync(temp, bytes, { mode: 0o600 });
     renameSync(temp, target);
   } catch (error) {
     rmSync(temp, { force: true });
@@ -216,6 +228,10 @@ export function writeDocument(home: string, key: string, content: Buffer): void 
 export function removeDocument(home: string, key: string): boolean {
   const target = resolveDocumentPath(home, key);
   if (!existsSync(target)) return false;
+  if (key === PLUGIN_STATE_FILE && readPluginState({ path: target }).disabled.some(localPlugin)) {
+    writeDocument(home, key, Buffer.from('{"disabled":[]}'));
+    return true;
+  }
   rmSync(target, { force: true });
   return true;
 }

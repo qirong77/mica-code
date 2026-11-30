@@ -6,16 +6,16 @@
 #
 #   scripts/verify-cloud-sync.sh [真实会话目录]
 #
-# 默认取 ~/.mica/sessions。结束时打印每条断言的结果，任一失败返回非零。
+# 默认使用生成的会话。结束时打印每条断言的结果，任一失败返回非零。
 set -uo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-SESSIONS_DIR="${1:-${HOME}/.mica/sessions}"
+SESSIONS_DIR="${1:-}"
 WORK="$(mktemp -d /tmp/mica-cloudsync.XXXXXX)"
 PORT="${MICA_SYNC_TEST_PORT:-8799}"
 BASE="http://127.0.0.1:${PORT}"
 PASSPHRASE="verify-passphrase-2026"
-SPACE="verify-$$"
+
 
 HOME_A="${WORK}/machine-a"
 HOME_B="${WORK}/machine-b"
@@ -41,20 +41,15 @@ bad() { FAIL=$((FAIL + 1)); printf '  \033[31m✗\033[0m %s\n' "$1"; }
 check() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
 head_line() { printf '\n\033[1m%s\033[0m\n' "$1"; }
 
-sync_home() {
-  local home="$1"
-  MICA_HOME="${home}" bun run "${REPO_ROOT}/scripts/verify-cloud-sync.ts" sync \
-    "{\"serverUrl\":\"${BASE}\",\"accessKey\":\"${PASSPHRASE}\",\"spaceId\":\"${SPACE}\",\"machineName\":\"$(basename "${home}")\"}" 2>&1
+verify_home() {
+  printf '%s' "${PASSPHRASE}" | MICA_HOME="$1" MICA_VERIFY_SERVER="${BASE}" bun run "${REPO_ROOT}/scripts/verify-cloud-sync.ts" "$2"
 }
 
-status_home() {
-  local home="$1"
-  MICA_HOME="${home}" bun run "${REPO_ROOT}/scripts/verify-cloud-sync.ts" status \
-    "{\"serverUrl\":\"${BASE}\",\"accessKey\":\"${PASSPHRASE}\",\"spaceId\":\"${SPACE}\"}" 2>&1
-}
+sync_home() { verify_home "$1" sync; }
 
 head_line "启动同步服务（${BASE}）"
 mkdir -p "${SERVER_DATA}" "${HOME_A}/sessions" "${HOME_B}/sessions"
+printf '%s' "${PASSPHRASE}" | MICA_SYNC_DATA="${SERVER_DATA}" "${REPO_ROOT}/apps/sync/scripts/set-password.sh" || exit 1
 MICA_SYNC_DATA="${SERVER_DATA}" MICA_SYNC_PORT="${PORT}" \
   bun run "${REPO_ROOT}/apps/sync/server/src/main.ts" >"${WORK}/server.log" 2>&1 &
 SERVER_PID=$!
@@ -72,6 +67,9 @@ if [[ -d "${SESSIONS_DIR}" ]]; then
     [[ -z "${file}" ]] && continue
     cp "${file}" "${HOME_A}/sessions/" 2>/dev/null && COPIED=$((COPIED + 1))
   done < <(find "${SESSIONS_DIR}" -maxdepth 1 -name '*.json' ! -name 'session-index.json' -size -400k -print 2>/dev/null | head -3)
+fi
+if [[ "${COPIED}" -eq 0 ]]; then
+  printf '%s\n' '{"id":"verify-small","title":"测试会话","turnState":"completed"}' > "${HOME_A}/sessions/verify-small.json"
 fi
 # 再补一份跨过客户端 Range 阈值的会话，确保大文件真的走完整链路。
 bun -e '
@@ -103,7 +101,9 @@ head_line "B 首次同步"
 OUT_B1="$(sync_home "${HOME_B}")"
 echo "${OUT_B1}" | tail -12 | sed 's/^/    /'
 DOWNLOADED="$(echo "${OUT_B1}" | bun -e 'let s="";for await (const c of Bun.stdin.stream())s+=new TextDecoder().decode(c);process.stdout.write(String(JSON.parse(s).report.downloaded))')"
-check "B 下载了同样的 ${UPLOADED} 份（实际 ${DOWNLOADED:-0}）" "[[ ${DOWNLOADED:-0} -eq ${UPLOADED:-0} ]]"
+# Both fresh runtimes may already have an identical generated config.json.
+EXPECTED_NEW=$(find "${HOME_A}/sessions" -maxdepth 1 -name '*.json' | wc -l | tr -d ' ')
+check "B 下载了新会话、图片和插件配置（实际 ${DOWNLOADED:-0}）" "[[ ${DOWNLOADED:-0} -ge $((EXPECTED_NEW + 2)) && ${DOWNLOADED:-0} -le ${UPLOADED} ]]"
 
 head_line "配置以最新的为准：两边再对齐一次"
 # B 启动时会生成自己的 config.json（时间更新），按「最新为准」它会赢并回传给 A；
@@ -125,7 +125,7 @@ ID_A="$(bun -e 'console.log(JSON.parse(require("node:fs").readFileSync(process.a
 ID_B="$(bun -e 'const fs=require("node:fs");try{console.log(JSON.parse(fs.readFileSync(process.argv[1],"utf8")).id)}catch{console.log("none")}' "${HOME_B}/machine.json")"
 check "B 也有自己的机器身份" "[[ -f '${HOME_B}/machine.json' ]]"
 check "两台机器的 id 不同（实际 ${ID_A:0:8} vs ${ID_B:0:8}）" "[[ '${ID_A}' != '${ID_B}' && '${ID_B}' != 'none' ]]"
-check "B 的同步状态记的是自己的机器 id" "MICA_HOME='${HOME_B}' bun run '${REPO_ROOT}/scripts/verify-cloud-sync.ts' status '{\"serverUrl\":\"${BASE}\",\"accessKey\":\"${PASSPHRASE}\",\"spaceId\":\"${SPACE}\"}' | grep -q '\"id\": \"${ID_B}\"'"
+check "B 的同步状态记的是自己的机器 id" "verify_home '${HOME_B}' status | grep -q '\"id\": \"${ID_B}\"'"
 check "服务端没有机器身份这份文档" "! ls '${SERVER_DATA}'/accounts/*/documents/*.json | xargs grep -l '\"key\": \"machine.json\"' 2>/dev/null | grep -q ."
 check "口令没被同步到别的机器" "! grep -rq '${PASSPHRASE}' '${HOME_B}' --include='*.json' 2>/dev/null"
 check "服务端落盘里没有明文 API key" "! grep -rq 'sk-verify-canary-value' '${SERVER_DATA}'"
@@ -184,8 +184,7 @@ check "第二轮 uploaded=0" "echo \"\${OUT_IDLE}\" | grep -q '\"uploaded\": 0'"
 check "第二轮 downloaded=0" "echo \"\${OUT_IDLE}\" | grep -q '\"downloaded\": 0'"
 
 head_line "服务端状态"
-curl -fsS "${BASE}/v1/status" -H "x-mica-sync-token: ${PASSPHRASE}" >/dev/null 2>&1
-STATUS="$(MICA_HOME="${HOME_A}" bun run "${REPO_ROOT}/scripts/verify-cloud-sync.ts" test "{\"serverUrl\":\"${BASE}\",\"accessKey\":\"${PASSPHRASE}\",\"spaceId\":\"${SPACE}\"}" 2>&1)"
+STATUS="$(verify_home "${HOME_A}" test 2>&1)"
 echo "${STATUS}" | tail -14 | sed 's/^/    /'
 check "测试连接成功" "echo \"\${STATUS}\" | grep -q '\"ok\": true'"
 

@@ -390,6 +390,7 @@ export type ConfigWebProviderTestInput = {
 export type ConfigWebProviderTest = ConfigWebPluginLlmTest;
 
 export type ConfigWebPlugin = {
+  documentationUrl?: string;
   id: string;
   name: string;
   version: string;

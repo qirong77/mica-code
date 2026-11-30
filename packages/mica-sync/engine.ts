@@ -1,7 +1,9 @@
 import { statSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
 import { openDocument, sealDocument, sha256Hex } from './crypto.js';
 import {
   classifyDocumentKey,
+  DEFAULT_MAX_DOCUMENT_BYTES,
   documentExists,
   readDocument,
   removeDocument,
@@ -28,6 +30,8 @@ export type SyncDeps = {
   machineName: string;
   platform?: string;
   maxDocumentBytes?: number;
+  /** Recheck the local connection before transfer or a write to this machine. */
+  checkActive?: () => void;
 };
 
 export type SyncOutcome = { state: SyncState; report: SyncReport };
@@ -37,7 +41,7 @@ function isNetworkFailure(error: unknown): boolean {
   if (error instanceof Error && error.name === 'AbortError') return true;
   const status = (error as SyncHttpError | undefined)?.status;
   if (typeof status === 'number') return false;
-  return error instanceof TypeError || error instanceof Error;
+  return error instanceof TypeError || (error instanceof Error && error.name === 'TimeoutError');
 }
 
 function isNewer(candidate: { updatedAt: string }, reference: { updatedAt: string }): boolean {
@@ -62,6 +66,7 @@ export async function syncOnce(deps: SyncDeps): Promise<SyncOutcome> {
     return { state, report };
   }
 
+  deps.checkActive?.();
   const { documents, skipped } = scanDocuments({
     home: deps.home,
     cache: state.documents,
@@ -101,6 +106,7 @@ async function pushChangedDocuments(
   for (const document of documents) {
     const known = state.documents[document.key];
     if (known?.hash === document.hash) continue;
+    deps.checkActive?.();
     const plaintext = readDocument(deps.home, document.key);
     const result = await deps.client.pushDocument({
       key: document.key,
@@ -124,6 +130,14 @@ async function pushChangedDocuments(
       continue;
     }
     const current = result.current;
+    deps.checkActive?.();
+    if (current && !current.deleted && current.hash === document.hash) {
+      state.documents[document.key] = {
+        hash: document.hash, version: current.version, updatedAt: current.updatedAt,
+        size: document.size, mtimeMs: document.mtimeMs,
+      };
+      continue;
+    }
     if (!current) {
       // 服务端说「你基于的版本不存在」：要么它被删了，要么本机状态被重置过。
       // 当作新建推一次，而不是卡在原地。
@@ -199,10 +213,12 @@ async function pushDeletions(
   report: SyncReport,
 ): Promise<void> {
   for (const [key, known] of Object.entries(state.documents)) {
+    if (!classifyDocumentKey(key)) continue;
     if (localByKey.has(key)) continue;
     // 只有确认文件真的不在了才当作删除：扫描会因为「正在跑」「读不了」「超限」
     // 把文件排除在外，把那些当成用户删除会误删另一台机器上的会话。
     if (documentExists(deps.home, key)) continue;
+    deps.checkActive?.();
     const result = await deps.client.deleteDocument({
       key,
       kind: 'config',
@@ -232,8 +248,10 @@ async function pullChanges(
   for (let page = 0; page < 100; page += 1) {
     const batch = await deps.client.listChanges(state.cursor);
     for (const entry of batch.entries) {
+      if (!classifyDocumentKey(entry.key)) continue;
+      deps.checkActive?.();
       const known = state.documents[entry.key];
-      if (entry.machineId === deps.machineId && known?.hash === entry.hash) continue;
+      if (!entry.deleted && known?.version === entry.version && known.hash === entry.hash) continue;
       if (entry.deleted) {
         if (known && localByKey.has(entry.key)) {
           const local = localByKey.get(entry.key)!;
@@ -256,6 +274,7 @@ async function pullChanges(
       }
       const record = await deps.client.getDocument(entry.key);
       if (!record || record.deleted) continue;
+      if (record.key !== entry.key) throw new Error('同步服务返回的文件与请求不符');
       const applied = await applyRemote(deps, state, record, report);
       if (applied) localByKey.set(entry.key, { hash: record.hash });
     }
@@ -271,6 +290,7 @@ async function applyRemote(
   record: SyncDocumentRecord,
   report: SyncReport,
 ): Promise<boolean> {
+  deps.checkActive?.();
   if (!record.sealed) {
     report.skipped += 1;
     return false;
@@ -280,12 +300,20 @@ async function applyRemote(
     report.skipped += 1;
     return false;
   }
-  const plaintext = openDocument(record.sealed, deps.encryptionKey, record.key);
-  if (sha256Hex(plaintext) !== record.hash) {
-    report.skipped += 1;
-    report.message = `校验和不一致：${record.key}`;
+  const maxBytes = deps.maxDocumentBytes ?? DEFAULT_MAX_DOCUMENT_BYTES;
+  if (record.size > maxBytes) {
+    report.skipped++;
     return false;
   }
+  let plaintext = openDocument(record.sealed, deps.encryptionKey, record.key);
+  // Stored data can contain the original bytes or a gzip member. A gzip attachment
+  // whose digest already matches is the original file and must stay compressed.
+  if (sha256Hex(plaintext) !== record.hash) {
+    if (plaintext[0] !== 0x1f || plaintext[1] !== 0x8b) throw new Error(`校验和不一致：${record.key}`);
+    plaintext = gunzipSync(plaintext, { maxOutputLength: maxBytes });
+    if (sha256Hex(plaintext) !== record.hash) throw new Error(`校验和不一致：${record.key}`);
+  }
+  if (plaintext.length !== record.size) throw new Error(`文档长度不一致：${record.key}`);
   // 别把远端的「已完成」盖到本机正在跑的会话上：那一轮的现场会被换掉。
   if (sessionIsRunning(deps.home, record.key)) {
     report.skipped += 1;

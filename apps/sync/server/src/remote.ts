@@ -7,9 +7,7 @@ import { randomBytes } from 'node:crypto';
  * 客户端加密过的字符串。服务端**不保存、也无法得到**会话内容，甚至不知道这次
  * 交互是聊天、跑命令还是别的什么——它只知道「这一帧要送到通道的另一头」。
  *
- * 设备登记也只有三件事：机器 id、名字、最后在线时间。授权目录、配对码、密钥、
- * 会话正文都不经过这里——目录列表由执行端在**配对后的加密通道**里发给控制端，
- * 所以这个进程被拿下也拿不到「这台电脑上有哪些项目」。
+ * 服务端记录设备标识、名称、平台与在线状态。目录和会话内容由两端通过加密帧交换。
  *
  * 与文件同步共用同一份账号隔离：账号来自请求头令牌派生出的 id，看不到就进不来。
  */
@@ -82,8 +80,9 @@ export function createRemoteRelay(options: RemoteRelayOptions = {}) {
   const maxFrameBytes = options.maxFrameBytes ?? 96 * 1024;
   const maxChannels = options.maxChannelsPerDevice ?? 24;
 
+  type RegisteredDevice = RemoteDevice & { registrationId?: string };
   /** accountId → deviceId → 设备。 */
-  const devices = new Map<string, Map<string, RemoteDevice>>();
+  const devices = new Map<string, Map<string, RegisteredDevice>>();
   /** accountId → channelId → 通道。 */
   const channels = new Map<string, Map<string, Channel>>();
 
@@ -119,7 +118,7 @@ export function createRemoteRelay(options: RemoteRelayOptions = {}) {
     waiters: Set<Waiter>;
   };
 
-  function deviceMap(accountId: string): Map<string, RemoteDevice> {
+  function deviceMap(accountId: string): Map<string, RegisteredDevice> {
     let map = devices.get(accountId);
     if (!map) {
       map = new Map();
@@ -141,7 +140,8 @@ export function createRemoteRelay(options: RemoteRelayOptions = {}) {
     return at - device.lastSeenAt <= deviceOfflineMs;
   }
 
-  function publicDevice(device: RemoteDevice): RemoteDevice & { online: boolean } {
+  function publicDevice(record: RegisteredDevice): RemoteDevice & { online: boolean } {
+    const { registrationId: _registrationId, ...device } = record;
     return { ...device, online: isOnline(device) };
   }
 
@@ -245,19 +245,27 @@ export function createRemoteRelay(options: RemoteRelayOptions = {}) {
   return {
     registerDevice(
       accountId: string,
-      input: { machineId: string; name: string; platform: string },
+      input: { machineId: string; name: string; platform: string; registrationId?: string },
     ): RemoteDevice & { online: boolean } {
       const machineId = String(input.machineId ?? '').trim();
       if (!machineId) throw badRequest('missing machineId');
       const id = machineId.slice(0, 128);
-      const record: RemoteDevice = {
+      const { registrationId } = input;
+      if (registrationId !== undefined && (!registrationId.trim() || registrationId.length > 128)) {
+        throw badRequest('invalid registrationId');
+      }
+      const map = deviceMap(accountId);
+      const previous = map.get(id);
+      if (previous?.registrationId && !registrationId) throw conflict('registrationId required for this device');
+      const record: RegisteredDevice = {
+        registrationId,
         deviceId: id,
         machineId: id,
         name: String(input.name ?? '').slice(0, 120) || id,
         platform: String(input.platform ?? '').slice(0, 40),
         lastSeenAt: now(),
       };
-      deviceMap(accountId).set(id, record);
+      map.set(id, record);
       return publicDevice(record);
     },
 
@@ -266,6 +274,20 @@ export function createRemoteRelay(options: RemoteRelayOptions = {}) {
       if (!device) return false;
       device.lastSeenAt = now();
       return true;
+    },
+
+    unregisterDevice(accountId: string, machineId: string, registrationId?: string): void {
+      const map = deviceMap(accountId);
+      // 旧进程的注销可能晚于新进程的登记。仅当前登记可移除它正在使用的通道。
+      if (map.get(machineId)?.registrationId !== registrationId) return;
+      map.delete(machineId);
+      const activeChannels = channelMap(accountId);
+      for (const [id, channel] of activeChannels) {
+        if (channel.deviceId === machineId || channel.controllerId === machineId) {
+          close(channel);
+          activeChannels.delete(id);
+        }
+      }
     },
 
     listDevices(accountId: string): Array<RemoteDevice & { online: boolean }> {
@@ -319,9 +341,7 @@ export function createRemoteRelay(options: RemoteRelayOptions = {}) {
     /**
      * 一台设备上现在有哪些通道。
      *
-     * 执行端不知道谁会来找自己——配对请求就是「某个控制端给这台设备开了一条通道」。
-     * 所以它得能枚举：没见过的控制端用待用配对码去试解，认出来的按已配对密钥读。
-     * **只给连线信息**，没有目录、没有密钥、没有正文。
+     * 执行端由此发现同账号控制端打开的通道，再从各通道读取加密请求。
      */
     listChannels(accountId: string, deviceId: string): RemoteChannelLink[] {
       const id = String(deviceId ?? '').trim().slice(0, 128);
@@ -434,10 +454,7 @@ export function createRemoteRelay(options: RemoteRelayOptions = {}) {
       for (const map of channels.values()) {
         for (const [id, channel] of map) {
           if (at - channel.lastActivity > channelTtlMs) {
-            for (const waiter of [...channel.waiters]) {
-              clearTimeout(waiter.timer);
-              waiter.cleanup();
-            }
+            close(channel);
             map.delete(id);
             removed += 1;
           }

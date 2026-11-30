@@ -9,9 +9,11 @@ import { readToolIconCatalog, toolIconCatalogPath } from '@packages/mica-tools/t
  * emoji 是工具自己的声明——内置工具在类里写 `icon`，插件在
  * `ctx.tools.register(tool, { icon })` 里给。那份注册表活在 app-server 进程，页面拿不到；
  * 而页面要画的还不只是正在进行的一轮：没有启动会话的历史消息里也有插件工具。所以装配过
- * 插件的宿主把注册表投影成这份文件，页面按名字查，查不到的才回落到默认齿轮。
+ * 插件的宿主把注册表投影成这份文件，页面按名字查；投影里没有的由渲染层按名字推断，
+ * 不会回落到齿轮。
  *
- * 页面里没有第二张表：抄一份进渲染层就会漂移，插件工具行永远显示默认图标。
+ * 页面里没有第二张名字→emoji 表：抄一份进渲染层就会漂移。没声明的工具按名字里的
+ * 语义词推断，具体规则只有一份（`packages/mica-common/toolIcons.ts`）。
  */
 
 /** 按 mtime + 大小缓存：页面每轮开始都会问一次，读盘只发生在文件真的变过之后。 */
@@ -24,7 +26,7 @@ function readIcons() {
     const info = statSync(path)
     key = `${path}:${info.mtimeMs}:${info.size}`
   } catch {
-    // 还没跑过装配插件的宿主（或用户刚清过 $MICA_HOME）：页面回落默认图标即可。
+    // 还没跑过装配插件的宿主（或用户刚清过 $MICA_HOME）：页面按名字推断即可。
     cached = { key: '', icons: {} }
     return cached.icons
   }

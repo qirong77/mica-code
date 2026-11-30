@@ -9,9 +9,9 @@
 
 `browser-cookie-sync` 通过随包 Chrome 扩展与本机口令服务自动双向同步 cookie，不读取 Chrome 数据库；安装说明与安全边界见 [Browser Cookie Sync](browser-cookie-sync/README.md)。
 
-[Cloud Sync](cloud-sync/README.md) 在多台电脑之间同步会话与配置：每台机器把改过的内容加密后推到自己的同步服务，再拉回别的机器写下的部分。服务端只保存密文，账号由口令派生；冲突只按「最新的为准」——`updatedAt` 新的那份赢并回传，时间相同取服务端以免两台机器反复互相覆盖。会话带 `originMachineId` 记录创建机器，跨机器写回时原样保留。
+[Cloud Sync](cloud-sync/README.md) 默认启用，填好服务地址和密码后用插件开关控制同步。它在多台电脑之间同步会话与配置：每台机器把改过的内容加密后推到自己的同步服务，再拉回别的机器写下的部分。服务端只保存密文，账号由口令派生；冲突只按「最新的为准」——`updatedAt` 新的那份赢并回传，时间相同取服务端以免两台机器反复互相覆盖。会话带 `originMachineId` 记录创建机器，跨机器写回时原样保留。
 
-聊天输入框的「设备」入口可打开已配对机器上的工作区。模型与工具由工作区所属机器的 app-server 执行，控制端可回答问题和恢复会话。[远程工作区](cloud-sync/README.md#远程工作区)
+Remote Workspace 由两台电脑在插件设置中连接同一服务器。聊天输入框的「设备」入口可打开对端共享的项目。模型、工具和 Git 由该机器运行，控制端可回答问题和恢复会话。[远程工作区](remote-workspace/README.md)
 
 [Long Reply Digest](reply-digest/README.md) 在成功回合结束后识别过长的 Agent 回复，先展示运行中摘要卡，再调用模型并原位更新简短摘要；失败或取消会停止运行态，各轮摘要分别保留，短回复不会额外调用模型。
 
@@ -39,6 +39,7 @@ plugins/<id>/
 | `id`              | 是   | 小写字母、数字、`.`、`_`、`-`；用户插件会在运行期加 `user.` 前缀，避免和内置插件撞名                                                                                       |
 | `name`            | 是   | 展示名                                                                                                                                                                     |
 | `version`         | 是   | `1.0.0` 形式                                                                                                                                                               |
+| `documentationUrl` | 否 | HTTPS 配置文档地址。插件详情页将它显示为可直接打开的链接。 |
 | `description`     | 否   | 配置页与详情里显示的一句话说明                                                                                                                                             |
 | `icon`            | 否   | 插件图标名（kebab-case），取值见 `packages/mica-config-ui/web/pluginIcons.tsx`；缺省用默认方块图标                                                                         |
 | `author`          | 否   | 作者                                                                                                                                                                       |
@@ -650,7 +651,7 @@ macOS 使用非激活式浮窗，唤出搜索时只接收键盘输入，不连�
 数据版本与现有插件数据 API 相同；`dataDirectory` 是宿主创建的本插件私有目录（0700）。
 后端可用 `background.register()` 声明周期任务（最小间隔 100ms，单任务不重叠，停用时中止），
 用 `health.report()/clear()` 按问题上报运行状态，用 `control(action, input?)` 调用原生窗口动作；
-原生控制的插件身份由宿主绑定，没有桌面外壳时仅该调用失败。清单 `background: true` 使后端在启用时立即初始化，
+原生控制的插件身份由宿主绑定，没有桌面外壳时仅该调用失败。无窗口插件声明 `desktop.background: true`，启用时加载 `launcher.js`。带窗口的启动器可以声明 `desktop.launcher.background: true` 在启用时初始化，
 普通启动器仍按需加载；`shortcutSetting: "设置键"` 让全局快捷键跟随本插件设置，修改即时撤旧注册新，
 空值或冲突显示为错误。插件前端通过 `api.launcher.request(action, input)` 调后端；
 `status()` 读取快捷键注册状态，`retry()` 重试注册，`openPath(path)` 让外壳新开一扇**编辑器窗口**
@@ -1294,4 +1295,4 @@ CDN 版本与 CSP，宿主不写具体插件分支。UI 仍复用宿主共享主
 
 插件工具通过 `ctx.tools.register()` 注册时，由 PluginManager 自动注入 `group: { key, label }`（插件 id 与清单名称），宿主传给工具 registry。会话能力与默认能力列表按插件归组，只提供整组开关；工具详情的开关同样作用于整组。
 
-工具行那个 emoji 在注册选项里声明：`ctx.tools.register(tool, { icon: '📅' })`（纯描述工具写 `icon` 字段）。终端与桌面共用这一处声明——桌面读的是注册表的投影 `$MICA_HOME/tool-icons.json`，所以插件声明的图标在历史消息里也一样。不声明就是默认齿轮，界面上跟别的工具分不出来；同一族的工具可以共用一个图标（如 `background_tasks_*` 全是 📋）。
+工具行那个 emoji 在注册选项里声明：`ctx.tools.register(tool, { icon: '📅' })`（纯描述工具写 `icon` 字段）。终端与桌面共用这一处声明——桌面读的是注册表的投影 `$MICA_HOME/tool-icons.json`，所以插件声明的图标在历史消息里也一样。没声明时界面按工具名的语义词推断（`list*` → 📂、`ssh*` → 🖥️、`read*` → 📖），认不出来才用 🧩；**不会显示齿轮**。同一族的工具可以共用一个图标（如 `subagent_*` 全是 🤖），但新增工具时仍应主动声明。

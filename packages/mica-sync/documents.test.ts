@@ -6,6 +6,7 @@ import {
   classifyDocumentKey,
   documentExists,
   readDocument,
+  removeDocument,
   resolveDocumentPath,
   scanDocuments,
   writeDocument,
@@ -47,6 +48,7 @@ describe('可同步路径白名单', () => {
       'sessions/session-index.json',
       'sessions/index.json',
       'plugin-settings/cloud-sync.json',
+      'plugin-settings/remote-workspace.json',
       'plugin-data/ssh/secrets.json',
       'plugin-health/commit.json',
       'file-history/a.json',
@@ -135,6 +137,17 @@ describe('扫描本地可同步文件', () => {
 });
 
 describe('读写落盘', () => {
+  it('每台电脑保留两个网络插件的开关，其它插件的启停照常同步', () => {
+    const home = makeHome();
+    const key = 'plugins-state.json';
+    put(home, key, JSON.stringify({ disabled: ['remote-workspace', 'todo'] }));
+    expect(JSON.parse(readDocument(home, key).toString()).disabled).toEqual(['todo']);
+    expect(scanDocuments({ home }).documents.find((doc) => doc.key === key)?.size).toBe(readDocument(home, key).length);
+    writeDocument(home, key, Buffer.from('{"disabled":["cloud-sync","ask"]}'));
+    expect(JSON.parse(readFileSync(join(home, key), 'utf8')).disabled).toEqual(['ask', 'remote-workspace']);
+    removeDocument(home, key);
+    expect(JSON.parse(readFileSync(join(home, key), 'utf8')).disabled).toEqual(['remote-workspace']);
+  });
   it('写入是原子的，且不留下临时文件', () => {
     const home = makeHome();
     writeDocument(home, 'sessions/a.json', Buffer.from('{"id":"a"}'));

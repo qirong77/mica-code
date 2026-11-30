@@ -67,6 +67,8 @@ export type PluginManifest = {
    */
   icon: string;
   author?: string;
+  /** HTTPS guide linked directly from the plugin's settings. */
+  documentationUrl?: string;
   /** 入口文件，相对插件目录。 */
   main: string;
   /** 随包独立 MCP 模块 mcp.ts，挂载到应用现有端口的 /plugin/<id>/mcp。 */
@@ -130,6 +132,8 @@ export type PluginManifest = {
   desktopClientData: boolean;
   /** 独立桌面浮窗（清单 `desktop.launcher`），只有随包插件可提供模块。 */
   desktopLauncher: PluginDesktopLauncher | null;
+  /** Start the bundled launcher.js backend without creating a launcher window. */
+  desktopBackground?: boolean;
   /**
    * 页面要展示的运行状态字段（清单 `status`）。
    *
@@ -265,6 +269,16 @@ export function parsePluginManifest(input: unknown): PluginManifestParseResult {
 
   const description = readString(input.description)?.trim() ?? '';
   const author = readString(input.author)?.trim() || undefined;
+  let documentationUrl: string | undefined;
+  if (input.documentationUrl !== undefined) {
+    try {
+      const url = new URL(String(input.documentationUrl));
+      if (url.protocol !== 'https:' || url.username || url.password) throw new Error();
+      documentationUrl = url.href;
+    } catch {
+      return { ok: false, error: 'documentationUrl 必须是 HTTPS 文档地址' };
+    }
+  }
 
   const icon = readString(input.icon)?.trim() ?? '';
   if (icon && !PLUGIN_ICON_PATTERN.test(icon)) {
@@ -362,6 +376,7 @@ export function parsePluginManifest(input: unknown): PluginManifestParseResult {
       description,
       icon,
       author,
+      ...(documentationUrl ? { documentationUrl } : {}),
       main,
       mcp: input.mcp === true,
       ...(mcpRoles.value.length > 0 ? { mcpRoles: mcpRoles.value } : {}),
@@ -381,6 +396,7 @@ export function parsePluginManifest(input: unknown): PluginManifestParseResult {
       desktopComposer: desktop.value.composer,
       desktopClientData: desktop.value.clientData,
       desktopLauncher: desktop.value.launcher,
+      ...(desktop.value.background ? { desktopBackground: true } : {}),
       status: status.value,
       actions: actions.value,
       desktopPanel: desktop.value.panel,
@@ -507,6 +523,7 @@ function readDesktop(
         page: PluginDesktopPage | null;
         composer: boolean;
         clientData: boolean;
+        background?: boolean;
         launcher: PluginDesktopLauncher | null;
         panel: PluginDesktopPanel | null;
         sessionMenu: PluginSessionMenuItem[];
@@ -529,6 +546,9 @@ function readDesktop(
     };
   }
   if (!isRecord(input)) return { ok: false, error: 'desktop 必须是对象' };
+  if (input.background !== undefined && typeof input.background !== 'boolean') {
+    return { ok: false, error: 'desktop.background 必须是布尔值' };
+  }
 
   if (input.composer !== undefined && typeof input.composer !== 'boolean') {
     return { ok: false, error: 'desktop.composer 必须是布尔值' };
@@ -569,6 +589,7 @@ function readDesktop(
         page: page.value,
         composer,
         clientData,
+        background: input.background === true,
         launcher: launcher.value,
         panel: panel.value,
         sessionMenu: sessionMenu.value,
@@ -600,6 +621,7 @@ function readDesktop(
       page: page.value,
       composer,
       clientData,
+      background: input.background === true,
       launcher: launcher.value,
       panel: panel.value,
       sessionMenu: sessionMenu.value,

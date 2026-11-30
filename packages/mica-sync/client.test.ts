@@ -59,7 +59,7 @@ describe('sync client 读取', () => {
       throw new Error(`unexpected ${url}`);
     }) as unknown as typeof fetch;
 
-    const client = createSyncClient({ serverUrl: 'http://sync.test', token: 't', fetchImpl });
+    const client = createSyncClient({ serverUrl: 'https://sync.test', token: 't', fetchImpl });
     const record = await client.getDocument(KEY);
 
     expect(record).not.toBeNull();
@@ -76,7 +76,7 @@ describe('sync client 读取', () => {
       return jsonResponse({ error: 'not found' }, 404);
     }) as unknown as typeof fetch;
 
-    const client = createSyncClient({ serverUrl: 'http://sync.test', token: 't', fetchImpl });
+    const client = createSyncClient({ serverUrl: 'https://sync.test', token: 't', fetchImpl });
     expect(await client.getDocument('sessions/missing.json')).toBeNull();
   });
 
@@ -99,7 +99,7 @@ describe('sync client 读取', () => {
       });
     }) as unknown as typeof fetch;
 
-    const client = createSyncClient({ serverUrl: 'http://sync.test', token: 't', fetchImpl });
+    const client = createSyncClient({ serverUrl: 'https://sync.test', token: 't', fetchImpl });
     const record = await client.getDocument('config.json');
 
     expect(record?.sealed?.ciphertext).toBe('AAAA');

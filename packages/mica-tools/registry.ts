@@ -58,7 +58,7 @@ export type ToolCatalogEntry = {
   parameters: ToolParameterEntry[];
   /** 所属插件；内核工具可按工具族分组，`null` 表示独立工具。 */
   group: ToolGroupEntry | null;
-  /** 工具行左侧的 emoji；没声明的工具是 `DEFAULT_TOOL_ICON`。 */
+  /** 工具行左侧的 emoji；没声明的工具按名字推断（见 `toolIcon()`），不会是齿轮。 */
   icon: string;
 };
 
@@ -189,6 +189,9 @@ export function registerRuntimeTool(
   const registered = toMicaTool(tool);
   // 图标只在这里落一次：注册选项优先于工具自己写的声明（插件可以覆盖内置工具的 emoji）。
   if (options.icon) registered.icon = options.icon;
+  // 没声明（或声明成已退役的齿轮）时按名字推断：注册完的工具实例一定有可显示的图标，
+  // 目录投影与界面不用再各自处理一次空值。
+  registered.icon = toolIcon(registered.name, () => registered.icon);
   runtimeTools = [...runtimeTools.filter((entry) => entry !== registered), registered];
   runtimeToolOptions.set(registered, options);
   scheduleIconCatalogSync();
@@ -217,7 +220,7 @@ export function setRuntimeToolFallback(enabled: boolean): void {
 }
 
 /**
- * 工具行图标：工具自己声明的那一个（见 `MicaTool.icon`），没声明就是默认齿轮。
+ * 工具行图标：工具自己声明的那一个（见 `MicaTool.icon`），没声明时按名字推断。
  *
  * 终端（`mica-ui`）直接读这里；桌面渲染层读同一份数据的投影（`publishToolIcons()`）。
  */
@@ -226,17 +229,17 @@ export function getToolIcon(name: string): string {
 }
 
 /**
- * 当前注册表里所有**声明了 emoji** 的工具：{ 工具名: emoji }。
+ * 当前注册表里所有**非 MCP 工具**的图标：{ 工具名: emoji }。
  *
- * 排除 MCP 工具：它们的图标由 `mcp__` 前缀决定（一个插头），不需要逐条投影，否则每接
- * 一个 server 就往文件里塞几十行会变的键。
+ * 没声明图标的工具也写进来（按名字推断），这样桌面画历史消息时不依赖「当前进程里正好
+ * 注册过这个工具」。排除 MCP 工具：它们的图标由 `mcp__` 前缀决定（一个插头），不需要
+ * 逐条投影，否则每接一个 server 就往文件里塞几十行会变的键。
  */
 export function getToolIcons(): ToolIconCatalog {
   const icons: ToolIconCatalog = {};
   for (const tool of getAllToolsForPrompt()) {
     if (tool.source === 'mcp' || tool.name.startsWith('mcp__')) continue;
-    const icon = (tool.icon ?? '').trim();
-    if (icon) icons[tool.name] = icon;
+    icons[tool.name] = toolIcon(tool.name, () => tool.icon);
   }
   return icons;
 }

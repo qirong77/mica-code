@@ -45,9 +45,9 @@ export const micaTools = {
   getCatalog: getToolCatalog,
   /** 按名称查询实际注册工具的来源，不包含静态目录兜底。 */
   getRegisteredSource: getRegisteredToolSource,
-  /** 工具行左侧的 emoji：工具自己声明的（`MicaTool.icon`），缺省为默认齿轮。 */
+  /** 工具行左侧的 emoji：工具自己声明的（`MicaTool.icon`），没声明时按名字推断。 */
   getIcon: getToolIcon,
-  /** 当前注册表里声明过 emoji 的工具：{ 工具名: emoji }。 */
+  /** 当前注册表里所有非 MCP 工具的图标：{ 工具名: emoji }（没声明的按名字推断）。 */
   getIcons: getToolIcons,
   /** 把图标写成 `$MICA_HOME/tool-icons.json` 投影（桌面渲染层读它）。 */
   publishIcons: publishToolIcons,

@@ -9,7 +9,7 @@ const HARD_FORCE_AFTER_MS = 30_000;
 const ALLOWED_SIGNALS = new Set<NodeJS.Signals>(['SIGTERM', 'SIGKILL', 'SIGINT']);
 
 export class ToolKillTask extends MicaTool {
-  icon = '📋';
+  icon = '🛑';
 
   constructor() {
     super('background_tasks_kill', [

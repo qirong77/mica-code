@@ -1,11 +1,12 @@
 #!/usr/bin/env bun
 
 import { resolve } from 'node:path';
+import { readFileSync } from 'node:fs';
 import startConfigWebWorker from './app/configWebWorker.js';
 import setupProcessDiagnostics from '@packages/mica-builtin-commands/startup/process-diagnostics.js';
 import { applyConfigDefaultsToFile } from '@packages/mica-builtin-commands/startup/validate-config.js';
 import { VERSION_LABEL, resolveMicaHomePath } from '@packages/mica-config/brand.js';
-import { CLI_USAGE, parseCliArgs } from './cli/args.js';
+import { CLI_USAGE, parseCliArgs, parsePluginActionValues } from './cli/args.js';
 import { VERSION } from './buildMeta.js';
 
 if (await startConfigWebWorker()) {
@@ -184,7 +185,7 @@ if (invocation.mode === 'plugin-action') {
       pluginId: invocation.pluginId,
       action: invocation.action,
       cwd: invocation.cwd,
-      values: invocation.values
+      values: invocation.valuesFromStdin ? parsePluginActionValues(readFileSync(0, 'utf8')) : invocation.values,
     });
     process.stdout.write(`${JSON.stringify(result)}\n`);
     if (!result.ok) exitCode = 1;

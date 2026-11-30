@@ -6,14 +6,14 @@ import { createElement } from '../../../../../node_modules/react/index.js'
 import { renderToStaticMarkup } from '../../../../../node_modules/react-dom/server.node.js'
 const { createPluginHostApi } = await import('./plugin-host.js')
 const { PluginPage } = await import('./PluginPage.jsx')
-const { Page, Composer, Launcher, RemoteActionMenu } = await import('../../../../../plugins/cloud-sync/desktop.jsx')
-const { remoteActionItems, remoteActionTarget } = await import('../../../../../plugins/cloud-sync/remote-workspace.js')
+const { Page, Composer, Launcher, RemoteActionMenu } = await import('../../../../../plugins/remote-workspace/desktop.jsx')
+const { remoteActionItems, remoteActionTarget } = await import('../../../../../plugins/remote-workspace/remote-workspace.js')
 
 /**
  * 远程工作区在渲染层这一侧的三件事：
  * 1. 宿主给的那条通用能力——`api.openPage({ search })` 按 id 打开插件自己的整页；
  *    `api.page.pin()` 把那个页面的真地址钉在当前窗口上（刷新留在原处）。
- * 2. 那两屏画出来是什么：选择面（设备 / 目录 / 最近对话 / 配对 / 授权）与对话面。
+ * 2. 那两屏画出来是什么：选择面（设备 / 目录 / 最近对话）与对话面。
  * 3. 边界：远程界面**不许**挂本机对话、不许碰本机会话 / 终端 / 模型，也不许把执行端
  *    的路径变成这台机器上的「打开文件」动作。这几条靠读源码断言，不靠自觉。
  */
@@ -36,7 +36,7 @@ afterEach(() => {
 const pageApi = (search, ui = { AskDock: () => null }) => ({
   pluginId: 'remote-sample',
   launcher: {
-    request: async () => ({ devices: [], paired: [], recent: [], serving: { workspaces: [], peers: [] } })
+    request: async () => ({ devices: [], recent: [] })
   },
   ui,
   page: { search: () => search, setSearch: () => {} }
@@ -90,23 +90,12 @@ describe('把整页钉在窗口地址上', () => {
 })
 
 describe('选择面', () => {
-  test('画的是设备 / 目录 / 配对 / 授权，而不是一份状态仪表盘', () => {
-    const html = renderToStaticMarkup(createElement(Page, { api: pageApi({ view: 'remote' }) }))
-    expect(html).toContain('远程工作区')
-    expect(html).toContain('可用的电脑')
-    expect(html).toContain('配对码')
-    expect(html).toContain('这台电脑（执行端）')
-    expect(html).toContain('切回本机')
-    // 没有设备时给出的是「怎么让它出现」，不是一句冷冰冰的「暂无数据」
-    expect(html).toContain('允许被远程操作的目录')
-  })
-
-  test('默认视图仍是同步状态页，没配置时说的是「先去填口令」', () => {
-    const html = renderToStaticMarkup(createElement(Page, { api: pageApi({}) }))
-    expect(html).toContain('Cloud Sync')
-    expect(html).toContain('立即同步')
-    // 远程那一块要等同步配好才有意义（它靠同一条通道），所以未配置时不画入口
-    expect(html).not.toContain('打开远程工作区')
+  test('工作区直接显示设备选择，连接设置从插件面板进入', () => {
+    for (const search of [{}, { view: 'remote' }]) {
+      const html = renderToStaticMarkup(createElement(Page, { api: pageApi(search) }))
+      for (const text of ['远程工作区', '可用的电脑', '工作区设置', '切回本机']) expect(html).toContain(text)
+      for (const text of ['配对码', '同步口令', '立即同步']) expect(html).not.toContain(text)
+    }
   })
 })
 
@@ -154,7 +143,7 @@ describe('浮窗入口', () => {
     const html = renderToStaticMarkup(
       createElement(Launcher, {
         api: {
-          launcher: { request: async () => ({ devices: [], paired: [], recent: [] }), close: async () => {} },
+          launcher: { request: async () => ({ devices: [], recent: [] }), close: async () => {} },
           ui: { AskDock: () => null }
         }
       })
@@ -256,7 +245,7 @@ describe('输入框入口', () => {
 })
 
 describe('界面边界', () => {
-  const source = readFileSync(new URL('../../../../../plugins/cloud-sync/desktop.jsx', import.meta.url), 'utf8')
+  const source = readFileSync(new URL('../../../../../plugins/remote-workspace/desktop.jsx', import.meta.url), 'utf8')
 
   test('只走启动器的 remote* 通道，不挂本机对话与发送', () => {
     for (const action of [
@@ -267,9 +256,6 @@ describe('界面边界', () => {
       "'remoteAbort'",
       "'remoteAnswer'",
       "'remoteAskActivity'",
-      "'remotePair'",
-      "'remotePairCode'",
-      "'remoteRevoke'",
     ]) {
       expect(source).toContain(action)
     }

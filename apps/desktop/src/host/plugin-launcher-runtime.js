@@ -265,7 +265,7 @@ export function createPluginLauncherRuntime({
     }
     const started = []
     for (const manifest of manifests) {
-      if (!manifest.desktopLauncher || disabled.has(manifest.id)) continue
+      if ((!manifest.desktopLauncher && !manifest.desktopBackground) || disabled.has(manifest.id)) continue
       let entry = entries.get(manifest.id)
       if (!entry) {
         entry = createEntry(manifest)
@@ -273,7 +273,7 @@ export function createPluginLauncherRuntime({
       }
       // A request may have registered this entry first (`reconcile()` without
       // `eager`); the state sync still has to start its backend.
-      if (eager && manifest.desktopLauncher.background && !entry.handler && !entry.loading) {
+      if (eager && (manifest.desktopBackground || manifest.desktopLauncher?.background) && !entry.handler && !entry.loading) {
         started.push(
           initialize(entry).catch((error) => {
             // Disposal during startup is not a plugin failure worth a log line.
@@ -292,13 +292,13 @@ export function createPluginLauncherRuntime({
 
   function manifestOf(pluginId) {
     if (closed) throw new Error('桌面启动器运行时已关闭')
-    const manifest = manifests.find((item) => item.id === pluginId && item.desktopLauncher)
+    const manifest = manifests.find((item) => item.id === pluginId && (item.desktopLauncher || item.desktopBackground))
     if (!manifest || readDisabled().has(pluginId)) throw new Error(ENTRY_GONE)
     return manifest
   }
 
   async function request(pluginId, action, input, options = requestContext.getStore() ?? {}) {
-    const manifest = manifests.find((item) => item.id === pluginId && item.desktopLauncher)
+    const manifest = manifests.find((item) => item.id === pluginId && (item.desktopLauncher || item.desktopBackground))
     const plugin = manifest?.id ?? 'unknown'
     return observePluginOperation(
       {

@@ -1,10 +1,11 @@
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { gzipSync } from 'node:zlib';
 import { join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createSyncServer } from '../../apps/sync/server/src/server.js';
 import { createSyncClient } from './client.js';
-import { deriveSpaceKeys } from './crypto.js';
+import { deriveSpaceKeys, sealDocument, sha256Hex } from './crypto.js';
 import { syncOnce, type SyncDeps } from './engine.js';
 import { emptyState, type SyncState } from './types.js';
 
@@ -23,8 +24,9 @@ let close: () => Promise<void>;
 let serverUrl: string;
 const homes: string[] = [];
 
-beforeAll(async () => {
+beforeEach(async () => {
   serverRoot = mkdtempSync(join(tmpdir(), 'mica-sync-server-'));
+  writeFileSync(join(serverRoot, 'authorized-accounts'), deriveSpaceKeys(PASSPHRASE, 'default').accountId);
   const { server } = createSyncServer({ dataDirectory: serverRoot });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const address = server.address();
@@ -33,7 +35,7 @@ beforeAll(async () => {
   close = () => new Promise<void>((resolve) => server.close(() => resolve()));
 });
 
-afterAll(async () => {
+afterEach(async () => {
   await close?.();
   rmSync(serverRoot, { recursive: true, force: true });
   for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true });
@@ -56,14 +58,10 @@ function read(home: string, key: string): string {
   return readFileSync(join(home, key), 'utf8');
 }
 
-/**
- * 每条用例用一个独立空间名：空间名是派生账号的盐，用例之间就不会互相看见对方的
- * 变更，也不必靠「测试顺序」来保证隔离。
- */
-function makeRunner(home: string, machineId: string, space: string) {
-  const keys = deriveSpaceKeys(PASSPHRASE, space);
+function makeRunner(home: string, machineId: string, passphrase = PASSPHRASE) {
+  const keys = deriveSpaceKeys(passphrase, 'default');
   const client = createSyncClient({ serverUrl, token: keys.token });
-  let state: SyncState = emptyState({ machineId, serverUrl, spaceId: space });
+  let state: SyncState = emptyState({ machineId, serverUrl, spaceId: 'default' });
   return {
     get state() {
       return state;
@@ -96,12 +94,12 @@ describe('两台机器之间的同步', () => {
     put(a, 'remote-access.json', JSON.stringify({ token: 'local-gate' }));
     put(a, 'plugin-settings/cloud-sync.json', JSON.stringify({ accessKey: PASSPHRASE }));
 
-    const runnerA = makeRunner(a, MACHINE_A, 'space-a1');
+    const runnerA = makeRunner(a, MACHINE_A);
     const reportA = await runnerA.sync();
     expect(reportA.outcome).toBe('ok');
     expect(reportA.uploaded).toBe(3);
 
-    const runnerB = makeRunner(b, MACHINE_B, 'space-a1');
+    const runnerB = makeRunner(b, MACHINE_B);
     const reportB = await runnerB.sync();
     expect(reportB.downloaded).toBe(3);
 
@@ -118,7 +116,7 @@ describe('两台机器之间的同步', () => {
     const a = makeHome('a2');
     put(a, 'config.json', JSON.stringify({ apiKey: 'sk-plaintext-canary' }));
     put(a, 'sessions/secret.json', JSON.stringify({ id: 'secret', title: '绝密会话标题' }));
-    await makeRunner(a, MACHINE_A, 'space-a2').sync();
+    await makeRunner(a, MACHINE_A).sync();
 
     const spills = findFiles(serverRoot).map((file) => readFileSync(file, 'utf8'));
     expect(spills.some((text) => text.includes('sk-plaintext-canary'))).toBe(false);
@@ -127,11 +125,27 @@ describe('两台机器之间的同步', () => {
     expect(spills.some((text) => text.includes('config.json'))).toBe(true);
   });
 
+  it('拉回已有的压缩密文，同时保留本来就是 gzip 的附件字节', async () => {
+    const keys = deriveSpaceKeys(PASSPHRASE, 'default');
+    const client = createSyncClient({ serverUrl, token: keys.token });
+    const content = Buffer.from('{"title":"保留现有会话"}');
+    const packed = gzipSync(content);
+    const home = makeHome('compressed');
+    for (const [key, plaintext] of [['sessions/old.json', content], ['images/archive.gz', packed]] as const) {
+      expect(await client.pushDocument({ key, kind: key.startsWith('sessions/') ? 'session' : 'asset',
+        size: plaintext.length, hash: sha256Hex(plaintext), machineId: MACHINE_A, updatedAt: new Date().toISOString(),
+        baseVersion: 0, sealed: sealDocument(packed, keys.encryptionKey, key) })).toMatchObject({ ok: true });
+    }
+    expect(await makeRunner(home, MACHINE_B).sync()).toMatchObject({ outcome: 'ok', downloaded: 2 });
+    expect(readFileSync(join(home, 'sessions/old.json'))).toEqual(content);
+    expect(readFileSync(join(home, 'images/archive.gz'))).toEqual(packed);
+  });
+
   it('B 的新会话回到 A（双向）', async () => {
     const a = makeHome('a3');
     const b = makeHome('b3');
-    const runnerA = makeRunner(a, MACHINE_A, 'space-a3');
-    const runnerB = makeRunner(b, MACHINE_B, 'space-a3');
+    const runnerA = makeRunner(a, MACHINE_A);
+    const runnerB = makeRunner(b, MACHINE_B);
     await runnerA.sync();
 
     put(b, 'sessions/beta.json', JSON.stringify({ id: 'beta', turnState: 'completed', title: '来自 B' }));
@@ -144,8 +158,8 @@ describe('两台机器之间的同步', () => {
   it('同一账号里多份文档各自更新都会被拉到（游标不能复用文档版本）', async () => {
     const a = makeHome('a3b');
     const b = makeHome('b3b');
-    const runnerA = makeRunner(a, MACHINE_A, 'space-a3b');
-    const runnerB = makeRunner(b, MACHINE_B, 'space-a3b');
+    const runnerA = makeRunner(a, MACHINE_A);
+    const runnerB = makeRunner(b, MACHINE_B);
     put(a, 'sessions/one.json', '{"id":"one"}');
     put(a, 'sessions/two.json', '{"id":"two"}');
     await runnerA.sync();
@@ -167,7 +181,7 @@ describe('两台机器之间的同步', () => {
   it('已经同步过的内容不会重复上传（哈希未变）', async () => {
     const a = makeHome('a4');
     put(a, 'sessions/stable.json', '{"id":"stable"}');
-    const runner = makeRunner(a, MACHINE_A, 'space-a4');
+    const runner = makeRunner(a, MACHINE_A);
     expect((await runner.sync()).uploaded).toBe(1);
     const second = await runner.sync();
     expect(second.uploaded).toBe(0);
@@ -179,8 +193,8 @@ describe('两台机器之间的同步', () => {
     const a = makeHome('a5');
     const b = makeHome('b5');
     put(a, 'sessions/gone.json', '{"id":"gone"}');
-    const runnerA = makeRunner(a, MACHINE_A, 'space-a5');
-    const runnerB = makeRunner(b, MACHINE_B, 'space-a5');
+    const runnerA = makeRunner(a, MACHINE_A);
+    const runnerB = makeRunner(b, MACHINE_B);
     await runnerA.sync();
     await runnerB.sync();
     expect(read(b, 'sessions/gone.json')).toContain('gone');
@@ -203,8 +217,8 @@ describe('两台机器之间的同步', () => {
     const b = makeHome('b6');
     const base = Date.parse('2026-01-01T00:00:00.000Z');
     put(a, 'config.json', '{"v":"base"}', base);
-    const runnerA = makeRunner(a, MACHINE_A, 'space-a6');
-    const runnerB = makeRunner(b, MACHINE_B, 'space-a6');
+    const runnerA = makeRunner(a, MACHINE_A);
+    const runnerB = makeRunner(b, MACHINE_B);
     await runnerA.sync();
     await runnerB.sync();
 
@@ -227,7 +241,7 @@ describe('两台机器之间的同步', () => {
     const a = makeHome('a7');
     const b = makeHome('b7');
     put(a, 'sessions/live.json', '{"id":"live","turnState":"running"}');
-    const runnerA = makeRunner(a, MACHINE_A, 'space-a7');
+    const runnerA = makeRunner(a, MACHINE_A);
     const first = await runnerA.sync();
     expect(first.uploaded).toBe(0);
     expect(first.skipped).toBe(1);
@@ -236,7 +250,7 @@ describe('两台机器之间的同步', () => {
     const second = await runnerA.sync();
     expect(second.uploaded).toBe(1);
 
-    const runnerB = makeRunner(b, MACHINE_B, 'space-a7');
+    const runnerB = makeRunner(b, MACHINE_B);
     await runnerB.sync();
     expect(read(b, 'sessions/live.json')).toContain('completed');
   });
@@ -245,8 +259,8 @@ describe('两台机器之间的同步', () => {
     const a = makeHome('a8');
     const b = makeHome('b8');
     put(a, 'sessions/origin.json', JSON.stringify({ id: 'origin', originMachineId: MACHINE_A }));
-    const runnerA = makeRunner(a, MACHINE_A, 'space-a8');
-    const runnerB = makeRunner(b, MACHINE_B, 'space-a8');
+    const runnerA = makeRunner(a, MACHINE_A);
+    const runnerB = makeRunner(b, MACHINE_B);
     await runnerA.sync();
     await runnerB.sync();
     expect(JSON.parse(read(b, 'sessions/origin.json')).originMachineId).toBe(MACHINE_A);
@@ -255,7 +269,7 @@ describe('两台机器之间的同步', () => {
   it('连不上服务端时报告 offline，而不是抛异常或丢状态', async () => {
     const a = makeHome('a9');
     put(a, 'sessions/offline.json', '{"id":"offline"}');
-    const runner = makeRunner(a, MACHINE_A, 'space-a9');
+    const runner = makeRunner(a, MACHINE_A);
     const report = await runner.sync({ client: createSyncClient({ serverUrl: 'http://127.0.0.1:1', token: 'x' }) });
     expect(report.outcome).toBe('offline');
     // 本地文件不动，游标也不前进。
@@ -266,13 +280,17 @@ describe('两台机器之间的同步', () => {
   it('口令不对时被拒绝，且不会写入任何东西', async () => {
     const a = makeHome('a10');
     put(a, 'sessions/nope.json', '{"id":"nope"}');
-    const runner = makeRunner(a, MACHINE_A, 'space-a10');
-    // 同一个服务端，但换一个从不同口令派生的账号：它有自己的空间，看不到别人的数据。
+    const runner = makeRunner(a, MACHINE_A);
     const report = await runner.sync();
     expect(report.outcome).toBe('ok');
     const other = makeHome('other10');
-    const otherRunner = makeRunner(other, MACHINE_B, 'space-a10-different');
-    await otherRunner.sync();
+    const otherRunner = makeRunner(other, MACHINE_B, 'incorrect-password');
+    put(other, 'sessions/private.json', '{}');
+    const denied = await otherRunner.sync();
+    expect(denied.outcome).toBe('error');
+    expect(denied.uploaded).toBe(0);
+    expect(otherRunner.state.cursor).toBe(0);
+    expect(readdirSync(join(serverRoot, 'accounts'))).toEqual([deriveSpaceKeys(PASSPHRASE, 'default').accountId]);
     expect(() => read(other, 'sessions/nope.json')).toThrow();
   });
 
@@ -285,8 +303,8 @@ describe('两台机器之间的同步', () => {
     });
     expect(big.length).toBeGreaterThan(1_000_000);
     put(a, 'sessions/big.json', big);
-    const runnerA = makeRunner(a, MACHINE_A, 'space-a11');
-    const runnerB = makeRunner(b, MACHINE_B, 'space-a11');
+    const runnerA = makeRunner(a, MACHINE_A);
+    const runnerB = makeRunner(b, MACHINE_B);
     expect((await runnerA.sync()).uploaded).toBe(1);
     expect((await runnerB.sync()).downloaded).toBe(1);
     expect(read(b, 'sessions/big.json')).toBe(big);
@@ -298,8 +316,8 @@ describe('两台机器之间的同步', () => {
     const b = makeHome('b12');
     put(a, 'images/image-abc.png', 'fake-png-bytes');
     put(a, 'sessions/with-image.json', JSON.stringify({ id: 'with-image', snapshot: { text: '![x](images/image-abc.png)' } }));
-    const runnerA = makeRunner(a, MACHINE_A, 'space-a12');
-    const runnerB = makeRunner(b, MACHINE_B, 'space-a12');
+    const runnerA = makeRunner(a, MACHINE_A);
+    const runnerB = makeRunner(b, MACHINE_B);
     await runnerA.sync();
     await runnerB.sync();
     expect(read(b, 'images/image-abc.png')).toBe('fake-png-bytes');
@@ -310,13 +328,13 @@ describe('两台机器之间的同步', () => {
     const b = makeHome('b14');
     const base = Date.parse('2026-01-01T00:00:00.000Z');
     put(a, 'config.json', '{"providers":[{"id":"old"}]}', base);
-    const runnerA = makeRunner(a, MACHINE_A, 'space-a14');
+    const runnerA = makeRunner(a, MACHINE_A);
     await runnerA.sync();
 
     // B 是后写的那台：它的配置更新，按「以最新的为准」应当赢，并回传给 A。
     put(b, 'config.json', '{"providers":[{"id":"newest"}]}', base + 60_000);
     put(b, 'sessions/only-on-b.json', '{"id":"only-on-b"}');
-    const runnerB = makeRunner(b, MACHINE_B, 'space-a14');
+    const runnerB = makeRunner(b, MACHINE_B);
     await runnerB.sync();
 
     expect(read(b, 'config.json')).toBe('{"providers":[{"id":"newest"}]}');
@@ -330,11 +348,11 @@ describe('两台机器之间的同步', () => {
     const b = makeHome('b15');
     const base = Date.parse('2026-01-01T00:00:00.000Z');
     put(a, 'config.json', '{"providers":[{"id":"newest"}]}', base + 60_000);
-    const runnerA = makeRunner(a, MACHINE_A, 'space-a15');
+    const runnerA = makeRunner(a, MACHINE_A);
     await runnerA.sync();
 
     put(b, 'config.json', '{"providers":[{"id":"stale"}]}', base);
-    const runnerB = makeRunner(b, MACHINE_B, 'space-a15');
+    const runnerB = makeRunner(b, MACHINE_B);
     const report = await runnerB.sync();
 
     expect(read(b, 'config.json')).toBe('{"providers":[{"id":"newest"}]}');
@@ -346,8 +364,8 @@ describe('两台机器之间的同步', () => {
     const a = makeHome('a13');
     const b = makeHome('b13');
     put(a, 'config.json', '{"v":1}');
-    const runnerA = makeRunner(a, MACHINE_A, 'space-a13');
-    const runnerB = makeRunner(b, MACHINE_B, 'space-a13');
+    const runnerA = makeRunner(a, MACHINE_A);
+    const runnerB = makeRunner(b, MACHINE_B);
     await runnerA.sync();
     await runnerB.sync();
 

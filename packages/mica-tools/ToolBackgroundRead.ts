@@ -19,7 +19,7 @@ const DESCRIPTION = [
 ].join('\n');
 
 export class ToolBackgroundRead extends MicaTool {
-  icon = '📋';
+  icon = '📄';
 
   constructor() {
     super(

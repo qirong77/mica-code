@@ -173,51 +173,20 @@ export function createRemoteGate() {
   }
 }
 
-/**
- * 设备列表 → 可以直接画的一组行。
- *
- * `paired` 是这台机器配过对的电脑（带它授权过的目录），`devices` 是同空间里能看见的
- * 电脑；后者里没配过对的只用来显示在线状态并给一个配对入口。两边都提到同一台时以
- * `paired` 为准，在线状态取 `devices` 里的实时值。
- */
+/** The relay supplies presence; only the serving machine supplies its project directories. */
 export function remoteDeviceRows(payload) {
-  const devices = Array.isArray(payload?.devices) ? payload.devices : []
-  const paired = Array.isArray(payload?.paired) ? payload.paired : []
-  const live = new Map()
-  for (const device of devices) {
-    const deviceId = typeof device?.deviceId === 'string' ? device.deviceId : ''
-    if (deviceId) live.set(deviceId, device)
-  }
-  const rows = []
-  const seen = new Set()
-  for (const entry of paired) {
-    const deviceId = typeof entry?.deviceId === 'string' ? entry.deviceId : ''
-    if (!deviceId || seen.has(deviceId)) continue
-    seen.add(deviceId)
-    const device = live.get(deviceId) ?? {}
-    rows.push({
-      deviceId,
-      name: entry?.name || device?.name || deviceId.slice(0, 8),
+  const rows = new Map()
+  for (const device of Array.isArray(payload?.devices) ? payload.devices : []) {
+    const id = device?.deviceId
+    if (typeof id !== 'string' || !id || rows.has(id)) continue
+    rows.set(id, {
+      deviceId: id,
+      name: device.name || id.slice(0, 8),
       online: device.online === true,
-      paired: true,
-      workspaces: uniqueStrings(entry.workspaces),
+      workspaces: uniqueStrings(device.workspaces),
     })
   }
-  for (const device of devices) {
-    const deviceId = typeof device?.deviceId === 'string' ? device.deviceId : ''
-    if (!deviceId || seen.has(deviceId)) continue
-    seen.add(deviceId)
-    rows.push({
-      deviceId,
-      name: device?.name || deviceId.slice(0, 8),
-      online: device?.online === true,
-      paired: false,
-      workspaces: [],
-    })
-  }
-  // 能进去的排前面，其次在线的：第一行应该就是「现在能用的那台」。
-  rows.sort((a, b) => Number(b.paired) - Number(a.paired) || Number(b.online) - Number(a.online))
-  return rows
+  return [...rows.values()].sort((a, b) => Number(b.online) - Number(a.online))
 }
 
 function uniqueStrings(values) {

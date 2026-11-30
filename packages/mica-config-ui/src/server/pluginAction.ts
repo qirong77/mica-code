@@ -45,12 +45,14 @@ export function runPluginAction(
   const timeoutMs = options.timeoutMs ?? 120_000;
   const args = ['plugin-action', '--plugin', input.id, '--action', input.action];
   if (input.cwd) args.push('--dir', input.cwd);
-  if (input.values && Object.keys(input.values).length > 0) {
-    args.push('--values', JSON.stringify(input.values));
-  }
+  const draft = input.values && Object.keys(input.values).length ? JSON.stringify(input.values) : '';
+  if (draft) args.push('--values', '-');
 
   return new Promise((resolve, reject) => {
-    const child = spawn(cliPath, args, { stdio: ['ignore', 'pipe', 'pipe'], env: process.env });
+    const child = spawn(cliPath, args, { stdio: ['pipe', 'pipe', 'pipe'], env: process.env });
+    // A CLI that fails to start or exits early may close the pipe first.
+    child.stdin.on('error', () => {});
+    child.stdin.end(draft);
     let stdout = '';
     let stderr = '';
     let settled = false;

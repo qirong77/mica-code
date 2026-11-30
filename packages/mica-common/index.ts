@@ -105,7 +105,7 @@ export {
   setCapabilityEnabled,
 } from './capabilities.js';
 export type { CapabilityKind, CapabilitySelection } from './capabilities.js';
-export { DEFAULT_TOOL_ICON, MCP_TOOL_ICON, toolIcon } from './toolIcons.js';
+export { FALLBACK_TOOL_ICON, MCP_TOOL_ICON, inferToolIcon, toolIcon } from './toolIcons.js';
 export type { ToolIconLookup } from './toolIcons.js';
 export { acquireProcessLock } from './processLock.js';
 export {

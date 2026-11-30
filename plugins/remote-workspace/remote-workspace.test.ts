@@ -244,25 +244,23 @@ describe('轮询节奏', () => {
 describe('设备、目录与最近对话', () => {
   const payload = {
     devices: [
-      { deviceId: 'd-1', name: 'office-mac', online: true },
+      { deviceId: 'd-1', name: 'office-mac', online: true, workspaces: ['/Users/me/work', '/tmp'] },
       { deviceId: 'd-2', name: 'home-pc', online: false },
       { deviceId: 'd-3', name: 'lab', online: true, workspaces: ['/srv/x'] },
     ],
-    paired: [{ deviceId: 'd-1', name: 'office-mac', workspaces: ['/Users/me/work', '/tmp'] }],
     recent: [
       { conversationId: 'c-1', deviceId: 'd-1', deviceName: 'office-mac', cwd: '/Users/me/work', title: '修一个空指针' },
       { conversationId: 'c-2', deviceId: 'd-1', deviceName: 'office-mac', cwd: '/tmp', title: '别的目录' },
       { conversationId: 'c-3', deviceId: 'd-2', deviceName: 'home-pc', cwd: '/tmp', title: '另一台' },
     ],
-    serving: { workspaces: ['/Users/me/work'], peers: [] },
     error: '',
   };
 
-  it('配过对的排前面，没配对的仍在列表里（给配对入口）', () => {
+  it('在线电脑优先，列出执行端公布的目录', () => {
     const rows = remoteDeviceRows(payload);
     expect(rows.map((row) => row.deviceId)).toEqual(['d-1', 'd-3', 'd-2']);
-    expect(rows[0]).toMatchObject({ paired: true, online: true, workspaces: ['/Users/me/work', '/tmp'] });
-    expect(rows[1]).toMatchObject({ paired: false, online: true, workspaces: [] });
+    expect(rows[0]).toMatchObject({ online: true, workspaces: ['/Users/me/work', '/tmp'] });
+    expect(rows[1]).toMatchObject({ online: true, workspaces: ['/srv/x'] });
   });
 
   it('空载荷不炸', () => {
@@ -354,7 +352,7 @@ describe('身份行与状态行', () => {
     expect(remoteStatusText(status({ pending: 'r-1' }))).toContain('还在跑');
     expect(remoteStatusText(status({ awaitingConfirmation: true, pending: 'r-1' }))).toContain('确认');
     expect(remoteStatusText(status({ peerOnline: false }))).toContain('不在线');
-    expect(remoteStatusText(status({ error: '配对已撤销' }))).toBe('配对已撤销');
+    expect(remoteStatusText(status({ error: '工作区已断开' }))).toBe('工作区已断开');
   });
 
   it('目录名只取最后一段', () => {

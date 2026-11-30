@@ -21,6 +21,7 @@ vi.mock('@packages/mica-official-plugins/index.js', async () => {
         id: 'demo-handoff',
         manifest: {
           actions: [{ key: 'open-review' }],
+          desktopSessionMenu: [],
         },
         setup(ctx: any) {
           const action = ctx.actions?.register('open-review', (input: { cwd?: string }) =>
@@ -34,7 +35,7 @@ vi.mock('@packages/mica-official-plugins/index.js', async () => {
       { id: 'video', setup: videoSetup, manifest: manifest('video') },
       {
         id: 'broken',
-        manifest: { actions: [{ key: 'run' }] },
+        manifest: { actions: [{ key: 'run' }], desktopSessionMenu: [] },
         setup(ctx: any) {
           ctx.onDispose(probe.disposed);
           throw new Error('setup detail');

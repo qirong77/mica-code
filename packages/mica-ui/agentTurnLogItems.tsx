@@ -94,7 +94,8 @@ function singleLine(text: string): string {
  * 工具行左侧的 emoji。
  *
  * 只有一份事实来源：注册表里工具自己的声明（内置工具类的 `icon`、插件注册时的
- * `{ icon }`）。这里不再留静态表——表与注册表漂移的时候，缺的那一行就退化成默认齿轮。
+ * `{ icon }`）。没声明的工具由 `micaTools.getIcon()` 按名字里的语义词推断；这里不再
+ * 留静态表，否则表与注册表漂移时同一行字会换图标。
  */
 export function getToolIcon(name: string): string {
   return micaTools.getIcon(name);

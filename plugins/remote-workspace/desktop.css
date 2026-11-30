@@ -1,10 +1,3 @@
-/*
- * 同步状态页的样式。
- *
- * 只用现有的语义 token（`--panel` / `--line` / `--canvas` 等），不写死颜色：
- * 页面在亮色与暗色下都跟着主题走，插件不该自己维护第二套色板。
- */
-
 .cloud-sync-page {
   display: flex;
   flex-direction: column;
@@ -73,192 +66,6 @@
   flex: 0 0 auto;
 }
 
-.cloud-sync-tiles {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 10px;
-}
-
-.cloud-sync-tile {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 12px 14px;
-  border: 1px solid var(--line, #e5e7eb);
-  border-radius: 10px;
-  background: var(--panel, #fff);
-  min-width: 0;
-}
-
-.cloud-sync-tile-label {
-  font-size: 11px;
-  letter-spacing: 0.02em;
-  color: var(--text-secondary, #6b7280);
-}
-
-.cloud-sync-tile-value {
-  font-size: 22px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  line-height: 1.15;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.cloud-sync-tile-value-sm {
-  font-size: 14px;
-  padding-top: 5px;
-}
-
-.cloud-sync-tile-value-mono {
-  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
-  font-size: 16px;
-  letter-spacing: 0.02em;
-}
-
-.cloud-sync-tile-hint {
-  font-size: 11px;
-  color: var(--text-tertiary, #9ca3af);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.cloud-sync-report {
-  border: 1px solid var(--line, #e5e7eb);
-  border-radius: 10px;
-  background: var(--panel, #fff);
-  overflow: hidden;
-}
-
-.cloud-sync-report-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 14px;
-  font-weight: 500;
-  border-bottom: 1px solid var(--line, #e5e7eb);
-}
-
-.cloud-sync-report-head em {
-  font-style: normal;
-  font-weight: 400;
-  font-size: 12px;
-  color: var(--text-secondary, #6b7280);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.cloud-sync-report-ok {
-  color: var(--success, #16a34a);
-}
-
-.cloud-sync-report-error {
-  color: var(--danger, #dc2626);
-}
-
-.cloud-sync-report-idle {
-  color: var(--text-secondary, #6b7280);
-}
-
-.cloud-sync-report-grid {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 20px;
-  padding: 12px 14px;
-  color: var(--text-secondary, #6b7280);
-}
-
-.cloud-sync-report-grid span {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-variant-numeric: tabular-nums;
-}
-
-.cloud-sync-report-grid strong {
-  color: var(--text, inherit);
-  font-weight: 600;
-}
-
-.cloud-sync-notes {
-  border: 1px solid var(--line, #e5e7eb);
-  border-radius: 10px;
-  background: var(--panel, #fff);
-  padding: 4px 14px 10px;
-}
-
-.cloud-sync-notes h2 {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 12px 0 4px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--text-secondary, #6b7280);
-}
-
-.cloud-sync-notes p {
-  margin: 0 0 6px;
-  line-height: 1.65;
-  color: var(--text-secondary, #6b7280);
-}
-
-.cloud-sync-notes code {
-  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
-  font-size: 11.5px;
-  padding: 1px 5px;
-  border-radius: 4px;
-  background: var(--canvas, #f3f4f6);
-  color: var(--text, inherit);
-}
-
-.cloud-sync-footer {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.cloud-sync-path {
-  margin-left: auto;
-  font-size: 11px;
-  color: var(--text-tertiary, #9ca3af);
-  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
-  max-width: 48%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.cloud-sync-empty {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 28px;
-  border: 1px dashed var(--line, #e5e7eb);
-  border-radius: 12px;
-  background: var(--panel, #fff);
-  color: var(--text-secondary, #6b7280);
-}
-
-.cloud-sync-empty h2 {
-  margin: 4px 0 0;
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--text, inherit);
-}
-
-.cloud-sync-empty p {
-  margin: 0 0 6px;
-  line-height: 1.7;
-  max-width: 62ch;
-}
-
-.cloud-sync-notice,
 .cloud-sync-error {
   margin: 0;
   padding: 8px 12px;
@@ -267,40 +74,9 @@
   line-height: 1.6;
 }
 
-.cloud-sync-notice {
-  background: color-mix(in srgb, var(--success, #16a34a) 10%, transparent);
-  color: var(--success, #16a34a);
-}
-
 .cloud-sync-error {
   background: color-mix(in srgb, var(--danger, #dc2626) 10%, transparent);
   color: var(--danger, #dc2626);
-}
-
-.cloud-sync-remote {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 14px 16px;
-  border: 1px solid var(--line, #e5e7eb);
-  border-radius: 12px;
-  background: var(--panel, transparent);
-}
-
-.cloud-sync-remote h2 {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 0;
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.cloud-sync-remote-hint {
-  margin: 0;
-  color: var(--text-muted, #6b7280);
-  font-size: 12px;
-  line-height: 1.6;
 }
 
 .cloud-sync-remote-empty {
@@ -308,11 +84,6 @@
   color: var(--text-muted, #6b7280);
   font-size: 12px;
   line-height: 1.6;
-}
-
-.cloud-sync-remote-serving {
-  color: var(--text-muted, #6b7280);
-  font-size: 11px;
 }
 
 /* ------------------------------------------------------------------ 远程工作区 */
@@ -330,9 +101,7 @@
   flex: 1 1 auto;
 }
 
-.cloud-sync-remote-list,
-.cloud-sync-remote-pair,
-.cloud-sync-remote-serve {
+.cloud-sync-remote-list {
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -342,9 +111,7 @@
   background: var(--panel, transparent);
 }
 
-.cloud-sync-remote-list > h2,
-.cloud-sync-remote-pair > h2,
-.cloud-sync-remote-serve > h2 {
+.cloud-sync-remote-list > h2 {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -461,101 +228,6 @@
   margin: 0;
   font-size: 11px;
   color: var(--text-tertiary, #9ca3af);
-}
-
-.cloud-sync-remote-pair-form {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.cloud-sync-remote-pair-form .ui-select {
-  min-width: 160px;
-}
-
-.cloud-sync-remote-pair-form input {
-  min-width: 160px;
-}
-
-.cloud-sync-remote-auth-list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.cloud-sync-remote-auth-row code {
-  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
-  font-size: 11.5px;
-  color: var(--text-secondary, #6b7280);
-  overflow-wrap: anywhere;
-}
-
-.cloud-sync-remote-serve-peer {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  font-size: 12px;
-  color: var(--text-secondary, #6b7280);
-}
-
-.cloud-sync-remote-peers {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.cloud-sync-remote-peer-tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 4px 2px 8px;
-  border: 1px solid var(--line, #e5e7eb);
-  border-radius: 999px;
-  font-size: 11.5px;
-}
-
-.cloud-sync-remote-peer-tag button {
-  display: inline-grid;
-  width: 18px;
-  height: 18px;
-  place-items: center;
-  border: 0;
-  border-radius: 999px;
-  background: transparent;
-  color: var(--danger, #dc2626);
-  cursor: pointer;
-}
-
-.cloud-sync-remote-peer-tag button:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--danger, #dc2626) 12%, transparent);
-}
-
-/* 撤销是破坏性动作：先问一句，再点确认（不弹系统对话框，免得在浮窗里被挡住） */
-.cloud-sync-remote-confirm {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  padding: 8px 10px;
-  border-radius: 8px;
-  font-size: 12px;
-  background: color-mix(in srgb, var(--danger, #dc2626) 8%, transparent);
-  color: var(--danger, #dc2626);
-}
-
-.cloud-sync-remote-code {
-  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
-  font-size: 13px;
-  letter-spacing: 0.12em;
-  padding: 3px 8px;
-  border-radius: 6px;
-  background: var(--canvas, #f3f4f6);
-  user-select: all;
 }
 
 /* 对话面：占满插件页，头部一行身份，中间流，底部输入 */
@@ -821,42 +493,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* 「上次的会话」一行：从输入框回来时第一眼看到的就是它 */
-.cloud-sync-remote-last {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  padding: 8px 12px;
-  border: 1px solid var(--line, #e5e7eb);
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--accent, #2563eb) 6%, transparent);
-}
-
-.cloud-sync-remote-last-label {
-  color: var(--text-muted, #6b7280);
-  font-size: 11px;
-}
-
-.cloud-sync-remote-last-title {
-  max-width: 40%;
-  font-size: 12.5px;
-  font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.cloud-sync-remote-last code {
-  min-width: 0;
-  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
-  font-size: 11px;
-  color: var(--text-muted, #6b7280);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 /* 最近的远程对话：设备离线时这是唯一能把窗口刷新后的会话找回来的路 */
 .cloud-sync-remote-recents-section {
   display: flex;
@@ -1029,11 +665,4 @@
     padding: 16px;
   }
 
-  .cloud-sync-tiles {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .cloud-sync-path {
-    display: none;
-  }
 }

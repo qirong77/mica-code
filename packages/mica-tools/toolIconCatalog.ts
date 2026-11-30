@@ -27,7 +27,7 @@ const lastWritten = new Map<string, string>();
 
 /**
  * 读投影。文件不存在（还没跑过装配插件的宿主）或内容坏掉时返回空表——界面据此回落到
- * `DEFAULT_TOOL_ICON`，不该因为一份缓存文件把工具行整块弄崩。
+ * 按工具名推断的图标，不该因为一份缓存文件把工具行整块弄崩。
  */
 export function readToolIconCatalog(configDir: string = resolveMicaHome()): ToolIconCatalog {
   try {
@@ -57,7 +57,7 @@ export function writeToolIconCatalog(
     lastWritten.set(path, body);
     return true;
   } catch {
-    // 投影只是给界面画图标用的：写不进去不该影响工具运行，界面上顶多回落默认图标。
+    // 投影只是给界面画图标用的：写不进去不该影响工具运行，界面上顶多回落到名字推断。
     return false;
   }
 }

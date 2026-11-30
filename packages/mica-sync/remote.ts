@@ -1,3 +1,5 @@
+import { createHmac } from 'node:crypto';
+import { normalizeSyncServerUrl } from './client.js';
 import { openDocument, sealDocument, type SealedDocument } from './crypto.js';
 import type { MicaAskPending } from '@packages/mica-runtime/codexProtocol.js';
 
@@ -14,7 +16,7 @@ import type { MicaAskPending } from '@packages/mica-runtime/codexProtocol.js';
  *    旧序号，解密就会失败——它无法「替」某一方说一句话。
  * 2. 没有文件上传。所有内容都是一次 JSON 请求里的字符串，执行端的工具调用发生在
  *    它自己的机器上，不经过 relay。
- * 3. 执行端按已配对的控制端、授权目录和会话绑定核对请求。菜单只传固定的动作 ID。
+ * 3. 执行端按账号通道、授权目录和会话绑定核对请求。菜单只传固定的动作 ID。
  */
 
 export const REMOTE_PROTOCOL_VERSION = 1;
@@ -36,7 +38,7 @@ export type RemoteActionReceipt = RemoteActionRequest & {
   message?: string;
 };
 
-/** 配对后使用的加密消息。syncId 标识当前订阅，轮次序号由执行端持久化确认。 */
+/** 工作区通道使用的加密消息。syncId 标识当前订阅，轮次序号由执行端持久化确认。 */
 export type RemotePayload =
   | { kind: 'workspaces.get'; queryId: string }
   | { kind: 'workspaces.list'; queryId: string; workspaces: string[]; sessions: { sessionId: string; cwd: string; title: string; updatedAt: string }[] }
@@ -123,13 +125,13 @@ export function remoteFrameKey(channelId: string, from: RemoteRole, seq: number)
   return `mica-remote-v1:${channelId}:${from}:${seq}`;
 }
 
-/**
- * 通道加密只要一把 32 字节的对称密钥。
- *
- * 同步口令派生出的 `SyncSpaceKeys` 满足它，配对后 `keysFor()` 给出的那对密钥也满足
- * 它——帧的封装不该关心这把钥匙是从口令来的还是从邀请码来的。
- */
 export type RemoteKeyMaterial = { encryptionKey: Buffer };
+
+/** Only clients hold the root encryption key. The ordered IDs bind the executing machine and its controller. */
+export function deriveWorkspaceKeys(encryptionKey: Buffer, accountId: string, deviceId: string, controllerId: string): RemoteKeyMaterial {
+  const context = JSON.stringify(['mica-remote-workspace-v1', accountId, deviceId, controllerId]);
+  return { encryptionKey: createHmac('sha256', encryptionKey).update(context).digest() };
+}
 
 export function sealRemoteFrame(
   keys: RemoteKeyMaterial,
@@ -181,11 +183,10 @@ export type RemoteClientOptions = {
 };
 
 /**
- * relay 的 HTTP 契约。只有六个动作，和同步那六个一样：注册、列表、开通道、
- * 枚举通道、投一帧、读帧。读帧是长轮询——没有消息时挂住，有消息立刻回。
+ * relay 管理设备的登记、注销与有向通道。投递的帧均为密文，读帧支持长轮询。
  */
 export function createRemoteClient(options: RemoteClientOptions) {
-  const base = options.serverUrl.replace(/\/+$/, '');
+  const base = normalizeSyncServerUrl(options.serverUrl);
   const doFetch = options.fetchImpl ?? fetch;
   const timeoutMs = options.timeoutMs ?? 30_000;
 
@@ -201,6 +202,7 @@ export function createRemoteClient(options: RemoteClientOptions) {
     try {
       const response = await doFetch(`${base}${path}`, {
         ...init,
+        redirect: 'error',
         signal: combined,
         headers: {
           accept: 'application/json',
@@ -229,21 +231,26 @@ export function createRemoteClient(options: RemoteClientOptions) {
       machineId: string;
       name: string;
       platform: string;
-    }): Promise<RemoteDeviceRecord> {
+      registrationId?: string;
+    }, signal?: AbortSignal): Promise<RemoteDeviceRecord> {
       const payload = await call<{ device: RemoteDeviceRecord }>('/v1/remote/devices', {
         method: 'POST',
         body: JSON.stringify(input),
-      });
+      }, timeoutMs, signal);
       return payload.device;
     },
-    async listDevices(): Promise<RemoteDeviceRecord[]> {
-      const payload = await call<{ devices: RemoteDeviceRecord[] }>('/v1/remote/devices');
+    async unregisterDevice(machineId: string, registrationId: string): Promise<void> {
+      const query = new URLSearchParams({ registrationId });
+      await call(`/v1/remote/devices/${encodeURIComponent(machineId)}?${query}`, { method: 'DELETE' });
+    },
+    async listDevices(signal?: AbortSignal): Promise<RemoteDeviceRecord[]> {
+      const payload = await call<{ devices: RemoteDeviceRecord[] }>('/v1/remote/devices', {}, timeoutMs, signal);
       return payload.devices ?? [];
     },
     /**
      * 打开或加入一条通道。
      *
-     * 身份是 `(deviceId, controllerId)`：一对机器一条通道。执行端按已配对的控制端
+     * 身份是 `(deviceId, controllerId)`：一对机器一条通道。执行端按当前通道身份
      * 逐个打开（`openChannel(自己, 'device', 自己, 对方)`），控制端打开自己那一侧
      * （`openChannel(对方, 'controller', 自己, 自己)`）；多个控制端互不影响。
      */
@@ -252,23 +259,24 @@ export function createRemoteClient(options: RemoteClientOptions) {
       role: RemoteRole,
       machineId: string,
       controllerId: string,
+      signal?: AbortSignal,
     ): Promise<RemoteChannelOpen> {
       return call<RemoteChannelOpen>('/v1/remote/channels', {
         method: 'POST',
         body: JSON.stringify({ deviceId, role, machineId, controllerId }),
-      });
+      }, timeoutMs, signal);
     },
-    /** 执行端枚举连过自己的通道（配对前只能靠这个发现请求）。 */
-    async listChannels(deviceId: string): Promise<RemoteChannelLink[]> {
+    /** 执行端枚举同账号中连向自己的通道。 */
+    async listChannels(deviceId: string, signal?: AbortSignal): Promise<RemoteChannelLink[]> {
       const query = new URLSearchParams({ deviceId });
-      const payload = await call<{ channels: RemoteChannelLink[] }>(`/v1/remote/channels?${query.toString()}`);
+      const payload = await call<{ channels: RemoteChannelLink[] }>(`/v1/remote/channels?${query.toString()}`, {}, timeoutMs, signal);
       return payload.channels ?? [];
     },
-    async sendFrame(channelId: string, frame: RemoteFrame): Promise<{ cursor: number }> {
+    async sendFrame(channelId: string, frame: RemoteFrame, signal?: AbortSignal): Promise<{ cursor: number }> {
       return call<{ cursor: number }>(`/v1/remote/channels/${encodeURIComponent(channelId)}/frames`, {
         method: 'POST',
         body: JSON.stringify({ frame }),
-      });
+      }, timeoutMs, signal);
     },
     /**
      * 长轮询：带上「我读到第几号」，没有新帧就挂住 `waitMs`。

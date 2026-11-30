@@ -1,28 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
-  ArrowDownToLine,
-  ArrowUpFromLine,
-  CheckCircle2,
   ChevronLeft,
-  Cloud,
-  Copy,
   Ellipsis,
   Eraser,
   GitCommit,
-  HardDrive,
-  Link2,
   Monitor,
   NotebookPen,
   Plus,
   RefreshCw,
   Send,
-  Server,
   Sparkles,
   Square,
-  Trash2,
 } from 'lucide-react';
-import { Button, Input, MenuItem, MenuList, MenuSeparator, SelectMenu } from '@mica-config-ui/web';
+import { Button, MenuItem, MenuList, MenuSeparator } from '@mica-config-ui/web';
 import {
   REMOTE_VIEW,
   createRemoteGate,
@@ -58,23 +49,7 @@ import {
 } from './remote-workspace.js';
 import './desktop.css';
 
-/**
- * Cloud Sync 的页面与输入框入口。
- *
- * 两件事在这一个文件里：
- * 1. **同步状态页**（默认视图）：把后端说的事实画出来，并给一块「远程工作区」的入口。
- * 2. **远程工作区**（`?view=remote`）：选一台电脑 + 它授权的目录，然后像平时一样对话。
- *    那条会话跑在那台机器上——模型、工具、文件、Git 都是它的，这边只负责说和看。
- *
- * 判「能不能发、这句话属于哪条会话、事件怎么画成行」全在 `remote-workspace.js`
- * （纯函数 + 单测）；这里只画。
- *
- * 为什么不是本机对话：本机的对话组件一挂上就会去开本机的会话宿主、往里发本机的消息。
- * 这块界面只认 `launcher.request('remote*')` 回来的状态：它没有本机会话，不碰本机
- * 模型 / 文件 / Git / 附件，也没有「在本地继续」这种含糊的退路。
- */
-
-const EMPTY_CATALOG = { devices: [], paired: [], recent: [], serving: null };
+const EMPTY_CATALOG = { devices: [], recent: [] };
 /** 设备 / 目录列表只在选择面看，慢一拍没关系。 */
 const CATALOG_MS = 15_000;
 
@@ -99,50 +74,6 @@ function routeConflictText(conflict) {
   return '地址里的这条会话已经不是刚才那条了，回到设备列表重新选一条';
 }
 
-/**
- * 上一次打开的远程会话（只在这次应用生命周期里记着）。
- *
- * 「刚才那条在哪」是个真实需求：关掉整页、刷新窗口之后，选择面第一行就该是它，
- * 而不是让人从头翻目录。
- */
-let lastRemote = null;
-
-/* ------------------------------------------------------------------ 同步状态页 */
-
-const EMPTY_STATUS = null;
-
-function formatTime(value) {
-  if (!value) return '还没同步过';
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return '时间未知';
-  const diff = Date.now() - date.getTime();
-  if (diff >= 0 && diff < 60_000) return '刚刚';
-  const absolute = date.toLocaleString('zh-CN', { hour12: false });
-  if (diff >= 0 && diff < 3_600_000) return `${Math.round(diff / 60_000)} 分钟前 · ${absolute}`;
-  return absolute;
-}
-
-function outcomeTone(report) {
-  if (!report) return 'idle';
-  if (report.outcome === 'ok') return 'ok';
-  if (report.outcome === 'idle') return 'idle';
-  return 'error';
-}
-
-function outcomeLabel(report) {
-  if (!report) return '等待第一次同步';
-  if (report.outcome === 'ok') return '同步正常';
-  if (report.outcome === 'idle') return '未启用';
-  if (report.outcome === 'offline') return '连不上服务端';
-  return '同步失败';
-}
-
-/**
- * 插件页的根。
- *
- * 路由只有两个值：默认的同步状态，和 `view=remote` 的远程工作区。地址由 `api.page`
- * 管，所以「从输入框直达远程工作区」是一个真地址——刷新、复制、独立打开都还在那一块。
- */
 export function Page({ api }) {
   const [route, setRoute] = useState(() => remoteRouteFromSearch(api?.page?.search?.() ?? {}));
   const navigate = useCallback(
@@ -152,294 +83,22 @@ export function Page({ api }) {
     },
     [api],
   );
-  // 「上次那条会话」跟着路由走：深链直接进会话时也记得住，回到选择面第一行就有它
-  useEffect(() => {
-    if (route.conversationId) lastRemote = { ...route };
-  }, [route.conversationId, route.deviceId, route.cwd]);
   /*
    * 进远程工作区就把它钉在窗口地址上：这一块是**一条会话**，主窗口刷新不该把人踢回
    * 本机对话。钉住之后刷新由运行时按那个地址挂独立页（`PluginPageWindow`），仍然是
    * 同一条远程会话、同一份缓存；只有「切回本机」才回到 `/`。
    */
   useEffect(() => {
-    if (route.view === REMOTE_VIEW) api?.page?.pin?.();
-  }, [api, route.view]);
-  if (route.view === REMOTE_VIEW) {
-    return <RemoteWorkspace api={api} route={route} onRoute={navigate} surface="page" />;
-  }
-  return <SyncStatusPage api={api} onOpenRemote={() => navigate({ view: REMOTE_VIEW })} />;
+    api?.page?.pin?.();
+  }, [api]);
+  return <RemoteWorkspace api={api} route={route} onRoute={navigate} surface="page" />;
 }
 
-/**
- * 清单 `desktop.launcher` 的浮窗（设置里的按钮、全局快捷键都走这里）。
- *
- * 浮窗装的就是**同一份**远程工作区：选择面 + 对话面，`AskDock` 由宿主在浮窗这一层也
- * 提供（`PluginLauncher` 的 `api.ui`），所以那边抛回来的选择题在这里一样能答。默认
- * 落在上次那条会话上，没有就是选电脑那一屏。
- *
- * 与整页的区别只有两处：没有地址可钉（浮窗不是窗口地址）、「切回本机」变成「收起」
- * （`api.launcher.close()`，浮窗本来就是按住快捷键随时开的那种窗口）。
- */
 export function Launcher({ api }) {
-  const [route, setRoute] = useState(() =>
-    lastRemote?.conversationId
-      ? { ...lastRemote, view: REMOTE_VIEW }
-      : { view: REMOTE_VIEW, conversationId: '', deviceId: '', cwd: '' },
-  );
+  const [route, setRoute] = useState(() => remoteRouteFromSearch({}));
   return <RemoteWorkspace api={api} route={route} onRoute={setRoute} surface="launcher" />;
 }
 
-function SyncStatusPage({ api, onOpenRemote }) {
-  const launcher = api?.launcher ?? null;
-  const [status, setStatus] = useState(EMPTY_STATUS);
-  const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
-  const [busy, setBusy] = useState('');
-  const [loaded, setLoaded] = useState(false);
-
-  const refresh = useCallback(async () => {
-    if (typeof launcher?.request !== 'function') {
-      setError('当前宿主没有启动同步后端');
-      setLoaded(true);
-      return;
-    }
-    try {
-      setStatus(await launcher.request('status', {}));
-      setError('');
-    } catch (problem) {
-      setError(errorText(problem));
-    } finally {
-      setLoaded(true);
-    }
-  }, [launcher]);
-
-  useEffect(() => {
-    void refresh();
-    // 同步是后台任务，页面只按固定节奏重读状态；没有订阅通道，也不需要伪造实时。
-    const timer = setInterval(() => void refresh(), 5_000);
-    return () => clearInterval(timer);
-  }, [refresh]);
-
-  const run = useCallback(
-    async (action, label) => {
-      if (typeof launcher?.request !== 'function') return;
-      setBusy(label);
-      setNotice('');
-      try {
-        const result = await launcher.request(action, {});
-        if (action === 'syncNow' && result?.report) {
-          const report = result.report;
-          setNotice(
-            report.outcome === 'ok'
-              ? `完成：上传 ${report.uploaded}，下载 ${report.downloaded}，删除 ${report.deleted}，冲突 ${report.conflicts}`
-              : report.message || outcomeLabel(report),
-          );
-        }
-        if (action === 'testConnection' && result?.ok) {
-          setNotice(`连接正常：服务端有 ${result.remote?.documents ?? 0} 份文档、${result.remote?.machines ?? 0} 台机器`);
-        }
-        if (action === 'resetCursor') setNotice('已重置同步游标，下一轮会按服务端现状重新对齐');
-        setError('');
-        setStatus(await launcher.request('status', {}));
-      } catch (problem) {
-        setError(errorText(problem));
-      } finally {
-        setBusy('');
-      }
-    },
-    [launcher],
-  );
-
-  const report = status?.lastReport ?? null;
-  const tone = outcomeTone(report);
-  const configured = status?.configured === true;
-  const kinds = useMemo(() => status?.kinds ?? { session: 0, config: 0, asset: 0 }, [status]);
-
-  return (
-    <div className="cloud-sync-page">
-      <header className="cloud-sync-head">
-        <div className="cloud-sync-head-main">
-          <span className={`cloud-sync-dot cloud-sync-dot-${tone}`} aria-hidden="true" />
-          <div>
-            <h1>Cloud Sync</h1>
-            <p className="cloud-sync-sub">
-              {status?.machine?.name || '这台机器'}
-              {status?.serverUrl ? ` → ${status.serverUrl}` : ''}
-            </p>
-          </div>
-        </div>
-        <div className="cloud-sync-actions">
-          <Button size="compact" disabled={!configured || Boolean(busy)} onClick={() => void run('syncNow', 'sync')}>
-            {busy === 'sync' ? '同步中…' : '立即同步'}
-          </Button>
-          <Button size="compact" variant="ghost" disabled={Boolean(busy)} onClick={() => void refresh()}>
-            <RefreshCw size={14} />
-          </Button>
-        </div>
-      </header>
-
-      {!configured && loaded ? (
-        <section className="cloud-sync-empty">
-          <Cloud size={28} />
-          <h2>还没有连上同步服务</h2>
-          <p>
-            先填「同步服务地址」和「同步口令」。口令在每台机器上填同一串，它同时决定加密密钥和账号归属；
-            口令只留在本机，服务端拿到的只是由它派生出来的令牌。
-          </p>
-          <Button size="compact" onClick={() => void launcher?.configure?.().catch((problem) => setError(errorText(problem)))}>
-            打开插件设置
-          </Button>
-        </section>
-      ) : null}
-
-      {configured ? (
-        <>
-          <section className="cloud-sync-tiles">
-            <article className="cloud-sync-tile">
-              <span className="cloud-sync-tile-label">已同步对象</span>
-              <strong className="cloud-sync-tile-value">{status?.syncedDocuments ?? 0}</strong>
-              <span className="cloud-sync-tile-hint">
-                会话 {kinds.session ?? 0} · 配置 {kinds.config ?? 0} · 图片 {kinds.asset ?? 0}
-              </span>
-            </article>
-            <article className="cloud-sync-tile">
-              <span className="cloud-sync-tile-label">上次同步</span>
-              <strong className="cloud-sync-tile-value cloud-sync-tile-value-sm">
-                {formatTime(status?.lastSyncAt)}
-              </strong>
-              <span className="cloud-sync-tile-hint">
-                {status?.autoSync ? `每 ${status?.intervalSeconds ?? 60} 秒自动同步` : '自动同步已关闭'}
-              </span>
-            </article>
-            <article className="cloud-sync-tile">
-              <span className="cloud-sync-tile-label">游标</span>
-              <strong className="cloud-sync-tile-value">{status?.cursor ?? 0}</strong>
-              <span className="cloud-sync-tile-hint">服务端变更序号，越大说明拉过越多</span>
-            </article>
-            <article className="cloud-sync-tile">
-              <span className="cloud-sync-tile-label">机器 ID</span>
-              <strong className="cloud-sync-tile-value cloud-sync-tile-value-mono" title={status?.machine?.id || ''}>
-                {(status?.machine?.id || '未生成').slice(0, 8)}
-              </strong>
-              <span className="cloud-sync-tile-hint">会话里记的就是它</span>
-            </article>
-          </section>
-
-          <section className="cloud-sync-report">
-            <div className={`cloud-sync-report-head cloud-sync-report-${tone}`}>
-              {tone === 'ok' ? <CheckCircle2 size={16} /> : <AlertCircle size={16} />}
-              <span>{outcomeLabel(report)}</span>
-              {report?.message ? <em>{report.message}</em> : null}
-            </div>
-            <div className="cloud-sync-report-grid">
-              <span>
-                <ArrowUpFromLine size={14} /> 上传 <strong>{report?.uploaded ?? 0}</strong>
-              </span>
-              <span>
-                <ArrowDownToLine size={14} /> 下载 <strong>{report?.downloaded ?? 0}</strong>
-              </span>
-              <span>
-                删除 <strong>{report?.deleted ?? 0}</strong>
-              </span>
-              <span>
-                冲突 <strong>{report?.conflicts ?? 0}</strong>
-              </span>
-              <span>
-                跳过 <strong>{report?.skipped ?? 0}</strong>
-              </span>
-            </div>
-          </section>
-
-          <section className="cloud-sync-notes">
-            <h2>
-              <Server size={15} /> 同步范围
-            </h2>
-            <p>
-              会话、会话引用的图片、以及 <code>config.json</code> / <code>plugins-state.json</code> /{' '}
-              <code>plugin-settings/*</code> 这类配置会跟着走。机器身份（<code>machine.json</code>）、本机门禁
-              （<code>remote-access.json</code>）、缓存与历史索引、以及本插件的口令都留在本机。
-            </p>
-            <h2>
-              <HardDrive size={15} /> 单个文件上限
-            </h2>
-            <p>
-              当前 {status?.maxDocumentMiB ?? 64} MiB。超过上限的会话或图片不会同步，会在「跳过」里计数——
-              与其让一条超大会话把每轮同步都拖住，不如让它留在这台机器上。
-            </p>
-          </section>
-
-          <RemoteEntryCard api={api} onOpenRemote={onOpenRemote} />
-
-          <section className="cloud-sync-footer">
-            <Button size="compact" variant="ghost" disabled={Boolean(busy)} onClick={() => void run('testConnection', 'test')}>
-              {busy === 'test' ? '测试中…' : '测试连接'}
-            </Button>
-            <Button size="compact" variant="ghost" disabled={Boolean(busy)} onClick={() => void run('resetCursor', 'reset')}>
-              {busy === 'reset' ? '重置中…' : '重置游标'}
-            </Button>
-            <Button size="compact" variant="ghost" onClick={() => void launcher?.configure?.().catch((problem) => setError(errorText(problem)))}>
-              插件设置
-            </Button>
-            <span className="cloud-sync-path" title={status?.statePath || ''}>
-              状态文件：{status?.statePath || '—'}
-            </span>
-          </section>
-        </>
-      ) : null}
-
-      {notice ? <p className="cloud-sync-notice">{notice}</p> : null}
-      {error ? <p className="cloud-sync-error">{error}</p> : null}
-    </div>
-  );
-}
-
-/**
- * 同步页里的那块入口：说清楚「这边能不能被远程操作」，并把要干活的人送进远程工作区。
- * 这里不画会话流——那是远程工作区整页的事（这一块以前有一份重复的对话框，删掉了）。
- */
-function RemoteEntryCard({ api, onOpenRemote }) {
-  const [serving, setServing] = useState(null);
-  useEffect(() => {
-    let alive = true;
-    void Promise.resolve(api?.launcher?.request?.('remoteDevices', {}))
-      .then((result) => {
-        if (alive) setServing(result?.serving ?? null);
-      })
-      .catch(() => {});
-    return () => {
-      alive = false;
-    };
-  }, [api]);
-  const workspaces = Array.isArray(serving?.workspaces) ? serving.workspaces : [];
-  return (
-    <section className="cloud-sync-remote">
-      <h2>
-        <Monitor size={15} /> 远程工作区
-      </h2>
-      <p className="cloud-sync-remote-hint">
-        选一台电脑和它授权的目录，那句话就在那台机器上跑：模型、工具、文件、Git 全用它的，这边只负责说和看。
-        两台机器都只连同步服务，不开端口、不传文件，通道里只有加密后的一问一答。
-      </p>
-      <div className="cloud-sync-remote-serving">
-        本机：{workspaces.length ? `可被远程操作 · ${workspaces.length} 个目录` : '没有授权任何目录（不接受远程操作）'}
-        {serving?.peers?.length ? ` · ${serving.peers.length} 台已配对` : ''}
-        {serving?.error ? ` · ${serving.error}` : ''}
-      </div>
-      <div className="cloud-sync-actions">
-        <Button size="compact" onClick={onOpenRemote}>
-          <Monitor size={13} /> 打开远程工作区
-        </Button>
-      </div>
-    </section>
-  );
-}
-
-/* ------------------------------------------------------------------ 远程工作区 */
-
-/**
- * 远程工作区：没选会话时是「最近对话 / 设备 / 目录 / 配对 / 授权」的选择面，
- * 选好之后是同一条会话的对话面。两面共用一份状态，切走时把「哪条会话是当前」写回地址。
- */
 function RemoteWorkspace({ api, route, onRoute, surface = 'page' }) {
   const launcher = api?.launcher ?? null;
   const conversationId = route.conversationId;
@@ -448,7 +107,6 @@ function RemoteWorkspace({ api, route, onRoute, surface = 'page' }) {
   const [status, setStatus] = useState(null);
   const [pollError, setPollError] = useState('');
   const [actionError, setActionError] = useState('');
-  const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState('');
   // 草稿按会话留在**这个窗口**里（sessionStorage）：刷新、返回再进来都还在，
   // 关掉窗口就没了，也从不发给执行端
@@ -460,9 +118,6 @@ function RemoteWorkspace({ api, route, onRoute, surface = 'page' }) {
   // 远程动作：菜单（含打开那一刻的目标快照）与这边还没等到回包的那一次
   const [menu, setMenu] = useState(null);
   const [delivering, setDelivering] = useState(null);
-  const [invite, setInvite] = useState({ deviceId: '', code: '' });
-  const [ownCode, setOwnCode] = useState('');
-  const [confirmRevoke, setConfirmRevoke] = useState('');
   // 同一个 conversationId 却指向另一个目录 / 机器：这份状态不能用，人得回去重新选
   const [routeConflict, setRouteConflict] = useState(null);
 
@@ -503,7 +158,7 @@ function RemoteWorkspace({ api, route, onRoute, surface = 'page' }) {
 
   const call = useCallback(
     async (action, input) => {
-      if (typeof launcher?.request !== 'function') throw new Error('当前宿主没有启动同步后端');
+      if (typeof launcher?.request !== 'function') throw new Error('当前宿主没有启动工作区服务');
       return launcher.request(action, input ?? {});
     },
     [launcher],
@@ -574,6 +229,7 @@ function RemoteWorkspace({ api, route, onRoute, surface = 'page' }) {
       setCatalogError(remoteCatalogError(result));
       return result ?? null;
     } catch (problem) {
+      setCatalog(EMPTY_CATALOG);
       setCatalogError(errorText(problem));
       return null;
     }
@@ -635,7 +291,10 @@ function RemoteWorkspace({ api, route, onRoute, surface = 'page' }) {
         if (!alive) return;
         applyStatus(token, next);
       } catch (problem) {
-        if (alive) setPollError(errorText(problem));
+        if (alive) {
+          setPollError(errorText(problem));
+          setStatus((previous) => previous && { ...previous, ready: false, peerOnline: false, ask: null, actions: [] });
+        }
       } finally {
         if (alive) {
           const hidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
@@ -682,7 +341,6 @@ function RemoteWorkspace({ api, route, onRoute, surface = 'page' }) {
     async ({ deviceId, cwd, conversationId: existing = '' }) => {
       setBusy(`open:${deviceId}`);
       setActionError('');
-      setNotice('');
       const token = gate.begin();
       const opening = ++openingRef.current;
       try {
@@ -918,85 +576,8 @@ function RemoteWorkspace({ api, route, onRoute, surface = 'page' }) {
     [applyStatus, call, current, gate],
   );
 
-  const makeCode = useCallback(async () => {
-    setBusy('code');
-    setNotice('');
-    setActionError('');
-    try {
-      const result = await call('remotePairCode', {});
-      const code = typeof result?.code === 'string' ? result.code : '';
-      // 配对码属于选择面：人已经进到某条会话里时，这句提示不该盖到那边
-      if (routeRef.current.conversationId) return;
-      setOwnCode(code);
-      setNotice(code ? '配对码只出现这一次：现在告诉另一台电脑，让它填进「配对」。' : '');
-    } catch (problem) {
-      if (!routeRef.current.conversationId) setActionError(errorText(problem));
-    } finally {
-      setBusy('');
-    }
-  }, [call]);
-
-  const copyCode = useCallback(async () => {
-    if (!ownCode) return;
-    try {
-      await navigator.clipboard.writeText(ownCode);
-      setNotice('配对码已复制');
-    } catch {
-      setNotice('复制失败，请手动抄下这串码');
-    }
-  }, [ownCode]);
-
-  const pair = useCallback(async () => {
-    const deviceId = invite.deviceId;
-    const code = invite.code.trim();
-    if (!deviceId) {
-      setActionError('先选一台电脑，再填它给你的配对码');
-      return;
-    }
-    if (!code) {
-      setActionError('填上那台电脑显示的配对码');
-      return;
-    }
-    setBusy('pair');
-    setActionError('');
-    try {
-      const result = await call('remotePair', { deviceId, code });
-      if (result?.ok !== true) throw new Error('配对没有成功，确认配对码还在有效期内');
-      // 人已经进到某条会话里：这句属于选择面，不往那边盖
-      if (routeRef.current.conversationId) return;
-      setInvite({ deviceId: '', code: '' });
-      setNotice('配上了，现在可以选它的目录');
-      await reloadCatalog();
-    } catch (problem) {
-      if (!routeRef.current.conversationId) setActionError(errorText(problem));
-    } finally {
-      setBusy('');
-    }
-  }, [call, invite, reloadCatalog]);
-
-  const revoke = useCallback(
-    async (deviceId) => {
-      setBusy(`revoke:${deviceId}`);
-      setActionError('');
-      try {
-        const result = await call('remoteRevoke', { deviceId });
-        if (result?.ok !== true) throw new Error('撤销没有成功');
-        if (routeRef.current.conversationId) return;
-        setConfirmRevoke('');
-        setNotice('这台电脑的配对已撤销');
-        await reloadCatalog();
-      } catch (problem) {
-        if (!routeRef.current.conversationId) setActionError(errorText(problem));
-      } finally {
-        setBusy('');
-      }
-    },
-    [call, reloadCatalog],
-  );
-
   const deviceRows = useMemo(() => remoteDeviceRows(catalog), [catalog]);
   const recent = useMemo(() => remoteRecentsFor(catalog?.recent), [catalog]);
-  const serving = catalog?.serving ?? null;
   const ask = useMemo(() => remoteAskForDock(current?.ask), [current?.ask]);
   const AskDock = api?.ui?.AskDock ?? null;
 
@@ -1025,10 +606,13 @@ function RemoteWorkspace({ api, route, onRoute, surface = 'page' }) {
             <Monitor size={18} />
             <div>
               <h1>远程工作区</h1>
-              <p className="cloud-sync-sub">选一台电脑和它授权的目录，那句话在那台机器上跑</p>
+              <p className="cloud-sync-sub">选择运行这条会话的电脑和项目目录</p>
             </div>
           </div>
           <div className="cloud-sync-actions">
+            <Button size="compact" variant="ghost" onClick={() => void launcher?.configure?.().catch((error) => setActionError(errorText(error)))}>
+              工作区设置
+            </Button>
             <Button size="compact" variant="ghost" disabled={Boolean(busy)} onClick={() => void reloadCatalog()}>
               <RefreshCw size={14} /> 刷新
             </Button>
@@ -1040,25 +624,6 @@ function RemoteWorkspace({ api, route, onRoute, surface = 'page' }) {
 
         {actionError ? <p className="cloud-sync-error">{actionError}</p> : null}
         {catalogError ? <p className="cloud-sync-error">{catalogError}</p> : null}
-        {notice ? <p className="cloud-sync-notice">{notice}</p> : null}
-
-        {lastRemote?.conversationId && lastRemote.deviceId && lastRemote.cwd ? (
-          <section className="cloud-sync-remote-last">
-            <span className="cloud-sync-remote-last-label">上次的会话</span>
-            <span className="cloud-sync-remote-last-title" title={lastRemote.conversationId}>
-              {recent.find((row) => row.conversationId === lastRemote.conversationId)?.title || '刚才那条远程会话'}
-            </span>
-            <code title={lastRemote.cwd}>{lastRemote.cwd}</code>
-            <span className="cloud-sync-spacer" aria-hidden="true" />
-            <Button
-              size="compact"
-              disabled={Boolean(busy)}
-              onClick={() => void openConversation({ ...lastRemote, conversationId: lastRemote.conversationId })}
-            >
-              继续上次
-            </Button>
-          </section>
-        ) : null}
 
         {recent.length ? (
           <section className="cloud-sync-remote-recents-section">
@@ -1085,10 +650,9 @@ function RemoteWorkspace({ api, route, onRoute, surface = 'page' }) {
 
         <section className="cloud-sync-remote-list">
           <h2>可用的电脑</h2>
-          {deviceRows.length === 0 ? (
+          {deviceRows.length === 0 && !catalogError ? (
             <p className="cloud-sync-remote-empty">
-              还没有别的电脑。在另一台机器上填同一个服务地址和口令，再到它的插件设置里勾上「允许被远程操作的目录」，
-              然后在那边生成一个配对码，回到这边填进下面的「配对」。
+              在另一台电脑的 Remote Workspace 设置中连接同一服务器，并选择要共享的项目目录。
             </p>
           ) : null}
           {deviceRows.map((device) => (
@@ -1097,113 +661,12 @@ function RemoteWorkspace({ api, route, onRoute, surface = 'page' }) {
               device={device}
               recent={remoteRecentsFor(catalog?.recent, device.deviceId)}
               busy={busy}
-              onInvite={() => setInvite((previous) => ({ ...previous, deviceId: device.deviceId }))}
               onNew={(cwd) => void openConversation({ deviceId: device.deviceId, cwd })}
               onResume={(cwd, id) => void openConversation({ deviceId: device.deviceId, cwd, conversationId: id })}
             />
           ))}
         </section>
 
-        <section className="cloud-sync-remote-pair">
-          <h2>
-            <Link2 size={15} /> 配对
-          </h2>
-          <p className="cloud-sync-remote-hint">
-            配对码由「要被执行的那台电脑」生成（下面的「这台电脑」那一块），一次性有效，只通过可信的通路告诉这边。
-            配对之后这台机器才能真正进到它的目录里干活；撤销同样是立刻生效的。
-          </p>
-          <div className="cloud-sync-remote-pair-form">
-            <SelectMenu
-              size="compact"
-              value={invite.deviceId}
-              ariaLabel="要配对的电脑"
-              placeholder="选择电脑…"
-              options={deviceRows.map((device) => ({ value: device.deviceId, label: device.name }))}
-              onChange={(deviceId) => setInvite((previous) => ({ ...previous, deviceId }))}
-            />
-            <Input
-              value={invite.code}
-              placeholder="它给你的配对码"
-              aria-label="配对码"
-              onChange={(value) => setInvite((previous) => ({ ...previous, code: String(value) }))}
-              onPressEnter={() => void pair()}
-            />
-            <Button size="compact" disabled={Boolean(busy)} onClick={() => void pair()}>
-              配对
-            </Button>
-          </div>
-        </section>
-
-        <section className="cloud-sync-remote-serve">
-          <h2>
-            <Server size={15} /> 这台电脑（执行端）
-          </h2>
-          <p className="cloud-sync-remote-hint">
-            已配对的电脑可以在这些项目中运行任务。通过插件设置中的「允许被远程操作的目录」选择项目。
-          </p>
-          {(serving?.workspaces ?? []).length === 0 ? (
-            <p className="cloud-sync-remote-empty">没有授权任何目录——现在这台电脑不接受远程操作。</p>
-          ) : (
-            <ul className="cloud-sync-remote-auth-list">
-              {(serving?.workspaces ?? []).map((cwd) => (
-                <li key={cwd} className="cloud-sync-remote-auth-row">
-                  <code title={cwd}>{cwd}</code>
-                </li>
-              ))}
-            </ul>
-          )}
-          <div className="cloud-sync-remote-serve-peer">
-            <span>已配对的控制端：</span>
-            {(serving?.peers ?? []).length === 0 ? (
-              <em>还没有</em>
-            ) : (
-              <span className="cloud-sync-remote-peers">
-                {(serving?.peers ?? []).map((peer) => (
-                  <span key={peer.deviceId} className="cloud-sync-remote-peer-tag">
-                    {peer.name || peer.deviceId.slice(0, 8)}
-                    <button
-                      type="button"
-                      title={`断开 ${peer.name || peer.deviceId}`}
-                      aria-label={`断开 ${peer.name || peer.deviceId}`}
-                      disabled={Boolean(busy)}
-                      onClick={() => setConfirmRevoke(peer.deviceId)}
-                    >
-                      <Trash2 size={11} />
-                    </button>
-                  </span>
-                ))}
-              </span>
-            )}
-          </div>
-          {confirmRevoke && (serving?.peers ?? []).some((peer) => peer.deviceId === confirmRevoke) ? (
-            <div className="cloud-sync-remote-confirm">
-              <span>断开这个控制端？它之后要重新配对才能进来。</span>
-              <Button size="compact" variant="ghost" onClick={() => setConfirmRevoke('')}>
-                取消
-              </Button>
-              <Button size="compact" variant="danger" onClick={() => void revoke(confirmRevoke)}>
-                断开
-              </Button>
-            </div>
-          ) : null}
-          <div className="cloud-sync-actions">
-            <Button size="compact" variant="ghost" onClick={() => void launcher?.configure?.().catch((problem) => setActionError(errorText(problem)))}>
-              工作区设置
-            </Button>
-            <Button size="compact" disabled={Boolean(busy) || !serving?.workspaces?.length} onClick={() => void makeCode()}>
-              <Link2 size={13} /> 生成配对码
-            </Button>
-            {ownCode ? (
-              <>
-                <code className="cloud-sync-remote-code">{ownCode}</code>
-                <Button size="compact" variant="ghost" onClick={() => void copyCode()}>
-                  <Copy size={13} /> 复制
-                </Button>
-              </>
-            ) : null}
-          </div>
-          {serving?.error ? <p className="cloud-sync-error">{serving.error}</p> : null}
-        </section>
       </div>
     );
   }
@@ -1238,7 +701,6 @@ function RemoteWorkspace({ api, route, onRoute, surface = 'page' }) {
           ariaLabel="返回设备列表"
           onClick={() => {
             setActionError('');
-            setNotice('');
             onRoute({ view: REMOTE_VIEW });
           }}
         >
@@ -1548,12 +1010,11 @@ function RemoteRow({ row }) {
   );
 }
 
-/** 一台电脑那段：授权目录、同目录下的多条最近对话、配对 / 撤销。 */
+/** 执行端提供的目录和同目录下的最近会话。 */
 function DeviceSection({
   device,
   recent,
   busy,
-  onInvite,
   onNew,
   onResume,
 }) {
@@ -1564,20 +1025,14 @@ function DeviceSection({
         <strong className="cloud-sync-device-name">{device.name}</strong>
         <span className="cloud-sync-device-meta">
           {device.online ? '在线' : '不在线'}
-          {device.paired ? ` · ${device.workspaces.length} 个目录` : ' · 未配对'}
+          {` · ${device.workspaces.length} 个目录`}
         </span>
         <span className="cloud-sync-spacer" aria-hidden="true" />
-        {!device.paired && (
-          <Button size="compact" variant="ghost" onClick={onInvite}>
-            <Link2 size={13} /> 填配对码
-          </Button>
-        )}
       </header>
 
-      {device.paired ? (
-        device.workspaces.length === 0 ? (
+      {device.workspaces.length === 0 ? (
           <p className="cloud-sync-remote-empty">
-            正在等待这台电脑的工作区列表。可以在对方的 Cloud Sync 设置中选择允许远程操作的目录。
+            这台电脑暂未提供目录。可以在它的 Remote Workspace 设置中选择共享目录。
           </p>
         ) : (
           <div className="cloud-sync-dirs">
@@ -1625,72 +1080,22 @@ function DeviceSection({
               );
             })}
           </div>
-        )
-      ) : null}
+      )}
     </article>
   );
 }
 
 /* ------------------------------------------------------------------ 输入框入口 */
 
-let summaryCache = { at: 0, value: null };
-
-/** 输入框那一枚只在挂载时看一眼设备数：一分钟内复用，不在聊天里常驻轮询。 */
-async function loadRemoteSummary(api) {
-  if (Date.now() - summaryCache.at < 60_000) return summaryCache.value;
-  const request = api?.launcher?.request;
-  if (typeof request !== 'function') return null;
-  try {
-    const rows = remoteDeviceRows(await request('remoteDevices', {}));
-    const value = {
-      paired: rows.filter((row) => row.paired).length,
-      online: rows.filter((row) => row.paired && row.online).length,
-    };
-    summaryCache = { at: Date.now(), value };
-    return value;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * 输入框动作区里的那一枚：日常聊天的入口。
- *
- * 点一下打开远程工作区的选择面（`api.openPage`）——不是把对话埋进卡片里：那边要宽度
- * 放正文、放选择题，而且它是一条**真的会话**，用户会想在里面多待一会儿。选择面第一块
- * 就是「上次的会话 / 最近的远程对话」，所以「回到刚才那条」是一次点击；返回本机就走
- * 页面自己的「切回本机」，原来的对话还在。
- *
- * 宿主里不出现插件名：宿主只提供「按 id 打开我的整页」，这个名字是本文件自己说的。
- */
 export function Composer({ api, isMobile }) {
-  const [summary, setSummary] = useState(() => summaryCache.value);
-  useEffect(() => {
-    let alive = true;
-    void loadRemoteSummary(api).then((next) => {
-      if (alive && next) setSummary(next);
-    });
-    return () => {
-      alive = false;
-    };
-  }, [api]);
-  const online = summary?.online ?? 0;
   const open = () => {
-    // 浮窗宿主没有整页这一层（那里的窗口是同步状态）；退到它，入口仍在状态页上
     if (api?.openPage?.({ search: { view: REMOTE_VIEW } })) return;
     void api?.launcher?.show?.()?.catch?.(() => {});
   };
-  const label = isMobile ? '' : '设备';
-  const title = lastRemote?.conversationId
-    ? '远程工作区 · 回到刚才那条会话'
-    : online
-      ? `远程工作区 · ${online} 台在线`
-      : '远程工作区 · 在另一台电脑上干活';
   return (
-    <button type="button" className="cloud-sync-chip" title={title} aria-label={title} onClick={open}>
+    <button type="button" className="cloud-sync-chip" title="远程工作区" aria-label="远程工作区" onClick={open}>
       <Monitor size={13} />
-      {label ? <span>{label}</span> : null}
-      {online ? <span className="cloud-sync-chip-badge">{online}</span> : null}
+      {isMobile ? null : <span>设备</span>}
     </button>
   );
 }

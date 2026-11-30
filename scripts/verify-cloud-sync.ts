@@ -7,15 +7,13 @@
  * 每个进程只用一个 MICA_HOME，所以两台「电脑」就是两个进程。
  *
  * 用法：
- *   MICA_HOME=/tmp/a bun run scripts/verify-cloud-sync.ts sync '{"serverUrl":"…","accessKey":"…"}'
- *   MICA_HOME=/tmp/a bun run scripts/verify-cloud-sync.ts status '{"…"}'
+ *   MICA_HOME=/tmp/a MICA_VERIFY_SERVER=http://127.0.0.1:8799 bun run scripts/verify-cloud-sync.ts sync < /path/to/test-password
  */
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import createLauncher from '../plugins/cloud-sync/launcher.js';
 
 const action = process.argv[2] ?? 'sync';
-const overrides = JSON.parse(process.argv[3] ?? '{}') as Record<string, unknown>;
 
 const home = process.env.MICA_HOME;
 if (!home) throw new Error('必须设置 MICA_HOME');
@@ -23,17 +21,7 @@ if (!home) throw new Error('必须设置 MICA_HOME');
 const dataDirectory = join(home, 'plugin-data', 'cloud-sync');
 mkdirSync(dataDirectory, { recursive: true });
 
-// 与清单里的默认值保持一致；被 overrides 覆盖的部分就是这次要验证的配置。
-const settings: Record<string, string> = {
-  serverUrl: '',
-  accessKey: '',
-  spaceId: 'default',
-  machineName: '',
-  autoSync: 'true',
-  syncInterval: '60',
-  maxDocumentMiB: '64',
-  ...Object.fromEntries(Object.entries(overrides).map(([key, value]) => [key, String(value)])),
-};
+const settings = { serverUrl: process.env.MICA_VERIFY_SERVER ?? '', password: readFileSync(0, 'utf8').trim() };
 
 const launcher = createLauncher({
   dataDirectory,

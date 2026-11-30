@@ -21,7 +21,8 @@ export type PluginToolDescriptor = {
   overlappable?: boolean;
   /**
    * 工具行左侧的 emoji。用户插件（普通 JS，没有 `MicaTool` 可继承）只有这一处能声明，
-   * 缺省是默认齿轮——界面上就与别的工具分不出来。
+   * 不声明时界面按工具名的词根推断（见 `packages/mica-common/toolIcons.ts`）。
+   * 推断认不出时会显示拼图，不会显示齿轮。
    */
   icon?: string;
   execute(input: ToolInput, callbacks?: ToolExecuteCallbacks): Promise<ToolResult> | ToolResult;

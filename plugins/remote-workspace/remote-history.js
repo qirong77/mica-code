@@ -1,7 +1,7 @@
 import { micaSession } from '@packages/mica-session/index.js';
 
 /**
- * 已配对电脑（B）的会话目录与历史投影，**只读**，供控制端（A）在加密通道里查看。
+ * 执行电脑（B）的会话目录与历史投影，**只读**，供控制端（A）在加密通道里查看。
  *
  * 投影在会话所属的那台机器上完成：B 读自己的磁盘，只把有界文本经加密帧（96 KiB）回给 A。
  * A 不执行这些历史，也不需要文件同步——关掉同步后这条路径照常可用，所以边界按 UTF-8
@@ -119,7 +119,7 @@ function resolveStore(store) {
 export function listWorkspaceSessions({ machineId, workspaces, store } = {}) {
   const owner = normalizeMachineId(machineId);
   if (!owner) {
-    throw new RemoteHistoryError('machineId 无效：只能按已配对电脑自己的身份列出它的历史');
+    throw new RemoteHistoryError('machineId 无效：只能按执行电脑自己的身份列出它的历史');
   }
   const allowed = normalizeWorkspaces(workspaces);
   if (allowed.length === 0) return [];

@@ -564,6 +564,11 @@ export function PluginDetail({
         {error ? <Alert message={error} /> : null}
         {pageError ? <Alert message={pageError} /> : null}
         {plugin.description ? <p className="plugin-description">{plugin.description}</p> : null}
+        {plugin.documentationUrl ? (
+          <p className="plugin-description">
+            <a href={plugin.documentationUrl} target="_blank" rel="noreferrer">配置文档 ↗</a>
+          </p>
+        ) : null}
         {plugin.error ? <Alert message={plugin.error} /> : null}
         {/* 插件上报的「点一下就能变好」：提示点已经把人引到这里，这里给的是那个按钮。
             一直挂着不卸载：动作成功后插件往往会撤掉 attention，结果那句话还得留在原地。 */}

@@ -9,6 +9,7 @@ import floatingWindowManifest from '../../plugins/floatingwindow/plugin.json';
 import globalSearchManifest from '../../plugins/global-search/plugin.json';
 import maccyManifest from '../../plugins/mica-maccy/plugin.json';
 import quickButtonsManifest from '../../plugins/quick-buttons/plugin.json';
+import remoteWorkspaceManifest from '../../plugins/remote-workspace/plugin.json';
 import replyDigestManifest from '../../plugins/reply-digest/plugin.json';
 import scheduleManifest from '../../plugins/schedule/plugin.json';
 import sessionCompactManifest from '../../plugins/session-compact/plugin.json';
@@ -33,6 +34,7 @@ export const officialPluginManifests: PluginManifest[] = [
   readManifest(askManifest),
   readManifest(browserCookieSyncManifest),
   readManifest(cloudSyncManifest),
+  readManifest(remoteWorkspaceManifest),
   readManifest(commitManifest),
   readManifest(webSearchManifest),
   readManifest(todoManifest),

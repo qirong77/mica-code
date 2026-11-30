@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -6,6 +7,10 @@ import { expect, it, vi } from 'vitest';
 import { createRemoteRelay, type RemoteFrameInput, type RemoteRole } from '@apps/sync/server/src/remote.js';
 import { createPluginAskBroker, type PluginAskHost } from '@apps/cli/src/headless/PluginAskBroker.js';
 import type { MicaAskAnswerParams, MicaAskPending } from '@packages/mica-runtime/index.js';
+import { readPluginData, writePluginData } from '@packages/mica-plugin/PluginData.js';
+import { writeTextFileAtomic } from '@packages/mica-config/atomicWrite.js';
+import { deriveSpaceKeys } from '@packages/mica-sync/index.js';
+import createLauncher from './launcher.js';
 import { AskUserTool } from '../ask/AskTool.js';
 import { createRemoteWorkspaces } from './remote-workspaces.js';
 import { createRemoteExecution } from './remote-conversations.js';
@@ -13,7 +18,7 @@ import { createRemoteHostPool } from './remote-host.js';
 import type { listWorkspaceSessions } from './remote-history.js';
 
 it('routes chat, Commit, compaction and Ask to the bound workspace across lost receipts and restarts', async () => {
-  const base = mkdtempSync(join(tmpdir(), 'mica-workspace-pair-'));
+  const base = mkdtempSync(join(tmpdir(), 'mica-workspace-account-'));
   let now = Date.now();
   const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
   const relay = createRemoteRelay({ now: () => now });
@@ -125,6 +130,8 @@ it('routes chat, Commit, compaction and Ask to the bound workspace across lost r
   });
   const config = {
     accountId: account,
+    encryptionKey: Buffer.alloc(32, 7),
+    verifyPassword: vi.fn(async () => {}),
     serverUrl: 'https://relay.test',
     client,
     executable: null,
@@ -155,15 +162,12 @@ it('routes chat, Commit, compaction and Ask to the bound workspace across lost r
   });
   try {
     await b.tick();
-    const { code } = await b.request('remotePairCode');
-    const paired = a.request('remotePair', { deviceId: home, code });
-    await setImmediate();
-    await b.tick();
-    expect(await paired).toMatchObject({ ok: true });
-
     await a.request('remoteDevices');
     await b.tick();
-    expect(await a.request('remoteDevices')).toMatchObject({ paired: [{ deviceId: home, workspaces: [cwd, movedCwd] }] });
+    expect(await a.request('remoteDevices')).toEqual({
+      devices: [{ deviceId: home, name: '家里', online: true, workspaces: [cwd, movedCwd] }], recent: [], error: '',
+    });
+    expect(await b.request('remoteDevices')).toMatchObject({ devices: [{ deviceId: office, online: true, workspaces: [] }] });
     const { conversationId } = await a.request('remoteOpen', { deviceId: home, cwd });
     const target = { conversationId, deviceId: home, cwd };
     await b.tick();
@@ -459,5 +463,125 @@ it('persists action acceptance before execution, reports an interrupted result a
   } finally {
     b.dispose();
     rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+it('uses the verified connection file for menus and background tasks, including a disconnect during HTTP', async () => {
+  const base = mkdtempSync(join(tmpdir(), 'mica-workspace-connection-'));
+  vi.stubEnv('MICA_HOME', base);
+  const settings = { serverUrl: 'https://relay.test/', accessKey: 'workspace-test-password', remoteWorkspaces: '' };
+  const keys = deriveSpaceKeys(settings.accessKey, 'default');
+  const dataDirectory = join(base, 'plugin-data', 'remote-workspace');
+  mkdirSync(dataDirectory, { recursive: true });
+  const file = join(dataDirectory, 'data.json');
+  const connect = () => writeTextFileAtomic(file, JSON.stringify({ serverUrl: 'https://relay.test', accountId: keys.accountId, requestId: randomUUID(), connectionState: '已连接' }));
+  const disconnect = () => writeTextFileAtomic(file, JSON.stringify({ connectionState: '已断开' }));
+  const tasks = new Map<string, (context: { signal: AbortSignal }) => Promise<void> | void>();
+  const launcher = () => createLauncher({
+    dataDirectory,
+    readData: () => readPluginData(base, 'remote-workspace'),
+    writeData: (value: unknown, options: { expectedVersion: string | null }) => writePluginData(base, 'remote-workspace', value, options),
+    settings: { get: () => settings },
+    background: { register: (task: { id: string; run: (context: { signal: AbortSignal }) => Promise<void> | void }) => {
+      tasks.set(task.id, task.run);
+      return { dispose: () => tasks.delete(task.id) };
+    } },
+  });
+  const calls: string[] = [];
+  const registrations: string[] = [];
+  const removals: string[] = [];
+  let passwordMode = false;
+  let service = 'sync';
+  let rejectPassword = true;
+  let blockList = false;
+  let listSignal: AbortSignal | null = null;
+  let releaseDelete: () => void = () => {};
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    const path = new URL(url).pathname;
+    calls.push(`${init.method || 'GET'} ${path}`);
+    expect(init.redirect).toBe('error');
+    if (path === '/health') return Response.json(passwordMode ? { ok: true, auth: 'password', service } : { ok: true });
+    expect(new Headers(init.headers).get('x-mica-sync-token')).toBe(keys.token);
+    if (path === '/v1/status') return rejectPassword ? Response.json({ error: '密码错误' }, { status: 401 }) : Response.json({ ok: true });
+    if (init.method === 'DELETE') {
+      removals.push(new URL(url).searchParams.get('registrationId')!);
+      await new Promise<void>((resolve) => { releaseDelete = resolve; });
+      return Response.json({ ok: true });
+    }
+    if (init.method === 'POST' && path === '/v1/remote/devices') {
+      const registration = JSON.parse(String(init.body));
+      registrations.push(registration.registrationId);
+      return Response.json({ device: { deviceId: registration.machineId } });
+    }
+    if (path === '/v1/remote/devices') {
+      if (blockList) {
+        listSignal = init.signal!;
+        await new Promise((_, reject) => init.signal!.addEventListener('abort', () => reject(new Error('aborted')), { once: true }));
+      }
+      return Response.json({ devices: [{ deviceId: 'other', name: '执行端', online: false }] });
+    }
+    if (path === '/v1/remote/channels') return Response.json({ channels: [] });
+    throw new Error(`unexpected ${path}`);
+  });
+  const run = (id: string) => tasks.get(id)!({ signal: new AbortController().signal });
+  let app = launcher();
+  try {
+    expect(await app.request('remoteDevices')).toEqual({ recent: [], devices: [], error: expect.stringContaining('未连接') });
+    await run('remote');
+    expect(calls).toEqual([]);
+    connect();
+    expect((await app.request('remoteDevices')).error).toContain('未启用密码验证');
+    expect(calls).toEqual(['GET /health']);
+    passwordMode = true;
+    expect((await app.request('remoteDevices')).error).toContain('工作区');
+    expect(calls).toEqual(['GET /health', 'GET /health']);
+    service = 'workspace';
+    expect((await app.request('remoteDevices')).error).toContain('密码');
+    expect(registrations).toHaveLength(0);
+    rejectPassword = false;
+    expect(JSON.parse(readFileSync(file, 'utf8')).accountId).toBeUndefined();
+    connect();
+    expect(await app.request('remoteDevices')).toEqual({
+      devices: [{ deviceId: 'other', name: '执行端', online: false, workspaces: [] }], recent: [], error: '',
+    });
+    expect(registrations).toHaveLength(1);
+    blockList = true;
+    const pending = app.request('remoteDevices');
+    await setImmediate();
+    expect(listSignal).toBeTruthy();
+    disconnect();
+    await run('connection');
+    expect(listSignal!.aborted).toBe(true);
+    expect((await pending).error).toContain('未连接');
+    expect(removals).toEqual(registrations);
+    connect();
+    blockList = false;
+    service = 'combined';
+    const reconnected = app.request('remoteDevices');
+    await setImmediate();
+    expect(registrations).toHaveLength(1);
+    releaseDelete();
+    expect((await reconnected).error).toBe('');
+    expect(registrations).toHaveLength(2);
+    expect(registrations[0]).not.toBe(registrations[1]);
+    settings.accessKey = 'another-test-password';
+    expect(await app.request('remoteDevices')).toMatchObject({ devices: [], error: expect.stringContaining('未连接') });
+    await setImmediate();
+    expect(removals).toEqual(registrations);
+    expect(JSON.parse(readFileSync(file, 'utf8')).accountId).toBeUndefined();
+    releaseDelete();
+    disconnect();
+    await app.dispose();
+    app = launcher();
+    const requests = calls.length;
+    await run('remote');
+    expect(calls).toHaveLength(requests);
+    await expect(app.request('remoteSend', { text: 'test' })).rejects.toThrow('未连接');
+  } finally {
+    releaseDelete();
+    await app.dispose();
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    rmSync(base, { recursive: true, force: true });
   }
 });

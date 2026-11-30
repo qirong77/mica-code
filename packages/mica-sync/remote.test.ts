@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { deriveSpaceKeys } from './crypto.js';
 import {
   createRemoteInbox,
+  deriveWorkspaceKeys,
   openRemoteFrame,
   remoteFrameKey,
   sealRemoteFrame,
@@ -17,6 +18,19 @@ import {
 describe('remote frames', () => {
   const keys = deriveSpaceKeys('remote-frame-passphrase', 'default');
   const target = { conversationId: 'chat-1', cwd: '/tmp/work', syncId: 'view-1' };
+
+  it('binds workspace frames to the client-only key, account and ordered machine IDs', () => {
+    const channel = deriveWorkspaceKeys(keys.encryptionKey, keys.accountId, 'home', 'office');
+    const frame = sealRemoteFrame(channel, 'relay', { seq: 1, from: 'controller', payload: { kind: 'workspaces.get', queryId: 'q' } });
+    expect(openRemoteFrame(channel, 'relay', frame)?.kind).toBe('workspaces.get');
+    for (const wrong of [
+      keys,
+      deriveWorkspaceKeys(Buffer.from(keys.token, 'hex'), keys.accountId, 'home', 'office'),
+      deriveWorkspaceKeys(keys.encryptionKey, 'other-account', 'home', 'office'),
+      deriveWorkspaceKeys(keys.encryptionKey, keys.accountId, 'office', 'home'),
+      deriveWorkspaceKeys(keys.encryptionKey, keys.accountId, 'home', 'other-controller'),
+    ]) expect(openRemoteFrame(wrong, 'relay', frame)).toBeNull();
+  });
 
   it('同一把密钥能来回', () => {
     const frame = sealRemoteFrame(keys, 'channel-a', {

@@ -7,7 +7,10 @@ it('reads the tool emoji from the registry, not from a table of its own', () => 
   expect(getToolIcon('read_file')).toBe('📖');
   expect(getToolIcon('run_shell')).toBe('⚡️');
   expect(getToolIcon('mcp__mica-browser__control')).toBe('🔌');
-  expect(getToolIcon('not_a_tool')).toBe('⚙️');
+  // 模型调错名字 / 历史消息里的旧工具：按词根推断，不再显示齿轮。
+  expect(getToolIcon('list')).toBe('📂');
+  expect(getToolIcon('not_a_tool')).toBe('🧩');
+  expect(getToolIcon('not_a_tool')).not.toBe('⚙️');
 });
 
 it('shows the emoji a plugin declared when it registered the tool', () => {

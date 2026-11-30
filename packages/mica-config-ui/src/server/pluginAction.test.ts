@@ -44,6 +44,17 @@ describe('config page plugin actions', () => {
     ]);
   });
 
+  it('passes credential-bearing drafts through stdin and keeps them out of the process arguments', async () => {
+    const cliPath = fakeCli('');
+    writeFileSync(cliPath, '#!/bin/sh\nprintf "%s\\n" "$@" > "$0.args"\ncat > "$0.input"\nprintf \'{"ok":true,"message":"done"}\\n\'\n');
+    const values = { accessKey: 'private-test-value' };
+    await runPluginAction({ id: 'remote-workspace', action: 'connect', values }, { cliPath });
+    const args = readFileSync(`${cliPath}.args`, 'utf8');
+    expect(args).toContain('--values\n-\n');
+    expect(args).not.toContain(values.accessKey);
+    expect(JSON.parse(readFileSync(`${cliPath}.input`, 'utf8'))).toEqual(values);
+  });
+
   it('rejects relative workspace context instead of resolving against the server directory', async () => {
     await expect(
       runPluginAction({ id: 'video', action: 'check', cwd: 'wrong' }, { cliPath: '/must-not-start' }),

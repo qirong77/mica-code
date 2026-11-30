@@ -50,6 +50,7 @@ export type PluginInspection = {
   name: string;
   version?: string;
   description: string;
+  documentationUrl?: string;
   /** 清单声明的图标名；清单坏掉或没声明时为空字符串，界面用默认图标兜底。 */
   icon: string;
   /** 插件目录的绝对路径。 */
@@ -250,6 +251,7 @@ function inspectPlugin(dir: string, manifestFile: string, dirName: string): Plug
     name: manifest.name,
     version: manifest.version,
     description: manifest.description,
+    ...(manifest.documentationUrl ? { documentationUrl: manifest.documentationUrl } : {}),
     icon: manifest.icon,
     entryFile,
     settings: manifest.settings,

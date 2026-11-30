@@ -22,6 +22,8 @@
 停用时统一回收。启动器可声明隔离网页视图，
 由插件界面经 `api.launcher.web` 控制导航。完整约定见 [插件文档](../plugins/README.md)。
 
+清单 `desktop.background` 为无窗口的桌面后台加载 `launcher.js`。`PluginManifest.documentationUrl` 为插件设置页指定 HTTPS 配置指南。
+
 `mica-plugin` 的 `PluginTurnPrepareEvent` 描述持久 headless 会话的异步轮前维护钩子：
 在 lease 内、用户输入落盘前读取前后模型配置并可压缩历史。
 
@@ -44,7 +46,7 @@ lease、一个维护窗口、一次落盘——`{ mode: 'quick', modelAboveToken
 - `@anthropic/ink`：仓库内 vendored 的 Ink 分支，`mica-ui` 各组件唯一的 Ink 来源。
 - `mica-session`：会话快照的本地保存、读取和列表；`SessionTurnLease.isHeld()` 按磁盘 token 校验句柄归属，删除与 turn 共用租约，活跃 writer 存在时拒绝删除。
 - `mica-config`：本地配置读写；provider 模型列表由用户手填，`defaultModel` 配置新会话的 provider/model/effort，`micaConfig.resetSessionModelDefaults()` 重读默认值。
-- `mica-sync` 提供自有同步服务的 HTTPS 客户端，以及配对设备之间的加密帧和长轮询接口。[协议](./mica-sync/README.md)
+- `mica-sync` 提供自有同步服务的 HTTPS 客户端，以及同账号工作区设备之间的加密帧和长轮询接口。[协议](./mica-sync/README.md)
 - `mica-commands`：通用斜杠命令注册与分发。
 - `mica-builtin-commands`：Mica Code 内置产品命令。
 - `mica-context`：上下文管理能力，当前主要是 compact。
@@ -116,7 +118,7 @@ bunx tsc --noEmit
 
 插件工具通过 `ctx.tools.register()` 注册时，由 PluginManager 自动注入 `group: { key, label }`（插件 id 与清单名称），宿主传给工具 registry。会话能力与默认能力列表按插件归组，只提供整组开关；工具详情的开关同样作用于整组。
 
-工具行 emoji 只有一个声明处：内置工具类的 `icon`、插件注册选项 `{ icon }`（纯描述工具写 `icon` 字段）。`micaTools.getIcon()`（`mica-common/toolIcons.ts` 负责历史名归一与 MCP 插头）是唯一解析入口，界面不再各存一张表；桌面渲染层在另一个进程，读的是 `micaTools.publishIcons()` 写出的 `$MICA_HOME/tool-icons.json` 投影（只有常驻 `mica app-server` 写它）。
+工具行 emoji 的声明处只有工具自己：内置工具类的 `icon`、插件注册选项 `{ icon }`（纯描述工具写 `icon` 字段）。`micaTools.getIcon()` 是唯一解析入口：声明优先，没声明时 `mica-common/toolIcons.ts` 按名字里的语义词推断（`list*` → 📂、`ssh*` → 🖥️、`read*` → 📖），认不出来才用 🧩，不会回落齿轮；MCP 工具按 `mcp__` 前缀统一成插头。界面不再各存一张表；桌面渲染层在另一个进程，读的是 `micaTools.publishIcons()` 写出的 `$MICA_HOME/tool-icons.json` 投影（只有常驻 `mica app-server` 写它）。
 
 提示词段落的可选 `available()` 表达插件自身的启用条件，检查快照返回对应 `available`；不可用时用户正文覆盖也不注入。可用性是即时检查结果，不写入提示词控制文件或会话数据。
 

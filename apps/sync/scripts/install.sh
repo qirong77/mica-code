@@ -14,6 +14,11 @@ INSTALL_DIR="$HOME/Library/Application Support/qirong/mica-sync"
 LOG_DIR="$HOME/.mica-sync"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 
+if [ ! -s "$LOG_DIR/authorized-accounts" ]; then
+  echo "Set a sync password first with MICA_SYNC_DATA=\"$LOG_DIR\" \"$HERE/scripts/set-password.sh\"" >&2
+  exit 1
+fi
+
 mkdir -p "$INSTALL_DIR" "$LOG_DIR" "$HOME/Library/LaunchAgents"
 sed -e "s#__REPO__#$ROOT#g" "$HERE/scripts/start.sh" > "$INSTALL_DIR/start.sh"
 chmod +x "$INSTALL_DIR/start.sh"
@@ -26,7 +31,7 @@ launchctl enable "gui/$(id -u)/$LABEL"
 
 # 等它真的开始监听：bootstrap 成功只代表 launchd 收下了任务。
 for _ in 1 2 3 4 5 6 7 8 9 10; do
-  if curl -sf -m 2 "http://127.0.0.1:${MICA_SYNC_PORT:-8788}/health" >/dev/null 2>&1; then
+  if curl -sf -m 2 "http://127.0.0.1:${MICA_SYNC_PORT:-8788}/health" | grep -q '"auth":"password"'; then
     echo "mica-sync is up on 127.0.0.1:${MICA_SYNC_PORT:-8788}"
     exit 0
   fi
