@@ -1197,7 +1197,9 @@ export function Composer({ api, isMobile, onOpenSettings }) {
       <button
         ref={triggerRef}
         type="button"
-        className="chat-context-action cloud-sync-device-trigger"
+        /* 复用工具条自己的 chip 规则（`.chat-workspace-toolbar .arco-btn`）：
+           尺寸、底色、字号都只有那一份，不会再出现一个 72px 高的方块。 */
+        className="arco-btn chat-context-action cloud-sync-device-trigger"
         aria-haspopup="menu"
         aria-expanded={open}
         title="选择在另一台电脑上工作"

@@ -460,27 +460,6 @@
   overflow-wrap: anywhere;
 }
 
-/* 输入框动作区里的那一枚入口：与旁边的图标按钮同高，字色交给动作条 */
-.cloud-sync-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 22px;
-  padding: 0 7px;
-  border: 0;
-  border-radius: 5px;
-  background: transparent;
-  color: color-mix(in srgb, var(--color-fg-max, #111) 38%, transparent);
-  font-size: 11px;
-  line-height: 1;
-  cursor: pointer;
-}
-
-.cloud-sync-chip:hover {
-  background: color-mix(in srgb, var(--color-fg-max, #111) 7%, transparent);
-  color: color-mix(in srgb, var(--color-fg-max, #111) 70%, transparent);
-}
-
 /* ---------------------------------------------------------------- 设备弹层
 
    输入框上方工具条里的「设备」：一个贴着按钮的小面板，选电脑和项目就直接切过去。
@@ -614,18 +593,6 @@
   color: var(--color-accent, #2563eb);
   font: inherit;
   cursor: pointer;
-}
-
-.cloud-sync-chip-badge {
-  min-width: 14px;
-  padding: 0 3px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--color-accent, #2563eb) 88%, transparent);
-  color: var(--color-panel, #fff);
-  font-size: 9.5px;
-  line-height: 14px;
-  text-align: center;
-  font-variant-numeric: tabular-nums;
 }
 
 /* 最近的远程对话：设备离线时这是唯一能把窗口刷新后的会话找回来的路 */
