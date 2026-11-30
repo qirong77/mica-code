@@ -5993,10 +5993,15 @@ export function ChatView({
                     { value: 'default', label: '默认角色', detail: '内置默认系统提示' },
                     ...(result.roles || []).map((role) => {
                       const name = typeof role === 'string' ? role : role?.name
+                      // `label` 是人看的标题，`detail` 只是行尾那截灰色副标题。角色名字在两侧
+                      // 都写一遍没有意义，所以副标题只说来源；插件 id 和名字不同时才带上 id。
+                      const pluginId =
+                        typeof role?.pluginId === 'string' ? role.pluginId.trim() : ''
                       return {
                         value: name,
-                        ...(typeof role === 'object' && role?.tag === 'plugin'
-                          ? { detail: `插件${role.pluginId ? ` · ${role.pluginId}` : ''}` }
+                        label: name,
+                        ...(role?.tag === 'plugin'
+                          ? { detail: pluginId && pluginId !== name ? `插件 · ${pluginId}` : '插件' }
                           : {})
                       }
                     })

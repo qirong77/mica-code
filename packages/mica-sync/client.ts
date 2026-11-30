@@ -126,15 +126,16 @@ export function createSyncClient(options: SyncClientOptions) {
   }
 
   // Transfer retries use a fixed read offset, upload identity or CAS baseline.
-  async function retryTransfer<T>(request: () => Promise<T>): Promise<T> {
+  async function retryTransfer<T>(request: () => Promise<T>, retryTimeout = false): Promise<T> {
     for (let attempt = 0; ; attempt++) {
       options.signal?.throwIfAborted();
       try {
         return await request();
       } catch (error) {
         options.signal?.throwIfAborted();
-        // 整轮预算内没有回音：重试只是再等一个预算，留给下一轮。
-        if (error instanceof SyncTimeoutError) throw error;
+        // 整轮预算内没有回音：控制类请求重试只是再等一个预算，留给下一轮；
+        // 幂等的读（分片下载）例外——链路卡一下换个连接往往就过去了。
+        if (error instanceof SyncTimeoutError && !retryTimeout) throw error;
         if (error instanceof SyncHttpError && error.status < 500 && ![408, 429].includes(error.status)) throw error;
         if (attempt >= 3) throw error;
         await delay(250 * 2 ** attempt, undefined, { signal: options.signal });
@@ -151,7 +152,7 @@ export function createSyncClient(options: SyncClientOptions) {
       const query = new URLSearchParams({ key, offset: String(offset), length: String(DEFAULT_PART_BYTES) });
       let chunk: ChunkPayload;
       try {
-        chunk = await retryTransfer(() => call<ChunkPayload>(`/v2/documents/chunk?${query}`));
+        chunk = await retryTransfer(() => call<ChunkPayload>(`/v2/documents/chunk?${query}`), true);
       } catch (error) {
         if (
           !offset &&
@@ -199,8 +200,15 @@ export function createSyncClient(options: SyncClientOptions) {
         if (service === 'combined') throw new Error('请填写同时提供同步和工作区的服务器地址（combined）');
         throw new Error(`请填写${service === 'sync' ? '云同步' : '电脑工作区'}服务的地址`);
       }
-      const status = await call<{ ok?: boolean }>('/v1/status');
-      if (status.ok !== true) throw new Error('服务器未确认连接');
+      try {
+        const status = await call<{ ok?: boolean }>('/v1/status');
+        if (status.ok !== true) throw new Error('服务器未确认连接');
+      } catch (error) {
+        // `/health` 已经证明服务在线、密码也是这一套；`/v1/status` 要读存储，
+        // 存储慢的时候不该把整台机器判成「连不上」（设备列表、切换设备都靠这一步）。
+        // 密码真错了会在后面的业务请求上 401，不会漏过去。
+        if (!(error instanceof SyncTimeoutError)) throw error;
+      }
     },
     async handshake(machine: { id: string; name: string; platform: string }): Promise<void> {
       await call('/v2/handshake', { method: 'POST', body: JSON.stringify(machine) });

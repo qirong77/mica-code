@@ -251,10 +251,18 @@ export function createFileSync(ctx, account) {
       .then((report) => {
         if (stop.signal.aborted) return report;
         if (report.outcome === 'error' || report.outcome === 'offline') {
-          ctx.health.report({ issueKey: 'sync', level: 'error', message: report.message || '同步失败', hint: '请在插件设置中核对服务器地址与密码。' });
+          // 超时/不可达不是密码问题：别让一句话把用户带偏。
+          const timeout = /未响应|aborted/i.test(report.message || '');
+          ctx.health.report({
+            issueKey: 'sync', level: 'error', message: report.message || '同步失败',
+            hint: timeout ? '同步服务暂时没有响应，稍后会自动重试；一直这样就先检查服务器或网络。' : '请在插件设置中核对服务器地址与密码。',
+          });
         } else if (report.outcome === 'pending' && report.message) {
           ctx.health.report({ issueKey: 'sync', level: 'warn', message: report.message, hint: '同步进度已保留。发生冲突的版本可在本机 backups/cloud-sync-conflicts/ 中核对。' });
-        } else if (report.outcome === 'ok' && ctx.health.read('sync')) ctx.health.clear('sync');
+        } else if (ctx.health.read('sync')) {
+          // 已经恢复（哪怕还没跑完一整轮）：上面那条错误不该继续挂着。
+          ctx.health.clear('sync');
+        }
         return report;
       }).finally(() => { running = null; });
     return running;

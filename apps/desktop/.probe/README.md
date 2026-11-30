@@ -22,6 +22,7 @@
 | `ask-dock/`        | `ask` 插件的提问卡：真实 `AskDock` 的四种形态 × 六套主题，看它是不是一屏里最先被看见的那个（选项 + 永远在的自由输入框 + 确认条） |
 | `plugin-panel/`    | 插件面板弹窗（SSH 的 `desktop.panel.display: "modal"`）：真实 `ModalShell` + `SplitView` + `PluginPanelSection`，看弹窗宽高、左栏宽度、表格列与勾选列 |
 | `maccy/`           | 剪贴板浮窗：真实 `Launcher` + 假 launcher，按清单的 760×560 看搜索行、列表与预览、右键菜单、暂停胶囊；`#probe-out` 打出头部/行内/预览的按钮数与行高 |
+| `role-picker/`     | 输入框底栏那枚角色下拉：真实 `ComposerRolePicker` + 假角色目录，看每行「名字 + 来源」是否都在、弹层外壳与滚动层的卡片是否只有一层、长名单滚动后有没有半行；`#probe-out` 打出每行高度与文本 |
 
 ## 运行
 
@@ -38,6 +39,7 @@ npx vite --config .probe/digest-design/vite.config.mjs   # http://127.0.0.1:5234
 npx vite --config .probe/maccy/vite.config.mjs          # http://127.0.0.1:5240/?theme=light
 npx vite --config .probe/dock-rows/vite.config.mjs      # http://127.0.0.1:5237
 npx vite --config .probe/ask-dock/vite.config.mjs       # http://127.0.0.1:5238
+npx vite --config .probe/role-picker/vite.config.mjs    # http://127.0.0.1:5241
 npx vite --config .probe/plugin-panel/vite.config.mjs   # http://127.0.0.1:5239/?theme=light
 ```
 

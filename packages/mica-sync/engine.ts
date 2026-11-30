@@ -893,7 +893,12 @@ class SyncRound {
     const caughtUp = await this.changesFeed();
     const discovered = caughtUp ? await this.discoverManaged() : undefined;
     const changed = this.deps.tracker?.take() ?? null;
-    const pendingKeys = Object.keys(this.state.pending).filter((key) => this.kind(key));
+    // 先同步最近动过的：正在跑的会话每轮都会改写，自然排在最前，用户能及时看到；
+    // 很久没动静的会话慢慢补齐，不占住开头的几轮。
+    const pendingKeys = Object.values(this.state.pending)
+      .filter((entry) => this.kind(entry.key))
+      .sort((a, b) => (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0))
+      .map((entry) => entry.key);
 
     // 下载与上传并行：本机的会话与配置不必等云端全量拉取跑完才发出去。两条流各有
     // 自己的游标（云端变更日志 / 本机文件），唯一的交汇点是同一条键的 CAS 基线，

@@ -771,9 +771,14 @@ html .main-chat .chat-selection-bar {
   font-family: var(--reading-font);
 }
 
-.composer-picker-empty { color: var(--color-fg-muted); font-size: 12px; }
-.composer-model-menu,
-.composer-role-menu {
+/* 空态也是弹层里的一行：左右留白与选项一致，不然「没有匹配的角色」会贴着边框。 */
+.composer-picker-empty {
+  display: block;
+  padding: 8px 10px;
+  color: var(--color-fg-muted);
+  font-size: 12px;
+}
+.composer-model-menu {
   min-width: 220px;
   max-width: min(420px, calc(100vw - 16px));
   border: 1px solid var(--color-line-strong);
@@ -804,7 +809,25 @@ html .main-chat .chat-selection-bar {
 /* Arco 的 radio-group 默认 inline-block，窄的时候四个档位会折成两行：
    这里改成单行 flex，装不下就在 footer 里横向滚动。 */
 .composer-effort-footer .arco-radio-group { display: flex; min-width: 0; flex-wrap: nowrap; }
-.composer-role-menu { width: min(288px, calc(100vw - 16px)); }
+/* Select 与 Cascader 给的挂载点不一样：Cascader 的 `dropdownMenuClassName` 落在弹层外壳上，
+   Select 的落在滚动层（`.arco-select-popup-inner`）上，外壳还自带底色与 4px 上下留白。
+   于是卡片画在外壳上、滚动层只管滚——不然两层卡片叠着，选中那一行会顶到圆角外面，
+   弹出层看起来就不像同一个组件库里的东西。 */
+.arco-select-popup:has(> .composer-role-menu) {
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--color-line-strong);
+  border-radius: 8px;
+  background: var(--color-panel);
+  box-shadow: 0 10px 28px rgb(0 0 0 / 25%);
+}
+.composer-role-menu {
+  width: min(288px, calc(100vw - 16px));
+  min-width: 220px;
+  max-width: min(420px, calc(100vw - 16px));
+}
+/* 行高 30px，装 9 行正好 270px：常见名单停在整行上，不出现被裁一半的最后一行。 */
+.arco-select-popup > .composer-role-menu { max-height: min(270px, 36dvh); }
 .composer-role-option { display: flex; min-width: 0; align-items: baseline; gap: 8px; }
 .composer-role-option small { min-width: 0; overflow: hidden; color: var(--color-fg-muted); text-overflow: ellipsis; white-space: nowrap; }
 
