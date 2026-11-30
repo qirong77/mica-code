@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { acquireProcessLock } from '@packages/mica-common/processLock.js';
 import { REMOTE_LIMITS } from '@packages/mica-sync/index.js';
 import { createRemoteExecution, digest, readRecord, saveRecord, validId, workspaceActions } from './remote-conversations.js';
@@ -169,8 +169,14 @@ export function createRemoteWorkspaces({
     executable,
     history,
     availableActions,
+    // 目录白名单已经没有了：已建立通道的控制端、未被撤销的连接、绝对路径就当已授权；
+    // 目录存在与否仍由 host 侧的 resolveHostCwd / stat 负责。
     authorized: (peerId, cwd) =>
-      !stop.signal.aborted && isCurrent() && controllers.has(peerId) && workspaces().includes(cwd),
+      !stop.signal.aborted &&
+      isCurrent() &&
+      controllers.has(peerId) &&
+      typeof cwd === 'string' &&
+      isAbsolute(cwd),
   });
 
   function assertActive() {
@@ -453,7 +459,7 @@ export function createRemoteWorkspaces({
       if (chat.ready && idle > REFRESH_MS + 10_000) {
         chat.ready = false;
         chat.ask = null;
-        chat.error = '等待执行端重新确认工作区，请检查对端连接与目录授权。';
+        chat.error = '等待执行端重新确认工作区，请检查对端连接。';
       }
       if ((!chat.ready || chat.state.outbox || chat.state.actionOutbox || idle >= REFRESH_MS) && now - chat.requestedAt >= RETRY_MS) {
         chat.requestedAt = now;
@@ -517,7 +523,7 @@ export function createRemoteWorkspaces({
         : recentRows(index).find((r) => r.conversationId === conversationId);
       if (!meta || meta.deviceId !== deviceId || meta.cwd !== cwd) throw new Error('会话绑定的机器或目录不匹配');
     } else {
-      if (!index.catalogs[deviceId]?.workspaces.includes(cwd)) throw new Error('请选择执行端授权的目录');
+      if (!index.catalogs[deviceId]?.workspaces.includes(cwd)) throw new Error('请先在这台电脑上打开一次这个项目');
       meta = {
         conversationId: randomUUID(),
         deviceId,

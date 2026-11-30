@@ -8001,6 +8001,14 @@ export function ChatView({
           </div>
           <div className="chat-composer-dock">
           <div className="chat-workspace-toolbar" role="group" aria-label="对话上下文与快捷操作">
+            {/* 插件入口排在最前：切设备是「这条对话在哪台电脑上跑」的入口，比项目、分支更靠前。 */}
+            <PluginComposerControls
+              session={{ id: nodeId, sessionId: node?.sessionId || null, cwd }}
+              visible={pageVisible}
+              isMobile={isMobile}
+              appendText={appendComposerText}
+              onOpenPluginSettings={onOpenPluginSettings}
+            />
             {(workspaceActions || showEmpty) && <>
               {workspaceActions}
               <ArcoAction
@@ -8236,13 +8244,6 @@ export function ChatView({
             />
             <div className="chat-composer-actions">
               <div className="composer-input-tools">
-                <PluginComposerControls
-                  session={{ id: nodeId, sessionId: node?.sessionId || null, cwd }}
-                  visible={pageVisible}
-                  isMobile={isMobile}
-                  appendText={appendComposerText}
-                  onOpenPluginSettings={onOpenPluginSettings}
-                />
                 <div
                   ref={moreRoot}
                   className="chat-composer-more"

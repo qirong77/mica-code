@@ -66,7 +66,7 @@ function errorText(problem) {
 function routeConflictText(conflict) {
   if (!conflict) return '';
   if (conflict.field === 'cwd') {
-    return `这条会话现在在 ${conflict.actual}，和地址里的 ${conflict.expected} 不是同一个目录——同一条会话换了目录，要回到设备列表重新选`;
+    return `这条会话现在在 ${conflict.actual}，和地址里的 ${conflict.expected} 不是同一个项目——同一条会话换了项目，要回到设备列表重新选`;
   }
   if (conflict.field === 'deviceId') {
     return `这条会话现在绑在另一台电脑（${String(conflict.actual).slice(0, 8)}），和地址里的 ${String(conflict.expected).slice(0, 8)} 对不上——回到设备列表重新选`;
@@ -606,7 +606,7 @@ function RemoteWorkspace({ api, route, onRoute, surface = 'page' }) {
             <Monitor size={18} />
             <div>
               <h1>远程工作区</h1>
-              <p className="cloud-sync-sub">选择运行这条会话的电脑和项目目录</p>
+              <p className="cloud-sync-sub">选择运行这条会话的电脑和项目</p>
             </div>
           </div>
           <div className="cloud-sync-actions">
@@ -652,7 +652,7 @@ function RemoteWorkspace({ api, route, onRoute, surface = 'page' }) {
           <h2>可用的电脑</h2>
           {deviceRows.length === 0 && !catalogError ? (
             <p className="cloud-sync-remote-empty">
-              在另一台电脑的 mica-cloud 设置中连接同一服务器，并选择要共享的项目目录。
+              在另一台电脑的 mica-cloud 设置中连接同一服务器。它上面用过的项目会出现在这里。
             </p>
           ) : null}
           {deviceRows.map((device) => (
@@ -677,7 +677,7 @@ function RemoteWorkspace({ api, route, onRoute, surface = 'page' }) {
    * 「不确定是哪条」的会话，比停下来更糟。
    */
   const routeBlock = !routeTarget
-    ? '这条链接里缺少电脑或目录，回到设备列表重新选一条'
+    ? '这条链接里缺少电脑或项目，回到设备列表重新选一条'
     : routeConflict
       ? routeConflictText(routeConflict)
       : '';
@@ -1010,7 +1010,7 @@ function RemoteRow({ row }) {
   );
 }
 
-/** 执行端提供的目录和同目录下的最近会话。 */
+/** 执行端用过的项目和同项目下的最近会话。 */
 function DeviceSection({
   device,
   recent,
@@ -1025,14 +1025,14 @@ function DeviceSection({
         <strong className="cloud-sync-device-name">{device.name}</strong>
         <span className="cloud-sync-device-meta">
           {device.online ? '在线' : '不在线'}
-          {` · ${device.workspaces.length} 个目录`}
+          {` · ${device.workspaces.length} 个项目`}
         </span>
         <span className="cloud-sync-spacer" aria-hidden="true" />
       </header>
 
       {device.workspaces.length === 0 ? (
           <p className="cloud-sync-remote-empty">
-            这台电脑暂未提供目录。可以在它的 mica-cloud 设置中选择共享目录。
+            这台电脑还没有用过的项目。在它上面打开一次项目后，这里就会出现。
           </p>
         ) : (
           <div className="cloud-sync-dirs">
@@ -1050,7 +1050,7 @@ function DeviceSection({
                     <span className="cloud-sync-spacer" aria-hidden="true" />
                     <Button
                       size="compact"
-                      title={device.online ? '在这个目录里开一条新会话' : '那台电脑不在线'}
+                      title={device.online ? '在这个项目里开一条新会话' : '那台电脑不在线'}
                       disabled={!device.online || Boolean(busy)}
                       onClick={() => onNew(cwd)}
                     >
@@ -1074,7 +1074,7 @@ function DeviceSection({
                       ))}
                     </div>
                   ) : (
-                    <p className="cloud-sync-dir-empty">这个目录还没有远程会话</p>
+                    <p className="cloud-sync-dir-empty">这个项目还没有远程会话</p>
                   )}
                 </div>
               );
@@ -1087,16 +1087,225 @@ function DeviceSection({
 
 /* ------------------------------------------------------------------ 输入框入口 */
 
-export function Composer({ api, isMobile }) {
-  const open = () => {
-    if (api?.openPage?.({ search: { view: REMOTE_VIEW } })) return;
-    void api?.launcher?.show?.()?.catch?.(() => {});
+/** 弹层里每一行只留「哪台电脑 · 哪个项目」，路径给 title，靠名字认人。 */
+const shortProject = (path) => {
+  const parts = String(path || '').split(/[\\/]/).filter(Boolean);
+  return parts.at(-1) || String(path || '');
+};
+
+/**
+ * 输入框上方的「设备」入口：一个小弹层，选电脑和项目就直接切过去。
+ *
+ * 会话一旦建在那台电脑上就绑定在它上面——弹层只负责「开一条新的远程对话」或
+ * 「回到最近的远程对话」，不会把当前这条本地对话改挂到别的机器。要在远端换项目，
+ * 在这里再选一次；要回到本机，用侧栏的本地会话。
+ */
+export function Composer({ api, isMobile, onOpenSettings }) {
+  const [open, setOpen] = useState(false);
+  const [state, setState] = useState({ loading: false, devices: [], recent: [], error: '' });
+  const [busy, setBusy] = useState('');
+  const [anchor, setAnchor] = useState(null);
+  const rootRef = useRef(null);
+  const triggerRef = useRef(null);
+
+  const place = useCallback(() => {
+    const rect = triggerRef.current?.getBoundingClientRect?.();
+    if (!rect) return;
+    setAnchor({
+      left: Math.max(8, Math.min(rect.left, window.innerWidth - 328)),
+      bottom: Math.max(8, window.innerHeight - rect.top + 6),
+    });
+  }, []);
+
+  const load = useCallback(async () => {
+    setState((previous) => ({ ...previous, loading: true, error: '' }));
+    try {
+      const data = await api.launcher.request('remoteDevices');
+      setState({
+        loading: false,
+        devices: Array.isArray(data?.devices) ? data.devices : [],
+        recent: Array.isArray(data?.recent) ? data.recent : [],
+        error: typeof data?.error === 'string' ? data.error : '',
+      });
+    } catch (error) {
+      setState({ loading: false, devices: [], recent: [], error: error?.message || String(error) });
+    }
+  }, [api]);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    place();
+    const outside = (event) => {
+      if (!rootRef.current?.contains(event.target)) setOpen(false);
+    };
+    const escape = (event) => {
+      if (event.key === 'Escape') setOpen(false);
+    };
+    window.addEventListener('pointerdown', outside, true);
+    window.addEventListener('keydown', escape);
+    window.addEventListener('resize', place);
+    window.addEventListener('scroll', place, true);
+    return () => {
+      window.removeEventListener('pointerdown', outside, true);
+      window.removeEventListener('keydown', escape);
+      window.removeEventListener('resize', place);
+      window.removeEventListener('scroll', place, true);
+    };
+  }, [open, place]);
+
+  const toggle = () => {
+    if (!open) {
+      place();
+      void load();
+    }
+    setOpen(!open);
   };
+
+  const enter = async ({ deviceId, cwd, conversationId }) => {
+    const key = `${deviceId}:${conversationId || cwd}`;
+    setBusy(key);
+    setState((previous) => ({ ...previous, error: '' }));
+    try {
+      const next = await api.launcher.request('remoteOpen', {
+        deviceId,
+        cwd,
+        ...(conversationId ? { conversationId } : {}),
+      });
+      if (!next?.conversationId) throw new Error('那台电脑没有给出会话 id');
+      api.openPage({
+        search: remoteSearchFor({
+          view: REMOTE_VIEW,
+          conversationId: next.conversationId,
+          deviceId: next.deviceId || deviceId,
+          cwd: next.cwd || cwd,
+        }),
+      });
+      setOpen(false);
+    } catch (error) {
+      setState((previous) => ({ ...previous, error: error?.message || String(error) }));
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const online = state.devices.filter((device) => device.online);
+  const offline = state.devices.filter((device) => !device.online);
+  const recent = state.recent.slice(0, 5);
+
   return (
-    <button type="button" className="cloud-sync-chip" title="远程工作区" aria-label="远程工作区" onClick={open}>
-      <Monitor size={13} />
-      {isMobile ? null : <span>设备</span>}
-    </button>
+    <div className="cloud-sync-device" ref={rootRef}>
+      <button
+        ref={triggerRef}
+        type="button"
+        className="chat-context-action cloud-sync-device-trigger"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        title="选择在另一台电脑上工作"
+        onClick={toggle}
+      >
+        <Monitor size={15} />
+        {isMobile ? null : <span>设备</span>}
+      </button>
+      {open ? (
+        <div
+          className="cloud-sync-device-pop"
+          role="menu"
+          style={anchor ? { left: anchor.left, bottom: anchor.bottom } : undefined}
+        >
+          {recent.length ? (
+            <div className="cloud-sync-device-section">
+              <p className="cloud-sync-device-title">最近的远程对话</p>
+              {recent.map((row) => (
+                <button
+                  key={row.conversationId}
+                  type="button"
+                  className="cloud-sync-device-entry"
+                  disabled={Boolean(busy)}
+                  title={`${row.cwd} · ${row.deviceName || row.deviceId}`}
+                  onClick={() =>
+                    void enter({
+                      deviceId: row.deviceId,
+                      cwd: row.cwd,
+                      conversationId: row.conversationId,
+                    })
+                  }
+                >
+                  <span className="cloud-sync-device-entry-name">{row.title || '未命名会话'}</span>
+                  <span className="cloud-sync-device-entry-meta">
+                    {row.deviceName || row.deviceId} · {shortProject(row.cwd)}
+                  </span>
+                </button>
+              ))}
+            </div>
+          ) : null}
+
+          <div className="cloud-sync-device-section">
+            <p className="cloud-sync-device-title">在另一台电脑上开新对话</p>
+            {state.loading ? <p className="cloud-sync-device-hint">正在读取设备…</p> : null}
+            {!state.loading && !state.devices.length ? (
+              <p className="cloud-sync-device-hint">
+                {state.error || '还没有可用的电脑。在另一台电脑的 mica-cloud 设置里连接同一服务器。'}
+              </p>
+            ) : null}
+            {[...online, ...offline].map((device) => (
+              <div key={device.deviceId} className="cloud-sync-device-group">
+                <p className="cloud-sync-device-name">
+                  <span
+                    className={`cloud-sync-device-dot cloud-sync-device-dot-${device.online ? 'ok' : 'off'}`}
+                    aria-hidden="true"
+                  />
+                  {device.name || device.deviceId}
+                  <span className="cloud-sync-device-state">{device.online ? '在线' : '离线'}</span>
+                </p>
+                {device.workspaces?.length ? (
+                  device.workspaces.map((cwd) => (
+                    <button
+                      key={cwd}
+                      type="button"
+                      className="cloud-sync-device-entry"
+                      disabled={!device.online || Boolean(busy)}
+                      title={cwd}
+                      onClick={() => void enter({ deviceId: device.deviceId, cwd })}
+                    >
+                      <span className="cloud-sync-device-entry-name">{shortProject(cwd)}</span>
+                      <span className="cloud-sync-device-entry-meta">{busy === `${device.deviceId}:${cwd}` ? '正在打开…' : cwd}</span>
+                    </button>
+                  ))
+                ) : (
+                  <p className="cloud-sync-device-hint">
+                    {device.online ? '这台电脑还没有用过的项目。' : '离线时不能开新对话。'}
+                  </p>
+                )}
+              </div>
+            ))}
+            {state.error && state.devices.length ? <p className="cloud-sync-device-hint">{state.error}</p> : null}
+          </div>
+
+          <div className="cloud-sync-device-footer">
+            <button
+              type="button"
+              className="cloud-sync-device-link"
+              onClick={() => {
+                setOpen(false);
+                api.openPage({ search: remoteSearchFor({ view: REMOTE_VIEW }) });
+              }}
+            >
+              全部设备与会话
+            </button>
+            <button
+              type="button"
+              className="cloud-sync-device-link"
+              onClick={() => {
+                setOpen(false);
+                onOpenSettings?.();
+              }}
+            >
+              插件设置
+            </button>
+          </div>
+        </div>
+      ) : null}
+    </div>
   );
 }
 

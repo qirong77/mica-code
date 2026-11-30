@@ -470,7 +470,7 @@ it('persists action acceptance before execution, reports an interrupted result a
 it('uses the verified connection file for menus and background tasks, including a disconnect during HTTP', async () => {
   const base = mkdtempSync(join(tmpdir(), 'mica-workspace-connection-'));
   vi.stubEnv('MICA_HOME', base);
-  const settings = { serverUrl: 'https://relay.test/', password: 'workspace-test-password', remoteWorkspaces: '' };
+  const settings = { serverUrl: 'https://relay.test/', password: 'workspace-test-password' };
   const keys = deriveSpaceKeys(settings.password, 'default');
   const dataDirectory = join(base, 'plugin-data', 'cloud-sync');
   mkdirSync(dataDirectory, { recursive: true });

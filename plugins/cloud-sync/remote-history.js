@@ -8,8 +8,8 @@ import { micaSession } from '@packages/mica-session/index.js';
  * 字节算，而不是按条数拍脑袋。
  *
  * 三条不变量：归属必须是这台机器自己的（`originMachineId === machineId`，B 同步来的副本
- * 与无归属的旧会话都不算）；`cwd` 与授权目录逐字相同（只忽略结尾分隔符，不做前缀匹配）；
- * 只交出 user/assistant 纯文本（图片、工具明细、notice 都不出去）。
+ * 与无归属的旧会话都不算）；`cwd` 与这台机器公布的目录逐字相同（只忽略结尾分隔符，不做
+ * 前缀匹配）；只交出 user/assistant 纯文本（图片、工具明细、notice 都不出去）。
  */
 
 /** 投影边界。`maxHistoryBytes` 是明文预算，base64 后约 43 KiB，仍在加密帧上限之内。 */
@@ -25,6 +25,8 @@ export const REMOTE_HISTORY_LIMITS = {
   maxTitleChars: 120,
   /** 超长路径不截断着交出去：A 随后要拿它原样作为目录键。 */
   maxPathChars: 512,
+  /** 执行端自动公布的「自己用过的项目」条数上限。 */
+  maxProjects: 24,
 };
 
 export class RemoteHistoryError extends Error {
@@ -114,7 +116,7 @@ function resolveStore(store) {
 
 /**
  * B 的只读会话目录：`[{ sessionId, cwd, title, updatedAt, createdAt, turnState }]`，
- * 按更新时间倒序，最多 `maxSessions` 条。`workspaces` 为空表示没有授权目录，返回空列表。
+ * 按更新时间倒序，最多 `maxSessions` 条。`workspaces` 为空表示没有已知项目，返回空列表。
  */
 export function listWorkspaceSessions({ machineId, workspaces, store } = {}) {
   const owner = normalizeMachineId(machineId);
@@ -147,6 +149,36 @@ export function listWorkspaceSessions({ machineId, workspaces, store } = {}) {
     sessions.push(row);
   }
   return sessions;
+}
+
+/**
+ * B 自己用过的项目：本机会话出现过的目录，最近使用的在前（去重后的绝对路径）。
+ *
+ * 执行端不再预先挑选要开放哪些目录——控制端看得到的，就是这台电脑自己的项目。
+ * 归属判定与历史投影同一套：`originMachineId === machineId`，从别的机器同步来的副本
+ * 与无归属的旧会话都不是它的项目。相对路径表达不了「B 上的哪个目录」，超长路径随后
+ * 要原样当目录键，两者都跳过。
+ */
+export function listWorkspaceProjects({ machineId, store, maxProjects } = {}) {
+  const owner = normalizeMachineId(machineId);
+  if (!owner) {
+    throw new RemoteHistoryError('machineId 无效：只能按执行电脑自己的身份列出它的项目');
+  }
+  const limit =
+    typeof maxProjects === 'number' && Number.isFinite(maxProjects) && maxProjects >= 1
+      ? Math.min(Math.floor(maxProjects), REMOTE_HISTORY_LIMITS.maxProjects)
+      : REMOTE_HISTORY_LIMITS.maxProjects;
+  const projects = [];
+  for (const summary of resolveStore(store).list(REMOTE_HISTORY_LIMITS.scannedSessions)) {
+    if (projects.length >= limit) break;
+    if (normalizeMachineId(summary.originMachineId) !== owner) continue;
+    const path = usablePath(summary.cwd);
+    if (!path) continue;
+    const project = normalizeWorkspace(path);
+    if (!project || projects.includes(project)) continue;
+    projects.push(project);
+  }
+  return projects;
 }
 
 /** 只有 user/assistant 的纯文本；`notice`、`toolResult`、图片块都不参与投影。 */

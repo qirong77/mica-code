@@ -13,7 +13,7 @@ describe('official plugin manifests', () => {
       name: 'mica-cloud', desktopComposer: true, desktopPage: { title: '远程工作区' },
       desktopLauncher: { title: 'mica-cloud', background: true },
     });
-    expect(plugin?.settings?.map(({ key }) => key)).toEqual(['serverUrl', 'password', 'syncEnabled', 'remoteWorkspaces']);
+    expect(plugin?.settings?.map(({ key }) => key)).toEqual(['serverUrl', 'password', 'syncEnabled']);
     expect(plugin?.settings?.find(({ key }) => key === 'syncEnabled')).toMatchObject({ type: 'switch', default: 'true' });
     expect(plugin?.actions?.map(({ key }) => key)).toEqual(['connect', 'disconnect']);
   });

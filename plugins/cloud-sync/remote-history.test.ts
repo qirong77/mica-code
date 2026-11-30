@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   REMOTE_HISTORY_LIMITS,
   RemoteHistoryError,
+  listWorkspaceProjects,
   listWorkspaceSessions,
   readWorkspaceHistory,
   readWorkspaceSession,
@@ -239,6 +240,71 @@ describe('listWorkspaceSessions', () => {
           workspaces: [WORKSPACE],
           store,
         } as Parameters<typeof listWorkspaceSessions>[0]),
+      ).toThrow(RemoteHistoryError);
+    }
+  });
+});
+
+describe('listWorkspaceProjects', () => {
+  it('publishes the projects this machine used, most recent first', () => {
+    const store = fakeStore({
+      summaries: [
+        summary('newest', { cwd: WORKSPACE, updatedAt: '2026-01-05T00:00:00.000Z' }),
+        // 别的机器同步来的副本、没有归属的旧会话：都不是这台电脑用过的项目。
+        summary('other-machine', { machineId: MACHINE_C, cwd: '/Users/c/projects/mica' }),
+        summary('legacy', { machineId: null, cwd: '/Users/b/legacy' }),
+        summary('second', { cwd: OTHER_WORKSPACE, updatedAt: '2026-01-04T00:00:00.000Z' }),
+        // 同一个项目的第二条会话不新开一行，顺序按最近使用。
+        summary('again', { cwd: `${WORKSPACE}/`, updatedAt: '2026-01-03T00:00:00.000Z' }),
+        summary('third', { cwd: '/Users/b/projects/third', updatedAt: '2026-01-02T00:00:00.000Z' }),
+      ],
+    });
+
+    expect(listWorkspaceProjects({ machineId: MACHINE_B, store })).toEqual([
+      WORKSPACE,
+      OTHER_WORKSPACE,
+      '/Users/b/projects/third',
+    ]);
+  });
+
+  it('skips paths that cannot name a project on that machine', () => {
+    const overlong = `/${'d'.repeat(REMOTE_HISTORY_LIMITS.maxPathChars)}`;
+    const store = fakeStore({
+      summaries: [
+        summary('relative', { cwd: 'projects/mica' }),
+        summary('empty', { cwd: '   ' }),
+        summary('too-long-path', { cwd: overlong }),
+        summary('mine', { cwd: WORKSPACE }),
+      ],
+    });
+
+    expect(listWorkspaceProjects({ machineId: MACHINE_B, store })).toEqual([WORKSPACE]);
+  });
+
+  it('caps the list at maxProjects', () => {
+    const many = Array.from({ length: REMOTE_HISTORY_LIMITS.maxProjects + 8 }, (_, index) =>
+      summary(`s${String(index).padStart(2, '0')}`, { cwd: `/Users/b/projects/p${index}` }),
+    );
+    const store = fakeStore({ summaries: many });
+
+    expect(listWorkspaceProjects({ machineId: MACHINE_B, store })).toHaveLength(
+      REMOTE_HISTORY_LIMITS.maxProjects,
+    );
+    expect(listWorkspaceProjects({ machineId: MACHINE_B, store, maxProjects: 2 })).toEqual([
+      '/Users/b/projects/p0',
+      '/Users/b/projects/p1',
+    ]);
+    // 传大了也不能超过上限。
+    expect(listWorkspaceProjects({ machineId: MACHINE_B, store, maxProjects: 1000 })).toHaveLength(
+      REMOTE_HISTORY_LIMITS.maxProjects,
+    );
+  });
+
+  it('refuses to guess an owner when the machine id is not a machine id', () => {
+    const store = fakeStore({ summaries: [summary('mine')] });
+    for (const machineId of [undefined, '', 'b-laptop', 42]) {
+      expect(() =>
+        listWorkspaceProjects({ machineId, store } as Parameters<typeof listWorkspaceProjects>[0]),
       ).toThrow(RemoteHistoryError);
     }
   });

@@ -11,7 +11,7 @@
 
 **mica-cloud**（`cloud-sync`）用同一组 `serverUrl` 和 `password` 提供文件同步和远程工作区。文件同步（`syncEnabled`）默认开启，按内容变更加密同步会话、图片和配置。冲突时采用 `updatedAt` 更新的版本，时间相同取服务端版本。会话保留创建机器的 `originMachineId`。
 
-在执行电脑选好共享目录，两端连接后，从聊天输入框的「设备」打开对端的项目。模型、工具、Git 和会话压缩在执行电脑运行，控制端可回答 Ask 和恢复会话。「连接工作区」和「断开工作区」只影响工作区，停用插件会释放两项功能。[设置与升级步骤](https://github.com/qirong77/mica-code/blob/main/plugins/cloud-sync/README.md)
+两端连接后，点输入框上方工具条最左侧的「设备」，用小弹层选电脑和项目——执行电脑用过的项目会自动出现在列表里，不需要预先选目录。设备只在新对话里选，开了对话就固定在那台机器上。模型、工具、Git 和会话压缩在执行电脑运行，控制端可回答 Ask 和恢复会话。「连接工作区」和「断开工作区」只影响工作区，停用插件会释放两项功能。[设置与升级步骤](https://github.com/qirong77/mica-code/blob/main/plugins/cloud-sync/README.md)
 
 [Long Reply Digest](reply-digest/README.md) 在成功回合结束后识别过长的 Agent 回复，先展示运行中摘要卡，再调用模型并原位更新简短摘要；失败或取消会停止运行态，各轮摘要分别保留，短回复不会额外调用模型。
 

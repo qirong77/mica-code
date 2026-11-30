@@ -1,9 +1,10 @@
 import { hostname } from 'node:os';
-import { isAbsolute, join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { ensureMachineIdentity } from '@packages/mica-config/index.js';
 import { createRemoteClient, createSyncClient, deriveSpaceKeys, normalizeSyncServerUrl } from '@packages/mica-sync/index.js';
 import { createFileSync } from './file-sync.js';
 import { readRecord } from './remote-conversations.js';
+import { listWorkspaceProjects } from './remote-history.js';
 import { resolveRuntimeExecutable } from './remote-host.js';
 import { createRemoteWorkspaces, offlineConversation, offlineDevices } from './remote-workspaces.js';
 
@@ -36,10 +37,14 @@ export default function createLauncher(ctx) {
 
   const fileSync = createFileSync(ctx, account);
 
+  /** 这台电脑自己用过的项目：本机会话出现过的目录，最近使用的在前。读不到就当没有。 */
   function workspaces() {
-    const paths = String(ctx.settings.get()?.remoteWorkspaces ?? '').split(/\r?\n/)
-      .map((path) => path.trim()).filter((path) => path.length <= 1024 && isAbsolute(path));
-    return [...new Set(paths.map((path) => resolve(path)))].slice(0, 16);
+    try {
+      machineId ??= ensureMachineIdentity().id;
+      return listWorkspaceProjects({ machineId });
+    } catch {
+      return [];
+    }
   }
 
   function stop() {

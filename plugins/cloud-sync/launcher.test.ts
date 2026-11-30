@@ -41,7 +41,9 @@ it('uses one API base and preserves the sync cursor and independent controls acr
 
   const tasks = new Map<string, PluginBackgroundTask>();
   const launcher = createLauncher({
-    settings, dataDirectory, readData: data.read, writeData: data.write,
+    // 旧设置文件里可能还留着 remoteWorkspaces：执行端不再读它。
+    settings: { ...settings, get: () => ({ ...settings.get(), remoteWorkspaces: '/explicit/project' }) },
+    dataDirectory, readData: data.read, writeData: data.write,
     health: { read: vi.fn(), report: vi.fn(), clear: vi.fn() },
     background: { register(task: PluginBackgroundTask) {
       tasks.set(task.id, task);
@@ -84,7 +86,8 @@ it('uses one API base and preserves the sync cursor and independent controls acr
     throw new Error(`Unexpected ${path}`);
   });
   try {
-    expect(settings.get()).toMatchObject({ syncEnabled: 'true', remoteWorkspaces: '' });
+    expect(settings.get()).toMatchObject({ syncEnabled: 'true' });
+    expect(Object.keys(settings.get())).toEqual(['serverUrl', 'password', 'syncEnabled']);
     expect(tasks.get('sync')?.immediate).toBe(true);
     await tick('remote');
     expect(calls).toEqual([]);
@@ -104,12 +107,11 @@ it('uses one API base and preserves the sync cursor and independent controls acr
     expect((await launcher.request('syncNow')).report.outcome).toBe('error');
     expect(calls.slice(-2)).toEqual(['GET /health', 'GET /health']);
     mode = 'combined';
-    await action('connect', { remoteWorkspaces: '/explicit/project\nrelative-path\n/explicit/project/' });
+    await action('connect');
     expect((await launcher.request('remoteDevices')).error).toBe('');
     expect(calls).toContain('POST /v1/remote/devices');
     const connected: { workspaces(): string[] } = workspaceService.mock.calls[0]![0];
-    expect(connected.workspaces()).toEqual(['/explicit/project']);
-    settings.set({ remoteWorkspaces: '' });
+    // 不再读设置里的共享目录：这个 home 里没有会话，所以没有项目可公布。
     expect(connected.workspaces()).toEqual([]);
 
     blockChanges = true;
