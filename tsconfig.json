@@ -2,6 +2,8 @@
   "extends": "./tsconfig.base.json",
   "include": [
     "apps/cli/src",
+    "apps/sync/server/src",
+    "apps/sync/scripts",
     "packages/mica-common",
     "packages/mica-plugin",
     "packages/mica-official-plugins",
@@ -18,6 +20,7 @@
     "packages/mica-editor",
     "apps/config-web",
     "packages/mica-session",
+    "packages/mica-sync",
     "packages/mica-skills",
     "packages/mica-mcp",
     "packages/mica-pty",

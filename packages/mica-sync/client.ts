@@ -1,57 +1,16 @@
+import { createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { SyncChange, SyncDocumentRecord } from './types.js';
 
-/**
- * 单片密文字符数。256KB 的 base64 约 350KB 请求体，落在隧道稳定区间内；再大
- * 就会踩到「单次 >1MB 断开」的坑，再小则请求数暴涨、每次握手的开销占主导。
- */
-const DEFAULT_PART_BYTES = 256 * 1024;
+// Divisible by three so the base64 read slices can be joined without re-encoding.
+const DEFAULT_PART_BYTES = 255 * 1024;
 const DEFAULT_COMMIT_TIMEOUT_MS = 120_000;
+type ChunkPayload = Omit<SyncDocumentRecord, 'content'> & { offset: number; data: string };
 
-/** `GET /v1/documents/chunk` 的一份切片。 */
-type ChunkPayload = {
-  key: string;
-  kind: SyncDocumentRecord['kind'];
-  hash: string;
-  size: number;
-  updatedAt: string;
-  version: number;
-  machineId: string;
-  algorithm?: 'aes-256-gcm';
-  iv?: string;
-  tag?: string;
-  total: number;
-  offset: number;
-  data: string;
-};
-
-function base64ToBytes(value: string): Uint8Array {
-  const binary = atob(value);
-  const bytes = new Uint8Array(binary.length);
-  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
-  return bytes;
-}
-
-function bytesToBase64(bytes: Uint8Array): string {
-  let binary = '';
-  const step = 0x8000;
-  for (let index = 0; index < bytes.length; index += step) {
-    binary += String.fromCharCode(...bytes.subarray(index, index + step));
-  }
-  return btoa(binary);
-}
-
-/**
- * 服务端的 HTTP 契约。
- *
- * 只有六个动作：注册、拉变更列表、取一份正文、推一份正文、删一份、看状态。没有
- * 「按条件搜索」之类的接口——同步只需要回答「我这台机器还没见过的有哪些」，
- * 多一个查询能力就多一份要让服务端理解内容的压力。
- */
 export type SyncClientOptions = {
   serverUrl: string;
   token: string;
-  fetchImpl?: typeof fetch;
+  fetchImpl?: (url: string, init?: RequestInit) => Promise<Response>;
   timeoutMs?: number;
   signal?: AbortSignal;
 };
@@ -82,13 +41,12 @@ export type PushDocumentBody = {
   machineId: string;
   baseVersion: number;
   deleted?: boolean;
-  sealed?: SyncDocumentRecord['sealed'];
-  force?: boolean;
+  content?: string;
 };
 
 export type PushResult =
   | { ok: true; version: number; hash: string }
-  | { ok: false; conflict: true; current: SyncDocumentRecord | null };
+  | { ok: false; conflict: true; current: Omit<SyncDocumentRecord, 'content'> | null };
 
 export type SyncClient = ReturnType<typeof createSyncClient>;
 
@@ -140,7 +98,7 @@ export function createSyncClient(options: SyncClientOptions) {
     }
   }
 
-  // Only replay a transfer identified by its read offset or by a known upload ID.
+  // Transfer retries use a fixed read offset, upload identity or CAS baseline.
   async function retryTransfer<T>(request: () => Promise<T>): Promise<T> {
     for (let attempt = 0; ; attempt++) {
       options.signal?.throwIfAborted();
@@ -155,68 +113,51 @@ export function createSyncClient(options: SyncClientOptions) {
     }
   }
 
-  /**
-   * 分片读回一份大文档。
-   *
-   * 单次 GET 一个 3–5MB 的会话，响应体会在隧道里被截断——写有分片、读没有，
-   * 就会出现「上传成功、另一台拉不回来」。这里按 offset 取到 total 再拼回。
-   */
   async function readChunked(key: string): Promise<SyncDocumentRecord | null> {
-    const parts: Uint8Array[] = [];
-    let head: ChunkPayload | null = null;
+    const parts: string[] = [];
+    const digest = createHash('sha256');
+    let head: Omit<SyncDocumentRecord, 'content'> | undefined;
     let offset = 0;
-    for (;;) {
-      const query = `key=${encodeURIComponent(key)}&offset=${offset}&length=${DEFAULT_PART_BYTES}`;
-      const payload = await retryTransfer(() => call<ChunkPayload>(`/v1/documents/chunk?${query}`));
+    do {
+      const query = new URLSearchParams({ key, offset: String(offset), length: String(DEFAULT_PART_BYTES) });
+      let chunk: ChunkPayload;
+      try {
+        chunk = await retryTransfer(() => call<ChunkPayload>(`/v2/documents/chunk?${query}`));
+      } catch (error) {
+        if (
+          !offset &&
+          error instanceof SyncHttpError &&
+          error.status === 404 &&
+          (error.payload as { code?: string } | null)?.code === 'document_not_found'
+        )
+          return null;
+        throw error;
+      }
+      const { data, offset: receivedOffset, ...record } = chunk;
       if (
-        payload.key !== key ||
-        payload.offset !== offset ||
-        !Number.isSafeInteger(payload.total) ||
-        payload.total < 0 ||
-        (head && (head.version !== payload.version || head.hash !== payload.hash || head.total !== payload.total))
-      ) {
+        receivedOffset !== offset ||
+        record.key !== key ||
+        !Number.isSafeInteger(record.size) ||
+        record.size < 0 ||
+        !Number.isSafeInteger(record.version) ||
+        record.version < 1 ||
+        (head && (head.version !== record.version || head.hash !== record.hash || head.size !== record.size))
+      )
         throw new Error('分片与原文档版本或位置不一致，请重新读取');
+      head ??= record;
+      if (record.deleted) {
+        if (offset || record.size || record.hash !== '' || data !== '') throw new Error('无效的文档墓碑');
+        return head;
       }
-      head ??= payload;
-      if (payload.total === 0 && !payload.algorithm) {
-        return {
-          key: payload.key,
-          kind: payload.kind,
-          hash: payload.hash,
-          size: payload.size,
-          updatedAt: payload.updatedAt,
-          version: payload.version,
-          machineId: payload.machineId,
-          deleted: true,
-        };
-      }
-      const piece = base64ToBytes(payload.data);
-      if (piece.length !== Math.min(DEFAULT_PART_BYTES, payload.total - offset)) throw new Error('文档分片长度不符');
-      parts.push(piece);
+      const piece = Buffer.from(data, 'base64');
+      if (piece.length !== Math.min(DEFAULT_PART_BYTES, record.size - offset) || piece.toString('base64') !== data)
+        throw new Error('文档分片长度不符');
+      digest.update(piece);
+      parts.push(data);
       offset += piece.length;
-      if (offset === payload.total) break;
-    }
-    const merged = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
-    let at = 0;
-    for (const part of parts) {
-      merged.set(part, at);
-      at += part.length;
-    }
-    return {
-      key: head.key,
-      kind: head.kind,
-      hash: head.hash,
-      size: head.size,
-      updatedAt: head.updatedAt,
-      version: head.version,
-      machineId: head.machineId,
-      sealed: {
-        algorithm: head.algorithm ?? 'aes-256-gcm',
-        iv: head.iv ?? '',
-        tag: head.tag ?? '',
-        ciphertext: bytesToBase64(merged),
-      },
-    };
+    } while (offset < head.size);
+    if (digest.digest('hex') !== head.hash) throw new Error('文档哈希不符');
+    return { ...head, content: parts.join('') };
   }
 
   return {
@@ -233,91 +174,75 @@ export function createSyncClient(options: SyncClientOptions) {
       if (status.ok !== true) throw new Error('服务器未确认连接');
     },
     async handshake(machine: { id: string; name: string; platform: string }): Promise<void> {
-      await call('/v1/handshake', { method: 'POST', body: JSON.stringify(machine) });
+      await call('/v2/handshake', { method: 'POST', body: JSON.stringify(machine) });
     },
-    async status(): Promise<{ ok: boolean; documents: number; machines: number }> {
-      return call('/v1/status');
+    async status(): Promise<{ ok: boolean; documents: number; machines: number; cursor: number }> {
+      return call('/v2/status');
     },
     async listChanges(
       since: number,
       limit = 200,
     ): Promise<{ entries: SyncChange[]; nextCursor: number; hasMore: boolean }> {
-      return call(`/v1/changes?since=${since}&limit=${limit}`);
+      return call(`/v2/changes?since=${since}&limit=${limit}`);
     },
-    async getDocument(key: string): Promise<SyncDocumentRecord | null> {
-      try {
-        const payload = await call<{ document: SyncDocumentRecord | null }>(
-          `/v1/documents?key=${encodeURIComponent(key)}`,
-        );
-        if (payload.document !== undefined) return payload.document;
-      } catch (error) {
-        if (error instanceof SyncHttpError && error.status === 404) return null;
-        if (error instanceof SyncHttpError && error.status < 500 && ![408, 429].includes(error.status)) throw error;
-        options.signal?.throwIfAborted();
-      }
-      try {
-        return await readChunked(key);
-      } catch (error) {
-        if (error instanceof SyncHttpError && error.status === 404) return null;
-        throw error;
-      }
-    },
+    getDocument: readChunked,
     async pushDocument(body: PushDocumentBody): Promise<PushResult> {
-      if (!body.deleted && (body.sealed?.ciphertext.length ?? 0) > DEFAULT_PART_BYTES) {
-        return this.pushDocumentChunked(body);
-      }
-      return pushOrConflict('/v1/documents', { method: 'PUT', body: JSON.stringify(body) });
+      if (body.deleted) return this.deleteDocument(body);
+      if (body.size > DEFAULT_PART_BYTES) return this.pushDocumentChunked(body);
+      return retryTransfer(() => pushOrConflict('/v2/documents', { method: 'PUT', body: JSON.stringify(body) }));
     },
-    /**
-     * 大文档走分片。
-     *
-     * 反向隧道对「一次传一个大对象」很不友好（实测 1MB 稳定、10MB 必断），所以
-     * 密文按 `partBytes` 切开逐片送，提交时才入库。断掉重跑会复用同一个密文，
-     * 已送达的分片不必重传——这也是它比「整个 20MB 再试一次」更可靠的原因。
-     */
     async pushDocumentChunked(body: PushDocumentBody, partBytes = DEFAULT_PART_BYTES): Promise<PushResult> {
-      const sealed = body.sealed;
-      if (!sealed || body.deleted) return this.pushDocument(body);
-      const total = Math.max(1, Math.ceil(sealed.ciphertext.length / partBytes));
-      const started = await call<{ uploadId: string; parts: number }>('/v1/uploads', {
-        method: 'POST',
-        body: JSON.stringify({
-          key: body.key,
-          kind: body.kind,
-          hash: body.hash,
-          size: body.size,
-          updatedAt: body.updatedAt,
-          machineId: body.machineId,
-          baseVersion: body.baseVersion,
-          force: body.force === true,
-          parts: total,
-          algorithm: sealed.algorithm,
-          iv: sealed.iv,
-          tag: sealed.tag,
+      if (body.deleted) return this.deleteDocument(body);
+      if (!Number.isSafeInteger(partBytes) || partBytes <= 0 || partBytes > 4 * 1024 * 1024)
+        throw new Error('无效的分片长度');
+      const { content, ...meta } = body;
+      if (typeof content !== 'string') throw new Error('缺少文档正文');
+      if (content.length !== Math.ceil(meta.size / 3) * 4 || Buffer.byteLength(content, 'base64') !== meta.size)
+        throw new Error('文档长度不符');
+      const parts = Math.max(1, Math.ceil(meta.size / partBytes));
+      const started = await retryTransfer(() =>
+        call<{ uploadId: string; parts: number; missing: number[] }>('/v2/uploads', {
+          method: 'POST',
+          body: JSON.stringify({ ...meta, parts, partBytes }),
         }),
-      });
-      if (!/^[a-f0-9]{32}$/.test(started.uploadId) || started.parts !== total) throw new Error('服务器未确认分片上传');
-      for (let index = 0; index < total; index += 1) {
-        const chunk = sealed.ciphertext.slice(index * partBytes, (index + 1) * partBytes);
-        const path = `/v1/uploads/${started.uploadId}/parts?index=${index}`;
+      );
+      if (
+        !/^[a-f0-9]{32}$/.test(started.uploadId) ||
+        started.parts !== parts ||
+        !Array.isArray(started.missing) ||
+        started.missing.some((index) => !Number.isSafeInteger(index) || index < 0 || index >= parts)
+      )
+        throw new Error('服务器未确认分片上传');
+      for (const index of started.missing) {
+        const start = index * partBytes;
+        const end = Math.min(start + partBytes, meta.size);
+        // Decode only a missing part. An arbitrary byte offset may start inside a base64 quartet.
+        const encoded = content.slice(Math.floor(start / 3) * 4, Math.ceil(end / 3) * 4);
+        const decoded = Buffer.from(encoded, 'base64');
+        const chunk = decoded.subarray(start % 3, (start % 3) + end - start);
+        if (chunk.length !== end - start || decoded.toString('base64') !== encoded) throw new Error('文档分片编码有误');
         await retryTransfer(async () => {
-          const ack = await call<{ ok: boolean; received: number }>(path, {
-            method: 'PUT',
-            body: JSON.stringify({ data: chunk }),
-          });
+          const ack = await call<{ ok: boolean; received: number }>(
+            `/v2/uploads/${started.uploadId}/parts?index=${index}`,
+            {
+              method: 'PUT',
+              headers: { 'content-type': 'application/octet-stream' },
+              body: chunk,
+            },
+          );
           if (ack.ok !== true || ack.received !== index) throw new Error('服务器未确认收到该分片');
         });
       }
       return retryTransfer(() =>
         pushOrConflict(
-          `/v1/uploads/${started.uploadId}/commit`,
-          { method: 'POST', body: '{}' },
+          `/v2/uploads/${started.uploadId}/commit`,
+          { method: 'POST' },
           options.timeoutMs ?? DEFAULT_COMMIT_TIMEOUT_MS,
         ),
       );
     },
     async deleteDocument(body: PushDocumentBody): Promise<PushResult> {
-      return pushOrConflict('/v1/documents', { method: 'DELETE', body: JSON.stringify(body) });
+      return retryTransfer(() => pushOrConflict('/v2/documents', { method: 'DELETE', body: JSON.stringify(body) }));
     },
   };
 

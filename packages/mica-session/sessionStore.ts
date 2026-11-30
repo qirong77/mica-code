@@ -609,13 +609,12 @@ export const micaSessionStore = {
 };
 
 /** Prevents local and remote turns from replacing the same session snapshot. */
-export function acquireSessionTurnLease(sessionId: string): SessionTurnLease | null {
+export function acquireSessionTurnLease(sessionId: string, directory = SESSION_DIR): SessionTurnLease | null {
   const safeId = sanitizeSessionId(sessionId);
   if (!safeId || safeId !== sessionId) return null;
-  ensureSessionDir();
-  const lockDir = resolve(SESSION_DIR, '.turn-locks');
+  const lockDir = resolve(directory, '.turn-locks');
   mkdirSync(lockDir, { recursive: true });
-  const lockPath = turnLockPath(safeId);
+  const lockPath = resolve(lockDir, `${safeId}.lock`);
   const token = `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -869,10 +868,6 @@ function safeStat(path: string) {
 
 function sessionPath(id: string): string {
   return resolve(SESSION_DIR, `${id}.json`);
-}
-
-function turnLockPath(id: string): string {
-  return resolve(SESSION_DIR, '.turn-locks', `${id}.lock`);
 }
 
 function sanitizeSessionId(id: string): string | null {

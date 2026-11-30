@@ -52,7 +52,7 @@ function micaHome() {
   return process.env.MICA_HOME || resolveMicaHome()
 }
 
-export function registerPluginHostIpc() {
+export function registerPluginHostIpc({ bindSessionList } = {}) {
   const home = micaHome()
   const statePath = join(home, 'plugins-state.json')
   const experience = new Map()
@@ -85,7 +85,8 @@ export function registerPluginHostIpc() {
     // Native window actions stay on the existing private system socket. Without
     // MICA_SYSTEM_SOCKET the adapter rejects per call: the backend still loads so
     // the plugin can render「当前宿主不支持」itself.
-    control: controlPluginLauncher
+    control: controlPluginLauncher,
+    bindSessionList
   })
   const syncLaunchers = () => {
     void launchers.sync().catch((error) => console.error('[plugin-launcher]', error))

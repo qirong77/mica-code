@@ -164,6 +164,32 @@ function createHarness(options = {}) {
 }
 
 describe('incremental session scanner', () => {
+  test('source and reconnect reads reuse the index, and writes during enumeration queue one follow-up', async () => {
+    let enumerations = 0
+    let secondScan
+    const harness = createHarness({
+      readdirSync(dir) {
+        const names = readdirSync(dir)
+        enumerations++
+        if (enumerations === 2) {
+          harness.files.write('two', fixture('two'))
+          secondScan = harness.scanner.refreshAfterChange()
+          expect(harness.scanner.refreshAfterChange()).toBe(secondScan)
+        }
+        return names
+      }
+    })
+    harness.files.write('one', fixture('one'))
+    const index = await harness.scanner.scanMeta({ cachedOnly: true })
+    for (let i = 0; i < 20; i++) expect(await harness.scanner.scanMeta({ cachedOnly: true })).toBe(index)
+    expect(enumerations).toBe(1)
+    await harness.scanner.refreshAfterChange()
+    await secondScan
+    expect((await harness.scanner.scanMeta({ cachedOnly: true })).map(row => row.id).sort()).toEqual(['one', 'two'])
+    expect(enumerations).toBe(3)
+    expect(harness.reads).toHaveLength(2)
+  })
+
   test('publishes an ENOENT metadata removal after serving the stale sidebar snapshot', async () => {
     let missing = false
     const notifications = []
@@ -702,6 +728,34 @@ describe('incremental session scanner', () => {
     // 标题立刻跟上（读文件头即可），但没有再整份读一遍文件。
     expect(second.find((row) => row.id === 'big')?.title).toBe('Renamed big')
     expect(harness.reads).toHaveLength(readsAfterFirst)
+  })
+
+  test('tracks an origin-only change in a real large snapshot without reading its body again', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mica-stats-origin-'))
+    temporaryDirectories.push(dir)
+    const file = join(dir, 'big.json')
+    const local = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+    const remote = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+    const { snapshot, ...meta } = fixture('big')
+    const body = { ...snapshot, protocol: 'openai-responses', role: 'default', originMachineId: local, messages: [
+      { role: 'user', content: [{ type: 'text', text: 'x'.repeat(4 * 1024 * 1024) }] }
+    ] }
+    const write = (originMachineId) => {
+      writeFileSync(file, JSON.stringify({ ...meta, originMachineId, snapshot: body }, null, 2))
+    }
+    const baseReader = createSessionUsageReader()
+    let fullReads = 0
+    const scanner = createStatsScanner({
+      directory: () => dir,
+      readJson(...args) { fullReads += 1; return baseReader(...args) }
+    })
+    write(remote.toUpperCase())
+    expect((await scanner.scanMeta())[0].originMachineId).toBe(remote)
+    write(local)
+    expect((await scanner.scanMeta())[0].originMachineId).toBe(local)
+    write(undefined)
+    expect((await scanner.scanMeta())[0].originMachineId).toBeUndefined()
+    expect(fullReads).toBe(1)
   })
 
   test('rebuilds v10 speed samples even when session signatures have not changed', async () => {

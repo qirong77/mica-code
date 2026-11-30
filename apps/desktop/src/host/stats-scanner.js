@@ -1,6 +1,7 @@
 import * as nodeFs from 'node:fs'
 import { join } from 'node:path'
 import { parseUsageLedger } from '@packages/mica-web-shared/usage-ledger.js'
+import { normalizeMachineId } from './session-origin-id.js'
 import { readSessionUsageJson, sessionFileIdentity } from './session-usage-reader'
 import {
   parseSessionEvents,
@@ -15,7 +16,8 @@ import {
 // 5：来源行带上 `pluginId`（统计页按插件归组的父级）。版本不提会让旧缓存行一直缺这个
 // 字段，界面上子代理就只能是一串没有归属的类型名。
 // v10：丢弃旧 reader 可能把 A 版投影记到 B 版签名下的缓存。
-const INDEX_VERSION = 11
+// v12：侧栏元信息加入会话顶层的创建机器。
+const INDEX_VERSION = 12
 /** 每批解析多少个会话文件就让出一次事件循环。 */
 const BATCH_FILES = 16
 /** Limit concurrent filesystem requests so a large directory cannot flood the thread pool. */
@@ -65,8 +67,6 @@ function parseSessionMeta(raw) {
   // 无法被 mica run/compact 恢复，不进入侧栏列表，避免点击后报
   // "Session not found: <id>"。
   if (!raw || typeof raw !== 'object') return null
-  if (raw.version !== 1) return null
-  if (typeof raw.id !== 'string' || !raw.id.trim()) return null
   const snapshot = raw.snapshot
   if (!snapshot || typeof snapshot !== 'object') return null
   if (!Array.isArray(snapshot.messages) || !Array.isArray(snapshot.conversationMessages))
@@ -74,6 +74,11 @@ function parseSessionMeta(raw) {
   // 档位名随模型而变，白名单会把 `max` / `minimal` 这类真实档位整条会话丢掉。
   if (typeof snapshot.effort !== 'string' || !/^[a-z][a-z0-9_-]{0,31}$/.test(snapshot.effort))
     return null
+  return sessionHeaderMeta(raw)
+}
+
+function sessionHeaderMeta(raw) {
+  if (raw.version !== 1 || typeof raw.id !== 'string' || !raw.id.trim()) return null
   const updatedAtMs = Date.parse(raw.updatedAt)
   if (!Number.isFinite(updatedAtMs)) return null
   const createdAtMs = Date.parse(raw.createdAt)
@@ -86,6 +91,7 @@ function parseSessionMeta(raw) {
   // 「在等你选」只是一句提示：轮次没在跑就不算（崩溃残留的 running 由调用方按租约再筛一
   // 道），形状不对按没有处理。
   const turnState = normalizedTurnState(raw.turnState)
+  const originMachineId = normalizeMachineId(raw.originMachineId)
   const awaitingInput =
     typeof raw.awaitingInput === 'string' &&
     raw.awaitingInput.trim() &&
@@ -98,6 +104,7 @@ function parseSessionMeta(raw) {
     cwd: typeof raw.cwd === 'string' && raw.cwd.trim() ? raw.cwd.trim() : null,
     ...(parentSessionId ? { parentSessionId } : {}),
     ...(awaitingInput ? { awaitingInput } : {}),
+    ...(originMachineId ? { originMachineId } : {}),
     updatedAtMs,
     createdAtMs: Number.isFinite(createdAtMs) ? createdAtMs : 0,
     turnState
@@ -116,6 +123,7 @@ function metaChanged(prev, next) {
     prev.cwd !== next.cwd ||
     prev.parentSessionId !== next.parentSessionId ||
     prev.awaitingInput !== next.awaitingInput ||
+    prev.originMachineId !== next.originMachineId ||
     prev.updatedAtMs !== next.updatedAtMs ||
     prev.createdAtMs !== next.createdAtMs ||
     prev.turnState !== next.turnState
@@ -130,40 +138,14 @@ function metaChanged(prev, next) {
 function readHeadMeta(fileSystem, file) {
   const head = readHeadText(fileSystem, file)
   if (!head) return null
-  const field = (key) => {
-    const match = new RegExp(`"${key}"\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)"`).exec(head)
-    if (!match) return null
-    const raw = match[1]
-    if (!raw.includes('\\')) return raw
-    try {
-      const parsed = JSON.parse(`"${raw}"`)
-      return typeof parsed === 'string' ? parsed : raw
-    } catch {
-      return raw
-    }
-  }
-  if (!/"version"\s*:\s*1\b/.test(head)) return null
-  const id = field('id')
-  const updatedAt = field('updatedAt')
-  if (!id || !updatedAt) return null
-  const updatedAtMs = Date.parse(updatedAt)
-  if (!Number.isFinite(updatedAtMs)) return null
-  const createdAt = field('createdAt')
-  const createdAtMs = Date.parse(createdAt)
-  const parentSessionId = field('parentSessionId')
-  const turnState = normalizedTurnState(field('turnState'))
-  const awaitingInput = field('awaitingInput')
-  return {
-    id,
-    title: field('title'),
-    cwd: field('cwd'),
-    ...(parentSessionId ? { parentSessionId } : {}),
-    ...(awaitingInput && turnState !== 'completed'
-      ? { awaitingInput: awaitingInput.slice(0, AWAITING_INPUT_MAX) }
-      : {}),
-    updatedAtMs,
-    createdAtMs: Number.isFinite(createdAtMs) ? createdAtMs : 0,
-    turnState
+  // Parse only the complete top-level prefix. Nested origin data (or escaped
+  // title text) cannot be mistaken for the session's actual origin.
+  const snapshot = /,\s*"snapshot"\s*:/.exec(head)
+  if (!snapshot) return null
+  try {
+    return sessionHeaderMeta(JSON.parse(head.slice(0, snapshot.index) + '}'))
+  } catch {
+    return null
   }
 }
 
@@ -244,6 +226,7 @@ export function createStatsScanner({
   let indexDirty = false
   let writeTimer = null
   let inFlight = null
+  let scanned = false
   let metaRefresh = null
   let owners = null
   let ownersDirty = true
@@ -446,6 +429,7 @@ export function createStatsScanner({
     // These belong to this refresh, including ENOENT and head-only early returns.
     progress.parsedFiles = 0
     progress.added = 0
+    delete progress.metaChanged
     await loadIndex()
     const dir = directory()
     let names
@@ -463,6 +447,7 @@ export function createStatsScanner({
           indexDirty = true
           invalidateRows()
           scheduleIndexWrite()
+          onProgress?.({ ...progress, building: false, metaChanged: true })
         }
         return
       }
@@ -474,6 +459,7 @@ export function createStatsScanner({
     for (const file of entries.keys()) {
       if (listed.has(file)) continue
       entries.delete(file)
+      progress.metaChanged = true
       textCache.delete(file)
       ownersDirty = true
       indexDirty = true
@@ -494,6 +480,7 @@ export function createStatsScanner({
         const signature = signatures[i]
         if (!signature) {
           if (entries.delete(file)) {
+            progress.metaChanged = true
             ownersDirty = true
             indexDirty = true
             invalidateRows()
@@ -503,14 +490,6 @@ export function createStatsScanner({
         const entry = entries.get(file)
         if (entry?.signature === signature) continue
         if (!entry) added += 1
-        if (
-          entry &&
-          Number(signature.split(':')[2]) > LARGE_FILE_BYTES &&
-          Date.now() - (entry.parsedAt || 0) < LARGE_RUNNING_REPARSE_MS &&
-          isRunningSession(fileSystem, file)
-        ) {
-          continue
-        }
         // 大会话跑完一轮后签名就变了。整份重算要 1s 以上，而侧栏要的
         // 标题 / 时间 / turnState 都在文件头里：先用文件头更新元信息，
         // 用量统计等 LARGE_STATS_REPARSE_MS 之后再整份算。
@@ -519,17 +498,23 @@ export function createStatsScanner({
           Number(signature.split(':')[2]) > LARGE_FILE_BYTES &&
           Date.now() - (entry.parsedAt || 0) < LARGE_STATS_REPARSE_MS
         ) {
+          if (entry.metaSignature === signature) continue
           const headMeta = readHeadMeta(fileSystem, file)
           if (headMeta) {
+            entry.metaSignature = signature
             // 头信息没变就不要动缓存：否则每次轮询都会让侧栏重算并重写索引。
             if (metaChanged(entry.meta, headMeta)) {
               entries.set(file, { ...entry, meta: headMeta })
+              progress.metaChanged = true
               invalidateRows()
               indexDirty = true
             }
             continue
           }
         }
+        if (entry && Number(signature.split(':')[2]) > LARGE_FILE_BYTES &&
+            Date.now() - (entry.parsedAt || 0) < LARGE_RUNNING_REPARSE_MS &&
+            isRunningSession(fileSystem, file)) continue
         pending.push({ file, signature })
       }
       // Injected synchronous filesystems also yield between batches.
@@ -540,6 +525,7 @@ export function createStatsScanner({
     if (!pending.length && !ownersDirty) {
       progress.building = false
       scheduleIndexWrite()
+      if (progress.metaChanged) onProgress?.(progress)
       return
     }
 
@@ -617,11 +603,25 @@ export function createStatsScanner({
 
   function refresh() {
     if (inFlight) return inFlight
-    inFlight = doRefresh().finally(() => {
+    inFlight = doRefresh().then(() => { scanned = true }).finally(() => {
       inFlight = null
       progress.building = false
     })
     return inFlight
+  }
+
+  // A write can land after the current scan has passed that file. Keep only
+  // one follow-up queued behind an in-flight refresh.
+  let queuedChange = null
+  function refreshAfterChange() {
+    if (!inFlight) return refresh()
+    if (!queuedChange) {
+      queuedChange = inFlight.catch(() => {}).then(() => {
+        queuedChange = null
+        return refresh()
+      })
+    }
+    return queuedChange
   }
 
   function metaRows() {
@@ -675,9 +675,13 @@ export function createStatsScanner({
 
   return {
     progress,
+    refreshAfterChange,
 
     /** 侧栏会话列表：最近更新的在前。 */
-    async scanMeta({ staleWhileRevalidate = false } = {}) {
+    async scanMeta({ staleWhileRevalidate = false, cachedOnly = false } = {}) {
+      // A source-only change or SSE reconnect consumes the host's current index.
+      // A newly restarted host still performs its normal initial validation.
+      if (cachedOnly && scanned) return (metaCache ??= metaRows())
       if (staleWhileRevalidate) {
         await loadIndex()
         if (entries.size > 0) {
@@ -685,11 +689,8 @@ export function createStatsScanner({
           const previous = metaCache
           // A sidebar read must not await usage parsing for every changed session.
           // The existing progress channel publishes the refreshed metadata afterwards.
-          if (!metaRefresh) metaRefresh = refresh().then(() => {
-            if (!metaCache) metaCache = metaRows()
-            if (metaCache !== previous && !progress.parsedFiles && !progress.added)
-              onProgress?.({ ...progress, metaChanged: true })
-          }).catch((error) => onRefreshError?.(error)).finally(() => { metaRefresh = null })
+          if (!metaRefresh) metaRefresh = refresh().catch((error) => onRefreshError?.(error))
+            .finally(() => { metaRefresh = null })
           return previous
         }
       }

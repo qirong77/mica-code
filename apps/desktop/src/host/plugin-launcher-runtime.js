@@ -55,6 +55,7 @@ export function createPluginLauncherRuntime({
   home,
   readDisabled,
   control = null,
+  bindSessionList = null,
   logger = null
 }) {
   const entries = new Map()
@@ -99,6 +100,7 @@ export function createPluginLauncherRuntime({
       health: createPluginHealthStore(manifest.id, { configDir: home, version: manifest.version }),
       scheduler: null,
       loading: null,
+      sessionList: null,
       handler: null,
       failedBackgroundTasks: new Set(),
       disposed: false
@@ -170,7 +172,8 @@ export function createPluginLauncherRuntime({
       health: entry.health,
       readData: () => readPluginData(home, pluginId),
       writeData: (value, options) => writePluginData(home, pluginId, value, options),
-      control: (action, input) => runControl(pluginId, action, input)
+      control: (action, input) => runControl(pluginId, action, input),
+      ...(entry.sessionList ? { sessionList: entry.sessionList.api } : {})
     }
   }
 
@@ -188,6 +191,7 @@ export function createPluginLauncherRuntime({
         if (!loader) throw new Error('这个插件没有随包桌面启动器模块')
         const module = await loader()
         if (entry.disposed) throw new Error(ENTRY_GONE)
+        entry.sessionList = bindSessionList?.()
         const handler = await module.default(createContext(entry))
         if (typeof handler?.request !== 'function') {
           await handler?.dispose?.()
@@ -210,6 +214,8 @@ export function createPluginLauncherRuntime({
           })
         }
         // Whatever the half-built backend registered must not outlive the failure.
+        entry.sessionList?.dispose()
+        entry.sessionList = null
         entry.scheduler.disposeAll()
         if (!entry.disposed) entry.scheduler = createScheduler(entry)
         throw error
@@ -239,6 +245,8 @@ export function createPluginLauncherRuntime({
    */
   async function disposeEntry(entry) {
     entry.disposed = true
+    entry.sessionList?.dispose()
+    entry.sessionList = null
     entry.scheduler.disposeAll()
     const handler = entry.handler
     entry.handler = null

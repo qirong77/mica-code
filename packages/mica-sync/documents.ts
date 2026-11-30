@@ -1,45 +1,35 @@
-import { createHash } from 'node:crypto';
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve, sep } from 'node:path';
-import { normalizePluginState, PLUGIN_STATE_FILE, readPluginState } from '@packages/mica-plugin/PluginState.js';
-import type { SyncDocumentKind } from './types.js';
+import { createHash, randomUUID } from 'node:crypto';
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readSync,
+  renameSync,
+  statSync,
+  unlinkSync,
+  watch,
+  writeFileSync,
+  type BigIntStats,
+  type FSWatcher,
+} from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
+import { normalizePluginState, PLUGIN_STATE_FILE } from '@packages/mica-plugin/PluginState.js';
+import type { SyncBaseline, SyncDocumentKind } from './types.js';
 
-/**
- * 哪些文件参与同步。
- *
- * 这里刻意用**白名单**而不是「排除几个危险目录」：MICA_HOME 里混着机器身份、
- * 本机门禁、缓存、派生索引和键位映射，靠黑名单迟早漏一个。新增一类可同步数据
- * 时要求显式写进这张表，代价是一行配置，收益是这个文件永远不会被悄悄传上云。
- */
-const ROOT_DOCUMENTS: Record<string, SyncDocumentKind> = {
-  'config.json': 'config',
-  'plugins-state.json': 'config',
-  'conversation-workspace.json': 'config',
-  'storage.json': 'config',
-  'model-rules.json': 'config',
-  'prompt-controls.json': 'config',
-};
-
-/** 目录前缀 → 类别。目录下的每个普通文件都参与同步，名字做单独校验。 */
-const DIRECTORY_DOCUMENTS: Record<string, SyncDocumentKind> = {
-  'plugin-settings': 'config',
-  sessions: 'session',
-  images: 'asset',
-};
-
-/**
- * 目录里必须跳过的文件：索引是派生数据，重建一次就有；它就是「同一批数据的另一份
- * 摘要」，同步它只会让两台机器互相覆盖对方的本地视图。
- */
-const EXCLUDED_BY_DIRECTORY: Record<string, (name: string) => boolean> = {
-  'plugin-settings': (name) => /^(cloud-sync|remote-workspace)\.json($|\.)/i.test(name),
-  sessions: (name) => name === 'session-index.json' || name === 'index.json',
-  images: (name) => name.startsWith('.'),
-};
-
-/** 同步插件自己的配置必须留在本机，否则第二台机器会覆盖掉它的口令与服务地址。 */
+const ROOT_DOCUMENTS = new Set([
+  'config.json',
+  PLUGIN_STATE_FILE,
+  'conversation-workspace.json',
+  'storage.json',
+  'model-rules.json',
+  'prompt-controls.json',
+]);
+const DIRECTORIES = ['sessions', 'images', 'plugin-settings'];
 export const SELF_SETTINGS_KEY = 'plugin-settings/cloud-sync.json';
-
 export const DEFAULT_MAX_DOCUMENT_BYTES = 64 * 1024 * 1024;
 
 export type LocalDocument = {
@@ -48,201 +38,273 @@ export type LocalDocument = {
   hash: string;
   size: number;
   mtimeMs: number;
+  signature: string;
   updatedAt: string;
 };
+export type SkippedDocument = { key: string; reason: 'too_large' | 'unreadable' | 'running' | 'changed' };
+export type DocumentCache = Record<string, Pick<SyncBaseline, 'hash' | 'size' | 'mtimeMs' | 'signature' | 'localHash'>>;
 
-export type SkippedDocument = { key: string; reason: 'too_large' | 'unreadable' | 'running' };
-
-export type DocumentCache = Record<string, { hash: string; size: number; mtimeMs: number }>;
-
-/** 键必须是相对 MICA_HOME 的 posix 路径，且落在已知的可同步位置。 */
 export function classifyDocumentKey(key: string): SyncDocumentKind | null {
-  if (!key || key.includes('\\') || key.startsWith('/') || key.includes('\0')) return null;
-  const parts = key.split('/');
-  if (parts.some((part) => part === '' || part === '.' || part === '..')) return null;
-  if (parts.length === 1) return ROOT_DOCUMENTS[key] ?? null;
-  if (parts.length !== 2) return null;
-  const kind = DIRECTORY_DOCUMENTS[parts[0]!];
-  if (!kind) return null;
-  const excluded = EXCLUDED_BY_DIRECTORY[parts[0]!];
-  if (excluded?.(parts[1]!)) return null;
-  return /^[A-Za-z0-9][A-Za-z0-9._-]{0,180}$/.test(parts[1]!) ? kind : null;
+  if (ROOT_DOCUMENTS.has(key)) return 'config';
+  const match = /^(sessions|images|plugin-settings)\/([a-zA-Z0-9][a-zA-Z0-9._-]{0,180})$/.exec(key);
+  if (!match || match[0] !== key) return null;
+  const [, dir, name] = match;
+  if (dir === 'sessions')
+    return /\.json$/.test(name!) && !['index.json', 'session-index.json'].includes(name!) ? 'session' : null;
+  if (dir === 'plugin-settings') return /^(cloud-sync|remote-workspace)\.json($|\.)/i.test(name!) ? null : 'config';
+  return 'asset';
 }
 
-/** 把 key 解析成本机绝对路径；越界（`..`、符号链接目录逃逸不算）直接拒绝。 */
-export function resolveDocumentPath(home: string, key: string): string {
-  if (classifyDocumentKey(key) === null) throw new Error(`不可同步的路径：${key}`);
-  const root = resolve(home);
-  const target = resolve(root, ...key.split('/'));
-  if (target !== root && !target.startsWith(root + sep)) throw new Error(`路径越界：${key}`);
-  return target;
-}
-
-// Keep the retired ID local too: older installations can still have its password and enablement.
-function localPlugin(id: string): boolean {
-  return id === 'cloud-sync' || id === 'remote-workspace';
-}
-
-/** Other plugins' switches sync normally. Each machine controls its own network services. */
-function pluginStateBytes(content: Buffer, local: string[] = []): Buffer {
-  const value = JSON.parse(content.toString('utf8'));
-  if (!Array.isArray(value?.disabled)) throw new Error('插件启停记录无效');
-  const shared = normalizePluginState(value).disabled.filter((id) => !localPlugin(id));
-  return Buffer.from(`${JSON.stringify({ disabled: [...shared, ...local].sort() }, null, 2)}\n`);
-}
-
-/**
- * 扫描本机可同步文件。
- *
- * `cache` 是上一次同步记录下来的 `size + mtimeMs → hash`：861MB 的会话目录每次
- * 全量重算哈希要一两秒，而 30 秒一轮的同步绝大多数文件根本没变。命中缓存是常态，
- * 只有真正改过的文件才读一遍。
- */
-export function scanDocuments(input: {
-  home: string;
-  cache?: DocumentCache;
-  maxDocumentBytes?: number;
-}): { documents: LocalDocument[]; skipped: SkippedDocument[] } {
-  const maxBytes = input.maxDocumentBytes ?? DEFAULT_MAX_DOCUMENT_BYTES;
-  const cache = input.cache ?? {};
-  const documents: LocalDocument[] = [];
-  const skipped: SkippedDocument[] = [];
-
-  const consider = (key: string, kind: SyncDocumentKind) => {
-    let path: string;
-    try {
-      path = resolveDocumentPath(input.home, key);
-    } catch {
-      return;
-    }
-    let stat;
-    try {
-      stat = statSync(path);
-    } catch {
-      return;
-    }
-    if (!stat.isFile()) return;
-    if (stat.size > maxBytes) {
-      skipped.push({ key, reason: 'too_large' });
-      return;
-    }
-    const cached = cache[key];
-    let size = stat.size;
-    let hash: string;
-    if (key !== PLUGIN_STATE_FILE && cached && cached.size === stat.size && cached.mtimeMs === stat.mtimeMs) {
-      hash = cached.hash;
-    } else {
-      try {
-        const bytes = readDocument(input.home, key);
-        size = bytes.length;
-        hash = createHash('sha256').update(bytes).digest('hex');
-      } catch {
-        skipped.push({ key, reason: 'unreadable' });
-        return;
-      }
-    }
-    if (kind === 'session' && sessionFileIsRunning(path)) {
-      skipped.push({ key, reason: 'running' });
-      return;
-    }
-    documents.push({
-      key,
-      kind,
-      hash,
-      size,
-      mtimeMs: stat.mtimeMs,
-      updatedAt: new Date(stat.mtimeMs).toISOString(),
-    });
-  };
-
-  for (const [name, kind] of Object.entries(ROOT_DOCUMENTS)) consider(name, kind);
-  for (const [directory, kind] of Object.entries(DIRECTORY_DOCUMENTS)) {
-    let names: string[];
-    try {
-      names = readdirSync(join(input.home, directory));
-    } catch {
-      continue;
-    }
-    for (const name of names.sort()) consider(`${directory}/${name}`, kind);
-  }
-  return { documents, skipped };
-}
-
-/**
- * 正在跑的会话不参与同步。
- *
- * 上传一半的会话对另一台机器没有意义（它会看到一轮永远结束不了的对话），而下游
- * 也没法判断那是不是「另一台电脑正在写」。等这一轮结束、文件落定之后再传。
- * 只读文件头：45MB 的会话为了看一个字段整份读进来不值得。
- */
-function sessionFileIsRunning(path: string): boolean {
-  const HEAD_BYTES = 8192;
-  let fd: number | null = null;
+function statAt(path: string) {
   try {
-    fd = openSync(path, 'r');
-    const buffer = Buffer.alloc(HEAD_BYTES);
-    const read = readSync(fd, buffer, 0, HEAD_BYTES, 0);
-    const head = buffer.subarray(0, read).toString('utf8');
-    return /"turnState"\s*:\s*"running"/.test(head);
-  } catch {
-    return false;
-  } finally {
-    if (fd !== null) closeSync(fd);
-  }
-}
-
-/**
- * 本机这份会话是不是正在跑。
- *
- * 写回远端版本前必须问一次：把另一台机器的「已完成」版本盖到本机正在写的会话上，
- * 会让正在进行的这一轮把结果写进一个已经被换掉的快照里——表现就是用户看到回答
- * 凭空消失。宁可这一轮跳过，等它跑完再说。
- */
-export function sessionIsRunning(home: string, key: string): boolean {
-  if (classifyDocumentKey(key) !== 'session') return false;
-  try {
-    return sessionFileIsRunning(resolveDocumentPath(home, key));
-  } catch {
-    return false;
-  }
-}
-
-export function readDocument(home: string, key: string): Buffer {
-  const content = readFileSync(resolveDocumentPath(home, key));
-  return key === PLUGIN_STATE_FILE ? pluginStateBytes(content) : content;
-}
-
-/** 原子落盘：先写同目录临时文件再 rename，进程被杀不会留下半份会话。 */
-export function writeDocument(home: string, key: string, content: Buffer): void {
-  const target = resolveDocumentPath(home, key);
-  mkdirSync(dirname(target), { recursive: true });
-  const temp = `${target}.sync-${process.pid}-${Date.now()}.tmp`;
-  try {
-    const bytes = key === PLUGIN_STATE_FILE
-      ? pluginStateBytes(content, readPluginState({ path: target }).disabled.filter(localPlugin)) : content;
-    writeFileSync(temp, bytes, { mode: 0o600 });
-    renameSync(temp, target);
+    return lstatSync(path, { bigint: true });
   } catch (error) {
-    rmSync(temp, { force: true });
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
     throw error;
   }
 }
 
-export function removeDocument(home: string, key: string): boolean {
-  const target = resolveDocumentPath(home, key);
-  if (!existsSync(target)) return false;
-  if (key === PLUGIN_STATE_FILE && readPluginState({ path: target }).disabled.some(localPlugin)) {
-    writeDocument(home, key, Buffer.from('{"disabled":[]}'));
-    return true;
+/** MICA_HOME itself can be a configured alias. Descendants must be real directories/files. */
+export function checkDirectory(path: string) {
+  const stat = statAt(path);
+  if (stat && !stat.isDirectory()) throw new Error(`同步目录不是普通目录：${path}`);
+  return stat;
+}
+export function resolveDocumentPath(home: string, key: string): string {
+  if (!classifyDocumentKey(key)) throw new Error(`不可同步的路径：${key}`);
+  const target = resolve(home, key);
+  if (key.includes('/')) checkDirectory(dirname(target));
+  const stat = statAt(target);
+  if (!stat && !statSync(home).isDirectory()) throw new Error('本机同步目录不可用');
+  if (stat && !stat.isFile()) throw new Error(`同步文件不是普通文件：${key}`);
+  return target;
+}
+function signature(stat: BigIntStats): string {
+  return `${stat.dev}:${stat.ino}:${stat.ctimeNs}:${stat.mtimeNs}:${stat.size}`;
+}
+export function fileIdentity(home: string, key: string): string | null {
+  const stat = statAt(resolveDocumentPath(home, key));
+  return stat ? signature(stat) : null;
+}
+export class DocumentChanged extends Error {}
+function assertIdentity(home: string, key: string, expected: string | null) {
+  if (fileIdentity(home, key) !== expected) throw new DocumentChanged(`读取期间文件已变化：${key}`);
+}
+const localPlugin = (id: string) => id === 'cloud-sync' || id === 'remote-workspace';
+function disabledPlugins(content: Buffer): string[] {
+  let value;
+  try {
+    value = JSON.parse(content.toString('utf8'));
+  } catch {
+    throw new Error('插件启停记录无效');
   }
-  rmSync(target, { force: true });
-  return true;
+  if (!Array.isArray(value?.disabled)) throw new Error('插件启停记录无效');
+  return normalizePluginState(value).disabled;
+}
+export function sharedPluginState(content: Buffer, local: string[] = []): Buffer {
+  const disabled = [...disabledPlugins(content).filter((id) => !localPlugin(id)), ...local].sort();
+  return Buffer.from(`${JSON.stringify({ disabled }, null, 2)}\n`);
+}
+function readStable(home: string, key: string, expected?: string, max = DEFAULT_MAX_DOCUMENT_BYTES): Buffer {
+  const path = resolveDocumentPath(home, key);
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const stat = fstatSync(fd, { bigint: true });
+    if (!stat.isFile() || stat.size > max) throw new Error(`同步文件无法读取或超过大小上限：${key}`);
+    const identity = signature(stat);
+    if (expected && expected !== identity) throw new DocumentChanged(key);
+    const raw = Buffer.allocUnsafe(Number(stat.size));
+    let offset = 0;
+    while (offset < raw.length) {
+      const count = readSync(fd, raw, offset, raw.length - offset, offset);
+      if (!count) throw new DocumentChanged(key);
+      offset += count;
+    }
+    assertIdentity(home, key, identity);
+    return raw;
+  } finally {
+    closeSync(fd);
+  }
+}
+export function readDocument(home: string, key: string, expected?: string, max?: number): Buffer {
+  const raw = readStable(home, key, expected, max);
+  return key === PLUGIN_STATE_FILE ? sharedPluginState(raw) : raw;
 }
 
-export function documentExists(home: string, key: string): boolean {
+function sessionHead(bytes: Buffer) {
+  return bytes
+    .subarray(0, 8192)
+    .toString('utf8')
+    .split(/"snapshot"\s*:/, 1)[0]!;
+}
+export function sessionIsRunning(home: string, key: string): boolean {
+  if (classifyDocumentKey(key) !== 'session') return false;
+  if (!fileIdentity(home, key)) return false;
+  const fd = openSync(resolveDocumentPath(home, key), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
-    return existsSync(resolveDocumentPath(home, key));
-  } catch {
-    return false;
+    const head = Buffer.allocUnsafe(8192);
+    return /"turnState"\s*:\s*"running"/.test(sessionHead(head.subarray(0, readSync(fd, head, 0, head.length, 0))));
+  } finally {
+    closeSync(fd);
   }
+}
+
+/** Hash and candidate upload bytes come from the same open file. A cache hit needs only lstat. */
+export function inspectDocument(
+  home: string,
+  key: string,
+  cached?: DocumentCache[string],
+  max = DEFAULT_MAX_DOCUMENT_BYTES,
+): (LocalDocument & { bytes?: Buffer }) | SkippedDocument | null {
+  try {
+    const path = resolveDocumentPath(home, key);
+    const stat = statAt(path);
+    if (!stat) return null;
+    const kind = classifyDocumentKey(key)!;
+    const id = signature(stat);
+    const mtimeMs = Number(stat.mtimeNs) / 1e6;
+    const base = { key, kind, mtimeMs, signature: id, updatedAt: new Date(mtimeMs).toISOString() };
+    if (stat.size > max) return { key, reason: 'too_large' };
+    if (cached?.signature === id) {
+      return { ...base, hash: cached.localHash ?? cached.hash, size: cached.size };
+    }
+    if (kind === 'session' && stat.size > 8192 && sessionIsRunning(home, key)) return { key, reason: 'running' };
+    const bytes = readDocument(home, key, id, max);
+    if (bytes.length > max) return { key, reason: 'too_large' };
+    if (kind === 'session') {
+      const head = sessionHead(bytes);
+      if (/"turnState"\s*:\s*"running"/.test(head)) return { key, reason: 'running' };
+      const timestamp = /"updatedAt"\s*:\s*"([0-9T:.+Z-]+)"/.exec(head)?.[1];
+      if (timestamp && Number.isFinite(Date.parse(timestamp))) base.updatedAt = timestamp;
+    }
+    return { ...base, bytes, size: bytes.length, hash: createHash('sha256').update(bytes).digest('hex') };
+  } catch (error) {
+    return { key, reason: error instanceof DocumentChanged ? 'changed' : 'unreadable' };
+  }
+}
+
+export function documentKeys(home: string): Set<string> {
+  const keys = new Set(ROOT_DOCUMENTS);
+  for (const dir of DIRECTORIES) {
+    const path = join(home, dir);
+    const stat = statAt(path);
+    if (!stat?.isDirectory()) continue;
+    for (const name of readdirSync(path).sort()) {
+      const key = `${dir}/${name}`;
+      if (classifyDocumentKey(key)) keys.add(key);
+    }
+  }
+  return keys;
+}
+export function scanDocuments(input: { home: string; cache?: DocumentCache; maxDocumentBytes?: number }) {
+  const documents: LocalDocument[] = [];
+  const skipped: SkippedDocument[] = [];
+  for (const key of documentKeys(input.home)) {
+    const item = inspectDocument(input.home, key, input.cache?.[key], input.maxDocumentBytes);
+    if (!item) continue;
+    if ('reason' in item) skipped.push(item);
+    else {
+      const { bytes: _bytes, ...meta } = item;
+      documents.push(meta);
+    }
+  }
+  return { documents, skipped };
+}
+
+/** Watch directory entries (writers usually rename). Periodically audit fingerprints to cover lost OS events. */
+export function createDocumentTracker(home: string) {
+  const watchers = new Map<string, { watcher: FSWatcher; inode: bigint }>();
+  const changed = new Set<string>();
+  let auditAfter = 0;
+  function invalidate() {
+    auditAfter = 0;
+  }
+  function refresh() {
+    for (const dir of ['', ...DIRECTORIES]) {
+      const path = join(home, dir);
+      const stat = dir ? statAt(path) : statSync(path, { bigint: true });
+      const previous = watchers.get(dir);
+      if (previous && stat?.ino === previous.inode) continue;
+      previous?.watcher.close();
+      watchers.delete(dir);
+      if (previous) invalidate();
+      if (!stat?.isDirectory()) continue;
+      invalidate();
+      const watcher = watch(path, { persistent: false }, (_, name) => {
+        if (!name || (!dir && DIRECTORIES.includes(name))) return invalidate();
+        const key = dir ? `${dir}/${name}` : name;
+        if (classifyDocumentKey(key)) changed.add(key);
+      });
+      watchers.set(dir, { watcher, inode: stat.ino });
+      watcher.on('error', () => {
+        watcher.close();
+        if (watchers.get(dir)?.watcher === watcher) watchers.delete(dir);
+        invalidate();
+      });
+    }
+  }
+  return {
+    take(): string[] | null {
+      try {
+        refresh();
+      } catch {
+        invalidate();
+        return null;
+      }
+      const keys = Date.now() >= auditAfter || !watchers.has('') ? null : [...changed];
+      if (!keys) auditAfter = Date.now() + 10 * 60_000;
+      changed.clear();
+      return keys;
+    },
+    retry(key: string) {
+      changed.add(key);
+    },
+    invalidate,
+    close() {
+      for (const { watcher } of watchers.values()) watcher.close();
+      watchers.clear();
+      invalidate();
+    },
+  };
+}
+
+/** Return the fingerprint of the descriptor we wrote, even if another writer subsequently replaces the path. */
+export function writeDocument(home: string, key: string, content: Buffer, expected = fileIdentity(home, key)) {
+  const target = resolveDocumentPath(home, key);
+  mkdirSync(dirname(target), { recursive: true });
+  const local =
+    key === PLUGIN_STATE_FILE && expected ? disabledPlugins(readStable(home, key, expected)).filter(localPlugin) : [];
+  const bytes = key === PLUGIN_STATE_FILE ? sharedPluginState(content, local) : content;
+  const temp = join(dirname(target), `.${basename(target)}.${randomUUID()}.tmp`);
+  const fd = openSync(temp, 'wx', 0o600);
+  try {
+    writeFileSync(fd, bytes);
+    const before = fstatSync(fd, { bigint: true });
+    assertIdentity(home, key, expected);
+    renameSync(temp, target);
+    const stat = fstatSync(fd, { bigint: true });
+    if (stat.size !== before.size || stat.mtimeNs !== before.mtimeNs) throw new DocumentChanged(key);
+    return { signature: signature(stat), mtimeMs: Number(stat.mtimeNs) / 1e6 };
+  } finally {
+    closeSync(fd);
+    try {
+      unlinkSync(temp);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+  }
+}
+export function removeDocument(home: string, key: string, expected = fileIdentity(home, key)): boolean {
+  if (!expected) return false;
+  const target = resolveDocumentPath(home, key);
+  if (key === PLUGIN_STATE_FILE && disabledPlugins(readStable(home, key, expected)).some(localPlugin)) {
+    writeDocument(home, key, Buffer.from('{"disabled":[]}'), expected);
+  } else {
+    assertIdentity(home, key, expected);
+    unlinkSync(target);
+  }
+  return true;
+}
+export function documentExists(home: string, key: string): boolean {
+  return fileIdentity(home, key) !== null;
 }

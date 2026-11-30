@@ -1,21 +1,9 @@
+import { createHash } from 'node:crypto';
 import { describe, expect, test } from 'vitest';
 import { createSyncClient } from './client.js';
 
-/**
- * 读路径的回归。
- *
- * 单次 GET 一份 3–5MB 的会话，响应体会在隧道里被截断——这不是假设，是线上
- * 实测：2700 个对象里有 3 个大会话读回来时 JSON 解析直接失败。客户端必须能
- * 退回分片读，否则「上传成功、另一台拉不回来」会一直存在。
- */
-
 const KEY = 'sessions/big.json';
-const CIPHERTEXT = Buffer.alloc(700 * 1024, 7).toString('base64');
-
-function chunkOf(total: number, offset: number, length: number): string {
-  const bytes = Buffer.from(CIPHERTEXT, 'base64').subarray(offset, offset + length);
-  return bytes.toString('base64');
-}
+const BYTES = Buffer.alloc(700 * 1024, 7);
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -59,7 +47,7 @@ describe('chunked transfers', () => {
     updatedAt: '2026-01-01T00:00:00Z',
     machineId: 'machine-a',
     baseVersion: 0,
-    sealed: { algorithm: 'aes-256-gcm' as const, iv: 'iv', tag: 'tag', ciphertext: 'YWJjZGVm' },
+    content: 'YWJjZGVm',
   };
 
   test('retries a dropped part and commit receipt using the original upload, index and bytes', async () => {
@@ -71,14 +59,14 @@ describe('chunked transfers', () => {
       token: 't',
       fetchImpl: async (input, init) => {
         const url = new URL(String(input));
-        if (url.pathname === '/v1/uploads') {
+        if (url.pathname === '/v2/uploads') {
           requests.push('begin');
-          return jsonResponse({ uploadId, parts: 2 });
+          return jsonResponse({ uploadId, parts: 2, missing: [0, 1] });
         }
         expect(url.pathname).toContain(`/uploads/${uploadId}/`);
         if (url.pathname.endsWith('/parts')) {
           const index = Number(url.searchParams.get('index'));
-          const request = `${index}:${JSON.parse(String(init?.body)).data}`;
+          const request = `${index}:${Buffer.from(init?.body as Uint8Array).toString('base64')}`;
           const first = !requests.includes(request);
           requests.push(request);
           if (index === 1 && first) throw new TypeError('connection closed');
@@ -90,7 +78,7 @@ describe('chunked transfers', () => {
           : jsonResponse(result);
       },
     });
-    expect(await client.pushDocumentChunked(upload, 4)).toEqual(result);
+    expect(await client.pushDocumentChunked(upload, 3)).toEqual(result);
     expect(requests).toEqual(['begin', '0:YWJj', '1:ZGVm', '1:ZGVm', 'commit', 'commit']);
   });
 
@@ -103,7 +91,8 @@ describe('chunked transfers', () => {
         token: 't',
         signal: stop.signal,
         fetchImpl: async (url) => {
-          if (String(url).endsWith('/uploads')) return jsonResponse({ uploadId: 'a'.repeat(32), parts: 2 });
+          if (String(url).endsWith('/uploads'))
+            return jsonResponse({ uploadId: 'a'.repeat(32), parts: 2, missing: [0, 1] });
           parts++;
           if (disconnect) {
             stop.abort();
@@ -112,103 +101,71 @@ describe('chunked transfers', () => {
           return new Response('access denied', { status: 403 });
         },
       });
-      await expect(client.pushDocumentChunked(upload, 4)).rejects.toThrow();
+      await expect(client.pushDocumentChunked(upload, 3)).rejects.toThrow();
       expect(parts).toBe(1);
     }
   });
-});
 
-describe('sync client 读取', () => {
-  test('单次 GET 正文被截断时退回分片读', async () => {
-    const calls: string[] = [];
-    const total = Buffer.from(CIPHERTEXT, 'base64').length;
-
-    const fetchImpl = (async (input: string | URL | Request) => {
-      const url = typeof input === 'string' ? input : input.toString();
-      calls.push(url);
-      if (url.includes('/v1/documents?')) {
-        // 模拟隧道截断：JSON 只出来一半，parse 会抛。
-        return new Response('{"document":{"key":"sessions/big.json","sea', { status: 200 });
-      }
-      if (url.includes('/v1/documents/chunk')) {
-        const params = new URL(url).searchParams;
-        const offset = Number(params.get('offset'));
-        const length = Number(params.get('length'));
-        return jsonResponse({
-          key: KEY,
-          kind: 'session',
-          hash: 'abc',
-          size: total,
-          updatedAt: '2026-11-29T00:00:00.000Z',
-          version: 3,
-          machineId: 'machine-a',
-          algorithm: 'aes-256-gcm',
-          iv: 'aXY=',
-          tag: 'dGFn',
-          total,
-          offset,
-          data: chunkOf(total, offset, length),
-        });
-      }
-      throw new Error(`unexpected ${url}`);
-    }) as unknown as typeof fetch;
-
-    const client = createSyncClient({ serverUrl: 'https://sync.test', token: 't', fetchImpl });
-    const record = await client.getDocument(KEY);
-
-    expect(record).not.toBeNull();
-    expect(record?.version).toBe(3);
-    expect(record?.sealed?.ciphertext).toBe(CIPHERTEXT);
-    // 一次整份 GET 失败 + 至少三片（700KB / 256KB）。
-    expect(calls.filter((url) => url.includes('/chunk')).length).toBeGreaterThanOrEqual(3);
-  });
-
-  test('rejects an incomplete slice before returning document bytes', async () => {
+  test('rejects a declared length shorter than the last base64 quartet', async () => {
     const client = createSyncClient({
       serverUrl: 'https://sync.test',
       token: 't',
-      fetchImpl: async (input) => {
-        if (!String(input).includes('/chunk?')) return new Response('{');
-        return jsonResponse({ key: KEY, total: 40, offset: 0, version: 1, hash: 'h', data: 'YQ==' });
+      fetchImpl: async () => {
+        throw new Error('unexpected request');
       },
     });
-    await expect(client.getDocument(KEY)).rejects.toThrow('文档分片长度不符');
+    await expect(client.pushDocumentChunked({ ...upload, size: 4 }, 2)).rejects.toThrow('文档长度不符');
   });
+});
 
-  test('文档不存在时返回 null，而不是无限重试', async () => {
-    const fetchImpl = (async (input: string | URL | Request) => {
-      const url = typeof input === 'string' ? input : input.toString();
-      if (url.includes('/v1/documents?')) return jsonResponse({ document: null });
-      return jsonResponse({ error: 'not found' }, 404);
-    }) as unknown as typeof fetch;
-
-    const client = createSyncClient({ serverUrl: 'https://sync.test', token: 't', fetchImpl });
-    expect(await client.getDocument('sessions/missing.json')).toBeNull();
+describe('chunked reads', () => {
+  const header = {
+    key: KEY,
+    hash: createHash('sha256').update(BYTES).digest('hex'),
+    size: BYTES.length,
+    kind: 'session',
+    updatedAt: '2026-11-29T00:00:00Z',
+    version: 3,
+    machineId: 'machine-a',
+  };
+  test('retries a truncated JSON slice at its offset and verifies the assembled bytes', async () => {
+    const offsets: number[] = [];
+    const client = createSyncClient({
+      serverUrl: 'https://sync.test',
+      token: 't',
+      fetchImpl: async (url) => {
+        const { pathname, searchParams } = new URL(String(url));
+        expect(pathname).toBe('/v2/documents/chunk');
+        const offset = Number(searchParams.get('offset'));
+        const length = Number(searchParams.get('length'));
+        offsets.push(offset);
+        if (offset && offsets.length === 2) return new Response('{');
+        return Response.json({ ...header, offset, data: BYTES.subarray(offset, offset + length).toString('base64') });
+      },
+    });
+    expect(await client.getDocument(KEY)).toEqual({ ...header, content: BYTES.toString('base64') });
+    expect(offsets.length).toBe(4);
+    expect(offsets[1]).toBe(offsets[2]);
   });
-
-  test('小文档直接走单次 GET，不额外发分片请求', async () => {
-    const calls: string[] = [];
-    const fetchImpl = (async (input: string | URL | Request) => {
-      const url = typeof input === 'string' ? input : input.toString();
-      calls.push(url);
-      return jsonResponse({
-        document: {
-          key: 'config.json',
-          kind: 'config',
-          hash: 'h',
-          size: 10,
-          updatedAt: '2026-11-29T00:00:00.000Z',
-          version: 1,
-          machineId: 'machine-a',
-          sealed: { algorithm: 'aes-256-gcm', iv: 'aXY=', tag: 'dGFn', ciphertext: 'AAAA' },
-        },
-      });
-    }) as unknown as typeof fetch;
-
-    const client = createSyncClient({ serverUrl: 'https://sync.test', token: 't', fetchImpl });
-    const record = await client.getDocument('config.json');
-
-    expect(record?.sealed?.ciphertext).toBe('AAAA');
-    expect(calls.filter((url) => url.includes('/chunk')).length).toBe(0);
+  test.each([
+    [1, '', '文档分片长度不符'],
+    [1, 'YQ==', '文档哈希不符'],
+  ] as const)('rejects invalid bytes', async (size, data, message) => {
+    const client = createSyncClient({
+      serverUrl: 'https://sync.test',
+      token: 't',
+      fetchImpl: async () => Response.json({ ...header, size, offset: 0, data }),
+    });
+    await expect(client.getDocument(KEY)).rejects.toThrow(message);
+  });
+  test('distinguishes a missing document from an old server without v2 routes', async () => {
+    const read = (code: string) =>
+      createSyncClient({
+        serverUrl: 'https://sync.test',
+        token: 't',
+        fetchImpl: async () => jsonResponse({ code }, 404),
+      }).getDocument(KEY);
+    expect(await read('document_not_found')).toBeNull();
+    await expect(read('not_found')).rejects.toThrow('404');
   });
 });

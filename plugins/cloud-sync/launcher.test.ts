@@ -13,6 +13,7 @@ import { deriveSpaceKeys, emptyState } from '@packages/mica-sync/index.js';
 import setup from './index.js';
 import createLauncher from './launcher.js';
 import manifest from './plugin.json';
+import { readSyncState } from './sync-checkpoints.js';
 import * as remote from './remote-workspaces.js';
 
 it('uses one API base and preserves the sync cursor and independent controls across upgrade', async () => {
@@ -58,6 +59,7 @@ it('uses one API base and preserves the sync cursor and independent controls acr
   let blockChanges = false;
   let pendingSignal: AbortSignal | null = null;
   let mode = 'combined';
+  let noChanges = false;
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
     expect(url.startsWith(`${base}/`)).toBe(true);
     const path = url.slice(base.length).split('?')[0];
@@ -68,16 +70,19 @@ it('uses one API base and preserves the sync cursor and independent controls acr
       return Response.json({ ok: true, service: mode, auth: 'password' });
     }
     expect(token).toBe(keys.token);
-    if (path === '/v1/changes') {
+    if (path === '/v2/changes') {
       const since = Number(new URL(url).searchParams.get('since'));
       cursors.push(since);
       if (blockChanges) {
         pendingSignal = init.signal!;
         await new Promise((_, reject) => init.signal!.addEventListener('abort', () => reject(init.signal!.reason), { once: true }));
       }
-      return Response.json({ entries: [], nextCursor: since + 1, hasMore: false });
+      if (noChanges) return Response.json({ entries: [], nextCursor: since, hasMore: false });
+      const cursor = since + 1;
+      return Response.json({ entries: [{ cursor, key: 'images/removed.png', kind: 'asset', deleted: true,
+        machineId: 'other-machine', version: cursor, hash: '', updatedAt: '2026-06-01T00:00:00Z' }], nextCursor: cursor, hasMore: false });
     }
-    if (path === '/v1/status' || path === '/v1/handshake') return Response.json({ ok: true });
+    if (path === '/v1/status' || path === '/v2/handshake') return Response.json({ ok: true });
     if (path === `/v1/remote/devices/${machineId}` && init.method === 'DELETE') return Response.json({ ok: true });
     if (path === '/v1/remote/devices') {
       if (init.method === 'POST') return Response.json({ device: { deviceId: machineId } });
@@ -96,6 +101,12 @@ it('uses one API base and preserves the sync cursor and independent controls acr
     expect((await launcher.request('remoteDevices')).error).toContain('未连接');
     expect(calls.some((call) => call.includes('/remote/'))).toBe(false);
     expect(workspaceService).not.toHaveBeenCalled();
+
+    noChanges = true;
+    const prior = calls.length;
+    await tick('sync');
+    expect(calls.slice(prior)).toEqual(['GET /v2/changes']);
+    noChanges = false;
 
     data.write({ version: 1, requestId: 'copied', accountId: keys.accountId, serverUrl: base, machineId: 'other-machine' });
     await tick('remote');
@@ -122,7 +133,7 @@ it('uses one API base and preserves the sync cursor and independent controls acr
     await tick('connection');
     expect(pendingSignal!.aborted).toBe(true);
     expect((await pending).report.outcome).toBe('idle');
-    expect(JSON.parse(readFileSync(stateFile, 'utf8')).cursor).toBe(18);
+    expect(readSyncState(stateFile).cursor).toBe(18);
     const count = calls.length;
     await tick('sync');
     expect((await launcher.request('syncNow')).report.outcome).toBe('idle');
@@ -137,8 +148,8 @@ it('uses one API base and preserves the sync cursor and independent controls acr
     settings.set({ syncEnabled: 'true' });
     blockChanges = false;
     await tick('sync');
-    expect(cursors).toEqual([17, 18, 18]);
-    expect(JSON.parse(readFileSync(stateFile, 'utf8')).cursor).toBe(19);
+    expect(cursors).toEqual([17, 18, 18, 18]);
+    expect(readSyncState(stateFile).cursor).toBe(19);
     expect(calls.filter((call) => call === 'POST /v1/remote/devices')).toHaveLength(1);
 
     // A copied sync cursor from another account must start from zero.

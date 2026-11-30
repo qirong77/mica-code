@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import type { SyncChange, SyncDocumentRecord } from '@packages/mica-sync/types.js';
 import {
-  DEFAULT_CONFLICT_HISTORY,
+  type DocumentHeader,
   DEFAULT_MAX_DOCUMENT_BYTES,
   documentId,
   makeChange,
@@ -13,10 +14,10 @@ import {
 import { StorageError, type StoreClient } from './store-client.js';
 
 export const PAGE_SIZE = 128;
-const INLINE_BYTES = 64 * 1024;
-type Pending = { key: string; sha256: string; created: boolean; record?: SyncDocumentRecord };
+
+type Pending = { created: boolean; record: DocumentHeader; previousHash?: string };
 export type Meta = {
-  version: 2;
+  version: 2 | 3;
   createdAt: string;
   cursor: number;
   documents: number;
@@ -58,11 +59,9 @@ function checkRecord(record: SyncDocumentRecord, key: string) {
     record.key !== key ||
     !count(record.size) ||
     (record.deleted !== undefined && typeof record.deleted !== 'boolean') ||
-    (!record.deleted &&
-      (record.sealed?.algorithm !== 'aes-256-gcm' ||
-        typeof record.sealed.iv !== 'string' ||
-        typeof record.sealed.tag !== 'string' ||
-        typeof record.sealed.ciphertext !== 'string'))
+    'sealed' in record ||
+    'content' in record ||
+    (record.deleted ? record.hash !== '' || record.size !== 0 : !/^[a-f0-9]{64}$/.test(record.hash))
   )
     invalid(documentId(key));
   return record;
@@ -71,11 +70,13 @@ function checkRecord(record: SyncDocumentRecord, key: string) {
 // The HTTP server serializes operations within an account. meta.json is the
 // commit point. Every reader goes through ready(), including after an error in
 // this same process. A durable intent can be replayed at every write boundary.
-export function createObjectSyncStore(objects: StoreClient, maxBytes = DEFAULT_MAX_DOCUMENT_BYTES) {
+export function createObjectSyncStore(
+  objects: Pick<StoreClient, 'read' | 'write' | 'remove' | 'list'>,
+  maxBytes = DEFAULT_MAX_DOCUMENT_BYTES,
+) {
   const verifiedCursors = new Map<string, number>();
-  // One ciphertext shared by the incoming chunk requests, bounded by the
-  // document size limit. Always check the published cursor before using it.
-  let cached: { path: string; cursor: number; record: SyncDocumentRecord } | undefined;
+  let cached: { path: string; bytes: Buffer } | undefined;
+  const contentPath = (root: string, key: string, hash: string) => `${root}/content/${documentId(key)}/${hash}`;
   const account = (id: string) => {
     if (!/^[a-f0-9]{32}$/.test(id)) throw new Error('Invalid account id');
     return `accounts/${id}`;
@@ -101,22 +102,9 @@ export function createObjectSyncStore(objects: StoreClient, maxBytes = DEFAULT_M
     return entries;
   }
 
-  async function publish(
-    root: string,
-    meta: Meta,
-    pending: Pending,
-    prepared?: { bytes: Buffer; record: SyncDocumentRecord },
-  ): Promise<Meta> {
-    const path = docPath(root, pending.key);
-    let bytes = prepared?.bytes;
-    if (!bytes) {
-      bytes = pending.record ? encode(pending.record) : ((await objects.read(`${root}/staged.json`)) ?? undefined);
-      // Cleanup precedes the final meta write. If interrupted between them,
-      // the verified canonical copy already contains exactly the staged bytes.
-      bytes ??= (await objects.read(path)) ?? undefined;
-    }
-    if (!bytes || (!prepared && digest(bytes) !== pending.sha256)) invalid(path);
-    const record = prepared?.record ?? checkRecord(decode<SyncDocumentRecord>(bytes, path), pending.key);
+  async function publish(root: string, meta: Meta, pending: Pending): Promise<Meta> {
+    const record = checkRecord(pending.record, pending.record.key);
+    const path = docPath(root, record.key);
     const cursor = meta.cursor + 1;
     const page = pageOf(cursor);
     const entries = await readPage(root, meta, page, true);
@@ -124,15 +112,17 @@ export function createObjectSyncStore(objects: StoreClient, maxBytes = DEFAULT_M
     if (entries.at(-1)?.cursor === cursor) {
       if (JSON.stringify(entries.at(-1)) !== JSON.stringify(change)) invalid(pagePath(root, page));
     } else {
-      await objects.write(path, bytes);
+      await objects.write(path, encode(record));
       entries.push(change);
       await objects.write(pagePath(root, page), encode(entries));
     }
-    if (!pending.record) await objects.remove(`${root}/staged.json`);
+    if (pending.previousHash && pending.previousHash !== record.hash) {
+      await objects.remove(contentPath(root, record.key, pending.previousHash));
+    }
     const committed = { ...meta, cursor, documents: meta.documents + Number(pending.created) };
     delete committed.pending;
     await objects.write(`${root}/meta.json`, encode(committed));
-    cached = { path, cursor, record };
+
     verifiedCursors.set(root, cursor);
     return committed;
   }
@@ -142,16 +132,23 @@ export function createObjectSyncStore(objects: StoreClient, maxBytes = DEFAULT_M
     const meta = await json<Meta>(path);
     if (meta === null) {
       if (verifiedCursors.has(root) || (await objects.list(`${root}/`)).length) invalid(path);
-      const empty: Meta = { version: 2, createdAt: new Date().toISOString(), cursor: 0, documents: 0 };
+      const empty: Meta = { version: 3, createdAt: new Date().toISOString(), cursor: 0, documents: 0 };
       if (initialize) {
+        // An authorized new account must not introduce v3 writes into a legacy namespace.
+        // Existing accounts check only their own manifest on the normal read/write path.
+        const accounts = new Set((await objects.list('accounts/')).map((key) => key.split('/')[1]));
+        for (const id of accounts) {
+          if (!id || !/^[a-f0-9]{32}$/.test(id) || (await json<Meta>(`accounts/${id}/meta.json`))?.version !== 3)
+            throw new StorageError('Migrate existing accounts into a separate v3 namespace before adding an account');
+        }
         await objects.write(path, encode(empty));
         verifiedCursors.set(root, 0);
       }
       return empty;
     }
-    if (meta.version !== 2)
+    if (meta.version !== 3)
       throw new StorageError(
-        `Unsupported ${path} format. Stop the writer and run scripts/import-store.ts for v1 data.`,
+        `Unsupported ${path} format. Migrate the encrypted account into a separate v3 namespace before serving files.`,
       );
     if (
       typeof meta.createdAt !== 'string' ||
@@ -172,19 +169,34 @@ export function createObjectSyncStore(objects: StoreClient, maxBytes = DEFAULT_M
     const pending = meta.pending;
     if (
       !pending ||
-      typeof pending.key !== 'string' ||
+      !pending.record ||
+      typeof pending.record.key !== 'string' ||
       typeof pending.created !== 'boolean' ||
-      !/^[0-9a-f]{64}$/.test(pending.sha256)
+      (pending.previousHash !== undefined && !/^[a-f0-9]{64}$/.test(pending.previousHash))
     )
       invalid(path);
+    const record = checkRecord(pending.record, pending.record.key);
+    if (!record.deleted) {
+      const bodyPath = contentPath(root, record.key, record.hash);
+      const bytes = await objects.read(bodyPath);
+      if (!bytes) {
+        // The process stopped after recording the intent and before storing the body.
+        // Only the previous published header is safe to expose in that case.
+        const current = await document(root, record.key);
+        if ((current?.version ?? 0) !== record.version - 1 || current?.hash === record.hash) invalid(bodyPath);
+        await objects.remove(`${bodyPath}.partial`);
+        const previous = { ...meta };
+        delete previous.pending;
+        await objects.write(path, encode(previous));
+        return previous;
+      }
+      if (bytes.length !== record.size || digest(bytes) !== record.hash) invalid(bodyPath);
+    }
     return publish(root, meta, pending);
   }
-  async function document(root: string, meta: Meta, key: string) {
-    const path = docPath(root, key);
-    if (cached?.path === path && cached.cursor === meta.cursor) return cached.record;
-    const record = await json<SyncDocumentRecord>(path);
-    if (record !== null) cached = { path, cursor: meta.cursor, record: checkRecord(record, key) };
-    return record;
+  async function document(root: string, key: string) {
+    const record = await json<DocumentHeader>(docPath(root, key));
+    return record && checkRecord(record, key);
   }
   async function machines(root: string) {
     const path = `${root}/machines.json`;
@@ -233,39 +245,43 @@ export function createObjectSyncStore(objects: StoreClient, maxBytes = DEFAULT_M
     },
     async getDocument(id: string, key: string) {
       const root = account(id);
-      return document(root, await ready(root), key);
+      await ready(root);
+      const header = await document(root, key);
+      if (!header) return null;
+      if (header.deleted) return { header, bytes: Buffer.alloc(0) };
+      const path = contentPath(root, key, header.hash);
+      const bytes = cached?.path === path ? cached.bytes : await objects.read(path);
+      if (!bytes || bytes.length !== header.size || (bytes !== cached?.bytes && digest(bytes) !== header.hash))
+        invalid(path);
+      cached = { path, bytes };
+      return { header, bytes };
     },
     async putDocument(id: string, input: PutInput): Promise<PutOutcome> {
-      if (input.size > maxBytes || (input.sealed?.ciphertext.length ?? 0) > 4 * Math.ceil(maxBytes / 3)) {
+      if (input.size > maxBytes || (input.bytes?.length ?? 0) > maxBytes) {
         throw Object.assign(new Error('文档超过服务端上限'), { status: 413 });
+      }
+      const { bytes } = input;
+      if (
+        input.deleted
+          ? input.size !== 0 || input.hash !== '' || bytes !== undefined
+          : !bytes || bytes.length !== input.size || digest(bytes) !== input.hash
+      ) {
+        throw Object.assign(new Error('文档正文与 hash 或 size 不符'), { status: 400 });
       }
       const root = account(id);
       const meta = await ready(root, true);
-      const current = await document(root, meta, input.key);
+      const current = await document(root, input.key);
       const record = makeRecord(input, input.baseVersion + 1);
       if ((current?.version ?? 0) !== input.baseVersion) {
-        // The reply to an already published request may have been lost.
-        if (current && current.version === record.version && JSON.stringify(record) === JSON.stringify(current)) {
+        if (isDeepStrictEqual(record, current)) {
           return { ok: true, version: record.version, hash: record.hash };
         }
         return { ok: false, conflict: true, current };
       }
-      if (input.force && current?.sealed && current.hash !== input.hash) {
-        const prefix = `${root}/conflicts/${documentId(input.key)}/`;
-        const name = current.machineId.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 64);
-        await objects.write(`${prefix}${current.version}-${name}.json`, encode(current));
-        const history = (await objects.list(prefix)).filter((key) =>
-          /^\d+-[\w.-]+\.json$/.test(key.slice(prefix.length)),
-        );
-        history.sort((a, b) => parseInt(b.slice(prefix.length)) - parseInt(a.slice(prefix.length)));
-        for (const key of history.slice(DEFAULT_CONFLICT_HISTORY)) await objects.remove(key);
-      }
-      const bytes = encode(record);
-      const pending: Pending = { key: input.key, sha256: digest(bytes), created: !current };
-      if (bytes.length <= INLINE_BYTES) pending.record = record;
-      else await objects.write(`${root}/staged.json`, bytes);
+      const pending: Pending = { created: !current, record, previousHash: current?.hash || undefined };
       await objects.write(`${root}/meta.json`, encode({ ...meta, pending }));
-      await publish(root, meta, pending, { bytes, record });
+      if (bytes) await objects.write(contentPath(root, input.key, input.hash), bytes);
+      await publish(root, meta, pending);
       return { ok: true, version: record.version, hash: record.hash };
     },
   };

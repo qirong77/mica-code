@@ -659,6 +659,12 @@ macOS 使用非激活式浮窗，唤出搜索时只接收键盘输入，不连�
 按目录发现，宿主不登记具体插件的业务代码。与 `desktop.jsx` 一样，运行时安装的用户插件
 不支持这一构建期入口。
 
+后台可以使用 `ctx.sessionList` 更新宿主会话树。
+
+- `ctx.sessionList?.progress({ direction: 'pull', count: 3 })` 显示下载 3 项。上传时传 `'push'`，数量为非负整数。完成、失败或取消时用 `ctx.sessionList?.progress(null)` 清除进度。
+- `ctx.sessionList?.changed()` 通知宿主一批会话文件已实际落盘。宿主合并短时间内的多次通知并增量刷新索引。
+- `ctx.sessionList?.sources([{ sessionId, sourceMachineId }])` 替换本插件已确认的完整来源清单，空数组清空。`sourceMachineId` 是机器 UUID，仅供旧会话展示，真实 `originMachineId` 优先。宿主重启或插件重新启用后，请从本插件的已确认基线重发清单。
+
 随包启动器可额外声明 `webContent: { "top": 64 }`（顶部高度为 0–512 的整数），由外壳在同一窗口的顶部区域下方嵌入
 隔离网页视图。此类窗口可调整大小、失焦不隐藏；插件通过 `api.launcher.web` 的 `state()`、
 `navigate(url)`、`back()`、`forward()`、`reload()` 与 `subscribe(callback)` 控制并接收状态，

@@ -2,6 +2,8 @@ import { existsSync, readFileSync, statSync } from 'fs'
 import { ensureMachineIdentity, readMachineIdentity } from '@packages/mica-config/index.js'
 import { sessionFile } from './chat-session-read'
 import { HEAD_BYTES, readTopLevelOriginMachineId } from './session-file-head'
+import { normalizeMachineId } from './session-origin-id.js'
+export { normalizeMachineId } from './session-origin-id.js'
 
 /**
  * 会话归属：这条会话是本机创建的，还是别的电脑同步过来的只读副本。
@@ -16,18 +18,9 @@ import { HEAD_BYTES, readTopLevelOriginMachineId } from './session-file-head'
  * 判断只读文件头：它在每条消息的发送热路径上，不能为一次检查解析几十 MB。
  */
 
-/** 与 `packages/mica-session` 的 `normalizeOriginMachineId` 同一口径。 */
-const MACHINE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-
 /** 拒绝理由的标记：页面据此把「只读副本 / 身份无法核对」和别的发送失败分开。 */
 export const FOREIGN_SESSION_CODE = 'foreign-session'
 export const UNVERIFIED_MACHINE_CODE = 'machine-identity-unverified'
-
-/** 机器 id 归一化（空白与大小写不该影响归属）；形状不对返回 null，表示「不知道」。 */
-export function normalizeMachineId(value) {
-  const id = typeof value === 'string' ? value.trim().toLowerCase() : ''
-  return MACHINE_ID_PATTERN.test(id) ? id : null
-}
 
 /** 本机身份，只读不创建；读不到返回 null。 */
 export function currentMachineId() {

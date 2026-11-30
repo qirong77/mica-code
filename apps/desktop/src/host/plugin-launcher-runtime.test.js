@@ -42,13 +42,14 @@ async function waitFor(predicate, timeoutMs = 3000) {
  * `loaders` maps plugin id → the `createLauncher` factory; the fixture wraps each one
  * in the module shape the runtime imports.
  */
-function fixture(loaders, { launcher = {}, manifests, control } = {}) {
+function fixture(loaders, { launcher = {}, manifests, control, bindSessionList } = {}) {
   const home = mkdtempSync(join(tmpdir(), 'mica-plugin-launcher-runtime-'))
   const disabled = new Set()
   const runtime = createPluginLauncherRuntime({
     home,
     readDisabled: () => disabled,
     logger: silentLogger,
+    bindSessionList,
     ...(control ? { control } : {}),
     manifests: manifests ?? [
       {
@@ -95,6 +96,28 @@ test('shares one backend across requests and supplies plugin-scoped settings and
   })
   expect(await runtime.request('sample', 'write', { recent: ['abc'] })).toMatchObject({ ok: true })
   expect((await runtime.request('sample', 'read')).data.value).toEqual({ recent: ['abc'] })
+})
+
+test('each backend gets its own session list binding, released on initialization failure and disable', async () => {
+  const bindings = []
+  const { runtime, disabled } = fixture({
+    sample: (ctx) => {
+      ctx.sessionList.changed()
+      if (bindings.length === 1) throw Error('failed after reporting')
+      return { request: () => 'ok' }
+    }
+  }, {
+    bindSessionList() {
+      const log = []
+      bindings.push(log)
+      return { api: { changed: () => log.push('changed') }, dispose: () => log.push('disposed') }
+    }
+  })
+  await expect(runtime.request('sample', 'ping')).rejects.toThrow('failed after reporting')
+  expect(await runtime.request('sample', 'ping')).toBe('ok')
+  disabled.add('sample')
+  await runtime.sync()
+  expect(bindings).toEqual([['changed', 'disposed'], ['changed', 'disposed']])
 })
 
 test('disposes disabled backends and rejects further requests until reenabled', async () => {

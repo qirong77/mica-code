@@ -1,0 +1,49 @@
+/* A translucent layer leaves the row's hover, selection and drop backgrounds visible. */
+[data-session-source] {
+  --session-source-tint: oklch(
+    from var(--color-panel) clamp(0.3, l, 0.83) 0.095 var(--session-source-hue) / 0.35
+  );
+  background-image: linear-gradient(var(--session-source-tint), var(--session-source-tint));
+}
+
+.session-sync-status {
+  flex: none;
+  min-width: 0;
+  color: var(--color-fg-muted);
+  font-size: 11px;
+  line-height: 18px;
+}
+
+.session-sync-status-label {
+  display: block;
+  overflow: hidden;
+  padding-inline: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-sync-status-dot {
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  margin-inline-end: 6px;
+  border-radius: 100%;
+  background-color: var(--color-fg-muted);
+  vertical-align: 1px;
+  animation: session-sync-pulse 1.6s ease-in-out infinite alternate;
+}
+
+@keyframes session-sync-pulse {
+  from {
+    opacity: 0.45;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .session-sync-status-dot {
+    animation: none;
+  }
+}

@@ -1,335 +1,820 @@
-import { statSync } from 'node:fs';
-import { gunzipSync } from 'node:zlib';
-import { openDocument, sealDocument, sha256Hex } from './crypto.js';
+import { randomUUID } from 'node:crypto';
+import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { acquireSessionTurnLease } from '@packages/mica-session/sessionStore.js';
+import { sha256Hex } from './crypto.js';
 import {
+  checkDirectory,
   classifyDocumentKey,
+  createDocumentTracker,
   DEFAULT_MAX_DOCUMENT_BYTES,
-  documentExists,
+  DocumentChanged,
+  documentKeys,
+  fileIdentity,
+  inspectDocument,
   readDocument,
   removeDocument,
   resolveDocumentPath,
-  scanDocuments,
-  sessionIsRunning,
+  sharedPluginState,
   writeDocument,
+  type LocalDocument,
 } from './documents.js';
-import type { SyncClient, SyncHttpError } from './client.js';
-import { emptyReport, type SyncDocumentRecord, type SyncReport, type SyncState } from './types.js';
+import type { PushResult, SyncClient } from './client.js';
+import {
+  emptyReport,
+  type SyncBaseline,
+  type SyncChange,
+  type SyncDocumentRecord,
+  type SyncPendingChange,
+  type SyncReport,
+  type SyncState,
+} from './types.js';
 
-/**
- * 一次同步 = 先把自己变过的推上去，再把别人变过的拉下来。
- *
- * 顺序不能反过来：先拉会把本机还没上传的修改当成「旧版本」覆盖掉。推完再拉，
- * 本机的改动已经在服务端，拉回来的变更列表里自己那条会被机器 id 过滤掉。
- */
+type Progress = { direction: 'pull' | 'push'; count: number };
+type Batch = { sessionListChanged?: boolean; sources?: Array<{ sessionId: string; sourceMachineId: string }> };
 export type SyncDeps = {
   home: string;
   state: SyncState;
-  encryptionKey: Buffer;
-  client: Pick<SyncClient, 'handshake' | 'listChanges' | 'getDocument' | 'pushDocument' | 'deleteDocument'>;
   machineId: string;
   machineName: string;
   platform?: string;
   maxDocumentBytes?: number;
-  /** Recheck the local connection before transfer or a write to this machine. */
+  client: Pick<SyncClient, 'handshake' | 'listChanges' | 'getDocument' | 'pushDocument' | 'deleteDocument'>;
   checkActive?: () => void;
+  checkpoint?: (state: SyncState, batch?: Batch) => void | Promise<void>;
+  progress?: (progress: Progress) => void;
+  /** One tracker per active account. Close it when the plugin stops and invalidate it on account changes. */
+  tracker?: ReturnType<typeof createDocumentTracker>;
 };
-
 export type SyncOutcome = { state: SyncState; report: SyncReport };
 
-/** 网络层失败与「服务端说不行」要分开：前者下次重试，后者要记下来给人看。 */
-function isNetworkFailure(error: unknown): boolean {
-  if (error instanceof Error && error.name === 'AbortError') return true;
-  const status = (error as SyncHttpError | undefined)?.status;
-  if (typeof status === 'number') return false;
-  return error instanceof TypeError || (error instanceof Error && error.name === 'TimeoutError');
+type Local = LocalDocument & { bytes?: Buffer };
+type Metadata = Omit<SyncChange, 'cursor' | 'deleted'> & { deleted?: boolean };
+const machinePattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const sessionId = (key: string) => key.slice('sessions/'.length, -'.json'.length);
+const clean = (local: Local, base: SyncBaseline) => local.hash === (base.localHash ?? base.hash);
+const emptyPlugins = sha256Hex(sharedPluginState(Buffer.from('{"disabled":[]}')));
+
+function validateMeta(row: Metadata) {
+  if (
+    classifyDocumentKey(row.key) !== row.kind ||
+    !Number.isSafeInteger(row.version) ||
+    row.version < 1 ||
+    (row.deleted !== undefined && typeof row.deleted !== 'boolean') ||
+    !Number.isFinite(Date.parse(row.updatedAt)) ||
+    typeof row.machineId !== 'string' ||
+    !row.machineId ||
+    !(row.deleted ? row.hash === '' : /^[a-f0-9]{64}$/.test(row.hash))
+  )
+    throw new Error(`同步记录无效：${row.key}`);
+}
+function validateVersion(expected: Metadata, current: Metadata) {
+  validateMeta(current);
+  if (
+    current.key !== expected.key ||
+    current.version < expected.version ||
+    (current.version === expected.version &&
+      (current.hash !== expected.hash || !!current.deleted !== !!expected.deleted))
+  )
+    throw new Error(`同步记录与版本不符：${expected.key}`);
+}
+function body(record: SyncDocumentRecord, max: number) {
+  if (
+    !Number.isSafeInteger(record.size) ||
+    record.size < 0 ||
+    record.size > max ||
+    typeof record.content !== 'string' ||
+    record.content.length !== 4 * Math.ceil(record.size / 3)
+  )
+    throw new Error(`文档长度不符或超过上限：${record.key}`);
+  const bytes = Buffer.from(record.content, 'base64');
+  if (bytes.length !== record.size || sha256Hex(bytes) !== record.hash)
+    throw new Error(`文档校验和不符：${record.key}`);
+  return bytes;
+}
+function sessionFields(bytes: Buffer, key: string): Pick<SyncBaseline, 'originMachineId' | 'sessionDigest'> {
+  let session;
+  try {
+    session = JSON.parse(bytes.toString('utf8'));
+  } catch {
+    throw new Error(`会话 JSON 无效：${key}`);
+  }
+  if (
+    !session ||
+    Array.isArray(session) ||
+    typeof session !== 'object' ||
+    ('id' in session && session.id !== sessionId(key))
+  )
+    throw new Error(`会话 ID 与文档键不符：${key}`);
+  const origin = session.originMachineId;
+  if (origin !== undefined && (typeof origin !== 'string' || !machinePattern.test(origin.trim())))
+    throw new Error(`会话来源字段无效：${key}`);
+  delete session.originMachineId;
+  return {
+    sessionDigest: sha256Hex(Buffer.from(JSON.stringify(session))),
+    ...(origin ? { originMachineId: origin.trim() } : {}),
+  };
+}
+function retainOrigin(bytes: Buffer, originMachineId: string) {
+  const start = bytes.indexOf(0x7b) + 1;
+  let firstKey = start;
+  while ([0x20, 0x09, 0x0a, 0x0d].includes(bytes[firstKey]!)) firstKey++;
+  const field = `"originMachineId":${JSON.stringify(originMachineId)}${bytes[firstKey] === 0x7d ? '' : ','}`;
+  return Buffer.concat([bytes.subarray(0, start), Buffer.from(field), bytes.subarray(start)]);
+}
+function asPending(meta: Metadata, cursor: number): SyncPendingChange {
+  const { key, kind, hash, version, updatedAt, machineId } = meta;
+  return { key, kind, hash, version, updatedAt, machineId, deleted: !!meta.deleted, cursor };
 }
 
-function isNewer(candidate: { updatedAt: string }, reference: { updatedAt: string }): boolean {
-  // 相同时取服务端：否则两台机器会在「同一毫秒各写一次」时反复互相覆盖。
-  return Date.parse(candidate.updatedAt) > Date.parse(reference.updatedAt);
+/** Save the losing history before the winning bytes replace it. Content-addressed names make replay idempotent. */
+function backup(home: string, key: string, bytes: Buffer | null, version: number) {
+  let dir = home;
+  for (const part of ['backups', 'cloud-sync-conflicts', ...key.split('/')]) {
+    dir = join(dir, part);
+    if (!checkDirectory(dir)) mkdirSync(dir, { mode: 0o700 });
+  }
+  const target = join(dir, bytes ? `${sha256Hex(bytes)}.bak` : `v${version}.deleted`);
+  const temp = join(dir, `.${randomUUID()}.tmp`);
+  try {
+    writeFileSync(temp, bytes ?? '', { flag: 'wx', mode: 0o600 });
+    renameSync(temp, target);
+  } finally {
+    rmSync(temp, { force: true });
+  }
+}
+
+class SyncRound {
+  readonly state: SyncState & { pending: Record<string, SyncPendingChange> };
+  readonly report = emptyReport();
+  readonly max: number;
+  private changes = 0;
+  private lastCheckpoint = Date.now();
+  private listChanged = false;
+  private sourcesChanged = false;
+  private lastNotification = 0;
+  private progressCounts = { pull: 0, push: 0 };
+  private progressDirection?: Progress['direction'];
+  constructor(private deps: SyncDeps) {
+    this.max = deps.maxDocumentBytes ?? DEFAULT_MAX_DOCUMENT_BYTES;
+    this.state = { ...deps.state, documents: { ...deps.state.documents }, pending: { ...deps.state.pending } };
+  }
+  private active() {
+    this.deps.checkActive?.();
+  }
+  private progress(direction: Progress['direction'], completed = false) {
+    if (completed) this.progressCounts[direction]++;
+    if (completed || this.progressDirection !== direction)
+      this.deps.progress?.({ direction, count: this.progressCounts[direction] });
+    this.progressDirection = direction;
+  }
+  private async save(force = false, final = false) {
+    this.active();
+    const notify = (this.listChanged || this.sourcesChanged) && (final || Date.now() - this.lastNotification >= 500);
+    if ((!this.changes && !notify) || (!force && this.changes < 16 && Date.now() - this.lastCheckpoint < 750)) return;
+    if (this.deps.checkpoint) {
+      const batch: Batch = {};
+      if (notify && this.listChanged) batch.sessionListChanged = true;
+      if (notify && this.sourcesChanged)
+        batch.sources = Object.entries(this.state.documents)
+          .filter(([key, base]) => classifyDocumentKey(key) === 'session' && !base.deleted && base.sourceMachineId)
+          .map(([key, base]) => ({ sessionId: sessionId(key), sourceMachineId: base.sourceMachineId! }));
+      await this.deps.checkpoint(
+        { ...this.state, documents: { ...this.state.documents }, pending: { ...this.state.pending } },
+        batch,
+      );
+    }
+    if (notify) {
+      this.listChanged = this.sourcesChanged = false;
+      this.lastNotification = Date.now();
+    }
+    this.changes = 0;
+    this.lastCheckpoint = Date.now();
+  }
+  private remember(key: string, base: SyncBaseline) {
+    if (base.sourceMachineId !== this.state.documents[key]?.sourceMachineId) this.sourcesChanged = true;
+    this.state.documents[key] = base;
+    this.changes++;
+  }
+  private acknowledge(
+    row: Metadata,
+    local?: Pick<Local, 'hash' | 'size' | 'mtimeMs' | 'signature'>,
+    fields: Partial<SyncBaseline> = {},
+  ) {
+    this.remember(row.key, {
+      version: row.version,
+      hash: row.hash,
+      updatedAt: row.updatedAt,
+      feedVersion: this.state.pending[row.key]?.feedVersion ?? this.state.documents[row.key]?.feedVersion,
+      size: local?.size ?? 0,
+      mtimeMs: local?.mtimeMs ?? -1,
+      signature: local?.signature,
+      ...(row.deleted ? { deleted: true } : {}),
+      ...(local && local.hash !== row.hash ? { localHash: local.hash } : {}),
+      ...fields,
+    });
+    delete this.state.pending[row.key];
+  }
+  private noteLocalWrite(row: Metadata) {
+    if (row.kind === 'session') this.report.sessionsChanged = this.listChanged = true;
+  }
+  private source(row: Metadata) {
+    return row.kind === 'session' && machinePattern.test(row.machineId) && row.machineId !== this.deps.machineId
+      ? row.machineId
+      : undefined;
+  }
+  private inspect(key: string) {
+    return inspectDocument(this.deps.home, key, this.state.documents[key], this.max);
+  }
+  private skip(key: string) {
+    this.report.skipped++;
+    this.deps.tracker?.retry(key);
+  }
+  private getBytes(local: Local) {
+    return local.bytes ?? readDocument(this.deps.home, local.key, local.signature, this.max);
+  }
+
+  private async changesFeed() {
+    for (let page = 0; page < 100; page++) {
+      this.active();
+      const since = this.state.cursor;
+      const batch = await this.deps.client.listChanges(since);
+      let cursor = since;
+      const seen = new Map<string, number>();
+      if (!Array.isArray(batch.entries) || typeof batch.hasMore !== 'boolean') throw new Error('同步变更页无效');
+      for (const row of batch.entries) {
+        if (row.cursor !== ++cursor || typeof row.deleted !== 'boolean' || typeof row.key !== 'string')
+          throw new Error('同步变更游标不连续');
+        if (classifyDocumentKey(row.key)) {
+          validateMeta(row);
+          const prior =
+            seen.get(row.key) ??
+            (since ? (this.state.pending[row.key]?.feedVersion ?? this.state.documents[row.key]?.feedVersion) : 0);
+          if (prior && row.version <= prior) throw new Error(`变更日志的文档版本未前进：${row.key}`);
+          const base = this.state.documents[row.key];
+          if (
+            base &&
+            row.version === base.version &&
+            (row.hash !== base.hash || row.deleted !== (base.deleted ?? base.hash === ''))
+          ) {
+            throw new Error(`已确认版本的内容发生变化：${row.key}`);
+          }
+          const pending = this.state.pending[row.key];
+          if (pending && !pending.checkMissing && pending.version === row.version) validateVersion(pending, row);
+          seen.set(row.key, row.version);
+        }
+      }
+      if (batch.nextCursor !== cursor || (batch.hasMore && cursor === since)) throw new Error('同步变更页游标无效');
+      for (const row of batch.entries) {
+        if (!classifyDocumentKey(row.key)) continue;
+        const base = this.state.documents[row.key];
+        const pending = this.state.pending[row.key];
+        if (base && row.version <= base.version) {
+          // Recovered v1 baselines carry a verified cloud hash but no machine metadata.
+          const recovered =
+            !base.signature &&
+            !base.sourceMachineId &&
+            !base.localHash &&
+            base.mtimeMs >= 0 &&
+            !row.deleted &&
+            row.version === base.version;
+          this.remember(row.key, {
+            ...base,
+            feedVersion: row.version,
+            recoverySourceMachineId: recovered ? this.source(row) : base.recoverySourceMachineId,
+          });
+          if (recovered && this.source(row)) this.deps.tracker?.retry(row.key);
+          if (pending) this.state.pending[row.key] = { ...pending, feedVersion: row.version };
+          continue;
+        }
+        const current = !pending || row.version > pending.version ? asPending(row, cursor) : pending;
+        this.state.pending[row.key] = { ...current, feedVersion: row.version };
+      }
+      if (cursor !== since) {
+        this.state.cursor = cursor;
+        this.changes++;
+        await this.save(true);
+      }
+      if (!batch.hasMore) return true;
+    }
+    return false;
+  }
+
+  /** Only the synchronous snapshot/replace section holds the same turn lease as the session writer. */
+  private withLease(key: string, action: () => void) {
+    this.active();
+    if (classifyDocumentKey(key) !== 'session') {
+      action();
+      return;
+    }
+    const dir = dirname(resolveDocumentPath(this.deps.home, key));
+    checkDirectory(join(dir, '.turn-locks'));
+    const lease = acquireSessionTurnLease(sessionId(key), dir);
+    if (!lease) throw new DocumentChanged(`会话正在使用：${key}`);
+    try {
+      action();
+    } finally {
+      lease.release();
+    }
+  }
+
+  private async reconcile(entry: SyncPendingChange) {
+    const key = entry.key;
+    const base = this.state.documents[key];
+    if (entry.requiredBytes && entry.requiredBytes > this.max) {
+      this.report.message = `远端文档超过本机同步大小上限：${key}`;
+      this.skip(key);
+      return;
+    }
+    const local = this.inspect(key);
+    if (entry.pushHash && (!local || 'reason' in local || local.hash !== entry.pushHash)) {
+      this.state.pending[key] = { ...entry, pushHash: undefined, review: true };
+      this.changes++;
+    }
+    if (local && 'reason' in local) {
+      this.skip(key);
+      return;
+    }
+    if (entry.blockedOriginHash && entry.blockedOriginHash === (local?.hash ?? 'missing')) {
+      this.report.message = `会话的创建机器不一致，请核对本机和备份中的记录：${key}`;
+      this.skip(key);
+      return;
+    }
+    if (entry.pushHash && local?.hash === entry.pushHash) return;
+    if (!entry.review && !entry.pushHash && base && entry.hash === base.hash && entry.deleted === !!base.deleted) {
+      this.remember(key, {
+        ...base,
+        version: entry.version,
+        updatedAt: entry.updatedAt,
+        feedVersion: entry.feedVersion ?? base.feedVersion,
+      });
+      delete this.state.pending[key];
+      return;
+    }
+    if (!entry.review && !entry.checkMissing && !entry.deleted && local?.hash === entry.hash) {
+      const fields = entry.kind === 'session' ? sessionFields(this.getBytes(local), key) : {};
+      const trusted = base?.retainedOriginMachineId ?? base?.originMachineId;
+      if (!trusted || trusted.toLowerCase() === fields.originMachineId?.toLowerCase()) {
+        this.acknowledge(entry, local, { ...fields, sourceMachineId: entry.receivedFrom ?? base?.sourceMachineId });
+        if (entry.receivedFrom) this.noteLocalWrite(entry);
+        return;
+      }
+    }
+    if (!entry.checkMissing && entry.deleted && !local) {
+      this.acknowledge(entry);
+      return;
+    }
+
+    this.active();
+    // A lease is already held during startup/resume, before turnState is written. Avoid repeated large GETs.
+    this.withLease(key, () => {});
+    this.progress('pull');
+    const record = await this.deps.client.getDocument(key);
+    this.active();
+    if (!record) throw new Error(`服务端缺少变更所指的文档：${key}`);
+    if (entry.checkMissing) {
+      validateMeta(record);
+      if (
+        record.key !== key ||
+        (base && (record.version < base.version || (record.version === base.version && record.hash !== base.hash)))
+      )
+        throw new Error(`同步记录与已确认版本不符：${key}`);
+    } else validateVersion(entry, record);
+    if (record.deleted && (record.size !== 0 || record.content !== undefined)) throw new Error(`墓碑含有正文：${key}`);
+    if (!record.deleted && Number.isSafeInteger(record.size) && record.size > this.max) {
+      this.state.pending[key] = {
+        ...asPending(record, entry.cursor),
+        feedVersion: entry.feedVersion,
+        requiredBytes: record.size,
+      };
+      this.changes++;
+      this.report.message = `远端文档超过本机同步大小上限：${key}`;
+      this.skip(key);
+      return;
+    }
+    const remoteBytes = record.deleted ? null : body(record, this.max);
+    if (!local && remoteBytes && this.source(record) && !entry.receivedFrom) {
+      this.state.pending[key] = {
+        ...asPending(record, entry.cursor),
+        feedVersion: entry.feedVersion,
+        receivedFrom: this.source(record),
+      };
+      this.changes++;
+      await this.save(true);
+    }
+    this.progress('pull', true);
+    this.active();
+    this.withLease(key, () => {
+      if (fileIdentity(this.deps.home, key) !== (local?.signature ?? null)) throw new DocumentChanged(key);
+      const remoteFields = remoteBytes && record.kind === 'session' ? sessionFields(remoteBytes, key) : {};
+      const localBytes = local ? this.getBytes(local) : null;
+      const localFields = localBytes && record.kind === 'session' ? sessionFields(localBytes, key) : {};
+      const trusted =
+        base?.retainedOriginMachineId ??
+        base?.originMachineId ??
+        localFields.originMachineId ??
+        remoteFields.originMachineId;
+      if (
+        trusted &&
+        [localFields.originMachineId, remoteFields.originMachineId].some(
+          (id) => id && id.toLowerCase() !== trusted.toLowerCase(),
+        )
+      ) {
+        backup(this.deps.home, key, remoteBytes, record.version);
+        this.state.pending[key] = {
+          ...asPending(record, entry.cursor),
+          feedVersion: entry.feedVersion,
+          review: true,
+          blockedOriginHash: local?.hash ?? 'missing',
+        };
+        this.report.conflicts++;
+        this.report.message = `会话的创建机器不一致，请核对本机和备份中的记录：${key}`;
+        this.changes++;
+        return;
+      }
+      const remoteHash =
+        remoteBytes && key === 'plugins-state.json' ? sha256Hex(sharedPluginState(remoteBytes)) : record.hash;
+      if (local && !record.deleted && local.hash === remoteHash && (!trusted || !!localFields.originMachineId)) {
+        this.acknowledge(record, local, { ...remoteFields, sourceMachineId: base?.sourceMachineId });
+        return;
+      }
+      const originOnly =
+        remoteFields.sessionDigest &&
+        remoteFields.sessionDigest === localFields.sessionDigest &&
+        !!remoteFields.originMachineId !== !!localFields.originMachineId;
+      if (originOnly && localFields.originMachineId) {
+        this.acknowledge(record, local!, {
+          ...remoteFields,
+          retainedOriginMachineId: localFields.originMachineId,
+          sourceMachineId: base?.sourceMachineId,
+        });
+        return;
+      }
+      const unchangedCloud = base && record.hash === base.hash && !!record.deleted === !!base.deleted;
+      if (!local && base && unchangedCloud && !record.deleted) {
+        this.remember(key, {
+          ...base,
+          version: record.version,
+          updatedAt: record.updatedAt,
+          feedVersion: entry.feedVersion ?? base.feedVersion,
+        });
+        delete this.state.pending[key];
+        return;
+      }
+      const dirty = local
+        ? !(base && clean(local, base)) &&
+          !(record.deleted && key === 'plugins-state.json' && local.hash === emptyPlugins)
+        : !!base && !base.deleted;
+      const conflict = !originOnly && dirty && !unchangedCloud;
+      const localWins =
+        local && !originOnly && dirty && (unchangedCloud || Date.parse(local.updatedAt) > Date.parse(record.updatedAt));
+      if (conflict) {
+        backup(this.deps.home, key, localWins ? remoteBytes : localBytes, record.version);
+        this.report.conflicts++;
+      }
+      if (localWins) {
+        // The disk version is deliberately kept. Bind the CAS decision to these exact local bytes.
+        let pushHash = local.hash;
+        if (trusted && !localFields.originMachineId) {
+          const patched = retainOrigin(localBytes!, trusted);
+          writeDocument(this.deps.home, key, patched, local.signature);
+          this.noteLocalWrite(record);
+          pushHash = sha256Hex(patched);
+        }
+        this.state.pending[key] = { ...asPending(record, entry.cursor), feedVersion: entry.feedVersion, pushHash };
+        this.changes++;
+        return;
+      }
+      if (record.deleted) {
+        if (local && removeDocument(this.deps.home, key, local.signature)) {
+          this.report.deleted++;
+          this.noteLocalWrite(record);
+        }
+        const retained = key === 'plugins-state.json' ? inspectDocument(this.deps.home, key) : null;
+        this.acknowledge(
+          record,
+          retained && !('reason' in retained) && retained.hash === emptyPlugins ? retained : undefined,
+        );
+        return;
+      }
+      const retainedOriginMachineId = !remoteFields.originMachineId ? trusted : undefined;
+      const bytes = retainedOriginMachineId ? retainOrigin(remoteBytes!, retainedOriginMachineId) : remoteBytes!;
+      const written = writeDocument(this.deps.home, key, bytes, local?.signature ?? null);
+      this.acknowledge(
+        record,
+        {
+          ...written,
+          hash: retainedOriginMachineId ? sha256Hex(bytes) : remoteHash,
+          size: key === 'plugins-state.json' ? sharedPluginState(bytes).length : bytes.length,
+        },
+        { ...remoteFields, retainedOriginMachineId, sourceMachineId: this.source(record) },
+      );
+      this.report.downloaded++;
+      this.noteLocalWrite(record);
+    });
+  }
+  private async pull(entry: SyncPendingChange) {
+    try {
+      await this.reconcile(entry);
+    } catch (error) {
+      if (!(error instanceof DocumentChanged)) throw error;
+      this.skip(entry.key);
+    }
+    await this.save();
+  }
+
+  /** Resolve legacy/removed origin fields while downloads are still allowed. Keep only keys in the upload plan. */
+  private async plan(keys: Set<string>) {
+    const writes = new Map<string, string | null>();
+    for (const key of keys) {
+      if (!classifyDocumentKey(key)) continue;
+      const base = this.state.documents[key];
+      const approved = this.state.pending[key]?.pushHash;
+      if (!base && !approved) {
+        // For brand-new keys there is no origin/baseline to reconcile. Read their bytes once, at send time.
+        try {
+          const identity = fileIdentity(this.deps.home, key);
+          if (identity) writes.set(key, identity);
+        } catch {
+          this.skip(key);
+        }
+        continue;
+      }
+      const local = this.inspect(key);
+      if (approved && (!local || 'reason' in local || local.hash !== approved)) {
+        this.state.pending[key] = { ...this.state.pending[key]!, pushHash: undefined, review: true };
+        this.changes++;
+        this.skip(key);
+        continue;
+      }
+      if (local && 'reason' in local) {
+        this.skip(key);
+        continue;
+      }
+      if (!local) {
+        if (base && !base.deleted && base.hash && base.mtimeMs >= 0) writes.set(key, null);
+        continue;
+      }
+      if (
+        base &&
+        (clean(local, base) || (key === 'plugins-state.json' && base.deleted && local.hash === emptyPlugins))
+      ) {
+        if (base.signature !== local.signature) {
+          const fields =
+            local.kind === 'session' && !base.localHash && local.bytes ? sessionFields(local.bytes, key) : {};
+          this.remember(key, {
+            ...base,
+            ...fields,
+            sourceMachineId:
+              base.sourceMachineId ?? (local.hash === base.hash ? base.recoverySourceMachineId : undefined),
+            recoverySourceMachineId: undefined,
+            signature: local.signature,
+            size: local.size,
+            mtimeMs: local.mtimeMs,
+            ...(base.deleted ? { localHash: local.hash } : {}),
+          });
+        }
+        continue;
+      }
+      if (local.kind === 'session' && base && !base.deleted && !this.state.pending[key]?.pushHash) {
+        const bytes = this.getBytes(local);
+        const fields = sessionFields(bytes, key);
+        const trusted = base.retainedOriginMachineId ?? base.originMachineId;
+        const originConflict =
+          trusted && fields.originMachineId && trusted.toLowerCase() !== fields.originMachineId.toLowerCase();
+        if (
+          trusted &&
+          !fields.originMachineId &&
+          (base.retainedOriginMachineId || fields.sessionDigest !== base.sessionDigest)
+        ) {
+          const patched = retainOrigin(bytes, trusted);
+          try {
+            this.withLease(key, () => writeDocument(this.deps.home, key, patched, local.signature));
+          } catch (error) {
+            if (!(error instanceof DocumentChanged)) throw error;
+            this.skip(key);
+            continue;
+          }
+          this.listChanged = this.report.sessionsChanged = true;
+          const next = this.inspect(key);
+          if (!next || 'reason' in next || next.hash !== sha256Hex(patched)) {
+            this.skip(key);
+            continue;
+          }
+          if (base.sessionDigest === fields.sessionDigest) {
+            this.remember(key, {
+              ...base,
+              localHash: next.hash,
+              signature: next.signature,
+              size: next.size,
+              mtimeMs: next.mtimeMs,
+            });
+          } else writes.set(key, next.signature);
+          continue;
+        }
+        if (
+          !originConflict &&
+          base.sessionDigest &&
+          base.sessionDigest === fields.sessionDigest &&
+          fields.originMachineId &&
+          !base.originMachineId
+        ) {
+          this.remember(key, {
+            ...base,
+            retainedOriginMachineId: fields.originMachineId,
+            signature: local.signature,
+            localHash: local.hash,
+            size: local.size,
+            mtimeMs: local.mtimeMs,
+          });
+          continue;
+        }
+        if (
+          originConflict ||
+          !base.sessionDigest ||
+          (base.sessionDigest === fields.sessionDigest && !fields.originMachineId && base.originMachineId)
+        ) {
+          const review = {
+            key,
+            kind: local.kind,
+            hash: base.hash,
+            version: base.version,
+            updatedAt: base.updatedAt,
+            machineId: base.sourceMachineId ?? this.deps.machineId,
+            cursor: this.state.cursor,
+            feedVersion: base.feedVersion,
+            deleted: false,
+            review: true,
+          };
+          this.state.pending[key] = review;
+          this.changes++;
+          await this.pull(review);
+          if (!this.state.pending[key]?.pushHash) continue;
+          writes.set(key, fileIdentity(this.deps.home, key));
+          continue;
+        }
+      }
+      writes.set(key, local.signature);
+    }
+    return writes;
+  }
+
+  private async upload(key: string, planned: string | null): Promise<boolean> {
+    const base = this.state.documents[key];
+    const approved = this.state.pending[key];
+    const local = this.inspect(key);
+    if (local && 'reason' in local) {
+      this.skip(key);
+      return !approved;
+    }
+    if ((local?.signature ?? null) !== planned) {
+      this.skip(key);
+      return !approved;
+    }
+    if (approved && local?.hash !== approved.pushHash) {
+      this.skip(key);
+      return false;
+    }
+    if (!approved && (local ? base && clean(local, base) : !base || base.deleted || base.mtimeMs < 0)) return true;
+    const kind = classifyDocumentKey(key)!;
+    const version = approved?.version ?? base?.version ?? 0;
+    let bytes: Buffer | undefined;
+    this.active();
+    try {
+      this.withLease(key, () => {
+        if (fileIdentity(this.deps.home, key) !== (local?.signature ?? null)) throw new DocumentChanged(key);
+        if (local) bytes = this.getBytes(local);
+      });
+    } catch (error) {
+      if (!(error instanceof DocumentChanged)) throw error;
+      this.skip(key);
+      return !approved;
+    }
+    const request = {
+      key,
+      kind,
+      machineId: this.deps.machineId,
+      updatedAt: local?.updatedAt ?? new Date().toISOString(),
+      baseVersion: version,
+      size: bytes?.length ?? 0,
+      hash: local?.bytes ? local.hash : bytes ? sha256Hex(bytes) : '',
+    };
+    if (local && request.hash !== local.hash) throw new DocumentChanged(key);
+    const fields = bytes && kind === 'session' ? sessionFields(bytes, key) : {};
+    this.progress('push');
+    this.active();
+    if (fileIdentity(this.deps.home, key) !== planned) {
+      this.skip(key);
+      return !approved;
+    }
+    const result: PushResult = bytes
+      ? await this.deps.client.pushDocument({ ...request, content: bytes.toString('base64') })
+      : await this.deps.client.deleteDocument({ ...request, deleted: true });
+    this.active();
+    let remote: Metadata;
+    if (result.ok) {
+      if (result.hash !== request.hash || result.version !== version + 1) throw new Error(`同步写入回执无效：${key}`);
+      remote = { ...request, version: result.version, deleted: !bytes };
+      if (bytes) this.report.uploaded++;
+      else this.report.deleted++;
+    } else {
+      const current = result.current;
+      if (!current) {
+        this.state.pending[key] = {
+          ...asPending({ ...request, version: Math.max(1, version), deleted: !bytes }, this.state.cursor),
+          review: true,
+          checkMissing: true,
+        };
+        this.changes++;
+        await this.save(true);
+        return false;
+      }
+      if (current.key !== key || current.version <= version) throw new Error(`同步冲突缺少可核对的版本：${key}`);
+      validateMeta(current);
+      if (current.hash !== request.hash || !!current.deleted !== !bytes) {
+        this.state.pending[key] = { ...asPending(current, this.state.cursor), review: true };
+        this.changes++;
+        await this.save(true);
+        return false;
+      }
+      if (current.size !== request.size) throw new Error(`同步回执的文档长度不符：${key}`);
+      remote = current;
+    }
+    this.acknowledge(remote, local ?? undefined, {
+      ...fields,
+      sourceMachineId: bytes ? base?.sourceMachineId : undefined,
+    });
+    this.progress('push', true);
+    await this.save(true);
+    return true;
+  }
+
+  private async transfer() {
+    this.active();
+    await this.deps.client.handshake({
+      id: this.deps.machineId,
+      name: this.deps.machineName,
+      platform: this.deps.platform ?? `${process.platform}-${process.arch}`,
+    });
+    const caughtUp = await this.changesFeed();
+    const pendingKeys = Object.keys(this.state.pending);
+    for (const key of pendingKeys) await this.pull(this.state.pending[key]!);
+    const blocked = () => Object.values(this.state.pending).some((entry) => !entry.pushHash);
+    let complete = caughtUp && !blocked();
+    if (complete) {
+      const changed = this.deps.tracker?.take();
+      const keys = changed
+        ? new Set(changed)
+        : new Set([...documentKeys(this.deps.home), ...Object.keys(this.state.documents)]);
+      for (const key of pendingKeys) keys.add(key);
+      const writes = await this.plan(keys);
+      await this.save(true);
+      complete = !blocked();
+      if (complete)
+        for (const [key, planned] of writes) {
+          if (!(await this.upload(key, planned))) {
+            complete = false;
+            break;
+          }
+        }
+    }
+    if (!complete) {
+      this.report.outcome = 'pending';
+      this.deps.tracker?.invalidate();
+    } else if (
+      !this.state.lastSyncAt ||
+      this.state.lastError ||
+      this.state.cursor !== this.deps.state.cursor ||
+      this.progressDirection ||
+      pendingKeys.length
+    ) {
+      this.state.lastSyncAt = new Date().toISOString();
+      this.state.lastError = undefined;
+      this.changes++;
+    }
+  }
+
+  async run() {
+    try {
+      await this.transfer();
+    } finally {
+      await this.save(true, true);
+    }
+  }
 }
 
 export async function syncOnce(deps: SyncDeps): Promise<SyncOutcome> {
-  const report = emptyReport();
-  // 拷贝一份：中途失败时把已经完成的部分留下，下次不用重传一遍。
-  const state: SyncState = { ...deps.state, documents: { ...deps.state.documents } };
-
+  const round = new SyncRound(deps);
   try {
-    await deps.client.handshake({
-      id: deps.machineId,
-      name: deps.machineName,
-      platform: deps.platform ?? `${process.platform}-${process.arch}`,
-    });
+    await round.run();
   } catch (error) {
-    report.outcome = isNetworkFailure(error) ? 'offline' : 'error';
-    report.message = error instanceof Error ? error.message : String(error);
-    return { state, report };
+    deps.tracker?.invalidate();
+    round.report.outcome =
+      error instanceof TypeError || (error instanceof Error && ['TimeoutError', 'AbortError'].includes(error.name))
+        ? 'offline'
+        : 'error';
+    round.report.message = error instanceof Error ? error.message : String(error);
+    round.state.lastError = round.report.message;
   }
-
-  deps.checkActive?.();
-  const { documents, skipped } = scanDocuments({
-    home: deps.home,
-    cache: state.documents,
-    ...(deps.maxDocumentBytes ? { maxDocumentBytes: deps.maxDocumentBytes } : {}),
-  });
-  report.skipped = skipped.length;
-  const localByKey = new Map(documents.map((document) => [document.key, document]));
-
-  try {
-    await pushChangedDocuments(deps, state, documents, report);
-    await pushDeletions(deps, state, localByKey, report);
-    await pullChanges(deps, state, localByKey, report);
-    state.lastSyncAt = new Date().toISOString();
-    state.lastError = undefined;
-    report.outcome = 'ok';
-  } catch (error) {
-    if (isNetworkFailure(error)) {
-      report.outcome = 'offline';
-      report.message = error instanceof Error ? error.message : String(error);
-    } else {
-      report.outcome = 'error';
-      report.message = error instanceof Error ? error.message : String(error);
-    }
-    state.lastError = report.message;
-    // 已经推成功的部分仍然要记住，否则下一轮会重传一遍。
-    state.lastSyncAt = new Date().toISOString();
-  }
-  return { state, report };
-}
-
-async function pushChangedDocuments(
-  deps: SyncDeps,
-  state: SyncState,
-  documents: ReturnType<typeof scanDocuments>['documents'],
-  report: SyncReport,
-): Promise<void> {
-  for (const document of documents) {
-    const known = state.documents[document.key];
-    if (known?.hash === document.hash) continue;
-    deps.checkActive?.();
-    const plaintext = readDocument(deps.home, document.key);
-    const result = await deps.client.pushDocument({
-      key: document.key,
-      kind: document.kind,
-      hash: document.hash,
-      size: document.size,
-      updatedAt: document.updatedAt,
-      machineId: deps.machineId,
-      baseVersion: known?.version ?? 0,
-      sealed: sealDocument(plaintext, deps.encryptionKey, document.key),
-    });
-    if (result.ok) {
-      state.documents[document.key] = {
-        hash: document.hash,
-        version: result.version,
-        updatedAt: document.updatedAt,
-        size: document.size,
-        mtimeMs: document.mtimeMs,
-      };
-      report.uploaded += 1;
-      continue;
-    }
-    const current = result.current;
-    deps.checkActive?.();
-    if (current && !current.deleted && current.hash === document.hash) {
-      state.documents[document.key] = {
-        hash: document.hash, version: current.version, updatedAt: current.updatedAt,
-        size: document.size, mtimeMs: document.mtimeMs,
-      };
-      continue;
-    }
-    if (!current) {
-      // 服务端说「你基于的版本不存在」：要么它被删了，要么本机状态被重置过。
-      // 当作新建推一次，而不是卡在原地。
-      const recreated = await deps.client.pushDocument({
-        key: document.key,
-        kind: document.kind,
-        hash: document.hash,
-        size: document.size,
-        updatedAt: document.updatedAt,
-        machineId: deps.machineId,
-        baseVersion: 0,
-        force: true,
-        sealed: sealDocument(plaintext, deps.encryptionKey, document.key),
-      });
-      if (recreated.ok) {
-        state.documents[document.key] = {
-          hash: document.hash,
-          version: recreated.version,
-          updatedAt: document.updatedAt,
-          size: document.size,
-          mtimeMs: document.mtimeMs,
-        };
-        report.uploaded += 1;
-      } else {
-        report.skipped += 1;
-      }
-      continue;
-    }
-    if (!isNewer(document, current)) {
-      /**
-       * 服务端不旧于本地：接受服务端那一份。
-       *
-       * 时间戳相同也走这一支——两边的时间一样就等于「没有谁更新」，这时必须有一侧
-       * 退让，否则两台机器会各推各的、每轮都互相覆盖一遍。固定让服务端赢是确定的，
-       * 谁先写谁赢，且下一轮两边都稳定。
-       */
-      await applyRemote(deps, state, current, report);
-      report.conflicts += 1;
-      continue;
-    }
-    // 本地确实更新：覆盖服务端，但要带上服务端的当前版本号，否则永远推不上去。
-    const forced = await deps.client.pushDocument({
-      key: document.key,
-      kind: document.kind,
-      hash: document.hash,
-      size: document.size,
-      updatedAt: document.updatedAt,
-      machineId: deps.machineId,
-      baseVersion: current.version,
-      force: true,
-      sealed: sealDocument(plaintext, deps.encryptionKey, document.key),
-    });
-    if (forced.ok) {
-      state.documents[document.key] = {
-        hash: document.hash,
-        version: forced.version,
-        updatedAt: document.updatedAt,
-        size: document.size,
-        mtimeMs: document.mtimeMs,
-      };
-      report.uploaded += 1;
-      report.conflicts += 1;
-    } else {
-      report.skipped += 1;
-    }
-  }
-}
-
-async function pushDeletions(
-  deps: SyncDeps,
-  state: SyncState,
-  localByKey: Map<string, { hash: string }>,
-  report: SyncReport,
-): Promise<void> {
-  for (const [key, known] of Object.entries(state.documents)) {
-    if (!classifyDocumentKey(key)) continue;
-    if (localByKey.has(key)) continue;
-    // 只有确认文件真的不在了才当作删除：扫描会因为「正在跑」「读不了」「超限」
-    // 把文件排除在外，把那些当成用户删除会误删另一台机器上的会话。
-    if (documentExists(deps.home, key)) continue;
-    deps.checkActive?.();
-    const result = await deps.client.deleteDocument({
-      key,
-      kind: 'config',
-      hash: '',
-      size: 0,
-      updatedAt: new Date().toISOString(),
-      machineId: deps.machineId,
-      baseVersion: known.version,
-      deleted: true,
-    });
-    if (result.ok) {
-      report.deleted += 1;
-      delete state.documents[key];
-      continue;
-    }
-    // 别的机器在这之后改过它：这一轮不删，下一轮会先把新版拉下来，再由用户决定。
-    report.skipped += 1;
-  }
-}
-
-async function pullChanges(
-  deps: SyncDeps,
-  state: SyncState,
-  localByKey: Map<string, { hash: string }>,
-  report: SyncReport,
-): Promise<void> {
-  for (let page = 0; page < 100; page += 1) {
-    const batch = await deps.client.listChanges(state.cursor);
-    for (const entry of batch.entries) {
-      if (!classifyDocumentKey(entry.key)) continue;
-      deps.checkActive?.();
-      const known = state.documents[entry.key];
-      if (!entry.deleted && known?.version === entry.version && known.hash === entry.hash) continue;
-      if (entry.deleted) {
-        if (known && localByKey.has(entry.key)) {
-          const local = localByKey.get(entry.key)!;
-          // 本机改过还没推上去：保留本机版本，下一轮 push 会把它救回来。
-          if (local.hash !== known.hash) {
-            report.skipped += 1;
-            continue;
-          }
-          removeDocument(deps.home, entry.key);
-          report.deleted += 1;
-        }
-        delete state.documents[entry.key];
-        continue;
-      }
-      const local = localByKey.get(entry.key);
-      if (local && known && local.hash !== known.hash) {
-        // 本机有未上传的修改：这一轮先不碰，留给下一轮 push 做冲突判定。
-        report.skipped += 1;
-        continue;
-      }
-      const record = await deps.client.getDocument(entry.key);
-      if (!record || record.deleted) continue;
-      if (record.key !== entry.key) throw new Error('同步服务返回的文件与请求不符');
-      const applied = await applyRemote(deps, state, record, report);
-      if (applied) localByKey.set(entry.key, { hash: record.hash });
-    }
-    state.cursor = batch.nextCursor;
-    if (!batch.hasMore) break;
-  }
-}
-
-/** 把服务端的一份文档落到本机；返回是否真的写了。 */
-async function applyRemote(
-  deps: SyncDeps,
-  state: SyncState,
-  record: SyncDocumentRecord,
-  report: SyncReport,
-): Promise<boolean> {
-  deps.checkActive?.();
-  if (!record.sealed) {
-    report.skipped += 1;
-    return false;
-  }
-  // 服务端给的路径同样要过白名单：它是外部输入，不能因为「是服务端说的」就相信。
-  if (classifyDocumentKey(record.key) === null) {
-    report.skipped += 1;
-    return false;
-  }
-  const maxBytes = deps.maxDocumentBytes ?? DEFAULT_MAX_DOCUMENT_BYTES;
-  if (record.size > maxBytes) {
-    report.skipped++;
-    return false;
-  }
-  let plaintext = openDocument(record.sealed, deps.encryptionKey, record.key);
-  // Stored data can contain the original bytes or a gzip member. A gzip attachment
-  // whose digest already matches is the original file and must stay compressed.
-  if (sha256Hex(plaintext) !== record.hash) {
-    if (plaintext[0] !== 0x1f || plaintext[1] !== 0x8b) throw new Error(`校验和不一致：${record.key}`);
-    plaintext = gunzipSync(plaintext, { maxOutputLength: maxBytes });
-    if (sha256Hex(plaintext) !== record.hash) throw new Error(`校验和不一致：${record.key}`);
-  }
-  if (plaintext.length !== record.size) throw new Error(`文档长度不一致：${record.key}`);
-  // 别把远端的「已完成」盖到本机正在跑的会话上：那一轮的现场会被换掉。
-  if (sessionIsRunning(deps.home, record.key)) {
-    report.skipped += 1;
-    return false;
-  }
-  writeDocument(deps.home, record.key, plaintext);
-  // 记下真实的 mtime：否则下一轮扫描会认为这个文件「没缓存」，把刚写下的
-  // 几十 MB 会话重新哈希一遍。
-  const stat = statSync(resolveDocumentPath(deps.home, record.key));
-  state.documents[record.key] = {
-    hash: record.hash,
-    version: record.version,
-    updatedAt: record.updatedAt,
-    size: record.size,
-    mtimeMs: stat.mtimeMs,
-  };
-  report.downloaded += 1;
-  return true;
+  return { state: round.state, report: round.report };
 }

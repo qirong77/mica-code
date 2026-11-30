@@ -46,6 +46,99 @@ export class AccessDeniedError extends Error {
 
 const listeners = new Map()
 
+// 远程浏览器经过 frp/nginx 时，偶发的 502、连接重置和半开连接只影响这一笔
+// 读取。如果让每个调用方自己猜要不要重试，恢复会互相叠加；写操作又不能盲目
+// 重放，所以只给明确的只读通道加一个很小的重试预算。
+const READ_ONLY_CHANNELS = new Set([
+  'ui-state:get',
+  'chat:history',
+  'chat:history-page',
+  'chat:restore',
+  'chat:meta',
+  'chat:is-running',
+  'chat:models',
+  'chat:roles',
+  'chat:tool-icons',
+  'chat:input-history:read',
+  'stats:read',
+  'stats:list-sessions',
+  'stats:list-annotations',
+  'stats:session-sync-progress',
+  'stats:session-detail',
+  'stats:search-sessions',
+  'stats:session-title',
+  'stats:list-pins',
+  'stats:list-sort',
+  'stats:list-projects',
+  'notify:list',
+  'skills:list',
+  'completions:list',
+  'uri-apis:list',
+  'mcp:candidates',
+  'git:status',
+  'git:summary',
+  'git:change-counts',
+  'git:branch-summary',
+  'git:ref-summary',
+  'git:file',
+  'git:blame',
+  'git:log',
+  'git:refs',
+  'git:resolve-ref',
+  'browser-control:list',
+  'terminal-control:list',
+  'access:info',
+  'share:list'
+])
+const RETRYABLE_STATUS = new Set([408, 425, 429, 502, 503, 504])
+const READ_INVOKE_TIMEOUT_MS = 30_000
+const READ_INVOKE_RETRY_DELAYS_MS = [250, 750]
+
+function transientResponse(response) {
+  return response && RETRYABLE_STATUS.has(response.status)
+}
+
+function transientNetworkError(error) {
+  return error?.name === 'AbortError' || error?.name === 'TimeoutError' || error instanceof TypeError
+}
+
+function wait(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+async function fetchWithDeadline(url, options, timeoutMs) {
+  const controller = new AbortController()
+  const timer = Number.isFinite(timeoutMs)
+    ? setTimeout(() => controller.abort(new DOMException('请求超时', 'TimeoutError')), timeoutMs)
+    : null
+  try {
+    return await fetch(url, { ...options, signal: controller.signal })
+  } finally {
+    if (timer !== null) clearTimeout(timer)
+  }
+}
+
+async function fetchInvoke(channel, payload) {
+  const readOnly = READ_ONLY_CHANNELS.has(channel)
+  const attempts = readOnly ? READ_INVOKE_RETRY_DELAYS_MS.length + 1 : 1
+  let lastError
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    try {
+      const response = await fetchWithDeadline('/api/invoke', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ channel, payload })
+      }, readOnly ? READ_INVOKE_TIMEOUT_MS : Number.POSITIVE_INFINITY)
+      if (!readOnly || !transientResponse(response) || attempt === attempts - 1) return response
+    } catch (error) {
+      lastError = error
+      if (!readOnly || !transientNetworkError(error) || attempt === attempts - 1) throw error
+    }
+    await wait(READ_INVOKE_RETRY_DELAYS_MS[attempt])
+  }
+  throw lastError || new Error('请求失败')
+}
+
 function subscribe(channel, callback) {
   if (typeof callback !== 'function') return () => {}
   let set = listeners.get(channel)
@@ -77,11 +170,7 @@ function emit(channel, payload) {
 }
 
 async function invoke(channel, payload) {
-  const response = await fetch('/api/invoke', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ channel, payload })
-  })
+  const response = await fetchInvoke(channel, payload)
   return readInvokeResponse(response, channel)
 }
 
@@ -604,6 +693,7 @@ function createWebApi(env) {
       // 带上 `since` 时宿主会在列表没变的情况下只回一个标记（见 host/stats.js）：
       // 页面每 10 秒轮一次，不必每次把上千条会话重新序列化一遍。
       listSessions: (options) => invoke('stats:list-sessions', options),
+      sessionSyncProgress: () => invoke('stats:session-sync-progress'),
       // 会话行上的插件标记（标签色点等）：宿主不认识具体插件，只转交这份通用结构。
       listAnnotations: () => invoke('stats:list-annotations'),
       setAnnotation: ({ pluginId, sessionId, optionId, on }) =>

@@ -2,20 +2,13 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { accountIdFromToken } from '@packages/mica-sync/crypto.js';
-import { createSyncStore, type PutInput } from './store.js';
+import { createFileObjects, DEFAULT_MAX_DOCUMENT_BYTES, documentId, type PutInput } from './store.js';
 import { createStoreClient, type StoreConfig } from './store-client.js';
 import { createObjectSyncStore } from './object-store.js';
-import { createUploadManager, type BeginUploadInput } from './uploads.js';
+import { createUploadManager, MAX_PART_BYTES, type BeginUploadInput } from './uploads.js';
 import { createRemoteRelay, parseRemoteFrameInput } from './remote.js';
 import type { SyncDocumentKind } from '@packages/mica-sync/types.js';
 
-/**
- * 同步服务的 HTTP 层。
- *
- * 它唯一的职责是把「令牌 → 账号目录」和「路径 → store 动作」接起来。内容对它是
- * 不透明的：会话正文与配置都是密文，所以这个进程被拿下也不等于会话泄露——能拿
- * 到的只有文件名、大小和时间。
- */
 export type SyncServerOptions = {
   dataDirectory: string;
   service?: SyncService;
@@ -48,28 +41,33 @@ export function createSyncServer(options: SyncServerOptions) {
   }
   const authorizedAccounts = new Set(accountIds);
   const objects = options.storeConfig && createStoreClient(options.storeConfig);
-  const store = objects
-    ? createObjectSyncStore(objects, options.maxDocumentBytes)
-    : createSyncStore({ dataDirectory: options.dataDirectory, maxDocumentBytes: options.maxDocumentBytes });
+  const maxDocumentBytes = options.maxDocumentBytes ?? DEFAULT_MAX_DOCUMENT_BYTES;
+  const store = createObjectSyncStore(objects ?? createFileObjects(options.dataDirectory), maxDocumentBytes);
+  const uploadScope = options.storeConfig
+    ? documentId(`${new URL(options.storeConfig.url).origin}/${options.storeConfig.namespace}`)
+    : 'file';
   const uploads = createUploadManager({
-    directory: join(options.dataDirectory, 'uploads'),
+    directory: join(options.dataDirectory, 'uploads-v2', uploadScope),
     ...(options.uploadTtlMs ? { ttlMs: options.uploadTtlMs } : {}),
   });
   const remote = createRemoteRelay();
   const maxBody = options.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
   const log = options.logger ?? (() => {});
   // 中断的上传会留下半截分片；清理放在定时器里，不占请求路径。
-  const sweepTimer = setInterval(() => {
-    try {
-      if (service !== 'workspace') {
-        const removed = uploads.sweep();
-        if (removed > 0) log(`cleaned ${removed} stale upload(s)`);
+  const sweepTimer = setInterval(
+    () => {
+      try {
+        if (service !== 'workspace') {
+          const removed = uploads.sweep();
+          if (removed > 0) log(`cleaned ${removed} stale upload(s)`);
+        }
+        if (service !== 'sync') remote.sweep();
+      } catch {
+        /* 清理失败不影响正在进行的上传 */
       }
-      if (service !== 'sync') remote.sweep();
-    } catch {
-      /* 清理失败不影响正在进行的上传 */
-    }
-  }, 30 * 60 * 1000);
+    },
+    30 * 60 * 1000,
+  );
   sweepTimer.unref?.();
   // Serialize publication and recovery within an account. Unrelated accounts
   // and the workspace long polls can make progress during a tunnel retry.
@@ -87,7 +85,8 @@ export function createSyncServer(options: SyncServerOptions) {
 
   const server = createServer((request, response) => {
     void handle(request, response).catch((error) => {
-      const status = typeof (error as { status?: unknown })?.status === 'number' ? (error as { status: number }).status : 500;
+      const status =
+        typeof (error as { status?: unknown })?.status === 'number' ? (error as { status: number }).status : 500;
       if (status >= 500) log(`sync server error: ${error instanceof Error ? error.message : String(error)}`);
       const message = status === 413 ? '请求体过大' : error instanceof Error ? error.message : 'internal error';
       if (!response.headersSent) sendJson(response, status, { error: message });
@@ -119,7 +118,12 @@ export function createSyncServer(options: SyncServerOptions) {
       return;
     }
 
-    if (url.pathname === '/v1/handshake' && request.method === 'POST') {
+    if (url.pathname.startsWith('/v1/') && !remoteRoute && !statusProbe) {
+      sendJson(response, 426, { error: '文件同步已升级到 v2，请更新客户端' });
+      return;
+    }
+
+    if (url.pathname === '/v2/handshake' && request.method === 'POST') {
       const body = await readJson(request, maxBody);
       const machine = parseMachine(body);
       if (!machine) {
@@ -131,50 +135,48 @@ export function createSyncServer(options: SyncServerOptions) {
       return;
     }
 
-    if (statusProbe) {
+    if (statusProbe || (url.pathname === '/v2/status' && request.method === 'GET')) {
       const status = service === 'workspace' ? {} : await serialize(accountId, () => store.status(accountId));
       sendJson(response, 200, { ok: true, ...status });
       return;
     }
 
-    if (url.pathname === '/v1/changes' && request.method === 'GET') {
+    if (url.pathname === '/v2/changes' && request.method === 'GET') {
       const since = Math.max(0, Number(url.searchParams.get('since') ?? 0) || 0);
       const limit = Math.min(500, Math.max(1, Math.floor(Number(url.searchParams.get('limit') ?? 200)) || 200));
       sendJson(response, 200, await serialize(accountId, () => store.listChanges(accountId, since, limit)));
       return;
     }
 
-    if (url.pathname === '/v1/documents') {
+    if (url.pathname === '/v2/documents') {
       const key = url.searchParams.get('key') ?? '';
       if (request.method === 'GET') {
         if (!key) {
           sendJson(response, 400, { error: 'missing key' });
           return;
         }
-        sendJson(response, 200, { document: await serialize(accountId, () => store.getDocument(accountId, key)) });
+        const record = await serialize(accountId, () => store.getDocument(accountId, key));
+        sendJson(response, 200, {
+          document: record && {
+            ...record.header,
+            ...(record.header.deleted ? {} : { content: record.bytes.toString('base64') }),
+          },
+        });
         return;
       }
       if (request.method === 'PUT' || request.method === 'DELETE') {
-        const input = parsePut(await readJson(request, maxBody));
+        const input = parsePut(await readJson(request, maxBody), request.method === 'DELETE');
         if (!input) {
           sendJson(response, 400, { error: 'invalid document' });
           return;
         }
-        if (request.method === 'DELETE') input.deleted = true;
         const outcome = await serialize(accountId, () => store.putDocument(accountId, input));
         sendJson(response, outcome.ok ? 200 : 409, outcome);
         return;
       }
     }
 
-    /*
-     * 分片读取：与分片上传对称。
-     *
-     * 单次 GET 一个 3–5MB 的会话，跨隧道时响应体会被截断——写有分片、读没有，
-     * 是之前那条 45MB 实测暴露过的同一个限制。这里按 offset/length 切片，由
-     * 调用方自己拼接。切出来的仍是密文，服务端依旧看不到明文。
-     */
-    if (url.pathname === '/v1/documents/chunk' && request.method === 'GET') {
+    if (url.pathname === '/v2/documents/chunk' && request.method === 'GET') {
       const key = url.searchParams.get('key') ?? '';
       if (!key) {
         sendJson(response, 400, { error: 'missing key' });
@@ -187,43 +189,13 @@ export function createSyncServer(options: SyncServerOptions) {
       );
       const record = await serialize(accountId, () => store.getDocument(accountId, key));
       if (!record) {
-        sendJson(response, 404, { error: 'not found' });
+        sendJson(response, 404, { error: 'not found', code: 'document_not_found' });
         return;
       }
-      if (!record.sealed) {
-        sendJson(response, 200, {
-          key,
-          kind: record.kind,
-          hash: record.hash,
-          size: record.size,
-          updatedAt: record.updatedAt,
-          version: record.version,
-          machineId: record.machineId,
-          total: 0,
-          offset: 0,
-          data: '',
-        });
-        return;
-      }
-      const ciphertext = record.sealed.ciphertext;
-      const total = Buffer.byteLength(ciphertext, 'base64');
-      const start = Math.floor(offset / 3) * 4;
-      const end = Math.ceil(Math.min(total, offset + length) / 3) * 4;
-      const bytes = Buffer.from(ciphertext.slice(start, end), 'base64');
       sendJson(response, 200, {
-        key,
-        kind: record.kind,
-        updatedAt: record.updatedAt,
-        machineId: record.machineId,
-        version: record.version,
-        hash: record.hash,
-        size: record.size,
-        algorithm: record.sealed.algorithm,
-        iv: record.sealed.iv,
-        tag: record.sealed.tag,
-        total,
+        ...record.header,
         offset,
-        data: bytes.subarray(offset % 3, offset % 3 + length).toString('base64'),
+        data: record.bytes.subarray(offset, offset + length).toString('base64'),
       });
       return;
     }
@@ -232,9 +204,9 @@ export function createSyncServer(options: SyncServerOptions) {
      * 分片上传：大文档先登记、再逐片送、最后提交。
      *
      * 它存在的唯一理由是隧道——一次传 10MB 会断，256KB 一片则稳定。语义上它和
-     * `PUT /v1/documents` 完全等价：提交时才真正入库，中途放弃不会留下半份文档。
+     * `PUT /v2/documents` 完全等价：提交时才真正入库，中途放弃不会留下半份文档。
      */
-    const uploadMatch = /^\/v1\/uploads(?:\/([0-9a-f]+)(\/parts|\/commit)?)?$/.exec(url.pathname);
+    const uploadMatch = /^\/v2\/uploads(?:\/([0-9a-f]{32})(\/parts|\/commit)?)?$/.exec(url.pathname);
     if (uploadMatch) {
       const uploadId = uploadMatch[1];
       const action = uploadMatch[2];
@@ -245,36 +217,25 @@ export function createSyncServer(options: SyncServerOptions) {
           sendJson(response, 400, { error: 'invalid upload' });
           return;
         }
-        const started = uploads.begin(accountId, meta);
-        sendJson(response, 200, { uploadId: started.uploadId, parts: started.parts });
+        if (meta.size > maxDocumentBytes) throw Object.assign(new Error('文档超过服务端上限'), { status: 413 });
+        sendJson(response, 200, uploads.begin(accountId, meta));
         return;
       }
       if (uploadId && action === '/parts' && request.method === 'PUT') {
         const index = Number(url.searchParams.get('index') ?? '-1');
-        const body = (await readJson(request, maxBody)) as { data?: unknown };
-        if (typeof body.data !== 'string') {
-          sendJson(response, 400, { error: 'invalid part' });
+        if (request.headers['content-type'] !== 'application/octet-stream') {
+          sendJson(response, 415, { error: '上传分片需要 application/octet-stream' });
           return;
         }
-        sendJson(response, 200, uploads.appendPart(accountId, uploadId, index, body.data));
-        return;
-      }
-      // 同一片也允许用 GET 送：查询参数里带 data，形状与普通带参读取一致。
-      if (uploadId && action === '/parts' && request.method === 'GET') {
-        const index = Number(url.searchParams.get('index') ?? '-1');
-        const data = fromBase64Url(url.searchParams.get('data') ?? '');
-        if (!data) {
-          sendJson(response, 400, { error: 'invalid part' });
-          return;
-        }
-        sendJson(response, 200, uploads.appendPart(accountId, uploadId, index, data));
+        const bytes = await readBytes(request, Math.min(maxBody, MAX_PART_BYTES));
+        sendJson(response, 200, uploads.appendPart(accountId, uploadId, index, bytes));
         return;
       }
       if (uploadId && action === '/commit' && request.method === 'POST') {
         const result = await serialize(accountId, async () => {
           // Receipt lookup, collection, publication, and finish are one
           // account transaction. A lost response can therefore be retried
-          // without collecting the same ciphertext concurrently or publishing
+          // without collecting the same document concurrently or publishing
           // the upload twice.
           const receipt = uploads.committed(accountId, uploadId);
           if (receipt) return { status: 200, body: receipt };
@@ -283,19 +244,12 @@ export function createSyncServer(options: SyncServerOptions) {
           if (!collected.ok) {
             return { status: 409, body: { error: 'missing parts', missing: collected.missing } };
           }
-          const meta = collected.meta;
-          const input: PutInput = {
-            key: meta.key,
-            kind: meta.kind,
-            hash: meta.hash,
-            size: meta.size,
-            updatedAt: meta.updatedAt,
-            machineId: meta.machineId,
-            baseVersion: meta.baseVersion,
-            sealed: collected.sealed,
-            force: meta.force,
-          };
-          const outcome = await store.putDocument(accountId, input);
+          const outcome = await store
+            .putDocument(accountId, { ...collected.meta, bytes: collected.bytes })
+            .catch((error) => {
+              if (error.status === 400) uploads.discard(accountId, uploadId);
+              throw error;
+            });
           // Keep the parts until the durable Store publication succeeds. A
           // failed publication can then be retried with the same upload ID.
           if (outcome.ok) uploads.finish(accountId, uploadId, outcome);
@@ -341,7 +295,11 @@ export function createSyncServer(options: SyncServerOptions) {
 
     const deviceMatch = /^\/v1\/remote\/devices\/([^/]+)$/.exec(url.pathname);
     if (deviceMatch && request.method === 'DELETE') {
-      remote.unregisterDevice(accountId, decodeURIComponent(deviceMatch[1]!), url.searchParams.get('registrationId') ?? undefined);
+      remote.unregisterDevice(
+        accountId,
+        decodeURIComponent(deviceMatch[1]!),
+        url.searchParams.get('registrationId') ?? undefined,
+      );
       sendJson(response, 200, { ok: true });
       return;
     }
@@ -390,11 +348,7 @@ export function createSyncServer(options: SyncServerOptions) {
         // 通道元信息：控制端打开页面时先读一次，不必先发一帧。
         const since = Math.max(0, Number(url.searchParams.get('since') ?? 0) || 0);
         const role = url.searchParams.get('role') === 'device' ? 'device' : 'controller';
-        sendJson(
-          response,
-          200,
-          await remote.pollFrames(accountId, { channelId, since, role, waitMs: 0 }),
-        );
+        sendJson(response, 200, await remote.pollFrames(accountId, { channelId, since, role, waitMs: 0 }));
         return;
       }
       if (action === '/frames' && request.method === 'POST') {
@@ -450,15 +404,6 @@ function sendJson(response: ServerResponse, status: number, payload: unknown): v
   response.end(body);
 }
 
-/** base64url → base64：查询串里 `+` 会被解成空格，所以统一走 url-safe 字母表。 */
-function fromBase64Url(value: string): string {
-  if (!value) return '';
-  const normalized = value.replace(/-/g, '+').replace(/_/g, '/');
-  const padding = normalized.length % 4 === 0 ? '' : '='.repeat(4 - (normalized.length % 4));
-  const candidate = normalized + padding;
-  return /^[A-Za-z0-9+/]+={0,2}$/.test(candidate) ? candidate : '';
-}
-
 function headerOf(request: IncomingMessage, name: string): string | null {
   const value = request.headers[name];
   if (typeof value === 'string' && value.trim()) return value.trim();
@@ -466,7 +411,7 @@ function headerOf(request: IncomingMessage, name: string): string | null {
   return null;
 }
 
-function readJson(request: IncomingMessage, limit: number): Promise<unknown> {
+function readBytes(request: IncomingMessage, limit: number): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const declared = Number(request.headers['content-length'] ?? 0);
     if (declared > limit) {
@@ -494,14 +439,19 @@ function readJson(request: IncomingMessage, limit: number): Promise<unknown> {
     });
     request.on('end', () => {
       if (rejected) return;
-      try {
-        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'));
-      } catch (error) {
-        reject(error);
-      }
+      resolve(Buffer.concat(chunks, size));
     });
     request.on('error', reject);
   });
+}
+
+async function readJson(request: IncomingMessage, limit: number): Promise<unknown> {
+  const bytes = await readBytes(request, limit);
+  try {
+    return JSON.parse(bytes.toString('utf8') || '{}');
+  } catch {
+    throw Object.assign(new Error('invalid JSON'), { status: 400 });
+  }
 }
 
 function parseMachine(value: unknown): { id: string; name: string; platform: string } | null {
@@ -515,7 +465,7 @@ function parseMachine(value: unknown): { id: string; name: string; platform: str
   };
 }
 
-function parsePut(value: unknown): PutInput | null {
+function parseHeader(value: unknown, deleted: boolean): PutInput | null {
   if (!value || typeof value !== 'object') return null;
   const raw = value as Record<string, unknown>;
   if (typeof raw.key !== 'string' || !raw.key.trim()) return null;
@@ -524,61 +474,63 @@ function parsePut(value: unknown): PutInput | null {
   if (typeof raw.kind !== 'string' || !KINDS.has(raw.kind as SyncDocumentKind)) return null;
   if (typeof raw.updatedAt !== 'string' || Number.isNaN(Date.parse(raw.updatedAt))) return null;
   if (typeof raw.machineId !== 'string' || !/^[0-9a-f-]{36}$/i.test(raw.machineId)) return null;
-  if (raw.size !== undefined && (typeof raw.size !== 'number' || !Number.isSafeInteger(raw.size) || raw.size < 0)) return null;
-  const deleted = raw.deleted === true;
-  if (!deleted && typeof raw.hash !== 'string') return null;
-  const sealed = raw.sealed;
-  if (!deleted) {
-    if (!sealed || typeof sealed !== 'object') return null;
-    const envelope = sealed as Record<string, unknown>;
-    if (envelope.algorithm !== 'aes-256-gcm') return null;
-    if (typeof envelope.iv !== 'string' || typeof envelope.tag !== 'string' || typeof envelope.ciphertext !== 'string') {
-      return null;
-    }
-  }
+  if (
+    'force' in raw ||
+    'sealed' in raw ||
+    'algorithm' in raw ||
+    'iv' in raw ||
+    'tag' in raw ||
+    (raw.deleted !== undefined && raw.deleted !== deleted)
+  )
+    return null;
+  if (
+    typeof raw.size !== 'number' ||
+    !Number.isSafeInteger(raw.size) ||
+    raw.size < 0 ||
+    typeof raw.baseVersion !== 'number' ||
+    !Number.isSafeInteger(raw.baseVersion) ||
+    raw.baseVersion < 0
+  )
+    return null;
+  if (typeof raw.hash !== 'string' || (deleted ? raw.hash !== '' || raw.size !== 0 : !/^[a-f0-9]{64}$/.test(raw.hash)))
+    return null;
   return {
     key: raw.key,
     kind: raw.kind as SyncDocumentKind,
-    hash: typeof raw.hash === 'string' ? raw.hash : '',
-    size: typeof raw.size === 'number' && Number.isFinite(raw.size) ? raw.size : 0,
+    hash: raw.hash,
+    size: raw.size,
     updatedAt: raw.updatedAt,
     machineId: raw.machineId,
-    baseVersion: typeof raw.baseVersion === 'number' ? raw.baseVersion : 0,
-    force: raw.force === true,
-    deleted,
-    ...(!deleted && sealed ? { sealed: sealed as PutInput['sealed'] } : {}),
+    baseVersion: raw.baseVersion,
+    ...(deleted ? { deleted: true } : {}),
   };
 }
 
-/**
- * 分片上传的登记体：和 `parsePut` 用同一套 key / kind / machineId 校验，只是把
- * 密文换成了「分几片 + iv + tag」。分片是传输层的拆解，不能因此放宽任何一条
- * 路径规则——否则它就是绕过 `PUT /v1/documents` 校验的后门。
- */
+function parsePut(value: unknown, deleted: boolean): PutInput | null {
+  const header = parseHeader(value, deleted);
+  if (!header) return null;
+  const { content } = value as Record<string, unknown>;
+  if (deleted) return content === undefined ? header : null;
+  if (typeof content !== 'string' || content.length !== Math.ceil(header.size / 3) * 4) return null;
+  const bytes = Buffer.from(content, 'base64');
+  if (bytes.toString('base64') !== content) return null;
+  return { ...header, bytes };
+}
+
 function parseBegin(value: unknown): BeginUploadInput | null {
-  if (!value || typeof value !== 'object') return null;
-  const raw = value as Record<string, unknown>;
-  if (raw.algorithm !== undefined && raw.algorithm !== 'aes-256-gcm') return null;
-  if (typeof raw.iv !== 'string' || typeof raw.tag !== 'string') return null;
-  const base = parsePut({
-    ...raw,
-    sealed: { algorithm: 'aes-256-gcm', iv: raw.iv, tag: raw.tag, ciphertext: '' },
-  });
-  if (!base) return null;
-  const parts = typeof raw.parts === 'number' ? Math.floor(raw.parts) : 0;
-  if (!Number.isInteger(parts) || parts <= 0 || parts > 100_000) return null;
-  return {
-    key: base.key,
-    kind: base.kind,
-    hash: base.hash,
-    size: base.size,
-    updatedAt: base.updatedAt,
-    machineId: base.machineId,
-    baseVersion: base.baseVersion,
-    parts,
-    algorithm: 'aes-256-gcm',
-    iv: raw.iv,
-    tag: raw.tag,
-    force: base.force === true,
-  };
+  const header = parseHeader(value, false);
+  if (!header) return null;
+  const { parts, partBytes, content } = value as Record<string, unknown>;
+  if (
+    content !== undefined ||
+    typeof partBytes !== 'number' ||
+    !Number.isSafeInteger(partBytes) ||
+    partBytes < 1 ||
+    partBytes > MAX_PART_BYTES ||
+    typeof parts !== 'number' ||
+    parts !== Math.max(1, Math.ceil(header.size / partBytes)) ||
+    parts > 100_000
+  )
+    return null;
+  return { ...header, parts, partBytes };
 }

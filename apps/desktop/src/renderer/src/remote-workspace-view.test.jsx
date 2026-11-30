@@ -131,8 +131,8 @@ describe('对话面', () => {
   test('地址里只有会话 id、没有电脑或目录：不猜，请人回去重新选', () => {
     const api = pageApi({ view: 'remote', conversationId: 'c-1' })
     const html = renderToStaticMarkup(createElement(Page, { api }))
-    expect(html).toContain('缺少电脑或目录')
-    expect(html).toContain('重新选择')
+    expect(html).toContain('缺少电脑或项目')
+    expect(html).toContain('回到设备列表重新选')
     // 缺目标三件时连发送都不该摆出来可用
     expect(html).toContain('disabled')
   })
@@ -235,11 +235,13 @@ describe('远程动作菜单', () => {
 })
 
 describe('输入框入口', () => {
-  test('是一枚能点的入口，点开就进远程工作区整页', () => {
+  test('设备入口使用工具条按钮，设备选择菜单初始收起', () => {
     const html = renderToStaticMarkup(
       createElement(Composer, { api: { launcher: null, openPage: () => true }, isMobile: false })
     )
-    expect(html).toContain('cloud-sync-chip')
+    expect(html).toContain('arco-btn chat-context-action cloud-sync-device-trigger')
+    expect(html).toContain('aria-haspopup="menu"')
+    expect(html).toContain('aria-expanded="false"')
     expect(html).toContain('设备')
   })
 })

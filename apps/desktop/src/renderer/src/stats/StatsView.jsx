@@ -768,7 +768,8 @@ export function StatsView({ visible }) {
     // 逐个填充而不是先空着等一次全量扫描。
     // 页签没显示时整段都不挂（上面的 early return）：可见时索引补齐的进度推送直接跟着刷，
     // 页面因此是逐个填充而不是先空着等一次全量扫描。
-    const offChanged = window.mica.stats.onChanged?.(() => {
+    const offChanged = window.mica.stats.onChanged?.((payload) => {
+      if (payload?.reason === 'session-sync' || payload?.reason === 'session-sources') return
       // 扫描进度可能比读取更快：在途时只补一次最新结果，避免整份统计叠着传输/解析。
       void reads.refresh({ trailing: true })
     })

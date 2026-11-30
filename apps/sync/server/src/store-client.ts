@@ -14,22 +14,32 @@ export function readStoreConfig(env: NodeJS.ProcessEnv): StoreConfig | undefined
   if (mode !== 'store' && [url, token, namespace].every((v) => v === undefined)) return;
   if (mode === 'file') throw new Error('MICA_SYNC_STORAGE=file conflicts with Store configuration');
   if (!url || !URL.canParse(url)) throw new Error('MICA_SYNC_STORE_URL must be an HTTP(S) origin');
+  const origin = storeOrigin(url);
+  if (!token || !/^[\x21-\x7e]+$/.test(token))
+    throw new Error('MICA_SYNC_STORE_TOKEN must contain a gateway bearer token');
+  if (!namespace || !/^[a-z0-9][a-z0-9-]{0,31}$/.test(namespace) || namespace.endsWith('-'))
+    throw new Error('Invalid MICA_SYNC_STORE_NAMESPACE');
+  return { url: origin, token, namespace };
+}
+
+function storeOrigin(url: string) {
   const base = new URL(url);
   if (
-    !['http:', 'https:'].includes(base.protocol) ||
+    !(
+      base.protocol === 'https:' ||
+      (base.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(base.hostname))
+    ) ||
     base.pathname !== '/' ||
     base.username ||
     base.password ||
     base.search ||
     base.hash
   ) {
-    throw new Error('MICA_SYNC_STORE_URL must be an HTTP(S) origin without /store-api');
+    throw new Error(
+      'MICA_SYNC_STORE_URL requires HTTPS (loopback HTTP for local gateways) and an origin without /store-api',
+    );
   }
-  if (!token || !/^[\x21-\x7e]+$/.test(token))
-    throw new Error('MICA_SYNC_STORE_TOKEN must contain a gateway bearer token');
-  if (!namespace || !/^[a-z0-9][a-z0-9-]{0,31}$/.test(namespace) || namespace.endsWith('-'))
-    throw new Error('Invalid MICA_SYNC_STORE_NAMESPACE');
-  return { url: base.origin, token, namespace };
+  return base.origin;
 }
 
 export class StorageError extends Error {
@@ -55,7 +65,7 @@ async function retry<T>(work: () => Promise<T>): Promise<T> {
 }
 
 export function createStoreClient(config: StoreConfig) {
-  const base = `${config.url}/store-api/${config.namespace}`;
+  const base = `${storeOrigin(config.url)}/store-api/${config.namespace}`;
   async function request(path: string, init: RequestInit = {}) {
     const response = await fetch(`${base}${path}`, {
       ...init,

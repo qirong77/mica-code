@@ -27,7 +27,7 @@ const { registerChatIpc, disposeAllChatRuns, resolveCommitTarget } = await impor
 registerChatIpc()
 // 侧栏那组会话动作（删除 / 改层级 / 置顶）也归这里管：它们和 chat:* 共用同一套归属判定，
 // 放到一起才知道「哪几个入口被禁、哪几个本机元数据照常」。
-const { registerStatsIpc } = await import('./stats.js?session-origin-entries')
+const { bindSessionList, registerStatsIpc } = await import('./stats.js?session-origin-entries')
 registerStatsIpc()
 
 const invoke = electron.invokeChannel
@@ -125,6 +125,23 @@ it('still starts local sessions, including ones written before originMachineId',
     const result = await invoke('chat:start', { id: `tab-${sessionId}`, sessionId, prompt: '' })
     expect(result).toEqual({ ok: false, error: EMPTY_PROMPT })
   }
+})
+
+it('accepts sync progress and keeps a legacy session writable after a foreign display hint', async () => {
+  const plugin = bindSessionList()
+  try {
+    plugin.api.sources([{ sessionId: 'legacy', sourceMachineId: REMOTE }])
+    plugin.api.progress({ direction: 'pull', count: 3 })
+    expect(await invoke('stats:session-sync-progress')).toEqual({ direction: 'pull', count: 3 })
+    expect(await invoke('chat:rename-session', { sessionId: 'legacy', title: 'renamed' }))
+      .toEqual({ ok: true, title: 'renamed' })
+    const saved = JSON.parse(readFileSync(join(home, 'sessions', 'legacy.json'), 'utf8'))
+    expect(saved.originMachineId).toBeUndefined()
+    expect(saved.sourceMachineId).toBeUndefined()
+  } finally {
+    plugin.dispose()
+  }
+  expect(await invoke('stats:session-sync-progress')).toBeNull()
 })
 
 it('refuses the run-panel / plugin session entry for a read-only copy', async () => {

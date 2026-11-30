@@ -1,15 +1,17 @@
+import { createSyncClient } from '@packages/mica-sync/client.js';
+import { documentId } from './store.js';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
-import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
-import { deriveSpaceKeys } from '@packages/mica-sync/crypto.js';
+import { deriveSpaceKeys, sha256Hex } from '@packages/mica-sync/crypto.js';
 import { createSyncServer } from './server.js';
 import * as uploadModule from './uploads.js';
 import { createStoreClient, readStoreConfig } from './store-client.js';
 
-const config = { url: 'http://store.test', token: 'test-token', namespace: 'mica-sync' };
+const config = { url: 'https://store.test', token: 'test-token', namespace: 'mica-sync' };
 const chunk = 256 * 1024;
 const rangeSize = 1024 * 1024;
 afterEach(() => vi.unstubAllGlobals());
@@ -106,6 +108,7 @@ it('requires complete Store configuration even when credentials are empty, prese
   expect(readStoreConfig({ MICA_SYNC_STORAGE: 'file' })).toBeUndefined();
   expect(readStoreConfig(env)).toEqual(config);
   for (const invalid of [
+    { ...env, MICA_SYNC_STORE_URL: 'http://store.test' },
     { MICA_SYNC_STORAGE: 'store' },
     { MICA_SYNC_STORE_TOKEN: '' },
     { ...env, MICA_SYNC_STORE_TOKEN: '' },
@@ -136,7 +139,7 @@ it('retries nonfinal slices and short ranges, verifies a lost final ACK without 
   expect(objects.get('test')?.equals(bytes)).toBe(true);
 });
 
-it('combined writes metadata and ciphertext through Store, isolates accounts, and refuses Store errors', async () => {
+it('combined writes metadata and raw bytes through Store, isolates accounts, and refuses Store errors', async () => {
   const { fault, objects } = gateway();
   const dataDirectory = mkdtempSync(join(tmpdir(), 'store-api-test-'));
   const keys = deriveSpaceKeys('test-store-persist', 'default');
@@ -150,45 +153,53 @@ it('combined writes metadata and ciphertext through Store, isolates accounts, an
     const call = (path: string, method = 'GET', body?: unknown, token = keys.token) =>
       fetch(`http://127.0.0.1:${address.port}${path}`, {
         method,
-        headers: { 'x-mica-sync-token': token },
-        body: JSON.stringify(body),
+        headers: {
+          'x-mica-sync-token': token,
+          ...(Buffer.isBuffer(body) ? { 'content-type': 'application/octet-stream' } : {}),
+        },
+        body: Buffer.isBuffer(body) ? new Uint8Array(body) : JSON.stringify(body),
       });
     expect(await (await call('/health')).json()).toEqual({ ok: true, service: 'combined', auth: 'password' });
     const machine = { id: '11111111-2222-4333-8444-555555555555', name: 'remote', platform: 'darwin' };
-    expect((await call('/v1/handshake', 'POST', machine)).status).toBe(200);
+    expect((await call('/v2/handshake', 'POST', machine)).status).toBe(200);
     const bytes = randomBytes(rangeSize + 5);
-    const ciphertext = bytes.toString('base64');
     const upload = {
       key: 'config.json',
       kind: 'config',
       size: bytes.length,
-      hash: 'hash',
+      hash: sha256Hex(bytes),
       baseVersion: 0,
       machineId: machine.id,
       updatedAt: new Date().toISOString(),
       parts: 2,
-      iv: 'aXY=',
-      tag: 'dGFn',
+      partBytes: rangeSize,
     };
-    const { uploadId } = await (await call('/v1/uploads', 'POST', upload)).json();
-    const commit = `/v1/uploads/${uploadId}/commit`;
+    const { uploadId } = await (await call('/v2/uploads', 'POST', upload)).json();
+    const commit = `/v2/uploads/${uploadId}/commit`;
     expect((await call(commit, 'POST')).status).toBe(409);
-    for (const [index, data] of [ciphertext.slice(0, chunk), ciphertext.slice(chunk)].entries()) {
-      expect((await call(`/v1/uploads/${uploadId}/parts?index=${index}`, 'PUT', { data })).status).toBe(200);
+    for (const [index, data] of [bytes.subarray(0, rangeSize), bytes.subarray(rangeSize)].entries()) {
+      expect((await call(`/v2/uploads/${uploadId}/parts?index=${index}`, 'PUT', data)).status).toBe(200);
     }
     expect((await call(commit, 'POST', {}, other.token)).status).toBe(404);
     expect((await call(commit, 'POST')).status).toBe(200);
     expect(await (await call(commit, 'POST')).json()).toMatchObject({ ok: true, version: 1 });
-    expect(existsSync(join(dataDirectory, 'uploads', keys.accountId, uploadId))).toBe(false);
-    expect(readdirSync(dataDirectory).sort()).toEqual(['authorized-accounts', 'uploads']);
+    const scope = documentId(`${config.url}/${config.namespace}`);
+    expect(readdirSync(join(dataDirectory, 'uploads-v2', scope, keys.accountId, uploadId)).sort()).toEqual([
+      'meta.json',
+      'receipt.json',
+    ]);
+    expect(readdirSync(dataDirectory).sort()).toEqual(['authorized-accounts', 'uploads-v2']);
+    const rawKey = `accounts/${keys.accountId}/content/${documentId(upload.key)}/${upload.hash}`;
+    expect(objects.get(rawKey)?.equals(bytes)).toBe(true);
     expect([...objects.keys()].sort()).toEqual([
       `accounts/${keys.accountId}/changes/0.json`,
+      rawKey,
       expect.stringMatching(/\/documents\/[a-f0-9]{32}\.json$/),
       `accounts/${keys.accountId}/machines.json`,
       `accounts/${keys.accountId}/meta.json`,
     ]);
-    expect(await (await call('/v1/documents/chunk?key=config.json&offset=7&length=67')).json()).toMatchObject({
-      total: bytes.length,
+    expect(await (await call('/v2/documents/chunk?key=config.json&offset=7&length=67')).json()).toMatchObject({
+      size: bytes.length,
       offset: 7,
       data: bytes.subarray(7, 74).toString('base64'),
     });
@@ -199,18 +210,18 @@ it('combined writes metadata and ciphertext through Store, isolates accounts, an
     });
     const updates = await Promise.all(
       ['left', 'right'].map((hash) =>
-        call('/v1/documents', 'PUT', {
+        call('/v2/documents', 'PUT', {
           ...upload,
           baseVersion: 1,
-          hash,
-          size: 1,
-          sealed: { algorithm: 'aes-256-gcm', iv: 'aXY=', tag: 'dGFn', ciphertext: 'YQ==' },
+          hash: sha256Hex(hash),
+          size: Buffer.byteLength(hash),
+          content: Buffer.from(hash).toString('base64'),
         }),
       ),
     );
     expect(updates.map((r) => r.status).sort()).toEqual([200, 409]);
     fault.unknown = true;
-    for (const path of ['/health', '/v1/status', '/v1/documents?key=config.json', '/v1/changes'])
+    for (const path of ['/health', '/v1/status', '/v2/documents?key=config.json', '/v2/changes'])
       expect((await call(path)).status).toBe(503);
     expect(existsSync(join(dataDirectory, 'accounts'))).toBe(false);
     fault.unknown = false;
@@ -227,7 +238,7 @@ it.each(['file', 'store'])('%s shares the receipt for overlapping commits of one
   const other = deriveSpaceKeys('independent-upload-password', 'default');
   const directory = mkdtempSync(join(tmpdir(), 'mica-upload-retry-'));
   writeFileSync(join(directory, 'authorized-accounts'), `${keys.accountId}\n${other.accountId}\n`);
-  const uploads = uploadModule.createUploadManager({ directory: join(directory, 'uploads') });
+  const uploads = uploadModule.createUploadManager({ directory: join(directory, 'uploads-v2') });
   const collect = vi.spyOn(uploads, 'collect');
   const factory = vi.spyOn(uploadModule, 'createUploadManager').mockReturnValueOnce(uploads);
   const { server, store } = createSyncServer({
@@ -250,29 +261,31 @@ it.each(['file', 'store'])('%s shares the receipt for overlapping commits of one
     const call = async (path: string, method = 'GET', body?: unknown, token = keys.token) => {
       const response = await fetch(`http://127.0.0.1:${address.port}${path}`, {
         method,
-        headers: { 'x-mica-sync-token': token },
-        body: JSON.stringify(body),
+        headers: {
+          'x-mica-sync-token': token,
+          ...(Buffer.isBuffer(body) ? { 'content-type': 'application/octet-stream' } : {}),
+        },
+        body: Buffer.isBuffer(body) ? new Uint8Array(body) : JSON.stringify(body),
       });
       return { status: response.status, body: await response.json() };
     };
     const {
       body: { uploadId },
-    } = await call('/v1/uploads', 'POST', {
+    } = await call('/v2/uploads', 'POST', {
       key: 'config.json',
       kind: 'config',
-      hash: 'h1',
+      hash: sha256Hex('cipher'),
       size: 6,
       updatedAt: new Date().toISOString(),
       machineId: '11111111-2222-4333-8444-555555555555',
       baseVersion: 0,
       parts: 2,
-      iv: 'aXY=',
-      tag: 'dGFn',
+      partBytes: 3,
     });
-    for (const [index, data] of ['Y2lw', 'aGVy'].entries()) {
-      expect((await call(`/v1/uploads/${uploadId}/parts?index=${index}`, 'PUT', { data })).status).toBe(200);
+    for (const [index, data] of [Buffer.from('cip'), Buffer.from('her')].entries()) {
+      expect((await call(`/v2/uploads/${uploadId}/parts?index=${index}`, 'PUT', data)).status).toBe(200);
     }
-    const commit = () => call(`/v1/uploads/${uploadId}/commit`, 'POST');
+    const commit = () => call(`/v2/uploads/${uploadId}/commit`, 'POST');
     const first = commit();
     await entered.promise;
     const arrival = once(server, 'request');
@@ -282,16 +295,72 @@ it.each(['file', 'store'])('%s shares the receipt for overlapping commits of one
     expect((await call('/v1/status', 'GET', undefined, other.token)).status).toBe(200);
     expect((await call('/v1/remote/devices')).status).toBe(200);
     release.resolve();
-    const receipt = { status: 200, body: { ok: true, version: 1, hash: 'h1' } };
+    const receipt = { status: 200, body: { ok: true, version: 1, hash: sha256Hex('cipher') } };
     expect(await Promise.all([first, duplicate])).toEqual([receipt, receipt]);
     expect(await commit()).toEqual(receipt);
     expect(collect).toHaveBeenCalledTimes(1);
     expect(calls).toHaveBeenCalledTimes(1);
     expect((await call('/v1/status')).body).toMatchObject({ cursor: 1, documents: 1 });
-    expect((await call('/v1/changes')).body.entries).toHaveLength(1);
+    expect((await call('/v2/changes')).body.entries).toHaveLength(1);
   } finally {
     release.resolve();
     await new Promise<void>((resolve) => server.close(() => resolve()));
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+it.each(['file', 'store'])(
+  '%s serves verified session and attachment bytes through the public v2 client',
+  async (backend) => {
+    const gatewayState = backend === 'store' ? gateway() : null;
+    const directory = mkdtempSync(join(tmpdir(), 'mica-v2-roundtrip-'));
+    const keys = deriveSpaceKeys('roundtrip-test-account', 'default');
+    writeFileSync(join(directory, 'authorized-accounts'), `${keys.accountId}\n`);
+    const { server } = createSyncServer({ dataDirectory: directory, storeConfig: gatewayState ? config : undefined });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const address = server.address();
+      if (!address || typeof address === 'string') throw new Error('no port');
+      const client = createSyncClient({ serverUrl: `http://127.0.0.1:${address.port}`, token: keys.token });
+      await client.verifyPassword('combined');
+      for (const [key, kind, bytes] of [
+        ['sessions/a.json', 'session', Buffer.from('{ "name": "测试" }\r\n')],
+        ['assets/file.bin', 'asset', randomBytes(775 * 1024 + 13)],
+        ['assets/empty.bin', 'asset', Buffer.alloc(0)],
+      ] as const) {
+        const hash = sha256Hex(bytes);
+        const upload = {
+          key,
+          kind,
+          hash,
+          size: bytes.length,
+          updatedAt: '2026-01-01T00:00:00Z',
+          baseVersion: 0,
+          machineId: '11111111-2222-4333-8444-555555555555',
+          content: bytes.toString('base64'),
+        };
+        expect(await client.pushDocument(upload)).toEqual({ ok: true, version: 1, hash });
+        expect(await client.pushDocument(upload)).toEqual({ ok: true, version: 1, hash });
+        expect(await client.getDocument(key)).toMatchObject({ hash, content: bytes.toString('base64'), version: 1 });
+        const path = `accounts/${keys.accountId}/content/${documentId(key)}/${hash}`;
+        const stored = gatewayState ? gatewayState.objects.get(path) : readFileSync(join(directory, path));
+        expect(stored?.equals(bytes)).toBe(true);
+        expect(
+          await client.deleteDocument({
+            ...upload,
+            hash: '',
+            size: 0,
+            baseVersion: 1,
+            content: undefined,
+            deleted: true,
+          }),
+        ).toEqual({ ok: true, version: 2, hash: '' });
+        expect(await client.getDocument(key)).toMatchObject({ version: 2, deleted: true });
+      }
+      expect((await client.listChanges(0)).entries).toHaveLength(6);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      rmSync(directory, { recursive: true, force: true });
+    }
+  },
+);

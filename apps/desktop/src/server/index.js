@@ -97,7 +97,7 @@ import {
 import { registerFilesIpc } from '../host/files.js'
 import { registerGitIpc } from '../host/git.js'
 import { disposeGitWatchers, setGitWatchBroadcaster } from '../host/git-watch.js'
-import { registerStatsIpc, setStatsBroadcaster } from '../host/stats.js'
+import { bindSessionList, registerStatsIpc, setStatsBroadcaster } from '../host/stats.js'
 import { setAnnotationBroadcaster } from '../host/session-annotations.js'
 import { registerSkillsIpc } from '../host/skills.js'
 import { registerMcpCandidatesIpc } from '../host/mcp-candidates.js'
@@ -794,7 +794,7 @@ export async function startDesktopServer(options = {}) {
   registerPerfIpc()
   registerDiagnosticsIpc(ipcMain)
   registerClipboardIpc()
-  const disposePluginHost = registerPluginHostIpc()
+  const disposePluginHost = registerPluginHostIpc({ bindSessionList })
   registerConfigWebIpc()
   registerAccessIpc()
   registerSharedSessionIpc()

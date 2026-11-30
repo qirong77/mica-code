@@ -1,3 +1,4 @@
+import { sha256Hex } from '@packages/mica-sync/crypto.js';
 import { expect, it, vi } from 'vitest';
 import { importAccount } from '../../scripts/import-store.js';
 import { createObjectSyncStore } from './object-store.js';
@@ -9,12 +10,12 @@ const root = `accounts/${account}`;
 const input: PutInput = {
   key: 'sessions/1.json',
   kind: 'session',
-  hash: 'first',
+  hash: sha256Hex('a'),
   size: 1,
   updatedAt: '2026-01-01T12:00:00Z',
   machineId: '11111111-2222-4333-8444-555555555555',
   baseVersion: 0,
-  sealed: { algorithm: 'aes-256-gcm', ciphertext: 'YQ==', iv: 'aXY=', tag: 'dGFn' },
+  bytes: Buffer.from('a'),
 };
 const metaKey = `${root}/meta.json`;
 const logKey = `${root}/changes.jsonl`;
@@ -48,7 +49,7 @@ it('offline import verifies all 2700 rows before publishing; reruns reuse pages;
   const original = Buffer.from(`${lines.join('\r\n')}\r\n`);
   client.files.set(logKey, original);
   const api = createObjectSyncStore(client);
-  await expect(api.status(account)).rejects.toThrow(/import-store/);
+  await expect(api.status(account)).rejects.toThrow(/Migrate/);
   expect(client.write).not.toHaveBeenCalled();
   await expect(importAccount(client, account, 2699)).rejects.toThrow(/Expected cursor/);
   client.write.mockImplementation(async (key, value) => {
@@ -70,6 +71,9 @@ it('offline import verifies all 2700 rows before publishing; reruns reuse pages;
   await importAccount(client, account, 2700);
   expect(client.write).not.toHaveBeenCalled();
   expect(client.files.get(logKey)).toEqual(original);
+  await expect(api.status(account)).rejects.toThrow(/Migrate/);
+  // Model the shadow namespace once migration has published the v3 marker.
+  client.files.set(metaKey, encode({ version: 3, cursor: 2700, documents: 2700, createdAt: input.updatedAt }));
   client.read.mockClear();
   expect(await api.status(account)).toEqual({ cursor: 2700, documents: 2700, machines: 0 });
   expect(client.read).not.toHaveBeenCalledWith(logKey);
@@ -92,7 +96,7 @@ it('rejects missing metadata or pages and a malformed imported log; reading a fr
   const record = makeRecord(input, 1);
   client.files.set(`${root}/documents/${documentId(input.key)}.json`, encode(record));
   await expect(api.status(account)).rejects.toThrow(/meta.json/);
-  client.files.set(metaKey, encode({ version: 2, createdAt: input.updatedAt, cursor: 1, documents: 1 }));
+  client.files.set(metaKey, encode({ version: 3, createdAt: input.updatedAt, cursor: 1, documents: 1 }));
   await expect(api.status(account)).rejects.toThrow(/changes\/0/);
   client.files.set(metaKey, encode({ version: 1, createdAt: input.updatedAt, cursor: 0 }));
   client.files.set(logKey, encode(makeChange(2, record)));
@@ -109,17 +113,18 @@ it.each(['document', 'page', 'cleanup', 'commit', 'lost-reply'] as const)(
     const client = memory();
     const api = createObjectSyncStore(client);
     await api.putDocument(account, input);
+    const bytes = Buffer.alloc(90_000, 7);
     const edited = {
       ...input,
-      hash: 'second',
+      hash: sha256Hex(bytes),
+      size: bytes.length,
+      bytes,
       baseVersion: 1,
-      force: true,
-      sealed: { ...input.sealed!, ciphertext: 'YWFh'.repeat(30_000) },
     };
     const failingKey = {
       document: `${root}/documents/${documentId(input.key)}.json`,
       page: `${root}/changes/0.json`,
-      cleanup: `${root}/staged.json`,
+      cleanup: `${root}/content/${documentId(input.key)}/${input.hash}`,
       commit: metaKey,
       'lost-reply': metaKey,
     }[point];
@@ -145,21 +150,56 @@ it.each(['document', 'page', 'cleanup', 'commit', 'lost-reply'] as const)(
       client.files.delete(key);
     });
     const restarted = createObjectSyncStore(client);
-    expect(await restarted.putDocument(account, edited)).toEqual({ ok: true, version: 2, hash: 'second' });
+    expect(await restarted.putDocument(account, edited)).toEqual({ ok: true, version: 2, hash: edited.hash });
     expect(await restarted.status(account)).toEqual({ documents: 1, machines: 0, cursor: 2 });
     expect(await restarted.getDocument(account, input.key)).toMatchObject({
-      version: 2,
-      hash: 'second',
-      sealed: edited.sealed,
+      header: { version: 2, hash: edited.hash },
+      bytes,
     });
     expect((await restarted.listChanges(account, 0, 10)).entries.map((change) => change.cursor)).toEqual([1, 2]);
     expect(client.files.has(`${root}/staged.json`)).toBe(false);
-    expect(await client.list(`${root}/conflicts/`)).toHaveLength(1);
-    expect(await restarted.putDocument(account, { ...edited, hash: 'another' })).toMatchObject({
+    expect(await client.list(`${root}/content/`)).toHaveLength(1);
+    expect(await restarted.putDocument(account, { ...input, baseVersion: 1 })).toMatchObject({
       ok: false,
       conflict: true,
     });
-    await restarted.putDocument(account, { ...input, baseVersion: 2, deleted: true });
+    await restarted.putDocument(account, {
+      ...input,
+      baseVersion: 2,
+      deleted: true,
+      bytes: undefined,
+      size: 0,
+      hash: '',
+    });
     expect(await restarted.listChanges(account, 2, 10)).toMatchObject({ entries: [{ cursor: 3, deleted: true }] });
   },
 );
+
+it('a failed raw upload before its final write preserves the prior header and cursor', async () => {
+  const client = memory();
+  const api = createObjectSyncStore(client);
+  await api.putDocument(account, input);
+  const bytes = Buffer.from('replacement');
+  const edited = { ...input, baseVersion: 1, bytes, size: bytes.length, hash: sha256Hex(bytes) };
+  const path = `${root}/content/${documentId(input.key)}/${edited.hash}`;
+  client.write.mockImplementation(async (key, value) => {
+    if (key === path) {
+      client.files.set(`${path}.partial`, bytes.subarray(0, 1));
+      throw new StorageError('incomplete write');
+    }
+    client.files.set(key, value);
+  });
+  await expect(api.putDocument(account, edited)).rejects.toThrow('incomplete write');
+  const restarted = createObjectSyncStore(client);
+  expect(await restarted.getDocument(account, input.key)).toMatchObject({ header: { version: 1 }, bytes: input.bytes });
+  expect(client.files.has(`${path}.partial`)).toBe(false);
+  expect(await restarted.status(account)).toMatchObject({ cursor: 1, documents: 1 });
+  expect(JSON.parse(client.files.get(metaKey)!.toString())).not.toHaveProperty('pending');
+});
+
+it('refuses to create a new account alongside encrypted accounts', async () => {
+  const client = memory();
+  client.files.set(metaKey, encode({ version: 2, cursor: 1, documents: 1, createdAt: input.updatedAt }));
+  await expect(createObjectSyncStore(client).putDocument('b'.repeat(32), input)).rejects.toThrow(/Migrate/);
+  expect(client.write).not.toHaveBeenCalled();
+});

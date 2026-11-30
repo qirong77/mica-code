@@ -1,11 +1,24 @@
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { gzipSync } from 'node:zlib';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createSyncServer } from '../../apps/sync/server/src/server.js';
 import { createSyncClient } from './client.js';
-import { deriveSpaceKeys, sealDocument, sha256Hex } from './crypto.js';
+import { deriveSpaceKeys, sha256Hex } from './crypto.js';
+import { createDocumentTracker } from './documents.js';
+import * as documents from './documents.js';
+import { acquireSessionTurnLease } from '@packages/mica-session/sessionStore.js';
 import { syncOnce, type SyncDeps } from './engine.js';
 import { emptyState, type SyncState } from './types.js';
 
@@ -63,6 +76,7 @@ function makeRunner(home: string, machineId: string, passphrase = PASSPHRASE) {
   const client = createSyncClient({ serverUrl, token: keys.token });
   let state: SyncState = emptyState({ machineId, serverUrl, spaceId: 'default' });
   return {
+    client,
     get state() {
       return state;
     },
@@ -70,7 +84,6 @@ function makeRunner(home: string, machineId: string, passphrase = PASSPHRASE) {
       const result = await syncOnce({
         home,
         state,
-        encryptionKey: keys.encryptionKey,
         client,
         machineId,
         machineName: machineId === MACHINE_A ? 'MacBook A' : 'MacBook B',
@@ -112,29 +125,40 @@ describe('两台机器之间的同步', () => {
     expect(() => read(b, 'plugin-settings/cloud-sync.json')).toThrow();
   });
 
-  it('服务端只有密文，看不到 API key 与标题', async () => {
+  it('服务端保存可直接读取的原文和元数据', async () => {
     const a = makeHome('a2');
     put(a, 'config.json', JSON.stringify({ apiKey: 'sk-plaintext-canary' }));
     put(a, 'sessions/secret.json', JSON.stringify({ id: 'secret', title: '绝密会话标题' }));
     await makeRunner(a, MACHINE_A).sync();
 
     const spills = findFiles(serverRoot).map((file) => readFileSync(file, 'utf8'));
-    expect(spills.some((text) => text.includes('sk-plaintext-canary'))).toBe(false);
-    expect(spills.some((text) => text.includes('绝密会话标题'))).toBe(false);
-    // 路径与大小是必要的元数据，服务端能看到；这不算泄露内容。
+    expect(spills).toContain(read(a, 'config.json'));
+    expect(spills).toContain(read(a, 'sessions/secret.json'));
     expect(spills.some((text) => text.includes('config.json'))).toBe(true);
   });
 
-  it('拉回已有的压缩密文，同时保留本来就是 gzip 的附件字节', async () => {
+  it('会话和 gzip 附件保留各自的原始字节', async () => {
     const keys = deriveSpaceKeys(PASSPHRASE, 'default');
     const client = createSyncClient({ serverUrl, token: keys.token });
     const content = Buffer.from('{"title":"保留现有会话"}');
     const packed = gzipSync(content);
     const home = makeHome('compressed');
-    for (const [key, plaintext] of [['sessions/old.json', content], ['images/archive.gz', packed]] as const) {
-      expect(await client.pushDocument({ key, kind: key.startsWith('sessions/') ? 'session' : 'asset',
-        size: plaintext.length, hash: sha256Hex(plaintext), machineId: MACHINE_A, updatedAt: new Date().toISOString(),
-        baseVersion: 0, sealed: sealDocument(packed, keys.encryptionKey, key) })).toMatchObject({ ok: true });
+    for (const [key, plaintext] of [
+      ['sessions/old.json', content],
+      ['images/archive.gz', packed],
+    ] as const) {
+      expect(
+        await client.pushDocument({
+          key,
+          kind: key.startsWith('sessions/') ? 'session' : 'asset',
+          size: plaintext.length,
+          hash: sha256Hex(plaintext),
+          machineId: MACHINE_A,
+          updatedAt: new Date().toISOString(),
+          baseVersion: 0,
+          content: plaintext.toString('base64'),
+        }),
+      ).toMatchObject({ ok: true });
     }
     expect(await makeRunner(home, MACHINE_B).sync()).toMatchObject({ outcome: 'ok', downloaded: 2 });
     expect(readFileSync(join(home, 'sessions/old.json'))).toEqual(content);
@@ -212,7 +236,7 @@ describe('两台机器之间的同步', () => {
     expect(() => read(a, 'sessions/gone.json')).toThrow();
   });
 
-  it('两边同时改同一份配置时更新的那份赢，且旧的留在服务端冲突副本里', async () => {
+  it('两边同时改同一份配置时更新的那份赢，落败版本保存在裁决机器', async () => {
     const a = makeHome('a6');
     const b = makeHome('b6');
     const base = Date.parse('2026-01-01T00:00:00.000Z');
@@ -233,8 +257,8 @@ describe('两台机器之间的同步', () => {
     expect(read(a, 'config.json')).toBe('{"v":"from-b-newer"}');
     expect(read(b, 'config.json')).toBe('{"v":"from-b-newer"}');
 
-    const conflicts = findFiles(join(serverRoot, 'accounts')).filter((file) => file.includes('/conflicts/'));
-    expect(conflicts.length).toBeGreaterThan(0);
+    const conflicts = findFiles(join(b, 'backups', 'cloud-sync-conflicts'));
+    expect(conflicts.map((path) => readFileSync(path, 'utf8'))).toContain('{"v":"from-a-older"}');
   });
 
   it('正在跑的会话不上传，跑完之后才同步', async () => {
@@ -315,7 +339,11 @@ describe('两台机器之间的同步', () => {
     const a = makeHome('a12');
     const b = makeHome('b12');
     put(a, 'images/image-abc.png', 'fake-png-bytes');
-    put(a, 'sessions/with-image.json', JSON.stringify({ id: 'with-image', snapshot: { text: '![x](images/image-abc.png)' } }));
+    put(
+      a,
+      'sessions/with-image.json',
+      JSON.stringify({ id: 'with-image', snapshot: { text: '![x](images/image-abc.png)' } }),
+    );
     const runnerA = makeRunner(a, MACHINE_A);
     const runnerB = makeRunner(b, MACHINE_B);
     await runnerA.sync();
@@ -380,6 +408,600 @@ describe('两台机器之间的同步', () => {
     await runnerA.sync();
     expect(read(a, 'config.json')).toBe(read(b, 'config.json'));
   });
+});
+
+describe('增量队列与并发', () => {
+  it('长时间占用的会话留在检查点，继续下载后续页，解锁前不写网', async () => {
+    const a = makeHome('lease-a'),
+      b = makeHome('lease-b');
+    const live = 'sessions/a-live.json',
+      next = 'sessions/b-next.json';
+    put(a, live, '{"id":"a-live"}');
+    put(a, next, '{"id":"b-next"}');
+    put(b, 'config.json', '{}');
+    await makeRunner(a, MACHINE_A).sync();
+    const runner = makeRunner(b, MACHINE_B);
+    const lease = acquireSessionTurnLease('a-live', join(b, 'sessions'))!;
+    const push = vi.spyOn(runner.client, 'pushDocument');
+    const get = vi.spyOn(runner.client, 'getDocument');
+    const saved: SyncState[] = [];
+    const checkpoint: SyncDeps['checkpoint'] = (state) => {
+      saved.push(structuredClone(state));
+    };
+    const progress = vi.fn();
+    try {
+      const client = { ...runner.client, listChanges: (since: number) => runner.client.listChanges(since, 1) };
+      expect(await runner.sync({ client, checkpoint, progress })).toMatchObject({
+        outcome: 'pending',
+        downloaded: 1,
+        uploaded: 0,
+      });
+      expect(saved.at(-1)?.pending?.[live]?.version).toBe(1);
+      expect(saved.at(-1)?.cursor).toBe(2);
+      expect(read(b, next)).toBe(read(a, next));
+      expect(push).not.toHaveBeenCalled();
+      expect(get.mock.calls).toEqual([[next]]);
+    } finally {
+      lease.release();
+    }
+    get.mockClear();
+    const report = await makeRunner(b, MACHINE_B).sync({
+      state: saved.at(-1),
+      client: runner.client,
+      checkpoint,
+      progress,
+    });
+    expect(report).toMatchObject({ outcome: 'ok', downloaded: 1, uploaded: 1, sessionsChanged: true });
+    expect(get.mock.calls).toEqual([[live]]);
+    expect(progress.mock.calls.at(-1)?.[0]).toEqual({ direction: 'push', count: 1 });
+  });
+
+  it('分页预算耗尽与损坏的游标都阻断上传', async () => {
+    const home = makeHome('pages');
+    put(home, 'config.json', '{}');
+    const runner = makeRunner(home, MACHINE_A);
+    const push = vi.spyOn(runner.client, 'pushDocument');
+    const entry = {
+      key: 'retired/config',
+      cursor: 0,
+      kind: 'config' as const,
+      hash: '',
+      updatedAt: '',
+      machineId: '',
+      version: 1,
+      deleted: true,
+    };
+    const full = await runner.sync({
+      client: {
+        ...runner.client,
+        listChanges: async (since) => ({
+          entries: [{ ...entry, cursor: since + 1 }],
+          nextCursor: since + 1,
+          hasMore: true,
+        }),
+      },
+    });
+    expect(full.outcome).toBe('pending');
+    expect(runner.state.cursor).toBe(100);
+    for (const page of [
+      { entries: [], nextCursor: 100, hasMore: true },
+      { entries: [], nextCursor: 102, hasMore: false },
+      { entries: [{ ...entry, cursor: 102 }], nextCursor: 102, hasMore: false },
+    ]) {
+      expect((await runner.sync({ client: { ...runner.client, listChanges: async () => page } })).outcome).toBe(
+        'error',
+      );
+      expect(runner.state.cursor).toBe(100);
+    }
+    expect(push).not.toHaveBeenCalled();
+  });
+
+  it('下载中本机文件变动时保留现场，下轮重核再允许上传', async () => {
+    const a = makeHome('moving-a'),
+      b = makeHome('moving-b');
+    put(a, 'config.json', '{"cloud":true}');
+    put(b, 'config.json', '{}');
+    put(b, 'model-rules.json', '{}');
+    await makeRunner(a, MACHINE_A).sync();
+    const runner = makeRunner(b, MACHINE_B);
+    const report = await runner.sync({
+      client: {
+        ...runner.client,
+        async getDocument(key) {
+          const doc = await runner.client.getDocument(key);
+          put(b, key, '{"savedDuringFetch":true}');
+          return doc;
+        },
+      },
+    });
+    expect(report).toMatchObject({ outcome: 'pending', uploaded: 0, downloaded: 0 });
+    expect(read(b, 'config.json')).toBe('{"savedDuringFetch":true}');
+    expect(runner.state.pending?.['config.json']).toBeDefined();
+    expect((await runner.sync()).outcome).toBe('ok');
+  });
+
+  it('上传 CAS 冲突只持久排队，下一轮先拉，首次碰撞的落败会话可恢复', async () => {
+    const a = makeHome('cas-a'),
+      b = makeHome('cas-b');
+    const key = 'sessions/a.json';
+    put(b, key, '{"history":"local"}', 10_000);
+    put(b, 'sessions/b.json', '{}');
+    put(a, key, '{"history":"cloud"}', 20_000);
+    const runner = makeRunner(b, MACHINE_B),
+      rival = makeRunner(a, MACHINE_A);
+    const get = vi.spyOn(runner.client, 'getDocument');
+    const saved = vi.fn();
+    const report = await runner.sync({
+      checkpoint: saved,
+      client: {
+        ...runner.client,
+        async pushDocument(input) {
+          expect(input.key).toBe(key);
+          await rival.sync();
+          return runner.client.pushDocument(input);
+        },
+      },
+    });
+    expect(report).toMatchObject({ outcome: 'pending', uploaded: 0, downloaded: 0 });
+    expect(get).not.toHaveBeenCalled();
+    expect(saved.mock.lastCall?.[0].pending[key].version).toBe(1);
+    expect(read(b, key)).toContain('local');
+    expect(await runner.sync()).toMatchObject({ outcome: 'ok', downloaded: 1, conflicts: 1, uploaded: 1 });
+    expect(readdirSync(join(b, 'sessions')).filter((name) => name.endsWith('.json'))).toEqual(['a.json', 'b.json']);
+    expect(findFiles(join(b, 'backups')).map((path) => readFileSync(path, 'utf8'))).toEqual(['{"history":"local"}']);
+    expect(read(b, key)).toContain('cloud');
+  });
+
+  it('回执丢失后按元数据确认上传和删除，不再 GET 或发新版本', async () => {
+    const home = makeHome('ack');
+    const key = 'sessions/ack.json';
+    put(home, key, '{}');
+    const runner = makeRunner(home, MACHINE_A);
+    const get = vi.spyOn(runner.client, 'getDocument');
+    expect(
+      (
+        await runner.sync({
+          client: {
+            ...runner.client,
+            async pushDocument(input) {
+              await runner.client.pushDocument(input);
+              throw new TypeError('reply lost');
+            },
+          },
+        })
+      ).outcome,
+    ).toBe('offline');
+    expect(await runner.sync()).toMatchObject({ outcome: 'ok', uploaded: 0, downloaded: 0 });
+    expect(runner.state.documents[key]?.version).toBe(1);
+    rmSync(join(home, key));
+    expect(
+      (
+        await runner.sync({
+          client: {
+            ...runner.client,
+            async deleteDocument(input) {
+              await runner.client.deleteDocument(input);
+              throw new TypeError('reply lost');
+            },
+          },
+        })
+      ).outcome,
+    ).toBe('offline');
+    expect(await runner.sync()).toMatchObject({ outcome: 'ok', deleted: 0 });
+    expect(runner.state.documents[key]).toMatchObject({ version: 2, deleted: true });
+    expect(get).not.toHaveBeenCalled();
+  });
+
+  it('下载异常保留可重放的待办，拒绝版本回退、坏正文及未确认的消失', async () => {
+    const a = makeHome('bad-a'),
+      b = makeHome('bad-b');
+    put(a, 'config.json', '{"v":1}');
+    put(b, 'storage.json', '{}');
+    await makeRunner(a, MACHINE_A).sync();
+    const runner = makeRunner(b, MACHINE_B);
+    for (const transform of [
+      (r: NonNullable<Awaited<ReturnType<typeof runner.client.getDocument>>>) => ({ ...r, version: 0 }),
+      (r: NonNullable<Awaited<ReturnType<typeof runner.client.getDocument>>>) => ({ ...r, content: 'bad' }),
+      () => null,
+    ]) {
+      expect(
+        await runner.sync({
+          client: { ...runner.client, getDocument: async (key) => transform((await runner.client.getDocument(key))!) },
+        }),
+      ).toMatchObject({ outcome: 'error', uploaded: 0, downloaded: 0 });
+      expect(runner.state.pending?.['config.json']?.version).toBe(1);
+    }
+    const saved = structuredClone(runner.state);
+    expect(await makeRunner(b, MACHINE_B).sync({ state: saved })).toMatchObject({
+      outcome: 'ok',
+      uploaded: 1,
+      downloaded: 1,
+    });
+  });
+
+  it('同一会话只差创建机器时保留已有可信字段，后续空轮不产生新版本', async () => {
+    const a = makeHome('origin-a'),
+      b = makeHome('origin-b');
+    const legacy = 'sessions/legacy.json',
+      marked = 'sessions/marked.json';
+    const bare = '{"history":"same"}',
+      tagged = JSON.stringify({ history: 'same', originMachineId: MACHINE_A });
+    put(a, legacy, bare);
+    put(b, legacy, tagged);
+    put(a, marked, tagged);
+    put(b, marked, bare);
+    const runnerA = makeRunner(a, MACHINE_A),
+      runnerB = makeRunner(b, MACHINE_B);
+    await runnerA.sync();
+    expect(await runnerB.sync()).toMatchObject({ outcome: 'ok', uploaded: 0, conflicts: 0 });
+    expect(read(b, legacy)).toBe(tagged);
+    expect(read(b, marked)).toBe(tagged);
+    expect(read(a, legacy)).toBe(bare);
+    expect((await runnerB.sync()).uploaded).toBe(0);
+    put(a, legacy, tagged);
+    expect((await runnerA.sync()).uploaded).toBe(0);
+    put(b, marked, bare);
+    expect(await runnerB.sync()).toMatchObject({ downloaded: 1, uploaded: 0 });
+    expect(read(b, marked)).toBe(tagged);
+    expect((await runnerB.client.listChanges(0)).entries).toHaveLength(2);
+    expect((await runnerB.client.getDocument(legacy))?.content).toBe(Buffer.from(bare).toString('base64'));
+  });
+
+  it('云端旧格式继续更新时保留本机已知的创建机器；后续真实编辑才带来源创建新版', async () => {
+    const a = makeHome('retained-a'),
+      b = makeHome('retained-b');
+    const key = 'sessions/history.json';
+    put(a, key, '{"step":1}');
+    put(b, key, JSON.stringify({ step: 1, originMachineId: MACHINE_A }));
+    const runnerA = makeRunner(a, MACHINE_A),
+      runnerB = makeRunner(b, MACHINE_B);
+    await runnerA.sync();
+    await runnerB.sync();
+    put(a, key, '{"step":2}');
+    await runnerA.sync();
+    expect(await runnerB.sync()).toMatchObject({ outcome: 'ok', uploaded: 0, conflicts: 0, downloaded: 1 });
+    expect(JSON.parse(read(b, key))).toEqual({ step: 2, originMachineId: MACHINE_A });
+    expect((await runnerB.sync()).uploaded).toBe(0);
+    put(b, key, '{"step":3}');
+    expect(await runnerB.sync()).toMatchObject({ outcome: 'ok', uploaded: 1 });
+    const cloud = await runnerB.client.getDocument(key);
+    expect(JSON.parse(Buffer.from(cloud!.content!, 'base64').toString())).toEqual({
+      step: 3,
+      originMachineId: MACHINE_A,
+    });
+    expect(cloud?.version).toBe(3);
+  });
+
+  it('冲突的显式来源不会改写历史或接管归属；下轮复用已核对的冲突', async () => {
+    const a = makeHome('dispute-a'),
+      b = makeHome('dispute-b');
+    const key = 'sessions/review.json';
+    const one = JSON.stringify({ originMachineId: MACHINE_A, history: 'a' });
+    const two = JSON.stringify({ originMachineId: MACHINE_B, history: 'b' });
+    put(a, key, one);
+    put(b, key, two);
+    await makeRunner(a, MACHINE_A).sync();
+    const runner = makeRunner(b, MACHINE_B);
+    const get = vi.spyOn(runner.client, 'getDocument');
+    expect(await runner.sync()).toMatchObject({ outcome: 'pending', uploaded: 0, downloaded: 0, conflicts: 1 });
+    expect(read(b, key)).toBe(two);
+    expect(findFiles(join(b, 'backups')).map((path) => readFileSync(path, 'utf8'))).toEqual([one]);
+    get.mockClear();
+    expect((await runner.sync()).outcome).toBe('pending');
+    expect(get).not.toHaveBeenCalled();
+    put(b, key, one);
+    expect((await runner.sync()).outcome).toBe('ok');
+  });
+
+  it('文档内的会话 ID 与 key 不一致时保留本机和检查点', async () => {
+    const home = makeHome('wrong-id');
+    const key = 'sessions/right.json';
+    put(home, key, '{"id":"right"}');
+    const runner = makeRunner(home, MACHINE_B),
+      wrong = Buffer.from('{"id":"wrong"}');
+    await runner.client.pushDocument({
+      key,
+      kind: 'session',
+      machineId: MACHINE_A,
+      baseVersion: 0,
+      updatedAt: new Date().toISOString(),
+      hash: sha256Hex(wrong),
+      size: wrong.length,
+      content: wrong.toString('base64'),
+    });
+    expect(await runner.sync()).toMatchObject({ outcome: 'error', uploaded: 0, downloaded: 0 });
+    expect(read(home, key)).toBe('{"id":"right"}');
+    expect(runner.state.pending?.[key]?.version).toBe(1);
+  });
+
+  it('同 key 的日志版本页内和跨页回退均停止；恢复基线可从 cursor 0 重放老版本', async () => {
+    const home = makeHome('version-check');
+    const key = 'sessions/order.json';
+    put(home, key, '{}');
+    for (const split of [true, false]) {
+      const runner = makeRunner(home, MACHINE_A);
+      const first = {
+        key,
+        kind: 'session' as const,
+        machineId: MACHINE_B,
+        updatedAt: '2026-01-01',
+        hash: sha256Hex(Buffer.from('{}')),
+        deleted: false,
+        cursor: 1,
+        version: 2,
+      };
+      const bad = { ...first, version: 1, cursor: 2 };
+      const client = {
+        ...runner.client,
+        listChanges: async (since: number) =>
+          split && !since
+            ? { entries: [first], nextCursor: 1, hasMore: true }
+            : { entries: split ? [bad] : [first, bad], nextCursor: 2, hasMore: false },
+      };
+      expect(await runner.sync({ client })).toMatchObject({ outcome: 'error', uploaded: 0 });
+      expect(runner.state.cursor).toBe(split ? 1 : 0);
+      const saved = structuredClone(runner.state);
+      if (split)
+        expect(await makeRunner(home, MACHINE_A).sync({ state: saved, client })).toMatchObject({
+          outcome: 'error',
+          uploaded: 0,
+        });
+      const restored = makeRunner(home, MACHINE_A);
+      restored.state.documents[key] = { hash: first.hash, version: 2, updatedAt: first.updatedAt, size: 2, mtimeMs: 0 };
+      const get = vi.spyOn(restored.client, 'getDocument');
+      expect(
+        await restored.sync({
+          client: {
+            ...restored.client,
+            listChanges: async () => ({
+              entries: [
+                { ...first, version: 1 },
+                { ...first, cursor: 2 },
+              ],
+              nextCursor: 2,
+              hasMore: false,
+            }),
+          },
+        }),
+      ).toMatchObject({ outcome: 'ok', uploaded: 0 });
+      expect(get).not.toHaveBeenCalled();
+    }
+  });
+
+  it('每份 PUT 与 DELETE 回执在下个请求前单独落盘', async () => {
+    const home = makeHome('receipts');
+    const runner = makeRunner(home, MACHINE_A);
+    const keys = ['config.json', 'storage.json'];
+    for (const key of keys) put(home, key, '{}');
+    const persisted = new Map<string, number>();
+    const calls: string[] = [];
+    const checkpoint: SyncDeps['checkpoint'] = (state) => {
+      for (const [key, base] of Object.entries(state.documents)) persisted.set(key, base.version);
+    };
+    const client = {
+      ...runner.client,
+      async pushDocument(input: Parameters<typeof runner.client.pushDocument>[0]) {
+        if (calls.length) expect(persisted.get(calls.at(-1)!)).toBe(1);
+        calls.push(input.key);
+        return runner.client.pushDocument(input);
+      },
+      async deleteDocument(input: Parameters<typeof runner.client.deleteDocument>[0]) {
+        if (calls.length) expect(persisted.get(calls.at(-1)!)).toBe(2);
+        calls.push(input.key);
+        return runner.client.deleteDocument(input);
+      },
+    };
+    expect((await runner.sync({ client, checkpoint })).uploaded).toBe(2);
+    calls.length = 0;
+    for (const key of keys) rmSync(join(home, key));
+    expect((await runner.sync({ client, checkpoint })).deleted).toBe(2);
+  });
+
+  it('旧恢复基线从日志获得显示来源；不会把上传机器写进会话正文', async () => {
+    const a = makeHome('restore-a'),
+      b = makeHome('restore-b');
+    const key = 'sessions/old.json';
+    put(a, key, '{}');
+    put(b, key, '{}');
+    const runnerA = makeRunner(a, MACHINE_A);
+    await runnerA.sync();
+    const runner = makeRunner(b, MACHINE_B);
+    runner.state.documents[key] = {
+      hash: sha256Hex(Buffer.from('{}')),
+      version: 1,
+      size: 2,
+      updatedAt: '2026-01-01',
+      mtimeMs: 1,
+    };
+    const get = vi.spyOn(runner.client, 'getDocument');
+    const checkpoint = vi.fn();
+    expect(await runner.sync({ checkpoint })).toMatchObject({ uploaded: 0, downloaded: 0 });
+    expect(get).not.toHaveBeenCalled();
+    expect(runner.state.documents[key].sourceMachineId).toBe(MACHINE_A);
+    expect(checkpoint.mock.calls.some(([, batch]) => batch.sources?.[0]?.sourceMachineId === MACHINE_A)).toBe(true);
+    expect(read(b, key)).toBe('{}');
+  });
+
+  it('墓碑保留本机插件开关，切换本机开关不会复活共享记录', async () => {
+    const a = makeHome('plugins-a'),
+      b = makeHome('plugins-b');
+    const key = 'plugins-state.json';
+    put(a, key, '{"disabled":["todo"]}');
+    const runnerA = makeRunner(a, MACHINE_A),
+      runnerB = makeRunner(b, MACHINE_B);
+    await runnerA.sync();
+    await runnerB.sync();
+    put(b, key, '{"disabled":["todo","cloud-sync"]}');
+    rmSync(join(a, key));
+    await runnerA.sync();
+    expect(await runnerB.sync()).toMatchObject({ uploaded: 0, deleted: 1 });
+    expect(JSON.parse(read(b, key)).disabled).toEqual(['cloud-sync']);
+    put(b, key, '{"disabled":["remote-workspace"]}');
+    expect((await runnerB.sync()).uploaded).toBe(0);
+    expect((await runnerB.client.getDocument(key))?.deleted).toBe(true);
+    put(b, key, '{"disabled":["remote-workspace","web-search"]}');
+    expect((await runnerB.sync()).uploaded).toBe(1);
+    expect((await runnerB.client.getDocument(key))?.version).toBe(3);
+  });
+
+  it('目录被换成符号链接后不会推删除，也不会把远端墓碑写到链接目标', async () => {
+    const a = makeHome('sym-a'),
+      b = makeHome('sym-b'),
+      outside = makeHome('sym-out');
+    const key = 'sessions/safe.json';
+    put(a, key, '{}');
+    put(outside, 'safe.json', 'outside');
+    const runnerA = makeRunner(a, MACHINE_A),
+      runnerB = makeRunner(b, MACHINE_B);
+    await runnerA.sync();
+    await runnerB.sync();
+    rmSync(join(b, 'sessions'), { recursive: true });
+    symlinkSync(outside, join(b, 'sessions'));
+    expect(await runnerB.sync()).toMatchObject({ uploaded: 0, deleted: 0 });
+    expect((await runnerB.client.getDocument(key))?.deleted).toBeFalsy();
+    rmSync(join(a, key));
+    await runnerA.sync();
+    expect(await runnerB.sync()).toMatchObject({ outcome: 'pending', uploaded: 0, deleted: 0 });
+    expect(read(outside, 'safe.json')).toBe('outside');
+  });
+
+  it('监听覆盖的空轮不枚举或读取文件，原地编辑只检查被改的 key', async () => {
+    const home = makeHome('track');
+    const key = 'sessions/live.json';
+    put(home, key, '{"v":1}');
+    put(home, 'images/b.png', 'bytes');
+    const runner = makeRunner(home, MACHINE_A);
+    const tracker = createDocumentTracker(home);
+    const scan = vi.spyOn(documents, 'documentKeys'),
+      inspect = vi.spyOn(documents, 'inspectDocument');
+    try {
+      await runner.sync({ tracker });
+      await runner.sync({ tracker });
+      scan.mockClear();
+      inspect.mockClear();
+      expect(await runner.sync({ tracker })).toMatchObject({ outcome: 'ok', downloaded: 0, uploaded: 0 });
+      expect(scan).not.toHaveBeenCalled();
+      expect(inspect).not.toHaveBeenCalled();
+      put(home, key, '{"v":2}');
+      await vi.waitFor(async () => expect((await runner.sync({ tracker })).uploaded).toBe(1));
+      expect(new Set(inspect.mock.calls.map(([, k]) => k))).toEqual(new Set([key]));
+    } finally {
+      scan.mockRestore();
+      inspect.mockRestore();
+      tracker.close();
+    }
+  });
+});
+
+it('会话 rename 后进程退出，重放时按哈希确认来源且不再下载', async () => {
+  const a = makeHome('rename-a'),
+    b = makeHome('rename-b');
+  const key = 'sessions/restart.json';
+  put(a, key, '{"id":"restart"}');
+  await makeRunner(a, MACHINE_A).sync();
+  const runner = makeRunner(b, MACHINE_B);
+  let beforeRename: SyncState | undefined;
+  await runner.sync({
+    checkpoint: (state) => {
+      if (state.pending?.[key]?.receivedFrom) beforeRename = structuredClone(state);
+    },
+  });
+  expect(beforeRename?.pending?.[key]?.receivedFrom).toBe(MACHINE_A);
+  const get = vi.spyOn(runner.client, 'getDocument');
+  expect(await runner.sync({ state: beforeRename })).toMatchObject({
+    outcome: 'ok',
+    uploaded: 0,
+    downloaded: 0,
+    sessionsChanged: true,
+  });
+  expect(get).not.toHaveBeenCalled();
+  expect(runner.state.documents[key]?.sourceMachineId).toBe(MACHINE_A);
+});
+
+it('本机删除遇到对端修改，保存删除意图；历史墓碑跨页后已重建时仅合并当前版本', async () => {
+  const a = makeHome('recreate-a'),
+    b = makeHome('recreate-b');
+  const key = 'sessions/reborn.json';
+  const runnerA = makeRunner(a, MACHINE_A),
+    runnerB = makeRunner(b, MACHINE_B);
+  put(a, key, '{"value":"first"}');
+  await runnerA.sync();
+  await runnerB.sync();
+  rmSync(join(b, key));
+  rmSync(join(a, key));
+  await runnerA.sync();
+  put(a, key, '{"value":"latest"}');
+  await runnerA.sync();
+  const get = vi.spyOn(runnerB.client, 'getDocument');
+  expect(
+    await runnerB.sync({ client: { ...runnerB.client, listChanges: (since) => runnerB.client.listChanges(since, 1) } }),
+  ).toMatchObject({ outcome: 'ok', conflicts: 1, downloaded: 1, uploaded: 0, deleted: 0 });
+  expect(get.mock.calls).toEqual([[key]]);
+  expect(runnerB.state.documents[key]?.version).toBe(3);
+  expect(read(b, key)).toBe(read(a, key));
+  expect(findFiles(join(b, 'backups')).some((path) => path.endsWith('v3.deleted'))).toBe(true);
+});
+
+it('删除 CAS 无当前记录时持久复核，服务端缺记录不能触发强制重建或第二次删除', async () => {
+  const home = makeHome('unconfirmed');
+  const key = 'config.json';
+  put(home, key, '{}');
+  const runner = makeRunner(home, MACHINE_A);
+  await runner.sync();
+  rmSync(join(home, key));
+  const deleted = vi.fn(async () => ({ ok: false, conflict: true, current: null }) as const);
+  const client = { ...runner.client, deleteDocument: deleted, getDocument: vi.fn(async () => null) };
+  expect(await runner.sync({ client })).toMatchObject({ outcome: 'pending', deleted: 0 });
+  expect(runner.state.pending?.[key]?.checkMissing).toBe(true);
+  expect(await runner.sync({ client })).toMatchObject({ outcome: 'error', uploaded: 0, deleted: 0 });
+  expect(deleted).toHaveBeenCalledTimes(1);
+  expect(client.getDocument).toHaveBeenCalledTimes(1);
+});
+
+it('超限的远端版本保留待办，后续轮不重复取正文，提高上限后续拉', async () => {
+  const a = makeHome('limit-a'),
+    b = makeHome('limit-b');
+  const key = 'images/large.png';
+  put(a, key, 'x'.repeat(128));
+  put(a, 'sessions/small.json', '{}');
+  put(b, 'config.json', '{}');
+  await makeRunner(a, MACHINE_A).sync();
+  const runner = makeRunner(b, MACHINE_B);
+  const get = vi.spyOn(runner.client, 'getDocument');
+  expect(await runner.sync({ maxDocumentBytes: 64 })).toMatchObject({ outcome: 'pending', uploaded: 0, downloaded: 1 });
+  expect(runner.state.pending?.[key]?.requiredBytes).toBe(128);
+  get.mockClear();
+  expect((await runner.sync({ maxDocumentBytes: 64 })).outcome).toBe('pending');
+  expect(get).not.toHaveBeenCalled();
+  expect(await runner.sync()).toMatchObject({ outcome: 'ok', uploaded: 1, downloaded: 1 });
+});
+
+it('等正文时另一个进程取得会话租约，不会覆盖它刚打开的文件', async () => {
+  const a = makeHome('start-a'),
+    b = makeHome('start-b');
+  const key = 'sessions/start.json';
+  put(a, key, '{"remote":true}');
+  put(b, key, '{"local":true}', 1_000);
+  await makeRunner(a, MACHINE_A).sync();
+  const runner = makeRunner(b, MACHINE_B);
+  let lease: ReturnType<typeof acquireSessionTurnLease> = null;
+  try {
+    const report = await runner.sync({
+      client: {
+        ...runner.client,
+        async getDocument(k) {
+          const value = await runner.client.getDocument(k);
+          lease = acquireSessionTurnLease('start', join(b, 'sessions'));
+          return value;
+        },
+      },
+    });
+    expect(report).toMatchObject({ outcome: 'pending', uploaded: 0, downloaded: 0 });
+    expect(read(b, key)).toBe('{"local":true}');
+  } finally {
+    (lease as ReturnType<typeof acquireSessionTurnLease>)?.release();
+  }
+  expect((await runner.sync()).downloaded).toBe(1);
 });
 
 function findFiles(root: string, out: string[] = []): string[] {

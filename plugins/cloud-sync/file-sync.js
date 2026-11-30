@@ -1,9 +1,9 @@
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { acquireProcessLock } from '@packages/mica-common/processLock.js';
 import { ensureMachineIdentity, resolveMicaHome } from '@packages/mica-config/index.js';
-import { createSyncClient, emptyReport, emptyState, syncOnce } from '@packages/mica-sync/index.js';
+import { createDocumentTracker, createSyncClient, emptyReport, emptyState, syncOnce } from '@packages/mica-sync/index.js';
+import { openSyncCheckpoints, readSyncState } from './sync-checkpoints.js';
 
 export function createFileSync(ctx, account) {
   const home = resolveMicaHome();
@@ -12,14 +12,21 @@ export function createFileSync(ctx, account) {
   let running = null;
   let transfer = null;
   let lastReport = null;
+  let displayAccount;
+  let machineId;
+  let trackingAccount;
+  let tracker;
+  let registration;
 
-  function readState() {
-    if (!existsSync(stateFile)) return null;
-    const saved = JSON.parse(readFileSync(stateFile, 'utf8'));
-    if (saved?.version !== 1 || !saved.documents || typeof saved.documents !== 'object') {
-      throw new Error('本机同步进度文件无效');
+  function publishSources(state) {
+    if (!ctx.sessionList) return;
+    const rows = [];
+    for (const [key, doc] of Object.entries(state?.documents ?? {})) {
+      if (doc.sourceMachineId && !doc.deleted && key.startsWith('sessions/') && key.endsWith('.json')) {
+        rows.push({ sessionId: key.slice('sessions/'.length, -5), sourceMachineId: doc.sourceMachineId });
+      }
     }
-    return saved;
+    ctx.sessionList.sources(rows);
   }
 
   function enabled() {
@@ -27,16 +34,30 @@ export function createFileSync(ctx, account) {
   }
 
   function cancelIfChanged() {
-    if (!transfer) return;
+    if (!transfer && !tracker && !ctx.sessionList) return;
+    let current = null;
     try {
-      if (enabled() && account() === transfer.account) return;
-    } catch {
-      // Invalidated settings revoke an already running transfer too.
+      current = account();
+    } catch { /* Invalid settings revoke an in-flight request. */ }
+    const active = enabled();
+    if (transfer && (!active || current !== transfer.account)) transfer.controller.abort();
+    if (tracker && (!active || current !== trackingAccount)) {
+      tracker.close();
+      tracker = trackingAccount = undefined;
     }
-    transfer.controller.abort();
+    if (!active || registration?.account !== current) registration = undefined;
+    if (ctx.sessionList && displayAccount !== current) {
+      displayAccount = current;
+      let saved;
+      if (current) {
+        try { saved = readSyncState(stateFile); } catch { /* The sync task reports invalid checkpoints. */ }
+      }
+      machineId ??= ensureMachineIdentity().id;
+      publishSources(saved?.machineId === machineId && saved?.accountId === current?.keys.accountId && saved?.serverUrl === current?.serverUrl ? saved : null);
+    }
   }
 
-  async function performSync() {
+  async function performSync(manual) {
     const current = enabled() && account();
     if (!current) return emptyReport('idle');
     const { serverUrl, keys } = current;
@@ -58,38 +79,61 @@ export function createFileSync(ctx, account) {
           return fetch(url, init);
         },
       });
-      await client.verifyPassword('combined');
+      machineId ??= ensureMachineIdentity().id;
+      const machineName = hostname().replace(/\.local$/, '') || machineId;
+      const register = manual || registration?.account !== current || registration.name !== machineName || Date.now() >= registration.expires;
+      if (register) await client.verifyPassword('combined');
       checkActive();
-      const id = ensureMachineIdentity().id;
-      const saved = readState();
-      const state = saved?.serverUrl === serverUrl && saved.accountId === keys.accountId && saved.machineId === id
-        ? saved : emptyState({ machineId: id, serverUrl, spaceId: 'default' });
+      const identity = { machineId, serverUrl, accountId: keys.accountId };
+      const checkpoints = openSyncCheckpoints(stateFile, identity, emptyState({ machineId, serverUrl, spaceId: 'default' }));
+      if (trackingAccount !== current) {
+        tracker?.close();
+        tracker = createDocumentTracker(home);
+        trackingAccount = current;
+      }
       const result = await syncOnce({
-        home, state, client, encryptionKey: keys.encryptionKey,
-        machineId: id, machineName: hostname().replace(/\.local$/, '') || id, checkActive,
+        home, state: checkpoints.state, machineId, machineName, tracker, checkActive,
+        client: { ...client, async handshake(machine) {
+          if (!register) return;
+          await client.handshake(machine);
+          // Every v2 request authenticates. A periodic registration refreshes the
+          // device heartbeat without writing machines.json on every idle poll.
+          registration = { account: current, name: machineName, expires: Date.now() + 10 * 60_000 };
+        } },
+        progress: (progress) => ctx.sessionList?.progress(progress),
+        checkpoint: (next, batch) => {
+          checkActive();
+          checkpoints.save(next);
+          if (batch?.sessionListChanged) ctx.sessionList?.changed();
+          if (batch?.sources) ctx.sessionList?.sources(batch.sources);
+        },
       });
       checkActive();
-      const temp = `${stateFile}.${process.pid}.tmp`;
-      writeFileSync(temp, `${JSON.stringify({ ...result.state, accountId: keys.accountId })}\n`, { mode: 0o600 });
-      renameSync(temp, stateFile);
+      if (result.report.outcome === 'error' || result.report.outcome === 'offline') registration = undefined;
+      checkpoints.save(result.state);
+      if (result.report.sessionsChanged) ctx.sessionList?.changed();
       return result.report;
     } catch (error) {
+      registration = undefined;
       if (signal.aborted) return emptyReport('idle');
       throw error;
     } finally {
       transfer = null;
       release();
+      ctx.sessionList?.progress(null);
     }
   }
 
-  function sync() {
+  function sync(manual = false) {
     stop.signal.throwIfAborted();
-    running ??= performSync().catch((error) => ({ ...emptyReport('error'), message: error.message }))
+    running ??= performSync(manual).catch((error) => ({ ...emptyReport('error'), message: error.message }))
       .then((report) => {
         lastReport = report;
         if (stop.signal.aborted) return report;
         if (report.outcome === 'error' || report.outcome === 'offline') {
           ctx.health.report({ issueKey: 'sync', level: 'error', message: report.message || '同步失败', hint: '请在插件设置中核对服务器地址与密码。' });
+        } else if (report.outcome === 'pending' && report.message) {
+          ctx.health.report({ issueKey: 'sync', level: 'warn', message: report.message, hint: '同步进度已保留。发生冲突的版本可在本机 backups/cloud-sync-conflicts/ 中核对。' });
         } else if (report.outcome === 'ok' && ctx.health.read('sync')) ctx.health.clear('sync');
         return report;
       }).finally(() => { running = null; });
@@ -101,7 +145,7 @@ export function createFileSync(ctx, account) {
     every: () => (enabled() && ctx.settings.get().password ? 60_000 : 2_000),
     run: async () => {
       const report = await sync();
-      return { outcome: stop.signal.aborted ? 'cancelled' : report.outcome === 'ok' ? 'success' : report.outcome === 'idle' ? 'skipped' : 'failure', code: 'sync.ticked' };
+      return { outcome: stop.signal.aborted ? 'cancelled' : report.outcome === 'ok' ? 'success' : ['idle', 'pending'].includes(report.outcome) ? 'skipped' : 'failure', code: 'sync.ticked' };
     },
   });
 
@@ -109,9 +153,9 @@ export function createFileSync(ctx, account) {
     cancelIfChanged,
     async request(action) {
       stop.signal.throwIfAborted();
-      if (action === 'syncNow') return { report: await sync() };
+      if (action === 'syncNow') return { report: await sync(true) };
       if (action === 'status') {
-        const state = readState();
+        const state = readSyncState(stateFile);
         return { machine: { id: state?.machineId || '' }, cursor: state?.cursor ?? 0, lastSyncAt: state?.lastSyncAt ?? null, lastReport };
       }
       if (action === 'testConnection') {
@@ -126,6 +170,7 @@ export function createFileSync(ctx, account) {
       stop.abort();
       task.dispose();
       await running;
+      tracker?.close();
     },
   };
 }

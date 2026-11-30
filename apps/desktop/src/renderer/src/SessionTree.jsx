@@ -21,6 +21,9 @@ import {
 import { activeTimeLabel, relativeTimeShort } from './relative-time'
 import Collapse from './Collapse'
 import { collectGroupStates, liveSessionRowState, mergeRowStates } from './session-state'
+import { sessionSourceAppearance } from './session-source'
+import { SessionSyncStatus } from './SessionSyncStatus'
+import '../assets/session-tree.css'
 import {
   byUpdatedDesc,
   groupRowDrop,
@@ -1310,6 +1313,7 @@ export function SessionTree({
     // 时间，再挤一个目录名就把标题截得只剩两三个字。
     const cwdLabel = !filtered && section === 'recent' ? baseName(session.cwd) : ''
     const flashing = reveal?.key === `s:${session.id}`
+    const source = sessionSourceAppearance(session.remoteSource)
     const longPress = longPressHandlers((event) =>
       openMenu(event, { session, items: menuItemsFor(session) })
     )
@@ -1324,12 +1328,9 @@ export function SessionTree({
                 ? 'bg-active text-fg-max'
                 : 'text-nav-fg'
           } ${draggingThis ? 'opacity-40' : ''} ${flashing ? 'session-row-flash' : ''}`}
-          style={{ paddingLeft: rowIndent(indent) + childDepth * NEST_STEP }}
-          title={
-            session.cwd
-              ? `${session.title || session.id} — ${session.cwd}`
-              : session.title || session.id
-          }
+          data-session-source={source ? session.remoteSource.kind : undefined}
+          style={{ paddingLeft: rowIndent(indent) + childDepth * NEST_STEP, ...source?.style }}
+          title={[session.title || session.id, session.cwd, source?.label].filter(Boolean).join(' — ')}
           // 子会话跟着父会话走：整行不能拖，拖走就会把父子关系拆散、树跟着乱。
           // 要把子会话挪出去走右键菜单的「移出父会话」，那是一次明确的动作。
           draggable={!editingThis && !filtered && !session.parentSessionId}
@@ -1516,6 +1517,7 @@ export function SessionTree({
    */
   const renderSearchRow = (item, index) => {
     const session = item.session
+    const source = sessionSourceAppearance(session?.remoteSource)
     const editingThis =
       editing?.kind === (session ? 'session' : 'draft') &&
       editing.id === (session?.id || item.draft.id)
@@ -1540,11 +1542,13 @@ export function SessionTree({
                 ? 'bg-overlay text-fg-max'
                 : 'text-nav-fg'
           }`}
-          style={{ paddingLeft: rowIndent(0) }}
+          data-session-source={source ? session.remoteSource.kind : undefined}
+          style={{ paddingLeft: rowIndent(0), ...source?.style }}
           title={[
             item.title,
             snippet?.text,
-            item.cwd
+            item.cwd,
+            source?.label
           ]
             .filter(Boolean)
             .join('\n')}
@@ -2178,6 +2182,7 @@ export function SessionTree({
           </div>
         )}
       </div>
+      <SessionSyncStatus />
       {menuNode && (
         <ContextMenu menu={menuNode} onClose={() => setMenu(null)} onAction={runAction} />
       )}

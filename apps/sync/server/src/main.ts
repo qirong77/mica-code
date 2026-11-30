@@ -15,6 +15,9 @@ const storeConfig = readStoreConfig(process.env);
 const service = parseSyncService(process.env.MICA_SYNC_SERVICE);
 const port = Number(process.env.MICA_SYNC_PORT ?? (service === 'workspace' ? 8789 : 8788));
 const host = process.env.MICA_SYNC_HOST ?? '127.0.0.1';
+if (!['localhost', '127.0.0.1', '::1'].includes(host)) {
+  throw new Error('MICA_SYNC_HOST must be loopback. Configure an HTTPS reverse proxy for external access.');
+}
 const dataDirectory = resolve(process.env.MICA_SYNC_DATA ?? join(homedir(), '.mica-sync'));
 
 if (service !== 'workspace') mkdirSync(dataDirectory, { recursive: true, mode: 0o700 });
@@ -29,7 +32,9 @@ const { server } = createSyncServer({
 
 server.listen(port, host, () => {
   const address = server.address();
-  console.log(`mica-cloud-server (${service}) listening on http://${host}:${typeof address === 'object' && address ? address.port : port}`);
+  console.log(
+    `mica-cloud-server (${service}) listening on http://${host}:${typeof address === 'object' && address ? address.port : port}`,
+  );
 });
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {

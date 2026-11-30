@@ -3,7 +3,7 @@ import type { Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { deriveSpaceKeys } from '@packages/mica-sync/crypto.js';
+import { deriveSpaceKeys, sha256Hex } from '@packages/mica-sync/crypto.js';
 import { createSyncServer, parseSyncService, type SyncService } from './server.js';
 
 const allowed = deriveSpaceKeys('service-mode-test', 'default');
@@ -33,8 +33,14 @@ async function listen(service: SyncService) {
   return (path: string, method = 'GET', body?: unknown, token: string | null = allowed.token) =>
     fetch(`http://127.0.0.1:${addr.port}${path}`, {
       method,
-      headers: token === null ? {} : { 'x-mica-sync-token': token },
-      body: JSON.stringify(body),
+      headers:
+        token === null
+          ? {}
+          : {
+              'x-mica-sync-token': token,
+              ...(typeof body === 'string' ? { 'content-type': 'application/octet-stream' } : {}),
+            },
+      body: typeof body === 'string' ? body : JSON.stringify(body),
     });
 }
 
@@ -50,7 +56,7 @@ it('两个实例共用账号校验值，错密码和缺少令牌均无法使用�
     expect(await health.json()).toEqual({ ok: true, auth: 'password', service });
     for (const token of [wrong.token, null]) {
       expect((await call('/v1/status', 'GET', undefined, token)).status).toBe(401);
-      const path = service === 'sync' ? '/v1/handshake' : '/v1/remote/devices';
+      const path = service === 'sync' ? '/v2/handshake' : '/v1/remote/devices';
       expect((await call(path, 'POST', {}, token)).status).toBe(401);
     }
     expect(existsSync(join(root, service))).toBe(false);
@@ -69,26 +75,48 @@ it('sync 可以分片存取文件，workspace 只登记设备；交叉路由均�
   expect((await workspace('/v1/remote/devices', 'POST', device)).status).toBe(200);
   expect((await (await workspace('/v1/remote/devices')).json()).devices).toHaveLength(1);
   for (const [method, path] of [
-    ['POST', '/v1/remote/devices'], ['GET', '/v1/remote/devices'], ['POST', '/v1/remote/channels'],
-    ['DELETE', `/v1/remote/devices/${machineId}`], ['GET', '/v1/remote/channels/a/frames'],
-  ]) expect((await sync(path, method)).status).toBe(404);
+    ['POST', '/v1/remote/devices'],
+    ['GET', '/v1/remote/devices'],
+    ['POST', '/v1/remote/channels'],
+    ['DELETE', `/v1/remote/devices/${machineId}`],
+    ['GET', '/v1/remote/channels/a/frames'],
+  ])
+    expect((await sync(path, method)).status).toBe(404);
 
-  const upload = { key: 'config.json', kind: 'config', machineId, hash: 'hash', updatedAt: new Date().toISOString(),
-    baseVersion: 0, parts: 1, size: 3, iv: 'aXY=', tag: 'dGFn' };
-  const started = await sync('/v1/uploads', 'POST', upload);
+  const upload = {
+    key: 'config.json',
+    kind: 'config',
+    machineId,
+    hash: sha256Hex('abc'),
+    updatedAt: new Date().toISOString(),
+    baseVersion: 0,
+    parts: 1,
+    size: 3,
+    partBytes: 3,
+  };
+  const started = await sync('/v2/uploads', 'POST', upload);
   expect(started.status).toBe(200);
   const { uploadId } = await started.json();
-  const part = `/v1/uploads/${uploadId}/parts?index=0`;
-  const commit = `/v1/uploads/${uploadId}/commit`;
-  expect((await sync(part, 'PUT', { data: 'YWJj' })).status).toBe(200);
+  const part = `/v2/uploads/${uploadId}/parts?index=0`;
+  const commit = `/v2/uploads/${uploadId}/commit`;
+  expect((await sync(part, 'PUT', 'abc')).status).toBe(200);
   expect((await sync(commit, 'POST')).status).toBe(200);
-  const chunk = '/v1/documents/chunk?key=config.json';
+  const chunk = '/v2/documents/chunk?key=config.json';
   expect(await (await sync(chunk)).json()).toMatchObject({ data: 'YWJj' });
   for (const [method, path] of [
-    ['POST', '/v1/handshake'], ['GET', '/v1/changes'], ['GET', '/v1/documents?key=config.json'],
-    ['PUT', '/v1/documents'], ['DELETE', '/v1/documents'], ['GET', chunk], ['POST', '/v1/uploads'],
-    ['GET', part], ['PUT', part], ['POST', commit], ['POST', '/v1/status'],
-  ]) expect((await workspace(path, method)).status).toBe(404);
+    ['POST', '/v2/handshake'],
+    ['GET', '/v2/changes'],
+    ['GET', '/v2/documents?key=config.json'],
+    ['PUT', '/v2/documents'],
+    ['DELETE', '/v2/documents'],
+    ['GET', chunk],
+    ['POST', '/v2/uploads'],
+    ['GET', part],
+    ['PUT', part],
+    ['POST', commit],
+    ['POST', '/v1/status'],
+  ])
+    expect((await workspace(path, method)).status).toBe(404);
   expect(await (await workspace('/v1/status')).json()).toEqual({ ok: true });
   expect(existsSync(join(root, 'workspace'))).toBe(false);
 });

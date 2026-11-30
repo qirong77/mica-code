@@ -1,7 +1,10 @@
-export { deriveSpaceKeys, openDocument, sealDocument, sha256Hex } from './crypto.js';
+export { deriveSpaceKeys, sha256Hex } from './crypto.js';
+// Workspace frames and offline migration of v1 documents use the sealed envelope.
+export { openDocument, sealDocument } from './crypto.js';
 export type { SealedDocument, SyncSpaceKeys } from './crypto.js';
 export {
   classifyDocumentKey,
+  createDocumentTracker,
   documentExists,
   readDocument,
   removeDocument,
@@ -45,4 +48,11 @@ export type {
 export { syncOnce } from './engine.js';
 export type { SyncDeps, SyncOutcome } from './engine.js';
 export { emptyReport, emptyState } from './types.js';
-export type { SyncChange, SyncDocumentKind, SyncDocumentMeta, SyncDocumentRecord, SyncReport, SyncState } from './types.js';
+export type {
+  SyncChange,
+  SyncDocumentKind,
+  SyncDocumentMeta,
+  SyncDocumentRecord,
+  SyncReport,
+  SyncState,
+} from './types.js';

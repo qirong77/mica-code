@@ -64,6 +64,7 @@ function projectSession(raw, mode) {
     'title',
     'cwd',
     'parentSessionId',
+    'originMachineId',
     'awaitingInput',
     'createdAt',
     'updatedAt',

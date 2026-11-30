@@ -3,9 +3,8 @@ import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, 
 /**
  * 同步口令 → 密钥。
  *
- * 两台机器只要输入同一个口令和同一个空间名，就能得到同一把密钥——服务端从来
- * 不参与密钥协商，也就不可能替用户解密。scrypt 是唯一拖慢暴力破解的地方，所以
- * 参数按「一次几十毫秒」取，登录时多等一下、被拖库时多几十年。
+ * 同一口令和空间名派生相同的账号令牌和工作区加密密钥。
+ * 密文库的离线迁移也使用这把密钥。v2 文件请求使用令牌鉴权，由 HTTPS 保护传输。
  */
 const SCRYPT_OPTIONS = { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 } as const;
 const KEY_BYTES = 32;

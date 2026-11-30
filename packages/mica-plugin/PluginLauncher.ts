@@ -31,6 +31,13 @@ export type PluginLauncherContext = {
    */
   dataDirectory: string;
   settings: PluginLauncherSettings;
+  /** Report a transfer and refresh the host's session list after a batch lands. */
+  sessionList?: {
+    progress(snapshot: { direction: 'pull' | 'push'; count: number } | null): void;
+    changed(): void;
+    /** Replace this plugin's complete set of display hints. Replay it after host restart. */
+    sources(rows: ReadonlyArray<{ sessionId: string; sourceMachineId: string }>): void;
+  };
   /**
    * 常驻调度：启动器要在没有窗口的时候也一直跑（剪贴板监听这类），注册到这里。
    *

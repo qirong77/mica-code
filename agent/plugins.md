@@ -147,6 +147,8 @@ Electron 外壳 `main/plugin-launchers.js` 管理系统快捷键与独立浮窗�
 无窗口后台使用清单 `desktop.background: true`。带浮窗时 `desktop.launcher.background: true` 会在启用时立即初始化后端，常驻任务最小间隔 100ms、同任务不重叠，停用时中止；
 `shortcutSetting` 指向本插件设置键，修改后即时撤旧注册新，空值或冲突显式报错。
 停用时两端一起释放；宿主不认识搜索等业务逻辑。
+后台通过可选的 `ctx.sessionList` 回报同步。`progress({direction,count})` 接受 `pull`、`push` 与非负整数，空闲时传 `null`。一批会话文件落盘后调用 `changed()`。`sources([{sessionId,sourceMachineId}])` 替换本插件的完整来源提示，传 `[]` 可清空。宿主按实例保存提示，插件启动时从自己的已确认基线重发。会话树只在缺少创建机器时使用提示着色。
+
 前端 `api.launcher` 提供 `request` / `status` / `retry` / `show` / `close` / `configure` / `openPath`；
 原生动作走已有私有系统 socket 的 `/plugin-launcher`，路径交给主窗口唯一的编辑器入口。
 插件设置页可打开启动器；浏览器宿主用整页显示同一组件，系统快捷键与浮窗仅桌面应用可用。

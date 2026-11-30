@@ -866,21 +866,24 @@ export default function App() {
   }, [])
 
   const sessionReads = useRef(null)
+  const needsSessionScan = useRef(false)
   // 上一次拿到的会话列表版本号：轮询时带上它，宿主在列表没变时只回一个标记，
   // 省掉「1273 条 × 每 10 秒 × 每个窗口」的序列化与 IPC。
   const sessionsEtag = useRef('')
   const sessionIndexRef = useRef([])
   useEffect(() => {
     const reads = createReadQueue(async (isCurrent) => {
+      const cachedOnly = !needsSessionScan.current
+      needsSessionScan.current = false
       await Promise.all([
         window.mica.stats
-          .listSessions({ since: sessionsEtag.current, delta: true })
+          .listSessions({ since: sessionsEtag.current, delta: true, cachedOnly })
           .then(async (result) => {
             if (!isCurrent()) return
             if (result?.unchanged) return
             let next = applySessionListUpdate(sessionIndexRef.current, result, sessionsEtag.current)
             if (!next) {
-              result = await window.mica.stats.listSessions()
+              result = await window.mica.stats.listSessions({ cachedOnly: true })
               if (!isCurrent()) return
               next = applySessionListUpdate(sessionIndexRef.current, result, '')
             }
@@ -894,8 +897,8 @@ export default function App() {
           .finally(() => {
             if (isCurrent()) setSessionsLoaded(true)
           }),
-        // 插件标记由插件自己写盘（CLI 里的 /tags、模型调用工具都会改），所以每次顺带重读。
-        refreshAnnotations()
+        // CLI 也能改插件标记，普通轮询顺带读回；展示来源和索引通知只消费已有索引。
+        cachedOnly ? undefined : refreshAnnotations()
       ])
     })
     sessionReads.current = reads
@@ -905,6 +908,7 @@ export default function App() {
     }
   }, [applySessions, refreshAnnotations])
   const refreshSessions = useCallback((options) => {
+    if (!options?.cachedOnly) needsSessionScan.current = true
     void sessionReads.current?.refresh({ trailing: options?.trailing !== false })
   }, [])
 
@@ -1267,21 +1271,24 @@ export default function App() {
     }
     window.addEventListener('focus', onVisibility)
     document.addEventListener('visibilitychange', onVisibility)
+    const onResync = () => refreshSessions({ cachedOnly: true })
+    window.addEventListener('mica:transport-resync', onResync)
     // 会话索引在运行时就绪（首次构建完成、别的进程写了新会话）时主动推一次，侧栏不必
     // 等到下一个 10s 轮询才出现内容。
     // 索引补齐进度（`partial`，重启后第一次打开会持续几秒）不跟：这时候侧栏显示的
     // 是上一轮的完整结果，跟着每一批重读只是反复序列化千人列表。真正有会话变化
     // （`built`）仍然立刻刷新。
     const offStats = window.mica.stats.onChanged?.((payload) => {
-      if (payload?.partial) return
+      if (payload?.partial || payload?.reason === 'session-sync') return
       if (document.visibilityState !== 'visible' || !document.hasFocus()) return
-      refreshSessions()
+      refreshSessions({ cachedOnly: payload?.reason === 'session-sources' || payload?.reason === 'built' })
     })
     const offAnnotations = window.mica.stats.onAnnotationsChanged?.(() => refreshAnnotations())
     return () => {
       clearInterval(timer)
       window.removeEventListener('focus', onVisibility)
       document.removeEventListener('visibilitychange', onVisibility)
+      window.removeEventListener('mica:transport-resync', onResync)
       offStats?.()
       offAnnotations?.()
     }

@@ -1,10 +1,7 @@
 /**
  * 多机同步的线格式与本地状态。
  *
- * 设计前提：服务端是一个**不可信的存储**。会话正文、配置里的 API key、插件口令
- * 都不以明文离开本机，服务端只看到「哪台机器、什么时候、哪个路径、多少字节」，
- * 正文是客户端加密后的密文。因此这里的 `ciphertext` 是唯一能读到内容的地方，
- * 类型名一律用 `sealed` 开头，避免有人顺手把 `plaintext` 传到网络层。
+ * 文件同步 v2 使用 HTTPS 传送原字节。
  */
 
 /**
@@ -31,20 +28,15 @@ export type SyncDocumentMeta = {
   updatedAt: string;
 };
 
-/** 服务端保存的一份文档。正文只有密文。 */
+/** 文件同步 v2 的服务端文档。content 是原始文件字节的 base64，墓碑无正文。 */
 export type SyncDocumentRecord = SyncDocumentMeta & {
   version: number;
   machineId: string;
   deleted?: boolean;
-  sealed?: {
-    algorithm: 'aes-256-gcm';
-    iv: string;
-    tag: string;
-    ciphertext: string;
-  };
+  content?: string;
 };
 
-/** `GET /v1/changes` 的一行。不含正文，客户端按需再取。 */
+/** `GET /v2/changes` 的一行。不含正文，客户端按需再取。 */
 export type SyncChange = {
   cursor: number;
   key: string;
@@ -64,20 +56,58 @@ export type SyncChange = {
  */
 export type SyncState = {
   version: 1;
-  /** 已应用的服务端变更游标。 */
+  /** 已确认或已持久记录为待处理的服务端变更游标。 */
   cursor: number;
   machineId: string;
   serverUrl: string;
   spaceId: string;
-  /**
-   * key → 本机已知的服务端版本。缺一个就等于「服务端没有它」。
-   *
-   * 同时存 `size` / `mtimeMs`：扫描时用它判断这个文件自上次同步后有没有变过，
-   * 没变就不再读一遍正文重算哈希（会话目录 861MB，每 30 秒全量哈希不可接受）。
-   */
-  documents: Record<string, { hash: string; version: number; updatedAt: string; size: number; mtimeMs: number }>;
+  /** 每个文档键已核对的云端版本及本地指纹。未建立基线的本机缺失文件不会产生删除。 */
+  documents: Record<string, SyncBaseline>;
+  /** Latest unhandled change per key, independent of the account cursor. */
+  pending?: Record<string, SyncPendingChange>;
   lastSyncAt?: string;
   lastError?: string;
+};
+
+export type SyncBaseline = {
+  hash: string;
+  version: number;
+  updatedAt: string;
+  size: number;
+  mtimeMs: number;
+  /** dev/inode/ctimeNs/mtimeNs/size. Older baselines without this field require one local hash. */
+  signature?: string;
+  /** Hash on disk when a local-only origin or plugin setting differs from the cloud copy. */
+  localHash?: string;
+  /** The local representation of a tombstone may retain machine-specific plugin switches. */
+  deleted?: boolean;
+  /** Where this copy was received from, not necessarily where it was created. */
+  sourceMachineId?: string;
+  /** Feed hint for an old recovery baseline, promoted only after checking the current file hash. */
+  recoverySourceMachineId?: string;
+  /** Last version actually seen in the account feed, which can lag a GET or CAS receipt. */
+  feedVersion?: number;
+  /** Session JSON digest with the optional creation-machine field omitted. */
+  sessionDigest?: string;
+  originMachineId?: string;
+  /** Explicit creation machine retained on disk when the cloud representation omits it. */
+  retainedOriginMachineId?: string;
+};
+
+export type SyncPendingChange = SyncChange & {
+  /** Exact local hash already reconciled to win against this version. */
+  pushHash?: string;
+  /** Recheck current bytes even when this version was previously confirmed. */
+  review?: boolean;
+  /** CAS reported no current record. Verify by reading the key in the next pull phase. */
+  checkMissing?: boolean;
+  feedVersion?: number;
+  /** Conflicting explicit creation machines require a new cloud version or a changed local copy. */
+  blockedOriginHash?: string;
+  /** Received this session for a missing local file. Survives a crash just after its atomic rename. */
+  receivedFrom?: string;
+  /** Retry this revision after increasing the local transfer limit. */
+  requiredBytes?: number;
 };
 
 export function emptyState(input: { machineId: string; serverUrl: string; spaceId: string }): SyncState {
@@ -93,14 +123,15 @@ export function emptyState(input: { machineId: string; serverUrl: string; spaceI
 
 /** 一次同步的结果，给状态页与日志用。 */
 export type SyncReport = {
-  /** `ok` 跑完；`idle` 未配置或关闭；`offline` 连不上；`error` 出错。 */
-  outcome: 'ok' | 'idle' | 'offline' | 'error';
+  /** `pending` also covers an upload stopped by a concurrent cloud revision. */
+  outcome: 'ok' | 'idle' | 'offline' | 'error' | 'pending';
   uploaded: number;
   downloaded: number;
   deleted: number;
   conflicts: number;
   skipped: number;
-  /** 已经推送但服务端判定冲突、按 LWW 覆盖掉他人的次数。 */
+  /** True if at least one session was added, updated or removed locally. */
+  sessionsChanged?: boolean;
   message?: string;
 };
 

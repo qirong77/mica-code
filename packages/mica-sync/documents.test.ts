@@ -1,10 +1,21 @@
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   classifyDocumentKey,
   documentExists,
+  fileIdentity,
   readDocument,
   removeDocument,
   resolveDocumentPath,
@@ -66,7 +77,15 @@ describe('可同步路径白名单', () => {
   });
 
   it('拒绝穿越与绝对路径', () => {
-    for (const key of ['../etc/passwd', 'sessions/../../x.json', '/etc/passwd', 'sessions//a.json', 'a/b/c.json', 'sessions\\a.json', '']) {
+    for (const key of [
+      '../etc/passwd',
+      'sessions/../../x.json',
+      '/etc/passwd',
+      'sessions//a.json',
+      'a/b/c.json',
+      'sessions\\a.json',
+      '',
+    ]) {
       expect(classifyDocumentKey(key)).toBeNull();
     }
   });
@@ -126,7 +145,14 @@ describe('扫描本地可同步文件', () => {
     // 缓存里放一个明显不对的哈希：如果扫描仍然读正文，就会算出真实哈希而不是这个哨兵值。
     const scanned = scanDocuments({
       home,
-      cache: { 'sessions/a.json': { hash: 'cached-not-real', size: stat.size, mtimeMs: stat.mtimeMs } },
+      cache: {
+        'sessions/a.json': {
+          hash: 'cached-not-real',
+          size: stat.size,
+          mtimeMs: stat.mtimeMs,
+          signature: fileIdentity(home, 'sessions/a.json')!,
+        },
+      },
     });
     expect(scanned.documents[0]?.hash).toBe('cached-not-real');
     expect(scanned.documents[0]?.size).toBe(stat.size);
@@ -137,7 +163,10 @@ describe('扫描本地可同步文件', () => {
     put(home, 'sessions/a.json', '{"id":"a"}');
     const first = scanDocuments({ home });
     put(home, 'sessions/a.json', '{"id":"changed"}');
-    const second = scanDocuments({ home, cache: { 'sessions/a.json': { ...first.documents[0]!, hash: first.documents[0]!.hash } } });
+    const second = scanDocuments({
+      home,
+      cache: { 'sessions/a.json': { ...first.documents[0]!, hash: first.documents[0]!.hash } },
+    });
     expect(second.documents[0]?.hash).not.toBe(first.documents[0]?.hash);
   });
 });
@@ -167,4 +196,51 @@ describe('读写落盘', () => {
     expect(() => writeDocument(home, 'machine.json', Buffer.from('{}'))).toThrow();
     expect(() => writeDocument(home, '../escape.json', Buffer.from('{}'))).toThrow();
   });
+});
+
+it('旧缓存、同大小同 mtime 的原地修改和 inode 替换都重新核对字节', () => {
+  const home = makeHome(),
+    key = 'config.json',
+    path = join(home, key),
+    clock = new Date(1_700_000_000_000);
+  put(home, key, 'first');
+  utimesSync(path, clock, clock);
+  const first = scanDocuments({ home }).documents[0]!;
+  expect(
+    scanDocuments({ home, cache: { [key]: { hash: 'legacy', size: first.size, mtimeMs: first.mtimeMs } } }).documents[0]
+      ?.hash,
+  ).toBe(first.hash);
+  put(home, key, 'other');
+  utimesSync(path, clock, clock);
+  const second = scanDocuments({ home, cache: { [key]: first } }).documents[0]!;
+  expect(second.hash).not.toBe(first.hash);
+  writeDocument(home, key, Buffer.from('third'));
+  utimesSync(path, clock, clock);
+  const third = scanDocuments({ home, cache: { [key]: second } }).documents[0]!;
+  expect(third.hash).not.toBe(second.hash);
+  expect(third.mtimeMs).toBe(first.mtimeMs);
+});
+
+it('文件、悬空链接与目录链接都不能作为同步读写或删除目标', () => {
+  const home = makeHome(),
+    outside = makeHome();
+  put(outside, 'keep.json', 'keep');
+  symlinkSync(outside, join(home, 'sessions'));
+  symlinkSync(join(outside, 'keep.json'), join(home, 'config.json'));
+  symlinkSync(join(outside, 'missing'), join(home, 'storage.json'));
+  for (const key of ['sessions/keep.json', 'config.json', 'storage.json']) {
+    expect(() => readDocument(home, key)).toThrow();
+    expect(() => removeDocument(home, key)).toThrow();
+    expect(() => writeDocument(home, key, Buffer.from('{}'))).toThrow();
+  }
+  expect(readFileSync(join(outside, 'keep.json'), 'utf8')).toBe('keep');
+  expect(readdirSync(outside)).toEqual(['keep.json']);
+  for (const key of [
+    'constructor',
+    '__proto__',
+    'toString',
+    'constructor/config.json',
+    'sessions/uncommitted.json.tmp',
+  ])
+    expect(classifyDocumentKey(key)).toBeNull();
 });

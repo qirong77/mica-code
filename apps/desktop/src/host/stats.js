@@ -29,7 +29,9 @@ import { HEAD_BYTES, readTopLevelString } from './session-file-head'
 import { readSessionUsageJson } from './session-usage-reader'
 import { logger } from './log'
 import { createSessionListVersions } from './session-list-versions.js'
-import { rejectForeignSession } from './session-origin'
+import { currentMachineId, rejectForeignSession } from './session-origin'
+import { createSessionSyncState } from './session-sync-state.js'
+import { getUiStateKey, patchUiState } from './ui-state.js'
 
 /**
  * mica 的对话 session 快照统计：直接扫描 ~/.mica/sessions/*.json（真实 AI 会话），
@@ -61,6 +63,18 @@ function usageLedgerFile() {
 }
 
 let broadcastStats = () => {}
+const sessionSync = createSessionSyncState({
+  readHues: () => getUiStateKey('sessionSourceHues'),
+  saveHues: (sessionSourceHues) => patchUiState({ sessionSourceHues }),
+  onProgress: (progress) => broadcastStats('stats:changed', { reason: 'session-sync', progress }),
+  onSources: () => broadcastStats('stats:changed', { reason: 'session-sources' }),
+  onChanged() {
+    void statsScanner.refreshAfterChange()
+      .catch(() => logger('stats').warn('sync-metadata-refresh-failed', { code: 'read_failed' }))
+  }
+})
+
+export const bindSessionList = sessionSync.bind
 
 /** 由 server 注入：索引在后台构建 / 有会话变化时通知页面重读（页面不需要轮询等它）。 */
 export function setStatsBroadcaster(fn) {
@@ -311,6 +325,7 @@ function deleteSession(sessionId) {
  */
 async function scanMeta(options) {
   const rows = await statsScanner.scanMeta(options)
+  if (options?.cachedOnly && metaInterrupted.rows === rows) return metaInterrupted.value
   // `interrupted`（running 但没人持锁 = 崩溃残留）与 `remoteRunning`（有活租约 =
   // 某个进程正在写这个会话，可能是另一个窗口/另一个运行时实例）是同一次探测的两种
   // 结论，所以每个会话只读一次锁文件，两个标记也一起进缓存键。
@@ -447,9 +462,13 @@ export function registerStatsIpc() {
       )
     }
   })
+  ipcMain.handle('stats:session-sync-progress', () => sessionSync.progress())
   ipcMain.handle('stats:list-sessions', async (_event, options = {}) => {
-    const sessions = await scanMeta({ staleWhileRevalidate: options.refresh !== true })
-    return sessionListVersions(sessions, options)
+    const sessions = await scanMeta({
+      staleWhileRevalidate: options.refresh !== true,
+      cachedOnly: options.cachedOnly === true && options.refresh !== true
+    })
+    return sessionListVersions(sessionSync.project(sessions, currentMachineId()), options)
   })
   // 会话行上的插件标记（标签色点等）：宿主只提供通用读写面，具体有哪些、叫什么由插件决定。
   ipcMain.handle('stats:list-annotations', () => listSessionAnnotations())
