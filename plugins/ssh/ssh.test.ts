@@ -363,6 +363,18 @@ describe('prompt 段落', () => {
   it('只读机器标出来', () => {
     expect(renderPromptSection([makeHost({ readOnly: true })])).toContain('只读');
   });
+
+  it('仅配置合法 shell-api 地址时注入接口用法，不泄露 URL 凭据', () => {
+    expect(renderPromptSection([])).not.toContain('shell-api');
+    const text = renderPromptSection([], 0, 'http://127.0.0.1:9100/');
+    expect(text).toContain('POST http://127.0.0.1:9100/shell/script');
+    expect(text).toContain('run_shell');
+    expect(text).toContain('远端状态可能未知');
+    for (const url of ['http://user:secret@example.com', 'http://example.com/?token=secret', 'http://example.com/token']) {
+      expect(renderPromptSection([], 0, url)).not.toContain('secret');
+      expect(renderPromptSection([], 0, url)).not.toContain('shell-api');
+    }
+  });
 });
 
 describe('配置面板', () => {

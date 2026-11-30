@@ -61,11 +61,12 @@ describe('model picker rows', () => {
     ])
   })
 
-  it('puts the model name and the effort that will be sent on the trigger', () => {
-    expect(modelTriggerLabel('us-codexgo/gpt-6-sol', 'max')).toBe('gpt-6-sol max')
+  it('puts the provider, model name and effort that will be sent on the trigger', () => {
+    expect(modelTriggerLabel('us-codexgo/gpt-6-sol', 'max')).toBe('us-codexgo/gpt-6-sol max')
     expect(modelTriggerLabel('local-model', null)).toBe('local-model')
+    expect(modelTriggerLabel('gateway/openai/gpt-6', null)).toBe('gateway/openai/gpt-6')
     // `—` 是「这个模型没有档位」，不写进按钮
-    expect(modelTriggerLabel('us-codexgo/gpt-6-sol', '—')).toBe('gpt-6-sol')
+    expect(modelTriggerLabel('us-codexgo/gpt-6-sol', '—')).toBe('us-codexgo/gpt-6-sol')
     expect(modelTriggerLabel('', 'high')).toBe('')
   })
 })

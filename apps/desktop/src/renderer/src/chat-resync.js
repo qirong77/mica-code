@@ -3,7 +3,8 @@
 export function createChatResyncQueue(run, onError = () => {}, {
   retryDelays = [1000, 3000, 10000],
   schedule = setTimeout,
-  cancel = clearTimeout
+  cancel = clearTimeout,
+  onGiveUp = () => {}
 } = {}) {
   let running = false
   let pending = false
@@ -33,6 +34,7 @@ export function createChatResyncQueue(run, onError = () => {}, {
         } else {
           pending = false
           failures = 0
+          onGiveUp(error)
         }
         break
       }

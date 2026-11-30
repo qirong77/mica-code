@@ -35,7 +35,7 @@ const popover = readFileSync(new URL('./Popover.jsx', import.meta.url), 'utf8')
 const styleOf = (selector) => css.match(new RegExp(`${selector}\\s*\\{([^}]+)\\}`))?.[1] || ''
 
 describe('model palette', () => {
-  test('shows providers first, with model counts and a second-level chevron', () => {
+  test('shows providers and the active provider models side by side', () => {
     const markup = render()
     expect(markup).toContain('aria-label="选择服务商"')
     expect(markup.match(/class="mica-picker-row chat-picker-option chat-provider-option/g)).toHaveLength(3)
@@ -43,21 +43,20 @@ describe('model palette', () => {
     expect(markup).toContain('>krill<')
     expect(markup).toContain('>未指定服务商<')
     expect(markup).toContain('>2 个模型<')
-    expect(markup.match(/tabler-icon-chevron-right/g)).toHaveLength(3)
-    expect(markup).not.toContain('>gpt-6-sol<')
-    expect(markup).not.toContain('chat-effort-strip')
+    expect(markup).not.toContain('返回服务商列表')
+    expect(markup).toContain('class="chat-model-cascade"')
+    expect(markup).toContain('>gpt-6-sol<')
+    expect(markup).toContain('chat-effort-strip')
   })
 
-  test('lists only the selected provider models on the second level', () => {
-    const markup = render({ provider: 'us-codexgo' })
-    expect(markup).toContain('>gpt-6-sol<')
-    expect(markup).toContain('>gpt-6-fast<')
-    expect(markup).toContain('title="us-codexgo/gpt-6-sol"')
-    expect(markup).not.toContain('>deepseek-v4<')
+  test('switches the model column to the selected provider', () => {
+    const markup = render({ provider: 'krill' })
+    expect(markup).toContain('>deepseek-v4<')
+    expect(markup).toContain('title="krill/deepseek-v4"')
+    expect(markup).not.toContain('>gpt-6-sol<')
     expect(markup).not.toContain('>local-model<')
-    expect(markup).toContain('aria-label="返回服务商列表"')
+    expect(markup).toContain('aria-label="选择服务商"')
     expect(markup.match(/aria-selected="true"/g)).toHaveLength(1)
-    expect(markup).not.toContain('chat-provider-chevron')
   })
 
   test('hides another provider’s effort until one of its models is selected', () => {
@@ -65,7 +64,7 @@ describe('model palette', () => {
     expect(render({ provider: 'krill', selectedValue: 'krill/deepseek-v4' })).toContain('chat-effort-strip')
   })
 
-  test('opens the provider-less group as a distinct second level', () => {
+  test('shows the provider-less group in the model column', () => {
     const markup = render({ provider: '' })
     expect(markup).toContain('>local-model<')
     expect(markup).not.toContain('>gpt-6-sol<')

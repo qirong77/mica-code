@@ -28,7 +28,6 @@ import {
   IconArrowUp,
   IconCheck,
   IconChevronDown,
-  IconChevronLeft,
   IconChevronRight,
   IconSearch,
   IconCopy,
@@ -2969,16 +2968,15 @@ function SelectPalette(props) {
     : <OptionPalette {...props} />
 }
 
-function PickerOption({ id, option, selected, highlighted, onHighlight, onSelect, opensLevel }) {
+function PickerOption({ id, option, selected, highlighted, onHighlight, onSelect, isProvider }) {
   return (
     <button id={id} type="button" role="option" tabIndex={-1} aria-selected={selected}
-      className={`mica-picker-row chat-picker-option${opensLevel ? ' chat-provider-option' : ''}${highlighted ? ' is-highlighted' : ''}`}
-      title={option.value || option.label} onMouseMove={() => onHighlight(option.value)}
+      className={`mica-picker-row chat-picker-option${isProvider ? ' chat-provider-option' : ''}${highlighted ? ' is-highlighted' : ''}`}
+      title={option.value || option.label} onMouseMove={() => onHighlight?.(option.value)}
       onMouseDown={(event) => event.preventDefault()} onClick={() => onSelect(option)}>
       <span className="mica-picker-label">{option.label || option.value}</span>
       <span className="mica-picker-meta" title={option.detail || undefined}>{option.detail}</span>
       {selected && <IconCheck className="chat-picker-check" size={14} aria-hidden="true" />}
-      {opensLevel && <IconChevronRight className="chat-provider-chevron" size={14} aria-hidden="true" />}
     </button>
   )
 }
@@ -3041,8 +3039,8 @@ function OptionPalette({ kind, title, options, onSelect, selectedValue, loading,
 }
 
 /**
- * 模型选择器是两级菜单：先选服务商，再从该服务商的模型列表里选择模型。
- * 选定模型后，底部一行是这个模型自己声明的推理档位。
+ * 模型选择器是级联选择器：服务商和模型同时可见，选服务商只切换右侧模型列，
+ * 不把用户带到一个需要返回的第二层页面。选定模型后，底部一行是它自己声明的档位。
  */
 export function ModelPickerPalette({
   title,
@@ -3058,112 +3056,104 @@ export function ModelPickerPalette({
   provider = null,
   onProviderChange
 }) {
-  const [highlight, setHighlight] = useState(null)
-  const list = useRef(null)
-  const listId = useId()
-  const group = providers.find((item) => item.value === provider)
   const currentProvider = providers.find((item) => item.models.some((model) => model.value === selectedValue))
-  const items = group ? group.models : providers
-  const selected = group ? selectedValue : currentProvider?.value
-  const index = Math.max(0, items.findIndex((item) => item.value === (highlight ?? selected)))
-  const label = group ? `${group.label}的模型` : '选择服务商'
+  const [modelHighlight, setModelHighlight] = useState(null)
+  const providerList = useRef(null)
+  const modelList = useRef(null)
+  const listId = useId()
+  const group = providers.find((item) => item.value === provider) ?? currentProvider ?? providers[0]
+  const models = group?.models ?? []
+  const providerIndex = providers.indexOf(group)
+  const modelIndex = Math.max(0, models.findIndex((item) => item.value === (modelHighlight ?? selectedValue)))
 
-  useLayoutEffect(() => { list.current?.focus({ preventScroll: true }) }, [group])
+  useLayoutEffect(() => { providerList.current?.focus({ preventScroll: true }) }, [])
   useLayoutEffect(() => {
-    list.current?.children[index]?.scrollIntoView({ block: 'nearest', container: 'nearest' })
-  }, [index, items])
+    modelList.current?.children[modelIndex]?.scrollIntoView({ block: 'nearest', container: 'nearest' })
+  }, [modelIndex, models])
+  useLayoutEffect(() => {
+    providerList.current?.children[providerIndex]?.scrollIntoView({ block: 'nearest', container: 'nearest' })
+  }, [providerIndex, providers])
 
-  const goBack = () => {
-    setHighlight(group.value)
-    onProviderChange(null)
+  const chooseProvider = (item) => {
+    if (group?.value !== item.value) setModelHighlight(null)
+    onProviderChange?.(item.value)
   }
-  const choose = (item) => {
-    if (group) {
-      onSelect(item)
-    } else {
-      setHighlight(null)
-      onProviderChange(item.value)
+  const onColumnKey = (event, isProvider) => {
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return
+    const items = isProvider ? providers : models
+    const index = isProvider ? providerIndex : modelIndex
+    const { key } = event
+    if (key === (isProvider ? 'ArrowRight' : 'ArrowLeft')) {
+      event.preventDefault()
+      const target = isProvider ? modelList : providerList
+      target.current?.focus({ preventScroll: true })
+    } else if (key === 'Enter' || key === ' ') {
+      event.preventDefault()
+      if (items[index]) (isProvider ? chooseProvider : onSelect)(items[index])
+      if (isProvider && models.length) modelList.current?.focus({ preventScroll: true })
+    } else if (['Home', 'End', 'ArrowUp', 'ArrowDown'].includes(key)) {
+      event.preventDefault()
+      if (!items.length) return
+      const next = key === 'Home' ? 0 : key === 'End' ? items.length - 1
+        : (index + (key === 'ArrowDown' ? 1 : -1) + items.length) % items.length
+      if (isProvider) chooseProvider(items[next])
+      else setModelHighlight(items[next].value)
     }
   }
-  // 浏览别的服务商时不显示当前模型的档位，避免误以为可以修改尚未选中的模型。
   const levels = group && group === currentProvider && Array.isArray(efforts) ? efforts : null
   const footer = levels ? (
     <div className="chat-effort-strip" role="radiogroup" aria-label="推理强度">
       <span className="chat-effort-strip-label">推理强度</span>
-      {levels.length ? (
-        levels.map((level, position) => (
-          // 档位名原样显示（`xhigh` 不写成 `max`）：那是模型自己声明的名字，换算会让
-          // 「浮层里显示什么」和「请求里发什么」对不上。说明文案进悬停提示。
-          <button
-            key={level}
-            type="button"
-            role="radio"
-            aria-checked={level === effortValue}
-            tabIndex={level === (levels.includes(effortValue) ? effortValue : levels[0]) ? 0 : -1}
-            title={EFFORT_LABELS[level] || level}
-            className={`chat-effort-chip${level === effortValue ? ' is-selected' : ''}`}
-            onKeyDown={(event) => {
-              if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
-              event.preventDefault()
-              const chips = [...event.currentTarget.parentElement.querySelectorAll('.chat-effort-chip')]
-              const delta = event.key === 'ArrowRight' ? 1 : -1
-              chips[(position + delta + chips.length) % chips.length]?.focus()
-            }}
-            onClick={() => onSelectEffort(level)}
-          >
-            {level}
-          </button>
-        ))
-      ) : (
-        <span className="chat-effort-empty">这个模型没有推理强度选项</span>
-      )}
+      {levels.length ? levels.map((level, position) => (
+        <button key={level} type="button" role="radio" aria-checked={level === effortValue}
+          tabIndex={level === (levels.includes(effortValue) ? effortValue : levels[0]) ? 0 : -1}
+          title={EFFORT_LABELS[level] || level}
+          className={`chat-effort-chip${level === effortValue ? ' is-selected' : ''}`}
+          onKeyDown={(event) => {
+            if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+            event.preventDefault()
+            const chips = [...event.currentTarget.parentElement.querySelectorAll('.chat-effort-chip')]
+            const delta = event.key === 'ArrowRight' ? 1 : -1
+            chips[(position + delta + chips.length) % chips.length]?.focus()
+          }} onClick={() => onSelectEffort(level)}>{level}</button>
+      )) : <span className="chat-effort-empty">这个模型没有推理强度选项</span>}
     </div>
   ) : null
+
   return (
-    <Popover name="picker" title={title} closable={false} footer={footer}
-      onClose={(event) => group && event?.key === 'Escape' ? goBack() : onClose(event)}
-      headerExtra={
-        <div className="chat-model-heading">
-          {group && (
-            <ArcoAction iconOnly type="button" className="chat-model-back" aria-label="返回服务商列表"
-              title="返回服务商列表" onClick={goBack}>
-              <IconChevronLeft size={14} aria-hidden="true" />
-            </ArcoAction>
-          )}
-          <span className="mica-picker-label" title={group?.label}>{group?.label ?? label}</span>
-        </div>
-      }
+    <Popover name="picker" title={title} closable={false} footer={footer} onClose={onClose}
+      headerExtra={<div className="chat-model-heading"><span className="mica-picker-label">选择服务商和模型</span></div>}
       className="mica-picker-surface chat-select-palette chat-model-palette">
-      <div id={listId} ref={list} role="listbox" tabIndex={0} aria-label={label}
-        aria-activedescendant={items.length ? `${listId}-${index}` : undefined}
-        onKeyDown={(event) => {
-          if (event.nativeEvent.isComposing || event.keyCode === 229) return
-          const { key } = event
-          if (key === 'ArrowLeft' && group) {
-            event.preventDefault()
-            goBack()
-          } else if (key === 'ArrowDown' || key === 'ArrowUp') {
-            event.preventDefault()
-            const delta = key === 'ArrowDown' ? 1 : -1
-            if (items.length) setHighlight(items[(index + delta + items.length) % items.length].value)
-          } else if (key === 'Home' || key === 'End') {
-            event.preventDefault()
-            if (items.length) setHighlight(items[key === 'Home' ? 0 : items.length - 1].value)
-          } else if (key === 'Enter' || key === ' ' || (key === 'ArrowRight' && !group)) {
-            event.preventDefault()
-            if (items[index]) choose(items[index])
-          }
-        }}>
-        {items.map((item, position) => (
-          <PickerOption id={`${listId}-${position}`} key={item.value} opensLevel={!group}
-            option={group ? item : { ...item, detail: `${item.models.length} 个模型` }}
-            selected={item.value === selected} highlighted={position === index}
-            onHighlight={setHighlight} onSelect={() => choose(item)} />
-        ))}
+      <div className="chat-model-cascade">
+        <div className="chat-model-cascade-column">
+          <div className="chat-model-column-label">服务商</div>
+          <div ref={providerList} role="listbox" tabIndex={0} aria-label="选择服务商"
+            aria-activedescendant={providerIndex >= 0 ? `${listId}-provider-${providerIndex}` : undefined}
+            onKeyDown={(event) => onColumnKey(event, true)}>
+            {providers.map((item, position) => (
+              <PickerOption id={`${listId}-provider-${position}`} key={item.value}
+                option={{ ...item, detail: `${item.models.length} 个模型` }} selected={item === group}
+                highlighted={position === providerIndex} onSelect={chooseProvider} isProvider />
+            ))}
+          </div>
+        </div>
+        <div className="chat-model-cascade-column">
+          <div className="chat-model-column-label">模型</div>
+          <div ref={modelList} role="listbox" tabIndex={models.length ? 0 : -1}
+            aria-label={`${group?.label || '当前服务商'}的模型`}
+            aria-activedescendant={models.length ? `${listId}-model-${modelIndex}` : undefined}
+            onKeyDown={(event) => onColumnKey(event, false)}>
+            {models.map((item, position) => (
+              <PickerOption id={`${listId}-model-${position}`} key={item.value} option={item}
+                selected={item.value === selectedValue} highlighted={position === modelIndex}
+                onHighlight={setModelHighlight} onSelect={onSelect} />
+            ))}
+          </div>
+        </div>
       </div>
-      {loading || error || !items.length ? (
+      {loading || error || !providers.length || !models.length ? (
         <div className={`chat-select-empty${error ? ' chat-select-error' : ''}`} role="status">
-          {loading ? '正在加载…' : error || '没有可用选项'}
+          {loading ? '正在加载…' : error || '没有可用模型'}
         </div>
       ) : null}
     </Popover>
@@ -4167,6 +4157,8 @@ export function ChatView({
   const [loadedHistoryPage, setLoadedHistoryPage] = useState(null)
   const [loadingEarlier, setLoadingEarlier] = useState(false)
   const [historyPageError, setHistoryPageError] = useState('')
+  // 远程隧道短暂断开时不要把失败伪装成空会话，也不要让加载占位永久卡住。
+  const [historyLoadError, setHistoryLoadError] = useState('')
   const olderReadRef = useRef(null)
   const historyMutationRef = useRef(0)
   const prependScrollRef = useRef(null)
@@ -5539,6 +5531,7 @@ export function ChatView({
     let cachedTranscript = cachedEntry?.messages ?? null
     updateHistoryPage(cachedEntry?.historyPage ?? null)
     setHistoryPageError('')
+    setHistoryLoadError('')
     setLoadingEarlier(false)
     olderReadRef.current = null
     prependScrollRef.current = null
@@ -5627,6 +5620,7 @@ export function ChatView({
 
     const isCurrentRestore = () => generation === restoreGenerationRef.current && nodeIdRef.current === nodeId
     const restore = async (resync = false) => {
+      if (!resync) setHistoryLoadError('')
       const sessionId = sessionIdRef.current
       const liveStateVersion = { ...liveStateVersionRef.current }
       restoreQueueVersion = liveStateVersion.queue
@@ -5637,6 +5631,9 @@ export function ChatView({
       )
       if (!result || !isCurrentRestore()) return
       const { page, meta: sessionMeta, state } = result
+      // 初次 restore 的旧契约允许 page 失败时仍返回 meta/state。已有会话不能把
+      // 这个 null 当成「没有历史」，否则网络抖动会把真实会话画成空白并结束恢复。
+      if (sessionId && !page) throw new Error('会话历史暂时不可用，请重试')
       const selectedModel = overridesRef.current.get(nodeId)?.model
       updateHistoryPage(page)
       setHistoryPageError('')
@@ -5841,6 +5838,12 @@ export function ChatView({
       for (const record of pending) applyEventRef.current(record.event || record)
       if (pendingExitRef.current) processExitRef.current(pendingExitRef.current)
       pendingExitRef.current = null
+    }, {
+      onGiveUp: (error) => {
+        if (generation !== restoreGenerationRef.current || nodeIdRef.current !== nodeId) return
+        const detail = error instanceof Error ? error.message : String(error || '')
+        setHistoryLoadError(detail ? `会话加载失败：${detail}` : '会话加载失败，请重试')
+      }
     })
     const onTransportResync = () => queue.request()
     requestChatResyncRef.current = onTransportResync
@@ -7869,7 +7872,20 @@ export function ChatView({
           }}
         >
           <div ref={transcriptRef} className="chat-transcript">
-            {!historyLoaded && <div className="chat-loading">正在加载会话…</div>}
+            {!historyLoaded && !historyLoadError && <div className="chat-loading">正在加载会话…</div>}
+            {historyLoadError && (
+              <div className="chat-loading chat-loading-error" role="alert">
+                <span>{historyLoadError}</span>
+                <Button
+                  onClick={() => {
+                    setHistoryLoadError('')
+                    requestChatResyncRef.current?.()
+                  }}
+                >
+                  重试
+                </Button>
+              </div>
+            )}
             {historyLoaded && loadedHistoryPage?.nextBefore && (
               <div className="chat-loading" role="status">
                 <Button disabled={loadingEarlier} onClick={() => void loadEarlierHistory(findOpen)}>

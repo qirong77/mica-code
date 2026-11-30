@@ -1193,7 +1193,7 @@ export function Composer({ api, isMobile, onOpenSettings }) {
   const recent = state.recent.slice(0, 5);
 
   return (
-    <div className="cloud-sync-device" ref={rootRef}>
+    <div className="cloud-sync-device-composer" ref={rootRef}>
       <button
         ref={triggerRef}
         type="button"
@@ -1201,6 +1201,7 @@ export function Composer({ api, isMobile, onOpenSettings }) {
            尺寸、底色、字号都只有那一份，不会再出现一个 72px 高的方块。 */
         className="arco-btn chat-context-action cloud-sync-device-trigger"
         aria-haspopup="menu"
+        aria-label="设备"
         aria-expanded={open}
         title="选择在另一台电脑上工作"
         onClick={toggle}

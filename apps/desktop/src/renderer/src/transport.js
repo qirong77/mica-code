@@ -12,6 +12,7 @@
 import { SESSION_CONTEXT_UPDATED_EVENT } from '@packages/mica-config-ui/web/contextView.js'
 import { isSharePath } from '@packages/mica-web-shared'
 import { uploadAttachment } from './attachment-upload'
+import { readWithDeadline } from './read-deadline.js'
 
 const EVENT_CHANNELS = [
   'terminal:data',
@@ -46,99 +47,6 @@ export class AccessDeniedError extends Error {
 
 const listeners = new Map()
 
-// 远程浏览器经过 frp/nginx 时，偶发的 502、连接重置和半开连接只影响这一笔
-// 读取。如果让每个调用方自己猜要不要重试，恢复会互相叠加；写操作又不能盲目
-// 重放，所以只给明确的只读通道加一个很小的重试预算。
-const READ_ONLY_CHANNELS = new Set([
-  'ui-state:get',
-  'chat:history',
-  'chat:history-page',
-  'chat:restore',
-  'chat:meta',
-  'chat:is-running',
-  'chat:models',
-  'chat:roles',
-  'chat:tool-icons',
-  'chat:input-history:read',
-  'stats:read',
-  'stats:list-sessions',
-  'stats:list-annotations',
-  'stats:session-sync-progress',
-  'stats:session-detail',
-  'stats:search-sessions',
-  'stats:session-title',
-  'stats:list-pins',
-  'stats:list-sort',
-  'stats:list-projects',
-  'notify:list',
-  'skills:list',
-  'completions:list',
-  'uri-apis:list',
-  'mcp:candidates',
-  'git:status',
-  'git:summary',
-  'git:change-counts',
-  'git:branch-summary',
-  'git:ref-summary',
-  'git:file',
-  'git:blame',
-  'git:log',
-  'git:refs',
-  'git:resolve-ref',
-  'browser-control:list',
-  'terminal-control:list',
-  'access:info',
-  'share:list'
-])
-const RETRYABLE_STATUS = new Set([408, 425, 429, 502, 503, 504])
-const READ_INVOKE_TIMEOUT_MS = 30_000
-const READ_INVOKE_RETRY_DELAYS_MS = [250, 750]
-
-function transientResponse(response) {
-  return response && RETRYABLE_STATUS.has(response.status)
-}
-
-function transientNetworkError(error) {
-  return error?.name === 'AbortError' || error?.name === 'TimeoutError' || error instanceof TypeError
-}
-
-function wait(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms))
-}
-
-async function fetchWithDeadline(url, options, timeoutMs) {
-  const controller = new AbortController()
-  const timer = Number.isFinite(timeoutMs)
-    ? setTimeout(() => controller.abort(new DOMException('请求超时', 'TimeoutError')), timeoutMs)
-    : null
-  try {
-    return await fetch(url, { ...options, signal: controller.signal })
-  } finally {
-    if (timer !== null) clearTimeout(timer)
-  }
-}
-
-async function fetchInvoke(channel, payload) {
-  const readOnly = READ_ONLY_CHANNELS.has(channel)
-  const attempts = readOnly ? READ_INVOKE_RETRY_DELAYS_MS.length + 1 : 1
-  let lastError
-  for (let attempt = 0; attempt < attempts; attempt += 1) {
-    try {
-      const response = await fetchWithDeadline('/api/invoke', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ channel, payload })
-      }, readOnly ? READ_INVOKE_TIMEOUT_MS : Number.POSITIVE_INFINITY)
-      if (!readOnly || !transientResponse(response) || attempt === attempts - 1) return response
-    } catch (error) {
-      lastError = error
-      if (!readOnly || !transientNetworkError(error) || attempt === attempts - 1) throw error
-    }
-    await wait(READ_INVOKE_RETRY_DELAYS_MS[attempt])
-  }
-  throw lastError || new Error('请求失败')
-}
-
 function subscribe(channel, callback) {
   if (typeof callback !== 'function') return () => {}
   let set = listeners.get(channel)
@@ -169,16 +77,25 @@ function emit(channel, payload) {
   }
 }
 
-async function invoke(channel, payload) {
-  const response = await fetchInvoke(channel, payload)
+async function invoke(channel, payload, signal) {
+  const response = await fetch('/api/invoke', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ channel, payload }),
+    ...(signal ? { signal } : {})
+  })
   return readInvokeResponse(response, channel)
+}
+
+function invokeRead(channel, payload, { signal } = {}) {
+  return readWithDeadline((requestSignal) => invoke(channel, payload, requestSignal), { signal })
 }
 
 async function readInvokeResponse(response, channel) {
   if (response.status === 401) throw new AccessDeniedError('服务端拒绝了这次请求', { status: 401 })
   if (response.status === 403)
     throw new AccessDeniedError('跨源请求被拒绝（请用运行时打印的地址打开页面）', { status: 403 })
-  if (!response.ok) throw new Error(`请求失败 (HTTP ${response.status})`)
+  if (!response.ok) throw Object.assign(new Error(`请求失败 (HTTP ${response.status})`), { status: response.status })
   const body = await response.json()
   if (!body || body.ok !== true) {
     const message = body?.error || `调用 ${channel} 失败`
@@ -188,20 +105,30 @@ async function readInvokeResponse(response, channel) {
 }
 
 function takeEarlyRequest(key) {
-  const boot = (window.__micaRuntimeBootV2 ??= {})
+  const boot = (window.__micaRuntimeBootV3 ??= {})
   const pending = boot[key]
   delete boot[key]
   return pending
 }
 
-async function readEarlyResponse(pending) {
-  const result = await pending
-  if (result.failed) throw result.error
-  return result.response
+function readBootRequest(key, load, decode) {
+  const early = takeEarlyRequest(key)
+  return readWithDeadline(async (signal) => {
+    if (!early) return decode(await load(signal))
+    const abort = () => early.abort(signal.reason)
+    signal.addEventListener('abort', abort, { once: true })
+    try {
+      const result = await early.pending
+      if (result.failed) throw result.error
+      return await decode(result.response)
+    } finally {
+      signal.removeEventListener('abort', abort)
+    }
+  })
 }
 
 const webUiState = {
-  get: () => invoke('ui-state:get'),
+  get: () => invokeRead('ui-state:get'),
   patch: (patch) => invoke('ui-state:patch', patch),
   onChanged: (callback) => subscribe('ui-state:changed', callback)
 }
@@ -211,12 +138,10 @@ export function startupUiStateApi() {
   if (window.mica) return window.mica.uiState
   return {
     ...webUiState,
-    get: () => {
-      const early = takeEarlyRequest('uiState')
-      return early
-        ? readEarlyResponse(early).then((response) => readInvokeResponse(response, 'ui-state:get'))
-        : webUiState.get()
-    }
+    get: () => readBootRequest('uiState', (signal) => fetch('/api/invoke', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: '{"channel":"ui-state:get"}', signal
+    }), (response) => readInvokeResponse(response, 'ui-state:get'))
   }
 }
 
@@ -389,14 +314,14 @@ function createWebApi(env) {
       subagentDetail: (id, taskId) => invoke('chat:subagent-detail', { id, taskId }),
       killSubagent: (id, taskId) => invoke('chat:kill-subagent', { id, taskId }),
       restartSubagent: (id, taskId) => invoke('chat:restart-subagent', { id, taskId }),
-      history: (sessionId) => invoke('chat:history', { sessionId }),
-      historyPage: (sessionId, options = {}) => invoke('chat:history-page', { sessionId, ...options }),
-      restore: ({ id, sessionId, from }) => invoke('chat:restore', { id, sessionId, from }),
+      history: (sessionId) => invokeRead('chat:history', { sessionId }),
+      historyPage: (sessionId, options = {}, request) => invokeRead('chat:history-page', { sessionId, ...options }, request),
+      restore: ({ id, sessionId, from }, request) => invokeRead('chat:restore', { id, sessionId, from }, request),
       inputHistory: {
         read: () => invoke('chat:input-history:read'),
         append: (text) => invoke('chat:input-history:append', { text })
       },
-      meta: (sessionId, cwd) => invoke('chat:meta', { sessionId, cwd }),
+      meta: (sessionId, cwd, request) => invokeRead('chat:meta', { sessionId, cwd }, request),
       models: () => invoke('chat:models'),
       roles: () => invoke('chat:roles'),
       // 工具行 emoji：跑 agent 的宿主把注册表投影成 `$MICA_HOME/tool-icons.json`，
@@ -512,7 +437,7 @@ function createWebApi(env) {
       saveAttachment: ({ file, onProgress, signal } = {}) =>
         uploadAttachment(file, { onProgress, signal }),
       dispose: (id) => invoke('chat:dispose', { id }),
-      isRunning: (id, sessionId) => invoke('chat:is-running', { id, sessionId }),
+      isRunning: (id, sessionId, request) => invokeRead('chat:is-running', { id, sessionId }, request),
       onEvent: (callback) => subscribe('chat:event', callback),
       onExit: (callback) => subscribe('chat:exit', callback),
       onQueueState: (callback) => subscribe('chat:queue-state', callback),
@@ -692,10 +617,10 @@ function createWebApi(env) {
       sessionDetail: (sessionId) => invoke('stats:session-detail', { sessionId }),
       // 带上 `since` 时宿主会在列表没变的情况下只回一个标记（见 host/stats.js）：
       // 页面每 10 秒轮一次，不必每次把上千条会话重新序列化一遍。
-      listSessions: (options) => invoke('stats:list-sessions', options),
+      listSessions: (options) => invokeRead('stats:list-sessions', options),
       sessionSyncProgress: () => invoke('stats:session-sync-progress'),
       // 会话行上的插件标记（标签色点等）：宿主不认识具体插件，只转交这份通用结构。
-      listAnnotations: () => invoke('stats:list-annotations'),
+      listAnnotations: () => invokeRead('stats:list-annotations'),
       setAnnotation: ({ pluginId, sessionId, optionId, on }) =>
         invoke('stats:set-annotation', { pluginId, sessionId, optionId, on }),
       // 插件在自己的页面里改了色板（新增 / 改名 / 换色 / 删标签）：只重读标记，不必
@@ -706,10 +631,10 @@ function createWebApi(env) {
       searchSessions: (query, sinceMs = 0) => invoke('stats:search-sessions', { query, sinceMs }),
       sessionTitle: (sessionId) => invoke('stats:session-title', { sessionId }),
       deleteSession: (sessionId) => invoke('stats:delete-session', { sessionId }),
-      listPins: () => invoke('stats:list-pins'),
-      listSort: () => invoke('stats:list-sort'),
+      listPins: () => invokeRead('stats:list-pins'),
+      listSort: () => invokeRead('stats:list-sort'),
       setSort: (section, ids) => invoke('stats:set-sort', { section, ids }),
-      listProjects: () => invoke('stats:list-projects'),
+      listProjects: () => invokeRead('stats:list-projects'),
       createProjectGroup: (name, parentId = null) =>
         invoke('stats:create-project-group', { name, parentId }),
       renameProjectGroup: (groupId, name) =>
@@ -781,12 +706,12 @@ export async function ensureMicaApi() {
   if (typeof window === 'undefined') return null
   if (window.mica) return window.mica
 
-  const early = takeEarlyRequest('env')
-  const response = await (early ? readEarlyResponse(early) : fetch('/api/env', { cache: 'no-store' }))
-  if (response.status === 403)
-    throw new AccessDeniedError('跨源请求被拒绝（请用运行时打印的地址打开页面）', { status: 403 })
-  if (!response.ok) throw new Error('无法连接 Mica Code 服务端')
-  const env = await response.json()
+  const env = await readBootRequest('env', (signal) => fetch('/api/env', { cache: 'no-store', signal }), (response) => {
+    if (response.status === 403)
+      throw new AccessDeniedError('跨源请求被拒绝（请用运行时打印的地址打开页面）', { status: 403 })
+    if (!response.ok) throw new Error('无法连接 Mica Code 服务端')
+    return response.json()
+  })
 
   window.mica = createWebApi(env)
   return window.mica

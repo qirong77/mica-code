@@ -787,9 +787,6 @@ export default function App() {
     () => dismissSessionInterruptions(sessions, acknowledgedInterruptions),
     [sessions, acknowledgedInterruptions]
   )
-  // 会话清单是否至少加载回来过一次：地址栏里的 session 要等它到位才换成带标题/工作目录的
-  // 标签页（否则只能按 id 开一个无名页签）。列表为空也是「加载过了」。
-  const [sessionsLoaded, setSessionsLoaded] = useState(false)
   const [pins, setPins] = useState({})
   const [sortOrder, setSortOrder] = useState({ pinned: [], sessions: [], recent: [] })
   // 插件给会话挂的标记（侧栏圆点 + 右键菜单项）。宿主只认「选项 = id + 名字 + 颜色」，
@@ -894,9 +891,7 @@ export default function App() {
           })
           .catch((error) => console.error('load sessions failed', error))
           // 失败也算「加载过了」：地址栏里的会话照旧按 id 打开，比一直等着强。
-          .finally(() => {
-            if (isCurrent()) setSessionsLoaded(true)
-          }),
+          ,
         // CLI 也能改插件标记，普通轮询顺带读回；展示来源和索引通知只消费已有索引。
         cachedOnly ? undefined : refreshAnnotations()
       ])
@@ -2236,16 +2231,16 @@ export default function App() {
     if (next && next !== window.location.href)
       window.history.replaceState(window.history.state, '', next)
   }, [activeSessionId])
-  // 地址栏里指定的会话在启动时打开/切过去（分享链接的落地点）。等会话清单回来再动手，
-  // 才能拿标题与工作目录开页签；清单里没有这条（已被删）时仍按 id 打开，让会话那侧报错。
+  // 地址栏里的会话是分享链接的落地点，不能等侧栏全量索引。先按 id 挂上页签，
+  // 标题与工作目录由后续索引 / restore 补齐；否则公网入口慢时会先卡在侧栏列表，
+  // 用户甚至看不到会话正文的加载状态。
   useEffect(() => {
-    if (!sessionsLoaded) return
     const target = urlSessionRef.current
     if (!target) return
     urlSessionRef.current = null
     const row = sessions.find((item) => item.id === target)
     openSession(row ? { id: row.id, title: row.title, cwd: row.cwd } : { id: target })
-  }, [openSession, sessions, sessionsLoaded])
+  }, [openSession, sessions])
   const commandFor = useCallback(
     (id) => nodesRef.current.find((node) => node.id === id)?.command || 'mica',
     [nodesRef]

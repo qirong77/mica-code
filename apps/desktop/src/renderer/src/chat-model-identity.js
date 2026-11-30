@@ -24,15 +24,13 @@ export function modelProviderGroups(models) {
 }
 
 /**
- * 「模型 + 推理强度」同一个入口上的文案：模型名 + 这一轮真正会发出去的档位。
+ * 「服务商 / 模型 + 推理强度」同一个入口上的文案：完整模型 id + 这一轮真正会发出去的档位。
  *
- * 带上服务商那一截会把档位挤出按钮宽度，服务商留在浮层的第一层与悬停提示里；
- * `—` 表示这个模型没有任何档位，不写出来。
+ * `modelId` 已经是带服务商的完整 id（例如 `us-codexgo/gpt-6-sol`），直接展示它，
+ * 不要再按斜杠拆分：模型名本身也允许包含斜杠。`—` 表示这个模型没有任何档位，不写出来。
  */
 export function modelTriggerLabel(modelId, effort) {
   if (!modelId) return ''
-  const cut = modelId.indexOf('/')
-  const name = cut >= 0 ? modelId.slice(cut + 1) : modelId
   const level = effort && effort !== '—' ? effort : ''
-  return [name, level].filter(Boolean).join(' ')
+  return [modelId, level].filter(Boolean).join(' ')
 }

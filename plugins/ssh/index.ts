@@ -73,7 +73,7 @@ export default function setup(ctx: PluginContext): void {
     id: 'ssh',
     // 排在项目说明之后：主机清单是会变的内容，前面稳定的前缀不跟着它失效。
     order: 60,
-    render: createPromptSection(dataFile, scope),
+    render: createPromptSection(dataFile, scope, () => ctx.settings.get().shellApiUrl ?? ''),
   });
 
   const panel = ctx.desktop?.panel?.(

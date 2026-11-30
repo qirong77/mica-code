@@ -23,23 +23,43 @@ function describe(host: SshHost): string {
 }
 
 /** `total` 是配置好的总数：本次会话一台都没勾时，模型需要知道「去面板里勾」。 */
-export function renderPromptSection(hosts: SshHost[], total = hosts.length): string {
+export function renderPromptSection(hosts: SshHost[], total = hosts.length, shellApiUrl = ''): string {
+  // URL 会进入模型上下文；拒绝凭据、查询参数与片段，避免把秘密带进 prompt。
+  let url = '';
+  try {
+    const parsed = new URL(shellApiUrl.trim());
+    if (['http:', 'https:'].includes(parsed.protocol) && !parsed.username && !parsed.password && parsed.pathname === '/' && !parsed.search && !parsed.hash)
+      url = parsed.toString().replace(/\/$/, '');
+  } catch {
+    // 未配置或地址无效时不注入。
+  }
+  const shellApi = url
+    ? [
+        '',
+        `已配置 shell-api：${url}`,
+        '需要通过它操作对应机器时，使用本机 `run_shell` 调用 shell-ai-server 的 HTTP API，不要把它当作 SSH 主机。',
+        `执行脚本：POST ${url}/shell/script，请求体使用 {"script":"...","cwd":"/可选目录","timeout":毫秒,"shell":"/bin/bash"}；检查 HTTP 状态和响应的 ok，再从 data.stdout、data.stderr、data.exitCode、data.timedOut 读取结果。`,
+        'shell-api 默认无认证、无 TLS；只在可信网络或受保护的 HTTPS 代理后使用。请求超时或取消后不要自动重试写操作，因为远端状态可能未知。',
+      ].join('\n')
+    : '';
   if (hosts.length === 0) {
     if (total === 0) {
-      return '还没有配置任何服务器：需要远程操作时请用户打开输入框上方的「SSH」，填地址、账号与认证方式后点「连接」。';
+      return url
+        ? `没有配置 SSH 主机。${shellApi}`
+        : '还没有配置任何服务器：需要远程操作时请用户打开输入框上方的「SSH」，填地址、账号与认证方式后点「连接」。';
     }
     // 配了但没进本次会话：说清下一步做什么，而不是让模型以为这台机器不存在。
     return [
       `已经配置了 ${total} 台服务器，但都没有添加到本次会话，所以 \`ssh_*\` 工具用不了。`,
       '需要时请用户在「SSH」面板的服务器表里，勾上要用那台的「添加到会话」。',
-    ].join('\n');
+    ].join('\n') + shellApi;
   }
-  return ['本次会话可用的远程服务器：', ...hosts.map((host) => describe(host))].join('\n');
+  return ['本次会话可用的远程服务器：', ...hosts.map((host) => describe(host))].join('\n') + shellApi;
 }
 
-export function createPromptSection(dataFile: string, scope: SshScope): () => string {
+export function createPromptSection(dataFile: string, scope: SshScope, shellApiUrl: () => string = () => ''): () => string {
   return () => {
     const data = readData(dataFile);
-    return renderPromptSection(scopedHosts(data, scope.explicit()), data.hosts.length);
+    return renderPromptSection(scopedHosts(data, scope.explicit()), data.hosts.length, shellApiUrl());
   };
 }

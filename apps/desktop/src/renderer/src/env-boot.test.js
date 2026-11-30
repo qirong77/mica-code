@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
 import { AccessDeniedError, ensureMicaApi, startupUiStateApi } from './transport.js'
 
-const source = readFileSync(new URL('../public/runtime-boot-v2.js', import.meta.url), 'utf8')
+const source = readFileSync(new URL('../public/runtime-boot-v3.js', import.meta.url), 'utf8')
 const originalFetch = globalThis.fetch
 const sharedSnapshot = { workspace: { activeId: 'demo' } }
 const envResponse = (platform = 'test') => ({ ok: true, json: async () => ({ platform }) })
@@ -15,7 +15,9 @@ function setup({ pathname = '/', search = '', protocol = 'https:', envFetch = as
   globalThis.document = { addEventListener: vi.fn(), hidden: false }
   globalThis.EventSource = class {}
   globalThis.fetch = vi.fn((url) => url === '/api/env' ? envFetch() : Promise.resolve(uiStateResponse()))
-  return () => runInNewContext(source, { window, location, fetch: globalThis.fetch, URLSearchParams, Promise })
+  return () => runInNewContext(source, {
+    window, location, fetch: globalThis.fetch, URLSearchParams, Promise, AbortController
+  })
 }
 
 afterEach(() => {
@@ -31,10 +33,10 @@ describe('并行请求运行时环境与共享界面状态', () => {
       const boot = setup({ pathname, search })
       boot()
       expect(fetch).toHaveBeenCalledTimes(2)
-      expect(fetch).toHaveBeenCalledWith('/api/env', { cache: 'no-store' })
-      expect(fetch).toHaveBeenCalledWith('/api/invoke', {
+      expect(fetch).toHaveBeenCalledWith('/api/env', expect.objectContaining({ cache: 'no-store' }))
+      expect(fetch).toHaveBeenCalledWith('/api/invoke', expect.objectContaining({
         method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"channel":"ui-state:get"}'
-      })
+      }))
       expect(await startupUiStateApi().get()).toEqual(sharedSnapshot)
       const api = await ensureMicaApi()
       expect(api.platform).toBe('test')

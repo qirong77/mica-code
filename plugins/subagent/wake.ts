@@ -38,8 +38,6 @@ export type SubagentWakeHost = {
   consume(ids: readonly number[]): void;
   /** 提交一条系统输入；`false` 表示宿主没收（忙/没通路）。 */
   submit(text: string, displayText: string): Promise<boolean>;
-  /** 送达时给用户留一句说明。 */
-  notice?(text: string): void;
   setTimer?(run: () => void, ms: number): unknown;
   clearTimer?(timer: unknown): void;
 };
@@ -106,7 +104,6 @@ export class SubagentWaker {
       const ok = await this.host.submit(renderWakePrompt(events), wakeDisplay(events));
       if (!ok) return;
       this.host.consume(events.map((event) => event.id));
-      this.host.notice?.(`子会话有新动态，已回到对话（${wakeDisplay(events)}）`);
     } finally {
       this.sending = false;
       if (this.pendingBurst) {

@@ -134,7 +134,7 @@ const plugin: MicaPlugin = {
     });
     // 唤醒器单独一层：「记录事件」永远发生，「送达」要父会话有空、用户在等。
     // 提交走 `source: 'system'`：模型看到的是系统事件，不会被伪装成用户发言；
-    // 用户在界面上看到的是下面那条 notice + 模型的新一轮回答。
+    // 不再额外发一条 UI notice，主会话会根据这段系统事件正常生成回复。
     const waker = new SubagentWaker({
       inTurn: () => inTurn,
       busy: () => {
@@ -153,7 +153,6 @@ const plugin: MicaPlugin = {
         const result = await ctx.runtime.submit(text, { source: 'system', displayText });
         return result.ok;
       },
-      notice: (text) => ctx.ui?.notice(text, { command: 'subagent', status: 'info', surface: 'conversation' }),
     });
 
     // 一轮结束时做两件事：撤掉「这一轮在跑」标记并把攒下的事件送出去；还有子会话在跑

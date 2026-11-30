@@ -2,9 +2,11 @@
 
 让模型操作**远端**服务器。走系统 OpenSSH（`/usr/bin/ssh`），不是自实现的 SSH 协议——`~/.ssh/config`、私钥、ssh-agent、ProxyJump、2FA、known_hosts 全部沿用用户已有的那套。
 
-## 为什么不是「自建 HTTP shell」
+## shell-api（可选）
 
-浏览器里那个 `http://host:9100/` 的问题不是慢，是**端口对着公网就等同于把 root shell 挂上去**。这里的暴露面反过来：目标机不开任何端口，本机出站连 22。
+在插件设置的「shell-api 地址」填入 [shell-ai-server](https://github.com/qirong77/shell-ai-server) 的 HTTP(S) 地址后，会在提示词中告知模型用本机 `run_shell` 请求它的 API；不新增执行工具，也不属于 SSH 面板的主机或会话授权范围。留空不注入。地址只支持 origin，不带凭据、路径或查询参数。
+
+**安全提示：**该服务默认无认证和 TLS，暴露到公网等同开放远程 shell。只在可信网络或受保护的代理后使用，并限制运行账号权限。服务端请求超时或断开后命令可能仍在运行，不要自动重试写操作。此方式不能使用 `ssh_session` 的持久 shell。
 
 ## 模型侧只有四个工具
 

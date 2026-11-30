@@ -24,7 +24,6 @@ function harness(overrides: Partial<SubagentWakeHost> = {}, initial: SubagentEve
   const events = [...initial];
   const consumed: number[][] = [];
   const submit = vi.fn(async () => true);
-  const notice = vi.fn();
   const host: SubagentWakeHost = {
     inTurn: () => false,
     busy: () => false,
@@ -39,10 +38,9 @@ function harness(overrides: Partial<SubagentWakeHost> = {}, initial: SubagentEve
       }
     },
     submit,
-    notice,
     ...overrides,
   };
-  return { host, events, consumed, submit, notice };
+  return { host, events, consumed, submit };
 }
 
 describe('shouldWake', () => {
@@ -83,7 +81,7 @@ describe('renderWakePrompt', () => {
 
 describe('SubagentWaker', () => {
   it('submits one system turn and consumes the events that were sent', async () => {
-    const { host, events, consumed, submit, notice } = harness();
+    const { host, events, consumed, submit } = harness();
     const waker = new SubagentWaker(host);
     await waker.flush();
 
@@ -93,7 +91,6 @@ describe('SubagentWaker', () => {
     expect(display).toBe('子会话动态：跑测试');
     expect(consumed).toEqual([[1]]);
     expect(events).toHaveLength(0);
-    expect(notice).toHaveBeenCalledOnce();
   });
 
   it('does not take the turn while the parent is still running', async () => {

@@ -37,6 +37,14 @@
       "unit": "秒",
       "default": "600",
       "hint": "同一台机器的连续命令复用一条连接；调小会在空闲后断开重连"
+    },
+    {
+      "key": "shellApiUrl",
+      "label": "shell-api 地址",
+      "type": "text",
+      "format": "url",
+      "placeholder": "http://127.0.0.1:9100",
+      "hint": "可选：仅填 HTTP(S) 地址（不含路径或凭据），配置后注入 prompt；服务端默认无认证，请勿直接暴露公网"
     }
   ],
   "status": [

@@ -464,7 +464,7 @@
 
    输入框上方工具条里的「设备」：一个贴着按钮的小面板，选电脑和项目就直接切过去。
    面板 fixed 定位——工具条自己有 `overflow:auto`，absolute 会被裁掉。 */
-.cloud-sync-device {
+.cloud-sync-device-composer {
   position: relative;
   display: inline-flex;
   min-width: 0;
