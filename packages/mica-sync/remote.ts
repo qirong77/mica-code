@@ -1,5 +1,5 @@
 import { createHmac } from 'node:crypto';
-import { normalizeSyncServerUrl } from './client.js';
+import { budgetLabel, normalizeSyncServerUrl } from './client.js';
 import { openDocument, sealDocument, type SealedDocument } from './crypto.js';
 import type { MicaAskPending } from '@packages/mica-runtime/codexProtocol.js';
 
@@ -175,10 +175,19 @@ export class RemoteHttpError extends Error {
   }
 }
 
+/** 中转在整个等待预算内没有回音：说清楚是「多久没回」，别把 `fetch` 的原文抛给用户。 */
+export class RemoteTimeoutError extends RemoteHttpError {
+  constructor(method: string, path: string, budget: number) {
+    super(504, `中转服务器 ${budgetLabel(budget)}未响应（${method} ${path.split('?')[0]}）`);
+    this.name = 'TimeoutError';
+  }
+}
+
 export type RemoteClientOptions = {
   serverUrl: string;
   token: string;
-  fetchImpl?: typeof fetch;
+  /** 与同步客户端一致：只要一个返回 Response 的函数，便于宿主注入（超时、日志、测试）。 */
+  fetchImpl?: (url: string, init?: RequestInit) => Promise<Response>;
   timeoutMs?: number;
 };
 
@@ -197,7 +206,12 @@ export function createRemoteClient(options: RemoteClientOptions) {
     signal?: AbortSignal,
   ): Promise<T> {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeout);
+    // 自己掐断（超时）与外部取消（停用、换凭据）要分开：前者是故障，后者不是。
+    let expired = false;
+    const timer = setTimeout(() => {
+      expired = true;
+      controller.abort();
+    }, timeout);
     const combined = signal ? AbortSignal.any([controller.signal, signal]) : controller.signal;
     try {
       const response = await doFetch(`${base}${path}`, {
@@ -221,6 +235,9 @@ export function createRemoteClient(options: RemoteClientOptions) {
         throw new RemoteHttpError(response.status, message, payload);
       }
       return payload as T;
+    } catch (error) {
+      if (expired && !signal?.aborted) throw new RemoteTimeoutError(init.method ?? 'GET', path, timeout);
+      throw error;
     } finally {
       clearTimeout(timer);
     }

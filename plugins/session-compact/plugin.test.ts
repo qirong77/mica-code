@@ -9,7 +9,6 @@ import type {
   PluginContext,
   PluginIdleCompactOptions,
   PluginIdleCompactOutcome,
-  PluginPanelHandler,
   PluginSessionMenuHandler,
   PluginTurnPrepareEvent,
 } from '@packages/mica-plugin/index.js';
@@ -52,7 +51,6 @@ type HarnessOptions = {
 
 type Harness = {
   run: (action: string) => Promise<{ message?: string } | void>;
-  runShortcut: (action: string) => ReturnType<PluginPanelHandler['action']>;
   prepare: (event: PluginTurnPrepareEvent) => Promise<void>;
   before: (event: RuntimeTurnBeforeHookEvent) => Promise<void>;
   after: (event: { input: RuntimeInput; outcome: RuntimeTurnAfterHookEvent['outcome'] }) => Promise<void>;
@@ -107,7 +105,6 @@ function createHarness(outcome: PluginIdleCompactOutcome | Error, options: Harne
   let background: PluginBackgroundTask | undefined;
   let ticks = 0;
   let seq = 0;
-  let panel: PluginPanelHandler = { view: () => ({ title: '未注册' }), action: () => ({}) };
   let handler: PluginSessionMenuHandler = { run: async () => ({ message: '未注册' }) };
   const currentOwner = {};
   let rewriteHandler: ((messages: unknown[], agent: never) => Promise<unknown[] | null>) | undefined;
@@ -191,12 +188,6 @@ function createHarness(outcome: PluginIdleCompactOutcome | Error, options: Harne
       },
     },
     onDispose: () => {},
-    desktop: {
-      panel: (value: PluginPanelHandler) => {
-        panel = value;
-        return { pluginId: 'session-compact', dispose() {} };
-      },
-    },
     sessionMenu: {
       register: (value: PluginSessionMenuHandler) => {
         handler = value;
@@ -301,7 +292,6 @@ function createHarness(outcome: PluginIdleCompactOutcome | Error, options: Harne
 
   return {
     run: async (action) => handler.run({ action }),
-    runShortcut: (action) => panel.action({ action }),
     prepare: (event) => runHooks('turn:prepare', event) as Promise<void>,
     before: (event) => runHooks('turn:before', event) as Promise<void>,
     after: (event) => runHooks('turn:after', turnAfter(event)) as Promise<void>,
@@ -419,14 +409,6 @@ describe('session compaction menu', () => {
     expect((await harness.run('quick'))?.message).toBe('快速压缩（强力）完成：806K → 约 46K（清掉 760K）');
     expect(harness.calls).toEqual([{ mode: 'quick', clearToolResultsOnly: true }, { mode: 'quick' }]);
     expect(harness.requests).toEqual([]);
-  });
-
-  it('routes the desktop shortcut to the same strong compaction action', async () => {
-    const harness = createHarness(applied());
-    const shortcut = manifest.desktop.panel.shortcuts[0]!;
-    expect(shortcut.label).toBe('快速压缩（强力）');
-    expect(await harness.runShortcut(shortcut.action)).toEqual(await harness.run('quick'));
-    expect(harness.calls).toEqual([{ mode: 'quick' }, { mode: 'quick' }]);
   });
 
   it('model compaction sends the dialogue through the plugin llm', async () => {

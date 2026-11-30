@@ -573,12 +573,13 @@ describe('增量队列与并发', () => {
       expect(await runner.sync({ client, checkpoint, progress })).toMatchObject({
         outcome: 'pending',
         downloaded: 1,
-        uploaded: 0,
+        // 被租约挡住的只有那条会话：本机 config.json 照常发出去（下载与上传是两条流）。
+        uploaded: 1,
       });
       expect(saved.at(-1)?.pending?.[live]?.version).toBe(1);
       expect(saved.at(-1)?.cursor).toBe(2);
       expect(read(b, next)).toBe(read(a, next));
-      expect(push).not.toHaveBeenCalled();
+      expect(push.mock.calls.map(([body]) => body.key)).toEqual(['config.json']);
       expect(get.mock.calls).toEqual([[next]]);
     } finally {
       lease.release();
@@ -590,9 +591,9 @@ describe('增量队列与并发', () => {
       checkpoint,
       progress,
     });
-    expect(report).toMatchObject({ outcome: 'ok', downloaded: 1, uploaded: 1, sessionsChanged: true });
+    expect(report).toMatchObject({ outcome: 'ok', downloaded: 1, uploaded: 0, sessionsChanged: true });
     expect(get.mock.calls).toEqual([[live]]);
-    expect(progress.mock.calls.at(-1)?.[0]).toEqual({ direction: 'push', count: 1 });
+    expect(progress.mock.calls.map(([value]) => value)).toContainEqual({ direction: 'push', count: 1 });
   });
 
   it('分页预算耗尽与损坏的游标都阻断上传', async () => {
@@ -643,9 +644,14 @@ describe('增量队列与并发', () => {
     put(b, 'model-rules.json', '{}');
     await makeRunner(a, MACHINE_A).sync();
     const runner = makeRunner(b, MACHINE_B);
+    const pushed: string[] = [];
     const report = await runner.sync({
       client: {
         ...runner.client,
+        async pushDocument(input) {
+          pushed.push(input.key);
+          return runner.client.pushDocument(input);
+        },
         async getDocument(key) {
           const doc = await runner.client.getDocument(key);
           put(b, key, '{"savedDuringFetch":true}');
@@ -653,7 +659,9 @@ describe('增量队列与并发', () => {
         },
       },
     });
-    expect(report).toMatchObject({ outcome: 'pending', uploaded: 0, downloaded: 0 });
+    // config.json 这一轮被挡下了，但没有理由连带挡住与本轮无关的本机文件。
+    expect(report).toMatchObject({ outcome: 'pending', uploaded: 1, downloaded: 0 });
+    expect(pushed).toEqual(['model-rules.json']);
     expect(read(b, 'config.json')).toBe('{"savedDuringFetch":true}');
     expect(runner.state.pending?.['config.json']).toBeDefined();
     expect((await runner.sync()).outcome).toBe('ok');
@@ -747,13 +755,15 @@ describe('增量队列与并发', () => {
         await runner.sync({
           client: { ...runner.client, getDocument: async (key) => transform((await runner.client.getDocument(key))!) },
         }),
-      ).toMatchObject({ outcome: 'error', uploaded: 0, downloaded: 0 });
+      ).toMatchObject({ outcome: 'error', downloaded: 0 });
       expect(runner.state.pending?.['config.json']?.version).toBe(1);
     }
+    // 与本轮无关的本机文件在第一条错误轮里就已经发出去了，不会因为坏正文反复重发。
+    expect(runner.state.documents['storage.json']?.version).toBe(1);
     const saved = structuredClone(runner.state);
     expect(await makeRunner(b, MACHINE_B).sync({ state: saved })).toMatchObject({
       outcome: 'ok',
-      uploaded: 1,
+      uploaded: 0,
       downloaded: 1,
     });
   });
@@ -1107,12 +1117,13 @@ it('超限的远端版本保留待办，后续轮不重复取正文，提高上�
   await makeRunner(a, MACHINE_A).sync();
   const runner = makeRunner(b, MACHINE_B);
   const get = vi.spyOn(runner.client, 'getDocument');
-  expect(await runner.sync({ maxDocumentBytes: 64 })).toMatchObject({ outcome: 'pending', uploaded: 0, downloaded: 1 });
+  // 超限的那份留在待办里，但本机 config.json 不等它，照样先发出去。
+  expect(await runner.sync({ maxDocumentBytes: 64 })).toMatchObject({ outcome: 'pending', uploaded: 1, downloaded: 1 });
   expect(runner.state.pending?.[key]?.requiredBytes).toBe(128);
   get.mockClear();
   expect((await runner.sync({ maxDocumentBytes: 64 })).outcome).toBe('pending');
   expect(get).not.toHaveBeenCalled();
-  expect(await runner.sync()).toMatchObject({ outcome: 'ok', uploaded: 1, downloaded: 1 });
+  expect(await runner.sync()).toMatchObject({ outcome: 'ok', uploaded: 0, downloaded: 1 });
 });
 
 it('等正文时另一个进程取得会话租约，不会覆盖它刚打开的文件', async () => {
@@ -1151,3 +1162,57 @@ function findFiles(root: string, out: string[] = []): string[] {
   }
   return out;
 }
+
+/**
+ * 下载与上传是两条流：首次同步要拉几十上百份会话，本机的新会话与配置不该排在
+ * 那后面。这里把下载停在第一份远端文档上，再看本机的会话有没有先发出去。
+ */
+it('云端正在下载时，本机的会话已经上传', async () => {
+  const remote = makeHome('parallel-a');
+  for (const id of ['a1', 'a2', 'a3']) {
+    put(remote, `sessions/${id}.json`, JSON.stringify({ id, turnState: 'completed', originMachineId: MACHINE_A }));
+  }
+  expect((await makeRunner(remote, MACHINE_A).sync()).outcome).toBe('ok');
+
+  const local = makeHome('parallel-b');
+  put(local, 'sessions/local.json', JSON.stringify({ id: 'local', turnState: 'completed', originMachineId: MACHINE_B }));
+  const runner = makeRunner(local, MACHINE_B);
+  let release = () => {};
+  const downloadGate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let parked = () => {};
+  const firstDownload = new Promise<void>((resolve) => {
+    parked = resolve;
+  });
+  let downloads = 0;
+  let uploaded = () => {};
+  const firstUpload = new Promise<string>((resolve) => {
+    uploaded = () => resolve('uploaded');
+  });
+  const running = runner.sync({
+    client: {
+      ...runner.client,
+      async getDocument(key) {
+        if (downloads++ === 0) {
+          parked();
+          await downloadGate;
+        }
+        return runner.client.getDocument(key);
+      },
+      async pushDocument(input) {
+        if (input.key === 'sessions/local.json') uploaded();
+        return runner.client.pushDocument(input);
+      },
+    },
+  });
+  await firstDownload;
+  // 旧实现要等下载全部跑完才轮到上传，这里就会超时。
+  const timeout = new Promise<string>((resolve) => {
+    setTimeout(() => resolve('timeout'), 2_000).unref?.();
+  });
+  expect(await Promise.race([firstUpload, timeout])).toBe('uploaded');
+  release();
+  expect(await running).toMatchObject({ outcome: 'ok', downloaded: 3 });
+  expect(read(local, 'sessions/local.json')).toContain('"local"');
+});

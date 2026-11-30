@@ -30,7 +30,6 @@ import {
   IconChevronDown,
   IconChevronRight,
   IconCopy,
-  IconAt,
   IconCornerUpLeft,
   IconDots,
   IconExternalLink,
@@ -3223,6 +3222,10 @@ export function MessageRowView({
       data-latest-reply={latestReply || undefined}
       className={`chat-message chat-message-assistant ${message.done ? '' : 'chat-message-active'}`}
     >
+      {/* 每一段返回前面一枚圆点：一轮里模型会分好几次说话（说完就调工具、回来说下一段），
+          没有标记时几段正文连成一片，看不出这是几次返回。行是块布局（见 main-chat.css），
+          标记绝对定位挂在正文左侧的留白里，正文因此统一缩进一个标记列的宽度。 */}
+      <div className="chat-message-marker" aria-hidden="true">●</div>
       <div className="chat-message-body">
         <Markdown text={message.text || ''} onOpenFile={onOpenFile} streaming={!message.done} />
       </div>
@@ -3883,8 +3886,11 @@ export function ChatView({
   onOpenSettings,
   onOpenPluginSettings,
   onSessionRenamed,
-  onShareSession
+  onShareSession,
+  remoteChat = null
 }) {
+  // 远程会话把同一组方法包在 `remoteChat` 里；本机会话走宿主。
+  const chat = remoteChat || window.mica.chat
   const pageVisible = usePageVisible(visible)
   const visibleRef = useLatest(visible)
   const nodeId = node?.id || null
@@ -4117,8 +4123,8 @@ export function ChatView({
   const listRef = useRef(null)
   const transcriptRef = useRef(null)
   const composerDockRef = useRef(null)
-  // 补全浮层贴着自己那个工具栏按钮展开（与「项目」「Git 分支」同一个定位规则）。
-  const atButtonRef = useRef(null)
+  // 补全浮层贴着自己那个工具栏按钮展开（与「项目」「Git 分支」同一个定位规则）；
+  // `@` 文件补全没有自己的按钮了，退回输入框所在的 dock 定位。
   const slashButtonRef = useRef(null)
   const bottomScrollRef = useRef(null)
   const [pluginSummaryHost, setPluginSummaryHost] = useState(null)
@@ -4213,7 +4219,7 @@ export function ChatView({
     setLoadingEarlier(true)
     setHistoryPageError('')
     try {
-      const older = await window.mica.chat.historyPage(sessionId, { before: current.nextBefore, all }, {
+      const older = await chat.historyPage(sessionId, { before: current.nextBefore, all }, {
         signal: request.controller.signal
       })
       const status = historyPageRequestStatus(request, {
@@ -4766,7 +4772,7 @@ export function ChatView({
     (sessionId = sessionIdRef.current) => {
       if (!sessionId) return
       const targetNodeId = nodeIdRef.current
-      window.mica.chat.meta(sessionId).then((value) => {
+      chat.meta(sessionId).then((value) => {
         if (value && nodeIdRef.current === targetNodeId && sessionIdRef.current === sessionId) {
           setMeta((previous) => mergeSavedContext(previous, value))
         }
@@ -5117,7 +5123,7 @@ export function ChatView({
     // 事件流是广播给所有页面的，帧里带的是持有 run 的那个节点的 id：工作区只有一份，
     // 所以「本会话的 run」在所有页面里都是同一个 node id，认领它就是认领本节点。
     const currentRunKey = () => nodeIdRef.current
-    const offEvent = window.mica.chat.onEvent(({ id, sequence, event }) => {
+    const offEvent = chat.onEvent(({ id, sequence, event }) => {
       if (id !== currentRunKey() && !ownsContextUpdate(event, sessionIdRef.current)) return
       if (event?.type === 'session_context_updated') {
         if (sessionIdRef.current && event.sessionID !== sessionIdRef.current) return
@@ -5135,13 +5141,13 @@ export function ChatView({
     })
     // 插件（工具）抛出的选择题：像事件流一样按节点认领，`ask: null` 表示这道题已经结束
     // （别人答了 / 超时 / 这一轮被中止），卡片要跟着消失而不是停在最后那个选项上。
-    const offAsk = window.mica.chat.onAsk((payload) => {
+    const offAsk = chat.onAsk((payload) => {
       if (payload.id !== currentRunKey()) return
       liveStateVersionRef.current.ask += 1
       setPendingAsk(payload.ask || null)
       setAskSubmitting(false)
     })
-    const offExit = window.mica.chat.onExit((payload) => {
+    const offExit = chat.onExit((payload) => {
       if (payload.id !== currentRunKey()) return
       // An idle resident host can exit while we're watching a different writer. Its
       // exit cannot release that writer's lease; recheck instead of enabling Send.
@@ -5157,7 +5163,7 @@ export function ChatView({
       if (restoringRef.current) pendingExitRef.current = payload
       else processExitRef.current(payload)
     })
-    const offQueueState = window.mica.chat.onQueueState((payload) => {
+    const offQueueState = chat.onQueueState((payload) => {
       if (payload.id !== currentRunKey()) return
       liveStateVersionRef.current.queue += 1
       const items = Array.isArray(payload.queuedItems) ? payload.queuedItems : []
@@ -5182,7 +5188,7 @@ export function ChatView({
         return changed ? next : previous
       })
     })
-    const offQueueError = window.mica.chat.onQueueError((payload) => {
+    const offQueueError = chat.onQueueError((payload) => {
       if (payload.id !== nodeIdRef.current) return
       // turn/start 或 turn/steer 被 host 拒绝：这条消息从未进入队列，撤回
       // 乐观气泡（否则它会永远显示为"已排队"），输入框空闲时把原文放回去，
@@ -5201,7 +5207,7 @@ export function ChatView({
       // 这里只撤回气泡，不再叠一条一样的 /error。
       if (!payload.silent) appendNotice(payload.error || '消息发送失败', 'error')
     })
-    const offRunStarted = window.mica.chat.onRunStarted((payload) => {
+    const offRunStarted = chat.onRunStarted((payload) => {
       if (payload.id !== currentRunKey()) return
       // 恢复过程中先丢弃：restore() 自己会按运行态快照的 prompt 补这一行，
       // 而且它要等磁盘历史读完才能确定位置（不同轮次可能发送相同的文本，末尾那条用户行
@@ -5349,7 +5355,7 @@ export function ChatView({
         onSessionBoundRef.current?.(nodeId, finalSessionId)
       }
       const [finalPage, finalMeta] = await Promise.all([
-        window.mica.chat.historyPage(finalSessionId, { id: nodeId, from: historyPageRef.current?.startCursor }, request),
+        chat.historyPage(finalSessionId, { id: nodeId, from: historyPageRef.current?.startCursor }, request),
         window.mica.chat.meta(finalSessionId, undefined, request).catch(() => null)
       ])
       if (generation !== restoreGenerationRef.current || nodeIdRef.current !== nodeId) return false
@@ -5398,7 +5404,7 @@ export function ChatView({
       const liveStateVersion = { ...liveStateVersionRef.current }
       restoreQueueVersion = liveStateVersion.queue
       const result = await readChatRestore(
-        window.mica,
+        remoteChat ? { chat } : window.mica,
         { id: nodeId, sessionId, from: historyPageRef.current?.startCursor },
         { ...request, isCurrent: isCurrentRestore, getSessionId: () => sessionIdRef.current }
       )
@@ -6533,7 +6539,7 @@ export function ChatView({
       }
 
       const overrides = overridesRef.current.get(nodeId) || {}
-      window.mica.chat
+      chat
         .start({
           id: nodeId,
           sessionId: sessionIdRef.current || null,
@@ -6649,7 +6655,7 @@ export function ChatView({
     const targetNodeId = nodeId
     setStopping(true)
     setPhase('stopping')
-    window.mica.chat
+    chat
       // 中止打到持有这个 run 的节点上：附着在别的页签的 run 时是本节点不能直接停的，
       // 但用户看到的就是同一轮，允许他在这里停。
       .abort(runKey)
@@ -6973,7 +6979,7 @@ export function ChatView({
       const ask = pendingAsk
       if (!nodeId || !ask || askSubmitting) return
       setAskSubmitting(true)
-      const result = await window.mica.chat
+      const result = await chat
         .answerAsk(nodeId, {
           askId: ask.id,
           optionIds: Array.isArray(optionIds) ? optionIds : [],
@@ -6991,7 +6997,7 @@ export function ChatView({
   const updateAskActivity = useCallback(
     ({ askId, active }) => {
       if (!nodeId || !askId) return
-      void window.mica.chat
+      void chat
         .askActivity(nodeId, { askId, active: active === true })
         .catch(() => {})
     },
@@ -7808,15 +7814,6 @@ export function ChatView({
             {(workspaceActions || showEmpty) && <>
               {workspaceActions}
               <ArcoAction
-                ref={atButtonRef}
-                className="chat-context-action" aria-label="引用文件" title="引用文件（@）"
-                aria-expanded={completion?.kind === 'file'}
-                // 浮层开着时再点一次就是收起（和 Esc 同一条路：只收浮层，已经打进去的字留着）
-                onClick={() => (completion?.kind === 'file' ? setCompletion(null) : startContextCompletion('@'))}
-              >
-                <IconAt size={15} /><span>引用文件</span>
-              </ArcoAction>
-              <ArcoAction
                 ref={slashButtonRef}
                 className="chat-context-action" aria-label="选择能力" title="选择能力（/）"
                 aria-expanded={completion?.kind === 'skill'}
@@ -8228,7 +8225,7 @@ export function ChatView({
               completionFailed,
               completionFilter
             )}
-            anchorRef={completion.kind === 'skill' ? slashButtonRef : atButtonRef}
+            anchorRef={completion.kind === 'skill' ? slashButtonRef : null}
             fallbackRef={composerDockRef}
           />
         )}

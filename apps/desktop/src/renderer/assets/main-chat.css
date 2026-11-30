@@ -267,6 +267,38 @@
   line-height: 1.6;
 }
 
+/* 一段返回 = 一枚圆点 + 一块正文。行本身是块布局（上面 `.chat-message` 的
+   `display: block`），标记因此绝对定位挂在正文左侧的留白里，正文缩进一个标记列的
+   宽度——符号与列宽都跟子代理结果里那枚 `●` 一致。 */
+.main-chat .chat-transcript > .chat-message-assistant {
+  position: relative;
+  padding-inline-start: var(--chat-row-marker-width);
+}
+
+.main-chat .chat-message-assistant > .chat-message-marker {
+  position: absolute;
+  /* 与第一行正文垂直居中：行的 padding-top(6) + 行盒(13px × 1.6) 的一半 - 圆点自身高度的一半 */
+  inset-block-start: 12px;
+  inset-inline-start: 0;
+  padding-top: 0;
+  font-size: 9px;
+  line-height: 1;
+}
+
+/* 脚注与正文同一个左边界：按钮不许比正文更靠左，否则悬停时那一排图标像是别人的 */
+.main-chat .chat-message-assistant > .chat-message-footer {
+  padding-inline-start: var(--chat-row-marker-width);
+}
+
+/* 同一轮里连着说的几段（说完调工具、接着回来说下一段）：中间那几段不占脚注高度，
+   两段之间只剩行距。复制 / 引用仍然长在这一轮的最后一段上，那里本来就有完整正文。 */
+.main-chat
+  .chat-transcript
+  > .chat-message-assistant:has(+ .chat-message-assistant)
+  > .chat-message-footer {
+  display: none;
+}
+
 /* Reserve a footer so moving between text and actions never moves the message.
    整块脚注不再统一藏起来：「已完成 · 8.4s」那份本轮耗时是常显的，显隐只落在操作按钮
    与时间上，否则 opacity:0 会把常显的耗时一起遮掉。 */

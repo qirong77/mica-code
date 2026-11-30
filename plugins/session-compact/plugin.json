@@ -65,13 +65,6 @@
     }
   ],
   "desktop": {
-    "panel": {
-      "label": "会话压缩",
-      "menu": false,
-      "shortcuts": [
-        { "label": "快速压缩（强力）", "action": "quick", "style": { "icon": "archive" } }
-      ]
-    },
     "sessionMenu": [
       { "label": "快速压缩", "action": "tool-results", "icon": "eraser", "position": "top", "surface": "chat" },
       { "label": "快速压缩（强力）", "action": "quick", "icon": "archive", "position": "top", "surface": "chat" },

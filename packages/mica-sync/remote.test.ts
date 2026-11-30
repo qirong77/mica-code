@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { deriveSpaceKeys } from './crypto.js';
 import {
   createRemoteInbox,
+  createRemoteClient,
   deriveWorkspaceKeys,
   openRemoteFrame,
   remoteFrameKey,
@@ -102,5 +103,27 @@ describe('remote frames', () => {
     expect(out).toHaveLength(1);
     expect(out[0]!.cursor).toBe(2);
     expect(inbox.droppedFrames).toBe(1);
+  });
+});
+
+/** 中转没回音时，用户该读到「等了多久」，而不是 `fetch` 的那句英文。 */
+describe('relay 的等待预算', () => {
+  it('整轮预算用完时给一句能读懂的话，并标明是哪一次请求', async () => {
+    const client = createRemoteClient({
+      serverUrl: 'https://sync.test/mica-sync-api',
+      token: 't',
+      timeoutMs: 20,
+      fetchImpl: (_url, init) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () =>
+            reject(new DOMException('This operation was aborted', 'AbortError')),
+          );
+        }),
+    });
+    await expect(client.listChannels('machine-a')).rejects.toMatchObject({
+      name: 'TimeoutError',
+      status: 504,
+      message: '中转服务器 20 毫秒未响应（GET /v1/remote/channels）',
+    });
   });
 });

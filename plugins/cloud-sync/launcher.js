@@ -180,6 +180,8 @@ export default function createLauncher(ctx) {
       try {
         await service.tick();
       } catch (error) {
+        // 停用插件、改地址或换密码都会 abort 在途请求：那不是故障，下一轮用新设置重连。
+        if (error?.name === 'AbortError' || signal.aborted) return;
         // 密码被拒时 invalidate 已经写过更准确的状态；这里只报告别的原因（离线、服务异常）。
         if (invalid?.key !== key) {
           publish({ text: `工作区连接失败：${messageOf(error)}`, tone: 'error' });

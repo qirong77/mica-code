@@ -44,6 +44,8 @@ describe('composer presentation', () => {
   test('wraps plugin shortcuts after context actions in the same toolbar and keeps cards above it', () => {
     const toolbar = chat.slice(chat.indexOf('className="chat-workspace-toolbar"'), chat.indexOf('className={`chat-composer ${running'))
     expect(toolbar).toContain('选择能力')
+    // 「引用文件」不再是常驻按钮：引用走输入框里的 @（浮层退回输入框所在的 dock 定位）。
+    expect(toolbar).not.toContain('引用文件')
     expect(toolbar.indexOf('<PluginQuickBar')).toBeGreaterThan(toolbar.indexOf('选择能力'))
     expect(toolbar).toContain('summaryHost={pluginSummaryHost}')
     expect(css.match(/\.chat-workspace-toolbar\s*\{([^}]+)\}/)?.[1]).toContain('flex-wrap: wrap')

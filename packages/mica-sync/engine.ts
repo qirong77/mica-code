@@ -172,6 +172,14 @@ class SyncRound {
   private active() {
     this.deps.checkActive?.();
   }
+  /** 同一个键一轮里可能被两条流各检查一次：跳过只算一项。 */
+  private skipped = new Set<string>();
+  private skip(key: string) {
+    this.deps.tracker?.retry(key);
+    if (this.skipped.has(key)) return;
+    this.skipped.add(key);
+    this.report.skipped++;
+  }
   private progress(direction: Progress['direction'], completed = false) {
     if (completed) this.progressCounts[direction]++;
     if (completed || this.progressDirection !== direction)
@@ -286,10 +294,6 @@ class SyncRound {
     this.acknowledge(record, merged?.hash === record.hash ? merged : undefined, {
       ...(remote ? { managedContent: remote.toString('base64'), size: remote.length } : {}),
     });
-  }
-  private skip(key: string) {
-    this.report.skipped++;
-    this.deps.tracker?.retry(key);
   }
   private getBytes(local: Local) {
     return local.bytes ?? readDocument(this.deps.home, local.key, local.signature, this.max);
@@ -850,6 +854,35 @@ class SyncRound {
     return true;
   }
 
+  /** 本轮要检查的本机键：watcher 报过的变更，或（没有可信增量时）整份目录。 */
+  private localKeys(changed: string[] | null) {
+    const keys = changed
+      ? new Set(changed)
+      : new Set([...documentKeys(this.deps.home), ...Object.keys(this.state.documents)]);
+    for (const key of Object.keys(this.state.pending)) if (this.kind(key)) keys.add(key);
+    for (const key of this.managed.keys()) keys.add(key);
+    return keys;
+  }
+
+  /** 下载流：逐条核对远端变更。首次同步要拉很多文件，它慢不该拖住本机上传。 */
+  private async downloadPhase(keys: string[], discovered?: Map<string, SyncDocumentRecord>) {
+    for (const key of keys) {
+      const entry = this.state.pending[key];
+      // 上传流可能已经确认或替换了这条待处理记录。
+      if (!entry) continue;
+      await this.pull(entry, discovered?.get(key));
+    }
+  }
+
+  /** 上传流：只碰本轮不下载的键——一条键同一时刻只交给一条流，CAS 基线才不会互相打架。 */
+  private async uploadPhase(changed: string[] | null, downloading: ReadonlySet<string>) {
+    const keys = this.localKeys(changed);
+    for (const key of downloading) keys.delete(key);
+    const writes = await this.plan(keys);
+    await this.save(true);
+    for (const [key, planned] of writes) if (!(await this.upload(key, planned))) return;
+  }
+
   private async transfer() {
     this.active();
     await this.deps.client.handshake({
@@ -859,17 +892,26 @@ class SyncRound {
     });
     const caughtUp = await this.changesFeed();
     const discovered = caughtUp ? await this.discoverManaged() : undefined;
+    const changed = this.deps.tracker?.take() ?? null;
     const pendingKeys = Object.keys(this.state.pending).filter((key) => this.kind(key));
-    for (const key of pendingKeys) await this.pull(this.state.pending[key]!, discovered?.get(key));
+
+    // 下载与上传并行：本机的会话与配置不必等云端全量拉取跑完才发出去。两条流各有
+    // 自己的游标（云端变更日志 / 本机文件），唯一的交汇点是同一条键的 CAS 基线，
+    // 所以本轮要下载的键一律留给下载流，上传流绕开它们。
+    const downloading = new Set(pendingKeys);
+    const [pulled, uploaded] = await Promise.allSettled([
+      this.downloadPhase(pendingKeys, discovered),
+      caughtUp ? this.uploadPhase(changed, downloading) : Promise.resolve(),
+    ]);
+    if (pulled.status === 'rejected') throw pulled.reason;
+    if (uploaded.status === 'rejected') throw uploaded.reason;
+
     const blocked = () => Object.values(this.state.pending).some((entry) => this.kind(entry.key) && !entry.pushHash);
     let complete = caughtUp && !blocked();
-    if (complete) {
-      const changed = this.deps.tracker?.take();
-      const keys = changed
-        ? new Set(changed)
-        : new Set([...documentKeys(this.deps.home), ...Object.keys(this.state.documents)]);
+    if (complete && pendingKeys.length) {
+      // 第二轮补上刚拉下来的键：它们的落盘指纹与基线由下载流写定，得再看一眼本机。
+      const keys = this.localKeys(changed);
       for (const key of pendingKeys) keys.add(key);
-      for (const key of this.managed.keys()) keys.add(key);
       const writes = await this.plan(keys);
       await this.save(true);
       complete = !blocked();

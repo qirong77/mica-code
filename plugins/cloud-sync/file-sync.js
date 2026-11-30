@@ -34,6 +34,8 @@ export function createFileSync(ctx, account) {
   const stop = new AbortController();
   let running = null;
   let transfer = null;
+  /** 本轮两个方向各处理到第几项：下载与上传并行，状态行要同时说得清两边。 */
+  let counts = { pull: 0, push: 0 };
   let lastResult;
   let quietConfig;
   let retryQuietAt = -Infinity;
@@ -167,6 +169,7 @@ export function createFileSync(ctx, account) {
       account: current, controller,
       text: '正在检查同步变化', writtenAt: -Infinity,
     };
+    counts = { pull: 0, push: 0 };
     quietConfig = config;
     const signal = AbortSignal.any([stop.signal, controller.signal]);
     const checkActive = () => {
@@ -206,8 +209,13 @@ export function createFileSync(ctx, account) {
           registration = { account: current, name: machineName, expires: Date.now() + 10 * 60_000 };
         } },
         progress: (progress) => {
-          const label = progress.direction === 'pull' ? '正在下载' : '正在上传';
-          transfer.text = `${label} · 已完成 ${progress.count} 项`;
+          counts[progress.direction] = progress.count;
+          const { pull, push } = counts;
+          transfer.text =
+            pull && push ? `正在同步 · 下载 ${pull} 项 · 上传 ${push} 项`
+            : pull ? `正在下载 · 已完成 ${pull} 项`
+            : push ? `正在上传 · 已完成 ${push} 项`
+            : '正在检查同步变化';
           publishLive();
           ctx.sessionList?.progress(progress);
         },

@@ -169,3 +169,43 @@ describe('chunked reads', () => {
     await expect(read('not_found')).rejects.toThrow('404');
   });
 });
+
+/**
+ * 超时与取消都会让 `fetch` 抛同一句 `This operation was aborted`。用户看不出来
+ * 是「服务器没回」还是「我们自己停了」，所以这两条必须分开说。
+ */
+describe('等待预算', () => {
+  const hang = (before?: () => void) => (_url: string, init?: RequestInit) =>
+    new Promise<Response>((_resolve, reject) => {
+      const fail = () => reject(new DOMException('This operation was aborted', 'AbortError'));
+      init?.signal?.addEventListener('abort', fail);
+      if (init?.signal?.aborted) fail();
+      before?.();
+    });
+
+  test('整轮预算用完时说清等了多久、是哪一次请求', async () => {
+    const client = createSyncClient({
+      serverUrl: 'https://sync.test',
+      token: 't',
+      timeoutMs: 20,
+      fetchImpl: hang(),
+    });
+    await expect(client.status()).rejects.toMatchObject({
+      name: 'TimeoutError',
+      status: 504,
+      message: '服务器 20 毫秒未响应（GET /v2/status）',
+    });
+  });
+
+  test('调用方取消保持 AbortError，不冒充超时', async () => {
+    const stop = new AbortController();
+    const client = createSyncClient({
+      serverUrl: 'https://sync.test',
+      token: 't',
+      signal: stop.signal,
+      timeoutMs: 5_000,
+      fetchImpl: hang(() => stop.abort()),
+    });
+    await expect(client.status()).rejects.toMatchObject({ name: 'AbortError' });
+  });
+});

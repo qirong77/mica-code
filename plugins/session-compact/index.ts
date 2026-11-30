@@ -615,11 +615,6 @@ export default function setup(ctx: PluginContext): void {
     return action === 'model' ? model(ctx, compact) : quick(compact, action === 'quick');
   };
   menu.register({ run: runManualCompact });
-  // 快捷按钮与右键共用动作；远程宿主没有桌面面板，仍可从会话菜单压缩。
-  ctx.desktop?.panel?.({
-    view: () => ({ title: '会话压缩' }),
-    action: runManualCompact,
-  });
 
   const autoReady = Boolean(ctx.runtime?.submit && ctx.background && ctx.ask);
   ctx.health.report({

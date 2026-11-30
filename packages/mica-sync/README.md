@@ -2,9 +2,9 @@
 
 `createSyncClient` 和 `syncOnce` 用于同步 Mica 配置与会话，也支持由桌面宿主显式提供的托管小文档。托管文档使用 `desktop/*.json` 云键、独立的本地读写与三方合并，不假设它位于 `MICA_HOME`；宿主负责校验和原子落盘。`createRemoteClient({serverUrl, token})` 使用同一服务的设备登记、通道和长轮询接口。两端按 `(deviceId, controllerId)` 打开通道，将同一 `conversationId` 的消息发给绑定设备。
 
-文件 API 使用 `/v2/`。`syncOnce` 先接收连续的游标页，持久化待处理变更，再核对本地文件。传入 `checkpoint(state, batch)` 保存已确认的变更与待办，用 `progress({direction, count})` 获取传输方向和数量。传入长期持有的 `createDocumentTracker(home)` 可以只扫描发生变化的路径，监听失效或定期复查时才核对全目录。修改提交使用文档版本比较，冲突会留到拉取阶段处理。HTTPS 保护传输，服务端按原始字节和 SHA-256 保存文件。
+文件 API 使用 `/v2/`。`syncOnce` 先接收连续的游标页，持久化待处理变更，然后让下载与上传同时推进：下载流逐条核对远端变更，上传流只发本轮不涉及的那些本机文件（首次全量拉取不必让本机改动排队等它跑完）；同一条文档同一时刻只交给一条流。传入 `checkpoint(state, batch)` 保存已确认的变更与待办，用 `progress({direction, count})` 获取传输方向和数量。传入长期持有的 `createDocumentTracker(home)` 可以只扫描发生变化的路径，监听失效或定期复查时才核对全目录。修改提交使用文档版本比较，冲突会留到拉取阶段处理。HTTPS 保护传输，服务端按原始字节和 SHA-256 保存文件。
 
-大文档按分片传输。临时断线后，客户端用原上传 ID 和分片序号重试，提交回执丢失时也沿用该上传 ID。分片和回执最多尝试 4 次，取消同步会中断等待。常规请求默认等待 30 秒，分片的最终提交默认等待 120 秒。设置 `timeoutMs` 可显式指定这两类请求的等待时间。
+大文档按分片传输。临时断线后，客户端用原上传 ID 和分片序号重试，提交回执丢失时也沿用该上传 ID。分片和回执最多尝试 4 次，取消同步会中断等待。常规请求默认等待 30 秒，分片的最终提交默认等待 120 秒。整轮预算内没有回音时抛 `SyncTimeoutError`（`name` 为 `TimeoutError`，状态 504），消息写明等了几秒和是哪一次请求；这类失败不重试，留给下一轮。设置 `timeoutMs` 可显式指定这两类请求的等待时间。
 
 两端从 `deriveSpaceKeys(password, 'default')` 得到鉴权令牌和客户端加密密钥。合并插件通过 `verifyPassword('combined')` 核实密码准入、服务模式与账号。`deriveWorkspaceKeys` 用客户端加密密钥、账号 ID 和有向的执行端、控制端机器 ID 派生工作区密钥。`sealRemoteFrame` 和 `openRemoteFrame` 使用该密钥，加密时绑定通道、方向和序号。服务端投递的游标用于读取后续帧。执行端按会话持久化请求编号与轮次序号，重连可查询该请求的状态。授权目录、会话列表、确认问题和对话结果经加密帧传输。
 

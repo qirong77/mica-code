@@ -50,6 +50,11 @@ export type PushResult =
 
 export type SyncClient = ReturnType<typeof createSyncClient>;
 
+/** 给人看的等待预算：`30 秒` / `800 毫秒`。 */
+export function budgetLabel(ms: number): string {
+  return ms >= 1000 ? `${Math.round(ms / 1000)} 秒` : `${ms} 毫秒`;
+}
+
 export class SyncHttpError extends Error {
   constructor(
     readonly status: number,
@@ -62,6 +67,20 @@ export class SyncHttpError extends Error {
   }
 }
 
+/**
+ * 服务器在整个等待预算内一个字都没回。
+ *
+ * 与「被调用方取消」是两件事：取消是本地决定（停用、换凭据），不该报成故障；
+ * 超时是服务端/链路的问题，要报出来，而且要说人话——`fetch` 只会给一句
+ * `This operation was aborted`，谁也看不出发生了什么。
+ */
+export class SyncTimeoutError extends SyncHttpError {
+  constructor(method: string, path: string, budget: number) {
+    super(504, `服务器 ${budgetLabel(budget)}未响应（${method} ${path.split('?')[0]}）`);
+    this.name = 'TimeoutError';
+  }
+}
+
 export function createSyncClient(options: SyncClientOptions) {
   const base = normalizeSyncServerUrl(options.serverUrl);
   const doFetch = options.fetchImpl ?? fetch;
@@ -69,7 +88,12 @@ export function createSyncClient(options: SyncClientOptions) {
 
   async function call<T>(path: string, init: RequestInit = {}, budget = timeoutMs): Promise<T> {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), budget);
+    // 只认自己这个计时器掐断的请求；调用方取消（`options.signal`）原样抛回去。
+    let expired = false;
+    const timer = setTimeout(() => {
+      expired = true;
+      controller.abort();
+    }, budget);
     try {
       const response = await doFetch(`${base}${path}`, {
         ...init,
@@ -93,6 +117,9 @@ export function createSyncClient(options: SyncClientOptions) {
       }
       const text = await response.text();
       return (text ? JSON.parse(text) : {}) as T;
+    } catch (error) {
+      if (expired && !options.signal?.aborted) throw new SyncTimeoutError(init.method ?? 'GET', path, budget);
+      throw error;
     } finally {
       clearTimeout(timer);
     }
@@ -106,6 +133,8 @@ export function createSyncClient(options: SyncClientOptions) {
         return await request();
       } catch (error) {
         options.signal?.throwIfAborted();
+        // 整轮预算内没有回音：重试只是再等一个预算，留给下一轮。
+        if (error instanceof SyncTimeoutError) throw error;
         if (error instanceof SyncHttpError && error.status < 500 && ![408, 429].includes(error.status)) throw error;
         if (attempt >= 3) throw error;
         await delay(250 * 2 ** attempt, undefined, { signal: options.signal });
