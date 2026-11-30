@@ -96,7 +96,7 @@ const groups = [
   <p>
     先用 <code>/context</code> 检查占用，再按需要压缩。默认 <code>/compact</code>{' '}
     不调用模型，保留对话与轮次并清理工具结果、媒体和过长的工具参数；<code>/compact llm</code>{' '}
-    会调用模型生成摘要并重写模型历史。压缩保留已有用量统计。
+    会调用模型生成摘要并重写模型历史。压缩完成后立即显示新的上下文估算，下一次请求回执会更新读数。已有请求仍可在用量统计中查看。
   </p>
   <CodeBlock code={'/context\n/compact\n/context detail'} lang="text" />
 

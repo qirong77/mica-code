@@ -85,7 +85,7 @@ micaConfig.update((current) => ({
 
 ## 模型规则
 
-OpenAI 协议的模型规则由 models.dev 元数据生成（磁盘缓存 24h → 内置种子 → 在线刷新）。Anthropic / Google 原生协议优先读取 pi-ai 随包的静态模型目录；这只复用能力元数据，不发现或改写配置中的模型列表，也不读取凭据或发网络请求。pi 未收录的模型继续查 models.dev；两边都查不到时回退 1M contextSize，并且**不带任何 effort 档位**。
+OpenAI 协议的模型规则由 models.dev 元数据生成（磁盘缓存 24h → 内置种子 → 在线刷新）。Anthropic / Google 原生协议优先读取 pi-ai 随包的静态模型目录；这只复用能力元数据，不发现或改写配置中的模型列表，也不读取凭据或发网络请求。pi 未收录的模型继续查 models.dev；两边都查不到时，传输层以 1M 作为预算。模型规则通过 `contextSizeIsFallback` 标记这一情形，界面显示窗口未知。
 
 - 档位名就是模型声明的那一组真实取值，不做归一化也不落别名：`minimal` 就是 `minimal`，同时支持 `xhigh` 与 `max` 的模型保留两个选项。可选档位由 `getModelEffortOptions(model, protocol?, provider?)` 从规则里读，UI 不再有硬编码的五档。
 - models.dev 的规则继续带 `openai_chat_completions` 与 `openai_responses` 两份补丁，保持既有 OpenAI effort 语义；能确定 Anthropic / Google 厂商及原生字段时也附上对应补丁。传了 `protocol` 时，该协议下没有等价参数的档位会被过滤掉（例如只有 toggle 的模型在 responses 下没有可控档位）。原生协议的规则缓存包含协议，防止同一 provider 改协议后复用旧规则。

@@ -14,8 +14,6 @@
  * - 这一轮没有可绑定的正文（回复被压缩掉、一句话都没留下）就不写，界面显示「不知道」。
  *
  * 纯函数：同一个会话文件每次读出的结果都一样，分页切片不改变行上的字段。
- * 注意它也会被序列化进 `session-reader.js` 的 worker 源码，所以必须自包含
- * （helper 定义在函数体内，不引用模块作用域里的东西）。
  */
 export function applyTurnDurations(history, turnTimings) {
   const rows = Array.isArray(history) ? history : []

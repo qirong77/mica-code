@@ -2,6 +2,9 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Message } from '@earendil-works/pi-ai';
 import type { IMicaConfig } from '@packages/mica-config/index.js';
 import { micaContext } from '@packages/mica-context/index.js';
+import { contextUsageMeta } from '@packages/mica-context/contextUsage.js';
+import { sessionContextAnalysis } from '@packages/mica-config-ui/src/server/sessionView.js';
+import type { PersistedSession } from '@packages/mica-session/sessionStore.js';
 import { assistant, toolBatch, user } from '@packages/mica-context/testFixtures.js';
 import { micaSession } from '@packages/mica-session/index.js';
 import type { AgentRuntimeSnapshot } from './AgentRuntime.js';
@@ -34,7 +37,7 @@ vi.mock('@packages/mica-config/index.js', async (importOriginal) => {
       resetSessionModelDefaults: () => testConfig,
       prepareSessionModelDefaults: async () => testConfig,
       assertValid: () => {},
-      getModelRule: () => ({ contextSize: 400_000 }),
+      getModelRule: (_model: string, provider?: { protocol?: string }) => ({ contextSize: provider?.protocol ? 400_000 : 131_072 }),
     },
   };
 });
@@ -87,11 +90,12 @@ async function mountSession(input: { messages: Message[]; contextWindowSize?: nu
   };
   agent.loadSnapshot(snapshot);
 
+  const contextSaved = vi.fn((_agent, session: PersistedSession) => contextUsageMeta(session.snapshot));
   const controller = new SessionController({
     agent: agent as never,
     store: micaSession.createStore(),
     config: { apply: () => undefined },
-    ui: { restore: vi.fn() },
+    ui: { restore: vi.fn(), contextSaved },
   });
   const sessionId = controller.getCurrentSessionId();
   expect(controller.saveCurrent({ allowEmpty: true })).toBe(true);
@@ -99,6 +103,7 @@ async function mountSession(input: { messages: Message[]; contextWindowSize?: nu
   return {
     agent,
     controller,
+    contextSaved,
     saveCurrent,
     persisted: () => controller.load(sessionId)?.snapshot.messages ?? [],
     persistedUsage: () => controller.load(sessionId)?.snapshot.displayUsage,
@@ -137,6 +142,49 @@ async function compactIdle(input: {
 }
 
 describe('idle compaction on a real session', () => {
+  it('reestimates a restored checkpoint when Pi shortens a long historical tool result', async () => {
+    const messages = [user('inspect'), ...toolBatch('large', 'read_file', 'large result '.repeat(4000)), assistant('done')];
+    const run = await mountSession({ messages });
+    const snapshot = run.agent.getSnapshot();
+    expect(micaContext.estimateContextTokens(snapshot.messages)).toBeLessThan(micaContext.estimateContextTokens(messages));
+    const current = contextUsageMeta(snapshot).contextUsage;
+    expect(current).toEqual({ totalTokens: micaContext.estimateContextTokens(snapshot.messages), estimated: true });
+    expect(run.persistedUsage()?.totalTokens).toBe(current.totalTokens);
+  });
+
+  it('publishes the same quick-compact occupancy that the TUI, detail pane and resumed session read', async () => {
+    const { compactIdleSessionHistory } = await import('./agentCompaction.js');
+    const { buildContextOverview } = await import('@packages/mica-builtin-commands/commands/context.js');
+    const run = await mountSession({ messages: history(3) });
+    const before = run.agent.getSnapshot();
+    const reply = assistant('long reply '.repeat(1600), { provider: before.providerId, model: before.model });
+    Object.assign(reply.usage, { input: 20_000, cacheRead: 10_000, output: 4000, totalTokens: 34_000 });
+    const lastUsage = { usageId: 'original', occurredAt: new Date().toISOString(), provider: before.protocol,
+      turnId: 3, requestIndex: 1, messageCount: before.messages.length, inputTokens: 30_000,
+      cachedInputTokens: 10_000, outputTokens: 4000, totalTokens: 34_000, paidTokenRate: 1 };
+    run.agent.loadSnapshot({ ...before, systemPrompt: 'system', lastToolSchemas: { tools: [{ name: 'read', source: 'other', tokens: 1600 }] },
+      messages: [...before.messages, reply], lastUsage, usageHistory: [lastUsage] });
+    run.controller.saveCurrent();
+    expect(buildContextOverview(run.agent).usedTokens).toBe(34_000);
+    run.contextSaved.mockClear();
+    const result = await compactIdleSessionHistory({ agent: run.agent, sessionController: run.controller, mode: 'quick' });
+    if (result.status !== 'applied') throw new Error(`Expected compaction, got ${result.reason}`);
+    expect(result.beforeTokens).toBe(34_000);
+    expect(result.afterTokens).toBeGreaterThan(1600);
+    const expected = { estimated: true, totalTokens: result.afterTokens };
+    expect(run.contextSaved).toHaveBeenCalledTimes(1);
+    expect(run.contextSaved.mock.results[0].value.contextUsage).toEqual(expected);
+    const id = run.controller.getCurrentSessionId();
+    const saved = run.controller.load(id)!.snapshot;
+    expect(saved.contextWindowSize).toBe(400_000);
+    expect(saved.usageHistory).toEqual([lastUsage]);
+    expect(sessionContextAnalysis(saved, () => '').currentContextUsage).toEqual(expected);
+    expect(buildContextOverview(run.agent).usedTokens).toBe(result.afterTokens);
+    expect(run.controller.resume(id).ok).toBe(true);
+    expect(buildContextOverview(run.agent).usedTokens).toBe(result.afterTokens);
+    expect(contextUsageMeta(run.agent.getSnapshot()).cachedRate).toBe(1 / 3);
+  });
+
   it('stages quick, then lets the model fold the dialogue, and saves once', async () => {
     const original = mixed(8);
     const run = await compactIdle({ messages: original, contextWindowSize: 4_000, modelAboveTokens: 1 });

@@ -9,6 +9,7 @@
  * - 系统文件夹选择器换成应用内目录选择器（见 App.jsx 的 CwdModal）
  */
 
+import { SESSION_CONTEXT_UPDATED_EVENT } from '@packages/mica-config-ui/web/contextView.js'
 import { isSharePath } from '@packages/mica-web-shared'
 import { uploadAttachment } from './attachment-upload'
 
@@ -56,7 +57,14 @@ function subscribe(channel, callback) {
   return () => set.delete(callback)
 }
 
+function notifyContextUpdated(sessionId) {
+  if (sessionId) window.dispatchEvent(new CustomEvent(SESSION_CONTEXT_UPDATED_EVENT, { detail: { sessionId } }))
+}
+
 function emit(channel, payload) {
+  if (channel === 'chat:event' && payload?.event?.type === 'session_context_updated') {
+    notifyContextUpdated(payload.event.sessionID)
+  }
   const set = listeners.get(channel)
   if (!set) return
   for (const callback of [...set]) {

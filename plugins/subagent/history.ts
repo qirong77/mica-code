@@ -1,5 +1,6 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { readHeadString, readSessionFileHead } from '@packages/mica-session/sessionFileHead.js';
 import type { SubagentToolCall, SubagentTurn } from './transcript.js';
 
 /**
@@ -21,7 +22,34 @@ export type SessionHistory = {
   turns: SubagentTurn[];
   /** 文件里一共有多少轮（`turns` 只留最近的若干轮）。 */
   totalTurns: number;
+  /** ISO 时间：这条会话最后一次落盘。 */
+  updatedAt?: string;
+  /** `running` / `completed` / `aborted` / `error`：上次一轮停在哪。 */
+  turnState?: string;
 };
+
+/**
+ * 磁盘上的一条子会话，只有文件头读得到的那几个字段。
+ *
+ * 用来回答「这条会话派过谁」。登记表只活在父会话的宿主进程里——宿主重启、切会话、
+ * 闲置回收之后它就不在了，而会话文件里的 `parentSessionId` 一直在（桌面端侧栏正是
+ * 据此把子会话挂在父会话下面）。派过谁的记录要以盘上的这份为准。
+ */
+export type ChildSessionFile = {
+  id: string;
+  title: string;
+  cwd: string;
+  /** ISO 时间，文件里就是这个形状；没有时不给（老会话可能缺）。 */
+  updatedAt?: string;
+  /** `running` / `completed` / `aborted` / `error`；老会话可能缺。 */
+  turnState?: string;
+};
+
+/**
+ * 落盘会话里的空壳标题。与 `sessionStore` 的 `UNTITLED_SESSION_TITLE` 一致：
+ * `allowEmpty` 起始保存之后进程就退出的那种文件，既没有对话也没有用途。
+ */
+const UNTITLED_SESSION_TITLE = 'Untitled session';
 
 /** 与 `transcript` 的保留窗口一致：接管不是把整份历史搬进内存。 */
 const MAX_SEED_TURNS = 20;
@@ -128,5 +156,56 @@ export function readSessionHistory(sessionId: string, sessionsDir: string): Sess
     cwd: typeof session.cwd === 'string' ? session.cwd : '',
     turns: all.slice(-MAX_SEED_TURNS),
     totalTurns: all.length,
+    ...(typeof session.updatedAt === 'string' && session.updatedAt ? { updatedAt: session.updatedAt } : {}),
+    ...(typeof session.turnState === 'string' && session.turnState ? { turnState: session.turnState } : {}),
   };
+}
+
+/**
+ * 列出「这条会话派过的子会话」——从会话文件读，不碰登记表。
+ *
+ * 只读文件头：父会话可能派过几十条，而每条文件都可能几十 MB（工具输出、图片），
+ * 为了拿一个 id 整份 parse 会把宿主按住几百毫秒（同 `sessionStore.readHeadSummary`）。
+ * 目录不存在、文件读到一半断掉都按「没有」处理：这是给「接着干」用的线索，不该
+ * 因为一条坏文件让整个列表报错。
+ */
+export function listChildSessions(
+  sessionsDir: string,
+  parentId: string,
+  options: { limit?: number } = {},
+): ChildSessionFile[] {
+  const parent = String(parentId ?? '').trim();
+  if (!parent) return [];
+  let files: string[];
+  try {
+    files = readdirSync(sessionsDir);
+  } catch {
+    return [];
+  }
+  const children: ChildSessionFile[] = [];
+  for (const file of files) {
+    // 索引文件不是会话：`session-index.json` / `index.json` 与真会话躺在同一个目录里。
+    if (!file.endsWith('.json') || file === 'index.json' || file === 'session-index.json') continue;
+    const path = join(sessionsDir, file);
+    const head = readSessionFileHead(path);
+    if (!head) continue;
+    if (readHeadString(head, 'parentSessionId') !== parent) continue;
+    const title = readHeadString(head, 'title')?.trim() ?? '';
+    // 空壳（起始保存之后没跑出任何内容）：列出来只会让人以为派过一个什么都没干的会话。
+    if (title === UNTITLED_SESSION_TITLE) continue;
+    const id = readHeadString(head, 'id') ?? file.slice(0, -'.json'.length);
+    const updatedAt = readHeadString(head, 'updatedAt');
+    const turnState = readHeadString(head, 'turnState');
+    const cwd = readHeadString(head, 'cwd') ?? '';
+    children.push({
+      id,
+      title: title || id,
+      cwd,
+      ...(updatedAt ? { updatedAt } : {}),
+      ...(turnState ? { turnState } : {}),
+    });
+  }
+  // 新的在前：用户回来问的是「我刚才派的那几个」。
+  children.sort((left, right) => (right.updatedAt ?? '').localeCompare(left.updatedAt ?? ''));
+  return options.limit ? children.slice(0, options.limit) : children;
 }

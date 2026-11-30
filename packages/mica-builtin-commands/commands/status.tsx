@@ -184,7 +184,8 @@ function formatCountValue(count: number): string {
 }
 
 function formatContextUsage(contextTokens: number, contextWindowSize: number): string {
-  if (contextTokens <= 0 || contextWindowSize <= 0) return '-';
+  if (contextTokens <= 0) return '-';
+  if (contextWindowSize <= 0) return `${formatTokenCount(contextTokens)} / ?`;
   const usagePct = ((contextTokens / contextWindowSize) * 100).toFixed(1);
   return `${formatTokenCount(contextTokens)} / ${formatTokenCount(contextWindowSize)} (${usagePct}%)`;
 }

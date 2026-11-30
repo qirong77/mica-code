@@ -238,12 +238,13 @@ export function attachCodexProjector(
       const tokenUsage: CodexThreadTokenUsage = {
         total: { ...totalUsage },
         last,
-        model_context_window: null,
+        model_context_window: agent.config?.provider.contextWindowIsFallback ? null : agent.config?.provider.contextWindowSize ?? null,
       };
       emit(CODEX_NOTIFICATIONS.threadTokenUsageUpdated, {
         threadId,
         turnId,
         tokenUsage,
+        micaUsageId: record.usageId,
       });
     },
     subagentUsage: () => undefined,

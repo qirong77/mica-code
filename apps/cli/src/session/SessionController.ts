@@ -1,7 +1,7 @@
 import { micaUi } from '@packages/mica-ui/index.js';
 import {
   DEFAULT_ROLE_NAME,
-  calculateCachedTokenRate,
+  calculateUsageCachedTokenRate,
   type AgentUsageRecord,
   type SubagentUsageRecord,
 } from '@packages/mica-agent/index.js';
@@ -21,6 +21,7 @@ import {
 } from '@packages/mica-session/index.js';
 import { getActiveContext } from '../app/activeContext.js';
 import { micaContext } from '@packages/mica-context/index.js';
+import { activeDisplayUsage, currentContextUsage } from '@packages/mica-context/contextUsage.js';
 import { stripMediaPlaceholders } from '@packages/mica-common/promptText.js';
 import { bindTodoSessionOwner } from '@packages/mica-common/todoState.js';
 import { createHash } from 'node:crypto';
@@ -34,6 +35,7 @@ export type ResumeSessionResult =
 
 export type SessionAgentAdapter = {
   getSnapshot(): AgentRuntimeSnapshot;
+  setDisplayUsage?(usage: PersistedSnapshotDisplayUsage): void;
   loadSnapshot(snapshot: AgentRuntimeSnapshot, options?: { recoverActiveThinking?: boolean }): void;
   readonly events?: Pick<AgentRuntime['events'], 'on'>;
   reloadConfig(resetSession?: boolean): void;
@@ -53,6 +55,7 @@ export type SessionConfigAdapter = {
 };
 
 export type SessionUiAdapter = {
+  contextSaved?(agent: SessionAgentAdapter, session: PersistedSession): void;
   restore(
     agent: SessionAgentAdapter,
     lastUsage: AgentUsageRecord | undefined,
@@ -139,8 +142,7 @@ export class SessionController {
   }
 
   /** Acquire before refresh/run; releasing the handle also clears this controller's ownership. */
-  acquireTurnLease(): SessionTurnLease | null {
-    const sessionId = this.currentSessionId;
+  acquireTurnLease(sessionId = this.currentSessionId): SessionTurnLease | null {
     if (this.getHeldTurnLease(sessionId)) return null;
     const acquired = micaSession.acquireTurnLease(sessionId);
     if (!acquired) return null;
@@ -319,7 +321,6 @@ export class SessionController {
       awaitingInput?: string | null;
       preserveTitle?: boolean;
       conversationMessages?: MicaUiConversationMessage[];
-      /** 压缩后的上下文占用，仅供界面展示（见 resolveDisplayUsage）。 */
       displayUsage?: PersistedSnapshotDisplayUsage;
     } = {},
   ): boolean {
@@ -402,11 +403,12 @@ export class SessionController {
       snapshot: {
         ...toPersistedSnapshot(snapshot, conversationMessages),
         ...(this.currentTurnState === 'running' ? {} : { activeThinking: undefined, activeTurn: undefined }),
-        displayUsage: resolveDisplayUsage(options.displayUsage, existing?.snapshot.displayUsage, snapshot.lastUsage),
+        displayUsage: options.displayUsage ?? retainedDisplayUsage(snapshot, existing?.snapshot),
       },
     };
     const unchangedSignature = existing ? matchingSessionSignature(existing, session) : null;
     if (existing && unchangedSignature !== null) {
+      if (session.snapshot.displayUsage && !snapshot.displayUsage) this.agent.setDisplayUsage?.(session.snapshot.displayUsage);
       this.currentPersistedSignature = unchangedSignature;
       this.currentPersistedCwd = existing.cwd;
       this.currentFileSignature = null;
@@ -415,12 +417,18 @@ export class SessionController {
     session.revision = (existing?.revision ?? 0) + 1;
     session.updatedAt = now;
     this.store.save(session);
+    if (session.snapshot.displayUsage && session.snapshot.displayUsage !== snapshot.displayUsage) this.agent.setDisplayUsage?.(session.snapshot.displayUsage);
     this.currentSessionHasBeenPersisted = true;
     this.parentSessionOwned = false;
     this.currentParentSessionId = session.parentSessionId ?? null;
     this.currentPersistedSignature = sessionSignature(session);
     this.currentPersistedCwd = session.cwd;
     this.currentFileSignature = null;
+    try {
+      this.ui.contextSaved?.(this.agent, session);
+    } catch (error) {
+      console.warn('Context display update failed after saving the session:', error);
+    }
     return true;
   }
 
@@ -580,7 +588,7 @@ export class SessionController {
   }
 
   resumeLoaded(session: PersistedSession): ResumeSessionResult {
-    return this.restoreLoaded(session, false);
+    return this.restoreLoaded(session, Boolean(this.getHeldTurnLease(session.id)));
   }
 
   private restoreLoaded(session: PersistedSession, leaseHeld: boolean): ResumeSessionResult {
@@ -873,13 +881,27 @@ const defaultSessionConfigAdapter: SessionConfigAdapter = {
 };
 
 const defaultSessionUiAdapter: SessionUiAdapter = {
-  restore(agent, lastUsage, conversationMessages) {
+  contextSaved(agent, { snapshot, revision }) {
+    const sessions = getActiveContext<ApplicationContext>()?.agentSessions;
+    const owner = agent instanceof AgentRuntime ? sessions?.findByAgent(agent) : undefined;
+    if (!owner) return;
+    const tokens = currentContextUsage(snapshot).totalTokens;
+    owner.uiState.contextSize = tokens;
+    owner.uiState.cachedTokenRate = calculateUsageCachedTokenRate(snapshot.lastUsage);
+    if (sessions?.current() === owner) {
+      micaUi.panels.contextSize.set(tokens);
+      micaUi.panels.cachedTokenRate.set(owner.uiState.cachedTokenRate);
+      micaUi.panels.contextRevision.set(revision ?? 0);
+    }
+  },
+  restore(agent, _lastUsage, conversationMessages) {
     micaUi.conversation.setMessages(conversationMessages);
     micaUi.conversation.clearResponseText();
     micaUi.conversation.clearPendingInput();
     micaUi.panels.thinkingText.set('');
     micaUi.panels.clearAgentTurnLogItems();
-    const interruptedThinking = agent.getSnapshot().interruptedThinking?.text;
+    const snapshot = agent.getSnapshot();
+    const interruptedThinking = snapshot.interruptedThinking?.text;
     if (interruptedThinking) {
       micaUi.bottom.agentTurnLog.appendItem(micaUi.createThinkingLogItem('restored-thinking', interruptedThinking));
     }
@@ -888,13 +910,8 @@ const defaultSessionUiAdapter: SessionUiAdapter = {
     micaUi.panels.status.idle();
     micaUi.terminalInput.clearText();
 
-    if (lastUsage) {
-      micaUi.panels.contextSize.set(lastUsage.totalTokens);
-      micaUi.panels.cachedTokenRate.set(calculateCachedTokenRate(agent.getSnapshot().usageHistory));
-    } else {
-      micaUi.panels.contextSize.set(0);
-      micaUi.panels.cachedTokenRate.set(0);
-    }
+    micaUi.panels.contextSize.set(currentContextUsage(snapshot).totalTokens);
+    micaUi.panels.cachedTokenRate.set(calculateUsageCachedTokenRate(snapshot.lastUsage));
   },
 };
 
@@ -905,23 +922,6 @@ function isSessionControllerOptions(
 }
 
 /**
- * compact 后的上下文占用只用于展示：`lastUsage` / `usageHistory` 继续作为
- * Stats 的对账口径保持不动，所以压缩结果单独存一份。一旦出现更晚的真实
- * 用量记录（下一次模型请求）就丢弃它，避免盖住新值。
- */
-function resolveDisplayUsage(
-  requested: PersistedSnapshotDisplayUsage | undefined,
-  existing: PersistedSnapshotDisplayUsage | undefined,
-  lastUsage: AgentRuntimeSnapshot['lastUsage'],
-): PersistedSnapshotDisplayUsage | undefined {
-  if (requested) return requested;
-  if (!existing) return undefined;
-  const occurredAt = lastUsage?.occurredAt;
-  if (!occurredAt) return existing;
-  return existing.compactedAt > occurredAt ? existing : undefined;
-}
-
-/**
  * 本机机器 id。一个进程里只解析一次：`machine.json` 在运行期不会变，而每保存一次
  * 会话都读一次文件没有必要。
  */
@@ -929,6 +929,20 @@ let cachedLocalMachineId: string | null = null;
 function localMachineId(): string {
   cachedLocalMachineId ??= ensureMachineIdentity().id;
   return cachedLocalMachineId;
+}
+
+function retainedDisplayUsage(snapshot: AgentRuntimeSnapshot, disk?: PersistedRuntimeSnapshot): PersistedSnapshotDisplayUsage | undefined {
+  if (snapshot.displayUsage) return activeDisplayUsage(snapshot.displayUsage, snapshot.lastUsage);
+  const saved = activeDisplayUsage(disk?.displayUsage, snapshot.lastUsage);
+  if (!saved || !disk) return undefined;
+  // An independent writer may have compacted the saved prefix. An edit rollback can also
+  // restore a different prefix with exactly the same length. Compare only for this rare handoff.
+  const count = saved.messageCount ?? disk.messages.length;
+  if (count > snapshot.messages.length || count > disk.messages.length) return undefined;
+  for (let i = 0; i < count; i++) {
+    if (!isDeepStrictEqual(snapshot.messages[i], disk.messages[i])) return undefined;
+  }
+  return saved.messageCount === undefined ? { ...saved, messageCount: count } : saved;
 }
 
 function toPersistedSnapshot(
@@ -949,7 +963,7 @@ function toPersistedSnapshot(
     ...(snapshot.capabilitiesCustomized ? { capabilitiesCustomized: true } : {}),
     pluginState: snapshot.pluginState,
     pluginSessionSettings: snapshot.pluginSessionSettings,
-    contextWindowSize: micaConfig.getModelRule(snapshot.model, { id: snapshot.providerId }).contextSize,
+    contextWindowSize: snapshot.contextWindowSize,
     // 提示词不进对话历史，但属于会话事实：存最近一次请求真实发出去的那一份，界面据此
     // 展示完整内容（角色 + AGENT.md + skills + 插件段落），不必自己再拼一遍。
     ...(snapshot.systemPrompt ? { systemPrompt: snapshot.systemPrompt } : {}),
@@ -983,6 +997,7 @@ function fromPersistedSnapshot(
     pluginSessionSettings: snapshot.pluginSessionSettings,
     systemPrompt: snapshot.systemPrompt,
     lastToolSchemas: snapshot.lastToolSchemas,
+    displayUsage: snapshot.displayUsage,
     messageFormat: snapshot.messageFormat,
     messages: snapshot.messages,
     usageHistory: snapshot.usageHistory,

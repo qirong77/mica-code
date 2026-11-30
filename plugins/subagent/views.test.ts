@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import type { SubagentEntry } from './registry.js';
 import { SubagentTranscript } from './transcript.js';
-import { grepTranscript, renderCollect, renderTranscript, renderTurnIndex, sinceLabel } from './views.js';
+import {
+  type TranscriptSource,
+  grepTranscript,
+  renderCollect,
+  renderTranscript,
+  renderTurnIndex,
+  sinceLabel,
+} from './views.js';
 
 const turnStarted = (id = 't1') => ({ method: 'turn/started', params: { turn: { id } } });
 const turnCompleted = (status = 'completed') => ({
@@ -13,14 +20,16 @@ const toolStarted = (id: string, title: string) => ({
   params: { item: { type: 'commandExecution', id, displayText: title } },
 });
 
-function entryFor(transcript: SubagentTranscript): SubagentEntry {
+/** 同时满足「条目」与「内容视图来源」两种形状：同一个转录的两个入口。 */
+function entryFor(transcript: SubagentTranscript): SubagentEntry & TranscriptSource {
   return {
     id: 'child-1',
     title: 'probe',
     cwd: '/tmp',
     createdAt: Date.now(),
+    transcript,
     process: { transcript, closed: false, describeFailure: () => '' },
-  } as unknown as SubagentEntry;
+  } as unknown as SubagentEntry & TranscriptSource;
 }
 
 /** 跑一轮：投一句话，中间调一个工具，最后给一段正文。 */
@@ -261,6 +270,8 @@ describe('sinceLabel', () => {
     expect(sinceLabel(now - 8_000, now)).toBe('8s 前');
     expect(sinceLabel(now - 5 * 60_000, now)).toBe('5m 前');
     expect(sinceLabel(now - 3 * 3_600_000, now)).toBe('3h 前');
+    // 磁盘上的子会话常常是几天前派的：小时一直涨上去既难读也看不出「那是上次开机前的事」。
+    expect(sinceLabel(now - 30 * 86_400_000, now)).toBe('30d 前');
   });
 
   it('says nothing rather than inventing a time for seeded history', () => {

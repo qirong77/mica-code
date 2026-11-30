@@ -97,7 +97,8 @@ export class PiModelClient extends BaseAgent<ModelClientOptions, Message, AgentU
       throw new Error(PI_MESSAGE_FORMAT_ERROR);
     this.turnCommitted = false;
     this.turnUser = undefined;
-    this.turnId = this.loadSnapshotState({ ...snapshot, messages: prepareHistory(snapshot.messages) });
+    this.turnId = this.loadSnapshotState(snapshot);
+    this.messages = prepareHistory(this.messages, this.settings.onHistoryReduced);
   }
 
   toConversationMessages(): AgentConversationMessage[] {
@@ -130,7 +131,7 @@ export class PiModelClient extends BaseAgent<ModelClientOptions, Message, AgentU
   }
 
   preserveAbortedTurn(question: AgentQueryContent, partialAnswer?: string): boolean {
-    this.messages = prepareHistory(this.messages);
+    this.messages = prepareHistory(this.messages, this.settings.onHistoryReduced);
     // A turn that never reached the provider still owns the moment the user sent it:
     // rebuilding the message here would stamp the abort time instead and the UI would
     // show a "sent" time minutes later than the send. Reuse the turn's own message when
@@ -165,7 +166,7 @@ export class PiModelClient extends BaseAgent<ModelClientOptions, Message, AgentU
     let hasThinkingOutput = false;
 
     const commit = async (takeInput: boolean): Promise<void> => {
-      this.messages = takeInput ? messages.slice() : prepareHistory(messages);
+      this.messages = takeInput ? messages.slice() : prepareHistory(messages, settings.onHistoryReduced);
       this.turnCommitted = true;
       if (!takeInput) return;
       const input = await options?.onIterationComplete?.();
@@ -521,6 +522,7 @@ export class PiModelClient extends BaseAgent<ModelClientOptions, Message, AgentU
       provider: this.provider.protocol,
       providerId: this.provider.id,
       model: response.responseModel ?? response.model,
+      responseTimestamp: response.timestamp,
       inputTokens,
       cachedInputTokens: usage.cacheRead,
       outputTokens: usage.output,
@@ -552,11 +554,12 @@ function unixMs(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.round(value) : undefined;
 }
 
-function prepareHistory(messages: Message[]): Message[] {
+function prepareHistory(messages: Message[], onReduced?: (messages: Message[]) => void): Message[] {
   // Pi synthesizes missing results. Persisted duplicate/orphan results must be removed
   // first: they cannot be paired by any provider and may follow an interrupted save.
   const pending = new Set<string>();
-  return messages
+  let shortened = false;
+  const prepared = messages
     .filter((message) => {
       if (message.role === 'system') return false;
       if (message.role === 'assistant') {
@@ -570,11 +573,17 @@ function prepareHistory(messages: Message[]): Message[] {
       if (message.role !== 'toolResult') return message;
       return {
         ...message,
-        content: message.content.map((part) =>
-          part.type === 'text' ? { ...part, text: compactHistoricalToolResultText(part.text) } : part,
-        ),
+        content: message.content.map((part) => {
+          if (part.type !== 'text') return part;
+          const text = compactHistoricalToolResultText(part.text);
+          if (text === part.text) return part;
+          shortened = true;
+          return { ...part, text };
+        }),
       };
     });
+  if (onReduced && (shortened || prepared.length !== messages.length)) observe(() => onReduced(prepared));
+  return prepared;
 }
 
 function emptyUsage(): Usage {

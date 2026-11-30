@@ -41,7 +41,14 @@ type RolePrompt = (name: string) => string;
 
 function conversationSource(snapshot: PersistedRuntimeSnapshot, rolePrompt: RolePrompt): ConfigWebConversationSource {
   const { providerId, protocol, model, messages, systemPrompt, role } = snapshot;
-  return { providerId, protocol, model, messages, systemPrompt: systemPrompt ?? rolePrompt(role) };
+  return {
+    providerId,
+    protocol,
+    model,
+    messages,
+    systemPrompt,
+    referencePrompt: systemPrompt === undefined ? rolePrompt(role) : undefined,
+  };
 }
 
 export function sessionConversationItems(snapshot: PersistedRuntimeSnapshot, rolePrompt: RolePrompt) {

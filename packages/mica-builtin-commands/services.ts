@@ -2,9 +2,11 @@ import type {
   AgentQueryContent,
   AgentUsageRecord,
   AgentUsageSummary,
+  AgentToolSchemas,
   SubagentUsageRecord,
 } from '@packages/mica-agent/index.js';
 import type { EffortOption, ProviderDefinition } from '@packages/mica-config/index.js';
+import type { DisplayUsage } from '@packages/mica-context/contextUsage.js';
 import type { CompactOptions, CompactResult } from '@packages/mica-context/index.js';
 import type {
   SubmitOptions,
@@ -13,7 +15,7 @@ import type {
 import type { MicaUiWorkingStatus } from '@packages/mica-ui/index.js';
 import type { CapabilitySelection } from '@packages/mica-common/index.js';
 
-export type CommandProvider = ProviderDefinition & { contextWindowSize: number };
+export type CommandProvider = ProviderDefinition & { contextWindowSize: number; contextWindowIsFallback?: true };
 
 export type CommandAgent = {
   readonly taskOwnerId?: string;
@@ -67,6 +69,9 @@ export type CommandAgent = {
     effort: string;
     role: string;
     messages: unknown[];
+    displayUsage?: DisplayUsage;
+    lastToolSchemas?: AgentToolSchemas;
+    systemPrompt?: string;
     lastUsage?: AgentUsageRecord;
     usageHistory: AgentUsageRecord[];
   };
@@ -224,6 +229,6 @@ export type CommandRuntimeServices = {
     agent: CommandAgent,
     sessionController: CommandSessionController,
     ownerSessionId: string | undefined,
-    options: { messages: unknown[]; beforeCount: number },
+    options: { messages: unknown[]; beforeCount: number; contextTokens?: number },
   ): Promise<{ beforeCount: number; afterCount: number }>;
 };

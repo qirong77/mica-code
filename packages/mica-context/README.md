@@ -36,6 +36,7 @@ const result = await service.compact({
 - `preview` 返回原始历史的副本，并提供预估压缩统计。
 - token 估算只覆盖传入的 pi 消息：文本按字符类别的实测比例折算（普通 ASCII 约 0.255 token/字符、CJK 约 0.65），工具名与结构化参数参与估算，system 消息按 pi 文本与 sections 渲染并计入声明的工具变更，每条消息加约 2 token。图片按张粗估约 1000–1760 token；工具输出里写成文本的 base64 仍按文本算。
 - thinking、签名、usage、provider/model、时间戳与工具 details 不参与这份本地预算；实际计费以 provider usage 为准。
+- `currentContextUsage(snapshot)` 返回 `{ totalTokens, estimated }`。能定位最近回执时包含该次输入与输出，额外消息按本地估算器计入。压缩后从改写后的消息边界继续计算。已记录的系统提示词和工具定义计入完整占用。
 - 请求中额外的系统提示词与工具定义由调用方补齐，避免与传入的 system 消息重复计算。`resolveRequestOverhead()` 在确定性估算与上次真实请求的差额之间取其一，差额超过确定性估算两倍时视为正文估算偏差、不予采信。
 
 ## 目录说明

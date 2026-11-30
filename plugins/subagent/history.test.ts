@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { readSessionHistory, turnsFromMessages } from './history.js';
+import { listChildSessions, readSessionHistory, turnsFromMessages } from './history.js';
 
 const dirs: string[] = [];
 
@@ -96,5 +96,69 @@ describe('readSessionHistory', () => {
     const dir = tempDir();
     writeFileSync(join(dir, 'broken.json'), '{ not json');
     expect(readSessionHistory('broken', dir)).toBeNull();
+  });
+});
+
+describe('listChildSessions', () => {
+  /** 落盘形状：顶层键在 `snapshot` 之前（真文件就是这样，见 sessionFileHead）。 */
+  function writeSession(dir: string, over: Record<string, unknown>): void {
+    const id = String(over.id ?? 'child');
+    writeFileSync(
+      join(dir, `${id}.json`),
+      JSON.stringify({
+        version: 1,
+        id,
+        title: `会话 ${id}`,
+        cwd: '/repo/api',
+        updatedAt: '2026-11-01T10:00:00.000Z',
+        parentSessionId: 'parent-1',
+        turnState: 'completed',
+        snapshot: { conversationMessages: [] },
+        ...over,
+      }),
+    );
+  }
+
+  it('只列这条会话派出去的，新的在前', () => {
+    const dir = tempDir();
+    writeSession(dir, { id: 'older', updatedAt: '2026-11-01T09:00:00.000Z' });
+    writeSession(dir, { id: 'newer', updatedAt: '2026-11-01T11:00:00.000Z' });
+    writeSession(dir, { id: 'someone-else', parentSessionId: 'parent-2' });
+    writeSession(dir, { id: 'root', parentSessionId: undefined });
+
+    expect(listChildSessions(dir, 'parent-1').map((child) => child.id)).toEqual(['newer', 'older']);
+  });
+
+  it('把文件头里的事实原样带出来（标题、目录、上次停在哪）', () => {
+    const dir = tempDir();
+    writeSession(dir, { id: 'child-a', title: '修 login 的测试', turnState: 'aborted' });
+    expect(listChildSessions(dir, 'parent-1')[0]).toMatchObject({
+      id: 'child-a',
+      title: '修 login 的测试',
+      cwd: '/repo/api',
+      updatedAt: '2026-11-01T10:00:00.000Z',
+      turnState: 'aborted',
+    });
+  });
+
+  it('跳过空壳会话与索引文件：那不是「派过」，是残留', () => {
+    const dir = tempDir();
+    writeSession(dir, { id: 'shell', title: 'Untitled session' });
+    writeSession(dir, { id: 'index', title: 'Untitled session' });
+    writeFileSync(join(dir, 'session-index.json'), '{"version":3,"sessions":[]}');
+    writeSession(dir, { id: 'real' });
+    expect(listChildSessions(dir, 'parent-1').map((child) => child.id)).toEqual(['real']);
+  });
+
+  it('目录不存在时返回空数组（还没派过，不是错误）', () => {
+    expect(listChildSessions(join(tempDir(), 'missing'), 'parent-1')).toEqual([]);
+  });
+
+  it('limit 只截最新的几条', () => {
+    const dir = tempDir();
+    writeSession(dir, { id: 'a', updatedAt: '2026-11-01T08:00:00.000Z' });
+    writeSession(dir, { id: 'b', updatedAt: '2026-11-01T09:00:00.000Z' });
+    writeSession(dir, { id: 'c', updatedAt: '2026-11-01T10:00:00.000Z' });
+    expect(listChildSessions(dir, 'parent-1', { limit: 2 }).map((child) => child.id)).toEqual(['c', 'b']);
   });
 });

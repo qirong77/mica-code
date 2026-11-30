@@ -17,7 +17,7 @@ export function ContextSourceList({
     >
       {rows.map((row) => (
         <li key={row.key} className="mica-picker-row context-source-row">
-          <span className="context-source-bar" aria-hidden="true" style={{ width: `${row.sharePct}%` }} />
+          {row.tokens > 0 && <span className="context-source-bar" aria-hidden="true" style={{ width: `${row.sharePct}%` }} />}
           <span className="mica-picker-label context-source-label" title={row.label}>
             {row.label}
           </span>

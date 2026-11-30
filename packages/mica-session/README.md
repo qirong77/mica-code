@@ -6,6 +6,8 @@
 
 ## 主要能力
 
+- 压缩后的 `displayUsage` 记录估算值、覆盖的消息数与最近回执 ID，重读和继续会话时可复用这一边界。
+
 - 创建会话 store：`micaSession.createStore()`。
 - 创建会话 ID：`micaSession.createId()`。
 - 读取最近会话列表：`store.list(limit)`。

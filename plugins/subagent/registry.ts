@@ -2,7 +2,7 @@ import type { PluginContext } from '@packages/mica-plugin/index.js';
 import { join } from 'node:path';
 import { resolveMicaHome } from '@packages/mica-config/brand.js';
 import { SubagentEventLog, summarizeTurn, turnStatusLabel, type SubagentEvent, type SubagentEventKind } from './events.js';
-import { readSessionHistory } from './history.js';
+import { listChildSessions, readSessionHistory, type ChildSessionFile, type SessionHistory } from './history.js';
 import {
   resolveSessionCwd,
   SubagentProcess,
@@ -292,6 +292,43 @@ export class SubagentRegistry {
   markRead(id: string): void {
     const entry = this.get(id);
     if (entry) entry.lastReadAt = this.now();
+  }
+
+  /**
+   * 磁盘上这条会话派过的子会话。
+   *
+   * 回答的是登记表回答不了的那个问题：宿主重启、切过会话、闲置回收之后，「我之前
+   * 派过哪些」只剩会话文件里的 `parentSessionId`。这里不做缓存也不做映射——子会话
+   * 是在别处（用户手改、桌面端拖拽）也会变的东西，盘上的那份才是准的。
+   */
+  listChildrenOnDisk(): ChildSessionFile[] {
+    const parent = this.currentSession().id;
+    if (!parent) return [];
+    return listChildSessions(this.sessionsDir(), parent);
+  }
+
+  /**
+   * 从落盘文件补一份历史（不起进程）。
+   *
+   * 只按完整 id 读：前缀解析由调用方连同登记表一起做（见 `subagent_inspect`），
+   * 这里再猜一次前缀只会让「唯一前缀」有两个口径。
+   */
+  readSessionFromDisk(id: string): SessionHistory | null {
+    const key = String(id ?? '').trim();
+    if (!key) return null;
+    return readSessionHistory(key, this.sessionsDir());
+  }
+
+  /**
+   * 这条 id 是不是磁盘上派过的子会话（没接管的那种）。
+   *
+   * 错误消息靠它区分两件事：「你记错了 id」和「它还在盘上、只是宿主重启过」。后者该
+   * 说的是「先接管再操作」，而不是「找不到」——那会让模型以为这一段活儿丢了。
+   */
+  isChildOnDisk(id: string): boolean {
+    const key = String(id ?? '').trim();
+    if (!key) return false;
+    return this.listChildrenOnDisk().filter((child) => child.id.startsWith(key)).length === 1;
   }
 
   private emit(kind: SubagentEventKind, entry: SubagentEntry, summary: string, detail?: string): SubagentEvent {

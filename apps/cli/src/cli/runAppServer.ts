@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import setupModelEffortContext from '@packages/mica-builtin-commands/startup/model-effort-context/index.js';
 import { ensureMachineIdentity, micaConfig } from '@packages/mica-config/index.js';
+import { contextUsageMeta } from '@packages/mica-context/contextUsage.js';
 import { VERSION_LABEL, resolveMicaHome } from '@packages/mica-config/brand.js';
 import { SLOW_MS } from '@packages/mica-diagnostics/index.js';
 import { micaMcp } from '@packages/mica-mcp/index.js';
@@ -312,6 +313,11 @@ export async function runAppServer(options: AppServerOptions): Promise<void> {
       } : {}),
       config: { apply() {} },
       ui: {
+        contextSaved(_agent, session) {
+          writeNotification(MICA_SESSION_NOTIFICATIONS.contextUpdated, {
+            threadId: session.id, revision: session.revision, ...contextUsageMeta(session.snapshot),
+          });
+        },
         restore() {
           // Chat host has no interactive UI to restore.
         },

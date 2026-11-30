@@ -1,4 +1,7 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MAX_DEAD_ENTRIES, SubagentRegistry, resolveSubagentRole, type SubagentEntry } from './registry.js';
 
 const startMock = vi.hoisted(() => vi.fn());
@@ -34,6 +37,57 @@ function seed(registry: SubagentRegistry, entries: SubagentEntry[]): void {
 
 beforeEach(() => {
   startMock.mockReset();
+});
+
+const dirs: string[] = [];
+
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+describe('listChildrenOnDisk', () => {
+  /** 一个带 MICA_HOME 的登记表：`paths.config` 决定去哪里找会话文件。 */
+  function registryIn(home: string, parentId: string | null): SubagentRegistry {
+    return new SubagentRegistry(
+      {
+        logger: noopLogger,
+        health: { report() {} },
+        paths: { home, config: home, plugins: home },
+      } as never,
+      parentId,
+      '/tmp',
+      () => undefined,
+    );
+  }
+
+  it('读的是当前会话名下、MICA_HOME 里落盘的子会话', () => {
+    const home = mkdtempSync(join(tmpdir(), 'mica-subagent-registry-'));
+    dirs.push(home);
+    mkdirSync(join(home, 'sessions'));
+    const child = (id: string, parentSessionId: string) =>
+      writeFileSync(
+        join(home, 'sessions', `${id}.json`),
+        JSON.stringify({
+          version: 1,
+          id,
+          title: `会话 ${id}`,
+          cwd: '/repo',
+          updatedAt: '2026-11-01T10:00:00.000Z',
+          parentSessionId,
+          snapshot: {},
+        }),
+      );
+    child('mine-a', 'parent-1');
+    child('other', 'parent-2');
+
+    // 登记表是空的（宿主刚重启）：派过谁只剩盘上那一份。
+    const registry = registryIn(home, 'parent-1');
+    expect(registry.list()).toEqual([]);
+    expect(registry.listChildrenOnDisk().map((entry) => entry.id)).toEqual(['mine-a']);
+    expect(registry.readSessionFromDisk('mine-a')).toMatchObject({ id: 'mine-a' });
+    // 前缀不在这里解析（工具层跟登记表用同一个口径解析）。没有这条会话就是 null。
+    expect(registry.readSessionFromDisk('nope')).toBeNull();
+  });
 });
 
 describe('resolveSubagentRole', () => {

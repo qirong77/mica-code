@@ -1,6 +1,7 @@
 import type { AssistantMessage, Message, TextContent, ToolCall, UserMessage } from '@earendil-works/pi-ai';
 import { contentText } from '@earendil-works/pi-ai/utils/text';
 import { estimateContextTokens, estimateTextTokens } from './tokenEstimate.js';
+import { COMPACT_TOOL_CALL_ID as AGGREGATE_CALL_ID } from './compactPlaceholder.js';
 
 export const COMPACT_SUMMARY_PREFIX = '[Mica compact checkpoint]';
 export const COMPACT_BOUNDARY_PREFIX = '[Mica compact boundary]';
@@ -62,7 +63,6 @@ const TOOL_ARGUMENTS_PLACEHOLDER = { _truncated: true, note: 'tool arguments cle
 // 压缩区（受保护区之前的历史）里的全部工具调用与结果合并成「一条调用 + 一条结果」：
 // pi 的 toolCall 与 toolResult 必须配对，而结果清空后留下的只是信封。说明文本
 // 里写明「不是真实结果」，模型据此知道要重读 / 重跑。
-const AGGREGATE_CALL_ID = 'mica_compact';
 const AGGREGATE_NOTE_PREFIX = '[Mica compact]';
 /** 说明里最多列几种工具，其余折成 `+N more kinds`。 */
 const AGGREGATE_NOTE_MAX_KINDS = 8;

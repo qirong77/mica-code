@@ -134,6 +134,7 @@ export function getModelRule(modelName: string, scope?: ModelRuleScope): ModelRu
     name: modelName,
     modelKeysIncludes: [modelName],
     contextSize: 1000000,
+    contextSizeIsFallback: true,
     defaultEffort: 'none',
     supportsVision: true,
     efforts: {},

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { tmpdir } from 'node:os'
-import { estimateTextTokens } from '../../../../packages/mica-config-ui/src/shared/text.ts'
+import { estimateTextTokens } from '../../../../packages/mica-context/tokenEstimate.ts'
 import * as electron from '../server/electron-shim.js'
 
 mock.module('electron', () => electron)
@@ -142,7 +142,7 @@ describe('desktop config roles', () => {
     if (name === 'reviewer') expect(reference.rolePrompt).toContain('<role>\nReview carefully.\n</role>')
     else expect(reference.rolePrompt).not.toContain('<role>')
     expect(actions.readSessionItem({ id, sequence: 1 }).content).toBe(reference.rolePrompt)
-    expect(actions.readSessionContextAnalysis({ id }).turns[0].entries[0].tokens).toBe(estimateTextTokens(reference.rolePrompt))
+    expect(actions.readSessionContextAnalysis({ id }).turns[0].entries[0]).toMatchObject({ tokens: 0, referenceOnly: true })
     expect(JSON.parse(actions.readSessionContent({ id }).content).snapshot.systemPrompt).toBeUndefined()
     expect(fs.readFileSync(file, 'utf8')).toBe(before)
   })

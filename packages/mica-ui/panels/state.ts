@@ -21,6 +21,7 @@ export const pluginUIs = atom<MicaUiPluginUI[]>([]);
 export const pluginStatusItems = atom<MicaUiPluginStatusItem[]>([]);
 export const commandPanelItems = atom<MicaUiCommandPanelItem[]>([]);
 export const contextSize = atom(0);
+export const contextRevision = atom(0);
 export const cachedTokenRate = atom(0);
 export const agentStatusItems = atom<MicaUiAgentStatusItem[]>([]);
 export const backgroundTaskItems = atom<MicaUiBackgroundTaskItem[]>([]);

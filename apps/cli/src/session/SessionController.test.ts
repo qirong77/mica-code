@@ -1391,6 +1391,7 @@ describe('SessionController', () => {
           messages: [piUser('my prompt')],
           usageHistory: [usage],
           lastUsage,
+          displayUsage: { totalTokens: 20_000, compactedAt },
         }),
       ),
       loadSnapshot: vi.fn(),
@@ -1412,7 +1413,7 @@ describe('SessionController', () => {
       ui: { restore: vi.fn() },
     });
 
-    controller.saveCurrent({ displayUsage: { totalTokens: 20_000, compactedAt } });
+    controller.saveCurrent();
     expect(saved.at(-1)?.snapshot.displayUsage).toEqual({ totalTokens: 20_000, compactedAt });
     // 压缩不改变对账口径：真实用量记录原样保留
     expect(saved.at(-1)?.snapshot.lastUsage).toEqual(usage);

@@ -1,3 +1,4 @@
+import type { DisplayUsage } from '@packages/mica-context/contextUsage.js';
 import {
   closeSync,
   existsSync,
@@ -114,11 +115,7 @@ type PersistedThinking = {
   text: string;
 };
 
-export type PersistedSnapshotDisplayUsage = {
-  totalTokens: number;
-  /** ISO time of the compact that produced `totalTokens`. */
-  compactedAt: string;
-};
+export type PersistedSnapshotDisplayUsage = DisplayUsage;
 
 export type PersistedSessionTurnState = 'running' | 'completed' | 'aborted' | 'error';
 
@@ -1151,10 +1148,14 @@ function normalizeAwaitingInput(value: unknown, turnState: PersistedSessionTurnS
 function normalizeDisplayUsage(value: unknown): PersistedSnapshotDisplayUsage | undefined {
   if (!value || typeof value !== 'object') return undefined;
   const record = value as Partial<PersistedSnapshotDisplayUsage>;
-  const totalTokens = Number(record.totalTokens);
-  if (!Number.isFinite(totalTokens) || totalTokens <= 0) return undefined;
+  const totalTokens = record.totalTokens;
+  if (typeof totalTokens !== 'number' || !Number.isFinite(totalTokens) || totalTokens < 0) return undefined;
   if (!isNonEmptyString(record.compactedAt)) return undefined;
-  return { totalTokens, compactedAt: record.compactedAt };
+  return {
+    totalTokens, compactedAt: record.compactedAt,
+    ...(typeof record.messageCount === 'number' && Number.isSafeInteger(record.messageCount) && record.messageCount >= 0 ? { messageCount: record.messageCount } : {}),
+    ...(record.usageId === null || isNonEmptyString(record.usageId) ? { usageId: record.usageId } : {}),
+  };
 }
 
 /** 提示词只用于展示：坏值（不是字符串 / 空串）丢掉就行，不为了一个可选镜像拒绝整条会话。 */

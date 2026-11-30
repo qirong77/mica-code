@@ -1,5 +1,7 @@
 import { MicaTool, type ToolExecuteCallbacks } from '@packages/mica-tools/MicaTool.js';
 import { waitBaseline, waitSatisfied, type SubagentEntry, type SubagentRegistry } from './registry.js';
+import type { ChildSessionFile, SessionHistory } from './history.js';
+import { SubagentTranscript } from './transcript.js';
 import {
   DEFAULT_TURN_INDEX_LIMIT,
   DEFAULT_TRANSCRIPT_CHARS,
@@ -7,10 +9,13 @@ import {
   clip,
   grepTranscript,
   renderCollect,
+  renderChildSessions,
   renderSubagent,
   renderTranscript,
   renderTurnIndex,
   sinceLabel,
+  viewSource,
+  type TranscriptSource,
 } from './views.js';
 
 /**
@@ -37,10 +42,28 @@ const EXECUTE_NOTE = '子会话是一个独立的 mica 会话（自己的上下�
 
 const DEFAULT_WAIT_TIMEOUT_MS = 180_000;
 
+/** 从会话文件补出来的那一档：不标出来，旧的快照会被当成实时进度。 */
+const UNATTACHED_NOTE = '（未接管：内容来自会话文件，工具调用只有名字；下面的状态是文件里的旧样子，进程没起）';
+
+/** 读到磁盘上的子会话时给的下一步：这一段存在的理由就是「接着干」。 */
+const CONTINUE_HINT = '接着干：`subagent_drive({ session_id })` 接管它，再带 prompt 就是下一句。';
+
 function parseTimeout(value: unknown): number {
   const number = Number(value);
   if (!Number.isFinite(number) || number <= 0) return DEFAULT_WAIT_TIMEOUT_MS;
   return Math.min(number, 900_000);
+}
+
+/**
+ * 落盘历史 → 内容视图的来源。
+ *
+ * `seed` 与接管时补历史走同一条路（同样的轮次、同样的「工具调用只有名字」），所以
+ * 三档视图对这两种来源渲染出来的是同一个形状——调用方不必按来源换读法。
+ */
+function sourceOf(history: SessionHistory): TranscriptSource {
+  const transcript = new SubagentTranscript();
+  transcript.seed(history.turns, history.totalTurns);
+  return { id: history.id, transcript };
 }
 
 /**
@@ -79,6 +102,7 @@ export class SubagentDriveTool extends MicaTool {
         '它还没被驱动过就顺手接管——这也是「收掉之后接回来接着干」的写法。' +
         '**只给 session_id** = 接管一条已经落盘的会话（用户别的会话、别处收掉的子会话、重启前留下的），' +
         '历史从会话文件补进来（工具调用只有名字），不新建、不产生空壳。' +
+        '记不清 id 就先 `subagent_inspect()` 列出这条会话派过的（含只在磁盘上的）。' +
         EXECUTE_NOTE +
         '投完先用 subagent_wait 等结果，不要立刻连续追加。',
       {
@@ -205,16 +229,26 @@ type InspectInput = {
   max_chars?: number;
 };
 
+/**
+ * 「读」的目标：登记表里的条目，或只剩会话文件的子会话。
+ *
+ * `fromDisk` 要一路带到输出里——两边的数据新鲜度完全不同（一个是活的转录，一个是
+ * 上次落盘的样子，工具输出只剩名字）。不标出来，模型会把一段旧快照当成实时进度。
+ */
+type ReadTarget = { id: string; title: string; source: TranscriptSource; fromDisk: boolean };
+
 export class SubagentInspectTool extends MicaTool {
   constructor(private readonly registry: SubagentRegistry) {
     super(
       'subagent_inspect',
       '看子会话，六档详细度，**按成本从低到高走，不要跳级**。不给 view 就是状态：' +
-        '带 session_id 看这一条的进度（在不在跑、这一轮说到哪、调了哪些工具、上一轮结论），什么都不带就列出全部（每条一行）；' +
+        '带 session_id 看这一条的进度（在不在跑、这一轮说到哪、调了哪些工具、上一轮结论），' +
+        '什么都不带就列出全部（每条一行，**含磁盘上派过、登记表里已经没有的**——宿主重启、切过会话之后它们只剩会话文件）；' +
         '`full: true` 换成收尾视图——每条的状态、轮数、最后一轮结论、失败的工具与用量，一屏替代 wait×N + 读正文×N。' +
         '给 view 就是读内容：`turns` 轮次索引（每轮一行，先定位第几轮）→ ' +
         '`grep` 命中行（`pattern`，`scope: "tools"` 连命令输出与测试报错一起搜）→ ' +
         `\`transcript\` 正文（用户 + 助手，不含工具与思考，按字符预算截断，默认 ${DEFAULT_TRANSCRIPT_CHARS}、默认只读最近 1 轮）。` +
+        '没接管的会话也能这样读（内容来自会话文件，工具调用只有名字）；要接着干就 subagent_drive({ session_id })。' +
         '给 `session_ids` 可以一次读多条（按条分摊预算），不必一条一条来。' +
         '只读，运行中随时可看；状态投影自上次查看后没有新输出时只回一行，反复查不会把上下文撑大。',
       {
@@ -294,35 +328,56 @@ export class SubagentInspectTool extends MicaTool {
       return `view=${view} 需要 session_id 或 session_ids：读一条给 session_id，读多条给 session_ids。`;
     }
     this.registry.sweep();
-    const looked = requested.map((id) => this.registry.get(id));
-    const entries = looked.filter((entry): entry is SubagentEntry => Boolean(entry));
-    const missing = requested.filter((_, index) => !looked[index]);
-    if (!entries.length) return `找不到子会话：${requested.join('、')}。用 subagent_inspect 列出当前有哪些。`;
-    for (const entry of entries) this.registry.markRead(entry.id);
+    const targets: ReadTarget[] = [];
+    const entries: SubagentEntry[] = [];
+    const missing: string[] = [];
+    for (const id of requested) {
+      const entry = this.registry.get(id);
+      if (entry) {
+        this.registry.markRead(entry.id);
+        entries.push(entry);
+        targets.push({ id: entry.id, title: entry.title, source: viewSource(entry), fromDisk: false });
+        continue;
+      }
+      // 登记表里没有不等于不存在：宿主重启、切过会话之后，子会话只剩会话文件。
+      const history = this.fromDisk(id);
+      if (!history) {
+        missing.push(id);
+        continue;
+      }
+      targets.push({ id: history.id, title: history.title, source: sourceOf(history), fromDisk: true });
+    }
+    if (!targets.length) {
+      return `找不到子会话：${requested.join('、')}。用 subagent_inspect 列出当前有哪些（含磁盘上派过的）。`;
+    }
 
     // 多条的预算按条分摊：一次读三条不该等于把三份全文都灌进上下文。
-    const count = entries.length;
+    const count = targets.length;
     const perChars = Math.max(
       1_000,
       Math.floor((input.max_chars ? Number(input.max_chars) : DEFAULT_TRANSCRIPT_CHARS) / count),
     );
     const perMatches = Math.max(1, Math.floor((input.max_matches ? Number(input.max_matches) : 8) / count));
-    const blocks = entries.map((entry) => {
+    const blocks = targets.map((target) => {
       const body =
         view === 'turns'
-          ? renderTurnIndex(entry, input.limit ? { limit: Number(input.limit) } : {})
+          ? renderTurnIndex(target.source, input.limit ? { limit: Number(input.limit) } : {})
           : view === 'grep'
-            ? grepTranscript(entry, {
+            ? grepTranscript(target.source, {
                 pattern: pattern!,
                 maxMatches: perMatches,
                 ...(input.scope ? { scope: input.scope } : {}),
               })
-            : renderTranscript(entry, {
+            : renderTranscript(target.source, {
                 ...(input.last_turns ? { lastTurns: Number(input.last_turns) } : {}),
                 ...(input.include_user === false ? { includeUser: false } : {}),
                 maxChars: perChars,
               });
-      return count === 1 ? body : `会话 ${entry.id}「${clip(entry.title, 30)}」\n${body}`;
+      const head = [
+        count === 1 && !target.fromDisk ? '' : `会话 ${target.id}「${clip(target.title, 30)}」`,
+        target.fromDisk ? UNATTACHED_NOTE : '',
+      ].filter(Boolean);
+      return [...head, body].join('\n');
     });
     if (missing.length) blocks.push(`没找到：${missing.join('、')}`);
     // `full: true` 与 view 同用时，除了那一档再附一份完整状态 / 收尾投影。
@@ -330,11 +385,14 @@ export class SubagentInspectTool extends MicaTool {
     // 返回的话它拿到的仍是「几行索引」，于是同一个调用重复了七次——每一次都想看到结论。
     const state =
       input.full === true
-        ? count === 1
-          ? renderSubagent(entries[0]!, { full: true })
-          : renderCollect(entries)
+        ? !entries.length
+          ? ''
+          : count === 1
+            ? renderSubagent(entries[0]!, { full: true })
+            : renderCollect(entries)
         : '';
-    return state ? [state, ...blocks].join('\n\n') : blocks.join('\n\n');
+    const hint = targets.some((target) => target.fromDisk) ? CONTINUE_HINT : '';
+    return [state, ...blocks, hint].filter(Boolean).join('\n\n');
   }
 
   /** 状态视图：一条的进度 / 全部一行 / 收尾汇总。 */
@@ -342,7 +400,12 @@ export class SubagentInspectTool extends MicaTool {
     this.registry.sweep();
     if (input.session_id) {
       const entry = this.registry.get(String(input.session_id));
-      if (!entry) return `找不到子会话：${input.session_id}`;
+      if (!entry) {
+        // 没接管不等于没派过：这时能给的只有「盘上它停在哪」，读法见上方 read()。
+        const history = this.fromDisk(String(input.session_id));
+        if (!history) return `找不到子会话：${input.session_id}`;
+        return this.diskState(history);
+      }
       this.registry.markRead(entry.id);
       // 查进度是高频动作：转录没变时只回一行，别让每次 poll 都重投一份全文。
       return renderSubagent(entry, { full: input.full === true, quietWhenUnchanged: true });
@@ -350,7 +413,8 @@ export class SubagentInspectTool extends MicaTool {
     const ids = (input.session_ids ?? []).map(String);
     if (ids.length || input.full === true) return this.collect(ids);
     const entries = this.registry.list();
-    if (!entries.length) return '当前没有子会话。需要时用 subagent_drive 开一个。';
+    const onDisk = this.childrenOnDisk(entries);
+    if (!entries.length && !onDisk.length) return '当前没有子会话。需要时用 subagent_drive 开一个。';
     const lines = entries.map((entry) => {
       const transcript = entry.process.transcript;
       const latest = transcript.latestTurn;
@@ -367,6 +431,67 @@ export class SubagentInspectTool extends MicaTool {
       // 知道别一直拿它当「空闲」，也别忘了收。
       lines.push('（已退出的会话仍能读最后一轮；不再需要时用 subagent_stop({ action: "close" }) 清掉）');
     }
+    const blocks = [lines.join('\n')];
+    if (onDisk.length) blocks.push(this.diskBlock(onDisk));
+    return blocks.filter(Boolean).join('\n\n');
+  }
+
+  /** 「磁盘上还有 N 个」那一段：列表视图与收尾视图共用，措辞只写一处。 */
+  private diskBlock(children: ChildSessionFile[]): string {
+    return [
+      `磁盘上还有 ${children.length} 个子会话是这条会话派出去的，登记表里已经没有（宿主重启、切过会话，或进程被收掉）：`,
+      renderChildSessions(children),
+      '它们只剩会话文件：`subagent_inspect({ session_id })` 直接读它停在哪，' +
+        '`subagent_drive({ session_id })` 接管它、带 prompt 就接着干（历史会从会话文件补回去）。',
+    ].join('\n');
+  }
+
+  /**
+   * 从磁盘补一条没接管的子会话：先按完整 id，再按唯一前缀。
+   *
+   * 前缀是模型最爱省的写法，登记表与磁盘必须同一个口径——同一串 id，在登记表里能
+   * 解析、在文件里解析不了，只会让它以为自己记错了。
+   */
+  private fromDisk(requested: string): SessionHistory | null {
+    const exact = this.registry.readSessionFromDisk(requested);
+    if (exact) return exact;
+    const key = requested.trim();
+    if (!key) return null;
+    const matches = this.registry.listChildrenOnDisk().filter((child) => child.id.startsWith(key));
+    return matches.length === 1 ? this.registry.readSessionFromDisk(matches[0]!.id) : null;
+  }
+
+  /** 登记表里没有、但会话文件里记着「这条会话派过它」的子会话。 */
+  private childrenOnDisk(entries: readonly SubagentEntry[]): ChildSessionFile[] {
+    const known = new Set(entries.map((entry) => entry.id));
+    return this.registry.listChildrenOnDisk().filter((child) => !known.has(child.id));
+  }
+
+  /**
+   * 一条没接管的子会话停在哪。
+   *
+   * 不当成「状态」来渲染（那会读成「它空闲着、等着你」），而是明说这是文件里的旧样子：
+   * 进程没起，能确定的只有它上次写到哪、会不会是跑到一半断的。
+   */
+  private diskState(history: SessionHistory): string {
+    const at = history.updatedAt ? Date.parse(history.updatedAt) : NaN;
+    const lines = [
+      `会话 ${history.id}「${clip(history.title, 40)}」`,
+      `未接管：只有会话文件，进程没起（${Number.isFinite(at) ? `最后落盘 ${sinceLabel(at)}` : '落盘时间不明'}）`,
+      `共 ${history.totalTurns} 轮${history.turnState === 'running' ? ' · 上次一轮没跑完（宿主退出时没来得及收尾）' : ''}`,
+      `目录：${history.cwd || '未知'}`,
+    ];
+    const latest = history.turns.at(-1);
+    if (latest) {
+      lines.push('', '—— 最后一轮（文件里的样子）——', clip(latest.text || '（这一轮没有正文）', 2_000));
+    } else {
+      lines.push('', '文件里没有对话内容。');
+    }
+    lines.push(
+      '',
+      `接着干：\`subagent_drive({ session_id: "${history.id}" })\` 接管它（历史从会话文件补回上下文），带上 prompt 就是下一句；` +
+        '只想读全文先用 `subagent_inspect({ session_id, view: "transcript" })`。',
+    );
     return lines.join('\n');
   }
 
@@ -378,12 +503,28 @@ export class SubagentInspectTool extends MicaTool {
     if (ids.length && entries.length !== ids.length) {
       const found = new Set(entries.map((entry) => entry.id));
       const missing = ids.filter((id) => !found.has(id) && !this.registry.get(id));
-      if (missing.length) return `找不到子会话：${missing.join('、')}`;
+      if (missing.length) {
+        // 收尾视图读的是进程里的转录，没接管的给不了；但「它在盘上」这件事得说出来，
+        // 否则模型会以为自己记错了一条正在干的活。
+        const onDisk = missing.filter((id) => this.registry.isChildOnDisk(id));
+        return [
+          `找不到子会话：${missing.join('、')}`,
+          onDisk.length ? `${onDisk.join('、')} 只剩会话文件（没接管）：先 \`subagent_drive({ session_id })\` 接管，再要收尾视图。` : '',
+        ]
+          .filter(Boolean)
+          .join('\n');
+      }
     }
     for (const entry of entries) this.registry.markRead(entry.id);
-    const report = renderCollect(entries);
-    if (!entries.some((entry) => !entry.process.closed && !entry.process.transcript.busy)) return report;
-    return `${report}\n\n不再需要的用 subagent_stop({ action: "close", idle: true }) 收掉跑完的（历史与会话仍在，可 drive 接回）。`;
+    const blocks = [entries.length ? renderCollect(entries) : ''];
+    // `full: true` 常常是隔了一阵回来收尾用的：登记表空了，盘上那几条同样是「这条会话
+    // 派出去的结果」，不能只回一句「当前没有子会话」。
+    const onDisk = this.childrenOnDisk(entries);
+    if (onDisk.length) blocks.push(this.diskBlock(onDisk));
+    if (entries.some((entry) => !entry.process.closed && !entry.process.transcript.busy)) {
+      blocks.push('不再需要的用 `subagent_stop({ action: "close", idle: true })` 收掉跑完的（历史与会话仍在，可 drive 接回）。');
+    }
+    return blocks.filter(Boolean).join('\n\n');
   }
 
   onToolUseDisplayText(input: Record<string, unknown>): string {
@@ -448,7 +589,19 @@ export class SubagentWaitTool extends MicaTool {
     if (!ids.length) return '看不出要等哪一条：给 session_id，或者给 session_ids 数组。';
     const entries = ids.map((id) => this.registry.get(String(id)));
     const missing = ids.filter((_, index) => !entries[index]);
-    if (missing.length) return `找不到子会话：${missing.join('、')}`;
+    if (missing.length) {
+      // 没接管不等于丢了：登记表之外还有会话文件那一份。说清「先接管」，别让模型以为
+      // 白等了或者 id 抄错了。
+      const onDisk = missing.filter((id) => this.registry.isChildOnDisk(String(id)));
+      return [
+        `找不到子会话：${missing.join('、')}`,
+        onDisk.length
+          ? `${onDisk.join('、')} 在磁盘上有会话文件（宿主重启前派过、现在没接管）：先 \`subagent_drive({ session_id })\` 接管，再等它。`
+          : '',
+      ]
+        .filter(Boolean)
+        .join('\n');
+    }
     const targets = entries.map((entry) => entry!);
     // 默认「任意一个满足就返回」：并行派三个时，第一个跑完/失败/退出就该让模型
     // 有机会判断（重启它还是继续等剩下的）。等全部才继续的场景显式传 all: true。

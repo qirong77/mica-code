@@ -95,11 +95,11 @@ function estimateInlineImageTokens(chars: number): number {
 /** 实测每条消息约 2 token，含角色与分隔符。 */
 const TOKENS_PER_MESSAGE = 2;
 
-function estimateContent(content: string | readonly (TextContent | ImageContent)[]): number {
+export function estimateContentTokens(content: string | readonly (TextContent | ImageContent)[]): number {
   if (typeof content === 'string') return estimateTextTokens(content);
   let tokens = 0;
   for (const block of content) {
-    tokens += block.type === 'image' ? estimateInlineImageTokens(block.data.length) : estimateTextTokens(block.text);
+    tokens += block.type === 'image' ? estimateInlineImageTokens(block.data?.length ?? 0) : estimateTextTokens(block.text);
   }
   return tokens;
 }
@@ -121,23 +121,25 @@ function estimateJson(value: unknown): number {
  */
 export function estimateContextTokens(messages: readonly Message[]): number {
   let total = 0;
-  for (const message of messages) {
-    let tokens = 0;
-    if (message.role === 'system') {
-      tokens = estimateTextTokens(getSystemMessageText(message));
-      if (message.toolsAdded) tokens += estimateJson(message.toolsAdded);
-      if (message.toolsRemoved) tokens += estimateJson(message.toolsRemoved);
-    } else if (message.role === 'assistant') {
-      for (const block of message.content) {
-        if (block.type === 'text') tokens += estimateTextTokens(block.text);
-        else if (block.type === 'toolCall') tokens += estimateTextTokens(block.name) + estimateJson(block.arguments);
-      }
-    } else {
-      tokens = estimateContent(message.content);
-    }
-    total += tokens + TOKENS_PER_MESSAGE;
-  }
+  for (const message of messages) total += estimateMessageTokens(message);
   return total;
+}
+
+export function estimateMessageTokens(message: Message): number {
+  let tokens = TOKENS_PER_MESSAGE;
+  if (message.role === 'system') {
+    tokens += estimateTextTokens(getSystemMessageText(message));
+    if (message.toolsAdded) tokens += estimateJson(message.toolsAdded);
+    if (message.toolsRemoved) tokens += estimateJson(message.toolsRemoved);
+  } else if (message.role === 'assistant') {
+    for (const block of message.content) {
+      if (block.type === 'text') tokens += estimateTextTokens(block.text);
+      else if (block.type === 'toolCall') tokens += estimateTextTokens(block.name) + estimateJson(block.arguments);
+    }
+  } else {
+    tokens += estimateContentTokens(message.content);
+  }
+  return tokens;
 }
 
 /**

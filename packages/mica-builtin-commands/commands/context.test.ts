@@ -86,12 +86,15 @@ describe('context overview from pi history', () => {
     expect(bucket(overview, 'toolCalls')).toBe(estimateContextTokens([call]) - 2);
   });
 
-  it('continues to scale buckets to actual request usage', () => {
-    const usage = { inputTokens: 12_000, cachedInputTokens: 3000, outputTokens: 100, totalTokens: 12_100, provider: 'openai_responses' } as AgentUsageRecord;
-    const overview = buildContextOverview(agent([user('request'), assistant('answer')], 'openai_responses', usage));
-    expect(overview.usedTokens).toBe(12_000);
+  it('uses the input plus output and leaves the unassigned part of the receipt visible', () => {
+    const usage = { inputTokens: 12_000, cachedInputTokens: 3000, outputTokens: 4000, totalTokens: 16_000, messageCount: 1, provider: 'openai_responses' } as AgentUsageRecord;
+    const reply = assistant('answer '.repeat(4000));
+    Object.assign(reply.usage, { input: 9000, cacheRead: 3000, output: 4000, totalTokens: 16_000 });
+    const overview = buildContextOverview(agent([user('request'), reply], 'openai_responses', usage));
+    expect(overview.usedTokens).toBe(16_000);
     expect(overview.latestCacheRate).toBe(0.25);
     expect(overview.totalCacheRate).toBe(0.25);
-    expect(overview.buckets.reduce((sum, bucket) => sum + bucket.tokens, 0)).toBeCloseTo(12_000, -1);
+    expect(overview.buckets.reduce((sum, bucket) => sum + bucket.tokens, 0)).toBe(16_000);
+    expect(bucket(overview, 'unattributed')).toBeGreaterThan(0);
   });
 });

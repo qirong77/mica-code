@@ -6,22 +6,27 @@ export function displayedModelId(selectedModel, model, providerId) {
   return providerId ? `${providerId}/${model}` : model
 }
 
-// 模型浮层里的一行：名字在主行、供应商在副行。id 没有供应商前缀时不编一个出来。
-export function modelOptionRows(models) {
-  return (models || []).map((item) => {
+// 目录按 id 中的服务商分组，保留原顺序与完整模型 id。无前缀的模型单独一组。
+export function modelProviderGroups(models) {
+  const groups = new Map()
+  for (const item of models || []) {
     const cut = item.id.indexOf('/')
-    return {
-      value: item.id,
-      label: cut >= 0 ? item.id.slice(cut + 1) : item.id,
-      detail: cut > 0 ? item.id.slice(0, cut) : ''
+    const value = cut > 0 ? item.id.slice(0, cut) : ''
+    if (!groups.has(value)) {
+      groups.set(value, { value, label: value || '未指定服务商', models: [] })
     }
-  })
+    groups.get(value).models.push({
+      value: item.id,
+      label: cut > 0 ? item.id.slice(cut + 1) : item.id
+    })
+  }
+  return [...groups.values()]
 }
 
 /**
  * 「模型 + 推理强度」同一个入口上的文案：模型名 + 这一轮真正会发出去的档位。
  *
- * 带上供应商那一截会把档位挤出按钮宽度，供应商留在浮层的副行与悬停提示里；
+ * 带上服务商那一截会把档位挤出按钮宽度，服务商留在浮层的第一层与悬停提示里；
  * `—` 表示这个模型没有任何档位，不写出来。
  */
 export function modelTriggerLabel(modelId, effort) {

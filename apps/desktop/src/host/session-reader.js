@@ -1,137 +1,16 @@
 import { Worker } from 'node:worker_threads'
 import { readFile } from 'node:fs/promises'
 import { statSync } from 'node:fs'
-// 这个文件也会被 Node 直接 `import`（没有打包器解析），所以显式写扩展名。
-import { applyTurnDurations } from './chat-turn-durations.js'
-
-// Inline worker source survives both Electron's packaged bundle and the web server
-// bundle without relying on a separately emitted worker file or an asar path.
-function projectSession(raw) {
-  const normalizedTurnState = (value) =>
-    value === 'running' || value === 'completed' || value === 'aborted' || value === 'error'
-      ? value
-      : 'completed'
-  const snapshot = raw?.snapshot
-  const messages = snapshot?.conversationMessages
-  const text = (content) => typeof content === 'string' ? content : Array.isArray(content)
-    ? content.map((block) => block?.type === 'text' ? block.text : block?.type === 'image' ? '[图片]' : '').join('')
-    : ''
-  // 行上的时刻只认会话文件记下的那份（Unix ms）。旧记录、provider 没计时的回复、
-  // 合成行都没有这个字段，界面就不显示时间——绝不拿文件 mtime 或当前时钟补一个。
-  const recordedMs = (value) =>
-    typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.round(value) : undefined
-  let history = []
-  try { history = Array.isArray(messages) ? messages.map((message) => {
-    const sentAt = message.role === 'user' ? recordedMs(message.sentAt) : undefined
-    const finishedAt = message.role === 'assistant' ? recordedMs(message.finishedAt) : undefined
-    return {
-      role: message.role, text: text(message.displayContent ?? message.content),
-      ...(message.role === 'notice' && message.displayContent != null && text(message.displayContent) !== text(message.content)
-        ? { fullText: text(message.content) } : {}),
-      variant: message.variant ?? null, command: message.command ?? null,
-      status: message.status ?? null, usage: message.usage ?? null,
-      stop_reason: message.stop_reason ?? null,
-      ...(sentAt !== undefined ? { sentAt } : {}),
-      ...(finishedAt !== undefined ? { finishedAt } : {})
-    }
-  }) : [] } catch {
-    // 历史里混进读不动的形状时不要连整条会话一起读坏：留空历史，元信息照常取。
-  }
-  // 每轮耗时来自已落盘的 `turnTimings`，只挂在本轮最后一条有完成时刻的正文行上。
-  history = applyTurnDurations(history, snapshot?.turnTimings)
-  for (const [thinking, active] of [
-    [snapshot?.interruptedThinking, false],
-    [snapshot?.activeThinking, true]
-  ]) {
-    if (
-      thinking && thinking.protocol === snapshot?.protocol &&
-      thinking.providerId === snapshot?.providerId && thinking.model === snapshot?.model &&
-      typeof thinking.text === 'string' && thinking.text
-    ) {
-      history.push({
-        role: 'assistant', kind: 'reasoning', text: thinking.text,
-        providerId: thinking.providerId, protocol: thinking.protocol,
-        model: thinking.model, apiBase: thinking.apiBase,
-        ...(active ? { activeCheckpoint: true } : {})
-      })
-    }
-  }
-  let meta = null
-  try { if (snapshot && typeof snapshot === 'object') {
-    // Provider history contains tool calls omitted from conversationMessages.
-    // pi-ai gives tool output its own toolResult role. Every user message starts
-    // a new plan scope, including requests with images or other attachments.
-    const calls = new Map()
-    let todoInput = null
-    const failed = (result, output) => {
-      if (result?.is_error === true || result?.isError === true) return true
-      const value = Array.isArray(output)
-        ? output.map((block) => block?.text || '').join('\n')
-        : output
-      if (typeof value !== 'string' || !value.trim()) return false
-      if (/^(?:工具执行失败[:：]|未知工具[:：]|工具\s+todo_write\s+(?:输入校验失败|不在当前 agent 的允许工具范围内))/i.test(value.trim())) return true
-      try {
-        const parsed = JSON.parse(value)
-        return parsed?.ok === false || parsed?.success === false || parsed?.is_error === true ||
-          ['error', 'failed', 'interrupted', 'aborted'].includes(parsed?.status)
-      } catch { return false }
-    }
-    for (const message of Array.isArray(snapshot.messages) ? snapshot.messages : []) {
-      const blocks = Array.isArray(message?.content) ? message.content : []
-      if (message?.role === 'user') {
-        calls.clear()
-        todoInput = null
-      }
-      const remember = (id, name, input) => {
-        if (!id || name !== 'todo_write') return
-        try {
-          const value = typeof input === 'string' ? JSON.parse(input) : input
-          if (value && Array.isArray(value.todos)) calls.set(id, value)
-        } catch {
-          // 参数不是合法 JSON 就当这次 todo_write 没发生。
-        }
-      }
-      for (const block of blocks) {
-        if (block?.type === 'toolCall') remember(block.id, block.name, block.arguments)
-      }
-      const finish = (id, result, output) => { if (calls.has(id) && !failed(result, output)) todoInput = calls.get(id) }
-      if (message?.role === 'toolResult') finish(message.toolCallId, message, message.content)
-    }
-    const usages = Array.isArray(snapshot.usageHistory) ? snapshot.usageHistory : []
-    const input = usages.reduce((sum, usage) => sum + Math.max(0, Number(usage?.inputTokens) || 0), 0)
-    const cached = usages.reduce((sum, usage) => sum + Math.max(0, Number(usage?.cachedInputTokens) || 0), 0)
-    const display = Number(snapshot.displayUsage?.totalTokens) || 0
-    meta = {
-      providerId: snapshot.providerId || null, model: snapshot.model || null,
-      effort: snapshot.effort || null, role: snapshot.role || 'default',
-      cwd: typeof raw.cwd === 'string' && raw.cwd.trim() ? raw.cwd.trim() : null,
-      contextWindowSize: Number(snapshot.contextWindowSize) || null,
-      lastUsage: display > 0 ? { totalTokens: display, inputTokens: display, outputTokens: 0, cachedInputTokens: 0 }
-        : snapshot.lastUsage || usages.at(-1) || null,
-      cachedRate: input > 0 ? cached / input : 0,
-      turnState: normalizedTurnState(raw.turnState), updatedAt: raw.updatedAt || null, todoInput
-    }
-  }
-  } catch {
-    // 快照读不出来就只交历史，元信息留空让页面按默认值渲染。
-  }
-  return { history, meta }
-}
-
-const WORKER_SOURCE = String.raw`
-const { parentPort, workerData } = require('node:worker_threads')
-const { readFileSync } = require('node:fs')
-// projectSession 在 worker 里没有模块作用域，它引用的纯函数要一起带过去。
-const applyTurnDurations = ${applyTurnDurations.toString()}
-const projectSession = ${projectSession.toString()}
-try {
-  parentPort.postMessage(projectSession(JSON.parse(readFileSync(workerData, 'utf8'))))
-} catch {
-  parentPort.postMessage({ history: [], meta: null })
-}
-`
+import { projectSession } from './session-projection.js'
 
 const empty = () => ({ history: [], meta: null })
+function startSessionWorker(file) {
+  const options = { workerData: file, execArgv: [] }
+  if (typeof __MICA_SESSION_READER_WORKER__ !== 'undefined') {
+    return new Worker(__MICA_SESSION_READER_WORKER__, { ...options, eval: true })
+  }
+  return new Worker(new URL(/* @vite-ignore */ './session-reader-worker.mjs', import.meta.url), options)
+}
 
 /** Drop display checkpoints tied to an older endpoint or protocol. */
 export function filterCurrentThinking(history, provider) {
@@ -142,9 +21,7 @@ export function filterCurrentThinking(history, provider) {
   ))
 }
 
-export function createSessionReader({
-  startWorker = (file) => new Worker(WORKER_SOURCE, { eval: true, workerData: file, execArgv: [] })
-} = {}) {
+export function createSessionReader({ startWorker = startSessionWorker } = {}) {
   const pending = new Map()
   // 打开一条正在跑的会话会连着读两三次同一个文件（history / meta / 恢复后再读一次）。
   // 每次都是一整份 JSON.parse，几百 MB 的会话上就是秒级空转；按文件签名缓存几秒，

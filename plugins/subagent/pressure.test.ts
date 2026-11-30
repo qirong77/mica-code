@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { SubagentEntry } from './registry.js';
 import { SubagentTranscript } from './transcript.js';
-import { grepTranscript, renderSubagent, renderTranscript, renderTurnIndex } from './views.js';
+import { type TranscriptSource, grepTranscript, renderSubagent, renderTranscript, renderTurnIndex } from './views.js';
 
 function start(transcript: SubagentTranscript, id: string): void {
   transcript.apply({ method: 'turn/started', params: { turn: { id } } });
@@ -11,11 +11,12 @@ function finish(transcript: SubagentTranscript): void {
   transcript.apply({ method: 'turn/completed', params: { turn: { status: 'completed' } } });
 }
 
-function entryFor(transcript: SubagentTranscript): SubagentEntry {
+/** 同时满足「条目」与「内容视图来源」两种形状：同一个转录的两个入口。 */
+function entryFor(transcript: SubagentTranscript): SubagentEntry & TranscriptSource {
   return {
-    id: 'child-pressure', title: 'pressure', cwd: '/tmp', createdAt: 1,
+    id: 'child-pressure', title: 'pressure', cwd: '/tmp', createdAt: 1, transcript,
     process: { transcript, closed: false, describeFailure: () => '' },
-  } as unknown as SubagentEntry;
+  } as unknown as SubagentEntry & TranscriptSource;
 }
 
 describe('subagent long-running projection', () => {

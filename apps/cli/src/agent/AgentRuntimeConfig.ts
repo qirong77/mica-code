@@ -7,7 +7,7 @@ import {
 } from '@packages/mica-config/index.js';
 import type { ModelClientOptions } from '@packages/mica-agent/index.js';
 
-export type RuntimeProviderDefinition = ProviderDefinition & { contextWindowSize: number };
+export type RuntimeProviderDefinition = ProviderDefinition & { contextWindowSize: number; contextWindowIsFallback?: true };
 
 export type AgentRuntimeConfig = {
   provider: RuntimeProviderDefinition;
@@ -108,8 +108,10 @@ export function createAgentClientOptions(config: AgentRuntimeConfig): ModelClien
 }
 
 function normalizeProviderForModel(provider: ProviderDefinition, model: string): RuntimeProviderDefinition {
+  const rule = micaConfig.getModelRule(model, provider);
   return {
     ...provider,
-    contextWindowSize: micaConfig.getModelRule(model, provider).contextSize,
+    contextWindowSize: rule.contextSize,
+    contextWindowIsFallback: rule.contextSizeIsFallback,
   };
 }

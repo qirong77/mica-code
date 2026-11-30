@@ -1,4 +1,4 @@
-import { calculateCachedTokenRate } from '@packages/mica-agent/index.js';
+import { calculateUsageCachedTokenRate } from '@packages/mica-agent/index.js';
 import {
   micaBuiltinCommands,
   type CommandNoticeOptions,
@@ -8,6 +8,8 @@ import {
   type SubagentTaskOwner,
   type SubagentTaskSummary,
 } from '@packages/mica-builtin-commands/index.js';
+import type { Message } from '@earendil-works/pi-ai';
+import { currentContextUsage } from '@packages/mica-context/contextUsage.js';
 import { micaContext } from '@packages/mica-context/index.js';
 import { micaConfig } from '@packages/mica-config/index.js';
 import type { PluginNoticeOptions } from '@packages/mica-plugin/index.js';
@@ -26,8 +28,8 @@ import type { ApplicationContext } from '../../app/ApplicationContext.js';
 import type { SessionController } from '../../session/SessionController.js';
 import { clearUI, showMessage as showGlobalMessage, syncModelDisplay } from '../../runtime/uiBridge.js';
 import { resolveCommandAgent } from './activeCommandProxies.js';
-import { toCompactedConversationDisplay } from './compactConversation.js';
-import { summarizeWithSubAgent } from '../../agent/agentCompaction.js';
+import { saveRewrittenHistory } from './compactConversation.js';
+import { compactContextResult, summarizeWithSubAgent } from '../../agent/agentCompaction.js';
 
 function currentContext(): ApplicationContext | null {
   return getActiveContext<ApplicationContext>();
@@ -170,12 +172,9 @@ function restoreSessionUi(agent: AgentRuntime, uiState: TerminalAgentUiState): v
   if (uiState.contextSize > 0 || uiState.cachedTokenRate > 0) {
     micaUi.panels.contextSize.set(uiState.contextSize);
     micaUi.panels.cachedTokenRate.set(uiState.cachedTokenRate);
-  } else if (snapshot.lastUsage) {
-    micaUi.panels.contextSize.set(snapshot.lastUsage.totalTokens);
-    micaUi.panels.cachedTokenRate.set(calculateCachedTokenRate(snapshot.usageHistory));
   } else {
-    micaUi.panels.contextSize.set(0);
-    micaUi.panels.cachedTokenRate.set(0);
+    micaUi.panels.contextSize.set(currentContextUsage(snapshot).totalTokens);
+    micaUi.panels.cachedTokenRate.set(calculateUsageCachedTokenRate(snapshot.lastUsage));
   }
 }
 
@@ -315,6 +314,36 @@ function toSubagentTaskDetail(task: SubagentTaskRecordWithDetail, owner: Subagen
 }
 
 export function createCommandRuntimeServices(): CommandRuntimeServices {
+  const applySessionHistory: NonNullable<CommandRuntimeServices['applySessionHistory']> = async (agent, sessionController, ownerSessionId, options) => {
+    const context = currentContext();
+    const ownerSession = ownerSessionId
+      ? context?.agentSessions.findById(ownerSessionId)
+      : context?.agentSessions.current();
+    const concreteAgent = ownerSession?.agent ?? (agent as AgentRuntime);
+    const concreteSessionController = ownerSession?.sessionController ?? (sessionController as SessionController);
+    const { conversationMessages, tokens, afterCount } = saveRewrittenHistory(
+      concreteAgent, concreteSessionController, options.messages as Message[], options.contextTokens,
+    );
+    const previousUiState = ownerSession?.uiState ?? captureSessionUi();
+    const nextUiState = normalizeUiState({
+      ...previousUiState,
+      conversationMessages,
+      responseText: '',
+      pendingInputs: [],
+      pendingQueueMode: null,
+      contextSize: tokens,
+    });
+    if (ownerSession) ownerSession.uiState = nextUiState;
+    if (!ownerSession || context?.agentSessions.current().id === ownerSession.id) {
+      micaUi.conversation.setMessages(conversationMessages);
+      micaUi.conversation.clearResponseText();
+      micaUi.conversation.clearPendingInput();
+      micaUi.panels.contextSize.set(tokens);
+      if (ownerSession) ownerSession.uiState = normalizeUiState(captureSessionUi());
+    }
+    return { beforeCount: options.beforeCount, afterCount };
+  };
+
   return {
     clearSubagentTasks(agent) {
       const context = currentContext();
@@ -506,7 +535,6 @@ export function createCommandRuntimeServices(): CommandRuntimeServices {
         dropLastUserMessageAndAfter: sourceWasRunning && uiConversationCount <= historyConversationCount,
       });
       // fork 不继承来源会话的用量记账，缓存率沿用来源会话自身的历史来展示。
-      const sourceUsageHistory = sourceSession.agent.getSnapshot().usageHistory;
       const created = context.agentSessions.createSession({
         providerId: sourceSnapshot.providerId,
         model: sourceSnapshot.model,
@@ -530,8 +558,8 @@ export function createCommandRuntimeServices(): CommandRuntimeServices {
         pluginUIs: [],
         workingStatus: { type: 'idle' },
         lastTurnOutcome: 'idle',
-        contextSize: sourceSnapshot.lastUsage?.totalTokens ?? 0,
-        cachedTokenRate: calculateCachedTokenRate(sourceUsageHistory),
+        contextSize: currentContextUsage(sourceSnapshot).totalTokens,
+        cachedTokenRate: calculateUsageCachedTokenRate(sourceSnapshot.lastUsage),
       });
       const record = context.agentSessions.list().find((agent) => agent.id === created.id) ?? created;
       return { ...record, sourceWasRunning };
@@ -603,145 +631,51 @@ export function createCommandRuntimeServices(): CommandRuntimeServices {
         : context?.agentSessions.current();
       const concreteAgent = ownerSession?.agent ?? (agent as AgentRuntime);
       const concreteSessionController = ownerSession?.sessionController ?? (sessionController as SessionController);
-      const snapshot = concreteAgent.getSnapshot();
-      setCommandPanelStatusForSession(context, ownerSession?.id, 'compact: building transcript', {
-        ownerSessionId: ownerSession?.id,
-        surface: 'command_panel',
-        command: '/compact',
-        variant: 'compact',
-      });
-      const service = new micaContext.CompactionService();
-      const result = await service.compact({
-        messages: snapshot.messages,
-        options,
-        summarize: async (transcript, prompt) => {
-          setCommandPanelStatusForSession(context, ownerSession?.id, 'compact: summarizing context', {
-            ownerSessionId: ownerSession?.id,
-            surface: 'command_panel',
-            command: '/compact',
-            variant: 'compact',
-          });
-          // 与插件触发的模型压缩共用一份实现：提示词、禁工具与用量记账都在那里，
-          // 各写一份的话「摘要请求算不算用量」这种问题迟早分叉（这里曾经把失败也记成完成）。
-          return summarizeWithSubAgent(concreteAgent, transcript, prompt);
-        },
-      });
-
-      if (result.preview) return result;
-
-      setCommandPanelStatusForSession(context, ownerSession?.id, 'compact: applying checkpoint', {
-        ownerSessionId: ownerSession?.id,
-        surface: 'command_panel',
-        command: '/compact',
-        variant: 'compact',
-      });
-      if (result.messages.length === 0) {
-        throw new Error('Compact produced an empty model history; the original session was preserved');
-      }
-
+      const lease = concreteSessionController.acquireTurnLease();
+      if (!lease) throw new Error('会话正忙，请在本轮结束后压缩');
       try {
-        concreteAgent.loadSnapshot({
-          ...snapshot,
-          messages: result.messages,
-          // Keep usage statistics across compact: clearing them would drop
-          // pre-compact token usage from Stats and the platform reconciliation.
-          usageHistory: snapshot.usageHistory,
-          lastUsage: snapshot.lastUsage,
-          // loadSnapshot 整组替换该字段：显式带上，别把摘要请求刚记的用量丢掉。
-          subagentUsageHistory: concreteAgent.getSubagentUsageHistory(),
+        concreteSessionController.refreshFromStore();
+        const snapshot = concreteAgent.getSnapshot();
+        setCommandPanelStatusForSession(context, ownerSession?.id, 'compact: building transcript', {
+          ownerSessionId: ownerSession?.id,
+          surface: 'command_panel',
+          command: '/compact',
+          variant: 'compact',
         });
-      } catch (error) {
-        concreteAgent.loadSnapshot(snapshot);
-        throw error;
-      }
-
-      const appliedMessages = concreteAgent.getSnapshot().messages;
-      const compactedConversationMessages = toCompactedConversationDisplay(concreteAgent.toConversationMessages());
-      if (appliedMessages.length === 0 || compactedConversationMessages.length === 0) {
-        concreteAgent.loadSnapshot(snapshot);
-        throw new Error('Compact removed all usable conversation content; the original session was restored');
-      }
-      concreteAgent.clearInterruptedThinking();
-
-      const previousUiState = ownerSession?.uiState ?? captureSessionUi();
-      const nextUiState = normalizeUiState({
-        ...previousUiState,
-        conversationMessages: compactedConversationMessages,
-        responseText: '',
-        pendingInputs: [],
-        pendingQueueMode: null,
-        contextSize: 0,
-        cachedTokenRate: 0,
-      });
-      if (ownerSession) ownerSession.uiState = nextUiState;
-      if (!ownerSession || context?.agentSessions.current().id === ownerSession.id) {
-        micaUi.conversation.setMessages(compactedConversationMessages);
-        micaUi.conversation.clearResponseText();
-        micaUi.conversation.clearPendingInput();
-        micaUi.panels.contextSize.set(0);
-        micaUi.panels.cachedTokenRate.set(0);
-        if (ownerSession) ownerSession.uiState = normalizeUiState(captureSessionUi());
-      }
-      concreteSessionController.saveCurrent({ preserveTitle: true });
-      return result;
-    },
-    async applySessionHistory(agent, sessionController, ownerSessionId, options) {
-      const context = currentContext();
-      const ownerSession = ownerSessionId
-        ? context?.agentSessions.findById(ownerSessionId)
-        : context?.agentSessions.current();
-      const concreteAgent = ownerSession?.agent ?? (agent as AgentRuntime);
-      const concreteSessionController = ownerSession?.sessionController ?? (sessionController as SessionController);
-      const clientSnapshot = concreteAgent.captureClientSnapshot();
-      if (!clientSnapshot || clientSnapshot.messages.length === 0) {
-        throw new Error('没有可替换的历史');
-      }
-
-      try {
-        concreteAgent.restoreClientSnapshot({
-          ...clientSnapshot,
-          messages: options.messages,
-          // Keep usage statistics across rewrite: clearing them would drop
-          // pre-rewrite token usage from Stats and the platform reconciliation.
-          usageHistory: clientSnapshot.usageHistory,
-          lastUsage: clientSnapshot.lastUsage,
+        const service = new micaContext.CompactionService();
+        const compacted = await service.compact({
+          messages: snapshot.messages,
+          options,
+          summarize: async (transcript, prompt) => {
+            setCommandPanelStatusForSession(context, ownerSession?.id, 'compact: summarizing context', {
+              ownerSessionId: ownerSession?.id,
+              surface: 'command_panel',
+              command: '/compact',
+              variant: 'compact',
+            });
+            // 与插件触发的模型压缩共用一份实现：提示词、禁工具与用量记账都在那里，
+            // 各写一份的话「摘要请求算不算用量」这种问题迟早分叉（这里曾经把失败也记成完成）。
+            return summarizeWithSubAgent(concreteAgent, transcript, prompt);
+          },
         });
-      } catch (error) {
-        concreteAgent.restoreClientSnapshot(clientSnapshot);
-        throw error;
-      }
 
-      const appliedMessages = concreteAgent.getSnapshot().messages;
-      const compactedConversationMessages = toCompactedConversationDisplay(concreteAgent.toConversationMessages());
-      if (appliedMessages.length === 0 || compactedConversationMessages.length === 0) {
-        concreteAgent.restoreClientSnapshot(clientSnapshot);
-        throw new Error(
-          'History replacement removed all usable conversation content; the original session was restored',
-        );
-      }
-      concreteAgent.clearInterruptedThinking();
+        const result = compactContextResult(snapshot, compacted);
+        if (result.preview) return result;
 
-      const previousUiState = ownerSession?.uiState ?? captureSessionUi();
-      const nextUiState = normalizeUiState({
-        ...previousUiState,
-        conversationMessages: compactedConversationMessages,
-        responseText: '',
-        pendingInputs: [],
-        pendingQueueMode: null,
-        contextSize: 0,
-        cachedTokenRate: 0,
-      });
-      if (ownerSession) ownerSession.uiState = nextUiState;
-      if (!ownerSession || context?.agentSessions.current().id === ownerSession.id) {
-        micaUi.conversation.setMessages(compactedConversationMessages);
-        micaUi.conversation.clearResponseText();
-        micaUi.conversation.clearPendingInput();
-        micaUi.panels.contextSize.set(0);
-        micaUi.panels.cachedTokenRate.set(0);
-        if (ownerSession) ownerSession.uiState = normalizeUiState(captureSessionUi());
+        setCommandPanelStatusForSession(context, ownerSession?.id, 'compact: applying checkpoint', {
+          ownerSessionId: ownerSession?.id,
+          surface: 'command_panel',
+          command: '/compact',
+          variant: 'compact',
+        });
+        await applySessionHistory(concreteAgent, concreteSessionController, ownerSessionId, {
+          messages: result.messages, beforeCount: result.beforeCount, contextTokens: result.afterTokenEstimate,
+        });
+        return result;
+      } finally {
+        lease.release();
       }
-      concreteSessionController.saveCurrent({ preserveTitle: true });
-      return { beforeCount: options.beforeCount, afterCount: appliedMessages.length };
     },
+    applySessionHistory,
   };
 }

@@ -26,7 +26,7 @@
 - 插件模型用量按发起时捕获的会话追加。`SessionController.acquireTurnLease()` 显式登记该 controller 持有的租约；迟到用量只借用自己的句柄，否则异步等待写入者释放，再读取最新磁盘快照、只追加用量。不能用 PID 或 `agent.isRunning` 代替归属，也不能用 idle agent 的旧正文完整保存。记账不合并回已被截断历史移除的用量，不复活已删除的会话；新草稿的首笔用量可创建会话，有用量的空会话不作为草稿删除。`createPluginModels` 等待异步 recorder，记账异常只写日志，不重发已经计费的模型请求。
 - 请求用量可选保存 `providerId`、`durationMs`、`firstTokenMs`、`responseWaitMs` 与成对的 `generationDurationMs` / `generationOutputTokens`。`responseWaitMs` 包含 provider 内重试；生成计时只量成功尝试首末非空正文增量，分子是 API 输出量扣除明确记录的推理 tokens 与首 token（至少 32 个非推理输出 tokens、两个正文增量、500ms，无工具或其它输出）。缺少推理明细不假设为零；旧形态不再支持，迁移将未配分子的旧时长归档为 `legacyGenerationDurationMs`，统计不回退；账本旧行原样留存但不采纳。`provider` 仍表示协议，不能当作服务商 ID。
 - **不落盘 provider 的原始 usage**：聚合网关会在 `usage.attribution.items` 里逐条回传 token 归因（实测一份 1085 条、单条 247KB），没有任何消费方——界面与统计只读记录自身的 `inputTokens` / `cachedInputTokens` / `outputTokens` / `totalTokens`。provider adapter 只写 token 数字，不要为了「留着排查网关」再把原始响应体加回来。
-- compact 保留 `lastUsage` / `usageHistory` 供 Stats 对账；界面 ctx 优先读 `displayUsage`。
+- 上下文展示读取 `currentContextUsage(snapshot)`。`lastUsage.messageCount` 定位请求后的助手回复，新回执附 `responseTimestamp`。匹配服务商、模型和 Pi 用量后，只估算回复之后的消息。压缩快照 `displayUsage` 保存 `totalTokens`、`compactedAt`、覆盖的 `messageCount` 和当时的 `usageId`，首个请求前的 ID 为 `null`。旧 v1 压缩记录用时间和恢复时的消息长度定位。新回执替代压缩估算，Stats 始终读取原请求账本。`contextWindowSize` 取自运行时完整服务商规则，缺少模型容量的快照省略该字段。
 - 整轮自动重试同样保留已经发生的请求用量；回滚 provider 对话不是回滚计费账本。显式 fork 仍遵守原有的用量边界，不借此补造历史消费。
 - 无手动标题时取最后一条真实用户消息（最长 60 字符）；自动改名不得覆盖 `titleSource === 'manual'`。
 - `$MICA_HOME/session-index.json` 是可重建缓存，不进 `sessions/`；索引 v3 记录读不出摘要的 `rejects`（id + size/mtime），避免每次全量重扫，并带上侧栏嵌套要用的 `parentSessionId`（v2 没有它，版本对不上就整份重建）。

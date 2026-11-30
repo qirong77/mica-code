@@ -452,9 +452,8 @@ function seedStartupModelDisplay(session: PersistedSession | null): void {
   micaUi.panels.modelDisplay.effort.set(
     !model ? '-' : provider?.supportsEffort === false ? 'none' : (session?.snapshot.effort ?? config.effort ?? '-'),
   );
-  micaUi.panels.modelDisplay.contextWindowSize.set(
-    session && model ? micaConfig.getModelRule(model, provider).contextSize : config.contextWindowSize,
-  );
+  const rule = micaConfig.getModelRule(model, provider);
+  micaUi.panels.modelDisplay.contextWindowSize.set(rule.contextSizeIsFallback ? 0 : rule.contextSize);
   micaUi.terminalInput.role.set(session?.snapshot.role ?? 'default');
 }
 

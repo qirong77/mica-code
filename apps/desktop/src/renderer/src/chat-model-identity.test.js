@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 import { readFileSync } from 'node:fs'
-import { displayedModelId, modelOptionRows, modelTriggerLabel } from './chat-model-identity'
+import { displayedModelId, modelProviderGroups, modelTriggerLabel } from './chat-model-identity'
 
 describe('status line model identity', () => {
   it('shows the provider and model for new and restored sessions', () => {
@@ -33,17 +33,31 @@ describe('status line model identity', () => {
 })
 
 describe('model picker rows', () => {
-  it('splits an id into name and provider without inventing a provider', () => {
-    expect(
-      modelOptionRows([
-        { id: 'us-codexgo/gpt-6-sol' },
-        { id: 'gateway/openai/gpt-6' },
-        { id: 'local-model' }
-      ])
-    ).toEqual([
-      { value: 'us-codexgo/gpt-6-sol', label: 'gpt-6-sol', detail: 'us-codexgo' },
-      { value: 'gateway/openai/gpt-6', label: 'openai/gpt-6', detail: 'gateway' },
-      { value: 'local-model', label: 'local-model', detail: '' }
+  it('groups models by provider while keeping provider-less models separate', () => {
+    expect(modelProviderGroups([
+      { id: 'us-codexgo/gpt-6-sol' },
+      { id: 'gateway/openai/gpt-6' },
+      { id: 'us-codexgo/gpt-6-fast' },
+      { id: 'gateway/gpt-6-fast' },
+      { id: 'local-model' }
+    ])).toEqual([
+      {
+        value: 'us-codexgo',
+        label: 'us-codexgo',
+        models: [
+          { value: 'us-codexgo/gpt-6-sol', label: 'gpt-6-sol' },
+          { value: 'us-codexgo/gpt-6-fast', label: 'gpt-6-fast' }
+        ]
+      },
+      {
+        value: 'gateway',
+        label: 'gateway',
+        models: [
+          { value: 'gateway/openai/gpt-6', label: 'openai/gpt-6' },
+          { value: 'gateway/gpt-6-fast', label: 'gpt-6-fast' }
+        ]
+      },
+      { value: '', label: '未指定服务商', models: [{ value: 'local-model', label: 'local-model' }] }
     ])
   })
 

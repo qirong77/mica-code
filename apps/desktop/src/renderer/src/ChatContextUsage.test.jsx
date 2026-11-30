@@ -45,9 +45,8 @@ function analysis(overrides = {}) {
       { sequence: 1, kind: 'user', chars: 1_200, tokens: 300, parts: {} },
       { sequence: 2, kind: 'assistant', chars: 8_000, tokens: 2_000, parts: {} }
     ],
-    lastInputTokens: 13_200,
+    currentContextUsage: { totalTokens: 13_900, estimated: true },
     staleInput: null,
-    fixedOverheadTokens: 5_000,
     overheadTokens: 0,
     toolSchemas: [
       { name: 'read', source: 'other', tokens: 400 },
@@ -161,23 +160,24 @@ describe('卡片三行事实', () => {
 describe('已保存消息估算', () => {
   test('分类按估算 tokens 从多到少排，工具定义与缓存都不重复计入', () => {
     const estimate = view()
-    expect(estimate.rows.map((row) => row.label)).toEqual(['工具结果', '助手回复', '工具调用参数', '用户消息'])
+    expect(estimate.rows.map((row) => row.label)).toEqual(['工具结果', '助手回复', '工具定义', '工具调用', '用户消息'])
     const rowTokens = estimate.rows.reduce((sum, row) => sum + row.tokens, 0)
-    expect(rowTokens).toBe(13_200)
-    // 工具的 700 是那次请求单独带上的，不进分类总量。
+    expect(rowTokens).toBe(13_900)
+    // 工具的 700 是那次请求单独带上的，在总量中计一次。
     expect(estimate.toolSchemaLabel).toBe('~700')
-    expect(estimate.totalLabel).toBe('~13.2K')
+    expect(estimate.totalLabel).toBe('~13.9K')
     expect(estimate.itemCount).toBe(2)
     // 同一组行共用一个分母：加起来就是 100%，条的长度可以横向比较。
-    expect(estimate.rows.map((row) => row.shareLabel)).toEqual(['78.8%', '15.2%', '3.8%', '2.3%'])
-    expect(estimate.rows[0].sharePct).toBeCloseTo((10_400 / 13_200) * 100, 1)
+    expect(estimate.rows.map((row) => row.shareLabel)).toEqual(['74.8%', '14.4%', '5%', '3.6%', '2.2%'])
+    expect(estimate.rows[0].sharePct).toBeCloseTo((10_400 / 13_900) * 100, 1)
   })
 
   test('同值的行保持原有类别顺序，不随排序抖动', () => {
     // 用户 / 助手 / 信封 都是 100 tokens：稳定排序保持类别原有顺序 user → assistant → envelope。
     const tied = view({
-      messageTokens: 300,
-      lastInputTokens: 300,
+      messageTokens: 700,
+      toolSchemas: [],
+      currentContextUsage: { totalTokens: 700, estimated: true },
       categories: [
         { kind: 'user', count: 1, chars: 400, tokens: 100 },
         { kind: 'assistant', count: 1, chars: 400, tokens: 100 },
@@ -191,7 +191,8 @@ describe('已保存消息估算', () => {
   test('极小项写 <0.1%，不写成 0%', () => {
     const tiny = view({
       messageTokens: 1_000_000,
-      lastInputTokens: 1_000_000,
+      currentContextUsage: { totalTokens: 1_000_010, estimated: true },
+      toolSchemas: [],
       categories: [
         { kind: 'tool_result', count: 1, chars: 3_600_000, tokens: 900_000 },
         { kind: 'user', count: 1, chars: 400_000, tokens: 100_000 },
@@ -222,9 +223,9 @@ describe('已保存消息估算', () => {
   })
 
   test('请求差额单独一行；压缩 / 裁剪只留一句短说明', () => {
-    const withOverhead = view({ lastInputTokens: 15_200, overheadTokens: 2_000 })
+    const withOverhead = view({ currentContextUsage: { totalTokens: 15_900, estimated: false }, overheadTokens: 2_000 })
     expect(withOverhead.rows.find((row) => row.key === 'overhead')).toMatchObject({ tokens: 2_000 })
-    expect(withOverhead.totalLabel).toBe('~15.2K')
+    expect(withOverhead.totalLabel).toBe('15.9K')
 
     const compacted = view({
       lastInputTokens: 0,
@@ -236,8 +237,8 @@ describe('已保存消息估算', () => {
         currentMessages: 12
       }
     })
-    // 被压缩作废的那次 input 不当分母，退回消息体估算。
-    expect(compacted.totalLabel).toBe('~13.2K')
+    // 压缩后总量包含系统提示与工具开销。
+    expect(compacted.totalLabel).toBe('~13.9K')
     expect(compacted.staleNote).toBe('那次请求之后压缩过，分类按当前消息体估算。')
 
     const truncated = view({
@@ -269,7 +270,7 @@ describe('卡片渲染', () => {
     expect(html).toContain('772.6K')
     expect(html).toContain('缓存命中')
     expect(html).toContain('占用来源 · 2 条消息')
-    expect(html).toContain('工具调用参数')
+    expect(html).toContain('工具调用')
     expect(html).not.toContain('<dt>已用</dt>')
     expect(html).toContain('role="dialog" aria-label="上下文使用"')
   })
@@ -281,8 +282,8 @@ describe('卡片渲染', () => {
     expect(html).toContain(compact)
     for (const list of [compact, detail]) {
       expect(list.match(/context-source-bar/g)).toHaveLength(view().rows.length)
-      expect(list).toContain('aria-hidden="true" style="width:78.8%"')
-      expect(list).toContain('>78.8%</span>')
+      expect(list).toContain('aria-hidden="true" style="width:74.8%"')
+      expect(list).toContain('>74.8%</span>')
       expect(list.indexOf('工具结果')).toBeLessThan(list.indexOf('用户消息'))
     }
     expect(compact).toContain('>~10.4K</span>')
@@ -291,19 +292,22 @@ describe('卡片渲染', () => {
     expect(compact).not.toContain('>3 条</span>')
   })
 
-  test('工具定义 / 缓存 / 剩余容量不在那一组里，不带背景条', () => {
+  test('工具定义有占比，缓存和剩余容量各自展示', () => {
     const html = panel({ view: view() })
     const tools = html.slice(html.lastIndexOf('</ul>'))
-    expect(tools).toContain('工具定义')
+    expect(tools).not.toContain('工具定义')
     expect(tools).not.toContain('context-source-bar')
     const facts = html.slice(html.indexOf('chat-context-usage-facts'), html.indexOf('占用来源'))
     expect(facts).toContain('缓存命中')
     expect(facts).not.toContain('context-source-bar')
   })
 
-  test('工具定义只标「不计入」，不再展开说明', () => {
+  test('工具定义进分类总量一次，零工具与旧会话有各自的说明', () => {
     const html = panel({ view: view() })
-    expect(html).toContain('工具定义（不计入）')
+    expect(html).toContain('title="工具定义"')
+    expect(html.match(/~700</g)).toHaveLength(1)
+    expect(panel({ view: view({ toolSchemas: [] }) })).toContain('~0')
+    expect(panel({ view: view({ toolSchemas: undefined }) })).toContain('未记录')
     expect(html).toContain('~700')
     expect(html).not.toContain('不计入上面的消息估算')
     expect(html).not.toContain('MCP server / 工具明细已含在')
@@ -446,7 +450,7 @@ describe('触发件', () => {
 
   test('每次打开都重读存档，缓存里只留展示投影', () => {
     // 新一轮 / 压缩之后快照换了，上一份结果不能一直顶着：打开卡片必然重新请求。
-    expect(componentSource).toContain('}, [open, sessionId])')
+    expect(componentSource).toContain('}, [open, sessionId, revision])')
     expect(componentSource).not.toMatch(/cache\.current[^\n]*status === 'ready'/)
     expect(componentSource).toContain('cache.current = { sessionId, view }')
     expect(componentSource).not.toMatch(/cache\.current = \{ sessionId, analysis/)
@@ -499,7 +503,7 @@ describe('样式', () => {
     expect(sourceCss).toContain('minmax(0, 1fr)')
     expect(sourceCss).toContain('white-space: nowrap')
     expect(sourceCss).toContain('text-overflow: ellipsis')
-    expect(panel({ view: view() })).toContain('title="工具调用参数"')
+    expect(panel({ view: view() })).toContain('title="工具调用"')
   })
 
   test('只用主题 token，不写死颜色', () => {

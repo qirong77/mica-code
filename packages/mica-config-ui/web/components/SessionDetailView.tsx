@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { readSessionContent, readSessionDetails, writeSession } from '../api.js';
+import { SESSION_CONTEXT_UPDATED_EVENT } from '../contextView.js';
 import { useAutoSave } from '../useAutoSave.js';
 import { ConversationPane } from './ConversationPane.js';
 import { ContextPane } from './ContextPane.js';
@@ -57,10 +58,6 @@ export function SessionDetailView({
   const lastUpdatedAtRef = useRef<string | null>(null);
   const headerRef = useRef<ConfigWebSessionDetails | null>(null);
   headerRef.current = header;
-  // 一轮读盘还没回来就不要再来一轮：大会话（几十 MB）的 readSessionDetails 比 2 秒轮询
-  // 还慢，请求会一层层叠起来，每次回来都 bump 一次 version，页签内容跟着反复重载——
-  // 打开详情后的头几秒正好是最明显的时候。
-  const refreshingRef = useRef(false);
   const panelId = useId();
   const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const rawRef = useRef({ rawContent, rawSavedContent, rawLoaded });
@@ -114,9 +111,14 @@ export function SessionDetailView({
   useEffect(() => {
     let cancelled = false;
     let timer: number | undefined;
-    async function refresh(showLoading: boolean) {
-      if (refreshingRef.current) return;
-      refreshingRef.current = true;
+    let refreshing = false;
+    let queuedContextUpdate = false;
+    async function refresh(showLoading: boolean, contextUpdated = false) {
+      if (refreshing) {
+        if (contextUpdated) queuedContextUpdate = true;
+        return;
+      }
+      refreshing = true;
       if (showLoading) setLoading(true);
       try {
         const next = await readSessionDetails(sessionId);
@@ -125,7 +127,7 @@ export function SessionDetailView({
         const changed = !previous || !sameSessionHeader(previous, next);
         // 什么都没变就不要 setHeader：每 2 秒换一个新对象会让整棵详情重渲染一遍。
         if (changed) setHeader(next);
-        if (lastUpdatedAtRef.current !== null && lastUpdatedAtRef.current !== next.updatedAt) {
+        if (contextUpdated || (lastUpdatedAtRef.current !== null && lastUpdatedAtRef.current !== next.updatedAt)) {
           setVersion((value) => value + 1);
         }
         lastUpdatedAtRef.current = next.updatedAt;
@@ -134,10 +136,18 @@ export function SessionDetailView({
       } catch (loadError) {
         if (!cancelled) setError(formatError(loadError));
       } finally {
-        refreshingRef.current = false;
+        refreshing = false;
         if (!cancelled && showLoading) setLoading(false);
+        if (!cancelled && queuedContextUpdate) {
+          queuedContextUpdate = false;
+          void refresh(false, true);
+        }
       }
     }
+    const onContextUpdate = (event: Event) => {
+      if (!dirtyRef.current && (event as CustomEvent<{ sessionId: string }>).detail?.sessionId === sessionId) void refresh(false, true);
+    };
+    window.addEventListener(SESSION_CONTEXT_UPDATED_EVENT, onContextUpdate);
     void refresh(true);
     timer = window.setInterval(() => {
       // 正在编辑原始文件时不要用磁盘上的版本盖掉手上的改动。
@@ -146,6 +156,7 @@ export function SessionDetailView({
     }, 2000);
     return () => {
       cancelled = true;
+      window.removeEventListener(SESSION_CONTEXT_UPDATED_EVENT, onContextUpdate);
       if (timer !== undefined) window.clearInterval(timer);
     };
   }, [sessionId]);

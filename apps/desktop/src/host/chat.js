@@ -56,10 +56,9 @@ import {
   micaHomeDir,
   protocolForProviderId,
   readDefaultMeta,
-  readHistory,
+  readCommittedSession,
   readMicaConfig,
   readSessionCwd,
-  readSessionMeta,
   sessionFile,
   sessionsDir
 } from './chat-session-read'
@@ -1177,6 +1176,7 @@ function handleHostNotification(id, run, notification) {
     if (sessionID) postNotify(`${id}:mica`, 'turn.started', { sessionId: sessionID })
     if (sessionID) run.sessionId = sessionID
     run.currentTurnId = params.turn?.id || null
+    run.lastTokenUsage = null
     run.running = true
     run.aborting = false
     run.startedAt = notification.emittedAtMs || Date.now()
@@ -1272,6 +1272,7 @@ function handleHostNotification(id, run, notification) {
     // 正确覆盖旧值。tokens 复刻 step_finish 的形状，渲染层共用一套解析。
     if (event && params.tokenUsage) {
       event.tokens = tokensFromCodexUsage(params.tokenUsage)
+      event.revision = run.contextRevision
       pushChatEvent(run, event)
     }
     return
@@ -1382,7 +1383,8 @@ function handleHostNotification(id, run, notification) {
       })
     }
     return
-  } else if (method === 'mica/notice/updated') {
+  } else if (method === 'mica/notice/updated' || method === 'mica/sessionContext/updated') {
+    if (method === 'mica/sessionContext/updated') run.contextRevision = params.revision
     // notice 已持久化；只推当前更新，不进 turn 重放，否则恢复时会与磁盘记录重复。
     // 也不能重载整份历史：后台结果可能在下一轮正文流式输出期间到达。
     run.eventPacer.flush()
@@ -1402,17 +1404,18 @@ function handleHostNotification(id, run, notification) {
     // keeping the stale messages until the session is reopened. Delivered
     // directly like the task snapshots: it is a snapshot, not a turn delta.
     const sessionID = run.sessionId || params.threadId || null
-    const history = sessionID ? readHistory(sessionID) : []
-    // 连同会话元信息一起交回：压缩会写 `displayUsage`，输入框左下角的 ctx 徽标读的是
-    // 它。只换消息不换 meta，压完那数字还停在压缩前，看着像没生效。
-    const meta = sessionID ? readSessionMeta(sessionID) : null
+    const { history, meta } = readCommittedSession(sessionID)
+    const provider = configuredProvider(meta?.providerId)
     const replacedEvent = codexNotificationToEvent(notification)
     if (replacedEvent && run.sender && !run.sender.isDestroyed()) {
       run.sender.send('chat:event', {
         id,
         sessionId: runSessionId(run),
         sequence: ++run.sequence,
-        event: { ...replacedEvent, historyPage: historyPage(history), ...(meta ? { meta } : {}) }
+        event: {
+          ...replacedEvent, historyPage: historyPage(filterCurrentThinking(history, provider)),
+          ...(meta ? { meta: { ...meta, protocol: provider?.protocol, apiBase: provider?.api_base || '' } } : {})
+        }
       })
     }
     return
@@ -2173,7 +2176,7 @@ export function registerChatIpc() {
 
   ipcMain.handle('chat:roles', () => listRoles())
 
-  ipcMain.handle('chat:compact', async (_event, { sessionId, mode } = {}) => {
+  ipcMain.handle('chat:compact', async (event, { sessionId, mode } = {}) => {
     if (!sessionId || typeof sessionId !== 'string') return { ok: false, error: 'sessionId 缺失' }
     // 压缩会起进程并按本机看到的对话重写这份文件，等于把别人的历史改成本机版本。
     const foreign = rejectForeignSession(sessionId)
@@ -2195,7 +2198,10 @@ export function registerChatIpc() {
       afterTokenEstimate: result?.afterTokenEstimate ?? null,
       savedRatio: result?.savedRatio ?? null
     })
-    return result
+    if (!result?.ok) return result
+    const { meta } = await readSessionAsync(sessionFile(sessionId))
+    if (meta) event.sender.send('chat:event', { sessionId, event: { type: 'session_context_updated', sessionID: sessionId, meta } })
+    return { ...result, meta }
   })
 
   ipcMain.handle('chat:check-cwd', (_event, { cwd } = {}) => {

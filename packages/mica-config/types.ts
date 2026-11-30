@@ -71,6 +71,8 @@ export type ModelRule = {
   name: string;
   modelKeysIncludes: string[];
   contextSize: number;
+  /** The transport uses a default budget when there is no declared window to display. */
+  contextSizeIsFallback?: true;
   /** Whether the model accepts image input. Missing/true means vision-capable. */
   supportsVision?: boolean;
   defaultEffort: EffortOption;

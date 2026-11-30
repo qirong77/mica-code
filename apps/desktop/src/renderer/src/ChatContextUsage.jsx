@@ -15,15 +15,8 @@ import '../assets/chat-context-usage.css'
 /**
  * 上下文圆环 + 悬停 / 键盘详情，挂在主对话状态行里紧挨模型名的位置。
  *
- * 两个数各有各的口径，卡片里分开摆，不混成一份：
- * - 圆环与「已用 / 容量」用宿主给的 `usedTokens` / `windowSize`（最近一次请求的用量，
- *   与状态行原来的 `ctx x%` 同源）；
- * - 分类用 `readSessionContextAnalysis` 读快照里**已保存的消息**（`chars / 4` 估算），
- *   只回答「谁占了消息体」，不冒充那次请求的 input。工具定义单列并标「不计入」；
- *   缓存命中只是 input 的属性，不重复加到容量里。
- *
- * 卡片是一屏就能读完的摘要：口径换算、逐条消息、完整说明都在「详细分析」（点击圆环打开）
- * 里，这里只放标签与值。
+ * 圆环、摘要和详情共用当前快照的占用。回执之后新增的消息和压缩后的历史显示估算值。
+ * 已打开的摘要按会话保存版本刷新。
  *
  * 上游参考（MIT）：VS Code
  *   src/vs/workbench/contrib/chat/browser/widgetHosts/viewPane/chatContextUsageWidget.ts
@@ -142,7 +135,7 @@ export function contextUsageFacts({ usedTokens, windowSize, cachedPct } = {}) {
     },
     {
       key: 'cached',
-      label: '缓存命中',
+      label: '上次请求缓存命中',
       value: !ring.hasUsed ? '—' : cached == null ? '未记录' : formatPct(cached)
     }
   ]
@@ -151,15 +144,11 @@ export function contextUsageFacts({ usedTokens, windowSize, cachedPct } = {}) {
 /**
  * 存档消息的展示投影：分类行 + 一行「快照已作废」提示 + 工具定义。
  *
- * 只产出标量（不含 `items` 这类整份历史）：缓存也只留这份投影。分类走共享投影
- * （`contextSourceRows` / `contextTotalTokens`），分母是「最近一次请求 input 与消息体
- * 估算取大」，与配置页 Context 页签同一个数。工具定义**不进**分类总量（工具调用参数 /
- * 结果已经在消息体分类里），缓存也不进——重复相加是这类摘要最容易错的地方。
+ * 只缓存展示用的标量。分类与占比由配置页的共享投影生成。
  *
  * 行按估算 tokens 从多到少排（同值保持类别原有顺序，`sort` 稳定），每行带
  * `sharePct` / `shareLabel`：这一组行**共用同一个分母**（`contextTotalTokens`），
- * 所以背景条可以直接横向比较谁占得多。工具定义、缓存、剩余容量不在这一组里，
- * 各自单列、不画条。
+ * 背景条按同一分母表示各分类占比。
  */
 export function contextEstimate(analysis) {
   if (!analysis) return null
@@ -169,7 +158,7 @@ export function contextEstimate(analysis) {
   const stale = Number(analysis.staleInput?.inputTokens) > 0 ? analysis.staleInput : null
   return {
     rows,
-    totalLabel: `~${formatTokens(total)}`,
+    totalLabel: `${analysis.currentContextUsage?.estimated === false ? '' : '~'}${formatTokens(total)}`,
     itemCount: Array.isArray(analysis.items) ? analysis.items.length : 0,
     /** 只有窗口未知时才用得上：快照记的窗口，仅供参考，不冒充当前窗口。 */
     snapshotWindow: Number(analysis.contextWindowSize) || 0,
@@ -232,7 +221,7 @@ function Ring({ ring, levelClass }) {
 function EstimateSection({ view }) {
   return (
     // `data-group="message"`：这一组的行共用 `view.totalLabel` 那个分母、可相加，
-    // 所以每行背后能画一条同尺度的占比条；别处的数字（工具定义 / 缓存 / 剩余容量）
+    // 所以每行背后能画一条同尺度的占比条；缓存命中与剩余容量
     // 不在这一组里，不画。
     <section className="chat-context-usage-section" data-group="message">
       <header className="chat-context-usage-section-head">
@@ -253,7 +242,7 @@ function ToolSchemaSection({ view }) {
   return (
     <section className="chat-context-usage-section">
       <header className="chat-context-usage-section-head">
-        <span>{view.toolSchemasRecorded ? '工具定义（不计入）' : '工具定义'}</span>
+        <span>{view.toolSchemasRecorded ? '最近请求的工具定义' : '工具定义'}</span>
         <span>{view.toolSchemaLabel}</span>
       </header>
     </section>
@@ -273,6 +262,7 @@ function ToolSchemaSection({ view }) {
  */
 export function ChatContextUsagePanel({
   id,
+  estimated,
   usedTokens,
   windowSize,
   cachedPct,
@@ -310,7 +300,7 @@ export function ChatContextUsagePanel({
       <div className="chat-context-usage-body">
         <header className="chat-context-usage-head">
           <span className="chat-context-usage-title">上下文用量</span>
-          <span className={`chat-context-usage-used ${tokenClass}`.trim()}>{used.value}</span>
+          <span className={`chat-context-usage-used ${tokenClass}`.trim()}>{estimated && ring.hasUsed ? '~' : ''}{used.value}</span>
           {used.hint ? <span className={`chat-context-usage-percent ${ctxClass}`.trim()}>{used.hint}</span> : null}
         </header>
         <div
@@ -347,7 +337,7 @@ export function ChatContextUsagePanel({
         ) : null}
         {!view && status === 'ready' ? <p className="chat-context-usage-note">没有存档分析数据。</p> : null}
         {view ? <EstimateSection view={view} /> : null}
-        {view ? <ToolSchemaSection view={view} /> : null}
+        {view && !view.rows.some((row) => row.key === 'toolSchemas') ? <ToolSchemaSection view={view} /> : null}
       </div>
       {onOpenDetail ? (
         <button type="button" className="chat-context-usage-detail" onClick={onOpenDetail}>
@@ -372,6 +362,8 @@ export function ChatContextUsagePanel({
  */
 export const ChatContextUsage = memo(function ChatContextUsage({
   sessionId,
+  revision,
+  estimated,
   usedTokens,
   windowSize,
   cachedPct = null,
@@ -511,7 +503,7 @@ export const ChatContextUsage = memo(function ChatContextUsage({
     return () => {
       alive = false
     }
-  }, [open, sessionId])
+  }, [open, sessionId, revision])
 
   const data = sessionId
     ? record.sessionId === sessionId
@@ -537,6 +529,7 @@ export const ChatContextUsage = memo(function ChatContextUsage({
             id={panelId}
             style={panelStyle}
             panelRef={panelRef}
+            estimated={estimated}
             usedTokens={usedTokens}
             windowSize={windowSize}
             cachedPct={cachedPct}

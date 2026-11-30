@@ -31,9 +31,8 @@ function analysis(overrides: Partial<ConfigWebContextAnalysis> = {}): ConfigWebC
       { kind: 'user', count: 1, chars: 160, tokens: 40 },
     ],
     items: [],
-    lastInputTokens: 0,
+    currentContextUsage: { totalTokens: 100, estimated: true },
     staleInput: null,
-    fixedOverheadTokens: 0,
     overheadTokens: 0,
     ...overrides,
   };
@@ -46,22 +45,23 @@ function item(overrides: Partial<ConfigWebContextItem> = {}): ConfigWebContextIt
     chars: 40,
     tokens: 10,
     parts: { user: 40 },
+    partTokens: { user: 10 },
     content: 'hello there',
     ...overrides,
   };
 }
 
 describe('contextTotalTokens', () => {
-  it('uses the real request input as the denominator when it is still valid', () => {
-    expect(contextTotalTokens(analysis({ lastInputTokens: 400 }))).toBe(400);
-  });
-
-  it('falls back to the message estimate when the snapshot is bigger than that request', () => {
-    expect(contextTotalTokens(analysis({ lastInputTokens: 80 }))).toBe(100);
-  });
-
-  it('ignores a stale request input', () => {
-    expect(contextTotalTokens(analysis({ lastInputTokens: 0, staleInput: { inputTokens: 76_525, reason: 'compacted' } }))).toBe(100);
+  it('uses the current measured or post-compact occupancy even if local estimates are larger', () => {
+    expect(contextTotalTokens(analysis({ currentContextUsage: { totalTokens: 400, estimated: false } }))).toBe(400);
+    expect(
+      contextTotalTokens(
+        analysis({
+          currentContextUsage: { totalTokens: 80, estimated: true },
+          staleInput: { inputTokens: 76525, reason: 'compacted' },
+        }),
+      ),
+    ).toBe(80);
   });
 });
 
@@ -89,17 +89,20 @@ describe('contextToolSchemaSummary', () => {
     expect(toolSchemaReferenceNote(analysis())).toContain('未记录');
     expect(
       toolSchemaReferenceNote(analysis({ toolSchemas: [], staleInput: { inputTokens: 100, reason: 'compacted' } })),
-    ).toContain('compact');
+    ).toContain('压缩');
   });
 });
 
 describe('contextBarSegments', () => {
   it('orders kinds by the fixed kind order and appends overhead last', () => {
     const segments = contextBarSegments(
-      analysis({ overheadTokens: 30, categories: [
-        { kind: 'tool_result', count: 1, chars: 240, tokens: 60 },
-        { kind: 'user', count: 1, chars: 160, tokens: 40 },
-      ] }),
+      analysis({
+        overheadTokens: 30,
+        categories: [
+          { kind: 'tool_result', count: 1, chars: 240, tokens: 60 },
+          { kind: 'user', count: 1, chars: 160, tokens: 40 },
+        ],
+      }),
     );
 
     expect(segments.map((segment) => segment.kind)).toEqual(['user', 'tool_result', 'overhead']);
@@ -108,18 +111,39 @@ describe('contextBarSegments', () => {
 
 describe('formatShare / formatTokens', () => {
   it('uses the total estimated input for every source bar, including the largest one', () => {
-    const rows = contextSourceRows(analysis({
-      lastInputTokens: 200,
-      messageTokens: 120,
-      overheadTokens: 80,
-      categories: [
-        { kind: 'tool_result', count: 2, chars: 320, tokens: 80 },
-        { kind: 'user', count: 1, chars: 160, tokens: 40 },
-      ],
-    }));
+    const rows = contextSourceRows(
+      analysis({
+        currentContextUsage: { totalTokens: 200, estimated: false },
+        messageTokens: 120,
+        overheadTokens: 80,
+        categories: [
+          { kind: 'tool_result', count: 2, chars: 320, tokens: 80 },
+          { kind: 'user', count: 1, chars: 160, tokens: 40 },
+        ],
+      }),
+    );
     expect(rows.map(({ key, count, sharePct, shareLabel }) => [key, count, sharePct, shareLabel])).toEqual([
-      ['tool_result', 2, 40, '40%'], ['overhead', null, 40, '40%'], ['user', 1, 20, '20%'],
+      ['tool_result', 2, 40, '40%'],
+      ['overhead', null, 40, '40%'],
+      ['user', 1, 20, '20%'],
     ]);
+  });
+
+  it('keeps a signed adjustment when source estimates exceed the current total', () => {
+    const current = analysis({
+      currentContextUsage: { totalTokens: 50, estimated: false },
+      systemPromptTokens: 20,
+      toolSchemas: [{ name: 'read', source: 'mcp', server: 'test', tokens: 10 }],
+      overheadTokens: -80,
+    });
+    const rows = contextSourceRows(current);
+    expect(rows.reduce((sum, row) => sum + row.tokens, 0)).toBe(50);
+    expect(rows.find((row) => row.kind === 'tool_result')).toMatchObject({ shareLabel: '120%', sharePct: 100 });
+    expect(rows.find((row) => row.kind === 'overhead')).toMatchObject({
+      shareLabel: '-160%',
+      sharePct: 0,
+      label: '实测与分类估算差额',
+    });
   });
 
   it('never shows a non-zero share as 0%', () => {

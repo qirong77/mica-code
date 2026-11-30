@@ -3,10 +3,11 @@ import { recordSubagentTaskUsage } from '@packages/mica-agent/index.js';
 import setupModelEffortContext from '@packages/mica-builtin-commands/startup/model-effort-context/index.js';
 import { micaConfig } from '@packages/mica-config/index.js';
 import { micaContext } from '@packages/mica-context/index.js';
-import type { MicaUiConversationMessage } from '@packages/mica-ui/index.js';
 import { AgentRuntime } from '../agent/AgentRuntime.js';
-import { requestOverheadTokens } from '../agent/agentCompaction.js';
+import { rewrittenContextUsage } from '@packages/mica-context/contextUsage.js';
+import { compactContextResult } from '../agent/agentCompaction.js';
 import { SessionController } from '../session/SessionController.js';
+import type { SessionTurnLease } from '@packages/mica-session/index.js';
 import { toCompactedConversationDisplay } from '../plugins/commands/compactConversation.js';
 
 export type CompactCliOptions = {
@@ -60,6 +61,7 @@ export async function runCompact(options: CompactCliOptions): Promise<CompactCli
   if (options.cwd) process.chdir(resolve(options.cwd));
   const disposeModelEffortContext = setupModelEffortContext();
   let agent: AgentRuntime | null = null;
+  let lease: SessionTurnLease | null = null;
   try {
     const needsModel = !options.pruneOnly && !options.toolResultsOnly;
     if (needsModel) await ensureCompactModelRule(micaConfig.get().model, options.signal);
@@ -75,6 +77,8 @@ export async function runCompact(options: CompactCliOptions): Promise<CompactCli
         },
       },
     });
+    lease = sessionController.acquireTurnLease(options.sessionId);
+    if (!lease) return { ok: false, sessionId: options.sessionId, code: 'error', error: '会话正忙，请在本轮结束后压缩' };
     const resumed = sessionController.resume(options.sessionId);
     if (!resumed.ok) {
       return { ok: false, sessionId: options.sessionId, code: 'error', error: resumed.message };
@@ -112,7 +116,7 @@ export async function runCompact(options: CompactCliOptions): Promise<CompactCli
     }
 
     const service = new micaContext.CompactionService();
-    const result = await service.compact({
+    const compacted = await service.compact({
       messages: snapshot.messages,
       signal: options.signal,
       options: options.toolResultsOnly
@@ -171,6 +175,7 @@ export async function runCompact(options: CompactCliOptions): Promise<CompactCli
     });
     options.signal?.throwIfAborted();
 
+    const result = compactContextResult(snapshot, compacted);
     if (result.preview) {
       return {
         ok: true,
@@ -209,6 +214,7 @@ export async function runCompact(options: CompactCliOptions): Promise<CompactCli
       agent.loadSnapshot({
         ...snapshot,
         messages: result.messages,
+        displayUsage: rewrittenContextUsage(result.afterTokenEstimate, result.messages.length, snapshot.lastUsage),
         // Keep usage statistics across compact so Stats stays continuous.
         usageHistory: snapshot.usageHistory,
         lastUsage: snapshot.lastUsage,
@@ -232,27 +238,14 @@ export async function runCompact(options: CompactCliOptions): Promise<CompactCli
     }
 
     options.signal?.throwIfAborted();
-    sessionController.saveCurrent({
-      preserveTitle: true,
-      turnState: 'completed',
-      conversationMessages: conversationMessages as MicaUiConversationMessage[],
-      // 压缩后的上下文占用：磁盘上的 lastUsage 仍是压缩前那次真实请求
-      // （Stats 对账口径），界面上的 ctx 需要这个值才不会回退。估算只覆盖消息，
-      // 加上系统提示词与工具定义这块固定开销，才和下一次请求同一个口径。
-      displayUsage:
-        result.afterTokenEstimate > 0
-          ? {
-              totalTokens:
-                result.afterTokenEstimate +
-                requestOverheadTokens(agent, {
-                  beforeTokenEstimate: result.beforeTokenEstimate,
-                  beforeCount: result.beforeCount,
-                  lastUsage: snapshot.lastUsage,
-                }),
-              compactedAt: new Date().toISOString(),
-            }
-          : undefined,
-    });
+    try {
+      if (!sessionController.saveCurrent({ preserveTitle: true, turnState: 'completed', conversationMessages })) {
+        throw new Error('压缩结果没能写入会话文件');
+      }
+    } catch (error) {
+      agent.loadSnapshot(snapshot);
+      throw error;
+    }
     return {
       ok: true,
       sessionId: sessionController.getCurrentSessionId(),
@@ -286,6 +279,7 @@ export async function runCompact(options: CompactCliOptions): Promise<CompactCli
       error: message,
     };
   } finally {
+    lease?.release();
     disposeModelEffortContext();
   }
 }

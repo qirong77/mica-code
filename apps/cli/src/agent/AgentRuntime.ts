@@ -37,7 +37,9 @@ import {
 } from '@packages/mica-common/turnTiming.js';
 import { micaSkills, type Skill } from '@packages/mica-skills/index.js';
 import { mcpToolNamePrefix, micaTools } from '@packages/mica-tools/index.js';
-import { estimateTextTokens } from '@packages/mica-context/tokenEstimate.js';
+import { estimateContextTokens, estimateTextTokens } from '@packages/mica-context/tokenEstimate.js';
+import { activeDisplayUsage, recordedOverheadTokens, rewrittenContextUsage } from '@packages/mica-context/contextUsage.js';
+import type { PersistedSnapshotDisplayUsage } from '@packages/mica-session/sessionStore.js';
 import type {
   AgentObservationEvent,
   HookRegistry,
@@ -111,6 +113,7 @@ export type AgentRuntimeSnapshot = {
   pluginSessionSettings?: PluginSessionSettingsRecord;
   /** Derived model context window in tokens, used by headless/session tooling. */
   contextWindowSize?: number;
+  displayUsage?: PersistedSnapshotDisplayUsage;
   /**
    * 最近一次请求实际发出的 system prompt 全文（角色 + 项目说明 + skills + 插件段落）。
    *
@@ -145,7 +148,10 @@ export type AgentRuntimeSnapshot = {
  * is rewritten.  It deliberately has no conversation projection: callers
  * either provide that separately or use the runtime's display state.
  */
-export type AgentClientSnapshot = Omit<AgentSnapshot<unknown, AgentUsageRecord>, 'conversationMessages'>;
+export type AgentClientSnapshot = Omit<AgentSnapshot<unknown, AgentUsageRecord>, 'conversationMessages'> & {
+  displayUsage?: PersistedSnapshotDisplayUsage;
+  interruptedThinking?: InterruptedThinking;
+};
 
 export type RestoreClientSnapshotOptions = {
   /**
@@ -363,6 +369,7 @@ export class AgentRuntime {
   private lastSystemPrompt: string | undefined;
   /** Updated from the provider payload, never from the current registry alone. */
   private lastToolSchemas: AgentToolSchemas | undefined;
+  private displayUsage: PersistedSnapshotDisplayUsage | undefined;
   private activePromptControls: { runId: number; controls: PromptControls } | undefined;
   private lastStatusKey: string | null = null;
   private activeRunStartedAt: number | null = null;
@@ -855,6 +862,9 @@ export class AgentRuntime {
     const previousSnapshot = !resetSession ? this.client?.getSnapshot() : null;
     if (resetSession) {
       this.runId++;
+      this.displayUsage = undefined;
+      this.lastSystemPrompt = undefined;
+      this.lastToolSchemas = undefined;
     }
     this.currentConfig = readAgentRuntimeConfig();
     const thinkingModelChanged = this.interruptedThinking && !this.matchesThinkingModel(this.interruptedThinking);
@@ -887,6 +897,11 @@ export class AgentRuntime {
       effort: override.effort ?? this.currentConfig.effort,
     });
     this.currentConfig = next;
+    if (!preserveSession) {
+      this.displayUsage = undefined;
+      this.lastSystemPrompt = undefined;
+      this.lastToolSchemas = undefined;
+    }
     if (this.interruptedThinking && (!preserveSession || !this.matchesThinkingModel(this.interruptedThinking))) {
       this.interruptedThinking = undefined;
       this.events.emit('thinkingReset', undefined);
@@ -947,6 +962,7 @@ export class AgentRuntime {
     // 记下来的提示词也属于这条会话：新会话的第一轮请求会重新记录。
     this.lastSystemPrompt = undefined;
     this.lastToolSchemas = undefined;
+    this.displayUsage = undefined;
     this.emitStatus({ type: 'idle' });
   }
 
@@ -954,12 +970,26 @@ export class AgentRuntime {
     return this.client?.lastUsage;
   }
 
+  setDisplayUsage(usage: PersistedSnapshotDisplayUsage): void {
+    this.displayUsage = usage;
+  }
+
   /** The prompt and tool schemas share the provider's context budget. */
   estimateRequestOverheadTokens(): number {
+    if (this.lastToolSchemas) {
+      return recordedOverheadTokens({ systemPrompt: this.systemPrompt, lastToolSchemas: this.lastToolSchemas });
+    }
     return (
       estimateTextTokens(this.systemPrompt ?? '') +
       estimateTextTokens(JSON.stringify(micaTools.getDefinitions(this.isToolEnabledByCapabilities)))
     );
+  }
+
+  /** Associate a local estimate with the rewritten prefix, leaving the request ledger intact. */
+  private markContextRewrite(messages: Message[]): void {
+    const overhead = recordedOverheadTokens({ systemPrompt: this.systemPrompt, lastToolSchemas: this.lastToolSchemas });
+    const totalTokens = estimateContextTokens(messages) + overhead;
+    this.displayUsage = rewrittenContextUsage(totalTokens, messages.length, this.getLastUsage());
   }
 
   get systemPrompt(): string | undefined {
@@ -979,7 +1009,8 @@ export class AgentRuntime {
       capabilitiesCustomized: this.capabilitiesCustomized,
       pluginState: this.pluginState,
       pluginSessionSettings: this.pluginSessionSettings,
-      contextWindowSize: this.currentConfig.provider.contextWindowSize,
+      contextWindowSize: this.currentConfig.provider.contextWindowIsFallback ? undefined : this.currentConfig.provider.contextWindowSize,
+      displayUsage: activeDisplayUsage(this.displayUsage, snapshot?.lastUsage),
       systemPrompt: this.lastSystemPrompt,
       ...(this.lastToolSchemas ? { lastToolSchemas: cloneJson(this.lastToolSchemas) } : {}),
       messageFormat: 'pi-ai-v1',
@@ -1052,6 +1083,8 @@ export class AgentRuntime {
       messages: this.client.messages,
       usageHistory: this.client.usageHistory,
       lastUsage: this.client.lastUsage,
+      displayUsage: this.displayUsage,
+      interruptedThinking: this.interruptedThinking,
     });
   }
 
@@ -1065,6 +1098,8 @@ export class AgentRuntime {
       : snapshot.lastUsage;
     // 只回滚 provider 历史时原样保留当前 ledger，不重放基线、不发 usage 事件；真实请求
     // 因此不会丢失或重复记账。合在同一次 clone 中也保留 lastUsage 与尾项的共享引用。
+    this.displayUsage = snapshot.displayUsage;
+    this.interruptedThinking = snapshot.interruptedThinking;
     this.client.loadSnapshot({
       ...structuredClone({ ...snapshot, usageHistory, lastUsage }),
       conversationMessages: [],
@@ -1100,6 +1135,9 @@ export class AgentRuntime {
     // 恢复上一次请求的提示词：还没发新请求时，界面看到的是这条会话真正用过的那一份。
     this.lastSystemPrompt = typeof snapshot.systemPrompt === 'string' ? snapshot.systemPrompt : undefined;
     this.lastToolSchemas = normalizeAgentToolSchemas(snapshot.lastToolSchemas);
+    this.displayUsage = snapshot.displayUsage && {
+      ...snapshot.displayUsage, messageCount: snapshot.displayUsage.messageCount ?? snapshot.messages.length,
+    };
     this.recreateClient();
     this.client?.loadSnapshot({
       messageFormat: 'pi-ai-v1',
@@ -1288,6 +1326,7 @@ export class AgentRuntime {
               // The provider installs these messages after this callback. Mark
               // them committed only when it reports the next request start.
               rewrittenInputWillCommit = true;
+              this.markContextRewrite(rewritten as Message[]);
               this.observeActive({ type: 'history:rewritten', beforeCount, afterCount: rewritten.length });
             }
             return rewritten;
@@ -1485,6 +1524,7 @@ export class AgentRuntime {
 
   private clientOptions(): ModelClientOptions {
     return this.createClientOptions({
+      onHistoryReduced: (messages) => this.markContextRewrite(messages),
       systemPrompt: () => {
         const prompt = this.buildSystemPrompt();
         // 会话快照保留这一份：界面上的「系统提示词」看的就是真正发出去的内容，而不是

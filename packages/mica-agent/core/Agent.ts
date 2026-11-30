@@ -10,6 +10,8 @@ export type AgentUsageRecord = {
   turnId: number;
   requestIndex: number;
   messageCount: number;
+  /** Timestamp of the corresponding Pi assistant message at this request boundary. */
+  responseTimestamp?: number;
   model?: string;
   inputTokens: number;
   cachedInputTokens?: number;

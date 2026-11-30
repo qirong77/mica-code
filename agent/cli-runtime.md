@@ -58,6 +58,7 @@
 - 多模态工具结果统一存为 pi `toolResult` 的 text/image 块，目标协议转换由 pi 负责。UI、日志只取文本投影。
 - 两种运行模式的 `[Image](路径)` 都先经 `parseImageRefs` 转成多模态块；headless 直接导入 `mica-ui/utils/imagePaste.js`，避免引入 React/Ink。
 - 运行中改写只能经 `rewriteIterationMessages` 改共享循环的本地数组；钩子输入是 pi 消息，不含 system prompt。每次发送由 pi 组装 system 与工具声明。
+- Pi 恢复或提交历史时会截短过长的工具结果。`onHistoryReduced` 将改写后的上下文标为估算，下一次请求回执更新实测值。
 - `AgentRuntime` 在 provider 的 `onPayload` 回调暴露的实际工具 payload 到达时，按工具名对 registry 元数据做精确匹配，记录 `lastToolSchemas` 的 `{ name, source, server?, tokens }` 精简估算；未匹配名称按 `other`，不从 MCP 工具名猜 server。该记录只随会话 checkpoint 存档，不替代 provider usage，也不保存完整 schema。
 - 无视觉模型由 pi 的发送转换降级图片；持久化历史保留原图。
 - 图片有三道闸：**工具/输入准备** `prepareImageForApi`（`mica-common/image.ts`）统一识别实际格式、校验正尺寸；PNG 完整解码验证，长边压到 1568，再无损重编码。PNG 源图超过 16,777,216 像素在分配前拒绝，inflate 输出不能超过头部声明的扫描线长度；不支持的 PNG 编码变体仍可在 8192 长边以内透传，损坏数据不回退。JPEG/GIF/WebP 不重编码，但都检查长边 8192（WebP 覆盖 VP8/VP8L/VP8X）。MCP 图片逐张走同一准备入口，缩放时附原始/实际尺寸与分段查看提示，单图失败只替换该块。**请求副本准备** `createRequestImagePreparer`（`mica-agent/providers/imageBudget.ts`）覆盖旧会话与插件工具图片，失败换成可操作的占位文本，不改落盘历史；query 内用弱引用缓存避免工具迭代重复解码，纯文本不增加异步等待。**字节预算** `applyImageBudget` 在请求准备前后运行，正文（文本 + 内联图片）上限 20MB、单张 6MB，优先保留最新图、被移除图留说明；先限字节避免解码本就会丢掉的图，后限字节覆盖缩放及占位文本后的实际载荷。尺寸、解码资源与字节预算分别兜底，不能用 token 预算替代。参考与取舍见 `docs/image-processing.md`。

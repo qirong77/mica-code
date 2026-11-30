@@ -1,4 +1,4 @@
-import { calculateCachedTokenRate, type AgentUsageRecord } from '@packages/mica-agent/index.js';
+import { calculateUsageCachedTokenRate, type AgentUsageRecord } from '@packages/mica-agent/index.js';
 import type { Disposable } from '@packages/mica-common/index.js';
 import { micaUi, type MicaUiBackgroundTaskItem, type MicaUiSubagentTaskItem } from '@packages/mica-ui/index.js';
 import {
@@ -363,7 +363,7 @@ export class MicaUiRuntimeBridge {
 
   private onUsage(agent: AgentRuntime, usage: AgentUsageRecord): void {
     const session = this.sessionFor(agent);
-    const cachedTokenRate = calculateCachedTokenRate(agent.getSnapshot().usageHistory);
+    const cachedTokenRate = calculateUsageCachedTokenRate(usage);
     session.uiState.contextSize = usage.totalTokens;
     session.uiState.cachedTokenRate = cachedTokenRate;
     session.uiState = normalizeUiState(session.uiState);

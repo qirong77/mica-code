@@ -3,7 +3,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createRole, deleteRole, getRolesDetails, writeRole } from './details.js';
-import { estimateTextTokens } from './sessionAnalysis.js';
 import type { PersistedSession } from '@packages/mica-session/index.js';
 import type { AssistantMessage } from '@earendil-works/pi-ai';
 
@@ -216,6 +215,9 @@ describe('config web sessions', () => {
   it('builds a context analysis grouped by turn with aligned usage', async () => {
     const { micaSession } = await import('@packages/mica-session/index.js');
     const session = makeSession();
+    const reply = assistant('ok');
+    reply.usage = { ...reply.usage, input: 50, cacheRead: 30, output: 4, totalTokens: 84 };
+    session.snapshot.messages[3] = reply;
     micaSession.createStore().save(session);
 
     const analysis = sessions.getSessionContextAnalysis(session.id);
@@ -316,9 +318,9 @@ describe('config web sessions', () => {
       if (name === 'reviewer') expect(reference.rolePrompt).toContain('<role>\nReview carefully.\n</role>');
       else expect(reference.rolePrompt).not.toContain('<role>');
       expect(sessions.getSessionItem(session.id, 1).content).toBe(reference.rolePrompt);
-      expect(sessions.getSessionContextAnalysis(session.id).turns[0].entries[0]?.tokens).toBe(
-        estimateTextTokens(reference.rolePrompt),
-      );
+      expect(sessions.getSessionContextAnalysis(session.id).turns[0].entries[0]).toMatchObject({
+        referenceOnly: true, tokens: 0,
+      });
       expect(JSON.parse(sessions.getSessionContent(session.id).content).snapshot.systemPrompt).toBeUndefined();
       expect(readFileSync(path, 'utf-8')).toBe(before);
     },

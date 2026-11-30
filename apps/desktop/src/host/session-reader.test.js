@@ -23,16 +23,15 @@ describe('session reader', () => {
           { startedAt: 1795968900000, endedAt: 1795968910000, outcome: 'aborted', segments: [] }
         ]
       } }))
-      // The worker path serializes the projection helpers; a broken one would log
-      // and silently fall back to reading in process.
+      // A worker load failure would log and fall back to reading in process.
       const errors = []
-      const original = console.error
-      console.error = (...args) => errors.push(args.join(' '))
+      const original = console.warn
+      console.warn = (...args) => errors.push(args.join(' '))
       let page
       try {
         page = historyPage((await createSessionReader()(file)).history)
       } finally {
-        console.error = original
+        console.warn = original
       }
       expect(errors).toEqual([])
       expect(page.rows.map(({ role, turnDurationMs }) => ({ role, turnDurationMs }))).toEqual([
@@ -189,8 +188,8 @@ describe('session reader', () => {
             conversationMessages: [
               { role: 'user', content: [{ type: 'text', text: 'hello' }, { type: 'image' }] }
             ],
-            usageHistory: [{ inputTokens: 100, cachedInputTokens: 25 }],
-            displayUsage: { totalTokens: 42 }
+            usageHistory: [{ inputTokens: 100, cachedInputTokens: 0 }, { inputTokens: 100, cachedInputTokens: 25 }],
+            displayUsage: { totalTokens: 42, compactedAt: '2026-11-30T00:00:00Z' }
           }
         })
       )
@@ -213,7 +212,8 @@ describe('session reader', () => {
         providerId: 'p',
         cwd: '/tmp',
         cachedRate: 0.25,
-        lastUsage: { totalTokens: 42 },
+        contextUsage: { totalTokens: 42, estimated: true },
+        lastUsage: { inputTokens: 100, cachedInputTokens: 25 },
         role: 'default'
       })
       writeFileSync(file, '{bad')

@@ -156,7 +156,7 @@ describe('summarizePrompt', () => {
 
     expect(summary.chars).toBe(7);
     expect(summary.lines).toBe(2);
-    expect(summary.tokens).toBe(4); // 2 个 CJK 各 1，剩下 5 个 ASCII 折 2
+    expect(summary.tokens).toBe(3);
     expect(summarizePrompt('')).toEqual({ chars: 0, tokens: 0, lines: 0 });
   });
 });

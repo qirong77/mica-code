@@ -25,7 +25,7 @@ vi.mock('@packages/mica-context/index.js', () => ({
       compact = mocks.compact;
     },
     CompactionNotNeededError: class CompactionNotNeededError extends Error {},
-    resolveRequestOverhead: () => 0,
+    resolveRequestOverhead: ({ estimated }: { estimated: number }) => estimated,
   },
 }));
 
@@ -91,6 +91,7 @@ beforeEach(() => {
     lastUsage: undefined,
     subagentUsageHistory: [],
     contextWindowSize: 1000,
+    lastToolSchemas: { tools: [{ name: 'read', source: 'other', tokens: 1600 }] },
   };
   mocks.agent = {
     config: { model: 'test-model', provider: { id: 'test-provider' }, effort: 'low' },
@@ -108,9 +109,10 @@ beforeEach(() => {
     }),
   };
   mocks.sessionController = {
+    acquireTurnLease: vi.fn(() => ({ release: vi.fn() })),
     resume: vi.fn(() => ({ ok: true, session: { cwd: '/tmp' } })),
     getCurrentSessionId: vi.fn(() => 'session-1'),
-    saveCurrent: vi.fn(),
+    saveCurrent: vi.fn(() => true),
   };
   mocks.compact.mockImplementation(async (input) => {
     await input.summarize('transcript', 'prompt');
@@ -119,6 +121,17 @@ beforeEach(() => {
 });
 
 describe('runCompact', () => {
+  it('does not publish success if the save is refused, and releases the session lease', async () => {
+    const release = vi.fn();
+    mocks.sessionController.acquireTurnLease.mockReturnValue({ release });
+    mocks.sessionController.saveCurrent.mockReturnValue(false);
+    mocks.compact.mockResolvedValue(compactResult);
+    const result = await runCompact({ sessionId: 'session-1', toolResultsOnly: true });
+    expect(result).toMatchObject({ ok: false, code: 'error' });
+    expect(mocks.agent.loadSnapshot).toHaveBeenLastCalledWith(mocks.agent.snapshot);
+    expect(release).toHaveBeenCalledOnce();
+  });
+
   it('records a successful summary and applies the compacted session', async () => {
     mocks.agent.createSubAgent.mockImplementation(() => {
       const subAgent = {
@@ -134,7 +147,8 @@ describe('runCompact', () => {
 
     const result = await runCompact({ sessionId: 'session-1' });
 
-    expect(result).toMatchObject({ ok: true, sessionId: 'session-1' });
+    expect(result).toMatchObject({ ok: true, sessionId: 'session-1', beforeTokenEstimate: 1700, afterTokenEstimate: 1650,
+      savedTokenEstimate: 50, savedRatio: 50 / 1700, contextUsageRatio: 1.65 });
     expect(mocks.agent.recordSubagentUsage).toHaveBeenCalledWith(
       expect.objectContaining({
         status: 'completed',
@@ -142,7 +156,8 @@ describe('runCompact', () => {
       }),
     );
     expect(mocks.agent.loadSnapshot).toHaveBeenCalledWith(
-      expect.objectContaining({ messages: compactResult.messages, subagentUsageHistory: expect.any(Array) }),
+      expect.objectContaining({ messages: compactResult.messages, subagentUsageHistory: expect.any(Array),
+        displayUsage: expect.objectContaining({ totalTokens: result.afterTokenEstimate }) }),
     );
     expect(mocks.sessionController.saveCurrent).toHaveBeenCalledTimes(1);
   });

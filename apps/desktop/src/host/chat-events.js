@@ -282,7 +282,11 @@ export function codexNotificationToEvent(notification) {
       return null
     case 'thread/tokenUsage/updated':
       // Accumulated into step_finish tokens by chat.js.
-      return { type: 'usage', timestamp, sessionID, tokenUsage: params.tokenUsage }
+      return { type: 'usage', timestamp, sessionID, tokenUsage: params.tokenUsage, usageId: params.micaUsageId }
+    case 'mica/sessionContext/updated': {
+      const { revision, contextUsage, contextWindowSize, lastUsage, cachedRate } = params
+      return { type: 'session_context_updated', timestamp, sessionID, meta: { revision, contextUsage, contextWindowSize, lastUsage, cachedRate } }
+    }
     case 'mica/backgroundTasks/updated':
       // Host-side snapshot of active background shell tasks, pushed whenever
       // the list changes (change-driven, ~1s poll). Replaces the whole list.

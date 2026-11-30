@@ -12,7 +12,7 @@
 | 工具               | 做什么                                                                                                       |
 | ------------------ | ------------------------------------------------------------------------------------------------------------ |
 | `subagent_drive`   | 给它活：只给 `prompt` 就新建；给 `session_id` 就接管或追加一句（跑着排到下一迭代边界，空闲开新一轮）。         |
-| `subagent_inspect` | 看它（只读）：状态（一条 / 全部一行 / `full: true` 收尾）与内容三档 `view: turns → grep → transcript`；`session_ids` 可一次读多条。 |
+| `subagent_inspect` | 看它（只读）：状态（一条 / 全部一行 / `full: true` 收尾）与内容三档 `view: turns → grep → transcript`；`session_ids` 可一次读多条。登记表里没有的子会话从会话文件读。 |
 | `subagent_wait`    | 等它：`idle` / `text` / `turn`，可多个；默认任意一个结束就返回，`all: true` 才等全部。                        |
 | `subagent_stop`    | 停它：`interrupt` 打断这一轮（等到真的停下才回报）/ `close` 收进程；`all` 选全集、`idle` 只收跑完的，给了 id 就只在那几条里挑。 |
 
@@ -48,6 +48,21 @@
 - **卡住判定**：在跑但默认 5 分钟没有新输出，记一条「可能卡住」，并给出当前工具的已跑时长。
 - **接回来**：`subagent_drive({ session_id })` 用 `thread/resume` 接管已有会话。resume 不发
   通知，所以历史从 `$MICA_HOME/sessions/<id>.json` 补进投影（工具调用只有名字）。
+
+## 派过谁：登记表 + 磁盘
+
+登记表只活在父会话的宿主进程里。宿主重启、切到别的会话再回来、闲置宿主被回收（桌面端
+30 分钟）之后它就不在了——而会话文件里的 `parentSessionId` 一直在（桌面端侧栏正是据此把
+子会话挂在父会话下面）。所以「我之前派过哪些」有两个来源，`subagent_inspect` 两边都看：
+
+- 登记表里的：活的转录，能等、能打断、能收；
+- 只在磁盘上的：`subagent_inspect()` 无参时附一段「磁盘上还有 N 个」，行首是完整 id；
+  带 `session_id` 直接读它停在哪（标「未接管」，内容来自会话文件，工具调用只有名字），
+  三档 `view` 照常可用。
+
+接着干仍是同一个动作：`subagent_drive({ session_id })` 接管，带 `prompt` 就是下一句。
+列目录只读会话文件的前 4 KB（`parentSessionId` 在 300 字节以内），不 parse 几十 MB 的正文；
+标题是 `Untitled session` 的空壳文件与 `session-index.json` 不算「派过」。
 
 阈值、开关与默认模型在插件设置里（停滞分钟、空闲回收、会话内提醒、跑完自动回来、子会话默认
 模型），改完立刻生效，不需要重启。

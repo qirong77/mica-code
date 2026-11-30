@@ -10,7 +10,9 @@ import type { SubmitOptions, SubmitResult } from '@packages/mica-runtime/index.j
 import type { AgentRuntime } from '../agent/AgentRuntime.js';
 import type { SubagentTaskManager } from '../agents/SubagentTaskManager.js';
 import type { SessionController } from '../session/SessionController.js';
-import { toCompactedConversationDisplay } from '../plugins/commands/compactConversation.js';
+import type { Message } from '@earendil-works/pi-ai';
+import { compactContextResult } from '../agent/agentCompaction.js';
+import { saveRewrittenHistory } from '../plugins/commands/compactConversation.js';
 import type { NoticeUpsertOptions, TurnNotice, TurnNoticeLog } from '../runtime/turnNotices.js';
 
 export type HeadlessRuntimeServicesOptions = {
@@ -47,6 +49,14 @@ export function createHeadlessRuntimeServices(options: HeadlessRuntimeServicesOp
 
   const showNotice = (notice: TurnNotice, noticeOptions: { replace?: boolean } = {}): void => {
     options.notices.show(notice, noticeOptions);
+  };
+
+  const applySessionHistory: NonNullable<CommandRuntimeServices['applySessionHistory']> = async (targetAgent, targetSessionController, _ownerSessionId, historyOptions) => {
+    const concreteAgent = targetAgent as AgentRuntime;
+    const concreteSessionController = targetSessionController as SessionController;
+    const { afterCount } = saveRewrittenHistory(concreteAgent, concreteSessionController, historyOptions.messages as Message[], historyOptions.contextTokens);
+    noticeLog().clear();
+    return { beforeCount: historyOptions.beforeCount, afterCount };
   };
 
   return {
@@ -155,55 +165,22 @@ export function createHeadlessRuntimeServices(options: HeadlessRuntimeServicesOp
       const concreteAgent = targetAgent as AgentRuntime;
       const snapshot = concreteAgent.getSnapshot();
       const service = new micaContext.CompactionService();
-      const result = await service.compact({
+      const compacted = await service.compact({
         messages: snapshot.messages,
         options: compactOptions,
         summarize: async () => {
           throw new Error('compact in headless mode must not summarize');
         },
       });
-      await this.applySessionHistory?.(concreteAgent, targetSessionController, ownerSessionId, {
+      const result = compactContextResult(snapshot, compacted);
+      if (result.preview) return result;
+      await applySessionHistory(concreteAgent, targetSessionController, ownerSessionId, {
         messages: result.messages,
         beforeCount: result.beforeCount,
+        contextTokens: result.afterTokenEstimate,
       });
       return result;
     },
-    async applySessionHistory(targetAgent, targetSessionController, _ownerSessionId, historyOptions) {
-      const concreteAgent = targetAgent as AgentRuntime;
-      const concreteSessionController = targetSessionController as SessionController;
-      const clientSnapshot = concreteAgent.captureClientSnapshot();
-      if (!clientSnapshot || clientSnapshot.messages.length === 0) {
-        throw new Error('没有可替换的历史');
-      }
-      try {
-        concreteAgent.restoreClientSnapshot({
-          ...clientSnapshot,
-          messages: historyOptions.messages,
-          // Keep usage statistics across rewrite: clearing them would drop
-          // pre-rewrite token usage from Stats and the platform reconciliation.
-          usageHistory: clientSnapshot.usageHistory,
-          lastUsage: clientSnapshot.lastUsage,
-        });
-      } catch (error) {
-        concreteAgent.restoreClientSnapshot(clientSnapshot);
-        throw error;
-      }
-      const appliedMessages = concreteAgent.getSnapshot().messages;
-      const compacted = toCompactedConversationDisplay(concreteAgent.toConversationMessages());
-      if (appliedMessages.length === 0 || compacted.length === 0) {
-        concreteAgent.restoreClientSnapshot(clientSnapshot);
-        throw new Error(
-          'History replacement removed all usable conversation content; the original session was restored',
-        );
-      }
-      concreteAgent.clearInterruptedThinking();
-      // Rewriting the history drops the notices with it (same as the CLI).
-      noticeLog().clear();
-      concreteSessionController.saveCurrent({
-        preserveTitle: true,
-        conversationMessages: compacted,
-      });
-      return { beforeCount: historyOptions.beforeCount, afterCount: appliedMessages.length };
-    },
+    applySessionHistory,
   };
 }

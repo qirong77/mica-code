@@ -25,7 +25,7 @@ export function resetActiveTurnUI() {
 export function syncModelDisplay(agent: AgentRuntime) {
   micaUi.panels.modelDisplay.name.set(agent.config.model);
   micaUi.panels.modelDisplay.effort.set(agent.config.provider.supportsEffort !== false ? agent.config.effort : 'none');
-  micaUi.panels.modelDisplay.contextWindowSize.set(agent.config.provider.contextWindowSize);
+  micaUi.panels.modelDisplay.contextWindowSize.set(agent.config.provider.contextWindowIsFallback ? 0 : agent.config.provider.contextWindowSize);
   micaUi.terminalInput.role.set(agent.role);
 }
 

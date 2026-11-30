@@ -38,10 +38,9 @@ function StatusInfo() {
   const cachedRate = useScheduleState(cachedTokenRate);
   const tokenStr = formatTokenCount(contextTokens);
   const cachedPct = (cachedRate * 100).toFixed(0);
-  const contextRatio = contextTokens / windowSize;
-  const contextPct = (contextRatio * 100).toFixed(0);
+  const contextPct = windowSize > 0 ? `${((contextTokens / windowSize) * 100).toFixed(0)}%` : '?';
   const modelText = `${modelValue}_${effortLevel}`;
-  if (contextTokens <= 0 || windowSize <= 0)
+  if (contextTokens <= 0)
     return (
       <Text color={themeColors.inactive} wrap="wrap">
         {modelText}
@@ -52,7 +51,7 @@ function StatusInfo() {
       <Text color={themeColors.inactive}>{modelText}</Text>{' '}
       <Text color={CONTEXT_USAGE_COLORS[getContextTokenColorIndex(contextTokens)]}>{tokenStr}</Text>
       <Text color={themeColors.inactive}> (cached {cachedPct}%, </Text>
-      <Text color={CONTEXT_USAGE_COLORS[getContextRatioColorIndex(contextTokens, windowSize)]}>ctx {contextPct}%</Text>
+      <Text color={CONTEXT_USAGE_COLORS[getContextRatioColorIndex(contextTokens, windowSize)]}>ctx {contextPct}</Text>
       <Text color={themeColors.inactive}>)</Text>
     </Text>
   );

@@ -145,6 +145,7 @@ export const MICA_TASK_NOTIFICATIONS = {
  */
 export const MICA_SESSION_NOTIFICATIONS = {
   historyReplaced: 'mica/sessionHistory/replaced',
+  contextUpdated: 'mica/sessionContext/updated',
   /** Payload: { threadId, notice: { role: 'notice', content, variant?, command?, status? }, replace: boolean, noticeIndex: number }. noticeIndex is the derived zero-based slot among composed notice rows, never persisted. */
   noticeUpdated: 'mica/notice/updated',
 } as const;

@@ -1,4 +1,4 @@
-import { estimateTextTokens } from '../src/shared/text.js';
+import { estimateTextTokens } from '@packages/mica-context/tokenEstimate.js';
 
 /**
  * 系统提示词的分段展示。

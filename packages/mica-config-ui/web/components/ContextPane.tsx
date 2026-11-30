@@ -3,8 +3,6 @@ import { readSessionContextAnalysis, readSessionItem } from '../api.js';
 import {
   CONTEXT_KIND_LABELS,
   CONTEXT_KIND_ORDER,
-  OVERHEAD_LABEL,
-  bodyOverInputNote,
   contextSourceRows,
   contextItemCounts,
   contextToolSchemaSummary,
@@ -15,7 +13,6 @@ import {
   filterContextItems,
   formatShare,
   formatTokens,
-  overheadNote,
   sortContextItems,
   staleReferenceNote,
   toolSchemaReferenceNote,
@@ -46,7 +43,14 @@ export function ContextPane({ sessionId, refreshToken }: { sessionId: string; re
     setError(null);
     readSessionContextAnalysis(sessionId)
       .then((next) => {
-        if (!cancelled) setAnalysis(next);
+        if (!cancelled) {
+          setAnalysis(next);
+          setActiveTurn((previous) => {
+            if (!previous) return null;
+            const turn = next.turns.find((item) => item.index === previous.index);
+            return turn?.userSequence === previous.userSequence && turn.userPreview === previous.userPreview ? turn : null;
+          });
+        }
       })
       .catch((loadError) => {
         if (!cancelled) setError(formatError(loadError));
@@ -86,28 +90,23 @@ type ContextSourceRows = ReturnType<typeof contextSourceRows>;
 
 function ContextOverview({ analysis, total, rows }: { analysis: ConfigWebContextAnalysis; total: number; rows: ContextSourceRows }) {
   const staleNote = staleReferenceNote(analysis);
-  const bodyNote = bodyOverInputNote(analysis);
-  const overhead = overheadNote(analysis);
-  const inputBasis = analysis.lastInputTokens > 0 && total === analysis.lastInputTokens;
   return (
     <section className="context-overview simple-card" aria-label="占用来源">
       <div className="context-section-head">
         <h3>占用来源</h3>
         <span className="muted-text">
-          {inputBasis ? '最近请求 input' : '消息体估算'} {inputBasis ? '' : '~'}{total.toLocaleString()} tokens
+          当前上下文{analysis.currentContextUsage?.estimated === false ? '实测 ' : '估算 ~'}{total.toLocaleString()} tokens
         </span>
       </div>
       {rows.length ? <ContextSourceList rows={rows} detailed /> : <p className="context-note">这份快照里没有可拆解的消息体。</p>}
       <div className="context-facts">
-        <span>已保存 {analysis.items.length} 条消息{inputBasis && total !== analysis.messageTokens ? ` · ~${analysis.messageTokens.toLocaleString()} tokens` : ''}</span>
+        <span>已保存 {analysis.items.length} 条消息 · ~{analysis.messageTokens.toLocaleString()} tokens</span>
         {analysis.staleInput?.compactedTokens ? (
           <span>压缩后估算 ~{analysis.staleInput.compactedTokens.toLocaleString()} tokens</span>
         ) : null}
         {analysis.contextWindowSize ? <span>窗口 {analysis.contextWindowSize.toLocaleString()}</span> : null}
       </div>
-      {overhead ? <p className="context-note context-note-warn">{overhead}</p> : null}
       {staleNote ? <p className="context-note context-note-warn">{staleNote}</p> : null}
-      {bodyNote ? <p className="context-note">{bodyNote}</p> : null}
     </section>
   );
 }
@@ -182,24 +181,20 @@ function ContextEstimateNote({ analysis }: { analysis: ConfigWebContextAnalysis 
     <details className="context-estimate simple-card">
       <summary>
         <span>口径说明</span>
-        <span className="muted-text">chars/4 估算、差额从哪来、媒体块怎么算</span>
+        <span className="muted-text">分类估算与实测用量</span>
       </summary>
       <div className="context-estimate-body">
         <p>
-          消息分类与逐条明细数字是「持久化消息体」的估算：`chars / 4`，不是模型实际 tokenize 的结果。 「{OVERHEAD_LABEL}」=
-          最近一次请求的 input 减去持久化消息体估算，可能包含 system prompt、AGENT.md、skills 索引、工具 schema、
-          不落盘的思考内容（Responses 的加密推理链），以及 chars/4 与真实 tokenize 的差（JSON 结构、id、中文都会让实际更贵）。
-          工具定义若有记录会在上方独立展示，但不会从这份差额中扣除，也不代表差额的精确组成。
+          各分类按当前存档估算。消息正文、工具名和参数使用运行时的文本估算器，图片按媒体块估算。消息结构包含每条消息的角色与分隔符。
+          思考摘要与签名在消息明细中显示字符数。它们实际占用的 tokens 取决于模型如何重放推理内容，已上报的开销包含在请求总量中。
         </p>
         <p>
-          「消息结构（信封）」是每条消息的 role / type / call_id / name
-          等结构字段，线上请求同样会带上（压缩与状态栏的估算按带缩进的整份历史 JSON
-          口径，与这里的逐条口径会差一成左右）。媒体块（图片 / 文档）只记张数、不计字符 （base64 长度与 vision token
-          无关）。
+          系统提示词和工具定义按存档中记录的内容计入。差额等于当前上下文总量减去各分类估算之和。负值表示分类合计高于总量。
+          轮次列表展示各轮正文的估算，实际输入取自该轮保留的助手回复。
         </p>
         <p>
           {analysis.clearedResults > 0
-            ? `有 ${analysis.clearedResults} 条工具结果在 compact 时被清理成占位符，它们的体积已经很小。`
+            ? `当前历史含 ${analysis.clearedResults} 条压缩后的工具结果占位记录。`
             : '当前没有在 compact 时被清理的工具结果。'}
         </p>
       </div>
@@ -354,7 +349,7 @@ function ContextTurnList({
         <span className="muted-text">
           {analysis.turnCount} 轮
           {pct !== null
-            ? ` · 峰值 ${formatTokens(peak)}（${Math.round(pct * 100)}% / ${formatTokens(window ?? 0)}）`
+            ? ` · 实测输入峰值 ${formatTokens(peak)}（${Math.round(pct * 100)}% / ${formatTokens(window ?? 0)}）`
             : ''}
         </span>
       </summary>
@@ -399,9 +394,9 @@ function TurnRow({ turn, active, onClick }: { turn: ConfigWebContextTurn; active
             )}
           </span>
           <span className="context-turn-tokens">
-            对话 {formatTokens(turn.conversationTokens)} · 工具 {formatTokens(turn.toolTokens)} · 思考{' '}
-            {formatTokens(turn.thinkingTokens)}
-            {turn.contextTokens !== undefined ? ` · 实际 ${formatTokens(turn.contextTokens)}` : ''}
+            对话 {formatTokens(turn.conversationTokens)} · 工具 {formatTokens(turn.toolTokens)}
+            {turn.entries.some((entry) => entry.type === 'reasoning') ? ' · 思考未估算' : ''}
+            {turn.contextTokens !== undefined ? ` · 实际输入 ${formatTokens(turn.contextTokens)}` : ''}
           </span>
         </span>
       </span>
@@ -427,9 +422,9 @@ function TurnModal({ sessionId, turn, onClose }: { sessionId: string; turn: Conf
         <div className="toolbar">
           <Tag tone="blue">对话 {formatTokens(turn.conversationTokens)}</Tag>
           <Tag tone="green">工具 {formatTokens(turn.toolTokens)}</Tag>
-          <Tag>思考 {formatTokens(turn.thinkingTokens)}</Tag>
+          {turn.entries.some((entry) => entry.type === 'reasoning') ? <Tag>思考未估算</Tag> : null}
           {turn.contextTokens !== undefined ? <Tag tone="red">实际输入 {formatTokens(turn.contextTokens)}</Tag> : null}
-          {turn.usageRequests > 0 ? <span className="muted-text">{turn.usageRequests} 次请求</span> : null}
+          {turn.usageRequests > 0 ? <span className="muted-text">{turn.usageRequests} 次请求有记录</span> : null}
         </div>
       </div>
       <div className="context-entry-list">
@@ -452,26 +447,22 @@ function ContextEntryRow({
 }) {
   const [open, setOpen] = useState(false);
   const [full, setFull] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
 
   useEffect(() => {
-    if (!open || full !== null || loading) return;
+    if (!open) return;
     let cancelled = false;
-    setLoading(true);
+    setFull(null);
     readSessionItem(sessionId, entry.sequence)
       .then((item) => {
-        if (!cancelled) setFull(item.content || '(empty)');
+        if (!cancelled) setFull(item.content || '(空)');
       })
       .catch(() => {
         if (!cancelled) setFull('(加载失败)');
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
       });
     return () => {
       cancelled = true;
     };
-  }, [open, full, loading, sessionId, entry.sequence]);
+  }, [open, sessionId, entry]);
 
   const pct = entry.tokens > 0 && maxTokens > 0 ? (entry.tokens / maxTokens) * 100 : 0;
 
@@ -490,11 +481,11 @@ function ContextEntryRow({
         <span className="context-entry-preview" title={entry.preview}>
           {entry.preview}
         </span>
-        <span className="context-entry-tokens">{formatTokens(entry.tokens)}</span>
+        <span className="context-entry-tokens">{entry.type === 'reasoning' ? '未估算' : formatTokens(entry.tokens)}</span>
         {entry.images ? <span className="context-entry-images">{entry.images} 图</span> : null}
         <span className="context-entry-chevron">{open ? '−' : '+'}</span>
       </button>
-      {open ? <pre className="context-entry-content">{loading ? '加载中…' : (full ?? entry.preview)}</pre> : null}
+      {open ? <pre className="context-entry-content">{full ?? '加载中…'}</pre> : null}
     </div>
   );
 }
@@ -505,7 +496,7 @@ function entryLabel(entry: ConfigWebContextTurn['entries'][number]): string {
   if (entry.type === 'tool_result') return '工具结果';
   if (entry.type === 'assistant') return 'LLM 回复';
   if (entry.type === 'user') return '用户';
-  if (entry.type === 'system') return '系统提示';
+  if (entry.type === 'system') return entry.referenceOnly ? '角色提示词参考' : '系统提示';
   return entry.label;
 }
 

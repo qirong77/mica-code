@@ -49,7 +49,7 @@ lease、一个维护窗口、一次落盘——`{ mode: 'quick', modelAboveToken
 - `mica-sync` 提供自有同步服务的 HTTPS 客户端，以及同账号工作区设备之间的加密帧和长轮询接口。[协议](./mica-sync/README.md)
 - `mica-commands`：通用斜杠命令注册与分发。
 - `mica-builtin-commands`：Mica Code 内置产品命令。
-- `mica-context`：上下文管理能力，当前主要是 compact。
+- `mica-context` 提供会话压缩与 `currentContextUsage(snapshot)`，供终端、桌面与配置页共用。
 - `mica-skills`：用户 skills 的扫描、解析和缓存。
 - `mica-plugin`：插件生命周期、hooks、service container、host capability context（含跨宿主共享插件数据 `ctx.data`、委派子代理的 `ctx.subagents` 与对话右侧面板 `ctx.desktop.panel` 能力面），`ctx.data` 使用统一的 CAS、跨进程锁和原子写；`ctx.subagents.tasks.restart(taskId)` 在原 owner 下创建带原任务上下文的替代任务并返回新 ID（不是断点续跑），类型可选 `maxTurnContinuations` 控制同上下文续跑，以及插件包格式（`plugin.json` 清单、目录加载器、用户插件装载、`writePluginStatus()` 写全部插件的装配结论与宿主、启停状态）；启停是运行期能力：资源按插件登记，`syncPluginState()` 在每轮开始时对齐名单，改完不必重开会话。`AgentObservationEvent` 定义 `agent:observe` 的只读运行观察协议，覆盖运行、请求、工具、用量和终态。
 - `mica-plugin/PluginMcp.ts` 提供独立插件 MCP 的 `PluginMcpContext` / `PluginMcpTool` / `PluginMcpHandler` 契约及路径命名 helpers；随包 `mcp: true` 模块由应用挂在同端口 `/plugin/<id>/mcp`，不经会话工具 registry 重复注册。模块上下文复用绑定插件的 CAS 数据与只读设置，MCP 编解码、schema 校验与启停释放由应用宿主负责。

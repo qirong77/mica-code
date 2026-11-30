@@ -756,14 +756,14 @@ export type ConfigWebContextEntry = {
   tokens: number;
   preview: string;
   images?: number;
+  referenceOnly?: boolean;
 };
 
 /**
  * 上下文占用的类别。所有协议共用 Pi Message[]：assistant content 包含 text / thinking /
  * toolCall，工具结果使用 role: 'toolResult'。
  *
- * `envelope` 是每条消息的 role / type / call_id / name 等结构字段——线上请求同样会带上，
- * 混进正文会让「持久化消息体」明显偏小、差额全被算成 system prompt。
+ * `envelope` 是运行时为每条消息的角色和分隔符预留的 token。
  */
 export type ConfigWebContextKind =
   | 'user'
@@ -771,6 +771,7 @@ export type ConfigWebContextKind =
   | 'reasoning'
   | 'tool_call'
   | 'tool_result'
+  | 'image'
   | 'envelope'
   | 'other';
 
@@ -793,6 +794,7 @@ export type ConfigWebContextToolSchema = {
 };
 
 export type ConfigWebContextToolCall = {
+  tokens: number;
   id?: string;
   name?: string;
   arguments?: string;
@@ -806,6 +808,7 @@ export type ConfigWebContextItem = {
   chars: number;
   tokens: number;
   parts: Partial<Record<ConfigWebContextKind, number>>;
+  partTokens: Partial<Record<ConfigWebContextKind, number>>;
   content?: string;
   role?: string;
   name?: string;
@@ -838,7 +841,7 @@ export type ConfigWebContextTurn = {
   toolTokens: number;
   thinkingTokens: number;
   totalTokens: number;
-  /** Real input tokens at the end of this turn, from usage history when aligned. */
+  /** Real input tokens at the end of this turn, from the retained assistant response. */
   contextTokens?: number;
   cachedInputTokens?: number;
   usageRequests: number;
@@ -858,17 +861,17 @@ export type ConfigWebContextAnalysis = {
     totalTokens: number;
   };
   turns: ConfigWebContextTurn[];
-  /** 持久化消息体（含结构字段）的粗略估算：chars/4。 */
+  /** Snapshot message sizes from the runtime estimator. */
   messageChars: number;
   messageTokens: number;
   clearedResults: number;
   categories: ConfigWebContextCategory[];
   items: ConfigWebContextItem[];
-  /** 最近一次真实请求的 input；快照在请求之后被改写时留 0（见 `staleInput`）。 */
-  lastInputTokens: number;
+  currentContextUsage: { totalTokens: number; estimated: boolean };
+  /** Absent when the prompt was reconstructed for display only. */
+  systemPromptTokens?: number;
   staleInput: ConfigWebContextStaleInput | null;
-  /** 本会话出现过的最小请求 input：固定开销（system prompt + 工具 schema）的上界。 */
-  fixedOverheadTokens: number;
+  /** Signed difference between the current total and the estimated sources. */
   overheadTokens: number;
   /** 最近一次请求携带的工具定义估算；缺失表示旧快照 / 尚未记录，不能用当前工具集补齐。 */
   toolSchemas?: ConfigWebContextToolSchema[];

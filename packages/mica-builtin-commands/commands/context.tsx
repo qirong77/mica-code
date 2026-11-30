@@ -1,15 +1,18 @@
 import { Box, Text } from '@anthropic/ink';
+import { useMemo } from 'react';
 import type { ImageContent, Message, TextContent, ToolResultMessage } from '@earendil-works/pi-ai';
 import { formatTokenCount } from '@packages/mica-common/format.js';
 import {
   calculateUsageCachedTokenRate,
   summarizeUsageHistory,
+  type AgentToolSchema,
   type ConversationContentBlock,
   type ConversationItem,
 } from '@packages/mica-agent/index.js';
 import { PiHistoryNormalizer } from '@packages/mica-agent/providers/PiHistoryNormalizer.js';
 import type { ProviderProtocol } from '@packages/mica-config/index.js';
 import { estimateContextTokens, estimateTextTokens as estimateTokens } from '@packages/mica-context/tokenEstimate.js';
+import { currentContextUsage } from '@packages/mica-context/contextUsage.js';
 import { micaSkills } from '@packages/mica-skills/index.js';
 import { micaTools } from '@packages/mica-tools/index.js';
 import type { Tool } from '@packages/mica-tools/index.js';
@@ -25,7 +28,7 @@ const TOKENS_COL_WIDTH = 7;
 const SHARE_COL_WIDTH = 6;
 const TABLE_WIDTH = SOURCE_COL_WIDTH + 1 + MAP_WIDTH + 1 + TOKENS_COL_WIDTH + 1 + SHARE_COL_WIDTH;
 
-type BucketKey = 'toolSchemas' | 'toolOutputs' | 'conversation' | 'systemPrompt' | 'skills' | 'toolCalls';
+type BucketKey = 'toolSchemas' | 'toolOutputs' | 'conversation' | 'systemPrompt' | 'skills' | 'toolCalls' | 'framing' | 'unattributed';
 
 type Bucket = {
   key: BucketKey;
@@ -72,6 +75,8 @@ type ContextOverview = {
   model: string;
   effort: string;
   usedTokens: number;
+  estimated: boolean;
+  draft: boolean;
   windowTokens: number;
   freeTokens: number;
   usageRatio: number;
@@ -95,18 +100,22 @@ export function createContextCommand(agent: CommandAgent) {
     name: 'context',
     description: '显示当前上下文占用总览，支持 `detail` 参数查看详细信息',
     action: (arg?: string) => {
-      const overview = buildContextOverview(agent);
       const isDetail = arg?.trim().toLowerCase() === 'detail';
       if (isDetail) {
-        showContextDetailPanel(overview);
+        showContextDetailPanel(agent);
         return;
       }
-      showContextPanel(overview);
+      showContextPanel(agent);
     },
   } satisfies Parameters<typeof micaUi.dropdown.setQuickCommands>[0][number];
 }
 
-function showContextPanel(overview: ContextOverview) {
+function useContextOverview(agent: CommandAgent) {
+  const revision = micaUi.useScheduleState(micaUi.panels.contextRevision);
+  return useMemo(() => buildContextOverview(agent), [agent, revision]);
+}
+
+function showContextPanel(agent: CommandAgent) {
   const initialText = micaUi.terminalInput.text.get();
   const scroll = createCommandScrollController();
 
@@ -115,6 +124,7 @@ function showContextPanel(overview: ContextOverview) {
   }
 
   function ContextPanel() {
+    const overview = useContextOverview(agent);
     return (
       <ScrollableCommandDialog
         title="context map"
@@ -157,7 +167,7 @@ function showContextPanel(overview: ContextOverview) {
   });
 }
 
-function showContextDetailPanel(overview: ContextOverview) {
+function showContextDetailPanel(agent: CommandAgent) {
   const initialText = micaUi.terminalInput.text.get();
   const scroll = createCommandScrollController();
 
@@ -166,6 +176,7 @@ function showContextDetailPanel(overview: ContextOverview) {
   }
 
   function ContextDetailPanel() {
+    const overview = useContextOverview(agent);
     return (
       <ScrollableCommandDialog
         title="context detail"
@@ -236,12 +247,13 @@ export function buildContextOverview(agent: CommandAgent): ContextOverview {
   const snapshot = agent.getSnapshot();
   const usageTotals = summarizeUsageHistory(snapshot.usageHistory);
   const latestUsage = snapshot.lastUsage;
-  const tools = micaTools.getDefinitions();
-  const promptBreakdown = estimatePromptBreakdown(agent);
-  const toolSchemaBreakdown = estimateToolSchemas(tools, protocol);
-  const conversationStats = analyzeConversation(new PiHistoryNormalizer().normalize(snapshot.messages as Message[]));
+  const messages = snapshot.messages as Message[];
+  const draft = !messages.length && !latestUsage && !snapshot.displayUsage;
+  const promptBreakdown = estimatePromptBreakdown(snapshot.systemPrompt ?? (draft ? agent.buildSystemPrompt() : ''));
+  const toolSchemaBreakdown = estimateToolSchemas(draft && !snapshot.lastToolSchemas ? micaTools.getDefinitions() : [], protocol, snapshot.lastToolSchemas?.tools);
+  const conversationStats = analyzeConversation(new PiHistoryNormalizer().normalize(messages));
 
-  const rawBuckets: Bucket[] = [
+  const buckets: Bucket[] = [
     { key: 'toolSchemas', label: 'Tool schemas', tokens: toolSchemaBreakdown.totalTokens },
     { key: 'toolOutputs', label: 'Tool outputs', tokens: conversationStats.toolOutputTokens },
     { key: 'conversation', label: 'Conversation', tokens: conversationStats.conversationTokens },
@@ -249,12 +261,14 @@ export function buildContextOverview(agent: CommandAgent): ContextOverview {
     { key: 'skills', label: 'Skills', tokens: promptBreakdown.skillTokens + conversationStats.skillOutputTokens },
     { key: 'toolCalls', label: 'Tool calls', tokens: conversationStats.toolCallTokens },
   ];
-  const rawTotal = sumTokens(rawBuckets);
-  const latestInputTokens = latestUsage?.inputTokens ?? 0;
-  const usedTokens = latestInputTokens > 0 ? latestInputTokens : rawTotal;
-  const scale = latestInputTokens > 0 && rawTotal > 0 ? latestInputTokens / rawTotal : 1;
-  const buckets = rawBuckets.map((bucket) => ({ ...bucket, tokens: Math.round(bucket.tokens * scale) }));
-  const windowTokens = provider.contextWindowSize || micaUi.panels.modelDisplay.contextWindowSize.get();
+  const body = conversationStats.conversationTokens + conversationStats.toolCallTokens + conversationStats.toolOutputTokens + conversationStats.skillOutputTokens;
+  const framing = estimateContextTokens(messages) - body;
+  if (framing > 0) buckets.push({ key: 'framing', label: 'Message framing', tokens: framing });
+  const rawTotal = sumTokens(buckets);
+  const current = currentContextUsage({ ...snapshot, protocol, messages });
+  const usedTokens = draft ? rawTotal : current.totalTokens;
+  if (rawTotal !== usedTokens) buckets.push({ key: 'unattributed', label: 'Estimate delta', tokens: usedTokens - rawTotal });
+  const windowTokens = provider.contextWindowIsFallback ? 0 : provider.contextWindowSize;
   const latestCacheRate = latestUsage ? calculateUsageCachedTokenRate(latestUsage) : null;
   const totalCacheRate = usageTotals.inputTokens > 0 ? usageTotals.cachedInputTokens / usageTotals.inputTokens : null;
 
@@ -262,19 +276,17 @@ export function buildContextOverview(agent: CommandAgent): ContextOverview {
     model,
     effort: provider.supportsEffort !== false ? effort : 'none',
     usedTokens,
+    estimated: current.estimated,
+    draft,
     windowTokens,
     freeTokens: Math.max(0, windowTokens - usedTokens),
     usageRatio: windowTokens > 0 ? usedTokens / windowTokens : 0,
     latestCacheRate,
     totalCacheRate,
     buckets,
-    largestSources: buildLargestSources(toolSchemaBreakdown, promptBreakdown, conversationStats, scale),
-    toolSchemaSources: toolSchemaBreakdown.sources.map((source) => ({
-      ...source,
-      tokens: Math.round(source.tokens * scale),
-    })),
+    largestSources: buildLargestSources(toolSchemaBreakdown, promptBreakdown, conversationStats),
+    toolSchemaSources: toolSchemaBreakdown.sources,
     largestToolOutputs: conversationStats.toolOutputEntries
-      .map((entry) => ({ ...entry, tokens: Math.round(entry.tokens * scale) }))
       .sort((a, b) => b.tokens - a.tokens)
       .slice(0, 4),
     messageCount: snapshot.messages.length,
@@ -287,17 +299,16 @@ export function buildContextOverview(agent: CommandAgent): ContextOverview {
   };
 }
 
-function estimatePromptBreakdown(agent: CommandAgent): {
+function estimatePromptBreakdown(prompt: string): {
   systemTokens: number;
   skillTokens: number;
   skillCount: number;
 } {
-  const prompt = agent.buildSystemPrompt();
   const skillsBlock = extractPromptSectionBlock(prompt, 'skills');
-  const promptWithoutSkills = skillsBlock ? prompt.replace(skillsBlock, '').trim() : prompt;
+  const skillTokens = skillsBlock ? estimateTokens(skillsBlock) : 0;
   return {
-    systemTokens: estimateTokens(promptWithoutSkills),
-    skillTokens: skillsBlock ? estimateTokens(skillsBlock) : 0,
+    systemTokens: estimateTokens(prompt) - skillTokens,
+    skillTokens,
     skillCount: micaSkills.getLoaded().length,
   };
 }
@@ -305,6 +316,7 @@ function estimatePromptBreakdown(agent: CommandAgent): {
 function estimateToolSchemas(
   tools: Tool[],
   protocol: ProviderProtocol,
+  recorded?: AgentToolSchema[],
 ): {
   totalTokens: number;
   builtinTokens: number;
@@ -319,9 +331,13 @@ function estimateToolSchemas(
   let mcpCount = 0;
   const sources: ToolSchemaSource[] = [];
 
-  for (const tool of tools) {
-    const tokens = estimateTokens(stringifyForEstimate(toProviderToolPayload(tool, protocol)));
-    if (isMcpTool(tool.name)) {
+  const definitions = recorded ?? tools.map((tool) => ({
+    name: tool.name, source: isMcpTool(tool.name) ? 'mcp' : 'other',
+    tokens: estimateTokens(stringifyForEstimate(toProviderToolPayload(tool, protocol))),
+  }));
+  for (const tool of definitions) {
+    const tokens = tool.tokens;
+    if (tool.source === 'mcp') {
       mcpTokens += tokens;
       mcpCount++;
       sources.push({ name: tool.name, tokens, kind: 'mcp' });
@@ -468,23 +484,21 @@ function buildLargestSources(
   toolSchemas: ReturnType<typeof estimateToolSchemas>,
   prompt: ReturnType<typeof estimatePromptBreakdown>,
   conversation: ConversationStats,
-  scale: number,
 ): Source[] {
   const sources: Source[] = [];
-  addSource(sources, 'MCP schemas', toolSchemas.mcpTokens, `${toolSchemas.mcpCount} tools`, scale);
-  addSource(sources, 'builtin schemas', toolSchemas.builtinTokens, `${toolSchemas.builtinCount} tools`, scale);
-  addSource(sources, 'system prompt', prompt.systemTokens, 'system + project context', scale);
-  addSource(sources, 'skills index', prompt.skillTokens, `${prompt.skillCount} skills`, scale);
+  addSource(sources, 'MCP schemas', toolSchemas.mcpTokens, `${toolSchemas.mcpCount} tools`);
+  addSource(sources, 'builtin schemas', toolSchemas.builtinTokens, `${toolSchemas.builtinCount} tools`);
+  addSource(sources, 'system prompt', prompt.systemTokens, 'system + project context');
+  addSource(sources, 'skills index', prompt.skillTokens, `${prompt.skillCount} skills`);
   addSource(
     sources,
     'Skill outputs',
     conversation.skillOutputTokens,
     `${conversation.skillOutputCount} results`,
-    scale,
   );
 
   for (const [toolName, source] of conversation.outputSources) {
-    addSource(sources, `${toolName} outputs`, source.tokens, outputSourceDetail(toolName, source, conversation), scale);
+    addSource(sources, `${toolName} outputs`, source.tokens, outputSourceDetail(toolName, source, conversation));
   }
 
   return sources
@@ -493,9 +507,9 @@ function buildLargestSources(
     .slice(0, 3);
 }
 
-function addSource(sources: Source[], label: string, rawTokens: number, detail: string, scale: number): void {
+function addSource(sources: Source[], label: string, rawTokens: number, detail: string): void {
   if (rawTokens <= 0) return;
-  sources.push({ label, tokens: Math.round(rawTokens * scale), detail });
+  sources.push({ label, tokens: rawTokens, detail });
 }
 
 function outputSourceDetail(
@@ -539,7 +553,7 @@ function summarizeToolResult(toolName: string, content: string): string {
 }
 
 function extractPromptSectionBlock(prompt: string, section: string): string {
-  const match = prompt.match(new RegExp(`<${section}>\n[\s\S]*?\n</${section}>`));
+  const match = prompt.match(new RegExp(`<${section}>\\n[\\s\\S]*?\\n</${section}>`));
   return match?.[0] ?? '';
 }
 
@@ -582,7 +596,7 @@ function sumTokens(buckets: Bucket[]): number {
 function UsageLine({ overview }: { overview: ContextOverview }) {
   return (
     <Text>
-      <Text color={micaUi.theme.colors.dim}>{'used'.padEnd(7)}</Text>
+      <Text color={micaUi.theme.colors.dim}>{(overview.draft ? 'preview' : 'used').padEnd(7)}</Text>
       <Text color={micaUi.theme.colors.textSecondary}>{formatWindowLine(overview)}</Text>
       <Text>{'   '}</Text>
       <Text color={usageColor(overview.usageRatio)}>
@@ -606,6 +620,10 @@ function TokenMapHeader() {
   );
 }
 
+function formatBucketTokens(tokens: number): string {
+  return tokens < 0 ? `−${formatTokenCount(-tokens)}` : formatTokenCount(tokens);
+}
+
 function TokenMapRow({ bucket, totalTokens }: { bucket: Bucket; totalTokens: number }) {
   const ratio = totalTokens > 0 ? bucket.tokens / totalTokens : 0;
   const isEmpty = bucket.tokens <= 0;
@@ -623,7 +641,7 @@ function TokenMapRow({ bucket, totalTokens }: { bucket: Bucket; totalTokens: num
       )}
       <Text> </Text>
       <Text color={isEmpty ? micaUi.theme.colors.dim : micaUi.theme.colors.textSecondary}>
-        {formatTokenCount(bucket.tokens).padStart(TOKENS_COL_WIDTH)}
+        {formatBucketTokens(bucket.tokens).padStart(TOKENS_COL_WIDTH)}
       </Text>
       <Text> </Text>
       <Text color={micaUi.theme.colors.dim}>{formatPercent(ratio).padStart(SHARE_COL_WIDTH)}</Text>
@@ -644,7 +662,7 @@ function DetailBucketRow({
   return (
     <Text>
       {truncateText(bucket.label, 14).padEnd(14)}{' '}
-      <Text color={micaUi.theme.colors.textSecondary}>{formatTokenCount(bucket.tokens).padStart(6)}</Text>
+      <Text color={micaUi.theme.colors.textSecondary}>{formatBucketTokens(bucket.tokens).padStart(6)}</Text>
       {'   '}
       <Text color={micaUi.theme.colors.dim}>{formatPercent(ratio).padStart(6)}</Text>
       {'   '}
@@ -674,7 +692,7 @@ function bucketDetailText(key: BucketKey, overview: ContextOverview): string {
 function formatSummaryLine(overview: ContextOverview): string {
   const latest = overview.latestCacheRate === null ? '-' : formatPercent(overview.latestCacheRate);
   const total = overview.totalCacheRate === null ? '-' : formatPercent(overview.totalCacheRate);
-  return `used ${formatWindowLine(overview)}   free ${formatTokenCount(overview.freeTokens)}   cache ${latest} latest / ${total} total`;
+  return `${overview.draft ? 'preview' : 'used'} ${formatWindowLine(overview)}   free ${overview.windowTokens ? formatTokenCount(overview.freeTokens) : '?'}   cache ${latest} latest / ${total} total`;
 }
 
 function MapBar({ ratio, width, color }: { ratio: number; width: number; color: string }) {
@@ -688,8 +706,8 @@ function MapBar({ ratio, width, color }: { ratio: number; width: number; color: 
 }
 
 function formatWindowLine(overview: ContextOverview): string {
-  if (overview.windowTokens <= 0) return formatTokenCount(overview.usedTokens);
-  return `${formatTokenCount(overview.usedTokens)} / ${formatTokenCount(overview.windowTokens)}`;
+  const used = `${overview.estimated ? '~' : ''}${formatTokenCount(overview.usedTokens)}`;
+  return overview.windowTokens > 0 ? `${used} / ${formatTokenCount(overview.windowTokens)}` : `${used} / ?`;
 }
 
 function barParts(ratio: number, width: number): { filled: string; empty: string } {
@@ -718,7 +736,7 @@ function bucketColor(key: BucketKey, ratio: number): string {
 
 function formatPercent(ratio: number): string {
   if (!Number.isFinite(ratio)) return '-';
-  return `${(Math.max(0, ratio) * 100).toFixed(1)}%`;
+  return `${(ratio * 100).toFixed(1)}%`;
 }
 
 function truncateText(text: string, maxLength: number): string {

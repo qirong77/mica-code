@@ -11,7 +11,8 @@
  * 是这个能力的常态。所以一律优先保新丢旧，并且丢了多少要明说。
  */
 import type { SubagentEntry } from './registry.js';
-import type { SubagentTurn } from './transcript.js';
+import type { SubagentTranscript, SubagentTurn } from './transcript.js';
+import type { ChildSessionFile } from './history.js';
 
 /** 单条消息在完整视图里的上限：再长就该分段读了。 */
 const PER_MESSAGE_CHARS = 4_000;
@@ -21,6 +22,15 @@ const MIN_BLOCK_CHARS = 240;
 export const DEFAULT_TRANSCRIPT_CHARS = 8_000;
 export const MAX_TRANSCRIPT_CHARS = 60_000;
 export const DEFAULT_TURN_INDEX_LIMIT = 10;
+
+/**
+ * 「读」视图的来源。
+ *
+ * 三档内容视图（`turns` / `grep` / `transcript`）只看转录，不碰进程状态，所以来源可以
+ * 收窄成「会话 id + 转录」：登记的条目与**没接管、只有会话文件**的子会话都能用同一套
+ * 渲染，不必为后者再造一份读法。差别只剩数据新鲜度（文件是上次落盘时的样子）。
+ */
+export type TranscriptSource = { id: string; transcript: SubagentTranscript };
 
 export function clip(text: string, limit: number): string {
   const value = String(text ?? '');
@@ -62,7 +72,10 @@ export function sinceLabel(timestamp: number, now = Date.now()): string {
   if (seconds < 60) return `${seconds}s 前`;
   const minutes = Math.floor(seconds / 60);
   if (minutes < 60) return `${minutes}m 前`;
-  return `${Math.floor(minutes / 60)}h 前`;
+  const hours = Math.floor(minutes / 60);
+  // 磁盘上的子会话可能是几天前派的：一直报「719h 前」既难读也掩盖了「这是上次开机前的事」。
+  if (hours < 24) return `${hours}h 前`;
+  return `${Math.floor(hours / 24)}d 前`;
 }
 
 /**
@@ -147,22 +160,27 @@ export function renderSubagent(
   return lines.join('\n');
 }
 
+/** 登记的条目 → 内容视图的来源：同一个转录，只是把入口收窄。 */
+export function viewSource(entry: SubagentEntry): TranscriptSource {
+  return { id: entry.id, transcript: entry.process.transcript };
+}
+
 /**
  * 轮次索引：每轮一行（时间、终态、耗时、问答各一句），用来定位「第几轮」。
  *
  * 这是「读对话」的入口而不是它的替代：先在这里找到目标轮次，再用 `renderTranscript`
  * 或 `grepTranscript` 取内容，避免为了找一句话把整段对话读进来。
  */
-export function renderTurnIndex(entry: SubagentEntry, options: { limit?: number } = {}): string {
-  const transcript = entry.process.transcript;
+export function renderTurnIndex(source: TranscriptSource, options: { limit?: number } = {}): string {
+  const transcript = source.transcript;
   const turns = transcript.allTurns();
-  if (!turns.length) return `子会话 ${entry.id} 还没有任何一轮对话。`;
+  if (!turns.length) return `子会话 ${source.id} 还没有任何一轮对话。`;
   const limit = clampInt(options.limit ?? DEFAULT_TURN_INDEX_LIMIT, 1, 20);
   const shown = turns.slice(-limit);
   const offset = turns.length - shown.length;
   const total = transcript.totalTurnCount;
   const lines = [
-    `会话 ${entry.id} · 共 ${total} 轮 · ${transcript.busy ? '正在跑' : '空闲'}` +
+    `会话 ${source.id} · 共 ${total} 轮 · ${transcript.busy ? '正在跑' : '空闲'}` +
       (transcript.omittedTurnCount > 0 ? `（保留最近 ${turns.length} 轮）` : '') +
       (offset > 0 ? `（只列最近 ${shown.length} 轮）` : ''),
   ];
@@ -194,17 +212,17 @@ export type TranscriptOptions = {
  * 预算按字符算而不是按轮数算：一次输出的成本对调用方来说是唯一重要的东西，
  * 而「一轮有多长」完全不可预测（一句话和一份报告都是「一轮」）。
  */
-export function renderTranscript(entry: SubagentEntry, options: TranscriptOptions = {}): string {
-  const transcript = entry.process.transcript;
+export function renderTranscript(source: TranscriptSource, options: TranscriptOptions = {}): string {
+  const transcript = source.transcript;
   const turns = transcript.allTurns();
   const total = transcript.totalTurnCount;
-  if (!turns.length) return `子会话 ${entry.id} 还没有任何一轮对话。`;
+  if (!turns.length) return `子会话 ${source.id} 还没有任何一轮对话。`;
   const lastTurns = clampInt(options.lastTurns ?? 1, 1, Math.min(20, turns.length));
   const includeUser = options.includeUser !== false;
   const budget = clampInt(options.maxChars ?? DEFAULT_TRANSCRIPT_CHARS, MIN_BLOCK_CHARS, MAX_TRANSCRIPT_CHARS);
   const selected = turns.slice(turns.length - lastTurns);
   const headerFor = (count: number): string => {
-    const header = [`会话 ${entry.id} · 共 ${total} 轮 · 显示第 ${total - count + 1}–${total} 轮`];
+    const header = [`会话 ${source.id} · 共 ${total} 轮 · 显示第 ${total - count + 1}–${total} 轮`];
     if (transcript.omittedTurnCount > 0) header.push(`（保留最近 ${turns.length} 轮；完整历史在子会话中）`);
     const omitted = selected.length - count;
     if (omitted > 0) {
@@ -268,14 +286,14 @@ function fitText(text: string, capacity: number): string {
  * 整段对话读进来自己找，而这里只回几行。
  */
 export function grepTranscript(
-  entry: SubagentEntry,
+  source: TranscriptSource,
   options: { pattern: RegExp; maxMatches?: number; scope?: 'text' | 'tools' | 'all' },
 ): string {
   // 带 g / y 的正则在 test() 上是有状态的（lastIndex），逐行匹配会漏行。
   const pattern = new RegExp(options.pattern.source, options.pattern.flags.replace(/[gy]/g, ''));
   const maxMatches = clampInt(options.maxMatches ?? 8, 1, 30);
   const scope = options.scope ?? 'text';
-  const transcript = entry.process.transcript;
+  const transcript = source.transcript;
   const turns = transcript.allTurns();
   const hits: string[] = [];
   let total = 0;
@@ -307,13 +325,13 @@ export function grepTranscript(
   if (!total) {
     if (toolHits > 0) {
       return (
-        `在 ${entry.id} 的对话里没有命中 /${pattern.source}/，但**工具输出里有 ${toolHits} 处**。\n` +
+        `在 ${source.id} 的对话里没有命中 /${pattern.source}/，但**工具输出里有 ${toolHits} 处**。\n` +
         `用 subagent_inspect({ view: "grep", scope: "tools" }) 看那几行（命令输出、测试报错通常在这里）。`
       );
     }
-    return `在 ${entry.id} 的${scope === 'text' ? '对话' : '对话与工具输出'}里没有命中 /${pattern.source}/。`;
+    return `在 ${source.id} 的${scope === 'text' ? '对话' : '对话与工具输出'}里没有命中 /${pattern.source}/。`;
   }
-  const lines = [`会话 ${entry.id} · 命中 ${total} 处：`, ...hits];
+  const lines = [`会话 ${source.id} · 命中 ${total} 处：`, ...hits];
   if (total > hits.length) {
     lines.push(`（另有 ${total - hits.length} 处未列出：收窄 pattern 或提高 max_matches）`);
   }
@@ -388,4 +406,28 @@ export function renderCollect(entries: readonly SubagentEntry[], options: { now?
     if (!latest.startedAt) lines.push('（接管来的历史：这些轮次的时间未知）');
   }
   return lines.join('\n');
+}
+
+/**
+ * 「这条会话派过谁」的磁盘版：一条一行，完整 id 放在行首。
+ *
+ * 与 {@link renderSubagent} 的区别是它不进任何进程——登记表里没有的会话只剩会话文件，
+ * 能说的就是「它存在、上次做到哪、多久没动静」。行首的完整 id 是这一段唯一的目的：
+ * 拿去 `subagent_drive({ session_id })` 就能接着干，不必再让模型猜哪一串是 id。
+ */
+export function renderChildSessions(
+  children: readonly ChildSessionFile[],
+  options: { now?: number } = {},
+): string {
+  const now = options.now ?? Date.now();
+  return children
+    .map((child) => {
+      const at = child.updatedAt ? Date.parse(child.updatedAt) : NaN;
+      const when = Number.isFinite(at) ? `最后更新 ${sinceLabel(at, now)}` : '更新时间不明';
+      // 「上次一轮没跑完」是文件里唯一还能读出来的运行状态：宿主退出时它可能连
+      // 收尾都没来得及写，这一行提醒的正是「它不一定是干完了才停的」。
+      const state = child.turnState === 'running' ? '上次没跑完' : '未接管';
+      return `${child.id} · ${state} · ${when} · ${clip(child.title, 40)}`;
+    })
+    .join('\n');
 }

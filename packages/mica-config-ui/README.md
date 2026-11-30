@@ -21,7 +21,7 @@ src/server/
   configFiles.ts         config.json 读写与校验
   paths.ts               $MICA_HOME 下的各路径
   conversation.ts        history → 可读对话项
-  contextBreakdown.ts    history → 上下文逐条明细与类别汇总（chars/4 口径，含消息结构信封）
+  contextBreakdown.ts    history → 上下文逐条明细与类别汇总（运行时文本、图片与消息结构估算）
   sessionAnalysis.ts     history → 上下文占用分解与最近请求工具定义估算
   sessionHead.ts         两端的会话列表，按修改时间排序，每份会话只读前 8KB
   capabilityDefaults.ts  能力默认值（config.capabilityDefaults）的读取与写入
@@ -94,6 +94,6 @@ Plugins 贡献页列官方与用户插件；宿主内部 `builtin.*` 能力在 T
 - **服务商的「测试连接」同样只有一份实现**（`src/server/providerTest.ts`）：它和插件试连用同一个执行器 `probeModelConnection`，四种协议都经 `PiModelClient` 发送。请求必须在宿主里发（页面直连服务商会被 CORS 拦住），入参是页面当前填的地址 / Key / 协议 / 第一个模型，改完不用先保存。
 - **插件设置在插件页内编辑**：字段来自清单的 `settings` 声明，值读写 `$MICA_HOME/plugin-settings/<id>.json`（`mica-plugin/PluginSettings.ts`），写盘走 `writePluginSettings` 动作、沿用 `useAutoSave` 的自动保存约定。声明了 `llm` 的插件由 `web/components/LlmSettingsSection.tsx` 渲染模型接口面板（「复用当前会话模型」开关、隐藏独立配置、测试连接），桌面端的会话设置复用同一个组件并通过 `overrides` 显示逐字段的「跟随默认」。插件详情展示清单 `documentationUrl` 提供的 HTTPS 文档链接，并给出今天的分片日志路径，方便排查。
 - **磁盘上的路径是可点的**：日志这类真能打开的文件用 `web/components/PathLink.tsx`，单击选「在 Finder 中打开 / 在 Mica 中打开」，⌘ / Ctrl 点击直接进编辑器——与对话区路径链接同一套手感。两个动作都是宿主的可选能力（`ConfigWebClient.revealPath` / `openPathInEditor`），宿主没有哪个就少哪个选项，都没有时退回纯文本（浏览器宿主没有窗口可开）。仓库里的相对路径（官方插件的 `location`）不做成链接：装好的应用里那个路径不存在。
-- **会话投影**。`sessionView.ts` 根据读取的快照生成详情、分页和 Context 结果。四种协议的历史统一是 pi-ai `Message[]`，`conversation.ts` 复用轻量的 `PiHistoryNormalizer`，不再读取旧 OpenAI wire history；thinking 只向 Context 投影可读摘要与签名长度，不把签名传给页面。`contextBreakdown.ts` 识别 `toolCall` / `toolResult` / `thinking`，估算时排除本地 timestamp、API 身份和 usage 字段。Context 的工具定义只消费快照记录的 `lastToolSchemas`，按「其它工具 / MCP server / 工具」下钻，MCP 子项不重复计总量；没有记录时显示「未记录」，不从当前工具注册表补齐，且 compact 后注明最近请求数据与当前快照不完全对应。请求差额仍是未拆解的独立估算，不拿 schema 估算硬拆。类型导入必须写成 `import type … from '@packages/mica-agent/core/Conversation.js'` 这种**关键字形式 + 具体文件**，不要引入整个 agent 包及其 prompt 资源。
+- **会话投影**。`sessionView.ts` 根据读取的快照生成详情、分页和 Context 结果。四种协议的历史统一是 pi-ai `Message[]`，`conversation.ts` 复用轻量的 `PiHistoryNormalizer`，不再读取旧 OpenAI wire history；thinking 只向 Context 投影可读摘要与签名长度，不把签名传给页面。`contextBreakdown.ts` 识别 `toolCall` / `toolResult` / `thinking`，估算时排除本地 timestamp、API 身份和 usage 字段。Context 的工具定义只消费快照记录的 `lastToolSchemas`，按「其它工具 / MCP server / 工具」下钻，MCP 子项不重复计总量；没有记录时显示「未记录」，不从当前工具注册表补齐，且 compact 后注明最近请求数据与当前快照不完全对应。当前占用由 `currentContextUsage(snapshot)` 提供。提示词与工具定义分别计入一次，带符号的差额表示总量与分类估算之差。类型导入必须写成 `import type … from '@packages/mica-agent/core/Conversation.js'` 这种**关键字形式 + 具体文件**，不要引入整个 agent 包及其 prompt 资源。
 - 配置页 Sessions、桌面会话详情与上下文弹窗共用 `web/components/SessionDetailView.tsx`，提供对话记录、Context 分析、耗时、系统提示词和原始 JSON 编辑。桌面统计页另提供用量页签。
 - 日常源码改动不构建、不重启。用户要求构建配置页时运行 `bun run build:config-web`，生成 `apps/config-web/src/server/generatedStaticAssets.ts` 后再验证内嵌产物。

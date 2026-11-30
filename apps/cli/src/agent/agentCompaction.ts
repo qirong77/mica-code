@@ -3,7 +3,8 @@ import type { Message } from '@earendil-works/pi-ai';
 import { micaContext } from '@packages/mica-context/index.js';
 import type { CompactResult } from '@packages/mica-context/index.js';
 import type { MicaUiConversationMessage } from '@packages/mica-ui/index.js';
-import type { AgentRuntime } from './AgentRuntime.js';
+import { activeDisplayUsage, currentContextUsage, hasContextReceipt, recordedOverheadTokens, rewrittenContextUsage } from '@packages/mica-context/contextUsage.js';
+import type { AgentRuntime, AgentRuntimeSnapshot } from './AgentRuntime.js';
 import type { SessionController } from '../session/SessionController.js';
 
 /**
@@ -141,25 +142,35 @@ export type IdleCompactOutcome =
     }
   | { status: 'skipped'; reason: 'empty' | 'changed' | 'no-gain' };
 
-/**
- * 一条请求里消息之外的开销（系统提示词 + 工具定义）。
- *
- * 确定性估算来自运行时（`estimateRequestOverheadTokens`，插件那边 `estimateTokens()`
- * 用的也是它）；上一次真实请求与当时估算的差额更贴近实际，但只有在它确实对应这份历史
- * 时才算数——条数对不上说明中间又聊过或已经压过一次，宁可用确定性估算。
- */
-export function requestOverheadTokens(
-  agent: AgentRuntime,
-  input: { beforeTokenEstimate: number; beforeCount: number; lastUsage?: unknown },
-): number {
-  const usage = input.lastUsage as { inputTokens?: number; messageCount?: number } | undefined;
-  const inputTokens = Number(usage?.inputTokens) || 0;
-  const messageCount = Number(usage?.messageCount) || 0;
-  const matchesHistory = inputTokens > 0 && (messageCount <= 0 || Math.abs(messageCount - input.beforeCount) <= 2);
-  return micaContext.resolveRequestOverhead({
-    estimated: agent.estimateRequestOverheadTokens?.() ?? 0,
-    measured: matchesHistory ? inputTokens - input.beforeTokenEstimate : 0,
+/** Only calibrate fixed overhead against the input prefix covered by the receipt. */
+function compactionBudget(snapshot: AgentRuntimeSnapshot, beforeMessageTokens: number) {
+  const usage = snapshot.lastUsage;
+  const display = activeDisplayUsage(snapshot.displayUsage, usage);
+  const matched = !display && usage && hasContextReceipt(snapshot, usage);
+  const estimated = recordedOverheadTokens(snapshot);
+  const overhead = micaContext.resolveRequestOverhead({
+    estimated,
+    measured: matched ? usage.inputTokens - micaContext.estimateContextTokens(snapshot.messages.slice(0, usage.messageCount)) : undefined,
   });
+  const beforeTokens = currentContextUsage(snapshot, beforeMessageTokens).totalTokens;
+  return { overhead, beforeTokens };
+}
+
+/** Translate message-only service estimates into the occupancy shown to users. */
+export function compactContextResult(snapshot: AgentRuntimeSnapshot, result: CompactResult): CompactResult {
+  const { overhead, beforeTokens } = compactionBudget(snapshot, result.beforeTokenEstimate);
+  const afterTokens = result.afterTokenEstimate + overhead;
+  const saved = Math.max(0, beforeTokens - afterTokens);
+  const window = snapshot.contextWindowSize;
+  return {
+    ...result,
+    beforeTokenEstimate: beforeTokens,
+    afterTokenEstimate: afterTokens,
+    savedTokenEstimate: saved,
+    savedRatio: beforeTokens > 0 ? saved / beforeTokens : 0,
+    contextWindowSize: window,
+    contextUsageRatio: window ? afterTokens / window : undefined,
+  };
 }
 
 /**
@@ -259,12 +270,7 @@ export async function compactIdleSessionHistory(input: {
   // ctx 徽标才和 provider 的 inputTokens 同一口径（压缩不改它，所以节省量不变），门槛
   // 判断也才能和插件拿到的 `lastUsage` 直接比。
   const beforeEstimate = quick ? quick.beforeTokenEstimate : micaContext.estimateContextTokens(snapshot.messages);
-  const beforeCount = quick ? quick.beforeCount : snapshot.messages.length;
-  const overhead = requestOverheadTokens(agent, {
-    beforeTokenEstimate: beforeEstimate,
-    beforeCount,
-    lastUsage: snapshot.lastUsage,
-  });
+  const { overhead, beforeTokens } = compactionBudget(snapshot, beforeEstimate);
   const afterQuickEstimate = quick ? quick.afterTokenEstimate : beforeEstimate;
   const needsModel =
     mode === 'model' ||
@@ -298,7 +304,6 @@ export async function compactIdleSessionHistory(input: {
   if (appliedModes.length === 0 || messages.length === 0) return { status: 'skipped', reason: 'empty' };
 
   const afterEstimate = model ? model.afterTokenEstimate : afterQuickEstimate;
-  const beforeTokens = Math.max(0, beforeEstimate + overhead);
   const afterTokens = Math.max(0, afterEstimate + overhead);
   const savedTokens = Math.max(0, beforeTokens - afterTokens);
   const summary = { savedTokens, beforeTokens, afterTokens, appliedModes };
@@ -312,13 +317,15 @@ export async function compactIdleSessionHistory(input: {
 
   const commit = () => {
     try {
-      agent.loadSnapshot({ ...snapshot, messages, subagentUsageHistory: agent.getSubagentUsageHistory() });
+      agent.loadSnapshot({
+        ...snapshot, messages, displayUsage: rewrittenContextUsage(afterTokens, messages.length, snapshot.lastUsage),
+        subagentUsageHistory: agent.getSubagentUsageHistory(),
+      });
       input.afterApply?.(summary);
       const conversationMessages = input.conversationMessages?.();
       const saved = sessionController.saveCurrent({
         preserveTitle: true,
         ...(conversationMessages ? { conversationMessages } : {}),
-        ...(afterEstimate > 0 ? { displayUsage: { totalTokens: afterTokens, compactedAt: new Date().toISOString() } } : {}),
       });
       if (!saved) throw new Error('压缩结果没能写入会话文件，已保留原历史');
     } catch (error) {

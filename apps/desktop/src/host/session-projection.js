@@ -1,0 +1,107 @@
+import { contextUsageMeta } from '../../../../packages/mica-context/contextUsage.js'
+import { applyTurnDurations } from './chat-turn-durations.js'
+
+export function projectSession(raw) {
+  const normalizedTurnState = (value) =>
+    value === 'running' || value === 'completed' || value === 'aborted' || value === 'error'
+      ? value
+      : 'completed'
+  const snapshot = raw?.snapshot
+  const messages = snapshot?.conversationMessages
+  const text = (content) => typeof content === 'string' ? content : Array.isArray(content)
+    ? content.map((block) => block?.type === 'text' ? block.text : block?.type === 'image' ? '[图片]' : '').join('')
+    : ''
+  // 行上的时刻只认会话文件记下的那份（Unix ms）。旧记录、provider 没计时的回复、
+  // 合成行都没有这个字段，界面就不显示时间——绝不拿文件 mtime 或当前时钟补一个。
+  const recordedMs = (value) =>
+    typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.round(value) : undefined
+  let history = []
+  try { history = Array.isArray(messages) ? messages.map((message) => {
+    const sentAt = message.role === 'user' ? recordedMs(message.sentAt) : undefined
+    const finishedAt = message.role === 'assistant' ? recordedMs(message.finishedAt) : undefined
+    return {
+      role: message.role, text: text(message.displayContent ?? message.content),
+      ...(message.role === 'notice' && message.displayContent != null && text(message.displayContent) !== text(message.content)
+        ? { fullText: text(message.content) } : {}),
+      variant: message.variant ?? null, command: message.command ?? null,
+      status: message.status ?? null, usage: message.usage ?? null,
+      stop_reason: message.stop_reason ?? null,
+      ...(sentAt !== undefined ? { sentAt } : {}),
+      ...(finishedAt !== undefined ? { finishedAt } : {})
+    }
+  }) : [] } catch {
+    // 历史里混进读不动的形状时不要连整条会话一起读坏：留空历史，元信息照常取。
+  }
+  // 每轮耗时来自已落盘的 `turnTimings`，只挂在本轮最后一条有完成时刻的正文行上。
+  history = applyTurnDurations(history, snapshot?.turnTimings)
+  for (const [thinking, active] of [
+    [snapshot?.interruptedThinking, false],
+    [snapshot?.activeThinking, true]
+  ]) {
+    if (
+      thinking && thinking.protocol === snapshot?.protocol &&
+      thinking.providerId === snapshot?.providerId && thinking.model === snapshot?.model &&
+      typeof thinking.text === 'string' && thinking.text
+    ) {
+      history.push({
+        role: 'assistant', kind: 'reasoning', text: thinking.text,
+        providerId: thinking.providerId, protocol: thinking.protocol,
+        model: thinking.model, apiBase: thinking.apiBase,
+        ...(active ? { activeCheckpoint: true } : {})
+      })
+    }
+  }
+  let meta = null
+  try { if (snapshot && typeof snapshot === 'object') {
+    // Provider history contains tool calls omitted from conversationMessages.
+    // pi-ai gives tool output its own toolResult role. Every user message starts
+    // a new plan scope, including requests with images or other attachments.
+    const calls = new Map()
+    let todoInput = null
+    const failed = (result, output) => {
+      if (result?.is_error === true || result?.isError === true) return true
+      const value = Array.isArray(output)
+        ? output.map((block) => block?.text || '').join('\n')
+        : output
+      if (typeof value !== 'string' || !value.trim()) return false
+      if (/^(?:工具执行失败[:：]|未知工具[:：]|工具\s+todo_write\s+(?:输入校验失败|不在当前 agent 的允许工具范围内))/i.test(value.trim())) return true
+      try {
+        const parsed = JSON.parse(value)
+        return parsed?.ok === false || parsed?.success === false || parsed?.is_error === true ||
+          ['error', 'failed', 'interrupted', 'aborted'].includes(parsed?.status)
+      } catch { return false }
+    }
+    for (const message of Array.isArray(snapshot.messages) ? snapshot.messages : []) {
+      const blocks = Array.isArray(message?.content) ? message.content : []
+      if (message?.role === 'user') {
+        calls.clear()
+        todoInput = null
+      }
+      const remember = (id, name, input) => {
+        if (!id || name !== 'todo_write') return
+        try {
+          const value = typeof input === 'string' ? JSON.parse(input) : input
+          if (value && Array.isArray(value.todos)) calls.set(id, value)
+        } catch {
+          // 参数不是合法 JSON 就当这次 todo_write 没发生。
+        }
+      }
+      for (const block of blocks) {
+        if (block?.type === 'toolCall') remember(block.id, block.name, block.arguments)
+      }
+      const finish = (id, result, output) => { if (calls.has(id) && !failed(result, output)) todoInput = calls.get(id) }
+      if (message?.role === 'toolResult') finish(message.toolCallId, message, message.content)
+    }
+    meta = {
+      providerId: snapshot.providerId || null, model: snapshot.model || null,
+      effort: snapshot.effort || null, role: snapshot.role || 'default',
+      cwd: typeof raw.cwd === 'string' && raw.cwd.trim() ? raw.cwd.trim() : null,
+      ...contextUsageMeta(snapshot), revision: raw.revision ?? 0,
+      turnState: normalizedTurnState(raw.turnState), updatedAt: raw.updatedAt || null, todoInput
+    }
+  }
+  } catch {
+    // 快照读不出来就只交历史，元信息留空让页面按默认值渲染。
+  }
+  return { history, meta }
+}

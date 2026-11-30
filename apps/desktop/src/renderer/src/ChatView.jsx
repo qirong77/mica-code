@@ -28,6 +28,7 @@ import {
   IconArrowUp,
   IconCheck,
   IconChevronDown,
+  IconChevronLeft,
   IconChevronRight,
   IconSearch,
   IconCopy,
@@ -71,6 +72,7 @@ import { ArcoAction, Button, Checkbox, Input, MenuItem, MenuList, PluginIcon, Qr
 import { ChatLink, ChatPathContext, PathText, PathToken } from './PathToken'
 import { ChatFind } from './ChatFind'
 import { ChatPromptTimeline } from './ChatPromptTimeline'
+import { mergeRequestContext, mergeSavedContext, ownsContextUpdate } from './chat-context-meta.js'
 import { ChatContextUsage } from './ChatContextUsage'
 import { readRestoreTranscript, takeCachedTranscript, writeCachedTranscript } from './chat-cache'
 import { createReadQueue } from './read-queue'
@@ -131,7 +133,7 @@ import { DigestNotice, DigestNoticeContent } from './DigestNotice'
 import { restoreChatNotices, upsertChatNotice } from './chat-notices'
 import { canCollapseMessage, measureChatCollapse } from './chat-collapse'
 import { useChatTooltip } from './chat-hover-tooltip'
-import { displayedModelId, modelOptionRows, modelTriggerLabel } from './chat-model-identity'
+import { displayedModelId, modelProviderGroups, modelTriggerLabel } from './chat-model-identity'
 import {
   parseSessionMenuAction,
   retainPendingMenuNotices,
@@ -2961,18 +2963,22 @@ function ChatContextMenu({ menu, onAction, onClose, commitRunning = false, plugi
  * - `role`：带搜索的单行列表（角色可能有几十个，按名字找最快）。
  */
 function SelectPalette(props) {
-  return props.kind === 'model' ? <ModelPickerPalette {...props} /> : <OptionPalette {...props} />
+  const [provider, setProvider] = useState(null)
+  return props.kind === 'model'
+    ? <ModelPickerPalette {...props} provider={provider} onProviderChange={setProvider} />
+    : <OptionPalette {...props} />
 }
 
-function PickerOption({ id, option, selected, highlighted, onHighlight, onSelect }) {
+function PickerOption({ id, option, selected, highlighted, onHighlight, onSelect, opensLevel }) {
   return (
     <button id={id} type="button" role="option" tabIndex={-1} aria-selected={selected}
-      className={`mica-picker-row chat-picker-option${highlighted ? ' is-highlighted' : ''}`}
-      title={option.value} onMouseMove={() => onHighlight(option.value)}
+      className={`mica-picker-row chat-picker-option${opensLevel ? ' chat-provider-option' : ''}${highlighted ? ' is-highlighted' : ''}`}
+      title={option.value || option.label} onMouseMove={() => onHighlight(option.value)}
       onMouseDown={(event) => event.preventDefault()} onClick={() => onSelect(option)}>
       <span className="mica-picker-label">{option.label || option.value}</span>
       <span className="mica-picker-meta" title={option.detail || undefined}>{option.detail}</span>
-      {selected && <IconCheck size={14} aria-hidden="true" />}
+      {selected && <IconCheck className="chat-picker-check" size={14} aria-hidden="true" />}
+      {opensLevel && <IconChevronRight className="chat-provider-chevron" size={14} aria-hidden="true" />}
     </button>
   )
 }
@@ -3035,17 +3041,12 @@ function OptionPalette({ kind, title, options, onSelect, selectedValue, loading,
 }
 
 /**
- * 「模型 + 推理强度」同一个入口：模型名、服务商与当前勾选标记在同一行，
- * 底部一行是这个模型自己声明的档位。
- *
- * - 模型列表带着搜索框就是「先让人找，再让人选」，模型通常只有几条：一次打开全列出来更快，
- *   所以这里没有搜索、也没有「更多模型」这类二级入口。
- * - 档位行画在 body 外面（`Popover` 的 `footer`），列表滚到底也不会把档位带走。
- * - 选模型即生效但不关浮层：换完模型紧接着就能在同一处挑档位，挑完才收起。
+ * 模型选择器是两级菜单：先选服务商，再从该服务商的模型列表里选择模型。
+ * 选定模型后，底部一行是这个模型自己声明的推理档位。
  */
 export function ModelPickerPalette({
   title,
-  options,
+  options: providers,
   onSelect,
   selectedValue,
   loading,
@@ -3053,17 +3054,39 @@ export function ModelPickerPalette({
   onClose,
   efforts,
   effortValue,
-  onSelectEffort
+  onSelectEffort,
+  provider = null,
+  onProviderChange
 }) {
   const [highlight, setHighlight] = useState(null)
   const list = useRef(null)
   const listId = useId()
-  const index = Math.max(0, options.findIndex((option) => option.value === (highlight ?? selectedValue)))
-  useLayoutEffect(() => { list.current?.focus({ preventScroll: true }) }, [])
+  const group = providers.find((item) => item.value === provider)
+  const currentProvider = providers.find((item) => item.models.some((model) => model.value === selectedValue))
+  const items = group ? group.models : providers
+  const selected = group ? selectedValue : currentProvider?.value
+  const index = Math.max(0, items.findIndex((item) => item.value === (highlight ?? selected)))
+  const label = group ? `${group.label}的模型` : '选择服务商'
+
+  useLayoutEffect(() => { list.current?.focus({ preventScroll: true }) }, [group])
   useLayoutEffect(() => {
     list.current?.children[index]?.scrollIntoView({ block: 'nearest', container: 'nearest' })
-  }, [index, options])
-  const levels = Array.isArray(efforts) ? efforts : null
+  }, [index, items])
+
+  const goBack = () => {
+    setHighlight(group.value)
+    onProviderChange(null)
+  }
+  const choose = (item) => {
+    if (group) {
+      onSelect(item)
+    } else {
+      setHighlight(null)
+      onProviderChange(item.value)
+    }
+  }
+  // 浏览别的服务商时不显示当前模型的档位，避免误以为可以修改尚未选中的模型。
+  const levels = group && group === currentProvider && Array.isArray(efforts) ? efforts : null
   const footer = levels ? (
     <div className="chat-effort-strip" role="radiogroup" aria-label="推理强度">
       <span className="chat-effort-strip-label">推理强度</span>
@@ -3097,32 +3120,48 @@ export function ModelPickerPalette({
     </div>
   ) : null
   return (
-    <Popover name="picker" title={title}
-      closable={false} onClose={onClose} footer={footer}
+    <Popover name="picker" title={title} closable={false} footer={footer}
+      onClose={(event) => group && event?.key === 'Escape' ? goBack() : onClose(event)}
+      headerExtra={
+        <div className="chat-model-heading">
+          {group && (
+            <ArcoAction iconOnly type="button" className="chat-model-back" aria-label="返回服务商列表"
+              title="返回服务商列表" onClick={goBack}>
+              <IconChevronLeft size={14} aria-hidden="true" />
+            </ArcoAction>
+          )}
+          <span className="mica-picker-label" title={group?.label}>{group?.label ?? label}</span>
+        </div>
+      }
       className="mica-picker-surface chat-select-palette chat-model-palette">
-      <div id={listId} ref={list} role="listbox" tabIndex={0} aria-label={title}
-        aria-activedescendant={options.length ? `${listId}-${index}` : undefined}
+      <div id={listId} ref={list} role="listbox" tabIndex={0} aria-label={label}
+        aria-activedescendant={items.length ? `${listId}-${index}` : undefined}
         onKeyDown={(event) => {
           if (event.nativeEvent.isComposing || event.keyCode === 229) return
-          if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+          const { key } = event
+          if (key === 'ArrowLeft' && group) {
             event.preventDefault()
-            const delta = event.key === 'ArrowDown' ? 1 : -1
-            if (options.length) setHighlight(options[(index + delta + options.length) % options.length].value)
-          } else if (event.key === 'Home' || event.key === 'End') {
+            goBack()
+          } else if (key === 'ArrowDown' || key === 'ArrowUp') {
             event.preventDefault()
-            if (options.length) setHighlight(options[event.key === 'Home' ? 0 : options.length - 1].value)
-          } else if (event.key === 'Enter' || event.key === ' ') {
+            const delta = key === 'ArrowDown' ? 1 : -1
+            if (items.length) setHighlight(items[(index + delta + items.length) % items.length].value)
+          } else if (key === 'Home' || key === 'End') {
             event.preventDefault()
-            if (options[index]) onSelect(options[index])
+            if (items.length) setHighlight(items[key === 'Home' ? 0 : items.length - 1].value)
+          } else if (key === 'Enter' || key === ' ' || (key === 'ArrowRight' && !group)) {
+            event.preventDefault()
+            if (items[index]) choose(items[index])
           }
         }}>
-        {options.map((option, position) => (
-          <PickerOption id={`${listId}-${position}`} key={option.value} option={option}
-            selected={option.value === selectedValue} highlighted={position === index}
-            onHighlight={setHighlight} onSelect={onSelect} />
+        {items.map((item, position) => (
+          <PickerOption id={`${listId}-${position}`} key={item.value} opensLevel={!group}
+            option={group ? item : { ...item, detail: `${item.models.length} 个模型` }}
+            selected={item.value === selected} highlighted={position === index}
+            onHighlight={setHighlight} onSelect={() => choose(item)} />
         ))}
       </div>
-      {loading || error || !options.length ? (
+      {loading || error || !items.length ? (
         <div className={`chat-select-empty${error ? ' chat-select-error' : ''}`} role="status">
           {loading ? '正在加载…' : error || '没有可用选项'}
         </div>
@@ -4969,102 +5008,28 @@ export function ChatView({
   )
 
   const refreshMeta = useCallback(
-    (sessionId = sessionIdRef.current, options = {}) => {
+    (sessionId = sessionIdRef.current) => {
       if (!sessionId) return
       const targetNodeId = nodeIdRef.current
-      window.mica.chat
-        .meta(sessionId)
-        .then((value) => {
-          if (value && nodeIdRef.current === targetNodeId && sessionIdRef.current === sessionId) {
-            setMeta((previous) => {
-              const hasFreshUsage = Boolean(value.lastUsage)
-              // 快速压缩会保留会话快照里的 lastUsage（供 Stats 对账），磁盘上的
-              // 值仍是压缩前的上下文占用。keepLiveUsage 让压缩结果继续显示在
-              // 输入框右下角，直到下一次真实 turn 的用量事件刷新它。
-              const keepLiveUsage = options.keepLiveUsage === true
-              return {
-                ...value,
-                contextWindowSize: keepLiveUsage
-                  ? previous?.contextWindowSize || value.contextWindowSize || null
-                  : value.contextWindowSize || previous?.contextWindowSize || null,
-                lastUsage: keepLiveUsage
-                  ? previous?.lastUsage || value.lastUsage || null
-                  : value.lastUsage || previous?.lastUsage || null,
-                cachedRate: hasFreshUsage ? value.cachedRate || 0 : previous?.cachedRate || 0
-              }
-            })
-          }
-        })
-        .catch(() => {})
+      window.mica.chat.meta(sessionId).then((value) => {
+        if (value && nodeIdRef.current === targetNodeId && sessionIdRef.current === sessionId) {
+          setMeta((previous) => mergeSavedContext(previous, value))
+        }
+      }).catch(() => {})
     },
     [nodeIdRef]
   )
 
   const refreshMetaSoon = useCallback(
-    (sessionId = sessionIdRef.current, options) => {
+    (sessionId = sessionIdRef.current) => {
       if (!sessionId) return
-      refreshMeta(sessionId, options)
+      refreshMeta(sessionId)
       for (const delay of [250, 1000, 2500]) {
-        window.setTimeout(() => refreshMeta(sessionId, options), delay)
+        window.setTimeout(() => refreshMeta(sessionId), delay)
       }
     },
     [refreshMeta]
   )
-
-  const applyLiveUsageMeta = useCallback((tokens) => {
-    const usage = metaUsageFromStepTokens(tokens)
-    if (!usage) return
-    setMeta((previous) => {
-      const cachedRate =
-        usage.inputTokens > 0
-          ? usage.cachedInputTokens / usage.inputTokens
-          : previous?.cachedRate || 0
-      return {
-        ...(previous || {}),
-        lastUsage: usage,
-        cachedRate,
-        turnState: 'completed',
-        updatedAt: new Date().toISOString()
-      }
-    })
-  }, [])
-
-  // host 每个工具迭代都会推一次实时用量：长 turn 期间用它刷新输入框状态栏的
-  // tokens/cached/ctx，而不是等 step_finish。刻意不动 turnState/updatedAt——
-  // 它们参与 isPersistedRunComplete 的「本轮是否已落盘」判定，运行中改写会让
-  // 恢复流程误判本轮已结束。
-  const applyStreamingUsageMeta = useCallback((tokens) => {
-    const usage = metaUsageFromStepTokens(tokens)
-    if (!usage) return
-    setMeta((previous) => {
-      const cachedRate =
-        usage.inputTokens > 0
-          ? usage.cachedInputTokens / usage.inputTokens
-          : previous?.cachedRate || 0
-      return { ...(previous || {}), lastUsage: usage, cachedRate }
-    })
-  }, [])
-
-  const applyCompactMeta = useCallback((result) => {
-    const totalTokens = Number(result?.afterTokenEstimate) || 0
-    if (totalTokens <= 0 && !result?.contextWindowSize) return
-    setMeta((previous) => ({
-      ...(previous || {}),
-      contextWindowSize: Number(result?.contextWindowSize) || previous?.contextWindowSize || null,
-      lastUsage:
-        totalTokens > 0
-          ? {
-              totalTokens,
-              inputTokens: totalTokens,
-              outputTokens: 0,
-              cachedInputTokens: 0
-            }
-          : previous?.lastUsage || null,
-      cachedRate: previous?.cachedRate || 0,
-      turnState: 'completed',
-      updatedAt: new Date().toISOString()
-    }))
-  }, [])
 
   const applyEvent = useCallback(
     (event) => {
@@ -5217,7 +5182,7 @@ export function ChatView({
           break
         case 'usage':
           // 实时用量（每次模型请求后到达）：只刷新状态栏数字，不改变 turn 状态。
-          if (event.tokens) applyStreamingUsageMeta(event.tokens)
+          if (event.tokens) setMeta((previous) => mergeRequestContext(previous, metaUsageFromStepTokens(event.tokens), event))
           break
         case 'step_finish': {
           finishStream(timestamp, eventTime != null)
@@ -5240,7 +5205,6 @@ export function ChatView({
           }
           const usage = event.part?.tokens
           if (usage) {
-            applyLiveUsageMeta(usage)
             const turnId = turnRef.current
             updateMessages((previous) => {
               const index = previous.findLastIndex(
@@ -5322,7 +5286,7 @@ export function ChatView({
             return pending.length > 0 ? [...rows, ...pending] : rows
           })
           // 历史被改写通常也改了上下文占用（压缩写 displayUsage），徽标要跟着走。
-          if (event.meta) setMeta(event.meta)
+          if (event.meta) setMeta((previous) => mergeSavedContext(previous, event.meta))
           setHistoryLoaded(true)
           break
         }
@@ -5336,8 +5300,6 @@ export function ChatView({
       setHistoryLoaded,
       nodeIdRef,
       onSessionBoundRef,
-      applyLiveUsageMeta,
-      applyStreamingUsageMeta,
       refreshMetaSoon,
       updateHistoryPage,
       updateMessages,
@@ -5398,7 +5360,12 @@ export function ChatView({
     // 所以「本会话的 run」在所有页面里都是同一个 node id，认领它就是认领本节点。
     const currentRunKey = () => nodeIdRef.current
     const offEvent = window.mica.chat.onEvent(({ id, sequence, event }) => {
-      if (id !== currentRunKey()) return
+      if (id !== currentRunKey() && !ownsContextUpdate(event, sessionIdRef.current)) return
+      if (event?.type === 'session_context_updated') {
+        if (sessionIdRef.current && event.sessionID !== sessionIdRef.current) return
+        setMeta((previous) => mergeSavedContext(previous, event.meta))
+        return
+      }
       // 被删除的 notice 可能不在当前窗口内；从磁盘重新取得槽位，不能用旧序号猜。
       // 队列在首次 await 之前即打开 restoring，随后到达的事件由现有缓冲接管。
       if (noticeNeedsHistoryResync(historyPageRef.current, event)) {
@@ -5633,7 +5600,7 @@ export function ChatView({
         : visualTranscript
       updateMessages(restoreReplayedTranscript(transcript, finalMessages,
         pendingEventsRef.current.map((record) => record.event || record)))
-      if (finalMeta) setMeta(finalMeta)
+      if (finalMeta) setMeta((previous) => mergeSavedContext(previous, finalMeta))
       if (finalMeta) {
         const interrupted = restoredTodoInterrupted(finalMeta, { running: false, remoteRunning: false })
         todoInterruptedRef.current.set(nodeId, interrupted)
@@ -5675,7 +5642,7 @@ export function ChatView({
       )
       cachedTranscript = thinkingForSelectedModel(cachedTranscript, selectedModel, sessionMeta?.model, sessionMeta?.providerId)
       updateMessages(restored)
-      setMeta(sessionMeta)
+      setMeta((previous) => mergeSavedContext(previous, sessionMeta))
       setHistoryLoaded(true)
 
       if (resync) {
@@ -5933,7 +5900,7 @@ export function ChatView({
         )
       )
       if (finalMeta) {
-        setMeta(finalMeta)
+        setMeta((previous) => mergeSavedContext(previous, finalMeta))
         const interrupted = restoredTodoInterrupted(finalMeta, state)
         todoInterruptedRef.current.set(nodeId, interrupted)
         setTodoInterrupted(interrupted)
@@ -6241,7 +6208,7 @@ export function ChatView({
               return { ...current, loading: false, error: result?.error || '加载失败' }
             const options =
               kind === 'model'
-                ? modelOptionRows(result.models)
+                ? modelProviderGroups(result.models)
                 : [
                     { value: 'default', detail: '内置默认系统提示' },
                     ...(result.roles || []).map((role) => {
@@ -6426,17 +6393,18 @@ export function ChatView({
 
       if (parsed.name === 'context') {
         const usage = usageValues(meta?.lastUsage)
+        const used = meta?.contextUsage?.totalTokens
         const percent =
-          usage?.total != null && meta?.contextWindowSize
-            ? `${Math.round((usage.total / meta.contextWindowSize) * 100)}%`
+          used != null && meta?.contextWindowSize
+            ? `${Math.round((used / meta.contextWindowSize) * 100)}%`
             : '—'
         appendCommandResult(
           parsed.raw,
           'Context usage',
           [
-            `tokens   ${usage?.total != null ? tokenCount(usage.total) : '—'}`,
-            `input    ${usage?.input != null ? tokenCount(usage.input) : '—'}`,
-            `output   ${usage?.output != null ? tokenCount(usage.output) : '—'}`,
+            `context  ${used != null ? `${meta?.contextUsage?.estimated ? '~' : ''}${tokenCount(used)}` : '—'}`,
+            `last in  ${usage?.input != null ? tokenCount(usage.input) : '—'}`,
+            `last out ${usage?.output != null ? tokenCount(usage.output) : '—'}`,
             `cached   ${usage?.cached != null ? tokenCount(usage.cached) : '—'}`,
             `window   ${meta?.contextWindowSize ? tokenCount(meta.contextWindowSize) : '—'}`,
             `used     ${percent}`
@@ -6588,8 +6556,8 @@ export function ChatView({
                 : [`- Recent kept: ${Number(result.keptCount) || 0} messages`]),
               `- Context after compact: ${contextAfter}`
             ].join('\n')
-            applyCompactMeta(result)
-            refreshMetaSoon(targetSessionId, { keepLiveUsage: true })
+            if (result.meta) setMeta((previous) => mergeSavedContext(previous, result.meta))
+            else refreshMeta(targetSessionId)
             const page = await window.mica.chat.historyPage(targetSessionId).catch(() => null)
             if (isCurrentNode() && sessionIdRef.current === targetSessionId) {
               updateHistoryPage(page)
@@ -6689,7 +6657,6 @@ export function ChatView({
     },
     [
       applyOverride,
-      applyCompactMeta,
       appendCommandResult,
       appendNotice,
       cwdRef,
@@ -6703,7 +6670,7 @@ export function ChatView({
       onSessionRenamedRef,
       openPicker,
       phase,
-      refreshMetaSoon,
+      refreshMeta,
       rememberInput,
       running,
       todoHidden,
@@ -7409,7 +7376,7 @@ export function ChatView({
     setPluginPanelSection('')
   }, [])
   const contextUsage = usageValues(meta?.lastUsage)
-  const contextTokens = contextUsage?.total ?? (contextUsage?.input != null ? Number(contextUsage.input) + Number(contextUsage.output || 0) : null)
+  const contextTokens = meta?.contextUsage?.totalTokens ?? null
   const windowSize = meta?.contextWindowSize ?? 0
   const inputTokens = contextUsage?.input ?? 0
   const hasContext = contextTokens > 0
@@ -8390,6 +8357,8 @@ export function ChatView({
                 <ChatContextUsage
                   key={nodeId}
                   sessionId={node?.sessionId || sessionIdRef.current}
+                  estimated={meta?.contextUsage?.estimated}
+                  revision={meta?.revision}
                   usedTokens={contextTokens}
                   windowSize={windowSize}
                   cachedPct={cachedPct}

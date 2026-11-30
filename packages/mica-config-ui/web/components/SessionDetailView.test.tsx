@@ -1,0 +1,49 @@
+import { renderToStaticMarkup } from 'react-dom/server';
+import { afterEach, expect, it, vi } from 'vitest';
+import { SESSION_CONTEXT_UPDATED_EVENT } from '../contextView.js';
+import { SessionDetailView } from './SessionDetailView.js';
+
+const setup = vi.hoisted(() => ({ effects: [] as Array<() => (() => void) | void>, read: vi.fn() }));
+vi.mock('react', async (original) => ({
+  ...(await original<typeof import('react')>()),
+  useEffect: (effect: () => (() => void) | void) => setup.effects.push(effect),
+}));
+vi.mock('../api.js', async (original) => ({
+  ...(await original<typeof import('../api.js')>()),
+  readSessionDetails: setup.read,
+}));
+
+afterEach(() => {
+  setup.effects.length = 0;
+  setup.read.mockReset();
+  vi.unstubAllGlobals();
+});
+
+it('rereads this session after a checkpoint arriving during an in-flight read', async () => {
+  const target = Object.assign(new EventTarget(), { setInterval: vi.fn(), clearInterval: vi.fn() });
+  vi.stubGlobal('window', target);
+  const dispatch = (sessionId: string) =>
+    target.dispatchEvent(new CustomEvent(SESSION_CONTEXT_UPDATED_EVENT, { detail: { sessionId } }));
+  const first = Promise.withResolvers<{ updatedAt: string }>();
+  setup.read.mockReturnValueOnce(first.promise).mockResolvedValue({ updatedAt: 'after' });
+  renderToStaticMarkup(<SessionDetailView sessionId="s1" defaultTab="context" />);
+  const cleanups = setup.effects.map((effect) => effect());
+  try {
+    expect(setup.read).toHaveBeenCalledExactlyOnceWith('s1');
+    dispatch('s2');
+    dispatch('s1');
+    dispatch('s1');
+    expect(setup.read).toHaveBeenCalledTimes(1);
+    first.resolve({ updatedAt: 'before' });
+    await first.promise;
+    expect(setup.read).toHaveBeenCalledTimes(2);
+    expect(setup.read).toHaveBeenLastCalledWith('s1');
+    await Promise.resolve();
+    dispatch('s2');
+    expect(setup.read).toHaveBeenCalledTimes(2);
+  } finally {
+    for (const cleanup of cleanups) cleanup?.();
+  }
+  dispatch('s1');
+  expect(setup.read).toHaveBeenCalledTimes(2);
+});
