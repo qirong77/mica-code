@@ -9,7 +9,7 @@
 
 `browser-cookie-sync` 通过随包 Chrome 扩展与本机口令服务自动双向同步 cookie，不读取 Chrome 数据库；安装说明与安全边界见 [Browser Cookie Sync](browser-cookie-sync/README.md)。
 
-**Cloud Sync & Workspaces**（`cloud-sync`）用同一组 `serverUrl` 和 `password` 提供文件同步和远程工作区。文件同步（`syncEnabled`）默认开启，按内容变更加密同步会话、图片和配置。冲突时采用 `updatedAt` 更新的版本，时间相同取服务端版本。会话保留创建机器的 `originMachineId`。
+**mica-cloud**（`cloud-sync`）用同一组 `serverUrl` 和 `password` 提供文件同步和远程工作区。文件同步（`syncEnabled`）默认开启，按内容变更加密同步会话、图片和配置。冲突时采用 `updatedAt` 更新的版本，时间相同取服务端版本。会话保留创建机器的 `originMachineId`。
 
 在执行电脑选好共享目录，两端连接后，从聊天输入框的「设备」打开对端的项目。模型、工具、Git 和会话压缩在执行电脑运行，控制端可回答 Ask 和恢复会话。「连接工作区」和「断开工作区」只影响工作区，停用插件会释放两项功能。[设置与升级步骤](https://github.com/qirong77/mica-code/blob/main/plugins/cloud-sync/README.md)
 

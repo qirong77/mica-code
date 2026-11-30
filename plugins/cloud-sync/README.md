@@ -1,6 +1,6 @@
-# Cloud Sync & Workspaces
+# mica-cloud
 
-在每台电脑的 **设置 → 插件 → Cloud Sync & Workspaces** 中填写同一个 **服务器地址**（`serverUrl`）和 **服务器密码**（`password`）。文件同步和远程工作区共用这组凭据，账号与加密密钥由密码派生。已有日本实例密码的用户可填 `https://qirong77.com/mica-sync-api`。自建实例请填写自己的 `combined` 服务 HTTPS API 地址。[自建服务部署指南](https://github.com/qirong77/mica-code/blob/main/apps/sync/README.md)
+在每台电脑的 **设置 → 插件 → mica-cloud** 中填写同一个 **服务器地址**（`serverUrl`）和 **服务器密码**（`password`）。文件同步和远程工作区共用这组凭据，账号与加密密钥由密码派生。已有日本实例密码的用户可填 `https://qirong77.com/mica-sync-api`。自建实例请填写自己的 `combined` 服务 HTTPS API 地址。[自建服务部署指南](https://github.com/qirong77/mica-code/blob/main/apps/sync/README.md)
 
 插件会先访问 API 地址下的 `/health`，确认 `auth` 为 `password` 且 `service` 为 `combined`，再用派生的令牌核对账号。自建或升级服务时请使用 `combined` 模式。
 

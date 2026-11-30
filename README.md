@@ -145,7 +145,7 @@ MICA_CLI_PATH="$HOME/.local/bin/mica-dev/mica" \
 
 ### 自动化与客户端集成
 
-在每台电脑的 **设置 → 插件 → Cloud Sync & Workspaces** 填写相同的服务器地址和密码。已有日本实例密码的用户可填 `https://qirong77.com/mica-sync-api`，自建实例使用自己的 `combined` 服务地址。文件同步（`syncEnabled`）默认开启，填好凭据后自动同步会话、图片和配置。[自建服务部署指南](https://github.com/qirong77/mica-code/blob/main/apps/sync/README.md)
+在每台电脑的 **设置 → 插件 → mica-cloud** 填写相同的服务器地址和密码。已有日本实例密码的用户可填 `https://qirong77.com/mica-sync-api`，自建实例使用自己的 `combined` 服务地址。文件同步（`syncEnabled`）默认开启，填好凭据后自动同步会话、图片和配置。[自建服务部署指南](https://github.com/qirong77/mica-code/blob/main/apps/sync/README.md)
 
 要远程操作项目，在执行电脑选择共享目录，再在两台电脑的插件设置里点击「连接工作区」。从聊天输入框旁的「设备」打开项目，模型、工具和 Git 在项目所在电脑运行，提问可在当前窗口回答。「断开工作区」只退出工作区，关闭插件总开关会同时停止文件同步和工作区连接。[工作区设置与升级步骤](https://github.com/qirong77/mica-code/blob/main/plugins/cloud-sync/README.md)
 

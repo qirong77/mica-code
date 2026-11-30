@@ -652,7 +652,7 @@ function RemoteWorkspace({ api, route, onRoute, surface = 'page' }) {
           <h2>可用的电脑</h2>
           {deviceRows.length === 0 && !catalogError ? (
             <p className="cloud-sync-remote-empty">
-              在另一台电脑的 Cloud Sync &amp; Workspaces 设置中连接同一服务器，并选择要共享的项目目录。
+              在另一台电脑的 mica-cloud 设置中连接同一服务器，并选择要共享的项目目录。
             </p>
           ) : null}
           {deviceRows.map((device) => (
@@ -1032,7 +1032,7 @@ function DeviceSection({
 
       {device.workspaces.length === 0 ? (
           <p className="cloud-sync-remote-empty">
-            这台电脑暂未提供目录。可以在它的 Cloud Sync &amp; Workspaces 设置中选择共享目录。
+            这台电脑暂未提供目录。可以在它的 mica-cloud 设置中选择共享目录。
           </p>
         ) : (
           <div className="cloud-sync-dirs">

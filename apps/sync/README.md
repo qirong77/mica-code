@@ -1,6 +1,6 @@
-# 自托管 Cloud Sync & Workspaces
+# 自托管 mica-cloud
 
-一个 `combined` 进程同时提供文件同步和远程工作区中转。每台电脑在「设置 → 插件 → Cloud Sync & Workspaces」填写同一个 HTTPS API 地址和密码。文件同步开关控制会话与配置同步。「连接工作区」单独控制本机的共享和远程访问。详见[插件使用说明](../../plugins/cloud-sync/README.md)。
+一个 `combined` 进程同时提供文件同步和远程工作区中转。每台电脑在「设置 → 插件 → mica-cloud」填写同一个 HTTPS API 地址和密码。文件同步开关控制会话与配置同步。「连接工作区」单独控制本机的共享和远程访问。详见[插件使用说明](../../plugins/cloud-sync/README.md)。
 
 ## Linux 部署
 
@@ -38,19 +38,20 @@ sudo sh -c 'exec sudo -u mica-sync env MICA_SYNC_DATA=/var/lib/mica-sync /opt/mi
 
 ### 3. 安装 systemd 单元
 
-`%i` 是实例名。`combined` 和 `sync` 默认监听 `127.0.0.1:8788`，`workspace` 默认监听 `127.0.0.1:8789`。`MICA_SYNC_HOST`、`MICA_SYNC_PORT` 可覆盖监听地址和端口，`MICA_SYNC_AUTH_FILE` 可指定验证文件路径。
+日本实例和下方自托管示例使用 systemd 单元名 `mica-cloud-server.service`。进程通过 `MICA_SYNC_SERVICE=combined` 选择服务模式，默认监听 `127.0.0.1:8788`。`MICA_SYNC_HOST`、`MICA_SYNC_PORT` 可覆盖监听地址和端口，`MICA_SYNC_AUTH_FILE` 可指定验证文件路径。日本实例的客户端地址仍为 `https://qirong77.com/mica-sync-api`。
 
 ```bash
-sudo tee /etc/systemd/system/mica-sync@.service >/dev/null <<'UNIT'
+sudo tee /etc/systemd/system/mica-cloud-server.service >/dev/null <<'UNIT'
 [Unit]
-Description=Mica service (%i)
-After=network.target
+Description=mica-cloud-server
+Conflicts=mica-sync@combined.service mica-sync@sync.service
+After=network.target mica-sync@combined.service mica-sync@sync.service
 
 [Service]
 User=mica-sync
 Group=mica-sync
 WorkingDirectory=/opt/mica-code
-Environment=MICA_SYNC_SERVICE=%i
+Environment=MICA_SYNC_SERVICE=combined
 Environment=MICA_SYNC_HOST=127.0.0.1
 Environment=MICA_SYNC_DATA=/var/lib/mica-sync
 ExecStart=/opt/mica-sync-bin/bun run apps/sync/server/src/main.ts
@@ -62,11 +63,16 @@ UMask=0077
 WantedBy=multi-user.target
 UNIT
 sudo systemctl daemon-reload
-sudo systemctl enable --now mica-sync@combined.service
+```
+
+文件后端的新装实例可直接启动。使用 Store 的实例先按[使用 Qirong Store](#使用-qirong-store)配置后端。已有实例先完成[停写、备份与配置迁移](#已有实例升级)。确认同一数据目录或 Store 命名空间只有这个单元负责写入后，运行：
+
+```bash
+sudo systemctl enable --now mica-cloud-server.service
 curl --retry 5 --retry-connrefused -fsS http://127.0.0.1:8788/health
 ```
 
-应看到 `{"ok":true,"auth":"password","service":"combined"}`。服务启动失败时运行 `sudo journalctl -u mica-sync@combined -n 30 --no-pager` 查看原因。
+应看到 `{"ok":true,"auth":"password","service":"combined"}`。`service` 字段报告进程的服务模式。服务启动失败时运行 `sudo journalctl -u mica-cloud-server.service -n 30 --no-pager` 查看原因。
 
 ### 4. 配置 HTTPS 入口
 
@@ -108,7 +114,7 @@ MICA_SYNC_STORE_TOKEN=replace-with-gateway-bearer-token
 MICA_SYNC_STORE_NAMESPACE=mica-sync
 ```
 
-在 `systemctl edit mica-sync@combined` 的覆盖配置中指定环境文件、私有运行目录和既有准入文件。`EnvironmentFile` 必须可读。`MICA_SYNC_STORAGE=store` 要求完整 Store 配置，即使三个 Store 变量均遗漏也会拒绝启动。未指定后端时，填写任何 Store 变量都会要求另外两项齐全；全部省略则使用文件后端。显式 `MICA_SYNC_STORAGE=file` 与 Store 变量同时出现会阻止启动。
+用 `sudo systemctl edit mica-cloud-server.service` 为新单元添加以下 `[Service]` 覆盖配置，指定环境文件、私有运行目录和既有准入文件。`EnvironmentFile` 必须可读。`MICA_SYNC_STORAGE=store` 要求完整 Store 配置，即使三个 Store 变量均遗漏也会拒绝启动。未指定后端时，填写任何 Store 变量都会要求另外两项齐全；全部省略则使用文件后端。显式 `MICA_SYNC_STORAGE=file` 与 Store 变量同时出现会阻止启动。
 
 ```ini
 [Service]
@@ -137,7 +143,7 @@ Environment=MICA_SYNC_AUTH_FILE=/var/lib/mica-sync/authorized-accounts
 
 ## 服务模式
 
-默认 `MICA_SYNC_SERVICE=combined` 在回环端口 8788 提供两组路由。自托管已有的单功能实例可继续使用 `sync`（同步，默认 8788）或 `workspace`（中转，默认 8789）。合并插件使用一个服务器地址，需要两项功能时填写 `combined` 的 HTTPS 入口。
+默认 `MICA_SYNC_SERVICE=combined` 在回环端口 8788 提供两组路由。自托管已有的单功能实例可继续使用 `sync`（同步，默认 8788）或 `workspace`（中转，默认 8789）。mica-cloud 校验 `/health` 中的 `service` 为 `combined`，只启用其中一项功能时也填写 `combined` 的 HTTPS 入口。
 
 ## macOS 本机运行
 
@@ -145,10 +151,10 @@ Environment=MICA_SYNC_AUTH_FILE=/var/lib/mica-sync/authorized-accounts
 
 ## 已有实例升级
 
-1. 记下运行服务实际使用的 `MICA_SYNC_DATA`、验证文件路径、服务账户和代理路径。停写后备份完整数据目录和验证文件。新服务继续指向原目录，保持服务账户的读写权限。
+1. 记录旧单元及其覆盖配置中的数据目录、Store 环境文件与命名空间、验证文件、服务账户、端口和代理路径。停止并禁用写入同一后端的旧服务，例如旧 combined 单元用 `sudo systemctl disable --now mica-sync@combined.service`。使用其他单元名或进程管理器时，同样停止对应进程并关闭自动启动。确认旧进程退出后，备份数据和验证文件。将原配置应用到 `mica-cloud-server.service`，包括原单元的 drop-in，保留原后端和账户权限。
 2. 已有 `authorized-accounts` 或单独配置的 `MICA_SYNC_AUTH_FILE` 时，直接沿用它，跳过设置密码步骤。文件每行是一个由密码派生的账号验证值，用户仍在插件中输入原密码。新的密码会派生另一个账号与解密密钥。
 3. 老版本若只有 `accounts/<账号 ID>/`，先确认哪些账号应继续获准访问。管理员可将**已核实归属**的原账号 ID 各写一行到新验证文件，设为仅服务账户可读。客户端仍需原密码解密原数据，账号目录名本身无法还原密码。请保留原 `documents/`、`changes.jsonl` 和 `conflicts/`。
-4. 更新程序，重启对应实例，再核对公网 `/health`。在原电脑用原密码连接，确认原会话和文档数量与升级前一致。分开部署时，只有同步实例读取和写入同步文档。
+4. 更新程序，运行 `sudo systemctl daemon-reload` 并按第 3 步启动 `mica-cloud-server.service`，核对回环及原公网入口的 `/health` 均返回 `service: combined`。在原电脑用原地址和密码连接，确认原会话和文档数量与升级前一致。
 
 ## 数据与接口
 

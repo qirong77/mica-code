@@ -93,7 +93,7 @@ describe('选择面', () => {
   test('工作区直接显示设备选择，连接设置从插件面板进入', () => {
     for (const search of [{}, { view: 'remote' }]) {
       const html = renderToStaticMarkup(createElement(Page, { api: pageApi(search) }))
-      for (const text of ['远程工作区', '可用的电脑', '工作区设置', '切回本机']) expect(html).toContain(text)
+      for (const text of ['远程工作区', '可用的电脑', 'mica-cloud 设置', '工作区设置', '切回本机']) expect(html).toContain(text)
       for (const text of ['配对码', '同步口令', '立即同步']) expect(html).not.toContain(text)
     }
   })

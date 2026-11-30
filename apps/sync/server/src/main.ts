@@ -24,12 +24,12 @@ const { server } = createSyncServer({
   storeConfig,
   authFile: process.env.MICA_SYNC_AUTH_FILE,
   service,
-  logger: (line) => console.error(`[mica-sync] ${line}`),
+  logger: (line) => console.error(`[mica-cloud-server] ${line}`),
 });
 
 server.listen(port, host, () => {
   const address = server.address();
-  console.log(`mica-sync (${service}) listening on http://${host}:${typeof address === 'object' && address ? address.port : port}`);
+  console.log(`mica-cloud-server (${service}) listening on http://${host}:${typeof address === 'object' && address ? address.port : port}`);
 });
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {

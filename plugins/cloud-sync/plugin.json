@@ -1,6 +1,6 @@
 {
   "id": "cloud-sync",
-  "name": "Cloud Sync & Workspaces",
+  "name": "mica-cloud",
   "version": "0.3.0",
   "description": "在多台电脑之间自动同步会话和配置。连接工作区后，可在其他电脑共享的项目中对话、运行工具和提交 Git。",
   "icon": "cloud",
@@ -13,7 +13,7 @@
   "desktop": {
     "composer": true,
     "page": { "title": "远程工作区" },
-    "launcher": { "title": "Remote Workspace", "shortcut": "CommandOrControl+Shift+U", "background": true, "width": 760, "height": 620 }
+    "launcher": { "title": "mica-cloud", "shortcut": "CommandOrControl+Shift+U", "background": true, "width": 760, "height": 620 }
   },
   "settings": [
     { "key": "serverUrl", "type": "text", "label": "服务器地址", "format": "url", "placeholder": "https://qirong77.com/mica-sync-api" },

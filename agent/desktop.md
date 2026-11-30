@@ -136,7 +136,7 @@
 
 ## 远程工作区
 
-Cloud Sync & Workspaces（`cloud-sync`）共用 `serverUrl`、`password`。`syncEnabled` 默认开启，仅控制文件同步。「连接工作区」「断开工作区」只管理工作区，桌面宿主加载同一个 `desktop.launcher.background` 启动器，停用时中止同步、停止远程执行并注销工作区连接。执行端在本机明确选择共享目录，控制端可留空。
+mica-cloud（`cloud-sync`）共用 `serverUrl`、`password`。`syncEnabled` 默认开启，仅控制文件同步。「连接工作区」「断开工作区」只管理工作区，桌面宿主加载同一个 `desktop.launcher.background` 启动器，停用时中止同步、停止远程执行并注销工作区连接。执行端在本机明确选择共享目录，控制端可留空。
 
 - 普通聊天的「设备」控件通过 `api.openPage({search})` 打开插件自己的页面。页面用 `api.page.pin()` 将当前设备和会话记入窗口的真实地址，刷新后由 `PluginPageWindow` 恢复。`api.page.close()` 返回本机视图。系统启动器复用同一远程工作区组件。
 - 远程视图仅调用 `launcher.request('remote…')`。执行机器和目录来自会话绑定，工具、模型、文件路径和终端动作只属于执行端。短草稿在控制端的 `sessionStorage` 按会话保存。
