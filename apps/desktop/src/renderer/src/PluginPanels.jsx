@@ -381,7 +381,7 @@ function PluginSummaryCard({ card, panel, busy, onRun, onImpression }) {
 }
 
 /**
- * 输入框上方那排快捷按钮（悬浮在输入框之上，左对齐）。
+ * 快捷操作接在目录、分支和引用之后。摘要和操作回执仍放在上方可以滚动的区域。
  *
  * 按钮来自清单 `desktop.panel.shortcuts`：`action` 点了直接把动作交给插件（例如「立刻
  * 检查」立刻投递一轮），`section` 点了打开面板并展开那一块（频道设置 / 复盘设置），
@@ -390,6 +390,7 @@ function PluginSummaryCard({ card, panel, busy, onRun, onImpression }) {
  * 「要改的配置」「要评审的分支」分开放，而宿主只管渲染。
  */
 export function PluginQuickBar({
+  summaryHost,
   nodeId,
   sessionId,
   cwd,
@@ -449,7 +450,6 @@ export function PluginQuickBar({
     return () => { scope.active = false }
   }, [scope])
   const hoverTimer = useRef(0)
-  const barRef = useRef(null)
   useEffect(() => {
     if (!feedback) return undefined
     const timer = setTimeout(() => setFeedback(''), 4000)
@@ -458,7 +458,9 @@ export function PluginQuickBar({
   useEffect(() => {
     if (!openMenu) return undefined
     // FloatingMenu 自己处理点外部与 Esc；这里只补「滚动/缩放时落点就失效了」。
-    const onViewport = () => setOpenMenu('')
+    const onViewport = (event) => {
+      if (!event.target?.closest?.('.chat-plugin-quickbar-menu')) setOpenMenu('')
+    }
     window.addEventListener('resize', onViewport)
     window.addEventListener('scroll', onViewport, true)
     return () => {
@@ -808,8 +810,8 @@ export function PluginQuickBar({
   if (items.length === 0 && !statusBar && cards.length === 0 && !feedback) return null
 
   return (
-    <div className="chat-plugin-quickbar-stack">
-      {cards.length > 0 && (
+    <>
+      {summaryHost && cards.length > 0 && createPortal(
         <div className="mica-config-ui plugin-summary-cards" role="region" aria-label="插件摘要">
           {cards.map(({ panel, card, key }) => (
             <PluginSummaryCard
@@ -831,149 +833,142 @@ export function PluginQuickBar({
               } : undefined}
             />
           ))}
-        </div>
+        </div>, summaryHost
       )}
-      {(items.length > 0 || statusBar || feedback) && <div className="chat-plugin-quickbar" role="toolbar" aria-label="插件快捷操作" ref={barRef}>
-        {/* 状态与快捷键同排：输入框上方已经有附件缩略图、引用条，再为一行状态单开一层，
-            三行叠起来就把对话挤没了。它是一颗按钮——点开面板看详情。 */}
-        {statusBar && (
-          <ArcoAction
-            type="button"
-            appearance="outline"
-            className={`chat-plugin-quickbar-button chat-plugin-statusbar tone-${statusBar.tone || 'muted'}`}
-            title={`${statusBar.label}${statusBar.detail ? ` · ${statusBar.detail}` : ''} · 点开面板`}
-            onClick={() => onTogglePanel(statusOwner.id, statusBar.section || '')}
+      {summaryHost && feedback && createPortal(
+        <p className="chat-plugin-quickbar-note" role="status">{feedback}</p>, summaryHost
+      )}
+      {statusBar && (
+        <ArcoAction
+          type="button"
+          className={`chat-plugin-quickbar-button chat-plugin-statusbar tone-${statusBar.tone || 'muted'}`}
+          title={`${statusBar.label}${statusBar.detail ? ` · ${statusBar.detail}` : ''} · 点开面板`}
+          onClick={() => onTogglePanel(statusOwner.id, statusBar.section || '')}
+        >
+          <span className="chat-plugin-statusbar-dot" aria-hidden="true" />
+          <span className="chat-plugin-statusbar-label">{statusBar.label}</span>
+          {statusBar.detail && (
+            <span className="chat-plugin-statusbar-detail">{statusBar.detail}</span>
+          )}
+        </ArcoAction>
+      )}
+      {items.map(({ panel, shortcut, key }) => {
+        const state = shortcut.id
+          ? shortcutViews[`${context}\u0000${panel.id}`]?.[shortcut.id]
+          : null
+        const disabled = state?.disabled === true
+        const active =
+          Boolean(shortcut.section) &&
+          openPlugin === panel.id &&
+          focusSection === shortcut.section
+        const group = Boolean(shortcut.items || shortcut.menu)
+        // 静态分组（清单直接给 items）不需要等面板视图；动态分组才读插件返回的那一块。
+        const menuItems = shortcut.items ? quickbarMenuItems(shortcut) : []
+        const menuTable = shortcut.menu
+          ? (menuViews[key]?.table ?? { columns: [], rows: [] })
+          : { columns: [], rows: [] }
+        const menuEmpty = menuItems.length === 0 && menuTable.rows.length === 0
+        return (
+          <div
+            key={key}
+            className="chat-plugin-quickbar-group"
+            onMouseEnter={!disabled ? (event) => {
+              // 从隔壁按钮直接挪过来时，别让上一颗按钮的收起定时器把卡片闪掉。
+              cancelPreviewClose()
+              if (shortcut.preview) hoverPreview(event, panel, shortcut, key)
+              else if (group) hoverMenu(event, panel, shortcut, key)
+            } : undefined}
+            onMouseLeave={() => {
+              clearHover()
+              schedulePreviewClose()
+            }}
           >
-            <span className="chat-plugin-statusbar-dot" aria-hidden="true" />
-            <span className="chat-plugin-statusbar-label">{statusBar.label}</span>
-            {statusBar.detail && (
-              <span className="chat-plugin-statusbar-detail">{statusBar.detail}</span>
-            )}
-          </ArcoAction>
-        )}
-        {items.map(({ panel, shortcut, key, first }) => {
-          const state = shortcut.id
-            ? shortcutViews[`${context}\u0000${panel.id}`]?.[shortcut.id]
-            : null
-          const disabled = state?.disabled === true
-          const active =
-            Boolean(shortcut.section) &&
-            openPlugin === panel.id &&
-            focusSection === shortcut.section
-          const group = Boolean(shortcut.items || shortcut.menu)
-          // 静态分组（清单直接给 items）不需要等面板视图；动态分组才读插件返回的那一块。
-          const menuItems = shortcut.items ? quickbarMenuItems(shortcut) : []
-          const menuTable = shortcut.menu
-            ? (menuViews[key]?.table ?? { columns: [], rows: [] })
-            : { columns: [], rows: [] }
-          const menuEmpty = menuItems.length === 0 && menuTable.rows.length === 0
-          return (
-            <div
-              key={key}
-              className={`chat-plugin-quickbar-group${first && panels.length > 1 ? ' is-plugin-start' : ''}`}
-              onMouseEnter={!disabled ? (event) => {
-                // 从隔壁按钮直接挪过来时，别让上一颗按钮的收起定时器把卡片闪掉。
-                cancelPreviewClose()
-                if (shortcut.preview) hoverPreview(event, panel, shortcut, key)
-                else if (group) hoverMenu(event, panel, shortcut, key)
-              } : undefined}
-              onMouseLeave={() => {
-                clearHover()
-                schedulePreviewClose()
-              }}
-            >
-              <ShortcutButton
-                shortcut={shortcut}
-                panelLabel={panel.label}
-                active={active}
-                loading={pending === key}
-                hasMenu={group}
-                badge={state?.badge}
-                title={state?.disabledReason || undefined}
-                aria-expanded={group ? openMenu === key : undefined}
-                disabled={Boolean(pending) || disabled}
-                onFocus={(event) => showPreview(event, panel, shortcut, key)}
-                onClick={(event) => void runShortcut(event, panel, shortcut, key)}
-              />
-              {group &&
-                !disabled &&
-                openMenu === key &&
-                menuPos &&
-                createPortal(
-                  <FloatingMenu
-                    key={`${key}:${menuItems.length}:${menuTable.rows.length}:${menuViews[key]?.ready || false}`}
-                    x={menuPos.x}
-                    y={menuPos.y}
-                    minWidth={Math.max(menuPos.width, menuTable.rows.length > 0 ? 320 : 176)}
-                    /* 这一排紧贴输入框，往下开会压住输入框：整组向上开。 */
-                    placement="above"
-                    /* 菜单本身也要豁免：否则 pointerdown 先关菜单，click 永远到不了菜单项。 */
-                    ignoreSelector=".chat-plugin-quickbar-group, .chat-plugin-quickbar-menu"
-                    onClose={() => setOpenMenu('')}
-                  >
-                    <div className="chat-plugin-quickbar-menu">
-                      {menuEmpty ? (
-                        shortcut.menu && !menuViews[key]?.ready ? (
-                          <span className="plugin-menu-skeleton" aria-hidden="true">
-                            <span className="plugin-menu-skeleton-row" />
-                            <span className="plugin-menu-skeleton-row is-short" />
-                          </span>
-                        ) : (
-                          <span className="plugin-menu-loading">
-                            {menuViews[key]?.note || '暂时没有可选项'}
-                            {menuViews[key]?.failed && (
-                              <ArcoAction
-                                type="button"
-                                onClick={() => void loadMenu(panel, shortcut, key, { force: true })}
-                              >
-                                重试
-                              </ArcoAction>
-                            )}
-                          </span>
-                        )
+            <ShortcutButton
+              shortcut={shortcut}
+              panelLabel={panel.label}
+              active={active}
+              loading={pending === key}
+              hasMenu={group}
+              badge={state?.badge}
+              title={state?.disabledReason || undefined}
+              aria-expanded={group ? openMenu === key : undefined}
+              disabled={Boolean(pending) || disabled}
+              onFocus={(event) => showPreview(event, panel, shortcut, key)}
+              onClick={(event) => void runShortcut(event, panel, shortcut, key)}
+            />
+            {group &&
+              !disabled &&
+              openMenu === key &&
+              menuPos &&
+              createPortal(
+                <FloatingMenu
+                  key={`${key}:${menuItems.length}:${menuTable.rows.length}:${menuViews[key]?.ready || false}`}
+                  x={menuPos.x}
+                  y={menuPos.y}
+                  minWidth={Math.max(menuPos.width, menuTable.rows.length > 0 ? 320 : 176)}
+                  /* 这一排紧贴输入框，往下开会压住输入框：整组向上开。 */
+                  placement="above"
+                  /* 菜单本身也要豁免：否则 pointerdown 先关菜单，click 永远到不了菜单项。 */
+                  ignoreSelector=".chat-plugin-quickbar-group, .chat-plugin-quickbar-menu"
+                  onClose={() => setOpenMenu('')}
+                >
+                  <div className="chat-plugin-quickbar-menu">
+                    {menuEmpty ? (
+                      shortcut.menu && !menuViews[key]?.ready ? (
+                        <span className="plugin-menu-skeleton" aria-hidden="true">
+                          <span className="plugin-menu-skeleton-row" />
+                          <span className="plugin-menu-skeleton-row is-short" />
+                        </span>
                       ) : (
-                        <>
-                          {menuTable.rows.length > 0 && (
-                            <QuickbarMenuTable
-                              table={menuTable}
-                              onRun={(row) => {
-                                setOpenMenu('')
-                                runTarget(panel, row)
-                              }}
-                            />
-                          )}
-                          {menuItems.map((item) => (
+                        <span className="plugin-menu-loading">
+                          {menuViews[key]?.note || '暂时没有可选项'}
+                          {menuViews[key]?.failed && (
                             <ArcoAction
-                              key={`${item.label}:${item.action || item.section}`}
                               type="button"
-                              role="menuitem"
-                              className="plugin-menu-item"
-                              onClick={() => {
-                                setOpenMenu('')
-                                runTarget(panel, item)
-                              }}
+                              onClick={() => void loadMenu(panel, shortcut, key, { force: true })}
                             >
-                              <span className="truncate">{item.label}</span>
-                              {item.detail && (
-                                <span className="plugin-menu-hint">{item.detail}</span>
-                              )}
+                              重试
                             </ArcoAction>
-                          ))}
-                        </>
-                      )}
-                    </div>
-                  </FloatingMenu>,
-                  document.body
-                )}
-            </div>
-          )
-        })}
-        {feedback && (
-          <span className="chat-plugin-quickbar-note" role="status">
-            {feedback}
-          </span>
-        )}
-      </div>}
+                          )}
+                        </span>
+                      )
+                    ) : (
+                      <>
+                        {menuTable.rows.length > 0 && (
+                          <QuickbarMenuTable
+                            table={menuTable}
+                            onRun={(row) => {
+                              setOpenMenu('')
+                              runTarget(panel, row)
+                            }}
+                          />
+                        )}
+                        {menuItems.map((item) => (
+                          <ArcoAction
+                            key={`${item.label}:${item.action || item.section}`}
+                            type="button"
+                            role="menuitem"
+                            className="plugin-menu-item"
+                            onClick={() => {
+                              setOpenMenu('')
+                              runTarget(panel, item)
+                            }}
+                          >
+                            <span className="truncate">{item.label}</span>
+                            {item.detail && (
+                              <span className="plugin-menu-hint">{item.detail}</span>
+                            )}
+                          </ArcoAction>
+                        ))}
+                      </>
+                    )}
+                  </div>
+                </FloatingMenu>,
+                document.body
+              )}
+          </div>
+        )
+      })}
       {previewState?.shortcut?.preview && (
         <QuickbarPreview
           preview={previewState.shortcut.preview}
@@ -992,7 +987,7 @@ export function PluginQuickBar({
           }}
         />
       )}
-    </div>
+    </>
   )
 }
 

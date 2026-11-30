@@ -24,15 +24,22 @@ describe('提问时间线', () => {
     expect(timelineUserMessages([edited, reply], prompts)).toEqual([edited])
   })
 
-  it('短会话逐条显示，长会话按可用高度均匀取点并保留首尾', () => {
+  it('短会话逐条显示，长会话最多五点，保留首尾和实际当前提问', () => {
     expect(timelineDotIndices(0, 500)).toEqual([])
     expect(timelineDotIndices(4, 500)).toEqual([0, 1, 2, 3])
     expect(timelineDotIndices(100, 72)).toEqual([0, 50, 99])
-    const long = timelineDotIndices(150, 1000)
-    expect(long).toHaveLength(50)
-    expect(long[0]).toBe(0)
-    expect(long.at(-1)).toBe(149)
-    expect(new Set(long).size).toBe(long.length)
+    expect(timelineDotIndices(100, 72, 1)).toEqual([0, 1, 99])
+    expect(timelineDotIndices(100, 58, 13)).toEqual([0, 99])
+    for (const height of [0, 72, 1000]) {
+      for (let current = 0; current < 150; current++) {
+        const indices = timelineDotIndices(150, height, current)
+        expect(indices).toHaveLength(height === 72 ? 3 : 5)
+        expect(indices).toEqual([...new Set(indices)].sort((a, b) => a - b))
+        expect(indices[0]).toBe(0)
+        expect(indices.at(-1)).toBe(149)
+        expect(indices).toContain(current)
+      }
+    }
   })
 })
 

@@ -33,17 +33,22 @@ describe('TODO dock', () => {
         visible: true,
         items: [
           { id: 'done', content: '已确认边界', status: 'completed' },
-          { id: 'active', content: '添加折叠交互', status: 'in_progress' }
+          { id: 'active', content: '添加折叠交互', activeForm: '正在添加折叠交互', status: 'in_progress' },
+          { id: 'next', content: '验证键盘操作', activeForm: '正在验证键盘操作', status: 'pending' }
         ]
       }
     }))
     expect(html).toContain('<button')
-    expect(html).toContain('aria-label="收起 TODO"')
+    expect(html).toContain('aria-label="计划，已完成 1 项，共 3 项"')
     expect(html).toContain('aria-expanded="true"')
-    expect(html).toContain('1/2')
-    expect(html).toContain('1 remaining')
+    expect(html.split('</button>')[0].replace(/<[^>]+>/g, '')).toBe('计划1/3')
     expect(html).toContain('motion-collapse is-expanded')
-    expect(html).toContain('添加折叠交互')
+    expect(html).toContain('aria-label="已完成"')
+    expect(html).toContain('aria-label="进行中"')
+    expect(html).toContain('aria-label="待办"')
+    expect(html).toContain('>正在添加折叠交互<')
+    expect(html).toContain('>验证键盘操作<')
+    expect(html).not.toContain('⎿')
   })
 
   it('全部完成时默认收起但保留展开入口与进度', () => {
@@ -53,12 +58,11 @@ describe('TODO dock', () => {
         items: [{ id: 'done', content: '已完成的计划内容', status: 'completed' }]
       }
     }))
-    expect(html).toContain('aria-label="展开 TODO"')
+    expect(html).toContain('aria-label="计划，已完成 1 项，共 1 项"')
     expect(html).toContain('aria-expanded="false"')
-    expect(html).toContain('1/1')
-    expect(html).toContain('all done')
+    expect(html.replace(/<[^>]+>/g, '')).toBe('计划1/1')
     expect(html).not.toContain('已完成的计划内容')
-    expect(html).not.toContain('chat-task-children')
+    expect(html).not.toContain('<ul')
   })
 
   it('面板不可见时不留空标题', () => {

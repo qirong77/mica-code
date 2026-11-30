@@ -76,6 +76,7 @@
 
 - 控件只用 `@mica-config-ui/web` 那一套（`Button` / `Tag` / `Alert` / `Empty` / `Switch` / `Checkbox` / `SelectMenu` / `DateField` / `Segmented` / `Input` / `InputNumber`），原生 `<select>`、`type="date"`、`type="checkbox"` 一律不用——`web/noNativeControls.test.ts` 按源码挡住，插件页面同样在范围内。
 - Arco 基础样式通过 `body.mica-arco-theme` 覆盖完整应用及 Portal；设置页布局样式仍限定在 `@scope (.mica-config-ui)`。不要把整个 App 包进 `.mica-config-ui`（它带整页尺寸与配色）；内嵌设置布局才套 `mica-config-ui is-embed`。
+- 模型、提问历史、会话快开、目录、分支、输入补全及上下文摘要采用 `arco-settings.css` 的 `.mica-picker-surface` 和 `.mica-picker-row`。主文字优先保留宽度，元信息按列对齐。可选择行支持键盘高亮和触控尺寸，只读占用行用条宽表示同一分母下的比例。
 - 快捷按钮的外观验收页是 `?quick-buttons-demo=1`（`renderer/src/QuickButtonsPreviewDemo.jsx`），按钮与实际快捷栏共用 `ShortcutButton`（外观规格来自 `quickbarButtonLook`）、卡片用 `PluginPanels.jsx` 的 `QuickbarPreview`——演示页只提供「模拟对话 + 模拟输入条」的壳，不复制任何按钮或卡片样式，否则两边迟早长得不一样。它是纯静态页，在 `ensureMicaApi()` 之前渲染，可以挂在任意静态服务下看。
 - 快捷按钮预览使用共享 `ArcoPopover` 的定位、边框、圆角、阴影和排版，不再叠加旧卡片皮肤或 `.mica-config-ui` 主题壳。其它 Portal 到 `body` 的自绘浮层要自己声明 `font-size` / `line-height`：不声明就继承 `body` 的 16px，正文会比它自己的标题还大。浮层的排版按 `.chat-tooltip` 那一档来（`calc(var(--chat-text-size) - 1px)`、1.55、圆角 10px、130ms 位移 2px 入场），并给 `prefers-reduced-motion` 关掉动画；纯文本分支保留换行（`white-space: pre-line`），Markdown 分支要抹平 `.chat-markdown` 自带的字号行高，否则同一张卡片换个写法就换一套排版。
 - 快捷操作预览的正文使用对话阅读字体，代码与路径副标题使用等宽字体。标题与副标题排成一行，长文本自然换行，字号分别取弹窗标题档 12.5/600 与浮层说明档 `calc(var(--chat-text-size) - 2px)`。主操作使用 `--color-accent-subtle` 与强调色文字，其余动作使用文字按钮。

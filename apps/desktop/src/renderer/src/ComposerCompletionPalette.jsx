@@ -25,7 +25,6 @@ export default function ComposerCompletionPalette({
   filter,
   onFilter
 }) {
-  const titleRef = useRef(null)
   const bodyRef = useRef(null)
   const items = options || []
   const isCapabilities = Boolean(onFilter)
@@ -33,13 +32,12 @@ export default function ComposerCompletionPalette({
   const [pinnedHeight, setPinnedHeight] = useState(0)
 
   // 高度只钉在能力浮层上（`@` 文件补全跟着内容走，边打字边收是它该有的样子）。
-  // 量的是「内容自己需要多高」：标题行 + 列表的 scrollHeight + 浮层上下 padding。
+  // 列表外的高度包括标题、面板边框和内边距。
   useLayoutEffect(() => {
     if (!isCapabilities) return
     const body = bodyRef.current
-    const titleRow = titleRef.current
-    if (!body || !titleRow) return
-    const fit = titleRow.offsetHeight + body.scrollHeight + 6
+    if (!body) return
+    const fit = body.parentElement.offsetHeight - body.clientHeight + body.scrollHeight
     if (fit > pinnedHeightRef.current) {
       pinnedHeightRef.current = fit
       setPinnedHeight(fit)
@@ -60,11 +58,11 @@ export default function ComposerCompletionPalette({
 
   return (
     <div
-      className={`chat-command-palette chat-completion-palette${isCapabilities ? ' is-capabilities' : ''}`}
+      className={`mica-picker-surface chat-command-palette chat-completion-palette${isCapabilities ? ' is-capabilities' : ''}`}
       // 同一个实例可能从 `/` 切成 `@`（触发字符换了但浮层位置没变），那时不能用上一种的钉高
       style={isCapabilities && pinnedHeight ? { height: pinnedHeight } : undefined}
     >
-      <div ref={titleRef} className="chat-command-palette-title">
+      <div className="chat-command-palette-title">
         <IconCommand size={12} /> {title}
         {items.length > 0 && <span className="chat-command-palette-count">{items.length} 项</span>}
         {onFilter && (
@@ -97,16 +95,16 @@ export default function ComposerCompletionPalette({
             type="button"
             role="option"
             aria-selected={index === activeIndex}
-            className={index === activeIndex ? 'chat-command-active' : ''}
+            className={`mica-picker-row${index === activeIndex ? ' is-highlighted' : ''}`}
             // 悬停给出处：skill 是 SKILL.md 的绝对路径（插入的也是它），MCP 是配置位置
             title={completionTitle(item)}
-            onMouseEnter={() => onActiveIndex(index)}
-            // 按下就插入，避免 mousedown 先把焦点从 textarea 拿走
+            onMouseMove={() => onActiveIndex(index)}
+            // 保留 textarea 的焦点，点击时插入。
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => onSelect(item)}
           >
             <HighlightedLabel text={item.label} highlights={item.highlights} />
-            <span className="chat-command-description">
+            <span className="chat-command-description mica-picker-meta">
               <HighlightedText
                 text={item.description || ''}
                 highlights={item.descriptionHighlights}
@@ -133,7 +131,7 @@ const COMPLETION_KIND_LABELS = { skill: 'skill', mcp: 'MCP', prompt: 'prompt', '
 function CompletionKindTag({ kind }) {
   const label = COMPLETION_KIND_LABELS[kind]
   if (!label) return null
-  return <span className={`chat-command-kind is-${kind}`}>{label}</span>
+  return <span className={`chat-command-kind mica-picker-meta is-${kind}`}>{label}</span>
 }
 
 /**
@@ -143,11 +141,8 @@ function CompletionKindTag({ kind }) {
  * 挪到了这里。后两行与出处各自的 `detail` 相同，所以重复的那一段不再写第二遍。
  */
 function completionTitle(item) {
-  const lines = []
-  if (item?.description) lines.push(String(item.description))
-  if (item?.source?.detail && item.source.detail !== item.path) lines.push(item.source.detail)
-  if (item?.path) lines.push(item.path)
-  return lines.length > 0 ? lines.join('\n') : undefined
+  const lines = [item.label, item.description, item.source?.detail, item.path].filter(Boolean)
+  return [...new Set(lines)].join('\n') || undefined
 }
 
 /** 把标出的字符包成 `<mark>`，其余原样输出（下标是文本的字符下标）。 */
@@ -180,10 +175,10 @@ function HighlightedText({ text, highlights }) {
   return parts
 }
 
-/** 名称用等宽字体（`/skill-name` 是输入文本的一部分），高亮规则与说明相同。 */
+/** 名称保留输入文本语义，与说明共用匹配高亮。 */
 function HighlightedLabel({ text, highlights }) {
   return (
-    <code>
+    <code className="mica-picker-label">
       <HighlightedText text={text} highlights={highlights} />
     </code>
   )

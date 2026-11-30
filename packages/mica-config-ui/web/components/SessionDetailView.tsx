@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { readSessionContent, readSessionDetails, writeSession } from '../api.js';
 import { useAutoSave } from '../useAutoSave.js';
 import { ConversationPane } from './ConversationPane.js';
@@ -61,6 +61,7 @@ export function SessionDetailView({
   // 还慢，请求会一层层叠起来，每次回来都 bump 一次 version，页签内容跟着反复重载——
   // 打开详情后的头几秒正好是最明显的时候。
   const refreshingRef = useRef(false);
+  const panelId = useId();
   const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const rawRef = useRef({ rawContent, rawSavedContent, rawLoaded });
   rawRef.current = { rawContent, rawSavedContent, rawLoaded };
@@ -69,7 +70,7 @@ export function SessionDetailView({
   const dirtyRef = useRef(false);
   dirtyRef.current = dirty;
   // 原始文件开关关掉时回到的那个视图（不一定是进来时的默认页签）。
-  const lastViewRef = useRef<string>(defaultTab);
+  const lastViewRef = useRef<string>(defaultTab === 'raw' ? 'conversation' : defaultTab);
   useEffect(() => {
     if (tab !== 'raw') lastViewRef.current = tab;
   }, [tab]);
@@ -202,9 +203,7 @@ export function SessionDetailView({
   const fillBody = tab === 'raw' || tab === 'prompt' || tab === 'conversation' || tab === 'timing';
 
   /** 标签条按 WAI-ARIA 的 tablist 走：方向键在页签之间移动，焦点跟着选中的那一个。 */
-  function onTabKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    const index = tabs.findIndex((item) => item.id === tab);
-    if (index < 0) return;
+  function onTabKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number) {
     let next = index;
     if (event.key === 'ArrowRight') next = (index + 1) % tabs.length;
     else if (event.key === 'ArrowLeft') next = (index - 1 + tabs.length) % tabs.length;
@@ -213,8 +212,7 @@ export function SessionDetailView({
     else return;
     event.preventDefault();
     const target = tabs[next]!;
-    if (target.id === 'raw') void openRawTab();
-    else setTab(target.id);
+    setTab(target.id);
     tabRefs.current[target.id]?.focus();
   }
 
@@ -226,45 +224,49 @@ export function SessionDetailView({
   return (
     <div className="session-detail">
       {showHead ? <SessionHead session={header} /> : null}
-      <div className="session-tabs" role="tablist" aria-label="Session 视图" onKeyDown={onTabKeyDown}>
-        {tabs.map((item) => (
-          <button
-            key={item.id}
-            ref={(element) => {
-              tabRefs.current[item.id] = element;
-            }}
-            type="button"
-            role="tab"
-            aria-selected={tab === item.id}
-            tabIndex={tab === item.id ? 0 : -1}
-            className={`session-tab${tab === item.id ? ' session-tab-active' : ''}`}
-            onClick={() => setTab(item.id)}
-          >
-            {item.label}
-          </button>
-        ))}
-        <span className="session-tabs-tail">
-          {tab === 'raw' ? (
-            <>
-              <SaveStatus saving={autoSave.saving} saved={autoSave.status === 'saved'} />
-              {running ? <span className="muted-text">运行中，暂停写盘</span> : null}
-              {jsonError && !running ? <Tag tone="red">JSON 未写完</Tag> : null}
-              {dirty && !jsonError && !running ? <Tag tone="blue">待写入</Tag> : null}
-            </>
-          ) : null}
-          <Button variant="ghost" pressed={tab === 'raw'} title="直接查看、编辑落盘的会话 JSON" onClick={toggleRawTab}>
-            原始 JSON
-            {dirty && tab !== 'raw' ? <span className="session-tab-dirty">●</span> : null}
-          </Button>
-        </span>
+      <div className="session-detail-nav">
+        <div className="session-tabs" role="tablist" aria-label="Session 视图">
+          {tabs.map((item, index) => (
+            <button
+              key={item.id}
+              ref={(element) => {
+                tabRefs.current[item.id] = element;
+              }}
+              type="button"
+              role="tab"
+              id={`${panelId}-${item.id}`}
+              aria-controls={panelId}
+              aria-selected={tab === item.id}
+              tabIndex={(tab === 'raw' ? lastViewRef.current : tab) === item.id ? 0 : -1}
+              className={`session-tab${tab === item.id ? ' session-tab-active' : ''}`}
+              onClick={() => setTab(item.id)}
+              onKeyDown={(event) => onTabKeyDown(event, index)}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+        <Button
+          variant="ghost"
+          size="compact"
+          aria-controls={panelId}
+          pressed={tab === 'raw'}
+          title="直接查看、编辑落盘的会话 JSON"
+          onClick={toggleRawTab}
+        >
+          原始 JSON
+          {dirty && tab !== 'raw' ? <span className="session-tab-dirty">●</span> : null}
+        </Button>
       </div>
 
       {error ? <div className="ui-alert session-detail-alert">{error}</div> : null}
 
       <div
         className={`session-tab-body${fillBody ? ' session-tab-body-fill' : ''}`}
-        role="tabpanel"
-        aria-label={tab === 'raw' ? '原始文件' : (tabs.find((item) => item.id === tab)?.label ?? 'Session 视图')}
+        id={panelId}
+        role={tab === 'raw' ? 'region' : 'tabpanel'}
+        aria-label={tab === 'raw' ? '原始文件' : undefined}
+        aria-labelledby={tab === 'raw' ? undefined : `${panelId}-${tab}`}
       >
         {/* 同一会话只刷新数据，不随快照版本重建页签：保留内容和展开状态，避免运行中闪烁。 */}
         {tab === 'conversation' ? (
@@ -289,6 +291,10 @@ export function SessionDetailView({
             <div className="session-pane-toolbar">
               <span className="session-pane-facts">
                 <span className="muted-text">会话快照 JSON · 改动会写回磁盘</span>
+                <SaveStatus saving={autoSave.saving} saved={autoSave.status === 'saved'} />
+                {running ? <span className="muted-text">运行中，暂停写盘</span> : null}
+                {jsonError && !running ? <Tag tone="red">JSON 未写完</Tag> : null}
+                {dirty && !jsonError && !running ? <Tag tone="blue">待写入</Tag> : null}
               </span>
               <Button
                 title={dirty ? '先撤回改动再重新读取' : '重新从磁盘读取'}
@@ -324,12 +330,12 @@ function SessionHead({ session }: { session: ConfigWebSessionDetails }) {
         <Tag tone={status.tone} dot>
           {status.label}
         </Tag>
-        <span className="session-detail-updated" title={formatDate(session.updatedAt)}>
-          更新 {formatShortDate(session.updatedAt)}
-        </span>
       </div>
-      <p className="session-detail-path" title={session.cwd}>
-        {shortenDir(session.cwd)}
+      <span className="session-detail-updated" title={formatDate(session.updatedAt)}>
+        更新 {formatShortDate(session.updatedAt)}
+      </span>
+      <p className="session-detail-path" title={session.cwd} dir="rtl">
+        <bdi dir="ltr">{shortenDir(session.cwd)}</bdi>
       </p>
       <dl className="session-detail-facts">
         <MetaFact
@@ -355,13 +361,8 @@ function MetaFact({ label, value, suffix, title }: { label: string; value: strin
     <div className="session-detail-fact">
       <dt>{label}</dt>
       <dd title={title ?? value}>
-        {value}
-        {suffix ? (
-          <span className="session-detail-fact-suffix">
-            <span aria-hidden="true">·</span>
-            {suffix}
-          </span>
-        ) : null}
+        <span className="mica-picker-label">{value}</span>
+        {suffix ? <span className="mica-picker-meta session-detail-fact-suffix">· {suffix}</span> : null}
       </dd>
     </div>
   );
@@ -419,6 +420,7 @@ function sameSessionHeader(previous: ConfigWebSessionDetails, next: ConfigWebSes
     previous.fileSizeBytes === next.fileSizeBytes &&
     previous.role === next.role &&
     previous.model === next.model &&
+    previous.providerId === next.providerId &&
     previous.contextWindowSize === next.contextWindowSize
   );
 }

@@ -87,7 +87,14 @@ export const MenuList = forwardRef<HTMLDivElement, MenuListProps>(function MenuL
 
     event.preventDefault();
     event.stopPropagation();
-    items[(next + items.length) % items.length].focus({ preventScroll: true });
+    const row = items[(next + items.length) % items.length];
+    row.focus({ preventScroll: true });
+    if (menu.scrollHeight > menu.clientHeight) {
+      const bounds = menu.getBoundingClientRect();
+      const item = row.getBoundingClientRect();
+      if (item.top < bounds.top) menu.scrollTop -= bounds.top - item.top;
+      else if (item.bottom > bounds.bottom) menu.scrollTop += item.bottom - bounds.bottom;
+    }
   }
 
   return (

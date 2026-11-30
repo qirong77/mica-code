@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Input } from '@mica-config-ui/web'
 import { IconCheck, IconGitBranch, IconPlus, IconTag } from '@tabler/icons-react'
 import { formatTracking, relativeDateZh } from './git-refs'
@@ -10,7 +10,9 @@ const searchable = (item) =>
   [item.name, item.subject, item.author, item.hash, item.upstream].filter(Boolean).join(' ')
 
 const detailOf = (item) =>
-  [item.author, item.hash, item.subject].filter(Boolean).join(' · ') || item.ref
+  [item.name, [item.author, item.hash, item.subject].filter(Boolean).join(' · ') || item.ref]
+    .filter(Boolean)
+    .join('\n')
 
 const kindLabel = (item) => {
   if (item.current) return '当前'
@@ -23,15 +25,15 @@ function RefRowBody({ item }) {
   return (
     <>
       <span className="quick-pick-row-main">
-        <span className="quick-pick-row-title">{item.name}</span>
+        <span className="mica-picker-label">{item.name}</span>
         {item.current && <IconCheck size={13} className="shrink-0 text-info-soft" />}
-        {item.tracking && (
-          <span className="quick-pick-row-meta">{formatTracking(item.tracking)}</span>
+        {item.tracking && <span className="mica-picker-meta">{formatTracking(item.tracking)}</span>}
+        {item.date && <span className="mica-picker-meta">{relativeDateZh(item.date)}</span>}
+        {item.subject && (
+          <span className="quick-pick-summary mica-picker-meta">{item.subject}</span>
         )}
-        {item.date && <span className="quick-pick-row-meta">{relativeDateZh(item.date)}</span>}
-        {item.subject && <span className="quick-pick-row-path">{item.subject}</span>}
       </span>
-      <span className="quick-pick-row-tail">{kindLabel(item)}</span>
+      <span className="mica-picker-meta">{kindLabel(item)}</span>
     </>
   )
 }
@@ -46,6 +48,7 @@ export function BranchPicker({ cwd, askText, canOperate, onChanged, onClose, anc
   // 面板贴着底栏的分支按钮往上长：鼠标不用从按钮跑到屏幕顶部再跑回来。
   const anchorStyle = useQuickPickAnchor(anchorRef)
   const inputRef = useRef(null)
+  const listId = useId()
   const selectedRef = useRef(null)
   const requestRef = useRef(0)
 
@@ -100,7 +103,7 @@ export function BranchPicker({ cwd, askText, canOperate, onChanged, onClose, anc
 
   useEffect(() => setSelected(0), [query, refs])
   useEffect(() => {
-    selectedRef.current?.scrollIntoView({ block: 'nearest' })
+    selectedRef.current?.scrollIntoView({ block: 'nearest', container: 'nearest' })
   }, [selected])
 
   const restoreFocus = () => requestAnimationFrame(() => inputRef.current?.focus())
@@ -166,14 +169,22 @@ export function BranchPicker({ cwd, askText, canOperate, onChanged, onClose, anc
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className="quick-pick-panel"
+        className="quick-pick-dialog mica-picker-surface"
         style={anchorStyle || undefined}
       >
         <div className="quick-pick-head">
           <Input
-            ref={(instance) => { inputRef.current = instance?.dom ?? null }}
+            ref={(instance) => {
+              inputRef.current = instance?.dom ?? null
+            }}
             value={query}
             disabled={busy}
+            role="combobox"
+            aria-expanded="true"
+            aria-controls={listId}
+            aria-activedescendant={
+              !loading && items[selected] ? `${listId}-${selected}` : undefined
+            }
             aria-label={title}
             placeholder={title}
             spellCheck={false}
@@ -181,7 +192,7 @@ export function BranchPicker({ cwd, askText, canOperate, onChanged, onClose, anc
             style={{ fontSize: 13 }}
             onChange={setQuery}
             onKeyDown={(event) => {
-              if (event.nativeEvent.isComposing) return
+              if (event.nativeEvent.isComposing || event.keyCode === 229) return
               if ((event.metaKey || event.ctrlKey) && event.key.toLocaleLowerCase() === 'w') {
                 event.preventDefault()
                 if (!busy) onClose()
@@ -210,7 +221,7 @@ export function BranchPicker({ cwd, askText, canOperate, onChanged, onClose, anc
 
         {error && <div className="quick-pick-notice">{error}</div>}
 
-        <div role="listbox" aria-label={title} className="quick-pick-list">
+        <div role="listbox" id={listId} aria-label={title} className="quick-pick-list">
           {loading && <p className="quick-pick-empty">正在读取 Git 分支…</p>}
           {!loading && !items.length && <p className="quick-pick-empty">没有匹配的分支或标签</p>}
           {!loading &&
@@ -220,46 +231,29 @@ export function BranchPicker({ cwd, askText, canOperate, onChanged, onClose, anc
               // 动作项与 ref 列表之间画一条分隔线（VS Code quick pick 的分组线）
               const separator =
                 item.type === 'ref' && index > 0 && items[index - 1].type === 'action'
-              if (item.type === 'action') {
-                return (
-                  <Fragment key={item.id}>
-                    {separator && <div className="quick-pick-separator" />}
-                    <button
-                      ref={active ? selectedRef : null}
-                      type="button"
-                      tabIndex={-1}
-                      role="option"
-                      aria-selected={active}
-                      disabled={busy}
-                      className={`quick-pick-row${active ? ' is-selected' : ''}`}
-                      onMouseEnter={() => setSelected(index)}
-                      onMouseDown={(event) => event.preventDefault()}
-                      onClick={() => choose(item)}
-                    >
-                      <Icon size={15} className="quick-pick-row-icon" />
-                      <span className="quick-pick-row-title">{item.label}</span>
-                    </button>
-                  </Fragment>
-                )
-              }
               return (
-                <Fragment key={item.ref}>
+                <Fragment key={item.ref || item.id}>
                   {separator && <div className="quick-pick-separator" />}
                   <button
                     ref={active ? selectedRef : null}
+                    id={`${listId}-${index}`}
                     type="button"
                     tabIndex={-1}
                     role="option"
                     aria-selected={active}
                     disabled={busy}
-                    title={detailOf(item)}
-                    className={`quick-pick-row${active ? ' is-selected' : ''}`}
-                    onMouseEnter={() => setSelected(index)}
+                    title={item.type === 'ref' ? detailOf(item) : undefined}
+                    className={`quick-pick-option mica-picker-row${active ? ' is-highlighted' : ''}`}
+                    onMouseMove={() => setSelected(index)}
                     onMouseDown={(event) => event.preventDefault()}
                     onClick={() => choose(item)}
                   >
-                    <Icon size={15} className="quick-pick-row-icon" />
-                    <RefRowBody item={item} />
+                    <Icon size={15} />
+                    {item.type === 'action' ? (
+                      <span className="mica-picker-label">{item.label}</span>
+                    ) : (
+                      <RefRowBody item={item} />
+                    )}
                   </button>
                 </Fragment>
               )

@@ -164,7 +164,7 @@ const SCENARIOS = [
     name: '外观规格',
     kind: '外观',
     tone: 'default',
-    note: '颜色、形状、纯图标都走主题令牌与同一套类名；模型快捷按钮默认使用主题强调色，状态动作保留语义色。',
+    note: '快捷操作与工作目录按钮使用同一行样式，危险、警告和成功动作保留状态色。',
     message: '同一排按钮的外观组合（都没有预览，悬停不会出卡片）。',
     buttons: [
       { label: '主操作', action: 'primary', style: { icon: 'zap', color: 'accent' } },
@@ -196,7 +196,7 @@ function DemoQuickbar({ buttons, onAct, onOpenPreview, onLeaveButton, onEnterBut
 
   return (
     <div
-      className="chat-plugin-quickbar"
+      className="chat-workspace-toolbar"
       role="toolbar"
       aria-label="插件快捷操作"
       onMouseLeave={() => {

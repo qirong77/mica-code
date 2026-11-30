@@ -1,0 +1,57 @@
+.context-source-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content max-content;
+  gap: 2px 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.context-source-list[data-detailed] {
+  grid-template-columns: minmax(0, 1fr) max-content max-content max-content;
+}
+
+.context-source-list > .context-source-row {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  column-gap: inherit;
+  align-items: center;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.context-source-bar {
+  position: absolute;
+  z-index: -1;
+  inset: 2px auto 2px 0;
+  min-width: 2px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--mica-arco-accent) 14%, transparent);
+  pointer-events: none;
+}
+
+html[data-appearance='light'] .context-source-bar {
+  background: color-mix(in srgb, var(--mica-arco-accent) 10%, transparent);
+}
+
+.context-source-row .context-source-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.context-source-value {
+  color: var(--mica-arco-text);
+}
+
+.context-source-row .mica-picker-meta,
+.context-source-value {
+  overflow: visible;
+  text-align: right;
+}

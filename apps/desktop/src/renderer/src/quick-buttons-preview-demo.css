@@ -15,7 +15,8 @@
 }
 
 /* 快捷条贴着自己的那一行：直接落在输入框上方时它自带内边距，这里补回来一点上下不贴边。 */
-.quick-buttons-demo-shell .chat-plugin-quickbar {
+.quick-buttons-demo-shell .chat-workspace-toolbar {
+  margin-bottom: 0;
   padding-left: 0;
   padding-right: 0;
 }

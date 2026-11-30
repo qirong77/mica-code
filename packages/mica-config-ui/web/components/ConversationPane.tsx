@@ -168,13 +168,12 @@ export function ConversationPane({ sessionId, refreshToken }: { sessionId: strin
   }, [searched]);
 
   const visible = useMemo(() => {
-    const matched = new Set(searched.map((item) => item.sequence));
+    const matched = new Set(
+      searched.filter((item) => filter === 'all' || conversationFilterOf(item) === filter).map((item) => item.sequence),
+    );
     const narrowed: TurnBlock[] = [];
     for (const block of blocks) {
-      const records =
-        filter === 'all'
-          ? block.records.filter((item) => matched.has(item.sequence))
-          : block.records.filter((item) => matched.has(item.sequence) && conversationFilterOf(item) === filter);
+      const records = block.records.filter((item) => matched.has(item.sequence));
       const turn = block.turn && matched.has(block.turn.sequence) ? block.turn : null;
       if (!turn && records.length === 0) continue;
       narrowed.push({ ...block, turn, records });
@@ -208,42 +207,36 @@ export function ConversationPane({ sessionId, refreshToken }: { sessionId: strin
   return (
     <div className="conversation-pane">
       <div className="session-pane-toolbar conversation-toolbar">
-        <div className="conversation-toolbar-main">
-          <Segmented
-            size="compact"
-            value={filter}
-            ariaLabel="按类型筛选对话记录"
-            options={CONVERSATION_FILTERS.map((entry) => ({
-              value: entry.value,
-              label: `${entry.label} ${counts[entry.value]}`,
-            }))}
-            onChange={(next) => setFilter(next as ConversationFilter)}
+        <Segmented
+          size="compact"
+          value={filter}
+          ariaLabel="按类型筛选对话记录"
+          options={CONVERSATION_FILTERS.map((entry) => ({
+            value: entry.value,
+            label: `${entry.label} ${counts[entry.value]}`,
+          }))}
+          onChange={(next) => setFilter(next as ConversationFilter)}
+        />
+        <label className="conversation-search">
+          <SearchIcon size={13} aria-hidden="true" />
+          <Input
+            type="search"
+            value={query}
+            aria-label="筛选对话记录内容"
+            placeholder="筛选内容…"
+            onChange={setQuery}
           />
-          <label className="conversation-search">
-            <SearchIcon size={13} aria-hidden="true" />
-            <Input
-              type="search"
-              value={query}
-              aria-label="筛选对话记录内容"
-              placeholder="筛选内容…"
-              onChange={setQuery}
-            />
-          </label>
-        </div>
-        <div className="session-pane-actions conversation-toolbar-tail">
-          {/* 不筛选时不重复报总数：筛选条上已经写着载入多少，「加载更早」按钮写着 80 / 148。
-              两处都写会在窄一点的窗口里把工具栏挤成两行。 */}
-          <button
-            type="button"
-            className="ui-link-button"
-            onClick={() => {
-              const scroll = scrollRef.current;
-              if (scroll) scroll.scrollTop = scroll.scrollHeight;
-            }}
-          >
-            回到最新
-          </button>
-        </div>
+        </label>
+        <Button
+          variant="ghost"
+          size="compact"
+          onClick={() => {
+            const scroll = scrollRef.current;
+            if (scroll) scroll.scrollTop = scroll.scrollHeight;
+          }}
+        >
+          回到最新
+        </Button>
       </div>
 
       {/* 工具栏固定在顶部（筛选 / 回到最新），只有记录本身滚动：滚到很上面时那一行
@@ -282,7 +275,7 @@ export function ConversationPane({ sessionId, refreshToken }: { sessionId: strin
             <section
               key={block.key}
               className={`conversation-turn${block.turn ? '' : ' is-continuation'}`}
-              aria-label={block.turn ? '一轮对话' : '上一轮未完的记录'}
+              aria-label={showIndividualRecords ? '匹配的记录' : block.turn ? '一轮对话' : '上一轮未完的记录'}
             >
               {block.turn ? <TurnHead item={block.turn} stats={block.stats} onOpen={openRecords} /> : null}
               {showIndividualRecords
@@ -320,21 +313,28 @@ export function TurnHead({
 }) {
   const ChevronIcon = appIcons.chevronRight;
   const text = conversationPreview(item.content, 4000) || '(空)';
+  const summary = formatTurnStats(stats);
 
   return (
     <div className="conversation-turn-head">
-      <button type="button" className="conversation-row-head" aria-haspopup="dialog" onClick={() => onOpen([item])}>
-        <span className="conversation-seq">{item.sequence}</span>
+      <button
+        type="button"
+        className="mica-picker-row conversation-row-head"
+        aria-haspopup="dialog"
+        onClick={() => onOpen([item])}
+      >
+        <span className="conversation-seq" title={String(item.sequence)}>
+          {item.sequence}
+        </span>
         <span className="conversation-kind conversation-kind-user">你</span>
         <span className="conversation-turn-main">
-          <span className="conversation-turn-text" title={text}>
+          <span className="mica-picker-label conversation-turn-text" title={text}>
             {text}
           </span>
-          <span className="conversation-turn-stats" title={formatTurnStats(stats)}>
-            {formatTurnStats(stats)}
+          <span className="mica-picker-meta conversation-turn-stats" title={summary}>
+            {summary}
           </span>
         </span>
-        <span className="conversation-size" />
         <ChevronIcon className="conversation-chevron" size={14} aria-hidden="true" />
       </button>
     </div>
@@ -349,14 +349,21 @@ export function RecordRow({ item, onOpen }: { item: ConfigWebConversationItem; o
 
   return (
     <div className={`conversation-row conversation-row-${item.type}`}>
-      <button type="button" className="conversation-row-head" aria-haspopup="dialog" onClick={() => onOpen([item])}>
-        <span className="conversation-seq">{item.sequence}</span>
+      <button
+        type="button"
+        className="mica-picker-row conversation-row-head"
+        aria-haspopup="dialog"
+        onClick={() => onOpen([item])}
+      >
+        <span className="conversation-seq" title={String(item.sequence)}>
+          {item.sequence}
+        </span>
         <span className={`conversation-kind conversation-kind-${conversationKindClass(item.type)}`}>
           {conversationItemLabel(item)}
         </span>
         <span className="conversation-main">
           {item.toolName ? (
-            <span className="conversation-tool" title={item.toolName}>
+            <span className="mica-picker-label conversation-tool" title={item.toolName}>
               {item.toolName}
             </span>
           ) : null}
@@ -365,8 +372,7 @@ export function RecordRow({ item, onOpen }: { item: ConfigWebConversationItem; o
           </span>
         </span>
         <span className="conversation-size" title={`${chars.toLocaleString()} 字符`}>
-          {formatCharCount(chars)}
-          <span className="conversation-size-unit"> 字符</span>
+          {formatCharCount(chars)} 字符
         </span>
         <ChevronIcon className="conversation-chevron" size={14} aria-hidden="true" />
       </button>
@@ -378,23 +384,29 @@ export function RunRow({ records, onOpen }: { records: ConfigWebConversationItem
   const ChevronIcon = appIcons.chevronRight;
   const first = records[0]!;
   const last = records[records.length - 1]!;
-  const chars = records.reduce((sum, record) => sum + (record.sizeHint ?? record.content.length), 0);
+  const chars = records.reduce((sum, record) => sum + conversationItemSize(record), 0);
+  const range = `${first.sequence}–${last.sequence}`;
+  const summary = describeConversationRun(records);
 
   return (
     <div className="conversation-row conversation-run">
-      <button type="button" className="conversation-row-head" aria-haspopup="dialog" onClick={() => onOpen(records)}>
-        <span className="conversation-seq">
-          {first.sequence}–{last.sequence}
+      <button
+        type="button"
+        className="mica-picker-row conversation-row-head"
+        aria-haspopup="dialog"
+        onClick={() => onOpen(records)}
+      >
+        <span className="conversation-seq" title={range}>
+          {range}
         </span>
         <span className="conversation-kind conversation-kind-run">{conversationRunLabel(records)}</span>
         <span className="conversation-main">
-          <span className="conversation-preview is-summary" title={describeConversationRun(records)}>
-            {describeConversationRun(records)}
+          <span className="mica-picker-label conversation-preview is-summary" title={summary}>
+            {summary}
           </span>
         </span>
         <span className="conversation-size" title={`${chars.toLocaleString()} 字符`}>
-          {formatCharCount(chars)}
-          <span className="conversation-size-unit"> 字符</span>
+          {formatCharCount(chars)} 字符
         </span>
         <ChevronIcon className="conversation-chevron" size={14} aria-hidden="true" />
       </button>
@@ -443,7 +455,9 @@ export function ConversationDetailModal({
                 ) : null}
               </div>
             ) : null}
-            <pre className="conversation-content">{item.content || '(空)'}</pre>
+            <pre className="conversation-content" data-prose={conversationFilterOf(item) !== 'tools'}>
+              {item.content || '(空)'}
+            </pre>
           </section>
         ))}
       </div>

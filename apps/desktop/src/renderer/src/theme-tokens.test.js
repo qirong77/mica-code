@@ -382,8 +382,6 @@ describe('app.css 颜色 token 主题契约', () => {
       '.chat-selection-bar',
       '.chat-jump',
       '.chat-find',
-      '.chat-command-palette',
-      '.chat-popover',
       '.chat-image-preview img',
       '.quick-pick-panel'
     ]
@@ -399,6 +397,17 @@ describe('app.css 颜色 token 主题契约', () => {
       expect(lightAlpha, `${selector} 亮色阴影`).not.toBeNull()
       expect(lightAlpha, `${selector} 亮色阴影`).toBeGreaterThanOrEqual(10)
       expect(lightAlpha, `${selector} 亮色阴影`).toBeLessThanOrEqual(18)
+    }
+  })
+
+  it('模型、补全和历史弹窗使用同一份亮暗浮层样式', () => {
+    const shared = readFileSync(resolve(RENDERER_DIR, '../../../../../packages/mica-config-ui/web/arco-settings.css'), 'utf8')
+    const surface = blockFor(shared, /:is\(body\.mica-arco-theme, \.mica-config-ui\) \.mica-picker-surface\s*\{/)
+    expect(surface).toContain('background: var(--mica-arco-panel)')
+    expect(surface).toContain('var(--picker-shadow)')
+    expect(shared).toContain("html[data-appearance='light'] .mica-picker-surface")
+    for (const file of ['ChatView.jsx', 'ComposerCompletionPalette.jsx', 'ChatPromptTimeline.jsx', 'SessionQuickOpen.jsx']) {
+      expect(readFileSync(resolve(RENDERER_DIR, file), 'utf8')).toContain('mica-picker-surface')
     }
   })
 

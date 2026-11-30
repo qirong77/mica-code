@@ -1,29 +1,40 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { ArcoAction, Input } from '@mica-config-ui/web'
 import { IconArrowUp, IconFolder, IconFolderOpen } from '@tabler/icons-react'
 import { normalizeCwd, rankCwdMatches, splitCwd } from './cwd-recents'
 import { useQuickPickAnchor } from './quick-pick-anchor'
 
 export function CwdPicker({
-  cwd, invalid, recent = [], onClose, onApply, anchorRef = null, anchorAlign = 'end',
-  error = '', busy = false, ariaLabel = '切换项目目录'
+  cwd,
+  invalid,
+  recent = [],
+  onClose,
+  onApply,
+  anchorRef = null,
+  anchorAlign = 'end',
+  error = '',
+  busy = false,
+  ariaLabel = '切换项目目录'
 }) {
   const [value, setValue] = useState(cwd || '')
   const [query, setQuery] = useState('')
   const [highlight, setHighlight] = useState(0)
   const [pickerOpen, setPickerOpen] = useState(false)
   const inputRef = useRef(null)
+  const selectedRef = useRef(null)
+  const listId = useId()
   const anchorStyle = useQuickPickAnchor(anchorRef, { align: anchorAlign })
   useEffect(() => {
     const onKey = (event) => {
-      if (event.key === 'Escape') onClose()
+      if (!pickerOpen && event.key === 'Escape' && !event.isComposing && event.keyCode !== 229)
+        onClose()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
+  }, [onClose, pickerOpen])
   useEffect(() => {
-    inputRef.current?.focus()
-  }, [])
+    if (!pickerOpen) inputRef.current?.focus()
+  }, [pickerOpen])
   // 没有任何会话记录时至少把当前目录列出来，面板不至于空着
   const entries = useMemo(() => {
     if (recent.length > 0) return recent
@@ -34,8 +45,13 @@ export function CwdPicker({
   useEffect(() => setHighlight(0), [query])
   const activeIndex = Math.min(highlight, Math.max(0, matches.length - 1))
   const activeDir = matches[activeIndex]?.path || ''
+  useEffect(() => {
+    selectedRef.current?.scrollIntoView({ block: 'nearest', container: 'nearest' })
+  }, [activeIndex, activeDir])
   const currentDir = normalizeCwd(cwd)
-  const apply = (path) => { if (!busy) onApply(path) }
+  const apply = (path) => {
+    if (!busy) onApply(path)
+  }
   const submit = () => {
     const next = value.trim()
     if (next) apply(next)
@@ -67,21 +83,28 @@ export function CwdPicker({
         aria-modal="true"
         aria-label={ariaLabel}
         aria-busy={busy}
-        className="quick-pick-panel"
+        inert={pickerOpen}
+        className="quick-pick-dialog mica-picker-surface"
         style={anchorStyle || undefined}
       >
         <div className="quick-pick-head">
           <Input
-            ref={(instance) => { inputRef.current = instance?.dom ?? null }}
+            ref={(instance) => {
+              inputRef.current = instance?.dom ?? null
+            }}
             value={query}
             spellCheck={false}
+            role="combobox"
+            aria-expanded="true"
+            aria-controls={listId}
+            aria-activedescendant={activeDir ? `${listId}-${activeIndex}` : undefined}
             aria-label="搜索项目目录"
             placeholder="选择项目目录（输入以筛选）"
             height={28}
             style={{ fontSize: 13 }}
             onChange={setQuery}
             onKeyDown={(event) => {
-              if (event.nativeEvent.isComposing) return
+              if (event.nativeEvent.isComposing || event.keyCode === 229) return
               if (event.key === 'ArrowDown') {
                 event.preventDefault()
                 moveHighlight(1)
@@ -98,40 +121,58 @@ export function CwdPicker({
         {invalid && (
           <div className="quick-pick-notice">当前目录不存在或已被移动，请选择正确的项目目录。</div>
         )}
-        {error && <div role="alert" className="quick-pick-notice text-danger">{error}</div>}
-        <div role="listbox" aria-label="最近目录" className="quick-pick-list">
-          <button type="button" className="quick-pick-row" disabled={busy} onClick={chooseFolder}>
-            <IconFolderOpen size={15} className="quick-pick-row-icon" />
-            <span className="quick-pick-row-title">选择文件夹…</span>
+        {error && (
+          <div role="alert" className="quick-pick-notice text-danger">
+            {error}
+          </div>
+        )}
+        <div className="quick-pick-list">
+          <button
+            type="button"
+            className="quick-pick-option mica-picker-row"
+            disabled={busy}
+            onClick={chooseFolder}
+          >
+            <IconFolderOpen size={15} />
+            <span className="mica-picker-label">选择文件夹…</span>
           </button>
           {entries.length > 0 && <div className="quick-pick-separator" />}
-          {matches.map((entry, index) => {
-            // 末段（项目名）永远完整显示，只把前面那截截断。
-            const { head, tail } = splitCwd(entry.path)
-            const name = tail || head || '/'
-            const active = index === activeIndex
-            const isCurrent = normalizeCwd(entry.path) === currentDir
-            return (
-              <button
-                key={entry.path}
-                type="button"
-                title={entry.path}
-                disabled={busy}
-                className={`quick-pick-row${active ? ' is-selected' : ''}`}
-                onMouseEnter={() => setHighlight(index)}
-                onClick={() => apply(entry.path)}
-              >
-                <IconFolder size={15} className="quick-pick-row-icon" />
-                <span className="quick-pick-row-main">
-                  <span className="quick-pick-row-title">{name}</span>
-                  <span className="quick-pick-row-path">{tail ? head : ''}</span>
-                </span>
-                <span className="quick-pick-row-tail">
-                  {isCurrent ? '当前' : entry.sessionCount ? `${entry.sessionCount} 个会话` : ''}
-                </span>
-              </button>
-            )
-          })}
+          <div role="listbox" aria-label="最近目录" id={listId}>
+            {matches.map((entry, index) => {
+              const { head, tail } = splitCwd(entry.path)
+              const name = tail || head || '/'
+              const active = index === activeIndex
+              const isCurrent = normalizeCwd(entry.path) === currentDir
+              return (
+                <button
+                  key={entry.path}
+                  id={`${listId}-${index}`}
+                  role="option"
+                  aria-selected={active}
+                  tabIndex={-1}
+                  ref={active ? selectedRef : null}
+                  type="button"
+                  title={entry.path}
+                  disabled={busy}
+                  className={`quick-pick-option mica-picker-row${active ? ' is-highlighted' : ''}`}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onMouseMove={() => setHighlight(index)}
+                  onClick={() => apply(entry.path)}
+                >
+                  <IconFolder size={15} />
+                  <span className="quick-pick-row-main">
+                    <span className="mica-picker-label">{name}</span>
+                    {tail && head && (
+                      <span className="quick-pick-summary mica-picker-meta">{head}</span>
+                    )}
+                  </span>
+                  <span className="mica-picker-meta">
+                    {isCurrent ? '当前' : entry.sessionCount ? `${entry.sessionCount} 个会话` : ''}
+                  </span>
+                </button>
+              )
+            })}
+          </div>
           {matches.length === 0 && <p className="quick-pick-empty">没有匹配的目录</p>}
         </div>
         <footer className="quick-pick-foot">
@@ -145,7 +186,11 @@ export function CwdPicker({
             style={{ fontSize: 12 }}
             onChange={setValue}
             onKeyDown={(event) => {
-              if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+              if (
+                event.key === 'Enter' &&
+                !event.nativeEvent.isComposing &&
+                event.keyCode !== 229
+              ) {
                 event.preventDefault()
                 submit()
               }
@@ -183,13 +228,15 @@ function DirectoryPicker({ initialPath, onClose, onPick }) {
   const [entries, setEntries] = useState([])
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
+  const [depth, setDepth] = useState(0)
 
-  const load = useCallback(async (target) => {
+  const load = useCallback(async (target, nextDepth = 0) => {
     setLoading(true)
     setError('')
     try {
       const result = await window.mica.files.list(target || window.mica.homeDir)
       setCurrent(result?.path || target)
+      setDepth(nextDepth)
       setParent(result?.parentPath || null)
       setEntries((result?.entries || []).filter((entry) => entry.type === 'directory'))
     } catch (err) {
@@ -199,17 +246,22 @@ function DirectoryPicker({ initialPath, onClose, onPick }) {
     }
   }, [])
 
-  useEffect(() => { void load(initialPath) }, [initialPath, load])
+  useEffect(() => {
+    void load(initialPath)
+  }, [initialPath, load])
   useEffect(() => {
     const onKey = (event) => {
-      if (event.key === 'Escape') {
+      if (event.key === 'Escape' && !event.isComposing && event.keyCode !== 229) {
         event.stopPropagation()
-        onClose()
+        event.preventDefault()
+        if (depth && parent) {
+          if (!loading) void load(parent, depth - 1)
+        } else onClose()
       }
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
-  }, [onClose])
+  }, [depth, parent, loading, load, onClose])
 
   return (
     <div
@@ -219,20 +271,28 @@ function DirectoryPicker({ initialPath, onClose, onPick }) {
       <section
         role="dialog"
         aria-modal="true"
-        className="flex h-[min(520px,80vh)] w-[min(520px,calc(100vw-24px))] flex-col overflow-hidden rounded-md border border-line bg-panel/98 shadow-2xl"
+        aria-label="选择文件夹"
+        className="mica-picker-surface flex h-[min(520px,80vh)] w-[min(520px,calc(100vw-24px))] flex-col overflow-hidden"
       >
-        <h2 className="shrink-0 border-b border-line px-3.5 py-2.5 text-sm font-semibold text-fg-max">选择文件夹</h2>
+        <h2 className="shrink-0 border-b border-line px-3.5 py-2.5 text-sm font-semibold text-fg-max">
+          选择文件夹
+        </h2>
         <div className="flex min-w-0 shrink-0 items-center gap-2 border-b border-line px-3.5 py-2">
           <ArcoAction
             iconOnly
-            type="button" title="上级目录" aria-label="上级目录" disabled={!parent}
+            type="button"
+            title="上级目录"
+            aria-label="上级目录"
+            disabled={!parent || loading}
             className="shrink-0"
             style={{ width: 24, height: 24, padding: 0 }}
-            onClick={() => void load(parent)}
+            onClick={() => void load(parent, Math.max(0, depth - 1))}
           >
             <IconArrowUp size={14} />
           </ArcoAction>
-          <span className="min-w-0 flex-1 truncate text-xs text-fg-soft" title={current}>{current || '…'}</span>
+          <span className="min-w-0 flex-1 truncate text-xs text-fg-soft" title={current}>
+            {current || '…'}
+          </span>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto px-1.5 py-1.5">
           {error ? (
@@ -241,29 +301,39 @@ function DirectoryPicker({ initialPath, onClose, onPick }) {
             <p className="px-2 py-1.5 text-xs text-fg-muted">读取中…</p>
           ) : entries.length === 0 ? (
             <p className="px-2 py-1.5 text-xs text-fg-dim">没有子目录</p>
-          ) : entries.map((entry) => (
-            <button
-              key={entry.path} type="button" title={entry.path}
-              className="flex h-9 w-full items-center gap-2 rounded-sm px-2 text-left text-xs text-fg-soft hover:bg-overlay hover:text-fg-max"
-              onClick={() => void load(entry.path)}
-            >
-              <IconFolder size={14} className="shrink-0 opacity-70" />
-              <span className="min-w-0 flex-1 truncate">{entry.name}</span>
-            </button>
-          ))}
+          ) : (
+            entries.map((entry) => (
+              <button
+                key={entry.path}
+                type="button"
+                title={entry.path}
+                className="quick-pick-option mica-picker-row"
+                onClick={() => void load(entry.path, depth + 1)}
+              >
+                <IconFolder size={14} className="shrink-0 opacity-70" />
+                <span className="mica-picker-label">{entry.name}</span>
+              </button>
+            ))
+          )}
         </div>
         <div className="flex shrink-0 items-center gap-2 border-t border-line px-3.5 py-2.5">
           <ArcoAction
-            type="button" disabled={!current}
+            type="button"
+            disabled={!current || loading || !!error}
             className="flex-1"
             style={{ height: 36, paddingInline: 14, fontSize: 12 }}
             onClick={() => current && onPick(current)}
-          >选择此文件夹</ArcoAction>
+          >
+            选择此文件夹
+          </ArcoAction>
           <ArcoAction
             type="button"
+            autoFocus
             style={{ height: 36, paddingInline: 14, fontSize: 12 }}
             onClick={onClose}
-          >取消</ArcoAction>
+          >
+            取消
+          </ArcoAction>
         </div>
       </section>
     </div>

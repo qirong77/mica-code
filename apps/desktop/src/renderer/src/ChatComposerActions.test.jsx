@@ -27,17 +27,17 @@ describe('chat composer icon actions', () => {
     expect(stop).toContain('<IconSquareFilled size={12} />')
   })
 
-  it('keeps labeled composer menu items as full-width Arco rows', () => {
-    const menu = actions.filter((action) => action.includes('role="menuitem"'))
+  it('uses the shared keyboard menu for attachments and plugin panels', () => {
+    const menu = [...composer.matchAll(/<MenuItem\b[\s\S]*?<\/MenuItem>/g)].map(([item]) => item)
     expect(menu).toHaveLength(2) // unified attachment action and manifest-provided actions
     expect(menu[0]).toContain('添加附件')
     expect(menu[0]).toContain('attachInputRef.current?.click()')
     expect(source.match(/ref=\{attachInputRef\}/g)).toHaveLength(1)
     for (const action of menu) {
       expect(action).not.toMatch(/^\s+iconOnly\s*$/m)
-      expect(action).toContain('<span>')
-      // 缺了 mica-arco-row，Arco 会把图标 + 文字居中，整列菜单跟着歪
-      expect(action).toContain('mica-arco-row')
+      expect(action).toContain('className="mica-picker-label"')
+      expect(action).toContain('className="mica-picker-row"')
     }
+    expect(composer).toContain('<MenuList')
   })
 })

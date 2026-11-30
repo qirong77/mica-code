@@ -19,16 +19,6 @@
     height: 6px;
   }
 
-  .main-chat .chat-prompt-more {
-    width: 3px;
-    height: 10px;
-  }
-
-  .main-chat .chat-prompt-panel :is(.chat-prompt-row, .chat-prompt-older) {
-    min-height: 36px;
-    padding-block: 8px;
-  }
-
   .main-chat .chat-context-usage {
     position: relative;
   }
@@ -144,12 +134,12 @@
   display: flex;
   align-items: center;
   justify-content: center;
+  flex: none;
   width: 100%;
-  min-height: 32px;
-  margin-top: 9px;
-  padding: 0 8px;
-  border: 1px solid var(--color-line-strong);
-  border-radius: 6px;
+  min-height: 40px;
+  padding: 0 10px;
+  border: 0;
+  border-top: 1px solid var(--color-line);
   background: transparent;
   color: var(--color-fg-strong);
   font: inherit;

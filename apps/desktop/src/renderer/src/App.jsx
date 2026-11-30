@@ -2613,13 +2613,15 @@ export default function App() {
       if (!(event.metaKey || event.ctrlKey)) return
       if (String(event.key || '').toLowerCase() !== 'p') return
       if (view === 'files' || configPage || pluginPage || branchPickerOpen || prompt) return
+      // The active dialog owns the keyboard, including nested session details and workspace pickers.
+      if (!sessionQuickOpen && event.target instanceof Element && event.target.closest('[role="dialog"], [data-mica-config-modal]')) return
       event.preventDefault()
       event.stopPropagation()
       setSessionQuickOpen((open) => !open)
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
-  }, [view, configPage, pluginPage, branchPickerOpen, prompt])
+  }, [view, configPage, pluginPage, branchPickerOpen, prompt, sessionQuickOpen])
   /**
    * ⌘/Ctrl+K 聚焦侧栏搜索框。它必须**在任何地方**都能用——最常见的位置恰恰是对话
    * 输入框（刚敲完一句话想翻旧会话），所以不能像以前那样见到 textarea 就放手。

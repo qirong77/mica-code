@@ -8,13 +8,7 @@ function promptTitle(message) {
   const firstLine = text.trimStart().split('\n', 1)[0].trim()
   const label = images[0]?.alt
   const imageTitle = label && label !== 'Image' ? label : '图片'
-  const title = firstLine || (images.length ? imageTitle : '用户消息')
-  return title.length > 80 ? `${title.slice(0, 80)}…` : title
-}
-
-function nearestDot(indices, index) {
-  if (index < 0) return -1
-  return indices.reduce((best, value) => Math.abs(value - index) < Math.abs(best - index) ? value : best, indices[0])
+  return firstLine || (images.length ? imageTitle : '用户消息')
 }
 
 /** The gutter and flyout share a hover surface. Only an explicit jump scrolls the transcript. */
@@ -34,10 +28,8 @@ export const ChatPromptTimeline = memo(function ChatPromptTimeline({
   const [height, setHeight] = useState(0)
   const focusOnOpen = useRef(false)
   const titles = useMemo(() => prompts.map(promptTitle), [prompts])
-  const dots = useMemo(() => timelineDotIndices(prompts.length, height), [prompts.length, height])
   const activeIndex = prompts.findIndex((prompt) => prompt.id === activeId)
-  const activeDot = nearestDot(dots, activeIndex)
-  const previewDot = nearestDot(dots, prompts.findIndex((prompt) => prompt.id === previewId))
+  const dots = useMemo(() => timelineDotIndices(prompts.length, height, activeIndex), [prompts.length, height, activeIndex])
   const open = mode !== 'closed'
 
   useLayoutEffect(() => {
@@ -98,27 +90,30 @@ export const ChatPromptTimeline = memo(function ChatPromptTimeline({
     }
   }, [open])
 
-  const pinnedFocus = focusId || activeId || prompts[0]?.id
+  // A null focusId belongs to the paging button. When the last page arrives,
+  // move its focus to the first newly available prompt before handling more keys.
+  const pinnedFocus = focusId === null ? prompts[0]?.id : focusId || activeId || prompts[0]?.id
+  const leavingPager = mode === 'pinned' && focusId === null && !hasOlder && prompts.length > 0
   useLayoutEffect(() => {
     const list = panel.current
     if (!open || !list) return
     // Focusing the paging button must keep it under the pointer through mouseup.
-    if (document.activeElement === list.querySelector('.chat-prompt-older')) {
+    if (hasOlder && document.activeElement === list.querySelector('.chat-prompt-older')) {
       list.scrollTop = 0
       return
     }
-    const id = previewId || (mode === 'pinned' ? pinnedFocus : activeId)
+    const id = leavingPager ? pinnedFocus : previewId || (mode === 'pinned' ? pinnedFocus : activeId)
     const row = id ? list.querySelector(`[data-prompt-id="${CSS.escape(id)}"]`) : list.querySelector('button')
     if (!row) return
     // scrollIntoView would also scroll ancestors when the user is only previewing a prompt.
     const top = row.offsetTop
     if (top < list.scrollTop) list.scrollTop = top
     else if (top + row.offsetHeight > list.scrollTop + list.clientHeight) list.scrollTop = top + row.offsetHeight - list.clientHeight
-    if (focusOnOpen.current) {
+    if (focusOnOpen.current || leavingPager) {
       focusOnOpen.current = false
       row.focus({ preventScroll: true })
     }
-  }, [open, mode, pinnedFocus, previewId, activeId])
+  }, [open, mode, pinnedFocus, previewId, activeId, leavingPager, hasOlder])
 
   const pin = () => {
     if (mode === 'pinned') return close(true)
@@ -135,10 +130,14 @@ export const ChatPromptTimeline = memo(function ChatPromptTimeline({
     close(true)
   }
   const onListKey = (event) => {
-    if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key) || event.isComposing) return
+    if (!['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'].includes(event.key) || event.nativeEvent.isComposing) return
     const buttons = Array.from(panel.current.querySelectorAll('button:not(:disabled)'))
     const index = buttons.indexOf(document.activeElement)
     let next = index + (event.key === 'ArrowDown' ? 1 : -1)
+    if (event.key === 'PageUp' || event.key === 'PageDown') {
+      const step = Math.max(1, Math.floor(panel.current.clientHeight / (buttons[index]?.offsetHeight || 1)))
+      next = index + (event.key === 'PageDown' ? step : -step)
+    }
     if (event.key === 'Home') next = 0
     if (event.key === 'End') next = buttons.length - 1
     event.preventDefault()
@@ -156,23 +155,27 @@ export const ChatPromptTimeline = memo(function ChatPromptTimeline({
         aria-controls={panelId} aria-expanded={open} onClick={pin}
         onKeyDown={(event) => { if (event.key === 'ArrowDown') { event.preventDefault(); pin() } }}>
         {dots.map((index) => <span key={index} aria-hidden="true" className="chat-prompt-dot"
-          data-active={index === activeDot || undefined} data-preview={index === previewDot || undefined}
+          data-active={index === activeIndex || undefined} data-preview={prompts[index].id === previewId || undefined}
           onPointerEnter={(event) => { if (event.pointerType !== 'touch') setPreviewId(prompts[index].id) }} />)}
-        {dots.length < prompts.length && <span className="chat-prompt-more" aria-hidden="true" />}
         {!prompts.length && <IconChevronUp size={12} aria-hidden="true" />}
       </button>
-      <div ref={panel} id={panelId} className="chat-prompt-panel" hidden={!open} onKeyDown={onListKey}>
-        {hasOlder && <button className="chat-prompt-older" type="button" disabled={loadingOlder}
-          onFocus={() => setMode('pinned')} onClick={() => void onLoadOlder()}>
-          <IconChevronUp size={13} aria-hidden="true" />{loadingOlder ? '正在加载…' : '加载更早的提问'}
+      <div ref={panel} id={panelId} className="chat-prompt-panel mica-picker-surface" hidden={!open} onKeyDown={onListKey}>
+        {(hasOlder || leavingPager) && <button className="chat-prompt-older mica-picker-row" type="button" aria-disabled={loadingOlder || !hasOlder}
+          onFocus={() => { setFocusId(null); setPreviewId(''); setMode('pinned') }}
+          onClick={(event) => {
+            event.currentTarget.focus({ preventScroll: true })
+            if (hasOlder && !loadingOlder) void onLoadOlder()
+          }}>
+          <IconChevronUp size={13} aria-hidden="true" /><span className="mica-picker-meta">{loadingOlder ? '正在加载…' : '加载更早的提问'}</span>
         </button>}
         {historyError && <span className="chat-prompt-error" role="status">{historyError}</span>}
-        {open && prompts.map((prompt, index) => <button key={prompt.id} type="button" className="chat-prompt-row"
-          data-prompt-id={prompt.id} data-preview={previewId === prompt.id || undefined}
+        {open && prompts.map((prompt, index) => <button key={prompt.id} type="button"
+          className={`chat-prompt-row mica-picker-row${previewId === prompt.id ? ' is-highlighted' : ''}`} data-prompt-id={prompt.id}
           aria-current={prompt.id === activeId ? 'location' : undefined} tabIndex={prompt.id === pinnedFocus ? 0 : -1}
           title={titles[index]} onPointerEnter={(event) => { if (event.pointerType !== 'touch') setPreviewId(prompt.id) }}
           onFocus={() => { setFocusId(prompt.id); setMode('pinned') }} onClick={() => jump(prompt.id)}>
-          {titles[index]}
+          <span className="mica-picker-label">{titles[index]}</span>
+          {prompt.id === activeId && <span className="mica-picker-meta" aria-hidden="true">当前</span>}
         </button>)}
       </div>
     </nav>

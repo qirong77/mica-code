@@ -48,15 +48,25 @@ describe('anchoredQuickPickStyle', () => {
     expect(end.right).toBe(QUICK_PICK_MARGIN)
   })
 
-  it('never collapses the panel on a short viewport', () => {
+  it('fits between the viewport edges when neither side of the button can fit a list', () => {
     const style = anchoredQuickPickStyle({
       rect: { left: 10, right: 120, top: 60, bottom: 84 },
       viewportWidth: 1440,
       viewportHeight: 90,
       align: 'start'
     })
-    expect(style.maxHeight).toBeGreaterThanOrEqual(120)
+    expect(style.top).toBe(QUICK_PICK_MARGIN)
+    expect(style.maxHeight).toBe(90 - 2 * QUICK_PICK_MARGIN)
     expect(style.maxWidth).toBeGreaterThanOrEqual(240)
+  })
+
+  it('shifts a right-edge toolbar trigger inward and opens below it when space is available', () => {
+    const style = anchoredQuickPickStyle({
+      rect: { left: 233, right: 305, top: 40, bottom: 72 }, viewportWidth: 320, viewportHeight: 600
+    })
+    expect(style.top).toBe(72 + QUICK_PICK_GAP)
+    expect(style.left + style.maxWidth).toBe(320 - QUICK_PICK_MARGIN)
+    expect(style.maxWidth).toBe(240)
   })
 
   it('returns null without a measurable anchor or viewport', () => {

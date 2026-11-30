@@ -12,37 +12,30 @@ describe('ShortcutButton', () => {
   test('uses the shared Arco action and keeps ordinary buttons neutral', () => {
     const tree = ShortcutButton({ shortcut, panelLabel: 'Tools' })
     expect(tree.type).toBe(ArcoAction)
-    expect(tree.props.appearance).toBe('outline')
     expect(tree.props.tone).toBeUndefined()
     expect(tree.props.title).toBe('Tools · Run')
     const html = render()
-    expect(html).toContain('arco-btn-outline')
+    expect(html).toContain('arco-btn-text')
     expect(html).toContain('chat-plugin-quickbar-button')
     expect(html).toContain('Run')
     expect(html).not.toContain('arco-btn-primary')
   })
 
-  test('maps every plugin color and shape consistently', () => {
+  test('uses the toolbar text button for every shape, keeping semantic status colors', () => {
     for (const [color, tone] of [
       [undefined, undefined],
-      ['accent', 'accent'],
+      ['accent', undefined],
       ['danger', 'danger'],
       ['success', 'success'],
       ['warn', 'warning']
     ]) {
-      for (const [shape, appearance] of [
-        [undefined, 'outline'],
-        ['pill', 'outline'],
-        ['soft', 'secondary'],
-        ['plain', 'text']
-      ]) {
+      for (const shape of [undefined, 'pill', 'soft', 'plain']) {
         const value = { ...shortcut, style: { color, shape } }
         const tree = ShortcutButton({ shortcut: value })
         expect(tree.props.tone).toBe(tone)
-        expect(tree.props.appearance).toBe(appearance)
         const html = render({ shortcut: value })
-        expect(html).toContain(`arco-btn-${appearance}`)
-        if (tone && tone !== 'accent') expect(html).toContain(`arco-btn-status-${tone}`)
+        expect(html).toContain('arco-btn-text')
+        if (tone) expect(html).toContain(`arco-btn-status-${tone}`)
       }
     }
   })
@@ -57,7 +50,7 @@ describe('ShortcutButton', () => {
     expect(html).toContain('is-icon-only')
     expect(html).toContain('arco-btn-icon-only')
     expect(html).toContain('<svg')
-    expect(html).toContain('width="13"')
+    expect(html).toContain('width="15"')
     expect(html).toContain('aria-label="Run"')
     expect(html).not.toContain('>Run<')
     expect(html).toContain('is-busy')
@@ -80,9 +73,8 @@ describe('ShortcutButton', () => {
       section: 'settings',
       items: [{ label: 'Item', action: 'run' }]
     }
-    const tree = ShortcutButton({ shortcut: value, active: true })
-    expect(tree.props.appearance).toBe('secondary')
     const html = render({ shortcut: value, active: true, 'aria-expanded': false, disabled: true })
+    expect(html).toContain('arco-btn-secondary')
     expect(html).toContain('is-active')
     expect(html).toContain('aria-pressed="true"')
     expect(html).toContain('aria-expanded="false"')

@@ -550,12 +550,6 @@ html[data-appearance='light'] .chat-jump {
 html[data-appearance='light'] .chat-find {
   box-shadow: 0 6px 18px rgb(0 0 0 / 13%);
 }
-html[data-appearance='light'] .chat-command-palette {
-  box-shadow: 0 10px 32px rgb(0 0 0 / 16%);
-}
-html[data-appearance='light'] .chat-popover {
-  box-shadow: 0 10px 32px rgb(0 0 0 / 16%);
-}
 html[data-appearance='light'] .chat-image-preview img {
   box-shadow: 0 20px 80px rgb(0 0 0 / 17%);
 }
@@ -3211,34 +3205,25 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
   flex-direction: column;
   max-height: min(390px, 52vh);
   overflow: hidden;
-  border: 1px solid color-mix(in srgb, var(--color-fg-max) 13%, transparent);
-  background: var(--color-panel);
-  box-shadow: 0 10px 32px rgb(0 0 0 / 52%);
-  padding: 4px;
-  color: color-mix(in srgb, var(--color-fg-max) 48%, transparent);
-  font-family: var(--chat-font);
-  font-size: 10.5px;
 }
 
 .chat-command-palette-title {
   display: flex;
-  flex: 0 0 auto;
-  min-height: 26px;
+  flex: none;
+  min-height: 28px;
   align-items: center;
   gap: 6px;
   padding: 0 7px;
-  border-bottom: 1px solid color-mix(in srgb, var(--color-fg-max) 7%, transparent);
-  color: color-mix(in srgb, var(--color-fg-max) 32%, transparent);
-  font-size: 9.5px;
+  border-bottom: 1px solid var(--color-line);
+  color: var(--color-fg-muted);
+  font-size: 11px;
+  white-space: nowrap;
 }
 
 .chat-command-palette-title > span:last-child {
   margin-left: auto;
-  color: color-mix(in srgb, var(--color-fg-max) 20%, transparent);
-}
-
-.chat-command-palette-count {
-  color: color-mix(in srgb, var(--color-fg-max) 26%, transparent);
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .chat-completion-filters {
@@ -3267,49 +3252,17 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
   overscroll-behavior: contain;
 }
 
-.chat-command-palette-body > button:not(.arco-btn) {
-  display: grid;
-  width: 100%;
-  min-height: 29px;
-  grid-template-columns: auto auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 5px;
-  padding: 0 7px;
-  text-align: left;
-}
-
-.chat-command-palette-body > button:not(.arco-btn):hover,
-.chat-command-palette-body > button:not(.arco-btn).chat-command-active {
-  background: color-mix(in srgb, var(--color-fg-max) 7%, transparent);
-  color: color-mix(in srgb, var(--color-fg-max) 72%, transparent);
-}
-
-.chat-command-palette code {
-  color: var(--color-fg);
-}
-
 .chat-command-argument {
   color: color-mix(in srgb, var(--color-fg-max) 25%, transparent);
 }
 
-.chat-command-description {
-  min-width: 0;
-  overflow: hidden;
-  color: color-mix(in srgb, var(--color-fg-max) 32%, transparent);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 /* 类型标记（skill / MCP / prompt / API）：实心淡底，是这一行唯一的一枚标记——回答「这是什么」；
    「它从哪来」进了悬停提示（`mica · plugin · computer-use` 那种三段式太长，右侧放不下）。 */
-.chat-command-kind {
+.chat-completion-palette .chat-command-kind {
   flex: none;
   border-radius: 3px;
   background: color-mix(in srgb, var(--color-fg-max) 8%, transparent);
   padding: 1px 4px;
-  color: color-mix(in srgb, var(--color-fg-max) 44%, transparent);
-  font-size: 8.5px;
-  white-space: nowrap;
 }
 
 .chat-command-availability {
@@ -3326,7 +3279,7 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
 
 /* -------------------------------------------------------- 输入框上方的通用浮层
 
-   模型选择与自动压缩两处共用同一个壳（`src/renderer/src/Popover.jsx`）：尺寸与
+   模型与角色选择共用同一个壳（`src/renderer/src/Popover.jsx`）：尺寸与
    锚点只有一份（输入框上方右侧），切换面板时框体不左右跳。关闭时机同样只有一份——点浮层
    以外的地方、焦点离开浮层、按 Esc，判定在 `popover-dismiss.js`。
 
@@ -3341,13 +3294,6 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
   max-height: min(400px, 56vh);
   flex-direction: column;
   overflow: hidden;
-  border: 1px solid color-mix(in srgb, var(--color-fg-max) 13%, transparent);
-  border-radius: 5px;
-  background: var(--color-panel);
-  box-shadow: 0 10px 32px rgb(0 0 0 / 52%);
-  color: color-mix(in srgb, var(--color-fg-max) 62%, transparent);
-  font-family: var(--chat-font);
-  font-size: 10.5px;
 }
 
 .chat-role-palette {
@@ -3410,28 +3356,10 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
   padding: 3px;
 }
 
-.chat-select-palette .chat-popover-body > button:not(.arco-btn) {
-  display: grid;
-  width: 100%;
-  min-height: 25px;
-  grid-template-columns: 16px minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 5px;
-  padding: 0 7px;
-  text-align: left;
-}
-
-.chat-select-palette .chat-popover-body > button:not(.arco-btn):hover,
-.chat-select-palette .chat-popover-body > button:not(.arco-btn).chat-command-active {
-  background: color-mix(in srgb, var(--color-fg-max) 7%, transparent);
-  color: color-mix(in srgb, var(--color-fg-max) 72%, transparent);
-}
-
 /* 输入框补全（@ 文件 / / skill）：两种都是单行列表，能力行前面多一枚类型图标。 */
 .chat-completion-palette {
   /* skill 可能上百条：给到能看见八九行的高度，剩下的靠列表自己滚 */
   max-height: min(330px, 46vh);
-  border-radius: 5px;
   padding: 3px;
   /* 浮层跟着输入框宽度走，窄的时候要能按自己的宽度降级（见下面的容器查询） */
   container-type: inline-size;
@@ -3444,58 +3372,22 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
   max-height: min(420px, 56vh);
 }
 
-.chat-completion-palette:not(.is-capabilities) .chat-command-palette-body > button:not(.arco-btn) {
-  grid-template-columns: minmax(0, auto) minmax(0, 1fr) auto auto;
-  gap: 10px;
+.chat-completion-palette .chat-command-palette-body {
+  padding: 3px 1px;
 }
 
-/* 能力补全：一行放下「叫什么 · 干什么 · 什么类型」。名称列定宽，说明的起点因此每行对齐
-   （按内容取宽会变成每行错开）；说明单行截断，全文在悬停提示里。 */
-.chat-completion-palette.is-capabilities .chat-command-palette-body {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 6px;
+.chat-completion-palette .mica-picker-row {
+  display: grid;
+  grid-template-columns: fit-content(60%) minmax(0, 1fr);
 }
 
-.chat-completion-palette.is-capabilities .chat-command-palette-body > button:not(.arco-btn) {
-  min-height: 30px;
+/* 能力列表固定名称列，使每行的说明对齐。 */
+.chat-completion-palette.is-capabilities .mica-picker-row {
   grid-template-columns: 160px minmax(0, 1fr) auto;
-  gap: 9px;
-  padding: 4px 9px;
-  border: 1px solid transparent;
-  border-radius: 5px;
-  text-align: left;
-  transition:
-    border-color var(--motion-fast),
-    background var(--motion-fast);
-}
-
-.chat-completion-palette.is-capabilities .chat-command-palette-body > button:not(.arco-btn):hover,
-.chat-completion-palette.is-capabilities
-  .chat-command-palette-body
-  > button:not(.arco-btn).chat-command-active {
-  border-color: color-mix(in srgb, var(--color-accent) 55%, transparent);
-  background: color-mix(in srgb, var(--color-accent-subtle) 55%, transparent);
 }
 
 .chat-completion-palette code {
-  overflow: hidden;
-  font-family: var(--chat-font);
-  font-size: 1em;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.chat-completion-palette .chat-command-description {
-  color: var(--color-fg-dim);
-}
-
-.chat-completion-palette.is-capabilities .chat-command-description {
-  /* 单行截断：一行放不下就省略，全文在悬停提示里 */
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font: inherit;
 }
 
 /* 名称里命中查询的字符（CLI 的文件补全同样高亮这一段） */
@@ -3507,8 +3399,8 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
 
 /* 浮层较窄时先丢掉说明列（名称比截断的说明更该留），名称列也回到按内容取宽。 */
 @container (max-width: 640px) {
-  .chat-completion-palette.is-capabilities .chat-command-palette-body > button:not(.arco-btn) {
-    grid-template-columns: minmax(0, auto) auto;
+  .chat-completion-palette.is-capabilities .mica-picker-row {
+    grid-template-columns: minmax(0, 1fr) auto;
   }
 
   .chat-completion-palette.is-capabilities .chat-command-description {
@@ -3518,6 +3410,10 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
 
 /* 窄输入框：说明挤到只剩几个字符反而更难读，只留名称；键位提示同样会折成好几行 */
 @container (max-width: 300px) {
+  .chat-completion-palette:not(.is-capabilities) .mica-picker-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
   .chat-completion-palette .chat-command-description,
   .chat-completion-palette .chat-command-palette-title > span {
     display: none;
@@ -3528,18 +3424,6 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
   color: color-mix(in srgb, var(--color-success) 70%, transparent);
   font-size: 10px;
   text-align: center;
-}
-
-.chat-select-label {
-  min-width: 0;
-  overflow: hidden;
-  color: color-mix(in srgb, var(--color-fg-max) 72%, transparent);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.chat-select-detail {
-  color: color-mix(in srgb, var(--color-fg-max) 28%, transparent);
 }
 
 .chat-select-empty {
@@ -3618,26 +3502,12 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
   grid-column: 1 / 3;
 }
 
-/* 计划行没有「标识」：描述仍然落在描述那一列（标识那格空着）。宁可留一格空白，
-   也不要让「描述」这一列在计划行上往左挪——竖着看那正是最显眼的一处错位。 */
-.chat-todo-dock .chat-task-summary-row > .chat-task-description {
-  grid-column: 6 / -1;
-}
-
 /* 嵌套 subagent 行：6 个格（⎿ + 5 列），5 列 grid 放不下，改用 flex；
  * ⎿ 前缀与活动行 ` ⎿ ` 同宽（3 列），kind/status 保持与主行 grid 列宽一致。 */
 .chat-task-summary-row-nested {
   display: flex;
   align-items: center;
   column-gap: var(--chat-rail-gap);
-}
-
-/* 轨道上的箭头列：能收起的行（todo）在里面放箭头，箭头在列里居中。 */
-.chat-task-lead {
-  display: grid;
-  width: var(--chat-rail-width);
-  place-items: center;
-  color: var(--color-fg-dim);
 }
 
 .chat-task-summary-row-nested .chat-task-child-prefix {
@@ -3658,28 +3528,6 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
 .chat-task-summary-row-nested .chat-task-description {
   flex: 1 1 auto;
   min-width: 0;
-}
-
-.chat-todo-dock .chat-todo-toggle.arco-btn {
-  display: grid;
-  width: 100%;
-  height: auto;
-  /* arco 按钮自带 1px 描边：留着会把这一行的内容整体推右 1px，箭头就和上面几行
-     差一个像素，看着就是没对齐。描边由整行的 hover 底色代替。 */
-  border: 0;
-  /* 同理：arco 按钮的内容默认居中，描述列（1fr）里那截文字会被甩到行中间，
-     和其它几块（左对齐的行按钮）不是同一种排版。 */
-  text-align: left;
-  padding: 0;
-  font: inherit;
-  line-height: inherit;
-  color: inherit;
-}
-
-.chat-todo-toggle .chat-task-kind {
-  display: flex;
-  align-items: center;
-  gap: 4px;
 }
 
 .chat-task-kind,
@@ -3726,11 +3574,6 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
   white-space: nowrap;
 }
 
-.chat-task-children {
-  max-height: 126px;
-  overflow-y: auto;
-}
-
 .chat-task-child {
   display: flex;
   min-width: 0;
@@ -3747,25 +3590,77 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
   white-space: pre;
 }
 
-.chat-task-child-marker {
+/* 计划横跨停靠区，标题箭头和思考行共用轨道。 */
+.chat-plan {
+  grid-column: 1 / -1;
+  min-width: 0;
+  color: var(--color-fg);
+  font-family: var(--reading-font, system-ui, sans-serif);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.chat-plan .chat-todo-toggle.arco-btn {
+  display: flex;
+  width: 100%;
+  height: calc(var(--chat-log-row-height) + 6px);
+  align-items: center;
+  justify-content: flex-start;
+  gap: var(--chat-rail-gap);
+  border: 0;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  font-weight: 500;
+}
+
+.chat-plan .chat-todo-toggle:focus-visible {
+  outline: 1px solid var(--color-accent);
+  outline-offset: -1px;
+}
+
+.chat-plan .chat-task-lead {
   display: grid;
-  width: 15px;
-  flex: 0 0 auto;
+  width: var(--chat-rail-width);
   place-items: center;
-  margin-right: 2px;
+  color: var(--color-fg-muted);
 }
 
-.chat-task-child.chat-todo-in_progress {
-  color: var(--chat-accent);
+.chat-plan-count {
+  color: var(--color-fg-muted);
+  font-size: 11.5px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
 }
 
-.chat-task-child.chat-todo-completed {
+.chat-plan-items {
+  max-height: min(9rem, 24dvh);
+  margin: 0;
+  overflow-y: auto;
+  padding: 0 0 0 calc(var(--chat-rail-width) + var(--chat-rail-gap));
+  list-style: none;
+}
+
+.chat-plan-items li {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr);
+  align-items: start;
+  gap: 6px;
+  padding-block: 2px;
+  overflow-wrap: anywhere;
+}
+
+.chat-plan-items svg {
+  margin-top: calc((1lh - 14px) / 2);
+  color: var(--color-fg-muted);
+}
+
+.chat-plan-items [data-status='in_progress'] svg {
+  color: var(--color-accent);
+}
+
+.chat-plan-items [data-status='completed'] svg {
   color: var(--color-success);
-}
-
-.chat-task-child.chat-todo-completed .chat-task-description {
-  text-decoration: line-through;
-  text-decoration-color: color-mix(in srgb, var(--color-fg-max) 12%, transparent);
 }
 
 /* 任务行：整行可点开详情弹窗，行尾单独一个终止按钮（终止不触发打开）。 */
@@ -5012,15 +4907,8 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
   z-index: 40;
   display: flex;
   min-width: 168px;
-  /* 菜单项不是动作条的图标：动作条那层 22% 的字色只给图标用，菜单继承它就成了
-     「每一项都像被禁用」的一列灰字，所以这里显式把字色交回正文色。 */
-  color: var(--color-fg);
   flex-direction: column;
   padding: 4px;
-  border: 1px solid var(--color-line-strong);
-  border-radius: 8px;
-  background: var(--color-panel);
-  box-shadow: 0 8px 24px var(--color-overlay-heavy);
   /* 插件面板一个个加进来之后菜单会顶到窗口外面，滚动比被裁掉强 */
   max-height: min(60vh, 420px);
   overflow-y: auto;
@@ -5039,22 +4927,10 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
   height: 6px;
 }
 
-.chat-composer-more-menu button {
-  display: flex;
-  width: 100%;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 8px;
-  /* 整行按钮的内容靠左（见 arco-settings.css 的 mica-arco-row）；这里再写一遍是为了
-     漏掉那个类时也只歪一条，不至于整列居中 */
-  justify-content: flex-start;
-  font-size: 12px;
-  text-align: left;
-  white-space: nowrap;
-}
-
-.chat-composer-more-menu button:hover:not(:disabled) {
-  background: var(--color-active);
+.chat-composer-more-menu .mica-menu-item.arco-btn {
+  height: auto;
+  flex: none;
+  font: inherit;
 }
 
 /* 只管动作区直接的按钮。`.chat-composer-more` 里的展开菜单也是 button，
@@ -5115,28 +4991,57 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
   app-region: no-drag;
 }
 
-/* 底栏的按钮（分支、目录）打开的 quick pick 贴着按钮往上长，不再居中：
-   鼠标从按钮到面板只有几像素，选中后回车也还在原处。覆盖层仍铺满窗口接管
-   外部点击关闭，面板按 JS 量出的按钮位置绝对定位（见 quick-pick-anchor.js）。 */
+.session-quick-options {
+  display: grid;
+  grid-template-columns: 8px minmax(0, 1fr) minmax(0, 28%) max-content;
+  align-content: start;
+  column-gap: 8px;
+}
+
+.session-quick-options > .mica-picker-row {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  column-gap: inherit;
+  cursor: pointer;
+}
+
+/* Workspace pickers follow their trigger as the action toolbar wraps. */
 .quick-pick-overlay.is-anchored {
   display: block;
   padding: 0;
 }
 
-.quick-pick-overlay.is-anchored .quick-pick-panel {
+.quick-pick-overlay.is-anchored > section {
   position: absolute;
 }
 
-.quick-pick-panel {
+.quick-pick-panel,
+.quick-pick-dialog {
   display: flex;
   width: min(640px, calc(100vw - 32px));
   /* VS Code 的 quick pick 只占屏幕中间一截：再长就只在列表里滚，不要顶满整屏 */
   max-height: min(520px, 100%);
   flex-direction: column;
   overflow: hidden;
+}
+
+.quick-pick-panel {
   border: 1px solid var(--color-line);
   background: var(--color-panel);
   box-shadow: 0 12px 44px rgb(0 0 0 / 55%);
+}
+
+.quick-pick-option > svg {
+  flex: none;
+}
+
+.quick-pick-option .quick-pick-row-main {
+  flex: 1;
+}
+
+.quick-pick-option .quick-pick-summary {
+  flex: 1 1 0;
 }
 
 .quick-pick-head {
@@ -5799,28 +5704,61 @@ html body #root {
 
    抽屉盖在对话区上而不是挤窄它：这是个「设置 / 状态」面板，边看边改的场景不需要同时
    读到整段对话；而挤窄对话区会让每一条消息重排，代价比遮一下高得多。 */
-/* 输入框上方那条插件快捷操作：悬浮的一行胶囊按钮，和输入框之间留一点空气。 */
-.chat-plugin-quickbar {
-  --control-h: 26px;
+/* Project, branch, references and plugin shortcuts share the same wrapping row. */
+.chat-workspace-toolbar {
   display: flex;
-  min-height: 0;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
-  padding: 6px 8px;
-  overflow-x: auto;
+  align-content: start;
+  gap: 2px 8px;
+  min-width: 0;
+  max-height: min(144px, 23dvh);
+  overflow: hidden auto;
+  overscroll-behavior: contain;
   scrollbar-width: thin;
+  padding: 0 4px;
+  margin-bottom: 8px;
+  color: var(--color-fg-soft);
 }
 
-/* 状态栏 + 快捷按钮：状态栏在上（一条常驻事实），按钮行在下。 */
-.chat-plugin-quickbar-stack {
-  display: flex;
-  min-height: 0;
-  flex-direction: column;
-}
+.chat-workspace-toolbar:empty { display: none; }
 
-/* 插件在输入框上方那条常驻状态：关着面板也要看得见「现在是否生效、连着谁」。
-   它和快捷按钮同排、同一颗胶囊的高度——输入框上方已经有附件缩略图与引用条，
-   再为一行状态单开一层，三层叠起来就把对话挤没了。 */
+.chat-workspace-toolbar .arco-btn {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  flex: none;
+  gap: 6px;
+  min-width: 0;
+  max-width: min(260px, 100%);
+  height: 24px;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: 400 13px/16px var(--reading-font, system-ui, sans-serif);
+}
+.chat-workspace-toolbar > .arco-btn[aria-haspopup] { max-width: min(40%, 260px); }
+.chat-workspace-toolbar .arco-btn > span {
+  min-width: 0;
+  margin-inline: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-workspace-toolbar svg { flex: none; }
+.chat-workspace-toolbar .arco-btn:not(:disabled):is(:hover, [aria-expanded='true'], [aria-pressed='true']) {
+  background: var(--color-active);
+  color: var(--color-fg-strong);
+}
+.chat-workspace-toolbar .arco-btn:focus-visible { outline: 1px solid var(--color-accent); outline-offset: -1px; }
+.chat-workspace-toolbar .arco-btn-status-danger { color: var(--color-danger); }
+.chat-workspace-toolbar .arco-btn-status-success { color: var(--color-success); }
+.chat-workspace-toolbar .arco-btn-status-warning { color: var(--color-warn); }
+.chat-workspace-toolbar .arco-btn:disabled { color: var(--color-fg-faint); }
+
 .chat-plugin-statusbar {
   max-width: 60%;
   gap: 6px;
@@ -5847,7 +5785,7 @@ html body #root {
 }
 
 .chat-plugin-statusbar.tone-accent .chat-plugin-statusbar-dot {
-  background: var(--accent);
+  background: var(--color-accent);
 }
 
 /* 面板动作的一句话回执（成功/失败原因，4 秒后消失）。弹窗标题行与抽屉顶部都用它：
@@ -5875,36 +5813,8 @@ html body #root {
   white-space: nowrap;
 }
 
-.chat-plugin-quickbar::-webkit-scrollbar {
-  height: 3px;
-}
-
-.chat-plugin-quickbar::-webkit-scrollbar-thumb {
-  background: var(--color-line-strong);
-  border-radius: 3px;
-}
-
-.chat-plugin-quickbar-button {
-  display: inline-flex;
-  height: 26px;
-  flex: none;
-  align-items: center;
-  gap: 5px;
-  padding: 0 11px;
-  font: inherit;
-  font-size: 12px;
-  letter-spacing: 0.01em;
-  white-space: nowrap;
-}
-
-/* 插件声明的强调色（清单 / 视图 `shortcuts[].style.color`）：只换前景与描边，
-   底色与尺寸不动——一排按钮里能不能看出「这颗是主操作」靠色相，不靠变大。
-   色值全部来自主题令牌，暗色与亮色各有一份，插件写死颜色必然在另一边读不清。 */
-
-/* 只画图标（`style.iconOnly`）：收成正方形，文字退回 `title` 与无障碍名。
-   宽度与高度一致，一排按钮的基线才不会因为这一颗而高低不齐。 */
-.chat-plugin-quickbar-button.is-icon-only {
-  width: 26px;
+.chat-workspace-toolbar .arco-btn.is-icon-only {
+  width: 24px;
   padding: 0;
   justify-content: center;
 }
@@ -5916,22 +5826,12 @@ html body #root {
   white-space: nowrap;
 }
 
-/* 动作在跑：文字换成三点，宽度不变（按钮不因状态抖动，整排不位移）。 */
-.chat-plugin-quickbar-button.is-busy {
-  letter-spacing: 0.12em;
-}
-
-/* 带子项的按钮（频道 / Pull Request）：菜单本体用共享的 FloatingMenu，这里只给按钮
-   一个定位上下文与一个向下的小箭头。 */
 .chat-plugin-quickbar-group {
   position: relative;
   display: flex;
   flex: none;
-}
-
-.chat-plugin-quickbar-group.is-plugin-start:not(:first-child) {
-  /* 换插件时只拉开一点距离：每颗按钮都有边界了，再加一条竖线就是三种分隔同时出现。 */
-  margin-left: 4px;
+  min-width: 0;
+  max-width: min(260px, 100%);
 }
 
 .chat-plugin-quickbar-badge {
@@ -5960,14 +5860,12 @@ html body #root {
   transform: translateY(-0.5px) rotate(180deg);
 }
 
-/* 动作回的那一句话：「先添加频道」这类，只占一行、不挤走按钮。 */
+/* A plugin reply should not rearrange the controls under the pointer. */
 .chat-plugin-quickbar-note {
-  min-width: 0;
-  overflow: hidden;
-  color: var(--color-warn, #d7a35b);
-  font-size: 11.5px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  margin: 2px 4px 6px;
+  color: var(--color-fg-soft);
+  font: 12px/1.4 var(--reading-font, system-ui, sans-serif);
+  overflow-wrap: anywhere;
 }
 
 /* 浮层皮肤与定位由 Arco Popover 提供，这里只约束内容布局。 */
@@ -6874,6 +6772,15 @@ html body #root {
   max-height: calc(100dvh - 64px);
 }
 
+@media (max-width: 600px), (pointer: coarse) and (max-height: 500px) {
+  .chat-modal-arco-wrap .arco-modal.chat-modal-session-detail {
+    width: calc(100% - 16px - env(safe-area-inset-left) - env(safe-area-inset-right));
+    max-width: none;
+    height: calc(100dvh - 16px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    max-height: none;
+  }
+}
+
 /* 插件面板弹窗比详情弹窗宽：左边一列 176px 的分区 + 右边一列数据表，780px 里连表头都
    排不开。宽度必须写在上面那条 `.arco-modal.chat-modal` 之后——两边同为三个类，靠顺序
    取胜；写在插件面板那一节会被 `--modal-w` 盖回去。
@@ -7009,6 +6916,7 @@ html body #root {
 .chat-popover,
 .chat-command-palette,
 .floating-menu,
+.quick-pick-dialog,
 .quick-pick-panel {
   animation: motion-pop-in var(--motion-base) var(--ease-soft) backwards;
 }
@@ -7021,6 +6929,7 @@ html body #root {
   transform-origin: bottom center;
 }
 
+.quick-pick-dialog,
 .quick-pick-panel {
   transform-origin: top center;
 }
