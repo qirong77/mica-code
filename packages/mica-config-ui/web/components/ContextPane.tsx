@@ -20,6 +20,7 @@ import {
   staleReferenceNote,
   toolSchemaReferenceNote,
 } from '../contextView.js';
+import { ContextSourceList } from './ContextSourceList.js';
 import { Modal } from './Modal.js';
 import { Button, Tag } from './Ui.js';
 import type {
@@ -33,13 +34,6 @@ import type {
 /** 一次渲染 50 条，避免上千条消息一次进 DOM。 */
 const RENDER_STEP = 50;
 
-/**
- * Context 分析：先说清「谁占了 context」，再给能翻到单条的明细。
- *
- * 顶部是分类占比（堆叠条 + 类别表），中间是逐条消息（按体积或顺序、可按类别过滤），
- * 底部折叠着按轮次的走势——这三块回答的是同一个问题的三个粒度，所以放在同一个页签里，
- * 而不是再各开一个入口。
- */
 export function ContextPane({ sessionId, refreshToken }: { sessionId: string; refreshToken: number }) {
   const [analysis, setAnalysis] = useState<ConfigWebContextAnalysis | null>(null);
   const [loading, setLoading] = useState(true);
@@ -72,16 +66,16 @@ export function ContextPane({ sessionId, refreshToken }: { sessionId: string; re
   }, [analysis]);
   if (loading && !analysis) return <div className="session-loading">正在分析上下文…</div>;
   if (error && !analysis) return <div className="ui-alert">{error}</div>;
-  if (!analysis || !sources) return null;
+  if (!analysis || !sources) return <div className="session-loading">没有存档分析数据。</div>;
   const { total, rows } = sources;
 
   return (
-    <div className="context-pane">
+    <div className="context-pane" aria-busy={loading}>
+      {error ? <p className="context-note context-note-warn" role="status">刷新失败，显示上次读取的快照。{error}</p> : null}
       <ContextOverview analysis={analysis} total={total} rows={rows} />
       <ContextToolSchemaSection analysis={analysis} />
-      <ContextCategoryTable analysis={analysis} rows={rows} />
-      <ContextEstimateNote analysis={analysis} />
       <ContextItemList items={analysis.items} total={total} />
+      <ContextEstimateNote analysis={analysis} />
       <ContextTurnList analysis={analysis} activeTurn={activeTurn} onOpenTurn={setActiveTurn} />
       {activeTurn ? <TurnModal sessionId={sessionId} turn={activeTurn} onClose={() => setActiveTurn(null)} /> : null}
     </div>
@@ -93,47 +87,25 @@ type ContextSourceRows = ReturnType<typeof contextSourceRows>;
 function ContextOverview({ analysis, total, rows }: { analysis: ConfigWebContextAnalysis; total: number; rows: ContextSourceRows }) {
   const staleNote = staleReferenceNote(analysis);
   const bodyNote = bodyOverInputNote(analysis);
+  const overhead = overheadNote(analysis);
+  const inputBasis = analysis.lastInputTokens > 0 && total === analysis.lastInputTokens;
   return (
-    <section className="context-overview simple-card">
-      {rows.length > 0 && total > 0 ? (
-        <>
-          <div className="context-stacked-bar" role="img" aria-label="上下文占用构成">
-            {rows.map((segment) => (
-              <span
-                key={segment.key}
-                className={`context-seg ${contextKindClass(segment.kind)}`}
-                style={{ flexGrow: Math.max(segment.tokens, 1), flexBasis: 0 }}
-                title={`${segment.label} · ~${formatTokens(segment.tokens)} tokens · ${segment.shareLabel}`}
-              />
-            ))}
-          </div>
-          <div className="context-legend">
-            {rows.map((segment) => (
-              <span key={segment.key}>
-                <i className={`context-dot ${contextKindClass(segment.kind)}`} />
-                {segment.label}
-                <em>{formatTokens(segment.tokens)}</em>
-                <small>{segment.shareLabel}</small>
-              </span>
-            ))}
-          </div>
-        </>
-      ) : null}
-
-      <div className="context-facts">
-        <span>
-          持久化消息体 ~<strong>{formatTokens(analysis.messageTokens)}</strong> tokens（
-          {analysis.items.length} 条）
+    <section className="context-overview simple-card" aria-label="占用来源">
+      <div className="context-section-head">
+        <h3>占用来源</h3>
+        <span className="muted-text">
+          {inputBasis ? '最近请求 input' : '消息体估算'} {inputBasis ? '' : '~'}{total.toLocaleString()} tokens
         </span>
-        {analysis.lastInputTokens > 0 ? (
-          <span>最近一次请求 input {analysis.lastInputTokens.toLocaleString()}</span>
-        ) : null}
-        {analysis.staleInput?.compactedTokens ? (
-          <span>压缩后估算 ~{formatTokens(analysis.staleInput.compactedTokens)}</span>
-        ) : null}
-        {analysis.contextWindowSize ? <span>窗口 {formatTokens(analysis.contextWindowSize)}</span> : null}
       </div>
-
+      {rows.length ? <ContextSourceList rows={rows} detailed /> : <p className="context-note">这份快照里没有可拆解的消息体。</p>}
+      <div className="context-facts">
+        <span>已保存 {analysis.items.length} 条消息{inputBasis && total !== analysis.messageTokens ? ` · ~${analysis.messageTokens.toLocaleString()} tokens` : ''}</span>
+        {analysis.staleInput?.compactedTokens ? (
+          <span>压缩后估算 ~{analysis.staleInput.compactedTokens.toLocaleString()} tokens</span>
+        ) : null}
+        {analysis.contextWindowSize ? <span>窗口 {analysis.contextWindowSize.toLocaleString()}</span> : null}
+      </div>
+      {overhead ? <p className="context-note context-note-warn">{overhead}</p> : null}
       {staleNote ? <p className="context-note context-note-warn">{staleNote}</p> : null}
       {bodyNote ? <p className="context-note">{bodyNote}</p> : null}
     </section>
@@ -146,17 +118,15 @@ function ContextToolSchemaSection({ analysis }: { analysis: ConfigWebContextAnal
   return (
     <section className="context-tool-schemas simple-card">
       <div className="context-section-head">
-        <h3>工具定义（估算）</h3>
-        <span className="muted-text">独立展示，不拆分或加回请求差额</span>
+        <h3>工具定义</h3>
+        {summary ? (
+          <span className="context-schema-summary">
+            {summary.otherTools.length + mcpToolCount} 个工具 · ~{summary.totalTokens.toLocaleString()} tokens
+          </span>
+        ) : null}
       </div>
       {summary ? (
         <>
-          <div className="context-tool-schema-total">
-            <span>Tool Schema 总数</span>
-            <strong>
-              ~{formatTokens(summary.totalTokens)} tokens · {summary.otherTools.length + mcpToolCount} 个工具
-            </strong>
-          </div>
           <table className="context-table context-tool-schema-table">
             <thead>
               <tr>
@@ -172,7 +142,7 @@ function ContextToolSchemaSection({ analysis }: { analysis: ConfigWebContextAnal
                 <td className="is-num">{summary.otherTokens.toLocaleString()}</td>
               </tr>
               <tr>
-                <td>MCP 工具（含下方 server 明细）</td>
+                <td>MCP 工具</td>
                 <td className="is-num muted-text">{mcpToolCount}</td>
                 <td className="is-num">{summary.mcpTokens.toLocaleString()}</td>
               </tr>
@@ -180,18 +150,18 @@ function ContextToolSchemaSection({ analysis }: { analysis: ConfigWebContextAnal
           </table>
           {summary.mcpServers.length > 0 ? (
             <div className="context-tool-schema-servers">
-              <div className="context-tool-schema-subhead">MCP server / 工具明细（已包含在 MCP 工具总数中）</div>
+              <div className="context-tool-schema-subhead">MCP 工具明细</div>
               {summary.mcpServers.map((server) => (
                 <details key={server.name} className="context-tool-schema-server">
                   <summary>
                     <span title={server.name}>{server.name}</span>
-                    <span className="muted-text">{server.tools.length} 个工具 · ~{formatTokens(server.tokens)}</span>
+                    <span className="muted-text">{server.tools.length} 个工具 · ~{server.tokens.toLocaleString()}</span>
                   </summary>
                   <div className="context-tool-schema-tools">
                     {server.tools.map((tool) => (
                       <div key={`${server.name}:${tool.name}`} className="context-tool-schema-tool">
                         <span title={tool.name}>{tool.name}</span>
-                        <span>~{formatTokens(tool.tokens)}</span>
+                        <span>~{tool.tokens.toLocaleString()}</span>
                       </div>
                     ))}
                   </div>
@@ -200,58 +170,8 @@ function ContextToolSchemaSection({ analysis }: { analysis: ConfigWebContextAnal
             </div>
           ) : null}
         </>
-      ) : (
-        <p className="context-note">{toolSchemaReferenceNote(analysis)}</p>
-      )}
-      {summary ? <p className="context-note">{toolSchemaReferenceNote(analysis)}</p> : null}
-    </section>
-  );
-}
-
-function ContextCategoryTable({ analysis, rows }: { analysis: ConfigWebContextAnalysis; rows: ContextSourceRows }) {
-  if (!rows.length) return null;
-  const overheadNoteText = overheadNote(analysis);
-
-  return (
-    <section className="context-categories simple-card">
-      <div className="context-section-head">
-        <h3>占用来源</h3>
-        <span className="muted-text">最近一次请求 input 与消息体估算同一张表</span>
-      </div>
-      <table className="context-table">
-        <thead>
-          <tr>
-            <th scope="col">来源</th>
-            <th scope="col" className="is-num">
-              条数
-            </th>
-            <th scope="col" className="is-num">
-              估算 tokens
-            </th>
-            <th scope="col">占比</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((row) => (
-            <tr key={row.key}>
-              <td>
-                <span className={`context-badge ${contextKindClass(row.kind)}`}>{row.label}</span>
-              </td>
-              <td className="is-num muted-text">{row.count ?? '—'}</td>
-              <td className="is-num">{row.tokens.toLocaleString()}</td>
-              <td>
-                <span className="context-share">
-                  <span className="context-share-track" aria-hidden="true">
-                    <i className={contextKindClass(row.kind)} style={{ width: `${row.sharePct}%` }} />
-                  </span>
-                  <em>{row.shareLabel}</em>
-                </span>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      {overheadNoteText ? <p className="context-note context-note-warn">{overheadNoteText}</p> : null}
+      ) : null}
+      <p className="context-note">{toolSchemaReferenceNote(analysis)}</p>
     </section>
   );
 }
@@ -311,7 +231,7 @@ function ContextItemList({ items, total }: { items: ConfigWebContextItem[]; tota
     <section className="context-items simple-card">
       <div className="context-section-head">
         <h3>逐条明细</h3>
-        <span className="muted-text">按体积排序，点开可看内容与体积</span>
+        <span className="muted-text">点开查看内容与体积</span>
       </div>
 
       <div className="context-item-filters">

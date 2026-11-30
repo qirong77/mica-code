@@ -36,13 +36,21 @@ export function timelineUserMessages(transcript, previous) {
   return next
 }
 
-/** VS Code's gutter uses 4px dots, 4px gaps, 8px vertical padding and a 12px edge inset. */
-export function timelineDotIndices(count, height) {
+/** Allow for 6px touch dots, 4px gaps, handle padding and the viewport inset. */
+export function timelineDotIndices(count, height, activeIndex = -1) {
   const space = height - 2 * (12 + 8)
-  const fits = count <= 50 && count * 8 - 4 <= space
-  const limit = height > 0 && !fits ? Math.max(2, Math.floor((space - 8) / 8)) : 50
-  const dots = Math.min(count, 50, limit)
-  return Array.from({ length: dots }, (_, index) => dots === count ? index : Math.round(index * (count - 1) / (dots - 1)))
+  const capacity = height > 0 ? Math.max(2, Math.floor((space + 4) / 10)) : 5
+  const dots = Math.min(count, 5, capacity)
+  if (dots === count) return Array.from({ length: count }, (_, index) => index)
+  const indices = Array.from({ length: dots }, (_, index) => Math.round(index * (count - 1) / (dots - 1)))
+  if (dots >= 3 && activeIndex > 0 && activeIndex < count - 1 && !indices.includes(activeIndex)) {
+    let closest = 1
+    for (let index = 2; index < dots - 1; index++) {
+      if (Math.abs(indices[index] - activeIndex) < Math.abs(indices[closest] - activeIndex)) closest = index
+    }
+    indices[closest] = activeIndex
+  }
+  return indices
 }
 
 /** 上方还有对话（能往上跳）吗。只看前两条也成立：锚点大于 0 ⟺ 第二条已滚到顶部。 */

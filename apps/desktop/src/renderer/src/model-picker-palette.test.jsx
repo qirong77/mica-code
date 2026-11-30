@@ -32,7 +32,7 @@ const popover = readFileSync(new URL('./Popover.jsx', import.meta.url), 'utf8')
 const styleOf = (selector) => css.match(new RegExp(`${selector}\\s*\\{([^}]+)\\}`))?.[1] || ''
 
 describe('model palette', () => {
-  test('lists every real model in two lines without a search box', () => {
+  test('lists the model, provider and check mark in one row without a search box', () => {
     const markup = render()
     // 模型通常只有几条：一次打开全列出来，不再先给一个搜索框
     expect(markup).not.toContain('chat-picker-search')
@@ -42,10 +42,9 @@ describe('model palette', () => {
       expect(markup).toContain(`>${model.label}<`)
       if (model.detail) expect(markup).toContain(`>${model.detail}<`)
     }
-    expect(markup.match(/class="chat-picker-option chat-model-option/g)).toHaveLength(models.length)
-    // 名字与提供商分两行：同一行里名字在前、提供商在后
-    const row = markup.slice(markup.indexOf('chat-model-option'), markup.indexOf('krill/deepseek-v4'))
-    expect(row.indexOf('gpt-6-sol')).toBeLessThan(row.indexOf('us-codexgo'))
+    expect(markup.match(/class="mica-picker-row chat-picker-option/g)).toHaveLength(models.length)
+    expect(markup).toMatch(/class="mica-picker-label">gpt-6-sol<\/span><span class="mica-picker-meta" title="us-codexgo">us-codexgo<\/span><svg/)
+    expect(styleOf('\\.main-chat \\.chat-picker-option')).toContain('grid-template-columns: minmax(0, 1fr) fit-content(38%) 14px')
   })
 
   test('checks the current model instead of offering a second level of menus', () => {

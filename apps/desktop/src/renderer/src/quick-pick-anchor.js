@@ -16,35 +16,35 @@ const MAX_HEIGHT = 360
  * - `align: 'start'`：面板左边缘与按钮左边缘对齐（左下角的分支按钮）。
  * - `align: 'end'`：面板右边缘与按钮右边缘对齐（右下角的目录按钮）。
  *
- * 高度最多 360px，宽高同时受按钮到窗口边缘的可用空间约束，
- * 也不会盖住触发按钮。窗口太小、算不出可用空间时返回 null，调用方退回居中布局。
+ * 优先向上展开。上方放不下时改用下方，两侧都很矮时使用视口内可用高度。
  */
 export function anchoredQuickPickStyle({ rect, viewportWidth, viewportHeight, align = 'start' }) {
   const width = Number(viewportWidth) || 0
   const height = Number(viewportHeight) || 0
   if (!rect || width <= 0 || height <= 0) return null
-  const style = {
-    bottom: Math.round(Math.max(QUICK_PICK_MARGIN, height - rect.top + QUICK_PICK_GAP)),
-    maxHeight: Math.round(
-      Math.min(MAX_HEIGHT, Math.max(MIN_HEIGHT, rect.top - QUICK_PICK_GAP - QUICK_PICK_MARGIN))
-    )
+  const fromEnd = align === 'end'
+  const inset = Math.round(Math.max(QUICK_PICK_MARGIN,
+    Math.min(fromEnd ? width - rect.right : rect.left, width - QUICK_PICK_MARGIN - MIN_WIDTH)))
+  const style = { [fromEnd ? 'right' : 'left']: inset, maxWidth: Math.max(0, width - inset - QUICK_PICK_MARGIN) }
+  const above = rect.top - QUICK_PICK_GAP - QUICK_PICK_MARGIN
+  const below = height - rect.bottom - QUICK_PICK_GAP - QUICK_PICK_MARGIN
+  if (above >= MIN_HEIGHT) {
+    style.bottom = Math.round(height - rect.top + QUICK_PICK_GAP)
+    style.maxHeight = Math.min(MAX_HEIGHT, Math.floor(above))
+  } else if (below >= MIN_HEIGHT) {
+    style.top = Math.round(rect.bottom + QUICK_PICK_GAP)
+    style.maxHeight = Math.min(MAX_HEIGHT, Math.floor(below))
+  } else {
+    style.top = QUICK_PICK_MARGIN
+    style.maxHeight = Math.max(0, height - 2 * QUICK_PICK_MARGIN)
   }
-  if (align === 'end') {
-    style.right = Math.round(Math.max(QUICK_PICK_MARGIN, width - rect.right))
-    style.maxWidth = Math.round(Math.max(MIN_WIDTH, rect.right - QUICK_PICK_MARGIN))
-    return style
-  }
-  const left = Math.round(Math.max(QUICK_PICK_MARGIN, rect.left))
-  style.left = left
-  style.maxWidth = Math.round(Math.max(MIN_WIDTH, width - left - QUICK_PICK_MARGIN))
   return style
 }
 
 /**
  * 打开期间跟随触发按钮定位：打开时量一次，窗口尺寸变化时重量。
  *
- * 面板只在打开期间存在，底栏本身不随滚动移动，所以不需要滚动/观察者监听；
- * 拿不到 anchor（没有 ref、已卸载）就返回 null，让面板回到默认的居中样式。
+ * 快捷按钮异步到达或工具栏换行时，已经打开的面板也要跟随触发按钮。
  */
 export function useQuickPickAnchor(anchorRef, { align = 'start', enabled = true } = {}) {
   const [style, setStyle] = useState(null)
@@ -69,8 +69,18 @@ export function useQuickPickAnchor(anchorRef, { align = 'start', enabled = true 
       )
     }
     measure()
+    const toolbar = anchorRef?.current?.closest('.chat-workspace-toolbar')
+    const observer = toolbar ? new ResizeObserver(measure) : null
+    if (toolbar) {
+      observer.observe(toolbar)
+      toolbar.addEventListener('scroll', measure, { passive: true })
+    }
     window.addEventListener('resize', measure)
-    return () => window.removeEventListener('resize', measure)
+    return () => {
+      window.removeEventListener('resize', measure)
+      observer?.disconnect()
+      toolbar?.removeEventListener('scroll', measure)
+    }
   }, [align, anchorRef, enabled])
   return style
 }

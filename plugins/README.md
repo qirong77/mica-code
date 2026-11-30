@@ -925,7 +925,7 @@ ctx.desktop.panel({
   ——`icon` 取 `@mica-config-ui/web` 那张 lucide 图标表的名字（`globe` / `external` / `search` /
   `zap` …，与清单 `icon` 同一张表），`color` 取 `accent | danger | success | warn`，`shape` 取
   `pill | soft | plain`，`iconOnly` 只画图标（`label` 退回 `title` 与无障碍名）。画成什么样由
-  宿主决定：颜色来自主题令牌（`--color-accent` 在明暗两套里是不同色值），图标走 app 的
+  宿主决定。桌面端将快捷操作排在目录、分支、引用文件和选择能力之后，与这些按钮共同换行。普通操作用中性色，危险、成功和警告动作的颜色来自主题令牌（`--color-accent` 在明暗两套里是不同色值），图标走 app 的
   `PluginIcon`，插件既不该自带图标库，也不该写死颜色——写死的颜色总有一边读不清。认不出的
   取值当没写（不猜一个差不多的颜色），`iconOnly` 没有 `icon` 时退回带文字，免得画出一颗空按钮。
 - **弹窗也是按钮的一种落点**：插件从 `action` 里回 `dialog`（而不是把一整页界面画出来），宿主
@@ -955,7 +955,7 @@ ctx.desktop.panel({
   （面板关着也看得见），`null` 表示此刻不该有状态行。它只该说「这个能力现在生效没有」
   这类用户需要在打字之前就知道的事实，不要拿它广播进度。
 - 没有快捷按钮的面板也会出现在输入框旁边那个「+」菜单里（按清单顺序），标签取
-  `desktop.panel.label`；所以「配置类」入口不必为了能被打开而声明一个常驻胶囊按钮。
+  `desktop.panel.label`；所以「配置类」入口不必为了能被打开而声明一个常驻工具栏按钮。
   按钮的 `tone` 取 `primary`（这一块的主动作）/ `default`（普通描边按钮）/ `ghost`（行内的
   次要动作，常态无边框）/ `danger`；**不声明等于 `default`**（有描边和底色，一眼看得出是
   按钮），一个 section 里最多一个 `primary`。按钮还能带 `icon`（`add` / `trash` / `edit` /

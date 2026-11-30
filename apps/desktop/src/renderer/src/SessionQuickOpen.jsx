@@ -11,29 +11,17 @@ import { buildSessionQuickOpenItems } from './session-quick-open-rows'
  * 会话运行状态位：与侧栏同一套颜色（绿=运行中、红=上一轮失败、蓝=有未读）。
  * 没有状态时也占位，否则各行的标题列会随状态多少左右跳。
  */
+const stateDots = {
+  running: { label: '对话正在运行', look: 'rounded-full bg-success chat-dot-running' },
+  error: { label: '上一轮没有正常运行完成', look: 'rounded-sm bg-danger' },
+  unread: { label: '有未读结果', look: 'rounded-full bg-info' },
+  awaiting: { label: '正在等你做一个选择', look: 'scale-90 rotate-45 rounded-xs bg-ask' }
+}
+
 function StateDot({ state }) {
-  if (state === 'running') {
-    return (
-      <span
-        className="size-2 shrink-0 rounded-full bg-success chat-dot-running"
-        title="对话正在运行"
-      />
-    )
-  }
-  if (state === 'error') {
-    return (
-      <span className="size-2 shrink-0 rounded-full bg-danger" title="上一轮没有正常运行完成" />
-    )
-  }
-  if (state === 'unread') {
-    return <span className="size-2 shrink-0 rounded-full bg-info" title="有未读结果" />
-  }
-  if (state === 'awaiting') {
-    return (
-      <span className="size-2 shrink-0 rounded-full bg-ask" title="正在等你做一个选择" />
-    )
-  }
-  return <span aria-hidden="true" className="size-2 shrink-0" />
+  const dot = stateDots[state]
+  if (!dot) return <span aria-hidden="true" className="size-2 shrink-0" />
+  return <span role="img" aria-label={dot.label} title={dot.label} className={`size-2 shrink-0 ${dot.look}`} />
 }
 
 /**
@@ -58,6 +46,7 @@ export function SessionQuickOpen({
   const [active, setActive] = useState(0)
   const inputRef = useRef(null)
   const listRef = useRef(null)
+  const opener = useRef(null)
   const onCloseRef = useRef(onClose)
   onCloseRef.current = onClose
   const id = useId()
@@ -74,10 +63,11 @@ export function SessionQuickOpen({
   const activeIndex = items.length ? Math.min(active, items.length - 1) : -1
 
   useEffect(() => {
+    if (!opener.current) opener.current = document.activeElement
     const focus = () => {
       const input = inputRef.current
       if (!input) return
-      input.focus()
+      input.focus({ preventScroll: true })
       input.select()
     }
     focus()
@@ -95,17 +85,12 @@ export function SessionQuickOpen({
   }, [items])
 
   useEffect(() => {
-    listRef.current
-      ?.querySelector(`[data-quick-index="${activeIndex}"]`)
-      ?.scrollIntoView?.({ block: 'nearest' })
-  }, [activeIndex, items])
-
-  useEffect(() => {
     const closeOnEscape = (event) => {
       if (event.key !== 'Escape' || event.isComposing) return
       event.preventDefault()
       event.stopPropagation()
       onCloseRef.current()
+      opener.current?.focus?.({ preventScroll: true })
     }
     document.addEventListener('keydown', closeOnEscape, true)
     return () => document.removeEventListener('keydown', closeOnEscape, true)
@@ -127,22 +112,34 @@ export function SessionQuickOpen({
     if (item) onOpenSession(item.session)
   }
 
+  const updateQuery = (value) => {
+    setQuery(value)
+    setActive(0)
+    listRef.current.scrollTop = 0
+  }
+  const clearSearch = () => {
+    updateQuery('')
+    inputRef.current?.focus({ preventScroll: true })
+  }
   const handleKey = (event) => {
-    if (event.nativeEvent.isComposing) return
-    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-      if (!items.length) return
-      event.preventDefault()
-      setActive((activeIndex + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length)
-    } else if (event.key === 'PageDown' || event.key === 'PageUp') {
-      if (!items.length) return
-      event.preventDefault()
-      setActive((index) =>
-        Math.min(items.length - 1, Math.max(0, index + (event.key === 'PageDown' ? 10 : -10)))
-      )
-    } else if (event.key === 'Enter') {
-      event.preventDefault()
-      choose(items[activeIndex])
+    if (event.nativeEvent.isComposing || !['Enter', 'ArrowDown', 'ArrowUp', 'PageDown', 'PageUp'].includes(event.key)) return
+    event.preventDefault()
+    event.stopPropagation()
+    if (event.key === 'Enter') return choose(items[activeIndex])
+    if (!items.length) return
+    const list = listRef.current
+    const down = event.key === 'ArrowDown' || event.key === 'PageDown'
+    let next = (activeIndex + (down ? 1 : -1) + items.length) % items.length
+    if (event.key === 'PageDown' || event.key === 'PageUp') {
+      const step = Math.max(1, Math.floor(list.clientHeight / (list.children[activeIndex].offsetHeight || 1)))
+      next = Math.min(items.length - 1, Math.max(0, activeIndex + (down ? step : -step)))
     }
+    const row = list.children[next]
+    if (row.offsetTop < list.scrollTop) list.scrollTop = row.offsetTop
+    else if (row.offsetTop + row.offsetHeight > list.scrollTop + list.clientHeight) {
+      list.scrollTop = row.offsetTop + row.offsetHeight - list.clientHeight
+    }
+    setActive(next)
   }
 
   return (
@@ -155,10 +152,8 @@ export function SessionQuickOpen({
     >
       <div
         role="dialog"
-        aria-modal="true"
         aria-label="快速打开会话"
-        className="absolute left-1/2 top-2 flex max-h-[min(520px,calc(100%-16px))] w-[min(680px,calc(100%-24px))] -translate-x-1/2 flex-col overflow-hidden rounded-md border border-line-strong bg-panel/98 text-fg-strong shadow-2xl backdrop-blur"
-        onKeyDown={handleKey}
+        className="mica-picker-surface absolute left-1/2 top-2 flex max-h-[min(520px,calc(100%-16px))] w-[min(680px,calc(100%-24px))] -translate-x-1/2 flex-col overflow-hidden"
       >
         <div className="flex h-10 shrink-0 items-center gap-2 border-b border-line-soft px-3">
           <Input
@@ -173,28 +168,21 @@ export function SessionQuickOpen({
             autoComplete="off"
             spellCheck={false}
             value={query}
-            className="min-w-0 flex-1"
+            className="min-w-0 flex-1 [&_input]:text-[13px] pointer-coarse:[&_input]:text-[16px]"
             height={28}
-            style={{ fontSize: 13 }}
             prefix={<IconSearch size={15} />}
-            onChange={(value) => {
-              setQuery(value)
-              setActive(0)
-            }}
+            onChange={updateQuery}
+            onKeyDown={handleKey}
           />
-          {query && (
+          {query && items.length > 0 && (
             <ArcoAction
               iconOnly
               type="button"
               title="清除搜索"
               aria-label="清除搜索"
               className="shrink-0"
-              style={{ width: 20, height: 20, padding: 0 }}
-              onClick={() => {
-                setQuery('')
-                setActive(0)
-                inputRef.current?.focus()
-              }}
+              style={{ width: 32, height: 32, padding: 0 }}
+              onClick={clearSearch}
             >
               <IconX size={14} />
             </ArcoAction>
@@ -206,7 +194,7 @@ export function SessionQuickOpen({
           id={`${id}-options`}
           role="listbox"
           aria-label="会话"
-          className="min-h-0 overflow-y-auto px-1 py-1"
+          className="session-quick-options relative min-h-0 overflow-y-auto overscroll-contain p-1 empty:p-0"
         >
           {items.map((item, index) => {
             const state = liveSessionRowState({
@@ -226,22 +214,18 @@ export function SessionQuickOpen({
                 role="option"
                 aria-selected={activeIndex === index}
                 data-quick-index={index}
-                className={`flex h-7 cursor-default items-center gap-2 rounded-sm px-2 text-[13px] ${
-                  activeIndex === index
-                    ? 'bg-active text-fg-max'
-                    : 'text-fg-strong hover:bg-list-hover'
-                }`}
-                onPointerMove={() => setActive(index)}
-                onPointerDown={(event) => event.preventDefault()}
+                className={`mica-picker-row${activeIndex === index ? ' is-highlighted' : ''}`}
+                onPointerMove={(event) => { if (event.pointerType !== 'touch') setActive(index) }}
+                onPointerDown={(event) => { if (event.pointerType === 'mouse') event.preventDefault() }}
                 onClick={() => choose(item)}
               >
                 <StateDot state={state} />
-                <span className="min-w-0 flex-1 truncate" title={item.title}>
+                <span className="mica-picker-label flex-1" title={item.title}>
                   <Highlighted text={item.title} ranges={item.titleRanges} />
                 </span>
                 <span
-                  className="max-w-[45%] min-w-0 truncate text-[11px] text-fg-muted"
-                  title={item.cwd || item.groupName}
+                  className="mica-picker-meta"
+                  title={[item.groupName, item.cwd].filter(Boolean).join(' · ')}
                 >
                   {item.cwdRanges.length ? (
                     <Highlighted text={pathLine} ranges={item.cwdRanges} />
@@ -249,21 +233,22 @@ export function SessionQuickOpen({
                     pathLine
                   )}
                 </span>
-                <span className="shrink-0 text-[11px] text-fg-dim tabular-nums">
+                <span className="mica-picker-meta text-right" title={item.updatedAtMs ? new Date(item.updatedAtMs).toLocaleString() : undefined}>
                   {relativeTimeShort(item.updatedAtMs)}
                 </span>
               </div>
             )
           })}
-          {!items.length && (
-            <div role="presentation" className="px-3 py-3 text-[12px] text-fg-muted">
-              {sessions?.length ? '没有匹配的会话。' : '还没有可打开的会话。'}
-            </div>
-          )}
         </div>
+        {!items.length && (
+          <div className="flex items-center justify-between gap-2 px-3 py-2 text-[12px] text-fg-muted">
+            <span role="status">{sessions?.length ? '没有匹配的会话' : '还没有可打开的会话'}</span>
+            {query && <ArcoAction onClick={clearSearch}>清除搜索</ArcoAction>}
+          </div>
+        )}
 
         <div className="flex shrink-0 items-center gap-2 border-t border-line-soft px-3 py-1.5 text-[11px] text-fg-muted">
-          <span>↑ ↓ 选择 · Enter 打开 · Esc 关闭</span>
+          <span className="pointer-coarse:hidden">↑ ↓ 选择 · Enter 打开 · Esc 关闭</span>
           <span className="ml-auto tabular-nums" title={`${total} 个匹配的会话`}>
             {items.length === total ? `${total} 个会话` : `${items.length} / ${total}`}
           </span>

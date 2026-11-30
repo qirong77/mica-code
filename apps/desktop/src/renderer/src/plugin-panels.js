@@ -305,31 +305,23 @@ export function pluginQuickbarItems(panels, runtimeShortcuts) {
         key: `${panel.id}:view:${shortcut.id}`
       }))
     ]
-    shortcuts.forEach(({ shortcut, key }, index) => {
-      list.push({ panel, shortcut, key, first: index === 0 })
+    shortcuts.forEach(({ shortcut, key }) => {
+      list.push({ panel, shortcut, key })
     })
   }
   return list
 }
 
-/**
- * 一颗快捷按钮「怎么画」：插件只声明意图（图标 / 颜色 / 形状 / 纯图标），
- * 这里翻成宿主那套类名与无障碍属性。
- *
- * 抽成纯函数是因为这几条规则必须两端一致：清单里的按钮与视图在运行期给的按钮走同一个
- * 判定，颜色与形状的取值也来自同一份（`PLUGIN_SHORTCUT_COLORS` / `PLUGIN_SHORTCUT_SHAPES`
- * 那边的校验已经过滤过，这里只管画）。
- */
-export function quickbarButtonLook(shortcut, { active = false, busy = false, hasMenu = false, panelLabel = '' } = {}) {
+/** Toolbar metrics come from the host. Plugins supply the icon, label and semantic tone. */
+const TOOLBAR_TONES = { danger: 'danger', success: 'success', warn: 'warning' }
+
+export function quickbarButtonLook(shortcut, { active = false, busy = false, panelLabel = '' } = {}) {
   const style = shortcut?.style || {}
   const icon = typeof style.icon === 'string' ? style.icon.trim() : ''
   // 没有图标时「只画图标」只会得到一颗空按钮：退回带文字的那一种。
   const iconOnly = style.iconOnly === true && Boolean(icon)
   const className = [
     'chat-plugin-quickbar-button',
-    shortcut?.action ? 'is-primary' : '',
-    style.color ? `color-${style.color}` : '',
-    style.shape && style.shape !== 'pill' ? `shape-${style.shape}` : '',
     iconOnly ? 'is-icon-only' : '',
     active ? 'is-active' : '',
     busy ? 'is-busy' : ''
@@ -340,7 +332,7 @@ export function quickbarButtonLook(shortcut, { active = false, busy = false, has
     icon,
     iconOnly,
     className,
-    hasMenu: Boolean(hasMenu),
+    tone: TOOLBAR_TONES[style.color],
     label: shortcut?.label || '',
     // 只画图标时文字退回无障碍名与悬停提示
     ariaLabel: iconOnly ? shortcut?.label || '' : undefined,

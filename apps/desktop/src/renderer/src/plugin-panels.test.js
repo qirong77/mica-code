@@ -905,8 +905,6 @@ describe('pluginQuickbarItems', () => {
       { 'quick-buttons': [{ id: 'open-doc', label: '打开需求单', action: 'run' }] }
     )
     expect(items.map((item) => item.shortcut.label)).toEqual(['管理', '打开需求单'])
-    // 每个面板的第一颗带分隔标记，换到另一个插件的按钮时才画竖线
-    expect(items.map((item) => item.first)).toEqual([true, false])
   })
 
   test('运行期的按钮 key 带 view: 前缀，不会和清单里同 id 的按钮撞成同一个 key', () => {
@@ -927,26 +925,21 @@ describe('pluginQuickbarItems', () => {
 })
 
 describe('quickbarButtonLook', () => {
-  test('没有外观规格时就是原来那颗描边胶囊', () => {
+  test('普通动作使用工具栏按钮和面板提示', () => {
     const look = quickbarButtonLook({ label: '检查', action: 'check' }, { panelLabel: 'SSH' })
-    expect(look.className).toBe('chat-plugin-quickbar-button is-primary')
+    expect(look.className).toBe('chat-plugin-quickbar-button')
     expect(look.icon).toBe('')
     expect(look.iconOnly).toBe(false)
     expect(look.title).toBe('SSH · 检查')
     expect(look.ariaLabel).toBeUndefined()
   })
 
-  test('颜色与形状翻成主题类名（色值由 CSS 变量决定，暗色亮色各一套）', () => {
-    const look = quickbarButtonLook(
-      { label: '打开', action: 'run', style: { color: 'accent', shape: 'soft' } },
-      { panelLabel: '快捷按钮' }
-    )
-    expect(look.className).toContain('color-accent')
-    expect(look.className).toContain('shape-soft')
-    // 默认形状 pill 不另加类：默认样式就是描边胶囊
-    expect(
-      quickbarButtonLook({ label: 'x', action: 'run', style: { shape: 'pill' } }).className
-    ).not.toContain('shape-')
+  test('工具栏统一形状，保留插件动作的警告色', () => {
+    const normal = quickbarButtonLook({ label: '打开', style: { color: 'accent', shape: 'soft' } })
+    const warning = quickbarButtonLook({ label: '检查', style: { color: 'warn', shape: 'pill' } })
+    expect(normal.className).toBe(warning.className)
+    expect(normal.tone).toBeUndefined()
+    expect(warning.tone).toBe('warning')
   })
 
   test('纯图标时把文字退回无障碍名，没有图标就退回带文字', () => {

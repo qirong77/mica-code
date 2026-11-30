@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 // `.js` 后缀是渲染层导入 TypeScript 模块的既有写法（同 `config-web.js` 的 actionClient）。
+import { ContextSourceList } from '@packages/mica-config-ui/web/components/ContextSourceList.js'
 import { readSessionContextAnalysis } from '@packages/mica-config-ui/web/api.js'
 import {
   contextSourceRows,
@@ -41,9 +42,7 @@ import '../assets/chat-context-usage.css'
 const RING_CENTER = 18
 const RING_RADIUS = 14
 const RING_STROKE = 4
-/** 卡片宽度上下限：一屏读完的摘要，300–380px；视口更窄时按视口收。 */
-const PANEL_MIN_WIDTH = 300
-const PANEL_MAX_WIDTH = 380
+const PANEL_MAX_WIDTH = 340
 
 /**
  * 触屏判定（`hover: none`）。
@@ -102,8 +101,8 @@ export function usageRing({ usedTokens, windowSize } = {}) {
     hasUsed,
     hasWindow,
     ratio,
-    pct: ratio == null ? null : Math.round(ratio * 1000) / 10,
-    freePct: ratio == null ? null : Math.max(0, Math.round((1 - Math.min(1, ratio)) * 1000) / 10),
+    pct: ratio == null ? null : ratio * 100,
+    freePct: ratio == null ? null : (1 - filled) * 100,
     overflow: ratio != null && ratio > 1,
     fillPct: filled * 100,
     // 与 `fillPct` 同一把尺子：已用画到哪，缺口就从哪开始。
@@ -132,21 +131,19 @@ export function contextUsageFacts({ usedTokens, windowSize, cachedPct } = {}) {
     {
       key: 'used',
       label: '已用',
-      value: ring.hasUsed ? formatTokens(ring.used) : '—',
-      hint: !ring.hasUsed ? '还没有请求数据' : ring.hasWindow ? formatPct(ring.pct) : '窗口未知'
+      value: capacityLabel(ring),
+      hint: ring.pct == null ? '' : formatPct(ring.pct)
     },
     {
       key: 'free',
       label: '剩余空间',
       value: ring.hasUsed && ring.hasWindow ? formatTokens(ring.free) : '—',
-      hint: ring.hasUsed && ring.hasWindow ? formatPct(ring.freePct) : ring.hasUsed ? '窗口未知' : '—'
+      hint: ring.freePct == null ? '' : formatPct(ring.freePct)
     },
     {
       key: 'cached',
       label: '缓存命中',
-      value: ring.hasUsed ? (cached == null ? '—' : formatPct(cached)) : '—',
-      // 有记录时不再挂副标：这行下面有一句说明它和「已用」的关系，重复写会更吵。
-      hint: ring.hasUsed ? (cached == null ? '快照没有缓存记录' : '') : '还没有请求数据'
+      value: !ring.hasUsed ? '—' : cached == null ? '未记录' : formatPct(cached)
     }
   ]
 }
@@ -239,26 +236,12 @@ function EstimateSection({ view }) {
     // 不在这一组里，不画。
     <section className="chat-context-usage-section" data-group="message">
       <header className="chat-context-usage-section-head">
-        <span>已保存消息估算 · {view.itemCount} 条</span>
-        <span className="chat-context-usage-section-value">{view.totalLabel}</span>
+        <span>占用来源 · {view.itemCount} 条消息</span>
+        <span>{view.totalLabel} tokens</span>
       </header>
       {view.staleNote ? <p className="chat-context-usage-note">{view.staleNote}</p> : null}
       {view.rows.length > 0 ? (
-        <ul className="chat-context-usage-rows" aria-label="各分类的上下文占用，按估算 tokens 从多到少">
-          {view.rows.map((row) => (
-            <li key={row.key} className="chat-context-usage-row">
-              {/* 背景条只是把「占多少」画出来：宽度与右边的百分比同源，读屏读文字就够。 */}
-              <span
-                className="chat-context-usage-row-bar"
-                aria-hidden="true"
-                style={{ width: `${row.sharePct}%` }}
-              />
-              <span className="chat-context-usage-row-label">{row.label}</span>
-              <span className="chat-context-usage-row-tokens">{row.tokensLabel}</span>
-              <span className="chat-context-usage-row-share">{row.shareLabel}</span>
-            </li>
-          ))}
-        </ul>
+        <ContextSourceList rows={view.rows} />
       ) : (
         <p className="chat-context-usage-note">这份快照里没有可拆解的消息体。</p>
       )}
@@ -271,7 +254,7 @@ function ToolSchemaSection({ view }) {
     <section className="chat-context-usage-section">
       <header className="chat-context-usage-section-head">
         <span>{view.toolSchemasRecorded ? '工具定义（不计入）' : '工具定义'}</span>
-        <span className="chat-context-usage-section-value">{view.toolSchemaLabel}</span>
+        <span>{view.toolSchemaLabel}</span>
       </header>
     </section>
   )
@@ -305,21 +288,12 @@ export function ChatContextUsagePanel({
   onPointerLeave
 }) {
   const ring = usageRing({ usedTokens, windowSize })
-  const facts = contextUsageFacts({ usedTokens, windowSize, cachedPct })
+  const [used, ...facts] = contextUsageFacts({ usedTokens, windowSize, cachedPct })
   const levelClass = ctxClass || tokenClass
   const snapshotWindow = Number(view?.snapshotWindow) || 0
-  const windowNote = !ring.hasUsed
-    ? { text: '还没有请求用量。', tone: 'dim' }
-    : !ring.hasWindow
-      ? snapshotWindow > 0
-        ? {
-            text: `窗口大小未知，没有占比（快照记录过 ~${formatTokens(snapshotWindow)}）。`,
-            tone: 'warn'
-          }
-        : { text: '窗口大小未知，没有占比。', tone: 'warn' }
-      : ring.overflow
-        ? { text: '已用超过窗口容量，圆环按满格画。', tone: 'warn' }
-        : null
+  const windowNote = ring.hasUsed && !ring.hasWindow && snapshotWindow > 0
+    ? `快照记录过 ~${formatTokens(snapshotWindow)} 的窗口。`
+    : ring.overflow ? '已用超过窗口容量，圆环按满格画。' : ''
 
   return (
     <section
@@ -327,68 +301,54 @@ export function ChatContextUsagePanel({
       id={id}
       role="dialog"
       aria-label="上下文使用"
-      className="chat-context-usage-panel"
+      className="mica-picker-surface chat-context-usage-panel"
       data-status={status}
       style={style}
       onPointerEnter={onPointerEnter}
       onPointerLeave={onPointerLeave}
     >
-      <header className="chat-context-usage-head">
-        <span className="chat-context-usage-title">上下文</span>
-        <span className="chat-context-usage-capacity">{capacityLabel(ring)}</span>
-      </header>
-      <div
-        className="chat-context-usage-bar"
-        role="progressbar"
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={ring.pct == null ? undefined : Math.min(100, Math.round(ring.pct))}
-        aria-valuetext={ring.pct == null ? (windowNote?.text ?? '') : formatPct(ring.pct)}
-        data-state={ring.state}
-      >
-        <span
-          className={`chat-context-usage-fill ${levelClass}`.trim()}
-          style={{ width: `${ring.fillPct}%` }}
-        />
+      <div className="chat-context-usage-body">
+        <header className="chat-context-usage-head">
+          <span className="chat-context-usage-title">上下文用量</span>
+          <span className={`chat-context-usage-used ${tokenClass}`.trim()}>{used.value}</span>
+          {used.hint ? <span className={`chat-context-usage-percent ${ctxClass}`.trim()}>{used.hint}</span> : null}
+        </header>
+        <div
+          className="chat-context-usage-bar"
+          role="progressbar"
+          aria-label="上下文窗口使用率"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={ring.pct == null ? undefined : Math.min(100, ring.pct)}
+          aria-valuetext={used.hint || used.value}
+          data-state={ring.state}
+        >
+          <span className={`chat-context-usage-fill ${levelClass}`.trim()} style={{ width: `${ring.fillPct}%` }} />
+        </div>
+        {!ring.hasUsed && ring.hasWindow ? <p className="chat-context-usage-note">还没有请求用量。</p> : null}
+        {windowNote ? <p className="chat-context-usage-note" data-tone="warn">{windowNote}</p> : null}
+        <dl className="chat-context-usage-facts">
+          {facts.map((fact) => (
+            <div key={fact.key} className="chat-context-usage-fact">
+              <dt>{fact.label}</dt>
+              <dd>{fact.value}{fact.hint ? <small className="chat-context-usage-hint">{fact.hint}</small> : null}</dd>
+            </div>
+          ))}
+        </dl>
+        {status === 'none' ? <p className="chat-context-usage-note">没有会话 id，读不到存档。</p> : null}
+        {status === 'error' ? (
+          <p className="chat-context-usage-note" data-tone="warn" title={error || undefined} role="status">
+            {view ? '刷新失败，显示上次读取的快照。' : '读不到上下文分析，重开卡片会重试。'}
+          </p>
+        ) : null}
+        {status === 'refreshing' ? <p className="chat-context-usage-note" role="status">正在刷新快照…</p> : null}
+        {!view && (status === 'idle' || status === 'loading') ? (
+          <p className="chat-context-usage-note" role="status">正在读取上下文分析…</p>
+        ) : null}
+        {!view && status === 'ready' ? <p className="chat-context-usage-note">没有存档分析数据。</p> : null}
+        {view ? <EstimateSection view={view} /> : null}
+        {view ? <ToolSchemaSection view={view} /> : null}
       </div>
-      {windowNote ? (
-        <p className="chat-context-usage-note" data-tone={windowNote.tone}>
-          {windowNote.text}
-        </p>
-      ) : null}
-      <dl className="chat-context-usage-facts">
-        {facts.map((fact) => (
-          <div key={fact.key} className="chat-context-usage-fact">
-            <dt>{fact.label}</dt>
-            <dd>
-              <span
-                className={
-                  fact.key === 'used'
-                    ? `chat-context-usage-used ${tokenClass}`.trim()
-                    : 'chat-context-usage-value'
-                }
-              >
-                {fact.value}
-              </span>
-              {fact.hint ? <small className="chat-context-usage-hint">{fact.hint}</small> : null}
-            </dd>
-          </div>
-        ))}
-      </dl>
-      {status === 'none' ? (
-        <p className="chat-context-usage-note">没有会话 id，读不到存档。</p>
-      ) : null}
-      {status === 'error' ? (
-        // 卡片只留一行，错误原文挂在 title 上；打开卡片就会重读，所以不用在这里放重试按钮。
-        <p className="chat-context-usage-note" data-tone="warn" title={error || undefined}>
-          读不到上下文分析，重开卡片会重试。
-        </p>
-      ) : null}
-      {!view && (status === 'idle' || status === 'loading') ? (
-        <p className="chat-context-usage-note">正在读取上下文分析…</p>
-      ) : null}
-      {view ? <EstimateSection view={view} /> : null}
-      {view ? <ToolSchemaSection view={view} /> : null}
       {onOpenDetail ? (
         <button type="button" className="chat-context-usage-detail" onClick={onOpenDetail}>
           查看详细分析
@@ -428,12 +388,14 @@ export const ChatContextUsage = memo(function ChatContextUsage({
   // 键盘聚焦（`:focus-visible`）打开的卡片不跟鼠标走：焦点还在圆环上就一直开着。
   // 鼠标点按过后按钮同样拿到焦点，但那种情况不能算——否则指针移开卡片再也关不掉。
   const keyboardFocus = useRef(false)
+  const pressedWithTouch = useRef(false)
   // 只留展示投影（分类行那种标量），不把整份分析（含 `items`）挂在后台。
   const cache = useRef({ sessionId: '', view: null })
   const [open, setOpen] = useState(false)
   const [layout, setLayout] = useState(null)
   const [record, setRecord] = useState({ sessionId: '', status: 'idle', view: null, error: '' })
   const noHover = useNoHover()
+  const touchSummary = noHover || layout?.fromTouch
 
   const clearTimers = useCallback(() => {
     window.clearTimeout(timers.current.open)
@@ -442,7 +404,7 @@ export const ChatContextUsage = memo(function ChatContextUsage({
     timers.current.close = 0
   }, [])
 
-  const show = useCallback(() => {
+  const show = useCallback((fromTouch = false) => {
     const anchor = anchorRef.current
     if (!anchor) return
     const bounds = anchor.getBoundingClientRect()
@@ -457,7 +419,7 @@ export const ChatContextUsage = memo(function ChatContextUsage({
     const maxWidth = Math.min(PANEL_MAX_WIDTH, window.innerWidth - TOOLTIP_MARGIN * 2)
     const right = Math.min(window.innerWidth - maxWidth - TOOLTIP_MARGIN,
       Math.max(TOOLTIP_MARGIN, window.innerWidth - bounds.right))
-    setLayout({ ...next, right, maxWidth })
+    setLayout({ ...next, right, maxWidth, fromTouch })
     setOpen(true)
   }, [])
 
@@ -476,7 +438,7 @@ export const ChatContextUsage = memo(function ChatContextUsage({
   const scheduleHide = useCallback(() => {
     // 触屏没有「指针离开」这回事——点按之后 pointerleave 紧跟着就来，照收就等于卡片
     // 一闪就没了。触屏上的收起只有三条路：再点一次圆环、点卡片外面、Esc。
-    if (noHover) return
+    if (touchSummary) return
     clearTimers()
     timers.current.close = window.setTimeout(() => {
       timers.current.close = 0
@@ -486,7 +448,7 @@ export const ChatContextUsage = memo(function ChatContextUsage({
       setOpen(false)
       setLayout(null)
     }, TOOLTIP_CLOSE_DELAY_MS)
-  }, [clearTimers, noHover])
+  }, [clearTimers, touchSummary])
 
   useEffect(() => () => clearTimers(), [clearTimers])
 
@@ -562,8 +524,7 @@ export const ChatContextUsage = memo(function ChatContextUsage({
   const panelStyle = layout
     ? {
         right: layout.right,
-        minWidth: Math.min(layout.maxWidth, PANEL_MIN_WIDTH),
-        maxWidth: Math.min(layout.maxWidth, PANEL_MAX_WIDTH),
+        width: layout.maxWidth,
         maxHeight: layout.maxHeight,
         ...(layout.top != null ? { top: layout.top } : { bottom: layout.bottom })
       }
@@ -584,7 +545,7 @@ export const ChatContextUsage = memo(function ChatContextUsage({
             view={data.view}
             status={data.status}
             error={data.error}
-            onOpenDetail={noHover && onOpenDetail ? () => { hide(); onOpenDetail() } : undefined}
+            onOpenDetail={touchSummary && onOpenDetail ? () => { hide(); onOpenDetail() } : undefined}
             onPointerEnter={() => {
               // 指针挪进卡片（读文字 / 选数字）不算离开；这里只取消收起倒计时。
               clearTimers()
@@ -606,13 +567,13 @@ export const ChatContextUsage = memo(function ChatContextUsage({
         className={`chat-context-usage ${className}`.trim()}
         data-state={ring.state}
         aria-label={ringAriaLabel(ring)}
-        aria-haspopup={noHover || onOpenDetail ? 'dialog' : undefined}
-        aria-expanded={noHover ? open : undefined}
+        aria-haspopup={touchSummary || onOpenDetail ? 'dialog' : undefined}
+        aria-expanded={touchSummary ? open : undefined}
         aria-controls={open ? panelId : undefined}
         aria-describedby={open ? panelId : undefined}
         title={
           onOpenDetail
-            ? noHover
+            ? touchSummary
               ? '上下文使用：点一下看摘要，详细分析在卡片底部'
               : '上下文使用：点击查看详细分析'
             : '上下文使用'
@@ -626,12 +587,14 @@ export const ChatContextUsage = memo(function ChatContextUsage({
           hovered.current = false
           scheduleHide()
         }}
-        onPointerDown={() => {
+        onPointerDown={(event) => {
+          pressedWithTouch.current = event.pointerType === 'touch'
           keyboardFocus.current = false
         }}
+        onPointerCancel={() => { pressedWithTouch.current = false }}
         onFocus={(event) => {
           // 鼠标点按不算「看数字」：只在键盘聚焦（:focus-visible）时展开，且不再等悬停延迟。
-          if (!event.target?.matches?.(':focus-visible')) return
+          if (pressedWithTouch.current || !event.target?.matches?.(':focus-visible')) return
           keyboardFocus.current = true
           clearTimers()
           show()
@@ -642,9 +605,13 @@ export const ChatContextUsage = memo(function ChatContextUsage({
         }}
         onClick={(event) => {
           // 触屏：点一下给摘要卡（再点一下收起），详细分析从卡片底部走。
-          if (noHover && (event.detail > 0 || !onOpenDetail)) {
-            if (open) hide()
-            else show()
+          const tap = event.nativeEvent.pointerType === 'touch' ||
+            (event.detail > 0 && (pressedWithTouch.current || noHover))
+          pressedWithTouch.current = false
+          if (tap || (noHover && !onOpenDetail)) {
+            clearTimers()
+            if (open && touchSummary) hide()
+            else show(true)
             return
           }
           hide()

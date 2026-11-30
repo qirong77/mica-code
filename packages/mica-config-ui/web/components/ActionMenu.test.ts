@@ -120,4 +120,16 @@ describe('shared action-menu keyboard behavior', () => {
       expect(event.defaultPrevented).toBe(key === 'Escape');
     }
   });
+
+  it('keeps keyboard focus visible by scrolling only the open menu', () => {
+    const { menu, item, press } = menuFixture();
+    Object.assign(menu, { scrollTop: 0, clientHeight: 90, scrollHeight: 300, getBoundingClientRect: () => ({ top: 8, bottom: 98 }) });
+    Object.assign(item(), { getBoundingClientRect: () => ({ top: 8 - menu.scrollTop, bottom: 38 - menu.scrollTop }) });
+    Object.assign(item(), { getBoundingClientRect: () => ({ top: 278 - menu.scrollTop, bottom: 308 - menu.scrollTop }) });
+    const handle = keyboardHandler();
+    press(handle, 'End');
+    expect(menu.scrollTop).toBe(210);
+    press(handle, 'Home');
+    expect(menu.scrollTop).toBe(0);
+  });
 });

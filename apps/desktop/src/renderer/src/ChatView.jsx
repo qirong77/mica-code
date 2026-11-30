@@ -20,7 +20,9 @@ import {
   IconAdjustments,
   IconAlertCircle,
   IconAlertTriangle,
+  IconCircle,
   IconCircleCheck,
+  IconCircleDot,
   IconLayersSubtract,
   IconArrowDown,
   IconArrowUp,
@@ -65,7 +67,7 @@ import {
   summarizeTodoProgress,
   todoItemLabel
 } from '@packages/mica-common/todoState.js'
-import { ArcoAction, Button, Checkbox, Input, PluginIcon, QrCode, resolvePluginIcon } from '@mica-config-ui/web'
+import { ArcoAction, Button, Checkbox, Input, MenuItem, MenuList, PluginIcon, QrCode, resolvePluginIcon } from '@mica-config-ui/web'
 import { ChatLink, ChatPathContext, PathText, PathToken } from './PathToken'
 import { ChatFind } from './ChatFind'
 import { ChatPromptTimeline } from './ChatPromptTimeline'
@@ -174,7 +176,7 @@ import ComposerCompletionPalette from './ComposerCompletionPalette'
 import { PluginPanels, PluginQuickBar } from './PluginPanels'
 import { applyPanelResult, usePluginPanels } from './plugin-panels'
 import { queuePluginLaunch, subscribePluginLaunch, takePluginLaunch } from './plugin-launch'
-import { Popover } from './Popover'
+import { Popover, usePopoverDismiss } from './Popover'
 import {
   backgroundTaskStatusLabel,
   buildSubagentTimeline,
@@ -2341,54 +2343,40 @@ export function TodoDock({ panel }) {
   const [expanded, setExpanded] = useState(null)
   if (!panel.visible) return null
 
-  const items = panel.items
-
+  const { items } = panel
   const progress = summarizeTodoProgress(items)
-  const status = progress.active ? 'running' : progress.remaining === 0 ? 'completed' : 'pending'
   const open = expanded ?? (progress.remaining > 0)
 
   return (
-    <section className="chat-task-dock chat-todo-dock" aria-label="当前运行计划">
+    <section className="chat-plan" aria-label="计划">
       <ArcoAction
         type="button"
-        className="chat-task-summary-row chat-todo-toggle mica-arco-row"
-        aria-label={open ? '收起 TODO' : '展开 TODO'}
+        className="chat-todo-toggle mica-arco-row"
+        aria-label={`计划，已完成 ${progress.completed} 项，共 ${progress.total} 项`}
         aria-expanded={open}
         onClick={() => setExpanded(!open)}
       >
-        {/* 箭头独占轨道列，标签从轨道标签列开始：与回合日志标题、subagent、后台任务
-            那几行的箭头与标签落在同一条竖线上。 */}
-        <span className="chat-task-lead">
-          <IconChevronRight size={12} className={`transition-transform${open ? ' rotate-90' : ''}`} aria-hidden="true" />
+        <span className="chat-task-lead" aria-hidden="true">
+          {open ? <IconChevronDown size={12} /> : <IconChevronRight size={12} />}
         </span>
-        <span className="chat-task-kind">📝(todo)</span>
-        <span className={`chat-task-status chat-task-status-${status}`}>{status}</span>
-        <span className="chat-task-runtime">
-          {progress.completed}/{progress.total}
-        </span>
-        <span className="chat-task-description">
-          {progress.remaining === 0 ? 'all done' : `${progress.remaining} remaining`}
-        </span>
+        <span>计划</span>
+        <span className="chat-plan-count">{progress.completed}/{progress.total}</span>
       </ArcoAction>
-      {/* 全部完成时默认收成一行，仍可手动展开回看。 */}
       <Collapse open={open}>
-        <div className="chat-task-children">
+        <ul className="chat-plan-items">
           {items.map((item) => (
-            <div key={item.id} className={`chat-task-child chat-todo-${item.status}`}>
-              <span className="chat-task-child-prefix"> ⎿ </span>
-              <span className="chat-task-child-marker" aria-hidden="true">
-                {item.status === 'completed' ? (
-                  '✓'
-                ) : item.status === 'in_progress' ? (
-                  <IconLoader2 size={10} className="animate-spin" />
-                ) : (
-                  '○'
-                )}
-              </span>
-              <span className="chat-task-description">{todoItemLabel(item)}</span>
-            </div>
+            <li key={item.id} data-status={item.status}>
+              {item.status === 'completed' ? (
+                <IconCircleCheck size={14} role="img" aria-label="已完成" />
+              ) : item.status === 'in_progress' ? (
+                <IconCircleDot size={14} role="img" aria-label="进行中" />
+              ) : (
+                <IconCircle size={14} role="img" aria-label="待办" />
+              )}
+              <span>{todoItemLabel(item)}</span>
+            </li>
           ))}
-        </div>
+        </ul>
       </Collapse>
     </section>
   )
@@ -2976,6 +2964,19 @@ function SelectPalette(props) {
   return props.kind === 'model' ? <ModelPickerPalette {...props} /> : <OptionPalette {...props} />
 }
 
+function PickerOption({ id, option, selected, highlighted, onHighlight, onSelect }) {
+  return (
+    <button id={id} type="button" role="option" tabIndex={-1} aria-selected={selected}
+      className={`mica-picker-row chat-picker-option${highlighted ? ' is-highlighted' : ''}`}
+      title={option.value} onMouseMove={() => onHighlight(option.value)}
+      onMouseDown={(event) => event.preventDefault()} onClick={() => onSelect(option)}>
+      <span className="mica-picker-label">{option.label || option.value}</span>
+      <span className="mica-picker-meta" title={option.detail || undefined}>{option.detail}</span>
+      {selected && <IconCheck size={14} aria-hidden="true" />}
+    </button>
+  )
+}
+
 function OptionPalette({ kind, title, options, onSelect, selectedValue, loading, error, onClose }) {
   const [query, setQuery] = useState('')
   const [highlight, setHighlight] = useState(null)
@@ -2989,7 +2990,7 @@ function OptionPalette({ kind, title, options, onSelect, selectedValue, loading,
   const index = Math.max(0, items.findIndex((item) => item.value === (highlight ?? selectedValue)))
   useLayoutEffect(() => { field.current?.focus({ preventScroll: true }) }, [])
   useLayoutEffect(() => {
-    list.current?.children[index]?.scrollIntoView({ block: 'nearest' })
+    list.current?.children[index]?.scrollIntoView({ block: 'nearest', container: 'nearest' })
   }, [index, items])
   const search = (
     <div className="chat-picker-search">
@@ -3016,17 +3017,12 @@ function OptionPalette({ kind, title, options, onSelect, selectedValue, loading,
   )
   return (
     <Popover name="picker" title={title} headerExtra={search} closable={false} onClose={onClose}
-      className={`chat-select-palette${kind === 'role' ? ' chat-role-palette' : ''}`}>
+      className={`mica-picker-surface chat-select-palette${kind === 'role' ? ' chat-role-palette' : ''}`}>
       <div id={listId} ref={list} role="listbox" aria-label={title}>
         {items.map((option, position) => (
-          <button id={`${listId}-${position}`} key={option.value} type="button" role="option" tabIndex={-1}
-            title={option.value} aria-selected={option.value === selectedValue}
-            className={`chat-picker-option${position === index ? ' is-highlighted' : ''}`}
-            onMouseMove={() => setHighlight(option.value)} onClick={() => onSelect(option)}>
-            <span className="chat-select-label">{option.label || option.value}</span>
-            {option.detail && <span className="chat-select-detail">{option.detail}</span>}
-            {option.value === selectedValue && <IconCheck size={14} aria-hidden="true" />}
-          </button>
+          <PickerOption id={`${listId}-${position}`} key={option.value} option={option}
+            selected={option.value === selectedValue} highlighted={position === index}
+            onHighlight={setHighlight} onSelect={onSelect} />
         ))}
       </div>
       {loading || error || !items.length ? (
@@ -3039,7 +3035,7 @@ function OptionPalette({ kind, title, options, onSelect, selectedValue, loading,
 }
 
 /**
- * 「模型 + 推理强度」同一个入口：上面是全部真实模型（名字 / 提供商两行，当前的打勾），
+ * 「模型 + 推理强度」同一个入口：模型名、服务商与当前勾选标记在同一行，
  * 底部一行是这个模型自己声明的档位。
  *
  * - 模型列表带着搜索框就是「先让人找，再让人选」，模型通常只有几条：一次打开全列出来更快，
@@ -3065,7 +3061,7 @@ export function ModelPickerPalette({
   const index = Math.max(0, options.findIndex((option) => option.value === (highlight ?? selectedValue)))
   useLayoutEffect(() => { list.current?.focus({ preventScroll: true }) }, [])
   useLayoutEffect(() => {
-    list.current?.children[index]?.scrollIntoView({ block: 'nearest' })
+    list.current?.children[index]?.scrollIntoView({ block: 'nearest', container: 'nearest' })
   }, [index, options])
   const levels = Array.isArray(efforts) ? efforts : null
   const footer = levels ? (
@@ -3103,7 +3099,7 @@ export function ModelPickerPalette({
   return (
     <Popover name="picker" title={title}
       closable={false} onClose={onClose} footer={footer}
-      className="chat-select-palette chat-model-palette">
+      className="mica-picker-surface chat-select-palette chat-model-palette">
       <div id={listId} ref={list} role="listbox" tabIndex={0} aria-label={title}
         aria-activedescendant={options.length ? `${listId}-${index}` : undefined}
         onKeyDown={(event) => {
@@ -3112,22 +3108,18 @@ export function ModelPickerPalette({
             event.preventDefault()
             const delta = event.key === 'ArrowDown' ? 1 : -1
             if (options.length) setHighlight(options[(index + delta + options.length) % options.length].value)
+          } else if (event.key === 'Home' || event.key === 'End') {
+            event.preventDefault()
+            if (options.length) setHighlight(options[event.key === 'Home' ? 0 : options.length - 1].value)
           } else if (event.key === 'Enter' || event.key === ' ') {
             event.preventDefault()
             if (options[index]) onSelect(options[index])
           }
         }}>
         {options.map((option, position) => (
-          <button id={`${listId}-${position}`} key={option.value} type="button" role="option" tabIndex={-1}
-            title={option.value} aria-selected={option.value === selectedValue}
-            className={`chat-picker-option chat-model-option${position === index ? ' is-highlighted' : ''}`}
-            onMouseMove={() => setHighlight(option.value)} onClick={() => onSelect(option)}>
-            <span className="chat-model-option-text">
-              <span className="chat-select-label">{option.label || option.value}</span>
-              {option.detail && <span className="chat-select-detail">{option.detail}</span>}
-            </span>
-            {option.value === selectedValue && <IconCheck size={14} aria-hidden="true" />}
-          </button>
+          <PickerOption id={`${listId}-${position}`} key={option.value} option={option}
+            selected={option.value === selectedValue} highlighted={position === index}
+            onHighlight={setHighlight} onSelect={onSelect} />
         ))}
       </div>
       {loading || error || !options.length ? (
@@ -4337,19 +4329,28 @@ export function ChatView({
   const transcriptRef = useRef(null)
   const composerDockRef = useRef(null)
   const bottomScrollRef = useRef(null)
+  const [pluginSummaryHost, setPluginSummaryHost] = useState(null)
   const textareaRef = useRef(null)
   const attachInputRef = useRef(null)
   // 动作区合并成一个「+」：悬停展开、点击也能开（触屏没有 hover）。
-  const [moreOpen, setMoreOpen] = useState(false)
-  // 悬停开菜单要等一会儿：立刻开会和原生点击打架——「先移入、再 click」会先被
-  // mouseenter 打开，紧接着 click 的 toggle 又关掉，点一下等于什么都没发生。
+  const [moreOpen, setMoreOpen] = useState(null)
+  const moreRoot = useRef(null)
+  const moreTrigger = useRef(null)
   const moreHoverTimer = useRef(null)
-  useEffect(
-    () => () => {
-      if (moreHoverTimer.current) clearTimeout(moreHoverTimer.current)
-    },
-    []
-  )
+  const closeMore = () => {
+    clearTimeout(moreHoverTimer.current)
+    setMoreOpen(null)
+  }
+  usePopoverDismiss({ active: visible && Boolean(moreOpen), name: 'composer-more', ref: moreRoot, onDismiss: (event) => {
+    closeMore()
+    if (event?.key === 'Escape' && moreRoot.current?.contains(document.activeElement)) {
+      moreTrigger.current?.focus({ preventScroll: true })
+    }
+  } })
+  useEffect(() => {
+    if (!visible) setMoreOpen(null)
+    return () => clearTimeout(moreHoverTimer.current)
+  }, [visible])
 
   // 主对话区的查找条（Cmd/Ctrl+F）。`findFocusSignal` 只为「已经开着时再按一次」服务：
   // 变化一次就重新聚焦并全选查询，和 VS Code 的 find widget 一样。
@@ -8018,31 +8019,7 @@ export function ChatView({
               />
             </Suspense>
           )}
-          {/* 插件快捷按钮：悬浮在输入框正上方（插件的「立刻检查」「频道设置」这类入口）。 */}
-          <PluginQuickBar
-            nodeId={nodeId}
-            sessionId={node?.sessionId || sessionIdRef.current || null}
-            cwd={cwd}
-            role={activeRole}
-            visible={visible}
-            openPlugin={pluginPanelOpen}
-            focusSection={pluginPanelSection}
-            onTogglePanel={(id, section) => {
-              setPluginPanelOpen(id)
-              setPluginPanelSection(section || '')
-            }}
-            onCompose={composeFromPlugin}
-            onLaunchSession={requestPluginSession}
-            onDialog={setPluginDialog}
-            onOpenPath={(path, line, options) => {
-              closePluginPanel()
-              onOpenFileRef.current?.(path, line ? { line } : {}, options)
-            }}
-            onOpenReview={(review) => {
-              closePluginPanel()
-              onOpenReviewRef.current?.(review)
-            }}
-          />
+          <div ref={setPluginSummaryHost} />
           <AskDock
             ask={pendingAsk}
             visible={visible}
@@ -8053,8 +8030,8 @@ export function ChatView({
           />
           </div>
           <div className="chat-composer-dock">
-          {(workspaceActions || showEmpty) && (
-            <div className="chat-workspace-toolbar" role="group" aria-label="对话上下文">
+          <div className="chat-workspace-toolbar" role="group" aria-label="对话上下文与快捷操作">
+            {(workspaceActions || showEmpty) && <>
               {workspaceActions}
               <ArcoAction
                 className="chat-context-action" aria-label="引用文件" title="引用文件（@）"
@@ -8068,8 +8045,33 @@ export function ChatView({
               >
                 <IconPuzzle size={15} /><span>选择能力</span>
               </ArcoAction>
-            </div>
-          )}
+            </>}
+            <PluginQuickBar
+              summaryHost={pluginSummaryHost}
+              nodeId={nodeId}
+              sessionId={node?.sessionId || sessionIdRef.current || null}
+              cwd={cwd}
+              role={activeRole}
+              visible={visible}
+              openPlugin={pluginPanelOpen}
+              focusSection={pluginPanelSection}
+              onTogglePanel={(id, section) => {
+                setPluginPanelOpen(id)
+                setPluginPanelSection(section || '')
+              }}
+              onCompose={composeFromPlugin}
+              onLaunchSession={requestPluginSession}
+              onDialog={setPluginDialog}
+              onOpenPath={(path, line, options) => {
+                closePluginPanel()
+                onOpenFileRef.current?.(path, line ? { line } : {}, options)
+              }}
+              onOpenReview={(review) => {
+                closePluginPanel()
+                onOpenReviewRef.current?.(review)
+              }}
+            />
+          </div>
           <div
             className={`chat-composer ${running ? 'chat-composer-running' : ''} ${queueReady ? 'chat-composer-queue' : ''}`}
             style={
@@ -8287,67 +8289,67 @@ export function ChatView({
                   onOpenPluginSettings={onOpenPluginSettings}
                 />
                 <div
+                  ref={moreRoot}
                   className="chat-composer-more"
-                  onMouseEnter={() => {
-                    if (moreHoverTimer.current) clearTimeout(moreHoverTimer.current)
-                    moreHoverTimer.current = setTimeout(() => {
-                      moreHoverTimer.current = null
-                      setMoreOpen(true)
-                    }, 140)
+                  onPointerEnter={(event) => {
+                    if (event.pointerType === 'touch' || picker || completion) return
+                    clearTimeout(moreHoverTimer.current)
+                    moreHoverTimer.current = setTimeout(() => setMoreOpen((mode) => mode || 'hover'), 140)
                   }}
-                  onMouseLeave={() => {
-                    if (moreHoverTimer.current) clearTimeout(moreHoverTimer.current)
-                    // 收菜单留一点宽限：容器只有按钮那么大，指针斜着从「+」移向菜单时会
-                    // 短暂离开容器，立刻收会让人看着菜单凭空消失。
-                    moreHoverTimer.current = setTimeout(() => {
-                      moreHoverTimer.current = null
-                      setMoreOpen(false)
-                    }, 180)
+                  onPointerLeave={(event) => {
+                    if (event.pointerType === 'touch') return
+                    clearTimeout(moreHoverTimer.current)
+                    moreHoverTimer.current = setTimeout(() => setMoreOpen((mode) => mode === 'hover' ? null : mode), 180)
                   }}
                 >
                   <ArcoAction
+                    ref={moreTrigger}
                     type="button"
                     iconOnly
                     className={`chat-composer-more-trigger${moreOpen ? ' is-active' : ''}`}
                     title="添加附件或使用插件"
                     aria-label="更多"
                     aria-haspopup="menu"
-                    aria-expanded={moreOpen}
-                    onClick={() => {
-                      if (moreHoverTimer.current) {
-                        clearTimeout(moreHoverTimer.current)
-                        moreHoverTimer.current = null
-                      }
-                      setMoreOpen((value) => !value)
+                    aria-expanded={Boolean(moreOpen)}
+                    data-popover-trigger="composer-more"
+                    onKeyDown={(event) => {
+                      if (event.key !== 'ArrowDown') return
+                      event.preventDefault()
+                      clearTimeout(moreHoverTimer.current)
+                      setMoreOpen('keyboard')
+                    }}
+                    onClick={(event) => {
+                      clearTimeout(moreHoverTimer.current)
+                      const next = event.detail === 0 ? 'keyboard' : 'pinned'
+                      setMoreOpen((mode) => mode && mode !== 'hover' ? null : next)
                     }}
                   >
                     <IconPlus size={13} />
                   </ArcoAction>
                   {moreOpen ? (
-                    <div className="chat-composer-more-menu" role="menu">
-                      <ArcoAction
-                        type="button"
-                        role="menuitem"
-                        className="mica-arco-row"
+                    <MenuList className="chat-composer-more-menu mica-picker-surface" aria-label="添加附件或使用插件"
+                      autoFocus={moreOpen === 'keyboard'} onClose={() => {
+                        closeMore()
+                        moreTrigger.current?.focus({ preventScroll: true })
+                      }}>
+                      <MenuItem icon={<IconPaperclip size={15} />} className="mica-picker-row"
                         onClick={() => {
-                          setMoreOpen(false)
+                          closeMore()
                           attachInputRef.current?.click()
                         }}
                       >
-                        <IconPaperclip size={13} />
-                        <span>添加附件</span>
-                      </ArcoAction>
-                      {/* 插件面板的入口在这里也要有：输入框上方那排胶囊只在插件给了快捷按钮
+                        <span className="mica-picker-label">添加附件</span>
+                      </MenuItem>
+                      {/* 插件面板的入口在这里也要有：工具栏只在插件给了快捷按钮
                           时才出现，而「配置」这类常见用途不一定需要一个常驻按钮。入口来自清单
                           （`desktop.panel`），宿主不认识任何具体插件。 */}
                       {pluginPanels.filter((panel) => panel.menu !== false).map((panel) => (
-                        <ArcoAction
+                        <MenuItem
                           key={`panel-${panel.id}`}
-                          type="button"
-                          role="menuitem"
-                          className="mica-arco-row"
+                          icon={<PluginIcon name={panel.icon} size={15} />}
+                          className="mica-picker-row"
                           onClick={() => {
-                            setMoreOpen(false)
+                            closeMore()
                             // 入口自己就是一个动作时不打开抽屉（「手机访问」只弹二维码）。
                             if (panel.openAction) {
                               void runPanelEntryAction(panel)
@@ -8359,11 +8361,10 @@ export function ChatView({
                         >
                           {/* 图标来自插件清单：所有面板都画同一个插头时，「手机访问」和
                               「SSH」在菜单里就只剩文字能区分。 */}
-                          <PluginIcon name={panel.icon} size={13} />
-                          <span>{panel.label}</span>
-                        </ArcoAction>
+                          <span className="mica-picker-label">{panel.label}</span>
+                        </MenuItem>
                       ))}
-                    </div>
+                    </MenuList>
                   ) : null}
                 </div>
                 <span className="composer-divider" aria-hidden="true" />

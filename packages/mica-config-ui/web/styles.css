@@ -1348,6 +1348,7 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
     display: flex;
     flex-direction: column;
     min-height: 0;
+    min-width: 0;
     /* 提示词大纲的「两栏 → 上下」按这块详情自己的宽度折，而不是按视口：
        同一个组件既出现在整页的 Sessions 里，也出现在只有几百像素宽的弹窗里。 */
     container-type: inline-size;
@@ -1358,6 +1359,8 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
      底色比正文浅一档：头部是「这条会话是什么」，正文是「里面有什么」，一眼就能分开。 */
   .session-detail-head {
     display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
     flex: none;
     gap: 7px;
     padding: 14px 18px 13px;
@@ -1388,18 +1391,19 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
 
   /* 更新时间靠右：它是这一行里最不重要的信息，不与标题争视线。 */
   .session-detail-updated {
-    flex: 0 0 auto;
     margin-left: auto;
-    color: var(--text-faint);
+    color: var(--text-soft);
     font-family: var(--font-mono);
     font-size: 11px;
     font-variant-numeric: tabular-nums;
   }
 
   .session-detail-path {
+    grid-column: 1 / -1;
     margin: 0;
+    text-align: left;
     overflow: hidden;
-    color: var(--text-faint);
+    color: var(--text-soft);
     font-family: var(--font-mono);
     font-size: 11px;
     line-height: 1.5;
@@ -1409,6 +1413,7 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
 
   /* 事实行：标签与值横排，五项挤一行；长模型名自己省略，不撑破头部。 */
   .session-detail-facts {
+    grid-column: 1 / -1;
     display: flex;
     flex-wrap: wrap;
     align-items: baseline;
@@ -1421,18 +1426,19 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
     align-items: baseline;
     gap: 6px;
     min-width: 0;
-    max-width: 340px;
+    max-width: min(100%, 340px);
   }
 
   .session-detail-fact dt {
     flex: 0 0 auto;
-    color: var(--text-faint);
+    color: var(--text-soft);
     font-size: 11px;
     white-space: nowrap;
   }
 
   .session-detail-fact dd {
     margin: 0;
+    min-width: 0;
     overflow: hidden;
     /* 值是这一行的内容，用它把「模型 / 消息 / 用量」从一片灰字里拎出来。 */
     color: var(--text);
@@ -1448,13 +1454,11 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
 
   /* 模型的提供方是补充说明：压暗一档，跟在模型名后面，不抢前面那个名字。 */
   .session-detail-fact-suffix {
-    display: inline-flex;
-    gap: 3px;
-    align-items: baseline;
-    margin-left: 4px;
-    color: var(--text-faint);
+    max-width: min(140px, 40cqi);
+    flex: 0 0 auto;
+    color: var(--text-soft);
     font-family: var(--font-mono);
-    font-size: 10.5px;
+    font-size: var(--text-micro);
   }
 
   /* 列表行的状态点：一行只留一个颜色信号，文字说明留给详情头部。 */
@@ -1719,8 +1723,8 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
     display: flex;
     flex-direction: column;
     min-width: 0;
-    padding-top: 16px;
-    margin-top: 14px;
+    padding-top: 8px;
+    margin-top: 8px;
     border-top: 1px solid var(--line-soft);
   }
 
@@ -1745,7 +1749,7 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
      整列对齐之后，扫一眼就知道哪几条是同一种东西、最大的是哪条。 */
   .conversation-row-head {
     display: grid;
-    grid-template-columns: 40px 58px minmax(0, 1fr) 74px 14px;
+    grid-template-columns: 60px 58px minmax(0, 1fr) 74px 14px;
     align-items: center;
     gap: 10px;
     width: 100%;
@@ -1766,19 +1770,20 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
   }
 
   .conversation-row-head:focus-visible {
-    outline: 1px solid var(--blue);
-    outline-offset: -1px;
+    outline: 2px solid var(--blue);
+    outline-offset: -2px;
   }
 
   .conversation-seq {
-    color: var(--text-faint);
+    color: var(--text-soft);
     font-family: var(--font-mono);
     font-size: 10.5px;
     font-variant-numeric: tabular-nums;
     /* 折叠段的序号是「31–40」这种区间，换行会把两位数拆成上下两截。 */
     white-space: nowrap;
     text-align: right;
-    opacity: 0.65;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   /* 类型不是一枚等宽标签，而是一个带颜色的词：类型本身就是这行最重要的信息。 */
@@ -1819,10 +1824,14 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
     border-radius: var(--radius-md);
   }
 
+  .conversation-run > .conversation-row-head:hover {
+    background: var(--overlay-strong);
+  }
+
   .conversation-kind-result,
   .conversation-kind-system,
   .conversation-kind-unknown {
-    color: var(--text-faint);
+    color: var(--text-soft);
   }
 
   .conversation-main {
@@ -1857,11 +1866,6 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
     font-size: 11.5px;
   }
 
-  /* 工具结果是这条流水线上最多、最不重要的一类：压暗一档，让人话与工具调用先跳出来。 */
-  .conversation-row-tool_result .conversation-preview.is-code {
-    color: var(--text-faint);
-  }
-
   .conversation-preview.is-prose {
     color: var(--text-soft);
     font-size: 12.5px;
@@ -1875,18 +1879,12 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
   }
 
   .conversation-size {
-    color: var(--text-faint);
+    color: var(--text-soft);
     font-family: var(--font-mono);
     font-size: 10.5px;
     font-variant-numeric: tabular-nums;
     text-align: right;
-    opacity: 0.8;
     white-space: nowrap;
-  }
-
-  /* 单位只是让这列数字有含义，不该和数字一样显眼。 */
-  .conversation-size-unit {
-    opacity: 0.6;
   }
 
   .conversation-chevron {
@@ -1904,13 +1902,14 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
 
   .conversation-turn-main {
     display: flex;
-    flex-direction: column;
-    gap: 0;
+    grid-column: 3 / -2;
+    align-items: baseline;
+    gap: 8px;
     min-width: 0;
   }
 
   .conversation-turn-text {
-    display: block;
+    min-width: 0;
     overflow: hidden;
     color: var(--text);
     font-size: 13px;
@@ -1921,10 +1920,13 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
 
   /* 这一轮引发的动作量：几个工具、想了多久、吃掉多少字符。 */
   .conversation-turn-stats {
+    min-width: 0;
+    max-width: 44%;
+    flex: 0 0 auto;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    color: var(--text-faint);
+    color: var(--text-soft);
     font-family: var(--font-mono);
     font-size: 10.5px;
     font-variant-numeric: tabular-nums;
@@ -1943,24 +1945,30 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
   }
 
   .conversation-row-reasoning .conversation-preview.is-prose {
-    color: var(--text-faint);
+    color: var(--text-soft);
     font-size: 12px;
   }
 
   .conversation-detail-summary {
     margin-bottom: 12px;
-    color: var(--text-faint);
+    color: var(--text-soft);
     font-size: 12px;
   }
 
   .conversation-detail-records {
     display: grid;
-    gap: 16px;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
     min-width: 0;
   }
 
   .conversation-detail-record {
     min-width: 0;
+  }
+
+  .conversation-detail-record + .conversation-detail-record {
+    border-top: 1px solid var(--line-soft);
+    padding-top: 12px;
   }
 
   .conversation-detail-meta {
@@ -1969,28 +1977,30 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
     align-items: baseline;
     gap: 6px;
     margin-bottom: 6px;
-    color: var(--text-faint);
-    font-size: 10.5px;
+    color: var(--text-soft);
+    font-size: var(--text-aux);
+    overflow-wrap: anywhere;
   }
 
   .conversation-detail-meta code {
     color: var(--text-soft);
-    font-size: 10.5px;
+    font-size: inherit;
     overflow-wrap: anywhere;
   }
 
   .conversation-content {
     margin: 0;
-    padding: 10px 12px;
-    border: 1px solid var(--line-soft);
-    border-radius: var(--radius-md);
-    background: var(--panel-inset);
-    color: var(--text-soft);
-    font-size: 12px;
+    color: var(--text);
+    font-size: 13px;
     line-height: 1.65;
     tab-size: 2;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
+  }
+
+  .conversation-content[data-prose='true'] {
+    font-family: var(--font-sans);
+    font-size: var(--text-body);
   }
 
   .conversation-empty {
@@ -2009,7 +2019,7 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
   /* 窄容器（桌面弹窗 / 分屏）：撤掉体积列，把宽度还给正文。 */
   @container session-detail (max-width: 720px) {
     .conversation-row-head {
-      grid-template-columns: 28px 52px minmax(0, 1fr) 14px;
+      grid-template-columns: 50px 52px minmax(0, 1fr) 14px;
       gap: 8px;
     }
 
@@ -2720,14 +2730,43 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
     border-bottom: 1px solid var(--line);
   }
 
-  /* 标签行右端的状态（暂停写盘 / JSON 未写完）：跟标签同一条线，不另占一行。 */
-  .session-tabs-tail {
-    display: flex;
-    flex: 1 1 auto;
+  .session-detail-nav {
+    display: grid;
+    flex: none;
+    grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
-    justify-content: flex-end;
     gap: 8px;
+    padding: 0 18px;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .session-detail-nav .session-tabs {
     min-width: 0;
+    gap: 4px;
+    padding: 0;
+    border: 0;
+  }
+
+  .session-detail-nav .session-tab {
+    padding: 7px 9px;
+    margin-block: 3px;
+    border-radius: var(--radius-md);
+    white-space: nowrap;
+  }
+
+  .session-detail-nav .session-tab:hover,
+  .session-detail-nav .session-tab-active {
+    background: var(--overlay-strong);
+  }
+
+  .session-detail-nav .session-tab-active::after {
+    inset-inline: 9px;
+    background: var(--accent);
+  }
+
+  .session-detail-nav .session-tab:focus-visible {
+    outline: 2px solid var(--blue);
+    outline-offset: -2px;
   }
 
   .session-tab {
@@ -2810,36 +2849,23 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
     gap: 10px;
   }
 
-  /* 工具栏：左边筛选与搜索，右边条数与「回到最新」。窄了就换行，不缩到看不清。 */
   .conversation-toolbar {
-    align-items: center;
-  }
-
-  .conversation-toolbar-main {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
+    display: grid;
+    grid-template-columns: auto minmax(100px, 176px) 1fr;
     gap: 8px;
-    min-width: 0;
+    align-items: center;
   }
 
-  .conversation-toolbar-tail {
-    gap: 10px;
-  }
-
-  /* 右侧动作与左边 24px 的筛选、搜索同高：贴着同一行中线，不靠字号自己撑。 */
-  .conversation-toolbar-tail .ui-link-button {
-    height: 24px;
-    padding: 0 4px;
-    font-size: var(--text-aux);
+  .conversation-toolbar > .ui-button {
+    justify-self: end;
+    white-space: nowrap;
   }
 
   .conversation-search {
     position: relative;
     display: flex;
     align-items: center;
-    width: 176px;
-    min-width: 132px;
+    min-width: 0;
   }
 
   .conversation-search > svg {
@@ -2863,6 +2889,75 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
     overscroll-behavior: contain;
     /* 右边留一点给滚动条，正文列不被压窄。 */
     padding-right: 4px;
+  }
+
+  @container session-detail (max-width: 650px) {
+    .conversation-toolbar {
+      grid-template-columns: minmax(0, 1fr) auto;
+    }
+
+    .conversation-toolbar .config-segmented {
+      grid-column: 1 / -1;
+    }
+  }
+
+  @container session-detail (max-width: 460px) {
+    .session-detail-head {
+      align-items: baseline;
+      gap: 4px 8px;
+      padding: 10px 12px;
+    }
+
+    .session-detail-title {
+      grid-column: 1 / -1;
+    }
+
+    :scope.session-detail-embed .session-detail-head {
+      padding-right: 12px;
+    }
+
+    :scope.session-detail-embed .session-detail-title {
+      padding-right: 32px;
+    }
+
+    .session-detail-path {
+      grid-area: 2 / 1;
+    }
+
+    .session-detail-updated {
+      grid-area: 2 / 2;
+    }
+
+    .session-detail-facts {
+      gap: 3px 12px;
+    }
+
+    .conversation-toolbar .arco-radio-button-inner {
+      padding-inline: 6px;
+    }
+
+    .session-detail-nav {
+      padding-inline: 8px;
+      gap: 4px;
+    }
+
+    .session-detail > .session-tab-body {
+      padding: 8px 10px;
+    }
+
+    .conversation-row-head {
+      grid-template-columns: 34px 48px minmax(0, 1fr) 14px;
+      gap: 5px;
+      padding-inline: 2px 4px;
+    }
+
+    .conversation-turn-main {
+      gap: 5px;
+    }
+
+    .conversation-turn-stats {
+      max-width: 36%;
+    }
   }
 
   .ui-link-button {
@@ -2906,19 +3001,25 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
     gap: 16px;
   }
 
-  .context-overview {
-    display: grid;
-    gap: 10px;
-    padding: 14px;
-  }
-
-  .context-categories,
+  .context-overview,
   .context-tool-schemas,
   .context-items,
   .context-estimate {
     display: grid;
     gap: 10px;
     padding: 14px;
+  }
+
+  @container session-detail (max-width: 460px) {
+    .context-overview, .context-tool-schemas, .context-items, .context-estimate {
+      padding: 10px 6px;
+    }
+    .context-pane { gap: 8px; }
+    .context-source-list { column-gap: 6px; }
+    .context-source-label {
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
   }
 
   /* 一节一个面：标题行说明这一节回答什么，下面只有一个主体（表 / 列表 / 折叠说明）。 */
@@ -2943,7 +3044,7 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
     white-space: nowrap;
   }
 
-  /* 类别颜色：堆叠条、图例、类别表、逐条徽章共用一份，同一类在两处永远同一个颜色。 */
+  /* 逐条记录的类别徽章。 */
   .context-kind-user {
     --kind: var(--blue);
   }
@@ -2968,36 +3069,14 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
     --kind: var(--text-faint);
   }
 
-  .context-kind-other,
-  .context-kind-overhead {
+  .context-kind-other {
     --kind: var(--text-faint);
-  }
-
-  .context-stacked-bar {
-    display: flex;
-    width: 100%;
-    height: 12px;
-    overflow: hidden;
-    border-radius: 3px;
-    background: var(--bg);
-    border: 1px solid var(--line);
   }
 
   .context-seg {
     display: block;
     height: 100%;
     min-width: 2px;
-  }
-
-  .context-seg.context-kind-user,
-  .context-seg.context-kind-assistant,
-  .context-seg.context-kind-reasoning,
-  .context-seg.context-kind-tool_call,
-  .context-seg.context-kind-tool_result,
-  .context-seg.context-kind-envelope,
-  .context-seg.context-kind-other,
-  .context-seg.context-kind-overhead {
-    background: var(--kind);
   }
 
   /* 按轮次的小条仍用「对话 / 工具 / 思考」三分组。 */
@@ -3013,57 +3092,12 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
     background: var(--amber);
   }
 
-  .context-legend {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 6px 14px;
-    color: var(--text-soft);
-    font-size: 12px;
-  }
-
-  .context-legend > span {
-    display: inline-flex;
-    align-items: baseline;
-    gap: 4px;
-    min-width: 0;
-  }
-
-  .context-legend em {
-    color: var(--text);
-    font-family: var(--font-mono);
-    font-style: normal;
-    font-size: 11.5px;
-  }
-
-  .context-legend small {
-    color: var(--text-faint);
-    font-family: var(--font-mono);
-    font-size: 11px;
-  }
-
-  .context-dot {
-    display: inline-block;
-    width: 8px;
-    height: 8px;
-    margin-right: 2px;
-    border-radius: 2px;
-    background: var(--kind, var(--text-faint));
-    align-self: center;
-  }
-
   .context-facts {
     display: flex;
     flex-wrap: wrap;
     gap: 4px 14px;
     color: var(--text-faint);
     font-size: 11.5px;
-  }
-
-  .context-facts strong {
-    color: var(--text-soft);
-    font-family: var(--font-mono);
-    font-weight: 600;
   }
 
   .context-note {
@@ -3093,20 +3127,10 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
     white-space: nowrap;
   }
 
-  .context-tool-schema-total {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 12px;
+  .context-schema-summary {
     color: var(--text-soft);
     font-size: var(--text-label);
-  }
-
-  .context-tool-schema-total strong {
-    color: var(--text);
-    font-family: var(--font-mono);
-    font-size: 14px;
-    font-weight: 650;
+    font-variant-numeric: tabular-nums;
   }
 
   .context-tool-schema-servers {
@@ -3199,39 +3223,6 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
 
   .context-table th:nth-child(3) {
     width: 18%;
-  }
-
-  .context-share {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-
-  .context-share-track {
-    flex: 1 1 auto;
-    min-width: 0;
-    height: 6px;
-    overflow: hidden;
-    border-radius: 2px;
-    background: var(--bg);
-  }
-
-  .context-share-track i {
-    display: block;
-    height: 100%;
-    border-radius: 2px;
-    background: var(--kind, var(--text-faint));
-  }
-
-  .context-share em {
-    flex: 0 0 auto;
-    width: 46px;
-    color: var(--text-faint);
-    font-family: var(--font-mono);
-    font-size: 11px;
-    font-style: normal;
-    text-align: right;
-    font-variant-numeric: tabular-nums;
   }
 
   .context-estimate > summary {
@@ -3788,12 +3779,6 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
   }
 
   @media (max-width: 720px) {
-    /* 窄屏只留一列：类别表靠右的数字列会被挤没。 */
-    .context-table th.is-num,
-    .context-table td.is-num {
-      display: none;
-    }
-
     .context-item-subtitle {
       display: none;
     }

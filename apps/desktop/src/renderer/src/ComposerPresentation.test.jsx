@@ -29,8 +29,12 @@ describe('composer presentation', () => {
     expect(parents).toEqual({ SelectPalette: true, ComposerCompletionPalette: true })
   })
 
-  test('keeps quick buttons inset like composer image attachments', () => {
-    expect(css.match(/\.chat-plugin-quickbar\s*\{([^}]+)\}/)?.[1]).toContain('padding: 6px 8px')
+  test('wraps plugin shortcuts after context actions in the same toolbar and keeps cards above it', () => {
+    const toolbar = chat.slice(chat.indexOf('className="chat-workspace-toolbar"'), chat.indexOf('className={`chat-composer ${running'))
+    expect(toolbar).toContain('选择能力')
+    expect(toolbar.indexOf('<PluginQuickBar')).toBeGreaterThan(toolbar.indexOf('选择能力'))
+    expect(toolbar).toContain('summaryHost={pluginSummaryHost}')
+    expect(css.match(/\.chat-workspace-toolbar\s*\{([^}]+)\}/)?.[1]).toContain('flex-wrap: wrap')
     expect(css.match(/\.chat-composer-images\s*\{([^}]+)\}/)?.[1]).toContain('padding: 5px 8px 0')
   })
 

@@ -5,7 +5,7 @@ import { isInsidePopover, isPointerDrivenFocusChange } from './popover-dismiss'
 import { useLatest } from './hooks'
 
 /**
- * 输入框上方的通用浮层外壳（模型选择与自动压缩共用）。
+ * 输入框上方的模型与角色选择浮层。
  *
  * 存在两个理由：
  * - 尺寸只有一份。两处锚在同一个位置（`.chat-popover` 的右下角），宽度、内边距、标题行高
@@ -40,7 +40,10 @@ export function usePopoverDismiss({ active = true, name, ref, onDismiss }) {
       dismissRef.current?.()
     }
     const onKeyDown = (event) => {
-      if (event.key === 'Escape' && !event.isComposing) dismissRef.current?.(event)
+      if (event.key !== 'Escape' || event.isComposing || event.keyCode === 229) return
+      event.preventDefault()
+      event.stopPropagation()
+      dismissRef.current?.(event)
     }
 
     document.addEventListener('pointerdown', onPointerDown, true)

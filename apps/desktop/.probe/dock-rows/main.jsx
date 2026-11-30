@@ -373,7 +373,7 @@ function Probe() {
             interrupted
           />
         </Scenario>
-        <Scenario title="③ 正常完成" note="停靠区只剩计划：三条全完成收成一行，日志按设计隐藏">
+        <Scenario title="③ 正常完成" note="三条计划均已完成，轮次结束后停靠区收起">
           <DockStack rounds={doneRounds} panel={donePanel} running={false} />
         </Scenario>
       </div>
