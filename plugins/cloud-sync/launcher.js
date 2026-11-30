@@ -100,7 +100,7 @@ export default function createLauncher(ctx) {
   }
 
   function reconcile() {
-    if (disposed) return { identity: null, error: '远程工作区插件已停用' };
+    if (disposed) return { identity: null, error: 'mica-cloud 插件已停用' };
     let current;
     try {
       current = account();
@@ -208,7 +208,7 @@ export default function createLauncher(ctx) {
 
   return {
     async request(action, input = {}, { signal } = {}) {
-      if (disposed) throw new Error('远程工作区插件已停用');
+      if (disposed) throw new Error('mica-cloud 插件已停用');
       signal?.throwIfAborted();
       if (action === 'syncNow' || action === 'status' || action === 'testConnection') return fileSync.request(action);
       if (!input || typeof input !== 'object' || Array.isArray(input)) throw new TypeError('工作区动作参数必须是对象');

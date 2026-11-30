@@ -18,7 +18,7 @@ function hostName() {
  * 把设置里的「本机昵称」落到 `machine.json` 的 `name` 上。
  *
  * 这一份名字同时被三处读：同步握手（服务端机器登记）、`desktop/machines.json`
- * 机器清单（侧栏提示）、远程工作区的设备登记（设备选择框）。所以只在这里改一处，
+ * 机器清单（侧栏提示）、设备选择框里的设备登记。所以只在这里改一处，
  * 三处就都跟着变；留空回落到主机名。只在真的变了时才写文件，每轮同步调用不会抖动。
  */
 export function applyMachineNickname(value) {

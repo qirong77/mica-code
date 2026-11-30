@@ -1,8 +1,8 @@
 {
   "id": "cloud-sync",
   "name": "mica-cloud",
-  "version": "0.6.0",
-  "description": "文件同步和远程工作区共用下面的服务器地址与密码。填好之后自动同步、自动连接工作区，清掉就停下，没有额外开关。",
+  "version": "0.7.0",
+  "description": "文件同步和设备连接共用下面的服务器地址与密码。填好之后自动同步、自动连接工作区，清掉就停下，没有额外开关。",
   "icon": "cloud",
   "author": "Mica Code",
   "main": "index.ts",
@@ -12,8 +12,7 @@
   "requires": [],
   "desktop": {
     "composer": true,
-    "page": { "title": "远程工作区" },
-    "launcher": { "title": "mica-cloud", "shortcut": "CommandOrControl+Shift+U", "background": true, "width": 760, "height": 620 }
+    "background": true
   },
   "settings": [
     { "key": "serverUrl", "type": "text", "label": "服务器地址", "format": "url", "placeholder": "https://example.com/mica-sync-api" },
@@ -33,6 +32,6 @@
     { "key": "syncState", "label": "文件同步", "live": true },
     { "key": "lastSyncResult", "label": "最近同步结果", "live": true },
     { "key": "lastSyncAt", "label": "最近同步时间", "live": true },
-    { "key": "connectionState", "label": "工作区连接" }
+    { "key": "connectionState", "label": "设备连接" }
   ]
 }

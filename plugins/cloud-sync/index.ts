@@ -1,7 +1,7 @@
 import type { PluginContext } from '@packages/mica-plugin/index.js';
 
 /**
- * mica-cloud：文件同步 + 远程工作区。
+ * mica-cloud：文件同步 + 远程执行通道（没有页面）。
  *
  * 两件事都由随包桌面启动器（`launcher.js`）自动跑：设置里填好服务器地址和密码就同步、
  * 就连上工作区，清掉凭据就停下——没有开关，也没有「连接 / 断开」按钮。所以后端在

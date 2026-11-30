@@ -45,6 +45,13 @@ describe('model picker', () => {
     expect(source).toContain('onSelectEffort')
   })
 
+  test('mounts the popup on the composer so the wide menu can reach left', () => {
+    // Arco 把弹层左缘夹在挂载容器里：挂在 260px 的触发器上时，两列菜单只能从触发器左缘
+    // 往右长，顶出窗口右边被裁掉；挂在整条输入条（`position: relative`）上才让得开。
+    expect(source).toContain("node.closest('.chat-composer')")
+    expect(source).not.toContain('horizontalOffset')
+  })
+
   test('supports an empty or failed catalog without a custom picker shell', () => {
     expect(render({ catalog: { options: [], loading: false } })).toContain('arco-cascader')
     expect(render({ catalog: { options: [], loading: false, error: '加载失败' } })).toContain('arco-cascader')

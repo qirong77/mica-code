@@ -327,7 +327,7 @@ export class SessionController {
       return;
     }
     if (session.originMachineId?.toLowerCase() !== bound.machineId.toLowerCase() || realpathSync(session.cwd) !== bound.cwd)
-      throw new Error('会话所属机器或目录已经改变，请重新选择远程工作区。');
+      throw new Error('会话所属机器或目录已经改变，请重新选择执行机器。');
   }
 
   saveCurrent(

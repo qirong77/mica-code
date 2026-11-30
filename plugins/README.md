@@ -9,9 +9,9 @@
 
 `browser-cookie-sync` 通过随包 Chrome 扩展与本机口令服务自动双向同步 cookie，不读取 Chrome 数据库；安装说明与安全边界见 [Browser Cookie Sync](browser-cookie-sync/README.md)。
 
-**mica-cloud**（`cloud-sync`）用同一组 `serverUrl` 和 `password` 提供文件同步和远程工作区。文件同步（`syncEnabled`）默认开启，按内容变更加密同步会话、图片、配置和 Projects 侧栏元数据。Projects 的分组树、会话归属和组内顺序按稳定 ID 合并；置顶、项目文件、会话 `cwd` 与执行机器仍是本机 / 会话数据，不会因侧栏同步被覆盖。普通文件冲突时采用 `updatedAt` 更新的版本，时间相同取服务端版本。会话保留创建机器的 `originMachineId`。
+**mica-cloud**（`cloud-sync`）用同一组 `serverUrl` 和 `password` 提供文件同步和远程执行通道（目前只有通道，没有页面）。文件同步（`syncEnabled`）默认开启，按内容变更加密同步会话、图片、配置和 Projects 侧栏元数据。Projects 的分组树、会话归属和组内顺序按稳定 ID 合并；置顶、项目文件、会话 `cwd` 与执行机器仍是本机 / 会话数据，不会因侧栏同步被覆盖。普通文件冲突时采用 `updatedAt` 更新的版本，时间相同取服务端版本。会话保留创建机器的 `originMachineId`。
 
-工作区连接没有开关：两端填好同一组地址和密码就自动连上，清掉凭据就断开。连上后点输入框上方工具条最左侧的「设备」，点一台已连接设备进入它的工作区，再选项目或已有会话。列表末尾的「添加设备」打开插件详情。设备只在新对话里选，开了对话就固定在那台机器上。模型、工具、Git 和会话压缩在执行电脑运行，控制端可回答 Ask 和恢复会话。停用插件会同时释放文件同步和工作区连接。[设置与升级步骤](https://github.com/qirong77/mica-code/blob/main/plugins/cloud-sync/README.md)
+连接没有开关：两端填好同一组地址和密码就自动连上，清掉凭据就断开。输入框上方工具条最左侧的「设备」只列出在线电脑，选中后目前只在浏览器控制台打印一行，不跳转、不改当前对话——切设备的产品形态（留在当前对话、把执行端换成选中的电脑）还没实现。停用插件会同时释放文件同步和工作区连接。[设置与升级步骤](https://github.com/qirong77/mica-code/blob/main/plugins/cloud-sync/README.md)
 
 [Long Reply Digest](reply-digest/README.md) 在成功回合结束后识别过长的 Agent 回复，先展示运行中摘要卡，再调用模型并原位更新简短摘要；失败或取消会停止运行态，各轮摘要分别保留，短回复不会额外调用模型。
 
@@ -327,7 +327,7 @@ checkpoint 摘要（工具过程不进摘要输入）。它只在能独占写会
 并要求模型继续安全、可逆的工作；超时不是执行选项命令或高风险操作的授权。
 `ctx.ask.post()` 是同一道题的非阻塞版本（回 `{ id, answered, dismiss() }`），适合「顺手问一句、
 不答也没关系」；同一时刻只显示一道题，阻塞提问可以顶掉正在显示的被动提问。
-需要问答的插件在 `requires` 中声明 `ask`。桌面宿主与显式使用 `app-server --ask-host` 的交互客户端提供此能力。远程工作区把选项和自由输入发回原来的执行进程。
+需要问答的插件在 `requires` 中声明 `ask`。桌面宿主与显式使用 `app-server --ask-host` 的交互客户端提供此能力。远程执行把选项和自由输入发回原来的执行进程。
 `background` 是常驻工作的注册面（`ctx.background.register`）：周期轮询、心跳、增量同步这类
 「一直在跑」的东西交给宿主调度，插件停用或宿主退出时一起停。不要用 `setInterval` 自己起循环，
 也不要把它做成 launchd / systemd 单独安装的服务——那样插件关了它还在跑，用户根本不知道还有东西在外联。

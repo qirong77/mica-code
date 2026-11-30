@@ -23,6 +23,7 @@
 | `plugin-panel/`    | 插件面板弹窗（SSH 的 `desktop.panel.display: "modal"`）：真实 `ModalShell` + `SplitView` + `PluginPanelSection`，看弹窗宽高、左栏宽度、表格列与勾选列 |
 | `maccy/`           | 剪贴板浮窗：真实 `Launcher` + 假 launcher，按清单的 760×560 看搜索行、列表与预览、右键菜单、暂停胶囊；`#probe-out` 打出头部/行内/预览的按钮数与行高 |
 | `role-picker/`     | 输入框底栏那枚角色下拉：真实 `ComposerRolePicker` + 假角色目录，看每行「名字 + 来源」是否都在、弹层外壳与滚动层的卡片是否只有一层、长名单滚动后有没有半行；`#probe-out` 打出每行高度与文本 |
+| `model-picker/`    | 输入框底栏右侧那枚模型级联（服务商 / 模型 + 推理强度）：真实 `ComposerModelPicker` + 假模型目录，三条列宽（760 / 520 / 340，右缘贴窗口边）看两列弹层有没有从触发器往右顶出窗口；`#probe-out` 打出弹层与触发器的左右缘、`出窗口右缘`（正数＝被裁掉多少像素） |
 
 ## 运行
 
@@ -40,6 +41,7 @@ npx vite --config .probe/maccy/vite.config.mjs          # http://127.0.0.1:5240/
 npx vite --config .probe/dock-rows/vite.config.mjs      # http://127.0.0.1:5237
 npx vite --config .probe/ask-dock/vite.config.mjs       # http://127.0.0.1:5238
 npx vite --config .probe/role-picker/vite.config.mjs    # http://127.0.0.1:5241
+npx vite --config .probe/model-picker/vite.config.mjs   # http://127.0.0.1:5242
 npx vite --config .probe/plugin-panel/vite.config.mjs   # http://127.0.0.1:5239/?theme=light
 ```
 

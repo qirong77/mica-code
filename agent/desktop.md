@@ -94,7 +94,7 @@
 - 阶段文案与计时读 `statusLinePhase`。重试时显示当前次数、上限与等待间隔。正文里的重试记录原位更新，恢复后收起诊断，耗尽后展开原因。
 - 文件补全 CLI / desktop 共用 `mica-file-mentions`；`@` 与 `/` skill 补全只在词首触发，选中只插文本（文件插 `@路径`，skill 插 `[skill:name](SKILL.md 绝对路径)`）。
 - `/` 浮层混排 skill、MCP server、插件清单声明的条目（`completions`，类型标记 `prompt`）与按需文档（`uriApis`，类型标记 `API`）；前两类插入的是一枚 markdown 链接：`[skill:name](SKILL.md 绝对路径)`、`[mcp:name](接口地址)`（http 的 server 才有地址，stdio 退回 `config.json`），第三类插入清单里写好的那段提示词（`insert`），第四类只插 URI 本身（`https://…` 或 `/plugin/<id>/api`）——按需文档是「用到再读」，把正文提前塞进输入框等于又注入了一次。同源根路径在渲染层按 `window.location.origin` 补成绝对地址（页面可能连的是另一台机器的运行时，端口只有它知道）。目标含空白或括号时整条包进 `<…>`（CommonMark 允许），**不**做百分号编码——那会让模型读到一个要再解一次才成路径的东西。消息体里这类引用由 `splitTextByCapabilityRefs` 收成 `skill:name` 一枚短标签，点开仍是完整目标（原文一个字不改，编辑重发靠它定位）。两边都包含**内置能力**，不需要用户配置：skill 来自磁盘扫描 + 插件发布的 `$MICA_HOME/plugin-skills` 索引 + **插件清单声明的 skill 目录**（后者只解析 `plugin.json`、不导入插件代码，所以第一次打开就看得见随包 skill，不用等插件 setup 过一次；`skills-core.js`；索引里声明了角色的条目按会话当前角色过滤，`skills:list` 的 `role` 参数就是它，取输入条上还未发送的 `activeRole`），MCP 来自 `config.json` + 运行时按 socket 能力算出的 `mica-browser` / `mica-terminal`（`mcp-candidates-core.js`）；插入文本与普通条目一致。
-- 角色 / 模型选择浮层锚在 `.chat-composer` 内部，不锚在包含计划/后台任务的整个 dock 上，任务区增高不改变浮层与输入框的距离。
+- 角色 / 模型选择浮层锚在 `.chat-composer` 内部，不锚在包含计划/后台任务的整个 dock 上，任务区增高不改变浮层与输入框的距离。模型浮层的挂载容器就是 `.chat-composer` 本身（`getPopupContainer` 取 `closest('.chat-composer')`），不是那枚 260px 的触发器：Arco 会把弹层左缘夹在挂载容器里（`left >= 0`），挂在触发器上时两列菜单（300px 起）只能从触发器左缘往右长，顶出窗口右边被裁掉。挂在输入条上它才让得开——右缘仍贴触发器右缘，`.probe/model-picker/` 量这一条。
 - 设备、输入补全（`@` 文件 / `/` 能力）与「项目目录」「Git 分支」共用 `QuickPickDialog`（`.quick-pick-dialog mica-picker-surface`，定位用 `quick-pick-anchor.js`）：它贴着工具栏上被点的那个按钮向上展开（`@` 文件补全没有自己的按钮，直接贴输入框所在的 dock），不再是横跨输入框的一块——那样会盖住工具栏那一排按钮（选择能力自己也看不见了）。因此它必须渲染在 `.chat-conversation-layout` 之外：那层是容器查询的容器（布局 containment），`position: fixed` 的孩子会以它为坐标系。按钮没渲染出来时退回输入框所在的 dock 定位。
 - `/` 浮层 head 里的 skill / MCP / API 文档 是可取消的单选类型筛选，默认显示全部；API 文档 对应清单的 `uriApis` 条目，`completions` 的 prompt 条目只在「全部」里出现（插件来源不再单独占一枚筛选按钮）。搜索与类型筛选叠加，先筛选再截断，键盘操作使用同一份可见列表；关闭浮层重置筛选，`@` 文件补全不显示筛选。键位提示在 footer（与「项目」「Git 分支」同一行 `quick-pick-status`）。
 - `/` 能力补全的每项是**一行**：类型图标 · 名称 · 说明（单行截断，全文在悬停提示里）· 类型标记 · 来源标记；名称列定宽，说明的起点因此各行对齐，一屏能扫十几条。浮层较窄时先丢掉说明列（名称与来源比截断的说明更该留），仍由候选列表自己滚动。`@` 文件补全不显示图标与类型 / 来源（文件仍是紧凑四列列表）。
@@ -140,16 +140,13 @@
 - 会话详情的「用量」页签（桌面端 `stats/SessionDetailModal.jsx`）是 KPI + 来源堆叠条 + 逐次请求堆叠柱 + 逐条表格四段：柱子按「缓存输入 / 未缓存输入 / 输出」三段堆叠（颜色与图例同源 `stats/usage-series.js` 的 `USAGE_TOKEN_PARTS`，缓存用中性灰、未缓存用 info 蓝、输出用 accent，别把占比 98% 的缓存段调成最淡的 ghost，那会让柱子看起来是空的），可在「总量 / 输入 / 输出」之间切视图；请求投影、按来源归并与「每次 482」这类派生数字全部在 `stats/usage-series.js`（纯函数，有单测），组件只画。
 - 工具抛出的选择题（`ctx.ask`，官方插件 `ask`）统一画在输入框上方的 dock 里（`AskDock`，与排队行同一位置）：卡片与输入框同宽。标题行有折叠、倒计时和插件允许的取消动作。正文纵向排列编号选项，末行是自定义回答。折叠保留已选项和输入内容。至多两个无说明、单击提交的选项可作为底部动作。多选或显式确认通过「提交」送回宿主。成功后卡片靠宿主推来的 `mica/ask/updated`（`ask: null`）关掉，本地不抢先关——宿主没收到时界面会显示「已选」而工具一直卡着。`chat:is-running` 一并回带 `ask`，中途附着上来的页签据此补上未答的卡片；`chat:exit` 一到就清掉（宿主崩掉时来不及推 null）。等待期间会话文件顶部带 `awaitingInput`，侧栏那一行显示强调色圆点（`session-state.js` 的 `awaiting` 排在 running 之前）——判定要同时满足「文件里有标记 + 这一轮还在跑 + 真有进程持租约」，崩溃残留的 running 不会一直喊「等你选」；大会话按 30 秒的重读节奏，提醒最多晚半分钟亮。
 
-## 远程工作区
+## 远程执行（页面已删除）
 
-mica-cloud（`cloud-sync`）共用 `serverUrl`、`password`，没有「连接 / 断开」动作：填好凭据就同时开始文件同步和工作区连接，清掉凭据就两者一起停，`syncEnabled` 只管文件同步。桌面宿主加载同一个 `desktop.launcher.background` 启动器，`data.json` 只留一行给页面看的连接状态（凭据不落盘）；停用时中止同步、停止远程执行并注销工作区连接。执行端不预先挑目录：它把自己用过的项目（本机会话里出现过的 `cwd`，按最近使用排序）自动公布给已连接的控制端。
+mica-cloud（`cloud-sync`）共用 `serverUrl`、`password`，没有「连接 / 断开」动作：填好凭据就同时开始文件同步和设备连接，清掉凭据就两者一起停，`syncEnabled` 只管文件同步。宿主仍加载 `launcher.js` 的后台服务（设备登记、最近会话、执行端公布的项目），`data.json` 只留一行连接状态。
 
-- 普通聊天的「设备」只列在线设备。点设备通过 `api.openPage({search})` 进入该设备的项目与会话，末尾的「添加设备」通过 `onOpenSettings` 打开插件详情。页面用 `api.page.pin()` 将当前设备和会话记入窗口的真实地址，刷新后由 `PluginPageWindow` 恢复。`api.page.close()` 返回本机视图。系统启动器复用同一远程工作区组件。
-- 远程视图仅调用 `launcher.request('remote…')`。执行机器和目录来自会话绑定，工具、模型、文件路径和终端动作只属于执行端。短草稿在控制端的 `sessionStorage` 按会话保存。
-- `remoteOpen` / `remotePoll` 返回当前会话的有界快照。重新打开时请求执行端的最新状态，显示机器、目录、轮次及仍在等待的问题。断线期间显示本机已有的预览，`awaitingConfirmation` 表示该消息仍缺少执行端回执。
-- 远程页面用同一组 `deviceId/cwd/conversationId` 读取快照、发消息、回答和停止。右键及菜单按钮的 `remoteAction` 另带菜单打开时的 `sessionId` 与请求编号。Commit 面向 B 的仓库，压缩只接受 B 已绑定的空闲会话。页面显示 B 确认的操作状态，重复投递共用同一回执。
-- 执行端报告已有会话换到新的授权目录时，设备列表按新目录展示它。新入口有独立的远程 `conversationId`，仍对应 B 的原 `sessionId`。已固定的旧窗口按原绑定读取历史和回执。
-- 整页和启动器通过 `api.ui.AskDock` 渲染同一份提问。选择、取消和编辑活动都携带原会话、轮次和问题标识。卡片由执行端的最新快照撤下。远程视图测试覆盖窗口地址恢复、草稿、点击入口和界面隔离。[插件文档](https://github.com/qirong77/mica-code/blob/main/plugins/cloud-sync/README.md)
+- **没有页面**：`desktop.page` / `desktop.launcher` 已删除，`remote-workspace.js` 只剩给弹层用的设备行整理，整页、路由、发送、轮询、动作菜单及其测试一并删除。鼠标点「设备」不复用 `api.openPage`，选中的结果只打印到控制台。
+- 宿主通用的插件页面能力（`PluginPageWindow`、`api.openPage`、`api.page.pin`）保留，`schedule` 仍在用。
+- 下一版交互：留在当前对话，把这条对话的执行端切到选中的电脑；文件路径、Git、能力选择、默认角色、供应商跟随执行端，右上角的编辑器 / 浏览器在远端执行时禁用。[插件文档](https://github.com/qirong77/mica-code/blob/main/plugins/cloud-sync/README.md)
 
 ## 统计页
 

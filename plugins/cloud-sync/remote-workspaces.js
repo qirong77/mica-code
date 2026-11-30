@@ -516,7 +516,14 @@ export function createRemoteWorkspaces({
     }
   }
 
-  async function open({ conversationId, deviceId, cwd }) {
+  /**
+   * 打开一条远程会话。
+   *
+   * `resumeSessionId` 让控制端接着**同一条会话**跑：不新建会话，执行端用
+   * `thread/resume` 接回它，控制端只负责显示与投递。会话真正写在哪台电脑上，
+   * 由执行端自己校验（只接受本机写下的会话）。
+   */
+  async function open({ conversationId, deviceId, cwd, resumeSessionId }) {
     if (!validId(deviceId) || deviceId === machineId) throw new Error('请选择另一台电脑');
     const peer = knownDevices(index).find((p) => p.deviceId === deviceId);
     if (!peer) throw new Error('找不到这个工作区设备');
@@ -528,13 +535,16 @@ export function createRemoteWorkspaces({
         : recentRows(index).find((r) => r.conversationId === conversationId);
       if (!meta || meta.deviceId !== deviceId || meta.cwd !== cwd) throw new Error('会话绑定的机器或目录不匹配');
     } else {
-      if (!index.catalogs[deviceId]?.workspaces.includes(cwd)) throw new Error('请先在这台电脑上打开一次这个项目');
+      // 按会话打开时目录来自会话自己（那台电脑写过它），不必先在它的项目列表里点开过；
+      // 执行端仍会核对目录是否存在、以及这条会话是不是它自己写的。
+      if (!resumeSessionId && !index.catalogs[deviceId]?.workspaces.includes(cwd))
+        throw new Error('请先在这台电脑上打开一次这个项目');
       meta = {
         conversationId: randomUUID(),
         deviceId,
         deviceName: peer.name,
         cwd,
-        sessionId: '',
+        sessionId: validId(resumeSessionId) ? resumeSessionId : '',
         title: '新对话',
         updatedAt: new Date().toISOString(),
       };

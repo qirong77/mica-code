@@ -1,0 +1,112 @@
+/* 探针自己的外壳：三种输入条宽度并排，看弹层在右边、在窄列里各落在哪。 */
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  background: var(--color-canvas);
+}
+
+body {
+  overflow: auto;
+}
+
+.probe-toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--color-line);
+  background: var(--color-panel);
+  font: 11px/1.5 ui-monospace, monospace;
+}
+
+.probe-theme {
+  padding: 2px 8px;
+  border: 1px solid var(--color-line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--color-fg-soft);
+  font: inherit;
+  cursor: pointer;
+}
+
+.probe-theme.is-active {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+}
+
+.probe-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 140px;
+  min-height: 100%;
+  /* 右缘不留白：真界面里触发器右边还有圆环 / 设置 / 发送三枚按钮，输入条离窗口右缘
+     二三十像素，弹层最容易顶出去的就是这一侧。 */
+  padding: 200px 0 40px;
+  box-sizing: border-box;
+}
+
+.probe-case {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+.probe-case-label {
+  color: var(--color-fg-soft);
+  font: 11px/1.5 ui-monospace, monospace;
+}
+
+/* 假装是对话列：真界面的输入条就挂在这条列里，宽度由列宽决定。 */
+.probe-column {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  border-inline: 1px dashed var(--color-line);
+  padding: 0 12px 12px;
+}
+
+.probe-column .chat-composer-input > textarea {
+  width: 100%;
+  box-sizing: border-box;
+  border: 0;
+  outline: none;
+  resize: none;
+  background: transparent;
+  color: var(--color-fg);
+  font: inherit;
+}
+
+.probe-composer-fake-button {
+  width: var(--chat-control-height);
+  height: var(--chat-control-height);
+  display: inline-grid;
+  place-content: center;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--color-fg-muted);
+  font: inherit;
+}
+
+#probe-out {
+  position: fixed;
+  top: 8px;
+  left: 8px;
+  max-width: 60vw;
+  max-height: 40vh;
+  overflow: auto;
+  padding: 6px 8px;
+  border: 1px solid var(--color-line);
+  background: var(--color-panel);
+  color: var(--color-fg-muted);
+  font: 10px/1.5 ui-monospace, monospace;
+  white-space: pre-wrap;
+}

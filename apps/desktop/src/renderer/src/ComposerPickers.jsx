@@ -123,9 +123,11 @@ export function ComposerModelPicker({ catalog, value, efforts, effortValue, open
             </div>
           )}
         </>}
-        getPopupContainer={(node) => node.parentElement}
-        // 触发器贴着输入框右侧，弹层再往左让一点：右缘不顶在窗口边上，effort 行也跟着往左。
-        triggerProps={{ ...popupProps, position: 'tr', popupAlign: { top: 6, horizontalOffset: -12 } }}
+        // 弹层挂在输入条（`.chat-composer`）上，而不是这枚 260px 的触发器上：Arco 会把弹层的
+        // 左缘夹在挂载容器里（`left >= 0`），挂在触发器上时两列菜单（300px 起）只能从触发器
+        // 左缘往右长，顶出窗口右边被裁掉。挂到整条输入条上，它才让得开——右缘仍贴触发器右缘。
+        getPopupContainer={(node) => node.closest('.chat-composer') ?? node.parentElement}
+        triggerProps={{ ...popupProps, position: 'tr' }}
         onChange={(selection) => {
           selecting.current = true
           if (selection?.length === 2) onSelect(selection[1])

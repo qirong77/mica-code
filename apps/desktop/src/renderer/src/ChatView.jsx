@@ -7463,7 +7463,9 @@ export function ChatView({
     if (!(target instanceof Element)) return
     if (
       target.closest(
-        'button, a, input, textarea, select, [contenteditable="true"], [role="button"], [role="listbox"], [role="option"], .chat-completion-palette, .chat-popover, [data-no-chat-focus]'
+        // 模型浮层挂在 `.chat-composer` 上（不再在 `[data-no-chat-focus]` 的触发器里面），
+        // 点它的边框和留白也不该把焦点抢回输入框。
+        'button, a, input, textarea, select, [contenteditable="true"], [role="button"], [role="listbox"], [role="option"], .chat-completion-palette, .chat-popover, .composer-model-menu, [data-no-chat-focus]'
       )
     ) {
       shellPointerRef.current = null

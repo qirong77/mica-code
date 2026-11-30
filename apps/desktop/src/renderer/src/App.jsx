@@ -1,6 +1,7 @@
 import { ArcoAction } from '@mica-config-ui/web'
 import { confirmAction, alertAction } from './desktop-dialog'
 import { lazyView } from './lazy-view'
+import { RemoteSessionPane } from './RemoteSessionPane'
 import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   IconBlocks,
@@ -2083,6 +2084,13 @@ export default function App({ takeInitialPreview } = {}) {
     () => cachedChatNodes(chatCache, terminalNodes),
     [chatCache, terminalNodes]
   )
+  // 别的电脑上创建的会话：右侧换成远程那一层，本地 ChatView 不挂载（否则它会拿本机
+  // 目录做校验、用本机 provider 发消息）。判定只认会话行上的 remoteSource。
+  const remoteSessions = useMemo(
+    () => displayedSessions.filter((row) => row.remoteSource?.machineId),
+    [displayedSessions]
+  )
+  const remoteSessionIds = useMemo(() => new Set(remoteSessions.map((row) => row.id)), [remoteSessions])
   const activeNode = useMemo(
     () => terminalNodes.find((node) => node.id === activeId) || null,
     [terminalNodes, activeId]
@@ -3175,7 +3183,7 @@ export default function App({ takeInitialPreview } = {}) {
                 leaseActive={leasedSessionIds.has(node.sessionId)}
                 cwd={terminalCwd(node.id)}
                 workspaceActions={contextInComposer && node.id === activeId && <>{cwdButton}{branchButton}</>}
-                visible={view === 'chat' && node.id === activeId && !pluginPage}
+                visible={view === 'chat' && node.id === activeId && !pluginPage && !remoteSessionIds.has(node.id)}
                 isMobile={isMobile}
                 findRequest={findRequest?.nodeId === node.id ? findRequest : null}
                 onFindRequestHandled={handleFindRequestHandled}
@@ -3193,6 +3201,17 @@ export default function App({ takeInitialPreview } = {}) {
                 onShareSession={shareSession}
               />
             ))}
+            {/* 别的电脑上的会话走单独一层：本地那层会拿 cwd 做校验、用本机 provider 发消息，
+                外机会话进到里面只会到处报错。这一层只负责显示与投递，见 RemoteSessionPane。 */}
+            {view === 'chat' &&
+              (() => {
+                const remote = remoteSessions.find((row) => row.id === activeId)
+                return remote ? (
+                  <div className="absolute inset-0">
+                    <RemoteSessionPane node={remote} machineName={remote.remoteSource?.machineName} />
+                  </div>
+                ) : null
+              })()}
             {!activeId && view === 'chat' && (
               <div className="pointer-events-none absolute inset-0 grid place-items-center text-[13px] text-fg-faint">
                 选择或新建一个会话
