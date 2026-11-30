@@ -62,7 +62,6 @@ const sessionSync = createSessionSyncState({
   readHues: () => getUiStateKey('sessionSourceHues'),
   saveHues: (sessionSourceHues) => patchUiState({ sessionSourceHues }),
   onProgress: (progress) => broadcastStats('stats:changed', { reason: 'session-sync', progress }),
-  onSources: () => broadcastStats('stats:changed', { reason: 'session-sources' }),
   onMetadataChanged: () => {
     // 机器清单也走这条：别的电脑改了名字或多出旧身份时，侧栏的提示要跟着换。
     broadcastStats('session-projects:changed', {})

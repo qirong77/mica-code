@@ -39,7 +39,6 @@ export function createFileSync(ctx, account) {
   let lastResult;
   let quietConfig;
   let retryQuietAt = -Infinity;
-  let displayAccount;
   let machineId;
   let trackingAccount;
   let tracker;
@@ -107,17 +106,6 @@ export function createFileSync(ctx, account) {
     }
   }
 
-  function publishSources(state) {
-    if (!ctx.sessionList) return;
-    const rows = [];
-    for (const [key, doc] of Object.entries(state?.documents ?? {})) {
-      if (doc.sourceMachineId && !doc.deleted && key.startsWith('sessions/') && key.endsWith('.json')) {
-        rows.push({ sessionId: key.slice('sessions/'.length, -5), sourceMachineId: doc.sourceMachineId });
-      }
-    }
-    ctx.sessionList.sources(rows);
-  }
-
   function enabled() {
     return (ctx.settings.get().syncEnabled ?? 'true') === 'true';
   }
@@ -140,15 +128,6 @@ export function createFileSync(ctx, account) {
       tracker = trackingAccount = undefined;
     }
     if (!active || registration?.account !== current) registration = undefined;
-    if (ctx.sessionList && displayAccount !== current) {
-      displayAccount = current;
-      let saved;
-      if (current) {
-        try { saved = readSyncState(stateFile); } catch { /* The sync task reports invalid checkpoints. */ }
-      }
-      machineId ??= ensureMachineIdentity().id;
-      publishSources(saved?.machineId === machineId && saved?.accountId === current?.keys.accountId && saved?.serverUrl === current?.serverUrl ? saved : null);
-    }
   }
 
   async function performSync(manual) {
@@ -225,7 +204,6 @@ export function createFileSync(ctx, account) {
           checkActive();
           checkpoints.save(next);
           if (batch?.sessionListChanged) ctx.sessionList?.changed();
-          if (batch?.sources) ctx.sessionList?.sources(batch.sources);
         },
       });
       checkActive();

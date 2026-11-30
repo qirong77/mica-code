@@ -130,7 +130,6 @@ it('still starts local sessions, including ones written before originMachineId',
 it('accepts sync progress and keeps a legacy session writable after a foreign display hint', async () => {
   const plugin = bindSessionList()
   try {
-    plugin.api.sources([{ sessionId: 'legacy', sourceMachineId: REMOTE }])
     plugin.api.progress({ direction: 'pull', count: 3 })
     expect(await invoke('stats:session-sync-progress')).toEqual({ direction: 'pull', count: 3 })
     expect(await invoke('chat:rename-session', { sessionId: 'legacy', title: 'renamed' }))

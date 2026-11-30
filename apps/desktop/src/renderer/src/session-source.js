@@ -4,7 +4,7 @@ export function sessionSourceAppearance(source) {
   // 这到底是哪台电脑，只能猜。
   const machine = source.machineName || `${source.machineId.slice(0, 8)}…`
   return {
-    label: `${source.kind === 'origin' ? '创建机器' : '已知同步来源'}：${machine}`,
+    label: `创建机器：${machine}`,
     style: { '--session-source-hue': source.hue }
   }
 }

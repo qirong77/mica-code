@@ -13,62 +13,47 @@ const local = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 const a = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
 const b = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
 
-test('keeps origin authoritative, updates cached delta on same-ID fallback changes, and clears on dispose', () => {
-  const state = createSessionSyncState({ onSources() {} })
-  const plugin = state.bind()
+test('只按创建机器染色：缺创建机器的老会话保持普通行，增量跟随来源变化', () => {
+  const state = createSessionSyncState({})
   const rows = [
     { id: 'legacy' },
     { id: 'owned', originMachineId: a },
     { id: 'local', originMachineId: local },
     { id: 'unknown' }
   ]
-  plugin.api.sources(rows.slice(0, 3).map(({ id }) => ({ sessionId: id, sourceMachineId: a })))
   const versions = createSessionListVersions()
   const original = state.project(rows, local)
   expect(state.project(rows, local)).toBe(original)
-  expect(original.map((row) => row.remoteSource?.kind)).toEqual([
-    'sync',
-    'origin',
-    undefined,
-    undefined
-  ])
-  expect(sessionSourceAppearance(original[0].remoteSource).style).toEqual(
-    sessionSourceAppearance(original[1].remoteSource).style
-  )
+  expect(original[0]).toBe(rows[0])
+  expect(original[1].remoteSource).toMatchObject({ machineId: a })
+  expect(original[2]).toBe(rows[2])
+  expect(original[3]).toBe(rows[3])
+  expect(sessionSourceAppearance(original[1].remoteSource).label).toContain('创建机器')
+
+  // 同一批行对象、只有创建机器变了：增量里只出现这一行。
   const start = versions(original)
-  plugin.api.sources([
-    { sessionId: 'legacy', sourceMachineId: b },
-    { sessionId: 'owned', sourceMachineId: b }
-  ])
-  const delta = versions(state.project(rows, local), { since: start.etag, delta: true })
-  expect(delta.sessions.map((row) => row.id)).toEqual(['legacy'])
+  const changed = [{ ...rows[0] }, { ...rows[1], originMachineId: b }, rows[2], rows[3]]
+  const delta = versions(state.project(changed, local), { since: start.etag, delta: true })
   expect(delta.delta).toBe(true)
+  expect(delta.sessions.map((row) => row.id)).toEqual(['owned'])
   const updated = applySessionListUpdate(original, delta, start.etag)
-  expect(updated[0].remoteSource.machineId).toBe(b)
-  expect(updated[1]).toBe(original[1])
+  expect(updated[1].remoteSource.machineId).toBe(b)
+  expect(updated[0]).toBe(original[0])
   expect(sameSessionSnapshot(original, updated)).toBe(false)
-  expect(sessionSourceAppearance(updated[0].remoteSource).style).not.toEqual(
-    sessionSourceAppearance(original[0].remoteSource).style
-  )
-  plugin.dispose()
-  plugin.api.sources([{ sessionId: 'legacy', sourceMachineId: a }])
-  expect(state.project(rows, local)[0]).toBe(rows[0])
 })
 
 test('treats retired ids as the same computer and labels foreign rows with the machine name', () => {
   const old = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
   const saved = []
   const state = createSessionSyncState({
-    onSources() {},
     readHues: () => ({ [old]: 350 }),
     saveHues: (hues) => saved.push(hues)
   })
-  const plugin = state.bind()
-  const rows = [{ id: 'mine-before-reset' }, { id: 'from-office' }, { id: 'unknown' }]
-  plugin.api.sources([
-    { sessionId: 'mine-before-reset', sourceMachineId: old },
-    { sessionId: 'from-office', sourceMachineId: b }
-  ])
+  const rows = [
+    { id: 'mine-before-reset', originMachineId: old },
+    { id: 'from-office', originMachineId: b },
+    { id: 'unknown' }
+  ]
   const projected = state.project(rows, {
     id: local,
     previousIds: [old],
@@ -79,49 +64,12 @@ test('treats retired ids as the same computer and labels foreign rows with the m
   })
   // 本机换过 id：旧 id 写下的会话仍是本机自己的，不染色、也不提示「别的电脑」。
   expect(projected[0]).toBe(rows[0])
-  expect(projected[1].remoteSource).toMatchObject({ machineId: b, kind: 'sync', machineName: '公司的 Mac' })
-  expect(sessionSourceAppearance(projected[1].remoteSource).label).toBe('已知同步来源：公司的 Mac')
+  expect(projected[1].remoteSource).toMatchObject({ machineId: b, machineName: '公司的 Mac' })
+  expect(sessionSourceAppearance(projected[1].remoteSource).label).toBe('创建机器：公司的 Mac')
   expect(projected[2]).toBe(rows[2])
   // 旧身份的色相在下次保存时被清掉，ui-state 不再留下一台已经不存在的机器。
   expect(saved.at(-1) ?? {}).not.toHaveProperty(old)
   expect(saved.at(-1)?.[b]).toBeNumber()
-  plugin.dispose()
-})
-
-test('replaying a baseline restores display hints after restart and suppresses conflicting or unverifiable sources', async () => {
-  const rows = [{ id: 'legacy' }, { id: 'local' }, { id: 'unknown' }]
-  const hints = [
-    { sessionId: 'legacy', sourceMachineId: a.toUpperCase() },
-    { sessionId: 'local', sourceMachineId: local },
-    { sessionId: 'unknown', sourceMachineId: 'invalid' }
-  ]
-  for (let restart = 0; restart < 2; restart++) {
-    let notifications = 0
-    const state = createSessionSyncState({
-      batchMs: 5,
-      onSources: () => {
-        notifications++
-      }
-    })
-    const owner = state.bind()
-    expect(state.project(rows, local)).toBe(rows)
-    owner.api.sources(hints)
-    expect(state.project(rows, local).map((row) => row.remoteSource)).toEqual([
-      { machineId: a, kind: 'sync', hue: preferredSourceHue(a) },
-      undefined,
-      undefined
-    ])
-    expect(state.project(rows, null)).toEqual(rows)
-    const other = state.bind()
-    other.api.sources([{ sessionId: 'legacy', sourceMachineId: b }])
-    expect(state.project(rows, local)).toEqual(rows)
-    other.dispose()
-    expect(state.project(rows, local)[0].remoteSource.machineId).toBe(a)
-    owner.api.sources([])
-    expect(state.project(rows, local)).toEqual(rows)
-    await delay(15)
-    expect(notifications).toBe(1)
-  }
 })
 
 test('separates real UUID collisions across tree, search and restart, keeping established hues', () => {

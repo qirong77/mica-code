@@ -149,7 +149,7 @@ Electron 外壳 `main/plugin-launchers.js` 管理系统快捷键与独立浮窗�
 无窗口后台使用清单 `desktop.background: true`。带浮窗时 `desktop.launcher.background: true` 会在启用时立即初始化后端，常驻任务最小间隔 100ms、同任务不重叠，停用时中止；
 `shortcutSetting` 指向本插件设置键，修改后即时撤旧注册新，空值或冲突显式报错。
 停用时两端一起释放；宿主不认识搜索等业务逻辑。
-后台通过可选的 `ctx.sessionList` 回报同步。`progress({direction,count})` 接受 `pull`、`push` 与非负整数，空闲时传 `null`。一批会话文件落盘后调用 `changed()`。`sources([{sessionId,sourceMachineId}])` 替换本插件的完整来源提示，传 `[]` 可清空。宿主按实例保存提示，插件启动时从自己的已确认基线重发。会话树只在缺少创建机器时使用提示着色。`documents` 是宿主显式提供的会话列表托管小文档，后台可把它交给同步引擎；校验、锁内写入和侧栏刷新仍由宿主负责，不开放任意 `userData` 路径。
+后台通过可选的 `ctx.sessionList` 回报同步。`progress({direction,count})` 接受 `pull`、`push` 与非负整数，空闲时传 `null`。一批会话文件落盘后调用 `changed()`。会话来源只认文件里的 `originMachineId`：宿主不再接受插件上报的「云端写入者」作为染色依据（一次共用身份就会把整段历史染成外机）。`documents` 是宿主显式提供的会话列表托管小文档，后台可把它交给同步引擎；校验、锁内写入和侧栏刷新仍由宿主负责，不开放任意 `userData` 路径。
 
 前端 `api.launcher` 提供 `request` / `status` / `retry` / `show` / `close` / `configure` / `openPath`；
 原生动作走已有私有系统 socket 的 `/plugin-launcher`，路径交给主窗口唯一的编辑器入口。

@@ -1083,7 +1083,6 @@ describe('增量队列与并发', () => {
     expect(await runner.sync({ checkpoint })).toMatchObject({ uploaded: 0, downloaded: 0 });
     expect(get).not.toHaveBeenCalled();
     expect(runner.state.documents[key].sourceMachineId).toBe(MACHINE_A);
-    expect(checkpoint.mock.calls.some(([, batch]) => batch.sources?.[0]?.sourceMachineId === MACHINE_A)).toBe(true);
     expect(read(b, key)).toBe('{}');
   });
 

@@ -37,8 +37,6 @@ export type PluginLauncherContext = {
     progress(snapshot: { direction: 'pull' | 'push'; count: number } | null): void;
     changed(): void;
     metadataChanged?(): void;
-    /** Replace this plugin's complete set of display hints. Replay it after host restart. */
-    sources(rows: ReadonlyArray<{ sessionId: string; sourceMachineId: string }>): void;
     /** Explicitly exported session-list metadata, with host-owned validation and writes. */
     documents?: ReadonlyMap<string, ManagedSyncDocument>;
   };

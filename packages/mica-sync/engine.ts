@@ -33,7 +33,7 @@ import {
 } from './types.js';
 
 type Progress = { direction: 'pull' | 'push'; count: number };
-type Batch = { sessionListChanged?: boolean; sources?: Array<{ sessionId: string; sourceMachineId: string }> };
+type Batch = { sessionListChanged?: boolean };
 export type SyncDeps = {
   home: string;
   state: SyncState;
@@ -167,7 +167,6 @@ class SyncRound {
   private changes = 0;
   private lastCheckpoint = Date.now();
   private listChanged = false;
-  private sourcesChanged = false;
   private lastNotification = 0;
   private progressCounts = { pull: 0, push: 0 };
   private progressDirection?: Progress['direction'];
@@ -202,29 +201,24 @@ class SyncRound {
   }
   private async save(force = false, final = false) {
     this.active();
-    const notify = (this.listChanged || this.sourcesChanged) && (final || Date.now() - this.lastNotification >= 500);
+    const notify = this.listChanged && (final || Date.now() - this.lastNotification >= 500);
     if ((!this.changes && !notify) || (!force && this.changes < 16 && Date.now() - this.lastCheckpoint < 750)) return;
     if (this.deps.checkpoint) {
       const batch: Batch = {};
       if (notify && this.listChanged) batch.sessionListChanged = true;
-      if (notify && this.sourcesChanged)
-        batch.sources = Object.entries(this.state.documents)
-          .filter(([key, base]) => classifyDocumentKey(key) === 'session' && !base.deleted && base.sourceMachineId)
-          .map(([key, base]) => ({ sessionId: sessionId(key), sourceMachineId: base.sourceMachineId! }));
       await this.deps.checkpoint(
         { ...this.state, documents: { ...this.state.documents }, pending: { ...this.state.pending } },
         batch,
       );
     }
     if (notify) {
-      this.listChanged = this.sourcesChanged = false;
+      this.listChanged = false;
       this.lastNotification = Date.now();
     }
     this.changes = 0;
     this.lastCheckpoint = Date.now();
   }
   private remember(key: string, base: SyncBaseline) {
-    if (base.sourceMachineId !== this.state.documents[key]?.sourceMachineId) this.sourcesChanged = true;
     this.state.documents[key] = base;
     this.changes++;
   }

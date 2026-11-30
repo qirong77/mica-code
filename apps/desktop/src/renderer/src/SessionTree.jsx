@@ -1334,7 +1334,7 @@ export function SessionTree({
                 ? 'bg-active text-fg-max'
                 : 'text-nav-fg'
           } ${draggingThis ? 'opacity-40' : ''} ${flashing ? 'session-row-flash' : ''}`}
-          data-session-source={source ? session.remoteSource.kind : undefined}
+          data-session-source={source ? 'origin' : undefined}
           style={{ paddingLeft: rowIndent(indent) + childDepth * NEST_STEP, ...source?.style }}
           title={[session.title || session.id, session.cwd, source?.label].filter(Boolean).join(' — ')}
           // 子会话跟着父会话走：整行不能拖，拖走就会把父子关系拆散、树跟着乱。
@@ -1548,7 +1548,7 @@ export function SessionTree({
                 ? 'bg-overlay text-fg-max'
                 : 'text-nav-fg'
           }`}
-          data-session-source={source ? session.remoteSource.kind : undefined}
+          data-session-source={source ? 'origin' : undefined}
           style={{ paddingLeft: rowIndent(0), ...source?.style }}
           title={[
             item.title,

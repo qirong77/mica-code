@@ -171,7 +171,6 @@ export function sameSessionSnapshot(previous, next) {
       a.parentSessionId !== b.parentSessionId ||
       a.originMachineId !== b.originMachineId ||
       a.remoteSource?.machineId !== b.remoteSource?.machineId ||
-      a.remoteSource?.kind !== b.remoteSource?.kind ||
       a.remoteSource?.hue !== b.remoteSource?.hue ||
       a.updatedAtMs !== b.updatedAtMs ||
       a.turnState !== b.turnState ||

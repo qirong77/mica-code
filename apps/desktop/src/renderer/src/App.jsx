@@ -1274,7 +1274,7 @@ export default function App({ takeInitialPreview } = {}) {
     const offStats = window.mica.stats.onChanged?.((payload) => {
       if (payload?.partial || payload?.reason === 'session-sync') return
       if (document.visibilityState !== 'visible' || !document.hasFocus()) return
-      refreshSessions({ cachedOnly: payload?.reason === 'session-sources' || payload?.reason === 'built' })
+      refreshSessions({ cachedOnly: payload?.reason === 'built' })
     })
     const offAnnotations = window.mica.stats.onAnnotationsChanged?.(() => refreshAnnotations())
     const offSidebar = window.mica.stats.onSidebarLayoutChanged?.(refreshSidebar)

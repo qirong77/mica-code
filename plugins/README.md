@@ -667,7 +667,6 @@ macOS 使用非激活式浮窗，唤出搜索时只接收键盘输入，不连�
 
 - `ctx.sessionList?.progress({ direction: 'pull', count: 3 })` 显示下载 3 项。上传时传 `'push'`，数量为非负整数。完成、失败或取消时用 `ctx.sessionList?.progress(null)` 清除进度。
 - `ctx.sessionList?.changed()` 通知宿主一批会话文件已实际落盘。宿主合并短时间内的多次通知并增量刷新索引。
-- `ctx.sessionList?.sources([{ sessionId, sourceMachineId }])` 替换本插件已确认的完整来源清单，空数组清空。`sourceMachineId` 是机器 UUID，仅供旧会话展示，真实 `originMachineId` 优先。宿主重启或插件重新启用后，请从本插件的已确认基线重发清单。
 - `ctx.sessionList?.documents` 只包含宿主显式导出的托管小文档；插件可把它传给同步引擎，宿主负责校验、落盘和刷新对应界面。云同步的 Projects 文档键为 `desktop/session-projects.json`。
 
 随包启动器可额外声明 `webContent: { "top": 64 }`（顶部高度为 0–512 的整数），由外壳在同一窗口的顶部区域下方嵌入
