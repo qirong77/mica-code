@@ -131,9 +131,13 @@ export type {
 } from './config.js';
 export { isEffortLevelName, isProviderProtocol } from './types.js';
 export {
+  assertLocalSessionEdit,
   ensureMachineIdentity,
+  machineSelfIds,
   machineIdentityPath,
+  normalizeMachineIdentityId,
   readMachineIdentity,
+  readMachineSelfIds,
   writeMachineIdentity,
 } from './machineIdentity.js';
 export type { MicaMachineIdentity } from './machineIdentity.js';

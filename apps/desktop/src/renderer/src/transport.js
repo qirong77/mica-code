@@ -78,18 +78,27 @@ function emit(channel, payload) {
   }
 }
 
-async function invoke(channel, payload, signal) {
+async function invoke(channel, payload, signal, priority) {
   const response = await fetch('/api/invoke', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ channel, payload }),
-    ...(signal ? { signal } : {})
+    ...(signal ? { signal } : {}),
+    ...(priority ? { priority } : {})
   })
   return readInvokeResponse(response, channel)
 }
 
 function invokeRead(channel, payload, { signal } = {}) {
   return readWithDeadline((requestSignal) => invoke(channel, payload, requestSignal), { signal })
+}
+
+/** Independent of /api/env so the first chat can start reading during boot. */
+export function readSessionPreview(sessionId, signal) {
+  return readWithDeadline(
+    (requestSignal) => invoke('chat:restore', { sessionId, preview: true }, requestSignal, 'high'),
+    { signal, timeoutMs: 4_000 }
+  ).then((result) => Array.isArray(result?.preview) ? result.preview : null, () => null)
 }
 
 function checkLoginRedirect(response) {
@@ -334,6 +343,7 @@ function createWebApi(env) {
       history: (sessionId) => invokeRead('chat:history', { sessionId }),
       historyPage: (sessionId, options = {}, request) => invokeRead('chat:history-page', { sessionId, ...options }, request),
       restore: ({ id, sessionId, from }, request) => invokeRead('chat:restore', { id, sessionId, from }, request),
+      preview: readSessionPreview,
       inputHistory: {
         read: () => invokeRead('chat:input-history:read'),
         append: (text) => invoke('chat:input-history:append', { text })

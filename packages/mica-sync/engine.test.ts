@@ -74,6 +74,7 @@ function read(home: string, key: string): string {
   return readFileSync(join(home, key), 'utf8');
 }
 
+
 function makeRunner(home: string, machineId: string, passphrase = PASSPHRASE) {
   const keys = deriveSpaceKeys(passphrase, 'default');
   const client = createSyncClient({ serverUrl, token: keys.token });
@@ -373,6 +374,121 @@ describe('两台机器之间的同步', () => {
     await runnerB.sync();
     await runnerA.sync();
     expect(() => read(a, 'sessions/gone.json')).toThrow();
+  });
+
+  it('删除是全局意图：离线改过的副本也不会把会话顶回来，只进删除备份', async () => {
+    const a = makeHome('a-delete-wins');
+    const b = makeHome('b-delete-wins');
+    const key = 'sessions/delete-wins.json';
+    put(a, key, JSON.stringify({ id: 'delete-wins', title: '原样' }));
+    const runnerA = makeRunner(a, MACHINE_A);
+    const runnerB = makeRunner(b, MACHINE_B);
+    await runnerA.sync();
+    await runnerB.sync();
+    // B 在没看到删除前改过这份会话，时间戳比墓碑还新。
+    put(b, key, JSON.stringify({ id: 'delete-wins', title: '离线修改' }), Date.now() + 60_000);
+    rmSync(join(a, key));
+    expect((await runnerA.sync()).deleted).toBe(1);
+
+    const pulled = await runnerB.sync();
+    expect(pulled.deleted).toBe(1);
+    expect(pulled.uploaded).toBe(0);
+    expect(pulled.message).toContain('cloud-sync-deleted');
+    expect(() => read(b, key)).toThrow();
+    expect(
+      findFiles(join(b, 'backups', 'cloud-sync-deleted')).some((path) => path.includes('delete-wins')),
+    ).toBe(true);
+
+    // 删除之后再来回同步多少次，都不能重新长出一份。
+    await runnerB.sync();
+    await runnerA.sync();
+    expect(() => read(a, key)).toThrow();
+    expect(() => read(b, key)).toThrow();
+  });
+
+  it('本机旧身份写下的会话不算别的电脑：侧栏不标外来来源，也不再拦本机修改', async () => {
+    const retired = '99999999-8888-4777-8666-555555555555';
+    const formerHome = makeHome('former');
+    put(formerHome, 'sessions/legacy-owned.json', JSON.stringify({ id: 'legacy-owned' }));
+    const former = makeRunner(formerHome, retired);
+    await former.sync();
+
+    const home = makeHome('self-ids');
+    const runner = makeRunner(home, MACHINE_A);
+    await runner.sync({ previousMachineIds: [retired] });
+    expect(read(home, 'sessions/legacy-owned.json')).toContain('legacy-owned');
+    expect(runner.state.documents['sessions/legacy-owned.json']?.sourceMachineId).toBeUndefined();
+
+    // 不认历史身份时同一条记录会被标成外来来源，正好对照。
+    const other = makeHome('self-ids-control');
+    const control = makeRunner(other, MACHINE_A);
+    await control.sync();
+    expect(control.state.documents['sessions/legacy-owned.json']?.sourceMachineId).toBe(retired);
+  });
+
+  it('两台电脑有同样的内容时，上传撞上的 CAS 冲突仍记下来源机器', async () => {
+    const a = makeHome('same-a');
+    const b = makeHome('same-b');
+    const key = 'sessions/same-bytes.json';
+    put(a, key, JSON.stringify({ id: 'same-bytes' }));
+    // B 的副本是搬家搬过来的：内容一模一样，但它的同步状态里没有基线。
+    put(b, key, JSON.stringify({ id: 'same-bytes' }));
+    const runnerA = makeRunner(a, MACHINE_A);
+    const runnerB = makeRunner(b, MACHINE_B);
+    await runnerA.sync();
+    await runnerB.sync();
+    expect(runnerB.state.documents[key]?.sourceMachineId).toBe(MACHINE_A);
+  });
+
+  it('墓碑之上的「有意恢复」可以推成新版本，恢复意图随后被清掉', async () => {
+    const a = makeHome('restore-a');
+    const b = makeHome('restore-b');
+    const key = 'sessions/restored.json';
+    const bytes = JSON.stringify({ id: 'restored', title: '想找回来' });
+    put(a, key, bytes);
+    const runnerA = makeRunner(a, MACHINE_A);
+    const runnerB = makeRunner(b, MACHINE_B);
+    await runnerA.sync();
+    await runnerB.sync();
+    rmSync(join(a, key));
+    await runnerA.sync();
+    await runnerB.sync();
+    expect(() => read(b, key)).toThrow();
+
+    // B 从删除备份里放回来，并明确表达「我要这一份」。
+    put(b, key, bytes);
+    const restore = { ...runnerB.state, restore: { [key]: true } };
+    expect(await runnerB.sync({ state: restore })).toMatchObject({ uploaded: 1, deleted: 0 });
+    expect(runnerB.state.restore?.[key]).toBeUndefined();
+    expect((await runnerB.client.getDocument(key))?.deleted).not.toBe(true);
+    await runnerA.sync();
+    expect(read(a, key)).toBe(bytes);
+  });
+
+  it('墓碑之后被复制回来的副本不会复活，除非写下恢复意图', async () => {
+    const a = makeHome('resurrect-a');
+    const b = makeHome('resurrect-b');
+    const key = 'sessions/resurrect.json';
+    const bytes = JSON.stringify({ id: 'resurrect' });
+    put(a, key, bytes);
+    const runnerA = makeRunner(a, MACHINE_A);
+    const runnerB = makeRunner(b, MACHINE_B);
+    await runnerA.sync();
+    await runnerB.sync();
+    rmSync(join(a, key));
+    await runnerA.sync();
+    await runnerB.sync();
+    expect(runnerB.state.documents[key]?.deleted).toBe(true);
+
+    // 把备份原样放回去（没有恢复意图）：下一轮仍按删除处理，并留一份新备份。
+    put(b, key, bytes);
+    expect(await runnerB.sync()).toMatchObject({ deleted: 1, uploaded: 0 });
+    expect(() => read(b, key)).toThrow();
+    const backups = findFiles(join(b, 'backups', 'cloud-sync-deleted')).filter((path) => path.includes('resurrect'));
+    // 备份按内容寻址：同一份字节不会重复堆，但内容确实留下来了。
+    expect(backups).toHaveLength(1);
+    expect(readFileSync(backups[0]!, 'utf8')).toBe(bytes);
+    expect((await runnerB.client.getDocument(key))?.deleted).toBe(true);
   });
 
   it('两边同时改同一份配置时更新的那份赢，落败版本保存在裁决机器', async () => {

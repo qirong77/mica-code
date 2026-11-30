@@ -454,14 +454,23 @@ async function readJson(request: IncomingMessage, limit: number): Promise<unknow
   }
 }
 
-function parseMachine(value: unknown): { id: string; name: string; platform: string } | null {
+function parseMachine(value: unknown): { id: string; name: string; platform: string; previousIds: string[] } | null {
   if (!value || typeof value !== 'object') return null;
   const raw = value as Record<string, unknown>;
-  if (typeof raw.id !== 'string' || !/^[0-9a-f-]{36}$/i.test(raw.id)) return null;
+  const id = raw.id;
+  if (typeof id !== 'string' || !/^[0-9a-f-]{36}$/i.test(id)) return null;
   return {
-    id: raw.id,
+    id,
     name: typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim().slice(0, 120) : 'Mica machine',
     platform: typeof raw.platform === 'string' ? raw.platform.slice(0, 60) : 'unknown',
+    // 旧身份是这台电脑自己的历史，服务端只在登记表里把它们并进当前记录。
+    previousIds: Array.isArray(raw.previousIds)
+      ? raw.previousIds
+          .filter((id): id is string => typeof id === 'string' && /^[0-9a-f-]{36}$/i.test(id))
+          .map((id) => id.toLowerCase())
+          .filter((previous) => previous !== id.toLowerCase())
+          .slice(0, 32)
+      : [],
   };
 }
 

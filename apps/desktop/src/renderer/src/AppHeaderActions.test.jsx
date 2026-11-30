@@ -33,6 +33,16 @@ const cases = [
 ]
 
 describe('App header icon actions', () => {
+  test('keeps the window-control cluster out of the mobile header', () => {
+    const start = source.lastIndexOf('<header', source.indexOf('data-header-actions'))
+    const header = source.slice(start, source.indexOf('</header>', start))
+    const actions = header.match(/\{!isMobile && \(\s*<div data-header-actions\b([\s\S]+?)<\/div>\s*\)\}/)?.[1]
+    for (const action of ['PluginHeaderEntries', 'activeTerminals.map', 'BrowserWindowsButton', 'toggleActiveTerminal', 'toggleFilesView']) {
+      expect(actions).toContain(action)
+    }
+    expect(header.slice(0, header.indexOf('data-header-actions'))).toContain('aria-label="会话列表"')
+  })
+
   for (const { name, action: find } of cases) {
     test(`${name} uses Arco icon-only geometry in idle and pressed states`, () => {
       const action = find()

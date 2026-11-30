@@ -512,8 +512,9 @@ async function handleInvoke(req, res) {
   }
   // A share cookie opens the shared page, not the live feed of other local processes.
   // Private observation requires the same access as opening the application root.
-  if (channel === 'chat:follow' && remoteGate(req, '/') !== 'allow') {
-    return sendJson(res, 403, { ok: false, error: '实时跟随需要完整工作区访问权限' })
+  if ((channel === 'chat:follow' || (channel === 'chat:restore' && body.payload?.preview === true)) &&
+      remoteGate(req, '/') !== 'allow') {
+    return sendJson(res, 403, { ok: false, error: '此读取需要完整工作区访问权限' })
   }
   // Launcher operations have their own redacted operation envelope and timer.
   // Do not send their result/errors to the generic timer, which copies messages.

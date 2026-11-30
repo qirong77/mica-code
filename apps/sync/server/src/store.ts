@@ -7,6 +7,8 @@ export type MachineRecord = {
   id: string;
   name: string;
   platform: string;
+  /** 这台电脑用过的旧身份：重装/换数据目录后它们会被并入当前记录，不再各算一台。 */
+  previousIds?: string[];
   firstSeenAt: string;
   lastSeenAt: string;
 };

@@ -1,10 +1,10 @@
-import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { acquireProcessLock } from '@packages/mica-common/processLock.js';
-import { ensureMachineIdentity, resolveMicaHome } from '@packages/mica-config/index.js';
+import { ensureMachineIdentity, readMachineSelfIds, resolveMicaHome } from '@packages/mica-config/index.js';
 import { createPluginDataApi } from '@packages/mica-plugin/PluginData.js';
 import { createDocumentTracker, createSyncClient, emptyReport, emptyState, syncOnce } from '@packages/mica-sync/index.js';
 import { openSyncCheckpoints, readSyncState } from './sync-checkpoints.js';
+import { applyMachineNickname } from './machine-name.js';
 
 const PROGRESS_INTERVAL = 500;
 const LIVE_LEASE = 5_000;
@@ -187,7 +187,9 @@ export function createFileSync(ctx, account) {
         },
       });
       machineId ??= ensureMachineIdentity().id;
-      const machineName = hostname().replace(/\.local$/, '') || machineId;
+      const previousMachineIds = readMachineSelfIds().filter((id) => id !== machineId);
+      // 昵称写进 machine.json 后，握手、机器清单和侧栏提示都跟着换名字。
+      const machineName = applyMachineNickname(ctx.settings.get().machineName);
       const register = manual || registration?.account !== current || registration.name !== machineName || Date.now() >= registration.expires;
       if (register) await client.verifyPassword('combined');
       checkActive();
@@ -199,7 +201,7 @@ export function createFileSync(ctx, account) {
         trackingAccount = current;
       }
       const result = await syncOnce({
-        home, state: checkpoints.state, machineId, machineName, tracker, checkActive,
+        home, state: checkpoints.state, machineId, previousMachineIds, machineName, tracker, checkActive,
         managedDocuments: ctx.sessionList?.documents,
         client: { ...client, async handshake(machine) {
           if (!register) return;

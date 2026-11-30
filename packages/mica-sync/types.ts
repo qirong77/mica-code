@@ -74,6 +74,14 @@ export type SyncState = {
   documents: Record<string, SyncBaseline>;
   /** Latest unhandled change per key, independent of the account cursor. */
   pending?: Record<string, SyncPendingChange>;
+  /**
+   * 显式恢复意图：云端文档已经是墓碑，但本机要把这一份放回来。
+   *
+   * 只由人写（把备份复制回 `sessions/` 之后在 `state.json` 里记一条），同步引擎
+   * 读到它就以墓碑的版本为基础重新上传；上传成功后清掉。它挡住的是「自动复活」，
+   * 不是「有意恢复」。
+   */
+  restore?: Record<string, boolean>;
   lastSyncAt?: string;
   lastError?: string;
 };

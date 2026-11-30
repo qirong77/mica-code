@@ -10,7 +10,7 @@ import { NotificationHost } from './NotificationHost'
 import { ErrorBoundary } from './ErrorBoundary'
 import '../assets/app.css'
 import { LocalJsonEditor } from './config-web-editor'
-import { ensureMicaApi, startupUiStateApi } from './transport'
+import { ensureMicaApi, readSessionPreview, startupUiStateApi } from './transport'
 import { ensureUiState, subscribeUiState, uiStateKeys } from './ui-state'
 import {
   THEME_UI_STATE_KEY,
@@ -150,16 +150,31 @@ if (!quickButtonsDemo) {
     return modules.get(view)
   }
   void loadView(expectedView)
+  const linkedSessionId = readAppUrl(window.location.search).sessionId
+  const previewEnabled = expectedView === 'app' && !isSharePath(window.location.pathname) &&
+    !isLoopbackRuntime(window.location.origin)
+  const previewController = new AbortController()
+  let initialPreview = null
+  function prefetchPreview(sessionId) {
+    if (!previewEnabled || typeof sessionId !== 'string' || !sessionId || initialPreview) return
+    initialPreview = { sessionId, pending: readSessionPreview(sessionId, previewController.signal) }
+  }
+  prefetchPreview(linkedSessionId)
 
   void (async () => {
-    // Subscribe before connecting SSE. Both private reads can finish independently of one another.
-    const [, api] = await Promise.all([
-      ensureUiState(startupUiStateApi()).then(() => startup.mark('uiState')),
-      ensureMicaApi().then((runtime) => {
-        startup.mark('api')
-        return runtime
-      })
-    ])
+    // Subscribe before connecting SSE; do not mount workspace writers until the snapshot arrives.
+    const uiStateReady = ensureUiState(startupUiStateApi()).then(() => {
+      startup.mark('uiState')
+      const { workspace, layout } = uiStateKeys()
+      if (Array.isArray(workspace?.nodes) && layout?.view !== 'files' && layout?.view !== 'stats') {
+        prefetchPreview(workspace.nodes.find((node) => node?.id === workspace.activeId)?.sessionId)
+      }
+    })
+    const apiReady = ensureMicaApi().then((runtime) => {
+      startup.mark('api')
+      return runtime
+    })
+    const [, api] = await Promise.all([uiStateReady, apiReady])
     syncThemeFromUiState(uiStateKeys()[THEME_UI_STATE_KEY])
     subscribeUiState(() => syncThemeFromUiState(uiStateKeys()[THEME_UI_STATE_KEY]))
 
@@ -204,7 +219,12 @@ if (!quickButtonsDemo) {
       ) : (
         <>
           <NotificationHost />
-          <module.default />
+          <module.default takeInitialPreview={(sessionId) => {
+            if (initialPreview?.sessionId !== sessionId) return null
+            const { pending } = initialPreview
+            initialPreview = null
+            return pending
+          }} />
           <DesktopDialogSlot />
         </>
       )
@@ -215,6 +235,7 @@ if (!quickButtonsDemo) {
     )
     dismissBootPlaceholder()
   })().catch((error) => {
+    previewController.abort()
     console.error('启动 Mica 失败', error)
     startup.setView('error')
     renderBootError(error)

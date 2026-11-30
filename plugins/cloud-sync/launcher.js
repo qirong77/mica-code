@@ -1,10 +1,10 @@
-import { hostname } from 'node:os';
 import { ensureMachineIdentity } from '@packages/mica-config/index.js';
 import { createRemoteClient, createSyncClient, deriveSpaceKeys, normalizeSyncServerUrl } from '@packages/mica-sync/index.js';
 import { createFileSync } from './file-sync.js';
 import { listWorkspaceProjects } from './remote-history.js';
 import { resolveRuntimeExecutable } from './remote-host.js';
 import { createRemoteWorkspaces, offlineConversation, offlineDevices } from './remote-workspaces.js';
+import { applyMachineNickname } from './machine-name.js';
 
 /**
  * 工作区连接没有开关：设置里填好地址和密码就连上，清掉就停下。
@@ -23,6 +23,17 @@ export default function createLauncher(ctx) {
   let cleanup = Promise.resolve();
   let cachedAccount = null;
   let machineId;
+  let nickname;
+
+  /** 昵称变化才写文件；500ms 的巡检不能每次都碰磁盘。 */
+  function applyNickname() {
+    const wanted = ctx.settings?.get?.()?.machineName ?? '';
+    if (wanted === nickname) return;
+    nickname = wanted;
+    try {
+      applyMachineNickname(wanted);
+    } catch { /* 昵称只是显示名，写不进去也不该影响连接 */ }
+  }
   let disposed = false;
 
   /** 同一份凭据连失败一次就不再重试；换了地址或密码（key 变了）才重新握手。 */
@@ -142,7 +153,8 @@ export default function createLauncher(ctx) {
       const priorCleanup = cleanup;
       const service = createRemoteWorkspaces({
         ...identity,
-        name: hostname().replace(/\.local$/, '') || machineId,
+        // 名字按需现取：在设置里改了昵称，下一次设备登记就用新名字，不用重连。
+        name: () => applyMachineNickname(ctx.settings.get().machineName),
         encryptionKey: current.keys.encryptionKey,
         client: createRemoteClient(options),
         verifyPassword: async (signal) => {
@@ -167,6 +179,8 @@ export default function createLauncher(ctx) {
     id: 'connection', every: 500, immediate: true,
     run: ({ signal }) => {
       if (disposed || signal.aborted) return;
+      // 设置页改了昵称就立刻落到 machine.json：设备登记和机器清单都读这一份。
+      applyNickname();
       fileSync.cancelIfChanged();
       reconcile().service?.maintain();
     },

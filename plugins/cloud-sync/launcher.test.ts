@@ -95,7 +95,7 @@ it('syncs and connects the workspace as soon as credentials are saved, and stops
   });
   try {
     expect(settings.get()).toMatchObject({ syncEnabled: 'true' });
-    expect(Object.keys(settings.get())).toEqual(['serverUrl', 'password', 'syncEnabled']);
+    expect(Object.keys(settings.get())).toEqual(['serverUrl', 'password', 'machineName', 'syncEnabled']);
     expect(tasks.get('sync')?.immediate).toBe(true);
     // 没有凭据：不连接、不同步，状态行说清下一步。
     await tick('remote');

@@ -3,6 +3,19 @@ import { comparableText } from '@packages/mica-common/promptText.js'
 
 export const HISTORY_PAGE_SIZE = 80
 
+/** A read-only first paint, not a history page or an input to live replay. */
+export function historyPreview(history) {
+  const rows = []
+  for (let i = history.length - 1; i >= 0 && i >= history.length - 32 && rows.length < 4; i -= 1) {
+    const row = history[i]
+    if (row.kind === 'reasoning' || !['user', 'assistant'].includes(row.role)) continue
+    const text = typeof row.text === 'string' ? row.text.trim() : ''
+    if (!text || /^\[Mica compact (boundary|checkpoint)\]/.test(text)) continue
+    rows.push({ role: row.role, text: text.length > 600 ? `${text.slice(0, 599)}…` : text })
+  }
+  return rows.reverse()
+}
+
 // Cursors describe a prefix, not the file's mtime: appending new replies must not
 // invalidate an older page, while edits/compaction anywhere before it must.
 function prefixAnchor(rows, index) {

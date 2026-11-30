@@ -23,6 +23,7 @@ import { readSessionUsageJson } from './session-usage-reader'
 import { logger } from './log'
 import { createSessionListVersions } from './session-list-versions.js'
 import { currentMachineId, rejectForeignSession } from './session-origin'
+import { createMachineRegistry, MACHINES_SYNC_KEY } from './machine-registry'
 import { createSessionSyncState } from './session-sync-state.js'
 import { getUiStateKey, patchUiState } from './ui-state.js'
 
@@ -56,12 +57,17 @@ function usageLedgerFile() {
 }
 
 let broadcastStats = () => {}
+const machineRegistry = createMachineRegistry({ directory: () => dirname(sessionsDir()) })
 const sessionSync = createSessionSyncState({
   readHues: () => getUiStateKey('sessionSourceHues'),
   saveHues: (sessionSourceHues) => patchUiState({ sessionSourceHues }),
   onProgress: (progress) => broadcastStats('stats:changed', { reason: 'session-sync', progress }),
   onSources: () => broadcastStats('stats:changed', { reason: 'session-sources' }),
-  onMetadataChanged: () => broadcastStats('session-projects:changed', {}),
+  onMetadataChanged: () => {
+    // 机器清单也走这条：别的电脑改了名字或多出旧身份时，侧栏的提示要跟着换。
+    broadcastStats('session-projects:changed', {})
+    broadcastStats('stats:changed', { reason: 'metadata' })
+  },
   onChanged() {
     void statsScanner.refreshAfterChange()
       .catch(() => logger('stats').warn('sync-metadata-refresh-failed', { code: 'read_failed' }))
@@ -70,7 +76,10 @@ const sessionSync = createSessionSyncState({
 
 export function bindSessionList() {
   const binding = sessionSync.bind()
-  return { ...binding, api: { ...binding.api, documents: projectStore.documents } }
+  return {
+    ...binding,
+    api: { ...binding.api, documents: new Map([...projectStore.documents, [MACHINES_SYNC_KEY, machineRegistry.document]]) }
+  }
 }
 
 /** 由 server 注入：索引在后台构建 / 有会话变化时通知页面重读（页面不需要轮询等它）。 */
@@ -414,7 +423,7 @@ export function registerStatsIpc() {
       staleWhileRevalidate: options.refresh !== true,
       cachedOnly: options.cachedOnly === true && options.refresh !== true
     })
-    return sessionListVersions(sessionSync.project(sessions, currentMachineId()), options)
+    return sessionListVersions(sessionSync.project(sessions, machineRegistry.view()), options)
   })
   // 会话行上的插件标记（标签色点等）：宿主只提供通用读写面，具体有哪些、叫什么由插件决定。
   ipcMain.handle('stats:list-annotations', () => listSessionAnnotations())

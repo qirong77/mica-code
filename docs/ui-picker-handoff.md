@@ -7,7 +7,9 @@
 ### 1. 模型选择器改用 Arco Cascader
 
 - 级联路径为「服务商 → 模型」，`expandTrigger="hover"`：鼠标移到服务商就展开右列，点模型叶子**一次**即完成选择，不再点两下。
-- 搜索面板必须保持级联形态：`showSearch={{ panelMode: 'cascader' }}`。写成 `'select'` 会把两列压成一列「服务商 / 模型」的平铺列表（2026-11-30 截图里看到的就是这个），看起来不再像 Cascader。
+- 搜索面板必须保持级联形态：`showSearch={{ panelMode: 'cascader' }}`。写成 `'select'` 会把两列压成一列「服务商 / 模型」的平铺列表（2026-11-30 第一张截图里看到的就是这个），看起来不再像 Cascader。
+- 弹层按内容高度伸缩（`popup-inner { height: auto }`，只给两列列表 `max-height`），不再固定 260px 撑出一大块空白；`.chat-start` 的 `max-height` 只作用于角色 /「更多」菜单，模型菜单不参与，否则底部 effort 栏会被一起裁掉。
+- effort 栏固定在弹层底部、整行靠左（`width: 100%; justify-content: flex-start`），档位保持单行；弹层整体再向左让 12px（`popupAlign.horizontalOffset: -12`），右缘不贴窗口。
 - 支持搜索；推理强度放在同一个 Cascader 浮层底部，不额外占入口；切换模型后浮层不关，可以接着选档位。
 - 空目录 / 加载失败 / 搜索无结果共用同一个占位提示。
 

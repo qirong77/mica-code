@@ -168,7 +168,7 @@
   letter-spacing: -0.025em;
 }
 
-.main-chat .chat-start :is(.composer-model-menu, .composer-role-menu, .chat-composer-more-menu) {
+.main-chat .chat-start :is(.composer-role-menu, .chat-composer-more-menu) {
   max-height: min(36vh, 320px);
 }
 
@@ -786,7 +786,10 @@ html .main-chat .chat-selection-bar {
   background: var(--color-panel);
   box-shadow: 0 10px 28px rgb(0 0 0 / 25%);
 }
-.composer-model-menu .arco-cascader-popup-inner { height: min(260px, 36dvh); }
+/* 面板跟着内容长：固定 260px 时只有三项服务商也会撑成一大块空白。
+   滚动只发生在两列的列表里，底部的 effort 栏必须始终露出来。 */
+.composer-model-menu .arco-cascader-popup-inner { height: auto; }
+.composer-model-menu .arco-cascader-list { max-height: min(240px, 36dvh); }
 .composer-model-menu .arco-cascader-list-column { min-width: 150px; }
 .composer-model-menu .arco-cascader-list-item,
 .composer-role-menu .arco-select-option { height: 30px; line-height: 30px; font-size: 12px; }
@@ -796,8 +799,10 @@ html .main-chat .chat-selection-bar {
 .composer-role-menu .arco-select-option-selected { background: var(--color-active); }
 .composer-effort-footer {
   display: flex;
+  width: 100%;
   min-width: 0;
   align-items: center;
+  justify-content: flex-start;
   gap: 8px;
   padding: 6px 8px;
   border-top: 1px solid var(--color-line);
@@ -805,7 +810,7 @@ html .main-chat .chat-selection-bar {
   font-size: 11px;
 }
 .composer-effort-footer > span { flex: none; }
-.composer-effort-footer .config-segmented { min-width: 0; overflow: auto; }
+.composer-effort-footer .config-segmented { flex: 0 1 auto; min-width: 0; overflow-x: auto; }
 /* Arco 的 radio-group 默认 inline-block，窄的时候四个档位会折成两行：
    这里改成单行 flex，装不下就在 footer 里横向滚动。 */
 .composer-effort-footer .arco-radio-group { display: flex; min-width: 0; flex-wrap: nowrap; }

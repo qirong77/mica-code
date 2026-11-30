@@ -5,6 +5,7 @@ import { parse } from '@babel/parser'
 const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8')
 const chat = read('./ChatView.jsx')
 const css = read('../assets/app.css')
+const mobileCss = read('../assets/chat-mobile.css')
 const panels = read('./PluginPanels.jsx')
 
 describe('composer presentation', () => {
@@ -50,6 +51,15 @@ describe('composer presentation', () => {
     expect(toolbar).toContain('summaryHost={pluginSummaryHost}')
     expect(css.match(/\.chat-workspace-toolbar\s*\{([^}]+)\}/)?.[1]).toContain('flex-wrap: wrap')
     expect(css.match(/\.chat-composer-images\s*\{([^}]+)\}/)?.[1]).toContain('padding: 5px 8px 0')
+  })
+
+  test('keeps mobile shortcuts scrollable and send controls on one line', () => {
+    const mobileRule = (selector) => mobileCss.split(`.main-chat.is-mobile ${selector} {`)[1]?.split('}')[0]
+    expect(chat).toContain("isMobile ? 'is-mobile ' : ''")
+    expect(mobileRule('.chat-workspace-toolbar')).toContain('overflow: auto hidden')
+    expect(mobileRule('.composer-execute-tools')).toContain('flex-wrap: nowrap')
+    expect(mobileRule('.composer-execute-tools > :not(.composer-model-picker)')).toContain('flex: none')
+    expect(mobileRule('.chat-bottom-dock > .chat-jump')).toContain('position: static')
   })
 
   test('uses Arco Popover for previews without the old shell and nested settings theme', () => {

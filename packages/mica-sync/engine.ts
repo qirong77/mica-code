@@ -38,6 +38,11 @@ export type SyncDeps = {
   home: string;
   state: SyncState;
   machineId: string;
+  /**
+   * 这个数据目录用过的旧身份。云端历史文档记着旧 id，不认这些 id 就会把本机自己写的
+   * 会话当成「另一台电脑」：侧栏多一种颜色，本机还会把它的修改当外来冲突拦下来。
+   */
+  previousMachineIds?: string[];
   machineName: string;
   platform?: string;
   maxDocumentBytes?: number;
@@ -132,10 +137,15 @@ function asPending(meta: Metadata, cursor: number): SyncPendingChange {
   return { key, kind, hash, version, updatedAt, machineId, deleted: !!meta.deleted, cursor };
 }
 
-/** Save the losing history before the winning bytes replace it. Content-addressed names make replay idempotent. */
-function backup(home: string, key: string, bytes: Buffer | null, version: number) {
+/**
+ * Save the losing history before the winning bytes replace it. Content-addressed names make replay idempotent.
+ *
+ * 云端墓碑删掉本机副本时也用这一份：被删掉的会话不该只活在别人的磁盘上，想找回来时
+ * 还能从 `backups/cloud-sync-deleted/` 里捡回来。
+ */
+function backup(home: string, key: string, bytes: Buffer | null, version: number, bucket = 'cloud-sync-conflicts') {
   let dir = home;
-  for (const part of ['backups', 'cloud-sync-conflicts', ...key.split('/')]) {
+  for (const part of ['backups', bucket, ...key.split('/')]) {
     dir = join(dir, part);
     if (!checkDirectory(dir)) mkdirSync(dir, { mode: 0o700 });
   }
@@ -153,6 +163,7 @@ class SyncRound {
   readonly state: SyncState & { pending: Record<string, SyncPendingChange> };
   readonly report = emptyReport();
   readonly max: number;
+  private readonly selfIds: Set<string>;
   private changes = 0;
   private lastCheckpoint = Date.now();
   private listChanged = false;
@@ -163,6 +174,9 @@ class SyncRound {
   private managed = new Map<string, ManagedSyncDocument>();
   constructor(private deps: SyncDeps) {
     this.max = deps.maxDocumentBytes ?? DEFAULT_MAX_DOCUMENT_BYTES;
+    this.selfIds = new Set(
+      [deps.machineId, ...(deps.previousMachineIds ?? [])].map((id) => id.trim().toLowerCase()).filter(Boolean),
+    );
     this.state = { ...deps.state, documents: { ...deps.state.documents }, pending: { ...deps.state.pending } };
     for (const [key, document] of deps.managedDocuments ?? []) {
       if (!/^desktop\/[a-z][a-z0-9-]{0,60}\.json$/.test(key)) throw new Error(`无效的桌面同步文档键：${key}`);
@@ -236,8 +250,16 @@ class SyncRound {
   private noteLocalWrite(row: Metadata) {
     if (row.kind === 'session') this.report.sessionsChanged = this.listChanged = true;
   }
+  /** 本机（含旧身份）写下的记录不是「别的电脑」：它既不染色，也不该被当外来冲突。 */
+  private isSelf(machineId: string | undefined) {
+    return !machineId || this.selfIds.has(machineId.trim().toLowerCase());
+  }
+  private sameOwner(a: string | undefined, b: string | undefined) {
+    if (!a || !b) return false;
+    return a.trim().toLowerCase() === b.trim().toLowerCase() || (this.isSelf(a) && this.isSelf(b));
+  }
   private source(row: Metadata) {
-    return row.kind === 'session' && machinePattern.test(row.machineId) && row.machineId !== this.deps.machineId
+    return row.kind === 'session' && machinePattern.test(row.machineId) && !this.isSelf(row.machineId)
       ? row.machineId
       : undefined;
   }
@@ -445,9 +467,11 @@ class SyncRound {
     if (!entry.review && !entry.checkMissing && !entry.deleted && local?.hash === entry.hash) {
       const fields = entry.kind === 'session' ? sessionFields(this.getBytes(local), key) : {};
       const trusted = base?.retainedOriginMachineId ?? base?.originMachineId;
-      if (!trusted || trusted.toLowerCase() === fields.originMachineId?.toLowerCase()) {
+      if (!trusted || this.sameOwner(trusted, fields.originMachineId)) {
         this.acknowledge(entry, local, {
-          ...fields, sourceMachineId: entry.receivedFrom ?? base?.sourceMachineId,
+          // 本机内容与云端一致时同样要记住「这是谁写的」：搬家后的副本、先落地后同步的
+          // 文件都走这条路，漏了来源就会被侧栏当成本机会话。
+          ...fields, sourceMachineId: entry.receivedFrom ?? base?.sourceMachineId ?? this.source(entry),
           ...(managed ? { managedContent: this.getBytes(local).toString('base64') } : {}),
         });
         if (entry.receivedFrom) this.noteLocalWrite(entry);
@@ -455,7 +479,7 @@ class SyncRound {
       }
     }
     if (!entry.checkMissing && entry.deleted && !local) {
-      this.acknowledge(entry);
+      this.acknowledge(entry, undefined, { sourceMachineId: this.source(entry) });
       return;
     }
 
@@ -516,7 +540,7 @@ class SyncRound {
       if (
         trusted &&
         [localFields.originMachineId, remoteFields.originMachineId].some(
-          (id) => id && id.toLowerCase() !== trusted.toLowerCase(),
+          (id) => id && !this.sameOwner(id, trusted),
         )
       ) {
         backup(this.deps.home, key, remoteBytes, record.version);
@@ -564,12 +588,34 @@ class SyncRound {
         ? !(base && clean(local, base)) &&
           !(record.deleted && key === 'plugins-state.json' && local.hash === emptyPlugins)
         : !!base && !base.deleted;
-      const conflict = !originOnly && dirty && !unchangedCloud;
+      // 有意的恢复：本机把备份放回来了，别让墓碑在拉取阶段又删一遍，交给上传阶段。
+      if (record.deleted && local && this.state.restore?.[key]) {
+        this.state.pending[key] = {
+          ...asPending(record, entry.cursor),
+          feedVersion: entry.feedVersion,
+          pushHash: local.hash,
+        };
+        this.changes++;
+        return;
+      }
+      // 删除是全局意图，不会被一份「时间戳更新」的本机副本顶掉：离线期间改过、或者
+      // 只是时钟更快的那一份，都只能进备份，不能在别的电脑上复活这条会话。
+      const deletedElsewhere = !!record.deleted && !!local && !base?.deleted && !this.isSelf(record.machineId);
+      const conflict = !originOnly && !deletedElsewhere && dirty && !unchangedCloud;
       const localWins =
-        local && !originOnly && dirty && (unchangedCloud || Date.parse(local.updatedAt) > Date.parse(record.updatedAt));
+        local &&
+        !originOnly &&
+        !record.deleted &&
+        dirty &&
+        (unchangedCloud || Date.parse(local.updatedAt) > Date.parse(record.updatedAt));
       if (conflict) {
         backup(this.deps.home, key, localWins ? remoteBytes : localBytes, record.version);
         this.report.conflicts++;
+      }
+      if (deletedElsewhere) {
+        // 本机还有副本（可能带着没传上去的修改）：先整份存进删除备份，再从磁盘移除。
+        backup(this.deps.home, key, localBytes, record.version, 'cloud-sync-deleted');
+        this.report.message = `有 ${this.report.deleted + 1} 个会话在其它电脑上被删除，本机副本已移到 backups/cloud-sync-deleted/`;
       }
       if (localWins) {
         // The disk version is deliberately kept. Bind the CAS decision to these exact local bytes.
@@ -593,6 +639,8 @@ class SyncRound {
         this.acknowledge(
           record,
           retained && !('reason' in retained) && retained.hash === emptyPlugins ? retained : undefined,
+          // 墓碑也记下是谁删的：本机删掉之后又把文件放回来是「重做」，别的电脑删的才拦住副本。
+          { sourceMachineId: this.source(record) },
         );
         return;
       }
@@ -659,6 +707,24 @@ class SyncRound {
         } else if (base && !base.deleted && base.hash && base.mtimeMs >= 0) writes.set(key, null);
         continue;
       }
+      // 墓碑之后又冒出来的会话副本（把旧文件复制回来、恢复错目录）：删除意图仍然有效，
+      // 只有 `state.restore` 里明确写下的一次恢复才放行。这里就地清掉并留备份，
+      // 不要再推一条墓碑——版本会一直涨，删除却没有任何新信息。
+      // 自己删掉的会话在被自己放回来时是「重做一份」；只有**别的电脑**删掉的墓碑才挡副本。
+      const foreignTombstone = Boolean(base?.deleted && base.sourceMachineId)
+      if (foreignTombstone && local.kind === 'session' && !this.managed.has(key) && !this.state.restore?.[key]) {
+        try {
+          const bytes = this.getBytes(local);
+          backup(this.deps.home, key, bytes, base.version, 'cloud-sync-deleted');
+          this.withLease(key, () => removeDocument(this.deps.home, key, local.signature));
+          this.report.deleted++;
+          this.listChanged = this.report.sessionsChanged = true;
+        } catch (error) {
+          if (!(error instanceof DocumentChanged)) throw error;
+          this.skip(key);
+        }
+        continue;
+      }
       if (
         base &&
         (clean(local, base) || (key === 'plugins-state.json' && base.deleted && local.hash === emptyPlugins))
@@ -684,8 +750,7 @@ class SyncRound {
         const bytes = this.getBytes(local);
         const fields = sessionFields(bytes, key);
         const trusted = base.retainedOriginMachineId ?? base.originMachineId;
-        const originConflict =
-          trusted && fields.originMachineId && trusted.toLowerCase() !== fields.originMachineId.toLowerCase();
+        const originConflict = trusted && fields.originMachineId && !this.sameOwner(trusted, fields.originMachineId);
         if (
           trusted &&
           !fields.originMachineId &&
@@ -846,9 +911,16 @@ class SyncRound {
     }
     this.acknowledge(remote, local ?? undefined, {
       ...fields,
-      sourceMachineId: bytes ? base?.sourceMachineId : undefined,
+      // 上传撞上「内容已经一样」的 CAS 冲突时，这份文档其实是别人先写上去的：
+      // 不把来源记下来，侧栏就会把它当成本机自己的会话（另一台电脑会看不到归属）。
+      sourceMachineId: bytes ? base?.sourceMachineId ?? this.source(remote) : undefined,
       ...(bytes && this.managed.has(key) ? { managedContent: bytes.toString('base64') } : {}),
     });
+    if (bytes && this.state.restore?.[key]) {
+      // 恢复意图已经兑现，下一次再出现墓碑就该按删除处理。
+      delete this.state.restore[key];
+      this.changes++;
+    }
     this.progress('push', true);
     await this.save(true);
     return true;
@@ -889,6 +961,7 @@ class SyncRound {
       id: this.deps.machineId,
       name: this.deps.machineName,
       platform: this.deps.platform ?? `${process.platform}-${process.arch}`,
+      previousIds: this.deps.previousMachineIds ?? [],
     });
     const caughtUp = await this.changesFeed();
     const discovered = caughtUp ? await this.discoverManaged() : undefined;

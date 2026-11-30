@@ -96,6 +96,147 @@
   }
 }
 
+/* Match App's mobile layout, including portrait, short landscape and forced preview. */
+.main-chat.is-mobile .chat-conversation-layout {
+  --chat-control-height: 36px;
+}
+
+.main-chat.is-mobile :is(.chat-transcript, .chat-bottom-dock) {
+  --session-gutter: max(14px, env(safe-area-inset-left), env(safe-area-inset-right));
+}
+
+.main-chat.is-mobile .chat-scroll {
+  scrollbar-gutter: auto;
+}
+
+.main-chat.is-mobile .chat-transcript {
+  padding-block: 14px 8px;
+}
+
+.main-chat.is-mobile .chat-transcript > .chat-message-user {
+  max-width: 94%;
+}
+
+/* Navigation takes its own small row instead of covering the message being read. */
+.main-chat.is-mobile .chat-bottom-dock > .chat-jump {
+  position: static;
+  flex: none;
+  align-self: flex-end;
+  height: 36px;
+  margin-bottom: 4px;
+  border-radius: 18px;
+  box-shadow: none;
+}
+
+.main-chat.is-mobile .chat-jump .arco-btn {
+  width: 40px;
+  height: 100%;
+  padding: 0;
+}
+
+/* Keep the composer from growing with every plugin shortcut. All shortcuts remain scrollable. */
+.main-chat.is-mobile .chat-workspace-toolbar {
+  flex-wrap: nowrap;
+  gap: 4px;
+  max-height: none;
+  overflow: auto hidden;
+  margin-bottom: 4px;
+  padding-inline: 0;
+}
+
+.main-chat.is-mobile .chat-workspace-toolbar > * {
+  flex: none;
+}
+
+.main-chat.is-mobile .chat-workspace-toolbar .arco-btn {
+  min-height: 36px;
+}
+
+.main-chat.is-mobile .chat-workspace-toolbar .chat-context-action {
+  width: 36px;
+  justify-content: center;
+  padding: 0;
+}
+
+.main-chat.is-mobile .chat-composer {
+  border-radius: 12px;
+}
+
+.main-chat.is-mobile .chat-composer-input > textarea {
+  min-height: 44px;
+  max-height: min(180px, max(44px, calc(var(--vvh, 100dvh) * 0.25)));
+  padding: 8px 6px 4px;
+  font-size: max(16px, var(--chat-text-size));
+}
+
+.main-chat.is-mobile .chat-composer-attachments {
+  max-height: min(110px, calc(var(--vvh, 100dvh) * 0.16));
+}
+
+.main-chat.is-mobile .chat-composer-actions {
+  gap: 4px;
+}
+
+.main-chat.is-mobile .composer-input-tools {
+  flex: none;
+  max-width: none;
+  flex-wrap: nowrap;
+}
+
+.main-chat.is-mobile .composer-divider {
+  display: none;
+}
+
+.main-chat.is-mobile .composer-input-tools > .composer-role-picker {
+  width: 36px;
+  max-width: none;
+}
+
+.main-chat.is-mobile .composer-role-picker .arco-select-view-value {
+  display: none;
+}
+
+.main-chat.is-mobile .composer-execute-tools {
+  flex: 1 1 0;
+  max-width: none;
+  flex-wrap: nowrap;
+  align-self: center;
+  gap: 2px;
+}
+
+.main-chat.is-mobile .composer-execute-tools > :not(.composer-model-picker) {
+  flex: none;
+}
+
+.main-chat.is-mobile .composer-execute-tools > .composer-model-picker {
+  min-width: 0;
+}
+
+.main-chat.is-mobile .composer-model-picker .arco-cascader-view {
+  padding-inline: 4px;
+}
+
+.main-chat.is-mobile .chat-context-usage {
+  width: 32px;
+  height: 36px;
+  padding: 8px 6px;
+}
+
+.main-chat.is-mobile .chat-context-usage::after {
+  content: none;
+}
+
+.main-chat.is-mobile .chat-status-line {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 8px;
+}
+
+.main-chat.is-mobile .chat-status-line > :empty {
+  display: none;
+}
+
 @media (hover: none) and (max-height: 500px) {
   .main-chat .chat-bottom-dock:has(.chat-ask-card) .chat-composer-input > textarea {
     min-height: 32px;

@@ -141,6 +141,8 @@ export function createRemoteWorkspaces({
   listSessions = listWorkspaceSessions,
 }) {
   const directory = workspaceDirectory({ dataDirectory, serverUrl, accountId, machineId });
+  // 名字可以给函数：昵称改了就换显示名，不必重建整个工作区服务。
+  const machineName = typeof name === 'function' ? name : () => name;
   const indexFile = join(directory, 'recent.json');
   const release = acquireProcessLock(join(directory, 'launcher'));
   if (!release) throw new Error('另一 Mica 实例正在管理这台机器的远程工作区');
@@ -192,7 +194,10 @@ export function createRemoteWorkspaces({
       await verifyPassword(stop.signal);
       assertActive();
       attemptedRegistration = true;
-      const record = await client.registerDevice({ machineId, name, platform: process.platform, registrationId }, stop.signal);
+      const record = await client.registerDevice(
+        { machineId, name: machineName(), platform: process.platform, registrationId },
+        stop.signal,
+      );
       assertActive();
       if (record?.deviceId !== machineId) throw new Error('服务未确认本机工作区连接');
       registeredAt = Date.now();

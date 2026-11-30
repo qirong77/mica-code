@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, statSync } from 'fs'
-import { ensureMachineIdentity, readMachineIdentity } from '@packages/mica-config/index.js'
+import { ensureMachineIdentity, readMachineIdentity, readMachineSelfIds } from '@packages/mica-config/index.js'
 import { sessionFile } from './chat-session-read'
 import { HEAD_BYTES, readTopLevelOriginMachineId } from './session-file-head'
 import { normalizeMachineId } from './session-origin-id.js'
@@ -14,6 +14,9 @@ export { normalizeMachineId } from './session-origin-id.js'
  *
  * 规则：有归属且对本机身份 → 可跑；有归属但对不上 → 只读副本；有归属却读不出本机身份 →
  * 先补一个（`ensureMachineIdentity`）再比，仍无法核对就拒绝；没有归属（旧会话）→ 原路径。
+ *
+ * 「本机身份」是当前 id **加上这台电脑用过的旧 id**：换过数据目录之后，旧会话仍写着
+ * 旧 id，不认它就等于把自己写的历史判成别人的只读副本。
  *
  * 判断只读文件头：它在每条消息的发送热路径上，不能为一次检查解析几十 MB。
  */
@@ -109,5 +112,9 @@ function inspectOwnership(sessionId, options) {
   const explicit = options && typeof options === 'object' && 'machineId' in options
   const current = explicit ? normalizeMachineId(options.machineId) : ensureCurrentMachineId()
   if (!current) return { origin, state: 'unverified' }
-  return { origin, state: origin === current ? 'local' : 'foreign' }
+  const previous = explicit
+    ? (Array.isArray(options.previousMachineIds) ? options.previousMachineIds : [])
+    : readMachineSelfIds()
+  const self = new Set([current, ...previous.map((id) => normalizeMachineId(id)).filter(Boolean)])
+  return { origin, state: self.has(origin) ? 'local' : 'foreign' }
 }

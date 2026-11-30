@@ -477,7 +477,7 @@ function terminalHeightLimit(viewport) {
   return Math.max(MIN_TERMINAL_HEIGHT, Math.round(viewport * MAX_TERMINAL_HEIGHT_RATIO))
 }
 
-export default function App() {
+export default function App({ takeInitialPreview } = {}) {
   // 页面在 `/share` 下打开（分享视图）：只展示被分享的那条会话，**不画左侧会话列表**
   // （列与「开/收侧栏」的开关一起消失），根路径那页由 main.jsx 渲染成分享链接列表。
   // 这是呈现层的裁剪，不是权限——运行时无账号体系，别把它当访问控制。
@@ -562,6 +562,17 @@ export default function App() {
       ? storedLayout().view
       : 'chat'
   })
+  // Give the foreground conversation the first use of the connection. Never
+  // hold the sidebar hostage if a conversation or the tunnel is already slow.
+  const [foregroundReady, setForegroundReady] = useState(() =>
+    shareView || view !== 'chat' || !bootstrap.nodes.some((node) => node.id === bootstrap.activeId && node.sessionId)
+  )
+  const allowBackgroundReads = useCallback(() => setForegroundReady(true), [])
+  useEffect(() => {
+    if (foregroundReady) return undefined
+    const timer = setTimeout(allowBackgroundReads, 2500)
+    return () => clearTimeout(timer)
+  }, [foregroundReady, allowBackgroundReads])
   /**
    * 整页打开的配置页：`{ section, pluginId }`，`null` 表示不在这一层。
    *
@@ -699,7 +710,7 @@ export default function App() {
   // 每次换到新节点都要一次；宿主侧只保证「至少有一个」，已有宿主时直接跳过，所以切页签
   // 不会各自养一个进程。失败静默：预热不该在界面上留下任何痕迹。
   useEffect(() => {
-    if (!activeId) return
+    if (!activeId || !foregroundReady) return
     const node = nodesRef.current.find((item) => item.id === activeId)
     window.mica?.chat
       ?.warm?.({
@@ -708,7 +719,7 @@ export default function App() {
         cwd: typeof node?.cwd === 'string' ? node.cwd : ''
       })
       .catch(() => {})
-  }, [activeId, nodesRef])
+  }, [activeId, foregroundReady, nodesRef])
   // 移动端：三栏（这里是两栏）退化为单栏，侧栏改为覆盖式抽屉
   const isMobile = useIsMobile(view === 'chat' ? CHAT_MOBILE_QUERY : undefined)
   // 软键盘弹起时让根容器跟着可见区缩，否则底部输入条/终端键栏会被键盘盖住
@@ -727,6 +738,9 @@ export default function App() {
   const sidebarHidden = sidebarCollapsed || viewOwnsWindow
   // 移动端的会话抽屉同理：进了这两页就收起，不再盖在上面；页面里也没有展开它的入口。
   const drawerOpen = sessionsOpen && !viewOwnsWindow
+  useEffect(() => {
+    if (drawerOpen || view !== 'chat') allowBackgroundReads()
+  }, [allowBackgroundReads, drawerOpen, view])
   // 两个视图各有一套底部终端：对话的是会话终端，编辑器的是编辑器终端。同一格里只显示
   // 当前视图那一个——在编辑器里按下 Ctrl+` 却弹出会话的终端，用户分不清自己在操作谁。
   // 编辑器那套见 EditorTerminal（开关与它在同一份界面状态里）。
@@ -1230,6 +1244,7 @@ export default function App() {
   const viewRef = useLatest(view)
 
   useEffect(() => {
+    if (!foregroundReady) return undefined
     refreshSessions()
     refreshSidebar()
     const timer = window.setInterval(() => {
@@ -1273,7 +1288,7 @@ export default function App() {
       offSidebar?.()
       sidebarRead.current++
     }
-  }, [refreshSidebar, refreshAnnotations, refreshSessions])
+  }, [foregroundReady, refreshSidebar, refreshAnnotations, refreshSessions])
 
   const refreshGit = useCallback(
     async ({ quiet = false, cwd: requestedCwd = null, forceCounts = false, invalidateCounts = forceCounts } = {}) => {
@@ -2014,7 +2029,10 @@ export default function App() {
     async (sessionId) => {
       const title = sessionsRef.current.find((item) => item.id === sessionId)?.title
       if (
-        !await confirmAction(`确定删除对话「${title || sessionId}」？会话记录会从磁盘删除，无法恢复。`)
+        !await confirmAction(
+          `确定删除对话「${title || sessionId}」？删除会同步到开启了同步的其它电脑，` +
+            '各端会在 backups/deleted-sessions/ 留一份副本。'
+        )
       )
         return
       try {
@@ -2951,7 +2969,7 @@ export default function App() {
         )}
         <main className="relative flex min-w-0 min-h-0 flex-1 flex-col overflow-hidden bg-canvas">
           <header
-            className={`safe-top drag-region flex h-8 shrink-0 items-center gap-1.5 border-b border-line bg-panel px-3 text-xs font-medium text-fg-soft transition-[padding] ${!isMobile && !shareView && sidebarHidden ? 'pl-30' : ''}`}
+            className={`safe-top drag-region flex shrink-0 items-center gap-1.5 border-b border-line bg-panel px-3 font-medium text-fg-soft transition-[padding] ${isMobile ? 'h-9 text-sm' : 'h-8 text-xs'} ${!isMobile && !shareView && sidebarHidden ? 'pl-30' : ''}`}
           >
             {isMobile && !shareView && !viewOwnsWindow && (
               <ArcoAction
@@ -2960,10 +2978,10 @@ export default function App() {
                 title="会话列表"
                 aria-label="会话列表"
                 aria-expanded={drawerOpen}
-                className="no-drag -ml-1 grid size-7 shrink-0 place-items-center"
+                className="no-drag -ml-1 grid size-9 shrink-0 place-items-center"
                 onClick={() => setSessionsOpen((open) => !open)}
               >
-                <IconMenu2 size={16} />
+                <IconMenu2 size={19} />
               </ArcoAction>
             )}
             {/* 返回对话是主区顶栏最左的入口（与 CLI 的 prompt 前导一致）：非对话视图
@@ -2988,8 +3006,9 @@ export default function App() {
                 {terminalNodes.find((node) => node.id === activeId)?.text || '对话'}
               </span>
             )}
-            {/* 顶栏右侧：受控浏览器与终端控制的窗口图标（各按窗口/会话一个，没有就不出现）、终端面板开关、文件视图开关。 */}
-            <div className="no-drag ml-auto flex shrink-0 items-center gap-0.5">
+            {/* 顶栏右侧的工具只在桌面布局挂载，避免手机上的会话标题被挤掉。 */}
+            {!isMobile && (
+              <div data-header-actions className="no-drag ml-auto flex shrink-0 items-center gap-0.5">
               {/* 声明了 `desktop.entry.placement: "header"` 的插件入口：与侧栏那一行是
                   同一份数据，这里只画图标，落在这一簇的最左边（窗口类图标仍贴最右）。
                   分享视图不出现在这里——那页本来就没有侧栏，插件入口也跟着一起没有。 */}
@@ -3091,7 +3110,8 @@ export default function App() {
                   </span>
                 )}
               </ArcoAction>
-            </div>
+              </div>
+            )}
           </header>
           <div ref={contentRef} className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
             {/* ⌘P 快速打开会话：主区顶部的一层浮层，盖住对话区但不盖侧栏。 */}
@@ -3150,6 +3170,8 @@ export default function App() {
               <ChatView
                 key={node.id}
                 node={node}
+                takeInitialPreview={takeInitialPreview}
+                onForegroundReady={allowBackgroundReads}
                 leaseActive={leasedSessionIds.has(node.sessionId)}
                 cwd={terminalCwd(node.id)}
                 workspaceActions={contextInComposer && node.id === activeId && <>{cwdButton}{branchButton}</>}

@@ -1,57 +1,149 @@
-# Web 会话加载交接
+# Mica Web 会话加载性能交接
 
-2026-11-30。本轮修复已在源码工作区通过定向测试和隔离浏览器验收。检查时，实际运行的桌面 Web 入口仍引用 `index-BIHdDSr0.js` 和 `runtime-boot-v3.js`。本次新增改动待随下次桌面版本构建、重启后生效。
+> 更新时间：2026-11-30
+> 状态：**源码工作区有未提交改动；本轮性能实验未构建、未重启、未发布。线上仍是旧运行版本。**
 
-## 用户看到的变化
+## 1. 用户问题
 
-- 打开 `/?session=<id>` 时，首个聊天视图直接读取目标会话。已有页签保留节点身份，新页签的工作目录可随恢复响应返回。侧栏索引慢时也能阅读正文。
-- 单次会话读取含响应正文限时 12 秒。第一次失败就显示原因并提供「重试」。已有正文继续显示，网络恢复后错误提示自动消失。读请求串行重试，用户可跳过退避时间，隐藏的会话在切回时补读。
-- 启动时并行读取环境和共享工作区。短暂网络错误会再读一次。持续失败时显示「重新加载」，成功取回快照后才挂载会写入共享状态的组件。主模块下载停住时，HTML 占位也会显示保留当前会话地址的重载入口。
-- 宿主按文件大小选择解析方式。512 KiB 以内走异步文件读取和进程内投影，超过阈值交给 Worker。缺失或损坏的存档会显示读取错误。有租约、尚待首次落盘的会话继续显示运行态，确实为空的存档正常打开。
+公网入口 `https://mica.qirong77.com/` 经常卡在「正在加载会话…」。目标是：
 
-## 实测
+1. 先显示工作台 UI、标题栏和输入区；
+2. 当前会话优先于侧栏索引、插件、Git、终端和后台状态；
+3. 当前会话读取失败或弱网时，保留已有内容，显示可重试状态；
+4. 不因加载失败把共享工作区写成空状态；
+5. 不改变公网门禁和现有会话数据。
 
-| 检查项 | 结果 | 口径 |
-| --- | --- | --- |
-| 普通会话首次读取 | 中位数 37.34 ms → 3.36 ms | 同 9 份 322–379 KiB 存档。Node 下交替运行强制 Worker 和新的默认读取路径，每次用新 reader，计时到历史及元数据投影完成 |
-| 运行中实例的大存档恢复 | 首次 143.9 ms，紧接着再读 1.2 ms | 45.49 MiB 文件，回环 HTTP `chat:restore`，含响应体接收，返回 32 行 |
-| 首页直接引用的资源 | 359,532 B → 331,958 B，减少 7.67% | 相同产物，1 份 HTML 和 10 个 JS/CSS，客户端声明接受 gzip、br。逐项比较旧实例和新发送器，解码结果一致。仅计响应体，后续动态导入另计 |
-| 浏览器正文停传 | 约 12.03 秒出现超时，可重试成功 | 隔离的 Chrome、实际渲染代码、回环测试接口。接口先返回 200 和少量正文，再暂停传输。测试端观察到请求被取消 |
-| 当前运行入口 | 本机健康检查 200，公网入口 302 到登录页，登录页 200 | 本次公网检查走未登录路径。登录后的公网首屏耗时与高分位延迟仍待新版本实测 |
+## 2. 当前实测事实
 
-该实例经公网反代和 frp 回到 Mac。在检查前 24 小时的本机 frpc 日志中，共看到 173 次控制连接登录成功，21 条 Mica 回环目标连接被拒绝的警告。前者是共享隧道的日志计数，用户受影响的次数和持续时间需要按请求时间与反代日志对齐。检查时本机端口在监听。
+最后一次本机检查：
 
-## 验证和代码入口
+- 本机 `http://127.0.0.1:8787/`：HTTP 200，TTFB 约 1ms；
+- 本机 `GET /api/health`：HTTP 200，约 1ms；
+- 公网未登录访问 `https://mica.qirong77.com/`：302 到登录页，TTFB 约 2.75s；
+- 公网未登录访问 `/api/health`：401，约 0.77s；这不是登录后的会话加载耗时；
+- 本机 UI 状态快照约 185KB：598 个 workspace 节点、491 个 drafts；
+- 会话索引约 2451 条，单次响应约 724KB；
+- 当前活动会话 `20261130T121102Z-48o80d` 的 `chat:restore`：首次本机约 46ms，缓存后约 1.5ms，响应约 127KB；其中归档正文很小，主要体积来自运行中事件 / snapshots；
+- 更早的隔离浏览器验证已经覆盖：侧栏不返回时直达会话、502 后重试、SSE 重连保留正文、响应正文停传超时、共享状态读取失败不写空状态。
 
-在仓库根目录运行以下命令。该组桌面测试覆盖 14 个文件，本次 114 项通过。在 `2f7d1cf3` 加上本轮源码的隔离副本中，`bun run typecheck` 通过。交接时共享工作区还有进行中的插件配置改动，`readPluginStatusRows` 的 HTTP 路由及页面引用未接完，全仓类型检查报告 TS2741、TS6133。集成时应复查这条命令。
+结论：问题不是单纯 JSON 文件读取慢。公网链路 + 首次共享状态 / 侧栏索引 + `chat:restore` 整包等待叠加，导致用户在正文可显示前一直看到加载占位。
 
-浏览器另外验证了共享工作区读取失败时零写入、侧栏停滞时的会话直达、502 后手动重试、SSE 自动恢复保留已读正文、正文停传取消，以及主模块停滞时的重载链接。
+## 3. 已在 HEAD / 之前落地的能力
 
-```sh
-bun run typecheck
-(
-  cd apps/desktop || exit 1
-  npm test -- \
-    src/renderer/src/ChatView.test.jsx src/renderer/src/chat-resync.test.js \
-    src/renderer/src/env-boot.test.js src/renderer/src/workspace.test.js \
-    src/renderer/src/ui-state.test.js src/renderer/src/transport-resync.test.js \
-    src/renderer/src/plugins-details.test.js src/renderer/src/chat-cache.test.js \
-    src/renderer/src/chat-history-pages.test.js src/host/chat-history-page.test.js \
-    src/host/session-reader.test.js src/host/chat-restore.test.js \
-    src/server/static-response.test.js src/server/json-response.test.js
-)
+当前 HEAD 是 `b41a6415 feat: add live session following and resilient chat loading`。已有能力包括：
+
+- `?session=<id>` 直达目标会话；
+- 侧栏索引慢时可优先读取目标会话；
+- `chat:restore` 合并历史、元数据和运行态；
+- 会话读取按文件签名复用，较大文件交给 Worker；
+- 读取超时、错误提示和手动重试；
+- SSE 重连后触发 resync；
+- ChatView 缓存与历史分页；
+- 静态资源 gzip / brotli 内容协商；
+- `docs/session-loading-handoff.md` 原有的 114 项定向测试和隔离浏览器验收记录。
+
+这些能力已写入源码，但运行中的桌面 Web 实例不会自动热加载，必须重新构建并重启后才会生效。
+
+## 4. 本轮未完成的性能实验改动
+
+以下改动目前在工作区中，**尚未完成验证**：
+
+### 4.1 前台会话预览
+
+涉及：
+
+- `apps/desktop/src/host/chat-history-page.js`
+  - 新增 `historyPreview()`，只取最近少量 user / assistant 文本；
+- `apps/desktop/src/host/chat.js`
+  - `chat:restore` 增加 `preview: true` 快路径，不做完整历史分页、配置读取和运行态 replay；
+- `apps/desktop/src/server/index.js`
+  - preview 读取仍要求完整工作区权限，不开放给 share cookie；
+- `apps/desktop/src/renderer/src/transport.js`
+  - 新增 `readSessionPreview()`，4 秒上限，并尝试使用高优先级请求；
+- `apps/desktop/src/renderer/src/main.jsx`
+  - 从 URL 会话或共享 workspace 的 active session 预取 preview；
+- `apps/desktop/src/renderer/src/App.jsx`
+  - 限制侧栏 / stats / annotations 等后台读取，让前台会话先占用连接；
+- `apps/desktop/src/renderer/src/ChatView.jsx`
+  - preview 到达后先显示「最近保存的消息」，完整 restore 仍继续执行。
+
+### 4.2 重要注意
+
+这组改动只是实验草案，不能当成已经修好：
+
+- 还没有重新跑针对性测试；
+- 还没有跑 `bun run typecheck`；
+- 还没有重新构建 `out/server` / renderer；
+- 还没有重启本机 Mica；
+- 还没有用已登录公网浏览器验收；
+- preview 与完整 restore 的切换、当前会话身份变化、运行中会话的事件重放需要补测试；
+- 不能把 preview 文本当成正式历史，也不能允许它覆盖正式 restore；
+- 下一轮应先审查这组改动的语法、生命周期和重复渲染，再决定保留或重做。
+
+## 5. 当前工作区边界
+
+工作区不是本轮独占，存在多组并行改动。`git status --short` 显示至少包括：
+
+- 本轮会话加载相关：`host/chat-history-page.js`、`host/chat.js`、`server/index.js`、`renderer/src/transport.js`、`renderer/src/main.jsx`、`renderer/src/App.jsx`、`renderer/src/ChatView.jsx`；
+- 移动端 UI / 顶栏按钮相关改动；
+- 云同步、机器注册、会话来源和删除备份相关改动；
+- `agent/*.md`、`packages/*`、`apps/sync/*`、`plugins/cloud-sync/*` 相关改动；
+- 未跟踪文件：`apps/desktop/src/host/machine-registry.js`、`machine-registry.test.js`、`packages/mica-config/machineIdentity.test.ts`。
+
+**不要使用** `git restore`、`git checkout`、`git stash`、`git reset --hard` 或批量清理；不要把不属于会话加载的改动回滚。继续前先查看 `session_peers`，确认是否有其他 Mica 会话正在写同一目录。
+
+## 6. 下一次继续顺序
+
+```bash
+cd /Users/qironglin/Desktop/mica-code
+
+git status --short
 git diff --check
+
+# 先验证性能实验自身
+cd apps/desktop
+npm test -- \
+  src/renderer/src/ChatView.test.jsx \
+  src/renderer/src/chat-resync.test.js \
+  src/renderer/src/env-boot.test.js \
+  src/renderer/src/ui-state.test.js \
+  src/host/chat-history-page.test.js \
+  src/host/chat-restore.test.js \
+  src/server/static-response.test.js \
+  src/server/json-response.test.js
+cd ../..
+bun run typecheck
 ```
 
-| 现象 | 从哪里查 |
-| --- | --- |
-| 整页停在「正在载入…」 | 在浏览器 Network 看 HTML、主模块、`/api/env` 与 `ui-state:get`。启动顺序在 `renderer/src/main.jsx` 和 `transport.js`，成功挂载的阶段计时可读 `window.__micaStartupTiming` |
-| 已有界面，正文停在「正在加载会话…」 | 查看 `/api/invoke` 中 `chat:restore` 的状态、首字节和下载时间。`ChatView.jsx` 合并历史与实时事件，`chat-resync.js` 管理退避和可见性 |
-| 某条会话持续报读取错误 | `host/chat.js` 汇合历史、元数据与运行态。`host/session-reader.js` 按文件签名共享读取，`session-projection.js` 生成页面需要的字段 |
-| 静态资源传输慢 | `server/static-response.js` 负责内容协商。看响应的 `Content-Encoding`、传输字节和缓存命中。SSE 和 JSON 各有独立响应路径 |
+然后补至少这些测试：
 
-上表的源码路径均相对 `apps/desktop/src/`。
+1. `historyPreview()` 只返回允许的 role、最多 4 行、过滤 compact checkpoint；
+2. preview 失败时不出现假正文、不覆盖正式 restore；
+3. preview 到达后完整 restore 仍会替换 preview；
+4. 切换会话 / 组件卸载后，旧 preview 不得写入新会话；
+5. share cookie、未登录请求不能调用 preview；
+6. UI 状态慢或失败时不能把 cold-start workspace 写回覆盖真实 workspace；
+7. 运行中会话的事件和 snapshots 不能因 preview 重放两次。
 
-## 下一次公网验收
+验证通过后，再按 `agent/build.md` 构建，单独重启本机运行实例；不要直接发布公网。最后用已登录浏览器记录：
 
-桌面版本更新后，先从本机确认入口主脚本的哈希，再用已登录的公网浏览器打开同一条会话。分别记录首次加载和再次打开时，从导航到正文可见的时间，并保留慢请求的时间、通道、状态码、首字节和下载耗时。遇到 502 时，把该时间与反代及 frpc 日志对齐，核查 Mac 端监听状态。构建命令和产物位置见[构建说明](../agent/build.md)。
+- 导航开始 → 工作台第一帧；
+- 导航开始 → preview 可见；
+- 导航开始 → 正式正文可见；
+- `/api/env`、`ui-state:get`、preview、正式 `chat:restore` 的 TTFB / 下载时间 / 状态码；
+- SSE 是否建立、是否发生 502 / 连接拒绝。
+
+## 7. 线上验收入口
+
+- 公网：`https://mica.qirong77.com/`
+- 本机：`http://127.0.0.1:8787/`
+- 健康检查：`GET /api/health`
+- 会话加载关键请求：`POST /api/invoke`，channel 为 `ui-state:get`、`chat:restore`
+- 代码入口：
+  - 启动：`apps/desktop/src/renderer/src/main.jsx`
+  - 请求：`apps/desktop/src/renderer/src/transport.js`
+  - 页面：`apps/desktop/src/renderer/src/App.jsx`、`ChatView.jsx`
+  - 宿主：`apps/desktop/src/host/chat.js`、`session-reader.js`
+  - HTTP：`apps/desktop/src/server/index.js`
+
+当前明确结论：**代码已停在本地工作区，性能实验尚未上线；下一轮从“审查并测试 preview 实验”开始，不要直接假设公网已经具备 UI 优先加载。**

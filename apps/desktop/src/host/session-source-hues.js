@@ -23,11 +23,18 @@ function midpointOfLargestGap(hues) {
   return midpoint
 }
 
-export function assignSourceHues(machineIds, saved) {
-  const missing = [...machineIds].filter((id) => !validHue(saved[id])).sort()
-  if (!missing.length) return saved
-  const hues = { ...saved }
-  const occupied = Object.values(saved).filter(validHue)
+/**
+ * 给每台外机分配一个色相，并清掉已经不属于「外机」的旧条目。
+ *
+ * `retired` 是本机用过的旧身份：它们写下的会话已经算本机自己，留着色相只会让
+ * 一台电脑看起来像两台。刷新一次就顺手删掉，免得 ui-state 里越积越多。
+ */
+export function assignSourceHues(machineIds, saved, retired = []) {
+  const keep = Object.fromEntries(Object.entries(saved ?? {}).filter(([id]) => !retired.includes(id)))
+  const missing = [...machineIds].filter((id) => !validHue(keep[id])).sort()
+  if (!missing.length && Object.keys(keep).length === Object.keys(saved ?? {}).length) return saved
+  const hues = { ...keep }
+  const occupied = Object.values(keep).filter(validHue)
   const collisions = []
   // Reserve well-separated preferred hues first, even if several new devices arrive together.
   for (const id of missing) {

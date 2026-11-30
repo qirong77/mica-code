@@ -70,7 +70,7 @@ import { ChatFind } from './ChatFind'
 import { ChatPromptTimeline } from './ChatPromptTimeline'
 import { mergeRequestContext, mergeSavedContext, ownsContextUpdate } from './chat-context-meta.js'
 import { ChatContextUsage } from './ChatContextUsage'
-import { readRestoreTranscript, takeCachedTranscript, writeCachedTranscript } from './chat-cache'
+import { readCachedTranscript, readRestoreTranscript, takeCachedTranscript, writeCachedTranscript } from './chat-cache'
 import { createChatResyncQueue } from './chat-resync'
 import { externalDisplayRows, startExternalFollow } from './chat-follow'
 import { historyPageRequestStatus, historyPageState, noticeNeedsHistoryResync, prependedScrollTop } from './chat-history-pages'
@@ -3868,6 +3868,8 @@ export function navigateChatHistory(drafts, history, cursorRef, direction, curre
 
 export function ChatView({
   node,
+  takeInitialPreview,
+  onForegroundReady,
   leaseActive = false,
   cwd,
   workspaceActions,
@@ -4067,6 +4069,29 @@ export function ChatView({
   }, [hasLiveTasks, pageVisible])
 
   const [historyLoaded, setHistoryLoaded] = useState(false)
+  const [archivePreview, setArchivePreview] = useState(null)
+  const previewRows = !historyLoaded && !messages.length && archivePreview?.nodeId === nodeId &&
+    archivePreview.sessionId === node?.sessionId ? archivePreview.rows : null
+  const archivedSessionId = node?.sessionId
+  useEffect(() => {
+    if (!visible || !archivedSessionId || historyLoaded || !takeInitialPreview ||
+        window.mica.shareView || readCachedTranscript(nodeId)) return undefined
+    const controller = new AbortController()
+    // Only the initially targeted session gets a speculative request. Normal
+    // session switches keep using the real restore and the in-memory cache.
+    const pending = takeInitialPreview(archivedSessionId)
+    if (!pending) return undefined
+    void pending.then((rows) => {
+      if (rows?.length && !controller.signal.aborted) {
+        setArchivePreview({ nodeId, sessionId: archivedSessionId, rows })
+      }
+    })
+    return () => controller.abort()
+  }, [archivedSessionId, historyLoaded, nodeId, takeInitialPreview, visible])
+  useEffect(() => {
+    if (!visible || !(historyLoaded || historyLoadError || previewRows || messages.length)) return
+    onForegroundReady?.()
+  }, [historyLoadError, historyLoaded, messages.length, onForegroundReady, previewRows, visible])
   const [showJump, setShowJump] = useState(false)
   // 「上一个对话」只有上方真的有对话时才可点，判定见 hasPreviousConversation
   const [canPrevConversation, setCanPrevConversation] = useState(false)
@@ -5789,11 +5814,11 @@ export function ChatView({
   // 输入框也可以手动拖高，但窗口变矮时不能让这份用户偏好反过来突破底部停靠区。
   // 只在真的有尺寸时夹紧，隐藏的缓存会话不应因为 clientHeight=0 被改成最小高度。
   useEffect(() => {
+    if (isMobile || composerMinHeight == null) return undefined
     const dock = composerDockRef.current
     const layout = dock?.parentElement
     if (!dock || !layout || typeof ResizeObserver === 'undefined') return undefined
     const clampComposerHeight = () => {
-      if (composerMinHeight == null) return
       const available = layout.getBoundingClientRect().height
       if (available <= 0) return
       const textarea = dock.querySelector('.chat-composer textarea')
@@ -5809,7 +5834,7 @@ export function ChatView({
     observer.observe(dock)
     clampComposerHeight()
     return () => observer.disconnect()
-  }, [composerMinHeight])
+  }, [composerMinHeight, isMobile])
 
   // Keep the pending question in view when a phone rotates or the composer changes height.
   // Scrolling through earlier activity by hand releases the bottom pin.
@@ -7627,7 +7652,7 @@ export function ChatView({
   return (
     <ChatPathContext.Provider value={pathActions}>
       <div
-        className={`chat-view main-chat no-drag ${visible ? 'flex' : 'hidden'}`}
+        className={`chat-view main-chat no-drag ${isMobile ? 'is-mobile ' : ''}${visible ? 'flex' : 'hidden'}`}
         // 性能探针（`perf-probe.js`）按它把采样归到具体会话：嵌在 DOM 里比让探针去问
         // 状态更省事，也不需要在页面里维护第二份「当前会话」。
         data-perf-session={visible && node?.sessionId ? node.sessionId : undefined}
@@ -7663,7 +7688,9 @@ export function ChatView({
           }}
         >
           <div ref={transcriptRef} className="chat-transcript">
-            {!historyLoaded && !historyLoadError && <div className="chat-loading">正在加载会话…</div>}
+            {!historyLoaded && !historyLoadError && !previewRows && !messages.length && (
+              <div className="chat-loading" role="status">正在加载会话…</div>
+            )}
             {historyLoadError && (
               <div className="chat-loading chat-loading-error" role="alert">
                 <span>{historyLoadError}</span>
@@ -7684,6 +7711,17 @@ export function ChatView({
                 </Button>
                 {historyPageError && <span>{historyPageError}</span>}
               </div>
+            )}
+            {previewRows && (
+              <section aria-label="最近保存的消息预览" className="px-3 py-2">
+                {!historyLoadError && <div className="chat-loading" role="status">已显示最近保存的消息，正在同步完整会话…</div>}
+                {previewRows.map(({ role, text }, index) => (
+                  <p className={`my-2 whitespace-pre-wrap break-words text-sm ${role === 'user' ? 'bg-panel rounded-md px-3 py-2' : 'px-3 py-2'}`} key={index}>
+                    <strong className="block text-xs text-fg-muted">{role === 'user' ? '你' : 'Mica'}</strong>
+                    {text}
+                  </p>
+                ))}
+              </section>
             )}
             {transcriptRows}
           </div>
@@ -7721,20 +7759,22 @@ export function ChatView({
             <div className="chat-jump">
               <ArcoAction
                 type="button"
+                iconOnly={isMobile}
                 onClick={() => jumpConversation('previous')}
                 disabled={!canPrevConversation}
                 title="跳到上一轮对话"
                 aria-label="上一个对话"
               >
-                <IconArrowUp size={13} /> 上一个对话
+                <IconArrowUp size={isMobile ? 16 : 13} />{!isMobile && ' 上一个对话'}
               </ArcoAction>
               <ArcoAction
                 type="button"
+                iconOnly={isMobile}
                 onClick={() => jumpConversation('next')}
                 title="跳到下一轮对话，已经在最后一轮时回到最新消息"
                 aria-label="下一个对话"
               >
-                <IconArrowDown size={13} /> 下一个对话
+                <IconArrowDown size={isMobile ? 16 : 13} />{!isMobile && ' 下一个对话'}
               </ArcoAction>
             </div>
           )}
@@ -7820,11 +7860,12 @@ export function ChatView({
               {workspaceActions}
               <ArcoAction
                 ref={slashButtonRef}
+                iconOnly={isMobile}
                 className="chat-context-action" aria-label="选择能力" title="选择能力（/）"
                 aria-expanded={completion?.kind === 'skill'}
                 onClick={() => (completion?.kind === 'skill' ? setCompletion(null) : startContextCompletion('/'))}
               >
-                <IconPuzzle size={15} /><span>选择能力</span>
+                <IconPuzzle size={15} />{!isMobile && <span>选择能力</span>}
               </ArcoAction>
             </>}
             <PluginQuickBar
@@ -7856,7 +7897,7 @@ export function ChatView({
           <div
             className={`chat-composer ${running ? 'chat-composer-running' : ''} ${queueReady ? 'chat-composer-queue' : ''}`}
             style={
-              composerMinHeight != null
+              !isMobile && composerMinHeight != null
                 ? {
                     '--chat-composer-min-h': `${composerMinHeight}px`,
                     '--chat-composer-max-h': `${Math.max(composerMinHeight, 180)}px`
@@ -7864,15 +7905,17 @@ export function ChatView({
                 : undefined
             }
           >
-            <button
-              type="button"
-              className="chat-composer-resizer"
-              aria-label="拖动调整输入框高度"
-              title="拖动调整输入框高度"
-              onPointerDown={startComposerResize}
-            >
-              <IconDots size={14} stroke={1.6} />
-            </button>
+            {!isMobile && (
+              <button
+                type="button"
+                className="chat-composer-resizer"
+                aria-label="拖动调整输入框高度"
+                title="拖动调整输入框高度"
+                onPointerDown={startComposerResize}
+              >
+                <IconDots size={14} stroke={1.6} />
+              </button>
+            )}
             {queueReady ? (
               <span className="chat-composer-frame-label">
                 本次工具调用结束后发送

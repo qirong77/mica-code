@@ -10,7 +10,7 @@ import { join, resolve } from 'path'
 import { resolveMicaExecutable } from './mica-cli'
 import { logger } from './log'
 import { createSessionReader, filterCurrentThinking } from './session-reader'
-import { historyPage } from './chat-history-page'
+import { historyPage, historyPreview } from './chat-history-page'
 import { createExternalTurnReader } from './chat-follow.js'
 import { readTodoCheckpointInput } from './todo-checkpoint'
 import { isDirectory } from './cwd-utils'
@@ -2136,7 +2136,13 @@ export function registerChatIpc() {
   ipcMain.handle('chat:follow', (_event, payload) => readExternalTurn(payload))
 
   // Uses the same HTTP invoke access policy as the other readers.
-  ipcMain.handle('chat:restore', async (event, { id, sessionId, from } = {}) => {
+  ipcMain.handle('chat:restore', async (event, { id, sessionId, from, preview } = {}) => {
+    if (preview === true) {
+      // No cursor hashing, configuration reads, lease checks, or live replay on this path.
+      const archive = await readSessionAsync(sessionFile(sessionId))
+      if (archive.error) throw new Error(archive.error)
+      return { preview: historyPreview(archive.history) }
+    }
     const errors = {}
     const read = async (field, load) => {
       try {

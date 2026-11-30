@@ -124,7 +124,8 @@ export function ComposerModelPicker({ catalog, value, efforts, effortValue, open
           )}
         </>}
         getPopupContainer={(node) => node.parentElement}
-        triggerProps={{ ...popupProps, position: 'tr' }}
+        // 触发器贴着输入框右侧，弹层再往左让一点：右缘不顶在窗口边上，effort 行也跟着往左。
+        triggerProps={{ ...popupProps, position: 'tr', popupAlign: { top: 6, horizontalOffset: -12 } }}
         onChange={(selection) => {
           selecting.current = true
           if (selection?.length === 2) onSelect(selection[1])

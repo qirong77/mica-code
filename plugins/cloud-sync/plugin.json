@@ -1,7 +1,7 @@
 {
   "id": "cloud-sync",
   "name": "mica-cloud",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "文件同步和远程工作区共用下面的服务器地址与密码。填好之后自动同步、自动连接工作区，清掉就停下，没有额外开关。",
   "icon": "cloud",
   "author": "Mica Code",
@@ -18,6 +18,15 @@
   "settings": [
     { "key": "serverUrl", "type": "text", "label": "服务器地址", "format": "url", "placeholder": "https://example.com/mica-sync-api" },
     { "key": "password", "type": "password", "label": "服务器密码", "pattern": "^.{8,}$", "patternMessage": "服务器密码至少 8 个字符" },
+    {
+      "key": "machineName",
+      "type": "text",
+      "label": "本机昵称",
+      "placeholder": "例如：家里的 MacBook Pro",
+      "pattern": "^.{0,32}$",
+      "patternMessage": "昵称最多 32 个字符",
+      "description": "这台电脑在设备选择框、机器清单和同步提示里显示的名字；留空就用主机名。"
+    },
     { "key": "syncEnabled", "type": "switch", "label": "同步会话与配置", "default": "true", "description": "会话、图片、Projects 分组和配置通过 HTTPS 传输，服务器保存原文。暂停同步时仍可使用工作区。" }
   ],
   "status": [

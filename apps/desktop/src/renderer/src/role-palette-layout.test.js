@@ -23,3 +23,13 @@ it('labels every role option and draws the card on the popup wrapper', () => {
   // 的底色和 4px 留白：卡片必须画在外壳上，否则两层卡片叠着、选中行顶到圆角外面。
   expect(css).toContain('.arco-select-popup:has(> .composer-role-menu)')
 })
+
+it('sizes the model popup to its content so the effort footer stays visible', () => {
+  const css = readFileSync(new URL('../assets/main-chat.css', import.meta.url), 'utf8')
+  // 固定高度 + chat-start 的 max-height 会把底部 effort 栏裁掉：面板要跟着内容长，
+  // 只给两列的列表设上限。
+  expect(css).toContain('.composer-model-menu .arco-cascader-popup-inner { height: auto; }')
+  expect(css).toContain('.composer-model-menu .arco-cascader-list { max-height:')
+  const startClamp = css.match(/\.main-chat \.chat-start :is\(([^)]*)\)/)
+  expect(startClamp?.[1]).not.toContain('composer-model-menu')
+})

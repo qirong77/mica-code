@@ -209,14 +209,26 @@ export function createObjectSyncStore(
   }
 
   return {
-    async handshake(machine: { id: string; name: string; platform: string }, id: string) {
+    async handshake(machine: { id: string; name: string; platform: string; previousIds?: string[] }, id: string) {
       const root = account(id);
       await ready(root, true);
       const records = await machines(root);
       const timestamp = new Date().toISOString();
+      // 同一台电脑换过 id 之后，旧记录只是它的历史，不该继续算作另一台机器：
+      // 认领过来（沿用最早的 firstSeenAt）并从登记表里删掉。
+      let firstSeenAt = records[machine.id]?.firstSeenAt ?? timestamp;
+      const previousIds: string[] = [];
+      for (const previous of machine.previousIds ?? []) {
+        const old = records[previous];
+        if (!old || previous === machine.id) continue;
+        if (old.firstSeenAt < firstSeenAt) firstSeenAt = old.firstSeenAt;
+        previousIds.push(previous);
+        delete records[previous];
+      }
       records[machine.id] = {
         ...machine,
-        firstSeenAt: records[machine.id]?.firstSeenAt ?? timestamp,
+        ...(previousIds.length ? { previousIds: [...new Set([...(records[machine.id]?.previousIds ?? []), ...previousIds])] } : {}),
+        firstSeenAt,
         lastSeenAt: timestamp,
       };
       await objects.write(`${root}/machines.json`, encode(records));

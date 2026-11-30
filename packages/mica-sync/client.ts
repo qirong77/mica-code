@@ -210,7 +210,13 @@ export function createSyncClient(options: SyncClientOptions) {
         if (!(error instanceof SyncTimeoutError)) throw error;
       }
     },
-    async handshake(machine: { id: string; name: string; platform: string }): Promise<void> {
+    async handshake(machine: {
+      id: string;
+      name: string;
+      platform: string;
+      /** 这台电脑用过的旧身份：服务端据此把它们并进同一条机器记录。 */
+      previousIds?: string[];
+    }): Promise<void> {
       await call('/v2/handshake', { method: 'POST', body: JSON.stringify(machine) });
     },
     async status(): Promise<{ ok: boolean; documents: number; machines: number; cursor: number }> {

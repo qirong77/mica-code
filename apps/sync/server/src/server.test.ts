@@ -243,6 +243,22 @@ describe('同步服务端', () => {
     const status = await call(first.token, '/v1/status');
     expect(status.body.machines).toBe(1);
   });
+
+  it('同一台电脑换过 id 后，旧记录被认领而不是继续算一台机器', async () => {
+    const oldId = '99999999-8888-4777-8666-555555555555';
+    const newId = '11111111-2222-4333-8444-555555555555';
+    await call(first.token, '/v2/handshake', {
+      method: 'POST',
+      body: JSON.stringify({ id: oldId, name: 'MacBook A', platform: 'darwin-arm64' }),
+    });
+    expect((await call(first.token, '/v1/status')).body.machines).toBe(1);
+    await call(first.token, '/v2/handshake', {
+      method: 'POST',
+      body: JSON.stringify({ id: newId, name: 'MacBook A', platform: 'darwin-arm64', previousIds: [oldId] }),
+    });
+    const status = await call(first.token, '/v1/status');
+    expect(status.body.machines).toBe(1);
+  });
 });
 
 it('resumes after restart with only the missing binary parts and replays the durable receipt', async () => {

@@ -55,6 +55,39 @@ test('keeps origin authoritative, updates cached delta on same-ID fallback chang
   expect(state.project(rows, local)[0]).toBe(rows[0])
 })
 
+test('treats retired ids as the same computer and labels foreign rows with the machine name', () => {
+  const old = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
+  const saved = []
+  const state = createSessionSyncState({
+    onSources() {},
+    readHues: () => ({ [old]: 350 }),
+    saveHues: (hues) => saved.push(hues)
+  })
+  const plugin = state.bind()
+  const rows = [{ id: 'mine-before-reset' }, { id: 'from-office' }, { id: 'unknown' }]
+  plugin.api.sources([
+    { sessionId: 'mine-before-reset', sourceMachineId: old },
+    { sessionId: 'from-office', sourceMachineId: b }
+  ])
+  const projected = state.project(rows, {
+    id: local,
+    previousIds: [old],
+    machines: [
+      { id: local, name: '家里的 Mac', previousIds: [old] },
+      { id: b, name: '公司的 Mac', previousIds: [] }
+    ]
+  })
+  // 本机换过 id：旧 id 写下的会话仍是本机自己的，不染色、也不提示「别的电脑」。
+  expect(projected[0]).toBe(rows[0])
+  expect(projected[1].remoteSource).toMatchObject({ machineId: b, kind: 'sync', machineName: '公司的 Mac' })
+  expect(sessionSourceAppearance(projected[1].remoteSource).label).toBe('已知同步来源：公司的 Mac')
+  expect(projected[2]).toBe(rows[2])
+  // 旧身份的色相在下次保存时被清掉，ui-state 不再留下一台已经不存在的机器。
+  expect(saved.at(-1) ?? {}).not.toHaveProperty(old)
+  expect(saved.at(-1)?.[b]).toBeNumber()
+  plugin.dispose()
+})
+
 test('replaying a baseline restores display hints after restart and suppresses conflicting or unverifiable sources', async () => {
   const rows = [{ id: 'legacy' }, { id: 'local' }, { id: 'unknown' }]
   const hints = [
