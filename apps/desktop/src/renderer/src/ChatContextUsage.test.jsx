@@ -425,6 +425,21 @@ describe('触发件', () => {
     expect(html).not.toContain('aria-haspopup')
   })
 
+  test('圆环缩进 19px 的按钮里还有 2px 以上的线宽', () => {
+    const html = renderToStaticMarkup(
+      createElement(ChatContextUsage, { usedTokens: 13_800, windowSize: 786_400 })
+    )
+    const stroke = Number(html.match(/stroke-width="(\d+)"/)?.[1])
+    const view = Number(html.match(/viewBox="0 0 (\d+)/)?.[1])
+    const css = readFileSync(new URL('../assets/chat-context-usage.css', import.meta.url), 'utf8')
+    const block = css.match(/\.chat-context-usage \{[^}]*\}/)?.[0] ?? ''
+    const box = Number(block.match(/width:\s*(\d+)px/)?.[1])
+    const padding = Number(block.match(/padding:\s*(\d+)px/)?.[1])
+    // viewBox 36 单位缩到 15px 的画布上：线宽 4 只有 ~1.7px，缩在输入条里看不出是一圈
+    // 进度；6 是 ~2.5px。这条钉住「画到屏幕上至少 2px」，改按钮尺寸时也得跟着看。
+    expect((stroke * (box - padding * 2)) / view).toBeGreaterThanOrEqual(2)
+  })
+
   test('宿主算好的高亮类原样带到弧线上', () => {
     const html = renderToStaticMarkup(
       createElement(ChatContextUsage, {

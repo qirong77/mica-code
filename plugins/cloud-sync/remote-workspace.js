@@ -1,8 +1,8 @@
 /**
  * 输入框上方「设备」弹层要用的纯函数：把 `remoteDevices` 的载荷整理成可点的行。
  *
- * 页面已经删掉了——选设备不再跳转，只在控制台留下这次选择。真正的「在当前对话里
- * 切到另一台机器执行」还没实现，见 plugins/cloud-sync/README.md。
+ * 设备选择器只服务尚未绑定 session 的草稿。真实 session 一旦开始执行，外层会把它
+ * 固定到创建机器，不能在另一台电脑之间改写归属。
  */
 
 export function remoteDeviceRows(payload) {
@@ -14,6 +14,11 @@ export function remoteDeviceRows(payload) {
       deviceId: id,
       name: device.name || id.slice(0, 8),
       online: device.online === true,
+      workspaces: Array.isArray(device.workspaces)
+        ? device.workspaces
+            .filter((cwd) => typeof cwd === 'string' && cwd.trim())
+            .map((cwd) => cwd.trim())
+        : [],
     })
   }
   return [...rows.values()].sort((a, b) => Number(b.online) - Number(a.online))

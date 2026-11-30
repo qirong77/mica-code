@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { createSyncClient } from '@packages/mica-sync/client.js';
+import { createLegacySyncClient as createSyncClient } from '@packages/mica-sync/client.js';
 import { deriveSpaceKeys, sha256Hex } from '@packages/mica-sync/crypto.js';
 import { createSyncServer } from './server.js';
 
@@ -32,7 +32,7 @@ beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), 'mica-sync-srv-'));
   writeFileSync(join(root, 'authorized-accounts'), `${first.accountId}\n${second.accountId}\n`);
   // 把请求体上限压到 1MB：413 这条路径要能用小一点的假数据跑到。
-  ({ server } = createSyncServer({ dataDirectory: root, maxBodyBytes: 1024 * 1024 }));
+  ({ server } = createSyncServer({ legacyV2: true, dataDirectory: root, maxBodyBytes: 1024 * 1024 }));
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const address = server.address();
   if (!address || typeof address === 'string') throw new Error('no port');
@@ -82,7 +82,7 @@ describe('同步服务端', () => {
   it('缺失、空白或部分损坏的授权文件阻止服务启动，已有账号目录也不能代替授权', () => {
     const directory = join(root, 'legacy');
     mkdirSync(join(directory, 'accounts', first.accountId), { recursive: true });
-    const start = () => createSyncServer({ dataDirectory: directory });
+    const start = () => createSyncServer({ legacyV2: true, dataDirectory: directory });
     expect(start).toThrow(/authorized-accounts/);
     for (const content of ['', '  \n', `${first.accountId}\ninvalid\n`]) {
       writeFileSync(join(directory, 'authorized-accounts'), content);
@@ -293,7 +293,7 @@ it('resumes after restart with only the missing binary parts and replays the dur
   expect((await call(first.token, '/v2/status')).body.cursor).toBe(0);
   async function restart() {
     await new Promise<void>((resolve) => server.close(() => resolve()));
-    ({ server } = createSyncServer({ dataDirectory: root }));
+    ({ server } = createSyncServer({ legacyV2: true, dataDirectory: root }));
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     const address = server.address();
     if (!address || typeof address === 'string') throw new Error('no port');

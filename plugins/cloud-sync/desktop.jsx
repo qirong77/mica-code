@@ -10,24 +10,35 @@ function errorText(problem) {
 
 /* ------------------------------------------------------------------ 输入框入口 */
 
-/**
- * 设备弹层。选中的结果目前只打印到控制台：切设备继续留在当前对话里，由「这条对话
- * 在哪台机器上跑」决定，不再整页跳走。真正的远程执行还没接上。
- */
-export function ConnectedDeviceList({ catalog, loading, error, onPick, onAdd }) {
+/** 设备弹层：草稿可以选择执行机和那台机器的项目目录；真实 session 绑定后入口只读。 */
+function workspaceName(cwd) {
+  return String(cwd || '').replace(/[\\/]+$/, '').split(/[\\/]/).filter(Boolean).pop() || cwd;
+}
+
+export function ConnectedDeviceList({ catalog, loading, error, target, onPick, onAdd }) {
   const devices = remoteDeviceRows(catalog).filter((device) => device.online);
   return (
     <>
       {error ? <div className="quick-pick-notice" role="alert">{error}</div> : null}
       <div className="quick-pick-list" aria-busy={loading}>
+        <button type="button" className={`quick-pick-option mica-picker-row ${!target ? 'is-selected' : ''}`}
+          title="在当前电脑上运行" onClick={() => onPick(null)}>
+          <Monitor size={15} /><span className="mica-picker-label">本机</span>
+        </button>
         {!devices.length && !error ? (
           <p className="quick-pick-empty" role="status">{loading ? '正在读取设备…' : '暂无已连接设备'}</p>
         ) : null}
-        {devices.map((device) => (
-          <button key={device.deviceId} type="button" className="quick-pick-option mica-picker-row"
-            title={device.name} onClick={() => onPick(device.deviceId)}>
-            <Monitor size={15} /><span className="mica-picker-label">{device.name}</span>
-          </button>
+        {devices.map((device) => device.workspaces.length ? device.workspaces.map((cwd) => {
+          const selected = target?.deviceId === device.deviceId && target.cwd === cwd;
+          return (
+            <button key={`${device.deviceId}:${cwd}`} type="button"
+              className={`quick-pick-option mica-picker-row ${selected ? 'is-selected' : ''}`}
+              title={`${device.name} · ${cwd}`} onClick={() => onPick(device, cwd)}>
+              <Monitor size={15} /><span className="mica-picker-label">{device.name} · {workspaceName(cwd)}</span>
+            </button>
+          );
+        }) : (
+          <p key={device.deviceId} className="quick-pick-empty">{device.name}：暂无可用项目目录</p>
         ))}
       </div>
       <footer className="quick-pick-foot">
@@ -39,13 +50,15 @@ export function ConnectedDeviceList({ catalog, loading, error, onPick, onAdd }) 
   );
 }
 
-export function Composer({ api, isMobile, onOpenSettings, QuickPickDialog }) {
+export function Composer({ api, isMobile, onOpenSettings, QuickPickDialog, session, onExecutionTargetChange }) {
   const [open, setOpen] = useState(false);
   const [catalog, setCatalog] = useState(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const triggerRef = useRef(null);
   const panelRef = useRef(null);
+  const target = session?.executionTarget || null;
+  const locked = Boolean(session?.sessionId);
 
   useEffect(() => {
     if (!open) return;
@@ -79,11 +92,13 @@ export function Composer({ api, isMobile, onOpenSettings, QuickPickDialog }) {
   return (
     <>
       <button ref={triggerRef} type="button" className="arco-btn chat-context-action cloud-sync-device-trigger"
-        aria-haspopup="dialog" aria-label="设备" aria-expanded={open} title="选择设备"
+        aria-haspopup="dialog" aria-label={`执行设备：${target?.machineName || '本机'}`} aria-expanded={open}
+        title={locked ? '已有会话固定在创建机器，不能切换设备' : `选择执行设备（当前：${target?.machineName || '本机'}）`}
+        disabled={locked}
         onClick={() => { setError(''); setLoading(true); setOpen(!open); }}>
-        <Monitor size={15} />{isMobile ? null : <span>设备</span>}
+        <Monitor size={15} />{isMobile ? null : <span>{target?.machineName || '本机'}</span>}
       </button>
-      {open && (
+      {open && !locked && (
         <QuickPickDialog title="已连接设备" icon={<Monitor size={15} />} anchorRef={triggerRef}
           portal ref={panelRef} tabIndex={-1} onBackdrop={close}
           onKeyDown={(event) => {
@@ -95,10 +110,14 @@ export function Composer({ api, isMobile, onOpenSettings, QuickPickDialog }) {
             event.preventDefault();
             buttons[back && index < 0 ? buttons.length - 1 : (index + (back ? -1 : 1) + buttons.length) % buttons.length]?.focus();
           }}>
-          <ConnectedDeviceList catalog={catalog} loading={loading} error={error}
-            onPick={(deviceId) => {
-              const name = remoteDeviceRows(catalog).find((device) => device.deviceId === deviceId)?.name ?? deviceId;
-              console.log(`[mica-cloud] 选择设备：${name}（${deviceId}）—— 远程执行还没接入，先留在当前对话`);
+          <ConnectedDeviceList catalog={catalog} loading={loading} error={error} target={target}
+            onPick={(device, cwd) => {
+              if (!device) {
+                onExecutionTargetChange?.(null);
+                close();
+                return;
+              }
+              onExecutionTargetChange?.({ deviceId: device.deviceId, machineName: device.name, cwd });
               close();
             }}
             onAdd={() => { close(); onOpenSettings(); }} />

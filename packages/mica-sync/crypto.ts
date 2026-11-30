@@ -4,7 +4,7 @@ import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, 
  * 同步口令 → 密钥。
  *
  * 同一口令和空间名派生相同的账号令牌和工作区加密密钥。
- * 密文库的离线迁移也使用这把密钥。v2 文件请求使用令牌鉴权，由 HTTPS 保护传输。
+ * v3 文件请求使用令牌鉴权，在客户端用这把密钥封装正文。
  */
 const SCRYPT_OPTIONS = { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 } as const;
 const KEY_BYTES = 32;

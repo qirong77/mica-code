@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, test } from 'vitest';
-import { createSyncClient } from './client.js';
+import { createLegacySyncClient as createSyncClient } from './client.js';
 
 const KEY = 'sessions/big.json';
 const BYTES = Buffer.alloc(700 * 1024, 7);

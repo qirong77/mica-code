@@ -65,7 +65,7 @@ UNIT
 sudo systemctl daemon-reload
 ```
 
-文件后端的新装实例可直接启动。使用 Store 的实例先按[使用 Qirong Store](#使用-qirong-store)配置后端。已有实例先完成[停写、备份与配置迁移](#已有实例升级)。确认同一数据目录或 Store 命名空间只有这个单元负责写入后，运行：
+文件后端的新装实例可直接启动；sealed-v3 使用独立的 `accounts-v3/` 前缀，不读取旧 `accounts/`。使用 Store 的实例先按[使用 Qirong Store](#使用-qirong-store)配置后端。已有实例先完成[停写、备份与配置迁移](#已有实例升级)。确认同一数据目录或 Store 命名空间只有这个单元负责写入后，运行：
 
 ```bash
 sudo systemctl enable --now mica-cloud-server.service
@@ -128,9 +128,9 @@ Environment=MICA_SYNC_AUTH_FILE=/var/lib/mica-sync/authorized-accounts
 
 停止旧写入进程后再启动这个单元。运行目录 `uploads-v2/` 保存有时限的上传分片和提交回执。当前文档、墓碑、机器登记、游标与提交恢复状态通过 Store 写入。网关无法访问、令牌错误、命名空间未登记或对象损坏时，相关请求会报错。`/health` 在 Store 模式下通过网关核实命名空间可访问。带身份的 `/v2/status` 可核对账号的文档数、机器数和游标。
 
-### 文件同步 v2 的 Store 布局
+### 文件同步 sealed-v3 的 Store 布局
 
-为新协议注册独立的影子 namespace，例如 `mica-sync-v3`。文件后端使用新的数据目录，采用相同的对象相对路径。以下路径都相对于 `accounts/<accountId>/`。
+为新协议注册独立的影子 namespace，例如 `mica-sync-v3`。文件后端使用新的数据目录，采用 `accounts-v3/<accountId>/`；以下表格中的对象路径都相对于该目录。
 
 | 对象 | 内容 |
 | --- | --- |
@@ -168,8 +168,8 @@ bun run apps/sync/scripts/migrate-plaintext.ts --account "$ACCOUNT_ID" --shadow 
 
 ## 数据与接口
 
-文件同步 v2 使用 `/v2/handshake` 登记机器，`/v2/changes` 读取增量，`/v2/documents` 按 `baseVersion` 写入或删除。单次写入包含元数据和原字节的标准 base64。桌面宿主也可以登记 `desktop/*.json` 形式的托管文档；服务端只把它当作带版本的 JSON 字节保存，不解析其 Projects 语义，合并与本地路径边界由客户端负责。大文件通过 `POST /v2/uploads` 登记，以 `application/octet-stream` 请求体逐片 PUT，提交时核对大小、SHA-256 和基线版本。重复登记返回缺片序号，重复提交返回原回执。下载按字节偏移读取，客户端核对版本、长度和 SHA-256。版本冲突返回 HTTP 409 和当前元数据。
+文件同步 sealed-v3 使用 `/v3/handshake` 登记机器，`/v3/changes` 读取增量，`/v3/documents` 按 `baseVersion` 写入或删除。普通正文先在客户端用 AES-256-GCM 封装；逻辑 hash/size 只作为加密证明的一部分，HTTP 正文、Store `content/` 和分片均为密文。大文档通过 `POST /v3/uploads` 登记，以 `application/octet-stream` 请求体逐片 PUT，提交时服务端只核对密文传输长度、传输 SHA-256 和基线版本，客户端再核对逻辑正文。重复登记返回缺片序号，重复提交返回原回执。下载按密文字节偏移读取，客户端先验传输 hash/size，再验 AES-GCM、逻辑 hash/size。版本冲突返回 HTTP 409 和当前加密元数据。旧 `/v2` 工具保留在隔离的 legacyV2 测试/迁移入口，不由桌面插件调用。
 
-文件传输使用标准 HTTPS，可由部署方的 HTTPS 代理审计。客户端、同步服务和持有相应 Store 读取权限的主体均可读取文件原文。旧 `/v1/` 文件接口对已验证的账号返回 HTTP 426 并提示升级。`GET /health` 和需要令牌的 `GET /v1/status` 继续供已有客户端核实服务模式和账号。
+文件传输使用标准 HTTPS，可由部署方审计密文请求。服务端与 Store 读取权限主体不能从普通文件同步对象读取原文；拥有同步密码的客户端负责解密。`GET /health` 必须声明 `fileSync: sealed-v3`，否则桌面客户端拒绝同步且不请求旧 `/v2` 上传路径。旧明文数据库不自动复制到 sealed-v3 空间；已存在的旧本地检查点也会阻断新客户端，须由管理员停写、离线核对后按独立影子库迁移。工作区的 `/v1/remote/*` 加密帧协议保持不变。
 
 工作区使用 `/v1/remote/devices` 登记、发现和注销设备，使用 `/v1/remote/channels` 投递加密帧、长轮询。中转在内存中维护在线状态、通道和近期帧，重启后客户端重新登记。项目目录、会话列表、Ask 和操作回执经加密通道传送，完整项目和执行会话保留在执行电脑。

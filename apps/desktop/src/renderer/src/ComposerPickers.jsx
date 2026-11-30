@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useRef } from 'react'
 import { IconRobot } from '@tabler/icons-react'
 import { Cascader, Segmented, Select } from '@mica-config-ui/web'
-import { modelSelectionPath, modelTriggerLabel } from './chat-model-identity'
+import { modelMenuRows, modelSelectionPath, modelTriggerLabel } from './chat-model-identity'
 
 const EFFORT_LABELS = {
   none: '不请求推理', minimal: '最少推理', low: '轻量推理', medium: '默认推理',
@@ -42,6 +42,7 @@ export function ComposerModelPicker({ catalog, value, efforts, effortValue, open
   }, [])
   const options = catalog?.options ?? []
   const path = useMemo(() => modelSelectionPath(options, value), [options, value])
+  const menuRows = useMemo(() => modelMenuRows(options), [options])
   const label = modelTriggerLabel(value, effortValue)
   const onNavigate = (event) => {
     if (!open || event.nativeEvent.isComposing || event.keyCode === 229) return
@@ -127,7 +128,9 @@ export function ComposerModelPicker({ catalog, value, efforts, effortValue, open
         // 左缘夹在挂载容器里（`left >= 0`），挂在触发器上时两列菜单（300px 起）只能从触发器
         // 左缘往右长，顶出窗口右边被裁掉。挂到整条输入条上，它才让得开——右缘仍贴触发器右缘。
         getPopupContainer={(node) => node.closest('.chat-composer') ?? node.parentElement}
-        triggerProps={{ ...popupProps, position: 'tr' }}
+        // 两列列表的行数按整份目录固定下来（`--composer-model-rows`）：悬停换服务商时
+        // 面板不再伸缩，指针底下那几行也就不会跳，更不会因为指针被让到面板外面而关掉。
+        triggerProps={{ ...popupProps, position: 'tr', style: { '--composer-model-rows': menuRows } }}
         onChange={(selection) => {
           selecting.current = true
           if (selection?.length === 2) onSelect(selection[1])

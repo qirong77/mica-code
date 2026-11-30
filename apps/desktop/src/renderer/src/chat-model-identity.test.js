@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 import { readFileSync } from 'node:fs'
-import { displayedModelId, modelCascaderOptions, modelProviderGroups, modelSelectionPath, modelTriggerLabel } from './chat-model-identity'
+import { displayedModelId, modelCascaderOptions, modelMenuRows, modelProviderGroups, modelSelectionPath, modelTriggerLabel } from './chat-model-identity'
 
 describe('status line model identity', () => {
   it('shows the provider and model for new and restored sessions', () => {
@@ -82,6 +82,21 @@ describe('model picker rows', () => {
     expect(modelSelectionPath(options, 'local-model')).toEqual([
       'provider:', 'local-model'
     ])
+  })
+
+  it('sizes the popup rows by the longest column of the whole catalog', () => {
+    const options = modelCascaderOptions([
+      { id: 'deepseek/gpt-a' },
+      { id: 'deepseek/gpt-b' },
+      { id: 'krill/gpt-c' }
+    ])
+    // 左列两家、右列最多两家：按最长的一列排两行，悬停换服务商时不再变。
+    expect(modelMenuRows(options)).toBe(2)
+    // 上限 8 行（240px）：服务商的模型再多也是同一个高度，多出来的滚动看。
+    expect(modelMenuRows(modelCascaderOptions(
+      Array.from({ length: 20 }, (_, index) => ({ id: `deepseek/gpt-${index}` }))
+    ))).toBe(8)
+    expect(modelMenuRows([])).toBe(1)
   })
 
 })

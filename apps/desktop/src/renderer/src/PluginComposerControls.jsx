@@ -26,7 +26,7 @@ function ComposerControl({ pluginId, session, ...props }) {
   return View ? (
     <Suspense fallback={null}>
       <div className="flex min-w-0 items-center">
-        <View api={api} QuickPickDialog={QuickPickDialog} {...props} />
+        <View api={api} session={session} QuickPickDialog={QuickPickDialog} {...props} />
       </div>
     </Suspense>
   ) : null

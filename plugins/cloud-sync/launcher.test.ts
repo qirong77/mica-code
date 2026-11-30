@@ -39,7 +39,7 @@ it('syncs and connects the workspace as soon as credentials are saved, and stops
   // A stale connection record from the old shape must not make anything connect on its own.
   data.write({ version: 1, requestId: 'copied', accountId: keys.accountId, serverUrl: base, machineId: 'other-machine' });
   writeFileSync(settings.path!, JSON.stringify({ syncEnabled: 'true' }));
-  const stateFile = join(dataDirectory, 'state.json');
+  const stateFile = join(dataDirectory, 'sealed-v3-state.json');
   writeFileSync(stateFile, JSON.stringify({ ...emptyState({ machineId, serverUrl: base, spaceId: 'default' }), accountId: keys.accountId, cursor: 17 }));
 
   const tasks = new Map<string, PluginBackgroundTask>();
@@ -69,10 +69,10 @@ it('syncs and connects the workspace as soon as credentials are saved, and stops
     const token = new Headers(init.headers).get('x-mica-sync-token');
     if (path === '/health') {
       expect(token).toBeNull();
-      return Response.json({ ok: true, service: mode, auth: 'password' });
+      return Response.json({ ok: true, service: mode, auth: 'password', fileSync: 'sealed-v3' });
     }
     expect(token).toBe(keys.token);
-    if (path === '/v2/changes') {
+    if (path === '/v3/changes') {
       const since = Number(new URL(url).searchParams.get('since'));
       cursors.push(since);
       if (blockChanges) {
@@ -84,7 +84,9 @@ it('syncs and connects the workspace as soon as credentials are saved, and stops
       return Response.json({ entries: [{ cursor, key: 'images/removed.png', kind: 'asset', deleted: true,
         machineId: 'other-machine', version: cursor, hash: '', updatedAt: '2026-06-01T00:00:00Z' }], nextCursor: cursor, hasMore: false });
     }
-    if (path === '/v1/status' || path === '/v2/handshake') return Response.json({ ok: true });
+    if (path === '/v1/status') return Response.json({ ok: true });
+    if (path === '/v3/status') return Response.json({ ok: true, fileSync: 'sealed-v3' });
+    if (path === '/v3/handshake') return Response.json({ ok: true });
     if (path === `/v1/remote/devices/${machineId}` && init.method === 'DELETE') return Response.json({ ok: true });
     if (path === '/v1/remote/devices') {
       if (init.method === 'POST') return Response.json({ device: { deviceId: machineId } });
@@ -121,7 +123,7 @@ it('syncs and connects the workspace as soon as credentials are saved, and stops
     noChanges = true;
     const prior = calls.length;
     await tick('sync');
-    expect(calls.slice(prior)).toEqual(['GET /v2/changes']);
+    expect(calls.slice(prior)).toEqual(['GET /v3/changes']);
     noChanges = false;
 
     // 服务端不是 combined：注册时说清原因，不留下已连接的状态。

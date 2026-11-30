@@ -26,7 +26,7 @@
       "patternMessage": "昵称最多 32 个字符",
       "description": "这台电脑在设备选择框、机器清单和同步提示里显示的名字；留空就用主机名。"
     },
-    { "key": "syncEnabled", "type": "switch", "label": "同步会话与配置", "default": "true", "description": "会话、图片、Projects 分组和配置通过 HTTPS 传输，服务器保存原文。暂停同步时仍可使用工作区。" }
+    { "key": "syncEnabled", "type": "switch", "label": "同步会话与配置", "default": "true", "description": "会话、图片、Projects 分组和配置在本机加密后同步；不支持旧明文服务。暂停同步时仍可使用工作区。" }
   ],
   "status": [
     { "key": "syncState", "label": "文件同步", "live": true },

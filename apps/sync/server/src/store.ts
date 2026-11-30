@@ -13,7 +13,7 @@ export type MachineRecord = {
   lastSeenAt: string;
 };
 
-export type DocumentHeader = Omit<SyncDocumentRecord, 'content'>;
+export type DocumentHeader = Omit<SyncDocumentRecord, 'content'> & { proof?: string };
 export type PutInput = Omit<DocumentHeader, 'version'> & { baseVersion: number; bytes?: Buffer };
 export type PutOutcome =
   | { ok: true; version: number; hash: string }
@@ -64,11 +64,11 @@ export function documentId(key: string): string {
 }
 
 export function makeRecord(input: PutInput, version: number): DocumentHeader {
-  const { key, kind, hash, size, updatedAt, machineId } = input;
-  return { key, kind, hash, size, updatedAt, version, machineId, ...(input.deleted ? { deleted: true } : {}) };
+  const { key, kind, hash, size, updatedAt, machineId, proof } = input;
+  return { key, kind, hash, size, updatedAt, version, machineId, ...(input.deleted ? { deleted: true } : {}), ...(proof ? { proof } : {}) };
 }
 
 export function makeChange(cursor: number, record: DocumentHeader): SyncChange {
   const { key, kind, hash, version, updatedAt, machineId } = record;
-  return { cursor, key, kind, hash, version, updatedAt, machineId, deleted: record.deleted === true };
+  return { cursor, key, kind, hash, version, updatedAt, machineId, deleted: record.deleted === true, ...(record.proof ? { proof: record.proof } : {}) };
 }

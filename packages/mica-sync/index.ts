@@ -1,5 +1,5 @@
 export { deriveSpaceKeys, sha256Hex } from './crypto.js';
-// Workspace frames and offline migration of v1 documents use the sealed envelope.
+// Workspace frames and ordinary documents both use the authenticated envelope.
 export { openDocument, sealDocument } from './crypto.js';
 export type { SealedDocument, SyncSpaceKeys } from './crypto.js';
 export {
@@ -17,6 +17,7 @@ export {
 } from './documents.js';
 export type { DocumentCache, LocalDocument, SkippedDocument } from './documents.js';
 export { createSyncClient, normalizeSyncServerUrl, SyncHttpError } from './client.js';
+export { createSealedSyncClient } from './sealed-client.js';
 export type { PushDocumentBody, PushResult, SyncClient, SyncClientOptions } from './client.js';
 export {
   createRemoteClient,

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Monitor, Send } from 'lucide-react'
 import { remoteRows, remoteSendBlock } from './remote-transcript.js'
+import { canChangeExecutionTarget, normalizeExecutionTarget } from './execution-target.js'
 
 /**
  * 别的电脑上的会话：右侧换成这一层。
@@ -13,16 +14,19 @@ import { remoteRows, remoteSendBlock } from './remote-transcript.js'
  * 全程经中转的加密帧：`pluginHost.launcherRequest` → 插件的工作区服务 → 中继长轮询。
  * 本机不直连对方，也不搬运任何文件。
  */
-export function RemoteSessionPane({ node, machineName }) {
-  const deviceId = node?.remoteSource?.machineId ?? ''
-  const cwd = node?.cwd ?? ''
-  const sessionId = node?.sessionId ?? node?.id ?? ''
+export function RemoteSessionPane({ node, machineName, target: draftTarget = null, onChangeTarget, onTargetUpdate, onSessionBound }) {
+  const target = normalizeExecutionTarget(draftTarget)
+  const deviceId = target?.deviceId || node?.remoteSource?.machineId || ''
+  const cwd = target?.cwd || node?.cwd || ''
+  const sessionId = node?.sessionId ?? ''
   const [conversationId, setConversationId] = useState('')
   const [status, setStatus] = useState(null)
   const [error, setError] = useState('')
   const [text, setText] = useState('')
   const [sending, setSending] = useState(false)
+  const [locked, setLocked] = useState(Boolean(node?.sessionId))
   const alive = useRef(0)
+  const conversationIdRef = useRef(target?.conversationId || '')
   const scroller = useRef(null)
 
   const call = useCallback(
@@ -32,7 +36,7 @@ export function RemoteSessionPane({ node, machineName }) {
 
   // 打开（或接回）会话：resumeSessionId 让执行端续跑原会话，不新建。
   useEffect(() => {
-    if (!deviceId || !cwd || !sessionId) {
+    if (!deviceId || !cwd || (!sessionId && !target)) {
       setError('这条会话缺少执行机器或目录，没法远程打开')
       return
     }
@@ -40,9 +44,19 @@ export function RemoteSessionPane({ node, machineName }) {
     let cancelled = false
     ;(async () => {
       try {
-        const opened = await call('remoteOpen', { deviceId, cwd, resumeSessionId: sessionId })
+        const opened = await call('remoteOpen', {
+          deviceId,
+          cwd,
+          ...(conversationIdRef.current ? { conversationId: conversationIdRef.current } : {}),
+          ...(sessionId ? { resumeSessionId: sessionId } : {})
+        })
         if (cancelled || generation !== alive.current) return
-        setConversationId(opened?.conversationId ?? '')
+        const nextConversationId = opened?.conversationId ?? conversationIdRef.current
+        conversationIdRef.current = nextConversationId
+        setConversationId(nextConversationId)
+        if (nextConversationId && nextConversationId !== target?.conversationId)
+          onTargetUpdate?.({ ...target, conversationId: nextConversationId })
+        setStatus(opened ?? null)
         setError(opened?.error ? String(opened.error) : '')
       } catch (problem) {
         if (!cancelled) setError(String(problem?.message ?? problem))
@@ -52,7 +66,7 @@ export function RemoteSessionPane({ node, machineName }) {
       cancelled = true
       alive.current++
     }
-  }, [call, cwd, deviceId, sessionId])
+  }, [call, cwd, deviceId, sessionId, target?.deviceId, target?.cwd])
 
   // 长轮询：服务端压着连接等新帧（25 秒），来帧立刻返回，渲染延迟和 WebSocket 同级。
   useEffect(() => {
@@ -80,6 +94,14 @@ export function RemoteSessionPane({ node, machineName }) {
     }
   }, [call, conversationId, cwd, deviceId, sessionId])
 
+  useEffect(() => {
+    const bound = status?.sessionId
+    if (bound && bound !== node?.sessionId) {
+      setLocked(true)
+      onSessionBound?.(node?.id, bound)
+    }
+  }, [node?.id, node?.sessionId, onSessionBound, status?.sessionId])
+
   const rows = useMemo(() => remoteRows(status?.events), [status])
   const blocked = !conversationId ? '正在连上那台电脑…' : remoteSendBlock(status)
 
@@ -92,6 +114,7 @@ export function RemoteSessionPane({ node, machineName }) {
     const message = text.trim()
     if (!message || blocked || sending) return
     setSending(true)
+    setLocked(true)
     setText('')
     try {
       const next = await call('remoteSend', {
@@ -114,9 +137,15 @@ export function RemoteSessionPane({ node, machineName }) {
     <div className="relative flex h-full min-h-0 flex-col">
       <header className="flex items-center gap-2 border-b border-border px-4 py-2 text-[12px] text-fg-muted">
         <Monitor size={14} />
-        <span className="font-medium text-fg">{machineName || deviceId.slice(0, 8)}</span>
+        <span className="font-medium text-fg">{machineName || target?.machineName || deviceId.slice(0, 8)}</span>
         <span className="truncate" title={cwd}>{cwd}</span>
         <span className="ml-auto shrink-0">{status?.peerOnline === false ? '不在线' : '远程执行'}</span>
+        {canChangeExecutionTarget({ sessionId, locked }) && onChangeTarget ? (
+          <button type="button" className="ml-2 shrink-0 text-fg-muted hover:text-fg"
+            onClick={() => onChangeTarget?.(text)} title="更换执行设备">
+            更换设备
+          </button>
+        ) : null}
       </header>
 
       <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto px-4 py-3">

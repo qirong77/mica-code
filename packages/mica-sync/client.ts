@@ -48,7 +48,7 @@ export type PushResult =
   | { ok: true; version: number; hash: string }
   | { ok: false; conflict: true; current: Omit<SyncDocumentRecord, 'content'> | null };
 
-export type SyncClient = ReturnType<typeof createSyncClient>;
+export type SyncClient = ReturnType<typeof import('./sealed-client.js').createSealedSyncClient>;
 
 /** 给人看的等待预算：`30 秒` / `800 毫秒`。 */
 export function budgetLabel(ms: number): string {
@@ -81,7 +81,18 @@ export class SyncTimeoutError extends SyncHttpError {
   }
 }
 
+/** Only the credential probe is exposed to the workspace launcher. */
 export function createSyncClient(options: SyncClientOptions) {
+  return { verifyPassword: createFileTransport(options, 'v3').verifyPassword };
+}
+
+/** Explicit migration/compatibility client. The desktop plugin does not import this symbol. */
+export function createLegacySyncClient(options: SyncClientOptions) {
+  return createFileTransport(options, 'v2');
+}
+
+/** Internal byte transport. Application callers use the sealed document facade. */
+export function createFileTransport(options: SyncClientOptions, protocol: 'v2' | 'v3') {
   const base = normalizeSyncServerUrl(options.serverUrl);
   const doFetch = options.fetchImpl ?? fetch;
   const timeoutMs = options.timeoutMs ?? 30_000;
@@ -152,7 +163,7 @@ export function createSyncClient(options: SyncClientOptions) {
       const query = new URLSearchParams({ key, offset: String(offset), length: String(DEFAULT_PART_BYTES) });
       let chunk: ChunkPayload;
       try {
-        chunk = await retryTransfer(() => call<ChunkPayload>(`/v2/documents/chunk?${query}`), true);
+        chunk = await retryTransfer(() => call<ChunkPayload>(`/${protocol}/documents/chunk?${query}`), true);
       } catch (error) {
         if (
           !offset &&
@@ -191,8 +202,8 @@ export function createSyncClient(options: SyncClientOptions) {
   }
 
   return {
-    async verifyPassword(service?: 'sync' | 'workspace' | 'combined'): Promise<void> {
-      const health = await call<{ ok?: boolean; auth?: string; service?: string }>('/health');
+    async verifyPassword(service?: 'sync' | 'workspace' | 'combined', requireSealed = false): Promise<void> {
+      const health = await call<{ ok?: boolean; auth?: string; service?: string; fileSync?: string }>('/health');
       if (health.ok !== true || health.auth !== 'password') {
         throw new Error('服务端尚未启用密码验证，请按插件配置文档更新服务');
       }
@@ -200,14 +211,17 @@ export function createSyncClient(options: SyncClientOptions) {
         if (service === 'combined') throw new Error('请填写同时提供同步和工作区的服务器地址（combined）');
         throw new Error(`请填写${service === 'sync' ? '云同步' : '电脑工作区'}服务的地址`);
       }
+      if (requireSealed && health.fileSync !== 'sealed-v3')
+        throw new Error('服务器不支持 sealed-v3 加密文档同步，不会回退明文协议');
       try {
-        const status = await call<{ ok?: boolean }>('/v1/status');
+        const status = await call<{ ok?: boolean; fileSync?: string }>(requireSealed ? '/v3/status' : '/v1/status');
+        if (requireSealed && status.fileSync !== 'sealed-v3') throw new Error('服务端未确认加密文档库');
         if (status.ok !== true) throw new Error('服务器未确认连接');
       } catch (error) {
         // `/health` 已经证明服务在线、密码也是这一套；`/v1/status` 要读存储，
         // 存储慢的时候不该把整台机器判成「连不上」（设备列表、切换设备都靠这一步）。
         // 密码真错了会在后面的业务请求上 401，不会漏过去。
-        if (!(error instanceof SyncTimeoutError)) throw error;
+        if (requireSealed || !(error instanceof SyncTimeoutError)) throw error;
       }
     },
     async handshake(machine: {
@@ -217,22 +231,22 @@ export function createSyncClient(options: SyncClientOptions) {
       /** 这台电脑用过的旧身份：服务端据此把它们并进同一条机器记录。 */
       previousIds?: string[];
     }): Promise<void> {
-      await call('/v2/handshake', { method: 'POST', body: JSON.stringify(machine) });
+      await call(`/${protocol}/handshake`, { method: 'POST', body: JSON.stringify(machine) });
     },
-    async status(): Promise<{ ok: boolean; documents: number; machines: number; cursor: number }> {
-      return call('/v2/status');
+    async status(): Promise<{ ok: boolean; documents: number; machines: number; cursor: number; fileSync?: string }> {
+      return call(`/${protocol}/status`);
     },
     async listChanges(
       since: number,
       limit = 200,
     ): Promise<{ entries: SyncChange[]; nextCursor: number; hasMore: boolean }> {
-      return call(`/v2/changes?since=${since}&limit=${limit}`);
+      return call(`/${protocol}/changes?since=${since}&limit=${limit}`);
     },
     getDocument: readChunked,
-    async pushDocument(body: PushDocumentBody): Promise<PushResult> {
+    async pushDocument(body: PushDocumentBody & { proof?: string }): Promise<PushResult> {
       if (body.deleted) return this.deleteDocument(body);
       if (body.size > DEFAULT_PART_BYTES) return this.pushDocumentChunked(body);
-      return retryTransfer(() => pushOrConflict('/v2/documents', { method: 'PUT', body: JSON.stringify(body) }));
+      return retryTransfer(() => pushOrConflict(`/${protocol}/documents`, { method: 'PUT', body: JSON.stringify(body) }));
     },
     async pushDocumentChunked(body: PushDocumentBody, partBytes = DEFAULT_PART_BYTES): Promise<PushResult> {
       if (body.deleted) return this.deleteDocument(body);
@@ -244,7 +258,7 @@ export function createSyncClient(options: SyncClientOptions) {
         throw new Error('文档长度不符');
       const parts = Math.max(1, Math.ceil(meta.size / partBytes));
       const started = await retryTransfer(() =>
-        call<{ uploadId: string; parts: number; missing: number[] }>('/v2/uploads', {
+        call<{ uploadId: string; parts: number; missing: number[] }>(`/${protocol}/uploads`, {
           method: 'POST',
           body: JSON.stringify({ ...meta, parts, partBytes }),
         }),
@@ -266,7 +280,7 @@ export function createSyncClient(options: SyncClientOptions) {
         if (chunk.length !== end - start || decoded.toString('base64') !== encoded) throw new Error('文档分片编码有误');
         await retryTransfer(async () => {
           const ack = await call<{ ok: boolean; received: number }>(
-            `/v2/uploads/${started.uploadId}/parts?index=${index}`,
+            `/${protocol}/uploads/${started.uploadId}/parts?index=${index}`,
             {
               method: 'PUT',
               headers: { 'content-type': 'application/octet-stream' },
@@ -278,14 +292,14 @@ export function createSyncClient(options: SyncClientOptions) {
       }
       return retryTransfer(() =>
         pushOrConflict(
-          `/v2/uploads/${started.uploadId}/commit`,
+          `/${protocol}/uploads/${started.uploadId}/commit`,
           { method: 'POST' },
           options.timeoutMs ?? DEFAULT_COMMIT_TIMEOUT_MS,
         ),
       );
     },
     async deleteDocument(body: PushDocumentBody): Promise<PushResult> {
-      return retryTransfer(() => pushOrConflict('/v2/documents', { method: 'DELETE', body: JSON.stringify(body) }));
+      return retryTransfer(() => pushOrConflict(`/${protocol}/documents`, { method: 'DELETE', body: JSON.stringify(body) }));
     },
   };
 

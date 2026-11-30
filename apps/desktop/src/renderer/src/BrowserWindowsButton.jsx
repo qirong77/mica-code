@@ -16,7 +16,7 @@ import { browserButtonTitle, browserCountBadge, browserMenuRows } from './browse
  *
  * 窗口的开关仍然走 `browser-control` 的同一套接口；这里只决定「点的是哪一扇」。
  */
-export function BrowserWindowsButton({ browsers = [], flashes = {}, onToggle, onClose, onCreate }) {
+export function BrowserWindowsButton({ browsers = [], flashes = {}, onToggle, onClose, onCreate, disabled = false }) {
   const [open, setOpen] = useState(false)
   const rows = browserMenuRows(browsers)
   const badge = browserCountBadge(browsers)
@@ -37,6 +37,7 @@ export function BrowserWindowsButton({ browsers = [], flashes = {}, onToggle, on
       aria-pressed={visible}
       aria-expanded={open}
       aria-haspopup="menu"
+      disabled={disabled}
       className="relative grid size-6 shrink-0 place-items-center transition-colors"
     >
       <IconWorld

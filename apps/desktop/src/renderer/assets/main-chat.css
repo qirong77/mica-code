@@ -786,13 +786,23 @@ html .main-chat .chat-selection-bar {
   background: var(--color-panel);
   box-shadow: 0 10px 28px rgb(0 0 0 / 25%);
 }
-/* 面板跟着内容长：固定 260px 时只有三项服务商也会撑成一大块空白。
-   滚动只发生在两列的列表里，底部的 effort 栏必须始终露出来。 */
+/* 面板高度由下面那条「最长的一列」规则给出，不写死 260px；滚动只发生在两列的列表里，
+   底部的 effort 栏必须始终露出来，所以挂载层保持 auto。 */
 .composer-model-menu .arco-cascader-popup-inner { height: auto; }
-.composer-model-menu .arco-cascader-list { max-height: min(240px, 36dvh); }
+/* 两列一律按整份目录里最长的一列排行数（`--composer-model-rows` 由组件按目录算好，
+   行高 30px，最多 8 行 = 240px）：悬停换服务商时面板不再伸缩。面板贴着输入条向上长，
+   高度一变，指针底下那几行就跟着上下跳；跳完指针落到面板外面，面板自己就关了。 */
+.composer-model-menu { --composer-model-row-height: 30px; }
+.composer-model-menu .arco-cascader-list-wrapper {
+  height: min(calc(var(--composer-model-rows, 8) * var(--composer-model-row-height) + 8px), 248px, calc(36dvh + 8px));
+}
 .composer-model-menu .arco-cascader-list-column { min-width: 150px; }
 .composer-model-menu .arco-cascader-list-item,
-.composer-role-menu .arco-select-option { height: 30px; line-height: 30px; font-size: 12px; }
+.composer-role-menu .arco-select-option {
+  height: var(--composer-model-row-height, 30px);
+  line-height: var(--composer-model-row-height, 30px);
+  font-size: 12px;
+}
 .composer-model-menu .arco-cascader-list-item-label,
 .composer-role-menu .arco-select-option { padding-inline: 10px 28px; }
 .composer-model-menu .arco-cascader-list-item-active,

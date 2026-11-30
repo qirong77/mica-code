@@ -1,7 +1,7 @@
 /**
  * 多机同步的线格式与本地状态。
  *
- * 文件同步 v2 使用 HTTPS 传送原字节。
+ * 普通同步以 sealed-v3 传送密文；客户端转换为引擎的逻辑文档。
  */
 
 /**
@@ -37,15 +37,17 @@ export type SyncDocumentMeta = {
   updatedAt: string;
 };
 
-/** 文件同步 v2 的服务端文档。content 是原始文件字节的 base64，墓碑无正文。 */
+/** 协议层 content 是密文的 base64；引擎接收校验后的逻辑内容。墓碑无正文。 */
 export type SyncDocumentRecord = SyncDocumentMeta & {
   version: number;
   machineId: string;
   deleted?: boolean;
   content?: string;
+  /** v3 sealed transport proof; only the v3 client interprets it. */
+  proof?: string;
 };
 
-/** `GET /v2/changes` 的一行。不含正文，客户端按需再取。 */
+/** `GET /v3/changes` 的一行。不含正文，客户端按需再取。 */
 export type SyncChange = {
   cursor: number;
   key: string;
@@ -55,12 +57,13 @@ export type SyncChange = {
   updatedAt: string;
   machineId: string;
   deleted: boolean;
+  proof?: string;
 };
 
 /**
  * 本机的同步游标与已应用版本。
  *
- * 存在 `$MICA_HOME/plugin-data/cloud-sync/state.json`，属于插件私有数据、**不参与
+ * 存在 `$MICA_HOME/plugin-data/cloud-sync/sealed-v3-state.json`，属于插件私有数据、**不参与
  * 同步**：它记录的是「这台机器已经看到哪一步」，本身就是一台机器一份。
  */
 export type SyncState = {
@@ -77,7 +80,7 @@ export type SyncState = {
   /**
    * 显式恢复意图：云端文档已经是墓碑，但本机要把这一份放回来。
    *
-   * 只由人写（把备份复制回 `sessions/` 之后在 `state.json` 里记一条），同步引擎
+   * 只由人写（把备份复制回 `sessions/` 之后在 `sealed-v3-state.json` 里记一条），同步引擎
    * 读到它就以墓碑的版本为基础重新上传；上传成功后清掉。它挡住的是「自动复活」，
    * 不是「有意恢复」。
    */

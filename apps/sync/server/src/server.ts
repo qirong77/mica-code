@@ -12,6 +12,8 @@ import type { SyncDocumentKind } from '@packages/mica-sync/types.js';
 export type SyncServerOptions = {
   dataDirectory: string;
   service?: SyncService;
+  /** Offline legacy fixtures/tools only; the service entrypoint always serves sealed-v3. */
+  legacyV2?: boolean;
   storeConfig?: StoreConfig;
   authFile?: string;
   maxBodyBytes?: number;
@@ -42,12 +44,14 @@ export function createSyncServer(options: SyncServerOptions) {
   const authorizedAccounts = new Set(accountIds);
   const objects = options.storeConfig && createStoreClient(options.storeConfig);
   const maxDocumentBytes = options.maxDocumentBytes ?? DEFAULT_MAX_DOCUMENT_BYTES;
-  const store = createObjectSyncStore(objects ?? createFileObjects(options.dataDirectory), maxDocumentBytes);
+  const sealed = !options.legacyV2;
+  const prefix = sealed ? '/v3' : '/v2';
+  const store = createObjectSyncStore(objects ?? createFileObjects(options.dataDirectory), maxDocumentBytes, sealed ? 4 : 3);
   const uploadScope = options.storeConfig
     ? documentId(`${new URL(options.storeConfig.url).origin}/${options.storeConfig.namespace}`)
     : 'file';
   const uploads = createUploadManager({
-    directory: join(options.dataDirectory, 'uploads-v2', uploadScope),
+    directory: join(options.dataDirectory, sealed ? 'uploads-v3' : 'uploads-v2', uploadScope),
     ...(options.uploadTtlMs ? { ttlMs: options.uploadTtlMs } : {}),
   });
   const remote = createRemoteRelay();
@@ -98,7 +102,7 @@ export function createSyncServer(options: SyncServerOptions) {
     const url = new URL(request.url ?? '/', 'http://localhost');
     if (url.pathname === '/health' && request.method === 'GET') {
       if (objects) await objects.checkNamespace();
-      sendJson(response, 200, { ok: true, auth: 'password', service });
+      sendJson(response, 200, { ok: true, auth: 'password', service, ...(sealed && service !== 'workspace' ? { fileSync: 'sealed-v3' } : {}) });
       return;
     }
     const remoteRoute = url.pathname.startsWith('/v1/remote/');
@@ -118,12 +122,13 @@ export function createSyncServer(options: SyncServerOptions) {
       return;
     }
 
-    if (url.pathname.startsWith('/v1/') && !remoteRoute && !statusProbe) {
-      sendJson(response, 426, { error: '文件同步已升级到 v2，请更新客户端' });
+    if ((url.pathname.startsWith('/v1/') && !remoteRoute && !statusProbe) ||
+        (sealed && url.pathname.startsWith('/v2/'))) {
+      sendJson(response, 426, { error: '文件同步需要匹配服务端的加密协议，请更新客户端' });
       return;
     }
 
-    if (url.pathname === '/v2/handshake' && request.method === 'POST') {
+    if (url.pathname === `${prefix}/handshake` && request.method === 'POST') {
       const body = await readJson(request, maxBody);
       const machine = parseMachine(body);
       if (!machine) {
@@ -135,20 +140,20 @@ export function createSyncServer(options: SyncServerOptions) {
       return;
     }
 
-    if (statusProbe || (url.pathname === '/v2/status' && request.method === 'GET')) {
-      const status = service === 'workspace' ? {} : await serialize(accountId, () => store.status(accountId));
-      sendJson(response, 200, { ok: true, ...status });
+    if (statusProbe || (url.pathname === `${prefix}/status` && request.method === 'GET')) {
+      const status = service === 'workspace' || (statusProbe && sealed) ? {} : await serialize(accountId, () => store.status(accountId));
+      sendJson(response, 200, { ok: true, ...status, ...(sealed && !statusProbe ? { fileSync: 'sealed-v3' } : {}) });
       return;
     }
 
-    if (url.pathname === '/v2/changes' && request.method === 'GET') {
+    if (url.pathname === `${prefix}/changes` && request.method === 'GET') {
       const since = Math.max(0, Number(url.searchParams.get('since') ?? 0) || 0);
       const limit = Math.min(500, Math.max(1, Math.floor(Number(url.searchParams.get('limit') ?? 200)) || 200));
       sendJson(response, 200, await serialize(accountId, () => store.listChanges(accountId, since, limit)));
       return;
     }
 
-    if (url.pathname === '/v2/documents') {
+    if (url.pathname === `${prefix}/documents`) {
       const key = url.searchParams.get('key') ?? '';
       if (request.method === 'GET') {
         if (!key) {
@@ -165,7 +170,7 @@ export function createSyncServer(options: SyncServerOptions) {
         return;
       }
       if (request.method === 'PUT' || request.method === 'DELETE') {
-        const input = parsePut(await readJson(request, maxBody), request.method === 'DELETE');
+        const input = parsePut(await readJson(request, maxBody), request.method === 'DELETE', sealed);
         if (!input) {
           sendJson(response, 400, { error: 'invalid document' });
           return;
@@ -176,7 +181,7 @@ export function createSyncServer(options: SyncServerOptions) {
       }
     }
 
-    if (url.pathname === '/v2/documents/chunk' && request.method === 'GET') {
+    if (url.pathname === `${prefix}/documents/chunk` && request.method === 'GET') {
       const key = url.searchParams.get('key') ?? '';
       if (!key) {
         sendJson(response, 400, { error: 'missing key' });
@@ -206,18 +211,20 @@ export function createSyncServer(options: SyncServerOptions) {
      * 它存在的唯一理由是隧道——一次传 10MB 会断，256KB 一片则稳定。语义上它和
      * `PUT /v2/documents` 完全等价：提交时才真正入库，中途放弃不会留下半份文档。
      */
-    const uploadMatch = /^\/v2\/uploads(?:\/([0-9a-f]{32})(\/parts|\/commit)?)?$/.exec(url.pathname);
+    const uploadMatch = url.pathname.startsWith(`${prefix}/`) && /^\/uploads(?:\/([0-9a-f]{32})(\/parts|\/commit)?)?$/.exec(url.pathname.slice(prefix.length));
     if (uploadMatch) {
       const uploadId = uploadMatch[1];
       const action = uploadMatch[2];
       if (!uploadId && request.method === 'POST') {
         const body = (await readJson(request, maxBody)) as Record<string, unknown>;
-        const meta = parseBegin(body);
+        const meta = parseBegin(body, sealed);
         if (!meta) {
           sendJson(response, 400, { error: 'invalid upload' });
           return;
         }
         if (meta.size > maxDocumentBytes) throw Object.assign(new Error('文档超过服务端上限'), { status: 413 });
+        // Do not even stage a new upload against a legacy account manifest.
+        if (sealed) await serialize(accountId, () => store.status(accountId));
         sendJson(response, 200, uploads.begin(accountId, meta));
         return;
       }
@@ -474,7 +481,7 @@ function parseMachine(value: unknown): { id: string; name: string; platform: str
   };
 }
 
-function parseHeader(value: unknown, deleted: boolean): PutInput | null {
+function parseHeader(value: unknown, deleted: boolean, sealed: boolean): PutInput | null {
   if (!value || typeof value !== 'object') return null;
   const raw = value as Record<string, unknown>;
   if (typeof raw.key !== 'string' || !raw.key.trim()) return null;
@@ -484,6 +491,11 @@ function parseHeader(value: unknown, deleted: boolean): PutInput | null {
   if (typeof raw.updatedAt !== 'string' || Number.isNaN(Date.parse(raw.updatedAt))) return null;
   if (typeof raw.machineId !== 'string' || !/^[0-9a-f-]{36}$/i.test(raw.machineId)) return null;
   if (
+    (sealed
+      ? deleted
+        ? 'proof' in raw
+        : typeof raw.proof !== 'string' || raw.proof.length !== 80 || !/^[A-Za-z0-9+/]+$/.test(raw.proof)
+      : 'proof' in raw) ||
     'force' in raw ||
     'sealed' in raw ||
     'algorithm' in raw ||
@@ -501,9 +513,11 @@ function parseHeader(value: unknown, deleted: boolean): PutInput | null {
     raw.baseVersion < 0
   )
     return null;
+  if (sealed && !deleted && raw.size < 28) return null;
   if (typeof raw.hash !== 'string' || (deleted ? raw.hash !== '' || raw.size !== 0 : !/^[a-f0-9]{64}$/.test(raw.hash)))
     return null;
   return {
+    ...(sealed && !deleted ? { proof: raw.proof as string } : {}),
     key: raw.key,
     kind: raw.kind as SyncDocumentKind,
     hash: raw.hash,
@@ -515,8 +529,8 @@ function parseHeader(value: unknown, deleted: boolean): PutInput | null {
   };
 }
 
-function parsePut(value: unknown, deleted: boolean): PutInput | null {
-  const header = parseHeader(value, deleted);
+function parsePut(value: unknown, deleted: boolean, sealed: boolean): PutInput | null {
+  const header = parseHeader(value, deleted, sealed);
   if (!header) return null;
   const { content } = value as Record<string, unknown>;
   if (deleted) return content === undefined ? header : null;
@@ -526,8 +540,8 @@ function parsePut(value: unknown, deleted: boolean): PutInput | null {
   return { ...header, bytes };
 }
 
-function parseBegin(value: unknown): BeginUploadInput | null {
-  const header = parseHeader(value, false);
+function parseBegin(value: unknown, sealed: boolean): BeginUploadInput | null {
+  const header = parseHeader(value, false, sealed);
   if (!header) return null;
   const { parts, partBytes, content } = value as Record<string, unknown>;
   if (

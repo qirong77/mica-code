@@ -36,6 +36,14 @@ export function modelSelectionPath(options, modelId) {
   return provider ? [provider.value, modelId] : []
 }
 
+// 级联弹层里两列一律按「目录里最长的一列」排行数（左列服务商、右列该服务商的模型）。
+// 按当前悬停的那一家排行数的话，高度会在 30px 与上限之间伸缩：弹层贴着输入条向上长，
+// 指针底下那几行就跟着上下跳，指针被让到面板外面还会触发 leave，面板自己关掉。
+export function modelMenuRows(options, limit = 8) {
+  const longest = (options || []).reduce((max, item) => Math.max(max, item.children?.length ?? 0), 0)
+  return Math.min(Math.max((options || []).length, longest, 1), limit)
+}
+
 /**
  * 「服务商 / 模型 + 推理强度」同一个入口上的文案：完整模型 id + 这一轮真正会发出去的档位。
  *

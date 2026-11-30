@@ -17,7 +17,7 @@ import { createSyncServer } from '../../apps/sync/server/src/server.js';
 import { createSessionProjectsStore } from '../../apps/desktop/src/host/session-projects-store.js';
 import { createGroup, deleteGroup, renameGroup, setAssignment } from '../../apps/desktop/src/host/session-projects.js';
 import { PROJECTS_SYNC_KEY } from '../../apps/desktop/src/host/session-projects-sync.js';
-import { createSyncClient } from './client.js';
+import { createSealedSyncClient as createSyncClient } from './sealed-client.js';
 import { deriveSpaceKeys, sha256Hex } from './crypto.js';
 import { createDocumentTracker } from './documents.js';
 import * as documents from './documents.js';
@@ -77,7 +77,7 @@ function read(home: string, key: string): string {
 
 function makeRunner(home: string, machineId: string, passphrase = PASSPHRASE) {
   const keys = deriveSpaceKeys(passphrase, 'default');
-  const client = createSyncClient({ serverUrl, token: keys.token });
+  const client = createSyncClient({ serverUrl, token: keys.token, encryptionKey: keys.encryptionKey });
   let state: SyncState = emptyState({ machineId, serverUrl, spaceId: 'default' });
   return {
     client,
@@ -265,21 +265,21 @@ describe('两台机器之间的同步', () => {
     expect(() => read(b, 'plugin-settings/cloud-sync.json')).toThrow();
   });
 
-  it('服务端保存可直接读取的原文和元数据', async () => {
+  it('服务端只保存加密正文和同步元数据', async () => {
     const a = makeHome('a2');
     put(a, 'config.json', JSON.stringify({ apiKey: 'sk-plaintext-canary' }));
     put(a, 'sessions/secret.json', JSON.stringify({ id: 'secret', title: '绝密会话标题' }));
     await makeRunner(a, MACHINE_A).sync();
 
     const spills = findFiles(serverRoot).map((file) => readFileSync(file, 'utf8'));
-    expect(spills).toContain(read(a, 'config.json'));
-    expect(spills).toContain(read(a, 'sessions/secret.json'));
+    expect(spills.join('')).not.toContain('sk-plaintext-canary');
+    expect(spills.join('')).not.toContain('绝密会话标题');
     expect(spills.some((text) => text.includes('config.json'))).toBe(true);
   });
 
   it('会话和 gzip 附件保留各自的原始字节', async () => {
     const keys = deriveSpaceKeys(PASSPHRASE, 'default');
-    const client = createSyncClient({ serverUrl, token: keys.token });
+    const client = createSyncClient({ serverUrl, token: keys.token, encryptionKey: keys.encryptionKey });
     const content = Buffer.from('{"title":"保留现有会话"}');
     const packed = gzipSync(content);
     const home = makeHome('compressed');
@@ -549,7 +549,7 @@ describe('两台机器之间的同步', () => {
     const a = makeHome('a9');
     put(a, 'sessions/offline.json', '{"id":"offline"}');
     const runner = makeRunner(a, MACHINE_A);
-    const report = await runner.sync({ client: createSyncClient({ serverUrl: 'http://127.0.0.1:1', token: 'x' }) });
+    const report = await runner.sync({ client: createSyncClient({ serverUrl: 'http://127.0.0.1:1', token: 'x', encryptionKey: deriveSpaceKeys(PASSPHRASE, 'default').encryptionKey }) });
     expect(report.outcome).toBe('offline');
     // 本地文件不动，游标也不前进。
     expect(read(a, 'sessions/offline.json')).toContain('offline');
@@ -569,7 +569,7 @@ describe('两台机器之间的同步', () => {
     expect(denied.outcome).toBe('error');
     expect(denied.uploaded).toBe(0);
     expect(otherRunner.state.cursor).toBe(0);
-    expect(readdirSync(join(serverRoot, 'accounts'))).toEqual([deriveSpaceKeys(PASSPHRASE, 'default').accountId]);
+    expect(readdirSync(join(serverRoot, 'accounts-v3'))).toEqual([deriveSpaceKeys(PASSPHRASE, 'default').accountId]);
     expect(() => read(other, 'sessions/nope.json')).toThrow();
   });
 

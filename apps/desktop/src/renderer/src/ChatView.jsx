@@ -3889,7 +3889,9 @@ export function ChatView({
   onOpenPluginSettings,
   onSessionRenamed,
   onShareSession,
-  remoteChat = null
+  remoteChat = null,
+  executionTarget = null,
+  onExecutionTargetChange
 }) {
   // 远程会话把同一组方法包在 `remoteChat` 里；本机会话走宿主。
   const chat = remoteChat || window.mica.chat
@@ -7852,11 +7854,17 @@ export function ChatView({
           <div className="chat-workspace-toolbar" role="group" aria-label="对话上下文与快捷操作">
             {/* 插件入口排在最前：切设备是「这条对话在哪台电脑上跑」的入口，比项目、分支更靠前。 */}
             <PluginComposerControls
-              session={{ id: nodeId, sessionId: node?.sessionId || null, cwd }}
+              session={{
+                id: nodeId,
+                sessionId: node?.sessionId || null,
+                cwd,
+                executionTarget
+              }}
               visible={pageVisible}
               isMobile={isMobile}
               appendText={appendComposerText}
               onOpenPluginSettings={onOpenPluginSettings}
+              onExecutionTargetChange={(target) => onExecutionTargetChange?.(nodeId, target)}
             />
             {(workspaceActions || showEmpty) && <>
               {workspaceActions}

@@ -57,4 +57,10 @@ describe('model picker', () => {
     expect(render({ catalog: { options: [], loading: false, error: '加载失败' } })).toContain('arco-cascader')
     expect(source).toContain("catalog?.error || (catalog?.loading ? '正在加载…' : empty)")
   })
+
+  test('hands the popup a row count taken from the whole catalog', () => {
+    // 弹层高度只跟目录有关：悬停换服务商时高度不变，指针底下那几行就不会跳。
+    expect(source).toContain('modelMenuRows(options)')
+    expect(source).toContain("'--composer-model-rows': menuRows")
+  })
 })

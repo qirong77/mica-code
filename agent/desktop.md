@@ -112,7 +112,7 @@
 - 主对话用 `ChatComposer`。`main-chat.css` 沿用 VS Code Sessions 的排版尺寸。空会话的标题和输入区居中，输入框最宽 800px。有消息时正文与底部输入区共用含内边距的 950px 列，桌面每侧 24px，窄面板每侧 12px。会话目录和 Git 分支选择器始终在输入框上方。附件和引用位于输入框内部，可滚动查看。文字与选区由原生 textarea 显示，`composer-cursor.js` 只测量插入点并叠加 1.8px 竖线（CSS 闪烁，无定时器或文字显示层）；选区、失焦与组合输入时恢复原生光标。组合输入期间不分发发送与补全快捷键。
 - 对话行在 `main-chat.css` 里是块布局（`.chat-transcript > .chat-message` 的 `display: block`），不是网格：模型每一段返回因此靠 `.chat-message-marker` 的 `●` 认出来——标记绝对定位在正文左侧 18px 的标记列里，正文整体缩进一个标记列宽，流式中那一枚沿用 `chat-message-active` 的强调色呼吸。一轮里连着说的几段（`-assistant:has(+ .chat-message-assistant)`）中间那几段不画脚注：脚注是一行 22px 的按钮，占着高度只为悬停复现复制 / 引用，连续几段之间会因此空出 40px；复制 / 引用只长在这一轮的最后一段上。
 - 插件也能往输入框动作区放控件（`renderer/src/PluginComposerControls.jsx`，清单 `desktop.composer` + 插件目录 `desktop.jsx` 的 `Composer` 导出，排在「+」之前）：宿主提供 `isMobile` / `appendText` / `onOpenSettings`、共享选择器 `QuickPickDialog` 与插件 api，`appendText` 走 `ChatView.appendComposerText`——以 textarea 当前值为准追加、保留已输入草稿、不发送。插件就是这么往输入区加控件的，宿主里不出现具体插件名词。
-- 输入框左侧提供附件和角色，右侧的一个按钮同时显示服务商 / 模型和当前推理强度。模型浮层使用 Arco `Cascader`：左列服务商、右列该服务商的模型，服务商**悬停**展开右列、点模型一次即选中，不再先点开第一层；浮层按内容高度伸缩（只给两列列表设上限），底部固定一行推理强度、整行靠左，不随列内容被裁切；选中新模型后换成的档位就出现在这一行。切换模型不关闭浮层，可以继续选档位。角色用同一套 Arco `Select`（支持搜索），两者都按 `trigger={['click', 'hover']}` 悬停展开，悬停只展开列表、不预选也不写正文。角色选项的 `value` 是契约（会话覆盖项存的就是它），`label` 必须给（角色名），`detail` 只写来源——插件角色写「插件」，插件 id 与角色名不同时才是「插件 · id」；只给 `detail` 时那一行只剩一截灰字，自己写的角色整行空白。卡片画在弹层外壳 `.arco-select-popup` 上（`.arco-select-popup:has(> .composer-role-menu)`），因为 Select 的 `dropdownMenuClassName` 落在里面那层滚动层上，外壳自带底色与 4px 留白，两层叠着看就像这不是同一个组件库里的东西。模型与角色通过现有的会话覆盖项用于下一次发送，选择反馈走顶部通知而不是写进对话正文，空会话在发送前切换不会提前变成聊天布局。
+- 输入框左侧提供附件和角色，右侧的一个按钮同时显示服务商 / 模型和当前推理强度。模型浮层使用 Arco `Cascader`：左列服务商、右列该服务商的模型，服务商**悬停**展开右列、点模型一次即选中，不再先点开第一层。两列列表的高度**按整份目录里最长的一列**固定（`modelMenuRows` 算行数、组件以 `--composer-model-rows` 交给样式，行高 30px、上限 8 行，另受 36dvh 约束）：浮层贴着输入条向上长，高度若跟着悬停的那一家伸缩，指针底下那几行就上下跳，跳完指针落到面板外面还会触发 leave、把面板自己关掉；代价是模型少的那家下方留白。底部固定一行推理强度、整行靠左，不随列内容被裁切；选中新模型后换成的档位就出现在这一行。切换模型不关闭浮层，可以继续选档位。角色用同一套 Arco `Select`（支持搜索），两者都按 `trigger={['click', 'hover']}` 悬停展开，悬停只展开列表、不预选也不写正文。角色选项的 `value` 是契约（会话覆盖项存的就是它），`label` 必须给（角色名），`detail` 只写来源——插件角色写「插件」，插件 id 与角色名不同时才是「插件 · id」；只给 `detail` 时那一行只剩一截灰字，自己写的角色整行空白。卡片画在弹层外壳 `.arco-select-popup` 上（`.arco-select-popup:has(> .composer-role-menu)`），因为 Select 的 `dropdownMenuClassName` 落在里面那层滚动层上，外壳自带底色与 4px 留白，两层叠着看就像这不是同一个组件库里的东西。模型与角色通过现有的会话覆盖项用于下一次发送，选择反馈走顶部通知而不是写进对话正文，空会话在发送前切换不会提前变成聊天布局。
 - `ChatPromptTimeline` 在正文视口左侧列出当前会话的提问。两条用户消息起显示。悬停圆点预览首个非空文本行，点击或键盘确认跳到对应气泡。导航复用会话历史分页，长会话最多显示 5 个圆点，空间允许时保留首尾与当前提问。浮层列出全部已加载提问，长标题可悬停读全，方向键、Home/End 和 PageUp/PageDown 可以定位。触屏上的圆点在阅读区垂直居中，点按区域位于正文左侧留白内。
 - 主对话在手机横屏也使用会话抽屉。`CHAT_MOBILE_QUERY` 对短屏触摸设备启用同一个抽屉。`chat-mobile.css` 限制待确认卡与附件占用的高度，问题展开时保留一段可滚动的对话正文，选项在卡片内滚动。输入框、提交和折叠按钮在旋转屏幕后仍可操作。
 - 主区顶栏右侧的插件、受控浏览器、终端与编辑器按钮只在桌面布局挂载。主对话的 `.is-mobile` 与会话抽屉共用布局判定：上下文快捷栏横向滚动，模型名可截断但发送与停止不换行，历史跳转按钮独占一小行而不盖住消息。手机输入框随内容增高但受可见视口限制，不使用桌面端的手动高度。
@@ -144,9 +144,9 @@
 
 mica-cloud（`cloud-sync`）共用 `serverUrl`、`password`，没有「连接 / 断开」动作：填好凭据就同时开始文件同步和设备连接，清掉凭据就两者一起停，`syncEnabled` 只管文件同步。宿主仍加载 `launcher.js` 的后台服务（设备登记、最近会话、执行端公布的项目），`data.json` 只留一行连接状态。
 
-- **没有页面**：`desktop.page` / `desktop.launcher` 已删除，`remote-workspace.js` 只剩给弹层用的设备行整理，整页、路由、发送、轮询、动作菜单及其测试一并删除。鼠标点「设备」不复用 `api.openPage`，选中的结果只打印到控制台。
+- **没有页面**：`desktop.page` / `desktop.launcher` 已删除，`remote-workspace.js` 只负责设备与执行端项目目录整理。鼠标点「设备」不复用 `api.openPage`；尚未绑定 session 的草稿可选择设备和远程 cwd，右侧切到独立的 `RemoteSessionPane`。
 - 宿主通用的插件页面能力（`PluginPageWindow`、`api.openPage`、`api.page.pin`）保留，`schedule` 仍在用。
-- 下一版交互：留在当前对话，把这条对话的执行端切到选中的电脑；文件路径、Git、能力选择、默认角色、供应商跟随执行端，右上角的编辑器 / 浏览器在远端执行时禁用。[插件文档](https://github.com/qirong77/mica-code/blob/main/plugins/cloud-sync/README.md)
+- 远程交互：草稿第一条消息发送前可选择设备与那台机器的 cwd；发送后固定到执行机并回传真实 sessionId，不新建控制端 session。已有会话不可切换设备；远程层只显示有界事件文本，路径不经过本机校验，本机编辑器 / 浏览器 / 终端 / Git / 能力选择入口置灰。[插件文档](https://github.com/qirong77/mica-code/blob/main/plugins/cloud-sync/README.md)
 
 ## 统计页
 

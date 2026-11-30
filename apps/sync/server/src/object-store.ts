@@ -17,7 +17,7 @@ export const PAGE_SIZE = 128;
 
 type Pending = { created: boolean; record: DocumentHeader; previousHash?: string };
 export type Meta = {
-  version: 2 | 3;
+  version: 2 | 3 | 4;
   createdAt: string;
   cursor: number;
   documents: number;
@@ -25,6 +25,7 @@ export type Meta = {
 };
 const encode = (value: unknown) => Buffer.from(`${JSON.stringify(value)}\n`);
 const digest = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
+const LEGACY_STORE = '旧文档库不支持加密同步；请保留旧库，在独立新库中使用新账号。';
 const count = (value: number) => Number.isSafeInteger(value) && value >= 0;
 function invalid(key: string): never {
   throw new StorageError(`Invalid or missing sync data at ${key}`);
@@ -53,7 +54,7 @@ function validFields(entry: SyncChange | SyncDocumentRecord) {
 export function checkChange(entry: SyncChange, key: string) {
   if (!validFields(entry) || !count(entry.cursor) || !entry.cursor || typeof entry.deleted !== 'boolean') invalid(key);
 }
-function checkRecord(record: SyncDocumentRecord, key: string) {
+function checkRecord(record: DocumentHeader, key: string) {
   if (
     !validFields(record) ||
     record.key !== key ||
@@ -73,13 +74,15 @@ function checkRecord(record: SyncDocumentRecord, key: string) {
 export function createObjectSyncStore(
   objects: Pick<StoreClient, 'read' | 'write' | 'remove' | 'list'>,
   maxBytes = DEFAULT_MAX_DOCUMENT_BYTES,
+  format: 3 | 4 = 3,
+  accountPrefix = format === 4 ? 'accounts-v3' : 'accounts',
 ) {
   const verifiedCursors = new Map<string, number>();
   let cached: { path: string; bytes: Buffer } | undefined;
   const contentPath = (root: string, key: string, hash: string) => `${root}/content/${documentId(key)}/${hash}`;
   const account = (id: string) => {
     if (!/^[a-f0-9]{32}$/.test(id)) throw new Error('Invalid account id');
-    return `accounts/${id}`;
+    return `${accountPrefix}/${id}`;
   };
   const docPath = (root: string, key: string) => `${root}/documents/${documentId(key)}.json`;
   const pagePath = (root: string, page: number) => `${root}/changes/${page}.json`;
@@ -132,23 +135,23 @@ export function createObjectSyncStore(
     const meta = await json<Meta>(path);
     if (meta === null) {
       if (verifiedCursors.has(root) || (await objects.list(`${root}/`)).length) invalid(path);
-      const empty: Meta = { version: 3, createdAt: new Date().toISOString(), cursor: 0, documents: 0 };
+      const empty: Meta = { version: format, createdAt: new Date().toISOString(), cursor: 0, documents: 0 };
       if (initialize) {
         // An authorized new account must not introduce v3 writes into a legacy namespace.
         // Existing accounts check only their own manifest on the normal read/write path.
-        const accounts = new Set((await objects.list('accounts/')).map((key) => key.split('/')[1]));
+        const accounts = new Set((await objects.list(`${accountPrefix}/`)).map((key) => key.split('/')[1]));
         for (const id of accounts) {
-          if (!id || !/^[a-f0-9]{32}$/.test(id) || (await json<Meta>(`accounts/${id}/meta.json`))?.version !== 3)
-            throw new StorageError('Migrate existing accounts into a separate v3 namespace before adding an account');
+          if (!id || !/^[a-f0-9]{32}$/.test(id) || (await json<Meta>(`${accountPrefix}/${id}/meta.json`))?.version !== format)
+            throw new StorageError(format === 4 ? LEGACY_STORE : 'Migrate existing accounts into a separate v3 namespace before adding an account');
         }
         await objects.write(path, encode(empty));
         verifiedCursors.set(root, 0);
       }
       return empty;
     }
-    if (meta.version !== 3)
+    if (meta.version !== format)
       throw new StorageError(
-        `Unsupported ${path} format. Migrate the encrypted account into a separate v3 namespace before serving files.`,
+        format === 4 ? LEGACY_STORE : `Unsupported ${path} format. Migrate the encrypted account into a separate v3 namespace before serving files.`,
       );
     if (
       typeof meta.createdAt !== 'string' ||
@@ -242,6 +245,7 @@ export function createObjectSyncStore(
     async listChanges(id: string, since: number, limit: number) {
       const root = account(id);
       const meta = await ready(root);
+      if (since > meta.cursor) throw new StorageError('服务器游标落后于本机检查点，拒绝同步');
       const entries: SyncChange[] = [];
       let cursor = Math.floor(since) + 1;
       while (cursor <= meta.cursor && entries.length < limit) {

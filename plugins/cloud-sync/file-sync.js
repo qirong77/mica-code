@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { acquireProcessLock } from '@packages/mica-common/processLock.js';
 import { ensureMachineIdentity, readMachineSelfIds, resolveMicaHome } from '@packages/mica-config/index.js';
 import { createPluginDataApi } from '@packages/mica-plugin/PluginData.js';
-import { createDocumentTracker, createSyncClient, emptyReport, emptyState, syncOnce } from '@packages/mica-sync/index.js';
+import { createDocumentTracker, createSealedSyncClient, emptyReport, emptyState, syncOnce } from '@packages/mica-sync/index.js';
 import { openSyncCheckpoints, readSyncState } from './sync-checkpoints.js';
 import { applyMachineNickname } from './machine-name.js';
 
@@ -30,7 +30,8 @@ export function createFileSync(ctx, account) {
   let statusDocument;
   try { statusDocument = createPluginDataApi(home, ctx.pluginId).documents; }
   catch { /* Status storage is optional. */ }
-  const stateFile = join(ctx.dataDirectory, 'state.json');
+  const stateFile = join(ctx.dataDirectory, 'sealed-v3-state.json');
+  const legacyStateFile = join(ctx.dataDirectory, 'state.json');
   const stop = new AbortController();
   let running = null;
   let transfer = null;
@@ -158,8 +159,8 @@ export function createFileSync(ctx, account) {
     let report;
     try {
       publishLive();
-      const client = createSyncClient({
-        serverUrl, token: keys.token, signal,
+      const client = createSealedSyncClient({
+        serverUrl, token: keys.token, encryptionKey: keys.encryptionKey, signal,
         fetchImpl: (url, init) => {
           checkActive();
           return fetch(url, init);
@@ -172,6 +173,11 @@ export function createFileSync(ctx, account) {
       const register = manual || registration?.account !== current || registration.name !== machineName || Date.now() >= registration.expires;
       if (register) await client.verifyPassword('combined');
       checkActive();
+      // Do not bootstrap an empty replacement store from stale offline copies.
+      const legacy = readSyncState(legacyStateFile);
+      if (legacy && (!legacy.accountId || legacy.accountId === keys.accountId)) {
+        throw new Error('本机保留了旧账号的同步检查点；不会把旧副本上传到新库。请保留原数据，使用新账号与经核对的文件启用加密同步。');
+      }
       const identity = { machineId, serverUrl, accountId: keys.accountId };
       const checkpoints = openSyncCheckpoints(stateFile, identity, emptyState({ machineId, serverUrl, spaceId: 'default' }));
       if (trackingAccount !== current) {
@@ -185,7 +191,7 @@ export function createFileSync(ctx, account) {
         client: { ...client, async handshake(machine) {
           if (!register) return;
           await client.handshake(machine);
-          // Every v2 request authenticates. A periodic registration refreshes the
+          // Every v3 request authenticates. A periodic registration refreshes the
           // device heartbeat without writing machines.json on every idle poll.
           registration = { account: current, name: machineName, expires: Date.now() + 10 * 60_000 };
         } },
@@ -271,7 +277,7 @@ export function createFileSync(ctx, account) {
       if (action === 'testConnection') {
         const current = account();
         if (!current) throw new Error('请填写服务器地址和密码');
-        await createSyncClient({ serverUrl: current.serverUrl, token: current.keys.token, signal: stop.signal }).verifyPassword('combined');
+        await createSealedSyncClient({ serverUrl: current.serverUrl, token: current.keys.token, encryptionKey: current.keys.encryptionKey, signal: stop.signal }).verifyPassword('combined');
         return { ok: true };
       }
       throw new Error(`未知同步动作：${action}`);

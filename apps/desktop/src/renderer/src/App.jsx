@@ -50,6 +50,7 @@ import { readAppUrl, sessionShareUrl, urlWithState } from './app-url'
 import { TextPrompt } from './text-prompt'
 import { copyText } from './transport'
 import { StatusBarAction } from './StatusBarAction'
+import { normalizeExecutionTarget } from './execution-target.js'
 
 // 启动必需的三块留在入口：侧栏（会话列表）、对话视图、分支选择。
 // 其余视图各自带着自己的重依赖（FilesView→monaco、TerminalHost→xterm），
@@ -801,6 +802,8 @@ export default function App({ takeInitialPreview } = {}) {
   // 上一次拿到 counts 的目录与时刻：非文件视图按 TTL 决定这一轮要不要再取。
   const gitCountsAt = useRef({ cwd: null, at: 0 })
   const [sessions, setSessions] = useState([])
+  // 设备选择只存在于草稿页签。真实 session 绑定后由执行端机器决定，不写入会话或云端。
+  const [draftExecutionTargets, setDraftExecutionTargets] = useState({})
   const leasedSessionIds = useMemo(() => new Set(sessions.filter((s) => s.remoteRunning).map((s) => s.id)), [sessions])
   const [acknowledgedInterruptions, setAcknowledgedInterruptions] = useState({})
   const displayedSessions = useMemo(
@@ -1996,6 +1999,12 @@ export default function App({ takeInitialPreview } = {}) {
         delete updated[node.id]
         return updated
       })
+      setDraftExecutionTargets((prev) => {
+        if (!prev[node.id]) return prev
+        const updated = { ...prev }
+        delete updated[node.id]
+        return updated
+      })
       // 页签没了，它那份没发出去的草稿也一起丢掉（否则会一直挂在界面状态里）。
       setUiStateEntries('drafts', { [node.id]: null })
       if (node.id === activeRef.current) {
@@ -2095,6 +2104,26 @@ export default function App({ takeInitialPreview } = {}) {
     () => terminalNodes.find((node) => node.id === activeId) || null,
     [terminalNodes, activeId]
   )
+  const remoteActive = remoteSessionIds.has(activeId) || Boolean(draftExecutionTargets[activeId])
+  const changeDraftExecutionTarget = useCallback((nodeId, target) => {
+    const node = nodesRef.current.find((item) => item.id === nodeId)
+    if (!node || node.sessionId) return
+    const normalized = normalizeExecutionTarget(target)
+    setDraftExecutionTargets((previous) => {
+      if (!normalized) {
+        if (!previous[nodeId]) return previous
+        const next = { ...previous }
+        delete next[nodeId]
+        return next
+      }
+      return { ...previous, [nodeId]: normalized }
+    })
+  }, [nodesRef])
+  const clearDraftExecutionTarget = useCallback((nodeId, draftText = '') => {
+    if (typeof draftText === 'string' && draftText.trim())
+      setUiStateEntries('drafts', { [nodeId]: draftText })
+    changeDraftExecutionTarget(nodeId, null)
+  }, [changeDraftExecutionTarget])
   // 顶栏图标按「当前这条会话」归属：只显示这条会话自己开的窗口，切走就一起消失。
   // 没有归属的窗口不在这里出现——主进程会直接把它们销毁（归属是图标的唯一依据）。
   const activeBrowsers = useMemo(() => nodeBrowsers(browsers, activeNode), [browsers, activeNode])
@@ -3041,6 +3070,7 @@ export default function App({ takeInitialPreview } = {}) {
                       closeTerminalControl(terminal)
                     }}
                     onClick={() => toggleTerminalControl(terminal)}
+                    disabled={remoteActive}
                     className="relative grid size-6 shrink-0 place-items-center transition-colors"
                   >
                     <IconTerminal
@@ -3065,6 +3095,7 @@ export default function App({ takeInitialPreview } = {}) {
                 onToggle={toggleBrowser}
                 onClose={closeBrowser}
                 onCreate={createBrowser}
+                disabled={remoteActive}
               />
               {/* 统计页没有终端可切（见 `terminalVisible`）：留着这枚图标只会点了没反应。 */}
               {view !== 'stats' && (
@@ -3074,6 +3105,7 @@ export default function App({ takeInitialPreview } = {}) {
                   title={activeTerminalOpen ? '收起终端 (Ctrl+`)' : '展开终端 (Ctrl+`)'}
                   aria-label={activeTerminalOpen ? '收起终端' : '展开终端'}
                   aria-pressed={activeTerminalOpen}
+                  disabled={remoteActive}
                   className="grid size-6 place-items-center transition-colors"
                   onClick={toggleActiveTerminal}
                 >
@@ -3098,6 +3130,7 @@ export default function App({ takeInitialPreview } = {}) {
                       : '打开编辑器'
                 }
                 aria-pressed={view === 'files'}
+                disabled={remoteActive}
                 className="flex h-6 items-center gap-1 px-1 transition-colors"
                 onClick={toggleFilesView}
               >
@@ -3183,7 +3216,9 @@ export default function App({ takeInitialPreview } = {}) {
                 leaseActive={leasedSessionIds.has(node.sessionId)}
                 cwd={terminalCwd(node.id)}
                 workspaceActions={contextInComposer && node.id === activeId && <>{cwdButton}{branchButton}</>}
-                visible={view === 'chat' && node.id === activeId && !pluginPage && !remoteSessionIds.has(node.id)}
+                executionTarget={draftExecutionTargets[node.id] || null}
+                onExecutionTargetChange={changeDraftExecutionTarget}
+                visible={view === 'chat' && node.id === activeId && !pluginPage && !remoteSessionIds.has(node.id) && !draftExecutionTargets[node.id]}
                 isMobile={isMobile}
                 findRequest={findRequest?.nodeId === node.id ? findRequest : null}
                 onFindRequestHandled={handleFindRequestHandled}
@@ -3201,14 +3236,26 @@ export default function App({ takeInitialPreview } = {}) {
                 onShareSession={shareSession}
               />
             ))}
-            {/* 别的电脑上的会话走单独一层：本地那层会拿 cwd 做校验、用本机 provider 发消息，
-                外机会话进到里面只会到处报错。这一层只负责显示与投递，见 RemoteSessionPane。 */}
+            {/* 别的电脑上的会话、以及刚为草稿选定执行机的会话，都走单独一层：本地那层
+                会拿 cwd 做校验、用本机 provider 发消息。这一层只负责显示与投递。 */}
             {view === 'chat' &&
               (() => {
                 const remote = remoteSessions.find((row) => row.id === activeId)
+                const draft = activeNode && draftExecutionTargets[activeNode.id]
                 return remote ? (
                   <div className="absolute inset-0">
                     <RemoteSessionPane node={remote} machineName={remote.remoteSource?.machineName} />
+                  </div>
+                ) : draft ? (
+                  <div className="absolute inset-0">
+                    <RemoteSessionPane
+                      node={activeNode}
+                      target={draft}
+                      machineName={draft.machineName}
+                      onTargetUpdate={(target) => changeDraftExecutionTarget(activeNode.id, target)}
+                      onSessionBound={setSessionId}
+                      onChangeTarget={(text) => clearDraftExecutionTarget(activeNode.id, text)}
+                    />
                   </div>
                 ) : null
               })()}
@@ -3225,7 +3272,7 @@ export default function App({ takeInitialPreview } = {}) {
               ref={terminalPanelRef}
               aria-label="终端面板"
               className={`terminal-panel relative flex shrink-0 flex-col overflow-hidden bg-panel ${
-                terminalVisible ? '' : 'hidden'
+                terminalVisible && !remoteActive ? '' : 'hidden'
               }`}
               style={{ height: terminalHeight }}
             >
@@ -3325,7 +3372,7 @@ export default function App({ takeInitialPreview } = {}) {
                     ref={terminalRef}
                     nodes={allRightTerms}
                     activeId={rightActiveTerm}
-                    visible={terminalVisible}
+                    visible={terminalVisible && !remoteActive}
                     pane="terminal"
                     docked={false}
                     sidebarCollapsed={sidebarHidden}

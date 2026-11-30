@@ -25,7 +25,7 @@ afterEach(async () => {
 });
 
 async function listen(service: SyncService) {
-  const { server } = createSyncServer({ service, dataDirectory: join(root, service), authFile });
+  const { server } = createSyncServer({ legacyV2: true, service, dataDirectory: join(root, service), authFile });
   servers.push(server);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const addr = server.address();

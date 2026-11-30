@@ -1,4 +1,4 @@
-import { createSyncClient } from '@packages/mica-sync/client.js';
+import { createLegacySyncClient as createSyncClient } from '@packages/mica-sync/client.js';
 import { documentId } from './store.js';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
@@ -145,7 +145,7 @@ it('combined writes metadata and raw bytes through Store, isolates accounts, and
   const keys = deriveSpaceKeys('test-store-persist', 'default');
   const other = deriveSpaceKeys('other-store-account', 'default');
   writeFileSync(join(dataDirectory, 'authorized-accounts'), `${keys.accountId}\n${other.accountId}\n`);
-  const { server } = createSyncServer({ dataDirectory, storeConfig: config });
+  const { server } = createSyncServer({ legacyV2: true, dataDirectory, storeConfig: config });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   try {
     const address = server.address();
@@ -241,7 +241,7 @@ it.each(['file', 'store'])('%s shares the receipt for overlapping commits of one
   const uploads = uploadModule.createUploadManager({ directory: join(directory, 'uploads-v2') });
   const collect = vi.spyOn(uploads, 'collect');
   const factory = vi.spyOn(uploadModule, 'createUploadManager').mockReturnValueOnce(uploads);
-  const { server, store } = createSyncServer({
+  const { server, store } = createSyncServer({ legacyV2: true,
     dataDirectory: directory,
     storeConfig: backend === 'store' ? config : undefined,
   });
@@ -316,7 +316,7 @@ it.each(['file', 'store'])(
     const directory = mkdtempSync(join(tmpdir(), 'mica-v2-roundtrip-'));
     const keys = deriveSpaceKeys('roundtrip-test-account', 'default');
     writeFileSync(join(directory, 'authorized-accounts'), `${keys.accountId}\n`);
-    const { server } = createSyncServer({ dataDirectory: directory, storeConfig: gatewayState ? config : undefined });
+    const { server } = createSyncServer({ legacyV2: true, dataDirectory: directory, storeConfig: gatewayState ? config : undefined });
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     try {
       const address = server.address();

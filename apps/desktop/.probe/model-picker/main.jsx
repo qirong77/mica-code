@@ -29,20 +29,40 @@ function appearanceOf(theme) {
   return theme.includes('light') ? 'light' : 'dark'
 }
 
-/** 和本机目录同形状：三四个服务商、每个几档模型，触发器的文案也按真实长度给。 */
-const CATALOG = {
-  loading: false,
-  options: modelCascaderOptions([
-    { id: 'deepseek/gpt-5.6-luna' },
-    { id: 'deepseek/gpt-6.1-sol' },
-    { id: 'deepseek/gpt-6.1-terra' },
-    { id: 'deepseek/gpt-6.1-sol-fast' },
-    { id: 'deepseek/gpt-6.2-astra-fast' },
-    { id: 'deepseek/gpt-6.2-astra' },
+/**
+ * 和本机目录同形状：三四个服务商、每个几档模型，触发器的文案也按真实长度给。
+ * `?catalog=big` 一个服务商十几档（列表要出滚动条）、`?catalog=short` 只有一家一档，
+ * 用来核对「悬停换服务商时弹层不伸缩」在两种极端目录下都成立。
+ */
+const CATALOGS = {
+  default: [
+    // 本机的真实形状：一家只有一档、一家六档、一家两档——列高差最多的时候。
+    { id: 'deepseek/deepseek-flash' },
+    { id: 'krill/gpt-5.6-luna' },
+    { id: 'krill/gpt-6.1-sol' },
+    { id: 'krill/gpt-6.1-terra' },
+    { id: 'krill/gpt-6.1-sol-fast' },
+    { id: 'krill/gpt-6.2-astra-fast' },
+    { id: 'krill/gpt-6.2-astra' },
+    { id: 'us-codexgo/gpt-6.2-sol' },
+    { id: 'us-codexgo/gpt-6.2-astra' }
+  ],
+  big: [
+    ...Array.from({ length: 14 }, (_, index) => ({ id: `deepseek/gpt-6.${index}-astra` })),
     { id: 'krill/gpt-6.2-sol' },
     { id: 'us-codexgo/gpt-6.2-sol' }
-  ])
+  ],
+  short: [{ id: 'deepseek/deepseek-flash' }]
 }
+
+const variant = new URLSearchParams(window.location.search).get('catalog') || 'default'
+
+const CATALOG = {
+  loading: false,
+  options: modelCascaderOptions(CATALOGS[variant] || CATALOGS.default)
+}
+
+const VALUE = variant === 'short' ? 'deepseek/deepseek-flash' : 'krill/gpt-6.2-astra-fast'
 
 function Case({ width, label, value }) {
   const [open, setOpen] = useState(true)
@@ -90,6 +110,8 @@ const round = (value) => Math.round(value * 10) / 10
 /**
  * 每个案例报三件事：弹层自己的左右缘、它相对窗口越界多少、它相对输入条落在哪。
  * 「出窗口」为正数就是被裁掉的部分。
+ * 顺带报弹层的 top / 高度与两列的高度：悬停换服务商时这四个数都不该变——弹层贴着输入条
+ * 向上长，高度一变指针底下那几行就跳，跳完指针落到面板外面，面板自己就关了。
  */
 export function measure() {
   const rows = [...document.querySelectorAll('.probe-case')].map((section) => {
@@ -101,9 +123,11 @@ export function measure() {
     const c = box(composer)
     const k = box(picker)
     if (!p) return `${section.dataset.width}px  弹层未打开`
+    const columns = [...section.querySelectorAll('.arco-cascader-list-column')].map((node) => round(node.getBoundingClientRect().height))
     return [
       `${section.dataset.width}px`,
       `  弹层  left=${round(p.left)} right=${round(p.right)} w=${round(p.width)}`,
+      `  弹层纵向 top=${round(p.top)} h=${round(p.height)}  列高=${JSON.stringify(columns)}`,
       `  输入条 left=${round(c.left)} right=${round(c.right)}`,
       `  触发器 left=${round(k.left)} right=${round(k.right)} w=${round(k.width)}`,
       `  出窗口右缘 ${round(p.right - window.innerWidth)}px  出窗口左缘 ${round(-p.left)}px`,
@@ -152,9 +176,9 @@ function Probe() {
         ))}
       </div>
       <div className="probe-stage">
-        <Case width={760} label="760px 对话列（桌面）" value="deepseek/gpt-6.2-astra-fast" />
-        <Case width={520} label="520px 对话列（窄面板）" value="deepseek/gpt-6.2-astra-fast" />
-        <Case width={340} label="340px 对话列（手机）" value="deepseek/gpt-6.2-astra-fast" />
+        <Case width={760} label="760px 对话列（桌面）" value={VALUE} />
+        <Case width={520} label="520px 对话列（窄面板）" value={VALUE} />
+        <Case width={340} label="340px 对话列（手机）" value={VALUE} />
       </div>
     </>
   )
