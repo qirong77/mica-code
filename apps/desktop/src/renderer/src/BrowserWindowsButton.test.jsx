@@ -12,8 +12,7 @@ const render = (props) => renderToStaticMarkup(createElement(BrowserWindowsButto
 
 describe('BrowserWindowsButton', () => {
   test('clicking opens the window list instead of creating or showing a window', () => {
-    expect(source).toContain('trigger="click"')
-    expect(source).not.toContain('trigger="hover"')
+    expect(source).toContain("trigger={['click', 'hover']}")
     // 按钮和图标自己不再接新建 / 开第一扇：这两个动作都在列表的行上
     expect(source).not.toMatch(/onClick=\{\(\) => \{\s*onCreate/)
   })

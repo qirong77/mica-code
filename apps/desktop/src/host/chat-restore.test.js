@@ -111,6 +111,14 @@ it('still samples state if the shared session read fails', async () => {
   expect(readSession).toHaveBeenCalledTimes(1)
 })
 
+it('reports an unreadable file to both history entry points and accepts a genuinely empty session', async () => {
+  readSession.mockResolvedValue({ error: '暂时无法读取会话记录', meta: null, history: [] })
+  expect(await invoke('chat:restore', target)).toMatchObject({ page: null, errors: { page: '暂时无法读取会话记录' } })
+  await expect(invoke('chat:history-page', target)).rejects.toThrow('暂时无法读取会话记录')
+  readSession.mockResolvedValue({ meta, history: [] })
+  expect(await invoke('chat:restore', target)).toMatchObject({ page: { rows: [], total: 0 }, state: idle })
+})
+
 it('keeps draft defaults without reading history', async () => {
   expect(await invoke('chat:restore', { id: 'draft', sessionId: null })).toEqual({
     page: null,
@@ -118,4 +126,12 @@ it('keeps draft defaults without reading history', async () => {
     state: idle
   })
   expect(readSession).not.toHaveBeenCalled()
+})
+
+it('restores the live state of a bound turn awaiting its first disk checkpoint', async () => {
+  hasLiveTurnLease.mockReturnValue(true)
+  readSession.mockResolvedValue({ error: '找不到这条会话记录', missing: true, meta: null, history: [] })
+  expect(await invoke('chat:restore', target)).toMatchObject({ page: { rows: [] }, state: { remoteRunning: true } })
+  readSession.mockResolvedValue({ error: '暂时无法读取会话记录', missing: false, meta: null, history: [] })
+  expect(await invoke('chat:restore', target)).toMatchObject({ page: null, errors: { page: '暂时无法读取会话记录' } })
 })

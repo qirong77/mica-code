@@ -56,6 +56,8 @@ export type TerminalAgentSession = {
   sessionController: SessionController;
   titleOverride: string | null;
   uiState: TerminalAgentUiState;
+  /** Saved iteration prefix still shown in the streaming buffer rather than in UI history. */
+  displayCheckpoint?: MicaUiConversationMessage;
   startedAt: string;
   updatedAt: string;
   status: MicaUiWorkingStatus;

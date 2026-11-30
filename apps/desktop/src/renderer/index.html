@@ -52,6 +52,8 @@
         position: fixed;
         inset: 0;
         display: flex;
+        flex-direction: column;
+        gap: 8px;
         align-items: center;
         justify-content: center;
         pointer-events: none;
@@ -70,6 +72,15 @@
         opacity: 0;
         animation: boot-hint-in 180ms ease-out 260ms forwards;
       }
+      #boot a {
+        visibility: hidden;
+        color: inherit;
+        pointer-events: auto;
+        animation: boot-retry 0s 12s forwards;
+      }
+      @keyframes boot-retry {
+        to { visibility: visible; }
+      }
       @keyframes boot-hint-in {
         to {
           opacity: 1;
@@ -78,7 +89,7 @@
     </style>
   </head>
   <body>
-    <div id="boot"><span>正在载入…</span></div>
+    <div id="boot"><span>正在载入…</span><a href="">重新加载</a></div>
     <div id="root"></div>
     <script type="module" src="./src/main.jsx"></script>
   </body>

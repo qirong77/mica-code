@@ -57,6 +57,7 @@ const DEFAULT_RECENT_CONTEXT_RATIO = 0.12;
 const DEFAULT_SUMMARY_INPUT_TOKENS = 80_000;
 const DEFAULT_SUMMARY_INPUT_CONTEXT_RATIO = 0.5;
 const MIN_SUMMARY_INPUT_TOKENS = 8_000;
+const CLEARED_TOOL_RESULT = '[Tool output cleared]';
 const TOOL_RESULT_PLACEHOLDER = '[Old tool result content cleared during compact]';
 const TOOL_ARGUMENTS_PLACEHOLDER = { _truncated: true, note: 'tool arguments cleared during compact' };
 // ── 快速压缩的聚合形态 ──────────────────────────────────────────────────
@@ -104,6 +105,8 @@ export type CompactOptions = {
    * 不丢轮次、不调用模型（可重复执行）。
    */
   toolResultsOnly?: boolean;
+  /** 只清空工具输出，保留调用、思考、对话结构与非工具结果中的媒体。 */
+  clearToolResultsOnly?: boolean;
   /**
    * 摘要请求里放什么：`full`（默认）连工具调用、工具结果与思考一起放进去，`dialogue`
    * 只放用户与助手的对话正文。
@@ -157,7 +160,7 @@ export type CompactResult = {
   recentTokenEstimate?: number;
   summaryInputTokenEstimate?: number;
   reducedRecentRounds?: number;
-  /** toolResultsOnly：被聚合成占位调用的工具结果消息数。 */
+  /** 被替换或聚合的工具结果消息数。 */
   toolResultsReplaced?: number;
   /** toolResultsOnly：被丢弃的 thinking 块数。 */
   reasoningItemsDropped?: number;
@@ -194,6 +197,7 @@ export class CompactionService {
     // 快速压缩（/compact）：把整段工具过程聚合成一条占位调用、丢掉思考、替换媒体块。
     // 用户与助手正文原样保留，不生成 boundary/summary、不调用模型，所以连续执行不会
     // 丢失对话信息（没有可清理内容时报 not needed）。
+    if (options.clearToolResultsOnly) return clearToolResultsOnly(originalMessages, options);
     if (options.toolResultsOnly) return compactToolResultsOnly(originalMessages, options);
     // 显式保护最新用户请求时，单轮长历史也有可压缩的部分（例如一条很长的
     // 请求/回复，或一次请求里积累了很多工具批次），不能再用消息条数把它挡掉。
@@ -826,14 +830,57 @@ function compactToolResultsOnly(messages: Message[], options: CompactOptions): C
     throw new CompactionNotNeededError('当前会话没有可清理的内容，暂不需要快速压缩');
   }
 
+  return localToolCompactResult(messages, compactedMessages, options, {
+    summary:
+      'Tool calls and results aggregated into one placeholder pair, thinking dropped, media replaced; no message was summarized.',
+    toolResultsReplaced: scan.toolResultsReplaced,
+    reasoningItemsDropped: scan.reasoningItemsDropped,
+    toolCallsAggregated: scan.newToolCalls,
+    mediaItemsReplaced: scan.mediaItemsReplaced,
+  });
+}
+
+/** 清掉工具输出，保留每对调用/结果的身份和位置，以及所有非工具结果消息。 */
+function clearToolResultsOnly(messages: Message[], options: CompactOptions): CompactResult {
+  let toolResultsReplaced = 0;
+  let mediaItemsReplaced = 0;
+  const compactedMessages = messages.map((message): Message => {
+    // The aggregate from a previous strong compact is already a placeholder, not a real result.
+    if (message.role !== 'toolResult' || message.toolCallId === AGGREGATE_CALL_ID) return message;
+    const { content, details, ...metadata } = message;
+    const [first] = content;
+    if (
+      details === undefined &&
+      (content.length === 0 || (content.length === 1 && first?.type === 'text' && first.text === CLEARED_TOOL_RESULT))
+    ) return message;
+    // Details can contain a second copy of the output; timing, status, usage and nested calls stay.
+    toolResultsReplaced++;
+    mediaItemsReplaced += content.filter((block) => block.type === 'image').length;
+    return { ...metadata, content: [{ type: 'text', text: CLEARED_TOOL_RESULT }] };
+  });
+  if (toolResultsReplaced === 0) {
+    throw new CompactionNotNeededError('当前会话没有可清理的工具结果，暂不需要快速压缩');
+  }
+  return localToolCompactResult(messages, compactedMessages, options, {
+    summary: 'Tool outputs cleared; tool calls and all other messages were preserved.',
+    toolResultsReplaced,
+    mediaItemsReplaced,
+  });
+}
+
+function localToolCompactResult(
+  messages: Message[],
+  compactedMessages: Message[],
+  options: CompactOptions,
+  stats: Pick<CompactResult, 'summary' | 'toolResultsReplaced' | 'reasoningItemsDropped' | 'toolCallsAggregated' | 'mediaItemsReplaced'>,
+): CompactResult {
   const beforeTokenEstimate = estimateMessagesTokens(messages);
   const afterTokenEstimate = estimateMessagesTokens(compactedMessages);
   const savedTokenEstimate = Math.max(0, beforeTokenEstimate - afterTokenEstimate);
   const contextWindowSize = positiveNumber(options.contextWindowSize);
   return {
     messages: options.preview ? cloneJson(messages) : compactedMessages,
-    summary:
-      'Tool calls and results aggregated into one placeholder pair, thinking dropped, media replaced; no message was summarized.',
+    ...stats,
     mode: 'pruned',
     strategy: 'tool_results_only',
     beforeCount: messages.length,
@@ -854,10 +901,6 @@ function compactToolResultsOnly(messages: Message[], options: CompactOptions): C
     recentTokenEstimate: afterTokenEstimate,
     summaryInputTokenEstimate: 0,
     reducedRecentRounds: 0,
-    toolResultsReplaced: scan.toolResultsReplaced,
-    reasoningItemsDropped: scan.reasoningItemsDropped,
-    toolCallsAggregated: scan.newToolCalls,
-    mediaItemsReplaced: scan.mediaItemsReplaced,
   };
 }
 

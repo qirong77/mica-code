@@ -4,24 +4,22 @@ import { mergeReplayEvents, readChatRestore } from './ChatView'
 const payload = { id: 'node', sessionId: 'session', from: 'cursor' }
 const page = { rows: [], startCursor: 'cursor' }
 const state = { sessionId: 'session', running: false, events: [] }
-const options = { resync: true, isCurrent: () => true, getSessionId: () => payload.sessionId }
+const request = { signal: new AbortController().signal }
+const options = { ...request, isCurrent: () => true, getSessionId: () => payload.sessionId }
 
-it.each(['page', 'state'])('rejects a %s error during resync but keeps partial initial restore', async (field) => {
+it.each(['page', 'state'])('reports a %s error on the first read as well as reconnect', async (field) => {
   const result = { page, state, meta: null, [field]: null, errors: { [field]: `${field} failed` } }
   const chat = { restore: mock(async () => result), isRunning: mock() }
   const api = { chat }
 
   await expect(readChatRestore(api, payload, options)).rejects.toThrow(`${field} failed`)
-  await expect(readChatRestore(api, payload, { ...options, resync: false })).resolves.toEqual({
-    page: result.page, state: result.state, meta: null
-  })
-  expect(chat.restore.mock.calls).toEqual([[payload], [payload]])
+  expect(chat.restore.mock.calls).toEqual([[payload, request]])
   expect(chat.isRunning).not.toHaveBeenCalled()
 })
 
 it.each(['page', 'state'])('rejects a missing %s during strict combined resync', async (field) => {
   const chat = { restore: async () => ({ page, state, [field]: null }) }
-  await expect(readChatRestore({ chat }, payload, options)).rejects.toThrow(/unavailable during resync/)
+  await expect(readChatRestore({ chat }, payload, options)).rejects.toThrow('暂时无法读取会话')
 })
 
 it('keeps sequenced SSE replay usable when only metadata fails', async () => {
@@ -46,12 +44,12 @@ it('uses the legacy share readers and waits for history before sampling state', 
     isRunning: mock(async () => state)
   }
   const pending = readChatRestore({ shareView: true, chat }, payload, options)
-  expect(chat.historyPage.mock.calls).toEqual([['session', { id: 'node', from: 'cursor' }]])
-  expect(chat.meta.mock.calls).toEqual([['session']])
+  expect(chat.historyPage.mock.calls).toEqual([['session', { id: 'node', from: 'cursor' }, request]])
+  expect(chat.meta.mock.calls).toEqual([['session', undefined, request]])
   expect(chat.isRunning).not.toHaveBeenCalled()
   history.resolve(page)
   await expect(pending).resolves.toEqual({ page, meta: null, state })
-  expect(chat.isRunning.mock.calls).toEqual([['node', 'session']])
+  expect(chat.isRunning.mock.calls).toEqual([['node', 'session', request]])
   expect(chat.restore).not.toHaveBeenCalled()
 })
 
@@ -83,6 +81,6 @@ it('rechecks a draft binding learned during the combined read without rereading 
     isRunning: mock(async () => state)
   }
   await expect(readChatRestore({ chat }, draft, options)).resolves.toEqual({ page: null, meta: null, state })
-  expect(chat.restore.mock.calls).toEqual([[draft]])
-  expect(chat.isRunning.mock.calls).toEqual([['node', 'session']])
+  expect(chat.restore.mock.calls).toEqual([[draft, request]])
+  expect(chat.isRunning.mock.calls).toEqual([['node', 'session', request]])
 })

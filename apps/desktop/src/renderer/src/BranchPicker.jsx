@@ -2,7 +2,7 @@ import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } fr
 import { Input } from '@mica-config-ui/web'
 import { IconCheck, IconGitBranch, IconPlus, IconTag } from '@tabler/icons-react'
 import { formatTracking, relativeDateZh } from './git-refs'
-import { useQuickPickAnchor } from './quick-pick-anchor'
+import { QuickPickDialog } from './QuickPickDialog'
 
 const createAction = { id: 'create', label: '创建新分支…', icon: IconPlus }
 
@@ -38,15 +38,21 @@ function RefRowBody({ item }) {
   )
 }
 
-export function BranchPicker({ cwd, askText, canOperate, onChanged, onClose, anchorRef = null }) {
+export function BranchPicker({
+  cwd,
+  askText,
+  canOperate,
+  onChanged,
+  onClose,
+  anchorRef = null,
+  autoFocus = true
+}) {
   const [refs, setRefs] = useState({ branches: [], tags: [] })
   const [query, setQuery] = useState('')
   const [selected, setSelected] = useState(0)
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  // 面板贴着底栏的分支按钮往上长：鼠标不用从按钮跑到屏幕顶部再跑回来。
-  const anchorStyle = useQuickPickAnchor(anchorRef)
   const inputRef = useRef(null)
   const listId = useId()
   const selectedRef = useRef(null)
@@ -82,7 +88,8 @@ export function BranchPicker({ cwd, askText, canOperate, onChanged, onClose, anc
     setQuery('')
     setSelected(0)
     load()
-    inputRef.current?.focus()
+    // 悬停预览打开时保持草稿焦点：面板还停在按钮旁边，用户点进来才接管键盘。
+    if (autoFocus) inputRef.current?.focus()
     return () => {
       requestRef.current += 1
     }
@@ -161,18 +168,10 @@ export function BranchPicker({ cwd, askText, canOperate, onChanged, onClose, anc
   const title = '选择要签出的分支或标记'
 
   return (
-    <div
-      className={`quick-pick-overlay z-[10000]${anchorStyle ? ' is-anchored' : ''}`}
-      onMouseDown={(event) => event.target === event.currentTarget && !busy && onClose()}
-    >
-      <section
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
-        className="quick-pick-dialog mica-picker-surface"
-        style={anchorStyle || undefined}
-      >
-        <div className="quick-pick-head">
+      <QuickPickDialog
+        title="Git 分支" icon={<IconGitBranch size={15} />} anchorRef={anchorRef}
+        aria-label={title} onBackdrop={() => !busy && onClose()}
+        headerExtra={
           <Input
             ref={(instance) => {
               inputRef.current = instance?.dom ?? null
@@ -186,7 +185,7 @@ export function BranchPicker({ cwd, askText, canOperate, onChanged, onClose, anc
               !loading && items[selected] ? `${listId}-${selected}` : undefined
             }
             aria-label={title}
-            placeholder={title}
+            placeholder="搜索分支或标签"
             spellCheck={false}
             height={28}
             style={{ fontSize: 13 }}
@@ -217,7 +216,8 @@ export function BranchPicker({ cwd, askText, canOperate, onChanged, onClose, anc
               }
             }}
           />
-        </div>
+        }
+      >
 
         {error && <div className="quick-pick-notice">{error}</div>}
 
@@ -264,7 +264,6 @@ export function BranchPicker({ cwd, askText, canOperate, onChanged, onClose, anc
           <span title={refs.root || cwd}>{refs.root || cwd}</span>
           <span>{busy ? '正在执行 Git 操作…' : '↑↓ 选择 · Enter 确认 · Esc 关闭'}</span>
         </footer>
-      </section>
-    </div>
+      </QuickPickDialog>
   )
 }

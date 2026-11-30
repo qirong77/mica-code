@@ -27,6 +27,7 @@ import {
 import { compactIdleSessionHistory } from '../agent/agentCompaction.js';
 import type { PluginTurnPrepareEvent } from '@packages/mica-plugin/index.js';
 import { readPromptControls } from '@packages/mica-config/promptControls.js';
+import { LiveTurnProjection } from './LiveTurnProjection.js';
 
 export type HeadlessTurnStatus = 'completed' | 'aborted' | 'error';
 
@@ -152,6 +153,7 @@ export class HeadlessTurnExecutor {
    */
   private committedResponseBuffer = '';
   private lease: SessionTurnLease | null = null;
+  private liveProjection: LiveTurnProjection | null = null;
   /** Independent of AgentRuntime.runId, which refresh/prepare can replace. */
   private activeTurnCancellation: AbortController | null = null;
   /**
@@ -465,6 +467,8 @@ export class HeadlessTurnExecutor {
     const lease = this.lease;
     if (!lease) return;
     this.lease = null;
+    this.liveProjection?.close();
+    this.liveProjection = null;
     try {
       lease.release();
     } catch {
@@ -594,7 +598,10 @@ export class HeadlessTurnExecutor {
       this.throwIfTurnStopped(signal);
       const reservedRunId = agent.reserveRunId();
       this.throwIfTurnStopped(signal, reservedRunId);
-      this.saveCurrent({ allowEmpty: true, turnState: 'running' }, inFlightUser);
+      const live = this.lease ? new LiveTurnProjection(this.lease, agent, this.options.sessionController) : null;
+      this.liveProjection = live;
+      const initialSaved = this.saveCurrent({ allowEmpty: true, turnState: 'running' }, inFlightUser);
+      live?.checkpoint(initialSaved);
       let runContent = content;
       if (this.options.hooks) {
         await this.options.hooks.emit('turn:before', { runtime: this.options.host, owner: agent, input, content });
@@ -611,6 +618,7 @@ export class HeadlessTurnExecutor {
       let attemptStartBuffer = this.responseBuffer;
       const text = (chunk: string) => {
         this.responseBuffer += chunk;
+        live?.text(chunk);
       };
       const start = () => {
         attemptStartBuffer = this.responseBuffer;
@@ -621,7 +629,13 @@ export class HeadlessTurnExecutor {
       agent.events.on('text', text);
       agent.events.on('textAttemptStart', start);
       agent.events.on('textRollback', rollback);
-      const unregisterRollback = agent.registerTextRollbackConsumer({ text, start, rollback });
+      if (live) agent.events.on('thinking', live.thinking);
+      const unregisterRollback = agent.registerTextRollbackConsumer({
+        text,
+        start,
+        rollback,
+        thinking: live?.thinking,
+      });
       try {
         const promptControls = readPromptControls();
         this.pendingRetry = null;
@@ -630,11 +644,12 @@ export class HeadlessTurnExecutor {
           promptControls,
           maxTurns: this.options.maxTurns,
           onIterationComplete: async () => {
-            this.saveCurrent({ allowEmpty: true, turnState: 'running' });
+            const saved = this.saveCurrent({ allowEmpty: true, turnState: 'running' });
             // The iteration that just completed pushed its text (and tool
             // results) into the provider history: everything streamed so far
             // is committed, so an abort from here on only owes the remainder.
             this.committedResponseBuffer = this.responseBuffer;
+            live?.checkpoint(saved);
             if (signal.aborted || !agent.isCurrent(reservedRunId)) return null;
             const queued = await this.takeQueuedIterationInput();
             if (!queued) return null;
@@ -653,6 +668,7 @@ export class HeadlessTurnExecutor {
           // 桌面端据此显示「第 n/10 次 · 原因」。
           onRetry: (info) => {
             if (signal.aborted || !agent.isCurrent(reservedRunId)) return;
+            live?.rollback();
             this.pendingRetry = { attempt: info.attempt, maxAttempts: REQUEST_MAX_RETRIES, error: info.error };
             try {
               this.writeNotice(createRetryNotice(info.error, info.attempt, REQUEST_MAX_RETRIES, info.delayMs));
@@ -685,6 +701,7 @@ export class HeadlessTurnExecutor {
           // running and skips turn:after/turn:finish.
           throw new AgentAbortError(runResult.runId);
         }
+        live?.finalResponseInHistory();
         if (this.options.hooks) {
           await this.options.hooks.emit('turn:beforePersist', {
             runtime: this.options.host,
@@ -696,6 +713,7 @@ export class HeadlessTurnExecutor {
         this.throwIfTurnStopped(signal, runResult.runId);
         return await finalization.finish('completed', undefined, inFlightUser);
       } finally {
+        if (live) agent.events.off('thinking', live.thinking);
         unregisterRollback();
         agent.events.off('text', text);
         agent.events.off('textAttemptStart', start);
@@ -714,6 +732,7 @@ export class HeadlessTurnExecutor {
             runContentOr(input),
             uncommittedResponseText(this.responseBuffer, this.committedResponseBuffer) || undefined,
           );
+          this.liveProjection?.finalResponseInHistory();
         } finally {
           await finalization.finish('aborted', undefined, inFlightUser);
         }
@@ -736,6 +755,7 @@ export class HeadlessTurnExecutor {
       runContentOr(input),
       uncommittedResponseText(this.responseBuffer, this.committedResponseBuffer) || undefined,
     );
+    this.liveProjection?.finalResponseInHistory();
     // The turn-level error becomes part of the conversation, not just of the
     // transient Codex `turn/completed.status=failed` payload: the desktop app
     // used to lose it on reload. Notices stay out of the provider history.
@@ -841,8 +861,8 @@ export class HeadlessTurnExecutor {
       turnState: 'running' | 'completed' | 'aborted' | 'error';
     },
     inFlightUser?: InFlightUserMessage,
-  ): void {
-    if (this.options.save === false) return;
+  ): boolean {
+    if (this.options.save === false) return false;
     // The in-flight prompt goes through the host's composer: notices created
     // for this turn must stay behind it, not in front of the user bubble.
     const hostMessages = this.options.getConversationMessages?.(inFlightUser ? [inFlightUser.message] : undefined);
@@ -852,7 +872,9 @@ export class HeadlessTurnExecutor {
           inFlightUser,
         )
       : hostMessages;
-    this.options.sessionController.saveCurrent(conversationMessages ? { ...options, conversationMessages } : options);
+    return this.options.sessionController.saveCurrent(
+      conversationMessages ? { ...options, conversationMessages } : options,
+    );
   }
 
   private takeQueuedIterationInput(): Promise<{ content: AgentQueryContent; input: RuntimeInput } | null> {

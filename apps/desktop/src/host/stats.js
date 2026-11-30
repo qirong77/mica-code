@@ -3,15 +3,8 @@ import { randomUUID } from 'node:crypto'
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, writeFileSync } from 'fs'
 import { dirname, join } from 'path'
 import { isChatSessionRunning } from './chat'
-import {
-  createGroup,
-  deleteGroup,
-  emptyProjects,
-  moveGroup,
-  normalizeProjects,
-  renameGroup,
-  setAssignment
-} from './session-projects'
+import { createGroup, deleteGroup, emptyProjects, moveGroup, renameGroup } from './session-projects'
+import { createSessionProjectsStore } from './session-projects-store.js'
 import {
   filterOwnedSubagentRecords,
   filterOwnedUsage,
@@ -21,7 +14,7 @@ import {
 import { extractSnippet, tokenizeSearchQuery } from '@packages/mica-web-shared/session-search.js'
 import { createTurnLeaseProbe, createTurnLeaseRunner, isInterruptedSession } from './session-lease'
 import { createStatsScanner } from './stats-scanner'
-import { deleteSessionFiles, isValidSessionId, stripSessionFromSort } from './session-delete'
+import { deleteSessionFiles, isValidSessionId } from './session-delete'
 import { listSessionAnnotations, setSessionAnnotation } from './session-annotations'
 import { createSessionMover } from './session-move'
 import { createSessionParentWriter } from './session-parent'
@@ -68,13 +61,17 @@ const sessionSync = createSessionSyncState({
   saveHues: (sessionSourceHues) => patchUiState({ sessionSourceHues }),
   onProgress: (progress) => broadcastStats('stats:changed', { reason: 'session-sync', progress }),
   onSources: () => broadcastStats('stats:changed', { reason: 'session-sources' }),
+  onMetadataChanged: () => broadcastStats('session-projects:changed', {}),
   onChanged() {
     void statsScanner.refreshAfterChange()
       .catch(() => logger('stats').warn('sync-metadata-refresh-failed', { code: 'read_failed' }))
   }
 })
 
-export const bindSessionList = sessionSync.bind
+export function bindSessionList() {
+  const binding = sessionSync.bind()
+  return { ...binding, api: { ...binding.api, documents: projectStore.documents } }
+}
 
 /** 由 server 注入：索引在后台构建 / 有会话变化时通知页面重读（页面不需要轮询等它）。 */
 export function setStatsBroadcaster(fn) {
@@ -171,9 +168,11 @@ function readPins() {
 function setPin(sessionId, pinned) {
   if (typeof sessionId !== 'string' || !sessionId) return readPins()
   const next = readPins()
+  if (!!next[sessionId] === pinned) return next
   if (pinned) next[sessionId] = Date.now()
   else delete next[sessionId]
   writeJson(pinsFile(), next)
+  notifySidebarLayoutChanged()
   return next
 }
 
@@ -182,78 +181,24 @@ function writeJson(file, value) {
   writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`, 'utf8')
 }
 
-/** Projects 分区存储：userData/session-projects.json（可嵌套分组 + 会话归属）。 */
-function projectsFile() {
-  return join(app.getPath('userData'), 'session-projects.json')
+function notifySidebarLayoutChanged() {
+  broadcastStats('session-projects:changed', {})
 }
 
-function readProjects() {
-  try {
-    return normalizeProjects(JSON.parse(readFileSync(projectsFile(), 'utf8')))
-  } catch {
-    return emptyProjects()
-  }
-}
+const projectStore = createSessionProjectsStore({
+  directory: () => app.getPath('userData'),
+  changed: notifySidebarLayoutChanged
+})
 
-function writeProjects(projects) {
-  const normalized = normalizeProjects(projects)
-  writeJson(projectsFile(), normalized)
-  return normalized
-}
-
-/**
- * 侧栏唯一一次「换位置」：pinned / projects / recent 三选一。
- *
- * 一次调用同时落盘 pins 与 projects，两个分区不会短暂地同时列着同一个会话。
- */
-const moveSession = createSessionMover({ sessionFile, readProjects, writeProjects, setPin })
+const moveSession = createSessionMover({
+  sessionFile, readProjects: projectStore.list, updateProjects: projectStore.update, setPin
+})
 
 /**
  * 侧栏的父子关系：拖一个会话到另一个会话上就写这里。只改会话树的形状，
  * 与 Pinned / 分组归属互不影响（子会话的分区跟着父会话走）。
  */
 const setSessionParent = createSessionParentWriter({ sessionsDir, hasLiveTurnLease, withTurnLease })
-
-/** 侧栏手动拖拽排序：userData/session-sort.json，{ [section]: [sessionId, ...] } */
-function sortFile() {
-  return join(app.getPath('userData'), 'session-sort.json')
-}
-
-function validSection(section) {
-  if (section === 'pinned' || section === 'sessions' || section === 'recent') return true
-  // 分组内顺序按 `project:<groupId>` 单独存一份，分组删除后遗留的条目无害
-  return typeof section === 'string' && /^project:[^:]+$/.test(section)
-}
-
-function readSort() {
-  try {
-    const raw = JSON.parse(readFileSync(sortFile(), 'utf8'))
-    const sort = {}
-    for (const section of ['pinned', 'sessions', 'recent']) {
-      const list = raw?.[section]
-      sort[section] = Array.isArray(list) ? list.filter((id) => typeof id === 'string' && id) : []
-    }
-    for (const [section, list] of Object.entries(raw || {})) {
-      if (!section.startsWith('project:')) continue
-      sort[section] = Array.isArray(list) ? list.filter((id) => typeof id === 'string' && id) : []
-    }
-    return sort
-  } catch {
-    return { pinned: [], sessions: [], recent: [] }
-  }
-}
-
-function setSectionSort(section, ids) {
-  if (!validSection(section)) return readSort()
-  const next = readSort()
-  next[section] = Array.isArray(ids) ? ids.filter((id) => typeof id === 'string' && id) : []
-  return writeSort(next)
-}
-
-function writeSort(sort) {
-  writeJson(sortFile(), sort)
-  return sort
-}
 
 function sessionFile(sessionId) {
   if (typeof sessionId !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(sessionId)) return null
@@ -281,7 +226,7 @@ function turnLocksDir() {
 /**
  * 同步来的只读副本（`originMachineId` 指向另一台电脑）不能在本机会话动作里被改写或删除：
  * 同步会把本机这次改动原样推回原机器。`stats:*` 里只有真正写会话文件的那几个要过这一关
- * ——pin / 标签 / 分组 / 排序写的是本机索引，不禁。
+ * ——pin / 标签 / 分组 / 排序不改会话正文，不禁。
  *
  * 抛错而不是回 `{ok:false}`：删除这条通路把「有返回」当成功（页面据此关页签、刷新列表），
  * 拒绝必须是异常，页面才会把原因提示出来。
@@ -309,11 +254,12 @@ function deleteSession(sessionId) {
   refuseForeignSession(sessionId)
   if (isChatSessionRunning(sessionId) || hasLiveTurnLease(sessionId))
     throw new Error('Cannot delete a session while its turn is running')
+  const { projects, sort } = projectStore.removeSession(sessionId)
   deleteSessionFiles({ directory: sessionsDir(), lockDir: turnLocksDir(), sessionId })
   return {
     pins: setPin(sessionId, false),
-    projects: writeProjects(setAssignment(readProjects(), sessionId, null)),
-    sort: writeSort(stripSessionFromSort(readSort(), sessionId))
+    projects: projects ?? emptyProjects(),
+    sort
   }
 }
 
@@ -475,7 +421,9 @@ export function registerStatsIpc() {
   ipcMain.handle('stats:set-annotation', (_event, payload = {}) => setSessionAnnotation(payload))
   ipcMain.handle('stats:session-title', (_event, { sessionId } = {}) => sessionTitle(sessionId))
   ipcMain.handle('stats:delete-session', (_event, { sessionId } = {}) => deleteSession(sessionId))
-  ipcMain.handle('stats:list-pins', () => readPins())
+  ipcMain.handle('stats:sidebar-layout', () => ({
+    pins: readPins(), projects: projectStore.list(), sort: projectStore.listSort()
+  }))
   ipcMain.handle('stats:move-session', (_event, payload = {}) => moveSession(payload))
   // 会话树的父子关系（拖进 / 拖出另一个会话）：写盘后通知页面重读，索引按文件签名重扫。
   ipcMain.handle('stats:set-session-parent', (_event, payload = {}) => {
@@ -491,21 +439,17 @@ export function registerStatsIpc() {
       return { ok: false, error: error instanceof Error ? error.message : String(error) }
     }
   })
-  ipcMain.handle('stats:list-sort', () => readSort())
-  ipcMain.handle('stats:set-sort', (_event, { section, ids } = {}) => setSectionSort(section, ids))
-  ipcMain.handle('stats:list-projects', () => readProjects())
+  ipcMain.handle('stats:set-sort', (_event, { section, ids } = {}) => projectStore.setSort(section, ids))
   ipcMain.handle('stats:create-project-group', (_event, { name, parentId } = {}) =>
-    writeProjects(
-      createGroup(readProjects(), { id: randomUUID(), name, parentId, now: Date.now() })
-    )
+    projectStore.update((projects) => createGroup(projects, { id: randomUUID(), name, parentId, now: Date.now() }))
   )
   ipcMain.handle('stats:rename-project-group', (_event, { groupId, name } = {}) =>
-    writeProjects(renameGroup(readProjects(), groupId, name))
+    projectStore.update((projects) => renameGroup(projects, groupId, name))
   )
   ipcMain.handle('stats:move-project-group', (_event, { groupId, parentId, placement } = {}) =>
-    writeProjects(moveGroup(readProjects(), groupId, parentId, placement))
+    projectStore.update((projects) => moveGroup(projects, groupId, parentId, placement))
   )
   ipcMain.handle('stats:delete-project-group', (_event, { groupId } = {}) =>
-    writeProjects(deleteGroup(readProjects(), groupId))
+    projectStore.update((projects) => deleteGroup(projects, groupId))
   )
 }

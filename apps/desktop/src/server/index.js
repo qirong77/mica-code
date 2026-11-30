@@ -1,10 +1,8 @@
 import { createServer } from 'node:http'
 import { createReadStream, existsSync, statSync, unwatchFile, watchFile } from 'node:fs'
-import { readFile } from 'node:fs/promises'
-import { extname, join, normalize, resolve, sep } from 'node:path'
+import { extname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { networkInterfaces, release as osRelease } from 'node:os'
-import { createGzip } from 'node:zlib'
 import { processIdentity } from '@packages/mica-diagnostics/index.js'
 import { setBroadcast, invokeChannel, ipcMain } from './electron-shim.js'
 import {
@@ -119,6 +117,7 @@ import { initializeDesktopProcessPath, stripContainerEnv } from '../host/desktop
 import { warmShellEnv } from '../host/shell-env.js'
 import { createAttachmentUploads } from './attachment-uploads.js'
 import { sendJson } from './json-response.js'
+import { MIME_TYPES, serveStatic } from './static-response.js'
 
 // host 通道统一计时：一次调用超过阈值就记 slow，并累计到 slowReport。
 const invokeLog = logger('invoke')
@@ -155,27 +154,6 @@ const MODULE_DIR = resolve(fileURLToPath(new URL('.', import.meta.url)))
 const PACKAGE_ROOT = resolve(MODULE_DIR, '..', '..')
 const MAX_BODY_BYTES = 64 * 1024 * 1024
 const HEARTBEAT_MS = 15000
-
-const MIME_TYPES = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8',
-  '.mjs': 'text/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
-  '.map': 'application/json; charset=utf-8',
-  '.svg': 'image/svg+xml',
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.gif': 'image/gif',
-  '.webp': 'image/webp',
-  '.ico': 'image/x-icon',
-  '.woff': 'font/woff',
-  '.woff2': 'font/woff2',
-  '.ttf': 'font/ttf',
-  '.webmanifest': 'application/manifest+json; charset=utf-8',
-  '.txt': 'text/plain; charset=utf-8'
-}
 
 /** 分享视图开关：`0`/`off`/`false` 关掉 `/share` 路由，其余值表示开启。 */
 function parseSharing(value) {
@@ -498,87 +476,14 @@ function broadcast(channel, payload) {
 
 /* ------------------------------------------------------------------ 静态资源 */
 
-/** 能显著压小的文本类资源；图片/字体/worker 不列进来（压缩比低或本身已压缩）。 */
-const COMPRESSIBLE = /^(?:text\/|application\/(?:javascript|json|manifest\+json))/
-const GZIP_MIN_BYTES = 1024
-/** Vite 产物名带 8 位内容 hash（如 `index-DBO-oDRP.js`），内容变则名变。 */
-const HASHED_ASSET = /-[A-Za-z0-9_-]{8}\.[a-z0-9]+$/
-
-async function serveStatic(req, res, rendererRoot, urlPath) {
-  const relative = decodeURIComponent(urlPath).replace(/^\/+/, '')
-  const candidate = resolve(rendererRoot, normalize(relative || 'index.html'))
-  const insideRoot = candidate === rendererRoot || candidate.startsWith(rendererRoot + sep)
-  let file = insideRoot && existsSync(candidate) ? candidate : null
-  if (file && statSync(file).isDirectory()) file = join(file, 'index.html')
-
-  if (!file || !existsSync(file)) {
-    // SPA 回退：未知路径交回前端路由
-    if (extname(relative)) {
-      sendJson(res, 404, { error: 'Not found' })
-      return
-    }
-    file = join(rendererRoot, 'index.html')
-  }
-
-  const extension = extname(file).toLowerCase()
-  // 隔离插件页面不授予 same-origin；只开放它自己的静态资源供模块/CSS读取，
-  // 不对 /api 或其它宿主数据开放跨源访问。
-  if (relative.startsWith('plugin-web/') || relative.startsWith('editor/')) res.setHeader('access-control-allow-origin', '*')
-  if (extension === '.html') {
-    res.writeHead(200, {
-      'content-type': MIME_TYPES['.html'],
-      'cache-control': 'no-store'
-    })
-    res.end(await readFile(file))
-    return
-  }
-
-  const contentType = MIME_TYPES[extension] || 'application/octet-stream'
-  const headers = {
-    'content-type': contentType,
-    // 带 hash 的产物可以永久缓存：改内容必然改名，不改名就不必重新下载。
-    // 固定名的（favicon、manifest 之类）仍走短缓存。
-    'cache-control': HASHED_ASSET.test(file)
-      ? 'public, max-age=31536000, immutable'
-      : 'public, max-age=3600'
-  }
-
-  // 运行时的重资源是 monaco/xterm 那几个 chunk，走局域网时压缩能把它们压到约 1/4。
-  // 只压文本类且够大的文件，小文件压了反而多一层开销。
-  const compressible = COMPRESSIBLE.test(contentType)
-  if (compressible) headers.vary = 'accept-encoding'
-  const size = statSync(file).size
-  if (
-    compressible &&
-    size >= GZIP_MIN_BYTES &&
-    /\bgzip\b/.test(req.headers['accept-encoding'] || '')
-  ) {
-    headers['content-encoding'] = 'gzip'
-    res.writeHead(200, headers)
-    pipeFile(res, file, createGzip({ level: 6 }))
-    return
-  }
-
-  headers['content-length'] = String(size)
-  res.writeHead(200, headers)
-  pipeFile(res, file)
-}
-
-function pipeFile(res, file, transform) {
+function pipeFile(res, file) {
   const source = createReadStream(file)
   const fail = () => {
     if (!res.headersSent) sendJson(res, 500, { error: '读取文件失败' })
     else res.end()
   }
-  // 两个流都要接 error：pipe() 只转发数据不转发错误，只挂在末端的话
-  // 读文件失败会在 source 上冒出未捕获异常。
   source.on('error', fail)
-  if (!transform) {
-    source.pipe(res)
-    return
-  }
-  transform.on('error', fail)
-  source.pipe(transform).pipe(res)
+  source.pipe(res)
 }
 
 /* -------------------------------------------------------------------- 路由 */
@@ -604,6 +509,11 @@ async function handleInvoke(req, res) {
   if (typeof channel !== 'string' || !channel) {
     sendJson(res, 400, { ok: false, error: '缺少 channel' })
     return
+  }
+  // A share cookie opens the shared page, not the live feed of other local processes.
+  // Private observation requires the same access as opening the application root.
+  if (channel === 'chat:follow' && remoteGate(req, '/') !== 'allow') {
+    return sendJson(res, 403, { ok: false, error: '实时跟随需要完整工作区访问权限' })
   }
   // Launcher operations have their own redacted operation envelope and timer.
   // Do not send their result/errors to the generic timer, which copies messages.

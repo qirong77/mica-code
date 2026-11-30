@@ -366,18 +366,18 @@ export function remoteSendBlock(status) {
  * 报上来的动作 id 数组，缺它（旧版执行端）就等于一个都不支持。界面不按「看起来应该支持」
  * 去猜，更不在本机做任何一件事：这几项在那边跑，这边只是发一句请求、看结果。
  */
-export const REMOTE_ACTION_IDS = ['commit', 'compact-quick', 'compact-model', 'compact-handoff']
+export const REMOTE_ACTION_IDS = ['commit', 'compact-tool-results', 'compact-quick', 'compact-model']
 
 /** 显示名与执行端 / 本机会话菜单用的是同一套说法，不另起一套黑话。 */
 export const REMOTE_ACTION_LABELS = {
   commit: 'Commit',
-  'compact-quick': '快速压缩',
+  'compact-tool-results': '快速压缩',
+  'compact-quick': '快速压缩（强力）',
   'compact-model': '模型压缩',
-  'compact-handoff': '交接并压缩',
 }
 
 /** 压缩类动作：执行期间不让人再发消息（它要改写的那份历史正在被改写）。 */
-const REMOTE_COMPACT_ACTIONS = new Set(['compact-quick', 'compact-model', 'compact-handoff'])
+const REMOTE_COMPACT_ACTIONS = new Set(REMOTE_ACTION_IDS.filter((action) => action !== 'commit'))
 
 /** `status.operation.status` 的全部取值；别的（旧端、脏数据）一律当「没有操作」。 */
 const REMOTE_OPERATION_STATES = new Set(['waiting', 'running', 'ok', 'skipped', 'error', 'uncertain'])

@@ -13,17 +13,26 @@
  */
 export type SyncDocumentKind = 'session' | 'config' | 'asset';
 
+/** A small host-owned config document; its cloud key is not a path under MICA_HOME. */
+export type ManagedSyncDocument = {
+  read(): Buffer | null;
+  /** Compare the exported hash and apply under the same lock as local edits. */
+  replace(bytes: Buffer | null, expectedHash: string | null): boolean;
+  /** The base is the last confirmed cloud content, not the last local export. */
+  merge(base: Buffer | null, local: Buffer | null, remote: Buffer | null): { bytes: Buffer | null; conflict: boolean };
+};
+
 /** 扫描本地目录得到的一份文件身份，不含正文。 */
 export type SyncDocumentMeta = {
-  /** 相对 MICA_HOME 的 posix 路径，例如 `sessions/01H….json`。 */
+  /** POSIX 文档键：MICA_HOME 相对路径，或宿主明确提供的 `desktop/*.json`。 */
   key: string;
   kind: SyncDocumentKind;
   /** 明文的 sha256（hex）。内容没变就不必上传，这是省流量的唯一依据。 */
   hash: string;
   size: number;
   /**
-   * 内容自己的时间戳：会话取 `updatedAt`，其余文件取 mtime。
-   * 冲突时用它判断谁更新——不能用上传时间，否则「先上线的那台」永远赢。
+   * 普通文件的冲突按内容时间戳判断：会话取 `updatedAt`，其余文件取 mtime。
+   * 托管文档由宿主按已确认基线合并，不使用这个时间戳判断胜负。
    */
   updatedAt: string;
 };
@@ -92,6 +101,8 @@ export type SyncBaseline = {
   originMachineId?: string;
   /** Explicit creation machine retained on disk when the cloud representation omits it. */
   retainedOriginMachineId?: string;
+  /** Base64 of the last confirmed cloud value for a managed document. */
+  managedContent?: string;
 };
 
 export type SyncPendingChange = SyncChange & {
@@ -132,6 +143,8 @@ export type SyncReport = {
   skipped: number;
   /** True if at least one session was added, updated or removed locally. */
   sessionsChanged?: boolean;
+  /** A host-managed non-session document was applied locally. */
+  metadataChanged?: boolean;
   message?: string;
 };
 

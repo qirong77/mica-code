@@ -204,7 +204,8 @@ async function refreshUiState(api) {
   const versions = new Map(keyVersions)
   const writing = new Set([...Object.keys(pending), ...inFlight.keys()])
   const snapshot = await api.get()
-  if (generation !== snapshotGeneration || !snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) return
+  if (generation !== snapshotGeneration) return
+  if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) throw new Error('无法读取共享工作区')
   const patch = {}
   for (const key of new Set([...Object.keys(keys), ...Object.keys(snapshot)])) {
     if (writing.has(key) || Object.hasOwn(pending, key) || inFlight.has(key)) continue
@@ -217,14 +218,17 @@ async function refreshUiState(api) {
 /** 挂载前先把运行时的界面状态取回来，页面第一帧就是正确的值（避免闪一下再对齐）。 */
 export async function ensureUiState(api = window.mica.uiState) {
   if (booted) return booted
-  booted = (async () => {
-    api.onChanged((payload) => applyRemote(payload?.keys || {}))
-    window.addEventListener('mica:transport-resync', () => {
-      // 初始快照必须先落地，才能让 ensureUiState 结束并挂载输入框。
-      void booted.then(() => refreshUiState(api)).catch((error) => console.error('[mica] 同步界面状态失败', error))
-    })
-    await refreshUiState(api)
-  })()
+  const unsubscribe = api.onChanged((payload) => applyRemote(payload?.keys || {}))
+  const resync = () => {
+    void booted.then(() => refreshUiState(api)).catch((error) => console.error('[mica] 同步界面状态失败', error))
+  }
+  window.addEventListener('mica:transport-resync', resync)
+  booted = refreshUiState(api).catch((error) => {
+    unsubscribe?.()
+    window.removeEventListener('mica:transport-resync', resync)
+    booted = null
+    throw error
+  })
   return booted
 }
 

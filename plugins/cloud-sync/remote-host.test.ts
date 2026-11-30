@@ -1053,7 +1053,7 @@ describe('remote host compact', () => {
   it('accepts only the three declared actions', async () => {
     const h = harness();
     const connection = await h.pool.open({ cwd: h.workDir, conversationId: 'conv-1' });
-    for (const action of ['delete', 'model2', '', null, 'QUICK']) {
+    for (const action of ['handoff', 'delete', 'model2', '', null, 'QUICK']) {
       const result = await h.pool.compact(connection, action as any, connection.sessionId);
       expect(result).toMatchObject({ ok: false, outcome: 'declined', code: 'unknown_action' });
     }
@@ -1220,7 +1220,7 @@ describe('remote host compact', () => {
     const h = harness();
     const connection = await h.pool.open({ cwd: h.workDir, conversationId: 'conv-1' });
     h.server.holdMenu = true;
-    const running = h.pool.compact(connection, 'handoff', connection.sessionId);
+    const running = h.pool.compact(connection, 'tool-results', connection.sessionId);
     h.pool.disposeAll();
     expect(await running).toMatchObject({ ok: false, outcome: 'cancelled' });
   });

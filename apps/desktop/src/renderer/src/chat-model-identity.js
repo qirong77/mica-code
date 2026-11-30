@@ -23,6 +23,19 @@ export function modelProviderGroups(models) {
   return [...groups.values()]
 }
 
+export function modelCascaderOptions(models) {
+  return modelProviderGroups(models).map((group) => ({
+    value: `provider:${group.value}`,
+    label: group.label,
+    children: group.models
+  }))
+}
+
+export function modelSelectionPath(options, modelId) {
+  const provider = options.find((item) => item.children.some((child) => child.value === modelId))
+  return provider ? [provider.value, modelId] : []
+}
+
 /**
  * 「服务商 / 模型 + 推理强度」同一个入口上的文案：完整模型 id + 这一轮真正会发出去的档位。
  *

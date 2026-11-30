@@ -12,6 +12,7 @@ function sameMap(a, b) {
 export function createSessionSyncState({
   onProgress,
   onSources,
+  onMetadataChanged,
   onChanged,
   readHues,
   saveHues,
@@ -98,6 +99,10 @@ export function createSessionSyncState({
             onChanged()
           }, changeBatchMs)
           changeTimer.unref?.()
+        },
+        metadataChanged() {
+          if (disposed) return
+          onMetadataChanged?.()
         },
         sources(rows) {
           if (disposed || !Array.isArray(rows)) return

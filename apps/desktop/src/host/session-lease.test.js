@@ -24,6 +24,7 @@ describe('createTurnLeaseProbe', () => {
     const dir = lockDirWith('s1', JSON.stringify({ pid: process.pid, token: 't' }))
     const hasLease = createTurnLeaseProbe({ lockDir: () => join(dir, '.turn-locks') })
     expect(hasLease('s1')).toBe(true)
+    expect(hasLease('s1', process.pid)).toBe(false)
   })
 
   it('treats a dead owner as released', () => {

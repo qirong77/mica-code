@@ -1,6 +1,6 @@
 # 自托管 mica-cloud
 
-一个 `combined` 进程同时提供文件同步和远程工作区中转。每台电脑在「设置 → 插件 → mica-cloud」填写同一个 HTTPS API 地址和密码。文件同步开关控制会话与配置同步。「连接工作区」单独控制本机的共享和远程访问。详见[插件使用说明](../../plugins/cloud-sync/README.md)。
+一个 `combined` 进程同时提供文件同步和远程工作区中转。每台电脑在「设置 → 插件 → mica-cloud」填写同一个 HTTPS API 地址和密码，文件同步与本机的共享 / 远程访问都随之自动开启；「同步会话与配置」开关只暂停会话与配置同步，清掉凭据则两者一起断开。详见[插件使用说明](../../plugins/cloud-sync/README.md)。
 
 ## Linux 部署
 
@@ -168,7 +168,7 @@ bun run apps/sync/scripts/migrate-plaintext.ts --account "$ACCOUNT_ID" --shadow 
 
 ## 数据与接口
 
-文件同步 v2 使用 `/v2/handshake` 登记机器，`/v2/changes` 读取增量，`/v2/documents` 按 `baseVersion` 写入或删除。单次写入包含元数据和原字节的标准 base64。大文件通过 `POST /v2/uploads` 登记，以 `application/octet-stream` 请求体逐片 PUT，提交时核对大小、SHA-256 和基线版本。重复登记返回缺片序号，重复提交返回原回执。下载按字节偏移读取，客户端核对版本、长度和 SHA-256。版本冲突返回 HTTP 409 和当前元数据。
+文件同步 v2 使用 `/v2/handshake` 登记机器，`/v2/changes` 读取增量，`/v2/documents` 按 `baseVersion` 写入或删除。单次写入包含元数据和原字节的标准 base64。桌面宿主也可以登记 `desktop/*.json` 形式的托管文档；服务端只把它当作带版本的 JSON 字节保存，不解析其 Projects 语义，合并与本地路径边界由客户端负责。大文件通过 `POST /v2/uploads` 登记，以 `application/octet-stream` 请求体逐片 PUT，提交时核对大小、SHA-256 和基线版本。重复登记返回缺片序号，重复提交返回原回执。下载按字节偏移读取，客户端核对版本、长度和 SHA-256。版本冲突返回 HTTP 409 和当前元数据。
 
 文件传输使用标准 HTTPS，可由部署方的 HTTPS 代理审计。客户端、同步服务和持有相应 Store 读取权限的主体均可读取文件原文。旧 `/v1/` 文件接口对已验证的账号返回 HTTP 426 并提示升级。`GET /health` 和需要令牌的 `GET /v1/status` 继续供已有客户端核实服务模式和账号。
 

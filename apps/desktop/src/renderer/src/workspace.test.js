@@ -4,6 +4,7 @@ import {
   createColdStartTerminal,
   dedupeSessionNodes,
   normalizeNodes,
+  openInitialSession,
   pickReusableDraft
 } from './workspace'
 
@@ -18,6 +19,23 @@ const draft = (id, overrides = {}) => ({
   lastActiveAt: 0,
   state: { opened: false, selected: false },
   ...overrides
+})
+
+describe('session deep link before the sidebar is available', () => {
+  const nodes = [draft('active'), draft('linked', { sessionId: 'wanted' })]
+  const stored = { nodes, activeId: 'active', selectedId: 'active' }
+
+  it('starts on the existing linked tab and preserves the normal start without a link', () => {
+    expect(openInitialSession(stored, null)).toBe(stored)
+    expect(openInitialSession(stored, 'wanted')).toEqual({ nodes, activeId: 'linked', selectedId: 'linked' })
+  })
+
+  it('opens an unlisted session without discarding tabs or introducing a default draft', () => {
+    const opened = openInitialSession(stored, 'unlisted')
+    expect(opened.nodes.slice(0, 2)).toEqual(nodes)
+    expect(opened.nodes[2]).toMatchObject({ id: opened.activeId, sessionId: 'unlisted', cwd: null })
+    expect(openInitialSession(null, 'unlisted').nodes).toHaveLength(1)
+  })
 })
 
 describe('createColdStartTerminal', () => {

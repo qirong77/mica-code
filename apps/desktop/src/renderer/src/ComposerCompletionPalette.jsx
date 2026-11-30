@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { IconCommand } from '@tabler/icons-react'
-import { useQuickPickAnchor } from './quick-pick-anchor'
+import { IconAt, IconPuzzle } from '@tabler/icons-react'
+import { QuickPickDialog } from './QuickPickDialog'
 
 /**
  * 输入框补全的候选浮层（`@` 文件 / `/` skill）。
@@ -37,12 +37,6 @@ export default function ComposerCompletionPalette({
   const isCapabilities = Boolean(onFilter)
   const pinnedHeightRef = useRef(0)
   const [pinnedHeight, setPinnedHeight] = useState(0)
-  // 贴着触发按钮定位；按钮不存在时（工具栏还没渲染出来）退回输入框底部那一块。
-  const anchorStyle = useQuickPickAnchor(anchorRef, { align: 'start' })
-  const fallbackStyle = useQuickPickAnchor(fallbackRef, { align: 'start', enabled: !anchorStyle })
-  const style = anchorStyle || fallbackStyle
-  const panelStyle = isCapabilities && pinnedHeight ? { ...style, height: pinnedHeight } : style
-
   // 高度只钉在能力浮层上（`@` 文件补全跟着内容走，边打字边收是它该有的样子）。
   // 列表外的高度包括 head、footer 和面板边框。
   useLayoutEffect(() => {
@@ -69,18 +63,12 @@ export default function ComposerCompletionPalette({
   }, [activeIndex, items.length])
 
   return (
-    <section
-      role="dialog"
-      aria-label={title}
-      className={`quick-pick-dialog mica-picker-surface chat-completion-palette${isCapabilities ? ' is-capabilities' : ''}`}
-      // 同一个实例可能从 `/` 切成 `@`（触发字符换了但浮层位置没变），那时不能用上一种的钉高
-      style={panelStyle}
-    >
-      <div className="quick-pick-head chat-completion-head">
-        <span className="chat-completion-title">
-          <IconCommand size={13} aria-hidden="true" />
-          {title}
-        </span>
+    <QuickPickDialog
+      title={title} icon={isCapabilities ? <IconPuzzle size={15} /> : <IconAt size={15} />}
+      anchorRef={anchorRef} fallbackRef={fallbackRef}
+      className={`chat-completion-palette${isCapabilities ? ' is-capabilities' : ''}`}
+      style={isCapabilities && pinnedHeight ? { height: pinnedHeight } : undefined}
+      headerExtra={<>
         {items.length > 0 && (
           <span className="chat-completion-count mica-picker-meta">{items.length} 项</span>
         )}
@@ -104,7 +92,8 @@ export default function ComposerCompletionPalette({
             ))}
           </div>
         )}
-      </div>
+      </>}
+    >
       <div
         ref={bodyRef}
         className="quick-pick-list chat-completion-list"
@@ -140,7 +129,7 @@ export default function ComposerCompletionPalette({
       <footer className="quick-pick-status">
         <span>↑↓ 选择 · Enter/Tab 插入 · Esc 关闭</span>
       </footer>
-    </section>
+    </QuickPickDialog>
   )
 }
 

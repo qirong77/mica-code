@@ -18,6 +18,7 @@ export { isProcessAlive, listRecentSessionFiles, listSessionTurnLocks, readFileH
 export { readSessionWrites, recordSessionWrite, sessionWritesPath } from './sessionWrites.js';
 // 保存后紧接着算内容签名时用：省掉一次整份序列化（见 sessionStore 里的说明）。
 export { takeLastSerializedSession } from './sessionStore.js';
+export type { LiveActivity, LiveTurnDisplay } from './liveTurn.js';
 
 export type {
   PersistedRuntimeSnapshot,

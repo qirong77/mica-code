@@ -22,8 +22,10 @@ import {
 import type { PushResult, SyncClient } from './client.js';
 import {
   emptyReport,
+  type ManagedSyncDocument,
   type SyncBaseline,
   type SyncChange,
+  type SyncDocumentKind,
   type SyncDocumentRecord,
   type SyncPendingChange,
   type SyncReport,
@@ -45,6 +47,8 @@ export type SyncDeps = {
   progress?: (progress: Progress) => void;
   /** One tracker per active account. Close it when the plugin stops and invalidate it on account changes. */
   tracker?: ReturnType<typeof createDocumentTracker>;
+  /** Explicit host exports in the reserved desktop/*.json namespace. */
+  managedDocuments?: ReadonlyMap<string, ManagedSyncDocument>;
 };
 export type SyncOutcome = { state: SyncState; report: SyncReport };
 
@@ -54,10 +58,11 @@ const machinePattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const sessionId = (key: string) => key.slice('sessions/'.length, -'.json'.length);
 const clean = (local: Local, base: SyncBaseline) => local.hash === (base.localHash ?? base.hash);
 const emptyPlugins = sha256Hex(sharedPluginState(Buffer.from('{"disabled":[]}')));
+const MAX_MANAGED_BYTES = 1024 * 1024;
 
-function validateMeta(row: Metadata) {
+function validateMeta(row: Metadata, kind: SyncDocumentKind | null) {
   if (
-    classifyDocumentKey(row.key) !== row.kind ||
+    kind !== row.kind ||
     !Number.isSafeInteger(row.version) ||
     row.version < 1 ||
     (row.deleted !== undefined && typeof row.deleted !== 'boolean') ||
@@ -68,8 +73,8 @@ function validateMeta(row: Metadata) {
   )
     throw new Error(`同步记录无效：${row.key}`);
 }
-function validateVersion(expected: Metadata, current: Metadata) {
-  validateMeta(current);
+function validateVersion(expected: Metadata, current: Metadata, kind: SyncDocumentKind | null) {
+  validateMeta(current, kind);
   if (
     current.key !== expected.key ||
     current.version < expected.version ||
@@ -155,9 +160,14 @@ class SyncRound {
   private lastNotification = 0;
   private progressCounts = { pull: 0, push: 0 };
   private progressDirection?: Progress['direction'];
+  private managed = new Map<string, ManagedSyncDocument>();
   constructor(private deps: SyncDeps) {
     this.max = deps.maxDocumentBytes ?? DEFAULT_MAX_DOCUMENT_BYTES;
     this.state = { ...deps.state, documents: { ...deps.state.documents }, pending: { ...deps.state.pending } };
+    for (const [key, document] of deps.managedDocuments ?? []) {
+      if (!/^desktop\/[a-z][a-z0-9-]{0,60}\.json$/.test(key)) throw new Error(`无效的桌面同步文档键：${key}`);
+      this.managed.set(key, document);
+    }
   }
   private active() {
     this.deps.checkActive?.();
@@ -223,8 +233,59 @@ class SyncRound {
       ? row.machineId
       : undefined;
   }
+  private kind(key: string) {
+    return this.managed.has(key) ? 'config' : classifyDocumentKey(key);
+  }
+  private limit(key: string) {
+    return this.managed.has(key) ? Math.min(this.max, MAX_MANAGED_BYTES) : this.max;
+  }
+  private managedMeta(key: string, bytes: Buffer): Local {
+    if (bytes.length > this.limit(key)) throw new Error(`桌面同步文档超过大小上限：${key}`);
+    const hash = sha256Hex(bytes);
+    const mtimeMs = Date.now();
+    return { key, kind: 'config', hash, size: bytes.length, signature: hash, mtimeMs, updatedAt: new Date(mtimeMs).toISOString(), bytes };
+  }
   private inspect(key: string) {
+    const document = this.managed.get(key);
+    if (document) {
+      const bytes = document.read();
+      return bytes ? this.managedMeta(key, bytes) : null;
+    }
     return inspectDocument(this.deps.home, key, this.state.documents[key], this.max);
+  }
+  private identity(key: string) {
+    const document = this.managed.get(key);
+    if (!document) return fileIdentity(this.deps.home, key);
+    const bytes = document.read();
+    return bytes ? this.managedMeta(key, bytes).signature : null;
+  }
+  private managedBase(key: string) {
+    const base = this.state.documents[key];
+    if (base?.managedContent === undefined) return null;
+    return body({ ...base, key, machineId: this.deps.machineId, kind: 'config', content: base.managedContent }, this.limit(key));
+  }
+  private reconcileManaged(record: Metadata, local: Local | null, remote: Buffer | null) {
+    const key = record.key;
+    const document = this.managed.get(key)!;
+    const previous = local ? this.getBytes(local) : null;
+    const { bytes, conflict } = document.merge(this.managedBase(key), previous, remote);
+    const merged = bytes ? this.managedMeta(key, bytes) : null;
+    if (conflict) {
+      backup(this.deps.home, key, previous, record.version);
+      backup(this.deps.home, key, remote, record.version);
+    }
+    if (merged?.hash !== local?.hash) {
+      if (!document.replace(bytes, local?.hash ?? null)) throw new DocumentChanged(key);
+      this.report.metadataChanged = true;
+      if (merged) this.report.downloaded++;
+      else this.report.deleted++;
+    }
+    if (conflict) this.report.conflicts++;
+    // The cloud baseline is the downloaded value, not the union. If the next
+    // upload loses a CAS, a deletion in the newer cloud version still counts.
+    this.acknowledge(record, merged?.hash === record.hash ? merged : undefined, {
+      ...(remote ? { managedContent: remote.toString('base64'), size: remote.length } : {}),
+    });
   }
   private skip(key: string) {
     this.report.skipped++;
@@ -245,8 +306,9 @@ class SyncRound {
       for (const row of batch.entries) {
         if (row.cursor !== ++cursor || typeof row.deleted !== 'boolean' || typeof row.key !== 'string')
           throw new Error('同步变更游标不连续');
-        if (classifyDocumentKey(row.key)) {
-          validateMeta(row);
+        const kind = this.kind(row.key);
+        if (kind) {
+          validateMeta(row, kind);
           const prior =
             seen.get(row.key) ??
             (since ? (this.state.pending[row.key]?.feedVersion ?? this.state.documents[row.key]?.feedVersion) : 0);
@@ -260,13 +322,13 @@ class SyncRound {
             throw new Error(`已确认版本的内容发生变化：${row.key}`);
           }
           const pending = this.state.pending[row.key];
-          if (pending && !pending.checkMissing && pending.version === row.version) validateVersion(pending, row);
+          if (pending && !pending.checkMissing && pending.version === row.version) validateVersion(pending, row, kind);
           seen.set(row.key, row.version);
         }
       }
       if (batch.nextCursor !== cursor || (batch.hasMore && cursor === since)) throw new Error('同步变更页游标无效');
       for (const row of batch.entries) {
-        if (!classifyDocumentKey(row.key)) continue;
+        if (!this.kind(row.key)) continue;
         const base = this.state.documents[row.key];
         const pending = this.state.pending[row.key];
         if (base && row.version <= base.version) {
@@ -300,6 +362,29 @@ class SyncRound {
     return false;
   }
 
+  /** An older client may have advanced the account cursor past a key it didn't understand. */
+  private async discoverManaged() {
+    const fetched = new Map<string, SyncDocumentRecord>();
+    if (!this.deps.state.cursor) return fetched;
+    for (const key of this.managed.keys()) {
+      if (this.state.documents[key] || this.state.pending[key]) continue;
+      this.active();
+      const record = await this.deps.client.getDocument(key);
+      this.active();
+      if (!record) {
+        // Record verified absence as version zero so idle rounds don't keep probing.
+        this.remember(key, { version: 0, hash: '', size: 0, mtimeMs: -1, updatedAt: '', deleted: true });
+        continue;
+      }
+      validateMeta(record, 'config');
+      if (record.key !== key) throw new Error(`同步记录与文档键不符：${key}`);
+      this.state.pending[key] = asPending(record, this.state.cursor);
+      this.changes++;
+      fetched.set(key, record);
+    }
+    return fetched;
+  }
+
   /** Only the synchronous snapshot/replace section holds the same turn lease as the session writer. */
   private withLease(key: string, action: () => void) {
     this.active();
@@ -318,10 +403,12 @@ class SyncRound {
     }
   }
 
-  private async reconcile(entry: SyncPendingChange) {
+  private async reconcile(entry: SyncPendingChange, fetched?: SyncDocumentRecord) {
     const key = entry.key;
+    const managed = this.managed.has(key);
+    const limit = this.limit(key);
     const base = this.state.documents[key];
-    if (entry.requiredBytes && entry.requiredBytes > this.max) {
+    if (entry.requiredBytes && entry.requiredBytes > limit) {
       this.report.message = `远端文档超过本机同步大小上限：${key}`;
       this.skip(key);
       return;
@@ -355,7 +442,10 @@ class SyncRound {
       const fields = entry.kind === 'session' ? sessionFields(this.getBytes(local), key) : {};
       const trusted = base?.retainedOriginMachineId ?? base?.originMachineId;
       if (!trusted || trusted.toLowerCase() === fields.originMachineId?.toLowerCase()) {
-        this.acknowledge(entry, local, { ...fields, sourceMachineId: entry.receivedFrom ?? base?.sourceMachineId });
+        this.acknowledge(entry, local, {
+          ...fields, sourceMachineId: entry.receivedFrom ?? base?.sourceMachineId,
+          ...(managed ? { managedContent: this.getBytes(local).toString('base64') } : {}),
+        });
         if (entry.receivedFrom) this.noteLocalWrite(entry);
         return;
       }
@@ -369,19 +459,19 @@ class SyncRound {
     // A lease is already held during startup/resume, before turnState is written. Avoid repeated large GETs.
     this.withLease(key, () => {});
     this.progress('pull');
-    const record = await this.deps.client.getDocument(key);
+    const record = fetched ?? await this.deps.client.getDocument(key);
     this.active();
     if (!record) throw new Error(`服务端缺少变更所指的文档：${key}`);
     if (entry.checkMissing) {
-      validateMeta(record);
+      validateMeta(record, this.kind(key));
       if (
         record.key !== key ||
         (base && (record.version < base.version || (record.version === base.version && record.hash !== base.hash)))
       )
         throw new Error(`同步记录与已确认版本不符：${key}`);
-    } else validateVersion(entry, record);
+    } else validateVersion(entry, record, this.kind(key));
     if (record.deleted && (record.size !== 0 || record.content !== undefined)) throw new Error(`墓碑含有正文：${key}`);
-    if (!record.deleted && Number.isSafeInteger(record.size) && record.size > this.max) {
+    if (!record.deleted && Number.isSafeInteger(record.size) && record.size > limit) {
       this.state.pending[key] = {
         ...asPending(record, entry.cursor),
         feedVersion: entry.feedVersion,
@@ -392,7 +482,7 @@ class SyncRound {
       this.skip(key);
       return;
     }
-    const remoteBytes = record.deleted ? null : body(record, this.max);
+    const remoteBytes = record.deleted ? null : body(record, limit);
     if (!local && remoteBytes && this.source(record) && !entry.receivedFrom) {
       this.state.pending[key] = {
         ...asPending(record, entry.cursor),
@@ -404,6 +494,11 @@ class SyncRound {
     }
     this.progress('pull', true);
     this.active();
+    if (managed) {
+      if (this.identity(key) !== (local?.signature ?? null)) throw new DocumentChanged(key);
+      this.reconcileManaged(record, local, remoteBytes);
+      return;
+    }
     this.withLease(key, () => {
       if (fileIdentity(this.deps.home, key) !== (local?.signature ?? null)) throw new DocumentChanged(key);
       const remoteFields = remoteBytes && record.kind === 'session' ? sessionFields(remoteBytes, key) : {};
@@ -513,9 +608,9 @@ class SyncRound {
       this.noteLocalWrite(record);
     });
   }
-  private async pull(entry: SyncPendingChange) {
+  private async pull(entry: SyncPendingChange, fetched?: SyncDocumentRecord) {
     try {
-      await this.reconcile(entry);
+      await this.reconcile(entry, fetched);
     } catch (error) {
       if (!(error instanceof DocumentChanged)) throw error;
       this.skip(entry.key);
@@ -527,13 +622,13 @@ class SyncRound {
   private async plan(keys: Set<string>) {
     const writes = new Map<string, string | null>();
     for (const key of keys) {
-      if (!classifyDocumentKey(key)) continue;
+      if (!this.kind(key)) continue;
       const base = this.state.documents[key];
       const approved = this.state.pending[key]?.pushHash;
       if (!base && !approved) {
         // For brand-new keys there is no origin/baseline to reconcile. Read their bytes once, at send time.
         try {
-          const identity = fileIdentity(this.deps.home, key);
+          const identity = this.identity(key);
           if (identity) writes.set(key, identity);
         } catch {
           this.skip(key);
@@ -552,7 +647,12 @@ class SyncRound {
         continue;
       }
       if (!local) {
-        if (base && !base.deleted && base.hash && base.mtimeMs >= 0) writes.set(key, null);
+        const document = this.managed.get(key);
+        if (document) {
+          // A missing desktop store (e.g. a fresh runtime) isn't an explicit clear.
+          const bytes = this.managedBase(key);
+          if (bytes && !document.replace(bytes, null)) this.skip(key);
+        } else if (base && !base.deleted && base.hash && base.mtimeMs >= 0) writes.set(key, null);
         continue;
       }
       if (
@@ -676,13 +776,13 @@ class SyncRound {
       return false;
     }
     if (!approved && (local ? base && clean(local, base) : !base || base.deleted || base.mtimeMs < 0)) return true;
-    const kind = classifyDocumentKey(key)!;
+    const kind = this.kind(key)!;
     const version = approved?.version ?? base?.version ?? 0;
     let bytes: Buffer | undefined;
     this.active();
     try {
       this.withLease(key, () => {
-        if (fileIdentity(this.deps.home, key) !== (local?.signature ?? null)) throw new DocumentChanged(key);
+        if (this.identity(key) !== (local?.signature ?? null)) throw new DocumentChanged(key);
         if (local) bytes = this.getBytes(local);
       });
     } catch (error) {
@@ -703,7 +803,7 @@ class SyncRound {
     const fields = bytes && kind === 'session' ? sessionFields(bytes, key) : {};
     this.progress('push');
     this.active();
-    if (fileIdentity(this.deps.home, key) !== planned) {
+    if (this.identity(key) !== planned) {
       this.skip(key);
       return !approved;
     }
@@ -730,7 +830,7 @@ class SyncRound {
         return false;
       }
       if (current.key !== key || current.version <= version) throw new Error(`同步冲突缺少可核对的版本：${key}`);
-      validateMeta(current);
+      validateMeta(current, kind);
       if (current.hash !== request.hash || !!current.deleted !== !bytes) {
         this.state.pending[key] = { ...asPending(current, this.state.cursor), review: true };
         this.changes++;
@@ -743,6 +843,7 @@ class SyncRound {
     this.acknowledge(remote, local ?? undefined, {
       ...fields,
       sourceMachineId: bytes ? base?.sourceMachineId : undefined,
+      ...(bytes && this.managed.has(key) ? { managedContent: bytes.toString('base64') } : {}),
     });
     this.progress('push', true);
     await this.save(true);
@@ -757,9 +858,10 @@ class SyncRound {
       platform: this.deps.platform ?? `${process.platform}-${process.arch}`,
     });
     const caughtUp = await this.changesFeed();
-    const pendingKeys = Object.keys(this.state.pending);
-    for (const key of pendingKeys) await this.pull(this.state.pending[key]!);
-    const blocked = () => Object.values(this.state.pending).some((entry) => !entry.pushHash);
+    const discovered = caughtUp ? await this.discoverManaged() : undefined;
+    const pendingKeys = Object.keys(this.state.pending).filter((key) => this.kind(key));
+    for (const key of pendingKeys) await this.pull(this.state.pending[key]!, discovered?.get(key));
+    const blocked = () => Object.values(this.state.pending).some((entry) => this.kind(entry.key) && !entry.pushHash);
     let complete = caughtUp && !blocked();
     if (complete) {
       const changed = this.deps.tracker?.take();
@@ -767,6 +869,7 @@ class SyncRound {
         ? new Set(changed)
         : new Set([...documentKeys(this.deps.home), ...Object.keys(this.state.documents)]);
       for (const key of pendingKeys) keys.add(key);
+      for (const key of this.managed.keys()) keys.add(key);
       const writes = await this.plan(keys);
       await this.save(true);
       complete = !blocked();

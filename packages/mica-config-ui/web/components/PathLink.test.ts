@@ -38,6 +38,8 @@ describe('路径链接', () => {
     expect(html).toContain('/tmp/plugin-todo.log');
     // 只开一个动作时少一个选项：这里两个都有，标题提一句快捷键
     expect(html).toContain('⌘ / Ctrl');
+    expect(html).toContain('aria-haspopup="menu"');
+    expect(html).toContain('aria-expanded="false"');
   });
 
   it('只有「在 Finder 中打开」时不提编辑器快捷键', () => {

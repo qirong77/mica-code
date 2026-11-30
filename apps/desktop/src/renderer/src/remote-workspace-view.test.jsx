@@ -6,7 +6,7 @@ import { createElement } from '../../../../../node_modules/react/index.js'
 import { renderToStaticMarkup } from '../../../../../node_modules/react-dom/server.node.js'
 const { createPluginHostApi } = await import('./plugin-host.js')
 const { PluginPage } = await import('./PluginPage.jsx')
-const { Page, Composer, Launcher, RemoteActionMenu } = await import('../../../../../plugins/cloud-sync/desktop.jsx')
+const { Page, Composer, Launcher, RemoteActionMenu, ConnectedDeviceList } = await import('../../../../../plugins/cloud-sync/desktop.jsx')
 const { remoteActionItems, remoteActionTarget } = await import('../../../../../plugins/cloud-sync/remote-workspace.js')
 
 /**
@@ -167,7 +167,7 @@ describe('远程动作菜单', () => {
     ready: true,
     pending: null,
     awaitingConfirmation: false,
-    actions: ['commit', 'compact-quick', 'compact-model', 'compact-handoff'],
+    actions: ['commit', 'compact-tool-results', 'compact-quick', 'compact-model'],
     operation: null,
     ...patch
   })
@@ -194,11 +194,11 @@ describe('远程动作菜单', () => {
     expect(html).toContain('office-mac')
     expect(html).toContain('/srv/app')
     expect(html).toContain('这些动作在那台电脑上执行')
-    for (const label of ['Commit', '快速压缩', '模型压缩', '交接并压缩']) {
-      expect(html).toContain(label)
+    for (const label of ['Commit', '快速压缩', '快速压缩（强力）', '模型压缩']) {
+      expect(html).toContain(`>${label}</span>`)
     }
     // 只提供这四个远程动作：重试 / Fork / 分享 / Clear 这些本机项一个都不许出现
-    for (const local of ['重试', 'Fork', '分享链接', 'Clear', '查看详情']) {
+    for (const local of ['重试', 'Fork', '分享链接', 'Clear', '查看详情', '交接并压缩']) {
       expect(html).not.toContain(local)
     }
   })
@@ -235,12 +235,32 @@ describe('远程动作菜单', () => {
 })
 
 describe('输入框入口', () => {
+  test('只列在线设备，添加设备始终是最后一个动作', () => {
+    const catalog = {
+      devices: [
+        { deviceId: 'a', name: 'Office Mac', online: true, workspaces: ['/project'] },
+        { deviceId: 'b', name: 'Offline Mac', online: false }
+      ],
+      recent: [{ conversationId: 'c', title: 'Remote conversation' }]
+    }
+    const render = (props) => renderToStaticMarkup(createElement(ConnectedDeviceList, props))
+    const buttons = (html) => Array.from(html.matchAll(/<button\b[^>]*>(.*?)<\/button>/gs), ([, body]) => body.replace(/<[^>]+>/g, ''))
+    const html = render({ catalog })
+    expect(buttons(html)).toEqual(['Office Mac', '添加设备'])
+    expect(html).not.toContain('/project')
+    expect(html).not.toContain('Remote conversation')
+    for (const [props, text] of [[{}, '暂无已连接设备'], [{ loading: true }, '正在读取设备'], [{ error: '连接失败' }, '连接失败']]) {
+      expect(render(props)).toContain(text)
+      expect(buttons(render(props))).toEqual(['添加设备'])
+    }
+  })
+
   test('设备入口使用工具条按钮，设备选择菜单初始收起', () => {
     const html = renderToStaticMarkup(
       createElement(Composer, { api: { launcher: null, openPage: () => true }, isMobile: false })
     )
     expect(html).toContain('arco-btn chat-context-action cloud-sync-device-trigger')
-    expect(html).toContain('aria-haspopup="menu"')
+    expect(html).toContain('aria-haspopup="dialog"')
     expect(html).toContain('aria-expanded="false"')
     expect(html).toContain('设备')
   })

@@ -427,6 +427,7 @@ export function createHeadlessPluginHost(options: HeadlessPluginHostOptions): He
                     pluginId,
                     conversationMessages: () => getConversationMessages(),
                     ...(hook?.mode ? { mode: hook.mode } : {}),
+                    ...(hook?.clearToolResultsOnly ? { clearToolResultsOnly: true } : {}),
                     ...(hook?.modelAboveTokens !== undefined
                       ? { modelAboveTokens: hook.modelAboveTokens }
                       : {}),

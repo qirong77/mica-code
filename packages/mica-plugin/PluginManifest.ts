@@ -189,12 +189,14 @@ export type PluginManifest = {
 };
 
 export type PluginStatusField = {
-  /** `data.json` 里的键名。 */
+  /** 状态文件里的键名。 */
   key: string;
   /** 页面上的标签。 */
   label: string;
   /** `link` 渲染成可点开的地址；`text` 就是一行字。 */
   type: PluginStatusType;
+  /** 读独立的 documents/status.json，详情可见时自动刷新。 */
+  live?: boolean;
 };
 
 export const PLUGIN_STATUS_TYPES = ['text', 'link'] as const;
@@ -980,7 +982,10 @@ function readStatus(input: unknown): { ok: true; value: PluginStatusField[] } | 
     if (type !== 'text' && type !== 'link') {
       return { ok: false, error: `status.${key} 的 type 只能是 text 或 link` };
     }
-    fields.push({ key, label: raw.label.trim(), type });
+    if (raw.live !== undefined && typeof raw.live !== 'boolean') {
+      return { ok: false, error: `status.${key} 的 live 必须是布尔值` };
+    }
+    fields.push({ key, label: raw.label.trim(), type, ...(raw.live === true ? { live: true } : {}) });
   }
   return { ok: true, value: fields };
 }
@@ -1017,7 +1022,13 @@ function readActions(input: unknown): { ok: true; value: PluginActionDeclaration
       };
     }
     const description = typeof raw.description === 'string' ? raw.description.trim() : '';
-    actions.push({ key, label: raw.label.trim(), description, tone: tone as PluginActionTone });
+    if (raw.requiresSavedSettings !== undefined && typeof raw.requiresSavedSettings !== 'boolean') {
+      return { ok: false, error: `actions.${key} 的 requiresSavedSettings 必须是布尔值` };
+    }
+    actions.push({
+      key, label: raw.label.trim(), description, tone: tone as PluginActionTone,
+      ...(raw.requiresSavedSettings === true ? { requiresSavedSettings: true } : {}),
+    });
   }
   return { ok: true, value: actions };
 }

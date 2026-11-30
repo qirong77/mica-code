@@ -441,7 +441,7 @@ export type ConfigWebPlugin = {
   desktopComposer?: boolean;
   /**
    * 清单声明的运行状态行（清单 `status`）。值来自插件自己写的
-   * `plugin-data/<id>/data.json`，宿主管不到插件的运行态，也就不替它编造；
+   * 插件数据（`data.json`，或 live 行用 `documents/status.json`），宿主不替插件编造；
    * 插件还没写过这个键时为 `null`，页面显示占位。
    */
   status: ConfigWebPluginStatusField[];
@@ -512,6 +512,7 @@ export type ConfigWebPluginAction = {
   label: string;
   description: string;
   tone: 'primary' | 'neutral' | 'danger';
+  requiresSavedSettings?: boolean;
 };
 
 /**
@@ -604,6 +605,9 @@ export type ConfigWebPluginStatusField = {
   key: string;
   label: string;
   type: 'text' | 'link';
+  live?: boolean;
+  /** 过期的快照不能再冒充当前运行状态。 */
+  expiresAt?: number;
   /** 插件写下的值；`null` 表示它还没上报过这个键。 */
   value: string | null;
   /**

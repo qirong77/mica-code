@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,8 +7,6 @@ import { createRemoteRelay, type RemoteFrameInput, type RemoteRole } from '@apps
 import { createPluginAskBroker, type PluginAskHost } from '@apps/cli/src/headless/PluginAskBroker.js';
 import type { MicaAskAnswerParams, MicaAskPending } from '@packages/mica-runtime/index.js';
 import { readPluginData, writePluginData } from '@packages/mica-plugin/PluginData.js';
-import { writeTextFileAtomic } from '@packages/mica-config/atomicWrite.js';
-import { ensureMachineIdentity } from '@packages/mica-config/index.js';
 import { deriveSpaceKeys } from '@packages/mica-sync/index.js';
 import createLauncher from './launcher.js';
 import { AskUserTool } from '../ask/AskTool.js';
@@ -113,17 +110,7 @@ it('routes chat, Commit, compaction and Ask to the bound workspace across lost r
       expect(connection.cwd).toBe(cwd);
       compacted.push([sessionId, action]);
       hooks.onEvent(connection, { type: 'history.replaced' });
-      if (action === 'handoff') {
-        hooks.onEvent(connection, { type: 'turn.input', text: '保存交接记录' });
-        connection.activeTurnId = 'plugin-turn';
-        hooks.onEvent(connection, { type: 'turn.started', turn_id: connection.activeTurnId });
-      }
       return { ok: true, message: `${action} 已处理` };
-    },
-    async interrupt(connection: Connection) {
-      expect(connection.activeTurnId).toBe('plugin-turn');
-      connection.activeTurnId = null;
-      hooks.onEvent(connection, { type: 'turn.completed', turn: { status: 'interrupted' } });
     },
     reapIdle() {},
     disposeAll() {},
@@ -140,7 +127,7 @@ it('routes chat, Commit, compaction and Ask to the bound workspace across lost r
       title: '家里项目',
       messages: [{ role: 'assistant', text: `会话记录 ${sessionId}` }],
     }),
-    availableActions: () => ['commit', 'compact-quick', 'compact-model', 'compact-handoff'],
+    availableActions: () => ['commit', 'compact-tool-results', 'compact-quick', 'compact-model'],
     listSessions: () => catalogSessions,
   };
   const makeA = () =>
@@ -261,23 +248,18 @@ it('routes chat, Commit, compaction and Ask to the bound workspace across lost r
       events: [],
       operation: null,
     });
-    for (const mode of ['model', 'handoff']) {
+    for (const mode of ['tool-results', 'model']) {
       await a.request('remoteAction', { ...menu, requestId: mode, action: `compact-${mode}` });
       await b.tick();
       expect((await a.request('remotePoll', target)).operation).toMatchObject({ requestId: mode, status: 'ok' });
     }
-    expect(compacted).toEqual(['quick', 'model', 'handoff'].map((mode) => [waiting.sessionId, mode]));
-    const handoff = await a.request('remotePoll', target);
-    expect(handoff.pending).toBeTruthy();
-    expect(JSON.stringify(handoff.events)).toContain('保存交接记录');
+    expect(compacted).toEqual(['quick', 'tool-results', 'model'].map((mode) => [waiting.sessionId, mode]));
+    await expect(a.request('remoteAction', { ...menu, requestId: 'removed-action', action: 'compact-handoff' })).rejects.toThrow();
     for (const action of ['remotePoll', 'remoteSend', 'remoteAnswer', 'remoteAbort', 'remoteAskActivity']) {
-      await expect(a.request(action, { ...target, cwd: officeCwd, requestId: handoff.pending })).rejects.toThrow(
+      await expect(a.request(action, { ...target, cwd: officeCwd, requestId: 'request-1' })).rejects.toThrow(
         '工作区不匹配',
       );
     }
-    await a.request('remoteAbort', { ...target, requestId: handoff.pending });
-    await b.tick();
-    expect((await a.request('remotePoll', target)).pending).toBeNull();
     dropBeforeDelivery = true;
     now += 4_000;
     expect(await a.request('remoteSend', { ...target, requestId: 'withdraw', text: '不会执行的请求' })).toMatchObject({
@@ -467,16 +449,22 @@ it('persists action acceptance before execution, reports an interrupted result a
   }
 });
 
-it('uses the verified connection file for menus and background tasks, including a disconnect during HTTP', async () => {
+it('connects from the saved credentials for menus and background tasks, including a disconnect during HTTP', async () => {
   const base = mkdtempSync(join(tmpdir(), 'mica-workspace-connection-'));
   vi.stubEnv('MICA_HOME', base);
-  const settings = { serverUrl: 'https://relay.test/', password: 'workspace-test-password' };
-  const keys = deriveSpaceKeys(settings.password, 'default');
+  const settings: Record<string, string> = {};
+  let password = 'workspace-test-password';
+  /** 每个用过的凭据派生的令牌：注销旧账号用的是旧客户端，所以这里按「见过的令牌」校验。 */
+  const tokens = new Set<string>();
   const dataDirectory = join(base, 'plugin-data', 'cloud-sync');
   mkdirSync(dataDirectory, { recursive: true });
   const file = join(dataDirectory, 'data.json');
-  const connect = () => writeTextFileAtomic(file, JSON.stringify({ version: 1, machineId: ensureMachineIdentity().id, serverUrl: 'https://relay.test', accountId: keys.accountId, requestId: randomUUID(), connectionState: '已连接' }));
-  const disconnect = () => writeTextFileAtomic(file, JSON.stringify({ connectionState: '已断开' }));
+  const connect = () => {
+    settings.serverUrl = 'https://relay.test/';
+    settings.password = password;
+    tokens.add(deriveSpaceKeys(password, 'default').token);
+  };
+  const disconnect = () => { delete settings.serverUrl; delete settings.password; };
   const tasks = new Map<string, (context: { signal: AbortSignal }) => Promise<void> | void>();
   const launcher = () => createLauncher({
     dataDirectory,
@@ -502,11 +490,12 @@ it('uses the verified connection file for menus and background tasks, including 
     calls.push(`${init.method || 'GET'} ${path}`);
     expect(init.redirect).toBe('error');
     if (path === '/health') return Response.json(passwordMode ? { ok: true, auth: 'password', service } : { ok: true });
-    expect(new Headers(init.headers).get('x-mica-sync-token')).toBe(keys.token);
+    expect(tokens.has(String(new Headers(init.headers).get('x-mica-sync-token')))).toBe(true);
     if (path === '/v1/status') return rejectPassword ? Response.json({ error: '密码错误' }, { status: 401 }) : Response.json({ ok: true });
     if (init.method === 'DELETE') {
       removals.push(new URL(url).searchParams.get('registrationId')!);
-      await new Promise<void>((resolve) => { releaseDelete = resolve; });
+      // 第一次注销卡住，用来验证「旧注册没退干净之前不会重新公布这台机器」。
+      if (removals.length === 1) await new Promise<void>((resolve) => { releaseDelete = resolve; });
       return Response.json({ ok: true });
     }
     if (init.method === 'POST' && path === '/v1/remote/devices') {
@@ -527,7 +516,8 @@ it('uses the verified connection file for menus and background tasks, including 
   const run = (id: string) => tasks.get(id)!({ signal: new AbortController().signal });
   let app = launcher();
   try {
-    expect(await app.request('remoteDevices')).toEqual({ recent: [], devices: [], error: expect.stringContaining('未连接') });
+    // 没有凭据：不连工作区，状态行让人去设置里填。
+    expect(await app.request('remoteDevices')).toEqual({ recent: [], devices: [], error: expect.stringContaining('自动连接') });
     await run('remote');
     expect(calls).toEqual([]);
     connect();
@@ -539,8 +529,13 @@ it('uses the verified connection file for menus and background tasks, including 
     service = 'combined';
     expect((await app.request('remoteDevices')).error).toContain('密码');
     expect(registrations).toHaveLength(0);
+    // 密码被拒：错误写进状态行，凭据本身从不落盘。
+    await setImmediate();
+    expect(JSON.parse(readFileSync(file, 'utf8')).connectionState).toMatchObject({ tone: 'error' });
+    expect(readFileSync(file, 'utf8')).not.toContain('accountId');
+    // 改密码就是重试：新凭据自动重新握手。
     rejectPassword = false;
-    expect(JSON.parse(readFileSync(file, 'utf8')).accountId).toBeUndefined();
+    password = 'workspace-test-password-fixed';
     connect();
     expect(await app.request('remoteDevices')).toEqual({
       devices: [{ deviceId: 'other', name: '执行端', online: false, workspaces: [] }], recent: [], error: '',
@@ -553,7 +548,7 @@ it('uses the verified connection file for menus and background tasks, including 
     disconnect();
     await run('connection');
     expect(listSignal!.aborted).toBe(true);
-    expect((await pending).error).toContain('未连接');
+    expect((await pending).error).toContain('自动连接');
     expect(removals).toEqual(registrations);
     connect();
     blockList = false;
@@ -565,19 +560,21 @@ it('uses the verified connection file for menus and background tasks, including 
     expect((await reconnected).error).toBe('');
     expect(registrations).toHaveLength(2);
     expect(registrations[0]).not.toBe(registrations[1]);
-    settings.password = 'another-test-password';
-    expect(await app.request('remoteDevices')).toMatchObject({ devices: [], error: expect.stringContaining('未连接') });
+    // 换密码：旧注册注销，新凭据接着连上。
+    password = 'another-test-password';
+    connect();
+    expect(await app.request('remoteDevices')).toMatchObject({ devices: [{ deviceId: 'other' }], error: '' });
     await setImmediate();
-    expect(removals).toEqual(registrations);
-    expect(JSON.parse(readFileSync(file, 'utf8')).accountId).toBeUndefined();
-    releaseDelete();
+    expect(registrations).toHaveLength(3);
+    expect(removals).toContain(registrations[1]);
+    expect(readFileSync(file, 'utf8')).not.toContain('accountId');
     disconnect();
     await app.dispose();
     app = launcher();
     const requests = calls.length;
     await run('remote');
     expect(calls).toHaveLength(requests);
-    await expect(app.request('remoteSend', { text: 'test' })).rejects.toThrow('未连接');
+    await expect(app.request('remoteSend', { text: 'test' })).rejects.toThrow('自动连接');
   } finally {
     releaseDelete();
     await app.dispose();

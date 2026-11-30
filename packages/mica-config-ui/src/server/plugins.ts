@@ -10,6 +10,7 @@ import type {
   PluginSettingField,
   PluginStatusField,
 } from '@packages/mica-plugin/index.js';
+import { readPluginData as readPluginDataRecord } from '@packages/mica-plugin/PluginData.js';
 import { DESKTOP_CHECKS, isPromptableDesktopCheck } from '@packages/mica-plugin/index.js';
 import { OFFICIAL_PLUGINS_DIR, officialPluginManifests } from '@packages/mica-official-plugins/manifests.js';
 import { getConfigRootPath, getPluginsRootPath, getPluginStatePath, getPluginStatusPath } from './paths.js';
@@ -66,7 +67,7 @@ export function getPluginsDetails(): ConfigWebPluginsDetails {
         desktopPage: manifest.desktopPage,
         desktopComposer: manifest.desktopComposer,
         desktopLauncher: manifest.desktopLauncher,
-        status: readStatus(manifest.status, data),
+        status: readStatus(manifest.status, data, manifest.id, configRoot),
         attention: readAttention(data, manifest.actions),
         actions: manifest.actions,
         desktopPanel: manifest.desktopPanel,
@@ -108,7 +109,7 @@ export function getPluginsDetails(): ConfigWebPluginsDetails {
         desktopPage: null,
         desktopComposer: false,
         desktopLauncher: null,
-        status: readStatus(plugin.status ?? [], data),
+        status: readStatus(plugin.status ?? [], data, plugin.id, configRoot),
         attention: readAttention(data, plugin.actions ?? []),
         actions: plugin.actions ?? [],
         // 面板反过来是数据驱动的，所以用户插件声明了就有。
@@ -250,13 +251,38 @@ function readPluginData(id: string, configRoot: string): Record<string, unknown>
 /**
  * 运行状态：清单只声明「哪几行、叫什么、能不能点」，值由插件写进自己的数据文件。
  */
-function readStatus(fields: PluginStatusField[], data: Record<string, unknown>): ConfigWebPluginStatusField[] {
+/** Visible detail pages refresh only the selected plugin's declared status, without settings or log scans. */
+export function getPluginStatusRows(id: string): ConfigWebPluginStatusField[] {
+  const fields = officialPluginManifests.find((manifest) => manifest.id === id)?.status
+    ?? micaPlugin.inspectPlugins({ pluginsDir: getPluginsRootPath() }).plugins.find((plugin) => plugin.id === id)?.status;
+  if (!fields?.some((field) => field.live) || micaPlugin.readDisabledPluginIds().has(id)) return [];
+  const configRoot = getConfigRootPath();
+  return readStatus(fields, readPluginData(id, configRoot), id, configRoot);
+}
+
+function readStatus(
+  fields: PluginStatusField[], data: Record<string, unknown>, id: string, configRoot: string,
+): ConfigWebPluginStatusField[] {
   if (fields.length === 0) return [];
+  let live: Record<string, unknown> | null = null;
+  if (fields.some((field) => field.live)) {
+    try {
+      live = readPluginDataRecord<Record<string, unknown>>(configRoot, id, { key: 'status' }).value;
+    } catch { /* The runtime has not published a readable snapshot. */ }
+  }
   return fields.map((field) => {
-    const raw = data[field.key];
-    const text = typeof raw === 'string' ? raw : isToneValue(raw) ? raw.text : null;
-    const tone = isToneValue(raw) ? (raw.tone ?? null) : null;
-    return { key: field.key, label: field.label, type: field.type, value: text || null, tone };
+    const raw = (field.live ? live : data)?.[field.key];
+    const state = isToneValue(raw) ? raw : null;
+    const expiresAt = field.live && typeof state?.expiresAt === 'number' && Number.isFinite(state.expiresAt)
+      ? state.expiresAt : undefined;
+    const expired = expiresAt !== undefined && expiresAt <= Date.now();
+    const text = expired ? null : typeof raw === 'string' ? raw : state?.text;
+    return {
+      key: field.key, label: field.label, type: field.type,
+      ...(field.live ? { live: true } : {}),
+      ...(expiresAt === undefined ? {} : { expiresAt }),
+      value: text || null, tone: expired ? null : (state?.tone ?? null),
+    };
   });
 }
 
@@ -285,7 +311,7 @@ function readAttention(
 }
 
 /** 插件可以用 `{ text, tone }` 表达「通/不通」，页面只按语气上色。 */
-function isToneValue(value: unknown): value is { text: string; tone?: 'ok' | 'warn' | 'error' } {
+function isToneValue(value: unknown): value is { text: string; tone?: 'ok' | 'warn' | 'error'; expiresAt?: unknown } {
   if (!value || typeof value !== 'object') return false;
   const record = value as Record<string, unknown>;
   if (typeof record.text !== 'string') return false;

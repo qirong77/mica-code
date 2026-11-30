@@ -11,6 +11,7 @@ import {
   readDesktopChecks,
   requestDesktopAccess,
   readPluginsDetails,
+  readPluginStatusRows,
   runPluginAction,
   setPluginEnabled,
   supportsPluginSettings,
@@ -125,6 +126,7 @@ export function PluginsPage({
   if (openPlugin) {
     return (
       <PluginDetail
+        key={openPlugin.id}
         plugin={openPlugin}
         actionCwd={actionCwd}
         busy={pendingId === openPlugin.id}
@@ -577,6 +579,7 @@ export function PluginDetail({
             actionCwd={actionCwd}
             plugin={plugin}
             values={draft.values}
+            ensureSaved={draft.ensureSaved}
             onDone={onSaved}
             onNewSession={onNewSession}
           />
@@ -605,6 +608,7 @@ export function PluginDetail({
                   actionCwd={actionCwd}
                   plugin={plugin}
                   values={draft.values}
+                  ensureSaved={draft.ensureSaved}
                   onDone={onSaved}
                   onNewSession={onNewSession}
                 />
@@ -624,6 +628,7 @@ export function PluginDetail({
                   actionCwd={actionCwd}
                   plugin={plugin}
                   values={draft.values}
+                  ensureSaved={draft.ensureSaved}
                   onDone={onSaved}
                   onNewSession={onNewSession}
                 />
@@ -656,6 +661,20 @@ function dispatchNewSession(
   return onNewSession(result.newSession) === false ? 'refused' : 'launched';
 }
 
+export async function runSettingsAction(
+  id: string,
+  action: ConfigWebPluginAction,
+  values: Record<string, string>,
+  cwd?: string,
+  ensureSaved?: () => Promise<void>,
+): Promise<ConfigWebPluginActionResult> {
+  if (action.requiresSavedSettings) {
+    if (!ensureSaved) throw new Error('当前页面无法保存插件设置');
+    await ensureSaved();
+  }
+  return runPluginAction(id, action.key, action.requiresSavedSettings ? undefined : values, cwd);
+}
+
 function newSessionHint(outcome: NewSessionOutcome): string {
   if (outcome === 'unsupported') return '这一步要开一个新会话：在桌面端里点它才会跳过去。';
   if (outcome === 'refused') return '开不了新会话：先在桌面端里给对话选一个工作目录。';
@@ -684,12 +703,14 @@ export function PluginActionsGroup({
   plugin,
   actionCwd,
   values,
+  ensureSaved,
   onDone,
   onNewSession,
 }: {
   plugin: ConfigWebPlugin;
   actionCwd?: string;
   values: Record<string, string>;
+  ensureSaved?(): Promise<void>;
   onDone: (next: ConfigWebPluginsDetails) => void;
   onNewSession?(task: ConfigWebPluginNewSession): boolean | void;
 }) {
@@ -700,9 +721,10 @@ export function PluginActionsGroup({
 
   async function run(action: ConfigWebPluginAction) {
     setRunning(action.key);
-    setErrors((prev) => ({ ...prev, [action.key]: '' }));
+    setErrors({});
+    setResults({});
     try {
-      const result = await runPluginAction(plugin.id, action.key, values, actionCwd);
+      const result = await runSettingsAction(plugin.id, action, values, actionCwd, ensureSaved);
       setResults((prev) => ({ ...prev, [action.key]: result }));
       const outcome = dispatchNewSession(result, onNewSession);
       setHints((prev) => ({ ...prev, [action.key]: newSessionHint(outcome) }));
@@ -736,7 +758,7 @@ export function PluginActionsGroup({
             <Button
               variant={action.tone === 'primary' ? 'primary' : action.tone === 'danger' ? 'danger' : 'default'}
               loading={running === action.key}
-              disabled={running !== null && running !== action.key}
+              disabled={plugin.state !== 'enabled' || running !== null}
               title={note || undefined}
               onClick={() => void run(action)}
             >
@@ -778,12 +800,14 @@ function PluginAttentionBar({
   plugin,
   actionCwd,
   values,
+  ensureSaved,
   onDone,
   onNewSession,
 }: {
   plugin: ConfigWebPlugin;
   actionCwd?: string;
   values: Record<string, string>;
+  ensureSaved?(): Promise<void>;
   onDone: (next: ConfigWebPluginsDetails) => void;
   onNewSession?(task: ConfigWebPluginNewSession): boolean | void;
 }) {
@@ -803,7 +827,7 @@ function PluginAttentionBar({
     setError(null);
     setHint('');
     try {
-      const next = await runPluginAction(plugin.id, action.key, values, actionCwd);
+      const next = await runSettingsAction(plugin.id, action, values, actionCwd, ensureSaved);
       const outcome = dispatchNewSession(next, onNewSession);
       // 已经跳到新会话了：这个页面正在关掉，不再为它刷新一次详情。
       if (outcome === 'launched') return;
@@ -847,32 +871,63 @@ function PluginAttentionBar({
 }
 
 function PluginStatusGroup({ plugin }: { plugin: ConfigWebPlugin }) {
-  if (plugin.status.length === 0) return null;
+  const initial = plugin.status;
+  const [snapshot, setSnapshot] = useState<{ initial: typeof initial; rows: typeof initial } | null>(null);
+  const enabled = plugin.state === 'enabled';
+  const live = initial.some((row) => row.live);
+
+  useEffect(() => {
+    if (!enabled || !live) return;
+    let active = true;
+    let inFlight = false;
+    async function refresh() {
+      if (!active || inFlight || document.visibilityState !== 'visible') return;
+      inFlight = true;
+      try {
+        const rows = await readPluginStatusRows(plugin.id);
+        if (active && rows) setSnapshot({ initial, rows });
+      } catch {
+        // Keep the last known results, but re-evaluate the expiry of live activity.
+        if (active) setSnapshot((previous) => previous?.initial === initial ? { ...previous } : { initial, rows: initial });
+      } finally {
+        inFlight = false;
+      }
+    }
+    void refresh();
+    const timer = window.setInterval(refresh, 1_000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [enabled, live, initial, plugin.id]);
+
+  if (initial.length === 0) return null;
+  const rows = snapshot?.initial === initial ? snapshot.rows : initial;
   return (
     <SettingsGroup title="运行状态">
-      <dl className="plugin-meta">
-        {plugin.status.map((row) => (
-          <div className="plugin-meta-row" key={row.key}>
-            <dt>{row.label}</dt>
-            <dd
-              className={row.value ? (row.tone ? `is-${row.tone}` : undefined) : undefined}
-              title={row.value ?? '插件还没上报'}
-            >
-              {row.value ? (
-                row.type === 'link' ? (
-                  <a href={row.value} target="_blank" rel="noreferrer">
-                    {row.value}
-                  </a>
-                ) : (
-                  row.value
-                )
-              ) : (
-                <span className="plugin-meta-empty">尚未上报</span>
-              )}
-            </dd>
-          </div>
-        ))}
-      </dl>
+      {!enabled || rows.length === 0 ? (
+        <p className="plugin-note">插件已停用。</p>
+      ) : (
+        <dl className="plugin-meta plugin-status-meta">
+          {rows.map((row) => {
+            const expired = row.expiresAt !== undefined && row.expiresAt <= Date.now();
+            const value = expired ? null : row.value;
+            const empty = expired ? '运行状态已过期' : row.live ? '暂无数据' : '尚未上报';
+            return (
+              <div className="plugin-meta-row" key={row.key}>
+                <dt>{row.label}</dt>
+                <dd className={value && row.tone ? `is-${row.tone}` : undefined} title={value ?? empty}>
+                  {value ? (
+                    row.type === 'link' ? <a href={value} target="_blank" rel="noreferrer">{value}</a> : value
+                  ) : <span className="plugin-meta-empty">{empty}</span>}
+                </dd>
+              </div>
+            );
+          })}
+        </dl>
+      )}
     </SettingsGroup>
   );
 }
@@ -1105,6 +1160,7 @@ type PluginSettingsDraft = {
   fieldErrors: Record<string, string>;
   autosave: ReturnType<typeof useAutoSave<Record<string, string>, ConfigWebPluginsDetails>>;
   update(key: string, value: string): void;
+  ensureSaved(): Promise<void>;
 };
 
 /**
@@ -1116,6 +1172,8 @@ function usePluginSettingsDraft(
 ): PluginSettingsDraft {
   const [values, setValues] = useState<Record<string, string>>(plugin.settings.values);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const lastEdit = useRef<Record<string, string> | null>(null);
+  const lastSaved = useRef<Record<string, string> | null>(null);
 
   // 上一次从清单同步进来的那份值。草稿与它一样，说明用户没在下手，可以整份跟随刷新；
   // 不一样就是正在打（或刚打完、还在 400ms 防抖窗口里）的字——拿磁盘值顶掉它，
@@ -1130,7 +1188,8 @@ function usePluginSettingsDraft(
 
   const autosave = useAutoSave<Record<string, string>, ConfigWebPluginsDetails>({
     save: (next) => writePluginSettings(plugin.id, next),
-    onSaved: (result) => {
+    onSaved: (result, savedValues) => {
+      lastSaved.current = savedValues;
       // 保存成功意味着整组值通过了校验：清掉逐字段提示，页面与磁盘从此一致。
       setFieldErrors({});
       onSaved(result);
@@ -1140,11 +1199,19 @@ function usePluginSettingsDraft(
 
   function update(key: string, value: string) {
     const next = { ...values, [key]: value };
+    lastEdit.current = next;
     setValues(next);
     autosave.schedule(next);
   }
 
-  return { values, fieldErrors, autosave, update };
+  async function ensureSaved() {
+    await autosave.flush();
+    if (lastEdit.current !== lastSaved.current) {
+      throw new Error('设置尚未保存，请检查上方的输入和保存提示。');
+    }
+  }
+
+  return { values, fieldErrors, autosave, update, ensureSaved };
 }
 
 function PluginSettingsForm({

@@ -422,7 +422,7 @@ describe('requestId', () => {
  * 以及「菜单开着的时候目标是哪一条会话」——真正干活的一行代码都不在控制端。
  */
 describe('远程动作：谁支持', () => {
-  const supported = status({ actions: ['commit', 'compact-quick', 'compact-model', 'compact-handoff'] });
+  const supported = status({ actions: ['commit', 'compact-tool-results', 'compact-quick', 'compact-model'] });
 
   it('顺序由这边定：对端给什么顺序都按固定菜单排', () => {
     expect(remoteActionsOf(status({ actions: ['compact-model', 'commit'] }))).toEqual(['commit', 'compact-model']);
@@ -438,12 +438,13 @@ describe('远程动作：谁支持', () => {
 
   it('文案与执行端 / 本机会话菜单一致', () => {
     expect(remoteActionLabel('commit')).toBe('Commit');
-    expect(remoteActionLabel('compact-quick')).toBe('快速压缩');
+    expect(remoteActionLabel('compact-tool-results')).toBe('快速压缩');
+    expect(remoteActionLabel('compact-quick')).toBe('快速压缩（强力）');
     expect(remoteActionLabel('compact-model')).toBe('模型压缩');
-    expect(remoteActionLabel('compact-handoff')).toBe('交接并压缩');
+    expect(remoteActionLabel('compact-handoff')).toBe('');
     expect(remoteActionLabel('fork')).toBe('');
     expect(isRemoteCompactAction('commit')).toBe(false);
-    expect(isRemoteCompactAction('compact-handoff')).toBe(true);
+    expect(isRemoteCompactAction('compact-tool-results')).toBe(true);
   });
 });
 
@@ -498,7 +499,7 @@ describe('远程动作：现在能不能触发', () => {
 
     const running = status({ actions: REMOTE_ACTION_IDS.slice(), pending: 'r-1' });
     expect(remoteActionBlock(running, 'compact-model')).toContain('还在跑');
-    expect(remoteActionBlock(running, 'compact-handoff')).toContain('还在跑');
+    expect(remoteActionBlock(running, 'compact-tool-results')).toContain('还在跑');
     // Commit 是一段独立的 git 流程，不拿这条会话的轮次
     expect(remoteActionBlock(running, 'commit')).toBe('');
   });
@@ -506,7 +507,7 @@ describe('远程动作：现在能不能触发', () => {
   it('执行端自己在压（status.maintenance）：三个压缩禁用，Commit 照旧', () => {
     const compacting = status({ actions: REMOTE_ACTION_IDS.slice(), maintenance: '压缩' });
     expect(remoteActionBlock(compacting, 'commit')).toBe('');
-    for (const action of ['compact-quick', 'compact-model', 'compact-handoff'] as const) {
+    for (const action of ['compact-tool-results', 'compact-quick', 'compact-model'] as const) {
       expect(remoteActionBlock(compacting, action)).toContain('压缩');
     }
     const items = remoteActionItems(compacting, 'c-1');
@@ -574,7 +575,7 @@ describe('远程动作：执行端报回来的进度', () => {
     const operation = remoteOperation(status({ operation: { action: 'commit', status: 'running' } }));
     expect(remoteOperationLine({})).toEqual({ text: '', tone: '' });
     expect(remoteOperationLine({ delivering: { action: 'compact-quick' }, operation })).toEqual({
-      text: '快速压缩：正在交给那台电脑…',
+      text: '快速压缩（强力）：正在交给那台电脑…',
       tone: 'busy',
     });
     expect(remoteOperationLine({ operation })).toEqual({ text: 'Commit进行中…', tone: 'busy' });

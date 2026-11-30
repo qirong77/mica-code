@@ -20,9 +20,10 @@
 
 ## 协议
 
+- 保存型 `exec`、`app-server` 与 TUI 复用 `LiveTurnProjection` 发布本机只读进度（格式见 `storage.md`）。它按 250ms 合并变更，重试回滚沿用执行端事件，不改 stdio 协议；`--no-save`、空闲维护与只读查看不发布。
 - `mica app-server` 是每会话常驻进程；stdin/stdout 使用 Codex v2 JSONL。framing 在 `mica-runtime/codexProtocol.ts`，事件投影在 `runtime/CodexProjector.ts`，任务快照投影（后台任务 / 子代理 / wait）在 `cli/taskProjection.ts`。
 - 客户端模型解析前重读磁盘 providers（不重置会话 model/effort）；删除的服务商与非法模型选择报错，不能把旧选择静默发往其他服务商。统一 pi 历史支持在现有会话中跨协议切换模型，不再按旧 wire 历史限制切换。turn 即使没有模型参数也刷新并验证当前服务商。
-- `--parent <sessionId>` 标记这条会话由谁派生（子会话、fork 分支），写进会话文件的 `parentSessionId`。只对新建会话生效：resume 时以文件里记的那条为准。`thread/start` 的 `parentSessionId` 同样只被尚未落盘的会话采纳，且已有值时幂等——重复 startNewSession 会换掉会话 id，客户端手里那份 thread 就对不上落盘文件名了。
+- `--parent <sessionId>` 显式指定新子会话的父会话，写进会话文件的 `parentSessionId`。只对新建会话生效：resume 时以文件里记的那条为准。`thread/start` 的 `parentSessionId` 同样只被尚未落盘的会话采纳，且已有值时幂等——重复 startNewSession 会换掉会话 id，客户端手里那份 thread 就对不上落盘文件名了。
 - `mica/sessionContext/updated` 在会话检查点写入成功后发送 `threadId`、`revision`、`contextUsage`、`contextWindowSize`、`lastUsage` 与 `cachedRate`。占用和回执分别传递，桌面据版本更新已打开的视图。
 - `mica/*` 扩展通知直接送 renderer，不进 turn 重放缓冲：queue、tasks、history、capabilities、turn retrying、host maintenance。
 - `turn/started` 与 `turn/completed` 都带 `emittedAtMs`（app-server 发出这条通知的 Unix ms），桌面宿主用它作为本轮 `chat:run-started.startedAt`，渲染层据此给用户行标发送时刻；`turn/completed.params.turn.completedAt` 是秒级的完成时间、`durationMs` 是本轮耗时。宿主从队列里起的轮次先发 `mica/turn/input`、紧接着才发 `turn/started`，所以收到 `mica/turn/input` 时不能沿用上一轮的 `startedAt`。正文完成时刻以会话记录里的 `finishedAt` 为准（见 `storage.md`），这两条通知只描述轮次边界。

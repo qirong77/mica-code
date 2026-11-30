@@ -65,15 +65,15 @@ function retryDelayMs(failures: number): number {
 /**
  * 会话压缩：右键菜单手动压缩 + 上下文到阈值后的自动交接压缩。
  *
- * - 快速压缩：把历史里的工具过程聚合成一条占位调用（思考丢掉、图片换占位符）。
- *   不调模型、不丢轮次、不改对话正文，所以随手就能点一次。
+ * - 快速压缩只清理工具结果；强力档聚合工具过程，同时清理思考与媒体。
+ *   两档都不调用模型、不丢轮次、不改对话正文。
  * - 模型压缩：把用户与助手的对话（不带工具调用与结果）交给模型写一段 checkpoint
  *   摘要，旧历史折成这段摘要加最近几轮。
  * - 自动压缩：最近一次请求的输入到阈值（默认 400K）时，以插件身份发一条「暂停并写
  *   交接文档」；那一轮结束后先快速压缩，估算仍高于模型压缩阈值（默认 100K）再做一次
  *   模型压缩，最后发「继续」照着交接文档接着做。
  *
- * 手动两条入口与轮前 compactHistory 都将当前压缩结果落盘，展示记录同步变化；
+ * 手动入口与轮前 compactHistory 都将当前压缩结果落盘，展示记录同步变化；
  * 对话区完整展示当前持久化记录，不额外保留压缩前的原始展示历史。
  *
  * 摘要走清单里的 `llm`（默认可复用当前会话模型）：换模型是插件的事，分段、预算与
@@ -108,7 +108,6 @@ export default function setup(ctx: PluginContext): void {
     reply?: string;
     beforeTokens?: number;
     history: string;
-    manual: boolean;
     state: AutoCompactState;
     controller: AbortController;
   };
@@ -258,16 +257,12 @@ export default function setup(ctx: PluginContext): void {
   };
 
   const startHandoff = async (
-    options: { manual?: boolean; queueMode?: typeof HANDOFF_QUEUE_MODE; signal?: AbortSignal } = {},
-  ): Promise<{ message: string } & OperationOutcome> => {
+    options: { queueMode?: typeof HANDOFF_QUEUE_MODE; signal?: AbortSignal },
+  ) => {
     const runtime = ctx.runtime;
-    if (!runtime?.submit || !ctx.background || (!options.manual && !ctx.ask)) {
-      return { outcome: 'declined', code: 'unavailable', message: '当前宿主无法启动交接压缩' };
-    }
-    if (active) return { outcome: 'busy', code: 'in_progress', message: '本次交接压缩仍在进行' };
-    if (pendingQueued(owner())) return { outcome: 'busy', code: 'queue_full', message: '请等排队消息发送后再交接' };
+    if (!runtime?.submit || !ctx.background || !ctx.ask || active || pendingQueued(owner())) return;
     const usageTokens = lastUsageTokens();
-    if (!usageTokens) return { outcome: 'declined', code: 'no_usage', message: '当前会话还没有可交接的上下文' };
+    if (!usageTokens) return;
     const threshold = compactThreshold(settings(), windowSize());
     const tag = `〔${randomUUID().slice(0, 13)}〕`;
     const flow: Flow = {
@@ -276,7 +271,6 @@ export default function setup(ctx: PluginContext): void {
       sessionId: sessionId(),
       state: readState(),
       history: '',
-      manual: options.manual === true,
       controller: new AbortController(),
     };
     active = flow;
@@ -287,13 +281,13 @@ export default function setup(ctx: PluginContext): void {
         owns(flow) &&
         !options.signal?.aborted &&
         !pendingQueued(owner()) &&
-        (flow.manual ||
-          (settings().enabled && (lastUsageTokens() ?? 0) >= compactThreshold(settings(), windowSize()))) &&
+        settings().enabled &&
+        (lastUsageTokens() ?? 0) >= compactThreshold(settings(), windowSize()) &&
         historyVersion(flow) === flow.history;
-      if ((!flow.manual && !(await confirmSend(flow, 'handoff', options.signal))) || !shouldSubmit()) {
+      if (!(await confirmSend(flow, 'handoff', options.signal)) || !shouldSubmit()) {
         if (owns(flow)) skipThisTurn = true;
         finish(flow, '已跳过本次自动压缩');
-        return { outcome: 'cancelled', code: 'cancelled', message: '已跳过本次自动压缩' };
+        return;
       }
       writeState({ phase: 'handoff', phaseAt: Date.now() });
       if (ctx.agent?.withMaintenance) {
@@ -313,19 +307,13 @@ export default function setup(ctx: PluginContext): void {
       if (!result.ok) {
         finish(flow, `交接请求未发送（${result.reason}）`);
         ctx.logger.warn('compact.auto-handoff-failed', { reason: result.reason });
-        return {
-          outcome: result.reason === 'busy' ? 'busy' : 'cancelled',
-          code: 'submit_failed',
-          message: '交接请求未发送',
-        };
+        return;
       }
       ctx.logger.info('compact.auto-handoff', { usageTokens, threshold, queued: result.queued === true });
-      return { outcome: 'success', code: 'handoff_started', message: '已提交交接请求，收到本次交接文档后开始压缩' };
     } catch (error) {
       if (owns(flow)) skipThisTurn = true;
       finish(flow, '交接请求未发送');
       ctx.logger.warn('compact.auto-handoff-failed', { message: errorMessage(error) });
-      return { outcome: 'error', code: 'submit_failed', message: `交接请求未发送（${errorMessage(error)}）` };
     }
   };
 
@@ -365,7 +353,7 @@ export default function setup(ctx: PluginContext): void {
     const shouldApply = () =>
       owns(flow) &&
       !signal.aborted &&
-      (flow.manual || settings().enabled) &&
+      settings().enabled &&
       !pendingQueued(owner()) &&
       historyVersion(flow) === flow.history;
     if (!shouldApply()) {
@@ -453,7 +441,7 @@ export default function setup(ctx: PluginContext): void {
       owns(flow) &&
       !signal.aborted &&
       settings().autoResume &&
-      (flow.manual || settings().enabled) &&
+      settings().enabled &&
       !pendingQueued(owner()) &&
       historyVersion(flow) === flow.history;
     if (!shouldSubmit() || !(await confirmSend(flow, 'resume', signal)) || !shouldSubmit()) {
@@ -617,16 +605,20 @@ export default function setup(ctx: PluginContext): void {
   );
   ctx.onDispose(() => prepare.dispose());
 
-  /* ------------------------------------------------------------ 菜单 */
+  /* ------------------------------------------------------------ 手动入口 */
 
-  menu.register({
-    run({ action }) {
-      if ((action === 'quick' || action === 'model') && active) intervene();
-      if (action === 'quick') return quick(compact);
-      if (action === 'model') return model(ctx, compact);
-      if (action === 'handoff') return startHandoff({ manual: true });
+  const runManualCompact = ({ action }: { action: string }) => {
+    if (action !== 'tool-results' && action !== 'quick' && action !== 'model') {
       return { outcome: 'declined' as const, code: 'unknown_action', message: `未知动作：${action}` };
-    },
+    }
+    if (active) intervene();
+    return action === 'model' ? model(ctx, compact) : quick(compact, action === 'quick');
+  };
+  menu.register({ run: runManualCompact });
+  // 快捷按钮与右键共用动作；远程宿主没有桌面面板，仍可从会话菜单压缩。
+  ctx.desktop?.panel?.({
+    view: () => ({ title: '会话压缩' }),
+    action: runManualCompact,
   });
 
   const autoReady = Boolean(ctx.runtime?.submit && ctx.background && ctx.ask);
@@ -640,8 +632,12 @@ export default function setup(ctx: PluginContext): void {
   });
 }
 
-function quick(compact: CompactHistory) {
-  return report(() => compact({ mode: 'quick' }), '快速压缩', '没有可清理的工具结果');
+function quick(compact: CompactHistory, strong: boolean) {
+  return report(
+    () => compact(strong ? { mode: 'quick' } : { mode: 'quick', clearToolResultsOnly: true }),
+    strong ? '快速压缩（强力）' : '快速压缩',
+    strong ? '没有可清理的工具过程、思考或媒体' : '没有可清理的工具结果',
+  );
 }
 
 async function model(ctx: PluginContext, compact: CompactHistory) {

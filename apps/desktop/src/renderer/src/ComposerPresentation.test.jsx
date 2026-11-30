@@ -25,7 +25,7 @@ describe('composer presentation', () => {
         composer: flags.composer || (node.type === 'JSXElement' && name.includes('chat-composer ${running')),
         layout: flags.layout || (node.type === 'JSXElement' && name.includes('chat-conversation-layout'))
       }
-      if (node.type === 'JSXOpeningElement' && ['SelectPalette', 'ComposerCompletionPalette'].includes(node.name.name)) {
+      if (node.type === 'JSXOpeningElement' && ['ComposerModelPicker', 'ComposerRolePicker', 'ComposerCompletionPalette'].includes(node.name.name)) {
         inside[node.name.name] = { composer: flags.composer, layout: flags.layout }
       }
       for (const child of Object.values(node)) {
@@ -35,7 +35,8 @@ describe('composer presentation', () => {
     }
     visit(file)
     expect(inside).toEqual({
-      SelectPalette: { composer: true, layout: true },
+      ComposerModelPicker: { composer: true, layout: true },
+      ComposerRolePicker: { composer: true, layout: true },
       ComposerCompletionPalette: { composer: false, layout: false }
     })
   })

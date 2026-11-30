@@ -99,6 +99,8 @@ export type PluginCompactKind = 'quick' | 'model';
 export type PluginIdleCompactOptions = {
   /** 第一步压哪一种；缺省 `quick`。 */
   mode?: PluginCompactKind;
+  /** `quick` 的轻量入口只清空工具结果正文；不传则使用强力快速压缩的旧逻辑。 */
+  clearToolResultsOnly?: boolean;
   /**
    * 快速压缩之后估算仍高于这个 token 数，就接着在**同一次提交**里做模型压缩。
    *

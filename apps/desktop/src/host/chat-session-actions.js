@@ -14,17 +14,18 @@ export function forkSessionSnapshot(session, id, now = new Date().toISOString())
   // 聊天状态栏的 ctx / tokens 需要它。
   snapshot.usageHistory = []
   snapshot.subagentUsageHistory = []
-  return {
+  const fork = {
     ...session,
     id,
     title: `${baseTitle} (fork)`,
     titleSource: 'manual',
-    // fork 是源会话的分支：父会话换成源会话，而不是继承源会话自己的父。
-    parentSessionId: session.id,
     revision: 1,
     createdAt: now,
     updatedAt: now,
     turnState: 'completed',
     snapshot
   }
+  // 手动 Fork 只复制上下文。即使源会话是子会话，新会话也能独立拖动排序。
+  delete fork.parentSessionId
+  return fork
 }

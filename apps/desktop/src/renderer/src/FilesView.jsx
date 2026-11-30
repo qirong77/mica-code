@@ -1,4 +1,10 @@
-import { ArcoAction } from '@mica-config-ui/web'
+import {
+  ArcoAction,
+  ArcoPopover,
+  MenuItem as ArcoMenuItem,
+  MenuList,
+  MenuSeparator as ArcoMenuSeparator
+} from '@mica-config-ui/web'
 // Markdown 文件默认用共享 Lexical 编辑器打开（内部是沙箱 iframe，只收发 Markdown 字符串）。
 import { MarkdownEditor } from '@packages/mica-editor/index.js'
 import { flushSync } from 'react-dom'
@@ -235,40 +241,73 @@ function FileContextMenu({ menu, onAction, onClose, gitRoot, canOpenWindow = fal
 }
 
 // 资源管理器标题栏的「更多操作」：VS Code 把刷新、折叠、返回上级都收在这里
-function ExplorerMenu({ menu, onAction, onClose }) {
+function ExplorerMenu({ tree, onAction }) {
+  const [open, setOpen] = useState(false)
+  const triggerRef = useRef(null)
   const items = [
-    { id: 'new-file', label: '新建文件', icon: IconFilePlus, disabled: !menu.root },
-    { id: 'new-directory', label: '新建文件夹', icon: IconFolderPlus, disabled: !menu.root },
-    { id: 'refresh', label: '刷新', icon: IconRefresh, disabled: !menu.root },
-    { id: 'collapse-all', label: '折叠所有文件夹', icon: IconSquareMinus, disabled: !menu.root },
+    { id: 'new-file', label: '新建文件', icon: IconFilePlus, disabled: !tree.root },
+    { id: 'new-directory', label: '新建文件夹', icon: IconFolderPlus, disabled: !tree.root },
+    { id: 'refresh', label: '刷新', icon: IconRefresh, disabled: !tree.root },
+    { id: 'collapse-all', label: '折叠所有文件夹', icon: IconSquareMinus, disabled: !tree.root },
     { separator: true },
-    { id: 'open-parent', label: '返回上级目录', icon: IconArrowUp, disabled: !menu.parent },
-    { id: 'open-terminal', label: '在终端中打开', icon: IconTerminal2, disabled: !menu.root },
-    { id: 'reveal', label: '在文件管理器中显示', icon: IconFolderOpen, disabled: !menu.root },
-    { id: 'copy-path', label: '复制路径', icon: IconClipboard, disabled: !menu.root }
+    { id: 'open-parent', label: '返回上级目录', icon: IconArrowUp, disabled: !tree.parent },
+    { id: 'open-terminal', label: '在终端中打开', icon: IconTerminal2, disabled: !tree.root },
+    { id: 'reveal', label: '在文件管理器中显示', icon: IconFolderOpen, disabled: !tree.root },
+    { id: 'copy-path', label: '复制路径', icon: IconClipboard, disabled: !tree.root }
   ]
   return (
-    <FloatingMenu
-      x={menu.x}
-      y={menu.y}
-      minWidth={200}
-      onClose={onClose}
-      ignoreSelector='[data-menu-anchor="explorer"]'
+    <ArcoPopover
+      className="mica-menu-popover"
+      popupVisible={open}
+      onVisibleChange={setOpen}
+      trigger="click"
+      position="br"
+      escToClose
+      triggerProps={{ showArrow: false, popupAlign: { top: 4, bottom: 4 } }}
+      getPopupContainer={() => document.body}
+      style={{ zIndex: 10000 }}
+      content={
+        <MenuList
+          aria-label="资源管理器操作"
+          autoFocus
+          onClose={() => {
+            setOpen(false)
+            triggerRef.current?.focus({ preventScroll: true })
+          }}
+        >
+          {items.map((item, index) =>
+            item.separator ? (
+              <ArcoMenuSeparator key={`separator-${index}`} />
+            ) : (
+              <ArcoMenuItem
+                key={item.id}
+                icon={<item.icon />}
+                disabled={item.disabled}
+                onClick={() => {
+                  setOpen(false)
+                  onAction(item.id)
+                }}
+              >
+                <span className="mica-menu-label">{item.label}</span>
+              </ArcoMenuItem>
+            )
+          )}
+        </MenuList>
+      }
     >
-      {items.map((item, index) =>
-        item.separator ? (
-          <MenuSeparator key={`separator-${index}`} />
-        ) : (
-          <MenuItem
-            key={item.id}
-            icon={item.icon}
-            label={item.label}
-            disabled={item.disabled}
-            onClick={() => onAction(item.id, menu)}
-          />
-        )
-      )}
-    </FloatingMenu>
+      <ArcoAction
+        ref={triggerRef}
+        iconOnly
+        type="button"
+        title="更多操作"
+        aria-label="更多操作"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        className="grid size-6 shrink-0 place-items-center"
+      >
+        <IconDots size={16} />
+      </ArcoAction>
+    </ArcoPopover>
   )
 }
 
@@ -357,7 +396,6 @@ export const FilesView = forwardRef(function FilesView(
   const [activePath, setActivePathState] = useState(null)
   const activeRef = useRef(null)
   const [contextMenu, setContextMenu] = useState(null)
-  const [explorerMenu, setExplorerMenu] = useState(null)
   const [selectedTreePath, setSelectedTreePath] = useState(null)
   const [entryEdit, setEntryEditState] = useState(null)
   const entryEditRef = useRef(null)
@@ -1468,35 +1506,19 @@ export const FilesView = forwardRef(function FilesView(
     [gitCwd, gitFileNode, gitRepository, showMessage]
   )
 
-  const openExplorerMenu = useCallback(
-    (event) => {
-      if (explorerMenu) {
-        setExplorerMenu(null)
-        return
-      }
-      const rect = event.currentTarget.getBoundingClientRect()
-      setExplorerMenu({
-        x: Math.max(4, rect.right - 200),
-        y: rect.bottom + 4,
-        root: treeRef.current.root,
-        parent: treeRef.current.parent
-      })
-    },
-    [explorerMenu, treeRef]
-  )
-
   const runExplorerAction = useCallback(
-    (action, menu) => {
-      setExplorerMenu(null)
+    (action) => {
+      const { root, parent } = treeRef.current
       if (action === 'refresh') return refresh()
       if (action === 'collapse-all') return collapseAll()
-      if (action === 'open-parent') return loadRoot(menu.parent)
+      if (action === 'open-parent') return loadRoot(parent)
       if (action === 'new-file' || action === 'new-directory') return newEntryInSelection(action)
       // 根目录当普通目录节点复用文件操作（新建、显示、复制路径）
+      if (!root) return
       return runFileAction(action, {
-        path: menu.root,
+        path: root,
         type: 'directory',
-        name: fileName(menu.root)
+        name: fileName(root)
       })
     },
     [collapseAll, loadRoot, newEntryInSelection, refresh, runFileAction]
@@ -2025,21 +2047,7 @@ export const FilesView = forwardRef(function FilesView(
               >
                 <IconSquareMinus size={16} />
               </ArcoAction>
-              <ArcoAction
-                iconOnly
-                type="button"
-                title="更多操作"
-                aria-label="更多操作"
-                aria-haspopup="menu"
-                data-menu-anchor="explorer"
-                aria-expanded={explorerMenu ? 'true' : 'false'}
-                className={`grid size-6 shrink-0 place-items-center ${
-                  explorerMenu ? ' ' : ''
-                }`}
-                onClick={openExplorerMenu}
-              >
-                <IconDots size={16} />
-              </ArcoAction>
+              {visible && !sidebarHidden && <ExplorerMenu tree={tree} onAction={runExplorerAction} />}
             </header>
             <div className="relative min-h-0 flex-1">
               <FileExplorerTree
@@ -2093,13 +2101,6 @@ export const FilesView = forwardRef(function FilesView(
           /* 回退只需要「这个目录属于哪个仓库」：仓库根优先，拿不到就用页面目录，
              `git:discard-dir` 自己会往上找到仓库（与比较面板的 `cwd` 同一口径）。 */
           gitRoot={gitRepository?.root || gitCwd || null}
-        />
-      )}
-      {explorerMenu && (
-        <ExplorerMenu
-          menu={explorerMenu}
-          onAction={runExplorerAction}
-          onClose={() => setExplorerMenu(null)}
         />
       )}
       <div

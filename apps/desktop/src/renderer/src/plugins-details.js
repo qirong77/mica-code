@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { readWithDeadline } from './read-deadline.js'
 
 /**
  * 页面这边读「有哪些插件、各自启用没有、声明了什么界面」的唯一入口。
@@ -38,28 +39,15 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
  */
 const READ_TIMEOUT_MS = 4000
 
-function withTimeout(promise, ms) {
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('readPluginsDetails timeout')), ms)
-    promise.then(
-      (value) => {
-        clearTimeout(timer)
-        resolve(value)
-      },
-      (error) => {
-        clearTimeout(timer)
-        reject(error)
-      }
-    )
-  })
-}
-
 /** 读一次清单；读不到（没有 transport / 请求失败 / 形状不对）返回 null，与「确实没有插件」区分开。 */
 async function fetchPluginsDetails() {
   const configWeb = window.mica?.configWeb
   if (!configWeb) return null
   try {
-    const details = await withTimeout(configWeb.invoke('readPluginsDetails'), READ_TIMEOUT_MS)
+    const details = await readWithDeadline(
+      (signal) => configWeb.invoke('readPluginsDetails', undefined, { signal }),
+      { timeoutMs: READ_TIMEOUT_MS }
+    )
     return Array.isArray(details?.plugins) ? details.plugins : null
   } catch {
     return null

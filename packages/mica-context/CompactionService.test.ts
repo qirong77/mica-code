@@ -231,6 +231,43 @@ describe('CompactionService with pi messages', () => {
     await expect(service.compact({ messages: makeMessages(1), options: { force: true, lightweightPrune: true, pruneOnly: true }, summarize: async () => SUMMARY })).rejects.toBeInstanceOf(CompactionNotNeededError);
   });
 
+  it('clears all real tool outputs without changing calls, thinking, user images or dialogue', async () => {
+    const prompt = user([text('keep user text'), image()]);
+    const call = assistant([text('keep assistant text'), { type: 'thinking', thinking: 'keep chain', thinkingSignature: 'opaque' },
+      toolCall('a', 'read_file', { path: 'a.ts' }), toolCall('b', 'read_file', { path: 'b.ts' })], { stopReason: 'toolUse' });
+    const first = { ...toolResult('a', 'read_file', [text('RAW_A'.repeat(100)), image()]), details: { output: 'RAW_DETAILS' } };
+    const second = { ...toolResult('b', 'read_file', 'RAW_B'.repeat(100), true), durationMs: 12 };
+    const answer = assistant('keep final text');
+    const messages = [prompt, call, first, second, answer];
+    const summarize = vi.fn();
+    const options = { clearToolResultsOnly: true };
+    const result = await service.compact({ messages, options, summarize });
+
+    expect(result).toMatchObject({ toolResultsReplaced: 2, mediaItemsReplaced: 1, afterCount: messages.length });
+    expect(result.savedTokenEstimate).toBeGreaterThan(0);
+    const [savedPrompt, savedCall, savedFirst, savedSecond, savedAnswer] = result.messages;
+    expect(savedPrompt).toBe(prompt);
+    expect(savedCall).toBe(call);
+    expect(savedAnswer).toBe(answer);
+    expect(savedFirst).not.toHaveProperty('details');
+    expect(first.details.output).toBe('RAW_DETAILS');
+    expect(savedSecond).toEqual({ ...second, content: [text('[Tool output cleared]')] });
+    expect(JSON.stringify(result.messages)).not.toMatch(/RAW_A|RAW_B|RAW_DETAILS/);
+    expectPaired(result.messages);
+    expect(summarize).not.toHaveBeenCalled();
+    await expect(service.compact({ messages: result.messages, options })).rejects.toBeInstanceOf(CompactionNotNeededError);
+  });
+
+  it('keeps the existing aggregate when clearing new tool outputs', async () => {
+    const strong = await service.compact({ messages: toolBatch('old'), options: { toolResultsOnly: true } });
+    const result = await service.compact({
+      messages: [...strong.messages, ...toolBatch('new')], options: { clearToolResultsOnly: true },
+    });
+    expect(result.messages.slice(0, 2)).toEqual(strong.messages);
+    expect(result.toolResultsReplaced).toBe(1);
+    expectPaired(result.messages);
+  });
+
   it('collapses tool batches, removes old thinking/media, keeps dialogue order, and records meaningful counts', async () => {
     const messages = [
       user('keep user text'),

@@ -11,6 +11,7 @@ import { resolveMicaExecutable } from './mica-cli'
 import { logger } from './log'
 import { createSessionReader, filterCurrentThinking } from './session-reader'
 import { historyPage } from './chat-history-page'
+import { createExternalTurnReader } from './chat-follow.js'
 import { readTodoCheckpointInput } from './todo-checkpoint'
 import { isDirectory } from './cwd-utils'
 import {
@@ -1782,8 +1783,14 @@ export function registerChatIpc() {
   async function readChatHistoryPage({ sessionId, id, ...options } = {}, snapshot) {
     if (!sessionId) return historyPage([])
     const result = await (snapshot ?? readSessionAsync(sessionFile(sessionId)))
-    const provider = configuredProvider(result.meta?.providerId)
     const run = runs.get(id || liveRunIdForSession(sessionId)) || (id ? completedRuns.get(id) : null)
+    if (result.error) {
+      // A newly bound turn can be visible to another window before its first checkpoint is saved.
+      const awaitingFirstSave = result.missing &&
+        ((run?.running && runSessionId(run) === sessionId) || hasLiveTurnLease(sessionId))
+      if (!awaitingFirstSave) throw new Error(result.error)
+    }
+    const provider = configuredProvider(result.meta?.providerId)
     return historyPage(filterCurrentThinking(result.history, provider), {
       ...options, replayPrompt: runSessionId(run) === sessionId ? run.prompt : null
     })
@@ -2052,8 +2059,18 @@ export function registerChatIpc() {
     // 实例）。**不能**把本进程里另一个节点正在跑同一会话也算进来——那是工作区里同一条会话
     // 挂了两个页签（`dedupeSessionNodes` 正在收敛的瞬态），报「另一个进程」会让用户对着一个
     // 马上就消失的死页签，以为是别处占了。另一个窗口里的发送走同一个 node，天然是协同的。
-    const remoteRunning =
-      !run?.running && Boolean(leaseSessionId) && hasLiveTurnLease(leaseSessionId)
+    const remoteRunning = !run?.running && isValidSessionId(leaseSessionId) &&
+      !isChatSessionRunning(leaseSessionId) && hasLiveTurnLease(leaseSessionId, liveRunForSession(leaseSessionId)?.child?.pid)
+    if (remoteRunning) {
+      // A newer writer supersedes this node's last turn. Replaying its old prompt/events
+      // on this or the final restore could trim the other process's reply out of history.
+      if (completedRuns.get(id)?.sessionId === leaseSessionId) completedRuns.delete(id)
+      if (run?.exitSent && run.events.length && runSessionId(run) === leaseSessionId) {
+        run.events = []
+      }
+      return { running: false, remoteRunning: true, sessionId: leaseSessionId,
+        events: [], snapshots: [], ask: null, queuedCount: 0, queuedItems: [] }
+    }
     if (!run) {
       const completed = completedRuns.get(id)
       return completed
@@ -2104,6 +2121,19 @@ export function registerChatIpc() {
   }
 
   ipcMain.handle('chat:is-running', readChatState)
+
+  const readExternalTurn = createExternalTurnReader({
+    directory: sessionsDir,
+    isLocalRunning: (sessionId, pid) => isChatSessionRunning(sessionId) || liveRunForSession(sessionId)?.child?.pid === pid,
+    async readArchive(sessionId, from) {
+      const result = await readSessionAsync(sessionFile(sessionId))
+      if (result.error || !result.meta) throw new Error(result.error || '暂时无法读取会话记录')
+      const meta = await readChatMeta({ sessionId }, Promise.resolve(result))
+      const rows = filterCurrentThinking(result.history, configuredProvider(meta.providerId))
+      return { page: historyPage(rows, { from }), meta }
+    }
+  })
+  ipcMain.handle('chat:follow', (_event, payload) => readExternalTurn(payload))
 
   // Uses the same HTTP invoke access policy as the other readers.
   ipcMain.handle('chat:restore', async (event, { id, sessionId, from } = {}) => {

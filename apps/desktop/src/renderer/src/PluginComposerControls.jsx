@@ -3,6 +3,7 @@ import { usePluginsDetails } from './plugins-details'
 import { pluginEntryLoader } from './plugin-entries'
 import { createPluginHostApi } from './plugin-host'
 import { lazyView } from './lazy-view'
+import { QuickPickDialog } from './QuickPickDialog'
 
 const controls = new Map()
 
@@ -25,7 +26,7 @@ function ComposerControl({ pluginId, session, ...props }) {
   return View ? (
     <Suspense fallback={null}>
       <div className="flex min-w-0 items-center">
-        <View api={api} {...props} />
+        <View api={api} QuickPickDialog={QuickPickDialog} {...props} />
       </div>
     </Suspense>
   ) : null

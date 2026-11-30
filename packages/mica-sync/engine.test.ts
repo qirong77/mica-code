@@ -14,6 +14,9 @@ import { gzipSync } from 'node:zlib';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createSyncServer } from '../../apps/sync/server/src/server.js';
+import { createSessionProjectsStore } from '../../apps/desktop/src/host/session-projects-store.js';
+import { createGroup, deleteGroup, renameGroup, setAssignment } from '../../apps/desktop/src/host/session-projects.js';
+import { PROJECTS_SYNC_KEY } from '../../apps/desktop/src/host/session-projects-sync.js';
 import { createSyncClient } from './client.js';
 import { deriveSpaceKeys, sha256Hex } from './crypto.js';
 import { createDocumentTracker } from './documents.js';
@@ -94,6 +97,142 @@ function makeRunner(home: string, machineId: string, passphrase = PASSPHRASE) {
     },
   };
 }
+
+describe('desktop Projects documents', () => {
+  function desktop(name: string, machineId: string) {
+    const home = makeHome(`${name}-home`);
+    const userData = makeHome(`${name}-desktop`);
+    const changed = vi.fn();
+    const store = createSessionProjectsStore({ directory: () => userData, changed });
+    const runner = makeRunner(home, machineId);
+    const sync = (overrides?: Partial<SyncDeps>) => runner.sync({ managedDocuments: store.documents, ...overrides });
+    return { home, userData, changed, store, runner, sync };
+  }
+
+  it('syncs existing nested Projects, membership and order while leaving each desktop’s pins and cwd alone', async () => {
+    const a = desktop('projects-a', MACHINE_A);
+    const b = desktop('projects-b', MACHINE_B);
+    const session = JSON.stringify({ id: 'alpha', originMachineId: MACHINE_A, cwd: '/machine-a/repo', turnState: 'completed' });
+    put(a.home, 'sessions/alpha.json', session);
+    put(a.home, 'sessions/delayed.json', JSON.stringify({ id: 'delayed', turnState: 'running' }));
+    put(a.userData, 'session-projects.json', JSON.stringify({
+      version: 1, groups: [{ id: 'root', name: 'A' }, { id: 'child', name: 'Child', parentId: 'root' }],
+      assignments: { alpha: 'child', delayed: 'child' },
+    }));
+    put(a.userData, 'session-sort.json', '{"pinned":["a-pin"],"project:child":["delayed","alpha"]}');
+    put(a.userData, 'session-pins.json', '{"a-pin":1}');
+    put(b.userData, 'session-projects.json', JSON.stringify({
+      version: 1, groups: [{ id: 'other', name: 'B' }], assignments: { beta: 'other' },
+    }));
+    put(b.userData, 'session-sort.json', '{"pinned":["b-pin"]}');
+    put(b.userData, 'session-pins.json', '{"alpha":2}');
+
+    expect(await a.sync()).toMatchObject({ outcome: 'ok', uploaded: 2 });
+    expect(await b.sync()).toMatchObject({ outcome: 'ok', downloaded: 2, uploaded: 1, conflicts: 0 });
+    expect(b.changed).toHaveBeenCalledTimes(1);
+    expect(b.store.list().groups).toMatchObject([
+      { id: 'root', parentId: null }, { id: 'child', parentId: 'root' }, { id: 'other', parentId: null },
+    ]);
+    expect(b.store.list().assignments).toEqual({ alpha: 'child', delayed: 'child', beta: 'other' });
+    expect(b.store.listSort()).toMatchObject({ pinned: ['b-pin'], 'project:child': ['delayed', 'alpha'] });
+    expect(read(b.userData, 'session-pins.json')).toBe('{"alpha":2}');
+    expect(read(b.home, 'sessions/alpha.json')).toBe(session);
+    const cloudProjects = await b.runner.client.getDocument(PROJECTS_SYNC_KEY);
+    const projection = Buffer.from(cloudProjects!.content!, 'base64').toString('utf8');
+    expect(projection).not.toMatch(/a-pin|b-pin|machine-a|originMachineId/);
+    expect(() => read(b.home, 'sessions/delayed.json')).toThrow();
+    expect(() => read(b.home, PROJECTS_SYNC_KEY)).toThrow();
+    await a.sync();
+    expect(a.store.list()).toEqual(b.store.list());
+    expect(a.store.listSort().pinned).toEqual(['a-pin']);
+    expect(await a.sync()).toMatchObject({ uploaded: 0, downloaded: 0 });
+    expect(await b.sync()).toMatchObject({ uploaded: 0, downloaded: 0 });
+  });
+
+  it('merges offline edits by ID, preserves an independent reorder and does not resurrect a removed group', async () => {
+    const a = desktop('edit-a', MACHINE_A);
+    const b = desktop('edit-b', MACHINE_B);
+    a.store.update((current: ReturnType<typeof createGroup>) => {
+      let projects = createGroup(current, { id: 'root', name: 'A' });
+      projects = createGroup(projects, { id: 'gone', name: 'To remove' });
+      for (const id of ['alpha', 'beta', 'gamma']) projects = setAssignment(projects, id, 'root');
+      return setAssignment(projects, 'unfiled', 'gone');
+    });
+    a.store.setSort('project:root', ['alpha', 'beta', 'gamma']);
+    await a.sync();
+    await b.sync();
+
+    a.store.update((current: ReturnType<typeof createGroup>) => deleteGroup(renameGroup(current, 'root', 'Renamed'), 'gone'));
+    a.store.setSort('project:root', ['gamma', 'beta', 'alpha']);
+    b.store.update((current: ReturnType<typeof createGroup>) => {
+      const next = createGroup(current, { id: 'new', name: 'Independent', parentId: 'gone' });
+      return setAssignment(next, 'delta', 'root');
+    });
+    b.store.setSort('project:root', ['alpha', 'beta', 'gamma', 'delta']);
+    await a.sync();
+    expect(await b.sync()).toMatchObject({ outcome: 'ok', uploaded: 1, conflicts: 1 });
+    const conflicts = findFiles(join(b.home, 'backups', 'cloud-sync-conflicts', PROJECTS_SYNC_KEY));
+    expect(conflicts).toHaveLength(2);
+    await a.sync();
+    expect(a.store.list()).toEqual(b.store.list());
+    expect(a.store.list().groups).toMatchObject([{ id: 'root', name: 'Renamed' }, { id: 'new', parentId: null }]);
+    expect(a.store.list().assignments).toEqual({ alpha: 'root', beta: 'root', gamma: 'root', delta: 'root' });
+    expect(a.store.listSort()['project:root']).toEqual(['gamma', 'beta', 'alpha', 'delta']);
+  });
+
+  it('finds the Projects document after an older client advanced its cursor', async () => {
+    const a = desktop('upgrade-a', MACHINE_A);
+    const b = desktop('upgrade-b', MACHINE_B);
+    a.store.update((current: ReturnType<typeof createGroup>) => createGroup(current, { id: 'root', name: 'A' }));
+    await a.sync();
+    await b.runner.sync();
+    expect(b.runner.state.cursor).toBeGreaterThan(0);
+    expect(b.store.list().groups).toEqual([]);
+    expect(await b.sync()).toMatchObject({ outcome: 'ok', downloaded: 1, uploaded: 0 });
+    expect(b.store.list()).toEqual(a.store.list());
+  });
+
+  it('applies a cloud tombstone without re-uploading an empty Projects document', async () => {
+    const a = desktop('delete-a', MACHINE_A);
+    const b = desktop('delete-b', MACHINE_B);
+    a.store.update((current: ReturnType<typeof createGroup>) => createGroup(current, { id: 'root', name: 'A' }));
+    await a.sync();
+    await b.sync();
+    const baseline = b.runner.state.documents[PROJECTS_SYNC_KEY]!;
+    expect(await b.runner.client.deleteDocument({
+      key: PROJECTS_SYNC_KEY, kind: 'config', machineId: MACHINE_A,
+      baseVersion: baseline.version, updatedAt: new Date().toISOString(), size: 0, hash: '', deleted: true
+    })).toMatchObject({ ok: true });
+    expect(await b.sync()).toMatchObject({ outcome: 'ok', deleted: 1, uploaded: 0 });
+    expect(b.store.list().groups).toEqual([]);
+    expect(() => read(b.userData, 'session-projects.json')).toThrow();
+    expect(await b.sync()).toMatchObject({ uploaded: 0, downloaded: 0 });
+  });
+
+  it('does not overwrite a local edit made during a pull or accept a bad cloud projection', async () => {
+    const a = desktop('race-a', MACHINE_A);
+    const b = desktop('race-b', MACHINE_B);
+    a.store.update((current: ReturnType<typeof createGroup>) => createGroup(current, { id: 'root', name: 'A' }));
+    await a.sync();
+    const client = b.runner.client;
+    expect(await b.sync({ client: { ...client, async getDocument(key) {
+      b.store.update((current: ReturnType<typeof createGroup>) => createGroup(current, { id: 'local', name: 'B' }));
+      return client.getDocument(key);
+    } } })).toMatchObject({ outcome: 'pending', downloaded: 0 });
+    expect(b.store.list().groups.map((group) => group.id)).toEqual(['local']);
+    expect(await b.sync()).toMatchObject({ outcome: 'ok', downloaded: 1, uploaded: 1 });
+
+    const prior = read(b.userData, 'session-projects.json');
+    const content = Buffer.from('{"version":42,"groups":[]}');
+    const { version } = b.runner.state.documents[PROJECTS_SYNC_KEY]!;
+    expect(await client.pushDocument({
+      key: PROJECTS_SYNC_KEY, kind: 'config', machineId: MACHINE_A, baseVersion: version,
+      updatedAt: new Date().toISOString(), size: content.length, hash: sha256Hex(content), content: content.toString('base64'),
+    })).toMatchObject({ ok: true });
+    expect(await b.sync()).toMatchObject({ outcome: 'error' });
+    expect(read(b.userData, 'session-projects.json')).toBe(prior);
+  });
+});
 
 describe('两台机器之间的同步', () => {
   it('A 写下的会话与配置会出现在 B', async () => {

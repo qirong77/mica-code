@@ -9,9 +9,9 @@
 
 `browser-cookie-sync` 通过随包 Chrome 扩展与本机口令服务自动双向同步 cookie，不读取 Chrome 数据库；安装说明与安全边界见 [Browser Cookie Sync](browser-cookie-sync/README.md)。
 
-**mica-cloud**（`cloud-sync`）用同一组 `serverUrl` 和 `password` 提供文件同步和远程工作区。文件同步（`syncEnabled`）默认开启，按内容变更加密同步会话、图片和配置。冲突时采用 `updatedAt` 更新的版本，时间相同取服务端版本。会话保留创建机器的 `originMachineId`。
+**mica-cloud**（`cloud-sync`）用同一组 `serverUrl` 和 `password` 提供文件同步和远程工作区。文件同步（`syncEnabled`）默认开启，按内容变更加密同步会话、图片、配置和 Projects 侧栏元数据。Projects 的分组树、会话归属和组内顺序按稳定 ID 合并；置顶、项目文件、会话 `cwd` 与执行机器仍是本机 / 会话数据，不会因侧栏同步被覆盖。普通文件冲突时采用 `updatedAt` 更新的版本，时间相同取服务端版本。会话保留创建机器的 `originMachineId`。
 
-两端连接后，点输入框上方工具条最左侧的「设备」，用小弹层选电脑和项目——执行电脑用过的项目会自动出现在列表里，不需要预先选目录。设备只在新对话里选，开了对话就固定在那台机器上。模型、工具、Git 和会话压缩在执行电脑运行，控制端可回答 Ask 和恢复会话。「连接工作区」和「断开工作区」只影响工作区，停用插件会释放两项功能。[设置与升级步骤](https://github.com/qirong77/mica-code/blob/main/plugins/cloud-sync/README.md)
+工作区连接没有开关：两端填好同一组地址和密码就自动连上，清掉凭据就断开。连上后点输入框上方工具条最左侧的「设备」，点一台已连接设备进入它的工作区，再选项目或已有会话。列表末尾的「添加设备」打开插件详情。设备只在新对话里选，开了对话就固定在那台机器上。模型、工具、Git 和会话压缩在执行电脑运行，控制端可回答 Ask 和恢复会话。停用插件会同时释放文件同步和工作区连接。[设置与升级步骤](https://github.com/qirong77/mica-code/blob/main/plugins/cloud-sync/README.md)
 
 [Long Reply Digest](reply-digest/README.md) 在成功回合结束后识别过长的 Agent 回复，先展示运行中摘要卡，再调用模型并原位更新简短摘要；失败或取消会停止运行态，各轮摘要分别保留，短回复不会额外调用模型。
 
@@ -149,6 +149,7 @@ export default function setup(ctx: PluginContext) {
 需要开项目会话的动作必须显式使用它，缺失时提示从工作区打开，不能拿一次性进程的 `process.cwd()` 冒充。
 setup 先注册不依赖会话的动作，再检查 `ctx.tools/session` 等能力；一次性动作宿主不会采集轨迹或自动重建复盘。
 动作宿主在成功、失败与未注册返回时都释放插件资源。
+依赖已保存配置的动作可声明 `requiresSavedSettings: true`：配置页等当前表单保存成功后才执行，不传草稿，处理器直接读 `ctx.settings.get()`。保存失败时不运行该动作。
 
 ### 运行状态（`status`）
 
@@ -169,6 +170,8 @@ setup 先注册不依赖会话的动作，再检查 `ctx.tools/session` 等能�
 `data.json` 里对应的键可以是字符串，也可以是 `{ "text": "可达", "tone": "ok" }`
 （`tone` 取 `ok` / `warn` / `error`）。**语义由插件判断，页面只按语气上色**——配置页不认识
 任何具体插件，也不替它编造值；没写过的键显示「尚未上报」。卡片（`desktop.jsx`）读的是同一份文件。
+
+需要频繁更新的状态行声明 `"live": true`，值写入插件自己的 `documents/status.json`（`ctx.data.documents.write('status', …)`），与普通 `data.json` 独立。只有已启用插件的详情在页面可见时会自动刷新这些状态，不重读设置。实时状态可在 `{ text, tone }` 上附 `expiresAt`（毫秒时间戳）；过期后不继续显示为当前状态。
 
 ### 等人点一下（`attention`）
 
@@ -282,7 +285,8 @@ const { text } = await llm.request({ purpose: '自动起标题', system, user })
 写进所有宿主共享的 `plugin-health` 会让桌面端显示一条别的宿主留下的「待配置」。
 `agent` 是模型请求的迭代改写入口（`ctx.agent.onIterationRewrite`）。
 `ctx.agent.compactIdleHistory()` 是同一个能力面的另一半：在轮次之外把**已经落盘的**历史压一次，
-`mode: 'quick'` 只在本地清理工具过程（压缩区里的调用与结果聚合成一条占位调用、思考丢掉、图片与文档换占位符，
+`{ mode: 'quick', clearToolResultsOnly: true }` 只清理工具输出、保留调用与其它消息；
+`mode: 'quick'` 不传该选项时使用原来的本地清理（压缩区里的调用与结果聚合成一条占位调用、思考丢掉、图片与文档换占位符，
 对话正文与轮次结构不动，不调模型），`mode: 'model'` 把用户与助手的对话交给模型写
 checkpoint 摘要（工具过程不进摘要输入）。它只在能独占写会话文件的常驻宿主里提供——`mica exec`
 不落盘、TUI 走 `/compact`，两边都没有它，插件要当成可选能力。要不要在轮次之外动手由插件自己决定，
@@ -664,6 +668,7 @@ macOS 使用非激活式浮窗，唤出搜索时只接收键盘输入，不连�
 - `ctx.sessionList?.progress({ direction: 'pull', count: 3 })` 显示下载 3 项。上传时传 `'push'`，数量为非负整数。完成、失败或取消时用 `ctx.sessionList?.progress(null)` 清除进度。
 - `ctx.sessionList?.changed()` 通知宿主一批会话文件已实际落盘。宿主合并短时间内的多次通知并增量刷新索引。
 - `ctx.sessionList?.sources([{ sessionId, sourceMachineId }])` 替换本插件已确认的完整来源清单，空数组清空。`sourceMachineId` 是机器 UUID，仅供旧会话展示，真实 `originMachineId` 优先。宿主重启或插件重新启用后，请从本插件的已确认基线重发清单。
+- `ctx.sessionList?.documents` 只包含宿主显式导出的托管小文档；插件可把它传给同步引擎，宿主负责校验、落盘和刷新对应界面。云同步的 Projects 文档键为 `desktop/session-projects.json`。
 
 随包启动器可额外声明 `webContent: { "top": 64 }`（顶部高度为 0–512 的整数），由外壳在同一窗口的顶部区域下方嵌入
 隔离网页视图。此类窗口可调整大小、失焦不隐藏；插件通过 `api.launcher.web` 的 `state()`、

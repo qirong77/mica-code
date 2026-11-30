@@ -137,6 +137,48 @@ describe('chat resync queue', () => {
     expect(clock.scheduled.size).toBe(0)
   })
 
+  test('hidden tabs remember gaps, including a retry timer that fires while hidden', async () => {
+    const clock = timers()
+    let visible = false
+    let calls = 0
+    const queue = createChatResyncQueue(async () => {
+      if (++calls === 1) throw new Error('offline')
+    }, () => {}, { ...clock, canRead: () => visible })
+    queue.request()
+    queue.request()
+    expect(calls).toBe(0)
+    visible = true
+    queue.resume()
+    await settle()
+    visible = false
+    clock.fire()
+    expect(calls).toBe(1)
+    visible = true
+    queue.resume()
+    await settle()
+    queue.resume()
+    expect(calls).toBe(2)
+  })
+
+  test('manual retry skips backoff and access errors stop automatic retries', async () => {
+    const clock = timers()
+    const errors = []
+    let calls = 0
+    const queue = createChatResyncQueue(async () => {
+      calls++
+      throw Object.assign(new Error('read failed'), { status: calls === 1 ? 502 : 401 })
+    }, (error) => errors.push(error.status), clock)
+    queue.request()
+    await settle()
+    expect(errors).toEqual([502])
+    expect(clock.scheduled.size).toBe(1)
+    queue.retryNow()
+    queue.retryNow()
+    await settle()
+    expect(errors).toEqual([502, 401])
+    expect(clock.scheduled.size).toBe(0)
+  })
+
   test('a request during the last failed attempt is retained', async () => {
     const clock = timers()
     const last = deferred()

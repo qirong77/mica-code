@@ -4,7 +4,9 @@
 @import '@arco-design/web-react/es/Input/style/index.css' layer(mica-arco);
 @import '@arco-design/web-react/es/Radio/style/index.css' layer(mica-arco);
 @import '@arco-design/web-react/es/Select/style/index.css' layer(mica-arco);
+@import '@arco-design/web-react/es/Cascader/style/index.css' layer(mica-arco);
 @import '@arco-design/web-react/es/Trigger/style/index.css' layer(mica-arco);
+@import '@arco-design/web-react/es/Tooltip/style/index.css' layer(mica-arco);
 @import '@arco-design/web-react/es/Popover/style/index.css' layer(mica-arco);
 @import '@arco-design/web-react/es/Empty/style/index.css' layer(mica-arco);
 @import '@arco-design/web-react/es/Checkbox/style/index.css' layer(mica-arco);
@@ -226,6 +228,8 @@ html[data-appearance='light'] body.mica-arco-theme {
 /* A readable placeholder is not a disabled value. Keep the brand/link blue,
    but deepen solid button fills so small white labels remain readable. */
 html[data-appearance='light'] :is(body.mica-arco-theme, .mica-config-ui) {
+  /* Arco Tooltip uses white text; on light themes its surface needs to be dark. */
+  --color-tooltip-bg: var(--mica-arco-text);
   --mica-arco-text-faint: var(--mica-arco-text-soft);
   --mica-arco-text-disabled: color-mix(in srgb, var(--mica-arco-text) 40%, var(--mica-arco-bg));
   --mica-arco-accent-solid: color-mix(in srgb, var(--mica-arco-accent) 90%, #000);

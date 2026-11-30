@@ -32,6 +32,7 @@ describe('forkSessionSnapshot', () => {
       turnState: 'completed'
     })
     expect(fork.snapshot.messages).toEqual(source.snapshot.messages)
+    expect(fork).not.toHaveProperty('parentSessionId')
     // 用量记账不继承（新会话的 token 统计从空开始），上下文占用照常继承。
     expect(fork.snapshot.usageHistory).toEqual([])
     expect(fork.snapshot.subagentUsageHistory).toEqual([])
@@ -49,5 +50,12 @@ describe('forkSessionSnapshot', () => {
     }
     const fork = forkSessionSnapshot(source, 'fork-id', '2026-02-01T00:00:00.000Z')
     expect(fork.title).toBe('违章处置线上化 (fork)')
+  })
+
+  it('forks a nested session as a root without detaching the source', () => {
+    const child = { id: 'child', parentSessionId: 'parent', snapshot: { messages: [] } }
+    const fork = forkSessionSnapshot(child, 'fork-id')
+    expect(fork).not.toHaveProperty('parentSessionId')
+    expect(child.parentSessionId).toBe('parent')
   })
 })

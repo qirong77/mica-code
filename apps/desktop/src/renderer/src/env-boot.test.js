@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
 import { AccessDeniedError, ensureMicaApi, startupUiStateApi } from './transport.js'
+import { readWithDeadline } from './read-deadline.js'
 
 const source = readFileSync(new URL('../public/runtime-boot-v3.js', import.meta.url), 'utf8')
 const originalFetch = globalThis.fetch
@@ -92,6 +93,42 @@ describe('并行请求运行时环境与共享界面状态', () => {
     await expect(ensureMicaApi()).rejects.toBeInstanceOf(AccessDeniedError)
     expect((await ensureMicaApi()).platform).toBe('retry')
     expect(envFetch).toHaveBeenCalledTimes(2)
+  })
+
+  it('提前请求遇到 502 时只重读失败的启动资源', async () => {
+    const envFetch = vi.fn().mockResolvedValueOnce({ status: 502, ok: false }).mockResolvedValueOnce(envResponse())
+    setup({ envFetch })()
+    const [api, workspace] = await Promise.all([ensureMicaApi(), startupUiStateApi().get()])
+    expect(api.platform).toBe('test')
+    expect(workspace).toEqual(sharedSnapshot)
+    expect(fetch).toHaveBeenCalledTimes(3)
+  })
+
+  it('登录跳转不作为瞬态故障自动重试', async () => {
+    const envFetch = vi.fn().mockResolvedValue({ redirected: true, headers: new Headers({ 'content-type': 'text/html' }) })
+    setup({ envFetch })()
+    await expect(ensureMicaApi()).rejects.toMatchObject({ status: 401 })
+    expect(envFetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('收到响应头后正文停住仍会超时，切换会话时也能取消读取', async () => {
+    const stalled = (signal) => new Response(new ReadableStream({
+      start(body) { signal.addEventListener('abort', () => body.error(new DOMException('aborted', 'AbortError'))) }
+    })).json()
+    await expect(readWithDeadline(stalled, { timeoutMs: 10 })).rejects.toMatchObject({ name: 'TimeoutError' })
+    await expect(readWithDeadline(() => new Promise(() => {}), { timeoutMs: 10 })).rejects.toMatchObject({ name: 'TimeoutError' })
+    const controller = new AbortController()
+    const pending = readWithDeadline(stalled, { signal: controller.signal })
+    controller.abort()
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+  })
+
+  it('共享状态写入遇到 502 时只提交一次', async () => {
+    setup()()
+    const api = await ensureMicaApi()
+    globalThis.fetch = vi.fn(async () => new Response(null, { status: 502 }))
+    await expect(api.uiState.patch({ example: true })).rejects.toMatchObject({ status: 502 })
+    expect(fetch).toHaveBeenCalledTimes(1)
   })
 
   it('保留网络、JSON 解析错误和同步请求异常', async () => {

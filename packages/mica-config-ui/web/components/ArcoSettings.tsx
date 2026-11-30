@@ -5,12 +5,14 @@ import zhCN from '@arco-design/web-react/es/locale/zh-CN';
 import '../arco-settings.css';
 
 export { default as Button } from '@arco-design/web-react/es/Button';
+export { default as Cascader } from '@arco-design/web-react/es/Cascader';
 export { default as Input } from '@arco-design/web-react/es/Input';
 export { default as InputNumber } from '@arco-design/web-react/es/InputNumber';
 export { default as Radio } from '@arco-design/web-react/es/Radio';
 export { default as Select } from '@arco-design/web-react/es/Select';
 export { default as Tag } from '@arco-design/web-react/es/Tag';
 export { default as ArcoPopover } from '@arco-design/web-react/es/Popover';
+export { default as ArcoTooltip } from '@arco-design/web-react/es/Tooltip';
 
 type ArcoActionProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   [key: `data-${string}`]: string | number | boolean | undefined;

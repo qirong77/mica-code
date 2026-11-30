@@ -24,6 +24,7 @@ export const httpRoutes: Record<ConfigWebActionName, HttpRoute> = {
   writeRole: { method: 'PUT', path: '/api/files/role' },
   deleteRole: { method: 'DELETE', path: '/api/files/role' },
   readPluginsDetails: { method: 'GET', path: '/api/details/plugins' },
+  readPluginStatusRows: { method: 'GET', path: '/api/details/plugin-status' },
   setPluginEnabled: { method: 'PUT', path: '/api/details/plugins' },
   writePluginSettings: { method: 'PUT', path: '/api/details/plugin-settings' },
   testPluginLlm: { method: 'POST', path: '/api/details/plugin-llm-test' },

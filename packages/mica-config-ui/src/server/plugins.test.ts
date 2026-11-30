@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { micaConfig } from '@packages/mica-config/index.js';
 import * as micaAgent from '@packages/mica-agent/index.js';
-import { getPluginsDetails, setPluginEnabled, setPluginSettings, testPluginLlm } from './plugins.js';
+import { getPluginStatusRows, getPluginsDetails, setPluginEnabled, setPluginSettings, testPluginLlm } from './plugins.js';
+import { createPluginDataApi } from '@packages/mica-plugin/PluginData.js';
 
 const tempDirectories: string[] = [];
 let previousHome: string | undefined;
@@ -22,6 +23,32 @@ afterEach(() => {
 });
 
 describe('getPluginsDetails', () => {
+  it('refreshes only declared runtime rows, keeps connection data separate, and expires live activity', () => {
+    const data = createPluginDataApi(process.env.MICA_HOME!, 'cloud-sync');
+    data.write({ connectionState: '已断开', syncState: '不从连接数据读进度' });
+    data.documents.write('status', {
+      syncState: { text: '正在上传 · 已处理 2 项', expiresAt: Date.now() + 60_000 },
+      lastSyncResult: { text: '本轮已同步', tone: 'ok' },
+      connectionState: '不能覆盖工作区连接',
+      undeclared: '不能输出未声明的值',
+    });
+    const rows = getPluginStatusRows('cloud-sync');
+    expect(rows).toEqual(getPluginsDetails().plugins.find((row) => row.id === 'cloud-sync')?.status);
+    expect(rows).toEqual(expect.arrayContaining([
+      expect.objectContaining({ key: 'syncState', live: true, value: '正在上传 · 已处理 2 项' }),
+      expect.objectContaining({ key: 'lastSyncResult', value: '本轮已同步', tone: 'ok' }),
+      expect.objectContaining({ key: 'connectionState', value: '已断开' }),
+    ]));
+    expect(rows.some((row) => row.key === 'undeclared')).toBe(false);
+    data.documents.write('status', { syncState: { text: '旧的上传进度', expiresAt: Date.now() - 1, tone: 'ok' } });
+    expect(getPluginStatusRows('cloud-sync').find((row) => row.key === 'syncState')).toMatchObject({
+      value: null, tone: null,
+    });
+    setPluginEnabled('cloud-sync', false);
+    expect(getPluginStatusRows('cloud-sync')).toEqual([]);
+    expect(getPluginStatusRows('../cloud-sync')).toEqual([]);
+  });
+
   it('lists official plugins even when nothing is installed', () => {
     const details = getPluginsDetails();
 

@@ -22,7 +22,7 @@ lease 并应用配置后、保存用户输入前执行，可通过事件上的 `
   类型见 `PluginLauncher.ts`。桌面运行时按插件持有唯一实例，不依赖会话；context 提供
   插件设置 get/set、版本化数据、私有 `dataDirectory`、`background`（最小 100ms）、`health` 和绑定插件身份的
   原生 `control`。清单 `desktop.background: true` 使无窗口插件在启用时初始化后端，浮窗插件使用 `desktop.launcher.background: true`。`shortcutSetting` 指向设置键并即时重注册快捷键。
-  启动器可通过 `context.sessionList?.progress()` 报告传输方向与数量，通过 `changed()` 通知一批会话已落盘，使用 `sources(rows)` 发布已核实的同步来源供侧栏展示。空闲时调用 `progress(null)`。
+  启动器可通过 `context.sessionList?.progress()` 报告传输方向与数量，通过 `changed()` 通知一批会话已落盘，使用 `sources(rows)` 发布已核实的同步来源供侧栏展示；需要同步桌面侧栏元数据时使用宿主提供的 `documents`，由宿主在实际落盘时刷新侧栏。空闲时调用 `progress(null)`。
   停用时中止任务并释放资源。可选 `webContent` 为启动器声明隔离的原生网页视图；
   插件界面通过 `api.launcher.web` 管理导航与订阅状态。完整约定见根 `plugins/README.md`。
 
@@ -300,7 +300,8 @@ context.onDispose(() => registration.dispose());
 
 ### 轮次之外的压缩
 
-`context.agent.compactIdleHistory()` 把**已经落盘的**会话历史压一次，`mode: 'quick'` 只把工具
+`context.agent.compactIdleHistory()` 把**已经落盘的**会话历史压一次。`{ mode: 'quick', clearToolResultsOnly: true }` 只清理工具输出、保留调用与其它消息；
+不传 `clearToolResultsOnly` 时，`mode: 'quick'` 把工具
 调用与结果聚合成一条占位调用、丢掉思考、把图片与文档换成占位符（不调用模型，对话正文不动）；
 `mode: 'model'` 把用户与助手的对话（工具调用与结果不进摘要输入）交给模型写 checkpoint 摘要。
 与上面那个句柄里的 `compact()` 的区别是改哪一份：那里改的是一次请求即将发送的历史，

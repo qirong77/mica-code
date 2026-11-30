@@ -27,7 +27,8 @@ const render = (message) =>
     createElement(MessageRowView, {
       message,
       latestReply: false,
-      edit: null
+      edit: null,
+      onQuote: () => {}
     })
   )
 
@@ -248,7 +249,7 @@ describe('finishedStreamMessage', () => {
 })
 
 describe('message footer markup', () => {
-  it('puts the send time next to the copy button', () => {
+  it('puts the quote button beside copy, before the send time', () => {
     const html = render({
       id: 'msg-1',
       kind: 'message',
@@ -262,7 +263,9 @@ describe('message footer markup', () => {
     expect(html).toContain('title="发送于 2026-11-29 16:05:10"')
     // 复制按钮自己的 title / aria-label 也带时间：悬停或键盘聚焦图标就能知道
     expect(html).toContain('aria-label="复制消息 · 发送于 2026-11-29 16:05:10"')
-    expect(html.indexOf('aria-label="复制消息')).toBeLessThan(html.indexOf('chat-message-time'))
+    const quote = html.indexOf('aria-label="引用这条消息"')
+    expect(quote).toBeGreaterThan(html.indexOf('aria-label="复制消息'))
+    expect(quote).toBeLessThan(html.indexOf('chat-message-time'))
   })
 
   it('shows the finish time only after the assistant reply is done', () => {
@@ -275,6 +278,7 @@ describe('message footer markup', () => {
       finishedAt: FINISHED
     })
     expect(done).toContain('完成 11-29 16:06:42')
+    expect(done).toContain('aria-label="引用这条消息"')
     expect(done.indexOf('aria-label="复制消息')).toBeLessThan(done.indexOf('chat-message-time'))
 
     const streaming = render({
@@ -288,11 +292,12 @@ describe('message footer markup', () => {
     expect(streaming).not.toContain('chat-message-time')
   })
 
-  it('renders only the copy button for messages without a recorded time', () => {
+  it('keeps both actions for messages without a recorded time', () => {
     const html = render({ id: 'msg-2', kind: 'message', role: 'user', text: '老消息', done: true })
     expect(html).toContain('chat-message-footer')
     expect(html).not.toContain('chat-message-time')
     expect(html).toContain('aria-label="复制消息"')
+    expect(html).toContain('aria-label="引用这条消息"')
   })
 
   it('puts the turn duration between copy and the finish time', () => {
@@ -371,7 +376,7 @@ describe('footer styles', () => {
     )
   })
 
-  it('hides only the copy button until hover, focus, the latest reply or a touch screen', () => {
+  it('hides the action buttons until hover, focus, the latest reply or a touch screen', () => {
     // 整块脚注不再 opacity:0——常显的「已完成 · 耗时」不能被它一起遮掉
     expect(css).not.toMatch(/\.main-chat \.chat-message-footer \{[^}]*opacity: 0/)
     expect(css).toMatch(/\.main-chat \.chat-message-footer \.arco-btn \{[^}]*opacity: 0/)

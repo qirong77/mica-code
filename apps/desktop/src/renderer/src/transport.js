@@ -27,6 +27,7 @@ const EVENT_CHANNELS = [
   'notify:changed',
   'ui-state:changed',
   'stats:changed',
+  'session-projects:changed',
   'git:changed',
   'browser:changed',
   'terminal:changed',
@@ -91,7 +92,14 @@ function invokeRead(channel, payload, { signal } = {}) {
   return readWithDeadline((requestSignal) => invoke(channel, payload, requestSignal), { signal })
 }
 
+function checkLoginRedirect(response) {
+  if (response.redirected && response.headers?.get('content-type')?.includes('text/html')) {
+    throw new AccessDeniedError('请重新打开当前页面并登录', { status: 401 })
+  }
+}
+
 async function readInvokeResponse(response, channel) {
+  checkLoginRedirect(response)
   if (response.status === 401) throw new AccessDeniedError('服务端拒绝了这次请求', { status: 401 })
   if (response.status === 403)
     throw new AccessDeniedError('跨源请求被拒绝（请用运行时打印的地址打开页面）', { status: 403 })
@@ -111,10 +119,11 @@ function takeEarlyRequest(key) {
   return pending
 }
 
-function readBootRequest(key, load, decode) {
+async function readBootRequest(key, load, decode) {
   const early = takeEarlyRequest(key)
-  return readWithDeadline(async (signal) => {
-    if (!early) return decode(await load(signal))
+  const fresh = (signal) => load(signal).then(decode)
+  const first = async (signal) => {
+    if (!early) return fresh(signal)
     const abort = () => early.abort(signal.reason)
     signal.addEventListener('abort', abort, { once: true })
     try {
@@ -124,7 +133,15 @@ function readBootRequest(key, load, decode) {
     } finally {
       signal.removeEventListener('abort', abort)
     }
-  })
+  }
+  try {
+    return await readWithDeadline(first)
+  } catch (error) {
+    // Both bootstrap reads are idempotent. A new connection can recover a stalled tunnel read.
+    if (error?.name !== 'TimeoutError' && !(error instanceof TypeError) &&
+        ![502, 503, 504].includes(error?.status)) throw error
+    return readWithDeadline(fresh)
+  }
 }
 
 const webUiState = {
@@ -318,15 +335,15 @@ function createWebApi(env) {
       historyPage: (sessionId, options = {}, request) => invokeRead('chat:history-page', { sessionId, ...options }, request),
       restore: ({ id, sessionId, from }, request) => invokeRead('chat:restore', { id, sessionId, from }, request),
       inputHistory: {
-        read: () => invoke('chat:input-history:read'),
+        read: () => invokeRead('chat:input-history:read'),
         append: (text) => invoke('chat:input-history:append', { text })
       },
       meta: (sessionId, cwd, request) => invokeRead('chat:meta', { sessionId, cwd }, request),
-      models: () => invoke('chat:models'),
-      roles: () => invoke('chat:roles'),
+      models: () => invokeRead('chat:models'),
+      roles: () => invokeRead('chat:roles'),
       // 工具行 emoji：跑 agent 的宿主把注册表投影成 `$MICA_HOME/tool-icons.json`，
       // 页面按名字查（插件工具也在里面）。页面里没有第二张静态表。
-      toolIcons: () => invoke('chat:tool-icons'),
+      toolIcons: () => invokeRead('chat:tool-icons'),
       // 会话级能力（skills / tools / MCP servers）：读取目录与开关、提交选择。
       // 选择落在会话快照里，同一会话的其他窗口通过 onCapabilitiesUpdated 同步。
       capabilities: (id, { sessionId, cwd, role } = {}) =>
@@ -438,6 +455,7 @@ function createWebApi(env) {
         uploadAttachment(file, { onProgress, signal }),
       dispose: (id) => invoke('chat:dispose', { id }),
       isRunning: (id, sessionId, request) => invokeRead('chat:is-running', { id, sessionId }, request),
+      follow: (payload, request) => invokeRead('chat:follow', payload, request),
       onEvent: (callback) => subscribe('chat:event', callback),
       onExit: (callback) => subscribe('chat:exit', callback),
       onQueueState: (callback) => subscribe('chat:queue-state', callback),
@@ -464,7 +482,7 @@ function createWebApi(env) {
     uiState: webUiState,
 
     notify: {
-      list: () => invoke('notify:list'),
+      list: () => invokeRead('notify:list'),
       markRead: (id) => invoke('notify:mark-read', { id }),
       onChanged: (callback) => subscribe('notify:changed', callback)
     },
@@ -618,7 +636,7 @@ function createWebApi(env) {
       // 带上 `since` 时宿主会在列表没变的情况下只回一个标记（见 host/stats.js）：
       // 页面每 10 秒轮一次，不必每次把上千条会话重新序列化一遍。
       listSessions: (options) => invokeRead('stats:list-sessions', options),
-      sessionSyncProgress: () => invoke('stats:session-sync-progress'),
+      sessionSyncProgress: () => invokeRead('stats:session-sync-progress'),
       // 会话行上的插件标记（标签色点等）：宿主不认识具体插件，只转交这份通用结构。
       listAnnotations: () => invokeRead('stats:list-annotations'),
       setAnnotation: ({ pluginId, sessionId, optionId, on }) =>
@@ -631,10 +649,9 @@ function createWebApi(env) {
       searchSessions: (query, sinceMs = 0) => invoke('stats:search-sessions', { query, sinceMs }),
       sessionTitle: (sessionId) => invoke('stats:session-title', { sessionId }),
       deleteSession: (sessionId) => invoke('stats:delete-session', { sessionId }),
-      listPins: () => invokeRead('stats:list-pins'),
-      listSort: () => invokeRead('stats:list-sort'),
+      sidebarLayout: () => invokeRead('stats:sidebar-layout'),
+      onSidebarLayoutChanged: (callback) => subscribe('session-projects:changed', callback),
       setSort: (section, ids) => invoke('stats:set-sort', { section, ids }),
-      listProjects: () => invokeRead('stats:list-projects'),
       createProjectGroup: (name, parentId = null) =>
         invoke('stats:create-project-group', { name, parentId }),
       renameProjectGroup: (groupId, name) =>
@@ -642,7 +659,7 @@ function createWebApi(env) {
       moveProjectGroup: (groupId, parentId = null, placement = null) =>
         invoke('stats:move-project-group', { groupId, parentId, placement }),
       deleteProjectGroup: (groupId) => invoke('stats:delete-project-group', { groupId }),
-      // 侧栏唯一的「换位置」入口：pinned / project / recent 三选一
+      // 侧栏唯一的「换位置」入口：本机置顶/取消置顶，或修改共享归属
       moveSession: (sessionId, section, groupId = null) =>
         invoke('stats:move-session', { sessionId, section, groupId }),
       // 会话树的父子关系：拖进另一个会话 = 传它的 id，拖出来 = null
@@ -656,13 +673,13 @@ function createWebApi(env) {
     configWeb: {
       // 配置页的数据面：动作名 + 参数交给运行时（见 src/host/configWeb.js），
       // 页面组件在 SettingsView 里直接渲染，不经 iframe
-      invoke: (action, input) => invoke('config-web:invoke', { action, input })
+      invoke: (action, input, { signal } = {}) => invoke('config-web:invoke', { action, input }, signal)
     },
 
     browserControl: {
       // 受控浏览器（Electron 主进程里的窗口）在页面上的把手：够图标渲染与开关窗口用，
       // 真正的操作面是给 agent 用的 HTTP 接口，见 src/main/browser/browser-docs.js
-      list: () => invoke('browser-control:list'),
+      list: () => invokeRead('browser-control:list'),
       create: (input = {}) => invoke('browser-control:create', input),
       show: (id, focus = true) => invoke('browser-control:show', { id, focus }),
       hide: (id) => invoke('browser-control:hide', { id }),
@@ -675,7 +692,7 @@ function createWebApi(env) {
     terminalControl: {
       // 终端控制同理：主进程里是真的 PTY + 后台窗口，页面只负责开关窗口。
       // agent 的操作面是运行时上的 /remote/terminal，见 src/main/terminal/terminal-docs.js
-      list: () => invoke('terminal-control:list'),
+      list: () => invokeRead('terminal-control:list'),
       show: (id, focus = true) => invoke('terminal-control:show', { id, focus }),
       hide: (id) => invoke('terminal-control:hide', { id }),
       close: (id) => invoke('terminal-control:close', { id }),
@@ -707,9 +724,11 @@ export async function ensureMicaApi() {
   if (window.mica) return window.mica
 
   const env = await readBootRequest('env', (signal) => fetch('/api/env', { cache: 'no-store', signal }), (response) => {
+    checkLoginRedirect(response)
+    if (response.status === 401) throw new AccessDeniedError('请重新打开当前页面并登录', { status: 401 })
     if (response.status === 403)
       throw new AccessDeniedError('跨源请求被拒绝（请用运行时打印的地址打开页面）', { status: 403 })
-    if (!response.ok) throw new Error('无法连接 Mica Code 服务端')
+    if (!response.ok) throw Object.assign(new Error(`无法连接 Mica Code 服务端 (HTTP ${response.status})`), { status: response.status })
     return response.json()
   })
 

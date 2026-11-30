@@ -14,7 +14,7 @@
 - 加载指定会话：`store.load(id)`。
 - 保存会话快照：`store.save(session)`。
 - `store.replaceValidated(id, content)` 用于设置页保存整条会话。它按磁盘记录核对来源电脑，并保留原来的 `originMachineId`。
-- 使用 `micaSession.acquireTurnLease(id, directory?)` 获取写入租约。`directory` 默认为本机的 `sessions` 目录，离线同步可传入其实际会话目录。拿不到租约返回 `null`。`isHeld()` 核对磁盘 token，`release()` 只释放自身持有的租约。
+- 使用 `micaSession.acquireTurnLease(id, directory?)` 获取写入租约。`directory` 默认为本机的 `sessions` 目录，离线同步可传入其实际会话目录。拿不到租约返回 `null`。`isHeld()` 核对磁盘 token，`release()` 只释放自身持有的租约。执行端可用租约上的 `publishLive(display)` 原子发布本机临时 `.live` 快照；它只接受有界展示数据，释放时清理自身快照。
 - 删除会话：`store.delete(id)`；先取得同一把写入租约，已有 writer 持锁时返回 `false`，不会清除其锁或会话数据。
 - 列出正在运行的会话：`listSessionTurnLocks()`（读 `sessions/.turn-locks`，按持有进程是否存活判定）。
 - 列出最近结束的会话：`listRecentSessionFiles({ since, limit })`（按 session 文件写入时间与头部 `updatedAt` 判定窗口，不持锁即代表那一轮已结束）。
@@ -33,6 +33,7 @@ const sessions = store.list(10);
 - 本包只负责会话文件存储，不直接调用 provider 或渲染 UI。
 - `listSessionTurnLocks()` 只读 `sessions/.turn-locks/<id>.lock` 的 `pid` 与 session 文件头部 4 KiB（`title`/`cwd`/`turnState`/`model`），不解析完整快照：会话文件可达几十 MB。
 - `listRecentSessionFiles()` 同样只读文件头部：先用文件 mtime 粗筛窗口，再以头部 `updatedAt` 为准（缺失时退回 mtime），按最新在前排序并截断 `limit`；`session-index.json` 与非常规文件名不算会话。
+- 有保存的执行端会把当前回复和滚动活动写到 `sessions/.turn-locks/<id>.live`（0600、原子替换、最多 512 KiB）。这是本机临时展示，不是存档。读端只接受存活 `.lock` 的相同 token；`sequence` 在该 token 内递增，`baseRevision` 是最近正文归档点，`savedRevision` 也跟踪思考、notice 等额外保存。只在已加载的历史 revision 等于 `savedRevision` 时叠加 `text`，过长时 `textTruncated: true` 表示只保留了尾部。
 - turn 锁是「某个进程正在跑这一轮」的唯一跨进程事实来源；空闲实例不持锁，因此不在列表里。
 - 会话 ID 和路径需要做安全处理，避免越权读取任意文件。
 - 保存内容应是可序列化快照，便于后续 resume、fork 或 session graph 扩展。

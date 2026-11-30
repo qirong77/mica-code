@@ -200,6 +200,8 @@ export async function compactIdleSessionHistory(input: {
   pluginId?: string;
   /** 压哪一种；缺省 `quick`。给了 `modelAboveTokens` 时这是第一步压哪一种。 */
   mode?: CompactMessagesMode;
+  /** 默认快速压缩只清空工具结果；不传则使用强力快速压缩的旧逻辑。 */
+  clearToolResultsOnly?: boolean;
   /**
    * 快速压缩之后估算仍高于这个 token 数，就在同一次提交里接着做模型压缩。
    *
@@ -252,9 +254,14 @@ export async function compactIdleSessionHistory(input: {
   let quick: CompactResult | null = null;
   if (mode === 'quick') {
     try {
-      // 与 `/compact` 同一个实现：整段工具过程聚合成一条占位调用、丢掉思考、
-      // 替换媒体块，对话正文原样保留。
-      quick = await service.compact({ messages, options: { toolResultsOnly: true, contextWindowSize } });
+      // 两档都不改对话正文。强力档与原 `/compact` 本地清理同源，普通档只动工具输出。
+      quick = await service.compact({
+        messages,
+        options: {
+          ...(input.clearToolResultsOnly ? { clearToolResultsOnly: true } : { toolResultsOnly: true }),
+          contextWindowSize,
+        },
+      });
     } catch (error) {
       // 「没有可清理的内容」是常态（干净的会话每次都会走到这里），不是故障：这一步没
       // 压出东西，但下面「估算还高不高」的判断照旧成立。

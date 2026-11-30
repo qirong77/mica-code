@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 import { readFileSync } from 'node:fs'
-import { displayedModelId, modelProviderGroups, modelTriggerLabel } from './chat-model-identity'
+import { displayedModelId, modelCascaderOptions, modelProviderGroups, modelSelectionPath, modelTriggerLabel } from './chat-model-identity'
 
 describe('status line model identity', () => {
   it('shows the provider and model for new and restored sessions', () => {
@@ -23,10 +23,11 @@ describe('status line model identity', () => {
 
   it('connects the same identity to the status, the picker rows and the effort row', () => {
     const chat = readFileSync(new URL('./ChatView.jsx', import.meta.url), 'utf8')
+    const picker = readFileSync(new URL('./ComposerPickers.jsx', import.meta.url), 'utf8')
     expect(chat).toContain('displayedModelId(activeOverrides.model, meta?.model, meta?.providerId)')
     expect(chat).toContain('const activeEffortKey = activeModel')
-    expect(chat).toContain('modelTriggerLabel(activeModel, activeEffortLabel)')
-    expect(chat).toContain("efforts={picker.kind === 'model' ? activeEffortLevels : undefined}")
+    expect(picker).toContain('modelTriggerLabel(value, effortValue)')
+    expect(picker).toContain('efforts.map')
     // 档位不再是第二个入口：它的选项只在模型浮层底部那一行里出现。
     expect(chat).not.toContain("openPicker('variant')")
   })
@@ -69,4 +70,18 @@ describe('model picker rows', () => {
     expect(modelTriggerLabel('us-codexgo/gpt-6-sol', '—')).toBe('us-codexgo/gpt-6-sol')
     expect(modelTriggerLabel('', 'high')).toBe('')
   })
+  it('builds a Cascader path without guessing from the model id', () => {
+    const options = modelCascaderOptions([
+      { id: 'gateway/openai/gpt-6' },
+      { id: 'gateway/gpt-6-fast' },
+      { id: 'local-model' }
+    ])
+    expect(modelSelectionPath(options, 'gateway/openai/gpt-6')).toEqual([
+      'provider:gateway', 'gateway/openai/gpt-6'
+    ])
+    expect(modelSelectionPath(options, 'local-model')).toEqual([
+      'provider:', 'local-model'
+    ])
+  })
+
 })

@@ -2,6 +2,8 @@
 
 配置页 `ConfigWebApp` 的可选 `actionCwd` 指定发起插件动作的工作区；`runPluginAction(id, action, values, cwd)` 经 HTTP / IPC 与一次性 CLI 原样传入。缺失时不从配置服务进程推断目录，插件决定是否需要工作区并给出提示。
 
+清单声明 `requiresSavedSettings` 的动作先确认共享表单已保存，不再传草稿。`readPluginStatusRows(id)` 只读取该插件声明的状态值；声明了 `live` 行的已启用插件在详情可见时用它刷新，不重新加载设置。
+
 配置页（Mica Config）的**唯一一份实现**：页面组件、数据动作与共享类型。两个宿主都用它，区别只在「谁提供数据、谁来渲染」。
 
 - **浏览器宿主**（`apps/config-web`）：Bun HTTP 服务托管页面产物（`bun run build:config-web` 生成内嵌资源），页面走同源 `/api/*`。
@@ -83,6 +85,7 @@ Plugins 贡献页列官方与用户插件；宿主内部 `builtin.*` 能力在 T
 
 - **Roles**：内置 `default` 以「默认系统提示词」展示，只读、可复制，不可创建同名覆盖、编辑或删除。自定义 Role 编辑的只是追加正文，紧接默认正文且同属系统提示词。会话详情优先使用历史存档；没有记录时只展示当前默认正文与 Role 的参考，不写回快照。
 
+- `ArcoTooltip` 直接导出 Arco 的文本提示控件，沿用共享主题；带操作的内容使用 `ArcoPopover`，不放进 Tooltip。
 - Web 基础控件统一基于 Arco Design React：共享 `Button` / `Switch` / `Checkbox` / `Tag` / `Alert` / `Empty` / `Segmented` 保留业务接口；`SelectMenu` / `DateField` / `Modal` / `DataTable` 分别适配 Arco 的下拉、日期、弹窗、表格，普通输入从共享入口导入 `Input` / `InputNumber` / `Select`（`onChange` 接收值而非 DOM event）。设置页、桌面内嵌界面和插件复用这一套；保留 `PageFrame` / `SettingsGroup` / `SettingRow` 与原有布局。完整 App 使用 `ArcoProvider`，普通工具栏动作用透传原生属性与 ref 的 `ArcoAction`（`appearance` / `tone` 控制 Arco 类型与状态，`iconOnly` 使用 Arco 的纯图标尺寸与零内边距，双轴居中；文字动作继承宿主字号和中性色；富内容悬浮卡片使用共享 `ArcoPopover`；动作菜单用 `MenuList` / `MenuItem` / `MenuSeparator`（统一表面与行尺寸，支持方向键、禁用项、选中与危险状态，`onClose` 处理 Esc / Tab），定位与展开由调用方负责）。`arco-settings.css` 按需载入样式，将现有主题映射到 `body.mica-arco-theme` 与 `.mica-config-ui`，不引全局 reset；原生开关几何与交互状态由 Arco 自己绘制，Portal 继承同一份主题。
 
 - **样式必须限定在 `.mica-config-ui` 容器内**：`web/styles.css` 把全部规则放进 `@scope (.mica-config-ui) { … }`，自定义属性也定义在容器上而不是 `:root`。桌面端把它当普通视图内嵌渲染，规则不能泄漏到应用其余部分，也不能被应用的同名变量覆盖（应用用 `--color-*`，这里用 `--bg/--panel/--text`）。新增样式沿用这个作用域，不要写裸标签选择器到作用域之外。

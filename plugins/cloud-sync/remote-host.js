@@ -46,14 +46,14 @@ const SESSION_COMPACT_PLUGIN = 'session-compact';
 /**
  * 这一版允许从远程触发的压缩动作。
  *
- * 与 `plugins/session-compact/index.ts` 的菜单分派一一对应（`quick` / `model` /
- * `handoff`）。白名单在宿主这一侧再收一次：控制端传什么字符串都不能让宿主去跑一个
+ * 与 `plugins/session-compact/index.ts` 的菜单分派一一对应（`tool-results` / `quick` /
+ * `model`）。白名单在宿主这一侧再收一次：控制端传什么字符串都不能让宿主去跑一个
  * 插件没声明的动作，也不能借它把别的插件动作塞过来。
  */
-const COMPACT_ACTIONS = new Set(['quick', 'model', 'handoff']);
+const COMPACT_ACTIONS = new Set(['tool-results', 'quick', 'model']);
 
 /** 压缩动作的中文名：结果里没有插件原话时用它兜底。 */
-const COMPACT_LABELS = { quick: '快速压缩', model: '模型压缩', handoff: '交接压缩' };
+const COMPACT_LABELS = { 'tool-results': '快速压缩', quick: '快速压缩（强力）', model: '模型压缩' };
 
 /** `mica commit` 的失败码 → 结果分类：用户接下来要做的事各不相同。 */
 const COMMIT_FAILURES = {

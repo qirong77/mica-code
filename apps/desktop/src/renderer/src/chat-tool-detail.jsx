@@ -152,7 +152,7 @@ export function ToolDetailDialog({ tool, onOpenInEditor, onClose, nested = false
             wrap
           />
         ) : (
-          <div className="chat-modal-note">（无参数）</div>
+          <div className="chat-modal-note">{tool.summaryOnly ? '只读跟随不传送工具参数。' : '（无参数）'}</div>
         )}
       </ModalSection>
       <ModalSection
@@ -175,7 +175,7 @@ export function ToolDetailDialog({ tool, onOpenInEditor, onClose, nested = false
           <CodeView className="chat-modal-pre" text={outputText} language={outputLang} wrap />
         ) : (
           <div className="chat-modal-note">
-            {tool.status === 'running' || tool.status === 'pending'
+            {tool.summaryOnly ? '完整输出请在执行这轮的窗口查看。' : tool.status === 'running' || tool.status === 'pending'
               ? '还在运行…'
               : tool.status === 'unknown'
                 ? '无法确认这次调用是否已经结束。'

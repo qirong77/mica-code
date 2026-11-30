@@ -17,13 +17,16 @@ let getSnapshot = async () => ({})
 
 globalThis.window = {
   addEventListener: (name, handler) => windowListeners.set(name, handler),
+  removeEventListener: (name, handler) => {
+    if (windowListeners.get(name) === handler) windowListeners.delete(name)
+  },
   mica: {
     uiState: {
       get: () => getSnapshot(),
       patch: async (patch) => ({ ok: true, changed: patch }),
       onChanged: (handler) => {
         listeners.push(handler)
-        return () => {}
+        return () => listeners.splice(listeners.indexOf(handler), 1)
       }
     }
   }
@@ -36,6 +39,16 @@ function broadcast(keys) {
 }
 
 describe('ui-state 回声认领', () => {
+  it('首次快照无效时保留重试能力，重试只安装一组订阅', async () => {
+    getSnapshot = async () => null
+    await expect(ensureUiState()).rejects.toThrow('无法读取共享工作区')
+    expect(listeners).toHaveLength(0)
+    expect(windowListeners.has('mica:transport-resync')).toBe(false)
+    getSnapshot = async () => ({})
+    await ensureUiState()
+    expect(listeners).toHaveLength(1)
+  })
+
   it('按会话独立保存并同步界面状态', async () => {
     await ensureUiState()
     setUiState('panelOpen:session-a', true)

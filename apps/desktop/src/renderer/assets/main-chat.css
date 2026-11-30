@@ -168,7 +168,7 @@
   letter-spacing: -0.025em;
 }
 
-.main-chat .chat-start :is(.chat-select-palette, .chat-composer-more-menu) {
+.main-chat .chat-start :is(.composer-model-menu, .composer-role-menu, .chat-composer-more-menu) {
   max-height: min(36vh, 320px);
 }
 
@@ -267,8 +267,8 @@
   line-height: 1.6;
 }
 
-/* Reserve a footer so moving between text and copy never moves the message.
-   整块脚注不再统一藏起来：「已完成 · 8.4s」那份本轮耗时是常显的，显隐只落在复制按钮
+/* Reserve a footer so moving between text and actions never moves the message.
+   整块脚注不再统一藏起来：「已完成 · 8.4s」那份本轮耗时是常显的，显隐只落在操作按钮
    与时间上，否则 opacity:0 会把常显的耗时一起遮掉。 */
 .main-chat .chat-message-footer {
   display: flex;
@@ -313,14 +313,14 @@
   .main-chat .chat-message:not(:hover, :focus-within) .chat-message-time { visibility: hidden; }
 }
 
-/* 复制按钮照老规矩：悬停、键盘聚焦（Tab 到按钮即触发 focus-within）、最新一条回复、
+/* 复制和引用按钮：悬停、键盘聚焦（Tab 到按钮即触发 focus-within）、最新一条回复、
    触摸屏才出现。显隐在按钮自己身上，常显的耗时不受影响。 */
 .main-chat .chat-message:is(:hover, :focus-within, [data-latest-reply]) .chat-message-footer .arco-btn {
   opacity: 1;
   pointer-events: auto;
 }
 
-/* 这一轮花的时间：常显，夹在复制按钮与悬停才出现的日期时间之间。 */
+/* 这一轮花的时间：常显，夹在操作按钮与悬停才出现的日期时间之间。 */
 .main-chat .chat-message-elapsed {
   flex: none;
   color: var(--color-fg-muted);
@@ -450,33 +450,62 @@ html .main-chat .chat-selection-bar {
   background: var(--color-line-strong);
 }
 
-.main-chat .composer-picker.arco-btn {
+.main-chat .composer-picker {
+  position: relative;
   display: inline-flex;
-  align-items: center;
-  gap: 4px;
   min-width: 0;
   max-width: min(100%, 220px);
   height: var(--chat-control-height);
-  padding-inline: 6px;
   color: var(--color-fg-muted);
   font-size: 12px;
 }
 
-.main-chat .composer-picker-value {
-  margin: 0;
+.main-chat .composer-picker :is(.arco-cascader, .arco-select) {
+  width: 100%;
+  min-width: 0;
+}
+
+.main-chat .composer-picker :is(.arco-cascader-view, .arco-select-view) {
+  height: var(--chat-control-height);
+  min-height: var(--chat-control-height);
+  padding: 0 6px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+  line-height: calc(var(--chat-control-height) - 2px);
+}
+
+.main-chat .composer-picker :is(.arco-cascader-view, .arco-select-view):hover,
+.main-chat .composer-picker :is(.arco-cascader-focused, .arco-select-focused) .arco-select-view {
+  border-color: transparent;
+  background: var(--color-active);
+  color: var(--color-fg-strong);
+  box-shadow: none;
+}
+
+.main-chat .composer-picker :is(.arco-cascader-single .arco-cascader-view-selector, .arco-select-view-selector) {
+  min-width: 0;
+}
+
+.main-chat .composer-picker :is(.arco-cascader-single .arco-cascader-view-value, .arco-select-view-value) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.main-chat .composer-picker svg {
+.main-chat .composer-picker svg,
+.main-chat .composer-picker .arco-cascader-arrow-icon,
+.main-chat .composer-picker .arco-select-arrow-icon {
   flex: none;
 }
 
-.main-chat .composer-picker:is(:hover, [aria-expanded='true']) {
-  color: var(--color-fg-strong);
-  background: var(--color-active);
-}
+.main-chat .composer-role-picker { max-width: min(100%, 180px); }
+.main-chat .composer-model-picker { max-width: min(100%, 260px); }
+.main-chat .composer-role-picker .arco-select-prefix { margin-right: 4px; color: inherit; }
+.main-chat .composer-role-option { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.main-chat .composer-role-option small { overflow: hidden; color: var(--color-fg-muted); text-overflow: ellipsis; white-space: nowrap; }
 
 .main-chat .chat-composer-more-trigger,
 .main-chat .composer-execute-tools .arco-btn:not(.composer-picker) {
@@ -541,7 +570,11 @@ html .main-chat .chat-selection-bar {
     padding: 0;
   }
   .main-chat .chat-context-action span,
-  .main-chat .composer-input-tools > .composer-picker .composer-picker-value {
+  .main-chat .composer-input-tools > .composer-role-picker {
+    width: 32px;
+    max-width: 32px;
+  }
+  .main-chat .composer-role-picker .arco-select-view-value {
     display: none;
   }
   .main-chat .composer-input-tools {
@@ -554,7 +587,7 @@ html .main-chat .chat-selection-bar {
     flex-wrap: nowrap;
     align-self: center;
   }
-  .main-chat .composer-execute-tools > :not(.composer-picker:first-child) {
+  .main-chat .composer-execute-tools > :not(.composer-model-picker:first-child) {
     flex: none;
   }
 }
@@ -564,7 +597,7 @@ html .main-chat .chat-selection-bar {
     --chat-control-height: 32px;
   }
   .main-chat .chat-workspace-toolbar .arco-btn,
-  .main-chat .composer-picker.arco-btn,
+  .main-chat .composer-picker,
   .main-chat .composer-execute-tools .arco-btn,
   .main-chat .chat-composer-more-trigger {
     min-width: 32px;
@@ -706,131 +739,42 @@ html .main-chat .chat-selection-bar {
   font-family: var(--reading-font);
 }
 
-.main-chat .chat-select-palette {
-  width: min(370px, calc(100% - 8px));
-  right: 0;
-  max-height: min(380px, 44dvh);
-}
-
-.main-chat .chat-role-palette { right: auto; left: 0; }
-.main-chat .chat-select-palette .chat-popover-head { padding: 6px; border: 0; }
-.main-chat .chat-select-palette .chat-popover-title { display: none; }
-.main-chat .chat-select-palette .chat-popover-body { padding: 0 4px 4px; }
-
-.chat-picker-search {
-  display: flex;
-  width: 100%;
-  gap: 6px;
-  align-items: center;
-  padding: 4px 7px;
+.composer-picker-empty { color: var(--color-fg-muted); font-size: 12px; }
+.composer-model-menu,
+.composer-role-menu {
+  min-width: 220px;
+  max-width: min(420px, calc(100vw - 16px));
   border: 1px solid var(--color-line-strong);
-  border-radius: 4px;
-  background: var(--color-canvas);
-  color: var(--color-fg-muted);
-}
-.chat-picker-search:focus-within { border-color: var(--color-accent); }
-.chat-picker-search input {
-  width: 100%; min-width: 0; border: 0; outline: 0;
-  background: transparent; color: var(--color-fg); font: 13px/20px var(--reading-font);
-}
-.main-chat .chat-picker-option {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) fit-content(38%) 14px;
-}
-.chat-picker-option .mica-picker-meta { text-align: end; }
-.chat-picker-option svg { color: var(--color-accent); }
-.main-chat .chat-picker-option.chat-provider-option {
-  grid-template-columns: minmax(0, 1fr) fit-content(40%) 14px;
-}
-.chat-provider-option .chat-picker-check { grid-column: 3; }
-.main-chat .chat-model-palette .chat-picker-option:not(.chat-provider-option) {
-  grid-template-columns: minmax(0, 1fr) 14px;
-}
-.chat-model-cascade {
-  display: grid;
-  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
-  gap: 4px;
-}
-.chat-model-cascade-column {
-  min-width: 0;
-  overflow: hidden;
-}
-.chat-model-column-label {
-  padding: 4px 8px 3px;
-  color: var(--color-fg-muted);
-  font-size: 11px;
-  font-weight: 600;
-}
-.chat-model-cascade-column > [role='listbox'] {
-  max-height: clamp(64px, calc(36dvh - 92px), 240px);
-  overflow: auto;
-}
-.chat-model-cascade-column + .chat-model-cascade-column {
-  padding-inline-start: 4px;
-  border-inline-start: 1px solid var(--color-line);
-}
-.chat-model-palette .chat-picker-option:not(.chat-provider-option) .mica-picker-meta { display: none; }
-.chat-select-palette [role='listbox']:focus-visible { outline: none; }
-.chat-select-palette [role='listbox']:focus-visible .is-highlighted {
-  outline: 1px solid var(--color-accent);
-  outline-offset: -1px;
-}
-.main-chat .chat-select-empty { color: var(--color-fg-muted); font-size: 12px; }
-.main-chat .chat-select-error { color: var(--color-danger); }
-
-.main-chat .chat-model-palette .chat-popover-head {
-  padding: 4px 12px;
-  border-bottom: 1px solid var(--color-line);
-}
-.chat-model-heading {
-  display: flex;
-  min-width: 0;
-  min-height: 28px;
-  align-items: center;
-  gap: 6px;
-  color: var(--color-fg);
-  font-size: 12px;
-  font-weight: 600;
-}
-.main-chat .chat-model-palette .chat-popover-body { padding: 4px; }
-
-.chat-effort-strip {
-  display: flex;
-  flex: none;
-  flex-wrap: nowrap;
-  overflow-x: auto;
-  overscroll-behavior-x: contain;
-  align-items: center;
-  gap: 2px;
-  padding: 5px 8px;
-  border-top: 1px solid var(--color-line);
+  border-radius: 8px;
   background: var(--color-panel);
+  box-shadow: 0 10px 28px rgb(0 0 0 / 25%);
 }
-.chat-effort-strip-label {
-  margin-right: 4px;
+.composer-model-menu .arco-cascader-popup-inner { height: min(260px, 36dvh); }
+.composer-model-menu .arco-cascader-list-column { min-width: 150px; }
+.composer-model-menu .arco-cascader-list-item,
+.composer-role-menu .arco-select-option { height: 30px; line-height: 30px; font-size: 12px; }
+.composer-model-menu .arco-cascader-list-item-label,
+.composer-role-menu .arco-select-option { padding-inline: 10px 28px; }
+.composer-model-menu .arco-cascader-list-item-active,
+.composer-role-menu .arco-select-option-selected { background: var(--color-active); }
+.composer-effort-footer {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-top: 1px solid var(--color-line);
   color: var(--color-fg-muted);
   font-size: 11px;
-  white-space: nowrap;
 }
-.chat-effort-chip {
-  flex: none;
-  height: 22px;
-  padding: 0 7px;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--color-fg-muted);
-  font: 11px/22px var(--reading-font);
-  white-space: nowrap;
-  cursor: pointer;
-}
-.chat-effort-chip:hover { background: var(--color-active); color: var(--color-fg-strong); }
-.chat-effort-chip.is-selected {
-  background: color-mix(in srgb, var(--color-accent) 16%, transparent);
-  color: var(--color-fg-strong);
-}
-.chat-effort-chip:focus-visible { outline: 1px solid var(--color-accent); outline-offset: -1px; }
-.chat-effort-empty { color: var(--color-fg-muted); font-size: 11px; }
+.composer-effort-footer > span { flex: none; }
+.composer-effort-footer .config-segmented { min-width: 0; overflow: auto; }
+/* Arco 的 radio-group 默认 inline-block，窄的时候四个档位会折成两行：
+   这里改成单行 flex，装不下就在 footer 里横向滚动。 */
+.composer-effort-footer .arco-radio-group { display: flex; min-width: 0; flex-wrap: nowrap; }
+.composer-role-menu { width: min(288px, calc(100vw - 16px)); }
+.composer-role-option { display: flex; min-width: 0; align-items: baseline; gap: 8px; }
+.composer-role-option small { min-width: 0; overflow: hidden; color: var(--color-fg-muted); text-overflow: ellipsis; white-space: nowrap; }
 
 .main-chat .chat-bottom-scroll > .chat-ask-card {
   max-height: min(360px, 42dvh);

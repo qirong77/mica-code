@@ -12,7 +12,5 @@ it('设备入口复用工具条的 chip 类', () => {
   expect(trigger?.[1].split(/\s+/)).toEqual(
     expect.arrayContaining(['arco-btn', 'chat-context-action', 'cloud-sync-device-trigger']),
   );
-  expect(source.slice(source.indexOf('export function Composer'))).toMatch(
-    /<div className="cloud-sync-device-composer" ref=\{rootRef\}>/,
-  );
+  expect(source.slice(source.indexOf('export function Composer'))).toContain('<QuickPickDialog');
 });

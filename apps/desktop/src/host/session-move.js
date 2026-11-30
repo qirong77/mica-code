@@ -53,7 +53,7 @@ function readParentSessionId(file) {
 }
 
 /** Validate the on-disk session before changing either sidebar metadata file. */
-export function createSessionMover({ sessionFile, readProjects, writeProjects, setPin }) {
+export function createSessionMover({ sessionFile, readProjects, updateProjects, setPin }) {
   return ({ sessionId, section, groupId } = {}) => {
     const file = sessionFile(sessionId)
     if (!file) throw new Error('Invalid session id')
@@ -61,9 +61,17 @@ export function createSessionMover({ sessionFile, readProjects, writeProjects, s
     // Keep a draft's project assignment working; persisted children are checked below.
     if (readParentSessionId(file)) throw new Error('Cannot move a child session')
 
-    const pinned = section === 'pinned'
-    const target = section === 'project' ? groupId : null
-    const projects = writeProjects(setAssignment(readProjects(), sessionId, target))
-    return { pins: setPin(sessionId, pinned), projects }
+    if (section === 'pinned' || section === 'unpin') {
+      // A device-local pin hides the Projects row here, not on the other devices.
+      return { pins: setPin(sessionId, section === 'pinned'), projects: readProjects() }
+    }
+    if (section !== 'project' && section !== 'recent') throw new Error('Invalid session section')
+    const projects = updateProjects((current) => {
+      if (section === 'project' && !current.groups.some((group) => group.id === groupId)) {
+        throw new Error('目标分组已不存在，请刷新后重试')
+      }
+      return setAssignment(current, sessionId, section === 'project' ? groupId : null)
+    })
+    return { pins: setPin(sessionId, false), projects }
   }
 }

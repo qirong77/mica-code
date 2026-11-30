@@ -536,11 +536,6 @@ html[data-theme='tokyo-night-light'] {
  * 会糊成一片脏灰。亮色里只把透明度降到 11%~18%，几何形状与暗色一致；暗色规则保持不动，
  * 这里按同一选择器重声明，靠 html[data-appearance='light'] 前缀取胜。
  */
-html[data-appearance='light'] .chat-tooltip {
-  box-shadow:
-    0 18px 40px rgb(0 0 0 / 16%),
-    0 2px 6px rgb(0 0 0 / 11%);
-}
 html[data-appearance='light'] .chat-selection-bar {
   box-shadow: 0 6px 18px rgb(0 0 0 / 14%);
 }
@@ -1048,7 +1043,7 @@ html[data-appearance='light'] .chat-modal-arco-wrap {
 
 /* 长消息折到 10 行（用户贴的长文本、模型压缩摘要）：折叠高度与行高同源，
    JS 按 computed line-height 算同一个阈值（chat-collapse.js）。底部渐变
-   提示还有内容，`title` 挂全量文本。 */
+   提示还有内容，悬停可在 Arco Tooltip 查看全文。 */
 .chat-message-collapsible-clipped {
   max-height: calc(10 * var(--chat-message-line-height, 1.28) * 1em);
   overflow: hidden;
@@ -1063,92 +1058,25 @@ html[data-appearance='light'] .chat-modal-arco-wrap {
   line-height: 1.4;
 }
 
-/*
- * 折叠长消息 / 压缩说明的悬停浮层（`chat-hover-tooltip.jsx`，portal 到 body）。
- *
- * 位置由 JS 算好（视口内、优先下方并靠左对齐锚点），这里只管样子：
- * - 宽度跟内容走：`max-content` 让一行短说明就是一小块，长文本才撑到 JS 给的
- *   `max-width`（560），不再像之前那样任何内容都被撑成一条与消息等宽的横板；
- * - 比对话底色亮一档的浮起面板，圆角 + 双层阴影，出现时轻微淡入；
- * - 自己可滚动（长文本必须能滚，这正是原生 title 做不到的事）。z-index 低于弹窗
- *   （10000），高于对话内容。
- */
-.chat-tooltip {
-  position: fixed;
-  z-index: 4000;
-  box-sizing: border-box;
-  width: max-content;
-  min-width: 168px;
-  overflow: hidden auto;
-  border: 1px solid color-mix(in srgb, var(--color-fg-max) 13%, transparent);
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--color-fg-max) 4%, var(--color-panel));
-  box-shadow:
-    0 18px 40px rgb(0 0 0 / 48%),
-    0 2px 6px rgb(0 0 0 / 38%);
-  color: var(--color-fg);
+/* Arco owns the outer tooltip, including padding and arrow. Only long text scrolls. */
+.chat-tooltip-text {
   font-family: var(--chat-font);
   font-size: calc(var(--chat-text-size) - 1px);
   line-height: 1.55;
+  max-height: min(440px, 40dvh);
+  overflow: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
-  animation: chat-tooltip-in 130ms ease-out;
 }
 
-/* 下方出现时从上往下落一点，上方出现时反过来；位移只有 2px，只是让浮层「出现」
-   而不是「弹出」。 */
-@keyframes chat-tooltip-in {
-  from {
-    opacity: 0;
-    transform: translateY(-2px);
-  }
-}
-
-.chat-tooltip-above {
-  animation-name: chat-tooltip-in-above;
-}
-
-@keyframes chat-tooltip-in-above {
-  from {
-    opacity: 0;
-    transform: translateY(2px);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .chat-tooltip {
-    animation: none;
-  }
-}
-
-.chat-tooltip::-webkit-scrollbar {
-  display: block;
-  width: 8px;
-}
-
-.chat-tooltip::-webkit-scrollbar-thumb {
-  border: 2px solid transparent;
-  border-radius: 6px;
-  background-clip: padding-box;
-  background-color: color-mix(in srgb, var(--color-fg-max) 18%, transparent);
-}
-
-/* 顶部小标题：说明「这坨文字是什么」，没传 label 时不渲染。浮层 portal 到 body，
-   `.chat-view` 上的 --chat-subtle 在这里解析不到，直接用根上的 fg 档位。 */
 .chat-tooltip-label {
-  padding: 9px 14px 0;
-  color: var(--color-fg-dim);
-  font-size: 11px;
-  letter-spacing: 0.02em;
-}
-
-.chat-tooltip-label + .chat-tooltip-body {
-  padding-top: 5px;
+  margin-bottom: 4px;
+  font-weight: 600;
 }
 
 .chat-tooltip-body {
-  padding: 10px 14px;
-  overflow-wrap: break-word;
+  overflow-wrap: anywhere;
+  user-select: text;
   white-space: pre-wrap;
 }
 
@@ -3193,15 +3121,18 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
   color: var(--color-fg);
 }
 
-.chat-completion-head {
+.quick-pick-heading {
   display: flex;
-  min-height: 28px;
+  flex: none;
+  min-height: 38px;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--color-line);
   align-items: center;
   gap: 8px;
   white-space: nowrap;
 }
 
-.chat-completion-title {
+.quick-pick-title {
   display: flex;
   min-width: 0;
   flex: none;
@@ -3209,6 +3140,7 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
   gap: 6px;
   color: var(--color-fg-strong);
   font-size: 13px;
+  font-weight: 600;
 }
 
 .chat-completion-count {
@@ -5205,6 +5137,10 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
   font-size: 10.5px;
 }
 
+.quick-pick-foot > .mica-picker-row {
+  font-size: 13px;
+}
+
 .quick-pick-status > :first-child {
   min-width: 0;
   overflow: hidden;
@@ -5873,8 +5809,7 @@ html body #root {
   overflow: hidden;
   overflow-wrap: anywhere;
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
-  /* 字号取浮层那一档（对话字号 - 1px，与 `.chat-tooltip` 同一个来源），
-     对话字号改了这里跟着改。 */
+  /* 预览比对话正文小一档，对话字号改了这里跟着改。 */
   font-size: calc(var(--chat-text-size) - 1px);
   line-height: 1.55;
   overscroll-behavior: contain;

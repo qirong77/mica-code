@@ -102,6 +102,12 @@ describe('resolveGroupCwd', () => {
     expect(resolveGroupCwd(projects, sessions, 'other')).toBeNull()
   })
 
+  it('keeps shared groups but does not use another machine’s path for a new local session', () => {
+    const foreign = { ...sessions[1], remoteSource: { machineId: 'other' } }
+    expect(resolveGroupCwd(projects, [sessions[0], foreign], 'root')).toBe('/work/old')
+    expect(resolveGroupCwd(projects, [foreign], 'root')).toBeNull()
+  })
+
   it('falls back to the parent group when the group itself is empty', () => {
     const nested = {
       groups: [

@@ -135,6 +135,7 @@ function createHarness(
   const sessionId = `session-${++harnessSeq}`;
   const sessionController = {
     getCurrentSessionId: () => sessionId,
+    observeTurnSaves: () => () => {},
     acquireTurnLease: vi.fn(() => micaSession.acquireTurnLease(sessionId)),
     saveCurrent: (
       options: { allowEmpty?: boolean; turnState?: string; conversationMessages?: Array<{ role: string }> } = {},

@@ -92,7 +92,7 @@ export function collectGroupDigests({ projects, sessionsByGroup: sessionsOf, dra
 }
 
 /**
- * 在某个分组里新建会话时用的默认工作目录：先看该分组子树里最近一条带 cwd 的会话，
+ * 在某个分组里新建会话时用的默认工作目录：先看该分组子树里最近一条本机会话，
  * 没有再往上找父分组，最后交给调用方兜底。
  */
 export function resolveGroupCwd(projects, sessions, groupId) {
@@ -107,6 +107,7 @@ export function resolveGroupCwd(projects, sessions, groupId) {
     for (const [sessionId, assigned] of Object.entries(assignments)) {
       if (!ids.has(assigned)) continue
       const session = sessionById.get(sessionId)
+      if (session?.remoteSource) continue // 分组共享，其他电脑的工作目录不能作为本机默认值
       const cwd = typeof session?.cwd === 'string' ? session.cwd.trim() : ''
       if (!cwd) continue
       const at = Number(session.updatedAtMs) || 0

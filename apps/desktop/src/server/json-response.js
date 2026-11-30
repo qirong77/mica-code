@@ -1,35 +1,13 @@
 import { promisify } from 'node:util'
 import { gzip } from 'node:zlib'
+import { encodingQualities } from './accept-encoding.js'
 
 const gzipAsync = promisify(gzip)
 const GZIP_MIN_BYTES = 2 * 1024
 
-function gzipQuality(header) {
-  let explicit
-  let wildcard
-
-  for (const item of String(header || '').split(',')) {
-    const [name, ...parameters] = item.trim().split(';')
-    const coding = name.trim().toLowerCase()
-    if (!coding) continue
-
-    let quality = 1
-    for (const parameter of parameters) {
-      const [key, value] = parameter.split('=', 2)
-      if (key?.trim().toLowerCase() !== 'q') continue
-      const parsed = Number(value?.trim())
-      quality = Number.isFinite(parsed) && parsed >= 0 && parsed <= 1 ? parsed : 0
-    }
-
-    if (coding === 'gzip') explicit = quality
-    else if (coding === '*') wildcard = quality
-  }
-
-  return explicit ?? wildcard ?? 0
-}
-
 function acceptsGzip(header) {
-  return gzipQuality(header) > 0
+  const qualities = encodingQualities(header)
+  return (qualities.get('gzip') ?? qualities.get('*') ?? 0) > 0
 }
 
 function ensureVary(res) {

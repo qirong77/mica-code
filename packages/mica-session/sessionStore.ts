@@ -1,3 +1,4 @@
+import { writeLiveTurn, type LiveTurnDisplay } from './liveTurn.js';
 import type { DisplayUsage } from '@packages/mica-context/contextUsage.js';
 import {
   closeSync,
@@ -129,7 +130,7 @@ export type PersistedSession = {
   updatedAt: string;
   cwd: string;
   /**
-   * 这条会话是从哪条会话派生出来的（子会话 / fork）。
+   * 这条会话在会话树中的父会话（委派或手动嵌套），不是手动 Fork 的来源。
    *
    * 只用于展示与检索，不是权限或生命周期约束：父会话被删掉、被改名、正在
    * 另一个进程里跑，都不影响子会话能不能打开。侧栏据此把子会话挂到父会话
@@ -196,6 +197,8 @@ export type SessionStoreLike = {
 
 export type SessionTurnLease = {
   sessionId: string;
+  /** Best-effort local display of an active turn, never needed by metadata writers. */
+  publishLive(display: LiveTurnDisplay): void;
   /** True only while this handle is unreleased and its token still owns the disk lock. */
   isHeld(): boolean;
   release(): void;
@@ -626,6 +629,15 @@ export function acquireSessionTurnLease(sessionId: string, directory = SESSION_D
         closeSync(fd);
       }
       let released = false;
+      let sequence = 0;
+      const livePath = resolve(lockDir, `${safeId}.live`);
+      // A previous process may have crashed after publishing.  Its lock was
+      // reclaimed above; never let the next lease inherit that display.
+      try {
+        rmSync(livePath, { force: true });
+      } catch {
+        /* best effort */
+      }
       const hasMatchingToken = (): boolean => {
         try {
           const owner = JSON.parse(readFileSync(lockPath, 'utf8')) as { token?: unknown };
@@ -636,12 +648,24 @@ export function acquireSessionTurnLease(sessionId: string, directory = SESSION_D
       };
       return {
         sessionId: safeId,
+        publishLive(display) {
+          if (released || !hasMatchingToken()) return;
+          if (writeLiveTurn(livePath, safeId, token, sequence + 1, display)) sequence++;
+        },
         isHeld: () => !released && hasMatchingToken(),
         release() {
           if (released) return;
           released = true;
           try {
-            if (hasMatchingToken()) rmSync(lockPath, { force: true });
+            if (!hasMatchingToken()) return;
+            if (sequence) {
+              try {
+                rmSync(livePath, { force: true });
+              } catch {
+                /* Do not strand the lease. */
+              }
+            }
+            rmSync(lockPath, { force: true });
           } catch {
             // Never remove a lock unless its token proves that we own it.
           }

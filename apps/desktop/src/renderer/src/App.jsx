@@ -21,6 +21,7 @@ import {
 import { BranchPicker } from './BranchPicker'
 import { ChatView } from './ChatView'
 import { CwdPicker as CwdModal } from './CwdPicker'
+import { useHoverOpen } from './hover-open'
 import {
   cachedChatNodes,
   nextChatCache,
@@ -80,6 +81,7 @@ import {
   createColdStartTerminal,
   dedupeSessionNodes,
   normalizeNodes,
+  openInitialSession,
   pickReusableDraft,
   removeNode,
   resolveDefaultCwd,
@@ -496,11 +498,13 @@ export default function App() {
   // 地址栏里的页面级状态只在首次渲染读一次：`sessionId` 是启动时要落到的会话。
   // 之后是单向同步（App → 地址栏）。
   const [urlState] = useState(() => readAppUrl(window.location.search))
-  const urlSessionRef = useRef(urlState.sessionId)
   // 界面状态在渲染前已经从运行时取回（main.jsx 的 ensureUiState），所以第一帧就是上一次
   // 退出时的样子：直接用取回的工作区播种，不再有「先画空界面再加载」的过程。
-  const [bootstrap] = useState(
-    () => resolveWorkspace(uiStateKeys().workspace) || coldStartWorkspace(uiStateKeys().workspace)
+  const appliedWorkspace = useRef(uiStateKeys().workspace ?? null)
+  const appliedLayout = useRef(uiStateKeys().layout ?? null)
+  const [bootstrap] = useState(() =>
+    openInitialSession(resolveWorkspace(appliedWorkspace.current), urlState.sessionId) ||
+    coldStartWorkspace(appliedWorkspace.current)
   )
   const [nodes, setNodes] = useState(bootstrap.nodes)
   const nodesRef = useLatest(nodes)
@@ -553,7 +557,7 @@ export default function App() {
   // 设置与插件不在这套视图里：它们是盖住整个窗口的一层（见下面的 configPage）。
   const [view, setView] = useState(() => {
     // 分享页只从对话开始（布局是跨页面共享的，别把分享者那边的视图带过来）
-    if (shareView) return 'chat'
+    if (shareView || urlState.sessionId) return 'chat'
     return storedLayout().view === 'stats' || storedLayout().view === 'files'
       ? storedLayout().view
       : 'chat'
@@ -782,6 +786,7 @@ export default function App() {
   // 上一次拿到 counts 的目录与时刻：非文件视图按 TTL 决定这一轮要不要再取。
   const gitCountsAt = useRef({ cwd: null, at: 0 })
   const [sessions, setSessions] = useState([])
+  const leasedSessionIds = useMemo(() => new Set(sessions.filter((s) => s.remoteRunning).map((s) => s.id)), [sessions])
   const [acknowledgedInterruptions, setAcknowledgedInterruptions] = useState({})
   const displayedSessions = useMemo(
     () => dismissSessionInterruptions(sessions, acknowledgedInterruptions),
@@ -836,23 +841,16 @@ export default function App() {
     // 轮询拿到的数组永远是新引用，内容却基本不变。先和上一份逐项比，一致就
     // 整个跳过 —— 否则上千行的侧栏每 10 秒白重渲染一次。
     if (sameSessionSnapshot(sessionsRef.current, list)) return
-    const meta = {}
-    for (const row of list || []) {
-      if (!row?.id) continue
-      meta[row.id] = {
-        title: typeof row.title === 'string' && row.title.trim() ? row.title.trim() : '',
-        cwd: typeof row.cwd === 'string' && row.cwd.trim() ? row.cwd.trim() : null,
-        updatedAtMs: Number(row.updatedAtMs) || 0,
-        turnState: row.turnState
-      }
-    }
+    const metadata = new Map()
+    for (const row of list || []) if (row?.id) metadata.set(row.id, row)
     setSessions((prev) => (prev === list ? prev : list || []))
     setNodes((items) => {
       let changed = false
       const next = items.map((node) => {
         if (node.type !== 'terminal' || !node.sessionId) return node
-        const title = meta[node.sessionId]?.title
-        if (title && node.text !== title) {
+        const row = metadata.get(node.sessionId)
+        const title = (typeof row?.title === 'string' && row.title.trim()) || node.text
+        if (title !== node.text) {
           changed = true
           return { ...node, text: title }
         }
@@ -889,9 +887,7 @@ export default function App() {
             applySessions(next)
             if (typeof result?.etag === 'string') sessionsEtag.current = result.etag
           })
-          .catch((error) => console.error('load sessions failed', error))
-          // 失败也算「加载过了」：地址栏里的会话照旧按 id 打开，比一直等着强。
-          ,
+          .catch((error) => console.error('load sessions failed', error)),
         // CLI 也能改插件标记，普通轮询顺带读回；展示来源和索引通知只消费已有索引。
         cachedOnly ? undefined : refreshAnnotations()
       ])
@@ -1006,58 +1002,36 @@ export default function App() {
     return () => off?.()
   }, [applyTerminals, refreshTerminals])
 
-  const refreshPins = useCallback(() => {
-    window.mica.stats
-      .listPins()
-      .then((result) => setPins(result || {}))
-      .catch((error) => console.error('load pins failed', error))
-  }, [])
-
-  const refreshProjects = useCallback(() => {
-    window.mica.stats
-      .listProjects()
-      .then((result) =>
-        setProjects({
-          version: result?.version || 1,
-          groups: Array.isArray(result?.groups) ? result.groups : [],
-          assignments: result?.assignments || {}
-        })
-      )
-      .catch((error) => console.error('load projects failed', error))
-  }, [])
-
-  const applyMoveResult = useCallback((result) => {
-    if (result?.pins) setPins(result.pins)
-    if (result?.projects) {
-      setProjects({
-        version: result.projects.version || 1,
-        groups: Array.isArray(result.projects.groups) ? result.projects.groups : [],
-        assignments: result.projects.assignments || {}
-      })
-    }
+  const sidebarRead = useRef(0)
+  const refreshSidebar = useCallback(() => {
+    const read = ++sidebarRead.current
+    return window.mica.stats.sidebarLayout().then((result) => {
+      if (read !== sidebarRead.current) return
+      setPins(result.pins)
+      setProjects(result.projects)
+      setSortOrder(result.sort)
+    }).catch((error) => console.error('load sidebar layout failed', error))
   }, [])
 
   /**
-   * 侧栏唯一一次「换位置」：Pinned / 某个项目分组 / Recent 三选一。
-   * 落在哪个分区完全由这次调用决定，所以同一个会话不会同时出现在两处。
+   * 置顶只在本机覆盖显示；移动到分组或 Recent 才修改共享归属。
    */
   const moveSession = useCallback(
     (sessionId, target = {}) => {
-      const section =
-        target.section === 'pinned' ? 'pinned' : target.section === 'project' ? 'project' : 'recent'
+      const section = target.section || 'recent'
       const groupId = section === 'project' ? target.groupId || null : null
       if (section === 'project' && !groupId) return
       // 子会话不参与拖动（位置由父会话决定），所以这里只会收到顶层会话：
       // 宿主对 `parentSessionId` 非空的会话本来就拒绝移动。
       window.mica.stats
         .moveSession(sessionId, section, groupId)
-        .then(applyMoveResult)
+        .then(refreshSidebar)
         .catch((error) => {
           console.error('move session failed', error)
           showToast(error?.message || '移动会话失败', true)
         })
     },
-    [applyMoveResult, showToast]
+    [refreshSidebar, showToast]
   )
 
   /**
@@ -1083,25 +1057,17 @@ export default function App() {
 
   const togglePin = useCallback(
     (sessionId) => {
-      moveSession(sessionId, { section: pins[sessionId] ? 'recent' : 'pinned' })
+      moveSession(sessionId, { section: pins[sessionId] ? 'unpin' : 'pinned' })
     },
     [moveSession, pins]
   )
 
-  const refreshSort = useCallback(() => {
-    window.mica.stats
-      .listSort()
-      .then(setSortOrder)
-      .catch((error) => console.error('load sort failed', error))
-  }, [])
-
   const reorderSessions = useCallback((section, ids) => {
-    setSortOrder((current) => ({ ...current, [section]: ids }))
     window.mica.stats
       .setSort(section, ids)
-      .then(setSortOrder)
-      .catch((error) => console.error('set sort failed', error))
-  }, [])
+      .then(refreshSidebar)
+      .catch((error) => showToast(error?.message || '调整会话顺序失败', true))
+  }, [refreshSidebar, showToast])
 
   // 工作区（左侧页签与文件夹树）和面板布局都是运行时的界面状态：本地照旧直接改，
   // 下面把它写回运行时（攒一下再发由 ui-state 负责）并广播给其它窗口；别的窗口改了同一份
@@ -1122,6 +1088,8 @@ export default function App() {
   useEffect(() => {
     // 自己写出去的回声（可能已经落后于本页最新操作）由 ui-state 的广播入口统一丢掉，
     // 走到这里的一定是别处的改动。
+    if (appliedWorkspace.current === remoteWorkspace) return
+    appliedWorkspace.current = remoteWorkspace
     const next = resolveWorkspace(remoteWorkspace)
     // 工作区被清空（没有任何页签）时保持现状：另一个窗口开了新页签马上会再推一次。
     if (!next) return
@@ -1161,6 +1129,8 @@ export default function App() {
   }, [sidebarCollapsed, sidebarWidth, terminalHeight, view])
 
   useEffect(() => {
+    if (appliedLayout.current === remoteLayout) return
+    appliedLayout.current = remoteLayout
     if (!remoteLayout) return
     if (Number.isFinite(remoteLayout.sidebarWidth)) setSidebarWidth(remoteLayout.sidebarWidth)
     if (typeof remoteLayout.sidebarCollapsed === 'boolean')
@@ -1186,6 +1156,15 @@ export default function App() {
   // 「最近目录」= 会话里出现过的所有 cwd（含使用时间与次数），筛选与排序在 `cwd-recents.js`
   const recentCwds = useMemo(() => collectRecentCwds(sessions), [sessions])
 
+  const restoreLinkedDirectory = useCallback((id, sessionId, cwd) => {
+    if (id !== bootstrap.activeId || sessionId !== urlState.sessionId || !cwd) return
+    setNodes((items) => {
+      const target = items.find((node) => node.id === id && node.sessionId === sessionId)
+      if (!target || target.cwd || resolveDefaultCwd(items, target.parent)) return items
+      return items.map((node) => node === target ? { ...node, cwd } : node)
+    })
+  }, [bootstrap.activeId, urlState.sessionId])
+
   const setSessionId = useCallback(
     (id, sessionId) => {
       const value = typeof sessionId === 'string' ? sessionId.trim() : ''
@@ -1208,12 +1187,12 @@ export default function App() {
         })
         window.mica.stats
           .moveSession(value, 'project', groupId)
-          .then(applyMoveResult)
+          .then(refreshSidebar)
           .catch((error) => console.error('assign session to project failed', error))
       }
       refreshSessions()
     },
-    [applyMoveResult, draftGroupsRef, refreshSessions]
+    [refreshSidebar, draftGroupsRef, refreshSessions]
   )
   const canBindSessionId = useCallback(
     (nodeId) => {
@@ -1252,9 +1231,7 @@ export default function App() {
 
   useEffect(() => {
     refreshSessions()
-    refreshPins()
-    refreshSort()
-    refreshProjects()
+    refreshSidebar()
     const timer = window.setInterval(() => {
       if (document.visibilityState === 'visible' && document.hasFocus())
         refreshSessions({ trailing: false })
@@ -1262,11 +1239,17 @@ export default function App() {
     // 定时器在后台页签会被节流，回到前台可能要等到下一个周期；重新可见时立刻补一次，
     // 这样间隔放宽之后也不会有「回来先看到旧状态」的观感损失。
     const onVisibility = () => {
-      if (document.visibilityState === 'visible' && document.hasFocus()) refreshSessions()
+      if (document.visibilityState === 'visible' && document.hasFocus()) {
+        refreshSessions()
+        refreshSidebar()
+      }
     }
     window.addEventListener('focus', onVisibility)
     document.addEventListener('visibilitychange', onVisibility)
-    const onResync = () => refreshSessions({ cachedOnly: true })
+    const onResync = () => {
+      refreshSessions({ cachedOnly: true })
+      refreshSidebar()
+    }
     window.addEventListener('mica:transport-resync', onResync)
     // 会话索引在运行时就绪（首次构建完成、别的进程写了新会话）时主动推一次，侧栏不必
     // 等到下一个 10s 轮询才出现内容。
@@ -1279,6 +1262,7 @@ export default function App() {
       refreshSessions({ cachedOnly: payload?.reason === 'session-sources' || payload?.reason === 'built' })
     })
     const offAnnotations = window.mica.stats.onAnnotationsChanged?.(() => refreshAnnotations())
+    const offSidebar = window.mica.stats.onSidebarLayoutChanged?.(refreshSidebar)
     return () => {
       clearInterval(timer)
       window.removeEventListener('focus', onVisibility)
@@ -1286,8 +1270,10 @@ export default function App() {
       window.removeEventListener('mica:transport-resync', onResync)
       offStats?.()
       offAnnotations?.()
+      offSidebar?.()
+      sidebarRead.current++
     }
-  }, [refreshPins, refreshProjects, refreshAnnotations, refreshSessions, refreshSort])
+  }, [refreshSidebar, refreshAnnotations, refreshSessions])
 
   const refreshGit = useCallback(
     async ({ quiet = false, cwd: requestedCwd = null, forceCounts = false, invalidateCounts = forceCounts } = {}) => {
@@ -1592,7 +1578,7 @@ export default function App() {
         if (resumeSessionId)
           window.mica.stats
             .moveSession(resumeSessionId, 'project', groupId)
-            .then(applyMoveResult)
+            .then(refreshSidebar)
             .catch((error) => console.error('assign session to project failed', error))
         else setDraftGroups((prev) => ({ ...prev, [id]: groupId }))
       }
@@ -1600,7 +1586,7 @@ export default function App() {
       setActiveId(id)
       return id
     },
-    [applyMoveResult, draftGroupsRef, nodesRef, notificationStatesRef]
+    [refreshSidebar, draftGroupsRef, nodesRef, notificationStatesRef]
   )
 
   const createRightTerm = useCallback((target = {}) => {
@@ -1797,20 +1783,31 @@ export default function App() {
     [activeRef, createTerminal, terminalCwd]
   )
 
-  // 分组里新建会话：默认工作目录取该分组（含子分组）里最近一条会话的 cwd，
-  // 分组还是空的就沿用当前默认目录。
+  // 分组里新建会话：只用本机使用过且仍然存在的目录；共享分组不是目录映射。
   const createSessionInGroup = useCallback(
-    (groupId) => {
+    async (groupId) => {
       if (!groupId) return
+      const node = nodesRef.current.find((item) => item.id === activeRef.current)
+      const activeSession = node?.sessionId && sessionsRef.current.find((item) => item.id === node.sessionId)
+      const candidates = [
+        resolveGroupCwd(projectsRef.current, sessionsRef.current, groupId),
+        (!node?.sessionId || (activeSession && !activeSession.remoteSource)) ? terminalCwd(node?.id) : null,
+        recentChatCwd()
+      ]
+      let cwd = null
+      for (const candidate of new Set(candidates.filter(Boolean))) {
+        try {
+          if ((await window.mica.chat.checkCwd(candidate))?.exists === true) {
+            cwd = candidate
+            break
+          }
+        } catch { /* A missing or unavailable directory isn't a local default. */ }
+      }
+      if (!projectsRef.current.groups.some((group) => group.id === groupId)) return
       setView('chat')
-      const cwd =
-        resolveGroupCwd(projectsRef.current, sessionsRef.current, groupId) ||
-        terminalCwd(activeRef.current) ||
-        recentChatCwd() ||
-        null
       createTerminal({ cwd, groupId })
     },
-    [activeRef, createTerminal, projectsRef, sessionsRef, terminalCwd]
+    [activeRef, createTerminal, nodesRef, projectsRef, sessionsRef, terminalCwd]
   )
 
   const moveDraft = useCallback((nodeId, target = {}) => {
@@ -1829,26 +1826,26 @@ export default function App() {
       if (!name || !name.trim()) return
       window.mica.stats
         .createProjectGroup(name.trim(), parentId || null)
-        .then(setProjects)
-        .catch((error) => console.error('create project group failed', error))
+        .then(refreshSidebar)
+        .catch((error) => showToast(error?.message || '创建分组失败', true))
     },
-    [askText]
+    [askText, refreshSidebar, showToast]
   )
 
   const renameGroup = useCallback((groupId, name) => {
     window.mica.stats
       .renameProjectGroup(groupId, name)
-      .then(setProjects)
-      .catch((error) => console.error('rename project group failed', error))
-  }, [])
+      .then(refreshSidebar)
+      .catch((error) => showToast(error?.message || '重命名分组失败', true))
+  }, [refreshSidebar, showToast])
 
   /** 拖拽嵌套：分组换父级，parentId 为 null 即移回根。 */
   const moveGroup = useCallback((groupId, parentId = null, placement = null) => {
     window.mica.stats
       .moveProjectGroup(groupId, parentId, placement)
-      .then(setProjects)
-      .catch((error) => console.error('move project group failed', error))
-  }, [])
+      .then(refreshSidebar)
+      .catch((error) => showToast(error?.message || '移动分组失败', true))
+  }, [refreshSidebar, showToast])
 
   const deleteGroup = useCallback(
     async (groupId) => {
@@ -1859,10 +1856,10 @@ export default function App() {
         return
       window.mica.stats
         .deleteProjectGroup(groupId)
-        .then(setProjects)
-        .catch((error) => console.error('delete project group failed', error))
+        .then(refreshSidebar)
+        .catch((error) => showToast(error?.message || '删除分组失败', true))
     },
-    [projectsRef]
+    [projectsRef, refreshSidebar, showToast]
   )
 
   const selectNode = useCallback(
@@ -2020,28 +2017,20 @@ export default function App() {
         !await confirmAction(`确定删除对话「${title || sessionId}」？会话记录会从磁盘删除，无法恢复。`)
       )
         return
-      let result
       try {
-        result = await window.mica.stats.deleteSession(sessionId)
+        await window.mica.stats.deleteSession(sessionId)
       } catch (error) {
         await alertAction(`删除对话失败：${error?.message || error}`)
         return
       }
-      if (result?.pins) setPins(result.pins)
-      if (result?.projects)
-        setProjects({
-          version: result.projects.version || 1,
-          groups: Array.isArray(result.projects.groups) ? result.projects.groups : [],
-          assignments: result.projects.assignments || {}
-        })
-      if (result?.sort) setSortOrder(result.sort)
+      refreshSidebar()
       const node = nodesRef.current.find(
         (item) => item.type === 'terminal' && item.sessionId === sessionId
       )
       if (node) closeTab(node)
       refreshSessions()
     },
-    [closeTab, nodesRef, refreshSessions, sessionsRef]
+    [closeTab, nodesRef, refreshSessions, refreshSidebar, sessionsRef]
   )
 
   /** 草稿（还没绑定真实会话）只活在进程内，删除就是丢掉这个标签页。 */
@@ -2221,26 +2210,11 @@ export default function App() {
   // 打开的会话写进地址栏：刷新、复制地址、换台设备打开都会回到同一个会话，分享链接
   // （`?session=<id>`）也靠它把别人送到同一个会话。只 replaceState（不留历史），其余
   // 参数（`?layout=` 之类）原样保留。
-  //
-  // 别抢在会话打开之前把它抹掉：这个参数既是「要打开哪个会话」，也是远程访问的凭据
-  // （会话 id 即凭据），开头那一帧 activeSessionId 还是空，写一次就等于把整页的凭据删了
-  // ——远程页面的请求会全部 401、对话区一片空白。
   useEffect(() => {
-    if (!activeSessionId && urlSessionRef.current) return
     const next = urlWithState(window.location.href, { sessionId: activeSessionId })
     if (next && next !== window.location.href)
       window.history.replaceState(window.history.state, '', next)
   }, [activeSessionId])
-  // 地址栏里的会话是分享链接的落地点，不能等侧栏全量索引。先按 id 挂上页签，
-  // 标题与工作目录由后续索引 / restore 补齐；否则公网入口慢时会先卡在侧栏列表，
-  // 用户甚至看不到会话正文的加载状态。
-  useEffect(() => {
-    const target = urlSessionRef.current
-    if (!target) return
-    urlSessionRef.current = null
-    const row = sessions.find((item) => item.id === target)
-    openSession(row ? { id: row.id, title: row.title, cwd: row.cwd } : { id: target })
-  }, [openSession, sessions])
   const commandFor = useCallback(
     (id) => nodesRef.current.find((node) => node.id === id)?.command || 'mica',
     [nodesRef]
@@ -2503,6 +2477,26 @@ export default function App() {
     setCwdModalOpen(false)
     requestAnimationFrame(() => cwdButtonRef.current?.focus())
   }, [])
+  // 悬停预览收起时不要把焦点拉回按钮：鼠标只是路过工具栏，焦点该留在原来的输入框里。
+  const dismissBranchPicker = useCallback(() => setBranchPickerOpen(false), [])
+  const dismissCwdPicker = useCallback(() => setCwdModalOpen(false), [])
+  const branchHover = useHoverOpen({
+    enabled: !isMobile && !cwdModalOpen && !prompt,
+    open: branchPickerOpen,
+    onOpen: () => setBranchPickerOpen(true),
+    onClose: dismissBranchPicker,
+    triggerRef: branchButtonRef
+  })
+  const cwdHover = useHoverOpen({
+    enabled: !isMobile && !branchPickerOpen && !prompt,
+    open: cwdModalOpen,
+    onOpen: () => {
+      setCwdSwitchError('')
+      setCwdModalOpen(true)
+    },
+    onClose: dismissCwdPicker,
+    triggerRef: cwdButtonRef
+  })
   const setCollapsed = () => {
     setSidebarCollapsed((value) => !value)
   }
@@ -2701,6 +2695,7 @@ export default function App() {
   const contextInComposer = view === 'chat' && !!activeId && !pluginPage
   const cwdButton = (contextInComposer || activeCwd) && (
     <StatusBarAction
+      {...cwdHover.hoverProps}
       ref={cwdButtonRef}
       type="button"
       title={cwdValid
@@ -2727,6 +2722,7 @@ export default function App() {
   const branchName = gitIsCurrent && git.status?.root ? git.status.branch || 'detached' : null
   const branchButton = branchName && (
     <StatusBarAction
+      {...branchHover.hoverProps}
       ref={branchButtonRef}
       type="button"
       title={`切换或创建 Git 分支 · ${branchName}`}
@@ -3154,6 +3150,7 @@ export default function App() {
               <ChatView
                 key={node.id}
                 node={node}
+                leaseActive={leasedSessionIds.has(node.sessionId)}
                 cwd={terminalCwd(node.id)}
                 workspaceActions={contextInComposer && node.id === activeId && <>{cwdButton}{branchButton}</>}
                 visible={view === 'chat' && node.id === activeId && !pluginPage}
@@ -3161,6 +3158,7 @@ export default function App() {
                 findRequest={findRequest?.nodeId === node.id ? findRequest : null}
                 onFindRequestHandled={handleFindRequestHandled}
                 onSessionBound={setSessionId}
+                onSessionDirectory={restoreLinkedDirectory}
                 onOpenFile={openChatFile}
                 onOpenDocument={openDocumentInView}
                 onOpenReview={openReviewInView}
@@ -3348,6 +3346,8 @@ export default function App() {
           canOperate={canChangeBranch}
           onChanged={branchChanged}
           onClose={closeBranchPicker}
+          // 悬停预览打开时别把焦点从草稿里抢到搜索框：鼠标扫过按钮不该改变输入位置。
+          autoFocus={!branchHover.byHover}
           // 移动端软键盘会改变可视高度，贴按钮定位容易算出屏幕外；窄屏仍用居中面板。
           anchorRef={isMobile ? null : branchButtonRef}
         />
@@ -3360,6 +3360,7 @@ export default function App() {
           busy={cwdSwitching}
           error={cwdSwitchError}
           recent={recentCwds}
+          autoFocus={!cwdHover.byHover}
           anchorRef={isMobile ? null : cwdButtonRef}
           anchorAlign={contextInComposer ? 'start' : 'end'}
           onClose={closeCwdPicker}

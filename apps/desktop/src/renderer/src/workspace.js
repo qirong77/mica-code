@@ -11,6 +11,17 @@ export function uid(prefix) {
  */
 export const COLD_START_NODE_ID = 'term-default'
 
+/** Select the linked chat before mounting any ChatView. The sidebar index can arrive later. */
+export function openInitialSession(workspace, sessionId) {
+  if (!sessionId) return workspace
+  const nodes = workspace?.nodes || []
+  const existing = nodes.find((node) => node.type === 'terminal' && node.sessionId === sessionId)
+  const node = existing || {
+    ...createColdStartTerminal([], null), id: uid('term'), text: sessionId, sessionId
+  }
+  return { nodes: existing ? nodes : [...nodes, node], activeId: node.id, selectedId: node.id }
+}
+
 export function normalizeNodes(nodes = []) {
   const normalized = nodes.map((node) => {
     const type = node.type || (node.parent === '#' ? 'folder' : 'terminal')

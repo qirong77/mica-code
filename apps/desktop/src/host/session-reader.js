@@ -1,9 +1,8 @@
 import { Worker } from 'node:worker_threads'
 import { readFile } from 'node:fs/promises'
 import { statSync } from 'node:fs'
-import { projectSession } from './session-projection.js'
+import { projectSession, unavailableSession } from './session-projection.js'
 
-const empty = () => ({ history: [], meta: null })
 function startSessionWorker(file) {
   const options = { workerData: file, execArgv: [] }
   if (typeof __MICA_SESSION_READER_WORKER__ !== 'undefined') {
@@ -21,7 +20,7 @@ export function filterCurrentThinking(history, provider) {
   ))
 }
 
-export function createSessionReader({ startWorker = startSessionWorker } = {}) {
+export function createSessionReader({ startWorker = startSessionWorker, inlineBytes = 512 * 1024 } = {}) {
   const pending = new Map()
   // 打开一条正在跑的会话会连着读两三次同一个文件（history / meta / 恢复后再读一次）。
   // 每次都是一整份 JSON.parse，几百 MB 的会话上就是秒级空转；按文件签名缓存几秒，
@@ -59,7 +58,7 @@ export function createSessionReader({ startWorker = startSessionWorker } = {}) {
   }
 
   return function readSession(file) {
-    if (!file) return Promise.resolve(empty())
+    if (!file) return Promise.resolve(unavailableSession())
     const signature = fileSignature(file)
     const inFlight = pending.get(file)
     if (inFlight && inFlight.signature?.key === signature?.key) return inFlight.promise
@@ -74,37 +73,34 @@ export function createSessionReader({ startWorker = startSessionWorker } = {}) {
       cached.delete(file)
     }
     let usedFallback = false
-    const fallback = async (error) => {
-      usedFallback = true
-      console.warn('[session-reader] Worker failed; reading session in process:', error?.message || error)
+    async function readInProcess(checkSize) {
       try {
-        return projectSession(JSON.parse(await readFile(file, 'utf8')))
-      } catch {
-        return empty()
+        const bytes = await readFile(file)
+        // A checkpoint may replace the small file between stat and read.
+        if (checkSize && bytes.length > inlineBytes) return readInWorker()
+        return projectSession(JSON.parse(bytes.toString('utf8')))
+      } catch (error) {
+        return unavailableSession(error)
       }
     }
-    const task = new Promise((resolve, reject) => {
-      try {
+    function readInWorker() {
+      return new Promise((resolve, reject) => {
         const worker = startWorker(file)
         worker.once('message', resolve)
         worker.once('error', reject)
         worker.once('exit', (code) => reject(new Error(`Worker exited before returning a session (code ${code})`)))
-      } catch (error) {
-        reject(error)
-      }
-    })
-      .catch(fallback)
-      .then((value) => {
-        // 走降级路径说明 Worker 这次坏了，不把它当成「这个文件已经读好」缓存起来：
-        // 下一次调用应该重新试一次 Worker（缓存的是失败现场，不是文件内容）。
-        if (
-          !usedFallback &&
-          pending.get(file)?.promise === task &&
-          signature?.key === fileSignature(file)?.key
-        )
-          remember(file, signature, value)
-        return value
+      }).catch((error) => {
+        usedFallback = true
+        console.warn('[session-reader] Worker failed; reading session in process:', error?.message || error)
+        return readInProcess(false)
       })
+    }
+    const load = signature && signature.size > inlineBytes ? readInWorker() : readInProcess(true)
+    const task = load.then((value) => {
+      if (!usedFallback && !value.error && pending.get(file)?.promise === task &&
+          signature?.key === fileSignature(file)?.key) remember(file, signature, value)
+      return value
+    })
     pending.set(file, { signature, promise: task })
     task.finally(() => {
       if (pending.get(file)?.promise === task) pending.delete(file)

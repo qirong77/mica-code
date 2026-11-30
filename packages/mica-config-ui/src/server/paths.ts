@@ -1,8 +1,8 @@
-import { homedir } from 'node:os';
 import { resolve } from 'node:path';
+import { resolveMicaHome } from '@packages/mica-config/brand.js';
 
 export function getMicaHome(): string {
-  return process.env.MICA_HOME ? resolve(process.env.MICA_HOME) : resolve(homedir(), '.mica');
+  return resolveMicaHome();
 }
 
 export function getConfigWebStatePath(): string {

@@ -2,21 +2,108 @@ import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { acquireProcessLock } from '@packages/mica-common/processLock.js';
 import { ensureMachineIdentity, resolveMicaHome } from '@packages/mica-config/index.js';
+import { createPluginDataApi } from '@packages/mica-plugin/PluginData.js';
 import { createDocumentTracker, createSyncClient, emptyReport, emptyState, syncOnce } from '@packages/mica-sync/index.js';
 import { openSyncCheckpoints, readSyncState } from './sync-checkpoints.js';
 
+const PROGRESS_INTERVAL = 500;
+const LIVE_LEASE = 5_000;
+const WAITING = '等待同步';
+
+function summarize(report) {
+  const [text, tone] = {
+    ok: ['同步完成', 'ok'],
+    pending: ['本轮未完成，等待重试', 'warn'],
+    offline: ['同步服务不可达', 'error'],
+    error: ['同步失败', 'error'],
+  }[report.outcome];
+  const counts = [
+    ['上传', report.uploaded], ['下载', report.downloaded], ['删除', report.deleted],
+    ['冲突', report.conflicts], ['跳过', report.skipped],
+  ].filter(([, count]) => count).map(([label, count]) => `${label} ${count}`);
+  // Detailed errors (including paths or server text) stay in the existing health report.
+  return { text: [text, ...(counts.length ? counts : report.outcome === 'ok' ? ['无变化'] : [])].join(' · '), tone };
+}
+
 export function createFileSync(ctx, account) {
   const home = resolveMicaHome();
+  let statusDocument;
+  try { statusDocument = createPluginDataApi(home, ctx.pluginId).documents; }
+  catch { /* Status storage is optional. */ }
   const stateFile = join(ctx.dataDirectory, 'state.json');
   const stop = new AbortController();
   let running = null;
   let transfer = null;
-  let lastReport = null;
+  let lastResult;
+  let quietConfig;
+  let retryQuietAt = -Infinity;
   let displayAccount;
   let machineId;
   let trackingAccount;
   let tracker;
   let registration;
+
+  function writeStatus(syncState, current) {
+    const result = lastResult?.account === current ? lastResult : null;
+    try {
+      return statusDocument?.write('status', {
+        syncState,
+        lastSyncResult: result?.summary ?? '尚未同步',
+        lastSyncAt: result?.at ?? '—',
+      }).ok;
+    } catch { return false; }
+  }
+
+  function configuration() {
+    const active = enabled();
+    let current = null;
+    let error;
+    try { current = account(); } catch (cause) { error = cause; }
+    return { current, error, mode: !active ? 'paused' : error ? 'invalid' : current ? 'ready' : 'missing' };
+  }
+
+  function publishQuiet(config) {
+    if (!statusDocument) return;
+    if (quietConfig?.current === config.current && quietConfig.mode === config.mode) return;
+    if (!transfer && Date.now() < retryQuietAt) return;
+    let release;
+    try {
+      // Use the same non-blocking lease as the actual sync. Another launcher
+      // holding it owns the published progress and will see the settings change.
+      retryQuietAt = Date.now() + PROGRESS_INTERVAL;
+      if (!transfer && !(release = acquireProcessLock(stateFile))) return;
+      const state = {
+        ready: WAITING,
+        paused: { text: '已暂停', tone: 'warn' },
+        missing: { text: '待配置服务器地址和密码', tone: 'warn' },
+        invalid: { text: '同步配置无效', tone: 'error' },
+      }[config.mode];
+      if (writeStatus(state, config.current)) {
+        quietConfig = config;
+        retryQuietAt = -Infinity;
+      }
+    } catch { /* Optional projection; do not fail while obtaining its lease. */ }
+    finally { release?.(); }
+  }
+
+  function publishLive() {
+    const now = Date.now();
+    const { text, publishedText, writtenAt } = transfer;
+    const phase = (value) => value?.split(' · ')[0];
+    if (phase(text) === phase(publishedText) && now - writtenAt < (text === publishedText ? LIVE_LEASE / 2 : PROGRESS_INTERVAL)) return;
+    transfer.writtenAt = now;
+    transfer.publishedText = text;
+    writeStatus({ text, expiresAt: now + LIVE_LEASE }, transfer.account);
+  }
+
+  function settleStatus(report, config) {
+    if (report && report.outcome !== 'idle') {
+      lastResult = { account: config.current, report, summary: summarize(report), at: new Date().toISOString() };
+      writeStatus(WAITING, config.current);
+    } else if (stop.signal.aborted && !transfer.controller.signal.aborted) {
+      writeStatus({ text: '同步已取消', expiresAt: Date.now() + LIVE_LEASE }, config.current);
+    }
+  }
 
   function publishSources(state) {
     if (!ctx.sessionList) return;
@@ -33,14 +120,19 @@ export function createFileSync(ctx, account) {
     return (ctx.settings.get().syncEnabled ?? 'true') === 'true';
   }
 
+  function reconcileStatus(config) {
+    if (lastResult?.account !== config.current) lastResult = undefined;
+    if (transfer && (config.mode !== 'ready' || config.current !== transfer.account)) transfer.controller.abort();
+    if (stop.signal.aborted) return;
+    if (transfer && !transfer.controller.signal.aborted) publishLive();
+    else publishQuiet(config);
+  }
+
   function cancelIfChanged() {
-    if (!transfer && !tracker && !ctx.sessionList) return;
-    let current = null;
-    try {
-      current = account();
-    } catch { /* Invalid settings revoke an in-flight request. */ }
-    const active = enabled();
-    if (transfer && (!active || current !== transfer.account)) transfer.controller.abort();
+    const config = configuration();
+    const { current } = config;
+    const active = config.mode === 'ready';
+    reconcileStatus(config);
     if (tracker && (!active || current !== trackingAccount)) {
       tracker.close();
       tracker = trackingAccount = undefined;
@@ -58,20 +150,32 @@ export function createFileSync(ctx, account) {
   }
 
   async function performSync(manual) {
-    const current = enabled() && account();
-    if (!current) return emptyReport('idle');
+    const config = configuration();
+    const { current } = config;
+    if (lastResult?.account !== current) lastResult = undefined;
+    if (config.mode !== 'ready') {
+      publishQuiet(config);
+      if (config.mode === 'invalid') throw config.error;
+      return emptyReport('idle');
+    }
     const { serverUrl, keys } = current;
     // Several desktop runtimes may share a MICA_HOME. Only one may advance this cursor.
     const release = acquireProcessLock(stateFile);
     if (!release) return emptyReport('idle');
     const controller = new AbortController();
-    transfer = { account: current, controller };
+    transfer = {
+      account: current, controller,
+      text: '正在检查同步变化', writtenAt: -Infinity,
+    };
+    quietConfig = config;
     const signal = AbortSignal.any([stop.signal, controller.signal]);
     const checkActive = () => {
       cancelIfChanged();
       signal.throwIfAborted();
     };
+    let report;
     try {
+      publishLive();
       const client = createSyncClient({
         serverUrl, token: keys.token, signal,
         fetchImpl: (url, init) => {
@@ -93,6 +197,7 @@ export function createFileSync(ctx, account) {
       }
       const result = await syncOnce({
         home, state: checkpoints.state, machineId, machineName, tracker, checkActive,
+        managedDocuments: ctx.sessionList?.documents,
         client: { ...client, async handshake(machine) {
           if (!register) return;
           await client.handshake(machine);
@@ -100,7 +205,12 @@ export function createFileSync(ctx, account) {
           // device heartbeat without writing machines.json on every idle poll.
           registration = { account: current, name: machineName, expires: Date.now() + 10 * 60_000 };
         } },
-        progress: (progress) => ctx.sessionList?.progress(progress),
+        progress: (progress) => {
+          const label = progress.direction === 'pull' ? '正在下载' : '正在上传';
+          transfer.text = `${label} · 已完成 ${progress.count} 项`;
+          publishLive();
+          ctx.sessionList?.progress(progress);
+        },
         checkpoint: (next, batch) => {
           checkActive();
           checkpoints.save(next);
@@ -112,12 +222,15 @@ export function createFileSync(ctx, account) {
       if (result.report.outcome === 'error' || result.report.outcome === 'offline') registration = undefined;
       checkpoints.save(result.state);
       if (result.report.sessionsChanged) ctx.sessionList?.changed();
-      return result.report;
+      if (result.report.metadataChanged) ctx.sessionList?.metadataChanged?.();
+      return report = result.report;
     } catch (error) {
       registration = undefined;
+      if (!signal.aborted) reconcileStatus(configuration());
       if (signal.aborted) return emptyReport('idle');
-      throw error;
+      return report = { ...emptyReport('error'), message: error.message };
     } finally {
+      settleStatus(report, config);
       transfer = null;
       release();
       ctx.sessionList?.progress(null);
@@ -128,7 +241,6 @@ export function createFileSync(ctx, account) {
     stop.signal.throwIfAborted();
     running ??= performSync(manual).catch((error) => ({ ...emptyReport('error'), message: error.message }))
       .then((report) => {
-        lastReport = report;
         if (stop.signal.aborted) return report;
         if (report.outcome === 'error' || report.outcome === 'offline') {
           ctx.health.report({ issueKey: 'sync', level: 'error', message: report.message || '同步失败', hint: '请在插件设置中核对服务器地址与密码。' });
@@ -155,8 +267,10 @@ export function createFileSync(ctx, account) {
       stop.signal.throwIfAborted();
       if (action === 'syncNow') return { report: await sync(true) };
       if (action === 'status') {
-        const state = readSyncState(stateFile);
-        return { machine: { id: state?.machineId || '' }, cursor: state?.cursor ?? 0, lastSyncAt: state?.lastSyncAt ?? null, lastReport };
+        const { current } = configuration();
+        const saved = readSyncState(stateFile);
+        const state = saved?.accountId === current?.keys.accountId && saved?.serverUrl === current?.serverUrl ? saved : null;
+        return { machine: { id: state?.machineId || '' }, cursor: state?.cursor ?? 0, lastSyncAt: state?.lastSyncAt ?? null, lastReport: lastResult?.account === current ? lastResult.report : null };
       }
       if (action === 'testConnection') {
         const current = account();

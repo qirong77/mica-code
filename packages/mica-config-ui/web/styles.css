@@ -5183,6 +5183,15 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
     font-family: var(--font-mono);
   }
 
+  .plugin-status-meta .plugin-meta-row {
+    grid-template-columns: minmax(6em, max-content) minmax(0, 1fr);
+  }
+
+  .plugin-status-meta .plugin-meta-row dd {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
   /*
    * 运行状态值：插件自己判断「通/不通」，页面只按语气上色。
    * 用前置圆点而不是整行底色——一列状态里只有一两条是异常时，底色会把注意力带偏。
@@ -5225,16 +5234,10 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
    * 信息表里的路径（插件日志）：看起来是普通文字，悬停才显出可点——这一列本来就窄，
    * 常驻下划线会把每一条路径变成噪声。
    *
-   * 按钮清成行内文字（浏览器默认的边框 / 底色 / 内边距都不能留），浮层用视口坐标
-   * 绝对定位：所在那一行是单行省略号（`overflow: hidden`），相对定位的弹层会被裁掉。
+   * 按钮清成行内文字，菜单使用共享 Arco 浮层。
    */
-  .path-link-wrap {
-    display: inline-flex;
-    max-width: 100%;
-    vertical-align: bottom;
-  }
-
   .path-link {
+    vertical-align: bottom;
     max-width: 100%;
     overflow: hidden;
     padding: 0;
@@ -5258,52 +5261,12 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
     border-radius: var(--radius-sm);
   }
 
-  .path-menu {
-    position: fixed;
-    z-index: 60;
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    box-sizing: border-box;
-    padding: 4px;
-    border: 1px solid var(--line-strong);
-    border-radius: var(--radius-lg);
-    background: var(--panel);
-    box-shadow: 0 12px 28px rgb(0 0 0 / 45%);
-  }
-
-  .path-menu-item {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    height: 26px;
-    padding: 0 8px;
-    border: 0;
-    border-radius: var(--radius-sm);
-    background: none;
-    color: var(--text);
-    font-size: var(--text-body);
-    font-family: inherit;
-    text-align: left;
-    white-space: nowrap;
-    cursor: pointer;
-  }
-
-  .path-menu-item:hover:not(:disabled) {
-    background: var(--panel-hover);
-  }
-
-  .path-menu-item:disabled {
-    color: var(--text-faint);
-    cursor: default;
-  }
-
   .path-menu-error {
     padding: 4px 8px;
     color: var(--red);
     font-size: var(--text-aux);
     line-height: 1.4;
-    white-space: normal;
+    overflow-wrap: anywhere;
   }
 
   /*

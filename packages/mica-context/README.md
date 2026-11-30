@@ -5,7 +5,8 @@
 ## 主要能力
 
 - `CompactionService` 封装快速清理、轻量裁剪与模型摘要流程。
-- `toolResultsOnly` 快速压缩：把压缩区里的全部 `toolCall` 块与 `toolResult` 消息聚合成「一条 assistant 调用 + 一条结果」的占位消息。`id` / `toolCallId` 固定为 `mica_compact`、参数为 `{}`，说明文本列出工具名与次数，并注明不是真实结果，需要时重新读取或运行。丢弃压缩区的 `thinking` 块，并把图片替换为 `[image omitted during compact]`；用户与助手正文原样保留、顺序不变。不生成 checkpoint、不丢轮次、不调用模型。重复压缩将新增计数并入同一条说明；没有可清理内容时抛出 `CompactionNotNeededError`。
+- `clearToolResultsOnly` 普通快速压缩：只把真实 `toolResult` 的正文与 details 清成 `[Tool output cleared]`，保留 tool call、调用 id、状态、思考、媒体与对话顺序；重复压缩幂等，不生成 checkpoint、不丢轮次、不调用模型。
+- `toolResultsOnly` 强力快速压缩：把压缩区里的全部 `toolCall` 块与 `toolResult` 消息聚合成「一条 assistant 调用 + 一条结果」的占位消息。`id` / `toolCallId` 固定为 `mica_compact`、参数为 `{}`，说明文本列出工具名与次数，并注明不是真实结果，需要时重新读取或运行。丢弃压缩区的 `thinking` 块，并把图片替换为 `[image omitted during compact]`；用户与助手正文原样保留、顺序不变。不生成 checkpoint、不丢轮次、不调用模型。重复压缩将新增计数并入同一条说明；没有可清理内容时抛出 `CompactionNotNeededError`。
 - 轻量裁剪先清理图片、base64、旧工具结果与参数，再按上下文预算决定 prune-only 或 summary + recent checkpoint。需要裁剪工具参数时使用对象占位，保持 pi `toolCall.arguments` 的结构。
 - 改写 assistant 时清除 `responseId` 与块上的 `textSignature` / `thinkingSignature` / `thoughtSignature`，保留 provider、model、timestamp 与 usage 元信息。受保护消息连同签名原样保留。
 - `pruneOnly` 不调用摘要模型；没有值得清理的载荷时，可以按完整用户轮次丢弃最早历史。

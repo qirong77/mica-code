@@ -12,6 +12,7 @@
 `runPluginAction(id, action, values, cwd)` 在 HTTP / IPC / CLI 间传递，不从服务进程推断。
 `mica-plugin` 的 `createPluginStatus()` 纯函数生成装配快照，`ctx.pluginStatus?.()` 读取当前 manager
 的本地装配结论；共享 `plugin-status.json` 只用于展示最近宿主状态，不用于运行归因。
+- `mica-config-ui` 的 `readPluginStatusRows(id)` 提供单插件的声明式状态刷新；`mica-plugin` 的 `status[].live` 绑定独立状态文档，`actions[].requiresSavedSettings` 让配置页先确认保存再执行。
 
 `ctx.ui.notice` 可用 `displayContent` 指定正文的短展示版本；完整正文仍随 notice 保存，桌面端可展开查看。
 
@@ -28,7 +29,8 @@
 在 lease 内、用户输入落盘前读取前后模型配置并可压缩历史。
 
 `mica-plugin` 的 `ctx.agent.compactIdleHistory()` 在轮次之外改会话文件：一次调用只占一个
-lease、一个维护窗口、一次落盘——`{ mode: 'quick', modelAboveTokens }` 先暂存本地清理结果，
+lease、一个维护窗口、一次落盘。`{ mode: 'quick', clearToolResultsOnly: true }` 只清工具输出，
+保留调用和其它消息；`{ mode: 'quick', modelAboveTokens }` 先暂存本地清理结果，
 估算仍高于门槛才接模型压缩，任一步失败/取消、`shouldApply` 在提交前回 false、或估算没变小都
 整体放弃（`skipped: 'changed' | 'no-gain'`），`applied.appliedModes` 报实际压了哪几步。
 `afterApply` 里发的 notice 由同一次保存带下去（失败一起撤回），成功时客户端按历史重载同步。
@@ -44,9 +46,9 @@ lease、一个维护窗口、一次落盘——`{ mode: 'quick', modelAboveToken
 - `mica-ui`：Ink 终端 UI 组件和 UI 状态。
 - `mica-runtime`：运行时协议、事件、状态、输入、消息队列，以及 Codex 两套协议（`codexExecEvents.ts` 的 exec `ThreadEvent`、`codexProtocol.ts` 的 app-server v2 JSONL，含 `mica/notice/updated` 会话 notice 实时更新）。
 - `@anthropic/ink`：仓库内 vendored 的 Ink 分支，`mica-ui` 各组件唯一的 Ink 来源。
-- `mica-session`：会话快照的本地保存、读取和列表；`SessionTurnLease.isHeld()` 按磁盘 token 校验句柄归属，删除与 turn 共用租约，活跃 writer 存在时拒绝删除。
+- `mica-session`：会话快照的本地保存、读取和列表，并提供绑定 turn lease 的临时 `.live` 展示发布；`SessionTurnLease.isHeld()` 按磁盘 token 校验句柄归属，删除与 turn 共用租约，活跃 writer 存在时拒绝删除。
 - `mica-config`：本地配置读写；provider 模型列表由用户手填，`defaultModel` 配置新会话的 provider/model/effort，`micaConfig.resetSessionModelDefaults()` 重读默认值。
-- `mica-sync` 提供文件同步 v2 的 HTTPS 客户端、先拉后推的增量引擎、文档变更监听和持久检查点回调，以及同账号工作区设备之间的加密帧和长轮询接口。[协议](./mica-sync/README.md)
+- `mica-sync` 提供文件同步 v2 的 HTTPS 客户端、先拉后推的增量引擎、宿主托管配置文档的三方合并、文档变更监听和持久检查点回调，以及同账号工作区设备之间的加密帧和长轮询接口。[协议](./mica-sync/README.md)
 - `mica-commands`：通用斜杠命令注册与分发。
 - `mica-builtin-commands`：Mica Code 内置产品命令。
 - `mica-context` 提供会话压缩与 `currentContextUsage(snapshot)`，供终端、桌面与配置页共用。
@@ -72,6 +74,7 @@ lease、一个维护窗口、一次落盘——`{ mode: 'quick', modelAboveToken
   `Segmented` 复用 Arco Radio.Group，`variant` 提供 `segmented` / `radio` / `cards` 三种单选布局，选项标签接受 ReactNode；图文卡片与紧凑设置项也使用这一份控件，默认外观保持原样。
 
 `@mica-config-ui/web` 导出的 `Modal` 供插件与宿主复用同一份 Arco 弹窗、焦点锁和嵌套 Esc / 焦点恢复。
+`ArcoTooltip` 是共享的 Arco 文本提示控件，随同一套主题；带操作的富内容浮层使用 `ArcoPopover`。
 
 ## 应用目录
 

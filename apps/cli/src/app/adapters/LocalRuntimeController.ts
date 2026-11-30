@@ -1,3 +1,4 @@
+import { LiveTurnProjection } from '../../runtime/LiveTurnProjection.js';
 import type { AgentQueryContent } from '@packages/mica-agent/index.js';
 import { describeRequestError, REQUEST_MAX_RETRIES } from '@packages/mica-agent/core/retry.js';
 import { runtimeEnv } from '@packages/mica-config/runtimeEnv.js';
@@ -61,6 +62,12 @@ export class LocalRuntimeController implements RuntimeController {
   };
   private readonly runningAgents = new Set<AgentRuntime>();
   private readonly responseBuffers = new Map<AgentRuntime, string>();
+  private readonly liveTurns = new Map<AgentRuntime, LiveTurnProjection>();
+
+  liveTurnFor(agent: AgentRuntime): LiveTurnProjection | undefined {
+    return this.liveTurns.get(agent);
+  }
+
   private readonly committedResponseBuffers = new Map<AgentRuntime, string>();
   private readonly queues = new Map<AgentRuntime, InstanceType<typeof micaRuntime.MessageQueueService>>();
   private readonly systemQueues = new Map<AgentRuntime, RuntimeInput[]>();
@@ -579,7 +586,10 @@ export class LocalRuntimeController implements RuntimeController {
         }
         micaUi.panels.status.connecting();
       }
-      sessionController.saveCurrent({ allowEmpty: true, turnState: 'running' });
+      const live = lease ? new LiveTurnProjection(lease, agent, sessionController) : undefined;
+      if (live) this.liveTurns.set(agent, live);
+      const initialSaved = sessionController.saveCurrent({ allowEmpty: true, turnState: 'running' });
+      live?.checkpoint(initialSaved);
       await this.hooks.emit('turn:before', { runtime: this, owner: agent, input, content });
       const promptBuildEvent = await this.hooks.pipeline('prompt:build', { runtime: this, input, content });
       const runContent = promptBuildEvent.content ?? content;
@@ -591,10 +601,12 @@ export class LocalRuntimeController implements RuntimeController {
         reservedRunId,
         promptControls,
         onIterationComplete: () => {
-          this.saveIterationCheckpoint(agent, sessionController);
+          const saved = this.saveIterationCheckpoint(agent, sessionController);
+          live?.checkpoint(saved);
           return this.takeQueuedIterationInput(agent);
         },
         onRetry: (info) => {
+          live?.rollback();
           if (!session && !this.isActiveAgent(agent)) return;
           providerRetryAttempts = info.attempt;
           const retryNotice = createRetryNoticeMessage(info.error, info.attempt, info.delayMs);
@@ -646,6 +658,8 @@ export class LocalRuntimeController implements RuntimeController {
       this.responseBuffers.set(agent, '');
       const assistantMessage = createAssistantTextMessage(responseBuffer || finalText || '(empty response)');
       if (session) {
+        // responseBuffer already contains the entire checkpointed prefix.
+        delete session.displayCheckpoint;
         session.uiState = normalizeUiState({
           ...session.uiState,
           conversationMessages: [...session.uiState.conversationMessages, assistantMessage],
@@ -661,6 +675,7 @@ export class LocalRuntimeController implements RuntimeController {
         micaUi.conversation.clearResponseText();
       }
 
+      live?.finalResponseInHistory();
       await this.hooks.emit('turn:beforePersist', { runtime: this, input, content, result });
       if (!agent.isCurrent(runId)) throw new AgentAbortError(runId);
       sessionController.saveCurrent({ turnState: 'completed' });
@@ -681,6 +696,7 @@ export class LocalRuntimeController implements RuntimeController {
           agent.preserveAbortedTurn(displayedUserContent, responseForHistory);
         }
         if (session && !this.clearingAgents.has(agent)) {
+          delete session.displayCheckpoint;
           const conversationMessages = appendAssistantResponseForDisplay(
             displayConversationMessages(session, agent),
             responseBuffer,
@@ -693,6 +709,7 @@ export class LocalRuntimeController implements RuntimeController {
             lastTurnOutcome: 'aborted',
           });
         }
+        this.liveTurns.get(agent)?.finalResponseInHistory();
         await this.hooks.emit('turn:abort', { runtime: this, input, content, error });
         if (!this.clearingAgents.has(agent)) sessionController.saveCurrent({ turnState: 'aborted' });
         if (this.isActiveAgent(agent)) {
@@ -707,6 +724,10 @@ export class LocalRuntimeController implements RuntimeController {
       await this.hooks.emit('turn:error', { runtime: this, input, content, error });
       const errorNotice = createFinalErrorNoticeMessage(error, providerRetryAttempts);
       if (session) {
+        if (session.displayCheckpoint) {
+          session.uiState.conversationMessages = [...session.uiState.conversationMessages, session.displayCheckpoint];
+          delete session.displayCheckpoint;
+        }
         // 这一轮重试过就改写那条「将在 Ns 后重试」，不另起一条。
         const rewriteRetryNotice =
           providerRetryNoticeIndex >= 0 &&
@@ -738,8 +759,12 @@ export class LocalRuntimeController implements RuntimeController {
         micaUi.panels.thinkingText.set('');
         micaUi.panels.status.idle();
       }
+      this.liveTurns.get(agent)?.finalResponseInHistory();
       sessionController.saveCurrent({ turnState: 'error' });
     } finally {
+      if (session) delete session.displayCheckpoint;
+      this.liveTurns.get(agent)?.close();
+      this.liveTurns.delete(agent);
       this.runningAgents.delete(agent);
       this.clearingAgents.delete(agent);
       this.committedResponseBuffers.delete(agent);
@@ -801,6 +826,7 @@ export class LocalRuntimeController implements RuntimeController {
     if (responseBuffer) {
       const session = getActiveContext<RuntimeActiveContext>()?.agentSessions.findByAgent(agent);
       if (session) {
+        delete session.displayCheckpoint;
         session.uiState = normalizeUiState({
           ...session.uiState,
           conversationMessages: appendAssistantResponseForDisplay(session.uiState.conversationMessages, responseBuffer),
@@ -843,24 +869,28 @@ export class LocalRuntimeController implements RuntimeController {
     return content;
   }
 
-  private saveIterationCheckpoint(agent: AgentRuntime, sessionController: SessionController): void {
+  private saveIterationCheckpoint(agent: AgentRuntime, sessionController: SessionController): boolean {
     const session = getActiveContext<RuntimeActiveContext>()?.agentSessions.findByAgent(agent);
     const responseBuffer = this.responseBuffers.get(agent) ?? '';
     if (!session || !responseBuffer.trim()) {
-      sessionController.saveCurrent({ turnState: 'running' });
-      return;
+      return sessionController.saveCurrent({ turnState: 'running' });
     }
 
-    const previousUiState = session.uiState;
-    session.uiState = normalizeUiState({
-      ...previousUiState,
-      conversationMessages: appendAssistantResponseForDisplay(previousUiState.conversationMessages, responseBuffer),
+    const previous = session.displayCheckpoint;
+    // Keep this bounded display prefix available to *all* later saves until the UI
+    // itself archives the stream (queued input, completion or interruption).
+    const projection = normalizeUiState({
+      ...session.uiState,
+      conversationMessages: appendAssistantResponseForDisplay(session.uiState.conversationMessages, responseBuffer),
       responseText: '',
-    });
+    }).conversationMessages;
+    session.displayCheckpoint = projection.at(-1);
+    let saved = false;
     try {
-      sessionController.saveCurrent({ turnState: 'running' });
+      saved = sessionController.saveCurrent({ turnState: 'running', conversationMessages: projection });
+      return saved;
     } finally {
-      session.uiState = previousUiState;
+      if (!saved) session.displayCheckpoint = previous;
     }
   }
 

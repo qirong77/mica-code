@@ -15,7 +15,8 @@ describe('official plugin manifests', () => {
     });
     expect(plugin?.settings?.map(({ key }) => key)).toEqual(['serverUrl', 'password', 'syncEnabled']);
     expect(plugin?.settings?.find(({ key }) => key === 'syncEnabled')).toMatchObject({ type: 'switch', default: 'true' });
-    expect(plugin?.actions?.map(({ key }) => key)).toEqual(['connect', 'disconnect']);
+    // 工作区连接跟着凭据走：没有「连接 / 断开」动作。
+    expect(plugin?.actions).toEqual([]);
   });
 
   it('declares a version, description and entry for every plugin', () => {

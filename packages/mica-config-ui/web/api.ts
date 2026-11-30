@@ -13,6 +13,7 @@ import type {
   ConfigWebPickDirectoryOptions,
   ConfigWebPluginLlmTest,
   ConfigWebPluginActionResult,
+  ConfigWebPluginStatusField,
   ConfigWebProviderTest,
   ConfigWebProviderTestInput,
   ConfigWebPluginsDetails,
@@ -69,6 +70,7 @@ export type ConfigWebClient = {
   }): Promise<ConfigWebCapabilityDefaults>;
 
   readPluginsDetails(): Promise<ConfigWebPluginsDetails>;
+  readPluginStatusRows?(id: string): Promise<ConfigWebPluginStatusField[]>;
   setPluginEnabled?(id: string, enabled: boolean): Promise<ConfigWebPluginsDetails>;
   /** 保存插件设置。与启停不同，写的是设置文件，运行期就能被插件读到。 */
   writePluginSettings?(id: string, values: Record<string, string>): Promise<ConfigWebPluginsDetails>;
@@ -246,6 +248,10 @@ export function deleteSkill(name: string): Promise<ConfigWebSkillsDetails> {
 
 export function readPluginsDetails(): Promise<ConfigWebPluginsDetails> {
   return requireClient().readPluginsDetails();
+}
+
+export function readPluginStatusRows(id: string): Promise<ConfigWebPluginStatusField[]> | undefined {
+  return client?.readPluginStatusRows?.(id);
 }
 
 /** 启用 / 停用插件：只写本地状态文件，下一次启动生效。 */

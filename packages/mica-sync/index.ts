@@ -49,6 +49,7 @@ export { syncOnce } from './engine.js';
 export type { SyncDeps, SyncOutcome } from './engine.js';
 export { emptyReport, emptyState } from './types.js';
 export type {
+  ManagedSyncDocument,
   SyncChange,
   SyncDocumentKind,
   SyncDocumentMeta,

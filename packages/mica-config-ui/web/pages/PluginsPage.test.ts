@@ -1,11 +1,33 @@
 import { createElement } from 'react';
 import { readFileSync } from 'node:fs';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { ConfigWebPlugin } from '../../src/shared/types.js';
 import { setConfigWebClient } from '../api.js';
 import type { ConfigWebClient } from '../api.js';
-import { PluginActionsGroup, PluginCard, PluginDetail, pluginCategory, pluginRunningStatus } from './PluginsPage.js';
+import { PluginActionsGroup, PluginCard, PluginDetail, pluginCategory, pluginRunningStatus, runSettingsAction } from './PluginsPage.js';
+
+it('waits for the shared form to save before a saved-settings action, without sending a second copy', async () => {
+  const runPluginAction = vi.fn(async () => ({ message: 'connected' }));
+  setConfigWebClient({ runPluginAction } as unknown as ConfigWebClient);
+  try {
+    const action = { key: 'connect', label: '连接工作区', description: '', tone: 'primary' as const, requiresSavedSettings: true };
+    const values = { serverUrl: 'https://example.test/sync', password: 'some-test-password' };
+    let resolveSave!: () => void;
+    const saved = new Promise<void>((resolve) => { resolveSave = resolve; });
+    const pending = runSettingsAction('cloud-sync', action, values, undefined, () => saved);
+    expect(runPluginAction).not.toHaveBeenCalled();
+    resolveSave();
+    await expect(pending).resolves.toEqual({ message: 'connected' });
+    expect(runPluginAction).toHaveBeenCalledWith('cloud-sync', 'connect', undefined, undefined);
+    await expect(runSettingsAction('cloud-sync', action, values, undefined, async () => {
+      throw new Error('设置尚未保存');
+    })).rejects.toThrow('设置尚未保存');
+    expect(runPluginAction).toHaveBeenCalledTimes(1);
+  } finally {
+    setConfigWebClient(null);
+  }
+});
 
 it('插件详情建立窄屏布局所需的页面容器', () => {
   const styles = readFileSync(new URL('../styles.css', import.meta.url), 'utf8');

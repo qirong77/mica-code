@@ -142,6 +142,23 @@ async function compactIdle(input: {
 }
 
 describe('idle compaction on a real session', () => {
+  it('saves result-only compaction once and preserves the original tool calls', async () => {
+    const { compactIdleSessionHistory } = await import('./agentCompaction.js');
+    const run = await mountSession({ messages: history(2) });
+    const before = run.agent.getSnapshot().messages;
+    const input = { agent: run.agent, sessionController: run.controller, clearToolResultsOnly: true };
+
+    expect(await compactIdleSessionHistory(input)).toMatchObject({ status: 'applied', appliedModes: ['quick'] });
+    const saved = run.persisted();
+    expect(saved.map((message) => message.role)).toEqual(before.map((message) => message.role));
+    expect(saved.filter((message) => message.role !== 'toolResult')).toEqual(before.filter((message) => message.role !== 'toolResult'));
+    expect(saved.filter((message) => message.role === 'toolResult').map((message) => [message.toolCallId, message.content])).toEqual(
+      before.filter((message) => message.role === 'toolResult').map((message) => [message.toolCallId, [{ type: 'text', text: '[Tool output cleared]' }]]),
+    );
+    expect(await compactIdleSessionHistory(input)).toEqual({ status: 'skipped', reason: 'empty' });
+    expect(run.saveCurrent).toHaveBeenCalledOnce();
+  });
+
   it('reestimates a restored checkpoint when Pi shortens a long historical tool result', async () => {
     const messages = [user('inspect'), ...toolBatch('large', 'read_file', 'large result '.repeat(4000)), assistant('done')];
     const run = await mountSession({ messages });

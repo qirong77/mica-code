@@ -211,6 +211,12 @@ describe('Arco 配置页试验', () => {
     expect(css).toContain('--primary-6: from var(--mica-arco-accent-solid) r g b');
   });
 
+  it('文字提示使用 Arco Tooltip 样式，并为浅色主题的白字提供深色背景', () => {
+    const css = readFileSync(new URL('../arco-settings.css', import.meta.url), 'utf8');
+    expect(css).toContain("@import '@arco-design/web-react/es/Tooltip/style/index.css' layer(mica-arco)");
+    expect(css).toMatch(/html\[data-appearance='light'\][^{]*\{[^}]*--color-tooltip-bg: var\(--mica-arco-text\)/);
+  });
+
   it('标准控件由 Arco small / mini 负责尺寸，不再按设置页容器重写按钮和输入高度', () => {
     const css = readFileSync(new URL('../arco-settings.css', import.meta.url), 'utf8');
     expect(css).not.toContain('.arco-btn:not(.arco-btn-size-mini)');

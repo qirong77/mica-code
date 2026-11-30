@@ -1,6 +1,7 @@
 import type { PluginBackgroundApi } from './PluginBackground.js';
 import type { PluginHealthStore } from './PluginHealth.js';
 import type { PluginSettingValues } from './PluginSettings.js';
+import type { ManagedSyncDocument } from '@packages/mica-sync/types.js';
 
 /**
  * 随包插件 `plugins/<id>/launcher.js` 的 default `createLauncher(context)` 接口。
@@ -35,8 +36,11 @@ export type PluginLauncherContext = {
   sessionList?: {
     progress(snapshot: { direction: 'pull' | 'push'; count: number } | null): void;
     changed(): void;
+    metadataChanged?(): void;
     /** Replace this plugin's complete set of display hints. Replay it after host restart. */
     sources(rows: ReadonlyArray<{ sessionId: string; sourceMachineId: string }>): void;
+    /** Explicitly exported session-list metadata, with host-owned validation and writes. */
+    documents?: ReadonlyMap<string, ManagedSyncDocument>;
   };
   /**
    * 常驻调度：启动器要在没有窗口的时候也一直跑（剪贴板监听这类），注册到这里。

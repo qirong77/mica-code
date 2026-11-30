@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { normalizePluginNewSession, type PluginNewSession } from '@packages/mica-plugin/PluginNewSession.js';
+import { getConfigRootPath } from './paths.js';
 
 export type RunPluginActionInput = {
   id: string;
@@ -49,7 +50,10 @@ export function runPluginAction(
   if (draft) args.push('--values', '-');
 
   return new Promise((resolve, reject) => {
-    const child = spawn(cliPath, args, { stdio: ['pipe', 'pipe', 'pipe'], env: process.env });
+    const child = spawn(cliPath, args, {
+      stdio: ['pipe', 'pipe', 'pipe'],
+      env: { ...process.env, MICA_HOME: getConfigRootPath() },
+    });
     // A CLI that fails to start or exits early may close the pipe first.
     child.stdin.on('error', () => {});
     child.stdin.end(draft);

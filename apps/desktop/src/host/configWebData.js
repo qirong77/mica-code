@@ -28,12 +28,14 @@ import {
 // config-web 共用同一份实现，不再在这里抄一遍扫描逻辑。
 import {
   getPluginsDetails,
+  getPluginStatusRows,
   setPluginEnabled as setPluginEnabledInStore,
   setPluginSettings as setPluginSettingsInStore,
   testPluginLlm as testPluginLlmInStore
 } from '@packages/mica-config-ui/src/server/plugins.ts'
 import { testProviderConnection } from '@packages/mica-config-ui/src/server/providerTest.ts'
 import { runPluginAction as runPluginActionProcess } from '@packages/mica-config-ui/src/server/pluginAction.ts'
+import { resolveMicaExecutable } from './mica-cli.js'
 import { listConfigWebSessions } from '@packages/mica-config-ui/src/server/sessionHead.ts'
 // 内置 default role 与 CLI 同源：提示词模板就是 packages/mica-agent/prompt/system.md，
 // 展开品牌占位符后原样展示（只读），桌面宿主不自己留一份副本。
@@ -429,6 +431,7 @@ export const configWebActions = {
     }),
 
   readPluginsDetails: () => getPluginsDetails(),
+  readPluginStatusRows: (input) => getPluginStatusRows(text(input, 'id')),
   setPluginEnabled: (input) => setPluginEnabledInStore(text(input, 'id'), input?.enabled === true),
   writePluginSettings: (input) =>
     setPluginSettingsInStore(text(input, 'id'), isRecord(input?.values) ? input.values : {}),
@@ -443,7 +446,7 @@ export const configWebActions = {
       action: text(input, 'action'),
       cwd: typeof input?.cwd === 'string' && input.cwd ? input.cwd : undefined,
       values: isRecord(input?.values) ? input.values : undefined
-    }),
+    }, { cliPath: resolveMicaExecutable() ?? undefined }),
 
   // 插件声明了运行条件（清单 desktop.checks）时，插件详情页据此显示「开了没有 / 去哪开」。
   // 探测在 Electron 主进程（TCC 权限属于有 app 身份的那个进程），见 system-checks.js。

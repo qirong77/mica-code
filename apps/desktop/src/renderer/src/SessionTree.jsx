@@ -1,7 +1,7 @@
 import { lazyView } from './lazy-view'
 import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ArcoAction, Input } from '@mica-config-ui/web'
+import { ArcoAction, Input, MenuItem, MenuList, MenuSeparator } from '@mica-config-ui/web'
 import {
   IconCheck,
   IconChevronRight,
@@ -181,7 +181,7 @@ const NAME_OFFSET = ROW_PAD + COLUMN + GAP + COLUMN + GAP
 
 const rowIndent = (depth) => ROW_PAD + depth * TREE_STEP
 
-// 派生会话（子会话 / fork）**只缩进半档**：整档（TREE_STEP）是「分组套分组」的语义，
+// 子会话**只缩进半档**：整档（TREE_STEP）是「分组套分组」的语义，
 // 两者用同一个缩进时，子会话看起来就是一个子分组——用户按分组去折叠它、按会话去点它，
 // 都会点错。半档 + 左侧引导线把「派生关系」和「分组层级」分开画。
 const NEST_STEP = 12
@@ -386,6 +386,7 @@ function RowBadge({ state, scope }) {
 
 function ContextMenu({ menu, onClose, onAction }) {
   const ref = useRef(null)
+  const opener = useRef(document.activeElement)
   const [pos, setPos] = useState({ x: menu.x, y: menu.y })
   useEffect(() => {
     const close = (event) => {
@@ -413,46 +414,51 @@ function ContextMenu({ menu, onClose, onAction }) {
 
   const items = menu.items || []
   return createPortal(
-    <div
+    <MenuList
       ref={ref}
+      aria-label="会话操作"
+      autoFocus
       data-session-menu
-      className="fixed z-[10000] min-w-[200px] rounded-md border border-line bg-panel/98 p-1 shadow-2xl backdrop-blur"
+      className="fixed z-[10000]"
       style={{ left: pos.x, top: pos.y }}
+      onClose={() => {
+        onClose()
+        opener.current?.focus?.({ preventScroll: true })
+      }}
     >
       {items.map((item, index) => {
-        if (item === 'separator')
-          return <div key={`sep-${index}`} className="mx-1 my-1 h-px bg-overlay-strong" />
+        if (item === 'separator') return <MenuSeparator key={`sep-${index}`} />
         // 元组是常用的简写；插件给的标记项要带色点和对勾，所以也接受对象。
         const [action, label, danger, dot, checked] = Array.isArray(item)
           ? item
           : [item.action, item.label, item.danger, item.dot, item.checked]
         return (
-          <button
+          <MenuItem
             key={action}
-            type="button"
             aria-label={label}
-            className={`flex h-7 w-full items-center gap-2 px-2 text-left text-[13px] transition-colors hover:bg-overlay-strong ${
-              danger ? 'text-danger' : 'text-fg-strong'
-            }`}
+            danger={danger}
+            selected={checked}
+            icon={
+              dot ? (
+                <span
+                  className="size-2.5 shrink-0 rounded-full ring-1 ring-line-strong"
+                  style={{ backgroundColor: dot }}
+                />
+              ) : undefined
+            }
             onClick={() => {
               onClose()
               onAction(action, menu)
             }}
           >
-            {dot ? (
-              <span
-                className="size-2.5 shrink-0 rounded-full ring-1 ring-line-strong"
-                style={{ backgroundColor: dot }}
-              />
-            ) : null}
-            <span className="min-w-0 flex-1 truncate">{label}</span>
+            <span className="mica-menu-label">{label}</span>
             {checked ? (
               <IconCheck size={12} stroke={2.5} className="shrink-0 text-fg-soft" />
             ) : null}
-          </button>
+          </MenuItem>
         )
       })}
-    </div>,
+    </MenuList>,
     document.body
   )
 }
@@ -521,7 +527,7 @@ export function SessionTree({
     project: false
   })
   const [collapsedGroups, setCollapsedGroups] = useSharedState('sessionTreeCollapsedGroups', {})
-  // 派生会话（子会话 / fork）的折叠：只影响渲染，父子的存续关系由会话文件决定。
+  // 子会话的折叠：只影响渲染，父子的存续关系由会话文件决定。
   const [collapsedChildIds, setCollapsedChildIds] = useSharedState(
     'sessionTreeCollapsedChildren',
     []

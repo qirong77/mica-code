@@ -26,7 +26,7 @@ export type RemoteRole = 'device' | 'controller';
 
 type ConversationTarget = { conversationId: string; cwd: string; syncId: string };
 type RemoteTurn = { requestId: string; number: number; status: 'running' | 'ok' | 'error' | 'aborted'; error?: string };
-export type RemoteWorkspaceAction = 'commit' | 'compact-quick' | 'compact-model' | 'compact-handoff';
+export type RemoteWorkspaceAction = 'commit' | 'compact-tool-results' | 'compact-quick' | 'compact-model';
 export type RemoteActionRequest = {
   requestId: string;
   number: number;

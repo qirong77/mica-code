@@ -101,12 +101,17 @@ export function BrowserWindowsButton({ browsers = [], flashes = {}, onToggle, on
       }
       popupVisible={open}
       onVisibleChange={setOpen}
-      // 点开而不是悬停：按钮的每一次点击都只做一件事（展开列表），列表里人自己挑
-      trigger="click"
+      // 悬停和点击都只控制列表，不直接唤出或新建窗口。
+      trigger={['click', 'hover']}
       position="br"
       // 窗口列表是菜单而不是 tooltip：不要那个指回按钮的小箭头，离按钮也留近一点。
       triggerProps={{
         showArrow: false,
+        mouseEnterDelay: 140,
+        mouseLeaveDelay: 160,
+        popupHoverStay: true,
+        mouseLeaveToClose: true,
+        escToClose: true,
         popupAlign: { bottom: 6 }
       }}
       getPopupContainer={() => document.body}

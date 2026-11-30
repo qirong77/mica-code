@@ -307,5 +307,16 @@ it('forks a read-only copy into a local session owned by this machine', async ()
   const forked = JSON.parse(readFileSync(join(home, 'sessions', `${fork.id}.json`), 'utf8'))
   // 副本是本机新建的：归属改成本机，否则它在本机会永远打不开（见 session-origin.js）。
   expect(forked.originMachineId).toBe(LOCAL)
-  expect(forked.parentSessionId).toBe('theirs')
+  expect(forked).not.toHaveProperty('parentSessionId')
+})
+
+it('moves a manual fork into Pinned and saves its order independently of the source', async () => {
+  const fork = await invoke('chat:fork', { sessionId: 'mine' })
+  for (const sessionId of ['mine', fork.id]) {
+    const { pins } = await invoke('stats:move-session', { sessionId, section: 'pinned' })
+    expect(pins[sessionId]).toBeTruthy()
+  }
+  const ids = [fork.id, 'mine']
+  await invoke('stats:set-sort', { section: 'pinned', ids })
+  expect((await invoke('stats:sidebar-layout')).sort.pinned).toEqual(ids)
 })

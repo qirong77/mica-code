@@ -344,12 +344,14 @@ export class MicaUiRuntimeBridge {
     const session = this.sessionFor(agent);
     const toolLogs = this.toolLogFor(agent);
     toolLogs.endThinkingSegment();
+    this.runtime.liveTurnFor?.(agent)?.text(text);
     const responseText = this.runtime.appendResponseTextFor(agent, text);
     session.uiState.responseText = responseText;
     if (this.isActiveAgent(agent)) micaUi.conversation.setResponseText(responseText);
   }
 
   private onThinking(agent: AgentRuntime, text: string): void {
+    this.runtime.liveTurnFor?.(agent)?.thinking(text);
     this.toolLogFor(agent).appendThinking(text);
   }
 

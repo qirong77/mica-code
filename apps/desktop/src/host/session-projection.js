@@ -1,12 +1,18 @@
 import { contextUsageMeta } from '../../../../packages/mica-context/contextUsage.js'
 import { applyTurnDurations } from './chat-turn-durations.js'
 
+export function unavailableSession(error) {
+  const missing = error?.code === 'ENOENT'
+  return { history: [], meta: null, missing, error: missing ? '找不到这条会话记录' : '暂时无法读取会话记录' }
+}
+
 export function projectSession(raw) {
   const normalizedTurnState = (value) =>
     value === 'running' || value === 'completed' || value === 'aborted' || value === 'error'
       ? value
       : 'completed'
   const snapshot = raw?.snapshot
+  if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) return unavailableSession()
   const messages = snapshot?.conversationMessages
   const text = (content) => typeof content === 'string' ? content : Array.isArray(content)
     ? content.map((block) => block?.type === 'text' ? block.text : block?.type === 'image' ? '[图片]' : '').join('')
@@ -97,7 +103,9 @@ export function projectSession(raw) {
       effort: snapshot.effort || null, role: snapshot.role || 'default',
       cwd: typeof raw.cwd === 'string' && raw.cwd.trim() ? raw.cwd.trim() : null,
       ...contextUsageMeta(snapshot), revision: raw.revision ?? 0,
-      turnState: normalizedTurnState(raw.turnState), updatedAt: raw.updatedAt || null, todoInput
+      turnState: normalizedTurnState(raw.turnState), updatedAt: raw.updatedAt || null, todoInput,
+      ...(raw.turnState === 'running' && typeof raw.awaitingInput === 'string'
+        ? { awaitingInput: raw.awaitingInput.slice(0, 120) } : {})
     }
   }
   } catch {

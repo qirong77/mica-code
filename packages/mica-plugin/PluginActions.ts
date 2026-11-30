@@ -26,6 +26,8 @@ export type PluginActionDeclaration = {
   /** 按钮下面的一行说明；空字符串表示不显示。 */
   description: string;
   tone: PluginActionTone;
+  /** Save the settings form before running; the handler then reads ctx.settings, not the draft. */
+  requiresSavedSettings?: boolean;
 };
 
 export type PluginActionInput = {

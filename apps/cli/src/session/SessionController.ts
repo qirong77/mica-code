@@ -141,6 +141,21 @@ export class SessionController {
     return this.store.load(id);
   }
 
+  // A display publisher watches only its own active turn, never idle acquisitions or a
+  // different session charged by a late-arriving usage recorder.
+  private readonly saveObservers = new Map<string, (revision: number, includesConversation: boolean) => void>();
+
+  observeTurnSaves(id: string, observer: (revision: number, includesConversation: boolean) => void): () => void {
+    this.saveObservers.set(id, observer);
+    return () => {
+      if (this.saveObservers.get(id) === observer) this.saveObservers.delete(id);
+    };
+  }
+
+  private noteSaved(session: PersistedSession, includesConversation = false): void {
+    this.saveObservers.get(session.id)?.(session.revision ?? 0, includesConversation);
+  }
+
   /** Acquire before refresh/run; releasing the handle also clears this controller's ownership. */
   acquireTurnLease(sessionId = this.currentSessionId): SessionTurnLease | null {
     if (this.getHeldTurnLease(sessionId)) return null;
@@ -148,6 +163,7 @@ export class SessionController {
     if (!acquired) return null;
     const lease: SessionTurnLease = {
       sessionId,
+      publishLive: acquired.publishLive,
       isHeld: () => acquired.isHeld(),
       release: () => {
         if (this.turnLeases.get(sessionId) === lease) this.turnLeases.delete(sessionId);
@@ -227,6 +243,7 @@ export class SessionController {
       const matchesBaseline =
         sessionId === this.currentSessionId && sessionSignature(session) === this.currentPersistedSignature;
       this.store.save(saved);
+      this.noteSaved(saved);
       if (sessionId === this.currentSessionId) {
         this.currentSessionHasBeenPersisted = true;
         // Keep the live turn's next checkpoint in sync without reloading its
@@ -248,7 +265,7 @@ export class SessionController {
   /**
    * 开一条新会话。
    *
-   * `parentSessionId` 是"谁派生的这条会话"（spawn 出来的子会话、fork 出的分支）。
+   * `parentSessionId` 指定新子会话在树中的父会话。
    * 只影响侧栏的归档方式，不改变这条会话的任何行为——父会话在不在、跑没跑，
    * 都不影响这里。
    */
@@ -408,7 +425,9 @@ export class SessionController {
     };
     const unchangedSignature = existing ? matchingSessionSignature(existing, session) : null;
     if (existing && unchangedSignature !== null) {
-      if (session.snapshot.displayUsage && !snapshot.displayUsage) this.agent.setDisplayUsage?.(session.snapshot.displayUsage);
+      if (session.snapshot.displayUsage && !snapshot.displayUsage)
+        this.agent.setDisplayUsage?.(session.snapshot.displayUsage);
+      this.noteSaved(existing, true);
       this.currentPersistedSignature = unchangedSignature;
       this.currentPersistedCwd = existing.cwd;
       this.currentFileSignature = null;
@@ -417,7 +436,9 @@ export class SessionController {
     session.revision = (existing?.revision ?? 0) + 1;
     session.updatedAt = now;
     this.store.save(session);
-    if (session.snapshot.displayUsage && session.snapshot.displayUsage !== snapshot.displayUsage) this.agent.setDisplayUsage?.(session.snapshot.displayUsage);
+    this.noteSaved(session, true);
+    if (session.snapshot.displayUsage && session.snapshot.displayUsage !== snapshot.displayUsage)
+      this.agent.setDisplayUsage?.(session.snapshot.displayUsage);
     this.currentSessionHasBeenPersisted = true;
     this.parentSessionOwned = false;
     this.currentParentSessionId = session.parentSessionId ?? null;
@@ -491,6 +512,7 @@ export class SessionController {
       snapshot: existing?.snapshot ?? toPersistedSnapshot(snapshot, conversationMessages),
     };
     this.store.save(session);
+    this.noteSaved(session);
     this.currentSessionHasBeenPersisted = true;
     this.parentSessionOwned = false;
     this.currentParentSessionId = session.parentSessionId ?? null;
@@ -530,6 +552,7 @@ export class SessionController {
         revision: (existing.revision ?? 0) + 1,
       };
       this.store.save(saved);
+      this.noteSaved(saved);
       this.currentPersistedSignature = sessionSignature(saved);
       this.currentPersistedCwd = saved.cwd;
       this.currentFileSignature = null;
@@ -729,6 +752,7 @@ export class SessionController {
       },
     };
     this.store.save(session);
+    this.noteSaved(session);
     this.currentPersistedSignature = sessionSignature(session);
     this.currentPersistedCwd = session.cwd;
     this.currentFileSignature = null;
@@ -1015,10 +1039,16 @@ function resolveSnapshotRole(roleName?: string): string {
 }
 
 function getPersistableConversationMessages(agent: SessionAgentAdapter): MicaUiConversationMessage[] {
-  const activeMessages =
+  const session =
     agent instanceof AgentRuntime
-      ? getActiveContext<ApplicationContext>()?.agentSessions.findByAgent(agent)?.uiState.conversationMessages
+      ? getActiveContext<ApplicationContext>()?.agentSessions.findByAgent(agent)
       : undefined;
+  const activeMessages = session?.uiState.conversationMessages;
+  // The TUI keeps a cumulative stream on screen. Ordinary saves between tool iterations
+  // must not overwrite the already-checkpointed assistant row with the screen-only history.
+  if (session?.displayCheckpoint) {
+    return sanitizeConversationMessages([...session.uiState.conversationMessages, session.displayCheckpoint]);
+  }
   return sanitizeConversationMessages(activeMessages?.length ? activeMessages : agent.toConversationMessages());
 }
 

@@ -1,6 +1,6 @@
 # mica-sync
 
-`createSyncClient` 和 `syncOnce` 用于同步 Mica 配置与会话。`createRemoteClient({serverUrl, token})` 使用同一服务的设备登记、通道和长轮询接口。两端按 `(deviceId, controllerId)` 打开通道，将同一 `conversationId` 的消息发给绑定设备。
+`createSyncClient` 和 `syncOnce` 用于同步 Mica 配置与会话，也支持由桌面宿主显式提供的托管小文档。托管文档使用 `desktop/*.json` 云键、独立的本地读写与三方合并，不假设它位于 `MICA_HOME`；宿主负责校验和原子落盘。`createRemoteClient({serverUrl, token})` 使用同一服务的设备登记、通道和长轮询接口。两端按 `(deviceId, controllerId)` 打开通道，将同一 `conversationId` 的消息发给绑定设备。
 
 文件 API 使用 `/v2/`。`syncOnce` 先接收连续的游标页，持久化待处理变更，再核对本地文件。传入 `checkpoint(state, batch)` 保存已确认的变更与待办，用 `progress({direction, count})` 获取传输方向和数量。传入长期持有的 `createDocumentTracker(home)` 可以只扫描发生变化的路径，监听失效或定期复查时才核对全目录。修改提交使用文档版本比较，冲突会留到拉取阶段处理。HTTPS 保护传输，服务端按原始字节和 SHA-256 保存文件。
 

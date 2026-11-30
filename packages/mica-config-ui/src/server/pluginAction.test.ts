@@ -1,4 +1,4 @@
-import { describe, expect, it, afterEach } from 'vitest';
+import { describe, expect, it, afterEach, vi } from 'vitest';
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -20,6 +20,7 @@ function fakeCli(json: string): string {
 }
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -44,15 +45,17 @@ describe('config page plugin actions', () => {
     ]);
   });
 
-  it('passes credential-bearing drafts through stdin and keeps them out of the process arguments', async () => {
+  it('passes drafts through stdin without leaking them into arguments, and pins the config root', async () => {
     const cliPath = fakeCli('');
-    writeFileSync(cliPath, '#!/bin/sh\nprintf "%s\\n" "$@" > "$0.args"\ncat > "$0.input"\nprintf \'{"ok":true,"message":"done"}\\n\'\n');
+    vi.stubEnv('MICA_HOME', './temp/plugin-action-home');
+    writeFileSync(cliPath, '#!/bin/sh\nprintf "%s\\n" "$@" > "$0.args"\nprintf "%s" "$MICA_HOME" > "$0.home"\ncat > "$0.input"\nprintf \'{"ok":true,"message":"done"}\\n\'\n');
     const values = { password: 'private-test-value' };
-    await runPluginAction({ id: 'cloud-sync', action: 'connect', values }, { cliPath });
+    await runPluginAction({ id: 'test-plugin', action: 'test', values }, { cliPath });
     const args = readFileSync(`${cliPath}.args`, 'utf8');
     expect(args).toContain('--values\n-\n');
     expect(args).not.toContain(values.password);
     expect(JSON.parse(readFileSync(`${cliPath}.input`, 'utf8'))).toEqual(values);
+    expect(readFileSync(`${cliPath}.home`, 'utf8')).toBe(join(process.cwd(), 'temp/plugin-action-home'));
   });
 
   it('rejects relative workspace context instead of resolving against the server directory', async () => {

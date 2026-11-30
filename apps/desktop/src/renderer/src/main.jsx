@@ -153,12 +153,13 @@ if (!quickButtonsDemo) {
 
   void (async () => {
     // Subscribe before connecting SSE. Both private reads can finish independently of one another.
-    const uiStateReady = ensureUiState(startupUiStateApi()).catch((error) => {
-      console.error('初始化界面状态失败', error)
-    }).then(() => startup.mark('uiState'))
-    const api = await ensureMicaApi()
-    startup.mark('api')
-    await uiStateReady
+    const [, api] = await Promise.all([
+      ensureUiState(startupUiStateApi()).then(() => startup.mark('uiState')),
+      ensureMicaApi().then((runtime) => {
+        startup.mark('api')
+        return runtime
+      })
+    ])
     syncThemeFromUiState(uiStateKeys()[THEME_UI_STATE_KEY])
     subscribeUiState(() => syncThemeFromUiState(uiStateKeys()[THEME_UI_STATE_KEY]))
 
@@ -262,6 +263,12 @@ function renderBootError(error, resourceFailure = false) {
   detail.className = 'max-w-md text-[11px] text-[var(--chat-text-dim)]'
   detail.textContent = String(error?.message || error)
   box.append(title, hint, detail)
+  const retry = document.createElement('button')
+  retry.type = 'button'
+  retry.className = 'mt-2 rounded-sm border border-line bg-panel-hi px-3 py-1 text-xs text-fg hover:bg-active'
+  retry.textContent = '重新加载'
+  retry.addEventListener('click', () => window.location.reload())
+  box.append(retry)
 
   // 地址是切过去的另一台 mica 时（那台关机/重启了）给一条回本机的退路，
   // 否则整页停在错误页、连切换入口都点不到。

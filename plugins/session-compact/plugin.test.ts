@@ -9,6 +9,7 @@ import type {
   PluginContext,
   PluginIdleCompactOptions,
   PluginIdleCompactOutcome,
+  PluginPanelHandler,
   PluginSessionMenuHandler,
   PluginTurnPrepareEvent,
 } from '@packages/mica-plugin/index.js';
@@ -22,6 +23,7 @@ import type {
 } from '@packages/mica-runtime/index.js';
 import { HANDOFF_MARKER, RESUME_MARKER, type AutoCompactState } from './autoCompact.js';
 import setup from './index.js';
+import manifest from './plugin.json';
 
 type Notice = { content: string; options?: { status?: string; variant?: string } };
 type UiMessage = { role: string; content: unknown };
@@ -50,6 +52,7 @@ type HarnessOptions = {
 
 type Harness = {
   run: (action: string) => Promise<{ message?: string } | void>;
+  runShortcut: (action: string) => ReturnType<PluginPanelHandler['action']>;
   prepare: (event: PluginTurnPrepareEvent) => Promise<void>;
   before: (event: RuntimeTurnBeforeHookEvent) => Promise<void>;
   after: (event: { input: RuntimeInput; outcome: RuntimeTurnAfterHookEvent['outcome'] }) => Promise<void>;
@@ -104,6 +107,7 @@ function createHarness(outcome: PluginIdleCompactOutcome | Error, options: Harne
   let background: PluginBackgroundTask | undefined;
   let ticks = 0;
   let seq = 0;
+  let panel: PluginPanelHandler = { view: () => ({ title: '未注册' }), action: () => ({}) };
   let handler: PluginSessionMenuHandler = { run: async () => ({ message: '未注册' }) };
   const currentOwner = {};
   let rewriteHandler: ((messages: unknown[], agent: never) => Promise<unknown[] | null>) | undefined;
@@ -187,6 +191,12 @@ function createHarness(outcome: PluginIdleCompactOutcome | Error, options: Harne
       },
     },
     onDispose: () => {},
+    desktop: {
+      panel: (value: PluginPanelHandler) => {
+        panel = value;
+        return { pluginId: 'session-compact', dispose() {} };
+      },
+    },
     sessionMenu: {
       register: (value: PluginSessionMenuHandler) => {
         handler = value;
@@ -291,6 +301,7 @@ function createHarness(outcome: PluginIdleCompactOutcome | Error, options: Harne
 
   return {
     run: async (action) => handler.run({ action }),
+    runShortcut: (action) => panel.action({ action }),
     prepare: (event) => runHooks('turn:prepare', event) as Promise<void>,
     before: (event) => runHooks('turn:before', event) as Promise<void>,
     after: (event) => runHooks('turn:after', turnAfter(event)) as Promise<void>,
@@ -393,15 +404,29 @@ describe('session compaction menu', () => {
     expect(harness.logs).toEqual([]);
   });
 
-  it('quick compaction only replaces tool results', async () => {
+  it('offers both quick modes and model compaction in the chat menu', () => {
+    expect(manifest.desktop.sessionMenu.map(({ action, label, surface }) => [action, label, surface])).toEqual([
+      ['tool-results', '快速压缩', 'chat'],
+      ['quick', '快速压缩（强力）', 'chat'],
+      ['model', '模型压缩', 'chat'],
+    ]);
+  });
+
+  it('keeps the two quick compaction paths local and distinct', async () => {
     const harness = createHarness(applied());
 
-    const result = await harness.run('quick');
-
-    // 快速压缩就是本地清理：既不传摘要请求，也不惊动模型。
-    expect(harness.calls).toEqual([{ mode: 'quick' }]);
+    expect((await harness.run('tool-results'))?.message).toBe('快速压缩完成：806K → 约 46K（清掉 760K）');
+    expect((await harness.run('quick'))?.message).toBe('快速压缩（强力）完成：806K → 约 46K（清掉 760K）');
+    expect(harness.calls).toEqual([{ mode: 'quick', clearToolResultsOnly: true }, { mode: 'quick' }]);
     expect(harness.requests).toEqual([]);
-    expect(result?.message).toBe('快速压缩完成：806K → 约 46K（清掉 760K）');
+  });
+
+  it('routes the desktop shortcut to the same strong compaction action', async () => {
+    const harness = createHarness(applied());
+    const shortcut = manifest.desktop.panel.shortcuts[0]!;
+    expect(shortcut.label).toBe('快速压缩（强力）');
+    expect(await harness.runShortcut(shortcut.action)).toEqual(await harness.run('quick'));
+    expect(harness.calls).toEqual([{ mode: 'quick' }, { mode: 'quick' }]);
   });
 
   it('model compaction sends the dialogue through the plugin llm', async () => {
@@ -426,7 +451,7 @@ describe('session compaction menu', () => {
       code: 'session_busy',
       message: '这条会话正忙，等这一轮结束再压',
     });
-    expect(await createHarness(skipped('empty')).run('quick')).toEqual({
+    expect(await createHarness(skipped('empty')).run('tool-results')).toEqual({
       outcome: 'skipped',
       code: 'empty',
       message: '没有可清理的工具结果',
@@ -856,24 +881,12 @@ describe('自动交接压缩', () => {
     expect(harness.notices.at(-1)?.content).toContain(join(configDir, 'handovers'));
   });
 
-  it('手动「交接并压缩」直接发交接请求', async () => {
+  it('不再接受手动交接动作，自动交接仍不会重复发起', async () => {
     const harness = createHarness(applied(), { usage: 420_000 });
-    const result = await harness.run('handoff');
-
-    expect(harness.submitted).toHaveLength(1);
-    expect(harness.submitted[0]!.text.startsWith(HANDOFF_MARKER)).toBe(true);
-    expect(result).toMatchObject({ outcome: 'success', code: 'handoff_started' });
-  });
-
-  it('没有用量时手动入口给出可读原因', async () => {
-    const harness = createHarness(applied(), { usage: null });
-    expect(await harness.run('handoff')).toMatchObject({ outcome: 'declined', code: 'no_usage' });
-  });
-
-  it('已经在流程里时不重复发交接请求', async () => {
-    const harness = createHarness(applied(), { usage: 420_000 });
+    expect(await harness.run('handoff')).toMatchObject({ outcome: 'declined', code: 'unknown_action' });
+    expect(harness.submitted).toHaveLength(0);
     await harness.after({ input: turn(harness), outcome: 'completed' });
-    expect(await harness.run('handoff')).toMatchObject({ outcome: 'busy', code: 'in_progress' });
+    await harness.after({ input: turn(harness), outcome: 'completed' });
     expect(harness.submitted).toHaveLength(1);
   });
 

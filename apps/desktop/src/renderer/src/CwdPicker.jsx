@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { ArcoAction, Input } from '@mica-config-ui/web'
 import { IconArrowUp, IconFolder, IconFolderOpen } from '@tabler/icons-react'
 import { normalizeCwd, rankCwdMatches, splitCwd } from './cwd-recents'
-import { useQuickPickAnchor } from './quick-pick-anchor'
+import { QuickPickDialog } from './QuickPickDialog'
 
 export function CwdPicker({
   cwd,
@@ -14,7 +14,8 @@ export function CwdPicker({
   anchorAlign = 'end',
   error = '',
   busy = false,
-  ariaLabel = '切换项目目录'
+  ariaLabel = '切换项目目录',
+  autoFocus = true
 }) {
   const [value, setValue] = useState(cwd || '')
   const [query, setQuery] = useState('')
@@ -23,7 +24,6 @@ export function CwdPicker({
   const inputRef = useRef(null)
   const selectedRef = useRef(null)
   const listId = useId()
-  const anchorStyle = useQuickPickAnchor(anchorRef, { align: anchorAlign })
   useEffect(() => {
     const onKey = (event) => {
       if (!pickerOpen && event.key === 'Escape' && !event.isComposing && event.keyCode !== 229)
@@ -33,8 +33,8 @@ export function CwdPicker({
     return () => window.removeEventListener('keydown', onKey)
   }, [onClose, pickerOpen])
   useEffect(() => {
-    if (!pickerOpen) inputRef.current?.focus()
-  }, [pickerOpen])
+    if (autoFocus && !pickerOpen) inputRef.current?.focus()
+  }, [autoFocus, pickerOpen])
   // 没有任何会话记录时至少把当前目录列出来，面板不至于空着
   const entries = useMemo(() => {
     if (recent.length > 0) return recent
@@ -74,20 +74,11 @@ export function CwdPicker({
       })
   }
   return (
-    <div
-      className={`quick-pick-overlay z-[11000]${anchorStyle ? ' is-anchored' : ''}`}
-      onClick={(event) => event.target === event.currentTarget && onClose()}
-    >
-      <section
-        role="dialog"
-        aria-modal="true"
-        aria-label={ariaLabel}
-        aria-busy={busy}
-        inert={pickerOpen}
-        className="quick-pick-dialog mica-picker-surface"
-        style={anchorStyle || undefined}
-      >
-        <div className="quick-pick-head">
+    <>
+      <QuickPickDialog
+        title="项目目录" icon={<IconFolder size={15} />} anchorRef={anchorRef} align={anchorAlign}
+        aria-label={ariaLabel} aria-busy={busy} inert={pickerOpen} onBackdrop={onClose} zIndex={11000}
+        headerExtra={
           <Input
             ref={(instance) => {
               inputRef.current = instance?.dom ?? null
@@ -99,7 +90,7 @@ export function CwdPicker({
             aria-controls={listId}
             aria-activedescendant={activeDir ? `${listId}-${activeIndex}` : undefined}
             aria-label="搜索项目目录"
-            placeholder="选择项目目录（输入以筛选）"
+            placeholder="搜索项目目录"
             height={28}
             style={{ fontSize: 13 }}
             onChange={setQuery}
@@ -117,7 +108,8 @@ export function CwdPicker({
               }
             }}
           />
-        </div>
+        }
+      >
         {invalid && (
           <div className="quick-pick-notice">当前目录不存在或已被移动，请选择正确的项目目录。</div>
         )}
@@ -206,7 +198,7 @@ export function CwdPicker({
             {busy ? '验证中…' : '应用'}
           </ArcoAction>
         </footer>
-      </section>
+      </QuickPickDialog>
       {pickerOpen && (
         <DirectoryPicker
           initialPath={value.trim() || cwd}
@@ -217,7 +209,7 @@ export function CwdPicker({
           }}
         />
       )}
-    </div>
+    </>
   )
 }
 

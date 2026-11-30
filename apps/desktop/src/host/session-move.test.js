@@ -14,22 +14,25 @@ function harness() {
   const move = createSessionMover({
     sessionFile: (id) => typeof id === 'string' && /^[a-zA-Z0-9_-]+$/.test(id) ? join(directory, `${id}.json`) : null,
     readProjects: () => projects,
-    writeProjects: (next) => { writes++; projects = next; return next },
+    updateProjects: (change) => { writes++; projects = change(projects); return projects },
     setPin: (id, pinned) => { writes++; pins = pinned ? { [id]: 1 } : {}; return pins }
   })
   return { root, directory, move, writes: () => writes }
 }
 
 describe('session moves', () => {
-  it('moves root sessions between projects, pinned and recent', () => {
+  it('keeps pins local and only changes shared membership on an explicit move', () => {
     const h = harness()
     try {
       writeFileSync(join(h.directory, 'root.json'), '{}')
       expect(h.move({ sessionId: 'root', section: 'project', groupId: 'group' }).projects.assignments.root).toBe('group')
       const pinned = h.move({ sessionId: 'root', section: 'pinned' })
-      expect(pinned.projects.assignments.root).toBeUndefined()
+      expect(pinned.projects.assignments.root).toBe('group')
       expect(pinned.pins.root).toBe(1)
-      expect(h.move({ sessionId: 'root', section: 'recent' }).pins.root).toBeUndefined()
+      const unpinned = h.move({ sessionId: 'root', section: 'unpin' })
+      expect(unpinned.projects.assignments.root).toBe('group')
+      expect(unpinned.pins.root).toBeUndefined()
+      expect(h.move({ sessionId: 'root', section: 'recent' }).projects.assignments.root).toBeUndefined()
     } finally { rmSync(h.root, { recursive: true, force: true }) }
   })
 
@@ -37,7 +40,7 @@ describe('session moves', () => {
     const h = harness()
     try {
       writeFileSync(join(h.directory, 'child.json'), JSON.stringify({ parentSessionId: ' parent ' }))
-      for (const section of ['project', 'pinned', 'recent']) {
+      for (const section of ['project', 'pinned', 'unpin', 'recent']) {
         expect(() => h.move({ sessionId: 'child', section, groupId: 'group' })).toThrow('Cannot move a child session')
       }
       expect(h.writes()).toBe(0)

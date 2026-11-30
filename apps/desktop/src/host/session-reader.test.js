@@ -8,6 +8,28 @@ import { createSessionReader, filterCurrentThinking } from './session-reader'
 import { historyPage } from './chat-history-page'
 
 describe('session reader', () => {
+  it('reads small snapshots without a worker and distinguishes missing or invalid data from empty history', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'session-reader-small-'))
+    const file = join(dir, 'session.json')
+    let workers = 0
+    const read = createSessionReader({ startWorker() { workers++; throw new Error('unexpected worker') } })
+    try {
+      expect(await read(file)).toMatchObject({ error: '找不到这条会话记录' })
+      writeFileSync(file, '{incomplete')
+      expect(await read(file)).toMatchObject({ error: '暂时无法读取会话记录' })
+      writeFileSync(file, JSON.stringify({ snapshot: { conversationMessages: [] } }))
+      const pending = read(file)
+      expect(read(file)).toBe(pending)
+      const result = await pending
+      expect(result.history).toEqual([])
+      expect(result.error).toBeUndefined()
+      expect(await read(file)).toBe(result)
+      expect(workers).toBe(0)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it('marks the completed turn duration on its last reply, and pages keep it', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'session-reader-duration-'))
     const file = join(dir, 'session.json')
@@ -29,7 +51,7 @@ describe('session reader', () => {
       console.warn = (...args) => errors.push(args.join(' '))
       let page
       try {
-        page = historyPage((await createSessionReader()(file)).history)
+        page = historyPage((await createSessionReader({ inlineBytes: 0 })(file)).history)
       } finally {
         console.warn = original
       }
@@ -193,7 +215,7 @@ describe('session reader', () => {
           }
         })
       )
-      const read = createSessionReader()
+      const read = createSessionReader({ inlineBytes: 0 })
       const first = read(file)
       expect(read(file)).toBe(first)
       const result = await first
@@ -217,7 +239,7 @@ describe('session reader', () => {
         role: 'default'
       })
       writeFileSync(file, '{bad')
-      expect(await read(file)).toEqual({ history: [], meta: null })
+      expect(await read(file)).toMatchObject({ history: [], meta: null, error: '暂时无法读取会话记录' })
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
@@ -228,6 +250,7 @@ describe('session reader', () => {
     const file = join(dir, 'session.json')
     const workers = []
     const read = createSessionReader({
+      inlineBytes: 0,
       startWorker: () => {
         const worker = new EventEmitter()
         workers.push(worker)
@@ -264,6 +287,7 @@ describe('session reader', () => {
     try {
       let calls = 0
       const read = createSessionReader({
+        inlineBytes: 0,
         startWorker: () => {
           calls++
           const worker = new EventEmitter()
@@ -287,7 +311,7 @@ describe('session reader', () => {
     try {
       writeFileSync(file, JSON.stringify({ snapshot: { conversationMessages: [{ role: 'user', content: 'saved' }] } }))
       const moduleUrl = new URL('./session-reader.js', import.meta.url).href
-      const script = `import { createSessionReader } from ${JSON.stringify(moduleUrl)}; const result = await createSessionReader()(${JSON.stringify(file)}); console.log(JSON.stringify(result.history))`
+      const script = `import { createSessionReader } from ${JSON.stringify(moduleUrl)}; const result = await createSessionReader({ inlineBytes: 0 })(${JSON.stringify(file)}); console.log(JSON.stringify(result.history))`
       const output = execFileSync('node', ['--input-type=module', '-e', script], { encoding: 'utf8' })
       expect(JSON.parse(output)[0].text).toBe('saved')
     } finally {

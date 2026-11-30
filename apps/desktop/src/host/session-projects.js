@@ -11,6 +11,10 @@ export function emptyProjects() {
   return { version: PROJECTS_VERSION, groups: [], assignments: {} }
 }
 
+export function isProjectEntryId(id) {
+  return typeof id === 'string' && /^[a-zA-Z0-9_-]+$/.test(id) && !Object.hasOwn(Object.prototype, id)
+}
+
 function cleanName(name) {
   const text = typeof name === 'string' ? name.trim() : ''
   return text.slice(0, 120)
@@ -24,7 +28,7 @@ export function normalizeProjects(raw) {
   for (const item of source) {
     if (!item || typeof item.id !== 'string') continue
     const id = item.id.trim()
-    if (!id || seen.has(id)) continue
+    if (!isProjectEntryId(id) || seen.has(id)) continue
     seen.add(id)
     groups.push({
       id,
@@ -39,22 +43,24 @@ export function normalizeProjects(raw) {
   for (const group of groups) {
     if (group.parentId && !byId.has(group.parentId)) group.parentId = null
   }
+  const settled = new Set()
   for (const group of groups) {
-    const path = new Set([group.id])
+    const path = new Set()
     let current = group
-    while (current?.parentId) {
+    while (current?.parentId && !settled.has(current.id)) {
+      path.add(current.id)
       if (path.has(current.parentId)) {
         current.parentId = null
         break
       }
-      path.add(current.parentId)
       current = byId.get(current.parentId)
     }
+    for (const id of path) settled.add(id)
   }
 
   const assignments = {}
   for (const [sessionId, groupId] of Object.entries(raw?.assignments || {})) {
-    if (!sessionId || typeof groupId !== 'string') continue
+    if (!isProjectEntryId(sessionId) || typeof groupId !== 'string') continue
     if (!byId.has(groupId)) continue
     assignments[sessionId] = groupId
   }
@@ -88,10 +94,12 @@ export function groupSubtreeIds(projects, groupId) {
   return ids
 }
 
-export function createGroup(projects, { id, name, parentId = null, now = Date.now() }) {
+/** @param {{ id: string, name: string, parentId?: string | null, now?: number }} group */
+export function createGroup(projects, group) {
+  const { id, name, parentId = null, now = Date.now() } = group
   const current = normalizeProjects(projects)
   const groupId = typeof id === 'string' && id.trim() ? id.trim() : ''
-  if (!groupId) return current
+  if (!isProjectEntryId(groupId) || current.groups.some((item) => item.id === groupId)) return current
   const parent = typeof parentId === 'string' && parentId.trim() ? parentId.trim() : null
   const known = new Set(current.groups.map((group) => group.id))
   current.groups.push({
@@ -154,7 +162,7 @@ export function deleteGroup(projects, groupId) {
 
 export function setAssignment(projects, sessionId, groupId) {
   const current = normalizeProjects(projects)
-  if (!sessionId) return current
+  if (!isProjectEntryId(sessionId)) return current
   const known = new Set(current.groups.map((group) => group.id))
   if (groupId && known.has(groupId)) current.assignments[sessionId] = groupId
   else delete current.assignments[sessionId]

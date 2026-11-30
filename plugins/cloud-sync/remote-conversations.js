@@ -10,7 +10,7 @@ import { readWorkspaceHistory } from './remote-history.js';
 export const digest = (...parts) => createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 export const validId = (id) => typeof id === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(id);
 
-export const workspaceActions = ['commit', 'compact-quick', 'compact-model', 'compact-handoff'];
+export const workspaceActions = ['commit', 'compact-tool-results', 'compact-quick', 'compact-model'];
 function enabledWorkspaceActions() {
   const disabled = readDisabledPluginIds();
   return workspaceActions.filter((action) => !disabled.has(action === 'commit' ? 'commit' : 'session-compact'));

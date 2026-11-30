@@ -35,9 +35,9 @@ export function createTurnLeaseProbe({
 }) {
   if (typeof lockDir !== 'function') throw new TypeError('lockDir must be a function')
 
-  return function hasLiveTurnLease(sessionId) {
+  return function hasLiveTurnLease(sessionId, exceptPid) {
     const owner = readTurnLeaseOwner(sessionId, { lockDir, readFile })
-    return owner ? isAlive(owner.pid) : false
+    return owner ? owner.pid !== exceptPid && isAlive(owner.pid) : false
   }
 }
 

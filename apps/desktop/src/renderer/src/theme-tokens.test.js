@@ -378,7 +378,6 @@ describe('app.css 颜色 token 主题契约', () => {
 
   it('亮色主题给每个重阴影配了同选择器的更轻阴影，暗色原值保持不动', () => {
     const shadowedRules = [
-      '.chat-tooltip',
       '.chat-selection-bar',
       '.chat-jump',
       '.chat-find',
@@ -406,7 +405,7 @@ describe('app.css 颜色 token 主题契约', () => {
     expect(surface).toContain('background: var(--mica-arco-panel)')
     expect(surface).toContain('var(--picker-shadow)')
     expect(shared).toContain("html[data-appearance='light'] .mica-picker-surface")
-    for (const file of ['ChatView.jsx', 'ComposerCompletionPalette.jsx', 'ChatPromptTimeline.jsx', 'SessionQuickOpen.jsx']) {
+    for (const file of ['ChatView.jsx', 'QuickPickDialog.jsx', 'ChatPromptTimeline.jsx', 'SessionQuickOpen.jsx']) {
       expect(readFileSync(resolve(RENDERER_DIR, file), 'utf8')).toContain('mica-picker-surface')
     }
   })

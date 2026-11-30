@@ -3,7 +3,7 @@
   "name": "会话压缩",
   "icon": "archive",
   "version": "3.4.0",
-  "description": "右键会话手动压缩：快速压缩把历史里的工具过程聚合成一条占位调用，模型压缩把用户与助手的对话交给模型写摘要。上下文达到阈值时询问是否交接压缩。快速压缩与按需生成的模型摘要一起保存，压缩生效后可确认继续原任务。",
+  "description": "对话区右键可手动压缩：快速压缩只清理工具调用结果，快速压缩（强力）还会聚合调用、清理思考和媒体，模型压缩则生成对话摘要。上下文达到阈值时仍会询问是否自动交接压缩。",
   "main": "index.js",
   "priority": 100,
   "required": false,
@@ -65,10 +65,17 @@
     }
   ],
   "desktop": {
+    "panel": {
+      "label": "会话压缩",
+      "menu": false,
+      "shortcuts": [
+        { "label": "快速压缩（强力）", "action": "quick", "style": { "icon": "archive" } }
+      ]
+    },
     "sessionMenu": [
-      { "label": "快速压缩", "action": "quick", "icon": "eraser", "position": "top", "surface": "chat" },
-      { "label": "模型压缩", "action": "model", "icon": "sparkles", "position": "top", "surface": "chat" },
-      { "label": "交接并压缩", "action": "handoff", "icon": "notebook-pen", "position": "top", "surface": "chat" }
+      { "label": "快速压缩", "action": "tool-results", "icon": "eraser", "position": "top", "surface": "chat" },
+      { "label": "快速压缩（强力）", "action": "quick", "icon": "archive", "position": "top", "surface": "chat" },
+      { "label": "模型压缩", "action": "model", "icon": "sparkles", "position": "top", "surface": "chat" }
     ]
   },
   "llm": {

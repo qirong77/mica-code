@@ -21,6 +21,7 @@ import {
   testPluginLlm as testPluginLlmInStore,
   setPluginSettings as setPluginSettingsInStore,
   getPluginsDetails,
+  getPluginStatusRows,
 } from './plugins.js';
 import {
   getSessionContent,
@@ -81,6 +82,7 @@ export const configWebActions = {
     }),
 
   readPluginsDetails: (_input: ConfigWebActionInput) => getPluginsDetails(),
+  readPluginStatusRows: (input: ConfigWebActionInput) => getPluginStatusRows(text(input, 'id')),
   setPluginEnabled: (input: ConfigWebActionInput) => setPluginEnabledInStore(text(input, 'id'), input.enabled === true),
   testPluginLlm: (input: ConfigWebActionInput) =>
     testPluginLlmInStore(text(input, 'id'), isRecord(input?.values) ? (input.values as Record<string, unknown>) : undefined),
