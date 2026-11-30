@@ -8,25 +8,36 @@ const css = read('../assets/app.css')
 const panels = read('./PluginPanels.jsx')
 
 describe('composer presentation', () => {
-  test('anchors picker and completion inside the composer rather than the task dock', () => {
+  test('anchors the picker inside the composer and the completion panel outside the chat layout', () => {
     const file = parse(chat, { sourceType: 'module', plugins: ['jsx'] })
-    const parents = {}
-    const visit = (node, inComposer = false) => {
+    const inside = {}
+    const visit = (node, flags = {}) => {
       if (!node || typeof node !== 'object') return
-      const composer = node.type === 'JSXElement' && node.openingElement.attributes.some(
-        (prop) => prop.type === 'JSXAttribute' && prop.name.name === 'className' &&
-          chat.slice(prop.value?.start, prop.value?.end).includes('chat-composer ${running')
-      )
+      const className = node.type === 'JSXElement'
+        ? node.openingElement.attributes.find(
+            (prop) => prop.type === 'JSXAttribute' && prop.name.name === 'className'
+          )
+        : null
+      const name = className ? chat.slice(className.value?.start, className.value?.end) : ''
+      // 补全浮层用 `position: fixed` 贴着工具栏按钮展开：它必须在容器查询的那层
+      // （`.chat-conversation-layout`）之外，否则坐标系是那一块而不是窗口。
+      const next = {
+        composer: flags.composer || (node.type === 'JSXElement' && name.includes('chat-composer ${running')),
+        layout: flags.layout || (node.type === 'JSXElement' && name.includes('chat-conversation-layout'))
+      }
       if (node.type === 'JSXOpeningElement' && ['SelectPalette', 'ComposerCompletionPalette'].includes(node.name.name)) {
-        parents[node.name.name] = inComposer
+        inside[node.name.name] = { composer: flags.composer, layout: flags.layout }
       }
       for (const child of Object.values(node)) {
-        if (Array.isArray(child)) child.forEach((value) => visit(value, inComposer || composer))
-        else if (child && typeof child === 'object') visit(child, inComposer || composer)
+        if (Array.isArray(child)) child.forEach((value) => visit(value, next))
+        else if (child && typeof child === 'object') visit(child, next)
       }
     }
     visit(file)
-    expect(parents).toEqual({ SelectPalette: true, ComposerCompletionPalette: true })
+    expect(inside).toEqual({
+      SelectPalette: { composer: true, layout: true },
+      ComposerCompletionPalette: { composer: false, layout: false }
+    })
   })
 
   test('wraps plugin shortcuts after context actions in the same toolbar and keeps cards above it', () => {

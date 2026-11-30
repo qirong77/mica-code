@@ -1,15 +1,20 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { IconCommand } from '@tabler/icons-react'
+import { useQuickPickAnchor } from './quick-pick-anchor'
 
 /**
- * 输入框上方的补全候选浮层（`@` 文件 / `/` skill）。
+ * 输入框补全的候选浮层（`@` 文件 / `/` skill）。
+ *
+ * 与「项目目录」「Git 分支」两个选择器是同一个外壳（`quick-pick-dialog` + `mica-picker-surface`）：
+ * 贴着被点的工具栏按钮向上展开，宽度、圆角、投影，以及 head / 列表 / footer 三段结构都跟它们
+ * 一致。横跨输入框那一版会盖住工具栏那一排按钮——弹出来反而看不清还能点什么。
  *
  * 只负责展示与选中回调，选中后怎么改写输入框由 ChatView 决定——这里不执行任何动作。
  * 两种补全都是紧凑的单行：一行放得下「叫什么、干什么、是哪一类」，一屏能扫十几条；说明被
  * 截成一行，全文与出处（SKILL.md / config.json / 插件 id）在悬停提示里。
  * 名称与说明里命中查询的字符都会高亮（`highlights` / `descriptionHighlights` 是下标数组）。
  *
- * 滚动只发生在候选列表（`.chat-command-palette-body`）上：标题行与键位提示固定在顶部，
+ * 滚动只发生在候选列表（`.chat-completion-list`）上：head 与键位提示固定在两端，
  * 键盘上下移动时由这里把当前卡片滚进视野，鼠标滚轮照常可用。
  *
  * `/` 的能力浮层带着筛选 tab，切 tab 时列表会变短——浮层高度因此钉在「量到过的最高内容」
@@ -23,16 +28,23 @@ export default function ComposerCompletionPalette({
   onSelect,
   emptyText,
   filter,
-  onFilter
+  onFilter,
+  anchorRef = null,
+  fallbackRef = null
 }) {
   const bodyRef = useRef(null)
   const items = options || []
   const isCapabilities = Boolean(onFilter)
   const pinnedHeightRef = useRef(0)
   const [pinnedHeight, setPinnedHeight] = useState(0)
+  // 贴着触发按钮定位；按钮不存在时（工具栏还没渲染出来）退回输入框底部那一块。
+  const anchorStyle = useQuickPickAnchor(anchorRef, { align: 'start' })
+  const fallbackStyle = useQuickPickAnchor(fallbackRef, { align: 'start', enabled: !anchorStyle })
+  const style = anchorStyle || fallbackStyle
+  const panelStyle = isCapabilities && pinnedHeight ? { ...style, height: pinnedHeight } : style
 
   // 高度只钉在能力浮层上（`@` 文件补全跟着内容走，边打字边收是它该有的样子）。
-  // 列表外的高度包括标题、面板边框和内边距。
+  // 列表外的高度包括 head、footer 和面板边框。
   useLayoutEffect(() => {
     if (!isCapabilities) return
     const body = bodyRef.current
@@ -57,14 +69,21 @@ export default function ComposerCompletionPalette({
   }, [activeIndex, items.length])
 
   return (
-    <div
-      className={`mica-picker-surface chat-command-palette chat-completion-palette${isCapabilities ? ' is-capabilities' : ''}`}
+    <section
+      role="dialog"
+      aria-label={title}
+      className={`quick-pick-dialog mica-picker-surface chat-completion-palette${isCapabilities ? ' is-capabilities' : ''}`}
       // 同一个实例可能从 `/` 切成 `@`（触发字符换了但浮层位置没变），那时不能用上一种的钉高
-      style={isCapabilities && pinnedHeight ? { height: pinnedHeight } : undefined}
+      style={panelStyle}
     >
-      <div className="chat-command-palette-title">
-        <IconCommand size={12} /> {title}
-        {items.length > 0 && <span className="chat-command-palette-count">{items.length} 项</span>}
+      <div className="quick-pick-head chat-completion-head">
+        <span className="chat-completion-title">
+          <IconCommand size={13} aria-hidden="true" />
+          {title}
+        </span>
+        {items.length > 0 && (
+          <span className="chat-completion-count mica-picker-meta">{items.length} 项</span>
+        )}
         {onFilter && (
           <div className="chat-completion-filters" aria-label="补全类型筛选">
             {[
@@ -85,17 +104,21 @@ export default function ComposerCompletionPalette({
             ))}
           </div>
         )}
-        <span>↑↓ 选择 · Enter/Tab 插入 · Esc 关闭</span>
       </div>
-      <div ref={bodyRef} className="chat-command-palette-body" role="listbox" aria-label={title}>
-        {items.length === 0 && <div className="chat-select-empty">{emptyText}</div>}
+      <div
+        ref={bodyRef}
+        className="quick-pick-list chat-completion-list"
+        role="listbox"
+        aria-label={title}
+      >
+        {items.length === 0 && <p className="quick-pick-empty">{emptyText}</p>}
         {items.map((item, index) => (
           <button
             key={item.key}
             type="button"
             role="option"
             aria-selected={index === activeIndex}
-            className={`mica-picker-row${index === activeIndex ? ' is-highlighted' : ''}`}
+            className={`quick-pick-option mica-picker-row${index === activeIndex ? ' is-highlighted' : ''}`}
             // 悬停给出处：skill 是 SKILL.md 的绝对路径（插入的也是它），MCP 是配置位置
             title={completionTitle(item)}
             onMouseMove={() => onActiveIndex(index)}
@@ -114,7 +137,10 @@ export default function ComposerCompletionPalette({
           </button>
         ))}
       </div>
-    </div>
+      <footer className="quick-pick-status">
+        <span>↑↓ 选择 · Enter/Tab 插入 · Esc 关闭</span>
+      </footer>
+    </section>
   )
 }
 

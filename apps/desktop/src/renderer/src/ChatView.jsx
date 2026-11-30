@@ -4367,6 +4367,9 @@ export function ChatView({
   const listRef = useRef(null)
   const transcriptRef = useRef(null)
   const composerDockRef = useRef(null)
+  // 补全浮层贴着自己那个工具栏按钮展开（与「项目」「Git 分支」同一个定位规则）。
+  const atButtonRef = useRef(null)
+  const slashButtonRef = useRef(null)
   const bottomScrollRef = useRef(null)
   const [pluginSummaryHost, setPluginSummaryHost] = useState(null)
   const textareaRef = useRef(null)
@@ -7645,7 +7648,7 @@ export function ChatView({
     if (!(target instanceof Element)) return
     if (
       target.closest(
-        'button, a, input, textarea, select, [contenteditable="true"], [role="button"], [role="listbox"], [role="option"], .chat-command-palette, .chat-popover, [data-no-chat-focus]'
+        'button, a, input, textarea, select, [contenteditable="true"], [role="button"], [role="listbox"], [role="option"], .chat-completion-palette, .chat-popover, [data-no-chat-focus]'
       )
     ) {
       shellPointerRef.current = null
@@ -8001,14 +8004,19 @@ export function ChatView({
             {(workspaceActions || showEmpty) && <>
               {workspaceActions}
               <ArcoAction
+                ref={atButtonRef}
                 className="chat-context-action" aria-label="引用文件" title="引用文件（@）"
-                onClick={() => startContextCompletion('@')}
+                aria-expanded={completion?.kind === 'file'}
+                // 浮层开着时再点一次就是收起（和 Esc 同一条路：只收浮层，已经打进去的字留着）
+                onClick={() => (completion?.kind === 'file' ? setCompletion(null) : startContextCompletion('@'))}
               >
                 <IconAt size={15} /><span>引用文件</span>
               </ArcoAction>
               <ArcoAction
+                ref={slashButtonRef}
                 className="chat-context-action" aria-label="选择能力" title="选择能力（/）"
-                onClick={() => startContextCompletion('/')}
+                aria-expanded={completion?.kind === 'skill'}
+                onClick={() => (completion?.kind === 'skill' ? setCompletion(null) : startContextCompletion('/'))}
               >
                 <IconPuzzle size={15} /><span>选择能力</span>
               </ArcoAction>
@@ -8083,26 +8091,6 @@ export function ChatView({
                 loading={picker.loading}
                 error={picker.error}
                 onClose={closePicker}
-              />
-            )}
-            {completion && !picker && (
-              <ComposerCompletionPalette
-                title={completion.kind === 'skill' ? '选择能力' : '引用文件'}
-                options={visibleCompletionItems}
-                activeIndex={Math.min(completionIndex, Math.max(0, visibleCompletionItems.length - 1))}
-                onActiveIndex={setCompletionIndex}
-                onSelect={selectCompletion}
-                filter={completionFilter}
-                onFilter={completion.kind === 'skill' ? (kind) => {
-                  setCompletionFilter(kind)
-                  setCompletionIndex(0)
-                } : undefined}
-                emptyText={completionEmptyText(
-                  completion.kind,
-                  completionLoading,
-                  completionFailed,
-                  completionFilter
-                )}
               />
             )}
             <input
@@ -8437,6 +8425,31 @@ export function ChatView({
         </div>
         </div>
         </div>
+        {/* 补全浮层放在 `.chat-conversation-layout` 之外：那层是容器查询的容器（布局
+            containment），`position: fixed` 的孩子会以它为坐标系，量出来的按钮位置就不对了。
+            它贴着工具栏上被点的那个按钮向上展开，和「项目」「Git 分支」同一个选择器外壳。 */}
+        {completion && !picker && (
+          <ComposerCompletionPalette
+            title={completion.kind === 'skill' ? '选择能力' : '引用文件'}
+            options={visibleCompletionItems}
+            activeIndex={Math.min(completionIndex, Math.max(0, visibleCompletionItems.length - 1))}
+            onActiveIndex={setCompletionIndex}
+            onSelect={selectCompletion}
+            filter={completionFilter}
+            onFilter={completion.kind === 'skill' ? (kind) => {
+              setCompletionFilter(kind)
+              setCompletionIndex(0)
+            } : undefined}
+            emptyText={completionEmptyText(
+              completion.kind,
+              completionLoading,
+              completionFailed,
+              completionFilter
+            )}
+            anchorRef={completion.kind === 'skill' ? slashButtonRef : atButtonRef}
+            fallbackRef={composerDockRef}
+          />
+        )}
         {contextDetail && (
           <Suspense fallback={<DialogLoading onClose={() => setContextDetail(false)} />}>
             <ContextDetailDialog

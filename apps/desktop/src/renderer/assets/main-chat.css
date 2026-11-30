@@ -168,7 +168,7 @@
   letter-spacing: -0.025em;
 }
 
-.main-chat .chat-start :is(.chat-select-palette, .chat-completion-palette, .chat-composer-more-menu) {
+.main-chat .chat-start :is(.chat-select-palette, .chat-composer-more-menu) {
   max-height: min(36vh, 320px);
 }
 
