@@ -194,6 +194,9 @@ import {
 } from './chat-task-detail'
 import { longPressHandlers, useLatest } from './hooks'
 import { canGoToPreviousConversation, conversationNavTarget, timelineUserMessages } from './chat-conversation-nav'
+import { messageTimeLabel, messageTimeMs } from './chat-message-time'
+
+export { messageTimeLabel, messageTimeMs } from './chat-message-time'
 import {
   readScrollEntry,
   resolveScrollRestore,
@@ -2040,40 +2043,8 @@ function tokenCount(value) {
   return `${(number / 1000).toFixed(number < 10_000 ? 1 : 0)}K`
 }
 
-// ECMAScript 时间值的上限：再大的 Date 是 Invalid Date，`toISOString()` 会抛 RangeError。
-// 一条坏数据（宿主的 recordedMs 只挡了 NaN / 负数）不能把整篇对话炸掉，所以在这里挡住。
-const MAX_MESSAGE_TIME_MS = 8.64e15
-
-/** 脚注时间只认 Unix ms：用户行是宿主的 `sentAt`（发送时刻），助手行是 `finishedAt`
- *  （完成时刻）。旧历史里没有记录就是「不知道」——绝不用 `Date.now()` 补，那样每次重开
- *  会话时间都会变，而且会让人以为那条消息是刚发的。 */
-export function messageTimeMs(value) {
-  const number =
-    typeof value === 'number'
-      ? value
-      : typeof value === 'string' && /^\d+$/.test(value.trim())
-        ? Number(value)
-        : Number.NaN
-  return Number.isFinite(number) && number > 0 && number <= MAX_MESSAGE_TIME_MS ? number : null
-}
-
-/** 悬停/聚焦时那一行本地时间：`发送 11-29 16:05:10`（助手侧说「完成」）。
- *  脚注只放月日与时分秒，完整年份与「发送于 / 完成于」留给悬停与无障碍文本。 */
-export function messageTimeLabel(value, kind = 'user') {
-  const at = messageTimeMs(value)
-  if (at == null) return null
-  const date = new Date(at)
-  const pad = (number) => String(number).padStart(2, '0')
-  const day = `${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
-  const clock = `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
-  const verb = kind === 'assistant' ? '完成' : '发送'
-  return {
-    at,
-    chip: `${verb} ${day} ${clock}`,
-    full: `${verb}于 ${date.getFullYear()}-${day} ${clock}`,
-    dateTime: date.toISOString()
-  }
-}
+// 时间解析与格式化在 `chat-message-time.js`：提问列表（`ChatPromptTimeline.jsx`）也要用同一份，
+// 从 ChatView 里 import 会绕成环。这里保留同名 re-export，旧的引用与测试不用改。
 
 // 消息对象上的时间字段只在真有时刻时才写进去（历史行可能根本没有），
 // 这样「没有时间」不会被一个假值顶成「刚发」。
@@ -2155,7 +2126,7 @@ export function finishedStreamMessage(message, finishedAt, recorded = true) {
   return { ...message, done: true, ...(recorded && !archived ? { finishedAt } : {}) }
 }
 
-function MessageFooter({ text, at, kind = 'user', turnDurationMs, onQuote }) {
+function MessageFooter({ text, at, kind = 'user', turnDurationMs }) {
   const [copied, copy] = useCopied()
   const time = messageTimeLabel(at, kind)
   const elapsed = turnElapsedLabel(turnDurationMs)
@@ -2168,14 +2139,6 @@ function MessageFooter({ text, at, kind = 'user', turnDurationMs, onQuote }) {
       <ArcoAction iconOnly type="button" aria-label={title} title={title} onClick={() => copy(text)}>
         {copied ? <IconCheck size={15} /> : <IconCopy size={15} />}
       </ArcoAction>
-      {onQuote && text?.trim() && (
-        <ArcoAction
-          iconOnly type="button" aria-label="引用这条消息" title="引用这条消息"
-          onClick={() => onQuote({ role: kind, text })}
-        >
-          <IconQuote size={15} />
-        </ArcoAction>
-      )}
       {/* 耗时常显，位置固定在操作按钮与时间之间。 */}
       {elapsed ? <span className="chat-message-elapsed">{elapsed}</span> : null}
       {time ? (
@@ -3086,7 +3049,6 @@ export function MessageRowView({
   message,
   onOpenFile,
   onCommandAction,
-  onQuote,
   latestReply,
   edit,
   onEditStart,
@@ -3212,7 +3174,7 @@ export function MessageRowView({
           </div>
         ) : null}
         {/* 复制与编辑用的始终是消息原文（含 `[Image](路径)`），不是这里剥过的正文 */}
-        <MessageFooter text={messageEditText(message.text)} at={message.sentAt} onQuote={onQuote} />
+        <MessageFooter text={messageEditText(message.text)} at={message.sentAt} />
       </div>
     )
   }
@@ -3236,7 +3198,6 @@ export function MessageRowView({
           at={message.finishedAt}
           kind="assistant"
           turnDurationMs={message.turnDurationMs}
-          onQuote={onQuote}
         />
       )}
     </div>
@@ -3253,7 +3214,6 @@ const MessageRow = memo(MessageRowView, (previous, next) => {
     previous.edit === next.edit &&
     previous.onOpenFile === next.onOpenFile &&
     previous.onCommandAction === next.onCommandAction &&
-    previous.onQuote === next.onQuote &&
     previous.latestReply === next.latestReply &&
     previous.onEditStart === next.onEditStart &&
     previous.onEditChange === next.onEditChange &&
@@ -7629,7 +7589,6 @@ export function ChatView({
           message={message}
           onOpenFile={transcriptOpenFile}
           onCommandAction={handleCommandAction}
-          onQuote={quoteMessage}
           edit={messageEdit?.id === message.id ? {
             text: messageEdit.text,
             busy: running || remoteRunning,
@@ -7644,7 +7603,7 @@ export function ChatView({
       ))
     },
     [
-      transcriptMessages, transcriptOpenFile, handleCommandAction, quoteMessage, messageEdit, running,
+      transcriptMessages, transcriptOpenFile, handleCommandAction, messageEdit, running,
       startMessageEdit, changeMessageEdit, cancelMessageEdit, submitMessageEdit, remoteRunning
     ]
   )

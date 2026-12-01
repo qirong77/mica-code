@@ -28,7 +28,6 @@ const render = (message) =>
       message,
       latestReply: false,
       edit: null,
-      onQuote: () => {}
     })
   )
 
@@ -40,7 +39,9 @@ describe('messageTimeLabel', () => {
       full: '发送于 2026-11-29 16:05:10',
       dateTime: new Date(SENT).toISOString()
     })
-    expect(messageTimeLabel(FINISHED, 'assistant').chip).toBe('完成 11-29 16:06:42')
+    // 助手行前面已经有「已完成 · 耗时」，chip 只报时刻，「完成于 …」留在 title 里
+    expect(messageTimeLabel(FINISHED, 'assistant').chip).toBe('11-29 16:06:42')
+    expect(messageTimeLabel(FINISHED, 'assistant').full).toBe('完成于 2026-11-29 16:06:42')
   })
 
   it('treats a missing or unusable timestamp as unknown instead of now', () => {
@@ -263,9 +264,8 @@ describe('message footer markup', () => {
     expect(html).toContain('title="发送于 2026-11-29 16:05:10"')
     // 复制按钮自己的 title / aria-label 也带时间：悬停或键盘聚焦图标就能知道
     expect(html).toContain('aria-label="复制消息 · 发送于 2026-11-29 16:05:10"')
-    const quote = html.indexOf('aria-label="引用这条消息"')
-    expect(quote).toBeGreaterThan(html.indexOf('aria-label="复制消息'))
-    expect(quote).toBeLessThan(html.indexOf('chat-message-time'))
+    // 引用不再挂在脚注上：引用走选区浮条（见 agent/desktop.md）
+    expect(html).not.toContain('aria-label="引用这条消息"')
   })
 
   it('shows the finish time only after the assistant reply is done', () => {
@@ -277,8 +277,10 @@ describe('message footer markup', () => {
       done: true,
       finishedAt: FINISHED
     })
-    expect(done).toContain('完成 11-29 16:06:42')
-    expect(done).toContain('aria-label="引用这条消息"')
+    // 助手行只报时刻；「完成于 …」在 title 里，不和上一行的「已完成 · 耗时」重复
+    expect(done).toContain('11-29 16:06:42')
+    expect(done).toContain('title="完成于 2026-11-29 16:06:42"')
+    expect(done).not.toContain('完成 11-29 16:06:42')
     expect(done.indexOf('aria-label="复制消息')).toBeLessThan(done.indexOf('chat-message-time'))
 
     const streaming = render({
@@ -292,12 +294,13 @@ describe('message footer markup', () => {
     expect(streaming).not.toContain('chat-message-time')
   })
 
-  it('keeps both actions for messages without a recorded time', () => {
+  it('keeps the copy action for messages without a recorded time', () => {
     const html = render({ id: 'msg-2', kind: 'message', role: 'user', text: '老消息', done: true })
     expect(html).toContain('chat-message-footer')
     expect(html).not.toContain('chat-message-time')
     expect(html).toContain('aria-label="复制消息"')
-    expect(html).toContain('aria-label="引用这条消息"')
+    // 脚注上只剩复制一枚按钮
+    expect(html.match(/class="[^"]*mica-arco-action/g)?.length ?? 0).toBe(1)
   })
 
   it('puts the turn duration between copy and the finish time', () => {
@@ -354,13 +357,14 @@ describe('message footer markup', () => {
   })
 })
 
-// 时间与复制按钮共用脚注的显示时机：悬停 / 聚焦 / 触摸常显，空读时不着色、不占位外的重量。
+// 脚注常驻：复制、引用、耗时、时间一直在那一行上，没有「悬停才亮」那套显隐。
 const css = readFileSync(new URL('../assets/main-chat.css', import.meta.url), 'utf8')
 
 describe('footer styles', () => {
   it('styles the time inside the same footer row', () => {
     expect(css).toMatch(/\.main-chat \.chat-message-time \{/)
-    expect(css).toMatch(/\.main-chat \.chat-message-footer \{[^}]*gap: 4px/)
+    expect(css).toMatch(/\.main-chat \.chat-message-footer \{[^}]*align-items: center/)
+    expect(css).toMatch(/\.main-chat \.chat-message-footer \{[^}]*gap: 6px/)
   })
 
   it('keeps the bubble at its own width while the hover target includes the whole footer', () => {
@@ -370,31 +374,28 @@ describe('footer styles', () => {
     expect(css).not.toMatch(/\.chat-message-footer\s*\{[^}]*contain:\s*inline-size/)
   })
 
-  it('shows the time only while hovering or focusing the message', () => {
-    expect(css).toMatch(
-      /@media \(hover: hover\) \{\s*\.main-chat \.chat-message:not\(:hover, :focus-within\) \.chat-message-time \{ visibility: hidden/
-    )
+  it('keeps the time on screen without hovering', () => {
+    // 常驻的一行：既不许整块藏，也不许单独把时间藏起来
+    expect(css).not.toMatch(/\.chat-message-time \{[^}]*(opacity|visibility)/)
+    expect(css).not.toMatch(/\.chat-message:not\(:hover, :focus-within\) \.chat-message-time/)
   })
 
-  it('hides the action buttons until hover, focus, the latest reply or a touch screen', () => {
-    // 整块脚注不再 opacity:0——常显的「已完成 · 耗时」不能被它一起遮掉
+  it('keeps the action buttons on screen', () => {
     expect(css).not.toMatch(/\.main-chat \.chat-message-footer \{[^}]*opacity: 0/)
-    expect(css).toMatch(/\.main-chat \.chat-message-footer \.arco-btn \{[^}]*opacity: 0/)
+    expect(css).not.toMatch(/\.main-chat \.chat-message-footer \.arco-btn \{[^}]*opacity: 0/)
+    // 只有悬停 / 聚焦 / 最新一条回复才出现按钮的那套规则也一并删掉了
+    expect(css).not.toMatch(/\[data-latest-reply\]\) \.chat-message-footer \.arco-btn/)
+  })
+
+  it('separates the duration from the clock so they do not read as one sentence', () => {
     expect(css).toMatch(
-      /\.main-chat \.chat-message:is\(:hover, :focus-within, \[data-latest-reply\]\) \.chat-message-footer \.arco-btn \{[^}]*opacity: 1/
-    )
-    expect(css).toMatch(
-      /@media \(hover: none\) \{[^}]*\.main-chat \.chat-message-footer \.arco-btn \{[^}]*opacity: 1/s
+      /\.main-chat \.chat-message-elapsed \+ \.chat-message-time::before \{\s*content: '·'/
     )
   })
 
   it('never hides the turn duration', () => {
     expect(css).toMatch(/\.main-chat \.chat-message-elapsed \{/)
     expect(css).not.toMatch(/chat-message-elapsed[^{}]*\{[^}]*(opacity|visibility)/)
-    // 悬停才亮的规则只针对日期时间那一枚
-    expect(css).toMatch(
-      /@media \(hover: hover\) \{\s*\.main-chat \.chat-message:not\(:hover, :focus-within\) \.chat-message-time \{ visibility: hidden/
-    )
     expect(css).not.toMatch(/:not\(:hover, :focus-within\) \.chat-message-elapsed/)
   })
 })

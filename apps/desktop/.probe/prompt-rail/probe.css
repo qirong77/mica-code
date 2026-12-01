@@ -1,0 +1,105 @@
+/* 探针自己的外壳：主题条 + 一块假的对话区（导轨要贴着它定位、量它的滚动位置）。
+   真正的样式都在 `main-chat.css` / `arco-settings.css` 里，这里只摆位置。 */
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  background: var(--color-canvas);
+}
+
+body {
+  overflow: auto;
+}
+
+.probe-toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--color-line);
+  background: var(--color-panel);
+  font: 11px/1.5 ui-monospace, monospace;
+}
+
+.probe-toolbar-label {
+  margin-right: 4px;
+  color: var(--color-fg-ghost);
+}
+
+.probe-theme {
+  padding: 2px 8px;
+  border: 1px solid var(--color-line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--color-fg-soft);
+  font: inherit;
+  cursor: pointer;
+}
+
+.probe-theme.is-active {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+}
+
+.probe-stage {
+  display: flex;
+  justify-content: center;
+  padding: 24px 12px 120px;
+}
+
+/* 导轨是 `position: absolute; inset: 0 auto 0 0`，需要一个定位祖先 + 固定高度 */
+.probe-pane {
+  position: relative;
+  display: flex;
+  width: min(760px, 100%);
+  height: 460px;
+  overflow: hidden;
+  border: 1px solid var(--color-line);
+  background: var(--color-canvas);
+}
+
+.probe-list {
+  width: 100%;
+  height: 100%;
+  padding: 16px 16px 16px 40px;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+
+.probe-message {
+  padding: 10px 0 18px;
+  border-bottom: 1px dashed var(--color-line);
+  color: var(--color-fg-soft);
+  font: 13px/1.6 var(--reading-font);
+}
+
+.probe-message-role {
+  display: block;
+  margin-bottom: 2px;
+  color: var(--color-fg-ghost);
+  font: 11px/1.4 ui-monospace, monospace;
+}
+
+.probe-message p {
+  margin: 0;
+}
+
+#probe-out {
+  position: fixed;
+  right: 8px;
+  bottom: 8px;
+  max-width: 46vw;
+  max-height: 40vh;
+  overflow: auto;
+  padding: 6px 8px;
+  border: 1px solid var(--color-line);
+  background: var(--color-panel);
+  color: var(--color-fg-muted);
+  font: 10px/1.5 ui-monospace, monospace;
+  white-space: pre-wrap;
+}

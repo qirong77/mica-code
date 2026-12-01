@@ -116,6 +116,11 @@
   cursor: pointer;
 }
 .chat-prompt-row .mica-picker-label { flex: 1; }
+/* 每行最右一列是提问时刻：不跟着正文挤压（正文自己省略号），整列右对齐成一条时刻栏 */
+.chat-prompt-time {
+  flex: none;
+  text-align: end;
+}
 .chat-prompt-panel:has(.is-highlighted, :focus-visible) .chat-prompt-row[aria-current='location']:not(.is-highlighted, :focus-visible) {
   background: transparent;
 }
@@ -285,13 +290,14 @@
   line-height: 1;
 }
 
-/* 脚注与正文同一个左边界：按钮不许比正文更靠左，否则悬停时那一排图标像是别人的 */
+/* 脚注与正文同一个左边界：按钮不许比正文更靠左，否则那一排图标像是别人的 */
 .main-chat .chat-message-assistant > .chat-message-footer {
   padding-inline-start: var(--chat-row-marker-width);
 }
 
 /* 同一轮里连着说的几段（说完调工具、接着回来说下一段）：中间那几段不占脚注高度，
-   两段之间只剩行距。复制 / 引用仍然长在这一轮的最后一段上，那里本来就有完整正文。 */
+   两段之间只剩行距——脚注是常驻的一行，每段都带一份会把刚才收掉的 40px 又还回去。
+   复制 / 引用与耗时仍然长在这一轮的最后一段上，那里本来就有完整正文。 */
 .main-chat
   .chat-transcript
   > .chat-message-assistant:has(+ .chat-message-assistant)
@@ -299,14 +305,14 @@
   display: none;
 }
 
-/* Reserve a footer so moving between text and actions never moves the message.
-   整块脚注不再统一藏起来：「已完成 · 8.4s」那份本轮耗时是常显的，显隐只落在操作按钮
-   与时间上，否则 opacity:0 会把常显的耗时一起遮掉。 */
+/* 脚注常驻：复制、引用、本轮耗时、日期时间都摆在这一行上，不靠悬停才出现。
+   一行按 22px 的按钮定高，图标与文字同一条中线；不常驻时这一排还得为悬停占位，
+   现在它就是内容本身，所以也不必再留「悬停时才展开」的那套显隐。 */
 .main-chat .chat-message-footer {
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding-top: 6px;
+  gap: 6px;
+  padding-top: 4px;
 }
 
 .main-chat .chat-message-footer .arco-btn {
@@ -317,9 +323,9 @@
   background: transparent;
   color: var(--color-fg-muted);
   box-shadow: none;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 100ms ease-in-out;
+  transition:
+    background-color 100ms ease-in-out,
+    color 100ms ease-in-out;
 }
 
 .main-chat .chat-message-footer .arco-btn:is(:hover, :focus-visible) {
@@ -327,8 +333,7 @@
   color: var(--color-fg-strong);
 }
 
-/* 发送 / 完成时间：悬停或聚焦到消息（含 Tab 到复制按钮）才亮，触摸屏常显，
-   空读对话时不会满屏堆时间戳。 */
+/* 日期时间：和耗时同一个字号、同一行高，右对齐时两段字宽稳定（tabular-nums）。 */
 .main-chat .chat-message-time {
   flex: none;
   color: var(--color-fg-muted);
@@ -341,18 +346,7 @@
   user-select: none;
 }
 
-@media (hover: hover) {
-  .main-chat .chat-message:not(:hover, :focus-within) .chat-message-time { visibility: hidden; }
-}
-
-/* 复制和引用按钮：悬停、键盘聚焦（Tab 到按钮即触发 focus-within）、最新一条回复、
-   触摸屏才出现。显隐在按钮自己身上，常显的耗时不受影响。 */
-.main-chat .chat-message:is(:hover, :focus-within, [data-latest-reply]) .chat-message-footer .arco-btn {
-  opacity: 1;
-  pointer-events: auto;
-}
-
-/* 这一轮花的时间：常显，夹在操作按钮与悬停才出现的日期时间之间。 */
+/* 这一轮花的时间：夹在操作按钮与日期时间之间。 */
 .main-chat .chat-message-elapsed {
   flex: none;
   color: var(--color-fg-muted);
@@ -365,14 +359,20 @@
   user-select: none;
 }
 
+/* 耗时与日期时间是两段信息，中间用一个 · 隔开：只靠 6px 间距会读成一句话
+   （「已完成 · 15s 完成 11-30 20:39:37」）。 */
+.main-chat .chat-message-elapsed + .chat-message-time::before {
+  content: '·';
+  padding-inline-end: 6px;
+  color: var(--color-fg-ghost);
+}
+
 @media (hover: none) {
   .main-chat .chat-message-footer .arco-btn {
     width: 32px;
     height: 32px;
-    opacity: 1;
-    pointer-events: auto;
   }
-  /* 触摸屏没有悬停：复制按钮常显，时间跟着放大到与 32px 按钮同一行高 */
+  /* 触摸屏没有悬停：按钮更大，两段文字跟着放大到与 32px 按钮同一行高 */
   .main-chat .chat-message-time,
   .main-chat .chat-message-elapsed {
     font-size: 11.5px;

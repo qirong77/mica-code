@@ -2,6 +2,7 @@ import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } fr
 import { IconChevronUp } from '@tabler/icons-react'
 import { conversationAnchorIndex, timelineDotIndices } from './chat-conversation-nav'
 import { splitUserMessageImages } from './chat-paths'
+import { promptTimeLabel } from './chat-message-time'
 
 function promptTitle(message) {
   const { images, text } = splitUserMessageImages(message.text)
@@ -28,6 +29,8 @@ export const ChatPromptTimeline = memo(function ChatPromptTimeline({
   const [height, setHeight] = useState(0)
   const focusOnOpen = useRef(false)
   const titles = useMemo(() => prompts.map(promptTitle), [prompts])
+  // 每条的本地时刻只算一次：列表可能几十条，别在渲染里重复解析。
+  const times = useMemo(() => prompts.map((prompt) => promptTimeLabel(prompt.sentAt)), [prompts])
   const activeIndex = prompts.findIndex((prompt) => prompt.id === activeId)
   const dots = useMemo(() => timelineDotIndices(prompts.length, height, activeIndex), [prompts.length, height, activeIndex])
   const open = mode !== 'closed'
@@ -175,7 +178,15 @@ export const ChatPromptTimeline = memo(function ChatPromptTimeline({
           title={titles[index]} onPointerEnter={(event) => { if (event.pointerType !== 'touch') setPreviewId(prompt.id) }}
           onFocus={() => { setFocusId(prompt.id); setMode('pinned') }} onClick={() => jump(prompt.id)}>
           <span className="mica-picker-label">{titles[index]}</span>
+          {/* 提问列表也是时间线：一屏里往往横跨好几天，只靠顺序分不出哪句是刚才问的。
+              时刻固定在最右一列（`当前` 让到它左边），扫描时是一条竖着的时刻栏；
+              没有记录时刻的老提问（历史里根本没有时间）就不占这一列。 */}
           {prompt.id === activeId && <span className="mica-picker-meta" aria-hidden="true">当前</span>}
+          {times[index] && (
+            <span className="chat-prompt-time mica-picker-meta" title={times[index].full}>
+              {times[index].label}
+            </span>
+          )}
         </button>)}
       </div>
     </nav>
