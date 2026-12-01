@@ -54,6 +54,13 @@ export type SyncDeps = {
   tracker?: ReturnType<typeof createDocumentTracker>;
   /** Explicit host exports in the reserved desktop/*.json namespace. */
   managedDocuments?: ReadonlyMap<string, ManagedSyncDocument>;
+  /**
+   * 用户此刻在看、或正在跑的会话文档键（`sessions/<id>.json`）。
+   *
+   * 首次同步要处理上千个文件，顺序决定「多久能看见刚写的东西」。这两类键提到最前面，
+   * 其余仍按已有的最近改动优先。返回值只影响排序，不改变哪些键会被同步。
+   */
+  priority?: () => Iterable<string>;
 };
 export type SyncOutcome = { state: SyncState; report: SyncReport };
 
@@ -665,7 +672,7 @@ class SyncRound {
   }
 
   /** Resolve legacy/removed origin fields while downloads are still allowed. Keep only keys in the upload plan. */
-  private async plan(keys: Set<string>) {
+  private async plan(keys: Iterable<string>) {
     const writes = new Map<string, string | null>();
     for (const key of keys) {
       if (!this.kind(key)) continue;
@@ -930,9 +937,25 @@ class SyncRound {
     return keys;
   }
 
+  /** 用户正在看/正在跑的键排到最前，其余保持调用方给的顺序。 */
+  private prioritize(keys: Iterable<string>): string[] {
+    const list = [...keys];
+    let hot: Set<string>;
+    try {
+      hot = new Set(this.deps.priority?.() ?? []);
+    } catch {
+      return list;
+    }
+    if (!hot.size) return list;
+    const first: string[] = [];
+    const rest: string[] = [];
+    for (const key of list) (hot.has(key) ? first : rest).push(key);
+    return [...first, ...rest];
+  }
+
   /** 下载流：逐条核对远端变更。首次同步要拉很多文件，它慢不该拖住本机上传。 */
   private async downloadPhase(keys: string[], discovered?: Map<string, SyncDocumentRecord>) {
-    for (const key of keys) {
+    for (const key of this.prioritize(keys)) {
       const entry = this.state.pending[key];
       // 上传流可能已经确认或替换了这条待处理记录。
       if (!entry) continue;
@@ -944,7 +967,7 @@ class SyncRound {
   private async uploadPhase(changed: string[] | null, downloading: ReadonlySet<string>) {
     const keys = this.localKeys(changed);
     for (const key of downloading) keys.delete(key);
-    const writes = await this.plan(keys);
+    const writes = await this.plan(this.prioritize(keys));
     await this.save(true);
     for (const [key, planned] of writes) if (!(await this.upload(key, planned))) return;
   }
@@ -984,7 +1007,7 @@ class SyncRound {
       // 第二轮补上刚拉下来的键：它们的落盘指纹与基线由下载流写定，得再看一眼本机。
       const keys = this.localKeys(changed);
       for (const key of pendingKeys) keys.add(key);
-      const writes = await this.plan(keys);
+      const writes = await this.plan(this.prioritize(keys));
       await this.save(true);
       complete = !blocked();
       if (complete)

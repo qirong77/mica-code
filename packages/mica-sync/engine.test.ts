@@ -180,6 +180,28 @@ describe('desktop Projects documents', () => {
     expect(a.store.listSort()['project:root']).toEqual(['gamma', 'beta', 'alpha', 'delta']);
   });
 
+  it('会话在两个分组之间移动会同步到另一台', async () => {
+    const a = desktop('move-a', MACHINE_A);
+    const b = desktop('move-b', MACHINE_B);
+    a.store.update((current: ReturnType<typeof createGroup>) => {
+      let projects = createGroup(current, { id: 'g1', name: 'G1' });
+      projects = createGroup(projects, { id: 'g2', name: 'G2' });
+      return setAssignment(setAssignment(projects, 'alpha', 'g1'), 'beta', 'g2');
+    });
+    put(a.home, 'sessions/alpha.json', JSON.stringify({ id: 'alpha', turnState: 'completed' }));
+    put(a.home, 'sessions/beta.json', JSON.stringify({ id: 'beta', turnState: 'completed' }));
+    expect(await a.sync()).toMatchObject({ outcome: 'ok' });
+    expect(await b.sync()).toMatchObject({ outcome: 'ok' });
+    expect(b.store.list().assignments).toEqual({ alpha: 'g1', beta: 'g2' });
+
+    // 在 B 上把 alpha 从 G1 拖到 G2：归属随 Projects 文档回到 A。
+    b.store.update((current: ReturnType<typeof createGroup>) => setAssignment(current, 'alpha', 'g2'));
+    expect(await b.sync()).toMatchObject({ outcome: 'ok' });
+    expect(await a.sync()).toMatchObject({ outcome: 'ok' });
+    expect(a.store.list().assignments).toEqual({ alpha: 'g2', beta: 'g2' });
+    expect(a.store.list()).toEqual(b.store.list());
+  });
+
   it('finds the Projects document after an older client advanced its cursor', async () => {
     const a = desktop('upgrade-a', MACHINE_A);
     const b = desktop('upgrade-b', MACHINE_B);
@@ -1320,4 +1342,62 @@ it('云端正在下载时，本机的会话已经上传', async () => {
   release();
   expect(await running).toMatchObject({ outcome: 'ok', downloaded: 3 });
   expect(read(local, 'sessions/local.json')).toContain('"local"');
+});
+
+describe('同步优先级', () => {
+  it('首次拉取时优先下载用户正在看的会话', async () => {
+    const source = makeHome('pull-priority-a');
+    const target = makeHome('pull-priority-b');
+    for (const id of ['s1', 's2', 's3'])
+      put(source, `sessions/${id}.json`, JSON.stringify({ id, turnState: 'completed' }), 1_000_000);
+    const a = makeRunner(source, MACHINE_A);
+    const b = makeRunner(target, MACHINE_B);
+    expect(await a.sync()).toMatchObject({ outcome: 'ok', uploaded: 3 });
+
+    const order: string[] = [];
+    const get = b.client.getDocument.bind(b.client);
+    b.client.getDocument = async (key) => {
+      order.push(key);
+      return get(key);
+    };
+    expect(await b.sync({ priority: () => ['sessions/s3.json'] })).toMatchObject({
+      outcome: 'ok',
+      downloaded: 3,
+    });
+    expect(order).toHaveLength(3);
+    expect(order[0]).toBe('sessions/s3.json');
+  });
+
+  it('用户正在看的会话先上传，其余仍按原来的顺序', async () => {
+    const home = makeHome('priority');
+    put(home, 'sessions/cold.json', JSON.stringify({ id: 'cold', turnState: 'completed' }), 1_000_000);
+    put(home, 'sessions/warm.json', JSON.stringify({ id: 'warm', turnState: 'completed' }), 2_000_000);
+    put(home, 'sessions/hot.json', JSON.stringify({ id: 'hot', turnState: 'completed' }), 3_000_000);
+    const runner = makeRunner(home, MACHINE_A);
+    const order: string[] = [];
+    const push = runner.client.pushDocument.bind(runner.client);
+    runner.client.pushDocument = async (input) => {
+      order.push(input.key);
+      return push(input);
+    };
+
+    expect(await runner.sync({ priority: () => ['sessions/cold.json'] })).toMatchObject({
+      outcome: 'ok',
+      uploaded: 3,
+    });
+    expect(order).toHaveLength(3);
+    expect(order[0]).toBe('sessions/cold.json');
+    expect(order.slice(1).sort()).toEqual(['sessions/hot.json', 'sessions/warm.json']);
+  });
+
+  it('优先级回调抛错或给出未知键时不影响同步', async () => {
+    const home = makeHome('priority-broken');
+    put(home, 'sessions/one.json', JSON.stringify({ id: 'one', turnState: 'completed' }), 1_000_000);
+    const runner = makeRunner(home, MACHINE_A);
+    expect(await runner.sync({ priority: () => { throw new Error('boom'); } })).toMatchObject({
+      outcome: 'ok',
+      uploaded: 1,
+    });
+    expect(await runner.sync({ priority: () => ['sessions/gone.json'] })).toMatchObject({ outcome: 'ok' });
+  });
 });

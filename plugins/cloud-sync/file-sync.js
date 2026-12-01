@@ -4,7 +4,8 @@ import { ensureMachineIdentity, readMachineSelfIds, resolveMicaHome } from '@pac
 import { createPluginDataApi } from '@packages/mica-plugin/PluginData.js';
 import { createDocumentTracker, createSealedSyncClient, emptyReport, emptyState, syncOnce } from '@packages/mica-sync/index.js';
 import { openSyncCheckpoints, readSyncState } from './sync-checkpoints.js';
-import { applyMachineNickname } from './machine-name.js';
+import { syncPriorityKeys } from './active-sessions.js';
+import { applyMachineNickname, machineNicknameStatus } from './machine-name.js';
 
 const PROGRESS_INTERVAL = 500;
 const LIVE_LEASE = 5_000;
@@ -169,6 +170,18 @@ export function createFileSync(ctx, account) {
       machineId ??= ensureMachineIdentity().id;
       const previousMachineIds = readMachineSelfIds().filter((id) => id !== machineId);
       // 昵称写进 machine.json 后，握手、机器清单和侧栏提示都跟着换名字。
+      // 账号内重名不生效：名字是全账号唯一的展示身份，重复了就分不清是哪台电脑。
+      const nickname = machineNicknameStatus(ctx.settings.get().machineName);
+      if (nickname.owner) {
+        ctx.health.report({
+          issueKey: 'machine-name',
+          level: 'warn',
+          message: `昵称「${nickname.wanted}」已被另一台电脑（${nickname.owner.name}）使用，本机仍叫「${nickname.applied}」`,
+          hint: '在插件设置里换一个本机昵称；设备列表与侧栏提示都按这个名字区分机器。',
+        });
+      } else if (ctx.health.read?.('machine-name')) {
+        ctx.health.clear('machine-name');
+      }
       const machineName = applyMachineNickname(ctx.settings.get().machineName);
       const register = manual || registration?.account !== current || registration.name !== machineName || Date.now() >= registration.expires;
       if (register) await client.verifyPassword('combined');
@@ -188,6 +201,7 @@ export function createFileSync(ctx, account) {
       const result = await syncOnce({
         home, state: checkpoints.state, machineId, previousMachineIds, machineName, tracker, checkActive,
         managedDocuments: ctx.sessionList?.documents,
+        priority: () => syncPriorityKeys(home),
         client: { ...client, async handshake(machine) {
           if (!register) return;
           await client.handshake(machine);

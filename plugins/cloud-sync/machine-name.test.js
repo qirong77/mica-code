@@ -2,7 +2,15 @@ import { afterEach, beforeEach, expect, test } from 'bun:test'
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { applyMachineNickname, cleanMachineNickname, currentMachineName, MACHINE_NAME_LIMIT } from './machine-name.js'
+import {
+  applyMachineNickname,
+  cleanMachineNickname,
+  currentMachineName,
+  MACHINE_NAME_LIMIT,
+  machineNameOwner,
+  machineNicknameStatus,
+  siblingMachines
+} from './machine-name.js'
 
 let home
 let previousHome
@@ -47,4 +55,38 @@ test('清空昵称回落到主机名，不留下空名字', () => {
   const expected = hostname().replace(/\.local$/, '') || 'Mica machine'
   expect(readIdentity().name).toBe(expected)
   expect(currentMachineName()).toBe(expected)
+})
+
+const row = (id, name) => ({ id, name, platform: 'darwin', previousIds: [], updatedAt: '2026-12-01T00:00:00.000Z' })
+
+test('重名判定忽略大小写与空白，自己的行和旧身份不算冲突', () => {
+  const machines = [row('a', 'DiDi'), row('b', '家里的 MacBook Pro')]
+  expect(machineNameOwner(' didi ', machines)?.id).toBe('a')
+  expect(machineNameOwner('DIDI', machines)?.id).toBe('a')
+  expect(machineNameOwner('别的名字', machines)).toBeNull()
+  expect(machineNameOwner('DiDi', machines, ['a', 'c'])).toBeNull()
+  expect(machineNameOwner('家里的 MacBook Pro', machines, ['b'])).toBeNull()
+})
+
+test('昵称被其它电脑占用时不写入，并报告占用者', () => {
+  applyMachineNickname('家里的 MacBook')
+  const status = machineNicknameStatus('DiDi', { machines: [row('b-di', 'DiDi')] })
+  expect(status.owner?.name).toBe('DiDi')
+  expect(status.applied).toBe('家里的 MacBook')
+
+  expect(applyMachineNickname('DiDi', { machines: [row('b-di', 'DiDi')] })).toBe('家里的 MacBook')
+  expect(readIdentity().name).toBe('家里的 MacBook')
+})
+
+test('本机改回自己的旧名字不算重名', () => {
+  applyMachineNickname('公司的 Mac')
+  const id = readIdentity().id
+  expect(applyMachineNickname('公司的 Mac', { machines: [row(id, '公司的 Mac')] })).toBe('公司的 Mac')
+  expect(readIdentity().name).toBe('公司的 Mac')
+})
+
+test('机器清单读不到时按无冲突处理', () => {
+  expect(siblingMachines()).toEqual([])
+  expect(machineNicknameStatus('新名字').owner).toBeNull()
+  expect(applyMachineNickname('新名字')).toBe('新名字')
 })
