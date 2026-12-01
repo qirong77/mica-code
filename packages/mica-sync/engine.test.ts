@@ -10,7 +10,6 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { gzipSync } from 'node:zlib';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createSyncServer } from '../../apps/sync/server/src/server.js';
@@ -277,32 +276,23 @@ describe('两台机器之间的同步', () => {
     expect(spills.some((text) => text.includes('config.json'))).toBe(true);
   });
 
-  it('会话和 gzip 附件保留各自的原始字节', async () => {
+  it('JSON 会话保留原始字节', async () => {
     const keys = deriveSpaceKeys(PASSPHRASE, 'default');
     const client = createSyncClient({ serverUrl, token: keys.token, encryptionKey: keys.encryptionKey });
     const content = Buffer.from('{"title":"保留现有会话"}');
-    const packed = gzipSync(content);
     const home = makeHome('compressed');
-    for (const [key, plaintext] of [
-      ['sessions/old.json', content],
-      ['images/archive.gz', packed],
-    ] as const) {
-      expect(
-        await client.pushDocument({
-          key,
-          kind: key.startsWith('sessions/') ? 'session' : 'asset',
-          size: plaintext.length,
-          hash: sha256Hex(plaintext),
-          machineId: MACHINE_A,
-          updatedAt: new Date().toISOString(),
-          baseVersion: 0,
-          content: plaintext.toString('base64'),
-        }),
-      ).toMatchObject({ ok: true });
-    }
-    expect(await makeRunner(home, MACHINE_B).sync()).toMatchObject({ outcome: 'ok', downloaded: 2 });
+    expect(await client.pushDocument({
+      key: 'sessions/old.json',
+      kind: 'session',
+      size: content.length,
+      hash: sha256Hex(content),
+      machineId: MACHINE_A,
+      updatedAt: new Date().toISOString(),
+      baseVersion: 0,
+      content: content.toString('base64'),
+    })).toMatchObject({ ok: true });
+    expect(await makeRunner(home, MACHINE_B).sync()).toMatchObject({ outcome: 'ok', downloaded: 1 });
     expect(readFileSync(join(home, 'sessions/old.json'))).toEqual(content);
-    expect(readFileSync(join(home, 'images/archive.gz'))).toEqual(packed);
   });
 
   it('B 的新会话回到 A（双向）', async () => {
@@ -590,10 +580,9 @@ describe('两台机器之间的同步', () => {
     expect(statSync(join(b, 'sessions/big.json')).size).toBe(Buffer.byteLength(big));
   });
 
-  it('图片资源跟着会话一起走', async () => {
+  it('会话中的图片引用不会触发二进制资源同步', async () => {
     const a = makeHome('a12');
     const b = makeHome('b12');
-    put(a, 'images/image-abc.png', 'fake-png-bytes');
     put(
       a,
       'sessions/with-image.json',
@@ -603,7 +592,8 @@ describe('两台机器之间的同步', () => {
     const runnerB = makeRunner(b, MACHINE_B);
     await runnerA.sync();
     await runnerB.sync();
-    expect(read(b, 'images/image-abc.png')).toBe('fake-png-bytes');
+    expect(read(b, 'sessions/with-image.json')).toContain('images/image-abc.png');
+    expect(() => readFileSync(join(b, 'images/image-abc.png'))).toThrow();
   });
 
   it('两边都有配置时以最新的那份为准，并回传到另一台', async () => {
@@ -1100,10 +1090,10 @@ describe('增量队列与并发', () => {
     await runnerA.sync();
     expect(await runnerB.sync()).toMatchObject({ uploaded: 0, deleted: 1 });
     expect(JSON.parse(read(b, key)).disabled).toEqual(['cloud-sync']);
-    put(b, key, '{"disabled":["remote-workspace"]}');
+    put(b, key, '{"disabled":["cloud-sync"]}');
     expect((await runnerB.sync()).uploaded).toBe(0);
     expect((await runnerB.client.getDocument(key))?.deleted).toBe(true);
-    put(b, key, '{"disabled":["remote-workspace","web-search"]}');
+    put(b, key, '{"disabled":["cloud-sync","web-search"]}');
     expect((await runnerB.sync()).uploaded).toBe(1);
     expect((await runnerB.client.getDocument(key))?.version).toBe(3);
   });
@@ -1225,8 +1215,8 @@ it('删除 CAS 无当前记录时持久复核，服务端缺记录不能触发�
 it('超限的远端版本保留待办，后续轮不重复取正文，提高上限后续拉', async () => {
   const a = makeHome('limit-a'),
     b = makeHome('limit-b');
-  const key = 'images/large.png';
-  put(a, key, 'x'.repeat(128));
+  const key = 'sessions/large.json';
+  put(a, key, `{"value":"${'x'.repeat(116)}"}`);
   put(a, 'sessions/small.json', '{}');
   put(b, 'config.json', '{}');
   await makeRunner(a, MACHINE_A).sync();

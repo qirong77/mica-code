@@ -19,33 +19,12 @@ export type { DocumentCache, LocalDocument, SkippedDocument } from './documents.
 export { createSyncClient, normalizeSyncServerUrl, SyncHttpError } from './client.js';
 export { createSealedSyncClient } from './sealed-client.js';
 export type { PushDocumentBody, PushResult, SyncClient, SyncClientOptions } from './client.js';
-export {
-  createRemoteClient,
-  createRemoteInbox,
-  openRemoteFrame,
-  remoteFrameKey,
-  sealRemoteFrame,
-  RemoteHttpError,
-  REMOTE_LIMITS,
-  REMOTE_PROTOCOL_VERSION,
-} from './remote.js';
+export { createDeviceClient, DeviceHttpError, DeviceTimeoutError } from './devices.js';
 export type {
-  RemoteActionReceipt,
-  RemoteActionRequest,
-  RemoteChannelLink,
-  RemoteChannelOpen,
-  RemoteClient,
-  RemoteClientOptions,
-  RemoteDeviceRecord,
-  RemoteFrame,
-  RemoteIncoming,
-  RemoteKeyMaterial,
-  RemotePayload,
-  RemotePollResult,
-  RemoteRole,
-  RemoteStoredFrame,
-  RemoteWorkspaceAction,
-} from './remote.js';
+  DeviceClient,
+  DeviceClientOptions,
+  DeviceRecord,
+} from './devices.js';
 export { syncOnce } from './engine.js';
 export type { SyncDeps, SyncOutcome } from './engine.js';
 export { emptyReport, emptyState } from './types.js';

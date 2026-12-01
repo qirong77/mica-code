@@ -6,7 +6,7 @@ import { createFileObjects, DEFAULT_MAX_DOCUMENT_BYTES, documentId, type PutInpu
 import { createStoreClient, type StoreConfig } from './store-client.js';
 import { createObjectSyncStore } from './object-store.js';
 import { createUploadManager, MAX_PART_BYTES, type BeginUploadInput } from './uploads.js';
-import { createRemoteRelay, parseRemoteFrameInput } from './remote.js';
+import { createDeviceRegistry } from './devices.js';
 import type { SyncDocumentKind } from '@packages/mica-sync/types.js';
 
 export type SyncServerOptions = {
@@ -54,7 +54,7 @@ export function createSyncServer(options: SyncServerOptions) {
     directory: join(options.dataDirectory, sealed ? 'uploads-v3' : 'uploads-v2', uploadScope),
     ...(options.uploadTtlMs ? { ttlMs: options.uploadTtlMs } : {}),
   });
-  const remote = createRemoteRelay();
+  const devices = createDeviceRegistry();
   const maxBody = options.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
   const log = options.logger ?? (() => {});
   // 中断的上传会留下半截分片；清理放在定时器里，不占请求路径。
@@ -65,7 +65,7 @@ export function createSyncServer(options: SyncServerOptions) {
           const removed = uploads.sweep();
           if (removed > 0) log(`cleaned ${removed} stale upload(s)`);
         }
-        if (service !== 'sync') remote.sweep();
+        if (service !== 'sync') devices.sweep();
       } catch {
         /* 清理失败不影响正在进行的上传 */
       }
@@ -74,7 +74,7 @@ export function createSyncServer(options: SyncServerOptions) {
   );
   sweepTimer.unref?.();
   // Serialize publication and recovery within an account. Unrelated accounts
-  // and the workspace long polls can make progress during a tunnel retry.
+  // and device registration requests can make progress independently.
   const queues = new Map<string, Promise<unknown>>();
   const serialize = async <T>(id: string, task: () => T | Promise<T>): Promise<T> => {
     const before = queues.get(id) ?? Promise.resolve();
@@ -105,9 +105,9 @@ export function createSyncServer(options: SyncServerOptions) {
       sendJson(response, 200, { ok: true, auth: 'password', service, ...(sealed && service !== 'workspace' ? { fileSync: 'sealed-v3' } : {}) });
       return;
     }
-    const remoteRoute = url.pathname.startsWith('/v1/remote/');
+    const deviceRoute = url.pathname.startsWith('/v1/remote/devices');
     const statusProbe = url.pathname === '/v1/status' && request.method === 'GET';
-    if ((service === 'sync' && remoteRoute) || (service === 'workspace' && !remoteRoute && !statusProbe)) {
+    if ((service === 'sync' && deviceRoute) || (service === 'workspace' && !deviceRoute && !statusProbe)) {
       sendJson(response, 404, { error: 'not found' });
       return;
     }
@@ -122,7 +122,7 @@ export function createSyncServer(options: SyncServerOptions) {
       return;
     }
 
-    if ((url.pathname.startsWith('/v1/') && !remoteRoute && !statusProbe) ||
+    if ((url.pathname.startsWith('/v1/') && !deviceRoute && !statusProbe) ||
         (sealed && url.pathname.startsWith('/v2/'))) {
       sendJson(response, 426, { error: '文件同步需要匹配服务端的加密协议，请更新客户端' });
       return;
@@ -268,14 +268,7 @@ export function createSyncServer(options: SyncServerOptions) {
     }
 
     /*
-     * 远程会话中转。
-     *
-     * 和文件同步共用同一份令牌与账号隔离，但语义完全不同：这里没有「文件」，
-     * 只有两个方向上的帧，正文是客户端加密后的字符串。服务端只做三件事——
-     * 记设备在线、给帧编号、把帧挂到读请求上（长轮询）。
-     *
-     * 这些路由**不进 `serialize` 队列**：长轮询会挂住十几秒，排进那个「一次
-     * 一个」的队列会把同步也一起堵死。
+     * 设备登记。设备列表只描述已注册机器，不包含项目目录、会话内容或执行通道。
      */
     if (url.pathname === '/v1/remote/devices') {
       if (request.method === 'POST') {
@@ -285,7 +278,7 @@ export function createSyncServer(options: SyncServerOptions) {
           return;
         }
         sendJson(response, 200, {
-          device: remote.registerDevice(accountId, {
+          device: devices.registerDevice(accountId, {
             machineId: typeof body.machineId === 'string' ? body.machineId : '',
             name: typeof body.name === 'string' ? body.name : '',
             platform: typeof body.platform === 'string' ? body.platform : '',
@@ -295,14 +288,14 @@ export function createSyncServer(options: SyncServerOptions) {
         return;
       }
       if (request.method === 'GET') {
-        sendJson(response, 200, { devices: remote.listDevices(accountId) });
+        sendJson(response, 200, { devices: devices.listDevices(accountId) });
         return;
       }
     }
 
     const deviceMatch = /^\/v1\/remote\/devices\/([^/]+)$/.exec(url.pathname);
     if (deviceMatch && request.method === 'DELETE') {
-      remote.unregisterDevice(
+      devices.unregisterDevice(
         accountId,
         decodeURIComponent(deviceMatch[1]!),
         url.searchParams.get('registrationId') ?? undefined,
@@ -313,85 +306,9 @@ export function createSyncServer(options: SyncServerOptions) {
 
     const heartbeatMatch = /^\/v1\/remote\/devices\/([^/]+)\/heartbeat$/.exec(url.pathname);
     if (heartbeatMatch && request.method === 'POST') {
-      const found = remote.touchDevice(accountId, decodeURIComponent(heartbeatMatch[1]!));
+      const found = devices.touchDevice(accountId, decodeURIComponent(heartbeatMatch[1]!));
       sendJson(response, found ? 200 : 404, found ? { ok: true } : { error: 'device not registered' });
       return;
-    }
-
-    if (url.pathname === '/v1/remote/channels') {
-      if (request.method === 'POST') {
-        const body = (await readJson(request, maxBody)) as Record<string, unknown>;
-        const role = body.role === 'device' ? 'device' : body.role === 'controller' ? 'controller' : null;
-        if (!role) {
-          sendJson(response, 400, { error: 'invalid role' });
-          return;
-        }
-        sendJson(
-          response,
-          200,
-          remote.openChannel(accountId, {
-            deviceId: typeof body.deviceId === 'string' ? body.deviceId : '',
-            role,
-            machineId: typeof body.machineId === 'string' ? body.machineId : '',
-            ...(typeof body.controllerId === 'string' ? { controllerId: body.controllerId } : {}),
-          }),
-        );
-        return;
-      }
-      if (request.method === 'GET') {
-        // 执行端枚举同账号内连向它的控制端。
-        sendJson(response, 200, {
-          channels: remote.listChannels(accountId, url.searchParams.get('deviceId') ?? ''),
-        });
-        return;
-      }
-    }
-
-    const channelMatch = /^\/v1\/remote\/channels\/([0-9a-f]+)(\/frames|\/close)?$/.exec(url.pathname);
-    if (channelMatch) {
-      const channelId = channelMatch[1]!;
-      const action = channelMatch[2];
-      if (!action && request.method === 'GET') {
-        // 通道元信息：控制端打开页面时先读一次，不必先发一帧。
-        const since = Math.max(0, Number(url.searchParams.get('since') ?? 0) || 0);
-        const role = url.searchParams.get('role') === 'device' ? 'device' : 'controller';
-        sendJson(response, 200, await remote.pollFrames(accountId, { channelId, since, role, waitMs: 0 }));
-        return;
-      }
-      if (action === '/frames' && request.method === 'POST') {
-        const body = (await readJson(request, maxBody)) as { frame?: unknown };
-        const frame = parseRemoteFrameInput(body.frame);
-        if (!frame) {
-          sendJson(response, 400, { error: 'invalid frame' });
-          return;
-        }
-        sendJson(response, 200, remote.appendFrame(accountId, channelId, frame));
-        return;
-      }
-      if (action === '/frames' && request.method === 'GET') {
-        const since = Math.max(0, Number(url.searchParams.get('since') ?? 0) || 0);
-        const waitMs = Math.min(25_000, Math.max(0, Number(url.searchParams.get('wait') ?? 0) || 0));
-        const role = url.searchParams.get('role') === 'device' ? 'device' : 'controller';
-        // 客户端断开（关页面、切网络）时立刻放掉挂着的读请求，别把通道钉在死连接上。
-        const aborter = new AbortController();
-        response.on('close', () => aborter.abort());
-        const result = await remote.pollFrames(accountId, {
-          channelId,
-          since,
-          role,
-          waitMs,
-          signal: aborter.signal,
-        });
-        // 长轮询期间连接可能已经断了，此时写响应会抛 ERR_STREAM_DESTROYED。
-        if (!response.writableEnded && !response.destroyed) sendJson(response, 200, result);
-        return;
-      }
-      if (action === '/close' && request.method === 'POST') {
-        await readJson(request, maxBody);
-        remote.closeChannel(accountId, channelId);
-        sendJson(response, 200, { ok: true });
-        return;
-      }
     }
 
     sendJson(response, 404, { error: 'not found' });

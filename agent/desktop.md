@@ -140,13 +140,13 @@
 - 会话详情的「用量」页签（桌面端 `stats/SessionDetailModal.jsx`）是 KPI + 来源堆叠条 + 逐次请求堆叠柱 + 逐条表格四段：柱子按「缓存输入 / 未缓存输入 / 输出」三段堆叠（颜色与图例同源 `stats/usage-series.js` 的 `USAGE_TOKEN_PARTS`，缓存用中性灰、未缓存用 info 蓝、输出用 accent，别把占比 98% 的缓存段调成最淡的 ghost，那会让柱子看起来是空的），可在「总量 / 输入 / 输出」之间切视图；请求投影、按来源归并与「每次 482」这类派生数字全部在 `stats/usage-series.js`（纯函数，有单测），组件只画。
 - 工具抛出的选择题（`ctx.ask`，官方插件 `ask`）统一画在输入框上方的 dock 里（`AskDock`，与排队行同一位置）：卡片与输入框同宽。标题行有折叠、倒计时和插件允许的取消动作。正文纵向排列编号选项，末行是自定义回答。折叠保留已选项和输入内容。至多两个无说明、单击提交的选项可作为底部动作。多选或显式确认通过「提交」送回宿主。成功后卡片靠宿主推来的 `mica/ask/updated`（`ask: null`）关掉，本地不抢先关——宿主没收到时界面会显示「已选」而工具一直卡着。`chat:is-running` 一并回带 `ask`，中途附着上来的页签据此补上未答的卡片；`chat:exit` 一到就清掉（宿主崩掉时来不及推 null）。等待期间会话文件顶部带 `awaitingInput`，侧栏那一行显示强调色圆点（`session-state.js` 的 `awaiting` 排在 running 之前）——判定要同时满足「文件里有标记 + 这一轮还在跑 + 真有进程持租约」，崩溃残留的 running 不会一直喊「等你选」；大会话按 30 秒的重读节奏，提醒最多晚半分钟亮。
 
-## 远程执行（页面已删除）
+## 设备注册（mica-cloud）
 
-mica-cloud（`cloud-sync`）共用 `serverUrl`、`password`，没有「连接 / 断开」动作：填好凭据就同时开始文件同步和设备连接，清掉凭据就两者一起停，`syncEnabled` 只管文件同步。宿主仍加载 `launcher.js` 的后台服务（设备登记、最近会话、执行端公布的项目），`data.json` 只留一行连接状态。
+mica-cloud（`cloud-sync`）共用 `serverUrl`、`password`，没有「连接 / 断开」动作：填好凭据就开始 JSON 文件同步和本机设备登记，清掉凭据就两者一起停，`syncEnabled` 只管 JSON 文件同步。`data.json` 只留一行设备注册状态。
 
-- **没有页面**：`desktop.page` / `desktop.launcher` 已删除，`remote-workspace.js` 只负责设备与执行端项目目录整理。鼠标点「设备」不复用 `api.openPage`；尚未绑定 session 的草稿可选择设备和远程 cwd，右侧切到独立的 `RemoteSessionPane`。
+- **没有页面**：`desktop.page` / `desktop.launcher` 已删除。输入框上方的「设备」只读取在线设备登记，设备昵称来自插件设置。
+- 选择其它设备目前只在弹层显示「当前功能还未实现」，不切换 cwd、session、provider，也不启动任何远程运行时；所有对话仍由本机执行。
 - 宿主通用的插件页面能力（`PluginPageWindow`、`api.openPage`、`api.page.pin`）保留，`schedule` 仍在用。
-- 远程交互：草稿第一条消息发送前可选择设备与那台机器的 cwd；发送后固定到执行机并回传真实 sessionId，不新建控制端 session。已有会话不可切换设备；远程层只显示有界事件文本，路径不经过本机校验，本机编辑器 / 浏览器 / 终端 / Git / 能力选择入口置灰。[插件文档](https://github.com/qirong77/mica-code/blob/main/plugins/cloud-sync/README.md)
 
 ## 统计页
 

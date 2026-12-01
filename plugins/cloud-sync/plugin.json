@@ -1,8 +1,8 @@
 {
   "id": "cloud-sync",
   "name": "mica-cloud",
-  "version": "0.7.0",
-  "description": "文件同步和设备连接共用下面的服务器地址与密码。填好之后自动同步、自动连接工作区，清掉就停下，没有额外开关。",
+  "version": "0.8.0",
+  "description": "文件同步和设备注册共用下面的服务器地址与密码。填好之后自动同步并登记本机，清掉就停下。",
   "icon": "cloud",
   "author": "Mica Code",
   "main": "index.ts",
@@ -26,12 +26,12 @@
       "patternMessage": "昵称最多 32 个字符",
       "description": "这台电脑在设备选择框、机器清单和同步提示里显示的名字；留空就用主机名。"
     },
-    { "key": "syncEnabled", "type": "switch", "label": "同步会话与配置", "default": "true", "description": "会话、图片、Projects 分组和配置在本机加密后同步；不支持旧明文服务。暂停同步时仍可使用工作区。" }
+    { "key": "syncEnabled", "type": "switch", "label": "同步会话与配置", "default": "true", "description": "会话、图片、Projects 分组和配置在本机加密后同步；不支持旧明文服务。暂停同步时仍可查看设备列表。" }
   ],
   "status": [
     { "key": "syncState", "label": "文件同步", "live": true },
     { "key": "lastSyncResult", "label": "最近同步结果", "live": true },
     { "key": "lastSyncAt", "label": "最近同步时间", "live": true },
-    { "key": "connectionState", "label": "设备连接" }
+    { "key": "connectionState", "label": "设备注册" }
   ]
 }

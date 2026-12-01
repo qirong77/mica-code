@@ -9,9 +9,9 @@
 
 `browser-cookie-sync` 通过随包 Chrome 扩展与本机口令服务自动双向同步 cookie，不读取 Chrome 数据库；安装说明与安全边界见 [Browser Cookie Sync](browser-cookie-sync/README.md)。
 
-**mica-cloud**（`cloud-sync`）用同一组 `serverUrl` 和 `password` 提供文件同步和远程执行通道（目前只有通道，没有页面）。文件同步（`syncEnabled`）默认开启，按内容变更加密同步会话、图片、配置和 Projects 侧栏元数据。Projects 的分组树、会话归属和组内顺序按稳定 ID 合并；置顶、项目文件、会话 `cwd` 与执行机器仍是本机 / 会话数据，不会因侧栏同步被覆盖。普通文件冲突时采用 `updatedAt` 更新的版本，时间相同取服务端版本。会话保留创建机器的 `originMachineId`。
+**mica-cloud**（`cloud-sync`）用同一组 `serverUrl` 和 `password` 提供 JSON 同步和设备注册（目前不执行远程会话）。文件同步（`syncEnabled`）默认开启，按内容变更加密同步会话、配置和 Projects 侧栏元数据；不会上传项目文件。Projects 的分组树、会话归属和组内顺序按稳定 ID 合并；置顶、项目文件、会话 `cwd` 与执行机器仍是本机 / 会话数据，不会因侧栏同步被覆盖。普通 JSON 冲突时采用 `updatedAt` 更新的版本，时间相同取服务端版本。会话保留创建机器的 `originMachineId`。
 
-连接没有开关：两端填好同一组地址和密码就自动连上，清掉凭据就断开。输入框上方工具条最左侧的「设备」只列出在线电脑，选中后目前只在浏览器控制台打印一行，不跳转、不改当前对话——切设备的产品形态（留在当前对话、把执行端换成选中的电脑）还没实现。停用插件会同时释放文件同步和工作区连接。[设置与升级步骤](https://github.com/qirong77/mica-code/blob/main/plugins/cloud-sync/README.md)
+没有连接按钮：两端填好同一组地址和密码就自动注册设备并开始同步，清掉凭据就停止。输入框上方工具条最左侧的「设备」列出在线电脑，选中其它设备后弹窗提示「当前功能还未实现」，不跳转、不改当前对话。停用插件会同时释放 JSON 同步和设备注册。[设置与升级步骤](https://github.com/qirong77/mica-code/blob/main/plugins/cloud-sync/README.md)
 
 [Long Reply Digest](reply-digest/README.md) 在成功回合结束后识别过长的 Agent 回复，先展示运行中摘要卡，再调用模型并原位更新简短摘要；失败或取消会停止运行态，各轮摘要分别保留，短回复不会额外调用模型。
 

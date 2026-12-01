@@ -28,7 +28,7 @@ const ROOT_DOCUMENTS = new Set([
   'model-rules.json',
   'prompt-controls.json',
 ]);
-const DIRECTORIES = ['sessions', 'images', 'plugin-settings'];
+const DIRECTORIES = ['sessions', 'plugin-settings'];
 export const SELF_SETTINGS_KEY = 'plugin-settings/cloud-sync.json';
 export const DEFAULT_MAX_DOCUMENT_BYTES = 64 * 1024 * 1024;
 
@@ -46,13 +46,13 @@ export type DocumentCache = Record<string, Pick<SyncBaseline, 'hash' | 'size' | 
 
 export function classifyDocumentKey(key: string): SyncDocumentKind | null {
   if (ROOT_DOCUMENTS.has(key)) return 'config';
-  const match = /^(sessions|images|plugin-settings)\/([a-zA-Z0-9][a-zA-Z0-9._-]{0,180})$/.exec(key);
+  const match = /^(sessions|plugin-settings)\/([a-zA-Z0-9][a-zA-Z0-9._-]{0,180}\.json)$/.exec(key);
   if (!match || match[0] !== key) return null;
   const [, dir, name] = match;
   if (dir === 'sessions')
     return /\.json$/.test(name!) && !['index.json', 'session-index.json'].includes(name!) ? 'session' : null;
-  if (dir === 'plugin-settings') return /^(cloud-sync|remote-workspace)\.json($|\.)/i.test(name!) ? null : 'config';
-  return 'asset';
+  if (dir === 'plugin-settings') return /^cloud-sync\.json($|\.)/i.test(name!) ? null : 'config';
+  return null;
 }
 
 function statAt(path: string) {
@@ -90,7 +90,7 @@ export class DocumentChanged extends Error {}
 function assertIdentity(home: string, key: string, expected: string | null) {
   if (fileIdentity(home, key) !== expected) throw new DocumentChanged(`读取期间文件已变化：${key}`);
 }
-const localPlugin = (id: string) => id === 'cloud-sync' || id === 'remote-workspace';
+const localPlugin = (id: string) => id === 'cloud-sync';
 function disabledPlugins(content: Buffer): string[] {
   let value;
   try {

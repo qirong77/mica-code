@@ -42,12 +42,12 @@ function put(home: string, key: string, content: string): void {
 }
 
 describe('可同步路径白名单', () => {
-  it('配置、会话、图片三类在白名单里', () => {
+  it('只允许 JSON 配置与会话文档', () => {
     expect(classifyDocumentKey('config.json')).toBe('config');
     expect(classifyDocumentKey('plugins-state.json')).toBe('config');
     expect(classifyDocumentKey('plugin-settings/web-search.json')).toBe('config');
     expect(classifyDocumentKey('sessions/01HXYZ.json')).toBe('session');
-    expect(classifyDocumentKey('images/image-abc.png')).toBe('asset');
+    expect(classifyDocumentKey('images/image-abc.png')).toBeNull();
   });
 
   it('机器身份、本机门禁、同步自己的配置都必须排除', () => {
@@ -59,12 +59,9 @@ describe('可同步路径白名单', () => {
       'sessions/session-index.json',
       'sessions/index.json',
       'plugin-settings/cloud-sync.json',
-      'plugin-settings/remote-workspace.json',
       'plugin-settings/CLOUD-SYNC.json',
-      'plugin-settings/remote-workspace.json.bak',
       'plugin-data/cloud-sync/state.json',
       'plugin-data/cloud-sync/data.json',
-      'plugin-data/remote-workspace/data.json',
       'plugin-data/ssh/secrets.json',
       'plugin-health/commit.json',
       'file-history/a.json',
@@ -104,16 +101,13 @@ describe('扫描本地可同步文件', () => {
     put(home, 'machine.json', '{"id":"x"}');
     put(home, 'sessions/a.json', '{"id":"a"}');
     put(home, 'sessions/session-index.json', '{}');
-    put(home, 'images/p.png', 'png');
     put(home, 'plugin-settings/web-search.json', '{}');
     put(home, 'plugin-settings/cloud-sync.json', '{}');
-    put(home, 'plugin-settings/remote-workspace.json', '{"accessKey":"retired-password"}');
     put(home, 'plugin-data/ssh/secrets.json', '{"key":"x"}');
 
     const { documents } = scanDocuments({ home });
     expect(documents.map((document) => document.key).sort()).toEqual([
       'config.json',
-      'images/p.png',
       'plugin-settings/web-search.json',
       'sessions/a.json',
     ]);
@@ -178,7 +172,7 @@ describe('读写落盘', () => {
     put(home, key, JSON.stringify({ disabled: ['cloud-sync', 'todo'] }));
     expect(JSON.parse(readDocument(home, key).toString()).disabled).toEqual(['todo']);
     expect(scanDocuments({ home }).documents.find((doc) => doc.key === key)?.size).toBe(readDocument(home, key).length);
-    writeDocument(home, key, Buffer.from('{"disabled":["remote-workspace","ask"]}'));
+    writeDocument(home, key, Buffer.from('{"disabled":["ask"]}'));
     expect(JSON.parse(readFileSync(join(home, key), 'utf8')).disabled).toEqual(['ask', 'cloud-sync']);
     removeDocument(home, key);
     expect(JSON.parse(readFileSync(join(home, key), 'utf8')).disabled).toEqual(['cloud-sync']);

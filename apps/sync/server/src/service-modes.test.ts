@@ -77,9 +77,7 @@ it('sync 可以分片存取文件，workspace 只登记设备；交叉路由均�
   for (const [method, path] of [
     ['POST', '/v1/remote/devices'],
     ['GET', '/v1/remote/devices'],
-    ['POST', '/v1/remote/channels'],
     ['DELETE', `/v1/remote/devices/${machineId}`],
-    ['GET', '/v1/remote/channels/a/frames'],
   ])
     expect((await sync(path, method)).status).toBe(404);
 

@@ -1,6 +1,6 @@
 # 自托管 mica-cloud
 
-一个 `combined` 进程同时提供文件同步和远程执行中转。每台电脑在「设置 → 插件 → mica-cloud」填写同一个 HTTPS API 地址和密码，文件同步与本机的共享 / 远程访问都随之自动开启；「同步会话与配置」开关只暂停会话与配置同步，清掉凭据则两者一起断开。详见[插件使用说明](../../plugins/cloud-sync/README.md)。
+一个 `combined` 进程同时提供 JSON 文件同步和设备登记。每台电脑在「设置 → 插件 → mica-cloud」填写同一个 HTTPS API 地址和密码，文件同步与设备登记随之自动开启；「同步会话与配置」开关只暂停 JSON 文件同步，清掉凭据则两者一起停止。详见[插件使用说明](../../plugins/cloud-sync/README.md)。
 
 ## Linux 部署
 
@@ -170,6 +170,6 @@ bun run apps/sync/scripts/migrate-plaintext.ts --account "$ACCOUNT_ID" --shadow 
 
 文件同步 sealed-v3 使用 `/v3/handshake` 登记机器，`/v3/changes` 读取增量，`/v3/documents` 按 `baseVersion` 写入或删除。普通正文先在客户端用 AES-256-GCM 封装；逻辑 hash/size 只作为加密证明的一部分，HTTP 正文、Store `content/` 和分片均为密文。大文档通过 `POST /v3/uploads` 登记，以 `application/octet-stream` 请求体逐片 PUT，提交时服务端只核对密文传输长度、传输 SHA-256 和基线版本，客户端再核对逻辑正文。重复登记返回缺片序号，重复提交返回原回执。下载按密文字节偏移读取，客户端先验传输 hash/size，再验 AES-GCM、逻辑 hash/size。版本冲突返回 HTTP 409 和当前加密元数据。旧 `/v2` 工具保留在隔离的 legacyV2 测试/迁移入口，不由桌面插件调用。
 
-文件传输使用标准 HTTPS，可由部署方审计密文请求。服务端与 Store 读取权限主体不能从普通文件同步对象读取原文；拥有同步密码的客户端负责解密。`GET /health` 必须声明 `fileSync: sealed-v3`，否则桌面客户端拒绝同步且不请求旧 `/v2` 上传路径。旧明文数据库不自动复制到 sealed-v3 空间；已存在的旧本地检查点也会阻断新客户端，须由管理员停写、离线核对后按独立影子库迁移。工作区的 `/v1/remote/*` 加密帧协议保持不变。
+文件传输使用标准 HTTPS，可由部署方审计密文请求。服务端与 Store 读取权限主体不能从普通文件同步对象读取原文；拥有同步密码的客户端负责解密。`GET /health` 必须声明 `fileSync: sealed-v3`，否则桌面客户端拒绝同步且不请求旧 `/v2` 上传路径。旧明文数据库不自动复制到 sealed-v3 空间；已存在的旧本地检查点也会阻断新客户端，须由管理员停写、离线核对后按独立影子库迁移。
 
-工作区使用 `/v1/remote/devices` 登记、发现和注销设备，使用 `/v1/remote/channels` 投递加密帧、长轮询。中转在内存中维护在线状态、通道和近期帧，重启后客户端重新登记。项目目录、会话列表、Ask 和操作回执经加密通道传送，完整项目和执行会话保留在执行电脑。
+设备使用 `/v1/remote/devices` 登记、发现和注销。中转只在内存中维护设备在线状态，重启后客户端重新登记；不保存项目目录、会话列表、消息、工具输出或执行通道。

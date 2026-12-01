@@ -3888,13 +3888,9 @@ export function ChatView({
   onOpenSettings,
   onOpenPluginSettings,
   onSessionRenamed,
-  onShareSession,
-  remoteChat = null,
-  executionTarget = null,
-  onExecutionTargetChange
+  onShareSession
 }) {
-  // 远程会话把同一组方法包在 `remoteChat` 里；本机会话走宿主。
-  const chat = remoteChat || window.mica.chat
+  const chat = window.mica.chat
   const pageVisible = usePageVisible(visible)
   const visibleRef = useLatest(visible)
   const nodeId = node?.id || null
@@ -5431,7 +5427,7 @@ export function ChatView({
       const liveStateVersion = { ...liveStateVersionRef.current }
       restoreQueueVersion = liveStateVersion.queue
       const result = await readChatRestore(
-        remoteChat ? { chat } : window.mica,
+        window.mica,
         { id: nodeId, sessionId, from: historyPageRef.current?.startCursor },
         { ...request, isCurrent: isCurrentRestore, getSessionId: () => sessionIdRef.current }
       )
@@ -7852,19 +7848,16 @@ export function ChatView({
           </div>
           <div className="chat-composer-dock">
           <div className="chat-workspace-toolbar" role="group" aria-label="对话上下文与快捷操作">
-            {/* 插件入口排在最前：切设备是「这条对话在哪台电脑上跑」的入口，比项目、分支更靠前。 */}
             <PluginComposerControls
               session={{
                 id: nodeId,
                 sessionId: node?.sessionId || null,
                 cwd,
-                executionTarget
               }}
               visible={pageVisible}
               isMobile={isMobile}
               appendText={appendComposerText}
               onOpenPluginSettings={onOpenPluginSettings}
-              onExecutionTargetChange={(target) => onExecutionTargetChange?.(nodeId, target)}
             />
             {(workspaceActions || showEmpty) && <>
               {workspaceActions}
