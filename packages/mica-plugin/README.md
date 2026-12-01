@@ -48,6 +48,9 @@ lease 并应用配置后、保存用户输入前执行，可通过事件上的 `
 - `PluginHealthInput.issueKey?` 为固定问题标识，缺省 `runtime`；文件使用 `schemaVersion: 2` 的 `issues` 映射。`read()` 聚合最高严重度、`read(key)` 查一项；`report({level:'ok',...})` 和 `clear(key?)` 只恢复指定项，不隐式清全部。LLM 自动降级独立记在 `llm:degraded`，只有原目标/有效新配置请求成功才恢复，缓存降级请求成功不算恢复。旧单条健康形态不解析。
 - 提示词贡献：`ctx.prompt.section()` 追加一段 system prompt，随插件启停一起出现 / 消失。
 - 会话状态：`ctx.sessionState` 按插件 id 存进会话快照，resume / fork 跟着走。
+- 历史会话读取：`ctx.historicalSessions.listRecent()` 是宿主提供的有界只读投影，返回标题、工作目录、状态与用户 / 助手展示消息，
+  不开放会话 JSON、provider 历史或跨会话写入；需要它的插件在 `requires` 中声明 `historicalSessions`。一次性动作宿主也可提供这项能力，
+  因而能从配置页触发历史整理而不伪造当前会话。
 - 插件自有数据：`ctx.data` 绑定当前 pluginId，页面、系统启动器与 headless 共用同一份 JSON、
   CAS 版本、跨进程锁与原子写；与会话无关，不随新会话清空或随 fork 复制。
   清单声明 `requires: ["data"]`，缺少 `paths.config` 的宿主整插件跳过；宿主不能直接注入 data 句柄。

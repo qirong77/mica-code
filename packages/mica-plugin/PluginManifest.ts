@@ -216,6 +216,7 @@ export const PLUGIN_REQUIREMENTS = [
   'events',
   'git',
   'hooks',
+  'historicalSessions',
   'llm',
   'operations',
   'prompt',

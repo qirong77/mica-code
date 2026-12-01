@@ -32,7 +32,13 @@ import {
   sessionRowDropPosition
 } from './session-dnd'
 import { groupRecentRows } from './recent-buckets'
-import { SESSION_FILTER_MODES, filterDrafts, filterSessions, sessionFilterMode } from './session-filter'
+import {
+  SESSION_FILTER_MODES,
+  filterDrafts,
+  filterSessions,
+  localOnlySessions,
+  sessionFilterMode
+} from './session-filter'
 import { orderRecentDrafts } from './recent-drafts'
 import { planSessionReveal } from './session-reveal'
 import {
@@ -145,6 +151,16 @@ const FILTER_NOW_TICK_MS = 60_000
 // 档位解释只出现在悬停提示里：侧栏是 260px，按钮上再带一行说明就挤成两行了。
 const filterHint = (mode) =>
   mode.hours ? `最近 ${mode.hours} 小时更新过的会话` : '全部会话（默认）'
+
+/** 时间档按钮与「本机」开关共用一套尺寸：一行里两个维度，但按钮必须长得一样。 */
+const FILTER_CHIP_STYLE = {
+  flex: '1 0 auto',
+  height: 24,
+  paddingInline: 6,
+  fontSize: 11.5,
+  fontWeight: 500,
+  borderRadius: 6
+}
 
 /** 侧栏里「就是这一条」的闪烁时长：够看清位置，又不至于一直亮着抢注意力。 */
 const REVEAL_FLASH_MS = 1600
@@ -510,7 +526,7 @@ export function SessionTree({
     DEFAULT_SESSION_TREE_UI_STATE
   )
   const treeState = normalizeSessionTreeUiState(storedTreeState)
-  const { query, rangeId, filterOpen, filterMode, filterLimit, recentLimit } = treeState
+  const { query, rangeId, filterOpen, filterMode, localOnly, filterLimit, recentLimit } = treeState
   const updateTreeState = useCallback(
     (patch) => setStoredTreeState((current) => updateSessionTreeUiState(current, patch)),
     [setStoredTreeState]
@@ -549,12 +565,24 @@ export function SessionTree({
     [pins, projects]
   )
 
-  const roots = useMemo(() => sessionRoots(sessions), [sessions])
+  // 「本机」和时间档是两条轴：时间档只问「最近多久」，它只问「谁写下的」，同一份
+  // 列表先后收窄。它默认打开，也不会跟着「收起漏斗＝回到不筛」复位——那是时间档的
+  // 规则，而这一枚回答的是「这份侧栏是谁的清单」。
+  const visibleSessions = useMemo(
+    () => (localOnly ? localOnlySessions(sessions) : sessions),
+    [localOnly, sessions]
+  )
+  // 被它挡住的外机会话条数：列表因此空掉时，用这一条说清「不是没有会话」。
+  const hiddenRemoteCount = localOnly ? sessions.length - visibleSessions.length : 0
+
+  const roots = useMemo(() => sessionRoots(visibleSessions), [visibleSessions])
   const effectiveSectionOf = useCallback(
     (sessionId) => inheritedSessionSection(sessionId, roots, { pins, projects }),
     [roots, pins, projects]
   )
-  const pinned = useMemo(
+  // 置顶算两遍：眼睛看的是 `pinned`，拖拽重排仍按完整清单算（见 `sectionItems`）——
+  // 否则被挡住的外机会话会从 session-sort.json 的 pinned 顺序里被悄悄抹掉。
+  const pinnedAll = useMemo(
     () =>
       orderSessions(
         sessions.filter((session) => effectiveSectionOf(session.id).section === 'pinned'),
@@ -563,12 +591,16 @@ export function SessionTree({
       ),
     [sessions, effectiveSectionOf, pins, sortOrder.pinned]
   )
+  const pinned = useMemo(
+    () => (localOnly ? localOnlySessions(pinnedAll) : pinnedAll),
+    [localOnly, pinnedAll]
+  )
   const recentCandidates = useMemo(
     () =>
-      sessions
+      visibleSessions
         .filter((session) => effectiveSectionOf(session.id).section === 'recent')
         .sort(byUpdatedDesc),
-    [sessions, effectiveSectionOf]
+    [visibleSessions, effectiveSectionOf]
   )
   const recentPage = useMemo(
     () => paginateSessionTrees(recentCandidates, roots, recentLimit),
@@ -629,12 +661,22 @@ export function SessionTree({
     const request = pendingRevealRef.current
     if (!request) return
     if (searching) return
+    // 目标被「本机」挡在外面时先放开它：否则展开的是别的分区，要找的那一行根本不在
+    // 树里，用户等到的只是一次什么都没有的闪烁。请求留着，下一轮在完整的树上落地。
+    if (
+      localOnly &&
+      request.sessionId &&
+      sessions.some((session) => session.id === request.sessionId && session.remoteSource)
+    ) {
+      updateTreeState({ localOnly: false })
+      return
+    }
     pendingRevealRef.current = null
     const plan = planSessionReveal({
       sessionId: request.sessionId || null,
       nodeId: request.nodeId || null,
       draftGroupId: request.nodeId ? draftGroups?.[request.nodeId] || null : null,
-      sessions,
+      sessions: visibleSessions,
       pins,
       projects,
       collapsedSections,
@@ -674,6 +716,7 @@ export function SessionTree({
     collapsedGroups,
     collapsedSections,
     draftGroups,
+    localOnly,
     pins,
     projects,
     recentCandidates,
@@ -684,7 +727,8 @@ export function SessionTree({
     setCollapsedChildIds,
     setCollapsedGroups,
     setCollapsedSections,
-    updateTreeState
+    updateTreeState,
+    visibleSessions
   ])
 
   // 展开是异步的（要等这一轮渲染把行画出来），所以滚进视野放在下一帧再找；
@@ -720,7 +764,7 @@ export function SessionTree({
 
   const groupSessions = useMemo(() => {
     const map = new Map()
-    for (const session of sessions) {
+    for (const session of visibleSessions) {
       const { section, groupId } = effectiveSectionOf(session.id)
       if (section !== 'project') continue
       if (!map.has(groupId)) map.set(groupId, [])
@@ -730,7 +774,7 @@ export function SessionTree({
       map.set(groupId, orderSessions(items, sortOrder[`project:${groupId}`] || [], byUpdatedDesc))
     }
     return map
-  }, [sessions, effectiveSectionOf, sortOrder])
+  }, [visibleSessions, effectiveSectionOf, sortOrder])
 
   /** 分组里的渲染顺序（带派生嵌套）。归属与折叠状态仍来自上面那份平铺列表。 */
   const groupRows = useMemo(() => {
@@ -867,6 +911,8 @@ export function SessionTree({
    * 快捷筛选：几档时间窗口互斥，生效时整份列表平铺（按 updatedAt 倒序、沿用 Recent 的
    * 今天 / 昨天 / 近七天分桶）。分区与分组不再参与——这一档问的是「最近在动的都有
    * 哪些」，不是「它们各自归在哪儿」；置顶会话照样会出现，只是行首多一枚图钉说明身份。
+   * 「本机」不参与这次平铺：它只是从平铺结果里去掉外机会话，档位仍是「全部」时侧栏
+   * 照旧是 Pinned / Projects / Recent。
    */
   const filtering = filterOpen && sessionFilterMode(filterMode).id !== 'all'
   // 只有真的在筛（漏斗打开、档位不是「全部」）才挂这个计时器，收起即停。
@@ -880,8 +926,8 @@ export function SessionTree({
   }, [filtering, filterMode])
   const filterCandidates = useMemo(() => {
     if (!filtering) return []
-    return filterSessions(sessions, filterMode, { now: filterNow }).sort(byUpdatedDesc)
-  }, [filtering, filterMode, filterNow, sessions])
+    return filterSessions(visibleSessions, filterMode, { now: filterNow }).sort(byUpdatedDesc)
+  }, [filtering, filterMode, filterNow, visibleSessions])
   // 新对话（还没落盘的草稿）没有时间戳，进不了 filterSessions，但它们是「刚刚开的」，
   // 和 Recent 一样排在这一屏最前面——否则刚点完「新对话」一切档位就找不到它了。
   const filterDraftRows = useMemo(
@@ -912,7 +958,8 @@ export function SessionTree({
       filterLimit: SESSION_TREE_FILTER_PREVIEW_LIMIT
     })
   }
-  // 收起漏斗仍退出筛选并回到「全部」；这个结果会持久化，重启后不会把用户带回隐藏的筛选。
+  // 收起漏斗仍退出时间筛选并回到「全部」；这个结果会持久化，重启后不会把用户带回
+  // 隐藏的时间窗口。「本机」不在这条规则里：它是常驻范围（默认就开着），收起时保持原样。
   const toggleFilter = () => {
     if (!filterOpen) {
       updateTreeState({ filterOpen: true })
@@ -1127,7 +1174,8 @@ export function SessionTree({
     ['delete-group', '删除分组', true]
   ]
 
-  const sectionItems = { pinned }
+  // 拖拽重排用完整的置顶清单：眼睛看不到的外机会话也留在 session-sort.json 里。
+  const sectionItems = { pinned: pinnedAll }
   const sectionOrderKey = (section, groupId) =>
     section === 'project' ? `project:${groupId}` : section
 
@@ -1929,12 +1977,14 @@ export function SessionTree({
               <IconFilter size={14} />
             </ArcoAction>
           </div>
-          {/* 几档互斥，默认「全部」：它不筛任何东西，列表照旧是 Pinned / Projects /
+          {/* 时间档互斥，默认「全部」：它不筛任何东西，列表照旧是 Pinned / Projects /
               Recent。选其余档时列表整体变平铺（见下面的 filterBlocks 分支）。
+              「本机」是另一条轴：它和任何一档时间并存，只去掉别的电脑写下的会话，
+              不参与平铺，默认按下。两枚同时亮着不是矛盾——「全部时间、只看本机」。
               按钮按内容定宽（`min-w-fit`，标签不换行不截断），侧栏宽时均分剩余空间、
               窄时整行横向滚动——滚动条全局隐藏，所以看起来只是最右边那个被切掉半截，
               这正是「右边还有」的提示。搜索接管列表时不显示这一行——两个入口同时在
-              屏上会分不清谁在过滤谁。 */}
+              屏上会分不清谁在过滤谁；搜索也不受「本机」限制（它本来就在全库里找）。 */}
           {filterOpen && !searching && (
             <div
               role="group"
@@ -1951,19 +2001,28 @@ export function SessionTree({
                   appearance={filterMode === mode.id ? 'primary' : 'secondary'}
                   className="min-w-fit whitespace-nowrap"
                   // 共享 Arco 按钮的未分层 flex: none 会压过 Tailwind 的 flex-1。
-                  style={{
-                    flex: '1 0 auto',
-                    height: 24,
-                    paddingInline: 6,
-                    fontSize: 11.5,
-                    fontWeight: 500,
-                    borderRadius: 6
-                  }}
+                  style={FILTER_CHIP_STYLE}
                   onClick={() => chooseFilter(mode.id)}
                 >
                   {mode.label}
                 </ArcoAction>
               ))}
+              <ArcoAction
+                type="button"
+                aria-pressed={localOnly}
+                title={
+                  localOnly
+                    ? '只显示本机创建的会话（点一下连其他电脑同步来的也显示）'
+                    : '正在显示其他电脑同步来的会话（点一下只看本机）'
+                }
+                tone={localOnly ? 'accent' : undefined}
+                appearance={localOnly ? 'primary' : 'secondary'}
+                className="min-w-fit whitespace-nowrap"
+                style={FILTER_CHIP_STYLE}
+                onClick={() => updateTreeState({ localOnly: !localOnly })}
+              >
+                本机
+              </ArcoAction>
             </div>
           )}
           {searching && (
@@ -2181,7 +2240,9 @@ export function SessionTree({
                   </>
                 ) : (
                   <p className="py-1 pr-2 text-xs text-fg-dim" style={{ paddingLeft: NAME_OFFSET }}>
-                    暂无最近会话。
+                    {hiddenRemoteCount > 0
+                      ? `本机暂无最近会话；其他电脑的 ${hiddenRemoteCount} 条被「本机」挡住了。`
+                      : '暂无最近会话。'}
                   </p>
                 ))}
             </section>

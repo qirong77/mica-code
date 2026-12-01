@@ -26,6 +26,7 @@ describe('session tree ui state', () => {
       rangeId: '30d',
       filterOpen: true,
       filterMode: '12h',
+      localOnly: false,
       recentLimit: 16,
       filterLimit: 60
     })
@@ -35,9 +36,17 @@ describe('session tree ui state', () => {
       rangeId: '30d',
       filterOpen: true,
       filterMode: '12h',
+      localOnly: false,
       recentLimit: 16,
       filterLimit: 60
     })
+  })
+
+  it('「本机」默认打开，只有明确的 false 才关掉', () => {
+    expect(DEFAULT_SESSION_TREE_UI_STATE.localOnly).toBe(true)
+    expect(normalizeSessionTreeUiState({}).localOnly).toBe(true)
+    expect(normalizeSessionTreeUiState({ localOnly: 'no' }).localOnly).toBe(true)
+    expect(normalizeSessionTreeUiState({ localOnly: false }).localOnly).toBe(false)
   })
 
   it('supports functional updates without dropping another persisted field', () => {

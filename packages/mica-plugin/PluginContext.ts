@@ -128,6 +128,34 @@ export type PluginSessionRenameOptions = {
 };
 
 /**
+ * A bounded, read-only view of a persisted session for plugins that need
+ * cross-session context (for example, a memory curator).  The host decides
+ * which sessions are eligible and never exposes provider messages here; this
+ * is the same UI-facing conversation projection available on the current
+ * session.
+ */
+export type PluginHistoricalSession = PluginSessionInfo & {
+  createdAt: string;
+  updatedAt: string;
+  turnState: 'running' | 'completed' | 'aborted' | 'error';
+  messages: MicaUiConversationMessage[];
+};
+
+export type PluginHistoricalSessionOptions = {
+  /** Maximum number of persisted sessions to inspect. Hosts clamp this. */
+  limit?: number;
+  /** Only sessions updated at or after this Unix timestamp are returned. */
+  updatedAfter?: number;
+  /** Only sessions updated before this Unix timestamp are returned. */
+  updatedBefore?: number;
+};
+
+export type PluginHistoricalSessionApi = {
+  listRecent(options?: PluginHistoricalSessionOptions): PluginHistoricalSession[];
+};
+
+
+/**
  * 会话访问面。
  *
  * 插件只拿得到「当前这一条会话」的只读视图和改名入口：写历史、改快照、跨会话都留
@@ -139,6 +167,14 @@ export type PluginSessionApi = {
   describe(owner?: unknown): PluginSessionInfo | null;
   /** 已提交的对话消息（UI 视角，不含 notice 与工具消息）。 */
   messages(owner?: unknown): MicaUiConversationMessage[];
+  /**
+   * Read a bounded set of persisted sessions, newest first.
+   *
+   * This is intentionally a separate read-only projection: plugins must not
+   * open session JSON files or mutate another session's history themselves.
+   * Hosts without a persistent session store may omit it.
+   */
+  listRecent?(options?: PluginHistoricalSessionOptions): PluginHistoricalSession[];
   /**
    * 改名。
    *
@@ -167,6 +203,8 @@ export type PluginContext = {
    * 会话访问面。`exec` 的 headless 宿主也提供，只是没有 UI 侧的副作用。
    */
   session?: PluginSessionApi;
+  /** Read-only access to bounded persisted session projections, including action-only hosts. */
+  historicalSessions?: PluginHistoricalSessionApi;
   /**
    * 本插件在**当前会话**里的持久状态。
    *

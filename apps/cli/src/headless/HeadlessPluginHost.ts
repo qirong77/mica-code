@@ -37,6 +37,8 @@ import { createPluginSubagentHost } from '../agents/PluginSubagentHost.js';
 import { capturePluginModelUsageRecorder, createPluginModels } from '../plugins/pluginModels.js';
 import type { SubagentTaskManager } from '../agents/SubagentTaskManager.js';
 import type { SessionController } from '../session/SessionController.js';
+import { micaSession } from '@packages/mica-session/index.js';
+import { listPluginHistoricalSessions } from '../plugins/pluginSessionHistory.js';
 import { commandHostToken } from '@packages/mica-builtin-commands/commandHost.js';
 import { createPluginPaths } from '../plugins/pluginPaths.js';
 import {
@@ -329,6 +331,7 @@ export function createHeadlessPluginHost(options: HeadlessPluginHostOptions): He
   };
 
   const paths = createPluginPaths();
+  const sessionStore = micaSession.createStore();
 
   const baseContext: PluginBaseContext = {
     paths,
@@ -377,8 +380,12 @@ export function createHeadlessPluginHost(options: HeadlessPluginHostOptions): He
       // 用户眼前的那份对话（落盘快照），不是 provider history：后者在 compact 后是摘要，
       // 刚恢复还没跑过轮次的会话在进程里甚至是空的。
       messages: () => sessionController.getConversationMessages(),
+      listRecent: (historyOptions) => listPluginHistoricalSessions(sessionStore, historyOptions),
       rename: (title, renameOptions) =>
         sessionController.renameCurrent(title, { source: renameOptions?.source ?? 'auto' }),
+    },
+    historicalSessions: {
+      listRecent: (historyOptions) => listPluginHistoricalSessions(sessionStore, historyOptions),
     },
     sessionStateFor: (pluginId) => ({
       get: () => agent.getPluginState(pluginId),

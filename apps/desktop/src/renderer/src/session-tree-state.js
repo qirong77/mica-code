@@ -9,6 +9,8 @@ export const DEFAULT_SESSION_TREE_UI_STATE = Object.freeze({
   rangeId: DEFAULT_SESSION_SEARCH_RANGE,
   filterOpen: false,
   filterMode: 'all',
+  // 「本机」默认打开：侧栏先是一份本机清单，其他电脑同步来的会话要看再关掉。
+  localOnly: true,
   recentLimit: 6,
   filterLimit: SESSION_TREE_FILTER_PREVIEW_LIMIT
 })
@@ -29,6 +31,8 @@ export function normalizeSessionTreeUiState(value) {
     rangeId: sessionSearchRange(source.rangeId).id,
     filterOpen: source.filterOpen === true,
     filterMode: sessionFilterMode(source.filterMode).id,
+    // 只有明确的 false 才表示用户关掉过；旧状态文件里没有这个键，按默认值打开。
+    localOnly: source.localOnly !== false,
     recentLimit: positiveLimit(source.recentLimit, DEFAULT_SESSION_TREE_UI_STATE.recentLimit),
     filterLimit: positiveLimit(source.filterLimit, DEFAULT_SESSION_TREE_UI_STATE.filterLimit)
   }

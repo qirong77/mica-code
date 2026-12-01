@@ -9,6 +9,8 @@ import { createPluginModels } from '../plugins/pluginModels.js';
 import { createPluginPaths } from '../plugins/pluginPaths.js';
 import { appendPluginUsage } from '../plugins/usageLedger.js';
 import { isAbsolute } from 'node:path';
+import { micaSession } from '@packages/mica-session/index.js';
+import { listPluginHistoricalSessions } from '../plugins/pluginSessionHistory.js';
 
 /**
  * 一次性执行某个插件的配置页动作（配置页的「注册」「测试连接」这类按钮走这里）。
@@ -47,6 +49,7 @@ export async function runPluginAction(options: PluginActionRunOptions): Promise<
     return { ok: false, code: 'invalid_cwd', error: '插件动作的 cwd 必须是绝对路径' };
   }
   const paths = createPluginPaths();
+  const sessionStore = micaSession.createStore();
   const plugins = new micaPlugin.PluginManager();
   const commands = new micaCommands.CommandRegistry();
   const hooks = new micaPlugin.HookRegistry();
@@ -83,6 +86,9 @@ export async function runPluginAction(options: PluginActionRunOptions): Promise<
     await plugins.setupAll(
       {
         paths,
+        historicalSessions: {
+          listRecent: (historyOptions) => listPluginHistoricalSessions(sessionStore, historyOptions),
+        },
         services,
         hooks,
         commands,

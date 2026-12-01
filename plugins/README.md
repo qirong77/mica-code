@@ -15,6 +15,8 @@
 
 [Long Reply Digest](reply-digest/README.md) 在成功回合结束后识别过长的 Agent 回复，先展示运行中摘要卡，再调用模型并原位更新简短摘要；失败或取消会停止运行态，各轮摘要分别保留，短回复不会额外调用模型。
 
+[Memory](memory/README.md) 按用户档案、已定义领域和仓库项目三层保存跨会话事实，只把当前会话适用的层注入提示词；新会话后台整理近期已闲置的历史会话，自动整理不写用户档案，也不保存规则、临时状态或凭据。
+
 [Mica Maccy](mica-maccy/README.md) 提供 macOS 本地剪贴板历史：⇧⌘C 或菜单栏图标唤出，搜索与预览文字、富文本、图片和文件引用，点一下复制、⌥ 点击回贴，固定与整理在右键菜单里，历史按 31 天自动过期。监听由桌面启动器独立承载，不依赖聊天会话；隐私过滤、存储与菜单栏行为都在插件内。
 
 所有插件（含用户插件和一次性动作）自动接入宿主的 `operation.start/finish` 元数据日志， 新信封绑定装载版本及 pid/generation，后台重复 success/skipped/waiting合并为每分钟心跳计数；首次终态、失败、取消与状态转换不采样。覆盖工具/命令、面板/动作、菜单、后台 tick、数据、hook 与装配/释放；独立 MCP/launcher 不依赖主对话轨迹。内部步骤可调用 `ctx.operations?.run('固定操作名', task, { signal })`。禁止传正文、命令、路径、地址或异常原文；处理器完成不代表业务验收。随包页面/卡片/启动器的实际曝光与点击由共享容器记录，预取和轮询不算曝光。
@@ -279,7 +281,7 @@ const { text } = await llm.request({ purpose: '自动起标题', system, user })
 插件应按 owner 隔离自己的临时状态。
 
 `requires` 要写全插件实际触碰的每一面 `ctx.*`：`actions`、`background`、`commands`、`data`、`desktop`、`events`、`hooks`、`prompt`、
-`session`、`sessionMenu`、`sessionSettings`、`sessionState`、`settings`、`skills`、`subagents`、`tools`、`ui`、`git`、`runtime`、`agent`、`models`、`llm`、`operations`。宿主缺哪个，
+`session`、`historicalSessions`、`sessionMenu`、`sessionSettings`、`sessionState`、`settings`、`skills`、`subagents`、`tools`、`ui`、`git`、`runtime`、`agent`、`models`、`llm`、`operations`。宿主缺哪个，
 插件就整块不装配，并在 `plugin-status.json` 里记一条 `skipped`（配置页显示「已跳过」与缺的能力名）。
 这条跳过**不写插件的健康状态**：缺哪一面取决于当前宿主（TUI / `mica exec` 没有 `desktop`），
 写进所有宿主共享的 `plugin-health` 会让桌面端显示一条别的宿主留下的「待配置」。
@@ -317,6 +319,11 @@ checkpoint 摘要（工具过程不进摘要输入）。它只在能独占写会
 `sessionMenu` 是会话菜单的动作注册口（`ctx.sessionMenu.register`）：桌面端与远程会话宿主
 （`app-server --session-menu-host`）都提供，但它**不**连带 `desktop`——只开菜单这一面，
 没有面板与桌面入口（见「会话菜单」一节）。
+
+`historicalSessions` 是跨会话整理所需的只读能力：`ctx.historicalSessions.listRecent()` 返回宿主按时间、数量
+和更新时间范围裁剪过的持久会话投影，只包含标题、工作目录、状态和用户 / 助手展示消息，不开放会话 JSON、provider 历史或写入接口。
+插件必须自己进一步过滤闲置、顶层会话和已处理版本；没有持久会话存储的宿主不提供这项能力。需要它的插件在清单中声明
+`requires: ["historicalSessions"]`，一次性动作宿主可以提供该只读列表而不提供当前会话。
 `ask` 是「问用户一个问题并等回答」（`ctx.ask.request`）：把一道选择题交给客户端画出来，用户在
 页面上点一个，答案回到**同一次迭代**——不追加消息、不开新一轮。插件给的是题目与选项，等多久、
 用户点了哪个、超时怎么结束都由宿主管；选项上的 `prompt`（选中后作为指令回到工具结果）和

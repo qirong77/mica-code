@@ -59,6 +59,7 @@ Capabilities 可按插件查看实际工具、技能和提示词贡献。工具�
 ### session / sessionState / sessionSettings
 
 - 插件感知会话用 `ctx.session`：`describe(owner)`（含 `cwd`，按工作区归档的插件读它而不是缓存进程 cwd）、`messages(owner)`、`rename(title, { owner, source })`；`source: 'auto'` 在人工命名过时被拒绝。
+- 需要从历史会话提炼跨会话事实的插件用 `ctx.historicalSessions.listRecent(options)`：宿主只交出有界的持久会话投影（标题、cwd、状态和用户 / 助手展示消息），不开放会话 JSON、provider 历史或跨会话写入；插件清单必须声明 `historicalSessions`，没有持久会话存储的宿主不提供它。一次性动作宿主可以提供这份投影，供配置页动作生成首批数据。
 - 插件里**跨会话共享的数据不能拿会话 id 当身份**：档案按「这份需求 / 这个项目」存，会话只留一个指针（`ctx.sessionState`）；指针缺失或被覆盖时按稳定键认回已有档案，绝不因为换了会话（fork、重开、镜像丢失）就另起一份空的——用户看到的是「我记过的东西又没了」。
 - 需要按会话调整的设置项标 `perSession`：默认值仍是 `settings`（配置页写），会话里只存**改过**的键（`pluginSessionSettings[pluginId]`），没改过的继续跟随默认值。插件读 `ctx.sessionSettings.get()`（合并后的生效值），界面由 `mica/pluginSettings/get|set` 驱动，桌面端从会话设置→插件进入。只存改过的键是硬约束：整份存会把当时的默认值固化进老会话。
 
