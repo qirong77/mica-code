@@ -2,7 +2,32 @@
 
 一个 `combined` 进程同时提供 JSON 文件同步和设备登记。每台电脑在「设置 → 插件 → mica-cloud」填写同一个 HTTPS API 地址和密码，文件同步与设备登记随之自动开启；「同步会话与配置」开关只暂停 JSON 文件同步，清掉凭据则两者一起停止。详见[插件使用说明](../../plugins/cloud-sync/README.md)。
 
-## Linux 部署
+## 服务端实现
+
+**生产服务端是 Go 实现**，在 `qirong-application` 仓库的 `apps/mica-cloud-server/fe/`
+（单文件静态二进制，不依赖 Node / Bun）。它对外提供完全相同的 HTTP 契约：`/health`、
+`/v3/handshake`、`/v3/status`、`/v3/changes`、`/v3/documents`、`/v3/documents/chunk`、
+`/v3/uploads/*` 与 `/v1/remote/devices*`，同样按 `x-mica-sync-token` 派生账号、同样写入
+Store 的 `accounts-v3/<accountId>/`，所以切换实现不需要改动客户端或迁移数据。
+
+本目录的 TypeScript 服务端（`server/src/`）保留三种用途，不再是部署目标：
+
+1. 协议的参考实现 —— 新增或修改接口时先改这里，再同步到 Go；
+2. 本地开发与单测（`bun run apps/sync/server/src/main.ts`）；
+3. 端到端对拍 —— `scripts/verify-cloud-sync.sh` 默认跑它，把 `MICA_SYNC_SERVER_BIN`
+   指向 Go 二进制即可用同一套断言验证两个实现：
+
+   ```bash
+   MICA_SYNC_SERVER_BIN=/path/to/mica-cloud-server-be bash scripts/verify-cloud-sync.sh
+   ```
+
+文件同步与设备登记的接口、Store 对象布局、sealed-v3 传输口径在两个实现之间必须保持一致；
+改动任一侧都要跑上面两条命令，两条的断言结果应当逐条相同。
+
+## Linux 部署（参考实现）
+
+下面的步骤用于自建实例或验证参考实现本身，使用 Bun 直接运行本仓库的 TypeScript。
+日本机上的生产实例不这样部署，见上一节。
 
 以下以新装的 Debian 12、Bash、systemd 和可用 `sudo` 的账户为例。服务使用 Bun 直接运行仓库中的 TypeScript。若服务器已经有同步数据，请先阅读[已有实例升级](#已有实例升级)。
 

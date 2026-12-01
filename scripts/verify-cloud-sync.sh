@@ -6,6 +6,11 @@
 #
 #   scripts/verify-cloud-sync.sh [真实会话目录]
 #
+# 服务端默认跑仓库里的 TypeScript 参考实现。生产服务端是 Go 实现
+# （qirong-application/apps/mica-cloud-server/fe），用同一条脚本验证它：
+#
+#   MICA_SYNC_SERVER_BIN=/path/to/mica-cloud-server-be scripts/verify-cloud-sync.sh
+#
 # 默认使用生成的会话。结束时打印每条断言的结果，任一失败返回非零。
 set -uo pipefail
 
@@ -50,8 +55,14 @@ sync_home() { verify_home "$1" sync; }
 head_line "启动同步服务（${BASE}）"
 mkdir -p "${SERVER_DATA}" "${HOME_A}/sessions" "${HOME_B}/sessions"
 printf '%s' "${PASSPHRASE}" | MICA_SYNC_DATA="${SERVER_DATA}" "${REPO_ROOT}/apps/sync/scripts/set-password.sh" || exit 1
-MICA_SYNC_DATA="${SERVER_DATA}" MICA_SYNC_PORT="${PORT}" \
-  bun run "${REPO_ROOT}/apps/sync/server/src/main.ts" >"${WORK}/server.log" 2>&1 &
+if [[ -n "${MICA_SYNC_SERVER_BIN:-}" ]]; then
+  # 二进制实现：同一份准入文件、同一个端口、同一套断言。
+  MICA_SYNC_DATA="${SERVER_DATA}" MICA_SYNC_PORT="${PORT}" \
+    "${MICA_SYNC_SERVER_BIN}" >"${WORK}/server.log" 2>&1 &
+else
+  MICA_SYNC_DATA="${SERVER_DATA}" MICA_SYNC_PORT="${PORT}" \
+    bun run "${REPO_ROOT}/apps/sync/server/src/main.ts" >"${WORK}/server.log" 2>&1 &
+fi
 SERVER_PID=$!
 for _ in $(seq 1 50); do
   if curl -fsS "${BASE}/health" >/dev/null 2>&1; then break; fi
