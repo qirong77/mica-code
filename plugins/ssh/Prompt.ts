@@ -3,7 +3,7 @@ import { readData } from './Hosts.js';
 import { scopedHosts, type SshScope } from './Scope.js';
 
 /**
- * 注入 system prompt 的那一段：本次会话可用的主机与缺少配置时的指引。
+ * 注入 system prompt 的那一段：本次会话可用的主机与缺少会话范围时的指引。
  * 脚本、并发、超时与输出的用法留在工具描述中。
  *
  * 清单进 prompt 而不是让模型先调一次 `ssh_hosts`：那是一次完整的模型往返，而「这台
@@ -60,6 +60,9 @@ export function renderPromptSection(hosts: SshHost[], total = hosts.length, shel
 export function createPromptSection(dataFile: string, scope: SshScope, shellApiUrl: () => string = () => ''): () => string {
   return () => {
     const data = readData(dataFile);
+    // 没有任何 SSH 主机时，插件不应为了提示用户配置 SSH 而占用 system prompt。
+    // 面板仍然可以正常展示，新增机器后下一轮会自动出现这段动态提示词。
+    if (data.hosts.length === 0) return '';
     return renderPromptSection(scopedHosts(data, scope.explicit()), data.hosts.length, shellApiUrl());
   };
 }

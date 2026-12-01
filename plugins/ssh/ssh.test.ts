@@ -12,7 +12,7 @@ import {
   shellQuote,
   type RemoteContext,
 } from './Remote.js';
-import { renderPromptSection } from './Prompt.js';
+import { createPromptSection, renderPromptSection } from './Prompt.js';
 import { createTools, findMutatingHint, formatResult, formatSessionResult, type ToolDeps } from './Tools.js';
 import type { PluginToolDescriptor } from '@packages/mica-tools/PluginTool.js';
 import { createPanelHandler } from './Panel.js';
@@ -337,6 +337,12 @@ describe('只读工具的命令护栏', () => {
 });
 
 describe('prompt 段落', () => {
+  it('没有配置机器时不插入 SSH 提示词', () => {
+    const dataFile = join(dir, 'data.json');
+    writeData(dataFile, emptyData());
+    expect(createPromptSection(dataFile, createNoopScope())()).toBe('');
+  });
+
   it('没配置机器时指向面板，不让模型自己 ssh', () => {
     const text = renderPromptSection([]);
     expect(text).toContain('「SSH」');
