@@ -30,24 +30,23 @@ describe('formatMemorySection', () => {
   it('renders the layers that apply and nothing else', () => {
     const section = formatMemorySection([
       snapshot({ title: '用户档案', entries: ['用户常用中文'] }),
-      snapshot({ title: '项目记忆 · mica-code', key: 'project:mica', entries: ['测试用 bun run test'] }),
+      snapshot({ title: '常用目录', key: 'directory', entries: ['目录：/repo/mica-code —— 用途：Mica Code 开发'] }),
     ]);
 
     expect(section).toContain('用户档案');
     expect(section).toContain('用户常用中文');
-    expect(section).toContain('项目记忆 · mica-code');
-    expect(section).toContain('测试用 bun run test');
-    expect(section).not.toContain('领域记忆');
+    expect(section).toContain('常用目录');
+    expect(section).toContain('Mica Code 开发');
   });
 
   it('skips a layer whose store is empty instead of printing an empty heading', () => {
     const section = formatMemorySection([
       snapshot({ title: '用户档案', entries: ['用户常用中文'] }),
-      snapshot({ title: '领域记忆 · 租车', key: 'domain:zuche', entries: [] }),
+      snapshot({ title: '常用目录', key: 'directory', entries: [] }),
     ]);
 
     expect(section).toContain('用户档案');
-    expect(section).not.toContain('领域记忆');
+    expect(section).not.toContain('常用目录');
   });
 
   it('keeps pinned entries ahead of unpinned ones', () => {
@@ -85,7 +84,7 @@ describe('formatMemorySection', () => {
     const entries = ['a'.repeat(60), 'b'.repeat(60), 'c'.repeat(60)];
     const section = formatMemorySection([snapshot({ entries, budget: 70 })]);
 
-    expect(section).toContain('另有 2 条更早的未展示');
+    expect(section).toContain('另有 2 条未展示');
     expect(section).not.toContain('b'.repeat(60));
   });
 });
@@ -139,7 +138,7 @@ describe('MemorySnapshotCache', () => {
   });
 
   it('reloads when the scope signature changes', () => {
-    // `/cd` 到另一个仓库之后，注入的项目记忆必须跟着换。
+    // 签名变化时丢弃冻结快照；实际插件的两类背景使用固定签名。
     const cache = new MemorySnapshotCache();
     let loads = 0;
     const loader = {

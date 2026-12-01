@@ -10,26 +10,24 @@ import { scopeFile, scopeKey, scopeLabel, scopeTitle, type MemoryScope } from '.
  * 编辑器里读、改、删，不需要界面。文件里没有元数据、没有数据库、没有向量索引。
  *
  * **存储与注入是解耦的**：文件里可以放多少条不受限制（只有 20000 字符的失控保护），
- * 注入按各层的预算挑选。旧设计把「预算」同时当写入硬限制，结果是三块全写满之后
- * 写入永远失败，模型只能 `patch` 覆盖它读不懂的旧条目，把记忆改得千奇百怪。
+ * 注入按两类背景分别挑选。预算只是 prompt 注入上限，不是写入硬限制。
  *
  * 条目前缀 `! ` 表示 pin：注入时优先保留，预算紧张也不会被挤掉。
  */
 
 export const MEMORY_DIR_NAME = 'memory';
 
-export type MemoryBudgetKey = 'profile' | 'project' | 'domain';
+export type MemoryBudgetKey = 'profile' | 'directory';
 
 export type MemoryBudgets = Record<MemoryBudgetKey, number>;
 
 /**
  * 注入预算：每个请求都要为它付一次 token，所以按作用域分别给额度。
- * 真实用法里绝大多数会话只有 profile 这一层有内容，约 300 tokens。
+ * 用户偏好和目录清单各自有预算，避免目录列表挤掉用户偏好。
  */
 export const DEFAULT_MEMORY_BUDGETS: MemoryBudgets = {
   profile: 1600,
-  project: 2400,
-  domain: 2400,
+  directory: 3200,
 };
 
 /** 单条记忆的上限：一条占满全部预算时，整理器就没法只删掉一部分了。 */
@@ -41,7 +39,7 @@ export const MAX_ENTRY_CHARS = 1000;
  */
 export const MAX_STORE_CHARS = 20_000;
 
-/** 一次工具调用的操作上限，避免模型用一条调用重写整个仓库。 */
+/** 一次后台整理的操作上限，避免模型用一轮重写整份用户背景。 */
 export const MAX_OPERATIONS = 10;
 
 export type MemoryOperation =
@@ -53,11 +51,11 @@ export type MemoryStoreSnapshot = {
   scope: MemoryScope;
   /** 稳定的作用域键，缓存与 UI 用它。 */
   key: string;
-  /** 段落标题：`用户档案` / `项目记忆 · mica-code` / `领域记忆 · 租车`。 */
+  /** 段落标题：`用户偏好` / `常用目录`。 */
   title: string;
   /** 文件路径（绝对）。 */
   path: string;
-  /** 给人看的相对路径，例如 `PROFILE.md`、`projects/mica-code-12de4a5d.md`。 */
+  /** 给人看的相对路径，例如 `PROFILE.md`、`DIRECTORIES.md`。 */
   label: string;
   entries: string[];
   chars: number;
@@ -98,9 +96,6 @@ export const EMPTY_MEMORY_STATE: MemoryRuntimeState = {
   lastError: null,
   processedSessions: {},
 };
-
-/** domain 文件头部的 `match` 不能被写操作吃掉。 */
-const FRONTMATTER = /^(---\r?\n[\s\S]*?\r?\n---\r?\n?)/;
 
 export class MemoryRepository {
   private readonly rootDir: string;
@@ -144,7 +139,7 @@ export class MemoryRepository {
       // 读不出来不能当成空：apply 会接着把「空 + 新条目」写回去，等于抹掉用户已有记忆。
       throw error;
     }
-    return splitEntries(stripFrontmatter(raw).body);
+    return splitEntries(raw);
   }
 
   /** 展示用读取：坏文件或权限问题当作空，不让渲染和状态查询挂掉。 */
@@ -197,13 +192,10 @@ export class MemoryRepository {
   }
 
   private applyLocked(scope: MemoryScope, path: string, operations: MemoryOperation[]): MemoryApplyResult {
-    let head = '';
     let entries: string[];
     try {
       const raw = existsSync(path) ? readFileSync(path, 'utf-8') : '';
-      const parts = stripFrontmatter(raw);
-      head = parts.head;
-      entries = splitEntries(parts.body);
+      entries = splitEntries(raw);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       return {
@@ -240,7 +232,7 @@ export class MemoryRepository {
     }
 
     const changed = entries.length !== before.length || entries.some((entry, index) => entry !== before[index]);
-    if (changed) this.write(path, head, entries);
+    if (changed) this.write(path, entries);
     return { ok: true, store: this.snapshotFrom(scope, entries), applied };
   }
 
@@ -271,9 +263,9 @@ export class MemoryRepository {
     };
   }
 
-  private write(path: string, head: string, entries: string[]): void {
+  private write(path: string, entries: string[]): void {
     const body = joinEntries(entries);
-    const text = head ? `${head}${body ? `\n${body}\n` : ''}` : `${body}\n`.replace(/^\n$/, '');
+    const text = `${body}\n`.replace(/^\n$/, '');
     this.writeText(path, text);
   }
 
@@ -506,12 +498,6 @@ export function splitEntries(raw: string): string[] {
 
 export function joinEntries(entries: string[]): string {
   return entries.join('\n\n');
-}
-
-function stripFrontmatter(raw: string): { head: string; body: string } {
-  const match = FRONTMATTER.exec(raw);
-  if (!match) return { head: '', body: raw };
-  return { head: match[1]!, body: raw.slice(match[0].length) };
 }
 
 function stripPin(entry: string): string {

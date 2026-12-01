@@ -1,6 +1,5 @@
 import { join } from 'node:path';
 import { resolveMicaHome } from '@packages/mica-config/brand.js';
-import type { Disposable } from '@packages/mica-common/index.js';
 import type { PluginContext, PluginHistoricalSession } from '@packages/mica-plugin/index.js';
 import { pluginLogPath } from '@packages/mica-plugin/index.js';
 import {
@@ -12,28 +11,20 @@ import {
   type CuratorConversationMessage,
   type CuratorOperation,
 } from './curator.js';
-import { MemoryTool } from './MemoryTool.js';
 import { requestCuratorCompletion } from './providers.js';
 import { MemorySnapshotCache, formatMemorySection } from './section.js';
 import { curatorReady, describeCurator, settingsFromValues, type MemorySettings } from './settings.js';
 import { MEMORY_DIR_NAME, MemoryRepository } from './store.js';
 import { contextScopes, resolveMemoryContext, scopeKey, type MemoryContext, type MemoryScope } from './scope.js';
-import { registerMemoryCommand, type MemoryReviewOutcome } from './commands.js';
 
 /**
  * 记忆插件。
  *
- * 设计只有一句话：**先问「这条事实在哪些会话里还成立」，再决定存在哪、什么时候注入。**
+ * 记忆插件对 Agent 只暴露一个能力：注入一小段用户背景到 system prompt。
  *
- * 三个作用域从宽到窄——`profile`（用户本人）、`domain`（一组同域仓库）、
- * `project`（一个仓库）。注入只给当前会话适用的那些：在 mica-code 里改桌面端时，
- * 租车领域的记忆一条都不出现；会话在 `~` 下打开时只有 profile。
- *
- * 注入、写入、整理各自独立：
- * - **注入**：`ctx.prompt.section()`，会话内冻结，避免记忆变化打掉 prompt cache；
- * - **写入**：`memory` 工具，默认最窄作用域，写成规则的东西进不来；
- * - **整理**：turn 结束后可选跑一次（宿主子代理或独立 provider），用三道测试过滤，
- *   并且不允许写 profile——全局画像只由用户在对话里明确要求时写入。
+ * 背景只包括用户的泛化偏好，以及常用工作目录和它们的大致用途。整理在后台完成，
+ * 不注册 memory 工具、不注册命令、不让其他 Agent 自己写入记忆；项目的命令、坑点、
+ * 架构和细节都留在仓库的 Agent.md / AGENTS.md。
  */
 
 const PLUGIN_ID = 'memory';
@@ -46,26 +37,21 @@ const PROMPT_SECTION_ORDER = 900;
  * 一次有信息量的会话至少有四五个来回，取 8 条（约 4 轮）作为门槛。
  */
 const MIN_CONVERSATION_MESSAGES = 8;
-const HISTORY_SCAN_INTERVAL_MS = 15 * 60_000;
-const HISTORY_SCAN_LIMIT = 20;
+const HISTORY_SCAN_INTERVAL_MS = 3 * 60 * 60_000;
+const HISTORY_SCAN_LIMIT = 12;
+
+type MemoryReviewOutcome = { ok: boolean; message: string };
 
 export default function setupMemory(ctx: PluginContext): void {
-  const tools = ctx.tools;
   const prompt = ctx.prompt;
-  // Configuration-page actions intentionally run in a small host without a
-  // conversation prompt or tool registry. They still need the repository,
-  // historical-session projection and model client to generate a first batch.
-  if (!tools && !ctx.actions) throw new Error('memory 需要宿主提供 tools 能力');
+  if (!prompt) throw new Error('memory 需要宿主提供 prompt 能力');
 
   const repository = new MemoryRepository({
     rootDir: join(ctx.paths?.config ?? resolveMicaHome(), MEMORY_DIR_NAME),
     resolveBudgets: () => readSettings(ctx).budgets,
   });
 
-  /**
-   * 作用域每次现场求值：会话可以 `/cd`，项目与领域应该跟着走。
-   * 仓库身份在 `repo.ts` 里有进程内缓存，这里不做第二层。
-   */
+  /** 会话工作目录只用于让整理器判断当前目录是否值得记录。 */
   const contextFor = (owner?: unknown): MemoryContext => {
     const cwd = ctx.session?.describe(owner)?.cwd ?? null;
     return resolveMemoryContext(repository.root, cwd);
@@ -73,56 +59,32 @@ export default function setupMemory(ctx: PluginContext): void {
 
   const snapshots = new MemorySnapshotCache();
   const sessionKey = () => ctx.session?.describe()?.id ?? 'no-session';
-  /**
-   * 缓存签名：作用域变了才重读。只按会话缓存会在 `/cd` 之后继续注入上一个仓库的记忆；
-   * 每轮都重读则会让记忆段落每轮抖动，打掉它前面所有内容的 prompt cache。
-   */
-  const signatureOf = (context: MemoryContext) =>
-    [context.repo?.slug ?? 'no-repo', ...context.domains.map((domain) => domain.name).sort()].join('|');
+  /** 会话内冻结，避免记忆每轮变化打掉 prompt cache。 */
+  const signatureOf = (_context: MemoryContext) => 'profile|directory';
 
-  // primaryAgentOnly：记忆属于这条会话/用户，子代理写它会让归属变模糊
-  // （临时发现未必长期成立），与 session-notes 同一取舍。
+  // 记忆只由后台整理器写入，不向 Agent 注册写入工具。
   let disposed = false;
   let active: AbortController | null = null;
-  let tool: Disposable | undefined;
-  const syncEnabled = () => {
-    const enabled = !disposed && readSettings(ctx).enabled;
-    if (enabled && tools && !tool) {
-      tool = tools.register(new MemoryTool(repository, contextFor, () => !disposed && readSettings(ctx).enabled), {
-        icon: '🧠',
-        primaryAgentOnly: true,
-      });
-    } else if (!enabled) {
-      tool?.dispose();
-      tool = undefined;
-      active?.abort();
-    }
-    return enabled;
-  };
-  syncEnabled();
+  const memoryEnabled = () => !disposed && readSettings(ctx).enabled;
   ctx.onDispose(() => {
     disposed = true;
     active?.abort();
-    tool?.dispose();
   });
 
-  // order 900：记忆内容在会话内是冻结的，但仍然排在会话笔记（1000）之前，让最容易
-  // 变化的那一段保持在最后。
-  if (prompt) {
-    const section = prompt.section({
-      id: 'memory',
-      order: PROMPT_SECTION_ORDER,
-      render: () => {
-        if (!syncEnabled()) return '';
-        const context = contextFor();
-        const scopes = contextScopes(context);
-        return formatMemorySection(
-          snapshots.get(sessionKey(), signatureOf(context), { load: (list) => repository.snapshots(list) }, scopes),
-        );
-      },
-    });
-    ctx.onDispose(() => section.dispose());
-  }
+  // order 900：保留在用户会话笔记之前；段落本身只注入用户背景。
+  const section = prompt.section({
+    id: 'memory',
+    order: PROMPT_SECTION_ORDER,
+    render: () => {
+      if (!memoryEnabled()) return '';
+      const context = contextFor();
+      const scopes = contextScopes(context);
+      return formatMemorySection(
+        snapshots.get(sessionKey(), signatureOf(context), { load: (list) => repository.snapshots(list) }, scopes),
+      );
+    },
+  });
+  ctx.onDispose(() => section.dispose());
 
   const curatorType = ctx.subagents?.registerType({
     name: CURATOR_SUBAGENT_TYPE,
@@ -470,25 +432,6 @@ export default function setupMemory(ctx: PluginContext): void {
   );
   ctx.onDispose(() => hook.dispose());
 
-  const command = registerMemoryCommand(ctx, {
-    repository,
-    context: () => contextFor(),
-    refreshPrompt: () => snapshots.invalidate(sessionKey()),
-    runReview: () => runCurator({ manual: true }),
-    describeRuntime: () => describeRuntime(ctx, repository),
-  });
-  ctx.onDispose(() => command.dispose());
-
-  const generateAction = ctx.actions?.register('generate', async () => {
-    const outcome = await runHistoricalCurator();
-    return {
-      message: outcome.message,
-      outcome: outcome.ok ? 'success' : 'error',
-      code: outcome.ok ? 'memory_generated' : 'memory_generation_failed',
-    };
-  });
-  if (generateAction) ctx.onDispose(() => generateAction.dispose());
-
   reportStartupHealth(ctx, repository, contextFor);
   ctx.logger.info('memory:ready', { root: repository.root });
 }
@@ -526,7 +469,7 @@ async function requestOperations(
     '<correction>',
     `上一条回复无法使用：${first.error}`,
     first.raw ? `收到的内容：${first.raw.slice(0, 500)}` : '',
-    '只输出一个 JSON 对象，字段名只能是 scope / domain / action / old_text / content。scope 只能是 project 或 domain。',
+    '只输出一个 JSON 对象，字段名只能是 scope / action / old_text / content。scope 只能是 profile 或 directory。',
     '</correction>',
   ].join('\n');
   const second = await runCuratorPrompt(ctx, settings, correction, options);
@@ -559,10 +502,7 @@ async function runCuratorPrompt(
       : { ok: false, error: parsed.error, retryable: true, raw: parsed.raw };
   };
 
-  // Action-only hosts do not spawn subagents. They still have the plugin model
-  // client, so use it as the safe fallback instead of making the first manual
-  // generation impossible from the settings page.
-  if (settings.curatorMode === 'direct' || (!ctx.subagents && Boolean(ctx.actions))) {
+  if (settings.curatorMode === 'direct') {
     const llm = ctx.llm;
     if (!llm || !llm.configured(options.owner)) {
       return {
@@ -612,57 +552,19 @@ async function runCuratorPrompt(
   return settle(result.output);
 }
 
-/**
- * 把整理器的 `project|domain` 落到具体作用域。
- *
- * 严格：领域必须已存在且覆盖当前目录。整理器不能凭空建领域，否则「领域」会退化成
- * 换了名字的全局记忆——那正是这次重写要解决的问题。
- */
-function scopeResolver(context: MemoryContext) {
+function scopeResolver(_context: MemoryContext) {
   return (operation: CuratorOperation): { ok: true; scope: MemoryScope } | { ok: false; error: string } => {
-    if (operation.scope === 'profile') {
-      return { ok: false, error: '自动整理不写用户档案（profile 只由用户在对话里明确要求时写入）' };
-    }
-    if (operation.scope === 'project') {
-      if (!context.project) return { ok: false, error: '当前目录不在任何仓库里，无法写项目记忆' };
-      return { ok: true, scope: context.project };
-    }
-    const name = operation.domain?.trim();
-    if (!name) {
-      return {
-        ok: false,
-        error: `domain 类操作缺少 domain 字段；可用：${context.domains.map((domain) => domain.name).join(', ') || '（无）'}`,
-      };
-    }
-    const domain = context.domains.find((candidate) => candidate.name === name);
-    if (!domain) {
-      return {
-        ok: false,
-        error: `领域「${name}」不存在或不覆盖当前目录；可用：${context.domains.map((candidate) => candidate.name).join(', ') || '（无）'}`,
-      };
-    }
-    return { ok: true, scope: { kind: 'domain', domain } };
+    if (operation.scope === 'profile') return { ok: true, scope: { kind: 'profile' } };
+    if (operation.scope === 'directory') return { ok: true, scope: { kind: 'directory' } };
+    return { ok: false, error: `不支持的记忆类型：${operation.scope}` };
   };
 }
 
 function describeContext(context: MemoryContext): string {
-  const lines: string[] = [];
-  lines.push(
-    context.repo
-      ? `当前仓库：${context.repo.name}（${context.repo.remote ?? context.repo.root}）`
-      : '当前目录不在任何 git 仓库里：只能写入已定义的领域，或什么都不写',
-  );
-  lines.push(context.cwd ? `工作目录：${context.cwd}` : '工作目录：未知');
-  if (context.domains.length > 0) {
-    lines.push(`命中当前目录的领域：${context.domains.map((domain) => domain.name).join(', ')}`);
-  } else if (context.knownDomains.length > 0) {
-    lines.push(
-      `已定义但未命中当前目录的领域：${context.knownDomains.map((domain) => domain.name).join(', ')}（不要往里写）`,
-    );
-  } else {
-    lines.push('没有定义任何领域');
-  }
-  return lines.join('\n');
+  return [
+    context.cwd ? `当前工作目录：${context.cwd}` : '当前工作目录：未知',
+    '记忆范围：只允许保存用户的泛化偏好，以及常用目录和宽泛用途；不保存项目技术细节。',
+  ].join('\n');
 }
 
 /** 取最近若干条用户 / 助手消息；工具、notice、图片都不进整理输入。 */
@@ -708,21 +610,6 @@ function withinInterval(lastRunAt: string | null, minutes: number): boolean {
   return elapsed >= 0 && elapsed < minutes * 60_000;
 }
 
-function describeRuntime(ctx: PluginContext, repository: MemoryRepository): string {
-  const settings = readSettings(ctx);
-  const state = repository.readState();
-  const lines = [describeCurator(settings, ctx.llm)];
-  if (state.lastRunAt) {
-    const failed = state.lastError ? ` · 上次失败：${state.lastError}` : '';
-    // 节流是全局的（多个会话共用一份 state.json），所以这里标明，避免用户以为
-    // 「这个会话从没整理过」。
-    lines.push(`最近整理（全局）：${state.lastRunAt} · 应用 ${state.lastApplied} 条${failed}`);
-  } else {
-    lines.push('最近整理（全局）：从未');
-  }
-  return lines.join('\n');
-}
-
 function reportStartupHealth(ctx: PluginContext, repository: MemoryRepository, contextFor: () => MemoryContext): void {
   if (!readSettings(ctx).enabled) {
     ctx.health.report({ level: 'ok', message: '记忆已关闭：插件设置里的「启用记忆」关掉了' });
@@ -757,7 +644,7 @@ function reportStartupHealth(ctx: PluginContext, repository: MemoryRepository, c
 
   ctx.health.report({
     level: 'ok',
-    message: `记忆已就绪：本会话注入 ${snapshots.length} 层 · ${total} 条（${usage}）`,
+    message: `用户背景已就绪：注入 ${snapshots.length} 类 · ${total} 条（${usage}）`,
     hint: describeCurator(settings, ctx.llm),
   });
 }

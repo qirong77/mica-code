@@ -2,37 +2,28 @@
   "id": "memory",
   "name": "Memory",
   "icon": "brain",
-  "version": "2.1.0",
-  "description": "跨会话记忆：按适用范围分三层（用户档案 / 领域 / 项目），只注入当前会话适用的内容；新会话会在后台整理近期已闲置的历史会话。",
+  "version": "2.2.0",
+  "description": "跨会话注入用户背景：只保留用户偏好，以及常用工作目录和大致用途；不记录项目细节。",
   "author": "Mica Code",
   "main": "index.ts",
   "assets": ["README.md"],
   "required": false,
   "priority": 150,
-  "requires": ["background", "commands", "hooks", "prompt", "session", "settings", "tools", "llm"],
-  "actions": [
-    {
-      "key": "generate",
-      "label": "从历史会话生成",
-      "description": "按闲置时间与回看范围整理历史会话，写入适用范围内的记忆。",
-      "tone": "primary",
-      "requiresSavedSettings": true
-    }
-  ],
+  "requires": ["hooks", "prompt", "session", "settings"],
   "settings": [
     {
       "key": "enabled",
-      "label": "启用记忆",
+      "label": "启用记忆注入",
       "type": "switch",
       "default": "true",
-      "description": "关闭后不注册工具、不注入提示词，已有记忆文件保留在磁盘上。"
+      "description": "只控制是否把已有的用户背景注入 prompt；关闭后不注入，旧文件仍保留。"
     },
     {
       "key": "autoCapture",
-      "label": "自动整理",
+      "label": "后台整理用户背景",
       "type": "switch",
       "default": "true",
-      "description": "新会话启动后在后台挑选近期已闲置的历史会话并收敛成记忆操作。会调用模型，按下面的「整理间隔」节流；关掉后只有你或模型主动调用 memory 工具时才会写入。"
+      "description": "低频整理已闲置的历史会话，只提取泛化的用户偏好和常用目录用途；不会注册 Agent 工具或命令。"
     },
     {
       "key": "curatorMode",
@@ -49,48 +40,48 @@
           "label": "独立接口（用下面的模型接口）"
         }
       ],
-      "description": "子代理复用当前主对话的模型配置；独立接口用下方「模型接口」里单独配置的地址 / Key / 协议 / 模型。"
+      "description": "后台整理使用的模型方式；整理结果只写入插件自己的用户背景文件。"
     },
     {
       "key": "minIntervalMinutes",
       "label": "整理间隔",
       "type": "number",
-      "default": "30",
+      "default": "180",
       "min": 0,
-      "max": 1440,
-      "step": 5,
+      "max": 10080,
+      "step": 30,
       "unit": "分钟",
-      "description": "两次自动整理之间至少间隔多久（全局，多个会话共用）；0 表示不节流。"
+      "description": "两次后台整理之间至少间隔多久；默认 3 小时，避免频繁调用模型。"
     },
     {
       "key": "idleHours",
       "label": "历史闲置时间",
       "type": "number",
-      "default": "6",
+      "default": "12",
       "min": 1,
-      "max": 168,
+      "max": 720,
       "step": 1,
       "unit": "小时",
-      "description": "只整理至少闲置这么久的历史会话，避免读取仍在继续的对话。"
+      "description": "只整理至少闲置这么久的历史会话。"
     },
     {
       "key": "lookbackDays",
       "label": "历史回看范围",
       "type": "number",
-      "default": "10",
+      "default": "14",
       "min": 1,
-      "max": 90,
+      "max": 180,
       "step": 1,
       "unit": "天",
-      "description": "新会话启动时最多从最近这段时间内挑选历史会话。"
+      "description": "最多从最近这段时间内挑选历史会话。"
     },
     {
       "key": "maxRollouts",
       "label": "每次最多整理",
       "type": "number",
-      "default": "2",
+      "default": "1",
       "min": 1,
-      "max": 5,
+      "max": 3,
       "step": 1,
       "unit": "条",
       "description": "一次后台整理最多处理多少条历史会话。"
@@ -99,45 +90,34 @@
       "key": "maxMessages",
       "label": "整理输入条数",
       "type": "number",
-      "default": "30",
+      "default": "24",
       "min": 2,
       "max": 100,
-      "step": 5,
+      "step": 2,
       "unit": "条",
-      "description": "每次整理最多回看最近多少条用户 / 助手消息。"
+      "description": "每次最多回看最近多少条用户 / 助手消息。"
     },
     {
       "key": "profileCharLimit",
-      "label": "用户档案注入预算",
+      "label": "用户偏好注入预算",
       "type": "number",
-      "default": "1200",
+      "default": "1600",
       "min": 200,
       "max": 20000,
       "step": 25,
       "unit": "字符",
-      "description": "用户档案（profile）每次会话都会注入；超预算时保留「!」标记的条目与较新的条目。约 400 tokens。"
+      "description": "用户偏好每次会话注入的上限。"
     },
     {
-      "key": "projectCharLimit",
-      "label": "项目记忆注入预算",
+      "key": "directoryCharLimit",
+      "label": "常用目录注入预算",
       "type": "number",
-      "default": "2500",
-      "min": 200,
+      "default": "3200",
+      "min": 400,
       "max": 20000,
       "step": 25,
       "unit": "字符",
-      "description": "当前仓库的记忆条数上限（按字符算）。只在这个仓库里开会话时注入。"
-    },
-    {
-      "key": "domainCharLimit",
-      "label": "领域记忆注入预算",
-      "type": "number",
-      "default": "3000",
-      "min": 200,
-      "max": 20000,
-      "step": 25,
-      "unit": "字符",
-      "description": "命中的领域记忆注入上限；领域覆盖一组同域仓库（如 sass / mis / zuche-*）。"
+      "description": "常用目录及其用途每次会话注入的上限。"
     }
   ],
   "mica": {
@@ -145,7 +125,7 @@
   },
   "llm": {
     "label": "整理模型",
-    "description": "把历史会话收敛成记忆操作；默认复用当前会话模型。自动整理不会写用户档案。",
+    "description": "低频整理用户偏好和常用目录用途；不会整理项目技术细节。默认复用当前会话模型。",
     "modelPlaceholder": "gpt-4.1-mini"
   }
 }
