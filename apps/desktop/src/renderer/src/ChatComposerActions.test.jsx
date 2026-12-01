@@ -12,7 +12,7 @@ const actionByLabel = (label) => {
 }
 
 describe('chat composer icon actions', () => {
-  for (const label of ['更多', '加入发送队列', '停止生成', '发送', '会话设置']) {
+  for (const label of ['更多', '加入发送队列', '停止生成', '发送']) {
     it(`uses Arco icon-only spacing for ${label}`, () => {
       expect(actionByLabel(label)).toMatch(/^\s+iconOnly\s*$/m)
     })
@@ -29,9 +29,13 @@ describe('chat composer icon actions', () => {
 
   it('uses the shared keyboard menu for attachments and plugin panels', () => {
     const menu = [...composer.matchAll(/<MenuItem\b[\s\S]*?<\/MenuItem>/g)].map(([item]) => item)
-    expect(menu).toHaveLength(2) // unified attachment action and manifest-provided actions
+    expect(menu).toHaveLength(4) // attachment, session settings, role switch and manifest-provided actions
     expect(menu[0]).toContain('添加附件')
     expect(menu[0]).toContain('attachInputRef.current?.click()')
+    expect(menu[1]).toContain('会话设置')
+    expect(menu[1]).toContain("setSettingsSection('capabilities')")
+    expect(menu[2]).toContain('切换角色')
+    expect(menu[2]).toContain("openPicker('role')")
     expect(source.match(/ref=\{attachInputRef\}/g)).toHaveLength(1)
     for (const action of menu) {
       expect(action).not.toMatch(/^\s+iconOnly\s*$/m)

@@ -44,6 +44,7 @@ import {
   IconPuzzle,
   IconQuote,
   IconRefresh,
+  IconRobot,
   IconListDetails,
   IconShare,
   IconSquareFilled,
@@ -8078,6 +8079,22 @@ export function ChatView({
                       >
                         <span className="mica-picker-label">添加附件</span>
                       </MenuItem>
+                      <MenuItem icon={<IconAdjustments size={15} />} className="mica-picker-row"
+                        onClick={() => {
+                          closeMore()
+                          setSettingsSection('capabilities')
+                        }}
+                      >
+                        <span className="mica-picker-label">会话设置</span>
+                      </MenuItem>
+                      <MenuItem icon={<IconRobot size={15} />} className="mica-picker-row"
+                        onClick={() => {
+                          closeMore()
+                          openPicker('role')
+                        }}
+                      >
+                        <span className="mica-picker-label">切换角色</span>
+                      </MenuItem>
                       {/* 插件面板的入口在这里也要有：工具栏只在插件给了快捷按钮
                           时才出现，而「配置」这类常见用途不一定需要一个常驻按钮。入口来自清单
                           （`desktop.panel`），宿主不认识任何具体插件。 */}
@@ -8106,15 +8123,17 @@ export function ChatView({
                   ) : null}
                 </div>
                 <span className="composer-divider" aria-hidden="true" />
-                <ComposerRolePicker
-                  value={activeRole}
-                  open={picker?.kind === 'role'}
-                  catalog={picker?.kind === 'role' ? picker : null}
-                  disabled={running}
-                  onVisibleChange={(visible) => visible ? openPicker('role') : closePicker()}
-                  onSelect={(value) => selectPickerOption({ value })}
-                  onEscape={() => closePicker({ key: 'Escape' })}
-                />
+                {(activeRole !== 'default' || picker?.kind === 'role') && (
+                  <ComposerRolePicker
+                    value={activeRole}
+                    open={picker?.kind === 'role'}
+                    catalog={picker?.kind === 'role' ? picker : null}
+                    disabled={running}
+                    onVisibleChange={(visible) => visible ? openPicker('role') : closePicker()}
+                    onSelect={(value) => selectPickerOption({ value })}
+                    onEscape={() => closePicker({ key: 'Escape' })}
+                  />
+                )}
               </div>
               <div className="composer-execute-tools">
                 {/* 模型与推理强度是同一个入口：点一次就同时看到「现在用的是哪个模型」与
@@ -8143,18 +8162,6 @@ export function ChatView({
                   ctxClass={ctxClass}
                   onOpenDetail={sessionIdRef.current ? () => setContextDetail(true) : undefined}
                 />
-                <ArcoAction
-                  type="button"
-                  iconOnly
-                  className={`chat-composer-capabilities${settingsSection ? ' is-active' : ''}`}
-                  title="会话设置（只影响当前会话）"
-                  aria-label="会话设置"
-                  aria-haspopup="dialog"
-                  aria-expanded={Boolean(settingsSection)}
-                  onClick={() => setSettingsSection((current) => (current ? null : 'capabilities'))}
-                >
-                  <IconAdjustments size={13} />
-                </ArcoAction>
                 {running ? (
                   <>
                     {queueReady && (
