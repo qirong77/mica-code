@@ -82,23 +82,30 @@
   width: var(--rail-handle);
   flex-direction: column;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   overflow: hidden;
   padding: 8px 0;
   border-radius: 4px;
   cursor: pointer;
 }
-.chat-prompt-handle:is(:hover, [aria-expanded='true']) { background: var(--color-overlay-strong); }
-.chat-prompt-dot {
-  width: 4px;
-  height: 4px;
+/* 时间线是一列短横线（照 Codex 那条轮次轨）：平时是浅浅一道，当前这一条更长更实，
+   指针停在哪一条上就把哪一条提亮。整列不带外壳——手柄本身不再有悬停底色，读的时候
+   它只是正文左边的一条刻痕。 */
+.chat-prompt-tick {
+  width: 12px;
+  height: 2px;
   flex: none;
-  border-radius: 50%;
+  border-radius: 1px;
   background: var(--color-fg-muted);
-  opacity: .65;
+  opacity: .45;
+  transition: width .12s ease, opacity .12s ease, background .12s ease;
 }
-.chat-prompt-dot[data-active] { background: var(--color-accent); }
-.chat-prompt-dot:is([data-active], [data-preview]) { transform: scale(1.5); opacity: 1; }
+.chat-prompt-tick[data-preview] { opacity: .85; }
+.chat-prompt-tick[data-active] {
+  width: 16px;
+  background: var(--color-fg-max);
+  opacity: 1;
+}
 .chat-prompt-panel[hidden] { display: none; }
 .chat-prompt-panel:not([hidden]) {
   left: calc(var(--rail-left) + var(--rail-handle));
@@ -142,10 +149,6 @@
 
 .main-chat .chat-bottom-dock {
   padding-block: 4px max(8px, env(safe-area-inset-bottom));
-}
-
-.main-chat .chat-bottom-dock > .chat-jump {
-  inset: auto 0 calc(100% + 6px) auto;
 }
 
 /* chatWidget.css centers the welcome group with a 16px inset and an 800px input. */

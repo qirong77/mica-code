@@ -157,7 +157,7 @@ export const ChatPromptTimeline = memo(function ChatPromptTimeline({
       <button type="button" ref={handle} className="chat-prompt-handle" aria-label="查看本次对话的提问"
         aria-controls={panelId} aria-expanded={open} onClick={pin}
         onKeyDown={(event) => { if (event.key === 'ArrowDown') { event.preventDefault(); pin() } }}>
-        {dots.map((index) => <span key={index} aria-hidden="true" className="chat-prompt-dot"
+        {dots.map((index) => <span key={index} aria-hidden="true" className="chat-prompt-tick"
           data-active={index === activeIndex || undefined} data-preview={prompts[index].id === previewId || undefined}
           onPointerEnter={(event) => { if (event.pointerType !== 'touch') setPreviewId(prompts[index].id) }} />)}
         {!prompts.length && <IconChevronUp size={12} aria-hidden="true" />}

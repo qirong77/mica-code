@@ -60,7 +60,6 @@ describe('composer presentation', () => {
     expect(mobileRule('.chat-workspace-toolbar')).toContain('overflow: auto hidden')
     expect(mobileRule('.composer-execute-tools')).toContain('flex-wrap: nowrap')
     expect(mobileRule('.composer-execute-tools > :not(.composer-model-picker)')).toContain('flex: none')
-    expect(mobileRule('.chat-bottom-dock > .chat-jump')).toContain('position: static')
   })
 
   test('uses Arco Popover for previews without the old shell and nested settings theme', () => {

@@ -539,9 +539,6 @@ html[data-theme='tokyo-night-light'] {
 html[data-appearance='light'] .chat-selection-bar {
   box-shadow: 0 6px 18px rgb(0 0 0 / 14%);
 }
-html[data-appearance='light'] .chat-jump {
-  box-shadow: 0 4px 14px rgb(0 0 0 / 11%);
-}
 html[data-appearance='light'] .chat-find {
   box-shadow: 0 6px 18px rgb(0 0 0 / 13%);
 }
@@ -2139,31 +2136,6 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
   word-break: break-word;
 }
 
-/* 悬浮 tip：不在底部时出现，两枚按钮在相邻两轮对话之间跳转（分段按钮共用一条外壳）。 */
-.chat-jump {
-  position: absolute;
-  z-index: 4;
-  right: 22px;
-  bottom: 126px;
-  display: flex;
-  height: 27px;
-  align-items: stretch;
-  overflow: hidden;
-  border: 1px solid color-mix(in srgb, var(--color-fg-max) 13%, transparent);
-  border-radius: 14px;
-  background: var(--color-panel-hi);
-  box-shadow: 0 4px 14px rgb(0 0 0 / 35%);
-}
-
-.chat-jump button {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  padding: 0 10px;
-  font-size: 10.5px;
-  white-space: nowrap;
-}
-
 /* ------------------------------------------------------------ 主对话区查找条
 
    Cmd/Ctrl+F 唤起的 find widget（照 VS Code）：浮在对话区右上角，不参与布局。命中上色
@@ -2317,11 +2289,6 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
   border-top: 0;
   background: var(--color-canvas);
   padding: 0;
-}
-
-.chat-bottom-dock .chat-jump {
-  top: -39px;
-  bottom: auto;
 }
 
 .chat-turn-log {

@@ -9,7 +9,7 @@ test('长会话收起时手柄只呈现五个采样点', () => {
   const markup = renderToStaticMarkup(createElement(ChatPromptTimeline, { prompts, listRef: { current: null } }))
   const handle = markup.match(/<button\b[^>]*aria-expanded="false"[^>]*>(.*?)<\/button>/s)?.[1]
   expect(handle?.match(/<span\b/g)).toHaveLength(5)
-  expect(handle?.match(/class="chat-prompt-dot"/g)).toHaveLength(5)
+  expect(handle?.match(/class="chat-prompt-tick"/g)).toHaveLength(5)
 })
 
 test('快速打开保留标题、完整目录提示、状态名称和活动选项', () => {

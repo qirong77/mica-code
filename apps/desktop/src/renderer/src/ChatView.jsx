@@ -24,7 +24,6 @@ import {
   IconCircleCheck,
   IconCircleDot,
   IconLayersSubtract,
-  IconArrowDown,
   IconArrowUp,
   IconCheck,
   IconChevronDown,
@@ -194,7 +193,7 @@ import {
   waitTaskTooltip
 } from './chat-task-detail'
 import { longPressHandlers, useLatest } from './hooks'
-import { canGoToPreviousConversation, conversationNavTarget, timelineUserMessages } from './chat-conversation-nav'
+import { timelineUserMessages } from './chat-conversation-nav'
 import { messageTimeLabel, messageTimeMs } from './chat-message-time'
 
 export { messageTimeLabel, messageTimeMs } from './chat-message-time'
@@ -261,33 +260,6 @@ function levelFor(value, thresholds) {
     if (value >= threshold) level += 1
   }
   return level
-}
-
-/**
- * 各条用户消息（一轮对话的起点）在滚动坐标系里的位置。`offsetTop` 的起点依赖最近的定位
- * 祖先，这里统一用「相对滚动容器视口的差值 + scrollTop」算，结果与 `scrollTop` 同口径。
- */
-function conversationTops(list) {
-  const rows = list.querySelectorAll('[data-chat-user-message]')
-  if (!rows.length) return []
-  const base = list.getBoundingClientRect().top - list.scrollTop
-  const tops = []
-  for (const row of rows) tops.push(row.getBoundingClientRect().top - base)
-  return tops
-}
-
-/**
- * 上方还有没有对话。滚动时每次都要判一次，所以只量前两条：锚点大于 0 等价于第二条已经滚到
- * 视野顶部（判定本身在 chat-conversation-nav.js，这里只负责量位置）。
- */
-function hasPreviousConversation(list) {
-  const rows = list.querySelectorAll('[data-chat-user-message]')
-  if (rows.length < 2) return false
-  const base = list.getBoundingClientRect().top - list.scrollTop
-  return canGoToPreviousConversation(
-    [rows[0].getBoundingClientRect().top - base, rows[1].getBoundingClientRect().top - base],
-    list.scrollTop
-  )
 }
 
 function useCopied(resetMs = 1400) {
@@ -4070,10 +4042,6 @@ export function ChatView({
     if (!visible || !(historyLoaded || historyLoadError || previewRows || messages.length)) return
     onForegroundReady?.()
   }, [historyLoadError, historyLoaded, messages.length, onForegroundReady, previewRows, visible])
-  const [showJump, setShowJump] = useState(false)
-  // 「上一个对话」只有上方真的有对话时才可点，判定见 hasPreviousConversation
-  const [canPrevConversation, setCanPrevConversation] = useState(false)
-  const canPrevConversationRef = useRef(false)
   const [meta, setMeta] = useState(null)
   const metaRef = useLatest(meta)
   const [todoHidden, setTodoHidden] = useState(false)
@@ -5326,7 +5294,6 @@ export function ChatView({
     pendingScrollRestoreRef.current = scrollRestore.stick
       ? null
       : { nodeId, top: scrollRestore.top }
-    setShowJump(!scrollRestore.stick)
     updateMessages(cachedTranscript || [])
     setInput(nextInput)
     setTodoHidden(todoHiddenRef.current.get(nodeId) === true)
@@ -5718,7 +5685,6 @@ export function ChatView({
       prependScrollRef.current = null
       list.scrollTop = prependedScrollTop(prepended, list.scrollHeight)
       scrollStateRef.current = { top: list.scrollTop, stick: false }
-      setShowJump(true)
       return undefined
     }
     if (stickToBottomRef.current) {
@@ -5755,7 +5721,6 @@ export function ChatView({
     // 重新显示时内容已经在 DOM 里（缓存实例不重放历史），直接落位置即可
     pendingScrollRestoreRef.current = null
     list.scrollTop = restore.stick ? list.scrollHeight : restore.top
-    setShowJump(!restore.stick)
     return undefined
   }, [visible, nodeId])
 
@@ -6122,7 +6087,6 @@ export function ChatView({
   const appendCommandResult = useCallback(
     (command, title, detail = '', options = {}) => {
       stickToBottomRef.current = true
-      setShowJump(false)
       updateMessages((previous) => [
         ...previous,
         {
@@ -6504,7 +6468,6 @@ export function ChatView({
       const previousTurnId = turnRef.current
       let acceptedIntoQueue = false
       stickToBottomRef.current = true
-      setShowJump(false)
       // 按下发送的这一刻：排队时它只是「排队创建」时间，真正送出时由宿主的
       // `chat:run-started.startedAt`（或 step_start）校准成语义上的发送时刻。
       const sentAt = Date.now()
@@ -6967,18 +6930,6 @@ export function ChatView({
     }
     return items
   }, [messages, queuedItems])
-
-  // 恢复滚动位置（切回会话、历史到位后补位）不走 onScroll，这里按消息条数补量一次，
-  // 免得「上一个对话」停在不该灰的时候。
-  useEffect(() => {
-    if (!showJump) return
-    const list = listRef.current
-    if (!list) return
-    const canPrev = hasPreviousConversation(list)
-    if (canPrev === canPrevConversationRef.current) return
-    canPrevConversationRef.current = canPrev
-    setCanPrevConversation(canPrev)
-  }, [transcriptMessages.length, showJump, nodeId])
 
   // 回答插件抛出的选择题。答案不会开一轮新对话：它只是让还在 await 的那个工具拿到结果，
   // 同一个 run 继续往下跑。成功时卡片由宿主推来的 `ask: null` 关掉（本地不抢先关，
@@ -7589,26 +7540,6 @@ export function ChatView({
     }),
     [revealPathInFinder, transcriptOpenFile]
   )
-  // 悬浮 tip 的两个按钮：在相邻的两轮对话（用户消息）之间跳转，下方没有对话时回落到最新消息。
-  // 一步到位（instant）：跳转不做滚动动画，否则长会话里要滑好一阵才停住。
-  const jumpConversation = useCallback((direction) => {
-    const list = listRef.current
-    if (!list) return
-    const target = conversationNavTarget(conversationTops(list), list.scrollTop, direction)
-    if (target.kind === 'none') return
-    if (target.kind === 'bottom') {
-      stickToBottomRef.current = true
-      setShowJump(false)
-      scrollStateRef.current = { top: list.scrollHeight, stick: true }
-      list.scrollTo({ top: list.scrollHeight, behavior: 'instant' })
-      return
-    }
-    // 回头看旧消息时不能再贴着底部，否则流式回答一到就把视野拽回末尾
-    stickToBottomRef.current = false
-    scrollStateRef.current = { top: target.top, stick: false }
-    list.scrollTo({ top: target.top, behavior: 'instant' })
-  }, [])
-
   const jumpToPrompt = useCallback((row) => {
     const list = listRef.current
     if (!list || !list.contains(row)) return
@@ -7675,14 +7606,6 @@ export function ChatView({
             if (element.clientHeight === 0) return
             stickToBottomRef.current = atBottom
             scrollStateRef.current = { top: element.scrollTop, stick: atBottom }
-            setShowJump(!atBottom)
-            // 同一个值再设一次会让这个巨型组件重渲染一轮（React 的 bailout 之前要先渲染），
-            // 所以先比对上一次的结果再决定要不要落到 state。
-            const canPrev = atBottom ? false : hasPreviousConversation(element)
-            if (canPrev !== canPrevConversationRef.current) {
-              canPrevConversationRef.current = canPrev
-              setCanPrevConversation(canPrev)
-            }
           }}
         >
           <div ref={transcriptRef} className="chat-transcript">
@@ -7753,29 +7676,6 @@ export function ChatView({
             这些区域再长也只能挤压自己的滚动视口，不能把真正的输入框推出聊天区域。 */}
         <div ref={composerDockRef} className="chat-bottom-dock">
           {showEmpty && <h2 className="chat-start-title">今天想做点什么？</h2>}
-          {showJump && (
-            <div className="chat-jump">
-              <ArcoAction
-                type="button"
-                iconOnly={isMobile}
-                onClick={() => jumpConversation('previous')}
-                disabled={!canPrevConversation}
-                title="跳到上一轮对话"
-                aria-label="上一个对话"
-              >
-                <IconArrowUp size={isMobile ? 16 : 13} />{!isMobile && ' 上一个对话'}
-              </ArcoAction>
-              <ArcoAction
-                type="button"
-                iconOnly={isMobile}
-                onClick={() => jumpConversation('next')}
-                title="跳到下一轮对话，已经在最后一轮时回到最新消息"
-                aria-label="下一个对话"
-              >
-                <IconArrowDown size={isMobile ? 16 : 13} />{!isMobile && ' 下一个对话'}
-              </ArcoAction>
-            </div>
-          )}
           <div ref={bottomScrollRef} className="chat-bottom-scroll">
             {/* 回合日志仍在对话滚动区外，但与其它底部状态一起共享可滚动的剩余空间。 */}
             <TurnLogDock

@@ -14,10 +14,9 @@
     justify-content: center;
   }
 
-  .main-chat .chat-prompt-dot {
-    width: 6px;
-    height: 6px;
-  }
+  /* 触屏上一列细线太难点：横线加宽一档，仍然是一条刻痕而不是圆点。 */
+  .main-chat .chat-prompt-tick { width: 16px; height: 3px; }
+  .main-chat .chat-prompt-tick[data-active] { width: 20px; }
 
   .main-chat .chat-context-usage {
     position: relative;
@@ -115,23 +114,6 @@
 
 .main-chat.is-mobile .chat-transcript > .chat-message-user {
   max-width: 94%;
-}
-
-/* Navigation takes its own small row instead of covering the message being read. */
-.main-chat.is-mobile .chat-bottom-dock > .chat-jump {
-  position: static;
-  flex: none;
-  align-self: flex-end;
-  height: 36px;
-  margin-bottom: 4px;
-  border-radius: 18px;
-  box-shadow: none;
-}
-
-.main-chat.is-mobile .chat-jump .arco-btn {
-  width: 40px;
-  height: 100%;
-  padding: 0;
 }
 
 /* Keep the composer from growing with every plugin shortcut. All shortcuts remain scrollable. */

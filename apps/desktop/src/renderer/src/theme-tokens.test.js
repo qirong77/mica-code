@@ -379,7 +379,6 @@ describe('app.css 颜色 token 主题契约', () => {
   it('亮色主题给每个重阴影配了同选择器的更轻阴影，暗色原值保持不动', () => {
     const shadowedRules = [
       '.chat-selection-bar',
-      '.chat-jump',
       '.chat-find',
       '.chat-image-preview img',
       '.quick-pick-panel'

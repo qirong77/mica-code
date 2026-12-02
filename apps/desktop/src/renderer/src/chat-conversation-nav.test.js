@@ -2,9 +2,7 @@ import { describe, expect, it } from 'bun:test'
 
 import {
   CONVERSATION_ANCHOR_TOLERANCE,
-  canGoToPreviousConversation,
   conversationAnchorIndex,
-  conversationNavTarget,
   timelineDotIndices,
   timelineUserMessages
 } from './chat-conversation-nav.js'
@@ -67,55 +65,3 @@ describe('conversationAnchorIndex', () => {
   })
 })
 
-describe('canGoToPreviousConversation', () => {
-  it('还没滚过第二条时没有上一个', () => {
-    expect(canGoToPreviousConversation(TOPS, 0)).toBe(false)
-    expect(canGoToPreviousConversation(TOPS.slice(0, 2), 0)).toBe(false)
-  })
-
-  it('滚过第二条之后有上一个（只看前两条也成立）', () => {
-    expect(canGoToPreviousConversation(TOPS, 400)).toBe(true)
-    expect(canGoToPreviousConversation(TOPS.slice(0, 2), 400)).toBe(true)
-  })
-
-  it('只有一轮对话时永远没有上一个', () => {
-    expect(canGoToPreviousConversation([7], 900)).toBe(false)
-    expect(canGoToPreviousConversation([], 900)).toBe(false)
-  })
-})
-
-describe('conversationNavTarget', () => {
-  it('上一个对话 = 锚点上面那一条', () => {
-    expect(conversationNavTarget(TOPS, 400, 'previous')).toEqual({
-      kind: 'message',
-      index: 0,
-      top: 5
-    })
-    expect(conversationNavTarget(TOPS, 1300, 'previous')).toEqual({
-      kind: 'message',
-      index: 2,
-      top: 700
-    })
-  })
-
-  it('下方没有对话时回落到最新消息', () => {
-    expect(conversationNavTarget(TOPS, 1300, 'next')).toEqual({ kind: 'bottom' })
-  })
-
-  it('下一个对话 = 锚点下面那一条', () => {
-    expect(conversationNavTarget(TOPS, 0, 'next')).toEqual({
-      kind: 'message',
-      index: 1,
-      top: 300
-    })
-  })
-
-  it('上方没有对话时上一个什么都不做（而不是跳到开头）', () => {
-    expect(conversationNavTarget(TOPS, 0, 'previous')).toEqual({ kind: 'none' })
-    expect(conversationNavTarget([], 0, 'previous')).toEqual({ kind: 'none' })
-  })
-
-  it('一条对话都没有时「下一个」就是回到底部', () => {
-    expect(conversationNavTarget([], 0, 'next')).toEqual({ kind: 'bottom' })
-  })
-})
