@@ -6,8 +6,10 @@
 // 3. 耗时与时间之间有一个 `·` 分开，助手行不再重复「完成」两个字。
 // 脚注上只有一枚按钮（引用改为走选区浮条），所以 `#probe-out` 的 `buttons` 必须是 1。
 //
-// 行是正式的 `MessageRowView`（`ChatView.jsx`），外层给 `.main-chat .chat-transcript`
-// 这两层（`main-chat.css` 的脚注规则都挂在这两个类下面），样式不在这里抄。
+// 行是正式的 `MessageRowView`（`ChatView.jsx`），外层给 `.main-chat .chat-view > .chat-transcript`
+// 这三层（`main-chat.css` 的脚注规则挂在 `.main-chat` 下，正文缩进量
+// `--chat-row-marker-width` 却声明在 `.chat-view` 上；少了 `chat-view`，助手行的缩进会
+// 静默变成 0，脚注与正文左右边界的对齐就测不出来），样式不在这里抄。
 import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { ArcoProvider } from '@mica-config-ui/web'
@@ -103,10 +105,18 @@ function Probe() {
           const centers = [...buttons, ...meta]
             .map((item) => Math.round(item.getBoundingClientRect().top + item.getBoundingClientRect().height / 2))
           const aligned = centers.every((value) => Math.abs(value - centers[0]) <= 1)
+          // 脚注内容与正文同一个左边界：多缩进一层（行缩进 + 脚注缩进叠着来）就是
+          // 「复制图标和日期时间整体右移一截」，看起来像时间没对齐。
+          const left = (node) => (node ? Math.round(node.getBoundingClientRect().left * 10) / 10 : null)
+          const bodyLeft = left(row.querySelector('.chat-message-body'))
+          // 量脚注的第一个子元素而不是脚注盒子本身：盒子左缘不含自己的 padding，
+          // 而眼睛看到的是图标落在哪。
+          const footLeft = left(footer?.firstElementChild)
           return [
             `row ${index} ${row.className.replace('chat-message ', '')}`,
             `  footer=${footer ? 'yes' : 'no'}  buttons=${buttons.length}  meta=${JSON.stringify(meta.map((m) => m.textContent))}`,
-            `  centers=${JSON.stringify(centers)}  aligned=${aligned}`
+            `  centers=${JSON.stringify(centers)}  aligned=${aligned}`,
+            `  bodyLeft=${bodyLeft}  footContentLeft=${footLeft}  flush=${bodyLeft === footLeft || bodyLeft == null || footLeft == null}`
           ].join('\n')
         })
         .join('\n')
@@ -132,7 +142,7 @@ function Probe() {
         ))}
         <span className="probe-toolbar-label">鼠标别碰消息，脚注也应该是亮的</span>
       </div>
-      <div className="main-chat">
+      <div className="main-chat chat-view">
         <div className="chat-transcript">
           {MESSAGES.map((message) => (
             <MessageRowView

@@ -45,13 +45,12 @@ export function modelMenuRows(options, limit = 8) {
 }
 
 /**
- * 「服务商 / 模型 + 推理强度」同一个入口上的文案：完整模型 id + 这一轮真正会发出去的档位。
+ * 模型选择器的触发器文案：只展示完整模型 id。推理强度由旁边的独立选择器展示。
  *
  * `modelId` 已经是带服务商的完整 id（例如 `us-codexgo/gpt-6-sol`），直接展示它，
- * 不要再按斜杠拆分：模型名本身也允许包含斜杠。`—` 表示这个模型没有任何档位，不写出来。
+ * 不要再按斜杠拆分：模型名本身也允许包含斜杠。
  */
-export function modelTriggerLabel(modelId, effort) {
+export function modelTriggerLabel(modelId) {
   if (!modelId) return ''
-  const level = effort && effort !== '—' ? effort : ''
-  return [modelId, level].filter(Boolean).join(' ')
+  return modelId
 }

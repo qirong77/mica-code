@@ -35,8 +35,9 @@ import '../assets/chat-context-usage.css'
 const RING_CENTER = 18
 const RING_RADIUS = 14
 // 圆环画在 36 单位的 viewBox 里，按钮是 19px、留 2px padding：线宽 6 画到屏幕上是 ~2.5px，
-// 4 只有 ~1.7px，缩到输入条里几乎看不出是一圈进度。上限是 8（再粗就只剩中间一个洞）。
-const RING_STROKE = 6
+// 4 只有 ~1.7px，缩到输入条里几乎看不出是一圈进度；7 是 ~2.9px，比 6 明显一点又还没
+// 粗到糊住中间的洞。上限是 8（外沿正好顶满 36 单位的画布）。
+const RING_STROKE = 7
 const PANEL_MAX_WIDTH = 340
 
 /**

@@ -5,6 +5,7 @@ import { parse } from '@babel/parser'
 const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8')
 const chat = read('./ChatView.jsx')
 const css = read('../assets/app.css')
+const chatCss = read('../assets/main-chat.css')
 const mobileCss = read('../assets/chat-mobile.css')
 const panels = read('./PluginPanels.jsx')
 
@@ -89,5 +90,20 @@ describe('composer presentation', () => {
     expect(toolbar).toContain('height={28}')
     expect(toolbar.match(/width: 28, height: 28/g)).toHaveLength(2)
     expect(toolbar.match(/\siconOnly\s/g)).toHaveLength(2)
+  })
+
+  test('keeps model, effort and context usage as three separate controls', () => {
+    const line = chat.slice(
+      chat.indexOf('className="composer-execute-tools"'),
+      chat.indexOf('className="chat-composer-queue-send"')
+    )
+    const order = ['<ComposerModelPicker', '<ComposerEffortPicker', '<ChatContextUsage']
+      .map((token) => line.indexOf(token))
+    expect(order.every((index) => index > 0)).toBe(true)
+    expect([...order].sort((a, b) => a - b)).toEqual(order)
+    // 拼成一句话的那套（`模型_档位_用量` 与 `_` 分隔符）已经撤掉，别再悄悄回来。
+    expect(line).not.toContain('composer-status-sep')
+    expect(chatCss).not.toContain('.composer-status-sep')
+    expect(chatCss).not.toContain('.chat-context-usage-text')
   })
 })

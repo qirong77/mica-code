@@ -227,7 +227,7 @@ import ChatComposer from './ChatComposer'
 import '../assets/main-chat.css'
 import '../assets/chat-mobile.css'
 import { PluginComposerControls } from './PluginComposerControls'
-import { ComposerModelPicker, ComposerRolePicker } from './ComposerPickers'
+import { ComposerEffortPicker, ComposerModelPicker, ComposerRolePicker } from './ComposerPickers'
 
 const MAX_INPUT_ROWS = 10
 const SCROLL_BOTTOM_THRESHOLD = 72
@@ -2964,6 +2964,21 @@ function RunElapsedLabel({ runStartedAt, visible = true }) {
   )
 }
 
+// 重试倒计时要实时走秒，和上面几个计时器一样单独成组件：留在 ChatView 里会让整个会话
+// 面板每秒重渲染 4 次。
+function RetryCountdownLabel({ retryInfo, visible = true }) {
+  const pageVisible = usePageVisible(visible)
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    setNow(Date.now())
+    if (!pageVisible) return undefined
+    const update = () => setNow(Date.now())
+    const timer = window.setInterval(update, 250)
+    return () => clearInterval(timer)
+  }, [pageVisible, retryInfo])
+  return <span className="chat-status-retry">{retryStatusLabel(retryInfo, now)}</span>
+}
+
 /**
  * 压缩折叠出来的工具调用说明：一行摘要，悬停看原文。
  *
@@ -3249,18 +3264,22 @@ function statusLabel(phase, toolNames = []) {
 }
 
 // 重试是 host 内部行为（10 次，间隔 2/4/8/16s 后封顶 30s），没有这两段文案时，
-// 等待期间与卡死无法区分：状态行只说第几次与还要等多久，会话里的 notice 额外带上
-// 一次失败的原因。
-export function retryStatusLabel(retryInfo) {
+// 等待期间与卡死无法区分：状态行倒计时到下一次重试还剩几秒、是第几次，会话里的 notice
+// 额外带上一次失败的原因。
+export function retryStatusLabel(retryInfo, now = Date.now()) {
   if (!retryInfo) return ''
-  const seconds = Math.max(1, Math.round((Number(retryInfo.delayMs) || 0) / 1000))
-  return `等待重试 ${retryInfo.attempt}/${retryInfo.maxAttempts} · 间隔 ${seconds} 秒`
+  const delayMs = Math.max(0, Number(retryInfo.delayMs) || 0)
+  const elapsedMs = Math.max(0, Number(now) - (Number(retryInfo.startedAt) || Number(now)))
+  const seconds = Math.ceil((delayMs - elapsedMs) / 1000)
+  const attempt = `${retryInfo.attempt}/${retryInfo.maxAttempts}`
+  // 时间到了还没收到下一次事件时停在「即将重试」，不写「0 秒后重试」。
+  return seconds > 0 ? `${seconds} 秒后重试（${attempt}）` : `即将重试（${attempt}）`
 }
 
 export function retryNoticeText(retryInfo) {
   if (!retryInfo) return ''
   const seconds = Math.max(1, Math.ceil((Number(retryInfo.delayMs) || 0) / 1000))
-  const line = `请求暂时失败，将在 ${seconds}s 后自动重试（第 ${retryInfo.attempt}/${retryInfo.maxAttempts} 次）`
+  const line = `请求暂时失败，将在 ${seconds} 秒后重试（${retryInfo.attempt}/${retryInfo.maxAttempts}）`
   return retryInfo.error ? `${line}\n错误：${retryInfo.error}` : line
 }
 
@@ -4913,7 +4932,8 @@ export function ChatView({
             attempt: Number(event.attempt) || 0,
             maxAttempts: Number(event.maxAttempts) || 0,
             delayMs: Number(event.delayMs) || 0,
-            error: String(event.error || '')
+            error: String(event.error || ''),
+            startedAt: Date.now()
           }
           setRetryInfo(retry)
           setPhase('retrying')
@@ -6076,10 +6096,10 @@ export function ChatView({
     ]
   )
 
-  /** 档位行的一次选择：模型已经在浮层里换好了，这里只补上档位并收起浮层。 */
+  /** 独立推理强度选择器的一次选择。 */
   const selectEffort = useCallback(
     (level) => {
-      if (picker?.kind !== 'model' || !level) return
+      if (picker?.kind !== 'effort' || !level) return
       applyOverride('variant', level)
       setPicker(null)
       notify({
@@ -7151,7 +7171,25 @@ export function ChatView({
     activeEffortLevels,
     modelEfforts?.[activeEffortKey]?.defaultEffort
   )
-  // 模型与推理强度是同一个入口：按钮上就是「模型名 + 这一轮真正会发出去的档位」。
+  // 独立推理强度选择器的入口。必须放在 `activeEffortLevels` 之后：deps 数组在每次渲染时
+  // 就求值，写在它前面会在同一个函数体里提前读到尚未初始化的 `const`（TDZ）。
+  const openEffortPicker = useCallback(() => {
+    if (running) {
+      appendNotice('当前 turn 仍在运行，请完成或停止后再切换')
+      return
+    }
+    if (!activeEffortLevels?.length) return
+    setCompletion(null)
+    setPicker({
+      kind: 'effort',
+      title: '选择推理强度',
+      options: activeEffortLevels.map((level) => ({ value: level, label: level })),
+      loading: false,
+      error: ''
+    })
+  }, [activeEffortLevels, appendNotice, running])
+
+  // 模型、推理强度与上下文用量在同一行拼成一条紧凑文案，但三个区域保持独立交互。
   // 插件面板（清单 `desktop.panel`）的开合状态：按钮在状态行里，抽屉在 `.chat-view` 直属
   // 子节点上，两处共享这一份状态。
   // 插件面板：打开的是哪个插件、以及要展开它的哪一块（快捷按钮「频道设置」这类入口）。
@@ -7475,7 +7513,7 @@ export function ChatView({
           <>
             <IconLoader2 size={11} className="animate-spin" />
             {retryInfo && !stopping ? (
-              <span className="chat-status-retry">{retryStatusLabel(retryInfo)}</span>
+              <RetryCountdownLabel retryInfo={retryInfo} visible={visible} />
             ) : (
               <span>{statusLabel(displayPhase, runningToolNames)}</span>
             )}
@@ -8136,18 +8174,23 @@ export function ChatView({
                 )}
               </div>
               <div className="composer-execute-tools">
-                {/* 模型与推理强度是同一个入口：点一次就同时看到「现在用的是哪个模型」与
-                    「这一轮会发哪一档」，档位在浮层底部挑（不再单独占一个按钮）。 */}
+                {/* 模型与推理强度是两个独立选项，各自一枚选择器，用量仍是自己那枚圆环。 */}
                 <ComposerModelPicker
                   value={activeModel}
                   open={picker?.kind === 'model'}
                   catalog={picker?.kind === 'model' ? picker : null}
-                  efforts={activeEffortLevels}
-                  effortValue={activeEffortLabel}
                   disabled={running}
                   onVisibleChange={(visible) => visible ? openPicker('model') : closePicker()}
                   onSelect={selectPickerOption}
-                  onSelectEffort={selectEffort}
+                  onEscape={() => closePicker({ key: 'Escape' })}
+                />
+                <ComposerEffortPicker
+                  efforts={activeEffortLevels}
+                  value={activeEffortLabel}
+                  open={picker?.kind === 'effort'}
+                  disabled={running}
+                  onVisibleChange={(visible) => visible ? openEffortPicker() : closePicker()}
+                  onSelect={selectEffort}
                   onEscape={() => closePicker({ key: 'Escape' })}
                 />
                 <ChatContextUsage

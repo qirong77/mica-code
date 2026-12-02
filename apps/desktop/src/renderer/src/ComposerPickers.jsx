@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useRef } from 'react'
 import { IconRobot } from '@tabler/icons-react'
-import { Cascader, Segmented, Select } from '@mica-config-ui/web'
+import { Cascader, Select } from '@mica-config-ui/web'
 import { modelMenuRows, modelSelectionPath, modelTriggerLabel } from './chat-model-identity'
 
 const EFFORT_LABELS = {
@@ -30,38 +30,22 @@ function labelPicker(handle, label) {
   root?.querySelector('input')?.setAttribute('aria-label', label)
 }
 
-export function ComposerModelPicker({ catalog, value, efforts, effortValue, open, disabled,
-  onVisibleChange, onSelect, onSelectEffort, onEscape }) {
-  const field = useRef(null)
-  const footer = useRef(null)
+export function ComposerModelPicker({ catalog, value, open, disabled, onVisibleChange, onSelect, onEscape }) {
   const selecting = useRef(false)
   const hovering = useRef(false)
   const labelRef = useCallback((handle) => {
-    field.current = handle
-    labelPicker(handle, '模型与推理强度')
+    labelPicker(handle, '模型')
   }, [])
   const options = catalog?.options ?? []
   const path = useMemo(() => modelSelectionPath(options, value), [options, value])
   const menuRows = useMemo(() => modelMenuRows(options), [options])
-  const label = modelTriggerLabel(value, effortValue)
+  const label = modelTriggerLabel(value)
   const onNavigate = (event) => {
     if (!open || event.nativeEvent.isComposing || event.keyCode === 229) return
-    const fromFooter = footer.current?.contains(event.target)
     if (event.key === 'Escape') {
       event.preventDefault()
       event.stopPropagation()
       onEscape()
-    } else if (event.key === 'Tab' && event.shiftKey && fromFooter) {
-      event.preventDefault()
-      field.current?.focus()
-    } else if (event.key === 'Tab' && !event.shiftKey && !fromFooter) {
-      const group = footer.current
-      const radio = group?.querySelector('input:checked') ?? group?.querySelector('input')
-      if (!radio) return
-      // The Cascader normally closes on Tab; let keyboard users reach its effort footer first.
-      event.preventDefault()
-      event.stopPropagation()
-      radio.focus({ preventScroll: true })
     }
   }
 
@@ -106,24 +90,7 @@ export function ComposerModelPicker({ catalog, value, efforts, effortValue, open
           item.value.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())}
         notFoundContent={<PickerEmpty catalog={catalog} empty={options.length ? '没有匹配的模型' : '没有可用模型'} />}
         dropdownMenuClassName="composer-model-menu"
-        dropdownRender={(menu) => <>
-          {menu}
-          {value && efforts?.length > 0 && (
-            <div ref={footer} className="composer-effort-footer" title={value}>
-              <span>推理强度</span>
-              <Segmented
-                size="compact"
-                ariaLabel={`推理强度 · ${value}`}
-                value={effortValue}
-                options={efforts.map((level) => ({
-                  value: level,
-                  label: <span title={EFFORT_LABELS[level] || level}>{level}</span>
-                }))}
-                onChange={onSelectEffort}
-              />
-            </div>
-          )}
-        </>}
+        dropdownRender={(menu) => menu}
         // 弹层挂在输入条（`.chat-composer`）上，而不是这枚 260px 的触发器上：Arco 会把弹层的
         // 左缘夹在挂载容器里（`left >= 0`），挂在触发器上时两列菜单（300px 起）只能从触发器
         // 左缘往右长，顶出窗口右边被裁掉。挂到整条输入条上，它才让得开——右缘仍贴触发器右缘。
@@ -136,6 +103,46 @@ export function ComposerModelPicker({ catalog, value, efforts, effortValue, open
           if (selection?.length === 2) onSelect(selection[1])
         }}
       />
+    </div>
+  )
+}
+
+export function ComposerEffortPicker({ efforts, value, open, disabled, onVisibleChange, onSelect, onEscape }) {
+  const hovering = useRef(false)
+  const label = value || '推理强度'
+  return (
+    <div className="composer-picker composer-effort-picker" data-no-chat-focus
+      onPointerEnter={(event) => {
+        if (event.pointerType !== 'touch') hovering.current = true
+      }}
+      onPointerLeave={() => { hovering.current = false }}
+      onKeyDownCapture={(event) => {
+        if (!open || event.key !== 'Escape' || event.nativeEvent.isComposing || event.keyCode === 229) return
+        event.preventDefault()
+        event.stopPropagation()
+        onEscape()
+      }}>
+      <Select
+        size="mini"
+        value={value}
+        disabled={disabled || !efforts?.length}
+        popupVisible={open}
+        trigger={['click', 'hover']}
+        onVisibleChange={(visible) => {
+          if (visible) onVisibleChange(true)
+          else if (!hovering.current) onVisibleChange(false)
+        }}
+        renderFormat={() => label}
+        ariaLabel="推理强度"
+        dropdownMenuClassName="composer-effort-menu"
+        getPopupContainer={(node) => node.parentElement}
+        triggerProps={{ ...popupProps, position: 'tr' }}
+        onChange={onSelect}
+      >
+        {(efforts || []).map((level) => (
+          <Select.Option key={level} value={level} title={EFFORT_LABELS[level] || level}>{level}</Select.Option>
+        ))}
+      </Select>
     </div>
   )
 }

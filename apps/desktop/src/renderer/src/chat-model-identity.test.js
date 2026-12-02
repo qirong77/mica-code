@@ -21,15 +21,14 @@ describe('status line model identity', () => {
     expect(displayedModelId(undefined, undefined, 'gateway')).toBe('')
   })
 
-  it('connects the same identity to the status, the picker rows and the effort row', () => {
+  it('connects the same identity to the status and the independent pickers', () => {
     const chat = readFileSync(new URL('./ChatView.jsx', import.meta.url), 'utf8')
     const picker = readFileSync(new URL('./ComposerPickers.jsx', import.meta.url), 'utf8')
     expect(chat).toContain('displayedModelId(activeOverrides.model, meta?.model, meta?.providerId)')
     expect(chat).toContain('const activeEffortKey = activeModel')
-    expect(picker).toContain('modelTriggerLabel(value, effortValue)')
-    expect(picker).toContain('efforts.map')
-    // 档位不再是第二个入口：它的选项只在模型浮层底部那一行里出现。
-    expect(chat).not.toContain("openPicker('variant')")
+    expect(picker).toContain('modelTriggerLabel(value)')
+    expect(picker).toContain('export function ComposerEffortPicker')
+    expect(chat).toContain('openEffortPicker')
   })
 })
 
@@ -62,13 +61,12 @@ describe('model picker rows', () => {
     ])
   })
 
-  it('puts the provider, model name and effort that will be sent on the trigger', () => {
-    expect(modelTriggerLabel('us-codexgo/gpt-6-sol', 'max')).toBe('us-codexgo/gpt-6-sol max')
-    expect(modelTriggerLabel('local-model', null)).toBe('local-model')
-    expect(modelTriggerLabel('gateway/openai/gpt-6', null)).toBe('gateway/openai/gpt-6')
+  it('keeps the full model id on the model trigger', () => {
+    expect(modelTriggerLabel('us-codexgo/gpt-6-sol')).toBe('us-codexgo/gpt-6-sol')
+    expect(modelTriggerLabel('local-model')).toBe('local-model')
+    expect(modelTriggerLabel('gateway/openai/gpt-6')).toBe('gateway/openai/gpt-6')
     // `—` 是「这个模型没有档位」，不写进按钮
-    expect(modelTriggerLabel('us-codexgo/gpt-6-sol', '—')).toBe('us-codexgo/gpt-6-sol')
-    expect(modelTriggerLabel('', 'high')).toBe('')
+    expect(modelTriggerLabel('')).toBe('')
   })
   it('builds a Cascader path without guessing from the model id', () => {
     const options = modelCascaderOptions([

@@ -1,4 +1,4 @@
-// 探针「模型选择器」：输入框底栏右侧那枚「服务商 / 模型 + 推理强度」。
+// 探针「模型选择器」：输入框底栏右侧那枚「服务商 / 模型」级联（推理强度是它旁边另一枚选择器）。
 //
 // 盯一件事：级联弹层从右列长出来以后，还在不在窗口里。
 // 左列服务商、右列模型，两列一起比这枚触发器宽得多；弹层又是按「右缘贴触发器右缘」
@@ -14,7 +14,8 @@
 import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { ArcoProvider } from '@mica-config-ui/web'
-import { ComposerModelPicker } from '../../src/renderer/src/ComposerPickers.jsx'
+import { ComposerEffortPicker, ComposerModelPicker } from '../../src/renderer/src/ComposerPickers.jsx'
+import { ChatContextUsage } from '../../src/renderer/src/ChatContextUsage.jsx'
 import { modelCascaderOptions } from '../../src/renderer/src/chat-model-identity.js'
 import '../../src/renderer/assets/app.css'
 import '../../src/renderer/assets/main-chat.css'
@@ -65,7 +66,8 @@ const CATALOG = {
 const VALUE = variant === 'short' ? 'deepseek/deepseek-flash' : 'krill/gpt-6.2-astra-fast'
 
 function Case({ width, label, value }) {
-  const [open, setOpen] = useState(true)
+  const [open, setOpen] = useState(false)
+  const [effortOpen, setEffortOpen] = useState(false)
   return (
     <section className="probe-case" data-width={width}>
       <div className="probe-case-label">{label}</div>
@@ -85,15 +87,27 @@ function Case({ width, label, value }) {
                     value={value}
                     open={open}
                     catalog={CATALOG}
-                    efforts={['low', 'high', 'max']}
-                    effortValue="high"
                     disabled={false}
                     onVisibleChange={(visible) => setOpen(visible)}
                     onSelect={() => {}}
-                    onSelectEffort={() => {}}
                     onEscape={() => setOpen(false)}
                   />
-                  <span className="probe-composer-fake-button">ctx</span>
+                  <ComposerEffortPicker
+                    efforts={['low', 'medium', 'high', 'xhigh']}
+                    value="high"
+                    open={effortOpen}
+                    disabled={false}
+                    onVisibleChange={setEffortOpen}
+                    onSelect={() => setEffortOpen(false)}
+                    onEscape={() => setEffortOpen(false)}
+                  />
+                  {/* 真实圆环：探针没有会话 id，悬停卡片给不出快照，但形态与输入条上一致。 */}
+                  <ChatContextUsage
+                    sessionId=""
+                    usedTokens={115200}
+                    windowSize={1048576}
+                    cachedPct={99}
+                  />
                   <span className="probe-composer-fake-button">send</span>
                 </div>
               </div>

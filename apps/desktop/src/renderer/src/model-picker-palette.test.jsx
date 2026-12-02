@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { createElement } from '../../../../../node_modules/react/index.js'
 import { renderToStaticMarkup } from '../../../../../node_modules/react-dom/server.node.js'
-import { ComposerModelPicker } from './ComposerPickers'
+import { ComposerEffortPicker, ComposerModelPicker } from './ComposerPickers'
 import { modelCascaderOptions } from './chat-model-identity'
 
 const options = modelCascaderOptions([
@@ -16,12 +16,9 @@ const source = readFileSync(new URL('./ComposerPickers.jsx', import.meta.url), '
 const render = (props = {}) => renderToStaticMarkup(createElement(ComposerModelPicker, {
   catalog: { options, loading: false },
   value: 'us-codexgo/gpt-6-sol',
-  efforts: ['low', 'high', 'max'],
-  effortValue: 'high',
   open: true,
   onVisibleChange: () => {},
   onSelect: () => {},
-  onSelectEffort: () => {},
   onEscape: () => {},
   ...props
 }))
@@ -39,10 +36,15 @@ describe('model picker', () => {
     ])
   })
 
-  test('keeps the model effort control in the same Cascader popup', () => {
-    expect(source).toContain('className="composer-effort-footer"')
-    expect(source).toContain('ariaLabel={`推理强度 · ${value}`}')
-    expect(source).toContain('onSelectEffort')
+  test('model and effort are separate picker components', () => {
+    const effortMarkup = renderToStaticMarkup(createElement(ComposerEffortPicker, {
+      efforts: ['low', 'high', 'max'], value: 'high', open: true,
+      onVisibleChange: () => {}, onSelect: () => {}, onEscape: () => {}
+    }))
+    expect(effortMarkup).toContain('arco-select')
+    expect(source).toContain('export function ComposerEffortPicker')
+    expect(source).toContain('ariaLabel="推理强度"')
+    expect(source).not.toContain('composer-effort-footer')
   })
 
   test('mounts the popup on the composer so the wide menu can reach left', () => {

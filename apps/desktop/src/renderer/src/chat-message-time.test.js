@@ -367,6 +367,15 @@ describe('footer styles', () => {
     expect(css).toMatch(/\.main-chat \.chat-message-footer \{[^}]*gap: 6px/)
   })
 
+  it('starts the footer at the body text edge instead of indenting twice', () => {
+    // 助手行整体缩进一个标记列（给 ● 让位），脚注再叠一层同样的缩进就会让复制图标、
+    // 耗时与日期时间整体右移一截——看起来像时间没跟正文对齐。
+    const row = /\.main-chat \.chat-transcript > \.chat-message-assistant \{([^}]*)\}/.exec(css)?.[1]
+    expect(row).toContain('padding-inline-start: var(--chat-row-marker-width)')
+    const footer = /\.main-chat \.chat-message-assistant > \.chat-message-footer \{([^}]*)\}/.exec(css)?.[1]
+    expect(footer).toContain('padding-inline-start: 0')
+  })
+
   it('keeps the bubble at its own width while the hover target includes the whole footer', () => {
     const row = /\.main-chat \.chat-transcript > \.chat-message-user \{([^}]*)\}/.exec(css)?.[1]
     expect(row).toContain('align-items: flex-end')

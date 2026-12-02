@@ -290,9 +290,11 @@
   line-height: 1;
 }
 
-/* 脚注与正文同一个左边界：按钮不许比正文更靠左，否则那一排图标像是别人的 */
+/* 脚注与正文同一个左边界：正文的缩进已经由行本身（`.chat-transcript > .chat-message-assistant`
+   的 `padding-inline-start`）给出，脚注**不再叠一层**——叠上去复制图标、耗时与日期时间
+   会整体右移一个标记列，看起来像时间没跟正文对齐。 */
 .main-chat .chat-message-assistant > .chat-message-footer {
-  padding-inline-start: var(--chat-row-marker-width);
+  padding-inline-start: 0;
 }
 
 /* 同一轮里连着说的几段（说完调工具、接着回来说下一段）：中间那几段不占脚注高度，
@@ -535,6 +537,7 @@ html .main-chat .chat-selection-bar {
 
 .main-chat .composer-role-picker { max-width: min(100%, 180px); }
 .main-chat .composer-model-picker { max-width: min(100%, 260px); }
+.main-chat .composer-effort-picker { max-width: min(100%, 112px); }
 .main-chat .composer-role-picker .arco-select-prefix { margin-right: 4px; color: inherit; }
 .main-chat .composer-role-option { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
 .main-chat .composer-role-option small { overflow: hidden; color: var(--color-fg-muted); text-overflow: ellipsis; white-space: nowrap; }
@@ -786,8 +789,7 @@ html .main-chat .chat-selection-bar {
   background: var(--color-panel);
   box-shadow: 0 10px 28px rgb(0 0 0 / 25%);
 }
-/* 面板高度由下面那条「最长的一列」规则给出，不写死 260px；滚动只发生在两列的列表里，
-   底部的 effort 栏必须始终露出来，所以挂载层保持 auto。 */
+/* 面板高度由下面那条「最长的一列」规则给出，不写死 260px；滚动只发生在两列的列表里。 */
 .composer-model-menu .arco-cascader-popup-inner { height: auto; }
 /* 两列一律按整份目录里最长的一列排行数（`--composer-model-rows` 由组件按目录算好，
    行高 30px，最多 8 行 = 240px）：悬停换服务商时面板不再伸缩。面板贴着输入条向上长，
@@ -807,23 +809,9 @@ html .main-chat .chat-selection-bar {
 .composer-role-menu .arco-select-option { padding-inline: 10px 28px; }
 .composer-model-menu .arco-cascader-list-item-active,
 .composer-role-menu .arco-select-option-selected { background: var(--color-active); }
-.composer-effort-footer {
-  display: flex;
-  width: 100%;
-  min-width: 0;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 8px;
-  padding: 6px 8px;
-  border-top: 1px solid var(--color-line);
-  color: var(--color-fg-muted);
-  font-size: 11px;
-}
-.composer-effort-footer > span { flex: none; }
-.composer-effort-footer .config-segmented { flex: 0 1 auto; min-width: 0; overflow-x: auto; }
-/* Arco 的 radio-group 默认 inline-block，窄的时候四个档位会折成两行：
-   这里改成单行 flex，装不下就在 footer 里横向滚动。 */
-.composer-effort-footer .arco-radio-group { display: flex; min-width: 0; flex-wrap: nowrap; }
+.composer-effort-menu { min-width: 112px; }
+.composer-effort-menu .arco-select-option { height: 30px; padding-inline: 10px 28px; font-size: 12px; line-height: 30px; }
+.composer-effort-menu .arco-select-option-selected { background: var(--color-active); }
 /* Select 与 Cascader 给的挂载点不一样：Cascader 的 `dropdownMenuClassName` 落在弹层外壳上，
    Select 的落在滚动层（`.arco-select-popup-inner`）上，外壳还自带底色与 4px 上下留白。
    于是卡片画在外壳上、滚动层只管滚——不然两层卡片叠着，选中那一行会顶到圆角外面，

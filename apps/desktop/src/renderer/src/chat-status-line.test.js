@@ -31,18 +31,21 @@ describe('statusLinePhase', () => {
 describe('retry labels', () => {
   const retry = { attempt: 2, maxAttempts: 5, delayMs: 10000, error: 'provider 503' }
 
-  it('shows the attempt out of the cap plus the wait in seconds', () => {
-    expect(retryStatusLabel(retry)).toBe('等待重试 2/5 · 间隔 10 秒')
-    expect(retryStatusLabel({ ...retry, delayMs: 2500 })).toBe('等待重试 2/5 · 间隔 3 秒')
+  it('counts the remaining seconds down against the attempt out of the cap', () => {
+    expect(retryStatusLabel({ ...retry, startedAt: 1000 }, 1000)).toBe('10 秒后重试（2/5）')
+    expect(retryStatusLabel({ ...retry, startedAt: 1000 }, 1500)).toBe('10 秒后重试（2/5）')
+    expect(retryStatusLabel({ ...retry, startedAt: 1000 }, 8500)).toBe('3 秒后重试（2/5）')
+    // 到点还没等到下一次事件：不再写「0 秒后重试」。
+    expect(retryStatusLabel({ ...retry, startedAt: 1000 }, 12000)).toBe('即将重试（2/5）')
     expect(retryStatusLabel(null)).toBe('')
   })
 
-  it('keeps the notice text in the CLI wording and appends the error', () => {
+  it('keeps the notice text in the same shape and appends the error', () => {
     expect(retryNoticeText(retry)).toBe(
-      '请求暂时失败，将在 10s 后自动重试（第 2/5 次）\n错误：provider 503'
+      '请求暂时失败，将在 10 秒后重试（2/5）\n错误：provider 503'
     )
     expect(retryNoticeText({ ...retry, error: '' })).toBe(
-      '请求暂时失败，将在 10s 后自动重试（第 2/5 次）'
+      '请求暂时失败，将在 10 秒后重试（2/5）'
     )
   })
 })
