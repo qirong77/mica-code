@@ -13,9 +13,9 @@ import { TOOLTIP_CLOSE_DELAY_MS, TOOLTIP_MARGIN, TOOLTIP_OPEN_DELAY_MS, tooltipL
 import '../assets/chat-context-usage.css'
 
 /**
- * 上下文圆环 + 悬停 / 键盘详情，挂在主对话状态行里紧挨模型名的位置。
+ * 输入条上的上下文读数 + 悬停 / 键盘详情，紧跟模型名（`79.5K (cached 99%, ctx 8%)`）。
  *
- * 圆环、摘要和详情共用当前快照的占用。回执之后新增的消息和压缩后的历史显示估算值。
+ * 读数、摘要和详情共用当前快照的占用。回执之后新增的消息和压缩后的历史显示估算值。
  * 已打开的摘要按会话保存版本刷新。
  *
  * 上游参考（MIT）：VS Code
@@ -23,7 +23,8 @@ import '../assets/chat-context-usage.css'
  *   src/vs/workbench/contrib/chat/browser/widgetHosts/viewPane/chatContextUsageDetails.ts
  *   src/vs/workbench/contrib/chat/browser/widgetHosts/viewPane/media/chatContextUsageWidget.css
  *   Copyright (c) Microsoft Corporation. Licensed under the MIT License.
- * 沿用它的交互形状（顶部顺时针圆环 + 悬停展开的卡片 + 点击看详情）。卡片内容按 Mica
+ * 沿用它的交互形状（一行读数 + 悬停展开的卡片 + 点击看详情）；读数位置原本是它的
+ * 顶部顺时针圆环，2026-12 按「数字比圆环好读」换成了文字。卡片内容按 Mica
  * 快照里真的有的数据重写：autocompact buffer、deferred tools 这类上游有、我们快照里
  * 没有的项一律不画，也不从当前工具集 / 当前配置推断历史。
  *
@@ -32,12 +33,6 @@ import '../assets/chat-context-usage.css'
  * 旧会话晚到的响应不会盖到新会话上。
  */
 
-const RING_CENTER = 18
-const RING_RADIUS = 14
-// 圆环画在 36 单位的 viewBox 里，按钮是 19px、留 2px padding：线宽 6 画到屏幕上是 ~2.5px，
-// 4 只有 ~1.7px，缩到输入条里几乎看不出是一圈进度；7 是 ~2.9px，比 6 明显一点又还没
-// 粗到糊住中间的洞。上限是 8（外沿正好顶满 36 单位的画布）。
-const RING_STROKE = 7
 const PANEL_MAX_WIDTH = 340
 
 /**
@@ -59,12 +54,6 @@ function useNoHover() {
   return noHover
 }
 
-/**
- * 描边的归一化长度：圆环用 `pathLength="100"`，于是「已用 12.3%」就是「画 0 到 12.3」，
- * 不必依赖浏览器对圆路径长度的近似（实测比 2πr 短 0.6%，按周长算小占比会偏一点）。
- */
-export const RING_PATH_LENGTH = 100
-
 /** 占比文字：小数值给一位小数（1.8%），几乎为零时不说成 0%（看起来像没占）。 */
 export function formatPct(value) {
   if (value == null) return '—'
@@ -77,7 +66,7 @@ export function formatPct(value) {
 }
 
 /**
- * 圆环几何 + 占比。窗口未知时所有比例都是 `null`：没有分母就不给百分比，
+ * 用量几何 + 占比。窗口未知时所有比例都是 `null`：没有分母就不给百分比，
  * 不拿别的数（快照里记的窗口、模型目录里的默认值）冒充当前窗口。
  */
 export function usageRing({ usedTokens, windowSize } = {}) {
@@ -101,11 +90,10 @@ export function usageRing({ usedTokens, windowSize } = {}) {
     freePct: ratio == null ? null : (1 - filled) * 100,
     overflow: ratio != null && ratio > 1,
     fillPct: filled * 100,
-    // 与 `fillPct` 同一把尺子：已用画到哪，缺口就从哪开始。
-    dashOffset: RING_PATH_LENGTH * (1 - filled),
     state
   }
 }
+
 
 /** 卡片顶部「已用 / 容量」：缺哪一半就说哪一半缺，不把未知写成 0。 */
 export function capacityLabel(ring) {
@@ -177,49 +165,13 @@ export function contextEstimate(analysis) {
   }
 }
 
-/** 圆环的 `aria-label`：读屏听到的就是卡片第一屏的三件事。 */
+/** 读数的 `aria-label`：读屏听到的就是卡片第一屏的三件事。 */
 export function ringAriaLabel(ring) {
   if (!ring.hasUsed) return '上下文用量：还没有请求数据'
   if (!ring.hasWindow) return `上下文已用 ${formatTokens(ring.used)}，窗口大小未知`
   return `上下文已用 ${formatTokens(ring.used)} / ${formatTokens(ring.window)}（${formatPct(ring.pct)}），剩余 ${formatPct(ring.freePct)}`
 }
 
-function Ring({ ring, levelClass }) {
-  // 有比例才画弧线。没有可画的用量时（0，或窗口未知算不出占比）弧线整段不上场：
-  // 零长度的圆头描边会在 12 点方向留下一个点，看起来像「已经用了一点点」。
-  const drawArc = ring.dashOffset < RING_PATH_LENGTH
-  return (
-    <svg
-      className="chat-context-usage-ring"
-      viewBox={`0 0 ${RING_CENTER * 2} ${RING_CENTER * 2}`}
-      aria-hidden="true"
-      focusable="false"
-    >
-      <circle
-        // 没有弧线时轨道自己承担高亮：档位还在，只是没有占比可画。
-        className={`chat-context-usage-track ${drawArc ? '' : levelClass}`.trim()}
-        cx={RING_CENTER}
-        cy={RING_CENTER}
-        r={RING_RADIUS}
-        strokeWidth={RING_STROKE}
-      />
-      {drawArc ? (
-        <circle
-          className={`chat-context-usage-arc ${levelClass}`.trim()}
-          cx={RING_CENTER}
-          cy={RING_CENTER}
-          r={RING_RADIUS}
-          pathLength={RING_PATH_LENGTH}
-          strokeWidth={RING_STROKE}
-          strokeDasharray={RING_PATH_LENGTH}
-          strokeDashoffset={ring.dashOffset}
-          // 从顶部开始顺时针：-90° 从 12 点钟方向起画。
-          transform={`rotate(-90 ${RING_CENTER} ${RING_CENTER})`}
-        />
-      ) : null}
-    </svg>
-  )
-}
 
 function EstimateSection({ view }) {
   return (
@@ -260,7 +212,7 @@ function ToolSchemaSection({ view }) {
  * `view` 是 `contextEstimate` 的投影（可能是上一次打开留下的，先顶上再刷新）；
  * `status`：`none`（没有会话 id）/ `idle` / `loading` / `refreshing` / `ready` / `error`。
  *
- * `onOpenDetail` 只在触屏上传（`noHover`）：手机上点圆环先看到的是这张摘要卡，详细分析
+ * `onOpenDetail` 只在触屏上传（`noHover`）：手机上点这行读数先看到的是这张摘要卡，详细分析
  * 得从卡片底部这一步走进去；桌面上悬停看摘要、点击直接进详情，卡片里不需要这个按钮。
  */
 export function ChatContextUsagePanel({
@@ -286,7 +238,7 @@ export function ChatContextUsagePanel({
   const snapshotWindow = Number(view?.snapshotWindow) || 0
   const windowNote = ring.hasUsed && !ring.hasWindow && snapshotWindow > 0
     ? `快照记录过 ~${formatTokens(snapshotWindow)} 的窗口。`
-    : ring.overflow ? '已用超过窗口容量，圆环按满格画。' : ''
+    : ring.overflow ? '已用超过窗口容量，进度条按满格画。' : ''
 
   return (
     <section
@@ -352,13 +304,13 @@ export function ChatContextUsagePanel({
 }
 
 /**
- * 圆环触发件。
+ * 读数触发件。
  *
  * props：
  * - `sessionId`：读存档分析用；空值时不请求，卡片如实写「读不到」。
  * - `usedTokens` / `windowSize`：最近一次请求的用量与窗口（宿主现有口径）。
  * - `cachedPct`：缓存命中百分比；`null` 表示快照没记录（0 是真的 0%）。
- * - `tokenClass` / `ctxClass`：宿主按旧阈值算好的高亮类，原样贴到圆环 / 数值上，
+ * - `tokenClass` / `ctxClass`：宿主按旧阈值算好的高亮类，原样贴到 token 数 / 占比上，
  *   CSS 不给这些节点声明 `color`，所以不会被这里的样式盖掉。
  * - `onOpenDetail`：点击 / Enter / Space 打开详细分析（本组件不自己弹窗）。触屏上这一跳
  *   落在摘要卡底部的按钮上，见下面 `useNoHover` 的说明。
@@ -380,7 +332,7 @@ export const ChatContextUsage = memo(function ChatContextUsage({
   const panelRef = useRef(null)
   const timers = useRef({ open: 0, close: 0 })
   const hovered = useRef(false)
-  // 键盘聚焦（`:focus-visible`）打开的卡片不跟鼠标走：焦点还在圆环上就一直开着。
+  // 键盘聚焦（`:focus-visible`）打开的卡片不跟鼠标走：焦点还在这行读数上就一直开着。
   // 鼠标点按过后按钮同样拿到焦点，但那种情况不能算——否则指针移开卡片再也关不掉。
   const keyboardFocus = useRef(false)
   const pressedWithTouch = useRef(false)
@@ -429,10 +381,10 @@ export const ChatContextUsage = memo(function ChatContextUsage({
     timers.current.open = window.setTimeout(show, TOOLTIP_OPEN_DELAY_MS)
   }, [clearTimers, show])
 
-  // 收起前再看一眼：指针还在圆环上、或键盘焦点还在圆环 / 卡片里就不收。
+  // 收起前再看一眼：指针还在这行读数上、或键盘焦点还在读数 / 卡片里就不收。
   const scheduleHide = useCallback(() => {
     // 触屏没有「指针离开」这回事——点按之后 pointerleave 紧跟着就来，照收就等于卡片
-    // 一闪就没了。触屏上的收起只有三条路：再点一次圆环、点卡片外面、Esc。
+    // 一闪就没了。触屏上的收起只有三条路：再点一次这行读数、点卡片外面、Esc。
     if (touchSummary) return
     clearTimers()
     timers.current.close = window.setTimeout(() => {
@@ -514,7 +466,6 @@ export const ChatContextUsage = memo(function ChatContextUsage({
       : { sessionId, status: 'idle', view: null, error: '' }
     : { sessionId: '', status: 'none', view: null, error: '' }
   const ring = usageRing({ usedTokens, windowSize })
-  const levelClass = ctxClass || tokenClass
 
   const panelStyle = layout
     ? {
@@ -614,7 +565,11 @@ export const ChatContextUsage = memo(function ChatContextUsage({
           onOpenDetail?.()
         }}
       >
-        <Ring ring={ring} levelClass={levelClass} />
+        {/* 只报已用 token 数：缓存命中率与窗口占比在卡片里看，输入条上多这两截只会更吵。
+            高亮走宿主的 `tokenClass`，与卡片首屏的「已用」同一个阈值。 */}
+        <span className={`chat-context-usage-tokens ${tokenClass}`.trim()}>
+          {ring.hasUsed ? formatTokens(ring.used) : '—'}
+        </span>
       </button>
       {panel}
     </>

@@ -165,6 +165,14 @@ export type PluginDesktopLauncher = {
   shortcutSetting?: string;
   /** 嵌入隔离网页，top 为工具栏占用的逻辑像素（0–512）。 */
   webContent?: { top: number };
+  /**
+   * 唤出时是否取键盘焦点，默认 true。
+   *
+   * 设成 false 的浮窗只「露出来」：窗口照常浮到最前，键鼠焦点留在用户正在用的 app 里，
+   * 点一下窗口才接管输入。适合看一眼就走的浏览器浮窗；靠键盘直接操作的启动器（搜索、
+   * 剪贴板）必须留着 true，否则唤出来还打不了字。
+   */
+  focusOnShow: boolean;
 };
 
 /**

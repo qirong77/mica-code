@@ -15,6 +15,7 @@
       "shortcut": "Command+`",
       "width": 960,
       "height": 720,
+      "focusOnShow": false,
       "webContent": { "top": 40 }
     }
   }

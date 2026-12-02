@@ -129,7 +129,7 @@ import { DigestNotice, DigestNoticeContent } from './DigestNotice'
 import { restoreChatNotices, upsertChatNotice } from './chat-notices'
 import { canCollapseMessage, measureChatCollapse } from './chat-collapse'
 import { ChatTooltip } from './chat-hover-tooltip'
-import { displayedModelId, modelCascaderOptions } from './chat-model-identity'
+import { displayedModelId, modelPickerGroups, sameModelCatalogOptions } from './chat-model-identity'
 import { notify } from './notify'
 import {
   parseSessionMenuAction,
@@ -226,10 +226,12 @@ import ChatComposer from './ChatComposer'
 import '../assets/main-chat.css'
 import '../assets/chat-mobile.css'
 import { PluginComposerControls } from './PluginComposerControls'
-import { ComposerEffortPicker, ComposerModelPicker, ComposerRolePicker } from './ComposerPickers'
+import { ComposerModelPicker, ComposerRolePicker } from './ComposerPickers'
 
 const MAX_INPUT_ROWS = 10
 const SCROLL_BOTTOM_THRESHOLD = 72
+// 模型目录只在配置变化时才变：渲染层留一份，浮层展开时先画它、过一阵才后台刷新。
+const MODEL_CATALOG_TTL_MS = 60_000
 const MIN_TURN_LOG_HEIGHT = 60
 const MAX_TURN_LOG_HEIGHT_RATIO = 0.6
 const SUPPORTS_FIELD_SIZING =
@@ -4089,6 +4091,11 @@ export function ChatView({
   // 模型档位表：状态行要按它判断当前模型有没有推理强度。等选择面板打开才拉不够——首屏会
   // 显示上一次会话留下的档位，看起来像这一轮会带着它发出去。
   const [modelEfforts, setModelEfforts] = useState(null)
+  // 模型目录的渲染层缓存（级联两列 + 刷新时刻）：浮层展开时先画它，不等一次往返。
+  // 收起浮层时也**不清空**——Arco 收起动画还在渲染弹层内容，`options` 一空就会闪一下
+  // 「没有可用模型」。
+  const [modelCatalog, setModelCatalog] = useState({ options: [], at: 0 })
+  const modelCatalogRef = useLatest(modelCatalog)
   const protocolBlockRef = useRef('')
   const compactBusyRef = useRef(false)
   const listRef = useRef(null)
@@ -5906,7 +5913,10 @@ export function ChatView({
     [appendNotice, meta?.protocol]
   )
 
-  /** 记住一次 `chat.models()` 结果：协议切换判定、档位展示、换模型收敛 override 共用。 */
+  /**
+   * 记住一次 `chat.models()` 结果：协议切换判定、档位展示、换模型收敛 override、
+   * 选择器的两列目录共用这一份。目录没变时保留旧数组，弹层不必重排。
+   */
   const rememberModelCatalog = useCallback((result) => {
     const map = {}
     for (const item of result.models || [])
@@ -5917,6 +5927,11 @@ export function ChatView({
       }
     modelProtocolsRef.current = { map, currentProtocol: result.currentProtocol }
     setModelEfforts(map)
+    const options = modelPickerGroups(result.models || [])
+    setModelCatalog((current) => ({
+      options: sameModelCatalogOptions(current.options, options) ? current.options : options,
+      at: Date.now()
+    }))
   }, [])
 
   useEffect(() => {
@@ -5943,8 +5958,13 @@ export function ChatView({
       // 选择面板与输入框补全不会同时用
       setCompletion(null)
       const titles = { model: '选择模型', role: '选择角色' }
-      const pending = { kind, title: titles[kind] || kind, options: [], loading: true, error: '' }
+      // 模型目录已经有缓存就先画出来，只有真的没拉过才进加载态。
+      const cached = kind === 'model' ? modelCatalogRef.current : null
+      const hasCatalog = Boolean(cached?.options?.length)
+      const pending = { kind, title: titles[kind] || kind, options: [], loading: !hasCatalog, error: '' }
       setPicker(pending)
+      // 刚刷过就不再发请求：悬停展开也算一次打开，划过几趟不该趟趟都往返一次。
+      if (kind === 'model' && hasCatalog && Date.now() - cached.at < MODEL_CATALOG_TTL_MS) return
       const request = kind === 'model' ? window.mica.chat.models() : window.mica.chat.roles()
       request
         .then((result) => {
@@ -5954,43 +5974,46 @@ export function ChatView({
           setPicker((current) => {
             if (current !== pending) return current
             if (!result?.ok)
-              return { ...current, loading: false, error: result?.error || '加载失败' }
-            const options =
-              kind === 'model'
-                ? modelCascaderOptions(result.models)
-                : [
-                    { value: 'default', label: '默认角色', detail: '内置默认系统提示' },
-                    ...(result.roles || []).map((role) => {
-                      const name = typeof role === 'string' ? role : role?.name
-                      // `label` 是人看的标题，`detail` 只是行尾那截灰色副标题。角色名字在两侧
-                      // 都写一遍没有意义，所以副标题只说来源；插件 id 和名字不同时才带上 id。
-                      const pluginId =
-                        typeof role?.pluginId === 'string' ? role.pluginId.trim() : ''
-                      return {
-                        value: name,
-                        label: name,
-                        ...(role?.tag === 'plugin'
-                          ? { detail: pluginId && pluginId !== name ? `插件 · ${pluginId}` : '插件' }
-                          : {})
-                      }
-                    })
-                  ]
+              // 有缓存就继续用旧的：一次刷新失败不该把列表换成一句报错。
+              return hasCatalog
+                ? { ...current, loading: false, error: '' }
+                : { ...current, loading: false, error: result?.error || '加载失败' }
+            // 模型那两列由 `modelCatalog` 提供（见渲染处），这里只落 loading / error。
+            if (kind === 'model') return { ...current, loading: false, error: '' }
+            const options = [
+              { value: 'default', label: '默认角色', detail: '内置默认系统提示' },
+              ...(result.roles || []).map((role) => {
+                const name = typeof role === 'string' ? role : role?.name
+                // `label` 是人看的标题，`detail` 只是行尾那截灰色副标题。角色名字在两侧
+                // 都写一遍没有意义，所以副标题只说来源；插件 id 和名字不同时才带上 id。
+                const pluginId = typeof role?.pluginId === 'string' ? role.pluginId.trim() : ''
+                return {
+                  value: name,
+                  label: name,
+                  ...(role?.tag === 'plugin'
+                    ? { detail: pluginId && pluginId !== name ? `插件 · ${pluginId}` : '插件' }
+                    : {})
+                }
+              })
+            ]
             return { ...current, loading: false, options }
           })
         })
         .catch((error) => {
           setPicker((current) =>
-            current === pending
+            current === pending && !hasCatalog
               ? {
                   ...current,
                   loading: false,
                   error: error instanceof Error ? error.message : String(error)
                 }
-              : current
+              : current === pending
+                ? { ...current, loading: false, error: '' }
+                : current
           )
         })
     },
-    [appendNotice, picker?.kind, rememberModelCatalog, running]
+    [appendNotice, modelCatalogRef, picker?.kind, rememberModelCatalog, running]
   )
 
   /** 换模型时收起不再适用的档位 override，返回被丢掉的档位（用于提示）。 */
@@ -6035,8 +6058,10 @@ export function ChatView({
             timeout: 4200
           })
         }
-        // 浮层不关：底部那行档位已经换成这个模型的，用户紧接着就能在同一处挑一档，
-        // 不用再点第二个按钮。
+        // 选完就收起：档位是输入框旁边另一个按钮，浮层里已经没有可接着挑的东西。
+        // 挂着不关只会挡住对话，还得等指针移开才消失。
+        setPicker(null)
+        requestAnimationFrame(() => textareaRef.current?.focus())
         return
       }
       applyOverride('role', value)
@@ -6062,9 +6087,10 @@ export function ChatView({
   )
 
   /** 独立推理强度选择器的一次选择。 */
-  const selectEffort = useCallback(
+  /** 改推理强度：单独的推理强度选择器与模型面板右栏共用这一份（面板里点档位也走这里）。 */
+  const applyEffort = useCallback(
     (level) => {
-      if (picker?.kind !== 'effort' || !level) return
+      if (!level) return
       applyOverride('variant', level)
       setPicker(null)
       notify({
@@ -6076,7 +6102,7 @@ export function ChatView({
       })
       requestAnimationFrame(() => textareaRef.current?.focus())
     },
-    [applyOverride, nodeId, picker?.kind]
+    [applyOverride, nodeId]
   )
 
   const closePicker = useCallback((event) => {
@@ -7122,25 +7148,7 @@ export function ChatView({
     activeEffortLevels,
     modelEfforts?.[activeEffortKey]?.defaultEffort
   )
-  // 独立推理强度选择器的入口。必须放在 `activeEffortLevels` 之后：deps 数组在每次渲染时
-  // 就求值，写在它前面会在同一个函数体里提前读到尚未初始化的 `const`（TDZ）。
-  const openEffortPicker = useCallback(() => {
-    if (running) {
-      appendNotice('当前 turn 仍在运行，请完成或停止后再切换')
-      return
-    }
-    if (!activeEffortLevels?.length) return
-    setCompletion(null)
-    setPicker({
-      kind: 'effort',
-      title: '选择推理强度',
-      options: activeEffortLevels.map((level) => ({ value: level, label: level })),
-      loading: false,
-      error: ''
-    })
-  }, [activeEffortLevels, appendNotice, running])
-
-  // 模型、推理强度与上下文用量在同一行拼成一条紧凑文案，但三个区域保持独立交互。
+  // 模型与推理强度合并在一枚选择器里（触发器写作 `模型_档位`），用量是它右边那行 `79.5K (cached 99%, ctx 8%)`。
   // 插件面板（清单 `desktop.panel`）的开合状态：按钮在状态行里，抽屉在 `.chat-view` 直属
   // 子节点上，两处共享这一份状态。
   // 插件面板：打开的是哪个插件、以及要展开它的哪一块（快捷按钮「频道设置」这类入口）。
@@ -7761,6 +7769,8 @@ export function ChatView({
               {workspaceActions}
               <ArcoAction
                 ref={slashButtonRef}
+                // 外部点击判定要放行这枚按钮：它自己负责开合，被先关掉再打开就等于关不上。
+                data-popover-trigger="completion"
                 iconOnly={isMobile}
                 className="chat-context-action" aria-label="选择能力" title="选择能力（/）"
                 aria-expanded={completion?.kind === 'skill'}
@@ -8074,23 +8084,25 @@ export function ChatView({
                 )}
               </div>
               <div className="composer-execute-tools">
-                {/* 模型与推理强度是两个独立选项，各自一枚选择器，用量仍是自己那枚圆环。 */}
+                {/* 模型与推理强度是两个独立选项，各自一枚选择器，用量是它右边那行 `79.5K (cached 99%, ctx 8%)`。 */}
                 <ComposerModelPicker
                   value={activeModel}
                   open={picker?.kind === 'model'}
-                  catalog={picker?.kind === 'model' ? picker : null}
+                  // 两列目录常驻（`modelCatalog`），只有加载态与报错跟着浮层走：
+                  // 收起浮层时把目录一起清掉，收起动画里就会闪一下「没有可用模型」。
+                  catalog={{
+                    options: modelCatalog.options,
+                    loading: picker?.kind === 'model' && Boolean(picker.loading),
+                    error: picker?.kind === 'model' ? picker.error : ''
+                  }}
+                  // 推理强度并进同一个面板的右栏：一次展开就能把模型和档位都定了，
+                  // 不用再点旁边那枚按钮；旁边的按钮仍然保留为直接改档位的入口。
+                  efforts={activeEffortLevels}
+                  effort={activeEffortLabel}
+                  onSelectEffort={applyEffort}
                   disabled={running}
                   onVisibleChange={(visible) => visible ? openPicker('model') : closePicker()}
                   onSelect={selectPickerOption}
-                  onEscape={() => closePicker({ key: 'Escape' })}
-                />
-                <ComposerEffortPicker
-                  efforts={activeEffortLevels}
-                  value={activeEffortLabel}
-                  open={picker?.kind === 'effort'}
-                  disabled={running}
-                  onVisibleChange={(visible) => visible ? openEffortPicker() : closePicker()}
-                  onSelect={selectEffort}
                   onEscape={() => closePicker({ key: 'Escape' })}
                 />
                 <ChatContextUsage
@@ -8187,6 +8199,9 @@ export function ChatView({
             )}
             anchorRef={completion.kind === 'skill' ? slashButtonRef : null}
             fallbackRef={composerDockRef}
+            // 点浮层与输入条之外的地方收起；输入条要留着，因为补全时还得继续打字。
+            onDismiss={() => setCompletion(null)}
+            ignoreRef={composerDockRef}
           />
         )}
         {contextDetail && (

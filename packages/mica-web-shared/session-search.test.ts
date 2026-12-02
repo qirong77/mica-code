@@ -1,14 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
-  DEFAULT_SESSION_SEARCH_RANGE,
+  DEFAULT_SESSION_TIME_RANGE,
   SEARCH_TIERS,
   extractSnippet,
   foldSearchText,
   matchAllTokens,
   matchRanges,
   scoreSessionSearch,
-  sessionSearchRange,
-  sessionSearchSinceMs,
+  sessionTimeRange,
+  sessionTimeSinceMs,
   tokenizeSearchQuery,
 } from './session-search.js';
 
@@ -151,24 +151,26 @@ describe('scoreSessionSearch', () => {
   });
 });
 
-describe('sessionSearchSinceMs', () => {
+describe('sessionTimeSinceMs', () => {
   const noon = new Date(2026, 0, 10, 12, 0, 0).getTime();
 
-  it('starts at local midnight for a one-day range', () => {
-    expect(sessionSearchSinceMs('1d', noon)).toBe(new Date(2026, 0, 10).getTime());
+  it('is a rolling window, not local midnight', () => {
+    expect(sessionTimeSinceMs('24h', noon)).toBe(noon - 24 * 60 * 60 * 1000);
   });
 
-  it('includes today in a multi-day range', () => {
-    expect(sessionSearchSinceMs('3d', noon)).toBe(new Date(2026, 0, 8).getTime());
-    expect(sessionSearchSinceMs('7d', noon)).toBe(new Date(2026, 0, 4).getTime());
+  it('scales day ranges by 24 hours', () => {
+    expect(sessionTimeSinceMs('3d', noon)).toBe(noon - 72 * 60 * 60 * 1000);
+    expect(sessionTimeSinceMs('7d', noon)).toBe(noon - 168 * 60 * 60 * 1000);
+    expect(sessionTimeSinceMs('30d', noon)).toBe(noon - 720 * 60 * 60 * 1000);
   });
 
   it('treats "all" and unknown ids as unrestricted', () => {
-    expect(sessionSearchSinceMs('all', noon)).toBe(0);
-    expect(sessionSearchSinceMs(DEFAULT_SESSION_SEARCH_RANGE, noon)).toBeGreaterThan(0);
+    expect(sessionTimeSinceMs('all', noon)).toBe(0);
+    expect(sessionTimeSinceMs('nonsense', noon)).toBe(0);
+    expect(sessionTimeSinceMs(DEFAULT_SESSION_TIME_RANGE, noon)).toBe(0);
   });
 
   it('falls back to the default range for unknown ids', () => {
-    expect(sessionSearchRange('nonsense').id).toBe(DEFAULT_SESSION_SEARCH_RANGE);
+    expect(sessionTimeRange('nonsense').id).toBe(DEFAULT_SESSION_TIME_RANGE);
   });
 });

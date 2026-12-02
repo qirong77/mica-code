@@ -673,6 +673,9 @@ function readDesktopLauncher(
   if (input.background !== undefined && typeof input.background !== 'boolean') {
     return { ok: false, error: 'desktop.launcher.background 必须是布尔值' };
   }
+  if (input.focusOnShow !== undefined && typeof input.focusOnShow !== 'boolean') {
+    return { ok: false, error: 'desktop.launcher.focusOnShow 必须是布尔值' };
+  }
   if (
     input.shortcutSetting !== undefined &&
     (typeof input.shortcutSetting !== 'string' || !input.shortcutSetting.trim())
@@ -697,6 +700,7 @@ function readDesktopLauncher(
       width: typeof input.width === 'number' ? Math.min(1000, Math.max(400, input.width)) : 720,
       height: typeof input.height === 'number' ? Math.min(800, Math.max(160, input.height)) : 480,
       background: input.background === true,
+      focusOnShow: input.focusOnShow !== false,
       ...(typeof input.shortcutSetting === 'string'
         ? { shortcutSetting: input.shortcutSetting.trim() }
         : {}),

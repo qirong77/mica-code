@@ -23,7 +23,11 @@ export function modelProviderGroups(models) {
   return [...groups.values()]
 }
 
-export function modelCascaderOptions(models) {
+/**
+ * 模型面板的两级目录：服务商 → 模型。面板左列就按这份分组渲染，搜索只在组内过滤。
+ * 保留完整模型 id（`value`），选择器的 override 送出去的就是它。
+ */
+export function modelPickerGroups(models) {
   return modelProviderGroups(models).map((group) => ({
     value: `provider:${group.value}`,
     label: group.label,
@@ -31,21 +35,35 @@ export function modelCascaderOptions(models) {
   }))
 }
 
-export function modelSelectionPath(options, modelId) {
-  const provider = options.find((item) => item.children.some((child) => child.value === modelId))
-  return provider ? [provider.value, modelId] : []
-}
-
-// 级联弹层里两列一律按「目录里最长的一列」排行数（左列服务商、右列该服务商的模型）。
-// 按当前悬停的那一家排行数的话，高度会在 30px 与上限之间伸缩：弹层贴着输入条向上长，
-// 指针底下那几行就跟着上下跳，指针被让到面板外面还会触发 leave，面板自己关掉。
-export function modelMenuRows(options, limit = 8) {
-  const longest = (options || []).reduce((max, item) => Math.max(max, item.children?.length ?? 0), 0)
-  return Math.min(Math.max((options || []).length, longest, 1), limit)
+/**
+ * 两份目录是不是同一份（服务商与模型 id / 名都没变）。
+ *
+ * 选择器每次展开都会在后台刷新一次目录；结果没变时保留旧数组，面板不会因为
+ * `options` 换了引用而重建整列行。
+ */
+export function sameModelCatalogOptions(previous, next) {
+  if (previous === next) return true
+  if (!Array.isArray(previous) || !Array.isArray(next) || previous.length !== next.length) return false
+  for (let index = 0; index < next.length; index += 1) {
+    const left = previous[index]
+    const right = next[index]
+    if (left?.value !== right?.value || left?.label !== right?.label) return false
+    const leftChildren = Array.isArray(left?.children) ? left.children : []
+    const rightChildren = Array.isArray(right?.children) ? right.children : []
+    if (leftChildren.length !== rightChildren.length) return false
+    for (let child = 0; child < rightChildren.length; child += 1) {
+      if (
+        leftChildren[child]?.value !== rightChildren[child]?.value ||
+        leftChildren[child]?.label !== rightChildren[child]?.label
+      )
+        return false
+    }
+  }
+  return true
 }
 
 /**
- * 模型选择器的触发器文案：只展示完整模型 id。推理强度由旁边的独立选择器展示。
+ * 模型选择器的触发器文案：只展示完整模型 id。推理强度在同一个面板的右栏显示。
  *
  * `modelId` 已经是带服务商的完整 id（例如 `us-codexgo/gpt-6-sol`），直接展示它，
  * 不要再按斜杠拆分：模型名本身也允许包含斜杠。

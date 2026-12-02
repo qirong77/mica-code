@@ -141,7 +141,7 @@ Capabilities 可按插件查看实际工具、技能和提示词贡献。工具�
 
 ### desktop（入口、整页、面板）与会话菜单（sessionMenu）
 
-**系统启动器**由随包清单 `desktop.launcher`（`title` / `shortcut` / `width` / `height`，可选 `webContent`）声明。
+**系统启动器**由随包清单 `desktop.launcher`（`title` / `shortcut` / `width` / `height`，可选 `webContent` / `focusOnShow`）声明。
 Electron 外壳 `main/plugin-launchers.js` 管理系统快捷键与独立浮窗；页面 `PluginLauncher.jsx`
 只挂载插件 `desktop.jsx` 的 `Launcher`，不挂聊天。后端通过 `host/plugin-launcher-runtime.js`
 按目录加载插件 `launcher.js` 的 default `createLauncher(context)`，不依赖会话 app-server。
@@ -149,6 +149,8 @@ Electron 外壳 `main/plugin-launchers.js` 管理系统快捷键与独立浮窗�
 `background` 调度、`health` 与绑定插件身份的原生 `control`，返回 `request(action,input)` 和可选 `dispose`。
 无窗口后台使用清单 `desktop.background: true`。带浮窗时 `desktop.launcher.background: true` 会在启用时立即初始化后端，常驻任务最小间隔 100ms、同任务不重叠，停用时中止；
 `shortcutSetting` 指向本插件设置键，修改后即时撤旧注册新，空值或冲突显式报错。
+`focusOnShow: false` 让浮窗出现时不取键鼠焦点（只露出来，点一下才输入），适合浏览器浮窗；
+靠键盘直接操作的启动器保持默认 `true`，否则唤出来还打不了字。
 停用时两端一起释放；宿主不认识搜索等业务逻辑。
 后台通过可选的 `ctx.sessionList` 回报同步。`progress({direction,count})` 接受 `pull`、`push` 与非负整数，空闲时传 `null`。一批会话文件落盘后调用 `changed()`。会话来源只认文件里的 `originMachineId`：宿主不再接受插件上报的「云端写入者」作为染色依据（一次共用身份就会把整段历史染成外机）。`documents` 是宿主显式提供的会话列表托管小文档，后台可把它交给同步引擎；校验、锁内写入和侧栏刷新仍由宿主负责，不开放任意 `userData` 路径。
 

@@ -5,7 +5,7 @@ import {
   buildSessionSearchResults,
   contentMatchMap,
   rankSearchItems,
-  sessionSearchSinceMs,
+  sessionTimeSinceMs,
   tokenizeSearchQuery
 } from './session-search'
 
@@ -57,7 +57,7 @@ describe('buildSessionSearchResults', () => {
         session('old', { title: 'Mica 搜索', updatedAtMs: NOW - 10 * day })
       ],
       tokens,
-      sinceMs: sessionSearchSinceMs('3d', NOW)
+      sinceMs: sessionTimeSinceMs('3d', NOW)
     })
     expect(items.map((item) => item.id)).toEqual(['recent'])
   })
@@ -120,6 +120,48 @@ describe('buildSessionSearchResults', () => {
     expect(buildSessionSearchResults({ sessions: [session('a')], tokens: [], sinceMs: 0 })).toEqual(
       []
     )
+  })
+
+  test('范围 = 标题时不看正文，范围 = 正文时只认正文命中', () => {
+    const sessions = [
+      session('title-hit', { title: 'Mica 搜索' }),
+      session('body-hit', { title: '无关标题' })
+    ]
+    const contentMatches = contentMatchMap([{ id: 'body-hit', snippet: 'mica 在这里' }])
+    const ids = (scope) =>
+      buildSessionSearchResults({
+        sessions,
+        tokens,
+        contentMatches,
+        scope
+      }).map((item) => item.id)
+    expect(ids('all')).toEqual(['title-hit', 'body-hit'])
+    expect(ids('title')).toEqual(['title-hit'])
+    expect(ids('content')).toEqual(['body-hit'])
+  })
+
+  test('项目筛选同时收窄标题命中与正文命中，草稿也跟着走', () => {
+    const sessions = [
+      session('here', { title: 'Mica 搜索', cwd: '/work/mica-code' }),
+      session('elsewhere', { title: 'Mica 搜索', cwd: '/work/sass' })
+    ]
+    const items = buildSessionSearchResults({
+      sessions,
+      tokens,
+      cwd: '/work/mica-code'
+    })
+    expect(items.map((item) => item.id)).toEqual(['here'])
+    const drafts = buildDraftSearchResults({
+      drafts: [
+        { id: 'd1', text: 'Mica 草稿', cwd: '/work/mica-code' },
+        { id: 'd2', text: 'Mica 草稿', cwd: '/work/sass' }
+      ],
+      tokens,
+      cwd: '/work/mica-code'
+    })
+    expect(drafts.map((item) => item.id)).toEqual(['d1'])
+    // 草稿没有正文，范围 = 正文时一条都不出现。
+    expect(buildDraftSearchResults({ drafts: [{ id: 'd1', text: 'Mica' }], tokens, scope: 'content' })).toEqual([])
   })
 })
 

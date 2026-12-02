@@ -17,7 +17,7 @@ import { useLatest } from './hooks'
  *
  * 只负责壳，面板内容（表单、列表）仍由各面板自己写。
  */
-export function usePopoverDismiss({ active = true, name, ref, onDismiss }) {
+export function usePopoverDismiss({ active = true, name, ref, onDismiss, ignoreRef = null }) {
   // onDismiss 通常是内联箭头函数、每次渲染都是新的：直接进 deps 会让监听器在面板里每敲
   // 一个字就重挂一次，还会把下面那个 pointerDownAt 一起重置 —— 点击后紧接着补发的那次
   // focusin 就认不出是「点击引起的」，表现为点面板自己的输入框也把面板关掉。
@@ -27,7 +27,11 @@ export function usePopoverDismiss({ active = true, name, ref, onDismiss }) {
     // 点击会让焦点变化，浏览器随后补一次 focusin；那个 focusin 由点击路径负责，
     // 这里记下点击时刻把它跳过（否则点面板内部的空白区域也会被算成「焦点离开」）。
     let pointerDownAt = 0
-    const isInside = (target) => isInsidePopover(target, { popover: ref.current, trigger: name })
+    // `ignoreRef` 给「面板之外但继续操作也不该关闭」的那块区域用：补全浮层要让人继续在
+    // 输入框里打字，点输入条不该把它收起来。
+    const isInside = (target) =>
+      isInsidePopover(target, { popover: ref.current, trigger: name }) ||
+      Boolean(ignoreRef?.current?.contains?.(target))
 
     const onPointerDown = (event) => {
       pointerDownAt = Date.now()
@@ -54,7 +58,7 @@ export function usePopoverDismiss({ active = true, name, ref, onDismiss }) {
       document.removeEventListener('focusin', onFocusIn, true)
       document.removeEventListener('keydown', onKeyDown, true)
     }
-  }, [active, dismissRef, name, ref])
+  }, [active, dismissRef, ignoreRef, name, ref])
 }
 
 export function Popover({

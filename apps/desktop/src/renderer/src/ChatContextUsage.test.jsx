@@ -4,7 +4,6 @@ import { readFileSync } from 'node:fs'
 import {
   ChatContextUsage,
   ChatContextUsagePanel,
-  RING_PATH_LENGTH,
   capacityLabel,
   contextEstimate,
   contextUsageFacts,
@@ -71,21 +70,19 @@ const panel = (props) =>
     })
   )
 
-describe('圆环几何', () => {
-  test('已用部分从顶部顺时针画到对应比例，剩余为空', () => {
+describe('用量几何', () => {
+  test('已用比例、剩余空间与进度条长度同源', () => {
     const ring = usageRing({ usedTokens: 13_800, windowSize: 786_400 })
     expect(ring.state).toBe('ready')
     expect(ring.pct).toBeCloseTo(1.7548, 4)
     expect(formatPct(ring.pct)).toBe('1.8%')
-    expect(ring.dashOffset).toBeCloseTo(RING_PATH_LENGTH * (1 - 13_800 / 786_400), 6)
     expect(ring.fillPct).toBeCloseTo((13_800 / 786_400) * 100, 6)
   })
 
-  test('超过窗口时按满格画，不越出圆环', () => {
+  test('超过窗口时按满格画，不越出进度条', () => {
     const ring = usageRing({ usedTokens: 900_000, windowSize: 786_400 })
     expect(ring.state).toBe('overflow')
     expect(ring.overflow).toBe(true)
-    expect(ring.dashOffset).toBe(0)
     expect(ring.fillPct).toBe(100)
     expect(ring.free).toBe(0)
   })
@@ -96,11 +93,10 @@ describe('圆环几何', () => {
     expect(ring.hasUsed).toBe(true)
     expect(ring.pct).toBeNull()
     expect(ring.freePct).toBeNull()
-    expect(ring.dashOffset).toBe(RING_PATH_LENGTH)
     expect(capacityLabel(ring)).toBe('13.8K / 窗口未知')
   })
 
-  test('还没有请求用量时是空环，不当成 0% 已用', () => {
+  test('还没有请求用量时不给比例，不当成 0% 已用', () => {
     const ring = usageRing({ usedTokens: 0, windowSize: 786_400 })
     expect(ring.state).toBe('empty')
     expect(ring.hasUsed).toBe(false)
@@ -380,87 +376,65 @@ describe('卡片渲染', () => {
 })
 
 describe('触发件', () => {
-  test('只有圆环本体，卡片与存档读取都等悬停之后', () => {
+  test('只报已用 token 数，不带缓存命中率与窗口占比', () => {
     const html = renderToStaticMarkup(
       createElement(ChatContextUsage, {
         sessionId: 'session-1',
-        usedTokens: 13_800,
-        windowSize: 786_400,
-        cachedPct: 62,
+        usedTokens: 79_500,
+        windowSize: 1_048_576,
+        cachedPct: 99,
         onOpenDetail: () => {}
       })
     )
     expect(html).toContain('class="chat-context-usage"')
     expect(html).toContain('aria-haspopup="dialog"')
-    expect(html).toContain('aria-label="上下文已用 13.8K / 786.4K（1.8%），剩余 98%"')
+    expect(html).toContain('chat-context-usage-tokens')
+    expect(html).toContain('79.5K')
+    // 括号那截删掉了：这两样在卡片里看，输入条只留一个数。
+    expect(html).not.toContain('cached')
+    expect(html).not.toContain('ctx ')
     expect(html).not.toContain('chat-context-usage-panel')
   })
 
-  test('圆环按已用比例留出缺口，并从 12 点方向开始', () => {
-    const html = renderToStaticMarkup(
-      createElement(ChatContextUsage, { usedTokens: 786_400 / 4, windowSize: 786_400 })
-    )
-    expect(html).toContain('pathLength="100"')
-    expect(html).toContain(`stroke-dasharray="${RING_PATH_LENGTH}"`)
-    expect(html).toContain(`stroke-dashoffset="${RING_PATH_LENGTH * 0.75}"`)
-    expect(html).toContain('transform="rotate(-90 18 18)"')
-  })
-
-  test('窗口未知时圆环只画轨道', () => {
-    const html = renderToStaticMarkup(
+  test('窗口未知时照样只写 token 数', () => {
+    const noWindow = renderToStaticMarkup(
       createElement(ChatContextUsage, { usedTokens: 13_800, windowSize: 0 })
     )
-    expect(html).toContain('data-state="unknown-window"')
-    // 算不出占比就不画弧线：零长度的圆头描边会在顶部留一个点，像用了 0.几%。
-    expect(html).not.toContain('chat-context-usage-arc')
-    expect(html).toContain('class="chat-context-usage-track"')
-    expect(html).toContain('aria-label="上下文已用 13.8K，窗口大小未知"')
+    expect(noWindow).toContain('13.8K')
+    expect(noWindow).toContain('data-state="unknown-window"')
+    expect(noWindow).toContain('aria-label="上下文已用 13.8K，窗口大小未知"')
   })
 
-  test('没有数据时不假装有百分比', () => {
+  test('没有用量时只写一个 —', () => {
     const html = renderToStaticMarkup(createElement(ChatContextUsage, {}))
     expect(html).toContain('data-state="empty"')
-    expect(html).not.toContain('chat-context-usage-arc')
+    expect(html).toContain('—')
     expect(html).toContain('aria-label="上下文用量：还没有请求数据"')
     expect(html).not.toContain('aria-haspopup')
   })
 
-  test('圆环缩进 19px 的按钮里还有 2px 以上的线宽', () => {
-    const html = renderToStaticMarkup(
-      createElement(ChatContextUsage, { usedTokens: 13_800, windowSize: 786_400 })
-    )
-    const stroke = Number(html.match(/stroke-width="(\d+)"/)?.[1])
-    const view = Number(html.match(/viewBox="0 0 (\d+)/)?.[1])
-    const css = readFileSync(new URL('../assets/chat-context-usage.css', import.meta.url), 'utf8')
-    const block = css.match(/\.chat-context-usage \{[^}]*\}/)?.[0] ?? ''
-    const box = Number(block.match(/width:\s*(\d+)px/)?.[1])
-    const padding = Number(block.match(/padding:\s*(\d+)px/)?.[1])
-    // viewBox 36 单位缩到 15px 的画布上：线宽 4 只有 ~1.7px，缩在输入条里看不出是一圈
-    // 进度；6 是 ~2.5px。这条钉住「画到屏幕上至少 2px」，改按钮尺寸时也得跟着看。
-    expect((stroke * (box - padding * 2)) / view).toBeGreaterThanOrEqual(2)
-  })
-
-  test('宿主算好的高亮类原样带到弧线上', () => {
+  test('宿主算好的 token 档位类落在数字上', () => {
     const html = renderToStaticMarkup(
       createElement(ChatContextUsage, {
         usedTokens: 300_000,
         windowSize: 786_400,
+        cachedPct: 42,
         tokenClass: 'chat-status-yellow',
         ctxClass: 'chat-status-red'
       })
     )
-    // 圆环画的是窗口占用：占比档位优先，窗口未知时才退回 token 档位。
-    expect(html).toContain('chat-context-usage-arc chat-status-red')
-    const tokenOnly = renderToStaticMarkup(
-      createElement(ChatContextUsage, {
-        usedTokens: 300_000,
-        windowSize: 0,
-        tokenClass: 'chat-status-yellow'
-      })
+    // 与卡片首屏同一套映射：数字用 tokenClass（卡片里的「已用」）。
+    expect(html).toContain('chat-context-usage-tokens chat-status-yellow')
+    expect(html).not.toContain('chat-status-red')
+  })
+
+  test('估算值也不加 ~', () => {
+    const html = renderToStaticMarkup(
+      createElement(ChatContextUsage, { usedTokens: 13_800, windowSize: 786_400, estimated: true })
     )
-    // 窗口未知时没有弧线，档位落在轨道上（不假装有占比）。
-    expect(tokenOnly).toContain('chat-context-usage-track chat-status-yellow')
-    expect(tokenOnly).not.toContain('chat-context-usage-arc')
+    // 155.7K 就是一个数：加 ~ 会让这一行看起来像没算准，用户明确不要。
+    expect(html).toContain('13.8K')
+    expect(html).not.toContain('~')
   })
 
   test('每次打开都重读存档，缓存里只留展示投影', () => {
@@ -480,13 +454,12 @@ describe('触发件', () => {
 })
 
 describe('样式', () => {
-  test('圆环与填充块只用 currentColor，不给带档位类的节点声明 color', () => {
-    expect(css).toMatch(/\.chat-context-usage-arc \{[^}]*stroke: currentColor;/)
+  test('填充块只用 currentColor，不给带档位类的节点声明 color', () => {
     expect(css).toMatch(/\.chat-context-usage-fill \{[^}]*background: currentColor;/)
     // 这几个节点会挂上宿主的 chat-status-* 高亮类：本文件一旦无条件给它们声明 color，
     // 同特异性 + 后加载就会把高亮盖掉。要声明默认色就必须带 `:not([class*='chat-status-'])`
     // 守卫（档位类在场时整条规则不生效）。
-    for (const selector of ['arc', 'fill', 'track', 'used']) {
+    for (const selector of ['fill', 'used', 'tokens']) {
       const rules = [...css.matchAll(new RegExp(`\\.chat-context-usage-${selector}[^{]*\\{([^}]*)\\}`, 'g'))]
       for (const rule of rules) {
         if (!/(^|[\s;])color:/.test(rule[1])) continue

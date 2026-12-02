@@ -4740,7 +4740,6 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
   background: transparent;
   padding: 5px 5px 5px 0;
   color: var(--color-fg);
-  caret-color: var(--color-fg-max);
 }
 
 .chat-composer-actions {

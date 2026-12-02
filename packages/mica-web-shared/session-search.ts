@@ -181,40 +181,43 @@ export function scoreSessionSearch(fields: SessionSearchFields, tokens: string[]
   return min * 100 + sum;
 }
 
-export interface SessionSearchRange {
+export interface SessionTimeRange {
   id: string;
   label: string;
-  /** 天数；`0` 表示不限时间。 */
-  days: number;
+  /** 滚动窗口的小时数；`0` 表示不限时间。 */
+  hours: number;
 }
 
 /**
- * 时间范围。语义是「最近 N 天」= 今天（本地时区当天）往前数 N-1 天，天数含今天，
- * 与用户说「最近 3 天」时的直觉一致（而不是精确的 72 小时滚动窗口）。
+ * 会话时间档：**侧栏浏览与搜索共用同一组**。
+ *
+ * 它们回答的是同一个问题（「最近多久里找 / 最近在动的是哪些」），所以只有这一份定义：
+ * 侧栏的漏斗与搜索的时间行都从这里取，档位不会再一边是 4/8/12 小时、一边是今天/3 天。
+ *
+ * 每一档都是**滚动窗口**（`now − N 小时`），不是本地日界：早上打开时「今天」几乎等于
+ * 空列表，而用户想看的是「最近这几个小时在动的那些」。24 小时也就不用再叫「今天」。
  */
-export const SESSION_SEARCH_RANGES: SessionSearchRange[] = [
-  { id: '1d', label: '今天', days: 1 },
-  { id: '3d', label: '3 天', days: 3 },
-  { id: '7d', label: '7 天', days: 7 },
-  { id: '30d', label: '30 天', days: 30 },
-  { id: 'all', label: '全部', days: 0 },
+export const SESSION_TIME_RANGES: SessionTimeRange[] = [
+  { id: 'all', label: '全部', hours: 0 },
+  { id: '4h', label: '4 小时', hours: 4 },
+  { id: '24h', label: '24 小时', hours: 24 },
+  { id: '3d', label: '3 天', hours: 72 },
+  { id: '7d', label: '7 天', hours: 168 },
+  { id: '30d', label: '30 天', hours: 720 },
 ];
 
-export const DEFAULT_SESSION_SEARCH_RANGE = '3d';
+export const DEFAULT_SESSION_TIME_RANGE = 'all';
 
-export function sessionSearchRange(rangeId: unknown): SessionSearchRange {
+/** 认不出的档位一律当默认档：界面上的按钮与这里共用同一份 id。 */
+export function sessionTimeRange(rangeId: unknown): SessionTimeRange {
   return (
-    SESSION_SEARCH_RANGES.find((range) => range.id === rangeId) ??
-    SESSION_SEARCH_RANGES.find((range) => range.id === DEFAULT_SESSION_SEARCH_RANGE)!
+    SESSION_TIME_RANGES.find((range) => range.id === rangeId) ??
+    SESSION_TIME_RANGES.find((range) => range.id === DEFAULT_SESSION_TIME_RANGE)!
   );
 }
 
-/** 时间范围的下界（毫秒）；`0` 表示不限时间。 */
-export function sessionSearchSinceMs(rangeId: unknown, nowMs: number): number {
-  const { days } = sessionSearchRange(rangeId);
-  if (days <= 0) return 0;
-  const start = new Date(nowMs);
-  start.setHours(0, 0, 0, 0);
-  start.setDate(start.getDate() - (days - 1));
-  return start.getTime();
+/** 时间档的下界（毫秒）；`0` 表示不限时间。 */
+export function sessionTimeSinceMs(rangeId: unknown, nowMs: number): number {
+  const { hours } = sessionTimeRange(rangeId);
+  return hours > 0 ? nowMs - hours * 60 * 60 * 1000 : 0;
 }

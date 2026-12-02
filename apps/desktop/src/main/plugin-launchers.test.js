@@ -77,6 +77,10 @@ function fixture({
       this.calls.push(['show'])
       this.visible = true
     }
+    showInactive() {
+      this.calls.push(['showInactive'])
+      this.visible = true
+    }
     focus() {
       this.calls.push(['focus'])
     }
@@ -370,6 +374,21 @@ describe('manifest desktop launchers', () => {
     win.emit('blur')
     expect(win.isVisible()).toBe(false)
     expect(f.delivered).toEqual([])
+  })
+
+  test('a launcher that never takes focus is hidden by its shortcut, not reshown', async () => {
+    const f = fixture({ launcher: { focusOnShow: false } })
+    await f.control('show')
+    const win = f.windows[0]
+    expect(win.options.acceptFirstMouse).toBe(true)
+    expect(win.calls).toEqual([['showInactive']])
+    // 这种窗口从头到尾都不是 focused（stub 默认按 isVisible 作答），
+    // 所以「已打开」只能靠可见性判断，否则快捷键永远只能 show。
+    win.isFocused = () => false
+    f.bindings.get('Alt+Space')()
+    await Promise.resolve()
+    expect(win.isVisible()).toBe(false)
+    expect(win.calls).toEqual([['showInactive'], ['hide']])
   })
 
   for (const platform of ['win32', 'linux']) {

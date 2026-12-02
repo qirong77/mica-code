@@ -1,22 +1,29 @@
-/* 上下文圆环和它的悬停卡片（`renderer/src/ChatContextUsage.jsx`）。
+/* 输入条上的上下文读数（`79.5K`）和它的悬停卡片（`renderer/src/ChatContextUsage.jsx`）。
 
    颜色全部走 `--color-*` 与 `currentColor`。**这个文件不给带 `chat-status-*` 的节点声明
    `color`**：那些类来自宿主按旧阈值算好的高亮（app.css 里定义），本文件后加载、特异性
    又相同，一旦重复声明就会把高亮盖掉。需要默认色的地方都带 `:not([class*='chat-status-'])`
    守卫——档位类在场时这条规则整个不生效，两套颜色不会为同一个节点抢。 */
 
+/* 一枚文字按钮：模型名右边就是这行读数，19px 高与旁边的选择器同一条基线。
+   宽度可伸可缩——窗口窄到放不下整行时先把它截成省略号，不能让模型名和发送按钮让位。 */
 .chat-context-usage {
-  display: grid;
-  width: 19px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  flex: 0 1 auto;
   height: 19px;
-  flex: none;
-  padding: 2px;
-  place-items: center;
+  padding: 0 4px;
   border: 0;
   border-radius: 5px;
   background: none;
-  /* 圆环没有档位类时的默认色；有 chat-status-* 的弧线自己带 color，不受这一行影响。 */
   color: var(--color-fg-muted);
+  font-size: 11px;
+  line-height: 19px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
   cursor: pointer;
 }
 
@@ -25,36 +32,20 @@
   color: var(--color-fg-strong);
 }
 
-.chat-context-usage[data-state='empty'] {
-  color: var(--color-fg-dim);
+.chat-context-usage-tokens {
+  min-width: 0;
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.chat-context-usage-ring {
-  display: block;
-  width: 100%;
-  height: 100%;
-  overflow: visible;
-}
-
-.chat-context-usage-track {
-  fill: none;
-  stroke: currentColor;
-}
-
-/* 轨道与弧线的默认色：没有档位类（阈值都没过）时用的中性档。挂上 chat-status-* 的
-   节点不受这两条影响，`stroke: currentColor` 直接吃到档位色。 */
-.chat-context-usage-track:not([class*='chat-status-']) {
-  color: color-mix(in srgb, var(--color-fg-max) 18%, transparent);
-}
-
-.chat-context-usage-arc {
-  fill: none;
-  stroke: currentColor;
-  stroke-linecap: round;
-}
-
-.chat-context-usage-arc:not([class*='chat-status-']) {
+/* 没有档位类（阈值都没过）时的中性色；挂上 chat-status-* 的节点由宿主配色。 */
+.chat-context-usage-tokens:not([class*='chat-status-']) {
   color: var(--color-fg-soft);
+}
+
+.chat-context-usage[data-state='empty'] .chat-context-usage-tokens:not([class*='chat-status-']) {
+  color: var(--color-fg-dim);
 }
 
 /* 卡片在 body portal 中。壳和行由 picker 供给，只有正文参与滚动。 */

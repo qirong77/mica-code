@@ -65,18 +65,19 @@ export { parseUsageLedger } from './usage-ledger.js';
 export type { UsageLedgerEntry } from './usage-ledger.js';
 export { toolIcon, toolLabel } from './tools.js';
 export {
-  DEFAULT_SESSION_SEARCH_RANGE,
+  DEFAULT_SESSION_TIME_RANGE,
   SEARCH_TIERS,
-  SESSION_SEARCH_RANGES,
+  SESSION_TIME_RANGES,
   extractSnippet,
   foldSearchText,
   matchAllTokens,
   matchRanges,
   scoreSessionSearch,
-  sessionSearchRange,
-  sessionSearchSinceMs,
+  sessionTimeRange,
+  sessionTimeSinceMs,
   tokenizeSearchQuery,
 } from './session-search.js';
+export type { SessionTimeRange } from './session-search.js';
 export {
   applyUiStatePatch,
   isUiStateKey,

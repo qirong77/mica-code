@@ -1,8 +1,7 @@
-// 探针「模型选择器」：输入框底栏右侧那枚「服务商 / 模型」级联（推理强度是它旁边另一枚选择器）。
+// 探针「模型选择器」：输入框底栏右侧那枚 `模型_档位` 触发器 + 固定宽高面板（左列模型、右列推理强度）。
 //
-// 盯一件事：级联弹层从右列长出来以后，还在不在窗口里。
-// 左列服务商、右列模型，两列一起比这枚触发器宽得多；弹层又是按「右缘贴触发器右缘」
-// 展开的，所以它必须能往左让——让不出去就会顶出窗口右边、被裁掉，而左边全是空位。
+// 盯两件事：面板是按「右缘贴触发器右缘」展开的、往左让得开不顶出窗口；
+// 以及左列换组、右列换档位时面板尺寸是否稳（常量 520×384，视口不够才收窄）。
 //
 // 组件是正式的 `ComposerModelPicker`（`ComposerPickers.jsx`），外面套的是真
 // `ChatView` 的类名链（`.chat-composer > .chat-composer-actions > .composer-execute-tools`），
@@ -14,9 +13,9 @@
 import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { ArcoProvider } from '@mica-config-ui/web'
-import { ComposerEffortPicker, ComposerModelPicker } from '../../src/renderer/src/ComposerPickers.jsx'
+import { ComposerModelPicker } from '../../src/renderer/src/ComposerPickers.jsx'
 import { ChatContextUsage } from '../../src/renderer/src/ChatContextUsage.jsx'
-import { modelCascaderOptions } from '../../src/renderer/src/chat-model-identity.js'
+import { modelPickerGroups } from '../../src/renderer/src/chat-model-identity.js'
 import '../../src/renderer/assets/app.css'
 import '../../src/renderer/assets/main-chat.css'
 import './probe.css'
@@ -60,14 +59,13 @@ const variant = new URLSearchParams(window.location.search).get('catalog') || 'd
 
 const CATALOG = {
   loading: false,
-  options: modelCascaderOptions(CATALOGS[variant] || CATALOGS.default)
+  options: modelPickerGroups(CATALOGS[variant] || CATALOGS.default)
 }
 
 const VALUE = variant === 'short' ? 'deepseek/deepseek-flash' : 'krill/gpt-6.2-astra-fast'
 
 function Case({ width, label, value }) {
   const [open, setOpen] = useState(false)
-  const [effortOpen, setEffortOpen] = useState(false)
   return (
     <section className="probe-case" data-width={width}>
       <div className="probe-case-label">{label}</div>
@@ -87,19 +85,13 @@ function Case({ width, label, value }) {
                     value={value}
                     open={open}
                     catalog={CATALOG}
+                    efforts={['low', 'medium', 'high', 'xhigh']}
+                    effort="high"
+                    onSelectEffort={() => setOpen(false)}
                     disabled={false}
                     onVisibleChange={(visible) => setOpen(visible)}
                     onSelect={() => {}}
                     onEscape={() => setOpen(false)}
-                  />
-                  <ComposerEffortPicker
-                    efforts={['low', 'medium', 'high', 'xhigh']}
-                    value="high"
-                    open={effortOpen}
-                    disabled={false}
-                    onVisibleChange={setEffortOpen}
-                    onSelect={() => setEffortOpen(false)}
-                    onEscape={() => setEffortOpen(false)}
                   />
                   {/* 真实圆环：探针没有会话 id，悬停卡片给不出快照，但形态与输入条上一致。 */}
                   <ChatContextUsage

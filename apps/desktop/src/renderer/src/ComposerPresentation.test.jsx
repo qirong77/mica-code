@@ -85,22 +85,30 @@ describe('composer presentation', () => {
 
   test('search input and both search actions use the same 28px height', () => {
     const source = read('./SessionTree.jsx')
-    const toolbar = source.slice(source.indexOf('<div className="flex h-7 items-center gap-1.5">'), source.indexOf('{filterOpen && !searching'))
+    const toolbar = source.slice(
+      source.indexOf('<div className="flex h-7 items-center gap-1.5">'),
+      source.indexOf('{searching && (')
+    )
+    // 漏斗搬进了 `SessionFilterPopover`，但和搜索框、清除按钮仍得是同一条 28px 基准。
+    const funnel = read('./SessionFilterPopover.jsx')
+    const trigger = funnel.slice(funnel.indexOf('<ArcoAction'), funnel.indexOf('</ArcoAction>'))
     expect(toolbar).toContain('height={28}')
-    expect(toolbar.match(/width: 28, height: 28/g)).toHaveLength(2)
-    expect(toolbar.match(/\siconOnly\s/g)).toHaveLength(2)
+    expect(toolbar.match(/width: 28, height: 28/g)).toHaveLength(1)
+    expect(toolbar.match(/\siconOnly\s/g)).toHaveLength(1)
+    expect(trigger).toContain('style={{ width: 28, height: 28 }}')
+    expect(trigger).toMatch(/\siconOnly\s/)
   })
 
-  test('keeps model, effort and context usage as three separate controls', () => {
+  test('model and effort share one control, context usage stays its own', () => {
     const line = chat.slice(
       chat.indexOf('className="composer-execute-tools"'),
       chat.indexOf('className="chat-composer-queue-send"')
     )
-    const order = ['<ComposerModelPicker', '<ComposerEffortPicker', '<ChatContextUsage']
-      .map((token) => line.indexOf(token))
-    expect(order.every((index) => index > 0)).toBe(true)
-    expect([...order].sort((a, b) => a - b)).toEqual(order)
-    // 拼成一句话的那套（`模型_档位_用量` 与 `_` 分隔符）已经撤掉，别再悄悄回来。
+    // 模型与推理强度合并成一枚选择器（触发器写作 `模型_档位`），用量是它右边那行读数。
+    expect(line).toContain('<ComposerModelPicker')
+    expect(line).not.toContain('<ComposerEffortPicker')
+    expect(line.indexOf('<ComposerModelPicker')).toBeLessThan(line.indexOf('<ChatContextUsage'))
+    // 用量不并进模型文案：`_` 只用于分隔模型 id 与档位。
     expect(line).not.toContain('composer-status-sep')
     expect(chatCss).not.toContain('.composer-status-sep')
     expect(chatCss).not.toContain('.chat-context-usage-text')

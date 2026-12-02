@@ -202,8 +202,24 @@ describe('parsePluginManifest desktop launcher', () => {
       width: 720,
       height: 480,
       background: false,
+      focusOnShow: true,
     });
     expect(result.manifest.desktopEntry).toBeNull();
+  });
+
+  it('reads the optional focus-on-show flag', () => {
+    const off = parse({ title: 'Browser', focusOnShow: false });
+    expect(off.ok).toBe(true);
+    if (off.ok) expect(off.manifest.desktopLauncher?.focusOnShow).toBe(false);
+    const on = parse({ title: 'Browser', focusOnShow: true });
+    expect(on.ok).toBe(true);
+    if (on.ok) expect(on.manifest.desktopLauncher?.focusOnShow).toBe(true);
+    for (const focusOnShow of [null, 'true', 1, [], {}]) {
+      expect(parse({ title: 'Browser', focusOnShow })).toEqual({
+        ok: false,
+        error: 'desktop.launcher.focusOnShow 必须是布尔值',
+      });
+    }
   });
 
   it('reads the optional eager background flag', () => {

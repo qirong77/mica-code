@@ -357,7 +357,8 @@ describe('message footer markup', () => {
   })
 })
 
-// 脚注常驻：复制、引用、耗时、时间一直在那一行上，没有「悬停才亮」那套显隐。
+// 脚注默认隐形：复制、耗时、时间只在悬停这一条消息（或聚焦其中的按钮）时浮出来；
+// 触摸屏没有悬停，一律常显。行高不变靠 `opacity` 而不是 `display`。
 const css = readFileSync(new URL('../assets/main-chat.css', import.meta.url), 'utf8')
 
 describe('footer styles', () => {
@@ -383,17 +384,16 @@ describe('footer styles', () => {
     expect(css).not.toMatch(/\.chat-message-footer\s*\{[^}]*contain:\s*inline-size/)
   })
 
-  it('keeps the time on screen without hovering', () => {
-    // 常驻的一行：既不许整块藏，也不许单独把时间藏起来
-    expect(css).not.toMatch(/\.chat-message-time \{[^}]*(opacity|visibility)/)
-    expect(css).not.toMatch(/\.chat-message:not\(:hover, :focus-within\) \.chat-message-time/)
-  })
-
-  it('keeps the action buttons on screen', () => {
-    expect(css).not.toMatch(/\.main-chat \.chat-message-footer \{[^}]*opacity: 0/)
-    expect(css).not.toMatch(/\.main-chat \.chat-message-footer \.arco-btn \{[^}]*opacity: 0/)
-    // 只有悬停 / 聚焦 / 最新一条回复才出现按钮的那套规则也一并删掉了
-    expect(css).not.toMatch(/\[data-latest-reply\]\) \.chat-message-footer \.arco-btn/)
+  it('hides the footer until the message is hovered or focused', () => {
+    // 默认隐形用 opacity（行高不变，扫过对话时下面的内容不跳）
+    expect(css).toMatch(/\.main-chat \.chat-message-footer \{[^}]*opacity: 0/)
+    expect(css).not.toMatch(/\.main-chat \.chat-message-footer \{[^}]*display: none/)
+    expect(css).toMatch(/\.main-chat \.chat-message:hover > \.chat-message-footer/)
+    expect(css).toMatch(/\.main-chat \.chat-message:focus-within > \.chat-message-footer/)
+    // 触摸屏没有悬停：那一档里必须常显
+    const touch = /@media \(hover: none\) \{([\s\S]*?)\n\}/.exec(css)?.[1] || ''
+    expect(touch).toContain('.main-chat .chat-message-footer')
+    expect(touch).toMatch(/opacity: 1/)
   })
 
   it('separates the duration from the clock so they do not read as one sentence', () => {

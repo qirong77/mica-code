@@ -47,3 +47,91 @@
     animation: none;
   }
 }
+
+/* Arco Popover 是唯一的表面；内容不再叠背景、边框或阴影。 */
+.session-filter-popover .arco-popover-content {
+  width: min(216px, calc(100vw - 16px));
+  padding: 8px 12px 10px;
+  border-radius: var(--border-radius-large);
+}
+
+.session-filter-panel {
+  /* 两个 Select 的下拉挂在这个节点里（`getPopupContainer`），定位基准就是它。 */
+  position: relative;
+  display: grid;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.session-filter-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--color-fg-strong);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.session-filter-panel .session-filter-reset:not(:disabled):not(:hover):not(:active) {
+  color: var(--color-fg-muted);
+}
+
+.session-filter-row {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+
+.session-filter-label {
+  color: var(--color-fg-muted);
+}
+
+.session-filter-select {
+  width: 100%;
+}
+
+.session-filter-locally {
+  display: flex;
+  align-items: center;
+  padding-top: 8px;
+  border-top: 1px solid var(--color-line);
+}
+
+/* 保留 Arco 按钮的交互态，只为这枚漏斗映射选中的主题色。 */
+.session-filter-trigger[data-filter-active='true'] {
+  --color-secondary: var(--color-accent-subtle);
+  --color-secondary-hover: var(--color-accent-region);
+  --color-secondary-active: var(--color-accent-region);
+  color: var(--color-accent);
+}
+
+/* 此处需要可见的 Checkbox 文案；其他清单里的隐藏标签不变。 */
+.session-filter-locally .ui-checkbox-label {
+  position: static;
+  width: auto;
+  height: auto;
+  clip-path: none;
+  color: var(--color-fg-soft);
+  font-size: 12px;
+  line-height: 1;
+}
+
+/* Arco 给勾选框调过一套 14px 字号的排版：label 左内边距 5px、图标相对文字上浮
+   `-.09em`。面板里字号是 12px、行高也不再是 1.4，照搬那套就会看到「勾选框比文字
+   高一截」——所以这里归零内边距、去掉偏移，文字行高收到 1，让两个盒子以同一中线对齐。 */
+.session-filter-locally .arco-checkbox {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+}
+
+.session-filter-locally .arco-checkbox-mask-wrapper {
+  /* 0 还不够：12px 的中文在 PingFang / Segoe 下的墨迹中线比行盒中线低约 0.9px
+     （探针实测勾选框中线 239.80、文字墨迹中线 240.69），再补 1px 才真正对齐。 */
+  top: 1px;
+}

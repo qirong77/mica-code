@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { IconAt, IconPuzzle } from '@tabler/icons-react'
 import { QuickPickDialog } from './QuickPickDialog'
+import { usePopoverDismiss } from './Popover'
 
 /**
  * 输入框补全的候选浮层（`@` 文件 / `/` skill）。
@@ -30,9 +31,22 @@ export default function ComposerCompletionPalette({
   filter,
   onFilter,
   anchorRef = null,
-  fallbackRef = null
+  fallbackRef = null,
+  onDismiss = null,
+  ignoreRef = null
 }) {
   const bodyRef = useRef(null)
+  const panelRef = useRef(null)
+  // 浮层不遮页面（还要继续在输入框里打字），但点浮层和输入条以外的地方应当收起：
+  // 之前只有 Esc 与输入变化能关掉它，点一下对话区它就一直挂着。判定与模型面板共用
+  // `usePopoverDismiss`——「点自己的按钮反而关不上」这类分叉不该有第二份实现。
+  usePopoverDismiss({
+    active: Boolean(onDismiss),
+    name: 'completion',
+    ref: panelRef,
+    ignoreRef,
+    onDismiss: onDismiss || undefined
+  })
   const items = options || []
   const isCapabilities = Boolean(onFilter)
   const pinnedHeightRef = useRef(0)
@@ -64,6 +78,7 @@ export default function ComposerCompletionPalette({
 
   return (
     <QuickPickDialog
+      panelRef={panelRef}
       title={title} icon={isCapabilities ? <IconPuzzle size={15} /> : <IconAt size={15} />}
       anchorRef={anchorRef} fallbackRef={fallbackRef}
       className={`chat-completion-palette${isCapabilities ? ' is-capabilities' : ''}`}

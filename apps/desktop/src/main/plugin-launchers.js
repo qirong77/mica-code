@@ -134,8 +134,12 @@ export function createPluginLaunchers({
   }
 
   function toggle(id, record) {
-    if (record.win?.isVisible() && (record.spec.webContent || record.win.isFocused())) {
-      record.win.hide()
+    const win = record.win
+    // 不取焦点的启动器永远不是 focused，所以只要它还开着，再按一次就该收起来，
+    // 而不是再 show 一遍。
+    const hidesWhenOpen = record.spec.webContent || record.spec.focusOnShow === false
+    if (win?.isVisible() && (hidesWhenOpen || win.isFocused())) {
+      win.hide()
       return
     }
     void show(id).catch((error) => onError(error.message))
@@ -409,6 +413,9 @@ export function createPluginLaunchers({
         skipTaskbar: true,
         alwaysOnTop: true,
         ...(platform === 'darwin' ? { type: 'panel' } : {}),
+        // 不取焦点的浮窗出现时不是 key window，第一下点击默认会被「先激活窗口」吞掉；
+        // 让它直接落到页面上，用户点地址栏就是点地址栏。
+        ...(platform === 'darwin' && spec.focusOnShow === false ? { acceptFirstMouse: true } : {}),
         title: spec.title,
         backgroundColor: backgroundColor(),
         webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true }
@@ -506,8 +513,14 @@ export function createPluginLaunchers({
         track()
       })
     }
-    win.show()
-    win.focus()
+    // 不取焦点的启动器只把窗口浮到最前：用户可能正在别的 app 里打字，唤出浮窗不该把
+    // 那串字收走。macOS 的非激活面板一旦成为 key window，前一个 app 看着还是激活态，
+    // 键却已经跑到这里——`showInactive` 不 makeKey，焦点留在原处，想输入时点一下窗口。
+    if (record.spec.focusOnShow === false) win.showInactive()
+    else {
+      win.show()
+      win.focus()
+    }
   }
 
   function launcherUrl(id) {

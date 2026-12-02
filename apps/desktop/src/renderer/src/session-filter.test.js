@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import {
-  SESSION_FILTER_HOUR_MS,
   SESSION_FILTER_MODES,
+  cwdLabel,
+  filterByCwd,
   filterDrafts,
   filterSessions,
   localOnlySessions,
@@ -11,66 +12,121 @@ import {
 } from './session-filter'
 
 const NOW = new Date(2026, 2, 15, 15, 30).getTime()
+const HOUR_MS = 60 * 60 * 1000
 const ago = (hours) => NOW - hours * 60 * 60 * 1000
 const session = (id, hours, extra = {}) => ({ id, updatedAtMs: ago(hours), ...extra })
 
-describe('会话筛选按钮', () => {
+describe('会话筛选弹出层', () => {
   const source = readFileSync(new URL('./SessionTree.jsx', import.meta.url), 'utf8')
-  const buttons = source.slice(
-    source.indexOf('aria-label="会话筛选"'),
-    source.indexOf('{searching && (', source.indexOf('aria-label="会话筛选"'))
+  const picker = readFileSync(new URL('./SessionFilterPopover.jsx', import.meta.url), 'utf8')
+  const css = readFileSync(new URL('../assets/session-tree.css', import.meta.url), 'utf8')
+  const panel = picker.slice(
+    picker.indexOf('aria-label="会话筛选"'),
+    picker.indexOf('className="shrink-0 session-filter-trigger"')
   )
 
-  it('显式伸展以覆盖共享按钮的 flex: none，窄时保持文字完整并横向滚动', () => {
-    expect(source).toContain("flex: '1 0 auto'")
-    expect(buttons).toContain('min-w-fit whitespace-nowrap')
-    expect(buttons).toContain('overflow-x-auto')
+  it('筛选收在一块弹出层里，三个维度都用 Arco 控件', () => {
+    // 侧栏只有 260px：常驻一行控件会把列表再挤掉一段，收进弹出层。
+    // 面板里只有 Select / Checkbox / Button 三种 Arco 控件，不再自绘按钮。
+    expect(panel).toContain('session-filter-panel')
+    expect(picker).toContain('className="session-filter-popover"')
+    expect(panel).toContain('aria-label="时间"')
+    expect(panel).toContain('aria-label="项目"')
+    expect(panel).toContain('checked={localOnly}')
+    expect(panel).toContain('仅看本机')
+    expect(panel).not.toContain('session-filter-chip')
+    expect(panel).not.toContain('aria-pressed={filterMode === mode.id}')
   })
 
-  it('当前档位使用强调色主按钮，其余档位保留普通灰底', () => {
-    expect(buttons).toContain('aria-pressed={filterMode === mode.id}')
-    expect(buttons).toContain("tone={filterMode === mode.id ? 'accent' : undefined}")
-    expect(buttons).toContain("appearance={filterMode === mode.id ? 'primary' : 'secondary'}")
+  it('悬停展开，开合状态不写进 ui-state', () => {
+    // 指针路过侧栏顶部时不该先点一下才看得到筛选项；也不能把它塞进持久化状态——
+    // 每次悬停都让整棵树重渲染、还往宿主广播一次。
+    expect(picker).toContain('trigger="hover"')
+    expect(picker).toContain('popupVisible={open}')
+    expect(picker).toContain('aria-expanded={open}')
+    expect(picker).not.toContain('filterOpen')
+    expect(source).not.toContain('filterOpen')
+    expect(source).toContain('<SessionFilterPopover')
   })
 
-  it('「本机」是同一行里的独立开关，按自己的状态亮，不参与时间档的单选', () => {
-    expect(buttons).toContain('aria-pressed={localOnly}')
-    expect(buttons).toContain('onClick={() => updateTreeState({ localOnly: !localOnly })}')
-    expect(buttons).toContain('本机')
+  it('两个下拉挂在面板节点里，指针移进下拉不会把面板收掉', () => {
+    expect(picker).toContain('getPopupContainer={popupContainer}')
+    expect(css).toMatch(/\.session-filter-panel\s*\{[^}]*position:\s*relative/)
+  })
+
+  it('只由 Arco Popover 绘制表面，不再叠一层卡片', () => {
+    expect(css).toMatch(/\.session-filter-popover\s+\.arco-popover-content\s*\{/)
+    const layout = css.match(/\.session-filter-panel\s*\{([^}]*)\}/)?.[1]
+    expect(layout).toBeDefined()
+    expect(layout).not.toMatch(/\b(?:background(?:-[\w-]+)?|border(?:-[\w-]+)?|box-shadow)\s*:/)
+  })
+
+  it('「仅看本机」的勾选框与文字同一条中线', () => {
+    // Arco 的排版按 14px 字号调过：图标上浮 -.09em、文字行高 1.4。面板字号是 12px，
+    // 照搬就会看到勾选框比文字高一截（实测 2.3px），所以两处都要归零。
+    expect(css).toMatch(
+      /\.session-filter-locally\s+\.arco-checkbox-mask-wrapper\s*\{[^}]*top:\s*1px/
+    )
+    expect(css).toMatch(/\.session-filter-locally\s+\.ui-checkbox-label\s*\{[^}]*line-height:\s*1/)
+  })
+
+  it('「本机」是独立开关，不参与时间档的单选', () => {
+    expect(panel).toContain('onChange={(checked) => onLocalOnlyChange(checked)}')
+    expect(source).toContain('onLocalOnlyChange={(checked) => updateTreeState({ localOnly: checked })}')
+  })
+
+  it('有筛选生效时漏斗高亮并带摘要，面板里能一键重置', () => {
+    expect(source).toContain("const filterActive = filterMode !== 'all' || !localOnly || !!cwdFilter")
+    expect(picker).toContain('data-filter-active={filterActive}')
+    expect(panel).toContain('session-filter-reset')
+    expect(panel).toContain('disabled={!filterActive}')
+    expect(panel).toContain('onClick={onReset}')
+    expect(source).toContain('onReset={clearFilters}')
   })
 })
 
 describe('sessionFilterMode', () => {
-  it('档位是全部 + 4/8/12 小时，按时间从短到长排', () => {
-    expect(SESSION_FILTER_MODES.map((mode) => mode.id)).toEqual(['all', '4h', '8h', '12h'])
+  it('档位与搜索共用同一组：全部 / 4 小时 / 24 小时 / 3 天 / 7 天 / 30 天', () => {
+    expect(SESSION_FILTER_MODES.map((mode) => mode.id)).toEqual([
+      'all',
+      '4h',
+      '24h',
+      '3d',
+      '7d',
+      '30d'
+    ])
     expect(SESSION_FILTER_MODES.map((mode) => mode.label)).toEqual([
       '全部',
       '4 小时',
-      '8 小时',
-      '12 小时'
+      '24 小时',
+      '3 天',
+      '7 天',
+      '30 天'
     ])
     expect(sessionFilterMode('nope').id).toBe('all')
   })
 })
 
 describe('matchesSessionFilter', () => {
-  it('4 小时是滚动窗口，跨过日界的昨天也算', () => {
-    expect(matchesSessionFilter(session('a', 1), '4h', { now: NOW })).toBe(true)
-    expect(matchesSessionFilter(session('b', 3.5), '4h', { now: NOW })).toBe(true)
-    expect(matchesSessionFilter(session('c', 4.5), '4h', { now: NOW })).toBe(false)
+  it('是滚动窗口，跨过日界的昨天也算', () => {
+    expect(matchesSessionFilter(session('a', 1), '24h', { now: NOW })).toBe(true)
+    expect(matchesSessionFilter(session('b', 23.5), '24h', { now: NOW })).toBe(true)
+    expect(matchesSessionFilter(session('c', 25), '24h', { now: NOW })).toBe(false)
   })
 
   it('每一档只看自己那个窗口', () => {
-    expect(matchesSessionFilter(session('a', 5), '4h', { now: NOW })).toBe(false)
-    expect(matchesSessionFilter(session('a', 5), '8h', { now: NOW })).toBe(true)
-    expect(matchesSessionFilter(session('a', 10), '8h', { now: NOW })).toBe(false)
-    expect(matchesSessionFilter(session('a', 10), '12h', { now: NOW })).toBe(true)
-    expect(matchesSessionFilter(session('a', 20), '12h', { now: NOW })).toBe(false)
+    expect(matchesSessionFilter(session('a', 30), '24h', { now: NOW })).toBe(false)
+    expect(matchesSessionFilter(session('a', 30), '3d', { now: NOW })).toBe(true)
+    expect(matchesSessionFilter(session('a', 80), '3d', { now: NOW })).toBe(false)
+    expect(matchesSessionFilter(session('a', 80), '7d', { now: NOW })).toBe(true)
+    expect(matchesSessionFilter(session('a', 200), '7d', { now: NOW })).toBe(false)
+    expect(matchesSessionFilter(session('a', 200), '30d', { now: NOW })).toBe(true)
+    expect(matchesSessionFilter(session('a', 800), '30d', { now: NOW })).toBe(false)
   })
 
   it('时间戳缺失或非法一律不算最近', () => {
-    expect(matchesSessionFilter({ id: 'x' }, '12h', { now: NOW })).toBe(false)
-    expect(matchesSessionFilter({ id: 'x', updatedAtMs: 0 }, '12h', { now: NOW })).toBe(false)
+    expect(matchesSessionFilter({ id: 'x' }, '24h', { now: NOW })).toBe(false)
+    expect(matchesSessionFilter({ id: 'x', updatedAtMs: 0 }, '24h', { now: NOW })).toBe(false)
   })
 
   it('全部不过滤任何一条', () => {
@@ -79,12 +135,12 @@ describe('matchesSessionFilter', () => {
 
   it('窗口的边界取 ≤', () => {
     expect(
-      matchesSessionFilter({ id: 'x', updatedAtMs: NOW - 4 * SESSION_FILTER_HOUR_MS }, '4h', {
+      matchesSessionFilter({ id: 'x', updatedAtMs: NOW - 24 * HOUR_MS }, '24h', {
         now: NOW
       })
     ).toBe(true)
     expect(
-      matchesSessionFilter({ id: 'x', updatedAtMs: NOW - 12 * SESSION_FILTER_HOUR_MS }, '12h', {
+      matchesSessionFilter({ id: 'x', updatedAtMs: NOW - 30 * 24 * HOUR_MS }, '30d', {
         now: NOW
       })
     ).toBe(true)
@@ -106,15 +162,14 @@ describe('filterSessions', () => {
 
   it('每一档只留窗口内的会话', () => {
     const ids = (modeId) => filterSessions(list, modeId, { now: NOW }).map((item) => item.id)
-    expect(ids('4h')).toEqual(['recent'])
-    expect(ids('8h')).toEqual(['recent', 'morning'])
-    expect(ids('12h')).toEqual(['recent', 'morning', 'afternoon'])
-    // 「24 小时」这一档已经换成「本机」：旧状态文件里的 '24h' 落到「全部」。
-    expect(ids('24h')).toEqual(['recent', 'morning', 'afternoon', 'yesterday', 'old'])
+    expect(ids('24h')).toEqual(['recent', 'morning', 'afternoon', 'yesterday'])
+    expect(ids('3d')).toEqual(['recent', 'morning', 'afternoon', 'yesterday', 'old'])
+    // 认不出的档位落到「全部」，不会因为一个坏值就把列表清空。
+    expect(ids('nope')).toEqual(['recent', 'morning', 'afternoon', 'yesterday', 'old'])
   })
 
   it('不是数组时交出空数组', () => {
-    expect(filterSessions(null, '12h', { now: NOW })).toEqual([])
+    expect(filterSessions(null, '24h', { now: NOW })).toEqual([])
   })
 })
 
@@ -133,13 +188,13 @@ describe('localOnlySessions', () => {
     expect(localOnlySessions(null)).toEqual([])
   })
 
-  it('和时间档叠加：外机会话不会因为「刚更新过」就留在 4 小时里', () => {
+  it('和时间档叠加：外机会话不会因为「刚更新过」就留在 24 小时里', () => {
     const list = localOnlySessions([
       session('local', 2),
       session('remote', 1, { remoteSource: { machineId: 'other', hue: 120 } }),
-      session('old', 10)
+      session('old', 30)
     ])
-    expect(filterSessions(list, '4h', { now: NOW }).map((item) => item.id)).toEqual(['local'])
+    expect(filterSessions(list, '24h', { now: NOW }).map((item) => item.id)).toEqual(['local'])
     expect(filterSessions(list, 'all', { now: NOW }).map((item) => item.id)).toEqual([
       'local',
       'old'
@@ -151,7 +206,7 @@ describe('filterDrafts', () => {
   const drafts = [{ id: 'd1', text: '新对话' }, { id: 'd2', text: '新对话 2' }]
 
   it('新对话没有时间戳，任何时间窗口里都留着', () => {
-    for (const modeId of ['4h', '8h', '12h']) {
+    for (const modeId of ['24h', '3d', '7d', '30d']) {
       expect(filterDrafts(drafts, modeId).map((node) => node.id)).toEqual(['d1', 'd2'])
     }
   })
@@ -161,6 +216,28 @@ describe('filterDrafts', () => {
   })
 
   it('不是数组时交出空数组', () => {
-    expect(filterDrafts(null, '4h')).toEqual([])
+    expect(filterDrafts(null, '24h')).toEqual([])
+  })
+})
+
+describe('filterByCwd', () => {
+  const list = [{ id: 'a', cwd: '/work/mica-code' }, { id: 'b', cwd: '/work/sass' }, { id: 'c' }]
+
+  it('空值原样返回同一个数组，选了目录只留它下面的', () => {
+    expect(filterByCwd(list, '')).toBe(list)
+    expect(filterByCwd(list, '/work/mica-code').map((item) => item.id)).toEqual(['a'])
+  })
+
+  it('不是数组时交出空数组', () => {
+    expect(filterByCwd(null, '/work/mica-code')).toEqual([])
+  })
+})
+
+describe('cwdLabel', () => {
+  it('取最后一段，兼容尾斜杠与反斜杠', () => {
+    expect(cwdLabel('/Users/me/mica-code')).toBe('mica-code')
+    expect(cwdLabel('/Users/me/mica-code/')).toBe('mica-code')
+    expect(cwdLabel('C:\\work\\sass')).toBe('sass')
+    expect(cwdLabel('')).toBe('')
   })
 })

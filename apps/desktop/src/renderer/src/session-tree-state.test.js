@@ -11,9 +11,9 @@ describe('session tree ui state', () => {
     expect(
       normalizeSessionTreeUiState({
         query: 42,
-        rangeId: 'unknown',
-        filterOpen: 'yes',
         filterMode: 'unknown',
+        searchScope: 'unknown',
+        cwdFilter: 42,
         recentLimit: -1,
         filterLimit: 'not-a-number'
       })
@@ -23,20 +23,20 @@ describe('session tree ui state', () => {
   it('keeps the user search and filter choices across updates', () => {
     const state = updateSessionTreeUiState(DEFAULT_SESSION_TREE_UI_STATE, {
       query: '编辑器',
-      rangeId: '30d',
-      filterOpen: true,
-      filterMode: '12h',
+      filterMode: '30d',
       localOnly: false,
+      searchScope: 'content',
+      cwdFilter: '/work/mica',
       recentLimit: 16,
       filterLimit: 60
     })
 
     expect(state).toEqual({
       query: '编辑器',
-      rangeId: '30d',
-      filterOpen: true,
-      filterMode: '12h',
+      filterMode: '30d',
       localOnly: false,
+      searchScope: 'content',
+      cwdFilter: '/work/mica',
       recentLimit: 16,
       filterLimit: 60
     })
@@ -51,10 +51,10 @@ describe('session tree ui state', () => {
 
   it('supports functional updates without dropping another persisted field', () => {
     const state = updateSessionTreeUiState(
-      { ...DEFAULT_SESSION_TREE_UI_STATE, query: 'mica', rangeId: '7d' },
+      { ...DEFAULT_SESSION_TREE_UI_STATE, query: 'mica', filterMode: '7d' },
       (current) => ({ filterLimit: current.filterLimit + 30 })
     )
 
-    expect(state).toMatchObject({ query: 'mica', rangeId: '7d', filterLimit: 60 })
+    expect(state).toMatchObject({ query: 'mica', filterMode: '7d', filterLimit: 60 })
   })
 })

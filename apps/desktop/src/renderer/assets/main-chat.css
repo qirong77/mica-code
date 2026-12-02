@@ -310,14 +310,29 @@
   display: none;
 }
 
-/* 脚注常驻：复制、引用、本轮耗时、日期时间都摆在这一行上，不靠悬停才出现。
-   一行按 22px 的按钮定高，图标与文字同一条中线；不常驻时这一排还得为悬停占位，
-   现在它就是内容本身，所以也不必再留「悬停时才展开」的那套显隐。 */
+/* 脚注默认隐形：复制、本轮耗时、日期时间只在指针落到这一条消息上时才浮出来。
+   用 `opacity` 而不是 `display: none`——行高保持不变，鼠标扫过整段对话时下面的内容
+   不会上下跳；`focus-within` 同理，键盘 Tab 到复制按钮时它也必须可见。
+   触摸屏没有悬停（见文末 `@media (hover: none)`），那里一律常显。 */
 .main-chat .chat-message-footer {
   display: flex;
   align-items: center;
   gap: 6px;
   padding-top: 4px;
+  opacity: 0;
+  transition: opacity 120ms ease-out;
+}
+
+.main-chat .chat-message:hover > .chat-message-footer,
+.main-chat .chat-message:focus-within > .chat-message-footer {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .main-chat .chat-message-footer {
+    opacity: 1;
+    transition: none;
+  }
 }
 
 .main-chat .chat-message-footer .arco-btn {
@@ -387,6 +402,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .main-chat .chat-message-footer .arco-btn { transition: none; }
+  .main-chat .chat-message-footer { transition: none; }
 }
 
 .main-chat .chat-selection-bar {
@@ -497,12 +513,12 @@ html .main-chat .chat-selection-bar {
   font-size: 12px;
 }
 
-.main-chat .composer-picker :is(.arco-cascader, .arco-select) {
+.main-chat .composer-picker .arco-select {
   width: 100%;
   min-width: 0;
 }
 
-.main-chat .composer-picker :is(.arco-cascader-view, .arco-select-view) {
+.main-chat .composer-picker .arco-select-view {
   height: var(--chat-control-height);
   min-height: var(--chat-control-height);
   padding: 0 6px;
@@ -514,36 +530,250 @@ html .main-chat .chat-selection-bar {
   line-height: calc(var(--chat-control-height) - 2px);
 }
 
-.main-chat .composer-picker :is(.arco-cascader-view, .arco-select-view):hover,
-.main-chat .composer-picker :is(.arco-cascader-focused, .arco-select-focused) .arco-select-view {
+.main-chat .composer-picker .arco-select-view:hover,
+.main-chat .composer-picker .arco-select-focused .arco-select-view {
   border-color: transparent;
   background: var(--color-active);
   color: var(--color-fg-strong);
   box-shadow: none;
 }
 
-.main-chat .composer-picker :is(.arco-cascader-single .arco-cascader-view-selector, .arco-select-view-selector) {
+.main-chat .composer-picker .arco-select-view-selector {
   min-width: 0;
 }
 
-.main-chat .composer-picker :is(.arco-cascader-single .arco-cascader-view-value, .arco-select-view-value) {
+.main-chat .composer-picker .arco-select-view-value {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .main-chat .composer-picker svg,
-.main-chat .composer-picker .arco-cascader-arrow-icon,
 .main-chat .composer-picker .arco-select-arrow-icon {
   flex: none;
 }
 
 .main-chat .composer-role-picker { max-width: min(100%, 180px); }
-.main-chat .composer-model-picker { max-width: min(100%, 260px); }
-.main-chat .composer-effort-picker { max-width: min(100%, 112px); }
+.main-chat .composer-model-picker { max-width: min(100%, 320px); }
 .main-chat .composer-role-picker .arco-select-prefix { margin-right: 4px; color: inherit; }
 .main-chat .composer-role-option { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
 .main-chat .composer-role-option small { overflow: hidden; color: var(--color-fg-muted); text-overflow: ellipsis; white-space: nowrap; }
+
+/* 模型触发器：和旁边的推理强度 / 角色按钮同高同底色，只换个外壳（原先是 Arco Cascader）。 */
+.main-chat .composer-picker-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  height: var(--chat-control-height);
+  padding: 0 6px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.main-chat .composer-picker-trigger:hover:not(:disabled),
+.main-chat .composer-picker-trigger[aria-expanded='true'] {
+  background: var(--color-active);
+  color: var(--color-fg-strong);
+}
+
+.main-chat .composer-picker-trigger:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.main-chat .composer-picker-trigger-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 固定宽高的模型面板：左列模型、右列推理强度。它 portal 到 body（不受输入条容器夹取），
+   所以这些规则不带 `.main-chat` 前缀；尺寸由组件按视口算好后写在内联样式上。 */
+.composer-model-panel {
+  position: fixed;
+  z-index: 1200;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--color-line-strong);
+  border-radius: 10px;
+  background: var(--color-panel);
+  box-shadow: 0 16px 40px rgb(0 0 0 / 22%);
+  color: var(--color-fg-soft);
+  font-size: 12.5px;
+}
+
+.composer-model-panel-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.composer-model-panel-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  border-right: 1px solid var(--color-line);
+}
+
+.composer-model-panel-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  margin: 8px 8px 4px;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: var(--color-active);
+  color: var(--color-fg-dim);
+}
+
+.composer-model-panel-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-fg-strong);
+  font-size: 12.5px;
+  outline: none;
+}
+
+.composer-model-panel-list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 2px 6px 8px;
+}
+
+.composer-model-panel-group-title {
+  margin: 8px 8px 2px;
+  color: var(--color-fg-dim);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composer-model-panel-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 30px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-fg-soft);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.composer-model-panel-row-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composer-model-panel-row.is-active {
+  background: var(--color-active);
+  color: var(--color-fg-strong);
+}
+
+.composer-model-panel-row.is-selected .composer-model-panel-row-label {
+  font-weight: 600;
+}
+
+.composer-model-panel-side {
+  display: flex;
+  width: 196px;
+  flex: none;
+  flex-direction: column;
+  gap: 2px;
+  overflow: auto;
+  padding: 8px 6px;
+}
+
+.composer-model-panel-side-title {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 2px 6px;
+  color: var(--color-fg-dim);
+  font-size: 11px;
+}
+
+.composer-model-panel-side-title span {
+  overflow: hidden;
+  color: var(--color-fg-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composer-model-panel-effort {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 30px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-fg-soft);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.composer-model-panel-effort span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composer-model-panel-effort:hover {
+  background: var(--color-active);
+  color: var(--color-fg-strong);
+}
+
+.composer-model-panel-effort.is-active {
+  color: var(--color-fg-strong);
+  font-weight: 600;
+}
+
+.composer-model-panel-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 6px 10px;
+  border-top: 1px solid var(--color-line);
+  color: var(--color-fg-dim);
+  font-size: 11px;
+}
+
+.composer-model-panel-foot span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
 .main-chat .chat-composer-more-trigger,
 .main-chat .composer-execute-tools .arco-btn:not(.composer-picker) {
@@ -627,6 +857,11 @@ html .main-chat .chat-selection-bar {
   }
   .main-chat .composer-execute-tools > :not(.composer-model-picker:first-child) {
     flex: none;
+  }
+  /* 这行读数是可截断的：模型名与发送按钮不能被它挤出输入条。 */
+  .main-chat .composer-execute-tools > .chat-context-usage {
+    flex: 0 1 auto;
+    min-width: 0;
   }
 }
 
@@ -784,37 +1019,13 @@ html .main-chat .chat-selection-bar {
   color: var(--color-fg-muted);
   font-size: 12px;
 }
-.composer-model-menu {
-  min-width: 220px;
-  max-width: min(420px, calc(100vw - 16px));
-  border: 1px solid var(--color-line-strong);
-  border-radius: 8px;
-  background: var(--color-panel);
-  box-shadow: 0 10px 28px rgb(0 0 0 / 25%);
-}
-/* 面板高度由下面那条「最长的一列」规则给出，不写死 260px；滚动只发生在两列的列表里。 */
-.composer-model-menu .arco-cascader-popup-inner { height: auto; }
-/* 两列一律按整份目录里最长的一列排行数（`--composer-model-rows` 由组件按目录算好，
-   行高 30px，最多 8 行 = 240px）：悬停换服务商时面板不再伸缩。面板贴着输入条向上长，
-   高度一变，指针底下那几行就跟着上下跳；跳完指针落到面板外面，面板自己就关了。 */
-.composer-model-menu { --composer-model-row-height: 30px; }
-.composer-model-menu .arco-cascader-list-wrapper {
-  height: min(calc(var(--composer-model-rows, 8) * var(--composer-model-row-height) + 8px), 248px, calc(36dvh + 8px));
-}
-.composer-model-menu .arco-cascader-list-column { min-width: 150px; }
-.composer-model-menu .arco-cascader-list-item,
 .composer-role-menu .arco-select-option {
   height: var(--composer-model-row-height, 30px);
   line-height: var(--composer-model-row-height, 30px);
   font-size: 12px;
 }
-.composer-model-menu .arco-cascader-list-item-label,
 .composer-role-menu .arco-select-option { padding-inline: 10px 28px; }
-.composer-model-menu .arco-cascader-list-item-active,
 .composer-role-menu .arco-select-option-selected { background: var(--color-active); }
-.composer-effort-menu { min-width: 112px; }
-.composer-effort-menu .arco-select-option { height: 30px; padding-inline: 10px 28px; font-size: 12px; line-height: 30px; }
-.composer-effort-menu .arco-select-option-selected { background: var(--color-active); }
 /* Select 与 Cascader 给的挂载点不一样：Cascader 的 `dropdownMenuClassName` 落在弹层外壳上，
    Select 的落在滚动层（`.arco-select-popup-inner`）上，外壳还自带底色与 4px 上下留白。
    于是卡片画在外壳上、滚动层只管滚——不然两层卡片叠着，选中那一行会顶到圆角外面，

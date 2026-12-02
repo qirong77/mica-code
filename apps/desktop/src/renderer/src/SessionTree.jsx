@@ -1,12 +1,17 @@
 import { lazyView } from './lazy-view'
 import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ArcoAction, Input, MenuItem, MenuList, MenuSeparator } from '@mica-config-ui/web'
+import {
+  ArcoAction,
+  Input,
+  MenuItem,
+  MenuList,
+  MenuSeparator
+} from '@mica-config-ui/web'
 import {
   IconCheck,
   IconChevronRight,
   IconDots,
-  IconFilter,
   IconFolder,
   IconFolderOpen,
   IconFolders,
@@ -33,7 +38,8 @@ import {
 } from './session-dnd'
 import { groupRecentRows } from './recent-buckets'
 import {
-  SESSION_FILTER_MODES,
+  cwdLabel,
+  filterByCwd,
   filterDrafts,
   filterSessions,
   localOnlySessions,
@@ -41,6 +47,7 @@ import {
 } from './session-filter'
 import { orderRecentDrafts } from './recent-drafts'
 import { planSessionReveal } from './session-reveal'
+import { SessionFilterPopover } from './SessionFilterPopover'
 import {
   nestSessions,
   paginateSessionTrees,
@@ -81,13 +88,14 @@ import {
   updateSessionTreeUiState
 } from './session-tree-state'
 import {
-  SESSION_SEARCH_RANGES,
   SESSION_SEARCH_RESULT_LIMIT,
+  SESSION_SEARCH_SCOPES,
   buildDraftSearchResults,
   buildSessionSearchResults,
   contentMatchMap,
   rankSearchItems,
-  sessionSearchSinceMs,
+  sessionSearchScope,
+  sessionTimeSinceMs,
   tokenizeSearchQuery
 } from './session-search'
 
@@ -142,25 +150,11 @@ const RECENT_PAGE_SIZE = 10
 const FILTER_PAGE_SIZE = 30
 
 /**
- * 筛选窗口是**滚动**的（最近 4/8/12/24 小时），「现在」得自己往前走：`Date.now()` 写在
- * `useMemo` 里等于冻在列表上一次变化的那一刻。一分钟足够——最细的档位是 4 小时，这点偏差
+ * 筛选窗口是**滚动**的（最近 24 小时 / 3 天……），「现在」得自己往前走：`Date.now()` 写在
+ * `useMemo` 里等于冻在列表上一次变化的那一刻。一分钟足够——最细的档位是 24 小时，这点偏差
  * 看不出来，而侧栏不该为了一个筛选项长期每秒醒来。
  */
 const FILTER_NOW_TICK_MS = 60_000
-
-// 档位解释只出现在悬停提示里：侧栏是 260px，按钮上再带一行说明就挤成两行了。
-const filterHint = (mode) =>
-  mode.hours ? `最近 ${mode.hours} 小时更新过的会话` : '全部会话（默认）'
-
-/** 时间档按钮与「本机」开关共用一套尺寸：一行里两个维度，但按钮必须长得一样。 */
-const FILTER_CHIP_STYLE = {
-  flex: '1 0 auto',
-  height: 24,
-  paddingInline: 6,
-  fontSize: 11.5,
-  fontWeight: 500,
-  borderRadius: 6
-}
 
 /** 侧栏里「就是这一条」的闪烁时长：够看清位置，又不至于一直亮着抢注意力。 */
 const REVEAL_FLASH_MS = 1600
@@ -519,14 +513,14 @@ export function SessionTree({
   const [menu, setMenu] = useState(null)
   const [detailSessionId, setDetailSessionId] = useState(null)
   const [editing, setEditing] = useState(null) // { kind: 'session'|'draft'|'group', id }
-  // 搜索框、搜索时间范围、漏斗状态和分页都属于用户正在浏览的侧栏状态：与折叠状态一样
+  // 搜索框、时间档、筛选、匹配范围、项目和分页都属于用户正在浏览的侧栏状态：与折叠状态一样
   // 放进 ui-state，编辑器重启后恢复到同一份视图，而不是只恢复工作区和会话页签。
   const [storedTreeState, setStoredTreeState] = useSharedState(
     SESSION_TREE_UI_STATE_KEY,
     DEFAULT_SESSION_TREE_UI_STATE
   )
   const treeState = normalizeSessionTreeUiState(storedTreeState)
-  const { query, rangeId, filterOpen, filterMode, localOnly, filterLimit, recentLimit } = treeState
+  const { query, filterMode, localOnly, searchScope, cwdFilter, filterLimit, recentLimit } = treeState
   const updateTreeState = useCallback(
     (patch) => setStoredTreeState((current) => updateSessionTreeUiState(current, patch)),
     [setStoredTreeState]
@@ -559,7 +553,11 @@ export function SessionTree({
   const [over, setOver] = useState(null) // { section, id?, groupId?, position?, cross?, header? }
   const tokens = useMemo(() => tokenizeSearchQuery(query), [query])
   const searching = tokens.length > 0
-  const searchSinceMs = useMemo(() => sessionSearchSinceMs(rangeId, Date.now()), [rangeId])
+  // 搜索与侧栏浏览用同一档时间窗口：搜完回来档位不会变，也不必学两套档位。
+  const searchSinceMs = useMemo(() => sessionTimeSinceMs(filterMode, Date.now()), [filterMode])
+  const scopeId = sessionSearchScope(searchScope).id
+  // 范围 = 标题时不读会话正文：本地字段的匹配在打字那一刻就有了，不必再问运行时。
+  const searchContent = scopeId !== 'title'
   const sectionOf = useCallback(
     (sessionId) => sessionSectionOf(sessionId, { pins, projects }),
     [pins, projects]
@@ -914,8 +912,28 @@ export function SessionTree({
    * 「本机」不参与这次平铺：它只是从平铺结果里去掉外机会话，档位仍是「全部」时侧栏
    * 照旧是 Pinned / Projects / Recent。
    */
-  const filtering = filterOpen && sessionFilterMode(filterMode).id !== 'all'
-  // 只有真的在筛（漏斗打开、档位不是「全部」）才挂这个计时器，收起即停。
+  // 生效的筛选（「本机」默认就开着，所以只有关掉它才算一次筛选）。漏斗按钮据此高亮，
+  // 摘要写进它的 title：面板收起来之后也得看得出「列表为什么只有这几条」。
+  const filterActive = filterMode !== 'all' || !localOnly || !!cwdFilter
+  const filterSummary = [
+    sessionFilterMode(filterMode).hours ? sessionFilterMode(filterMode).label : '',
+    cwdFilter ? cwdLabel(cwdFilter) : '',
+    localOnly ? '' : '含其他电脑'
+  ]
+    .filter(Boolean)
+    .join(' · ')
+  const clearFilters = () =>
+    updateTreeState({
+      filterMode: 'all',
+      localOnly: true,
+      cwdFilter: '',
+      filterLimit: SESSION_TREE_FILTER_PREVIEW_LIMIT
+    })
+  // 时间档或项目任一在筛就把侧栏切到平铺：分区树回答的是「会话各自归在哪」，
+  // 而筛选问的是「符合条件的都有哪些」。筛选是**设置**而不是「面板开着才生效」——
+  // 关掉弹出层不该把列表悄悄换回全量。
+  const filtering = filterMode !== 'all' || !!cwdFilter
+  // 只有真的在筛才挂这个计时器，筛选项清空即停。
   const [filterNow, setFilterNow] = useState(() => Date.now())
   useEffect(() => {
     if (!filtering) return undefined
@@ -926,13 +944,14 @@ export function SessionTree({
   }, [filtering, filterMode])
   const filterCandidates = useMemo(() => {
     if (!filtering) return []
-    return filterSessions(visibleSessions, filterMode, { now: filterNow }).sort(byUpdatedDesc)
-  }, [filtering, filterMode, filterNow, visibleSessions])
+    return filterByCwd(filterSessions(visibleSessions, filterMode, { now: filterNow }), cwdFilter)
+      .sort(byUpdatedDesc)
+  }, [cwdFilter, filtering, filterMode, filterNow, visibleSessions])
   // 新对话（还没落盘的草稿）没有时间戳，进不了 filterSessions，但它们是「刚刚开的」，
   // 和 Recent 一样排在这一屏最前面——否则刚点完「新对话」一切档位就找不到它了。
   const filterDraftRows = useMemo(
-    () => (filtering ? orderRecentDrafts(filterDrafts(draftTabs, filterMode)) : []),
-    [filtering, filterMode, draftTabs]
+    () => (filtering ? orderRecentDrafts(filterByCwd(filterDrafts(draftTabs, filterMode), cwdFilter)) : []),
+    [cwdFilter, filtering, filterMode, draftTabs]
   )
   const filterRoots = useMemo(() => sessionRoots(filterCandidates), [filterCandidates])
   const filterPage = useMemo(
@@ -958,20 +977,18 @@ export function SessionTree({
       filterLimit: SESSION_TREE_FILTER_PREVIEW_LIMIT
     })
   }
-  // 收起漏斗仍退出时间筛选并回到「全部」；这个结果会持久化，重启后不会把用户带回
-  // 隐藏的时间窗口。「本机」不在这条规则里：它是常驻范围（默认就开着），收起时保持原样。
-  const toggleFilter = () => {
-    if (!filterOpen) {
-      updateTreeState({ filterOpen: true })
-      return
+  // 项目候选：侧栏筛选用不着全部目录，只要最近在用的那些（按最近更新时间取前 12 个）。
+  const cwdChoices = useMemo(() => {
+    const seen = new Map()
+    for (const session of sessions) {
+      const cwd = session?.cwd
+      if (!cwd) continue
+      const updatedAtMs = Number(session.updatedAtMs) || 0
+      const current = seen.get(cwd)
+      if (!current || updatedAtMs > current.updatedAtMs) seen.set(cwd, { cwd, updatedAtMs })
     }
-    updateTreeState({
-      filterOpen: false,
-      filterMode: 'all',
-      filterLimit: SESSION_TREE_FILTER_PREVIEW_LIMIT
-    })
-  }
-
+    return [...seen.values()].sort((a, b) => b.updatedAtMs - a.updatedAtMs).slice(0, 12)
+  }, [sessions])
   // 会话 → 所在分组名。搜索结果行的行尾用它说明「这条原来在哪儿」，用户不必回去翻分区。
   const groupNamesBySession = useMemo(() => {
     const names = new Map()
@@ -999,7 +1016,7 @@ export function SessionTree({
    * 渲染层本来就有，先在本地匹配、再把命中并进来——打字时的即时反馈来自本地那一半。
    */
   useEffect(() => {
-    if (!tokens.length) {
+    if (!tokens.length || !searchContent) {
       setContentMatches((prev) => (prev.size ? new Map() : prev))
       setSearchingContent(false)
       setContentTruncated(false)
@@ -1029,7 +1046,7 @@ export function SessionTree({
       cancelled = true
       clearTimeout(timer)
     }
-  }, [tokens, searchSinceMs])
+  }, [searchContent, searchSinceMs, tokens])
 
   // 搜索态是**一张按相关度排的平铺列表**，不再钻回四个分区里去找：命中的会话可能原本在
   // 置顶、某个分组或 Recent，按分区渲染就等于让最相关的那条排在第 5 屏。
@@ -1043,15 +1060,19 @@ export function SessionTree({
         sinceMs: searchSinceMs,
         contentMatches,
         groupOf: (id) => groupNamesBySession.get(id) || null,
-        sectionLabelOf: resultLabelOf
+        sectionLabelOf: resultLabelOf,
+        scope: scopeId,
+        cwd: cwdFilter
       }),
-      ...buildDraftSearchResults({ drafts: draftTabs, tokens })
+      ...buildDraftSearchResults({ drafts: draftTabs, tokens, scope: scopeId, cwd: cwdFilter })
     ])
   }, [
     contentMatches,
+    cwdFilter,
     draftTabs,
     groupNamesBySession,
     resultLabelOf,
+    scopeId,
     searchSinceMs,
     sessions,
     tokens
@@ -1958,96 +1979,43 @@ export function SessionTree({
                 <IconX size={14} />
               </ArcoAction>
             )}
-            <ArcoAction
-              type="button"
-              iconOnly
-              title={filterOpen ? '收起筛选' : '筛选会话'}
-              aria-label={filterOpen ? '收起筛选' : '筛选会话'}
-              aria-pressed={filterOpen}
-              tone={filterOpen ? 'accent' : undefined}
-              className="shrink-0"
-              style={{ width: 28, height: 28 }}
-              onClick={() => {
-                // 筛选与搜索是两条平行入口：搜索接管列表时先关掉搜索，否则筛出来的
-                // 结果会被搜索态挡住，点了像没反应。
-                if (!filterOpen && query) updateTreeState({ query: '' })
-                toggleFilter()
-              }}
-            >
-              <IconFilter size={14} />
-            </ArcoAction>
+            {/* 向侧栏内展开；只有 Arco Popover 自己绘制表面，内容只负责布局。 */}
+            <SessionFilterPopover
+              filterMode={filterMode}
+              localOnly={localOnly}
+              cwdFilter={cwdFilter}
+              cwdChoices={cwdChoices}
+              filterActive={filterActive}
+              filterSummary={filterSummary}
+              onChooseFilter={chooseFilter}
+              onCwdFilterChange={(cwd) =>
+                updateTreeState({ cwdFilter: cwd, filterLimit: SESSION_TREE_FILTER_PREVIEW_LIMIT })
+              }
+              onLocalOnlyChange={(checked) => updateTreeState({ localOnly: checked })}
+              onReset={clearFilters}
+            />
           </div>
-          {/* 时间档互斥，默认「全部」：它不筛任何东西，列表照旧是 Pinned / Projects /
-              Recent。选其余档时列表整体变平铺（见下面的 filterBlocks 分支）。
-              「本机」是另一条轴：它和任何一档时间并存，只去掉别的电脑写下的会话，
-              不参与平铺，默认按下。两枚同时亮着不是矛盾——「全部时间、只看本机」。
-              按钮按内容定宽（`min-w-fit`，标签不换行不截断），侧栏宽时均分剩余空间、
-              窄时整行横向滚动——滚动条全局隐藏，所以看起来只是最右边那个被切掉半截，
-              这正是「右边还有」的提示。搜索接管列表时不显示这一行——两个入口同时在
-              屏上会分不清谁在过滤谁；搜索也不受「本机」限制（它本来就在全库里找）。 */}
-          {filterOpen && !searching && (
-            <div
-              role="group"
-              aria-label="会话筛选"
-              className="mt-1 flex items-center gap-1 overflow-x-auto"
-            >
-              {SESSION_FILTER_MODES.map((mode) => (
-                <ArcoAction
-                  key={mode.id}
-                  type="button"
-                  aria-pressed={filterMode === mode.id}
-                  title={filterHint(mode)}
-                  tone={filterMode === mode.id ? 'accent' : undefined}
-                  appearance={filterMode === mode.id ? 'primary' : 'secondary'}
-                  className="min-w-fit whitespace-nowrap"
-                  // 共享 Arco 按钮的未分层 flex: none 会压过 Tailwind 的 flex-1。
-                  style={FILTER_CHIP_STYLE}
-                  onClick={() => chooseFilter(mode.id)}
-                >
-                  {mode.label}
-                </ArcoAction>
-              ))}
-              <ArcoAction
-                type="button"
-                aria-pressed={localOnly}
-                title={
-                  localOnly
-                    ? '只显示本机创建的会话（点一下连其他电脑同步来的也显示）'
-                    : '正在显示其他电脑同步来的会话（点一下只看本机）'
-                }
-                tone={localOnly ? 'accent' : undefined}
-                appearance={localOnly ? 'primary' : 'secondary'}
-                className="min-w-fit whitespace-nowrap"
-                style={FILTER_CHIP_STYLE}
-                onClick={() => updateTreeState({ localOnly: !localOnly })}
-              >
-                本机
-              </ArcoAction>
-            </div>
-          )}
           {searching && (
             <div
               role="group"
-              aria-label="搜索时间范围"
+              aria-label="搜索匹配范围"
               className="mt-1 flex items-center gap-1 text-[11px]"
             >
-              <span className="shrink-0 text-fg-dim">时间</span>
-              {SESSION_SEARCH_RANGES.map((range) => (
+              <span className="shrink-0 text-fg-dim">范围</span>
+              {SESSION_SEARCH_SCOPES.map((scope) => (
                 <button
-                  key={range.id}
+                  key={scope.id}
                   type="button"
-                  aria-pressed={rangeId === range.id}
-                  title={
-                    range.days > 0 ? `搜索最近 ${range.label}内更新的会话` : '搜索全部历史会话'
-                  }
+                  aria-pressed={scopeId === scope.id}
+                  title={scope.hint}
                   className={`rounded px-1.5 py-0.5 transition-colors ${
-                    rangeId === range.id
+                    scopeId === scope.id
                       ? 'bg-overlay-strong text-fg-strong'
                       : 'text-fg-muted hover:bg-overlay hover:text-fg-soft'
                   }`}
-                  onClick={() => updateTreeState({ rangeId: range.id })}
+                  onClick={() => updateTreeState({ searchScope: scope.id })}
                 >
-                  {range.label}
+                  {scope.label}
                 </button>
               ))}
               <span className="ml-auto shrink-0 pl-1 text-fg-dim" title={searchCountTitle}>
@@ -2074,13 +2042,22 @@ export function SessionTree({
             ) : (
               <p className="py-1 pr-2 text-xs text-fg-dim" style={{ paddingLeft: NAME_OFFSET }}>
                 {searchingContent ? '正在搜索会话内容…' : '没有匹配的会话。'}
-                {!searchingContent && rangeId !== 'all' && (
+                {!searchingContent && filterMode !== 'all' && (
                   <button
                     type="button"
                     className="ml-1 text-fg-soft underline-offset-2 hover:text-fg-max hover:underline"
-                    onClick={() => updateTreeState({ rangeId: 'all' })}
+                    onClick={() => updateTreeState({ filterMode: 'all' })}
                   >
                     搜索全部时间
+                  </button>
+                )}
+                {!searchingContent && cwdFilter && (
+                  <button
+                    type="button"
+                    className="ml-1 text-fg-soft underline-offset-2 hover:text-fg-max hover:underline"
+                    onClick={() => updateTreeState({ cwdFilter: '' })}
+                  >
+                    清除项目筛选
                   </button>
                 )}
               </p>

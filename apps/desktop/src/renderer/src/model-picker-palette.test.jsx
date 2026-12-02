@@ -2,10 +2,10 @@ import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { createElement } from '../../../../../node_modules/react/index.js'
 import { renderToStaticMarkup } from '../../../../../node_modules/react-dom/server.node.js'
-import { ComposerEffortPicker, ComposerModelPicker } from './ComposerPickers'
-import { modelCascaderOptions } from './chat-model-identity'
+import { ComposerModelPicker } from './ComposerPickers'
+import { modelPickerGroups } from './chat-model-identity'
 
-const options = modelCascaderOptions([
+const options = modelPickerGroups([
   { id: 'us-codexgo/gpt-6-sol' },
   { id: 'krill/deepseek-v4' },
   { id: 'us-codexgo/gpt-6-fast' },
@@ -13,56 +13,68 @@ const options = modelCascaderOptions([
 ])
 const source = readFileSync(new URL('./ComposerPickers.jsx', import.meta.url), 'utf8')
 
-const render = (props = {}) => renderToStaticMarkup(createElement(ComposerModelPicker, {
-  catalog: { options, loading: false },
-  value: 'us-codexgo/gpt-6-sol',
-  open: true,
-  onVisibleChange: () => {},
-  onSelect: () => {},
-  onEscape: () => {},
-  ...props
-}))
+const render = (props = {}) =>
+  renderToStaticMarkup(
+    createElement(ComposerModelPicker, {
+      catalog: { options, loading: false },
+      value: 'us-codexgo/gpt-6-sol',
+      open: false,
+      onVisibleChange: () => {},
+      onSelect: () => {},
+      onEscape: () => {},
+      ...props
+    })
+  )
 
 describe('model picker', () => {
-  test('uses the shared Arco Cascader with provider and model options', () => {
+  test('触发器只显示完整模型 id，不再用 Arco Cascader', () => {
     const markup = render()
-    expect(markup).toContain('arco-cascader')
-    expect(source).toContain('dropdownMenuClassName="composer-model-menu"')
-    expect(source).toContain('expandTrigger="hover"')
-    // 必须是级联面板：`select` 会把两列压成一列「服务商 / 模型」
-    expect(source).toContain('showSearch={{ panelMode: \'cascader\' }}')
+    expect(markup).toContain('composer-picker-trigger')
+    expect(markup).toContain('us-codexgo/gpt-6-sol')
+    // 面板自己画，不再依赖 Arco 的级联弹层与它那套受控 popup。
+    expect(source).not.toContain('arco-cascader')
+    expect(markup).not.toContain('arco-cascader')
     expect(options.flatMap((provider) => [provider.label, ...provider.children.map((item) => item.label)])).toEqual([
       'us-codexgo', 'gpt-6-sol', 'gpt-6-fast', 'krill', 'deepseek-v4', '未指定服务商', 'local-model'
     ])
   })
 
-  test('model and effort are separate picker components', () => {
-    const effortMarkup = renderToStaticMarkup(createElement(ComposerEffortPicker, {
-      efforts: ['low', 'high', 'max'], value: 'high', open: true,
-      onVisibleChange: () => {}, onSelect: () => {}, onEscape: () => {}
-    }))
-    expect(effortMarkup).toContain('arco-select')
-    expect(source).toContain('export function ComposerEffortPicker')
-    expect(source).toContain('ariaLabel="推理强度"')
-    expect(source).not.toContain('composer-effort-footer')
+  test('面板是固定宽高的两栏：左列模型、右列推理强度', () => {
+    expect(source).toContain('MODEL_PANEL_WIDTH')
+    expect(source).toContain('MODEL_PANEL_HEIGHT')
+    expect(source).toContain('composer-model-panel-main')
+    expect(source).toContain('composer-model-panel-side')
+    expect(source).toContain('onSelectEffort')
+    // portal 到 body：不受输入条容器夹取，也不会把输入框撑开。
+    expect(source).toContain('createPortal')
+    expect(source).toContain('document.body')
+    expect(source).not.toContain("node.closest('.chat-composer')")
   })
 
-  test('mounts the popup on the composer so the wide menu can reach left', () => {
-    // Arco 把弹层左缘夹在挂载容器里：挂在 260px 的触发器上时，两列菜单只能从触发器左缘
-    // 往右长，顶出窗口右边被裁掉；挂在整条输入条（`position: relative`）上才让得开。
-    expect(source).toContain("node.closest('.chat-composer')")
-    expect(source).not.toContain('horizontalOffset')
+  test('搜索在面板里，键盘可以直接选', () => {
+    expect(source).toContain('搜索模型…')
+    expect(source).toContain('ArrowDown')
+    expect(source).toContain("event.key === 'Enter'")
+    expect(source).toContain("event.key === 'Escape'")
+    expect(source).toContain('CSS.escape')
   })
 
-  test('supports an empty or failed catalog without a custom picker shell', () => {
-    expect(render({ catalog: { options: [], loading: false } })).toContain('arco-cascader')
-    expect(render({ catalog: { options: [], loading: false, error: '加载失败' } })).toContain('arco-cascader')
-    expect(source).toContain("catalog?.error || (catalog?.loading ? '正在加载…' : empty)")
+  test('空目录与加载失败共用同一个占位提示', () => {
+    expect(source).toContain("catalog?.loading")
+    expect(source).toContain("'正在加载…'")
+    expect(source).toContain("'没有匹配的模型'")
+    expect(source).toContain("'没有可用模型'")
+    expect(source).toContain('composer-picker-empty')
   })
 
-  test('hands the popup a row count taken from the whole catalog', () => {
-    // 弹层高度只跟目录有关：悬停换服务商时高度不变，指针底下那几行就不会跳。
-    expect(source).toContain('modelMenuRows(options)')
-    expect(source).toContain("'--composer-model-rows': menuRows")
+  test('触发器把模型与档位合在一起显示为 `模型_档位`', () => {
+    const markup = render({ effort: 'medium' })
+    expect(markup).toContain('us-codexgo/gpt-6-sol_medium')
+    // 模型没有档位（`—`）时不缀假档位。
+    expect(render({ effort: '—' })).not.toContain('_—')
+    expect(render({ effort: null })).not.toContain('gpt-6-sol_')
+    // 推理强度只在面板右栏里改，不再有第二枚选择器。
+    expect(source).not.toContain('export function ComposerEffortPicker')
+    expect(source).toContain('onSelectEffort')
   })
 })

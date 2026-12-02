@@ -4,13 +4,14 @@ import { useQuickPickAnchor } from './quick-pick-anchor'
 /** Completion stays non-modal so typing continues in the composer. */
 export function QuickPickDialog({
   title, icon, headerExtra, anchorRef, fallbackRef, align = 'start', onBackdrop,
-  zIndex = 10000, portal = false, className = '', style, children, ...props
+  zIndex = 10000, portal = false, className = '', style, children, panelRef, ...props
 }) {
   const anchor = useQuickPickAnchor(anchorRef, { align })
   const fallback = useQuickPickAnchor(fallbackRef, { align, enabled: !!fallbackRef && !anchor })
   const position = anchor || fallback
   const panel = (
     <section
+      ref={panelRef}
       role="dialog" aria-label={title} aria-modal={onBackdrop ? true : undefined}
       {...props}
       className={`quick-pick-dialog mica-picker-surface ${className}`.trim()}

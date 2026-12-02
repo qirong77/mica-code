@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 import { readFileSync } from 'node:fs'
-import { displayedModelId, modelCascaderOptions, modelMenuRows, modelProviderGroups, modelSelectionPath, modelTriggerLabel } from './chat-model-identity'
+import { displayedModelId, modelPickerGroups, modelProviderGroups, modelTriggerLabel, sameModelCatalogOptions } from './chat-model-identity'
 
 describe('status line model identity', () => {
   it('shows the provider and model for new and restored sessions', () => {
@@ -21,18 +21,37 @@ describe('status line model identity', () => {
     expect(displayedModelId(undefined, undefined, 'gateway')).toBe('')
   })
 
-  it('connects the same identity to the status and the independent pickers', () => {
+  it('connects the same identity to the status and the merged picker', () => {
     const chat = readFileSync(new URL('./ChatView.jsx', import.meta.url), 'utf8')
     const picker = readFileSync(new URL('./ComposerPickers.jsx', import.meta.url), 'utf8')
     expect(chat).toContain('displayedModelId(activeOverrides.model, meta?.model, meta?.providerId)')
     expect(chat).toContain('const activeEffortKey = activeModel')
     expect(picker).toContain('modelTriggerLabel(value)')
-    expect(picker).toContain('export function ComposerEffortPicker')
-    expect(chat).toContain('openEffortPicker')
+    // 模型与推理强度合并在同一枚选择器里：触发器 `模型_档位`，档位在面板右栏改。
+    expect(picker).toContain('onSelectEffort')
+    expect(chat).not.toContain('openEffortPicker')
   })
 })
 
 describe('model picker rows', () => {
+  it('keeps the previous catalog array when a refresh returns the same rows', () => {
+    const models = [
+      { id: 'us-codexgo/gpt-6-sol' },
+      { id: 'krill/gpt-6-sol' }
+    ]
+    const options = modelPickerGroups(models)
+    // 刷新回来内容一样：保留旧数组，面板不用按新引用重建整列行。
+    expect(sameModelCatalogOptions(options, modelPickerGroups(models))).toBe(true)
+    expect(sameModelCatalogOptions(options, options)).toBe(true)
+    // 增删一个模型、换名字，或者只是换了顺序，都算变了。
+    expect(sameModelCatalogOptions(options, modelPickerGroups([...models, { id: 'krill/extra' }]))).toBe(false)
+    expect(sameModelCatalogOptions(options, modelPickerGroups([models[1], models[0]]))).toBe(false)
+    const renamed = modelPickerGroups(models)
+    renamed[0].children[0] = { ...renamed[0].children[0], label: 'gpt-6-sol-renamed' }
+    expect(sameModelCatalogOptions(options, renamed)).toBe(false)
+    expect(sameModelCatalogOptions([], modelPickerGroups(models))).toBe(false)
+  })
+
   it('groups models by provider while keeping provider-less models separate', () => {
     expect(modelProviderGroups([
       { id: 'us-codexgo/gpt-6-sol' },
@@ -68,33 +87,4 @@ describe('model picker rows', () => {
     // `—` 是「这个模型没有档位」，不写进按钮
     expect(modelTriggerLabel('')).toBe('')
   })
-  it('builds a Cascader path without guessing from the model id', () => {
-    const options = modelCascaderOptions([
-      { id: 'gateway/openai/gpt-6' },
-      { id: 'gateway/gpt-6-fast' },
-      { id: 'local-model' }
-    ])
-    expect(modelSelectionPath(options, 'gateway/openai/gpt-6')).toEqual([
-      'provider:gateway', 'gateway/openai/gpt-6'
-    ])
-    expect(modelSelectionPath(options, 'local-model')).toEqual([
-      'provider:', 'local-model'
-    ])
-  })
-
-  it('sizes the popup rows by the longest column of the whole catalog', () => {
-    const options = modelCascaderOptions([
-      { id: 'deepseek/gpt-a' },
-      { id: 'deepseek/gpt-b' },
-      { id: 'krill/gpt-c' }
-    ])
-    // 左列两家、右列最多两家：按最长的一列排两行，悬停换服务商时不再变。
-    expect(modelMenuRows(options)).toBe(2)
-    // 上限 8 行（240px）：服务商的模型再多也是同一个高度，多出来的滚动看。
-    expect(modelMenuRows(modelCascaderOptions(
-      Array.from({ length: 20 }, (_, index) => ({ id: `deepseek/gpt-${index}` }))
-    ))).toBe(8)
-    expect(modelMenuRows([])).toBe(1)
-  })
-
 })
