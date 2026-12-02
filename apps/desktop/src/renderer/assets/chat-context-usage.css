@@ -5,7 +5,7 @@
    又相同，一旦重复声明就会把高亮盖掉。需要默认色的地方都带 `:not([class*='chat-status-'])`
    守卫——档位类在场时这条规则整个不生效，两套颜色不会为同一个节点抢。 */
 
-/* 一枚文字按钮：模型名右边就是这行读数，19px 高与旁边的选择器同一条基线。
+/* 一枚文字按钮：沿用输入条的字体、行高和控件高度，与模型名对齐。
    宽度可伸可缩——窗口窄到放不下整行时先把它截成省略号，不能让模型名和发送按钮让位。 */
 .chat-context-usage {
   display: inline-flex;
@@ -14,14 +14,13 @@
   min-width: 0;
   max-width: 100%;
   flex: 0 1 auto;
-  height: 19px;
+  height: var(--chat-control-height);
   padding: 0 4px;
   border: 0;
   border-radius: 5px;
   background: none;
   color: var(--color-fg-muted);
-  font-size: 11px;
-  line-height: 19px;
+  font: inherit;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   cursor: pointer;

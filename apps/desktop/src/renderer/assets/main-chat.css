@@ -472,7 +472,7 @@ html .main-chat .chat-selection-bar {
   min-height: var(--chat-control-height);
   padding: 0;
   color: var(--color-fg-muted);
-  font: 12px var(--reading-font);
+  font: 12px/1.5 var(--reading-font);
 }
 
 .main-chat .composer-input-tools,
@@ -494,7 +494,6 @@ html .main-chat .chat-selection-bar {
   flex-wrap: wrap;
   justify-content: flex-end;
   flex: 0 1 auto;
-  align-self: flex-end;
 }
 
 .main-chat .composer-divider {
@@ -571,8 +570,8 @@ html .main-chat .chat-selection-bar {
   border-radius: 4px;
   background: transparent;
   color: inherit;
-  font-size: 12px;
-  line-height: 1;
+  /* 继承动作条行高，为省略号容器里的字形留出垂直空间。 */
+  font: inherit;
   cursor: pointer;
 }
 
@@ -588,6 +587,7 @@ html .main-chat .chat-selection-bar {
 }
 
 .main-chat .composer-picker-trigger-label {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

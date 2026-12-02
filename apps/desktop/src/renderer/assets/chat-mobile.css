@@ -18,12 +18,6 @@
   .main-chat .chat-prompt-tick { width: 16px; height: 3px; }
   .main-chat .chat-prompt-tick[data-active] { width: 20px; }
 
-  /* 读数本身就是一行文字：撑到 32px 高的命中区，不再用一块看不见的伪元素补面积
-     （那套是给 19px 的圆点准备的）。宽度跟着文字走，不挤压模型名。 */
-  .main-chat .chat-context-usage {
-    min-height: 32px;
-  }
-
   .main-chat .chat-ask-head .arco-btn {
     width: 32px;
     height: 32px;
@@ -193,8 +187,7 @@
 .main-chat.is-mobile .chat-context-usage {
   width: auto;
   min-width: 32px;
-  height: 36px;
-  padding: 8px 6px;
+  padding-inline: 6px;
 }
 
 .main-chat.is-mobile .chat-status-line {

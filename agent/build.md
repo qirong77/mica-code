@@ -36,6 +36,68 @@ npm run start:web          # 运行已构建的 Web 运行时
 
 `build:app` 之前会执行根 `bun run build`：桌面端经 `resolveMicaExecutable()` 使用 `~/.local/bin/mica`，不刷新 CLI 就会连到旧二进制。`build:app` / `pack:app` 的 `electron-builder --dir` 目录包仅用于本机运行和调试。
 
+## UI 改动的独立端口预览
+
+UI 改动需要肉眼确认或需要让用户查看时，启动一个**独立 Web 运行时**，不要连接当前正在使用的桌面实例。它与项目使用同一份构建产物和 renderer，差异只在运行时端口、用户数据、日志和会话目录；这样可以复现真实页面，又不会污染用户会话或抢占当前实例。
+
+**给用户查看时必须打开真实项目页面。** 使用项目实际入口、页面装配和包含本轮改动的 renderer；可使用隔离运行时和测试数据，但不得新建 mock、静态 HTML 或临时 React 页面，也不得用已有的 `.probe` 页面替代。探针只用于内部定位，不作为真实页面的验收证据。真实页面无法启动或缺少必要数据时，直接说明阻塞原因。
+
+### 标准隔离启动
+
+从仓库根目录执行以下模板。端口仅作为示例，若被占用就换成另一个未占用端口，并以启动日志中的 `ready` 行为准：
+
+```bash
+set -eu
+export MICA_HOME="$PWD/temp/ui-preview-home"
+export MICA_DESKTOP_USER_DATA="$PWD/temp/ui-preview-user-data"
+export MICA_DESKTOP_PORT=8899
+export MICA_DESKTOP_HOST=127.0.0.1
+export MICA_LOG_DIR="$PWD/temp/ui-preview-logs"
+export MICA_DESKTOP_RENDERER="$PWD/apps/desktop/out/renderer"
+mkdir -p "$MICA_HOME" "$MICA_DESKTOP_USER_DATA" "$MICA_LOG_DIR"
+unset MICA_BROWSER_URL MICA_BROWSER_SOCKET MICA_TERMINAL_URL MICA_TERMINAL_SOCKET
+npm --prefix apps/desktop run build:server
+node apps/desktop/out/server/index.mjs --host "$MICA_DESKTOP_HOST" --port "$MICA_DESKTOP_PORT"
+```
+
+另开终端验证，不要只看进程是否存在：
+
+```bash
+curl -fsS "http://127.0.0.1:$MICA_DESKTOP_PORT/api/health"
+open "http://127.0.0.1:$MICA_DESKTOP_PORT/"
+```
+
+若只修改 renderer，先确认 `apps/desktop/out/renderer` 已包含本轮源码；必要时在 `apps/desktop` 运行 `npx electron-vite build --ignoreConfigWarning`，但不要借此覆盖用户安装目录。若需要实时 HMR，使用项目已有的 `npm run dev` 体系并显式给 Vite / runtime 分配不同端口；仍必须保留上述隔离环境，不能把 Vite 代理到默认 8787。
+
+### 让预览加载真实会话与配置
+
+用户希望在预览里看到自己的真实会话和配置时，**只读复制**，不让预览进程直接挂到真实目录上：真实 `~/.mica` 常有若干 GB（`sessions/`、`images/`、`backups/`、`file-history/` 占绝大部分），也不允许被预览写入。
+
+- 复制范围：`config*.json`、`model-rules.json`、`plugin-settings/`、`plugin-skills/`、`plugin-roles/`、`memory/`、`desktop/`（侧栏置顶与项目分组）、`desktop-stats-index.json`，外加按 `session-index.json` 里 `updatedAt` 取最近 N 条（默认 60）的 `sessions/<id>.json`。
+- 复制后要写一份裁剪过的 `session-index.json`，只保留被复制的会话，`rejects` 置空；否则页面会列出打不开的条目。
+- 不复制 `backups/`、`images/`、`file-history/`、`cache/`、`plugin-data/`；临时脚本放 `temp/`，复现方式写进交付说明。
+- 副本里含 provider 凭据与真实对话内容，属于本地一次性数据：交付时说明它是副本，收尾时随预览目录一起删除。
+- 打开某条真实会话用 `?session=<id>`；会话 id 形如 `20261202T150518Z-pnsp9k`，对应 `sessions/<id>.json`。
+
+### 调试约定
+
+1. **先判定范围**：纯逻辑改动不启动 UI 服务；renderer、CSS、页面布局、交互或桌面 Web 路由改动，用户要求预览或验证时才启动独立服务。
+2. **先确认身份**：检查 `git status --short` 和 `session_peers`；确认预览使用的 renderer 路径、端口、`MICA_HOME` 和 user-data 都是本轮隔离值。
+3. **先健康后页面**：依次核对 `curl /api/health`、启动日志的实际 `host/port`、页面 HTTP 响应，再检查浏览器控制台 / 页面异常。端口连通不等于页面渲染成功。
+4. **固定复现条件**：记录视口尺寸、主题、会话 cwd、入口 URL、改动前后现象；需要重复观察的界面放到 `apps/desktop/.probe/<名字>/`，一次性脚本放 `temp/`。
+5. **验证最小闭环**：UI 改动至少做一次目标视口检查；涉及状态或交互时补对应 renderer/host 单测；最后运行 `git diff --check`，必要时再运行 `bun run typecheck`。不以截图代替测试，也不以测试通过代替视觉检查。
+6. **证据可追溯**：交付时报告实际 URL、端口、隔离目录、验证命令和结果；如果未启动预览或无法完成视觉检查，明确写出，不把推测当作已验证。
+7. **收尾清理**：停止后台服务，确认没有残留监听端口、临时探针或 `temp/` 之外的复现文件；不要清理、回滚或覆盖其他会话的改动。
+
+### 端口与数据隔离规则
+
+- 默认生产/开发运行时端口仍由 `mica-web-shared/runtime-port.js` 和 `MICA_DESKTOP_PORT` 决定；文档不得再维护第二份业务端口常量。
+- 预览默认使用 `127.0.0.1:8899`，当前实例若已占用则改用临时端口；禁止自动杀掉占用端口的进程。
+- 预览只监听回环地址，除非用户明确要求局域网访问；不打开分享、远程控制或 MCP 入口作为 UI 验证手段。
+- 预览必须使用独立 `MICA_HOME` 与 `MICA_DESKTOP_USER_DATA`；禁止让预览进程直接读写用户的默认 `~/.mica`、默认应用 user-data 或当前会话文件。需要真实内容时按上节只读复制到隔离目录。
+- runtime 监听 stdin 的 `end` / `close`，一旦触发就 `shutdown('容器已退出')`（`apps/desktop/src/server/index.js`）。后台启动必须让 stdin 保持常开（如 `tail -f /dev/null | node ...`），否则会打印 `ready` 后立刻退出、端口随即消失。
+- 长进程使用后台任务启动，使用 `wait_for` 的 `port` / `http` 条件等待就绪；禁止用大数字 `sleep` 代替健康检查。
+
 ### macOS 签名
 
 `electron-builder.yml` 里 `mac.identity: mica-codesign` 指向一个**本机自签证书**（`~/.mica/codesign/` + 名为 `mica-codesign` 的钥匙串，密码在 login keychain 的通用密码项里）。这样做的原因是 adhoc 签名的 designated requirement 绑 cdhash，每次重建都变，macOS 的「本地网络」授权会随之失效——表现为进程内访问 `172.x`/`10.x` 4ms 内 `EHOSTUNREACH`，而 launchd 拉起的独立进程同时刻一切正常。
