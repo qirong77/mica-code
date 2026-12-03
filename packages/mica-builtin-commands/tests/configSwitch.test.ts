@@ -1,8 +1,9 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { CommandAgent, CommandRuntimeServices, CommandSessionController } from '../services.js';
+import { fakeSettings } from '@packages/mica-config/settingsTestFixture.js';
 
 const previousHome = process.env.HOME;
 const previousMicaHome = process.env.MICA_HOME;
@@ -16,6 +17,8 @@ beforeAll(async () => {
   process.env.MICA_HOME = tempHome;
   ({ micaUi } = await import('@packages/mica-ui/index.js'));
   ({ micaConfig } = await import('@packages/mica-config/index.js'));
+  fakeSettings();
+  await micaConfig.load();
   // 档位来自模型元数据，测试也要按真实形态注册解析器。
   const { default: setupModelEffortContext } =
     await import('@packages/mica-builtin-commands/startup/model-effort-context/index.js');
@@ -110,7 +113,7 @@ describe('config switch commands', () => {
           status: 'success',
         },
       );
-      const persistedConfig = JSON.parse(readFileSync(micaConfig.path, 'utf-8')) as Record<string, unknown>;
+      const persistedConfig = micaConfig.document() as Record<string, unknown>;
       expect(persistedConfig.provider).toBeUndefined();
       expect(persistedConfig.model).toBeUndefined();
       expect(persistedConfig.effort).toBeUndefined();

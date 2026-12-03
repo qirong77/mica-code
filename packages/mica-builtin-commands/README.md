@@ -5,6 +5,7 @@
 ## 主要能力
 
 - `/context` 显示最近请求覆盖的上下文与后续消息增量。压缩保存后即显示新估算，`/context detail` 可查看来源。空对话的 `preview` 展示首次请求的预估开销。
+- 设置 `MICA_SESSION_SERVICE_URL` 后，CLI 的 `mica compact --tool-results-only` 改走云端 lease/compact；token 为 `MICA_SESSION_SERVICE_TOKEN`，不会回落本地 JSON。
 - 提供全部产品内置命令实现：`/cd`、`/clear`、`/compact`、`/config`、`/exit`、`/fork`、`/model`、`/effort`、`/role`、`/capabilities`、`/mcp`、`/skills`、`/status`、`/task`、`/context`、`/new`、`/rename`、`/resume`。`/commit` 由官方插件 `plugins/commit` 提供，不在本包。
 - `/todo [show|hide|clear]` 由官方插件 `plugins/todo` 提供，运行中可用；不在本包实现，停用插件后命令消失。
 - 通过 `CommandHostService` 支持 `plugins/command-*.ts` 装配层注册全部命令（TUI 与 headless 共用）。

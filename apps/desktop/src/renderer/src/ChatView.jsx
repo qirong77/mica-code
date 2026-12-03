@@ -2800,6 +2800,7 @@ function ChatContextMenu({ menu, onAction, onClose, commitRunning = false, plugi
     .filter((item) => item.position !== 'top')
     .map(pluginAction)
   const allItems = [
+    ...(window.mica.cloudSessions ? [{ id: 'compact', label: '云端快速压缩', icon: IconRefresh, disabled: !menu.hasSession || menu.running }] : []),
     ...topPluginActions,
     ...(topPluginActions.length ? [{ separator: true }] : []),
     {
@@ -2819,13 +2820,13 @@ function ChatContextMenu({ menu, onAction, onClose, commitRunning = false, plugi
       title: commitRunning ? 'commit 任务正在执行' : undefined
     },
     { id: 'fork', label: 'Fork', icon: IconGitFork, disabled: !menu.hasSession || menu.running },
-    {
+    ...(window.mica.cloudSessions ? [] : [{
       id: 'share',
       label: '分享链接',
       title: '复制一条指向这个会话的地址：打开的人从这条会话开始，看到的界面与本机一样',
       icon: IconShare,
       disabled: !menu.hasSession
-    },
+    }]),
     {
       id: 'detail',
       label: '查看详情',
@@ -6307,9 +6308,10 @@ export function ChatView({
           return
         }
         compactBusyRef.current = true
-        const compactNoticeId = appendNotice('正在进行模型压缩…', 'compact')
+        const cloud = window.mica.cloudSessions
+        const compactNoticeId = appendNotice(cloud ? '正在进行云端快速压缩…' : '正在进行模型压缩…', 'compact')
         try {
-          const result = await window.mica.chat.compact(targetSessionId, 'model')
+          const result = await window.mica.chat.compact(targetSessionId, cloud ? 'local' : 'model')
           if (!isCurrentNode()) return
           if (result?.ok) {
             const beforeTokens = Number(result.beforeTokenEstimate) || 0
@@ -6330,7 +6332,9 @@ export function ChatView({
                 : result.contextWindowSize > 0
                   ? `${Math.round((afterTokens / Number(result.contextWindowSize)) * 100)}%`
                   : '—'
-            const finalNotice = [
+            const finalNotice = result.mode === 'cloud'
+              ? `云端快速压缩完成：移除 ${result.deletedParts ?? 0} 个内容片段、${result.deletedMessages ?? 0} 条可压缩消息。`
+              : [
               'compact complete',
               '',
               `- Mode: ${mode}`,
@@ -6361,6 +6365,10 @@ export function ChatView({
             else refreshMeta(targetSessionId)
             const page = await window.mica.chat.historyPage(targetSessionId).catch(() => null)
             if (isCurrentNode() && sessionIdRef.current === targetSessionId) {
+              if (!page && result.mode === 'cloud') {
+                updateNotice(compactNoticeId, `${finalNotice} 历史尚未刷新，请重试读取。`, 'compact', 'success')
+                return
+              }
               updateHistoryPage(page)
               updateMessages([
                 ...historyPageMessages(page, targetSessionId),
@@ -7357,11 +7365,11 @@ export function ChatView({
         if (!running && prompt) send(prompt, { preserveDraft: true })
         return
       }
-      if (action === 'clear') {
+      if (action === 'clear' || action === 'compact') {
         await runSlashCommand({
-          name: 'clear',
+          name: action,
           args: '',
-          raw: 'Clear',
+          raw: action === 'compact' ? '/compact' : 'Clear',
           preserveDraft: true
         })
         return

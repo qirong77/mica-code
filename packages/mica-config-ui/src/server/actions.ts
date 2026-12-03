@@ -1,5 +1,6 @@
 import { isRecord } from '@packages/mica-common/guards.js';
 import { readPromptControls, writePromptControls } from '@packages/mica-config/promptControls.js';
+import { reloadConfig } from '@packages/mica-config/configStore.js';
 import { readConfigWebFile, writeConfigWebFile } from './configFiles.js';
 import { runPluginAction as runPluginActionProcess } from './pluginAction.js';
 import {
@@ -55,7 +56,10 @@ export const configWebActions = {
       model: text(input, 'model'),
     }),
 
-  readMcpDetails: (_input: ConfigWebActionInput) => getMcpDetails(),
+  readMcpDetails: async (_input: ConfigWebActionInput) => {
+    await reloadConfig();
+    return getMcpDetails();
+  },
   writeMcpServers: (input: ConfigWebActionInput) => writeMcpServers(text(input, 'content')),
 
   readSkillsDetails: (_input: ConfigWebActionInput) => getSkillsDetails(),
@@ -70,9 +74,9 @@ export const configWebActions = {
 
   readCapabilityDefaults: (_input: ConfigWebActionInput) => getCapabilityDefaultsDetails(),
   readPromptControls: (_input: ConfigWebActionInput) => readPromptControls(),
-  writePromptControls: (input: ConfigWebActionInput) => {
+  writePromptControls: async (input: ConfigWebActionInput) => {
     if (!isRecord(input.controls)) throw new Error('controls must be object');
-    return writePromptControls(input.controls);
+    return await writePromptControls(input.controls);
   },
   writeCapabilityDefaults: (input: ConfigWebActionInput) =>
     writeCapabilityDefaults({

@@ -1,3 +1,4 @@
+import { localCliEnv, readLocalConfig, seedLocalSettings } from './testSettings.js';
 import { describe, expect, it, vi } from 'vitest';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { spawn, spawnSync } from 'node:child_process';
@@ -341,27 +342,22 @@ function makeHome(tag: string): string {
   const home = join(tmpdir(), `mica-exec-flow-${process.pid}-${tag}`);
   rmSync(home, { recursive: true, force: true });
   mkdirSync(home, { recursive: true });
-  writeFileSync(
-    join(home, 'config.json'),
-    JSON.stringify(
-      {
-        providers: [
-          {
-            id: 'mock',
-            name: 'Mock',
-            protocol: 'openai_responses',
-            api_base: currentMock().baseUrl,
-            api_key: 'test-key',
-            models: ['mock-chat'],
-            // mock 模型不在 models.dev 里，档位由服务端所有者声明。
-            effortLevels: ['none', 'low', 'medium', 'high'],
-          },
-        ],
-      },
-      null,
-      2,
-    ),
-  );
+  seedLocalSettings(home, {
+    config: {
+      providers: [
+        {
+          id: 'mock',
+          name: 'Mock',
+          protocol: 'openai_responses',
+          api_base: currentMock().baseUrl,
+          api_key: 'test-key',
+          models: ['mock-chat'],
+          // mock 模型不在 models.dev 里，档位由服务端所有者声明。
+          effortLevels: ['none', 'low', 'medium', 'high'],
+        },
+      ],
+    },
+  });
   mkdirSync(join(home, 'sessions'), { recursive: true });
   currentMock().homes.push(home);
   return home;
@@ -369,7 +365,7 @@ function makeHome(tag: string): string {
 
 /**
  * A MICA_HOME with no credentials on disk, mirroring a fresh task container.
- * `config.json` is materialized by the CLI's own default-filling pass.
+ * The CLI resolves bundled defaults without persisting a config document.
  */
 function makeCredentialFreeHome(tag: string): string {
   const home = join(tmpdir(), `mica-exec-flow-${process.pid}-${tag}`);
@@ -392,7 +388,7 @@ function runCli(
       [...(process.env.MICA_BIN ? [] : ['apps/cli/src/index.ts']), ...args],
       {
         cwd: ROOT,
-        env: { ...process.env, ...env },
+        env: localCliEnv(env),
         stdio: ['ignore', 'pipe', 'pipe'],
       },
     );
@@ -555,11 +551,7 @@ suite('mica exec real-user flows (mock provider)', () => {
 
     // The synthesized provider must stay runtime-only: the credentials live in
     // the environment, never in the persisted config.
-    const persisted = JSON.parse(readFileSync(join(home, 'config.json'), 'utf8')) as {
-      providers: Array<{ id: string; api_key?: string }>;
-    };
-    expect(persisted.providers.some((provider) => provider.api_key === 'sk-from-environment')).toBe(false);
-    expect(persisted.providers.some((provider) => provider.id === 'openai')).toBe(false);
+    expect(readLocalConfig(home)).toBeNull();
   });
 
   itE2E('provider errors are surfaced as JSON errors and persist an error turn', async () => {
@@ -635,7 +627,7 @@ suite('mica exec real-user flows (mock provider)', () => {
       [...(process.env.MICA_BIN ? [] : ['apps/cli/src/index.ts']), 'exec', '--json', '等待期间中断'],
       {
         cwd: ROOT,
-        env: { ...process.env, MICA_HOME: home },
+        env: localCliEnv({ MICA_HOME: home }),
         stdio: ['ignore', 'pipe', 'pipe'],
       },
     );
@@ -685,7 +677,7 @@ suite('mica exec real-user flows (mock provider)', () => {
       [...(process.env.MICA_BIN ? [] : ['apps/cli/src/index.ts']), 'exec', '--json', prompt],
       {
         cwd: ROOT,
-        env: { ...process.env, MICA_HOME: home },
+        env: localCliEnv({ MICA_HOME: home }),
         stdio: ['ignore', 'pipe', 'pipe'],
       },
     );

@@ -1,4 +1,3 @@
-import { resolveMicaHomePath } from './brand.js';
 import type { ProviderProtocol } from './providerProtocol.js';
 
 export { PROVIDER_PROTOCOLS, isProviderProtocol, type ProviderProtocol } from './providerProtocol.js';
@@ -12,7 +11,6 @@ export { PROVIDER_PROTOCOLS, isProviderProtocol, type ProviderProtocol } from '.
  */
 export const KNOWN_EFFORT_LEVELS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'ultra', 'max', 'on'] as const;
 export const DEFAULT_MODEL_CONTEXT_SIZE = 256;
-export const CONFIG_PATH = resolveMicaHomePath('config.json');
 
 export type KnownEffortLevel = (typeof KNOWN_EFFORT_LEVELS)[number];
 /** 模型声明的档位名；已知名字有提示，其余厂商自定义的名字同样合法。 */

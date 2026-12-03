@@ -270,7 +270,7 @@ macOS 浮窗只取键盘焦点、不连带唤起主应用；原生窗口策略�
 ### Todo
 
 - Todo（`plugins/todo/`）是「本轮计划」，不写 session 快照。宿主只渲染、不改写模型给的状态：turn 结束既不把 `pending` 升成 `completed`，也不把 `in_progress` 退回写进数据。**显示边界也是轮次**：`resolveTodoPanel` 只在清单所属那一轮还在跑（或用户 `/todo show` 手动打开）时返回 `visible: true`；turn 正常完成即收起，中断 / 失败则保留最近清单并暂停显示进行中，下一轮开始前从 checkpoint 读回进度。desktop 从历史里的 `todo_write` 工具行投影，必须校验 `turnId` 才能避免旧计划一直挂在页面上。解析归一化、投影、显示规则唯一实现在 `mica-common/todoState.ts`，TUI 面板与 desktop dock 共用。执行期只做归一化（未知字段忽略、多个 `in_progress` 降级、超长截断），不拒绝整次调用。
-- 中断后的进度必须让模型也看得见，而不只是界面：工具批次里 `todo_write` 可能已经执行、其余调用尚未提交到 provider 历史就被打断。因此每次写入都原子落盘到 `$MICA_HOME/todo-checkpoints/<sessionId>.json`（`version` / `sessionId` / `turnId` / `items`，写路径不合法就拒绝），下一轮 `turn:before` 读回，`ctx.agent.onIterationRewrite` 以**一条 system 消息**（`<mica-todo-recovery>`，先删掉上一条再按需追加）附给模型——不写进用户消息、不改 `conversationMessages`。会话归属由 `bindTodoSessionOwner()` 解析（现场取 id，resume 换会话即失效），`mica exec` 这类不落盘的宿主关掉 checkpoint（`setTodoPersistenceEnabled(false)`）。标记本轮已正常完成的 `turnId` 存在会话 `pluginState['todo']`，所以重开应用后不会把已完成的一轮当成中断。
+- 中断后的进度必须让模型也看得见，而不只是界面：工具批次里 `todo_write` 可能已经执行、其余调用尚未提交到 provider 历史就被打断。因此 session-scoped TODO 状态统一写入 `ctx.sessionState`（`version` / `turnId` / `completed` / `items`），下一轮 `turn:before` 读回，`ctx.agent.onIterationRewrite` 以**一条 system 消息**（`<mica-todo-recovery>`，先删掉上一条再按需追加）附给模型——不写进用户消息、不改 `conversationMessages`。本地模式由 session JSON 承载，云模式由 plugin_data SQLite 行承载；不再单独写 `$MICA_HOME/todo-checkpoints`。会话归属由 `bindTodoSessionOwner()` 解析（现场取 id，resume 换会话即失效），`mica exec` 这类不落盘的宿主关掉 checkpoint（`setTodoPersistenceEnabled(false)`）。
 
 ## MCP 与 Skills
 

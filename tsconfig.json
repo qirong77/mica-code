@@ -4,6 +4,7 @@
     "apps/cli/src",
     "apps/sync/server/src",
     "apps/sync/scripts",
+    "apps/session-service/src",
     "packages/mica-common",
     "packages/mica-plugin",
     "packages/mica-official-plugins",

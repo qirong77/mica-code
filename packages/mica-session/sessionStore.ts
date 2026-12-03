@@ -613,6 +613,7 @@ export const micaSessionStore = {
 
 /** Prevents local and remote turns from replacing the same session snapshot. */
 export function acquireSessionTurnLease(sessionId: string, directory = SESSION_DIR): SessionTurnLease | null {
+  if (process.env.MICA_SESSION_SERVICE_URL !== undefined) return null;
   const safeId = sanitizeSessionId(sessionId);
   if (!safeId || safeId !== sessionId) return null;
   const lockDir = resolve(directory, '.turn-locks');
@@ -725,7 +726,9 @@ function readHeadSummary(path: string): SessionSummary | null {
     updatedAt,
     cwd,
     ...(parentSessionId ? { parentSessionId } : {}),
-    ...(normalizeOriginMachineId(originMachineId) ? { originMachineId: normalizeOriginMachineId(originMachineId) } : {}),
+    ...(normalizeOriginMachineId(originMachineId)
+      ? { originMachineId: normalizeOriginMachineId(originMachineId) }
+      : {}),
     providerId,
     model,
     // 头里没有这个字段是「这个字段出现之前写的会话」，不是「上一轮没跑完」：整份解析
@@ -864,6 +867,8 @@ function createSessionStore(): SessionStore {
 }
 
 function ensureSessionDir() {
+  if (process.env.MICA_SESSION_SERVICE_URL !== undefined)
+    throw new Error('Local session storage is disabled in cloud mode');
   mkdirSync(SESSION_DIR, { recursive: true });
 }
 
@@ -1171,8 +1176,11 @@ function normalizeDisplayUsage(value: unknown): PersistedSnapshotDisplayUsage | 
   if (typeof totalTokens !== 'number' || !Number.isFinite(totalTokens) || totalTokens < 0) return undefined;
   if (!isNonEmptyString(record.compactedAt)) return undefined;
   return {
-    totalTokens, compactedAt: record.compactedAt,
-    ...(typeof record.messageCount === 'number' && Number.isSafeInteger(record.messageCount) && record.messageCount >= 0 ? { messageCount: record.messageCount } : {}),
+    totalTokens,
+    compactedAt: record.compactedAt,
+    ...(typeof record.messageCount === 'number' && Number.isSafeInteger(record.messageCount) && record.messageCount >= 0
+      ? { messageCount: record.messageCount }
+      : {}),
     ...(record.usageId === null || isNonEmptyString(record.usageId) ? { usageId: record.usageId } : {}),
   };
 }

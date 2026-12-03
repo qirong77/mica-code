@@ -78,6 +78,7 @@ export function isProcessAlive(pid: number): boolean {
 }
 
 export function listSessionTurnLocks(options: ListSessionTurnLocksOptions = {}): SessionTurnLock[] {
+  if (process.env.MICA_SESSION_SERVICE_URL !== undefined) return [];
   const sessionDir = options.sessionDir ?? SESSION_DIR;
   const isAlive = options.isAlive ?? isProcessAlive;
   const readHead = options.readHead ?? readFileHead;
@@ -129,6 +130,7 @@ export function listSessionTurnLocks(options: ListSessionTurnLocksOptions = {}):
  * the head is read at all, and the snapshot is never parsed.
  */
 export function listRecentSessionFiles(options: ListRecentSessionsOptions): RecentSessionFile[] {
+  if (process.env.MICA_SESSION_SERVICE_URL !== undefined) return [];
   const sessionDir = options.sessionDir ?? SESSION_DIR;
   const sinceMs = typeof options.since === 'number' ? options.since : options.since.getTime();
   const limit = Math.max(1, options.limit ?? 20);

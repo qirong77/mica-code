@@ -8,9 +8,8 @@ import {
   type RuntimeInput,
   type SubmitGate,
 } from '@packages/mica-runtime/index.js';
-import type { SessionTurnLease } from '@packages/mica-session/index.js';
 import { parseImageRefs } from '@packages/mica-ui/utils/imagePaste.js';
-import type { SessionController } from '../session/SessionController.js';
+import type { RuntimeTurnLease, SessionController } from '../session/SessionController.js';
 import { AgentAbortError, type AgentRuntime } from '../agent/AgentRuntime.js';
 import type { SubagentTaskManager } from '../agents/SubagentTaskManager.js';
 import { uncommittedResponseText } from './conversationHistory.js';
@@ -50,7 +49,14 @@ export type HeadlessTurnStartResult = 'started' | 'queued' | 'rejected' | 'busy-
 export type HeadlessTurnEvent =
   | { type: 'turn:start'; input: RuntimeInput }
   | { type: 'turn:finish'; input: RuntimeInput; status: HeadlessTurnStatus; elapsedMs: number; error?: string }
-  | { type: 'turn:retrying'; input: RuntimeInput; attempt: number; maxAttempts: number; delayMs: number; error?: string }
+  | {
+      type: 'turn:retrying';
+      input: RuntimeInput;
+      attempt: number;
+      maxAttempts: number;
+      delayMs: number;
+      error?: string;
+    }
   | { type: 'queued'; input: RuntimeInput; position: number; pending: RuntimeInput[] }
   | { type: 'dequeue'; input: RuntimeInput }
   | { type: 'queue:changed'; pending: RuntimeInput[] };
@@ -152,7 +158,7 @@ export class HeadlessTurnExecutor {
    * that a completed tool iteration already persisted.
    */
   private committedResponseBuffer = '';
-  private lease: SessionTurnLease | null = null;
+  private lease: RuntimeTurnLease | null = null;
   private liveProjection: LiveTurnProjection | null = null;
   /** Independent of AgentRuntime.runId, which refresh/prepare can replace. */
   private activeTurnCancellation: AbortController | null = null;
@@ -275,14 +281,21 @@ export class HeadlessTurnExecutor {
     // Take the cross-process lease before the turn is announced: refusing here
     // lets the client roll the optimistic message back instead of discovering
     // the conflict halfway through a turn.
+    const cloud = this.options.sessionController.cloud;
+    if (cloud && this.activeTurnCancellation) return 'rejected';
     const cancellation = new AbortController();
     this.activeTurnCancellation = cancellation;
-    const lease = this.acquireTurnLease();
-    if (this.persistsSession && !lease) {
-      if (this.activeTurnCancellation === cancellation) this.activeTurnCancellation = null;
-      return 'busy-remote';
+    try {
+      const lease = cloud ? await this.acquireCloudTurnLease() : this.acquireLocalTurnLease();
+      if (this.persistsSession && !lease) {
+        this.activeTurnCancellation = null;
+        return 'busy-remote';
+      }
+      this.lease = lease;
+    } catch (error) {
+      this.activeTurnCancellation = null;
+      throw error;
     }
-    this.lease = lease;
     // 只有带 `shouldSubmit` 的提交才在播报前刷新+再问一次：普通输入照旧在 runTurn 里
     // 刷新，失败走的还是「turn:start → turn:finish(error)」那条协议路径，行为不变。
     let refreshedBeforeAnnounce = false;
@@ -291,18 +304,19 @@ export class HeadlessTurnExecutor {
       if (this.persistsSession && gate?.shouldSubmit) {
         // 拿锁之后先把磁盘上的会话对齐：最后一刻的准入检查要看到的就是这一轮真正要写的
         // 那份历史（别处刚压缩过、刚换过模型）。
-        this.options.sessionController.refreshFromStore();
+        if (this.options.sessionController.cloud) await this.options.sessionController.refreshFromStoreAsync();
+        else this.options.sessionController.refreshFromStore();
         refreshedBeforeAnnounce = true;
       }
       declined = !micaRuntime.passesSubmitGate(gate);
     } catch (error) {
       // 刷新/检查失败也要把锁放回去：否则这条会话在磁盘上会一直显示「有人在跑」。
-      this.abandonTurnStart(cancellation);
+      await this.abandonTurnStart(cancellation);
       throw error;
     }
     if (declined) {
       // 播报之前就退出：客户端不该看到一轮从未发生的 turn，输入也不写进会话。
-      this.abandonTurnStart(cancellation);
+      await this.abandonTurnStart(cancellation);
       return 'changed';
     }
     this.running = true;
@@ -312,8 +326,8 @@ export class HeadlessTurnExecutor {
   }
 
   /** 播报前放弃这一轮：turn lease 放回去，取消标记清掉，什么都不留下。 */
-  private abandonTurnStart(cancellation: AbortController): void {
-    this.releaseTurnLease();
+  private async abandonTurnStart(cancellation: AbortController): Promise<void> {
+    await this.releaseTurnLease();
     if (this.activeTurnCancellation === cancellation) this.activeTurnCancellation = null;
   }
 
@@ -330,19 +344,21 @@ export class HeadlessTurnExecutor {
     // 同一时刻只做一次：第二次触发直接当成「这次没做」，不排队也不合并两个任务。
     if (this.idleTask) return busy;
     const run = (async (): Promise<T> => {
-      const lease = this.acquireTurnLease();
+      const lease = this.options.sessionController.cloud
+        ? await this.acquireCloudTurnLease()
+        : this.acquireLocalTurnLease();
       if (this.persistsSession && !lease) return busy;
       try {
         // 另一个宿主可能在我们上次保存之后写过这条会话：先对齐磁盘，否则这次压缩
         // 会把它那一轮覆盖掉。
-        this.options.sessionController.refreshFromStore();
-        return await task();
+        if (this.options.sessionController.cloud && lease) await this.options.sessionController.refreshFromStoreAsync();
+        else if (!this.options.sessionController.cloud) this.options.sessionController.refreshFromStore();
+        const result = await task();
+        if (this.options.sessionController.cloud) await this.options.sessionController.flushCloud();
+        return result;
       } finally {
-        try {
-          lease?.release();
-        } catch {
-          // 释放是尽力而为；孤儿锁由 pid 存活判定回收。
-        }
+        if (this.options.sessionController.cloud) await this.options.sessionController.releaseRuntimeLease(lease);
+        else lease?.release();
       }
     })();
     this.idleTask = run;
@@ -424,7 +440,17 @@ export class HeadlessTurnExecutor {
       // turn:after (see releaseTurnLease), so a queued input never inherits a
       // stale lock.
       const isFirstTurn = first;
-      const lease = isFirstTurn ? this.lease : this.acquireTurnLease();
+      let lease: RuntimeTurnLease | null = this.lease;
+      let leaseError: unknown;
+      if (!isFirstTurn) {
+        try {
+          lease = this.options.sessionController.cloud
+            ? await this.acquireCloudTurnLease()
+            : this.acquireLocalTurnLease();
+        } catch (error) {
+          leaseError = error;
+        }
+      }
       first = false;
       let status: HeadlessTurnStatus = 'error';
       if (this.persistsSession && !lease) {
@@ -438,7 +464,7 @@ export class HeadlessTurnExecutor {
           input,
           status: 'error',
           elapsedMs: 0,
-          error: REMOTE_TURN_MESSAGE,
+          error: leaseError instanceof Error ? leaseError.message : REMOTE_TURN_MESSAGE,
         });
       } else {
         this.lease = lease;
@@ -457,7 +483,7 @@ export class HeadlessTurnExecutor {
           }
           status = finalization.status ?? 'error';
         } finally {
-          this.releaseTurnLease();
+          await this.releaseTurnLease();
         }
       }
       if (this.activeTurnCancellation === cancellation) this.activeTurnCancellation = null;
@@ -468,7 +494,7 @@ export class HeadlessTurnExecutor {
       input = this.queue.dequeue();
       if (input) this.options.onEvent({ type: 'dequeue', input });
     }
-    this.releaseTurnLease();
+    await this.releaseTurnLease();
     this.running = false;
     this.options.onEvent({ type: 'queue:changed', pending: this.queue.list() });
     for (const resolve of this.idleWaiters.splice(0)) resolve();
@@ -483,22 +509,23 @@ export class HeadlessTurnExecutor {
    * otherwise `turnState: "running"` sits on disk with nobody holding the lock,
    * and another client cannot tell a live turn from crash residue.
    */
-  private acquireTurnLease(): SessionTurnLease | null {
-    if (!this.persistsSession) return null;
-    return this.options.sessionController.acquireTurnLease();
+  private acquireLocalTurnLease(): RuntimeTurnLease | null {
+    return this.persistsSession ? this.options.sessionController.acquireTurnLease() : null;
   }
 
-  private releaseTurnLease(): void {
+  private async acquireCloudTurnLease(): Promise<RuntimeTurnLease | null> {
+    return this.persistsSession ? this.options.sessionController.acquireRuntimeLease() : null;
+  }
+
+  private async releaseTurnLease(): Promise<void> {
     const lease = this.lease;
     if (!lease) return;
     this.lease = null;
     this.liveProjection?.close();
     this.liveProjection = null;
-    try {
-      lease.release();
-    } catch {
-      // Release is best effort; the orphan lock is reclaimed by pid liveness.
-    }
+    const controller = this.options.sessionController;
+    if (controller.cloud) await controller.releaseRuntimeLease(lease);
+    else lease.release();
   }
 
   private createTurnFinalization(input: RuntimeInput): TurnFinalization {
@@ -506,7 +533,9 @@ export class HeadlessTurnExecutor {
     let status: HeadlessTurnStatus | null = null;
     let completion: Promise<HeadlessTurnStatus> | null = null;
     return {
-      get status() { return status; },
+      get status() {
+        return status;
+      },
       finish: (outcome, error, inFlightUser) => {
         if (completion) return completion;
         status = outcome;
@@ -514,7 +543,11 @@ export class HeadlessTurnExecutor {
           let terminalStatus = outcome;
           let terminalError = error;
           try {
-            this.saveCurrent({ turnState: outcome }, inFlightUser);
+            const controller = this.options.sessionController;
+            if (!controller.cloud || (this.lease && 'turnId' in this.lease && this.lease.turnId)) {
+              this.saveCurrent({ turnState: outcome }, inFlightUser);
+              if (controller.cloud) await controller.flushCloud();
+            }
           } catch (saveError) {
             // Do not announce a successful turn when its terminal save failed.
             terminalStatus = 'error';
@@ -524,6 +557,12 @@ export class HeadlessTurnExecutor {
           try {
             // This also releases the lease and settles subagents without a
             // plugin layer; turn:finish must follow it even when a hook throws.
+            try {
+              await this.releaseTurnLease();
+            } catch (releaseError) {
+              terminalStatus = status = 'error';
+              terminalError ??= releaseError;
+            }
             await this.emitTurnAfter(input, terminalStatus, Date.now() - startedAt, terminalStatus === 'error');
           } finally {
             this.options.onEvent({
@@ -576,7 +615,11 @@ export class HeadlessTurnExecutor {
       // Must run before reserveRunId(): loadSnapshot inside the refresh bumps
       // the run id, and reserving first would make this turn look aborted.
       // 首轮在 startTurn 里已经刷新过（拿锁之后、播报之前），这里不再重读一遍会话文件。
-      if (!alreadyRefreshed) this.options.sessionController.refreshFromStore();
+      if (!alreadyRefreshed) {
+        if (this.options.sessionController.cloud) {
+          if (this.persistsSession) await this.options.sessionController.refreshFromStoreAsync();
+        } else this.options.sessionController.refreshFromStore();
+      }
       this.throwIfTurnStopped(signal);
       content =
         input.content !== undefined
@@ -585,7 +628,8 @@ export class HeadlessTurnExecutor {
             ? input.text
             : await this.parseImageRefs(input.text);
       this.throwIfTurnStopped(signal);
-      if (inFlightUser) inFlightUser = { message: { role: 'user', content: displayUserContent(input, content) }, rawContent: content };
+      if (inFlightUser)
+        inFlightUser = { message: { role: 'user', content: displayUserContent(input, content) }, rawContent: content };
       const before = this.persistsSession && this.options.hooks ? agent.getSnapshot() : null;
       this.options.applyInputSettings?.(input);
       this.throwIfTurnStopped(signal);
@@ -607,8 +651,7 @@ export class HeadlessTurnExecutor {
               // 与轮次之外那条手动通路同一份展示记录：provider 投影 + 会话 notice。
               // 只写投影会把 notice（重试提示、命令结果、插件提问）从这次落盘里抹掉，
               // 而它们要等的下一轮保存才回来——中途崩溃就真丢了。
-              conversationMessages: () =>
-                this.options.getConversationMessages?.() ?? agent.toConversationMessages(),
+              conversationMessages: () => this.options.getConversationMessages?.() ?? agent.toConversationMessages(),
               ...options,
               shouldApply: () => !signal.aborted,
             });
@@ -623,9 +666,15 @@ export class HeadlessTurnExecutor {
       this.throwIfTurnStopped(signal);
       const reservedRunId = agent.reserveRunId();
       this.throwIfTurnStopped(signal, reservedRunId);
-      const live = this.lease ? new LiveTurnProjection(this.lease, agent, this.options.sessionController) : null;
+      const live =
+        this.lease && !('turnId' in this.lease)
+          ? new LiveTurnProjection(this.lease, agent, this.options.sessionController)
+          : null;
       this.liveProjection = live;
+      const controller = this.options.sessionController;
+      if (controller.cloud) controller.beginCloudTurn();
       const initialSaved = this.saveCurrent({ allowEmpty: true, turnState: 'running' }, inFlightUser);
+      if (controller.cloud) await controller.flushCloud();
       live?.checkpoint(initialSaved);
       let runContent = content;
       if (this.options.hooks) {
@@ -669,7 +718,8 @@ export class HeadlessTurnExecutor {
           promptControls,
           maxTurns: this.options.maxTurns,
           onIterationComplete: async () => {
-            const saved = this.saveCurrent({ allowEmpty: true, turnState: 'running' });
+            const saved = this.saveCurrent({ allowEmpty: true, turnState: 'running' }, inFlightUser);
+            if (controller.cloud) await controller.flushCloud();
             // The iteration that just completed pushed its text (and tool
             // results) into the provider history: everything streamed so far
             // is committed, so an abort from here on only owes the remainder.
@@ -790,9 +840,7 @@ export class HeadlessTurnExecutor {
     const retry = this.pendingRetry;
     this.pendingRetry = null;
     this.writeNotice(
-      retry
-        ? createRetryFailedNotice(error, retry.attempt, retry.maxAttempts)
-        : createTurnErrorNotice(error),
+      retry ? createRetryFailedNotice(error, retry.attempt, retry.maxAttempts) : createTurnErrorNotice(error),
       retry ? { inPlace: true } : {},
     );
     return finalization.finish('error', error, inFlightUser);
@@ -837,7 +885,7 @@ export class HeadlessTurnExecutor {
     // the next turn from that hook, and a lease we still hold would make the
     // session look busy to its own process (the interactive runtime releases it
     // in the same place for the same reason).
-    this.releaseTurnLease();
+    // The finalizer already awaited release before this hook.
     // 放在 turn:after 之前：那个 hook 会启动排队的下一轮，下一轮开始时就该看不到
     // 这一轮的孤儿任务了。
     try {
@@ -907,8 +955,7 @@ export class HeadlessTurnExecutor {
     if (!next) return Promise.resolve(null);
     this.options.onEvent({ type: 'dequeue', input: next });
     this.options.onEvent({ type: 'queue:changed', pending: this.queue.list() });
-    const content =
-      next.source === 'system' ? Promise.resolve(next.text) : this.parseImageRefs(next.text);
+    const content = next.source === 'system' ? Promise.resolve(next.text) : this.parseImageRefs(next.text);
     return content.then((resolved) => ({ content: resolved, input: next }));
   }
 }
@@ -933,4 +980,3 @@ export function displayUserContent(input: RuntimeInput, content: AgentQueryConte
   const display = typeof input.displayText === 'string' ? input.displayText.trim() : '';
   return display || content;
 }
-

@@ -9,7 +9,10 @@ import {
   filterOwnedSubagentRecords,
   filterOwnedUsage,
   projectSubagentRecords,
-  projectUsage
+  projectUsage,
+  normalizeUsageEvent,
+  parseSessionText,
+  summarizeStatsSession
 } from './stats-core'
 import { extractSnippet, tokenizeSearchQuery } from '@packages/mica-web-shared/session-search.js'
 import { createTurnLeaseProbe, createTurnLeaseRunner, isInterruptedSession } from './session-lease'
@@ -26,6 +29,9 @@ import { currentMachineId, rejectForeignSession } from './session-origin'
 import { createMachineRegistry, MACHINES_SYNC_KEY } from './machine-registry'
 import { createSessionSyncState } from './session-sync-state.js'
 import { getUiStateKey, patchUiState } from './ui-state.js'
+import { cloudSessionClient, cloudSessionsEnabled, readCloudSnapshot } from './chat-session-read.js'
+import { readCloudPages } from './cloud-session-client.js'
+import { MAIN_USAGE_SOURCE } from '@packages/mica-web-shared/usage-source.js'
 
 /**
  * mica 的对话 session 快照统计：直接扫描 ~/.mica/sessions/*.json（真实 AI 会话），
@@ -68,6 +74,7 @@ const sessionSync = createSessionSyncState({
     broadcastStats('stats:changed', { reason: 'metadata' })
   },
   onChanged() {
+    if (cloudSessionsEnabled()) return
     void statsScanner.refreshAfterChange()
       .catch(() => logger('stats').warn('sync-metadata-refresh-failed', { code: 'read_failed' }))
   }
@@ -138,6 +145,8 @@ const withTurnLease = createTurnLeaseRunner({ lockDir })
 
 let metaInterrupted = { rows: null, key: '', value: null }
 const sessionListVersions = createSessionListVersions()
+const cloudListVersions = createSessionListVersions()
+let cloudList = { signature: '', rows: [] }
 
 function sessionTitle(sessionId) {
   const file = sessionFile(sessionId)
@@ -331,6 +340,12 @@ function normalizedTurnState(value) {
     : 'completed'
 }
 
+function timestampMs(value) {
+  if (typeof value === 'number' && Number.isFinite(value)) return value
+  const parsed = Date.parse(String(value || ''))
+  return Number.isFinite(parsed) ? parsed : 0
+}
+
 /**
  * 会话内容搜索：在 title/cwd 之外的对话正文里找词（见 stats-core 的 parseSessionText）。
  *
@@ -347,7 +362,8 @@ async function searchSessions({ query, sinceMs, limit } = {}) {
   const since = Number(sinceMs) > 0 ? Number(sinceMs) : 0
   const max =
     Number.isFinite(limit) && limit > 0 ? Math.min(limit, SEARCH_MAX_RESULTS) : SEARCH_MAX_RESULTS
-  const candidates = (await scanMeta()).filter((row) => !since || row.updatedAtMs >= since)
+  const cloud = cloudSessionsEnabled()
+  const candidates = (cloud ? await cloudSessionRows() : await scanMeta()).filter((row) => !since || row.updatedAtMs >= since)
 
   const results = []
   let scanned = 0
@@ -361,9 +377,9 @@ async function searchSessions({ query, sinceMs, limit } = {}) {
       truncated = true
       break
     }
-    const file = sessionFile(row.id)
-    if (!file) continue
-    const text = await statsScanner.readText(file)
+    const file = cloud ? null : sessionFile(row.id)
+    if (!cloud && !file) continue
+    const text = cloud ? parseSessionText(await readCloudSnapshot(row.id)) : await statsScanner.readText(file)
     if (!text) continue
     scanned += 1
     const snippet = extractSnippet(text.text, tokens)
@@ -372,18 +388,68 @@ async function searchSessions({ query, sinceMs, limit } = {}) {
   return { results, scanned, truncated }
 }
 
+async function cloudSessionRows(client = cloudSessionClient()) {
+  const rows = await readCloudPages(client.list, 'sessions')
+  return [...new Map(rows.map((row) => [row.id, row])).values()].map((row) => ({
+    id: row.id, title: row.title ?? null, cwd: row.cwd ?? null,
+    ...(row.parentSessionId ? { parentSessionId: row.parentSessionId } : {}),
+    updatedAtMs: timestampMs(row.updatedAt), createdAtMs: timestampMs(row.createdAt),
+    turnState: normalizedTurnState(row.turnState), model: row.model ?? null
+  }))
+}
+
+async function cloudUsageRows(client = cloudSessionClient()) {
+  const [sessions, ledger] = await Promise.all([
+    cloudSessionRows(client), readCloudPages(client.usage, 'usageEvents')
+  ])
+  const groups = new Map(sessions.map((row) => [row.id, { row, events: [] }]))
+  const detached = new Map()
+  for (const entry of ledger) {
+    const occurredAt = entry.metadata?.occurredAt ?? entry.createdAt
+    const at = timestampMs(occurredAt)
+    if (at <= 0) continue
+    const model = entry.model ?? entry.metadata?.model
+    const event = normalizeUsageEvent({ ...entry, usageId: entry.id, occurredAt: new Date(at).toISOString() }, at, model)
+    const kind = entry.source === 'session' || !entry.source ? 'main' : entry.source
+    const pluginId = entry.pluginId || null
+    event.source = kind === 'main' ? MAIN_USAGE_SOURCE : {
+      kind, id: entry.helperId || pluginId || kind, pluginId
+    }
+    event.taskId = entry.taskId
+    event.purpose = entry.purpose
+    let group = groups.get(entry.sessionId)
+    if (!group) {
+      // Receipts outlive deletion; keep them in totals without creating a phantom session.
+      const cwd = entry.cwd ?? null
+      group = detached.get(cwd)
+      if (!group) {
+        group = { row: { id: null, ledger: true, title: '账本用量', cwd,
+          createdAtMs: at, updatedAtMs: at, turnState: 'completed' }, events: [] }
+        detached.set(cwd, group)
+      }
+      group.row.createdAtMs = Math.min(group.row.createdAtMs, at)
+      group.row.updatedAtMs = Math.max(group.row.updatedAtMs, at)
+    }
+    group.events.push(event)
+  }
+  return [...groups.values(), ...detached.values()].map(({ row, events }) => summarizeStatsSession(row, events))
+}
+
 export function registerStatsIpc() {
   ipcMain.handle('stats:search-sessions', (_event, payload = {}) => searchSessions(payload))
-  ipcMain.handle('stats:read', async () => ({
-    sessions: await scan(),
-    // 首次构建索引时页面据此显示进度，构建完成后由 stats:changed 通知重读。
-    progress: { ...statsScanner.progress },
-    scannedAt: Date.now()
-  }))
+  ipcMain.handle('stats:read', async () => {
+    const cloud = cloudSessionsEnabled()
+    return {
+      sessions: cloud ? await cloudUsageRows() : await scan(),
+      progress: cloud ? { building: false, done: 0, total: 0 } : { ...statsScanner.progress },
+      scannedAt: Date.now()
+    }
+  })
   ipcMain.handle('stats:session-detail', async (_event, { sessionId } = {}) => {
-    const file = sessionFile(sessionId)
-    if (!file || !existsSync(file)) throw new Error('Session not found')
-    const raw = await readSessionUsageJson(file)
+    const cloud = cloudSessionsEnabled()
+    const file = cloud ? null : sessionFile(sessionId)
+    if (!cloud && (!file || !existsSync(file))) throw new Error('Session not found')
+    const raw = cloud ? await readCloudSnapshot(sessionId) : await readSessionUsageJson(file)
     const snap = raw.snapshot || {}
     const usageHistory = Array.isArray(snap.usageHistory) ? snap.usageHistory : []
     const subagentRecords = Array.isArray(snap.subagentUsageHistory)
@@ -391,7 +457,7 @@ export function registerStatsIpc() {
       : []
     // 列表与详情必须共用同一个归属口径（见统计扫描器的归属表）：老 fork 文件里复制的
     // 用量记录归来源会话，详情不能把它们展示成自己的。
-    const owned = await statsScanner.ownedIdentities(sessionId)
+    const owned = cloud ? null : await statsScanner.ownedIdentities(sessionId)
     const lastUsage = snap.lastUsage ? projectUsage(snap.lastUsage) : null
     const displayUsage = normalizeDisplayUsage(snap.displayUsage)
     return {
@@ -418,6 +484,13 @@ export function registerStatsIpc() {
   })
   ipcMain.handle('stats:session-sync-progress', () => sessionSync.progress())
   ipcMain.handle('stats:list-sessions', async (_event, options = {}) => {
+    if (cloudSessionsEnabled()) {
+      const rows = await cloudSessionRows()
+      // The sidebar etag helper uses reference equality; reuse only if rows are identical.
+      const signature = JSON.stringify(rows)
+      if (cloudList.signature !== signature) cloudList = { signature, rows }
+      return cloudListVersions(cloudList.rows, options)
+    }
     const sessions = await scanMeta({
       staleWhileRevalidate: options.refresh !== true,
       cachedOnly: options.cachedOnly === true && options.refresh !== true
@@ -427,14 +500,32 @@ export function registerStatsIpc() {
   // 会话行上的插件标记（标签色点等）：宿主只提供通用读写面，具体有哪些、叫什么由插件决定。
   ipcMain.handle('stats:list-annotations', () => listSessionAnnotations())
   ipcMain.handle('stats:set-annotation', (_event, payload = {}) => setSessionAnnotation(payload))
-  ipcMain.handle('stats:session-title', (_event, { sessionId } = {}) => sessionTitle(sessionId))
-  ipcMain.handle('stats:delete-session', (_event, { sessionId } = {}) => deleteSession(sessionId))
+  ipcMain.handle('stats:session-title', async (_event, { sessionId } = {}) => {
+    if (cloudSessionsEnabled()) return (await cloudSessionClient().detail(sessionId))?.title || null
+    return sessionTitle(sessionId)
+  })
+  ipcMain.handle('stats:delete-session', async (_event, { sessionId } = {}) => {
+    if (cloudSessionsEnabled()) {
+      await cloudSessionClient().delete(sessionId)
+      const { projects, sort } = projectStore.removeSession(sessionId)
+      notifySessionListChanged()
+      return { pins: setPin(sessionId, false), projects: projects ?? emptyProjects(), sort }
+    }
+    return deleteSession(sessionId)
+  })
   ipcMain.handle('stats:sidebar-layout', () => ({
     pins: readPins(), projects: projectStore.list(), sort: projectStore.listSort()
   }))
   ipcMain.handle('stats:move-session', (_event, payload = {}) => moveSession(payload))
   // 会话树的父子关系（拖进 / 拖出另一个会话）：写盘后通知页面重读，索引按文件签名重扫。
-  ipcMain.handle('stats:set-session-parent', (_event, payload = {}) => {
+  ipcMain.handle('stats:set-session-parent', async (_event, payload = {}) => {
+    if (cloudSessionsEnabled()) {
+      try {
+        const result = await cloudSessionClient().update(payload.sessionId, { parentSessionId: payload.parentSessionId ?? null })
+        notifySessionListChanged()
+        return { ok: true, parentSessionId: result.parentSessionId ?? null }
+      } catch (error) { return { ok: false, error: error.message } }
+    }
     // 校验失败（会成环、目标不存在、文件被反复改写）要如实回给页面提示，不能静默什么都不发生。
     try {
       // 改层级会整份重写这条会话文件（`parentSessionId` 是文件里的字段），同步会把它推回

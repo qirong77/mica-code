@@ -1,0 +1,133 @@
+import { ServiceError, conflict, invalid, notFound, type ObjectStore, type SessionRepository } from './ports.js';
+
+export interface ApplicationService {
+  createSession(body: Record<string, unknown>): Promise<unknown>;
+  listSessions(query: { cursor?: string; limit?: number }): Promise<unknown>;
+  getSession(id: string): Promise<unknown>;
+  lease(id: string, body: Record<string, unknown>): Promise<unknown>;
+  appendTurn(id: string, body: Record<string, unknown>): Promise<unknown>;
+  append(id: string, body: Record<string, unknown>): Promise<unknown>;
+  usage(id: string, body: Record<string, unknown>): Promise<unknown>;
+  compact(id: string, body: Record<string, unknown>): Promise<unknown>;
+  checkpoint(id: string, body: Record<string, unknown>): Promise<unknown>;
+  changes(query: { cursor?: string; limit?: number }): Promise<unknown>;
+  putObject(data: Uint8Array, metadata: { mimeType?: string; operationId?: string }): Promise<unknown>;
+  getObject(hash: string): Promise<{ data: Uint8Array; mimeType?: string }>;
+}
+
+function context(body: Record<string, unknown>): { operationId?: string; expectedRevision?: number } {
+  const operationId = body.operationId;
+  const expectedRevision = body.expectedRevision;
+  if (
+    operationId !== undefined &&
+    (typeof operationId !== 'string' || operationId.length === 0 || operationId.length > 200)
+  ) {
+    throw invalid('operationId must be a non-empty string of at most 200 characters');
+  }
+  if (
+    expectedRevision !== undefined &&
+    (typeof expectedRevision !== 'number' || !Number.isSafeInteger(expectedRevision) || expectedRevision < 0)
+  ) {
+    throw invalid('expectedRevision must be a non-negative integer');
+  }
+  return {
+    ...(operationId === undefined ? {} : { operationId }),
+    ...(expectedRevision === undefined ? {} : { expectedRevision }),
+  };
+}
+
+function requireId(id: string): string {
+  if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/.test(id)) throw invalid('Invalid session id');
+  return id;
+}
+
+function normalizeList(value: unknown): unknown {
+  return Array.isArray(value) ? { sessions: value } : value;
+}
+
+export function createApplicationService(repository: SessionRepository, objects: ObjectStore): ApplicationService {
+  const command = (id: string, body: Record<string, unknown>) => ({
+    ...body,
+    ...context(body),
+    sessionId: requireId(id),
+  });
+  return {
+    async createSession(body) {
+      return repository.createSession({ ...body, ...context(body) });
+    },
+    async listSessions(query) {
+      return normalizeList(await repository.listSessions(query));
+    },
+    async getSession(id) {
+      const result = await repository.getSession(requireId(id));
+      if (result === null || result === undefined) throw notFound('Session not found');
+      return result;
+    },
+    lease: (id, body) => repository.acquireLease(command(id, body)),
+    appendTurn: (id, body) => repository.appendTurn(command(id, body)),
+    append: (id, body) => repository.append(command(id, body)),
+    usage: (id, body) => repository.recordUsage(command(id, body)),
+    compact: (id, body) => repository.compact(command(id, body)),
+    checkpoint: (id, body) => repository.checkpoint(command(id, body)),
+    async changes(query) {
+      return repository.listChanges(query);
+    },
+    async putObject(data, metadata) {
+      if (data.byteLength === 0) throw invalid('Object body must not be empty');
+      context(metadata);
+      return objects.put(data, metadata);
+    },
+    async getObject(hash) {
+      if (!/^[a-f0-9]{64}$/.test(hash)) throw invalid('Object hash must be a lowercase SHA-256 hash');
+      const result = await objects.get(hash);
+      if (result === null) throw notFound('Object not found');
+      return result instanceof Uint8Array ? { data: result } : result;
+    },
+  };
+}
+
+export function translateStorageError(error: unknown): ServiceError {
+  if (error instanceof ServiceError) return error;
+  if (error instanceof Error) {
+    const candidate = error as Error & {
+      status?: number;
+      code?: string;
+      expectedRevision?: number;
+      actualRevision?: number;
+      details?: unknown;
+      expected?: number;
+      actual?: number;
+    };
+    if (
+      candidate.status === 404 ||
+      candidate.code === 'not_found' ||
+      candidate.code === 'NOT_FOUND' ||
+      candidate.code === 'SESSION_NOT_FOUND'
+    ) {
+      return notFound(candidate.message);
+    }
+    if (candidate.code === 'revision_conflict')
+      return new ServiceError(409, candidate.code, candidate.message, candidate.details);
+    if (candidate.code === 'payload_too_large') return new ServiceError(422, candidate.code, candidate.message);
+    if (
+      candidate.status === 409 ||
+      candidate.code === 'conflict' ||
+      candidate.code === 'REVISION_CONFLICT' ||
+      candidate.code === 'LEASE_CONFLICT' ||
+      candidate.code === 'LEASE_REQUIRED'
+    ) {
+      return conflict(candidate.message, {
+        ...(candidate.expectedRevision === undefined && candidate.expected === undefined
+          ? {}
+          : { expectedRevision: candidate.expectedRevision ?? candidate.expected }),
+        ...(candidate.actualRevision === undefined && candidate.actual === undefined
+          ? {}
+          : { actualRevision: candidate.actualRevision ?? candidate.actual }),
+      });
+    }
+    if (candidate.code === 'SQLITE_CONSTRAINT_PRIMARYKEY' || candidate.code === 'SQLITE_CONSTRAINT_UNIQUE')
+      return conflict('Record already exists');
+    if (candidate.status === 422 || candidate.code === 'invalid_request') return invalid(candidate.message);
+  }
+  return new ServiceError(500, 'internal_error', 'Internal server error');
+}

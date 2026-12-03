@@ -12,6 +12,8 @@ import {
 } from 'node:fs'
 import { basename, dirname, extname, join } from 'node:path'
 import { resolveMicaHomePath } from '@packages/mica-config/brand.js'
+import { micaConfig } from '@packages/mica-config/index.js'
+import { readConfigWebFile, saveConfigWebDocument, writeConfigWebFile } from '@packages/mica-config-ui/src/server/configFiles.ts'
 import { assertLocalSessionEdit } from '@packages/mica-config/machineIdentity.js'
 import {
   buildSessionHeader,
@@ -54,9 +56,10 @@ import {
 } from './system-checks.js'
 import { probeMcpServers } from './mcp-probe.js'
 import { clearLogs, readPerformanceSummaryAsync } from './log.js'
+import { cloudSessionClient, cloudSessionsEnabled, readCloudSnapshot } from './chat-session-read.js'
+import { readCloudPages } from './cloud-session-client.js'
 
-/** 桌面设置读当前运行时的文件，复用共享会话投影。系统检查与窗口详情由原生宿主提供。 */
-const configPath = () => resolveMicaHomePath('config.json')
+/** 桌面设置复用共享配置存储与会话投影。系统检查与窗口详情由原生宿主提供。 */
 const sessionsDir = () => resolveMicaHomePath('sessions')
 const rolesDir = () => resolveMicaHomePath('role')
 const skillsRoot = () => resolveMicaHomePath('skills')
@@ -70,30 +73,6 @@ function writeTextAtomic(file, content) {
 
 function readJson(file) {
   return JSON.parse(readFileSync(file, 'utf-8'))
-}
-
-/* --------------------------------------------------------------- 配置文件 */
-
-function readConfigFile() {
-  if (!existsSync(configPath())) writeTextAtomic(configPath(), '{}\n')
-  return { path: configPath(), content: readFileSync(configPath(), 'utf-8') }
-}
-
-function writeConfigFile(content) {
-  const parsed = JSON.parse(content)
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new Error('config.json 必须是 JSON 对象')
-  }
-  writeTextAtomic(configPath(), `${JSON.stringify(parsed, null, 2)}\n`)
-  return readConfigFile()
-}
-
-/** 只改 mcpServers 一段，其余字段原样保留 */
-function replaceMcpServers(servers) {
-  const path = configPath()
-  const current = existsSync(path) ? readJson(path) : {}
-  if (!isRecord(current)) throw new Error('config.json 不是 JSON 对象')
-  writeTextAtomic(path, `${JSON.stringify({ ...current, mcpServers: servers }, null, 2)}\n`)
 }
 
 const normalizeMcpName = (name) => {
@@ -120,11 +99,12 @@ function validateMcpServer(config, name) {
  * 「已配置」并由页面说明连接时机。
  */
 async function readMcpDetails() {
-  const configured = existsSync(configPath()) ? (readJson(configPath()).mcpServers ?? {}) : {}
+  const { mcpServers } = micaConfig.document()
+  const configured = isRecord(mcpServers) ? mcpServers : {}
   const probes = await probeMcpServers(configured)
   return {
-    path: configPath(),
-    // 卡片与 JSON 视图按文件原文重建：读进来的那份已经展开过 ${VAR}，写回去会把占位符换成端口。
+    path: `${micaConfig.location}#mcpServers`,
+    // 卡片与 JSON 视图保留文档原文，不把探测时展开的 ${VAR} 写回去。
     content: `${JSON.stringify(configured, null, 2)}\n`,
     servers: Object.entries(configured).map(([name, config]) => ({
       ...describeMcpConfig(name, config),
@@ -139,7 +119,7 @@ function describeMcpConfig(name, config) {
       name,
       type: 'http',
       target: config.url,
-      configPath: configPath(),
+      configPath: `${micaConfig.location}#mcpServers`,
       envKeys: config.headers ? Object.keys(config.headers) : []
     }
   }
@@ -147,7 +127,7 @@ function describeMcpConfig(name, config) {
     name,
     type: 'stdio',
     target: `${config.command} ${(config.args ?? []).join(' ')}`.trim(),
-    configPath: configPath(),
+    configPath: `${micaConfig.location}#mcpServers`,
     cwd: config.cwd,
     envKeys: config.env ? Object.keys(config.env) : []
   }
@@ -387,7 +367,7 @@ async function saveMcpServers(content) {
     if (normalized in servers) throw new Error(`MCP server 重名：${normalized}`)
     servers[normalized] = validateMcpServer(config, normalized)
   }
-  replaceMcpServers(servers)
+  await saveConfigWebDocument({ ...micaConfig.document(), mcpServers: servers })
   return readMcpDetails()
 }
 
@@ -396,8 +376,8 @@ async function saveMcpServers(content) {
  * ConfigWebClient 一一对应（见 apps/desktop/src/renderer/src/config-web.js）。
  */
 export const configWebActions = {
-  readConfigFile: () => readConfigFile(),
-  writeConfigFile: (input) => writeConfigFile(text(input, 'content')),
+  readConfigFile: () => readConfigWebFile(),
+  writeConfigFile: (input) => writeConfigWebFile(text(input, 'content')),
   // 服务商试连：与插件试连同一条执行器，页面上改完不用先保存再测。
   testProvider: (input) =>
     testProviderConnection({
@@ -407,7 +387,10 @@ export const configWebActions = {
       model: text(input, 'model')
     }),
 
-  readMcpDetails: () => readMcpDetails(),
+  readMcpDetails: async () => {
+    if (micaConfig.isLoaded()) await micaConfig.reload()
+    return readMcpDetails()
+  },
   writeMcpServers: (input) => saveMcpServers(text(input, 'content')),
 
   readRolesDetails: () => readRolesDetails(),
@@ -489,13 +472,57 @@ export const configWebActions = {
   writeSession: (input) => writeSession(text(input, 'id'), text(input, 'content'))
 }
 
+const cloudSessionActions = {
+  async readSessionsDetails() {
+    const rows = await readCloudPages(cloudSessionClient().list, 'sessions')
+    return { root: 'Session Service', sessions: rows.map((row) => ({
+      id: row.id, title: cleanSessionTitle(row.title || row.id), cwd: row.cwd || undefined,
+      updatedAt: new Date(row.updatedAt).toISOString(), sizeBytes: 0
+    })) }
+  },
+  async readSessionDetails(input) {
+    const session = await readCloudSnapshot(text(input, 'id'))
+    return buildSessionHeader(session, 0, cleanSessionTitle(session.title))
+  },
+  async readSessionContent(input) {
+    const session = await readCloudSnapshot(text(input, 'id'))
+    return { content: JSON.stringify(session, null, 2) }
+  },
+  async readSessionConversationPage(input) {
+    const id = text(input, 'id')
+    const { snapshot } = await readCloudSnapshot(id)
+    return sliceConversationPage(id, sessionConversationItems(snapshot, rolePromptOf),
+      integer(input, 'offset', 0), integer(input, 'limit', 80), input.tail === true)
+  },
+  async readSessionItem(input) {
+    const { snapshot } = await readCloudSnapshot(text(input, 'id'))
+    const sequence = integer(input, 'sequence', 1)
+    const item = conversationItemAt(sessionConversationItems(snapshot, rolePromptOf), sequence)
+    if (!item) throw new Error(`会话条目不存在：sequence ${sequence}`)
+    return item
+  },
+  async readSessionContextAnalysis(input) {
+    const { snapshot } = await readCloudSnapshot(text(input, 'id'))
+    return sessionContextAnalysis(snapshot, rolePromptOf)
+  },
+  async readSessionSystemPrompt(input) {
+    const { snapshot } = await readCloudSnapshot(text(input, 'id'))
+    return { prompt: snapshot.systemPrompt ?? '', rolePrompt: rolePromptOf(snapshot.role) }
+  },
+  writeSession() {
+    throw new Error('云会话服务不支持整份 JSON 改写')
+  }
+}
+
 export function isConfigWebAction(action) {
   return typeof action === 'string' && Object.hasOwn(configWebActions, action)
 }
 
 export function runConfigWebAction(action, input) {
   if (!isConfigWebAction(action)) throw new Error(`未知的配置操作：${String(action)}`)
-  return configWebActions[action](input ?? {})
+  const actions = cloudSessionsEnabled() && Object.hasOwn(cloudSessionActions, action)
+    ? cloudSessionActions : configWebActions
+  return actions[action](input ?? {})
 }
 
 function text(input, field) {

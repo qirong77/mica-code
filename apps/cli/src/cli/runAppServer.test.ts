@@ -12,6 +12,7 @@ import {
   sessionMenuRequestError,
   turnEventToQueueNotification,
   ClientRollbackNegotiation,
+  toCloudSubagentTaskRecord,
 } from './runAppServer.js';
 import type { HeadlessTurnEvent } from '../runtime/HeadlessTurnExecutor.js';
 import type { BackgroundTaskMeta } from '@packages/mica-tools/index.js';
@@ -21,6 +22,20 @@ const ONE_PIXEL_PNG =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
 
 describe('per-turn rollback negotiation', () => {
+  it('keeps only cloud-recoverable subagent state, never task output or transcript', () => {
+    const task = {
+      id: 'task', description: 'd', prompt: 'p'.repeat(20_000), subagent_type: 'test', model: 'm', effort: 'low' as const,
+      status: 'completed' as const, started_at: '2026-01-01T00:00:00.000Z', result: 'large result',
+      timeline: [{ id: 't', kind: 'text' as const, text: 'transcript', at: '2026-01-01T00:00:00.000Z' }],
+      usage: { records: 1, inputTokens: 1, outputTokens: 2, cachedInputTokens: 0, totalTokens: 3 },
+    } satisfies SubagentTaskRecord;
+    const saved = toCloudSubagentTaskRecord(task);
+    expect(saved).not.toHaveProperty('result');
+    expect(saved).not.toHaveProperty('timeline');
+    expect((saved.prompt as string).length).toBe(1_500);
+    expect(saved.usage).toEqual(task.usage);
+  });
+
   it('inherits capabilities for automatic turns and replaces them for a new explicit request', async () => {
     const negotiation = new ClientRollbackNegotiation();
     const initial = { id: 'a', text: 'a', source: 'ui' as const, createdAt: 1 };

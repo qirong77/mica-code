@@ -43,11 +43,11 @@ export function PageFrame({ title, description, path, actions, children, immersi
  *
  * 页头写全路径时（`/Users/x/Desktop/projects/repo/temp/home/config.json`）一行能占掉整个页宽，
  * 而且真正有用的只有末尾那段。这里按「…/末三级/文件名」收拢，完整路径留在 title 里。
- * 不是路径的值（`config.json · capabilityDefaults`、服务地址）原样显示，只继承淡色。
+ * 文档定位串和服务地址原样显示，只继承淡色。
  */
 function PagePath({ value }: { value: string }) {
   const separator = Math.max(value.lastIndexOf('/'), value.lastIndexOf('\\'));
-  if (separator < 0 || separator === value.length - 1) {
+  if (value.includes('://') || separator < 0 || separator === value.length - 1) {
     return (
       <p className="page-path" title={value}>
         <span className="page-path-text">{value}</span>

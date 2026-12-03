@@ -20,7 +20,7 @@ import { useAutoSave } from '../useAutoSave.js';
 import type { ConfigWebMcpDetails } from '../../src/shared/types.js';
 
 /**
- * config.json 的 `mcpServers`。
+ * 配置文档的 `mcpServers`。
  *
  * 一个 server 一张卡片：折叠时是一行摘要（名称 / 连接方式 / 命令或地址 / 状态），展开后是
  * 同一块面里的字段行——和服务商、插件设置页是同一种形态，不再用「左列表 + 右编辑器」。
@@ -127,7 +127,7 @@ export function McpPage() {
   }
 
   async function load() {
-    // 先把路上那几下击键写掉，再按磁盘上的内容重建卡片。
+    // 先保存待提交的编辑，再按存储中的配置重建卡片。
     await flush();
     setLoading(true);
     setError(null);
@@ -165,7 +165,7 @@ export function McpPage() {
     if (!entry) return;
     const confirmed = await confirmDialog({
       title: `删除 MCP server「${entry.name.trim() || '未命名'}」`,
-      message: '这张卡的配置会从 config.json 里删掉，无法撤销。',
+      message: '这张卡的配置会从 settings://config#mcpServers 里删掉，无法撤销。',
       confirmText: '删除',
       danger: true,
     });
@@ -183,7 +183,7 @@ export function McpPage() {
   return (
     <PageFrame
       title="MCP"
-      description="config.json 的 mcpServers：一张卡片一个 server，需要时再切到整份 JSON"
+      description="一张卡片一个 server，需要时可编辑整份 JSON"
       path={details?.path}
       actions={
         <div className="toolbar">

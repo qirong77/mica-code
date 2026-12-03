@@ -7,6 +7,7 @@
 | `apps/cli/`        | CLI 装配、turn loop、headless、app-server     |
 | `apps/desktop/`    | Web 运行时、renderer、Electron 容器           |
 | `apps/config-web/` | 配置页浏览器宿主：Bun HTTP 服务与内嵌静态资源 |
+| `apps/session-service/` | 独立 Bun HTTP 服务，单账号 SQLite 与明文对象目录；不使用 CLI 的 session 文件。 |
 | `apps/website/`    | Astro 官网                                    |
 
 仓库根的 `plugins/` 是官方插件源码，由 `packages/mica-official-plugins` 静态登记后编译进产物；用户插件装在 `$MICA_HOME/plugins`，格式相同。

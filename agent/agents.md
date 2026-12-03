@@ -25,7 +25,7 @@
 
 | 入口                                                         | 行为                                       |
 | ------------------------------------------------------------ | ------------------------------------------ |
-| `/compact`、桌面快速压缩、`mica compact --tool-results-only` | 本地清理，不调用模型；普通快速压缩只清空工具结果，强力快速压缩才把工具调用与结果聚合成占位说明并丢弃思考 |
+| `/compact`、桌面快速压缩、`mica compact --tool-results-only` | 本地模式清理本地 session；设置 `MICA_SESSION_SERVICE_URL` 时桌面和 CLI 快速压缩走云端 lease/compact，禁止回落本地 |
 | `/compact llm`、`mica compact --session`                     | 模型摘要 checkpoint，会重写历史            |
 | `--prune-only`                                               | 本地清理，无可清理内容时可丢最早轮次       |
 

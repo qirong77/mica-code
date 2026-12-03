@@ -1,5 +1,6 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
+import { CloudSessionClient, cloudSessionEnabled } from '@packages/mica-session/cloudSession.js';
 import { dirname } from 'node:path';
 import { resolveMicaHomePath } from '@packages/mica-config/index.js';
 import type { UsageLedgerEntry } from '@packages/mica-web-shared/usage-ledger.js';
@@ -34,7 +35,22 @@ export type UsageLedgerAppendOptions = {
 };
 
 /** 把一次插件请求的用量追加进账本（每条请求一行，`id` 为 usageId 或内容摘要）。 */
-export function appendPluginUsage(options: UsageLedgerAppendOptions): number {
+export function appendPluginUsage(options: UsageLedgerAppendOptions): number | Promise<number> {
+  // Record the completed model request, never retry the provider call or fall back to a file.
+  if (cloudSessionEnabled()) {
+    const client = new CloudSessionClient();
+    return (async () => {
+      let recorded = 0;
+      for (const usage of options.requests) {
+        const createdAt = Date.parse(usage.occurredAt || options.fallbackAt || '');
+        if (!Number.isFinite(createdAt)) continue;
+        const {model, provider, providerId, inputTokens, cachedInputTokens, outputTokens, totalTokens, durationMs, firstTokenMs, responseWaitMs, generationDurationMs, generationOutputTokens} = usage;
+        await client.recordAccountReceipt({source:'plugin', sessionId:null, idempotencyKey:usage.usageId || randomUUID(), createdAt, pluginId:options.pluginId, purpose:options.purpose, cwd:options.cwd, model, provider, providerId, inputTokens,cachedInputTokens,outputTokens,totalTokens,durationMs,firstTokenMs,responseWaitMs,generationDurationMs,generationOutputTokens});
+        recorded++;
+      }
+      return recorded;
+    })();
+  }
   const entries: UsageLedgerEntry[] = [];
   for (const usage of options.requests) {
     const occurredAt = usage.occurredAt || options.fallbackAt;

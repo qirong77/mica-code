@@ -7,7 +7,7 @@ import { AgentRuntime } from '../agent/AgentRuntime.js';
 import { rewrittenContextUsage } from '@packages/mica-context/contextUsage.js';
 import { compactContextResult } from '../agent/agentCompaction.js';
 import { SessionController } from '../session/SessionController.js';
-import type { SessionTurnLease } from '@packages/mica-session/index.js';
+import type { RuntimeTurnLease } from '../session/SessionController.js';
 import { toCompactedConversationDisplay } from '../plugins/commands/compactConversation.js';
 
 export type CompactCliOptions = {
@@ -61,7 +61,8 @@ export async function runCompact(options: CompactCliOptions): Promise<CompactCli
   if (options.cwd) process.chdir(resolve(options.cwd));
   const disposeModelEffortContext = setupModelEffortContext();
   let agent: AgentRuntime | null = null;
-  let lease: SessionTurnLease | null = null;
+  let lease: RuntimeTurnLease | null = null;
+  let release: (() => Promise<void>) | undefined;
   try {
     const needsModel = !options.pruneOnly && !options.toolResultsOnly;
     if (needsModel) await ensureCompactModelRule(micaConfig.get().model, options.signal);
@@ -77,9 +78,10 @@ export async function runCompact(options: CompactCliOptions): Promise<CompactCli
         },
       },
     });
-    lease = sessionController.acquireTurnLease(options.sessionId);
+    lease = sessionController.cloud ? await sessionController.acquireRuntimeLease(options.sessionId, false) : sessionController.acquireTurnLease(options.sessionId);
+    if (lease && sessionController.cloud) release = () => sessionController.releaseRuntimeLease(lease);
     if (!lease) return { ok: false, sessionId: options.sessionId, code: 'error', error: '会话正忙，请在本轮结束后压缩' };
-    const resumed = sessionController.resume(options.sessionId);
+    const resumed = sessionController.cloud ? await sessionController.resumeAsync(options.sessionId) : sessionController.resume(options.sessionId);
     if (!resumed.ok) {
       return { ok: false, sessionId: options.sessionId, code: 'error', error: resumed.message };
     }
@@ -160,7 +162,7 @@ export async function runCompact(options: CompactCliOptions): Promise<CompactCli
         } finally {
           // 摘要请求走子代理，不进主 usageHistory；它同样是本会话的模型开销，
           // 记进 subagentUsageHistory，否则 compact 的那次调用在 Stats 里不可见。
-          recordSubagentTaskUsage(owner, subAgent, {
+          const usageRecord = recordSubagentTaskUsage(owner, subAgent, {
             taskId: 'compact-summary',
             subagentType: 'compact',
             description: '生成 compact 摘要',
@@ -170,6 +172,15 @@ export async function runCompact(options: CompactCliOptions): Promise<CompactCli
             startedAt,
             finishedAt: new Date().toISOString(),
           });
+          if (sessionController.cloud && usageRecord) {
+            // Billing is independent of whether applying the summary succeeds.
+            for (const request of usageRecord.requests) await sessionController.cloud.client.recordAccountReceipt({
+              sessionId: options.sessionId, source:'helper', helperId:'compaction', idempotencyKey: request.usageId ?? `${startedAt}:${request.requestIndex}`,
+              provider:request.provider, providerId:request.providerId, model:request.model, inputTokens:request.inputTokens,
+              totalTokens:request.totalTokens,cachedInputTokens:request.cachedInputTokens,outputTokens:request.outputTokens,
+              createdAt:Date.parse(request.occurredAt || startedAt), metadata:{task: {...usageRecord,requests:undefined},occurredAt:request.occurredAt},
+            });
+          }
         }
       },
     });
@@ -242,6 +253,7 @@ export async function runCompact(options: CompactCliOptions): Promise<CompactCli
       if (!sessionController.saveCurrent({ preserveTitle: true, turnState: 'completed', conversationMessages })) {
         throw new Error('压缩结果没能写入会话文件');
       }
+      if (sessionController.cloud) await sessionController.flushCloud();
     } catch (error) {
       agent.loadSnapshot(snapshot);
       throw error;
@@ -279,7 +291,8 @@ export async function runCompact(options: CompactCliOptions): Promise<CompactCli
       error: message,
     };
   } finally {
-    lease?.release();
+    if (release) await release();
+    else lease?.release();
     disposeModelEffortContext();
   }
 }

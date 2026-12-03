@@ -48,6 +48,7 @@
 - `AgentRuntime.abort()` 递增 runId 并中止 controller；补写只传 `uncommittedResponseText`。
 - headless 准备期还没有 Agent query controller，另以取 lease 前建立的 turn 取消标记覆盖 refresh、图片解析与异步准备钩子；停止不能被之后的 `reserveRunId()` 重新激活，终态与排队规则仍走现有 finalizer（见 `headless.md`）。
 - `mica compact` 把进程 SIGINT / SIGTERM / SIGHUP 转成同一 `AbortSignal`，传入压缩服务与摘要子代理的 `query`；摘要中止或失败仍记实际任务状态与已产生用量，只有压缩成功且未中止才应用快照并保存会话。
+- `MICA_SESSION_SERVICE_URL` 是显式云端边界：CLI 的 `mica exec`、`app-server`、TUI 和 `compact --tool-results-only` 使用内存镜像 + 云端 lease/checkpoint，禁止回落本地 sessions。快速压缩流程为 GET detail → POST lease → POST compact → finally release；token 用 `MICA_SESSION_SERVICE_TOKEN`，仅 HTTPS 或回环 HTTP。Desktop 云模式必须通过 `MICA_CLI_PATH` 和 app-server 的 `sessionStorage: cloud-sql-v1` capability gate。
 - 流迭代结束后仍须 `throwIfQueryStopped`，防止 SDK 吞掉 AbortError 后提交空 assistant 消息。
 
 ## Provider 与 Prompt

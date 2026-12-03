@@ -4,7 +4,6 @@ import { atom } from 'nanostores';
 import { randomUUID } from 'node:crypto';
 import type { MicaPlugin, PluginContext } from '@packages/mica-plugin/index.js';
 import type { RuntimeTurnAfterHookEvent, RuntimeTurnBeforeHookEvent } from '@packages/mica-runtime/index.js';
-import { micaSession } from '@packages/mica-session/index.js';
 import { micaUi } from '@packages/mica-ui/index.js';
 import {
   formatTodoSummary,
@@ -15,7 +14,6 @@ import {
   type TodoStatus,
 } from '@packages/mica-common/todoState.js';
 import { TodoWriteTool } from './TodoTool.js';
-import { readTodoCheckpoint, writeTodoCheckpoint } from './todoPersistence.js';
 
 export { formatTodoSummary, parseTodoInput, resolveTodoPanel } from '@packages/mica-common/todoState.js';
 export type { TodoItem, TodoStatus } from '@packages/mica-common/todoState.js';
@@ -48,7 +46,7 @@ type TodoViewState = {
 };
 
 type TodoTurn = { owner: unknown; sessionId: string | null; turnId: string };
-type TodoSessionMarker = { version: 1; turnId: string; completed: boolean };
+type TodoSessionState = { version: 2; turnId: string; completed: boolean; items: TodoItem[] };
 const RECOVERY_PREFIX = '<mica-todo-recovery>\n';
 
 export class TodoPlugin implements MicaPlugin {
@@ -75,50 +73,18 @@ export class TodoPlugin implements MicaPlugin {
       if (next !== current || views.get(owner) !== current) todos.set(new Map(views).set(owner, next));
     };
 
-    // 这份 checkpoint 只是「中断后怎么接着做」的缓存：写不进去不该让整轮失败，
-    // 更不该把一轮已经答完的对话记成错误。报一次健康状态，然后当它没写过。
-    const checkpointFailures = new Set<string>();
-    const reportCheckpointFailure = (action: string, error: unknown) => {
-      const message = error instanceof Error ? error.message : String(error);
-      ctx.logger?.warn('todo:checkpoint-failed', { action, code: 'storage_error' });
-      if (checkpointFailures.has(action)) return;
-      checkpointFailures.add(action);
-      ctx.health?.report({
-        issueKey: `checkpoint:${action}`,
-        level: 'warn',
-        message: `无法写入 TODO 检查点（${action}）：${message}`,
-        hint: '计划面板仍可用，但中断后不会再带上上次的进度：请检查 $MICA_HOME 是否可写、磁盘是否已满。',
-      });
-    };
-    const checkpointRecovered = (action: string) => {
-      if (!checkpointFailures.delete(action) && ctx.health?.read?.(`checkpoint:${action}`)?.level !== 'warn') return;
-      ctx.health?.report({ issueKey: `checkpoint:${action}`, level: 'ok', message: `TODO 检查点 ${action} 已恢复` });
-    };
-
     const saveCheckpoint = (owner: unknown, state: TodoViewState, items: TodoItem[]) => {
       const session = identity(owner);
-      if (!session || !session.persistent || !ctx.paths?.config) return;
+      if (!session || !session.persistent || !ctx.sessionState) return;
       if (state.sessionId !== session.id || !state.turnId)
         throw new Error('Todo turn no longer belongs to this session');
-      try {
-        writeTodoCheckpoint(ctx.paths.config, { version: 1, sessionId: session.id, turnId: state.turnId, items });
-        checkpointRecovered('write');
-      } catch (error) {
-        reportCheckpointFailure('write', error);
-      }
+      ctx.sessionState.set({ version: 2, turnId: state.turnId, completed: false, items }, owner);
     };
 
     /** 读不到（没有、坏了、读不动）一律当成「没有中断进度」。 */
-    const loadCheckpoint = (session: { id: string; persistent: boolean }) => {
-      if (!ctx.paths?.config) return null;
-      try {
-        const value = readTodoCheckpoint(ctx.paths.config, session.id);
-        if (value) checkpointRecovered('read');
-        return value;
-      } catch (error) {
-        reportCheckpointFailure('read', error);
-        return null;
-      }
+    const loadCheckpoint = (owner: unknown) => {
+      const value = ctx.sessionState?.get<TodoSessionState>(owner);
+      return value?.version === 2 && Array.isArray(value.items) ? value : null;
     };
 
     const tool = new TodoWriteTool((items, callbacks) => {
@@ -221,11 +187,9 @@ export class TodoPlugin implements MicaPlugin {
         let items = current.interrupted ? current.items : [];
         // 一次性宿主（`mica exec`）不落盘，也不该读别的宿主留下的 checkpoint：
         // 读和写用同一道门，否则 --resume 的第一条请求会凭空多出一段恢复注入。
-        if (session?.persistent && ctx.paths?.config && ctx.sessionState) {
-          const checkpoint = loadCheckpoint(session);
-          const marker = ctx.sessionState.get<TodoSessionMarker>(owner);
-          const completed = marker?.version === 1 && marker.completed === true && marker.turnId === checkpoint?.turnId;
-          items = checkpoint && !completed ? checkpoint.items : [];
+        if (session?.persistent && ctx.sessionState) {
+          const checkpoint = loadCheckpoint(owner);
+          items = checkpoint && !checkpoint.completed ? checkpoint.items : [];
         }
         const turn: TodoTurn = { owner, sessionId: session?.id ?? null, turnId: randomUUID() };
         const next: TodoViewState = {
@@ -239,10 +203,7 @@ export class TodoPlugin implements MicaPlugin {
         };
         saveCheckpoint(owner, next, items);
         if (session && ctx.sessionState) {
-          ctx.sessionState.set(
-            { version: 1, turnId: turn.turnId, completed: false } satisfies TodoSessionMarker,
-            owner,
-          );
+          ctx.sessionState.set({ version: 2, turnId: turn.turnId, completed: false, items }, owner);
         }
         inputTurns.set(event.input, turn);
         patch(owner, () => next);
@@ -276,8 +237,9 @@ export class TodoPlugin implements MicaPlugin {
       (event) => {
         const turn = inputTurns.get(event.input);
         if (!turn || !turn.sessionId || identity(turn.owner)?.id !== turn.sessionId) return;
+        const current = loadCheckpoint(turn.owner);
         ctx.sessionState?.set(
-          { version: 1, turnId: turn.turnId, completed: true } satisfies TodoSessionMarker,
+          { version: 2, turnId: turn.turnId, completed: true, items: current?.items ?? [] } satisfies TodoSessionState,
           turn.owner,
         );
       },
@@ -341,21 +303,12 @@ export class TodoPlugin implements MicaPlugin {
         }
         if (action === 'clear') {
           const session = identity(owner);
-          if (session?.persistent && ctx.paths?.config) {
+          if (session?.persistent && ctx.sessionState) {
             if (current.live && current.turnId) {
               saveCheckpoint(owner, current, []);
             } else {
-              const lease = micaSession.acquireTurnLease(session.id);
-              if (!lease) {
-                ctx.ui?.showMessage('Todo list is in use by another process.');
-                return { ok: false, error: 'Todo list is in use by another process.' };
-              }
-              try {
-                const stored = readTodoCheckpoint(ctx.paths.config, session.id);
-                if (stored) writeTodoCheckpoint(ctx.paths.config, { ...stored, items: [] });
-              } finally {
-                lease.release();
-              }
+              const stored = loadCheckpoint(owner);
+              if (stored) ctx.sessionState.set({ ...stored, items: [] }, owner);
             }
           }
           patch(owner, (state) => ({ ...state, items: [] }));

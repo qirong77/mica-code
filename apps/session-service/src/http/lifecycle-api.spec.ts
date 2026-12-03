@@ -1,0 +1,119 @@
+import { describe, expect, it } from 'bun:test';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { openUserDatabase, ObjectStore } from '../storage/index.js';
+import { AccountObjects } from '../application/account-objects.js';
+import { StorageRepositoryAdapter } from '../application/storage-adapter.js';
+import { createSessionServer } from './server.js';
+
+async function fixture() {
+  const root = await mkdtemp(join(tmpdir(), 'session-lifecycle-'));
+  const db = await openUserDatabase(root, 'user');
+  const files = new AccountObjects(db.sessions, new ObjectStore(root, 'user'));
+  const server = createSessionServer({ repository: new StorageRepositoryAdapter(db.sessions, files), objects: files }, { pluginData: db.pluginData });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  if (!address || typeof address === 'string') throw new Error('server did not bind');
+  const base = `http://127.0.0.1:${address.port}`;
+  const request = async (path: string, body?: unknown, method = body === undefined ? 'GET' : 'POST') => {
+    const response = await fetch(base + path, { method, headers: { 'content-type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+    return { response, json: (await response.json()) as { data?: any; error?: any } };
+  };
+  return { root, db, server, request };
+}
+
+describe('session lifecycle and account usage API', () => {
+  it('forks live normalized content and plugin/object refs without usage', async () => {
+    const f = await fixture();
+    try {
+      await f.request('/v1/sessions', { id: 'source', title: 'source', cwd: '/work' });
+      const lease = (await f.request('/v1/sessions/source/lease', { ownerId: 'writer' })).json.data.id;
+      await f.request('/v1/sessions/source/append', { leaseId: lease, expectedRevision: 0, message: { id: 'm', role: 'assistant' } });
+      await f.request('/v1/sessions/source/append', { leaseId: lease, expectedRevision: 1, messageId: 'm', part: { partType: 'text', inlinePayload: 'live' } });
+      const uploaded = await fetch((await f.request('/health')).response.url.replace('/health', '/v1/objects'), {
+        method: 'POST', body: 'object payload',
+      });
+      const hash = (await uploaded.json() as { data: { hash: string } }).data.hash;
+      await f.request('/v1/sessions/source/append', {
+        leaseId: lease, expectedRevision: 2, messageId: 'm',
+        part: { partType: 'attachment', objectHash: hash },
+      });
+      await f.request('/v1/sessions/source/usage', { idempotencyKey: 'source-use', totalTokens: 9 });
+      await f.request('/v1/sessions/source/plugins/p/overrides', { expectedVersion: 0, value: { enabled: true } }, 'PUT');
+      const fork = await f.request('/v1/sessions/source/fork', { id: 'forked' }, 'POST');
+      expect(fork.response.status).toBe(201);
+      expect(fork.json.data.id).toBe('forked');
+      const detail = (await f.request('/v1/sessions/forked')).json.data;
+      expect(detail.messages[0].parts[0].inlinePayload).toBe('live');
+      expect(detail.messages[0].parts[1].objectHash).toBe(hash);
+      expect(detail.usageEvents).toEqual([]);
+      expect(detail.parentSessionId).toBeNull();
+      expect((await f.request('/v1/sessions/forked/plugins/p/overrides')).json.data.value).toEqual({ enabled: true });
+    } finally { await new Promise<void>((r) => f.server.close(() => r())); f.db.close(); await rm(f.root, { recursive: true, force: true }); }
+  });
+
+  it('requires lease/revision for metadata changes, enforces acyclic parents and tombstones deletes', async () => {
+    const f = await fixture();
+    try {
+      for (const id of ['a', 'b']) await f.request('/v1/sessions', { id });
+      const lease = (await f.request('/v1/sessions/a/lease', { ownerId: 'writer' })).json.data.id;
+      expect((await f.request('/v1/sessions/a', { leaseId: lease, expectedRevision: 1, title: 'x' }, 'PATCH')).response.status).toBe(409);
+      expect((await f.request('/v1/sessions/a', { leaseId: lease, expectedRevision: 0, parentSessionId: 'b' }, 'PATCH')).response.status).toBe(200);
+      const bLease = (await f.request('/v1/sessions/b/lease', { ownerId: 'writer' })).json.data.id;
+      expect((await f.request('/v1/sessions/b', { leaseId: bLease, expectedRevision: 0, parentSessionId: 'a' }, 'PATCH')).response.status).toBe(409);
+      await f.request('/v1/sessions/a/usage', { idempotencyKey: 'keep-ledger', totalTokens: 3 });
+      const deleted = await f.request('/v1/sessions/a', { leaseId: lease, expectedRevision: 1 }, 'DELETE');
+      expect(deleted.response.status).toBe(200);
+      expect((await f.request('/v1/sessions/a')).response.status).toBe(404);
+      expect((await f.request('/v1/sessions')).json.data.sessions.map((x: any) => x.id)).not.toContain('a');
+      expect((await f.request('/v1/usage?sessionId=a')).json.data.usageEvents).toHaveLength(1);
+    } finally { await new Promise<void>((r) => f.server.close(() => r())); f.db.close(); await rm(f.root, { recursive: true, force: true }); }
+  });
+
+  it('records sessionless plugin/helper receipts with stable dedupe and cursor pagination', async () => {
+    const f = await fixture();
+    try {
+      for (const key of ['p1', 'p2']) {
+        const first = await f.request('/v1/usage', { idempotencyKey: key, source: 'plugin', pluginId: 'notes', model: 'm', outputTokens: 2, totalTokens: 3, cwd: '/repo' });
+        expect(first.response.status).toBe(200);
+        const again = await f.request('/v1/usage', { idempotencyKey: key, source: 'plugin', pluginId: 'notes', totalTokens: 99 });
+        expect(again.json.data.id).toBe(first.json.data.id);
+      }
+      await f.request('/v1/usage', { idempotencyKey: 'h1', source: 'helper', helperId: 'compact', totalTokens: 1 });
+      const page = await f.request('/v1/usage?standalone=true&limit=2');
+      expect(page.json.data.usageEvents).toHaveLength(2);
+      expect(page.json.data.nextCursor).not.toBeNull();
+      const next = await f.request(`/v1/usage?standalone=true&limit=2&cursor=${page.json.data.nextCursor}`);
+      expect(next.json.data.usageEvents).toHaveLength(1);
+    } finally { await new Promise<void>((r) => f.server.close(() => r())); f.db.close(); await rm(f.root, { recursive: true, force: true }); }
+  });
+
+  it('keeps checkpoint parent metadata visible and forks codec metadata without billing state', async () => {
+    const f = await fixture();
+    try {
+      await f.request('/v1/sessions', { id: 'parent' });
+      await f.request('/v1/sessions', { id: 'child', metadata: { codecVersion: 4, model: 'opus', turnState: 'running', lastUsage: { totalTokens: 99 } } });
+      const lease = (await f.request('/v1/sessions/child/lease', { ownerId: 'writer' })).json.data.id;
+      const checkpoint = await f.request('/v1/sessions/child/checkpoint', {
+        leaseId: lease, expectedRevision: 0, keepMessages: 0, messages: [],
+        metadata: { codecVersion: 4, model: 'opus', parentSessionId: 'parent', turnState: 'running', lastUsage: { totalTokens: 99 } },
+      });
+      expect(checkpoint.response.status).toBe(200);
+      expect(checkpoint.json.data.parentSessionId).toBe('parent');
+      expect(checkpoint.json.data.metadata.model).toBe('opus');
+      const parentLease = (await f.request('/v1/sessions/parent/lease', { ownerId: 'writer' })).json.data.id;
+      const cycle = await f.request('/v1/sessions/parent', { leaseId: parentLease, expectedRevision: 0, parentSessionId: 'child' }, 'PATCH');
+      expect(cycle.response.status).toBe(409);
+
+      const fork = await f.request('/v1/sessions/child/fork', { id: 'fork' });
+      expect(fork.response.status).toBe(201);
+      const detail = (await f.request('/v1/sessions/fork')).json.data;
+      expect(detail.parentSessionId).toBeNull();
+      expect(detail.metadata).toMatchObject({ id: 'fork', codecVersion: 4, model: 'opus', parentSessionId: null });
+      expect(detail.metadata.turnState).toBe('completed');
+      expect(detail.metadata.lastUsage).toBeUndefined();
+      expect(detail.usageEvents).toEqual([]);
+    } finally { await new Promise<void>((r) => f.server.close(() => r())); f.db.close(); await rm(f.root, { recursive: true, force: true }); }
+  });
+});

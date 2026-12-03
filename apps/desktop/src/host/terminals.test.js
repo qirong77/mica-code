@@ -63,6 +63,14 @@ describe('mica CLI resolution', () => {
     ).toBeNull()
   })
 
+  it('can require an explicit executable for cloud session writes', () => {
+    const home = makeHome()
+    makeMica(home)
+    expect(resolveMicaExecutable({ env: {}, homeDirectory: home, requireExplicit: true })).toBeNull()
+    const explicit = makeMica(home, 'tools/cloud-mica')
+    expect(resolveMicaExecutable({ env: { MICA_CLI_PATH: explicit }, homeDirectory: home, requireExplicit: true })).toBe(explicit)
+  })
+
   // Windows has no executable bit (every file reports 0o100666), and the real binary
   // sits in ~/.local/lib/mica behind a mica.cmd shim in ~/.local/bin.
   it('accepts an un-chmodded .exe on Windows', () => {

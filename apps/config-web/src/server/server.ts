@@ -9,6 +9,8 @@ import { writeConfigWebState } from './singleton.js';
 import { resolveConfigWebAdvertisedUrl, resolveConfigWebBindHost } from './publicUrl.js';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ConfigConflictError, loadConfig } from '@packages/mica-config/configStore.js';
+import { SettingsServiceError } from '@packages/mica-config/settingsClient.js';
 
 const IDLE_EXIT_DELAY_MS = 30_000;
 
@@ -36,6 +38,12 @@ export type RunningConfigWebServer = {
 
 /** Dev serves the page through Vite. Both modes use the same API and heartbeat. */
 export async function startConfigWebServer(options: ConfigWebServerOptions): Promise<RunningConfigWebServer> {
+  try {
+    // 云模式从服务装载，本机模式从 $MICA_HOME/settings.sqlite3 装载；两条路都不读配置文件。
+    await loadConfig();
+  } catch (error) {
+    throw new Error(`配置页无法装载配置：${error instanceof Error ? error.message : String(error)}`);
+  }
   const preferredPort = options.preferredPort ?? readPreferredPort();
   const bindHost = resolveConfigWebBindHost();
   const persistent = process.env.MICA_CONFIG_WEB_PERSIST === '1';
@@ -133,6 +141,9 @@ export async function handleConfigApi(request: Request, url = new URL(request.ur
     }
     return json(await runConfigWebAction(action, input));
   } catch (error) {
+    if (error instanceof ConfigConflictError || (error instanceof SettingsServiceError && error.status === 409)) {
+      return json({ error: '配置已在别处被修改，请刷新后再保存' }, 409);
+    }
     return json(
       { error: error instanceof Error ? error.message : String(error) },
       url.pathname === httpRoutes.readSessionDetails.path ? 404 : 400,

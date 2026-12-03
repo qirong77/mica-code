@@ -285,7 +285,7 @@ export function CapabilitiesPage({ runtime }: { runtime?: ConfigWebCapabilitiesR
       title="Capabilities"
       description={L.description}
       path={
-        tab === 'prompts' ? 'prompt-controls.json' : 'config.json · capabilityDefaults'
+        tab === 'prompts' ? 'settings://prompt-controls' : 'settings://config#capabilityDefaults'
       }
       actions={
         <div className="toolbar">

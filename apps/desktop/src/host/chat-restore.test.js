@@ -1,7 +1,9 @@
 import { afterAll, afterEach, beforeEach, expect, it, mock } from 'bun:test'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { reloadConfig } from '@packages/mica-config/configStore.js'
+import { seedLocalSettings } from '@packages/mica-config/localSettings.js'
 import * as electron from '../server/electron-shim.js'
 import * as sessionReader from './session-reader.js'
 import * as sessionLease from './session-lease.js'
@@ -25,12 +27,12 @@ const idle = { running: false, remoteRunning: false, sessionId: null, events: []
 
 let home
 const previousHome = process.env.MICA_HOME
-beforeEach(() => {
+beforeEach(async () => {
   home = mkdtempSync(join(tmpdir(), 'mica-chat-restore-'))
   process.env.MICA_HOME = home
-  writeFileSync(join(home, 'config.json'), JSON.stringify({
-    providers: [provider], defaultModel: { provider: provider.id, model: meta.model }
-  }))
+  // 宿主读配置走已装载的账号文档：测试里给它一份隔离 home 的本机配置。
+  seedLocalSettings(home, { config: { providers: [provider], mcpServers: {} } })
+  await reloadConfig()
   readSession.mockReset().mockResolvedValue({ history: rows, meta })
   hasLiveTurnLease.mockReset().mockReturnValue(false)
 })

@@ -5,7 +5,6 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { logger } from '@packages/mica-diagnostics/index.js';
 import type { McpServerConfig } from './config.js';
-import { MCP_CONFIG_PATH } from './config.js';
 
 export interface McpToolInfo {
   name: string;
@@ -16,7 +15,6 @@ export interface McpToolInfo {
 export interface McpServerStatus {
   name: string;
   url: string;
-  configPath: string;
   status: 'connecting' | 'connected' | 'failed';
   toolCount: number;
   tools: McpToolInfo[];
@@ -78,7 +76,6 @@ async function createConnection(
   updateServerStatus({
     name,
     url: getConfigLabel(config),
-    configPath: MCP_CONFIG_PATH,
     status: 'connecting',
     toolCount: 0,
     tools: [],
@@ -173,7 +170,6 @@ export function markServerConnected(name: string, url: string, toolCount: number
   updateServerStatus({
     name,
     url,
-    configPath: MCP_CONFIG_PATH,
     status: 'connected',
     toolCount,
     tools,
@@ -184,7 +180,6 @@ export function markServerFailed(name: string, url: string, error: string) {
   updateServerStatus({
     name,
     url,
-    configPath: MCP_CONFIG_PATH,
     status: 'failed',
     toolCount: 0,
     tools: [],

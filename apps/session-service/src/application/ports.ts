@@ -1,0 +1,115 @@
+/** Public boundary between the HTTP/application layer and persistence.
+ *
+ * The HTTP service deliberately knows nothing about SQLite (or any other
+ * database).  The storage implementation can therefore be replaced by a
+ * PostgreSQL adapter later without changing the wire API.
+ */
+
+export interface SessionRecord {
+  id: string;
+  userId?: string;
+  title?: string | null;
+  cwd?: string | null;
+  parentSessionId?: string | null;
+  status?: string;
+  revision: number;
+  contentRevision?: number;
+  createdAt?: number;
+  updatedAt?: number;
+  [key: string]: unknown;
+}
+
+export interface SessionListResult {
+  sessions: SessionRecord[];
+  nextCursor?: string | null;
+}
+
+export interface MutationContext {
+  operationId?: string;
+  expectedRevision?: number;
+}
+
+export interface LifecycleRepository {
+  forkSession(sessionId: string, body: Record<string, unknown>): Promise<unknown>;
+  patchSession(sessionId: string, body: Record<string, unknown>): Promise<unknown>;
+  deleteSession(sessionId: string, body: Record<string, unknown>): Promise<unknown>;
+  recordAccountUsage(body: Record<string, unknown>): Promise<unknown>;
+  listAccountUsage(query: { cursor?: string; limit?: number; sessionId?: string | null; source?: 'session' | 'plugin' | 'helper' | 'delegation' }): Promise<unknown>;
+}
+
+/**
+ * Application-facing repository contract.  Lifecycle v4 is part of the
+ * service, not an optional add-on: requiring it here prevents the HTTP router
+ * and a concrete adapter from drifting apart again.
+ */
+export interface SessionRepository extends LifecycleRepository {
+  createSession(input: Record<string, unknown> & MutationContext): Promise<SessionRecord>;
+  listSessions(input: { cursor?: string; limit?: number }): Promise<SessionListResult | SessionRecord[]>;
+  getSession(sessionId: string): Promise<SessionRecord | null>;
+  acquireLease(input: Record<string, unknown> & MutationContext & { sessionId: string }): Promise<unknown>;
+  releaseLease?(input: Record<string, unknown> & MutationContext & { sessionId: string }): Promise<unknown>;
+  appendTurn(input: Record<string, unknown> & MutationContext & { sessionId: string }): Promise<unknown>;
+  append(input: Record<string, unknown> & MutationContext & { sessionId: string }): Promise<unknown>;
+  recordUsage(input: Record<string, unknown> & MutationContext & { sessionId: string }): Promise<unknown>;
+  compact(input: Record<string, unknown> & MutationContext & { sessionId: string }): Promise<unknown>;
+  checkpoint(input: Record<string, unknown> & MutationContext & { sessionId: string }): Promise<unknown>;
+  listChanges(input: { cursor?: string; limit?: number }): Promise<unknown>;
+}
+
+export const JSON_LIMIT = 2 * 1024 * 1024;
+
+export interface SettingRecord {
+  key: string;
+  revision: number;
+  value: unknown;
+  updatedAt: number;
+}
+
+export interface SettingsRepository {
+  getSetting(key: string): SettingRecord;
+  putSetting(key: string, value: unknown, expectedRevision?: number): SettingRecord;
+}
+
+export interface StoredObject {
+  hash: string;
+  size: number;
+  mimeType?: string;
+  key?: string;
+  [key: string]: unknown;
+}
+
+export interface ObjectStore {
+  put(data: Uint8Array, metadata?: { mimeType?: string; operationId?: string }): Promise<StoredObject>;
+  get(hash: string): Promise<{ data: Uint8Array; mimeType?: string } | Uint8Array | null>;
+}
+
+export interface SessionServiceDependencies {
+  repository: SessionRepository;
+  objects: ObjectStore;
+}
+
+export class ServiceError extends Error {
+  readonly status: 404 | 409 | 422 | 500;
+  readonly code: string;
+  readonly details?: unknown;
+
+  constructor(status: 404 | 409 | 422 | 500, code: string, message: string, details?: unknown) {
+    super(message);
+    this.name = 'ServiceError';
+    this.status = status;
+    this.code = code;
+    this.details = details;
+  }
+}
+
+export function notFound(message: string, details?: unknown): ServiceError {
+  return new ServiceError(404, 'not_found', message, details);
+}
+
+export function conflict(message: string, details?: unknown): ServiceError {
+  return new ServiceError(409, 'conflict', message, details);
+}
+
+export function invalid(message: string, details?: unknown): ServiceError {
+  return new ServiceError(422, 'invalid_request', message, details);
+}

@@ -1,5 +1,5 @@
+import { configDocument } from '@packages/mica-config/index.js';
 import { readFile } from 'node:fs/promises';
-import { micaConfig } from '@packages/mica-config/index.js';
 
 export interface McpStdioServerConfig {
   command: string;
@@ -20,8 +20,6 @@ export type McpServerConfig = McpHttpServerConfig | McpStdioServerConfig;
 type McpConfig = {
   mcpServers?: Record<string, McpServerConfig>;
 };
-
-export const MCP_CONFIG_PATH = micaConfig.path;
 
 /**
  * 展开 url / headers 里的 `${VAR}` 与 `${VAR:-默认值}`。
@@ -51,27 +49,30 @@ function expandServerEnv(config: McpServerConfig, env: NodeJS.ProcessEnv): McpSe
   return expanded;
 }
 
-export async function loadMcpConfig(path = MCP_CONFIG_PATH): Promise<Record<string, McpServerConfig>> {
-  try {
-    return await readMcpConfig(path);
-  } catch {
-    return {};
-  }
+/** Read the loaded document; never fall back to files or start a network request. */
+export async function loadMcpConfig(): Promise<Record<string, McpServerConfig>> {
+  return normalizeMcpServers((configDocument() as McpConfig).mcpServers);
 }
 
-export async function readMcpConfig(
+/**
+ * 会话级 `--mcp-config` 文件（桌面端受控浏览器 / 终端用的临时端点）。
+ *
+ * 它不是用户配置：由宿主为某一条会话生成，用完即弃，所以仍然按文件读，
+ * 不进 `settings://config`，也不被配置页看到。
+ */
+export async function readSessionMcpConfig(
   path: string,
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<Record<string, McpServerConfig>> {
-  const raw = await readFile(path, 'utf-8');
-  const parsed = JSON.parse(raw) as McpConfig;
-  if (!parsed || typeof parsed !== 'object' || !parsed.mcpServers || typeof parsed.mcpServers !== 'object') {
-    return {};
-  }
-  return Object.fromEntries(
-    Object.entries(parsed.mcpServers).map(([name, config]) => [
-      name,
-      config && typeof config === 'object' ? expandServerEnv(config, env) : config,
-    ]),
-  );
+  const parsed = JSON.parse(await readFile(path, 'utf-8')) as McpConfig;
+  return normalizeMcpServers(parsed.mcpServers, env);
+}
+
+/** Expand only runtime URL/header values, not the saved definitions. Also used for session overlays. */
+export function normalizeMcpServers(
+  servers: Record<string, McpServerConfig> | undefined,
+  env: NodeJS.ProcessEnv = process.env,
+): Record<string, McpServerConfig> {
+  if (!servers || typeof servers !== 'object' || Array.isArray(servers)) return {};
+  return Object.fromEntries(Object.entries(servers).map(([name, config]) => [name, expandServerEnv(config, env)]));
 }

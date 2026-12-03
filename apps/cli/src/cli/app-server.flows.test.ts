@@ -1,3 +1,4 @@
+import { localCliEnv, readLocalConfig, seedLocalSettings } from './testSettings.js';
 import { describe, expect, it } from 'vitest';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
@@ -581,30 +582,35 @@ type Host = {
   closePromise: Promise<{ code: number | null; signal: string | null }>;
 };
 
+function readFixtureConfig(home: string): {
+  providers: Array<Record<string, unknown>>;
+  defaultModel?: { provider: string; model: string; effort: string };
+} {
+  const value = readLocalConfig(home);
+  const stored = value === null ? null : { value };
+  if (!stored) throw new Error(`Missing config fixture for ${home}`);
+  return stored.value as ReturnType<typeof readFixtureConfig>;
+}
+
 function makeHome(tag: string): string {
   const home = join(tmpdir(), `mica-appserver-flow-${process.pid}-${tag}`);
   rmSync(home, { recursive: true, force: true });
   mkdirSync(home, { recursive: true });
-  writeFileSync(
-    join(home, 'config.json'),
-    JSON.stringify(
-      {
-        providers: [
-          {
-            id: 'mock',
-            name: 'Mock',
-            protocol: 'openai_responses',
-            api_base: currentMock().baseUrl,
-            api_key: 'test-key',
-            models: ['mock-chat'],
-            effortLevels: ['low', 'medium', 'high'],
-          },
-        ],
-      },
-      null,
-      2,
-    ),
-  );
+  seedLocalSettings(home, {
+    config: {
+      providers: [
+        {
+          id: 'mock',
+          name: 'Mock',
+          protocol: 'openai_responses',
+          api_base: currentMock().baseUrl,
+          api_key: 'test-key',
+          models: ['mock-chat'],
+          effortLevels: ['low', 'medium', 'high'],
+        },
+      ],
+    },
+  });
   mkdirSync(join(home, 'sessions'), { recursive: true });
   // 这些用例量的是 turn 机制（请求顺序、排队、中断），不是起标题或回复摘要：这两类
   // 插件会在轮前/轮后复用 mock 模型，污染「最后一次主请求」的断言。插件各有独立回归。
@@ -619,54 +625,44 @@ function makeHome(tag: string): string {
  */
 function makeHomeWithoutEffortLevels(tag: string): string {
   const home = makeHome(tag);
-  writeFileSync(
-    join(home, 'config.json'),
-    JSON.stringify(
-      {
-        providers: [
-          {
-            id: 'mock',
-            name: 'Mock',
-            protocol: 'openai_responses',
-            api_base: currentMock().baseUrl,
-            api_key: 'test-key',
-            models: ['mock-chat'],
-          },
-        ],
-      },
-      null,
-      2,
-    ),
-  );
+  seedLocalSettings(home, {
+    config: {
+      providers: [
+        {
+          id: 'mock',
+          name: 'Mock',
+          protocol: 'openai_responses',
+          api_base: currentMock().baseUrl,
+          api_key: 'test-key',
+          models: ['mock-chat'],
+        },
+      ],
+    },
+  });
   return home;
 }
 
 /** A gated stdio MCP initialization proves event order without depending on host boot speed. */
 function makeHomeWithSlowMcp(tag: string): string {
   const home = makeHome(tag);
-  writeFileSync(
-    join(home, 'config.json'),
-    JSON.stringify(
-      {
-        providers: [
-          {
-            id: 'mock',
-            name: 'Mock',
-            protocol: 'openai_responses',
-            api_base: currentMock().baseUrl,
-            api_key: 'test-key',
-            models: ['mock-chat'],
-            effortLevels: ['low', 'medium', 'high'],
-          },
-        ],
-        mcpServers: {
-          slow: { command: process.execPath, args: [join(home, 'slow-mcp-server.mjs')] },
+  seedLocalSettings(home, {
+    config: {
+      providers: [
+        {
+          id: 'mock',
+          name: 'Mock',
+          protocol: 'openai_responses',
+          api_base: currentMock().baseUrl,
+          api_key: 'test-key',
+          models: ['mock-chat'],
+          effortLevels: ['low', 'medium', 'high'],
         },
+      ],
+      mcpServers: {
+        slow: { command: process.execPath, args: [join(home, 'slow-mcp-server.mjs')] },
       },
-      null,
-      2,
-    ),
-  );
+    },
+  });
   writeFileSync(
     join(home, 'slow-mcp-server.mjs'),
     [
@@ -702,7 +698,7 @@ function spawnHost(tag: string, extraArgs: string[] = [], homeOverride?: string)
     [...(process.env.MICA_BIN ? [] : ['apps/cli/src/index.ts']), 'app-server', '--dir', cwd, ...extraArgs],
     {
       cwd: ROOT,
-      env: { ...process.env, MICA_HOME: home },
+      env: localCliEnv({ MICA_HOME: home }),
       stdio: ['pipe', 'pipe', 'pipe'],
     },
   );
@@ -814,7 +810,7 @@ function runCli(
       [...(process.env.MICA_BIN ? [] : ['apps/cli/src/index.ts']), ...args],
       {
         cwd: ROOT,
-        env: { ...process.env, ...env },
+        env: localCliEnv(env),
         stdio: ['ignore', 'pipe', 'pipe'],
       },
     );
@@ -905,10 +901,10 @@ suite('mica app-server real-user flows (mock provider)', () => {
     await new Promise<void>((resolve) => second.server.listen(0, '127.0.0.1', resolve));
     try {
       const { port } = second.server.address() as AddressInfo;
-      const path = join(host.home, 'config.json');
-      const config = JSON.parse(readFileSync(path, 'utf8'));
+      const home = host.home;
+      const config = readFixtureConfig(home);
       config.providers.push({ ...config.providers[0], id: 'relay', models: ['vendor/model'], api_base: `http://127.0.0.1:${port}/v1` });
-      writeFileSync(path, JSON.stringify(config));
+      seedLocalSettings(home, { config });
       await send(host, 1, 'turn/start', { input: [{ type: 'text', text: 'hello' }], model: 'relay/vendor/model' });
       const started = await waitFor(host, (m) => m.method === 'turn/started', 'turn started');
       const turnId = (started.params?.turn as { id: string }).id;
@@ -917,7 +913,7 @@ suite('mica app-server real-user flows (mock provider)', () => {
       expect(second.state.requests[0]?.model).toBe('vendor/model');
       expect(mock.state.requests).toHaveLength(0);
       config.providers[1].api_base = currentMock().baseUrl;
-      writeFileSync(path, JSON.stringify(config));
+      seedLocalSettings(home, { config });
       await send(host, 2, 'turn/start', { input: [{ type: 'text', text: 'again' }], model: 'relay/vendor/model' });
       const next = await waitFor(host, (m) => m.method === 'turn/started' && (m.params?.turn as { id?: string })?.id !== turnId, 'second turn started');
       await waitFor(host, turnCompleted((next.params?.turn as { id: string }).id), 'second turn completed');
@@ -934,13 +930,13 @@ suite('mica app-server real-user flows (mock provider)', () => {
       async () => {
         const tag = `session-default-${configuredDefault}`;
         const home = makeHome(tag);
-        const config = JSON.parse(readFileSync(join(home, 'config.json'), 'utf8'));
+        const config = readFixtureConfig(home);
         config.providers[0].models = ['mock-first', 'mock-last-used'];
         config.providers.push({ ...config.providers[0], id: 'preferred', models: ['mock-default'] });
         if (configuredDefault) {
           config.defaultModel = { provider: 'preferred', model: 'mock-default', effort: 'high' };
         }
-        writeFileSync(join(home, 'config.json'), JSON.stringify(config));
+        seedLocalSettings(home, { config });
         writeFileSync(
           join(home, 'storage.json'),
           JSON.stringify({
@@ -1404,20 +1400,19 @@ suite('mica app-server real-user flows (mock provider)', () => {
 
   itE2E('invalid model overrides fail the request synchronously without changing the session model', async () => {
     const home = makeHome('turn-override-invalid');
-    const configPath = join(home, 'config.json');
-    const config = JSON.parse(readFileSync(configPath, 'utf8')) as { providers: Array<Record<string, unknown>> };
+    const config = readFixtureConfig(home);
     config.providers.push({
       ...config.providers[0],
       id: 'other',
       models: ['other-model'],
     });
-    writeFileSync(configPath, JSON.stringify(config));
+    seedLocalSettings(home, { config });
     const host = spawnHost('turn-override-invalid', [], home);
     hosts.push(host);
     await waitFor(host, hostReady, 'host ready', 30_000);
 
     config.providers.pop();
-    writeFileSync(configPath, JSON.stringify(config));
+    seedLocalSettings(home, { config });
     await send(host, 1, 'turn/start', {
       model: 'other/other-model',
       input: [{ type: 'text', text: 'deleted provider' }],
@@ -1446,15 +1441,14 @@ suite('mica app-server real-user flows (mock provider)', () => {
     const home = makeHome('cross-protocol-history');
     // Keep the recorded requests specific to this conversation.
     writeFileSync(join(home, 'plugins-state.json'), JSON.stringify({ disabled: ['session-rename'] }));
-    const configPath = join(home, 'config.json');
-    const config = JSON.parse(readFileSync(configPath, 'utf8')) as { providers: Array<Record<string, unknown>> };
+    const config = readFixtureConfig(home);
     config.providers.push({
       ...config.providers[0],
       id: 'chat',
       protocol: 'openai_chat_completions',
       models: ['mock-chat-completions'],
     });
-    writeFileSync(configPath, JSON.stringify(config));
+    seedLocalSettings(home, { config });
     const host = spawnHost('cross-protocol-history', [], home);
     hosts.push(host);
     await waitFor(host, hostReady, 'host ready', 30_000);
@@ -2318,7 +2312,7 @@ suite('mica app-server real-user flows (mock provider)', () => {
       mcpServers?: { name: string; status: string }[];
     };
 
-    // 桌面端把受控浏览器 / 终端按会话挂进 --mcp-config，它们不在用户的 config.json 里。
+    // 桌面端把受控浏览器 / 终端按会话挂进 --mcp-config，它们不在用户的配置文档 里。
     // 能力目录必须照样列出来，否则界面上看不到也关不掉这些内置 server。
     const home = makeHome('capabilities-pin');
     const mcpConfigPath = join(home, 'session-mcp.json');

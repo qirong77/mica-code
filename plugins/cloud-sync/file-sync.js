@@ -109,7 +109,7 @@ export function createFileSync(ctx, account) {
   }
 
   function enabled() {
-    return (ctx.settings.get().syncEnabled ?? 'true') === 'true';
+    return process.env.MICA_SESSION_SERVICE_URL === undefined && (ctx.settings.get().syncEnabled ?? 'true') === 'true';
   }
 
   function reconcileStatus(config) {

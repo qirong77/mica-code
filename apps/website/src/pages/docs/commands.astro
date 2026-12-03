@@ -99,6 +99,7 @@ const groups = [
     会调用模型生成摘要并重写模型历史。压缩完成后立即显示新的上下文估算，下一次请求回执会更新读数。已有请求仍可在用量统计中查看。
   </p>
   <CodeBlock code={'/context\n/compact\n/context detail'} lang="text" />
+  <p>设置 <code>MICA_SESSION_SERVICE_URL</code> 后，<code>mica compact --tool-results-only</code> 走云端会话服务的 lease/硬压缩（token 为 <code>MICA_SESSION_SERVICE_TOKEN</code>），不会回落本地 JSON。</p>
 
   <h3>分开处理两条思路</h3>
   <p>

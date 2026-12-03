@@ -279,6 +279,7 @@ function createWebApi(env) {
     shareView: isSharePath(window.location.pathname),
     sharePath: env.sharePath,
     shareEnabled: env.shareEnabled !== false,
+    cloudSessions: env.cloudSessions === true,
     platform: env.platform,
     homeDir: env.homeDir,
     windowsBuildNumber: env.windowsBuildNumber,

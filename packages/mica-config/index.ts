@@ -1,5 +1,4 @@
 import {
-  CONFIG_PATH,
   PROVIDER_PROTOCOLS,
   isProviderEnabled,
   providerForModel,
@@ -23,6 +22,7 @@ import {
   updateCapabilityDefaults,
 } from './config.js';
 import { runtimeEnv } from './runtimeEnv.js';
+import { configDocument, configRevision, flushConfigWrites, isConfigLoaded, loadConfig, reloadConfig, saveConfigDocument } from './configStore.js';
 import {
   MICA_STORAGE_PATH,
   appendInputHistory,
@@ -32,15 +32,22 @@ import {
 } from './micaStorage.js';
 
 export const micaConfig = {
-  path: CONFIG_PATH,
+  location: 'settings://config',
+  load: loadConfig,
+  reload: reloadConfig,
+  isLoaded: isConfigLoaded,
+  revision: configRevision,
+  document: configDocument,
+  saveDocument: saveConfigDocument,
+  flushWrites: flushConfigWrites,
   providerProtocols: PROVIDER_PROTOCOLS,
-  /** 从磁盘读取配置文件；缺失时会先写入默认配置。 */
+  /** 从 Session Service 装载配置；缺失时使用默认文档。 */
   read: readConfig,
   /** 读取内存中的当前配置快照。 */
   get: getConfig,
   /** 刷新服务商目录，不改变会话模型或其他运行时设置。 */
   refreshProviders,
-  /** 通过 updater 修改配置，同时同步写回磁盘。 */
+  /** 通过 updater 修改配置，同时排队写回服务。 */
   update: updateConfig,
   /** 从最新磁盘配置重置新会话的模型和 effort。 */
   resetSessionModelDefaults,
@@ -149,6 +156,11 @@ export {
   updateMicaStorage,
 } from './micaStorage.js';
 export type { MicaStorageFile } from './micaStorage.js';
+export {
+  ConfigConflictError, ConfigNotLoadedError, configDocument, configRevision, flushConfigWrites,
+  isConfigLoaded, loadConfig, reloadConfig, saveConfigDocument, onConfigWriteError,
+} from './configStore.js';
+export { getSetting, putSetting, resetSettingsTransport, setSettingsTransport, settingsServiceEnabled, SettingsServiceError } from './settingsClient.js';
 export {
   APP_NAME,
   CONFIG_DIR_NAME,

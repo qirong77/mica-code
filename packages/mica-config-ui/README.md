@@ -20,7 +20,7 @@ src/server/
   sessions.ts            浏览器宿主的会话读取、校验写入与缓存
   plugins.ts             插件页数据（官方 + 用户插件、启停状态、设置项与日志路径），两个宿主共用
   providerTest.ts        服务商配置的「测试连接」（一次真实的最小模型请求），两个宿主共用
-  configFiles.ts         config.json 读写与校验
+  configFiles.ts         settings://config 读写与校验
   paths.ts               $MICA_HOME 下的各路径
   conversation.ts        history → 可读对话项
   contextBreakdown.ts    history → 上下文逐条明细与类别汇总（运行时文本、图片与消息结构估算）
@@ -57,7 +57,7 @@ render(<ConfigWebApp />)
 
 `ConfigWebApp.capabilitiesRuntime` 是可选的会话适配器（`read()` / `setSelection()`）：桌面宿主绑定当前会话的 `mica/capabilities/get|set`，页面显示真实工具、完整入参 schema、技能归属、插件贡献及完整系统提示词。默认配置目录还会合并静态插件清单、清单技能与已发布索引；未运行的任意动态插件工具需要在当前会话加载后查看。
 
-Tools / Skills / MCP 的开关写 `config.capabilityDefaults`（有会话宿主时写该会话）。Plugins 与提示词控制页签的开关、正文覆盖与段落顺序写全局 `prompt-controls.json`，下一轮生效；默认 system 只读，其他基础段落与插件段落可按来源关闭、编辑、查看原文或恢复原文。正文与顺序自动保存，失败草稿在当前页面内存中跨设置导航保留并可重试；会话草稿绑定编辑时的目标，跨组件写入按目标串行。
+Tools / Skills / MCP 的开关写 `settings://config#capabilityDefaults`（有会话宿主时写该会话）。Plugins 与提示词控制页签的开关、正文覆盖与段落顺序写全局 `settings://prompt-controls`，下一轮生效；默认 system 只读，其他基础段落与插件段落可按来源关闭、编辑、查看原文或恢复原文。正文与顺序自动保存，失败草稿在当前页面内存中跨设置导航保留并可重试；会话草稿绑定编辑时的目标，跨组件写入按目标串行。
 
 Plugins 贡献页列官方与用户插件；宿主内部 `builtin.*` 能力在 Tools / 提示词控制中直接呈现。
 工具与技能来源用插件显示名，内置工具标「内置」。当前会话已确认某插件没有提示词贡献时，

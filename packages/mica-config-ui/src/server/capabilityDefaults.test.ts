@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -9,15 +9,20 @@ import { micaSkills } from '@packages/mica-skills/index.js';
 import { micaTools, writeToolCatalogProjection } from '@packages/mica-tools/index.js';
 import type { Skill } from '@packages/mica-skills/types.js';
 import { runConfigWebAction } from './actions.js';
-import { getCapabilityDefaultsDetails } from './capabilityDefaults.js';
+import { getCapabilityDefaultsDetails, writeCapabilityDefaults } from './capabilityDefaults.js';
+import { fakeSettings } from '@packages/mica-config/settingsTestFixture.js';
+import { resetSettingsTransport } from '@packages/mica-config/settingsClient.js';
 
 let previousHome: string | undefined;
 let testHome: string;
+let settings: ReturnType<typeof fakeSettings>;
 
-beforeEach(() => {
+beforeEach(async () => {
   previousHome = process.env.MICA_HOME;
   testHome = mkdtempSync(join(tmpdir(), 'mica-capability-defaults-'));
   process.env.MICA_HOME = testHome;
+  settings = fakeSettings();
+  await micaConfig.reload();
   vi.spyOn(micaSkills, 'getLoaded').mockReturnValue([]);
   vi.spyOn(micaMcp, 'loadConfig').mockResolvedValue({});
   vi.spyOn(micaTools, 'getCatalog').mockReturnValue([]);
@@ -31,12 +36,22 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  resetSettingsTransport();
+  vi.unstubAllEnvs();
   if (previousHome === undefined) delete process.env.MICA_HOME;
   else process.env.MICA_HOME = previousHome;
   rmSync(testHome, { recursive: true, force: true });
 });
 
 describe('default capability catalog', () => {
+  it('persists default selections in the config document and reads them back', async () => {
+    vi.mocked(micaConfig.readCapabilityDefaults).mockRestore();
+    const selection = { disabledSkills: ['skill'], disabledTools: ['tool'], disabledMcpServers: ['server'] };
+    expect(await writeCapabilityDefaults(selection)).toMatchObject(selection);
+    expect(settings.rows.get('config')?.value).toMatchObject({ capabilityDefaults: selection });
+    await micaConfig.reload();
+    expect(await getCapabilityDefaultsDetails()).toMatchObject(selection);
+  });
   it('lists manifest skills before a plugin has ever run, without importing its entry', async () => {
     const root = writePlugin('fresh', ['skills', 'single']);
     const grouped = writeSkill(join(root, 'skills', 'grouped'), 'grouped-skill', 'A grouped skill');
@@ -250,18 +265,18 @@ describe('prompt control config actions', () => {
     expect(await runConfigWebAction('readPromptControls')).toEqual({ version: 1, disabledPlugins: [], sections: {} });
     expect(await runConfigWebAction('writePromptControls', { controls })).toEqual(controls);
     expect(await runConfigWebAction('readPromptControls')).toEqual(controls);
-    expect(JSON.parse(readFileSync(join(testHome, 'prompt-controls.json'), 'utf-8'))).toEqual(controls);
+    expect(settings.rows.get('prompt-controls')).toEqual({ revision: 1, value: controls });
+    await micaConfig.reload();
+    expect(await runConfigWebAction('readPromptControls')).toEqual(controls);
   });
 
   it('rejects incomplete or invalid payloads without erasing saved controls', async () => {
     await runConfigWebAction('writePromptControls', { controls });
-    expect(() => runConfigWebAction('writePromptControls', {})).toThrow('controls must be object');
-    expect(() => runConfigWebAction('writePromptControls', { controls: [] })).toThrow('controls must be object');
-    expect(() =>
-      runConfigWebAction('writePromptControls', {
-        controls: { ...controls, sections: { 'plugin:todo/plan': { content: 42 } } },
-      }),
-    ).toThrow('content must be a string');
+    await expect(runConfigWebAction('writePromptControls', {})).rejects.toThrow('controls must be object');
+    await expect(runConfigWebAction('writePromptControls', { controls: [] })).rejects.toThrow('controls must be object');
+    await expect(runConfigWebAction('writePromptControls', {
+      controls: { ...controls, sections: { 'plugin:todo/plan': { content: 42 } } },
+    })).rejects.toThrow('content must be a string');
     expect(await runConfigWebAction('readPromptControls')).toEqual(controls);
   });
 });

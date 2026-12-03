@@ -30,6 +30,7 @@ import {
   verifyRemoteAccessPassword
 } from '../host/remote-access-core.js'
 import { readRemoteAccessPolicy, setRemoteAccessPort } from '../host/remote-access.js'
+import { loadConfig } from '@packages/mica-config/configStore.js'
 import { createNotifyServer } from '../host/notifyServer.js'
 import { disposeAllTerminals, registerTerminalIpc, setNotifyServer } from '../host/terminals.js'
 import {
@@ -39,6 +40,7 @@ import {
   sessionExists,
   setChatNotifyServer
 } from '../host/chat.js'
+import { cloudSessionsEnabled } from '../host/chat-session-read.js'
 import {
   registerBrowserControlIpc,
   setBrowserControlBroadcaster,
@@ -397,7 +399,7 @@ function remoteGate(req, pathname) {
     policy,
     pathname: pathname ?? '',
     hasAccess: hasScopeToken(cookies, policy, 'access'),
-    hasShare: hasScopeToken(cookies, policy, 'share'),
+    hasShare: !cloudSessionsEnabled() && hasScopeToken(cookies, policy, 'share'),
     shareLink: Boolean(shareLinkSessionId(req?.url))
   })
 }
@@ -793,7 +795,7 @@ export async function startDesktopServer(options = {}) {
     servePage: (req, res, allowed) => servePluginPage(req, res, rendererRoot, allowed)
   })
 
-  const sharing = options.sharing !== false
+  const sharing = !cloudSessionsEnabled() && options.sharing !== false
   const attachmentUploads = createAttachmentUploads({ sendJson })
   const server = createServer(
     createRequestHandler({ rendererRoot, sharing, browserProxy, terminalProxy, controlMcp, pluginMcpRoute, pluginWebRoute, pluginApiRoute, attachmentUploads })
@@ -1054,6 +1056,7 @@ function createRequestHandler({
               // access:info 里另有一份「别人能连到」的地址）。
               sharePath: SHARE_BASE_PATH,
               shareEnabled: sharing,
+              cloudSessions: cloudSessionsEnabled(),
               windowsBuildNumber:
                 process.platform === 'win32'
                   ? Number.parseInt(osRelease().split('.')[2], 10) || null
@@ -1106,6 +1109,8 @@ function lanAddresses(port) {
 }
 
 async function main() {
+  // 配置在账号的 Session Service 里：先装载再起服务，配置页与主机侧读的都是这一份内存快照。
+  await loadConfig()
   const options = parseArgs(process.argv.slice(2))
   const running = await startDesktopServer(options)
   runtimeLog.info('ready', {

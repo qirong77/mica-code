@@ -30,10 +30,12 @@ function candidateDirs(platform, homeDirectory) {
 export function resolveMicaExecutable({
   env = process.env,
   homeDirectory = os.homedir(),
-  platform = process.platform
+  platform = process.platform,
+  requireExplicit = false
 } = {}) {
   const explicit = (env.MICA_CLI_PATH || '').trim()
-  if (explicit && isExecutable(explicit, platform)) return explicit
+  if (explicit && (!requireExplicit || path.isAbsolute(explicit)) && isExecutable(explicit, platform)) return explicit
+  if (requireExplicit) return null
   // Names outer: a `mica.exe` anywhere beats a `mica.cmd` shim in another directory.
   for (const name of candidateNames(platform)) {
     for (const dir of candidateDirs(platform, homeDirectory)) {

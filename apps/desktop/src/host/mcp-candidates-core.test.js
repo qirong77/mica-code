@@ -3,6 +3,8 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createServer } from 'node:http'
+import { reloadConfig } from '@packages/mica-config/configStore.js'
+import { seedLocalSettings } from '@packages/mica-config/localSettings.js'
 import { createControlMcpHandler } from './control-mcp.js'
 import { listMcpCandidates } from './mcp-candidates-core.js'
 import { clearMcpProbeCache, probeMcpServers } from './mcp-probe.js'
@@ -11,15 +13,20 @@ const previousHome = process.env.MICA_HOME
 let base
 let home
 
-function writeConfig(mcpServers) {
-  writeFileSync(join(home, 'config.json'), JSON.stringify({ mcpServers }, null, 2), 'utf-8')
+async function writeConfig(mcpServers) {
+  // 配置是账号文档（这里落在隔离 home 的 settings.sqlite3），写完让内存快照重新装载。
+  seedLocalSettings(home, { config: { providers: [], mcpServers } })
+  await reloadConfig()
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   base = mkdtempSync(join(tmpdir(), 'mica-mcp-candidates-'))
   home = join(base, 'home')
   mkdirSync(home, { recursive: true })
   process.env.MICA_HOME = home
+  // 每个测试从"没有任何用户 MCP server"开始：默认模板里那条 sequential-thinking 不该漏进来。
+  seedLocalSettings(home, { config: { providers: [], mcpServers: {} } })
+  await reloadConfig()
 })
 
 afterEach(() => {
@@ -30,8 +37,8 @@ afterEach(() => {
 })
 
 describe('composer MCP candidates', () => {
-  it('lists every configured server by name without connecting', () => {
-    writeConfig({
+  it('lists every configured server by name without connecting', async () => {
+    await writeConfig({
       'mica-terminal': { type: 'http', url: 'http://127.0.0.1:1/mcp/terminal' },
       'sequential-thinking': { command: 'npx', args: ['-y', 'server'] }
     })
@@ -43,18 +50,18 @@ describe('composer MCP candidates', () => {
         type: 'http',
         url: 'http://127.0.0.1:1/mcp/terminal',
         tools: [],
-        source: { kind: 'config', label: 'config.json', detail: join(home, 'config.json') }
+        source: { kind: 'config', label: 'settings://config', detail: 'settings://config#mcpServers' }
       },
       {
         name: 'sequential-thinking',
         type: 'stdio',
         tools: [],
-        source: { kind: 'config', label: 'config.json', detail: join(home, 'config.json') }
+        source: { kind: 'config', label: 'settings://config', detail: 'settings://config#mcpServers' }
       }
     ])
   })
 
-  it('lists the built-in control servers without any user config', () => {
+  it('lists the built-in control servers without any user config', async () => {
     const previous = {
       browser: process.env.MICA_BROWSER_SOCKET,
       terminal: process.env.MICA_TERMINAL_SOCKET,
@@ -64,7 +71,7 @@ describe('composer MCP candidates', () => {
     process.env.MICA_TERMINAL_SOCKET = '/tmp/mica-terminal.sock'
     process.env.MICA_DESKTOP_ORIGIN = 'http://127.0.0.1:8787'
     try {
-      // 没有 config.json 也要列出来：内置能力不该要求用户抄一份配置
+      // 配置里没有 mcpServers 也要列出来：内置能力不该要求用户抄一份配置
       expect(listMcpCandidates()).toEqual([
         {
           name: 'mica-browser',
@@ -83,7 +90,7 @@ describe('composer MCP candidates', () => {
       ])
 
       // 用户自己抄一份同名的：内置的那份带 owner 头，仍然以它为准
-      writeConfig({ 'mica-browser': { type: 'http', url: 'http://127.0.0.1:1/mcp/x' } })
+      await writeConfig({ 'mica-browser': { type: 'http', url: 'http://127.0.0.1:1/mcp/x' } })
       expect(listMcpCandidates().filter((server) => server.name === 'mica-browser')).toHaveLength(1)
       expect(listMcpCandidates()[0].url).toBe('http://127.0.0.1:8787/mcp/browser')
     } finally {
@@ -98,10 +105,11 @@ describe('composer MCP candidates', () => {
     }
   })
 
-  it('returns nothing when the config file is missing or broken', () => {
+  it('returns nothing when the config document has no mcpServers', async () => {
     expect(listMcpCandidates()).toEqual([])
 
-    writeFileSync(join(home, 'config.json'), '{ not json', 'utf-8')
+    seedLocalSettings(home, { config: { providers: [], mcpServers: [] } })
+    await reloadConfig()
     expect(listMcpCandidates()).toEqual([])
   })
 
@@ -133,7 +141,7 @@ describe('composer MCP candidates', () => {
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
     const { port } = server.address()
     const config = { type: 'http', url: `http://127.0.0.1:${port}/mcp/browser` }
-    writeConfig({ 'mica-browser': config })
+    await writeConfig({ 'mica-browser': config })
 
     try {
       // 未探过：只有名字

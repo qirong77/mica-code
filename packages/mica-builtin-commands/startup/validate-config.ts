@@ -1,6 +1,4 @@
 import { isRecord } from '@packages/mica-common/guards.js';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { PROVIDER_PROTOCOLS, isEffortLevelName, isProviderProtocol } from '@packages/mica-config/types.js';
 
 export { PROVIDER_PROTOCOLS };
@@ -34,60 +32,6 @@ export class ConfigValidationError extends Error {
     this.issues = issues;
     this.configPath = configPath;
   }
-}
-
-type ValidateConfigContext = {
-  paths?: { config?: string };
-  logger?: { info?(event: string, data?: unknown): void; warn?(event: string, data?: unknown): void };
-};
-
-/**
- * Mica startup validation plugin. The startup bootstrap applies defaults before
- * mica-config is imported; this setup function performs the complete validation
- * once the application can present failures in the UI.
- */
-export default function setupValidateConfig(ctx: ValidateConfigContext): void {
-  const configRoot = ctx?.paths?.config;
-  if (!isNonEmptyString(configRoot)) {
-    throw new Error('validate-config requires ctx.paths.config');
-  }
-
-  const configPath = join(configRoot, 'config.json');
-  const result = validateConfigFile(configPath);
-  if (result.changed) {
-    ctx.logger?.info?.('validate-config:defaults-applied', {
-      configPath,
-      changes: result.changes,
-    });
-  }
-  for (const issue of result.issues.filter((item) => item.severity === 'warning')) {
-    ctx.logger?.warn?.('validate-config:warning', issue);
-  }
-}
-
-/**
- * Applies backwards-compatible defaults without rejecting other semantic issues.
- * This runs before mica-config is imported so its module-level snapshot sees the
- * migrated file. Invalid JSON is left to mica-config's existing backup recovery.
- */
-export function applyConfigDefaultsToFile(configPath: string): ConfigValidationResult {
-  if (!existsSync(configPath)) return emptyFileResult();
-
-  const content = readFileSync(configPath, 'utf-8');
-  const parsed = parseConfigText(content, configPath);
-  if (!parsed.ok) return parsed;
-
-  const result = validateConfig(parsed.config);
-  if (result.changed) writeConfigFile(configPath, result.config);
-  return result;
-}
-
-export function validateConfigFile(configPath: string): ConfigValidationResult {
-  if (!existsSync(configPath)) return emptyFileResult();
-
-  const defaultsResult = applyConfigDefaultsToFile(configPath);
-  assertValidConfig(defaultsResult, configPath);
-  return defaultsResult;
 }
 
 export function validateConfigText(content: string, configPath = 'config.json'): ConfigValidationResult {
@@ -386,14 +330,6 @@ function validationResult(
     changes,
     issues,
   };
-}
-
-function emptyFileResult(): ConfigValidationResult {
-  return { ok: true, config: null, changed: false, changes: [], issues: [] };
-}
-
-function writeConfigFile(configPath: string, config: unknown): void {
-  writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`, 'utf-8');
 }
 
 function isNonEmptyString(value: unknown): value is string {

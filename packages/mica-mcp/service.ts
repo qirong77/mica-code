@@ -7,7 +7,7 @@ import {
   markServerFailed,
   type ConnectedMcpServer,
 } from './client.js';
-import { loadMcpConfig, MCP_CONFIG_PATH, readMcpConfig, type McpServerConfig } from './config.js';
+import { loadMcpConfig, normalizeMcpServers, type McpServerConfig } from './config.js';
 import { fetchToolsForServer } from './tools.js';
 
 function configLabel(config: McpServerConfig): string {
@@ -24,7 +24,8 @@ function extractToolInfo(tools: MicaTool[], serverName: string) {
 }
 
 export type InitMcpOptions = {
-  configPath?: string;
+  /** Explicit in-memory session overlay (takes precedence over user settings). */
+  servers?: Record<string, McpServerConfig>;
   strict?: boolean;
   signal?: AbortSignal;
   /** Maximum time for one server to finish connect + tools/list. */
@@ -65,11 +66,7 @@ const registeredToolsByServer = new Map<string, MicaTool[]>();
 export async function initMcp(options: InitMcpOptions = {}): Promise<void> {
   throwIfAborted(options.signal);
   const localConfigs = options.strict ? {} : await loadMcpConfig();
-  const externalConfigs = options.configPath
-    ? options.configPath === MCP_CONFIG_PATH
-      ? await loadMcpConfig()
-      : await readMcpConfig(options.configPath)
-    : {};
+  const externalConfigs = normalizeMcpServers(options.servers);
   const configs = { ...localConfigs, ...externalConfigs };
   const entries = Object.entries(configs);
   if (entries.length === 0) {

@@ -1,5 +1,6 @@
+import { localCliEnv, seedLocalSettings } from './testSettings.js';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -12,7 +13,7 @@ describe('CLI runtime probes', () => {
       expect(result.status).toBe(0);
       expect(result.stdout.trim()).toMatch(/^mica-code \S+$/);
       expect(result.stderr).toBe('');
-      expect(existsSync(join(micaHome, 'config.json'))).toBe(false);
+      expect(existsSync(join(micaHome, 'settings.sqlite3'))).toBe(false);
     } finally {
       rmSync(micaHome, { recursive: true, force: true });
     }
@@ -21,9 +22,8 @@ describe('CLI runtime probes', () => {
   it('prints provider-qualified models in the format Multica discovers', () => {
     const micaHome = mkdtempSync(join(tmpdir(), 'mica-model-probe-'));
     try {
-      writeFileSync(
-        join(micaHome, 'config.json'),
-        `${JSON.stringify({
+      seedLocalSettings(micaHome, {
+        config: {
           providers: [
             {
               id: 'deepseek',
@@ -40,9 +40,8 @@ describe('CLI runtime probes', () => {
               models: ['openai/gpt-5'],
             },
           ],
-        })}\n`,
-        'utf-8',
-      );
+        },
+      });
 
       const result = runCli(['models'], micaHome);
       expect(result.status).toBe(0);
@@ -75,7 +74,7 @@ describe('CLI runtime probes', () => {
 function runCli(args: string[], micaHome: string) {
   return spawnSync('bun', ['run', 'apps/cli/src/index.ts', ...args], {
     cwd: process.cwd(),
-    env: { ...process.env, MICA_HOME: micaHome },
+    env: localCliEnv({ MICA_HOME: micaHome }),
     encoding: 'utf-8',
   });
 }

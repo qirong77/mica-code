@@ -12,14 +12,11 @@ import { readActiveProviderConfig } from '@packages/mica-config/index.js';
 import { micaCommands, type CommandRegistry } from '@packages/mica-commands/index.js';
 import { formatExecError, gitText } from '@packages/mica-common/index.js';
 import { micaPlugin, type MicaPlugin } from '@packages/mica-plugin/index.js';
-import { micaSession, type PersistedSession } from '@packages/mica-session/index.js';
+import { micaSession, isCloudSessionStore, type PersistedSession } from '@packages/mica-session/index.js';
 import { micaTools, terminateCurrentBackgroundTasks } from '@packages/mica-tools/index.js';
 import { AgentRuntime } from '../agent/AgentRuntime.js';
 import { configureIterationRewrite, registerIterationRewrite } from '../agent/iterationRewrite.js';
-import {
-  normalizeUiState,
-  TerminalAgentSessionManager,
-} from '../agents/terminalAgentSessions.js';
+import { normalizeUiState, TerminalAgentSessionManager } from '../agents/terminalAgentSessions.js';
 import {
   formatSubagentTaskDisplay,
   formatSubagentTaskNotification,
@@ -38,7 +35,6 @@ import { LocalRuntimeController } from './adapters/LocalRuntimeController.js';
 import { MicaUiRuntimeBridge } from './adapters/MicaUiRuntimeBridge.js';
 import { finalizeInteractiveUi } from './finalizeInteractiveUi.js';
 import setupFilePlugins from '@packages/mica-builtin-commands/startup/file-plugins.js';
-import validateConfigPlugin from '@packages/mica-builtin-commands/startup/validate-config.js';
 import setupModelEffortContext from '@packages/mica-builtin-commands/startup/model-effort-context/index.js';
 import { startDiagnostics, type DiagnosticsHandle } from '../diagnostics/index.js';
 import { listPluginHistoricalSessions } from '../plugins/pluginSessionHistory.js';
@@ -78,7 +74,12 @@ export class Application {
     });
     this.diagnostics = diagnostics;
     const sessionStore = micaSession.createStore();
-    let startupSession = this.options.sessionId ? sessionStore.load(this.options.sessionId) : null;
+    if (isCloudSessionStore(sessionStore)) await sessionStore.readList();
+    let startupSession = this.options.sessionId
+      ? isCloudSessionStore(sessionStore)
+        ? await sessionStore.read(this.options.sessionId)
+        : sessionStore.load(this.options.sessionId)
+      : null;
     const missingStartupSessionId = this.options.sessionId && !startupSession ? this.options.sessionId : null;
     // Switch before plugins/runtime start so AGENT.md, skills and tools resolve
     // against the resumed session's directory instead of the launch cwd.
@@ -92,7 +93,6 @@ export class Application {
 
     try {
       const pluginPaths = createPluginPaths();
-      validateConfigPlugin({ paths: pluginPaths, logger: pluginLogger });
       setupModelEffortContext();
       if (startupSession) {
         const snapshot = applySessionConfig(startupSession.snapshot);
@@ -130,8 +130,7 @@ export class Application {
         // 旁问线程没有工具调用可以带 owner：它绑在用户当前看着的那条会话上。
         resolveCurrentAgent: () => resolvePluginSession(agentSessions, undefined)?.agent ?? agent,
         // 委派运行要在观察流里挂回派生它的那条会话；agent 自己不持有会话身份。
-        resolveSessionId: (owner) =>
-          agentSessions.findByAgent(owner)?.sessionController.getCurrentSessionId() ?? null,
+        resolveSessionId: (owner) => agentSessions.findByAgent(owner)?.sessionController.getCurrentSessionId() ?? null,
         persistUsage: (owner) => {
           if (owner.isRunning) return;
           resolvePluginSession(agentSessions, owner)?.sessionController.saveCurrent({ allowEmpty: true });
@@ -213,7 +212,8 @@ export class Application {
           },
           // 与 app-server 同一个口径：用户眼前的那份对话（落盘快照），provider history 在
           // compact 后只是摘要，导出会话的插件据此拼出来会缺正文。
-          messages: (owner) => resolvePluginSession(agentSessions, owner)?.sessionController.getConversationMessages() ?? [],
+          messages: (owner) =>
+            resolvePluginSession(agentSessions, owner)?.sessionController.getConversationMessages() ?? [],
           listRecent: (options) => listPluginHistoricalSessions(sessionStore, options),
           rename: (title, options) => {
             const session = resolvePluginSession(agentSessions, options?.owner);
@@ -270,16 +270,22 @@ export class Application {
             const target = resolvePluginSession(agentSessions, owner);
             if (owner !== undefined && !target) throw new Error('发起插件请求的会话已关闭');
             const snapshot = target?.agent.getSnapshot();
-            return readActiveProviderConfig(
-              snapshot ? { providerId: snapshot.providerId, model: snapshot.model } : {},
-            );
+            return readActiveProviderConfig(snapshot ? { providerId: snapshot.providerId, model: snapshot.model } : {});
           },
           // 插件自己问模型也是一次真实的请求：进运行轨迹，复盘时才看得到
           // 「起标题/写提交说明等了多久、失败在哪一步」，而不只是 Stats 里的一笔 token。
           trace: ({ pluginId, purpose, model, providerId, protocol, input, owner }) => {
             const session = resolvePluginSession(agentSessions, owner);
             if (!session) return undefined;
-            const run = session.agent.startHelperRun({ kind: 'plugin-llm', pluginId, purpose, model, providerId, protocol, input });
+            const run = session.agent.startHelperRun({
+              kind: 'plugin-llm',
+              pluginId,
+              purpose,
+              model,
+              providerId,
+              protocol,
+              input,
+            });
             return { ...run.callbacks, finish: run.finish };
           },
         }),

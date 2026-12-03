@@ -1,27 +1,30 @@
 # mica-config
 
-`mica-config` 负责 Mica Code 的本地 provider 配置、本地状态数据读取、更新和 provider 模型列表加载。
+`mica-config` 负责 Mica Code 的 provider 配置、本地状态数据读取、更新和 provider 模型列表加载。
 
-配置文件默认位于：`~/.mica/config.json`。当配置文件不存在时，会基于 `default.json` 自动创建。
+**没有配置文件。** 配置是账号级文档：设置 `MICA_SESSION_SERVICE_URL` 时存在 Session Service 的
+`app_settings` 里（`GET/PUT /v1/settings/:key`）；没有服务地址时存在 `$MICA_HOME/settings.sqlite3`
+的 `settings` 表里（同一个 key/revision 语义）。进程启动时 `await micaConfig.load()` 装载一次，
+之后读内存快照；写入串行排队，revision 冲突显式报错。文档缺失时以 `default.json` 作为初始内容。
 本地状态默认位于：`~/.mica/storage.json`，保存共享输入框历史、用户偏好和使用记录。模型和 effort 的运行态选择不写入本地状态。
 
 默认的 `~/.mica` 目录名是构建期的品牌化值：由根 `mica.build.env` 的 `MICA_CONFIG_DIR_NAME` 经 `bun build --define` 注入，经 `brand.ts` 暴露为 `CONFIG_DIR_NAME`。`MICA_HOME` 环境变量显式设置时始终优先；路径解析统一走 `brand.ts` 的 `resolveMicaHome`/`resolveMicaHomePath`。
 
 ## 主要能力
 
-- 读取磁盘配置：`micaConfig.read()`。
-- 获取内存中的当前配置：`micaConfig.get()`。
-- 更新配置并写回磁盘：`micaConfig.update(updater)`。
-- 新建会话前调用 `await micaConfig.prepareSessionModelDefaults()`：重新读取磁盘默认值，等待 provider 作用域的模型规则后重算原始默认 effort；模型不可用时抛错。同步重置可使用 `micaConfig.resetSessionModelDefaults()`。
+- 装载配置文档：`await micaConfig.load()`（进程入口调用；未装载就读取会抛 `ConfigNotLoadedError`）。
+- 获取内存中的当前配置：`micaConfig.get()`；强制重新拉取：`await micaConfig.reload()`。
+- 更新配置并写回：`micaConfig.update(updater)`（同步改内存、异步排队写回，`flush()` 等待落库）。
+- 新建会话前调用 `await micaConfig.prepareSessionModelDefaults()`：从当前文档重算默认值，等待 provider 作用域的模型规则后恢复原始默认 effort；模型不可用时抛错。同步重置可使用 `micaConfig.resetSessionModelDefaults()`。
 - 读取本地状态：`micaConfig.storage.read()`。
 - 读取共享输入框历史：`micaConfig.inputHistory.read()`。
 - 追加共享输入框历史：`micaConfig.inputHistory.append(text)`。
 - 模型规则注册与解析：`micaConfig.ensureModelRule`、`registerModelRules`、`registerModelRuleResolver`。
 - effort 档位与 wire 参数的唯一入口：`getModelEffortOptions` / `normalizeModelEffort` / `resolveEffortParams`。
 - 档位与上下文跟着「谁在服务这个模型」走：`getModelRule` / `ensureModelRule` 接受 provider 作用域（`{ id, api_base }`），缓存键带上 provider。同一模型名在网关与厂商原生条目下的档位可以不同（OpenRouter 的 `moonshotai/kimi-k3` 多一个 `none`），只按模型名查会用错那一份；服务商在 models.dev 收录了该模型就以它为准（先认 `id`，再认 `api_base` 主机名），否则按模型厂商的条目。`micaConfig.providerForModel(model)` 解出归属。
-- 读写新会话默认能力：`readCapabilityDefaults` / `updateCapabilityDefaults`，对应 `config.json` 的 `capabilityDefaults`，配置页 Capabilities 页签用它。
+- 读写新会话默认能力：`readCapabilityDefaults` / `updateCapabilityDefaults`，对应配置文档的 `capabilityDefaults`，配置页 Capabilities 页签用它。
 - 机器身份：`ensureMachineIdentity()` 首次生成 `$MICA_HOME/machine.json`（`{ version: 1, id, name, createdAt, previousIds? }`）。`previousIds` 是同一个数据目录用过的旧 id（重装/换目录后重新生成的），`readMachineSelfIds()` / `machineSelfIds()` 把它们和当前 id 一起交出来，供会话归属与侧栏展示判定「是不是本机写的」；`writeMachineIdentity()` 换 id 时自动把旧的记进历史。身份文件永不参与同步。
-- `promptControls.ts` 提供 `readPromptControls()` / `writePromptControls(value)` / `normalizePromptControls(value)`：全局提示词开关、正文覆盖与段落顺序（`order`，只允许可编辑段落，写 `system` 报错，空数组不落盘）存 `$MICA_HOME/prompt-controls.json`（version 1，0600 原子写入）。缺文件为无覆盖，损坏或非法写入报错；固定 system 只读，单段上限 200000 字符、整份上限 1 MiB。会话在每轮开始捕获控制，轮中修改下一轮生效。
+- `promptControls.ts` 提供 `readPromptControls()` / `writePromptControls(value)` / `normalizePromptControls(value)`：全局提示词开关、正文覆盖与段落顺序（`order`，只允许可编辑段落，写 `system` 报错）存配置文档的 `prompt-controls`（version 1，独立 revision）。缺省为无覆盖，损坏或非法写入报错；固定 system 只读，单段上限 200000 字符、整份上限 1 MiB。会话在每轮开始捕获控制，轮中修改下一轮生效。
 
 ## 使用入口
 
@@ -49,7 +52,7 @@ micaConfig.update((current) => ({
 
 `providerProtocol.ts` 是协议枚举、`ProviderProtocol` 和 `isProviderProtocol` 的纯模块入口，浏览器表单、启动校验和 helper/probe 共用它。
 
-在 `config.json` 中配置 `defaultModel`，provider 和 model 必填，effort 可选：
+在配置文档里配置 `defaultModel`，provider 和 model 必填，effort 可选：
 
 ```json
 {
@@ -71,16 +74,16 @@ micaConfig.update((current) => ({
 - `providers[].disabled` 为 `true` 时该 provider 会保留在配置文件中，但不会出现在模型选择中，也不会被用于发送请求；未配置 `defaultModel` 时取第一个启用 provider 的第一个 model。
 - 如果 `defaultModel` 指向已禁用 provider，运行时会跳过它并使用第一个启用 provider；所有 provider 都禁用时无法发送消息。
 - effort 省略时使用该 provider 下模型规则的 `defaultEffort`；填写的档位必须符合档位名语法，不支持的档位按同一 provider 的模型规则收敛。`supportsEffort: false` 始终使用 `none`。
-- 上次会话的选择不会改变新会话默认值。`await prepareSessionModelDefaults()` 在新会话入口调用，重新读取磁盘并在模型元数据就绪后重置 `provider`、`model`、`effort` 和 `contextWindowSize`；已有会话继续使用自己的模型状态。
+- 上次会话的选择不会改变新会话默认值。`await prepareSessionModelDefaults()` 在新会话入口调用，从当前配置文档重算并在模型元数据就绪后重置 `provider`、`model`、`effort` 和 `contextWindowSize`；已有会话继续使用自己的模型状态。
 
 ## 设计约束
 
-- 静态 provider 配置读写统一通过本包完成，避免多个模块各自操作 `~/.mica/config.json`。
+- 配置文档读写统一通过本包完成（`configStore.ts`），不允许别的模块自己开服务连接或读写 SQLite。
 - userConfig 类本地数据统一通过 `micaStorage.ts` 暴露 API，避免 UI 或 runtime 直接关心文件路径。
-- `config.json` 的 `defaultModel` 是唯一的显式默认模型配置；当前会话的 provider/model/effort 只保存在运行态，不读取或写入历史默认模型偏好。
-- 模型列表只有一份来源：`config.json` 里手填的 `providers[].models`；代码里没有任何拉取或缓存模型的路径。
-- 仅当所有 provider 都没有 `api_key` 时，才从 `OPENAI_API_KEY` / `OPENAI_BASE_URL` 合成运行时 provider；环境 provider 永不写回 `config.json`。
-- 启动配置迁移与语义校验集中在 `packages/mica-builtin-commands/startup/validate-config.js`；缺失的 provider `protocol` 会自动补为 `openai_chat_completions`。
+- 配置文档的 `defaultModel` 是唯一的显式默认模型配置；当前会话的 provider/model/effort 只保存在运行态，不读取或写入历史默认模型偏好。
+- 模型列表只有一份来源：配置文档里手填的 `providers[].models`；代码里没有任何拉取或缓存模型的路径。
+- 仅当所有 provider 都没有 `api_key` 时，才从 `OPENAI_API_KEY` / `OPENAI_BASE_URL` 合成运行时 provider；环境 provider 永不写回配置文档。
+- 配置语义校验集中在 `packages/mica-builtin-commands/startup/validate-config.ts` 的纯函数；缺失的 provider `protocol` 在校验结果里补为 `openai_chat_completions`，由配置页写回，不再有"启动时改盘"的迁移。
 - 默认配置模板放在 `default.json`；`defaultModel` 默认省略，采用配置列表首项。
 - 不在本包中处理 UI 展示；命令或应用层负责把配置变化同步给用户。
 

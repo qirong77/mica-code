@@ -1,6 +1,3 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { micaCommands } from '@packages/mica-commands/index.js';
 import { micaPlugin, type PluginContext, type PluginStatusItem } from '@packages/mica-plugin/index.js';
@@ -9,7 +6,6 @@ import { micaTools, type MicaTool, type ToolExecuteCallbacks } from '@packages/m
 import { micaUi } from '@packages/mica-ui/index.js';
 import { bindTodoSessionOwner } from '@packages/mica-common/todoState.js';
 import { TodoPlugin } from './TodoPlugin.js';
-import { writeTodoCheckpoint } from './todoPersistence.js';
 
 describe('TodoPlugin', () => {
   const disposeCallbacks: Array<() => void | Promise<void>> = [];
@@ -97,14 +93,7 @@ describe('TodoPlugin', () => {
   });
 
   it('does not read a checkpoint in a host that never persists sessions', async () => {
-    const configDir = temporaryDir();
-    writeTodoCheckpoint(configDir, {
-      version: 1,
-      sessionId: 'session-a',
-      turnId: 'turn-from-another-host',
-      items: [{ id: 'stale', content: 'Stale work', status: 'pending' }],
-    });
-    const harness = createTodoHarness(disposeCallbacks, true, { configDir });
+    const harness = createTodoHarness(disposeCallbacks, true, { configDir: 'unused' });
     const owner = {};
     harness.setOwner(owner);
     bindTodoSessionOwner(owner, () => ({ id: 'session-a', persistent: false }));
@@ -114,11 +103,8 @@ describe('TodoPlugin', () => {
     expect(harness.rewrite([{ role: 'user', content: 'one-shot' }], { owner, sessionId: 'session-a' })).toBeNull();
   });
 
-  it('keeps the turn alive and reports checkpoint read/write failures once per issue', async () => {
-    const configDir = temporaryDir();
-    // 让 `todo-checkpoints` 这一级建不出来：插件只能当它没写成，不能把整轮打挂。
-    writeFileSync(join(configDir, 'todo-checkpoints'), 'not a directory');
-    const harness = createTodoHarness(disposeCallbacks, true, { configDir });
+  it('stores crash recovery in pluginState rather than todo-checkpoints', async () => {
+    const harness = createTodoHarness(disposeCallbacks, true, { configDir: 'unused' });
     const owner = {};
     harness.setOwner(owner);
     bindTodoSessionOwner(owner, () => ({ id: 'session-a', persistent: true }));
@@ -127,10 +113,7 @@ describe('TodoPlugin', () => {
       const input = micaRuntime.createRuntimeInput(prompt, 'ui');
       await expect(harness.hooks.emit('turn:before', { owner, runtime: {}, input })).resolves.not.toThrow();
     }
-    expect(harness.reportHealth).toHaveBeenCalledTimes(2);
-    expect(harness.reportHealth).toHaveBeenCalledWith(expect.objectContaining({ issueKey: 'checkpoint:read', level: 'warn' }));
-    expect(harness.reportHealth).toHaveBeenCalledWith(expect.objectContaining({ issueKey: 'checkpoint:write', level: 'warn' }));
-    expect(harness.warn).toHaveBeenCalled();
+    expect(harness.sessionState()).toMatchObject({ version: 2, completed: false });
   });
 
   it('never marks leftover items completed when the turn finishes', async () => {
@@ -363,17 +346,6 @@ describe('TodoPlugin', () => {
   });
 });
 
-const temporaryDirs: string[] = [];
-afterEach(() => {
-  for (const dir of temporaryDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
-});
-
-function temporaryDir(): string {
-  const dir = mkdtempSync(join(tmpdir(), 'mica-todo-'));
-  temporaryDirs.push(dir);
-  return dir;
-}
-
 function createTodoHarness(
   disposeCallbacks: Array<() => void | Promise<void>>,
   withOwners = false,
@@ -443,6 +415,9 @@ function createTodoHarness(
       const context = {};
       contextOwners.set(context, owner);
       return context;
+    },
+    sessionState() {
+      return sessionStateValues.get(currentOwner);
     },
   };
 }

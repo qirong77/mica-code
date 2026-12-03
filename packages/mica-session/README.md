@@ -4,6 +4,8 @@
 
 会话文件默认保存到：`~/.mica/sessions`；设置 `MICA_HOME` 时保存到 `$MICA_HOME/sessions`。
 
+设置 `MICA_SESSION_SERVICE_URL` 后，`micaSession.createStore()` 返回云端内存镜像：session/usage/plugin state 通过 Session Service 的 lease + checkpoint 写入，每个客户端本地不创建 session 文件或 turn lock。未设置该变量时才使用下面的本地 JSON store。
+
 ## 主要能力
 
 - 压缩后的 `displayUsage` 记录估算值、覆盖的消息数与最近回执 ID，重读和继续会话时可复用这一边界。

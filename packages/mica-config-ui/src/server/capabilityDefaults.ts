@@ -9,12 +9,13 @@ import { micaTools, readToolCatalogProjection } from '@packages/mica-tools/index
 import type { ConfigWebCapabilityDefaults } from '../shared/types.js';
 import { getConfigRootPath } from './paths.js';
 import { getPluginsDetails } from './plugins.js';
+import { rethrowConfigWriteError } from './configFiles.js';
 
 /**
  * 新会话默认能力的唯一实现，CLI 配置页与桌面运行时共用。
  *
- * 静态目录合并配置进程的 skills / 工具目录、插件技能索引与清单、MCP 配置文件；
- * 不 setup 插件，也不冒充会话的实际运行时。开关来自 config.json 的 `capabilityDefaults`，
+ * 静态目录合并配置进程的 skills / 工具目录、插件技能索引与清单、MCP 配置；
+ * 不 setup 插件，也不冒充会话的实际运行时。开关来自配置文档的 `capabilityDefaults`，
  * 已有会话的开关在各自的 snapshot 里，这里不会改写它们。
  *
  * 插件自己 `ctx.tools.register()` 的工具（`subagent_*`、`ask_user` 这类）只在装配了插件的
@@ -133,6 +134,7 @@ export async function writeCapabilityDefaults(input: {
     disabledTools: normalizeNameList(input.disabledTools),
     disabledMcpServers: normalizeNameList(input.disabledMcpServers),
   });
+  await micaConfig.flushWrites().catch(rethrowConfigWriteError);
   return getCapabilityDefaultsDetails();
 }
 

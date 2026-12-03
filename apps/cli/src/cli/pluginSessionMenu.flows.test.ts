@@ -1,3 +1,4 @@
+import { localCliEnv, seedLocalSettings } from './testSettings.js';
 import { describe, expect, it } from 'vitest';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { createServer, type Server } from 'node:http';
@@ -104,25 +105,20 @@ function makeHome(tag: string, baseUrl: string, manifest: Record<string, unknown
   const home = join(tmpdir(), `mica-session-menu-${process.pid}-${tag}`);
   rmSync(home, { recursive: true, force: true });
   mkdirSync(home, { recursive: true });
-  writeFileSync(
-    join(home, 'config.json'),
-    JSON.stringify(
-      {
-        providers: [
-          {
-            id: 'mock',
-            name: 'Mock',
-            protocol: 'openai_responses',
-            api_base: baseUrl,
-            api_key: 'test-key',
-            models: ['mock-chat'],
-          },
-        ],
-      },
-      null,
-      2,
-    ),
-  );
+  seedLocalSettings(home, {
+    config: {
+      providers: [
+        {
+          id: 'mock',
+          name: 'Mock',
+          protocol: 'openai_responses',
+          api_base: baseUrl,
+          api_key: 'test-key',
+          models: ['mock-chat'],
+        },
+      ],
+    },
+  });
   mkdirSync(join(home, 'sessions'), { recursive: true });
   const pluginDir = join(home, 'plugins', 'menu-fixture');
   mkdirSync(pluginDir, { recursive: true });
@@ -148,7 +144,7 @@ function spawnHost(home: string): Host {
     [...(process.env.MICA_BIN ? [] : ['apps/cli/src/index.ts']), 'app-server', '--dir', cwd],
     {
       cwd: ROOT,
-      env: { ...process.env, MICA_HOME: home, MICA_PLUGIN_DESKTOP_HOST: '1' },
+      env: localCliEnv({ MICA_HOME: home, MICA_PLUGIN_DESKTOP_HOST: '1' }),
       stdio: ['pipe', 'pipe', 'pipe'],
     },
   );

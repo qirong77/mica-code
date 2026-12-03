@@ -245,23 +245,27 @@ describe('composer completions', () => {
     )
   })
 
-  it('falls back to the config file for a stdio server, which has no endpoint', () => {
+  it('falls back to the settings document for a stdio server, which has no endpoint', () => {
     const [option] = slashCompletionOptions(
       {
         mcpServers: [
           {
             name: 'sequential-thinking',
             type: 'stdio',
-            source: { kind: 'config', label: 'config.json', detail: '/home/u/.mica/config.json' }
+            source: {
+              kind: 'config',
+              label: 'settings://config',
+              detail: 'settings://config#mcpServers'
+            }
           }
         ]
       },
       ''
     )
 
-    expect(option.path).toBe('/home/u/.mica/config.json')
+    expect(option.path).toBe('settings://config#mcpServers')
     expect(completionInsertText(option)).toBe(
-      '[mcp:sequential-thinking](/home/u/.mica/config.json) '
+      '[mcp:sequential-thinking](settings://config#mcpServers) '
     )
   })
 

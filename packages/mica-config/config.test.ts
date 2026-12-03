@@ -1,13 +1,15 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { IMicaConfig } from './config.js';
+import { fakeSettings } from './settingsTestFixture.js';
+import { getSetting, putSetting } from './settingsClient.js';
+import { configDocument, flushConfigWrites, reloadConfig, saveConfigDocument } from './configStore.js';
 import { PROVIDER_PROTOCOLS } from './providerProtocol.js';
 import {
   DEFAULT_PROVIDER_PROTOCOL,
   ConfigValidationError,
-  applyConfigDefaultsToFile,
   assertValidConfig,
   validateConfig,
 } from '@packages/mica-builtin-commands/startup/validate-config.js';
@@ -22,7 +24,9 @@ beforeAll(async () => {
   vi.stubEnv('OPENAI_API_KEY', '');
   process.env.HOME = tempHome;
   process.env.MICA_HOME = tempHome;
-  configApi = (await import('./config.js')) as typeof import('./config.js');
+  configApi = await import('./config.js');
+  fakeSettings();
+  await reloadConfig();
 });
 
 afterAll(() => {
@@ -52,23 +56,13 @@ describe('startup config validation', () => {
     expect(result.issues).toEqual([]);
   });
 
-  it('fills a missing provider protocol and persists the migrated config', () => {
-    const configPath = join(tempHome, 'legacy-config.json');
-    writeFileSync(
-      configPath,
-      `${JSON.stringify({ providers: [{ id: 'legacy', api_base: 'https://example.com' }] })}\n`,
-      'utf-8',
-    );
-
-    const result = applyConfigDefaultsToFile(configPath);
-    const persisted = JSON.parse(readFileSync(configPath, 'utf-8')) as {
-      providers: Array<{ id: string; protocol?: string }>;
-    };
-
+  it('fills a missing provider protocol in the validated document', () => {
+    const result = validateConfig({ providers: [{ id: 'legacy', api_base: 'https://example.com' }] });
+    const validated = result.config as { providers: Array<{ id: string; protocol?: string }> };
     expect(result.ok).toBe(true);
     expect(result.changed).toBe(true);
-    expect(persisted.providers[0]?.id).toBe('legacy');
-    expect(persisted.providers[0]?.protocol).toBe(DEFAULT_PROVIDER_PROTOCOL);
+    expect(validated.providers[0]?.id).toBe('legacy');
+    expect(validated.providers[0]?.protocol).toBe(DEFAULT_PROVIDER_PROTOCOL);
   });
 
   it('reports invalid provider fields and throws a readable startup error', () => {
@@ -284,22 +278,18 @@ describe('model configuration', () => {
 });
 
 describe('new-session defaults', () => {
-  it('refreshes provider definitions from disk without resetting the current session settings', async () => {
-    configApi.updateConfig(() => baseConfig());
-    configApi.updateConfig((config) => ({ ...config, provider: 'krill-codex', model: 'gpt-5.4', effort: 'xhigh' }));
-    const before = configApi.getConfig();
-    const persisted = JSON.parse(readFileSync(configApi.CONFIG_PATH, 'utf8'));
-    persisted.providers.push({
+  it('refreshes provider definitions from the loaded document without resetting runtime choices', async () => {
+    fakeSettings();
+    await reloadConfig();
+    const providers = [...baseConfig().providers, {
       id: 'us-relay', api_base: 'https://relay.example/v1', api_key: 'test',
-      protocol: 'openai_chat_completions', models: ['gpt-6.1-sol'],
-    });
-    writeFileSync(configApi.CONFIG_PATH, JSON.stringify(persisted));
-
+      protocol: 'openai_chat_completions' as const, models: ['gpt-6.1-sol'],
+    }];
+    await saveConfigDocument({ providers });
+    configApi.updateConfig((config) => ({ ...config, provider: 'krill-codex', model: 'gpt-5.4', effort: 'xhigh' }));
     const refreshed = configApi.refreshProviders();
-    expect(refreshed).toMatchObject({ provider: before.provider, model: before.model, effort: before.effort });
-    expect(refreshed.providers.find((provider) => provider.id === 'us-relay')).toMatchObject({
-      api_base: 'https://relay.example/v1', models: ['gpt-6.1-sol'],
-    });
+    expect(refreshed).toMatchObject({ provider: 'krill-codex', model: 'gpt-5.4', effort: 'xhigh' });
+    expect(refreshed.providers.find((p) => p.id === 'us-relay')?.api_base).toBe('https://relay.example/v1');
     const { resolveRuntimeConfigOverride } = await import('@apps/cli/src/cli/modelCatalog.js');
     const { readAgentRuntimeConfig, createAgentClientOptions } = await import('@apps/cli/src/agent/AgentRuntimeConfig.js');
     const override = resolveRuntimeConfigOverride(refreshed, 'us-relay/gpt-6.1-sol');
@@ -307,38 +297,31 @@ describe('new-session defaults', () => {
     expect(createAgentClientOptions(readAgentRuntimeConfig(override))).toMatchObject({
       baseURL: 'https://relay.example/v1', model: 'gpt-6.1-sol',
     });
-    persisted.providers.at(-1).api_base = 'https://updated.example/v1';
-    writeFileSync(configApi.CONFIG_PATH, JSON.stringify(persisted));
-    expect(configApi.refreshProviders().providers.find((provider) => provider.id === 'us-relay')?.api_base)
-      .toBe('https://updated.example/v1');
   });
 
-  it('selects the first configured provider and model regardless of prior runtime choices', () => {
-    configApi.updateConfig(() => baseConfig());
+  it('selects the first configured provider and model regardless of prior runtime choices', async () => {
+    await saveConfigDocument({ providers: baseConfig().providers });
     configApi.updateConfig((config) => ({ ...config, provider: 'krill-codex', model: 'gpt-5.4', effort: 'xhigh' }));
 
-    expect(configApi.readConfig()).toMatchObject({ provider: 'deepseek', model: 'deepseek-v4-flash', effort: 'none' });
+    expect(configApi.resetSessionModelDefaults()).toMatchObject({ provider: 'deepseek', model: 'deepseek-v4-flash', effort: 'none' });
     expect(existsSync(join(tempHome, 'storage.json'))).toBe(false);
   });
 
-  it('skips disabled providers when resolving new-session defaults', () => {
+  it('skips disabled providers when resolving new-session defaults', async () => {
     const config = baseConfig();
     config.providers[0] = { ...config.providers[0]!, disabled: true };
-    writeFileSync(configApi.CONFIG_PATH, JSON.stringify({ providers: config.providers }));
+    await saveConfigDocument({ providers: config.providers });
 
     expect(configApi.readConfig()).toMatchObject({ provider: 'krill-codex', model: 'gpt-5.5' });
 
-    writeFileSync(
-      configApi.CONFIG_PATH,
-      JSON.stringify({
+    await saveConfigDocument({
         providers: config.providers,
         defaultModel: { provider: 'deepseek', model: 'deepseek-v4-pro' },
-      }),
-    );
+      });
     expect(configApi.readConfig()).toMatchObject({ provider: 'krill-codex', model: 'gpt-5.5' });
   });
 
-  it('uses explicit defaults and provider-scoped rules for effort and context size', () => {
+  it('uses explicit defaults and provider-scoped rules for effort and context size', async () => {
     const unregister = configApi.registerModelRules({
       'deepseek::shared': { contextSize: 12000, defaultEffort: 'low', efforts: { low: {} } },
       'krill-codex::shared': { contextSize: 24000, defaultEffort: 'max', efforts: { max: {}, high: {} } },
@@ -346,80 +329,65 @@ describe('new-session defaults', () => {
     try {
       const providers = baseConfig().providers.map((provider) => ({ ...provider, models: ['shared'] }));
       const save = (effort?: string) =>
-        writeFileSync(
-          configApi.CONFIG_PATH,
-          JSON.stringify({
+        saveConfigDocument({
             providers,
             defaultModel: { provider: 'krill-codex', model: 'shared', ...(effort ? { effort } : {}) },
-          }),
-        );
-      save();
+          });
+      await save();
       expect(configApi.readConfig()).toMatchObject({
         provider: 'krill-codex',
         model: 'shared',
         effort: 'max',
         contextWindowSize: 24000,
       });
-      save('high');
+      await save('high');
       expect(configApi.readConfig().effort).toBe('high');
-      save('low');
+      await save('low');
       expect(configApi.readConfig().effort).toBe('max');
     } finally {
       unregister();
     }
   });
 
-  it('takes the first model rule default when defaultModel is absent', () => {
+  it('takes the first model rule default when defaultModel is absent', async () => {
     const unregister = configApi.registerModelRules({
       'deepseek::deepseek-v4-flash': { contextSize: 42000, defaultEffort: 'high', efforts: { high: {}, none: {} } },
     });
     try {
-      writeFileSync(configApi.CONFIG_PATH, JSON.stringify({ providers: baseConfig().providers }));
+      await saveConfigDocument({ providers: baseConfig().providers });
       expect(configApi.readConfig()).toMatchObject({ effort: 'high', contextWindowSize: 42000 });
     } finally {
       unregister();
     }
   });
 
-  it('honors providers that disable effort even with an explicit default', () => {
-    writeFileSync(
-      configApi.CONFIG_PATH,
-      JSON.stringify({
+  it('honors providers that disable effort even with an explicit default', async () => {
+    await saveConfigDocument({
         providers: [{ ...baseConfig().providers[0], supportsEffort: false }],
         defaultModel: { provider: 'deepseek', model: 'deepseek-v4-pro', effort: 'high' },
-      }),
-    );
+      });
     expect(configApi.readConfig().effort).toBe('none');
   });
 
-  it('reloads latest disk defaults on reset without persisting runtime selections', () => {
-    configApi.updateConfig(() => baseConfig());
-    const persisted = {
-      providers: baseConfig().providers,
-      defaultModel: { provider: 'krill-codex', model: 'gpt-5.4', effort: 'high' },
-    };
-    writeFileSync(configApi.CONFIG_PATH, JSON.stringify(persisted));
-    const before = readFileSync(configApi.CONFIG_PATH, 'utf8');
-    expect(configApi.resetSessionModelDefaults()).toMatchObject({
-      provider: 'krill-codex',
-      model: 'gpt-5.4',
-      effort: 'high',
-    });
-    expect(configApi.getConfig()).toEqual(configApi.readConfig());
-    expect(readFileSync(configApi.CONFIG_PATH, 'utf8')).toBe(before);
+  it('reapplies loaded defaults on reset without persisting runtime selections', async () => {
+    const persisted = { providers: baseConfig().providers, defaultModel: { provider: 'krill-codex', model: 'gpt-5.4', effort: 'high' } };
+    await putSetting('config', persisted);
+    await reloadConfig();
+    configApi.updateConfig((c) => ({ ...c, provider: 'deepseek', model: 'deepseek-v4-pro' }));
+    expect(configApi.resetSessionModelDefaults()).toMatchObject({ provider: 'krill-codex', model: 'gpt-5.4', effort: 'high' });
+    await flushConfigWrites();
+    expect(configDocument()).toEqual(persisted);
+    expect(await getSetting('config')).toMatchObject({ value: persisted });
   });
 });
 
 describe('prepareSessionModelDefaults', () => {
   it('reapplies the original explicit effort after asynchronous provider metadata replaces incomplete rules', async () => {
     const provider = { ...baseConfig().providers[0]!, id: 'prepare-explicit', models: ['async-default'] };
-    writeFileSync(
-      configApi.CONFIG_PATH,
-      JSON.stringify({
+    await saveConfigDocument({
         providers: [provider],
         defaultModel: { provider: provider.id, model: 'async-default', effort: 'max' },
-      }),
-    );
+      });
     const resolveRule = vi.fn(async () => ({
       contextSize: 128000,
       defaultEffort: 'high',
@@ -448,9 +416,7 @@ describe('prepareSessionModelDefaults', () => {
   });
 
   it('rejects a provider with no configured model', async () => {
-    writeFileSync(
-      configApi.CONFIG_PATH,
-      JSON.stringify({
+    await saveConfigDocument({
         providers: [
           {
             id: 'prepare-empty',
@@ -458,8 +424,7 @@ describe('prepareSessionModelDefaults', () => {
             protocol: 'openai_responses',
           },
         ],
-      }),
-    );
+      });
     await expect(configApi.prepareSessionModelDefaults()).rejects.toThrow(
       'provider prepare-empty has no model configured',
     );

@@ -103,7 +103,8 @@ export function projectSession(raw) {
       effort: snapshot.effort || null, role: snapshot.role || 'default',
       cwd: typeof raw.cwd === 'string' && raw.cwd.trim() ? raw.cwd.trim() : null,
       ...contextUsageMeta(snapshot), revision: raw.revision ?? 0,
-      turnState: normalizedTurnState(raw.turnState), updatedAt: raw.updatedAt || null, todoInput,
+      turnState: normalizedTurnState(raw.turnState), updatedAt: raw.updatedAt || null,
+      todoInput: snapshot?.pluginState?.todo?.items ? snapshot.pluginState.todo.items : todoInput,
       ...(raw.turnState === 'running' && typeof raw.awaitingInput === 'string'
         ? { awaitingInput: raw.awaitingInput.slice(0, 120) } : {})
     }

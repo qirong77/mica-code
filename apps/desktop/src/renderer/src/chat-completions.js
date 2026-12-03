@@ -34,7 +34,7 @@ export const COMPLETION_SOURCE_KINDS = ['builtin', 'plugin', 'project', 'user', 
  * 宿主只给实体名（插件 id、内置 server 名、配置文件名、目录），归属与类别由这一层补，
  * 于是列表里每一枚标记都是同一个三段形状——不混中文、不混大小写、不出现 `mica-xxx` 与
  * `$MICA_HOME` 这种只在配置里才该有的写法。owner 只有两个值：随包来的 `mica`、你自己的
- * `you`；category 就是「它从哪来」：内置能力 / 插件 / 你的 config.json / 你的技能目录。
+ * `you`；category 就是「它从哪来」：内置能力 / 插件 / 你的 MCP 配置 / 你的技能目录。
  */
 const COMPLETION_SOURCE_LABELS = {
   builtin: ['mica', 'builtin'],
@@ -258,7 +258,8 @@ export function filterSlashCompletionOptions(items, kind, limit = SKILL_COMPLETI
  *
  * 宿主给的是 `{ kind, label, detail? }`；`kind` 不在白名单里（宿主升级、字段写错）时整条
  * 丢掉，而不是在界面上画一个看不懂的标记。`detail` 是悬停时看的完整位置（SKILL.md 路径、
- * config.json 路径、插件 id）。`label` 是实体名（插件 id、server 的可读名、配置文件名），
+ * `settings://config#mcpServers`、插件 id）。`label` 是实体名（插件 id、server 的可读名、
+ * 配置文档），
  * 显示时由 `completionSourceText` 补上前两段（`mica · plugin ·`）。
  */
 function sourceOf(item) {

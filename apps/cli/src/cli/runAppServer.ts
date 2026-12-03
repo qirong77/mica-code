@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import setupModelEffortContext from '@packages/mica-builtin-commands/startup/model-effort-context/index.js';
 import { ensureMachineIdentity, micaConfig } from '@packages/mica-config/index.js';
+import { cloudSessionEnabled } from '@packages/mica-session/index.js';
 import { contextUsageMeta } from '@packages/mica-context/contextUsage.js';
 import { VERSION_LABEL, resolveMicaHome } from '@packages/mica-config/brand.js';
 import { SLOW_MS } from '@packages/mica-diagnostics/index.js';
@@ -66,6 +67,7 @@ import { AgentRuntime } from '../agent/AgentRuntime.js';
 import { startDiagnostics, type DiagnosticsHandle } from '../diagnostics/index.js';
 import { readAgentRuntimeConfig, type AgentRuntimeConfigOverride } from '../agent/AgentRuntimeConfig.js';
 import { SubagentTaskManager } from '../agents/SubagentTaskManager.js';
+import type { SubagentTaskRecord } from '../agents/SubagentTaskManager.js';
 import {
   isOwnedBackgroundTask,
   projectBackgroundTask,
@@ -97,6 +99,31 @@ import { resolveRuntimeConfigOverride, type EffortAdjustment, type ResolvedRunti
 import { applyPluginSessionSettings, listPluginSessionSettings } from './pluginSessionSettings.js';
 import { AppServerRequestQueue } from './appServerRequestQueue.js';
 import { appServerFailureFields } from './appServerDiagnostics.js';
+
+const CLOUD_TASK_STATE = 'builtin.subagent-tasks';
+const CLOUD_TASK_STATE_VERSION = 1;
+export function toCloudSubagentTaskRecord(task: SubagentTaskRecord): Record<string, unknown> {
+  const { result: _result, timeline: _timeline, timeline_truncated: _timelineTruncated, activities: _activities, execution_pid: _pid, ...state } = task;
+  // A cloud snapshot never owns an OS process. Mark a running definition as
+  // ended so the manager's existing restore path turns it into a recoverable
+  // failed task instead of presenting a permanently-running ghost.
+  return {
+    ...state,
+    ...(task.prompt ? { prompt: task.prompt.slice(0, 1_500) } : {}),
+    description: task.description.slice(0, 500),
+    ...(task.error ? { error: task.error.slice(-1_000) } : {}),
+    ...(task.status === 'running' ? { execution_pending: false } : {}),
+  };
+}
+function cloudTaskRecords(agent: AgentRuntime): SubagentTaskRecord[] {
+  const value = agent.getPluginState<{ version?: unknown; tasks?: unknown[] }>(CLOUD_TASK_STATE);
+  if (!value || value.version !== CLOUD_TASK_STATE_VERSION || !Array.isArray(value.tasks)) return [];
+  return value.tasks.filter((item): item is SubagentTaskRecord => {
+    if (!item || typeof item !== 'object') return false;
+    const task = item as Partial<SubagentTaskRecord>;
+    return typeof task.id === 'string' && typeof task.description === 'string' && typeof task.started_at === 'string';
+  });
+}
 
 export type AppServerOptions = {
   sessionId?: string;
@@ -308,14 +335,18 @@ export async function runAppServer(options: AppServerOptions): Promise<void> {
     agent = new AgentRuntime(runtimeOverride, hooks);
     sessionController = new SessionController({
       agent,
-      ...(sessionMenuHost && options.cwd ? {
-        boundWorkspace: { cwd: process.cwd(), machineId: ensureMachineIdentity().id },
-      } : {}),
+      ...(sessionMenuHost && options.cwd
+        ? {
+            boundWorkspace: { cwd: process.cwd(), machineId: ensureMachineIdentity().id },
+          }
+        : {}),
       config: { apply() {} },
       ui: {
         contextSaved(_agent, session) {
           writeNotification(MICA_SESSION_NOTIFICATIONS.contextUpdated, {
-            threadId: session.id, revision: session.revision, ...contextUsageMeta(session.snapshot),
+            threadId: session.id,
+            revision: session.revision,
+            ...contextUsageMeta(session.snapshot),
           });
         },
         restore() {
@@ -329,18 +360,43 @@ export async function runAppServer(options: AppServerOptions): Promise<void> {
       sessionController.startNewSession({ parentSessionId: options.parentSessionId });
     }
     subagentTasks = new SubagentTaskManager({
-      readRestoredTasks: (owner) => (sessionId && owner === agent ? readStoredSubagentTasks(sessionId) : []),
+      readRestoredTasks: (owner) =>
+        owner !== agent || !sessionId
+          ? []
+          : cloudSessionEnabled()
+            ? cloudTaskRecords(owner)
+            : readStoredSubagentTasks(sessionId),
       // 快照每秒推一次：任务记录没变就别重新解析一遍（每份最多 200k 字符）。
-      readRestoredStamp: (owner) => (sessionId && owner === agent ? storedSubagentTasksStamp(sessionId) : ''),
+      readRestoredStamp: (owner) =>
+        sessionId && owner === agent
+          ? cloudSessionEnabled()
+            ? JSON.stringify(agent.getPluginState(CLOUD_TASK_STATE) ?? null)
+            : storedSubagentTasksStamp(sessionId)
+          : '',
       onChange: (task, owner) => {
-        if (sessionId && owner === agent) writeStoredSubagentTasks(sessionId, [task]);
+        if (!sessionId || owner !== agent) return;
+        if (cloudSessionEnabled()) {
+          const tasks = cloudTaskRecords(owner).filter((item) => item.id !== task.id);
+          tasks.push(task);
+          // pluginState has a fixed per-plugin quota; retain the newest
+          // recoverable definitions rather than allowing a task farm to make
+          // the whole session snapshot unsaveable.
+          tasks.splice(0, Math.max(0, tasks.length - 24));
+          agent.setPluginState(CLOUD_TASK_STATE, {
+            version: CLOUD_TASK_STATE_VERSION,
+            tasks: tasks.map(toCloudSubagentTaskRecord),
+          });
+          // CloudStore stages the regular checkpoint/codec envelope. Do not
+          // introduce a second task-specific persistence path.
+          void sessionController?.saveCurrentAsync({ allowEmpty: true }).catch(() => undefined);
+        } else writeStoredSubagentTasks(sessionId, [task]);
       },
     });
 
     if (options.sessionId) {
       let resumed: { ok: true } | { ok: false; message?: string };
       try {
-        resumed = sessionController.resume(options.sessionId);
+        resumed = await sessionController.resumeAsync(options.sessionId);
       } catch (error) {
         // resumeLoaded can throw (e.g. snapshot/provider config issues) instead
         // of returning { ok: false }. Degrade to a fresh session with the real
@@ -408,7 +464,10 @@ export async function runAppServer(options: AppServerOptions): Promise<void> {
     }
 
     sessionId = sessionController.getCurrentSessionId();
-    subagentTasks.restore(readStoredSubagentTasks(sessionId), agent);
+    subagentTasks.restore(
+      cloudSessionEnabled() ? cloudTaskRecords(agent) : readStoredSubagentTasks(sessionId),
+      agent,
+    );
 
     // MCP 初始化与 host ready 解耦：交互模式是 UI 先渲染、MCP 插件在
     // runtime:start 后台连接，app-server 之前却把 `await micaMcp.init()` 放在
@@ -728,7 +787,10 @@ export async function runAppServer(options: AppServerOptions): Promise<void> {
             });
           } catch (error) {
             const errorMessage = error instanceof Error ? error.message : String(error);
-            diagnostics?.log.warn('request.failed', appServerFailureFields(method, randomUUID(), CODEX_ERROR_INTERNAL, error));
+            diagnostics?.log.warn(
+              'request.failed',
+              appServerFailureFields(method, randomUUID(), CODEX_ERROR_INTERNAL, error),
+            );
             process.stdout.write(encodeCodexError(id, CODEX_ERROR_INTERNAL, errorMessage));
           } finally {
             const finishedAt = performance.now();
@@ -1062,7 +1124,7 @@ async function handleCodexRequest(
   switch (method) {
     case CODEX_METHODS.initialize: {
       ctx.writeResponse({
-        capabilities: { protocolVersion: 2 },
+        capabilities: { protocolVersion: 2, ...(cloudSessionEnabled() ? { sessionStorage: 'cloud-sql-v1' } : {}) },
         userAgent: `${VERSION_LABEL}/app-server`,
         codexHome: process.env.MICA_HOME || '',
         platformFamily: 'unix',
@@ -1138,14 +1200,17 @@ async function handleCodexRequest(
         ctx.writeError(CODEX_ERROR_INVALID_PARAMS, 'cannot switch threads while subagent execution is active');
         return;
       }
-      const resumed = ctx.sessionController.resume(threadId);
+      const resumed = await ctx.sessionController.resumeAsync(threadId);
       if (!resumed.ok) {
         ctx.writeError(CODEX_ERROR_INVALID_PARAMS, resumed.message);
         return;
       }
       if (threadId !== ctx.sessionId) {
         ctx.subagentTasks.clearOwner(ctx.agent);
-        ctx.subagentTasks.restore(readStoredSubagentTasks(threadId), ctx.agent);
+        ctx.subagentTasks.restore(
+          cloudSessionEnabled() ? cloudTaskRecords(ctx.agent) : readStoredSubagentTasks(threadId),
+          ctx.agent,
+        );
       }
       ctx.sessionId = threadId;
       ctx.setSessionId(threadId);
@@ -1373,9 +1438,7 @@ async function handleCodexRequest(
         '',
         displayText,
       ].join('\n');
-      const content = input.content
-        ? [{ type: 'text' as const, text: interruptPrompt }, ...input.content]
-        : undefined;
+      const content = input.content ? [{ type: 'text' as const, text: interruptPrompt }, ...input.content] : undefined;
       const runtimeInput = micaRuntime.createRuntimeInput(interruptPrompt, 'ui', {
         queueMode: 'after_iteration',
         displayText,
@@ -1719,26 +1782,32 @@ async function handleCodexRequest(
       const configuredMcp = await micaMcp.loadConfig();
       // 会话自己带的 `--mcp-config`（桌面端的受控浏览器 / 终端）同样属于这条会话的能力，
       // 但它从不写进用户配置：漏掉它，界面上既看不到也关不掉。
-      const sessionMcp = ctx.mcpConfigPath ? await micaMcp.readConfig(ctx.mcpConfigPath).catch(() => ({})) : {};
+      const sessionMcp = ctx.mcpConfigPath ? await micaMcp.readSessionConfig(ctx.mcpConfigPath).catch(() => ({})) : {};
       const statusByName = new Map(micaMcp.servers.get().map((server) => [server.name, server]));
       const prompt = ctx.agent.inspectPrompt();
-      const tools = micaTools.getCatalog().map((tool) => ({
-        name: tool.name,
-        description: tool.description,
-        readOnly: tool.readOnly,
-        parameters: tool.parameters,
-        group: tool.group,
-        source: tool.source,
-        ...(tool.mcpServer ? { mcpServer: tool.mcpServer } : {}),
-        ...(tool.group?.key.startsWith('plugin:') ? { pluginId: tool.group.key.slice('plugin:'.length) } : {}),
-        inputSchema: tool.inputSchema ?? null,
-      })).sort((a, b) => a.name.localeCompare(b.name));
-      const skills = micaSkills.getCatalog().map((skill) => ({
-        name: skill.name,
-        description: skill.description,
-        path: join(skill.baseDir, 'SKILL.md'),
-        ...(skill.pluginId ? { pluginId: skill.pluginId } : {}),
-      })).sort((a, b) => a.name.localeCompare(b.name));
+      const tools = micaTools
+        .getCatalog()
+        .map((tool) => ({
+          name: tool.name,
+          description: tool.description,
+          readOnly: tool.readOnly,
+          parameters: tool.parameters,
+          group: tool.group,
+          source: tool.source,
+          ...(tool.mcpServer ? { mcpServer: tool.mcpServer } : {}),
+          ...(tool.group?.key.startsWith('plugin:') ? { pluginId: tool.group.key.slice('plugin:'.length) } : {}),
+          inputSchema: tool.inputSchema ?? null,
+        }))
+        .sort((a, b) => a.name.localeCompare(b.name));
+      const skills = micaSkills
+        .getCatalog()
+        .map((skill) => ({
+          name: skill.name,
+          description: skill.description,
+          path: join(skill.baseDir, 'SKILL.md'),
+          ...(skill.pluginId ? { pluginId: skill.pluginId } : {}),
+        }))
+        .sort((a, b) => a.name.localeCompare(b.name));
       const report = ctx.plugins?.setupReport();
       const plugins = new Map<string, MicaRuntimePluginCapability>();
       for (const plugin of ctx.plugins?.list() ?? []) {
@@ -1747,7 +1816,13 @@ async function handleCodexRequest(
         plugins.set(plugin.id, {
           id: plugin.id,
           name: plugin.manifest?.name ?? plugin.id,
-          status: failed ? 'failed' : skipped ? 'skipped' : report?.loaded.includes(plugin.id) ? 'loaded' : 'registered',
+          status: failed
+            ? 'failed'
+            : skipped
+              ? 'skipped'
+              : report?.loaded.includes(plugin.id)
+                ? 'loaded'
+                : 'registered',
           ...(failed ? { error: failed.error instanceof Error ? failed.error.message : String(failed.error) } : {}),
           ...(skipped ? { error: `Missing host capabilities: ${skipped.missing.join(', ')}` } : {}),
           toolNames: [],
@@ -1960,7 +2035,8 @@ async function handleCodexRequest(
       }
       const declaredActions = ctx.plugins
         ?.list()
-        .find((entry) => entry.id === pluginId)?.manifest?.desktopSessionMenu.map((item) => item.action);
+        .find((entry) => entry.id === pluginId)
+        ?.manifest?.desktopSessionMenu.map((item) => item.action);
       const rejection = sessionMenuRequestError({
         action: input.action,
         ...(threadId ? { threadId } : {}),

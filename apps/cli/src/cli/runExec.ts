@@ -100,7 +100,7 @@ export async function runExec(options: HeadlessExecOptions): Promise<HeadlessExe
     subagentTasks = new SubagentTaskManager();
 
     if (options.sessionId) {
-      const resumed = sessionController.resume(options.sessionId);
+      const resumed = await sessionController.resumeAsync(options.sessionId);
       if (!resumed.ok) {
         errorMessage = resumed.message;
         console.error(`No conversation found with session ID: ${options.sessionId}`);
@@ -239,9 +239,9 @@ export async function runExec(options: HeadlessExecOptions): Promise<HeadlessExe
     // 成功走 info（默认级别是 warn，不建文件）；失败必须留一条 error，否则 doc 里
     // 承诺的「真出错时留得下原因」在一次性命令上是空的。
     if (status === 'error') {
-      diagnostics.log.error('exec.finished', { status, session: sessionId || undefined, error: errorMessage })
+      diagnostics.log.error('exec.finished', { status, session: sessionId || undefined, error: errorMessage });
     } else {
-      diagnostics.log.info('exec.finished', { status, session: sessionId || undefined })
+      diagnostics.log.info('exec.finished', { status, session: sessionId || undefined });
     }
     diagnostics.stop(`exec ${status}`);
     projector?.dispose();

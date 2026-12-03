@@ -1,0 +1,203 @@
+import type { Database } from 'bun:sqlite';
+import { PLUGIN_DATA_SCHEMA } from './plugin-data.js';
+import { LIFECYCLE_MIGRATION, lifecycleMigrationSql } from './lifecycle-migration.js';
+
+export const SCHEMA_VERSION = 5;
+
+const MIGRATIONS: readonly { version: number; sql: string }[] = [
+  {
+    version: 1,
+    sql: `
+      CREATE TABLE sessions (
+        id TEXT PRIMARY KEY NOT NULL,
+        user_id TEXT NOT NULL,
+        title TEXT,
+        cwd TEXT,
+        status TEXT NOT NULL DEFAULT 'active',
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        content_revision INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE INDEX sessions_user_updated_idx
+        ON sessions (user_id, updated_at DESC, id DESC);
+
+      CREATE TABLE turns (
+        id TEXT PRIMARY KEY NOT NULL,
+        session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        seq INTEGER NOT NULL,
+        kind TEXT NOT NULL DEFAULT 'normal',
+        status TEXT NOT NULL DEFAULT 'running',
+        client_request_id TEXT,
+        started_at INTEGER,
+        finished_at INTEGER,
+        provider TEXT,
+        model TEXT,
+        error_code TEXT,
+        metadata_json TEXT NOT NULL DEFAULT '{}',
+        created_at INTEGER NOT NULL,
+        UNIQUE (id, session_id),
+        UNIQUE (session_id, seq),
+        UNIQUE (session_id, client_request_id)
+      );
+      CREATE INDEX turns_session_idx ON turns (session_id, seq);
+
+      CREATE TABLE messages (
+        id TEXT PRIMARY KEY NOT NULL,
+        session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        turn_id TEXT,
+        seq INTEGER NOT NULL,
+        role TEXT NOT NULL,
+        kind TEXT NOT NULL DEFAULT 'message',
+        compressible INTEGER NOT NULL DEFAULT 0,
+        metadata_json TEXT NOT NULL DEFAULT '{}',
+        created_at INTEGER NOT NULL,
+        FOREIGN KEY (turn_id, session_id) REFERENCES turns(id, session_id),
+        UNIQUE (session_id, seq)
+      );
+      CREATE INDEX messages_session_idx ON messages (session_id, seq);
+
+      CREATE TABLE parts (
+        id TEXT PRIMARY KEY NOT NULL,
+        message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+        ordinal INTEGER NOT NULL,
+        part_type TEXT NOT NULL,
+        inline_payload TEXT,
+        object_hash TEXT,
+        mime_type TEXT,
+        byte_size INTEGER NOT NULL DEFAULT 0,
+        sha256 TEXT,
+        compressible INTEGER NOT NULL DEFAULT 0,
+        metadata_json TEXT NOT NULL DEFAULT '{}',
+        CHECK ((inline_payload IS NULL) <> (object_hash IS NULL)),
+        CHECK (byte_size >= 0),
+        UNIQUE (message_id, ordinal)
+      );
+      CREATE INDEX parts_message_idx ON parts (message_id, ordinal);
+
+      CREATE TABLE usage_events (
+        id TEXT PRIMARY KEY NOT NULL,
+        user_id TEXT NOT NULL,
+        session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        turn_id TEXT,
+        idempotency_key TEXT NOT NULL,
+        provider TEXT,
+        model TEXT,
+        input_tokens INTEGER,
+        cached_input_tokens INTEGER,
+        output_tokens INTEGER,
+        reasoning_tokens INTEGER,
+        total_tokens INTEGER,
+        duration_ms INTEGER,
+        metadata_json TEXT NOT NULL DEFAULT '{}',
+        created_at INTEGER NOT NULL,
+        FOREIGN KEY (turn_id, session_id) REFERENCES turns(id, session_id),
+        UNIQUE (session_id, idempotency_key)
+      );
+      CREATE INDEX usage_session_idx ON usage_events (session_id, created_at, id);
+
+      CREATE TABLE compaction_runs (
+        id TEXT PRIMARY KEY NOT NULL,
+        session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        expected_revision INTEGER NOT NULL,
+        resulting_revision INTEGER NOT NULL,
+        deleted_messages INTEGER NOT NULL DEFAULT 0,
+        deleted_parts INTEGER NOT NULL DEFAULT 0,
+        deleted_bytes INTEGER NOT NULL DEFAULT 0,
+        metadata_json TEXT NOT NULL DEFAULT '{}',
+        created_at INTEGER NOT NULL
+      );
+      CREATE INDEX compaction_session_idx ON compaction_runs (session_id, created_at);
+
+      CREATE TABLE session_leases (
+        id TEXT PRIMARY KEY NOT NULL,
+        session_id TEXT NOT NULL UNIQUE REFERENCES sessions(id) ON DELETE CASCADE,
+        owner_id TEXT NOT NULL,
+        expires_at INTEGER NOT NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE INDEX leases_expiry_idx ON session_leases (expires_at);
+
+      CREATE TABLE object_refs (
+        id TEXT PRIMARY KEY NOT NULL,
+        user_id TEXT NOT NULL,
+        session_id TEXT REFERENCES sessions(id) ON DELETE CASCADE,
+        object_hash TEXT NOT NULL,
+        object_key TEXT NOT NULL,
+        byte_size INTEGER NOT NULL,
+        mime_type TEXT,
+        created_at INTEGER NOT NULL,
+        deleted_at INTEGER,
+        part_id TEXT UNIQUE REFERENCES parts(id) ON DELETE SET NULL
+      );
+      CREATE INDEX object_refs_hash_idx ON object_refs (user_id, object_hash, deleted_at);
+      CREATE INDEX object_refs_candidates_idx ON object_refs (deleted_at, created_at);
+
+      CREATE TABLE change_log (
+        id TEXT PRIMARY KEY NOT NULL,
+        sequence INTEGER NOT NULL UNIQUE,
+        user_id TEXT NOT NULL,
+        entity_type TEXT NOT NULL,
+        entity_id TEXT NOT NULL,
+        action TEXT NOT NULL,
+        revision INTEGER,
+        payload_json TEXT NOT NULL DEFAULT '{}',
+        created_at INTEGER NOT NULL
+      );
+      CREATE INDEX changes_user_id_idx ON change_log (user_id, id);
+      CREATE INDEX changes_user_sequence_idx ON change_log (user_id, sequence);
+
+
+
+      ${PLUGIN_DATA_SCHEMA}
+
+    `,
+  },
+  {
+    version: 2,
+    sql: `
+      ALTER TABLE sessions ADD COLUMN metadata_json TEXT NOT NULL DEFAULT '{}';
+    `,
+  },
+  {
+    version: 3,
+    sql: `
+      ALTER TABLE usage_events ADD COLUMN reported_turn_id TEXT;
+      CREATE TABLE checkpoint_receipts (
+        session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        idempotency_key TEXT NOT NULL,
+        request_hash TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY (session_id, idempotency_key)
+      );
+    `,
+  },
+  { version: LIFECYCLE_MIGRATION.version, sql: '' },
+  {
+    version: 5,
+    sql: `CREATE TABLE app_settings (
+      key TEXT PRIMARY KEY NOT NULL,
+      value_json TEXT NOT NULL,
+      revision INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );`,
+  },
+];
+
+export function applyMigrations(db: Database): void {
+  db.transaction(() => {
+    db.exec(
+      'CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY NOT NULL, applied_at INTEGER NOT NULL)',
+    );
+    const applied = db.query<{ version: number }, []>('SELECT version FROM schema_migrations ORDER BY version').all();
+    if (applied.some((row, i) => row.version !== MIGRATIONS[i]?.version)) {
+      throw new Error('Unsupported session schema migration history');
+    }
+    for (const migration of MIGRATIONS.slice(applied.length)) {
+      const sql = migration.version === 4 ? lifecycleMigrationSql(db) : migration.sql;
+      db.exec(sql);
+      db.query('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(migration.version, Date.now());
+    }
+  }).immediate();
+}

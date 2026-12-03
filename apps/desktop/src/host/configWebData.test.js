@@ -9,9 +9,12 @@ mock.module('electron', () => electron)
 const previousHome = process.env.MICA_HOME
 let home
 let actions
+let micaConfig
 beforeEach(async () => {
   home = fs.mkdtempSync(path.join(tmpdir(), 'mica-desktop-config-roles-'))
   process.env.MICA_HOME = home
+  micaConfig = (await import('@packages/mica-config/index.js')).micaConfig
+  await micaConfig.reload()
   actions = (await import('./configWebData.js')).configWebActions
 })
 
@@ -77,13 +80,13 @@ test('raw session updates cannot edit a synced copy by stripping its stored owne
 })
 
 test('replaces MCP entries together and preserves unrelated configuration and placeholders', async () => {
-  const file = path.join(home, 'config.json')
-  fs.writeFileSync(file, JSON.stringify({ other: 123, mcpServers: { old: { command: 'old' } } }))
+  await micaConfig.saveDocument({ ...micaConfig.document(), other: 123, mcpServers: { old: { command: 'old' } } })
   const servers = { current: { command: 'tool', args: ['${ARG}'] } }
   const result = await actions.writeMcpServers({ content: JSON.stringify(servers) })
   expect(JSON.parse(result.content)).toEqual(servers)
   await expect(actions.writeMcpServers({ content: '{"broken":false}' })).rejects.toThrow('JSON 对象')
-  expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toEqual({ other: 123, mcpServers: servers })
+  expect(micaConfig.document()).toMatchObject({ other: 123, mcpServers: servers })
+  expect(result.path).toBe('settings://config#mcpServers')
 })
 
 test('dispatches only registered configuration actions over IPC', async () => {

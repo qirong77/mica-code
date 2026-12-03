@@ -106,7 +106,7 @@ export function McpServerCard({
           <SettingRow
             label="名称"
             htmlFor={`mcp-name-${index}`}
-            hint="config.json 里 mcpServers 的键；会话里按它给工具加前缀。"
+            hint="mcpServers 里的名称；会话里按它给工具加前缀。"
             error={errorFor('name')}
           >
             <Input

@@ -1,3 +1,4 @@
+import { localCliEnv, seedLocalSettings } from './testSettings.js';
 import { describe, expect, it } from 'vitest';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { createServer, type Server } from 'node:http';
@@ -130,26 +131,21 @@ function makeHome(tag: string, baseUrl: string, pluginSource = PANEL_PLUGIN_MODU
   const home = join(tmpdir(), `mica-plugin-panel-${process.pid}-${tag}`);
   rmSync(home, { recursive: true, force: true });
   mkdirSync(home, { recursive: true });
-  writeFileSync(
-    join(home, 'config.json'),
-    JSON.stringify(
-      {
-        providers: [
-          {
-            id: 'mock',
-            name: 'Mock',
-            protocol: 'openai_responses',
-            api_base: baseUrl,
-            api_key: 'test-key',
-            models: ['mock-chat'],
-            effortLevels: ['low', 'medium', 'high'],
-          },
-        ],
-      },
-      null,
-      2,
-    ),
-  );
+  seedLocalSettings(home, {
+    config: {
+      providers: [
+        {
+          id: 'mock',
+          name: 'Mock',
+          protocol: 'openai_responses',
+          api_base: baseUrl,
+          api_key: 'test-key',
+          models: ['mock-chat'],
+          effortLevels: ['low', 'medium', 'high'],
+        },
+      ],
+    },
+  });
   mkdirSync(join(home, 'sessions'), { recursive: true });
   mkdirSync(join(home, 'role'), { recursive: true });
   writeFileSync(join(home, 'role', '需求开发.md'), '你是需求开发。', 'utf8');
@@ -184,7 +180,7 @@ function spawnHost(home: string): Host {
       cwd: ROOT,
       // `MICA_PLUGIN_DESKTOP_HOST=1` 是桌面端 spawn app-server 时注入的那个标记：没有它
       // 插件拿不到 `ctx.desktop`，整个插件会被 `requires: ['desktop']` 跳过。
-      env: { ...process.env, MICA_HOME: home, MICA_PLUGIN_DESKTOP_HOST: '1' },
+      env: localCliEnv({ MICA_HOME: home, MICA_PLUGIN_DESKTOP_HOST: '1' }),
       stdio: ['pipe', 'pipe', 'pipe'],
     },
   );

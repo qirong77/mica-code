@@ -71,16 +71,13 @@ export { default as setupMicaCodeAppNotify } from './plugins/mica-code-app-notif
 export { default as setupSessionAutonomy } from './plugins/session-autonomy/SessionAutonomyPlugin.js';
 
 // 启动扩展（不走 PluginManager，由各进程入口直接装配）
-export { default as setupValidateConfig } from './startup/validate-config.js';
 export {
-  applyConfigDefaultsToFile,
   assertValidConfig,
   ConfigValidationError,
   DEFAULT_PROVIDER_PROTOCOL,
   formatConfigValidationIssues,
   PROVIDER_PROTOCOLS,
   validateConfig,
-  validateConfigFile,
   validateConfigText,
 } from './startup/validate-config.js';
 export type { ConfigChange, ConfigIssue, ConfigValidationResult } from './startup/validate-config.js';

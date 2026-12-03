@@ -1,19 +1,7 @@
-import { randomUUID } from 'node:crypto';
-import {
-  closeSync,
-  fchmodSync,
-  mkdirSync,
-  openSync,
-  readFileSync,
-  renameSync,
-  unlinkSync,
-  writeFileSync,
-} from 'node:fs';
-import { join } from 'node:path';
 import type { PromptControls } from '@packages/mica-common/promptControls.js';
-import { resolveMicaHome } from './brand.js';
+import { readPromptControlsDocument, savePromptControlsDocument } from './configStore.js';
 
-const MAX_FILE_BYTES = 1024 * 1024;
+const MAX_DOCUMENT_BYTES = 1024 * 1024;
 const MAX_SECTION_CHARACTERS = 200_000;
 const MAX_ENTRIES = 1000;
 const BASE_SECTIONS = new Set(['role', 'project-instructions', 'skills', 'context']);
@@ -78,7 +66,7 @@ export function normalizePromptControls(value: unknown): PromptControls {
     sections,
     ...(order.length ? { order } : {}),
   };
-  if (Buffer.byteLength(JSON.stringify(controls), 'utf8') > MAX_FILE_BYTES) fail('document exceeds 1 MB');
+  if (Buffer.byteLength(JSON.stringify(controls), 'utf8') > MAX_DOCUMENT_BYTES) fail('document exceeds 1 MB');
   return controls;
 }
 
@@ -92,45 +80,11 @@ function normalizeOrder(value: unknown): string[] {
 }
 
 export function readPromptControls(): PromptControls {
-  const path = join(resolveMicaHome(), 'prompt-controls.json');
-  let text: string;
-  try {
-    text = readFileSync(path, 'utf8');
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { version: 1, disabledPlugins: [], sections: {} };
-    throw error;
-  }
-  if (Buffer.byteLength(text, 'utf8') > MAX_FILE_BYTES) fail('document exceeds 1 MB');
-  try {
-    return normalizePromptControls(JSON.parse(text));
-  } catch (error) {
-    throw new Error(`Cannot read ${path}: ${error instanceof Error ? error.message : String(error)}`);
-  }
+  return readPromptControlsDocument();
 }
 
-export function writePromptControls(value: unknown): PromptControls {
+export async function writePromptControls(value: unknown): Promise<PromptControls> {
   const controls = normalizePromptControls(value);
-  const text = `${JSON.stringify(controls)}\n`;
-  if (Buffer.byteLength(text, 'utf8') > MAX_FILE_BYTES) fail('document exceeds 1 MB');
-  const directory = resolveMicaHome();
-  mkdirSync(directory, { recursive: true });
-  const path = join(directory, 'prompt-controls.json');
-  const temporary = join(directory, `.prompt-controls.${randomUUID()}.tmp`);
-  let fd: number | undefined;
-  try {
-    fd = openSync(temporary, 'wx', 0o600);
-    fchmodSync(fd, 0o600);
-    writeFileSync(fd, text, 'utf8');
-    closeSync(fd);
-    fd = undefined;
-    renameSync(temporary, path);
-  } finally {
-    if (fd !== undefined) closeSync(fd);
-    try {
-      unlinkSync(temporary);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-    }
-  }
+  await savePromptControlsDocument(controls);
   return controls;
 }

@@ -6,6 +6,7 @@ import { micaMcp } from '@packages/mica-mcp/index.js';
 import { micaConfig } from '@packages/mica-config/index.js';
 import { micaSkills } from '@packages/mica-skills/index.js';
 import { getSkillsRootPath } from './paths.js';
+import { saveConfigWebDocument } from './configFiles.js';
 import type { McpServerConfig } from '@packages/mica-mcp/index.js';
 import type { Skill } from '@packages/mica-skills/index.js';
 import type {
@@ -28,7 +29,7 @@ export async function getMcpDetails(): Promise<ConfigWebMcpDetails> {
   const statusByName = new Map(statuses.map((status) => [status.name, status]));
 
   return {
-    path: micaMcp.configPath,
+    path: `${micaConfig.location}#mcpServers`,
     content: readMcpServersText(),
     servers: Object.entries(configured).map(([name, config]) => {
       const status = statusByName.get(name);
@@ -65,7 +66,7 @@ export async function writeMcpServers(content: string): Promise<ConfigWebMcpDeta
     if (normalizedName in servers) throw new Error(`Duplicate MCP server: ${normalizedName}`);
     servers[normalizedName] = validateMcpServer(config, normalizedName);
   }
-  persistMcpServers(servers);
+  await saveConfigWebDocument({ ...micaConfig.document(), mcpServers: servers });
   return getMcpDetails();
 }
 
@@ -183,7 +184,7 @@ function describeMcpConfig(
       name,
       type: 'http',
       target: config.url,
-      configPath: micaMcp.configPath,
+      configPath: `${micaConfig.location}#mcpServers`,
       envKeys: config.headers ? Object.keys(config.headers) : [],
     };
   }
@@ -192,35 +193,21 @@ function describeMcpConfig(
     name,
     type: 'stdio',
     target: `${config.command} ${(config.args ?? []).join(' ')}`.trim(),
-    configPath: micaMcp.configPath,
+    configPath: `${micaConfig.location}#mcpServers`,
     cwd: config.cwd,
     envKeys: config.env ? Object.keys(config.env) : [],
   };
 }
 
 /**
- * 文件里的 `mcpServers` 原文。
+ * 持久化文档里的 `mcpServers` 原始值。
  *
  * 不能用 `micaMcp.loadConfig()` 拼：它在读取时会把 url / headers 里的 `${VAR}` 展开成当前
  * 运行时端口，页面照着它写回去就把占位符永久换成了这一台机器的端口。
  */
 function readMcpServersText(): string {
-  try {
-    const current: unknown = JSON.parse(readFileSync(micaConfig.path, 'utf-8'));
-    const servers = isRecord(current) ? current.mcpServers : undefined;
-    if (!isRecord(servers)) return '{}\n';
-    return `${JSON.stringify(servers, null, 2)}\n`;
-  } catch {
-    return '{}\n';
-  }
-}
-
-function persistMcpServers(servers: Record<string, McpServerConfig>): void {
-  const path = micaConfig.path;
-  const current = existsSync(path) ? JSON.parse(readFileSync(path, 'utf-8')) : {};
-  if (!isRecord(current)) throw new Error('Invalid config file');
-  const next = { ...current, mcpServers: servers };
-  writeTextFileAtomic(path, `${JSON.stringify(next, null, 2)}\n`);
+  const servers = micaConfig.document().mcpServers;
+  return `${JSON.stringify(isRecord(servers) ? servers : {}, null, 2)}\n`;
 }
 
 function validateMcpServer(server: unknown, name: string): McpServerConfig {

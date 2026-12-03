@@ -11,6 +11,7 @@ import { readDisabledPluginIds } from '@packages/mica-plugin/PluginState.js'
 import { resolveMicaExecutable } from './mica-cli'
 import { getShellEnvSnapshot } from './shell-env'
 import {
+  cloudSessionsEnabled, cloudSessionClient,
   micaHomeDir,
   protocolForModelId,
   protocolForProviderId,
@@ -196,8 +197,8 @@ export function listRoles() {
   }
 }
 
-export function runCompactSession(sessionId, mode = 'model') {
-  const mica = resolveMicaExecutable()
+export async function runCompactSession(sessionId, mode = 'model') {
+  const mica = resolveMicaExecutable({ requireExplicit: cloudSessionsEnabled() })
   if (!mica) {
     return Promise.resolve({
       ok: false,
@@ -208,7 +209,7 @@ export function runCompactSession(sessionId, mode = 'model') {
   // process.cwd()（Electron 主进程的 cwd，Finder 启动时通常是 /）写进会话文件，
   // 覆盖真实 cwd，导致后续恢复会话时工作目录错乱。
   // 这里只要 cwd，别为了它整份解析会话（最大的一份 52MB）。
-  const sessionCwd = readSessionCwd(sessionId)
+  const sessionCwd = cloudSessionsEnabled() ? (await cloudSessionClient().detail(sessionId)).cwd : readSessionCwd(sessionId)
   // 会话记录的 cwd 可能因目录被移动/删除而失效，此时 spawn 会 ENOENT。
   // 先归一化为可用目录，避免压缩直接失败；回退信息随结果返回供 UI 提示。
   const resolved = resolveUsableCwd(sessionCwd || process.cwd())
@@ -233,7 +234,7 @@ export function runCompactSession(sessionId, mode = 'model') {
         ],
         {
           cwd: compactCwd,
-          env: mergeShellEnv(process.env),
+          env: { ...mergeShellEnv(process.env), MICA_SESSION_SERVICE_URL:process.env.MICA_SESSION_SERVICE_URL, MICA_SESSION_SERVICE_TOKEN:process.env.MICA_SESSION_SERVICE_TOKEN },
           stdio: ['ignore', 'pipe', 'pipe']
         }
       )

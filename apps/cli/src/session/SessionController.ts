@@ -7,9 +7,17 @@ import {
 } from '@packages/mica-agent/index.js';
 import type { MicaUiCommandStatus, MicaUiConversationMessage, MicaUiTextBlock } from '@packages/mica-ui/index.js';
 import { AgentRuntime, type AgentRuntimeSnapshot } from '../agent/AgentRuntime.js';
-import { ensureMachineIdentity, isProviderEnabled, micaConfig, providerSupportsModel } from '@packages/mica-config/index.js';
+import {
+  ensureMachineIdentity,
+  isProviderEnabled,
+  micaConfig,
+  providerSupportsModel,
+} from '@packages/mica-config/index.js';
 import {
   micaSession,
+  isCloudSessionStore,
+  CloudTurnLease,
+  type CloudSessionStore,
   takeLastSerializedSession,
   type PersistedRuntimeSnapshot,
   type PersistedSession,
@@ -24,7 +32,7 @@ import { micaContext } from '@packages/mica-context/index.js';
 import { activeDisplayUsage, currentContextUsage } from '@packages/mica-context/contextUsage.js';
 import { stripMediaPlaceholders } from '@packages/mica-common/promptText.js';
 import { bindTodoSessionOwner } from '@packages/mica-common/todoState.js';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import type { ApplicationContext } from '../app/ApplicationContext.js';
@@ -63,6 +71,8 @@ export type SessionUiAdapter = {
   ): void;
 };
 
+export type RuntimeTurnLease = SessionTurnLease | CloudTurnLease;
+
 export type SessionControllerOptions = {
   agent: SessionAgentAdapter;
   store?: SessionStoreLike;
@@ -95,7 +105,9 @@ export class SessionController {
   private recoveredActiveThinkingSignature: string | null = null;
   /** Only handles acquired by this controller confer ownership, even within one process. */
   private readonly turnLeases = new Map<string, SessionTurnLease>();
+  private readonly cloudLeases = new Map<string, CloudTurnLease>();
   private todoPersistenceEnabled = true;
+  private snapshotPersistenceEnabled = true;
   private readonly agent: SessionAgentAdapter;
   private readonly store: SessionStoreLike;
   private readonly config: SessionConfigAdapter;
@@ -109,7 +121,13 @@ export class SessionController {
     this.config = options.config ?? defaultSessionConfigAdapter;
     this.ui = options.ui ?? defaultSessionUiAdapter;
     this.boundWorkspace = options.boundWorkspace;
-    bindTodoSessionOwner(this.agent, () => ({ id: this.currentSessionId, persistent: this.todoPersistenceEnabled }));
+    bindTodoSessionOwner(this.agent, () => ({
+      id: this.currentSessionId,
+      // Both local and cloud sessions persist plugin state in the session
+      // snapshot. Cloud must not be excluded here: Todo recovery is part of
+      // the codec envelope, not a local checkpoint file.
+      persistent: this.todoPersistenceEnabled,
+    }));
     this.agent.events?.on('thinkingCheckpoint', () => this.saveThinkingProgress());
     this.agent.events?.on('textRollback', () => this.saveThinkingProgress());
   }
@@ -117,6 +135,147 @@ export class SessionController {
   /** A no-save executor must not create or change the todo checkpoint either. */
   setTodoPersistenceEnabled(enabled: boolean): void {
     this.todoPersistenceEnabled = enabled;
+    this.snapshotPersistenceEnabled = enabled;
+  }
+
+  get cloud(): CloudSessionStore | null {
+    return isCloudSessionStore(this.store) ? this.store : null;
+  }
+
+  async resumeAsync(id: string): Promise<ResumeSessionResult> {
+    if (!this.cloud) return this.resume(id);
+    const session = await this.cloud.read(id);
+    if (!session) return { ok: false, message: `Cloud session not found: ${id}` };
+    // Read-only resume does not recover an active turn owned by another process.
+    // The first write re-reads after obtaining the lease and can then recover it.
+    return this.restoreLoaded(session, false);
+  }
+
+  async acquireRuntimeLease(id = this.currentSessionId, allowDraft = true): Promise<RuntimeTurnLease | null> {
+    if (!this.cloud) return this.acquireTurnLease(id);
+    const now = new Date().toISOString();
+    const draft =
+      allowDraft && id === this.currentSessionId && !this.currentSessionHasBeenPersisted && !this.cloud.load(id)
+        ? {
+            version: 1 as const,
+            id,
+            title: this.currentTitleOverride ?? 'Untitled session',
+            titleSource: this.currentTitleSource,
+            cwd: process.cwd(),
+            createdAt: now,
+            updatedAt: now,
+            turnState: 'completed' as const,
+            ...this.parentFieldFor(null),
+            ...this.originMachineFieldFor(null),
+            snapshot: toPersistedSnapshot(this.agent.getSnapshot(), []),
+          }
+        : undefined;
+    const lease = await this.cloud.acquire(id, draft);
+    if (lease) this.cloudLeases.set(id, lease);
+    return lease;
+  }
+
+  async releaseRuntimeLease(lease: RuntimeTurnLease | null | undefined): Promise<void> {
+    if (!lease) return;
+    if (lease instanceof CloudTurnLease && this.cloud) {
+      try {
+        await this.cloud.release(lease);
+      } finally {
+        if (this.cloudLeases.get(lease.sessionId) === lease) this.cloudLeases.delete(lease.sessionId);
+      }
+    } else await lease.release();
+  }
+
+  async refreshFromStoreAsync(): Promise<ResumeSessionResult | null> {
+    if (!this.cloud) return this.refreshFromStore();
+    const lease = this.cloudLeases.get(this.currentSessionId);
+    if (!lease) throw new Error('Cloud session refresh requires an awaited lease');
+    const session = await this.cloud.refresh(this.currentSessionId, lease);
+    if (!session || this.agent.isRunning) return null;
+    const signature = sessionSignature(session);
+    if (
+      signature === this.currentPersistedSignature &&
+      (session.turnState !== 'running' ||
+        (!session.snapshot.activeThinking && !session.snapshot.activeTurn) ||
+        signature === this.recoveredActiveThinkingSignature)
+    )
+      return null;
+    const result = this.restoreLoaded(session, true);
+    if (!result.ok) throw new Error(result.message);
+    return result;
+  }
+
+  beginCloudTurn(): void {
+    const lease = this.cloudLeases.get(this.currentSessionId);
+    if (lease) {
+      lease.assertHeld();
+      lease.turnId = randomUUID();
+    }
+  }
+
+  async flushCloud(): Promise<void> {
+    if (!this.cloud) return;
+    try {
+      await this.cloud.flush(this.currentSessionId);
+    } catch (error) {
+      // The next leased refresh must replace any optimistic runtime state.
+      this.currentPersistedSignature = null;
+      throw error;
+    }
+  }
+
+  async saveCurrentAsync(options: Parameters<SessionController['saveCurrent']>[0] = {}): Promise<boolean> {
+    if (!this.cloud) return this.saveCurrent(options);
+    if (!this.snapshotPersistenceEnabled) return false;
+    if (this.cloudLeases.has(this.currentSessionId)) {
+      const saved = this.saveCurrent(options);
+      await this.flushCloud();
+      return saved;
+    }
+    return this.writeCurrentAsync(() => this.saveCurrent(options));
+  }
+
+  /** Acquire/refresh before mutating an idle cloud session. Active-turn writers
+   * borrow only this controller's own lease and still await the checkpoint. */
+  async writeCurrentAsync<T>(write: () => T | Promise<T>): Promise<T> {
+    if (!this.cloud) return await write();
+    if (!this.snapshotPersistenceEnabled) return await write();
+    const id = this.currentSessionId;
+    const owned = this.cloudLeases.get(id);
+    if (owned) {
+      owned.assertHeld();
+      const result = await write();
+      await this.flushCloud();
+      return result;
+    }
+    const lease = await this.acquireRuntimeLease(id);
+    if (!lease) throw new Error('Cloud session is being written by another client');
+    try {
+      await this.refreshFromStoreAsync();
+      const result = await write();
+      await this.flushCloud();
+      return result;
+    } finally {
+      await this.releaseRuntimeLease(lease);
+    }
+  }
+
+  private storeSnapshot(session: PersistedSession, includesConversation: boolean, contextSaved = false): void {
+    const notify = (saved: PersistedSession) => {
+      this.noteSaved(saved, includesConversation);
+      if (contextSaved) {
+        try {
+          this.ui.contextSaved?.(this.agent, saved);
+        } catch (error) {
+          console.warn('Context display update failed after saving the session:', error);
+        }
+      }
+    };
+    if (this.cloud) this.cloud.stage(session, notify);
+    else {
+      this.store.save(session);
+      notify(session);
+    }
   }
 
   list(limit = 20): SessionSummary[] {
@@ -158,7 +317,7 @@ export class SessionController {
 
   /** Acquire before refresh/run; releasing the handle also clears this controller's ownership. */
   acquireTurnLease(sessionId = this.currentSessionId): SessionTurnLease | null {
-    if (this.getHeldTurnLease(sessionId)) return null;
+    if (this.cloud || this.getHeldTurnLease(sessionId)) return null;
     const acquired = micaSession.acquireTurnLease(sessionId);
     if (!acquired) return null;
     const lease: SessionTurnLease = {
@@ -184,6 +343,12 @@ export class SessionController {
 
   /** Synchronous metadata writes may borrow the active turn's lease. An idle writer must acquire its own. */
   withCurrentWriteLease(write: (acquired: boolean) => void): boolean {
+    if (this.cloud) {
+      const cloudLease = this.cloudLeases.get(this.currentSessionId);
+      if (!cloudLease?.isHeld()) return false;
+      write(false);
+      return true;
+    }
     if (this.getHeldTurnLease(this.currentSessionId)) {
       write(false);
       return true;
@@ -206,6 +371,7 @@ export class SessionController {
    * the idle agent's conversation or a truncated history is never written back.
    */
   async recordSubagentUsageForSession(sessionId: string, record: SubagentUsageRecord): Promise<boolean> {
+    if (this.cloud) return this.recordCloudUsage(sessionId, record);
     let acquired: SessionTurnLease | null = null;
     while (!this.getHeldTurnLease(sessionId)) {
       acquired = micaSession.acquireTurnLease(sessionId);
@@ -262,6 +428,44 @@ export class SessionController {
     }
   }
 
+  private async recordCloudUsage(id: string, record: SubagentUsageRecord): Promise<boolean> {
+    const cloud = this.cloud!;
+    if (!this.snapshotPersistenceEnabled) return false;
+    let lease = this.cloudLeases.get(id);
+    let acquired: RuntimeTurnLease | null = null;
+    if (!lease) {
+      const allowDraft = id === this.currentSessionId && !this.currentSessionHasBeenPersisted;
+      if (!allowDraft && !(await cloud.read(id))) return false;
+      acquired = await this.acquireRuntimeLease(id, allowDraft);
+      if (!acquired) throw new Error('Cloud session is being written by another client; usage was not recorded');
+      lease = acquired as CloudTurnLease;
+    }
+    try {
+      const latest = acquired ? await cloud.refresh(id, lease) : cloud.load(id);
+      if (!latest) {
+        if (id !== this.currentSessionId || !this.agent.recordSubagentUsage) return false;
+        this.agent.recordSubagentUsage(record);
+        return await this.saveCurrentAsync({ allowEmpty: true });
+      }
+      this.storeSnapshot(
+        {
+          ...latest,
+          updatedAt: new Date().toISOString(),
+          snapshot: {
+            ...latest.snapshot,
+            subagentUsageHistory: [...(latest.snapshot.subagentUsageHistory ?? []), record],
+          },
+        },
+        false,
+      );
+      await cloud.flush(id);
+      if (id === this.currentSessionId) this.agent.recordSubagentUsage?.(record);
+      return true;
+    } finally {
+      await this.releaseRuntimeLease(acquired);
+    }
+  }
+
   /**
    * 开一条新会话。
    *
@@ -315,18 +519,23 @@ export class SessionController {
    */
   private originMachineFieldFor(existing: PersistedSession | null | undefined): { originMachineId?: string } {
     if (existing?.originMachineId) return { originMachineId: existing.originMachineId };
+    if (this.cloud) return {};
     if (this.boundWorkspace) return { originMachineId: this.boundWorkspace.machineId };
     return { originMachineId: localMachineId() };
   }
 
   private checkBoundWorkspace(session: PersistedSession | null): void {
+    if (this.cloud) return;
     const bound = this.boundWorkspace;
     if (!bound) return;
     if (!session) {
       if (this.currentSessionHasBeenPersisted) throw new Error('执行端的会话已被移除，请重新选择会话。');
       return;
     }
-    if (session.originMachineId?.toLowerCase() !== bound.machineId.toLowerCase() || realpathSync(session.cwd) !== bound.cwd)
+    if (
+      session.originMachineId?.toLowerCase() !== bound.machineId.toLowerCase() ||
+      realpathSync(session.cwd) !== bound.cwd
+    )
       throw new Error('会话所属机器或目录已经改变，请重新选择执行机器。');
   }
 
@@ -341,6 +550,7 @@ export class SessionController {
       displayUsage?: PersistedSnapshotDisplayUsage;
     } = {},
   ): boolean {
+    if (this.cloud && !this.snapshotPersistenceEnabled) return false;
     const snapshot = this.agent.getSnapshot();
     const conversationMessages = options.conversationMessages ?? getPersistableConversationMessages(this.agent);
     const existing = this.store.load(this.currentSessionId);
@@ -427,7 +637,7 @@ export class SessionController {
     if (existing && unchangedSignature !== null) {
       if (session.snapshot.displayUsage && !snapshot.displayUsage)
         this.agent.setDisplayUsage?.(session.snapshot.displayUsage);
-      this.noteSaved(existing, true);
+      if (!this.cloud) this.noteSaved(existing, true);
       this.currentPersistedSignature = unchangedSignature;
       this.currentPersistedCwd = existing.cwd;
       this.currentFileSignature = null;
@@ -435,8 +645,7 @@ export class SessionController {
     }
     session.revision = (existing?.revision ?? 0) + 1;
     session.updatedAt = now;
-    this.store.save(session);
-    this.noteSaved(session, true);
+    this.storeSnapshot(session, true, true);
     if (session.snapshot.displayUsage && session.snapshot.displayUsage !== snapshot.displayUsage)
       this.agent.setDisplayUsage?.(session.snapshot.displayUsage);
     this.currentSessionHasBeenPersisted = true;
@@ -445,11 +654,6 @@ export class SessionController {
     this.currentPersistedSignature = sessionSignature(session);
     this.currentPersistedCwd = session.cwd;
     this.currentFileSignature = null;
-    try {
-      this.ui.contextSaved?.(this.agent, session);
-    } catch (error) {
-      console.warn('Context display update failed after saving the session:', error);
-    }
     return true;
   }
 
@@ -511,8 +715,7 @@ export class SessionController {
       ...(this.currentAwaitingInput ? { awaitingInput: this.currentAwaitingInput } : {}),
       snapshot: existing?.snapshot ?? toPersistedSnapshot(snapshot, conversationMessages),
     };
-    this.store.save(session);
-    this.noteSaved(session);
+    this.storeSnapshot(session, false);
     this.currentSessionHasBeenPersisted = true;
     this.parentSessionOwned = false;
     this.currentParentSessionId = session.parentSessionId ?? null;
@@ -551,8 +754,7 @@ export class SessionController {
         cwd,
         revision: (existing.revision ?? 0) + 1,
       };
-      this.store.save(saved);
-      this.noteSaved(saved);
+      this.storeSnapshot(saved, false);
       this.currentPersistedSignature = sessionSignature(saved);
       this.currentPersistedCwd = saved.cwd;
       this.currentFileSignature = null;
@@ -620,7 +822,10 @@ export class SessionController {
     // turns do, then re-read under the lease before recovering its checkpoint.
     // refreshFromStore is called by a turn that already holds that lease.
     const lease =
-      !leaseHeld && session.turnState === 'running' && (session.snapshot.activeThinking || session.snapshot.activeTurn)
+      !this.cloud &&
+      !leaseHeld &&
+      session.turnState === 'running' &&
+      (session.snapshot.activeThinking || session.snapshot.activeTurn)
         ? micaSession.acquireTurnLease(session.id)
         : null;
     try {
@@ -723,7 +928,8 @@ export class SessionController {
 
   /** Save the display checkpoint and the matching provider history for recovery. */
   private saveThinkingProgress(): void {
-    if (!this.todoPersistenceEnabled || !this.agent.isRunning || this.currentTurnState !== 'running') return;
+    if (this.cloud || !this.todoPersistenceEnabled || !this.agent.isRunning || this.currentTurnState !== 'running')
+      return;
     const existing = this.store.load(this.currentSessionId);
     if (!existing || existing.turnState !== 'running') return;
     const current = this.agent.getSnapshot();
@@ -751,8 +957,7 @@ export class SessionController {
         ...(activeTurn ? { activeTurn } : {}),
       },
     };
-    this.store.save(session);
-    this.noteSaved(session);
+    this.storeSnapshot(session, false);
     this.currentPersistedSignature = sessionSignature(session);
     this.currentPersistedCwd = session.cwd;
     this.currentFileSignature = null;
@@ -955,7 +1160,10 @@ function localMachineId(): string {
   return cachedLocalMachineId;
 }
 
-function retainedDisplayUsage(snapshot: AgentRuntimeSnapshot, disk?: PersistedRuntimeSnapshot): PersistedSnapshotDisplayUsage | undefined {
+function retainedDisplayUsage(
+  snapshot: AgentRuntimeSnapshot,
+  disk?: PersistedRuntimeSnapshot,
+): PersistedSnapshotDisplayUsage | undefined {
   if (snapshot.displayUsage) return activeDisplayUsage(snapshot.displayUsage, snapshot.lastUsage);
   const saved = activeDisplayUsage(disk?.displayUsage, snapshot.lastUsage);
   if (!saved || !disk) return undefined;

@@ -25,7 +25,7 @@ import { useAutoSave } from '../useAutoSave.js';
 import { filterSelectOptions } from '../components/selectMenuModel.js';
 
 /**
- * config.json 的配置页。
+ * settings://config 的配置页。
  *
  * 以前这里是个裸 JSON 编辑器：字段全靠记，写错一个逗号就保存不了。现在按字段编辑——
  * 表单只覆盖有结构的部分（providers、defaultModel），其余内容（mcpServers、
@@ -141,7 +141,7 @@ export function ConfigPage() {
   }
 
   async function load() {
-    // 先把路上那几下击键写掉，再按磁盘上的内容重建表单。
+    // 先保存待提交的编辑，再按存储中的配置重建表单。
     await flush();
     setLoading(true);
     setError(null);

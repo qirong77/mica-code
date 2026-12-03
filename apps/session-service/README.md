@@ -1,0 +1,107 @@
+# Mica Session Service
+
+独立的云 session HTTP 服务。它只依赖 `src/application/ports.ts` 定义的持久化接口，SQLite 和明文对象目录由 `src/storage/` 提供；不会调用 provider，也不依赖本地 `mica-session` 或 `cloud-sync`。
+
+## 本地启动
+
+在仓库根目录运行：
+
+```bash
+DATA_ROOT="$PWD/temp/session-data" \
+HOST=127.0.0.1 PORT=8787 USER_ID=demo-user \
+bun run apps/session-service/src/main.ts
+```
+
+服务默认只监听回环地址。`DATA_ROOT` 下每个用户有独立的 `users/<USER_ID>/session.sqlite3` 和对象目录。开发默认用户是 `demo-user`。
+
+可配置环境变量：
+
+| 变量                         | 默认值      | 说明                                                                |
+| ---------------------------- | ----------- | ------------------------------------------------------------------- |
+| `DATA_ROOT`                  | `./data`    | 服务数据根目录                                                      |
+| `HOST`                       | `127.0.0.1` | 监听地址                                                            |
+| `PORT`                       | `8787`      | 监听端口                                                            |
+| `USER_ID`                    | `demo-user` | 当前进程服务的用户                                                  |
+| `MICA_SESSION_SERVICE_TOKEN` | 空          | 非空时要求 `Authorization: Bearer ...` 或 `x-session-service-token` |
+| `MAX_BODY_BYTES`             | 2097152     | JSON 请求上限                                                       |
+| `OBJECT_MAX_BODY_BYTES`      | 67108864    | 对象上传上限                                                        |
+
+服务 token 是最小访问控制，不是复杂认证方案；不会写入日志。生产部署应由反向代理、TLS 和正式身份系统提供额外保护。
+
+## API 示例
+
+```bash
+base=http://127.0.0.1:8787
+
+curl "$base/health"
+curl -X POST "$base/v1/sessions" \
+  -H 'content-type: application/json' \
+  -d '{"id":"session-1","title":"Demo","cwd":"/tmp/demo","operationId":"create-1"}'
+curl "$base/v1/sessions"
+curl "$base/v1/sessions/session-1"
+
+# expectedRevision / operationId 可放 JSON，也可放对应请求头；内容写入需要先持有 lease
+lease=$(curl -sS -X POST "$base/v1/sessions/session-1/lease" \
+  -H 'content-type: application/json' -d '{"ownerId":"demo-client"}' | jq -r '.data.id')
+
+# One atomic checkpoint: keep the prefix, replace/append the suffix, and commit
+# metadata, usage receipts, plugin values, and an optional turn in one revision.
+curl -X POST "$base/v1/sessions/session-1/checkpoint" \
+  -H 'content-type: application/json' \
+  -d '{"leaseId":"'"$lease"'","expectedRevision":0,"idempotencyKey":"cp-1","keepMessages":0,"messages":[{"role":"user","parts":[{"partType":"text","inlinePayload":"hello"}]}],"metadata":{"codecVersion":1},"usage":[{"idempotencyKey":"request-1","totalTokens":12}],"plugins":{"state":{"notes":{"open":true}},"overrides":{"settings":{"compact":true}}}}'
+
+curl -X POST "$base/v1/sessions/session-1/append" \
+  -H 'content-type: application/json' \
+  -H 'x-expected-revision: 0' -H 'x-operation-id: append-1' \
+  -d '{"leaseId":"'"$lease"'","expectedRevision":0,"message":{"id":"m1","role":"tool","compressible":true}}'
+# 同一消息的正文作为 part 写入；每个 append 只提交一次变更。
+curl -X POST "$base/v1/sessions/session-1/append" \
+  -H 'content-type: application/json' \
+  -d '{"leaseId":"'"$lease"'","messageId":"m1","expectedRevision":1,"part":{"partType":"text","inlinePayload":"hello"}}'
+curl -X POST "$base/v1/sessions/session-1/usage" \
+  -H 'content-type: application/json' \
+  -d '{"idempotencyKey":"usage-1","totalTokens":12}'
+curl -X POST "$base/v1/sessions/session-1/compact" \
+  -H 'content-type: application/json' \
+  -d '{"leaseId":"'"$lease"'","expectedRevision":2,"messageIds":["m1"]}'
+
+hash=$(curl -sS -X POST "$base/v1/objects" \
+  -H 'content-type: text/plain' --data-binary @./example.txt | jq -r '.data.hash')
+# 这是暂存上传；把 hash 作为某条 part 的 objectHash 提交后，GET 才能读到。
+# 未引用的上传不会变成会话历史。
+curl "$base/v1/changes?limit=100"
+```
+
+## 配置文档（app_settings）
+
+配置不是客户端本机的一个文件，而是账号库里的一份文档：`app_settings(key, value_json, revision, updated_at)`。
+`config` 与 `prompt-controls` 各占一行，各自带 revision。
+
+```bash
+# 还没有写过时返回 revision 0 / value null
+curl "$base/v1/settings/config"
+
+# 写入要带 expectedRevision（CAS）；不匹配返回 409 revision_conflict
+curl -X PUT "$base/v1/settings/config" \
+  -H 'content-type: application/json' \
+  -d '{"value":{"providers":[],"defaultModel":null},"expectedRevision":0}'
+```
+
+key 形如 `^[a-z][a-z0-9-]{0,63}$`；单份文档序列化后上限 2 MB；每次成功写入都会追加一条
+`change_log`（`entity_type='settings'`），其他设备据此刷新。服务端只负责存与版本控制，
+不解释配置内容——字段语义在 `packages/mica-config`。
+
+成功响应使用 `{ "ok": true, "data": ... }`；错误响应使用 `{ "ok": false, "error": { "code", "message", "details" } }`。常见状态码是 404（不存在）、409（revision / lease 冲突）、422（请求无效或超限）和 500（服务内部错误）。`/health` 不需要 token，便于负载均衡器探活。
+
+`operationId` 由 HTTP 传给 application port。checkpoint 使用可选的 `idempotencyKey` 记录一次性回执；重复请求必须带有效 lease，并返回原 revision，不新增 change log。usage 按自身 `idempotencyKey` 去重，即使其 `turnId` 尚未创建也会保留为账本关联。checkpoint 的 `keepMessages` 是保留的消息前缀数量，`messages` 是完整替换/追加 suffix；旧前缀不可删除，替换的 suffix 会在同一事务内回收 object refs。插件 PUT 使用独立版本 CAS，同时推进 session revision，避免 checkpoint 的裸插件快照覆盖外部并发更新。对象按内容 hash 去重。不要假定所有写操作都支持跨重启重放：内容写入请带上 `expectedRevision`，冲突后先 GET 最新状态。
+
+生命周期接口还包括 `PATCH/DELETE /v1/sessions/:id`、`POST /v1/sessions/:id/fork`、`GET/POST /v1/usage`。删除是 tombstone：正文和对象引用回收，但 usage 账单保留；fork 只复制当前仍存在的内容与插件状态，不复制账单。
+
+## 验证
+
+```bash
+bunx vitest run apps/session-service/src/http/server.test.ts
+bunx tsc --ignoreConfig --noEmit --strict --target ESNext --module ESNext --moduleResolution bundler \
+  --types node,bun --skipLibCheck apps/session-service/src/main.ts \
+  apps/session-service/src/application/*.ts apps/session-service/src/config.ts
+```

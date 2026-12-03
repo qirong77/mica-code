@@ -3,11 +3,12 @@
 桌面设置与配置 Web 保存会话原始 JSON 时，均从盘上的记录核对 `originMachineId`。在控制端打开的外机副本可读取；需要修改时从原电脑的工作区执行。
 
 - `MICA_HOME` 覆盖全部用户路径，默认 `~/.mica`；品牌目录经 `brand.ts` 解析。
-- `$MICA_HOME/prompt-controls.json` 是全局提示词控制（version 1）：`disabledPlugins` 关闭整插件注入，`sections[id]` 保存可选 `enabled` / `content`，插件段键为 `plugin:<pluginId>/<sectionId>`，基础段键为 role / project-instructions / skills / context；可选的 `order` 是用户拖拽出来的段落顺序，只装可编辑段落（写 `system` 直接报错），不含它时提示词排列保持原样，空数组不落盘。缺文件等于无覆盖，损坏内容显式报错，写入先校验整份再以 0600 原子替换；每段最多 200000 字符、整份最多 1 MiB。固定 system 不接受覆盖。它不进入会话快照，不随 resume/fork 复制。
-- `PersistedMicaConfig` 只存静态字段；运行时用 `stripRuntimeFields` 去除 provider/model/effort/contextWindowSize。新会话默认值唯一来自 `config.json.defaultModel: { provider, model, effort? }`；未配置取第一个启用 provider 的第一个模型，`providers[].disabled: true` 的服务商保留在配置里但不参与模型选择或请求；未填 effort 用模型默认档位；`providers[].models` 是纯手填数据，没有任何运行时拉取或缓存。`micaConfig.resetSessionModelDefaults()` 重读默认值，TUI `/new`、`/clear` 同样调用；恢复会话与显式选择保留自己的值。`storage.json` 不再读写目录模型偏好。
-- 搜索配置只读 `plugin-settings/web-search.json`；`config.json` 里的 `searxngUrl` 不再读取。
-- 配置迁移与语义校验统一在 `startup/validate-config.js`，配置页保存复用它。
-- 仅当所有 provider 都没有 api_key 时，`envProvider.ts` 从 `OPENAI_API_KEY` / `OPENAI_BASE_URL` 合成运行时 provider；环境 provider 永不写回 config.json。
+- **没有配置文件**：配置与提示词控制都是账号级文档（`app_settings` 的 `config` / `prompt-controls` 两个 key，各自 revision）。云模式走 Session Service 的 `GET/PUT /v1/settings/:key`；没有 `MICA_SESSION_SERVICE_URL` 时落在 `$MICA_HOME/settings.sqlite3` 的同名 `settings` 表。客户端启动时 `loadConfig()` 装载一次，之后读内存快照，写回串行排队、CAS 冲突显式报错。配置页展示的位置是 `settings://config`。
+- 提示词控制文档（version 1）：`disabledPlugins` 关闭整插件注入，`sections[id]` 保存可选 `enabled` / `content`，插件段键为 `plugin:<pluginId>/<sectionId>`，基础段键为 role / project-instructions / skills / context；可选的 `order` 是用户拖拽出来的段落顺序，只装可编辑段落（写 `system` 直接报错）。缺省即无覆盖，损坏内容显式报错，写入先整份校验；每段最多 200000 字符、整份最多 1 MiB。固定 system 不接受覆盖。它不进入会话快照，不随 resume/fork 复制。
+- `PersistedMicaConfig` 只存静态字段；运行时用 `stripRuntimeFields` 去除 provider/model/effort/contextWindowSize。新会话默认值唯一来自配置文档的 `defaultModel: { provider, model, effort? }`；未配置取第一个启用 provider 的第一个模型，`providers[].disabled: true` 的服务商保留在配置里但不参与模型选择或请求；未填 effort 用模型默认档位；`providers[].models` 是纯手填数据，没有任何运行时拉取或缓存。`micaConfig.resetSessionModelDefaults()` 从当前文档重算默认值，TUI `/new`、`/clear` 同样调用；恢复会话与显式选择保留自己的值。`storage.json` 不再读写目录模型偏好。
+- 搜索配置只读 `plugin-settings/web-search.json`；配置文档里的 `searxngUrl` 不再读取。
+- 配置语义校验统一在 `startup/validate-config.ts` 的纯函数 `validateConfig` / `validateConfigText`，配置页保存复用它；文件级的"读盘→补默认值→写回"那条路径已删除。
+- 仅当所有 provider 都没有 api_key 时，`envProvider.ts` 从 `OPENAI_API_KEY` / `OPENAI_BASE_URL` 合成运行时 provider；环境 provider 永不写回配置文档。
 - session 是 version 1 JSON；模型历史固定为 `messageFormat: 'pi-ai-v1'` 与 pi-ai `Message[]`，不按 wire 协议存两份结构。这个标记与它被拒时的提示统一由 `packages/mica-common/messageFormat.ts` 提供（会话读写、`AgentRuntime.loadSnapshot`、`PiModelClient` 共用一份），不要在各处再写字面量。旧的 OpenAI 原生历史不再读取也不转换。新增字段要有版本策略、默认值与 sanitize，字段类型不对按损坏拒绝。
 - `parentSessionId` 是顶层元信息（与 `cwd` 同级），记录会话树中的父会话：由 `--parent`、`thread/start` 或侧栏显式嵌套设置。手动 Fork 创建顶层会话，不复制此字段。非法值（非字符串、id 形状不对、自指）丢弃而不是拒绝整个会话——它只影响侧栏嵌套。`$MICA_HOME/session-index.json` 的版本号跟着升，旧索引直接重建。
 - `originMachineId` 是顶层可选字符串，记录这条会话**在哪台机器上创建**（`$MICA_HOME/machine.json` 的 `id`）。它由 `SessionController` 在保存时补写：已有值原样保留（包括从别的机器同步来的），没有才写当前机器。它**不参与「内容有没有变」的比较**——否则每条早于本字段的会话都会在下次打开时被静默重写一次（revision 涨、mtime 变、同步再传一遍）；真正的保存仍然会把它落盘。旧会话的这个字段要等下一次保存才出现，同步层不替它猜归属。
@@ -44,3 +45,5 @@
 - 保存仍先读取盘上最新快照并合并元信息；状态、标题或消息/用量条数已变化时跳过全量 JSON 判等，无变化时先结构比较、再保留嵌套可选字段的 JSON 语义回退。思考 checkpoint 先比小字段，重复 checkpoint 不序列化整份历史。
 
 - 插件嵌入对话使用运行时界面状态的新键 `pluginUi.conversation.<plugin>.<scope>`（version 1）：仅存当前选择与会话/node 指针、标题和时间，不存第二份正文。草稿沿用已有 `drafts`。按稳定业务 scope 分键，互不覆盖；旧笔记会话没有关联信息，不猜测迁移归属，普通会话历史保持不变。
+
+- `MICA_SESSION_SERVICE_URL` 模式下，CLI / headless / Desktop 不读写以上 JSON；本地只保留内存镜像，云端服务的表、checkpoint、硬压缩、对象与插件状态边界见 [云会话方案](../docs/cloud-session-architecture.md)。未设置该变量时仍使用本地 session 文件。

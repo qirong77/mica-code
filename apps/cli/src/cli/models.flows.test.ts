@@ -1,3 +1,4 @@
+import { localCliEnv, seedLocalSettings } from './testSettings.js';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -13,7 +14,7 @@ const suite = bunAvailable ? describe : describe.skip;
 function makeHome(tag: string, providers: unknown[]): string {
   const home = mkdtempSync(join(tmpdir(), `mica-models-flow-${process.pid}-${tag}-`));
   mkdirSync(home, { recursive: true });
-  writeFileSync(join(home, 'config.json'), JSON.stringify({ providers }), 'utf-8');
+  seedLocalSettings(home, { config: { providers } });
   const models = providers.flatMap((provider) =>
     provider && typeof provider === 'object' && Array.isArray((provider as { models?: unknown }).models)
       ? ((provider as { models: string[] }).models ?? [])
@@ -37,7 +38,7 @@ function runCli(args: string[], micaHome: string) {
     [...(process.env.MICA_BIN ? [] : ['apps/cli/src/index.ts']), ...args],
     {
       cwd: ROOT,
-      env: { ...process.env, MICA_HOME: micaHome },
+      env: localCliEnv({ MICA_HOME: micaHome }),
       encoding: 'utf-8',
       timeout: 30_000,
     },

@@ -1,3 +1,4 @@
+import { localCliEnv, seedLocalSettings } from './testSettings.js';
 import { describe, expect, it } from 'vitest';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process';
@@ -120,21 +121,20 @@ function makeHome(tag: string): string {
   rmSync(home, { recursive: true, force: true });
   mkdirSync(home, { recursive: true });
   tempPaths.add(home);
-  writeFileSync(
-    join(home, 'config.json'),
-    JSON.stringify({
-      providers: [
-        {
-          id: 'mock',
-          name: 'Mock',
-          protocol: 'openai_responses',
-          api_base: currentMock().baseUrl,
-          api_key: 'test-key',
-          models: ['mock-chat'],
-        },
-      ],
-    }),
-  );
+  seedLocalSettings(home, {
+    config: {
+        providers: [
+          {
+            id: 'mock',
+            name: 'Mock',
+            protocol: 'openai_responses',
+            api_base: currentMock().baseUrl,
+            api_key: 'test-key',
+            models: ['mock-chat'],
+          },
+        ],
+    },
+  });
   return home;
 }
 
@@ -200,7 +200,7 @@ function runCli(
       [...(process.env.MICA_BIN ? [] : ['apps/cli/src/index.ts']), ...args],
       {
         cwd: ROOT,
-        env: { ...process.env, ...env },
+        env: localCliEnv(env),
         stdio: ['ignore', 'pipe', 'pipe'],
       },
     ) as ChildProcess;

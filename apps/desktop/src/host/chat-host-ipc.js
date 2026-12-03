@@ -45,7 +45,7 @@ export function registerChatHostIpc(ipc, { runs, request, ensureCapabilityRun })
     if ('pluginId' in params && (typeof params.pluginId !== 'string' || !params.pluginId)) {
       return { ok: false, error: 'pluginId 缺失' }
     }
-    const { run, error } = ensureCapabilityRun(id, event, { sessionId, cwd, role })
+    const { run, error } = await ensureCapabilityRun(id, event, { sessionId, cwd, role })
     return run ? unwrapHostResult(await request(run, method, params)) : { ok: false, error }
   }
   ipc.handle('chat:capabilities', (event, payload = {}) =>

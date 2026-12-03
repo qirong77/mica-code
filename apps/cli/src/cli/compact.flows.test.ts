@@ -1,3 +1,4 @@
+import { localCliEnv, seedLocalSettings } from './testSettings.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
@@ -53,30 +54,25 @@ function currentMock(): MockContext {
   return context;
 }
 
-/** Create a temp MICA_HOME with a config.json pointing at the mock provider. */
+/** Create a temp MICA_HOME with a config document pointing at the mock provider. */
 function makeHome(tag: string): string {
   const home = join(tmpdir(), `mica-compact-flow-${process.pid}-${tag}`);
   rmSync(home, { recursive: true, force: true });
   mkdirSync(home, { recursive: true });
-  writeFileSync(
-    join(home, 'config.json'),
-    JSON.stringify(
-      {
-        providers: [
-          {
-            id: 'mock',
-            name: 'Mock',
-            protocol: 'openai_responses',
-            api_base: currentMock().baseUrl,
-            api_key: 'test-key',
-            models: ['mock-chat'],
-          },
-        ],
-      },
-      null,
-      2,
-    ),
-  );
+  seedLocalSettings(home, {
+    config: {
+      providers: [
+        {
+          id: 'mock',
+          name: 'Mock',
+          protocol: 'openai_responses',
+          api_base: currentMock().baseUrl,
+          api_key: 'test-key',
+          models: ['mock-chat'],
+        },
+      ],
+    },
+  });
   mkdirSync(join(home, 'sessions'), { recursive: true });
   currentMock().homes.push(home);
   return home;
@@ -94,7 +90,7 @@ function runCli(
       [...(process.env.MICA_BIN ? [] : ['apps/cli/src/index.ts']), ...args],
       {
         cwd: ROOT,
-        env: { ...process.env, ...env },
+        env: localCliEnv(env),
         stdio: ['ignore', 'pipe', 'pipe'],
       },
     ) as ChildProcess;

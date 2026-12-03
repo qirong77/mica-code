@@ -8,7 +8,7 @@ export type McpCatalogEntry = {
 };
 
 export type McpCatalogInput = {
-  /** `$MICA_HOME/config.json` 里的 server。 */
+  /** `settings://config` 里的 server。 */
   configured?: Record<string, McpServerConfig>;
   /** 会话显式带的 `--mcp-config`（桌面端的受控浏览器 / 终端走这条路，从不写用户配置）。 */
   extra?: Record<string, McpServerConfig>;

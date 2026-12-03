@@ -1,6 +1,6 @@
-import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { configDocument } from '@packages/mica-config/configStore.js'
 import { CONTROL_TOOL_NAME } from './control-mcp.js'
 import {
   CONTROL_MCP_SERVERS,
@@ -14,12 +14,12 @@ import { pluginMcpCandidates } from './plugin-mcp-config.js'
 /**
  * 输入框 `/` 浮层里的 MCP server 候选（纯扫描，IPC 装配层在 mcp-candidates.js）。
  *
- * 只读 `$MICA_HOME/config.json`，不发起连接：候选要跟着击键即时出，等一次 MCP 握手
+ * 只读已装载的配置文档（`settings://config` 的 `mcpServers`），不发起连接：候选要跟着击键即时出，等一次 MCP 握手
  * （http 3s 超时、stdio 还要起进程）就来不及了。工具名只在「刚刚探测过同一个配置」时
  * 交给 `mcp-probe` 的缓存带出来，没探过就只报名字。
  *
  * 除了用户配置的那些，运行时自己还会挂两个 MCP server（受控浏览器 / 终端）：它们是
- * 按会话生成 `--mcp-config` 的，从不写进 `config.json`，所以这里直接按当前进程的
+ * 按会话生成 `--mcp-config` 的，从不写进账号配置，所以这里直接按当前进程的
  * socket 能力算出来——内置能力不该要求用户抄一遍配置。
  *
  * 与 `skills-core.listSkills` 相对：两者共同组成 `/` 的候选列表，都只负责「列出来」，
@@ -32,10 +32,6 @@ const MAX_TOOLS = 50
 
 export function micaHome() {
   return process.env.MICA_HOME ? resolve(process.env.MICA_HOME) : join(homedir(), '.mica')
-}
-
-export function mcpConfigPath() {
-  return join(micaHome(), 'config.json')
 }
 
 /**
@@ -65,19 +61,12 @@ export function builtinMcpCandidates(env = process.env) {
     .filter(Boolean)
 }
 
-/** 按名字排序的候选；配置文件缺失或损坏时返回空数组，不让输入框报错。 */
+/** 按名字排序的候选；配置文档里没有 `mcpServers` 时只有内置与插件那几项。 */
 export function listMcpCandidates() {
   const builtin = [...builtinMcpCandidates(), ...pluginMcpCandidates(process.env[CONTROL_ORIGIN_ENV])]
   const builtinNames = new Set(builtin.map((server) => server.name))
-  const path = mcpConfigPath()
-  if (!existsSync(path)) return builtin.sort(byName)
-  let configured
-  try {
-    configured = JSON.parse(readFileSync(path, 'utf-8')).mcpServers ?? {}
-  } catch {
-    return builtin.sort(byName)
-  }
-  if (!configured || typeof configured !== 'object') return builtin.sort(byName)
+  const configured = configDocument().mcpServers ?? {}
+  if (!configured || typeof configured !== 'object' || Array.isArray(configured)) return builtin.sort(byName)
 
   // 同名时内置的赢：运行时挂在会话上的那份带 owner 头，用户手抄一份也不会更准。
   const configuredCandidates = Object.entries(configured)
@@ -95,8 +84,8 @@ export function listMcpCandidates() {
         type: url ? 'http' : 'stdio',
         ...(url ? { url } : {}),
         tools,
-        // 配置文件的绝对路径放进 `detail`：悬停就知道该改哪个文件。
-        source: { kind: 'config', label: 'config.json', detail: path }
+        // 悬停时告诉用户这条 server 定义在哪：账号配置文档的 mcpServers 段。
+        source: { kind: 'config', label: 'settings://config', detail: 'settings://config#mcpServers' }
       }
     })
 

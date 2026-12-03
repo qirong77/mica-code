@@ -43,8 +43,8 @@ export function isEnvOnlyProvider(id: string): boolean {
  * Returns `providers` with environment-derived providers prepended, or the
  * input unchanged when Mica already has a usable configuration.
  */
-export function synthesizeEnvProviders(providers: ProviderDefinition[]): ProviderDefinition[] {
-  envOnlyProviderIds.clear();
+export function synthesizeEnvProviders(providers: ProviderDefinition[], trackEnv = true): ProviderDefinition[] {
+  if (trackEnv) envOnlyProviderIds.clear();
   if (providers.some((provider) => provider.api_key?.trim())) return providers;
 
   const synthesized: ProviderDefinition[] = [];
@@ -58,7 +58,7 @@ export function synthesizeEnvProviders(providers: ProviderDefinition[]): Provide
       api_key: apiKey,
       protocol: resolveEnvProtocol(spec.defaultProtocol),
     });
-    envOnlyProviderIds.add(spec.id);
+    if (trackEnv) envOnlyProviderIds.add(spec.id);
   }
   return synthesized.length > 0 ? [...synthesized, ...providers] : providers;
 }

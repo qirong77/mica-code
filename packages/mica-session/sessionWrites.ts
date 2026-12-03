@@ -42,11 +42,8 @@ export function sessionWritesPath(sessionId: string, sessionDir = SESSION_DIR): 
 }
 
 /** 记一条（或多条）写入。失败一律吞掉：归因是辅助信息，不该让工具调用跟着报错。 */
-export function recordSessionWrite(
-  sessionId: string,
-  paths: string[],
-  options: RecordSessionWriteOptions = {},
-): void {
+export function recordSessionWrite(sessionId: string, paths: string[], options: RecordSessionWriteOptions = {}): void {
+  if (process.env.MICA_SESSION_SERVICE_URL !== undefined) return;
   const unique = [...new Set(paths.filter((path) => typeof path === 'string' && path.length > 0))];
   if (!sessionId || unique.length === 0) return;
   const path = sessionWritesPath(sessionId, options.sessionDir);
@@ -61,7 +58,7 @@ export function recordSessionWrite(
 }
 
 export function readSessionWrites(sessionId: string, options: ReadSessionWritesOptions = {}): SessionWriteRecord[] {
-  if (!sessionId) return [];
+  if (!sessionId || process.env.MICA_SESSION_SERVICE_URL !== undefined) return [];
   const path = sessionWritesPath(sessionId, options.sessionDir);
   let text: string;
   try {

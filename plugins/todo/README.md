@@ -5,15 +5,15 @@
 ## 它做什么
 
 - `todo_write` 让模型把本轮计划写成条目（`pending` / `in_progress` / `completed`）。
-  清单保存在内存与恢复检查点里，不写进会话快照——「本轮计划」的边界就是这一轮。
+  清单保存在内存与插件 session state 里，不作为对话正文——「本轮计划」的边界就是这一轮。
 - **宿不改写模型给的状态。** 回合正常结束只是说明模型收尾了，不代表剩下的事做完了：
   未完成项仍然是未完成。唯一被修正的是展示投影——回合结束后 `in_progress` 显示为
   `pending`（已经没有东西还在进行），而 `pending` 不会被升成完成。
 - 正常结束后面板收起，新一轮开始时清除旧计划。中断或失败后保留最近清单并展示
   （`in_progress` 按 `pending` 呈现），下一轮的请求附带中断前完整状态，即使工具批次
   尚未写入对话历史也能继续。用户隐藏面板的选择仍然生效。
-- 进度落盘在 `$MICA_HOME/todo-checkpoints/<sessionId>.json`，按会话与轮次校验，
-  所以关掉应用、恢复会话之后仍然知道上次做到哪一步。注入用一条 `system` 消息，
+- 进度落盘在插件的 session state 中（本地随 session JSON、云模式随 Session Service 的
+  `plugin_data` 行），按会话与轮次校验，所以关掉应用、恢复会话之后仍然知道上次做到哪一步。注入用一条 `system` 消息，
   不改用户消息、也不写进 `conversationMessages`；`mica exec` 不落盘。
 - 全部完成时在运行中仍显示（收成一行 `all done`），收起由轮次结束负责，不由「做完了」负责。
 - `/todo [show|hide|clear]` 控制面板显隐与清空。`/todo show` 在轮次结束后也能打开，
@@ -69,4 +69,4 @@
 在配置页 Plugins 里关掉，或者往 `$MICA_HOME/plugins-state.json` 的 `disabled` 里加 `todo`。
 停用后 `todo_write` 工具不再注册，模型也就看不到它。
 
-检查点失败按 checkpoint:read/write/remove 独立报告；只有对应读写/移除真正成功才恢复同类问题，不清其它健康项。计划面板仍可用，不因辅助持久化失败中断主轮次。
+session state 写入失败只影响中断后的恢复，不会中断主轮次；下一次 checkpoint 成功后会恢复。
