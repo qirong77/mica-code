@@ -1,5 +1,5 @@
 /**
- * 运行时端口：整个应用只有这一个 TCP 端口，默认 `8787`。
+ * 运行时端口：整个应用只有这一个 TCP 端口，默认 `8887`。
  *
  * 桌面运行时（`out/server/index.mjs`）监听它，页面、分享视图、终端控制窗口、受控浏览器与
  * 终端的代理、两个 MCP 端点全部在这一个端口上按路径区分（约定在 `app-paths.ts`）。浏览器与
@@ -17,14 +17,19 @@
  * 直接跑的入口也要读同一份常量，它们装不了 TS 转译。
  */
 
-/** 默认端口：没有任何配置时运行时监听它，也是「本机」这个地址的端口。 */
-export const DEFAULT_RUNTIME_PORT = 8787;
+/**
+ * 默认端口：没有任何配置时运行时监听它，也是「本机」这个地址的端口。
+ *
+ * 这一支（SQLite / 云端重构）刻意不占用上游的 8787：两个构建经常同时开着，
+ * 端口撞上时会有一边静默回退到随机端口，界面里「本机」就指到对面去了。
+ */
+export const DEFAULT_RUNTIME_PORT = 8887;
 
 /** 覆盖默认端口的变量：运行时、Electron 外壳、Vite dev server 的代理都读同一个。 */
 export const RUNTIME_PORT_ENV = 'MICA_DESKTOP_PORT';
 
-/** Config Web 的默认端口（`apps/config-web`，独立于桌面运行时）。 */
-export const DEFAULT_CONFIG_WEB_PORT = 13987;
+/** Config Web 的默认端口（`apps/config-web`，独立于桌面运行时）。与 14987 上游错开。 */
+export const DEFAULT_CONFIG_WEB_PORT = 14987;
 
 /** 覆盖 Config Web 端口的变量。 */
 export const CONFIG_WEB_PORT_ENV = 'MICA_CONFIG_WEB_PORT';

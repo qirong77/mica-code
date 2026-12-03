@@ -31,7 +31,7 @@ import { pluginMcpCandidates } from './plugin-mcp-config.js'
 const MAX_TOOLS = 50
 
 export function micaHome() {
-  return process.env.MICA_HOME ? resolve(process.env.MICA_HOME) : join(homedir(), '.mica')
+  return process.env.MICA_HOME ? resolve(process.env.MICA_HOME) : join(homedir(), '.mica-sqlite')
 }
 
 /**

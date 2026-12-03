@@ -60,7 +60,7 @@ execFileSync(
     ...defineBrand('__MICA_RUNTIME_NAME__', 'MICA_RUNTIME_NAME', 'mica'),
     ...defineBrand('__MICA_VERSION_LABEL__', 'MICA_VERSION_LABEL', 'mica-code'),
     ...defineBrand('__MICA_APP_NAME__', 'MICA_APP_NAME', 'Mica Code'),
-    ...defineBrand('__MICA_CONFIG_DIR_NAME__', 'MICA_CONFIG_DIR_NAME', '.mica'),
+    ...defineBrand('__MICA_CONFIG_DIR_NAME__', 'MICA_CONFIG_DIR_NAME', '.mica-sqlite'),
     './apps/cli/src/index.ts',
     '--outfile',
     outFile,

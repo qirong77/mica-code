@@ -9,6 +9,7 @@
 - 路径：`/Users/qironglin/Desktop/mica-code`；远端 `github.com/qirong77/mica-code`，开发分支就是 `main`。
 - 重构期间的一次性克隆 `~/Desktop/mica-code-sqlite`（分支 `refactor/sqlite-cloud-architecture`）已经并进 `main`，只留作历史副本，不要在那里继续开发。
 - 旧形态（本地 JSON 会话 + 文件同步）已删除：未配置服务器时会话落本地 SQLite，配置 mica-server 时走云端 Session Service，两条路径都读同一套 `packages/mica-session` 抽象。没有兼容层，也不要为旧形态补回退分支。
+- 这一支的默认值和上游**刻意错开**，因为两个构建经常同时开着：运行时端口 `8887`（上游 8787）、Config Web `14987`（上游 13987）、Session Service 本地默认 `9887`、配置与会话目录 `~/.mica-sqlite`（上游 `~/.mica`）、桌面 userData `mica-code-sqlite-app`（上游 `mica-code-app`）。改端口只改 `packages/mica-web-shared/runtime-port.js`，改目录只改 `packages/mica-config/brand.ts` 与 `mica.build.env`，别在别处另抄字面量。
 
 远程服务器上跑的是本仓库 `apps/session-service` 的部署副本，部署方式与连接方式见第 3 节。
 

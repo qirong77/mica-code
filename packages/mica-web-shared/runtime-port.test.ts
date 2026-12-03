@@ -9,9 +9,10 @@ import {
 
 describe('DEFAULT_RUNTIME_PORT', () => {
   it('is the port the desktop runtime listens on', () => {
-    expect(DEFAULT_RUNTIME_PORT).toBe(8787);
+    // 这一支刻意和上游（8787）错开：两个构建可以同时开着，端口不打架。
+    expect(DEFAULT_RUNTIME_PORT).toBe(8887);
     expect(RUNTIME_PORT_ENV).toBe('MICA_DESKTOP_PORT');
-    expect(DEFAULT_RUNTIME_URL).toBe('http://127.0.0.1:8787');
+    expect(DEFAULT_RUNTIME_URL).toBe('http://127.0.0.1:8887');
   });
 });
 
@@ -38,10 +39,10 @@ describe('loopbackRuntimeUrl', () => {
   it('builds the loopback origin for a port', () => {
     expect(loopbackRuntimeUrl(9000)).toBe('http://127.0.0.1:9000');
     expect(loopbackRuntimeUrl('9000')).toBe('http://127.0.0.1:9000');
-    expect(loopbackRuntimeUrl()).toBe('http://127.0.0.1:8787');
+    expect(loopbackRuntimeUrl()).toBe('http://127.0.0.1:8887');
   });
 
   it('never produces a malformed origin', () => {
-    expect(loopbackRuntimeUrl('nope')).toBe('http://127.0.0.1:8787');
+    expect(loopbackRuntimeUrl('nope')).toBe('http://127.0.0.1:8887');
   });
 });

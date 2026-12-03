@@ -7,10 +7,12 @@ import {
   relayTokenOf,
   runtimeLabel,
 } from './runtime-address.js';
+import { DEFAULT_RUNTIME_PORT } from './runtime-port.js';
 
 describe('normalizeRuntimeAddress', () => {
   it('fills in the runtime port when the user only types a host', () => {
-    expect(normalizeRuntimeAddress('192.168.1.5')).toBe('http://192.168.1.5:8787');
+    // 默认端口是构建期常量（这一支是 8887），断言里不要再抄字面量。
+    expect(normalizeRuntimeAddress('192.168.1.5')).toBe(`http://192.168.1.5:${DEFAULT_RUNTIME_PORT}`);
     expect(normalizeRuntimeAddress('mica.local:9000')).toBe('http://mica.local:9000');
   });
 
@@ -20,7 +22,7 @@ describe('normalizeRuntimeAddress', () => {
   });
 
   it('brackets bare IPv6 hosts instead of producing [[::1]]', () => {
-    expect(normalizeRuntimeAddress('::1')).toBe('http://[::1]:8787');
+    expect(normalizeRuntimeAddress('::1')).toBe(`http://[::1]:${DEFAULT_RUNTIME_PORT}`);
     expect(normalizeRuntimeAddress('[::1]:8787')).toBe('http://[::1]:8787');
   });
 

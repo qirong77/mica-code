@@ -60,10 +60,10 @@ bun run test -- packages/mica-agent/providers/piModelClient.test.ts
 独立 Web 工作区需要已有的 renderer 和 server 产物：
 
 ```bash
-npm run start:web -- --host 127.0.0.1 --port 8787 --no-share
+npm run start:web -- --host 127.0.0.1 --port 8887 --no-share
 ```
 
-默认监听地址为 `0.0.0.0:8787`。运行参数包括 `--host`、`--port`、`--renderer`、`--no-share` 与 `--allow-missing-renderer`；对应环境变量为 `MICA_DESKTOP_HOST`、`MICA_DESKTOP_PORT`、`MICA_DESKTOP_RENDERER`、`MICA_DESKTOP_SHARING`。端口占用时以启动日志中的实际地址为准；`GET /api/health` 返回运行时指纹。
+默认监听地址为 `0.0.0.0:8887`。运行参数包括 `--host`、`--port`、`--renderer`、`--no-share` 与 `--allow-missing-renderer`；对应环境变量为 `MICA_DESKTOP_HOST`、`MICA_DESKTOP_PORT`、`MICA_DESKTOP_RENDERER`、`MICA_DESKTOP_SHARING`。端口占用时以启动日志中的实际地址为准；`GET /api/health` 返回运行时指纹。
 
 远程访问没有账号体系。完整运行时 API 可以在宿主读写文件、运行命令；仅本机使用时绑定 `127.0.0.1`。LAN、口令与分享链接的访问范围见 [远程与手机访问](https://qirong77.github.io/mica-code/docs/remote-access/) 和 [agent/desktop.md](../../agent/desktop.md#共享状态与路由)。
 
@@ -126,7 +126,7 @@ npm run start:web -- --host 127.0.0.1 --port 8787 --no-share
 node scripts/serve-mobile-diagnostics.mjs
 ```
 
-脚本默认使用运行时端口加 10000（通常为 18787），打印带 `?viewport-debug=1` 的 LAN 地址与临时 NDJSON 日志路径。`MICA_DESKTOP_PORT` 指向已有运行时，`MICA_DIAGNOSTICS_PORT` 可覆盖诊断端口。它记录视口、元素几何、滚动偏移、浏览器模式和构建文件名，不记录对话正文、草稿、HTML、会话 id 或查询参数。
+脚本默认使用运行时端口加 10000（通常为 18887），打印带 `?viewport-debug=1` 的 LAN 地址与临时 NDJSON 日志路径。`MICA_DESKTOP_PORT` 指向已有运行时，`MICA_DIAGNOSTICS_PORT` 可覆盖诊断端口。它记录视口、元素几何、滚动偏移、浏览器模式和构建文件名，不记录对话正文、草稿、HTML、会话 id 或查询参数。
 
 采集仅在专用诊断服务开启，生产运行时不接收这些报告；结束后 Ctrl+C 停止服务。如果问题在采集时消失，应在同一浏览器模式对比 `?viewport-debug=0`：读取几何或计算样式本身可能触发布局，不能将录制时通过当作修复证明。视口算法及布局约定见 [agent/desktop.md](../../agent/desktop.md)。
 

@@ -236,7 +236,7 @@ async function probeRuntime(port) {
     })
     if (!response.ok) return null
     const body = await response.json()
-    if (body?.app !== 'mica-code-app') return null
+    if (body?.app !== 'mica-code-sqlite-app') return null
     return { url: loopbackRuntimeUrl(port), port, owned: false }
   } catch {
     return null

@@ -5,7 +5,7 @@ import { join } from 'path'
 const MAX_INPUT_HISTORY_ITEMS = 200
 
 function micaHomeDir() {
-  return process.env.MICA_HOME || join(homedir(), '.mica')
+  return process.env.MICA_HOME || join(homedir(), '.mica-sqlite')
 }
 
 // Shared input history lives in the same ~/.mica/storage.json the CLI uses

@@ -30,8 +30,13 @@ export const RUNTIME_NAME = pick(rawRuntimeName, 'mica');
 export const VERSION_LABEL = pick(rawVersionLabel, 'mica-code');
 /** Human-readable product name used in UI/plugin text (e.g. `Mica Code`). */
 export const APP_NAME = pick(rawAppName, 'Mica Code');
-/** Default config directory name under the user home (e.g. `.mica`). */
-export const CONFIG_DIR_NAME = pick(rawConfigDirName, '.mica');
+/**
+ * Default config directory name under the user home.
+ *
+ * 这一支用 `.mica-sqlite`：会话已经换成 SQLite，目录结构和上游不再通用；两个构建同时开着时
+ * 也不该读同一份 settings / 会话库。
+ */
+export const CONFIG_DIR_NAME = pick(rawConfigDirName, '.mica-sqlite');
 
 /** Resolve the MICA_HOME directory, honoring the env override, else a branded directory. */
 export function resolveMicaHome(): string {
