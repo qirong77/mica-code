@@ -11,7 +11,7 @@
 # 想让缺失证书变成硬失败（发布流水线）时设 MICA_SIGN_REQUIRED=1。
 #
 # 用法：
-#   bash scripts/sign-app.sh                     # 签 dist/mac-arm64/mica-code-app.app
+#   bash scripts/sign-app.sh                     # 签 dist/mac-*/ 下打出来的那个 .app
 #   bash scripts/sign-app.sh path/to/app.app
 #   MICA_SIGN_IDENTITY=xxx bash scripts/sign-app.sh
 #   MICA_SIGN_REQUIRED=1 bash scripts/sign-app.sh   # 没证书就失败
@@ -22,7 +22,11 @@
 
 set -euo pipefail
 
-APP="${1:-dist/mac-arm64/mica-code-app.app}"
+APP="${1:-}"
+# 不写死目录名：产品名换过（这一支是 Mica Code SQLite），按 dist 下实际产物取。
+if [[ -z "$APP" ]]; then
+  APP="$(ls -d dist/mac-*/*.app 2>/dev/null | head -n 1 || true)"
+fi
 IDENTITY="${MICA_SIGN_IDENTITY:-mica-codesign}"
 KEYCHAIN="${MICA_SIGN_KEYCHAIN:-$HOME/Library/Keychains/mica-codesign.keychain-db}"
 ENTITLEMENTS="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/build/entitlements.mac.plist"
