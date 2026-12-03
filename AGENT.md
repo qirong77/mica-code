@@ -6,15 +6,17 @@
 
 ## 0. 这个仓库是什么、在哪里开发
 
-**这是一个独立的 SQLite / 云端重构仓库，不是 `~/Desktop/mica-code` 的分支工作区。**
-
-- 路径：`/Users/qironglin/Desktop/mica-code-sqlite`
-- 分支：`refactor/sqlite-cloud-architecture`（今后新架构开发都在这里）
-- 旧仓库 `/Users/qironglin/Desktop/mica-code` 是本地 JSON session + 文件同步的旧形态，只作为对照参考，不在这里改，也不要把它当作回滚目标。
-
-两个仓库共享同一份代码来源，但持久化形态、服务边界和目录布局已经不同：未配置服务器时会话用本地 SQLite；配置 mica-server 时用云端 Session Service。两者都不使用旧 JSON 会话或文件同步。跨仓库复制代码时，只复制与存储无关的部分；存储相关代码按本仓库约定重写，不做兼容层。
+- 路径：`/Users/qironglin/Desktop/mica-code`；远端 `github.com/qirong77/mica-code`，开发分支就是 `main`。
+- 重构期间的一次性克隆 `~/Desktop/mica-code-sqlite`（分支 `refactor/sqlite-cloud-architecture`）已经并进 `main`，只留作历史副本，不要在那里继续开发。
+- 旧形态（本地 JSON 会话 + 文件同步）已删除：未配置服务器时会话落本地 SQLite，配置 mica-server 时走云端 Session Service，两条路径都读同一套 `packages/mica-session` 抽象。没有兼容层，也不要为旧形态补回退分支。
 
 远程服务器上跑的是本仓库 `apps/session-service` 的部署副本，部署方式与连接方式见第 3 节。
+
+**另一个仓库 `qirong-application` 放的是插件用到的服务端**（只读看板 `apps/mica-server`、旧的 `apps/mica-cloud-server` 等）。两边只通过 HTTP 契约和约定的数据目录打交道：
+
+- 看板读 `/var/lib/mica-session-service/data`、探 `127.0.0.1:9877/health`，走 `mica-server-api` 自己的前缀；
+- 本仓库不 import 对方源码、不拼对方仓库路径，对方也不 import 本仓库代码；
+- 会话正文、usage、对象存储的事实始终在本仓库的 Session Service 里，看板只是只读投影。
 
 ## 1. 硬规则
 
