@@ -26,6 +26,15 @@ class FakeRepository implements SessionRepository {
   async listSessions(): Promise<SessionRecord[]> {
     return [...this.sessions.values()];
   }
+  async statsOverview(): Promise<unknown> {
+    return { sessions: [{ id: 'one', requests: 2, days: [] }], scannedAt: 1 };
+  }
+  async sessionMeta(id: string): Promise<Record<string, unknown>> {
+    return { id, model: 'test-model', contextUsage: null };
+  }
+  async sessionHistory(id: string): Promise<Record<string, unknown>> {
+    return { id, messages: [{ role: 'user', parts: [{ partType: 'text', inlinePayload: 'hello' }] }] };
+  }
   async getSession(id: string): Promise<SessionRecord | null> {
     return this.sessions.get(id) ?? null;
   }
@@ -135,6 +144,22 @@ describe('session service HTTP API', () => {
     expect((await created.json()).data.id).toBe('one');
     expect((await api.request('/v1/sessions')).status).toBe(200);
     expect((await api.request('/v1/sessions/one')).status).toBe(200);
+    const meta = await api.request('/v1/sessions/one/meta');
+    expect(meta.status).toBe(200);
+    expect((await meta.json()).data).toMatchObject({ id: 'one', model: 'test-model' });
+    const history = await api.request('/v1/sessions/one/history');
+    expect(history.status).toBe(200);
+    expect((await history.json()).data).toMatchObject({ id: 'one', messages: [{ role: 'user' }] });
+  });
+
+  it('serves the compact account stats projection', async () => {
+    const api = await client();
+    const response = await api.request('/v1/stats');
+    expect(response.status).toBe(200);
+    expect((await response.json()).data).toEqual({
+      sessions: [{ id: 'one', requests: 2, days: [] }],
+      scannedAt: 1,
+    });
   });
 
   it('routes append, usage and compact and transmits revision headers', async () => {

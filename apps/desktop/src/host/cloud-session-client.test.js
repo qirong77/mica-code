@@ -32,7 +32,7 @@ describe('cloud session client', () => {
     expect(calls[0].init.headers.authorization).toBe('Bearer secret')
   })
 
-  it('supports metadata, fork, delete, changes and object bytes', async () => {
+  it('supports metadata, search, stats, fork, delete, changes and object bytes', async () => {
     const paths = []
     globalThis.fetch = vi.fn(async (url, init) => {
       const parsed = new URL(String(url))
@@ -46,13 +46,19 @@ describe('cloud session client', () => {
     })
     const client = createCloudSessionClient({ url: 'http://127.0.0.1:8787', token: 'x' })
     await client.detail('a:b')
+    await client.meta('a:b')
+    await client.history('a:b')
+    await client.search('needle', 12)
+    await client.stats()
     await client.update('a', { title: 'Renamed' })
     await client.fork('a')
     await client.delete('a')
     await client.changes({ cursor: 3, limit: 10 })
     await expect(client.objectGet('a'.repeat(64))).resolves.toEqual(new Uint8Array([1, 2, 3]))
     expect(paths).toEqual(expect.arrayContaining([
-      ['/v1/sessions/a%3Ab', 'GET'], ['/v1/sessions/a', 'PATCH'],
+      ['/v1/sessions/a%3Ab', 'GET'], ['/v1/sessions/a%3Ab/meta', 'GET'],
+      ['/v1/sessions/a%3Ab/history', 'GET'],
+      ['/v1/sessions/search', 'GET'], ['/v1/stats', 'GET'], ['/v1/sessions/a', 'PATCH'],
       ['/v1/sessions/a/fork', 'POST'], ['/v1/sessions/a', 'DELETE'], ['/v1/changes', 'GET']
     ]))
   })

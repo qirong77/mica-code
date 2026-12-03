@@ -2,7 +2,7 @@ import type { Database } from 'bun:sqlite';
 import { PLUGIN_DATA_SCHEMA } from './plugin-data.js';
 import { LIFECYCLE_MIGRATION, lifecycleMigrationSql } from './lifecycle-migration.js';
 
-export const SCHEMA_VERSION = 6;
+export const SCHEMA_VERSION = 9;
 
 const MIGRATIONS: readonly { version: number; sql: string }[] = [
   {
@@ -211,6 +211,138 @@ const MIGRATIONS: readonly { version: number; sql: string }[] = [
     BEGIN
       DELETE FROM parts_fts WHERE part_id = old.id;
     END;`,
+  },
+  {
+    version: 8,
+    sql: `
+      CREATE TABLE usage_daily (
+        user_id TEXT NOT NULL,
+        group_key TEXT NOT NULL,
+        session_id TEXT,
+        cwd TEXT,
+        day TEXT NOT NULL,
+        source TEXT NOT NULL,
+        provider TEXT NOT NULL DEFAULT '',
+        provider_id TEXT NOT NULL DEFAULT '',
+        model TEXT NOT NULL DEFAULT '',
+        plugin_id TEXT NOT NULL DEFAULT '',
+        helper_id TEXT NOT NULL DEFAULT '',
+        requests INTEGER NOT NULL DEFAULT 0,
+        input_tokens INTEGER NOT NULL DEFAULT 0,
+        cached_input_tokens INTEGER NOT NULL DEFAULT 0,
+        uncached_input_tokens INTEGER NOT NULL DEFAULT 0,
+        output_tokens INTEGER NOT NULL DEFAULT 0,
+        total_tokens INTEGER NOT NULL DEFAULT 0,
+        first_at INTEGER NOT NULL,
+        max_at INTEGER NOT NULL,
+        turn_ids TEXT NOT NULL DEFAULT '[]',
+        task_ids TEXT NOT NULL DEFAULT '[]',
+        purposes TEXT NOT NULL DEFAULT '[]',
+        throughput_samples INTEGER NOT NULL DEFAULT 0,
+        speed_output_tokens INTEGER NOT NULL DEFAULT 0,
+        speed_duration_ms INTEGER NOT NULL DEFAULT 0,
+        first_token_samples INTEGER NOT NULL DEFAULT 0,
+        first_token_ms INTEGER NOT NULL DEFAULT 0,
+        response_wait_samples INTEGER NOT NULL DEFAULT 0,
+        response_wait_ms INTEGER NOT NULL DEFAULT 0,
+        generation_samples INTEGER NOT NULL DEFAULT 0,
+        generation_output_tokens INTEGER NOT NULL DEFAULT 0,
+        generation_duration_ms INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (
+          user_id, group_key, day, source, provider, provider_id, model, plugin_id, helper_id
+        )
+      );
+      CREATE INDEX usage_daily_owner_idx ON usage_daily (user_id, day, group_key);
+
+      INSERT INTO usage_daily (
+        user_id, group_key, session_id, cwd, day, source, provider, provider_id, model,
+        plugin_id, helper_id, requests, input_tokens, cached_input_tokens,
+        uncached_input_tokens, output_tokens, total_tokens, first_at, max_at,
+        turn_ids, task_ids, purposes, throughput_samples, speed_output_tokens,
+        speed_duration_ms, first_token_samples, first_token_ms, response_wait_samples,
+        response_wait_ms, generation_samples, generation_output_tokens, generation_duration_ms
+      )
+      SELECT
+        user_id,
+        CASE WHEN session_id IS NULL THEN 'ledger:' || COALESCE(cwd, '')
+          ELSE 'session:' || session_id END,
+        MAX(session_id), MAX(cwd),
+        date(created_at / 1000, 'unixepoch', 'localtime'),
+        source, COALESCE(provider, ''), COALESCE(provider_id, ''), COALESCE(model, ''),
+        COALESCE(plugin_id, ''), COALESCE(helper_id, ''),
+        COUNT(*),
+        SUM(COALESCE(input_tokens, 0)),
+        SUM(MIN(COALESCE(cached_input_tokens, 0), COALESCE(input_tokens, 0))),
+        SUM(COALESCE(input_tokens, 0) -
+          MIN(COALESCE(cached_input_tokens, 0), COALESCE(input_tokens, 0))),
+        SUM(COALESCE(output_tokens, 0)),
+        SUM(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)),
+        MIN(created_at), MAX(created_at),
+        json_group_array(DISTINCT COALESCE(turn_id, reported_turn_id))
+          FILTER (WHERE COALESCE(turn_id, reported_turn_id) IS NOT NULL),
+        json_group_array(DISTINCT task_id) FILTER (WHERE task_id IS NOT NULL),
+        json_group_array(DISTINCT purpose) FILTER (WHERE purpose IS NOT NULL),
+        SUM(CASE WHEN duration_ms > 0 AND output_tokens IS NOT NULL THEN 1 ELSE 0 END),
+        SUM(CASE WHEN duration_ms > 0 AND output_tokens IS NOT NULL
+          THEN COALESCE(output_tokens, 0) ELSE 0 END),
+        SUM(CASE WHEN duration_ms > 0 AND output_tokens IS NOT NULL THEN duration_ms ELSE 0 END),
+        SUM(CASE WHEN first_token_ms >= 0 THEN 1 ELSE 0 END),
+        SUM(CASE WHEN first_token_ms >= 0 THEN first_token_ms ELSE 0 END),
+        SUM(CASE WHEN response_wait_ms >= 0 THEN 1 ELSE 0 END),
+        SUM(CASE WHEN response_wait_ms >= 0 THEN response_wait_ms ELSE 0 END),
+        SUM(CASE WHEN generation_duration_ms > 0 AND generation_output_tokens > 0
+          AND output_tokens IS NOT NULL AND generation_output_tokens < output_tokens
+          THEN 1 ELSE 0 END),
+        SUM(CASE WHEN generation_duration_ms > 0 AND generation_output_tokens > 0
+          AND output_tokens IS NOT NULL AND generation_output_tokens < output_tokens
+          THEN generation_output_tokens ELSE 0 END),
+        SUM(CASE WHEN generation_duration_ms > 0 AND generation_output_tokens > 0
+          AND output_tokens IS NOT NULL AND generation_output_tokens < output_tokens
+          THEN generation_duration_ms ELSE 0 END)
+      FROM usage_events
+      GROUP BY user_id,
+        CASE WHEN session_id IS NULL THEN 'ledger:' || COALESCE(cwd, '')
+          ELSE 'session:' || session_id END,
+        date(created_at / 1000, 'unixepoch', 'localtime'),
+        source, COALESCE(provider, ''), COALESCE(provider_id, ''), COALESCE(model, ''),
+        COALESCE(plugin_id, ''), COALESCE(helper_id, '');
+    `,
+  },
+  {
+    version: 9,
+    sql: `
+      DROP TRIGGER IF EXISTS parts_fts_insert;
+      DROP TRIGGER IF EXISTS parts_fts_delete;
+      CREATE TABLE parts_fts_map (
+        part_id TEXT PRIMARY KEY NOT NULL,
+        fts_rowid INTEGER NOT NULL UNIQUE
+      );
+      INSERT OR IGNORE INTO parts_fts_map (part_id, fts_rowid)
+      SELECT part_id, rowid FROM parts_fts;
+      CREATE TRIGGER parts_fts_insert AFTER INSERT ON parts WHEN new.inline_payload IS NOT NULL
+      BEGIN
+        INSERT INTO parts_fts (text, session_id, part_id)
+        VALUES (new.inline_payload, (SELECT session_id FROM messages WHERE id = new.message_id), new.id);
+        INSERT INTO parts_fts_map (part_id, fts_rowid) VALUES (new.id, last_insert_rowid());
+      END;
+      CREATE TRIGGER parts_fts_delete AFTER DELETE ON parts
+      BEGIN
+        DELETE FROM parts_fts
+        WHERE rowid = (SELECT fts_rowid FROM parts_fts_map WHERE part_id = old.id);
+        DELETE FROM parts_fts_map WHERE part_id = old.id;
+      END;
+      CREATE TRIGGER parts_fts_update AFTER UPDATE OF inline_payload, message_id ON parts
+      BEGIN
+        DELETE FROM parts_fts
+        WHERE rowid = (SELECT fts_rowid FROM parts_fts_map WHERE part_id = old.id);
+        DELETE FROM parts_fts_map WHERE part_id = old.id;
+        INSERT INTO parts_fts (text, session_id, part_id)
+        SELECT new.inline_payload, m.session_id, new.id
+        FROM messages m WHERE m.id = new.message_id AND new.inline_payload IS NOT NULL;
+        INSERT INTO parts_fts_map (part_id, fts_rowid)
+        SELECT new.id, last_insert_rowid() WHERE new.inline_payload IS NOT NULL;
+      END;
+    `,
   },
 ];
 

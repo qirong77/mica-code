@@ -1,5 +1,5 @@
 import type { MicaPlugin, PluginContext } from '@packages/mica-plugin/index.js';
-import { renderSubagentEvents, type SubagentEvent } from './events.js';
+import { renderSubagentEvents } from './events.js';
 import { createPanelHandler } from './panel.js';
 import { SubagentRegistry } from './registry.js';
 import { shouldWake, SubagentWaker } from './wake.js';
@@ -58,16 +58,6 @@ function minutesToMs(value: unknown, fallbackMinutes: number): number {
   return Math.max(0, Math.round(minutes * 60_000));
 }
 
-/**
- * 事件是否值得在会话里留一条 notice。
- *
- * prompt 段落只给模型看；用户需要的是「它跑完了」「它卡住了」这种能扫一眼就知道的事。
- * 每一轮都发一条会把对话淹掉，所以只留真正改变结论的那几种。
- */
-function shouldNotify(event: SubagentEvent): boolean {
-  return event.kind === 'exit' || event.kind === 'stalled';
-}
-
 const plugin: MicaPlugin = {
   id: 'subagent',
   name: 'Subagent',
@@ -97,8 +87,6 @@ const plugin: MicaPlugin = {
     // 当前是不是父会话的一轮在跑。轮中不提交新输入：事件等 turn:after 再送，
     // 不打断正在跑的活。turn:before / turn:after 在所有常驻宿主里都会发。
     let inTurn = false;
-    // 上一次「还有 N 个在跑」提示的会话集合：同一批只提示一次，收掉一个才更新。
-    let lastRunningKey = '';
     // 插件面向宿主时用会话 owner 隔离队列：TUI 里有多个 agent，空对象会永远判成空闲。
     const queueOwner = () => (ctx.session?.captureOwner?.() ?? null) as object | null;
     const canWake = () =>
@@ -117,19 +105,9 @@ const plugin: MicaPlugin = {
         return typeof value === 'string' ? value : undefined;
       },
       onEvent: (event) => {
-        // 自动唤醒与「用户可见的提醒」是两件事：notify 关掉只少一条 notice，
-        // 不该让父会话在空闲时收不到结果。轮中的事件先攒着，turn:after 再送。
+        // Events are the agent-to-agent channel. They stay out of the rendered
+        // transcript; an idle parent receives them through the waker below.
         if (canWake() && shouldWake(event)) waker.schedule();
-        // 用户看的那一条：只在「结果变了」的时候发，每一轮都发会把对话淹掉。
-        if (readSettings().notify === 'false') return;
-        if (!shouldNotify(event)) return;
-        ctx.ui?.notice(
-          [
-            `子会话「${event.title}」${event.kind === 'exit' ? '进程已退出' : '可能卡住了'}：${event.summary}`,
-            event.detail ? `\n${event.detail}` : '',
-          ].join(''),
-          { command: 'subagent', status: event.kind === 'stalled' ? 'warning' : 'info', surface: 'conversation' },
-        );
       },
     });
     // 唤醒器单独一层：「记录事件」永远发生，「送达」要父会话有空、用户在等。
@@ -155,8 +133,7 @@ const plugin: MicaPlugin = {
       },
     });
 
-    // 一轮结束时做两件事：撤掉「这一轮在跑」标记并把攒下的事件送出去；还有子会话在跑
-    // 就留一条提示——用户才知道本轮不是最终交付，跑完会自动回来。
+    // 一轮结束时撤掉「这一轮在跑」标记，并把攒下的事件送给父代理。
     const turnBefore = ctx.hooks?.on?.(
       'turn:before',
       () => {
@@ -168,21 +145,6 @@ const plugin: MicaPlugin = {
       'turn:after',
       () => {
         inTurn = false;
-        if (readSettings().notify !== 'false') {
-          const running = registry.liveRunning();
-          const key = running.map((entry) => entry.id).sort().join(',');
-          if (!running.length) {
-            lastRunningKey = '';
-          } else if (key !== lastRunningKey) {
-            lastRunningKey = key;
-            const titles = running.map((entry) => `「${entry.title}」`).join('、');
-            ctx.ui?.notice(
-              `这一轮结束，还有 ${running.length} 个子会话在跑：${titles}。` +
-                '它们跑完/卡住会自动回到对话；关掉会话会连同它们一起中断。',
-              { command: 'subagent', status: 'info', surface: 'conversation' },
-            );
-          }
-        }
         // 0ms 之后再送：headless 宿主的 `running` 要等这一轮退出循环才清，
         // 在 turn:after 里直接 submit 会被排进单槽；失败/中止的轮次不会 drain 队列。
         if (canWake()) waker.flushSoon();

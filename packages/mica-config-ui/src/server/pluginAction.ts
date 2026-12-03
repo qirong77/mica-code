@@ -15,6 +15,8 @@ export type RunPluginActionInput = {
 export type RunPluginActionResult = {
   message: string;
   link?: string;
+  options?: { value: string; label: string }[];
+  value?: string;
   newSession?: PluginNewSession;
 };
 
@@ -90,10 +92,21 @@ export function runPluginAction(
           // 动作可以只回一份「交给新会话」的交接单（没有一句话可显示）：两者都没有才算没结果。
           const message = typeof record.message === 'string' ? record.message : '';
           const newSession = normalizePluginNewSession(record.newSession);
-          if (message || newSession) {
+          const options = Array.isArray(record.options)
+            ? record.options.filter(
+                (item): item is { value: string; label: string } =>
+                  !!item &&
+                  typeof item === 'object' &&
+                  typeof (item as { value?: unknown }).value === 'string' &&
+                  typeof (item as { label?: unknown }).label === 'string',
+              )
+            : [];
+          if (message || newSession || options.length) {
             resolve({
               message,
               link: typeof record.link === 'string' ? record.link : undefined,
+              ...(options.length ? { options } : {}),
+              ...(typeof record.value === 'string' ? { value: record.value } : {}),
               ...(newSession ? { newSession } : {}),
             });
             return;

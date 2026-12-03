@@ -50,9 +50,62 @@ function compressible(body: Body) {
 // 2500+ 会话时它让一页 500 条变成 5MB 级响应，客户端会直接超时。
 const summary = (session: Session) => {
   const { metadata: _metadata, ...rest } = session;
-  return { ...rest, revision: session.contentRevision };
+  return {
+    ...rest,
+    // Keep this one ownership field in the light list projection. Dropping the full
+    // metadata fixed payload size, but also made the desktop treat every migrated
+    // session as local and lost the per-machine row tint.
+    ...(typeof session.metadata.originMachineId === 'string'
+      ? { originMachineId: session.metadata.originMachineId }
+      : {}),
+    revision: session.contentRevision
+  };
 };
 const hashPattern = /^[a-f0-9]{64}$/;
+const historyMetadataKeys = [
+  'codecVersion',
+  'messageFormat',
+  'providerId',
+  'protocol',
+  'model',
+  'effort',
+  'role',
+  'turnState',
+  'capabilitySelection',
+  'capabilitiesCustomized',
+  'contextWindowSize',
+  'displayUsage',
+  'title',
+  'cwd',
+  'createdAt',
+  'updatedAt',
+  'titleSource',
+  'parentSessionId',
+  'originMachineId',
+  'awaitingInput',
+] as const;
+
+function historyMetadata(metadata: Record<string, unknown>) {
+  const result = Object.fromEntries(
+    historyMetadataKeys
+      .filter((key) => metadata[key] !== undefined)
+      .map((key) => [key, metadata[key]]),
+  );
+  // The transcript only labels its final reply with a turn duration. Segment
+  // telemetry can be hundreds of kilobytes and is not part of that projection.
+  if (Array.isArray(metadata.turnTimings)) {
+    result.turnTimings = metadata.turnTimings.flatMap((record) => {
+      if (!record || typeof record !== 'object' || Array.isArray(record)) return [];
+      const value = record as Body;
+      return [{
+        ...(value.startedAt === undefined ? {} : { startedAt: value.startedAt }),
+        ...(value.endedAt === undefined ? {} : { endedAt: value.endedAt }),
+        ...(value.outcome === undefined ? {} : { outcome: value.outcome }),
+      }];
+    });
+  }
+  return result;
+}
 
 function detail(contents: SessionContents) {
   const record = summary(contents.session);
@@ -100,6 +153,7 @@ function withRevision<T extends object>(repo: Store, sessionId: string, value: T
 }
 
 export class StorageRepositoryAdapter implements SessionRepository {
+  private statsCache: { at: number; value: ReturnType<Store['accountStats']> } | null = null;
   constructor(
     private readonly repo: Store,
     private readonly files: AccountObjects,
@@ -148,6 +202,27 @@ export class StorageRepositoryAdapter implements SessionRepository {
     const offset = Number(cursor ?? 0);
     const sessions = this.repo.listSessions({ offset, limit }).map(summary);
     return { sessions, nextCursor: sessions.length === limit ? String(offset + limit) : null };
+  }
+  async statsOverview() {
+    const now = Date.now();
+    if (this.statsCache && now - this.statsCache.at < 10_000) return this.statsCache.value;
+    const value = this.repo.accountStats();
+    this.statsCache = { at: now, value };
+    return value;
+  }
+  async sessionMeta(id: string) {
+    return this.repo.getSessionMeta(id);
+  }
+  async sessionHistory(id: string) {
+    const contents = this.repo.getSessionHistoryContents(id);
+    const record = summary(contents.session);
+    return {
+      ...record,
+      session: record,
+      metadata: historyMetadata(contents.session.metadata),
+      messages: contents.messages,
+      plugins: contents.plugins,
+    };
   }
   async getSession(id: string) {
     return detail(this.repo.getSessionContents(id));

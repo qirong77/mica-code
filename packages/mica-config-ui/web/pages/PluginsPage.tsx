@@ -1265,6 +1265,8 @@ function PluginSettingsForm({
               <PluginSettingInput
                 field={field}
                 value={values[field.key] ?? ''}
+                pluginId={plugin.id}
+                values={values}
                 disabled={!canSave}
                 invalid={Boolean(fieldErrors[field.key])}
                 onChange={(next) => update(field.key, next)}

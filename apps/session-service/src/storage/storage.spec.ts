@@ -33,6 +33,32 @@ describe('session SQLite storage', () => {
     db.close();
   });
 
+  it('loads only first-paint conversation rows and text parts', async () => {
+    const db = await database();
+    const r = db.sessions;
+    r.createSession({ id: 'session-1' });
+    const user = r.appendMessage('session-1', { id: 'user', role: 'user' });
+    r.appendPart(user.id, { partType: 'text', inlinePayload: 'question' });
+    r.appendPart(user.id, { partType: 'attachment', inlinePayload: 'hidden attachment' });
+    const assistant = r.appendMessage('session-1', { id: 'assistant', role: 'assistant' });
+    r.appendPart(assistant.id, { partType: 'text', inlinePayload: 'answer' });
+    r.appendPart(assistant.id, { partType: 'reasoning', inlinePayload: 'private reasoning' });
+    r.appendPart(assistant.id, { partType: 'tool_call', inlinePayload: '{"command":"pwd"}' });
+    const tool = r.appendMessage('session-1', { id: 'tool', role: 'toolResult' });
+    r.appendPart(tool.id, { partType: 'tool_result', inlinePayload: 'workspace' });
+    const notice = r.appendMessage('session-1', { id: 'notice', role: 'notice' });
+    r.appendPart(notice.id, { partType: 'text', inlinePayload: 'notice text' });
+
+    const history = r.getSessionHistoryContents('session-1');
+    expect(history.messages.map((message) => message.id)).toEqual(['user', 'assistant', 'notice']);
+    expect(history.messages.map((message) => message.parts.map((part) => part.partType))).toEqual([
+      ['text'],
+      ['text'],
+      ['text'],
+    ]);
+    db.close();
+  });
+
   it('keeps usage events after compressing compressible messages', async () => {
     const db = await database();
     const session = db.sessions.createSession({ id: 'session-1' });
@@ -75,6 +101,54 @@ describe('session SQLite storage', () => {
     expect(db.sessions.acquireLease(session.id, 'writer-b', 60_000, 1002).ownerId).toBe('writer-b');
     db.close();
   });
+
+  it('deletes FTS rows by the indexed part mapping instead of scanning part_id', async () => {
+    const db = await database();
+    const session = db.sessions.createSession({ id: 'fts-session' });
+    const message = db.sessions.appendMessage(session.id, { id: 'fts-message', role: 'user' }, 0);
+    db.sessions.appendPart(message.id, { id: 'fts-part', partType: 'text', inlinePayload: 'searchable needle' }, 1);
+    expect(db.sessions.searchContents('needle', 10)).toHaveLength(1);
+    const probe = new Database(db.path);
+    try {
+      expect(probe.query('SELECT part_id FROM parts_fts_map').all()).toEqual([{ part_id: 'fts-part' }]);
+      probe.query("DELETE FROM parts WHERE id = 'fts-part'").run();
+      expect(probe.query('SELECT COUNT(*) AS count FROM parts_fts_map').get()).toEqual({ count: 0 });
+      expect(probe.query("SELECT COUNT(*) AS count FROM parts_fts WHERE part_id = 'fts-part'").get()).toEqual({
+        count: 0,
+      });
+    } finally {
+      probe.close();
+    }
+    expect(db.sessions.searchContents('needle', 10)).toEqual([]);
+    db.close();
+  });
+
+  it('returns more than the old 500-row list hard cap and keeps ownership metadata', async () => {
+    const db = await database();
+    const marker = 'origin-machine';
+    const session = db.sessions.createSession({
+      id: 'session-0',
+      title: 'zero',
+      metadata: { originMachineId: marker },
+    });
+    expect(db.sessions.getSession(session.id).metadata.originMachineId).toBe(marker);
+    const probe = new Database(db.path);
+    try {
+      const insert = probe.query(`INSERT INTO sessions
+        (id, user_id, title, cwd, status, created_at, updated_at, content_revision, metadata_json)
+        VALUES (?, 'user-1', ?, NULL, 'active', ?, ?, 0, '{}')`);
+      probe.transaction(() => {
+        for (let index = 1; index <= 500; index++) {
+          const at = 1_000 + index;
+          insert.run(`session-${index}`, `session ${index}`, at, at);
+        }
+      })();
+    } finally {
+      probe.close();
+    }
+    expect(db.sessions.listSessions({ limit: 2_000 })).toHaveLength(501);
+    db.close();
+  });
 });
 
 it('reopens the migration without duplicating it and isolates users', async () => {
@@ -85,7 +159,8 @@ it('reopens the migration without duplicating it and isolates users', async () =
     const tables = probe
       .query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type='table'")
       .all()
-      .map((r) => r.name);
+      .map((r) => r.name)
+      .filter((name) => !/^parts_fts_(?:config|content|data|docsize|idx)$/.test(name));
     expect(tables.sort()).toEqual(
       [
         'sessions',
@@ -93,6 +168,7 @@ it('reopens the migration without duplicating it and isolates users', async () =
         'messages',
         'parts',
         'usage_events',
+        'usage_daily',
         'compaction_runs',
         'session_leases',
         'plugin_data',
@@ -102,10 +178,13 @@ it('reopens the migration without duplicating it and isolates users', async () =
         'checkpoint_receipts',
         'app_settings',
         'machines',
+        'parts_fts',
+        'parts_fts_map',
       ].sort(),
     );
     expect(probe.query('SELECT version FROM schema_migrations').all()).toEqual([
-      { version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }, { version: 5 }, { version: 6 },
+      { version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }, { version: 5 }, { version: 6 }, { version: 7 },
+      { version: 8 }, { version: 9 },
     ]);
   } finally {
     probe.close();

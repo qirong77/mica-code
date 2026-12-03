@@ -32,6 +32,7 @@ describe('session tree ui state', () => {
     })
 
     expect(state).toEqual({
+      version: 2,
       query: '编辑器',
       filterMode: '30d',
       localOnly: false,
@@ -42,11 +43,13 @@ describe('session tree ui state', () => {
     })
   })
 
-  it('「本机」默认打开，只有明确的 false 才关掉', () => {
-    expect(DEFAULT_SESSION_TREE_UI_STATE.localOnly).toBe(true)
-    expect(normalizeSessionTreeUiState({}).localOnly).toBe(true)
-    expect(normalizeSessionTreeUiState({ localOnly: 'no' }).localOnly).toBe(true)
-    expect(normalizeSessionTreeUiState({ localOnly: false }).localOnly).toBe(false)
+  it('默认展示所有机器，旧版默认值不继承，新版明确勾选才只看本机', () => {
+    expect(DEFAULT_SESSION_TREE_UI_STATE.localOnly).toBe(false)
+    expect(normalizeSessionTreeUiState({}).localOnly).toBe(false)
+    expect(normalizeSessionTreeUiState({ localOnly: 'no' }).localOnly).toBe(false)
+    expect(normalizeSessionTreeUiState({ localOnly: true }).localOnly).toBe(false)
+    expect(normalizeSessionTreeUiState({ version: 2, localOnly: true }).localOnly).toBe(true)
+    expect(normalizeSessionTreeUiState({ version: 2, localOnly: false }).localOnly).toBe(false)
   })
 
   it('supports functional updates without dropping another persisted field', () => {

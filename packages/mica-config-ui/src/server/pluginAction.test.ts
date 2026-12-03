@@ -32,11 +32,11 @@ describe('config page plugin actions', () => {
       '#!/bin/sh\nfor arg in "$@"; do printf "%s\\n" "$arg"; done > "$0.args"\nprintf \'{"ok":true,"message":"done"}\\n\'\n',
     );
     const cwd = join(tmpdir(), 'workspace with spaces');
-    await runPluginAction({ id: 'video', action: 'check', cwd }, { cliPath });
+    await runPluginAction({ id: 'test-plugin', action: 'check', cwd }, { cliPath });
     expect(readFileSync(`${cliPath}.args`, 'utf8').split('\n')).toEqual([
       'plugin-action',
       '--plugin',
-      'video',
+      'test-plugin',
       '--action',
       'check',
       '--dir',
@@ -60,7 +60,7 @@ describe('config page plugin actions', () => {
 
   it('rejects relative workspace context instead of resolving against the server directory', async () => {
     await expect(
-      runPluginAction({ id: 'video', action: 'check', cwd: 'wrong' }, { cliPath: '/must-not-start' }),
+      runPluginAction({ id: 'test-plugin', action: 'check', cwd: 'wrong' }, { cliPath: '/must-not-start' }),
     ).rejects.toThrow('绝对路径');
   });
   it('把「交给新会话」的交接单原样带回页面', async () => {
@@ -69,6 +69,27 @@ describe('config page plugin actions', () => {
     // 没有一句话可显示也要算是成功：这类动作的产出就是那段提示词。
     expect(result.message).toBe('');
     expect(result.newSession).toEqual({ prompt: '去更新页面', send: false });
+  });
+
+  it('把动态下拉的候选项原样带回页面', async () => {
+    const cliPath = fakeCli(
+      JSON.stringify({
+        ok: true,
+        options: [
+          { value: 'home', label: '家里的 MAC' },
+          { value: 'office', label: 'Didi的 Mac' },
+        ],
+      }),
+    );
+    await expect(
+      runPluginAction({ id: 'mica-server', action: 'machines' }, { cliPath }),
+    ).resolves.toEqual({
+      message: '',
+      options: [
+        { value: 'home', label: '家里的 MAC' },
+        { value: 'office', label: 'Didi的 Mac' },
+      ],
+    });
   });
 
   it('既没有话也没有交接单时仍然算失败，不安静地当成功', async () => {

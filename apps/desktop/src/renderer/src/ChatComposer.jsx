@@ -1,32 +1,8 @@
-import { useLayoutEffect, useRef } from 'react'
-import { attachComposerCursor } from './composer-cursor'
-
-function ComposerCursor({ textareaRef, value }) {
-  const cursorRef = useRef(null)
-  const controllerRef = useRef(null)
-
-  useLayoutEffect(() => {
-    const textarea = textareaRef.current
-    if (!textarea) return undefined
-    const controller = attachComposerCursor(textarea, cursorRef.current)
-    controllerRef.current = controller
-    return () => {
-      controller.dispose()
-      controllerRef.current = null
-    }
-  }, [textareaRef])
-
-  useLayoutEffect(() => {
-    controllerRef.current?.sync()
-  }, [value])
-
-  return <span ref={cursorRef} className="chat-composer-cursor" aria-hidden="true" hidden />
-}
-
 export default function ChatComposer({
   value,
   placeholder,
   readOnly = false,
+  disabled = false,
   textareaRef,
   onChange,
   onKeyDown,
@@ -41,6 +17,7 @@ export default function ChatComposer({
         ref={textareaRef}
         value={value}
         readOnly={readOnly}
+        disabled={disabled}
         placeholder={placeholder}
         rows={1}
         spellCheck={false}
@@ -58,7 +35,6 @@ export default function ChatComposer({
         onDragOver={onDragOver}
         onDrop={onDrop}
       />
-      <ComposerCursor textareaRef={textareaRef} value={value} />
     </div>
   )
 }

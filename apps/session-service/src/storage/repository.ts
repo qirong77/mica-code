@@ -1,5 +1,6 @@
 import { objectKeyFor } from './paths.js';
 import type { Database } from 'bun:sqlite';
+import { readAccountStats } from './account-stats.js';
 import {
   checkParent,
   deleteSession,
@@ -31,6 +32,7 @@ import {
   RevisionConflictError,
   type Session,
   type SessionContents,
+  type SessionHistoryContents,
   type CreateSessionInput,
   type Turn,
   type UsageEvent,
@@ -287,9 +289,12 @@ function mapObjectRef(row: ObjectRefRow): ObjectRef {
 export interface SessionRepository {
   createSession(input?: CreateSessionInput): Session;
   listSessions(options?: { limit?: number; offset?: number }): Session[];
+  accountStats(): ReturnType<typeof readAccountStats>;
+  getSessionMeta(sessionId: string): Record<string, unknown>;
   searchContents(query: string, limit: number): { sessionId: string; title: string | null; updatedAt: number; text: string }[];
   getSession(sessionId: string): Session;
   getSessionContents(sessionId: string): SessionContents;
+  getSessionHistoryContents(sessionId: string): SessionHistoryContents;
   checkpointPreflight(sessionId: string, input: CheckpointInput, requestHash: string): SessionContents | undefined;
   checkpointSession(sessionId: string, input: CheckpointInput, requestHash: string): SessionContents;
   appendTurn(sessionId: string, input?: AppendTurnInput, expectedRevision?: number): Turn;
@@ -414,7 +419,10 @@ export class SqliteRepository implements SessionRepository {
   }
 
   listSessions(options: { limit?: number; offset?: number } = {}): Session[] {
-    const limit = Math.max(1, Math.min(500, Math.floor(options.limit ?? 100)));
+    // HTTP pageQuery accepts up to 5000 rows. Keep the storage cap aligned: otherwise a
+    // request for 2000 silently returns only 500 and reports no next cursor, so callers
+    // (the desktop sidebar in particular) believe the account has only 500 sessions.
+    const limit = Math.max(1, Math.min(5000, Math.floor(options.limit ?? 100)));
     const offset = Math.max(0, Math.floor(options.offset ?? 0));
     return all<SessionRow>(
       this.db,
@@ -422,6 +430,76 @@ export class SqliteRepository implements SessionRepository {
       ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?`,
       [this.userId, limit, offset],
     ).map(mapSession);
+  }
+
+  accountStats(): ReturnType<typeof readAccountStats> {
+    return readAccountStats(this.db, this.userId);
+  }
+
+  getSessionMeta(sessionId: string): Record<string, unknown> {
+    const session = this.requireSession(sessionId);
+    const metadata = parseJson(session.metadata_json);
+    const latest = get<{
+      id: string;
+      created_at: number;
+      provider: string | null;
+      provider_id: string | null;
+      model: string | null;
+      input_tokens: number | null;
+      cached_input_tokens: number | null;
+      output_tokens: number | null;
+      total_tokens: number | null;
+    }>(
+      this.db,
+      `SELECT id, created_at, provider, provider_id, model, input_tokens,
+        cached_input_tokens, output_tokens, total_tokens
+       FROM usage_events WHERE user_id = ? AND session_id = ?
+       ORDER BY sequence DESC LIMIT 1`,
+      [this.userId, sessionId],
+    );
+    const messages =
+      get<{ count: number }>(this.db, 'SELECT COUNT(*) AS count FROM messages WHERE session_id = ?', [sessionId])
+        ?.count ?? 0;
+    const todo = get<{ value_json: string }>(
+      this.db,
+      `SELECT value_json FROM plugin_data
+       WHERE session_id = ? AND plugin_id = 'todo' AND kind = 'state'`,
+      [sessionId],
+    );
+    const todoValue = todo ? parseJson(todo.value_json) : {};
+    const lastUsage = latest
+      ? {
+          usageId: latest.id,
+          occurredAt: new Date(latest.created_at).toISOString(),
+          provider: latest.provider,
+          providerId: latest.provider_id,
+          model: latest.model,
+          inputTokens: latest.input_tokens ?? 0,
+          cachedInputTokens: latest.cached_input_tokens ?? 0,
+          outputTokens: latest.output_tokens ?? 0,
+          totalTokens:
+            latest.total_tokens ?? (latest.input_tokens ?? 0) + (latest.output_tokens ?? 0),
+        }
+      : null;
+    return {
+      id: session.id,
+      title: session.title,
+      cwd: session.cwd,
+      revision: session.content_revision,
+      createdAt: session.created_at,
+      updatedAt: session.updated_at,
+      providerId: metadata.providerId ?? null,
+      model: metadata.model ?? null,
+      effort: metadata.effort ?? null,
+      role: metadata.role ?? 'default',
+      turnState: metadata.turnState ?? 'completed',
+      awaitingInput: metadata.awaitingInput ?? null,
+      contextWindowSize: metadata.contextWindowSize ?? null,
+      contextUsage: lastUsage ? { totalTokens: lastUsage.totalTokens, estimated: true } : null,
+      lastUsage,
+      messageCount: messages,
+      todoInput: Array.isArray(todoValue.items) ? todoValue.items : null,
+    };
   }
 
   getSession(sessionId: string): Session {
@@ -469,6 +547,48 @@ export class SqliteRepository implements SessionRepository {
 
   getSessionContents(sessionId: string): SessionContents {
     return this.db.transaction(() => this.readContents(sessionId)).deferred();
+  }
+
+  /**
+   * First paint only needs rows that can become conversation text. Provider
+   * context, tool payloads, reasoning blocks and the usage ledger can make a
+   * large session multi-megabyte, so keep them out of this read entirely.
+   */
+  getSessionHistoryContents(sessionId: string): SessionHistoryContents {
+    return this.db.transaction(() => {
+      const session = this.requireSession(sessionId);
+      const messages = all<MessageRow>(
+        this.db,
+        `SELECT * FROM messages m
+         WHERE m.session_id = ? AND m.role IN ('user', 'assistant', 'notice', 'ui')
+           AND EXISTS (
+             SELECT 1 FROM parts p
+             WHERE p.message_id = m.id AND p.part_type IN ('text', 'display_text', 'image')
+           )
+         ORDER BY seq`,
+        [sessionId],
+      ).map((row) => ({ ...mapMessage(row), parts: [] as Part[] }));
+      const byId = new Map(messages.map((message) => [message.id, message]));
+      const parts = all<PartRow>(
+        this.db,
+        `SELECT p.*
+         FROM parts p JOIN messages m ON m.id = p.message_id
+         WHERE m.session_id = ?
+           AND m.role IN ('user', 'assistant', 'notice', 'ui')
+           AND p.part_type IN ('text', 'display_text', 'image')
+         ORDER BY m.seq, p.ordinal`,
+        [sessionId],
+      );
+      for (const row of parts) byId.get(row.message_id)?.parts.push(mapPart(row));
+      const pluginRows = all<{ plugin_id: string; kind: 'state' | 'overrides'; value_json: string }>(
+        this.db,
+        'SELECT plugin_id, kind, value_json FROM plugin_data WHERE session_id = ? ORDER BY plugin_id, kind',
+        [sessionId],
+      );
+      const plugins: PluginSnapshot = { state: {}, overrides: {} };
+      for (const row of pluginRows) plugins[row.kind][row.plugin_id] = JSON.parse(row.value_json);
+      return { session: mapSession(session), messages, plugins };
+    }).deferred();
   }
 
   private readContents(sessionId: string): SessionContents {
@@ -848,18 +968,36 @@ export class SqliteRepository implements SessionRepository {
           ...args,
         ]);
         run(this.db, `DELETE FROM parts WHERE id IN (${targetParts})`, args);
-        deletedMessages += this.db
-          .query(`DELETE FROM messages WHERE id IN (SELECT m.id FROM messages m WHERE ${scope} AND m.compressible=1)`)
-          .run(...args).changes;
+        // `changes` includes rows modified by SQLite triggers (the FTS virtual table
+        // has several shadow rows), so it is not a message count. Count explicitly.
+        const removedMessages = get<{ count: number }>(
+          this.db,
+          `SELECT COUNT(*) AS count FROM messages m WHERE ${scope} AND m.compressible=1`,
+          args,
+        )?.count ?? 0;
+        deletedMessages += removedMessages;
+        run(
+          this.db,
+          `DELETE FROM messages WHERE id IN (SELECT m.id FROM messages m WHERE ${scope} AND m.compressible=1)`,
+          args,
+        );
         const touched = touchedMessages ? touchedMessages.split(',') : [];
         if (touched.length > 0) {
           const placeholders = touched.map(() => '?').join(',');
-          deletedMessages += this.db
-            .query(
-              `DELETE FROM messages WHERE id IN (${placeholders})
-                 AND NOT EXISTS (SELECT 1 FROM parts WHERE parts.message_id = messages.id)`,
-            )
-            .run(...touched).changes;
+          const emptyShells = get<{ count: number }>(
+            this.db,
+            `SELECT COUNT(*) AS count FROM messages
+              WHERE id IN (${placeholders})
+                AND NOT EXISTS (SELECT 1 FROM parts WHERE parts.message_id = messages.id)`,
+            touched,
+          )?.count ?? 0;
+          deletedMessages += emptyShells;
+          run(
+            this.db,
+            `DELETE FROM messages WHERE id IN (${placeholders})
+              AND NOT EXISTS (SELECT 1 FROM parts WHERE parts.message_id = messages.id)`,
+            touched,
+          );
         }
       }
       const resultingRevision = this.bumpRevision(sessionId, timestamp);

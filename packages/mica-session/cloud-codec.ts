@@ -129,7 +129,8 @@ export async function encodeCloudSession(session: PersistedSession, put: Put): P
   }
 
   // Attach timing/display differences to their original row, not a second text history.
-  // Notices have no provider counterpart and are inserted after the preceding visible row.
+  // Notices and failed-turn UI rows have no provider counterpart and are inserted after
+  // the preceding visible provider row.
   const notices = new Map<number, CloudSessionMessage[]>();
   let cursor = 0;
   let previous = -1;
@@ -156,7 +157,32 @@ export async function encodeCloudSession(session: PersistedSession, put: Put): P
         if (row.role === value.role && row.content === content) break;
         match++;
       }
-      if (match === displayRows.length) continue;
+      if (match === displayRows.length) {
+        // A provider request can fail before any Pi message is committed, while the UI
+        // still has the user's prompt and an error assistant row. Keep that visible
+        // history without pretending it is provider context on resume.
+        const parts = [await payload('text', content, put)];
+        const display = uiText(value.displayContent);
+        if (display !== undefined && display !== content) parts.push(await payload('display_text', display, put));
+        const timing =
+          value.role === 'user'
+            ? { sentAt: finite(value.sentAt) }
+            : { finishedAt: finite(value.finishedAt) };
+        const row: CloudSessionMessage = {
+          role: 'ui',
+          kind: 'ui',
+          metadata: json({
+            uiRole: value.role,
+            ...timing,
+            ...noticeFields(value),
+          }),
+          parts,
+        };
+        const group = notices.get(previous);
+        if (group) group.push(row);
+        else notices.set(previous, [row]);
+        continue;
+      }
       cursor = match + 1;
       previous = displayRows[match]!.index;
       const target = messages[previous]!;
@@ -226,8 +252,41 @@ export async function encodeCloudSession(session: PersistedSession, put: Put): P
 }
 
 /** Decode service detail (or an encoded bundle). HTTP 404 means a deleted part; other getter failures surface to the caller. */
-export async function decodeCloudSession(detail: any, get: Get): Promise<PersistedSession> {
+export async function decodeCloudSession(
+  detail: any,
+  get: Get,
+  { historyOnly = false }: { historyOnly?: boolean } = {},
+): Promise<PersistedSession> {
   if (!isRecord(detail) || !Array.isArray(detail.messages)) throw new TypeError('Invalid cloud session detail');
+  // Large tool results and images live in object storage. Fetching them one by one while
+  // walking the message tree turns a session open into dozens of serial public HTTPS
+  // round trips. Start a bounded prefetch and memoize the promises; decodePart keeps its
+  // existing error handling (including deleted 404 objects).
+  const objectReads = new Map<string, Promise<Uint8Array>>();
+  const memoGet: Get = (hash) => {
+    let pending = objectReads.get(hash);
+    if (!pending) {
+      pending = Promise.resolve().then(() => get(hash));
+      objectReads.set(hash, pending);
+    }
+    return pending;
+  };
+  const objectHashes = [
+    ...(historyOnly ? cloudUiObjectHashes(detail) : cloudObjectHashes(detail)),
+  ];
+  let nextHash = 0;
+  let active = 0;
+  const prefetch = () => {
+    while (active < 6 && nextHash < objectHashes.length) {
+      const hash = objectHashes[nextHash++];
+      active++;
+      void memoGet(hash).catch(() => {}).finally(() => {
+        active--;
+        prefetch();
+      });
+    }
+  };
+  prefetch();
   const row = record(detail.session ?? detail);
   const meta = record(detail.metadata ?? row.metadata);
   if (meta.codecVersion !== CODEC_VERSION || meta.messageFormat !== PI_MESSAGE_FORMAT)
@@ -280,10 +339,46 @@ export async function decodeCloudSession(detail: any, get: Get): Promise<Persist
     if (raw.role === 'toolResult' && !pending.delete(string(fields.toolCallId) ?? '')) continue;
     const parts: DecodedPart[] = [];
     for (const part of orderedRecords(raw.parts, 'ordinal')) {
-      const decoded = await decodePart(part, get);
+      if (historyOnly) {
+        const type = string(part.partType);
+        if (type === 'image') {
+          parts.push({ type: 'text', text: '[Image]', fields: {} });
+          continue;
+        }
+        if (type !== 'text' && type !== 'display_text') continue;
+      }
+      const decoded = await decodePart(part, memoGet);
       if (decoded) parts.push(decoded);
     }
+    if (historyOnly && (raw.role === 'user' || raw.role === 'assistant')) {
+      const content = parts
+        .filter((part) => part.type === 'text')
+        .map((part) => part.text)
+        .join('');
+      if (content) {
+        const display = parts.find((part) => part.type === 'display_text')?.text;
+        const timeField = raw.role === 'user' ? 'sentAt' : 'finishedAt';
+        const timestamp = finite(fields.timestamp);
+        const duration = finite(fields.durationMs);
+        const time =
+          finite(fields[timeField]) ??
+          (raw.role === 'assistant' && timestamp !== undefined && duration !== undefined
+            ? timestamp + duration
+            : raw.role === 'user'
+              ? timestamp
+              : undefined);
+        snapshot.conversationMessages.push({
+          role: raw.role,
+          content,
+          ...noticeFields(fields),
+          ...(time === undefined || time <= 0 ? {} : { [timeField]: time }),
+          ...(display === undefined ? {} : { displayContent: display }),
+        });
+      }
+      continue;
+    }
     if (raw.role === 'session') {
+      if (historyOnly) continue;
       restoreAuxiliary(raw.kind, fields, parts, snapshot, turnState === 'running');
       continue;
     }
@@ -299,6 +394,24 @@ export async function decodeCloudSession(detail: any, get: Get): Promise<Persist
         });
       continue;
     }
+    if (raw.role === 'ui') {
+      const uiRole = string(fields.uiRole);
+      if (uiRole !== 'user' && uiRole !== 'assistant') continue;
+      const content = parts.find((part) => part.type === 'text')?.text;
+      if (content === undefined) continue;
+      const display = parts.find((part) => part.type === 'display_text')?.text;
+      const timeField = uiRole === 'user' ? 'sentAt' : 'finishedAt';
+      const time = finite(fields[timeField]);
+      snapshot.conversationMessages.push({
+        role: uiRole,
+        content,
+        ...noticeFields(fields),
+        ...(time === undefined || time <= 0 ? {} : { [timeField]: time }),
+        ...(display === undefined ? {} : { displayContent: display }),
+      });
+      continue;
+    }
+    if (historyOnly) continue;
     const message = decodeMessage(raw.role, fields, parts, piUsage);
     if (!message) continue;
     if (message.role === 'assistant') {
@@ -347,6 +460,32 @@ export async function decodeCloudSession(detail: any, get: Get): Promise<Persist
     awaitingInput: turnState === 'running' ? string(meta.awaitingInput) : undefined,
     snapshot,
   };
+}
+
+function cloudObjectHashes(value: unknown, found = new Set<string>()): Set<string> {
+  if (!value || typeof value !== 'object') return found;
+  if (Array.isArray(value)) {
+    for (const item of value) cloudObjectHashes(item, found);
+    return found;
+  }
+  for (const [key, item] of Object.entries(value)) {
+    if (key === 'objectHash' && typeof item === 'string' && /^[a-f0-9]{64}$/.test(item)) found.add(item);
+    else cloudObjectHashes(item, found);
+  }
+  return found;
+}
+
+function cloudUiObjectHashes(detail: RecordValue): Set<string> {
+  const found = new Set<string>();
+  for (const message of orderedRecords(detail.messages, 'seq')) {
+    if (!['user', 'assistant', 'notice', 'ui'].includes(String(message.role))) continue;
+    for (const part of orderedRecords(message.parts, 'ordinal')) {
+      if (!['text', 'display_text'].includes(String(part.partType))) continue;
+      const hash = string(part.objectHash);
+      if (hash && /^[a-f0-9]{64}$/.test(hash)) found.add(hash);
+    }
+  }
+  return found;
 }
 
 async function encodeMessage(message: Message, put: Put): Promise<CloudSessionMessage> {

@@ -3,7 +3,11 @@ import { resolvePluginSettingsPath } from '@packages/mica-plugin/PluginSettings.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { resolveMicaHome } from './brand.js';
-import { ensureMachineIdentity, normalizeMachineIdentityId } from './machineIdentity.js';
+import {
+  ensureMachineIdentity,
+  normalizeMachineIdentityId,
+  writeMachineIdentity,
+} from './machineIdentity.js';
 
 export const SESSION_SERVICE_PLUGIN_ID = 'mica-server';
 export const SESSION_SERVICE_RECOVERY = 'Run mica --config-web-worker to change or clear the Session Service URL and restart Mica.';
@@ -275,6 +279,19 @@ export async function ensureSessionServiceRegistered(
       throw new Error('Session Service machine name is already in use; choose another name');
     if (!response.ok || body?.ok !== true || body.data?.machineId !== machineId || body.data.machineName !== machineName)
       throw new Error(`Session Service machine registration failed (HTTP ${response.status})`);
+    // The display name is account-level metadata, but keeping the local identity in sync
+    // lets the sidebar label this machine's old sessions correctly instead of showing the
+    // hostname forever. Preserve the stable id and all prior ids.
+    if (identity.name !== machineName) {
+      writeMachineIdentity(
+        {
+          id: identity.id,
+          name: machineName,
+          createdAt: identity.createdAt,
+          previousIds: identity.previousIds,
+        },
+      );
+    }
   })().catch((error) => {
     if (registration?.result === result) registration = undefined;
     throw error;

@@ -20,7 +20,12 @@ describe('official plugin manifests', () => {
     expect(plugin?.desktopBackground).toBeUndefined();
     expect(plugin?.settings).toMatchObject([
       { key: 'serverUrl', type: 'text', format: 'url', default: '' },
-      { key: 'machineName', type: 'text', default: '' },
+      {
+        key: 'machineName',
+        type: 'select',
+        optionsAction: 'machines',
+        createAction: 'create-machine'
+      },
     ]);
     expect(officialPluginIds.has('cloud-sync')).toBe(false);
     expect(officialPluginManifests.some(({ name }) => name === 'mica-cloud')).toBe(false);
@@ -46,5 +51,8 @@ describe('official plugin manifests', () => {
   });
   it('does not register the removed context handoff plugin', () => {
     expect(officialPluginIds.has('context-handoff')).toBe(false);
+  });
+  it('does not register the removed video plugin', () => {
+    expect(officialPluginIds.has('video')).toBe(false);
   });
 });

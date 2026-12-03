@@ -53,6 +53,8 @@ render(<ConfigWebApp />)
 - `createConfigDataClient` 把页面方法的参数组合成具名对象。浏览器宿主的 `http-client.ts` 和 Bun 服务端共用 `apps/config-web/src/httpRoutes.ts` 中的 HTTP 方法、路径和会话视图，页面使用 CDN 版 monaco。
 - 桌面宿主用 `apps/desktop/src/renderer/src/config-web.js`（`config-web:invoke`）+ 应用自带的本地 monaco（`config-web-editor.jsx`）。
 
+插件设置里的动态 `select` 由 `optionsAction` 实时取候选，并在末项提供 `createAction` 的「新建」。桌面配置页与独立 Config Web 都走同一条插件动作通道；新建成功后重新取列表，由用户再明确选择目标值。
+
 ## Capabilities 与提示词控制
 
 `ConfigWebApp.capabilitiesRuntime` 是可选的会话适配器（`read()` / `setSelection()`）：桌面宿主绑定当前会话的 `mica/capabilities/get|set`，页面显示真实工具、完整入参 schema、技能归属、插件贡献及完整系统提示词。默认配置目录还会合并静态插件清单、清单技能与已发布索引；未运行的任意动态插件工具需要在当前会话加载后查看。

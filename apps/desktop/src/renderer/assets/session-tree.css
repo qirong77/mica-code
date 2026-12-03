@@ -48,56 +48,114 @@
   }
 }
 
-/* Arco Popover 是唯一的表面；内容不再叠背景、边框或阴影。 */
-.session-filter-popover .arco-popover-content {
-  width: min(216px, calc(100vw - 16px));
-  padding: 8px 12px 10px;
-  border-radius: var(--border-radius-large);
-}
-
-.session-filter-panel {
-  /* 两个 Select 的下拉挂在这个节点里（`getPopupContainer`），定位基准就是它。 */
-  position: relative;
-  display: grid;
-  gap: 8px;
-  font-size: 12px;
-  line-height: 1.4;
-}
-
-.session-filter-panel-head {
+.session-filter-anchor {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  color: var(--color-fg-strong);
+  position: relative;
+}
+
+/* 与 Connections 卡片同宽、同表面；两个 Select 的弹层挂在这张卡片里。 */
+.session-filter-card {
+  position: relative;
+  display: grid;
+  width: min(320px, calc(100vw - 16px));
+  gap: 14px;
+  padding: 14px;
+  border: 1px solid var(--color-line);
+  border-radius: 6px;
+  background: var(--color-panel);
+  color: var(--color-fg);
   font-size: 13px;
+  line-height: 1.5;
+}
+
+.session-filter-card-mobile {
+  position: absolute;
+  z-index: 30;
+  top: calc(100% + 6px);
+  right: 0;
+  width: min(320px, calc(100vw - 16px));
+}
+
+.session-filter-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.session-filter-card-heading {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+}
+
+.session-filter-title {
+  color: var(--color-fg-strong);
+  font-size: 14px;
   font-weight: 600;
 }
 
-.session-filter-panel .session-filter-reset:not(:disabled):not(:hover):not(:active) {
+.session-filter-subtitle {
+  overflow: hidden;
+  color: var(--color-fg-muted);
+  font-size: 11px;
+  line-height: 1.45;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-filter-card .session-filter-reset:not(:disabled):not(:hover):not(:active) {
   color: var(--color-fg-muted);
 }
 
-.session-filter-row {
+.session-filter-local-card {
   display: grid;
-  grid-template-columns: 36px minmax(0, 1fr);
+  gap: 5px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-line);
+  border-radius: 4px;
+  background: var(--color-overlay-subtle);
+}
+
+.session-filter-local-title {
+  display: flex;
   align-items: center;
   gap: 8px;
+  color: var(--color-fg-soft);
+}
+
+.session-filter-local-title > svg {
+  flex: none;
+  color: var(--color-fg-muted);
+}
+
+.session-filter-local-card p {
+  margin: 0;
+  padding-left: 22px;
+  color: var(--color-fg-muted);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.session-filter-fields {
+  display: grid;
+  gap: 12px;
+}
+
+.session-filter-field {
+  display: grid;
+  gap: 6px;
 }
 
 .session-filter-label {
   color: var(--color-fg-muted);
+  font-size: 11px;
+  font-weight: 500;
 }
 
 .session-filter-select {
   width: 100%;
-}
-
-.session-filter-locally {
-  display: flex;
-  align-items: center;
-  padding-top: 8px;
-  border-top: 1px solid var(--color-line);
 }
 
 /* 保留 Arco 按钮的交互态，只为这枚漏斗映射选中的主题色。 */
@@ -109,20 +167,20 @@
 }
 
 /* 此处需要可见的 Checkbox 文案；其他清单里的隐藏标签不变。 */
-.session-filter-locally .ui-checkbox-label {
+.session-filter-local-title .ui-checkbox-label {
   position: static;
   width: auto;
   height: auto;
   clip-path: none;
   color: var(--color-fg-soft);
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1;
 }
 
 /* Arco 给勾选框调过一套 14px 字号的排版：label 左内边距 5px、图标相对文字上浮
    `-.09em`。面板里字号是 12px、行高也不再是 1.4，照搬那套就会看到「勾选框比文字
    高一截」——所以这里归零内边距、去掉偏移，文字行高收到 1，让两个盒子以同一中线对齐。 */
-.session-filter-locally .arco-checkbox {
+.session-filter-local-title .arco-checkbox {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -130,7 +188,7 @@
   padding: 0;
 }
 
-.session-filter-locally .arco-checkbox-mask-wrapper {
+.session-filter-local-title .arco-checkbox-mask-wrapper {
   /* 0 还不够：12px 的中文在 PingFang / Segoe 下的墨迹中线比行盒中线低约 0.9px
      （探针实测勾选框中线 239.80、文字墨迹中线 240.69），再补 1px 才真正对齐。 */
   top: 1px;

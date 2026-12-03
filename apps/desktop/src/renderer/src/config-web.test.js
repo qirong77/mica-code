@@ -21,12 +21,12 @@ describe('plugin action workspace transport', () => {
       }
     }
     const client = createDesktopConfigWebClient()
-    await client.runPluginAction('video', 'check', {}, '/workspace/current')
+    await client.runPluginAction('test-plugin', 'check', {}, '/workspace/current')
     await client.runPluginAction('browser-cookie-sync', 'connection')
     expect(calls).toEqual([
       [
         'runPluginAction',
-        { id: 'video', action: 'check', values: {}, cwd: '/workspace/current' }
+        { id: 'test-plugin', action: 'check', values: {}, cwd: '/workspace/current' }
       ],
       ['runPluginAction', { id: 'browser-cookie-sync', action: 'connection', values: undefined, cwd: undefined }]
     ])

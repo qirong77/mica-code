@@ -17,7 +17,6 @@ import sessionRenameManifest from '../../plugins/session-rename/plugin.json';
 import sshManifest from '../../plugins/ssh/plugin.json';
 import subagentManifest from '../../plugins/subagent/plugin.json';
 import todoManifest from '../../plugins/todo/plugin.json';
-import videoManifest from '../../plugins/video/plugin.json';
 import webSearchManifest from '../../plugins/web-search/plugin.json';
 
 /**
@@ -49,7 +48,6 @@ export const officialPluginManifests: PluginManifest[] = [
   readManifest(quickButtonsManifest),
   readManifest(replyDigestManifest),
   readManifest(scheduleManifest),
-  readManifest(videoManifest),
 ];
 
 export const officialPluginIds = new Set(officialPluginManifests.map((manifest) => manifest.id));

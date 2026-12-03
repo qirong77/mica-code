@@ -426,8 +426,7 @@ function validatedLocalCwd(value) {
 
 async function cloudWorkspace(sessionId, requested, fallback) {
   if (!sessionId) return validatedLocalCwd(requested || fallback || process.cwd())
-  const detail = await cloudSessionClient().detail(sessionId)
-  const session = detail.session ?? detail
+  const session = await cloudSessionClient().meta(sessionId)
   if (session.id !== sessionId) throw new Error('云会话服务返回了不匹配的会话')
   const cwd = validatedLocalCwd(session.cwd)
   if (requested && !isSameDirectory(cwd, validatedLocalCwd(requested)))
@@ -465,8 +464,8 @@ async function startCommitRun(sender, commitId, payload) {
     const sessionId = typeof payload.sessionId === 'string' ? payload.sessionId.trim() : ''
     if (!sessionId) return { ok: false, error: '云会话 commit 需要会话 id' }
     try {
-      const detail = await cloudSessionClient().detail(sessionId)
-      target = { sessionId, expectedCwd: detail?.cwd || detail?.session?.cwd }
+      const meta = await cloudSessionClient().meta(sessionId)
+      target = { sessionId, expectedCwd: meta?.cwd }
       if (!target.expectedCwd) return { ok: false, error: '云会话没有可确认的工作目录，不能执行 commit' }
     } catch (error) {
       return { ok: false, error: error instanceof Error ? error.message : String(error) }
@@ -930,6 +929,10 @@ function editRunMessage(sender, id, payload = {}) {
  * queries/commands: a missing child (or a host that died between write and reply)
  * must resolve as a failure instead of leaving the caller spinning. */
 const HOST_TASK_REQUEST_TIMEOUT_MS = 15_000
+// A resident host may restore a large cloud session before it can answer
+// `initialize`; the light desktop history endpoint does not make the provider
+// context resume cheap. Give that cold path a separate, explicit budget.
+const CLOUD_CHAT_HANDSHAKE_TIMEOUT_MS = 30_000
 // 插件面板的动作可能要落盘、跑一次外部命令（导出聊天记录）再回视图，所以给它的往返
 // 留更长一点的预算；超时只影响这一次点击，面板本身照旧可用。
 const HOST_PANEL_REQUEST_TIMEOUT_MS = 60_000
@@ -1087,7 +1090,10 @@ function spawnChatHost(id, sender, payload) {
   child.stdin.on('error', () => {}) // close/error handlers settle pending requests
   if (cloudMode()) {
     run.cloudHandshake = verifyCloudChatHost(
-      (method, params) => requestHostTask(run, method, params, { timeoutMs: 12_000, send: sendCodexRequest }),
+      (method, params) => requestHostTask(run, method, params, {
+        timeoutMs: CLOUD_CHAT_HANDSHAKE_TIMEOUT_MS,
+        send: sendCodexRequest
+      }),
       (message) => writeHostRequest(run, message)
     ).catch((error) => {
       if (runs.get(id) === run) disposeHost(id)
@@ -2124,21 +2130,25 @@ export function registerChatIpc() {
 
   ipcMain.handle('chat:input-history:append', (_event, { text } = {}) => appendInputHistory(text))
 
-  function readChatMeta({ sessionId } = {}, snapshot) {
+  async function readChatMeta({ sessionId } = {}, snapshot) {
     if (!sessionId) return readDefaultMeta()
-    return (snapshot ?? readSessionById(sessionId)).then(({ meta }) =>
-      meta
-        ? {
-            ...meta,
-            // A tool batch can write the plan and be interrupted before the call
-            // reaches the conversation; the plugin's checkpoint is then the only
-            // place the plan still exists.
-            todoInput: meta.todoInput || null,
-            protocol: protocolForProviderId(meta.providerId),
-            apiBase: configuredProvider(meta.providerId)?.api_base || ''
-          }
-        : null
-    )
+    const meta = snapshot
+      ? (await snapshot).meta
+      : cloudMode()
+        ? await cloudSessionClient().meta(sessionId)
+        : (await readSessionById(sessionId)).meta
+    if (!meta) return null
+    return {
+      ...meta,
+      updatedAt:
+        typeof meta.updatedAt === 'number' ? new Date(meta.updatedAt).toISOString() : meta.updatedAt,
+      // A tool batch can write the plan and be interrupted before the call
+      // reaches the conversation; the plugin's checkpoint is then the only
+      // place the plan still exists.
+      todoInput: meta.todoInput || null,
+      protocol: protocolForProviderId(meta.providerId),
+      apiBase: configuredProvider(meta.providerId)?.api_base || ''
+    }
   }
 
   ipcMain.handle('chat:meta', (_event, payload) => {

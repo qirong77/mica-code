@@ -44,7 +44,11 @@ export class CloudSessionClient {
       });
       if (response.ok && binary) return new Uint8Array(await response.arrayBuffer()) as T;
     } catch (error) {
-      throw new Error('Cloud session service request failed', { cause: error });
+      const detail =
+        error instanceof Error && error.message && error.message !== 'fetch failed'
+          ? `: ${error.message}`
+          : '';
+      throw new Error(`Cloud session service request failed${detail}`, { cause: error });
     }
     const value = (await response.json().catch(() => null)) as {
       ok?: boolean;

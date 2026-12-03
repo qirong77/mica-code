@@ -3,6 +3,9 @@ import { ServiceError, conflict, invalid, notFound, type ObjectStore, type Sessi
 export interface ApplicationService {
   createSession(body: Record<string, unknown>): Promise<unknown>;
   listSessions(query: { cursor?: string; limit?: number }): Promise<unknown>;
+  statsOverview(): Promise<unknown>;
+  sessionMeta(id: string): Promise<Record<string, unknown>>;
+  sessionHistory(id: string): Promise<Record<string, unknown>>;
   searchSessions(query: { q?: string; limit?: number }): Promise<unknown>;
   getSession(id: string): Promise<unknown>;
   lease(id: string, body: Record<string, unknown>): Promise<unknown>;
@@ -58,6 +61,18 @@ export function createApplicationService(repository: SessionRepository, objects:
     },
     async listSessions(query) {
       return normalizeList(await repository.listSessions(query));
+    },
+    async statsOverview() {
+      if (typeof repository.statsOverview !== 'function') throw invalid('Stats are unavailable on this storage backend');
+      return repository.statsOverview();
+    },
+    async sessionMeta(id) {
+      if (typeof repository.sessionMeta !== 'function') throw invalid('Session metadata is unavailable');
+      return repository.sessionMeta(requireId(id));
+    },
+    async sessionHistory(id) {
+      if (typeof repository.sessionHistory !== 'function') throw invalid('Session history is unavailable');
+      return repository.sessionHistory(requireId(id));
     },
     async searchSessions(query) {
       // 搜索要落到底层存储的全文能力上；换后端时如果没实现，宁可明确报错也不要静默返回空。

@@ -912,7 +912,7 @@ export function SessionTree({
    * 「本机」不参与这次平铺：它只是从平铺结果里去掉外机会话，档位仍是「全部」时侧栏
    * 照旧是 Pinned / Projects / Recent。
    */
-  // 生效的筛选（「本机」默认就开着，所以只有关掉它才算一次筛选）。漏斗按钮据此高亮，
+  // 默认展示整个账号；只有主动勾选「仅看本机」才算一次筛选。漏斗按钮据此高亮，
   // 摘要写进它的 title：面板收起来之后也得看得出「列表为什么只有这几条」。
   const filterActive = filterMode !== 'all' || !localOnly || !!cwdFilter
   const filterSummary = [
@@ -925,7 +925,7 @@ export function SessionTree({
   const clearFilters = () =>
     updateTreeState({
       filterMode: 'all',
-      localOnly: true,
+      localOnly: DEFAULT_SESSION_TREE_UI_STATE.localOnly,
       cwdFilter: '',
       filterLimit: SESSION_TREE_FILTER_PREVIEW_LIMIT
     })
@@ -1979,7 +1979,7 @@ export function SessionTree({
                 <IconX size={14} />
               </ArcoAction>
             )}
-            {/* 向侧栏内展开；只有 Arco Popover 自己绘制表面，内容只负责布局。 */}
+            {/* 与 Connections 一样贴在侧栏右边展开，卡片自己承接表面与滚动。 */}
             <SessionFilterPopover
               filterMode={filterMode}
               localOnly={localOnly}

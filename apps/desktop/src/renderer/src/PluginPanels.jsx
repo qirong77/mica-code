@@ -27,6 +27,7 @@ import {
   PluginIcon,
   SecretInput,
   Segmented,
+  SelectMenu,
   SettingRow,
   SplitView,
   Tag
@@ -1054,31 +1055,33 @@ function DynamicSelectField({ field, pluginId, nodeId, sessionId, cwd, value, ge
   }
 
   const NEW = '__mica_new__'
+  const choices = [
+    ...options,
+    ...(field.createAction
+      ? [{ value: NEW, label: field.createLabel || '＋ 新建…' }]
+      : [])
+  ]
+  const current =
+    choices.some((option) => option.value === value) ? value : ''
   return (
     <>
-      <select
+      <SelectMenu
         id={`chat-plugin-field-${field.key}`}
-        className="text-input"
-        value={options.some((option) => option.value === value) ? value : ''}
+        className="chat-plugin-dynamic-select"
+        value={current}
+        size="compact"
+        options={choices}
+        placeholder={busy ? '处理中…' : field.placeholder || '未选择'}
         disabled={disabled || busy}
-        aria-label={field.label}
-        onChange={(event) => {
-          const next = event.target.value
+        ariaLabel={field.label}
+        onChange={(next) => {
           if (next === NEW) {
             setPrompt({ title: field.label, hint: '给这台机器起个名字（之后在下拉里选中它）', initial: '' })
             return
           }
           onChange(next)
         }}
-      >
-        <option value="">{busy ? '处理中…' : field.placeholder || '未选择'}</option>
-        {options.map((option) => (
-          <option key={option.value} value={option.value}>
-            {option.label}
-          </option>
-        ))}
-        {field.createAction && <option value={NEW}>{field.createLabel || '＋ 新建…'}</option>}
-      </select>
+      />
       {error && <span className="chat-plugin-field-error">{error}</span>}
       {prompt && <TextPrompt prompt={prompt} onClose={(name) => void create(name)} />}
     </>

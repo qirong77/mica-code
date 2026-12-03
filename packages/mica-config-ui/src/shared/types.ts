@@ -317,6 +317,11 @@ export type ConfigWebPluginSetting = {
   description?: string;
   placeholder?: string;
   options?: { value: string; label: string }[];
+  /** `select` 的候选项由插件动作实时返回。 */
+  optionsAction?: string;
+  /** 动态 `select` 中「新建」项的插件动作。 */
+  createAction?: string;
+  createLabel?: string;
   default?: string;
   /** 必填项：页面在字段下方据此提示「需要填写」。 */
   required?: boolean;
@@ -552,6 +557,10 @@ export type ConfigWebPickDirectoryOptions = {
 export type ConfigWebPluginActionResult = {
   message: string;
   link?: string;
+  /** 动态 `select` 的最新候选列表。 */
+  options?: { value: string; label: string }[];
+  /** 新建成功后建议选中的值。 */
+  value?: string;
   /**
    * 「这个动作要开一个新会话去做」：宿主开好会话、把提示词放进去（`send: false` 时只放进
    * 输入框等用户自己发），插件自己不碰页面。

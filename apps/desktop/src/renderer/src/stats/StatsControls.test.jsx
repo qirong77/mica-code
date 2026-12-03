@@ -15,7 +15,7 @@ const actions = (source) =>
 describe('stats controls', () => {
   it('uses shared compact actions without a second button skin', () => {
     const buttons = [...actions(stats), ...actions(detail)]
-    expect(buttons).toHaveLength(6)
+    expect(buttons).toHaveLength(7)
     for (const button of buttons) {
       expect(button).toContain('size="compact"')
       const className = button.match(/className="([^"]+)"/)?.[1] || ''

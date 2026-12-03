@@ -3,24 +3,23 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-const probe = vi.hoisted(() => ({ warmUp: vi.fn(), disposed: vi.fn() }));
+const probe = vi.hoisted(() => ({ disposed: vi.fn() }));
 vi.mock('@packages/mica-official-plugins/index.js', async () => {
-  const { parsePluginManifest } = await import('@packages/mica-plugin/PluginManifest.js');
-  const { readFileSync } = await import('node:fs');
-  const { default: videoSetup } = await import('../../../../plugins/video/index.js');
-  const manifest = (id: string) => {
-    const parsed = parsePluginManifest(
-      JSON.parse(readFileSync(new URL(`../../../../plugins/${id}/plugin.json`, import.meta.url), 'utf8')),
-    );
-    if (!parsed.ok) throw new Error('Invalid fixture manifest');
-    return parsed.manifest;
-  };
   return {
     officialPlugins: [
       {
         id: 'demo-handoff',
         manifest: {
           actions: [{ key: 'open-review' }],
+          settings: [
+            {
+              key: 'target',
+              label: 'Target',
+              type: 'select',
+              optionsAction: 'list-targets',
+              createAction: 'create-target',
+            },
+          ],
           desktopSessionMenu: [],
         },
         setup(ctx: any) {
@@ -29,10 +28,18 @@ vi.mock('@packages/mica-official-plugins/index.js', async () => {
               ? { newSession: { prompt: '去复盘', cwd: input.cwd, send: false } }
               : { message: '无法确定复盘工作区' },
           );
-          if (action) ctx.onDispose(() => action.dispose());
+          const list = ctx.actions?.register('list-targets', () => ({
+            options: [{ value: 'one', label: 'One' }],
+          }));
+          const create = ctx.actions?.register('create-target', ({ values }: { values: Record<string, string> }) => ({
+            options: [
+              { value: 'one', label: 'One' },
+              { value: values.createName, label: values.createName },
+            ],
+          }));
+          for (const disposable of [action, list, create]) if (disposable) ctx.onDispose(() => disposable.dispose());
         },
       },
-      { id: 'video', setup: videoSetup, manifest: manifest('video') },
       {
         id: 'broken',
         manifest: { actions: [{ key: 'run' }], desktopSessionMenu: [] },
@@ -44,14 +51,6 @@ vi.mock('@packages/mica-official-plugins/index.js', async () => {
     ],
   };
 });
-// video 不再注册工具，预热也从 setup 挪到了接口首调；这里只关心「点一下检查」触发的那次探测。
-vi.mock('../../../../plugins/video/ffmpeg.js', () => ({
-  detectFfmpeg: probe.warmUp,
-}));
-vi.mock('../../../../plugins/video/frames.js', () => ({
-  cacheStats: async () => ({ bytes: 0, files: 0 }),
-  defaultCacheRoot: () => '/unused-video-cache',
-}));
 
 import { runPluginAction } from './runPluginAction.js';
 
@@ -88,16 +87,28 @@ describe('one-shot plugin action host', () => {
     expect(result.message).toBeTruthy();
   });
 
-  it('runs the video action without tools or prompt and probes only on click', async () => {
+  it('allows actions referenced by dynamic select settings', async () => {
     home();
-    probe.warmUp.mockResolvedValue({ version: 'ffmpeg test' });
-    const result = await runPluginAction({
-      pluginId: 'video',
-      action: 'check',
-      values: { ffmpegPath: '/test/ffmpeg' },
+    expect(
+      await runPluginAction({
+        pluginId: 'demo-handoff',
+        action: 'list-targets',
+        values: { target: '' },
+      }),
+    ).toEqual({ ok: true, options: [{ value: 'one', label: 'One' }] });
+    expect(
+      await runPluginAction({
+        pluginId: 'demo-handoff',
+        action: 'create-target',
+        values: { createName: 'Two' },
+      }),
+    ).toMatchObject({
+      ok: true,
+      options: [
+        { value: 'one', label: 'One' },
+        { value: 'Two', label: 'Two' },
+      ],
     });
-    expect(result).toEqual({ ok: true, message: 'ffmpeg 可用：ffmpeg test' });
-    expect(probe.warmUp).toHaveBeenCalledExactlyOnceWith('/test/ffmpeg');
   });
 
   it('returns the setup cause and releases partial registrations', async () => {
@@ -110,10 +121,9 @@ describe('one-shot plugin action host', () => {
 
   it('rejects relative workspace paths before setup', async () => {
     home();
-    expect(await runPluginAction({ pluginId: 'video', action: 'check', cwd: 'relative' })).toMatchObject({
+    expect(await runPluginAction({ pluginId: 'demo-handoff', action: 'open-review', cwd: 'relative' })).toMatchObject({
       ok: false,
       code: 'invalid_cwd',
     });
-    expect(probe.warmUp).not.toHaveBeenCalled();
   });
 });

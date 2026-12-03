@@ -47,6 +47,9 @@ describe('composer presentation', () => {
     const toolbar = chat.slice(chat.indexOf('className="chat-workspace-toolbar"'), chat.indexOf('className={`chat-composer ${running'))
     // 「选择能力」按钮已经删掉：换能力只在输入框里打 `/`，工具栏不再有这枚常驻按钮。
     expect(toolbar).not.toContain('选择能力')
+  expect(toolbar.indexOf('chat-session-origin')).toBeLessThan(
+    toolbar.indexOf('<PluginComposerControls')
+  )
     // 「引用文件」不再是常驻按钮：引用走输入框里的 @（浮层退回输入框所在的 dock 定位）。
     expect(toolbar).not.toContain('引用文件')
     expect(toolbar).toContain('<PluginQuickBar')

@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -135,9 +135,16 @@ describe('setup', () => {
     expect(background.map((task) => task.id)).toContain('subagent-watch');
   });
 
-  it('watches turn boundaries for the wake-up and the “still running” notice', () => {
+  it('watches turn boundaries so background events can wake an idle parent', () => {
     const { ctx, hooks } = harness({ session: { id: 'parent-1', cwd: '/tmp' } });
     setup(ctx);
     expect(hooks.map((entry) => entry.name)).toEqual(expect.arrayContaining(['turn:before', 'turn:after']));
+  });
+
+  it('keeps subagent lifecycle telemetry out of the human transcript', () => {
+    const source = readFileSync(new URL('./index.ts', import.meta.url), 'utf8');
+    const manifest = JSON.parse(readFileSync(new URL('./plugin.json', import.meta.url), 'utf8'));
+    expect(source).not.toContain('ctx.ui?.notice');
+    expect(manifest.settings.map((setting: { key: string }) => setting.key)).not.toContain('notify');
   });
 });

@@ -43,6 +43,7 @@ Desktop 云模式要求 `MICA_CLI_PATH` 指向支持 `sessionStorage: cloud-sql-
 - messages / parts：规范化的 provider 历史与内容分片。
 - plugin state：每插件一个 JSON 命名空间，不由宿主解释业务字段。
 - usage：独立的请求级账本，不随正文压缩删除。
+- usage_daily：账本写入时同步维护的账号级日聚合，供统计页读取；原始收据仍是事实来源。
 - compaction runs：压缩操作、删除数量、去掉的逻辑载荷字节和前后版本；不是实际释放的磁盘字节。
 - leases：session 写入租约。
 - change log：多设备刷新所需的变化记录。
@@ -109,6 +110,7 @@ SQLite 删除后的空闲页可复用，不承诺数据库文件即时缩小或�
 
 - `GET /health`
 - `GET /v1/sessions`
+- `GET /v1/stats`
 - `POST /v1/sessions`
 - `GET /v1/sessions/:id`
 - `POST /v1/sessions/:id/lease`
@@ -123,6 +125,8 @@ SQLite 删除后的空闲页可复用，不承诺数据库文件即时缩小或�
 - `PUT /v1/settings/:key`
 
 正文与压缩写入要求有效 `leaseId` 和 `expectedRevision`。`usage` 以收据唯一键去重，对象以内容去重；普通 append 不保证盲重试成功，响应丢失时重读 revision 和实体 ID。不缓存已删除的正文来应答重试。
+
+`GET /v1/stats` 是只读投影：服务端直接在 SQLite 上把 `usage_events` 按会话、本地日、模型和来源聚合，响应中不包含逐条收据。桌面端只负责按时间范围做加法；这样「全部用量」不会变成数百次 HTTP 分页请求。
 
 ## PostgreSQL 兼容策略
 

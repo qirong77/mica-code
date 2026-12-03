@@ -33,28 +33,96 @@ export function cloudSessionClient() {
   return createCloudSessionClient()
 }
 
-async function decodeCloudDetail(detail, getObject) {
+async function decodeCloudDetail(detail, getObject, options) {
   const { decodeCloudSession } = await import('@packages/mica-session/cloud-codec.js')
-  return decodeCloudSession(detail, getObject)
+  return decodeCloudSession(detail, getObject, options)
 }
 
 export async function readCloudSnapshot(sessionId, client = cloudSessionClient(), decode = decodeCloudDetail) {
   const detail = await client.detail(sessionId)
-  const raw = await decode(detail, (hash) => client.objectGet(hash))
+  const raw = await decode(detail, (hash) => client.objectGet(hash), { historyOnly: true })
   if (raw?.id !== sessionId) throw new Error('云会话服务返回了不匹配的会话')
   return raw
 }
 
+function mergeServiceMeta(meta, serviceMeta) {
+  if (!meta || !serviceMeta || typeof serviceMeta !== 'object') return meta
+  const lastUsage = serviceMeta.lastUsage && typeof serviceMeta.lastUsage === 'object'
+    ? serviceMeta.lastUsage
+    : meta.lastUsage
+  return {
+    ...meta,
+    ...(serviceMeta.providerId !== undefined ? { providerId: serviceMeta.providerId } : {}),
+    ...(serviceMeta.model !== undefined ? { model: serviceMeta.model } : {}),
+    ...(serviceMeta.effort !== undefined ? { effort: serviceMeta.effort } : {}),
+    ...(serviceMeta.role !== undefined ? { role: serviceMeta.role } : {}),
+    ...(serviceMeta.cwd !== undefined ? { cwd: serviceMeta.cwd } : {}),
+    ...(serviceMeta.revision !== undefined ? { revision: serviceMeta.revision } : {}),
+    ...(serviceMeta.turnState !== undefined ? { turnState: serviceMeta.turnState } : {}),
+    ...(serviceMeta.updatedAt !== undefined ? { updatedAt: serviceMeta.updatedAt } : {}),
+    ...(serviceMeta.awaitingInput !== undefined ? { awaitingInput: serviceMeta.awaitingInput } : {}),
+    ...(serviceMeta.todoInput !== undefined ? { todoInput: serviceMeta.todoInput } : {}),
+    ...(serviceMeta.contextUsage !== undefined ? { contextUsage: serviceMeta.contextUsage } : {}),
+    ...(serviceMeta.contextWindowSize !== undefined ? { contextWindowSize: serviceMeta.contextWindowSize } : {}),
+    ...(lastUsage !== undefined ? { lastUsage } : {}),
+    ...(serviceMeta.messageCount !== undefined ? { messageCount: serviceMeta.messageCount } : {}),
+    ...(lastUsage?.inputTokens > 0 && Number.isFinite(lastUsage.cachedInputTokens)
+      ? { cachedRate: lastUsage.cachedInputTokens / lastUsage.inputTokens }
+      : {})
+  }
+}
+
+/**
+ * Desktop first paint uses the service's conversation projection: it contains
+ * only visible rows and text parts, while the compact meta endpoint supplies
+ * exact context accounting. Both requests run concurrently.
+ */
+export async function readCloudHistory(sessionId, client = cloudSessionClient(), decode = decodeCloudDetail) {
+  let detail
+  try {
+    detail = await client.history(sessionId)
+  } catch (error) {
+    if (error?.code !== 'not_found' || error?.message !== '云会话服务未实现该接口') throw error
+    detail = await client.detail(sessionId)
+  }
+  const [raw, serviceMeta] = await Promise.all([
+    decode(detail, (hash) => client.objectGet(hash), { historyOnly: true }),
+    client.meta(sessionId)
+  ])
+  if (raw?.id !== sessionId) throw new Error('云会话服务返回了不匹配的会话')
+  raw.serviceMeta = serviceMeta
+  return raw
+}
+
 /** Select exactly one store; a cloud outage never falls through to disk. */
-export function createChatSessionRead({ localRead, cloudClient, decode = decodeCloudDetail } = {}) {
+export function createChatSessionRead({
+  localRead,
+  cloudClient,
+  decode = decodeCloudDetail,
+  cacheTtlMs = 3_000
+} = {}) {
   const readLocal = localRead ?? createLocalSessionReader()
   const inflight = new Map()
+  const recent = new Map()
   return function read(sessionId) {
     if (!cloudClient && !cloudSessionsEnabled()) return readLocal(sessionId)
     if (inflight.has(sessionId)) return inflight.get(sessionId)
+    const cached = recent.get(sessionId)
+    if (cached && cached.expiresAt > Date.now()) return Promise.resolve(cached.value)
+    recent.delete(sessionId)
     const pending = Promise.resolve().then(async () => {
-      const snapshot = await readCloudSnapshot(sessionId, cloudClient ?? cloudSessionClient(), decode)
-      return projectSession(snapshot)
+      const client = cloudClient ?? cloudSessionClient()
+      const snapshot = typeof client.history === 'function'
+        ? await readCloudHistory(sessionId, client, decode)
+        : await readCloudSnapshot(sessionId, client, decode)
+      const value = projectSession(snapshot)
+      value.meta = mergeServiceMeta(value.meta, snapshot.serviceMeta)
+      if (cacheTtlMs > 0 && !value.error) {
+        recent.delete(sessionId)
+        recent.set(sessionId, { expiresAt: Date.now() + cacheTtlMs, value })
+        while (recent.size > 8) recent.delete(recent.keys().next().value)
+      }
+      return value
     }).finally(() => inflight.delete(sessionId))
     inflight.set(sessionId, pending)
     return pending

@@ -4598,46 +4598,6 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
   overflow: hidden;
 }
 
-.chat-composer-cursor-measure {
-  position: absolute;
-  top: 0;
-  left: 0;
-  box-sizing: border-box;
-  visibility: hidden;
-  pointer-events: none;
-}
-
-.chat-composer-cursor {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 1.8px;
-  border-radius: 1px;
-  background: var(--color-fg-max);
-  pointer-events: none;
-  animation: chat-composer-cursor-blink 1.06s step-end infinite;
-}
-
-.chat-composer-cursor[hidden] {
-  display: none;
-}
-
-@keyframes chat-composer-cursor-blink {
-  0%,
-100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .chat-composer-cursor {
-    animation: none;
-  }
-}
-
 .chat-composer-input textarea {
   width: 100%;
   font-family: var(--chat-font);

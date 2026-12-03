@@ -5713,6 +5713,18 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
 
 }
 
+/* Dynamic plugin selects use the same field width/height as text settings. */
+.dynamic-plugin-select {
+  display: grid;
+  width: 100%;
+  min-width: 0;
+  gap: 6px;
+}
+
+.dynamic-plugin-select .arco-select {
+  width: 100%;
+}
+
 @scope (.mica-config-ui) {
 /* Capabilities：新会话默认能力 */
 .capability-page {

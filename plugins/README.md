@@ -458,9 +458,8 @@ export default function createApi(ctx: PluginApiContext): PluginApiHandler {
 - 路由在 remoteGate 与独立 MCP **之前**分派（MCP 接管整个 `/plugin/*` 命名空间，排在后面就
   轮不到），沿用 Host/Origin 校验，未知路径 404、不回落 SPA，分享 cookie 不开放。它只跑在应用
   运行时里（桌面 / Web 宿主），不占新端口、不启动会话；TUI 与外部客户端要等应用在运行。
-- 当前只加载随包模块。Schedule、Video 是使用方：两家都不再提供工具，能力只剩接口，
-  清单里各挂一条 `uriApis`，模型按 `$MICA_DESKTOP_ORIGIN`（或插入的 URI）直连文档与端点。
-  视频这类要交付图片的能力因此改成「接口回本地路径 + `read_image`」，代价是 30 秒上限与多一次往返。
+- 当前只加载随包模块。Schedule 是使用方：它不再提供工具，能力只剩接口，清单里挂一条
+  `uriApis`，模型按 `$MICA_DESKTOP_ORIGIN`（或插入的 URI）直连文档与端点。
 
 ## 只读 Web 查询
 
@@ -1256,7 +1255,7 @@ const child = spawn(micaExecutable, ['app-server', '--dir', cwd, '--parent', thi
 用户正文覆盖，界面快照带对应可用性。仅返回空正文不代表不可用，仍允许用户覆盖。
 
 工具参数、操作顺序与调用纪律统一写在工具描述中，不再额外注入同一份提示词或用 skill 包装同一个工具。
-提示词段落保留工具无法提供的动态事实和额外策略：例如 SSH 的会话主机范围、并发会话提醒。Todo 的计划纪律与 Web Search 的查证步骤归工具描述；Video 的抽帧用法与 Schedule 的调用纪律写在各自 `api.ts` 的 `description` / `guide` 里（接口文档即说明书，不再分发重复的说明 skill）。
+提示词段落保留工具无法提供的动态事实和额外策略：例如 SSH 的会话主机范围、并发会话提醒。Todo 的计划纪律与 Web Search 的查证步骤归工具描述；Schedule 的调用纪律写在 `api.ts` 的 `description` / `guide` 里（接口文档即说明书，不再分发重复的说明 skill）。
 
 Capabilities 会显示当前会话各插件的工具、技能与提示词来源。用户可在 Plugins 页签开关整个插件的提示词注入，或在提示词控制中逐段开关、覆盖正文与恢复原文；插件的工具保持注册。控制存全局 `prompt-controls.json`，下一轮开始生效。覆盖正文后该段使用固定内容，恢复原文后继续由 `render()` 动态生成；完整预览与最近实际发送的存档分开。
 

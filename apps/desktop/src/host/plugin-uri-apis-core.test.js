@@ -42,7 +42,7 @@ afterEach(() => {
 describe('插件的按需 URI 文档', () => {
   it('列出官方插件声明的 URI 与来源', () => {
     const entries = listPluginUriApis('')
-    for (const name of ['schedule', 'video']) {
+    for (const name of ['schedule']) {
       expect(entries.find((item) => item.name === name)).toMatchObject({
         pluginId: name, uri: `/plugin/${name}/api`, source: { kind: 'plugin', label: name, detail: name }
       })

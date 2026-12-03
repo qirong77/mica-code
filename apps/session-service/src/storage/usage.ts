@@ -1,6 +1,126 @@
 import type { Database } from 'bun:sqlite';
 import { NotFoundError, type UsageEvent, type UsageInput } from './types.js';
 
+function localDayKey(ms: number): string {
+  const date = new Date(ms);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(
+    date.getDate(),
+  ).padStart(2, '0')}`;
+}
+
+function jsonList(value: string | null | undefined): string {
+  return JSON.stringify(value ? [value] : []);
+}
+
+function updateUsageDaily(db: Database, userId: string, event: UsageEvent): void {
+  const inputTokens = Math.max(0, Number(event.inputTokens) || 0);
+  const cachedInputTokens = Math.min(inputTokens, Math.max(0, Number(event.cachedInputTokens) || 0));
+  const outputTokens = Math.max(0, Number(event.outputTokens) || 0);
+  const durationMs =
+    typeof event.durationMs === 'number' && Number.isFinite(event.durationMs) && event.durationMs > 0
+      ? event.durationMs
+      : null;
+  const firstTokenMs =
+    typeof event.firstTokenMs === 'number' && Number.isFinite(event.firstTokenMs) && event.firstTokenMs >= 0
+      ? event.firstTokenMs
+      : null;
+  const responseWaitMs =
+    typeof event.responseWaitMs === 'number' && Number.isFinite(event.responseWaitMs) && event.responseWaitMs >= 0
+      ? event.responseWaitMs
+      : null;
+  const generation =
+    typeof event.generationDurationMs === 'number' &&
+    event.generationDurationMs > 0 &&
+    Number.isInteger(event.generationOutputTokens) &&
+    Number(event.generationOutputTokens) > 0 &&
+    typeof event.outputTokens === 'number' &&
+    Number(event.generationOutputTokens) < event.outputTokens;
+  const hasOutput = typeof event.outputTokens === 'number' && Number.isFinite(event.outputTokens);
+  const groupKey = event.sessionId ? `session:${event.sessionId}` : `ledger:${event.cwd || ''}`;
+  const turnId = event.turnId ?? null;
+  db.query(
+    `INSERT INTO usage_daily (
+      user_id, group_key, session_id, cwd, day, source, provider, provider_id, model,
+      plugin_id, helper_id, requests, input_tokens, cached_input_tokens,
+      uncached_input_tokens, output_tokens, total_tokens, first_at, max_at,
+      turn_ids, task_ids, purposes, throughput_samples, speed_output_tokens,
+      speed_duration_ms, first_token_samples, first_token_ms, response_wait_samples,
+      response_wait_ms, generation_samples, generation_output_tokens, generation_duration_ms
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT (
+      user_id, group_key, day, source, provider, provider_id, model, plugin_id, helper_id
+    ) DO UPDATE SET
+      requests = usage_daily.requests + 1,
+      input_tokens = usage_daily.input_tokens + excluded.input_tokens,
+      cached_input_tokens = usage_daily.cached_input_tokens + excluded.cached_input_tokens,
+      uncached_input_tokens = usage_daily.uncached_input_tokens + excluded.uncached_input_tokens,
+      output_tokens = usage_daily.output_tokens + excluded.output_tokens,
+      total_tokens = usage_daily.total_tokens + excluded.total_tokens,
+      first_at = MIN(usage_daily.first_at, excluded.first_at),
+      max_at = MAX(usage_daily.max_at, excluded.max_at),
+      turn_ids = (
+        SELECT json_group_array(value) FROM (
+          SELECT value FROM json_each(usage_daily.turn_ids)
+          UNION SELECT value FROM json_each(excluded.turn_ids)
+        )
+      ),
+      task_ids = (
+        SELECT json_group_array(value) FROM (
+          SELECT value FROM json_each(usage_daily.task_ids)
+          UNION SELECT value FROM json_each(excluded.task_ids)
+        )
+      ),
+      purposes = (
+        SELECT json_group_array(value) FROM (
+          SELECT value FROM json_each(usage_daily.purposes)
+          UNION SELECT value FROM json_each(excluded.purposes)
+        )
+      ),
+      throughput_samples = usage_daily.throughput_samples + excluded.throughput_samples,
+      speed_output_tokens = usage_daily.speed_output_tokens + excluded.speed_output_tokens,
+      speed_duration_ms = usage_daily.speed_duration_ms + excluded.speed_duration_ms,
+      first_token_samples = usage_daily.first_token_samples + excluded.first_token_samples,
+      first_token_ms = usage_daily.first_token_ms + excluded.first_token_ms,
+      response_wait_samples = usage_daily.response_wait_samples + excluded.response_wait_samples,
+      response_wait_ms = usage_daily.response_wait_ms + excluded.response_wait_ms,
+      generation_samples = usage_daily.generation_samples + excluded.generation_samples,
+      generation_output_tokens = usage_daily.generation_output_tokens + excluded.generation_output_tokens,
+      generation_duration_ms = usage_daily.generation_duration_ms + excluded.generation_duration_ms`,
+  ).run(
+    userId,
+    groupKey,
+    event.sessionId,
+    event.cwd,
+    localDayKey(event.createdAt),
+    event.source,
+    event.provider || '',
+    event.providerId || '',
+    event.model || '',
+    event.pluginId || '',
+    event.helperId || '',
+    inputTokens,
+    cachedInputTokens,
+    inputTokens - cachedInputTokens,
+    outputTokens,
+    inputTokens + outputTokens,
+    event.createdAt,
+    event.createdAt,
+    jsonList(turnId),
+    jsonList(event.taskId),
+    jsonList(event.purpose),
+    hasOutput && durationMs !== null ? 1 : 0,
+    hasOutput && durationMs !== null ? outputTokens : 0,
+    hasOutput && durationMs !== null ? durationMs : 0,
+    firstTokenMs === null ? 0 : 1,
+    firstTokenMs ?? 0,
+    responseWaitMs === null ? 0 : 1,
+    responseWaitMs ?? 0,
+    generation ? 1 : 0,
+    generation ? Number(event.generationOutputTokens) : 0,
+    generation ? Number(event.generationDurationMs) : 0,
+  );
+}
+
 export interface UsagePageInput {
   after?: number;
   limit?: number;
@@ -88,6 +208,7 @@ export function insertUsageInTransaction(
     );
   if (!row) throw new Error('Usage insertion returned no receipt');
   const event = toEvent(row);
+  updateUsageDaily(db, userId, event);
   change(event, session?.content_revision ?? null);
   return event;
 }

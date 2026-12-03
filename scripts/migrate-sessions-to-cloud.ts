@@ -10,7 +10,7 @@
  * - 没有 messages 也没有 usage 的空壳会话不迁；
  * - 缺 `conversationMessages` 的老文件补成空数组（正文在 messages 里，UI 行缺失不影响阅读）；
  * - `turnState=running` 改成 `aborted`，并清掉 activeTurn / activeThinking / awaitingInput；
- * - 按内容哈希去重，同一个会话的多个快照只保留 updatedAt 最新的那份。
+ * - 同一个 session id 的多个快照只保留 updatedAt 最新的那份；不同 id 永不合并。
  *
  * 幂等：云端已存在的 session id 直接跳过，可以反复跑。
  *
@@ -18,8 +18,10 @@
  *   bun scripts/migrate-sessions-to-cloud.ts --dry-run
  *   MICA_SESSION_SERVICE_URL=https://qirong77.com/sessions/ bun scripts/migrate-sessions-to-cloud.ts
  *   … --concurrency 6 --limit 50 --verbose
+ *   … --sqlite ~/.mica/session.sqlite3 --only id1,id2 --keep-empty
  */
 import { createHash } from 'node:crypto';
+import { Database } from 'bun:sqlite';
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -35,11 +37,19 @@ const opt = (name: string, fallback?: string) => {
 
 const base = (process.env.MICA_SESSION_SERVICE_URL ?? opt('service', 'https://qirong77.com/sessions/')!).replace(/\/?$/, '/');
 const from = resolve(opt('from', join(homedir(), '.mica', 'sessions'))!);
+const sqlitePath = opt('sqlite');
 const dryRun = flag('dry-run');
 const verbose = flag('verbose');
 const concurrency = Number(opt('concurrency', '6'));
 const limit = opt('limit') ? Number(opt('limit')) : Infinity;
 const offset = opt('offset') ? Number(opt('offset')) : 0;
+const only = new Set(
+  (opt('only', '') ?? '')
+    .split(',')
+    .map((id) => id.trim())
+    .filter(Boolean),
+);
+const keepEmpty = flag('keep-empty');
 const batchBytes = 16 * 1024 * 1024;
 
 type Failure = { id: string; step: string; error: string };
@@ -137,11 +147,6 @@ function cleanTitle(session: PersistedSession): string {
   return '未命名会话';
 }
 
-const contentHash = (session: PersistedSession) =>
-  createHash('sha256')
-    .update(JSON.stringify([session.snapshot.messages, session.snapshot.conversationMessages, session.snapshot.usageHistory]))
-    .digest('hex');
-
 function chunkMessages(messages: CloudSessionMessage[]): CloudSessionMessage[][] {
   const batches: CloudSessionMessage[][] = [];
   let current: CloudSessionMessage[] = [];
@@ -174,68 +179,115 @@ async function migrateOne(session: PersistedSession): Promise<'imported' | 'exis
   const seenMetadata = existing?.session?.metadata ?? existing?.metadata ?? {};
   if (seenMetadata.legacyImported === true) return 'exists';
   const startRevision = existing ? (existing.session?.contentRevision ?? existing.contentRevision ?? existing.revision ?? 0) : 0;
-  if (!existing)
-    await request('v1/sessions', {
-      id: session.id,
-      title: session.title,
-      cwd: session.cwd,
-      // 列表按 updated_at 排序、按它显示「几天前」，历史会话必须带真实时间。
-      createdAt: Date.parse(session.createdAt) || undefined,
-      updatedAt: Date.parse(session.updatedAt) || undefined,
+  let leaseId: string | null = null;
+  try {
+    if (!existing)
+      await request('v1/sessions', {
+        id: session.id,
+        title: session.title,
+        cwd: session.cwd,
+        // 列表按 updated_at 排序、按它显示「几天前」，历史会话必须带真实时间。
+        createdAt: Date.parse(session.createdAt) || undefined,
+        updatedAt: Date.parse(session.updatedAt) || undefined,
+      });
+    const lease = await request<{ id: string }>(`v1/sessions/${encodeURIComponent(session.id)}/lease`, {
+      ownerId: 'legacy-migration',
+      ttlMs: 15 * 60_000,
     });
-  const lease = await request<{ id: string }>(`v1/sessions/${encodeURIComponent(session.id)}/lease`, {
-    ownerId: 'legacy-migration',
-    ttlMs: 15 * 60_000,
-  });
-  const bundle = await encodeCloudSession(session, uploader);
-  const batches = chunkMessages(bundle.messages);
-  if (batches.length === 0) batches.push([]);
-  let revision = startRevision;
-  let kept = 0;
-  for (const [index, batch] of batches.entries()) {
-    const first = index === 0;
-    const result = await request<{ revision: number }>(`v1/sessions/${encodeURIComponent(session.id)}/checkpoint`, {
+    leaseId = lease.id;
+    const bundle = await encodeCloudSession(session, uploader);
+    const batches = chunkMessages(bundle.messages);
+    if (batches.length === 0) batches.push([]);
+    let revision = startRevision;
+    let kept = 0;
+    for (const [index, batch] of batches.entries()) {
+      const first = index === 0;
+      const result = await request<{ revision: number }>(`v1/sessions/${encodeURIComponent(session.id)}/checkpoint`, {
+        leaseId: lease.id,
+        expectedRevision: revision,
+        // 中断重跑：第一批发 keepMessages=0，把上次写了一半的尾部一起换掉。
+        keepMessages: first ? 0 : kept,
+        messages: batch,
+        ...(first ? { metadata: bundle.metadata, plugins: bundle.plugins } : {}),
+        ...(first && bundle.usage.length ? { usage: bundle.usage } : {}),
+      });
+      revision = result.revision;
+      kept += batch.length;
+    }
+    // 收尾标记：只有走进这里才算这份会话完整迁完。
+    await request(`v1/sessions/${encodeURIComponent(session.id)}/checkpoint`, {
       leaseId: lease.id,
       expectedRevision: revision,
-      // 中断重跑：第一批发 keepMessages=0，把上次写了一半的尾部一起换掉。
-      keepMessages: first ? 0 : kept,
-      messages: batch,
-      ...(first ? { metadata: bundle.metadata, plugins: bundle.plugins } : {}),
-      ...(first && bundle.usage.length ? { usage: bundle.usage } : {}),
+      keepMessages: kept,
+      messages: [],
+      metadata: { ...bundle.metadata, legacyImported: true, legacyUpdatedAt: session.updatedAt },
     });
-    revision = result.revision;
-    kept += batch.length;
+    return 'imported';
+  } finally {
+    if (leaseId)
+      await request(`v1/sessions/${encodeURIComponent(session.id)}/lease`, {
+        action: 'release',
+        leaseId,
+      }).catch(() => {});
   }
-  // 收尾标记：只有走进这里才算这份会话完整迁完。
-  const final = await request<{ revision: number }>(`v1/sessions/${encodeURIComponent(session.id)}/checkpoint`, {
-    leaseId: lease.id,
-    expectedRevision: revision,
-    keepMessages: kept,
-    messages: [],
-    metadata: { ...bundle.metadata, legacyImported: true, legacyUpdatedAt: session.updatedAt },
-  });
-  revision = final.revision;
-  await request(`v1/sessions/${encodeURIComponent(session.id)}/lease`, { action: 'release', leaseId: lease.id }).catch(() => {});
-  return 'imported';
 }
 
 // ---- 读取 + 清洗 + 去重 ----
-const files = readdirSync(from).filter((name) => name.endsWith('.json'));
-const byHash = new Map<string, PersistedSession>();
+const fileNames = sqlitePath ? [] : readdirSync(from).filter((name) => name.endsWith('.json'));
+const sqliteSessions: { name: string; raw: unknown }[] = [];
+if (sqlitePath) {
+  const db = new Database(resolve(sqlitePath), { readonly: true });
+  try {
+    for (const row of db
+      .query<{ id: string; session_json: string }, []>(
+        `SELECT s.id, ss.session_json
+         FROM sessions s JOIN session_snapshots ss ON ss.id = s.id
+         ORDER BY s.updated_at`,
+      )
+      .all()) {
+      if (only.size && !only.has(row.id)) continue;
+      try {
+        sqliteSessions.push({ name: `${row.id}.json`, raw: JSON.parse(row.session_json) });
+      } catch {
+        sqliteSessions.push({ name: `${row.id}.json`, raw: null });
+      }
+    }
+  } finally {
+    db.close();
+  }
+}
+const inputs = sqlitePath
+  ? sqliteSessions
+  : fileNames
+      .filter((name) => only.size === 0 || only.has(name.slice(0, -'.json'.length)))
+      .map((name) => ({
+        name,
+        raw: (() => {
+          try {
+            return JSON.parse(readFileSync(join(from, name), 'utf8')) as unknown;
+          } catch {
+            return null;
+          }
+        })(),
+      }));
+// Duplicate snapshots of the same session are reconciled by id. Content-hash
+// deduplication is not valid across ids: two genuinely separate, empty sessions
+// can have identical content and still must both survive the import.
+const byId = new Map<string, PersistedSession>();
 let invalid = 0;
 let empty = 0;
 let missingConv = 0;
-for (const name of files) {
+for (const { raw } of inputs) {
   let parsed: PersistedSession | null = null;
   let repaired = false;
   try {
-    const raw = JSON.parse(readFileSync(join(from, name), 'utf8')) as { snapshot?: { conversationMessages?: unknown } };
-    parsed = parsePersistedSession(raw);
-    if (!parsed) {
+    const record = raw as { snapshot?: { conversationMessages?: unknown } } | null;
+    parsed = parsePersistedSession(record);
+    if (!parsed && record) {
       // 8 个 6 月的老文件缺 conversationMessages：补空数组后重试一次。
-      if (raw?.snapshot && !Array.isArray(raw.snapshot.conversationMessages)) {
-        raw.snapshot.conversationMessages = [];
-        parsed = parsePersistedSession(raw);
+      if (record.snapshot && !Array.isArray(record.snapshot.conversationMessages)) {
+        record.snapshot.conversationMessages = [];
+        parsed = parsePersistedSession(record);
         repaired = parsed !== null;
       }
     }
@@ -251,17 +303,24 @@ for (const name of files) {
     invalid++;
     continue;
   }
-  if (parsed.snapshot.messages.length === 0 && parsed.snapshot.usageHistory.length === 0) {
+  const conversationCount = Array.isArray(parsed.snapshot.conversationMessages)
+    ? parsed.snapshot.conversationMessages.length
+    : 0;
+  if (
+    !keepEmpty &&
+    parsed.snapshot.messages.length === 0 &&
+    parsed.snapshot.usageHistory.length === 0 &&
+    conversationCount === 0
+  ) {
     empty++;
     continue;
   }
   const cleaned = clean(parsed);
-  const hash = contentHash(cleaned);
-  const previous = byHash.get(hash);
-  if (!previous || previous.updatedAt < cleaned.updatedAt) byHash.set(hash, cleaned);
+  const previous = byId.get(cleaned.id);
+  if (!previous || previous.updatedAt < cleaned.updatedAt) byId.set(cleaned.id, cleaned);
 }
 
-const sessions = [...byHash.values()]
+const sessions = [...byId.values()]
   .sort((a, b) => (a.updatedAt < b.updatedAt ? -1 : 1))
   .slice(offset, Number.isFinite(limit) ? offset + limit : undefined);
 
@@ -269,10 +328,10 @@ console.log(
   JSON.stringify(
     {
       service: base,
-      files: files.length,
+      files: inputs.length,
       去重后可迁移: sessions.length,
       本批范围: `${offset}..${offset + sessions.length}`,
-      重复快照合并: files.length - invalid - empty - byHash.size,
+      重复快照合并: inputs.length - invalid - empty - byId.size,
       补上conversationMessages: missingConv,
       空会话跳过: empty,
       无效跳过: invalid,

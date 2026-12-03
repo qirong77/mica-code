@@ -343,6 +343,7 @@ async function cloudSessionRows(client = cloudSessionClient()) {
   return [...new Map(rows.map((row) => [row.id, row])).values()].map((row) => ({
     id: row.id, title: row.title ?? null, cwd: row.cwd ?? null,
     ...(row.parentSessionId ? { parentSessionId: row.parentSessionId } : {}),
+    ...(row.originMachineId ? { originMachineId: row.originMachineId } : {}),
     updatedAtMs: timestampMs(row.updatedAt), createdAtMs: timestampMs(row.createdAt),
     turnState: normalizedTurnState(row.turnState), model: row.model ?? null
   }))
@@ -441,17 +442,88 @@ async function cloudUsageRows(client = cloudSessionClient()) {
   return [...groups.values(), ...detached.values()].map(({ row, events }) => summarizeStatsSession(row, events))
 }
 
+const cloudStatsCachePath = () => join(app.getPath('userData'), 'cloud-stats-cache.json')
+let cloudStatsCacheLoaded = false
+let cloudStatsCache = null
+let cloudStatsRefresh = null
+
+function readCloudStatsCache() {
+  if (cloudStatsCacheLoaded) return cloudStatsCache
+  cloudStatsCacheLoaded = true
+  try {
+    const parsed = JSON.parse(readFileSync(cloudStatsCachePath(), 'utf8'))
+    cloudStatsCache = parsed && Array.isArray(parsed.sessions) ? parsed : null
+  } catch {
+    cloudStatsCache = null
+  }
+  return cloudStatsCache
+}
+
+function writeCloudStatsCache(value) {
+  cloudStatsCache = value
+  cloudStatsCacheLoaded = true
+  try {
+    mkdirSync(dirname(cloudStatsCachePath()), { recursive: true })
+    writeFileSync(cloudStatsCachePath(), JSON.stringify(value))
+  } catch {
+    // A read-only cache directory must not prevent the live response from rendering.
+  }
+}
+
+function refreshCloudStats() {
+  if (cloudStatsRefresh) return cloudStatsRefresh
+  cloudStatsRefresh = cloudSessionClient().stats()
+    .then((value) => {
+      if (!value || !Array.isArray(value.sessions)) throw new Error('云统计服务返回无效响应')
+      const previous = cloudStatsCache
+      const next = { sessions: value.sessions, scannedAt: Number(value.scannedAt) || Date.now() }
+      writeCloudStatsCache(next)
+      if (!previous || JSON.stringify(previous.sessions) !== JSON.stringify(next.sessions))
+        broadcastStats('stats:changed', { reason: 'stats' })
+      return next
+    })
+    .finally(() => {
+      cloudStatsRefresh = null
+    })
+  return cloudStatsRefresh
+}
+
 export function registerStatsIpc() {
   ipcMain.handle('stats:search-sessions', (_event, payload = {}) => searchSessions(payload))
   ipcMain.handle('stats:read', async () => {
-    const cloud = cloudSessionsEnabled()
-    const sessions = cloud ? await cloudUsageRows() : (await localStats.usage()).rows
+    if (cloudSessionsEnabled()) {
+      // The service aggregates inside SQLite and returns compact session × day rows.
+      // Pulling every raw usage receipt here used to require hundreds of sequential
+      // HTTP pages and kept the settings/chat IPC path busy for minutes.
+      const cached = readCloudStatsCache()
+      if (cached) {
+        void refreshCloudStats().catch(() => {})
+        return {
+          ...cached,
+          progress: { building: false, done: cached.sessions.length, total: cached.sessions.length }
+        }
+      }
+      const stats = await refreshCloudStats()
+      const sessions = stats.sessions
+      return {
+        sessions,
+        progress: { building: false, done: sessions.length, total: sessions.length },
+        scannedAt: Number(stats?.scannedAt) || Date.now()
+      }
+    }
+    const sessions = (await localStats.usage()).rows
     return {
       sessions,
       progress: { building: false, done: sessions.length, total: sessions.length },
       scannedAt: Date.now()
     }
   })
+  if (cloudSessionsEnabled()) {
+    const timer = setTimeout(() => {
+      void refreshCloudStats().catch(() => {})
+    }, 5_000)
+    timer.unref?.()
+  }
   ipcMain.handle('stats:session-detail', async (_event, { sessionId } = {}) => {
     const cloud = cloudSessionsEnabled()
     const raw = cloud ? await readCloudSnapshot(sessionId) :
@@ -497,9 +569,10 @@ export function registerStatsIpc() {
       const cached = readSessionListCache()
       if (cached) {
         void refreshCloudSessionList().catch(() => {})
-        return cloudListVersions(cached, options)
+        return cloudListVersions(sessionSync.project(cached, machineRegistry.view()), options)
       }
-      return cloudListVersions((await refreshCloudSessionList()).rows, options)
+      const rows = (await refreshCloudSessionList()).rows
+      return cloudListVersions(sessionSync.project(rows, machineRegistry.view()), options)
     }
     const sessions = scanMeta()
     return sessionListVersions(sessionSync.project(sessions, machineRegistry.view()), options)

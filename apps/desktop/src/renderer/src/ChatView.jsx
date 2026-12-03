@@ -7782,6 +7782,12 @@ export function ChatView({
           </div>
           <div className="chat-composer-dock">
           <div className="chat-workspace-toolbar" role="group" aria-label="对话上下文与快捷操作">
+            <span
+              className={`chat-session-origin${foreignSession ? ' is-foreign' : ''}`}
+              title={foreignSession ? `这条会话由「${foreignLabel}」创建，只能在那里继续` : '这条会话属于本机'}
+            >
+              {foreignSession ? `其他机器：${foreignLabel}` : '本机'}
+            </span>
             <PluginComposerControls
               session={{
                 id: nodeId,
@@ -7796,12 +7802,6 @@ export function ChatView({
             {(workspaceActions || showEmpty) && <>
               {workspaceActions}
             </>}
-            <span
-              className={`chat-session-origin${foreignSession ? ' is-foreign' : ''}`}
-              title={foreignSession ? `这条会话由「${foreignLabel}」创建，只能在那里继续` : '这条会话属于本机'}
-            >
-              {foreignSession ? `其他机器：${foreignLabel}` : '本机'}
-            </span>
             <PluginQuickBar
               summaryHost={pluginSummaryHost}
               nodeId={nodeId}
@@ -7880,7 +7880,7 @@ export function ChatView({
             </div>
             <ChatComposer
               value={input}
-              readOnly={foreignSession}
+              disabled={foreignSession}
               placeholder={
                 foreignSession
                   ? `这条会话属于「${foreignLabel}」，不能在这里继续`

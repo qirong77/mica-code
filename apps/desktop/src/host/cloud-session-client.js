@@ -28,7 +28,10 @@ function sessionPath(id) {
 export function createCloudSessionClient({
   url,
   token,
-  timeoutMs = 10_000,
+  // Large migrated session details can legitimately take >10s over the public
+  // HTTPS endpoint. Use the same 30s budget as the CLI client so a slow read is
+  // not surfaced as a generic "Cloud session service request failed".
+  timeoutMs = 30_000,
   fetchImpl = globalThis.fetch
 } = {}) {
   const selected = sessionServiceConnection(url, token)
@@ -98,6 +101,10 @@ export function createCloudSessionClient({
   return {
     health: () => request('health'),
     list: ({ cursor, limit } = {}) => request(`v1/sessions${query({ cursor, limit })}`),
+    search: (q, limit) => request(`v1/sessions/search${query({ q, limit })}`),
+    stats: () => request('v1/stats'),
+    meta: (id) => request(`${sessionPath(id)}/meta`),
+    history: (id) => request(`${sessionPath(id)}/history`),
     detail,
     usage: ({ cursor, limit, sessionId, standalone, source } = {}) =>
       request(`v1/usage${query({ cursor, limit, sessionId, standalone, source })}`),
@@ -121,10 +128,10 @@ export async function readCloudPages(read, field, options = {}) {
   const seen = new Set()
   let cursor
   do {
-    // 500 一页：服务端已经把列表行瘦到只带轻字段（几百字节），一页约 130KB；
-    // 之前 500 一页配 10 秒超时会必然超时（那时每行还带整份 metadata）。
-    // 2000 一页：2500 个会话两次往返就取完（服务端上限已提到 5000）。
-    const page = await read({ ...options, cursor, limit: 2000 })
+    // The list row is already a light projection. One 5000-row request is
+    // roughly the same transfer time as 2000 rows and avoids a second HTTPS
+    // round trip for accounts with a few thousand sessions.
+    const page = await read({ ...options, cursor, limit: 5000 })
     if (!Array.isArray(page?.[field])) throw new Error('云会话服务返回无效分页')
     rows.push(...page[field])
     cursor = page.nextCursor

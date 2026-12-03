@@ -104,11 +104,10 @@ export function CapabilitiesPage({ runtime }: { runtime?: ConfigWebCapabilitiesR
       Promise.allSettled([
         readCapabilityDefaults(),
         readPromptControls(),
-        runtime?.read() ?? Promise.resolve(null),
       ]),
     );
     if (version !== loadVersion.current) return;
-    const [defaultsResult, controlsResult, liveResult] = results;
+    const [defaultsResult, controlsResult] = results;
     const failures: string[] = [];
     let nextDraft = draftsRef.current;
     if (defaultsResult.status === 'fulfilled') {
@@ -118,12 +117,6 @@ export function CapabilitiesPage({ runtime }: { runtime?: ConfigWebCapabilitiesR
     if (controlsResult.status === 'fulfilled') {
       setControls(controlsResult.value);
     } else failures.push(formatError(controlsResult.reason));
-    if (liveResult.status === 'fulfilled') {
-      setLive(liveResult.value);
-    } else {
-      setLive(null);
-      failures.push(`会话能力：${formatError(liveResult.reason)}`);
-    }
     const restored: string[] = [];
     for (const key of ['defaults']) {
       const cached = capabilityDraftCache.read(key);
@@ -142,6 +135,24 @@ export function CapabilitiesPage({ runtime }: { runtime?: ConfigWebCapabilitiesR
     setDraft(nextDraft);
     setError(failures.length ? failures.join('\n') : null);
     setLoading(false);
+    // Dynamic session capabilities can be much slower than the on-disk defaults
+    // because they require a resident chat host. Paint the usable defaults first,
+    // then merge the live tool/skill/prompt inspection when it arrives.
+    if (runtime) {
+      void runtime.read()
+        .then((value) => {
+          if (version === loadVersion.current) setLive(value);
+        })
+        .catch((cause) => {
+          if (version !== loadVersion.current) return;
+          setLive(null);
+          setError((current) =>
+            [current, `会话能力：${formatError(cause)}`].filter(Boolean).join('\n'),
+          );
+        });
+    } else {
+      setLive(null);
+    }
   }, [runtime]);
 
   useEffect(() => {

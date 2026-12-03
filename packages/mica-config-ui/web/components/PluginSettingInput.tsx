@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
-import { Button, Segmented, Switch } from './Ui.js';
-import { Input, InputNumber } from './ArcoSettings.js';
-import { pickDirectory, supportsDirectoryPicker } from '../api.js';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Button, Empty, Segmented, Switch } from './Ui.js';
+import { Input, InputNumber, Select } from './ArcoSettings.js';
+import { pickDirectory, runPluginAction, supportsDirectoryPicker } from '../api.js';
+import { promptDialog } from './DialogHost.js';
 import { SecretInput } from './SecretInput.js';
 import type { ConfigWebPluginSetting } from '../../src/shared/types.js';
 
@@ -19,12 +20,16 @@ export function PluginSettingInput({
   disabled,
   invalid,
   onChange,
+  pluginId,
+  values = {},
 }: {
   field: ConfigWebPluginSetting;
   value: string;
   disabled: boolean;
   invalid: boolean;
   onChange(next: string): void;
+  pluginId?: string;
+  values?: Record<string, string>;
 }) {
   const inputId = `plugin-setting-${field.key}`;
   if (field.type === 'switch') {
@@ -68,7 +73,21 @@ export function PluginSettingInput({
     );
   }
 
-  // 枚举项自绘成按钮组：原生 select 的字号与内边距跟旁边的输入框对不齐。
+  if (field.type === 'select' && field.optionsAction) {
+    return (
+      <DynamicPluginSelect
+        field={field}
+        inputId={inputId}
+        value={value}
+        values={values}
+        pluginId={pluginId}
+        disabled={disabled}
+        onChange={onChange}
+      />
+    );
+  }
+
+  // 固定枚举项自绘成按钮组：原生 select 的字号与内边距跟旁边的输入框对不齐。
   if (field.type === 'select') {
     return (
       <Segmented
@@ -130,6 +149,115 @@ export function PluginSettingInput({
       disabled={disabled}
       onChange={onChange}
     />
+  );
+}
+
+const NEW_MACHINE_VALUE = '__mica_plugin_new_option__';
+
+/**
+ * 配置页的动态 select。
+ *
+ * 候选项由插件动作实时取（例如 Session Service 已登记的机器名）；最后一项固定为
+ * 「＋ 新建…」，确认名称后调用同一插件的 createAction。新建成功后重新取列表，把
+ * 选择权留给用户，不偷偷把一个尚未核对的名字写成当前机器。
+ */
+function DynamicPluginSelect({
+  field,
+  inputId,
+  value,
+  values,
+  pluginId,
+  disabled,
+  onChange,
+}: {
+  field: ConfigWebPluginSetting;
+  inputId: string;
+  value: string;
+  values: Record<string, string>;
+  pluginId?: string;
+  disabled: boolean;
+  onChange(next: string): void;
+}) {
+  const [options, setOptions] = useState(field.options ?? []);
+  const [loading, setLoading] = useState(true);
+  const [creating, setCreating] = useState(false);
+  const [error, setError] = useState('');
+  const valuesRef = useRef(values);
+  valuesRef.current = values;
+
+  const load = useCallback(async () => {
+    if (!pluginId || !field.optionsAction) return;
+    setLoading(true);
+    setError('');
+    try {
+      const result = await runPluginAction(pluginId, field.optionsAction, valuesRef.current);
+      if (Array.isArray(result.options)) setOptions(result.options);
+      else setError('插件没有返回候选项');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setLoading(false);
+    }
+  }, [field.optionsAction, pluginId]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const create = async () => {
+    if (!pluginId || !field.createAction) return;
+    setError('');
+    const name = await promptDialog({
+      title: field.label,
+      label: '机器名称',
+      placeholder: '例如：家里的 Mac',
+      confirmText: '创建并注册',
+    });
+    if (!name?.trim()) return;
+    setCreating(true);
+    try {
+      const result = await runPluginAction(pluginId, field.createAction, {
+        ...valuesRef.current,
+        createName: name.trim(),
+      });
+      if (Array.isArray(result.options)) setOptions(result.options);
+      else await load();
+      // 需求明确要求创建后由用户再在下拉里确认选择，因此清空旧选择。
+      onChange('');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  if (!pluginId) return <Empty description="当前页面没有插件身份，无法读取动态候选。" />;
+  const current = options.some((option) => option.value === value) ? value : '';
+  return (
+    <div className="dynamic-plugin-select">
+      <Select
+        id={inputId}
+        className="config-setting-input"
+        value={current}
+        disabled={disabled || loading || creating}
+        aria-label={field.label}
+        placeholder={loading ? '正在读取…' : (field.placeholder || '请选择')}
+        options={[
+          ...options,
+          ...(field.createAction
+            ? [{ value: NEW_MACHINE_VALUE, label: field.createLabel || '＋ 新建…' }]
+            : []),
+        ]}
+        onChange={(next) => {
+          if (next === NEW_MACHINE_VALUE) {
+            void create();
+            return;
+          }
+          onChange(String(next ?? ''));
+        }}
+      />
+      {error ? <span className="setting-row-error">{error}</span> : null}
+    </div>
   );
 }
 

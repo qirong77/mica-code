@@ -40,6 +40,9 @@ curl -X POST "$base/v1/sessions" \
 curl "$base/v1/sessions"
 curl "$base/v1/sessions/session-1"
 
+# Compact account stats: session × local-day aggregates, not raw usage receipts.
+curl "$base/v1/stats"
+
 # expectedRevision / operationId 可放 JSON，也可放对应请求头；内容写入需要先持有 lease
 lease=$(curl -sS -X POST "$base/v1/sessions/session-1/lease" \
   -H 'content-type: application/json' -d '{"ownerId":"demo-client"}' | jq -r '.data.id')
@@ -103,6 +106,8 @@ key 形如 `^[a-z][a-z0-9-]{0,63}$`；单份文档序列化后上限 2 MB；每�
 该接口沿用服务现有的 Bearer 准入控制（若服务配置了 token），不会新增认证方式或移除现有控制。
 
 生命周期接口还包括 `PATCH/DELETE /v1/sessions/:id`、`POST /v1/sessions/:id/fork`、`GET/POST /v1/usage`。删除是 tombstone：正文和对象引用回收，但 usage 账单保留；fork 只复制当前仍存在的内容与插件状态，不复制账单。
+
+`GET /v1/stats` 在服务端完成用量聚合，返回会话 × 本地日的模型、来源、速度与 token 统计。桌面端不再逐页下载几十万条 `usage_events`；服务端对同一份聚合结果做 10 秒短缓存，避免多个窗口同时打开「用量全景」时重复扫描。
 
 ## 验证
 

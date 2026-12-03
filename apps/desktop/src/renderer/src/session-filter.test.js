@@ -21,15 +21,15 @@ describe('会话筛选弹出层', () => {
   const picker = readFileSync(new URL('./SessionFilterPopover.jsx', import.meta.url), 'utf8')
   const css = readFileSync(new URL('../assets/session-tree.css', import.meta.url), 'utf8')
   const panel = picker.slice(
-    picker.indexOf('aria-label="会话筛选"'),
-    picker.indexOf('className="shrink-0 session-filter-trigger"')
+    picker.indexOf('className="session-filter-card-head"'),
+    picker.indexOf('return (\n    <>')
   )
 
   it('筛选收在一块弹出层里，三个维度都用 Arco 控件', () => {
     // 侧栏只有 260px：常驻一行控件会把列表再挤掉一段，收进弹出层。
     // 面板里只有 Select / Checkbox / Button 三种 Arco 控件，不再自绘按钮。
-    expect(panel).toContain('session-filter-panel')
-    expect(picker).toContain('className="session-filter-popover"')
+    expect(panel).toContain('session-filter-card-head')
+    expect(picker).toContain('data-session-filter-card')
     expect(panel).toContain('aria-label="时间"')
     expect(panel).toContain('aria-label="项目"')
     expect(panel).toContain('checked={localOnly}')
@@ -41,38 +41,40 @@ describe('会话筛选弹出层', () => {
   it('悬停展开，开合状态不写进 ui-state', () => {
     // 指针路过侧栏顶部时不该先点一下才看得到筛选项；也不能把它塞进持久化状态——
     // 每次悬停都让整棵树重渲染、还往宿主广播一次。
-    expect(picker).toContain('trigger="hover"')
-    expect(picker).toContain('popupVisible={open}')
+    expect(picker).toContain('onMouseEnter={isMobile ? undefined : openPanel}')
+    expect(picker).toContain('onMouseLeave={isMobile ? undefined : scheduleClose}')
     expect(picker).toContain('aria-expanded={open}')
     expect(picker).not.toContain('filterOpen')
     expect(source).not.toContain('filterOpen')
     expect(source).toContain('<SessionFilterPopover')
   })
 
-  it('筛选面板从触发按钮右侧展开，而不是落到按钮下方', () => {
-    expect(picker).toContain('position="rt"')
+  it('筛选面板像 Connections 一样贴侧栏右边展开并与按钮顶部对齐', () => {
+    expect(picker).toContain('<SidebarCardPopover')
+    expect(picker).toContain('anchorRef={anchorRef}')
     expect(picker).not.toContain('position="br"')
   })
 
   it('两个下拉挂在面板节点里，指针移进下拉不会把面板收掉', () => {
     expect(picker).toContain('getPopupContainer={popupContainer}')
-    expect(css).toMatch(/\.session-filter-panel\s*\{[^}]*position:\s*relative/)
+    expect(css).toMatch(/\.session-filter-card\s*\{[^}]*position:\s*relative/)
   })
 
-  it('只由 Arco Popover 绘制表面，不再叠一层卡片', () => {
-    expect(css).toMatch(/\.session-filter-popover\s+\.arco-popover-content\s*\{/)
-    const layout = css.match(/\.session-filter-panel\s*\{([^}]*)\}/)?.[1]
+  it('使用与 Connections 一致的不透明卡片表面', () => {
+    const layout = css.match(/\.session-filter-card\s*\{([^}]*)\}/)?.[1]
     expect(layout).toBeDefined()
-    expect(layout).not.toMatch(/\b(?:background(?:-[\w-]+)?|border(?:-[\w-]+)?|box-shadow)\s*:/)
+    expect(layout).toMatch(/background:\s*var\(--color-panel\)/)
+    expect(layout).toMatch(/border:\s*1px solid var\(--color-line\)/)
+    expect(css).toContain('width: min(320px, calc(100vw - 16px))')
   })
 
   it('「仅看本机」的勾选框与文字同一条中线', () => {
     // Arco 的排版按 14px 字号调过：图标上浮 -.09em、文字行高 1.4。面板字号是 12px，
     // 照搬就会看到勾选框比文字高一截（实测 2.3px），所以两处都要归零。
     expect(css).toMatch(
-      /\.session-filter-locally\s+\.arco-checkbox-mask-wrapper\s*\{[^}]*top:\s*1px/
+      /\.session-filter-local-title\s+\.arco-checkbox-mask-wrapper\s*\{[^}]*top:\s*1px/
     )
-    expect(css).toMatch(/\.session-filter-locally\s+\.ui-checkbox-label\s*\{[^}]*line-height:\s*1/)
+    expect(css).toMatch(/\.session-filter-local-title\s+\.ui-checkbox-label\s*\{[^}]*line-height:\s*1/)
   })
 
   it('「本机」是独立开关，不参与时间档的单选', () => {
@@ -87,6 +89,7 @@ describe('会话筛选弹出层', () => {
     expect(panel).toContain('disabled={!filterActive}')
     expect(panel).toContain('onClick={onReset}')
     expect(source).toContain('onReset={clearFilters}')
+    expect(source).toContain('localOnly: DEFAULT_SESSION_TREE_UI_STATE.localOnly')
   })
 })
 

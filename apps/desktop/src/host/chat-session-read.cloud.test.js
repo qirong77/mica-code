@@ -17,6 +17,7 @@ describe('cloud chat session reader', () => {
   it('uses the injected cloud decoder and survives a process restart without local files', async () => {
     process.env.MICA_SESSION_SERVICE_URL = 'https://cloud.example.test'
     const calls = []
+    const decodeOptions = []
     const client = {
       detail: async (id) => { calls.push(id); return { id, messages: [] } },
       objectGet: async () => new Uint8Array()
@@ -24,7 +25,7 @@ describe('cloud chat session reader', () => {
     const read = createChatSessionRead({
       cloudClient: client,
       localRead: () => { throw new Error('must not read ~/.mica/sessions') },
-      decode: async (detail) => ({
+      decode: async (detail, _getObject, options) => (decodeOptions.push(options), {
         version: 1, id: detail.id, title: 'Cloud', cwd: '/remote', createdAt: new Date(1).toISOString(),
         updatedAt: new Date(2).toISOString(), turnState: 'completed',
         snapshot: {
@@ -35,7 +36,53 @@ describe('cloud chat session reader', () => {
     })
     await expect(read('cloud-1')).resolves.toMatchObject({ history: [{ text: 'hello' }], meta: { cwd: '/remote' } })
     await expect(read('cloud-1')).resolves.toMatchObject({ history: [{ text: 'hello' }] })
-    expect(calls).toEqual(['cloud-1', 'cloud-1'])
+    // The restore and meta projections consume one short-lived read instead of
+    // downloading and decoding the same cloud snapshot twice.
+    expect(calls).toEqual(['cloud-1'])
+    expect(decodeOptions).toEqual([{ historyOnly: true }])
+  })
+
+  it('uses the lightweight history and meta endpoints for first paint', async () => {
+    process.env.MICA_SESSION_SERVICE_URL = 'https://cloud.example.test'
+    const calls = []
+    const client = {
+      history: async (id) => { calls.push(`history:${id}`); return { id, messages: [] } },
+      meta: async (id) => {
+        calls.push(`meta:${id}`)
+        return {
+          id, providerId: 'p', model: 'm', effort: 'high', role: 'default', cwd: '/remote',
+          revision: 7, turnState: 'completed', updatedAt: 2, contextWindowSize: 1000,
+          contextUsage: { totalTokens: 42, estimated: false },
+          lastUsage: { inputTokens: 10, cachedInputTokens: 4, outputTokens: 2, totalTokens: 16 },
+          todoInput: [{ text: 'next step', status: 'pending' }], messageCount: 9
+        }
+      },
+      detail: async () => { throw new Error('full detail must not be read') },
+      objectGet: async () => new Uint8Array()
+    }
+    const read = createChatSessionRead({
+      cloudClient: client,
+      localRead: () => { throw new Error('must not read local sessions') },
+      decode: async (detail) => ({
+        version: 1, id: detail.id, title: 'Cloud', cwd: '/remote', createdAt: new Date(1).toISOString(),
+        updatedAt: new Date(2).toISOString(), turnState: 'completed',
+        snapshot: {
+          messages: [], conversationMessages: [{ role: 'user', content: 'hello' }],
+          providerId: 'p', protocol: 'openai_responses', model: 'm', effort: 'high', role: 'default'
+        }
+      })
+    })
+
+    await expect(read('cloud-fast')).resolves.toMatchObject({
+      history: [{ text: 'hello' }],
+      meta: {
+        cwd: '/remote', revision: 7, contextWindowSize: 1000,
+        contextUsage: { totalTokens: 42, estimated: false },
+        todoInput: [{ text: 'next step', status: 'pending' }],
+        messageCount: 9
+      }
+    })
+    expect(calls).toEqual(['history:cloud-fast', 'meta:cloud-fast'])
   })
 
   it('selects cloud sessions from mica-server settings when no environment URL is present', async () => {
@@ -57,7 +104,13 @@ describe('cloud chat session reader', () => {
         if (url.pathname === '/v1/machines/register') {
           return Response.json({ ok: true, data: JSON.parse(init.body) })
         }
-        return Response.json({ ok: true, data: { id: 'configured-1', messages: [] } })
+        if (url.pathname === '/v1/sessions/configured-1/history') {
+          return Response.json({ ok: true, data: { id: 'configured-1', messages: [] } })
+        }
+        if (url.pathname === '/v1/sessions/configured-1/meta') {
+          return Response.json({ ok: true, data: { id: 'configured-1', model: 'm', cwd: '/remote' } })
+        }
+        return Response.json({ ok: false, error: { code: 'not_found', message: 'unexpected path' } }, { status: 404 })
       }
       expect(cloudSessionsEnabled()).toBe(true)
       const read = createChatSessionRead({
@@ -75,7 +128,11 @@ describe('cloud chat session reader', () => {
       await expect(read('configured-1')).resolves.toMatchObject({
         history: [{ text: 'from plugin settings' }]
       })
-      expect(calls).toEqual(['/v1/machines/register', '/v1/sessions/configured-1'])
+      expect(calls).toEqual([
+        '/v1/machines/register',
+        '/v1/sessions/configured-1/history',
+        '/v1/sessions/configured-1/meta'
+      ])
     } finally {
       globalThis.fetch = originalFetch
       rmSync(home, { recursive: true, force: true })

@@ -64,6 +64,13 @@ export interface SessionContents {
   plugins: PluginSnapshot;
 }
 
+/** The rows needed to paint a conversation, without provider-only context or billing ledgers. */
+export interface SessionHistoryContents {
+  session: Session;
+  messages: Array<Message & { parts: Part[] }>;
+  plugins: PluginSnapshot;
+}
+
 export interface PluginSnapshot {
   state: Record<string, unknown>;
   overrides: Record<string, unknown>;

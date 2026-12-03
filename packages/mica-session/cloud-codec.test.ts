@@ -165,6 +165,8 @@ describe('cloud session codec', () => {
         { role: 'user', content: 'question[Image]', displayContent: 'visible question', sentAt: 990 },
         { role: 'notice', content: 'compact note', variant: 'compact', status: 'success', displayContent: 'note' },
         { role: 'assistant', content: 'answer', finishedAt: 1112 },
+        { role: 'user', content: 'failed before provider history was committed', sentAt: 1113 },
+        { role: 'assistant', content: 'request failed', status: 'error', finishedAt: 1114 },
       ],
     });
     const bundle = await encodeCloudSession(source, put);
@@ -233,6 +235,27 @@ describe('cloud session codec', () => {
     expect(put.mock.calls[0]?.[0].byteLength).toEqual(65539);
     expect(JSON.stringify(bundle)).not.toContain(large);
     expect((await decodeCloudSession(bundle, get)).snapshot.messages).toEqual(messages);
+  });
+
+  it('restores only the UI conversation projection without fetching image or tool objects', async () => {
+    const { get, put } = objects();
+    const source = session([
+      { role: 'user', timestamp: 1000, content: [{ type: 'text', text: 'question' }, image] },
+      assistant([
+        { type: 'text', text: 'answer' },
+        { type: 'toolCall', id: 'call-1', name: 'lookup', arguments: { query: 'x' } },
+      ]),
+    ]);
+    source.snapshot.conversationMessages = [
+      { role: 'user', content: 'question[Image]', sentAt: 990 },
+      { role: 'assistant', content: 'answer', finishedAt: 1112 },
+    ];
+    const bundle = await encodeCloudSession(source, put);
+    const getSpy = vi.fn(get);
+    const restored = await decodeCloudSession(serviceDetail(bundle), getSpy, { historyOnly: true });
+    expect(restored.snapshot.messages).toEqual([]);
+    expect(restored.snapshot.conversationMessages).toEqual(source.snapshot.conversationMessages);
+    expect(getSpy).not.toHaveBeenCalled();
   });
 
   it('drops removed parts including orphaned results and formerly paired calls, without deleting receipts', async () => {

@@ -123,9 +123,9 @@ function PluginHeaderEntry({ entry, onOpenPage, session }) {
         </ArcoAction>
       </div>
       {open && card && (
-        <EntryPopover anchorRef={anchorRef} placement="below">
+        <SidebarCardPopover anchorRef={anchorRef} placement="below">
           {card}
-        </EntryPopover>
+        </SidebarCardPopover>
       )}
     </>
   )
@@ -208,9 +208,9 @@ function PluginEntryRow({ entry, onOpenPage, session }) {
         {open && isMobile && card && <div className="mt-1">{card}</div>}
       </div>
       {open && !isMobile && card && (
-        <EntryPopover anchorRef={rowRef} onPointerEnter={openRow} onPointerLeave={scheduleClose}>
+        <SidebarCardPopover anchorRef={rowRef} onPointerEnter={openRow} onPointerLeave={scheduleClose}>
           {card}
-        </EntryPopover>
+        </SidebarCardPopover>
       )}
     </>
   )
@@ -237,7 +237,13 @@ function sidebarRightEdge(rowEl) {
  * 卡片浮层。`placement` 决定贴哪一边：`side` 贴在侧栏右边界上并桥接那 6px 缝隙（鼠标划
  * 过去不会先触发关闭），`below` 贴在顶栏按钮下面、与按钮右对齐。
  */
-function EntryPopover({ anchorRef, placement = 'side', onPointerEnter, onPointerLeave, children }) {
+export function SidebarCardPopover({
+  anchorRef,
+  placement = 'side',
+  onPointerEnter,
+  onPointerLeave,
+  children
+}) {
   const ref = useRef(null)
   const [pos, setPos] = useState(null)
 

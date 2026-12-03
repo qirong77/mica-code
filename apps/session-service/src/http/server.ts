@@ -197,6 +197,10 @@ export function createSessionServer(
         sendJson(response, 200, { ok: true, data: await service.listSessions(pageQuery(request)) });
         return;
       }
+      if (method === 'GET' && path === '/v1/stats') {
+        sendJson(response, 200, { ok: true, data: await service.statsOverview() });
+        return;
+      }
       if (method === 'POST' && path === '/v1/sessions') {
         const body = headerContext(request, await readJson(request, maxBodyBytes));
         sendJson(response, 201, { ok: true, data: await service.createSession(body) });
@@ -227,6 +231,14 @@ export function createSessionServer(
       }
       if (sessionRouteValue !== undefined) {
         const { id: sessionId, action } = sessionRouteValue;
+        if (method === 'GET' && action === 'meta') {
+          sendJson(response, 200, { ok: true, data: await service.sessionMeta(sessionId) });
+          return;
+        }
+        if (method === 'GET' && action === 'history') {
+          sendJson(response, 200, { ok: true, data: await service.sessionHistory(sessionId) });
+          return;
+        }
         if (method === 'GET' && action === undefined) {
           sendJson(response, 200, { ok: true, data: await service.getSession(sessionId) });
           return;

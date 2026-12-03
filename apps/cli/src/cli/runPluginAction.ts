@@ -34,6 +34,8 @@ export type PluginActionRunResult = {
   ok: boolean;
   message?: string;
   link?: string;
+  options?: { value: string; label: string }[];
+  value?: string;
   /**
    * 「交给一个新会话去做」的交接单（提示词 + 角色 / 目录 / 发不发）。
    *
@@ -57,11 +59,16 @@ export async function runPluginAction(options: PluginActionRunOptions): Promise<
   const services = new micaPlugin.ServiceContainer();
   // 只接受清单里声明过的 key：声明与实现写岔了要当场报出来，而不是点了没反应。
   const declared = new Map<string, string[]>();
+  const actionKeys = (manifest: NonNullable<(typeof officialPlugins)[number]['manifest']>) => {
+    const keys = (manifest.actions ?? []).map((entry) => entry.key);
+    for (const field of manifest.settings ?? []) {
+      if (field.optionsAction) keys.push(field.optionsAction);
+      if (field.createAction) keys.push(field.createAction);
+    }
+    return [...new Set(keys)];
+  };
   for (const plugin of officialPlugins) {
-    declared.set(
-      plugin.id,
-      (plugin.manifest?.actions ?? []).map((entry) => entry.key),
-    );
+    if (plugin.manifest) declared.set(plugin.id, actionKeys(plugin.manifest));
   }
   const disabled = readDisabledPluginIds();
   for (const plugin of officialPlugins) {
@@ -76,10 +83,7 @@ export async function runPluginAction(options: PluginActionRunOptions): Promise<
   });
   for (const plugin of userPlugins.plugins) {
     if (!plugin.manifest) continue;
-    declared.set(
-      plugin.id,
-      (plugin.manifest.actions ?? []).map((entry) => entry.key),
-    );
+    declared.set(plugin.id, actionKeys(plugin.manifest));
   }
 
   try {
@@ -148,6 +152,8 @@ export async function runPluginAction(options: PluginActionRunOptions): Promise<
         ok: true,
         ...(result.message ? { message: result.message } : {}),
         ...(result.link ? { link: result.link } : {}),
+        ...(Array.isArray(result.options) ? { options: result.options } : {}),
+        ...(typeof result.value === 'string' ? { value: result.value } : {}),
         ...(newSession ? { newSession } : {}),
       };
     } catch (error) {

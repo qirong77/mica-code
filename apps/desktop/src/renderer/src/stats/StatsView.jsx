@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Button, DataTable, Empty, Segmented, SelectMenu, Tag } from '@mica-config-ui/web'
 import Alert from '@arco-design/web-react/es/Alert'
 import { IconX } from '@tabler/icons-react'
@@ -731,12 +731,15 @@ export function StatsView({ visible }) {
   // 都读不出东西），而近 7 天仍能回答「这几天花了多少」。要精确到某一轮就切「今天」。
   const [range, setRange] = useState('7d')
   const [snap, setSnap] = useState(null)
+  const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
   const [metric, setMetric] = useState('tokens')
   const [report, setReport] = useState('sessions')
   const [selectedModel, setSelectedModel] = useState(null)
   const [selectedProject, setSelectedProject] = useState(null)
   const [calendarYear, setCalendarYear] = useState(null)
   const [detailSessionId, setDetailSessionId] = useState(null)
+  const readQueueRef = useRef(null)
 
   useEffect(() => {
     if (!visible) return undefined
@@ -745,14 +748,23 @@ export function StatsView({ visible }) {
     const reads = createReadQueue(
       async (isCurrent) => {
         const data = await window.mica.stats.read()
-        if (isCurrent()) setSnap(data)
+        if (isCurrent()) {
+          setSnap(data)
+          setLoadError('')
+          setLoading(false)
+        }
       },
       {
         // 会话统计索引由运行时按文件签名增量维护；隐藏窗口里刷新纯属白烧 CPU。
         canRead: () => document.visibilityState === 'visible' && document.hasFocus(),
-        onError: (error) => console.error('read stats failed', error)
+        onError: (error) => {
+          console.error('read stats failed', error)
+          setLoadError(error instanceof Error ? error.message : String(error))
+          setLoading(false)
+        }
       }
     )
+    readQueueRef.current = reads
     const tick = () => {
       void reads.refresh()
     }
@@ -775,6 +787,7 @@ export function StatsView({ visible }) {
     })
     return () => {
       reads.dispose()
+      if (readQueueRef.current === reads) readQueueRef.current = null
       window.clearInterval(timer)
       window.removeEventListener('focus', onFocus)
       document.removeEventListener('visibilitychange', onFocus)
@@ -886,6 +899,20 @@ export function StatsView({ visible }) {
               />
             </div>
           </header>
+          {loadError ? (
+            <Alert
+              type="error"
+              content={`用量数据读取失败：${loadError}`}
+              action={
+                <Button size="compact" onClick={() => void readQueueRef.current?.refresh()}>
+                  重试
+                </Button>
+              }
+            />
+          ) : null}
+          {loading && !snap ? (
+            <p className="py-8 text-center text-xs text-fg-muted">正在统计用量…</p>
+          ) : null}
           {progress?.building && (
             <Alert
               type="info"
