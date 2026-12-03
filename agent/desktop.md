@@ -80,6 +80,7 @@
 
 ## 对话与输入
 
+- Desktop 运行时在装载配置前固定共享 Session Service 选择；侧栏、Stats、会话动作和渲染层的 `cloudSessions` 能力都用这一份。未配置服务时使用本机 SQLite，配置的云服务请求失败时不读本地副本。派生的 Mica CLI 使用同一数据目录与服务目标，登录 shell 不得改选；更改后需重启。
 - chat run 按 nodeId 存于 `host/chat.js`，由它管理宿主选择、turn 与队列。`chat-host-ipc.js` 将输入信号、后台任务、子代理与会话能力/插件设置转发给常驻宿主。会话文件读取在 `chat-session-read.js`，模型目录、角色与压缩命令在 `chat-commands.js`。请求级发送错误走 `chat:queue-error`，回滚乐观消息并恢复草稿。host 进程在应答 `turn/start` 之前就退出时走同一条路径（`chat-host-requests.js` 结算未应答请求）：那一轮从未跑过，气泡必须撤回，否则消息看起来已发送、会话里却不存在，双击编辑只会得到「找不到要编辑的消息」。
 - 常驻宿主预热：渲染层每换到一个节点调一次 `chat:warm`，宿主侧只保证「App 开着就至少有一个宿主」（`chat-warm.js` 的 `resolveWarmAction`，已有活着的宿主就跳过，切页签不会各自养一个进程）。插件只载在会话宿主里，而宿主是按需 spawn 的——没有预热时重启桌面端后不发消息就没有宿主，手机桥停摆，手机端显示「暂时不可用」。
 - 闲置宿主回收（`chat-idle.js` 的 `resolveIdleReap`，每分钟扫一次）：开着不用的页签会一直占着 app-server（一个 50–270MB），一天下来能堆到几百 MB。判定只收「没在干活」的：有轮次 / 压缩 / 中止进行中、`hostPending` 或本地排队里有消息的一律不动；按最近活动时间留最新的一个（插件只活在会话宿主里，收干净会让手机桥停摆）；默认闲置 30 分钟才收，`MICA_CHAT_IDLE_REAP_MS` 可调。另有一条硬上限 `IDLE_MAX_KEEP = 3`：排在前 3 之外的宿主不看闲置时长、只要空着就收——进程数量本身就是代价，而插件只活在最近活动的那个里。收掉之后用户再发消息由 `startRun` 按需 spawn 并带原 sessionId 续跑，只多一次冷启动，历史不受影响。
@@ -145,13 +146,12 @@
 - 会话详情的「用量」页签（桌面端 `stats/SessionDetailModal.jsx`）是 KPI + 来源堆叠条 + 逐次请求堆叠柱 + 逐条表格四段：柱子按「缓存输入 / 未缓存输入 / 输出」三段堆叠（颜色与图例同源 `stats/usage-series.js` 的 `USAGE_TOKEN_PARTS`，缓存用中性灰、未缓存用 info 蓝、输出用 accent，别把占比 98% 的缓存段调成最淡的 ghost，那会让柱子看起来是空的），可在「总量 / 输入 / 输出」之间切视图；请求投影、按来源归并与「每次 482」这类派生数字全部在 `stats/usage-series.js`（纯函数，有单测），组件只画。
 - 工具抛出的选择题（`ctx.ask`，官方插件 `ask`）统一画在输入框上方的 dock 里（`AskDock`，与排队行同一位置）：卡片与输入框同宽。标题行有折叠、倒计时和插件允许的取消动作。正文纵向排列编号选项，末行是自定义回答。折叠保留已选项和输入内容。至多两个无说明、单击提交的选项可作为底部动作。多选或显式确认通过「提交」送回宿主。成功后卡片靠宿主推来的 `mica/ask/updated`（`ask: null`）关掉，本地不抢先关——宿主没收到时界面会显示「已选」而工具一直卡着。`chat:is-running` 一并回带 `ask`，中途附着上来的页签据此补上未答的卡片；`chat:exit` 一到就清掉（宿主崩掉时来不及推 null）。等待期间会话文件顶部带 `awaitingInput`，侧栏那一行显示强调色圆点（`session-state.js` 的 `awaiting` 排在 running 之前）——判定要同时满足「文件里有标记 + 这一轮还在跑 + 真有进程持租约」，崩溃残留的 running 不会一直喊「等你选」；大会话按 30 秒的重读节奏，提醒最多晚半分钟亮。
 
-## 设备注册（mica-cloud）
+## 设备注册（mica-server）
 
-mica-cloud（`cloud-sync`）共用 `serverUrl`、`password`，没有「连接 / 断开」动作：填好凭据就开始 JSON 文件同步和本机设备登记，清掉凭据就两者一起停，`syncEnabled` 只管 JSON 文件同步。`data.json` 只留一行设备注册状态。
-
-- **没有页面**：`desktop.page` / `desktop.launcher` 已删除。输入框上方的「设备」只读取在线设备登记，设备昵称来自插件设置。
-- 选择其它设备目前只在弹层显示「当前功能还未实现」，不切换 cwd、session、provider，也不启动任何远程运行时；所有对话仍由本机执行。
-- 宿主通用的插件页面能力（`PluginPageWindow`、`api.openPage`、`api.page.pin`）保留，`schedule` 仍在用。
+`mica-server` 是配置插件，只提供 `serverUrl` 与 `machineName`。点击「连接」时用本机稳定 ID 调用
+`POST /v1/machines/register`；服务端按规范化名称保证唯一，同机重连幂等，重命名冲突保留旧名并返回
+`machine_name_conflict`。插件不保存或发送 token、不执行同步或远程会话，setup 也不会自动切换存储。
+留空 `serverUrl` 表示本地 SQLite；地址或名称出错时在设置页修正后重新连接。
 
 ## 统计页
 
@@ -288,7 +288,7 @@ mica-cloud（`cloud-sync`）共用 `serverUrl`、`password`，没有「连接 / 
 - Git 自动刷新（`git:changed` / turn 结束）传 `invalidate: true`：跳过旧值但共享同代在途扫描；用户手动 `refresh: true` 仍强制独立读取。完成时复核起读的 HEAD/epoch 与请求身份，过时代不能回填或清掉替代请求。仓库根使用 realpath，支持 worktree/submodule 的 `.git` 文件、`commondir` 与 packed refs。
 - `stats:list-sessions` 首次返回完整轻量索引；侧栏之后带 `{since, delta:true}`，未变只回 unchanged，小范围变化回变更行、删除 ID 和顺序 ID。`host/session-list-versions.js` 只留四份进程内版本，大范围变化、基线过期或重启时发完整索引；`renderer/session-list-update.js` 验证基线与顺序完整性，失配时重读，不能把增量当作完整列表。页面单独保存传输基线，渲染仍按 `sameSessionSnapshot` 跳过不影响侧栏的变化。全局搜索、项目分组与快速打开仍保留完整索引。`stats:list-sessions` 默认先给磁盘索引/已知元数据、合并后台增量刷新，不等待所有变更会话的用量解析；后台通过同一 `stats:changed` 发布，`refresh: true` 仍等新结果，正文搜索/统计计算保持原有新鲜读取。插件清单成功刷新内容不变时保留数组引用，重新挂载先用上一份已知清单。
 - 页面收到会话索引完成、来源变化或 SSE 重连时，带 `cachedOnly: true` 和上次 etag 读取宿主已扫描的索引。`changed()` 按批次合并磁盘变更；扫描期间又有文件落盘时，当前扫描结束后再补一次。宿主广播新增、删除、正文解析及仅文件头元数据的变更。进度帧只更新侧栏底部状态行。
-- 会话树只按顶层 `originMachineId`（创建机器）判定显示设备；**不再**用同步基线里的「云端最后写入者」补位——两台电脑共用过同一个身份时，整段历史都会被染成外机。缺创建机器的老会话保持普通行。**「本机」是一个集合**：`machine.json` 的 `id` 加 `previousIds`（换过数据目录的旧身份）写下的会话都算本机，不染色也不拦修改；只有真正的外机才整行使用低饱和设备色。机器名来自同步的 `desktop/machines.json`（每台电脑只发布自己那行，三路合并取并集），提示写「创建机器：公司的 Mac」而不是一串 uuid；清单认不出的 id 才退回 uuid 前 8 位。名字本身是 `machine.json` 的 `name`：设置页的「本机昵称」（`machineName`）由 mica-cloud 插件写进去，留空回落到主机名；设备选择框、机器清单和侧栏提示读的都是这一份。宿主优先保留机器 UUID 的原色相；遇到不足 40° 的间隔，把新设备安排在最大空档的中点。`userData/ui-state.json` 的 `sessionSourceHues` 每台外机只保存一个角度，分组、搜索和重开共用；归属于本机的旧 id 在下次保存时被清掉。本机、来源冲突或身份未知的行沿用普通行样式。上传和下载时显示方向与数量，开启减少动态效果后用静态圆点。
+- 会话树的创建来源（`originMachineId`）与连接登记是两个概念。`machineName` 由 Session Service 在账号库内校验唯一；登记本身不切换运行中的会话，也不在另一台机器上执行工具。
 - 会话统计走磁盘索引：`host/stats-scanner.js` 按文件签名把每个会话的投影缓存在 `$MICA_HOME/desktop-stats-index.json`（与 `sessions/` 同级，不是会话文件），进程重启只解析变过的文件。首次构建（升级后第一次）分批让出事件循环，并经 `stats:changed` 推送进度，界面「逐渐填充」而不是空白几秒。**改 `parseSessionMeta` 的投影字段必须同一步提升 `INDEX_VERSION`**：版本没变时旧缓存行会一直缺这个字段，表现为「界面功能突然失效」。
 - 统计扫描、详情与正文搜索共用 `session-usage-reader.js`：小文件异步读取，≥4MB 的读取/解析/字段投影在 worker 内完成，只把用量或文本投影交回；同文件同身份去重、最多 2 个并行读取，worker 失败或超时先终止再降级。扫描器传入期望身份，排队及读取前后均复核；版本变化或瞬时 IO 失败跳过并重试，只缓存稳定版本的坏 JSON。统计口径和 usage 身份计算只在 `stats-core.js`。
 - 统计索引 v12 包含会话创建机器，沿用 v11 的正文生成速率分子与采样口径。升级后后台重建一次。

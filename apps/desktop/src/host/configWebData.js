@@ -58,11 +58,13 @@ import { probeMcpServers } from './mcp-probe.js'
 import { clearLogs, readPerformanceSummaryAsync } from './log.js'
 import { cloudSessionClient, cloudSessionsEnabled, readCloudSnapshot } from './chat-session-read.js'
 import { readCloudPages } from './cloud-session-client.js'
+import { SessionStore } from '@packages/mica-session/sessionStore.js'
 
 /** 桌面设置复用共享配置存储与会话投影。系统检查与窗口详情由原生宿主提供。 */
 const sessionsDir = () => resolveMicaHomePath('sessions')
 const rolesDir = () => resolveMicaHomePath('role')
 const skillsRoot = () => resolveMicaHomePath('skills')
+const sessionStore = () => new SessionStore()
 
 function writeTextAtomic(file, content) {
   const temporary = join(dirname(file), `.${basename(file)}.${process.pid}.tmp`)
@@ -302,6 +304,12 @@ function sessionPath(id) {
 
 function loadSession(id) {
   const safeId = String(id ?? '').replace(/[^A-Za-z0-9._-]/g, '')
+  if (!safeId) throw new Error(`会话不存在：${id}`)
+  if (!cloudSessionsEnabled()) {
+    const session = sessionStore().load(safeId)
+    if (!session) throw new Error(`会话不存在：${id}`)
+    return { session, path: null }
+  }
   const path = sessionPath(safeId)
   if (!safeId || !existsSync(path)) throw new Error(`会话不存在：${id}`)
   return { session: readJson(path), path }
@@ -313,7 +321,7 @@ function cleanSessionTitle(title) {
 
 function readSessionDetails(id) {
   const { session, path } = loadSession(id)
-  return buildSessionHeader(session, statSync(path).size, cleanSessionTitle(session.title))
+  return buildSessionHeader(session, path ? statSync(path).size : Buffer.byteLength(JSON.stringify(session)), cleanSessionTitle(session.title))
 }
 
 const readSessionContent = (id) => ({ content: JSON.stringify(loadSession(id).session, null, 2) })
@@ -324,7 +332,12 @@ function writeSession(id, content) {
     throw new Error('会话内容必须是 JSON 对象')
   }
   const safeId = String(id ?? '').replace(/[^A-Za-z0-9._-]/g, '')
-  if (!safeId || !existsSync(sessionPath(safeId))) throw new Error(`会话不存在：${id}`)
+  if (!safeId) throw new Error(`会话不存在：${id}`)
+  if (!cloudSessionsEnabled()) {
+    sessionStore().replaceValidated(safeId, content)
+    return readSessionDetails(safeId)
+  }
+  if (!existsSync(sessionPath(safeId))) throw new Error(`会话不存在：${id}`)
   assertLocalSessionEdit(readJson(sessionPath(safeId)).originMachineId, parsed.originMachineId)
   writeTextAtomic(sessionPath(safeId), `${JSON.stringify(parsed, null, 2)}\n`)
   return readSessionDetails(safeId)
@@ -442,7 +455,20 @@ export const configWebActions = {
   pickDirectory: (input) =>
     pickDirectoryNative({ title: optionalText(input, 'title'), defaultPath: optionalText(input, 'defaultPath') }),
 
-  readSessionsDetails: () => listConfigWebSessions(sessionsDir(), cleanSessionTitle),
+  readSessionsDetails: () => cloudSessionsEnabled()
+    ? listConfigWebSessions(sessionsDir(), cleanSessionTitle)
+    : {
+        root: sessionStore().databasePath,
+        sessions: sessionStore().listMetadata(-1).map((row) => ({
+          id: row.id,
+          title: cleanSessionTitle(row.title),
+          cwd: row.cwd,
+          model: row.model,
+          turnState: row.turnState,
+          updatedAt: row.updatedAt,
+          sizeBytes: row.sizeBytes
+        }))
+      },
   readSessionDetails: (input) => readSessionDetails(text(input, 'id')),
   readSessionContent: (input) => readSessionContent(text(input, 'id')),
 

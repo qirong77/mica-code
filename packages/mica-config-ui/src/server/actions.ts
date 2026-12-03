@@ -1,6 +1,8 @@
 import { isRecord } from '@packages/mica-common/guards.js';
 import { readPromptControls, writePromptControls } from '@packages/mica-config/promptControls.js';
 import { reloadConfig } from '@packages/mica-config/configStore.js';
+import { sessionServiceEnabled } from '@packages/mica-config/sessionServiceConfig.js';
+import type { PersistedSession } from '@packages/mica-session/index.js';
 import { readConfigWebFile, writeConfigWebFile } from './configFiles.js';
 import { runPluginAction as runPluginActionProcess } from './pluginAction.js';
 import {
@@ -25,6 +27,8 @@ import {
   getPluginStatusRows,
 } from './plugins.js';
 import {
+  cloudSessionViews,
+  getCloudSessionsDetails,
   getSessionContent,
   getSessionContextAnalysis,
   getSessionConversationPage,
@@ -32,6 +36,7 @@ import {
   getSessionItem,
   getSessionsDetails,
   getSessionSystemPrompt,
+  readCloudSession,
   writeSessionDetails,
 } from './sessions.js';
 
@@ -100,21 +105,34 @@ export const configWebActions = {
       values: optionalStringRecord(input.values),
     }),
 
-  readSessionsDetails: (_input: ConfigWebActionInput) => getSessionsDetails(),
-  readSessionDetails: (input: ConfigWebActionInput) => getSessionDetails(text(input, 'id')),
-  readSessionContent: (input: ConfigWebActionInput) => getSessionContent(text(input, 'id')),
+  readSessionsDetails: (_input: ConfigWebActionInput) =>
+    sessionServiceEnabled() ? getCloudSessionsDetails() : getSessionsDetails(),
+  readSessionDetails: (input: ConfigWebActionInput) => sessionView(input, getSessionDetails, cloudSessionViews.details),
+  readSessionContent: (input: ConfigWebActionInput) => sessionView(input, getSessionContent, cloudSessionViews.content),
   readSessionConversationPage: (input: ConfigWebActionInput) =>
-    getSessionConversationPage(
-      text(input, 'id'),
-      integer(input, 'offset', 0),
-      integer(input, 'limit', 80),
-      input.tail === true,
-    ),
-  readSessionItem: (input: ConfigWebActionInput) => getSessionItem(text(input, 'id'), integer(input, 'sequence', 1)),
-  readSessionContextAnalysis: (input: ConfigWebActionInput) => getSessionContextAnalysis(text(input, 'id')),
-  readSessionSystemPrompt: (input: ConfigWebActionInput) => getSessionSystemPrompt(text(input, 'id')),
-  writeSession: (input: ConfigWebActionInput) => writeSessionDetails(text(input, 'id'), text(input, 'content')),
+    sessionView(input, getSessionConversationPage, cloudSessionViews.conversation,
+      integer(input, 'offset', 0), integer(input, 'limit', 80), input.tail === true),
+  readSessionItem: (input: ConfigWebActionInput) =>
+    sessionView(input, getSessionItem, cloudSessionViews.item, integer(input, 'sequence', 1)),
+  readSessionContextAnalysis: (input: ConfigWebActionInput) =>
+    sessionView(input, getSessionContextAnalysis, cloudSessionViews.context),
+  readSessionSystemPrompt: (input: ConfigWebActionInput) =>
+    sessionView(input, getSessionSystemPrompt, cloudSessionViews.systemPrompt),
+  writeSession: (input: ConfigWebActionInput) => {
+    if (sessionServiceEnabled()) throw new Error('Raw session replacement is not supported by Session Service');
+    return writeSessionDetails(text(input, 'id'), text(input, 'content'));
+  },
 } satisfies Record<string, ConfigWebAction>;
+
+function sessionView<Args extends unknown[], Result>(
+  input: ConfigWebActionInput,
+  local: (id: string, ...args: Args) => Result,
+  cloud: (session: PersistedSession, ...args: Args) => Result,
+  ...args: Args
+): Result | Promise<Result> {
+  const id = text(input, 'id');
+  return sessionServiceEnabled() ? readCloudSession(id, (session) => cloud(session, ...args)) : local(id, ...args);
+}
 
 export type ConfigWebActionName = keyof typeof configWebActions;
 

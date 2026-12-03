@@ -48,7 +48,6 @@ lease、一个维护窗口、一次落盘。`{ mode: 'quick', clearToolResultsOn
 - `@anthropic/ink`：仓库内 vendored 的 Ink 分支，`mica-ui` 各组件唯一的 Ink 来源。
 - `mica-session`：会话快照的本地保存、读取和列表，并提供绑定 turn lease 的临时 `.live` 展示发布；`SessionTurnLease.isHeld()` 按磁盘 token 校验句柄归属，删除与 turn 共用租约，活跃 writer 存在时拒绝删除。
 - `mica-config`：本地配置读写；provider 模型列表由用户手填，`defaultModel` 配置新会话的 provider/model/effort，`micaConfig.resetSessionModelDefaults()` 重读默认值。机器身份在 `machine.json`，`readMachineSelfIds()` 交出「当前 id + 用过的旧 id」，换过数据目录之后仍能认出自己写的历史。
-- `mica-sync` 提供 sealed-v3 加密文件同步客户端、先拉后推的增量引擎、宿主托管配置文档的三方合并、文档变更监听和持久检查点回调，以及同账号工作区设备之间的加密帧和长轮询接口。旧 v2 原文客户端仅作为显式隔离的迁移/兼容工具，不是桌面文件同步路径。[协议](./mica-sync/README.md)
 - `mica-commands`：通用斜杠命令注册与分发。
 - `mica-builtin-commands`：Mica Code 内置产品命令。
 - `mica-context` 提供会话压缩与 `currentContextUsage(snapshot)`，供终端、桌面与配置页共用。

@@ -2,7 +2,7 @@ import type { Database } from 'bun:sqlite';
 import { PLUGIN_DATA_SCHEMA } from './plugin-data.js';
 import { LIFECYCLE_MIGRATION, lifecycleMigrationSql } from './lifecycle-migration.js';
 
-export const SCHEMA_VERSION = 5;
+export const SCHEMA_VERSION = 6;
 
 const MIGRATIONS: readonly { version: number; sql: string }[] = [
   {
@@ -182,6 +182,15 @@ const MIGRATIONS: readonly { version: number; sql: string }[] = [
       revision INTEGER NOT NULL,
       updated_at INTEGER NOT NULL
     );`,
+  },
+  {
+    version: 6,
+    sql: `CREATE TABLE machines (
+      machine_id TEXT PRIMARY KEY NOT NULL,
+      machine_name TEXT NOT NULL,
+      name_key TEXT NOT NULL
+    );
+    CREATE UNIQUE INDEX machines_name_key_idx ON machines (name_key);`,
   },
 ];
 

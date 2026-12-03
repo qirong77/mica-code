@@ -1,3 +1,4 @@
+import { ensureSessionServiceRegistered, sessionServiceAuthHeaders, sessionServiceBaseUrl, sessionServiceConnection } from '@packages/mica-config/sessionServiceConfig.js';
 import { randomUUID } from 'node:crypto';
 
 const REQUEST_TIMEOUT_MS = 10_000;
@@ -6,23 +7,8 @@ type CloudCompactResult = { ok: boolean; sessionId: string; mode: 'cloud'; revis
 
 type FetchLike = typeof fetch;
 
-function validateServiceUrl(raw: string): URL {
-  let url: URL;
-  try {
-    url = new URL(raw);
-  } catch {
-    throw new Error('MICA_SESSION_SERVICE_URL must be a valid URL');
-  }
-  const loopback =
-    url.hostname === 'localhost' || url.hostname === '127.0.0.1' || url.hostname === '[::1]' || url.hostname === '::1';
-  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback)) {
-    throw new Error('MICA_SESSION_SERVICE_URL must use https, or http only for localhost/127.0.0.1/::1');
-  }
-  return url;
-}
-
 function endpoint(base: URL, path: string): string {
-  return new URL(path.replace(/^\//, ''), base.href.replace(/\/?$/, '/')).toString();
+  return new URL(path.replace(/^\//, ''), base).toString();
 }
 
 async function requestJson(fetchImpl: FetchLike, url: string, init: RequestInit, signal?: AbortSignal): Promise<any> {
@@ -62,15 +48,14 @@ export async function runCloudCompact(options: {
   token?: string;
   fetchImpl?: FetchLike;
 }): Promise<CloudCompactResult> {
-  const base = validateServiceUrl(
-    options.serviceUrl ?? process.env.MICA_SESSION_SERVICE_URL ?? '',
-  );
-  const token = options.token ?? process.env.MICA_SESSION_SERVICE_TOKEN ?? '';
+  const config = sessionServiceConnection(options.serviceUrl, options.token);
+  const base = sessionServiceBaseUrl(config);
   const fetchImpl = options.fetchImpl ?? fetch;
-  const headers = { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) };
+  const headers = { 'content-type': 'application/json', ...sessionServiceAuthHeaders(config) };
   const path = `/v1/sessions/${encodeURIComponent(options.sessionId)}`;
   let leaseId: string | undefined;
   try {
+    await ensureSessionServiceRegistered(config, fetchImpl);
     const detail = await requestJson(fetchImpl, endpoint(base, path), { method: 'GET', headers }, options.signal);
     const revision = detail?.data?.revision;
     if (!Number.isSafeInteger(revision) || revision < 0)

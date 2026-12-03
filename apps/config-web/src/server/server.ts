@@ -10,6 +10,7 @@ import { resolveConfigWebAdvertisedUrl, resolveConfigWebBindHost } from './publi
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ConfigConflictError, loadConfig } from '@packages/mica-config/configStore.js';
+import { initializeSessionServiceConfig, SESSION_SERVICE_PLUGIN_ID } from '@packages/mica-config/sessionServiceConfig.js';
 import { SettingsServiceError } from '@packages/mica-config/settingsClient.js';
 
 const IDLE_EXIT_DELAY_MS = 30_000;
@@ -38,15 +39,17 @@ export type RunningConfigWebServer = {
 
 /** Dev serves the page through Vite. Both modes use the same API and heartbeat. */
 export async function startConfigWebServer(options: ConfigWebServerOptions): Promise<RunningConfigWebServer> {
+  let startupFailure: string | undefined;
   try {
     // 云模式从服务装载，本机模式从 $MICA_HOME/settings.sqlite3 装载；两条路都不读配置文件。
+    initializeSessionServiceConfig();
     await loadConfig();
   } catch (error) {
-    throw new Error(`配置页无法装载配置：${error instanceof Error ? error.message : String(error)}`);
+    startupFailure = `${error instanceof Error ? error.message : String(error)}。修正 mica-server 设置后，请重新启动 Mica 与配置页。`;
   }
   const preferredPort = options.preferredPort ?? readPreferredPort();
-  const bindHost = resolveConfigWebBindHost();
-  const persistent = process.env.MICA_CONFIG_WEB_PERSIST === '1';
+  const bindHost = startupFailure ? '127.0.0.1' : resolveConfigWebBindHost();
+  const persistent = !startupFailure && process.env.MICA_CONFIG_WEB_PERSIST === '1';
   const dev = process.env.MICA_CONFIG_WEB_DEV === '1';
   const bun = globalThis.Bun;
   if (!bun) throw new Error('Config web server requires Bun runtime');
@@ -67,10 +70,11 @@ export async function startConfigWebServer(options: ConfigWebServerOptions): Pro
     port: dev ? 0 : (preferredPort ?? DEFAULT_CONFIG_WEB_PORT),
     fetch(request: Request, server: Bun.Server<unknown>) {
       const url = new URL(request.url);
+      if (startupFailure && !isLoopbackRecoveryRequest(request, url)) return json({ error: 'Forbidden' }, 403);
       if (url.pathname === CONFIG_WEB_EVENTS_PATH) {
         return server.upgrade(request, { data: {} }) ? undefined : json({ error: 'Upgrade failed' }, 400);
       }
-      if (dev || url.pathname.startsWith('/api/')) return handleConfigApi(request, url);
+      if (dev || url.pathname.startsWith('/api/')) return handleConfigApi(request, url, startupFailure);
       if (url.pathname === '/favicon.ico') return new Response(null, { status: 204 });
       return serveGeneratedStaticAsset(url.pathname) ?? json({ error: 'Config web assets are not built' }, 500);
     },
@@ -118,19 +122,23 @@ export async function startConfigWebServer(options: ConfigWebServerOptions): Pro
     }
     writeConfigWebState({ pid: process.pid, port, host: bindHost, persistent });
     scheduleIdleExit();
-    return { port, url: resolveConfigWebAdvertisedUrl(port), stop };
+    const url = startupFailure ? `http://127.0.0.1:${port}` : resolveConfigWebAdvertisedUrl(port);
+    if (startupFailure) console.error(`${startupFailure}\n配置修复页面：${url}`);
+    return { port, url, stop };
   } catch (error) {
     stop();
     throw error;
   }
 }
 
-export async function handleConfigApi(request: Request, url = new URL(request.url)): Promise<Response> {
+export async function handleConfigApi(request: Request, url = new URL(request.url), startupFailure?: string): Promise<Response> {
   const query = Object.fromEntries(url.searchParams);
   const action = matchHttpAction(url.pathname, request.method, query.view);
   if (action === 404) return json({ error: 'Not found' }, 404);
   if (action === 405) return json({ error: 'Method not allowed' }, 405);
   try {
+    if (startupFailure && request.method !== 'GET' && request.headers.get('content-type')?.split(';')[0] !== 'application/json')
+      return json({ error: 'Expected application/json' }, 415);
     let input: Record<string, unknown> = query;
     if (request.method !== 'GET') {
       const parsed: unknown = await request.json().catch(() => null);
@@ -139,6 +147,7 @@ export async function handleConfigApi(request: Request, url = new URL(request.ur
     } else if (action === 'readSessionConversationPage') {
       input.tail = query.tail === '1';
     }
+    if (startupFailure && !isServiceRecoveryAction(action, input)) return json({ error: startupFailure }, 503);
     return json(await runConfigWebAction(action, input));
   } catch (error) {
     if (error instanceof ConfigConflictError || (error instanceof SettingsServiceError && error.status === 409)) {
@@ -149,6 +158,20 @@ export async function handleConfigApi(request: Request, url = new URL(request.ur
       url.pathname === httpRoutes.readSessionDetails.path ? 404 : 400,
     );
   }
+}
+
+function isLoopbackRecoveryRequest(request: Request, url: URL): boolean {
+  const host = request.headers.get('host');
+  if (url.hostname !== '127.0.0.1' || (host && !/^127\.0\.0\.1(?::\d+)?$/.test(host))) return false;
+  const origin = request.headers.get('origin');
+  return (!origin || /^http:\/\/127\.0\.0\.1(?::\d+)?$/.test(origin)) && request.headers.get('sec-fetch-site') !== 'cross-site';
+}
+
+function isServiceRecoveryAction(action: string, input: Record<string, unknown>): boolean {
+  if (action === 'ping' || action === 'readPluginsDetails') return true;
+  if (input.id !== SESSION_SERVICE_PLUGIN_ID) return false;
+  return action === 'writePluginSettings' || action === 'readPluginStatusRows' || action === 'setPluginEnabled' ||
+    (action === 'runPluginAction' && input.action === 'connect');
 }
 
 function json(value: unknown, status = 200): Response {

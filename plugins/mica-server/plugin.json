@@ -1,0 +1,41 @@
+{
+  "id": "mica-server",
+  "name": "mica-server",
+  "version": "1.0.0",
+  "description": "配置会话服务地址与本机名称。留空地址可使用本地 SQLite。",
+  "icon": "server",
+  "author": "Mica Code",
+  "main": "index.ts",
+  "assets": ["README.md"],
+  "documentationUrl": "https://github.com/qirong77/mica-code/blob/main/plugins/mica-server/README.md",
+  "mica": { "apiVersion": 1 },
+  "requires": ["actions", "settings"],
+  "settings": [
+    {
+      "key": "serverUrl",
+      "type": "text",
+      "label": "会话服务地址",
+      "format": "url",
+      "default": "",
+      "placeholder": "https://sessions.example.com",
+      "description": "填写 Session Service 的基础地址。未通过环境变量指定地址时，留空表示本地模式。"
+    },
+    {
+      "key": "machineName",
+      "type": "text",
+      "label": "本机名称",
+      "default": "",
+      "placeholder": "例如：家里的 Mac",
+      "description": "连接时向服务器登记；请为每台机器填写不同的名称。"
+    }
+  ],
+  "actions": [
+    {
+      "key": "connect",
+      "label": "连接",
+      "description": "用已保存的设置登记本机并确认名称可用。",
+      "tone": "primary",
+      "requiresSavedSettings": true
+    }
+  ]
+}

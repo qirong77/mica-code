@@ -39,7 +39,7 @@
 结构、坏任务或重复 id 都会报错，不会先丢掉条目再保存。
 
 旧形态（`plans` / `stages`）不再由排期运行时读取：这里只认 `version: 1` + `tasks`，旧文件显示为空，写盘会拒绝。
-导出的 JSON 与 `qirong-application/apps/gantt` 同形（`title` / `scale` / `tasks`），两边可以互相导入。
+导出的 JSON 是通用的甘特结构（`title` / `scale` / `tasks`），任何认这套字段的甘特图工具都能直接导入。
 
 ## 机读接口
 

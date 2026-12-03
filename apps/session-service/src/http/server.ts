@@ -1,6 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { createApplicationService, translateStorageError, type ApplicationService } from '../application/service.js';
-import { JSON_LIMIT, ServiceError, invalid, type ObjectStore, type SessionRepository, type SettingsRepository } from '../application/ports.js';
+import { JSON_LIMIT, ServiceError, invalid, type MachineRepository, type ObjectStore, type SessionRepository, type SettingsRepository } from '../application/ports.js';
+import { registerMachine } from '../application/machines.js';
 import { putSetting, settingKey } from '../application/settings.js';
 import { lifecycleRoute } from './lifecycle-routes.js';
 import { pluginDataRoute, putPluginData, type PluginDataRepository } from './plugin-data.js';
@@ -11,6 +12,7 @@ export interface HttpServerOptions {
   objectMaxBodyBytes?: number;
   pluginData?: PluginDataRepository;
   settings?: SettingsRepository;
+  machines?: MachineRepository;
 }
 
 const OBJECT_LIMIT = 64 * 1024 * 1024;
@@ -153,6 +155,11 @@ export function createSessionServer(
       }
       if (token && bearer(request) !== token) {
         sendJson(response, 401, { ok: false, error: { code: 'unauthorized', message: 'Unauthorized' } });
+        return;
+      }
+      if (method === 'POST' && path === '/v1/machines/register' && options.machines) {
+        const body = await readJson(request, Math.min(maxBodyBytes, 4096));
+        sendJson(response, 200, { ok: true, data: registerMachine(options.machines, body) });
         return;
       }
       const pluginRoute = pluginDataRoute(path);

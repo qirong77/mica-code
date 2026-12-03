@@ -2,11 +2,13 @@
 
 `mica-config` 负责 Mica Code 的 provider 配置、本地状态数据读取、更新和 provider 模型列表加载。
 
-**没有配置文件。** 配置是账号级文档：设置 `MICA_SESSION_SERVICE_URL` 时存在 Session Service 的
+**没有模型配置 JSON 文件。** 配置是账号级文档：配置 Session Service 地址时存在服务端的
 `app_settings` 里（`GET/PUT /v1/settings/:key`）；没有服务地址时存在 `$MICA_HOME/settings.sqlite3`
 的 `settings` 表里（同一个 key/revision 语义）。进程启动时 `await micaConfig.load()` 装载一次，
 之后读内存快照；写入串行排队，revision 冲突显式报错。文档缺失时以 `default.json` 作为初始内容。
 本地状态默认位于：`~/.mica/storage.json`，保存共享输入框历史、用户偏好和使用记录。模型和 effort 的运行态选择不写入本地状态。
+
+`sessionServiceConfig.ts` 是设置与会话共用的存储选择器：启动时优先使用显式环境 URL（仅 HTTPS 或回环 HTTP，可带显式 token），否则读取 `$MICA_HOME/plugin-settings/mica-server.json` 的 `serverUrl` / `machineName`。插件使用 HTTP 或 HTTPS 直连，不读取或发送 token，第一次请求先登记本机；空地址选本地，登记失败不回退。进程内固定目标，切换服务后需重启。
 
 默认的 `~/.mica` 目录名是构建期的品牌化值：由根 `mica.build.env` 的 `MICA_CONFIG_DIR_NAME` 经 `bun build --define` 注入，经 `brand.ts` 暴露为 `CONFIG_DIR_NAME`。`MICA_HOME` 环境变量显式设置时始终优先；路径解析统一走 `brand.ts` 的 `resolveMicaHome`/`resolveMicaHomePath`。
 

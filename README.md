@@ -146,9 +146,7 @@ MICA_CLI_PATH="$HOME/.local/bin/mica-dev/mica" \
 
 ### 自动化与客户端集成
 
-在每台电脑的 **设置 → 插件 → mica-cloud** 填写相同的服务器地址和密码。已有日本实例密码的用户可填 `https://qirong77.com/mica-sync-api`，自建实例使用自己的 `combined` 服务地址。JSON 文件同步（`syncEnabled`）默认开启，填好凭据后自动同步会话和配置，并登记本机设备。[自建服务部署指南](https://github.com/qirong77/mica-code/blob/main/apps/sync/README.md)
-
-两台电脑填同一组地址和密码即可注册设备并同步 JSON。输入框上方工具条最左侧的「设备」只列本机和在线设备；选择其它设备目前只提示「当前功能还未实现」，不会切换会话或执行端。关闭插件总开关会同时停止 JSON 同步和设备注册。[设置与升级步骤](https://github.com/qirong77/mica-code/blob/main/plugins/cloud-sync/README.md)
+如需使用 Session Service，在 **设置 → 插件 → mica-server** 填写服务地址和本机名称，再点击 **连接** 验证登记。同一服务内每台机器需要不同的名称；留空地址使用本地 SQLite，不同步旧文件。[插件设置与故障排查](plugins/mica-server/README.md)
 
 配置好模型后，在项目目录运行一次任务，或把结构化事件交给其他程序：
 

@@ -308,8 +308,8 @@ describe('config web sessions', () => {
       session.id = `20260801-fallback-${name}`;
       session.snapshot.role = name;
       micaSession.createStore().save(session);
-      const path = join(micaSession.dir, `${session.id}.json`);
-      const before = readFileSync(path, 'utf-8');
+      const store = new micaSession.SessionStore();
+      const before = store.statSignature(session.id);
 
       const reference = sessions.getSessionSystemPrompt(session.id);
       expect(reference.prompt).toBe('');
@@ -322,7 +322,7 @@ describe('config web sessions', () => {
         referenceOnly: true, tokens: 0,
       });
       expect(JSON.parse(sessions.getSessionContent(session.id).content).snapshot.systemPrompt).toBeUndefined();
-      expect(readFileSync(path, 'utf-8')).toBe(before);
+      expect(store.statSignature(session.id)).toBe(before);
     },
   );
 

@@ -1,43 +1,39 @@
-import { describe, expect, it, vi } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Message } from '@earendil-works/pi-ai';
-import type { IMicaConfig } from '@packages/mica-config/index.js';
+import { loadConfig } from '@packages/mica-config/index.js';
+import { seedLocalSettings } from '@packages/mica-config/settingsTestFixture.js';
 import { micaPlugin } from '@packages/mica-plugin/index.js';
 import type { PluginIdleCompactOutcome, PluginTurnPrepareEvent } from '@packages/mica-plugin/index.js';
 import { micaSession } from '@packages/mica-session/index.js';
 import { assistant, toolBatch, user } from '@packages/mica-context/testFixtures.js';
 import type { AgentRuntimeSnapshot } from '../agent/AgentRuntime.js';
 
-const testConfig: IMicaConfig = {
-  provider: 'test-provider',
-  model: 'test-model',
-  effort: 'none',
-  contextWindowSize: 1000,
-  providers: [
-    {
-      id: 'test-provider',
-      api_base: 'https://example.com/v1',
-      api_key: 'test-key',
-      protocol: 'openai_chat_completions',
-      models: ['test-model', 'other-model'],
-      supportsEffort: false,
-    },
-  ],
-};
+const tempHome = mkdtempSync(join(tmpdir(), 'mica-turn-prepare-'));
 
-vi.mock('@packages/mica-config/index.js', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@packages/mica-config/index.js')>();
-  return {
-    ...actual,
-    micaConfig: {
-      ...actual.micaConfig,
-      get: () => testConfig,
-      update: () => testConfig,
-      resetSessionModelDefaults: () => testConfig,
-      prepareSessionModelDefaults: async () => testConfig,
-      assertValid: () => {},
-      getModelRule: () => ({ contextSize: 400_000 }),
+beforeAll(async () => {
+  vi.stubEnv('MICA_HOME', tempHome);
+  vi.stubEnv('MICA_SESSION_SERVICE_URL', '');
+  seedLocalSettings(tempHome, {
+    config: {
+      providers: [{
+        id: 'test-provider',
+        api_base: 'https://example.com/v1',
+        api_key: 'test-key',
+        protocol: 'openai_chat_completions',
+        models: ['test-model', 'other-model'],
+        supportsEffort: false,
+      }],
     },
-  };
+  });
+  await loadConfig();
+});
+
+afterAll(() => {
+  vi.unstubAllEnvs();
+  rmSync(tempHome, { recursive: true, force: true });
 });
 
 /** 一条像真的会话：若干轮「用户请求 + 两批工具调用 + 一条回答」。 */

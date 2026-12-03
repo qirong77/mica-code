@@ -5,7 +5,8 @@ import { SqliteRepository, type SessionRepository } from './repository.js';
 import { assertUserId, directory } from './paths.js';
 import { SqlitePluginDataRepository, type PluginDataRepository } from './plugin-data.js';
 import { SqliteSettingsRepository } from './settings.js';
-import type { SettingsRepository } from '../application/ports.js';
+import { SqliteMachineRepository } from './machines.js';
+import type { MachineRepository, SettingsRepository } from '../application/ports.js';
 
 export interface SessionDatabase {
   readonly userId: string;
@@ -13,6 +14,7 @@ export interface SessionDatabase {
   readonly sessions: SessionRepository;
   readonly pluginData: PluginDataRepository;
   readonly settings: SettingsRepository;
+  readonly machines: MachineRepository;
   close(): void;
 }
 
@@ -29,6 +31,7 @@ export async function openUserDatabase(dataRoot: string, userId: string): Promis
       sessions: new SqliteRepository(sqlite, userId),
       pluginData: new SqlitePluginDataRepository(sqlite, userId),
       settings: new SqliteSettingsRepository(sqlite, userId),
+      machines: new SqliteMachineRepository(sqlite),
       close: () => sqlite.close(),
     };
   } catch (error) {

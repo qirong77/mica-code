@@ -70,6 +70,13 @@ export interface SettingsRepository {
   putSetting(key: string, value: unknown, expectedRevision?: number): SettingRecord;
 }
 
+export type MachineRegistration = { machineId: string; machineName: string };
+
+export interface MachineRepository {
+  /** Registers or renames atomically. Null means another machine already owns the normalized name. */
+  register(machine: MachineRegistration, nameKey: string): MachineRegistration | null;
+}
+
 export interface StoredObject {
   hash: string;
   size: number;

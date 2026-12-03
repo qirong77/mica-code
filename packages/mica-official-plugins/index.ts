@@ -1,13 +1,13 @@
 import type { MicaPlugin } from '@packages/mica-plugin/index.js';
 import askSetup from '../../plugins/ask/index.js';
 import browserCookieSyncSetup from '../../plugins/browser-cookie-sync/index.js';
-import cloudSyncSetup from '../../plugins/cloud-sync/index.js';
 import commitSetup from '../../plugins/commit/index.js';
 import computerUseSetup from '../../plugins/computer-use/index.js';
 import connectionsSetup from '../../plugins/connections/index.js';
 import floatingWindowSetup from '../../plugins/floatingwindow/index.js';
 import globalSearchSetup from '../../plugins/global-search/index.js';
 import maccySetup from '../../plugins/mica-maccy/index.js';
+import micaServerSetup from '../../plugins/mica-server/index.js';
 import memorySetup from '../../plugins/memory/index.js';
 import quickButtonsSetup from '../../plugins/quick-buttons/index.js';
 import replyDigestSetup from '../../plugins/reply-digest/index.js';
@@ -33,7 +33,7 @@ const officialSetups: Record<string, MicaPlugin['setup']> = {
   'session-compact': sessionCompactSetup,
   ask: askSetup,
   'browser-cookie-sync': browserCookieSyncSetup,
-  'cloud-sync': cloudSyncSetup,
+  'mica-server': micaServerSetup,
   commit: commitSetup,
   'web-search': webSearchSetup,
   todo: todoSetup,

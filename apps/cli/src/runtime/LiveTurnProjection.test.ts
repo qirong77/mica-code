@@ -1,7 +1,6 @@
-import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { afterEach, expect, it, vi } from 'vitest';
-import { micaSession, type LiveTurnDisplay } from '@packages/mica-session/index.js';
+import { afterEach, beforeAll, expect, it, vi } from 'vitest';
+import { readLocalLiveTurn, readLocalTurnLease } from '@packages/mica-session/index.js';
+import { loadConfig } from '@packages/mica-config/index.js';
 import { AgentRuntime, type AgentRuntimeSnapshot } from '../agent/AgentRuntime.js';
 import { SessionController } from '../session/SessionController.js';
 import { HeadlessTurnExecutor } from './HeadlessTurnExecutor.js';
@@ -11,6 +10,10 @@ import { setActiveContext } from '../app/activeContext.js';
 import { micaCommands } from '@packages/mica-commands/index.js';
 import { micaPlugin } from '@packages/mica-plugin/index.js';
 import type { MicaUiConversationMessage } from '@packages/mica-ui/index.js';
+
+beforeAll(async () => {
+  await loadConfig();
+});
 
 afterEach(() => {
   vi.useRealTimers();
@@ -36,13 +39,14 @@ function fixture() {
   vi.spyOn(agent, 'isRunning', 'get').mockReturnValue(true);
   const controller = new SessionController({ agent, ui: { restore: () => {} } });
   const id = controller.getCurrentSessionId();
-  const livePath = join(micaSession.dir, '.turn-locks', `${id}.live`);
-  const read = () => JSON.parse(readFileSync(livePath, 'utf8')) as LiveTurnDisplay & { sequence: number };
+  const peek = () => readLocalLiveTurn(id);
+  const read = () => peek()!;
   return {
     agent,
     controller,
     snapshot,
-    livePath,
+    id,
+    peek,
     read,
     setHistory: (messages: MicaUiConversationMessage[]) => {
       history = messages;
@@ -52,7 +56,7 @@ function fixture() {
 
 it('rolls back failed attempts, never exports tool payloads, and bounds escaped UTF-8 and rows', () => {
   vi.useFakeTimers();
-  const { agent, controller, read, livePath } = fixture();
+  const { agent, controller, read, peek } = fixture();
   const lease = controller.acquireTurnLease()!;
   const live = new LiveTurnProjection(lease, agent, controller);
   try {
@@ -64,10 +68,10 @@ it('rolls back failed attempts, never exports tool payloads, and bounds escaped 
     live.text('bad'.repeat(60_000));
     live.thinking('failed');
     events.emit('toolCall', { id: 'secret-id', name: 'tool', args: 'secret-args' });
-    expect(existsSync(livePath)).toBe(false);
+    expect(Boolean(peek())).toBe(false);
     vi.advanceTimersByTime(250);
     expect(read()).toMatchObject({ sequence: 1, textTruncated: true });
-    expect(readFileSync(livePath, 'utf8')).not.toContain('secret');
+    expect(JSON.stringify(read())).not.toContain('secret');
     events.emit('thinkingRollback');
     events.emit('textRollback');
     vi.advanceTimersByTime(250);
@@ -89,8 +93,8 @@ it('rolls back failed attempts, never exports tool payloads, and bounds escaped 
     expect(read().activity).toHaveLength(20);
     expect(read().activity[0]).toMatchObject({ kind: 'tool', status: 'error', finishedAt: expect.any(Number) });
     expect(read().text.endsWith('tail')).toBe(true);
-    expect(readFileSync(livePath, 'utf8')).not.toContain('secret');
-    expect(readFileSync(livePath).length).toBeLessThan(512 * 1024);
+    expect(JSON.stringify(read())).not.toContain('secret');
+    expect(Buffer.byteLength(JSON.stringify(read()))).toBeLessThan(512 * 1024);
   } finally {
     live.close();
     lease.release();
@@ -98,7 +102,7 @@ it('rolls back failed attempts, never exports tool payloads, and bounds escaped 
 });
 
 it.each([false, true])('headless publishes only saved turns; no-save=%s', async (noSave) => {
-  const { agent, controller, snapshot, livePath, read, setHistory } = fixture();
+  const { agent, controller, snapshot, id, peek, read, setHistory } = fixture();
   let finished!: () => void;
   const idle = new Promise<void>((resolve) => {
     finished = resolve;
@@ -110,8 +114,8 @@ it.each([false, true])('headless publishes only saved turns; no-save=%s', async 
       agent.events.emit('thinking', 'thought');
       if (noSave) {
         expect((agent.events.all.get('thinking') ?? []).length).toBe(0);
-        expect(existsSync(livePath)).toBe(false);
-        expect(existsSync(livePath.replace(/\.live$/, '.lock'))).toBe(false);
+        expect(Boolean(peek())).toBe(false);
+        expect(Boolean(readLocalTurnLease(id))).toBe(false);
       } else {
         await vi.waitFor(() => expect(read()).toMatchObject({ baseRevision: 1, savedRevision: 1, text: 'first' }));
         snapshot.activeThinking = {
@@ -131,7 +135,7 @@ it.each([false, true])('headless publishes only saved turns; no-save=%s', async 
         agent.events.emit('text', 'second');
         await vi.waitFor(() => expect(read()).toMatchObject({ baseRevision: 3, savedRevision: 3, text: 'second' }));
         await vi.waitFor(() => expect(read().activity[0]).toMatchObject({ text: 'thought' }));
-        expect(readFileSync(livePath, 'utf8')).not.toContain('private');
+        expect(JSON.stringify(read())).not.toContain('private');
       }
     } catch (error) {
       fail = error;
@@ -148,16 +152,16 @@ it.each([false, true])('headless publishes only saved turns; no-save=%s', async 
   await executor.start({ id: 'input', source: 'ui', text: 'input', content: 'input', createdAt: Date.now() });
   await idle;
   if (fail) throw fail;
-  expect(existsSync(livePath)).toBe(false);
+  expect(Boolean(peek())).toBe(false);
   await executor.runIdleMaintenance(async () => {
-    expect(existsSync(livePath)).toBe(false);
+    expect(Boolean(peek())).toBe(false);
   }, undefined);
 });
 
 it.each([false, true])(
   'keeps the TUI checkpoint on an auxiliary save, not twice at finalization (error=%s)',
   async (error) => {
-    const { agent, controller, read, livePath } = fixture();
+    const { agent, controller, read, peek } = fixture();
     const session = {
       uiState: {
         conversationMessages: [],
@@ -203,6 +207,6 @@ it.each([false, true])(
     const messages = controller.getConversationMessages().filter((m) => m.role === 'assistant');
     expect(messages).toHaveLength(1);
     expect(messages[0]!.content).toBe(error ? 'first' : 'firstsecond');
-    expect(existsSync(livePath)).toBe(false);
+    expect(Boolean(peek())).toBe(false);
   },
 );

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { hostname } from 'node:os';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, linkSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { resolveMicaHomePath } from './brand.js';
 import { writeTextFileAtomic } from './atomicWrite.js';
 
@@ -104,8 +105,23 @@ export function ensureMachineIdentity(path = machineIdentityPath()): MicaMachine
     createdAt: new Date().toISOString(),
     previousIds: [],
   };
-  writeTextFileAtomic(path, `${JSON.stringify(identity, null, 2)}\n`);
-  return identity;
+  // Atomically publish a complete file if absent. Other starters read the same winner.
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  const temp = `${path}.${randomUUID()}.tmp`;
+  try {
+    writeFileSync(temp, `${JSON.stringify(identity, null, 2)}\n`, { mode: 0o600, flag: 'wx' });
+    try {
+      linkSync(temp, path);
+      return identity;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      const winner = readMachineIdentity(path);
+      if (!winner) throw new Error('Invalid machine identity; repair machine.json before continuing');
+      return winner;
+    }
+  } finally {
+    rmSync(temp, { force: true });
+  }
 }
 
 export function writeMachineIdentity(

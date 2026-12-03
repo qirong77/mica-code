@@ -1,3 +1,4 @@
+import { ensureSessionServiceRegistered, sessionServiceAuthHeaders, sessionServiceBaseUrl, sessionServiceConnection, sessionServiceEnabled } from '@packages/mica-config/sessionServiceConfig.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type { PersistedSession, SessionStoreLike, SessionSummary } from './sessionStore.js';
 import { decodeCloudSession, encodeCloudSession } from './cloud-codec.js';
@@ -5,9 +6,7 @@ import { decodeCloudSession, encodeCloudSession } from './cloud-codec.js';
 const LEASE_MS = 30_000;
 type Json = Record<string, unknown>;
 
-export function cloudSessionEnabled(): boolean {
-  return process.env.MICA_SESSION_SERVICE_URL !== undefined;
-}
+export { sessionServiceEnabled as cloudSessionEnabled };
 
 export class CloudSessionError extends Error {
   constructor(
@@ -21,27 +20,15 @@ export class CloudSessionError extends Error {
 
 export class CloudSessionClient {
   private readonly base: URL;
-  constructor(
-    raw = process.env.MICA_SESSION_SERVICE_URL ?? '',
-    private readonly token = process.env.MICA_SESSION_SERVICE_TOKEN ?? '',
-    private readonly transport: typeof fetch = fetch,
-  ) {
-    try {
-      this.base = new URL(raw);
-    } catch {
-      throw new Error('MICA_SESSION_SERVICE_URL must be a valid URL');
-    }
-    const local = ['localhost', '127.0.0.1', '[::1]'].includes(this.base.hostname);
-    if (this.base.protocol !== 'https:' && !(this.base.protocol === 'http:' && local))
-      throw new Error('MICA_SESSION_SERVICE_URL requires HTTPS or loopback HTTP');
-    if (this.base.username || this.base.password || this.base.search || this.base.hash)
-      throw new Error('MICA_SESSION_SERVICE_URL cannot contain credentials, a query, or a fragment');
-    this.base.pathname = this.base.pathname.replace(/\/?$/, '/');
+  private readonly config: ReturnType<typeof sessionServiceConnection>;
+  constructor(raw?: string, token?: string, private readonly transport: typeof fetch = fetch) {
+    this.config = sessionServiceConnection(raw, token);
+    this.base = sessionServiceBaseUrl(this.config);
   }
 
   private async request<T>(path: string, body?: Json | Uint8Array, binary = false): Promise<T> {
-    const headers = new Headers();
-    if (this.token) headers.set('authorization', `Bearer ${this.token}`);
+    await ensureSessionServiceRegistered(this.config, this.transport);
+    const headers = new Headers(sessionServiceAuthHeaders(this.config));
     if (body !== undefined)
       headers.set('content-type', body instanceof Uint8Array ? 'application/octet-stream' : 'application/json');
     let response: Response;
@@ -78,8 +65,10 @@ export class CloudSessionClient {
   detail(id: string): Promise<unknown> {
     return this.request(this.session(id));
   }
-  list(limit: number): Promise<{ sessions: unknown[] }> {
-    return this.request(`v1/sessions?limit=${limit}`);
+  list(limit: number, cursor?: string): Promise<{ sessions: unknown[]; nextCursor?: string | null }> {
+    const query = new URLSearchParams({ limit: String(limit) });
+    if (cursor !== undefined) query.set('cursor', cursor);
+    return this.request(`v1/sessions?${query}`);
   }
   recordAccountReceipt(body: Record<string, unknown>): Promise<unknown> {
     return this.request('v1/usage', body);

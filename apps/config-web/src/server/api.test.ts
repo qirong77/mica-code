@@ -13,32 +13,32 @@ beforeAll(async () => {
   vi.stubEnv('MICA_HOME', home);
   vi.resetModules();
   handle = (await import('./server.js')).handleConfigApi;
-  mkdirSync(join(home, 'sessions'), { recursive: true });
+  vi.stubEnv('MICA_SESSION_SERVICE_URL', undefined);
+  vi.stubEnv('MICA_SESSION_SERVICE_TOKEN', undefined);
+  const { micaSession } = await import('@packages/mica-session/index.js');
   const time = '2026-08-01T00:00:00.000Z';
-  writeFileSync(
-    join(home, 'sessions', `${id}.json`),
-    JSON.stringify({
-      version: 1,
-      id,
-      title: 'HTTP session',
-      createdAt: time,
-      updatedAt: time,
-      cwd: home,
-      turnState: 'completed',
-      snapshot: {
-        messageFormat: 'pi-ai-v1',
-        providerId: 'test',
-        protocol: 'openai_responses',
-        model: 'test',
-        effort: 'high',
-        role: 'default',
-        systemPrompt: 'system',
-        conversationMessages: [],
-        usageHistory: [],
-        messages: ['one', 'two', 'three'].map((content, timestamp) => ({ role: 'user', content, timestamp })),
-      },
-    }),
-  );
+  micaSession.createStore().save({
+    version: 1,
+    id,
+    title: 'HTTP session',
+    createdAt: time,
+    updatedAt: time,
+    cwd: home,
+    turnState: 'completed',
+    snapshot: {
+      messageFormat: 'pi-ai-v1',
+      providerId: 'test',
+      protocol: 'openai_responses',
+      model: 'test',
+      effort: 'high',
+      role: 'default',
+      systemPrompt: 'system',
+      conversationMessages: [],
+      usageHistory: [],
+      lastUsage: undefined,
+      messages: ['one', 'two', 'three'].map((content, timestamp) => ({ role: 'user', content, timestamp })),
+    },
+  });
 });
 afterEach(() => vi.unstubAllGlobals());
 afterAll(() => {
@@ -70,6 +70,45 @@ describe('config HTTP actions', () => {
     expect(first.items.map((item) => item.content)).toEqual(['system', 'one']);
     expect(last.items.map((item) => item.content)).toEqual(['two', 'three']);
     expect(await client.readSessionItem(id, 3)).toEqual(last.items[0]);
+  });
+
+  it('uses SQLite for the list without server settings', async () => {
+    expect(await (await request(httpRoutes.readSessionsDetails.path)).json()).toMatchObject({
+      root: join(home, 'session.sqlite3'), sessions: [{ id, title: 'HTTP session' }],
+    });
+  });
+
+  it('selects the plugin endpoint without env, paginates and does not fall back to SQLite', async () => {
+    const pluginPath = join(home, 'plugin-settings', 'mica-server.json');
+    mkdirSync(join(home, 'plugin-settings'), { recursive: true });
+    writeFileSync(pluginPath, JSON.stringify({ serverUrl: 'https://configured.example.test', machineName: 'config-web-test' }));
+    const urls: string[] = [];
+    vi.stubGlobal('fetch', async (url: URL, init: RequestInit) => {
+      expect(url.origin).toBe('https://configured.example.test');
+      urls.push(url.pathname + url.search);
+      if (url.pathname === '/v1/machines/register') {
+        expect(init.method).toBe('POST');
+        return Response.json({ ok: true, data: JSON.parse(String(init.body)) });
+      }
+      if (url.pathname === '/v1/sessions') {
+        const next = url.searchParams.has('cursor');
+        return Response.json({ ok: true, data: {
+          sessions: [{ id: next ? 'cloud-2' : 'cloud-1', title: 'Cloud session', updatedAt: 1 }],
+          nextCursor: next ? null : 'page two',
+        } });
+      }
+      return Response.json({ ok: false, error: { code: 'not_found' } }, { status: 404 });
+    });
+    try {
+      expect(await (await request(httpRoutes.readSessionsDetails.path)).json()).toMatchObject({
+        root: 'Session Service', sessions: [{ id: 'cloud-1' }, { id: 'cloud-2' }],
+      });
+      expect((await request(`${httpRoutes.readSessionDetails.path}?id=${id}`)).status).toBe(404);
+      expect((await request(httpRoutes.writeSession.path, { method: 'PUT', body: JSON.stringify({ id, content: '{}' }) })).status).toBe(400);
+      expect(urls).toEqual(['/v1/machines/register', '/v1/sessions?limit=500', '/v1/sessions?limit=500&cursor=page+two', `/v1/sessions/${id}`]);
+    } finally {
+      rmSync(pluginPath, { force: true });
+    }
   });
 
   it('creates, edits and deletes a role through its existing HTTP resource', async () => {

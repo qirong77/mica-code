@@ -1,0 +1,80 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { PluginActionHandler } from '@packages/mica-plugin/PluginActions.js';
+import setup from './index.js';
+
+const homes: string[] = [];
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+  for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true });
+});
+
+function fixture(values: Record<string, string>) {
+  const home = mkdtempSync(join(tmpdir(), 'mica-server-plugin-'));
+  homes.push(home);
+  vi.stubEnv('MICA_HOME', home);
+  let handler: PluginActionHandler | undefined;
+  setup({
+    settings: { get: () => values },
+    actions: { register: (key, next) => {
+      expect(key).toBe('connect');
+      handler = next;
+      return { dispose() {} };
+    } },
+  });
+  if (!handler) throw new Error('connect action was not registered');
+  const connect = handler;
+  return () => connect({ values: { serverUrl: 'https://draft.invalid', machineName: 'Unsaved' } });
+}
+
+describe('mica-server plugin', () => {
+  it('does not connect when the server address is blank, preserving local mode', async () => {
+    const fetchSpy = vi.fn();
+    vi.stubGlobal('fetch', fetchSpy);
+    await expect(fixture({ serverUrl: '', machineName: 'Laptop' })()).resolves.toEqual({
+      message: '未填写服务地址，保持本地模式。',
+    });
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('registers the stable local machine id without an auth header', async () => {
+    const requests: Request[] = [];
+    vi.stubGlobal('fetch', async (input: URL | RequestInfo, init?: RequestInit) => {
+      requests.push(new Request(input, init));
+      return Response.json({ ok: true, data: { machineId: JSON.parse(String(init?.body)).machineId, machineName: 'Office Mac' } });
+    });
+    const connect = fixture({ serverUrl: 'http://127.0.0.1:9877', machineName: ' Office Mac ' });
+    expect(requests).toHaveLength(0);
+    await expect(connect()).resolves.toEqual({
+      message: '已连接会话服务，本机名称登记成功。',
+    });
+    expect(requests).toHaveLength(1);
+    expect(requests[0]!.url).toBe('http://127.0.0.1:9877/v1/machines/register');
+    expect(requests[0]!.headers.has('authorization')).toBe(false);
+    const body = await requests[0]!.json() as { machineId: string; machineName: string };
+    expect(body.machineId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(body.machineName).toBe('Office Mac');
+  });
+
+  it('can retry a server name conflict with corrected settings and the same local identity', async () => {
+    const ids: string[] = [];
+    vi.stubGlobal('fetch', async (_url: URL, init: RequestInit) => {
+      const data = JSON.parse(String(init.body)) as { machineId: string; machineName: string };
+      ids.push(data.machineId);
+      return data.machineName === 'Office Mac' ? Response.json(
+        { ok: false, error: { code: 'machine_name_conflict' } },
+        { status: 409 },
+      ) : Response.json({ ok: true, data });
+    });
+    const values = { serverUrl: 'https://sessions.example.test', machineName: 'Office Mac' };
+    const connect = fixture(values);
+    await expect(connect()).rejects.toThrow('already in use');
+    values.machineName = 'Travel Mac';
+    await expect(connect()).resolves.toMatchObject({ message: expect.any(String) });
+    expect(ids).toEqual([expect.any(String), ids[0]]);
+  });
+});

@@ -9,9 +9,9 @@
 
 `browser-cookie-sync` 通过随包 Chrome 扩展与本机口令服务自动双向同步 cookie，不读取 Chrome 数据库；安装说明与安全边界见 [Browser Cookie Sync](browser-cookie-sync/README.md)。
 
-**mica-cloud**（`cloud-sync`）用同一组 `serverUrl` 和 `password` 提供 JSON 同步和设备注册（目前不执行远程会话）。文件同步（`syncEnabled`）默认开启，按内容变更加密同步会话、配置和 Projects 侧栏元数据；不会上传项目文件。Projects 的分组树、会话归属和组内顺序按稳定 ID 合并；置顶、项目文件、会话 `cwd` 与执行机器仍是本机 / 会话数据，不会因侧栏同步被覆盖。普通 JSON 冲突时采用 `updatedAt` 更新的版本，时间相同取服务端版本。会话保留创建机器的 `originMachineId`。
+**[mica-server](mica-server/README.md)** 只有 `serverUrl` 和 `machineName` 两项设置，不配置或发送 token。填写服务地址和本机名称后，可以点「连接」登记设备并确认名称可用。设备通过 `POST /v1/machines/register` 登记，名称由服务端保证唯一，重名时换个名称再试。设备登记不是认证，只适用于可信网络；不要把无鉴权服务暴露到公网。插件不执行远程会话，也不复制、合并或同步会话文件。
 
-没有连接按钮：两端填好同一组地址和密码就自动注册设备并开始同步，清掉凭据就停止。输入框上方工具条最左侧的「设备」列出在线电脑，选中其它设备后弹窗提示「当前功能还未实现」，不跳转、不改当前对话。停用插件会同时释放 JSON 同步和设备注册。[设置与升级步骤](https://github.com/qirong77/mica-code/blob/main/plugins/cloud-sync/README.md)
+没有服务器配置时，宿主使用 `$MICA_HOME/session.sqlite3`；配置非空地址后，会话、用量和插件会话状态由 Session Service 的 SQLite 承载，服务不可用时不会回落本地。旧 JSON 会话、索引和文件同步副本不导入、不迁移、不双写。
 
 [Long Reply Digest](reply-digest/README.md) 在成功回合结束后识别过长的 Agent 回复，先展示运行中摘要卡，再调用模型并原位更新简短摘要；失败或取消会停止运行态，各轮摘要分别保留，短回复不会额外调用模型。
 
@@ -21,7 +21,7 @@
 
 所有插件（含用户插件和一次性动作）自动接入宿主的 `operation.start/finish` 元数据日志， 新信封绑定装载版本及 pid/generation，后台重复 success/skipped/waiting合并为每分钟心跳计数；首次终态、失败、取消与状态转换不采样。覆盖工具/命令、面板/动作、菜单、后台 tick、数据、hook 与装配/释放；独立 MCP/launcher 不依赖主对话轨迹。内部步骤可调用 `ctx.operations?.run('固定操作名', task, { signal })`。禁止传正文、命令、路径、地址或异常原文；处理器完成不代表业务验收。随包页面/卡片/启动器的实际曝光与点击由共享容器记录，预取和轮询不算曝光。
 
-[Subagent](subagent/README.md) 派一个独立的 mica 会话去干活并观测它：子会话是常驻的 `mica app-server` 进程，四个动词一个主语（`drive` / `inspect` / `wait` / `stop`），读内容按成本分三档（`inspect` 的 `turns` → `grep` → `transcript`），`inspect({ full: true })` 一次收齐全部结论。它还**反向汇报**：轮次结束、进程退出、停滞都记成一条动态，父会话下一轮开工时由 prompt 段落注入一次、读后即清；`subagent_wait` 超时会把条件登记成后台提醒，所以长任务不必把父会话钉在阻塞等待上。桌面端右侧面板与输入框上方的状态行让用户能直接看住、打断、收掉这些进程；空闲回收与 `subagent_drive`（`thread/resume` 接管任意已落盘会话——用户自己的会话、别处收掉的子会话都行——历史从会话文件补）负责让它们既不常驻烧内存，也不至于丢了线索。
+[Subagent](subagent/README.md) 派一个独立的 mica 会话去干活并观测它：子会话是常驻的 `mica app-server` 进程，四个动词一个主语（`drive` / `inspect` / `wait` / `stop`），读内容按成本分三档（`inspect` 的 `turns` → `grep` → `transcript`），`inspect({ full: true })` 一次收齐全部结论。它还**反向汇报**：轮次结束、进程退出、停滞都记成一条动态，父会话下一轮开工时由 prompt 段落注入一次、读后即清；`subagent_wait` 超时会把条件登记成后台提醒，所以长任务不必把父会话钉在阻塞等待上。桌面端右侧面板与输入框上方的状态行让用户能直接看住、打断、收掉这些进程；空闲回收与 `subagent_drive`（`thread/resume` 接管任意已持久化会话——用户自己的会话、别处收掉的子会话都行）负责让它们既不常驻烧内存，也不至于丢了线索。
 
 面板视图可返回 `cards`（每插件最多 3 张）：`{ id, title, summary?, detail?, tone?, revision, actions?, impressionAction? }`。卡片动作 `{ id, label, key?, tone? }` 复用面板动作通道；`key` 应携带版本并由插件校验，拒绝旧界面执行新内容。`impressionAction` 仅用于记录实际展示，不应产生用户可见操作。清单声明 `desktop.panel.dynamicShortcuts: true` 让快捷区获取卡片视图。卡片里显示摘要，详细清单仍放 `sections`。
 
@@ -290,7 +290,7 @@ const { text } = await llm.request({ purpose: '自动起标题', system, user })
 `{ mode: 'quick', clearToolResultsOnly: true }` 只清理工具输出、保留调用与其它消息；
 `mode: 'quick'` 不传该选项时使用原来的本地清理（压缩区里的调用与结果聚合成一条占位调用、思考丢掉、图片与文档换占位符，
 对话正文与轮次结构不动，不调模型），`mode: 'model'` 把用户与助手的对话交给模型写
-checkpoint 摘要（工具过程不进摘要输入）。它只在能独占写会话文件的常驻宿主里提供——`mica exec`
+checkpoint 摘要（工具过程不进摘要输入）。它只在能取得会话写入租约的常驻宿主里提供——`mica exec`
 不落盘、TUI 走 `/compact`，两边都没有它，插件要当成可选能力。要不要在轮次之外动手由插件自己决定，
 会话压缩插件把它挂在会话菜单上（桌面右键，或远程会话宿主的菜单）；可订阅的客户端信号是 `input:activity`（用户在输入框敲字）与
 `input:focus`（焦点放回输入框）。达到阈值后，插件在模型请求前或轮末通过 `ctx.ask` 询问是否发送交接。选择自动处理后，`withMaintenance({ scope: 'input' })` 在交接与压缩期间暂缓客户端发送，同时保留中止和撤回。`compactIdleHistory({ mode: 'quick', modelAboveTokens, shouldApply })` 在同一租约内暂存并提交有效结果，`appliedModes` 列出实际步骤，`changed` 和 `no-gain` 都会跳过。压缩后再次确认“继续”，`ctx.runtime.submit` 的 `ifIdle` 和 `shouldSubmit` 在宿主接收时复核。没有 `ask` 的宿主保留手动入口。
@@ -327,7 +327,7 @@ checkpoint 摘要（工具过程不进摘要输入）。它只在能独占写会
 `ask` 是「问用户一个问题并等回答」（`ctx.ask.request`）：把一道选择题交给客户端画出来，用户在
 页面上点一个，答案回到**同一次迭代**——不追加消息、不开新一轮。插件给的是题目与选项，等多久、
 用户点了哪个、超时怎么结束都由宿主管；选项上的 `prompt`（选中后作为指令回到工具结果）和
-`command`（选中后当场执行）由插件自己解释。等待期间宿主会在会话文件顶部写 `awaitingInput`，
+`command`（选中后当场执行）由插件自己解释。等待期间宿主会更新会话元数据 `awaitingInput`，
 侧栏据此在会话列表里提醒「这条在等你选」，所以即使用户切到别的会话也不会漏掉。
 官方 Ask 插件的 `ask_user` 默认等待 5 分钟，可在插件设置中调整为 1–60 分钟（单次
 `timeoutMs` 可覆盖）。超时会在原会话提示「等待回复已超时，将先按保守方案实现第一版」，
@@ -677,8 +677,8 @@ macOS 使用非激活式浮窗，唤出搜索时只接收键盘输入，不连�
 后台可以使用 `ctx.sessionList` 更新宿主会话树。
 
 - `ctx.sessionList?.progress({ direction: 'pull', count: 3 })` 显示下载 3 项。上传时传 `'push'`，数量为非负整数。完成、失败或取消时用 `ctx.sessionList?.progress(null)` 清除进度。
-- `ctx.sessionList?.changed()` 通知宿主一批会话文件已实际落盘。宿主合并短时间内的多次通知并增量刷新索引。
-- `ctx.sessionList?.documents` 只包含宿主显式导出的托管小文档；插件可把它传给同步引擎，宿主负责校验、落盘和刷新对应界面。云同步的 Projects 文档键为 `desktop/session-projects.json`。
+- `ctx.sessionList?.changed()` 通知宿主一批会话变更已实际持久化。宿主合并短时间内的多次通知并增量刷新列表。
+- `ctx.sessionList?.documents` 只包含宿主显式导出的托管小文档；插件不得把它当作会话同步或存储后端。存储选择由宿主统一负责。
 
 随包启动器可额外声明 `webContent: { "top": 64 }`（顶部高度为 0–512 的整数），由外壳在同一窗口的顶部区域下方嵌入
 隔离网页视图。此类窗口可调整大小、失焦不隐藏；插件通过 `api.launcher.web` 的 `state()`、
@@ -1154,15 +1154,14 @@ const child = spawn(micaExecutable, ['app-server', '--dir', cwd, '--parent', thi
 // initialize → thread/start（回 thread.id = 子会话 id）→ turn/start / turn/steer / turn/interrupt
 ```
 
-- **`--parent` 决定侧栏位置**：会话文件里的 `parentSessionId` 让桌面端把这条会话嵌在父会话
+- **`--parent` 决定侧栏位置**：会话记录里的 `parentSessionId` 让桌面端把这条会话嵌在父会话
   下面。子会话是独立进程、独立上下文，关掉父会话时由 `ctx.onDispose()` 一并结束。
 - **事件是结构化的**：正文 delta、工具调用与结果、用量、轮次终态都在同一条 stdout 上，
-  不需要读 DOM，也不需要轮询会话文件。
+  不需要读 DOM，也不需要轮询持久化记录。
 - **会话 MCP 随委派继承**：派生的子会话继承父 CLI 显式的 `--mcp-config`、strict 与初始化超时，
   配置路径按父启动目录固定，不随父之后换目录或子 cwd 改变；引用原配置、沿用父 owner，
   不复制凭据、不写用户配置，也不提供桌面插件能力面。并行任务只清理各自创建的控制资源。
-- **会话仍然落盘**：子会话写完第一轮就在 `$MICA_HOME/sessions/` 下出现，桌面侧栏（10s 轮询）
-  和 `/resume` 都能直接打开它——用户能看到，但不必为了看到而操作界面。
+- **会话仍然持久化**：子会话写完第一轮就进入当前存储后端，桌面侧栏和 `/resume` 都能打开它。
 - **一次 spawn 就是一个会话**，不要给一个子进程投两轮以上之外的期望：`turn/start` 在忙时
   会报错，需要排队就用 `turn/steer`（等价的用户操作是按回车）。
 - `subagent_drive` **没有**迭代或 token 参数：不限轮数、不限 token、不限并发、不限嵌套层数。插件里不存在会在会话干到一半时自动中止它的机制（停滞只提醒、空闲回收默认关），要停只能显式 `subagent_stop`（`interrupt` 打断这一轮、`close` 收进程）。
@@ -1179,7 +1178,7 @@ const child = spawn(micaExecutable, ['app-server', '--dir', cwd, '--parent', thi
 
 **接管已有会话用 `thread/resume`，不要用启动参数 `--resume`**：后者在会话不存在时会静默
 退回新建一条，而 attach 的意义是「接的就是那一条」，接不到必须报错。resume 不发通知，
-历史要自己从 `$MICA_HOME/sessions/<id>.json` 的 `snapshot.conversationMessages` 补进投影。
+历史需要从会话存储的展示消息投影补入，不依赖旧 JSON 会话文件。
 
 **读对话要分层，不要一步到位**。`subagent_inspect` 的 `view` 三档：`turns`（每轮一行）→ `grep`（命中行）→
 `transcript`（正文，按字符预算截断），成本差一个数量级。`transcript` 只给用户与助手的

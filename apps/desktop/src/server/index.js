@@ -31,6 +31,7 @@ import {
 } from '../host/remote-access-core.js'
 import { readRemoteAccessPolicy, setRemoteAccessPort } from '../host/remote-access.js'
 import { loadConfig } from '@packages/mica-config/configStore.js'
+import { initializeSessionServiceConfig, SESSION_SERVICE_RECOVERY } from '@packages/mica-config/sessionServiceConfig.js'
 import { createNotifyServer } from '../host/notifyServer.js'
 import { disposeAllTerminals, registerTerminalIpc, setNotifyServer } from '../host/terminals.js'
 import {
@@ -1109,8 +1110,13 @@ function lanAddresses(port) {
 }
 
 async function main() {
-  // 配置在账号的 Session Service 里：先装载再起服务，配置页与主机侧读的都是这一份内存快照。
-  await loadConfig()
+  // Pin the backend before loading settings or serving any requests.
+  try {
+    initializeSessionServiceConfig()
+    await loadConfig()
+  } catch (error) {
+    throw new Error(`${error instanceof Error ? error.message : String(error)}\n${SESSION_SERVICE_RECOVERY}`)
+  }
   const options = parseArgs(process.argv.slice(2))
   const running = await startDesktopServer(options)
   runtimeLog.info('ready', {

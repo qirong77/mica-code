@@ -1,6 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import mitt from 'mitt';
 import { AgentAbortError } from '../agent/AgentRuntime.js';
 import { HeadlessTurnExecutor, type HeadlessTurnEvent } from './HeadlessTurnExecutor.js';
@@ -10,8 +8,13 @@ import { LocalRuntimeController } from '../app/adapters/LocalRuntimeController.j
 import type { MicaUiConversationMessage } from '@packages/mica-ui/index.js';
 import { micaPlugin } from '@packages/mica-plugin/index.js';
 import type { RuntimeInput } from '@packages/mica-runtime/index.js';
-import { micaSession } from '@packages/mica-session/index.js';
+import { micaSession, readLocalTurnLease } from '@packages/mica-session/index.js';
+import { loadConfig } from '@packages/mica-config/index.js';
 import * as promptControlStore from '@packages/mica-config/promptControls.js';
+
+beforeAll(async () => {
+  await loadConfig();
+});
 
 class MockAgent {
   readonly events = mitt();
@@ -425,8 +428,7 @@ describe('HeadlessTurnExecutor', () => {
     const harness = createHarness({ withPluginLayer: true, applyInputSettings: () => { steps.push('settings'); } });
     const hooks = (harness.executor as unknown as { options: { hooks: InstanceType<typeof micaPlugin.HookRegistry> } }).options.hooks;
     hooks.on('turn:prepare', async () => {
-      const lock = join(process.env.MICA_HOME!, 'sessions', '.turn-locks', `${harness.sessionId}.lock`);
-      steps.push(`prepare:${existsSync(lock)}`);
+      steps.push(`prepare:${Boolean(readLocalTurnLease(harness.sessionId))}`);
       await Promise.resolve();
       steps.push('prepared');
     });
@@ -481,7 +483,7 @@ describe('HeadlessTurnExecutor', () => {
     expect(harness.executor.pendingInputs).toEqual([pending]);
     expect(harness.noticeLog.size).toBe(0);
     expect(harness.subagentSettleCalls).toEqual([{ owner: harness.agent, reason: 'Parent turn was aborted.' }]);
-    expect(existsSync(join(process.env.MICA_HOME!, 'sessions', '.turn-locks', `${harness.sessionId}.lock`))).toBe(false);
+    expect(Boolean(readLocalTurnLease(harness.sessionId))).toBe(false);
   });
 
   it.each(['resolve', 'reject'] as const)('finishes an abort during image parsing once when parsing later %s', async (settle) => {
@@ -584,8 +586,7 @@ describe('HeadlessTurnExecutor', () => {
     const overrides = new WeakMap<RuntimeInput, string>([[explicit, 'new-model']]);
     const harness = createHarness({
       applyInputSettings: (current) => {
-        const lock = join(process.env.MICA_HOME!, 'sessions', '.turn-locks', `${harness.sessionId}.lock`);
-        steps.push(`apply:${current.source}:${overrides.get(current) ?? 'none'}:${existsSync(lock)}`);
+        steps.push(`apply:${current.source}:${overrides.get(current) ?? 'none'}:${Boolean(readLocalTurnLease(harness.sessionId))}`);
         overrides.delete(current);
       },
     });
@@ -785,7 +786,7 @@ describe('HeadlessTurnExecutor', () => {
     expect(after.mock.calls[0]![0]).toMatchObject({ outcome: 'aborted', owner: agent });
     expect(releasedBeforeAfter).toBe(true);
     expect(subagentSettleCalls).toHaveLength(1);
-    expect(existsSync(join(process.env.MICA_HOME!, 'sessions', '.turn-locks', `${sessionId}.lock`))).toBe(false);
+    expect(Boolean(readLocalTurnLease(sessionId))).toBe(false);
   });
 
   it('does not send a second completed/finish when a completed turn:after hook fails', async () => {
@@ -1129,46 +1130,34 @@ describe('HeadlessTurnExecutor', () => {
 });
 
 describe('HeadlessTurnExecutor turn lease', () => {
-  function lockPath(sessionId: string) {
-    return join(process.env.MICA_HOME!, 'sessions', '.turn-locks', `${sessionId}.lock`);
-  }
-
-  function writeForeignLease(sessionId: string) {
-    mkdirSync(join(process.env.MICA_HOME!, 'sessions', '.turn-locks'), { recursive: true });
-    // The runner's own pid is alive, so the lock is never reclaimed as orphaned.
-    writeFileSync(lockPath(sessionId), JSON.stringify({ pid: process.pid, token: 'foreign' }), 'utf8');
-  }
-
   it('refuses to run while another process holds the session lease', async () => {
     const { agent, executor, events, sessionId } = createHarness();
-    writeForeignLease(sessionId);
+    const other = micaSession.acquireTurnLease(sessionId)!;
     try {
       const result = await executor.start(input('hello'));
       expect(result).toBe('busy-remote');
       expect(agent.runCalls).toHaveLength(0);
       expect(events).toHaveLength(0);
     } finally {
-      rmSync(lockPath(sessionId), { force: true });
+      other.release();
     }
   });
 
   it('holds the lease for the duration of a turn and releases it on completion', async () => {
     const { executor, sessionId } = createHarness();
-    rmSync(lockPath(sessionId), { force: true });
     expect(await executor.start(input('hello'))).toBe('started');
     // The turn is still running (the mock agent yields before finishing).
-    expect(existsSync(lockPath(sessionId))).toBe(true);
+    expect(Boolean(readLocalTurnLease(sessionId))).toBe(true);
     await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(existsSync(lockPath(sessionId))).toBe(false);
+    expect(Boolean(readLocalTurnLease(sessionId))).toBe(false);
   });
 
   it('releases the lease when the turn fails', async () => {
     const { agent, executor, sessionId } = createHarness();
-    rmSync(lockPath(sessionId), { force: true });
     agent.nextErrors = [new Error('boom')];
     expect(await executor.start(input('hello'))).toBe('started');
     await new Promise((resolve) => setTimeout(resolve, 60));
-    expect(existsSync(lockPath(sessionId))).toBe(false);
+    expect(Boolean(readLocalTurnLease(sessionId))).toBe(false);
   });
 });
 

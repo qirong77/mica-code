@@ -1,28 +1,19 @@
-import { readdirSync, statSync } from 'node:fs';
-import { resolve } from 'node:path';
-import { SESSION_DIR } from './sessionStore.js';
-import { readHeadString, readSessionFileHead } from './sessionFileHead.js';
+import { sessionServiceEnabled } from '@packages/mica-config/sessionServiceConfig.js';
+import { databasePathForSessionDirectory, openLocalSessionDatabase, statement } from './localSqliteStore.js';
+import { isProcessAlive, SessionStore } from './sessionStore.js';
+export { readSessionFileHead as readFileHead } from './sessionFileHead.js';
+export { isProcessAlive } from './sessionStore.js';
 
-/**
- * A turn lease (`sessions/.turn-locks/<id>.lock`) is the only cross-process
- * record of "some Mica process is executing a turn for this session right now".
- * The lease file is written before the turn runs and removed after it, so the
- * holder pid is exactly the instance that may be touching the workspace.
- *
- * Idle instances hold no lease, which is fine for the purpose of this listing:
- * an idle Mica cannot have changed a file.
- */
+/** Cross-process lease information, with the metadata projection (not the full snapshot). */
 export type SessionTurnLock = {
   sessionId: string;
-  /** Holder process id (the mica process, not the desktop shell). */
   pid: number;
-  /** When the holder acquired the lease = when the turn started (ISO). */
   startedAt: string;
-  /** False when the holder pid is gone: a crashed turn left the lease behind. */
+  /** False if a crashed process left its lease behind. */
   alive: boolean;
+  /** Both legacy path fields now name the SQLite database. */
   lockPath: string;
   sessionPath: string;
-  /** Session metadata read from the file head; the snapshot is never parsed. */
   title?: string;
   cwd?: string;
   updatedAt?: string;
@@ -32,190 +23,86 @@ export type SessionTurnLock = {
 
 export type ListSessionTurnLocksOptions = {
   sessionDir?: string;
-  /** pid liveness probe; defaults to `process.kill(pid, 0)`. */
   isAlive?: (pid: number) => boolean;
-  /** Reads only the head of a session file; defaults to the first 4 KiB. */
+  /** @deprecated SQLite lists no longer read file headers. */
   readHead?: (path: string) => string;
 };
 
-export const readFileHead = readSessionFileHead;
-const LOCK_FILE = /^([A-Za-z0-9_.-]+)\.lock$/;
-const SESSION_FILE = /^([A-Za-z0-9_.-]+)\.json$/;
-
-/** A session file written recently whose turn lease may already be gone. */
 export type RecentSessionFile = {
   sessionId: string;
+  /** Points to the SQLite database, not to an individual file. */
   sessionPath: string;
-  /** Session metadata read from the file head; the snapshot is never parsed. */
   title?: string;
   cwd?: string;
   updatedAt?: string;
   turnState?: string;
   model?: string;
-  /** Last write time of the file itself (ISO); the ordering fallback. */
   modifiedAt: string;
 };
 
 export type ListRecentSessionsOptions = {
   sessionDir?: string;
-  /** Only sessions whose last write is at or after this instant. */
   since: number | Date;
-  /** Newest first, at most `limit` entries (default 20). */
   limit?: number;
-  /** Reads only the head of a session file; defaults to the first 4 KiB. */
+  /** @deprecated SQLite lists no longer read file headers. */
   readHead?: (path: string) => string;
 };
 
-/** Same rule as the orphan-lease reclaimer: only ESRCH means "process gone". */
-export function isProcessAlive(pid: number): boolean {
-  if (typeof pid !== 'number' || !Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException)?.code !== 'ESRCH';
-  }
-}
-
 export function listSessionTurnLocks(options: ListSessionTurnLocksOptions = {}): SessionTurnLock[] {
-  if (process.env.MICA_SESSION_SERVICE_URL !== undefined) return [];
-  const sessionDir = options.sessionDir ?? SESSION_DIR;
+  if (sessionServiceEnabled()) return [];
+  const path = databasePathForSessionDirectory(options.sessionDir);
+  const database = openLocalSessionDatabase(path, false);
+  if (!database) return [];
   const isAlive = options.isAlive ?? isProcessAlive;
-  const readHead = options.readHead ?? readFileHead;
-  const lockDir = resolve(sessionDir, '.turn-locks');
-
-  let entries: string[];
-  try {
-    entries = readdirSync(lockDir);
-  } catch {
-    return [];
-  }
-
-  const seen = new Set<string>();
-  const locks: SessionTurnLock[] = [];
-  for (const entry of entries) {
-    const match = LOCK_FILE.exec(entry);
-    if (!match) continue;
-    const sessionId = match[1]!;
-    if (seen.has(sessionId)) continue;
-    seen.add(sessionId);
-
-    const lockPath = resolve(lockDir, entry);
-    const owner = readLockOwner(lockPath);
-    if (!owner) continue;
-
-    const sessionPath = resolve(sessionDir, `${sessionId}.json`);
-    const head = safeReadHead(readHead, sessionPath);
-    locks.push({
-      sessionId,
-      pid: owner.pid,
-      startedAt: owner.createdAt ?? safeMtimeIso(lockPath) ?? '',
-      alive: isAlive(owner.pid),
-      lockPath,
-      sessionPath,
-      title: readHeadString(head, 'title'),
-      cwd: readHeadString(head, 'cwd'),
-      updatedAt: readHeadString(head, 'updatedAt'),
-      turnState: readHeadString(head, 'turnState'),
-      model: readHeadString(head, 'model'),
+  const store = new SessionStore(path);
+  return statement(database, 'SELECT session_id, pid, created_at FROM turn_leases ORDER BY created_at, session_id')
+    .all()
+    .map((owner) => {
+      const sessionId = String(owner.session_id);
+      const pid = Number(owner.pid);
+      const meta = store.metadata(sessionId);
+      return {
+        sessionId,
+        pid,
+        startedAt: String(owner.created_at),
+        alive: isAlive(pid),
+        lockPath: path,
+        sessionPath: path,
+        title: meta?.title,
+        cwd: meta?.cwd,
+        updatedAt: meta?.updatedAt,
+        turnState: meta?.turnState,
+        model: meta?.model,
+      };
     });
-  }
-  return locks.sort((a, b) => a.startedAt.localeCompare(b.startedAt));
 }
 
-/**
- * Sessions whose files were touched since `since` — the complement of the
- * turn locks: nobody holds them right now, but the workspace may still have
- * been changed by that run. Cheap by design: the file mtime decides whether
- * the head is read at all, and the snapshot is never parsed.
- */
+/** Sessions touched within the window, whether or not they still hold a lease. */
 export function listRecentSessionFiles(options: ListRecentSessionsOptions): RecentSessionFile[] {
-  if (process.env.MICA_SESSION_SERVICE_URL !== undefined) return [];
-  const sessionDir = options.sessionDir ?? SESSION_DIR;
-  const sinceMs = typeof options.since === 'number' ? options.since : options.since.getTime();
+  if (sessionServiceEnabled()) return [];
+  const path = databasePathForSessionDirectory(options.sessionDir);
+  const since = Number(options.since);
   const limit = Math.max(1, options.limit ?? 20);
-  const readHead = options.readHead ?? readFileHead;
-
-  let entries: string[];
-  try {
-    entries = readdirSync(sessionDir);
-  } catch {
-    return [];
-  }
-
-  const sessions: RecentSessionFile[] = [];
-  for (const entry of entries) {
-    const match = SESSION_FILE.exec(entry);
-    if (!match) continue;
-    // The metadata index lives beside the sessions in some layouts; it is not a
-    // session even though the name matches.
-    if (entry === 'session-index.json') continue;
-    const sessionId = match[1]!;
-    const sessionPath = resolve(sessionDir, entry);
-    let modifiedMs: number;
-    try {
-      modifiedMs = statSync(sessionPath).mtimeMs;
-    } catch {
-      continue;
-    }
-    if (!Number.isFinite(modifiedMs) || modifiedMs < sinceMs) continue;
-
-    const head = safeReadHead(readHead, sessionPath);
-    const updatedAt = readHeadString(head, 'updatedAt');
-    const updatedMs = updatedAt ? Date.parse(updatedAt) : Number.NaN;
-    // The head is the authority when it parses: a file touched by something
-    // else is not proof that the session itself was active inside the window.
-    if (Number.isFinite(updatedMs) && updatedMs < sinceMs) continue;
-    sessions.push({
-      sessionId,
-      sessionPath,
-      title: readHeadString(head, 'title'),
-      cwd: readHeadString(head, 'cwd'),
-      updatedAt,
-      turnState: readHeadString(head, 'turnState'),
-      model: readHeadString(head, 'model'),
-      modifiedAt: new Date(modifiedMs).toISOString(),
-    });
-  }
-
-  const timestampOf = (session: RecentSessionFile): number => {
-    const parsed = Date.parse(session.updatedAt ?? '');
-    return Number.isFinite(parsed) ? parsed : Date.parse(session.modifiedAt);
-  };
-  return sessions.sort((a, b) => timestampOf(b) - timestampOf(a)).slice(0, limit);
+  const rows = new SessionStore(path).listMetadata().flatMap((meta) => {
+    if (meta.writtenAt < since) return [];
+    const updated = Date.parse(meta.updatedAt);
+    if (Number.isFinite(updated) && updated < since) return [];
+    return [
+      {
+        timestamp: Number.isFinite(updated) ? updated : meta.writtenAt,
+        sessionId: meta.id,
+        sessionPath: path,
+        title: meta.title,
+        cwd: meta.cwd,
+        updatedAt: meta.updatedAt,
+        turnState: meta.turnState,
+        model: meta.model,
+        modifiedAt: new Date(meta.writtenAt).toISOString(),
+      },
+    ];
+  });
+  return rows
+    .sort((a, b) => b.timestamp - a.timestamp)
+    .slice(0, limit)
+    .map(({ timestamp: _, ...row }) => row);
 }
-
-function readLockOwner(lockPath: string): { pid: number; createdAt?: string } | null {
-  try {
-    const raw = readFileHead(lockPath, 1024);
-    const parsed = JSON.parse(raw) as { pid?: unknown; createdAt?: unknown };
-    const pid = parsed?.pid;
-    if (typeof pid !== 'number' || !Number.isInteger(pid) || pid <= 0) return null;
-    return { pid, createdAt: typeof parsed.createdAt === 'string' ? parsed.createdAt : undefined };
-  } catch {
-    // A lock mid-write (or a torn file) is skipped rather than guessed at.
-    return null;
-  }
-}
-
-function safeReadHead(readHead: (path: string) => string, path: string): string {
-  try {
-    return readHead(path);
-  } catch {
-    return '';
-  }
-}
-
-function safeMtimeIso(path: string): string | undefined {
-  try {
-    return new Date(statSync(path).mtimeMs).toISOString();
-  } catch {
-    return undefined;
-  }
-}
-
-/**
- * Session files are written with the top-level keys before `snapshot`, so the
- * head is enough to describe a session without parsing a file that may be tens
- * of megabytes (images, full tool history).
- */

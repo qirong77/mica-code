@@ -1,6 +1,6 @@
 # Mica Session Service
 
-独立的云 session HTTP 服务。它只依赖 `src/application/ports.ts` 定义的持久化接口，SQLite 和明文对象目录由 `src/storage/` 提供；不会调用 provider，也不依赖本地 `mica-session` 或 `cloud-sync`。
+独立的云 session HTTP 服务。它只依赖 `src/application/ports.ts` 定义的持久化接口，SQLite 和明文对象目录由 `src/storage/` 提供；不会调用 provider，也不依赖客户端的本地会话实现。
 
 ## 本地启动
 
@@ -94,6 +94,13 @@ key 形如 `^[a-z][a-z0-9-]{0,63}$`；单份文档序列化后上限 2 MB；每�
 成功响应使用 `{ "ok": true, "data": ... }`；错误响应使用 `{ "ok": false, "error": { "code", "message", "details" } }`。常见状态码是 404（不存在）、409（revision / lease 冲突）、422（请求无效或超限）和 500（服务内部错误）。`/health` 不需要 token，便于负载均衡器探活。
 
 `operationId` 由 HTTP 传给 application port。checkpoint 使用可选的 `idempotencyKey` 记录一次性回执；重复请求必须带有效 lease，并返回原 revision，不新增 change log。usage 按自身 `idempotencyKey` 去重，即使其 `turnId` 尚未创建也会保留为账本关联。checkpoint 的 `keepMessages` 是保留的消息前缀数量，`messages` 是完整替换/追加 suffix；旧前缀不可删除，替换的 suffix 会在同一事务内回收 object refs。插件 PUT 使用独立版本 CAS，同时推进 session revision，避免 checkpoint 的裸插件快照覆盖外部并发更新。对象按内容 hash 去重。不要假定所有写操作都支持跨重启重放：内容写入请带上 `expectedRevision`，冲突后先 GET 最新状态。
+
+## 机器登记
+
+`POST /v1/machines/register` 接收 `{ "machineId": "...", "machineName": "..." }`，返回登记后的
+`{ "machineId", "machineName" }`。服务端按 NFKC、去首尾空白并小写后的名称建立 SQLite 唯一索引；同一
+`machineId` 重复登记是幂等的，重命名冲突返回 `409 machine_name_conflict`，且不会改掉旧名称。
+该接口沿用服务现有的 Bearer 准入控制（若服务配置了 token），不会新增认证方式或移除现有控制。
 
 生命周期接口还包括 `PATCH/DELETE /v1/sessions/:id`、`POST /v1/sessions/:id/fork`、`GET/POST /v1/usage`。删除是 tombstone：正文和对象引用回收，但 usage 账单保留；fork 只复制当前仍存在的内容与插件状态，不复制账单。
 

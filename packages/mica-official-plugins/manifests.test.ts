@@ -6,20 +6,24 @@ describe('official plugin manifests', () => {
     expect(officialPluginIds.size).toBe(officialPluginManifests.length);
   });
 
-  it('ships one headless background service and one credential form for JSON sync and device registration', () => {
-    const plugin = officialPluginManifests.find(({ id }) => id === 'cloud-sync');
+  it('ships mica-server as a settings form with a saved-settings connection check', () => {
+    const plugin = officialPluginManifests.find(({ id }) => id === 'mica-server');
     expect(plugin).toMatchObject({
-      name: 'mica-cloud',
-      desktopComposer: true,
-      desktopBackground: true,
-      // 没有远程会话页面，只剩输入框里的设备列表和后台注册。
+      name: 'mica-server',
+      desktopComposer: false,
+      desktopEntry: null,
       desktopPage: null,
       desktopLauncher: null,
+      status: [],
+      actions: [{ key: 'connect', requiresSavedSettings: true }],
     });
-    expect(plugin?.settings?.map(({ key }) => key)).toEqual(['serverUrl', 'password', 'machineName', 'syncEnabled']);
-    expect(plugin?.settings?.find(({ key }) => key === 'syncEnabled')).toMatchObject({ type: 'switch', default: 'true' });
-    // 设备注册跟着凭据走：没有「连接 / 断开」动作。
-    expect(plugin?.actions).toEqual([]);
+    expect(plugin?.desktopBackground).toBeUndefined();
+    expect(plugin?.settings).toMatchObject([
+      { key: 'serverUrl', type: 'text', format: 'url', default: '' },
+      { key: 'machineName', type: 'text', default: '' },
+    ]);
+    expect(officialPluginIds.has('cloud-sync')).toBe(false);
+    expect(officialPluginManifests.some(({ name }) => name === 'mica-cloud')).toBe(false);
   });
 
   it('declares a version, description and entry for every plugin', () => {

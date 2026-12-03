@@ -48,7 +48,7 @@
 - `AgentRuntime.abort()` 递增 runId 并中止 controller；补写只传 `uncommittedResponseText`。
 - headless 准备期还没有 Agent query controller，另以取 lease 前建立的 turn 取消标记覆盖 refresh、图片解析与异步准备钩子；停止不能被之后的 `reserveRunId()` 重新激活，终态与排队规则仍走现有 finalizer（见 `headless.md`）。
 - `mica compact` 把进程 SIGINT / SIGTERM / SIGHUP 转成同一 `AbortSignal`，传入压缩服务与摘要子代理的 `query`；摘要中止或失败仍记实际任务状态与已产生用量，只有压缩成功且未中止才应用快照并保存会话。
-- `MICA_SESSION_SERVICE_URL` 是显式云端边界：CLI 的 `mica exec`、`app-server`、TUI 和 `compact --tool-results-only` 使用内存镜像 + 云端 lease/checkpoint，禁止回落本地 sessions。快速压缩流程为 GET detail → POST lease → POST compact → finally release；token 用 `MICA_SESSION_SERVICE_TOKEN`，仅 HTTPS 或回环 HTTP。Desktop 云模式必须通过 `MICA_CLI_PATH` 和 app-server 的 `sessionStorage: cloud-sql-v1` capability gate。
+- CLI、Desktop 和配置页启动时通过 `sessionServiceConfig.ts` 固定存储目标。显式 `MICA_SESSION_SERVICE_URL` 优先，只允许 HTTPS 或回环 HTTP，可配 `MICA_SESSION_SERVICE_TOKEN`；否则取 `mica-server` 插件的 `serverUrl` 与 `machineName`，使用 HTTP 或 HTTPS 直连。首次请求前 `POST /v1/machines/register`，插件路径的注册及后续请求均不带认证头。空地址选本地，配置或注册失败不回落。修改后须重启；启动失败时可运行 `mica --config-web-worker`，在打印的本机修复页面改正插件设置。Desktop 子进程复核父进程选择的目标，云模式仍需 `MICA_CLI_PATH` 和 app-server 的 `sessionStorage: cloud-sql-v1` capability gate。`compact --tool-results-only` 的云端流程为 GET detail → POST lease → POST compact → finally release。
 - 流迭代结束后仍须 `throwIfQueryStopped`，防止 SDK 吞掉 AbortError 后提交空 assistant 消息。
 
 ## Provider 与 Prompt

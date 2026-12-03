@@ -1,8 +1,21 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { createCloudSessionClient } from './cloud-session-client.js'
 
 const originalFetch = globalThis.fetch
-afterEach(() => { globalThis.fetch = originalFetch })
+const originalMicaHome = process.env.MICA_HOME
+const originalServiceUrl = process.env.MICA_SESSION_SERVICE_URL
+const homes = []
+afterEach(() => {
+  globalThis.fetch = originalFetch
+  if (originalMicaHome === undefined) delete process.env.MICA_HOME
+  else process.env.MICA_HOME = originalMicaHome
+  if (originalServiceUrl === undefined) delete process.env.MICA_SESSION_SERVICE_URL
+  else process.env.MICA_SESSION_SERVICE_URL = originalServiceUrl
+  for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true })
+})
 
 describe('cloud session client', () => {
   it('adds bearer auth and paginates session requests', async () => {
@@ -42,5 +55,33 @@ describe('cloud session client', () => {
       ['/v1/sessions/a%3Ab', 'GET'], ['/v1/sessions/a', 'PATCH'],
       ['/v1/sessions/a/fork', 'POST'], ['/v1/sessions/a', 'DELETE'], ['/v1/changes', 'GET']
     ]))
+  })
+
+  it('uses a public HTTP mica-server URL directly and never sends plugin credentials', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'mica-cloud-client-'))
+    homes.push(home)
+    mkdirSync(join(home, 'plugin-settings'))
+    writeFileSync(join(home, 'plugin-settings', 'mica-server.json'), JSON.stringify({
+      serverUrl: 'http://sessions.example/install', machineName: 'My Mac', token: 'must-ignore'
+    }))
+    process.env.MICA_HOME = home
+    delete process.env.MICA_SESSION_SERVICE_URL
+    const calls = []
+    globalThis.fetch = vi.fn(async (url, init) => {
+      calls.push({ url: String(url), init })
+      const parsed = new URL(String(url))
+      if (parsed.pathname.endsWith('/machines/register')) {
+        const body = JSON.parse(String(init.body))
+        return new Response(JSON.stringify({ ok: true, data: { machineId: body.machineId, machineName: body.machineName } }))
+      }
+      return new Response(JSON.stringify({ ok: true, data: { revision: 0, id: 's' } }))
+    })
+    const client = createCloudSessionClient({ timeoutMs: 50, token: 'unpaired-token' })
+    await client.detail('s')
+    expect(calls.map(({ url }) => url)).toEqual([
+      'http://sessions.example/install/v1/machines/register',
+      'http://sessions.example/install/v1/sessions/s'
+    ])
+    for (const { init } of calls) expect(new Headers(init.headers).has('authorization')).toBe(false)
   })
 })

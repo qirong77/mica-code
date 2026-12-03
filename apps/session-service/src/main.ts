@@ -13,7 +13,7 @@ export async function startFromEnvironment() {
       repository: new StorageRepositoryAdapter(database.sessions, files),
       objects: files,
     },
-    { ...config, pluginData: database.pluginData, settings: database.settings },
+    { ...config, pluginData: database.pluginData, settings: database.settings, machines: database.machines },
   );
   try {
     await new Promise<void>((resolve, reject) => {

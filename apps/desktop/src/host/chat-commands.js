@@ -7,6 +7,7 @@
 import { spawn } from 'child_process'
 import { readdirSync, readFileSync, statSync } from 'fs'
 import { basename, join } from 'path'
+import { sessionServiceChildEnv } from '@packages/mica-config/sessionServiceConfig.js'
 import { readDisabledPluginIds } from '@packages/mica-plugin/PluginState.js'
 import { resolveMicaExecutable } from './mica-cli'
 import { getShellEnvSnapshot } from './shell-env'
@@ -28,6 +29,16 @@ export function mergeShellEnv(env) {
   return shellEnv ? { ...env, ...shellEnv } : { ...env }
 }
 
+/** Short-lived commands and resident hosts must use the same store as Desktop. */
+export function micaCliEnv() {
+  return {
+    ...mergeShellEnv(process.env),
+    // Keep plugin-selected connections discoverable by the child, while
+    // carrying an explicit expected target to prevent a late settings change.
+    ...sessionServiceChildEnv()
+  }
+}
+
 function runModelsCommand(mica, args) {
   return new Promise((resolvePromise) => {
     let stdout = ''
@@ -35,7 +46,7 @@ function runModelsCommand(mica, args) {
     let child
     try {
       child = spawn(mica, args, {
-        env: mergeShellEnv(process.env),
+        env: micaCliEnv(),
         stdio: ['ignore', 'pipe', 'pipe']
       })
     } catch (error) {
@@ -234,7 +245,7 @@ export async function runCompactSession(sessionId, mode = 'model') {
         ],
         {
           cwd: compactCwd,
-          env: { ...mergeShellEnv(process.env), MICA_SESSION_SERVICE_URL:process.env.MICA_SESSION_SERVICE_URL, MICA_SESSION_SERVICE_TOKEN:process.env.MICA_SESSION_SERVICE_TOKEN },
+          env: micaCliEnv(),
           stdio: ['ignore', 'pipe', 'pipe']
         }
       )

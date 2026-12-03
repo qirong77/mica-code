@@ -11,16 +11,16 @@ it('waits for the shared form to save before a saved-settings action, without se
   const runPluginAction = vi.fn(async () => ({ message: 'connected' }));
   setConfigWebClient({ runPluginAction } as unknown as ConfigWebClient);
   try {
-    const action = { key: 'connect', label: '连接工作区', description: '', tone: 'primary' as const, requiresSavedSettings: true };
-    const values = { serverUrl: 'https://example.test/sync', password: 'some-test-password' };
+    const action = { key: 'connect', label: '连接', description: '', tone: 'primary' as const, requiresSavedSettings: true };
+    const values = { serverUrl: 'https://sessions.example.test', machineName: 'Studio' };
     let resolveSave!: () => void;
     const saved = new Promise<void>((resolve) => { resolveSave = resolve; });
-    const pending = runSettingsAction('cloud-sync', action, values, undefined, () => saved);
+    const pending = runSettingsAction('mica-server', action, values, undefined, () => saved);
     expect(runPluginAction).not.toHaveBeenCalled();
     resolveSave();
     await expect(pending).resolves.toEqual({ message: 'connected' });
-    expect(runPluginAction).toHaveBeenCalledWith('cloud-sync', 'connect', undefined, undefined);
-    await expect(runSettingsAction('cloud-sync', action, values, undefined, async () => {
+    expect(runPluginAction).toHaveBeenCalledWith('mica-server', 'connect', undefined, undefined);
+    await expect(runSettingsAction('mica-server', action, values, undefined, async () => {
       throw new Error('设置尚未保存');
     })).rejects.toThrow('设置尚未保存');
     expect(runPluginAction).toHaveBeenCalledTimes(1);

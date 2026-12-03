@@ -101,9 +101,12 @@ it('reopens the migration without duplicating it and isolates users', async () =
         'schema_migrations',
         'checkpoint_receipts',
         'app_settings',
+        'machines',
       ].sort(),
     );
-    expect(probe.query('SELECT version FROM schema_migrations').all()).toEqual([{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }, { version: 5 }]);
+    expect(probe.query('SELECT version FROM schema_migrations').all()).toEqual([
+      { version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }, { version: 5 }, { version: 6 },
+    ]);
   } finally {
     probe.close();
     db.close();

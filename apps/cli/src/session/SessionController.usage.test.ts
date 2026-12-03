@@ -4,6 +4,12 @@ import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { SubagentUsageRecord } from '@packages/mica-agent/index.js';
 import type { PersistedSession, SessionStoreLike } from '@packages/mica-session/index.js';
+import {
+  closeLocalSessionDatabase,
+  localSessionDatabasePath,
+  openLocalSessionDatabase,
+  statement,
+} from '@packages/mica-session/localSqliteStore.js';
 import type { AgentRuntimeSnapshot } from '../agent/AgentRuntime.js';
 import type { SessionAgentAdapter } from './SessionController.js';
 import { piAssistant, piUser } from './piTestMessages.js';
@@ -23,8 +29,14 @@ afterEach(() => vi.useRealTimers());
 afterAll(() => {
   if (previousMicaHome === undefined) delete process.env.MICA_HOME;
   else process.env.MICA_HOME = previousMicaHome;
+  closeLocalSessionDatabase(localSessionDatabasePath(micaHome));
   rmSync(micaHome, { recursive: true, force: true });
 });
+
+function revokeLease(sessionId: string): void {
+  const database = openLocalSessionDatabase(localSessionDatabasePath(), true);
+  statement(database, 'DELETE FROM turn_leases WHERE session_id = ?').run(sessionId);
+}
 
 function usage(taskId: string): SubagentUsageRecord {
   return {
@@ -268,8 +280,8 @@ describe('SessionController late model usage', () => {
     const sessionId = local.controller.getCurrentSessionId();
     const old = local.controller.acquireTurnLease()!;
     // Exercise revocation directly in the isolated home; another live writer
-    // now owns the same path with a different token, even though the PID is ours.
-    rmSync(join(micaSession.dir, '.turn-locks', `${sessionId}.lock`));
+    // now owns the same session with a different token, even though the PID is ours.
+    revokeLease(sessionId);
     const replacement = micaSession.acquireTurnLease(sessionId)!;
     let settled = false;
     const pending = local.controller.recordSubagentUsageForSession(sessionId, usage('late')).then((result) => {
@@ -301,7 +313,7 @@ describe('SessionController late model usage', () => {
     local.controller.saveCurrent();
     const sessionId = local.controller.getCurrentSessionId();
     const old = local.controller.acquireTurnLease()!;
-    rmSync(join(micaSession.dir, '.turn-locks', `${sessionId}.lock`));
+    revokeLease(sessionId);
     expect(old.isHeld()).toBe(false);
     const next = local.controller.acquireTurnLease();
     expect(next?.isHeld()).toBe(true);
@@ -321,7 +333,7 @@ describe('SessionController late model usage', () => {
     local.controller.saveCurrent();
     const sessionId = local.controller.getCurrentSessionId();
     const old = local.controller.acquireTurnLease()!;
-    rmSync(join(micaSession.dir, '.turn-locks', `${sessionId}.lock`));
+    revokeLease(sessionId);
     const replacement = micaSession.acquireTurnLease(sessionId)!;
     const current = local.store.load(sessionId)!;
     local.store.save({

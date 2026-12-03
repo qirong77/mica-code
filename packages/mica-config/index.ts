@@ -162,6 +162,15 @@ export {
 } from './configStore.js';
 export { getSetting, putSetting, resetSettingsTransport, setSettingsTransport, settingsServiceEnabled, SettingsServiceError } from './settingsClient.js';
 export {
+  ensureSessionServiceRegistered,
+  initializeSessionServiceConfig,
+  resolveSessionServiceConfig,
+  sessionServiceBaseUrl,
+  sessionServiceChildEnv,
+  sessionServiceConfig,
+  sessionServiceEnabled,
+} from './sessionServiceConfig.js';
+export {
   APP_NAME,
   CONFIG_DIR_NAME,
   RUNTIME_NAME,

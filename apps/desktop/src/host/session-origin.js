@@ -1,7 +1,6 @@
-import { existsSync, readFileSync, statSync } from 'fs'
 import { ensureMachineIdentity, readMachineIdentity, readMachineSelfIds } from '@packages/mica-config/index.js'
-import { sessionFile } from './chat-session-read'
-import { HEAD_BYTES, readTopLevelOriginMachineId } from './session-file-head'
+import { cloudSessionsEnabled } from './chat-session-read'
+import { localSessionStore } from './local-session.js'
 import { normalizeMachineId } from './session-origin-id.js'
 export { normalizeMachineId } from './session-origin-id.js'
 
@@ -18,7 +17,7 @@ export { normalizeMachineId } from './session-origin-id.js'
  * 「本机身份」是当前 id **加上这台电脑用过的旧 id**：换过数据目录之后，旧会话仍写着
  * 旧 id，不认它就等于把自己写的历史判成别人的只读副本。
  *
- * 判断只读文件头：它在每条消息的发送热路径上，不能为一次检查解析几十 MB。
+ * 本地只读索引里的归属，不解析会话正文。共享账号的会话交给云端租约控制。
  */
 
 /** 拒绝理由的标记：页面据此把「只读副本 / 身份无法核对」和别的发送失败分开。 */
@@ -46,27 +45,11 @@ export function ensureCurrentMachineId() {
 }
 
 /**
- * 会话文件里的 `originMachineId`；`undefined` 表示不知道（文件不存在、解析不了、或是
- * 本字段出现之前写的会话）。小文件整份解析，大文件只读文件头。
+ * 本机会话元数据里的 `originMachineId`；没有本地归属时返回 `undefined`。
  */
 export function readSessionOriginMachineId(sessionId) {
-  const file = sessionFile(sessionId)
-  if (!file || !existsSync(file)) return undefined
-  let size
-  try {
-    size = statSync(file).size
-  } catch {
-    return undefined
-  }
-  if (size <= HEAD_BYTES) {
-    try {
-      const raw = JSON.parse(readFileSync(file, 'utf8'))
-      return normalizeMachineId(raw?.originMachineId) ?? undefined
-    } catch {
-      return undefined
-    }
-  }
-  return normalizeMachineId(readTopLevelOriginMachineId(file)) ?? undefined
+  if (cloudSessionsEnabled() || typeof sessionId !== 'string') return undefined
+  return normalizeMachineId(localSessionStore().metadata(sessionId)?.originMachineId) ?? undefined
 }
 
 /**

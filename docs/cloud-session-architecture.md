@@ -1,6 +1,6 @@
-# Cloud Session / SQLite 迁移方案（第一版）
+# 会话存储架构：本地 SQLite 与云端 Session Service
 
-这份方案服务于一个独立的技术路线：云模式开启后，客户端不再把 session 当作本地事实，云端为每个用户维护一个 SQLite 数据库。当前仓库的本地 JSON session 与旧文件同步实现不作为新云服务的依赖。
+本地和云端分别有自己的会话事实来源，不同步两份副本。云端为每个用户维护一个 SQLite 数据库。
 
 ## 目标
 
@@ -24,7 +24,15 @@ Session Service
 
 服务端不让客户端直接打开 SQLite。客户端只看到 session API、对象上传/读取 API 和变更 API。
 
-服务放在 `apps/session-service`。一个进程绑定一个配置的 USER_ID，不从请求体选账号。设置 `MICA_SESSION_SERVICE_URL` 后，CLI `exec`、`app-server`、TUI、Desktop 和快速压缩都使用云端 Session Service；本地只保留内存镜像，不读写旧 session JSON。Desktop 启动 app-server 前要求显式 `MICA_CLI_PATH`，并检查 `sessionStorage: cloud-sql-v1` capability。旧文件同步插件在该环境自动停用，不双写。
+独立 Session Service 的参考实现位于 `apps/session-service`；该实现的进程绑定一个 `USER_ID`，不从请求体选账号。
+
+### 存储选择
+
+- **未配置服务器**：CLI、app-server、TUI 与 Desktop 使用 `$MICA_HOME/session.sqlite3`。列表、恢复和租约以本地数据库为准，不扫描旧会话文件或索引。
+- **配置 mica-server**：设置 `serverUrl` 与 `machineName`，不填 token。非空服务器地址选择云模式；设备通过 `POST /v1/machines/register` 登记，名称由服务端保证唯一。这个接口是设备登记，不是认证，只用于可信网络。独立 Session Service 的既有鉴权不因这个插件而改变。
+- **不兼容旧存储**：没有旧 JSON 导入、文件同步或双写；服务出错时也不回落本地。云端是唯一事实来源，客户端镜像不作为持久备份。
+
+Desktop 云模式要求 `MICA_CLI_PATH` 指向支持 `sessionStorage: cloud-sql-v1` 的 app-server。
 
 ## 数据分层
 
@@ -47,7 +55,7 @@ Session Service
 
 - 云端模式：`GET/PUT /v1/settings/:key`，写入带 `expectedRevision`，冲突返回 409；
   每次成功写入追加 `change_log`，其他设备据此刷新。
-- 本机模式（没有 `MICA_SESSION_SERVICE_URL`，会话仍在本地文件那套）：同一份 key/revision 语义，
+- 本机模式（没有配置服务器）：同一份 key/revision 语义，
   落在 `$MICA_HOME/settings.sqlite3` 的 `settings` 表里，同样没有 JSON 配置文件。
 - 客户端启动时装载一次（`packages/mica-config/configStore.ts` 的 `loadConfig()`），配置页与运行时
   读同一份内存快照；写回串行排队，冲突显式报错而不是覆盖。
@@ -135,7 +143,7 @@ SQLite 删除后的空闲页可复用，不承诺数据库文件即时缩小或�
 
 ## 云模式运行边界
 
-- 云端 SQL 是唯一事实，客户端进程退出后从云端恢复；本地不创建 `sessions/`、`session-index.json`、`usage-ledger.jsonl` 或 turn lock。
+- 云端 SQL 是唯一事实，客户端进程退出后从云端恢复；本地不创建 session JSON、文件索引、usage ledger 或 turn lock。没有服务器配置时，等价事实由本地 `$MICA_HOME/session.sqlite3` 提供。
 - 当前轮次在模型和工具本机执行，完成 checkpoint 后才认为已持久化；网络失败不会偷偷写入本地。
 - `usage_event` 与 transcript 分离。主请求、插件、helper、delegation 和压缩 helper 都可以写云端账本，session 压缩或删除不删除账单。
 - 工具任务快照仍按插件能力逐步接入；已删除 transcript 不会复制到插件状态。大工具输出、图片和附件只通过 object hash 引用。
@@ -143,8 +151,8 @@ SQLite 删除后的空闲页可复用，不承诺数据库文件即时缩小或�
 
 ## 审计结论和切换门槛
 
-- 旧 `sessionFileHead` 对 JSON 字段顺序有约束；新列表只查有索引的 session 行。provider 历史为单一事实，UI 专有的 notice/时间不能简单从正文猜；切换 UI 前须有回放测试。
+- 列表使用元数据投影，不依赖 JSON 字段顺序。provider 历史为单一事实，UI 专有的 notice/时间不能简单从正文猜；切换 UI 前须有回放测试。
 - 不写 raw provider usage，不把账单挂在可删除的 part 上。当前仅已实现 session 内请求记账；无会话、插件和子代理的完整归因，以及断网的未知请求状态，是切换 Stats 前的门槛。
 - 插件 `state`/`overrides` 以会话、插件和类别作主键，单行 CAS；仅存会话级状态、显式覆盖，不上传设备密钥或整个插件目录。全局文档、任务恢复、fork 和层级关系另行接入。
-- 后续先接 headless 的输入、迭代批次、结束与恢复：用能原子提交消息及分片的 checkpoint，再迁 Desktop 投影、列表和用量。未通过新建、恢复、压缩、fork、插件、统计的同流程测试前，不移除仍有调用方的旧存储。
+- 验证新建、恢复、压缩、fork、插件状态和统计流程时，分别覆盖本地与云端；不要把旧存储当作兼容路径。
 - PostgreSQL 是下一种实现方向，不是已支持后端。按账号事务与对象引用语义复用，毫秒时间戳用 BIGINT，锁、DDL 与维护由新适配器实现。

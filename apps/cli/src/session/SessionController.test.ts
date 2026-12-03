@@ -1,7 +1,9 @@
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { flushConfigWrites, reloadConfig } from '@packages/mica-config/index.js';
+import { seedLocalSettings } from '@packages/mica-config/settingsTestFixture.js';
 import type { PersistedSession, SessionStoreLike } from '@packages/mica-session/index.js';
 import type { MicaUiConversationMessage } from '@packages/mica-ui/index.js';
 import type { AgentRuntimeEvents, AgentRuntimeSnapshot } from '../agent/AgentRuntime.js';
@@ -17,27 +19,37 @@ vi.mock('@packages/mica-agent/providers/piTransport.js', async (importOriginal) 
   streamPiRequest: transportMocks.stream,
 }));
 
-const previousHome = process.env.HOME;
-const previousMicaHome = process.env.MICA_HOME;
 const tempHome = mkdtempSync(join(tmpdir(), 'mica-session-controller-'));
 const onePixelPng = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==';
 
 beforeAll(() => {
-  process.env.HOME = tempHome;
-  process.env.MICA_HOME = tempHome;
+  vi.stubEnv('HOME', tempHome);
+  vi.stubEnv('MICA_HOME', tempHome);
+  vi.stubEnv('MICA_SESSION_SERVICE_URL', '');
+});
+
+beforeEach(async () => {
+  // Reset the persisted settings and the in-memory snapshot for tests that change providers.
+  seedLocalSettings(tempHome, {
+    config: {
+      providers: [{
+        id: 'openai',
+        api_base: 'https://example.com/v1',
+        api_key: 'test-key',
+        protocol: 'openai_chat_completions',
+        models: ['test-model'],
+      }],
+    },
+  });
+  await reloadConfig();
+});
+
+afterEach(async () => {
+  await flushConfigWrites();
 });
 
 afterAll(() => {
-  if (previousHome === undefined) {
-    delete process.env.HOME;
-  } else {
-    process.env.HOME = previousHome;
-  }
-  if (previousMicaHome === undefined) {
-    delete process.env.MICA_HOME;
-  } else {
-    process.env.MICA_HOME = previousMicaHome;
-  }
+  vi.unstubAllEnvs();
   rmSync(tempHome, { recursive: true, force: true });
 });
 

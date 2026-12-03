@@ -3,6 +3,8 @@ import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from '
 import { join } from 'node:path'
 import { isValidSessionId } from './session-delete.js'
 import { isPidAlive, readTurnLeaseOwner } from './session-lease.js'
+import { localSessionStore } from './local-session.js'
+import { readLocalLiveTurn, readLocalTurnLease, localSessionDatabasePath, isProcessAlive } from '@packages/mica-session/sessionStore.js'
 
 const MAX_LIVE_BYTES = 512 * 1024
 
@@ -50,9 +52,13 @@ function readPreview(file, sessionId, token) {
 
 /** Stateless conditional read, not a run or a subscription owned by a chat host.
  * Cursors are per reader. A change to only the tiny live file must never reparse the archive. */
-export function createExternalTurnReader({ directory, isLocalRunning, readArchive }) {
+export function createExternalTurnReader({ directory, isLocalRunning, readArchive, store,
+  databasePath = localSessionDatabasePath() } = {}) {
   return async function readExternalTurn({ sessionId, since, from } = {}) {
     if (!isValidSessionId(sessionId)) throw new Error('无效的会话 ID')
+    // SQLite local mode has no session files or .turn-locks directory. Keep the
+    // file implementation below for focused legacy/cloud compatibility tests.
+    if (!directory) return readSqliteTurn({ sessionId, since, from, isLocalRunning, readArchive, store: store ?? localSessionStore(), databasePath })
     const dir = directory()
     const lockDir = () => join(dir, '.turn-locks')
     const owner = () => {
@@ -79,4 +85,27 @@ export function createExternalTurnReader({ directory, isLocalRunning, readArchiv
     if (!changed) return { status: 'unchanged' }
     return { status: 'following', cursor: { turn, history, live }, preview, ...(archive ? { archive } : {}) }
   }
+}
+
+async function readSqliteTurn({ sessionId, since, from, isLocalRunning, readArchive, store, databasePath }) {
+  const owner = () => {
+    const value = readLocalTurnLease(sessionId, databasePath)
+    return value && isProcessAlive(value.pid) && !isLocalRunning(sessionId, value.pid) ? value : null
+  }
+  const start = owner()
+  if (!start) return { status: 'ended' }
+  const turn = createHash('sha256').update(JSON.stringify([sessionId, start.pid, start.token, start.createdAt])).digest('hex')
+  const history = store.statSignature(sessionId)
+  const sameHistory = since?.turn === turn && since.history === history
+  const archive = !sameHistory && history ? await readArchive(sessionId, from) : null
+  if (archive && store.statSignature(sessionId) !== history) return { status: 'retry' }
+  const live = readLocalLiveTurn(sessionId, databasePath)
+  const liveCursor = live?.sequence ?? 0
+  const changed = !sameHistory || since.live !== liveCursor
+  const preview = changed && live && live.token === start.token ? live : null
+  const end = owner()
+  if (!end) return { status: 'ended' }
+  if (end.pid !== start.pid || end.token !== start.token || end.createdAt !== start.createdAt) return { status: 'retry' }
+  if (!changed) return { status: 'unchanged' }
+  return { status: 'following', cursor: { turn, history, live: liveCursor }, preview, ...(archive ? { archive } : {}) }
 }

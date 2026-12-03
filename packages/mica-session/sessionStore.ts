@@ -1,24 +1,13 @@
-import { writeLiveTurn, type LiveTurnDisplay } from './liveTurn.js';
+import { sessionServiceEnabled } from '@packages/mica-config/sessionServiceConfig.js';
+import type { LiveTurnDisplay } from './liveTurn.js';
 import type { DisplayUsage } from '@packages/mica-context/contextUsage.js';
-import {
-  closeSync,
-  existsSync,
-  mkdirSync,
-  openSync,
-  readdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import type { Message } from '@earendil-works/pi-ai';
 import { basename, resolve } from 'node:path';
 import { resolveMicaHome } from '@packages/mica-config/brand.js';
 import { assertLocalSessionEdit } from '@packages/mica-config/machineIdentity.js';
 import { stripMediaPlaceholders } from '@packages/mica-common/promptText.js';
 import { PI_MESSAGE_FORMAT, PI_MESSAGE_FORMAT_ERROR } from '@packages/mica-common/messageFormat.js';
-import { readHeadString, readSessionFileHead } from './sessionFileHead.js';
 import { normalizeTurnTimings, type TurnTimingRecord } from '@packages/mica-common/turnTiming.js';
 import type { CapabilitySelection } from '@packages/mica-common/capabilities.js';
 import {
@@ -34,6 +23,15 @@ import {
   type EffortOption,
   type ProviderProtocol,
 } from '@packages/mica-config/index.js';
+import {
+  databasePathForSessionDirectory,
+  localSessionDatabasePath,
+  openLocalSessionDatabase,
+  statement,
+  transaction,
+  type SqliteRow,
+} from './localSqliteStore.js';
+export { localSessionDatabasePath } from './localSqliteStore.js';
 
 export type PersistedRuntimeSnapshot = {
   providerId: string;
@@ -188,7 +186,7 @@ export type SessionStoreLike = {
   load(id: string): PersistedSession | null;
   statSignature?(id: string): string | null;
   save(session: PersistedSession): void;
-  /** 只改「正在等你选」这一个顶层标记（见实现里的说明）；文件不存在返回 false。 */
+  /** 只改「正在等你选」这一个顶层标记；会话不存在返回 false。 */
   patchAwaitingInput?(id: string, text: string | null): boolean;
   replaceValidated?(id: string, content: string): PersistedSession;
   /** Acquires the turn lease; returns false if the session is missing or a writer holds the lease. */
@@ -199,50 +197,24 @@ export type SessionTurnLease = {
   sessionId: string;
   /** Best-effort local display of an active turn, never needed by metadata writers. */
   publishLive(display: LiveTurnDisplay): void;
-  /** True only while this handle is unreleased and its token still owns the disk lock. */
+  /** True only while this handle is unreleased and its token still owns the lease. */
   isHeld(): boolean;
   release(): void;
 };
 
-/**
- * 一个 sessions/*.json 里读不出摘要的文件（`version: 1` 之前的两种旧格式：裸
- * provider 消息数组，以及 `{id,title,updatedAt,messages}`）。它们不产生摘要，
- * 但仍占着一个文件，必须记进索引：否则 `indexMatchesDisk` 永远判「索引不完整」，
- * 每次 sessions/ 的 mtime 变化（等于每开一个新会话）都要全量重扫并解析整个目录。
- *
- * 存 size/mtime 是为了自愈——文件被改写或压缩过就重新尝试解析一次。
- */
-type IndexReject = { id: string; size: number; mtimeMs: number };
-
-type SessionIndex = { sessions: SessionSummary[]; rejects: IndexReject[] };
-
-const MICA_HOME = resolveMicaHome();
-export const SESSION_DIR = resolve(MICA_HOME, 'sessions');
-const SESSION_INDEX_FILE = resolve(MICA_HOME, 'session-index.json');
-/** v2 起索引还会记下「读不出摘要的文件」，见 {@link IndexReject}；v3 起摘要带
- * `parentSessionId`。版本对不上就整份重建——索引只是缓存，重建比逐条猜「这条
- * 摘要是不是旧版本写的」便宜得多。 */
-const SESSION_INDEX_VERSION = 3;
-const MALFORMED_LEASE_STALE_MS = 60_000;
-// A session persistent without any conversation is a leftover from an
-// allowEmpty turn-start save (see SessionController.saveCurrent) that never
-// produced content before the process exited. It carries no user message, so
-// deriveTitle falls back to this placeholder; we treat it as garbage and hide
-// it from /resume (and delete the file on rebuild, except for running ones).
+/** Legacy path label kept for callers of the public API. No local store writes here. */
+export const SESSION_DIR = resolve(resolveMicaHome(), 'sessions');
 const UNTITLED_SESSION_TITLE = 'Untitled session';
-/**
- * 会话跑久了几十上百 MB，每次迭代 checkpoint 都要整份 `JSON.stringify` + 落盘。缩进
- * 会让这份字符串多出三成字节，也就要多分配、多写三成——这个体量已经没人会手读。
- * 小会话仍写缩进格式（配置页 / 手工排查都好读），超过阈值改写成紧凑 JSON。
- */
-const PRETTY_SESSION_MAX_BYTES = 2 * 1024 * 1024;
+const METADATA = 'summary_json, awaiting_input, written_at, size_bytes, write_token';
 
-function serializeSession(session: PersistedSession): { text: string; compact: string } {
-  const compact = JSON.stringify(session);
-  // 小时会话顺手美化一份（读的人多）；超过阈值就直接存紧凑版，不再多序列化一遍。
-  const text = compact.length <= PRETTY_SESSION_MAX_BYTES ? JSON.stringify(session, null, 2) : compact;
-  return { text, compact };
-}
+export type SessionMetadata = SessionSummary & {
+  awaitingInput?: string;
+  writtenAt: number;
+  sizeBytes: number;
+  signature: string;
+  revision?: number;
+  titleSource?: PersistedSession['titleSource'];
+};
 
 /**
  * 最近一次 `save()` 写出去的紧凑 JSON，一次性交回给调用方。
@@ -264,419 +236,350 @@ export function takeLastSerializedSession(session: PersistedSession): string | n
   return text;
 }
 
+/** Synchronous local adapter. Runtime writers coordinate through acquireSessionTurnLease. */
 export class SessionStore implements SessionStoreLike {
-  /** In-memory metadata summaries sorted by updatedAt descending. Lazily built. */
-  private cachedIndex: SessionSummary[] | null = null;
-  /** 与 cachedIndex 配套：读不出摘要的文件，见 {@link IndexReject}。 */
-  private cachedRejects: IndexReject[] = [];
-  /** Directory mtime when cachedIndex was built, so a session persisted by
-   * another process (app-server / desktop runtime / another CLI) invalidates the cache. */
-  private cachedIndexDirMtime = 0;
+  constructor(readonly databasePath = localSessionDatabasePath()) {}
 
   list(limit = 20): SessionSummary[] {
-    return this.ensureIndex()
-      .filter((session) => !isJunkSummary(session))
-      .slice(0, limit)
-      .map((session) => ({ ...session }));
+    const database = openLocalSessionDatabase(this.databasePath, false);
+    if (!database) return [];
+    const count = Math.trunc(limit);
+    if (!(count > 0)) return [];
+    const rows = statement(
+      database,
+      'SELECT summary_json FROM sessions WHERE visible = 1 ORDER BY updated_at DESC, id LIMIT ?',
+    ).all(Number.isSafeInteger(count) ? count : -1);
+    return rows.map(readSummary).filter((summary) => summary !== null);
   }
 
   listRecent(limit = 20): SessionSummary[] {
-    return this.ensureIndex()
-      .filter((session) => !isJunkSummary(session))
-      .slice(0, limit)
-      .map((session) => ({ ...session }));
+    return this.list(limit);
   }
 
-  /** Read only current snapshots. */
+  listMetadata(limit?: number): SessionMetadata[] {
+    const database = openLocalSessionDatabase(this.databasePath, false);
+    if (!database) return [];
+    return statement(database, `SELECT ${METADATA} FROM sessions ORDER BY updated_at DESC, id LIMIT ?`)
+      .all(limit === undefined ? -1 : Math.max(0, Math.trunc(limit)))
+      .map(readMetadata)
+      .filter((item) => item !== null);
+  }
+
+  metadata(id: string): SessionMetadata | null {
+    const safeId = sanitizeSessionId(id);
+    const database = safeId && openLocalSessionDatabase(this.databasePath, false);
+    if (!database) return null;
+    return readMetadata(statement(database, `SELECT ${METADATA} FROM sessions WHERE id = ?`).get(safeId));
+  }
+
+  *iterateForUsage(): IterableIterator<PersistedSession> {
+    const database = openLocalSessionDatabase(this.databasePath, false);
+    if (!database) return;
+    for (const row of statement(
+      database,
+      'SELECT session_json, awaiting_input FROM sessions JOIN session_snapshots USING(id)',
+    ).iterate()) {
+      const session = readSession(row);
+      if (session) yield session;
+    }
+  }
+
   listAllForUsage(): PersistedSession[] {
-    ensureSessionDir();
-    return readdirSync(SESSION_DIR)
-      .filter((file) => file.endsWith('.json') && file !== 'index.json' && file !== 'session-index.json')
-      .map((file) => this.readForUsage(resolve(SESSION_DIR, file)))
-      .filter((session): session is PersistedSession => Boolean(session));
+    return [...this.iterateForUsage()];
   }
 
   load(id: string): PersistedSession | null {
     const safeId = sanitizeSessionId(id);
-    if (!safeId) return null;
-    return this.read(sessionPath(safeId));
+    const database = safeId && openLocalSessionDatabase(this.databasePath, false);
+    return database
+      ? readSession(
+          statement(
+            database,
+            'SELECT session_json, awaiting_input FROM sessions JOIN session_snapshots USING(id) WHERE id = ?',
+          ).get(safeId),
+        )
+      : null;
   }
 
   statSignature(id: string): string | null {
     const safeId = sanitizeSessionId(id);
-    if (!safeId) return null;
-    try {
-      const stat = statSync(sessionPath(safeId), { bigint: true });
-      return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
-    } catch {
-      return null;
-    }
+    const database = safeId && openLocalSessionDatabase(this.databasePath, false);
+    if (!database) return null;
+    const row = statement(database, 'SELECT write_token FROM sessions WHERE id = ?').get(safeId);
+    return row ? String(row.write_token) : null;
   }
 
   save(session: PersistedSession): void {
     if (session.snapshot.messageFormat !== PI_MESSAGE_FORMAT) throw new Error(PI_MESSAGE_FORMAT_ERROR);
-    ensureSessionDir();
-    const safeId = sanitizeSessionId(session.id);
-    if (!safeId || safeId !== session.id) throw new Error(`Invalid session id: ${session.id}`);
-    const path = sessionPath(safeId);
-    const tmpPath = `${path}.${process.pid}.tmp`;
-    const { text, compact } = serializeSession(session);
-    writeFileSync(tmpPath, `${text}\n`, 'utf-8');
-    renameSync(tmpPath, path);
-    lastSerialized = { session, text: compact };
-    try {
-      this.updateIndexForSave(session);
-    } catch {
-      // best-effort metadata index; a rebuild reconciles it on the next list.
-    }
+    if (sanitizeSessionId(session.id) !== session.id) throw new Error(`Invalid session id: ${session.id}`);
+    const text = JSON.stringify(session);
+    const summary = toSessionSummary(session);
+    const visible =
+      summary.turnState === 'running' ||
+      summary.title !== UNTITLED_SESSION_TITLE ||
+      summary.hasConversation ||
+      summary.hasUsage;
+    const database = openLocalSessionDatabase(this.databasePath, true);
+    transaction(database, () => {
+      statement(
+        database,
+        `
+        INSERT INTO sessions (id, updated_at, written_at, write_token, size_bytes, visible, awaiting_input, summary_json)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET updated_at = excluded.updated_at, written_at = excluded.written_at,
+          write_token = excluded.write_token, size_bytes = excluded.size_bytes, visible = excluded.visible,
+          awaiting_input = excluded.awaiting_input, summary_json = excluded.summary_json
+      `,
+      ).run(
+        session.id,
+        session.updatedAt,
+        Date.now(),
+        randomUUID(),
+        Buffer.byteLength(text),
+        Number(visible),
+        normalizeAwaitingInput(session.awaitingInput, summary.turnState ?? 'completed') ?? null,
+        JSON.stringify({ ...summary, revision: session.revision, titleSource: session.titleSource }),
+      );
+      statement(
+        database,
+        `
+        INSERT INTO session_snapshots (id, session_json) VALUES (?, ?)
+        ON CONFLICT(id) DO UPDATE SET session_json = excluded.session_json
+      `,
+      ).run(session.id, text);
+    });
+    lastSerialized = { session, text };
   }
 
-  /**
-   * 只改「正在等你选」这一个顶层标记，其余内容原样写回。
-   *
-   * 标记必须进文件才能被侧栏读到（用户正待在别的会话里，进程内外都靠这份文件提醒）。
-   * 它不能走完整保存：那次保存会先过「没有对话内容就别落盘」的保护，而提问恰好发生在
-   * 第一个答案之前。键位置也刻意固定在 `snapshot` 之前——侧栏只读文件头 4KB，排在
-   * 快照后面就永远看不到。
-   *
-   * 文件还不存在时返回 false：没有会话就没有那一行，标记留在内存里，下一次保存会带上。
-   */
+  /** The separate column is authoritative; do not deserialize or rewrite the checkpoint for this marker. */
   patchAwaitingInput(id: string, text: string | null): boolean {
-    const current = this.load(id);
-    if (!current) return false;
-    const { snapshot, ...rest } = current;
-    const next: PersistedSession = { ...rest, ...(text ? { awaitingInput: text } : {}), snapshot };
-    if (!text) delete next.awaitingInput;
-    this.save(next);
-    return true;
+    const safeId = sanitizeSessionId(id);
+    const database = safeId && openLocalSessionDatabase(this.databasePath, false);
+    if (!database) return false;
+    const marker = normalizeAwaitingInput(text, 'running') ?? null;
+    return (
+      Number(
+        statement(
+          database,
+          `
+      UPDATE sessions SET awaiting_input = CASE WHEN json_extract(summary_json, '$.turnState') = 'completed'
+        THEN NULL ELSE ? END, write_token = ?, written_at = ? WHERE id = ?
+    `,
+        ).run(marker, randomUUID(), Date.now(), safeId).changes,
+      ) > 0
+    );
   }
 
   replaceValidated(id: string, content: string): PersistedSession {
     const safeId = sanitizeSessionId(id);
     if (!safeId || safeId !== id.trim()) throw new Error('Invalid session id');
-
-    const current = this.load(safeId);
-    if (!current) throw new Error(`Session not found: ${safeId}`);
-    if (current.turnState === 'running') throw new Error(`Cannot replace running session: ${safeId}`);
-
-    let data: unknown;
+    const lease = acquireSqliteTurnLease(safeId, this.databasePath);
+    if (!lease) throw new Error(`Cannot replace running session: ${safeId}`);
     try {
-      data = JSON.parse(content) as unknown;
-    } catch (error) {
-      throw new Error(`Invalid session JSON: ${error instanceof Error ? error.message : String(error)}`);
+      const current = this.load(safeId);
+      if (!current) throw new Error(`Session not found: ${safeId}`);
+      if (current.turnState === 'running') throw new Error(`Cannot replace running session: ${safeId}`);
+      let value: unknown;
+      try {
+        value = JSON.parse(content);
+      } catch (error) {
+        throw new Error(`Invalid session JSON: ${error instanceof Error ? error.message : String(error)}`);
+      }
+      const session = parsePersistedSession(value);
+      if (!session) throw new Error('Invalid persisted session');
+      if (session.id !== safeId) throw new Error(`Session id mismatch: expected ${safeId}, received ${session.id}`);
+      if (session.turnState === 'running') throw new Error(`Cannot save running session: ${safeId}`);
+      assertLocalSessionEdit(current.originMachineId, session.originMachineId);
+      this.save(session);
+      return session;
+    } finally {
+      lease.release();
     }
-    const session = parsePersistedSession(data);
-    if (!session) throw new Error('Invalid persisted session');
-    if (session.id !== safeId) {
-      throw new Error(`Session id mismatch: expected ${safeId}, received ${session.id}`);
-    }
-    if (session.turnState === 'running') throw new Error(`Cannot save running session: ${safeId}`);
-    assertLocalSessionEdit(current.originMachineId, session.originMachineId);
-
-    this.save(session);
-    return session;
   }
 
   delete(id: string): boolean {
     const safeId = sanitizeSessionId(id);
     if (!safeId) return false;
-    // A writer can hold a lease before its first save. A missing session file
-    // does not make that writer's lock an orphan or permit deleting its state.
-    const lease = acquireSessionTurnLease(safeId);
+    const database = openLocalSessionDatabase(this.databasePath, false);
+    if (!database) return false;
+    // A lease can exist before the first checkpoint, and a crashed owner can leave an orphan lease.
+    const lease = acquireSqliteTurnLease(safeId, this.databasePath);
     if (!lease) return false;
     try {
-      const path = sessionPath(safeId);
-      if (!existsSync(path)) {
-        return false;
-      }
-      rmSync(path, { force: true });
-      try {
-        this.removeFromIndex(safeId);
-      } catch {
-        // best-effort metadata index; a rebuild reconciles it on the next list.
-      }
-      return true;
+      return transaction(database, () => {
+        const deleted = statement(database, 'DELETE FROM sessions WHERE id = ?').run(safeId);
+        statement(database, 'DELETE FROM session_writes WHERE session_id = ?').run(safeId);
+        return Number(deleted.changes) > 0;
+      });
     } finally {
       lease.release();
     }
   }
-  /** Returns all summaries (sorted by updatedAt desc) without parsing session bodies. */
-  private ensureIndex(): SessionSummary[] {
-    const dirMtime = dirMtimeMs();
-    if (this.cachedIndex && this.cachedIndexDirMtime === dirMtime) return this.cachedIndex;
-    this.cachedIndex = this.buildIndexFromDiskOrRebuild();
-    this.cachedIndexDirMtime = dirMtime;
-    return this.cachedIndex;
-  }
+}
 
-  /** Returns the on-disk index when it is complete and current, otherwise
-   * rebuilds it from the session files so entries dropped by concurrent
-   * writers (or missing files) are reconciled. */
-  private buildIndexFromDiskOrRebuild(): SessionSummary[] {
-    const fromDisk = this.readIndexFromDisk();
-    if (fromDisk && this.indexMatchesDisk(fromDisk)) {
-      this.cachedRejects = fromDisk.rejects;
-      return fromDisk.sessions;
-    }
-    const rebuilt = this.rebuildIndex();
-    // Persist the rebuilt index even if we already had a cache: an incomplete
-    // on-disk index (e.g. another process added sessions, or an earlier build
-    // never persisted) would otherwise force every subsequent reader to rescan
-    // and re-parse every session file.
-    this.cachedIndex = rebuilt.sessions;
-    this.cachedRejects = rebuilt.rejects;
-    this.persistIndex(rebuilt);
-    return rebuilt.sessions;
-  }
-
-  /** True when the index accounts for exactly the files currently on disk:
-   * every summary and every reject has a file, the rejects are unchanged, and
-   * no file is left unaccounted for. A mismatch means another process
-   * registered/removed sessions, so a rebuild is the safe source. */
-  private indexMatchesDisk(index: SessionIndex): boolean {
-    try {
-      const fileIds = listSessionIds();
-      if (fileIds.size !== index.sessions.length + index.rejects.length) return false;
-      if (!index.sessions.every((summary) => fileIds.has(summary.id))) return false;
-      for (const reject of index.rejects) {
-        if (!fileIds.has(reject.id)) return false;
-        // 文件变过就重扫一次，让它有机会重新解析成功（例如被压缩/修复过）。
-        const stat = statSync(sessionPath(reject.id));
-        if (stat.size !== reject.size || stat.mtimeMs !== reject.mtimeMs) return false;
-      }
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
-  private readIndexFromDisk(): SessionIndex | null {
-    try {
-      if (!existsSync(SESSION_INDEX_FILE)) return null;
-      const data = JSON.parse(readFileSync(SESSION_INDEX_FILE, 'utf-8')) as unknown;
-      if (!data || typeof data !== 'object') return null;
-      // 版本对不上就重建：旧索引里的摘要缺新字段（例如 v2 没有 parentSessionId），
-      // 留着会让侧栏一直按「没有父会话」渲染，直到那一条会话恰好被改写。
-      if ((data as { version?: unknown }).version !== SESSION_INDEX_VERSION) return null;
-      const sessions = (data as { sessions?: unknown }).sessions;
-      if (!Array.isArray(sessions)) return null;
-      const rejects = (data as { rejects?: unknown }).rejects;
-      return {
-        sessions: sessions.filter(isSessionSummary).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
-        // v1 索引没有 rejects：返回空数组，于是第一次读会重建一次并升到 v2。
-        rejects: Array.isArray(rejects) ? rejects.filter(isIndexReject) : [],
-      };
-    } catch {
-      return null;
-    }
-  }
-
-  private rebuildIndex(): SessionIndex {
-    ensureSessionDir();
-    const summaries: SessionSummary[] = [];
-    const rejects: IndexReject[] = [];
-    for (const file of readdirSync(SESSION_DIR)) {
-      if (!file.endsWith('.json') || file === 'index.json' || file === 'session-index.json') continue;
-      const path = resolve(SESSION_DIR, file);
-      // 索引只需要摘要字段，它们全在文件头里；整份 JSON.parse 会把几十 MB
-      // 的图片与工具历史一起读进来（实测 474 条会话 1.3s，正是 /resume 的卡顿）。
-      // 大会话（必然有对话与用量）只读头，小文件才整份解析——垃圾占位的判定
-      // 需要知道 conversationMessages / usageHistory 是否为空。
-      const large = (safeStat(path)?.size ?? 0) > HEAD_ONLY_SUMMARY_BYTES;
-      if (large) {
-        const summary = readHeadSummary(path);
-        if (summary) {
-          summaries.push(summary);
-          continue;
-        }
-      }
-      const session = this.read(path);
-      if (!session) {
-        // 旧格式（没有 version/snapshot）：记进 rejects，让 id 集合能对上磁盘。
-        const stat = safeStat(path);
-        if (stat) rejects.push({ id: file.slice(0, -'.json'.length), size: stat.size, mtimeMs: stat.mtimeMs });
-        continue;
-      }
-      if (isJunkEmptySession(session)) {
-        // A session with no user/assistant conversation and no usage is a
-        // leftover from an allowEmpty turn-start save. Drop it entirely unless
-        // it is running (an active turn may still be writing to it). Running
-        // junk is kept and indexed so the id-set still matches the files on
-        // disk (which keeps indexMatchesDisk happy) but is hidden from /resume
-        // by isJunkSummary.
-        if (session.turnState !== 'running') {
-          try {
-            rmSync(path, { force: true });
-          } catch {
-            // best-effort; the file is simply skipped on the next scan.
-          }
-          continue;
-        }
-      }
-      const summary = toSessionSummary(session);
-      if (summary) summaries.push(summary);
-    }
-    return {
-      sessions: summaries.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
-      rejects,
-    };
-  }
-
-  private persistIndex(index: SessionIndex = { sessions: this.cachedIndex ?? [], rejects: this.cachedRejects }): void {
-    const content = JSON.stringify(
-      { version: SESSION_INDEX_VERSION, sessions: index.sessions, rejects: index.rejects },
-      null,
-      2,
-    );
-    const tmpPath = `${SESSION_INDEX_FILE}.${process.pid}.tmp`;
-    mkdirSync(MICA_HOME, { recursive: true });
-    writeFileSync(tmpPath, `${content}\n`, 'utf-8');
-    renameSync(tmpPath, SESSION_INDEX_FILE);
-  }
-
-  private updateIndexForSave(session: PersistedSession): void {
-    const summary = toSessionSummary(session);
-    this.mutateIndex((index) => {
-      const existing = index.findIndex((entry) => entry.id === summary.id);
-      if (existing >= 0) index[existing] = summary;
-      else index.push(summary);
-      index.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-    });
-  }
-
-  private removeFromIndex(id: string): void {
-    this.mutateIndex((index) => {
-      const existing = index.findIndex((entry) => entry.id === id);
-      if (existing >= 0) index.splice(existing, 1);
-    });
-  }
-
-  private mutateIndex(mutate: (index: SessionSummary[]) => void): void {
-    // Merge against the latest on-disk index rather than a possibly-stale
-    // in-memory cache, so a process that saves after another process already
-    // persisted its own session never drops that other process's entries.
-    //
-    // Never re-parse every session file on the save path: a turn persists the
-    // session several times, so the merge base must be the cheap on-disk index
-    // read instead of a full scan+parse. Id-set drift (addition/removal by
-    // another process or an incomplete index) is repaired by the read path
-    // (buildIndexFromDiskOrRebuild), which rescans and persists a complete
-    // index once; the live turn stays responsive.
-    const fromDisk = this.readIndexFromDisk();
-    let next: SessionIndex;
-    if (fromDisk) {
-      next = fromDisk;
-    } else if (this.cachedIndex) {
-      const cached = { sessions: this.cachedIndex, rejects: this.cachedRejects };
-      next = this.indexMatchesDisk(cached) ? cached : this.rebuildIndex();
-    } else {
-      next = this.rebuildIndex();
-    }
-    mutate(next.sessions);
-    // 刚保存的会话不可能是「读不出摘要」的旧文件，顺手清掉同名 reject。
-    const savedIds = new Set(next.sessions.map((entry) => entry.id));
-    next.rejects = next.rejects.filter((reject) => !savedIds.has(reject.id));
-    this.cachedIndex = next.sessions;
-    this.cachedRejects = next.rejects;
-    this.cachedIndexDirMtime = dirMtimeMs();
-    this.persistIndex(next);
-  }
-
-  private read(path: string): PersistedSession | null {
-    try {
-      if (!existsSync(path)) return null;
-      const data = JSON.parse(readFileSync(path, 'utf-8')) as unknown;
-      return parsePersistedSession(data);
-    } catch {
-      return null;
-    }
-  }
-
-  private readForUsage(path: string): PersistedSession | null {
-    try {
-      if (!existsSync(path)) return null;
-      const data = JSON.parse(readFileSync(path, 'utf-8')) as unknown;
-      return parsePersistedSession(data);
-    } catch {
-      return null;
-    }
+function readSession(row: SqliteRow | null | undefined): PersistedSession | null {
+  if (!row) return null;
+  try {
+    const session = parsePersistedSession(JSON.parse(String(row.session_json)));
+    if (session) session.awaitingInput = normalizeAwaitingInput(row.awaiting_input, session.turnState);
+    return session;
+  } catch {
+    return null;
   }
 }
 
+function readSummary(row: SqliteRow): SessionSummary | null {
+  try {
+    const { revision: _revision, titleSource: _titleSource, ...summary } = JSON.parse(String(row.summary_json));
+    return summary as SessionSummary;
+  } catch {
+    return null;
+  }
+}
+
+function readMetadata(row: SqliteRow | null | undefined): SessionMetadata | null {
+  if (!row) return null;
+  try {
+    return {
+      ...JSON.parse(String(row.summary_json)),
+      awaitingInput: typeof row.awaiting_input === 'string' ? row.awaiting_input : undefined,
+      writtenAt: Number(row.written_at),
+      sizeBytes: Number(row.size_bytes),
+      signature: String(row.write_token),
+    } as SessionMetadata;
+  } catch {
+    return null;
+  }
+}
+
+function toSessionSummary(session: PersistedSession): SessionSummary {
+  const hasRole = (message: unknown): boolean => {
+    if (!message || typeof message !== 'object') return false;
+    const { role } = message as { role?: unknown };
+    return role === 'user' || role === 'assistant';
+  };
+  const { snapshot } = session;
+  const turnState = isPersistedSessionTurnState(session.turnState) ? session.turnState : 'completed';
+  return {
+    id: session.id,
+    title: stripMediaPlaceholders(session.title).replace(/\s+/g, ' ').trim() || session.title,
+    createdAt: session.createdAt,
+    updatedAt: session.updatedAt,
+    cwd: session.cwd,
+    parentSessionId: normalizeParentSessionId(session.parentSessionId, session.id),
+    originMachineId: normalizeOriginMachineId(session.originMachineId),
+    providerId: snapshot.providerId,
+    model: snapshot.model,
+    uncompleted: turnState !== 'completed',
+    turnState,
+    effort: snapshot.effort,
+    role: snapshot.role,
+    hasConversation: Boolean(snapshot.conversationMessages?.some(hasRole) || snapshot.messages?.some(hasRole)),
+    hasUsage: Boolean(snapshot.usageHistory?.length || snapshot.subagentUsageHistory?.length),
+  };
+}
+
 export const micaSessionStore = {
-  dir: SESSION_DIR,
-  createStore: createSessionStore,
+  get dir() {
+    return localSessionDatabasePath();
+  },
+  createStore: () => new SessionStore(),
   createId: createSessionId,
   acquireTurnLease: acquireSessionTurnLease,
   SessionStore,
 };
 
-/** Prevents local and remote turns from replacing the same session snapshot. */
-export function acquireSessionTurnLease(sessionId: string, directory = SESSION_DIR): SessionTurnLease | null {
-  if (process.env.MICA_SESSION_SERVICE_URL !== undefined) return null;
-  const safeId = sanitizeSessionId(sessionId);
-  if (!safeId || safeId !== sessionId) return null;
-  const lockDir = resolve(directory, '.turn-locks');
-  mkdirSync(lockDir, { recursive: true });
-  const lockPath = resolve(lockDir, `${safeId}.lock`);
-  const token = `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+/** Explicit directory arguments denote the old sessions directory under an alternate MICA_HOME. */
+export function acquireSessionTurnLease(sessionId: string, directory?: string): SessionTurnLease | null {
+  return acquireSqliteTurnLease(sessionId, databasePathForSessionDirectory(directory));
+}
 
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      const fd = openSync(lockPath, 'wx');
+function acquireSqliteTurnLease(sessionId: string, path: string): SessionTurnLease | null {
+  if (sessionServiceEnabled() || sanitizeSessionId(sessionId) !== sessionId) return null;
+  const database = openLocalSessionDatabase(path, true);
+  const token = randomUUID();
+  const acquired = transaction(database, () => {
+    const owner = statement(database, 'SELECT pid FROM turn_leases WHERE session_id = ?').get(sessionId);
+    if (owner && isProcessAlive(Number(owner.pid))) return false;
+    statement(
+      database,
+      `
+      INSERT INTO turn_leases (session_id, pid, token, created_at) VALUES (?, ?, ?, ?)
+      ON CONFLICT(session_id) DO UPDATE SET pid = excluded.pid, token = excluded.token,
+        created_at = excluded.created_at, live_json = NULL
+    `,
+    ).run(sessionId, process.pid, token, new Date().toISOString());
+    return true;
+  });
+  if (!acquired) return null;
+  let released = false;
+  let sequence = 0;
+  return {
+    sessionId,
+    publishLive(display) {
+      if (released) return;
+      // Live display is best-effort and must never interrupt a turn.
       try {
-        writeFileSync(fd, JSON.stringify({ pid: process.pid, token, createdAt: new Date().toISOString() }), 'utf8');
-      } finally {
-        closeSync(fd);
-      }
-      let released = false;
-      let sequence = 0;
-      const livePath = resolve(lockDir, `${safeId}.live`);
-      // A previous process may have crashed after publishing.  Its lock was
-      // reclaimed above; never let the next lease inherit that display.
-      try {
-        rmSync(livePath, { force: true });
+        const text = JSON.stringify({ ...display, version: 1, sessionId, token, sequence: sequence + 1 });
+        if (Buffer.byteLength(text) > 512 * 1024) return;
+        const db = openLocalSessionDatabase(path, false);
+        if (
+          db &&
+          Number(
+            statement(db, 'UPDATE turn_leases SET live_json = ? WHERE session_id = ? AND token = ?').run(
+              text,
+              sessionId,
+              token,
+            ).changes,
+          ) > 0
+        )
+          sequence++;
       } catch {
         /* best effort */
       }
-      const hasMatchingToken = (): boolean => {
-        try {
-          const owner = JSON.parse(readFileSync(lockPath, 'utf8')) as { token?: unknown };
-          return owner.token === token;
-        } catch {
-          return false;
-        }
-      };
-      return {
-        sessionId: safeId,
-        publishLive(display) {
-          if (released || !hasMatchingToken()) return;
-          if (writeLiveTurn(livePath, safeId, token, sequence + 1, display)) sequence++;
-        },
-        isHeld: () => !released && hasMatchingToken(),
-        release() {
-          if (released) return;
-          released = true;
-          try {
-            if (!hasMatchingToken()) return;
-            if (sequence) {
-              try {
-                rmSync(livePath, { force: true });
-              } catch {
-                /* Do not strand the lease. */
-              }
-            }
-            rmSync(lockPath, { force: true });
-          } catch {
-            // Never remove a lock unless its token proves that we own it.
-          }
-        },
-      };
-    } catch (error) {
-      if (!isAlreadyExistsError(error) || attempt > 0 || !removeStaleTurnLease(lockPath)) return null;
-    }
+    },
+    isHeld: () => !released && readLocalTurnLease(sessionId, path)?.token === token,
+    release() {
+      if (released) return;
+      const db = openLocalSessionDatabase(path, false);
+      if (db) statement(db, 'DELETE FROM turn_leases WHERE session_id = ? AND token = ?').run(sessionId, token);
+      released = true;
+    },
+  };
+}
+
+export function isProcessAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException)?.code !== 'ESRCH';
   }
-  return null;
+}
+
+type LocalTurnOwner = { pid: number; token: string; createdAt: string };
+
+export function readLocalTurnLease(sessionId: string, path = localSessionDatabasePath()): LocalTurnOwner | null {
+  if (sessionServiceEnabled() || sanitizeSessionId(sessionId) !== sessionId) return null;
+  const db = openLocalSessionDatabase(path, false);
+  const row = db && statement(db, 'SELECT pid, token, created_at FROM turn_leases WHERE session_id = ?').get(sessionId);
+  return row ? { pid: Number(row.pid), token: String(row.token), createdAt: String(row.created_at) } : null;
+}
+
+export type LocalLiveTurn = LiveTurnDisplay & { version: 1; sessionId: string; token: string; sequence: number };
+
+export function readLocalLiveTurn(sessionId: string, path = localSessionDatabasePath()): LocalLiveTurn | null {
+  if (sessionServiceEnabled() || sanitizeSessionId(sessionId) !== sessionId) return null;
+  const db = openLocalSessionDatabase(path, false);
+  const row = db && statement(db, 'SELECT pid, token, live_json FROM turn_leases WHERE session_id = ?').get(sessionId);
+  if (!row || !row.live_json || !isProcessAlive(Number(row.pid))) return null;
+  try {
+    const display = JSON.parse(String(row.live_json)) as LocalLiveTurn;
+    return display.token === row.token && display.sessionId === sessionId && display.version === 1 ? display : null;
+  } catch {
+    return null;
+  }
 }
 
 export function createSessionId(date = new Date()): string {
@@ -684,219 +587,7 @@ export function createSessionId(date = new Date()): string {
     .toISOString()
     .replace(/[-:]/g, '')
     .replace(/\.\d{3}Z$/, 'Z');
-  const suffix = Math.random().toString(36).slice(2, 8);
-  return `${stamp}-${suffix}`;
-}
-
-/**
- * 超过这个体量的会话一定有对话或用量，索引不再整份解析它。
- * 垃圾占位（allowEmpty 起始保存的残留）永远是几百字节到几 KB，落在这条线以下。
- */
-const HEAD_ONLY_SUMMARY_BYTES = 64 * 1024;
-
-const HEAD_SUMMARY_BYTES = 8192;
-
-/**
- * 只读文件头拼出索引摘要。会话文件把顶层字段与 `snapshot` 的前几个键写在最前面，
- * 所以摘要、模型与角色都在前 8 KB 里，不必为 474 条会话各 parse 一份几十 MB 的正文。
- * 任何一个必需字段没读到就返回 null，调用方回落到整份解析。
- */
-function readHeadSummary(path: string): SessionSummary | null {
-  const stat = safeStat(path);
-  if (!stat) return null;
-  const head = readSessionFileHead(path, HEAD_SUMMARY_BYTES);
-  if (!head) return null;
-  const id = readHeadString(head, 'id');
-  const updatedAt = readHeadString(head, 'updatedAt');
-  const cwd = readHeadString(head, 'cwd');
-  const providerId = readHeadString(head, 'providerId');
-  const model = readHeadString(head, 'model');
-  if (!id || !updatedAt || !cwd || !providerId || !model) return null;
-  const turnState = readHeadString(head, 'turnState');
-  const role = readHeadString(head, 'role');
-  const effort = readHeadString(head, 'effort');
-  const parentSessionId = readHeadString(head, 'parentSessionId');
-  const originMachineId = readHeadString(head, 'originMachineId');
-  const createdAt = readHeadString(head, 'createdAt');
-  const title = readHeadString(head, 'title');
-  return {
-    id,
-    title: displayTitle(title ?? id),
-    ...(createdAt ? { createdAt } : {}),
-    updatedAt,
-    cwd,
-    ...(parentSessionId ? { parentSessionId } : {}),
-    ...(normalizeOriginMachineId(originMachineId)
-      ? { originMachineId: normalizeOriginMachineId(originMachineId) }
-      : {}),
-    providerId,
-    model,
-    // 头里没有这个字段是「这个字段出现之前写的会话」，不是「上一轮没跑完」：整份解析
-    // （toSessionSummary）对同样的文件缺省成 completed，两边必须一致，否则大会话在
-    // 侧栏被标成未完成、点进去又显示已完成。
-    uncompleted: turnState ? turnState !== 'completed' : false,
-    ...(isTurnState(turnState) ? { turnState } : {}),
-    ...(effort ? { effort } : {}),
-    ...(role ? { role } : {}),
-    // 大会话按定义就有内容：垃圾占位不可能长到这么大。
-    hasConversation: true,
-    hasUsage: true,
-  };
-}
-
-function isTurnState(value: string | undefined): value is PersistedSessionTurnState {
-  return value === 'running' || value === 'completed' || value === 'aborted' || value === 'error';
-}
-
-function toSessionSummary(session: PersistedSession): SessionSummary {
-  return {
-    id: session.id,
-    title: displayTitle(session.title),
-    createdAt: session.createdAt,
-    updatedAt: session.updatedAt,
-    cwd: session.cwd,
-    ...(session.parentSessionId ? { parentSessionId: session.parentSessionId } : {}),
-    ...(session.originMachineId ? { originMachineId: session.originMachineId } : {}),
-    providerId: session.snapshot.providerId,
-    model: session.snapshot.model,
-    uncompleted: session.turnState !== 'completed',
-    turnState: session.turnState,
-    effort: session.snapshot.effort,
-    role: session.snapshot.role,
-    hasConversation: hasConversationData(session.snapshot),
-    hasUsage: (session.snapshot.usageHistory?.length ?? 0) > 0,
-  };
-}
-
-/**
- * 老会话的标题可能是从带图片的输入原样截出来的（`[Image](/Users/…/a.png) 帮我看下`），
- * 本地路径对列表毫无意义。读取时剥掉占位符就够了，不必改写用户文件 —— 下次保存会写成干净标题。
- */
-function displayTitle(title: string): string {
-  const stripped = stripMediaPlaceholders(title).replace(/\s+/g, ' ').trim();
-  return stripped || title;
-}
-
-function dirMtimeMs(): number {
-  try {
-    return statSync(SESSION_DIR).mtimeMs;
-  } catch {
-    return 0;
-  }
-}
-
-/**
- * Hides (and, on rebuild, deletes) a leftover from an allowEmpty turn-start
- * save that never produced any content.
- *
- * Only the placeholder title is not enough to call a session junk: a session
- * whose stored title is still `Untitled session` may well carry a real
- * conversation (the title is re-derived on later saves, and `deriveTitle`
- * cannot always find a user prompt). Junk therefore requires *no* conversation
- * data and no usage, matching {@link isJunkEmptySession}.
- *
- * A `running` session is never junk: it marks a turn that was in flight when
- * the process went away, which is exactly the crash residue the product keeps
- * on disk so the session can be found in /resume and resumed (rendered as
- * `（uncompleted）` / the red "did not finish" indicator).
- */
-function isJunkSummary(summary: SessionSummary): boolean {
-  if (!isJunkPlaceholder(summary)) return false;
-  return summary.turnState !== 'running';
-}
-
-/** A persisted session is junk when it holds no user/assistant conversation,
- * no model usage, and only the default title: a leftover from an allowEmpty
- * turn-start save that never produced content before the process exited. */
-function isJunkEmptySession(session: PersistedSession): boolean {
-  return isJunkPlaceholder({
-    title: session.title,
-    hasConversation: hasConversationData(session.snapshot),
-    hasUsage: (session.snapshot.usageHistory?.length ?? 0) > 0,
-  });
-}
-
-/** Shared rule behind hiding a summary and deleting a rebuilt session file:
- * the placeholder title plus no content of any kind. The `running` exception
- * is applied by the callers (a live/interrupted turn must stay on disk). */
-function isJunkPlaceholder(summary: Pick<SessionSummary, 'title' | 'hasConversation' | 'hasUsage'>): boolean {
-  if (summary.title !== UNTITLED_SESSION_TITLE) return false;
-  if (summary.hasConversation) return false;
-  return !summary.hasUsage;
-}
-
-function hasConversationData(snapshot: PersistedRuntimeSnapshot): boolean {
-  const hasConversationMessage = snapshot.conversationMessages?.some((message) => {
-    if (!message || typeof message !== 'object') return false;
-    const role = (message as { role?: unknown }).role;
-    return role === 'user' || role === 'assistant';
-  });
-  if (hasConversationMessage) return true;
-  return snapshot.messages?.some((message) => {
-    if (!message || typeof message !== 'object') return false;
-    const role = (message as { role?: unknown }).role;
-    return role === 'user' || role === 'assistant';
-  });
-}
-
-function isSessionSummary(value: unknown): value is SessionSummary {
-  if (!value || typeof value !== 'object') return false;
-  const session = value as Record<string, unknown>;
-  return (
-    typeof session.id === 'string' &&
-    typeof session.title === 'string' &&
-    typeof session.cwd === 'string' &&
-    typeof session.updatedAt === 'string' &&
-    typeof session.providerId === 'string' &&
-    typeof session.model === 'string' &&
-    typeof session.uncompleted === 'boolean' &&
-    // 侧栏按它做嵌套：非字符串的脏值会让渲染层把每个 id 都当父 id。
-    (session.parentSessionId === undefined || typeof session.parentSessionId === 'string') &&
-    (session.originMachineId === undefined || typeof session.originMachineId === 'string') &&
-    // Entries written before the junk rule started honouring conversation
-    // content lack these fields. Rejecting them forces one rebuild (the index
-    // is only a cache), which also guarantees the junk rule never reads an
-    // `undefined` flag as "no content" and hides a real session.
-    typeof session.hasConversation === 'boolean' &&
-    typeof session.hasUsage === 'boolean'
-  );
-}
-
-function createSessionStore(): SessionStore {
-  return new SessionStore();
-}
-
-function ensureSessionDir() {
-  if (process.env.MICA_SESSION_SERVICE_URL !== undefined)
-    throw new Error('Local session storage is disabled in cloud mode');
-  mkdirSync(SESSION_DIR, { recursive: true });
-}
-
-function isIndexReject(value: unknown): value is IndexReject {
-  if (!value || typeof value !== 'object') return false;
-  const reject = value as Record<string, unknown>;
-  return typeof reject.id === 'string' && typeof reject.size === 'number' && typeof reject.mtimeMs === 'number';
-}
-
-/** sessions/ 里当前所有会话文件的 id（不含索引自身的两个保留名）。 */
-function listSessionIds(): Set<string> {
-  return new Set(
-    readdirSync(SESSION_DIR)
-      .filter((file) => file.endsWith('.json') && file !== 'index.json' && file !== 'session-index.json')
-      .map((file) => file.slice(0, -'.json'.length)),
-  );
-}
-
-function safeStat(path: string) {
-  try {
-    return statSync(path);
-  } catch {
-    return null;
-  }
-}
-
-function sessionPath(id: string): string {
-  return resolve(SESSION_DIR, `${id}.json`);
+  return `${stamp}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
 function sanitizeSessionId(id: string): string | null {
@@ -904,33 +595,6 @@ function sanitizeSessionId(id: string): string | null {
   if (!trimmed || basename(trimmed) !== trimmed) return null;
   const safe = trimmed.replace(/\.json$/, '');
   return safe && /^[a-zA-Z0-9_.-]+$/.test(safe) ? safe : null;
-}
-
-function removeStaleTurnLease(lockPath: string): boolean {
-  try {
-    const owner = JSON.parse(readFileSync(lockPath, 'utf8')) as { pid?: unknown };
-    if (typeof owner.pid !== 'number' || !Number.isInteger(owner.pid) || owner.pid <= 0) return false;
-    try {
-      process.kill(owner.pid, 0);
-      return false;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ESRCH') return false;
-    }
-    rmSync(lockPath, { force: true });
-    return true;
-  } catch {
-    try {
-      if (Date.now() - statSync(lockPath).mtimeMs < MALFORMED_LEASE_STALE_MS) return false;
-      rmSync(lockPath, { force: true });
-      return true;
-    } catch {
-      return false;
-    }
-  }
-}
-
-function isAlreadyExistsError(error: unknown): boolean {
-  return (error as NodeJS.ErrnoException)?.code === 'EEXIST';
 }
 
 export function parsePersistedSession(value: unknown): PersistedSession | null {

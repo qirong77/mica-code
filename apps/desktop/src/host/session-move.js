@@ -52,26 +52,32 @@ function readParentSessionId(file) {
   }
 }
 
-/** Validate the on-disk session before changing either sidebar metadata file. */
-export function createSessionMover({ sessionFile, readProjects, updateProjects, setPin }) {
+/** Check the persisted parent before changing either sidebar metadata file. */
+export function createSessionMover({ sessionFile, readParent, readProjects, updateProjects, setPin }) {
   return ({ sessionId, section, groupId } = {}) => {
-    const file = sessionFile(sessionId)
-    if (!file) throw new Error('Invalid session id')
+    const parent = readParent ? readParent(sessionId) : (() => {
+      const file = sessionFile(sessionId)
+      if (!file) throw new Error('Invalid session id')
+      return readParentSessionId(file)
+    })()
+    if (parent?.then) return parent.then(move)
+    return move(parent)
 
-    // Keep a draft's project assignment working; persisted children are checked below.
-    if (readParentSessionId(file)) throw new Error('Cannot move a child session')
+    function move(parentId) {
+      // Drafts have no persisted parent and may be assigned before the first turn.
+      if (parentId) throw new Error('Cannot move a child session')
 
-    if (section === 'pinned' || section === 'unpin') {
-      // A device-local pin hides the Projects row here, not on the other devices.
-      return { pins: setPin(sessionId, section === 'pinned'), projects: readProjects() }
-    }
-    if (section !== 'project' && section !== 'recent') throw new Error('Invalid session section')
-    const projects = updateProjects((current) => {
-      if (section === 'project' && !current.groups.some((group) => group.id === groupId)) {
-        throw new Error('目标分组已不存在，请刷新后重试')
+      if (section === 'pinned' || section === 'unpin') {
+        return { pins: setPin(sessionId, section === 'pinned'), projects: readProjects() }
       }
-      return setAssignment(current, sessionId, section === 'project' ? groupId : null)
-    })
-    return { pins: setPin(sessionId, false), projects }
+      if (section !== 'project' && section !== 'recent') throw new Error('Invalid session section')
+      const projects = updateProjects((current) => {
+        if (section === 'project' && !current.groups.some((group) => group.id === groupId)) {
+          throw new Error('目标分组已不存在，请刷新后重试')
+        }
+        return setAssignment(current, sessionId, section === 'project' ? groupId : null)
+      })
+      return { pins: setPin(sessionId, false), projects }
+    }
   }
 }

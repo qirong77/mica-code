@@ -1,49 +1,57 @@
 # 配置、会话与存储
 
-桌面设置与配置 Web 保存会话原始 JSON 时，均从盘上的记录核对 `originMachineId`。在控制端打开的外机副本可读取；需要修改时从原电脑的工作区执行。
+本仓库只有两种会话存储模式，选择由宿主统一完成：
 
+- **本地模式（默认）**：没有配置 mica-server，或 `serverUrl` 为空时，session、usage、插件会话状态和租约保存在 `$MICA_HOME/session.sqlite3`（默认 `~/.mica/session.sqlite3`）。
+- **云模式**：在 mica-server 插件中填写非空 `serverUrl` 后，CLI、TUI、app-server 和 Desktop 使用 Session Service。客户端只保留内存镜像，服务端 SQLite 是唯一事实来源。
+
+mica-server 只有 `serverUrl` 与 `machineName`，不配置 token。设备登记使用 `POST /v1/machines/register`，名称唯一性由服务端保证；这是适用于可信网络的设备登记，不改变服务端既有认证边界。显式 `MICA_SESSION_SERVICE_URL` 可作为开发时的地址覆盖，但没有地址时必须选择本地 SQLite。
+
+## 配置
+
+- **没有应用配置 JSON 文件**：配置与提示词控制是 `config` / `prompt-controls` 两个文档，各有 revision。云模式通过 `GET/PUT /v1/settings/:key` 读写 `app_settings`；本地落在 `$MICA_HOME/settings.sqlite3` 的 `settings` 表。客户端启动时 `loadConfig()` 装载一次，之后读内存快照，写回串行排队、CAS 冲突显式报错。配置页展示的位置是 `settings://config`。
 - `MICA_HOME` 覆盖全部用户路径，默认 `~/.mica`；品牌目录经 `brand.ts` 解析。
-- **没有配置文件**：配置与提示词控制都是账号级文档（`app_settings` 的 `config` / `prompt-controls` 两个 key，各自 revision）。云模式走 Session Service 的 `GET/PUT /v1/settings/:key`；没有 `MICA_SESSION_SERVICE_URL` 时落在 `$MICA_HOME/settings.sqlite3` 的同名 `settings` 表。客户端启动时 `loadConfig()` 装载一次，之后读内存快照，写回串行排队、CAS 冲突显式报错。配置页展示的位置是 `settings://config`。
 - 提示词控制文档（version 1）：`disabledPlugins` 关闭整插件注入，`sections[id]` 保存可选 `enabled` / `content`，插件段键为 `plugin:<pluginId>/<sectionId>`，基础段键为 role / project-instructions / skills / context；可选的 `order` 是用户拖拽出来的段落顺序，只装可编辑段落（写 `system` 直接报错）。缺省即无覆盖，损坏内容显式报错，写入先整份校验；每段最多 200000 字符、整份最多 1 MiB。固定 system 不接受覆盖。它不进入会话快照，不随 resume/fork 复制。
 - `PersistedMicaConfig` 只存静态字段；运行时用 `stripRuntimeFields` 去除 provider/model/effort/contextWindowSize。新会话默认值唯一来自配置文档的 `defaultModel: { provider, model, effort? }`；未配置取第一个启用 provider 的第一个模型，`providers[].disabled: true` 的服务商保留在配置里但不参与模型选择或请求；未填 effort 用模型默认档位；`providers[].models` 是纯手填数据，没有任何运行时拉取或缓存。`micaConfig.resetSessionModelDefaults()` 从当前文档重算默认值，TUI `/new`、`/clear` 同样调用；恢复会话与显式选择保留自己的值。`storage.json` 不再读写目录模型偏好。
 - 搜索配置只读 `plugin-settings/web-search.json`；配置文档里的 `searxngUrl` 不再读取。
 - 配置语义校验统一在 `startup/validate-config.ts` 的纯函数 `validateConfig` / `validateConfigText`，配置页保存复用它；文件级的"读盘→补默认值→写回"那条路径已删除。
 - 仅当所有 provider 都没有 api_key 时，`envProvider.ts` 从 `OPENAI_API_KEY` / `OPENAI_BASE_URL` 合成运行时 provider；环境 provider 永不写回配置文档。
-- session 是 version 1 JSON；模型历史固定为 `messageFormat: 'pi-ai-v1'` 与 pi-ai `Message[]`，不按 wire 协议存两份结构。这个标记与它被拒时的提示统一由 `packages/mica-common/messageFormat.ts` 提供（会话读写、`AgentRuntime.loadSnapshot`、`PiModelClient` 共用一份），不要在各处再写字面量。旧的 OpenAI 原生历史不再读取也不转换。新增字段要有版本策略、默认值与 sanitize，字段类型不对按损坏拒绝。
-- `parentSessionId` 是顶层元信息（与 `cwd` 同级），记录会话树中的父会话：由 `--parent`、`thread/start` 或侧栏显式嵌套设置。手动 Fork 创建顶层会话，不复制此字段。非法值（非字符串、id 形状不对、自指）丢弃而不是拒绝整个会话——它只影响侧栏嵌套。`$MICA_HOME/session-index.json` 的版本号跟着升，旧索引直接重建。
-- `originMachineId` 是顶层可选字符串，记录这条会话**在哪台机器上创建**（`$MICA_HOME/machine.json` 的 `id`）。它由 `SessionController` 在保存时补写：已有值原样保留（包括从别的机器同步来的），没有才写当前机器。它**不参与「内容有没有变」的比较**——否则每条早于本字段的会话都会在下次打开时被静默重写一次（revision 涨、mtime 变、同步再传一遍）；真正的保存仍然会把它落盘。旧会话的这个字段要等下一次保存才出现，同步层不替它猜归属。
-- `$MICA_HOME/machine.json` 是**这个数据目录**的身份（`{ version: 1, id: uuid, name, createdAt, previousIds? }`），由 `ensureMachineIdentity()` 首次调用时生成。它与同步账号无关（换账号不换机器），也永远不参与同步——否则第二台机器会把别人的身份带过来。`previousIds` 是同一台电脑**用过的旧 id**（重装、换数据目录、手工重建身份都会换 id）：云端早先的会话文档还记着旧 id，`readMachineSelfIds()` 把这些 id 一起算作本机，侧栏才不会把本机自己写的历史画成「另一台机器」，`assertLocalSessionEdit` 与 `session-origin.js` 也按这一份集合判归属。`writeMachineIdentity()` 换 id 时自动把旧 id 记进去；旧版本读到这个字段只是忽略，所以两台电脑不必同时升级。`machineIdentityPath()` 每次调用都重新解析 `MICA_HOME`，不要在模块顶层把它存成常量：测试与隔离实例会在导入之后才设置这个变量。
-- 同步来的副本（`originMachineId` ≠ 本机）在桌面宿主里**只读**：`host/session-origin.js` 是唯一的归属判断，`chat:start`、运行面板与插件会话菜单（`ensureCapabilityRun`）、换目录 `chat:set-cwd`、压缩 `chat:compact` 都以它为准，`spawnChatHost`（起 app-server 的唯一入口）再兜一道。拒绝时返回 `{ ok: false, code: 'foreign-session' }` 与一句「回到原来那台电脑的工作区继续」的提示；查看（历史 / 元信息 / 恢复）不受限。缺 `originMachineId` 的旧会话按原路径当本机跑；但**有归属标记却核对不了本机身份**（`machine.json` 缺失 / 损坏 / 写不进去）时先补一个有效身份再比，补不出来就直接拒绝（`code: 'machine-identity-unverified'`），不能把已标注外机的快照当自己的。判断只读文件头（`session-file-head.js`），不解析整份会话；fork 一条副本会把它变成本机会话（归属改成本机），否则副本在本机永远打不开。
-- mica-cloud 沿用 `cloud-sync` ID、`plugin-settings/cloud-sync.json` 中的 `serverUrl` / `password` 和 `plugins-state.json` 中的本机启停状态。`syncEnabled` 默认开启，文件同步使用 `plugin-data/cloud-sync/sealed-v3-state.json` 中服务地址、账号和本机 ID 均匹配的游标。旧 `state.json` 只作迁移阻断信号，绝不作为新库的基线；存在旧检查点时文件同步拒绝启动，避免离线副本自动复活云端墓碑。插件设置、本机启停状态及 `plugin-data/**` 不参与同步。其他插件的设置与启停状态按白名单同步。
-- 加密文件同步的检查点快照与 journal 共用进程锁。游标已知但尚未落盘的远端版本保存在 `pending`，全部处理后才开始本轮上传。文档键使用相对路径，旧会话按其 ID 合并。普通请求使用独立 `/v3` 协议：客户端以 AES-256-GCM 封装正文，传输 hash/size、逻辑 hash/size、CAS 版本和分片大小分别校验；服务端只保存密文。旧 `/v2` 客户端不会被当成加密会话，旧格式库也不在 v3 路径自动创建或迁移。服务端未声明 `sealed-v3` 时客户端 fail closed，不降级上传原文。`sourceMachineId` 仍按写入者记在同步基线里，但只作排障用的元数据，**不参与侧栏显示**：侧栏的机器归属只认会话文件的 `originMachineId`。同步中的历史冲突副本保存在本机 `backups/cloud-sync-conflicts/`，被云端墓碑删掉的本机副本保存在 `backups/cloud-sync-deleted/`，本机主动删除的会话在 `backups/deleted-sessions/`。
-- 同步顺序：`SyncDeps.priority` 返回的文档键（当前有活跃 turn lock 的会话，见 `plugins/cloud-sync/active-sessions.js`）在下载与上传两条流里都排到最前，其余保持各自的原有顺序（远端待拉按 `updatedAt` 倒序，本机键按文件顺序）。优先级只改顺序，不改变同步范围、CAS 基线或冲突判定；回调抛错时退回原顺序。
-- 桌面 Projects 以逻辑文档 `desktop/session-projects.json` 同步分组树、`sessionId → groupId` 归属和每组的会话顺序，本地仍使用 `userData/session-projects.json` / `session-sort.json`。首次按稳定 ID 合并，之后用同步检查点里已确认的云端版本做三方合并。分组归属不依赖会话文件是否已下载；删除分组不删会话。该文档不含项目文件、`cwd` 或执行机器，也不包含 `session-pins.json` 与置顶排序。桌面用同一把进程锁处理本地编辑和远端应用；不支持的文档版本拒绝写入，合并后悬空或成环的分组归根。
-- 文件同步的详情页状态写入独立派生文档 `plugin-data/cloud-sync/documents/status.json`，不改变检查点或工作区缓存。展示传输方向、已处理数与最近结果，不记录密码或令牌，不参与同步。
-- 设备注册由设置里的 `serverUrl` / `password` 决定，`plugin-data/cloud-sync/data.json` 只留一行给页面看的 `connectionState`（不带凭据、不带「要不要连」的意图）。旧形态的 `version` / `requestId` / `accountId` 记录不再读取；升级后填好凭据即自动登记设备。远程会话执行不属于 mica-cloud。
-- `awaitingInput` 是顶层可选字符串（≤120 字符），表示「这条会话正在等用户做一个选择」（插件 `ctx.ask` 的 `summary`）；`turnState === 'completed'` 时读盘丢弃。它**不进快照、也不走完整保存**：`SessionStore.patchAwaitingInput` 只改这一个字段并原子写回，键位置固定在 `turnState` 之后、`snapshot` 之前——侧栏只读文件头 4KB，排在快照后面就永远看不到。绕开完整保存的原因是那一次保存会先过「还没有对话内容就别落盘」的保护，而提问恰好发生在第一个答案之前。写等待标记时借用本轮持有的 lease，空闲时须先取得 lease；另一个写者持锁时跳过。轮次结束时 `saveCurrent` 清掉它，改名（`renameCurrent`）不动它。
+
+## 会话存储与租约
+
+- 旧会话 JSON、文件索引、turn-lock 文件和文件同步副本不作为会话数据读取：不兼容、不迁移、不双写。云端不可用时显式报错，不回落本地。
+- 会话读写经 `mica-session` 的 store，不绕过 adapter 操作数据库。云端正文写入要求租约和 `expectedRevision`；冲突返回 409，不覆盖、不合并。
+- 列表读元数据投影，不扫描会话文件。垃圾占位须同时满足：默认占位标题、无对话、无 usage；`turnState === 'running'` 永不隐藏或删除。
+- 本地 SQLite 的 turn lease 记录写者；同 PID 的另一句柄也不能冒充写者。本地删除时若已有写者，返回 false，不删除他人的租约或会话。运行中展示是有界的派生投影，只展示回复尾部、思考与工具状态；读端核对租约与存档 revision，释放时清除。
+- `session_peers` 通过 `sessionWrites.ts` 读取本地的本轮写路径，按对方 turn 的开始时间过滤。写入方只能观察工具的 `write_file` / `apply_patch`，不记录 shell 重定向；它只是判断未提交改动归属的证据之一。
+- `awaitingInput` 是顶层可选字符串（≤120 字符），表示会话在等待用户选择（`ctx.ask` 的 `summary`）；轮次结束时清除。单独更新标记可以绕开「尚无对话内容」的保护，写入仍受 turn lease 保护。
+
+## 会话字段
+
+- 模型历史固定为 `messageFormat: 'pi-ai-v1'` 与 pi-ai `Message[]`，不按 wire 协议存两份结构。格式标记与拒绝提示由 `packages/mica-common/messageFormat.ts` 提供；旧 OpenAI 原生历史不读取或转换。新增字段要定义版本、默认值与校验规则。
+- `parentSessionId` 是会话树的父标识，由 `--parent`、`thread/start` 或侧栏显式嵌套设置。手动 Fork 创建顶层会话，不复制此字段；非法值或自指不作为有效父标识。
+- `originMachineId` 表示创建会话的机器。宿主按该字段核对外机会话的编辑权限，不用云端最近写入者推测它。`$MICA_HOME/machine.json` 是本机数据目录的身份（`{ version: 1, id: uuid, name, createdAt, previousIds? }`）；`readMachineSelfIds()` 把 `previousIds` 算作本机。`machineIdentityPath()` 每次调用都解析 `MICA_HOME`，不要在模块顶层缓存路径。
 - 会话级状态都在快照里：`capabilitySelection` / `capabilitiesCustomized`、`pluginState`（插件自己的 JSON）、`pluginSessionSettings`（插件设置的会话覆盖，只存改过的键）。`startNewSession` 清空，resume/fork 沿用。`turnTimings`（最近 50 轮的耗时分解）是例外：它记录这条会话跑过的轮次，`startNewSession` 与 fork 都清空，读盘时坏掉的条目丢掉而不是判整份会话损坏。
 - `snapshot.conversationMessages` 的用户行可带 `sentAt`、助手行可带 `finishedAt`（Unix ms）。`sentAt` 就是 pi 用户消息的 `timestamp`；`finishedAt` 是助手消息的 `timestamp`（请求开始）加 pi 的 `durationMs`（流创建到响应结束的单调时长）。只有记录里真有的才写：旧会话、没被 pi 计时的回复、中止后补的正文与合成文本都保持缺字段，读端显示「不知道」，不拿 `updatedAt`、文件 mtime 或当前时钟补一个。TUI 的 `uiState.conversationMessages` 在消息产生的那一刻记同一对字段（`LocalRuntimeController`），headless 落盘经 `agent.toConversationMessages()` 投影，两处都是宿主时钟，都不进发给模型的 provider 消息。`SessionController` 的 sanitize 会保留合法值、丢掉类型不对或非正数的值，不做迁移。
-- Schedule 只存 `version: 1` 的扁平 `tasks`；读取、页面写入和导入都不保留旧 `plans/stages` 形态。Connections 只存 `{ version: 1, peers }`，不读也不写旧地址数组。
 - `snapshot.systemPrompt` 是「最近一次请求真正发出去的 system prompt」的存档（角色 + 项目说明 + skills 索引 + 环境信息 + 插件段落），只给界面看，绝不用于重建请求——下一轮仍然现场拼装。写在 `AgentRuntime` 解析 `systemPrompt` 的那一刻，随 checkpoint 落盘；旧会话没有这个字段，界面如实说「没有记录」而不重新拼一份冒充。
 - `snapshot.lastToolSchemas` 是最近一次 provider payload **实际带上的工具定义**的精简存档：`{ tools: [{ name, source: 'mcp' | 'other', server?, tokens }] }`。`tokens` 只是在 payload 上按本地估算器得到的近似值，不是 usage；完整 schema 不落盘。MCP 的 `server` 只接受 registry 对同名工具提供的原始元数据，不能从生成的工具名推断；旧快照缺失就显示「未记录」。它随既有 checkpoint 落盘，不在请求热路径增加一次整份会话写盘；进程在下一次 checkpoint 前异常退出时可能保留上一份记录。失败请求可能没有对应 usage，不能把两者当成精确配对；compact 不伪造新记录。
+- 无手动标题时取最后一条真实用户消息（最长 60 字符）；自动改名不得覆盖 `titleSource === 'manual'`。
+
+## 用量与压缩
+
+- 云端正文与用量账本、turn 元数据、压缩记录分开；硬压缩不删账单，服务端大对象使用对象引用。
 - `subagentUsageHistory` 独立于主 `usageHistory`；fork 清空两类历史，只保留描述继承上下文的 `lastUsage`。
-- 插件模型用量按发起时捕获的会话追加。`SessionController.acquireTurnLease()` 显式登记该 controller 持有的租约；迟到用量只借用自己的句柄，否则异步等待写入者释放，再读取最新磁盘快照、只追加用量。不能用 PID 或 `agent.isRunning` 代替归属，也不能用 idle agent 的旧正文完整保存。记账不合并回已被截断历史移除的用量，不复活已删除的会话；新草稿的首笔用量可创建会话，有用量的空会话不作为草稿删除。`createPluginModels` 等待异步 recorder，记账异常只写日志，不重发已经计费的模型请求。
-- 请求用量可选保存 `providerId`、`durationMs`、`firstTokenMs`、`responseWaitMs` 与成对的 `generationDurationMs` / `generationOutputTokens`。`responseWaitMs` 包含 provider 内重试；生成计时只量成功尝试首末非空正文增量，分子是 API 输出量扣除明确记录的推理 tokens 与首 token（至少 32 个非推理输出 tokens、两个正文增量、500ms，无工具或其它输出）。缺少推理明细不假设为零；旧形态不再支持，迁移将未配分子的旧时长归档为 `legacyGenerationDurationMs`，统计不回退；账本旧行原样留存但不采纳。`provider` 仍表示协议，不能当作服务商 ID。
+- 插件模型用量按发起时捕获的会话追加。`SessionController.acquireTurnLease()` 显式登记该 controller 持有的租约；迟到用量只借用自己的句柄，否则异步等待写入者释放，再读取最新快照、只追加用量。不能用 PID 或 `agent.isRunning` 代替归属，也不能用 idle agent 的旧正文完整保存。记账不合并回已被截断历史移除的用量，不复活已删除的会话；新草稿的首笔用量可创建会话，有用量的空会话不作为草稿删除。`createPluginModels` 等待异步 recorder，记账异常只写日志，不重发已经计费的模型请求。
+- 请求用量可选保存 `providerId`、`durationMs`、`firstTokenMs`、`responseWaitMs` 与成对的 `generationDurationMs` / `generationOutputTokens`。`responseWaitMs` 包含 provider 内重试；生成计时只量成功尝试首末非空正文增量，分子是 API 输出量扣除明确记录的推理 tokens 与首 token（至少 32 个非推理输出 tokens、两个正文增量、500ms，无工具或其它输出）。缺少推理明细不假设为零；不从缺分子的旧时长推断生成采样。`provider` 仍表示协议，不能当作服务商 ID。
 - **不落盘 provider 的原始 usage**：聚合网关会在 `usage.attribution.items` 里逐条回传 token 归因（实测一份 1085 条、单条 247KB），没有任何消费方——界面与统计只读记录自身的 `inputTokens` / `cachedInputTokens` / `outputTokens` / `totalTokens`。provider adapter 只写 token 数字，不要为了「留着排查网关」再把原始响应体加回来。
 - 上下文展示读取 `currentContextUsage(snapshot)`。`lastUsage.messageCount` 定位请求后的助手回复，新回执附 `responseTimestamp`。匹配服务商、模型和 Pi 用量后，只估算回复之后的消息。压缩快照 `displayUsage` 保存 `totalTokens`、`compactedAt`、覆盖的 `messageCount` 和当时的 `usageId`，首个请求前的 ID 为 `null`。旧 v1 压缩记录用时间和恢复时的消息长度定位。新回执替代压缩估算，Stats 始终读取原请求账本。`contextWindowSize` 取自运行时完整服务商规则，缺少模型容量的快照省略该字段。
 - 整轮自动重试同样保留已经发生的请求用量；回滚 provider 对话不是回滚计费账本。显式 fork 仍遵守原有的用量边界，不借此补造历史消费。
-- 无手动标题时取最后一条真实用户消息（最长 60 字符）；自动改名不得覆盖 `titleSource === 'manual'`。
-- `$MICA_HOME/session-index.json` 是可重建缓存，不进 `sessions/`；索引 v3 记录读不出摘要的 `rejects`（id + size/mtime），避免每次全量重扫，并带上侧栏嵌套要用的 `parentSessionId`（v2 没有它，版本对不上就整份重建）。
-- `sessions/.turn-locks/<id>.lock` 是跨进程写入的唯一事实来源（`wx` + owner pid 存活判定）；孤儿锁在 acquire 时回收。
-- 正在执行且需要保存的轮次在同目录原子替换 `<id>.live`（0600，最多 512 KiB）。它只投影回复尾部、可展示的思考与工具名/状态/时间，不复制工具入参、结果或 provider 原始响应。`sequence` 在该租约内递增；`baseRevision` 标记最近的正文归档点，`savedRevision` 也计入思考等额外保存。读端先核对存活的 pid 和同一 token，只在已加载存档与 `savedRevision` 一致时叠加正文。正常释放即删除；崩溃残留不是存档，也不是接管凭据。
-- `SessionTurnLease.isHeld()` 逐次核对未释放且磁盘 token 仍属于该句柄；同 PID 的新 token 也属于另一 writer。Controller 借用与刷新前校验，失效登记清理后重新取得租约。`SessionStore.delete()` 也必须取得 turn lease，活跃 writer 存在时返回 false，不删除它的锁；删除的异常和缺文件路径都释放自身句柄。
-- `sessions/.turn-locks/<id>.writes` 是这条会话「本轮写过哪些文件」的台账（JSONL，`{path, at}`，`sessionWrites.ts`）。它只服务一个判断：一批未提交改动属于哪个会话——`git status` 不记录作者，并发同 cwd 的会话之间只能靠它分辨。写入方是工具层的 `observeToolExecution`（`write_file` / `apply_patch` 的路径），`run_shell` 里的重定向看不见，所以它只是证据之一；读方是 `session_peers`，按对方 turn 的开始时间过滤。台账按行追加、超 128KB 压成最近 200 行，坏行跳过，任何读写失败都吞掉（辅助信息不该让工具报错）。
-- 子代理任务只读写 `subagent-tasks/<sessionId>/<taskId>.json`，独立记录避免跨进程覆盖；旧 `<sessionId>.json` 数组不再读取或探测。
-- 垃圾占位须同时满足：默认占位标题、无对话、无 usage；`turnState === 'running'` 永不隐藏或删除。
-- 只读会话顶层字段（cwd、标题等）用 `host/session-file-head.js` 读文件头，不要为单个字段整份 `JSON.parse`：最大的一份会话 19MB（清掉 `rawUsage` 之前是 153MB，随对话长度这笔开销还会再涨）。
-- TUI 空闲检测会话外部改动先看文件身份（设备/inode/大小/纳秒 mtime/ctime），稳定时不读正文；元信息变动才加载并核对内容，读取期间身份又变化则下次重试。`SessionController` 只保留快照 JSON 的短哈希与 cwd，不长期持有整份序列化 JSON；这不改变会话文件格式，也不替代跨进程 turn lease。
-- 保存仍先读取盘上最新快照并合并元信息；状态、标题或消息/用量条数已变化时跳过全量 JSON 判等，无变化时先结构比较、再保留嵌套可选字段的 JSON 语义回退。思考 checkpoint 先比小字段，重复 checkpoint 不序列化整份历史。
 
+## 其它本机数据
+
+- 桌面 Projects 的分组、归属和顺序是界面元数据，分组删除不删除会话；它们不表示会话的 `cwd` 或执行机器。
+- 子代理任务只读写 `subagent-tasks/<sessionId>/<taskId>.json`，独立记录避免跨进程覆盖；旧 `<sessionId>.json` 数组不再读取或探测。
+- Schedule 只存 `version: 1` 的扁平 `tasks`；读取、页面写入和导入都不保留旧 `plans/stages` 形态。Connections 只存 `{ version: 1, peers }`，不读也不写旧地址数组。
 - 插件嵌入对话使用运行时界面状态的新键 `pluginUi.conversation.<plugin>.<scope>`（version 1）：仅存当前选择与会话/node 指针、标题和时间，不存第二份正文。草稿沿用已有 `drafts`。按稳定业务 scope 分键，互不覆盖；旧笔记会话没有关联信息，不猜测迁移归属，普通会话历史保持不变。
 
-- `MICA_SESSION_SERVICE_URL` 模式下，CLI / headless / Desktop 不读写以上 JSON；本地只保留内存镜像，云端服务的表、checkpoint、硬压缩、对象与插件状态边界见 [云会话方案](../docs/cloud-session-architecture.md)。未设置该变量时仍使用本地 session 文件。
+完整的表、对象、压缩和服务 API 边界见 [会话存储架构](../docs/cloud-session-architecture.md)。

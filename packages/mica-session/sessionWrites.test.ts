@@ -1,7 +1,8 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { closeLocalSessionDatabase, localSessionDatabasePath } from './localSqliteStore.js';
 import { readSessionWrites, recordSessionWrite, sessionWritesPath } from './sessionWrites.js';
 
 const dirs: string[] = [];
@@ -9,12 +10,14 @@ const dirs: string[] = [];
 function tempDir(): string {
   const dir = mkdtempSync(resolve(tmpdir(), 'mica-writes-'));
   dirs.push(dir);
-  mkdirSync(resolve(dir, '.turn-locks'), { recursive: true });
-  return dir;
+  return resolve(dir, 'sessions');
 }
 
 afterEach(() => {
-  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  for (const dir of dirs.splice(0)) {
+    closeLocalSessionDatabase(localSessionDatabasePath(dir));
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 describe('session write ledger', () => {
@@ -53,18 +56,18 @@ describe('session write ledger', () => {
     ]);
   });
 
-  it('skips a half-written trailing line instead of losing the whole ledger', () => {
+  it('keeps the most recent 200 attribution rows in the database, without a lock directory', () => {
     const sessionDir = tempDir();
-    recordSessionWrite('sess-a', ['/repo/a.ts'], { sessionDir });
-    const path = sessionWritesPath('sess-a', sessionDir);
-    writeFileSync(path, `${readFileSync(path, 'utf8')}{"path":"/repo/half`, 'utf8');
-
-    expect(readSessionWrites('sess-a', { sessionDir }).map((record) => record.path)).toEqual(['/repo/a.ts']);
+    const paths = Array.from({ length: 250 }, (_, i) => `/repo/${i}.ts`);
+    recordSessionWrite('sess-a', paths, { sessionDir });
+    expect(readSessionWrites('sess-a', { sessionDir }).map(({ path }) => path)).toEqual(paths.slice(50));
+    expect(readdirSync(resolve(sessionDir, '..')).every((file) => file.startsWith('session.sqlite3'))).toBe(true);
+    expect(sessionWritesPath('sess-a', sessionDir)).toBe(resolve(sessionDir, '../session.sqlite3'));
   });
 
   it('never throws when the ledger cannot be written', () => {
-    const sessionDir = resolve(tempDir(), 'read-only-file');
-    writeFileSync(sessionDir, 'not a directory', 'utf8');
+    const sessionDir = tempDir();
+    writeFileSync(sessionWritesPath('sess-a', sessionDir), 'not a database', 'utf8');
     expect(() => recordSessionWrite('sess-a', ['/repo/a.ts'], { sessionDir })).not.toThrow();
     expect(readSessionWrites('sess-a', { sessionDir })).toEqual([]);
   });

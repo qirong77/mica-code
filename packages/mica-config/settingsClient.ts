@@ -1,3 +1,4 @@
+import { ensureSessionServiceRegistered, sessionServiceAuthHeaders, sessionServiceBaseUrl, sessionServiceConfig, sessionServiceEnabled } from './sessionServiceConfig.js';
 import { LocalSettingsError, readLocalSetting, writeLocalSetting } from './localSettings.js';
 
 const KEY_PATTERN = /^[a-z][a-z0-9-]{0,63}$/;
@@ -28,40 +29,23 @@ let transport: SettingsTransport | undefined;
 export function setSettingsTransport(next: SettingsTransport): void { transport = next; }
 export function resetSettingsTransport(): void { transport = undefined; }
 
-export function settingsServiceEnabled(): boolean {
-  return process.env.MICA_SESSION_SERVICE_URL !== undefined;
-}
-
-function baseUrl(): URL {
-  const raw = process.env.MICA_SESSION_SERVICE_URL;
-  if (!raw) throw new Error('MICA_SESSION_SERVICE_URL is required to use the settings service');
-  let base: URL;
-  try { base = new URL(raw); } catch { throw new Error('MICA_SESSION_SERVICE_URL must be a valid URL'); }
-  const local = ['localhost', '127.0.0.1', '[::1]'].includes(base.hostname);
-  if (base.protocol !== 'https:' && !(base.protocol === 'http:' && local)) {
-    throw new Error('MICA_SESSION_SERVICE_URL requires HTTPS or loopback HTTP');
-  }
-  if (base.username || base.password || base.search || base.hash) {
-    throw new Error('MICA_SESSION_SERVICE_URL cannot contain credentials, a query, or a fragment');
-  }
-  base.pathname = base.pathname.replace(/\/?$/, '/');
-  return base;
-}
+export { sessionServiceEnabled as settingsServiceEnabled };
 
 async function request(key: string, method: 'GET' | 'PUT', data?: object): Promise<Setting> {
   // 没有服务地址就是本机模式：同一份 key/revision 语义，落在本机 SQLite 里，不是 JSON。
-  if (!process.env.MICA_SESSION_SERVICE_URL) return localRequest(key, method, data);
-  const base = baseUrl();
+  const config = sessionServiceConfig();
+  if (!config.url) return localRequest(key, method, data);
+  const base = sessionServiceBaseUrl(config);
   if (!KEY_PATTERN.test(key)) throw new Error(`Invalid settings key: ${key}`);
+  const fetchImpl = transport ?? fetch;
+  await ensureSessionServiceRegistered(config, fetchImpl);
   const url = new URL(`v1/settings/${encodeURIComponent(key)}`, base);
-  const headers = new Headers();
-  const token = process.env.MICA_SESSION_SERVICE_TOKEN;
-  if (token) headers.set('authorization', `Bearer ${token}`);
+  const headers = new Headers(sessionServiceAuthHeaders(config));
   if (data !== undefined) headers.set('content-type', 'application/json');
   const serialized = data === undefined ? undefined : JSON.stringify(data);
   let response: Response;
   try {
-    response = await (transport ?? fetch)(url, {
+    response = await fetchImpl(url, {
       method,
       headers,
       redirect: 'error',

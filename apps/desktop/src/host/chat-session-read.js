@@ -1,34 +1,33 @@
 /**
- * 会话文件的读取层：路径约定、配置快照、历史与元信息。
+ * 会话存储的读取层：配置快照、历史与元信息。
  *
  * 桌面运行时（chat.js）与同端口 HTTP 服务（server/index.js）都从这里读会话，不各自拼
  * 路径或解析 JSON。这里只读，不持有 run 状态；写入、fork 与租约判定留在调用方。
  */
-import { existsSync } from 'fs'
-import { homedir } from 'os'
-import { join } from 'path'
+import { resolveMicaHome } from '@packages/mica-config/brand.js'
 import { configDocument } from '@packages/mica-config/configStore.js'
+import { sessionServiceEnabled } from '@packages/mica-config/sessionServiceConfig.js'
 import { resolveDefaultChatMeta } from './chat-meta'
 import { resolveModelProtocol, resolveProviderProtocol } from './chat-protocol'
-import { readTopLevelCwd } from './session-file-head'
-import { projectSession } from './session-projection.js'
-import { createCloudSessionClient, isCloudSessionMode } from './cloud-session-client.js'
+import { projectSession, unavailableSession } from './session-projection.js'
+import { createCloudSessionClient } from './cloud-session-client.js'
+import { localSessionStore } from './local-session.js'
+import { isValidSessionId } from './session-delete.js'
 
-export function micaHomeDir() {
-  return process.env.MICA_HOME || join(homedir(), '.mica')
+export { resolveMicaHome as micaHomeDir }
+// Kept for cloud/legacy helper signatures; local session data is never read
+// from this directory anymore.
+export function sessionsDir() { return `${resolveMicaHome()}/sessions` }
+export function sessionFile() { return null }
+
+/**
+ * The storage choice is shared by CLI, settings and the desktop host.  Do not
+ * infer it from the environment here: mica-server can select the cloud store
+ * through its persisted plugin settings.
+ */
+export function cloudSessionsEnabled() {
+  return sessionServiceEnabled()
 }
-
-export function sessionsDir() {
-  const micaHome = process.env.MICA_HOME
-  return micaHome ? join(micaHome, 'sessions') : join(homedir(), '.mica', 'sessions')
-}
-
-export function sessionFile(sessionId) {
-  if (typeof sessionId !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(sessionId)) return null
-  return join(sessionsDir(), `${sessionId}.json`)
-}
-
-export { isCloudSessionMode as cloudSessionsEnabled }
 
 export function cloudSessionClient() {
   return createCloudSessionClient()
@@ -48,9 +47,10 @@ export async function readCloudSnapshot(sessionId, client = cloudSessionClient()
 
 /** Select exactly one store; a cloud outage never falls through to disk. */
 export function createChatSessionRead({ localRead, cloudClient, decode = decodeCloudDetail } = {}) {
+  const readLocal = localRead ?? createLocalSessionReader()
   const inflight = new Map()
   return function read(sessionId) {
-    if (!cloudClient && !isCloudSessionMode()) return localRead(sessionFile(sessionId))
+    if (!cloudClient && !cloudSessionsEnabled()) return readLocal(sessionId)
     if (inflight.has(sessionId)) return inflight.get(sessionId)
     const pending = Promise.resolve().then(async () => {
       const snapshot = await readCloudSnapshot(sessionId, cloudClient ?? cloudSessionClient(), decode)
@@ -63,10 +63,10 @@ export function createChatSessionRead({ localRead, cloudClient, decode = decodeC
 
 /** Local share existence check. Cloud mode requires full workspace access. */
 export function sessionExists(sessionId) {
-  if (isCloudSessionMode()) return false
+  if (cloudSessionsEnabled()) return false
   const id = String(sessionId ?? '').trim()
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(id)) return false
-  return existsSync(join(sessionsDir(), `${id}.json`))
+  return !!localSessionStore().statSignature(id)
 }
 
 export function readMicaConfig() {
@@ -92,20 +92,33 @@ export function protocolForModelId(modelId) {
   return resolveModelProtocol(providers, modelId)
 }
 
-/** Keep history and occupancy on the same file revision. This notification precedes the queued turn. */
-export function readCommittedSession(sessionId) {
-  const file = sessionFile(sessionId)
-  if (file) {
-    try {
-      return projectSession(JSON.parse(readFileSync(file, 'utf8')))
-    } catch { /* The session may have been removed. */ }
-  }
-  return { history: [], meta: null }
+export function readSessionCwd(sessionId) {
+  return isValidSessionId(sessionId) ? localSessionStore().metadata(sessionId)?.cwd ?? null : null
 }
 
-/** 只取 cwd 时先读文件头，读不到才退回整份解析。 */
-export function readSessionCwd(sessionId) {
-  const file = sessionFile(sessionId)
-  if (!file || !existsSync(file)) return null
-  return readTopLevelCwd(file) ?? readCommittedSession(sessionId).meta?.cwd ?? null
+/** A history/meta/restore burst should project a given revision only once. */
+export function createLocalSessionReader({ getStore = localSessionStore } = {}) {
+  const cache = new Map()
+  const maxBytes = 48 * 1024 * 1024
+  return async function read(sessionId) {
+    if (!isValidSessionId(sessionId)) return unavailableSession()
+    try {
+      const store = getStore()
+      const metadata = store.metadata(sessionId)
+      if (!metadata) return unavailableSession({ code: 'ENOENT' })
+      const hit = cache.get(sessionId)
+      if (hit?.signature === metadata.signature) return hit.value
+      cache.delete(sessionId)
+      const value = projectSession(store.load(sessionId))
+      if (!value.error && metadata.sizeBytes <= maxBytes &&
+          store.statSignature(sessionId) === metadata.signature) {
+        cache.set(sessionId, { ...metadata, value })
+        while (cache.size > 3 || [...cache.values()].reduce((sum, row) => sum + row.sizeBytes, 0) > maxBytes)
+          cache.delete(cache.keys().next().value)
+      }
+      return value
+    } catch (error) {
+      return unavailableSession(error)
+    }
+  }
 }

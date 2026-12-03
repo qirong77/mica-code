@@ -5,12 +5,12 @@ import { registerChatHostIpc } from './chat-host-ipc.js'
 import { resolveMicaHome } from '@packages/mica-config/index.js'
 import { spawn } from 'child_process'
 import { randomUUID } from 'crypto'
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'fs'
-import { isAbsolute, join, resolve } from 'path'
+import { realpathSync } from 'fs'
+import { isAbsolute, resolve } from 'path'
 import { verifyCloudChatHost } from './chat-cloud-host.js'
 import { resolveMicaExecutable } from './mica-cli'
 import { logger } from './log'
-import { createSessionReader, filterCurrentThinking } from './session-reader'
+import { filterCurrentThinking } from './session-reader'
 import { historyPage, historyPreview } from './chat-history-page'
 import { createExternalTurnReader } from './chat-follow.js'
 import { isDirectory } from './cwd-utils'
@@ -49,24 +49,18 @@ import { createSubagentDisplay } from './chat-subagent-display'
 import { unwrapHostResult } from './chat-capabilities'
 import { appendInputHistory, readInputHistory } from './input-history'
 import { isValidSessionId } from './session-delete'
-import { renameSessionFile } from './session-rename'
-import { updateSessionCwdFile } from './session-cwd'
 import { currentMachineId, rejectForeignSession } from './session-origin'
-import { createTurnLeaseProbe } from './session-lease'
 import {
-  micaHomeDir,
   protocolForProviderId,
   readDefaultMeta,
   cloudSessionsEnabled,
   cloudSessionClient,
   createChatSessionRead,
   readMicaConfig,
-  readSessionCwd,
-  sessionFile,
-  sessionsDir
+  readSessionCwd
 } from './chat-session-read'
 export { sessionExists } from './chat-session-read'
-import { listModels, listRoles, mergeShellEnv, runCompactSession } from './chat-commands'
+import { listModels, listRoles, micaCliEnv, runCompactSession } from './chat-commands'
 import { notifySessionListChanged } from './stats'
 import { browserOwnerEnv } from './browser-control'
 import { terminalOwnerEnv } from './terminal-control'
@@ -76,6 +70,7 @@ import {
   writeControlMcpConfig
 } from './control-mcp-config'
 import { buildPluginMcpServers } from './plugin-mcp-config.js'
+import { localSessionStore, localSessionOwner, changeLocalSession } from './local-session.js'
 
 /**
  * Mica chat service: one resident `mica app-server` process per chat node
@@ -103,15 +98,12 @@ const ABORT_RECALL_TIMEOUT_MS = 1500
 const MAX_STDERR_CHARS = 32 * 1024
 const MAX_QUEUED_RUNS = 50
 
-function buildSpawnEnv(env = process.env, owner = null) {
+function buildSpawnEnv(owner = null) {
   // socket 只属于运行时自己：留着等于给 agent 一条绕过 Host/Origin 校验的旁路
-  const reachable = stripControlSockets(mergeShellEnv(env))
+  const reachable = stripControlSockets(micaCliEnv())
   return {
     ...reachable,
-    // Login-shell exports must not switch a child back to a different store.
-    MICA_SESSION_SERVICE_URL: env.MICA_SESSION_SERVICE_URL,
-    MICA_SESSION_SERVICE_TOKEN: env.MICA_SESSION_SERVICE_TOKEN,
-    MICA_CLI_PATH: env.MICA_CLI_PATH,
+    MICA_CLI_PATH: process.env.MICA_CLI_PATH,
     // 这个进程是桌面端拉起来的 app-server：插件据此提供只有桌面宿主能兑现的能力
     // （运行条件探测、系统设置跳转）。CLI / TUI / exec 不会带这个标记。
     // 注意别用 MICA_DESKTOP_HOST：那是运行时的绑定地址，同名会让两边互相踩。
@@ -287,7 +279,10 @@ export function isChatSessionRunning(sessionId) {
  * turn lease。桌面 host 自己从不取 lease——它的 turn 跑在 spawn 出去的 app-server 子进程里，
  * 由那个子进程持锁——所以本进程里跑着的会话由 `isChatSessionRunning` 拦，这里管的是别处。
  */
-const hasLiveTurnLease = createTurnLeaseProbe({ lockDir: () => join(sessionsDir(), '.turn-locks') })
+const hasLiveTurnLease = (id, exceptPid) => {
+  const owner = localSessionOwner(id)
+  return !!owner && owner.pid !== exceptPid
+}
 
 /**
  * 会话级的「正在别处运行」判定。工作区在运行时只有一份，所以本进程里同一个会话不会同时挂
@@ -306,23 +301,18 @@ function sessionBusyElsewhere(sessionId) {
 }
 
 const cloudMode = cloudSessionsEnabled
-const readSessionById = createChatSessionRead({ localRead: createSessionReader() })
+const readSessionById = createChatSessionRead()
 /** 这条会话当时用的 provider：协议映射与 api_base 都从它来（找不到就是没有）。 */
 function configuredProvider(providerId) {
   return readMicaConfig().providers.find((provider) => provider.id === providerId)
 }
 
 function forkSession(sessionId) {
-  if (isChatSessionRunning(sessionId))
+  if (!isValidSessionId(sessionId)) throw new Error('Invalid session id')
+  if (isChatSessionRunning(sessionId) || localSessionOwner(sessionId))
     throw new Error('Cannot fork a session while its turn is running')
-  const sourceFile = sessionFile(sessionId)
-  if (!sourceFile) throw new Error('Invalid session id')
-  let source
-  try {
-    source = JSON.parse(readFileSync(sourceFile, 'utf8'))
-  } catch {
-    throw new Error('Session not found')
-  }
+  const source = localSessionStore().load(sessionId)
+  if (!source) throw new Error('Session not found')
   if (source?.id !== sessionId) throw new Error('Invalid session')
 
   const id = randomUUID()
@@ -330,12 +320,8 @@ function forkSession(sessionId) {
   // fork 是本机新建的会话：源可能是只读副本，继承它的归属会让这条副本在本机永远起不了轮。
   const machineId = currentMachineId()
   if (machineId) fork.originMachineId = machineId
-  const directory = sessionsDir()
-  const file = join(directory, `${id}.json`)
-  const temporary = `${file}.${process.pid}.tmp`
-  mkdirSync(directory, { recursive: true })
-  writeFileSync(temporary, `${JSON.stringify(fork, null, 2)}\n`, 'utf8')
-  renameSync(temporary, file)
+  localSessionStore().save(fork)
+  notifySessionListChanged()
   return { id: fork.id, title: fork.title, cwd: fork.cwd }
 }
 
@@ -405,8 +391,7 @@ export function resolveCommitTarget(payload = {}, { run } = {}) {
   if (!sessionId) {
     return { sessionId: '', ...(liveRun?.cwd ? { expectedCwd: liveRun.cwd } : {}) }
   }
-  const file = sessionFile(sessionId)
-  const stored = Boolean(file) && existsSync(file)
+  const stored = Boolean(sessionId) && Boolean(localSessionStore().statSignature(sessionId))
   // 非空 sessionId 必须真有存档，或者正是活 run 服务的那条（刚绑定、还没落盘）。
   if (!stored && live !== sessionId) {
     return {
@@ -515,7 +500,7 @@ async function startCommitRun(sender, commitId, payload) {
       ['commit', '--format', 'json', '--dir', cwd],
       {
         cwd,
-        env: buildSpawnEnv(process.env, sessionId || null),
+        env: buildSpawnEnv(sessionId || null),
         stdio: ['ignore', 'pipe', 'pipe']
       }
     )
@@ -1033,7 +1018,7 @@ function spawnChatHost(id, sender, payload) {
       cwd: cwd || process.cwd(),
       // 还没绑定会话的草稿用页签 id 当 owner：agent 那一轮开出来的浏览器窗口照样
       // 能落到当前这个页签的图标上（node id 全程稳定）。
-      env: buildSpawnEnv(process.env, owner),
+      env: buildSpawnEnv(owner),
       stdio: ['pipe', 'pipe', 'pipe']
     })
   } catch (error) {
@@ -2123,8 +2108,14 @@ export function registerChatIpc() {
     if (hasLiveTurnLease(target))
       return { ok: false, error: '该会话正在另一个终端或窗口里运行，请等待这一轮结束后再重命名' }
     try {
-      return { ok: true, title: renameSessionFile(sessionsDir(), target, nextTitle) }
+      const updated = changeLocalSession(target, (session) => ({
+        ...session, title: nextTitle, titleSource: 'manual', updatedAt: new Date().toISOString()
+      }))
+      notifySessionListChanged()
+      return { ok: true, title: updated.title }
     } catch (error) {
+      if (error?.code === 'TURN_LEASE_BUSY')
+        return { ok: false, error: '该会话正在另一个终端或窗口里运行，请等待这一轮结束后再重命名' }
       return { ok: false, error: error instanceof Error ? error.message : String(error) }
     }
   })
@@ -2269,7 +2260,6 @@ export function registerChatIpc() {
   ipcMain.handle('chat:is-running', readChatState)
 
   const readExternalTurn = createExternalTurnReader({
-    directory: sessionsDir,
     isLocalRunning: (sessionId, pid) => isChatSessionRunning(sessionId) || liveRunForSession(sessionId)?.child?.pid === pid,
     async readArchive(sessionId, from) {
       const result = await readSessionById(sessionId)
@@ -2451,8 +2441,9 @@ export function registerChatIpc() {
     if (!target) return { ok: true, cwd: dir, persisted: false }
     // 直接改盘时持有 turn lease，避免检查后、写入前另一进程开始新一轮。
     try {
-      const result = updateSessionCwdFile(sessionsDir(), target, dir)
-      return { ok: true, cwd: result.cwd, persisted: result.changed }
+      const result = changeLocalSession(target, (session) => session.cwd === dir ? null : { ...session, cwd: dir })
+      if (result) notifySessionListChanged()
+      return { ok: true, cwd: dir, persisted: !!result }
     } catch (error) {
       if (error?.code === 'TURN_LEASE_BUSY')
         return { ok: false, error: '该会话正在另一个终端或窗口里运行，请等这一轮结束后再切换目录' }

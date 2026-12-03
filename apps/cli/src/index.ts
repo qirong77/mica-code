@@ -6,6 +6,12 @@ import startConfigWebWorker from './app/configWebWorker.js';
 import setupProcessDiagnostics from '@packages/mica-builtin-commands/startup/process-diagnostics.js';
 import { VERSION_LABEL } from '@packages/mica-config/brand.js';
 import { loadConfig } from '@packages/mica-config/configStore.js';
+import {
+  initializeSessionServiceConfig,
+  sessionServiceEnabled,
+  SESSION_SERVICE_PLUGIN_ID,
+  SESSION_SERVICE_RECOVERY,
+} from '@packages/mica-config/sessionServiceConfig.js';
 import { CLI_USAGE, parseCliArgs, parsePluginActionValues } from './cli/args.js';
 import { VERSION } from './buildMeta.js';
 
@@ -42,12 +48,18 @@ if (invocation.mode === 'exec' && invocation.cwd) {
 
 // 配置是账号在 Session Service 里的一份文档，不是本机文件：进任何需要配置的命令之前先装载。
 // 服务不可用就直接失败——这里没有"用本地默认值顶上"的回退，那会让一份空配置假装成用户配置。
-try {
-  await loadConfig();
-} catch (error) {
-  const message = error instanceof Error ? error.message : String(error);
-  process.stderr.write(`${message}\n`);
-  process.exit(2);
+// The bootstrap plugin's connection test must not depend on the settings service it is testing.
+const bootstrapAction = invocation.mode === 'plugin-action' &&
+  invocation.pluginId === SESSION_SERVICE_PLUGIN_ID && invocation.action === 'connect';
+if (!bootstrapAction) {
+  try {
+    initializeSessionServiceConfig();
+    await loadConfig();
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    process.stderr.write(`${message}\n${SESSION_SERVICE_RECOVERY}\n`);
+    process.exit(2);
+  }
 }
 
 if (invocation.mode === 'models') {
@@ -141,7 +153,7 @@ if (invocation.mode === 'compact') {
   // An explicitly configured service is an opt-in cloud boundary.  Keep this
   // dispatch before importing runCompact: the local implementation constructs
   // AgentRuntime/SessionController and reads local sessions.
-  if (process.env.MICA_SESSION_SERVICE_URL !== undefined && invocation.toolResultsOnly) {
+  if (sessionServiceEnabled() && invocation.toolResultsOnly) {
     const abortController = new AbortController();
     const requestAbort = () => abortController.abort();
     process.once('SIGINT', requestAbort);

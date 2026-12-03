@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { ensureSessionServiceRegistered, sessionServiceAuthHeaders, sessionServiceBaseUrl, sessionServiceConnection } from '@packages/mica-config/sessionServiceConfig.js'
 
 export class CloudSessionServiceError extends Error {
   constructor(message, status = 0, code = 'request_failed') {
@@ -7,10 +8,6 @@ export class CloudSessionServiceError extends Error {
     this.status = status
     this.code = code
   }
-}
-
-export function isCloudSessionMode(env = process.env) {
-  return env.MICA_SESSION_SERVICE_URL !== undefined
 }
 
 function query(values) {
@@ -29,28 +26,24 @@ function sessionPath(id) {
 
 /** Host only. Do not send service credentials or raw provider errors to the renderer. */
 export function createCloudSessionClient({
-  url = process.env.MICA_SESSION_SERVICE_URL,
-  token = process.env.MICA_SESSION_SERVICE_TOKEN || '',
+  url,
+  token,
   timeoutMs = 10_000,
   fetchImpl = globalThis.fetch
 } = {}) {
-  let base
-  try { base = new URL(url) } catch { throw new Error('MICA_SESSION_SERVICE_URL 无效') }
-  const loopback = ['127.0.0.1', '[::1]', 'localhost'].includes(base.hostname)
-  if ((base.protocol !== 'https:' && !(base.protocol === 'http:' && loopback)) ||
-      base.username || base.password || base.search || base.hash)
-    throw new Error('MICA_SESSION_SERVICE_URL 必须使用 HTTPS 或回环 HTTP，且不能带凭据、查询参数或片段')
-  if (!base.pathname.endsWith('/')) base.pathname += '/'
+  const selected = sessionServiceConnection(url, token)
+  const base = sessionServiceBaseUrl(selected)
 
   async function request(path, { method = 'GET', body, bytes = false, signal } = {}) {
     const timeout = AbortSignal.timeout(timeoutMs)
     const deadline = signal ? AbortSignal.any([signal, timeout]) : timeout
+    await ensureSessionServiceRegistered(selected, fetchImpl)
     try {
       const response = await fetchImpl(new URL(path, base), {
         method, signal: deadline, redirect: 'error',
         headers: {
           accept: bytes ? '*/*' : 'application/json',
-          ...(token ? { authorization: `Bearer ${token}` } : {}),
+          ...sessionServiceAuthHeaders(selected),
           ...(body !== undefined ? { 'content-type': 'application/json' } : {})
         },
         ...(body !== undefined ? { body: JSON.stringify(body) } : {})

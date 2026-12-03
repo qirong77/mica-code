@@ -87,7 +87,7 @@
 - 本轮会话加载相关：`host/chat-history-page.js`、`host/chat.js`、`server/index.js`、`renderer/src/transport.js`、`renderer/src/main.jsx`、`renderer/src/App.jsx`、`renderer/src/ChatView.jsx`；
 - 移动端 UI / 顶栏按钮相关改动；
 - 云同步、机器注册、会话来源和删除备份相关改动；
-- `agent/*.md`、`packages/*`、`apps/sync/*`、`plugins/cloud-sync/*` 相关改动；
+- `agent/*.md`、`packages/*` 相关改动；旧文件同步插件与 `apps/sync` 已从新架构中移除。
 - 未跟踪文件：`apps/desktop/src/host/machine-registry.js`、`machine-registry.test.js`、`packages/mica-config/machineIdentity.test.ts`。
 
 **不要使用** `git restore`、`git checkout`、`git stash`、`git reset --hard` 或批量清理；不要把不属于会话加载的改动回滚。继续前先查看 `session_peers`，确认是否有其他 Mica 会话正在写同一目录。

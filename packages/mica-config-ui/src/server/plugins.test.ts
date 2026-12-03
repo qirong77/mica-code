@@ -24,7 +24,19 @@ afterEach(() => {
 
 describe('getPluginsDetails', () => {
   it('refreshes only declared runtime rows, keeps connection data separate, and expires live activity', () => {
-    const data = createPluginDataApi(process.env.MICA_HOME!, 'cloud-sync');
+    const id = 'user.live-status';
+    const pluginDir = join(process.env.MICA_HOME!, 'plugins', 'live-status');
+    mkdirSync(pluginDir, { recursive: true });
+    writeFileSync(join(pluginDir, 'plugin.json'), JSON.stringify({
+      id: 'live-status', name: 'Live Status', version: '1.0.0',
+      status: [
+        { key: 'syncState', label: '进度', live: true },
+        { key: 'lastSyncResult', label: '最近结果', live: true },
+        { key: 'connectionState', label: '连接' },
+      ],
+    }));
+    writeFileSync(join(pluginDir, 'index.js'), 'export default function setup() {}');
+    const data = createPluginDataApi(process.env.MICA_HOME!, id);
     data.write({ connectionState: '已断开', syncState: '不从连接数据读进度' });
     data.documents.write('status', {
       syncState: { text: '正在上传 · 已处理 2 项', expiresAt: Date.now() + 60_000 },
@@ -32,8 +44,8 @@ describe('getPluginsDetails', () => {
       connectionState: '不能覆盖工作区连接',
       undeclared: '不能输出未声明的值',
     });
-    const rows = getPluginStatusRows('cloud-sync');
-    expect(rows).toEqual(getPluginsDetails().plugins.find((row) => row.id === 'cloud-sync')?.status);
+    const rows = getPluginStatusRows(id);
+    expect(rows).toEqual(getPluginsDetails().plugins.find((row) => row.id === id)?.status);
     expect(rows).toEqual(expect.arrayContaining([
       expect.objectContaining({ key: 'syncState', live: true, value: '正在上传 · 已处理 2 项' }),
       expect.objectContaining({ key: 'lastSyncResult', value: '本轮已同步', tone: 'ok' }),
@@ -41,12 +53,23 @@ describe('getPluginsDetails', () => {
     ]));
     expect(rows.some((row) => row.key === 'undeclared')).toBe(false);
     data.documents.write('status', { syncState: { text: '旧的上传进度', expiresAt: Date.now() - 1, tone: 'ok' } });
-    expect(getPluginStatusRows('cloud-sync').find((row) => row.key === 'syncState')).toMatchObject({
+    expect(getPluginStatusRows(id).find((row) => row.key === 'syncState')).toMatchObject({
       value: null, tone: null,
     });
-    setPluginEnabled('cloud-sync', false);
-    expect(getPluginStatusRows('cloud-sync')).toEqual([]);
-    expect(getPluginStatusRows('../cloud-sync')).toEqual([]);
+    setPluginEnabled(id, false);
+    expect(getPluginStatusRows(id)).toEqual([]);
+    expect(getPluginStatusRows(`../${id}`)).toEqual([]);
+  });
+
+  it('stores only the two mica-server settings and accepts an empty address', () => {
+    const save = (values: Record<string, unknown>) =>
+      setPluginSettings('mica-server', values).plugins.find((row) => row.id === 'mica-server');
+    expect(save({ serverUrl: '', machineName: '', token: 'discarded' })?.settings?.values).toEqual({
+      serverUrl: '', machineName: '',
+    });
+    expect(save({ serverUrl: 'https://sessions.example.test', machineName: 'Studio' })?.settings?.values).toEqual({
+      serverUrl: 'https://sessions.example.test', machineName: 'Studio',
+    });
   });
 
   it('lists official plugins even when nothing is installed', () => {

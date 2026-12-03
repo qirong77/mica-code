@@ -54,7 +54,7 @@ model picker 单测：11 passed / 0 failed（含 panelMode 必须是 cascader �
 bun run typecheck：本会话文件通过
 ```
 
-`plugins/cloud-sync/*.test.ts` 反复出现与本轮无关的 typecheck 报错（其它并行会话正在改的未提交文件，错误是会变的：未使用 import / `settings` 不在 `PluginContext` 上）。本会话改到的文件没有 typecheck 报错。
+旧文件同步插件的测试已从新架构中移除；本会话改到的文件没有 typecheck 报错。
 
 本轮没有构建或重启桌面端。
 

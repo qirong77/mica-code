@@ -12,7 +12,7 @@
 - 分支：`refactor/sqlite-cloud-architecture`（今后新架构开发都在这里）
 - 旧仓库 `/Users/qironglin/Desktop/mica-code` 是本地 JSON session + 文件同步的旧形态，只作为对照参考，不在这里改，也不要把它当作回滚目标。
 
-两个仓库共享同一份代码来源，但持久化形态、服务边界和目录布局已经不同：这里没有本地 session JSON、没有本地配置 JSON、没有文件同步插件路径。跨仓库复制代码时，只复制"与存储无关"的部分；存储相关的代码照本仓库的约定重写，不做兼容层。
+两个仓库共享同一份代码来源，但持久化形态、服务边界和目录布局已经不同：未配置服务器时会话用本地 SQLite；配置 mica-server 时用云端 Session Service。两者都不使用旧 JSON 会话或文件同步。跨仓库复制代码时，只复制与存储无关的部分；存储相关代码按本仓库约定重写，不做兼容层。
 
 远程服务器上跑的是本仓库 `apps/session-service` 的部署副本，部署方式与连接方式见第 3 节。
 
@@ -59,7 +59,6 @@
 ```sh
 DATA_ROOT="$PWD/temp/session-data" \
 HOST=127.0.0.1 PORT=9877 USER_ID=default-user \
-MICA_SESSION_SERVICE_TOKEN=<可选> \
   bun apps/session-service/src/main.ts
 ```
 
@@ -74,15 +73,10 @@ objects/<前两位>/<sha256>   明文对象文件（图片、大工具结果、�
 
 ### 3.2 客户端接入
 
-```sh
-MICA_SESSION_SERVICE_URL=http://127.0.0.1:9877 \
-MICA_SESSION_SERVICE_TOKEN=<和服务端一致> \
-  bun apps/cli/src/index.ts exec "..."      # exec / app-server / compact / TUI 同一套
-```
-
-- 设置 `MICA_SESSION_SERVICE_URL` 即进入云模式：session 与配置都只走服务，进程退出后从云端恢复，本地不留 session/配置副本。未设置时不会自动回落到本地 JSON。
-- 桌面端还要 `MICA_CLI_PATH` 指向本仓库的 CLI 入口；宿主会核对服务声明的 `sessionStorage: cloud-sql-v1` capability。
-- 服务地址只允许 HTTPS，或回环地址上的 HTTP。
+- 在「设置 → 插件 → mica-server」填写 `serverUrl` 与 `machineName`，无需 token。设备使用 `POST /v1/machines/register` 注册，名称由服务端保证唯一；名称不是身份凭据，仅适用于可信网络，不要将无鉴权端点暴露到公网。
+- 没有服务器地址时使用本地 SQLite；配置服务器后，会话与配置只走服务，连接失败也不回落本地。显式 `MICA_SESSION_SERVICE_URL` 可用于开发时覆盖地址。更改后重启宿主，使各入口使用同一存储后端。
+- 桌面端还要 `MICA_CLI_PATH` 指向本仓库的 CLI 入口；宿主会核对 app-server 声明的 `sessionStorage: cloud-sql-v1` capability。
+- 插件的 `serverUrl` 支持 HTTP 或 HTTPS 直连，不发送认证头。独立的 `MICA_SESSION_SERVICE_URL` 覆盖仍只允许 HTTPS 或回环 HTTP，可配 `MICA_SESSION_SERVICE_TOKEN`。
 
 ### 3.3 远程服务器
 
@@ -126,7 +120,7 @@ MICA_SESSION_SERVICE_TOKEN=<和服务端一致> \
 - **正文与账单分离**：`messages` / `parts` 是可删除的会话正文；`usage_events`、`turns`、`compaction_runs` 不随压缩删除。压缩是一次事务内的硬删除，删完只留数量与字节统计，不保留可回读的旧正文。
 - **大对象在对象存储**：图片、附件、超长工具输出按内容 SHA-256 存明文文件，库里只留 hash / mime / size / 引用；最后一个引用消失后才回收文件。
 - **写入要带租约与 revision**：正文写入要求 `leaseId` + `expectedRevision`；冲突返回 409，不合并、不覆盖。
-- **本地不留事实**：云模式下不写 `sessions/`、`session-index.json`、`usage-ledger.jsonl`、turn lock，也不写 `config.json`；配置与提示词控制存在 `app_settings` 里（`config`、`prompt-controls` 两个 key，带 revision）。没有 `MICA_SESSION_SERVICE_URL` 的本机模式用同一份 key/revision 语义，落在 `$MICA_HOME/settings.sqlite3`；**两种模式都没有 JSON 配置文件**，配置页展示的位置是 `settings://config`。
+- **每种模式只有一个事实来源**：本地会话存在 `$MICA_HOME/session.sqlite3`；云模式只从服务恢复，不写本地会话副本。配置与提示词控制用同一套 key/revision 语义，本地落在 `$MICA_HOME/settings.sqlite3`，云端落在 `app_settings`；配置页展示的位置是 `settings://config`。
 - **不为旧形态留兼容**：改了表结构、字段或目录布局就直接改，旧数据报"不再支持"，不写迁移分支。
 - **数据库保持可移植**：显式 UUID/ULID、毫秒时间戳、JSON 存 TEXT、事务与 CAS 封装在 Repository；SQLite 只是当前 adapter，PostgreSQL 是下一个 adapter，不是已支持后端。
 
