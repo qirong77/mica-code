@@ -162,6 +162,11 @@ export function createSessionServer(
         sendJson(response, 200, { ok: true, data: registerMachine(options.machines, body) });
         return;
       }
+      // 设置页把「本机名称」画成下拉列表：列的是这个账号已经登记过的机器。
+      if (method === 'GET' && path === '/v1/machines' && options.machines) {
+        sendJson(response, 200, { ok: true, data: { machines: options.machines.list() } });
+        return;
+      }
       const pluginRoute = pluginDataRoute(path);
       if (pluginRoute && options.pluginData) {
         if (method === 'GET') {

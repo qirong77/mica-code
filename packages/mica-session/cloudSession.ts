@@ -37,7 +37,9 @@ export class CloudSessionClient {
         method: body === undefined ? 'GET' : 'POST',
         headers,
         redirect: 'error',
-        signal: AbortSignal.timeout(10_000),
+        // 30 秒：列表分页、大对象读取走同一条通道，10 秒在慢链路上会把「能成功」
+        // 误判成失败（2500+ 会话时实测单页就要 5–10 秒）。
+        signal: AbortSignal.timeout(30_000),
         body: body === undefined ? undefined : body instanceof Uint8Array ? Buffer.from(body) : JSON.stringify(body),
       });
       if (response.ok && binary) return new Uint8Array(await response.arrayBuffer()) as T;

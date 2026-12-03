@@ -124,6 +124,123 @@ export function sessionServiceBaseUrl(config: SessionServiceConfig | string): UR
 let registration: { key: string; result: Promise<void> } | undefined;
 
 /** Complete the plugin handshake before any session/settings request. */
+/**
+ * 列出该账号已经登记过的机器名。
+ *
+ * 只读、不需要租约；设置页把「本机名称」画成下拉列表时用它。地址来自页面上的草稿
+ * （用户可能刚改完还没保存），所以显式传入，不读全局配置。
+ */
+export async function listSessionServiceMachines(
+  url: string,
+  fetchImpl: (url: URL, init: RequestInit) => Promise<Response> = fetch,
+): Promise<{ value: string; label: string; machineId: string }[]> {
+  const base = url.trim();
+  if (!base) return [];
+  let response: Response;
+  try {
+    response = await fetchImpl(new URL('v1/machines', sessionServiceBaseUrl({ url: base, machineName: '' })), {
+      method: 'GET',
+      redirect: 'error',
+      signal: AbortSignal.timeout(10_000),
+    });
+  } catch {
+    throw new Error('连不上会话服务，无法读取机器列表');
+  }
+  const body = (await response.json().catch(() => null)) as
+    | { ok?: boolean; data?: { machines?: { machineId?: unknown; machineName?: unknown }[] } }
+    | null;
+  if (!response.ok || body?.ok !== true) throw new Error('读取机器列表失败');
+  const machines = Array.isArray(body.data?.machines) ? body.data.machines : [];
+  return machines
+    .map((machine) => ({
+      value: typeof machine.machineName === 'string' ? machine.machineName : '',
+      label: typeof machine.machineName === 'string' ? machine.machineName : '',
+      machineId: typeof machine.machineId === 'string' ? machine.machineId : '',
+    }))
+    .filter((machine) => machine.value !== '');
+}
+
+/** 用指定名称登记一台机器（「新建」用：id 由调用方生成，不占用本机身份）。 */
+export async function registerSessionServiceMachine(
+  url: string,
+  machine: { machineId: string; machineName: string },
+  fetchImpl: (url: URL, init: RequestInit) => Promise<Response> = fetch,
+): Promise<void> {
+  const base = sessionServiceBaseUrl({ url: url.trim(), machineName: machine.machineName });
+  let response: Response;
+  try {
+    response = await fetchImpl(new URL('v1/machines/register', base), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      redirect: 'error',
+      signal: AbortSignal.timeout(10_000),
+      body: JSON.stringify(machine),
+    });
+  } catch {
+    throw new Error('连不上会话服务，无法登记机器');
+  }
+  if (response.status === 409) throw new Error('这个名称已经被另一台机器占用');
+  if (!response.ok) throw new Error('登记机器失败');
+}
+
+/**
+ * 读写会话服务上的设置文档（`app_settings` 表）：配置、项目分组这类「账号级、跨机器」的东西。
+ * 写入带 `expectedRevision`，冲突时服务端回 409，由调用方决定重拉还是覆盖。
+ */
+export async function readSessionServiceSetting(
+  url: string,
+  key: string,
+  fetchImpl: (url: URL, init: RequestInit) => Promise<Response> = fetch,
+): Promise<{ value: unknown; revision: number } | null> {
+  const base = sessionServiceBaseUrl({ url: url.trim(), machineName: '' });
+  let response: Response;
+  try {
+    response = await fetchImpl(new URL(`v1/settings/${encodeURIComponent(key)}`, base), {
+      method: 'GET',
+      redirect: 'error',
+      signal: AbortSignal.timeout(30_000),
+    });
+  } catch {
+    throw new Error('连不上会话服务，读不到设置');
+  }
+  if (response.status === 404) return null;
+  const body = (await response.json().catch(() => null)) as
+    | { ok?: boolean; data?: { value?: unknown; valueJson?: unknown; revision?: unknown } }
+    | null;
+  if (!response.ok || body?.ok !== true) throw new Error('读取设置失败');
+  const data = body.data ?? {};
+  const revision = typeof data.revision === 'number' ? data.revision : 0;
+  const value = data.value ?? data.valueJson ?? null;
+  return value === null ? null : { value, revision };
+}
+
+export async function writeSessionServiceSetting(
+  url: string,
+  key: string,
+  value: unknown,
+  expectedRevision: number,
+  fetchImpl: (url: URL, init: RequestInit) => Promise<Response> = fetch,
+): Promise<number> {
+  const base = sessionServiceBaseUrl({ url: url.trim(), machineName: '' });
+  let response: Response;
+  try {
+    response = await fetchImpl(new URL(`v1/settings/${encodeURIComponent(key)}`, base), {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      redirect: 'error',
+      signal: AbortSignal.timeout(30_000),
+      body: JSON.stringify({ value, expectedRevision }),
+    });
+  } catch {
+    throw new Error('连不上会话服务，写不进设置');
+  }
+  const body = (await response.json().catch(() => null)) as { ok?: boolean; data?: { revision?: unknown } } | null;
+  if (response.status === 409) throw new Error('conflict');
+  if (!response.ok || body?.ok !== true) throw new Error('写入设置失败');
+  const revision = body.data?.revision;
+  return typeof revision === 'number' ? revision : expectedRevision + 1;
+}
+
 export async function ensureSessionServiceRegistered(
   config = sessionServiceConfig(),
   fetchImpl: (url: URL, init: RequestInit) => Promise<Response> = fetch,

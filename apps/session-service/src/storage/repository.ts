@@ -385,7 +385,8 @@ export class SqliteRepository implements SessionRepository {
   }
 
   createSession(input: CreateSessionInput = {}): Session {
-    const timestamp = input.createdAt ?? now();
+    const createdAt = input.createdAt ?? now();
+    const updatedAt = input.updatedAt ?? createdAt;
     const sessionId = input.id ?? id();
     return this.transaction(() => {
       checkParent(this.db, this.userId, sessionId, input.parentSessionId ?? null);
@@ -401,12 +402,12 @@ export class SqliteRepository implements SessionRepository {
           input.cwd ?? null,
           input.parentSessionId ?? null,
           input.status ?? 'active',
-          timestamp,
-          timestamp,
+          createdAt,
+          updatedAt,
           json(input.metadata),
         ],
       );
-      this.change('session', sessionId, 'created', 0, {}, timestamp);
+      this.change('session', sessionId, 'created', 0, {}, createdAt);
       return this.getSession(sessionId);
     });
   }
@@ -546,6 +547,11 @@ export class SqliteRepository implements SessionRepository {
       if (input.plugins) writePluginSnapshot(this.db, sessionId, input.plugins);
       for (const usage of input.usage ?? []) insertUsageInTransaction(this.db, this.userId, sessionId, usage, (event, revision) => this.change('usage_event', event.id, 'created', revision, { sessionId }, timestamp));
       const revision = this.bumpRevision(sessionId, timestamp);
+      // 客户端把会话自身的更新时间放在 metadata.updatedAt（ISO 字符串）。历史会话导入时
+      // 必须按它落库，否则列表里整批都显示成「刚刚」；写入本身的先后仍用 timestamp。
+      const declaredUpdatedAt = typeof metadata?.updatedAt === 'string' ? Date.parse(metadata.updatedAt) : NaN;
+      if (Number.isFinite(declaredUpdatedAt) && declaredUpdatedAt > 0)
+        run(this.db, 'UPDATE sessions SET updated_at=? WHERE id=? AND user_id=?', [declaredUpdatedAt, sessionId, this.userId]);
       this.change('session', sessionId, 'checkpoint', revision, { keepMessages, messageCount: keepMessages + messages.length }, timestamp);
       if (input.idempotencyKey !== undefined) run(this.db, `INSERT INTO checkpoint_receipts
         (session_id, idempotency_key, request_hash, revision, created_at) VALUES (?, ?, ?, ?, ?)`, [sessionId, input.idempotencyKey, requestHash, revision, timestamp]);

@@ -823,6 +823,24 @@ html .main-chat .chat-selection-bar {
   padding-block: 4px;
 }
 
+/* 会话归属标记：工具栏里的一行状态，不做成按钮（切换功能还没做）。 */
+.main-chat .chat-session-origin {
+  flex: none;
+  align-self: center;
+  padding: 1px 8px;
+  border: 1px solid rgb(0 0 0 / 10%);
+  border-radius: 999px;
+  color: #6b7280;
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+.main-chat .chat-session-origin.is-foreign {
+  border-color: #d97706;
+  color: #d97706;
+}
+
 @container chat-pane (max-width: 580px) {
   .main-chat :is(.chat-transcript, .chat-bottom-dock) {
     --session-gutter: 12px;

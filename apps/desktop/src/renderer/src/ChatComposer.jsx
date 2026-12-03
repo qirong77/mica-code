@@ -26,6 +26,7 @@ function ComposerCursor({ textareaRef, value }) {
 export default function ChatComposer({
   value,
   placeholder,
+  readOnly = false,
   textareaRef,
   onChange,
   onKeyDown,
@@ -39,6 +40,7 @@ export default function ChatComposer({
       <textarea
         ref={textareaRef}
         value={value}
+        readOnly={readOnly}
         placeholder={placeholder}
         rows={1}
         spellCheck={false}

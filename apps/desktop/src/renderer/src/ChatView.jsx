@@ -3824,6 +3824,7 @@ export function navigateChatHistory(drafts, history, cursorRef, direction, curre
 
 export function ChatView({
   node,
+  remoteSource = null,
   takeInitialPreview,
   onForegroundReady,
   leaseActive = false,
@@ -3848,6 +3849,12 @@ export function ChatView({
 }) {
   const chat = window.mica.chat
   const pageVisible = usePageVisible(visible)
+
+  // 别的机器创建的会话：这里只显示归属并禁用输入，不提供切换（切换还没做）。
+  // 名字取宿主投影的 machineName，拿不到就退回 uuid 前 8 位——只给一串 uuid
+  // 用户判断不出是哪台电脑。
+  const foreignSession = Boolean(remoteSource?.machineId)
+  const foreignLabel = remoteSource?.machineName || (remoteSource?.machineId ? `${remoteSource.machineId.slice(0, 8)}…` : '')
   const visibleRef = useLatest(visible)
   const nodeId = node?.id || null
   const nodeIdRef = useLatest(nodeId)
@@ -4110,7 +4117,6 @@ export function ChatView({
   const composerDockRef = useRef(null)
   // 补全浮层贴着自己那个工具栏按钮展开（与「项目」「Git 分支」同一个定位规则）；
   // `@` 文件补全没有自己的按钮了，退回输入框所在的 dock 定位。
-  const slashButtonRef = useRef(null)
   const bottomScrollRef = useRef(null)
   const [pluginSummaryHost, setPluginSummaryHost] = useState(null)
   const textareaRef = useRef(null)
@@ -7789,18 +7795,13 @@ export function ChatView({
             />
             {(workspaceActions || showEmpty) && <>
               {workspaceActions}
-              <ArcoAction
-                ref={slashButtonRef}
-                // 外部点击判定要放行这枚按钮：它自己负责开合，被先关掉再打开就等于关不上。
-                data-popover-trigger="completion"
-                iconOnly={isMobile}
-                className="chat-context-action" aria-label="选择能力" title="选择能力（/）"
-                aria-expanded={completion?.kind === 'skill'}
-                onClick={() => (completion?.kind === 'skill' ? setCompletion(null) : startContextCompletion('/'))}
-              >
-                <IconPuzzle size={15} />{!isMobile && <span>选择能力</span>}
-              </ArcoAction>
             </>}
+            <span
+              className={`chat-session-origin${foreignSession ? ' is-foreign' : ''}`}
+              title={foreignSession ? `这条会话由「${foreignLabel}」创建，只能在那里继续` : '这条会话属于本机'}
+            >
+              {foreignSession ? `其他机器：${foreignLabel}` : '本机'}
+            </span>
             <PluginQuickBar
               summaryHost={pluginSummaryHost}
               nodeId={nodeId}
@@ -7879,8 +7880,15 @@ export function ChatView({
             </div>
             <ChatComposer
               value={input}
+              readOnly={foreignSession}
               placeholder={
-                running ? '消息会在下一个工具调用迭代后发送' : showEmpty ? '描述你想做的事…' : '继续对话…'
+                foreignSession
+                  ? `这条会话属于「${foreignLabel}」，不能在这里继续`
+                  : running
+                    ? '消息会在下一个工具调用迭代后发送'
+                    : showEmpty
+                      ? '描述你想做的事…'
+                      : '继续对话…'
               }
               textareaRef={textareaRef}
               onFocus={handleComposerFocus}
@@ -8176,7 +8184,7 @@ export function ChatView({
                     className="composer-submit"
                     title={remoteRunning ? '该会话正在另一个进程里运行' : '发送（Enter）'}
                     aria-label="发送"
-                    disabled={!input.trim() || remoteRunning}
+                    disabled={!input.trim() || remoteRunning || foreignSession}
                     onClick={send}
                   >
                     <IconArrowUp size={17} stroke={2} />
@@ -8219,7 +8227,6 @@ export function ChatView({
               completionFailed,
               completionFilter
             )}
-            anchorRef={completion.kind === 'skill' ? slashButtonRef : null}
             fallbackRef={composerDockRef}
             // 点浮层与输入条之外的地方收起；输入条要留着，因为补全时还得继续打字。
             onDismiss={() => setCompletion(null)}

@@ -22,11 +22,12 @@
     },
     {
       "key": "machineName",
-      "type": "text",
+      "type": "select",
       "label": "本机名称",
-      "default": "",
-      "placeholder": "例如：家里的 Mac",
-      "description": "连接时向服务器登记；请为每台机器填写不同的名称。"
+      "optionsAction": "machines",
+      "createAction": "create-machine",
+      "createLabel": "＋ 新建…",
+      "description": "从服务端已登记的机器里选；没有你的机器就选「新建」——登记之后在下拉里挑它。"
     }
   ],
   "actions": [

@@ -46,7 +46,12 @@ function compressible(body: Body) {
     throw invalid('compressible must be boolean');
   return body.compressible;
 }
-const summary = (session: Session) => ({ ...session, revision: session.contentRevision });
+// 列表只用得到标题/目录/时间这些轻字段：metadata 是整份快照的元信息（每个会话几百字节），
+// 2500+ 会话时它让一页 500 条变成 5MB 级响应，客户端会直接超时。
+const summary = (session: Session) => {
+  const { metadata: _metadata, ...rest } = session;
+  return { ...rest, revision: session.contentRevision };
+};
 const hashPattern = /^[a-f0-9]{64}$/;
 
 function detail(contents: SessionContents) {
@@ -132,6 +137,9 @@ export class StorageRepositoryAdapter implements SessionRepository {
         cwd: optionalText(body, 'cwd'),
         parentSessionId: parentId(body.parentSessionId),
         status: choice(body.status, ['active', 'archived'] as const),
+        // 历史会话导入要带真实时间：列表按 updated_at 排序、按它算「几天前」。
+        createdAt: integer(body, 'createdAt'),
+        updatedAt: integer(body, 'updatedAt'),
         metadata: body.metadata === undefined ? undefined : object(body.metadata, 'metadata'),
       }),
     );

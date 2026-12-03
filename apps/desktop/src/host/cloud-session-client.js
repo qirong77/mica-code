@@ -121,6 +121,8 @@ export async function readCloudPages(read, field, options = {}) {
   const seen = new Set()
   let cursor
   do {
+    // 500 一页：服务端已经把列表行瘦到只带轻字段（几百字节），一页约 130KB；
+    // 之前 500 一页配 10 秒超时会必然超时（那时每行还带整份 metadata）。
     const page = await read({ ...options, cursor, limit: 500 })
     if (!Array.isArray(page?.[field])) throw new Error('云会话服务返回无效分页')
     rows.push(...page[field])

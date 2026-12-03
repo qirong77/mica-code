@@ -1066,8 +1066,13 @@ function readSettings(input: unknown): { ok: true; value: PluginSettingField[] }
       return { ok: false, error: `settings.${key} 的 type 不受支持：${String(entry.type)}` };
     }
 
-    const options = entry.type === 'select' ? readSettingOptions(entry.options, key) : undefined;
+    // select 的候选项可以静态写死（options），也可以交给插件动作动态给（optionsAction）。
+    const optionsAction = readString(entry.optionsAction)?.trim() || undefined;
+    const options = entry.type === 'select' && !optionsAction ? readSettingOptions(entry.options, key) : undefined;
     if (options && !options.ok) return options;
+    if (entry.type !== 'select' && optionsAction) {
+      return { ok: false, error: `settings.${key} 只有 select 能用 optionsAction` };
+    }
 
     const format = readFormat(entry.format, key);
     if (!format.ok) return format;
@@ -1082,6 +1087,9 @@ function readSettings(input: unknown): { ok: true; value: PluginSettingField[] }
       description: readString(entry.description)?.trim() || undefined,
       placeholder: readString(entry.placeholder)?.trim() || undefined,
       options: options?.value,
+      optionsAction,
+      createAction: optionsAction ? readString(entry.createAction)?.trim() || undefined : undefined,
+      createLabel: optionsAction ? readString(entry.createLabel)?.trim() || undefined : undefined,
       default: defaultValue,
       required: entry.required === true ? true : undefined,
       format: format.value,

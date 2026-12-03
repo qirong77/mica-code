@@ -75,6 +75,8 @@ export type MachineRegistration = { machineId: string; machineName: string };
 export interface MachineRepository {
   /** Registers or renames atomically. Null means another machine already owns the normalized name. */
   register(machine: MachineRegistration, nameKey: string): MachineRegistration | null;
+  /** 该账号下已登记的机器，设置页用它画下拉列表。 */
+  list(): MachineRegistration[];
 }
 
 export interface StoredObject {

@@ -17,6 +17,9 @@ import type { PluginSettingValues } from './PluginSettings.js';
 export const PLUGIN_ACTION_TONES = ['primary', 'neutral', 'danger'] as const;
 export type PluginActionTone = (typeof PLUGIN_ACTION_TONES)[number];
 
+/** 动态候选项：宿主原样渲染成 `<option value label>`。 */
+export type PluginActionOption = { value: string; label: string };
+
 /** 清单里声明的一个动作。 */
 export type PluginActionDeclaration = {
   /** 动作标识，插件在 `ctx.actions.register()` 里用它认领实现。 */
@@ -43,6 +46,15 @@ export type PluginActionInput = {
 };
 
 export type PluginActionResult = (Partial<OperationOutcome> & {
+  /**
+   * 给动态 `select` 用的候选项（设置项声明了 `optionsAction` 时）。
+   *
+   * 宿主只按 `value` / `label` 画列表，不解释含义；`createAction` 返回时带上 `value`
+   * 表示「建完之后选中这一项」。
+   */
+  options?: PluginActionOption[];
+  /** 动态 `select` 建完之后应该选中的值。 */
+  value?: string;
   /** 给用户看的一句话（成功或失败都行）。 */
   message?: string;
   /** 一条可以点开的地址：注册拿到访问链接这类。 */

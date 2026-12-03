@@ -20,4 +20,11 @@ export class SqliteMachineRepository implements MachineRepository {
       return machine;
     }).immediate();
   }
+
+  /** 该账号下已登记的机器，按名字排序；设置页用它画下拉列表。 */
+  list(): MachineRegistration[] {
+    return this.db
+      .query<MachineRegistration, []>('SELECT machine_id AS machineId, machine_name AS machineName FROM machines ORDER BY name_key')
+      .all();
+  }
 }

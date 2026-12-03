@@ -76,6 +76,8 @@ export interface CreateSessionInput {
   parentSessionId?: string | null;
   status?: SessionStatus;
   createdAt?: number;
+  /** 会话自己的更新时间（毫秒）。迁移历史会话时要如实落库，否则列表里全变成「刚刚」。 */
+  updatedAt?: number;
   metadata?: Record<string, unknown>;
 }
 

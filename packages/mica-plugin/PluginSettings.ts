@@ -38,6 +38,22 @@ export type PluginSettingField = {
   placeholder?: string;
   /** `select` 的候选项。 */
   options?: PluginSettingOption[];
+  /**
+   * 动态候选项：`select` 的列表改由插件动作提供（动作返回 `options`）。
+   *
+   * 用于「列表会变」的场景——比如服务端上已经注册过的机器名。声明了它就不必再写静态
+   * `options`，校验也不会因为值不在静态列表里而报错。
+   */
+  optionsAction?: string;
+  /**
+   * 与 `optionsAction` 搭配：「＋ 新建…」用哪个动作创建。
+   *
+   * 用户输入的新名字通过动作的 `values.createName` 传进去；动作返回 `value` 表示建好
+   * 之后应该选中的那一项。
+   */
+  createAction?: string;
+  /** 「新建」项在列表里的文案，默认「＋ 新建…」。 */
+  createLabel?: string;
   /** 用户在页面上没填过时的取值。 */
   default?: string;
   /**

@@ -69,6 +69,10 @@ const RUNTIME_ENTRY = join(__dirname, '../server/index.mjs')
 // 还要把 Electron 自己的 userData（socket、ui-state、Chromium 数据）隔离开。
 const userDataOverride = process.env.MICA_DESKTOP_USER_DATA?.trim()
 if (userDataOverride) app.setPath('userData', resolve(userDataOverride))
+// Electron 默认拿 asar 里的 name 当 userData 目录名，这一支和上游共用同一个名字时，
+// 两个构建会抢同一批 socket（browser/terminal/system），后启动的那个直接起不来。
+// 显式钉死一个独立目录，和旧版并存互不干扰。
+if (!userDataOverride) app.setPath('userData', join(app.getPath('appData'), 'mica-code-sqlite-app'))
 
 /**
  * 一份「外部进程读得到」的页面产物目录。

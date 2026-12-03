@@ -5,6 +5,8 @@ import { dirname, join } from 'path'
 import { isChatSessionRunning } from './chat'
 import { createGroup, deleteGroup, emptyProjects, moveGroup, renameGroup } from './session-projects'
 import { createSessionProjectsStore } from './session-projects-store.js'
+import { PROJECTS_SYNC_KEY } from './session-projects-sync.js'
+import { createCloudProjectsSync } from './cloud-projects-sync.js'
 import {
   filterOwnedSubagentRecords,
   filterOwnedUsage,
@@ -120,10 +122,22 @@ function notifySidebarLayoutChanged() {
   broadcastStats('session-projects:changed', {})
 }
 
+// 项目分组改完之后：先通知页面，再把整份文档推给会话服务（云端模式下才有实例）。
+const cloudProjectsRef = { current: null }
 const projectStore = createSessionProjectsStore({
   directory: () => app.getPath('userData'),
-  changed: notifySidebarLayoutChanged
+  changed: () => {
+    notifySidebarLayoutChanged()
+    cloudProjectsRef.current?.schedule()
+  }
 })
+if (cloudSessionsEnabled()) {
+  cloudProjectsRef.current = createCloudProjectsSync({
+    document: projectStore.documents.get(PROJECTS_SYNC_KEY),
+    notify: notifySidebarLayoutChanged
+  })
+  cloudProjectsRef.current.start()
+}
 
 const moveSession = createSessionMover({
   async readParent(sessionId) {

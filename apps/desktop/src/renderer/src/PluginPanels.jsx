@@ -12,6 +12,7 @@ import {
   X
 } from 'lucide-react'
 import { createPortal } from 'react-dom'
+import { TextPrompt } from './text-prompt'
 import { MAX_EDITOR_TEXT } from '../../../../../packages/mica-plugin/PluginPanel.ts'
 // 控件全部来自设置页那同一套（见 packages/mica-config-ui）：插件面板里不另写按钮、
 // 输入框、标签，否则同一个应用里会出现三种按钮高度和两套状态色。
@@ -992,6 +993,98 @@ export function PluginQuickBar({
 }
 
 /** 抽屉本体：只画 `openPlugin` 指定的那一块。 */
+/**
+ * 动态 `select`：候选项由插件动作现取（列表会变的东西，比如服务端上已登记的机器名）。
+ *
+ * 末项「＋ 新建…」走 `createAction`：弹一个和别处同一个 `TextPrompt` 输入名字，登记成功后
+ * 把新名字补进列表并选中。取列表失败时把错误显示在控件下面，而不是安静地显示空列表——
+ * 「没有机器」和「连不上」是两回事。
+ */
+function DynamicSelectField({ field, pluginId, nodeId, sessionId, cwd, value, getValues, onChange, disabled, notify }) {
+  const [options, setOptions] = useState([])
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [prompt, setPrompt] = useState(null)
+  const aliveRef = useRef(true)
+  useEffect(() => () => { aliveRef.current = false }, [])
+
+  const runAction = useCallback(
+    async (action, extraValues) => {
+      const result = await window.mica.chat.pluginPanels
+        .action(nodeId, {
+          pluginId,
+          action,
+          key: field.key,
+          values: { ...getValues(), ...extraValues },
+          sessionId,
+          cwd
+        })
+        .catch((cause) => ({ ok: false, error: String(cause?.message || cause) }))
+      if (Array.isArray(result?.options)) setOptions(result.options)
+      return result
+    },
+    [cwd, field.key, getValues, nodeId, pluginId, sessionId]
+  )
+
+  const load = useCallback(async () => {
+    if (!field.optionsAction) return
+    const result = await runAction(field.optionsAction)
+    if (!aliveRef.current) return
+    setError(result?.ok === false ? String(result.error || '读取失败') : '')
+  }, [field.optionsAction, runAction])
+
+  useEffect(() => { void load() }, [load])
+
+  const create = async (name) => {
+    setPrompt(null)
+    if (!name) return
+    setBusy(true)
+    try {
+      const result = await runAction(field.createAction, { createName: name })
+      if (result?.ok === false) {
+        setError(String(result.error || '新建失败'))
+        return
+      }
+      setError('')
+      onChange(typeof result?.value === 'string' && result.value ? result.value : name)
+      notify?.(result?.message, 'success')
+    } finally {
+      if (aliveRef.current) setBusy(false)
+    }
+  }
+
+  const NEW = '__mica_new__'
+  return (
+    <>
+      <select
+        id={`chat-plugin-field-${field.key}`}
+        className="text-input"
+        value={options.some((option) => option.value === value) ? value : ''}
+        disabled={disabled || busy}
+        aria-label={field.label}
+        onChange={(event) => {
+          const next = event.target.value
+          if (next === NEW) {
+            setPrompt({ title: field.label, hint: '给这台机器起个名字（之后在下拉里选中它）', initial: '' })
+            return
+          }
+          onChange(next)
+        }}
+      >
+        <option value="">{busy ? '处理中…' : field.placeholder || '未选择'}</option>
+        {options.map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.label}
+          </option>
+        ))}
+        {field.createAction && <option value={NEW}>{field.createLabel || '＋ 新建…'}</option>}
+      </select>
+      {error && <span className="chat-plugin-field-error">{error}</span>}
+      {prompt && <TextPrompt prompt={prompt} onClose={(name) => void create(name)} />}
+    </>
+  )
+}
+
 export function PluginPanels({
   nodeId,
   sessionId,
@@ -1579,6 +1672,19 @@ function PluginPanelRows({ section, drafts, draftScope = 0, changeDraft, busy, r
                 checked={(draftOf(field.key) ?? field.value) === 'true'}
                 disabled={Boolean(busy)}
                 onChange={(next) => changeField(field.key, next ? 'true' : 'false')}
+              />
+            ) : field.type === 'select' && field.optionsAction ? (
+              <DynamicSelectField
+                field={field}
+                pluginId={pluginId}
+                nodeId={nodeId}
+                sessionId={sessionId}
+                cwd={cwd}
+                value={draftOf(field.key) ?? ''}
+                getValues={() => ({ ...draftsRef.current })}
+                onChange={(next) => changeField(field.key, next)}
+                disabled={Boolean(busy)}
+                notify={notify}
               />
             ) : field.type === 'select' ? (
               <Segmented

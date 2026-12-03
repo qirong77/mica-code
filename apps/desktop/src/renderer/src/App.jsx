@@ -3176,6 +3176,9 @@ export default function App({ takeInitialPreview } = {}) {
               <ChatView
                 key={node.id}
                 node={node}
+                // 会话归属：宿主已经把「别的机器创建的会话」投影成 remoteSource（见 session-sync-state）。
+                // 输入区据此显示「本机 / 其他机器」，并在他机会话里只读。
+                remoteSource={sessions.find((item) => item.id === node.sessionId)?.remoteSource ?? null}
                 takeInitialPreview={takeInitialPreview}
                 onForegroundReady={allowBackgroundReads}
                 leaseActive={leasedSessionIds.has(node.sessionId)}
