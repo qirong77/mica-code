@@ -152,6 +152,32 @@ export class StorageRepositoryAdapter implements SessionRepository {
   async getSession(id: string) {
     return detail(this.repo.getSessionContents(id));
   }
+  /**
+   * 搜索：一个会话只回第一条命中，按更新时间倒序；`truncated` 表示还有更多命中没回。
+   */
+  async searchSessions({ q, limit }: { q?: string; limit?: number }) {
+    const query = typeof q === 'string' ? q.trim() : '';
+    if (!query) return { results: [], truncated: false };
+    const max = Math.max(1, Math.min(200, Math.floor(limit ?? 50)));
+    const hits = this.repo.searchContents(query, max * 5 + 1);
+    const seen = new Set<string>();
+    const results: { id: string; title: string | null; updatedAt: number; snippet: string }[] = [];
+    for (const hit of hits) {
+      if (seen.has(hit.sessionId)) continue;
+      seen.add(hit.sessionId);
+      // 只回命中附近的一小段：工具结果动辄几十 KB，整段回传没意义。
+      const at = hit.text.toLowerCase().indexOf(query.toLowerCase());
+      const from = Math.max(0, at - 600);
+      results.push({
+        id: hit.sessionId,
+        title: hit.title,
+        updatedAt: hit.updatedAt,
+        snippet: hit.text.slice(from, Math.min(hit.text.length, (at < 0 ? 0 : at) + 600)),
+      });
+      if (results.length >= max) break;
+    }
+    return { results, truncated: hits.length > results.length };
+  }
   async acquireLease(body: Mutation) {
     if (body.action === 'release')
       return { released: this.repo.releaseLease(body.sessionId, text(body.leaseId, 'leaseId')) };

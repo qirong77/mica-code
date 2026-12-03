@@ -72,6 +72,11 @@ export class CloudSessionClient {
     if (cursor !== undefined) query.set('cursor', cursor);
     return this.request(`v1/sessions?${query}`);
   }
+  /** 服务端全库搜索：只回命中片段，避免把整份会话拉下来再在本地筛。 */
+  search(query: string, limit = 50): Promise<{ results: { id: string; title: string | null; updatedAt: number; snippet: string }[]; truncated: boolean }> {
+    const params = new URLSearchParams({ q: query, limit: String(limit) });
+    return this.request(`v1/sessions/search?${params}`);
+  }
   recordAccountReceipt(body: Record<string, unknown>): Promise<unknown> {
     return this.request('v1/usage', body);
   }

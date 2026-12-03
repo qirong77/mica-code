@@ -17,17 +17,19 @@ function fixture(values: Record<string, string>) {
   const home = mkdtempSync(join(tmpdir(), 'mica-server-plugin-'));
   homes.push(home);
   vi.stubEnv('MICA_HOME', home);
-  let handler: PluginActionHandler | undefined;
+  // 插件现在会注册三个动作：connect 负责登记，machines / create-machine 给设置页的
+  // 动态下拉用。按 key 收集，用例只关心 connect 这一个。
+  const handlers = new Map<string, PluginActionHandler>();
   setup({
     settings: { get: () => values },
     actions: { register: (key, next) => {
-      expect(key).toBe('connect');
-      handler = next;
+      handlers.set(key, next);
       return { dispose() {} };
     } },
   });
-  if (!handler) throw new Error('connect action was not registered');
-  const connect = handler;
+  const connect = handlers.get('connect');
+  if (!connect) throw new Error('connect action was not registered');
+  expect([...handlers.keys()].sort()).toEqual(['connect', 'create-machine', 'machines']);
   return () => connect({ values: { serverUrl: 'https://draft.invalid', machineName: 'Unsaved' } });
 }
 

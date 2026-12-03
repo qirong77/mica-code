@@ -3,6 +3,7 @@ import { ServiceError, conflict, invalid, notFound, type ObjectStore, type Sessi
 export interface ApplicationService {
   createSession(body: Record<string, unknown>): Promise<unknown>;
   listSessions(query: { cursor?: string; limit?: number }): Promise<unknown>;
+  searchSessions(query: { q?: string; limit?: number }): Promise<unknown>;
   getSession(id: string): Promise<unknown>;
   lease(id: string, body: Record<string, unknown>): Promise<unknown>;
   appendTurn(id: string, body: Record<string, unknown>): Promise<unknown>;
@@ -57,6 +58,11 @@ export function createApplicationService(repository: SessionRepository, objects:
     },
     async listSessions(query) {
       return normalizeList(await repository.listSessions(query));
+    },
+    async searchSessions(query) {
+      // 搜索要落到底层存储的全文能力上；换后端时如果没实现，宁可明确报错也不要静默返回空。
+      if (typeof repository.searchSessions !== 'function') throw invalid('搜索在当前存储后端不可用');
+      return repository.searchSessions(query);
     },
     async getSession(id) {
       const result = await repository.getSession(requireId(id));

@@ -81,8 +81,10 @@ function pageQuery(request: IncomingMessage): { cursor?: string; limit?: number 
   const rawLimit = params.get('limit');
   if (rawLimit === null) return params.get('cursor') ? { cursor: params.get('cursor')! } : {};
   const limit = Number(rawLimit);
-  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 500)
-    throw invalid('limit must be an integer between 1 and 500');
+  // 上限从 500 提到 5000：列表行现在只带轻字段（~260B/条），2500 个会话一页就能取完，
+  // 少翻页 = 少几次跨公网往返。数据库按 offset/limit 取，代价可忽略。
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 5000)
+    throw invalid('limit must be an integer between 1 and 5000');
   return { ...(params.get('cursor') ? { cursor: params.get('cursor')! } : {}), limit };
 }
 
@@ -198,6 +200,16 @@ export function createSessionServer(
       if (method === 'POST' && path === '/v1/sessions') {
         const body = headerContext(request, await readJson(request, maxBodyBytes));
         sendJson(response, 201, { ok: true, data: await service.createSession(body) });
+        return;
+      }
+      // 搜索必须排在 `/v1/sessions/:id` 之前，否则 "search" 会被当成会话 id。
+      if (method === 'GET' && path === '/v1/sessions/search') {
+        const params = new URL(request.url ?? '/', 'http://localhost').searchParams;
+        const rawLimit = params.get('limit');
+        const limit = rawLimit === null ? 50 : Number(rawLimit);
+        if (!Number.isSafeInteger(limit) || limit < 1 || limit > 200)
+          throw invalid('limit must be an integer between 1 and 200');
+        sendJson(response, 200, { ok: true, data: await service.searchSessions({ q: params.get('q') ?? '', limit }) });
         return;
       }
       const sessionPrefix = '/v1/sessions';

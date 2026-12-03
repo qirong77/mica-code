@@ -287,6 +287,7 @@ function mapObjectRef(row: ObjectRefRow): ObjectRef {
 export interface SessionRepository {
   createSession(input?: CreateSessionInput): Session;
   listSessions(options?: { limit?: number; offset?: number }): Session[];
+  searchContents(query: string, limit: number): { sessionId: string; title: string | null; updatedAt: number; text: string }[];
   getSession(sessionId: string): Session;
   getSessionContents(sessionId: string): SessionContents;
   checkpointPreflight(sessionId: string, input: CheckpointInput, requestHash: string): SessionContents | undefined;
@@ -425,6 +426,45 @@ export class SqliteRepository implements SessionRepository {
 
   getSession(sessionId: string): Session {
     return mapSession(this.requireSession(sessionId));
+  }
+
+  /**
+   * 全库文本搜索：直接扫 parts 里的行内正文，按会话去重后返回命中片段。
+   *
+   * 客户端以前是「先把每个会话的快照整份拉下来再搜」，2500+ 会话时等于不可用；
+   * 下沉到服务端后只回传命中行，网络代价从 GB 降到 KB。
+   */
+  searchContents(query: string, limit: number): { sessionId: string; title: string | null; updatedAt: number; text: string }[] {
+    const trimmed = query.trim();
+    if (!trimmed) return [];
+    const max = Math.max(1, Math.min(2000, Math.floor(limit)));
+    // 3 个字符以上走 FTS（trigram 索引），更短的走 LIKE：trigram 不支持 1–2 字符的子串。
+    if ([...trimmed].length >= 3) {
+      const phrase = `"${trimmed.replace(/"/g, '""')}"`;
+      return all<{ sessionId: string; title: string | null; updatedAt: number; text: string }>(
+        this.db,
+        `SELECT parts_fts.session_id AS sessionId, s.title AS title, s.updated_at AS updatedAt,
+                snippet(parts_fts, 0, '', '', '…', 16) AS text
+         FROM parts_fts JOIN sessions s ON s.id = parts_fts.session_id
+         WHERE parts_fts MATCH ? AND s.user_id = ? AND s.status <> 'deleted'
+         ORDER BY rank LIMIT ?`,
+        [phrase, this.userId, max],
+      );
+    }
+    const escaped = trimmed.replace(/[\\%_]/g, (match) => `\\${match}`);
+    return all<{ sessionId: string; title: string | null; updatedAt: number; text: string }>(
+      this.db,
+      `SELECT m.session_id AS sessionId, s.title AS title, s.updated_at AS updatedAt, p.inline_payload AS text
+       FROM parts p
+       JOIN messages m ON m.id = p.message_id
+       JOIN sessions s ON s.id = m.session_id
+       WHERE s.user_id = ? AND s.status <> 'deleted'
+         AND p.inline_payload IS NOT NULL
+         AND p.inline_payload LIKE ? ESCAPE '\\'
+       ORDER BY s.updated_at DESC, m.seq DESC, p.ordinal ASC
+       LIMIT ?`,
+      [this.userId, `%${escaped}%`, max],
+    );
   }
 
   getSessionContents(sessionId: string): SessionContents {

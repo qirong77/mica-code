@@ -207,9 +207,18 @@ export class PluginManager {
    * 能提供 `ctx.actions`；真正执行动作的是「配置页宿主」——它可以是常驻会话进程，也可以
    * 是一次性进程（`mica plugin-action`）。
    */
-  private readonly actions = new PluginActionRegistry((pluginId) =>
-    (this.plugins.get(pluginId)?.manifest?.actions ?? []).map((entry) => entry.key),
-  );
+  private readonly actions = new PluginActionRegistry((pluginId) => {
+    const manifest = this.plugins.get(pluginId)?.manifest
+    if (!manifest) return []
+    const keys = (manifest.actions ?? []).map((entry) => entry.key)
+    // 设置项里引用的动作（动态下拉的「取列表」「新建」）不是页面上的按钮，但同样是
+    // 插件注册的动作；只认 actions[] 会把这类插件判成加载失败。
+    for (const field of manifest.settings ?? []) {
+      if (field.optionsAction) keys.push(field.optionsAction)
+      if (field.createAction) keys.push(field.createAction)
+    }
+    return keys
+  });
 
   /** 执行某个插件声明的配置页动作。找不到处理器时报错由调用方翻译成用户能读懂的话。 */
   runPluginAction(pluginId: string, key: string, input: PluginActionInput): Promise<PluginActionResult> {

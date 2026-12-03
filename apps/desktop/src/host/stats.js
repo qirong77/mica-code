@@ -305,6 +305,16 @@ async function searchSessions({ query, sinceMs, limit } = {}) {
   const max =
     Number.isFinite(limit) && limit > 0 ? Math.min(limit, SEARCH_MAX_RESULTS) : SEARCH_MAX_RESULTS
   const cloud = cloudSessionsEnabled()
+  if (cloud) {
+    // 云端模式下搜索必须下沉到服务端：以前是逐条拉快照再筛，2500+ 会话时等于不可用。
+    const { results, truncated } = await cloudSessionClient().search(query, max)
+    const hits = []
+    for (const hit of results) {
+      const snippet = extractSnippet(hit.snippet, tokens)
+      if (snippet) hits.push({ id: hit.id, snippet, textTruncated: false })
+    }
+    return { results: hits, scanned: results.length, truncated }
+  }
   const candidates = (cloud ? await cloudSessionRows() : localStats.list()).filter((row) => !since || row.updatedAtMs >= since)
 
   const results = []
@@ -336,6 +346,62 @@ async function cloudSessionRows(client = cloudSessionClient()) {
     updatedAtMs: timestampMs(row.updatedAt), createdAtMs: timestampMs(row.createdAt),
     turnState: normalizedTurnState(row.turnState), model: row.model ?? null
   }))
+}
+
+/**
+ * 会话列表的磁盘缓存（userData/session-list-cache.json）。
+ *
+ * 云端列表一次几秒，首屏不该等它：先拿上次的行画出来，后台刷新完再通知重读。
+ * 缓存只当「上次看到的列表」，不参与任何写路径；解析失败就当没有。
+ */
+let sessionListCacheLoaded = false
+let sessionListCacheRows = null
+let sessionListRefresh = null
+
+function sessionListCachePath() {
+  return join(app.getPath('userData'), 'session-list-cache.json')
+}
+
+function readSessionListCache() {
+  if (sessionListCacheLoaded) return sessionListCacheRows
+  sessionListCacheLoaded = true
+  try {
+    const parsed = JSON.parse(readFileSync(sessionListCachePath(), 'utf8'))
+    sessionListCacheRows = Array.isArray(parsed?.rows) ? parsed.rows : null
+  } catch {
+    sessionListCacheRows = null
+  }
+  return sessionListCacheRows
+}
+
+function writeSessionListCache(rows) {
+  sessionListCacheRows = rows
+  sessionListCacheLoaded = true
+  try {
+    writeFileSync(sessionListCachePath(), JSON.stringify({ savedAt: Date.now(), rows }))
+  } catch {
+    // 缓存写不进去不影响正确性。
+  }
+}
+
+/** 拉云端列表：并发调用合并成一次，结果同时更新内存、磁盘缓存，并在变化时通知页面。 */
+function refreshCloudSessionList() {
+  if (sessionListRefresh) return sessionListRefresh
+  sessionListRefresh = (async () => {
+    try {
+      const rows = await cloudSessionRows()
+      // 侧栏 etag 依赖引用相等：内容没变就复用同一份数组。
+      const signature = JSON.stringify(rows)
+      const changed = cloudList.signature !== signature
+      if (changed) cloudList = { signature, rows }
+      writeSessionListCache(rows)
+      if (changed && cloudList.signature) notifySessionListChanged()
+      return cloudList
+    } finally {
+      sessionListRefresh = null
+    }
+  })()
+  return sessionListRefresh
 }
 
 async function cloudUsageRows(client = cloudSessionClient()) {
@@ -426,11 +492,14 @@ export function registerStatsIpc() {
   ipcMain.handle('stats:session-sync-progress', () => sessionSync.progress())
   ipcMain.handle('stats:list-sessions', async (_event, options = {}) => {
     if (cloudSessionsEnabled()) {
-      const rows = await cloudSessionRows()
-      // The sidebar etag helper uses reference equality; reuse only if rows are identical.
-      const signature = JSON.stringify(rows)
-      if (cloudList.signature !== signature) cloudList = { signature, rows }
-      return cloudListVersions(cloudList.rows, options)
+      // 首屏用磁盘缓存立刻出图，云端刷新在后台跑完再通知页面重读：2500+ 会话时
+      // 一次全量拉取要 2–5 秒，不该让用户对着空白侧栏等。
+      const cached = readSessionListCache()
+      if (cached) {
+        void refreshCloudSessionList().catch(() => {})
+        return cloudListVersions(cached, options)
+      }
+      return cloudListVersions((await refreshCloudSessionList()).rows, options)
     }
     const sessions = scanMeta()
     return sessionListVersions(sessionSync.project(sessions, machineRegistry.view()), options)

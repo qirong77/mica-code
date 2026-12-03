@@ -192,6 +192,26 @@ const MIGRATIONS: readonly { version: number; sql: string }[] = [
     );
     CREATE UNIQUE INDEX machines_name_key_idx ON machines (name_key);`,
   },
+  {
+    // 全文索引：没有它，搜索只能在 568k 个 part / 1.7GB 正文上做 LIKE 全表扫描（实测 46 秒）。
+    // trigram 分词对中文友好（按 3 字符切片做子串匹配），不依赖分词词典。
+    version: 7,
+    sql: `CREATE VIRTUAL TABLE parts_fts USING fts5(
+      text,
+      session_id UNINDEXED,
+      part_id UNINDEXED,
+      tokenize = 'trigram'
+    );
+    CREATE TRIGGER parts_fts_insert AFTER INSERT ON parts WHEN new.inline_payload IS NOT NULL
+    BEGIN
+      INSERT INTO parts_fts (text, session_id, part_id)
+      VALUES (new.inline_payload, (SELECT session_id FROM messages WHERE id = new.message_id), new.id);
+    END;
+    CREATE TRIGGER parts_fts_delete AFTER DELETE ON parts
+    BEGIN
+      DELETE FROM parts_fts WHERE part_id = old.id;
+    END;`,
+  },
 ];
 
 export function applyMigrations(db: Database): void {
