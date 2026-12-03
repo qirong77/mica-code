@@ -22,6 +22,10 @@ const value = (name: string, fallback: string) => {
 
 const dir = value('dir', '/var/tmp/import/probe-bundles');
 const base = value('base', 'http://127.0.0.1:9877/').replace(/\/?$/, '/');
+const only = value('only', '')
+  .split(',')
+  .map((id) => id.trim())
+  .filter(Boolean);
 const sessionsDir = join(dir, 'sessions');
 const objectsDir = join(dir, 'objects');
 
@@ -97,7 +101,9 @@ function chunks(messages: unknown[], bytesLimit = 8 * 1024 * 1024): unknown[][] 
   return out;
 }
 
-const files = readdirSync(sessionsDir).filter((name) => name.endsWith('.json') && !name.startsWith('._'));
+const files = readdirSync(sessionsDir)
+  .filter((name) => name.endsWith('.json') && !name.startsWith('._'))
+  .filter((name) => only.length === 0 || only.includes(name.slice(0, -'.json'.length)));
 let ok = 0;
 let repaired = 0;
 let droppedParent = 0;
@@ -105,6 +111,9 @@ const problems: { id: string; error: string }[] = [];
 
 for (const [index, name] of files.entries()) {
   const bundle = JSON.parse(readFileSync(join(sessionsDir, name), 'utf8')) as Bundle;
+  // 父会话可能压根没迁进来（空壳被跳过）：meta 里带着 parentSessionId 会被服务端当成
+  // 「父必须存在」去校验，整次写入直接 404。历史数据里这条关系断了就算了。
+  if (bundle.metadata) delete (bundle.metadata as { parentSessionId?: unknown }).parentSessionId;
   const expected = bundle.messages.length;
   try {
     let existing = await detail(bundle.id);
