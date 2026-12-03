@@ -16,7 +16,7 @@ import { PLUGIN_STATE_FILE, readDisabledPluginIds } from '@packages/mica-plugin/
 const MAX_URI_APIS = 120
 
 function micaHome() {
-  return process.env.MICA_HOME ? resolve(process.env.MICA_HOME) : join(homedir(), '.mica-sqlite')
+  return process.env.MICA_HOME ? resolve(process.env.MICA_HOME) : join(homedir(), '.mica')
 }
 
 function sourceOf(pluginId, declaredId) {

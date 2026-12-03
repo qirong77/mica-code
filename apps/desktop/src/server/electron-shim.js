@@ -20,7 +20,7 @@ import { fileURLToPath } from 'url'
  */
 
 const PACKAGE_ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))))
-const APP_NAME = 'mica-code-sqlite-app'
+const APP_NAME = 'mica-code-app'
 
 function readPackageVersion() {
   try {

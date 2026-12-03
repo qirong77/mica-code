@@ -1,7 +1,7 @@
 # 与上游（com.mica.code / mica-code-app）刻意分开：两个构建会同时装在机器上，
 # bundle id、可执行名和 Electron 的 userData 目录都不能共用。
-appId: com.mica.sqlite
-productName: Mica Code SQLite
+appId: com.mica.code
+productName: mica-code-app
 directories:
   buildResources: build
 files:
@@ -25,7 +25,7 @@ asarUnpack:
   # 手机端页面靠它对中转机做增量发布；asar 里的副本外部进程读不到。
   - out/renderer/**
 win:
-  executableName: mica-code-sqlite-app
+  executableName: mica-code-app
   icon: build/icon.ico
 nsis:
   artifactName: ${name}-${version}-setup.${ext}

@@ -10,7 +10,7 @@ import { randomUUID } from 'crypto'
  * 引用格式（`~/...` 或 MICA_HOME 下的绝对路径）是 CLI 的解析约定，改动会破坏附件链路。
  */
 export function saveImageBytes(bytes, extension = 'png') {
-  const micaHome = process.env.MICA_HOME || join(homedir(), '.mica-sqlite')
+  const micaHome = process.env.MICA_HOME || join(homedir(), '.mica')
   const dir = join(micaHome, 'images')
   try {
     mkdirSync(dir, { recursive: true })

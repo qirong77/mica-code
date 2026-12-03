@@ -32,7 +32,7 @@ const MAX_SKILLS = 200
 const MAX_DESCRIPTION = 160
 
 function micaHome() {
-  return process.env.MICA_HOME ? resolve(process.env.MICA_HOME) : join(homedir(), '.mica-sqlite')
+  return process.env.MICA_HOME ? resolve(process.env.MICA_HOME) : join(homedir(), '.mica')
 }
 
 /**

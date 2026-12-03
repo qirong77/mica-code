@@ -79,7 +79,7 @@ cd your-project
 mica
 ```
 
-配置与会话默认保存在 `~/.mica-sqlite`；需要隔离环境时可设置 `MICA_HOME`。服务商配置、模型默认值和排查方法见[模型与配置](https://qirong77.github.io/mica-code/docs/configuration/)。
+配置与会话默认保存在 `~/.mica`；需要隔离环境时可设置 `MICA_HOME`。服务商配置、模型默认值和排查方法见[模型与配置](https://qirong77.github.io/mica-code/docs/configuration/)。
 
 ### 3. 给它一个可以验证的任务
 
@@ -115,7 +115,7 @@ npm install
 MICA_CLI_PATH="$HOME/.local/bin/mica-dev/mica" npm run dev
 ```
 
-打开桌面应用后，在 Settings 配置模型并选择项目目录。桌面与终端默认共享 `~/.mica-sqlite` 下的配置和会话。桌面会调用已安装的 CLI；修改 CLI 源码后，需要用相同的安装目录重新构建，并继续用 `MICA_CLI_PATH` 指向它。默认执行 `bun run build` 会更新 `~/.local/lib/mica` 和 `~/.local/bin/mica`，可能覆盖已有的发布版入口，还可能修改 shell 配置中的 PATH；上面的 `MICA_NO_RC=1` 避免改动 shell 配置。
+打开桌面应用后，在 Settings 配置模型并选择项目目录。桌面与终端默认共享 `~/.mica` 下的配置和会话。桌面会调用已安装的 CLI；修改 CLI 源码后，需要用相同的安装目录重新构建，并继续用 `MICA_CLI_PATH` 指向它。默认执行 `bun run build` 会更新 `~/.local/lib/mica` 和 `~/.local/bin/mica`，可能覆盖已有的发布版入口，还可能修改 shell 配置中的 PATH；上面的 `MICA_NO_RC=1` 避免改动 shell 配置。
 
 需要独立浏览器工作区时，先停止桌面开发进程，或另开一个终端并进入 `apps/desktop`。`npm run build` 也会构建并安装 CLI，因此沿用相同的隔离目录：
 
@@ -125,10 +125,10 @@ MICA_NO_RC=1 \
   MICA_INSTALL_DIR="$HOME/.local/bin/mica-dev" \
   npm run build
 MICA_CLI_PATH="$HOME/.local/bin/mica-dev/mica" \
-  npm run start:web -- --host 127.0.0.1 --port 8887 --no-share
+  npm run start:web -- --host 127.0.0.1 --port 8787 --no-share
 ```
 
-打开启动日志中的地址，通常为 `http://127.0.0.1:8887`。完整构建、平台条件与排查方法见[桌面与浏览器指南](https://qirong77.github.io/mica-code/docs/desktop/)。
+打开启动日志中的地址，通常为 `http://127.0.0.1:8787`。完整构建、平台条件与排查方法见[桌面与浏览器指南](https://qirong77.github.io/mica-code/docs/desktop/)。
 
 ### 手机与远程访问
 

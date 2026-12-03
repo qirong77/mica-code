@@ -6,7 +6,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 const preferredPort = process.env.MICA_CONFIG_WEB_PORT?.trim() || '13987';
-const statePath = join(process.env.MICA_HOME ?? join(homedir(), '.mica-sqlite'), 'config-web.json');
+const statePath = join(process.env.MICA_HOME ?? join(homedir(), '.mica'), 'config-web.json');
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));

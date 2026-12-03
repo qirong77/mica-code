@@ -36,7 +36,7 @@ export const APP_NAME = pick(rawAppName, 'Mica Code');
  * 这一支用 `.mica-sqlite`：会话已经换成 SQLite，目录结构和上游不再通用；两个构建同时开着时
  * 也不该读同一份 settings / 会话库。
  */
-export const CONFIG_DIR_NAME = pick(rawConfigDirName, '.mica-sqlite');
+export const CONFIG_DIR_NAME = pick(rawConfigDirName, '.mica');
 
 /** Resolve the MICA_HOME directory, honoring the env override, else a branded directory. */
 export function resolveMicaHome(): string {

@@ -38,7 +38,7 @@ export function resolveMicaExecutable({
   // 云端模式：必须是「认识 Session Service 的这一支 CLI」，不能退回 PATH 里那个旧 `mica`。
   // 但也不必逼用户写环境变量——这一支装的是独立名字，直接按它找。
   if (requireExplicit) {
-    for (const name of ['mica-sqlite', 'mica-sqlite.exe']) {
+    for (const name of ['mica', 'mica.exe']) {
       const candidate = path.join(homeDirectory, '.local', 'bin', name)
       if (isExecutable(candidate, platform)) return candidate
     }

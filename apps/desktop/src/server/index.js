@@ -1031,7 +1031,7 @@ function createRequestHandler({
         if (req.method === 'GET' && url.pathname === '/api/health') {
           return sendJson(res, 200, {
             ok: true,
-            app: 'mica-code-sqlite-app',
+            app: 'mica-code-app',
             access: accessPolicy.enabled ? 'password' : 'off'
           })
         }

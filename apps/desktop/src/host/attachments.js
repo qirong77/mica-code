@@ -11,7 +11,7 @@ import { randomUUID } from 'crypto'
  * 模型读到的就是这份路径——与粘贴图片的 `[Image](...)` 走同一条思路。
  */
 export function saveAttachmentBytes(bytes, name = 'file') {
-  const micaHome = process.env.MICA_HOME || join(homedir(), '.mica-sqlite')
+  const micaHome = process.env.MICA_HOME || join(homedir(), '.mica')
   const dir = join(micaHome, 'attachments')
   const safeName = sanitizeFileName(name)
   try {

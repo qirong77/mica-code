@@ -11,7 +11,7 @@ afterEach(() => {
 
 describe('readPreferredPort', () => {
   it('defaults the port to the shared constant', () => {
-    expect(DEFAULT_CONFIG_WEB_PORT).toBe(14987);
+    expect(DEFAULT_CONFIG_WEB_PORT).toBe(13987);
   });
 
   it('returns undefined when the variable is not set', () => {

@@ -2,7 +2,7 @@
 
 本仓库只有两种会话存储模式，选择由宿主统一完成：
 
-- **本地模式（默认）**：没有配置 mica-server，或 `serverUrl` 为空时，session、usage、插件会话状态和租约保存在 `$MICA_HOME/session.sqlite3`（默认 `~/.mica-sqlite/session.sqlite3`）。
+- **本地模式（默认）**：没有配置 mica-server，或 `serverUrl` 为空时，session、usage、插件会话状态和租约保存在 `$MICA_HOME/session.sqlite3`（默认 `~/.mica/session.sqlite3`）。
 - **云模式**：在 mica-server 插件中填写非空 `serverUrl` 后，CLI、TUI、app-server 和 Desktop 使用 Session Service。客户端只保留内存镜像，服务端 SQLite 是唯一事实来源。
 
 mica-server 只有 `serverUrl` 与 `machineName`，不配置 token。设备登记使用 `POST /v1/machines/register`，名称唯一性由服务端保证；这是适用于可信网络的设备登记，不改变服务端既有认证边界。显式 `MICA_SESSION_SERVICE_URL` 可作为开发时的地址覆盖，但没有地址时必须选择本地 SQLite。
@@ -10,7 +10,7 @@ mica-server 只有 `serverUrl` 与 `machineName`，不配置 token。设备登�
 ## 配置
 
 - **没有应用配置 JSON 文件**：配置与提示词控制是 `config` / `prompt-controls` 两个文档，各有 revision。云模式通过 `GET/PUT /v1/settings/:key` 读写 `app_settings`；本地落在 `$MICA_HOME/settings.sqlite3` 的 `settings` 表。客户端启动时 `loadConfig()` 装载一次，之后读内存快照，写回串行排队、CAS 冲突显式报错。配置页展示的位置是 `settings://config`。
-- `MICA_HOME` 覆盖全部用户路径，默认 `~/.mica-sqlite`；品牌目录经 `brand.ts` 解析。
+- `MICA_HOME` 覆盖全部用户路径，默认 `~/.mica`；品牌目录经 `brand.ts` 解析。
 - 提示词控制文档（version 1）：`disabledPlugins` 关闭整插件注入，`sections[id]` 保存可选 `enabled` / `content`，插件段键为 `plugin:<pluginId>/<sectionId>`，基础段键为 role / project-instructions / skills / context；可选的 `order` 是用户拖拽出来的段落顺序，只装可编辑段落（写 `system` 直接报错）。缺省即无覆盖，损坏内容显式报错，写入先整份校验；每段最多 200000 字符、整份最多 1 MiB。固定 system 不接受覆盖。它不进入会话快照，不随 resume/fork 复制。
 - `PersistedMicaConfig` 只存静态字段；运行时用 `stripRuntimeFields` 去除 provider/model/effort/contextWindowSize。新会话默认值唯一来自配置文档的 `defaultModel: { provider, model, effort? }`；未配置取第一个启用 provider 的第一个模型，`providers[].disabled: true` 的服务商保留在配置里但不参与模型选择或请求；未填 effort 用模型默认档位；`providers[].models` 是纯手填数据，没有任何运行时拉取或缓存。`micaConfig.resetSessionModelDefaults()` 从当前文档重算默认值，TUI `/new`、`/clear` 同样调用；恢复会话与显式选择保留自己的值。`storage.json` 不再读写目录模型偏好。
 - 搜索配置只读 `plugin-settings/web-search.json`；配置文档里的 `searxngUrl` 不再读取。

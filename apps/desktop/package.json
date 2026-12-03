@@ -1,5 +1,5 @@
 {
-  "name": "mica-code-sqlite-app",
+  "name": "mica-code-app",
   "version": "1.0.0",
   "description": "Mica Code terminal app",
   "main": "./out/main/index.js",

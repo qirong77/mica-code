@@ -67,7 +67,7 @@ curl -fsS "http://127.0.0.1:$MICA_DESKTOP_PORT/api/health"
 open "http://127.0.0.1:$MICA_DESKTOP_PORT/"
 ```
 
-若只修改 renderer，先确认 `apps/desktop/out/renderer` 已包含本轮源码；必要时在 `apps/desktop` 运行 `npx electron-vite build --ignoreConfigWarning`，但不要借此覆盖用户安装目录。若需要实时 HMR，使用项目已有的 `npm run dev` 体系并显式给 Vite / runtime 分配不同端口；仍必须保留上述隔离环境，不能把 Vite 代理到默认 8887。
+若只修改 renderer，先确认 `apps/desktop/out/renderer` 已包含本轮源码；必要时在 `apps/desktop` 运行 `npx electron-vite build --ignoreConfigWarning`，但不要借此覆盖用户安装目录。若需要实时 HMR，使用项目已有的 `npm run dev` 体系并显式给 Vite / runtime 分配不同端口；仍必须保留上述隔离环境，不能把 Vite 代理到默认 8787。
 
 ### 让预览加载真实会话与配置
 
