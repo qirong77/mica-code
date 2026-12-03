@@ -49,6 +49,11 @@ describe('会话筛选弹出层', () => {
     expect(source).toContain('<SessionFilterPopover')
   })
 
+  it('筛选面板从触发按钮右侧展开，而不是落到按钮下方', () => {
+    expect(picker).toContain('position="rt"')
+    expect(picker).not.toContain('position="br"')
+  })
+
   it('两个下拉挂在面板节点里，指针移进下拉不会把面板收掉', () => {
     expect(picker).toContain('getPopupContainer={popupContainer}')
     expect(css).toMatch(/\.session-filter-panel\s*\{[^}]*position:\s*relative/)

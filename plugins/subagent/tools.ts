@@ -127,7 +127,7 @@ export class SubagentDriveTool extends MicaTool {
           model: {
             type: 'string',
             description:
-              '模型 id（provider/model）。省略时用插件设置里的「子会话默认模型」，还没配就跟当前会话同一个模型；' +
+              '模型 id（provider/model）。省略时用插件设置里的「子会话默认模型」，还没配就使用全局配置里的默认模型；' +
               '不确定就省略，别猜模型名（猜错第一轮就 400）。接管时忽略。',
           },
           effort: { type: 'string', description: '推理档位，取该模型声明的档位名；不确定就省略。接管时忽略。' },

@@ -20,6 +20,7 @@ import { dirname, join } from 'node:path';
  *   - provider/model failure -> turn/completed carries the real error message
  *     (the app renders it as an error notice; silently-failed turns regressed here)
  *   - resident host reuse across turns + Shift+Tab after_iteration queue injection
+ *   - blocked wait + early user insertion: interrupt, checkpoint, then start in order
  *
  * Runs on every `bun run test` (CI includes bun). MICA_BIN overrides the bun
  * invocation, e.g. point it at a built `dist/mica` binary.
@@ -3120,6 +3121,61 @@ suite('mica app-server real-user flows (mock provider)', () => {
       (m) => m.method === 'mica/waitTasks/updated' && (m.params?.tasks as unknown[]).length === 0,
       'empty wait snapshot after interrupt',
     );
+  });
+
+  itE2E('interruptAndStart preserves turn order while inserting into a blocked wait', async () => {
+    mock!.state.mode = 'wait';
+    mock!.state.requests = [];
+    mock!.state.responsesFinished = 0;
+    mock!.state.delayBeforeTextMs = 0;
+    mock!.state.waitArguments = { kind: 'duration', seconds: 20, poll_interval_ms: 500 };
+
+    const host = spawnHost('wait-insert');
+    hosts.push(host);
+    await waitFor(host, hostReady, 'host ready or error', 30_000);
+
+    await send(host, 1, 'turn/start', { threadId: '', input: [{ type: 'text', text: '等待后台任务' }] });
+    const firstStarted = await waitFor(host, (m) => m.method === 'turn/started', 'first turn/started');
+    const firstTurnId = (firstStarted.params?.turn as { id?: string }).id!;
+    await waitFor(
+      host,
+      (m) => m.method === 'mica/waitTasks/updated' && (m.params?.tasks as unknown[]).length > 0,
+      'first wait task',
+    );
+
+    await send(host, 2, 'mica/turn/interruptAndStart', {
+      threadId: '',
+      expectedTurnId: firstTurnId,
+      clientMessageId: 'inserted-message',
+      input: [{ type: 'text', text: '现在告诉我当前进度' }],
+    });
+    const secondStarted = await waitFor(
+      host,
+      (m) => m.method === 'turn/started' && (m.params?.turn as { id?: string }).id !== firstTurnId,
+      'inserted turn/started',
+      30_000,
+    );
+    const secondTurnId = (secondStarted.params?.turn as { id?: string }).id!;
+    const interrupted = await waitFor(
+      host,
+      (m) => m.method === 'turn/completed' && (m.params?.turn as { id?: string; status?: string }).id === firstTurnId,
+      'first turn interrupted',
+      30_000,
+    );
+    expect((interrupted.params?.turn as { status?: string }).status).toBe('interrupted');
+    const interruptedIndex = host.lines.indexOf(interrupted);
+    const secondStartedIndex = host.lines.indexOf(secondStarted);
+    expect(interruptedIndex).toBeGreaterThanOrEqual(0);
+    expect(secondStartedIndex).toBeGreaterThan(interruptedIndex);
+    const requestDeadline = Date.now() + 10_000;
+    while (mock!.state.requests.length < 2 && Date.now() < requestDeadline) await sleep(10);
+    expect(mock!.state.requests.length).toBeGreaterThanOrEqual(2);
+    expect(JSON.stringify(mock!.state.requests.at(-1)?.input)).toContain('用户插入了一条消息');
+
+    // The inserted turn also waits in this fixture; stop it so the test does not
+    // leave a live child/task behind for the next flow.
+    await send(host, 3, 'turn/interrupt', { threadId: '', turnId: secondTurnId });
+    await waitFor(host, turnCompleted(secondTurnId), 'inserted turn interrupted', 30_000);
   });
 
   itE2E('restores and restarts a streaming subagent after its host is killed', async () => {

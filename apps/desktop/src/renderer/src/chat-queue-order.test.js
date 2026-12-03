@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test'
-import { activateQueuedMessage } from './ChatView'
+import { activateQueuedMessage, queueSendTiming } from './ChatView'
 
 describe('queued chat message ordering', () => {
   it('moves an activated queued message after the completed previous turn', () => {
@@ -24,5 +24,11 @@ describe('queued chat message ordering', () => {
 
     expect(activateQueuedMessage(messages, 'missing')).toBe(messages)
     expect(activateQueuedMessage(messages, null)).toBe(messages)
+  })
+
+  it('labels the interrupt handoff instead of promising an iteration boundary', () => {
+    expect(queueSendTiming([
+      { waitingFor: 'interrupt', waitingLabel: '用户插入了一条消息，正在重新读取任务' }
+    ], true)).toBe('用户插入了一条消息，正在重新读取任务')
   })
 })

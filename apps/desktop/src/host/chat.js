@@ -612,6 +612,37 @@ function startRun(sender, id, payload) {
       // 「已有一条排队消息」拒绝，变成一条与消息不对应的错误事件。
       const queuedItemsNow = allQueuedItems(id, existing)
       const queuedCount = queuedItemsNow.length
+      // 用户在 wait_for / 后台任务卡住时的提前插入：不是把消息塞进当前 provider
+      // 请求，而是让 app-server 按序中止旧轮次、完成 checkpoint，再开一轮。这样
+      // prompt cache 的稳定前缀和普通队列的 FIFO 语义都不被改写。
+      if (payload.interruptActive === true) {
+        if (queuedCount > 0) {
+          return {
+            ok: false,
+            error: '已有一条排队消息，等待发送或重新编辑',
+            queuedCount,
+            queuedItems: queuedItemsNow
+          }
+        }
+        if (!sendInterruptAndStart(existing, payload)) {
+          disposeHost(id)
+          return { ok: false, error: 'chat host 不可用，请重试' }
+        }
+        return {
+          ok: true,
+          queued: true,
+          interrupting: true,
+          queueMode: 'after_iteration',
+          position: 1,
+          queuedItems: [{
+            id: payload.clientMessageId || `interrupt:${id}`,
+            text: prompt,
+            queueMode: 'after_iteration',
+            waitingFor: 'interrupt',
+            waitingLabel: '用户插入了一条消息，正在重新读取任务'
+          }]
+        }
+      }
       const dispatch = resolveBusyDispatch({
         running: existing.running,
         queueMode: payload.queueMode,
@@ -748,6 +779,15 @@ function sendSteer(run, payload) {
     expectedTurnId: run.currentTurnId || '',
     input: [{ type: 'text', text: String(payload.prompt || '') }],
     // Mica extension: correlate queue events with the optimistic message id.
+    clientMessageId: payload.clientMessageId || undefined
+  })
+}
+
+function sendInterruptAndStart(run, payload) {
+  return sendCodexRequest(run, 'mica/turn/interruptAndStart', {
+    threadId: run.sessionId || run.requestedSessionId || '',
+    expectedTurnId: run.currentTurnId || '',
+    input: [{ type: 'text', text: String(payload.prompt || '') }],
     clientMessageId: payload.clientMessageId || undefined
   })
 }

@@ -1336,6 +1336,67 @@ async function handleCodexRequest(
       ctx.writeResponse({});
       return;
     }
+    case MICA_METHODS.interruptAndStart: {
+      // This escape hatch is intentionally a single ordered runtime operation:
+      // abort the blocked turn, wait for its interrupted checkpoint to finish,
+      // then start the inserted message. It must not be implemented as two
+      // client requests, otherwise a normal queue/compact request could race
+      // between them and change the history/cache boundary.
+      if (!ctx.executor.isBusy) {
+        ctx.writeError(CODEX_ERROR_INVALID_PARAMS, 'no active turn to interrupt');
+        return;
+      }
+      const expectedTurnId = paramString(params, 'expectedTurnId');
+      if (!expectedTurnId) {
+        ctx.writeError(CODEX_ERROR_INVALID_PARAMS, 'expectedTurnId must not be empty');
+        return;
+      }
+      const activeTurnId = ctx.getCurrentTurnId();
+      if (expectedTurnId !== activeTurnId) {
+        ctx.writeError(
+          CODEX_ERROR_INVALID_PARAMS,
+          `expected active turn id \`${expectedTurnId}\` but found \`${activeTurnId}\``,
+        );
+        return;
+      }
+      let input: CodexRuntimeInputPayload;
+      try {
+        input = await codexInputToRuntimePayload(params.input as CodexUserInput[] | undefined);
+      } catch (error) {
+        ctx.writeError(CODEX_ERROR_INVALID_PARAMS, error instanceof Error ? error.message : String(error));
+        return;
+      }
+      const clientMessageId = typeof params.clientMessageId === 'string' ? params.clientMessageId : undefined;
+      const displayText = input.text;
+      const interruptPrompt = [
+        '用户插入了一条消息。当前任务可能仍在等待或后台执行，请先重新读取相关任务状态，再处理这条消息：',
+        '',
+        displayText,
+      ].join('\n');
+      const content = input.content
+        ? [{ type: 'text' as const, text: interruptPrompt }, ...input.content]
+        : undefined;
+      const runtimeInput = micaRuntime.createRuntimeInput(interruptPrompt, 'ui', {
+        queueMode: 'after_iteration',
+        displayText,
+        ...(content ? { content } : {}),
+        ...(clientMessageId ? { id: clientMessageId } : {}),
+      });
+      const result = await ctx.clientRollbackCapabilities.withRequest(runtimeInput, params, () =>
+        ctx.executor.interruptAndStart(runtimeInput),
+      );
+      if (result !== 'started') {
+        ctx.writeError(CODEX_ERROR_INTERNAL, turnStartFailureMessage(result));
+        return;
+      }
+      const turnId = ctx.getCurrentTurnId();
+      if (!turnId) {
+        ctx.writeError(CODEX_ERROR_INTERNAL, 'turn started without a turn id');
+        return;
+      }
+      ctx.writeResponse({ turnId, interrupted: true });
+      return;
+    }
     case MICA_METHODS.editMessage: {
       // Mica extension: 改写一条已发送的用户消息并重跑（desktop 双击编辑）。
       // Codex 协议只能追加 turn，历史必须先在 host 侧截断，否则编辑后的内容会

@@ -163,6 +163,13 @@ export class HeadlessTurnExecutor {
   private idleTask: Promise<unknown> | null = null;
   private starting = false;
   /**
+   * A fast user insertion aborts the current turn and then starts a new one.
+   * Keep the handoff behind the old loop's terminal save/after hooks so the
+   * provider history remains ordered and the stable prompt-cache prefix is not
+   * rewritten mid-request.
+   */
+  private readonly idleWaiters: Array<() => void> = [];
+  /**
    * 本轮最近一次重试。失败的那条提示是在重试之前写下的，得有人负责收尾：重试之后的
    * 那次请求跑通了，就把它改写成「重试成功」，否则一条红条会让成功的回合看起来是坏的。
    */
@@ -356,6 +363,23 @@ export class HeadlessTurnExecutor {
   }
 
   /**
+   * Stop a turn that is blocked in a long-running wait/tool call and start a
+   * user message as the next turn. This is deliberately separate from the
+   * normal after_iteration queue: injecting into an in-flight tool request
+   * would change the request boundary and can invalidate provider caching.
+   */
+  async interruptAndStart(input: RuntimeInput, gate?: SubmitGate): Promise<HeadlessTurnStartResult> {
+    if (!this.running) return this.start(input, gate);
+    // A normal queued message must never be overtaken by this escape hatch.
+    // The caller should not offer the action while a queue slot is occupied,
+    // but keep the invariant at the runtime boundary too.
+    if (this.queue.count() > 0) return 'rejected';
+    this.abort();
+    await new Promise<void>((resolve) => this.idleWaiters.push(resolve));
+    return this.start(input, gate);
+  }
+
+  /**
    * Pulls the queued input back out so the caller can restore it to the input
    * box (`mica/queue/recall` mirrors the CLI's shift + ←). Returns the removed
    * input, or null when it is gone (already injected / mismatched id).
@@ -447,6 +471,7 @@ export class HeadlessTurnExecutor {
     this.releaseTurnLease();
     this.running = false;
     this.options.onEvent({ type: 'queue:changed', pending: this.queue.list() });
+    for (const resolve of this.idleWaiters.splice(0)) resolve();
     this.options.onIdle?.();
   }
 

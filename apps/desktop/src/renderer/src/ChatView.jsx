@@ -612,6 +612,7 @@ export function UserMessageImages({ images }) {
 // （自动压缩的模型摘要）时等的是那段工作收尾，宿主会带 label 说明是哪一段。
 export function queueSendTiming(items, running) {
   const first = items[0] || {}
+  if (first.waitingFor === 'interrupt') return first.waitingLabel || '正在插入消息'
   if (first.waitingFor === 'maintenance') return `${first.waitingLabel || '整理'}结束后发送`
   if (!running) return '下一轮开始时发送'
   if (first.queueMode === 'after_iteration') return '工具调用结束后发送'
@@ -630,11 +631,11 @@ function QueueDock({ items, onRecall, recallingId, running }) {
         <div
           key={item.id || `${index}:${item.text}`}
           className="chat-queue-dock-item"
-          onDoubleClick={() => onRecall(item.id)}
+          onDoubleClick={() => item.waitingFor !== 'interrupt' && onRecall(item.id)}
         >
           <div className="chat-queue-dock-head">
             <span className="chat-queue-dock-index">{index + 1}</span>
-            <span className="chat-queue-dock-state">排队中</span>
+            <span className="chat-queue-dock-state">{item.waitingFor === 'interrupt' ? '正在插入' : '排队中'}</span>
             <span className="chat-queue-dock-when">{timing}</span>
             <span className="chat-queue-dock-spacer" aria-hidden="true" />
             <ArcoAction
@@ -642,9 +643,9 @@ function QueueDock({ items, onRecall, recallingId, running }) {
               className="chat-queue-dock-recall"
               // pending 只是「确认通知还没回来」的乐观行，同样要能撤回：否则
               // 确认一旦丢失，这一行就永远停在排队态（既发不出去也撤不回）。
-              title="撤回到输入框（shift + ←）"
+              title={item.waitingFor === 'interrupt' ? '正在按顺序切换到新消息' : '撤回到输入框（shift + ←）'}
               aria-label={`撤回排队消息 ${index + 1}`}
-              disabled={Boolean(recallingId)}
+              disabled={Boolean(recallingId) || item.waitingFor === 'interrupt'}
               onClick={() => onRecall(item.id)}
             >
               {recallingId === item.id ? (
@@ -4013,6 +4014,11 @@ export function ChatView({
   // 有活跃后台任务 / subagent / wait_for 等待时每秒刷新耗时，空闲时停表。
   const hasLiveTasks =
     backgroundTasks.some((task) => task.status === 'starting' || task.status === 'running') || subagentTasks.some((task) => task.status === 'running') || waitTasks.length > 0
+  // Subagents are intentionally excluded: aborting a parent turn settles their
+  // controllers, so they are not safe evidence for an insertion that promises
+  // the model it can reread a still-running task.
+  const hasInterruptibleTasks =
+    backgroundTasks.some((task) => task.status === 'starting' || task.status === 'running') || waitTasks.length > 0
   useEffect(() => {
     if (!pageVisible || !hasLiveTasks) return undefined
     setTaskNow(Date.now())
@@ -6486,8 +6492,13 @@ export function ChatView({
       }
       const optimisticId = uid('msg')
       const queueing = running || !finishedRef.current
+      const hasQueuedMessage = queuedMessageIdsRef.current.length > 0
+      // wait_for / background task 卡住时，普通 turn/steer 要等当前工具调用结束。
+      // 仅在页面有明确的活跃任务快照时走「中止旧轮次、保存、再开新轮次」的安全捷径；
+      // 没有任务快照的普通运行仍完全保持原来的 after_iteration 队列和缓存边界。
+      const interrupting = queueing && running && hasInterruptibleTasks && !pendingAsk && !hasQueuedMessage
       // 单槽排队（对齐 CLI）：已有排队消息时拒绝新的排队输入，避免乐观消息闪现后回滚。
-      if (queueing && queuedMessageIdsRef.current.length > 0) {
+      if (queueing && hasQueuedMessage) {
         appendNotice('已有一条排队消息，等待发送或重新编辑', 'warn')
         return
       }
@@ -6545,6 +6556,7 @@ export function ChatView({
           prompt: text,
           clientMessageId: optimisticId,
           queueMode: options.queueMode || null,
+          interruptActive: interrupting,
           maxTurns: 9999,
           model: overrides.model || null,
           variant: overrides.variant || null,
@@ -6593,9 +6605,11 @@ export function ChatView({
       appendNotice,
       activeRole,
       cwdRef,
+      hasInterruptibleTasks,
       input,
       nodeId,
       nodeIdRef,
+      pendingAsk,
       rememberInput,
       remoteRunningRef,
       running,

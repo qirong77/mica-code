@@ -350,6 +350,43 @@ describe('HeadlessTurnExecutor', () => {
     await expect(executor.runIdleMaintenance(async () => 'ok', 'busy')).resolves.toBe('busy');
   });
 
+  it('interrupts a blocked turn, finishes its checkpoint, then starts the inserted input', async () => {
+    const { agent, executor, events } = createHarness();
+    let runCount = 0;
+    // The real AgentRuntime invalidates the old run id on abort. Keep the
+    // fixture focused on that ordering instead of making the second run inherit
+    // the mock's boolean abort flag.
+    agent.isCurrent = (runId: number) => runId === agent.runId;
+    agent.run = async (content) => {
+      runCount += 1;
+      if (runCount === 1) {
+        while (agent.runId === 1) await new Promise((resolve) => setTimeout(resolve, 2));
+        throw new AgentAbortError(agent.runId);
+      }
+      return { runId: agent.runId, text: String(content) };
+    };
+
+    await expect(executor.start(input('original wait'))).resolves.toBe('started');
+    await vi.waitFor(() => expect(executor.isBusy).toBe(true));
+    await expect(executor.interruptAndStart(input('inserted now'))).resolves.toBe('started');
+    await vi.waitFor(() => expect(executor.isBusy).toBe(false));
+
+    expect(runCount).toBe(2);
+    expect(events.map((event) => event.type)).toEqual([
+      'turn:start',
+      'turn:finish',
+      'queue:changed',
+      'turn:start',
+      'turn:finish',
+      'queue:changed',
+    ]);
+    expect(events.find((event) => event.type === 'turn:finish')?.status).toBe('aborted');
+    expect(events.filter((event) => event.type === 'turn:start').map((event) => event.input.text)).toEqual([
+      'original wait',
+      'inserted now',
+    ]);
+  });
+
   it('makes a turn wait for an in-flight idle task instead of reporting busy-remote', async () => {
     const { agent, executor } = createHarness();
     const idle = executor.runIdleMaintenance(async () => {

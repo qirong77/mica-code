@@ -39,7 +39,8 @@ export function SessionFilterPopover({
     <ArcoPopover
       className="session-filter-popover"
       trigger="hover"
-      position="br"
+      // 侧栏顶部的按钮右侧有足够空间，面板从按钮右上方展开，避免遮住下方的会话列表。
+      position="rt"
       escToClose
       popupVisible={open}
       onVisibleChange={(visible) => setOpen(visible)}

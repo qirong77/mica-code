@@ -18,7 +18,7 @@
       "type": "text",
       "perSession": true,
       "placeholder": "provider/model，例如 deepseek/deepseek-flash",
-      "description": "派新子会话时用的模型 id。留空 = 用当前会话正在用的模型；subagent_drive 的 model 参数优先级最高。接管已有会话不受影响（它按会话文件里的配置继续）。"
+      "description": "派新子会话时用的模型 id。留空 = 使用全局配置里的默认模型；subagent_drive 的 model 参数优先级最高。接管已有会话不受影响（它按会话文件里的配置继续）。"
     },
     {
       "key": "stallMinutes",

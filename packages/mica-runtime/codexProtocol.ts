@@ -474,6 +474,12 @@ export const MICA_METHODS = {
    * `held: false` releases the hold (`params: { clientMessageId, held }`).
    */
   queueHold: 'mica/queue/hold',
+  /**
+   * Abort a turn that is blocked in a wait/background-task path, then start a
+   * fresh turn only after the old turn has saved its interrupted history.
+   * Unlike `turn/steer`, this never injects into an in-flight provider request.
+   */
+  interruptAndStart: 'mica/turn/interruptAndStart',
   killBackgroundTask: 'mica/backgroundTasks/kill',
   backgroundTaskOutput: 'mica/backgroundTasks/output',
   subagentTaskDetail: 'mica/subagentTasks/detail',

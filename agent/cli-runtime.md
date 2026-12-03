@@ -25,6 +25,7 @@
 - `MessageQueueService` 的每个操作都带 owner；pending input 只放 `pendingInputs`，不提前追加对话或 provider history。
 - TUI 与 desktop 的 Enter / Tab / Shift+Tab 统一 `after_iteration`；`after_turn` 只用于插件显式排队、必须等当前 turn 完全结束才送达的输入。
 - `after_iteration` 在排队后的第一个完整工具迭代边界消费，不额外等待一轮；provider 先追加本批全部工具结果，再把输入作为 user 消息追加到末尾，保持已有 prompt cache 前缀。冻结撤回期间不消费，释放后等下一个边界；system 输入仍优先。
+- 桌面端在明确存在活跃 `wait_for` / 后台任务且用户再次发送时，可走独立的 `mica/turn/interruptAndStart`：先中止并完成旧轮次的 checkpoint / `turn:after`，再启动带「重新读取任务」提示的新轮次。它不插入在途 provider 请求、不触发压缩，也不越过已有队列；没有活跃任务快照时仍只走普通 `after_iteration`。
 - 当前 turn 没有后续迭代时由 message-queue 的 `turn:after` 兜底；仅 `completed` 自动发送，失败/中止保留输入供撤回。
 - 两端都支持 Shift+← 撤回；desktop 的 host 槽走 `mica/queue/recall`。
 - `submit` 带两个可选准入条件（`SubmitOptions.ifIdle` / `shouldSubmit`），给「生成完才发」的自动消息用（自动压缩交接、子代理唤醒）：它们在决定要发到真正发出去之间，用户可能已经自己发了一轮、压缩刚占过会话。`ifIdle` 只接受真正空闲（没有轮次、独占任务、排队输入），**绝不排队**——需要排队的场合回 `busy`；`shouldSubmit` 是同步的最后一刻检查，回 false 时整轮放弃、回 `changed`，输入既不写进会话也不进队列；它自己抛错按「不发」处理。

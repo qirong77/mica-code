@@ -2,7 +2,13 @@ import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { MAX_DEAD_ENTRIES, SubagentRegistry, resolveSubagentRole, type SubagentEntry } from './registry.js';
+import {
+  MAX_DEAD_ENTRIES,
+  SubagentRegistry,
+  resolveSubagentModel,
+  resolveSubagentRole,
+  type SubagentEntry,
+} from './registry.js';
 
 const startMock = vi.hoisted(() => vi.fn());
 
@@ -126,6 +132,21 @@ describe('resolveSubagentRole', () => {
 
   it('still honors "default" because it is a real built-in role name', () => {
     expect(resolveSubagentRole('default', '需求开发')).toBe('default');
+  });
+});
+
+describe('resolveSubagentModel', () => {
+  it('uses the explicit model before the plugin default', () => {
+    expect(resolveSubagentModel('provider/explicit', 'provider/configured')).toBe('provider/explicit');
+  });
+
+  it('uses the plugin default when no explicit model is requested', () => {
+    expect(resolveSubagentModel(undefined, 'provider/configured')).toBe('provider/configured');
+  });
+
+  it('leaves the model unset so the child resolves the global default', () => {
+    expect(resolveSubagentModel(undefined, undefined)).toBeUndefined();
+    expect(resolveSubagentModel('default', 'inherit')).toBeUndefined();
   });
 });
 
