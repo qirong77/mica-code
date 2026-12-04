@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { IAgent, ModelClientOptions } from '@packages/mica-agent/index.js';
@@ -8,6 +8,7 @@ import DEFAULT_SYSTEM_PROMPT from '@packages/mica-agent/prompt/system.md' with {
 import { applyBrandTemplate } from '@packages/mica-agent/prompt/brandTemplate.js';
 import { wrapPromptXml } from '@packages/mica-common/promptXml.js';
 import { writePromptControls } from '@packages/mica-config/promptControls.js';
+import { saveWorkspace } from '@packages/mica-config/workspaces.js';
 import { reloadConfig } from '@packages/mica-config/configStore.js';
 import { seedLocalSettings } from '@packages/mica-config/localSettings.js';
 import { micaSkills } from '@packages/mica-skills/index.js';
@@ -76,13 +77,15 @@ beforeEach(async () => {
   vi.stubEnv('MICA_SESSION_SERVICE_URL', '');
   seedLocalSettings(directory, {
     config: {
-      providers: [{
-        id: 'test-provider',
-        api_base: 'https://example.com/v1',
-        api_key: 'test-key',
-        protocol: 'openai_chat_completions',
-        models: ['test-model'],
-      }],
+      providers: [
+        {
+          id: 'test-provider',
+          api_base: 'https://example.com/v1',
+          api_key: 'test-key',
+          protocol: 'openai_chat_completions',
+          models: ['test-model'],
+        },
+      ],
       mcpServers: {},
     },
   });
@@ -153,6 +156,29 @@ describe('base prompt controls', () => {
 });
 
 describe('AgentRuntime prompt inspection', () => {
+  it('lists the workspace directories and skips AGENT.md unless the workspace opts in', async () => {
+    const { AgentRuntime } = await import('./AgentRuntime.js');
+    const project = mkdtempSync(join(tmpdir(), 'mica-runtime-workspace-'));
+    const extra = mkdtempSync(join(tmpdir(), 'mica-runtime-workspace-extra-'));
+    const previousCwd = process.cwd();
+    try {
+      writeFileSync(join(project, 'AGENT.md'), 'PROJECT RULES');
+      saveWorkspace({ name: '双仓库', paths: [project, extra] }, directory);
+      process.chdir(project);
+      const agent = new AgentRuntime();
+      const prompt = agent.buildSystemPrompt();
+      expect(prompt).toContain('<workspace>\n# 工作区「双仓库」');
+      expect(prompt).toContain(`- ${project}（主目录）`);
+      expect(prompt).toContain(`- ${extra}`);
+      // 工作区默认不读 AGENT.md：目录里有也不进提示词
+      expect(prompt).not.toContain('PROJECT RULES');
+    } finally {
+      process.chdir(previousCwd);
+      rmSync(project, { recursive: true, force: true });
+      rmSync(extra, { recursive: true, force: true });
+    }
+  });
+
   it('renders a dynamic source once per inspection and never changes lastSent', async () => {
     const { AgentRuntime } = await import('./AgentRuntime.js');
     const agent = new AgentRuntime();

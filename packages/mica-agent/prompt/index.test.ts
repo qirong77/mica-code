@@ -82,3 +82,42 @@ it('applies the user order to the assembled prompt and keeps the system section 
   const plain = buildSystemPrompt(options);
   expect(plain.indexOf('<role>')).toBeLessThan(plain.indexOf('<project-instructions>'));
 });
+
+it('lists every workspace directory and marks the primary one', () => {
+  const options = {
+    rolePrompt: 'Role body.',
+    projectInstructions: null,
+    skills: [],
+    now: new Date(2026, 0, 1),
+    shell: 'sh',
+  };
+  const prompt = buildSystemPrompt({
+    ...options,
+    workspace: { name: '两个仓库', paths: ['/repo/one', '/repo/two'] },
+  });
+  expect(prompt).toContain(
+    '<workspace>\n# 工作区「两个仓库」\n这些目录同属一个工作区，可以跨目录读取与修改：\n- /repo/one（主目录）\n- /repo/two\n</workspace>',
+  );
+  // 工作区排在校项目说明前面，且没有工作区时前缀逐字不变
+  expect(prompt.indexOf('<workspace>')).toBeLessThan(prompt.indexOf('<context>'));
+  expect(buildSystemPrompt(options)).toBe(buildSystemPrompt({ ...options, workspace: null }));
+  expect(buildSystemPrompt(options)).not.toContain('<workspace>');
+});
+
+it('labels the source directory only when reading instructions from several directories', () => {
+  const one = mkdtempSync(join(tmpdir(), 'mica-prompt-one-'));
+  const two = mkdtempSync(join(tmpdir(), 'mica-prompt-two-'));
+  try {
+    writeFileSync(join(one, 'AGENT.md'), 'one rules');
+    writeFileSync(join(two, 'AGENT.md'), 'two rules');
+    const single = buildSystemPrompt({ cwd: [one], skills: [], now: new Date(2026, 0, 1) });
+    expect(single).toContain('<document source="AGENT.md">\none rules\n</document>');
+    expect(single).not.toContain('dir=');
+    const multiple = buildSystemPrompt({ cwd: [one, two], skills: [], now: new Date(2026, 0, 1) });
+    expect(multiple).toContain(`<document source="AGENT.md" dir="${one}">\none rules\n</document>`);
+    expect(multiple).toContain(`<document source="AGENT.md" dir="${two}">\ntwo rules\n</document>`);
+  } finally {
+    rmSync(one, { recursive: true, force: true });
+    rmSync(two, { recursive: true, force: true });
+  }
+});

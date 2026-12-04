@@ -257,7 +257,12 @@ export type {
   PluginSettingsStore,
 } from './PluginSettings.js';
 export { createPluginLogger, pluginLogDir, pluginLogPath } from './PluginLog.js';
-export { createPluginExperience, EXPERIENCE_SCHEMA_VERSION, EXPERIENCE_LOG_EVENT, EXPERIENCE_EVENTS } from './PluginExperience.js';
+export {
+  createPluginExperience,
+  EXPERIENCE_SCHEMA_VERSION,
+  EXPERIENCE_LOG_EVENT,
+  EXPERIENCE_EVENTS,
+} from './PluginExperience.js';
 export type { ExperienceEvent, ExperienceFields, ExperienceRecord } from './PluginExperience.js';
 export { summarizePluginExperience } from './PluginExperienceReport.js';
 export type { ExperienceSummary } from './PluginExperienceReport.js';
@@ -362,8 +367,10 @@ export {
   DESKTOP_CHECKS,
   DESKTOP_CHECK_IDS,
   PLUGIN_ENTRY_PLACEMENTS,
+  PLUGIN_ENTRY_POSITIONS,
   PROMPTABLE_DESKTOP_CHECKS,
   isDesktopCheckId,
+  isPluginEntryPosition,
   isPluginEntryPlacement,
   isPromptableDesktopCheck,
 } from './PluginDesktop.js';
@@ -376,6 +383,7 @@ export type {
   PluginDesktopPage,
   PluginDesktopRequirements,
   PluginEntryPlacement,
+  PluginEntryPosition,
   PluginSkillDefinition,
   PluginSkillRegistration,
   PluginSkillRegistrationOptions,

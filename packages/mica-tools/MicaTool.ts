@@ -5,7 +5,11 @@ export interface ToolExecuteCallbacks {
   onChunk?: (chunk: string) => void;
   signal?: AbortSignal;
   context?: unknown;
-  /** Register a notification for an accepted after-iteration input. */
+  /**
+   * Register a notification for an accepted after-iteration input.
+   * 纯等待工具（`wait_for`、`subagent_wait`）订阅它：用户排队输入时提前返回占位结果，
+   * 把当前迭代交出去；被等的任务不受影响。
+   */
   onAfterIterationInputQueued?: (handler: () => void) => () => void;
 }
 

@@ -11,7 +11,10 @@ import { childGroups } from './session-projects'
  *
  * `remoteRunning` is the same probe read the other way: a live turn lease means
  * another window (or another runtime/terminal on this machine) is writing the
- * session right now, so the row breathes green instead of looking idle.
+ * session right now, so the row breathes green instead of looking idle. 本地模式下
+ * 它是宿主按本机租约算的；云模式下由服务端在会话列表里给同一个事实（`running`，
+ * 见 `GET /v1/sessions`），桌面端投影成这个字段——派生会话（子代理）跑在别的进程里，
+ * 界面永远收不到它的轮次事件，少了这一条那一行就没有任何依据画成「正在跑」。
  */
 export function liveSessionRowState({ notificationState, interrupted, remoteRunning, awaiting }) {
   // 「在等你做选择」排在最前：它是唯一一个「卡住了、只有你动手才会继续」的状态，比

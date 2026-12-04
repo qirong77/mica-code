@@ -548,7 +548,8 @@ export class SubagentWaitTool extends MicaTool {
       '等子会话满足一个条件，然后返回它的状态。默认等「这一轮跑完」。' +
         '这是阻塞等待（可以与同一条消息里的其它工具并行），不要在它后面再补 sleep。' +
         '并行开了几个就传 session_ids（默认任意一个满足就返回；要等全部传 all: true）。' +
-        '超时不会白等：它会转成后台提醒，条件成立时你下一轮会自动收到，不必再查。',
+        '超时不会白等：它会转成后台提醒，条件成立时你下一轮会自动收到，不必再查。' +
+        '等待期间用户插入消息时会提前返回一条占位结果（子会话不停）：先处理用户消息，之后需要结果再调用一次。',
       {
         type: 'object' as const,
         properties: {
@@ -644,49 +645,78 @@ export class SubagentWaitTool extends MicaTool {
         return waitSatisfied(entry.process.transcript, until, pattern, baselines.get(entry.id)!).done;
       }).length;
 
-    while (true) {
-      if (callbacks?.signal?.aborted) {
-        return `已取消等待（${targets.map((entry) => entry.id).join('、')} 仍在跑）。`;
-      }
-      if (targets.length === 1) {
-        const entry = targets[0]!;
-        if (entry.process.closed) return `子会话进程已退出。\n\n${renderSubagent(entry)}`;
-        const verdict = waitSatisfied(entry.process.transcript, until, pattern, baselines.get(entry.id)!);
-        if (verdict.done) {
-          // 条件成立时一定要给全量投影：模型等的就是这份结果。
-          return `${verdict.detail ?? '条件成立'}\n\n${renderSubagent(entry)}`;
+    // 用户在等待期间插入消息时提前返回：排队输入只会在下一个迭代边界注入，
+    // 让这一轮立刻交出去，比让用户盯着一个可能 180s 的等待更有意义。
+    // 只结束等待——子会话不停止、结果仍在，需要时重新调用本工具即可。
+    const queuedAbort = callbacks?.onAfterIterationInputQueued ? new AbortController() : undefined;
+    const unregisterQueued = queuedAbort && callbacks?.onAfterIterationInputQueued?.(() => queuedAbort.abort());
+    // 条件成立与「用户插入消息」谁先到都算数：把它并进 change 等待，插入的那一刻
+    // 就醒过来，不必再等满一次 500ms 兜底。
+    const waitSignal = queuedAbort
+      ? callbacks?.signal
+        ? AbortSignal.any([callbacks.signal, queuedAbort.signal])
+        : queuedAbort.signal
+      : callbacks?.signal;
+    const describeQueued = (): string =>
+      [
+        '用户插入了一条消息，本次 subagent_wait 提前返回（等待只是提前结束，没有停止子会话）。',
+        describe(),
+        '先处理这条用户消息；之后如果仍然需要这个结果，再调用一次 subagent_wait（同样的 session_id / 条件即可），不要用 sleep 忙等。',
+      ].join('\n');
+
+    try {
+      while (true) {
+        if (callbacks?.signal?.aborted) {
+          return (
+            `已取消等待（${targets.map((entry) => entry.id).join('、')} 仍在跑）：` +
+            '这一轮被中止，本次没有拿到结果。需要时先检查状态，再重新调用 subagent_wait。'
+          );
         }
-      } else {
-        const satisfied = satisfiedCount();
-        const done = any ? satisfied > 0 : satisfied === targets.length;
-        if (done) {
-          // 多个的时候给一份齐平的摘要（每个全长投影会一次吃掉几万字符）。
-          const header = any
-            ? '有一个子会话已经满足条件（默认任意一个就返回；要等全部传 all: true）：'
-            : `${targets.length} 个子会话都满足了条件：`;
-          return `${header}\n${describe()}\n\n${renderCollect(targets)}\n\n需要某一个的全文时用 subagent_inspect <id>。`;
+        if (targets.length === 1) {
+          const entry = targets[0]!;
+          if (entry.process.closed) return `子会话进程已退出。\n\n${renderSubagent(entry)}`;
+          const verdict = waitSatisfied(entry.process.transcript, until, pattern, baselines.get(entry.id)!);
+          if (verdict.done) {
+            // 条件成立时一定要给全量投影：模型等的就是这份结果。
+            return `${verdict.detail ?? '条件成立'}\n\n${renderSubagent(entry)}`;
+          }
+        } else {
+          const satisfied = satisfiedCount();
+          const done = any ? satisfied > 0 : satisfied === targets.length;
+          if (done) {
+            // 多个的时候给一份齐平的摘要（每个全长投影会一次吃掉几万字符）。
+            const header = any
+              ? '有一个子会话已经满足条件（默认任意一个就返回；要等全部传 all: true）：'
+              : `${targets.length} 个子会话都满足了条件：`;
+            return `${header}\n${describe()}\n\n${renderCollect(targets)}\n\n需要某一个的全文时用 subagent_inspect <id>。`;
+          }
         }
-      }
-      const remaining = deadline - Date.now();
-      if (remaining <= 0) {
-        // 超时之后不撒手：登记成后台等待，条件成立时跟着下一轮 prompt 一起到达。
-        for (const entry of targets) {
-          if (entry.process.closed) continue;
-          if (waitSatisfied(entry.process.transcript, until, pattern, baselines.get(entry.id)!).done) continue;
-          this.registry.registerWatcher(entry, until, pattern);
+        // 先看条件再看排队：插入消息的那一刻如果结果已经到了，把真结果交出去，
+        // 而不是拿一条「稍后重新调用」的占位把已完成的结论推后。
+        if (queuedAbort?.signal.aborted) return describeQueued();
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) {
+          // 超时之后不撒手：登记成后台等待，条件成立时跟着下一轮 prompt 一起到达。
+          for (const entry of targets) {
+            if (entry.process.closed) continue;
+            if (waitSatisfied(entry.process.transcript, until, pattern, baselines.get(entry.id)!).done) continue;
+            this.registry.registerWatcher(entry, until, pattern);
+          }
+          const projection = targets.length === 1 && targets[0]
+            ? renderSubagent(targets[0], { quietWhenUnchanged: true })
+            : renderCollect(targets);
+          return (
+            `等待超时（${parseTimeout(input.timeout_ms)}ms）。已经登记后台提醒：条件成立时你下一轮会自动收到，` +
+            `不用再查、也不要 sleep 忙等。\n\n${projection}`
+          );
         }
-        const projection = targets.length === 1 && targets[0]
-          ? renderSubagent(targets[0], { quietWhenUnchanged: true })
-          : renderCollect(targets);
-        return (
-          `等待超时（${parseTimeout(input.timeout_ms)}ms）。已经登记后台提醒：条件成立时你下一轮会自动收到，` +
-          `不用再查、也不要 sleep 忙等。\n\n${projection}`
+        // 有变化就重新判断，没变化就等到下一次通知或 500ms 兜底——不忙轮询。
+        await Promise.race(
+          targets.map((entry) => entry.process.waitForChange(Math.min(remaining, 500), waitSignal)),
         );
       }
-      // 有变化就重新判断，没变化就等到下一次通知或 500ms 兜底——不忙轮询。
-      await Promise.race(
-        targets.map((entry) => entry.process.waitForChange(Math.min(remaining, 500), callbacks?.signal)),
-      );
+    } finally {
+      unregisterQueued?.();
     }
   }
 

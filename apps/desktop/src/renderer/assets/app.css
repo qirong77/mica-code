@@ -4156,6 +4156,69 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
   overscroll-behavior: contain;
 }
 
+/* 工作区编辑弹窗：三块设置分组（名称 / 目录 / 默认 prompt / 项目规则）。
+   分组与字段行本身来自共享设置控件，这里只管工作区独有的那两处排版。 */
+.workspace-editor-modal {
+  /* 表单弹窗比详情弹窗窄一档：946px 的默认宽度会让一个输入框横跨半个屏幕 */
+  max-width: 680px;
+}
+
+.workspace-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.workspace-path-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.workspace-path-row {
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr) 24px 24px;
+  align-items: center;
+  gap: 6px;
+}
+
+/* 主目录 / 附加目录的序号：26px 一格，第一行写「主」，其余写序号 */
+.workspace-path-index {
+  display: grid;
+  height: 22px;
+  place-items: center;
+  border-radius: 4px;
+  background: var(--color-overlay);
+  color: var(--color-fg-dim);
+  font-size: 10.5px;
+}
+
+.workspace-path-row:first-child .workspace-path-index {
+  background: var(--color-accent-subtle);
+  color: var(--color-fg-max);
+}
+
+.workspace-path-add {
+  margin-top: 6px;
+}
+
+.workspace-editor-hint {
+  margin: 6px 0 0;
+  color: var(--color-fg-faint);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.workspace-editor-error {
+  margin: 0;
+  color: var(--color-danger-soft);
+  font-size: 12px;
+}
+
+.workspace-editor-foot-spacer {
+  flex: 1;
+}
+
 /* Subagent 详情把「正在发生什么」与长提示词 / 最终结果分开：活动页默认打开，
    说明和结果按需切换，避免一段很长的委派 prompt 把当前工具行顶出视口。 */
 .chat-task-detail-tabs {
@@ -4923,6 +4986,123 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
   flex: none;
   margin: 3px 0;
   background: var(--color-line);
+}
+
+/* 分组标题（「工作区」/「最近目录」）：一行小字 + 右侧动作。
+   工作区列表与目录列表在同一张面板里，靠这条标题分清两边，不要再插一张卡片。 */
+.quick-pick-section {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px 2px;
+}
+
+.quick-pick-section-title {
+  min-width: 0;
+  overflow: hidden;
+  flex: 1;
+  color: var(--color-fg-faint);
+  font-size: 10.5px;
+  letter-spacing: 0.04em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.quick-pick-section-action {
+  display: inline-flex;
+  height: 20px;
+  flex: none;
+  align-items: center;
+  gap: 3px;
+  border-radius: 4px;
+  padding: 0 6px;
+  color: var(--color-fg-dim);
+  font-size: 10.5px;
+}
+
+.quick-pick-section-action:hover {
+  background: var(--color-overlay);
+  color: var(--color-fg-max);
+}
+
+.quick-pick-section-action:disabled {
+  opacity: 0.5;
+}
+
+.quick-pick-empty.is-inline {
+  padding: 2px 10px 6px;
+  font-size: 11px;
+  text-align: start;
+}
+
+/* 工作区行两行：第一行名字 + 目录数 + 「当前」与两颗小动作按钮，第二行是目录摘要
+   （工作区之间最要紧的区别就是包含哪些目录）。行本身是 div：里面还要放按钮，
+   button 里不能嵌 button；悬停/高亮仍走 `.mica-picker-row` 那一套。 */
+.quick-pick-option.is-workspace {
+  flex-wrap: wrap;
+  row-gap: 0;
+  padding-block: 5px;
+  cursor: pointer;
+}
+
+.quick-pick-option.is-workspace .quick-pick-row-main {
+  flex: 1 1 auto;
+}
+
+.quick-pick-option.is-workspace .quick-pick-row-detail {
+  /* 与名字左边缘对齐：图标 15px + 行内 gap 8px */
+  overflow: hidden;
+  flex: 1 0 100%;
+  margin-left: 23px;
+  color: var(--color-fg-faint);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.quick-pick-workspace-meta {
+  flex: none;
+  margin-left: 6px;
+}
+
+.quick-pick-workspace-actions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+}
+
+.quick-pick-current {
+  color: var(--color-accent);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.quick-pick-row-action {
+  display: grid;
+  width: 20px;
+  height: 20px;
+  flex: none;
+  place-items: center;
+  border-radius: 4px;
+  color: var(--color-fg-dim);
+  opacity: 0.55;
+}
+
+.quick-pick-row:hover .quick-pick-row-action,
+.quick-pick-row.is-highlighted .quick-pick-row-action,
+.quick-pick-row-action:focus-visible {
+  opacity: 1;
+}
+
+.quick-pick-row-action:hover {
+  background: var(--color-active);
+  color: var(--color-fg-max);
+}
+
+.quick-pick-row-action:disabled {
+  opacity: 0.3;
 }
 
 .quick-pick-row {

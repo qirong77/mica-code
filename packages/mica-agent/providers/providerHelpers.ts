@@ -49,6 +49,13 @@ export async function executeProviderToolCalls(params: {
   onToolResult?: AgentCallbacks['onToolResult'];
   checkpoint?: () => void;
   onAfterIterationInputQueued?: (handler: () => void) => () => void;
+  /**
+   * 批次被中止、还没来得及返回全部结果时，把已经跑完的调用结果交给调用方。
+   *
+   * 用户手动停止时，这些结果（尤其是等待工具自己写的「已取消等待」）要连同
+   * 助手消息一起留在上下文里；丢掉它们会让模型只看到整轮消失。
+   */
+  onPartialOutcomes?: (outcomes: Array<ProviderToolCallOutcome | undefined>) => void;
 }): Promise<ProviderToolCallOutcome[]> {
   // 调度和执行共用解析结果，包括解析失败；不能为了分类重复调用 parseArgs。
   const calls = params.calls.map((call) => {
@@ -130,6 +137,7 @@ export async function executeProviderToolCalls(params: {
     // shouldContinue 等 checkpoint 停止不一定会 abort 外部 signal，须主动取消已启动调用。
     cancellation.abort(error);
     await Promise.allSettled(started);
+    params.onPartialOutcomes?.(outcomes);
     throw error;
   }
 

@@ -1,9 +1,6 @@
 import type { Skill } from '@packages/mica-skills/index.js';
 import type { PluginPanelHandler, PluginPanelRegistration } from './PluginPanel.js';
-import type {
-  PluginSessionMenuHandler,
-  PluginSessionMenuRegistration,
-} from './PluginSessionMenu.js';
+import type { PluginSessionMenuHandler, PluginSessionMenuRegistration } from './PluginSessionMenu.js';
 
 /**
  * 插件在 desktop 宿主里的运行条件。
@@ -99,6 +96,11 @@ export type PluginDesktopEntry = {
   /** 入口显示的文案；清单没写时用插件的 name。`header` 形态把它收进 tooltip。 */
   label: string;
   /**
+   * 侧栏入口的分区。`top` 适合应用级的高频入口，会放在固定的 New Session 之前；
+   * 缺省的 `default` 入口仍放在 Settings 与 Plugins 这一组插件入口里。
+   */
+  position?: PluginEntryPosition;
+  /**
    * 入口画在哪一侧。
    *
    * `sidebar` 是侧栏里的一行（带文案与 `summary`），`header` 是主区顶栏的一枚图标按钮：
@@ -111,6 +113,15 @@ export type PluginDesktopEntry = {
 export const PLUGIN_ENTRY_PLACEMENTS = ['sidebar', 'header'] as const;
 
 export type PluginEntryPlacement = (typeof PLUGIN_ENTRY_PLACEMENTS)[number];
+
+/** 侧栏入口在固定导航中的位置；不影响 `header` 入口。 */
+export const PLUGIN_ENTRY_POSITIONS = ['default', 'top'] as const;
+
+export type PluginEntryPosition = (typeof PLUGIN_ENTRY_POSITIONS)[number];
+
+export function isPluginEntryPosition(value: unknown): value is PluginEntryPosition {
+  return typeof value === 'string' && (PLUGIN_ENTRY_POSITIONS as readonly string[]).includes(value);
+}
 
 export function isPluginEntryPlacement(value: unknown): value is PluginEntryPlacement {
   return typeof value === 'string' && (PLUGIN_ENTRY_PLACEMENTS as readonly string[]).includes(value);
@@ -406,8 +417,5 @@ export type PluginSkillRegistrationOptions = {
 };
 
 export type PluginSkillsApi = {
-  register(
-    skill: PluginSkillDefinition,
-    options?: PluginSkillRegistrationOptions,
-  ): PluginSkillRegistration;
+  register(skill: PluginSkillDefinition, options?: PluginSkillRegistrationOptions): PluginSkillRegistration;
 };

@@ -25,7 +25,8 @@
 - `MessageQueueService` 的每个操作都带 owner；pending input 只放 `pendingInputs`，不提前追加对话或 provider history。
 - TUI 与 desktop 的 Enter / Tab / Shift+Tab 统一 `after_iteration`；`after_turn` 只用于插件显式排队、必须等当前 turn 完全结束才送达的输入。
 - `after_iteration` 在排队后的第一个完整工具迭代边界消费，不额外等待一轮；provider 先追加本批全部工具结果，再把输入作为 user 消息追加到末尾，保持已有 prompt cache 前缀。冻结撤回期间不消费，释放后等下一个边界；system 输入仍优先。
-- 当 `after_iteration` 用户输入被接受、且当前迭代有 `wait_for(kind=task|process)` 在等待时，runtime 只结束该等待工具并返回明确的模型可见结果「用户输入已排队，现在处理它；等待中的任务未取消，继续运行」；后台 shell / script 进程不被中止，输入仍在正常队列中按边界消费。其它等待条件（file/http/port/command/duration）不触发此让出；真正的 turn abort 仍会中止整轮。
+- 当 `after_iteration` 用户输入被接受、且当前迭代有 `wait_for(kind=task|process)` 或 `subagent_wait` 在等待时，runtime 只结束该等待工具并返回明确的模型可见结果：`wait_for` 是「用户输入已排队……等待中的任务未取消」，`subagent_wait` 是「用户插入了一条消息，本次等待提前返回」并附各条状态、让模型处理完再重新调用一次。后台 shell / script 进程与子会话都不被中止，输入仍在正常队列中按边界消费。`subagent_wait` 让位前先做一次条件判定：结果已经成立就把真结果交出去，而不是拿占位把已完成的结论推后。其它等待条件（file/http/port/command/duration）不触发此让出；真正的 turn abort 仍会中止整轮。
+- 新增纯等待工具（只等外部条件、不拥有子进程、不产生副作用）时按同一契约让位：订阅 `ToolExecuteCallbacks.onAfterIterationInputQueued`，命中后返回「用户插入了一条消息」的占位结果，并说明结果怎么重新获取（`wait_id` 续等 / 重新调用）；工具自己绝不取消被等的任务。
 - 桌面端在明确存在活跃 `wait_for` / 后台任务且用户再次发送时，可走独立的 `mica/turn/interruptAndStart`：先中止并完成旧轮次的 checkpoint / `turn:after`，再启动带「重新读取任务」提示的新轮次。它不插入在途 provider 请求、不触发压缩，也不越过已有队列；没有活跃任务快照时仍只走普通 `after_iteration`。
 - 当前 turn 没有后续迭代时由 message-queue 的 `turn:after` 兜底；仅 `completed` 自动发送，失败/中止保留输入供撤回。
 - 两端都支持 Shift+← 撤回；desktop 的 host 槽走 `mica/queue/recall`。
@@ -47,6 +48,7 @@
 - `turn:retrying` 不得投影为 Codex `error`，否则 desktop 会提前结束 run。
 - 重试与失败写成 notice 存进 `conversationMessages`（`runtime/turnNotices.ts`），不进 provider history。同一 command 的提示走 `inPlace` 就地改写，不在正文提交后另起一条。
 - `AgentRuntime.abort()` 递增 runId 并中止 controller；补写只传 `uncommittedResponseText`。
+- 用户在工具迭代中间手动停止时，这一段不再从 provider 历史里删掉：`PiModelClient` 保存中断快照（助手消息含正文与 tool calls、已返回的部分工具结果），`preserveAbortedTurn` 用它写回，没跑到的调用补一条「用户手动停止了这一轮……需要时先检查状态再重新调用」的占位结果；正文已在那条助手消息里，不再另追加 `partialAnswer`。等待工具自己的中止结果（`wait_for` 的「等待被中断……可用 `wait_id` 续等」、`subagent_wait` 的「已取消等待……」）因此会留在上下文里，而不是只剩 SDK 补的 `No result provided`。
 - headless 准备期还没有 Agent query controller，另以取 lease 前建立的 turn 取消标记覆盖 refresh、图片解析与异步准备钩子；停止不能被之后的 `reserveRunId()` 重新激活，终态与排队规则仍走现有 finalizer（见 `headless.md`）。
 - `mica compact` 把进程 SIGINT / SIGTERM / SIGHUP 转成同一 `AbortSignal`，传入压缩服务与摘要子代理的 `query`；摘要中止或失败仍记实际任务状态与已产生用量，只有压缩成功且未中止才应用快照并保存会话。
 - CLI、Desktop 和配置页启动时通过 `sessionServiceConfig.ts` 固定存储目标。显式 `MICA_SESSION_SERVICE_URL` 优先，只允许 HTTPS 或回环 HTTP，可配 `MICA_SESSION_SERVICE_TOKEN`；否则取 `mica-server` 插件的 `serverUrl` 与 `machineName`，使用 HTTP 或 HTTPS 直连。首次请求前 `POST /v1/machines/register`，插件路径的注册及后续请求均不带认证头。空地址选本地，配置或注册失败不回落。修改后须重启；启动失败时可运行 `mica --config-web-worker`，在打印的本机修复页面改正插件设置。Desktop 子进程复核父进程选择的目标，云模式仍需 `MICA_CLI_PATH` 和 app-server 的 `sessionStorage: cloud-sql-v1` capability gate。`compact --tool-results-only` 的云端流程为 GET detail → POST lease → POST compact → finally release。
@@ -68,6 +70,7 @@
 - 图片有三道闸：**工具/输入准备** `prepareImageForApi`（`mica-common/image.ts`）统一识别实际格式、校验正尺寸；PNG 完整解码验证，长边压到 1568，再无损重编码。PNG 源图超过 16,777,216 像素在分配前拒绝，inflate 输出不能超过头部声明的扫描线长度；不支持的 PNG 编码变体仍可在 8192 长边以内透传，损坏数据不回退。JPEG/GIF/WebP 不重编码，但都检查长边 8192（WebP 覆盖 VP8/VP8L/VP8X）。MCP 图片逐张走同一准备入口，缩放时附原始/实际尺寸与分段查看提示，单图失败只替换该块。**请求副本准备** `createRequestImagePreparer`（`mica-agent/providers/imageBudget.ts`）覆盖旧会话与插件工具图片，失败换成可操作的占位文本，不改落盘历史；query 内用弱引用缓存避免工具迭代重复解码，纯文本不增加异步等待。**字节预算** `applyImageBudget` 在请求准备前后运行，正文（文本 + 内联图片）上限 20MB、单张 6MB，优先保留最新图、被移除图留说明；先限字节避免解码本就会丢掉的图，后限字节覆盖缩放及占位文本后的实际载荷。尺寸、解码资源与字节预算分别兜底，不能用 token 预算替代。参考与取舍见 `docs/image-processing.md`。
 - Responses 带 reasoning 参数时请求 summary 与 encrypted content；签名、原生 item ID 和工具关联保存在 pi assistant 消息中，同模型重放由 pi 处理。思考显示按内容块 checkpoint，和协议重放数据独立。
 - `buildSystemPrompt()` 始终以 `mica-agent/prompt/system.md` 构建固定的 `<system>` 默认正文，不接受 `baseSystemPrompt` 覆盖；内置 `default` 只读，Role 页面展示其正文。磁盘与插件的非默认 role 统一通过 `rolePrompt` 追加为紧接 `<system>` 的 `<role>` 段，两段同属 system prompt，默认角色不重复追加；cwd 的 `AGENT.md` / `AGENTS.md` 合并注入，路径按 live cwd 解析。会话角色名是**配置**：`loadSnapshot` 与 `resolveCurrentRole` 解析不到它时只保留默认正文、不追加 Role，但绝不把名字改写成 `default`（插件 role 由插件 setup 之后才发布，那一刻查不到很正常；改写会让下一次保存真的把角色丢掉）。`agent.role` 因此报配置里的名字。
+- **工作区**（`$MICA_HOME/workspaces.json`，见 `storage.md`）按 **cwd 等于主目录**绑定到会话：命中时 `AgentRuntime` 与子代理的 `buildSystemPrompt` 多一段 `<workspace>`（列出全部目录，第一个标「主目录」），并且 `projectInstructions` 直接传 `null`——工作区**默认不读** `AGENT.md`，只有它自己的开关打开时才用 `readProjectInstructions(paths)` 逐目录读取（多目录时每份 `<document>` 带 `dir` 属性）。每次拼提示词现读一次工作区文件，改了工作区下一轮就生效；文件坏掉时按「没有工作区」处理，不让一轮对话起不来。工作区的 `prompt` 不进系统提示词，它是桌面端**插进输入框**的默认文本。
 - base prompt 只放通用协作底座：通用助手身份、指令与事实边界、工具与权限、任务推进与成果保护、验证与沟通；专业职责与工作风格由 Role 补充，不替换通用约束。工具用法与计划纪律由对应工具描述提供；额外策略或动态事实由对应插件注册 `ctx.prompt.section()` 注入，随插件停用一起消失——不要为了「提示词完整」把工具用法抄回 base。
 - 工具用法（参数、超时、并发、等待语义）只写在工具 schema 描述里，base prompt 不重复：两处都写必然漂移，且每次改工具都在改 prompt cache 前缀。
 - skills 只以索引进入 system prompt。

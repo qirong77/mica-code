@@ -397,6 +397,24 @@ describe('parsePluginManifest desktop entry', () => {
     if (!result.ok) expect(result.error).toContain('placement');
   });
 
+  it('puts a top-position sidebar entry before the fixed navigation', () => {
+    const result = parsePluginManifest(base({ desktop: { entry: { label: 'Automation', position: 'top' } } }));
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.manifest.desktopEntry).toEqual({
+        label: 'Automation',
+        placement: 'sidebar',
+        position: 'top',
+      });
+    }
+  });
+
+  it('rejects an unknown entry position', () => {
+    const result = parsePluginManifest(base({ desktop: { entry: { label: 'Automation', position: 'middle' } } }));
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toContain('position');
+  });
+
   it('falls back to the plugin name when the label is empty or missing', () => {
     const blank = parsePluginManifest(base({ desktop: { entry: { label: '  ' } } }));
     expect(blank.ok).toBe(true);

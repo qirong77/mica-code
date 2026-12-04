@@ -178,7 +178,9 @@ export class ToolWaitFor extends MicaTool {
     for (;;) {
       if (signal?.aborted) {
         settleWaitRecord(record, 'aborted');
-        return formatResult(record, { hint: '等待被中断（turn 被中止），记录已清理。' });
+        return formatResult(record, {
+          hint: `等待被中断（turn 被中止）；后台任务或进程没有被取消，需要时用 wait_for({ wait_id: "${record.id}" }) 续等。`,
+        });
       }
 
       // Probe once before yielding so invalid/already-finished jobs still get
@@ -211,7 +213,9 @@ export class ToolWaitFor extends MicaTool {
 
       if (signal?.aborted) {
         settleWaitRecord(record, 'aborted');
-        return formatResult(record, { hint: '等待被中断（turn 被中止），记录已清理。' });
+        return formatResult(record, {
+          hint: `等待被中断（turn 被中止）；后台任务或进程没有被取消，需要时用 wait_for({ wait_id: "${record.id}" }) 续等。`,
+        });
       }
 
       if (satisfied) {

@@ -116,4 +116,32 @@ describe('session lifecycle and account usage API', () => {
       expect(detail.usageEvents).toEqual([]);
     } finally { await new Promise<void>((r) => f.server.close(() => r())); f.db.close(); await rm(f.root, { recursive: true, force: true }); }
   });
+
+  /**
+   * 侧栏的呼吸灯只信「有人正持着租约」：快照里的 turnState 在宿主崩溃后会一直停在
+   * running，按它画就等于让一条已经没人在写的会话永远闪下去。列表因此只报 true，
+   * 并且租约一释放就回到没有这个字段。
+   */
+  it('marks only leased sessions as running in the session list', async () => {
+    const f = await fixture();
+    try {
+      for (const id of ['busy', 'idle']) {
+        await f.request('/v1/sessions', { id, metadata: { turnState: 'running' } });
+      }
+      const listIds = async () => {
+        const rows = (await f.request('/v1/sessions')).json.data.sessions as any[];
+        return new Map(rows.map((row) => [row.id, row]));
+      };
+      expect((await listIds()).get('busy').running).toBeUndefined();
+
+      const lease = (await f.request('/v1/sessions/busy/lease', { ownerId: 'writer' })).json.data.id;
+      const leased = await listIds();
+      expect(leased.get('busy').running).toBe(true);
+      // turnState 说 running 但没人持租约的那一条不算在跑。
+      expect(leased.get('idle').running).toBeUndefined();
+
+      await f.request('/v1/sessions/busy/lease', { leaseId: lease, action: 'release' });
+      expect((await listIds()).get('busy').running).toBeUndefined();
+    } finally { await new Promise<void>((r) => f.server.close(() => r())); f.db.close(); await rm(f.root, { recursive: true, force: true }); }
+  });
 });

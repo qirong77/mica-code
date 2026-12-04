@@ -1,0 +1,16 @@
+{
+  "id": "automation",
+  "name": "Automation",
+  "icon": "zap",
+  "version": "1.0.0",
+  "description": "把常用的会话指令保存成可复用的自动化，一键发送到当前会话。",
+  "author": "Mica Code",
+  "main": "index.ts",
+  "assets": ["README.md"],
+  "priority": 5,
+  "mica": { "apiVersion": 1 },
+  "requires": [],
+  "desktop": {
+    "entry": { "label": "Automation", "placement": "sidebar", "position": "top" }
+  }
+}

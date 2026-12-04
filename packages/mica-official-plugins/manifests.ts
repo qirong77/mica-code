@@ -1,5 +1,6 @@
 import { parsePluginManifest, type PluginManifest } from '@packages/mica-plugin/PluginManifest.js';
 import askManifest from '../../plugins/ask/plugin.json';
+import automationManifest from '../../plugins/automation/plugin.json';
 import browserCookieSyncManifest from '../../plugins/browser-cookie-sync/plugin.json';
 import commitManifest from '../../plugins/commit/plugin.json';
 import computerUseManifest from '../../plugins/computer-use/plugin.json';
@@ -29,6 +30,7 @@ export const OFFICIAL_PLUGINS_DIR = 'plugins';
 
 export const officialPluginManifests: PluginManifest[] = [
   readManifest(sessionCompactManifest),
+  readManifest(automationManifest),
   readManifest(askManifest),
   readManifest(browserCookieSyncManifest),
   readManifest(micaServerManifest),

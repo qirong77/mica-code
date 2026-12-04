@@ -1,5 +1,6 @@
 import type { MicaPlugin } from '@packages/mica-plugin/index.js';
 import askSetup from '../../plugins/ask/index.js';
+import automationSetup from '../../plugins/automation/index.js';
 import browserCookieSyncSetup from '../../plugins/browser-cookie-sync/index.js';
 import commitSetup from '../../plugins/commit/index.js';
 import computerUseSetup from '../../plugins/computer-use/index.js';
@@ -29,6 +30,7 @@ export { OFFICIAL_PLUGINS_DIR, officialPluginIds, officialPluginManifests } from
  */
 const officialSetups: Record<string, MicaPlugin['setup']> = {
   'session-compact': sessionCompactSetup,
+  automation: automationSetup,
   ask: askSetup,
   'browser-cookie-sync': browserCookieSyncSetup,
   'mica-server': micaServerSetup,

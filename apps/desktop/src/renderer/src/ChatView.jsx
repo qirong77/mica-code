@@ -248,6 +248,7 @@ import {
   splitQuoteSegments
 } from './quote-message'
 import ChatComposer from './ChatComposer'
+import { composerReadonlyReason } from './composer-readonly'
 import '../assets/main-chat.css'
 import '../assets/chat-mobile.css'
 import { PluginComposerControls } from './PluginComposerControls'
@@ -4085,6 +4086,7 @@ export function navigateChatHistory(drafts, history, cursorRef, direction, curre
 export function ChatView({
   node,
   remoteSource = null,
+  parentSessionId = null,
   takeInitialPreview,
   onForegroundReady,
   leaseActive = false,
@@ -4117,6 +4119,16 @@ export function ChatView({
   const foreignLabel =
     remoteSource?.machineName ||
     (remoteSource?.machineId ? `${remoteSource.machineId.slice(0, 8)}…` : '')
+  // 派生会话（侧栏里挂在父会话下面、带 subagent 标记的那些）：它属于派发它的那一轮，
+  // 内容由子进程写、结果回给父会话，这里发出去的消息没有任何人读。所以只读查看，
+  // 不在这里继续——继续的入口在父会话里。
+  const nestedSession = Boolean(parentSessionId)
+  const nestedSessionRef = useLatest(nestedSession)
+  // 只读的原因只有一处判定（含文案），占位提示、发送按钮与拖进来的文本都读它。
+  const readonlyReason = composerReadonlyReason({
+    foreignLabel: foreignSession ? foreignLabel : '',
+    nestedSession
+  })
   const visibleRef = useLatest(visible)
   const nodeId = node?.id || null
   const nodeIdRef = useLatest(nodeId)
@@ -4819,7 +4831,9 @@ export function ChatView({
   // `focus` 给异步回填用，别在手机上把输入法弹到刚识别出的那段话上面。
   const insertComposerText = useCallback(
     (text, at, focus = true) => {
-      if (!text) return
+      // 派生会话的输入框是只读的：拖进来的文本、插件追加的文本同样不该写进草稿，
+      // 否则输入框里会出现一段既不能编辑、也发不出去的字。
+      if (!text || nestedSessionRef.current) return
       const element = textareaRef.current
       const current = element?.value ?? inputRef.current ?? ''
       const start = at ?? element?.selectionStart ?? current.length
@@ -4835,7 +4849,7 @@ export function ChatView({
         el.focus()
       })
     },
-    [inputRef, nodeId]
+    [inputRef, nestedSessionRef, nodeId]
   )
 
   // 图片粘贴会先经过剪贴板路径解析或写入磁盘；这段时间保留一个稳定的占位项，
@@ -8380,15 +8394,14 @@ export function ChatView({
                 </div>
                 <ChatComposer
                   value={input}
-                  disabled={foreignSession}
+                  disabled={Boolean(readonlyReason)}
                   placeholder={
-                    foreignSession
-                      ? `这条会话属于「${foreignLabel}」，不能在这里继续`
-                      : running
-                        ? '消息会在下一个工具调用迭代后发送'
-                        : showEmpty
-                          ? '描述你想做的事…'
-                          : '继续对话…'
+                    readonlyReason ||
+                    (running
+                      ? '消息会在下一个工具调用迭代后发送'
+                      : showEmpty
+                        ? '描述你想做的事…'
+                        : '继续对话…')
                   }
                   textareaRef={textareaRef}
                   onFocus={handleComposerFocus}
@@ -8722,7 +8735,7 @@ export function ChatView({
                         className="composer-submit"
                         title={remoteRunning ? '该会话正在另一个进程里运行' : '发送（Enter）'}
                         aria-label="发送"
-                        disabled={!input.trim() || remoteRunning || foreignSession}
+                        disabled={!input.trim() || remoteRunning || Boolean(readonlyReason)}
                         onClick={send}
                       >
                         <IconArrowUp size={17} stroke={2} />

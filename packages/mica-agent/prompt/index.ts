@@ -9,20 +9,34 @@ import { applyBrandTemplate } from './brandTemplate.js';
 export { DEFAULT_ROLE_NAME, getAgentRole, getRolesDirectory, listAgentRoles } from './roles.js';
 export type { AgentRole } from './roles.js';
 
-type PromptSection = 'system' | 'role' | 'project-instructions' | 'context' | 'skills';
+type PromptSection = 'system' | 'role' | 'workspace' | 'project-instructions' | 'context' | 'skills';
 
 const PROJECT_INSTRUCTION_FILES = ['AGENT.md', 'AGENTS.md'] as const;
 
 export type BuildSystemPromptOptions = {
   /** 追加在内置 `<system>` 后面的 `<role>` 正文，同属系统提示词。 */
   rolePrompt?: string;
-  cwd?: string;
+  /** 读取 AGENT.md 的目录；给一组时每份文档带上来源目录。 */
+  cwd?: string | string[];
   now?: Date;
   platform?: NodeJS.Platform;
   shell?: string;
   projectInstructions?: string | null;
   skills?: Skill[];
   promptControls?: PromptControls;
+  /**
+   * 工作区：同一会话可跨目录工作时，把这些目录列进提示词。
+   *
+   * 只影响「模型知道有哪些目录」；读不读 AGENT.md 由调用方通过
+   * `projectInstructions` 决定（工作区默认不读，见 CLI 的 `workspacePromptOptions`）。
+   */
+  workspace?: WorkspacePrompt | null;
+};
+
+export type WorkspacePrompt = {
+  name?: string;
+  /** 第一个是主目录（会话 cwd），其余是同属这个工作区的目录。 */
+  paths: string[];
 };
 
 class SystemPromptBuilder {
@@ -37,6 +51,10 @@ class SystemPromptBuilder {
       options.rolePrompt?.trim() ? applyBrandTemplate(options.rolePrompt) : '',
       options.promptControls,
     );
+    // 工作区排在校项目说明前面：先交代「这次可能跨哪些目录」，再放各目录自己的规则。
+    // 没有工作区时**不加这一段**（连空段都不留）：不用工作区的人，提示词与段列表逐字不变。
+    const workspaceBlock = buildWorkspaceBlock(options.workspace);
+    if (workspaceBlock) this.append('workspace', workspaceBlock, options.promptControls);
 
     const projectInstructions =
       options.projectInstructions === undefined
@@ -124,15 +142,35 @@ function readOptionalText(path: string): string | undefined {
   return text.length > 0 ? text : undefined;
 }
 
-export function readProjectInstructions(cwd = process.cwd()): string | undefined {
-  const found = PROJECT_INSTRUCTION_FILES.flatMap((name) => {
-    const content = readOptionalText(join(cwd, name));
-    return content ? [{ name, content }] : [];
-  });
+export function readProjectInstructions(cwd: string | string[] = process.cwd()): string | undefined {
+  const dirs = Array.isArray(cwd) ? cwd : [cwd];
+  // 只有真的读了多个目录时才标出来源目录：单目录的提示词正文与以前逐字一致。
+  const labelDirs = Array.isArray(cwd) && dirs.length > 1;
+  const found = dirs.flatMap((dir) =>
+    PROJECT_INSTRUCTION_FILES.flatMap((name) => {
+      const content = readOptionalText(join(dir, name));
+      return content ? [{ name, dir, content }] : [];
+    }),
+  );
   if (found.length === 0) return undefined;
   return found
-    .map(({ name, content }) => wrapPromptXml('document', escapePromptXml(content), { source: name }))
+    .map(({ name, dir, content }) =>
+      wrapPromptXml('document', escapePromptXml(content), labelDirs ? { source: name, dir } : { source: name }),
+    )
     .join('\n\n');
+}
+
+function buildWorkspaceBlock(workspace: BuildSystemPromptOptions['workspace']): string {
+  const paths = (workspace?.paths ?? [])
+    .map((path) => (typeof path === 'string' ? path.trim() : ''))
+    .filter(Boolean);
+  if (paths.length === 0) return '';
+  const name = workspace?.name?.trim();
+  return [
+    name ? `# 工作区「${name}」` : '# 工作区',
+    '这些目录同属一个工作区，可以跨目录读取与修改：',
+    ...paths.map((path, index) => `- ${path}${index === 0 ? '（主目录）' : ''}`),
+  ].join('\n');
 }
 
 function buildContextBlock(options: BuildSystemPromptOptions = {}): string {

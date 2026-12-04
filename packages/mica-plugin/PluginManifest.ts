@@ -11,7 +11,9 @@ import { PLUGIN_ACTION_TONES, type PluginActionDeclaration, type PluginActionTon
 import {
   PLUGIN_PANEL_DISPLAYS,
   PLUGIN_ENTRY_PLACEMENTS,
+  PLUGIN_ENTRY_POSITIONS,
   isDesktopCheckId,
+  isPluginEntryPosition,
   isPluginEntryPlacement,
   isValidPluginPanelShortcutId,
   shortcutStyleOf,
@@ -21,6 +23,7 @@ import {
   type PluginDesktopPage,
   type PluginDesktopPanel,
   type PluginEntryPlacement,
+  type PluginEntryPosition,
   type PluginPanelDisplay,
   type PluginPanelShortcut,
   type PluginPanelShortcutItem,
@@ -342,10 +345,7 @@ export function parsePluginManifest(input: unknown): PluginManifestParseResult {
     return { ok: false, error: '插件 id pages 不能声明自定义页面 route：该前缀由宿主保留' };
   }
   const shortcutSetting = desktop.value.launcher?.shortcutSetting;
-  if (
-    shortcutSetting &&
-    ![...settings.value, ...llmFields].some((field) => field.key === shortcutSetting)
-  ) {
+  if (shortcutSetting && ![...settings.value, ...llmFields].some((field) => field.key === shortcutSetting)) {
     return {
       ok: false,
       error: `desktop.launcher.shortcutSetting 必须是清单里已声明的设置键：${shortcutSetting}`,
@@ -614,13 +614,21 @@ function readDesktop(
     };
   }
   const placement: PluginEntryPlacement = isPluginEntryPlacement(rawPlacement) ? rawPlacement : 'sidebar';
+  const rawPosition = rawEntry.position;
+  if (rawPosition !== undefined && !isPluginEntryPosition(rawPosition)) {
+    return {
+      ok: false,
+      error: `desktop.entry.position 只能是 ${PLUGIN_ENTRY_POSITIONS.join(' / ')}`,
+    };
+  }
+  const position: PluginEntryPosition = isPluginEntryPosition(rawPosition) ? rawPosition : 'default';
   const page = readDesktopPage(input.page, label);
   if (!page.ok) return page;
   return {
     ok: true,
     value: {
       checks,
-      entry: { label, placement },
+      entry: { label, placement, ...(position === 'top' ? { position } : {}) },
       page: page.value,
       composer,
       clientData,
@@ -687,9 +695,13 @@ function readDesktopLauncher(
       return { ok: false, error: `desktop.launcher.${key} 必须是有限数字` };
     }
   }
-  if (input.webContent !== undefined &&
-      (!isRecord(input.webContent) || !Number.isInteger(input.webContent.top) ||
-       (input.webContent.top as number) < 0 || (input.webContent.top as number) > 512)) {
+  if (
+    input.webContent !== undefined &&
+    (!isRecord(input.webContent) ||
+      !Number.isInteger(input.webContent.top) ||
+      (input.webContent.top as number) < 0 ||
+      (input.webContent.top as number) > 512)
+  ) {
     return { ok: false, error: 'desktop.launcher.webContent.top 必须是 0–512 的整数' };
   }
   return {
@@ -701,9 +713,7 @@ function readDesktopLauncher(
       height: typeof input.height === 'number' ? Math.min(800, Math.max(160, input.height)) : 480,
       background: input.background === true,
       focusOnShow: input.focusOnShow !== false,
-      ...(typeof input.shortcutSetting === 'string'
-        ? { shortcutSetting: input.shortcutSetting.trim() }
-        : {}),
+      ...(typeof input.shortcutSetting === 'string' ? { shortcutSetting: input.shortcutSetting.trim() } : {}),
       ...(isRecord(input.webContent) ? { webContent: { top: input.webContent.top as number } } : {}),
     },
   };
@@ -1031,7 +1041,10 @@ function readActions(input: unknown): { ok: true; value: PluginActionDeclaration
       return { ok: false, error: `actions.${key} 的 requiresSavedSettings 必须是布尔值` };
     }
     actions.push({
-      key, label: raw.label.trim(), description, tone: tone as PluginActionTone,
+      key,
+      label: raw.label.trim(),
+      description,
+      tone: tone as PluginActionTone,
       ...(raw.requiresSavedSettings === true ? { requiresSavedSettings: true } : {}),
     });
   }
@@ -1211,4 +1224,3 @@ function readStringList(input: unknown, field: string): { ok: true; value: strin
 function readString(value: unknown): string | undefined {
   return typeof value === 'string' ? value : undefined;
 }
-

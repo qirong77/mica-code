@@ -330,6 +330,101 @@ describe('pi abort and snapshots', () => {
       content: [{ type: 'text', text: 'partial answer' }],
     });
   });
+  it('keeps the in-flight tool call and its abort result after a manual stop', async () => {
+    let release!: () => void;
+    const stopped = new Promise<void>((resolve) => (release = resolve));
+    let started!: () => void;
+    const began = new Promise<void>((resolve) => (started = resolve));
+    tool(
+      'wait_probe',
+      false,
+      async () => {
+        started();
+        await stopped;
+        return '已取消等待（子会话仍在跑）。';
+      },
+      true,
+    );
+    scripts.push(() => completed([call('wait', 'wait_probe')]));
+    const controller = new AbortController();
+    const client = new PiModelClient(options());
+    const running = client.query('question', { signal: controller.signal });
+    await began;
+    controller.abort();
+    release();
+    await expect(running).rejects.toMatchObject({ name: 'AbortError' });
+    expect(client.preserveAbortedTurn('question')).toBe(true);
+    // 手动停止不再把这一轮从上下文里删掉：助手消息与已经返回的结果都留着，
+    // 下一轮模型能看见自己等过什么、结果是什么。
+    expect(client.messages.map((message) => message.role)).toEqual(['user', 'assistant', 'toolResult']);
+    expect(client.messages.at(-1)).toMatchObject({
+      role: 'toolResult',
+      toolCallId: 'wait',
+      toolName: 'wait_probe',
+      content: [{ type: 'text', text: '已取消等待（子会话仍在跑）。' }],
+    });
+    expect(client.messages.filter((message) => message.role === 'user')).toHaveLength(1);
+  });
+  it('fills a tool call that never started with an explicit stop placeholder', async () => {
+    let release!: () => void;
+    const stopped = new Promise<void>((resolve) => (release = resolve));
+    let started!: () => void;
+    const began = new Promise<void>((resolve) => (started = resolve));
+    tool('first_probe', false, async () => {
+      started();
+      await stopped;
+      return 'first stopped';
+    });
+    const second = vi.fn(async () => 'second ran');
+    tool('second_probe', false, second);
+    scripts.push(() => completed([call('first', 'first_probe'), call('second', 'second_probe')]));
+    const controller = new AbortController();
+    const client = new PiModelClient(options());
+    const running = client.query('question', { signal: controller.signal });
+    await began;
+    controller.abort();
+    release();
+    await expect(running).rejects.toMatchObject({ name: 'AbortError' });
+    client.preserveAbortedTurn('question');
+    expect(second).not.toHaveBeenCalled();
+    expect(client.messages.map((message) => message.role)).toEqual(['user', 'assistant', 'toolResult', 'toolResult']);
+    expect(client.messages.at(-2)).toMatchObject({
+      toolCallId: 'first',
+      content: [{ type: 'text', text: 'first stopped' }],
+    });
+    expect(client.messages.at(-1)).toMatchObject({ toolCallId: 'second', toolName: 'second_probe' });
+    expect(JSON.stringify(client.messages.at(-1))).toContain('用户手动停止了这一轮');
+  });
+  it('does not duplicate the assistant text already carried by the interrupted message', async () => {
+    let release!: () => void;
+    const stopped = new Promise<void>((resolve) => (release = resolve));
+    let started!: () => void;
+    const began = new Promise<void>((resolve) => (started = resolve));
+    tool(
+      'wait_probe',
+      false,
+      async () => {
+        started();
+        await stopped;
+        return 'stopped';
+      },
+      true,
+    );
+    scripts.push(() => completed([{ type: 'text', text: 'partial answer' }, call('wait', 'wait_probe')]));
+    const controller = new AbortController();
+    const client = new PiModelClient(options());
+    const running = client.query('question', { signal: controller.signal });
+    await began;
+    controller.abort();
+    release();
+    await expect(running).rejects.toMatchObject({ name: 'AbortError' });
+    // 正文在这条助手消息里已经有一份：preserveAbortedTurn 的 partialAnswer 不再追加。
+    client.preserveAbortedTurn('question', 'partial answer');
+    expect(client.toConversationMessages().map((message) => [message.role, message.content])).toEqual([
+      ['user', 'question'],
+      ['assistant', 'partial answer'],
+    ]);
+  });
   it('resets the committed marker on restore and skips unused conversation projection', async () => {
     scripts.push(() => text('done'));
     const client = new PiModelClient(options());

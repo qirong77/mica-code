@@ -84,8 +84,11 @@ export function usePluginEntries() {
             const entry = {
               id: plugin.id,
               label: plugin.desktopEntry.label,
-              // 位置是清单说了算的呈现选择：`header` 走顶栏，其余一律按侧栏一行画
+              // 位置是清单说了算的呈现选择：`header` 走顶栏，其余一律按侧栏一行画。
+              // `position: 'top'` 是固定导航前的应用级入口（例如 Automation），不让宿主
+              // 知道具体插件名，只把清单里的通用位置投影出来。
               placement: plugin.desktopEntry.placement === 'header' ? 'header' : 'sidebar',
+              position: plugin.desktopEntry.position === 'top' ? 'top' : 'default',
               icon: plugin.icon,
               // 卡片宽度可以由插件模块声明（`export const card = { width }`）：插件、
               // 表格这类内容在 320px 里放不下，宿主只负责把数值夹到合理范围。

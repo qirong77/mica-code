@@ -368,7 +368,12 @@ async function cloudSessionRows(client = cloudSessionClient()) {
     updatedAtMs: timestampMs(row.updatedAt),
     createdAtMs: timestampMs(row.createdAt),
     turnState: normalizedTurnState(row.turnState),
-    model: row.model ?? null
+    model: row.model ?? null,
+    // 服务端按「有人持着未过期的租约」给出的 running：这就是本地模式下
+    // `scanMeta` 探到的那件事（另一条会话正在被某个进程写），侧栏据此点亮呼吸灯。
+    // 子会话跑在派发它的宿主之外的独立进程里，桌面端从来收不到它的 turn 事件，
+    // 缺了这一项侧栏就没有任何依据把它画成「正在跑」。
+    ...(row.running === true ? { remoteRunning: true } : {})
   }))
 }
 
@@ -399,10 +404,13 @@ function readSessionListCache() {
 }
 
 function writeSessionListCache(rows) {
-  sessionListCacheRows = rows
+  // 「正在跑」是这一刻的探测结果，不是列表内容：写进磁盘缓存后，下次启动会先拿它画一屏，
+  // 而那时这一轮早就结束了（离线时甚至永远等不到刷新来纠正）——缓存里只留列表字段。
+  const cacheable = rows.map(({ remoteRunning: _running, ...rest }) => rest)
+  sessionListCacheRows = cacheable
   sessionListCacheLoaded = true
   try {
-    writeFileSync(sessionListCachePath(), JSON.stringify({ savedAt: Date.now(), rows }))
+    writeFileSync(sessionListCachePath(), JSON.stringify({ savedAt: Date.now(), rows: cacheable }))
   } catch {
     // 缓存写不进去不影响正确性。
   }

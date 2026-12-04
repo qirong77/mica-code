@@ -26,6 +26,7 @@ const EVENT_CHANNELS = [
   'chat:commit-exit',
   'notify:changed',
   'ui-state:changed',
+  'workspaces:changed',
   'stats:changed',
   'session-projects:changed',
   'git:changed',
@@ -513,6 +514,14 @@ function createWebApi(env) {
     workspace: {
       // 服务端没有原生选择器；网页端改用应用内目录选择器（App.jsx 的 CwdModal）
       selectDirectory: async () => ({ canceled: true })
+    },
+
+    // 工作区（一组目录 + 默认 prompt）：事实在运行时的 `$MICA_HOME/workspaces.json`，
+    // CLI 拼系统提示词时读同一份。这里只做读写与订阅，界面不自己拼文件。
+    workspaces: {
+      list: () => invokeRead('workspaces:list'),
+      save: (input) => invoke('workspaces:save', input),
+      onChanged: (callback) => subscribe('workspaces:changed', callback)
     },
 
     // 界面状态的唯一事实来源在运行时（草稿 / 工作区 / 面板布局），页面返回的就是

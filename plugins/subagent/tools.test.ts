@@ -62,6 +62,70 @@ describe('subagent tool boundaries', () => {
     expect(Date.now()).toBe(started);
   });
 
+  it('yields the wait with a placeholder when the user queues a message', async () => {
+    const transcript = new SubagentTranscript();
+    transcript.apply({ method: 'turn/started', params: { turn: { id: 'turn-1' } } });
+    const waitForChange = vi.fn(
+      (_timeout: number, signal?: AbortSignal) =>
+        new Promise<boolean>((resolve) => {
+          const timer = setTimeout(() => resolve(false), 20);
+          signal?.addEventListener(
+            'abort',
+            () => {
+              clearTimeout(timer);
+              resolve(false);
+            },
+            { once: true },
+          );
+        }),
+    );
+    const child = {
+      id: 'child',
+      title: '干活的子会话',
+      process: { transcript, closed: false, waitForChange },
+    };
+    const tool = new SubagentWaitTool({ get: () => child } as unknown as SubagentRegistry);
+    let notify: (() => void) | undefined;
+    const waiting = tool.execute(
+      { session_id: 'child' },
+      { onAfterIterationInputQueued: (handler) => ((notify = handler), () => {}) },
+    );
+    notify?.();
+    const output = await waiting;
+    // 排队输入只会在下一个迭代边界注入：等待工具要立刻让位，不能把这一轮拖到
+    // 条件成立。子会话本身不动，结果还在。
+    expect(output).toContain('用户插入了一条消息');
+    expect(output).toContain('再调用一次 subagent_wait');
+    expect(child.process.closed).toBe(false);
+    expect(transcript.busy).toBe(true);
+  });
+
+  it('still returns a result that arrived before the queued input', async () => {
+    const transcript = new SubagentTranscript();
+    transcript.apply({ method: 'turn/started', params: { turn: { id: 'turn-1' } } });
+    const child = {
+      id: 'child',
+      title: '干活的子会话',
+      process: {
+        transcript,
+        closed: false,
+        waitForChange: vi.fn(() => new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 20))),
+      },
+    };
+    const tool = new SubagentWaitTool({ get: () => child } as unknown as SubagentRegistry);
+    let notify: (() => void) | undefined;
+    const waiting = tool.execute(
+      { session_id: 'child', until: 'turn' },
+      { onAfterIterationInputQueued: (handler) => ((notify = handler), () => {}) },
+    );
+    // 结果与插入的输入几乎同时到：先交结果，而不是拿占位把已完成的结论推后。
+    transcript.apply({ method: 'turn/completed', params: { turn: { id: 'turn-1', status: 'completed' } } });
+    notify?.();
+    const output = await waiting;
+    expect(output).toContain('轮次 1 已结束');
+    expect(output).not.toContain('用户插入了一条消息');
+  });
+
   it('returns on the first finished child by default and names the rest', async () => {
     const idle = new SubagentTranscript();
     const running = new SubagentTranscript();

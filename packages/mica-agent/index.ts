@@ -5,6 +5,7 @@ import {
   getAgentRole,
   getRolesDirectory,
   listAgentRoles,
+  readProjectInstructions,
 } from './prompt/index.js';
 export const micaAgent = {
   /** 按 provider.protocol 创建支持工具调用和流式事件的模型 client。 */
@@ -15,6 +16,8 @@ export const micaAgent = {
   createSubAgent,
   /** 构建运行时系统提示词，包含工具、项目说明和环境上下文。 */
   buildSystemPrompt,
+  /** 读取目录（或一组目录）里的 AGENT.md / AGENTS.md；工作区按开关决定要不要读。 */
+  readProjectInstructions,
   /** skills 索引正文；构建系统提示词与替换了系统提示词的隔离子代理共用。 */
   formatSkillsIndex,
   roles: {

@@ -27,6 +27,7 @@
 - 读写新会话默认能力：`readCapabilityDefaults` / `updateCapabilityDefaults`，对应配置文档的 `capabilityDefaults`，配置页 Capabilities 页签用它。
 - 机器身份：`ensureMachineIdentity()` 首次生成 `$MICA_HOME/machine.json`（`{ version: 1, id, name, createdAt, previousIds? }`）。`previousIds` 是同一个数据目录用过的旧 id（重装/换目录后重新生成的），`readMachineSelfIds()` / `machineSelfIds()` 把它们和当前 id 一起交出来，供会话归属与侧栏展示判定「是不是本机写的」；`writeMachineIdentity()` 换 id 时自动把旧的记进历史。身份文件永不参与同步。
 - `promptControls.ts` 提供 `readPromptControls()` / `writePromptControls(value)` / `normalizePromptControls(value)`：全局提示词开关、正文覆盖与段落顺序（`order`，只允许可编辑段落，写 `system` 报错）存配置文档的 `prompt-controls`（version 1，独立 revision）。缺省为无覆盖，损坏或非法写入报错；固定 system 只读，单段上限 200000 字符、整份上限 1 MiB。会话在每轮开始捕获控制，轮中修改下一轮生效。
+- `workspaces.ts` 读写**本机**的 `$MICA_HOME/workspaces.json`（`{ version: 1, workspaces: [...] }`，原子写、0600）：`readWorkspaces()` / `saveWorkspace(input)` / `workspaceForCwd(list, cwd)`。一个工作区是 `{ id, name, paths, prompt, readProjectInstructions }`：`paths[0]` 是主目录（会话 cwd 等于它时这条会话就在这个工作区里，主目录在文件内唯一）、`prompt` 是插进输入框的默认文本、`readProjectInstructions` 默认关闭（不读 AGENT.md）。它不进 Session Service、不随会话同步：目录只在这台机器上有意义。文件无法解析时读接口抛 `WorkspacesFileError`（保存也拒绝，避免覆盖），单条坏数据只丢那一条；输入校验失败抛 `WorkspaceInputError`。
 
 ## 使用入口
 

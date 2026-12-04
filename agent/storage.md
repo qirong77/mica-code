@@ -16,12 +16,14 @@ mica-server 只有 `serverUrl` 与 `machineName`，不配置 token。设备登�
 - 搜索配置只读 `plugin-settings/web-search.json`；配置文档里的 `searxngUrl` 不再读取。
 - 配置语义校验统一在 `startup/validate-config.ts` 的纯函数 `validateConfig` / `validateConfigText`，配置页保存复用它；文件级的"读盘→补默认值→写回"那条路径已删除。
 - 仅当所有 provider 都没有 api_key 时，`envProvider.ts` 从 `OPENAI_API_KEY` / `OPENAI_BASE_URL` 合成运行时 provider；环境 provider 永不写回配置文档。
+- **工作区不走配置文档，落在本机 JSON**：`$MICA_HOME/workspaces.json`（`{ version: 1, workspaces: [...] }`，原子写、0600）。它不进 Session Service、不进会话快照：目录路径只在这台机器上有意义，桌面端与 CLI 读同一份。会话靠「cwd 等于工作区主目录（`paths[0]`）」绑定工作区，所以本地/云端两套会话 schema 都不用加字段；主目录在文件内唯一，两个工作区抢同一个主目录会被拒绝（否则「这条会话属于哪个工作区」没有答案），比较按真实路径做（macOS 的 `/var` 与 `/private/var` 是同一个目录）。文件坏掉时读接口显式报错、保存也拒绝写，避免把用户的工作区覆盖成空表；单条坏数据只丢那一条。工作区的 `prompt` 是插进输入框的默认文本，不参与提示词拼装。
 
 ## 会话存储与租约
 
 - 会话读写经 `mica-session` 的 store，不绕过 adapter 操作数据库。云端正文写入要求租约和 `expectedRevision`；冲突返回 409，不覆盖、不合并。
 - 列表读元数据投影，不扫描会话快照。垃圾占位须同时满足：默认占位标题、无对话、无 usage；`turnState === 'running'` 永不隐藏或删除。
 - 本地 SQLite 的 turn lease 记录写者；同 PID 的另一句柄也不能冒充写者。本地删除时若已有写者，返回 false，不删除他人的租约或会话。运行中展示是有界的派生投影，只展示回复尾部、思考与工具状态；读端核对租约与存档 revision，释放时清除。
+- 「有人正在写这条会话」在两种模式下各有一次探测，结论必须一致：本地是 `turn_leases` 表 + 进程存活，云端是 `session_leases.expires_at`。云端的这个结论随 `GET /v1/sessions` 一起给（行的 `running: true`，桌面端投影成侧栏的 `remoteRunning`），不让客户端逐条探租约。判「正在跑」只认租约，不认快照里的 `turnState`——宿主崩溃后那个字段会一直停在 `running`，按它画呼吸灯等于让死掉的会话永远闪；过期租约不清扫，只按 `expires_at` 过滤。
 - `session_peers` 通过 `sessionWrites.ts` 读取本地的本轮写路径，按对方 turn 的开始时间过滤。写入方只能观察工具的 `write_file` / `apply_patch`，不记录 shell 重定向；它只是判断未提交改动归属的证据之一。
 - `awaitingInput` 是顶层可选字符串（≤120 字符），表示会话在等待用户选择（`ctx.ask` 的 `summary`）；轮次结束时清除。单独更新标记可以绕开「尚无对话内容」的保护，写入仍受 turn lease 保护。
 

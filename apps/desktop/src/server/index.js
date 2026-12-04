@@ -115,6 +115,7 @@ import {
   setUiStateSender
 } from '../host/ui-state.js'
 import { registerSharedSessionIpc } from '../host/shared-sessions.js'
+import { registerWorkspaceIpc, setWorkspaceBroadcaster } from '../host/workspaces.js'
 import { registerToolIconIpc } from '../host/tool-icons.js'
 import { initializeDesktopProcessPath, stripContainerEnv } from '../host/desktop-process-env.js'
 import { warmShellEnv } from '../host/shell-env.js'
@@ -688,6 +689,9 @@ export async function startDesktopServer(options = {}) {
   setBrowserControlBroadcaster(broadcast)
   // 终端控制同理：会话状态变化推给页面，顶栏图标与设置页据此显示
   setTerminalControlBroadcaster(broadcast)
+  // 工作区（多目录 + 默认 prompt）落在 $MICA_HOME/workspaces.json，CLI 读同一份；
+  // 改完推给所有窗口，选择器与输入条上的工作区名字立刻跟着变
+  setWorkspaceBroadcaster(broadcast)
   // 仓库变更由宿主里的 `.git` 监听推给页面：提交 / 切分支 / 暂存之后编辑器与徽标
   // 立刻刷新，不必等 3s / 10s 的兜底轮询（见 host/git-watch.js）
   setGitWatchBroadcaster(broadcast)
@@ -712,6 +716,7 @@ export async function startDesktopServer(options = {}) {
   registerConfigWebIpc()
   registerAccessIpc()
   registerSharedSessionIpc()
+  registerWorkspaceIpc()
 
   // renderer 会用「窗口是否聚焦/可见」决定是否把通知标记为已读；网页端没有窗口，
   // 统一返回可见（真实的可读性由浏览器 tab 的 document.visibilityState 参与判断）

@@ -24,6 +24,7 @@ import {
 import {
   abortError,
   describeRequestError,
+  isAbortError,
   REQUEST_MAX_RETRIES,
   requestRetryDelayMs,
   withRetry,
@@ -33,7 +34,7 @@ import { buildSystemPrompt } from '../prompt/index.js';
 import { compactHistoricalToolResultText } from './historyCompaction.js';
 import { markProviderOmitsFinishReason } from './finishReasonSupport.js';
 import { sendWithEffortFallback } from './effortFallback.js';
-import { executeProviderToolCalls, throwIfQueryStopped } from './providerHelpers.js';
+import { executeProviderToolCalls, throwIfQueryStopped, type ProviderToolCallOutcome } from './providerHelpers.js';
 import { applyImageBudget, createRequestImagePreparer, describeImageBudget } from './imageBudget.js';
 import { observeGenerationText, sampleGenerationTiming, type GenerationTiming } from './generationTiming.js';
 import { piModel, streamPiRequest } from './piTransport.js';
@@ -53,6 +54,12 @@ export class PiModelClient extends BaseAgent<ModelClientOptions, Message, AgentU
   private turnCommitted = false;
   /** The user message this turn was started with, kept so an aborted turn keeps its send time. */
   private turnUser: Message | undefined;
+  /**
+   * 工具执行中被用户手动停止时，正在执行的这一段：助手消息（正文 + tool calls）
+   * 与已经拿到的结果。中止后用它写回上下文——直接丢弃会让模型下一轮完全不知道
+   * 自己等过什么，只剩 SDK 补的 "No result provided"。
+   */
+  private interruptedToolTurn: InterruptedToolTurn | undefined;
 
   constructor(options: ModelClientOptions) {
     super();
@@ -86,6 +93,7 @@ export class PiModelClient extends BaseAgent<ModelClientOptions, Message, AgentU
     this.turnId = 0;
     this.turnCommitted = false;
     this.turnUser = undefined;
+    this.interruptedToolTurn = undefined;
   }
 
   override getSnapshot(options: { includeConversation?: boolean } = {}): AgentSnapshot<Message> {
@@ -97,6 +105,7 @@ export class PiModelClient extends BaseAgent<ModelClientOptions, Message, AgentU
       throw new Error(PI_MESSAGE_FORMAT_ERROR);
     this.turnCommitted = false;
     this.turnUser = undefined;
+    this.interruptedToolTurn = undefined;
     this.turnId = this.loadSnapshotState(snapshot);
     this.messages = prepareHistory(this.messages, this.settings.onHistoryReduced);
   }
@@ -131,6 +140,15 @@ export class PiModelClient extends BaseAgent<ModelClientOptions, Message, AgentU
   }
 
   preserveAbortedTurn(question: AgentQueryContent, partialAnswer?: string): boolean {
+    const interrupted = this.interruptedToolTurn;
+    this.interruptedToolTurn = undefined;
+    if (interrupted) {
+      // 用户手动停止在工具执行中间：助手消息与已经跑完的结果都留在上下文里，
+      // 没跑到的调用补一条明确的占位结果。正文已在那条助手消息里，
+      // `partialAnswer` 不再单独追加，否则同一段文字会出现两次。
+      this.messages = prepareHistory(completeInterruptedToolTurn(interrupted), this.settings.onHistoryReduced);
+      return true;
+    }
     this.messages = prepareHistory(this.messages, this.settings.onHistoryReduced);
     // A turn that never reached the provider still owns the moment the user sent it:
     // rebuilding the message here would stamp the abort time instead and the UI would
@@ -152,6 +170,7 @@ export class PiModelClient extends BaseAgent<ModelClientOptions, Message, AgentU
   async query(question: AgentQueryContent, options?: AgentQueryOptions): Promise<string> {
     const turnId = ++this.turnId;
     this.turnCommitted = false;
+    this.interruptedToolTurn = undefined;
     // Freeze controls for the turn; tool registries are snapshotted separately for each request.
     const settings = { ...this.settings };
     const prompt =
@@ -444,43 +463,40 @@ export class PiModelClient extends BaseAgent<ModelClientOptions, Message, AgentU
         endsWithBlankLine = true;
         this.onText?.('\n\n');
       }
-      const outcomes = await executeProviderToolCalls({
-        calls: calls.map((call) => ({
-          id: call.id,
-          name: call.name,
-          argsText: JSON.stringify(call.arguments),
-          parseArgs: () => {
-            if (call.argumentsError) throw new Error(call.argumentsError);
-            return call.arguments;
+      this.interruptedToolTurn = undefined;
+      let partialOutcomes: Array<ProviderToolCallOutcome | undefined> | undefined;
+      let outcomes: ProviderToolCallOutcome[];
+      try {
+        outcomes = await executeProviderToolCalls({
+          calls: calls.map((call) => ({
+            id: call.id,
+            name: call.name,
+            argsText: JSON.stringify(call.arguments),
+            parseArgs: () => {
+              if (call.argumentsError) throw new Error(call.argumentsError);
+              return call.arguments;
+            },
+          })),
+          signal: options?.signal,
+          context: settings.toolContext,
+          toolFilter: settings.toolFilter,
+          onToolCall: this.onToolCall,
+          onToolResult: this.onToolResult,
+          checkpoint: () => throwIfQueryStopped(options),
+          onAfterIterationInputQueued: options?.onAfterIterationInputQueued,
+          onPartialOutcomes: (collected) => {
+            partialOutcomes = collected;
           },
-        })),
-        signal: options?.signal,
-        context: settings.toolContext,
-        toolFilter: settings.toolFilter,
-        onToolCall: this.onToolCall,
-        onToolResult: this.onToolResult,
-        checkpoint: () => throwIfQueryStopped(options),
-        onAfterIterationInputQueued: options?.onAfterIterationInputQueued,
-      });
-      for (const outcome of outcomes) {
-        messages.push({
-          role: 'toolResult',
-          toolCallId: outcome.id ?? '',
-          toolName: outcome.name,
-          content: [
-            { type: 'text', text: outcome.result },
-            ...outcome.images.map(
-              (image): ImageContent => ({
-                type: 'image',
-                data: image.source.data,
-                mimeType: image.source.media_type,
-              }),
-            ),
-          ],
-          isError: outcome.isError,
-          timestamp: Date.now(),
         });
+      } catch (error) {
+        // 只有「用户停止」走保留快照：真正的失败仍然按原来的错误路径处理。
+        if (isAbortError(error) || options?.signal?.aborted) {
+          this.interruptedToolTurn = { messages: messages.slice(), calls, outcomes: partialOutcomes ?? [] };
+        }
+        throw error;
       }
+      this.interruptedToolTurn = undefined;
+      for (const outcome of outcomes) messages.push(toolResultMessage(outcome));
       await commit(true);
     }
   }
@@ -553,6 +569,61 @@ function userMessage(content: AgentQueryContent): Message {
 /** Unix ms as recorded by the provider layer; anything else counts as "not recorded". */
 function unixMs(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.round(value) : undefined;
+}
+
+type InterruptedToolTurn = {
+  /** 工具调用之前的消息快照：以助手消息（正文 + tool calls）结尾。 */
+  messages: Message[];
+  calls: ToolCall[];
+  outcomes: Array<ProviderToolCallOutcome | undefined>;
+};
+
+function toolResultMessage(outcome: ProviderToolCallOutcome, fallbackCallId?: string): Message {
+  return {
+    role: 'toolResult',
+    toolCallId: outcome.id ?? fallbackCallId ?? '',
+    toolName: outcome.name,
+    content: [
+      { type: 'text', text: outcome.result },
+      ...outcome.images.map(
+        (image): ImageContent => ({
+          type: 'image',
+          data: image.source.data,
+          mimeType: image.source.media_type,
+        }),
+      ),
+    ],
+    isError: outcome.isError,
+    timestamp: Date.now(),
+  };
+}
+
+/** 用户手动停止后把中断的那一段补完整：每个 tool call 都要有配对的结果。 */
+function completeInterruptedToolTurn(turn: InterruptedToolTurn): Message[] {
+  const messages = [...turn.messages];
+  turn.calls.forEach((call, index) => {
+    const outcome = turn.outcomes[index];
+    messages.push(
+      outcome
+        ? toolResultMessage(outcome, call.id)
+        : {
+            role: 'toolResult',
+            toolCallId: call.id ?? '',
+            toolName: call.name,
+            content: [{ type: 'text', text: interruptedToolResultText(call.name) }],
+            isError: false,
+            timestamp: Date.now(),
+          },
+    );
+  });
+  return messages;
+}
+
+function interruptedToolResultText(name: string): string {
+  return [
+    `用户手动停止了这一轮，这次 ${name} 调用没有返回结果（可能还没开始，或执行被中止）。`,
+    '需要这个结果时先检查当前状态，再重新调用；不要假设它已经完成或失败。',
+  ].join('\n');
 }
 
 function prepareHistory(messages: Message[], onReduced?: (messages: Message[]) => void): Message[] {

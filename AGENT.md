@@ -98,13 +98,14 @@ objects/<前两位>/<sha256>   明文对象文件（图片、大工具结果、�
 
 **部署一次改动**：
 
-1. 先备份数据目录，不要跳过：
+1. 备份按**这次改动碰什么**决定，不无脑整包搬运：
 
-   ```sh
-   tar -C /var/lib/mica-session-service -czf /var/backups/mica-session-data-$(date +%s).tgz data
-   ```
+   - 只改代码（尤其只读查询、不动 schema / 落盘形态 / 表结构）→ **不需要数据快照**：要覆盖的文件在线上那份就等于 `git show HEAD:<path>`，部署前 `md5sum` 记下来，回滚就是把旧文件打回去。
+   - 真要动 schema 或改写正文 → 快照只针对 SQLite：`systemctl stop` → `cp` 出 `users/<USER_ID>/session.sqlite3*`（干净退出时 WAL 已折回主文件，这是唯一能拿到一致副本的时刻）→ `systemctl start` → 再压缩离线副本。停机窗口只有一次 `cp`，压缩在后台做。
+   - 压缩用 `zstd -3`，不要 `tar czf`：数据目录里 ~3.5G 是 `session.sqlite3`，gzip -6 光过一遍就要 5 分钟以上（实测 2.2G/3 分钟后被叫停），zstd 同样的库几十秒。
+   - `data/objects/` 永远不必整包备份：内容寻址、不可变的明文块，重复打包只买到几百 MB 的冗余。
 
-2. 本地把 `apps/session-service/src`（必要时连 `README.md`、`docs/cloud-session-architecture.md`）传到 `/opt/mica-session-service/app/` 对应位置，属主保持 `mica-session:mica-session`。
+2. 本地把 `apps/session-service/src`（必要时连 `README.md`、`docs/cloud-session-architecture.md`）传到 `/opt/mica-session-service/app/apps/session-service/` 对应位置，属主保持 `mica-session:mica-session`。运维通道只有 `POST /shell/script`、没有文件上传接口：把文件按 16 KB base64 分块 append 到 `/tmp`，`base64 -d` 解出来、比对字节数与 md5，再 `install -o mica-session -g mica-session -m 644` 就位；覆盖前先把旧文件 `cp` 到 `/var/backups/mica-code-<name>-<ts>` 当回滚点。
 3. `systemctl restart mica-session-service`，然后确认：
 
    ```sh

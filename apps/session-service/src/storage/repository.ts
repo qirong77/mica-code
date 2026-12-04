@@ -289,6 +289,7 @@ function mapObjectRef(row: ObjectRefRow): ObjectRef {
 export interface SessionRepository {
   createSession(input?: CreateSessionInput): Session;
   listSessions(options?: { limit?: number; offset?: number }): Session[];
+  liveLeaseSessionIds(at?: number): string[];
   accountStats(): ReturnType<typeof readAccountStats>;
   getSessionMeta(sessionId: string): Record<string, unknown>;
   searchContents(query: string, limit: number): { sessionId: string; title: string | null; updatedAt: number; text: string }[];
@@ -430,6 +431,21 @@ export class SqliteRepository implements SessionRepository {
       ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?`,
       [this.userId, limit, offset],
     ).map(mapSession);
+  }
+
+  /**
+   * 现在还有人持有租约的会话：侧栏拿它点亮「正在跑」。
+   *
+   * 租约是唯一能说明「这个会话此刻真的有人在写」的事实——快照里的 turnState 在宿主崩溃后
+   * 会一直停在 running，按它画呼吸灯就等于让一条已死的会话永远闪下去。过期的租约行我们
+   * 不清扫也不参与判断，只按 expires_at 过滤，所以客户端重连晚到一点也不会让灯闪断。
+   */
+  liveLeaseSessionIds(at = Date.now()): string[] {
+    return all<{ session_id: string }>(
+      this.db,
+      'SELECT session_id FROM session_leases WHERE expires_at > ?',
+      [at],
+    ).map((row) => row.session_id);
   }
 
   accountStats(): ReturnType<typeof readAccountStats> {

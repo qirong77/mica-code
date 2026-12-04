@@ -200,7 +200,13 @@ export class StorageRepositoryAdapter implements SessionRepository {
   }
   async listSessions({ cursor, limit = 100 }: { cursor?: string; limit?: number }) {
     const offset = Number(cursor ?? 0);
-    const sessions = this.repo.listSessions({ offset, limit }).map(summary);
+    // 「有人正持租约」跟列表一起给出：侧栏据此给那条会话点亮呼吸灯。放在列表里而不是
+    // 让客户端逐条探租约，是因为一页 5000 条就变成 5000 次往返；也只给 true，没过期的
+    // 租约就是「这一轮还在跑」，崩溃残留的租约过期后自然消失。
+    const live = new Set(this.repo.liveLeaseSessionIds());
+    const sessions = this.repo
+      .listSessions({ offset, limit })
+      .map((session) => (live.has(session.id) ? { ...summary(session), running: true } : summary(session)));
     return { sessions, nextCursor: sessions.length === limit ? String(offset + limit) : null };
   }
   async statsOverview() {

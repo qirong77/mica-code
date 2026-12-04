@@ -45,11 +45,11 @@ function useDismissOnOutside(open, setOpen, anchorRef) {
   }, [open, setOpen, anchorRef])
 }
 
-export function PluginEntries({ onOpenPage, session = null }) {
+export function PluginEntries({ onOpenPage, session = null, position = 'default' }) {
   useSessionIdleSignal(session)
   const entries = usePluginEntries()
   return entries
-    .filter((entry) => entry.placement !== 'header')
+    .filter((entry) => entry.placement !== 'header' && entry.position === position)
     .map((entry) => (
       <PluginEntryRow key={entry.id} entry={entry} onOpenPage={onOpenPage} session={session} />
     ))
@@ -95,7 +95,10 @@ function PluginHeaderEntry({ entry, onOpenPage, session }) {
 
   const Card = entry.module.default
   const card = Card ? (
-    <PluginSurface as="section" api={api} surface="card"
+    <PluginSurface
+      as="section"
+      api={api}
+      surface="card"
       data-plugin-entry-card
       // 卡片的控件与设置页是同一批（`@mica-config-ui/web`），样式限定在这个作用域里；
       // 由宿主统一套上，插件不必各自再包一层。
@@ -168,7 +171,10 @@ function PluginEntryRow({ entry, onOpenPage, session }) {
   // 入口行右侧那一行状态（「本机」「3 台」）由插件自己给：宿主不知道它的业务含义
   const summary = entry.module.summary?.(api) ?? ''
   const card = Card ? (
-    <PluginSurface as="section" api={api} surface="card"
+    <PluginSurface
+      as="section"
+      api={api}
+      surface="card"
       data-plugin-entry-card
       className="mica-config-ui is-embed rounded-md border border-line p-3.5"
       style={{ width: entry.cardWidth ?? CARD_WIDTH, maxWidth: 'calc(100vw - 24px)' }}
@@ -207,7 +213,11 @@ function PluginEntryRow({ entry, onOpenPage, session }) {
         {open && isMobile && card && <div className="mt-1">{card}</div>}
       </div>
       {open && !isMobile && card && (
-        <SidebarCardPopover anchorRef={rowRef} onPointerEnter={openRow} onPointerLeave={scheduleClose}>
+        <SidebarCardPopover
+          anchorRef={rowRef}
+          onPointerEnter={openRow}
+          onPointerLeave={scheduleClose}
+        >
           {card}
         </SidebarCardPopover>
       )}
