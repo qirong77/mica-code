@@ -94,7 +94,7 @@
 
 ## 对话与输入
 
-- Desktop 运行时在装载配置前固定共享 Session Service 选择；侧栏、Stats、会话动作和渲染层的 `cloudSessions` 能力都用这一份。未配置服务时使用本机 SQLite，配置的云服务请求失败时不读本地副本。派生的 Mica CLI 使用同一数据目录与服务目标，登录 shell 不得改选；更改后需重启。
+- Desktop 运行时在装载配置前固定共享 Session Service 选择；侧栏、Stats、会话动作和渲染层的 `cloudSessions` 能力都用这一份。未配置服务时使用本机 SQLite；装载配置阶段插件里的远程登记或请求失败时，本次进程改选本地 SQLite 并在 `runtime-*.jsonl` 记一条 `session-service-fallback`（页面上看不出差别，云端会话不出现先看这一条），派生的 Mica CLI 收到显式空 `MICA_SESSION_SERVICE_URL` 与同一条本地目标，否则子进程会从插件设置重新读回远程地址、目标校验失败连 agent 都起不来。装载完成后的云请求失败仍不读本地副本；更改后需重启。
 - chat run 按 nodeId 存于 `host/chat.js`，由它管理宿主选择、turn 与队列。`chat-host-ipc.js` 将输入信号、后台任务、子代理与会话能力/插件设置转发给常驻宿主。会话统一经 `chat-session-read.js` 的数据协议读取，本地 SQLite 与云端 Session Service 由 `packages/mica-session` 选择；模型目录与角色命令在 `chat-commands.js`。压缩由会话宿主里的 `session-compact` 插件调用统一数据协议，不在 Electron host 另开本地/云端分支。请求级发送错误走 `chat:queue-error`，回滚乐观消息并恢复草稿。host 进程在应答 `turn/start` 之前就退出时走同一条路径（`chat-host-requests.js` 结算未应答请求）：那一轮从未跑过，气泡必须撤回，否则消息看起来已发送、会话里却不存在，双击编辑只会得到「找不到要编辑的消息」。
 - 常驻宿主预热：渲染层每换到一个节点调一次 `chat:warm`，宿主侧只保证「App 开着就至少有一个宿主」（`chat-warm.js` 的 `resolveWarmAction`，已有活着的宿主就跳过，切页签不会各自养一个进程）。插件只载在会话宿主里，而宿主是按需 spawn 的——没有预热时重启桌面端后不发消息就没有宿主，手机桥停摆，手机端显示「暂时不可用」。
 - 闲置宿主回收（`chat-idle.js` 的 `resolveIdleReap`，每分钟扫一次）：开着不用的页签会一直占着 app-server（一个 50–270MB），一天下来能堆到几百 MB。判定只收「没在干活」的：有轮次 / 压缩 / 中止进行中、`hostPending` 或本地排队里有消息的一律不动；按最近活动时间留最新的一个（插件只活在会话宿主里，收干净会让手机桥停摆）；默认闲置 30 分钟才收，`MICA_CHAT_IDLE_REAP_MS` 可调。另有一条硬上限 `IDLE_MAX_KEEP = 3`：排在前 3 之外的宿主不看闲置时长、只要空着就收——进程数量本身就是代价，而插件只活在最近活动的那个里。收掉之后用户再发消息由 `startRun` 按需 spawn 并带原 sessionId 续跑，只多一次冷启动，历史不受影响。

@@ -219,12 +219,12 @@ describe('session_peers tool', () => {
 
     expect(sinceSeen).toHaveLength(1);
     expect(Date.now() - sinceSeen[0]!).toBeGreaterThanOrEqual(3 * 3_600_000 - 5_000);
-    expect(output).toContain('最近 3 小时内结束的会话：1 个');
+    expect(output).toContain('最近 3 小时内已结束或最近更新且当前空闲的会话：1 个');
     expect(output).toContain('刚结束的会话');
     expect(output).toContain('turnState completed');
     expect(output).toContain('30 分钟前');
     // The caller and live instances keep their own block; the ended list holds one entry.
-    const endedSection = output.slice(output.indexOf('最近 3 小时内结束的会话'));
+    const endedSection = output.slice(output.indexOf('最近 3 小时内已结束或最近更新且当前空闲的会话'));
     expect(endedSection).not.toContain('sess-1');
     expect(endedSection).not.toContain('sess-busy');
   });
@@ -238,7 +238,7 @@ describe('session_peers tool', () => {
       describeProcess: () => undefined,
     }).execute({ hours: 6 }, withAgent(deps));
 
-    expect(output).toContain('最近 6 小时内没有已结束的其他会话');
+    expect(output).toContain('最近 6 小时内没有已结束或最近更新且当前空闲的其他会话');
   });
 
   it('reads cloud running leases when local SQLite has no leases, without treating another machine as local', async () => {
@@ -253,7 +253,7 @@ describe('session_peers tool', () => {
     }).execute({}, withAgent(deps));
 
     expect(output).toContain('本机没有正在运行的 Mica 进程');
-    expect(output).toContain('cloud-other（云端租约）');
+    expect(output).toContain('cloud-other（云端运行会话）');
     expect(output).toContain('不能据此认定本地进程');
     expect(output).not.toContain('与本会话同一工作目录');
   });
@@ -273,11 +273,26 @@ describe('session_peers tool', () => {
       describeProcess: () => undefined,
     }).execute({ hours: 3 }, withAgent(deps));
 
-    expect(output).toContain('最近 3 小时内结束的会话：1 个');
-    expect(output).toContain('cloud-done（云端租约）');
-    const recentSection = output.slice(output.indexOf('最近 3 小时内结束的会话'));
+    expect(output).toContain('最近 3 小时内已结束或最近更新且当前空闲的会话：1 个');
+    expect(output).toContain('cloud-done（云端最近更新会话）');
+    const recentSection = output.slice(output.indexOf('最近 3 小时内已结束或最近更新且当前空闲的会话'));
     expect(recentSection).not.toContain('cloud-running（云端租约）');
     expect(recentSection).not.toContain('cloud-old（云端租约）');
+  });
+
+  it('keeps local results and reports cloud lookup failures', async () => {
+    const deps = makeDeps();
+    const output = await new ToolSessionPeers({
+      ...deps,
+      listTurnLeases: () => [lease({ sessionId: 'sess-1', pid: 111 })],
+      listCloudSessions: async () => {
+        throw new Error('network down');
+      },
+      describeProcess: () => undefined,
+    }).execute({}, withAgent(deps));
+
+    expect(output).toContain('正在运行的 Mica 会话：1 个');
+    expect(output).toContain('云端会话状态暂时不可用：network down');
   });
 });
 
@@ -326,5 +341,17 @@ describe('concurrency prompt section', () => {
     });
 
     expect(notice).toBe('');
+  });
+
+  it('includes the cached cloud same-cwd lease in the proactive notice', () => {
+    const deps = makeDeps();
+    const notice = buildConcurrencyNotice({
+      services: deps.services,
+      listTurnLeases: () => [lease({ sessionId: 'sess-1', pid: 111, cwd: '/repo/mica-code' })],
+      cloudSessions: [{ sessionId: 'cloud-peer', title: '远端会话', cwd: '/repo/mica-code', running: true }],
+    });
+
+    expect(notice).toContain('还有 1 个 Mica 会话正在跑');
+    expect(notice).toContain('cloud-peer · 远端会话 · 云端租约');
   });
 });

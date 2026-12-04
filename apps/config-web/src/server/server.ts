@@ -9,8 +9,12 @@ import { writeConfigWebState } from './singleton.js';
 import { resolveConfigWebAdvertisedUrl, resolveConfigWebBindHost } from './publicUrl.js';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ConfigConflictError, loadConfig } from '@packages/mica-config/configStore.js';
-import { initializeSessionServiceConfig, SESSION_SERVICE_PLUGIN_ID } from '@packages/mica-config/sessionServiceConfig.js';
+import { ConfigConflictError, loadConfigWithSessionServiceFallback } from '@packages/mica-config/configStore.js';
+import {
+  initializeSessionServiceConfig,
+  SESSION_SERVICE_PLUGIN_ID,
+  sessionServiceFallbackMessage,
+} from '@packages/mica-config/sessionServiceConfig.js';
 import { SettingsServiceError } from '@packages/mica-config/settingsClient.js';
 
 const IDLE_EXIT_DELAY_MS = 30_000;
@@ -43,7 +47,8 @@ export async function startConfigWebServer(options: ConfigWebServerOptions): Pro
   try {
     // 云模式从服务装载，本机模式从 $MICA_HOME/settings.sqlite3 装载；两条路都不读配置文件。
     initializeSessionServiceConfig();
-    await loadConfig();
+    const loaded = await loadConfigWithSessionServiceFallback();
+    if (loaded.fallback) console.warn(sessionServiceFallbackMessage(loaded.fallback));
   } catch (error) {
     startupFailure = `${error instanceof Error ? error.message : String(error)}。修正 mica-server 设置后，请重新启动 Mica 与配置页。`;
   }

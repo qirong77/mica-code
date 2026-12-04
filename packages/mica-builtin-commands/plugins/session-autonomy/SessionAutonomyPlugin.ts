@@ -14,11 +14,26 @@ import { installSessionWriteTracking } from './sessionWriteTracking.js';
  */
 export function buildConcurrencyNotice(deps: SessionPeerDeps): string {
   const snapshot = readPeerSnapshot(deps);
-  if (snapshot.sameCwd.length === 0) return '';
-  const peers = snapshot.sameCwd.map((lease) => formatSameCwdPeer(lease)).join('\n');
+  const currentCwd =
+    snapshot.selfLease?.cwd ??
+    (snapshot.currentSessionId
+      ? deps.services.getCurrentSessionController()?.load?.(snapshot.currentSessionId)?.cwd
+      : undefined);
+  const remoteSameCwd = currentCwd
+    ? (deps.cloudSessions ?? []).filter(
+        (session) => session.running && session.sessionId !== snapshot.currentSessionId && session.cwd === currentCwd,
+      )
+    : [];
+  if (snapshot.sameCwd.length === 0 && remoteSameCwd.length === 0) return '';
+  const peers = [
+    ...snapshot.sameCwd.map((lease) => formatSameCwdPeer(lease)),
+    ...remoteSameCwd.map(
+      (session) => `- ${session.sessionId} · ${session.title?.trim() || '(标题未读到)'} · 云端租约（机器可能不是本机）`,
+    ),
+  ].join('\n');
   return `# 并发会话（同一工作目录）
 
-这个工作目录上还有 ${snapshot.sameCwd.length} 个 Mica 会话正在跑：
+这个工作目录上还有 ${snapshot.sameCwd.length + remoteSameCwd.length} 个 Mica 会话正在跑：
 ${peers}
 
 工作区不是本会话独占。\`git status\` / \`git diff\` 不记录作者，所以：
@@ -35,6 +50,24 @@ export default function setupSessionAutonomy(ctx: PluginContext): void {
     services,
     ...(cloudSessionEnabled() ? { listCloudSessions } : {}),
   };
+
+  if (deps.listCloudSessions && ctx.background) {
+    const refresh = async () => {
+      try {
+        deps.cloudSessions = await deps.listCloudSessions!();
+      } catch {
+        // The interactive tool reports the live error. The synchronous prompt
+        // renderer keeps the last successful projection instead.
+      }
+    };
+    const cloudRefresh = ctx.background.register({
+      id: 'cloud-session-peers',
+      every: 15_000,
+      immediate: true,
+      run: refresh,
+    });
+    ctx.onDispose(() => cloudRefresh.dispose());
+  }
 
   if (!ctx.tools) throw new Error('session-autonomy requires ctx.tools');
   const registration = ctx.tools.register(new ToolSessionPeers(deps), { primaryAgentOnly: true });

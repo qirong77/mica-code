@@ -1,4 +1,4 @@
-import { micaWireJsonResponse, readMicaWireRequestJson } from '../../apps/session-service/src/http/wireObfuscation.test.js';
+import { micaWireJsonResponse, readMicaWireRequestJson } from '../../apps/session-service/src/http/wireObfuscation.test-helper.js';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -127,6 +127,24 @@ describe('Session Service selector', () => {
     parent.initializeSessionServiceConfig();
     writeFileSync(join(home, 'plugin-settings', 'mica-server.json'), JSON.stringify({ serverUrl: 'https://two.example', machineName: 'Mac' }));
     expect(parent.sessionServiceConfig().url).toBe('https://one.example');
+    vi.stubEnv('MICA_SESSION_SERVICE_EXPECTED_TARGET', parent.sessionServiceChildEnv().MICA_SESSION_SERVICE_EXPECTED_TARGET);
+    vi.resetModules();
+    const child = await import('./sessionServiceConfig.js');
+    expect(() => child.initializeSessionServiceConfig()).toThrow(/settings changed/);
+  });
+
+  it('rejects a child when only the media upload policy changed', async () => {
+    const home = configuredHome({ serverUrl: 'https://one.example', machineName: 'Mac', skipMediaUpload: 'false' });
+    vi.stubEnv('MICA_HOME', home);
+    vi.stubEnv('MICA_SESSION_SERVICE_URL', undefined);
+    vi.stubEnv('MICA_SESSION_SERVICE_EXPECTED_TARGET', undefined);
+    vi.resetModules();
+    const parent = await import('./sessionServiceConfig.js');
+    parent.initializeSessionServiceConfig();
+    writeFileSync(
+      join(home, 'plugin-settings', 'mica-server.json'),
+      JSON.stringify({ serverUrl: 'https://one.example', machineName: 'Mac', skipMediaUpload: 'true' }),
+    );
     vi.stubEnv('MICA_SESSION_SERVICE_EXPECTED_TARGET', parent.sessionServiceChildEnv().MICA_SESSION_SERVICE_EXPECTED_TARGET);
     vi.resetModules();
     const child = await import('./sessionServiceConfig.js');

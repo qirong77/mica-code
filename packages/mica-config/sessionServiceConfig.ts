@@ -13,6 +13,11 @@ import {
 export const SESSION_SERVICE_PLUGIN_ID = 'mica-server';
 export const SESSION_SERVICE_RECOVERY = 'Run mica --config-web-worker to change or clear the Session Service URL and restart Mica.';
 
+export type SessionServiceLocalFallback = Readonly<{
+  remoteUrl: string;
+  reason: string;
+}>;
+
 type SessionServiceConfig = Readonly<
   (
     | { url: string; token: string; machineName?: never }
@@ -24,6 +29,7 @@ type SessionServiceConfig = Readonly<
 >;
 const LOCAL: SessionServiceConfig = Object.freeze({ url: '', token: '' });
 let startupConfig: SessionServiceConfig | undefined;
+let localFallback: SessionServiceLocalFallback | undefined;
 
 /** Resolve bootstrap settings without loading the plugin or the settings database. */
 export function resolveSessionServiceConfig(): SessionServiceConfig {
@@ -86,6 +92,39 @@ export function sessionServiceEnabled(): boolean {
 }
 
 /**
+ * 启动阶段远程服务不可用时，只把当前进程切到本地。
+ *
+ * 不修改 mica-server 配置：下次启动仍会重试远程；也不会在会话运行中途切换后端。
+ */
+export function fallbackSessionServiceToLocalForThisRun(error: unknown): SessionServiceLocalFallback | undefined {
+  // 显式地址是调用方（脚本、CI、运维）指定的目标：失败就报错，不能悄悄换成另一份数据。
+  if (process.env.MICA_SESSION_SERVICE_URL !== undefined) return undefined;
+  const config = sessionServiceConfig();
+  if (!config.url) return undefined;
+  const fallback = Object.freeze({
+    remoteUrl: config.url,
+    reason: error instanceof Error ? error.message : String(error),
+  });
+  startupConfig = LOCAL;
+  registration = undefined;
+  localFallback = fallback;
+  return fallback;
+}
+
+/** 本次进程是否因为远程不可用改选了本地（用于日志与子进程环境）。 */
+export function sessionServiceLocalFallback(): SessionServiceLocalFallback | undefined {
+  return localFallback;
+}
+
+export function sessionServiceFallbackMessage(fallback: SessionServiceLocalFallback): string {
+  return [
+    `Session Service unavailable at ${fallback.remoteUrl}: ${fallback.reason}`,
+    'Using local session storage and local settings for this run; cloud sessions are not shown, and the sessions and config you change now stay on this machine.',
+    SESSION_SERVICE_RECOVERY,
+  ].join('\n');
+}
+
+/**
  * 云端模式下是否允许把图片字节写进会话服务的对象存储。
  *
  * 默认允许。插件里把「不上传图片与文件」打开后返回 false，编码器只写一条占位 part，
@@ -114,11 +153,20 @@ export function sessionServiceAuthHeaders(config: SessionServiceConfig): Record<
 }
 
 function serviceTarget(config: SessionServiceConfig): string {
-  return JSON.stringify([config.url, config.machineName]);
+  return JSON.stringify([config.url, config.machineName, config.skipMediaUpload === true]);
 }
 
 /** Preserve host selection across env merges and abort child startup on changed plugin settings. */
 export function sessionServiceChildEnv(): NodeJS.ProcessEnv {
+  // 已经降级到本地的进程，子进程也必须明确落在本地：只给 EXPECTED_TARGET，子进程会从插件
+  // 设置里再读回远程地址，目标校验立刻失败，连一个 agent 都起不来。
+  if (localFallback)
+    return {
+      MICA_HOME: resolveMicaHome(),
+      MICA_SESSION_SERVICE_URL: '',
+      MICA_SESSION_SERVICE_TOKEN: undefined,
+      MICA_SESSION_SERVICE_EXPECTED_TARGET: serviceTarget(LOCAL),
+    };
   const config = sessionServiceConfig();
   return {
     MICA_HOME: resolveMicaHome(),

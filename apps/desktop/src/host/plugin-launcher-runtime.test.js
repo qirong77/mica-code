@@ -464,6 +464,7 @@ test('exposes a private data directory, writable settings and plugin-bound nativ
     'background',
     'control',
     'dataDirectory',
+    'documents',
     'health',
     'pluginId',
     'readData',

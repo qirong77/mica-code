@@ -1,4 +1,4 @@
-import { gunzipMicaWire, MICA_WIRE_HEADER, MICA_WIRE_JSON_TYPE, MICA_WIRE_VERSION, obfuscateMicaWire, encodeMicaWire } from './wireObfuscation.js';
+import { encodeMicaWire, gunzipMicaWire, obfuscateMicaWire, MICA_WIRE_HEADER, MICA_WIRE_JSON_TYPE, MICA_WIRE_VERSION } from './wireObfuscation.js';
 import { describe, expect, it } from 'vitest';
 
 export function micaWireJsonResponse(value: unknown, init: ResponseInit = {}): Response {

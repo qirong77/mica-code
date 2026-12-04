@@ -99,7 +99,7 @@ describe('CloudSessionClient', () => {
     const transport = async () => new Response(new ReadableStream({
       start: (controller) => controller.error(new Error('body disconnected')),
     }), { headers: { [MICA_WIRE_HEADER]: MICA_WIRE_VERSION } });
-    await expect(new CloudSessionClient('https://sessions.example', '', transport as typeof fetch).detail('s'))
+    await expect(new CloudSessionClient('https://sessions.example', '', transport as unknown as typeof fetch).detail('s'))
       .rejects.toThrow(/response body could not be read or decoded \(HTTP 200\)/);
   });
 

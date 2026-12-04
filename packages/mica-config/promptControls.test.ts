@@ -1,4 +1,4 @@
-import { micaWireJsonResponse, readMicaWireRequestJson } from '../../apps/session-service/src/http/wireObfuscation.test.js';
+import { micaWireJsonResponse, readMicaWireRequestJson } from '../../apps/session-service/src/http/wireObfuscation.test-helper.js';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { loadConfig, reloadConfig } from './configStore.js';
 import { resetSettingsTransport, setSettingsTransport } from './settingsClient.js';

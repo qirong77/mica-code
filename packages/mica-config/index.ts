@@ -158,17 +158,20 @@ export {
 export type { MicaStorageFile } from './micaStorage.js';
 export {
   ConfigConflictError, ConfigNotLoadedError, configDocument, configRevision, flushConfigWrites,
-  isConfigLoaded, loadConfig, reloadConfig, saveConfigDocument, onConfigWriteError,
+  isConfigLoaded, loadConfig, loadConfigWithSessionServiceFallback, reloadConfig, saveConfigDocument, onConfigWriteError,
 } from './configStore.js';
 export { getSetting, putSetting, resetSettingsTransport, setSettingsTransport, settingsServiceEnabled, SettingsServiceError } from './settingsClient.js';
 export {
   ensureSessionServiceRegistered,
+  fallbackSessionServiceToLocalForThisRun,
   initializeSessionServiceConfig,
   resolveSessionServiceConfig,
   sessionServiceBaseUrl,
   sessionServiceChildEnv,
   sessionServiceConfig,
   sessionServiceEnabled,
+  sessionServiceFallbackMessage,
+  sessionServiceLocalFallback,
 } from './sessionServiceConfig.js';
 export {
   APP_NAME,

@@ -11,7 +11,7 @@
 
 **[mica-server](mica-server/README.md)** 只有 `serverUrl`、`machineName` 和「不上传图片与文件」（`skipMediaUpload`）三项设置，不配置或发送 token。填写服务地址和本机名称后，可以点「连接」登记设备并确认名称可用。设备通过 `POST /v1/machines/register` 登记，名称由服务端保证唯一，重名时换个名称再试。设备登记不是认证，只适用于可信网络；不要把无鉴权服务暴露到公网。插件不执行远程会话，也不复制、合并或同步会话快照；关掉上传只让图片不出本机（云端保留占位），不改存储位置。
 
-没有服务器配置时，宿主使用 `$MICA_HOME/session.sqlite3`；配置非空地址后，会话、用量和插件会话状态由 Session Service 的 SQLite 承载，服务不可用时不会回落本地。
+没有服务器配置时，宿主使用 `$MICA_HOME/session.sqlite3`；配置非空地址后，会话、用量和插件会话状态由 Session Service 的 SQLite 承载。启动装载配置时服务不可用会改选本地 SQLite 并警告云端会话不可见，插件配置保留供下次启动重试；运行中的会话不会中途切换后端。
 
 [Long Reply Digest](reply-digest/README.md) 在成功回合结束后识别过长的 Agent 回复，先展示运行中摘要卡，再调用模型并原位更新简短摘要；失败或取消会停止运行态，各轮摘要分别保留，短回复不会额外调用模型。
 

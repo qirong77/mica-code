@@ -5,11 +5,12 @@ import { readFileSync } from 'node:fs';
 import startConfigWebWorker from './app/configWebWorker.js';
 import setupProcessDiagnostics from '@packages/mica-builtin-commands/startup/process-diagnostics.js';
 import { VERSION_LABEL } from '@packages/mica-config/brand.js';
-import { loadConfig } from '@packages/mica-config/configStore.js';
+import { loadConfigWithSessionServiceFallback } from '@packages/mica-config/configStore.js';
 import {
   initializeSessionServiceConfig,
   SESSION_SERVICE_PLUGIN_ID,
   SESSION_SERVICE_RECOVERY,
+  sessionServiceFallbackMessage,
 } from '@packages/mica-config/sessionServiceConfig.js';
 import { CLI_USAGE, parseCliArgs, parsePluginActionValues } from './cli/args.js';
 import { VERSION } from './buildMeta.js';
@@ -46,14 +47,15 @@ if (invocation.mode === 'exec' && invocation.cwd) {
 }
 
 // 配置是账号在 Session Service 里的一份文档，不是本机文件：进任何需要配置的命令之前先装载。
-// 服务不可用就直接失败——这里没有"用本地默认值顶上"的回退，那会让一份空配置假装成用户配置。
+// 启动时远程不可用则本次切到本地 SQLite；警告会明确告诉用户云端会话不会出现。
 // The bootstrap plugin's connection test must not depend on the settings service it is testing.
 const bootstrapAction = invocation.mode === 'plugin-action' &&
   invocation.pluginId === SESSION_SERVICE_PLUGIN_ID && invocation.action === 'connect';
 if (!bootstrapAction) {
   try {
     initializeSessionServiceConfig();
-    await loadConfig();
+    const loaded = await loadConfigWithSessionServiceFallback();
+    if (loaded.fallback) process.stderr.write(`${sessionServiceFallbackMessage(loaded.fallback)}\n`);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     process.stderr.write(`${message}\n${SESSION_SERVICE_RECOVERY}\n`);

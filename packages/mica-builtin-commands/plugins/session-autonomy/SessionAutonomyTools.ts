@@ -119,7 +119,16 @@ export class ToolSessionPeers extends MicaTool {
     const agent = callerAgent(callbacks);
     if (!isActiveAgent(this.deps.services, agent)) return notAvailable('未找到当前 agent');
     const snapshot = readPeerSnapshot(this.deps);
-    const cloud = this.deps.listCloudSessions ? await this.deps.listCloudSessions() : undefined;
+    let cloud: CloudPeerSession[] | undefined;
+    let cloudError: unknown;
+    if (this.deps.listCloudSessions) {
+      try {
+        cloud = await this.deps.listCloudSessions();
+      } catch (error) {
+        cloudError = error;
+        cloud = this.deps.cloudSessions;
+      }
+    }
     const { currentSessionId, running, stale } = snapshot;
     const describe = this.deps.describeProcess ?? describeProcessCommand;
     const hours = readHours(input);
@@ -186,6 +195,12 @@ export class ToolSessionPeers extends MicaTool {
       );
       remoteRunning.forEach((session, index) => this.appendCloudSession(lines, session, index));
     }
+    if (cloudError) {
+      lines.push(
+        '',
+        `云端会话状态暂时不可用：${cloudError instanceof Error ? cloudError.message : '请求失败'}（以下云端条目可能是上次成功查询的缓存）`,
+      );
+    }
 
     if (hours > 0) {
       // Running sessions already have their own block and a leftover lease is
@@ -193,7 +208,7 @@ export class ToolSessionPeers extends MicaTool {
       const busy = new Set(running.map((lease) => lease.sessionId));
       if (currentSessionId) busy.add(currentSessionId);
       const listRecent =
-        this.deps.listRecentSessions ?? ((sinceMs: number) => listRecentSessions({ since: sinceMs }));
+        this.deps.listRecentSessions ?? ((sinceMs: number) => listRecentSessions({ since: sinceMs, limit: 5000 }));
       const since = Date.now() - hours * HOUR_MS;
       const ended = listRecent(since).filter((session) => !busy.has(session.sessionId));
       const cloudRecent = (cloud ?? [])
@@ -202,8 +217,8 @@ export class ToolSessionPeers extends MicaTool {
       lines.push(
         '',
         ended.length + cloudRecent.length === 0
-          ? `最近 ${hours} 小时内没有已结束的其他会话。`
-          : `最近 ${hours} 小时内结束的会话：${ended.length + cloudRecent.length} 个（云端条目按最后更新时间且 running=false 判断）`,
+          ? `最近 ${hours} 小时内没有已结束或最近更新且当前空闲的其他会话。`
+          : `最近 ${hours} 小时内已结束或最近更新且当前空闲的会话：${ended.length + cloudRecent.length} 个（云端条目按最后更新时间且 running=false 判断）`,
       );
       ended.forEach((session, index) => {
         lines.push('', `${index + 1}. ${session.sessionId}`);
@@ -222,7 +237,7 @@ export class ToolSessionPeers extends MicaTool {
   }
 
   private appendCloudSession(lines: string[], session: CloudPeerSession, index: number): void {
-    lines.push('', `${index + 1}. ${session.sessionId}（云端租约）`);
+    lines.push('', `${index + 1}. ${session.sessionId}（${session.running ? '云端运行会话' : '云端最近更新会话'}）`);
     lines.push(`   标题: ${session.title ?? '(未读到)'}`);
     lines.push(`   cwd: ${session.cwd ?? '(未读到)'}`);
     lines.push(`   running ${session.running ? 'true' : 'false'} · 最后更新时间 ${session.updatedAt ? new Date(session.updatedAt).toISOString() : '(未读到)'}`);

@@ -30,8 +30,12 @@ import {
   verifyRemoteAccessPassword
 } from '../host/remote-access-core.js'
 import { readRemoteAccessPolicy, setRemoteAccessPort } from '../host/remote-access.js'
-import { loadConfig } from '@packages/mica-config/configStore.js'
-import { initializeSessionServiceConfig, SESSION_SERVICE_RECOVERY } from '@packages/mica-config/sessionServiceConfig.js'
+import { loadConfigWithSessionServiceFallback } from '@packages/mica-config/configStore.js'
+import {
+  initializeSessionServiceConfig,
+  SESSION_SERVICE_RECOVERY,
+  sessionServiceFallbackMessage
+} from '@packages/mica-config/sessionServiceConfig.js'
 import { createNotifyServer } from '../host/notifyServer.js'
 import { disposeAllTerminals, registerTerminalIpc, setNotifyServer } from '../host/terminals.js'
 import {
@@ -1117,7 +1121,15 @@ async function main() {
   // Pin the backend before loading settings or serving any requests.
   try {
     initializeSessionServiceConfig()
-    await loadConfig()
+    const loaded = await loadConfigWithSessionServiceFallback()
+    if (loaded.fallback) {
+      // 页面上看不出差别（本地会话照常列），所以这条必须留在运行日志里：下次「云端会话去哪儿了」先查它。
+      runtimeLog.warn('session-service-fallback', {
+        url: loaded.fallback.remoteUrl,
+        reason: loaded.fallback.reason
+      })
+      console.warn(sessionServiceFallbackMessage(loaded.fallback))
+    }
   } catch (error) {
     throw new Error(`${error instanceof Error ? error.message : String(error)}\n${SESSION_SERVICE_RECOVERY}`)
   }

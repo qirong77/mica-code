@@ -5,6 +5,10 @@ import { normalizePromptControls } from './promptControls.js';
 import { mergeRuntimeConfig, stripRuntimeFields } from './runtimeConfig.js';
 import { getSetting, putSetting, SettingsServiceError } from './settingsClient.js';
 import type { IMicaConfig, PersistedMicaConfig } from './types.js';
+import {
+  fallbackSessionServiceToLocalForThisRun,
+  type SessionServiceLocalFallback,
+} from './sessionServiceConfig.js';
 
 export class ConfigNotLoadedError extends Error {
   constructor() {
@@ -82,6 +86,35 @@ export function isConfigLoaded(): boolean { return configState !== undefined; }
 export async function loadConfig(): Promise<IMicaConfig> {
   if (isConfigLoaded()) return readConfig();
   return reloadConfig();
+}
+
+export type ConfigLoadResult = Readonly<{
+  config: IMicaConfig;
+  fallback?: SessionServiceLocalFallback;
+}>;
+
+/**
+ * 启动装载时允许远程服务失败一次并在当前进程改用本地 SQLite。
+ *
+ * 该回退只发生在选择后端阶段；配置装入后的会话运行不自动迁移数据库。
+ */
+export async function loadConfigWithSessionServiceFallback(): Promise<ConfigLoadResult> {
+  try {
+    return { config: await loadConfig() };
+  } catch (error) {
+    const fallback = fallbackSessionServiceToLocalForThisRun(error);
+    if (!fallback) throw error;
+    try {
+      return { config: await loadConfig(), fallback };
+    } catch (localError) {
+      throw new Error(
+        `Session Service startup failed (${fallback.reason}); local fallback also failed: ${
+          localError instanceof Error ? localError.message : String(localError)
+        }`,
+        { cause: localError },
+      );
+    }
+  }
 }
 
 export async function reloadConfig(): Promise<IMicaConfig> {
