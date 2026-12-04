@@ -3,6 +3,8 @@ import { persistableAddress, persistableOrigin } from './address.js';
 const MAX_WRITE_ATTEMPTS = 8;
 export const MAX_RECENT_SITES = 20;
 export const MAX_FAVORITE_SITES = 20;
+/** 开着的那排标签页：与外壳的上限一致（每个标签页都是独立渲染进程）。 */
+export const MAX_TABS = 12;
 
 /**
  * Another host (a second window or another process holding the data.json lock)
@@ -29,6 +31,29 @@ function recentSites(value) {
 }
 function favoriteSites(value) {
   return siteAddresses(value, MAX_FAVORITE_SITES);
+}
+
+/**
+ * 存下来的标签页是一串地址，空串表示一个空白标签页（欢迎页）。关掉的、写坏的、
+ * 变成不合法地址的条目直接丢掉——恢复时不该因为其中一条就不恢复整排。
+ */
+function tabUrls(value) {
+  if (!Array.isArray(value)) return [];
+  const urls = [];
+  for (const item of value) {
+    if (urls.length === MAX_TABS) break;
+    if (item === '') { urls.push(''); continue; }
+    const url = persistableAddress(item);
+    if (url) urls.push(url);
+  }
+  return urls;
+}
+
+/** 当前标签页在列表里的位置；越界就落到第一页，恢复时总得有一页在前。 */
+function tabIndex(value, length) {
+  const index = Number.isInteger(value) ? value : 0;
+  if (!length) return 0;
+  return Math.min(Math.max(index, 0), length - 1);
 }
 
 /**
@@ -144,6 +169,27 @@ export default function createLauncher(ctx) {
     }
     throw new Error('收藏正在被其他窗口更新，请重试');
   }
+  async function saveTabs(input) {
+    const urls = tabUrls(input?.urls);
+    const activeIndex = tabIndex(input?.active, urls.length);
+    if (!urls.length) return { ok: true, saved: false, urls, active: activeIndex };
+    for (let attempt = 0; attempt < MAX_WRITE_ATTEMPTS; attempt++) {
+      if (attempt) await delay(RETRY_DELAY_MS * attempt);
+      active();
+      const snapshot = await ctx.readData();
+      active();
+      const previous =
+        snapshot.value && typeof snapshot.value === 'object' && !Array.isArray(snapshot.value) ? snapshot.value : {};
+      const result = await ctx.writeData(
+        { ...previous, tabUrls: urls, tabActive: activeIndex },
+        { expectedVersion: snapshot.version },
+      );
+      if (result?.conflict === true) continue;
+      if (result?.ok !== true) throw new Error(result?.error || '保存标签页失败');
+      return { ok: true, saved: true, urls, active: activeIndex };
+    }
+    throw new Error('标签页正在被其他窗口更新，请重试');
+  }
   return {
     async request(action, input = {}) {
       active();
@@ -156,6 +202,12 @@ export default function createLauncher(ctx) {
           favicons: faviconMap(snapshot.value?.favicons),
         };
       }
+      if (action === 'tabs') {
+        const snapshot = await ctx.readData();
+        active();
+        const urls = tabUrls(snapshot.value?.tabUrls);
+        return { urls, active: tabIndex(snapshot.value?.tabActive, urls.length) };
+      }
       if (action === 'remember') {
         if (typeof input?.url !== 'string') throw new TypeError('remember.url 必须是字符串');
         const operation = queue.then(() => remember(input));
@@ -166,6 +218,12 @@ export default function createLauncher(ctx) {
         if (typeof input?.url !== 'string') throw new TypeError('favorite.url 必须是字符串');
         if (typeof input?.favorite !== 'boolean') throw new TypeError('favorite.favorite 必须是布尔值');
         const operation = queue.then(() => setFavorite(input));
+        queue = operation.catch(() => {});
+        return operation;
+      }
+      if (action === 'saveTabs') {
+        if (!Array.isArray(input?.urls)) throw new TypeError('saveTabs.urls 必须是数组');
+        const operation = queue.then(() => saveTabs(input));
         queue = operation.catch(() => {});
         return operation;
       }

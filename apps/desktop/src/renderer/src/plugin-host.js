@@ -221,6 +221,10 @@ export function createPluginHostApi(pluginId, session = null, { createSession, b
         ? {
             state: () => launcherControl('web.state'),
             navigate: (url) => launcherControl('web.navigate', undefined, url),
+            /** 新标签页：`url` 为空就是空白页（欢迎页），返回值是新标签页的 id。 */
+            openTab: (url = '') => launcherControl('web.openTab', undefined, url),
+            selectTab: (id) => launcherControl('web.selectTab', { id: String(id ?? '') }),
+            closeTab: (id) => launcherControl('web.closeTab', { id: String(id ?? '') }),
             home: () => launcherControl('web.home'),
             back: () => launcherControl('web.back'),
             forward: () => launcherControl('web.forward'),
@@ -229,6 +233,28 @@ export function createPluginHostApi(pluginId, session = null, { createSession, b
             cover: (active) => launcherControl('web.cover', { cover: Boolean(active) }),
             /** 页面本身只允许 data: 图片，站点图标由外壳取回后内联返回。 */
             favicon: (url) => launcherControl('web.favicon', undefined, url),
+            /**
+             * 网页视图持有焦点时的键盘（⌘T / ⌘1–9 这类）由外壳转过来：视图是原生子视图，
+             * 页面里的 `keydown` 收不到。回调参数是 `{ key, meta, control, shift, alt }`。
+             */
+            onKey: (callback) => {
+              if (typeof callback !== 'function') throw new Error('键盘订阅需要回调函数')
+              if (!isElectronShell(navigator.userAgent))
+                throw new Error('网页浮窗需要 Mica 桌面应用')
+              const listener = (event) => {
+                const detail = event.detail
+                if (detail?.pluginId !== pluginId) return
+                callback({
+                  key: detail.key,
+                  meta: detail.meta === true,
+                  control: detail.control === true,
+                  shift: detail.shift === true,
+                  alt: detail.alt === true
+                })
+              }
+              window.addEventListener('mica:launcher-key', listener)
+              return () => window.removeEventListener('mica:launcher-key', listener)
+            },
             subscribe: (callback) => {
               if (typeof callback !== 'function') throw new Error('网页状态订阅需要回调函数')
               if (!isElectronShell(navigator.userAgent))

@@ -14,8 +14,9 @@ const RAW_ENDPOINTS = [
     summary: '控制清单声明的桌面启动器；启停由外壳校验',
     params: [
       { name: 'pluginId', in: 'body', required: true, description: '随包插件 id' },
-      { name: 'action', in: 'body', required: true, description: 'status / show / close / retry / configure / openPath' },
-      { name: 'path', in: 'body', required: false, description: 'openPath 要打开的绝对路径' }
+      { name: 'action', in: 'body', required: true, description: 'status / show / close / retry / configure / openPath / web.*' },
+      { name: 'path', in: 'body', required: false, description: 'openPath 要打开的绝对路径；web.cover、web.selectTab、web.closeTab 的结构化参数' },
+      { name: 'url', in: 'body', required: false, description: 'web.navigate、web.openTab、web.favicon 的地址' }
     ],
     returns: 'status 返回 { shortcut, registered, error }；其它动作返回 {}'
   },

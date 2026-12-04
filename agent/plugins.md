@@ -158,8 +158,12 @@ Electron 外壳 `main/plugin-launchers.js` 管理系统快捷键与独立浮窗�
 原生动作走已有私有系统 socket 的 `/plugin-launcher`，路径交给主窗口唯一的编辑器入口。
 插件设置页可打开启动器；浏览器宿主用整页显示同一组件，系统快捷键与浮窗仅桌面应用可用。
 声明 `webContent: { top }` 时，外壳在同一个窗口内为不可信网页提供隔离视图；窗口可调整大小、失焦不隐藏，
-插件通过 `api.launcher.web` 控制导航和订阅状态；`favicon(url)` 把远端图标交给外壳取回并内联成
-`data:` URL（页面 CSP 只允许 `data:` 图片）。未经声明的启动器不能操作网页视图。
+插件通过 `api.launcher.web` 控制导航和订阅状态：外壳按**标签页**管理视图（每页一个
+`WebContentsView`、同一分区、上限 12），`openTab` / `selectTab` / `closeTab` 增删切换，状态推送是
+`{ activeId, tabs: [...] }`，切换只换挂哪一个视图、页面不重新加载；网页里 `window.open` 开成新标签页。
+视图持有焦点时带 ⌘/Ctrl 的按键由外壳转成 `mica:launcher-key`（`web.onKey`，不 `preventDefault`）。
+`favicon(url)` 把远端图标交给外壳取回并内联成 `data:` URL（页面 CSP 只允许 `data:` 图片）。
+未经声明的启动器不能操作网页视图。
 macOS 浮窗只取键盘焦点、不连带唤起主应用；原生窗口策略见 `desktop.md` 的「三层边界与装配」。
 这类模块同 `desktop.jsx` 一样只支持随包插件，无用户插件运行期代码加载。
 

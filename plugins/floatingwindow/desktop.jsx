@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, Globe, GripVertical, House, RotateCw, Star } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Globe, GripVertical, House, Plus, RotateCw, Star, X } from 'lucide-react';
 import { ArcoAction, Input } from '@mica-config-ui/web';
 import { compactUrl, filterRecent, isRecentUrl, moveHighlight } from '@packages/mica-web-shared/index.js';
 import { normalizeAddress, persistableAddress, persistableOrigin } from './address.js';
@@ -13,6 +13,12 @@ function message(error) { return error instanceof Error ? error.message : String
 
 /** 地址栏下拉默认列几条：再多就要滚动了，这里只做「快速回到刚才那个页面」。 */
 const SUGGEST_LIMIT = 6;
+
+/** 标签页列表变更后多久落盘：切页/关页很密，攒一下只写最后一次。 */
+const TABS_SAVE_DELAY_MS = 800;
+
+/** 网页能力一项都不能少：外壳旧到没有标签页时，界面按「不支持」处理而不是半残。 */
+const WEB_METHODS = ['state', 'navigate', 'home', 'back', 'forward', 'reload', 'subscribe', 'openTab', 'selectTab', 'closeTab', 'favicon'];
 
 /**
  * 地址栏下拉要画的行。最近访问在插件数据里是一串完整地址（没有标题），先补成
@@ -100,6 +106,72 @@ export function iconToRemember(faviconUrl, url, seen) {
   return typeof known === 'string' ? known : '';
 }
 
+/**
+ * 外壳推来的状态只认一种形态：`{ tabs, activeId }`。别的一律当作「没有标签页」——
+ * 旧外壳、半帧坏数据都不该让整排标签页变成假的。
+ */
+export function readTabs(state) {
+  const tabs = Array.isArray(state?.tabs)
+    ? state.tabs.filter((tab) => tab && typeof tab.id === 'string' && tab.id)
+    : [];
+  const wanted = typeof state?.activeId === 'string' ? state.activeId : '';
+  const active = tabs.find((tab) => tab.id === wanted) || tabs[0] || null;
+  return { tabs, active, activeId: active ? active.id : '' };
+}
+
+/** 标签页上写什么：页面标题优先，没有标题就退回到站点名。 */
+export function tabLabel(tab) {
+  if (!tab || tab.home || !tab.url) return '新标签页';
+  const title = typeof tab.title === 'string' ? tab.title.trim() : '';
+  if (title) return title;
+  try { return new URL(tab.url).hostname.replace(/^www\./u, ''); } catch { return compactUrl(tab.url); }
+}
+
+/** 按下 Ctrl+Tab / 循环切换时下一个该是谁；绕回开头而不是停在最后一页。 */
+export function cycleTab(tabs, activeId, step) {
+  const list = Array.isArray(tabs) ? tabs : [];
+  if (!list.length) return '';
+  const index = list.findIndex((tab) => tab.id === activeId);
+  if (index < 0) return list[0].id;
+  const next = (index + step + list.length) % list.length;
+  return list[next].id;
+}
+
+/**
+ * 要不要把上次那排标签页接回来。只在「眼前就是一个空白标签页」时恢复：页面自己刷新
+ * （开发预览、⌘R）或用户已经开着页面时再恢复，只会把同一批标签页叠一遍。
+ */
+export function restorePlan(saved, tabs) {
+  const list = Array.isArray(tabs) ? tabs : [];
+  const urls = Array.isArray(saved?.urls) ? saved.urls.filter((url) => typeof url === 'string') : [];
+  if (list.length !== 1 || !list[0].home || !urls.length) return null;
+  const active = Number.isInteger(saved?.active) ? saved.active : 0;
+  return { urls, active: Math.min(Math.max(active, 0), urls.length - 1) };
+}
+
+/**
+ * 键盘命令：⌘T 新标签页、⌘L 地址栏、⌘1–9 切标签页（⌘9 是最后一个）、Ctrl+Tab 循环。
+ *
+ * ⌘W 不在这里：Electron 默认菜单的「关闭窗口」先拿到它，撞上去只会把整扇浮窗收起来，
+ * 用户看到的是窗口没了、标签页还在。关标签页用 × 或中键。
+ */
+export function tabCommand(input, tabs) {
+  if (!input) return null;
+  const key = typeof input.key === 'string' ? input.key : '';
+  const control = input.control === true;
+  const meta = input.meta === true;
+  if (key === 'Tab' && control && !meta && !input.alt) return { type: input.shift ? 'prev' : 'next' };
+  if (!(meta || control) || input.shift || input.alt) return null;
+  const lower = key.toLowerCase();
+  if (lower === 't') return { type: 'new' };
+  if (lower === 'l') return { type: 'address' };
+  if (!/^[1-9]$/u.test(key) || !Array.isArray(tabs) || !tabs.length) return null;
+  // ⌘9 与浏览器一致：跳到最后一个标签页。
+  const index = key === '9' ? tabs.length - 1 : Number(key) - 1;
+  if (index >= tabs.length) return null;
+  return { type: 'select', id: tabs[index].id };
+}
+
 function SiteEntry({ url, favicons, favorite, onOpen, onToggle, loadIcon }) {
   const faviconUrl = siteFavicon(favicons, url);
   return <div className="floatingwindow-site">
@@ -128,10 +200,41 @@ export function Welcome({ favorites = [], recent = [], favicons = {}, onOpen, on
   </main>;
 }
 
+export function TabStrip({ tabs = [], activeId = '', onSelect, onClose, onNew, available, loadIcon = null }) {
+  return <div className="floatingwindow-tabs" role="tablist" aria-label="标签页">
+    <div className="floatingwindow-tabs-scroll">
+      {tabs.map((tab) => {
+        const selected = tab.id === activeId;
+        return <div key={tab.id} className={selected ? 'floatingwindow-tab active' : 'floatingwindow-tab'}>
+          <button type="button" role="tab" aria-selected={selected} className="floatingwindow-tab-main"
+            title={tab.error ? `${tab.error}${tab.url ? ` · ${tab.url}` : ''}` : tab.url || '新标签页'}
+            onClick={() => onSelect(tab.id)}
+            // 中键点标签页 = 关掉它，和浏览器一样。
+            onAuxClick={(event) => { if (event.button === 1) { event.preventDefault(); onClose(tab.id); } }}>
+            <SiteIcon url={tab.url} faviconUrl={tab.faviconUrl || ''} loadIcon={loadIcon} />
+            <span className={['floatingwindow-tab-title', tab.loading ? 'loading' : '', tab.error ? 'error' : ''].filter(Boolean).join(' ')}>{tabLabel(tab)}</span>
+          </button>
+          <ArcoAction iconOnly className="floatingwindow-tab-close" title="关闭标签页" aria-label="关闭标签页" onClick={() => onClose(tab.id)}><X size={12} /></ArcoAction>
+        </div>;
+      })}
+    </div>
+    <ArcoAction iconOnly className="floatingwindow-tab-new" title="新建标签页" aria-label="新建标签页" disabled={!available} onClick={() => onNew()}><Plus size={14} /></ArcoAction>
+  </div>;
+}
+
 export function Launcher({ api }) {
   const launcher = api?.launcher;
   const web = launcher?.web;
-  const [state, setState] = useState({ url: '', home: true, canGoBack: false, canGoForward: false, loading: false });
+  // 外壳是标签页的事实来源：这里只保存它推来的那一份，界面上不另存一份列表。
+  const [state, setState] = useState({ tabs: [], activeId: '' });
+  const view = readTabs(state);
+  const { tabs } = view;
+  const active = view.active;
+  const home = !active || active.home;
+  // 要记下来的那排标签页（空白标签页记成空串），以及它的内容签名：数组每次渲染都是新的，
+  // 按内容判断要不要重写磁盘上的记录。
+  const openUrls = tabs.map((tab) => (tab.home ? '' : tab.url || ''));
+  const tabsSignature = `${openUrls.join('\n')}|${view.activeId}`;
   const [address, setAddress] = useState('');
   // 地址栏的最近访问下拉：打开时把网页视图临时让出来（web.cover），页面在它上面画列表
   const [suggestOpen, setSuggestOpen] = useState(false);
@@ -142,7 +245,9 @@ export function Launcher({ api }) {
   const [error, setError] = useState('');
   const [saveNotice, setSaveNotice] = useState('');
   const [status, setStatus] = useState(null);
-  const available = status?.native !== false && !!web && ['state', 'navigate', 'home', 'back', 'forward', 'reload', 'subscribe'].every((key) => typeof web[key] === 'function');
+  // 上次那排标签页接回来之前不能往磁盘写：否则一个空白标签页会先把记录擦掉。
+  const [restored, setRestored] = useState(false);
+  const available = status?.native !== false && !!web && WEB_METHODS.every((key) => typeof web[key] === 'function');
   const dirty = useRef(false);
   const latest = useRef('');
   const editVersion = useRef(0);
@@ -154,6 +259,11 @@ export function Launcher({ api }) {
   const recentVersion = useRef(0);
   const iconCache = useRef(new Map());
   const seenIcons = useRef(new Map());
+  // 每个标签页最近一次见到的地址：只有活动标签页的地址变了才算一次新访问，切页不算。
+  const lastUrls = useRef(new Map());
+  const stateRef = useRef({ tabs: [], activeId: '' });
+  const addressRef = useRef(null);
+  const restoreDecided = useRef(false);
   // 下拉开着时网页视图要让位（它是原生子视图，永远盖在页面上）。记下此刻是否已经让出，
   // 免得每次重渲染都调一次 `web.cover`，也免得关掉时误把别处让出的视图挂回来。
   const coverHeld = useRef(false);
@@ -277,12 +387,23 @@ export function Launcher({ api }) {
       if (!live || !next || typeof next !== 'object') return;
       check(next);
       version.current += 1;
-      const url = typeof next.url === 'string' && next.url !== 'about:blank' ? next.url : '';
-      latest.current = url;
+      const previous = readTabs(stateRef.current);
+      const incoming = readTabs(next);
+      stateRef.current = next;
       setState(next);
-      if (!dirty.current) setAddress(url);
+      const url = incoming.active ? incoming.active.url : '';
+      latest.current = url;
+      // 切了标签页：输入框换成新标签页的地址，「这次打开的地址」这条种子也作废——
+      // 之后的落地不属于任何一次输入。
+      const switched = incoming.activeId !== previous.activeId;
+      if (switched) {
+        opened.current = null;
+        lastQueued.current = null;
+        dirty.current = false;
+        setAddress(url);
+      } else if (!dirty.current) setAddress(url);
       if (!url) lastQueued.current = null;
-      const faviconUrl = typeof next.faviconUrl === 'string' ? next.faviconUrl : '';
+      const faviconUrl = typeof incoming.active?.faviconUrl === 'string' ? incoming.active.faviconUrl : '';
       // The host announces a page's icon once. A later state for the same address may
       // carry none (a single-page app navigating within itself, a reload that keeps
       // the icon), and remembering then would store nothing — so keep the icon seen
@@ -292,10 +413,22 @@ export function Launcher({ api }) {
         if (seen.size >= 50) seen.clear();
         seen.set(url, faviconUrl);
       }
-      const decided = seedAfterPush(opened.current, url, !!next.loading);
+      // 后台标签页自己的地址变化不算一次访问（用户是在别处操作它），只记下来，
+      // 免得切过去时把它当成新的访问重新顶到最近访问。
+      const urls = lastUrls.current;
+      if (urls.size > 32) urls.clear();
+      for (const tab of incoming.tabs) {
+        if (tab.id !== incoming.activeId) urls.set(tab.id, tab.url || '');
+      }
+      // 种子每一帧都要结算：导航落地（`loading: false`）而地址没变时正是它该失效的那一刻，
+      // 提前返回会让它活到下一次跳转，把用户真正看过的那一页顶掉。
+      const decided = seedAfterPush(opened.current, url, !!incoming.active?.loading);
       opened.current = decided.seed;
+      if (!url || !incoming.active || incoming.active.home) return;
+      if (urls.get(incoming.activeId) === url) return;
+      urls.set(incoming.activeId, url);
       const replaces = decided.replaces;
-      if (url && !next.home && (!lastQueued.current || lastQueued.current.url !== url || lastQueued.current.faviconUrl !== faviconUrl)) {
+      if (!lastQueued.current || lastQueued.current.url !== url || lastQueued.current.faviconUrl !== faviconUrl) {
         lastQueued.current = { url, faviconUrl, replaces };
         clearTimeout(saveTimer.current);
         saveTimer.current = setTimeout(() => {
@@ -323,7 +456,7 @@ export function Launcher({ api }) {
   }, [available, launcher, rememberSite, web]);
 
   useEffect(() => {
-    if (!available || !state.home) return undefined;
+    if (!available || !home) return undefined;
     void loadSites();
     // The welcome page can be on screen without a home state push (the native view
     // is hidden either way), so re-read whenever the user comes back to the window.
@@ -334,9 +467,55 @@ export function Launcher({ api }) {
       window.removeEventListener('focus', refresh);
       document.removeEventListener('visibilitychange', refresh);
     };
-  }, [available, loadSites, state.home]);
+  }, [available, home, loadSites]);
 
-  const run = async (name) => {
+  /**
+   * 上次退出时开着的那排标签页：外壳刚建好第一个空白标签页时接回来。等第一帧状态到达再判断
+   * （标签页是外壳的事实，自己猜不出来）；只有「眼前就一个空白标签页」才恢复——页面自己刷新
+   * （开发预览、⌘R）时不能把正在用的那排标签页再叠一遍。
+   */
+  useEffect(() => {
+    if (!available || !launcher?.request || !tabs.length) return undefined;
+    if (restoreDecided.current) return undefined;
+    restoreDecided.current = true;
+    void (async () => {
+      try {
+        if (tabs.length !== 1 || !tabs[0].home) return;
+        const saved = check(await launcher.request('tabs'));
+        const plan = restorePlan(saved, tabs);
+        if (!plan) return;
+        const ids = [tabs[0].id];
+        // 第一页用眼前这个空白标签页承载，其余各开一页：外壳刚打开的窗口只有一个空页。
+        if (plan.urls[0]) check(await web.navigate(plan.urls[0]));
+        for (const url of plan.urls.slice(1)) {
+          const created = check(await web.openTab(url));
+          if (created?.id) ids.push(created.id);
+        }
+        const target = ids[Math.min(plan.active, ids.length - 1)];
+        if (target) check(await web.selectTab(target));
+      } catch (cause) {
+        if (mounted.current) setSaveNotice(`无法恢复上次的标签页：${message(cause)}`);
+      } finally {
+        if (mounted.current) setRestored(true);
+      }
+    })();
+    return undefined;
+  }, [available, launcher, tabs, web]);
+
+  /**
+   * 记下开着的那排标签页，下次唤出时接回来。空白标签页记成空串；只存地址，不存标题，
+   * 与最近访问/收藏同一个口径。恢复完成之前不写，否则一个空白标签页会先把记录擦掉。
+   */
+  useEffect(() => {
+    if (!available || !launcher?.request || !restored || !tabs.length) return undefined;
+    const activeIndex = Math.max(0, tabs.findIndex((tab) => tab.id === view.activeId));
+    const timer = setTimeout(() => {
+      void Promise.resolve(launcher.request('saveTabs', { urls: openUrls, active: activeIndex })).catch(() => {});
+    }, TABS_SAVE_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [available, launcher, restored, tabsSignature, view.activeId]);
+
+  const run = useCallback(async (name) => {
     try {
       setError('');
       opened.current = null;
@@ -352,7 +531,8 @@ export function Launcher({ api }) {
       if (name === 'home' && mounted.current) void loadSites();
     }
     catch (cause) { if (mounted.current) setError(`操作失败：${message(cause)}`); }
-  };
+  }, [loadSites, web]);
+
   const open = async (value) => {
     let submittedVersion;
     try {
@@ -371,6 +551,7 @@ export function Launcher({ api }) {
       // keeps the card's icon even when this load never re-announces one.
       const known = iconToRemember('', url, seenIcons.current);
       lastQueued.current = { url, faviconUrl: known, replaces: '' };
+      if (active) lastUrls.current.set(active.id, url);
       void rememberSite(url, known);
       if (editVersion.current === submittedVersion) {
         if (mounted.current && version.current === startedVersion) setAddress(url);
@@ -380,6 +561,62 @@ export function Launcher({ api }) {
       if (mounted.current) setError(`无法打开：${message(cause)}`);
     }
   };
+
+  const newTab = useCallback(async () => {
+    try {
+      setError('');
+      closeSuggest();
+      check(await web.openTab(''));
+    } catch (cause) { if (mounted.current) setError(`无法新建标签页：${message(cause)}`); }
+  }, [closeSuggest, web]);
+
+  const selectTab = useCallback(async (id) => {
+    try {
+      setError('');
+      closeSuggest();
+      check(await web.selectTab(id));
+    } catch (cause) { if (mounted.current) setError(`无法切换标签页：${message(cause)}`); }
+  }, [closeSuggest, web]);
+
+  const closeTab = useCallback(async (id) => {
+    try {
+      setError('');
+      check(await web.closeTab(id));
+    } catch (cause) { if (mounted.current) setError(`无法关闭标签页：${message(cause)}`); }
+  }, [web]);
+
+  /**
+   * 键盘：页面自己有焦点时这里接；网页视图有焦点时外壳把同样的键转过来（`web.onKey`）。
+   * 两条路都落到同一组动作上，用户不必先点一下标签栏。
+   */
+  useEffect(() => {
+    if (!available) return undefined;
+    const handle = (event) => {
+      const current = readTabs(stateRef.current);
+      const command = tabCommand(event, current.tabs);
+      if (!command) return;
+      if (typeof event.preventDefault === 'function') event.preventDefault();
+      if (command.type === 'new') { void newTab(); return; }
+      if (command.type === 'select') { void selectTab(command.id); return; }
+      if (command.type === 'next' || command.type === 'prev') {
+        const id = cycleTab(current.tabs, current.activeId, command.type === 'next' ? 1 : -1);
+        if (id) void selectTab(id);
+        return;
+      }
+      addressRef.current?.focus?.();
+      // Arco 的 Input ref 只暴露 focus/blur，真正的 input 元素在 `dom` 上。
+      addressRef.current?.dom?.select?.();
+    };
+    window.addEventListener('keydown', handle);
+    let off = null;
+    try { off = typeof web.onKey === 'function' ? web.onKey(handle) : null; }
+    catch { off = null; }
+    return () => {
+      window.removeEventListener('keydown', handle);
+      if (typeof off === 'function') off();
+    };
+  }, [available, newTab, selectTab, web]);
+
   const toggleFavorite = async (value, nextFavorite) => {
     try {
       setError('');
@@ -393,19 +630,23 @@ export function Launcher({ api }) {
     catch (cause) { setError(`快捷键重试失败：${message(cause)}`); }
   };
   const shortcutNotice = status?.native === false ? '当前环境不支持系统快捷键' : status && !status.registered ? `快捷键注册失败${status.error ? `：${status.error}` : '，可能已被其他应用占用'}` : '';
-  const notice = !available ? '当前环境不支持原生网页浮窗，请在 Mica 桌面端打开' : [error || state.error, shortcutNotice, saveNotice].filter(Boolean).join(' · ') || (state.loading ? '正在加载…' : '');
-  const currentSite = state.home ? '' : persistableAddress(state.url) || '';
+  const notice = !available ? '当前环境不支持原生网页浮窗，请在 Mica 桌面端打开' : [error || active?.error, shortcutNotice, saveNotice].filter(Boolean).join(' · ') || (active?.loading ? '正在加载…' : '');
+  const currentSite = !home ? persistableAddress(active?.url) || '' : '';
   const isFavorite = !!currentSite && favorites.includes(currentSite);
+  const back = !!active && !active.home && active.canGoBack === true;
+  const forward = !!active && !active.home && active.canGoForward === true;
   return (
     <section className="mica-config-ui floatingwindow" aria-label="浏览器浮窗">
+      <TabStrip tabs={tabs} activeId={view.activeId} available={available} loadIcon={loadIcon}
+        onSelect={(id) => void selectTab(id)} onClose={(id) => void closeTab(id)} onNew={() => void newTab()} />
       <form className="floatingwindow-toolbar" onSubmit={navigate}>
-        <ArcoAction iconOnly title="后退" aria-label="后退" disabled={!available || state.home || !state.canGoBack} onClick={() => void run('back')}><ArrowLeft size={15} /></ArcoAction>
-        <ArcoAction iconOnly title="前进" aria-label="前进" disabled={!available || state.home || !state.canGoForward} onClick={() => void run('forward')}><ArrowRight size={15} /></ArcoAction>
-        <ArcoAction iconOnly title="刷新" aria-label="刷新" disabled={!available || state.home} onClick={() => void run('reload')}><RotateCw size={15} /></ArcoAction>
-        <ArcoAction iconOnly title="欢迎页" aria-label="欢迎页" disabled={!available || state.home} onClick={() => void run('home')}><House size={15} /></ArcoAction>
+        <ArcoAction iconOnly title="后退" aria-label="后退" disabled={!available || home || !back} onClick={() => void run('back')}><ArrowLeft size={15} /></ArcoAction>
+        <ArcoAction iconOnly title="前进" aria-label="前进" disabled={!available || home || !forward} onClick={() => void run('forward')}><ArrowRight size={15} /></ArcoAction>
+        <ArcoAction iconOnly title="刷新" aria-label="刷新" disabled={!available || home} onClick={() => void run('reload')}><RotateCw size={15} /></ArcoAction>
+        <ArcoAction iconOnly title="欢迎页" aria-label="欢迎页" disabled={!available || home} onClick={() => void run('home')}><House size={15} /></ArcoAction>
         <ArcoAction iconOnly className="floatingwindow-drag" title="拖动窗口" aria-label="拖动窗口"><GripVertical size={15} /></ArcoAction>
         <div className="floatingwindow-address-wrap">
-          <Input className="floatingwindow-address" aria-label="网址" aria-expanded={suggestVisible} placeholder="输入域名或网址" autoComplete="off" spellCheck={false} disabled={!available} value={address}
+          <Input ref={addressRef} className="floatingwindow-address" aria-label="网址" aria-expanded={suggestVisible} placeholder="输入域名或网址" autoComplete="off" spellCheck={false} disabled={!available} value={address}
             onFocus={() => openSuggest()}
             onClick={() => openSuggest()}
             onKeyDown={(event) => {
@@ -433,7 +674,7 @@ export function Launcher({ api }) {
               setSuggestOpen(true);
               setSuggestIndex(-1);
             }} />
-          <ArcoAction iconOnly className="floatingwindow-address-favorite" title={isFavorite ? '取消收藏' : '收藏'} aria-label={isFavorite ? '取消收藏' : '收藏'} disabled={!available || state.home} onClick={() => void toggleFavorite(state.url, !isFavorite)}><Star size={15} fill={isFavorite ? 'currentColor' : 'none'} /></ArcoAction>
+          <ArcoAction iconOnly className="floatingwindow-address-favorite" title={isFavorite ? '取消收藏' : '收藏'} aria-label={isFavorite ? '取消收藏' : '收藏'} disabled={!available || home} onClick={() => void toggleFavorite(active?.url, !isFavorite)}><Star size={15} fill={isFavorite ? 'currentColor' : 'none'} /></ArcoAction>
           {suggestVisible ? <div className="floatingwindow-suggest" role="listbox" aria-label="最近访问">
             {suggestions.map((item, index) => <button key={item.url} type="button" role="option" aria-selected={index === suggestIndex}
               className={index === suggestIndex ? 'floatingwindow-suggest-item active' : 'floatingwindow-suggest-item'} title={item.url}
@@ -447,11 +688,11 @@ export function Launcher({ api }) {
           </div> : null}
         </div>
       </form>
-      {notice ? <div className="floatingwindow-notice" role={error || state.error ? 'alert' : 'status'} title={notice}>
+      {notice ? <div className="floatingwindow-notice" role={error || active?.error ? 'alert' : 'status'} title={notice}>
         <span>{notice}</span>
         {available && shortcutNotice && status?.native !== false ? <ArcoAction onClick={() => void retry()}>重试快捷键</ArcoAction> : null}
       </div> : null}
-      {available && state.home ? <Welcome favorites={favorites} recent={recent} favicons={favicons} loadIcon={loadIcon} onOpen={(url) => void open(url)} onToggle={(url, value) => void toggleFavorite(url, value)} /> : null}
+      {available && home ? <Welcome favorites={favorites} recent={recent} favicons={favicons} loadIcon={loadIcon} onOpen={(url) => void open(url)} onToggle={(url, value) => void toggleFavorite(url, value)} /> : null}
     </section>
   );
 }

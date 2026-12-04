@@ -17,7 +17,14 @@
   已存在的窗口不动它。只有窗口与所有屏幕的可见重叠都不足 80×40 时（拔掉副屏、换分辨率）才
   挪回最近那块屏幕；部分探出屏幕边缘是用户的选择，照旧保留。从没打开过才在光标所在屏幕居中偏上。
 - 启动器可通过清单 `webContent` 显式申请同窗内嵌的隔离网页视图；视图布局跟随窗口尺寸，
-  保留顶部插件工具栏。网页与插件 UI 使用不同上下文，窗口失焦不隐藏，停用时随启动器释放。
+  从顶部工具栏（清单里的 `top`）下方开始。网页与插件 UI 使用不同上下文，窗口失焦不隐藏，停用时随启动器释放。
+  **标签页是外壳的事实**：每个标签页一个 `WebContentsView`（同一 `persist:mica-launcher-<id>` 分区，
+  登录态共享），`record.tabs` 存各自的 `home` / `error` / `favicon` / `faviconFor`，
+  `activeTabId` 说哪一页在前，`attachedTabId` 说哪一页真正挂在 `contentView` 上——切换标签页只是
+  换挂哪一个，摘下来的视图还活着，页面不重新加载，后退历史与滚动位置都留在原处。欢迎页（`home`）
+  与 `cover`（页面要画浮层时让位）都表现为「什么都不挂」。上限 12 个，关掉最后一个会补一个空白页；
+  `window.open` / `target=_blank` 由该视图的 `setWindowOpenHandler` 开成新标签页并切过去。
+  状态推送是 `{ activeId, tabs: [...] }`，页面照它画，两边不各存一份列表。
   状态推送按「页面参数 `pluginLauncher` 等于本启动器 + 同源」判定目标页面，不比对整条 URL：
   页面自己规范查询串或加片段时，逐字比较会把之后每一帧状态都丢掉，插件界面就再也收不到
   导航（表现为不留最近记录、欢迎页停在第一次挂载的内容）。网页视图只允许 `img-src 'self' data: file:`，
@@ -26,7 +33,10 @@
   页面自己用 `<link rel="icon" href="data:image/…">` 声明图标时，`page-favicon-updated` 交上来的
   就是这个 `data:` URL，外壳按同样的类型/大小闸口直接透传，不发起 fetch——这类站点往往没有
   `/favicon.ico` 可退，丢了它卡片就只能画地球。
-  图标**记在它被声明的那一页上**（`webFaviconFor` 与当前 URL 比对），而不是随下一次加载清空：
+  网页视图持有焦点时启动器页面收不到 `keydown`，所以带 ⌘/Ctrl 的按键由 `before-input-event`
+  转成 `mica:launcher-key`（`{ pluginId, key, meta, control, shift, alt }`）推给页面，**不** `preventDefault`：
+  站点自己的快捷键照旧工作，页面只处理它认识的那几个（floatingwindow 用来做 ⌘T / ⌘1–9 / Ctrl+Tab）。
+  图标**记在它被声明的那一页上**（`tab.faviconFor` 与当前 URL 比对），而不是随下一次加载清空：
   单页应用加载完会在自己内部再导航一次（`did-start-loading` + same-document
   `did-start-navigation`），而 Chromium 只在该图标**变化**时才重发 `page-favicon-updated`，
   按加载清空就等于把这个站点的图标永久丢掉（实测 `/zencode/` 即如此：图标先到、随后被抹掉、

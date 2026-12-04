@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import createLauncher, { MAX_FAVORITE_SITES, MAX_RECENT_SITES } from './launcher.js';
+import createLauncher, { MAX_FAVORITE_SITES, MAX_RECENT_SITES, MAX_TABS } from './launcher.js';
 import { MAX_URL_LENGTH, normalizeAddress, persistableAddress, persistableOrigin } from './address.js';
 
 function context(conflicts = 0) {
@@ -213,5 +213,41 @@ describe('floating window storage', () => {
     const result = await launcher.request('recent') as any;
     expect(result.favorites).toHaveLength(MAX_FAVORITE_SITES);
     expect(result.favorites[0]).toBe(`https://favorite${MAX_FAVORITE_SITES + 2}.example/path`);
+  });
+
+  it('remembers the open tab strip and which tab was in front', async () => {
+    const ctx = context();
+    const launcher = createLauncher(ctx);
+    expect(await launcher.request('tabs')).toEqual({ urls: [], active: 0 });
+    expect(await launcher.request('saveTabs', {
+      urls: ['https://a.example/', '', 'https://b.example/deep?x=1'],
+      active: 2,
+    })).toEqual({ ok: true, saved: true, urls: ['https://a.example/', '', 'https://b.example/deep?x=1'], active: 2 });
+    expect(await launcher.request('tabs')).toEqual({ urls: ['https://a.example/', '', 'https://b.example/deep?x=1'], active: 2 });
+    // 标签页与最近访问、收藏共用同一份数据，谁都不盖掉谁。
+    await launcher.request('remember', { url: 'https://a.example/' });
+    expect((await ctx.readData()).value).toMatchObject({ other: 'keep', tabActive: 2, recentUrls: ['https://a.example/'] });
+  });
+
+  it('drops entries that are no longer openable and pins the active index in range', async () => {
+    const ctx = context();
+    const launcher = createLauncher(ctx);
+    await launcher.request('saveTabs', { urls: ['https://a.example/', 'javascript:alert(1)', null, ''], active: 99 } as any);
+    // 坏地址直接丢掉（否则恢复时整排标签页都打不开），空白标签页保留。
+    expect(await launcher.request('tabs')).toEqual({ urls: ['https://a.example/', ''], active: 1 });
+    await launcher.request('saveTabs', { urls: ['https://a.example/'], active: -5 });
+    expect(await launcher.request('tabs')).toEqual({ urls: ['https://a.example/'], active: 0 });
+    // 没有标签页就不写盘：恢复时不必读取一份空列表。
+    const before = await ctx.readData();
+    expect(await launcher.request('saveTabs', { urls: [], active: 0 })).toEqual({ ok: true, saved: false, urls: [], active: 0 });
+    expect(await ctx.readData()).toEqual(before);
+  });
+
+  it('caps how many tabs are restored at once', async () => {
+    const ctx = context();
+    const launcher = createLauncher(ctx);
+    const urls = Array.from({ length: MAX_TABS + 4 }, (_, i) => `https://tab${i}.example/`);
+    await launcher.request('saveTabs', { urls, active: 0 });
+    expect(((await launcher.request('tabs')) as any).urls).toHaveLength(MAX_TABS);
   });
 });

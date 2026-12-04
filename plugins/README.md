@@ -678,8 +678,18 @@ macOS 使用非激活式浮窗，唤出搜索时只接收键盘输入，不连�
 
 随包启动器可额外声明 `webContent: { "top": 64 }`（顶部高度为 0–512 的整数），由外壳在同一窗口的顶部区域下方嵌入
 隔离网页视图。此类窗口可调整大小、失焦不隐藏；插件通过 `api.launcher.web` 的 `state()`、
-`navigate(url)`、`back()`、`forward()`、`reload()` 与 `subscribe(callback)` 控制并接收状态，
-订阅返回取消函数，空白页的状态地址为空；有页面 favicon 时状态还会带 `faviconUrl`（仅 HTTP(S)）。
+`navigate(url)`、`openTab(url?)`、`selectTab(id)`、`closeTab(id)`、`back()`、`forward()`、`reload()` 与
+`subscribe(callback)` 控制并接收状态，订阅返回取消函数。
+
+外壳按**标签页**管理网页视图：每个标签页一个独立的 `WebContentsView`（同一分区，登录态与 cookie 共享），
+切换只是把要显示的那个挂到窗口上，页面不重新加载，各自的后退历史与滚动位置都留在原处；同时最多 12 个，
+关掉最后一个会补一个空白页。标签页是外壳的事实，状态推送是
+`{ activeId, tabs: [{ id, url, home, title, loading, canGoBack, canGoForward, faviconUrl?, error? }] }`，
+插件照着画、不另存一份列表。空白标签页（`home: true`）的地址为空；有页面 favicon 时该项还会带
+`faviconUrl`（仅 HTTP(S)）。网页里的 `window.open` / `target=_blank` 开成新标签页。
+网页视图持有焦点时页面收不到 `keydown`，所以带 ⌘/Ctrl 的按键由外壳转成 `mica:launcher-key`
+（`web.onKey(callback)`，参数 `{ key, meta, control, shift, alt }`，不 `preventDefault`，站点自己的
+快捷键照旧工作），插件据此实现 ⌘T / ⌘1–9 这类浏览器习惯。
 网页视图是原生子视图、永远盖在页面上，所以页面要画浮层（地址栏下拉、候选列表）时用
 `cover(true)` 把它临时摘下来、`cover(false)` 挂回去：摘的只是那块视图，页面不换、不重新加载，
 滚动位置与登录态都还在，状态里的地址也不变。
@@ -690,7 +700,8 @@ macOS 使用非激活式浮窗，唤出搜索时只接收键盘输入，不连�
 也不是对其他本机服务的访问授权机制。
 
 [Floating Window](floatingwindow/README.md) 使用这个入口：⌘` 显示或隐藏同一个浏览器
-浮窗，在地址栏输入域名或网址直接导航；最近访问和收藏记完整地址，点回去落到的就是当时那个页面。
+浮窗，标签栏里开多个标签页、切换与关闭（⌘T / ⌘1–9 / Ctrl+Tab），在地址栏输入域名或网址直接
+导航；最近访问、收藏与开着的那排标签页记完整地址，下次唤出时接回来，点回去落到的就是当时那个页面。
 
 [Global Search](global-search/README.md) 使用这个入口迁移 VsGo 的文件启动能力：
 Option + 空格唤起，搜索插件设置中配置的多个目录；每条结果两行，第一行用 VS Code 打开、

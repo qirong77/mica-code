@@ -112,6 +112,7 @@ function fixture({
       wc.close = () => { this.destroyed = true }
       wc.isLoading = () => !!this.loading
       wc.getURL = () => this.url || ''
+      wc.getTitle = () => this.title || ''
       wc.loadURL = async (url) => { this.url = url; wc.emit('did-navigate') }
       wc.reload = () => { this.reloaded = true }
       wc.setWindowOpenHandler = (fn) => { this.open = fn }
@@ -173,9 +174,15 @@ function fixture({
   })
   const control = (action, values = {}) =>
     controller.control({ pluginId: 'sample', action, ...values })
+  /** 状态里的标签页列表是外壳的事实：这里取活动标签页那一条，和页面看到的一样。 */
+  const activeState = async () => {
+    const state = await control('web.state')
+    return state.tabs.find((tab) => tab.id === state.activeId)
+  }
   return {
     controller,
     control,
+    activeState,
     bindings,
     windows,
     views,
@@ -197,7 +204,7 @@ describe('manifest desktop launchers', () => {
     const f = fixture({ webContent: { top: 64 }, pageUrl: 'http://localhost:5173/' })
     await f.control('show')
     await f.control('web.navigate', { url: 'http://127.0.0.1:8787/plugins/pages/notebook?note=1' })
-    expect(await f.control('web.state')).toMatchObject({ url: 'http://127.0.0.1:8787/plugins/pages/notebook?note=1', home: false })
+    expect(await f.activeState()).toMatchObject({ url: 'http://127.0.0.1:8787/plugins/pages/notebook?note=1', home: false })
   })
 
   test('embeds a sandboxed isolated view, handles navigation and destroys it on disable', async () => {
@@ -210,7 +217,7 @@ describe('manifest desktop launchers', () => {
     expect(view.options.webPreferences).toEqual({ partition: 'persist:mica-launcher-sample', sandbox: true, contextIsolation: true, nodeIntegration: false })
     expect(view.bounds).toEqual({ x: 0, y: 64, width: 720, height: 416 })
     expect(win.view).toBeUndefined()
-    expect(await f.control('web.state')).toMatchObject({ url: '', home: true })
+    expect(await f.activeState()).toMatchObject({ url: '', home: true })
     expect(view.permissionCheck()).toBe(false)
     let permission
     view.permissionRequest(null, 'media', (value) => { permission = value })
@@ -221,23 +228,23 @@ describe('manifest desktop launchers', () => {
     win.emit('blur')
     expect(win.visible).toBe(true)
     await f.control('web.navigate', { url: 'https://example.com/' })
-    expect(await f.control('web.state')).toEqual({ url: 'https://example.com/', home: false, canGoBack: false, canGoForward: false, loading: false })
+    expect(await f.activeState()).toEqual({ id: 'tab-1', url: 'https://example.com/', home: false, title: '', canGoBack: false, canGoForward: false, loading: false })
     expect(win.view).toBe(view)
     expect(win.script).toContain('mica:launcher-web-state')
     view.webContents.emit('page-favicon-updated', {}, ['javascript:alert(1)', 'https://cdn.example/icon.svg?cache=1'])
-    expect(await f.control('web.state')).toMatchObject({ faviconUrl: 'https://cdn.example/icon.svg?cache=1' })
+    expect(await f.activeState()).toMatchObject({ faviconUrl: 'https://cdn.example/icon.svg?cache=1' })
     // 页面内联声明的图标（这类站点通常没有 /favicon.ico）也要带出来，别的 data: 一律不认。
     const inline = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3C/svg%3E"
     view.webContents.emit('page-favicon-updated', {}, ['data:text/html,<b>x</b>', inline])
-    expect(await f.control('web.state')).toMatchObject({ faviconUrl: inline })
+    expect(await f.activeState()).toMatchObject({ faviconUrl: inline })
     // 单页应用加载完会在自己内部再导航一次（same-document），Chromium 不会重发图标
     // 事件：这次加载不能把已经拿到的图标抹掉，否则卡片永远只剩地球图标。
     view.webContents.emit('did-start-loading')
     view.webContents.emit('did-navigate-in-page')
-    expect((await f.control('web.state')).faviconUrl).toBe(inline)
+    expect((await f.activeState()).faviconUrl).toBe(inline)
     // 图标属于它被声明的那一页：换成别的地址后不能再挂上去。
     await f.control('web.navigate', { url: 'https://other.example/' })
-    expect((await f.control('web.state')).faviconUrl).toBeUndefined()
+    expect((await f.activeState()).faviconUrl).toBeUndefined()
     for (const url of ['javascript:alert(1)', 'file:///tmp/a', ' http://example.com', 'http://x:bad', 'http://u:p@example.com']) {
       await expect(f.control('web.navigate', { url })).rejects.toThrow()
     }
@@ -249,13 +256,17 @@ describe('manifest desktop launchers', () => {
     expect(prevented).toBe(false)
     view.webContents.emit('will-frame-navigate', { url: 'file:///etc/passwd', preventDefault: () => { prevented = true } })
     expect(prevented).toBe(true)
+    // `window.open` 现在开成新标签页（专门有一条测试），这里切回原来那一页继续往下走。
     expect(view.open({ url: 'https://example.org/' })).toEqual({ action: 'deny' })
-    expect(view.url).toBe('https://example.org/')
+    expect(f.views).toHaveLength(2)
+    expect(f.views[1].url).toBe('https://example.org/')
+    await f.control('web.selectTab', { path: { id: 'tab-1' } })
+    expect(win.view).toBe(view)
     view.loading = true
     view.webContents.emit('did-start-loading')
-    expect((await f.control('web.state')).loading).toBe(true)
+    expect((await f.activeState()).loading).toBe(true)
     view.webContents.emit('did-fail-load', {}, -105, 'NAME_NOT_RESOLVED', 'https://example.org/', true)
-    expect((await f.control('web.state')).error).toBe('NAME_NOT_RESOLVED')
+    expect((await f.activeState()).error).toBe('NAME_NOT_RESOLVED')
     view.loading = false
     view.webContents.emit('did-stop-loading')
     view.backAvailable = view.forwardAvailable = true
@@ -267,13 +278,13 @@ describe('manifest desktop launchers', () => {
     expect(win.view).toBeNull()
     await f.control('web.cover', { path: { cover: true } })
     expect(win.view).toBeNull()
-    expect(await f.control('web.state')).toMatchObject({ url: 'https://example.org/', home: false })
+    expect(await f.activeState()).toMatchObject({ url: 'https://other.example/', home: false })
     await f.control('web.cover', { path: { cover: false } })
     expect(win.view).toBe(view)
-    expect(view.url).toBe('https://example.org/')
+    expect(view.url).toBe('https://other.example/')
     await f.control('web.home')
     expect(win.view).toBeNull()
-    expect(await f.control('web.state')).toMatchObject({ url: '', home: true })
+    expect(await f.activeState()).toMatchObject({ url: '', home: true })
     // 欢迎页本来就没有视图：这时候「挂回来」不能凭空把它挂上去。
     await f.control('web.cover', { path: { cover: true } })
     await f.control('web.cover', { path: { cover: false } })
@@ -281,17 +292,105 @@ describe('manifest desktop launchers', () => {
     f.bindings.get('Alt+Space')()
     expect(win.visible).toBe(false)
     await f.control('show')
-    expect(f.views).toHaveLength(1)
-    expect(view.url).toBe('https://example.org/')
+    // 隐藏在窗口上的标签页一个都没少：再唤出来还是这一排。
+    expect(f.views).toHaveLength(2)
+    expect(view.url).toBe('https://other.example/')
     f.disabled.add('sample')
     await expect(f.control('web.state')).rejects.toThrow('停用')
     expect(view.destroyed).toBe(true)
+    expect(f.views[1].destroyed).toBe(true)
   })
 
   test('rejects web actions on ordinary launchers', async () => {
     const f = fixture()
     await f.control('show')
     await expect(f.control('web.state')).rejects.toThrow('未声明')
+  })
+
+  test('keeps one view per tab: switching swaps the attached view and keeps the pages alive', async () => {
+    const f = fixture({ webContent: { top: 74 } })
+    await f.control('show')
+    const win = f.windows[0]
+    const first = f.views[0]
+    await f.control('web.navigate', { url: 'https://a.example/' })
+    expect(win.view).toBe(first)
+    const opened = await f.control('web.openTab', { url: 'https://b.example/deep' })
+    const second = f.views[1]
+    expect(opened.id).toBe('tab-2')
+    // 新标签页立刻成为当前页，挂上来的是它自己的视图；第一页被摘下来但还活着。
+    expect(win.view).toBe(second)
+    expect(second.url).toBe('https://b.example/deep')
+    expect(first.destroyed).not.toBe(true)
+    let state = await f.control('web.state')
+    expect(state.tabs.map((tab) => [tab.id, tab.url])).toEqual([
+      ['tab-1', 'https://a.example/'],
+      ['tab-2', 'https://b.example/deep']
+    ])
+    expect(state.activeId).toBe('tab-2')
+    // 切回第一页：页面本身没换、没有重新加载，只是换了挂上来的是哪一个。
+    await f.control('web.selectTab', { path: { id: 'tab-1' } })
+    expect(win.view).toBe(first)
+    expect(first.url).toBe('https://a.example/')
+    expect(await f.activeState()).toMatchObject({ id: 'tab-1', url: 'https://a.example/' })
+    // 每个标签页各有自己的尺寸：视图跟着窗口走，不只是那一页。
+    win.contentSize = [900, 640]
+    win.emit('resize')
+    expect(first.bounds).toEqual({ x: 0, y: 74, width: 900, height: 566 })
+    expect(second.bounds).toEqual({ x: 0, y: 74, width: 900, height: 566 })
+    await f.control('web.navigate', { url: 'https://a.example/next' })
+    expect(first.url).toBe('https://a.example/next')
+    expect(second.url).toBe('https://b.example/deep')
+  })
+
+  test('closing tabs falls to the neighbour, keeps the last one as a blank tab, and frees views', async () => {
+    const f = fixture({ webContent: { top: 74 } })
+    await f.control('show')
+    const win = f.windows[0]
+    await f.control('web.navigate', { url: 'https://a.example/' })
+    await f.control('web.openTab', { url: 'https://b.example/' })
+    await f.control('web.openTab', { url: 'https://c.example/' })
+    const [first, second, third] = f.views
+    expect(win.view).toBe(third)
+    // 关掉当前标签页：落到右边那个，没有就往左找一个。
+    await f.control('web.closeTab', { path: { id: 'tab-3' } })
+    expect(third.destroyed).toBe(true)
+    expect(win.view).toBe(second)
+    expect(await f.activeState()).toMatchObject({ id: 'tab-2', url: 'https://b.example/' })
+    await f.control('web.closeTab', { path: { id: 'tab-1' } })
+    expect(first.destroyed).toBe(true)
+    expect(await f.activeState()).toMatchObject({ id: 'tab-2' })
+    // 最后一个标签页关掉不能留下一片空白：补一个空白页，视图回到欢迎页那种状态。
+    await f.control('web.closeTab', { path: { id: 'tab-2' } })
+    expect(second.destroyed).toBe(true)
+    expect(win.view).toBeNull()
+    const state = await f.control('web.state')
+    expect(state.tabs).toHaveLength(1)
+    expect(state.tabs[0]).toMatchObject({ id: 'tab-4', url: '', home: true })
+    await expect(f.control('web.closeTab', { path: { id: 'tab-1' } })).rejects.toThrow('标签页不存在')
+  })
+
+  test('opens a new tab for window.open and hands browsing keys to the launcher page', async () => {
+    const f = fixture({ webContent: { top: 74 } })
+    await f.control('show')
+    const view = f.views[0]
+    await f.control('web.navigate', { url: 'https://a.example/' })
+    // 页面里的 target=_blank 像浏览器一样开成新标签页，而不是把当前页顶掉。
+    expect(view.open({ url: 'https://b.example/spawn' })).toEqual({ action: 'deny' })
+    expect(f.views).toHaveLength(2)
+    expect(f.views[1].url).toBe('https://b.example/spawn')
+    expect(f.windows[0].view).toBe(f.views[1])
+    // 网页视图持有焦点时页面收不到 keydown：外壳把带修饰键的按键转给启动器页面。
+    view.webContents.emit('before-input-event', { preventDefault: () => {} }, { type: 'keyDown', key: 't', meta: true, control: false, shift: false, alt: false })
+    expect(f.windows[0].script).toContain('mica:launcher-key')
+    expect(f.windows[0].script).toContain('"key":"t"')
+    // 没有修饰键的普通输入不转（那是站点自己的键盘）。
+    const plain = f.windows[0].script
+    view.webContents.emit('before-input-event', { preventDefault: () => {} }, { type: 'keyDown', key: 'a', meta: false, control: false })
+    expect(f.windows[0].script).toBe(plain)
+    // 转过去的键不 preventDefault：站点自己的快捷键照旧工作。
+    let prevented = false
+    view.webContents.emit('before-input-event', { preventDefault: () => { prevented = true } }, { type: 'keyDown', key: '1', meta: true })
+    expect(prevented).toBe(false)
   })
 
   test('registers globally, reuses a sandboxed window and positions on the cursor display', async () => {

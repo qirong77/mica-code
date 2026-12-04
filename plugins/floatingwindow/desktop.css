@@ -8,6 +8,81 @@
   color: var(--color-fg-strong, var(--text));
   font-size: 13px;
 }
+/* 标签栏在最上面（34px），工具栏在它下面（40px）：两者加起来就是清单里 webContent.top 的 74px，
+   原生网页视图正好从标签栏和设备栏下面开始。 */
+.floatingwindow-tabs {
+  display: flex;
+  height: 34px;
+  flex: 0 0 34px;
+  align-items: center;
+  gap: 4px;
+  padding: 0 6px 0 8px;
+  -webkit-app-region: drag;
+}
+.floatingwindow-tabs > * { -webkit-app-region: no-drag; }
+.floatingwindow-tabs-scroll {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 4px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  /* 标签页之间的空白也算窗口的拖动区，标签页本身不是（那是点击区）。 */
+  -webkit-app-region: drag;
+  /* 标签页多了能横向滚，但滚动条不占高度也不抢眼。 */
+  scrollbar-width: none;
+}
+.floatingwindow-tabs-scroll::-webkit-scrollbar { display: none; }
+.floatingwindow-tab {
+  display: flex;
+  min-width: 0;
+  max-width: 200px;
+  flex: 0 1 200px;
+  align-items: center;
+  height: 26px;
+  padding-right: 2px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: var(--color-fg-muted);
+  -webkit-app-region: no-drag;
+}
+.floatingwindow-tab:hover { background: var(--color-line-soft); }
+.floatingwindow-tab.active {
+  border-color: var(--color-line);
+  background: var(--color-canvas);
+  color: var(--color-fg-strong, var(--text));
+}
+.floatingwindow-tab-main {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 6px;
+  height: 100%;
+  padding: 0 4px 0 8px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: default;
+}
+.floatingwindow-tab-title {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.floatingwindow-tab-title.loading { opacity: 0.6; }
+/* 加载失败时标题变红：提示条在网页视图下面（原生视图永远盖在页面上），看不到。 */
+.floatingwindow-tab-title.error { color: var(--color-danger, var(--red)); }
+.floatingwindow-tab-close { flex: none; color: var(--color-fg-muted); }
+.floatingwindow-tab-close:hover, .floatingwindow-tab-close:focus-visible { color: var(--color-fg-strong, var(--text)); }
+.floatingwindow-tab-new { flex: none; color: var(--color-fg-muted); }
+.floatingwindow-tab-new:hover, .floatingwindow-tab-new:focus-visible { color: var(--color-accent); }
 .floatingwindow-toolbar {
   display: flex;
   height: 40px;
@@ -77,7 +152,7 @@
 .floatingwindow-notice {
   position: absolute;
   z-index: 2;
-  top: 40px;
+  top: 74px;
   right: 0;
   left: 0;
   display: flex;

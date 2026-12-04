@@ -2,7 +2,7 @@
   "id": "floatingwindow",
   "name": "Floating Window",
   "version": "1.0.0",
-  "description": "通过全局快捷键打开单一浏览器浮窗，在窗口内输入地址并浏览网页。",
+  "description": "通过全局快捷键打开浏览器浮窗，在窗口内开多个标签页输入地址并浏览网页。",
   "icon": "globe",
   "author": "Mica Code",
   "main": "index.ts",
@@ -16,7 +16,7 @@
       "width": 960,
       "height": 720,
       "focusOnShow": false,
-      "webContent": { "top": 40 }
+      "webContent": { "top": 74 }
     }
   }
 }

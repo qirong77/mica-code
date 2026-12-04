@@ -12,6 +12,8 @@ const POSITION_WRITE_DELAY_MS = 300
 /** 窗口至少要和一块屏幕重叠这么多，才算「用户还够得着」。 */
 const REACHABLE_WIDTH = 80
 const REACHABLE_HEIGHT = 40
+/** 同时开着的网页标签页上限：每个标签页都是独立渲染进程，浮窗不该变成资源黑洞。 */
+const MAX_WEB_TABS = 12
 
 /**
  * Native lifecycle for manifest-declared launchers. No session process is needed.
@@ -213,17 +215,20 @@ export function createPluginLaunchers({
       manifest,
       spec,
       win: null,
-      view: null,
-      webAttached: false,
-      webHome: !!spec.webContent,
+      // 每个标签页一个独立的 WebContentsView：切换只是把要显示的那个挂到窗口上，页面不重新
+      // 加载，各自的后退历史与滚动位置都留在原处。登录态共享（同一个分区）。
+      tabs: [],
+      activeTabId: '',
+      /** 当前真正挂在窗口上的标签页（`''` = 没有挂任何视图：欢迎页、页面浮层让位）。 */
+      attachedTabId: '',
+      /** 页面要在网页区域上画浮层（地址栏下拉）：临时把视图摘下来，页面本身不换。 */
+      cover: false,
+      tabSeq: 0,
       loading: null,
       shortcut: '',
       settingError: '',
       registered: false,
       error: '',
-      webError: '',
-      webFavicon: '',
-      webFaviconFor: '',
       webIcons: null,
       settingsPath: null,
       onSettings: null,
@@ -283,30 +288,55 @@ export function createPluginLaunchers({
     }
   }
 
-  function webState(record) {
-    const wc = record.view.webContents
+  function activeTab(record) {
+    return record.tabs.find((tab) => tab.id === record.activeTabId) || null
+  }
+
+  /** 一个标签页自己的地址、标题与图标；标签页列表说的就是这台窗口里现在有什么。 */
+  function tabState(tab) {
+    const wc = tab.view.webContents
+    if (wc.isDestroyed())
+      return {
+        id: tab.id,
+        url: '',
+        home: true,
+        title: '',
+        loading: false,
+        canGoBack: false,
+        canGoForward: false
+      }
     const url = wc.getURL()
-    const stateUrl = record.webHome || url === 'about:blank' ? '' : url
+    const stateUrl = tab.home || url === 'about:blank' ? '' : url
     return {
+      id: tab.id,
       url: stateUrl,
-      home: record.webHome,
+      home: tab.home,
+      title: tab.home ? '' : wc.getTitle(),
+      loading: wc.isLoading(),
       canGoBack: wc.navigationHistory.canGoBack(),
       canGoForward: wc.navigationHistory.canGoForward(),
-      loading: wc.isLoading(),
       // An icon belongs to the page it was reported for. Keyed by URL instead of
       // cleared on every load, because a single-page app reports its icon once and
       // then navigates within itself: clearing on the next `did-start-loading` threw
       // the icon away for good, since Chromium only re-announces a *changed* icon.
-      ...(record.webFavicon && record.webFaviconFor && record.webFaviconFor === stateUrl
-        ? { faviconUrl: record.webFavicon }
+      ...(tab.favicon && tab.faviconFor && tab.faviconFor === stateUrl
+        ? { faviconUrl: tab.favicon }
         : {}),
-      ...(record.webError ? { error: record.webError } : {})
+      ...(tab.error ? { error: tab.error } : {})
     }
+  }
+
+  /**
+   * 标签页是外壳的事实，页面只照着画：`activeId` 说哪个在最前，`tabs` 按排列顺序给每一页的
+   * 地址、标题与图标。两边各存一份列表必然漂移（关掉的那页被页面自己又画回来）。
+   */
+  function webState(record) {
+    return { activeId: record.activeTabId, tabs: record.tabs.map(tabState) }
   }
 
   function pushWebState(id, record) {
     const win = record.win
-    if (!win || win.isDestroyed() || !record.view || record.view.webContents.isDestroyed()) return
+    if (!win || win.isDestroyed()) return
     if (!isLauncherPage(win.webContents.getURL(), id)) return
     const detail = JSON.stringify({ pluginId: id, state: webState(record) })
     void win.webContents
@@ -332,72 +362,176 @@ export function createPluginLaunchers({
     }
   }
 
+  /**
+   * 网页视图抢走了键盘：⌘T / ⌘1–9 这类在浏览页里也要生效的键只能由外壳转给启动器页面。
+   * 不 `preventDefault`——站点自己的快捷键照旧工作，页面只处理它认识的那几个。
+   */
+  function relayKey(record, input) {
+    const win = record.win
+    const id = record.manifest.id
+    if (!win || win.isDestroyed() || !isLauncherPage(win.webContents.getURL(), id)) return
+    const detail = JSON.stringify({
+      pluginId: id,
+      key: input.key,
+      meta: !!input.meta,
+      control: !!input.control,
+      shift: !!input.shift,
+      alt: !!input.alt
+    })
+    void win.webContents
+      .executeJavaScript(
+        `window.dispatchEvent(new CustomEvent('mica:launcher-key', { detail: ${detail} }))`
+      )
+      .catch(() => {})
+  }
+
   /** Icons are inlined here because the plugin page may only draw `data:` images. */
   function webIcons(record) {
     if (!record.webIcons) {
+      // 所有标签页共用一个分区，取图标用哪个 session 都一样；没有标签页时没人会问图标。
+      const tab = activeTab(record) || record.tabs[0]
+      if (!tab) return null
       record.webIcons = createLauncherFavicons({
-        fetchImage: (url, options) => record.view.webContents.session.fetch(url, options)
+        fetchImage: (url, options) => tab.view.webContents.session.fetch(url, options)
       })
     }
     return record.webIcons
   }
 
-  function showWebContent(record) {
-    if (!record.view || record.webAttached) return
-    record.win.contentView.addChildView(record.view)
-    record.webAttached = true
+  /**
+   * 只把活动标签页的视图挂在窗口上。切换标签页就是换挂哪一个：摘下来的视图还活着，页面不
+   * 重新加载，滚动位置、登录态与后退历史都不受影响。欢迎页（`home`）与页面浮层让位
+   * （`cover`）都是「什么都不挂」。
+   */
+  function syncWebVisibility(record) {
+    const win = record.win
+    if (!win || win.isDestroyed()) return
+    const tab = activeTab(record)
+    const wanted =
+      tab && !tab.home && !record.cover && !tab.view.webContents.isDestroyed() ? tab : null
+    const attached = record.attachedTabId
+      ? record.tabs.find((item) => item.id === record.attachedTabId)
+      : null
+    if (attached && attached !== wanted) {
+      win.contentView.removeChildView(attached.view)
+      record.attachedTabId = ''
+    }
+    if (!wanted || record.attachedTabId === wanted.id) return
+    win.contentView.addChildView(wanted.view)
+    record.attachedTabId = wanted.id
   }
 
-  function hideWebContent(record) {
-    if (!record.view || !record.webAttached) return
-    record.win.contentView.removeChildView(record.view)
-    record.webAttached = false
+  function resizeTab(record, tab, width, height) {
+    if (tab.view.webContents.isDestroyed()) return
+    const top = Math.min(record.spec.webContent.top, height)
+    tab.view.setBounds({ x: 0, y: top, width, height: Math.max(0, height - top) })
   }
 
-  function attachWebContent(id, record, win) {
+  function requireWeb(record) {
+    if (!record.win || record.win.isDestroyed() || !record.tabs.length)
+      throw new Error('网页浮窗尚未打开')
+    return record.win
+  }
+
+  function closeTabView(tab) {
+    if (!tab.view.webContents.isDestroyed()) tab.view.webContents.close()
+  }
+
+  /** 新标签页默认是空白的「新标签页」（欢迎页画在插件页面上）。 */
+  function createWebTab(record, win) {
     const view = new WebContentsView({
       webPreferences: {
-        partition: `persist:mica-launcher-${id}`,
+        partition: `persist:mica-launcher-${record.manifest.id}`,
         sandbox: true,
         contextIsolation: true,
         nodeIntegration: false
       }
     })
-    record.view = view
-    const wc = view.webContents
+    const tab = {
+      id: `tab-${++record.tabSeq}`,
+      view,
+      home: true,
+      error: '',
+      favicon: '',
+      faviconFor: '',
+      title: ''
+    }
+    record.tabs.push(tab)
+    bindTabEvents(record, tab, win)
+    const [width, height] = win.getContentSize()
+    resizeTab(record, tab, width, height)
+    return tab
+  }
+
+  /** 开一个标签页并切到它；`url` 为空就是空白的新标签页。 */
+  function openWebTab(record, win, url = '') {
+    if (record.tabs.length >= MAX_WEB_TABS) throw new Error(`最多同时打开 ${MAX_WEB_TABS} 个标签页`)
+    const tab = createWebTab(record, win)
+    record.activeTabId = tab.id
+    if (url) {
+      tab.home = false
+      void tab.view.webContents.loadURL(url).catch(() => {})
+    }
+    syncWebVisibility(record)
+    return tab
+  }
+
+  function closeWebTab(record, win, tabId) {
+    const index = record.tabs.findIndex((item) => item.id === tabId)
+    if (index < 0) throw new Error('标签页不存在')
+    const [closed] = record.tabs.splice(index, 1)
+    if (record.attachedTabId === closed.id) {
+      win.contentView.removeChildView(closed.view)
+      record.attachedTabId = ''
+    }
+    closeTabView(closed)
+    if (record.activeTabId === closed.id) {
+      // 关掉当前标签页后落到右边那个，没有就往左找一个，和浏览器一样。
+      const next = record.tabs[index] || record.tabs[index - 1] || null
+      record.activeTabId = next ? next.id : ''
+    }
+    // 最后一页关掉就留一个空白页：浮窗不该变成一片什么都没有的窗口。
+    if (!record.tabs.length) record.activeTabId = openWebTab(record, win).id
+    syncWebVisibility(record)
+  }
+
+  function bindTabEvents(record, tab, win) {
+    const id = record.manifest.id
+    const wc = tab.view.webContents
     wc.session.setPermissionRequestHandler((_wc, _permission, callback) => callback(false))
     wc.session.setPermissionCheckHandler(() => false)
-    const resize = () => {
-      if (win.isDestroyed() || wc.isDestroyed()) return
-      const [width, height] = win.getContentSize()
-      const top = Math.min(record.spec.webContent.top, height)
-      view.setBounds({ x: 0, y: top, width, height: Math.max(0, height - top) })
-    }
-    resize()
-    win.on('resize', resize)
     const guard = (event, url) => {
       if (!allowedWebUrl(event.url ?? url)) event.preventDefault()
     }
     wc.on('will-navigate', guard)
     wc.on('will-redirect', guard)
     wc.on('will-frame-navigate', guard)
+    // 页面里的 `window.open` / `target=_blank` 像浏览器一样开成新标签页，而不是把当前页顶掉。
     wc.setWindowOpenHandler(({ url }) => {
-      if (allowedWebUrl(url)) void wc.loadURL(url).catch(() => {})
+      if (allowedWebUrl(url)) {
+        try {
+          openWebTab(record, win, url)
+          pushWebState(id, record)
+        } catch (error) {
+          onError(error?.message || error)
+        }
+      }
       return { action: 'deny' }
     })
     for (const event of [
       'did-navigate',
       'did-navigate-in-page',
       'did-start-loading',
-      'did-stop-loading'
+      'did-stop-loading',
+      'page-title-updated'
     ]) {
       wc.on(event, () => {
-        if (event === 'did-start-loading') record.webError = ''
+        if (event === 'did-start-loading') tab.error = ''
         pushWebState(id, record)
       })
     }
     wc.on('page-favicon-updated', (_event, favicons) => {
-      if (record.webHome) return
+      if (tab.home) return
       // Inline icons arrive as `data:image/…` and are already drawable by the page;
       // sites that declare one this way usually have no `/favicon.ico` to fall back to.
       const candidate = Array.isArray(favicons)
@@ -405,17 +539,21 @@ export function createPluginLaunchers({
             return allowedWebUrl(value) || Boolean(inlineIconDataUrl(value))
           })
         : ''
-      record.webFavicon = candidate || ''
-      record.webFaviconFor = candidate ? wc.getURL() : ''
+      tab.favicon = candidate || ''
+      tab.faviconFor = candidate ? wc.getURL() : ''
       pushWebState(id, record)
     })
     wc.on('did-fail-load', (_event, code, description, _url, mainFrame) => {
       if (mainFrame && code !== -3) {
-        record.webError = description
+        tab.error = description
         pushWebState(id, record)
       }
     })
-    win.webContents.on('did-finish-load', () => pushWebState(id, record))
+    wc.on('before-input-event', (_event, input) => {
+      if (input.type !== 'keyDown' || input.isAutoRepeat) return
+      if (!input.meta && !input.control) return
+      relayKey(record, input)
+    })
   }
 
   async function show(id) {
@@ -456,9 +594,11 @@ export function createPluginLaunchers({
         clearTimeout(record.positionTimer)
         record.positionTimer = null
         record.positionTracking = false
-        if (record.view && !record.view.webContents.isDestroyed()) record.view.webContents.close()
-        record.view = null
-        record.webAttached = false
+        for (const tab of record.tabs) closeTabView(tab)
+        record.tabs = []
+        record.activeTabId = ''
+        record.attachedTabId = ''
+        record.cover = false
         record.webIcons?.clear()
         record.webIcons = null
         record.win = null
@@ -487,15 +627,25 @@ export function createPluginLaunchers({
           win.hide()
         }
       })
-      if (spec.webContent) attachWebContent(id, record, win)
+      if (spec.webContent) {
+        // 标签页跟着窗口走：视图按窗口尺寸排好，切换标签页时不用再算一次。
+        win.on('resize', () => {
+          const [width, height] = win.getContentSize()
+          for (const tab of record.tabs) resizeTab(record, tab, width, height)
+        })
+        win.webContents.on('did-finish-load', () => pushWebState(id, record))
+        record.activeTabId = createWebTab(record, win).id
+      }
       try {
         record.loading = win.loadURL(launcherUrl(id))
         await record.loading
       } catch (error) {
         record.win = null
-        if (record.view && !record.view.webContents.isDestroyed()) record.view.webContents.close()
-        record.view = null
-        record.webAttached = false
+        for (const tab of record.tabs) closeTabView(tab)
+        record.tabs = []
+        record.activeTabId = ''
+        record.attachedTabId = ''
+        record.cover = false
         if (!win.isDestroyed()) win.destroy()
         throw error
       } finally {
@@ -572,9 +722,11 @@ export function createPluginLaunchers({
     record.onSettings = null
     if (record.registered) globalShortcut.unregister(record.shortcut)
     record.registered = false
-    if (record.view && !record.view.webContents.isDestroyed()) record.view.webContents.close()
-    record.view = null
-    record.webAttached = false
+    for (const tab of record.tabs) closeTabView(tab)
+    record.tabs = []
+    record.activeTabId = ''
+    record.attachedTabId = ''
+    record.cover = false
     record.webIcons?.clear()
     record.webIcons = null
     if (record.win && !record.win.isDestroyed()) record.win.destroy()
@@ -585,49 +737,72 @@ export function createPluginLaunchers({
     const record = requireRecord(pluginId)
     if (typeof action === 'string' && action.startsWith('web.')) {
       if (!record.spec.webContent) throw new Error('此启动器未声明网页内容')
-      if (!record.view || record.view.webContents.isDestroyed()) throw new Error('网页浮窗尚未打开')
-      const wc = record.view.webContents
+      const win = requireWeb(record)
       if (action === 'web.state') return webState(record)
+      if (action === 'web.openTab') {
+        // 空串（或没给）就是空白标签页，其余必须是外壳认可的地址。
+        if (url && !allowedWebUrl(url))
+          throw new Error('只允许有效的 HTTP(S) 地址或 about:blank')
+        const tab = openWebTab(record, win, url === 'about:blank' ? '' : url || '')
+        pushWebState(pluginId, record)
+        return { id: tab.id }
+      }
+      if (action === 'web.selectTab') {
+        const id = String(path?.id || '')
+        if (!record.tabs.some((tab) => tab.id === id)) throw new Error('标签页不存在')
+        if (record.activeTabId !== id) {
+          record.activeTabId = id
+          syncWebVisibility(record)
+          pushWebState(pluginId, record)
+        }
+        return {}
+      }
+      if (action === 'web.closeTab') {
+        const id = String(path?.id || record.activeTabId || '')
+        closeWebTab(record, win, id)
+        pushWebState(pluginId, record)
+        return {}
+      }
+      const tab = activeTab(record)
+      const wc = tab?.view.webContents
+      if (!tab || !wc || wc.isDestroyed()) throw new Error('网页浮窗尚未打开')
       if (action === 'web.navigate') {
         if (!allowedWebUrl(url)) throw new Error('只允许有效的 HTTP(S) 地址或 about:blank')
-        showWebContent(record)
-        record.webHome = false
-        record.webError = ''
+        tab.home = false
+        tab.error = ''
+        syncWebVisibility(record)
         void wc.loadURL(url).catch(() => {})
       } else if (action === 'web.home') {
-        record.webHome = true
-        record.webError = ''
-        record.webFavicon = ''
-        record.webFaviconFor = ''
-        hideWebContent(record)
+        tab.home = true
+        tab.error = ''
+        tab.favicon = ''
+        tab.faviconFor = ''
+        syncWebVisibility(record)
         pushWebState(pluginId, record)
       } else if (action === 'web.back') {
         if (wc.navigationHistory.canGoBack()) {
-          showWebContent(record)
-          record.webHome = false
+          tab.home = false
+          syncWebVisibility(record)
           wc.navigationHistory.goBack()
         }
       } else if (action === 'web.forward') {
         if (wc.navigationHistory.canGoForward()) {
-          showWebContent(record)
-          record.webHome = false
+          tab.home = false
+          syncWebVisibility(record)
           wc.navigationHistory.goForward()
         }
       } else if (action === 'web.reload') {
-        if (!record.webHome) wc.reload()
+        if (!tab.home) wc.reload()
       } else if (action === 'web.cover') {
         // 页面要在网页区域上画浮层（地址栏的最近访问列表）：临时把网页视图摘下来，
-        // 关掉再挂回去。与 web.home 不同，`webHome` 不变——页面仍是「正在浏览」的那一页，
-        // 只是暂时让位；摘下来的视图还活着，滚动位置与登录态都不受影响。
-        if (path && typeof path === 'object' && path.cover === false) {
-          if (!record.webHome) showWebContent(record)
-        } else {
-          hideWebContent(record)
-        }
+        // 关掉再挂回去。与 web.home 不同，标签页仍是「正在浏览」的那一页，只是暂时让位；
+        // 摘下来的视图还活着，滚动位置与登录态都不受影响。
+        record.cover = !(path && typeof path === 'object' && path.cover === false)
+        syncWebVisibility(record)
       } else if (action === 'web.favicon') {
         if (!allowedWebUrl(url) && !inlineIconDataUrl(url))
           throw new Error('只允许有效的 HTTP(S) 图标地址')
-        return { dataUrl: (await webIcons(record).load(url)) ?? '' }
+        return { dataUrl: (await webIcons(record)?.load(url)) ?? '' }
       } else throw new Error('不支持的网页动作')
       return {}
     }
