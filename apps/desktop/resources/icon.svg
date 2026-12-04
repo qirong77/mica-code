@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-labelledby="title">
   <title id="title">Mica · 三段折线 M</title>
-  <rect width="64" height="64" rx="14" fill="#2A5FE0"/>
+  <rect width="64" height="64" rx="14" fill="#668CE9"/>
   <path d="M12 49V15h9l11 15 11-15h9v34H43V31L32 46 21 31v18Z" fill="#FFFFFF"/>
-  <path d="M12 15h9l11 15-6 8-14-19ZM43 15h9L38 38l-6 8 11-15Z" fill="#BFD3FF" fill-opacity=".72"/>
+  <path d="M12 15h9l11 15-6 8-14-19ZM43 15h9L38 38l-6 8 11-15Z" fill="#C5D3F7" fill-opacity=".64"/>
 </svg>
