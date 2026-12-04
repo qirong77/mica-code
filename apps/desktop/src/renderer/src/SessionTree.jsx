@@ -37,6 +37,7 @@ import {
 } from './session-dnd'
 import { groupRecentRows } from './recent-buckets'
 import {
+  SESSION_FILTER_MODES,
   cwdLabel,
   filterByCwd,
   filterDrafts,
@@ -97,6 +98,10 @@ import {
   sessionTimeSinceMs,
   tokenizeSearchQuery
 } from './session-search'
+
+const QUICK_TIME_RANGES = SESSION_FILTER_MODES.filter((mode) =>
+  ['4h', '12h', '24h', '3d', '7d'].includes(mode.id)
+)
 
 // 会话详情弹窗复用 Stats 页的组件，按需加载——stats 目录的代码不进启动路径。
 const SessionDetailModal = lazyView(
@@ -1986,7 +1991,6 @@ export function SessionTree({
             )}
             {/* 与 Connections 一样贴在侧栏右边展开，卡片自己承接表面与滚动。 */}
             <SessionFilterPopover
-              filterMode={filterMode}
               machines={machines}
               localMachineId={localMachineId}
               machineId={machineFilter}
@@ -1994,7 +1998,6 @@ export function SessionTree({
               cwdChoices={cwdChoices}
               filterActive={filterActive}
               filterSummary={filterSummary}
-              onChooseFilter={chooseFilter}
               onCwdFilterChange={(cwd) =>
                 updateTreeState({ cwdFilter: cwd, filterLimit: SESSION_TREE_FILTER_PREVIEW_LIMIT })
               }
@@ -2004,6 +2007,20 @@ export function SessionTree({
               onNewMachine={onNewMachine}
               onReset={clearFilters}
             />
+          </div>
+          <div className="session-filter-time-tags" role="group" aria-label="时间范围">
+            {QUICK_TIME_RANGES.map((mode) => (
+              <button
+                key={mode.id}
+                type="button"
+                className="session-filter-time-tag"
+                aria-pressed={filterMode === mode.id}
+                title={`最近 ${mode.label}内更新过的会话，再次点击取消筛选`}
+                onClick={() => chooseFilter(filterMode === mode.id ? 'all' : mode.id)}
+              >
+                {mode.label}
+              </button>
+            ))}
           </div>
           {searching && (
             <div

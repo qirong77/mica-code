@@ -1,0 +1,17 @@
+{
+  "id": "scheduled-tasks",
+  "name": "Scheduled Tasks",
+  "icon": "clock",
+  "version": "1.0.0",
+  "description": "在指定的工作目录定时运行 Mica，查看下一次执行时间、运行记录与结果会话。",
+  "author": "Mica Code",
+  "main": "index.ts",
+  "assets": ["README.md"],
+  "mica": { "apiVersion": 1 },
+  "desktop": {
+    "entry": { "label": "Scheduled Tasks" },
+    "page": { "title": "定时任务" },
+    "background": true,
+    "backgroundSessions": true
+  }
+}

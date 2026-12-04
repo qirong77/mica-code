@@ -23,6 +23,7 @@ export const httpRoutes: Record<ConfigWebActionName, HttpRoute> = {
   createRole: { method: 'POST', path: '/api/files/role' },
   writeRole: { method: 'PUT', path: '/api/files/role' },
   deleteRole: { method: 'DELETE', path: '/api/files/role' },
+  writeDefaultRole: { method: 'PUT', path: '/api/details/default-role' },
   readPluginsDetails: { method: 'GET', path: '/api/details/plugins' },
   readPluginStatusRows: { method: 'GET', path: '/api/details/plugin-status' },
   setPluginEnabled: { method: 'PUT', path: '/api/details/plugins' },

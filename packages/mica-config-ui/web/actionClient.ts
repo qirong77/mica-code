@@ -28,6 +28,7 @@ export function createConfigDataClient(invoke: Invoke): DataClient {
     createRole: (name, content = '') => invoke('createRole', { name, content }),
     writeRole: (name, content) => invoke('writeRole', { name, content }),
     deleteRole: (name) => invoke('deleteRole', { name }),
+    writeDefaultRole: (name) => invoke('writeDefaultRole', { name }),
     readPluginsDetails: () => invoke('readPluginsDetails'),
     readPluginStatusRows: (id) => invoke('readPluginStatusRows', { id }),
     setPluginEnabled: (id, enabled) => invoke('setPluginEnabled', { id, enabled }),

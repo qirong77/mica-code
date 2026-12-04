@@ -13,7 +13,7 @@ export interface ApplicationService {
   append(id: string, body: Record<string, unknown>): Promise<unknown>;
   usage(id: string, body: Record<string, unknown>): Promise<unknown>;
   compact(id: string, body: Record<string, unknown>): Promise<unknown>;
-  checkpoint(id: string, body: Record<string, unknown>): Promise<unknown>;
+  checkpoint(id: string, body: Record<string, unknown>, ack?: 'revision'): Promise<unknown>;
   changes(query: { cursor?: string; limit?: number }): Promise<unknown>;
   putObject(data: Uint8Array, metadata: { mimeType?: string; operationId?: string }): Promise<unknown>;
   getObject(hash: string): Promise<{ data: Uint8Array; mimeType?: string }>;
@@ -89,7 +89,7 @@ export function createApplicationService(repository: SessionRepository, objects:
     append: (id, body) => repository.append(command(id, body)),
     usage: (id, body) => repository.recordUsage(command(id, body)),
     compact: (id, body) => repository.compact(command(id, body)),
-    checkpoint: (id, body) => repository.checkpoint(command(id, body)),
+    checkpoint: (id, body, ack) => repository.checkpoint(command(id, body), ack),
     async changes(query) {
       return repository.listChanges(query);
     },

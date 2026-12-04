@@ -42,7 +42,11 @@
   按加载清空就等于把这个站点的图标永久丢掉（实测 `/zencode/` 即如此：图标先到、随后被抹掉、
   再也没回来）。地址变了，旧图标自然不再匹配，无需显式清理。
 - 启动器 `background: true` 的后端在启用时初始化，不随窗口隐藏停止；运行时提供私有数据目录、
-  100ms 起的 `background` 调度、健康报告与绑定身份的原生窗口控制。`shortcutSetting` 让快捷键跟随插件设置即时重注册。
+  100ms 起的 `background` 调度、健康报告与绑定身份的原生窗口控制。声明
+  `desktop.backgroundSessions: true` 的后台还能调用 `ctx.sessions.run({cwd,prompt},{signal})`：
+  宿主用 `host/chat.js` 的 `runPluginSession` 开一条普通新会话，走同一套 app-server / turn lease /
+  模型与会话持久化，不挂 renderer sender；`Scheduled Tasks` 的到点执行就走这条链路。
+  `shortcutSetting` 让快捷键跟随插件设置即时重注册。
 
 | 层                    | 职责                                                                    |
 | --------------------- | ----------------------------------------------------------------------- |
@@ -102,7 +106,7 @@
 - `run.events` / `run.prompt` 每轮重置；恢复先用 `historyBeforeRunReplay` 裁掉本轮已保存回答再重放。
 - 另一个本机进程持有会话 lease 时，可见页通过 `chat:follow` 只读跟随，不启动宿主、不接管发送、停止或答题。回复显示在正文，最近的思考与工具状态进回合日志；提问只提示去原窗口回答。客户端约每 400ms 读一次，有变化才取内容，只在存档变化时刷新已加载的历史范围。没有实时快照的执行端按较慢节奏跟随已保存进度；断线保留最后画面、退避重试，轮次结束后从正式存档恢复。分享凭据不开放这条通道。
 - 每次模型请求后立即转发 usage；实时 usage 不改 turnState / updatedAt。
-- 普通会话首开 / SSE 恢复由 `chat:restore` 一次回历史页、元数据和运行态：历史与元数据复用同一份会话读取，先投影历史，再取运行态，页面仍按序合并读取期间的事件。Share 视图、分页与特殊补读保留独立读接口。`chat:history-page` 默认最近约 80 条并按用户轮次边界扩展；宿主用当前 run 的原始 prompt 覆盖同轮多次 steer 的情况。响应包含 rows/start/end/total/noticeOffset/startCursor/nextBefore/reset，游标校验历史前缀哈希，追加兼容、改写失效。顶部按页前插并补偿高度，实时尾部不替换；缓存只额外交接范围元信息。重连/结束补读刷新已加载范围，`session_history_replaced` 事件也只携带 `historyPage`；全文查找显式补齐缺失历史后才显示结果。全量 `chat:history` 留给确实需要完整内容的调用，不作为分页失败回退。没有改存储格式。
+- 普通会话首开 / SSE 恢复由 `chat:restore` 一次回历史页、元数据和运行态：历史与元数据复用同一份会话读取，先投影历史，再取运行态，页面仍按序合并读取期间的事件。Share 视图、分页与特殊补读保留独立读接口。`chat:history-page` 默认最近约 80 条并按用户轮次边界扩展；宿主用当前 run 的原始 prompt 覆盖同轮多次 steer 的情况。响应包含 rows/start/end/total/noticeOffset/startCursor/nextBefore/reset，游标校验历史前缀哈希，追加兼容、改写失效。顶部按页前插并补偿高度，实时尾部不替换；缓存只额外交接范围元信息。重连/结束补读刷新已加载范围，`session_history_replaced` 事件携带替换后的 `historyPage` 与匹配的 meta；即使改写由另一条维护宿主完成，页面也按 sessionId 接收，不按 host id 丢弃。全文查找显式补齐缺失历史后才显示结果。全量 `chat:history` 留给确实需要完整内容的调用，不作为分页失败回退。没有改存储格式。
 - 部分页中收到带 command 的 notice 替换时主动合并一次 resync：删除可能发生在未加载前缀，必须从持久化重建全局 noticeIndex。等待重读期间的同槽位更新也不能覆盖另一个 command 的通知。
 - 会话恢复队列在可见页签读取。重连期间隐藏的页签各记一次待恢复，切回时补读。单次会话读取含正文限时 12 秒，失败显示原因和重试，瞬态故障按 1 / 3 / 10 秒间隔自动补读。手动重试可跳过等待。已显示的历史留在屏幕上，成功后清除错误，卸载时取消在途恢复与分页读取。
 - 会话读取按存储 revision/签名合并在途请求并短时缓存投影；本地 SQLite 直接返回投影，云端首屏使用轻量 history + meta 接口。读取出错的既有会话显示错误，正在运行且尚待首次 checkpoint 的会话可从运行态恢复。历史消费 pi-ai `toolCall` / `toolResult`，各协议均支持思考 checkpoint。
@@ -163,7 +167,7 @@
 
 ## 设备注册（mica-server）
 
-`mica-server` 是配置插件，只提供 `serverUrl` 与 `machineName`。点击「连接」时用本机稳定 ID 调用
+`mica-server` 是配置插件，只提供 `serverUrl`、`machineName` 与「不上传图片与文件」（`skipMediaUpload`）。点击「连接」时用本机稳定 ID 调用
 `POST /v1/machines/register`；服务端按规范化名称保证唯一，同机重连幂等，重命名冲突保留旧名并返回
 `machine_name_conflict`。插件不保存或发送 token、不执行同步或远程会话，setup 也不会自动切换存储。
 留空 `serverUrl` 表示本地 SQLite；地址或名称出错时在设置页修正后重新连接。
@@ -237,7 +241,7 @@
 - Pinned / Projects / Recent 互斥，归属经 `stats:move-session`；拖放判定在 `session-dnd.js`（`rowDropPosition` 的分档唯一实现：中间一半 = 嵌套 / 进入，上下各四分之一 = 插到前后，不认修饰键；分组行不许嵌套时（拖到自己的父分组、或自己的子树）中间一半退回插到前后，任何一行都不做无反应的死区）。分组行与会话行同一套落点规则：拖到分组中间变成它的子分组、拖到会话中间成为它的子会话、分组拖到会话行等于挪进会话所在的分组，拖到上下边缘排序——分组顺序在 Projects 的 groups 数组里，会话的手动顺序在 `userData/session-sort.json`（`pinned` / `project:<groupId>` 各自一份，跨工作目录也能排）。Recent 按时间排、不参与手动排序，只接嵌套与「拖去别的分区 / 分组」。**子会话行不能被拖**（`draggable` 为假，`resolveDrop` 也直接返回 null）：它的位置由父会话决定，拖走就会把父子关系拆散、树跟着乱。落点提示不用描边或单边高亮：进入用整行浅底（`bg-info/20!`，必须带 `!`——行自己的 `hover:bg-overlay` 优先级更高，不加就整行看不出变化），插到前后用行间一条圆角细条（`DropBar`）。
 - 拖拽规则提示用 sticky 头部内的绝对定位浮层，并设 `pointer-events-none`；起拖不能改变列表高度或遮挡落点，否则顶部短距离拖动会因源行下移而落回自身。
 - 会话行共用操作列/图标列/名称栅格；状态优先级沿用 `session-state.js`，点击会话清除当前错误红点，后续新错误仍可提醒；已确认的中断状态仅在当前页面内记忆。
-- 侧栏筛选是一张 360px 的 `SidebarCardPopover` 卡片，位置、表面、边界和留白与 Connections 一致：贴侧栏右缘、与漏斗按钮顶部对齐。面板分三块——机器、时间档、项目；机器下拉默认包含全部机器，勾选「仅本机」后才排除其他机器创建的会话。三个 `Select` 的弹层挂回卡片，避免指针移入下拉时把卡片关掉。筛选开合只存在组件状态，时间/项目/机器选择等持久值存在 ui-state 的 `sessionTreeSearch`。筛选生效时漏斗显示主题色高亮和摘要；时间窗或项目筛选生效时列表平铺，否则保持 Pinned / Projects / Recent。纯逻辑统一在 `renderer/src/session-filter.js`。
+- 时间快捷标签常驻侧栏搜索框下方，与搜索框一起固定在列表顶部；默认宽度排成一行，窄侧栏按整枚换行，粗指针设备加大点按高度。时间档互斥，再点当前档恢复全部时间。机器、项目与重置留在 360px 的 `SidebarCardPopover` 卡片（手机端在触发器下方展开）；两个 `Select` 的弹层挂回卡片，避免指针移入下拉时把卡片关掉。筛选开合只存在组件状态，时间/项目/机器选择等持久值存在 ui-state 的 `sessionTreeSearch`。筛选生效时漏斗显示主题色高亮和摘要；时间窗或项目筛选生效时列表平铺，否则保持 Pinned / Projects / Recent。纯逻辑统一在 `renderer/src/session-filter.js`。
 - 每个会话行右端都显示最近结束时间，只有 Recent 额外带目录名；Recent 之外的 Pinned / Projects 只在 24 小时内活跃过时给时间（`relative-time.js` 的 `activeTimeLabel`），否则整列都是 15d / 4d 的噪声。分组行只有**折叠时**才在右端留这个 24 小时内的相对时间（展开时下面每个子行各有自己的时间），从不画条数；分区标题右端两样都不画（条数与精确时刻只进 tooltip，`collectGroupDigests` 汇总子树）。
 - 会话右键菜单 = 固定项（Fork / 改名 / 标记 / 删除等；Fork 复用 `chat:fork`）+ 插件动作：插件项来自清单 `desktop.sessionMenu`，由 `renderer/src/session-menu-plugins.js` 收集（读 `readPluginsDetails`，用户插件也在里面），页面只转发 `pluginId + pluginAction` 到 `window.mica.chat.sessionMenuRun` → `chat:session-menu-run` → `mica/sessionMenu/run`；插件回的 `copyText` 由页面写剪贴板（`transport.js` 的 `copyText`），`message` 进顶部通知。没开过标签页的会话按需起一个 app-server 取快照，不需要页面先有 chat run。
 - 会话行右键与对话区右键（`ChatView` 的 `ChatContextMenu`）用的是同一份插件项和同一个执行器 `runSessionMenuPluginAction`：两处各写一遍会让同一个插件在两个入口表现不一样；哪一处出现哪一项由清单 `surface` 决定（`sidebar` 侧栏会话行 / `chat` 对话区，省略＝两处都出，取项时在 `session-menu-plugins.js` 里过滤，会话压缩的唯一动作只标了 `chat`）。插件项默认插在「分享链接」之后、Clear 之前（危险项永远排最后），清单写了 `position: "top"` 的（会话压缩）反过来摆在菜单最上面、与其余项之间隔一条分隔线；没有会话时禁用。图标同理来自清单：每一项可以用 `icon` 声明自己的图标名（`session-menu-plugins.js` 传名字，`ChatContextMenu` 用 `resolvePluginIcon` 取组件），省略才回落到插件图标，都省略时用拼图占位。对话区点插件动作立即落「正在…」notice，回包后原位更新；压缩推送历史替换期间保留这条进度。侧栏那处结果进顶部通知。固定项里还有一个「查看详情」，和侧栏会话行的「查看详情」是同一个弹窗（按需加载的 `stats/SessionDetailModal`，含用量页签）；两个入口渲染同一个组件，不要为其中一处另写一份详情。

@@ -3,7 +3,9 @@ import { createServer, type Server } from 'node:http';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ToolBackgroundStart } from '../ToolBackgroundStart.js';
+import { getTaskMetaPath, getTaskOutputPath, killBackgroundTask } from '../ToolRunShellBackground.js';
 import { ToolWaitFor } from '../ToolWaitFor.js';
 import { clearWaitRecords, listActiveWaits, listWaitRecords, pruneWaitRecords } from '../waitFor/registry.js';
 
@@ -418,6 +420,74 @@ describe('wait_for http and port conditions', () => {
 });
 
 describe('wait_for duration and abort', () => {
+  it('caps initial and resumed observations while retaining the original duration target', async () => {
+    vi.useFakeTimers();
+    try {
+      const first = tool.execute({ kind: 'duration', seconds: 420, poll_interval_ms: 60_000 });
+      await vi.advanceTimersByTimeAsync(179_999);
+      expect(listActiveWaits()).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(listActiveWaits()).toHaveLength(0);
+      const result = await first;
+      expect(parseField(result, 'status')).toBe('timeout');
+      expect(result).toContain('3 分钟');
+      expect(result).toContain('告知用户');
+
+      const wait_id = parseWaitId(result);
+      const resumed = tool.execute({ wait_id, timeout_ms: 3_600_000 });
+      await vi.advanceTimersByTimeAsync(180_000);
+      expect(listActiveWaits()).toHaveLength(0);
+      expect(parseField(await resumed, 'status')).toBe('timeout');
+      const last = tool.execute({ wait_id });
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(parseField(await last, 'status')).toBe('satisfied');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('releases a slow in-flight probe at the deadline without accepting a late baseline', async () => {
+    vi.useFakeTimers();
+    const late = Promise.withResolvers<Response>();
+    const fetch = vi.spyOn(globalThis, 'fetch').mockReturnValueOnce(late.promise);
+    try {
+      const pending = tool.execute({ kind: 'http', url: 'http://localhost/', until: 'body_changed', timeout_ms: 100 });
+      await vi.advanceTimersByTimeAsync(100);
+      expect(listActiveWaits()).toHaveLength(0);
+      expect(parseField(await pending, 'status')).toBe('timeout');
+      expect(fetch.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+      late.resolve(new Response('too late'));
+      await vi.advanceTimersByTimeAsync(1);
+      expect(listWaitRecords()[0]?.baseline).toEqual({});
+    } finally {
+      fetch.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it('leaves the background task running and returns its eventual nonzero exit on resume', async () => {
+    const started = await new ToolBackgroundStart().execute({
+      cwd: dir,
+      command: 'while [ ! -f finish ]; do sleep 0.05; done; exit 7',
+    });
+    const id = started.match(/\(id: (\w+)\)/)?.[1];
+    if (!id) throw new Error(started);
+    try {
+      const checkpoint = await tool.execute({ kind: 'task', task_id: id, timeout_ms: 100, ...FAST });
+      expect(parseField(checkpoint, 'status')).toBe('timeout');
+      expect(checkpoint).toContain(`background_tasks_read({ task_id: "${id}" })`);
+      writeFileSync(path.join(dir, 'finish'), '');
+      const done = await tool.execute({ wait_id: parseWaitId(checkpoint), timeout_ms: 5_000 });
+      // `satisfied` means the observed task ended, not that it succeeded.
+      expect(parseField(done, 'status')).toBe('satisfied');
+      expect(done).toContain('exit_code=7');
+    } finally {
+      await killBackgroundTask(id, 'SIGKILL', 0);
+      rmSync(getTaskOutputPath(id), { force: true });
+      rmSync(getTaskMetaPath(id), { force: true });
+    }
+  });
+
   it('returns a model-facing queued result without cancelling the observed process', async () => {
     const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 2000)'], { stdio: 'ignore' });
     let notify: (() => void) | undefined;

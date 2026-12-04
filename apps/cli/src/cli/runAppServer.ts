@@ -560,7 +560,10 @@ export async function runAppServer(options: AppServerOptions): Promise<void> {
     });
     // A command-line capability applies to this connection. Child app-servers require their own client.
     const desktopHost = process.env.MICA_PLUGIN_DESKTOP_HOST === '1';
-    const askHost = desktopHost || options.askHost === true;
+    // 定时任务这类无人值守的一轮没有页面能回答问题：即使由桌面端 spawn，
+    // 也不要把 `ctx.ask` 打开，否则 ask 插件会等到超时才继续。
+    const unattended = process.env.MICA_PLUGIN_UNATTENDED === '1';
+    const askHost = !unattended && (desktopHost || options.askHost === true);
     pluginHost = createHeadlessPluginHost({
       runtimeOverride,
       hooks,

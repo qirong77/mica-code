@@ -11,12 +11,11 @@ import {
 import { WAIT_KINDS, type NormalizedWaitCondition, type WaitKind } from './waitFor/types.js';
 import { truncateDisplayText } from './utils/display.js';
 
-const DEFAULT_TIMEOUT_MS = 180_000;
-const MAX_TIMEOUT_MS = 1_800_000;
+const OBSERVATION_LIMIT_MS = 3 * 60_000;
+const OBSERVATION_LIMIT_LABEL = `${OBSERVATION_LIMIT_MS / 60_000} 分钟`;
+// 目标总时长不是观察窗口：kind=duration 的长等待靠多次续等完成。
+const MAX_DURATION_SECONDS = 86_400;
 const MIN_POLL_INTERVAL_MS = 50;
-
-const DEFAULT_TIMEOUT_LABEL = `${DEFAULT_TIMEOUT_MS / 1000}s`;
-const MAX_TIMEOUT_LABEL = `${MAX_TIMEOUT_MS / 1000}s`;
 
 const DEFAULT_POLL_INTERVAL_MS: Record<WaitKind, number> = {
   task: 250,
@@ -49,7 +48,7 @@ const DESCRIPTION = [
   '',
   '`changed` / `stdout_changed` / `body_changed` 的基线取自**第一次轮询**，只反映那之后的变化。所以「先 `run_shell` 写完，再等它变化」必然等不到（基线已经是写后的状态）——这种情况用 `matches` 检查写出的内容，或把等待和写入放进同一条消息。',
   '',
-  `超时不算失败：timeout_ms（默认 ${DEFAULT_TIMEOUT_LABEL}，最大 ${MAX_TIMEOUT_LABEL}）内条件没成立就返回 status=timeout 与一个 wait_id，带上同一个 wait_id 再调用一次即可继续等待——观察基线保留、不重新计时。条件何时成立无法预估时可以放心用默认预算 + 续等，而不是一次把 timeout_ms 开到上限。`,
+  `每次调用（含续等）最多观察 ${OBSERVATION_LIMIT_LABEL}。到期仍未观察到条件成立，返回 status=timeout 和 wait_id，只结束本次等待，不终止被观察的任务。先检查状态和日志，告知用户进展或异常；确认正常且仍需等待时，再用同一个 wait_id 和合适的 timeout_ms 续等，保留原观察基线。`,
   '轮询本身失败（连不上、命令起不来）只记进 last error，不代表条件不成立。',
   '参数类错误（未知 task_id、非法正则、路径越权）不同：它不会因为多等一会儿而消失，所以立刻返回 status=failed，修正后重新调用，不要续等。',
   'reason：一句话说明为什么要等（人读），会显示在客户端的「等待中」列表上。可选，但建议每次都写——尤其 duration 这种「等一段时间」的等待，条件标签本身说不清在等什么。',
@@ -72,7 +71,7 @@ export class ToolWaitFor extends MicaTool {
           wait_id: { type: 'string', description: '续等/查询同一条等待时传入它上次返回的 id（保留原来的观察基线）。' },
           timeout_ms: {
             type: 'number',
-            description: `本次调用的等待预算，默认 ${DEFAULT_TIMEOUT_LABEL}，最大 ${MAX_TIMEOUT_LABEL}。传 0 表示只做一次立即检查。`,
+            description: `本次观察的毫秒数，默认 ${OBSERVATION_LIMIT_MS}，更大的值也按 ${OBSERVATION_LIMIT_LABEL} 处理。传 0 表示只探测一次，不轮询。`,
           },
           poll_interval_ms: { type: 'number', description: '轮询间隔毫秒；默认按 kind 取值，最小 50。' },
           reason: {
@@ -150,12 +149,14 @@ export class ToolWaitFor extends MicaTool {
     const signal = callbacks?.signal;
     // Only task/pid observation can yield. A command probe can own a child
     // process, and generic readiness predicates do not identify a background job.
-    const subscribe = timeoutMs > 0 && (record.kind === 'task' || record.kind === 'process')
-      ? callbacks?.onAfterIterationInputQueued
-      : undefined;
+    const subscribe =
+      timeoutMs > 0 && (record.kind === 'task' || record.kind === 'process')
+        ? callbacks?.onAfterIterationInputQueued
+        : undefined;
     const yieldWait = subscribe ? new AbortController() : undefined;
     const unregister = yieldWait && subscribe?.(() => yieldWait.abort());
-    const wakeSignal = signal && yieldWait ? AbortSignal.any([signal, yieldWait.signal]) : signal ?? yieldWait?.signal;
+    const wakeSignal =
+      signal && yieldWait ? AbortSignal.any([signal, yieldWait.signal]) : (signal ?? yieldWait?.signal);
     try {
       return await this.poll(record, callbacks, timeoutMs, wakeSignal, yieldWait?.signal);
     } finally {
@@ -173,15 +174,11 @@ export class ToolWaitFor extends MicaTool {
     const signal = callbacks?.signal;
     // timeout_ms=0 就是「只做一次立即检查」：截止时间落在当下，循环轮询一次后
     // 走 timeout 分支返回。
-    record.deadline = Date.now() + timeoutMs;
+    const deadline = Date.now() + timeoutMs;
+    record.deadline = deadline;
 
     for (;;) {
-      if (signal?.aborted) {
-        settleWaitRecord(record, 'aborted');
-        return formatResult(record, {
-          hint: `等待被中断（turn 被中止）；后台任务或进程没有被取消，需要时用 wait_for({ wait_id: "${record.id}" }) 续等。`,
-        });
-      }
+      if (signal?.aborted) return formatAbortedResult(record);
 
       // Probe once before yielding so invalid/already-finished jobs still get
       // their ordinary result. On later wake-ups, do not poll again just to yield.
@@ -189,13 +186,18 @@ export class ToolWaitFor extends MicaTool {
 
       let satisfied = false;
       try {
-        const probe = await probeCondition({
-          condition: record.condition,
-          baseline: record.baseline,
-          startedAt: record.createdAt,
-          signal,
-          pathContext: callbacks?.context,
-        });
+        const probe = await probeWithinWindow(
+          {
+            condition: record.condition,
+            baseline: record.baseline,
+            startedAt: record.createdAt,
+            signal,
+            pathContext: callbacks?.context,
+          },
+          timeoutMs > 0 ? deadline : undefined,
+        );
+        if (signal?.aborted) return formatAbortedResult(record);
+        if (!probe) return formatTimeoutResult(record, timeoutMs);
         record.polls += 1;
         if (probe.detail) record.detail = probe.detail;
         if (probe.error) record.error = probe.error;
@@ -211,12 +213,7 @@ export class ToolWaitFor extends MicaTool {
         record.error = error instanceof Error ? error.message : String(error);
       }
 
-      if (signal?.aborted) {
-        settleWaitRecord(record, 'aborted');
-        return formatResult(record, {
-          hint: `等待被中断（turn 被中止）；后台任务或进程没有被取消，需要时用 wait_for({ wait_id: "${record.id}" }) 续等。`,
-        });
-      }
+      if (signal?.aborted) return formatAbortedResult(record);
 
       if (satisfied) {
         record.error = undefined;
@@ -226,13 +223,8 @@ export class ToolWaitFor extends MicaTool {
 
       if (yieldSignal?.aborted) return formatQueuedResult(record);
 
-      const remaining = record.deadline - Date.now();
-      if (remaining <= 0) {
-        settleWaitRecord(record, 'timeout');
-        return formatResult(record, {
-          hint: `条件尚未成立。用 wait_for({ wait_id: "${record.id}" }) 继续等待（保留观察基线，不重新计时），或增大 timeout_ms。`,
-        });
-      }
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) return formatTimeoutResult(record, timeoutMs);
 
       await sleepAbortable(Math.min(record.pollIntervalMs, remaining), wakeSignal);
     }
@@ -240,10 +232,7 @@ export class ToolWaitFor extends MicaTool {
 
   private parseInput(input: ToolInput): ParsedWaitInput {
     const waitId = readString(input.wait_id);
-    let timeoutMs =
-      input.timeout_ms === undefined || input.timeout_ms === null
-        ? DEFAULT_TIMEOUT_MS
-        : clamp(readNumber(input.timeout_ms) ?? DEFAULT_TIMEOUT_MS, 0, MAX_TIMEOUT_MS);
+    const timeoutMs = clamp(readNumber(input.timeout_ms) ?? OBSERVATION_LIMIT_MS, 0, OBSERVATION_LIMIT_MS);
     const kindHint = readString(input.kind)?.toLowerCase();
     if (kindHint && !WAIT_KINDS.includes(kindHint as WaitKind)) {
       return { ok: false, message: `未知的 kind：${kindHint}（可用 ${WAIT_KINDS.join('|')}）` };
@@ -263,18 +252,6 @@ export class ToolWaitFor extends MicaTool {
     if (!kindHint) return { ok: false, message: '需要提供 kind，或提供上次返回的 wait_id 续等' };
     const normalized = normalizeCondition(kindHint as WaitKind, input);
     if (!normalized.ok) return { ok: false, message: normalized.message };
-    if (normalized.condition.kind === 'duration') {
-      const needed = normalized.condition.seconds * 1000;
-      if (needed > MAX_TIMEOUT_MS) {
-        return {
-          ok: false,
-          message: `kind=duration 的 seconds 最多 ${MAX_TIMEOUT_MS / 1000} 秒（受 timeout_ms 上限约束）。更长的等待请改用具体条件（command/http/port/file）。`,
-        };
-      }
-      // 只用了默认预算时才替它兜住 N 秒；显式传了 timeout_ms 就尊重它
-      // （传 0 的语义是「只做一次立即检查」）。
-      if (needed > timeoutMs && input.timeout_ms === undefined) timeoutMs = needed + 1_000;
-    }
     return {
       ok: true,
       mode: 'create',
@@ -365,7 +342,7 @@ function normalizeCondition(
   if (kind === 'duration') {
     const seconds = readNumber(input.seconds);
     if (seconds === undefined || seconds < 0) return { ok: false, message: 'kind=duration 需要提供非负的 seconds' };
-    return { ok: true, condition: { kind: 'duration', seconds: clamp(seconds, 0, 86_400) } };
+    return { ok: true, condition: { kind: 'duration', seconds: clamp(seconds, 0, MAX_DURATION_SECONDS) } };
   }
 
   if (kind === 'port') {
@@ -508,6 +485,58 @@ function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
+/** 网络/命令探测可能跨过截止时间。到点只取消本次探测，不等其资源清理，更不触碰被观察的后台任务。 */
+async function probeWithinWindow(params: Parameters<typeof probeCondition>[0], deadline?: number) {
+  const kind = params.condition.kind;
+  if (deadline === undefined || (kind !== 'command' && kind !== 'http' && kind !== 'port'))
+    return probeCondition(params);
+  const remaining = deadline - Date.now();
+  if (remaining <= 0) return undefined;
+
+  const controller = new AbortController();
+  const signal = params.signal ? AbortSignal.any([params.signal, controller.signal]) : controller.signal;
+  // 探测清理可能晚于返回；不能让迟到的输出覆盖下一次续等的基线。
+  const baseline = { ...params.baseline };
+  const expired = Promise.withResolvers<undefined>();
+  const timer = setTimeout(() => {
+    expired.resolve(undefined);
+    controller.abort();
+  }, remaining);
+  try {
+    const probe = await Promise.race([probeCondition({ ...params, baseline, signal }), expired.promise]);
+    if (probe) Object.assign(params.baseline, baseline);
+    return probe;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function formatTimeoutResult(record: WaitRecord, timeoutMs: number): string {
+  settleWaitRecord(record, 'timeout');
+  const resume = `wait_for({ wait_id: "${record.id}" })`;
+  if (timeoutMs === 0)
+    return formatResult(record, { hint: `本次只探测了一次，尚未观察到条件成立。需要继续等待时用 ${resume}。` });
+  const window = timeoutMs === OBSERVATION_LIMIT_MS ? OBSERVATION_LIMIT_LABEL : formatElapsed(timeoutMs);
+  const check =
+    record.condition.kind === 'task'
+      ? `用 background_tasks_read({ task_id: "${record.condition.taskId}" }) 检查任务状态和最近输出`
+      : '检查相关状态和日志';
+  const observationMessage =
+    timeoutMs === OBSERVATION_LIMIT_MS
+      ? `超过 ${OBSERVATION_LIMIT_LABEL} 仍未结束或条件仍未成立，请检测状态是否正常并告知用户。`
+      : `本次已观察 ${window}，条件仍未成立，请检测状态是否正常并告知用户。`;
+  return formatResult(record, {
+    hint: `${observationMessage} 只结束了等待，未终止后台任务或进程。${check}；只有状态正常且仍需等待时，才用 ${resume} 继续等待，按预计剩余时间设置 timeout_ms（最多 ${OBSERVATION_LIMIT_MS}）。`,
+  });
+}
+
+function formatAbortedResult(record: WaitRecord): string {
+  settleWaitRecord(record, 'aborted');
+  return formatResult(record, {
+    hint: `等待被中断（turn 被中止）；后台任务或进程没有被取消，需要时用 wait_for({ wait_id: "${record.id}" }) 续等。`,
+  });
+}
+
 function formatQueuedResult(record: WaitRecord): string {
   settleWaitRecord(record, 'input_queued');
   return formatResult(record, {
@@ -546,4 +575,3 @@ function formatResult(
   if (options.hint) lines.push(`hint: ${options.hint}`);
   return lines.join('\n');
 }
-

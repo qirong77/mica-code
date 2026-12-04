@@ -78,7 +78,11 @@ import {
 import { ChatLink, ChatPathContext, PathText, PathToken } from './PathToken'
 import { ChatFind } from './ChatFind'
 import { ChatPromptTimeline } from './ChatPromptTimeline'
-import { mergeRequestContext, mergeSavedContext, ownsContextUpdate } from './chat-context-meta.js'
+import {
+  mergeRequestContext,
+  mergeSavedContext,
+  ownsSessionProjectionUpdate
+} from './chat-context-meta.js'
 import { ChatContextUsage } from './ChatContextUsage'
 import {
   readCachedTranscript,
@@ -5526,7 +5530,11 @@ export function ChatView({
     // 所以「本会话的 run」在所有页面里都是同一个 node id，认领它就是认领本节点。
     const currentRunKey = () => nodeIdRef.current
     const offEvent = chat.onEvent(({ id, sequence, event }) => {
-      if (id !== currentRunKey() && !ownsContextUpdate(event, sessionIdRef.current)) return
+      // A maintenance action such as idle compaction can run in a temporary
+      // host whose id differs from this tab's resident host.  Persisted session
+      // projections are owned by sessionId, not by that transport id; otherwise
+      // the host's history/meta replacement notification is silently dropped.
+      if (id !== currentRunKey() && !ownsSessionProjectionUpdate(event, sessionIdRef.current)) return
       if (event?.type === 'session_context_updated') {
         if (sessionIdRef.current && event.sessionID !== sessionIdRef.current) return
         setMeta((previous) => mergeSavedContext(previous, event.meta))

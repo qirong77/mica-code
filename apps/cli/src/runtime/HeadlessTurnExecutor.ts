@@ -26,6 +26,7 @@ import {
 import { compactIdleSessionHistory } from '../agent/agentCompaction.js';
 import type { PluginTurnPrepareEvent } from '@packages/mica-plugin/index.js';
 import { readPromptControls } from '@packages/mica-config/promptControls.js';
+import { currentContextUsage } from '@packages/mica-context/contextUsage.js';
 import { LiveTurnProjection } from './LiveTurnProjection.js';
 
 export type HeadlessTurnStatus = 'completed' | 'aborted' | 'error';
@@ -614,6 +615,9 @@ export class HeadlessTurnExecutor {
             effort: before.effort,
           },
           current: { providerId: current.providerId, model: current.model, effort: current.effort },
+          inputSource: input.source,
+          previousTurnState: this.options.sessionController.getCurrentTurnState(),
+          contextTokens: () => currentContextUsage(current).totalTokens,
           compactHistory: async (options) => {
             this.throwIfTurnStopped(signal);
             const result = await compactIdleSessionHistory({
@@ -624,7 +628,7 @@ export class HeadlessTurnExecutor {
               // 而它们要等的下一轮保存才回来——中途崩溃就真丢了。
               conversationMessages: () => this.options.getConversationMessages?.() ?? agent.toConversationMessages(),
               ...options,
-              shouldApply: () => !signal.aborted,
+              shouldApply: () => !signal.aborted && options?.shouldApply?.() !== false,
             });
             this.throwIfTurnStopped(signal);
             // 结论原样交回去（applied 带 appliedModes，skipped 带真实原因）：插件要按

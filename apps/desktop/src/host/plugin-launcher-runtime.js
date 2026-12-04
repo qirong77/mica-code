@@ -3,6 +3,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { chmodSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { createPluginBackgroundScheduler } from '@packages/mica-plugin/PluginBackground.js'
+import { createPluginDataApi } from '@packages/mica-plugin/PluginData.js'
 import { createPluginHealthStore } from '@packages/mica-plugin/PluginHealth.js'
 import { createPluginLogger } from '@packages/mica-plugin/PluginLog.js'
 import { createPluginSettingsStore } from '@packages/mica-plugin/PluginSettings.js'
@@ -55,6 +56,7 @@ export function createPluginLauncherRuntime({
   home,
   readDisabled,
   control = null,
+  runSession = null,
   bindSessionList = null,
   logger = null
 }) {
@@ -102,6 +104,7 @@ export function createPluginLauncherRuntime({
       loading: null,
       sessionList: null,
       handler: null,
+      lifetime: new AbortController(),
       failedBackgroundTasks: new Set(),
       disposed: false
     }
@@ -168,10 +171,24 @@ export function createPluginLauncherRuntime({
       pluginId,
       dataDirectory,
       settings: { get: () => settings.get(), set: (values) => settings.set(values) },
+      ...(entry.manifest.desktopBackgroundSessions && typeof runSession === 'function'
+        ? {
+            sessions: {
+              run: ({ cwd, prompt }, { signal } = {}) => {
+                if (entry.disposed || entry.lifetime.signal.aborted || readDisabled().has(pluginId)) {
+                  return Promise.resolve({ status: 'aborted', sessionId: null, message: ENTRY_GONE })
+                }
+                const lifetime = entry.lifetime.signal
+                return runSession({ cwd, prompt }, { signal: signal ? AbortSignal.any([signal, lifetime]) : lifetime })
+              }
+            }
+          }
+        : {}),
       background: backgroundApi(entry),
       health: entry.health,
       readData: () => readPluginData(home, pluginId),
       writeData: (value, options) => writePluginData(home, pluginId, value, options),
+      documents: createPluginDataApi(home, pluginId).documents,
       control: (action, input) => runControl(pluginId, action, input),
       ...(entry.sessionList ? { sessionList: entry.sessionList.api } : {})
     }
@@ -216,8 +233,12 @@ export function createPluginLauncherRuntime({
         // Whatever the half-built backend registered must not outlive the failure.
         entry.sessionList?.dispose()
         entry.sessionList = null
+        entry.lifetime.abort()
         entry.scheduler.disposeAll()
-        if (!entry.disposed) entry.scheduler = createScheduler(entry)
+        if (!entry.disposed) {
+          entry.lifetime = new AbortController()
+          entry.scheduler = createScheduler(entry)
+        }
         throw error
       }
     })()
@@ -245,6 +266,7 @@ export function createPluginLauncherRuntime({
    */
   async function disposeEntry(entry) {
     entry.disposed = true
+    entry.lifetime.abort()
     entry.sessionList?.dispose()
     entry.sessionList = null
     entry.scheduler.disposeAll()

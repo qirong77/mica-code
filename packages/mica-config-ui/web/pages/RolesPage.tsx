@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { MarkdownEditor, type MarkdownEditorHandle } from '../../../mica-editor/index.js';
-import { createRole, deleteRole, readRolesDetails, writeRole } from '../api.js';
+import { createRole, deleteRole, readRolesDetails, writeDefaultRole, writeRole } from '../api.js';
 import { confirmDialog, promptDialog } from '../components/DialogHost.js';
 import { PageFrame } from '../components/PageFrame.js';
-import { Alert, Button, Empty, SaveStatus, Tag } from '../components/Ui.js';
+import { Alert, Button, Empty, SaveStatus, SettingRow, SettingsGroup, Tag } from '../components/Ui.js';
+import { SelectMenu } from '../components/SelectMenu.js';
 import { appIcons } from '../icons.js';
 import { ROLE_LABELS } from '../labels.js';
 import { useAutoSave } from '../useAutoSave.js';
@@ -47,6 +48,14 @@ export function RolesPage() {
   const RefreshIcon = appIcons.refresh;
   const AddIcon = appIcons.add;
   const TrashIcon = appIcons.trash;
+
+  async function selectDefaultRole(name: string) {
+    await runAction(async () => {
+      const next = await writeDefaultRole(name);
+      detailsRef.current = next;
+      setDetails(next);
+    });
+  }
 
   /**
    * 改动当场登记写盘。
@@ -210,6 +219,12 @@ export function RolesPage() {
         ) : !details ? null : details.roles.length === 0 ? (
           <Empty description="暂无 Role" />
         ) : (
+          <>
+          <SettingsGroup title="新会话默认 Role" description="只影响之后新建的会话；已有会话继续使用各自保存的 Role。">
+            <SettingRow label="默认 Role" hint="新建会话时自动使用">
+              <SelectMenu value={details.defaultRole} options={details.roles.map((role) => ({ value: role.name, label: role.name }))} ariaLabel="新会话默认 Role" onChange={(value) => void selectDefaultRole(value)} disabled={busy} />
+            </SettingRow>
+          </SettingsGroup>
           <div className="role-layout">
             <div className="role-list">
               {details.roles.map((role) => (
@@ -256,6 +271,7 @@ export function RolesPage() {
               </div>
             </div>
           </div>
+          </>
         )}
       </div>
     </PageFrame>

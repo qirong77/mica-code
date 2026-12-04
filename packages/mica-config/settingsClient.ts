@@ -1,5 +1,6 @@
 import { ensureSessionServiceRegistered, sessionServiceAuthHeaders, sessionServiceBaseUrl, sessionServiceConfig, sessionServiceEnabled } from './sessionServiceConfig.js';
 import { LocalSettingsError, readLocalSetting, writeLocalSetting } from './localSettings.js';
+import { fetchSessionService, readSessionServiceJson } from '@packages/mica-common/wireObfuscation.js';
 
 const KEY_PATTERN = /^[a-z][a-z0-9-]{0,63}$/;
 const REQUEST_TIMEOUT_MS = 10_000;
@@ -45,7 +46,7 @@ async function request(key: string, method: 'GET' | 'PUT', data?: object): Promi
   const serialized = data === undefined ? undefined : JSON.stringify(data);
   let response: Response;
   try {
-    response = await fetchImpl(url, {
+    response = await fetchSessionService(fetchImpl, url, {
       method,
       headers,
       redirect: 'error',
@@ -56,7 +57,7 @@ async function request(key: string, method: 'GET' | 'PUT', data?: object): Promi
     const reason = error instanceof Error ? error.message : String(error);
     throw new Error(`Settings service request failed (${url}): ${reason}`, { cause: error });
   }
-  const body = await response.json().catch(() => null) as SettingsResponse | null;
+  const body = await readSessionServiceJson<SettingsResponse>(response).catch(() => null);
   if (!response.ok || body?.ok !== true) {
     const error = body?.error;
     throw new SettingsServiceError(

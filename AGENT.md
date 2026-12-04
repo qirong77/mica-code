@@ -77,6 +77,7 @@ objects/<前两位>/<sha256>   明文对象文件（图片、大工具结果、�
 ### 3.2 客户端接入
 
 - 在「设置 → 插件 → mica-server」填写 `serverUrl` 与 `machineName`，无需 token。设备使用 `POST /v1/machines/register` 注册，名称由服务端保证唯一；名称不是身份凭据，仅适用于可信网络，不要将无鉴权端点暴露到公网。
+- 同一个插件里还有「不上传图片与文件」（`skipMediaUpload`，默认关）。打开后云端编码器不再上传图片或附件字节，只写一条 `localOnly` 占位 part，历史里显示「图片未上传」；超过 64 KiB 的文本与工具结果照旧上传。这个开关只管会话服务，模型请求仍按原样带图片。
 - 没有服务器地址时使用本地 SQLite；配置服务器后，会话与配置只走服务，连接失败也不回落本地。显式 `MICA_SESSION_SERVICE_URL` 可用于开发时覆盖地址。更改后重启宿主，使各入口使用同一存储后端。
 - 桌面端还要 `MICA_CLI_PATH` 指向本仓库的 CLI 入口；宿主会核对 app-server 声明的 `sessionStorage: cloud-sql-v1` capability。
 - 插件的 `serverUrl` 支持 HTTP 或 HTTPS 直连，不发送认证头。独立的 `MICA_SESSION_SERVICE_URL` 覆盖仍只允许 HTTPS 或回环 HTTP，可配 `MICA_SESSION_SERVICE_TOKEN`。

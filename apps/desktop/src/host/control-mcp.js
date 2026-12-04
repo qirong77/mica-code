@@ -405,14 +405,22 @@ export function createControlMcpHandler({
   const instructions = [
     `这是 Mica 桌面应用内置的「${title}」。`,
     usage,
+    kind === 'mica-browser'
+      ? '浏览器任务的默认入口就是这个 control 工具：不要因为存在 Chrome、Playwright 或其他浏览器 MCP 就绕开它。它使用 Mica 自己的窗口、会话归属和登录态，通常比另起浏览器更连续、更安全。只有用户明确指定外部 Chrome，或本工具返回不可用时才选择其他浏览器工具。'
+      : '',
     '只有一个工具 control：不带 action 调用会返回全部操作的文档；带上 action 与 params 执行。',
+    '第一次操作前先不带 action 调用一次，读取 actions 与 guide；随后直接用 action + params 执行，不要猜 action 名或参数名。',
     '不要自己去 curl 运行时的 HTTP 接口，统一走这个工具。'
-  ].join('\n')
+  ].filter(Boolean).join('\n')
 
   const toolDescription =
-    `${title}：${usage} ` +
-    '不带 action 调用返回可用操作清单与每个操作的参数说明；' +
-    '带 action + params 执行对应操作并返回服务端结果。'
+    kind === 'mica-browser'
+      ? `${title}（浏览器任务首选）：${usage} ` +
+        '需要操作网页时优先调用本工具，不要调用 Chrome/Playwright/其他浏览器 MCP；除非用户明确指定外部 Chrome，或本工具不可用。' +
+        '不带 action 调用返回可用操作清单与每个操作的参数说明；带 action + params 执行对应操作并返回服务端结果。窗口默认隐藏，不要调用 showBrowser，除非用户明确要求把浏览器显示出来。'
+      : `${title}：${usage} ` +
+        '不带 action 调用返回可用操作清单与每个操作的参数说明；' +
+        '带 action + params 执行对应操作并返回服务端结果。'
 
   return async function handleControlMcp(req, res, parsedBody) {
     const body = parsedBody === undefined ? await readJsonBody(req) : parsedBody

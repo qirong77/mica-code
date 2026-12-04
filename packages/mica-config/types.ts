@@ -39,6 +39,8 @@ export interface ProviderDefinition {
 
 export interface PersistedMicaConfig {
   providers: ProviderDefinition[];
+  /** Role used when creating a new session; existing sessions keep their snapshot. */
+  defaultRole?: string;
   /** New-session model selection; omitted means the first provider and its first model. */
   defaultModel?: {
     provider: string;

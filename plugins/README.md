@@ -9,13 +9,15 @@
 
 `browser-cookie-sync` 通过随包 Chrome 扩展与本机口令服务自动双向同步 cookie，不读取 Chrome 数据库；安装说明与安全边界见 [Browser Cookie Sync](browser-cookie-sync/README.md)。
 
-**[mica-server](mica-server/README.md)** 只有 `serverUrl` 和 `machineName` 两项设置，不配置或发送 token。填写服务地址和本机名称后，可以点「连接」登记设备并确认名称可用。设备通过 `POST /v1/machines/register` 登记，名称由服务端保证唯一，重名时换个名称再试。设备登记不是认证，只适用于可信网络；不要把无鉴权服务暴露到公网。插件不执行远程会话，也不复制、合并或同步会话快照。
+**[mica-server](mica-server/README.md)** 只有 `serverUrl`、`machineName` 和「不上传图片与文件」（`skipMediaUpload`）三项设置，不配置或发送 token。填写服务地址和本机名称后，可以点「连接」登记设备并确认名称可用。设备通过 `POST /v1/machines/register` 登记，名称由服务端保证唯一，重名时换个名称再试。设备登记不是认证，只适用于可信网络；不要把无鉴权服务暴露到公网。插件不执行远程会话，也不复制、合并或同步会话快照；关掉上传只让图片不出本机（云端保留占位），不改存储位置。
 
 没有服务器配置时，宿主使用 `$MICA_HOME/session.sqlite3`；配置非空地址后，会话、用量和插件会话状态由 Session Service 的 SQLite 承载，服务不可用时不会回落本地。
 
 [Long Reply Digest](reply-digest/README.md) 在成功回合结束后识别过长的 Agent 回复，先展示运行中摘要卡，再调用模型并原位更新简短摘要；失败或取消会停止运行态，各轮摘要分别保留，短回复不会额外调用模型。
 
 [Mica Maccy](mica-maccy/README.md) 提供 macOS 本地剪贴板历史：⇧⌘C 或菜单栏图标唤出，搜索与预览文字、富文本、图片和文件引用，点一下复制、⌥ 点击回贴，固定与整理在右键菜单里，历史按 31 天自动过期。监听由桌面启动器独立承载，不依赖聊天会话；隐私过滤、存储与菜单栏行为都在插件内。
+
+[Scheduled Tasks](scheduled-tasks/README.md) 在侧栏 **Settings** 之后增加「定时任务」整页：每条任务有名称、指令、工作目录与一次 / 每天 / 每周的频率，编辑时实时预览下一次执行时间；到点由桌面启动器通过 `desktop.backgroundSessions` 的 `ctx.sessions.run` 开一条普通新会话执行（标记为无人值守，不向当前对话插消息，也不开放 `ask`），任务与运行记录分开保存（`plugin-data/scheduled-tasks/data.json`，CAS 写入）。支持暂停 / 恢复、立即运行、停止、按任务与状态筛选历史、回到结果会话；超过计划 60 秒的检查记为 skipped 不补跑，同任务不并发，进程退出遗留的 running 在下次启动收尾为 aborted。
 
 所有插件（含用户插件和一次性动作）自动接入宿主的 `operation.start/finish` 元数据日志， 新信封绑定装载版本及 pid/generation，后台重复 success/skipped/waiting合并为每分钟心跳计数；首次终态、失败、取消与状态转换不采样。覆盖工具/命令、面板/动作、菜单、后台 tick、数据、hook 与装配/释放；独立 MCP/launcher 不依赖主对话轨迹。内部步骤可调用 `ctx.operations?.run('固定操作名', task, { signal })`。禁止传正文、命令、路径、地址或异常原文；处理器完成不代表业务验收。随包页面/卡片/启动器的实际曝光与点击由共享容器记录，预取和轮询不算曝光。
 
@@ -291,14 +293,12 @@ const { text } = await llm.request({ purpose: '自动起标题', system, user })
 checkpoint 摘要（工具过程不进摘要输入）。它只在能取得会话写入租约的常驻宿主里提供——`mica exec`
 不落盘、TUI 走 `/compact`，两边都没有它，插件要当成可选能力。要不要在轮次之外动手由插件自己决定，
 会话压缩插件把它挂在会话菜单上（桌面右键，或远程会话宿主的菜单）；可订阅的客户端信号是 `input:activity`（用户在输入框敲字）与
-`input:focus`（焦点放回输入框）。达到阈值后，插件在模型请求前或轮末通过 `ctx.ask` 询问是否发送交接。选择自动处理后，`withMaintenance({ scope: 'input' })` 在交接与压缩期间暂缓客户端发送，同时保留中止和撤回。`compactIdleHistory({ mode: 'quick', modelAboveTokens, shouldApply })` 在同一租约内暂存并提交有效结果，`appliedModes` 列出实际步骤，`changed` 和 `no-gain` 都会跳过。压缩后再次确认“继续”，`ctx.runtime.submit` 的 `ifIdle` 和 `shouldSubmit` 在宿主接收时复核。没有 `ask` 的宿主保留手动入口。
-判断「现在要不要压」时用 `ctx.agent.lastUsage()` 与 `ctx.agent.contextWindowSize`：前者是最近一次
-真实请求的输入量（与界面 ctx 徽标同源，压缩保留它），后者随会话切模型变化。插件不要自己估历史——
-估出来会和用户看到的数不一致。也正因为压缩保留 `lastUsage`，自动触发要自己记住「压缩那一刻的用量」，
-否则同一个数会被反复当成新的一轮（`plugins/session-compact/autoCompact.ts` 的 `staleUsageTokens`）。
+`input:focus`（焦点放回输入框）。会话压缩插件的自动路径只在上一轮正常完成后的下一条 UI 消息发送前，通过 `turn:prepare` 的 `contextTokens()` 检查历史大小，默认达到 128K 绝对 token 时调用 `compactHistory({ mode: 'quick', clearToolResultsOnly: true })`；不按模型窗口百分比判断，不询问、不写交接、不自动续跑。没有这条宿主能力时保留手动入口。
+判断「现在要不要压」时，发送前维护插件使用 `turn:prepare` 的 `contextTokens()`：它与界面 ctx 徽标同源，
+并包含当前历史的固定提示词与工具定义。插件不要自己估历史，也不按模型窗口百分比换算。
 持久 headless 会话还在取得 turn lease、应用配置后和保存输入前 await `turn:prepare`：
 事件的 `previous` / `current` 表示模型配置，`compactHistory()` 使用已持有的 lease，
-避免轮次中重新抢锁。会话压缩插件在配置变化时用它快速压缩，展示历史保留；仅下一次发送时触发。
+避免轮次中重新抢锁。会话压缩插件在下一次发送时用它快速清理工具结果，展示历史保留。
 要占住会话几秒的耗时工作（模型摘要）用 `ctx.agent.withMaintenance({ reason, label }, task)`：窗口开着时
 宿主通知客户端「别急着发」，用户这段时间的发送留在客户端的排队行里（可见、可撤回），窗口结束后由客户端
 补发——不会被塞进正在重写的历史，也不会混进正在写的摘要。只有能跟客户端说话的常驻宿主（`mica app-server`）
@@ -664,6 +664,10 @@ macOS 使用非激活式浮窗，唤出搜索时只接收键盘输入，不连�
 后端可用 `background.register()` 声明周期任务（最小间隔 100ms，单任务不重叠，停用时中止），
 用 `health.report()/clear()` 按问题上报运行状态，用 `control(action, input?)` 调用原生窗口动作；
 原生控制的插件身份由宿主绑定，没有桌面外壳时仅该调用失败。无窗口插件声明 `desktop.background: true`，启用时加载 `launcher.js`。带窗口的启动器可以声明 `desktop.launcher.background: true` 在启用时初始化，
+声明 `desktop.backgroundSessions: true` 的后台额外获得 `sessions.run({ cwd, prompt }, { signal })`：
+宿主用普通 chat 宿主开一条新会话跑一轮，走同一套 app-server、turn lease、模型与会话持久化，
+不借用当前对话，也不会另起模型客户端。没有这条链路的宿主不提供 `sessions`，插件应禁用执行并说明，
+不要用子进程或第二套模型调用兜底。`Scheduled Tasks` 到点执行就走这里。
 普通启动器仍按需加载；`shortcutSetting: "设置键"` 让全局快捷键跟随本插件设置，修改即时撤旧注册新，
 空值或冲突显示为错误。插件前端通过 `api.launcher.request(action, input)` 调后端；
 `status()` 读取快捷键注册状态，`retry()` 重试注册，`openPath(path)` 让外壳新开一扇**编辑器窗口**
@@ -1300,7 +1304,7 @@ const Conversation = api.ui.Conversation;
 - 引用是显式动作。`getText()` 不是渲染期 getter，只在点击时执行；结果追加当前草稿，不覆盖或发送。插件负责保存并校验业务目标；宿主负责丢弃切范围、换会话、隐藏/卸载后的迟到结果。不要从渲染函数偷偷发送正文。
 - 历史入口包含本范围会话，以及最近最多 60 条 Mica 会话，可按标题/目录/id 过滤；这不是全量正文搜索。旧版没有业务关联的会话保留在普通历史里，不猜测归属。
 - 会话绑定与共享 node 解析由宿主处理。打开文件、设置、评审等主页面操作先等待 `api.page.beforeClose`，失败留在原页；独立插件页不能提供的主页面操作明确提示，仍能新建和恢复普通 Mica 会话。
-- 这是随包前端模块能力，与其它 `desktop.jsx` UI 一样不支持用户插件运行时加载。低层 `api.sessions` 继续用于需要自定义只读视图的插件，提供 create/list/history/send/status/abort、事件订阅及 resolve/bind/attach，不必用它重造聊天界面。
+- 这是随包前端模块能力，与其它 `desktop.jsx` UI 一样不支持用户插件运行时加载。低层 `api.sessions` 继续用于需要自定义只读视图的插件，提供 create/list/history/send/status/abort、事件订阅及 resolve/bind/attach；`api.sessions.open(sessionId)` 让宿主关掉插件页、在主窗口打开那条普通会话（独立插件页没有主窗口时返回 `false`，插件要如实提示），不必用它重造聊天界面。
 
 ### 插件独立文档与隔离 Web 页面
 

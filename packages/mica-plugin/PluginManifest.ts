@@ -137,6 +137,8 @@ export type PluginManifest = {
   desktopLauncher: PluginDesktopLauncher | null;
   /** Start the bundled launcher.js backend without creating a launcher window. */
   desktopBackground?: boolean;
+  /** Allow a bundled background to request a turn in a fresh session. */
+  desktopBackgroundSessions?: boolean;
   /**
    * 页面要展示的运行状态字段（清单 `status`）。
    *
@@ -400,6 +402,7 @@ export function parsePluginManifest(input: unknown): PluginManifestParseResult {
       desktopClientData: desktop.value.clientData,
       desktopLauncher: desktop.value.launcher,
       ...(desktop.value.background ? { desktopBackground: true } : {}),
+      ...(desktop.value.backgroundSessions ? { desktopBackgroundSessions: true } : {}),
       status: status.value,
       actions: actions.value,
       desktopPanel: desktop.value.panel,
@@ -527,6 +530,7 @@ function readDesktop(
         composer: boolean;
         clientData: boolean;
         background?: boolean;
+        backgroundSessions?: boolean;
         launcher: PluginDesktopLauncher | null;
         panel: PluginDesktopPanel | null;
         sessionMenu: PluginSessionMenuItem[];
@@ -551,6 +555,14 @@ function readDesktop(
   if (!isRecord(input)) return { ok: false, error: 'desktop 必须是对象' };
   if (input.background !== undefined && typeof input.background !== 'boolean') {
     return { ok: false, error: 'desktop.background 必须是布尔值' };
+  }
+  if (input.backgroundSessions !== undefined && typeof input.backgroundSessions !== 'boolean') {
+    return { ok: false, error: 'desktop.backgroundSessions 必须是布尔值' };
+  }
+  const background = input.background === true;
+  const backgroundSessions = input.backgroundSessions === true;
+  if (backgroundSessions && !background) {
+    return { ok: false, error: 'desktop.backgroundSessions 需要声明 desktop.background: true' };
   }
 
   if (input.composer !== undefined && typeof input.composer !== 'boolean') {
@@ -592,7 +604,8 @@ function readDesktop(
         page: page.value,
         composer,
         clientData,
-        background: input.background === true,
+        background,
+        backgroundSessions,
         launcher: launcher.value,
         panel: panel.value,
         sessionMenu: sessionMenu.value,
@@ -632,7 +645,8 @@ function readDesktop(
       page: page.value,
       composer,
       clientData,
-      background: input.background === true,
+      background,
+      backgroundSessions,
       launcher: launcher.value,
       panel: panel.value,
       sessionMenu: sessionMenu.value,

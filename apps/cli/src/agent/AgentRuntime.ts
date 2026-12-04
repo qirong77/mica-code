@@ -67,6 +67,11 @@ import {
   type AgentRuntimeConfigOverride,
 } from './AgentRuntimeConfig.js';
 
+function configuredDefaultRole(): string {
+  const role = micaConfig.get().defaultRole;
+  return typeof role === 'string' && role.trim() ? role.trim() : DEFAULT_ROLE_NAME;
+}
+
 export type AgentRuntimeStatus =
   | { type: 'idle' }
   | { type: 'connecting'; startedAt?: number; moduleStartedAt?: number }
@@ -398,6 +403,7 @@ export class AgentRuntime {
     readonly promptSections = new PluginPromptSections(),
   ) {
     this.currentConfig = readAgentRuntimeConfig(configOverride);
+    this.currentRole = configuredDefaultRole();
     this.recreateClient();
   }
 
@@ -861,6 +867,14 @@ export class AgentRuntime {
     }
   }
 
+  resetRoleToDefault(): void {
+    if (this.isRunning) throw new Error('Cannot switch role while agent is running');
+    const role = configuredDefaultRole();
+    if (role === this.currentRole) return;
+    this.currentRole = role;
+    this.recreateClient();
+  }
+
   reloadConfig(resetSession = true) {
     if (this.isRunning) {
       throw new Error('Cannot reload config while agent is running');
@@ -953,6 +967,7 @@ export class AgentRuntime {
     this.activeAbortController?.abort();
     this.activeAbortController = null;
     this.client?.reset();
+    this.currentRole = configuredDefaultRole();
     this.interruptedThinking = undefined;
     this.pendingThinking = '';
     this.completedThinking = '';

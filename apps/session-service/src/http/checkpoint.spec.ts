@@ -86,6 +86,8 @@ describe('HTTP checkpoint contract', () => {
     expect(plugin.data.version).toBe(1);
     const replay = await post(checkpoint, body);
     expect(replay).toEqual(result);
+    const ack = await post(`${checkpoint}?ack=revision`, { ...body, idempotencyKey: 'checkpoint-ack-1', expectedRevision: 1 });
+    expect(ack).toEqual({ revision: 2 });
     const detail = await (await fetch(base + '/v1/sessions/s')).json() as { data: any };
     expect(detail.data.metadata.codecVersion).toBe(1);
     expect(detail.data.plugins.overrides.settings.compact).toBe(true);

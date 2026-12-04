@@ -287,6 +287,8 @@ describe('createControlMcpHandler over streamable http', () => {
       expect(tools).toHaveLength(1)
       expect(tools[0].name).toBe(CONTROL_TOOL_NAME)
       expect(tools[0].description).toContain('不带 action')
+      expect(tools[0].description).toContain('浏览器任务首选')
+      expect(tools[0].description).toContain('不要调用 Chrome/Playwright/其他浏览器 MCP')
       expect(tools[0].inputSchema.properties.action).toBeDefined()
     } finally {
       await client.close()

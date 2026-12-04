@@ -2,30 +2,30 @@
   "id": "session-compact",
   "name": "会话压缩",
   "icon": "archive",
-  "version": "4.0.0",
-  "description": "对话区右键只有一个「压缩」：先清理并聚合工具过程，上下文仍过高时再生成摘要。云端和本地存储使用同一条逻辑链路；上下文达到阈值时仍会询问是否自动交接压缩。",
+  "version": "4.2.0",
+  "description": "对话区右键提供两档快速压缩；开启自动压缩后，下一轮发送前在上下文较大时只清理工具结果。",
   "main": "index.js",
   "priority": 100,
   "required": false,
-  "requires": ["agent", "background", "events", "hooks", "llm", "runtime", "session", "sessionMenu", "sessionState", "settings", "ui"],
+  "requires": ["agent", "hooks", "llm", "sessionMenu", "settings", "ui"],
   "settings": [
     {
       "key": "autoCompact",
       "label": "自动压缩",
       "type": "switch",
       "default": "true",
-      "description": "一轮进行中就检查上下文：每次模型请求前看最近一次请求的输入，达到阈值时询问是否发送交接请求。选择“我自己处理”会跳过本次压缩，原任务继续。"
+      "description": "上一轮正常结束后，发送下一条消息时检查历史上下文；达到阈值只清理工具结果。"
     },
     {
       "key": "thresholdTokens",
       "label": "触发阈值",
       "type": "number",
-      "default": "400000",
+      "default": "128000",
       "min": 10000,
       "max": 2000000,
-      "step": 10000,
+      "step": 1000,
       "unit": "tokens",
-      "description": "最近一次请求的输入 token 达到它就触发交接。同时不超过模型窗口的 90%：窗口小于约 444K 时会提前触发，避免请求先超限。"
+      "description": "发送前的历史上下文达到此值时自动快速压缩。使用绝对 token 数，与模型窗口大小无关。"
     },
     {
       "key": "modelCompactThreshold",
@@ -36,42 +36,18 @@
       "max": 1000000,
       "step": 10000,
       "unit": "tokens",
-      "description": "快速压缩后估算的上下文仍高于它，就再做一次模型压缩（checkpoint 摘要）。"
-    },
-    {
-      "key": "minIntervalMinutes",
-      "label": "最小间隔",
-      "type": "number",
-      "default": "10",
-      "min": 0,
-      "max": 1440,
-      "step": 5,
-      "unit": "分钟",
-      "description": "两次自动压缩之间至少隔多久（从触发那一刻算）。压不下去时靠它避免反复烧钱。"
-    },
-    {
-      "key": "autoResume",
-      "label": "压缩后继续任务",
-      "type": "switch",
-      "default": "true",
-      "description": "压缩生效后询问是否发送“继续”。确认时会话仍然空闲才开始续跑。"
-    },
-    {
-      "key": "saveHandover",
-      "label": "交接文档另存一份",
-      "type": "switch",
-      "default": "true",
-      "description": "把模型写出的交接文档存到 ~/.mica/handovers/。模型压缩会把对话折成摘要，这份文件是之后回看原文的唯一入口。"
+      "description": "手动强力档清理工具过程后，上下文估算仍高于此值时再摘要旧对话。"
     }
   ],
   "desktop": {
     "sessionMenu": [
-      { "label": "压缩", "action": "compact", "icon": "archive", "position": "top", "surface": "chat" }
+      { "label": "快速压缩", "action": "compact", "icon": "eraser", "position": "top", "surface": "chat" },
+      { "label": "快速压缩（强力）", "action": "compact-strong", "icon": "archive", "position": "top", "surface": "chat" }
     ]
   },
   "llm": {
     "label": "压缩摘要模型",
-    "description": "模型压缩用它把对话写成 checkpoint 摘要；自动压缩里的模型压缩同样用它。快速压缩不调用模型。",
+    "description": "仅手动强力压缩按需用它摘要旧对话；自动快速压缩不调用模型。",
     "required": true,
     "modelPlaceholder": "gpt-4.1-mini"
   }

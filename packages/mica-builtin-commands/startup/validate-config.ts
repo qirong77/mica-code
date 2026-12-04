@@ -197,6 +197,10 @@ export function validateConfig(input: unknown): ConfigValidationResult {
     }
   }
 
+  if (config.defaultRole !== undefined && !isNonEmptyString(config.defaultRole)) {
+    add('error', 'default_role_invalid', 'defaultRole', '默认 Role 必须是非空字符串。');
+  }
+
   validateMcpServers(config.mcpServers, add);
 
   return validationResult(config, changed, changes, issues);

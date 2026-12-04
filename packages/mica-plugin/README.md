@@ -2,6 +2,8 @@
 
 持久 headless 会话提供 `turn:prepare` 异步 hook（`PluginTurnPrepareEvent`）：取得 turn
 lease 并应用配置后、保存用户输入前执行，可通过事件上的 `compactHistory()` 复用当前 lease。
+事件同时提供 `inputSource`、`previousTurnState` 与 `contextTokens()`，插件可只在正常完成的上一轮之后、
+按当前历史上下文大小做发送前维护。
 插件应自行比较 `previous` 和 `current` 决定策略；`compactHistory()` 将当前压缩结果落盘，
 并同步展示记录，界面完整展示当前持久化历史。
 

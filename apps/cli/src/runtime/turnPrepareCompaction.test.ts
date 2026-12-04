@@ -6,10 +6,11 @@ import type { Message } from '@earendil-works/pi-ai';
 import { loadConfig } from '@packages/mica-config/index.js';
 import { seedLocalSettings } from '@packages/mica-config/settingsTestFixture.js';
 import { micaPlugin } from '@packages/mica-plugin/index.js';
-import type { PluginIdleCompactOutcome, PluginTurnPrepareEvent } from '@packages/mica-plugin/index.js';
+import type { PluginContext, PluginIdleCompactOutcome, PluginTurnPrepareEvent } from '@packages/mica-plugin/index.js';
 import { micaSession } from '@packages/mica-session/index.js';
 import { assistant, toolBatch, user } from '@packages/mica-context/testFixtures.js';
 import type { AgentRuntimeSnapshot } from '../agent/AgentRuntime.js';
+import setupSessionCompact from '../../../../plugins/session-compact/index.js';
 
 const tempHome = mkdtempSync(join(tmpdir(), 'mica-turn-prepare-'));
 
@@ -54,8 +55,7 @@ async function runTurn(input: {
   messages: Message[];
   model: string;
   nextModel: string;
-  /** 模拟 plugins/session-compact 的 turn:prepare 处理器。 */
-  prepare?: (event: PluginTurnPrepareEvent) => Promise<void>;
+  useSessionCompact?: boolean;
 }) {
   const { AgentRuntime } = await import('../agent/AgentRuntime.js');
   const { SessionController } = await import('../session/SessionController.js');
@@ -99,12 +99,21 @@ async function runTurn(input: {
 
   const hooks = new micaPlugin.HookRegistry();
   const outcomes: PluginIdleCompactOutcome[] = [];
-  hooks.on('turn:prepare', async (event: PluginTurnPrepareEvent) => {
-    const { previous, current, compactHistory } = event;
-    if (previous.providerId === current.providerId && previous.model === current.model) return;
-    outcomes.push(await compactHistory({ mode: 'quick' }));
-    await input.prepare?.(event);
-  });
+  if (input.useSessionCompact) {
+    setupSessionCompact({
+      hooks,
+      agent: { compactIdleHistory: vi.fn() },
+      sessionMenu: { register: vi.fn() },
+      health: { report: vi.fn() },
+      logger: { info: vi.fn(), warn: vi.fn() },
+      onDispose: vi.fn(),
+    } as unknown as PluginContext);
+  } else {
+    hooks.on('turn:prepare', async ({ previous, current, compactHistory }: PluginTurnPrepareEvent) => {
+      if (previous.providerId === current.providerId && previous.model === current.model) return;
+      outcomes.push(await compactHistory({ mode: 'quick' }));
+    });
+  }
 
   const outgoing: Message[][] = [];
   vi.spyOn(agent, 'run').mockImplementation(async () => {
@@ -128,7 +137,7 @@ async function runTurn(input: {
     },
   });
 
-  await executor.start({ id: 'input-1', text: 'next', source: 'user' } as never);
+  await executor.start({ id: 'input-1', text: 'next', source: 'ui', createdAt: Date.now() });
   await vi.waitFor(() => expect(idle).toBe(1));
 
   return {
@@ -138,7 +147,7 @@ async function runTurn(input: {
   };
 }
 
-describe('automatic compaction before a turn', () => {
+describe('compaction through turn:prepare', () => {
   it('sends and stores the compacted history after the model changes', async () => {
     const run = await runTurn({ messages: history(4), model: 'test-model', nextModel: 'other-model' });
 
@@ -158,5 +167,20 @@ describe('automatic compaction before a turn', () => {
     expect(run.outcomes).toEqual([]);
     expect(run.outgoing).toEqual(messages);
     expect(compacted(run.persisted)).toBe(false);
+  });
+
+  it('automatically clears only tool results before the next user turn without a model change', async () => {
+    const messages = [user('old task'), ...toolBatch('large', 'read_file', 'result '.repeat(200_000)), assistant('done')];
+    const run = await runTurn({ messages, model: 'test-model', nextModel: 'test-model', useSessionCompact: true });
+
+    expect(run.outgoing).toHaveLength(messages.length);
+    expect(run.outgoing.filter((message) => message.role !== 'toolResult')).toEqual(
+      messages.filter((message) => message.role !== 'toolResult'),
+    );
+    expect(run.outgoing[2]).toMatchObject({
+      toolCallId: 'large',
+      content: [{ type: 'text', text: expect.stringContaining('历史工具结果已压缩') }],
+    });
+    expect(run.persisted).toEqual(run.outgoing);
   });
 });

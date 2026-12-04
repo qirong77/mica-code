@@ -71,9 +71,20 @@ export type CloudSessionBundle = {
 const INLINE_MAX_BYTES = 64 * 1024;
 const CODEC_VERSION = 1;
 const epoch = '1970-01-01T00:00:00.000Z';
+/** 不上传媒体时留在云端历史里的标记：它占一个文本 part，保证整条消息不会因为没有内容被丢掉。 */
+const LOCAL_MEDIA_MARKER = '[图片未上传]';
+
+export type CloudEncodeOptions = {
+  /** 关掉后图片字节不落对象存储，只写一条 `localOnly` 占位 part。文本分片不受影响。 */
+  uploadMedia?: boolean;
+};
 
 /** Provider parts are the sole transcript; only UI-specific notices and display overrides are written separately. */
-export async function encodeCloudSession(session: PersistedSession, put: Put): Promise<CloudSessionBundle> {
+export async function encodeCloudSession(
+  session: PersistedSession,
+  put: Put,
+  { uploadMedia = true }: CloudEncodeOptions = {},
+): Promise<CloudSessionBundle> {
   const snapshot = session.snapshot;
   if (snapshot.messageFormat !== PI_MESSAGE_FORMAT && snapshot.messages.length)
     throw new Error(PI_MESSAGE_FORMAT_ERROR);
@@ -128,7 +139,7 @@ export async function encodeCloudSession(session: PersistedSession, put: Put): P
   for (const [index, message] of snapshot.messages.entries()) {
     const row = projectMessage(message);
     if (row) displayRows.push({ index: messages.length, row });
-    const encoded = await encodeMessage(message, put);
+    const encoded = await encodeMessage(message, put, uploadMedia);
     if (message.role === 'assistant') {
       const resultIds: string[] = [];
       for (let i = index + 1; i < snapshot.messages.length; i++) {
@@ -236,7 +247,7 @@ export async function encodeCloudSession(session: PersistedSession, put: Put): P
             (part): MediaContent =>
               part.type === 'text' ? part : { type: 'image', data: part.source.data, mimeType: part.source.media_type },
           );
-    const encoded = await encodeContent(content, put);
+    const encoded = await encodeContent(content, put, 'text', uploadMedia);
     ordered.push({
       role: 'session',
       kind: 'activeTurn',
@@ -499,11 +510,11 @@ function cloudUiObjectHashes(detail: RecordValue): Set<string> {
   return found;
 }
 
-async function encodeMessage(message: Message, put: Put): Promise<CloudSessionMessage> {
+async function encodeMessage(message: Message, put: Put, uploadMedia = true): Promise<CloudSessionMessage> {
   const { role, timestamp } = message;
   const fields = { timestamp };
   if (role === 'user' || role === 'system') {
-    const parts = await encodeContent(message.content, put);
+    const parts = await encodeContent(message.content, put, 'text', uploadMedia);
     if (role === 'system' && (message.sections || message.toolsAdded || message.toolsRemoved)) {
       parts.push(
         await payload(
@@ -521,7 +532,7 @@ async function encodeMessage(message: Message, put: Put): Promise<CloudSessionMe
   }
   if (role === 'toolResult') {
     const { toolCallId, toolName, isError, durationMs, details, nestedCalls } = message;
-    const parts = await encodeContent(message.content, put, 'tool_result');
+    const parts = await encodeContent(message.content, put, 'tool_result', uploadMedia);
     if (details !== undefined || nestedCalls !== undefined)
       parts.push(await payload('tool_details', JSON.stringify({ details, nestedCalls }), put, true));
     return { role, metadata: json({ ...fields, toolCallId, toolName, isError, durationMs }), parts };
@@ -594,6 +605,7 @@ async function encodeContent(
   content: string | MediaContent[],
   put: Put,
   textType = 'text',
+  uploadMedia = true,
 ): Promise<CloudSessionPart[]> {
   if (typeof content === 'string') return [await payload(textType, content, put, textType !== 'text')];
   const result: CloudSessionPart[] = [];
@@ -602,11 +614,21 @@ async function encodeContent(
       result.push(
         await signedPayload(textType, part.text, { textSignature: part.textSignature }, put, textType !== 'text'),
       );
-    else
+    else if (uploadMedia)
       result.push({
         partType: 'image',
         objectHash: await put(Buffer.from(part.data, 'base64')),
         mimeType: part.mimeType,
+        compressible: true,
+      });
+    // 服务端只认 inlinePayload 或 objectHash 二选一，而把字节塞进 inlinePayload 就等于上传，
+    // 所以本机不上传时给一条空串占位，靠 metadata.localOnly 让解码端把它还原成「未上传」标记。
+    else
+      result.push({
+        partType: 'image',
+        inlinePayload: '',
+        mimeType: part.mimeType,
+        metadata: { localOnly: true, byteSize: Buffer.byteLength(part.data, 'base64') },
         compressible: true,
       });
   }
@@ -677,8 +699,11 @@ async function decodePart(part: RecordValue, get: Get): Promise<DecodedPart | un
   const fields = record(part.metadata);
   if (type === 'image') {
     const mimeType = string(part.mimeType);
-    if (!bytes || !mimeType) return;
-    return { type, text: '', fields, image: { type: 'image', mimeType, data: Buffer.from(bytes).toString('base64') } };
+    if (bytes && mimeType)
+      return { type, text: '', fields, image: { type: 'image', mimeType, data: Buffer.from(bytes).toString('base64') } };
+    // 本机选择不上传时留下的占位：还一条文本标记，否则只有一张图的用户消息会整条消失。
+    if (fields.localOnly === true) return { type: 'text', text: LOCAL_MEDIA_MARKER, fields: {} };
+    return;
   }
   const text = inline ?? Buffer.from(bytes!).toString('utf8');
   if (fields.wrapped === true) {

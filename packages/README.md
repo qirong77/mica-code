@@ -27,7 +27,7 @@
 清单 `desktop.background` 为无窗口的桌面后台加载 `launcher.js`。`PluginManifest.documentationUrl` 为插件设置页指定 HTTPS 配置指南。
 
 `mica-plugin` 的 `PluginTurnPrepareEvent` 描述持久 headless 会话的异步轮前维护钩子：
-在 lease 内、用户输入落盘前读取前后模型配置并可压缩历史。
+在 lease 内、用户输入落盘前读取前后模型配置、输入来源、上一轮状态和当前上下文大小，并可压缩历史。
 
 `mica-plugin` 的 `ctx.agent.compactIdleHistory()` 在轮次之外改会话快照：一次调用只占一个
 lease、一个维护窗口、一次落盘。`{ mode: 'quick', clearToolResultsOnly: true }` 只清工具输出，

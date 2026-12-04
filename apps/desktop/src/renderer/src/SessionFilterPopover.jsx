@@ -3,9 +3,7 @@ import { ArcoAction, Button, Select } from '@mica-config-ui/web'
 import { IconFilter } from '@tabler/icons-react'
 import { useIsMobile } from './hooks'
 import { SidebarCardPopover } from './PluginEntries'
-import { SESSION_FILTER_MODES, cwdLabel } from './session-filter'
-
-const filterHint = (mode) => (mode.hours ? `最近 ${mode.label}内更新过的会话` : '全部会话（默认）')
+import { cwdLabel } from './session-filter'
 
 export const NEW_MACHINE_OPTION = '__new_machine__'
 
@@ -31,7 +29,6 @@ export function chooseMachineOption(value, { close, onNewMachine, onMachineChang
  * 用一块不透明卡片承接控件。控件本身纵向铺开，不再为了塞进一行而压缩字号和间距。
  */
 export function SessionFilterPopover({
-  filterMode,
   machines = [],
   localMachineId = null,
   machineId = 'all',
@@ -39,7 +36,6 @@ export function SessionFilterPopover({
   cwdChoices,
   filterActive,
   filterSummary,
-  onChooseFilter,
   onCwdFilterChange,
   onMachineChange,
   onNewMachine,
@@ -134,25 +130,6 @@ export function SessionFilterPopover({
             className="session-filter-select session-filter-machine-select"
             getPopupContainer={popupContainer}
           />
-        </div>
-        <div className="session-filter-field">
-          <span className="session-filter-label">时间范围</span>
-          <div className="session-filter-time-tags" role="group" aria-label="时间范围">
-            {SESSION_FILTER_MODES.filter((mode) =>
-              ['4h', '12h', '24h', '3d', '7d'].includes(mode.id)
-            ).map((mode) => (
-              <button
-                key={mode.id}
-                type="button"
-                className="session-filter-time-tag"
-                aria-pressed={filterMode === mode.id}
-                title={filterHint(mode)}
-                onClick={() => onChooseFilter(filterMode === mode.id ? 'all' : mode.id)}
-              >
-                {mode.label}
-              </button>
-            ))}
-          </div>
         </div>
         <div className="session-filter-field">
           <span className="session-filter-label">项目</span>

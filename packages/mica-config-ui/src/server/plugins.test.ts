@@ -75,16 +75,18 @@ describe('getPluginsDetails', () => {
     expect(getPluginStatusRows(`../${id}`)).toEqual([]);
   });
 
-  it('stores only the two mica-server settings and accepts an empty address', () => {
+  it('stores only the declared mica-server settings and accepts an empty address', () => {
     const save = (values: Record<string, unknown>) =>
       setPluginSettings('mica-server', values).plugins.find((row) => row.id === 'mica-server');
     expect(save({ serverUrl: '', machineName: '', token: 'discarded' })?.settings?.values).toEqual({
       serverUrl: '',
       machineName: '',
+      skipMediaUpload: 'false',
     });
     expect(save({ serverUrl: 'https://sessions.example.test', machineName: 'Studio' })?.settings?.values).toEqual({
       serverUrl: 'https://sessions.example.test',
       machineName: 'Studio',
+      skipMediaUpload: 'false',
     });
   });
 

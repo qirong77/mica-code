@@ -85,8 +85,7 @@ export function usePluginEntries() {
               id: plugin.id,
               label: plugin.desktopEntry.label,
               // 位置是清单说了算的呈现选择：`header` 走顶栏，其余一律按侧栏一行画。
-              // `position: 'top'` 是固定导航前的应用级入口（例如 Automation），不让宿主
-              // 知道具体插件名，只把清单里的通用位置投影出来。
+              // `position: 'top'` 是固定导航前的应用级入口，缺省放在 Settings 之后。
               placement: plugin.desktopEntry.placement === 'header' ? 'header' : 'sidebar',
               position: plugin.desktopEntry.position === 'top' ? 'top' : 'default',
               icon: plugin.icon,

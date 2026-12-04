@@ -225,6 +225,32 @@ describe('cloud session codec', () => {
     expect(restored.snapshot.systemPrompt).toBe(source.snapshot.systemPrompt);
   });
 
+  it('keeps media local when uploads are off: one placeholder part, no object, and the message survives', async () => {
+    const { put, get } = objects();
+    const messages: Message[] = [
+      { role: 'user', timestamp: 1000, content: [image] },
+      assistant([{ type: 'text', text: 'answer' }]),
+    ];
+    const bundle = await encodeCloudSession(session(messages), put, { uploadMedia: false });
+    expect(put).not.toHaveBeenCalled();
+    expect(bundle.messages[0]?.parts).toEqual([
+      {
+        partType: 'image',
+        inlinePayload: '',
+        mimeType: 'image/png',
+        metadata: { localOnly: true, byteSize: 4 },
+        compressible: true,
+      },
+    ]);
+    // 只有一张图的消息也必须在历史里留一条至少含文本 part 的行，否则整条用户消息会被丢掉。
+    const restored = await decodeCloudSession(serviceDetail(bundle), get);
+    expect(restored.snapshot.messages).toHaveLength(2);
+    expect(restored.snapshot.messages[0]).toMatchObject({
+      role: 'user',
+      content: [{ type: 'text', text: '[图片未上传]' }],
+    });
+  });
+
   it('uses a UTF-8 threshold and uploads oversized content and oversized signatures without leaking them into metadata', async () => {
     const { put, get } = objects();
     const fits = 'é'.repeat(32768);

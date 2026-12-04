@@ -450,6 +450,26 @@ describe('parsePluginManifest desktop entry', () => {
   });
 });
 
+describe('parsePluginManifest desktop background sessions', () => {
+  it('reads the opt-in only together with desktop.background', () => {
+    const result = parsePluginManifest(base({ desktop: { background: true, backgroundSessions: true } }));
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.manifest.desktopBackgroundSessions).toBe(true);
+  });
+
+  it('rejects the session flag without a background host', () => {
+    const result = parsePluginManifest(base({ desktop: { backgroundSessions: true } }));
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toContain('desktop.background: true');
+  });
+
+  it('rejects a non-boolean flag', () => {
+    const result = parsePluginManifest(base({ desktop: { background: true, backgroundSessions: 'yes' } }));
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toContain('backgroundSessions');
+  });
+});
+
 describe('parsePluginManifest desktop page', () => {
   it('reserves the pages namespace when declaring a custom route', () => {
     const result = parsePluginManifest(base({ id: 'pages', desktop: { page: { route: 'console' } } }));

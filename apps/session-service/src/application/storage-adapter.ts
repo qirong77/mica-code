@@ -370,12 +370,14 @@ export class StorageRepositoryAdapter implements SessionRepository {
       return result;
     });
   }
-  async checkpoint(body: Mutation) {
+  async checkpoint(body: Mutation, ack: 'detail' | 'revision' = 'detail') {
     const input = checkpointInput(body);
     const requestHash = input.idempotencyKey === undefined ? '' : checkpointHash(input);
     return this.files.exclusive(async () => {
-      const replay = this.repo.checkpointPreflight(body.sessionId, input, requestHash);
-      if (replay) return detail(replay);
+      const replay = ack === 'revision'
+        ? this.repo.checkpointPreflight(body.sessionId, input, requestHash, true)
+        : this.repo.checkpointPreflight(body.sessionId, input, requestHash);
+      if (replay !== undefined) return typeof replay === 'number' ? { revision: replay } : detail(replay);
       for (const message of input.messages) for (const part of message.parts) {
         if (typeof part.inlinePayload === 'string' && Buffer.byteLength(part.inlinePayload) > 65536) {
           const stored = await this.files.stage(Buffer.from(part.inlinePayload));
@@ -387,7 +389,9 @@ export class StorageRepositoryAdapter implements SessionRepository {
           part.byteSize = stored.size;
         }
       }
-      return detail(this.repo.checkpointSession(body.sessionId, input, requestHash));
+      return ack === 'revision'
+        ? { revision: this.repo.checkpointSession(body.sessionId, input, requestHash, true) }
+        : detail(this.repo.checkpointSession(body.sessionId, input, requestHash));
     });
   }
   async compact(body: Mutation) {

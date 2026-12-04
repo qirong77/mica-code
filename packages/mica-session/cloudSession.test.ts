@@ -2,7 +2,19 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { PI_MESSAGE_FORMAT } from '@packages/mica-common/messageFormat.js';
 import { CloudSessionClient, CloudSessionStore } from './cloudSession.js';
+import { obfuscateMicaWire, MICA_WIRE_HEADER, MICA_WIRE_VERSION } from '@packages/mica-common/wireObfuscation.js';
+
+function wireResponse(value: unknown): Response {
+  return new Response(obfuscateMicaWire(new TextEncoder().encode(JSON.stringify(value))), {
+    headers: { [MICA_WIRE_HEADER]: MICA_WIRE_VERSION },
+  });
+}
+function wireRequestBody(init: RequestInit): Record<string, unknown> {
+  const bytes = init.body instanceof Uint8Array ? init.body : new TextEncoder().encode(String(init.body));
+  return JSON.parse(new TextDecoder().decode(obfuscateMicaWire(bytes))) as { machineId: string; machineName: string };
+}
 
 const homes: string[] = [];
 afterEach(() => {
@@ -28,10 +40,11 @@ describe('CloudSessionClient', () => {
     vi.stubEnv('MICA_SESSION_SERVICE_TOKEN', 'stale-env-token');
     const transport = vi.fn(async (url: URL, init: RequestInit) => {
       if (url.pathname.endsWith('/machines/register')) {
-        return Response.json({ ok: true, data: JSON.parse(String(init.body)) });
+        const body = wireRequestBody(init) as { machineId: string; machineName: string };
+        return wireResponse({ ok: true, data: { machineId: body.machineId, machineName: body.machineName } });
       }
-      if (init.method === 'DELETE') return Response.json({ ok: true, data: { deleted: true } });
-      return Response.json({ ok: true, data: { session: { id: 's', revision: 0 }, messages: [] } });
+      if (init.method === 'DELETE') return wireResponse({ ok: true, data: { deleted: true } });
+      return wireResponse({ ok: true, data: { session: { id: 's', revision: 0 }, messages: [] } });
     });
     const client = new CloudSessionClient(undefined, undefined, transport as unknown as typeof fetch);
     await client.detail('s');
@@ -41,11 +54,53 @@ describe('CloudSessionClient', () => {
       'http://sessions.example/install/v1/sessions/s',
       'http://sessions.example/install/v1/sessions/s',
     ]);
-    expect(transport.mock.calls[2]?.[1]).toMatchObject({
-      method: 'DELETE',
-      body: JSON.stringify({ expectedRevision: 4, leaseId: 'lease-1' }),
-    });
+    expect(transport.mock.calls[2]?.[1]).toMatchObject({ method: 'DELETE' });
+    const deleteBody = wireRequestBody(transport.mock.calls[2]?.[1] as RequestInit);
+    expect(deleteBody).toMatchObject({ expectedRevision: 4, leaseId: 'lease-1' });
     for (const [, init] of transport.mock.calls) expect(new Headers(init.headers).has('authorization')).toBe(false);
+  });
+
+  it('reuses a leased baseline only while both content and usage are unchanged', async () => {
+    let revision = 7;
+    let usageCount = 0;
+    const metadata = {
+      codecVersion: 1, messageFormat: PI_MESSAGE_FORMAT, providerId: 'test',
+      protocol: 'openai', model: 'test', effort: 'medium', role: 'default',
+    };
+    const client = {
+      detail: vi.fn(async () => ({
+        session: { id: 's', revision }, metadata, messages: [],
+        usageEvents: usageCount ? [{ idempotencyKey: 'out-of-band' }] : [],
+      })),
+      lease: vi.fn(async () => ({ id: 'lease', revision, usageCount })),
+      release: vi.fn(async () => {}),
+    };
+    const store = new CloudSessionStore(client as unknown as CloudSessionClient, 30_000, true);
+    const load = async () => {
+      const lease = (await store.acquire('s'))!;
+      try {
+        return await store.refresh('s', lease);
+      } finally {
+        await store.release(lease);
+      }
+    };
+    expect((await load())?.revision).toBe(7);
+    expect((await load())?.revision).toBe(7);
+    expect(client.detail).toHaveBeenCalledTimes(1);
+    usageCount++;
+    expect((await load())?.revision).toBe(7);
+    expect(client.detail).toHaveBeenCalledTimes(2);
+    revision++;
+    expect((await load())?.revision).toBe(8);
+    expect(client.detail).toHaveBeenCalledTimes(3);
+  });
+
+  it('distinguishes a broken HTTP 200 body from an acknowledgement error', async () => {
+    const transport = async () => new Response(new ReadableStream({
+      start: (controller) => controller.error(new Error('body disconnected')),
+    }), { headers: { [MICA_WIRE_HEADER]: MICA_WIRE_VERSION } });
+    await expect(new CloudSessionClient('https://sessions.example', '', transport as typeof fetch).detail('s'))
+      .rejects.toThrow(/response body could not be read or decoded \(HTTP 200\)/);
   });
 
   it('deletes a discarded cloud draft before releasing its lease', async () => {
@@ -101,5 +156,53 @@ describe('CloudSessionClient', () => {
     await store.release(second!);
     expect(client.delete).toHaveBeenCalledTimes(2);
     expect(client.delete).toHaveBeenLastCalledWith('draft', 1, 'lease-2');
+  });
+
+  it('checkpoints a placeholder instead of uploading bytes when the store has media uploads off', async () => {
+    const client = {
+      create: vi.fn(async () => 1),
+      lease: vi.fn(async () => 'lease-1'),
+      put: vi.fn(async () => 'f'.repeat(64)),
+      checkpoint: vi.fn(async (_id: string, _body: unknown) => 2),
+      release: vi.fn(async () => {}),
+    };
+    const store = new CloudSessionStore(client as unknown as CloudSessionClient, 30_000, false);
+    const lease = await store.acquire('draft', {
+      version: 1,
+      id: 'draft',
+      title: 'Untitled session',
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      cwd: '/',
+      turnState: 'completed',
+      snapshot: {} as never,
+    });
+    expect(lease).not.toBeNull();
+    store.stage({
+      version: 1,
+      id: 'draft',
+      title: 'Untitled session',
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      cwd: '/',
+      turnState: 'completed',
+      snapshot: {
+        messageFormat: PI_MESSAGE_FORMAT,
+        messages: [{ role: 'user', timestamp: 1000, content: [{ type: 'image', mimeType: 'image/png', data: 'AP8BgA==' }] }],
+        conversationMessages: [],
+        usageHistory: [],
+      } as never,
+    });
+    await store.flush('draft');
+
+    expect(client.put).not.toHaveBeenCalled();
+    const body = client.checkpoint.mock.calls[0]?.[1] as { messages: { parts: unknown[] }[] };
+    expect(body.messages[0]?.parts[0]).toMatchObject({
+      partType: 'image',
+      inlinePayload: '',
+      mimeType: 'image/png',
+      metadata: { localOnly: true },
+    });
+    await store.release(lease!);
   });
 });

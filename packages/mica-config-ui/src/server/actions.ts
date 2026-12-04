@@ -12,6 +12,7 @@ import {
   deleteSkill,
   getMcpDetails,
   getRolesDetails,
+  writeDefaultRole,
   getSkillsDetails,
   writeMcpServers,
   writeRole,
@@ -76,6 +77,7 @@ export const configWebActions = {
   createRole: (input: ConfigWebActionInput) => createRole(text(input, 'name'), optionalText(input, 'content')),
   writeRole: (input: ConfigWebActionInput) => writeRole(text(input, 'name'), text(input, 'content')),
   deleteRole: (input: ConfigWebActionInput) => deleteRole(text(input, 'name')),
+  writeDefaultRole: (input: ConfigWebActionInput) => writeDefaultRole(text(input, 'name')),
 
   readCapabilityDefaults: (_input: ConfigWebActionInput) => getCapabilityDefaultsDetails(),
   readPromptControls: (_input: ConfigWebActionInput) => readPromptControls(),

@@ -47,6 +47,11 @@ vi.mock('../components/Ui.js', () => ({
   Empty: () => null,
   SaveStatus: () => null,
   Tag: ({ children }: { children: ReactNode }) => <span>{children}</span>,
+  SettingRow: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+  SettingsGroup: ({ children }: { children: ReactNode }) => <section>{children}</section>,
+}));
+vi.mock('../components/SelectMenu.js', () => ({
+  SelectMenu: ({ value }: { value: string }) => <select value={value} onChange={() => undefined} disabled />,
 }));
 vi.mock('../../../mica-editor/index.js', () => ({
   MarkdownEditor: ({ value, readOnly }: { value: string; readOnly: boolean }) => (
@@ -56,6 +61,7 @@ vi.mock('../../../mica-editor/index.js', () => ({
 
 const details: ConfigWebRolesDetails = {
   root: '/isolated/role',
+  defaultRole: 'default',
   roles: [
     { name: 'default', content: 'Common rules.', builtIn: true },
     { name: 'reviewer', content: 'Review carefully.', builtIn: false },

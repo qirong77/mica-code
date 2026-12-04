@@ -86,19 +86,23 @@
 .session-filter-time-tags {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 4px;
+  margin-top: 4px;
 }
 
 /* 与侧栏里 subagent 标签同一套语言：小号灰底方标签，不做胶囊、不加描边。 */
 .session-filter-time-tag {
-  padding: 1px 6px;
+  flex: none;
+  min-height: 22px;
+  padding: 2px 6px;
   border: 0;
   border-radius: 4px;
   background: var(--color-overlay);
   color: var(--color-fg-muted);
   font: inherit;
-  font-size: 10px;
-  line-height: 1.7;
+  font-size: 11px;
+  line-height: 1.4;
+  white-space: nowrap;
   cursor: pointer;
 }
 
@@ -109,6 +113,18 @@
 .session-filter-time-tag[aria-pressed='true'] {
   background: var(--color-accent-subtle);
   color: var(--color-accent);
+}
+
+.session-filter-time-tag:focus-visible {
+  outline: 1px solid var(--color-accent);
+  outline-offset: 1px;
+}
+
+@media (pointer: coarse) {
+  .session-filter-time-tag {
+    min-height: 32px;
+    padding-inline: 8px;
+  }
 }
 
 /* 保留 Arco 按钮的交互态，只为这枚漏斗映射选中的主题色。 */

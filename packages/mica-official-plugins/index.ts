@@ -1,6 +1,5 @@
 import type { MicaPlugin } from '@packages/mica-plugin/index.js';
 import askSetup from '../../plugins/ask/index.js';
-import automationSetup from '../../plugins/automation/index.js';
 import browserCookieSyncSetup from '../../plugins/browser-cookie-sync/index.js';
 import commitSetup from '../../plugins/commit/index.js';
 import computerUseSetup from '../../plugins/computer-use/index.js';
@@ -12,6 +11,7 @@ import micaServerSetup from '../../plugins/mica-server/index.js';
 import quickButtonsSetup from '../../plugins/quick-buttons/index.js';
 import replyDigestSetup from '../../plugins/reply-digest/index.js';
 import scheduleSetup from '../../plugins/schedule/index.js';
+import scheduledTasksSetup from '../../plugins/scheduled-tasks/index.js';
 import sessionCompactSetup from '../../plugins/session-compact/index.js';
 import sessionRenameSetup from '../../plugins/session-rename/index.js';
 import sshSetup from '../../plugins/ssh/index.js';
@@ -30,7 +30,7 @@ export { OFFICIAL_PLUGINS_DIR, officialPluginIds, officialPluginManifests } from
  */
 const officialSetups: Record<string, MicaPlugin['setup']> = {
   'session-compact': sessionCompactSetup,
-  automation: automationSetup,
+  'scheduled-tasks': scheduledTasksSetup,
   ask: askSetup,
   'browser-cookie-sync': browserCookieSyncSetup,
   'mica-server': micaServerSetup,

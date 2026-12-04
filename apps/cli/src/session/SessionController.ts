@@ -51,6 +51,7 @@ export type SessionAgentAdapter = {
   setCapabilities?(selection: NonNullable<AgentRuntimeSnapshot['capabilitySelection']>): unknown;
   /** 可选：`/clear`、`/new` 之后回到「跟随 config 默认值」的新会话状态。 */
   resetCapabilitiesToDefaults?(): unknown;
+  resetRoleToDefault?(): unknown;
   /** 可选：`/clear`、`/new` 之后清空插件在会话里的状态（含插件会话状态）。 */
   clearSession?(): void;
   recordSubagentUsage?(record: SubagentUsageRecord): void;
@@ -504,6 +505,7 @@ export class SessionController {
     // 能力开关属于会话，不属于 agent：新会话重新跟随 config 里的默认值（不继承
     // 上一条会话关掉的工具，也不继承它的「已定制」状态）。
     this.agent.resetCapabilitiesToDefaults?.();
+    this.agent.resetRoleToDefault?.();
     // 插件状态同样属于会话：新会话从空白开始，不继承上一轮攒下的结论（插件状态等）。
     this.agent.clearSession?.();
     this.currentTitleOverride = null;
@@ -799,6 +801,10 @@ export class SessionController {
 
   getCurrentSessionId(): string {
     return this.currentSessionId;
+  }
+
+  getCurrentTurnState(): PersistedSessionTurnState {
+    return this.currentTurnState;
   }
 
   /**

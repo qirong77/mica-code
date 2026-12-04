@@ -98,7 +98,7 @@ const ABORT_RECALL_TIMEOUT_MS = 1500
 const MAX_STDERR_CHARS = 32 * 1024
 const MAX_QUEUED_RUNS = 50
 
-function buildSpawnEnv(owner = null) {
+function buildSpawnEnv(owner = null, { unattended = false } = {}) {
   // socket 只属于运行时自己：留着等于给 agent 一条绕过 Host/Origin 校验的旁路
   const reachable = stripControlSockets(micaCliEnv())
   return {
@@ -108,6 +108,9 @@ function buildSpawnEnv(owner = null) {
     // （运行条件探测、系统设置跳转）。CLI / TUI / exec 不会带这个标记。
     // 注意别用 MICA_DESKTOP_HOST：那是运行时的绑定地址，同名会让两边互相踩。
     MICA_PLUGIN_DESKTOP_HOST: '1',
+    // 无人值守的一轮（定时任务）：仍然保留桌面能力，但不给 `ctx.ask`——
+    // 没有页面能回答，问了只会把这一轮拖到超时。
+    ...(unattended ? { MICA_PLUGIN_UNATTENDED: '1' } : {}),
     MICA_MCP_INIT_TIMEOUT_MS: String(CHAT_MCP_INIT_TIMEOUT_MS),
     // 受控浏览器按 owner 归属：agent 用它开出来的窗口会挂到对应会话的图标上。
     // 地址（MICA_BROWSER_URL）由运行时的环境继承，这里只补「这一轮是谁」。
@@ -130,11 +133,33 @@ const commitRuns = new Map() // commitId -> { child, buffer, stderr }
 // instead (fastest path), so this local queue is no longer the default.
 const queuedRuns = createChatQueue(MAX_QUEUED_RUNS)
 const completedRuns = createCompletedRunCache() // nodeId -> recently finished replay state
+const pluginRunWaiters = new Map()
 let notifyServer = null
 
 /** 这个 run 属于哪个 session（还没绑定会话时是请求里带的那一个）。 */
 function runSessionId(run) {
   return run?.sessionId || run?.requestedSessionId || null
+}
+
+function settlePluginRun(id, run, payload) {
+  if (!run?.pluginTurn) return
+  const waiters = pluginRunWaiters.get(id)
+  const waiter = waiters?.shift()
+  if (!waiter) return
+  if (!waiters.length) pluginRunWaiters.delete(id)
+  waiter.resolve({
+    ...payload,
+    sessionId: runSessionId(run),
+    status: payload.aborted ? 'aborted' : payload.exitCode === 0 ? 'completed' : 'failed',
+    ...(payload.error ? { message: payload.error } : {})
+  })
+}
+
+function failPluginRuns(id, message) {
+  const waiters = pluginRunWaiters.get(id)
+  if (!waiters) return
+  pluginRunWaiters.delete(id)
+  for (const waiter of waiters) waiter.resolve({ status: 'failed', sessionId: null, message })
 }
 
 function rejectWrongChatSession(run, requested) {
@@ -598,6 +623,11 @@ async function startRun(sender, id, payload) {
   const prompt = String(payload.prompt || '').trim()
   if (!prompt) return { ok: false, error: '消息内容为空' }
 
+  if (!existing && payload.sessionId) {
+    const liveId = liveRunIdForSession(payload.sessionId)
+    if (liveId && liveId !== id) return startRun(sender, liveId, payload)
+  }
+
   if (existing?.child) {
     const requestedRole =
       typeof payload.role === 'string' && payload.role.trim() ? payload.role.trim() : 'default'
@@ -617,7 +647,7 @@ async function startRun(sender, id, payload) {
     //                                 queue; Enter/Tab/Shift+Tab all land here)
     //   busy + explicit after_turn -> queue locally; replayed as turn/start when
     //                                 the current turn completes
-    existing.sender = sender
+    if (sender) existing.sender = sender
     existing.lastActivityAt = Date.now()
     if (existing.cloudHandshake) {
       try {
@@ -834,6 +864,7 @@ function sendTurnStart(run, payload) {
   // 本轮的用户消息 id（渲染层乐观行的 id）：随 `chat:run-started` 回传，渲染层据此
   // 判断这一轮的用户气泡是否已经在列表里，而不是按文本猜（同一段文本可能连发两次）。
   run.clientMessageId = payload.clientMessageId || null
+  run.pluginTurn = payload.pluginTurn === true
   run.events = []
   const params = buildTurnStartParams({
     threadId: run.sessionId || run.requestedSessionId || '',
@@ -1043,7 +1074,7 @@ function spawnChatHost(id, sender, payload) {
       cwd: cwd || process.cwd(),
       // 还没绑定会话的草稿用页签 id 当 owner：agent 那一轮开出来的浏览器窗口照样
       // 能落到当前这个页签的图标上（node id 全程稳定）。
-      env: buildSpawnEnv(owner),
+      env: buildSpawnEnv(owner, { unattended: payload.pluginTurn === true }),
       stdio: ['pipe', 'pipe', 'pipe']
     })
   } catch (error) {
@@ -1689,6 +1720,8 @@ function sendChatExit(id, run, payload) {
     startedAt: run.startedAt,
     exit: { ...payload, aborted: run.aborting }
   })
+  settlePluginRun(id, run, { ...payload, aborted: run.aborting })
+  run.pluginTurn = false
   if (run.sender && !run.sender.isDestroyed()) {
     const items = allQueuedItems(id, run)
     run.sender.send('chat:exit', {
@@ -1706,6 +1739,7 @@ function disposeHost(id) {
   const run = runs.get(id)
   if (!run) return
   runs.delete(id)
+  failPluginRuns(id, 'chat host 已关闭，请重试')
   settlePendingHostRequests(run, 'chat host 已关闭，请重试')
   queuedRuns.clear(id)
   try {
@@ -1856,6 +1890,47 @@ async function abortRun(id) {
   }, ABORT_FORCE_KILL_MS)
   timer.unref?.()
   return { ok: true, recalled }
+}
+
+/**
+ * Run one background-plugin prompt without attaching a renderer sender. It still
+ * goes through the normal chat host, lease, model and session persistence path.
+ */
+export async function runPluginSession({ cwd, prompt } = {}, { signal } = {}) {
+  const text = typeof prompt === 'string' ? prompt.trim() : ''
+  if (!text) return { status: 'failed', sessionId: null, message: '消息内容为空' }
+  const nodeId = `plugin-run:${randomUUID()}`
+  if (signal?.aborted) return { status: 'aborted', sessionId: null, message: '任务已停止' }
+  const result = new Promise((resolve) => {
+    const waiters = pluginRunWaiters.get(nodeId) || []
+    waiters.push({ resolve })
+    pluginRunWaiters.set(nodeId, waiters)
+  })
+  const abort = () => {
+    void abortRun(nodeId)
+  }
+  signal?.addEventListener('abort', abort, { once: true })
+  try {
+    const accepted = await withCloudWorkspace(
+      nodeId,
+      { cwd, prompt: text, pluginTurn: true },
+      (checked) => startRun(null, nodeId, checked),
+    )
+    if (!accepted?.ok) {
+      pluginRunWaiters.delete(nodeId)
+      return {
+        status: signal?.aborted ? 'aborted' : 'failed',
+        sessionId: null,
+        message: signal?.aborted ? '任务已停止' : accepted?.error || '定时任务启动失败'
+      }
+    }
+    // 停止可能发生在 spawn 之前：那一次 abortRun 找不到 child，必须在这里补一次。
+    if (signal?.aborted) void abortRun(nodeId)
+    return await result
+  } finally {
+    signal?.removeEventListener('abort', abort)
+    disposeHost(nodeId)
+  }
 }
 
 export function registerChatIpc() {

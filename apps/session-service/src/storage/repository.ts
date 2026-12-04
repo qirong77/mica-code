@@ -297,7 +297,9 @@ export interface SessionRepository {
   getSessionContents(sessionId: string): SessionContents;
   getSessionHistoryContents(sessionId: string): SessionHistoryContents;
   checkpointPreflight(sessionId: string, input: CheckpointInput, requestHash: string): SessionContents | undefined;
+  checkpointPreflight(sessionId: string, input: CheckpointInput, requestHash: string, revisionOnly: true): number | undefined;
   checkpointSession(sessionId: string, input: CheckpointInput, requestHash: string): SessionContents;
+  checkpointSession(sessionId: string, input: CheckpointInput, requestHash: string, revisionOnly: true): number;
   appendTurn(sessionId: string, input?: AppendTurnInput, expectedRevision?: number): Turn;
   appendMessage(sessionId: string, input: AppendMessageInput, expectedRevision?: number): Message;
   appendPart(messageId: string, input: AppendPartInput, expectedRevision?: number): Part;
@@ -308,7 +310,7 @@ export interface SessionRepository {
   patchSession(sessionId: string, input: PatchSessionInput): Session;
   deleteSession(sessionId: string, input: WriterMutation): { id: string; deleted: true; revision: number };
   compactSession(sessionId: string, input: CompactInput): CompactionRun;
-  acquireLease(sessionId: string, ownerId: string, ttlMs?: number, at?: number): Lease;
+  acquireLease(sessionId: string, ownerId: string, ttlMs?: number, at?: number): Lease & { revision: number; usageCount: number };
   requireLease(sessionId: string, leaseId: string, at?: number): void;
   releaseLease(sessionId: string, leaseId: string): boolean;
   listChanges(options?: ChangeListOptions): Change[];
@@ -670,14 +672,16 @@ export class SqliteRepository implements SessionRepository {
     }
   }
 
-  checkpointPreflight(sessionId: string, input: CheckpointInput, requestHash: string): SessionContents | undefined {
+  checkpointPreflight(sessionId: string, input: CheckpointInput, requestHash: string): SessionContents | undefined;
+  checkpointPreflight(sessionId: string, input: CheckpointInput, requestHash: string, revisionOnly: true): number | undefined;
+  checkpointPreflight(sessionId: string, input: CheckpointInput, requestHash: string, revisionOnly = false) {
     return this.db.transaction(() => {
       const replay = this.checkCheckpoint(sessionId, input, requestHash);
-      return replay ? this.readContents(sessionId) : undefined;
+      return replay === undefined || revisionOnly ? replay : this.readContents(sessionId);
     }).deferred();
   }
 
-  private checkCheckpoint(sessionId: string, input: CheckpointInput, requestHash: string): boolean {
+  private checkCheckpoint(sessionId: string, input: CheckpointInput, requestHash: string): number | undefined {
     this.requireLease(sessionId, input.leaseId);
     const session = this.requireSession(sessionId);
     const receipt = input.idempotencyKey === undefined ? null : get<{ revision: number; request_hash: string }>(this.db,
@@ -685,12 +689,15 @@ export class SqliteRepository implements SessionRepository {
     if (receipt && receipt.request_hash !== requestHash) throw new CheckpointConflictError('Checkpoint idempotency key was already used for a different request');
     const expected = receipt?.revision ?? input.expectedRevision;
     if (session.content_revision !== expected) throw new RevisionConflictError(sessionId, expected, session.content_revision);
-    return receipt !== null;
+    return receipt?.revision;
   }
 
-  checkpointSession(sessionId: string, input: CheckpointInput, requestHash: string): SessionContents {
+  checkpointSession(sessionId: string, input: CheckpointInput, requestHash: string): SessionContents;
+  checkpointSession(sessionId: string, input: CheckpointInput, requestHash: string, revisionOnly: true): number;
+  checkpointSession(sessionId: string, input: CheckpointInput, requestHash: string, revisionOnly = false) {
     return this.transaction(() => {
-      if (this.checkCheckpoint(sessionId, input, requestHash)) return this.readContents(sessionId);
+      const replay = this.checkCheckpoint(sessionId, input, requestHash);
+      if (replay !== undefined) return revisionOnly ? replay : this.readContents(sessionId);
       const timestamp = now();
       const { keepMessages, messages, metadata, turn } = input;
       if (!Number.isSafeInteger(keepMessages) || keepMessages < 0) throw new InvalidCheckpointError('keepMessages must be a non-negative integer');
@@ -731,7 +738,7 @@ export class SqliteRepository implements SessionRepository {
       this.change('session', sessionId, 'checkpoint', revision, { keepMessages, messageCount: keepMessages + messages.length }, timestamp);
       if (input.idempotencyKey !== undefined) run(this.db, `INSERT INTO checkpoint_receipts
         (session_id, idempotency_key, request_hash, revision, created_at) VALUES (?, ?, ?, ?, ?)`, [sessionId, input.idempotencyKey, requestHash, revision, timestamp]);
-      return this.readContents(sessionId);
+      return revisionOnly ? revision : this.readContents(sessionId);
     });
   }
 
@@ -1049,9 +1056,9 @@ export class SqliteRepository implements SessionRepository {
     });
   }
 
-  acquireLease(sessionId: string, ownerId: string, ttlMs = 30_000, at = now()): Lease {
+  acquireLease(sessionId: string, ownerId: string, ttlMs = 30_000, at = now()): Lease & { revision: number; usageCount: number } {
     return this.transaction(() => {
-      this.requireSession(sessionId);
+      const session = this.requireSession(sessionId);
       const existing = get<LeaseRow>(this.db, 'SELECT * FROM session_leases WHERE session_id = ?', [sessionId]);
       if (existing && existing.expires_at > at && existing.owner_id !== ownerId)
         throw new LeaseConflictError(sessionId, mapLease(existing));
@@ -1074,7 +1081,9 @@ export class SqliteRepository implements SessionRepository {
       }
       const row = get<LeaseRow>(this.db, 'SELECT * FROM session_leases WHERE id = ?', [leaseId]);
       if (!row) throw new NotFoundError('lease', leaseId);
-      return mapLease(row);
+      // Usage receipts can be added without advancing the content revision.
+      const usageCount = get<{ count: number }>(this.db, 'SELECT COUNT(*) AS count FROM usage_events WHERE user_id=? AND session_id=?', [this.userId, sessionId])?.count ?? 0;
+      return { ...mapLease(row), revision: session.content_revision, usageCount };
     });
   }
 
@@ -1234,4 +1243,5 @@ export class SqliteRepository implements SessionRepository {
     this.requireSession(sessionId);
     return readSessionUsage(this.db, this.userId, sessionId);
   }
+
 }

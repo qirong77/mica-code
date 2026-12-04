@@ -71,15 +71,12 @@ function mergeServiceMeta(meta, serviceMeta) {
  * exact context accounting. Both requests run concurrently.
  */
 export async function readCloudHistory(sessionId, client = cloudSessionClient(), decode = decodeCloudDetail) {
-  let detail
-  try {
-    detail = await client.history(sessionId)
-  } catch (error) {
+  const detail = client.history(sessionId).catch((error) => {
     if (error?.code !== 'not_found' || error?.message !== '云会话服务未实现该接口') throw error
-    detail = await client.detail(sessionId)
-  }
+    return client.detail(sessionId)
+  })
   const [raw, serviceMeta] = await Promise.all([
-    decode(detail, (hash) => client.objectGet(hash), { historyOnly: true }),
+    detail.then((row) => decode(row, (hash) => client.objectGet(hash), { historyOnly: true })),
     client.meta(sessionId)
   ])
   if (raw?.id !== sessionId) throw new Error('云会话服务返回了不匹配的会话')
@@ -146,7 +143,8 @@ export function readMicaConfig() {
   const document = configDocument()
   return {
     providers: Array.isArray(document.providers) ? document.providers : [],
-    defaultModel: document.defaultModel || null
+    defaultModel: document.defaultModel || null,
+    defaultRole: document.defaultRole || null
   }
 }
 

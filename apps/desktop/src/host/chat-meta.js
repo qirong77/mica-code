@@ -37,7 +37,7 @@ export function resolveDefaultChatMeta(config) {
     providerId,
     model,
     effort,
-    role: 'default',
+    role: nonEmptyString(config?.defaultRole) || 'default',
     protocol: provider?.protocol || DEFAULT_PROTOCOL,
     contextWindowSize: null,
     lastUsage: null,

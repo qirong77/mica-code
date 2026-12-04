@@ -143,8 +143,14 @@ export type PluginIdleCompactOptions = {
 export type PluginTurnPrepareEvent = {
   previous: { providerId: string; model: string; effort: string };
   current: { providerId: string; model: string; effort: string };
+  inputSource: 'ui' | 'plugin' | 'command' | 'system';
+  previousTurnState: 'running' | 'completed' | 'aborted' | 'error';
+  /** Context before the new input, using the same baseline as the context badge. */
+  contextTokens(): number;
   compactHistory(options?: {
     mode?: 'quick';
+    /** quick 的轻量入口：只清理工具结果正文，保留工具调用与参数。 */
+    clearToolResultsOnly?: boolean;
     /** 与 `compactIdleHistory` 的同名选项一致：提交前发现历史换了就整体放弃。 */
     shouldApply?: () => boolean;
   }): Promise<PluginIdleCompactOutcome>;

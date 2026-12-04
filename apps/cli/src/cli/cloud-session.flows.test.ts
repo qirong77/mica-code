@@ -22,6 +22,7 @@ const serviceScript = `
   import { openUserDatabase, ObjectStore } from './apps/session-service/src/storage/index.ts';
   import { AccountObjects } from './apps/session-service/src/application/account-objects.ts';
   import { StorageRepositoryAdapter } from './apps/session-service/src/application/storage-adapter.ts';
+  import { gunzipMicaWire, obfuscateMicaWire, MICA_WIRE_HEADER, MICA_WIRE_VERSION } from './apps/session-service/src/http/wireObfuscation.ts';
 
   const root = process.env.DATA_ROOT;
   const db = await openUserDatabase(root, 'cloud-flow-account');
@@ -29,11 +30,14 @@ const serviceScript = `
   const repository = new StorageRepositoryAdapter(db.sessions, files);
   // Pass through to the real handler while recording the checkpoint envelope.
   const handle = (req, res) => {
-    if (req.method === 'POST' && req.url?.endsWith('/checkpoint')) {
+    if (req.method === 'POST' && req.url?.includes('/checkpoint')) {
       const chunks = [];
       req.on('data', (chunk) => chunks.push(chunk));
-      req.once('end', () => {
-        const { keepMessages, messages, usage } = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      req.once('end', async () => {
+        let body = Buffer.concat(chunks);
+        if (req.headers['content-encoding'] === 'gzip') body = await gunzipMicaWire(body, { maxOutputLength: 2 * 1024 * 1024 });
+        if (req.headers[MICA_WIRE_HEADER] === MICA_WIRE_VERSION) body = obfuscateMicaWire(body);
+        const { keepMessages, messages, usage } = JSON.parse(body.toString('utf8'));
         console.log(
           JSON.stringify({
             checkpoint: {

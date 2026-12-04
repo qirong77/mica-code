@@ -26,18 +26,19 @@
 
 | 入口 | 行为 |
 | --- | --- |
-| 桌面 `/compact`、会话菜单「压缩」 | 同一个存储无关动作：先聚合工具过程、清思考与媒体，仍超过阈值时再生成 checkpoint 摘要 |
+| 桌面 `/compact`、会话菜单「快速压缩」 | 只清工具结果正文，保留工具调用、参数和对话，不调用模型 |
+| 会话菜单「快速压缩（强力）」 | 先聚合工具过程、清思考与媒体，仍超过阈值时再将旧对话折成 checkpoint 摘要 |
 | `mica compact --session` | 同一套压缩内核；本地/云端选择只发生在 SessionController / 数据协议层 |
 | `--tool-results-only`、`--prune-only` | CLI 的窄化子命令，分别只清工具结果或只做 prune；不产生另一套 UI 语义 |
 
 - 快速压缩（`toolResultsOnly`）只动「压缩区」（受保护区之前的历史）：工具调用与结果聚合成一对 `call_id: mica_compact` 的占位消息，参数为 `{}`，说明文本形如 `[Mica compact] Placeholder for 42 collapsed tool calls (not a real result): read_file × 18, bash × 12, …; re-run or re-read if needed.`；压缩区的思考（Responses `reasoning` 条目、Chat `reasoning_content`）一律丢弃——call_id 全变了，留着就是无效引用。
-- 会话压缩是官方插件 `plugins/session-compact/`，会话菜单和桌面 `/compact` 都只有一个「压缩」入口。它调用 `agent.compactIdleHistory({ mode: 'quick', modelAboveTokens, summarize? })`：第一阶段聚合工具过程、清思考与媒体，估算仍高于阈值才在同一事务里生成 checkpoint 摘要。摘要请求只带用户与助手的对话（`summaryInput: 'dialogue'`）；插件自己的摘要模型没配置时由宿主摘要子代理兜底。插件和 UI 都不知道本地 SQLite 或云端 Session Service 的存在，存储选择只在数据协议层完成。
+- 会话压缩是官方插件 `plugins/session-compact/`：会话菜单有「快速压缩」（只清工具结果）和「快速压缩（强力）」两个入口，桌面 `/compact` 默认走前者；自动压缩默认在下一轮发送前以 128K 绝对阈值只清理工具结果，不调用模型、不写交接、不自动续跑。手动强力档仍可按需调用摘要。插件调用 `agent.compactIdleHistory({ mode: 'quick', clearToolResultsOnly?, modelAboveTokens, summarize? })`；插件和 UI 都不知道本地 SQLite 或云端 Session Service 的存在，存储选择只在数据协议层完成。
 - 轮次之外的压缩会改写已落盘的会话历史（`compactIdleSessionHistory`：拿到 turn lease → 压内存里的快照 → 根据当前压缩结果生成 `conversationMessages`，连同 notice 落盘）。界面完整展示当前持久化记录，模型压缩后旧历史会随之变为摘要加最近几轮，不另外保留永不变化的原始展示历史。会话正忙（这一轮在跑、另一个进程持有 lease）时宿主回 `busy`，插件只提示「等这一轮结束再压」，不排队、不插进正在跑的请求。
-- 交接请求与完成后的“继续”分别由输入框上的 Ask 卡确认。交接到压缩提交期间，`withMaintenance({ scope: 'input' })` 暂缓客户端发送，停止与撤回仍可用。每次操作绑定当前会话与交接正文，压缩在同一 lease 内暂存快速清理与按需模型摘要，保存成功才计数和备份。重启后丢弃在途确认；“继续”用 `ifIdle` 及 `shouldSubmit` 再查历史和排队状态。
+- 自动压缩只在 `turn:prepare` 中执行，发生在保存新用户输入之前；不打断正在执行的任务，不弹确认，不排队，不自动发送“继续”。
 - 这条通路整段跑在宿主的**维护窗口**里（`runAppServer` 的 `runIdleTask` → `runMaintenance({ reason: 'compaction', label: '压缩' })`）：客户端把这几秒的发送留在排队行里（`waitingFor: 'maintenance'`），压完再补发；窗口在 `active: false` **之前**补一条 `historyReplaced`，页面先同步当前落盘的压缩记录再收排队那条，顺序不能反。
 - 迭代重写句柄的 `compact(messages, options)` 只压传入的请求历史副本；`compactIdleHistory` 与 `turn:prepare` 的 `compactHistory` 则将当前压缩结果落盘并同步 `conversationMessages`，展示与持久化记录一致。
 - 写盘被拒不算压缩成功：`compactIdleSessionHistory` 把 `saveCurrent` 返回 false（或写盘抛错）当失败——先退回压缩前的快照，再把错误交出去。否则内存里是压过的历史、磁盘上还是旧的，下一轮 `refreshFromStore()` 照磁盘把压缩结果整份丢掉，看起来就是「压了又回去」。
-- 压缩失败只提示、不牵动这一轮：轮次之外的菜单动作把错误折成一句 `message`；轮前的 `turn:prepare` 处理器自己 catch（`failPolicy: 'continue'` 会把异常吞成一条插件日志，用户只看到「什么都没发生」），写一条 `variant: 'compact'` 的 warning notice 说明原因，这一轮照常发送；被这一轮的中止带出的 `AbortError` / `AgentAbortError` 不算压缩失败，不写 notice。跳过的原因（`empty`：没有可清理的工具过程）只进插件日志 `compact.turn-prepare`，不打扰对话。
+- 压缩失败只提示、不牵动这一轮：轮次之外的菜单动作把错误折成一句 `message`；发送前的 `turn:prepare` 处理器自己 catch（`failPolicy: 'continue'` 会把异常吞成一条插件日志，用户只看到「什么都没发生」），写一条 `variant: 'compact'` 的 warning notice 说明原因，这一轮照常发送；被这一轮的中止带出的 `AbortError` / `AgentAbortError` 不算压缩失败，不写 notice。跳过的原因（`empty`：没有可清理的工具过程）只进插件日志 `compact.auto-quick`，不打扰对话。
 - 所有压缩保留 usage 记账；需要模型的 compact / review 走 subagent 或 exclusive task，不污染运行中的主 turn。插件自带摘要请求时（`compact(..., { summarize })`）走 `ctx.llm`，用量以 `origin: 'plugin'` 记进同一份 `subagentUsageHistory`。
 
 ## 运行观察

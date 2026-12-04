@@ -4,6 +4,7 @@ import { basename, dirname, join, resolve, sep } from 'node:path';
 import { micaAgent } from '@packages/mica-agent/index.js';
 import { micaMcp } from '@packages/mica-mcp/index.js';
 import { micaConfig } from '@packages/mica-config/index.js';
+import { isConfigLoaded } from '@packages/mica-config/configStore.js';
 import { micaSkills } from '@packages/mica-skills/index.js';
 import { getSkillsRootPath } from './paths.js';
 import { saveConfigWebDocument } from './configFiles.js';
@@ -129,6 +130,7 @@ export function deleteSkill(name: string): ConfigWebSkillsDetails {
 export function getRolesDetails(): ConfigWebRolesDetails {
   return {
     root: micaAgent.roles.directory(),
+    defaultRole: isConfigLoaded() ? micaConfig.document().defaultRole?.trim() || 'default' : 'default',
     roles: micaAgent.roles.list().map((role) => ({
       name: role.name,
       content: role.prompt,
@@ -136,6 +138,14 @@ export function getRolesDetails(): ConfigWebRolesDetails {
       path: role.path,
     })),
   };
+}
+
+export async function writeDefaultRole(name: string): Promise<ConfigWebRolesDetails> {
+  const normalized = name.trim().replace(/\.md$/i, '');
+  const role = micaAgent.roles.get(normalized);
+  if (!role) throw new Error(`Role not found: ${name}`);
+  await saveConfigWebDocument({ ...micaConfig.document(), defaultRole: role.name });
+  return getRolesDetails();
 }
 
 function editableRolePath(name: string): string {

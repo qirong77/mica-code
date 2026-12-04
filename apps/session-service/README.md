@@ -2,6 +2,8 @@
 
 独立的云 session HTTP 服务。它只依赖 `src/application/ports.ts` 定义的持久化接口，SQLite 和明文对象目录由 `src/storage/` 提供；不会调用 provider，也不依赖客户端的本地会话实现。
 
+Mica 客户端的请求默认使用 `X-Mica-Wire: 1`：正文用固定字符串 `MICA` 做 XOR 遮掩，较大的正文再使用 HTTP gzip；服务端按「gzip 解压 → 还原」处理，写入 SQLite 和对象目录前恢复为明文。这个机制只用于避免传输内容被直接读懂，不是密码学加密，也不替代 HTTPS。未带该头的请求仍保留明文 HTTP 接口，便于健康检查和独立运维客户端使用。
+
 ## 本地启动
 
 在仓库根目录运行：
@@ -52,6 +54,12 @@ lease=$(curl -sS -X POST "$base/v1/sessions/session-1/lease" \
 curl -X POST "$base/v1/sessions/session-1/checkpoint" \
   -H 'content-type: application/json' \
   -d '{"leaseId":"'"$lease"'","expectedRevision":0,"idempotencyKey":"cp-1","keepMessages":0,"messages":[{"role":"user","parts":[{"partType":"text","inlinePayload":"hello"}]}],"metadata":{"codecVersion":1},"usage":[{"idempotencyKey":"request-1","totalTokens":12}],"plugins":{"state":{"notes":{"open":true}},"overrides":{"settings":{"compact":true}}}}'
+
+# Cloud clients that already hold the full snapshot can request a small ACK.
+# The transaction is unchanged; only the response omits the detail projection.
+curl -X POST "$base/v1/sessions/session-1/checkpoint?ack=revision" \
+  -H 'content-type: application/json' \
+  -d '{"leaseId":"'"$lease"'","expectedRevision":1,"keepMessages":1,"messages":[]}'
 
 curl -X POST "$base/v1/sessions/session-1/append" \
   -H 'content-type: application/json' \

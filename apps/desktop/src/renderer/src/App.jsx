@@ -2428,6 +2428,13 @@ export default function App({ takeInitialPreview } = {}) {
         void openPluginPageById(intent.pluginId, { search: intent.search, pageOnly: true })
         return true
       }
+      // 插件页里的「查看会话」：关掉整页，回到主窗口打开那条普通对话。
+      if (intent?.type === 'openSession' && typeof intent.sessionId === 'string') {
+        closeConfigPage()
+        setPluginPage(null)
+        openSession({ id: intent.sessionId })
+        return true
+      }
       if (intent?.type === 'openPath' && typeof intent.path === 'string') {
         closeConfigPage()
         setPluginPage(null)
@@ -2448,7 +2455,7 @@ export default function App({ takeInitialPreview } = {}) {
     return () => {
       if (window.__micaDesktopAction === handle) delete window.__micaDesktopAction
     }
-  }, [closeConfigPage, closePluginPage, openConfigPage, openFileInView, openPluginPageById])
+  }, [closeConfigPage, closePluginPage, openConfigPage, openFileInView, openPluginPageById, openSession])
   // 配置页里的路径（插件日志等）点「在 Mica 中打开」时落到这里：先收起设置那一层，
   // 再把文件交给主区编辑器——不收起的话文件在设置背后被打开，看着像没反应。
   useEffect(() => {
@@ -3036,8 +3043,7 @@ export default function App({ takeInitialPreview } = {}) {
               <div className="h-8 shrink-0 drag-region" aria-hidden="true" />
             )}
             <nav className="no-drag shrink-0 px-2 pb-2 pt-1">
-              {/* 应用级插件入口（清单 `desktop.entry.position: "top"`）放在固定导航之前。
-                  宿主只负责位置，不知道入口里面是自动化、连接还是其它能力。 */}
+              {/* 清单显式声明 position: "top" 的入口才放在固定导航之前。 */}
               <PluginEntries position="top" onOpenPage={openPluginPage} session={pluginSession} />
               <ArcoAction
                 type="button"

@@ -2,6 +2,7 @@ import { readDisabledPluginIds } from '@packages/mica-plugin/PluginState.js';
 import { resolvePluginSettingsPath } from '@packages/mica-plugin/PluginSettings.js';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { fetchSessionService, readSessionServiceJson } from '@packages/mica-common/wireObfuscation.js';
 import { resolveMicaHome } from './brand.js';
 import {
   ensureMachineIdentity,
@@ -13,8 +14,13 @@ export const SESSION_SERVICE_PLUGIN_ID = 'mica-server';
 export const SESSION_SERVICE_RECOVERY = 'Run mica --config-web-worker to change or clear the Session Service URL and restart Mica.';
 
 type SessionServiceConfig = Readonly<
-  | { url: string; token: string; machineName?: never }
-  | { url: string; machineName: string; token?: '' }
+  (
+    | { url: string; token: string; machineName?: never }
+    | { url: string; machineName: string; token?: '' }
+  ) & {
+    /** 插件里打开了「不上传图片与文件」：云端只留占位，图片字节不出本机。 */
+    skipMediaUpload?: boolean;
+  }
 >;
 const LOCAL: SessionServiceConfig = Object.freeze({ url: '', token: '' });
 let startupConfig: SessionServiceConfig | undefined;
@@ -40,14 +46,21 @@ export function resolveSessionServiceConfig(): SessionServiceConfig {
   }
   // Unexpected corruption must not silently send the user to a different store.
   try {
-    const stored = JSON.parse(raw) as { serverUrl?: unknown; machineName?: unknown } | null;
+    const stored = JSON.parse(raw) as { serverUrl?: unknown; machineName?: unknown; skipMediaUpload?: unknown } | null;
     if (!stored || typeof stored !== 'object' || Array.isArray(stored)) throw new Error();
     if (stored.serverUrl !== undefined && typeof stored.serverUrl !== 'string') throw new Error();
     const url = stored.serverUrl?.trim() ?? '';
     if (!url) return LOCAL;
     if (stored.machineName !== undefined && typeof stored.machineName !== 'string') throw new Error();
+    // 开关只有 'true' / 'false' 两种合法取值（页面就是这么写的），其它值一律当配置坏了。
+    if (stored.skipMediaUpload !== undefined && stored.skipMediaUpload !== 'true' && stored.skipMediaUpload !== 'false')
+      throw new Error();
     // The plugin uses the registration protocol, not bearer authentication.
-    return { url, machineName: stored.machineName?.trim() ?? '' };
+    return {
+      url,
+      machineName: stored.machineName?.trim() ?? '',
+      ...(stored.skipMediaUpload === 'true' ? { skipMediaUpload: true } : {}),
+    };
   } catch {
     // Parsing errors can quote the source document, including the token.
     throw new Error('Invalid Session Service plugin settings: set a URL and machine name, or clear the URL');
@@ -70,6 +83,16 @@ export function sessionServiceConfig(): SessionServiceConfig {
 
 export function sessionServiceEnabled(): boolean {
   return Boolean(sessionServiceConfig().url);
+}
+
+/**
+ * 云端模式下是否允许把图片字节写进会话服务的对象存储。
+ *
+ * 默认允许。插件里把「不上传图片与文件」打开后返回 false，编码器只写一条占位 part，
+ * 图片留在本机；超过 INLINE_MAX_BYTES 的文本分片不受这个开关影响。
+ */
+export function sessionMediaUploadsEnabled(): boolean {
+  return sessionServiceConfig().skipMediaUpload !== true;
 }
 
 /** Explicit client overrides must not borrow credentials from disk, either. */
@@ -142,7 +165,7 @@ export async function listSessionServiceMachines(
   if (!base) return [];
   let response: Response;
   try {
-    response = await fetchImpl(new URL('v1/machines', sessionServiceBaseUrl({ url: base, machineName: '' })), {
+    response = await fetchSessionService(fetchImpl, new URL('v1/machines', sessionServiceBaseUrl({ url: base, machineName: '' })), {
       method: 'GET',
       redirect: 'error',
       signal: AbortSignal.timeout(10_000),
@@ -150,7 +173,7 @@ export async function listSessionServiceMachines(
   } catch {
     throw new Error('连不上会话服务，无法读取机器列表');
   }
-  const body = (await response.json().catch(() => null)) as
+  const body = (await readSessionServiceJson(response).catch(() => null)) as
     | { ok?: boolean; data?: { machines?: { machineId?: unknown; machineName?: unknown }[] } }
     | null;
   if (!response.ok || body?.ok !== true) throw new Error('读取机器列表失败');
@@ -173,7 +196,7 @@ export async function registerSessionServiceMachine(
   const base = sessionServiceBaseUrl({ url: url.trim(), machineName: machine.machineName });
   let response: Response;
   try {
-    response = await fetchImpl(new URL('v1/machines/register', base), {
+    response = await fetchSessionService(fetchImpl, new URL('v1/machines/register', base), {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       redirect: 'error',
@@ -199,7 +222,7 @@ export async function readSessionServiceSetting(
   const base = sessionServiceBaseUrl({ url: url.trim(), machineName: '' });
   let response: Response;
   try {
-    response = await fetchImpl(new URL(`v1/settings/${encodeURIComponent(key)}`, base), {
+    response = await fetchSessionService(fetchImpl, new URL(`v1/settings/${encodeURIComponent(key)}`, base), {
       method: 'GET',
       redirect: 'error',
       signal: AbortSignal.timeout(30_000),
@@ -208,7 +231,7 @@ export async function readSessionServiceSetting(
     throw new Error('连不上会话服务，读不到设置');
   }
   if (response.status === 404) return null;
-  const body = (await response.json().catch(() => null)) as
+  const body = (await readSessionServiceJson(response).catch(() => null)) as
     | { ok?: boolean; data?: { value?: unknown; valueJson?: unknown; revision?: unknown } }
     | null;
   if (!response.ok || body?.ok !== true) throw new Error('读取设置失败');
@@ -228,7 +251,7 @@ export async function writeSessionServiceSetting(
   const base = sessionServiceBaseUrl({ url: url.trim(), machineName: '' });
   let response: Response;
   try {
-    response = await fetchImpl(new URL(`v1/settings/${encodeURIComponent(key)}`, base), {
+    response = await fetchSessionService(fetchImpl, new URL(`v1/settings/${encodeURIComponent(key)}`, base), {
       method: 'PUT',
       headers: { 'content-type': 'application/json' },
       redirect: 'error',
@@ -238,7 +261,7 @@ export async function writeSessionServiceSetting(
   } catch {
     throw new Error('连不上会话服务，写不进设置');
   }
-  const body = (await response.json().catch(() => null)) as { ok?: boolean; data?: { revision?: unknown } } | null;
+  const body = (await readSessionServiceJson(response).catch(() => null)) as { ok?: boolean; data?: { revision?: unknown } } | null;
   if (response.status === 409) throw new Error('conflict');
   if (!response.ok || body?.ok !== true) throw new Error('写入设置失败');
   const revision = body.data?.revision;
@@ -260,7 +283,7 @@ export async function ensureSessionServiceRegistered(
     const machineId = normalizeMachineIdentityId(identity.id)!;
     let response: Response;
     try {
-      response = await fetchImpl(new URL('v1/machines/register', base), {
+      response = await fetchSessionService(fetchImpl, new URL('v1/machines/register', base), {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         redirect: 'error',
@@ -270,7 +293,7 @@ export async function ensureSessionServiceRegistered(
     } catch {
       throw new Error('Unable to connect to Session Service to register this machine');
     }
-    const body = (await response.json().catch(() => null)) as {
+    const body = (await readSessionServiceJson(response).catch(() => null)) as {
       ok?: boolean;
       data?: { machineId?: unknown; machineName?: unknown };
       error?: { code?: unknown };

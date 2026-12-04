@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { ensureSessionServiceRegistered, sessionServiceAuthHeaders, sessionServiceBaseUrl, sessionServiceConnection } from '@packages/mica-config/sessionServiceConfig.js'
+import { fetchSessionService, readSessionServiceBytes, readSessionServiceJson } from '@packages/mica-common/wireObfuscation.js'
 
 export class CloudSessionServiceError extends Error {
   constructor(message, status = 0, code = 'request_failed') {
@@ -42,7 +43,7 @@ export function createCloudSessionClient({
     const deadline = signal ? AbortSignal.any([signal, timeout]) : timeout
     await ensureSessionServiceRegistered(selected, fetchImpl)
     try {
-      const response = await fetchImpl(new URL(path, base), {
+      const response = await fetchSessionService(fetchImpl, new URL(path, base), {
         method, signal: deadline, redirect: 'error',
         headers: {
           accept: bytes ? '*/*' : 'application/json',
@@ -51,8 +52,8 @@ export function createCloudSessionClient({
         },
         ...(body !== undefined ? { body: JSON.stringify(body) } : {})
       })
-      if (response.ok && bytes) return new Uint8Array(await response.arrayBuffer())
-      const value = await response.json().catch((error) => {
+      if (response.ok && bytes) return new Uint8Array(await readSessionServiceBytes(response))
+      const value = await readSessionServiceJson(response).catch((error) => {
         if (deadline.aborted) throw error
         return null
       })
@@ -76,9 +77,8 @@ export function createCloudSessionClient({
   }
 
   const detail = (id, options) => request(sessionPath(id), options)
-  async function revisionOf(id) {
-    const data = await detail(id)
-    const revision = data?.revision
+  const meta = (id) => request(`${sessionPath(id)}/meta`)
+  function checkedRevision(revision) {
     if (!Number.isSafeInteger(revision) || revision < 0)
       throw new CloudSessionServiceError('云会话服务返回无效版本', 0, 'invalid_response')
     return revision
@@ -86,12 +86,12 @@ export function createCloudSessionClient({
 
   async function mutate(id, method, suffix, body = {}) {
     const path = sessionPath(id)
-    const expectedRevision = await revisionOf(id)
     const lease = await request(`${path}/lease`, { method: 'POST', body: { ownerId: `desktop-${randomUUID()}` } })
     const leaseId = lease?.id
     if (typeof leaseId !== 'string' || !leaseId)
       throw new CloudSessionServiceError('云会话服务返回无效租约', 0, 'invalid_response')
     try {
+      const expectedRevision = checkedRevision(lease.revision ?? (await meta(id))?.revision)
       return await request(`${path}${suffix}`, { method, body: { ...body, expectedRevision, leaseId } })
     } finally {
       await request(`${path}/lease`, { method: 'POST', body: { action: 'release', leaseId } }).catch(() => {})
@@ -103,7 +103,7 @@ export function createCloudSessionClient({
     list: ({ cursor, limit } = {}) => request(`v1/sessions${query({ cursor, limit })}`),
     search: (q, limit) => request(`v1/sessions/search${query({ q, limit })}`),
     stats: () => request('v1/stats'),
-    meta: (id) => request(`${sessionPath(id)}/meta`),
+    meta,
     history: (id) => request(`${sessionPath(id)}/history`),
     detail,
     usage: ({ cursor, limit, sessionId, standalone, source } = {}) =>
@@ -116,7 +116,7 @@ export function createCloudSessionClient({
     update: (id, body) => mutate(id, 'PATCH', '', body),
     delete: (id) => mutate(id, 'DELETE', ''),
     fork: async (id) => request(`${sessionPath(id)}/fork`, {
-      method: 'POST', body: { expectedRevision: await revisionOf(id) }
+      method: 'POST', body: { expectedRevision: checkedRevision((await meta(id))?.revision) }
     }),
     compact: (id) => mutate(id, 'POST', '/compact')
   }

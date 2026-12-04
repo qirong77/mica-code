@@ -18,7 +18,7 @@ const HOUR_MS = 60 * 60 * 1000
 const ago = (hours) => NOW - hours * 60 * 60 * 1000
 const session = (id, hours, extra = {}) => ({ id, updatedAtMs: ago(hours), ...extra })
 
-describe('会话筛选弹出层', () => {
+describe('侧栏会话筛选', () => {
   const source = readFileSync(new URL('./SessionTree.jsx', import.meta.url), 'utf8')
   const app = readFileSync(new URL('./App.jsx', import.meta.url), 'utf8')
   const picker = readFileSync(new URL('./SessionFilterPopover.jsx', import.meta.url), 'utf8')
@@ -28,18 +28,22 @@ describe('会话筛选弹出层', () => {
     picker.indexOf('return (\n    <>')
   )
 
-  it('筛选收在一块弹出层里，时间范围使用快捷标签', () => {
-    // 侧栏只有 260px：常驻一行控件会把列表再挤掉一段，收进弹出层。
-    // 面板里只有 Select / Button 两种 Arco 控件，不再自绘按钮。
+  it('时间标签常驻搜索框下方，不依赖搜索或浮层开合', () => {
+    expect(source).toMatch(
+      /<SessionFilterPopover\b[\s\S]*?\/>\s*<\/div>\s*<div[^>]*aria-label="时间范围"[\s\S]*?\{searching &&/
+    )
+    expect(source).toContain('aria-pressed={filterMode === mode.id}')
+    expect(source).toContain("onClick={() => chooseFilter(filterMode === mode.id ? 'all' : mode.id)}")
+    expect(picker).not.toContain('session-filter-time-tag')
+  })
+
+  it('漏斗弹层保留机器和项目筛选', () => {
     expect(panel).toContain('session-filter-card-head')
     expect(picker).toContain('data-session-filter-card')
-    expect(panel).toContain('aria-label="时间范围"')
     expect(panel).toContain('aria-label="项目"')
     expect(panel).toContain('aria-label="机器"')
     expect(panel).toContain("label: '全部机器'")
     expect(panel).toContain('value: NEW_MACHINE_OPTION')
-    expect(panel).toContain('session-filter-time-tag')
-    expect(panel).toContain('aria-pressed={filterMode === mode.id}')
   })
 
   it('悬停展开，开合状态不写进 ui-state', () => {
@@ -78,13 +82,13 @@ describe('会话筛选弹出层', () => {
     expect(panel).toMatch(/className="session-filter-field"/)
   })
 
-  it('时间范围是 subagent 那枚小灰标签的样子，不是胶囊按钮', () => {
+  it('时间标签在窄侧栏整枚换行，触屏上增大点按高度', () => {
+    expect(css).toMatch(/\.session-filter-time-tags\s*\{[^}]*flex-wrap:\s*wrap/)
     const tag = css.match(/\.session-filter-time-tag\s*\{([^}]*)\}/)?.[1]
-    expect(tag).toBeDefined()
-    expect(tag).toMatch(/background:\s*var\(--color-overlay\)/)
-    expect(tag).toMatch(/font-size:\s*10px/)
-    expect(tag).not.toContain('999px')
-    expect(tag).not.toMatch(/border:\s*1px solid/)
+    expect(tag).toMatch(/flex:\s*none/)
+    expect(tag).toMatch(/white-space:\s*nowrap/)
+    expect(tag).toMatch(/min-height:\s*22px/)
+    expect(css).toMatch(/@media \(pointer: coarse\)\s*\{\s*\.session-filter-time-tag\s*\{[^}]*min-height:\s*32px/)
   })
 
   it('使用与 Connections 一致的不透明卡片表面', () => {

@@ -1,8 +1,9 @@
 import type { PluginContext } from '@packages/mica-plugin/index.js';
 import { commandHostToken } from '@packages/mica-builtin-commands/commandHost.js';
 import type { CommandRuntimeServices } from '@packages/mica-builtin-commands/index.js';
+import { CloudSessionClient, cloudSessionEnabled } from '@packages/mica-session/index.js';
 import { ToolSessionPeers } from './SessionAutonomyTools.js';
-import { formatSameCwdPeer, readPeerSnapshot, type SessionPeerDeps } from './sessionPeers.js';
+import { formatSameCwdPeer, readPeerSnapshot, type CloudPeerSession, type SessionPeerDeps } from './sessionPeers.js';
 import { installSessionWriteTracking } from './sessionWriteTracking.js';
 
 /**
@@ -30,10 +31,13 @@ export default function setupSessionAutonomy(ctx: PluginContext): void {
   const host = ctx.services.get(commandHostToken);
   if (!host) throw new Error('session-autonomy requires the builtin command host');
   const services: CommandRuntimeServices = host.services;
-  const deps: SessionPeerDeps = { services };
+  const deps: SessionPeerDeps = {
+    services,
+    ...(cloudSessionEnabled() ? { listCloudSessions } : {}),
+  };
 
   if (!ctx.tools) throw new Error('session-autonomy requires ctx.tools');
-  const registration = ctx.tools.register(new ToolSessionPeers({ services }), { primaryAgentOnly: true });
+  const registration = ctx.tools.register(new ToolSessionPeers(deps), { primaryAgentOnly: true });
   ctx.onDispose(() => registration.dispose());
 
   // 工具层写过的路径记进 per-session 台账，`session_peers` 才能回答「谁改的」。
@@ -49,4 +53,28 @@ export default function setupSessionAutonomy(ctx: PluginContext): void {
     render: () => buildConcurrencyNotice(deps),
   });
   ctx.onDispose(() => concurrencyDisposable.dispose());
+}
+
+async function listCloudSessions(): Promise<CloudPeerSession[]> {
+  const client = new CloudSessionClient();
+  const sessions: CloudPeerSession[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await client.list(100, cursor);
+    for (const row of page.sessions) {
+      const value = row as Record<string, unknown>;
+      if (typeof value.id !== 'string') continue;
+      sessions.push({
+        sessionId: value.id,
+        title: typeof value.title === 'string' ? value.title : undefined,
+        cwd: typeof value.cwd === 'string' ? value.cwd : undefined,
+        updatedAt: typeof value.updatedAt === 'number' ? value.updatedAt : undefined,
+        createdAt: typeof value.createdAt === 'number' ? value.createdAt : undefined,
+        running: value.running === true,
+        originMachineId: typeof value.originMachineId === 'string' ? value.originMachineId : undefined,
+      });
+    }
+    cursor = page.nextCursor ?? undefined;
+  } while (cursor);
+  return sessions;
 }

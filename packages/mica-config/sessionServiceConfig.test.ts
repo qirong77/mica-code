@@ -1,9 +1,10 @@
+import { micaWireJsonResponse, readMicaWireRequestJson } from '../../apps/session-service/src/http/wireObfuscation.test.js';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getSetting, resetSettingsTransport, setSettingsTransport } from './settingsClient.js';
-import { ensureSessionServiceRegistered, resolveSessionServiceConfig, sessionServiceBaseUrl, sessionServiceChildEnv } from './sessionServiceConfig.js';
+import { ensureSessionServiceRegistered, resolveSessionServiceConfig, sessionMediaUploadsEnabled, sessionServiceBaseUrl, sessionServiceChildEnv } from './sessionServiceConfig.js';
 
 const homes: string[] = [];
 afterEach(() => {
@@ -52,6 +53,19 @@ describe('Session Service selector', () => {
     expect(resolveSessionServiceConfig()).toEqual({ url: '', token: '' });
   });
 
+  it('reads the media upload switch from plugin settings and rejects any value other than true/false', () => {
+    vi.stubEnv('MICA_SESSION_SERVICE_URL', undefined);
+    vi.stubEnv('MICA_HOME', configuredHome({ serverUrl: 'https://sessions.example', machineName: 'Mac' }));
+    expect(sessionMediaUploadsEnabled()).toBe(true);
+
+    vi.stubEnv('MICA_HOME', configuredHome({ serverUrl: 'https://sessions.example', machineName: 'Mac', skipMediaUpload: 'true' }));
+    expect(resolveSessionServiceConfig()).toMatchObject({ skipMediaUpload: true });
+    expect(sessionMediaUploadsEnabled()).toBe(false);
+
+    vi.stubEnv('MICA_HOME', configuredHome({ serverUrl: 'https://sessions.example', machineName: 'Mac', skipMediaUpload: 'yes' }));
+    expect(() => resolveSessionServiceConfig()).toThrow(/Invalid Session Service plugin settings/);
+  });
+
   it('registers once before use, shares concurrent handshakes, and sends no bearer token', async () => {
     const home = configuredHome({ serverUrl: 'https://sessions.example', machineName: 'My Mac' });
     vi.stubEnv('MICA_HOME', home);
@@ -59,7 +73,7 @@ describe('Session Service selector', () => {
     const calls: Array<{ url: string; init: RequestInit }> = [];
     const fetchImpl = vi.fn(async (url: URL, init: RequestInit) => {
       calls.push({ url: String(url), init });
-      return new Response(JSON.stringify({ ok: true, data: { machineId: JSON.parse(String(init.body)).machineId, machineName: 'My Mac' } }));
+      return micaWireJsonResponse({ ok: true, data: { machineId: (await readMicaWireRequestJson(new Request(url, init))).machineId, machineName: 'My Mac' } });
     });
     const config = resolveSessionServiceConfig();
     await Promise.all([
@@ -68,15 +82,15 @@ describe('Session Service selector', () => {
     ]);
     expect(fetchImpl).toHaveBeenCalledTimes(1);
     expect(calls[0]?.url).toBe('https://sessions.example/v1/machines/register');
-    expect(calls[0]?.init.headers).not.toHaveProperty('authorization');
-    expect(JSON.parse(String(calls[0]?.init.body))).toMatchObject({ machineName: 'My Mac' });
+    expect(new Headers(calls[0]?.init.headers).has('authorization')).toBe(false);
+    expect(await readMicaWireRequestJson(new Request(calls[0]!.url, calls[0]!.init))).toMatchObject({ machineName: 'My Mac' });
   });
 
   it('does not swallow a machine-name conflict or fall back to local mode', async () => {
     const home = configuredHome({ serverUrl: 'https://sessions.example', machineName: 'Taken' });
     vi.stubEnv('MICA_HOME', home);
     vi.stubEnv('MICA_SESSION_SERVICE_URL', undefined);
-    const fetchImpl = vi.fn(async (_url: URL) => new Response(JSON.stringify({ ok: false, error: { code: 'machine_name_conflict' } }), { status: 409 }));
+    const fetchImpl = vi.fn(async (_url: URL) => micaWireJsonResponse({ ok: false, error: { code: 'machine_name_conflict' } }, { status: 409 }));
     setSettingsTransport(fetchImpl);
     await expect(getSetting('config')).rejects.toThrow(/already in use/);
     expect(fetchImpl.mock.calls.map(([url]) => url.pathname)).toEqual(['/v1/machines/register']);
@@ -90,9 +104,9 @@ describe('Session Service selector', () => {
     const transport = vi.fn(async (url: URL, init: RequestInit) => {
       expect(new Headers(init.headers).has('authorization')).toBe(false);
       const data = url.pathname.endsWith('/register')
-        ? JSON.parse(String(init.body))
+        ? await readMicaWireRequestJson(new Request(url, init))
         : { key: url.pathname.split('/').at(-1), revision: 0, value: null };
-      return Response.json({ ok: true, data });
+      return micaWireJsonResponse({ ok: true, data });
     });
     setSettingsTransport(transport);
     await expect(Promise.all([getSetting('config'), getSetting('prompt-controls')])).resolves.toEqual([null, null]);

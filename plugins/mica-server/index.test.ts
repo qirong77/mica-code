@@ -1,3 +1,4 @@
+import { micaWireJsonResponse, readMicaWireRequestJson } from '../../apps/session-service/src/http/wireObfuscation.test.js';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -47,7 +48,7 @@ describe('mica-server plugin', () => {
     const requests: Request[] = [];
     vi.stubGlobal('fetch', async (input: URL | RequestInfo, init?: RequestInit) => {
       requests.push(new Request(input, init));
-      return Response.json({ ok: true, data: { machineId: JSON.parse(String(init?.body)).machineId, machineName: 'Office Mac' } });
+      return micaWireJsonResponse({ ok: true, data: { machineId: (await readMicaWireRequestJson(requests[0]!.clone())).machineId, machineName: 'Office Mac' } });
     });
     const connect = fixture({ serverUrl: 'http://127.0.0.1:9877', machineName: ' Office Mac ' });
     expect(requests).toHaveLength(0);
@@ -57,20 +58,20 @@ describe('mica-server plugin', () => {
     expect(requests).toHaveLength(1);
     expect(requests[0]!.url).toBe('http://127.0.0.1:9877/v1/machines/register');
     expect(requests[0]!.headers.has('authorization')).toBe(false);
-    const body = await requests[0]!.json() as { machineId: string; machineName: string };
+    const body = await readMicaWireRequestJson<{ machineId: string; machineName: string }>(requests[0]!);
     expect(body.machineId).toMatch(/^[0-9a-f-]{36}$/);
     expect(body.machineName).toBe('Office Mac');
   });
 
   it('can retry a server name conflict with corrected settings and the same local identity', async () => {
     const ids: string[] = [];
-    vi.stubGlobal('fetch', async (_url: URL, init: RequestInit) => {
-      const data = JSON.parse(String(init.body)) as { machineId: string; machineName: string };
+    vi.stubGlobal('fetch', async (url: URL, init: RequestInit) => {
+      const data = await readMicaWireRequestJson(new Request(url, init)) as { machineId: string; machineName: string };
       ids.push(data.machineId);
-      return data.machineName === 'Office Mac' ? Response.json(
+      return data.machineName === 'Office Mac' ? micaWireJsonResponse(
         { ok: false, error: { code: 'machine_name_conflict' } },
         { status: 409 },
-      ) : Response.json({ ok: true, data });
+      ) : micaWireJsonResponse({ ok: true, data });
     });
     const values = { serverUrl: 'https://sessions.example.test', machineName: 'Office Mac' };
     const connect = fixture(values);

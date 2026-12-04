@@ -4,10 +4,12 @@ import {
   sessionServiceBaseUrl,
   sessionServiceConnection,
   sessionServiceEnabled,
+  sessionMediaUploadsEnabled,
 } from '@packages/mica-config/sessionServiceConfig.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type { PersistedSession, SessionStoreLike, SessionSummary } from './sessionStore.js';
 import { decodeCloudSession, encodeCloudSession } from './cloud-codec.js';
+import { fetchSessionService, readSessionServiceBytes, readSessionServiceJson } from '@packages/mica-common/wireObfuscation.js';
 
 const LEASE_MS = 30_000;
 type Json = Record<string, unknown>;
@@ -46,28 +48,35 @@ export class CloudSessionClient {
     const headers = new Headers(sessionServiceAuthHeaders(this.config));
     if (body !== undefined)
       headers.set('content-type', body instanceof Uint8Array ? 'application/octet-stream' : 'application/json');
+    const signal = AbortSignal.timeout(30_000);
     let response: Response;
     try {
-      response = await this.transport(new URL(path, this.base), {
+      response = await fetchSessionService(this.transport, new URL(path, this.base), {
         method,
         headers,
         redirect: 'error',
         // 30 秒：列表分页、大对象读取走同一条通道，10 秒在慢链路上会把「能成功」
         // 误判成失败（2500+ 会话时实测单页就要 5–10 秒）。
-        signal: AbortSignal.timeout(30_000),
+        signal,
         body: body === undefined ? undefined : body instanceof Uint8Array ? Buffer.from(body) : JSON.stringify(body),
       });
-      if (response.ok && binary) return new Uint8Array(await response.arrayBuffer()) as T;
     } catch (error) {
       const detail =
         error instanceof Error && error.message && error.message !== 'fetch failed' ? `: ${error.message}` : '';
-      throw new Error(`Cloud session service request failed${detail}`, { cause: error });
+      throw new Error(signal.aborted ? 'Cloud session service request timed out before response headers' : `Cloud session service request failed${detail}`, { cause: error });
     }
-    const value = (await response.json().catch(() => null)) as {
+    let value: {
       ok?: boolean;
       data?: T;
       error?: { message?: string; code?: string };
     } | null;
+    try {
+      if (response.ok && binary) return new Uint8Array(await readSessionServiceBytes(response)) as T;
+      value = await readSessionServiceJson(response);
+    } catch (error) {
+      const reason = signal.aborted ? 'timed out' : 'could not be read or decoded';
+      throw new Error(`Cloud session service response body ${reason} (HTTP ${response.status})`, { cause: error });
+    }
     if (!response.ok || value?.ok !== true || value.data === undefined)
       throw new CloudSessionError(
         value?.error?.message ?? `Cloud session service did not acknowledge the request (HTTP ${response.status})`,
@@ -124,14 +133,14 @@ export class CloudSessionClient {
     if (digest(bytes) !== hash) throw new Error('Cloud object download returned the wrong SHA-256');
     return bytes;
   }
-  async lease(id: string, ownerId: string, ttlMs: number): Promise<string> {
-    const result = await this.request<{ id?: string; leaseId?: string }>(`${this.session(id)}/lease`, {
+  async lease(id: string, ownerId: string, ttlMs: number): Promise<{ id: string; revision?: number; usageCount?: number }> {
+    const result = await this.request<{ id?: string; leaseId?: string; revision?: number; usageCount?: number }>(`${this.session(id)}/lease`, {
       ownerId,
       ttlMs,
     });
     const leaseId = result.id ?? result.leaseId;
     if (typeof leaseId !== 'string' || !leaseId) throw new Error('Cloud session lease returned no token');
-    return leaseId;
+    return { id: leaseId, ...(result.revision === undefined ? {} : { revision: checkedRevision(result.revision) }), ...(result.usageCount === undefined ? {} : { usageCount: checkedRevision(result.usageCount) }) };
   }
   async release(id: string, leaseId: string): Promise<void> {
     const { released } = await this.request<{ released: boolean }>(`${this.session(id)}/lease`, {
@@ -141,7 +150,7 @@ export class CloudSessionClient {
     if (!released) throw new Error('Cloud session lease was not released');
   }
   async checkpoint(id: string, body: Json): Promise<number> {
-    const { revision } = await this.request<{ revision: number }>(`${this.session(id)}/checkpoint`, body);
+    const { revision } = await this.request<{ revision: number }>(`${this.session(id)}/checkpoint?ack=revision`, body);
     return checkedRevision(revision);
   }
   async delete(id: string, expectedRevision: number, leaseId: string): Promise<void> {
@@ -180,6 +189,8 @@ type Entry = {
   usageKeys: Set<string>;
   /** Stable digests of the rows returned by the service, in service order. */
   wireDigests: string[];
+  // Null means the local write projection is not equivalent to a cloud read.
+  usageCount: number | null;
 };
 type Staged = { session: PersistedSession; notify?: (session: PersistedSession) => void };
 
@@ -190,6 +201,8 @@ export class CloudTurnLease {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private closed = false;
   failure: unknown;
+  revision: number | undefined;
+  usageCount: number | undefined;
   constructor(
     readonly sessionId: string,
     readonly leaseId: string,
@@ -197,7 +210,11 @@ export class CloudTurnLease {
     private readonly owner: string,
     private readonly ttlMs: number,
     readonly created: boolean,
+    revision?: number,
+    usageCount?: number,
   ) {
+    this.revision = revision;
+    this.usageCount = usageCount;
     this.schedule();
   }
   isHeld(): boolean {
@@ -213,11 +230,13 @@ export class CloudTurnLease {
         this.renewing = this.client
           .lease(this.sessionId, this.owner, this.ttlMs)
           .then(async (renewed) => {
-            if (renewed !== this.leaseId) {
+            if (renewed.id !== this.leaseId) {
               // Never resume a write under a new token without a new leased refresh.
-              await this.client.release(this.sessionId, renewed);
+              await this.client.release(this.sessionId, renewed.id);
               throw new Error('Cloud session lease expired');
             }
+            this.revision = renewed.revision;
+            this.usageCount = renewed.usageCount;
           })
           .catch((error: unknown) => {
             this.failure ??= error;
@@ -253,6 +272,7 @@ export class CloudSessionStore implements SessionStoreLike {
   constructor(
     readonly client = new CloudSessionClient(),
     private readonly ttlMs = LEASE_MS,
+    private readonly uploadMedia = sessionMediaUploadsEnabled(),
   ) {}
 
   async read(id: string): Promise<PersistedSession | null> {
@@ -281,6 +301,7 @@ export class CloudSessionStore implements SessionStoreLike {
       objects: hashes(detail),
       usageKeys: usageKeys(record.usageEvents ?? []),
       wireDigests: wireDigests(record.messages),
+      usageCount: Array.isArray(record.usageEvents) ? record.usageEvents.length : 0,
     });
     this.summaries.set(id, summary(session));
     return session;
@@ -338,13 +359,19 @@ export class CloudSessionStore implements SessionStoreLike {
           objects: new Set(),
           usageKeys: new Set(),
           wireDigests: [],
+          usageCount: 0,
         });
         created = true;
       }
       const owner = randomUUID();
-      let token: string;
       try {
-        token = await this.client.lease(id, owner, this.ttlMs);
+        const leased = await this.client.lease(id, owner, this.ttlMs);
+        const token = typeof leased === 'string' ? leased : leased.id;
+        const revision = typeof leased === 'string' ? undefined : leased.revision;
+        const usageCount = typeof leased === 'string' ? undefined : leased.usageCount;
+        const lease = new CloudTurnLease(id, token, this.client, owner, this.ttlMs, created, revision, usageCount);
+        this.leases.set(id, lease);
+        return lease;
       } catch (error) {
         if (
           error instanceof CloudSessionError &&
@@ -354,22 +381,24 @@ export class CloudSessionStore implements SessionStoreLike {
           return null;
         throw error;
       }
-      const lease = new CloudTurnLease(id, token, this.client, owner, this.ttlMs, created);
-      this.leases.set(id, lease);
-      return lease;
     } finally {
       this.acquiring.delete(id);
     }
   }
 
   async refresh(id: string, lease: CloudTurnLease): Promise<PersistedSession | null> {
+    if (this.leases.get(id) !== lease) throw new Error('Cloud refresh requires the current session lease');
     lease.assertHeld();
     // Revision zero after our create has no runtime metadata until its first checkpoint.
     const entry = this.entries.get(id);
-    if (lease.created && entry && !entry.session) return null;
+    if (lease.created && entry && !entry.session && (lease.revision === undefined || lease.revision === entry.revision)) return null;
+    if (entry?.session && entry.revision === lease.revision && entry.usageCount === lease.usageCount)
+      return entry.session;
     const session = await this.read(id);
     lease.assertHeld();
     if (!session) throw new Error(`Cloud session no longer exists: ${id}`);
+    lease.revision = session.revision;
+    lease.usageCount = this.entries.get(id)?.usageCount ?? undefined;
     return session;
   }
 
@@ -486,13 +515,14 @@ export class CloudSessionStore implements SessionStoreLike {
             uploads.set(hash, upload);
           }
           return upload;
-        }).finally(async () => {
+        }, { uploadMedia: this.uploadMedia }).finally(async () => {
           await Promise.allSettled(uploads.values());
         });
         lease.assertHeld();
         const nextDigests = wireDigests(encoded.messages);
         const keepMessages = matchingPrefix(baseline.wireDigests, nextDigests);
-        const usage = encoded.usage.filter((record) => !baseline.usageKeys.has(usageKey(record) ?? ''));
+        const encodedUsageKeys = usageKeys(encoded.usage);
+        const usage = encoded.usage.filter((record) => !baseline.usageKeys.has(record.idempotencyKey));
         const turn = lease.turnId ? { id: lease.turnId, status: session.turnState } : undefined;
         const revision = await this.client.checkpoint(id, {
           leaseId: lease.leaseId,
@@ -513,6 +543,12 @@ export class CloudSessionStore implements SessionStoreLike {
           objects: hashes(encoded),
           usageKeys: new Set([...baseline.usageKeys, ...usageKeys(usage)]),
           wireDigests: nextDigests,
+          // Do not reuse a projection that still has local-only media or omits
+          // receipts the server intentionally retains across history rewrites.
+          usageCount: this.uploadMedia && baseline.usageCount !== null &&
+            [...baseline.usageKeys].every((key) => encodedUsageKeys.has(key))
+            ? baseline.usageCount + usageKeys(usage).size
+            : null,
         });
         if (this.pending.get(id) === staged) this.pending.delete(id);
         this.summaries.set(id, summary(saved));

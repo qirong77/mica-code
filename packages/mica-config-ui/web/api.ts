@@ -59,6 +59,7 @@ export type ConfigWebClient = {
   createRole(name: string, content?: string): Promise<ConfigWebRolesDetails>;
   writeRole(name: string, content: string): Promise<ConfigWebRolesDetails>;
   deleteRole(name: string): Promise<ConfigWebRolesDetails>;
+  writeDefaultRole(name: string): Promise<ConfigWebRolesDetails>;
 
   readCapabilityDefaults(): Promise<ConfigWebCapabilityDefaults>;
   readPromptControls(): Promise<PromptControls>;
@@ -599,6 +600,10 @@ export function createRole(name: string, content = ''): Promise<ConfigWebRolesDe
 
 export function deleteRole(name: string): Promise<ConfigWebRolesDetails> {
   return requireClient().deleteRole(name);
+}
+
+export function writeDefaultRole(name: string): Promise<ConfigWebRolesDetails> {
+  return requireClient().writeDefaultRole(name);
 }
 
 export function connectHeartbeat(onEvent?: (event: { type?: string }) => void): { close(): void } | null {

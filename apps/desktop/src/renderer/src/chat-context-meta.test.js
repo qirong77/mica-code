@@ -1,6 +1,11 @@
 import { expect, test } from 'bun:test'
 import { codexNotificationToEvent } from '../../host/chat-events.js'
-import { mergeRequestContext, mergeSavedContext, ownsContextUpdate } from './chat-context-meta.js'
+import {
+  mergeRequestContext,
+  mergeSavedContext,
+  ownsContextUpdate,
+  ownsSessionProjectionUpdate
+} from './chat-context-meta.js'
 
 test('a saved quick compact wins over late reads and replayed usage, then a new receipt takes over', () => {
   const usage = { totalTokens: 5000, inputTokens: 1000, outputTokens: 4000, cachedInputTokens: 100 }
@@ -11,6 +16,13 @@ test('a saved quick compact wins over late reads and replayed usage, then a new 
   } })
   expect(ownsContextUpdate(event, 'session')).toBe(true)
   expect(ownsContextUpdate(event, 'other-session')).toBe(false)
+  expect(ownsSessionProjectionUpdate(event, 'session')).toBe(true)
+  expect(
+    ownsSessionProjectionUpdate({ type: 'session_history_replaced', sessionID: 'session' }, 'session')
+  ).toBe(true)
+  expect(
+    ownsSessionProjectionUpdate({ type: 'session_history_replaced', sessionID: 'other-session' }, 'session')
+  ).toBe(false)
   const compacted = mergeSavedContext(old, event.meta)
   expect(compacted.contextUsage).toEqual({ totalTokens: 1685, estimated: true })
   expect(mergeSavedContext(compacted, old)).toBe(compacted)

@@ -65,7 +65,7 @@ export interface SessionRepository extends LifecycleRepository {
   append(input: Record<string, unknown> & MutationContext & { sessionId: string }): Promise<unknown>;
   recordUsage(input: Record<string, unknown> & MutationContext & { sessionId: string }): Promise<unknown>;
   compact(input: Record<string, unknown> & MutationContext & { sessionId: string }): Promise<unknown>;
-  checkpoint(input: Record<string, unknown> & MutationContext & { sessionId: string }): Promise<unknown>;
+  checkpoint(input: Record<string, unknown> & MutationContext & { sessionId: string }, ack?: 'revision'): Promise<unknown>;
   listChanges(input: { cursor?: string; limit?: number }): Promise<unknown>;
 }
 

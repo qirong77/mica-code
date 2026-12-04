@@ -915,6 +915,7 @@ export type ConfigWebRole = {
 
 export type ConfigWebRolesDetails = {
   root: string;
+  defaultRole: string;
   roles: ConfigWebRole[];
 };
 

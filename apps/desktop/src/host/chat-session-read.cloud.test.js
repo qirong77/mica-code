@@ -3,6 +3,13 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterEach, describe, expect, it } from 'vitest'
 import { cloudSessionsEnabled, createChatSessionRead } from './chat-session-read.js'
+import { obfuscateMicaWire, MICA_WIRE_HEADER, MICA_WIRE_VERSION } from '@packages/mica-common/wireObfuscation.js'
+
+function wireJson(value, init = {}) {
+  const headers = new Headers(init.headers)
+  headers.set(MICA_WIRE_HEADER, MICA_WIRE_VERSION)
+  return new Response(obfuscateMicaWire(new TextEncoder().encode(JSON.stringify(value))), { ...init, headers })
+}
 
 const previous = process.env.MICA_SESSION_SERVICE_URL
 const previousHome = process.env.MICA_HOME
@@ -135,15 +142,16 @@ describe('cloud chat session reader', () => {
         expect(url.origin).toBe('https://configured.example.test')
         calls.push(url.pathname)
         if (url.pathname === '/v1/machines/register') {
-          return Response.json({ ok: true, data: JSON.parse(init.body) })
+          const bytes = init.body instanceof Uint8Array ? init.body : new TextEncoder().encode(String(init.body))
+          return wireJson({ ok: true, data: JSON.parse(new TextDecoder().decode(obfuscateMicaWire(bytes))) })
         }
         if (url.pathname === '/v1/sessions/configured-1/history') {
-          return Response.json({ ok: true, data: { id: 'configured-1', messages: [] } })
+          return wireJson({ ok: true, data: { id: 'configured-1', messages: [] } })
         }
         if (url.pathname === '/v1/sessions/configured-1/meta') {
-          return Response.json({ ok: true, data: { id: 'configured-1', model: 'm', cwd: '/remote' } })
+          return wireJson({ ok: true, data: { id: 'configured-1', model: 'm', cwd: '/remote' } })
         }
-        return Response.json({ ok: false, error: { code: 'not_found', message: 'unexpected path' } }, { status: 404 })
+        return wireJson({ ok: false, error: { code: 'not_found', message: 'unexpected path' } }, { status: 404 })
       }
       expect(cloudSessionsEnabled()).toBe(true)
       const read = createChatSessionRead({

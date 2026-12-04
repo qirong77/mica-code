@@ -3,6 +3,13 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createCloudSessionClient } from './cloud-session-client.js'
+import { obfuscateMicaWire, MICA_WIRE_HEADER, MICA_WIRE_VERSION } from '@packages/mica-common/wireObfuscation.js'
+
+function wireJson(value) {
+  return new Response(obfuscateMicaWire(new TextEncoder().encode(JSON.stringify(value))), {
+    headers: { [MICA_WIRE_HEADER]: MICA_WIRE_VERSION, 'content-type': 'application/x-mica-json' }
+  })
+}
 
 const originalFetch = globalThis.fetch
 const originalMicaHome = process.env.MICA_HOME
@@ -22,14 +29,12 @@ describe('cloud session client', () => {
     const calls = []
     globalThis.fetch = vi.fn(async (url, init) => {
       calls.push({ url: String(url), init })
-      return new Response(JSON.stringify({ ok: true, data: { sessions: [], nextCursor: '4' } }), {
-        status: 200, headers: { 'content-type': 'application/json' }
-      })
+      return wireJson({ ok: true, data: { sessions: [], nextCursor: '4' } })
     })
     const client = createCloudSessionClient({ url: 'https://cloud.example.test/api', token: 'secret', timeoutMs: 50 })
     await expect(client.list({ cursor: '2', limit: 2 })).resolves.toEqual({ sessions: [], nextCursor: '4' })
     expect(calls[0].url).toBe('https://cloud.example.test/api/v1/sessions?cursor=2&limit=2')
-    expect(calls[0].init.headers.authorization).toBe('Bearer secret')
+    expect(new Headers(calls[0].init.headers).get('authorization')).toBe('Bearer secret')
   })
 
   it('supports metadata, search, stats, fork, delete, changes and object bytes', async () => {
@@ -38,11 +43,9 @@ describe('cloud session client', () => {
       const parsed = new URL(String(url))
       paths.push([parsed.pathname, init.method || 'GET'])
       if (parsed.pathname.includes('/objects/')) {
-        return new Response(new Uint8Array([1, 2, 3]), { status: 200, headers: { 'content-type': 'application/octet-stream' } })
+        return new Response(obfuscateMicaWire(new Uint8Array([1, 2, 3])), { status: 200, headers: { [MICA_WIRE_HEADER]: MICA_WIRE_VERSION, 'content-type': 'application/octet-stream' } })
       }
-      return new Response(JSON.stringify({ ok: true, data: { revision: 2, id: 'new' } }), {
-        status: 200, headers: { 'content-type': 'application/json' }
-      })
+      return wireJson({ ok: true, data: { revision: 2, id: 'new' } })
     })
     const client = createCloudSessionClient({ url: 'http://127.0.0.1:8787', token: 'x' })
     await client.detail('a:b')
@@ -77,10 +80,11 @@ describe('cloud session client', () => {
       calls.push({ url: String(url), init })
       const parsed = new URL(String(url))
       if (parsed.pathname.endsWith('/machines/register')) {
-        const body = JSON.parse(String(init.body))
-        return new Response(JSON.stringify({ ok: true, data: { machineId: body.machineId, machineName: body.machineName } }))
+        const bytes = init.body instanceof Uint8Array ? init.body : new TextEncoder().encode(String(init.body))
+        const request = JSON.parse(new TextDecoder().decode(obfuscateMicaWire(bytes)))
+        return wireJson({ ok: true, data: { machineId: request.machineId, machineName: request.machineName } })
       }
-      return new Response(JSON.stringify({ ok: true, data: { revision: 0, id: 's' } }))
+      return wireJson({ ok: true, data: { revision: 0, id: 's' } })
     })
     const client = createCloudSessionClient({ timeoutMs: 50, token: 'unpaired-token' })
     await client.detail('s')

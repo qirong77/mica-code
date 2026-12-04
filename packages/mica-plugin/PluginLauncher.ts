@@ -1,12 +1,13 @@
 import type { PluginBackgroundApi } from './PluginBackground.js';
+import type { PluginDataApi } from './PluginData.js';
 import type { PluginHealthStore } from './PluginHealth.js';
 import type { PluginSettingValues } from './PluginSettings.js';
 
 /**
  * 随包插件 `plugins/<id>/launcher.js` 的 default `createLauncher(context)` 接口。
  *
- * 启动器后端跑在桌面运行时里，和会话宿主无关：它不启动聊天、也拿不到 agent。能用的
- * 只有「这个插件自己的东西」——设置、数据目录、常驻调度，以及一组原生窗口动作。
+ * 启动器后端跑在桌面运行时里，不借用当前聊天会话，也拿不到 agent。默认只提供插件自己的
+ * 设置、数据、常驻调度和原生窗口动作；声明 `desktop.backgroundSessions` 才能请求独立会话。
  */
 
 /** launcher 能看到的设置：与配置页、`ctx.settings` 是同一份 store。 */
@@ -21,6 +22,24 @@ export type PluginLauncherSettings = {
   set(values: Record<string, unknown>): PluginSettingValues;
 };
 
+/** A launcher can ask the desktop host to run one ordinary Mica turn. */
+export type PluginLauncherSessionRun = {
+  cwd: string;
+  prompt: string;
+};
+
+export type PluginLauncherSessions = {
+  /** Uses the normal app-server / session lease path, not a second model client. */
+  run(
+    input: PluginLauncherSessionRun,
+    options?: { signal?: AbortSignal },
+  ): Promise<PluginLauncherSessionResult>;
+};
+
+export type PluginLauncherSessionResult =
+  | { status: 'completed'; sessionId: string }
+  | { status: 'aborted' | 'failed'; sessionId: string | null; message: string };
+
 export type PluginLauncherContext = {
   pluginId: string;
   /**
@@ -31,6 +50,8 @@ export type PluginLauncherContext = {
    */
   dataDirectory: string;
   settings: PluginLauncherSettings;
+  /** Only on opted-in bundled backgrounds, if the host can run a normal turn. */
+  sessions?: PluginLauncherSessions;
   /** Ask the host to refresh the session list after a batch lands. */
   sessionList?: {
     changed(): void;
@@ -54,6 +75,7 @@ export type PluginLauncherContext = {
   health: PluginHealthStore;
   readData(): Promise<{ value: unknown; version: string | null }>;
   writeData(value: unknown, options?: { expectedVersion?: string | null }): Promise<unknown>;
+  documents: PluginDataApi['documents'];
   /**
    * 原生动作：显示 / 关闭浮窗、把文件交给编辑器、进入插件设置。
    *

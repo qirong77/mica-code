@@ -38,6 +38,7 @@ import {
   describeChatHosts,
   disposeAllChatRuns,
   registerChatIpc,
+  runPluginSession,
   sessionExists,
   setChatNotifyServer
 } from '../host/chat.js'
@@ -712,7 +713,7 @@ export async function startDesktopServer(options = {}) {
   registerPerfIpc()
   registerDiagnosticsIpc(ipcMain)
   registerClipboardIpc()
-  const disposePluginHost = registerPluginHostIpc({ bindSessionList })
+  const disposePluginHost = registerPluginHostIpc({ bindSessionList, runSession: runPluginSession })
   registerConfigWebIpc()
   registerAccessIpc()
   registerSharedSessionIpc()
@@ -891,7 +892,7 @@ function createControlMcpEndpoints({ browserSocket, terminalSocket }) {
       kind: 'mica-browser',
       title: '受控浏览器',
       usage:
-        '驱动 Mica 桌面端内置的浏览器窗口：新开窗口与标签页、导航、读页面内容、点击、输入、按键、滚动、截图、读 cookie 与控制台/网络记录。',
+        '这是 Mica 会话执行浏览器任务的首选工具。驱动 Mica 桌面端内置的真实浏览器窗口：新开窗口与标签页、导航、读页面内容、点击、输入、按键、滚动、截图、读 cookie 与控制台/网络记录。凡是要操作网页、登录态或页面 DOM 的任务，优先使用本工具，不要改用 Chrome/Playwright/其他浏览器 MCP；只有用户明确要求操作外部 Chrome，或本工具不可用时才改用别的浏览器工具。窗口默认隐藏，操作不会打断用户。',
       socketPath: browserSocket,
       label: '受控浏览器服务',
       loadCatalog: () =>

@@ -5,7 +5,9 @@
 - **本地模式（默认）**：没有配置 mica-server，或 `serverUrl` 为空时，session、usage、插件会话状态和租约保存在 `$MICA_HOME/session.sqlite3`（默认 `~/.mica/session.sqlite3`）。
 - **云模式**：在 mica-server 插件中填写非空 `serverUrl` 后，CLI、TUI、app-server 和 Desktop 使用 Session Service。客户端只保留内存镜像，服务端 SQLite 是唯一事实来源。
 
-mica-server 只有 `serverUrl` 与 `machineName`，不配置 token。设备登记使用 `POST /v1/machines/register`，名称唯一性由服务端保证；这是适用于可信网络的设备登记，不改变服务端既有认证边界。显式 `MICA_SESSION_SERVICE_URL` 可作为开发时的地址覆盖，但没有地址时必须选择本地 SQLite。
+mica-server 只有 `serverUrl`、`machineName` 与「不上传图片与文件」（`skipMediaUpload`），不配置 token。设备登记使用 `POST /v1/machines/register`，名称唯一性由服务端保证；这是适用于可信网络的设备登记，不改变服务端既有认证边界。显式 `MICA_SESSION_SERVICE_URL` 可作为开发时的地址覆盖，但没有地址时必须选择本地 SQLite。
+
+打开 `skipMediaUpload` 后，云模式的编码器给图片写一条 `inlinePayload: ''` + `metadata.localOnly` 的占位 part 而不调用 `POST /v1/objects`；解码端把它还原成「图片未上传」文本标记，保证只有一张图的用户消息不会整条消失。超过 `INLINE_MAX_BYTES`（64 KiB）的文本与工具结果不受影响，仍上传成对象。这个开关不改变存储后端，也不影响发给模型的请求。
 
 ## 配置
 
@@ -21,10 +23,11 @@ mica-server 只有 `serverUrl` 与 `machineName`，不配置 token。设备登�
 ## 会话存储与租约
 
 - 会话读写经 `mica-session` 的 store，不绕过 adapter 操作数据库。云端正文写入要求租约和 `expectedRevision`；冲突返回 409，不覆盖、不合并。
+- 云端客户端的 Session Service 请求默认带 `X-Mica-Wire: 1`：用固定 `MICA` XOR 做传输遮掩，大正文按收益使用 gzip；服务端还原后才写入明文 SQLite/对象目录。它只防止传输内容被直接读懂，不是密码学加密。checkpoint 在客户端已有完整快照时使用 `?ack=revision` 只回版本号，避免压缩/普通保存后把整份详情再传回；无该参数的接口继续返回完整详情。
 - 列表读元数据投影，不扫描会话快照。垃圾占位须同时满足：默认占位标题、无对话、无 usage；`turnState === 'running'` 永不隐藏或删除。
 - 本地 SQLite 的 turn lease 记录写者；同 PID 的另一句柄也不能冒充写者。本地删除时若已有写者，返回 false，不删除他人的租约或会话。运行中展示是有界的派生投影，只展示回复尾部、思考与工具状态；读端核对租约与存档 revision，释放时清除。
 - 「有人正在写这条会话」在两种模式下各有一次探测，结论必须一致：本地是 `turn_leases` 表 + 进程存活，云端是 `session_leases.expires_at`。云端的这个结论随 `GET /v1/sessions` 一起给（行的 `running: true`，桌面端投影成侧栏的 `remoteRunning`），不让客户端逐条探租约。判「正在跑」只认租约，不认快照里的 `turnState`——宿主崩溃后那个字段会一直停在 `running`，按它画呼吸灯等于让死掉的会话永远闪；过期租约不清扫，只按 `expires_at` 过滤。
-- `session_peers` 通过 `sessionWrites.ts` 读取本地的本轮写路径，按对方 turn 的开始时间过滤。写入方只能观察工具的 `write_file` / `apply_patch`，不记录 shell 重定向；它只是判断未提交改动归属的证据之一。
+- `session_peers` 本地模式通过 `sessionWrites.ts` 读取本地的本轮写路径，按对方 turn 的开始时间过滤；云模式读取 Session Service 的会话列表（其中 `running` 是服务端租约投影）。云端列表没有当前租约持有机器或 PID，不能把云端条目误报成本机进程，也不能仅凭 `originMachineId` 判断同机。写入方只能观察工具的 `write_file` / `apply_patch`，不记录 shell 重定向；它只是判断未提交改动归属的证据之一。
 - `awaitingInput` 是顶层可选字符串（≤120 字符），表示会话在等待用户选择（`ctx.ask` 的 `summary`）；轮次结束时清除。单独更新标记可以绕开「尚无对话内容」的保护，写入仍受 turn lease 保护。
 
 ## 会话字段

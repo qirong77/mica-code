@@ -240,6 +240,45 @@ describe('session_peers tool', () => {
 
     expect(output).toContain('最近 6 小时内没有已结束的其他会话');
   });
+
+  it('reads cloud running leases when local SQLite has no leases, without treating another machine as local', async () => {
+    const deps = makeDeps();
+    const output = await new ToolSessionPeers({
+      ...deps,
+      listTurnLeases: () => [],
+      listCloudSessions: async () => [
+        { sessionId: 'cloud-other', title: '另一台机器', cwd: '/repo', running: true, originMachineId: 'machine-2' },
+      ],
+      describeProcess: () => undefined,
+    }).execute({}, withAgent(deps));
+
+    expect(output).toContain('本机没有正在运行的 Mica 进程');
+    expect(output).toContain('cloud-other（云端租约）');
+    expect(output).toContain('不能据此认定本地进程');
+    expect(output).not.toContain('与本会话同一工作目录');
+  });
+
+  it('includes recently updated cloud sessions in hours, excluding cloud running leases', async () => {
+    const deps = makeDeps();
+    const now = Date.now();
+    const output = await new ToolSessionPeers({
+      ...deps,
+      listTurnLeases: () => [],
+      listCloudSessions: async () => [
+        { sessionId: 'cloud-done', title: '云端刚结束', cwd: '/elsewhere', running: false, updatedAt: now - 30 * 60_000 },
+        { sessionId: 'cloud-running', title: '云端仍在跑', cwd: '/elsewhere', running: true, updatedAt: now - 20 * 60_000 },
+        { sessionId: 'cloud-old', title: '云端很久以前', cwd: '/elsewhere', running: false, updatedAt: now - 8 * 60 * 60_000 },
+      ],
+      listRecentSessions: () => [],
+      describeProcess: () => undefined,
+    }).execute({ hours: 3 }, withAgent(deps));
+
+    expect(output).toContain('最近 3 小时内结束的会话：1 个');
+    expect(output).toContain('cloud-done（云端租约）');
+    const recentSection = output.slice(output.indexOf('最近 3 小时内结束的会话'));
+    expect(recentSection).not.toContain('cloud-running（云端租约）');
+    expect(recentSection).not.toContain('cloud-old（云端租约）');
+  });
 });
 
 describe('concurrency prompt section', () => {

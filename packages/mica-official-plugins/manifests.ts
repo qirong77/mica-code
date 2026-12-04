@@ -1,6 +1,5 @@
 import { parsePluginManifest, type PluginManifest } from '@packages/mica-plugin/PluginManifest.js';
 import askManifest from '../../plugins/ask/plugin.json';
-import automationManifest from '../../plugins/automation/plugin.json';
 import browserCookieSyncManifest from '../../plugins/browser-cookie-sync/plugin.json';
 import commitManifest from '../../plugins/commit/plugin.json';
 import computerUseManifest from '../../plugins/computer-use/plugin.json';
@@ -12,6 +11,7 @@ import micaServerManifest from '../../plugins/mica-server/plugin.json';
 import quickButtonsManifest from '../../plugins/quick-buttons/plugin.json';
 import replyDigestManifest from '../../plugins/reply-digest/plugin.json';
 import scheduleManifest from '../../plugins/schedule/plugin.json';
+import scheduledTasksManifest from '../../plugins/scheduled-tasks/plugin.json';
 import sessionCompactManifest from '../../plugins/session-compact/plugin.json';
 import sessionRenameManifest from '../../plugins/session-rename/plugin.json';
 import sshManifest from '../../plugins/ssh/plugin.json';
@@ -30,7 +30,7 @@ export const OFFICIAL_PLUGINS_DIR = 'plugins';
 
 export const officialPluginManifests: PluginManifest[] = [
   readManifest(sessionCompactManifest),
-  readManifest(automationManifest),
+  readManifest(scheduledTasksManifest),
   readManifest(askManifest),
   readManifest(browserCookieSyncManifest),
   readManifest(micaServerManifest),

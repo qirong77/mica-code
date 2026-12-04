@@ -389,6 +389,18 @@ export function createPluginHostApi(pluginId, session = null, { createSession, b
       chat && stats
         ? {
             /**
+             * 在主窗口里打开一条已持久化会话。插件页 / 独立页没有自己的会话表面，
+             * 所以由页面外壳接管：关掉插件页，按会话 id 打开普通对话页签。
+             * 返回 false 表示当前宿主没有主窗口（独立插件页），调用方据此说明原因。
+             */
+            open: (sessionId) => {
+              const id = typeof sessionId === 'string' ? sessionId.trim() : ''
+              if (!id) return false
+              const dispatch = window.__micaDesktopAction
+              if (typeof dispatch !== 'function') return false
+              return dispatch({ type: 'openSession', sessionId: id }) === true
+            },
+            /**
              * Create an empty Mica draft for a plugin-owned conversation.
              * The renderer callback creates the same node that the main chat
              * uses; the first send then starts the normal Mica app-server.

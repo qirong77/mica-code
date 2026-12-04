@@ -5,6 +5,19 @@ export type SessionPeerDeps = {
   services: CommandRuntimeServices;
   /** 运行中会话枚举；测试注入用，默认读取本地 SQLite 的 turn lease。 */
   listTurnLeases?: () => SessionTurnLeaseInfo[];
+  /** 云模式的会话列表；`running` 是服务端租约投影，不是本机进程。 */
+  listCloudSessions?: () => Promise<CloudPeerSession[]>;
+};
+
+export type CloudPeerSession = {
+  sessionId: string;
+  title?: string;
+  cwd?: string;
+  updatedAt?: number;
+  createdAt?: number;
+  running: boolean;
+  /** 创建机器，不能用它推断当前租约在哪台机器。 */
+  originMachineId?: string;
 };
 
 export type PeerSnapshot = {

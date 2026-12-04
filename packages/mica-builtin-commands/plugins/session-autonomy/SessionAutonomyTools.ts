@@ -8,7 +8,7 @@ import {
   type RecentSession,
   type SessionTurnLeaseInfo,
 } from '@packages/mica-session/index.js';
-import { readPeerSnapshot, type SessionPeerDeps } from './sessionPeers.js';
+import { readPeerSnapshot, type CloudPeerSession, type SessionPeerDeps } from './sessionPeers.js';
 
 export type SessionToolDeps = SessionPeerDeps & {
   /** 最近结束的会话枚举；测试注入用，默认读取本地 SQLite 元数据。 */
@@ -119,6 +119,7 @@ export class ToolSessionPeers extends MicaTool {
     const agent = callerAgent(callbacks);
     if (!isActiveAgent(this.deps.services, agent)) return notAvailable('未找到当前 agent');
     const snapshot = readPeerSnapshot(this.deps);
+    const cloud = this.deps.listCloudSessions ? await this.deps.listCloudSessions() : undefined;
     const { currentSessionId, running, stale } = snapshot;
     const describe = this.deps.describeProcess ?? describeProcessCommand;
     const hours = readHours(input);
@@ -129,8 +130,10 @@ export class ToolSessionPeers extends MicaTool {
 
     const header =
       running.length === 0
-        ? '当前没有正在运行的 Mica 会话（按本地 SQLite turn lease 的持有进程是否存活判定）。'
-        : `正在运行的 Mica 会话：${running.length} 个（按 turn lease 持有进程是否存活判定）`;
+        ? cloud === undefined
+          ? '当前没有正在运行的 Mica 会话（按本地 SQLite turn lease 的持有进程是否存活判定）。'
+          : '本机没有正在运行的 Mica 进程；以下云端租约单独列出。'
+        : `正在运行的 Mica 会话：${running.length} 个（按本地 turn lease 持有进程是否存活判定）`;
     const lines: string[] = [header];
 
     running.forEach((lease, index) => {
@@ -173,6 +176,17 @@ export class ToolSessionPeers extends MicaTool {
       );
     }
 
+    if (cloud !== undefined) {
+      const remoteRunning = cloud.filter((session) => session.running && session.sessionId !== currentSessionId);
+      lines.push(
+        '',
+        remoteRunning.length === 0
+          ? '云端没有其它正在持有租约的会话（服务端 running 投影，不代表本机进程）。'
+          : `云端正在持有租约的其它会话：${remoteRunning.length} 个（服务端投影；机器可能不是本机，不能据此认定本地进程）`,
+      );
+      remoteRunning.forEach((session, index) => this.appendCloudSession(lines, session, index));
+    }
+
     if (hours > 0) {
       // Running sessions already have their own block and a leftover lease is
       // reported above: what is new here is "ended recently, still warm".
@@ -180,12 +194,16 @@ export class ToolSessionPeers extends MicaTool {
       if (currentSessionId) busy.add(currentSessionId);
       const listRecent =
         this.deps.listRecentSessions ?? ((sinceMs: number) => listRecentSessions({ since: sinceMs }));
-      const ended = listRecent(Date.now() - hours * HOUR_MS).filter((session) => !busy.has(session.sessionId));
+      const since = Date.now() - hours * HOUR_MS;
+      const ended = listRecent(since).filter((session) => !busy.has(session.sessionId));
+      const cloudRecent = (cloud ?? [])
+        .filter((session) => !session.running && session.sessionId !== currentSessionId && !busy.has(session.sessionId))
+        .filter((session) => (session.updatedAt ?? session.createdAt ?? 0) >= since);
       lines.push(
         '',
-        ended.length === 0
+        ended.length + cloudRecent.length === 0
           ? `最近 ${hours} 小时内没有已结束的其他会话。`
-          : `最近 ${hours} 小时内结束的会话：${ended.length} 个（已释放 turn lease，仍可能刚改过工作区）`,
+          : `最近 ${hours} 小时内结束的会话：${ended.length + cloudRecent.length} 个（云端条目按最后更新时间且 running=false 判断）`,
       );
       ended.forEach((session, index) => {
         lines.push('', `${index + 1}. ${session.sessionId}`);
@@ -198,8 +216,17 @@ export class ToolSessionPeers extends MicaTool {
         ].filter(Boolean);
         lines.push(`   ${meta.join(' · ')}`);
       });
+      cloudRecent.forEach((session, index) => this.appendCloudSession(lines, session, ended.length + index));
     }
     return lines.join('\n');
+  }
+
+  private appendCloudSession(lines: string[], session: CloudPeerSession, index: number): void {
+    lines.push('', `${index + 1}. ${session.sessionId}（云端租约）`);
+    lines.push(`   标题: ${session.title ?? '(未读到)'}`);
+    lines.push(`   cwd: ${session.cwd ?? '(未读到)'}`);
+    lines.push(`   running ${session.running ? 'true' : 'false'} · 最后更新时间 ${session.updatedAt ? new Date(session.updatedAt).toISOString() : '(未读到)'}`);
+    if (session.originMachineId) lines.push(`   创建机器: ${session.originMachineId}（不是当前租约持有机器）`);
   }
 
   /**

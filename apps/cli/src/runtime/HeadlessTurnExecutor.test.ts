@@ -145,6 +145,7 @@ function createHarness(
   const sessionId = `session-${++harnessSeq}`;
   const sessionController: any = {
     getCurrentSessionId: () => sessionId,
+    getCurrentTurnState: () => savedStates.at(-1) ?? 'completed',
     observeTurnSaves: () => () => {},
     acquireRuntimeLease: vi.fn(() => micaSession.acquireTurnLease(sessionId)),
     releaseRuntimeLease: async (lease: { release(): void } | null) => lease?.release(),
