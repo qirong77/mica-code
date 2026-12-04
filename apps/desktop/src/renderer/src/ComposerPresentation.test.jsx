@@ -47,9 +47,7 @@ describe('composer presentation', () => {
     const toolbar = chat.slice(chat.indexOf('className="chat-workspace-toolbar"'), chat.indexOf('className={`chat-composer ${running'))
     // 「选择能力」按钮已经删掉：换能力只在输入框里打 `/`，工具栏不再有这枚常驻按钮。
     expect(toolbar).not.toContain('选择能力')
-  expect(toolbar.indexOf('chat-session-origin')).toBeLessThan(
-    toolbar.indexOf('<PluginComposerControls')
-  )
+  expect(toolbar).not.toContain("'本机'")
     // 「引用文件」不再是常驻按钮：引用走输入框里的 @（浮层退回输入框所在的 dock 定位）。
     expect(toolbar).not.toContain('引用文件')
     expect(toolbar).toContain('<PluginQuickBar')
@@ -64,6 +62,13 @@ describe('composer presentation', () => {
     expect(mobileRule('.chat-workspace-toolbar')).toContain('overflow: auto hidden')
     expect(mobileRule('.composer-execute-tools')).toContain('flex-wrap: nowrap')
     expect(mobileRule('.composer-execute-tools > :not(.composer-model-picker)')).toContain('flex: none')
+  })
+
+  test('routes the single compact action through the storage-independent plugin protocol', () => {
+    expect(chat).not.toContain('云端快速压缩')
+    expect(chat).not.toContain('window.mica.chat.compact')
+    expect(chat).toContain("pluginId: 'session-compact', pluginAction: 'compact', label: '压缩'")
+    expect(chat).toContain('正在压缩会话…')
   })
 
   test('uses Arco Popover for previews without the old shell and nested settings theme', () => {

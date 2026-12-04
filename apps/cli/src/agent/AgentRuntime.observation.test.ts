@@ -1,4 +1,7 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { Message } from '@earendil-works/pi-ai';
 import { piAssistant, piUser } from './piMessageFixtures.js';
 import type {
@@ -9,6 +12,8 @@ import type {
   ModelClientOptions,
 } from '@packages/mica-agent/index.js';
 import type { AgentObservationEvent } from '@packages/mica-plugin/index.js';
+import { reloadConfig } from '@packages/mica-config/configStore.js';
+import { seedLocalSettings } from '@packages/mica-config/localSettings.js';
 
 const state = vi.hoisted(() => ({ apiKey: 'test-key', model: 'test-model' }));
 const clients: TestClient[] = [];
@@ -156,11 +161,33 @@ function summarizableHistory(): Message[] {
   ]).flat();
 }
 
-beforeEach(() => {
+let home: string;
+beforeEach(async () => {
+  home = mkdtempSync(join(tmpdir(), 'mica-runtime-observe-'));
+  vi.stubEnv('MICA_HOME', home);
+  vi.stubEnv('MICA_SESSION_SERVICE_URL', '');
+  seedLocalSettings(home, {
+    config: {
+      providers: [{
+        id: 'test-provider',
+        api_base: 'https://example.com/v1',
+        api_key: 'test-key',
+        protocol: 'openai_chat_completions',
+        models: ['test-model'],
+      }],
+      mcpServers: {},
+    },
+  });
+  await reloadConfig();
   clients.length = 0;
   state.apiKey = 'test-key';
   state.model = 'test-model';
   clearIterationRewrites();
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  rmSync(home, { recursive: true, force: true });
 });
 
 describe('agent:observe', () => {

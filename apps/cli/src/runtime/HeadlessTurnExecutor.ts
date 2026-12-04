@@ -109,7 +109,7 @@ export type HeadlessTurnExecutorOptions = {
 };
 
 export type HeadlessNoticeSource = {
-  /** Rebinds to the live session (a resume rebuilds it from the session file). */
+  /** Rebinds to the live session (a resume rebuilds it from session storage). */
   ensure(): TurnNoticeLog;
   /**
    * 落盘并推给正在看的客户端（常驻宿主才有）。写进去的 notice 只是会话记录的一部分，
@@ -163,7 +163,7 @@ export class HeadlessTurnExecutor {
   /** Independent of AgentRuntime.runId, which refresh/prepare can replace. */
   private activeTurnCancellation: AbortController | null = null;
   /**
-   * 轮次之外改会话文件的任务（插件触发的空闲压缩）。与 turn 互斥：它在跑的时候
+   * 轮次之外改会话快照的任务（插件触发的空闲压缩）。与 turn 互斥：它在跑的时候
    * `start()` 先等它收尾，它在 `start()` 已经开始之后就不再接受新任务。
    */
   private idleTask: Promise<unknown> | null = null;
@@ -196,7 +196,7 @@ export class HeadlessTurnExecutor {
   }
 
   /**
-   * Whether this executor owns the session file. One-shot tasks
+   * Whether this executor owns the persisted session. One-shot tasks
    * (`save: false`) never persist, so they neither take the turn lease nor can
    * be blocked by someone else holding it.
    */
@@ -281,12 +281,11 @@ export class HeadlessTurnExecutor {
     // Take the cross-process lease before the turn is announced: refusing here
     // lets the client roll the optimistic message back instead of discovering
     // the conflict halfway through a turn.
-    const cloud = this.options.sessionController.cloud;
-    if (cloud && this.activeTurnCancellation) return 'rejected';
+    if (this.activeTurnCancellation) return 'rejected';
     const cancellation = new AbortController();
     this.activeTurnCancellation = cancellation;
     try {
-      const lease = cloud ? await this.acquireCloudTurnLease() : this.acquireLocalTurnLease();
+      const lease = this.persistsSession ? await this.options.sessionController.acquireRuntimeLease() : null;
       if (this.persistsSession && !lease) {
         this.activeTurnCancellation = null;
         return 'busy-remote';
@@ -304,8 +303,7 @@ export class HeadlessTurnExecutor {
       if (this.persistsSession && gate?.shouldSubmit) {
         // 拿锁之后先把磁盘上的会话对齐：最后一刻的准入检查要看到的就是这一轮真正要写的
         // 那份历史（别处刚压缩过、刚换过模型）。
-        if (this.options.sessionController.cloud) await this.options.sessionController.refreshFromStoreAsync();
-        else this.options.sessionController.refreshFromStore();
+        await this.options.sessionController.refreshFromStoreAsync();
         refreshedBeforeAnnounce = true;
       }
       declined = !micaRuntime.passesSubmitGate(gate);
@@ -344,21 +342,17 @@ export class HeadlessTurnExecutor {
     // 同一时刻只做一次：第二次触发直接当成「这次没做」，不排队也不合并两个任务。
     if (this.idleTask) return busy;
     const run = (async (): Promise<T> => {
-      const lease = this.options.sessionController.cloud
-        ? await this.acquireCloudTurnLease()
-        : this.acquireLocalTurnLease();
+      const lease = this.persistsSession ? await this.options.sessionController.acquireRuntimeLease() : null;
       if (this.persistsSession && !lease) return busy;
       try {
         // 另一个宿主可能在我们上次保存之后写过这条会话：先对齐磁盘，否则这次压缩
         // 会把它那一轮覆盖掉。
-        if (this.options.sessionController.cloud && lease) await this.options.sessionController.refreshFromStoreAsync();
-        else if (!this.options.sessionController.cloud) this.options.sessionController.refreshFromStore();
+        if (lease) await this.options.sessionController.refreshFromStoreAsync();
         const result = await task();
-        if (this.options.sessionController.cloud) await this.options.sessionController.flushCloud();
+        await this.options.sessionController.flush();
         return result;
       } finally {
-        if (this.options.sessionController.cloud) await this.options.sessionController.releaseRuntimeLease(lease);
-        else lease?.release();
+        await this.options.sessionController.releaseRuntimeLease(lease);
       }
     })();
     this.idleTask = run;
@@ -444,9 +438,7 @@ export class HeadlessTurnExecutor {
       let leaseError: unknown;
       if (!isFirstTurn) {
         try {
-          lease = this.options.sessionController.cloud
-            ? await this.acquireCloudTurnLease()
-            : this.acquireLocalTurnLease();
+          lease = this.persistsSession ? await this.options.sessionController.acquireRuntimeLease() : null;
         } catch (error) {
           leaseError = error;
         }
@@ -501,31 +493,13 @@ export class HeadlessTurnExecutor {
     this.options.onIdle?.();
   }
 
-  /**
-   * The turn lease is the cross-process fact that a session is being written by
-   * a live turn (see `packages/mica-session/sessionStore.ts`). The interactive
-   * runtime takes it in `LocalRuntimeController.submit`; headless hosts
-   * (app-server for the desktop/web chat, `mica exec`) must do the same,
-   * otherwise `turnState: "running"` sits on disk with nobody holding the lock,
-   * and another client cannot tell a live turn from crash residue.
-   */
-  private acquireLocalTurnLease(): RuntimeTurnLease | null {
-    return this.persistsSession ? this.options.sessionController.acquireTurnLease() : null;
-  }
-
-  private async acquireCloudTurnLease(): Promise<RuntimeTurnLease | null> {
-    return this.persistsSession ? this.options.sessionController.acquireRuntimeLease() : null;
-  }
-
   private async releaseTurnLease(): Promise<void> {
     const lease = this.lease;
     if (!lease) return;
     this.lease = null;
     this.liveProjection?.close();
     this.liveProjection = null;
-    const controller = this.options.sessionController;
-    if (controller.cloud) await controller.releaseRuntimeLease(lease);
-    else lease.release();
+    await this.options.sessionController.releaseRuntimeLease(lease);
   }
 
   private createTurnFinalization(input: RuntimeInput): TurnFinalization {
@@ -544,9 +518,8 @@ export class HeadlessTurnExecutor {
           let terminalError = error;
           try {
             const controller = this.options.sessionController;
-            if (!controller.cloud || (this.lease && 'turnId' in this.lease && this.lease.turnId)) {
-              this.saveCurrent({ turnState: outcome }, inFlightUser);
-              if (controller.cloud) await controller.flushCloud();
+            if (controller.canCommitRuntimeTurn(this.lease)) {
+              await this.saveCurrentAsync({ turnState: outcome }, inFlightUser);
             }
           } catch (saveError) {
             // Do not announce a successful turn when its terminal save failed.
@@ -609,16 +582,14 @@ export class HeadlessTurnExecutor {
     try {
       // Refresh the persisted signature before this turn's saves: another host
       // (a second app-server for the same session or a CLI
-      // resume) may have written the session file since our last save. Without
+      // resume) may have persisted a newer revision since our last save. Without
       // this, saveCurrent's "another process wrote" guard would skip every
       // save of this turn and the conversation would be lost on restart.
       // Must run before reserveRunId(): loadSnapshot inside the refresh bumps
       // the run id, and reserving first would make this turn look aborted.
-      // 首轮在 startTurn 里已经刷新过（拿锁之后、播报之前），这里不再重读一遍会话文件。
+      // 首轮在 startTurn 里已经刷新过（拿锁之后、播报之前），这里不再重读一遍会话快照。
       if (!alreadyRefreshed) {
-        if (this.options.sessionController.cloud) {
-          if (this.persistsSession) await this.options.sessionController.refreshFromStoreAsync();
-        } else this.options.sessionController.refreshFromStore();
+        if (this.persistsSession) await this.options.sessionController.refreshFromStoreAsync();
       }
       this.throwIfTurnStopped(signal);
       content =
@@ -672,9 +643,8 @@ export class HeadlessTurnExecutor {
           : null;
       this.liveProjection = live;
       const controller = this.options.sessionController;
-      if (controller.cloud) controller.beginCloudTurn();
-      const initialSaved = this.saveCurrent({ allowEmpty: true, turnState: 'running' }, inFlightUser);
-      if (controller.cloud) await controller.flushCloud();
+      controller.beginRuntimeTurn();
+      const initialSaved = await this.saveCurrentAsync({ allowEmpty: true, turnState: 'running' }, inFlightUser);
       live?.checkpoint(initialSaved);
       let runContent = content;
       if (this.options.hooks) {
@@ -717,9 +687,9 @@ export class HeadlessTurnExecutor {
           reservedRunId,
           promptControls,
           maxTurns: this.options.maxTurns,
+          onAfterIterationInputQueued: (handler) => this.queue.onAfterIterationUserInputQueued(handler),
           onIterationComplete: async () => {
-            const saved = this.saveCurrent({ allowEmpty: true, turnState: 'running' }, inFlightUser);
-            if (controller.cloud) await controller.flushCloud();
+            const saved = await this.saveCurrentAsync({ allowEmpty: true, turnState: 'running' }, inFlightUser);
             // The iteration that just completed pushed its text (and tool
             // results) into the provider history: everything streamed so far
             // is committed, so an abort from here on only owes the remainder.
@@ -853,7 +823,7 @@ export class HeadlessTurnExecutor {
   private writeNotice(notice: TurnNotice, options: NoticeUpsertOptions = {}): void {
     const notices = this.options.notices;
     if (!notices) return;
-    // `--no-save` 不写会话文件，也就没有能推给客户端的那一份：只留在内存里。
+    // `--no-save` 不写会话快照，也就没有能推给客户端的那一份：只留在内存里。
     if (notices.show && this.persistsSession) notices.show(notice, options);
     else notices.ensure().upsert(notice, options);
   }
@@ -946,6 +916,26 @@ export class HeadlessTurnExecutor {
         )
       : hostMessages;
     return this.options.sessionController.saveCurrent(
+      conversationMessages ? { ...options, conversationMessages } : options,
+    );
+  }
+
+  private saveCurrentAsync(
+    options: {
+      allowEmpty?: boolean;
+      turnState: 'running' | 'completed' | 'aborted' | 'error';
+    },
+    inFlightUser?: InFlightUserMessage,
+  ): Promise<boolean> {
+    if (this.options.save === false) return Promise.resolve(false);
+    const hostMessages = this.options.getConversationMessages?.(inFlightUser ? [inFlightUser.message] : undefined);
+    const conversationMessages = inFlightUser
+      ? mergeInFlightUserMessage(
+          hostMessages ?? [...this.options.agent.toConversationMessages(), inFlightUser.message],
+          inFlightUser,
+        )
+      : hostMessages;
+    return this.options.sessionController.saveCurrentAsync(
       conversationMessages ? { ...options, conversationMessages } : options,
     );
   }

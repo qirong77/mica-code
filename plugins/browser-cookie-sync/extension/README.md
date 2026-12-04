@@ -12,7 +12,7 @@ The popup only calls `GET /health` with the stored token, so it can tell apart a
 
 The popup shows `扩展 v<version> · 上次更新 <time>`, switches that line to "on disk is vX" plus a **立即重载** button when the fingerprints differ.
 
-`icons/` is rendered from `apps/desktop/resources/icon.svg` (the single brand asset) with the same 22.375% corner radius; regenerate rather than hand-edit. `scripts/generate-browser-cookie-extension-sources.mjs` embeds the PNGs as base64 in `extensionSources.ts` because they cannot live in the JSON string map.
+`icons/` is rendered from `apps/desktop/resources/icon.svg` (the single brand asset); regenerate the PNGs rather than hand-editing them. `scripts/generate-browser-cookie-extension-sources.mjs` embeds the PNGs as base64 in `extensionSources.ts` because they cannot live in the JSON string map.
 
 The extension sends Chrome cookie changes with `POST /events` and reads Mica changes from `GET /events` (SSE). Both requests and the startup `GET /snapshot` carry `Authorization: Bearer <token>`. The token stays in `chrome.storage.local` and is never injected into websites. The extension requests cookie access to all sites so it can observe and update their cookies; only install it from a source you trust.
 

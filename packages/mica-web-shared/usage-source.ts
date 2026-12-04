@@ -65,7 +65,7 @@ function trimmed(value: unknown): string {
  *    委派本身由 subagent 插件提供，记录里可能也带着 `pluginId: 'subagent'`，但用户关心
  *    的是「这一笔是主对话派出去的活」，插件归属只作为细节；
  * 2. `origin: 'plugin'` 或有 `pluginId` → `plugin`：插件自己的模型请求，以及插件注册
- *    的子代理类型（memory-curator、旁问线程）；
+ *    的子代理类型（旁问线程等）；
  * 3. 其余 → `helper`：内核提供的后台请求（compact 摘要、桌面旁问抽屉）。老记录既没有
  *    `origin` 也没有 `pluginId`，落到这一类的正是它们。
  */

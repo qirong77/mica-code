@@ -24,8 +24,8 @@ const workflows = [
     icon: 'branch',
     number: '03',
     title: '随时接手，继续推进',
-    text: '运行中补充要求，恢复历史或分叉思路。用会话笔记，留住下一次还需要的决定。',
-    detail: '排队补充 · 会话恢复 · 会话笔记',
+    text: '运行中补充要求，恢复历史或分叉思路，从已有上下文继续推进。',
+    detail: '排队补充 · 会话恢复 · 会话分叉',
   },
 ];
 const extensions = [
@@ -144,7 +144,7 @@ const extensions = [
         </div>
       </div>
       <div class="preview-caption">
-        <span>真实运行时 · 脚本化模型响应 · 图中用量为演示值</span>
+        <span>真实运行时 · 隔离示例模型响应 · 图中用量为示例数据</span>
         <a href={`${base}docs/desktop/`}>
           桌面与浏览器指南
           <Icon name="arrow" size={14} />
@@ -206,10 +206,6 @@ const extensions = [
         看看一次开发任务如何推进
         <Icon name="arrow" size={15} />
       </a>
-      <a class="text-link" href={`${base}docs/demos/`}>
-        查看完整实战演示
-        <Icon name="arrow" size={15} />
-      </a>
     </div>
   </section>
 
@@ -225,7 +221,7 @@ const extensions = [
         <p>
           稳定的指令、工具与历史前缀，让模型服务复用已经处理过的输入。长任务中先清理冗长工具输出，需要时再用摘要整理历史。
         </p>
-        <p>关键决定留在会话笔记里，跨会话的约定写进项目文档。上下文有限，工作仍能继续。</p>
+        <p>关键决定留在对话和项目文档里，跨会话的约定写进项目指令或 Skill。上下文有限，工作仍能继续。</p>
         <a class="text-link" href={`${base}docs/workflows/`}>
           了解长任务与上下文
           <Icon name="arrow" size={15} />
@@ -324,7 +320,7 @@ const extensions = [
         连接开发机与手机
         <Icon name="arrow" size={15} />
       </a>
-      <span class="remote-note">支持局域网连接与 Mobile Relay 插件</span>
+      <span class="remote-note">支持局域网连接与自建 HTTPS 隧道</span>
     </div>
     <div class="remote-visual">
       <div class="remote-terminal">

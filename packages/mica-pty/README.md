@@ -144,27 +144,6 @@ await manager.kill(sessionId);
 - `ensureSpawnHelperExecutable()` — `spawn-helper` 的幂等 chmod 兜底（`PtyDriver.spawn()` 里已自动调用）。
 - `ptyServerSource` — `src/server.mjs` 生成的内嵌源码，只在打包/校验场景直接读取。
 
-## mica 冒烟测试
-
-`tests/mica.smoke.test.ts` 用本包驱动 `dist/mica` 跑一轮真实对话（需要真实 provider API key，默认跳过）：
-
-```bash
-bun run build   # 先生成 dist/mica
-MICA_PTY_SMOKE=1 npx vitest run packages/mica-pty/tests/mica.smoke.test.ts
-```
-
-`tests/user-flows.smoke.test.ts` 是真实用户流套件：通过 PTY 驱动 `dist/mica` 覆盖全新配置启动、全部内置命令面板、真实模型多轮对话与文件工具、多 agent（`/new` `/fork` `/task`）、`/clear` 会话隔离、`--resume` 跨重启恢复、Shift+Tab role 切换，以及随机命令序列 + resize + 快速输入的压测：
-
-```bash
-bun run build
-MICA_PTY_FLOW_SMOKE=1 MICA_PTY_SOURCE_HOME="$HOME/.mica" \
-  npx vitest run packages/mica-pty/tests/user-flows.smoke.test.ts
-```
-
-vitest 会重定向 `HOME`，必须显式传 `MICA_PTY_SOURCE_HOME`；测试只把 `config.json` 复制到隔离 `MICA_HOME`，不触碰用户数据。可加 `-t "seeded HOME"` 等过滤只跑部分场景。
-
-按需修改文件顶部的 `MICA_BIN`/`HOME`/`CWD`，并预置隔离 `MICA_HOME`；`tests/user-flows.smoke.test.ts` 里的 `freshHome()` / `seededHome()` 就是现成的构造方式（前者给全新空 home，后者只把用户真实 `config.json` 复制进隔离目录）。
-
 ## 目录结构
 
 ```text

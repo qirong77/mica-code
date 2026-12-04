@@ -245,7 +245,8 @@ export function panelCardImpressionKey(nodeId, sessionId, pluginId, card) {
 export function observePanelCardImpression(element, onVisible, options = {}) {
   const doc = options.document ?? globalThis.document
   const Observer = options.Observer ?? globalThis.IntersectionObserver
-  const supportsVisibility = options.supportsVisibility ??
+  const supportsVisibility =
+    options.supportsVisibility ??
     (typeof globalThis.IntersectionObserverEntry !== 'undefined' &&
       'isVisible' in globalThis.IntersectionObserverEntry.prototype)
   if (!element || !doc || !Observer || !supportsVisibility) return () => {}
@@ -253,8 +254,15 @@ export function observePanelCardImpression(element, onVisible, options = {}) {
   let observer
   const receive = (entries) => {
     if (!active || doc.hidden) return
-    if (entries.some((entry) => entry.target === element && entry.isIntersecting &&
-      entry.intersectionRatio >= 0.5 && entry.isVisible === true)) {
+    if (
+      entries.some(
+        (entry) =>
+          entry.target === element &&
+          entry.isIntersecting &&
+          entry.intersectionRatio >= 0.5 &&
+          entry.isVisible === true
+      )
+    ) {
       active = false
       observer.disconnect()
       doc.removeEventListener('visibilitychange', observe)
@@ -266,7 +274,7 @@ export function observePanelCardImpression(element, onVisible, options = {}) {
   } catch {
     return () => {}
   }
-  const observe = () => {
+  function observe() {
     observer.disconnect()
     if (active && !doc.hidden) observer.observe(element)
   }
@@ -287,7 +295,11 @@ export function observePanelCardImpression(element, onVisible, options = {}) {
  * 同 id 的按钮撞成同一个 React key。
  */
 export function panelNeedsQuickbarView(panel) {
-  return Boolean(panel?.status || panel?.dynamicShortcuts || panel?.shortcuts?.some((shortcut) => shortcut.id || shortcut.menu))
+  return Boolean(
+    panel?.status ||
+    panel?.dynamicShortcuts ||
+    panel?.shortcuts?.some((shortcut) => shortcut.id || shortcut.menu)
+  )
 }
 
 export function pluginQuickbarItems(panels, runtimeShortcuts) {
@@ -315,7 +327,10 @@ export function pluginQuickbarItems(panels, runtimeShortcuts) {
 /** Toolbar metrics come from the host. Plugins supply the icon, label and semantic tone. */
 const TOOLBAR_TONES = { danger: 'danger', success: 'success', warn: 'warning' }
 
-export function quickbarButtonLook(shortcut, { active = false, busy = false, panelLabel = '' } = {}) {
+export function quickbarButtonLook(
+  shortcut,
+  { active = false, busy = false, panelLabel = '' } = {}
+) {
   const style = shortcut?.style || {}
   const icon = typeof style.icon === 'string' ? style.icon.trim() : ''
   // 没有图标时「只画图标」只会得到一颗空按钮：退回带文字的那一种。
@@ -336,10 +351,9 @@ export function quickbarButtonLook(shortcut, { active = false, busy = false, pan
     label: shortcut?.label || '',
     // 只画图标时文字退回无障碍名与悬停提示
     ariaLabel: iconOnly ? shortcut?.label || '' : undefined,
-    title:
-      shortcut?.section
-        ? `${active ? '收起' : '打开'}「${shortcut?.label || ''}」`
-        : `${panelLabel} · ${shortcut?.label || ''}`
+    title: shortcut?.section
+      ? `${active ? '收起' : '打开'}「${shortcut?.label || ''}」`
+      : `${panelLabel} · ${shortcut?.label || ''}`
   }
 }
 
@@ -509,7 +523,8 @@ export function panelDrafts(view) {
   const drafts = {}
   const sections = Array.isArray(view?.sections) ? view.sections : []
   for (const [index, section] of sections.entries()) {
-    for (const field of section?.fields || []) drafts[panelDraftKey(index, field.key)] = field.value ?? ''
+    for (const field of section?.fields || [])
+      drafts[panelDraftKey(index, field.key)] = field.value ?? ''
   }
   return drafts
 }

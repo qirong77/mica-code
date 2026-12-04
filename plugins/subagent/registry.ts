@@ -1,8 +1,11 @@
 import type { PluginContext } from '@packages/mica-plugin/index.js';
-import { join } from 'node:path';
-import { resolveMicaHome } from '@packages/mica-config/brand.js';
 import { SubagentEventLog, summarizeTurn, turnStatusLabel, type SubagentEvent, type SubagentEventKind } from './events.js';
-import { listChildSessions, readSessionHistory, type ChildSessionFile, type SessionHistory } from './history.js';
+import {
+  childSession,
+  sessionHistory,
+  type ChildSessionFile,
+  type SessionHistory,
+} from './history.js';
 import {
   resolveSessionCwd,
   SubagentProcess,
@@ -35,7 +38,7 @@ export const DEFAULT_STALL_MS = 5 * 60_000;
 export const DEFAULT_RECYCLE_MS = 0;
 
 export type SubagentEntry = {
-  /** 会话 id（`thread/start` 返回）。第一轮结束前会话文件还不存在。 */
+  /** 会话 id（`thread/start` 返回）。第一轮结束前还没有持久化记录。 */
   id: string;
   title: string;
   cwd: string;
@@ -51,12 +54,12 @@ export type SubagentEntry = {
   exitReported?: boolean;
   /** 最近一次被工具读取的时刻：空闲回收只在「结果已经有人读过」之后才动手。 */
   lastReadAt?: number;
-  /** 接管来的会话（历史来自会话文件，而不是通知流）。 */
+  /** 接管来的会话（历史来自持久化会话投影，而不是通知流）。 */
   attached?: boolean;
   /**
    * 派生时定下的模型（`provider/model`，只记非默认解析出来的值）。
    *
-   * 接管来的会话没有它：模型以会话文件里的为准，猜一个显示出来只会骗人。
+   * 接管来的会话没有它：模型以持久化投影里的为准，猜一个显示出来只会骗人。
    */
   model?: string;
 };
@@ -64,7 +67,7 @@ export type SubagentEntry = {
 export type SpawnResult = { ok: true; entry: SubagentEntry } | { ok: false; error: string };
 
 export type SubagentRegistryOptions = {
-  /** 后台事件（轮次结束、退出、停滞…）的去处：注入 prompt + 落一条 notice。 */
+  /** 后台事件（轮次结束、退出、停滞…）的去处：并入下一轮主代理 prompt。 */
   onEvent?: (event: SubagentEvent) => void;
   /** 停滞判定阈值（毫秒）。 */
   stallMs?: number;
@@ -157,8 +160,14 @@ export function resolveSubagentOverride(value: string | undefined): string | und
 export function resolveSubagentModel(
   inputModel: string | undefined,
   configuredModel: string | undefined,
+  parent?: { provider?: string; model?: string },
 ): string | undefined {
-  return resolveSubagentOverride(inputModel) ?? resolveSubagentOverride(configuredModel);
+  const explicit = resolveSubagentOverride(inputModel) ?? resolveSubagentOverride(configuredModel);
+  if (explicit) return explicit;
+  const model = parent?.model?.trim();
+  if (!model) return undefined;
+  const provider = parent?.provider?.trim();
+  return provider && !model.startsWith(`${provider}/`) ? `${provider}/${model}` : model;
 }
 
 /**
@@ -217,12 +226,20 @@ export class SubagentRegistry {
   }
 
   /** 父会话的当前状态：会话换过就跟着换，不能一直用 setup 时抓到的那份。 */
-  private currentSession(): { id: string | null; cwd: string; title: string } {
+  private currentSession(): {
+    id: string | null;
+    cwd: string;
+    title: string;
+    provider?: string;
+    model?: string;
+  } {
     const live = this.ctx.session?.describe();
     return {
       id: live?.id ?? this.parentSessionId,
       cwd: live?.cwd || this.defaultCwd,
       title: live?.title || '未命名会话',
+      provider: live?.provider,
+      model: live?.model,
     };
   }
 
@@ -275,40 +292,45 @@ export class SubagentRegistry {
   }
 
   /**
-   * 磁盘上这条会话派过的子会话。
+   * 持久化存储里这条会话派过的子会话。
    *
    * 回答的是登记表回答不了的那个问题：宿主重启、切过会话、闲置回收之后，「我之前
-   * 派过哪些」只剩会话文件里的 `parentSessionId`。这里不做缓存也不做映射——子会话
-   * 是在别处（用户手改、桌面端拖拽）也会变的东西，盘上的那份才是准的。
+   * 派过哪些」只剩持久化记录里的 `parentSessionId`。这里不做缓存也不做映射——子会话
+   * 是在别处（用户手改、桌面端拖拽）也会变的东西，数据协议层返回的投影才是准的。
    */
-  listChildrenOnDisk(): ChildSessionFile[] {
+  async listPersistedChildren(): Promise<ChildSessionFile[]> {
     const parent = this.currentSession().id;
     if (!parent) return [];
-    return listChildSessions(this.sessionsDir(), parent);
+    const read = this.ctx.historicalSessions?.listChildren;
+    if (!read) return [];
+    return (await read(parent, { limit: 100 }))
+      .map(childSession)
+      .filter((child) => child.title.trim() && child.title !== 'Untitled session');
   }
 
   /**
-   * 从落盘文件补一份历史（不起进程）。
+   * 从持久化会话协议补一份历史（不起进程）。
    *
    * 只按完整 id 读：前缀解析由调用方连同登记表一起做（见 `subagent_inspect`），
    * 这里再猜一次前缀只会让「唯一前缀」有两个口径。
    */
-  readSessionFromDisk(id: string): SessionHistory | null {
+  async readPersistedSession(id: string): Promise<SessionHistory | null> {
     const key = String(id ?? '').trim();
     if (!key) return null;
-    return readSessionHistory(key, this.sessionsDir());
+    const session = await this.ctx.historicalSessions?.get?.(key);
+    return session ? sessionHistory(session) : null;
   }
 
   /**
-   * 这条 id 是不是磁盘上派过的子会话（没接管的那种）。
+   * 这条 id 是不是持久化存储里派过的子会话（没接管的那种）。
    *
-   * 错误消息靠它区分两件事：「你记错了 id」和「它还在盘上、只是宿主重启过」。后者该
+   * 错误消息靠它区分两件事：「你记错了 id」和「它还在存储里、只是宿主重启过」。后者该
    * 说的是「先接管再操作」，而不是「找不到」——那会让模型以为这一段活儿丢了。
    */
-  isChildOnDisk(id: string): boolean {
+  async isPersistedChild(id: string): Promise<boolean> {
     const key = String(id ?? '').trim();
     if (!key) return false;
-    return this.listChildrenOnDisk().filter((child) => child.id.startsWith(key)).length === 1;
+    return (await this.listPersistedChildren()).filter((child) => child.id.startsWith(key)).length === 1;
   }
 
   private emit(kind: SubagentEventKind, entry: SubagentEntry, summary: string, detail?: string): SubagentEvent {
@@ -465,7 +487,7 @@ export class SubagentRegistry {
     if (!task) return { ok: false, error: 'prompt 不能为空：子会话需要一句话才知道自己该做什么。' };
     const prompt = buildSubagentIssuePrompt({ parentId: parent.id, parentTitle: parent.title, task });
     const role = resolveSubagentRole(input.role, this.currentRole());
-    const model = resolveSubagentModel(input.model, this.options.defaultModel?.());
+    const model = resolveSubagentModel(input.model, this.options.defaultModel?.(), parent);
     const effort = resolveSubagentOverride(input.effort);
 
     const options: SubagentProcessOptions = {
@@ -567,13 +589,6 @@ export class SubagentRegistry {
     return true;
   }
 
-  /** 落盘会话目录：接管已有会话时要读它（历史不在通知流里）。 */
-  private sessionsDir(): string {
-    // 会话存在 MICA_HOME 下，不是系统家目录：`paths.home` 是 `~`（插件读
-    // `~/.ssh` 之类用的），拿它拼 sessions 会去 `~/sessions` 里找，永远找不到。
-    return join(this.ctx.paths?.config ?? resolveMicaHome(), 'sessions');
-  }
-
   /** 当前生效的两项阈值：静态配置打底，插件设置运行期覆盖。 */
   private limits(): { stallMs: number; recycleMs: number } {
     const live = this.options.limits?.() ?? {};
@@ -586,7 +601,7 @@ export class SubagentRegistry {
   /**
    * 接管一条已经存在的会话（`subagent_drive` 传 `session_id`）。
    *
-   * 与 `spawn` 的区别只有两处：会话是**已有的**（历史从会话文件补，不新建一条空会话），
+   * 与 `spawn` 的区别只有两处：会话是**已有的**（历史从持久化投影补，不新建一条空会话），
    * 以及不投第一句话——接管「接着干」的语义是父会话随后自己 `subagent_drive`。
    */
   async attach(input: {
@@ -612,11 +627,11 @@ export class SubagentRegistry {
       this.entries.delete(existing.id);
       this.eventLog.dropSession(existing.id);
     }
-    const history = readSessionHistory(sessionId, this.sessionsDir());
+    const history = await this.readPersistedSession(sessionId);
     if (!history) {
       return {
         ok: false,
-        error: `找不到会话 ${sessionId} 的落盘文件（${this.sessionsDir()}）：接管要求这条会话至少跑完过一轮。`,
+        error: `找不到会话 ${sessionId}：接管要求这条会话至少持久化过一轮。`,
       };
     }
     // 接管默认回到那条会话自己的目录：接着干的活要落在它原来的工作区里。

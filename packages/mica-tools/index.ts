@@ -18,6 +18,7 @@ import {
   executeTool,
   getToolDisplayText,
   isToolReadOnly,
+  isToolParallelSafe,
   isToolOverlappable,
   isToolPrimaryAgentOnly,
   observeToolExecution,
@@ -61,6 +62,8 @@ export const micaTools = {
   getDisplayText: getToolDisplayText,
   /** 判断工具是否声明为只读。 */
   isReadOnly: isToolReadOnly,
+  /** 判断工具能否与同批里的独立调用并行执行（只读工具天然满足）。 */
+  isParallelSafe: isToolParallelSafe,
   /** 按工具及输入判断调用是否可与同一条消息里其余调用重叠执行。 */
   isOverlappable: isToolOverlappable,
   /** 判断工具是否只允许顶层 agent 使用。 */

@@ -80,16 +80,35 @@ it.each(['abort', 'timeout'])('settles a waiting socket request on %s', async (r
   const dir = mkdtempSync(join(tmpdir(), 'mc-ab-'))
   const path = join(dir, 's.sock')
   let arrived
-  const received = new Promise((resolve) => { arrived = resolve })
-  const service = createServer((_req, _res) => { arrived() })
+  const received = new Promise((resolve) => {
+    arrived = resolve
+  })
+  const service = createServer(() => {
+    arrived()
+  })
   const sockets = new Set()
-  service.on('connection', (socket) => { sockets.add(socket); socket.once('close', () => sockets.delete(socket)) })
+  service.on('connection', (socket) => {
+    sockets.add(socket)
+    socket.once('close', () => sockets.delete(socket))
+  })
   await new Promise((resolve) => service.listen(path, resolve))
   try {
     const controller = new AbortController()
-    const waiting = callControlService(path, { method: 'GET', path: '/wait' }, { signal: controller.signal, timeoutMs: reason === 'abort' ? 125000 : 20 })
-    const settled = waiting.then(() => null, (error) => error)
-    await Promise.race([received, settled.then((error) => { if (error) throw error })])
+    const waiting = callControlService(
+      path,
+      { method: 'GET', path: '/wait' },
+      { signal: controller.signal, timeoutMs: reason === 'abort' ? 125000 : 20 }
+    )
+    const settled = waiting.then(
+      () => null,
+      (error) => error
+    )
+    await Promise.race([
+      received,
+      settled.then((error) => {
+        if (error) throw error
+      })
+    ])
     if (reason === 'abort') controller.abort()
     const error = await settled
     expect(error).toBeInstanceOf(Error)

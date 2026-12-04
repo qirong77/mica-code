@@ -9,8 +9,8 @@
  * 两处各写一套时，一边是几档小时、一边是今天/3 天，同一个问题要学两遍，还会出现
  * 「搜完回来档位全变了」。档位只有这么多——侧栏就 260px，再多档按钮只能换行或缩成一团。
  *
- * 「本机」不是时间档，而是另一条轴上的常驻开关（默认打开，和任何一档时间一起生效）：
- * 它不回答「最近多久」，只回答「谁写下的」，判定在 `localOnlySessions`。
+ * 机器不是时间档，而是另一条轴上的具体选择（默认全部机器，和任何一档时间一起生效）：
+ * 它不回答「最近多久」，只回答「谁写下的」，判定在 `filterSessionsByMachine`。
  */
 export {
   SESSION_TIME_RANGES as SESSION_FILTER_MODES,
@@ -56,17 +56,14 @@ export function cwdLabel(cwd) {
 }
 
 /**
- * 「本机」开关：别的电脑建下的会话在侧栏带 `remoteSource`（宿主按创建机器判定，见
- * host/session-sync-state.js），它就是「不是本机」的唯一判据。读不出本机身份时宿主
- * 不给任何行标来源，缺创建机器的老会话也一样——两者都算本机，不因为判不出来就藏起来。
- *
- * 没有外机会话时原样返回同一个数组：绝大多数用户从来不开同步，这份过滤不该让列表
- * 每帧都换一个新引用。
+ * 按创建机器筛选。`all` 原样返回；本机选中时也保留没有来源标记的历史会话，读不出机器
+ * 清单时更不能把它们当成“别处来的”藏掉。
  */
-export function localOnlySessions(sessions) {
+export function filterSessionsByMachine(sessions, machineId, localMachineId) {
   const list = Array.isArray(sessions) ? sessions : []
-  if (!list.some((session) => session?.remoteSource)) return list
-  return list.filter((session) => !session?.remoteSource)
+  if (!machineId || machineId === 'all') return list
+  if (machineId === localMachineId) return list.filter((session) => !session?.remoteSource)
+  return list.filter((session) => session?.remoteSource?.machineId === machineId)
 }
 
 /**

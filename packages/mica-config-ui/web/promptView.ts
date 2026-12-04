@@ -4,7 +4,7 @@ import { estimateTextTokens } from '@packages/mica-context/tokenEstimate.js';
  * 系统提示词的分段展示。
  *
  * 提示词是现场拼出来的：`<system>`（默认正文）、`<role>`（追加角色）、`<project-instructions>`（AGENT.md）、
- * `<skills>`（索引）、`<context>`（环境信息），再由插件追加自己的段落（会话笔记、循环说明…）。
+ * `<skills>`（索引）、`<context>`（环境信息），再由插件追加自己的段落（插件状态、循环说明…）。
  * 界面要回答「发出去的那一份里都有什么、各占多少」，所以按顶层标签切开，标签之间没被包住的
  * 部分（插件段落就是这么进来的）聚成一段「其它注入」，而不是假装它不存在。
  */

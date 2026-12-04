@@ -45,6 +45,9 @@ class MockAgent {
   committedText = '';
   /** Text streamed after the last iteration boundary (still uncommitted). */
   uncommittedText = '';
+  /** Test gate: hold the provider call after the uncommitted tail is emitted. */
+  beforeReturn: Promise<void> | null = null;
+  uncommittedEmitted = false;
 
   reserveRunId(): number {
     return ++this.runId;
@@ -103,7 +106,11 @@ class MockAgent {
     if (first != null) this.conversationHistory.push({ role: 'user', content: first });
     const second = options.onIterationComplete ? await options.onIterationComplete() : null;
     this.iterationBoundaryResults = [first, second];
-    if (this.uncommittedText) this.events.emit('text', this.uncommittedText);
+    if (this.uncommittedText) {
+      this.events.emit('text', this.uncommittedText);
+      this.uncommittedEmitted = true;
+    }
+    if (this.beforeReturn) await this.beforeReturn;
     if (this.aborted) throw new AgentAbortError(this.runId);
     if (this.runCalls.length - 1 === this.emitToolCallAfterRunIndex) {
       this.events.emit('toolCall', { name: 'run_shell', args: 'echo hi' });
@@ -136,10 +143,14 @@ function createHarness(
   // 每个 harness 一个独立 session id：executor 现在按轮取 turn lease，共用同一个 id
   // 会让上一个测试里还没跑完的后台 turn 把下一个测试挡成 busy-remote。
   const sessionId = `session-${++harnessSeq}`;
-  const sessionController = {
+  const sessionController: any = {
     getCurrentSessionId: () => sessionId,
     observeTurnSaves: () => () => {},
-    acquireTurnLease: vi.fn(() => micaSession.acquireTurnLease(sessionId)),
+    acquireRuntimeLease: vi.fn(() => micaSession.acquireTurnLease(sessionId)),
+    releaseRuntimeLease: async (lease: { release(): void } | null) => lease?.release(),
+    beginRuntimeTurn: () => {},
+    flush: async () => {},
+    canCommitRuntimeTurn: () => true,
     saveCurrent: (
       options: { allowEmpty?: boolean; turnState?: string; conversationMessages?: Array<{ role: string }> } = {},
     ) => {
@@ -147,7 +158,11 @@ function createHarness(
       savedConversations.push(options.conversationMessages);
       return true;
     },
+    saveCurrentAsync: async (
+      options: { allowEmpty?: boolean; turnState?: string; conversationMessages?: Array<{ role: string }> } = {},
+    ) => sessionController.saveCurrent(options),
     refreshFromStore: () => null,
+    refreshFromStoreAsync: async () => sessionController.refreshFromStore(),
   };
   let idleCount = 0;
   /**
@@ -406,7 +421,7 @@ describe('HeadlessTurnExecutor', () => {
     const { agent, executor, events } = createHarness();
     const result = await executor.start(input('hello'));
     expect(result).toBe('started');
-    expect(agent.runCalls).toHaveLength(1);
+    await vi.waitFor(() => expect(agent.runCalls).toHaveLength(1));
     expect(events[0]).toMatchObject({ type: 'turn:start' });
   });
 
@@ -527,8 +542,8 @@ describe('HeadlessTurnExecutor', () => {
         if (boundary === 'settings') harness.executor.abort();
       } });
       if (boundary === 'lease') {
-        const acquire = harness.sessionController.acquireTurnLease.getMockImplementation()!;
-        harness.sessionController.acquireTurnLease.mockImplementation(() => {
+        const acquire = harness.sessionController.acquireRuntimeLease.getMockImplementation()!;
+        harness.sessionController.acquireRuntimeLease.mockImplementation(() => {
           const lease = acquire();
           harness.executor.abort();
           return lease;
@@ -817,9 +832,16 @@ describe('HeadlessTurnExecutor', () => {
     const { agent, executor } = createHarness();
     agent.committedText = 'committed half';
     agent.uncommittedText = 'tail half';
+    let releaseRun!: () => void;
+    agent.beforeReturn = new Promise<void>((resolve) => {
+      releaseRun = resolve;
+    });
     await executor.start(input('hello'));
+    await vi.waitFor(() => expect(agent.runCalls).toHaveLength(1));
+    await vi.waitFor(() => expect(agent.uncommittedEmitted).toBe(true));
     executor.abort();
-    await new Promise((resolve) => setTimeout(resolve, 60));
+    releaseRun();
+    await vi.waitFor(() => expect(agent.abortedTurnCalls).toHaveLength(1));
 
     expect(agent.abortedTurnCalls).toHaveLength(1);
     // Passing the whole streaming buffer re-appends the committed half to the

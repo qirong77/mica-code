@@ -34,7 +34,7 @@ export class ConfigValidationError extends Error {
   }
 }
 
-export function validateConfigText(content: string, configPath = 'config.json'): ConfigValidationResult {
+export function validateConfigText(content: string, configPath = 'settings://config'): ConfigValidationResult {
   const parsed = parseConfigText(content, configPath);
   if (!parsed.ok) return parsed;
   return validateConfig(parsed.config);
@@ -202,12 +202,12 @@ export function validateConfig(input: unknown): ConfigValidationResult {
   return validationResult(config, changed, changes, issues);
 }
 
-export function assertValidConfig(result: ConfigValidationResult, configPath = 'config.json'): ConfigValidationResult {
+export function assertValidConfig(result: ConfigValidationResult, configPath = 'settings://config'): ConfigValidationResult {
   if (!result.ok) throw new ConfigValidationError(result.issues, configPath);
   return result;
 }
 
-export function formatConfigValidationIssues(issues: ConfigIssue[], configPath = 'config.json'): string {
+export function formatConfigValidationIssues(issues: ConfigIssue[], configPath = 'settings://config'): string {
   if (issues.length === 0) return `配置文件正常：${configPath}`;
   const lines = [`配置文件有问题：${configPath}`];
   for (const issue of issues) {

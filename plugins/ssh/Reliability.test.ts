@@ -19,7 +19,19 @@ vi.mock('node:fs', async (original) => ({
   openSync: vi.fn(() => 42),
   closeSync: vi.fn(),
   fchmodSync: vi.fn(),
+  fstatSync: vi.fn(() => ({
+    isFile: () => true,
+    size: 0,
+    mode: 0o600,
+    dev: 1n,
+    ino: 42n,
+    mtimeNs: 0n,
+    ctimeNs: 0n,
+  })),
+  readSync: vi.fn(() => 0),
   mkdirSync: vi.fn(),
+  readdirSync: vi.fn(() => []),
+  unlinkSync: vi.fn(),
   readFileSync: vi.fn(() => ''),
   writeFileSync: vi.fn(),
 }));
@@ -139,9 +151,36 @@ describe('SSH structured results (no network)', () => {
     warning.mockRestore();
   });
   it('counts maintenance failures too', () => {
-    vi.mocked(fs.readFileSync).mockReturnValueOnce('line\n'.repeat(201));
-    vi.mocked(fs.writeFileSync).mockImplementationOnce(() => {
-      throw new Error('private');
+    const stored = JSON.stringify({
+      schemaVersion: 2,
+      at: new Date(0).toISOString(),
+      hostId: 'test',
+      target: 'test@example.invalid:22',
+      source: 'run',
+      script: `sha256:${'0'.repeat(64)}`,
+      exitCode: 0,
+      durationMs: 0,
+      ok: true,
+    });
+    const content = `${Array.from({ length: 201 }, () => stored).join('\n')}\n`;
+    vi.mocked(fs.fstatSync).mockReturnValue({
+      isFile: () => true,
+      size: Buffer.byteLength(content),
+      mode: 0o600,
+      dev: 1n,
+      ino: 42n,
+      mtimeNs: 0n,
+      ctimeNs: 0n,
+    } as never);
+    vi.mocked(fs.readSync).mockImplementation(((_fd, buffer, offset, length, position) => {
+      const bytes = Buffer.from(content);
+      const start = Number(position ?? 0);
+      const count = Math.min(Number(length), bytes.length - start);
+      bytes.copy(buffer as Buffer, Number(offset), start, start + count);
+      return count;
+    }) as typeof fs.readSync);
+    vi.mocked(fs.writeFileSync).mockImplementation((path) => {
+      if (String(path).endsWith('.tmp')) throw new Error('private');
     });
     const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const before = auditFailureCount();

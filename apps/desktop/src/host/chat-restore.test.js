@@ -5,16 +5,22 @@ import { join } from 'node:path'
 import { reloadConfig } from '@packages/mica-config/configStore.js'
 import { seedLocalSettings } from '@packages/mica-config/localSettings.js'
 import * as electron from '../server/electron-shim.js'
-import * as sessionReader from './session-reader.js'
-import * as sessionLease from './session-lease.js'
+import * as sessionRead from './chat-session-read.js'
+import * as localSession from './local-session.js'
 
-const actualReader = { ...sessionReader }
-const actualLease = { ...sessionLease }
+const actualRead = { ...sessionRead }
+const actualLocalSession = { ...localSession }
 const readSession = mock()
 const hasLiveTurnLease = mock()
 mock.module('electron', () => electron)
-mock.module('./session-reader.js', () => ({ ...actualReader, createSessionReader: () => readSession }))
-mock.module('./session-lease.js', () => ({ ...actualLease, createTurnLeaseProbe: () => hasLiveTurnLease }))
+mock.module('./chat-session-read.js', () => ({ ...actualRead, createChatSessionRead: () => readSession }))
+mock.module('./local-session.js', () => ({
+  ...actualLocalSession,
+  localSessionOwner: (id) => {
+    const result = hasLiveTurnLease(id)
+    return result === true ? { pid: process.pid + 1 } : result === false ? null : result
+  }
+}))
 const { registerChatIpc, disposeAllChatRuns } = await import('./chat.js')
 registerChatIpc()
 
@@ -27,9 +33,11 @@ const idle = { running: false, remoteRunning: false, sessionId: null, events: []
 
 let home
 const previousHome = process.env.MICA_HOME
+const previousServiceUrl = process.env.MICA_SESSION_SERVICE_URL
 beforeEach(async () => {
   home = mkdtempSync(join(tmpdir(), 'mica-chat-restore-'))
   process.env.MICA_HOME = home
+  process.env.MICA_SESSION_SERVICE_URL = ''
   // 宿主读配置走已装载的账号文档：测试里给它一份隔离 home 的本机配置。
   seedLocalSettings(home, { config: { providers: [provider], mcpServers: {} } })
   await reloadConfig()
@@ -40,6 +48,8 @@ beforeEach(async () => {
 afterEach(() => {
   if (previousHome === undefined) delete process.env.MICA_HOME
   else process.env.MICA_HOME = previousHome
+  if (previousServiceUrl === undefined) delete process.env.MICA_SESSION_SERVICE_URL
+  else process.env.MICA_SESSION_SERVICE_URL = previousServiceUrl
   rmSync(home, { recursive: true, force: true })
 })
 
@@ -48,8 +58,8 @@ afterAll(() => {
   for (const name of ['restore', 'history-page', 'meta', 'is-running']) {
     electron.ipcMain.removeHandler(`chat:${name}`)
   }
-  mock.module('./session-reader.js', () => actualReader)
-  mock.module('./session-lease.js', () => actualLease)
+  mock.module('./chat-session-read.js', () => actualRead)
+  mock.module('./local-session.js', () => actualLocalSession)
 })
 
 it('projects one session snapshot with the same cursor and provider filter, then samples state', async () => {
@@ -64,7 +74,7 @@ it('projects one session snapshot with the same cursor and provider filter, then
   })
   const pending = invoke('chat:restore', payload)
   await Promise.resolve()
-  expect(readSession.mock.calls).toEqual([[join(home, 'sessions', 'session.json')]])
+  expect(readSession.mock.calls).toEqual([[target.sessionId]])
   expect(hasLiveTurnLease).not.toHaveBeenCalled()
 
   const snapshot = {

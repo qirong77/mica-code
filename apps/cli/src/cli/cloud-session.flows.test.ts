@@ -194,7 +194,7 @@ async function startProvider(ctx: TestContext, toolPath?: string) {
 }
 
 async function fixture(ctx: TestContext, withTool = false) {
-  const root = mkdtempSync(join(process.env.MICA_TEST_ROOT ?? tmpdir(), 'mica-cloud-flow-'));
+  const root = mkdtempSync(join(process.env.MICA_TEST_ROOT ?? tmpdir(), 'mica-session-service-flow-'));
   ctx.onTestFinished(() => rmSync(root, { recursive: true, force: true }));
   const cwd = join(root, 'work');
   mkdirSync(cwd);
@@ -301,14 +301,12 @@ function primaryMessages<T extends { role: string }>(messages: T[]) {
 }
 
 function expectNoLocalSession(home: string) {
-  for (const path of ['sessions', 'session-index.json', 'usage-ledger.jsonl', 'todo-checkpoints', 'settings.sqlite3']) {
-    expect(existsSync(join(home, path)), `unexpected local session persistence: ${path}`).toBe(false);
-  }
+  expect(existsSync(join(home, 'session.sqlite3')), 'unexpected local session database').toBe(false);
 }
 
 suite('cloud session source process flows', () => {
   it.concurrent(
-    'executes an actual tool, hard-compacts, then resumes with the original bill but no tool body',
+    'executes an actual tool, compacts through the shared path, then resumes with the original bill but no tool body',
     async (ctx) => {
       const { root, cwd, provider, makeHome, config } = await fixture(ctx, true);
       const service = await startService(ctx, root, config);
@@ -335,7 +333,7 @@ suite('cloud session source process flows', () => {
       expect(compact.lines.at(-1)?.ok).toBe(true);
       const after = await service.detail(id);
       expect(JSON.stringify(after.messages)).not.toContain('tool-wire-only-marker');
-      expect(after.messages.some((row) => row.role === 'toolResult')).toBe(false);
+      expect(after.messages.some((row) => row.role === 'toolResult')).toBe(true);
       expect(after.usageEvents.map((e) => [e.idempotencyKey, e.totalTokens])).toEqual(bill);
       const resumed = await exec(ctx, cloudEnv(b, service.url), cwd, 'Continue without that tool.', id);
       expect(resumed.code, resumed.diagnostics).toBe(0);
@@ -385,7 +383,9 @@ suite('cloud session source process flows', () => {
       expect(primaryMessages(after.messages).slice(0, 2)).toEqual(primaryMessages(before.messages));
       expect(new Set(after.messages.map((row) => row.id)).size).toBe(after.messages.length);
       const resumedCheckpoints = service.checkpoints().slice(checkpointCount);
-      const writes = resumedCheckpoints.filter((checkpoint) => checkpoint.appended > 0);
+      const writes = resumedCheckpoints.filter(
+        (checkpoint) => checkpoint.roles.includes('user') || checkpoint.roles.includes('assistant'),
+      );
       expect(writes[0]?.keepMessages).toBe(2);
       expect(
         writes.some((checkpoint) => checkpoint.roles.includes('user') && checkpoint.roles.includes('assistant')),

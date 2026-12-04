@@ -5166,7 +5166,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <path data-edge-from="host" data-edge-to="mica" data-edge-label="spawn 子进程" data-edge-key="4" data-edge-id="host-to-mica" data-composition-points="790,302;890,302" d="M 790 302 L 890 302" class="a-default" stroke-width="1.5" marker-end="url(#arrowhead)"/>
         <path data-edge-from="mica" data-edge-to="llm" data-edge-label="模型 · MCP 请求" data-edge-key="5" data-edge-id="mica-to-llm" data-composition-points="980,334;980,470" d="M 980 334 L 980 470" class="a-emphasis" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
         <path data-edge-from="host" data-edge-to="configweb" data-edge-label="拉起配置页" data-edge-key="6" data-edge-id="host-to-configweb" data-composition-points="695,270;695,134" d="M 695 270 L 695 134" class="a-default" stroke-width="1.5" marker-end="url(#arrowhead)"/>
-        <path data-edge-from="host" data-edge-to="fs" data-edge-label="userData · 会话文件" data-edge-key="7" data-edge-id="host-to-fs" data-composition-points="695,334;695,470" d="M 695 334 L 695 470" class="a-default" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+        <path data-edge-from="host" data-edge-to="fs" data-edge-label="userData · SQLite / Session Service" data-edge-key="7" data-edge-id="host-to-fs" data-composition-points="695,334;695,470" d="M 695 334 L 695 470" class="a-default" stroke-width="1.5" marker-end="url(#arrowhead)"/>
         <path data-edge-from="host" data-edge-to="pty" data-edge-label="PTY 会话" data-edge-key="8" data-edge-id="host-to-pty" data-composition-points="695,334;695,402;410,402;410,470" d="M 695 334 L 695 394 Q 695 402 687 402 L 418 402 Q 410 402 410 410 L 410 470" class="a-default" stroke-width="1.5" marker-end="url(#arrowhead)"/>
 
         <!-- Components -->
@@ -5253,8 +5253,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <text data-detail="context" x="410" y="516" class="t-muted" font-size="9" text-anchor="middle">node-pty 真终端</text>
         </g>
 
-        <g id="node-fs" data-node-id="fs" data-node-label="本机数据" tabindex="0" role="button" aria-label="聚焦本机数据，userData · 会话文件, 架构组件" aria-pressed="false" data-node-kind="database" data-node-sublabel="userData · 会话文件" data-node-context="架构组件">
-          <title>本机数据 · userData · 会话文件 · 架构组件</title>
+        <g id="node-fs" data-node-id="fs" data-node-label="本机数据" tabindex="0" role="button" aria-label="聚焦本机数据，userData · SQLite / Session Service, 架构组件" aria-pressed="false" data-node-kind="database" data-node-sublabel="userData · SQLite / Session Service" data-node-context="架构组件">
+          <title>本机数据 · userData · SQLite / Session Service · 架构组件</title>
           <rect x="600" y="470" width="190" height="64" rx="6" class="c-mask"/>
           <rect x="600" y="470" width="190" height="64" rx="6" class="c-database" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="database" class="semantic-sigil s-database" transform="translate(606 476) scale(0.6875)">
@@ -5262,7 +5262,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
             <path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2"/>
           </g>
           <text data-node-label="" data-detail-anchor="" x="695" y="500" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">本机数据</text>
-        <text data-detail="context" x="695" y="516" class="t-muted" font-size="9" text-anchor="middle">userData · 会话文件</text>
+        <text data-detail="context" x="695" y="516" class="t-muted" font-size="9" text-anchor="middle">userData · SQLite / Session Service</text>
         </g>
 
         <g id="node-llm" data-node-id="llm" data-node-label="LLM API" tabindex="0" role="button" aria-label="聚焦LLM API，模型 · MCP servers, 架构组件" aria-pressed="false" data-node-kind="external" data-node-sublabel="模型 · MCP servers" data-node-context="架构组件">
@@ -5306,9 +5306,9 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
           <rect x="666" y="192" width="58" height="14" rx="3" class="c-mask"/>
           <text x="695" y="202" class="t-muted" font-size="8" text-anchor="middle">拉起配置页</text>
         </g>
-        <g data-detail="context" data-edge-from="host" data-edge-to="fs" data-edge-label="userData · 会话文件" data-edge-key="7" data-edge-id="host-to-fs">
+        <g data-detail="context" data-edge-from="host" data-edge-to="fs" data-edge-label="userData · SQLite / Session Service" data-edge-key="7" data-edge-id="host-to-fs">
           <rect x="644.4" y="430" width="101.2" height="14" rx="3" class="c-mask"/>
-          <text x="695" y="440" class="t-muted" font-size="8" text-anchor="middle">userData · 会话文件</text>
+          <text x="695" y="440" class="t-muted" font-size="8" text-anchor="middle">userData · SQLite / Session Service</text>
         </g>
         <g data-detail="context" data-edge-from="host" data-edge-to="pty" data-edge-label="PTY 会话" data-edge-key="8" data-edge-id="host-to-pty">
           <rect x="525.8" y="392" width="48.4" height="14" rx="3" class="c-mask"/>

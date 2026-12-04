@@ -358,7 +358,7 @@ describe('Stats usage aggregation', () => {
         totalTokens: 140
       }
     }
-    // 归属表由扫描器构建（见 stats-scanner.test.js）；详情视图只负责按它过滤。
+    // 归属表由统计源构建；详情视图只负责按它过滤。
     const sourceOwned = new Set(['id:shared'])
     const forkOwned = new Set(['id:own', 'id:sub-own'])
 

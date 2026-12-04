@@ -276,7 +276,7 @@ export function publishTurnNotice(
   log: TurnNoticeLog,
   notice: TurnNotice,
   host: {
-    /** 把整份 notice 记录写进会话文件。 */
+    /** 把整份 notice 记录写进会话快照。 */
     save: (messages: MicaUiConversationMessage[]) => void;
     /** 常驻宿主才有：把这一条推给已连着的客户端。 */
     onNotice?: (notice: TurnNotice, options: { replace?: boolean; noticeIndex: number }) => void;

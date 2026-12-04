@@ -5,6 +5,8 @@ export interface ToolExecuteCallbacks {
   onChunk?: (chunk: string) => void;
   signal?: AbortSignal;
   context?: unknown;
+  /** Register a notification for an accepted after-iteration input. */
+  onAfterIterationInputQueued?: (handler: () => void) => () => void;
 }
 
 export interface ValidationResult {
@@ -32,6 +34,11 @@ export type ToolSafetyOptions = {
 export type ToolSource = 'builtin' | 'mcp';
 
 export type ToolScheduleOptions = {
+  /**
+   * 有副作用、但彼此独立，可以与同批里的相邻调用并行执行。典型例子是驱动不同的子会话：
+   * 它们会改变任务状态，却不共享同一次文件写入。
+   */
+  parallelSafe?: boolean;
   /**
    * 执行期只是等待外部条件（后台任务、进程、端口、终端输出…）的工具。调度器会立刻
    * 启动它，让它与同一条消息里其余工具调用重叠，等其余调用全部完成后再回收结果——
@@ -62,6 +69,7 @@ export abstract class MicaTool {
   source: ToolSource;
   mcpServer?: string;
   overlappable: boolean;
+  parallelSafe: boolean;
   /** 工具行左侧的 emoji：只有一处声明（工具自己或注册选项），界面不再另存一张表。 */
   icon?: string;
 
@@ -78,6 +86,7 @@ export abstract class MicaTool {
     this.source = options.source ?? 'builtin';
     this.mcpServer = options.mcpServer;
     this.overlappable = options.overlappable ?? false;
+    this.parallelSafe = options.parallelSafe ?? false;
     this.icon = options.icon;
   }
 

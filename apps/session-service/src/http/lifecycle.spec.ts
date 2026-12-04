@@ -6,7 +6,6 @@ import { openUserDatabase, ObjectStore } from '../storage/index.js';
 import { AccountObjects } from '../application/account-objects.js';
 import { StorageRepositoryAdapter } from '../application/storage-adapter.js';
 import { createSessionServer } from './server.js';
-import { runCloudCompact } from '../../../cli/src/cli/runCloudCompact.js';
 
 it('real HTTP + SQLite + cloud CLI: delete last object only, keep ledger, plugin overrides and plain text', async () => {
   const root = await mkdtemp(join(tmpdir(), 'session-cut-'));
@@ -72,9 +71,16 @@ it('real HTTP + SQLite + cloud CLI: delete last object only, keep ledger, plugin
       ['left', 200],
       ['right', 404],
     ] as const) {
-      const result = await runCloudCompact({ sessionId: id, serviceUrl: base, token: '' });
-      expect(result).toMatchObject({ ok: true, revision: 5 });
-      const detail = (await (await fetch(base + '/v1/sessions/' + id)).json()).data;
+      const target = '/v1/sessions/' + id;
+      const before = (await (await fetch(base + target)).json()).data;
+      const lease = await post(target + '/lease', { ownerId: 'compact-test' });
+      const compact = await post(target + '/compact', {
+        leaseId: lease.id,
+        expectedRevision: before.revision,
+      });
+      expect(compact.revision).toBeGreaterThan(before.revision);
+      await post(target + '/lease', { action: 'release', leaseId: lease.id });
+      const detail = (await (await fetch(base + target)).json()).data;
       expect(detail.messages[0].parts.map((p: { inlinePayload: string }) => p.inlinePayload)).toEqual(['keep']);
       expect(detail.usageEvents.map((u: { totalTokens: number }) => u.totalTokens)).toEqual([123]);
       expect(db.pluginData.get(id, 'example', 'overrides').value).toEqual({ mode: 'brief' });

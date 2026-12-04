@@ -88,7 +88,7 @@ function SessionSettingsContent({
   const [selection, setSelection] = useState(null)
   const [tab, setTab] = useState('tools')
   const [error, setError] = useState('')
-  // 保存中标志的同步副本：apply 里要立刻判重，不能等 setSaving 触发下一次渲染。
+  // 保存中标志的镜像值：apply 里要立刻判重，不能等 setSaving 触发下一次渲染。
   const savingRef = useRef(false)
   // 最近一次本地选择（连点时不依赖尚未重渲染的 state）与 host 已确认的选择
   const selectionRef = useRef(null)

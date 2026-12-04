@@ -4,7 +4,6 @@
  * 桌面运行时（chat.js）与同端口 HTTP 服务（server/index.js）都从这里读会话，不各自拼
  * 路径或解析 JSON。这里只读，不持有 run 状态；写入、fork 与租约判定留在调用方。
  */
-import { resolveMicaHome } from '@packages/mica-config/brand.js'
 import { configDocument } from '@packages/mica-config/configStore.js'
 import { sessionServiceEnabled } from '@packages/mica-config/sessionServiceConfig.js'
 import { resolveDefaultChatMeta } from './chat-meta'
@@ -13,12 +12,7 @@ import { projectSession, unavailableSession } from './session-projection.js'
 import { createCloudSessionClient } from './cloud-session-client.js'
 import { localSessionStore } from './local-session.js'
 import { isValidSessionId } from './session-delete.js'
-
-export { resolveMicaHome as micaHomeDir }
-// Kept for cloud/legacy helper signatures; local session data is never read
-// from this directory anymore.
-export function sessionsDir() { return `${resolveMicaHome()}/sessions` }
-export function sessionFile() { return null }
+import { decodeCloudSession } from '@packages/mica-session/cloud-codec.js'
 
 /**
  * The storage choice is shared by CLI, settings and the desktop host.  Do not
@@ -33,8 +27,7 @@ export function cloudSessionClient() {
   return createCloudSessionClient()
 }
 
-async function decodeCloudDetail(detail, getObject, options) {
-  const { decodeCloudSession } = await import('@packages/mica-session/cloud-codec.js')
+function decodeCloudDetail(detail, getObject, options) {
   return decodeCloudSession(detail, getObject, options)
 }
 
@@ -104,29 +97,40 @@ export function createChatSessionRead({
   const readLocal = localRead ?? createLocalSessionReader()
   const inflight = new Map()
   const recent = new Map()
-  return function read(sessionId) {
+  const generations = new Map()
+  function read(sessionId) {
     if (!cloudClient && !cloudSessionsEnabled()) return readLocal(sessionId)
     if (inflight.has(sessionId)) return inflight.get(sessionId)
     const cached = recent.get(sessionId)
     if (cached && cached.expiresAt > Date.now()) return Promise.resolve(cached.value)
     recent.delete(sessionId)
-    const pending = Promise.resolve().then(async () => {
+    const generation = generations.get(sessionId) ?? 0
+    let pending
+    pending = Promise.resolve().then(async () => {
       const client = cloudClient ?? cloudSessionClient()
       const snapshot = typeof client.history === 'function'
         ? await readCloudHistory(sessionId, client, decode)
         : await readCloudSnapshot(sessionId, client, decode)
       const value = projectSession(snapshot)
       value.meta = mergeServiceMeta(value.meta, snapshot.serviceMeta)
-      if (cacheTtlMs > 0 && !value.error) {
+      if ((generations.get(sessionId) ?? 0) === generation && cacheTtlMs > 0 && !value.error) {
         recent.delete(sessionId)
         recent.set(sessionId, { expiresAt: Date.now() + cacheTtlMs, value })
         while (recent.size > 8) recent.delete(recent.keys().next().value)
       }
       return value
-    }).finally(() => inflight.delete(sessionId))
+    }).finally(() => {
+      if (inflight.get(sessionId) === pending) inflight.delete(sessionId)
+    })
     inflight.set(sessionId, pending)
     return pending
   }
+  read.invalidate = (sessionId) => {
+    generations.set(sessionId, (generations.get(sessionId) ?? 0) + 1)
+    recent.delete(sessionId)
+    inflight.delete(sessionId)
+  }
+  return read
 }
 
 /** Local share existence check. Cloud mode requires full workspace access. */

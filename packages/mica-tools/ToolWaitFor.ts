@@ -148,6 +148,29 @@ export class ToolWaitFor extends MicaTool {
     timeoutMs: number,
   ): Promise<string> {
     const signal = callbacks?.signal;
+    // Only task/pid observation can yield. A command probe can own a child
+    // process, and generic readiness predicates do not identify a background job.
+    const subscribe = timeoutMs > 0 && (record.kind === 'task' || record.kind === 'process')
+      ? callbacks?.onAfterIterationInputQueued
+      : undefined;
+    const yieldWait = subscribe ? new AbortController() : undefined;
+    const unregister = yieldWait && subscribe?.(() => yieldWait.abort());
+    const wakeSignal = signal && yieldWait ? AbortSignal.any([signal, yieldWait.signal]) : signal ?? yieldWait?.signal;
+    try {
+      return await this.poll(record, callbacks, timeoutMs, wakeSignal, yieldWait?.signal);
+    } finally {
+      if (unregister) unregister();
+    }
+  }
+
+  private async poll(
+    record: WaitRecord,
+    callbacks: ToolExecuteCallbacks | undefined,
+    timeoutMs: number,
+    wakeSignal?: AbortSignal,
+    yieldSignal?: AbortSignal,
+  ): Promise<string> {
+    const signal = callbacks?.signal;
     // timeout_ms=0 就是「只做一次立即检查」：截止时间落在当下，循环轮询一次后
     // 走 timeout 分支返回。
     record.deadline = Date.now() + timeoutMs;
@@ -157,6 +180,10 @@ export class ToolWaitFor extends MicaTool {
         settleWaitRecord(record, 'aborted');
         return formatResult(record, { hint: '等待被中断（turn 被中止），记录已清理。' });
       }
+
+      // Probe once before yielding so invalid/already-finished jobs still get
+      // their ordinary result. On later wake-ups, do not poll again just to yield.
+      if (yieldSignal?.aborted && record.polls > 0) return formatQueuedResult(record);
 
       let satisfied = false;
       try {
@@ -193,6 +220,8 @@ export class ToolWaitFor extends MicaTool {
         return formatResult(record);
       }
 
+      if (yieldSignal?.aborted) return formatQueuedResult(record);
+
       const remaining = record.deadline - Date.now();
       if (remaining <= 0) {
         settleWaitRecord(record, 'timeout');
@@ -201,7 +230,7 @@ export class ToolWaitFor extends MicaTool {
         });
       }
 
-      await sleepAbortable(Math.min(record.pollIntervalMs, remaining), signal);
+      await sleepAbortable(Math.min(record.pollIntervalMs, remaining), wakeSignal);
     }
   }
 
@@ -472,6 +501,13 @@ function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
       resolve();
     };
     signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+function formatQueuedResult(record: WaitRecord): string {
+  settleWaitRecord(record, 'input_queued');
+  return formatResult(record, {
+    hint: `用户输入已排队；请先处理接下来收到的用户消息。只结束等待，未取消后台任务或进程；需要时可用 wait_for({ wait_id: "${record.id}" }) 续等。`,
   });
 }
 

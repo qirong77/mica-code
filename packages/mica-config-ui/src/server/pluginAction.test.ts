@@ -48,7 +48,10 @@ describe('config page plugin actions', () => {
   it('passes drafts through stdin without leaking them into arguments, and pins the config root', async () => {
     const cliPath = fakeCli('');
     vi.stubEnv('MICA_HOME', './temp/plugin-action-home');
-    writeFileSync(cliPath, '#!/bin/sh\nprintf "%s\\n" "$@" > "$0.args"\nprintf "%s" "$MICA_HOME" > "$0.home"\ncat > "$0.input"\nprintf \'{"ok":true,"message":"done"}\\n\'\n');
+    writeFileSync(
+      cliPath,
+      '#!/bin/sh\nprintf "%s\\n" "$@" > "$0.args"\nprintf "%s" "$MICA_HOME" > "$0.home"\ncat > "$0.input"\nprintf \'{"ok":true,"message":"done"}\\n\'\n',
+    );
     const values = { password: 'private-test-value' };
     await runPluginAction({ id: 'test-plugin', action: 'test', values }, { cliPath });
     const args = readFileSync(`${cliPath}.args`, 'utf8');
@@ -65,7 +68,7 @@ describe('config page plugin actions', () => {
   });
   it('把「交给新会话」的交接单原样带回页面', async () => {
     const cliPath = fakeCli(JSON.stringify({ ok: true, newSession: { prompt: '去更新页面', send: false } }));
-    const result = await runPluginAction({ id: 'mobile-relay', action: 'sync-page' }, { cliPath });
+    const result = await runPluginAction({ id: 'sample-plugin', action: 'sync-page' }, { cliPath });
     // 没有一句话可显示也要算是成功：这类动作的产出就是那段提示词。
     expect(result.message).toBe('');
     expect(result.newSession).toEqual({ prompt: '去更新页面', send: false });
@@ -81,9 +84,7 @@ describe('config page plugin actions', () => {
         ],
       }),
     );
-    await expect(
-      runPluginAction({ id: 'mica-server', action: 'machines' }, { cliPath }),
-    ).resolves.toEqual({
+    await expect(runPluginAction({ id: 'mica-server', action: 'machines' }, { cliPath })).resolves.toEqual({
       message: '',
       options: [
         { value: 'home', label: '家里的 MAC' },
@@ -94,13 +95,13 @@ describe('config page plugin actions', () => {
 
   it('既没有话也没有交接单时仍然算失败，不安静地当成功', async () => {
     const cliPath = fakeCli(JSON.stringify({ ok: true }));
-    await expect(runPluginAction({ id: 'mobile-relay', action: 'sync-page' }, { cliPath })).rejects.toThrow();
+    await expect(runPluginAction({ id: 'sample-plugin', action: 'sync-page' }, { cliPath })).rejects.toThrow();
   });
 
   it('插件报错就走拒绝，而不是安静地什么都不做', async () => {
-    const cliPath = fakeCli(JSON.stringify({ ok: false, error: '还没连接中转机' }));
-    await expect(runPluginAction({ id: 'mobile-relay', action: 'register' }, { cliPath })).rejects.toThrow(
-      '还没连接中转机',
+    const cliPath = fakeCli(JSON.stringify({ ok: false, error: '还没连接外部服务' }));
+    await expect(runPluginAction({ id: 'sample-plugin', action: 'register' }, { cliPath })).rejects.toThrow(
+      '还没连接外部服务',
     );
   });
 });

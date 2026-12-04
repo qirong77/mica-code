@@ -154,7 +154,7 @@ export type PluginAskApi = {
 export const MAX_PLUGIN_ASK_OPTIONS = 8;
 export const DEFAULT_PLUGIN_ASK_TIMEOUT_MS = 15 * 60 * 1000;
 export const MAX_PLUGIN_ASK_TIMEOUT_MS = 60 * 60 * 1000;
-/** 会话列表里那行提示的上限（与会话文件的 `awaitingInput` 同一个尺度）。 */
+/** 会话列表里那行提示的上限（与会话快照的 `awaitingInput` 同一个尺度）。 */
 export const MAX_PLUGIN_ASK_SUMMARY = 120;
 
 /**

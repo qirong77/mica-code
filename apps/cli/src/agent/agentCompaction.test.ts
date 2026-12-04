@@ -160,7 +160,7 @@ describe('compactIdleSessionHistory display history', () => {
         agent: agent as unknown as AgentRuntime,
         sessionController: { saveCurrent: () => false } as unknown as SessionController,
       }),
-    ).rejects.toThrow('压缩结果没能写入会话文件');
+    ).rejects.toThrow('压缩结果没能写入会话快照');
     expect(snapshot.messages).toEqual(before);
 
     // 写盘自己抛错也一样：先退回压缩前那份，再把错误交出去。

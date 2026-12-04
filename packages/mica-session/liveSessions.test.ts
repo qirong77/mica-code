@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { listRecentSessionFiles, listSessionTurnLocks } from './liveSessions.js';
+import { listRecentSessions, listSessionTurnLeases } from './liveSessions.js';
 import { closeLocalSessionDatabase, openLocalSessionDatabase, statement } from './localSqliteStore.js';
 import {
   acquireSessionTurnLease,
@@ -12,13 +12,11 @@ import {
 } from './sessionStore.js';
 
 let home: string;
-let sessionDir: string;
 let path: string;
 let store: SessionStore;
 
 beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), 'mica-live-sessions-'));
-  sessionDir = join(home, 'sessions');
   path = localSessionDatabasePath(home);
   store = new SessionStore(path);
 });
@@ -56,9 +54,9 @@ function saveSession(id: string, updatedAt: string): PersistedSession {
 
 describe('live session metadata from SQLite', () => {
   it('joins a live lease to the session summary and marks a dead owner as stale', () => {
-    expect(listSessionTurnLocks({ sessionDir })).toEqual([]);
+    expect(listSessionTurnLeases({ databasePath: path })).toEqual([]);
     const session = saveSession('live', '2026-10-02T03:04:05.000Z');
-    const lease = acquireSessionTurnLease(session.id, sessionDir)!;
+    const lease = acquireSessionTurnLease(session.id, path)!;
     const database = openLocalSessionDatabase(path, true);
     statement(database, 'INSERT INTO turn_leases (session_id, pid, token, created_at) VALUES (?, ?, ?, ?)').run(
       'dead',
@@ -69,14 +67,12 @@ describe('live session metadata from SQLite', () => {
     try {
       // Corrupt only the body to prove this path never deserializes the checkpoint.
       statement(database, 'UPDATE session_snapshots SET session_json = ? WHERE id = ?').run('{broken', session.id);
-      expect(listSessionTurnLocks({ sessionDir })).toMatchObject([
+      expect(listSessionTurnLeases({ databasePath: path })).toMatchObject([
         { sessionId: 'dead', alive: false },
         {
           sessionId: session.id,
           pid: process.pid,
           alive: true,
-          lockPath: path,
-          sessionPath: path,
           title: session.title,
           cwd: session.cwd,
           updatedAt: session.updatedAt,
@@ -91,13 +87,13 @@ describe('live session metadata from SQLite', () => {
 
   it('filters recent sessions by stored update and write time, newest first and limited', () => {
     const since = Date.parse('2026-10-02T05:00:00.000Z');
-    expect(listRecentSessionFiles({ sessionDir, since })).toEqual([]);
+    expect(listRecentSessions({ databasePath: path, since })).toEqual([]);
     saveSession('older', '2026-10-02T05:10:00.000Z');
     saveSession('stale', '2026-10-01T05:10:00.000Z');
     saveSession('newer', '2026-10-02T05:30:00.000Z');
-    expect(listRecentSessionFiles({ sessionDir, since, limit: 1 })).toMatchObject([
-      { sessionId: 'newer', sessionPath: path },
+    expect(listRecentSessions({ databasePath: path, since, limit: 1 })).toMatchObject([
+      { sessionId: 'newer' },
     ]);
-    expect(listRecentSessionFiles({ sessionDir, since }).map((row) => row.sessionId)).toEqual(['newer', 'older']);
+    expect(listRecentSessions({ databasePath: path, since }).map((row) => row.sessionId)).toEqual(['newer', 'older']);
   });
 });

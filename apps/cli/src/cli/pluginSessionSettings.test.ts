@@ -27,7 +27,11 @@ beforeEach(() => {
   configDir = mkdtempSync(join(tmpdir(), 'mica-plugin-session-settings-'));
   mkdirSync(join(configDir, 'plugin-settings'), { recursive: true });
   // 全局设置文件：会话面板必须显示这份值，而不是字段默认值。
-  writeFileSync(join(configDir, 'plugin-settings', 'session-compact.json'), JSON.stringify({ threshold: '400' }), 'utf-8');
+  writeFileSync(
+    join(configDir, 'plugin-settings', 'session-compact.json'),
+    JSON.stringify({ threshold: '400' }),
+    'utf-8',
+  );
 });
 
 afterEach(() => {
@@ -107,9 +111,7 @@ describe('listPluginSessionSettings', () => {
       },
     ];
     // 每个声明 llm 的插件都有这个开关：打开就跟着当前会话的模型走。
-    const list = listPluginSessionSettings(
-      createHost({ 'session-rename': { useMainProvider: 'true' } }, { plugins }),
-    );
+    const list = listPluginSessionSettings(createHost({ 'session-rename': { useMainProvider: 'true' } }, { plugins }));
     expect(list[0].llm).toMatchObject({
       label: '起标题模型',
       configured: true,
@@ -145,15 +147,19 @@ describe('listPluginSessionSettings', () => {
         {
           plugins: [
             ...basePlugins,
-            { id: 'mobile-relay', name: 'Mobile Relay', manifest: { desktopPanel: { label: '手机访问', roles: [] } } },
+            {
+              id: 'sample-plugin',
+              name: 'Sample Plugin',
+              manifest: { desktopPanel: { label: '示例面板', roles: [] } },
+            },
           ],
-          panelIds: ['mobile-relay'],
+          panelIds: ['sample-plugin'],
         },
       ),
     );
-    expect(list.map((entry) => entry.id)).toEqual(['session-compact', 'mobile-relay']);
+    expect(list.map((entry) => entry.id)).toEqual(['session-compact', 'sample-plugin']);
     expect(list[1].fields).toEqual([]);
-    expect(list[1].panel).toEqual({ label: '手机访问' });
+    expect(list[1].panel).toEqual({ label: '示例面板' });
     // 没有会话字段就没有覆盖，界面不该显示「仅本会话」
     expect(list[1].overrides).toEqual({});
   });
@@ -164,7 +170,11 @@ describe('listPluginSessionSettings', () => {
         {},
         {
           plugins: [
-            { id: 'mobile-relay', name: 'Mobile Relay', manifest: { desktopPanel: { label: '手机访问', roles: [] } } },
+            {
+              id: 'sample-plugin',
+              name: 'Sample Plugin',
+              manifest: { desktopPanel: { label: '示例面板', roles: [] } },
+            },
           ],
           panelIds: [],
         },

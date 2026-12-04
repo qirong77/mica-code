@@ -2,7 +2,7 @@
  *
  * The HTTP service deliberately knows nothing about SQLite (or any other
  * database).  The storage implementation can therefore be replaced by a
- * PostgreSQL adapter later without changing the wire API.
+ * a different storage implementation later without changing the wire API.
  */
 
 export interface SessionRecord {
@@ -34,7 +34,12 @@ export interface LifecycleRepository {
   patchSession(sessionId: string, body: Record<string, unknown>): Promise<unknown>;
   deleteSession(sessionId: string, body: Record<string, unknown>): Promise<unknown>;
   recordAccountUsage(body: Record<string, unknown>): Promise<unknown>;
-  listAccountUsage(query: { cursor?: string; limit?: number; sessionId?: string | null; source?: 'session' | 'plugin' | 'helper' | 'delegation' }): Promise<unknown>;
+  listAccountUsage(query: {
+    cursor?: string;
+    limit?: number;
+    sessionId?: string | null;
+    source?: 'session' | 'plugin' | 'helper' | 'delegation';
+  }): Promise<unknown>;
 }
 
 /**

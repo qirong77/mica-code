@@ -25,6 +25,7 @@
 - `MessageQueueService` 的每个操作都带 owner；pending input 只放 `pendingInputs`，不提前追加对话或 provider history。
 - TUI 与 desktop 的 Enter / Tab / Shift+Tab 统一 `after_iteration`；`after_turn` 只用于插件显式排队、必须等当前 turn 完全结束才送达的输入。
 - `after_iteration` 在排队后的第一个完整工具迭代边界消费，不额外等待一轮；provider 先追加本批全部工具结果，再把输入作为 user 消息追加到末尾，保持已有 prompt cache 前缀。冻结撤回期间不消费，释放后等下一个边界；system 输入仍优先。
+- 当 `after_iteration` 用户输入被接受、且当前迭代有 `wait_for(kind=task|process)` 在等待时，runtime 只结束该等待工具并返回明确的模型可见结果「用户输入已排队，现在处理它；等待中的任务未取消，继续运行」；后台 shell / script 进程不被中止，输入仍在正常队列中按边界消费。其它等待条件（file/http/port/command/duration）不触发此让出；真正的 turn abort 仍会中止整轮。
 - 桌面端在明确存在活跃 `wait_for` / 后台任务且用户再次发送时，可走独立的 `mica/turn/interruptAndStart`：先中止并完成旧轮次的 checkpoint / `turn:after`，再启动带「重新读取任务」提示的新轮次。它不插入在途 provider 请求、不触发压缩，也不越过已有队列；没有活跃任务快照时仍只走普通 `after_iteration`。
 - 当前 turn 没有后续迭代时由 message-queue 的 `turn:after` 兜底；仅 `completed` 自动发送，失败/中止保留输入供撤回。
 - 两端都支持 Shift+← 撤回；desktop 的 host 槽走 `mica/queue/recall`。
@@ -85,4 +86,4 @@
 - 解析档位之前必须先 `ensureModelRule(model)`：档位集合来自 models.dev，磁盘缓存异步读，先算会把「只在缓存里、随包种子里没有」的模型判成没有档位。
 - 档位的**字段名**跟着「谁在服务这次请求」走（`isGatewayEntry`）：厂商直连的条目（`deepseek-flash`）用 `thinking` / `reasoning_effort`，聚合网关的条目（`z-ai/glm-4.6` 这类带前缀的键）只能用 `reasoning.effort`——网关会静默忽略 `thinking`，推理照跑。两边一起发更糟，网关会先命中 `thinking` / `reasoning_effort` 而把 `none` 顶掉。
 - models.dev 的档位是社区数据，未必等于某台网关的真实枚举（`openai/gpt-6.1-terra` 在一处声明 `none`，某台 codex 网关只认 low…max）。provider 用 400/422 明确拒绝本次带上的推理参数时，客户端丢掉推理参数重发一次，并经 `markEffortLevelRejected` 记住「这台服务商的这个模型不收这一档」，`resolveEffortParams` 之后直接不发——压缩摘要、起标题、子代理这些每次新建客户端、effort 又不是用户选的路径因此不会反复撞同一个 400。
-- 模型列表全部来自 `config.json` 里手填的 `providers[].models`：没有任何探测 / 拉取路径，配置页也不再提供「模型列表地址」。
+- 模型列表全部来自统一配置文档里手填的 `providers[].models`：没有任何探测 / 拉取路径，配置页也不再提供「模型列表地址」。

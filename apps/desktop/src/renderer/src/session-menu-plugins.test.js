@@ -229,7 +229,7 @@ describe('runSessionMenuPluginActionWithNotice', () => {
     let finish
     const run = () => new Promise((resolve) => { finish = resolve })
     const action = runSessionMenuPluginActionWithNotice({
-      item: { pluginId: 'session-compact', pluginAction: 'model', label: '模型压缩' },
+      item: { pluginId: 'session-compact', pluginAction: 'compact', label: '压缩' },
       target: { sessionId: 's-1' },
       run,
       appendNotice: (text, variant) => {
@@ -239,11 +239,11 @@ describe('runSessionMenuPluginActionWithNotice', () => {
       updateNotice: (id, text, variant) => notices.push({ id, text, variant }),
       onPendingChange: (id, active) => active ? pending.add(id) : pending.delete(id)
     })
-    expect(notices).toEqual([{ text: '正在模型压缩…', variant: 'info' }])
+    expect(notices).toEqual([{ text: '正在压缩…', variant: 'info' }])
     expect(pending.has('notice-1')).toBe(true)
-    finish({ ok: true, message: '模型压缩完成' })
-    expect(await action).toEqual({ ok: true, message: '模型压缩完成' })
-    expect(notices[1]).toEqual({ id: 'notice-1', text: '模型压缩完成', variant: 'info' })
+    finish({ ok: true, message: '压缩完成' })
+    expect(await action).toEqual({ ok: true, message: '压缩完成' })
+    expect(notices[1]).toEqual({ id: 'notice-1', text: '压缩完成', variant: 'info' })
     expect(pending.size).toBe(0)
   })
 
@@ -251,7 +251,7 @@ describe('runSessionMenuPluginActionWithNotice', () => {
     const notices = []
     const pending = new Set()
     const result = await runSessionMenuPluginActionWithNotice({
-      item: { pluginId: 'session-compact', pluginAction: 'model', label: '模型压缩' },
+      item: { pluginId: 'session-compact', pluginAction: 'compact', label: '压缩' },
       run: async () => { throw new Error('请求超时') },
       appendNotice: (text, variant) => {
         notices.push({ text, variant })
@@ -268,7 +268,7 @@ describe('runSessionMenuPluginActionWithNotice', () => {
 
 test('history replacement keeps queued prompts and pending menu progress, not old notices', () => {
   const queued = { id: 'queued', queued: true }
-  const pending = { id: 'progress', kind: 'notice', text: '正在模型压缩…' }
+  const pending = { id: 'progress', kind: 'notice', text: '正在压缩…' }
   const old = { id: 'old', kind: 'notice' }
   expect(retainPendingMenuNotices([old, queued, pending], new Set(['progress']))).toEqual([
     queued, pending

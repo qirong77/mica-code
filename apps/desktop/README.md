@@ -1,6 +1,6 @@
 # Mica Code Desktop 与 Web 运行时
 
-Desktop 和独立浏览器工作区共用一份 React 页面与 Node HTTP/SSE 运行时。Electron 提供原生窗口、受控浏览器、终端控制与系统权限检查；浏览器入口提供对话、文件、Git、设置和工作区终端。会话与 CLI 共用 `$MICA_HOME/sessions/`，默认位于 `~/.mica`。
+Desktop 和独立浏览器工作区共用一份 React 页面与 Node HTTP/SSE 运行时。Electron 提供原生窗口、受控浏览器、终端控制与系统权限检查；浏览器入口提供对话、文件、Git、设置和工作区终端。会话与 CLI 共用数据协议层：默认读写 `$MICA_HOME/session.sqlite3`，配置 Session Service 后读写云端。
 
 使用指南见 [桌面与浏览器](https://qirong77.github.io/mica-code/docs/desktop/)；开发前阅读 [维护者手册](../../AGENT.md)。本页保留启动、验证与源码导航，运行时细节以对应模块文档为准。
 
@@ -36,22 +36,22 @@ bun run test -- packages/mica-agent/providers/piModelClient.test.ts
 
 桌面测试由 `scripts/run-tests.mjs` 启动 Bun，默认 4 个并行 worker、每项 20 秒超时。父进程先隔离全局 Git 配置与本机 Git 包装程序，避免临时仓库里的提交执行开发机 hooks；测试结束清理临时 PATH 入口。单靠 worker 中的 preload 修改环境，无法隔离 Bun 并行测试的默认子进程环境。
 
-测试与调试使用独立 `MICA_HOME`。启动隔离桌面实例还需独立 `MICA_DESKTOP_USER_DATA`、`MICA_DESKTOP_PORT` 与 `--user-data-dir`，详见 [构建与验证约定](../../agent/build.md)。可重复使用的界面探针集中在 [.probe/](./.probe/README.md)。
+测试与调试使用独立 `MICA_HOME`。启动隔离桌面实例还需独立 `MICA_DESKTOP_USER_DATA`、`MICA_DESKTOP_PORT` 与 `--user-data-dir`，详见 [构建与验证约定](../../agent/build.md)。
 
 ## 构建与运行
 
 以下命令在本目录执行。构建会产出新文件；运行中的应用何时重启由开发者决定。
 
-| 命令                                | 结果                                                                               |
-| ----------------------------------- | ---------------------------------------------------------------------------------- |
-| `npm run build`                     | 并行构建并安装 CLI、构建 Electron 外壳/renderer、构建 Web 运行时                   |
-| `npm run build:server`              | 只构建 `out/server/index.mjs`                                                      |
-| `npm run build:app`                 | 完整构建、打包本机 `.app` 并执行本机快速签名（`--dir` 可运行包）                   |
-| `npm run pack:app`                  | 将现有产物打包为应用目录，跳过 electron-builder 签名                               |
-| `npm run sign:app`                  | 对现有 `.app` 执行本机签名；无证书时跳过                                           |
-| `npm run build:mac`                 | 完整构建并生成 macOS 发布包                                                        |
-| `npm run build:win` / `build:linux` | 构建对应平台发布包                                                                 |
-| `npm run start:web`                 | 启动已有的 Web 运行时                                                              |
+| 命令                                | 结果                                                             |
+| ----------------------------------- | ---------------------------------------------------------------- |
+| `npm run build`                     | 并行构建并安装 CLI、构建 Electron 外壳/renderer、构建 Web 运行时 |
+| `npm run build:server`              | 只构建 `out/server/index.mjs`                                    |
+| `npm run build:app`                 | 完整构建、打包本机 `.app` 并执行本机快速签名（`--dir` 可运行包） |
+| `npm run pack:app`                  | 将现有产物打包为应用目录，跳过 electron-builder 签名             |
+| `npm run sign:app`                  | 对现有 `.app` 执行本机签名；无证书时跳过                         |
+| `npm run build:mac`                 | 完整构建并生成 macOS 发布包                                      |
+| `npm run build:win` / `build:linux` | 构建对应平台发布包                                               |
+| `npm run start:web`                 | 启动已有的 Web 运行时                                            |
 
 `build` 会调用根目录的 `bun run build`，默认更新 `~/.local/lib/mica` 与 `~/.local/bin/mica`。保留发布版时使用根 README 中的独立安装目录。构建锁、macOS 签名与跨平台条件只在 [agent/build.md](../../agent/build.md) 维护。
 
@@ -69,7 +69,7 @@ npm run start:web -- --host 127.0.0.1 --port 8787 --no-share
 
 ### 反向代理与附件上传
 
-图片与附件以 512 KiB 二进制块上传，最多三块并行；单文件上限 64 MiB。分块失败可单独重试，输入框显示进度，完成后才插入本机文件引用。代理需转发 `/api/uploads` 下的 POST、PUT、DELETE 请求和查询参数，单次请求上限至少为 512 KiB（nginx 默认的 `client_max_body_size 1m` 足够支持文件分块）。旧版 `/api/paste-image`、`/api/attachment` 的整包 Base64 JSON 上传已撤下，升级运行时后需要刷新页面。
+图片与附件以 512 KiB 二进制块上传，最多三块并行；单文件上限 64 MiB。分块失败可单独重试，输入框显示进度，完成后才插入本机文件引用。代理需转发 `/api/uploads` 下的 POST、PUT、DELETE 请求和查询参数，单次请求上限至少为 512 KiB（nginx 默认的 `client_max_body_size 1m` 足够支持文件分块）。
 
 手机照片可从输入框「+ → 添加图片」选择，入口向系统声明 PNG、JPEG、WebP、GIF 格式；「添加附件」保留任意文件选择。系统仍提供原始 HEIC/HEIF 时会明确提示不支持作为图片，需先导出为 JPEG 等支持格式，不静默改写原图。
 
@@ -84,7 +84,7 @@ npm run start:web -- --host 127.0.0.1 --port 8787 --no-share
 - 文件、终端、设置和统计界面按需加载；统计页首次打开后保留界面状态。会话设置、耗时分析和上下文详情也在打开时才加载，下载期间仍可关闭。整页插件的按钮先根据清单显示，实际打开才加载页面代码，卡片入口独立到位即显示。
 - 会话设置只在进入「会话能力」分类时读取能力目录；从插件分类打开时不预读这份目录。同一弹窗内复用在途读取和已取得的数据，换会话目标后隔离旧结果。
 
-这些机制减少远程传输和初始渲染工作，不改变会话文件格式。会话底层仍以现有 JSON 快照读取，分页暂不等于磁盘层的局部解析；编辑器首次打开也仍受第三方 CDN 可达性影响。
+这些机制减少远程传输和初始渲染工作。会话分页从统一数据协议读取，本地是 SQLite、云端是轻量 history 接口；编辑器首次打开仍受第三方 CDN 可达性影响。
 
 ## 源码边界
 
@@ -112,7 +112,7 @@ npm run start:web -- --host 127.0.0.1 --port 8787 --no-share
 
 桌面插件通过清单声明入口、整页、输入控件、面板或会话菜单。随包插件的页面来自各自 `desktop.jsx`，宿主不按具体插件 id 分派产品逻辑。插件 API、版本化文档保存、关闭前保存钩子与原生启动器见 [插件开发文档](../../plugins/README.md)。
 
-整页可用 `desktop.page.route` 注册 `/plugins/<id>/<route>`，只读数据模块用 `web: true` 与随包 `web.ts` 注册 `GET /plugins/<id>/api/<query>`；两者均复用主端口和访问守卫，不启动聊天会话或额外服务。分享 cookie 不开放该私有命名空间，Mobile Relay 不会自动转发新增接口。
+整页可用 `desktop.page.route` 注册 `/plugins/<id>/<route>`，只读数据模块用 `web: true` 与随包 `web.ts` 注册 `GET /plugins/<id>/api/<query>`；两者均复用主端口和访问守卫，不启动聊天会话或额外服务。分享 cookie 不开放该私有命名空间。
 
 文件视图的 Markdown 与配置页 Role/Skill 共用同一份编辑器能力：它运行在 sandbox iframe 中，第三方依赖首次从 CDN 加载，说明见 [mica-editor](../../packages/mica-editor/README.md)。
 

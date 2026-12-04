@@ -39,7 +39,24 @@ describe('HTTP checkpoint contract', () => {
     const lease = await post('/v1/sessions/s/lease', { ownerId: 'client' });
     const body = { leaseId: lease.id, expectedRevision: 0, idempotencyKey: 'checkpoint-1', keepMessages: 0,
       messages: [{ role: 'assistant', kind: 'provider', metadata: { source: 'test' }, parts: [{ partType: 'text', inlinePayload: 'hello' }] }],
-      metadata: { codecVersion: 1, title: 'Cloud' }, usage: [{ idempotencyKey: 'usage-1', totalTokens: 9 }],
+      metadata: { codecVersion: 1, title: 'Cloud' },
+      usage: [{
+        idempotencyKey: 'usage-1',
+        source: 'plugin',
+        pluginId: 'notes',
+        taskId: 'task-1',
+        outputTokens: 6,
+        totalTokens: 9,
+        firstTokenMs: 2,
+        responseWaitMs: 3,
+        generationDurationMs: 4,
+        generationOutputTokens: 5,
+        metadata: {
+          usageId: 'usage-1',
+          piUsage: { input: 4, output: 5, totalTokens: 9 },
+          task: { taskId: 'task-1', origin: 'plugin', pluginId: 'notes' },
+        },
+      }],
       plugins: { state: { notes: { active: true } }, overrides: { settings: { compact: true } } }, turn: { id: 'turn-1', status: 'completed' } };
     const invalidTurn = await send(checkpoint, { ...body, turn: { id: 'turn-1' } });
     expect(invalidTurn.status).toBe(422);
@@ -51,6 +68,19 @@ describe('HTTP checkpoint contract', () => {
     expect(result.session.title).toBe('Cloud');
     expect(result.plugins.state.notes.active).toBe(true);
     expect(result.usageEvents).toHaveLength(1);
+    expect(result.usageEvents[0]).toMatchObject({
+      source: 'plugin',
+      pluginId: 'notes',
+      taskId: 'task-1',
+      firstTokenMs: 2,
+      responseWaitMs: 3,
+      generationDurationMs: 4,
+      generationOutputTokens: 5,
+      metadata: {
+        usageId: 'usage-1',
+        task: { taskId: 'task-1', origin: 'plugin', pluginId: 'notes' },
+      },
+    });
     const plugin = await (await fetch(base + '/v1/sessions/s/plugins/notes/state')).json() as { data: any };
     expect(plugin.data.value).toEqual({ active: true });
     expect(plugin.data.version).toBe(1);

@@ -60,7 +60,8 @@ function subscribe(channel, callback) {
 }
 
 function notifyContextUpdated(sessionId) {
-  if (sessionId) window.dispatchEvent(new CustomEvent(SESSION_CONTEXT_UPDATED_EVENT, { detail: { sessionId } }))
+  if (sessionId)
+    window.dispatchEvent(new CustomEvent(SESSION_CONTEXT_UPDATED_EVENT, { detail: { sessionId } }))
 }
 
 function emit(channel, payload) {
@@ -98,7 +99,10 @@ export function readSessionPreview(sessionId, signal) {
   return readWithDeadline(
     (requestSignal) => invoke('chat:restore', { sessionId, preview: true }, requestSignal, 'high'),
     { signal, timeoutMs: 4_000 }
-  ).then((result) => Array.isArray(result?.preview) ? result.preview : null, () => null)
+  ).then(
+    (result) => (Array.isArray(result?.preview) ? result.preview : null),
+    () => null
+  )
 }
 
 function checkLoginRedirect(response) {
@@ -112,7 +116,10 @@ async function readInvokeResponse(response, channel) {
   if (response.status === 401) throw new AccessDeniedError('服务端拒绝了这次请求', { status: 401 })
   if (response.status === 403)
     throw new AccessDeniedError('跨源请求被拒绝（请用运行时打印的地址打开页面）', { status: 403 })
-  if (!response.ok) throw Object.assign(new Error(`请求失败 (HTTP ${response.status})`), { status: response.status })
+  if (!response.ok)
+    throw Object.assign(new Error(`请求失败 (HTTP ${response.status})`), {
+      status: response.status
+    })
   const body = await response.json()
   if (!body || body.ok !== true) {
     const message = body?.error || `调用 ${channel} 失败`
@@ -147,8 +154,12 @@ async function readBootRequest(key, load, decode) {
     return await readWithDeadline(first)
   } catch (error) {
     // Both bootstrap reads are idempotent. A new connection can recover a stalled tunnel read.
-    if (error?.name !== 'TimeoutError' && !(error instanceof TypeError) &&
-        ![502, 503, 504].includes(error?.status)) throw error
+    if (
+      error?.name !== 'TimeoutError' &&
+      !(error instanceof TypeError) &&
+      ![502, 503, 504].includes(error?.status)
+    )
+      throw error
     return readWithDeadline(fresh)
   }
 }
@@ -164,10 +175,18 @@ export function startupUiStateApi() {
   if (window.mica) return window.mica.uiState
   return {
     ...webUiState,
-    get: () => readBootRequest('uiState', (signal) => fetch('/api/invoke', {
-      method: 'POST', headers: { 'content-type': 'application/json' },
-      body: '{"channel":"ui-state:get"}', signal
-    }), (response) => readInvokeResponse(response, 'ui-state:get'))
+    get: () =>
+      readBootRequest(
+        'uiState',
+        (signal) =>
+          fetch('/api/invoke', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: '{"channel":"ui-state:get"}',
+            signal
+          }),
+        (response) => readInvokeResponse(response, 'ui-state:get')
+      )
   }
 }
 
@@ -297,7 +316,8 @@ function createWebApi(env) {
       // 浏览器自己打开链接；服务端只负责把文件交给它所在机器上的 VS Code
       openExternal: async (url) => {
         // 与面板动作、表格 `link` 的白名单一致：`mailto:` 也要能交给系统（邮件客户端）。
-        if (typeof url !== 'string' || !/^(https?:|mailto:)/i.test(url)) throw new Error('Invalid URL')
+        if (typeof url !== 'string' || !/^(https?:|mailto:)/i.test(url))
+          throw new Error('Invalid URL')
         window.open(url, '_blank', 'noopener,noreferrer')
         return true
       },
@@ -316,7 +336,7 @@ function createWebApi(env) {
 
     chat: {
       start: (payload) => invoke('chat:start', payload),
-      // 预热常驻宿主：插件（mobile-relay 的桥）只活在会话宿主里，而宿主是按需 spawn 的。
+      // 预热常驻宿主：插件只活在会话宿主里，而宿主是按需 spawn 的。
       // App 启动后调一次，宿主侧保证「至少有一个」，已有就跳过，不会每页签养一个进程。
       warm: (payload) => invoke('chat:warm', payload),
       abort: (id) => invoke('chat:abort', { id }),
@@ -342,8 +362,10 @@ function createWebApi(env) {
       killSubagent: (id, taskId) => invoke('chat:kill-subagent', { id, taskId }),
       restartSubagent: (id, taskId) => invoke('chat:restart-subagent', { id, taskId }),
       history: (sessionId) => invokeRead('chat:history', { sessionId }),
-      historyPage: (sessionId, options = {}, request) => invokeRead('chat:history-page', { sessionId, ...options }, request),
-      restore: ({ id, sessionId, from }, request) => invokeRead('chat:restore', { id, sessionId, from }, request),
+      historyPage: (sessionId, options = {}, request) =>
+        invokeRead('chat:history-page', { sessionId, ...options }, request),
+      restore: ({ id, sessionId, from }, request) =>
+        invokeRead('chat:restore', { id, sessionId, from }, request),
       preview: readSessionPreview,
       inputHistory: {
         read: () => invokeRead('chat:input-history:read'),
@@ -358,7 +380,12 @@ function createWebApi(env) {
       // 会话级能力（skills / tools / MCP servers）：读取目录与开关、提交选择。
       // 选择落在会话快照里，同一会话的其他窗口通过 onCapabilitiesUpdated 同步。
       capabilities: (id, { sessionId, cwd, role } = {}) =>
-        invoke('chat:capabilities', { id, sessionId: sessionId || null, cwd: cwd || null, role: role || null }),
+        invoke('chat:capabilities', {
+          id,
+          sessionId: sessionId || null,
+          cwd: cwd || null,
+          role: role || null
+        }),
       pluginSettings: (id, { sessionId, cwd } = {}) =>
         invoke('chat:plugin-settings', { id, sessionId: sessionId || null, cwd: cwd || null }),
       // 对话右侧的插件面板（清单 `desktop.panel`）：视图与动作都由插件给，宿主只转发。
@@ -450,10 +477,9 @@ function createWebApi(env) {
           askId,
           active: active === true
         }),
-      compact: (sessionId, mode = 'model') => invoke('chat:compact', { sessionId, mode }),
       checkCwd: (cwd) => invoke('chat:check-cwd', { cwd }),
       // 换工作目录：有宿主的会话由宿主 chdir + 落盘（下一轮就生效），没宿主的
-      // 直接改会话文件。结果必须看——失败时界面不能先装作切过去了。
+      // 直接改会话快照。结果必须看——失败时界面不能先装作切过去了。
       setCwd: (payload) => invoke('chat:set-cwd', payload),
       fork: (sessionId) => invoke('chat:fork', { sessionId }),
       // 浏览器里图片来自粘贴事件（服务端读不到用户的剪贴板），bytes 由页面自己读
@@ -465,7 +491,8 @@ function createWebApi(env) {
       saveAttachment: ({ file, onProgress, signal } = {}) =>
         uploadAttachment(file, { onProgress, signal }),
       dispose: (id) => invoke('chat:dispose', { id }),
-      isRunning: (id, sessionId, request) => invokeRead('chat:is-running', { id, sessionId }, request),
+      isRunning: (id, sessionId, request) =>
+        invokeRead('chat:is-running', { id, sessionId }, request),
       follow: (payload, request) => invokeRead('chat:follow', payload, request),
       onEvent: (callback) => subscribe('chat:event', callback),
       onExit: (callback) => subscribe('chat:exit', callback),
@@ -508,12 +535,16 @@ function createWebApi(env) {
     // 读写插件自己的数据文件（页面没有文件系统）、执行一个清单里声明过的动作（页面跑不了
     // 插件自己的代码）。
     pluginHost: {
-      experience: (pluginId, event, fields) => invoke('plugin-host:experience', { pluginId, event, fields }),
-      launcherRequest: (pluginId, action, input) => invoke('plugin-host:launcher-request', { pluginId, action, input }),
-      launcherControl: (pluginId, action, path, url) => invoke('plugin-host:launcher-control', { pluginId, action, path, url }),
+      experience: (pluginId, event, fields) =>
+        invoke('plugin-host:experience', { pluginId, event, fields }),
+      launcherRequest: (pluginId, action, input) =>
+        invoke('plugin-host:launcher-request', { pluginId, action, input }),
+      launcherControl: (pluginId, action, path, url) =>
+        invoke('plugin-host:launcher-control', { pluginId, action, path, url }),
       probe: (address) => invoke('plugin-host:probe', { address }),
       readData: (pluginId, options) => invoke('plugin-host:read-data', { pluginId, ...options }),
-      dataVersion: (pluginId, options) => invoke('plugin-host:data-version', { pluginId, ...options }),
+      dataVersion: (pluginId, options) =>
+        invoke('plugin-host:data-version', { pluginId, ...options }),
       writeData: (pluginId, value, options) =>
         invoke('plugin-host:write-data', { pluginId, value, ...options }),
       runAction: (pluginId, action) => invoke('plugin-host:run-action', { pluginId, action }),
@@ -586,7 +617,7 @@ function createWebApi(env) {
     },
 
     mcp: {
-      // 同一个 `/` 浮层里的 MCP server 候选（只读 config.json，不发起连接）
+      // 同一个 `/` 浮层里的 MCP server 候选（只读配置文档，不发起连接）
       listCandidates: () => invoke('mcp:candidates')
     },
 
@@ -647,7 +678,7 @@ function createWebApi(env) {
       // 带上 `since` 时宿主会在列表没变的情况下只回一个标记（见 host/stats.js）：
       // 页面每 10 秒轮一次，不必每次把上千条会话重新序列化一遍。
       listSessions: (options) => invokeRead('stats:list-sessions', options),
-      sessionSyncProgress: () => invokeRead('stats:session-sync-progress'),
+      machines: () => invokeRead('stats:machines'),
       // 会话行上的插件标记（标签色点等）：宿主不认识具体插件，只转交这份通用结构。
       listAnnotations: () => invokeRead('stats:list-annotations'),
       setAnnotation: ({ pluginId, sessionId, optionId, on }) =>
@@ -676,15 +707,16 @@ function createWebApi(env) {
       // 会话树的父子关系：拖进另一个会话 = 传它的 id，拖出来 = null
       setSessionParent: (sessionId, parentId = null) =>
         invoke('stats:set-session-parent', { sessionId, parentId }),
-      // 会话统计索引在后台构建（以及会话文件有变化）时通知页面重读：首次扫描要遍历
-      // 全部会话文件，页面不靠轮询等它跑完。
+      // 会话统计索引在后台构建（以及会话快照有变化）时通知页面重读：首次扫描要遍历
+      // 全部会话快照，页面不靠轮询等它跑完。
       onChanged: (callback) => subscribe('stats:changed', callback)
     },
 
     configWeb: {
       // 配置页的数据面：动作名 + 参数交给运行时（见 src/host/configWeb.js），
       // 页面组件在 SettingsView 里直接渲染，不经 iframe
-      invoke: (action, input, { signal } = {}) => invoke('config-web:invoke', { action, input }, signal)
+      invoke: (action, input, { signal } = {}) =>
+        invoke('config-web:invoke', { action, input }, signal)
     },
 
     browserControl: {
@@ -734,14 +766,24 @@ export async function ensureMicaApi() {
   if (typeof window === 'undefined') return null
   if (window.mica) return window.mica
 
-  const env = await readBootRequest('env', (signal) => fetch('/api/env', { cache: 'no-store', signal }), (response) => {
-    checkLoginRedirect(response)
-    if (response.status === 401) throw new AccessDeniedError('请重新打开当前页面并登录', { status: 401 })
-    if (response.status === 403)
-      throw new AccessDeniedError('跨源请求被拒绝（请用运行时打印的地址打开页面）', { status: 403 })
-    if (!response.ok) throw Object.assign(new Error(`无法连接 Mica Code 服务端 (HTTP ${response.status})`), { status: response.status })
-    return response.json()
-  })
+  const env = await readBootRequest(
+    'env',
+    (signal) => fetch('/api/env', { cache: 'no-store', signal }),
+    (response) => {
+      checkLoginRedirect(response)
+      if (response.status === 401)
+        throw new AccessDeniedError('请重新打开当前页面并登录', { status: 401 })
+      if (response.status === 403)
+        throw new AccessDeniedError('跨源请求被拒绝（请用运行时打印的地址打开页面）', {
+          status: 403
+        })
+      if (!response.ok)
+        throw Object.assign(new Error(`无法连接 Mica Code 服务端 (HTTP ${response.status})`), {
+          status: response.status
+        })
+      return response.json()
+    }
+  )
 
   window.mica = createWebApi(env)
   return window.mica

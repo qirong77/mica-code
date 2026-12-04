@@ -6,7 +6,7 @@ import type { NormalizedWaitCondition, WaitKind } from './types.js';
  * 「条件根本不可能成立」（未知 task_id、非法正则、路径越权）——续等只会
  * 重复同一个错误，所以不算可续等状态。
  */
-export type WaitTaskStatus = 'waiting' | 'satisfied' | 'timeout' | 'aborted' | 'failed';
+export type WaitTaskStatus = 'waiting' | 'satisfied' | 'timeout' | 'aborted' | 'failed' | 'input_queued';
 
 export type WaitRecord = {
   id: string;

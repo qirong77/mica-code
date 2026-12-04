@@ -26,7 +26,7 @@ export type SshScope = {
   set(ids: string[]): void;
 };
 
-/** 只认字符串数组：手改过会话文件的人写别的形状，当成「没改过」。 */
+/** 只认字符串数组：手改过会话快照的人写别的形状，当成「没改过」。 */
 export function normalizeScopeState(input: unknown): string[] | null {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
   const raw = (input as Record<string, unknown>)[SSH_STATE_KEY];

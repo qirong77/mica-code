@@ -3,14 +3,15 @@ import { describe, expect, it } from 'vitest';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
+import { localSessionDatabasePath, micaSession } from '@packages/mica-session/index.js';
 
 /**
  * 对话右侧插件面板的端到端链路：用户插件加载 → `ctx.desktop.panel` → 协议方法
- * `mica/pluginPanel/view|action` → 插件把一段话投进会话（`mica/turn/input` + 会话文件里
+ * `mica/pluginPanel/view|action` → 插件把一段话投进会话（`mica/turn/input` + 会话快照里
  * 真的多出一条用户消息）。
  *
  * 用临时 MICA_HOME + 本地 mock provider，不碰真实配置与真实会话。
@@ -146,7 +147,6 @@ function makeHome(tag: string, baseUrl: string, pluginSource = PANEL_PLUGIN_MODU
       ],
     },
   });
-  mkdirSync(join(home, 'sessions'), { recursive: true });
   mkdirSync(join(home, 'role'), { recursive: true });
   writeFileSync(join(home, 'role', '需求开发.md'), '你是需求开发。', 'utf8');
   const pluginDir = join(home, 'plugins', 'panel-fixture');
@@ -250,12 +250,15 @@ async function send(host: Host, id: number, method: string, params: Record<strin
 const hostReady = (m: HostMessage) => m.method === 'mica/backgroundTasks/updated' || m.method === 'error';
 
 function readOnlySession(home: string): {
-  turnState?: string;
-  snapshot?: { conversationMessages?: Array<{ role: string; content: unknown }> };
+  turnState: string;
+  snapshot: { conversationMessages: unknown[] };
 } {
-  const files = readdirSync(join(home, 'sessions')).filter((file) => file.endsWith('.json'));
-  expect(files).toHaveLength(1);
-  return JSON.parse(readFileSync(join(home, 'sessions', files[0]!), 'utf8'));
+  const store = new micaSession.SessionStore(localSessionDatabasePath(home));
+  const sessions = store.listMetadata();
+  expect(sessions).toHaveLength(1);
+  const session = store.load(sessions[0]!.id);
+  if (!session) throw new Error(`Missing session in ${home}`);
+  return session as unknown as ReturnType<typeof readOnlySession>;
 }
 
 function textOf(content: unknown): string {
@@ -338,9 +341,10 @@ suite('对话右侧插件面板（用户插件 + mock provider）', () => {
         const lastRequest = provider.requests[provider.requests.length - 1];
         expect(JSON.stringify(lastRequest?.input ?? [])).toContain('请检查频道更新');
 
-        // 会话文件里多出一条用户消息，内容是插件给的 displayText。
+        // 会话快照里多出一条用户消息，内容是插件给的 displayText。
         const session = readOnlySession(home);
-        const userMessages = (session.snapshot?.conversationMessages ?? []).filter((m) => m.role === 'user');
+        const userMessages = (session.snapshot.conversationMessages as Array<{ role: string; content: unknown }>)
+          .filter((m) => m.role === 'user');
         expect(userMessages.map((m) => textOf(m.content))).toEqual(['你好', '（插件）巡检：群 A']);
         expect(session.turnState).toBe('completed');
       } finally {

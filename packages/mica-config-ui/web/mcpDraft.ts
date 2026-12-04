@@ -1,7 +1,7 @@
 /**
  * MCP server 列表的表单模型。
  *
- * `config.json` 的 `mcpServers` 是「名称 → 一段配置」：
+ * 配置文档的 `mcpServers` 是「名称 → 一段配置」：
  *
  *     {
  *       "sequential-thinking": { "command": "npx", "args": ["-y", "…"] },
@@ -59,7 +59,7 @@ export type McpDraftIssue = { key: string; message: string };
 /**
  * 整份 `mcpServers` → 卡片列表。
  *
- * 也接受 `{ "mcpServers": { … } }` 这种外壳（文档里的示例、整份 config.json 的片段都长这样），
+ * 也接受 `{ "mcpServers": { … } }` 这种外壳（文档示例和整份配置片段都长这样），
  * 只有在它确实是唯一一个键时才拆——否则 `mcpServers` 会被当成一个普通 server 的名字。
  */
 export function parseMcpServersDraft(text: string): { entries: McpServerEntry[] | null; error: string | null } {

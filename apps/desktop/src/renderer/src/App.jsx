@@ -42,6 +42,7 @@ import { queuePluginLaunch } from './plugin-launch'
 import { notify } from './notify'
 import { playNotification, unlockAudio } from './notification-sound'
 import { SessionTree } from './SessionTree'
+import { configTargetForSession } from './config-target'
 import { SessionQuickOpen } from './SessionQuickOpen'
 import { runSessionMenuPluginAction, useSessionMenuPlugins } from './session-menu-plugins'
 import TerminalKeyBar from './TerminalKeyBar'
@@ -60,7 +61,13 @@ const { FilesView, QuickSearch, SettingsView, StatsView, TerminalHost } = {
   StatsView: lazyView(() => import('./stats/StatsView'), 'StatsView'),
   TerminalHost: lazyView(() => import('./TerminalHost'), 'TerminalHost')
 }
-import { CHAT_MOBILE_QUERY, longPressHandlers, useIsMobile, useLatest, useVisualViewportHeight } from './hooks'
+import {
+  CHAT_MOBILE_QUERY,
+  longPressHandlers,
+  useIsMobile,
+  useLatest,
+  useVisualViewportHeight
+} from './hooks'
 import { collectRecentCwds, normalizeCwd, splitCwd } from './cwd-recents'
 import { gitChangeBadge } from './git-badge'
 import {
@@ -340,15 +347,7 @@ function useNotifications(activeId, onSessionId, canBindSessionId, onScreenTarge
       window.removeEventListener('pointerdown', unlock, true)
       window.removeEventListener('keydown', unlock, true)
     }
-  }, [
-    applyTerminalState,
-    canBindRef,
-    markActiveRead,
-    markRead,
-    onScreenRef,
-    sessionRef,
-    sync
-  ])
+  }, [applyTerminalState, canBindRef, markActiveRead, markRead, onScreenRef, sessionRef, sync])
 
   const activeState = states[activeId]
   useEffect(() => {
@@ -502,9 +501,10 @@ export default function App({ takeInitialPreview } = {}) {
   // 退出时的样子：直接用取回的工作区播种，不再有「先画空界面再加载」的过程。
   const appliedWorkspace = useRef(uiStateKeys().workspace ?? null)
   const appliedLayout = useRef(uiStateKeys().layout ?? null)
-  const [bootstrap] = useState(() =>
-    openInitialSession(resolveWorkspace(appliedWorkspace.current), urlState.sessionId) ||
-    coldStartWorkspace(appliedWorkspace.current)
+  const [bootstrap] = useState(
+    () =>
+      openInitialSession(resolveWorkspace(appliedWorkspace.current), urlState.sessionId) ||
+      coldStartWorkspace(appliedWorkspace.current)
   )
   const [nodes, setNodes] = useState(bootstrap.nodes)
   const nodesRef = useLatest(nodes)
@@ -564,8 +564,11 @@ export default function App({ takeInitialPreview } = {}) {
   })
   // Give the foreground conversation the first use of the connection. Never
   // hold the sidebar hostage if a conversation or the tunnel is already slow.
-  const [foregroundReady, setForegroundReady] = useState(() =>
-    shareView || view !== 'chat' || !bootstrap.nodes.some((node) => node.id === bootstrap.activeId && node.sessionId)
+  const [foregroundReady, setForegroundReady] = useState(
+    () =>
+      shareView ||
+      view !== 'chat' ||
+      !bootstrap.nodes.some((node) => node.id === bootstrap.activeId && node.sessionId)
   )
   const allowBackgroundReads = useCallback(() => setForegroundReady(true), [])
   useEffect(() => {
@@ -625,10 +628,13 @@ export default function App({ takeInitialPreview } = {}) {
   if (!pageAddressRef.current) pageAddressRef.current = createPageAddressPinner()
   const pinPluginPage = useCallback((url) => pageAddressRef.current.pin(url), [])
   const releasePluginPageAddress = useCallback(() => pageAddressRef.current.release(), [])
-  const openPluginPage = useCallback((entry) => {
-    releasePluginPageAddress()
-    setPluginPage(entry)
-  }, [releasePluginPageAddress])
+  const openPluginPage = useCallback(
+    (entry) => {
+      releasePluginPageAddress()
+      setPluginPage(entry)
+    },
+    [releasePluginPageAddress]
+  )
   const closePluginPage = useCallback(() => {
     setPluginPage(null)
     releasePluginPageAddress()
@@ -647,17 +653,20 @@ export default function App({ takeInitialPreview } = {}) {
    * `pageOnly` 跳过「有启动器就开浮窗」那条退路——插件自己说了要整页（例如要占满主区
    * 的对话视图），浮窗装不下。
    */
-  const openPluginPageById = useCallback(async (pluginId, options = {}) => {
-    const entry = await loadPluginPageEntry(pluginId)
-    if (!entry) return false
-    if (!options.pageOnly && entry.launcher && isElectronShell(navigator.userAgent)) {
-      await window.mica.pluginHost.launcherControl(pluginId, 'show')
+  const openPluginPageById = useCallback(
+    async (pluginId, options = {}) => {
+      const entry = await loadPluginPageEntry(pluginId)
+      if (!entry) return false
+      if (!options.pageOnly && entry.launcher && isElectronShell(navigator.userAgent)) {
+        await window.mica.pluginHost.launcherControl(pluginId, 'show')
+        return true
+      }
+      releasePluginPageAddress()
+      setPluginPage(options.search ? { ...entry, search: options.search } : entry)
       return true
-    }
-    releasePluginPageAddress()
-    setPluginPage(options.search ? { ...entry, search: options.search } : entry)
-    return true
-  }, [releasePluginPageAddress])
+    },
+    [releasePluginPageAddress]
+  )
   // 文件视图按需挂载：打开过一次后保持挂载（切回对话再切回来不丢已打开/未保存的文件），
   // 但没被打开过时它的 chunk（文件树、图标清单）不进启动路径。
   const [filesMounted, setFilesMounted] = useState(view === 'files')
@@ -705,7 +714,7 @@ export default function App({ takeInitialPreview } = {}) {
   useEffect(() => {
     if (terminalOpen) setTerminalMounted(true)
   }, [terminalOpen])
-  // 常驻宿主预热：插件（mobile-relay 的桥）只活在会话宿主里，而宿主是按需
+  // 常驻宿主预热：插件只活在会话宿主里，而宿主是按需
   // spawn 的——重启桌面端后只要没人发消息就没有宿主，桥随之停摆，手机端看到「暂时不可用」。
   // 每次换到新节点都要一次；宿主侧只保证「至少有一个」，已有宿主时直接跳过，所以切页签
   // 不会各自养一个进程。失败静默：预热不该在界面上留下任何痕迹。
@@ -776,7 +785,12 @@ export default function App({ takeInitialPreview } = {}) {
    */
   const showToast = useCallback((text, error = false) => {
     if (!text) return
-    notify({ key: 'app-toast', text, level: error ? 'error' : 'info', timeout: error ? 4000 : 1800 })
+    notify({
+      key: 'app-toast',
+      text,
+      level: error ? 'error' : 'info',
+      timeout: error ? 4000 : 1800
+    })
   }, [])
 
   const promptResolver = useRef(null)
@@ -800,7 +814,11 @@ export default function App({ takeInitialPreview } = {}) {
   // 上一次拿到 counts 的目录与时刻：非文件视图按 TTL 决定这一轮要不要再取。
   const gitCountsAt = useRef({ cwd: null, at: 0 })
   const [sessions, setSessions] = useState([])
-  const leasedSessionIds = useMemo(() => new Set(sessions.filter((s) => s.remoteRunning).map((s) => s.id)), [sessions])
+  const [machineView, setMachineView] = useState({ id: null, machines: [] })
+  const leasedSessionIds = useMemo(
+    () => new Set(sessions.filter((s) => s.remoteRunning).map((s) => s.id)),
+    [sessions]
+  )
   const [acknowledgedInterruptions, setAcknowledgedInterruptions] = useState({})
   const displayedSessions = useMemo(
     () => dismissSessionInterruptions(sessions, acknowledgedInterruptions),
@@ -874,6 +892,20 @@ export default function App({ takeInitialPreview } = {}) {
     })
   }, [])
 
+  const refreshMachines = useCallback(() => {
+    return window.mica.stats
+      .machines()
+      .then((view) => {
+        const machines = Array.isArray(view?.machines) ? view.machines : []
+        setMachineView((previous) =>
+          JSON.stringify(previous) === JSON.stringify({ id: view?.id ?? null, machines })
+            ? previous
+            : { id: view?.id ?? null, machines }
+        )
+      })
+      .catch((error) => console.error('load machines failed', error))
+  }, [])
+
   const sessionReads = useRef(null)
   const needsSessionScan = useRef(false)
   // 上一次拿到的会话列表版本号：轮询时带上它，宿主在列表没变时只回一个标记，
@@ -916,6 +948,14 @@ export default function App({ takeInitialPreview } = {}) {
     if (!options?.cachedOnly) needsSessionScan.current = true
     void sessionReads.current?.refresh({ trailing: options?.trailing !== false })
   }, [])
+  // Warm starts already have a session-index cache. Show it while the foreground
+  // conversation is still restoring, then let the full refresh start when that
+  // first read releases the connection.
+  useEffect(() => {
+    if (foregroundReady) return
+    refreshSessions({ cachedOnly: true, trailing: false })
+    refreshMachines()
+  }, [foregroundReady, refreshMachines, refreshSessions])
 
   // 点菜单里的标记项：写盘的是插件目录下的数据文件（host 代写，见 host/session-annotations.js），
   // 返回的整份标记表直接替换本地状态，省一次重读。
@@ -987,7 +1027,11 @@ export default function App({ takeInitialPreview } = {}) {
   const closeBrowser = useCallback(
     async (browser) => {
       const label = browser.label || '受控浏览器'
-      if (!await confirmAction(`关闭「${label}」？窗口里的登录状态页会一起关掉，AI 需要时会重新打开。`))
+      if (
+        !(await confirmAction(
+          `关闭「${label}」？窗口里的登录状态页会一起关掉，AI 需要时会重新打开。`
+        ))
+      )
         return
       window.mica.browserControl
         .close(browser.id)
@@ -1019,12 +1063,15 @@ export default function App({ takeInitialPreview } = {}) {
   const sidebarRead = useRef(0)
   const refreshSidebar = useCallback(() => {
     const read = ++sidebarRead.current
-    return window.mica.stats.sidebarLayout().then((result) => {
-      if (read !== sidebarRead.current) return
-      setPins(result.pins)
-      setProjects(result.projects)
-      setSortOrder(result.sort)
-    }).catch((error) => console.error('load sidebar layout failed', error))
+    return window.mica.stats
+      .sidebarLayout()
+      .then((result) => {
+        if (read !== sidebarRead.current) return
+        setPins(result.pins)
+        setProjects(result.projects)
+        setSortOrder(result.sort)
+      })
+      .catch((error) => console.error('load sidebar layout failed', error))
   }, [])
 
   /**
@@ -1076,12 +1123,15 @@ export default function App({ takeInitialPreview } = {}) {
     [moveSession, pins]
   )
 
-  const reorderSessions = useCallback((section, ids) => {
-    window.mica.stats
-      .setSort(section, ids)
-      .then(refreshSidebar)
-      .catch((error) => showToast(error?.message || '调整会话顺序失败', true))
-  }, [refreshSidebar, showToast])
+  const reorderSessions = useCallback(
+    (section, ids) => {
+      window.mica.stats
+        .setSort(section, ids)
+        .then(refreshSidebar)
+        .catch((error) => showToast(error?.message || '调整会话顺序失败', true))
+    },
+    [refreshSidebar, showToast]
+  )
 
   // 工作区（左侧页签与文件夹树）和面板布局都是运行时的界面状态：本地照旧直接改，
   // 下面把它写回运行时（攒一下再发由 ui-state 负责）并广播给其它窗口；别的窗口改了同一份
@@ -1170,14 +1220,17 @@ export default function App({ takeInitialPreview } = {}) {
   // 「最近目录」= 会话里出现过的所有 cwd（含使用时间与次数），筛选与排序在 `cwd-recents.js`
   const recentCwds = useMemo(() => collectRecentCwds(sessions), [sessions])
 
-  const restoreLinkedDirectory = useCallback((id, sessionId, cwd) => {
-    if (id !== bootstrap.activeId || sessionId !== urlState.sessionId || !cwd) return
-    setNodes((items) => {
-      const target = items.find((node) => node.id === id && node.sessionId === sessionId)
-      if (!target || target.cwd || resolveDefaultCwd(items, target.parent)) return items
-      return items.map((node) => node === target ? { ...node, cwd } : node)
-    })
-  }, [bootstrap.activeId, urlState.sessionId])
+  const restoreLinkedDirectory = useCallback(
+    (id, sessionId, cwd) => {
+      if (id !== bootstrap.activeId || sessionId !== urlState.sessionId || !cwd) return
+      setNodes((items) => {
+        const target = items.find((node) => node.id === id && node.sessionId === sessionId)
+        if (!target || target.cwd || resolveDefaultCwd(items, target.parent)) return items
+        return items.map((node) => (node === target ? { ...node, cwd } : node))
+      })
+    },
+    [bootstrap.activeId, urlState.sessionId]
+  )
 
   const setSessionId = useCallback(
     (id, sessionId) => {
@@ -1246,6 +1299,7 @@ export default function App({ takeInitialPreview } = {}) {
   useEffect(() => {
     if (!foregroundReady) return undefined
     refreshSessions()
+    refreshMachines()
     refreshSidebar()
     const timer = window.setInterval(() => {
       if (document.visibilityState === 'visible' && document.hasFocus())
@@ -1263,6 +1317,7 @@ export default function App({ takeInitialPreview } = {}) {
     document.addEventListener('visibilitychange', onVisibility)
     const onResync = () => {
       refreshSessions({ cachedOnly: true })
+      refreshMachines()
       refreshSidebar()
     }
     window.addEventListener('mica:transport-resync', onResync)
@@ -1272,9 +1327,10 @@ export default function App({ takeInitialPreview } = {}) {
     // 是上一轮的完整结果，跟着每一批重读只是反复序列化千人列表。真正有会话变化
     // （`built`）仍然立刻刷新。
     const offStats = window.mica.stats.onChanged?.((payload) => {
-      if (payload?.partial || payload?.reason === 'session-sync') return
+      if (payload?.partial) return
       if (document.visibilityState !== 'visible' || !document.hasFocus()) return
       refreshSessions({ cachedOnly: payload?.reason === 'built' })
+      refreshMachines()
     })
     const offAnnotations = window.mica.stats.onAnnotationsChanged?.(() => refreshAnnotations())
     const offSidebar = window.mica.stats.onSidebarLayoutChanged?.(refreshSidebar)
@@ -1288,10 +1344,15 @@ export default function App({ takeInitialPreview } = {}) {
       offSidebar?.()
       sidebarRead.current++
     }
-  }, [foregroundReady, refreshSidebar, refreshAnnotations, refreshSessions])
+  }, [foregroundReady, refreshSidebar, refreshAnnotations, refreshMachines, refreshSessions])
 
   const refreshGit = useCallback(
-    async ({ quiet = false, cwd: requestedCwd = null, forceCounts = false, invalidateCounts = forceCounts } = {}) => {
+    async ({
+      quiet = false,
+      cwd: requestedCwd = null,
+      forceCounts = false,
+      invalidateCounts = forceCounts
+    } = {}) => {
       const id = activeRef.current
       if (!id) {
         setGit({
@@ -1492,7 +1553,12 @@ export default function App({ takeInitialPreview } = {}) {
       // 徽标那 20s TTL 是给轮询用的：仓库真变了就该重算，别拿旧数字顶。
       gitCountsAt.current = { cwd: null, at: 0 }
       // forceCounts 同时绕过「刚读过就不重复读」那条捷径：推送说明确实变了。
-      void refreshGit({ quiet: true, cwd: terminalCwd(activeRef.current), forceCounts: true, invalidateCounts: false })
+      void refreshGit({
+        quiet: true,
+        cwd: terminalCwd(activeRef.current),
+        forceCounts: true,
+        invalidateCounts: false
+      })
     })
     return () => off?.()
   }, [activeRef, refreshGit, terminalCwd])
@@ -1604,28 +1670,32 @@ export default function App({ takeInitialPreview } = {}) {
     [refreshSidebar, draftGroupsRef, nodesRef, notificationStatesRef]
   )
 
-  const createRightTerm = useCallback((target = {}) => {
-    const chatId = target.chatId || activeRef.current
-    if (!chatId) return
-    const id = uid('rt')
-    rightTermActivityRef.current.set(id, Date.now())
-    const cwd = target.cwd || terminalCwd(chatId) || recentChatCwd() || null
-    // 终端是在当前会话的上下文里开的，记下归属会话，左侧会话树才能标出
-    // 「这个会话有终端在跑」（右侧终端本身不在 nodes 里，只能靠这份映射关联）。
-    const sessionId = target.sessionId || nodesRef.current.find((node) => node.id === chatId)?.sessionId || null
-    setRightTermsByChat((prev) => {
-      const list = prev[chatId] || []
-      return {
-        ...prev,
-        [chatId]: [
-          ...list,
-          { id, text: `终端 ${list.length + 1}`, cwd, type: 'terminal', sessionId, command: null }
-        ]
-      }
-    })
-    setRightActiveTermByChat((prev) => ({ ...prev, [chatId]: id }))
-    setTerminalOpen(true)
-  }, [activeRef, nodesRef, setTerminalOpen, terminalCwd])
+  const createRightTerm = useCallback(
+    (target = {}) => {
+      const chatId = target.chatId || activeRef.current
+      if (!chatId) return
+      const id = uid('rt')
+      rightTermActivityRef.current.set(id, Date.now())
+      const cwd = target.cwd || terminalCwd(chatId) || recentChatCwd() || null
+      // 终端是在当前会话的上下文里开的，记下归属会话，左侧会话树才能标出
+      // 「这个会话有终端在跑」（右侧终端本身不在 nodes 里，只能靠这份映射关联）。
+      const sessionId =
+        target.sessionId || nodesRef.current.find((node) => node.id === chatId)?.sessionId || null
+      setRightTermsByChat((prev) => {
+        const list = prev[chatId] || []
+        return {
+          ...prev,
+          [chatId]: [
+            ...list,
+            { id, text: `终端 ${list.length + 1}`, cwd, type: 'terminal', sessionId, command: null }
+          ]
+        }
+      })
+      setRightActiveTermByChat((prev) => ({ ...prev, [chatId]: id }))
+      setTerminalOpen(true)
+    },
+    [activeRef, nodesRef, setTerminalOpen, terminalCwd]
+  )
 
   const closeRightTerm = useCallback(
     (id) => {
@@ -1803,10 +1873,13 @@ export default function App({ takeInitialPreview } = {}) {
     async (groupId) => {
       if (!groupId) return
       const node = nodesRef.current.find((item) => item.id === activeRef.current)
-      const activeSession = node?.sessionId && sessionsRef.current.find((item) => item.id === node.sessionId)
+      const activeSession =
+        node?.sessionId && sessionsRef.current.find((item) => item.id === node.sessionId)
       const candidates = [
         resolveGroupCwd(projectsRef.current, sessionsRef.current, groupId),
-        (!node?.sessionId || (activeSession && !activeSession.remoteSource)) ? terminalCwd(node?.id) : null,
+        !node?.sessionId || (activeSession && !activeSession.remoteSource)
+          ? terminalCwd(node?.id)
+          : null,
         recentChatCwd()
       ]
       let cwd = null
@@ -1816,7 +1889,9 @@ export default function App({ takeInitialPreview } = {}) {
             cwd = candidate
             break
           }
-        } catch { /* A missing or unavailable directory isn't a local default. */ }
+        } catch {
+          /* A missing or unavailable directory isn't a local default. */
+        }
       }
       if (!projectsRef.current.groups.some((group) => group.id === groupId)) return
       setView('chat')
@@ -1847,26 +1922,34 @@ export default function App({ takeInitialPreview } = {}) {
     [askText, refreshSidebar, showToast]
   )
 
-  const renameGroup = useCallback((groupId, name) => {
-    window.mica.stats
-      .renameProjectGroup(groupId, name)
-      .then(refreshSidebar)
-      .catch((error) => showToast(error?.message || '重命名分组失败', true))
-  }, [refreshSidebar, showToast])
+  const renameGroup = useCallback(
+    (groupId, name) => {
+      window.mica.stats
+        .renameProjectGroup(groupId, name)
+        .then(refreshSidebar)
+        .catch((error) => showToast(error?.message || '重命名分组失败', true))
+    },
+    [refreshSidebar, showToast]
+  )
 
   /** 拖拽嵌套：分组换父级，parentId 为 null 即移回根。 */
-  const moveGroup = useCallback((groupId, parentId = null, placement = null) => {
-    window.mica.stats
-      .moveProjectGroup(groupId, parentId, placement)
-      .then(refreshSidebar)
-      .catch((error) => showToast(error?.message || '移动分组失败', true))
-  }, [refreshSidebar, showToast])
+  const moveGroup = useCallback(
+    (groupId, parentId = null, placement = null) => {
+      window.mica.stats
+        .moveProjectGroup(groupId, parentId, placement)
+        .then(refreshSidebar)
+        .catch((error) => showToast(error?.message || '移动分组失败', true))
+    },
+    [refreshSidebar, showToast]
+  )
 
   const deleteGroup = useCallback(
     async (groupId) => {
       const group = projectsRef.current?.groups?.find((item) => item.id === groupId)
       if (
-        !await confirmAction(`确定删除分组「${group?.name || ''}」及其子分组吗？组内会话会回到 Recent。`)
+        !(await confirmAction(
+          `确定删除分组「${group?.name || ''}」及其子分组吗？组内会话会回到 Recent。`
+        ))
       )
         return
       window.mica.stats
@@ -1995,12 +2078,6 @@ export default function App({ takeInitialPreview } = {}) {
         delete updated[node.id]
         return updated
       })
-      setDraftExecutionTargets((prev) => {
-        if (!prev[node.id]) return prev
-        const updated = { ...prev }
-        delete updated[node.id]
-        return updated
-      })
       // 页签没了，它那份没发出去的草稿也一起丢掉（否则会一直挂在界面状态里）。
       setUiStateEntries('drafts', { [node.id]: null })
       if (node.id === activeRef.current) {
@@ -2035,10 +2112,9 @@ export default function App({ takeInitialPreview } = {}) {
     async (sessionId) => {
       const title = sessionsRef.current.find((item) => item.id === sessionId)?.title
       if (
-        !await confirmAction(
-          `确定删除对话「${title || sessionId}」？删除会同步到开启了同步的其它电脑，` +
-            '各端会在 backups/deleted-sessions/ 留一份副本。'
-        )
+        !(await confirmAction(
+          `确定删除对话「${title || sessionId}」？该会话在所有可用位置都会被移除，且无法恢复。`
+        ))
       )
         return
       try {
@@ -2060,7 +2136,7 @@ export default function App({ takeInitialPreview } = {}) {
   /** 草稿（还没绑定真实会话）只活在进程内，删除就是丢掉这个标签页。 */
   const deleteDraft = useCallback(
     async (nodeId) => {
-      if (!await confirmAction('确定删除这个新对话？')) return
+      if (!(await confirmAction('确定删除这个新对话？'))) return
       closeTerminal(nodeId)
     },
     [closeTerminal]
@@ -2092,6 +2168,13 @@ export default function App({ takeInitialPreview } = {}) {
   const activeNode = useMemo(
     () => terminalNodes.find((node) => node.id === activeId) || null,
     [terminalNodes, activeId]
+  )
+  const activeSessionRow = useMemo(
+    () =>
+      activeNode?.sessionId
+        ? sessions.find((session) => session.id === activeNode.sessionId) || null
+        : null,
+    [activeNode?.sessionId, sessions]
   )
   // 顶栏图标按「当前这条会话」归属：只显示这条会话自己开的窗口，切走就一起消失。
   // 没有归属的窗口不在这里出现——主进程会直接把它们销毁（归属是图标的唯一依据）。
@@ -2179,7 +2262,8 @@ export default function App({ takeInitialPreview } = {}) {
     async (terminal) => {
       if (!terminal) return
       const label = terminal.label || '终端控制'
-      if (!await confirmAction(`关闭「${label}」？终端里正在运行的命令会被结束，无法恢复。`)) return
+      if (!(await confirmAction(`关闭「${label}」？终端里正在运行的命令会被结束，无法恢复。`)))
+        return
       window.mica.terminalControl
         .close(terminal.id)
         .then((result) => applyTerminals(result?.sessions))
@@ -2299,7 +2383,10 @@ export default function App({ takeInitialPreview } = {}) {
   }, [desktopFileOpen, reviewTarget, filesReady, view])
   useEffect(() => {
     const handle = (intent) => {
-      if (intent?.type === 'closePluginPage') { closePluginPage(); return true }
+      if (intent?.type === 'closePluginPage') {
+        closePluginPage()
+        return true
+      }
       // 插件自己（输入框控件、卡片、启动器）请求打开它的整页：宿主按 id 现取入口，
       // 页面内部用 `api.page.search()` 读回这里带的查询参数。
       if (intent?.type === 'openPluginPage' && typeof intent.pluginId === 'string') {
@@ -2324,7 +2411,9 @@ export default function App({ takeInitialPreview } = {}) {
       return false
     }
     window.__micaDesktopAction = handle
-    return () => { if (window.__micaDesktopAction === handle) delete window.__micaDesktopAction }
+    return () => {
+      if (window.__micaDesktopAction === handle) delete window.__micaDesktopAction
+    }
   }, [closeConfigPage, closePluginPage, openConfigPage, openFileInView, openPluginPageById])
   // 配置页里的路径（插件日志等）点「在 Mica 中打开」时落到这里：先收起设置那一层，
   // 再把文件交给主区编辑器——不收起的话文件在设置背后被打开，看着像没反应。
@@ -2418,7 +2507,7 @@ export default function App({ takeInitialPreview } = {}) {
       if (!target) return false
       queuePluginLaunch(target, { prompt, role: task.role, send: task.send })
       closeConfigPage()
-      // 插件动作常常顺手撤掉自己上报的提示（例如「更新中转机页面」点过就不再挂红点）：
+      // 插件动作常常顺手撤掉自己上报的提示：
       // 丢掉缓存让侧栏立刻重算，别等 30 秒轮询。
       invalidatePluginsDetails()
       return true
@@ -2634,7 +2723,12 @@ export default function App({ takeInitialPreview } = {}) {
       if (String(event.key || '').toLowerCase() !== 'p') return
       if (view === 'files' || configPage || pluginPage || branchPickerOpen || prompt) return
       // The active dialog owns the keyboard, including nested session details and workspace pickers.
-      if (!sessionQuickOpen && event.target instanceof Element && event.target.closest('[role="dialog"], [data-mica-config-modal]')) return
+      if (
+        !sessionQuickOpen &&
+        event.target instanceof Element &&
+        event.target.closest('[role="dialog"], [data-mica-config-modal]')
+      )
+        return
       event.preventDefault()
       event.stopPropagation()
       setSessionQuickOpen((open) => !open)
@@ -2689,32 +2783,38 @@ export default function App({ takeInitialPreview } = {}) {
 
   // Embedded plugin conversations use the same ChatView callbacks as the main page. Keep this
   // adapter generic: the plugin surface does not know which plugin opened it.
-  const pluginConversationCallbacks = useMemo(() => ({
-    onOpenFile: openChatFile,
-    onOpenDocument: openDocumentInView,
-    onOpenReview: openReviewInView,
-    onOpenTerminal: (target) => {
-      const chatId = target?.sessionId
-        ? openSession({ id: target.sessionId, cwd: target.cwd })
-        : target?.nodeId
-      if (!chatId) return
-      if (!target.sessionId) { setActiveId(chatId); setView('chat') }
-      createRightTerm({ chatId, cwd: target.cwd, sessionId: target.sessionId })
-    },
-    onOpenSettings: () => openConfigPage('config'),
-    onOpenPluginSettings: (pluginId) => openConfigPage('plugins', pluginId),
-    onSessionRenamed: refreshSessions,
-    onShareSession: shareSession
-  }), [
-    openChatFile,
-    openDocumentInView,
-    openReviewInView,
-    openSession,
-    createRightTerm,
-    openConfigPage,
-    refreshSessions,
-    shareSession
-  ])
+  const pluginConversationCallbacks = useMemo(
+    () => ({
+      onOpenFile: openChatFile,
+      onOpenDocument: openDocumentInView,
+      onOpenReview: openReviewInView,
+      onOpenTerminal: (target) => {
+        const chatId = target?.sessionId
+          ? openSession({ id: target.sessionId, cwd: target.cwd })
+          : target?.nodeId
+        if (!chatId) return
+        if (!target.sessionId) {
+          setActiveId(chatId)
+          setView('chat')
+        }
+        createRightTerm({ chatId, cwd: target.cwd, sessionId: target.sessionId })
+      },
+      onOpenSettings: () => openConfigPage('config'),
+      onOpenPluginSettings: (pluginId) => openConfigPage('plugins', pluginId),
+      onSessionRenamed: refreshSessions,
+      onShareSession: shareSession
+    }),
+    [
+      openChatFile,
+      openDocumentInView,
+      openReviewInView,
+      openSession,
+      createRightTerm,
+      openConfigPage,
+      refreshSessions,
+      shareSession
+    ]
+  )
 
   const contextInComposer = view === 'chat' && !!activeId && !pluginPage
   const cwdButton = (contextInComposer || activeCwd) && (
@@ -2722,14 +2822,20 @@ export default function App({ takeInitialPreview } = {}) {
       {...cwdHover.hoverProps}
       ref={cwdButtonRef}
       type="button"
-      title={cwdValid
-        ? activeCwd || '选择工作目录'
-        : `${activeCwd}\n当前目录不存在或已被移动，点击切换正确的项目目录`}
+      title={
+        cwdValid
+          ? activeCwd || '选择工作目录'
+          : `${activeCwd}\n当前目录不存在或已被移动，点击切换正确的项目目录`
+      }
       aria-label="选择工作目录"
       aria-haspopup="dialog"
       aria-expanded={cwdModalOpen}
       tone={cwdValid ? undefined : 'danger'}
-      className={contextInComposer ? undefined : `ml-auto min-w-0 truncate px-1.5 py-0.5 text-right ${cwdValid ? 'text-fg-dim' : ''}`}
+      className={
+        contextInComposer
+          ? undefined
+          : `ml-auto min-w-0 truncate px-1.5 py-0.5 text-right ${cwdValid ? 'text-fg-dim' : ''}`
+      }
       onClick={() => {
         setCwdSwitchError('')
         setCwdModalOpen(true)
@@ -2740,7 +2846,9 @@ export default function App({ takeInitialPreview } = {}) {
           <IconFolder size={15} />
           <span>{splitCwd(normalizeCwd(activeCwd)).tail || activeCwd || '选择工作目录'}</span>
         </>
-      ) : activeCwd}
+      ) : (
+        activeCwd
+      )}
     </StatusBarAction>
   )
   const branchName = gitIsCurrent && git.status?.root ? git.status.branch || 'detached' : null
@@ -2753,9 +2861,13 @@ export default function App({ takeInitialPreview } = {}) {
       aria-label="选择 Git 分支"
       aria-haspopup="dialog"
       aria-expanded={branchPickerOpen}
-      className={contextInComposer ? undefined : `-ml-1.5 flex h-full items-center gap-1.5 px-1.5 mica-arco-row text-left ${
-        activeCwd ? 'max-w-[min(45vw,20rem)] shrink-0' : 'min-w-0'
-      }`}
+      className={
+        contextInComposer
+          ? undefined
+          : `-ml-1.5 flex h-full items-center gap-1.5 px-1.5 mica-arco-row text-left ${
+              activeCwd ? 'max-w-[min(45vw,20rem)] shrink-0' : 'min-w-0'
+            }`
+      }
       onClick={() => setBranchPickerOpen(true)}
     >
       <IconGitBranch size={contextInComposer ? 15 : 13} className="shrink-0" />
@@ -2880,7 +2992,7 @@ export default function App({ takeInitialPreview } = {}) {
                 className="flex h-7 w-full items-center gap-2 px-2.5 mica-arco-row text-left text-[13px] font-medium transition-colors"
                 onClick={() => {
                   closeMobileDrawer()
-                  // 点开就算看过了：同一对「本机版 vs 中转机版」只点一次（插件那边点动作也会撤）。
+                  // 点开就算看过了：同一版本文案只点一次（插件那边点动作也会撤）。
                   void dismissPluginAttention()
                   openConfigPage('plugins', pluginAttention?.pluginId ?? null)
                 }}
@@ -2899,6 +3011,8 @@ export default function App({ takeInitialPreview } = {}) {
             </nav>
             <SessionTree
               sessions={displayedSessions}
+              machines={machineView.machines}
+              localMachineId={machineView.id}
               pins={pins}
               sortOrder={sortOrder}
               projects={projects}
@@ -2952,7 +3066,7 @@ export default function App({ takeInitialPreview } = {}) {
                 const text = (title || '').trim()
                 if (!text) return
                 const node = nodesRef.current.find((item) => item.id === nodeId)
-                // 给新对话起名字 = 这条会话此刻就要存在：宿主用它的常驻进程建出会话文件，
+                // 给新对话起名字 = 这条会话此刻就要存在：宿主用它的常驻进程建出会话快照，
                 // 手动标题一起写进去（之后自动起标题不会再覆盖），页面拿到 sessionId 立刻
                 // 绑定，侧栏里就出现一条真实会话。失败时退回只改页签名，别让用户白打一遍字。
                 setNodes((items) =>
@@ -2970,12 +3084,16 @@ export default function App({ takeInitialPreview } = {}) {
               onDeleteDraft={deleteDraft}
               onShareSession={shareSession}
               onForkSession={forkSession}
+              onNewMachine={() => {
+                closeMobileDrawer()
+                openConfigPage('plugins', 'connections')
+              }}
             />
           </aside>
         )}
         <main className="relative flex min-w-0 min-h-0 flex-1 flex-col overflow-hidden bg-canvas">
           <header
-            className={`safe-top drag-region flex shrink-0 items-center gap-1.5 border-b border-line bg-panel px-3 font-medium text-fg-soft transition-[padding] ${isMobile ? 'h-9 text-sm' : 'h-8 text-xs'} ${!isMobile && !shareView && sidebarHidden ? 'pl-30' : ''}`}
+            className={`safe-top drag-region flex shrink-0 items-center gap-1.5 border-b border-line bg-panel px-3 font-medium text-nav-fg transition-[padding] ${isMobile ? 'h-9 text-sm' : 'h-8 text-xs'} ${!isMobile && !shareView && sidebarHidden ? 'pl-30' : ''}`}
           >
             {isMobile && !shareView && !viewOwnsWindow && (
               <ArcoAction
@@ -3014,108 +3132,111 @@ export default function App({ takeInitialPreview } = {}) {
             )}
             {/* 顶栏右侧的工具只在桌面布局挂载，避免手机上的会话标题被挤掉。 */}
             {!isMobile && (
-              <div data-header-actions className="no-drag ml-auto flex shrink-0 items-center gap-0.5">
-              {/* 声明了 `desktop.entry.placement: "header"` 的插件入口：与侧栏那一行是
+              <div
+                data-header-actions
+                className="no-drag ml-auto flex shrink-0 items-center gap-0.5"
+              >
+                {/* 声明了 `desktop.entry.placement: "header"` 的插件入口：与侧栏那一行是
                   同一份数据，这里只画图标，落在这一簇的最左边（窗口类图标仍贴最右）。
                   分享视图不出现在这里——那页本来就没有侧栏，插件入口也跟着一起没有。 */}
-              {!shareView && (
-                <PluginHeaderEntries onOpenPage={openPluginPage} session={pluginSession} />
-              )}
-              {activeTerminals.map((terminal) => {
-                const badge = terminalIconBadge(activeTerminals, terminal)
-                const title = terminalIconTitle(terminal)
-                const flashSeq = controlFlashes[`terminal:${terminal.id}`] || 0
-                return (
-                  <ArcoAction
-                    key={terminal.id}
-                    iconOnly
-                    type="button"
-                    title={title}
-                    aria-label={title}
-                    aria-pressed={terminal.windowVisible}
-                    {...longPressHandlers(() => closeTerminalControl(terminal))}
-                    onContextMenu={(event) => {
-                      event.preventDefault()
-                      closeTerminalControl(terminal)
-                    }}
-                    onClick={() => toggleTerminalControl(terminal)}
-                    className="relative grid size-6 shrink-0 place-items-center transition-colors"
-                  >
-                    <IconTerminal
-                      key={flashSeq}
-                      size={14}
-                      className={flashSeq ? 'control-icon-flash' : undefined}
-                    />
-                    {badge ? (
-                      <span className="pointer-events-none absolute -bottom-0.5 -right-0.5 text-[8px] leading-none text-fg-muted">
-                        {badge}
-                      </span>
-                    ) : null}
-                  </ArcoAction>
-                )
-              })}
-              {/* 浏览器常驻一枚按钮：右下角标窗口数量（有一扇就写 1），点一下展开窗口
+                {!shareView && (
+                  <PluginHeaderEntries onOpenPage={openPluginPage} session={pluginSession} />
+                )}
+                {activeTerminals.map((terminal) => {
+                  const badge = terminalIconBadge(activeTerminals, terminal)
+                  const title = terminalIconTitle(terminal)
+                  const flashSeq = controlFlashes[`terminal:${terminal.id}`] || 0
+                  return (
+                    <ArcoAction
+                      key={terminal.id}
+                      iconOnly
+                      type="button"
+                      title={title}
+                      aria-label={title}
+                      aria-pressed={terminal.windowVisible}
+                      {...longPressHandlers(() => closeTerminalControl(terminal))}
+                      onContextMenu={(event) => {
+                        event.preventDefault()
+                        closeTerminalControl(terminal)
+                      }}
+                      onClick={() => toggleTerminalControl(terminal)}
+                      className="relative grid size-6 shrink-0 place-items-center transition-colors"
+                    >
+                      <IconTerminal
+                        key={flashSeq}
+                        size={14}
+                        className={flashSeq ? 'control-icon-flash' : undefined}
+                      />
+                      {badge ? (
+                        <span className="pointer-events-none absolute -bottom-0.5 -right-0.5 text-[8px] leading-none text-fg-muted">
+                          {badge}
+                        </span>
+                      ) : null}
+                    </ArcoAction>
+                  )
+                })}
+                {/* 浏览器常驻一枚按钮：右下角标窗口数量（有一扇就写 1），点一下展开窗口
                   列表，新建与切到哪一扇都在列表里选（见 BrowserWindowsButton）。
                   终端仍按窗口/会话一枚图标。 */}
-              <BrowserWindowsButton
-                browsers={activeBrowsers}
-                flashes={controlFlashes}
-                onToggle={toggleBrowser}
-                onClose={closeBrowser}
-                onCreate={createBrowser}
-              />
-              {/* 统计页没有终端可切（见 `terminalVisible`）：留着这枚图标只会点了没反应。 */}
-              {view !== 'stats' && (
-                <ArcoAction
-                  iconOnly
-                  type="button"
-                  title={activeTerminalOpen ? '收起终端 (Ctrl+`)' : '展开终端 (Ctrl+`)'}
-                  aria-label={activeTerminalOpen ? '收起终端' : '展开终端'}
-                  aria-pressed={activeTerminalOpen}
-                  className="grid size-6 place-items-center transition-colors"
-                  onClick={toggleActiveTerminal}
-                >
-                  <IconTerminal2 size={14} />
-                </ArcoAction>
-              )}
-              <ArcoAction
-                type="button"
-                iconOnly={!gitBadge}
-                title={
-                  view === 'files'
-                    ? '返回对话'
-                    : gitBadge
-                      ? `${gitBadge.title}\n打开编辑器`
-                      : '打开编辑器'
-                }
-                aria-label={
-                  view === 'files'
-                    ? '返回对话'
-                    : gitBadge
-                      ? `打开编辑器（${gitBadge.title}）`
-                      : '打开编辑器'
-                }
-                aria-pressed={view === 'files'}
-                className="flex h-6 items-center gap-1 px-1 transition-colors"
-                onClick={toggleFilesView}
-              >
-                <IconBrandVscode size={14} />
-                {/* 变更量：加绿减红，千位以上缩写（见 git-badge.js）。精确行数与
-                    文件数在 tooltip 里，不为几个数字把顶栏撑宽。 */}
-                {gitBadge && (
-                  <span className="flex items-center gap-1 text-[10px] font-medium leading-none tabular-nums">
-                    {gitBadge.additions && (
-                      <span className="text-success-soft">{gitBadge.additions}</span>
-                    )}
-                    {gitBadge.deletions && (
-                      <span className="text-danger-soft">{gitBadge.deletions}</span>
-                    )}
-                    {gitBadge.fallback && (
-                      <span className="text-fg-muted">{gitBadge.fallback}</span>
-                    )}
-                  </span>
+                <BrowserWindowsButton
+                  browsers={activeBrowsers}
+                  flashes={controlFlashes}
+                  onToggle={toggleBrowser}
+                  onClose={closeBrowser}
+                  onCreate={createBrowser}
+                />
+                {/* 统计页没有终端可切（见 `terminalVisible`）：留着这枚图标只会点了没反应。 */}
+                {view !== 'stats' && (
+                  <ArcoAction
+                    iconOnly
+                    type="button"
+                    title={activeTerminalOpen ? '收起终端 (Ctrl+`)' : '展开终端 (Ctrl+`)'}
+                    aria-label={activeTerminalOpen ? '收起终端' : '展开终端'}
+                    aria-pressed={activeTerminalOpen}
+                    className="grid size-6 place-items-center transition-colors"
+                    onClick={toggleActiveTerminal}
+                  >
+                    <IconTerminal2 size={14} />
+                  </ArcoAction>
                 )}
-              </ArcoAction>
+                <ArcoAction
+                  type="button"
+                  iconOnly={!gitBadge}
+                  title={
+                    view === 'files'
+                      ? '返回对话'
+                      : gitBadge
+                        ? `${gitBadge.title}\n打开编辑器`
+                        : '打开编辑器'
+                  }
+                  aria-label={
+                    view === 'files'
+                      ? '返回对话'
+                      : gitBadge
+                        ? `打开编辑器（${gitBadge.title}）`
+                        : '打开编辑器'
+                  }
+                  aria-pressed={view === 'files'}
+                  className="flex h-6 items-center gap-1 px-1 transition-colors"
+                  onClick={toggleFilesView}
+                >
+                  <IconBrandVscode size={14} />
+                  {/* 变更量：加绿减红，千位以上缩写（见 git-badge.js）。精确行数与
+                    文件数在 tooltip 里，不为几个数字把顶栏撑宽。 */}
+                  {gitBadge && (
+                    <span className="flex items-center gap-1 text-[10px] font-medium leading-none tabular-nums">
+                      {gitBadge.additions && (
+                        <span className="text-success-soft">{gitBadge.additions}</span>
+                      )}
+                      {gitBadge.deletions && (
+                        <span className="text-danger-soft">{gitBadge.deletions}</span>
+                      )}
+                      {gitBadge.fallback && (
+                        <span className="text-fg-muted">{gitBadge.fallback}</span>
+                      )}
+                    </span>
+                  )}
+                </ArcoAction>
               </div>
             )}
           </header>
@@ -3176,14 +3297,24 @@ export default function App({ takeInitialPreview } = {}) {
               <ChatView
                 key={node.id}
                 node={node}
-                // 会话归属：宿主已经把「别的机器创建的会话」投影成 remoteSource（见 session-sync-state）。
+                // 会话归属：宿主已经把「别的机器创建的会话」投影成 remoteSource。
                 // 输入区据此显示「本机 / 其他机器」，并在他机会话里只读。
-                remoteSource={sessions.find((item) => item.id === node.sessionId)?.remoteSource ?? null}
+                remoteSource={
+                  sessions.find((item) => item.id === node.sessionId)?.remoteSource ?? null
+                }
                 takeInitialPreview={takeInitialPreview}
                 onForegroundReady={allowBackgroundReads}
                 leaseActive={leasedSessionIds.has(node.sessionId)}
                 cwd={terminalCwd(node.id)}
-                workspaceActions={contextInComposer && node.id === activeId && <>{cwdButton}{branchButton}</>}
+                workspaceActions={
+                  contextInComposer &&
+                  node.id === activeId && (
+                    <>
+                      {cwdButton}
+                      {branchButton}
+                    </>
+                  )
+                }
                 visible={view === 'chat' && node.id === activeId && !pluginPage}
                 isMobile={isMobile}
                 findRequest={findRequest?.nodeId === node.id ? findRequest : null}
@@ -3425,10 +3556,12 @@ export default function App({ takeInitialPreview } = {}) {
               <SettingsView
                 section={configPage.section}
                 pluginId={configPage.pluginId}
-                actionCwd={activeChatCwd || undefined}
-                capabilityTarget={
-                  activeNode ? { id: activeNode.id, sessionId: activeSessionId } : undefined
-                }
+                {...configTargetForSession({
+                  activeNode,
+                  activeSessionRow,
+                  activeSessionId,
+                  activeChatCwd
+                })}
                 onClose={closeConfigPage}
                 onNewSession={launchPluginFromConfig}
                 onOpenPluginPage={openPluginPageById}

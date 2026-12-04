@@ -1,7 +1,6 @@
-import { ArcoAction } from '@mica-config-ui/web'
+import { ArcoAction, PluginIcon } from '@mica-config-ui/web'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { PluginIcon } from '@mica-config-ui/plugin-icons'
 import { useIsMobile } from './hooks'
 import { createPluginHostApi, notifySessionIdle } from './plugin-host'
 import { usePluginEntries } from './plugin-entries'

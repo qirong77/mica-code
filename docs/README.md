@@ -7,7 +7,7 @@
 | 阅读路径       | 指南                                                                                                                                                                                                                                                                                   |
 | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **开始使用**   | [快速开始](https://qirong77.github.io/mica-code/docs/getting-started/) · [模型与配置](https://qirong77.github.io/mica-code/docs/configuration/) · [桌面与浏览器](https://qirong77.github.io/mica-code/docs/desktop/)                                                                   |
-| **日常工作**   | [实战演示](https://qirong77.github.io/mica-code/docs/demos/) · [日常开发流程](https://qirong77.github.io/mica-code/docs/workflows/) · [命令与快捷键](https://qirong77.github.io/mica-code/docs/commands/) · [远程与手机访问](https://qirong77.github.io/mica-code/docs/remote-access/) |
+| **日常工作**   | [日常开发流程](https://qirong77.github.io/mica-code/docs/workflows/) · [命令与快捷键](https://qirong77.github.io/mica-code/docs/commands/) · [远程与手机访问](https://qirong77.github.io/mica-code/docs/remote-access/) |
 | **按需扩展**   | [插件与能力管理](https://qirong77.github.io/mica-code/docs/plugins/) · [Skills、MCP 与角色](https://qirong77.github.io/mica-code/docs/extensions/)                                                                                                                                     |
 | **集成与原理** | [自动化与协议](https://qirong77.github.io/mica-code/docs/headless/) · [架构概览](https://qirong77.github.io/mica-code/docs/architecture/)                                                                                                                                              |
 
@@ -18,11 +18,9 @@
 | 文档                                                               | 内容                                            |
 | ------------------------------------------------------------------ | ----------------------------------------------- |
 | [Headless 执行层设计](./headless-design.md)                        | 无界面执行层、队列、重试、中止与 Codex 事件投影 |
-| [Web 会话加载交接](./session-loading-handoff.md)                   | 远程访问、弱网恢复、性能实测与验收步骤          |
 | [Codex 系驱动接入](./multica-runtime.md)                           | 参数兼容、模型解析、会话复用与错误处理          |
 | [共享包索引](../packages/README.md)                                | 包的职责、公共入口及依赖边界                    |
 | [交互式架构图](https://qirong77.github.io/mica-code/architecture/) | CLI 与 Desktop 运行时地图、节点搜索与依赖追踪   |
-| [演示素材复现](./demo-assets.md)                                   | 隔离示例项目、脚本化 provider、运行时与截图流程 |
 | [官网开发说明](../apps/website/README.md)                          | 页面结构、主题、文档导航和构建验证              |
 
 ## 文档维护

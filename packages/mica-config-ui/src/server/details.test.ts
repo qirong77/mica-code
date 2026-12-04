@@ -112,7 +112,7 @@ describe('config web sessions', () => {
 
   beforeAll(async () => {
     process.env.MICA_HOME = sessionHome;
-    // SESSION_DIR is bound at module load time, so re-import after setting MICA_HOME.
+    // Re-import after setting MICA_HOME so database paths resolve inside the fixture.
     vi.resetModules();
     sessions = await import('./sessions.js');
   });

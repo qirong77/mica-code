@@ -13,7 +13,7 @@
  *   属于这一轮——压缩改写过、旧会话缺时间、排队等待与还没跑完的轮次都不打；
  * - 这一轮没有可绑定的正文（回复被压缩掉、一句话都没留下）就不写，界面显示「不知道」。
  *
- * 纯函数：同一个会话文件每次读出的结果都一样，分页切片不改变行上的字段。
+ * 纯函数：同一个会话快照每次读出的结果都一样，分页切片不改变行上的字段。
  */
 export function applyTurnDurations(history, turnTimings) {
   const rows = Array.isArray(history) ? history : []

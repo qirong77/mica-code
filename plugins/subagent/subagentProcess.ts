@@ -11,7 +11,7 @@ import { SubagentTranscript } from './transcript.js';
  * 为什么不是 HTTP 或浏览器：`mica app-server` 是这个会话自己的宿主，事件是结构化的
  * Codex v2 JSONL（正文 delta、工具调用与结果、用量、轮次终态），一条连接就拿到全部进度；
  * 而驱动界面要点 UI、读 DOM，一次观测要几十个回合，界面一改就碎。桌面端能从侧栏看到
- * 这个会话，是因为它把自己的会话文件写在 `$MICA_HOME/sessions/` 下——不需要任何界面操作。
+ * 这个会话，是因为它通过统一数据协议持久化——不需要任何界面操作。
  */
 
 export type SubagentCliCommand = { command: string; prefixArgs: string[] };
@@ -34,6 +34,11 @@ function settledWithin(promise: Promise<void>, ms: number): Promise<boolean> {
  * 跑的是入口脚本，此时必须把入口一起带上，否则子进程会去执行一个不存在的默认入口。
  */
 export function resolveCliCommand(): SubagentCliCommand {
+  // Desktop 的宿主不是 CLI 进程：`process.execPath` 此时是 Electron，argv[1] 也不是
+  // app-server 入口。优先使用桌面启动时已经核验过的 CLI，避免子代理看似启动成功、
+  // 实际启动了 Electron 或直接退出而没有执行第一句话。
+  const explicit = process.env.MICA_CLI_PATH?.trim();
+  if (explicit) return { command: explicit, prefixArgs: [] };
   const runtimeHost = /^(bun|node)(\.exe)?$/i.test(basename(process.execPath));
   const entry = process.argv[1] ?? '';
   // 只认「mica 自己这个入口」：dev 下是 `apps/cli/src/index.ts` 之类的 CLI 入口。
@@ -89,12 +94,12 @@ export type SubagentProcessOptions = {
   model?: string;
   effort?: string;
   role?: string;
-  /** 父会话 id：写进会话文件，侧栏据此把子会话嵌套在父会话下面。 */
+  /** 父会话 id：写进持久化会话，侧栏据此把子会话嵌套在父会话下面。 */
   parentSessionId?: string;
   /**
    * 接管一个已经存在的会话（`subagent_drive` 传 `session_id`）。
    *
-   * 与 `parentSessionId` 互斥：resume 的来历以会话文件里记的为准，用启动参数覆盖它
+   * 与 `parentSessionId` 互斥：resume 的来历以持久化记录里的为准，用启动参数覆盖它
    * 会把一条老会话的父会话悄悄改掉。
    */
   resumeSessionId?: string;
@@ -353,7 +358,7 @@ export class SubagentProcess {
   /**
    * 改子会话自己的会话标题。
    *
-   * 会话文件归它自己的宿主写：父进程这边记的 `entry.title` 只影响 `subagent_inspect`，
+   * 持久化会话归它自己的宿主写：父进程这边记的 `entry.title` 只影响 `subagent_inspect`，
    * 侧栏与列表读的是子会话的落盘标题。不改的话，它按第一条消息派生，而 issue 包装
    * 的第一行是 `<context>`——侧栏上就是「<context> 父会话：…」。
    */

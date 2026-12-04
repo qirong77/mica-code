@@ -10,7 +10,7 @@ import { isAbsolute, resolve } from 'path'
 import { verifyCloudChatHost } from './chat-cloud-host.js'
 import { resolveMicaExecutable } from './mica-cli'
 import { logger } from './log'
-import { filterCurrentThinking } from './session-reader'
+import { filterCurrentThinking } from './chat-thinking'
 import { historyPage, historyPreview } from './chat-history-page'
 import { createExternalTurnReader } from './chat-follow.js'
 import { isDirectory } from './cwd-utils'
@@ -60,7 +60,7 @@ import {
   readSessionCwd
 } from './chat-session-read'
 export { sessionExists } from './chat-session-read'
-import { listModels, listRoles, micaCliEnv, runCompactSession } from './chat-commands'
+import { listModels, listRoles, micaCliEnv } from './chat-commands'
 import { notifySessionListChanged } from './stats'
 import { browserOwnerEnv } from './browser-control'
 import { terminalOwnerEnv } from './terminal-control'
@@ -292,9 +292,9 @@ const hasLiveTurnLease = (id, exceptPid) => {
 function sessionBusyElsewhere(sessionId) {
   if (!sessionId) return null
   if (isChatSessionRunning(sessionId)) return '该会话正在另一个窗口里运行，请等待完成后再发送'
-  // CloudSessionStore owns the authoritative lease. Do not inspect local
-  // ~/.mica/sessions/.turn-locks here: it is absent in cloud mode and would
-  // either reject a valid turn or, worse, give a false sense of exclusivity.
+  // CloudSessionStore owns the authoritative lease. Do not inspect the local
+  // SQLite lease here: it is disabled in cloud mode and would either reject a
+  // valid turn or give a false sense of exclusivity.
   if (cloudMode()) return null
   if (hasLiveTurnLease(sessionId)) return '该会话正在另一个窗口或终端运行，请等待完成后再发送'
   return null
@@ -317,7 +317,7 @@ function forkSession(sessionId) {
 
   const id = randomUUID()
   const fork = forkSessionSnapshot(source, id)
-  // fork 是本机新建的会话：源可能是只读副本，继承它的归属会让这条副本在本机永远起不了轮。
+  // fork 是本机新建的会话：源可能是外机会话，继承它的归属会让新会话在本机起不了轮。
   const machineId = currentMachineId()
   if (machineId) fork.originMachineId = machineId
   localSessionStore().save(fork)
@@ -354,10 +354,10 @@ const COMMIT_STALE_CLIENT_HINT =
  *
  * 载荷契约（新页面）：`id` 是页签 id，`sessionId` 字段**必须存在**，草稿传 `null`。
  * 旧窗口只有 `sessionId = 页签 id`、或者干脆没有这个字段——一律让它刷新：那条通路既核不出
- * 归属，也分不清草稿与同步副本，不能靠猜。
+ * 归属，也分不清草稿与外机会话，不能靠猜。
  *
  * 返回 `{ sessionId, expectedCwd }` 或 `{ error }`。`sessionId` 为空表示草稿（没有会话可核），
- * `expectedCwd` 是这条会话**已知**的工作目录（会话文件里的 cwd，其次活 run 的 cwd）。
+ * `expectedCwd` 是这条会话**已知**的工作目录（会话快照里的 cwd，其次活 run 的 cwd）。
  *
  * 导出是为了能在不起进程的前提下测这几条判定（`run` 用合成的宿主对象注入）。
  */
@@ -444,19 +444,30 @@ function withCloudWorkspace(id, payload, runAction) {
       if (mismatch) return mismatch
       const cwd = await cloudWorkspace(sessionId, payload.cwd, run?.cwd)
       const current = runs.get(id)
-      if (current && (rejectWrongChatSession(current, sessionId) || (!sessionId && runSessionId(current))))
+      if (
+        current &&
+        (rejectWrongChatSession(current, sessionId) || (!sessionId && runSessionId(current)))
+      )
         return { ok: false, error: '工作目录校验期间会话已切换，请重试' }
       return runAction({ ...payload, sessionId, cwd })
-    } catch (error) { return { ok: false, error: error.message } }
+    } catch (error) {
+      return { ok: false, error: error.message }
+    }
   })()
 }
 
 async function startCommitRun(sender, commitId, payload) {
   const cwd = cloudMode()
     ? (() => {
-        try { return validatedLocalCwd(payload.cwd) } catch { return '' }
+        try {
+          return validatedLocalCwd(payload.cwd)
+        } catch {
+          return ''
+        }
       })()
-    : typeof payload.cwd === 'string' && payload.cwd.trim() ? payload.cwd.trim() : ''
+    : typeof payload.cwd === 'string' && payload.cwd.trim()
+      ? payload.cwd.trim()
+      : ''
   if (!cwd) return { ok: false, error: '缺少工作目录' }
   if (commitRuns.has(commitId)) return { ok: false, error: 'commit 任务已存在' }
   let target
@@ -466,13 +477,14 @@ async function startCommitRun(sender, commitId, payload) {
     try {
       const meta = await cloudSessionClient().meta(sessionId)
       target = { sessionId, expectedCwd: meta?.cwd }
-      if (!target.expectedCwd) return { ok: false, error: '云会话没有可确认的工作目录，不能执行 commit' }
+      if (!target.expectedCwd)
+        return { ok: false, error: '云会话没有可确认的工作目录，不能执行 commit' }
     } catch (error) {
       return { ok: false, error: error instanceof Error ? error.message : String(error) }
     }
   } else target = resolveCommitTarget(payload)
   if (target.error) return { ok: false, error: target.error }
-  // commit 只动**本机** `cwd` 那个仓库。会话是同步来的只读副本时，cwd 指的是另一台电脑
+  // commit 只动**本机** `cwd` 那个仓库。会话由另一台电脑创建时，cwd 指的是那台电脑
   // 上的目录：在这里跑等于把本机同名路径的仓库当成那份工作提交并推送出去。
   const sessionId = target.sessionId || ''
   const foreign = cloudMode() ? null : rejectForeignSession(sessionId)
@@ -579,7 +591,7 @@ function parseCommitResult(buffer) {
 }
 
 async function startRun(sender, id, payload) {
-  // 只读副本不能在这里起一轮：本机没有那段历史的上下文，跑起来只会两边各存一份。
+  // 外机会话不能在这台电脑起一轮：本机没有那段历史的运行上下文。
   const existing = runs.get(id)
   const foreign = rejectWrongChatSession(existing, payload?.sessionId)
   if (foreign) return foreign
@@ -587,7 +599,8 @@ async function startRun(sender, id, payload) {
   if (!prompt) return { ok: false, error: '消息内容为空' }
 
   if (existing?.child) {
-    const requestedRole = typeof payload.role === 'string' && payload.role.trim() ? payload.role.trim() : 'default'
+    const requestedRole =
+      typeof payload.role === 'string' && payload.role.trim() ? payload.role.trim() : 'default'
     // MCP 配置在宿主启动时生成。角色切换如果发生在空闲宿主上，先重启这一条宿主，
     // 让角色门控的插件 MCP 与新的 system prompt 保持一致；正在运行的 turn 仍按原有
     // 队列语义处理，界面本身也会阻止运行中切换角色。
@@ -607,7 +620,11 @@ async function startRun(sender, id, payload) {
     existing.sender = sender
     existing.lastActivityAt = Date.now()
     if (existing.cloudHandshake) {
-      try { await existing.cloudHandshake } catch (error) { return { ok: false, error: error.message } }
+      try {
+        await existing.cloudHandshake
+      } catch (error) {
+        return { ok: false, error: error.message }
+      }
       if (runs.get(id) !== existing) return { ok: false, error: 'chat host 已关闭，请重试' }
     }
     // 宿主正占着会话做一段耗时工作（自动压缩：轮次之外的空闲压缩，或轮内的模型
@@ -682,13 +699,15 @@ async function startRun(sender, id, payload) {
           interrupting: true,
           queueMode: 'after_iteration',
           position: 1,
-          queuedItems: [{
-            id: payload.clientMessageId || `interrupt:${id}`,
-            text: prompt,
-            queueMode: 'after_iteration',
-            waitingFor: 'interrupt',
-            waitingLabel: '用户插入了一条消息，正在重新读取任务'
-          }]
+          queuedItems: [
+            {
+              id: payload.clientMessageId || `interrupt:${id}`,
+              text: prompt,
+              queueMode: 'after_iteration',
+              waitingFor: 'interrupt',
+              waitingLabel: '用户插入了一条消息，正在重新读取任务'
+            }
+          ]
         }
       }
       const dispatch = resolveBusyDispatch({
@@ -771,7 +790,9 @@ async function startRun(sender, id, payload) {
   const spawned = spawnChatHost(id, sender, payload)
   if (!spawned.ok) return spawned
   const run = runs.get(id)
-  try { if (run.cloudHandshake) await run.cloudHandshake } catch (error) {
+  try {
+    if (run.cloudHandshake) await run.cloudHandshake
+  } catch (error) {
     return { ok: false, error: error.message }
   }
   if (runs.get(id) !== run) return { ok: false, error: 'chat host 已关闭，请重试' }
@@ -808,7 +829,7 @@ function sendTurnStart(run, payload) {
   // describe the turn being started. The renderer trims persisted history at
   // this prompt boundary before replaying `run.events`; keeping a previous
   // turn's prompt (or its buffered events) makes it replay an answer the
-  // session file already contains, which renders the same message twice.
+  // persisted history already contains, which renders the same message twice.
   run.prompt = String(payload.prompt || '').trim()
   // 本轮的用户消息 id（渲染层乐观行的 id）：随 `chat:run-started` 回传，渲染层据此
   // 判断这一轮的用户气泡是否已经在列表里，而不是按文本猜（同一段文本可能连发两次）。
@@ -936,7 +957,7 @@ const CLOUD_CHAT_HANDSHAKE_TIMEOUT_MS = 30_000
 // 插件面板的动作可能要落盘、跑一次外部命令（导出聊天记录）再回视图，所以给它的往返
 // 留更长一点的预算；超时只影响这一次点击，面板本身照旧可用。
 const HOST_PANEL_REQUEST_TIMEOUT_MS = 60_000
-// 会话右键里的插件动作可能是「模型压缩」：一次摘要请求几秒到几十秒，插件自己的请求
+// 会话右键里的插件动作可能是「压缩」中的摘要阶段：一次请求几秒到几十秒，插件自己的请求
 // 超时是 120s，这里不能比它短——短了界面会先报「请求超时」，而压缩其实已经成功。
 const HOST_SESSION_MENU_TIMEOUT_MS = 180_000
 /**
@@ -949,13 +970,14 @@ const HOST_SESSION_MENU_TIMEOUT_MS = 180_000
 const PANEL_VIEW_REUSE_MS = 3_000
 const panelViewCache = createPanelViewCache({ reuseMs: PANEL_VIEW_REUSE_MS })
 
-
 const panelTiming = createPanelTiming({
   log: (fields) => logger('chat').info('plugin-panel.view-slow', fields)
 })
 function hostTaskRequest(run, method, params, { timeoutMs = HOST_TASK_REQUEST_TIMEOUT_MS } = {}) {
   const dispatch = () => requestHostTask(run, method, params, { timeoutMs, send: sendCodexRequest })
-  return run?.cloudHandshake ? run.cloudHandshake.then(dispatch, (error) => ({ ok: false, error: error.message })) : dispatch()
+  return run?.cloudHandshake
+    ? run.cloudHandshake.then(dispatch, (error) => ({ ok: false, error: error.message }))
+    : dispatch()
 }
 
 function spawnChatHost(id, sender, payload) {
@@ -1071,7 +1093,7 @@ function spawnChatHost(id, sender, payload) {
     viewers: new Map(),
     // 最近一次后台任务 / subagent 快照（随 is-running 回给中途附着的客户端）
     lastSnapshots: {},
-    subagentDisplay: createSubagentDisplay(),
+    subagentDisplay: createSubagentDisplay()
   }
   run.sender = sender
   run.eventPacer = createChatEventPacer(({ sequence, event }) => {
@@ -1090,10 +1112,11 @@ function spawnChatHost(id, sender, payload) {
   child.stdin.on('error', () => {}) // close/error handlers settle pending requests
   if (cloudMode()) {
     run.cloudHandshake = verifyCloudChatHost(
-      (method, params) => requestHostTask(run, method, params, {
-        timeoutMs: CLOUD_CHAT_HANDSHAKE_TIMEOUT_MS,
-        send: sendCodexRequest
-      }),
+      (method, params) =>
+        requestHostTask(run, method, params, {
+          timeoutMs: CLOUD_CHAT_HANDSHAKE_TIMEOUT_MS,
+          send: sendCodexRequest
+        }),
       (message) => writeHostRequest(run, message)
     ).catch((error) => {
       if (runs.get(id) === run) disposeHost(id)
@@ -1364,7 +1387,8 @@ function handleHostNotification(id, run, notification) {
     sendChatExit(id, run, { exitCode: reason === 'error' ? 1 : 0 })
     // 排队输入只在**真正完成**的一轮之后接着发；中止/失败时留在队列里等用户
     // 撤回或下一次完成（与 message-queue 插件的 turn:after 同一条规则）。
-    if (canReplayAfterTurn(reason, run.maintenance, queuedRuns.values(id)[0]?.payload?.waitingFor)) replayQueuedTurn(id, run)
+    if (canReplayAfterTurn(reason, run.maintenance, queuedRuns.values(id)[0]?.payload?.waitingFor))
+      replayQueuedTurn(id, run)
     else pushQueueState(id, run)
     return
   } else if (method === 'item/commandExecution/outputDelta') {
@@ -1466,7 +1490,7 @@ function handleHostNotification(id, run, notification) {
     // 背景任务一样活得比一轮长、只在当下有意义，所以不进事件缓冲；但要在 run 上留一份，
     // 页面切走再切回来时能从运行态快照把卡片补回来。
     run.ask = normalizeAsk(params.ask)
-    // 侧栏那一行的提醒也靠它立刻亮：等待期间会话文件头部带着 awaitingInput，但页面
+    // 侧栏那一行的提醒也靠它立刻亮：等待期间会话快照头部带着 awaitingInput，但页面
     // 只按 10 秒轮询读列表，不叫醒它就会晚十秒才看见。
     notifySessionListChanged()
     if (run.sender && !run.sender.isDestroyed()) {
@@ -1519,32 +1543,44 @@ function handleHostNotification(id, run, notification) {
     return
   } else if (method === 'mica/sessionHistory/replaced') {
     // A session_* tool replaced the persisted history mid-host (emitted after
-    // the host applied the change and saved the session file). Reload the
+    // the host applied the change and persisted the session). Reload the
     // session rows so the renderer swaps its transcript immediately instead of
     // keeping the stale messages until the session is reopened. Delivered
     // directly like the task snapshots: it is a snapshot, not a turn delta.
     const sessionID = run.sessionId || params.threadId || null
     const replacedEvent = codexNotificationToEvent(notification)
+    if (sessionID) readSessionById.invalidate(sessionID)
     // CloudSessionStore acknowledges checkpoints asynchronously. Never read a
-    // local JSON file here: the notification is emitted after the service
+    // local store here: the notification is emitted after the service
     // commit, and the service detail is the only authoritative replacement.
-    void readSessionById(sessionID).then((snapshot) => {
-      const { history, meta } = snapshot
-      const provider = configuredProvider(meta?.providerId)
-      if (replacedEvent && run.sender && !run.sender.isDestroyed()) {
-        run.sender.send('chat:event', {
-          id,
-          sessionId: runSessionId(run),
-          sequence: ++run.sequence,
-          event: {
-            ...replacedEvent, historyPage: historyPage(filterCurrentThinking(history, provider)),
-            ...(meta ? { meta: { ...meta, protocol: provider?.protocol, apiBase: provider?.api_base || '' } } : {})
-          }
-        })
-      }
-    }).catch((error) => {
-      logger('chat').warn('history-replaced-read-failed', { sessionId: sessionID, error })
-    })
+    void readSessionById(sessionID)
+      .then((snapshot) => {
+        const { history, meta } = snapshot
+        const provider = configuredProvider(meta?.providerId)
+        if (replacedEvent && run.sender && !run.sender.isDestroyed()) {
+          run.sender.send('chat:event', {
+            id,
+            sessionId: runSessionId(run),
+            sequence: ++run.sequence,
+            event: {
+              ...replacedEvent,
+              historyPage: historyPage(filterCurrentThinking(history, provider)),
+              ...(meta
+                ? {
+                    meta: {
+                      ...meta,
+                      protocol: provider?.protocol,
+                      apiBase: provider?.api_base || ''
+                    }
+                  }
+                : {})
+            }
+          })
+        }
+      })
+      .catch((error) => {
+        logger('chat').warn('history-replaced-read-failed', { sessionId: sessionID, error })
+      })
     return
   } else if (method === 'error') {
     run.running = false
@@ -1595,7 +1631,7 @@ function pushRunStarted(id, run) {
 function replayQueuedTurn(id, run) {
   const [next] = queuedRuns.values(id)
   if (next && sendTurnStart(run, next.payload)) {
-    queuedRuns.remove(id, item => item === next)
+    queuedRuns.remove(id, (item) => item === next)
     run.running = true
   }
   pushQueueState(id, run)
@@ -1871,7 +1907,7 @@ export function registerChatIpc() {
 
   function startResidentHost(id, event, { sessionId, cwd, role }) {
     const target = typeof sessionId === 'string' ? sessionId.trim() : ''
-    // 运行面板 / 插件会话菜单 / 预热：只读副本在本机没有可接管的宿主，起一个等于把它变成可写副本。
+    // 运行面板 / 插件会话菜单 / 预热：外机会话在本机没有可接管的宿主。
     const foreign = cloudMode() ? null : rejectForeignSession(target)
     if (foreign) return { error: foreign.error }
     const unavailable = sessionBusyElsewhere(target)
@@ -1913,16 +1949,20 @@ export function registerChatIpc() {
   async function readChatHistoryPage({ sessionId, id, ...options } = {}, snapshot) {
     if (!sessionId) return historyPage([])
     const result = await (snapshot ?? readSessionById(sessionId))
-    const run = runs.get(id || liveRunIdForSession(sessionId)) || (id ? completedRuns.get(id) : null)
+    const run =
+      runs.get(id || liveRunIdForSession(sessionId)) || (id ? completedRuns.get(id) : null)
     if (result.error) {
       // A newly bound turn can be visible to another window before its first checkpoint is saved.
-      const awaitingFirstSave = result.missing &&
-        ((run?.running && runSessionId(run) === sessionId) || (!cloudMode() && hasLiveTurnLease(sessionId)))
+      const awaitingFirstSave =
+        result.missing &&
+        ((run?.running && runSessionId(run) === sessionId) ||
+          (!cloudMode() && hasLiveTurnLease(sessionId)))
       if (!awaitingFirstSave) throw new Error(result.error)
     }
     const provider = configuredProvider(result.meta?.providerId)
     return historyPage(filterCurrentThinking(result.history, provider), {
-      ...options, replayPrompt: runSessionId(run) === sessionId ? run.prompt : null
+      ...options,
+      replayPrompt: runSessionId(run) === sessionId ? run.prompt : null
     })
   }
 
@@ -2020,7 +2060,7 @@ export function registerChatIpc() {
     const requested = typeof payload?.id === 'string' ? payload.id.trim() : ''
     const sessionId = typeof payload?.sessionId === 'string' ? payload.sessionId.trim() : ''
     // 侧栏右键不带 chat id：这条会话可能开在某个页签里（用它已有的常驻 host，插件状态
-    // 就是内存里那份），也可能根本没打开过（按需起一个，从会话文件 resume）。
+    // 就是内存里那份），也可能根本没打开过（按需起一个，从会话快照 resume）。
     //
     // 但「开在页签里」不等于「那个页签的宿主服务的就是它」：同一个目录里可以同时开着两条
     // 真会话，页面传来的页签 id 属于另一条时借它的宿主压，压掉的是用户没点的那条。所以
@@ -2055,7 +2095,7 @@ export function registerChatIpc() {
   })
 
   // Mica extension (`mica/session/rename`): renaming has to go through whichever
-  // process owns the session file. The resident host rewrites it from its
+  // process owns the persisted session. The resident host rewrites it from its
   // in-memory snapshot on every save, so a direct disk write from here is
   // silently reverted by that host's next turn — and is refused outright while
   // one runs. With no host around (idle session, or a host that was disposed)
@@ -2063,7 +2103,7 @@ export function registerChatIpc() {
   //
   // 还没有会话的草稿（新对话）带 `id` 而不是 `sessionId`：给它起名字等于「这条会话
   // 现在就要存在」，所以先按需起一个常驻 host，让它在改名时把空会话连同手动标题
-  // 一起落盘，再把新的 sessionId 交回页面绑定。会话文件只能由宿主写，这条路径
+  // 一起落盘，再把新的 sessionId 交回页面绑定。会话快照只能由宿主写，这条路径
   // 也不能在主机侧直接造。
   ipcMain.handle('chat:rename-session', async (event, { id, sessionId, cwd, title } = {}) => {
     const nextTitle = typeof title === 'string' ? title.trim() : ''
@@ -2074,9 +2114,11 @@ export function registerChatIpc() {
       if (!nodeId) return { ok: false, error: '会话标题无效' }
       const ensured = await ensureCapabilityRun(nodeId, event, { cwd })
       if (!ensured.run) return { ok: false, error: ensured.error }
-      const created = unwrapHostResult(await hostTaskRequest(ensured.run, 'mica/session/rename', {
-        title: nextTitle
-      }))
+      const created = unwrapHostResult(
+        await hostTaskRequest(ensured.run, 'mica/session/rename', {
+          title: nextTitle
+        })
+      )
       if (created?.ok === false) return { ok: false, error: created.error || '重命名失败' }
       const createdSessionId = typeof created?.sessionId === 'string' ? created.sessionId : ''
       if (!createdSessionId) return { ok: false, error: '重命名失败' }
@@ -2089,14 +2131,15 @@ export function registerChatIpc() {
       }
     }
     if (!cloudMode() && !isValidSessionId(target)) return { ok: false, error: '会话标题无效' }
-    // 重命名会改写这份会话文件；同步把它当成一次本地修改推回原机器，那边会连这份副本
-    // 的内容一起被换掉。只读副本不改名——要留一份自己的，用 Fork。
+    // 重命名会改写会话快照；外机会话不能由这台电脑改名——要留一份自己的，用 Fork。
     const foreign = cloudMode() ? null : rejectForeignSession(target)
     if (foreign) return foreign
     const liveRun = liveRunForSession(target)
     if (liveRun && !cloudMode()) {
       liveRun.sender = event.sender
-      const result = unwrapHostResult(await hostTaskRequest(liveRun, 'mica/session/rename', { title: nextTitle }))
+      const result = unwrapHostResult(
+        await hostTaskRequest(liveRun, 'mica/session/rename', { title: nextTitle })
+      )
       if (result?.ok === false) return { ok: false, error: result.error || '重命名失败' }
       return { ok: true, title: typeof result?.title === 'string' ? result.title : nextTitle }
     }
@@ -2115,7 +2158,10 @@ export function registerChatIpc() {
       return { ok: false, error: '该会话正在另一个终端或窗口里运行，请等待这一轮结束后再重命名' }
     try {
       const updated = changeLocalSession(target, (session) => ({
-        ...session, title: nextTitle, titleSource: 'manual', updatedAt: new Date().toISOString()
+        ...session,
+        title: nextTitle,
+        titleSource: 'manual',
+        updatedAt: new Date().toISOString()
       }))
       notifySessionListChanged()
       return { ok: true, title: updated.title }
@@ -2141,7 +2187,9 @@ export function registerChatIpc() {
     return {
       ...meta,
       updatedAt:
-        typeof meta.updatedAt === 'number' ? new Date(meta.updatedAt).toISOString() : meta.updatedAt,
+        typeof meta.updatedAt === 'number'
+          ? new Date(meta.updatedAt).toISOString()
+          : meta.updatedAt,
       // A tool batch can write the plan and be interrupted before the call
       // reaches the conversation; the plugin's checkpoint is then the only
       // place the plan still exists.
@@ -2158,7 +2206,7 @@ export function registerChatIpc() {
   /**
    * 常驻宿主预热：App 起来后问一次「现在有没有宿主」，一个都没有才起当前节点。
    *
-   * 插件（mobile-relay 的桥等）只活在会话宿主里，而宿主是按需 spawn 的：
+   * 插件只活在会话宿主里，而宿主是按需 spawn 的：
    * 重启桌面端后只要没人发消息就没有宿主，桥随之停摆，手机端看到的是「暂时不可用」。
    * 这里只保证「App 开着就至少有一个宿主」——切页签不会各自养一个进程，内存不随页签数
    * 增长；关掉最后一个页签后新起的草稿会再补一个。
@@ -2169,7 +2217,11 @@ export function registerChatIpc() {
     const action = resolveWarmAction(runs, nodeId)
     if (action === 'reused') {
       const current = runs.get(nodeId)
-      try { await current.cloudHandshake } catch (error) { return { ok: false, error: error.message } }
+      try {
+        await current.cloudHandshake
+      } catch (error) {
+        return { ok: false, error: error.message }
+      }
       current.sender = event.sender
       return { ok: true, reused: true }
     }
@@ -2179,7 +2231,11 @@ export function registerChatIpc() {
       cwd: typeof cwd === 'string' ? cwd : ''
     })
     if (!ensured.run) return { ok: false, error: ensured.error || '宿主未启动' }
-    try { await ensured.run.cloudHandshake } catch (error) { return { ok: false, error: error.message } }
+    try {
+      await ensured.run.cloudHandshake
+    } catch (error) {
+      return { ok: false, error: error.message }
+    }
     return { ok: true, spawned: true }
   })
 
@@ -2206,8 +2262,12 @@ export function registerChatIpc() {
     // 实例）。**不能**把本进程里另一个节点正在跑同一会话也算进来——那是工作区里同一条会话
     // 挂了两个页签（`dedupeSessionNodes` 正在收敛的瞬态），报「另一个进程」会让用户对着一个
     // 马上就消失的死页签，以为是别处占了。另一个窗口里的发送走同一个 node，天然是协同的。
-    const remoteRunning = !cloudMode() && !run?.running && isValidSessionId(leaseSessionId) &&
-      !isChatSessionRunning(leaseSessionId) && hasLiveTurnLease(leaseSessionId, liveRunForSession(leaseSessionId)?.child?.pid)
+    const remoteRunning =
+      !cloudMode() &&
+      !run?.running &&
+      isValidSessionId(leaseSessionId) &&
+      !isChatSessionRunning(leaseSessionId) &&
+      hasLiveTurnLease(leaseSessionId, liveRunForSession(leaseSessionId)?.child?.pid)
     if (remoteRunning) {
       // A newer writer supersedes this node's last turn. Replaying its old prompt/events
       // on this or the final restore could trim the other process's reply out of history.
@@ -2215,8 +2275,16 @@ export function registerChatIpc() {
       if (run?.exitSent && run.events.length && runSessionId(run) === leaseSessionId) {
         run.events = []
       }
-      return { running: false, remoteRunning: true, sessionId: leaseSessionId,
-        events: [], snapshots: [], ask: null, queuedCount: 0, queuedItems: [] }
+      return {
+        running: false,
+        remoteRunning: true,
+        sessionId: leaseSessionId,
+        events: [],
+        snapshots: [],
+        ask: null,
+        queuedCount: 0,
+        queuedItems: []
+      }
     }
     if (!run) {
       const completed = completedRuns.get(id)
@@ -2270,7 +2338,8 @@ export function registerChatIpc() {
   ipcMain.handle('chat:is-running', readChatState)
 
   const readExternalTurn = createExternalTurnReader({
-    isLocalRunning: (sessionId, pid) => isChatSessionRunning(sessionId) || liveRunForSession(sessionId)?.child?.pid === pid,
+    isLocalRunning: (sessionId, pid) =>
+      isChatSessionRunning(sessionId) || liveRunForSession(sessionId)?.child?.pid === pid,
     async readArchive(sessionId, from) {
       const result = await readSessionById(sessionId)
       if (result.error || !result.meta) throw new Error(result.error || '暂时无法读取会话记录')
@@ -2279,7 +2348,9 @@ export function registerChatIpc() {
       return { page: historyPage(rows, { from }), meta }
     }
   })
-  ipcMain.handle('chat:follow', (_event, payload) => cloudMode() ? { status: 'ended' } : readExternalTurn(payload))
+  ipcMain.handle('chat:follow', (_event, payload) =>
+    cloudMode() ? { status: 'ended' } : readExternalTurn(payload)
+  )
 
   // Uses the same HTTP invoke access policy as the other readers.
   ipcMain.handle('chat:restore', async (event, { id, sessionId, from, preview } = {}) => {
@@ -2301,9 +2372,7 @@ export function registerChatIpc() {
 
     // Both projections use one version of the cached session read. A failed
     // projection must not hide the other fields (initial restore is best effort).
-    const snapshot = sessionId
-      ? Promise.resolve().then(() => readSessionById(sessionId))
-      : null
+    const snapshot = sessionId ? Promise.resolve().then(() => readSessionById(sessionId)) : null
     const [page, meta] = await Promise.all([
       sessionId ? read('page', () => readChatHistoryPage({ id, sessionId, from }, snapshot)) : null,
       read('meta', () => readChatMeta({ sessionId }, snapshot))
@@ -2358,51 +2427,11 @@ export function registerChatIpc() {
 
   ipcMain.handle('chat:roles', () => listRoles())
 
-  ipcMain.handle('chat:compact', async (event, { sessionId, mode } = {}) => {
-    if (!sessionId || typeof sessionId !== 'string') return { ok: false, error: 'sessionId 缺失' }
-    if (cloudMode() && mode !== 'model') {
-      try {
-        const result = await cloudSessionClient().compact(sessionId)
-        notifySessionListChanged()
-        const { meta } = await readSessionById(sessionId).catch(() => ({ meta: null }))
-        if (meta) event.sender.send('chat:event', { sessionId, event: { type: 'session_context_updated', sessionID: sessionId, meta } })
-        return { ok: true, mode: 'cloud', revision: result?.revision, deletedParts: result?.deletedParts,
-          deletedMessages: result?.deletedMessages, deletedBytes: result?.deletedBytes, meta }
-      } catch (error) {
-        return { ok: false, error: error instanceof Error ? error.message : String(error) }
-      }
-    }
-    // 压缩会起进程并按本机看到的对话重写这份文件，等于把别人的历史改成本机版本。
-    const foreign = cloudMode() ? null : rejectForeignSession(sessionId)
-    if (foreign) return foreign
-    const resolvedMode = mode === 'local' ? 'local' : 'model'
-    const started = Date.now()
-    const result = await runCompactSession(sessionId, resolvedMode)
-    // 压缩是最长的一次阻塞（实测 6–38 秒），但只按通道计时看不出是本地清理还是
-    // 模型摘要。把请求的模式和子进程回报的实际策略一起记下来，才能判断下一次该
-    // 优化哪条路径。
-    logger('chat').info('compact.finished', {
-      requestedMode: resolvedMode,
-      ms: Date.now() - started,
-      ok: result?.ok !== false,
-      strategy: result?.strategy ?? null,
-      beforeCount: result?.beforeCount ?? null,
-      afterCount: result?.afterCount ?? null,
-      beforeTokenEstimate: result?.beforeTokenEstimate ?? null,
-      afterTokenEstimate: result?.afterTokenEstimate ?? null,
-      savedRatio: result?.savedRatio ?? null
-    })
-    if (!result?.ok) return result
-    const { meta } = await readSessionById(sessionId)
-    if (meta) event.sender.send('chat:event', { sessionId, event: { type: 'session_context_updated', sessionID: sessionId, meta } })
-    return { ...result, meta }
-  })
-
   ipcMain.handle('chat:check-cwd', (_event, { cwd } = {}) => {
     return { ok: true, exists: isDirectory(cwd) }
   })
 
-  // Mica extension: 换工作目录。和改名同一个道理——会话文件由它的所有者（常驻宿主、
+  // Mica extension: 换工作目录。和改名同一个道理——会话快照由它的所有者（常驻宿主、
   // 终端里的 TUI）按内存快照回写，而快照里的 cwd 是 `process.cwd()`：从这里直接改盘，
   // 下一轮保存会原样覆盖它，而且那一轮本身还在旧目录里跑。所以有宿主的走
   // `mica/session/cwd`（宿主自己 chdir + 落盘，下一轮立刻生效），只有没人写这个文件时
@@ -2421,14 +2450,18 @@ export function registerChatIpc() {
         const live = liveRunForSession(target)
         if (live) {
           live.sender = event.sender
-          const result = unwrapHostResult(await hostTaskRequest(live, 'mica/session/cwd', { cwd: dir }))
+          const result = unwrapHostResult(
+            await hostTaskRequest(live, 'mica/session/cwd', { cwd: dir })
+          )
           if (result?.ok) live.cwd = result.cwd || dir
           return result
         }
         const result = await cloudSessionClient().update(target, { cwd: dir })
         notifySessionListChanged()
         return { ok: true, cwd: result.cwd, persisted: true }
-      } catch (error) { return { ok: false, error: error.message } }
+      } catch (error) {
+        return { ok: false, error: error.message }
+      }
     }
     if (target && !isValidSessionId(target)) return { ok: false, error: '会话 id 无效' }
     // 换目录会改写这份文件并把新 cwd 推回原机器，是最直接的「接管」。
@@ -2446,12 +2479,14 @@ export function registerChatIpc() {
       return result
     }
 
-    // 还没落盘的草稿（新对话、没发过消息）：没有会话文件可改，下一轮 spawn 会按页面
+    // 还没落盘的草稿（新对话、没发过消息）：没有会话快照可改，下一轮 spawn 会按页面
     // 传来的 cwd 起进程。这里如实回报「不用落盘」，不是失败。
     if (!target) return { ok: true, cwd: dir, persisted: false }
     // 直接改盘时持有 turn lease，避免检查后、写入前另一进程开始新一轮。
     try {
-      const result = changeLocalSession(target, (session) => session.cwd === dir ? null : { ...session, cwd: dir })
+      const result = changeLocalSession(target, (session) =>
+        session.cwd === dir ? null : { ...session, cwd: dir }
+      )
       if (result) notifySessionListChanged()
       return { ok: true, cwd: dir, persisted: !!result }
     } catch (error) {

@@ -53,7 +53,7 @@ export function showEffortSelector(
     // 未收录的模型可以自己在 provider 上声明档位，所以提示里点出这个入口。
     services.showNotice(
       `${agent.config.model} declares no reasoning effort levels for ${agent.config.provider.protocol}; ` +
-        'add providers[].effortLevels in config.json if this endpoint accepts them',
+        'add providers[].effortLevels in settings://config if this endpoint accepts them',
       undefined,
       { command: '/effort', status: 'info' },
     );

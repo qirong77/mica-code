@@ -31,9 +31,8 @@ export type PluginLauncherContext = {
    */
   dataDirectory: string;
   settings: PluginLauncherSettings;
-  /** Report a transfer and refresh the host's session list after a batch lands. */
+  /** Ask the host to refresh the session list after a batch lands. */
   sessionList?: {
-    progress(snapshot: { direction: 'pull' | 'push'; count: number } | null): void;
     changed(): void;
     metadataChanged?(): void;
   };

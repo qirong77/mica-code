@@ -66,7 +66,7 @@ export function readMachineSelfIds(path = machineIdentityPath()): string[] {
   return machineSelfIds(readMachineIdentity(path));
 }
 
-/** Read without creating anything. Machine-local files must never be cloud-synced. */
+/** Read without creating anything. Machine identity stays out of session data and app settings. */
 export function readMachineIdentity(path = machineIdentityPath()): MicaMachineIdentity | null {
   if (!existsSync(path)) return null;
   try {

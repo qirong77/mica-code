@@ -62,11 +62,10 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-async function fixture(options: { current?: string; target?: string; client?: any } = {}) {
+async function fixture(options: { current?: string; client?: any } = {}) {
   let disk = rememberPeer(emptyPeerStore(), '10.0.0.2');
   const api = {
     currentHost: () => options.current ?? 'http://127.0.0.1:8787',
-    currentTarget: () => options.target ?? options.current ?? 'http://127.0.0.1:8787',
     client: options.client,
     readData: vi.fn(async () => ({ value: disk, version: 'one' })),
     writeData: vi.fn(async (next: PeerStore) => {
@@ -296,17 +295,6 @@ describe('client connections across runtime windows', () => {
     expect(client.open).not.toHaveBeenCalled();
     expect(api.probe).not.toHaveBeenCalled();
     expect(api.writeData).not.toHaveBeenCalled();
-  });
-
-  it('identifies relay A by token and leaves relay B available on the same origin', async () => {
-    const relayA = 'https://relay.example/?t=machine-a&session=one';
-    const relayB = 'https://relay.example/?t=machine-b&session=two';
-    const client = clientFixture([relayB, relayA]);
-    const { render } = await fixture({ current: 'https://relay.example', target: relayA, client });
-    expect(peerButtons(render())).toHaveLength(1);
-    peerButtons(render())[0]!.props.onClick();
-    await vi.waitFor(() => expect(client.openWindow).toHaveBeenCalledWith(relayB));
-    expect(client.open).not.toHaveBeenCalled();
   });
 
   it('does not show a Local return action on the actual local port', async () => {

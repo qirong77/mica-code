@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { PersistedSession, SessionStoreLike, SessionSummary } from '@packages/mica-session/index.js';
-import { listPluginHistoricalSessions } from './pluginSessionHistory.js';
+import {
+  getPluginHistoricalSession,
+  listPluginHistoricalChildren,
+  listPluginHistoricalSessions,
+} from './pluginSessionHistory.js';
 
 function summary(id: string, updatedAt: string): SessionSummary {
   return {
@@ -30,7 +34,7 @@ function persisted(id: string, updatedAt: string, content: unknown): PersistedSe
 }
 
 describe('listPluginHistoricalSessions', () => {
-  it('returns a bounded, read-only conversation projection with time filters', () => {
+  it('returns a bounded, read-only conversation projection with time filters', async () => {
     const entries = new Map([
       [
         'keep',
@@ -47,7 +51,7 @@ describe('listPluginHistoricalSessions', () => {
       load: (id: string) => entries.get(id) ?? null,
     } as unknown as SessionStoreLike;
 
-    const result = listPluginHistoricalSessions(store, {
+    const result = await listPluginHistoricalSessions(store, {
       limit: 10,
       updatedAfter: Date.parse('2026-12-01T00:00:00.000Z'),
     });
@@ -60,7 +64,7 @@ describe('listPluginHistoricalSessions', () => {
     ]);
   });
 
-  it('clamps an invalid or oversized limit before reading the store', () => {
+  it('clamps an invalid or oversized limit before reading the store', async () => {
     let requested = 0;
     const store = {
       list: (limit?: number) => {
@@ -70,8 +74,30 @@ describe('listPluginHistoricalSessions', () => {
       load: () => null,
     } as unknown as SessionStoreLike;
 
-    listPluginHistoricalSessions(store, { limit: 1000 });
+    await listPluginHistoricalSessions(store, { limit: 1000 });
 
     expect(requested).toBe(40);
+  });
+
+  it('exposes children metadata and one transcript without storage paths', async () => {
+    const child = {
+      ...summary('child', '2026-12-01T10:00:00.000Z'),
+      createdAt: '2026-12-01T09:00:00.000Z',
+      parentSessionId: 'parent',
+    };
+    const session = persisted('child', child.updatedAt, [{ role: 'user', content: 'hello' }]);
+    const store = {
+      list: () => [child],
+      listChildren: () => [child],
+      load: (id: string) => (id === child.id ? session : null),
+    } as unknown as SessionStoreLike;
+
+    expect(await listPluginHistoricalChildren(store, 'parent')).toEqual([
+      expect.objectContaining({ id: 'child', parentSessionId: 'parent' }),
+    ]);
+    expect(await getPluginHistoricalSession(store, 'child')).toMatchObject({
+      id: 'child',
+      messages: [{ role: 'user', content: 'hello' }],
+    });
   });
 });

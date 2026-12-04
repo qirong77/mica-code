@@ -90,6 +90,8 @@ export type AgentCallbacks = {
 };
 
 export type AgentQueryOptions = {
+  /** Observe accepted user input without consuming it before the iteration boundary. */
+  onAfterIterationInputQueued?: (handler: () => void) => () => void;
   signal?: AbortSignal;
   shouldContinue?: () => boolean;
   /** Once before each model request, excluding transport retries. Observer errors are ignored. */

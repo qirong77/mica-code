@@ -24,6 +24,12 @@ function optionalText(body: Body, field: string, max?: number) {
   return value === undefined || value === null ? value : text(value, field, max);
 }
 
+function metadata(value: unknown, field: string): Record<string, unknown> | undefined {
+  if (value === undefined) return undefined;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw invalid(`${field} must be an object`);
+  return value as Record<string, unknown>;
+}
+
 function numeric(value: unknown, field: string, integer: boolean): number {
   if (typeof value !== 'number' || !(integer ? Number.isSafeInteger(value) : Number.isFinite(value)) || value < 0)
     throw invalid(`${field} must be a non-negative ${integer ? 'integer' : 'number'}`);
@@ -46,6 +52,7 @@ export function usageSource(value: unknown): UsageSource {
 }
 
 export function usageInput(body: Body, sessionId: string | null): UsageInput {
+  const itemMetadata = metadata(body.metadata, 'metadata');
   const integer = (key: string) => body[key] == null ? undefined : numeric(body[key], key, true);
   const timing = (key: string) => body[key] == null ? undefined : numeric(body[key], key, false);
   const source = body.source === undefined && sessionId !== null ? 'session' : usageSource(body.source);
@@ -74,6 +81,6 @@ export function usageInput(body: Body, sessionId: string | null): UsageInput {
     inputTokens: integer('inputTokens'), cachedInputTokens: integer('cachedInputTokens'), outputTokens,
     reasoningTokens: integer('reasoningTokens'), totalTokens: integer('totalTokens'), durationMs: timing('durationMs'),
     firstTokenMs: timing('firstTokenMs'), responseWaitMs: timing('responseWaitMs'), generationDurationMs, generationOutputTokens,
-    createdAt: integer('createdAt'),
+    createdAt: integer('createdAt'), metadata: itemMetadata,
   };
 }

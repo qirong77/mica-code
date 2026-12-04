@@ -73,7 +73,7 @@ export type PluginSessionInfo = {
    */
   role?: string;
   /**
-   * 派生它的那条会话 id（会话文件顶层 `parentSessionId`），空表示这是一条顶层会话。
+   * 派生它的那条会话 id（会话快照顶层 `parentSessionId`），空表示这是一条顶层会话。
    *
    * 子会话靠它知道自己是被派出来干活的，而不是用户直接开的那条；要回报「我挂在谁
    * 下面」或据此调整行为时读它，不要自己猜。
@@ -129,7 +129,7 @@ export type PluginSessionRenameOptions = {
 
 /**
  * A bounded, read-only view of a persisted session for plugins that need
- * cross-session context (for example, a memory curator).  The host decides
+ * cross-session context (for example, a workspace overview tool). The host decides
  * which sessions are eligible and never exposes provider messages here; this
  * is the same UI-facing conversation projection available on the current
  * session.
@@ -141,6 +141,9 @@ export type PluginHistoricalSession = PluginSessionInfo & {
   messages: MicaUiConversationMessage[];
 };
 
+/** The metadata half of a persisted session. Listing children must not load every transcript. */
+export type PluginHistoricalSessionInfo = Omit<PluginHistoricalSession, 'messages'>;
+
 export type PluginHistoricalSessionOptions = {
   /** Maximum number of persisted sessions to inspect. Hosts clamp this. */
   limit?: number;
@@ -151,9 +154,15 @@ export type PluginHistoricalSessionOptions = {
 };
 
 export type PluginHistoricalSessionApi = {
-  listRecent(options?: PluginHistoricalSessionOptions): PluginHistoricalSession[];
+  listRecent(options?: PluginHistoricalSessionOptions): PluginHistoricalSession[] | Promise<PluginHistoricalSession[]>;
+  /** Project one persisted session without exposing a storage path. */
+  get?(id: string): PluginHistoricalSession | null | Promise<PluginHistoricalSession | null>;
+  /** Sessions whose persisted `parentSessionId` equals the supplied id, newest first. */
+  listChildren?(
+    parentSessionId: string,
+    options?: Pick<PluginHistoricalSessionOptions, 'limit'>,
+  ): PluginHistoricalSessionInfo[] | Promise<PluginHistoricalSessionInfo[]>;
 };
-
 
 /**
  * 会话访问面。
@@ -174,7 +183,7 @@ export type PluginSessionApi = {
    * open session JSON files or mutate another session's history themselves.
    * Hosts without a persistent session store may omit it.
    */
-  listRecent?(options?: PluginHistoricalSessionOptions): PluginHistoricalSession[];
+  listRecent?(options?: PluginHistoricalSessionOptions): PluginHistoricalSession[] | Promise<PluginHistoricalSession[]>;
   /**
    * 改名。
    *
@@ -306,10 +315,10 @@ export type PluginContext = {
      * 被取消、`shouldApply` 回 false、或估算没变小，都整体放弃并回 `skipped`——调用方
      * 不会拿到「压了一半」的历史。
      *
-     * 何时调用由插件自己决定（官方插件是会话右键菜单）；它改的是会话文件本身，所以
+     * 何时调用由插件自己决定（官方插件是会话右键菜单）；它改的是会话快照本身，所以
      * 调用之后紧接着发出的一轮请求会直接按压小的历史发送。
      *
-     * 只在能独占写会话文件的常驻宿主里提供（`mica app-server`）。`skipped` 表示这一次
+     * 只在能独占写会话快照的常驻宿主里提供（`mica app-server`）。`skipped` 表示这一次
      * 没做（`busy`：会话正忙或另一个进程持有 turn lease；`empty`：历史里没有可压的
      * 内容；`changed`：决定要压的那份历史已经变了；`no-gain`：压完估算没变小），不是
      * 错误。
@@ -379,7 +388,7 @@ export type PluginContext = {
    * 配置页上的动作按钮。
    *
    * 宿主不认任何具体插件：页面上有哪个按钮来自清单 `actions`，点下去由这里注册的处理器
-   * 执行。它不依赖会话，所以配置页能直接调用——「注册到中转机、拿到访问链接」这类操作
+   * 执行。它不依赖会话，所以配置页能直接调用——「登记到外部服务、拿到访问链接」这类操作
    * 因此不必跳去对话。
    */
   actions?: {

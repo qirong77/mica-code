@@ -2,8 +2,8 @@
   "id": "session-compact",
   "name": "会话压缩",
   "icon": "archive",
-  "version": "3.4.0",
-  "description": "对话区右键可手动压缩：快速压缩只清理工具调用结果，快速压缩（强力）还会聚合调用、清理思考和媒体，模型压缩则生成对话摘要。上下文达到阈值时仍会询问是否自动交接压缩。",
+  "version": "4.0.0",
+  "description": "对话区右键只有一个「压缩」：先清理并聚合工具过程，上下文仍过高时再生成摘要。云端和本地存储使用同一条逻辑链路；上下文达到阈值时仍会询问是否自动交接压缩。",
   "main": "index.js",
   "priority": 100,
   "required": false,
@@ -66,9 +66,7 @@
   ],
   "desktop": {
     "sessionMenu": [
-      { "label": "快速压缩", "action": "tool-results", "icon": "eraser", "position": "top", "surface": "chat" },
-      { "label": "快速压缩（强力）", "action": "quick", "icon": "archive", "position": "top", "surface": "chat" },
-      { "label": "模型压缩", "action": "model", "icon": "sparkles", "position": "top", "surface": "chat" }
+      { "label": "压缩", "action": "compact", "icon": "archive", "position": "top", "surface": "chat" }
     ]
   },
   "llm": {

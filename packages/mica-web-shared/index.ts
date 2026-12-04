@@ -18,7 +18,6 @@ export {
   isSameRuntime,
   normalizeEntryAddress,
   normalizeRuntimeAddress,
-  relayTokenOf,
   runtimeLabel,
 } from './runtime-address.js';
 export {
@@ -61,8 +60,6 @@ export {
   usageSourceOf,
 } from './usage-source.js';
 export type { UsageSource, UsageSourceKind } from './usage-source.js';
-export { parseUsageLedger } from './usage-ledger.js';
-export type { UsageLedgerEntry } from './usage-ledger.js';
 export { toolIcon, toolLabel } from './tools.js';
 export {
   DEFAULT_SESSION_TIME_RANGE,

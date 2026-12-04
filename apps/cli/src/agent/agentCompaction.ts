@@ -177,7 +177,7 @@ export function compactContextResult(snapshot: AgentRuntimeSnapshot, result: Com
  * 把当前会话**已经存下来的**历史压缩一次，并落盘。
  *
  * 与 `compactAgentMessages('quick')` 的区别是改哪一份：那个改的是一次请求即将发送的
- * 历史（不落盘、随请求结束消失），这个改的是会话文件本身——所以它能在用户还没按下
+ * 历史（不落盘、随请求结束消失），这个改的是会话快照本身——所以它能在用户还没按下
  * 发送时就把上下文降下来，下一轮请求不必再为膨胀的历史付费。
  *
  * `quick` 只做本地清理（工具过程聚合成一条占位调用、思考与媒体清掉），不调用模型、
@@ -186,10 +186,10 @@ export function compactContextResult(snapshot: AgentRuntimeSnapshot, result: Com
  *
  * 一次调用最多两步、只写一次盘：给了 `modelAboveTokens` 时先暂存快速压缩的结果，估算
  * 仍高于那个数才接着做模型压缩，两次都在内存里算完，最后 `loadSnapshot` + `saveCurrent`
- * 各一次。中途任何一步失败、被取消、或 `shouldApply` 说不该动手，整体放弃——会话文件
+ * 各一次。中途任何一步失败、被取消、或 `shouldApply` 说不该动手，整体放弃——会话快照
  * 与内存快照都保持原样，调用方不会拿到「压了一半」的历史。
  *
- * 调用方必须已经独占这条会话（持有 turn lease）：这里会直接覆盖会话文件。
+ * 调用方必须已经独占这条会话（持有 turn lease）：这里会直接覆盖会话快照。
  */
 export async function compactIdleSessionHistory(input: {
   agent: AgentRuntime;
@@ -315,7 +315,7 @@ export async function compactIdleSessionHistory(input: {
   const savedTokens = Math.max(0, beforeTokens - afterTokens);
   const summary = { savedTokens, beforeTokens, afterTokens, appliedModes };
 
-  // 最终提交前的第二道核对。放在写盘之前：此刻放弃，会话文件与内存快照都还是原来的，
+  // 最终提交前的第二道核对。放在写盘之前：此刻放弃，会话快照与内存快照都还是原来的，
   // 调用方拿到的是一句老实话（`changed`），而不是「压了但压错了版本」。
   if (input.shouldApply?.() === false) return { status: 'skipped', reason: 'changed' };
   // 估算没变小就别写盘：报「压过了」会让插件的阈值判断按一个假的 afterTokens 往下走，
@@ -334,7 +334,7 @@ export async function compactIdleSessionHistory(input: {
         preserveTitle: true,
         ...(conversationMessages ? { conversationMessages } : {}),
       });
-      if (!saved) throw new Error('压缩结果没能写入会话文件，已保留原历史');
+      if (!saved) throw new Error('压缩结果没能写入会话快照，已保留原历史');
     } catch (error) {
       agent.loadSnapshot(snapshot);
       throw error;

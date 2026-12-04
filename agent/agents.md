@@ -23,17 +23,14 @@
 
 ## 压缩
 
-| 入口                                                         | 行为                                       |
-| ------------------------------------------------------------ | ------------------------------------------ |
-| `/compact`、桌面快速压缩、`mica compact --tool-results-only` | 本地模式清理本地 session；设置 `MICA_SESSION_SERVICE_URL` 时桌面和 CLI 快速压缩走云端 lease/compact，禁止回落本地 |
-| `/compact llm`、`mica compact --session`                     | 模型摘要 checkpoint，会重写历史            |
-| `--prune-only`                                               | 本地清理，无可清理内容时可丢最早轮次       |
+| 入口 | 行为 |
+| --- | --- |
+| 桌面 `/compact`、会话菜单「压缩」 | 同一个存储无关动作：先聚合工具过程、清思考与媒体，仍超过阈值时再生成 checkpoint 摘要 |
+| `mica compact --session` | 同一套压缩内核；本地/云端选择只发生在 SessionController / 数据协议层 |
+| `--tool-results-only`、`--prune-only` | CLI 的窄化子命令，分别只清工具结果或只做 prune；不产生另一套 UI 语义 |
 
 - 快速压缩（`toolResultsOnly`）只动「压缩区」（受保护区之前的历史）：工具调用与结果聚合成一对 `call_id: mica_compact` 的占位消息，参数为 `{}`，说明文本形如 `[Mica compact] Placeholder for 42 collapsed tool calls (not a real result): read_file × 18, bash × 12, …; re-run or re-read if needed.`；压缩区的思考（Responses `reasoning` 条目、Chat `reasoning_content`）一律丢弃——call_id 全变了，留着就是无效引用。
-- 会话压缩是官方插件 `plugins/session-compact/`，会话菜单提供快速压缩、快速压缩（强力）和模型压缩，不再提供手动交接并压缩。普通快速压缩只清空所有工具结果，强力档沿用原来的工具过程聚合逻辑。模型配置变更后下一次发送前仍走原快速清理。用量达到阈值时自动流程仍单独确认交接，关闭、超时或选择自己处理会继续原任务：
-  - 普通快速压缩 → `agent.compactIdleHistory({ mode: 'quick', clearToolResultsOnly: true })`；逐条清理工具结果，不改调用配对或非工具结果消息。
-  - 快速压缩（强力） → `agent.compactIdleHistory({ mode: 'quick' })`，与 `/compact` 同一条实现（`toolResultsOnly`）：工具过程聚合成一条占位调用、思考与媒体清掉，用户与助手的正文原样保留、顺序不变。不调模型；压完这一区的工具过程不再能原样重放（只剩工具名与次数），要细节就重新读文件、重跑命令。
-  - 模型压缩 → `agent.compactIdleHistory({ mode: 'model', summarize })`，历史折成 checkpoint 摘要 + 最近几轮。摘要请求只带用户与助手的对话（`summaryInput: 'dialogue'`：工具调用、工具结果、思考都不进摘要输入，它们占九成篇幅却不进结论），走清单 `llm`（「压缩摘要模型」面板）：默认复用当前会话模型，也能换成更便宜的独立接口，失败自动降级；插件只决定「谁写这段摘要」，分段、预算与截断仍归内核的 `CompactionService`。
+- 会话压缩是官方插件 `plugins/session-compact/`，会话菜单和桌面 `/compact` 都只有一个「压缩」入口。它调用 `agent.compactIdleHistory({ mode: 'quick', modelAboveTokens, summarize? })`：第一阶段聚合工具过程、清思考与媒体，估算仍高于阈值才在同一事务里生成 checkpoint 摘要。摘要请求只带用户与助手的对话（`summaryInput: 'dialogue'`）；插件自己的摘要模型没配置时由宿主摘要子代理兜底。插件和 UI 都不知道本地 SQLite 或云端 Session Service 的存在，存储选择只在数据协议层完成。
 - 轮次之外的压缩会改写已落盘的会话历史（`compactIdleSessionHistory`：拿到 turn lease → 压内存里的快照 → 根据当前压缩结果生成 `conversationMessages`，连同 notice 落盘）。界面完整展示当前持久化记录，模型压缩后旧历史会随之变为摘要加最近几轮，不另外保留永不变化的原始展示历史。会话正忙（这一轮在跑、另一个进程持有 lease）时宿主回 `busy`，插件只提示「等这一轮结束再压」，不排队、不插进正在跑的请求。
 - 交接请求与完成后的“继续”分别由输入框上的 Ask 卡确认。交接到压缩提交期间，`withMaintenance({ scope: 'input' })` 暂缓客户端发送，停止与撤回仍可用。每次操作绑定当前会话与交接正文，压缩在同一 lease 内暂存快速清理与按需模型摘要，保存成功才计数和备份。重启后丢弃在途确认；“继续”用 `ifIdle` 及 `shouldSubmit` 再查历史和排队状态。
 - 这条通路整段跑在宿主的**维护窗口**里（`runAppServer` 的 `runIdleTask` → `runMaintenance({ reason: 'compaction', label: '压缩' })`）：客户端把这几秒的发送留在排队行里（`waitingFor: 'maintenance'`），压完再补发；窗口在 `active: false` **之前**补一条 `historyReplaced`，页面先同步当前落盘的压缩记录再收排队那条，顺序不能反。

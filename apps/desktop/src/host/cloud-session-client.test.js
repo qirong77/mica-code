@@ -64,7 +64,7 @@ describe('cloud session client', () => {
   })
 
   it('uses a public HTTP mica-server URL directly and never sends plugin credentials', async () => {
-    const home = mkdtempSync(join(tmpdir(), 'mica-cloud-client-'))
+    const home = mkdtempSync(join(tmpdir(), 'mica-session-client-'))
     homes.push(home)
     mkdirSync(join(home, 'plugin-settings'))
     writeFileSync(join(home, 'plugin-settings', 'mica-server.json'), JSON.stringify({

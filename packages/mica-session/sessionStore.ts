@@ -3,8 +3,7 @@ import type { LiveTurnDisplay } from './liveTurn.js';
 import type { DisplayUsage } from '@packages/mica-context/contextUsage.js';
 import { randomUUID } from 'node:crypto';
 import type { Message } from '@earendil-works/pi-ai';
-import { basename, resolve } from 'node:path';
-import { resolveMicaHome } from '@packages/mica-config/brand.js';
+import { basename } from 'node:path';
 import { assertLocalSessionEdit } from '@packages/mica-config/machineIdentity.js';
 import { stripMediaPlaceholders } from '@packages/mica-common/promptText.js';
 import { PI_MESSAGE_FORMAT, PI_MESSAGE_FORMAT_ERROR } from '@packages/mica-common/messageFormat.js';
@@ -24,7 +23,6 @@ import {
   type ProviderProtocol,
 } from '@packages/mica-config/index.js';
 import {
-  databasePathForSessionDirectory,
   localSessionDatabasePath,
   openLocalSessionDatabase,
   statement,
@@ -42,7 +40,7 @@ export type PersistedRuntimeSnapshot = {
   /**
    * Per-session capability selection (skills / tools / MCP servers). Only used
    * when {@link capabilitiesCustomized} is true; otherwise the config defaults
-   * (`config.json` `capabilityDefaults`) apply at runtime.
+   * (the config document's `capabilityDefaults`) apply at runtime.
    */
   capabilitySelection?: CapabilitySelection;
   /**
@@ -55,7 +53,7 @@ export type PersistedRuntimeSnapshot = {
    * 插件在本会话里的持久状态：插件 id → 插件自己的 JSON。
    *
    * 属于会话而不进对话历史：compact 改不到它，所以插件能把长期有效的内容（会话
-   * 笔记、循环任务说明）留在 system prompt 里。缺失表示没有任何插件写过状态。
+   * 插件会话状态、循环任务说明）留在 system prompt 里。缺失表示没有任何插件写过状态。
    */
   pluginState?: Record<string, unknown>;
   /**
@@ -182,6 +180,7 @@ export type SessionSummary = {
 export type SessionStoreLike = {
   list(limit?: number): SessionSummary[];
   listRecent(limit?: number): SessionSummary[];
+  listChildren?(parentSessionId: string, limit?: number): SessionSummary[];
   listAllForUsage?(): PersistedSession[];
   load(id: string): PersistedSession | null;
   statSignature?(id: string): string | null;
@@ -202,8 +201,6 @@ export type SessionTurnLease = {
   release(): void;
 };
 
-/** Legacy path label kept for callers of the public API. No local store writes here. */
-export const SESSION_DIR = resolve(resolveMicaHome(), 'sessions');
 const UNTITLED_SESSION_TITLE = 'Untitled session';
 const METADATA = 'summary_json, awaiting_input, written_at, size_bytes, write_token';
 
@@ -254,6 +251,23 @@ export class SessionStore implements SessionStoreLike {
 
   listRecent(limit = 20): SessionSummary[] {
     return this.list(limit);
+  }
+
+  listChildren(parentSessionId: string, limit = 20): SessionSummary[] {
+    const parent = parentSessionId.trim();
+    if (!parent) return [];
+    const database = openLocalSessionDatabase(this.databasePath, false);
+    if (!database) return [];
+    const count = Math.max(1, Math.min(100, Math.trunc(limit)));
+    return statement(
+      database,
+      `SELECT summary_json FROM sessions
+       WHERE visible = 1 AND json_extract(summary_json, '$.parentSessionId') = ?
+       ORDER BY updated_at DESC, id LIMIT ?`,
+    )
+      .all(parent, count)
+      .map(readSummary)
+      .filter((summary) => summary !== null);
   }
 
   listMetadata(limit?: number): SessionMetadata[] {
@@ -489,9 +503,11 @@ export const micaSessionStore = {
   SessionStore,
 };
 
-/** Explicit directory arguments denote the old sessions directory under an alternate MICA_HOME. */
-export function acquireSessionTurnLease(sessionId: string, directory?: string): SessionTurnLease | null {
-  return acquireSqliteTurnLease(sessionId, databasePathForSessionDirectory(directory));
+export function acquireSessionTurnLease(
+  sessionId: string,
+  databasePath = localSessionDatabasePath(),
+): SessionTurnLease | null {
+  return acquireSqliteTurnLease(sessionId, databasePath);
 }
 
 function acquireSqliteTurnLease(sessionId: string, path: string): SessionTurnLease | null {

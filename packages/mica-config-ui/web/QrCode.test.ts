@@ -8,7 +8,7 @@ function coveredModules(path: string): number {
 
 describe('qrModules', () => {
   it('encodes to a square matrix with a finder pattern in the top-left corner', () => {
-    const modules = qrModules('https://mica.example.com/?t=0123456789abcdef');
+    const modules = qrModules('https://mica.example.com/?access=0123456789abcdef');
     expect(modules.length).toBeGreaterThanOrEqual(21);
     for (const row of modules) expect(row).toHaveLength(modules.length);
     // 左上角定位图案：第一行前 7 格全黑
@@ -19,7 +19,7 @@ describe('qrModules', () => {
   it('is deterministic and grows with the payload', () => {
     const short = qrModules('a');
     expect(qrModules('a')).toEqual(short);
-    const long = qrModules(`https://mica.example.com/?t=${'x'.repeat(200)}`);
+    const long = qrModules(`https://mica.example.com/?access=${'x'.repeat(200)}`);
     expect(long.length).toBeGreaterThan(short.length);
     expect(long).not.toEqual(short);
   });
@@ -27,7 +27,7 @@ describe('qrModules', () => {
 
 describe('qrPath', () => {
   it('covers exactly the dark modules, once each', () => {
-    const modules = qrModules('https://mica.example.com/?t=0123456789abcdef');
+    const modules = qrModules('https://mica.example.com/?access=0123456789abcdef');
     const dark = modules.flat().filter(Boolean).length;
     expect(coveredModules(qrPath(modules))).toBe(dark);
   });

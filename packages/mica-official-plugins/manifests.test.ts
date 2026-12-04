@@ -27,8 +27,6 @@ describe('official plugin manifests', () => {
         createAction: 'create-machine'
       },
     ]);
-    expect(officialPluginIds.has('cloud-sync')).toBe(false);
-    expect(officialPluginManifests.some(({ name }) => name === 'mica-cloud')).toBe(false);
   });
 
   it('declares a version, description and entry for every plugin', () => {
@@ -42,17 +40,5 @@ describe('official plugin manifests', () => {
 
   it('ships at least the todo plugin', () => {
     expect([...officialPluginIds]).toContain('todo');
-  });
-  it('does not register the removed task delivery plugin', () => {
-    expect(officialPluginIds.has('task-delivery')).toBe(false);
-  });
-  it('does not register the removed voice input plugin', () => {
-    expect(officialPluginIds.has('voice-input')).toBe(false);
-  });
-  it('does not register the removed context handoff plugin', () => {
-    expect(officialPluginIds.has('context-handoff')).toBe(false);
-  });
-  it('does not register the removed video plugin', () => {
-    expect(officialPluginIds.has('video')).toBe(false);
   });
 });

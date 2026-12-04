@@ -8,11 +8,6 @@ export function localSessionDatabasePath(home = resolveMicaHome()): string {
   return resolve(home, 'session.sqlite3');
 }
 
-/** Resolve the database for an alternate data home specified by its sessions directory. */
-export function databasePathForSessionDirectory(directory?: string): string {
-  return directory === undefined ? localSessionDatabasePath() : localSessionDatabasePath(dirname(resolve(directory)));
-}
-
 type SqliteValue = string | number | null;
 export type SqliteRow = Record<string, unknown>;
 type SqliteStatement = {
@@ -60,6 +55,26 @@ const SCHEMA = `
     at TEXT NOT NULL
   );
   CREATE INDEX IF NOT EXISTS session_writes_session ON session_writes(session_id, seq DESC);
+  CREATE TABLE IF NOT EXISTS account_usage (
+    id TEXT PRIMARY KEY NOT NULL,
+    occurred_at INTEGER NOT NULL,
+    model TEXT NOT NULL,
+    provider_id TEXT,
+    provider TEXT,
+    plugin_id TEXT NOT NULL,
+    purpose TEXT,
+    cwd TEXT,
+    input_tokens INTEGER NOT NULL,
+    cached_input_tokens INTEGER NOT NULL,
+    output_tokens INTEGER NOT NULL,
+    total_tokens INTEGER NOT NULL,
+    duration_ms INTEGER,
+    first_token_ms INTEGER,
+    response_wait_ms INTEGER,
+    generation_duration_ms INTEGER,
+    generation_output_tokens INTEGER
+  );
+  CREATE INDEX IF NOT EXISTS account_usage_occurred ON account_usage(occurred_at DESC, id);
 `;
 
 /** Keep runtime-specific built-ins out of static imports so both bundles can load this module. */

@@ -6,6 +6,7 @@ import {
   DEFAULT_ROLE_NAME,
   micaAgent,
   type AgentQueryContent,
+  type AgentQueryOptions,
   type AgentSnapshot,
   type AgentToolSchemas,
   type IAgent,
@@ -106,7 +107,7 @@ export type AgentRuntimeSnapshot = {
    * 插件在本会话里的持久状态：插件 id → 插件自己的 JSON。
    *
    * 内核不理解内容，只保证它跨 compact 存活、随 resume / fork 带回、新会话清空。
-   * 会话笔记是最早的用法，但它只是众多消费者之一。
+   * 插件会话状态是最早的用法，但它只是众多消费者之一。
    */
   pluginState?: PluginStateRecord;
   /** 插件设置的会话覆盖：插件 id → 只记改过的键。 */
@@ -171,6 +172,7 @@ export type InterruptedThinking = {
 };
 
 type AgentRunOptions = {
+  onAfterIterationInputQueued?: AgentQueryOptions['onAfterIterationInputQueued'];
   onIterationComplete?: () => AgentQueryContent | null | undefined | Promise<AgentQueryContent | null | undefined>;
   /** provider 层重试（零输出安全重发）每次触发前回调，供调用方展示重试状态。 */
   onRetry?: (info: { attempt: number; error: unknown; delayMs: number }) => void;
@@ -275,7 +277,7 @@ function usageObservation(record: AgentUsageRecord) {
 }
 
 /**
- * 默认能力来自 config.json，每次构建请求都会读到：短 TTL 摊掉读盘成本，但不会
+ * 默认能力来自统一配置文档，每次构建请求都会读到：短 TTL 摊掉读取成本，但不会
  * 把值长期钉在内存里，配置页改完默认值后面板很快就能看到新值。
  */
 const DEFAULT_CAPABILITIES_TTL_MS = 1000;
@@ -829,7 +831,7 @@ export class AgentRuntime {
       skills: this.availableSkills(),
       promptControls: controls,
     });
-    // 插件段落固定追加在最末：它们才是「每轮可能变」的内容（会话笔记、循环说明），
+    // 插件段落固定追加在最末：它们才是「每轮可能变」的内容（插件状态、循环说明），
     // 放在最后才不会让前面稳定的 system / AGENT.md / skills / context 跟着一起失效。
     const sections = this.promptSections.inspect(controls);
     const pluginPrompt = renderPluginPromptSections(sections);
@@ -1280,6 +1282,7 @@ export class AgentRuntime {
       const text = await this.observationScope.run(observed, () =>
         client.query(question, {
           signal,
+          onAfterIterationInputQueued: options.onAfterIterationInputQueued,
           shouldContinue: () => this.isCurrent(runId),
           maxTurns: options.maxTurns,
           onRequestStart: (info) => {
@@ -1568,7 +1571,7 @@ export class AgentRuntime {
     return role;
   }
 
-  /** 当前 config.json 里的新会话默认能力（读盘结果带短 TTL 缓存）。 */
+  /** 当前配置文档里的新会话默认能力（读取结果带短 TTL 缓存）。 */
   private resolveDefaultCapabilities(): CapabilitySelection {
     const now = Date.now();
     const cached = this.defaultCapabilitiesCache;

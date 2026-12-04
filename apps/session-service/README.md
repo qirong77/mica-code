@@ -112,6 +112,7 @@ key 形如 `^[a-z][a-z0-9-]{0,63}$`；单份文档序列化后上限 2 MB；每�
 ## 验证
 
 ```bash
+bun test apps/session-service
 bunx vitest run apps/session-service/src/http/server.test.ts
 bunx tsc --ignoreConfig --noEmit --strict --target ESNext --module ESNext --moduleResolution bundler \
   --types node,bun --skipLibCheck apps/session-service/src/main.ts \

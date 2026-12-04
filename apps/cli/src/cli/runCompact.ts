@@ -61,14 +61,14 @@ export async function runCompact(options: CompactCliOptions): Promise<CompactCli
   if (options.cwd) process.chdir(resolve(options.cwd));
   const disposeModelEffortContext = setupModelEffortContext();
   let agent: AgentRuntime | null = null;
+  let sessionController: SessionController | null = null;
   let lease: RuntimeTurnLease | null = null;
-  let release: (() => Promise<void>) | undefined;
   try {
     const needsModel = !options.pruneOnly && !options.toolResultsOnly;
     if (needsModel) await ensureCompactModelRule(micaConfig.get().model, options.signal);
     agent = new AgentRuntime({});
     let sessionCwd: string | null = null;
-    const sessionController = new SessionController({
+    sessionController = new SessionController({
       agent,
       // Restore the session directly without updating shared runtime config.
       config: { apply() {} },
@@ -78,16 +78,16 @@ export async function runCompact(options: CompactCliOptions): Promise<CompactCli
         },
       },
     });
-    lease = sessionController.cloud ? await sessionController.acquireRuntimeLease(options.sessionId, false) : sessionController.acquireTurnLease(options.sessionId);
-    if (lease && sessionController.cloud) release = () => sessionController.releaseRuntimeLease(lease);
+    const controller = sessionController;
+    lease = await sessionController.acquireRuntimeLease(options.sessionId, false);
     if (!lease) return { ok: false, sessionId: options.sessionId, code: 'error', error: '会话正忙，请在本轮结束后压缩' };
-    const resumed = sessionController.cloud ? await sessionController.resumeAsync(options.sessionId) : sessionController.resume(options.sessionId);
+    const resumed = await sessionController.resumeAsync(options.sessionId);
     if (!resumed.ok) {
       return { ok: false, sessionId: options.sessionId, code: 'error', error: resumed.message };
     }
     sessionCwd = resumed.session?.cwd ?? null;
     // 调用方未显式指定 --dir 时，把进程切回会话自己的工作目录，避免
-    // saveCurrent 把无关的 process.cwd() 覆盖进会话文件。
+    // saveCurrent 把无关的 process.cwd() 覆盖进会话快照。
     if (!options.cwd && sessionCwd) {
       try {
         process.chdir(resolve(sessionCwd));
@@ -172,9 +172,9 @@ export async function runCompact(options: CompactCliOptions): Promise<CompactCli
             startedAt,
             finishedAt: new Date().toISOString(),
           });
-          if (sessionController.cloud && usageRecord) {
+          if (usageRecord) {
             // Billing is independent of whether applying the summary succeeds.
-            for (const request of usageRecord.requests) await sessionController.cloud.client.recordAccountReceipt({
+            for (const request of usageRecord.requests) await controller.recordAccountReceipt({
               sessionId: options.sessionId, source:'helper', helperId:'compaction', idempotencyKey: request.usageId ?? `${startedAt}:${request.requestIndex}`,
               provider:request.provider, providerId:request.providerId, model:request.model, inputTokens:request.inputTokens,
               totalTokens:request.totalTokens,cachedInputTokens:request.cachedInputTokens,outputTokens:request.outputTokens,
@@ -250,10 +250,13 @@ export async function runCompact(options: CompactCliOptions): Promise<CompactCli
 
     options.signal?.throwIfAborted();
     try {
-      if (!sessionController.saveCurrent({ preserveTitle: true, turnState: 'completed', conversationMessages })) {
-        throw new Error('压缩结果没能写入会话文件');
+      if (!await sessionController.saveCurrentAsync({
+        preserveTitle: true,
+        turnState: 'completed',
+        conversationMessages,
+      })) {
+        throw new Error('压缩结果没能写入会话快照');
       }
-      if (sessionController.cloud) await sessionController.flushCloud();
     } catch (error) {
       agent.loadSnapshot(snapshot);
       throw error;
@@ -291,8 +294,7 @@ export async function runCompact(options: CompactCliOptions): Promise<CompactCli
       error: message,
     };
   } finally {
-    if (release) await release();
-    else lease?.release();
+    await sessionController?.releaseRuntimeLease(lease);
     disposeModelEffortContext();
   }
 }

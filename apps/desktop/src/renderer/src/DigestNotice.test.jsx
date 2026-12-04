@@ -149,24 +149,4 @@ describe('DigestNotice', () => {
     expect(css).toContain('animation-iteration-count: 1 !important')
   })
 
-  test('both probes reuse the production container and C is the selected default', () => {
-    const design = source('../../../.probe/digest-design/main.jsx')
-    const previous = source('../../../.probe/reply-digest/main.jsx')
-    for (const probe of [design, previous]) {
-      expect(probe).toContain(
-        "import { DigestNotice } from '../../src/renderer/src/DigestNotice.jsx'"
-      )
-      expect(probe).toContain('<DigestNotice')
-      expect(probe).not.toMatch(/<Collapse|chat-digest-card|chat-digest-mark/)
-    }
-    expect(design).toMatch(/variant:[\s\S]*?params\.get\('variant'\)\s*: 'c'/)
-    expect(design).toContain('已选 C · 可收起摘要')
-    expect(design).not.toContain('推荐 A')
-    expect(design).toContain('<DigestNotice status={digestStatus}>')
-    expect(design).toContain("get('status')")
-    expect(source('../../../.probe/digest-design/probe.css')).not.toContain(
-      'digest-design-collapse'
-    )
-    expect(previous).not.toContain('function DigestCard(')
-  })
 })

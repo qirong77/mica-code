@@ -117,4 +117,4 @@ bunx vitest run --project unit plugins/global-search/desktop.test.ts
 
 测试使用临时文件系统，覆盖中文与空格路径、文件夹和递归深度、隐藏及产物目录、符号链接、重叠根目录、权限异常 mock、扫描条目/目录/时间预算、查询排序及 80 条上限、缓存与并发去重、配置变更，以及全局最近记录的版本冲突重放、并发写入、30 条限制和范围校验。`launcher.test.ts` 用注入的 `spawn` 桩覆盖 `openEditor`：命令与参数（应用名取自设置、去掉 `.app` 后缀）、stderr 报错、范围外路径拒绝且不起进程、非 macOS 回落 `code`，以及 `search` 返回的 `editor.available`。无需构建或重启应用。
 
-`desktop.test.ts` 渲染真实共享 Arco 输入框并检查插件局部 CSS 合约：填满搜索行、继承字体、透明无边框、主题 placeholder，以及 hover / focus / disabled 不改变外观或尺寸；另外用 `buildRows` 固定行配对规则（每条结果 VS Code 行在前、没有应用时退回单行）。浏览器层叠与实际尺寸用 `apps/desktop/.probe/global-search/` 测量（运行方式见 `.probe/README.md`），包括 767px 以下触发的窄屏字号规则；探针不连接真实搜索或打开文件。
+`desktop.test.ts` 渲染真实共享 Arco 输入框并检查插件局部 CSS 合约：填满搜索行、继承字体、透明无边框、主题 placeholder，以及 hover / focus / disabled 不改变外观或尺寸；另外用 `buildRows` 固定行配对规则（每条结果 VS Code 行在前、没有应用时退回单行）。

@@ -5,16 +5,14 @@ import { acquireProcessLock } from '@packages/mica-common/processLock.js';
 
 /** Shared persistence for plugin-owned JSON; not tied to a session or a host. */
 export const PLUGIN_DATA_MAX_BYTES = 256 * 1024;
-/** Leave room for the RPC envelope within the mobile relay's 8 MiB limit. */
+/** Leave room for the transport envelope within the 8 MiB document payload limit. */
 export const PLUGIN_DOCUMENT_MAX_BYTES = 6 * 1024 * 1024;
 export const PLUGIN_DATA_FILE = 'data.json';
 
 export type PluginDataReadResult<T = unknown> = { value: T | null; version: string | null };
 export type PluginDataVersionResult = { version: string | null };
 export type PluginDataWriteOptions = { expectedVersion?: string | null };
-export type PluginDataWriteResult =
-  | { ok: true; version: string }
-  | { ok: false; conflict: true; error: string };
+export type PluginDataWriteResult = { ok: true; version: string } | { ok: false; conflict: true; error: string };
 /** The low-level host transport accepts unknown keys and validates before any IO. */
 export type PluginDataOptions = PluginDataWriteOptions & { key?: unknown };
 
@@ -36,7 +34,8 @@ export function isValidPluginId(pluginId: unknown): pluginId is string {
 export function isValidPluginDocumentKey(key: unknown): key is string {
   return (
     typeof key === 'string' &&
-    key.length >= 1 && key.length <= 128 &&
+    key.length >= 1 &&
+    key.length <= 128 &&
     /^[a-z0-9]/i.test(key) &&
     !/[^a-z0-9._-]/i.test(key) &&
     !key.includes('..')
@@ -133,7 +132,9 @@ function readFile<T>(file: string, options: PluginDataOptions): PluginDataReadRe
 
 /** Versions hash raw file bytes, including the trailing newline; no schema interpretation. */
 export function readPluginData<T = unknown>(
-  home: unknown, pluginId: unknown, options: PluginDataOptions = {},
+  home: unknown,
+  pluginId: unknown,
+  options: PluginDataOptions = {},
 ): PluginDataReadResult<T> {
   const file = hasDocumentKey(options) ? dataPath(home, pluginId, options) : pluginDataPath(home, pluginId);
   return file ? readFile<T>(file, options) : { value: null, version: null };
@@ -141,7 +142,9 @@ export function readPluginData<T = unknown>(
 
 /** Only the content hash crosses the host boundary; corrupt JSON still fails explicitly. */
 export function readPluginDataVersion(
-  home: unknown, pluginId: unknown, options: PluginDataOptions = {},
+  home: unknown,
+  pluginId: unknown,
+  options: PluginDataOptions = {},
 ): PluginDataVersionResult {
   const file = dataPath(home, pluginId, options);
   try {
@@ -157,7 +160,10 @@ export function readPluginDataVersion(
 
 /** Optional CAS and atomic rename share the same cross-process lock in every host. */
 export function writePluginData(
-  home: unknown, pluginId: unknown, value: unknown, options: PluginDataOptions = {},
+  home: unknown,
+  pluginId: unknown,
+  value: unknown,
+  options: PluginDataOptions = {},
 ): PluginDataWriteResult {
   const file = dataPath(home, pluginId, options);
   const encoded = encodePluginData(value, options);

@@ -33,6 +33,8 @@ const receipt: AgentUsageRecord = {
   durationMs: 2.5,
   firstTokenMs: 1,
   responseWaitMs: 1.5,
+  generationDurationMs: 2,
+  generationOutputTokens: 4,
 };
 const assistant = (content: AssistantMessage['content'], extra: Partial<AssistantMessage> = {}): AssistantMessage => ({
   role: 'assistant',
@@ -183,7 +185,18 @@ describe('cloud session codec', () => {
     expect(bundle.messages.every((message) => !('id' in message))).toBe(true);
     expect(JSON.stringify(bundle.messages)).not.toContain('main-1');
     expect(bundle.usage).toMatchObject([
-      { idempotencyKey: 'main-1', totalTokens: 14, reasoningTokens: 1, durationMs: 3 },
+      {
+        idempotencyKey: 'main-1',
+        source: 'session',
+        providerId: 'openai',
+        totalTokens: 14,
+        reasoningTokens: 1,
+        durationMs: 3,
+        firstTokenMs: 1,
+        responseWaitMs: 1.5,
+        generationDurationMs: 2,
+        generationOutputTokens: 4,
+      },
     ]);
     expect(put).toHaveBeenCalledExactlyOnceWith(Buffer.from([0, 255, 1, 128]));
     expect(bundle.messages.flatMap((message) => message.parts)).toContainEqual({
@@ -374,7 +387,14 @@ describe('cloud session codec', () => {
     ];
     const bundle = await encodeCloudSession(source, put);
     expect(bundle.usage).toMatchObject([
-      { idempotencyKey: 'plugin-1', totalTokens: 15, metadata: { task: { pluginId: 'example' } } },
+      {
+        idempotencyKey: 'plugin-1',
+        source: 'plugin',
+        pluginId: 'example',
+        taskId: 'plugin-task',
+        totalTokens: 15,
+        metadata: { task: { pluginId: 'example' } },
+      },
     ]);
     expect(bundle.usage[0]?.metadata.task).not.toHaveProperty('requests');
     const restored = (await decodeCloudSession(serviceDetail(bundle), get)).snapshot;

@@ -87,7 +87,7 @@ export function usePluginEntries() {
               // 位置是清单说了算的呈现选择：`header` 走顶栏，其余一律按侧栏一行画
               placement: plugin.desktopEntry.placement === 'header' ? 'header' : 'sidebar',
               icon: plugin.icon,
-              // 卡片宽度可以由插件模块声明（`export const card = { width }`）：笔记、
+              // 卡片宽度可以由插件模块声明（`export const card = { width }`）：插件、
               // 表格这类内容在 320px 里放不下，宿主只负责把数值夹到合理范围。
               cardWidth: clampCardWidth(module?.card?.width),
               module,

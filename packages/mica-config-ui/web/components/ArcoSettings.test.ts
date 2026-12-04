@@ -159,7 +159,7 @@ describe('Arco 配置页试验', () => {
       const html = renderToStaticMarkup(
         createElement(ArcoAction, {
           iconOnly: true,
-          'aria-label': '会话笔记',
+          'aria-label': '项目说明',
           'aria-pressed': active,
           'aria-expanded': active,
           className: 'grid size-6 place-items-center',
@@ -169,7 +169,7 @@ describe('Arco 配置页试验', () => {
       expect(html).toContain('arco-btn-icon-only');
       expect(html).toContain(`arco-btn-${active ? 'secondary' : 'text'}`);
       expect(html).toContain('grid size-6 place-items-center');
-      expect(html).toContain('aria-label="会话笔记"');
+      expect(html).toContain('aria-label="项目说明"');
       expect(html).not.toMatch(/\siconOnly=/);
     }
   });

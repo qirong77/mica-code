@@ -33,10 +33,11 @@ describe('toolStepSummary', () => {
 })
 
 describe('toolDisplayName', () => {
-  it('labels Agent variants', () => {
-    expect(toolDisplayName({ tool: 'agent', input: {} })).toBe('Subagent')
-    expect(toolDisplayName({ tool: 'agent', input: { operation: 'run_many' } })).toBe('Subagents')
-    expect(toolDisplayName({ tool: 'agent', input: { operation: 'read' } })).toBe('Subagent · read')
+  it('labels the current subagent protocol tools', () => {
+    expect(toolDisplayName({ tool: 'subagent_drive', input: {} })).toBe('Drive subagent')
+    expect(toolDisplayName({ tool: 'subagent_inspect', input: {} })).toBe('Inspect subagent')
+    expect(toolDisplayName({ tool: 'subagent_wait', input: {} })).toBe('Wait for subagent')
+    expect(toolDisplayName({ tool: 'subagent_stop', input: {} })).toBe('Stop subagent')
   })
 
   it('falls back to the shared tool label', () => {

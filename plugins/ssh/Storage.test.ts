@@ -23,7 +23,6 @@ vi.mock('node:fs', async (original) => {
     }),
   };
 });
-
 let dir: string;
 beforeEach(() => {
   dir = fs.mkdtempSync(join(tmpdir(), 'mica-ssh-storage-'));
@@ -37,7 +36,6 @@ afterEach(() => {
   fault.rename = false;
   fs.rmSync(dir, { recursive: true, force: true });
 });
-
 const host = upsertHost(emptyData(), {
   id: 'test',
   host: 'example.invalid',
@@ -160,17 +158,4 @@ it('SSH waits for another writer and applies its change to the latest data', asy
   release();
   await expect(pending).resolves.toBe('saved');
   expect(readData(file).hosts.map((entry) => entry.id)).toEqual(['test', 'second']);
-});
-
-it('keeps the existing recognized legacy schedule import without dropping stages', () => {
-  const file = join(dir, 'data.json');
-  fs.writeFileSync(
-    file,
-    JSON.stringify({
-      version: 1,
-      plans: [{ name: 'plan', stages: [{ id: 'stage', name: 'stage', start: '2026-11-01' }] }],
-    }),
-    'utf8',
-  );
-  expect(readScheduleData(file).tasks).toMatchObject([{ id: 'stage', name: 'plan · stage' }]);
 });

@@ -85,6 +85,39 @@ describe('cloud chat session reader', () => {
     expect(calls).toEqual(['history:cloud-fast', 'meta:cloud-fast'])
   })
 
+  it('drops the short-lived snapshot after the host replaces session history', async () => {
+    process.env.MICA_SESSION_SERVICE_URL = 'https://cloud.example.test'
+    let historyReads = 0
+    let content = 'before'
+    const client = {
+      history: async (id) => {
+        historyReads += 1
+        return { id, messages: [] }
+      },
+      meta: async (id) => ({ id, providerId: 'p', model: 'm', effort: 'high', role: 'default', cwd: '/' }),
+      objectGet: async () => new Uint8Array()
+    }
+    const read = createChatSessionRead({
+      cloudClient: client,
+      decode: async (detail) => ({
+        version: 1, id: detail.id, title: 'Cloud', cwd: '/', createdAt: new Date(1).toISOString(),
+        updatedAt: new Date(2).toISOString(), turnState: 'completed',
+        snapshot: {
+          messages: [], conversationMessages: [{ role: 'assistant', content }],
+          providerId: 'p', protocol: 'openai_responses', model: 'm', effort: 'high', role: 'default'
+        }
+      })
+    })
+
+    await expect(read('cloud-1')).resolves.toMatchObject({ history: [{ text: 'before' }] })
+    await expect(read('cloud-1')).resolves.toMatchObject({ history: [{ text: 'before' }] })
+    expect(historyReads).toBe(1)
+    content = 'after'
+    read.invalidate('cloud-1')
+    await expect(read('cloud-1')).resolves.toMatchObject({ history: [{ text: 'after' }] })
+    expect(historyReads).toBe(2)
+  })
+
   it('selects cloud sessions from mica-server settings when no environment URL is present', async () => {
     const home = mkdtempSync(join(tmpdir(), 'mica-desktop-cloud-selection-'))
     const originalFetch = globalThis.fetch

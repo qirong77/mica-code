@@ -10,7 +10,14 @@ import {
 } from 'fs'
 import { tmpdir } from 'os'
 import path from 'path'
-import { flushLogs, logger, readPerformanceSummary, readPerformanceSummaryAsync, startMemorySampler, stats } from './log.js'
+import {
+  flushLogs,
+  logger,
+  readPerformanceSummary,
+  readPerformanceSummaryAsync,
+  startMemorySampler,
+  stats
+} from './log.js'
 
 let dir = ''
 const originalLogDir = process.env.MICA_LOG_DIR
@@ -147,7 +154,13 @@ describe('log writer', () => {
   })
 
   it('samples process memory with the scene the caller provides', () => {
-    const stop = startMemorySampler({ host: 'app-server', describe: () => ({ session: 'sess-1' }) })
+    const stop = startMemorySampler({
+      host: 'app-server',
+      describe: () => ({ session: 'sess-1' }),
+      // 并行跑整个桌面套件时进程 RSS 可能越过默认 1 GB 尖峰线；这个用例只验证采样投影，
+      // 不把同一采样产生的 warn 事件当成用户耗时事件。
+      spikeRssMB: Number.MAX_SAFE_INTEGER
+    })
     stop()
     flushLogs()
 

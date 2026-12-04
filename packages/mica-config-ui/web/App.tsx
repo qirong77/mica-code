@@ -125,7 +125,7 @@ function readInitialSection(): ConfigWebAppSection {
   return isSectionAvailable(candidate) ? (candidate as ConfigWebAppSection) : 'config';
 }
 
-/** 深链里的插件详情（`?section=plugins&plugin=memory`）：只认非空字符串，存在性由插件页判断。 */
+/** 深链里的插件详情（`?section=plugins&plugin=<id>`）：只认非空字符串，存在性由插件页判断。 */
 function readInitialPluginId(): string | null {
   const candidate = new URLSearchParams(window.location.search).get('plugin');
   return candidate ? candidate : null;

@@ -37,6 +37,12 @@ vi.mock('@packages/mica-config/index.js', async (importOriginal) => {
       resetSessionModelDefaults: () => testConfig,
       prepareSessionModelDefaults: async () => testConfig,
       assertValid: () => {},
+      readCapabilityDefaults: () => ({
+        version: 1,
+        disabledSkills: [],
+        disabledTools: [],
+        disabledMcpServers: [],
+      }),
       getModelRule: (_model: string, provider?: { protocol?: string }) => ({ contextSize: provider?.protocol ? 400_000 : 131_072 }),
     },
   };

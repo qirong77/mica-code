@@ -55,12 +55,10 @@ function parseAddress(value: unknown): URL | null {
 }
 
 /**
- * 宽松解析一条**入口链接**：允许省略协议，端口缺省时跟协议（https 就是 443）。
+ * 宽松解析一条**页面入口**：允许省略协议，端口缺省时跟协议（https 就是 443）。
  *
- * 和 `normalizeRuntimeAddress` 的区别是它不补 8787、也不丢路径与查询串——一条中转机
- * 链接（`https://mica.qirong77.com/?t=…&session=…`）本身就是「要打开的那一页」，
- * 把查询串抹掉就等于把凭据抹掉。省协议时按主机名猜：IP / localhost / `.local` 当内网
- * 用 http，其余域名用 https。
+ * 和 `normalizeRuntimeAddress` 的区别是它不补 8787、也不丢路径与查询串。省协议时按
+ * 主机名猜：IP / localhost / `.local` 当内网用 http，其余域名用 https。
  */
 function parseEntryAddress(input: unknown): URL | null {
   const raw = String(input ?? '').trim();
@@ -70,10 +68,7 @@ function parseEntryAddress(input: unknown): URL | null {
     const authority = raw.split(/[/?#]/)[0] ?? '';
     const host = authority.split(':')[0] ?? '';
     const internal =
-      /^\d{1,3}(\.\d{1,3}){3}$/.test(host) ||
-      host === 'localhost' ||
-      host.endsWith('.local') ||
-      bareIpv6(host);
+      /^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host === 'localhost' || host.endsWith('.local') || bareIpv6(host);
     candidate = `${internal ? 'http' : 'https'}://${raw}`;
   }
   const url = parseAddress(candidate);
@@ -83,22 +78,10 @@ function parseEntryAddress(input: unknown): URL | null {
 }
 
 /**
- * 入口链接里的中转机令牌（`?t=…`）。不是这种链接就返回 null。
- *
- * 约定来自 mobile-relay：那个插件把「本机」借出去的凭据就是这个查询参数，
- * 链接本身就是凭据，所以只认它、不另立一套。
- */
-export function relayTokenOf(input: unknown): string | null {
-  const url = parseEntryAddress(input);
-  const token = url?.searchParams.get('t')?.trim();
-  return token ? token : null;
-}
-
-/**
  * 规范一条**可打开的入口地址**：保留路径与查询串，缺协议时补上，端口缺省不动。
  *
  * 运行时直连地址仍然走 `normalizeRuntimeAddress`（补 8787、丢路径）——两者语义不同，
- * 混用会把 `https://host/?t=…` 改成 `https://host:8787`，那是一个连不上的地址。
+ * 混用会把普通网页改成一个不存在的运行时地址。
  */
 export function normalizeEntryAddress(input: unknown): string | null {
   const url = parseEntryAddress(input);

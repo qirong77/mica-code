@@ -20,7 +20,7 @@ export function createCompletedRunCache({ maxRuns = 40, maxChars = 16 * 1024 * 1
     set(key, value) {
       remove(key)
       const weight = textSize(value)
-      // 单份超预算时不留副本；读取历史仍走会话文件，不截断用户内容。
+      // 单份超预算时不留副本；读取历史仍走会话快照，不截断用户内容。
       if (weight > maxChars) return
       while (values.size && (values.size >= maxRuns || chars + weight > maxChars)) {
         remove(values.keys().next().value)

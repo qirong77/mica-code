@@ -8,8 +8,7 @@ import { Launcher, buildRows } from './desktop.jsx';
 const css = readFileSync(new URL('./desktop.css', import.meta.url), 'utf8');
 const inputSelector = '.global-search .global-search-input.arco-input';
 
-// These assertions pin the plugin's local CSS contract; browser cascade and geometry
-// are measured with the real shared controls in apps/desktop/.probe/global-search.
+// These assertions pin the plugin's local CSS contract alongside the real shared controls.
 function declarations(selector: string): Record<string, string> {
   const start = css.indexOf(`${selector} {`);
   expect(start, `missing local rule: ${selector}`).toBeGreaterThanOrEqual(0);

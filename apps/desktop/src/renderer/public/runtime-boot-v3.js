@@ -2,8 +2,6 @@
 ;(function startRuntimeRequests() {
   if (window.__micaRuntimeBootV3 || window.mica) return
   if (location.protocol !== 'http:' && location.protocol !== 'https:') return
-  if (new URLSearchParams(location.search).get('quick-buttons-demo') === '1') return
-
   // 即使主模块还没加载，失败也立即被接住；由 transport 原样处理状态和异常。
   function fetchEarly(url, options) {
     const controller = new AbortController()

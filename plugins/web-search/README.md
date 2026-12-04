@@ -13,7 +13,7 @@
 
 配置页 Plugins → Web Search，或 `$MICA_HOME/plugin-settings/web-search.json`。
 
-搜索配置只读这里；`config.json` 里的 `searxngUrl` 不再读取，改它也不会生效。
+搜索配置只读插件设置。
 
 | 项       | 默认 | 说明                                                       |
 | -------- | ---- | ---------------------------------------------------------- |

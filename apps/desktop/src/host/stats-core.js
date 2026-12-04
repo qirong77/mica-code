@@ -199,7 +199,7 @@ function withSource(event, source, extra = {}) {
 }
 
 /**
- * 把一个会话文件解析成「元信息 + 用量事件」。事件仍带完整字段（子代理/插件来源、请求
+ * 把一个会话快照解析成「元信息 + 用量事件」。事件仍带完整字段（子代理/插件来源、请求
  * 时间、身份），调用方决定怎么聚合：扫描器按本地日压缩，详情视图按原始记录展示。
  *
  * 结构不完整的文件返回 null（没有可用的创建/更新时间）。
@@ -242,7 +242,7 @@ export function parseSessionEvents(raw) {
   // the source they belong to (delegation / plugin / built-in helper).
   //
   // 同一份数组里还躺着插件自己的模型请求（`origin: 'plugin'`，例如自动起标题、写
-  // commit message）与插件注册的子代理类型（memory-curator 整理、旁问线程）：它们
+  // commit message）与插件注册的子代理类型（旁问线程等）：它们
   // 同样是本会话的开销，但发起者不同，统计页要按来源分开呈现。
   const subagentEvents = []
   for (const record of subagentRecords) {
@@ -443,7 +443,7 @@ export function summarizeStatsSession(session, usageEvents) {
 }
 
 /**
- * 统计投影的压缩形态：会话行 + 该会话文件里的用量事件身份。
+ * 统计投影的压缩形态：会话行 + 该会话快照里的用量事件身份。
  *
  * `identities` 有两个用途，都不能省：扫描器靠它把老 fork 文件复制来的记录判给源会话，
  * 会话详情靠它判断某条原始记录归谁。
@@ -463,8 +463,8 @@ export const LEDGER_SESSION_TITLE = '一次性命令'
 /**
  * 把「无会话请求账本」聚成会话形状的行，一个工作目录一行。
  *
- * `mica commit` 这类一次性命令没有会话可写，用量只能记进账本（见 mica-web-shared 的
- * usage-ledger）。统计页把它当成一批来源为插件的用量：`ledger: true` 让它在「活跃会话」
+ * `mica commit` 这类一次性命令没有会话可写，用量会记成账号级 receipt。统计页把它
+ * 当成一批来源为插件的用量：`ledger: true` 让它在「活跃会话」
  * 与「按会话」里都不计为一条会话，但 token / 请求数照常进总量、模型与来源占比——否则
  * 「所有模型使用都在一个页面里」这句话就不成立。
  */

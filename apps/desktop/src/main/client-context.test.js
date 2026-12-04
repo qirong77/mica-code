@@ -11,7 +11,7 @@ const MAX_BODY_BYTES = 256 * 1024 + 4096
 const EVENT = { sender: {}, senderFrame: {} }
 
 function windowFixture(origin = ORIGIN) {
-  const frame = { url: `${origin}/?t=machine-a` }
+  const frame = { url: `${origin}/?session=one` }
   const sender = { mainFrame: frame, getURL: () => frame.url, isDestroyed: () => false }
   const state = {
     clientOrigin: origin,
@@ -54,7 +54,7 @@ async function rejected(handler, operation, payload, message) {
 
 test('exports the single native channel and authorizes registered top-level HTTP(S) senders', () => {
   assert.equal(CLIENT_CONTEXT_CHANNEL, 'mica:client-context')
-  for (const origin of [ORIGIN, 'https://relay.example']) {
+  for (const origin of [ORIGIN, 'https://remote.example']) {
     const { windows, event } = windowFixture(origin)
     assert.equal(isClientSenderAllowed(windows, event), true)
   }
@@ -302,7 +302,7 @@ test('runtime capabilities do not require data opt-in and return plain envelopes
     ['probe', { address: 'server:3210' }, { reachable: true }],
     ['open', { url: 'https://server.example/chat' }, { opened: true }],
     ['open', { url: 'http://server.example/chat' }, { opened: true }],
-    ['open-window', { url: 'https://relay.example/?t=machine&session=one' }, { opened: true }],
+    ['open-window', { url: 'https://remote.example/?session=one' }, { opened: true }],
     ['local', {}, { focused: true }],
     ['context', {}, { localHost: ORIGIN }]
   ]) {
@@ -315,7 +315,7 @@ test('runtime capabilities do not require data opt-in and return plain envelopes
     // 切换与回本机都落在发起请求的那个窗口上，所以 sender 事件一并交下去
     ['open', 'https://server.example/chat', EVENT],
     ['open', 'http://server.example/chat', EVENT],
-    ['openWindow', 'https://relay.example/?t=machine&session=one'],
+    ['openWindow', 'https://remote.example/?session=one'],
     ['local', EVENT],
     ['localHost']
   ])
@@ -379,7 +379,7 @@ test('requires a plain root object and strict JSON-compatible values', async () 
     new Date(),
     new Set(),
     new Uint8Array(1),
-    [,],
+    Array(1),
     Object.assign([], { extra: true })
   ]) {
     await rejected(handler, 'local', { value }, /Invalid JSON/)

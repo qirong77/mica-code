@@ -4,7 +4,13 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { micaConfig } from '@packages/mica-config/index.js';
 import * as micaAgent from '@packages/mica-agent/index.js';
-import { getPluginStatusRows, getPluginsDetails, setPluginEnabled, setPluginSettings, testPluginLlm } from './plugins.js';
+import {
+  getPluginStatusRows,
+  getPluginsDetails,
+  setPluginEnabled,
+  setPluginSettings,
+  testPluginLlm,
+} from './plugins.js';
 import { createPluginDataApi } from '@packages/mica-plugin/PluginData.js';
 
 const tempDirectories: string[] = [];
@@ -27,14 +33,19 @@ describe('getPluginsDetails', () => {
     const id = 'user.live-status';
     const pluginDir = join(process.env.MICA_HOME!, 'plugins', 'live-status');
     mkdirSync(pluginDir, { recursive: true });
-    writeFileSync(join(pluginDir, 'plugin.json'), JSON.stringify({
-      id: 'live-status', name: 'Live Status', version: '1.0.0',
-      status: [
-        { key: 'syncState', label: '进度', live: true },
-        { key: 'lastSyncResult', label: '最近结果', live: true },
-        { key: 'connectionState', label: '连接' },
-      ],
-    }));
+    writeFileSync(
+      join(pluginDir, 'plugin.json'),
+      JSON.stringify({
+        id: 'live-status',
+        name: 'Live Status',
+        version: '1.0.0',
+        status: [
+          { key: 'syncState', label: '进度', live: true },
+          { key: 'lastSyncResult', label: '最近结果', live: true },
+          { key: 'connectionState', label: '连接' },
+        ],
+      }),
+    );
     writeFileSync(join(pluginDir, 'index.js'), 'export default function setup() {}');
     const data = createPluginDataApi(process.env.MICA_HOME!, id);
     data.write({ connectionState: '已断开', syncState: '不从连接数据读进度' });
@@ -46,15 +57,18 @@ describe('getPluginsDetails', () => {
     });
     const rows = getPluginStatusRows(id);
     expect(rows).toEqual(getPluginsDetails().plugins.find((row) => row.id === id)?.status);
-    expect(rows).toEqual(expect.arrayContaining([
-      expect.objectContaining({ key: 'syncState', live: true, value: '正在上传 · 已处理 2 项' }),
-      expect.objectContaining({ key: 'lastSyncResult', value: '本轮已同步', tone: 'ok' }),
-      expect.objectContaining({ key: 'connectionState', value: '已断开' }),
-    ]));
+    expect(rows).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ key: 'syncState', live: true, value: '正在上传 · 已处理 2 项' }),
+        expect.objectContaining({ key: 'lastSyncResult', value: '本轮已同步', tone: 'ok' }),
+        expect.objectContaining({ key: 'connectionState', value: '已断开' }),
+      ]),
+    );
     expect(rows.some((row) => row.key === 'undeclared')).toBe(false);
-    data.documents.write('status', { syncState: { text: '旧的上传进度', expiresAt: Date.now() - 1, tone: 'ok' } });
+    data.documents.write('status', { deployState: { text: '旧的部署状态', expiresAt: Date.now() - 1, tone: 'ok' } });
     expect(getPluginStatusRows(id).find((row) => row.key === 'syncState')).toMatchObject({
-      value: null, tone: null,
+      value: null,
+      tone: null,
     });
     setPluginEnabled(id, false);
     expect(getPluginStatusRows(id)).toEqual([]);
@@ -65,10 +79,12 @@ describe('getPluginsDetails', () => {
     const save = (values: Record<string, unknown>) =>
       setPluginSettings('mica-server', values).plugins.find((row) => row.id === 'mica-server');
     expect(save({ serverUrl: '', machineName: '', token: 'discarded' })?.settings?.values).toEqual({
-      serverUrl: '', machineName: '',
+      serverUrl: '',
+      machineName: '',
     });
     expect(save({ serverUrl: 'https://sessions.example.test', machineName: 'Studio' })?.settings?.values).toEqual({
-      serverUrl: 'https://sessions.example.test', machineName: 'Studio',
+      serverUrl: 'https://sessions.example.test',
+      machineName: 'Studio',
     });
   });
 
@@ -105,12 +121,15 @@ describe('getPluginsDetails', () => {
   it('exposes composer controls only for bundled plugins that declare them', () => {
     const pluginDir = join(process.env.MICA_HOME!, 'plugins', 'composer');
     mkdirSync(pluginDir, { recursive: true });
-    writeFileSync(join(pluginDir, 'plugin.json'), JSON.stringify({
-      id: 'composer',
-      name: 'Composer',
-      version: '1.0.0',
-      desktop: { composer: true },
-    }));
+    writeFileSync(
+      join(pluginDir, 'plugin.json'),
+      JSON.stringify({
+        id: 'composer',
+        name: 'Composer',
+        version: '1.0.0',
+        desktop: { composer: true },
+      }),
+    );
     writeFileSync(join(pluginDir, 'index.js'), 'export default function setup() {}');
 
     const details = getPluginsDetails();
@@ -275,7 +294,7 @@ describe('getPluginsDetails', () => {
         main: 'index.js',
         status: [
           { key: 'link', label: '链接', type: 'link' },
-          { key: 'relay', label: '中转机', type: 'text' },
+          { key: 'service', label: '外部服务', type: 'text' },
           { key: 'missing', label: '没写过', type: 'text' },
         ],
       }),
@@ -284,13 +303,13 @@ describe('getPluginsDetails', () => {
     mkdirSync(dataDir, { recursive: true });
     writeFileSync(
       join(dataDir, 'data.json'),
-      JSON.stringify({ link: 'https://x.test/?t=a', relay: { text: '可达', tone: 'ok' } }),
+      JSON.stringify({ link: 'https://x.test/access?token=a', service: { text: '可达', tone: 'ok' } }),
     );
 
     const plugin = getPluginsDetails().plugins.find((entry) => entry.id === 'user.hello');
     expect(plugin?.status).toEqual([
-      { key: 'link', label: '链接', type: 'link', value: 'https://x.test/?t=a', tone: null },
-      { key: 'relay', label: '中转机', type: 'text', value: '可达', tone: 'ok' },
+      { key: 'link', label: '链接', type: 'link', value: 'https://x.test/access?token=a', tone: null },
+      { key: 'service', label: '外部服务', type: 'text', value: '可达', tone: 'ok' },
       // 插件还没上报：占位而不是隐藏，那一行本来就在声明里
       { key: 'missing', label: '没写过', type: 'text', value: null, tone: null },
     ]);
@@ -307,7 +326,7 @@ describe('getPluginsDetails', () => {
         name: 'Hello',
         version: '1.0.0',
         main: 'index.js',
-        status: [{ key: 'relay', label: '中转机', type: 'text' }],
+        status: [{ key: 'service', label: '外部服务', type: 'text' }],
       }),
     );
     const dataDir = join(process.env.MICA_HOME!, 'plugin-data', 'user.hello');
@@ -315,7 +334,7 @@ describe('getPluginsDetails', () => {
     writeFileSync(join(dataDir, 'data.json'), '{ 半截');
 
     expect(getPluginsDetails().plugins.find((entry) => entry.id === 'user.hello')?.status).toEqual([
-      { key: 'relay', label: '中转机', type: 'text', value: null, tone: null },
+      { key: 'service', label: '外部服务', type: 'text', value: null, tone: null },
     ]);
   });
 
@@ -329,7 +348,10 @@ describe('getPluginsDetails', () => {
       actions: [{ key: 'sync-page', label: '更新页面' }],
       status: [{ key: 'page', label: '页面版本', type: 'text' }],
     });
-    writePluginData({ page: { text: '落后', tone: 'warn' }, attention: { text: '手机端页面落后', action: 'sync-page' } });
+    writePluginData({
+      page: { text: '落后', tone: 'warn' },
+      attention: { text: '手机端页面落后', action: 'sync-page' },
+    });
 
     expect(getPluginsDetails().plugins.find((entry) => entry.id === 'user.hello')?.attention).toEqual({
       text: '手机端页面落后',

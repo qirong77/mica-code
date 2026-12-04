@@ -54,7 +54,7 @@ function DesktopDialogSlot() {
 document.body.classList.add('mica-arco-theme')
 
 // 编辑器在这里注册一次：设置页、会话详情和插件卡片（笔记）都读这一份。跟着设置页懒加载
-// 会让「还没打开过设置就点开笔记」拿到朴素文本域，再也不会切回 monaco。
+// 会让「还没打开过设置就点开插件页面」拿到朴素文本域，再也不会切回 monaco。
 setConfigWebEditor(LocalJsonEditor)
 import {
   currentThemePreference,
@@ -101,26 +101,7 @@ void import('./log-probe')
 
 // 页面在任何容器里都是同一份代码：window.mica 由 transport 适配层通过 HTTP + SSE
 // 建立（Electron 外壳只是装载同一个地址）。连不上运行时时给出可读提示，不要白屏。
-const quickButtonsDemo =
-  new URLSearchParams(window.location.search).get('quick-buttons-demo') === '1'
-
-// 外观验收页（`?quick-buttons-demo=1`）是纯静态的：只画按钮与预览卡片，不读会话、不发请求。
-// 它在 `ensureMicaApi()` 之前渲染，才能在静态服务下打开，也不会先闪一屏连不上运行时的提示。
-if (quickButtonsDemo) {
-  startup.setView('demo')
-  void import('./QuickButtonsPreviewDemo')
-    .then(({ default: Demo }) => {
-      createRoot(document.getElementById('root')).render(
-        <ErrorBoundary>
-          <Demo />
-        </ErrorBoundary>
-      )
-      dismissBootPlaceholder()
-    })
-    .catch((error) => renderBootError(error, true))
-}
-
-if (!quickButtonsDemo) {
+{
   // 在等待运行时环境与共享状态的同时加载对应页面；首次渲染仍必须等状态快照。
   const params = new URLSearchParams(window.location.search)
   // 编辑器窗口（`?editor=<路径>`）：外壳开的独立窗口，页面只画编辑器。
@@ -151,7 +132,9 @@ if (!quickButtonsDemo) {
   }
   void loadView(expectedView)
   const linkedSessionId = readAppUrl(window.location.search).sessionId
-  const previewEnabled = expectedView === 'app' && !isSharePath(window.location.pathname) &&
+  const previewEnabled =
+    expectedView === 'app' &&
+    !isSharePath(window.location.pathname) &&
     !isLoopbackRuntime(window.location.origin)
   const previewController = new AbortController()
   let initialPreview = null
@@ -219,12 +202,14 @@ if (!quickButtonsDemo) {
       ) : (
         <>
           <NotificationHost />
-          <module.default takeInitialPreview={(sessionId) => {
-            if (initialPreview?.sessionId !== sessionId) return null
-            const { pending } = initialPreview
-            initialPreview = null
-            return pending
-          }} />
+          <module.default
+            takeInitialPreview={(sessionId) => {
+              if (initialPreview?.sessionId !== sessionId) return null
+              const { pending } = initialPreview
+              initialPreview = null
+              return pending
+            }}
+          />
           <DesktopDialogSlot />
         </>
       )
@@ -286,7 +271,8 @@ function renderBootError(error, resourceFailure = false) {
   box.append(title, hint, detail)
   const retry = document.createElement('button')
   retry.type = 'button'
-  retry.className = 'mt-2 rounded-sm border border-line bg-panel-hi px-3 py-1 text-xs text-fg hover:bg-active'
+  retry.className =
+    'mt-2 rounded-sm border border-line bg-panel-hi px-3 py-1 text-xs text-fg hover:bg-active'
   retry.textContent = '重新加载'
   retry.addEventListener('click', () => window.location.reload())
   box.append(retry)

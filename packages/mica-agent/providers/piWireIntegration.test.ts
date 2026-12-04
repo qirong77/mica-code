@@ -387,45 +387,43 @@ describe('real SDK request policy', () => {
       { protocol, status: 400, code: 'request_read_error', message: '读取请求体失败，请检查连接后重试' },
       { protocol, status: 408, code: 'request_timeout', message: '读取请求体超时，请检查连接后重试' },
     ]),
-  )(
-    '$protocol retries codexgo $code with the same request body',
-    async ({ protocol, status, code, message }) => {
-      const wire = await server((response, index) => {
-        if (index === 0) {
-          response.writeHead(status, { 'content-type': 'application/json' });
-          response.end(
-            JSON.stringify({
-              error: { code, message, type: 'codexgo_error' },
-            }),
-          );
-        } else if (protocol === 'openai_responses') responses(response, false);
-        else chat(response, false);
-      });
-      const client = new PiModelClient({
-        model: 'wire-codexgo',
-        provider: { id: 'wire-codexgo', protocol, api_base: wire.url },
-        apiKey: 'local-test-key',
-        systemPrompt: 'test',
-        tools: false,
-      });
-      const retry = vi.fn();
-      const end = vi.fn();
-      await expect(client.query('question', { onRetry: retry, onRequestEnd: end })).resolves.toBe('after');
-      expect(wire.requests).toHaveLength(2);
-      expect(wire.requests[1]).toEqual(wire.requests[0]);
-      expect(retry).toHaveBeenCalledTimes(1);
-      expect(end).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ attempts: 2, outcome: 'completed' }));
-      expect(client.messages.filter((message) => message.role === 'assistant')).toHaveLength(1);
-    },
-  );
-
-  it.each([400, 503])('retries a real SDK HTTP %s failure like any other request failure', async (status) => {
+  )('$protocol retries codexgo $code with the same request body', async ({ protocol, status, code, message }) => {
     const wire = await server((response, index) => {
       if (index === 0) {
         response.writeHead(status, { 'content-type': 'application/json' });
         response.end(
           JSON.stringify({
-            error: { message: status === 503 ? 'overloaded' : 'invalid parameter', type: 'request_error' },
+            error: { code, message, type: 'codexgo_error' },
+          }),
+        );
+      } else if (protocol === 'openai_responses') responses(response, false);
+      else chat(response, false);
+    });
+    const client = new PiModelClient({
+      model: 'wire-codexgo',
+      provider: { id: 'wire-codexgo', protocol, api_base: wire.url },
+      apiKey: 'local-test-key',
+      systemPrompt: 'test',
+      tools: false,
+    });
+    const retry = vi.fn();
+    const end = vi.fn();
+    await expect(client.query('question', { onRetry: retry, onRequestEnd: end })).resolves.toBe('after');
+    expect(wire.requests).toHaveLength(2);
+    expect(wire.requests[1]).toEqual(wire.requests[0]);
+    expect(retry).toHaveBeenCalledTimes(1);
+    expect(end).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ attempts: 2, outcome: 'completed' }));
+    expect(client.messages.filter((message) => message.role === 'assistant')).toHaveLength(1);
+  });
+
+  it('retries a real SDK HTTP 503 failure', async () => {
+    const status = 503;
+    const wire = await server((response, index) => {
+      if (index === 0) {
+        response.writeHead(status, { 'content-type': 'application/json' });
+        response.end(
+          JSON.stringify({
+            error: { message: 'overloaded', type: 'request_error' },
           }),
         );
       } else chat(response, false);
@@ -444,6 +442,28 @@ describe('real SDK request policy', () => {
     expect(end).toHaveBeenCalledWith(expect.objectContaining({ attempts: 2, outcome: 'completed' }));
     expect(start).toHaveBeenCalledTimes(1);
     expect(end).toHaveBeenCalledTimes(1);
+  });
+
+  it('fails a deterministic real SDK HTTP 400 without replaying', async () => {
+    const wire = await server((response) => {
+      response.writeHead(400, { 'content-type': 'application/json' });
+      response.end(
+        JSON.stringify({
+          error: { message: 'invalid parameter', type: 'request_error' },
+        }),
+      );
+    });
+    const client = new PiModelClient({
+      model: 'wire-http',
+      provider: { id: 'wire-http', protocol: 'openai_chat_completions', api_base: wire.url },
+      apiKey: 'test-key',
+      systemPrompt: 'test',
+      tools: false,
+    });
+    const retry = vi.fn();
+    await expect(client.query('question', { onRetry: retry })).rejects.toThrow('invalid parameter');
+    expect(retry).not.toHaveBeenCalled();
+    expect(wire.requests).toHaveLength(1);
   });
 
   it('retries a top-level gateway body-read error after SDK error normalization', async () => {

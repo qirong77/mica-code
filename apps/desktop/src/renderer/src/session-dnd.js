@@ -72,7 +72,7 @@ export function resolveDrop({
   if (drag.kind === 'group') return resolveGroupDrop({ drag, section, groupId, groups, position })
   if (drag.parentSessionId) return null
   if (drag.id === targetId) return null
-  // 落到会话行正中 = 拖进这个会话。草稿还没落盘，没有可以挂父级的会话文件。
+  // 落到会话行正中 = 拖进这个会话。草稿还没落盘，没有可以挂父级的会话快照。
   if (position === 'into') {
     if (drag.kind !== 'session') return null
     if (descendantIds instanceof Set && descendantIds.has(targetId)) return null
@@ -100,7 +100,7 @@ export function resolveDrop({
  * 中间一半 = 嵌套 / 进入这一级，上下各四分之一 = 排到前面或后面。行高只有 24px，
  * 所以上下两条带子留得不宽：想把会话挂到另一条下面时，往行的中间放就行，不用按修饰键。
  *
- * `canNest` 由调用方判断（草稿没有会话文件、拖进自己的子树会成环、已经在里面了……），
+ * `canNest` 由调用方判断（草稿没有会话快照、拖进自己的子树会成环、已经在里面了……），
  * 这里只管纵向位置这一层，分组行与会话行共用同一套规则。
  */
 export function rowDropPosition({ ratio, canNest = true } = {}) {

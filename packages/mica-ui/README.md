@@ -40,7 +40,6 @@ micaUi.panels.status.connecting();
 - `hooks/`：UI 刷新和布局相关 hooks。
 - `primitives/`：通用基础 UI 组件。
 - `utils/`：输入解析和格式化工具函数。
-- `examples/`：开发示例入口（`example-task.tsx`）。
 - `agentTurnLogItems.tsx`：agent turn log 的展示项定义。
 - `types.ts`：UI 公开类型。
 - `theme.ts`：终端 UI 主题定义。

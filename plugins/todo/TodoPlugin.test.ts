@@ -103,7 +103,7 @@ describe('TodoPlugin', () => {
     expect(harness.rewrite([{ role: 'user', content: 'one-shot' }], { owner, sessionId: 'session-a' })).toBeNull();
   });
 
-  it('stores crash recovery in pluginState rather than todo-checkpoints', async () => {
+  it('stores crash recovery in pluginState', async () => {
     const harness = createTodoHarness(disposeCallbacks, true, { configDir: 'unused' });
     const owner = {};
     harness.setOwner(owner);

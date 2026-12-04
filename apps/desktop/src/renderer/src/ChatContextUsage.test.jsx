@@ -354,9 +354,9 @@ describe('卡片渲染', () => {
 
   test('读取中 / 失败 / 没有会话 id 都只是少一块数据，卡片照常可用', () => {
     expect(panel({ status: 'loading' })).toContain('正在读取上下文分析…')
-    const failed = panel({ status: 'error', error: '会话文件不存在' })
+    const failed = panel({ status: 'error', error: '会话不存在' })
     expect(failed).toContain('读不到上下文分析，重开卡片会重试。')
-    expect(failed).toContain('title="会话文件不存在"')
+    expect(failed).toContain('title="会话不存在"')
     expect(failed).toContain('13.8K / 786.4K')
     expect(panel({ status: 'none' })).toContain('没有会话 id')
   })

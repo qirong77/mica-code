@@ -1,11 +1,18 @@
 import { afterEach, beforeEach, expect, it, mock } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import {
+  SessionStore,
+  localSessionDatabasePath
+} from '../../../../packages/mica-session/sessionStore.ts'
+import { closeLocalSessionDatabase } from '../../../../packages/mica-session/localSqliteStore.ts'
+import { reloadConfig } from '../../../../packages/mica-config/configStore.ts'
+import { seedLocalSettings } from '../../../../packages/mica-config/localSettings.ts'
 import * as electron from '../server/electron-shim.js'
 
 /**
- * 归属守卫在运行入口上的行为：同步来的只读副本不能在本机被当成会话跑起来。
+ * 归属守卫在运行入口上的行为：外机会话不能在本机被当成可写会话跑起来。
  *
  * 整份用例不启动 app-server，也不碰真实 `~/.mica`：拒绝一侧守卫在起进程之前就返回了；
  * 放行一侧用空消息触发「消息内容为空」——那条检查排在守卫之后、spawn 之前，能证明守卫
@@ -21,9 +28,8 @@ mock.module('electron', () => electron)
 // 用带查询串的地址拿一份自己的 chat.js 实例：共用的那份 './chat.js' 可能已经被别的测试
 // 文件（带着它们自己的 mock）先导入过了，而 `mock.module` 只影响之后导入的模块。文件名
 // 排在 chat-restore.test.js 之后也是同一个原因——它假定自己是第一个导入 chat.js 的文件。
-const { registerChatIpc, disposeAllChatRuns, resolveCommitTarget } = await import(
-  './chat.js?session-origin-entries'
-)
+const { registerChatIpc, disposeAllChatRuns, resolveCommitTarget } =
+  await import('./chat.js?session-origin-entries')
 registerChatIpc()
 // 侧栏那组会话动作（删除 / 改层级 / 置顶）也归这里管：它们和 chat:* 共用同一套归属判定，
 // 放到一起才知道「哪几个入口被禁、哪几个本机元数据照常」。
@@ -32,41 +38,66 @@ registerStatsIpc()
 
 const invoke = electron.invokeChannel
 
-let home
+let home, store
 const previousHome = process.env.MICA_HOME
 const previousUserData = process.env.MICA_DESKTOP_USER_DATA
+const previousServiceUrl = process.env.MICA_SESSION_SERVICE_URL
 
 function writeSession(id, fields = {}) {
   const { snapshot, ...rest } = fields
-  writeFileSync(
-    join(home, 'sessions', `${id}.json`),
-    JSON.stringify(
-      {
-        version: 1,
-        id,
-        title: id,
-        createdAt: '2026-01-01T00:00:00.000Z',
-        updatedAt: '2026-01-01T00:00:00.000Z',
-        cwd: join(home, 'project'),
-        turnState: 'completed',
-        ...rest,
-        snapshot: { conversationMessages: [], messages: [], usageHistory: [], ...snapshot }
-      },
-      null,
-      2
-    )
-  )
+  store.save({
+    version: 1,
+    id,
+    title: id,
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+    cwd: join(home, 'project'),
+    turnState: 'completed',
+    ...rest,
+    snapshot: {
+      messageFormat: 'pi-ai-v1',
+      providerId: 'provider',
+      protocol: 'openai_responses',
+      model: 'model',
+      effort: 'medium',
+      role: 'default',
+      conversationMessages: [],
+      messages: [],
+      usageHistory: [],
+      ...snapshot
+    }
+  })
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   home = mkdtempSync(join(tmpdir(), 'mica-chat-foreign-'))
   process.env.MICA_HOME = home
+  process.env.MICA_SESSION_SERVICE_URL = ''
   // pin / 项目分组 / 排序都落在 userData：指到临时目录，别碰真实的那一份。
   process.env.MICA_DESKTOP_USER_DATA = join(home, 'user-data')
-  mkdirSync(join(home, 'sessions'), { recursive: true })
+  store = new SessionStore(localSessionDatabasePath(home))
+  seedLocalSettings(home, {
+    config: {
+      providers: [
+        {
+          id: 'provider',
+          protocol: 'openai_responses',
+          api_base: 'https://example.test/v1',
+          models: ['model']
+        }
+      ],
+      mcpServers: {}
+    }
+  })
+  await reloadConfig()
   writeFileSync(
     join(home, 'machine.json'),
-    JSON.stringify({ version: 1, id: LOCAL, name: 'this mac', createdAt: '2026-01-01T00:00:00.000Z' })
+    JSON.stringify({
+      version: 1,
+      id: LOCAL,
+      name: 'this mac',
+      createdAt: '2026-01-01T00:00:00.000Z'
+    })
   )
   writeSession('theirs', { originMachineId: REMOTE })
   writeSession('mine', { originMachineId: LOCAL })
@@ -79,13 +110,16 @@ afterEach(() => {
   else process.env.MICA_HOME = previousHome
   if (previousUserData === undefined) delete process.env.MICA_DESKTOP_USER_DATA
   else process.env.MICA_DESKTOP_USER_DATA = previousUserData
+  if (previousServiceUrl === undefined) delete process.env.MICA_SESSION_SERVICE_URL
+  else process.env.MICA_SESSION_SERVICE_URL = previousServiceUrl
+  closeLocalSessionDatabase(localSessionDatabasePath(home))
   rmSync(home, { recursive: true, force: true })
 })
 
-it('refuses to start a turn on a synced read-only copy and says where to continue', async () => {
+it('refuses to start a turn on a foreign session and says where to continue', async () => {
   const result = await invoke('chat:start', { id: 'tab', sessionId: 'theirs', prompt: 'hello' })
   expect(result).toMatchObject({ ok: false, code: 'foreign-session', originMachineId: REMOTE })
-  expect(result.error).toContain('只读副本')
+  expect(result.error).toContain('另一台电脑')
   expect(result.error).toContain('工作区')
   // 守卫排在「消息内容为空」之前：连空消息都轮不到校验就被挡下。
   expect(await invoke('chat:start', { id: 'tab', sessionId: 'theirs', prompt: '' })).toMatchObject({
@@ -127,26 +161,25 @@ it('still starts local sessions, including ones written before originMachineId',
   }
 })
 
-it('accepts sync progress and keeps a legacy session writable after a foreign display hint', async () => {
+it('keeps a legacy session without origin metadata writable', async () => {
   const plugin = bindSessionList()
   try {
-    plugin.api.progress({ direction: 'pull', count: 3 })
-    expect(await invoke('stats:session-sync-progress')).toEqual({ direction: 'pull', count: 3 })
-    expect(await invoke('chat:rename-session', { sessionId: 'legacy', title: 'renamed' }))
-      .toEqual({ ok: true, title: 'renamed' })
-    const saved = JSON.parse(readFileSync(join(home, 'sessions', 'legacy.json'), 'utf8'))
+    expect(await invoke('chat:rename-session', { sessionId: 'legacy', title: 'renamed' })).toEqual({
+      ok: true,
+      title: 'renamed'
+    })
+    const saved = store.load('legacy')
     expect(saved.originMachineId).toBeUndefined()
     expect(saved.sourceMachineId).toBeUndefined()
   } finally {
     plugin.dispose()
   }
-  expect(await invoke('stats:session-sync-progress')).toBeNull()
 })
 
-it('refuses the run-panel / plugin session entry for a read-only copy', async () => {
+it('refuses the run-panel / plugin session entry for a foreign session', async () => {
   const warm = await invoke('chat:warm', { id: 'tab', sessionId: 'theirs' })
   expect(warm.ok).toBe(false)
-  expect(warm.error).toContain('只读副本')
+  expect(warm.error).toContain('另一台电脑')
 
   const menu = await invoke('chat:session-menu-run', {
     pluginId: 'todo',
@@ -154,32 +187,24 @@ it('refuses the run-panel / plugin session entry for a read-only copy', async ()
     sessionId: 'theirs'
   })
   expect(menu.ok).toBe(false)
-  expect(menu.error).toContain('只读副本')
+  expect(menu.error).toContain('另一台电脑')
 })
 
-it('refuses to switch the working directory of a read-only copy', async () => {
+it('refuses to switch the working directory of a foreign session', async () => {
   const target = join(home, 'other-project')
   mkdirSync(target, { recursive: true })
   const result = await invoke('chat:set-cwd', { id: 'tab', sessionId: 'theirs', cwd: target })
   expect(result).toMatchObject({ ok: false, code: 'foreign-session' })
   // 盘上的 cwd 没被改写：拒绝发生在任何写入之前。
-  expect(JSON.parse(readFileSync(join(home, 'sessions', 'theirs.json'), 'utf8')).cwd).toBe(
-    join(home, 'project')
-  )
+  expect(store.load('theirs').cwd).toBe(join(home, 'project'))
   // 本机会话照常能换目录。
   const mine = await invoke('chat:set-cwd', { id: 'tab-mine', sessionId: 'mine', cwd: target })
   expect(mine).toEqual({ ok: true, cwd: target, persisted: true })
 })
 
-it('refuses to compact a read-only copy', async () => {
-  const result = await invoke('chat:compact', { sessionId: 'theirs', mode: 'model' })
-  expect(result).toMatchObject({ ok: false, code: 'foreign-session' })
-  expect(result.error).toContain('只读副本')
-})
-
-it('refuses to commit the working directory of a read-only copy', async () => {
+it('refuses to commit the working directory of a foreign session', async () => {
   // 页面现在同时带页签 id 与真会话 id（以前只塞页签 id，宿主认不出会话）。commit 只跑
-  // 本机 cwd 那个仓库，副本的 cwd 指向另一台电脑，必须在这里就停住。
+  // 本机 cwd 那个仓库，外机会话的 cwd 指向另一台电脑，必须在这里就停住。
   const result = await invoke('chat:commit', {
     commitId: 'commit-1',
     id: 'tab',
@@ -187,7 +212,7 @@ it('refuses to commit the working directory of a read-only copy', async () => {
     cwd: join(home, 'project')
   })
   expect(result).toMatchObject({ ok: false, code: 'foreign-session' })
-  expect(result.error).toContain('只读副本')
+  expect(result.error).toContain('另一台电脑')
 })
 
 it('refuses a commit payload from an old window instead of treating it as a draft', async () => {
@@ -212,7 +237,7 @@ it('refuses a commit payload from an old window instead of treating it as a draf
 })
 
 it('pins the commit to the session that owns the directory', async () => {
-  // 会话文件里的 cwd 是 <home>/project：另一个目录的提交不认（旧菜单 / 换过会话）。
+  // 持久化会话里的 cwd 是 <home>/project：另一个目录的提交不认（旧菜单 / 换过会话）。
   const elsewhere = join(home, 'elsewhere')
   const mismatch = await invoke('chat:commit', {
     commitId: 'c-elsewhere',
@@ -237,11 +262,10 @@ it('pins the commit to the session that owns the directory', async () => {
   ).toEqual({ sessionId: '', expectedCwd: join(home, 'project') })
 })
 
-it('refuses to rename a read-only copy, and still renames local sessions', async () => {
-  // 重命名会改写会话文件，同步把它当成本地修改推回原机器；只读副本不改名。
+it('refuses to rename a foreign session, and still renames local sessions', async () => {
   const foreign = await invoke('chat:rename-session', { sessionId: 'theirs', title: 'local alias' })
   expect(foreign).toMatchObject({ ok: false, code: 'foreign-session' })
-  expect(JSON.parse(readFileSync(join(home, 'sessions', 'theirs.json'), 'utf8')).title).toBe('theirs')
+  expect(store.load('theirs').title).toBe('theirs')
 
   expect(await invoke('chat:rename-session', { sessionId: 'mine', title: 'my own' })).toEqual({
     ok: true,
@@ -249,39 +273,40 @@ it('refuses to rename a read-only copy, and still renames local sessions', async
   })
 })
 
-it('refuses to leave a sync tombstone for a deleted read-only copy', async () => {
-  // 同步把「本机文件不见了」推成墓碑，原机器上那条会话会跟着消失——这条删除必须在这里停住。
+it('refuses to delete a foreign session', async () => {
+  // 删除外机会话会连创建它的那台电脑上的记录一起移除，必须在这里停住。
   // 渠道处理器是同步的，拒绝在调用点就抛出来（页面那边包成一次失败的 await）。
-  expect(() => invoke('stats:delete-session', { sessionId: 'theirs' })).toThrow('只读副本')
-  expect(existsSync(join(home, 'sessions', 'theirs.json'))).toBe(true)
+  expect(() => invoke('stats:delete-session', { sessionId: 'theirs' })).toThrow('另一台电脑')
+  expect(store.load('theirs')).not.toBeNull()
 
   // 本机会话照常删除。
   await invoke('stats:delete-session', { sessionId: 'mine' })
-  expect(existsSync(join(home, 'sessions', 'mine.json'))).toBe(false)
+  expect(store.load('mine')).toBeNull()
 })
 
-it('refuses to re-parent a read-only copy, and keeps local nesting working', async () => {
-  // 改层级会整份重写会话文件；同步把它推回原机器。
-  const foreign = await invoke('stats:set-session-parent', { sessionId: 'theirs', parentId: 'mine' })
+it('refuses to re-parent a foreign session, and keeps local nesting working', async () => {
+  // 改层级是持久化会话元数据变更；外机投影不能绕过所有者执行。
+  const foreign = await invoke('stats:set-session-parent', {
+    sessionId: 'theirs',
+    parentId: 'mine'
+  })
   expect(foreign).toMatchObject({ ok: false })
-  expect(foreign.error).toContain('只读副本')
-  expect(readFileSync(join(home, 'sessions', 'theirs.json'), 'utf8')).not.toContain('parentSessionId')
+  expect(foreign.error).toContain('另一台电脑')
+  expect(store.load('theirs').parentSessionId).toBeUndefined()
 
   const local = await invoke('stats:set-session-parent', { sessionId: 'mine', parentId: 'legacy' })
   expect(local.ok).toBe(true)
-  expect(JSON.parse(readFileSync(join(home, 'sessions', 'mine.json'), 'utf8')).parentSessionId).toBe(
-    'legacy'
-  )
+  expect(store.load('mine').parentSessionId).toBe('legacy')
 })
 
-it('still lets the sidebar pin and file a read-only copy locally', async () => {
+it('still lets the sidebar pin and file a foreign session locally', async () => {
   // 置顶 / 分组 / 排序写的是本机索引（userData），不会回推到原机器，不该跟着被禁。
   const pinned = await invoke('stats:move-session', { sessionId: 'theirs', section: 'pinned' })
   expect(pinned.pins.theirs).toBeTruthy()
-  expect(existsSync(join(home, 'sessions', 'theirs.json'))).toBe(true)
+  expect(store.load('theirs')).not.toBeNull()
 })
 
-it('keeps viewing a read-only copy (history, meta, restore) working', async () => {
+it('keeps viewing a foreign session (history, meta, restore) working', async () => {
   writeSession('theirs', {
     originMachineId: REMOTE,
     snapshot: {
@@ -300,13 +325,13 @@ it('keeps viewing a read-only copy (history, meta, restore) working', async () =
   expect(restored.state.running).toBe(false)
 })
 
-it('forks a read-only copy into a local session owned by this machine', async () => {
+it('forks a foreign session into a local session owned by this machine', async () => {
   const fork = await invoke('chat:fork', { sessionId: 'theirs' })
   expect(fork.cwd).toBe(join(home, 'project'))
-  const forked = JSON.parse(readFileSync(join(home, 'sessions', `${fork.id}.json`), 'utf8'))
-  // 副本是本机新建的：归属改成本机，否则它在本机会永远打不开（见 session-origin.js）。
+  const forked = store.load(fork.id)
+  // 新会话是本机新建的：归属改成本机，否则它在本机会永远打不开（见 session-origin.js）。
   expect(forked.originMachineId).toBe(LOCAL)
-  expect(forked).not.toHaveProperty('parentSessionId')
+  expect(forked.parentSessionId).toBeUndefined()
 })
 
 it('moves a manual fork into Pinned and saves its order independently of the source', async () => {

@@ -290,7 +290,7 @@ describe('chat CLI arguments', () => {
     }
   })
 
-  // 受控浏览器 / 终端以 MCP 接入：每会话一份配置，与用户自己的 config.json 合并。
+  // 受控浏览器 / 终端以 MCP 接入：每会话一份配置，与账号配置合并。
   it('passes the per-session mcp config through to app-server', () => {
     const args = buildAppServerArgs({
       sessionId: 's1',

@@ -3,6 +3,7 @@ import type { AssistantMessage, AssistantMessageEvent, Message, ToolCall, Usage 
 import { micaConfig } from '@packages/mica-config/index.js';
 import { MicaTool, micaTools, type ToolInput, type ToolResult } from '@packages/mica-tools/index.js';
 import { AgentMaxTurnsError } from '../core/Agent.js';
+import { STREAM_IDLE_TIMEOUT_MS } from '../core/streamIdleTimeout.js';
 import { PiModelClient } from './PiModelClient.js';
 import { streamPiRequest, type PiRequest } from './piTransport.js';
 import type { ModelClientOptions } from './types.js';
@@ -424,12 +425,12 @@ describe('pi abort and snapshots', () => {
         messageFormat: undefined,
         messages: [{ role: 'user', content: 'old', timestamp: 1 }],
       }),
-    ).toThrow('不再支持');
+    ).toThrow('会话的模型历史不是当前格式');
   });
 });
 
 describe('pi retries and display rollback', () => {
-  it.each([400, 401, 422, 429, 503])('retries HTTP %s like any other unfinished request', async (status) => {
+  it.each([408, 425, 429, 500, 503])('retries transient HTTP %s', async (status) => {
     vi.useFakeTimers();
     scripts.push(
       async function* () {
@@ -445,6 +446,18 @@ describe('pi retries and display rollback', () => {
     expect(requests).toHaveLength(2);
     expect(start).toHaveBeenCalledTimes(1);
     expect(end).toHaveBeenCalledWith(expect.objectContaining({ outcome: 'completed', attempts: 2 }));
+  });
+  it.each([400, 401, 403, 404, 413, 422])('fails HTTP %s without replaying', async (status) => {
+    const error = httpError(status);
+    scripts.push(async function* () {
+      throw error;
+    });
+    const end = vi.fn();
+    await expect(
+      new PiModelClient(options()).query('question', { onRequestEnd: end }),
+    ).rejects.toBe(error);
+    expect(requests).toHaveLength(1);
+    expect(end).toHaveBeenCalledWith(expect.objectContaining({ outcome: 'error', attempts: 1 }));
   });
   it('retries after partial output and keeps the appended answer when there is no rollback', async () => {
     vi.useFakeTimers();
@@ -770,10 +783,11 @@ function tool(
   execute: (input: ToolInput) => Promise<ToolResult>,
   overlappable = false,
   canOverlap?: (input: ToolInput) => boolean,
+  parallelSafe = false,
 ): void {
   class ProbeTool extends MicaTool {
     constructor() {
-      super(name, 'pi loop probe', { type: 'object', properties: {} }, { readOnly, overlappable });
+    super(name, 'pi loop probe', { type: 'object', properties: {} }, { readOnly, overlappable, parallelSafe });
     }
     async execute(input: ToolInput) {
       return await execute(input);
@@ -809,7 +823,7 @@ describe('pi timeout and terminal guards', () => {
       () => text('after timeout'),
     );
     const query = new PiModelClient(options()).query('question');
-    await vi.advanceTimersByTimeAsync(75_000);
+  await vi.advanceTimersByTimeAsync(STREAM_IDLE_TIMEOUT_MS + 2_000);
     await expect(query).resolves.toBe('after timeout');
     expect(closed).toBe(true);
     expect(requests).toHaveLength(2);
@@ -825,7 +839,7 @@ describe('pi timeout and terminal guards', () => {
     );
     const client = new PiModelClient(options());
     const query = client.query('question');
-    await vi.advanceTimersByTimeAsync(62_000);
+  await vi.advanceTimersByTimeAsync(STREAM_IDLE_TIMEOUT_MS + 2_000);
     await expect(query).resolves.toBe('after stall');
     expect(requests).toHaveLength(2);
     expect(client.messages.filter((m) => m.role === 'assistant')).toMatchObject([
@@ -930,6 +944,7 @@ describe('pi Agent scheduling regressions', () => {
         },
         false,
         (input) => input.operation === 'await' || input.operation === 'join',
+        true,
       );
       tool('write_probe', false, async () => {
         events.push('write');
@@ -967,6 +982,7 @@ describe('pi Agent scheduling regressions', () => {
       },
       false,
       (input) => input.operation === operation,
+      true,
     );
     tool('write_probe', false, async () => {
       events.push('write');
@@ -1023,7 +1039,7 @@ describe('pi thinking completion regressions', () => {
     scripts.push(
       async function* () {
         yield* completed([call('w', 'write_probe')]);
-        throw httpError(400);
+        throw httpError(503);
       },
       () => text('retried'),
     );
@@ -1036,7 +1052,7 @@ describe('pi thinking completion regressions', () => {
 });
 
 describe('pi retry termination regressions', () => {
-  it('does not run effort fallback after text has already reached the user', async () => {
+  it('does not replay a rejected effort after text has already reached the user', async () => {
     vi.useFakeTimers();
     disposers.push(
       micaConfig.registerModelRules({
@@ -1047,20 +1063,15 @@ describe('pi retry termination regressions', () => {
         },
       }),
     );
-    scripts.push(
-      async function* () {
-        yield textDelta('partial');
-        throw Object.assign(new Error("Unsupported reasoning effort 'none'"), { status: 400 });
-      },
-      () => text('duplicate'),
-    );
+    const failure = Object.assign(new Error("Unsupported reasoning effort 'none'"), { status: 400 });
+    scripts.push(async function* () {
+      yield textDelta('partial');
+      throw failure;
+    });
     const client = new PiModelClient({ ...options(), effort: 'none' });
     client.onText = vi.fn();
-    const query = client.query('question');
-    await vi.advanceTimersByTimeAsync(2_000);
-    await expect(query).resolves.toBe('duplicate');
-    // 重发沿用同一份 effort 参数：那次失败被当作普通请求失败重试，不是 effort 降级。
-    expect(requests[1]!.reasoning).toEqual(requests[0]!.reasoning);
+    await expect(client.query('question')).rejects.toBe(failure);
+    expect(requests).toHaveLength(1);
     expect(client.onText).toHaveBeenNthCalledWith(1, 'partial');
   });
 

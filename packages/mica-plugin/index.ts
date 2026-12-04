@@ -326,6 +326,7 @@ export type {
   PluginNoticeOptions,
   PluginHistoricalSession,
   PluginHistoricalSessionApi,
+  PluginHistoricalSessionInfo,
   PluginHistoricalSessionOptions,
   PluginSessionApi,
   PluginSessionInfo,

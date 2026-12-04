@@ -1,7 +1,10 @@
 import { describe, expect, test } from 'bun:test'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { PluginPanelSection } from './PluginPanels'
-import { MAX_EDITOR_TEXT, normalizePluginPanelView } from '../../../../../packages/mica-plugin/PluginPanel.ts'
+import {
+  MAX_EDITOR_TEXT,
+  normalizePluginPanelView
+} from '../../../../../packages/mica-plugin/PluginPanel.ts'
 
 const render = (section) =>
   renderToStaticMarkup(
@@ -13,6 +16,10 @@ const render = (section) =>
       setDrafts={() => {}}
       busy=""
       runAction={() => {}}
+      pluginId="sample-plugin"
+      nodeId="node-1"
+      draftsRef={{ current: {} }}
+      notify={() => {}}
     />
   )
 
@@ -24,9 +31,13 @@ const render = (section) =>
  */
 describe('插件面板分区渲染', () => {
   test('oversized editor reads are visibly read-only, with no edit or save affordance', () => {
-    const view = normalizePluginPanelView({ sections: [{
-      editor: { action: 'save', value: 'x'.repeat(MAX_EDITOR_TEXT + 1) }
-    }] })
+    const view = normalizePluginPanelView({
+      sections: [
+        {
+          editor: { action: 'save', value: 'x'.repeat(MAX_EDITOR_TEXT + 1) }
+        }
+      ]
+    })
     const html = render(view.sections[0])
     expect(html).toContain('正文超过')
     expect(html).not.toContain('<textarea')
@@ -88,5 +99,21 @@ describe('插件面板分区渲染', () => {
     })
     expect(html).toContain('新增频道')
     expect(html).toContain('添加频道')
+  })
+
+  test('动态下拉把会话与插件上下文完整传到动作处理器', () => {
+    const html = render({
+      title: '环境',
+      fields: [
+        {
+          key: 'environment',
+          label: '部署环境',
+          type: 'select',
+          optionsAction: 'list-environments'
+        }
+      ]
+    })
+    expect(html).toContain('chat-plugin-dynamic-select')
+    expect(html).toContain('未选择')
   })
 })

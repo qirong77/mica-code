@@ -8,7 +8,6 @@ import floatingWindowSetup from '../../plugins/floatingwindow/index.js';
 import globalSearchSetup from '../../plugins/global-search/index.js';
 import maccySetup from '../../plugins/mica-maccy/index.js';
 import micaServerSetup from '../../plugins/mica-server/index.js';
-import memorySetup from '../../plugins/memory/index.js';
 import quickButtonsSetup from '../../plugins/quick-buttons/index.js';
 import replyDigestSetup from '../../plugins/reply-digest/index.js';
 import scheduleSetup from '../../plugins/schedule/index.js';
@@ -44,7 +43,6 @@ const officialSetups: Record<string, MicaPlugin['setup']> = {
   floatingwindow: floatingWindowSetup,
   'global-search': globalSearchSetup,
   'mica-maccy': maccySetup,
-  memory: memorySetup,
   'quick-buttons': quickButtonsSetup,
   'reply-digest': replyDigestSetup,
   schedule: scheduleSetup,

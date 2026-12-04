@@ -8,7 +8,6 @@ import floatingWindowManifest from '../../plugins/floatingwindow/plugin.json';
 import globalSearchManifest from '../../plugins/global-search/plugin.json';
 import maccyManifest from '../../plugins/mica-maccy/plugin.json';
 import micaServerManifest from '../../plugins/mica-server/plugin.json';
-import memoryManifest from '../../plugins/memory/plugin.json';
 import quickButtonsManifest from '../../plugins/quick-buttons/plugin.json';
 import replyDigestManifest from '../../plugins/reply-digest/plugin.json';
 import scheduleManifest from '../../plugins/schedule/plugin.json';
@@ -44,7 +43,6 @@ export const officialPluginManifests: PluginManifest[] = [
   readManifest(floatingWindowManifest),
   readManifest(globalSearchManifest),
   readManifest(maccyManifest),
-  readManifest(memoryManifest),
   readManifest(quickButtonsManifest),
   readManifest(replyDigestManifest),
   readManifest(scheduleManifest),

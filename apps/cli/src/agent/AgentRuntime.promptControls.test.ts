@@ -8,6 +8,8 @@ import DEFAULT_SYSTEM_PROMPT from '@packages/mica-agent/prompt/system.md' with {
 import { applyBrandTemplate } from '@packages/mica-agent/prompt/brandTemplate.js';
 import { wrapPromptXml } from '@packages/mica-common/promptXml.js';
 import { writePromptControls } from '@packages/mica-config/promptControls.js';
+import { reloadConfig } from '@packages/mica-config/configStore.js';
+import { seedLocalSettings } from '@packages/mica-config/localSettings.js';
 import { micaSkills } from '@packages/mica-skills/index.js';
 import type { PromptControls } from '@packages/mica-common/promptControls.js';
 
@@ -68,9 +70,23 @@ vi.mock('@packages/mica-agent/index.js', async (importOriginal) => {
 });
 
 let directory: string;
-beforeEach(() => {
+beforeEach(async () => {
   directory = mkdtempSync(join(tmpdir(), 'mica-runtime-prompt-controls-'));
   vi.stubEnv('MICA_HOME', directory);
+  vi.stubEnv('MICA_SESSION_SERVICE_URL', '');
+  seedLocalSettings(directory, {
+    config: {
+      providers: [{
+        id: 'test-provider',
+        api_base: 'https://example.com/v1',
+        api_key: 'test-key',
+        protocol: 'openai_chat_completions',
+        models: ['test-model'],
+      }],
+      mcpServers: {},
+    },
+  });
+  await reloadConfig();
   vi.spyOn(micaSkills, 'getLoaded').mockReturnValue([]);
   query.mockReset().mockResolvedValue('done');
 });
@@ -166,7 +182,7 @@ describe('AgentRuntime prompt inspection', () => {
     query.mockImplementationOnce(async () => {
       originalSent = resolvePrompt();
       expect(originalSent).toContain('Plugin original instructions');
-      writePromptControls({
+      await writePromptControls({
         ...emptyControls(),
         disabledPlugins: ['notes'],
         sections: { context: { content: 'New context' } },
@@ -198,11 +214,11 @@ describe('AgentRuntime prompt inspection', () => {
     for (const agent of [first, other]) {
       agent.promptSections.add('notes', { id: 'rules', render: () => 'Plugin instructions' });
     }
-    writePromptControls({ ...emptyControls(), disabledPlugins: ['notes'] });
+    await writePromptControls({ ...emptyControls(), disabledPlugins: ['notes'] });
     expect(first.buildSystemPrompt()).not.toContain('Plugin instructions');
     expect(other.buildSystemPrompt()).not.toContain('Plugin instructions');
     expect(first.createClientOptions().toolFilter?.('notes_tool')).toBe(true);
-    writePromptControls(emptyControls());
+    await writePromptControls(emptyControls());
     expect(first.buildSystemPrompt()).toContain('Plugin instructions');
     expect(other.buildSystemPrompt()).toContain('Plugin instructions');
   });
@@ -211,7 +227,7 @@ describe('AgentRuntime prompt inspection', () => {
     const { AgentRuntime } = await import('./AgentRuntime.js');
     const agent = new AgentRuntime();
     const captured: PromptControls = { ...emptyControls(), sections: { context: { content: 'Captured context' } } };
-    writePromptControls({ ...emptyControls(), sections: { context: { content: 'Later global context' } } });
+    await writePromptControls({ ...emptyControls(), sections: { context: { content: 'Later global context' } } });
     query.mockImplementationOnce(async () => {
       captured.sections.context = { content: 'Mutated caller object' };
       expect(resolvePrompt()).toContain('Captured context');

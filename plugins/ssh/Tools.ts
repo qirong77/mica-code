@@ -485,7 +485,7 @@ export function createTools(deps: ToolDeps): Disposable[] {
     description: [
       '管理远程服务器清单（别名 / 地址 / 端口 / 用户名 / 认证方式 / 只读）。',
       '',
-      '**口令不经过这里**：`auth=password` 的机器创建后要用户在桌面端 SSH 面板填一次密码（口令不该出现在对话里，也不该进会话文件）。',
+      '**口令不经过这里**：`auth=password` 的机器创建后要用户在桌面端 SSH 面板填一次密码（口令不该出现在对话里，也不该进会话快照）。',
       '列出来的清单同时出现在 system prompt 里，所以不用每轮先查一遍。',
     ].join('\n'),
     input_schema: {

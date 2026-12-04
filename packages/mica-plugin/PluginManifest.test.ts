@@ -900,7 +900,7 @@ describe('parsePluginManifest settings-page actions', () => {
     const result = parsePluginManifest(
       base({
         actions: [
-          { key: 'register', label: '注册到中转机', description: '拿回手机链接', tone: 'primary' },
+          { key: 'register', label: '登记到外部服务', description: '拿回访问链接', tone: 'primary' },
           { key: 'test-connection', label: '测试连接' },
         ],
       }),
@@ -908,7 +908,7 @@ describe('parsePluginManifest settings-page actions', () => {
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.manifest.actions).toEqual([
-      { key: 'register', label: '注册到中转机', description: '拿回手机链接', tone: 'primary' },
+      { key: 'register', label: '登记到外部服务', description: '拿回访问链接', tone: 'primary' },
       { key: 'test-connection', label: '测试连接', description: '', tone: 'neutral' },
     ]);
   });

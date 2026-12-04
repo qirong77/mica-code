@@ -1,5 +1,10 @@
 import { SessionStore, acquireSessionTurnLease, localSessionDatabasePath, readLocalTurnLease, readLocalLiveTurn, isProcessAlive } from '@packages/mica-session/sessionStore.js'
-import { turnLeaseBusyError } from './session-lease.js'
+
+function turnLeaseBusyError() {
+  const error = new Error('Session is busy')
+  error.code = 'TURN_LEASE_BUSY'
+  return error
+}
 
 export function localSessionStore() { return new SessionStore(localSessionDatabasePath()) }
 export function withLocalSessionLease(id, run) {
@@ -25,4 +30,11 @@ export function localSessionLive(id) {
   const owner = localSessionOwner(id)
   const live = owner ? readLocalLiveTurn(id, localSessionDatabasePath()) : null
   return live && live.token === owner.token ? live : null
+}
+
+/** A running row is interrupted only when no live process still owns its SQLite lease. */
+export function isInterruptedSession(row, hasLiveLease) {
+  if (row?.turnState === 'error') return true
+  if (row?.turnState !== 'running') return false
+  return !hasLiveLease(row.id)
 }

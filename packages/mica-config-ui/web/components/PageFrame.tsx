@@ -41,7 +41,7 @@ export function PageFrame({ title, description, path, actions, children, immersi
 /**
  * 页头的位置行：目录压暗、文件名提亮，长路径裁掉前面的层级。
  *
- * 页头写全路径时（`/Users/x/Desktop/projects/repo/temp/home/config.json`）一行能占掉整个页宽，
+ * 页头写长路径时（例如临时 home 下的 SQLite 或插件设置）一行能占掉整个页宽，
  * 而且真正有用的只有末尾那段。这里按「…/末三级/文件名」收拢，完整路径留在 title 里。
  * 文档定位串和服务地址原样显示，只继承淡色。
  */
@@ -65,7 +65,7 @@ function PagePath({ value }: { value: string }) {
   );
 }
 
-/** 只留最后三段目录：`…/temp/home/config.json`，足够定位又不至于把页头撑满。 */
+/** 只留最后三段：足够定位又不至于把页头撑满。 */
 function compactDir(dir: string): string {
   const parts = dir.split(/[/\\]/).filter(Boolean);
   if (parts.length <= 3) return dir;

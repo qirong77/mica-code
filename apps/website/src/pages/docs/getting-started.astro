@@ -80,8 +80,8 @@ const firstTask = `阅读项目结构和测试配置，找出测试入口。
     </li>
     <li>
       <strong>选择正确的协议。</strong>
-      <code>openai_chat_completions</code> 对应 Chat Completions；<code>openai_responses</code> 对应
-      Responses；另有 <code>anthropic_messages</code> 与 <code>google_generative_ai</code>。按服务实际支持的接口填写。
+      <code>openai_chat_completions</code> 对应 Chat Completions；<code>openai_responses</code> 对应 Responses；另有{' '}
+      <code>anthropic_messages</code> 与 <code>google_generative_ai</code>。按服务实际支持的接口填写。
     </li>
     <li>
       <strong>配置并选择模型。</strong>在 provider 中填写服务提供的模型 ID（<code>models</code>），再回到终端用{' '}
@@ -142,8 +142,9 @@ const firstTask = `阅读项目结构和测试配置，找出测试入口。
 
   <h2 id="数据在哪里">配置与会话放在哪里</h2>
   <p>
-    默认用户目录是 <code>~/.mica</code>。模型配置在 <code>config.json</code>，会话在 <code>sessions/</code>，个人 Skills
-    在 <code>skills/</code>。终端与桌面共用同一份用户数据。
+    默认用户目录是 <code>~/.mica</code>。模型配置与会话分别保存在
+    <code>settings.sqlite3</code> 和 <code>session.sqlite3</code>；配置 Session Service 后改由云端提供。 个人 Skills 在{' '}
+    <code>skills/</code>，终端与桌面共用同一份用户数据。
   </p>
   <p>
     需要隔离项目或测试环境时，启动前设置 <code>MICA_HOME</code>：

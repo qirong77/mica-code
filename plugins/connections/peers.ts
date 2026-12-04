@@ -5,7 +5,6 @@ import {
   isSameRuntime,
   normalizeEntryAddress,
   normalizeRuntimeAddress,
-  relayTokenOf,
   runtimeLabel,
 } from '@packages/mica-web-shared/index.js';
 
@@ -35,35 +34,12 @@ export function emptyPeerStore(): PeerStore {
 }
 
 /**
- * 中转机链接的键：同一个中转机上的同一台机器。
- *
- * 不带 `session` 是有意的——那是「打开哪条会话」，不是「哪台机器」。同一台机器的链接
- * 换了一条会话之后仍然是一条记录，只是记住的入口跟着更新。
- */
-function relayKey(value: unknown): string | null {
-  const token = relayTokenOf(value);
-  if (!token) return null;
-  const url = normalizeEntryAddress(value);
-  if (!url) return null;
-  try {
-    return `${new URL(url).origin}|${token}`;
-  } catch {
-    return null;
-  }
-}
-
-/**
  * 两条记录是不是同一台机器。
  *
  * 直连地址照旧按 host 比（`192.168.1.5` 与 `http://192.168.1.5:8787` 是同一台）；
- * 中转机链接按「中转机 + 令牌」比，因为它背后那台机器的 origin 根本不在链接里。
- * 裸 origin 没有机器身份，不能把它与该中转机背后的任意一台机器合并。
+ * 普通网页按完整入口地址比。
  */
 export function samePeer(a: unknown, b: unknown): boolean {
-  const left = relayKey(a);
-  const right = relayKey(b);
-  if (left && right) return left === right;
-  if (left || right) return false;
   // 普通网页是具体的入口地址，不是 Mica 运行时；同一站点的不同路径也应各自留在清单里。
   const leftWeb = webEntryAddress(a);
   const rightWeb = webEntryAddress(b);
@@ -108,7 +84,7 @@ export function rememberPeer(store: PeerStore, url: unknown, label?: unknown, ki
   if (!entry) return store;
   const current = normalizePeerStore(store);
   const existing = current.peers.find((peer) => samePeerEntry(peer, entry));
-  // 探活带回来的名字（中转机那台机器的 `label`）只作为「还没有备注」时的默认值：
+  // 探活带回来的名字只作为「还没有备注」时的默认值：
   // 用户自己起的备注永远优先，重新连接也不会被覆盖。
   const fallback = normalizePeerNote(label);
   const peers = [
@@ -149,12 +125,9 @@ export function findPeer(store: PeerStore, url: unknown): PeerEntry | null {
  */
 export function peerRows(current: unknown, store: PeerStore, localHost?: string): PeerEntry[] {
   const target = normalizeRuntimeAddress(current);
-  const entry = normalizeEntryAddress(current);
   const showLocal = localHost ? !samePeer(current, localHost) : !target || !isLoopbackRuntime(target);
   return normalizePeerStore(store).peers.filter((peer) => {
-    // 用原始 current 而不是补过端口的 target：页面由中转机托管时它就是那个 origin，
-    // 补成 `:8787` 会跟清单里的链接对不上。
-    if (entry && samePeer(peer.url, entry)) return false;
+    if (samePeer(peer.url, current)) return false;
     if (showLocal && (isSameRuntime(peer.url, DEFAULT_RUNTIME_URL) || (localHost && samePeer(peer.url, localHost))))
       return false;
     return true;
@@ -168,13 +141,9 @@ export function peerLabel(peer: PeerEntry): string {
 
 function asPeerEntry(value: unknown): PeerEntry | null {
   if (!isRecord(value)) return null;
-  // 中转机和普通网页都是「要打开的入口」，必须原样保留路径与查询串；直连运行时才补 8787 丢路径。
+  // 普通网页保留完整入口；直连运行时补 8787 并丢掉路径。
   const web = value.kind === 'web';
-  const url = web
-    ? normalizeEntryAddress(value.url)
-    : relayTokenOf(value.url)
-      ? normalizeEntryAddress(value.url)
-      : normalizeRuntimeAddress(value.url);
+  const url = web ? normalizeEntryAddress(value.url) : normalizeRuntimeAddress(value.url);
   if (!url) return null;
   const kind = web ? 'web' : undefined;
   return { url, note: normalizePeerNote(value.note), ...(kind ? { kind } : {}) };
@@ -192,7 +161,6 @@ function samePeerEntry(a: PeerEntry, b: PeerEntry): boolean {
  * 也能保留完整入口；没有 kind 的旧项仍按 Mica 运行时地址解析。
  */
 function webEntryAddress(value: unknown): string | null {
-  if (relayTokenOf(value)) return null;
   const entry = normalizeEntryAddress(value);
   if (!entry) return null;
   let url: URL;
@@ -208,8 +176,12 @@ function webEntryAddress(value: unknown): string | null {
     host === '::1' ||
     host.endsWith('.local') ||
     /^\d{1,3}(\.\d{1,3}){3}$/.test(host);
-  const authority = String(value ?? '').trim().replace(/^[a-z][a-z0-9+.-]*:\/\//i, '').split(/[/?#]/)[0] ?? '';
-  const explicitPort = /:\d+$/.test(authority) || host.includes(':') && authority.includes(']');
+  const authority =
+    String(value ?? '')
+      .trim()
+      .replace(/^[a-z][a-z0-9+.-]*:\/\//i, '')
+      .split(/[/?#]/)[0] ?? '';
+  const explicitPort = /:\d+$/.test(authority) || (host.includes(':') && authority.includes(']'));
   // 带端口的地址以及内网主机名仍按 Mica 运行时处理，即使入口后面带了路径；探活返回的
   // 普通网页才会把这类地址保留下来。否则旧的运行时链接 `mac.local:9102/files` 会被误当成
   // 网页，导致同一台机器在清单里出现两条记录。
@@ -217,4 +189,3 @@ function webEntryAddress(value: unknown): string | null {
   if (!internal && !explicitPort) return entry;
   return null;
 }
-

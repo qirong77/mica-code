@@ -3,19 +3,19 @@ import { relative } from 'node:path';
 import { MicaTool, type ToolExecuteCallbacks, type ToolInput } from '@packages/mica-tools/index.js';
 import type { CommandAgent, CommandRuntimeServices } from '@packages/mica-builtin-commands/index.js';
 import {
-  listRecentSessionFiles,
+  listRecentSessions,
   readSessionWrites,
-  type RecentSessionFile,
-  type SessionTurnLock,
+  type RecentSession,
+  type SessionTurnLeaseInfo,
 } from '@packages/mica-session/index.js';
 import { readPeerSnapshot, type SessionPeerDeps } from './sessionPeers.js';
 
 export type SessionToolDeps = SessionPeerDeps & {
-  /** 最近结束的会话枚举；测试注入用，默认读 `$MICA_HOME/sessions/*.json` 的文件头。 */
-  listRecentSessions?: (sinceMs: number) => RecentSessionFile[];
+  /** 最近结束的会话枚举；测试注入用，默认读取本地 SQLite 元数据。 */
+  listRecentSessions?: (sinceMs: number) => RecentSession[];
   /** 进程描述；测试注入用，默认 `ps -o command=`。 */
   describeProcess?: (pid: number) => string | undefined;
-  /** 某个会话本轮写过的文件；测试注入用，默认读 `.turn-locks/<id>.writes`。 */
+  /** 某个会话本轮写过的文件；测试注入用，默认读取本地 SQLite 写入记录。 */
   listSessionWrites?: (sessionId: string) => { path: string; at: string }[];
 };
 
@@ -53,16 +53,6 @@ function isActiveAgent(services: CommandRuntimeServices, agent: CallerAgent | un
 function notAvailable(message: string): string {
   return `session 工具只能在交互式主会话中使用（${message}）`;
 }
-
-const SESSION_READ_GUIDANCE = [
-  '如何读这些记录（务必按顺序，避免一次性灌入大量 context）:',
-  '- session 文件是完整快照，可能有几十 MB（含图片 Base64 与全部工具调用历史）。不要用 read_file 直接读整个文件。',
-  '- 只想了解"对方在处理什么事"时，读 snapshot.conversationMessages：UI 层对话，元素形如 { role: "user"|"assistant", content }，比 snapshot.messages 干净得多。',
-  '- 推荐顺序：先 grep_search 关键词确认相关 → grep_search 定位 `"conversationMessages"` 的行号 → read_file 从该 offset 分段读（一次 50-150 行）。',
-  '- 需要确认"对方改了哪个文件"时再看 snapshot.messages 里的 tool_calls：同样先 grep_search 目标文件名定位，不要整读。',
-  '- 文件结构: { version, revision, id, title, titleSource, createdAt, updatedAt, cwd, turnState, snapshot: { providerId, protocol, model, effort, role, contextWindowSize?, messages[], conversationMessages[], usageHistory[], lastUsage?, subagentUsageHistory? } }',
-  '- turnState: running / completed / aborted / error。running 但持有进程已消失，说明上一轮被中断（崩溃残留），不代表现在有人写入。',
-].join('\n');
 
 function formatElapsed(startedAt: string): string {
   const started = Date.parse(startedAt);
@@ -105,18 +95,18 @@ export class ToolSessionPeers extends MicaTool {
     super(
       'session_peers',
       [
-        '列出当前正在运行的 Mica 实例（其他窗口/终端里的 TUI、mica exec、desktop 的 app-server 进程），返回各自 session 缓存文件路径与读取方法。',
+        '列出当前正在运行的 Mica 实例（其他窗口/终端里的 TUI、mica exec、desktop 的 app-server 进程）。',
         '同一工作目录的并发会话还会列出它本轮写过的文件——`git status` / `git diff` 不记录作者，判断一批未提交改动属于谁只能靠这里。',
         '文件内容与预期不符、改动突然消失、或要确认有没有别的会话在同一个仓库工作时，先调用它再动手，不要凭「本轮开始时工作区是干净的」推断归属。',
         '只读，不修改任何东西。注意：只列出正在执行 turn 的实例，空闲实例不会改动文件，因此不在列表中。',
-        '默认只列正在运行的实例；传 hours 后额外列出最近 N 小时内结束的会话（已释放 turn 锁，仍可能刚改过工作区），0 表示不列。',
+        '默认只列正在运行的实例；传 hours 后额外列出最近 N 小时内结束的会话（已释放 turn lease，仍可能刚改过工作区），0 表示不列。',
       ].join(' '),
       {
         type: 'object',
         properties: {
           hours: {
             type: 'number',
-            description: '额外列出最近 N 小时内结束（不再持有 turn 锁）的会话；默认 0 表示不列。',
+            description: '额外列出最近 N 小时内结束（不再持有 turn lease）的会话；默认 0 表示不列。',
           },
         },
         additionalProperties: false,
@@ -134,38 +124,37 @@ export class ToolSessionPeers extends MicaTool {
     const hours = readHours(input);
     // Same working directory is the interesting case: that is the instance most
     // likely to touch the files this session is editing.
-    const sameCwd = (lock: SessionTurnLock): boolean =>
-      snapshot.sameCwd.some((peer) => peer.sessionId === lock.sessionId);
+    const sameCwd = (lease: SessionTurnLeaseInfo): boolean =>
+      snapshot.sameCwd.some((peer) => peer.sessionId === lease.sessionId);
 
     const header =
       running.length === 0
-        ? '当前没有正在运行的 Mica 会话（按 `$MICA_HOME/sessions/.turn-locks` 的持有进程是否存活判定）。'
-        : `正在运行的 Mica 会话：${running.length} 个（按 turn 锁持有进程是否存活判定）`;
+        ? '当前没有正在运行的 Mica 会话（按本地 SQLite turn lease 的持有进程是否存活判定）。'
+        : `正在运行的 Mica 会话：${running.length} 个（按 turn lease 持有进程是否存活判定）`;
     const lines: string[] = [header];
 
-    running.forEach((lock, index) => {
-      const isSelf = Boolean(currentSessionId) && lock.sessionId === currentSessionId;
-      const command = describe(lock.pid);
-      const marker = isSelf ? '（本会话）' : sameCwd(lock) ? '（与本会话同一工作目录）' : '';
-      lines.push('', `${index + 1}. ${lock.sessionId}${marker}`);
-      lines.push(`   pid: ${lock.pid}${command ? ` · ${truncate(command, 100)}` : ''}`);
-      lines.push(`   标题: ${lock.title ?? '(未读到)'}`);
-      lines.push(`   cwd: ${lock.cwd ?? '(未读到)'}`);
+    running.forEach((lease, index) => {
+      const isSelf = Boolean(currentSessionId) && lease.sessionId === currentSessionId;
+      const command = describe(lease.pid);
+      const marker = isSelf ? '（本会话）' : sameCwd(lease) ? '（与本会话同一工作目录）' : '';
+      lines.push('', `${index + 1}. ${lease.sessionId}${marker}`);
+      lines.push(`   pid: ${lease.pid}${command ? ` · ${truncate(command, 100)}` : ''}`);
+      lines.push(`   标题: ${lease.title ?? '(未读到)'}`);
+      lines.push(`   cwd: ${lease.cwd ?? '(未读到)'}`);
       const meta = [
-        lock.model ? `model ${lock.model}` : '',
-        lock.turnState ? `turnState ${lock.turnState}` : '',
-        `本轮${formatElapsed(lock.startedAt)}（自 ${lock.startedAt || '未知'}）`,
+        lease.model ? `model ${lease.model}` : '',
+        lease.turnState ? `turnState ${lease.turnState}` : '',
+        `本轮${formatElapsed(lease.startedAt)}（自 ${lease.startedAt || '未知'}）`,
       ].filter(Boolean);
       lines.push(`   ${meta.join(' · ')}`);
-      lines.push(`   session 文件: ${lock.sessionPath}`);
-      if (!isSelf && sameCwd(lock)) {
-        const written = this.peerWrites(lock);
+      if (!isSelf && sameCwd(lease)) {
+        const written = this.peerWrites(lease);
         if (written) lines.push(`   ${written}`);
       }
     });
 
     if (running.length > 0) {
-      const others = running.filter((lock) => lock.sessionId !== currentSessionId);
+      const others = running.filter((lease) => lease.sessionId !== currentSessionId);
       if (others.length === 0) lines.push('', '除本会话外，没有其他 Mica 会话在运行。');
     }
     if (snapshot.sameCwd.length > 0) {
@@ -178,8 +167,8 @@ export class ToolSessionPeers extends MicaTool {
     if (stale.length > 0) {
       lines.push(
         '',
-        `另有 ${stale.length} 个残留 turn 锁（持有进程已退出，当前无人写入）: ${stale
-          .map((lock) => `${lock.sessionId}(pid ${lock.pid})`)
+        `另有 ${stale.length} 个失效 turn lease（持有进程已退出，当前无人写入）: ${stale
+          .map((lease) => `${lease.sessionId}(pid ${lease.pid})`)
           .join(', ')}`,
       );
     }
@@ -187,16 +176,16 @@ export class ToolSessionPeers extends MicaTool {
     if (hours > 0) {
       // Running sessions already have their own block and a leftover lease is
       // reported above: what is new here is "ended recently, still warm".
-      const busy = new Set(running.map((lock) => lock.sessionId));
+      const busy = new Set(running.map((lease) => lease.sessionId));
       if (currentSessionId) busy.add(currentSessionId);
       const listRecent =
-        this.deps.listRecentSessions ?? ((sinceMs: number) => listRecentSessionFiles({ since: sinceMs }));
+        this.deps.listRecentSessions ?? ((sinceMs: number) => listRecentSessions({ since: sinceMs }));
       const ended = listRecent(Date.now() - hours * HOUR_MS).filter((session) => !busy.has(session.sessionId));
       lines.push(
         '',
         ended.length === 0
           ? `最近 ${hours} 小时内没有已结束的其他会话。`
-          : `最近 ${hours} 小时内结束的会话：${ended.length} 个（已释放 turn 锁，仍可能刚改过工作区）`,
+          : `最近 ${hours} 小时内结束的会话：${ended.length} 个（已释放 turn lease，仍可能刚改过工作区）`,
       );
       ended.forEach((session, index) => {
         lines.push('', `${index + 1}. ${session.sessionId}`);
@@ -205,14 +194,11 @@ export class ToolSessionPeers extends MicaTool {
         const meta = [
           session.turnState ? `turnState ${session.turnState}` : '',
           session.model ? `model ${session.model}` : '',
-          `最后写入${formatAgo(session.updatedAt ?? session.modifiedAt)}`,
+          `最后写入${formatAgo(session.updatedAt ?? session.writtenAt)}`,
         ].filter(Boolean);
         lines.push(`   ${meta.join(' · ')}`);
-        lines.push(`   session 文件: ${session.sessionPath}`);
       });
     }
-
-    lines.push('', SESSION_READ_GUIDANCE);
     return lines.join('\n');
   }
 
@@ -222,21 +208,21 @@ export class ToolSessionPeers extends MicaTool {
    * 只对同一工作目录的并发会话有用：那正是「同一批文件被另一只手改过」的场景。
    * 台账来自工具层的写入记录，`run_shell` 里的重定向不在其中，所以它只当证据之一。
    */
-  private peerWrites(lock: SessionTurnLock): string | undefined {
+  private peerWrites(lease: SessionTurnLeaseInfo): string | undefined {
     const read = this.deps.listSessionWrites ?? ((sessionId: string) => readSessionWrites(sessionId));
     let records: { path: string; at: string }[];
     try {
-      records = read(lock.sessionId);
+      records = read(lease.sessionId);
     } catch {
       return undefined;
     }
-    const since = Date.parse(lock.startedAt);
+    const since = Date.parse(lease.startedAt);
     const seen = new Set<string>();
     const files: string[] = [];
     for (const record of records) {
       const at = Date.parse(record.at);
       if (Number.isFinite(since) && Number.isFinite(at) && at < since) continue;
-      const rel = lock.cwd ? relative(lock.cwd, record.path) : record.path;
+      const rel = lease.cwd ? relative(lease.cwd, record.path) : record.path;
       const label = rel && !rel.startsWith('..') ? rel : record.path;
       if (seen.has(label)) continue;
       seen.add(label);

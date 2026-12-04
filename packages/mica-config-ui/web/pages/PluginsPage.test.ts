@@ -5,24 +5,41 @@ import { describe, expect, it, vi } from 'vitest';
 import type { ConfigWebPlugin } from '../../src/shared/types.js';
 import { setConfigWebClient } from '../api.js';
 import type { ConfigWebClient } from '../api.js';
-import { PluginActionsGroup, PluginCard, PluginDetail, pluginCategory, pluginRunningStatus, runSettingsAction } from './PluginsPage.js';
+import {
+  PluginActionsGroup,
+  PluginCard,
+  PluginDetail,
+  pluginCategory,
+  pluginRunningStatus,
+  runSettingsAction,
+} from './PluginsPage.js';
 
 it('waits for the shared form to save before a saved-settings action, without sending a second copy', async () => {
   const runPluginAction = vi.fn(async () => ({ message: 'connected' }));
   setConfigWebClient({ runPluginAction } as unknown as ConfigWebClient);
   try {
-    const action = { key: 'connect', label: '连接', description: '', tone: 'primary' as const, requiresSavedSettings: true };
+    const action = {
+      key: 'connect',
+      label: '连接',
+      description: '',
+      tone: 'primary' as const,
+      requiresSavedSettings: true,
+    };
     const values = { serverUrl: 'https://sessions.example.test', machineName: 'Studio' };
     let resolveSave!: () => void;
-    const saved = new Promise<void>((resolve) => { resolveSave = resolve; });
+    const saved = new Promise<void>((resolve) => {
+      resolveSave = resolve;
+    });
     const pending = runSettingsAction('mica-server', action, values, undefined, () => saved);
     expect(runPluginAction).not.toHaveBeenCalled();
     resolveSave();
     await expect(pending).resolves.toEqual({ message: 'connected' });
     expect(runPluginAction).toHaveBeenCalledWith('mica-server', 'connect', undefined, undefined);
-    await expect(runSettingsAction('mica-server', action, values, undefined, async () => {
-      throw new Error('设置尚未保存');
-    })).rejects.toThrow('设置尚未保存');
+    await expect(
+      runSettingsAction('mica-server', action, values, undefined, async () => {
+        throw new Error('设置尚未保存');
+      }),
+    ).rejects.toThrow('设置尚未保存');
     expect(runPluginAction).toHaveBeenCalledTimes(1);
   } finally {
     setConfigWebClient(null);
@@ -97,7 +114,7 @@ describe('插件目录卡片', () => {
       createElement(PluginCard, {
         plugin: plugin({
           loadStatus: 'loaded',
-          health: { level: 'error', message: '连不上中转机', hint: '检查中转机地址', at: '2026-11-01T00:00:00.000Z' },
+          health: { level: 'error', message: '连不上外部服务', hint: '检查服务地址', at: '2026-11-01T00:00:00.000Z' },
         }),
         canToggle: true,
         busy: false,
@@ -106,8 +123,8 @@ describe('插件目录卡片', () => {
       }),
     );
     expect(html).toContain('运行出错');
-    expect(html).toContain('连不上中转机');
-    expect(html).toContain('检查中转机地址');
+    expect(html).toContain('连不上外部服务');
+    expect(html).toContain('检查服务地址');
   });
 
   it('启停开关是卡片里那个按钮的兄弟节点，不是它的子节点', () => {
@@ -227,7 +244,11 @@ describe('插件详情页', () => {
   it('hero 只留一个开关，不再并排一枚状态标签', () => {
     const html = render(
       createElement(PluginDetail, {
-        plugin: plugin({ loadStatus: 'loaded', loadHost: 'tui', documentationUrl: 'https://github.com/example/project/blob/main/README.md' }),
+        plugin: plugin({
+          loadStatus: 'loaded',
+          loadHost: 'tui',
+          documentationUrl: 'https://github.com/example/project/blob/main/README.md',
+        }),
         busy: false,
         canToggle: true,
         canSettings: true,
@@ -332,7 +353,7 @@ describe('运行结论', () => {
 
   it('插件上报出错：装配是成功的，说的是运行故障', () => {
     const status = pluginRunningStatus(
-      plugin({ health: { level: 'error', message: '连不上中转机', at: '2026-11-01T00:00:00.000Z' } }),
+      plugin({ health: { level: 'error', message: '连不上外部服务', at: '2026-11-01T00:00:00.000Z' } }),
     );
     // 开关亮着、脚注写「加载失败」会让人以为插件没装上：装配与运行是两件事。
     expect(status).toEqual({ label: '运行出错', tone: 'red' });
@@ -353,7 +374,7 @@ describe('运行结论', () => {
 describe('插件动作', () => {
   const noop = () => {};
   const actions = [
-    { key: 'sync', label: '更新中转机页面', description: '比一次版本，落后时上传当前构建', tone: 'neutral' as const },
+    { key: 'sync', label: '更新页面产物', description: '比一次版本，落后时上传当前构建', tone: 'neutral' as const },
   ];
 
   // 一行一件事：说明是按钮左边那一条短句（放不下就省略，全文进 tooltip），
@@ -362,7 +383,7 @@ describe('插件动作', () => {
     const html = render(createElement(PluginActionsGroup, { plugin: plugin({ actions }), values: {}, onDone: noop }));
     expect(html).toContain('plugin-action-note');
     expect(html).toContain('title="比一次版本，落后时上传当前构建"');
-    expect(html).toContain('>更新中转机页面<');
+    expect(html).toContain('>更新页面产物<');
     expect(html).not.toContain('plugin-action-hint');
   });
 });

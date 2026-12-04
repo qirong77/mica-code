@@ -5,8 +5,8 @@ export const MAX_RECENT_SITES = 20;
 export const MAX_FAVORITE_SITES = 20;
 
 /**
- * Another host (a second window, the mobile relay, a data migration holding the
- * data.json lock) can win a write for a few milliseconds. Without a pause between
+ * Another host (a second window or another process holding the data.json lock)
+ * can win a write for a few milliseconds. Without a pause between
  * attempts all eight retries land inside the same lock window and the visit is
  * silently lost, so back off — but stay well under the next debounced write.
  */
@@ -24,8 +24,12 @@ function siteAddresses(value, limit) {
   return sites;
 }
 
-function recentSites(value) { return siteAddresses(value, MAX_RECENT_SITES); }
-function favoriteSites(value) { return siteAddresses(value, MAX_FAVORITE_SITES); }
+function recentSites(value) {
+  return siteAddresses(value, MAX_RECENT_SITES);
+}
+function favoriteSites(value) {
+  return siteAddresses(value, MAX_FAVORITE_SITES);
+}
 
 /**
  * An icon as stored: an HTTP(S) address (keeping its query — `/favicon.ico?v=3` is a
@@ -44,7 +48,9 @@ function persistableFavicon(value) {
     const url = new URL(value);
     if (!['http:', 'https:'].includes(url.protocol) || !url.hostname || url.username || url.password) return null;
     return `${url.origin}${url.pathname || '/'}${url.search}`;
-  } catch { return null; }
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -75,7 +81,9 @@ function keptFavicons(previous, addresses, icon, iconOrigin) {
 export default function createLauncher(ctx) {
   let disposed = false;
   let queue = Promise.resolve();
-  const active = () => { if (disposed) throw new Error('Floating Window 已停用'); };
+  const active = () => {
+    if (disposed) throw new Error('Floating Window 已停用');
+  };
   async function remember(input) {
     const url = persistableAddress(input.url);
     if (!url) return { ok: true, saved: false };
@@ -88,11 +96,23 @@ export default function createLauncher(ctx) {
       active();
       const snapshot = await ctx.readData();
       active();
-      const previous = snapshot.value && typeof snapshot.value === 'object' && !Array.isArray(snapshot.value) ? snapshot.value : {};
+      const previous =
+        snapshot.value && typeof snapshot.value === 'object' && !Array.isArray(snapshot.value) ? snapshot.value : {};
       const favorites = favoriteSites(previous.favoriteUrls);
-      const urls = [url, ...recentSites(previous.recentUrls).filter((item) => item !== url && item !== replaced)].slice(0, MAX_RECENT_SITES);
-      const favicons = keptFavicons(previous.favicons, [...urls, ...favorites], persistableFavicon(input.faviconUrl), origin);
-      const result = await ctx.writeData({ ...previous, recentUrls: urls, favicons }, { expectedVersion: snapshot.version });
+      const urls = [url, ...recentSites(previous.recentUrls).filter((item) => item !== url && item !== replaced)].slice(
+        0,
+        MAX_RECENT_SITES,
+      );
+      const favicons = keptFavicons(
+        previous.favicons,
+        [...urls, ...favorites],
+        persistableFavicon(input.faviconUrl),
+        origin,
+      );
+      const result = await ctx.writeData(
+        { ...previous, recentUrls: urls, favicons },
+        { expectedVersion: snapshot.version },
+      );
       if (result?.conflict === true) continue;
       if (result?.ok !== true) throw new Error(result?.error || '保存最近地址失败');
       return { ok: true, saved: true, urls, favicons };
@@ -108,12 +128,16 @@ export default function createLauncher(ctx) {
       active();
       const snapshot = await ctx.readData();
       active();
-      const previous = snapshot.value && typeof snapshot.value === 'object' && !Array.isArray(snapshot.value) ? snapshot.value : {};
+      const previous =
+        snapshot.value && typeof snapshot.value === 'object' && !Array.isArray(snapshot.value) ? snapshot.value : {};
       const previousFavorites = favoriteSites(previous.favoriteUrls);
       const favorites = favorite
         ? [url, ...previousFavorites.filter((item) => item !== url)].slice(0, MAX_FAVORITE_SITES)
         : previousFavorites.filter((item) => item !== url);
-      const result = await ctx.writeData({ ...previous, favoriteUrls: favorites }, { expectedVersion: snapshot.version });
+      const result = await ctx.writeData(
+        { ...previous, favoriteUrls: favorites },
+        { expectedVersion: snapshot.version },
+      );
       if (result?.conflict === true) continue;
       if (result?.ok !== true) throw new Error(result?.error || '保存收藏失败');
       return { ok: true, saved: true, favorite, favorites };
@@ -147,6 +171,8 @@ export default function createLauncher(ctx) {
       }
       throw new Error(`未知 Floating Window 操作：${action}`);
     },
-    dispose() { disposed = true; },
+    dispose() {
+      disposed = true;
+    },
   };
 }

@@ -64,9 +64,17 @@ test('identity changes (name, previous ids) show up in the view without touching
   try {
     current.name = '家里的 MacBook'
     writeFileSync(join(dir, 'machine.json'), JSON.stringify(current))
+    writeFileSync(
+      join(dir, 'desktop-machines.json'),
+      JSON.stringify({
+        version: 1,
+        machines: [{ id: OTHER, name: 'Didi的 Mac', platform: 'darwin', previousIds: [], updatedAt: '2026-11-30T08:54:12.173Z' }]
+      })
+    )
     const view = registry.view()
     expect(view).toMatchObject({ id: LOCAL, previousIds: [OLD] })
     expect(view.machines[0]).toMatchObject({ id: LOCAL, name: '家里的 MacBook' })
+    expect(view.machines[1]).toMatchObject({ id: OTHER, name: 'Didi的 Mac' })
     expect(readFileSync(join(dir, 'machine.json'), 'utf8')).toContain('家里的 MacBook')
   } finally {
     done()

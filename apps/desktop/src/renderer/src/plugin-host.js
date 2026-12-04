@@ -139,7 +139,8 @@ export function createPluginHostApi(pluginId, session = null, { createSession, b
       : { key }
   }
   const launcherControl = (action, path, url) => {
-    if (isElectronShell(navigator.userAgent)) return host.launcherControl(pluginId, action, path, url)
+    if (isElectronShell(navigator.userAgent))
+      return host.launcherControl(pluginId, action, path, url)
     if (action === 'status') return Promise.resolve({ native: false, registered: false })
     const intent =
       action === 'openPath'
@@ -216,28 +217,33 @@ export function createPluginHostApi(pluginId, session = null, { createSession, b
       close: () => launcherControl('close'),
       configure: () => launcherControl('configure'),
       openPath: (path) => launcherControl('openPath', path),
-      web: isElectronShell(navigator.userAgent) ? {
-        state: () => launcherControl('web.state'),
-        navigate: (url) => launcherControl('web.navigate', undefined, url),
-        home: () => launcherControl('web.home'),
-        back: () => launcherControl('web.back'),
-        forward: () => launcherControl('web.forward'),
-        reload: () => launcherControl('web.reload'),
-        /** 临时让出网页区域（页面要画地址栏下拉这类浮层）；关掉后按需挂回。 */
-        cover: (active) => launcherControl('web.cover', { cover: Boolean(active) }),
-        /** 页面本身只允许 data: 图片，站点图标由外壳取回后内联返回。 */
-        favicon: (url) => launcherControl('web.favicon', undefined, url),
-        subscribe: (callback) => {
-          if (typeof callback !== 'function') throw new Error('网页状态订阅需要回调函数')
-          if (!isElectronShell(navigator.userAgent)) throw new Error('网页浮窗需要 Mica 桌面应用')
-          const listener = (event) => { if (event.detail?.pluginId === pluginId) callback(event.detail.state) }
-          window.addEventListener('mica:launcher-web-state', listener)
-          return () => window.removeEventListener('mica:launcher-web-state', listener)
-        }
-      } : null
+      web: isElectronShell(navigator.userAgent)
+        ? {
+            state: () => launcherControl('web.state'),
+            navigate: (url) => launcherControl('web.navigate', undefined, url),
+            home: () => launcherControl('web.home'),
+            back: () => launcherControl('web.back'),
+            forward: () => launcherControl('web.forward'),
+            reload: () => launcherControl('web.reload'),
+            /** 临时让出网页区域（页面要画地址栏下拉这类浮层）；关掉后按需挂回。 */
+            cover: (active) => launcherControl('web.cover', { cover: Boolean(active) }),
+            /** 页面本身只允许 data: 图片，站点图标由外壳取回后内联返回。 */
+            favicon: (url) => launcherControl('web.favicon', undefined, url),
+            subscribe: (callback) => {
+              if (typeof callback !== 'function') throw new Error('网页状态订阅需要回调函数')
+              if (!isElectronShell(navigator.userAgent))
+                throw new Error('网页浮窗需要 Mica 桌面应用')
+              const listener = (event) => {
+                if (event.detail?.pluginId === pluginId) callback(event.detail.state)
+              }
+              window.addEventListener('mica:launcher-web-state', listener)
+              return () => window.removeEventListener('mica:launcher-web-state', listener)
+            }
+          }
+        : null
     },
     currentHost: () => currentRuntimeAddress(),
-    /** 完整页面入口保留中转机的机器身份；currentHost 仍只回答 origin。 */
+    /** 完整当前页面地址；currentHost 仍只回答 origin。 */
     currentTarget: () => String(window.location?.href || currentRuntimeAddress()),
     /** 原生客户端拥有的插件数据、探活与窗口切换；浏览器里为 null。 */
     client: createClientContextApi(pluginId),
@@ -248,10 +254,11 @@ export function createPluginHostApi(pluginId, session = null, { createSession, b
     writeData: (value, options) => host.writeData(pluginId, value, options),
     /** 独立本地文档，共享版本 CAS 语义，不占用小配置 data.json 的额度。 */
     documents: {
-      read: async (key, { ifVersion } = {}) => host.readData(pluginId, {
-        ...documentOptions(key),
-        ...(typeof ifVersion === 'string' && ifVersion ? { ifVersion } : {})
-      }),
+      read: async (key, { ifVersion } = {}) =>
+        host.readData(pluginId, {
+          ...documentOptions(key),
+          ...(typeof ifVersion === 'string' && ifVersion ? { ifVersion } : {})
+        }),
       version: async (key) => {
         const result = await host.dataVersion(pluginId, documentOptions(key))
         if (!result || (result.version !== null && typeof result.version !== 'string'))

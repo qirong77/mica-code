@@ -80,12 +80,6 @@ bunx vitest run --project unit plugins/mica-maccy
 bun run typecheck
 ```
 
-界面版式（搜索行、列表 + 预览、右键菜单、暂停胶囊）用真实组件的探针看：
-
-```bash
-cd apps/desktop && npx vite --config .probe/maccy/vite.config.mjs   # http://127.0.0.1:5240/?theme=light
-```
-
 原生读写使用 `--self-test` 验证独立的临时 pasteboard，不修改用户正在使用的系统剪贴板；同时检查启动、状态与两种轮询路径的权限值确实是布尔类型（`permissionBooleans`），防止模拟响应漏掉原生序列化问题。应用构建与重启按仓库 `agent/build.md` 执行，由用户决定时机。
 
 本插件参考 Maccy 的功能与交互，使用 Mica 的组件和插件机制重新实现；未引入 Maccy 可执行文件或数据格式。Maccy 项目采用 [MIT 许可证](https://github.com/p0deje/Maccy/blob/master/LICENSE)。

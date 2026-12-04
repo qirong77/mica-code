@@ -63,10 +63,10 @@ describe('mica CLI resolution', () => {
     ).toBeNull()
   })
 
-  it('can require an explicit executable for cloud session writes', () => {
+  it('requires an installed launcher for cloud session writes and never falls back to PATH', () => {
     const home = makeHome()
-    makeMica(home)
-    expect(resolveMicaExecutable({ env: {}, homeDirectory: home, requireExplicit: true })).toBeNull()
+    const installed = makeMica(home)
+    expect(resolveMicaExecutable({ env: {}, homeDirectory: home, requireExplicit: true })).toBe(installed)
     const explicit = makeMica(home, 'tools/cloud-mica')
     expect(resolveMicaExecutable({ env: { MICA_CLI_PATH: explicit }, homeDirectory: home, requireExplicit: true })).toBe(explicit)
   })

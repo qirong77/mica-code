@@ -11,11 +11,31 @@ export const QUEUE_HOLD_TTL_MS = 60_000;
 export class MessageQueueService {
   private item: RuntimeInput | null = null;
   private hold: { id: string; until: number } | null = null;
+  private readonly afterIterationHandlers = new Set<() => void>();
 
   enqueue(input: RuntimeInput): boolean {
     if (this.item) return false;
     this.item = input;
+    this.scheduleAfterIterationNotification();
     return true;
+  }
+
+  /** Observe, but never claim, a user entry eligible for the iteration boundary. */
+  onAfterIterationUserInputQueued(handler: () => void): () => void {
+    this.afterIterationHandlers.add(handler);
+    this.scheduleAfterIterationNotification();
+    return () => this.afterIterationHandlers.delete(handler);
+  }
+
+  private scheduleAfterIterationNotification(): void {
+    const input = this.item;
+    if (input?.source !== 'ui' || input.queueMode !== 'after_iteration' || !this.afterIterationHandlers.size) return;
+    // Give the submit path time to publish its queued event. Re-check the slot
+    // afterwards: recall, a hold, or a natural iteration boundary may win.
+    setImmediate(() => {
+      if (this.item !== input || this.isHeld()) return;
+      for (const handler of this.afterIterationHandlers) handler();
+    });
   }
 
   dequeue(): RuntimeInput | null {
@@ -75,6 +95,7 @@ export class MessageQueueService {
     if (!this.hold) return false;
     if (id && this.hold.id !== id) return false;
     this.hold = null;
+    this.scheduleAfterIterationNotification();
     return true;
   }
 

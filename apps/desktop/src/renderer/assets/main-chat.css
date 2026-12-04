@@ -461,6 +461,13 @@ html .main-chat .chat-selection-bar {
   font-family: var(--reading-font);
   font-size: max(14px, var(--chat-text-size));
   line-height: 1.55;
+  font-weight: inherit;
+  caret-color: auto;
+}
+
+.main-chat .chat-composer-input > textarea:disabled {
+  cursor: default;
+  caret-color: transparent;
 }
 
 .main-chat .chat-composer-actions {
@@ -901,14 +908,19 @@ html .main-chat .chat-selection-bar {
   --notice-accent: var(--color-info);
   align-items: start;
   gap: 8px;
-  padding: 9px 12px;
-  border: 1px solid var(--color-line);
-  border-radius: 9px;
-  background: color-mix(in srgb, var(--notice-accent) 3%, var(--color-canvas));
+  padding: 5px 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   box-shadow: none;
-  color: var(--color-fg);
+  color: var(--color-fg-muted);
   font: var(--chat-text-size)/1.55 var(--reading-font);
   overflow-wrap: anywhere;
+}
+
+.main-chat .chat-notice-text code {
+  color: var(--color-fg);
+  font-family: var(--font-mono);
 }
 
 .main-chat .chat-transcript > :is([data-tone='error'], .chat-command-error) {

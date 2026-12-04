@@ -8,7 +8,7 @@ import { PROVIDER_PROTOCOLS, type ProviderDefinition, type ProviderProtocol } fr
  *
  * Synthesize a runtime-only provider from the environment so such a driver can
  * pass `--model openai/<model>` verbatim. These providers are never written
- * back to config.json (see `stripRuntimeProviderFields`), and they are only
+ * back to the editable config document (see `stripRuntimeProviderFields`), and they are only
  * considered when no configured provider carries credentials at all, so a
  * developer shell that happens to export OPENAI_API_KEY cannot change how an
  * already-configured Mica behaves.

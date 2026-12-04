@@ -51,7 +51,7 @@ export type SessionAgentAdapter = {
   setCapabilities?(selection: NonNullable<AgentRuntimeSnapshot['capabilitySelection']>): unknown;
   /** 可选：`/clear`、`/new` 之后回到「跟随 config 默认值」的新会话状态。 */
   resetCapabilitiesToDefaults?(): unknown;
-  /** 可选：`/clear`、`/new` 之后清空插件在会话里的状态（含会话笔记）。 */
+  /** 可选：`/clear`、`/new` 之后清空插件在会话里的状态（含插件会话状态）。 */
   clearSession?(): void;
   recordSubagentUsage?(record: SubagentUsageRecord): void;
   readonly isRunning?: boolean;
@@ -138,7 +138,7 @@ export class SessionController {
     this.snapshotPersistenceEnabled = enabled;
   }
 
-  get cloud(): CloudSessionStore | null {
+  private get cloud(): CloudSessionStore | null {
     return isCloudSessionStore(this.store) ? this.store : null;
   }
 
@@ -205,7 +205,7 @@ export class SessionController {
     return result;
   }
 
-  beginCloudTurn(): void {
+  private beginCloudTurn(): void {
     const lease = this.cloudLeases.get(this.currentSessionId);
     if (lease) {
       lease.assertHeld();
@@ -213,7 +213,25 @@ export class SessionController {
     }
   }
 
-  async flushCloud(): Promise<void> {
+  /** Storage-neutral turn boundary. The local store commits synchronously. */
+  beginRuntimeTurn(): void {
+    if (this.cloud) this.beginCloudTurn();
+  }
+
+  /** Storage-neutral persistence flush. Local SQLite needs no second step. */
+  async flush(): Promise<void> {
+    if (this.cloud) await this.flushCloud();
+  }
+
+  /**
+   * Account-level helper receipts are backend-specific only inside the data
+   * protocol. Local helper usage already belongs to the session snapshot.
+   */
+  async recordAccountReceipt(receipt: Record<string, unknown>): Promise<void> {
+    if (this.cloud) await this.cloud.client.recordAccountReceipt(receipt);
+  }
+
+  private async flushCloud(): Promise<void> {
     if (!this.cloud) return;
     try {
       await this.cloud.flush(this.currentSessionId);
@@ -222,6 +240,11 @@ export class SessionController {
       this.currentPersistedSignature = null;
       throw error;
     }
+  }
+
+  /** Whether a terminal checkpoint can be committed under the current lease. */
+  canCommitRuntimeTurn(lease: RuntimeTurnLease | null | undefined): boolean {
+    return !this.cloud || Boolean(lease && 'turnId' in lease && lease.turnId);
   }
 
   async saveCurrentAsync(options: Parameters<SessionController['saveCurrent']>[0] = {}): Promise<boolean> {
@@ -481,7 +504,7 @@ export class SessionController {
     // 能力开关属于会话，不属于 agent：新会话重新跟随 config 里的默认值（不继承
     // 上一条会话关掉的工具，也不继承它的「已定制」状态）。
     this.agent.resetCapabilitiesToDefaults?.();
-    // 插件状态同样属于会话：新会话从空白开始，不继承上一轮攒下的结论（笔记等）。
+    // 插件状态同样属于会话：新会话从空白开始，不继承上一轮攒下的结论（插件状态等）。
     this.agent.clearSession?.();
     this.currentTitleOverride = null;
     this.currentTitleSource = 'derived';
@@ -660,7 +683,7 @@ export class SessionController {
   /**
    * 标记 / 清除「这条会话正在等用户做一个选择」，并立刻落盘。
    *
-   * 侧栏读的是会话文件，所以这件事必须落到盘上：「用户正待在别的会话里」正是它要提醒
+   * 侧栏读的是会话快照，所以这件事必须落到盘上：「用户正待在别的会话里」正是它要提醒
    * 的场景，进程内经不起一次切换，更经不起重启。轮次收尾时 `saveCurrent` 会按
    * `turnState` 自行清掉，这里只负责在问题出现/消失的那一刻先把文件改对。
    */
@@ -732,7 +755,7 @@ export class SessionController {
   /**
    * 切换当前会话的工作目录。
    *
-   * 会话文件里的 cwd 取自 `process.cwd()`——每一次保存都会重新写它。所以切目录不能只
+   * 会话快照里的 cwd 取自 `process.cwd()`——每一次保存都会重新写它。所以切目录不能只
    * 改盘上那个字段：宿主进程还站在旧目录里，下一轮保存会把旧值写回去，而那一轮的工具
    * 和 prompt 里的 cwd 也还是旧的。这里真的 chdir，再按新目录把已落盘的那份改过来，
    * 于是「下一轮生效」和「保存一致」是同一件事。
@@ -781,7 +804,7 @@ export class SessionController {
   /**
    * 落盘那份会话里已有多少条对话。
    *
-   * 用来发现「内存里是空的、文件里却有历史」这种不一致：宿主在某些路径上会直接
+   * 用来发现「内存里是空的、存储里却有历史」这种不一致：宿主在某些路径上会直接
    * 存一次（插件面板动作改会话级状态），如果 resume 没成功把历史装进 agent，
    * 这一次存盘就会把用户的历史整段抹掉。
    */

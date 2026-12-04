@@ -3837,7 +3837,7 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
     color: var(--text-faint);
   }
 
-  /* Config：按字段编辑 config.json（providers），整份 JSON 收在折叠面板里 */
+  /* Config：按字段编辑配置文档（providers），整份 JSON 收在折叠面板里 */
   .config-page {
     display: grid;
     align-content: start;

@@ -127,7 +127,7 @@ function cloudTaskRecords(agent: AgentRuntime): SubagentTaskRecord[] {
 
 export type AppServerOptions = {
   sessionId?: string;
-  /** 新建会话时记录的父会话（侧栏据此嵌套）；resume 时以文件里记录的为准。 */
+  /** 新建会话时记录的父会话（侧栏据此嵌套）；resume 时以持久化元数据为准。 */
   parentSessionId?: string;
   cwd?: string;
   model?: string;
@@ -552,7 +552,7 @@ export async function runAppServer(options: AppServerOptions): Promise<void> {
       },
     });
     // 插件的「问用户一个问题」：只有这个宿主能把问题推给页面、并从页面收回答案。
-    // 等待期间在会话文件上标一句「在等你选」，侧栏据此提醒——即使会话没被打开。
+    // 等待期间在会话快照上标一句「在等你选」，侧栏据此提醒——即使会话没被打开。
     const pluginAsks = createPluginAskBroker({
       notify: (snapshot) => writeNotification(MICA_ASK_NOTIFICATIONS.updated, snapshot),
       markWaiting: (summary) => sessionController!.setAwaitingInput(summary),
@@ -869,7 +869,7 @@ type HostContext = {
   mcpReady: Promise<unknown>;
   /**
    * 会话级的 `--mcp-config` 路径（桌面端把受控浏览器 / 终端按会话挂进来）。
-   * 能力目录要据此列出这些 server：它们不在用户的 `config.json` 里。
+   * 能力目录要据此列出这些 server：它们不在用户的配置文档里。
    */
   mcpConfigPath?: string;
   sessionId: string;
@@ -1731,7 +1731,7 @@ async function handleCodexRequest(
     case MICA_METHODS.sessionCwd: {
       // Mica extension: 换本会话的工作目录（页面右下角的项目路径）。
       //
-      // 宿主是这条会话文件的写者，而且 cwd 在盘上是 `process.cwd()` 的快照：页面自己
+      // 宿主是这条会话快照的写者，而且 cwd 在盘上是 `process.cwd()` 的快照：页面自己
       // 改文件会被下一轮保存覆盖回去，那一轮也还在旧目录里跑。所以这里真的 chdir，
       // 再按新目录落盘——「下一轮生效」与「保存一致」因此是同一件事。
       //
@@ -2357,6 +2357,10 @@ async function resolveClientOverride(
   effort: string | undefined,
 ): Promise<ResolvedRuntimeOverride> {
   const previousProviders = micaConfig.get().providers;
+  // 配置页可以在这个常驻宿主之外修改 provider 目录与 endpoint。模型选择发生在下一轮
+  // 请求开始时，必须比较宿主旧快照与最新 revision；只刷新内存里的旧文档会把新 provider
+  // 和已删除的 provider 都判断错。
+  await micaConfig.reload();
   const refreshed = micaConfig.refreshProviders();
   for (const provider of previousProviders) {
     if (!refreshed.providers.some((item) => item.id === provider.id)) removedProviderIds.add(provider.id);

@@ -14,7 +14,7 @@ import { readPluginsDetails, subscribePluginsDetails } from './plugins-details'
  * 一条提示只点一次：**点开它就等于看过了**（记在本地，按插件 + 文案去重）。插件那边的
  * `attention` 是「页面落后」这个持续状态算出来的，只要版本没变就会一直上报；宿主照着
  * 原样常亮，等于把一个状态做成了永远关不掉的通知。文案里带着版本号，所以本机重新构建、
- * 中转机换了另一份时是另一条提示，会重新出现。
+ * 外部资源换了另一份时是另一条提示，会重新出现。
  */
 
 /** 提示点的刷新节奏：插件是运行时写这份文件的，页面开着就该跟上，但不必按秒问。 */
@@ -34,7 +34,8 @@ function localStore() {
 
 /** 一条提示的身份：同一个插件换了一条文案就是新的一条。 */
 export function attentionFingerprint(attention) {
-  if (!attention || typeof attention.pluginId !== 'string' || typeof attention.text !== 'string') return ''
+  if (!attention || typeof attention.pluginId !== 'string' || typeof attention.text !== 'string')
+    return ''
   return `${attention.pluginId}:${attention.text}`
 }
 

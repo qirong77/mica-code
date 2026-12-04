@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'bun:test'
 import { readFileSync } from 'node:fs'
+import { chooseMachineOption, NEW_MACHINE_OPTION } from './SessionFilterPopover'
+import { configTargetForSession } from './config-target'
 import {
   SESSION_FILTER_MODES,
   cwdLabel,
   filterByCwd,
   filterDrafts,
+  filterSessionsByMachine,
   filterSessions,
-  localOnlySessions,
   matchesSessionFilter,
   sessionFilterMode
 } from './session-filter'
@@ -18,6 +20,7 @@ const session = (id, hours, extra = {}) => ({ id, updatedAtMs: ago(hours), ...ex
 
 describe('会话筛选弹出层', () => {
   const source = readFileSync(new URL('./SessionTree.jsx', import.meta.url), 'utf8')
+  const app = readFileSync(new URL('./App.jsx', import.meta.url), 'utf8')
   const picker = readFileSync(new URL('./SessionFilterPopover.jsx', import.meta.url), 'utf8')
   const css = readFileSync(new URL('../assets/session-tree.css', import.meta.url), 'utf8')
   const panel = picker.slice(
@@ -25,17 +28,18 @@ describe('会话筛选弹出层', () => {
     picker.indexOf('return (\n    <>')
   )
 
-  it('筛选收在一块弹出层里，三个维度都用 Arco 控件', () => {
+  it('筛选收在一块弹出层里，时间范围使用快捷标签', () => {
     // 侧栏只有 260px：常驻一行控件会把列表再挤掉一段，收进弹出层。
-    // 面板里只有 Select / Checkbox / Button 三种 Arco 控件，不再自绘按钮。
+    // 面板里只有 Select / Button 两种 Arco 控件，不再自绘按钮。
     expect(panel).toContain('session-filter-card-head')
     expect(picker).toContain('data-session-filter-card')
-    expect(panel).toContain('aria-label="时间"')
+    expect(panel).toContain('aria-label="时间范围"')
     expect(panel).toContain('aria-label="项目"')
-    expect(panel).toContain('checked={localOnly}')
-    expect(panel).toContain('仅看本机')
-    expect(panel).not.toContain('session-filter-chip')
-    expect(panel).not.toContain('aria-pressed={filterMode === mode.id}')
+    expect(panel).toContain('aria-label="机器"')
+    expect(panel).toContain("label: '全部机器'")
+    expect(panel).toContain('value: NEW_MACHINE_OPTION')
+    expect(panel).toContain('session-filter-time-tag')
+    expect(panel).toContain('aria-pressed={filterMode === mode.id}')
   })
 
   it('悬停展开，开合状态不写进 ui-state', () => {
@@ -65,39 +69,78 @@ describe('会话筛选弹出层', () => {
     expect(layout).toBeDefined()
     expect(layout).toMatch(/background:\s*var\(--color-panel\)/)
     expect(layout).toMatch(/border:\s*1px solid var\(--color-line\)/)
-    expect(css).toContain('width: min(320px, calc(100vw - 16px))')
+    expect(css).toContain('width: min(360px, calc(100vw - 20px))')
   })
 
-  it('「仅看本机」的勾选框与文字同一条中线', () => {
-    // Arco 的排版按 14px 字号调过：图标上浮 -.09em、文字行高 1.4。面板字号是 12px，
-    // 照搬就会看到勾选框比文字高一截（实测 2.3px），所以两处都要归零。
-    expect(css).toMatch(
-      /\.session-filter-local-title\s+\.arco-checkbox-mask-wrapper\s*\{[^}]*top:\s*1px/
+  it('其他机器创建的会话有稳定的来源色与左侧色条', () => {
+    expect(css).toMatch(/\[data-session-source\]\s*\{[^}]*--session-source-accent:/)
+    expect(css).toMatch(/\[data-session-source\]\s*\{[^}]*box-shadow:\s*inset 2px 0 0/)
+    expect(css).toMatch(/\[data-session-source\]\s*\{[^}]*background-image:/)
+  })
+
+  it('机器是独立下拉：全部、机器清单和新建入口不与时间档混在一起', () => {
+    expect(panel).toContain('chooseMachineOption(value')
+    expect(picker).toContain("onMachineChange?.(value || 'all')")
+    expect(source).toContain("machineFilter !== 'all'")
+    expect(source).toContain('onMachineChange={(machineId) =>')
+  })
+
+  it('新建机器先关掉筛选浮层，再打开 Connections', () => {
+    const calls = []
+    expect(
+      chooseMachineOption(NEW_MACHINE_OPTION, {
+        close: () => calls.push('close'),
+        onNewMachine: () => calls.push('connections'),
+        onMachineChange: () => calls.push('machine')
+      })
+    ).toBe('new-machine')
+    expect(calls).toEqual(['close', 'connections'])
+    expect(app).toMatch(
+      /onNewMachine=\{\(\) => \{\s*closeMobileDrawer\(\)\s*openConfigPage\('plugins', 'connections'\)\s*\}\}/
     )
-    expect(css).toMatch(/\.session-filter-local-title\s+\.ui-checkbox-label\s*\{[^}]*line-height:\s*1/)
   })
 
-  it('「本机」是独立开关，不参与时间档的单选', () => {
-    expect(panel).toContain('onChange={(checked) => onLocalOnlyChange(checked)}')
-    expect(source).toContain('onLocalOnlyChange={(checked) => updateTreeState({ localOnly: checked })}')
+  it('远程会话不把 cwd 和本机能力目标传进配置页', () => {
+    expect(
+      configTargetForSession({
+        activeNode: { id: 'draft-remote' },
+        activeSessionRow: { id: 'remote-session', remoteSource: { machineId: 'didi-mac' } },
+        activeSessionId: 'remote-session',
+        activeChatCwd: '/Users/didi/project'
+      })
+    ).toEqual({ actionCwd: undefined, capabilityTarget: undefined })
+    expect(
+      configTargetForSession({
+        activeNode: { id: 'draft-local' },
+        activeSessionRow: { id: 'local-session' },
+        activeSessionId: 'local-session',
+        activeChatCwd: '/Users/qironglin/project'
+      })
+    ).toEqual({
+      actionCwd: '/Users/qironglin/project',
+      capabilityTarget: { id: 'draft-local', sessionId: 'local-session' }
+    })
   })
 
   it('有筛选生效时漏斗高亮并带摘要，面板里能一键重置', () => {
-    expect(source).toContain("const filterActive = filterMode !== 'all' || !localOnly || !!cwdFilter")
+    expect(source).toContain(
+      "const filterActive = filterMode !== 'all' || machineFilter !== 'all' || !!cwdFilter"
+    )
     expect(picker).toContain('data-filter-active={filterActive}')
     expect(panel).toContain('session-filter-reset')
     expect(panel).toContain('disabled={!filterActive}')
     expect(panel).toContain('onClick={onReset}')
     expect(source).toContain('onReset={clearFilters}')
-    expect(source).toContain('localOnly: DEFAULT_SESSION_TREE_UI_STATE.localOnly')
+    expect(source).toContain('machineFilter: DEFAULT_SESSION_TREE_UI_STATE.machineFilter')
   })
 })
 
 describe('sessionFilterMode', () => {
-  it('档位与搜索共用同一组：全部 / 4 小时 / 24 小时 / 3 天 / 7 天 / 30 天', () => {
+  it('档位与搜索共用同一组：全部 / 4 小时 / 12 小时 / 24 小时 / 3 天 / 7 天', () => {
     expect(SESSION_FILTER_MODES.map((mode) => mode.id)).toEqual([
       'all',
       '4h',
+      '12h',
       '24h',
       '3d',
       '7d',
@@ -106,6 +149,7 @@ describe('sessionFilterMode', () => {
     expect(SESSION_FILTER_MODES.map((mode) => mode.label)).toEqual([
       '全部',
       '4 小时',
+      '12 小时',
       '24 小时',
       '3 天',
       '7 天',
@@ -181,27 +225,37 @@ describe('filterSessions', () => {
   })
 })
 
-describe('localOnlySessions', () => {
+describe('filterSessionsByMachine', () => {
   const local = { id: 'local' }
   const old = { id: 'old' } // 缺创建机器的老会话算本机
   const remote = { id: 'remote', remoteSource: { machineId: 'other', hue: 120 } }
 
-  it('只留本机写下的会话，缺来源的老会话照常留着', () => {
-    expect(localOnlySessions([local, remote, old]).map((item) => item.id)).toEqual(['local', 'old'])
+  it('选本机时只留本机写下的会话，缺来源的老会话照常留着', () => {
+    expect(
+      filterSessionsByMachine([local, remote, old], 'local-id', 'local-id').map((item) => item.id)
+    ).toEqual(['local', 'old'])
   })
 
-  it('没有外机会话时原样返回同一个数组', () => {
+  it('全部机器原样返回同一个数组', () => {
     const list = [local, old]
-    expect(localOnlySessions(list)).toBe(list)
-    expect(localOnlySessions(null)).toEqual([])
+    expect(filterSessionsByMachine(list, 'all', 'local-id')).toBe(list)
+    expect(filterSessionsByMachine(null, 'all', 'local-id')).toEqual([])
+  })
+
+  it('选另一台机器时只留它的会话', () => {
+    expect(filterSessionsByMachine([local, remote, old], 'other', 'local-id')).toEqual([remote])
   })
 
   it('和时间档叠加：外机会话不会因为「刚更新过」就留在 24 小时里', () => {
-    const list = localOnlySessions([
-      session('local', 2),
-      session('remote', 1, { remoteSource: { machineId: 'other', hue: 120 } }),
-      session('old', 30)
-    ])
+    const list = filterSessionsByMachine(
+      [
+        session('local', 2),
+        session('remote', 1, { remoteSource: { machineId: 'other', hue: 120 } }),
+        session('old', 30)
+      ],
+      'local-id',
+      'local-id'
+    )
     expect(filterSessions(list, '24h', { now: NOW }).map((item) => item.id)).toEqual(['local'])
     expect(filterSessions(list, 'all', { now: NOW }).map((item) => item.id)).toEqual([
       'local',
@@ -211,10 +265,13 @@ describe('localOnlySessions', () => {
 })
 
 describe('filterDrafts', () => {
-  const drafts = [{ id: 'd1', text: '新对话' }, { id: 'd2', text: '新对话 2' }]
+  const drafts = [
+    { id: 'd1', text: '新对话' },
+    { id: 'd2', text: '新对话 2' }
+  ]
 
   it('新对话没有时间戳，任何时间窗口里都留着', () => {
-    for (const modeId of ['24h', '3d', '7d', '30d']) {
+    for (const modeId of ['12h', '24h', '3d', '7d']) {
       expect(filterDrafts(drafts, modeId).map((node) => node.id)).toEqual(['d1', 'd2'])
     }
   })

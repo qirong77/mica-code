@@ -24,7 +24,7 @@ describe('session tree ui state', () => {
     const state = updateSessionTreeUiState(DEFAULT_SESSION_TREE_UI_STATE, {
       query: '编辑器',
       filterMode: '30d',
-      localOnly: false,
+      machineFilter: 'machine-b',
       searchScope: 'content',
       cwdFilter: '/work/mica',
       recentLimit: 16,
@@ -32,10 +32,10 @@ describe('session tree ui state', () => {
     })
 
     expect(state).toEqual({
-      version: 2,
+      version: 3,
       query: '编辑器',
       filterMode: '30d',
-      localOnly: false,
+      machineFilter: 'machine-b',
       searchScope: 'content',
       cwdFilter: '/work/mica',
       recentLimit: 16,
@@ -43,13 +43,14 @@ describe('session tree ui state', () => {
     })
   })
 
-  it('默认展示所有机器，旧版默认值不继承，新版明确勾选才只看本机', () => {
-    expect(DEFAULT_SESSION_TREE_UI_STATE.localOnly).toBe(false)
-    expect(normalizeSessionTreeUiState({}).localOnly).toBe(false)
-    expect(normalizeSessionTreeUiState({ localOnly: 'no' }).localOnly).toBe(false)
-    expect(normalizeSessionTreeUiState({ localOnly: true }).localOnly).toBe(false)
-    expect(normalizeSessionTreeUiState({ version: 2, localOnly: true }).localOnly).toBe(true)
-    expect(normalizeSessionTreeUiState({ version: 2, localOnly: false }).localOnly).toBe(false)
+  it('默认展示所有机器，只恢复当前版本里明确选择的机器', () => {
+    expect(DEFAULT_SESSION_TREE_UI_STATE.machineFilter).toBe('all')
+    expect(normalizeSessionTreeUiState({}).machineFilter).toBe('all')
+    expect(normalizeSessionTreeUiState({ machineFilter: 42 }).machineFilter).toBe('all')
+    expect(normalizeSessionTreeUiState({ version: 2, machineFilter: 'machine-b' }).machineFilter).toBe('all')
+    expect(
+      normalizeSessionTreeUiState({ version: 3, machineFilter: 'machine-b' }).machineFilter
+    ).toBe('machine-b')
   })
 
   it('supports functional updates without dropping another persisted field', () => {

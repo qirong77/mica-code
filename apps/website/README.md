@@ -66,6 +66,5 @@ import CodeBlock from '../../components/CodeBlock.astro';
 ## 图片与数据
 
 - 品牌标志统一引用 `../desktop/resources/icon.svg`。
-- 产品截图保存在 `public/screenshots/`，README 对应产物在根目录 `images/`；复现方法见 [demo-assets.md](../../docs/demo-assets.md)。
 - 架构图只编辑 `architecture/*.architecture.json`，经 Archify 生成 `public/architecture/*.html`，不手改生成文件。
 - GitHub Pages 流程位于 [deploy-pages.yml](../../.github/workflows/deploy-pages.yml)，发布前应完成本地检查与预览。

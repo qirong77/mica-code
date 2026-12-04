@@ -1,8 +1,8 @@
-import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ProviderDefinition, ProviderProtocol } from '@packages/mica-config/index.js';
 import setupModelEffortContext from '@packages/mica-builtin-commands/startup/model-effort-context/index.js';
+import { readLocalSetting } from '@packages/mica-config/localSettings.js';
 import { MicaTool, micaTools } from '@packages/mica-tools/index.js';
 import { PiModelClient } from './PiModelClient.js';
 
@@ -29,7 +29,9 @@ live('pi real API smoke', () => {
   beforeAll(() => {
     const source = process.env.MICA_PI_SOURCE_HOME;
     if (!source) throw new Error('MICA_PI_SOURCE_HOME must explicitly name the real configuration directory.');
-    const config = JSON.parse(readFileSync(join(source, 'config.json'), 'utf8')) as { providers: ProviderDefinition[]; defaultModel?: { provider: string; model: string } };
+    const stored = readLocalSetting('config', join(source, 'settings.sqlite3'))?.value;
+    if (!stored || typeof stored !== 'object') throw new Error('MICA_PI_SOURCE_HOME has no config document.');
+    const config = stored as { providers: ProviderDefinition[]; defaultModel?: { provider: string; model: string } };
     const selected = process.env.MICA_PI_PROVIDER ?? config.defaultModel?.provider;
     const found = config.providers.find((entry) => entry.id === selected);
     if (!found) throw new Error('Selected live provider is not configured.');

@@ -52,6 +52,14 @@ function mockSessionController(saveSpy: ReturnType<typeof vi.fn>): SessionContro
     observeTurnSaves: () => () => {},
     withCurrentWriteLease: (write: (acquired: boolean) => void) => { write(false); return true; },
     acquireTurnLease: () => micaSession.acquireTurnLease('sess-headless'),
+    acquireRuntimeLease: () => micaSession.acquireTurnLease('sess-headless'),
+    releaseRuntimeLease: vi.fn(async (lease: { release?: () => void } | null) => lease?.release?.()),
+    beginRuntimeTurn: vi.fn(),
+    canCommitRuntimeTurn: vi.fn(() => true),
+    saveCurrentAsync: vi.fn(async () => true),
+    refreshFromStoreAsync: vi.fn(async () => null),
+    flush: vi.fn(async () => {}),
+    recordAccountReceipt: vi.fn(async () => {}),
     // 官方插件会在 turn:before 里读展示标题（session-rename），桩缺了它整条 hook 会抛错。
     getCurrentDisplayTitle: () => 'headless test session',
     getCurrentTitleSource: () => 'derived',
@@ -239,7 +247,7 @@ describe('HeadlessPluginHost (headless === TUI plugin surface)', () => {
       );
       const statePath = join(home, 'plugins-state.json');
       const runTurn = async () => {
-        await executor.start(micaRuntime.createRuntimeInput('hello', 'ui'));
+        expect(await executor.start(micaRuntime.createRuntimeInput('hello', 'ui'))).toBe('started');
         await waitFor(() => !executor.isBusy);
       };
       const loadedIds = () =>
@@ -247,7 +255,7 @@ describe('HeadlessPluginHost (headless === TUI plugin surface)', () => {
           JSON.parse(readFileSync(join(home, 'plugin-status.json'), 'utf8')) as { plugins: { id: string }[] }
         ).plugins.map((entry) => entry.id);
 
-      expect(toolNames()).toContain('todo_write');
+      expect(toolNames(), `loaded=${loadedIds().join(',')}`).toContain('todo_write');
       expect(loadedIds()).toContain('todo');
 
       writePluginState({ disabled: ['todo'] }, { path: statePath });
@@ -257,7 +265,7 @@ describe('HeadlessPluginHost (headless === TUI plugin surface)', () => {
 
       writePluginState({ disabled: [] }, { path: statePath });
       await runTurn();
-      expect(toolNames()).toContain('todo_write');
+      expect(toolNames(), `loaded=${loadedIds().join(',')}`).toContain('todo_write');
       expect(loadedIds()).toContain('todo');
       await host.dispose();
     } finally {

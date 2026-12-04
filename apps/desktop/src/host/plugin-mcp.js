@@ -1,6 +1,10 @@
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
-import { CallToolRequestSchema, CallToolResultSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
+import {
+  CallToolRequestSchema,
+  CallToolResultSchema,
+  ListToolsRequestSchema
+} from '@modelcontextprotocol/sdk/types.js'
 import { pluginMcpServerName } from '@packages/mica-plugin/PluginMcp.js'
 import { observePluginOperation, operationResult } from '@packages/mica-diagnostics/operation.js'
 
@@ -28,7 +32,10 @@ export function createPluginMcpHandler({ runtime }) {
     try {
       body = await readJsonBody(req)
     } catch (error) {
-      return sendJson(res, 400, { jsonrpc: '2.0', error: { code: -32700, message: errorMessage(error) } })
+      return sendJson(res, 400, {
+        jsonrpc: '2.0',
+        error: { code: -32700, message: errorMessage(error) }
+      })
     }
 
     let server
@@ -39,14 +46,29 @@ export function createPluginMcpHandler({ runtime }) {
       void transport?.close()
       void server?.close()
     })
-    if (req.aborted || res.destroyed) controller.abort(new DOMException('MCP caller disconnected', 'AbortError'))
+    if (req.aborted || res.destroyed)
+      controller.abort(new DOMException('MCP caller disconnected', 'AbortError'))
     try {
       const loadedManifest = runtime.manifestOf(pluginId)
       const { handler, manifest } = await observePluginOperation(
-        { plugin: pluginId, pluginVersion: loadedManifest.version, surface: 'mcp', operation: 'mcp.load', signal: controller.signal },
-        async () => ({ handler: await runtime.load(pluginId), manifest: runtime.manifestOf(pluginId) })
+        {
+          plugin: pluginId,
+          pluginVersion: loadedManifest.version,
+          surface: 'mcp',
+          operation: 'mcp.load',
+          signal: controller.signal
+        },
+        async () => ({
+          handler: await runtime.load(pluginId),
+          manifest: runtime.manifestOf(pluginId)
+        })
       )
-      server = createPluginMcpServer({ pluginId, version: manifest.version, handler, signal: controller.signal })
+      server = createPluginMcpServer({
+        pluginId,
+        version: manifest.version,
+        handler,
+        signal: controller.signal
+      })
     } catch (error) {
       if (res.destroyed) return
       return sendJson(res, 500, {
@@ -63,34 +85,63 @@ export function createPluginMcpHandler({ runtime }) {
   }
 }
 
-export function createPluginMcpServer({ pluginId, version = '1.0.0', handler, signal: callerSignal }) {
+export function createPluginMcpServer({
+  pluginId,
+  version = '1.0.0',
+  handler,
+  signal: callerSignal
+}) {
   const server = new Server(
     { name: pluginMcpServerName(pluginId), version },
-    { capabilities: { tools: {} }, ...(handler.instructions ? { instructions: handler.instructions } : {}) }
+    {
+      capabilities: { tools: {} },
+      ...(handler.instructions ? { instructions: handler.instructions } : {})
+    }
   )
 
   server.setRequestHandler(ListToolsRequestSchema, async (_request, extra) =>
     observePluginOperation(
-      { plugin: pluginId, pluginVersion: version, surface: 'mcp', operation: 'mcp.tools.list', signal: requestSignal(extra, callerSignal) },
-      () => ({ tools: handler.tools.map(({ execute: _execute, ...tool }) => tool) })
+      {
+        plugin: pluginId,
+        pluginVersion: version,
+        surface: 'mcp',
+        operation: 'mcp.tools.list',
+        signal: requestSignal(extra, callerSignal)
+      },
+      () => ({
+        tools: handler.tools.map((tool) => {
+          const definition = { ...tool }
+          delete definition.execute
+          return definition
+        })
+      })
     )
   )
 
   server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
     const signal = requestSignal(extra, callerSignal)
     try {
-      return await observePluginOperation({ plugin: pluginId, pluginVersion: version, surface: 'mcp', operation: 'mcp.tools.call', signal }, async () => {
-        const name = request.params?.name
-        const tool = handler.tools.find((candidate) => candidate.name === name)
-        if (!tool) return errorResult(`未知 MCP 工具：${String(name || '')}`)
+      return await observePluginOperation(
+        {
+          plugin: pluginId,
+          pluginVersion: version,
+          surface: 'mcp',
+          operation: 'mcp.tools.call',
+          signal
+        },
+        async () => {
+          const name = request.params?.name
+          const tool = handler.tools.find((candidate) => candidate.name === name)
+          if (!tool) return errorResult(`未知 MCP 工具：${String(name || '')}`)
 
-        const input = request.params?.arguments ?? {}
-        const validationError = validateToolInput(input, tool.inputSchema)
-        if (validationError) return errorResult(`${tool.name} 参数无效：${validationError}`)
+          const input = request.params?.arguments ?? {}
+          const validationError = validateToolInput(input, tool.inputSchema)
+          if (validationError) return errorResult(`${tool.name} 参数无效：${validationError}`)
 
-        const value = await tool.execute(input, { signal })
-        return textResult(value)
-      })
+          const value = await tool.execute(input, { signal })
+          return textResult(value)
+        }
+      )
     } catch (error) {
       return errorResult(errorMessage(error))
     }
@@ -101,7 +152,9 @@ export function createPluginMcpServer({ pluginId, version = '1.0.0', handler, si
 
 function requestSignal(extra, callerSignal) {
   const signals = [extra?.signal, callerSignal].filter(Boolean)
-  return signals.length > 1 ? AbortSignal.any(signals) : signals[0] ?? new AbortController().signal
+  return signals.length > 1
+    ? AbortSignal.any(signals)
+    : (signals[0] ?? new AbortController().signal)
 }
 
 function textResult(value) {
@@ -153,7 +206,8 @@ function validateToolInput(value, schema, path = '$') {
   }
   if (value === null || value === undefined) return null
   if (isObjectSchema(value, schema)) {
-    const properties = schema.properties && typeof schema.properties === 'object' ? schema.properties : {}
+    const properties =
+      schema.properties && typeof schema.properties === 'object' ? schema.properties : {}
     for (const required of schema.required ?? []) {
       if (!Object.hasOwn(value, required)) return `${path}.${required} 是必填项`
     }
@@ -178,7 +232,10 @@ function validateToolInput(value, schema, path = '$') {
 }
 
 function isObjectSchema(value, schema) {
-  return (schema.type === 'object' || (Array.isArray(schema.type) && schema.type.includes('object'))) && isPlainObject(value)
+  return (
+    (schema.type === 'object' || (Array.isArray(schema.type) && schema.type.includes('object'))) &&
+    isPlainObject(value)
+  )
 }
 
 function matchesType(value, type) {
@@ -198,7 +255,11 @@ function isPlainObject(value) {
 
 function sendJson(res, status, body) {
   const text = JSON.stringify(body)
-  if (!res.headersSent) res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+  if (!res.headersSent)
+    res.writeHead(status, {
+      'content-type': 'application/json; charset=utf-8',
+      'cache-control': 'no-store'
+    })
   res.end(text)
 }
 

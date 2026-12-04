@@ -608,11 +608,21 @@ export default function setup(ctx: PluginContext): void {
   /* ------------------------------------------------------------ 手动入口 */
 
   const runManualCompact = ({ action }: { action: string }) => {
-    if (action !== 'tool-results' && action !== 'quick' && action !== 'model') {
+    if (action !== 'compact') {
       return { outcome: 'declined' as const, code: 'unknown_action', message: `未知动作：${action}` };
     }
     if (active) intervene();
-    return action === 'model' ? model(ctx, compact) : quick(compact, action === 'quick');
+    const current = settings();
+    return report(
+      () =>
+        compact({
+          mode: 'quick',
+          modelAboveTokens: current.modelCompactThreshold,
+          ...(ctx.llm?.configured() ? { summarize } : {}),
+        }),
+      '压缩',
+      '没有可压缩的历史，或压缩后预计不会节省上下文',
+    );
   };
   menu.register({ run: runManualCompact });
 
@@ -625,41 +635,6 @@ export default function setup(ctx: PluginContext): void {
       : '手动压缩可用；自动压缩需要宿主支持发送确认、消息提交与后台调度',
     ...(autoReady ? {} : { hint: '自动压缩只在常驻会话宿主（桌面端 / mica app-server）里生效' }),
   });
-}
-
-function quick(compact: CompactHistory, strong: boolean) {
-  return report(
-    () => compact(strong ? { mode: 'quick' } : { mode: 'quick', clearToolResultsOnly: true }),
-    strong ? '快速压缩（强力）' : '快速压缩',
-    strong ? '没有可清理的工具过程、思考或媒体' : '没有可清理的工具结果',
-  );
-}
-
-async function model(ctx: PluginContext, compact: CompactHistory) {
-  const llm = ctx.llm;
-  if (!llm)
-    return { outcome: 'declined' as const, code: 'unavailable', message: '当前宿主没有模型接口，模型压缩不可用' };
-  if (!llm.configured())
-    return {
-      outcome: 'declined' as const,
-      code: 'unconfigured',
-      message: '压缩摘要模型未配置：在插件设置里复用当前会话模型，或填写接口地址与模型',
-    };
-  const summarize = async (transcript: string, prompt: string): Promise<string> => {
-    const result = await llm.request({
-      purpose: '会话压缩摘要',
-      system: prompt,
-      user: transcript,
-      timeoutMs: 120_000,
-    });
-    if (!result.text.trim()) throw new Error('摘要请求返回了空内容');
-    return result.text;
-  };
-  return report(
-    () => compact({ mode: 'model', summarize }),
-    '模型压缩',
-    '当前没有可压缩的历史，或压缩后预计不会节省上下文',
-  );
 }
 
 /** 菜单动作没有别的地方可以说结果，这里的一句话就是全部反馈。 */

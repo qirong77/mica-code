@@ -19,9 +19,8 @@ mica-server 只有 `serverUrl` 与 `machineName`，不配置 token。设备登�
 
 ## 会话存储与租约
 
-- 旧会话 JSON、文件索引、turn-lock 文件和文件同步副本不作为会话数据读取：不兼容、不迁移、不双写。云端不可用时显式报错，不回落本地。
 - 会话读写经 `mica-session` 的 store，不绕过 adapter 操作数据库。云端正文写入要求租约和 `expectedRevision`；冲突返回 409，不覆盖、不合并。
-- 列表读元数据投影，不扫描会话文件。垃圾占位须同时满足：默认占位标题、无对话、无 usage；`turnState === 'running'` 永不隐藏或删除。
+- 列表读元数据投影，不扫描会话快照。垃圾占位须同时满足：默认占位标题、无对话、无 usage；`turnState === 'running'` 永不隐藏或删除。
 - 本地 SQLite 的 turn lease 记录写者；同 PID 的另一句柄也不能冒充写者。本地删除时若已有写者，返回 false，不删除他人的租约或会话。运行中展示是有界的派生投影，只展示回复尾部、思考与工具状态；读端核对租约与存档 revision，释放时清除。
 - `session_peers` 通过 `sessionWrites.ts` 读取本地的本轮写路径，按对方 turn 的开始时间过滤。写入方只能观察工具的 `write_file` / `apply_patch`，不记录 shell 重定向；它只是判断未提交改动归属的证据之一。
 - `awaitingInput` 是顶层可选字符串（≤120 字符），表示会话在等待用户选择（`ctx.ask` 的 `summary`）；轮次结束时清除。单独更新标记可以绕开「尚无对话内容」的保护，写入仍受 turn lease 保护。
@@ -40,6 +39,7 @@ mica-server 只有 `serverUrl` 与 `machineName`，不配置 token。设备登�
 ## 用量与压缩
 
 - 云端正文与用量账本、turn 元数据、压缩记录分开；硬压缩不删账单，服务端大对象使用对象引用。
+- 无会话的一次性插件请求走账号级用量：本地写 `session.sqlite3.account_usage`，云端写 `/v1/usage`；统计层统一聚成 `ledger: true`、`id: null` 的按 cwd 行，不创建伪会话，也不再写 JSONL。
 - `subagentUsageHistory` 独立于主 `usageHistory`；fork 清空两类历史，只保留描述继承上下文的 `lastUsage`。
 - 插件模型用量按发起时捕获的会话追加。`SessionController.acquireTurnLease()` 显式登记该 controller 持有的租约；迟到用量只借用自己的句柄，否则异步等待写入者释放，再读取最新快照、只追加用量。不能用 PID 或 `agent.isRunning` 代替归属，也不能用 idle agent 的旧正文完整保存。记账不合并回已被截断历史移除的用量，不复活已删除的会话；新草稿的首笔用量可创建会话，有用量的空会话不作为草稿删除。`createPluginModels` 等待异步 recorder，记账异常只写日志，不重发已经计费的模型请求。
 - 请求用量可选保存 `providerId`、`durationMs`、`firstTokenMs`、`responseWaitMs` 与成对的 `generationDurationMs` / `generationOutputTokens`。`responseWaitMs` 包含 provider 内重试；生成计时只量成功尝试首末非空正文增量，分子是 API 输出量扣除明确记录的推理 tokens 与首 token（至少 32 个非推理输出 tokens、两个正文增量、500ms，无工具或其它输出）。缺少推理明细不假设为零；不从缺分子的旧时长推断生成采样。`provider` 仍表示协议，不能当作服务商 ID。

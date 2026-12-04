@@ -39,12 +39,25 @@ export type CloudUsageRecord = {
   idempotencyKey: string;
   provider: string;
   model?: string;
+  source?: 'session' | 'plugin' | 'helper' | 'delegation';
+  turnId?: string;
+  providerId?: string;
+  pluginId?: string;
+  helperId?: string;
+  taskId?: string;
+  initiatedByCallId?: string;
+  purpose?: string;
+  firstTokenMs?: number;
+  responseWaitMs?: number;
+  generationDurationMs?: number;
+  generationOutputTokens?: number;
   inputTokens: number;
   cachedInputTokens?: number;
   outputTokens: number;
   totalTokens: number;
   reasoningTokens?: number;
   durationMs?: number;
+  createdAt?: number;
   metadata: RecordValue;
 };
 
@@ -165,9 +178,7 @@ export async function encodeCloudSession(session: PersistedSession, put: Put): P
         const display = uiText(value.displayContent);
         if (display !== undefined && display !== content) parts.push(await payload('display_text', display, put));
         const timing =
-          value.role === 'user'
-            ? { sentAt: finite(value.sentAt) }
-            : { finishedAt: finite(value.finishedAt) };
+          value.role === 'user' ? { sentAt: finite(value.sentAt) } : { finishedAt: finite(value.finishedAt) };
         const row: CloudSessionMessage = {
           role: 'ui',
           kind: 'ui',
@@ -271,19 +282,19 @@ export async function decodeCloudSession(
     }
     return pending;
   };
-  const objectHashes = [
-    ...(historyOnly ? cloudUiObjectHashes(detail) : cloudObjectHashes(detail)),
-  ];
+  const objectHashes = [...(historyOnly ? cloudUiObjectHashes(detail) : cloudObjectHashes(detail))];
   let nextHash = 0;
   let active = 0;
   const prefetch = () => {
     while (active < 6 && nextHash < objectHashes.length) {
       const hash = objectHashes[nextHash++];
       active++;
-      void memoGet(hash).catch(() => {}).finally(() => {
-        active--;
-        prefetch();
-      });
+      void memoGet(hash)
+        .catch(() => {})
+        .finally(() => {
+          active--;
+          prefetch();
+        });
     }
   };
   prefetch();
@@ -888,10 +899,32 @@ function usageWire(usage: AgentUsageRecord, fields: RecordValue, taskId?: string
     generationOutputTokens,
   } = usage;
   const { provider, model, inputTokens, cachedInputTokens, outputTokens, totalTokens, durationMs } = usage;
+  const task = isRecord(fields.task) ? fields.task : undefined;
+  const taskType = string(task?.subagentType);
+  const taskOrigin = string(task?.origin);
+  const source =
+    taskOrigin === 'plugin' || (!taskOrigin && (string(task?.pluginId) || taskType?.startsWith('plugin:')))
+      ? 'plugin'
+      : taskOrigin === 'helper'
+        ? 'helper'
+        : task
+          ? 'delegation'
+          : 'session';
+  const pluginId =
+    source === 'plugin' ? (string(task?.pluginId) ?? taskType?.slice('plugin:'.length) ?? string(taskId)) : undefined;
+  const helperId = source === 'helper' ? (taskType ?? string(taskId) ?? 'helper') : undefined;
   return json({
     idempotencyKey: usageKey(usage, taskId),
     provider,
     model,
+    source,
+    ...(turnId === undefined ? {} : { turnId: String(turnId) }),
+    providerId,
+    pluginId,
+    helperId,
+    taskId: taskId ?? string(task?.taskId),
+    initiatedByCallId: string(task?.initiatedByCallId),
+    purpose: string(task?.description),
     inputTokens,
     cachedInputTokens,
     outputTokens,
@@ -899,6 +932,13 @@ function usageWire(usage: AgentUsageRecord, fields: RecordValue, taskId?: string
     reasoningTokens: (fields.piUsage as Usage | undefined)?.reasoning,
     // The API stores an integer; preserve the exact monotonic measurement separately if fractional.
     durationMs: durationMs === undefined ? undefined : Math.round(durationMs),
+    firstTokenMs,
+    responseWaitMs,
+    generationDurationMs,
+    generationOutputTokens,
+    ...(typeof usage.occurredAt === 'string' && Date.parse(usage.occurredAt) > 0
+      ? { createdAt: Date.parse(usage.occurredAt) }
+      : {}),
     metadata: {
       usageId,
       occurredAt,
@@ -942,7 +982,9 @@ function decodeReceipt(value: unknown) {
     requestIndex: finite(meta.requestIndex) ?? 0,
     messageCount: finite(meta.messageCount) ?? 0,
     responseTimestamp: finite(meta.responseTimestamp),
-    paidTokenRate: finite(meta.paidTokenRate) ?? (totalTokens > 0 ? Math.max(0, totalTokens - (cachedInputTokens ?? 0)) / totalTokens : 0),
+    paidTokenRate:
+      finite(meta.paidTokenRate) ??
+      (totalTokens > 0 ? Math.max(0, totalTokens - (cachedInputTokens ?? 0)) / totalTokens : 0),
     firstTokenMs: finite(meta.firstTokenMs ?? value.firstTokenMs),
     responseWaitMs: finite(meta.responseWaitMs ?? value.responseWaitMs),
     generationDurationMs: finite(meta.generationDurationMs ?? value.generationDurationMs),
@@ -1084,4 +1126,3 @@ function iso(value: unknown): string {
   const date = new Date(time);
   return Number.isFinite(date.getTime()) ? date.toISOString() : epoch;
 }
-

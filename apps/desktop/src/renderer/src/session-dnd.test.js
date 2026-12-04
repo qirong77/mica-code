@@ -172,7 +172,7 @@ describe('resolveDrop', () => {
       ).toBeNull()
     })
 
-    it('never nests a draft, which has no session file yet', () => {
+    it('never nests a draft, which has no persisted session yet', () => {
       expect(
         resolveDrop({
           drag: dragFrom('recent', 'draft-1', null, 'draft'),

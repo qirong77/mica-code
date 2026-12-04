@@ -1,12 +1,28 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ArcoAction, Button, Checkbox, Select } from '@mica-config-ui/web'
-import { IconDeviceDesktop, IconFilter } from '@tabler/icons-react'
+import { ArcoAction, Button, Select } from '@mica-config-ui/web'
+import { IconFilter } from '@tabler/icons-react'
 import { useIsMobile } from './hooks'
 import { SidebarCardPopover } from './PluginEntries'
-import { SESSION_FILTER_MODES, cwdLabel, sessionFilterMode } from './session-filter'
+import { SESSION_FILTER_MODES, cwdLabel } from './session-filter'
 
-const filterHint = (mode) =>
-  mode.hours ? `最近 ${mode.label}内更新过的会话` : '全部会话（默认）'
+const filterHint = (mode) => (mode.hours ? `最近 ${mode.label}内更新过的会话` : '全部会话（默认）')
+
+export const NEW_MACHINE_OPTION = '__new_machine__'
+
+/**
+ * Close the filter before leaving for Connections. Keeping this transition in
+ * one helper makes the callback order explicit: the temporary popover must not
+ * remain behind the full-page config surface.
+ */
+export function chooseMachineOption(value, { close, onNewMachine, onMachineChange } = {}) {
+  if (value === NEW_MACHINE_OPTION) {
+    close?.()
+    onNewMachine?.()
+    return 'new-machine'
+  }
+  onMachineChange?.(value || 'all')
+  return 'machine'
+}
 
 /**
  * 侧栏筛选浮层。
@@ -16,14 +32,17 @@ const filterHint = (mode) =>
  */
 export function SessionFilterPopover({
   filterMode,
-  localOnly,
+  machines = [],
+  localMachineId = null,
+  machineId = 'all',
   cwdFilter,
   cwdChoices,
   filterActive,
   filterSummary,
   onChooseFilter,
   onCwdFilterChange,
-  onLocalOnlyChange,
+  onMachineChange,
+  onNewMachine,
   onReset
 }) {
   const [open, setOpen] = useState(false)
@@ -71,9 +90,7 @@ export function SessionFilterPopover({
       <div className="session-filter-card-head">
         <div className="session-filter-card-heading">
           <span className="session-filter-title">会话筛选</span>
-          <span className="session-filter-subtitle">
-            {filterSummary || '全部会话 · 包含其他电脑'}
-          </span>
+          <span className="session-filter-subtitle">{filterSummary || '全部机器 · 全部会话'}</span>
         </div>
         <Button
           variant="ghost"
@@ -86,41 +103,55 @@ export function SessionFilterPopover({
         </Button>
       </div>
 
-      <div className="session-filter-local-card">
-        <div className="session-filter-local-title">
-          <IconDeviceDesktop size={14} aria-hidden="true" />
-          <Checkbox
-            size="compact"
-            checked={localOnly}
-            label="仅看本机"
-            title={
-              localOnly
-                ? '只显示本机创建的会话（点一下连其他电脑同步来的也显示）'
-                : '正在显示其他电脑同步来的会话（点一下只看本机）'
-            }
-            onChange={(checked) => onLocalOnlyChange(checked)}
-          />
-        </div>
-        <p>默认展示整个账号；其他电脑创建的会话会用来源色区分。</p>
-      </div>
-
       <div className="session-filter-fields">
         <label className="session-filter-field">
-          <span className="session-filter-label">时间范围</span>
+          <span className="session-filter-label">机器</span>
           <Select
             size="default"
-            aria-label="时间"
-            title={filterHint(sessionFilterMode(filterMode))}
-            value={filterMode}
-            onChange={(value) => onChooseFilter(value)}
-            options={SESSION_FILTER_MODES.map((mode) => ({
-              value: mode.id,
-              label: mode.label
-            }))}
-            className="session-filter-select"
+            aria-label="机器"
+            title="按创建会话的机器筛选"
+            value={machineId}
+            onChange={(value) =>
+              chooseMachineOption(value, {
+                close: closePanel,
+                onNewMachine,
+                onMachineChange
+              })
+            }
+            options={[
+              { value: 'all', label: '全部机器' },
+              ...machines.map((machine) => ({
+                value: machine.id,
+                label:
+                  machine.id === localMachineId
+                    ? `${machine.name || '本机'}（本机）`
+                    : machine.name || `${machine.id.slice(0, 8)}…`
+              })),
+              { value: NEW_MACHINE_OPTION, label: '＋ 新建机器…' }
+            ]}
+            className="session-filter-select session-filter-machine-select"
             getPopupContainer={popupContainer}
           />
         </label>
+        <div className="session-filter-field">
+          <span className="session-filter-label">时间范围</span>
+          <div className="session-filter-time-tags" role="group" aria-label="时间范围">
+            {SESSION_FILTER_MODES.filter((mode) =>
+              ['4h', '12h', '24h', '3d', '7d'].includes(mode.id)
+            ).map((mode) => (
+              <button
+                key={mode.id}
+                type="button"
+                className="session-filter-time-tag"
+                aria-pressed={filterMode === mode.id}
+                title={filterHint(mode)}
+                onClick={() => onChooseFilter(filterMode === mode.id ? 'all' : mode.id)}
+              >
+                {mode.label}
+              </button>
+            ))}
+          </div>
+        </div>
         <label className="session-filter-field">
           <span className="session-filter-label">项目</span>
           <Select

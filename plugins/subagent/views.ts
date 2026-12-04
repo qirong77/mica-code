@@ -27,7 +27,7 @@ export const DEFAULT_TURN_INDEX_LIMIT = 10;
  * 「读」视图的来源。
  *
  * 三档内容视图（`turns` / `grep` / `transcript`）只看转录，不碰进程状态，所以来源可以
- * 收窄成「会话 id + 转录」：登记的条目与**没接管、只有会话文件**的子会话都能用同一套
+ * 收窄成「会话 id + 转录」：登记的条目与**没接管、只有持久化投影**的子会话都能用同一套
  * 渲染，不必为后者再造一份读法。差别只剩数据新鲜度（文件是上次落盘时的样子）。
  */
 export type TranscriptSource = { id: string; transcript: SubagentTranscript };
@@ -73,7 +73,7 @@ export function sinceLabel(timestamp: number, now = Date.now()): string {
   const minutes = Math.floor(seconds / 60);
   if (minutes < 60) return `${minutes}m 前`;
   const hours = Math.floor(minutes / 60);
-  // 磁盘上的子会话可能是几天前派的：一直报「719h 前」既难读也掩盖了「这是上次开机前的事」。
+  // 持久化会话可能是几天前派的：一直报「719h 前」既难读也掩盖了「这是上次开机前的事」。
   if (hours < 24) return `${hours}h 前`;
   return `${Math.floor(hours / 24)}d 前`;
 }
@@ -114,7 +114,7 @@ export function renderSubagent(
   ];
   // 用户配了默认模型之后，「这条到底用的哪个」是最容易出疑问的一项（配置改过就换）。
   if (entry.model) lines.push(`模型：${entry.model}`);
-  if (entry.attached) lines.push('来源：接管已有会话（历史来自会话文件，工具调用只有名字）');
+  if (entry.attached) lines.push('来源：接管已有会话（历史来自持久化投影，工具调用只有名字）');
   // 在跑但很久没输出，是「卡住」与「在干活」唯一能看出来的差别。
   const runningTool = transcript.runningTool;
   if (busy && runningTool) {
@@ -409,9 +409,9 @@ export function renderCollect(entries: readonly SubagentEntry[], options: { now?
 }
 
 /**
- * 「这条会话派过谁」的磁盘版：一条一行，完整 id 放在行首。
+ * 「这条会话派过谁」的持久化版：一条一行，完整 id 放在行首。
  *
- * 与 {@link renderSubagent} 的区别是它不进任何进程——登记表里没有的会话只剩会话文件，
+ * 与 {@link renderSubagent} 的区别是它不进任何进程——登记表里没有的会话只剩持久化投影，
  * 能说的就是「它存在、上次做到哪、多久没动静」。行首的完整 id 是这一段唯一的目的：
  * 拿去 `subagent_drive({ session_id })` 就能接着干，不必再让模型猜哪一串是 id。
  */
@@ -424,7 +424,7 @@ export function renderChildSessions(
     .map((child) => {
       const at = child.updatedAt ? Date.parse(child.updatedAt) : NaN;
       const when = Number.isFinite(at) ? `最后更新 ${sinceLabel(at, now)}` : '更新时间不明';
-      // 「上次一轮没跑完」是文件里唯一还能读出来的运行状态：宿主退出时它可能连
+      // 「上次一轮没跑完」是持久化记录里唯一还能读出来的运行状态：宿主退出时它可能连
       // 收尾都没来得及写，这一行提醒的正是「它不一定是干完了才停的」。
       const state = child.turnState === 'running' ? '上次没跑完' : '未接管';
       return `${child.id} · ${state} · ${when} · ${clip(child.title, 40)}`;

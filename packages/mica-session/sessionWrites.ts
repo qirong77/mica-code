@@ -1,6 +1,6 @@
 import { sessionServiceEnabled } from '@packages/mica-config/sessionServiceConfig.js';
 import {
-  databasePathForSessionDirectory,
+  localSessionDatabasePath,
   openLocalSessionDatabase,
   statement,
   transaction,
@@ -10,29 +10,24 @@ import {
 export type SessionWriteRecord = { path: string; at: string };
 
 export type ReadSessionWritesOptions = {
-  sessionDir?: string;
+  databasePath?: string;
   since?: number | Date;
   limit?: number;
 };
 
 export type RecordSessionWriteOptions = {
-  sessionDir?: string;
+  databasePath?: string;
   at?: Date;
 };
 
 const KEEP_ROWS = 200;
-
-/** @deprecated The per-session write ledger now lives in the SQLite database. */
-export function sessionWritesPath(_sessionId: string, sessionDir?: string): string {
-  return databasePathForSessionDirectory(sessionDir);
-}
 
 export function recordSessionWrite(sessionId: string, paths: string[], options: RecordSessionWriteOptions = {}): void {
   if (!sessionId || sessionServiceEnabled()) return;
   const unique = [...new Set(paths.filter((path) => typeof path === 'string' && path.length > 0))];
   if (!unique.length) return;
   try {
-    const database = openLocalSessionDatabase(databasePathForSessionDirectory(options.sessionDir), true);
+    const database = openLocalSessionDatabase(options.databasePath ?? localSessionDatabasePath(), true);
     const at = (options.at ?? new Date()).toISOString();
     transaction(database, () => {
       const insert = statement(database, 'INSERT INTO session_writes (session_id, path, at) VALUES (?, ?, ?)');
@@ -54,7 +49,7 @@ export function recordSessionWrite(sessionId: string, paths: string[], options: 
 export function readSessionWrites(sessionId: string, options: ReadSessionWritesOptions = {}): SessionWriteRecord[] {
   if (!sessionId || sessionServiceEnabled()) return [];
   try {
-    const database = openLocalSessionDatabase(databasePathForSessionDirectory(options.sessionDir), false);
+    const database = openLocalSessionDatabase(options.databasePath ?? localSessionDatabasePath(), false);
     if (!database) return [];
     const since = Number(options.since ?? 0);
     const at = since > 0 && Number.isFinite(since) ? new Date(since).toISOString() : '';

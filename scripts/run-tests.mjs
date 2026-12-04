@@ -16,14 +16,22 @@ function runVitest(args) {
   return result.status ?? 1;
 }
 
+function runSessionServiceTests(args = ['apps/session-service']) {
+  const result = spawnSync('bun', ['test', ...args], { stdio: 'inherit', cwd: root });
+  return result.status ?? 1;
+}
+
 pruneTestTemp();
 
-// 显式给了文件或过滤参数时直接单次运行，vitest 会按 project 的 include 归位。
-if (extra.length > 0) process.exit(runVitest(extra));
+// Session Service 直接使用 bun:sqlite，测试必须跑在 Bun 运行时。
+if (extra.length > 0) {
+  process.exit(extra.some((arg) => arg.includes('apps/session-service')) ? runSessionServiceTests(extra) : runVitest(extra));
+}
 
 // 两个 project 串行：process project 里是真实子进程、PTY 与 TUI，和 unit 的
 // worker 抢 CPU 时，对时序敏感的用例（turn lease）会偶发失败。
 // unit 先跑，它失败时就不再花时间启动进程级 E2E。
 let code = runVitest(['--project', 'unit']);
 if (code === 0) code = runVitest(['--project', 'process']);
+if (code === 0) code = runSessionServiceTests();
 process.exit(code);

@@ -63,7 +63,7 @@ export function planSessionReveal({
   const collapsedChildSet =
     collapsedChildren instanceof Set ? collapsedChildren : new Set(collapsedChildren || [])
 
-  // 草稿不是会话文件，没有分区归属：只有「在哪个分组里」这一层，而且它总渲染在
+  // 草稿不是会话快照，没有分区归属：只有「在哪个分组里」这一层，而且它总渲染在
   // Recent 顶部，不受分页影响。
   if (nodeId) {
     const section = draftGroupId ? 'project' : 'recent'

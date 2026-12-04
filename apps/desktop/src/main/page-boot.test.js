@@ -21,8 +21,8 @@ describe('PAGE_STATE_PROBE', () => {
   })
 
   test('没有 #root 但自己渲染了文本的静态页也算页面', () => {
-    // 中转机在目标机器离线时给的就是这一页：不是 Mica 页面，但自己把状况写清楚了
-    expect(runProbe({ text: '这台机器当前没有连上中转机' })).toBe('page')
+    // 外部服务在目标机器离线时给的就是这一页：不是 Mica 页面，但自己把状况写清楚了
+    expect(runProbe({ text: '这台机器当前没有连接到外部服务' })).toBe('page')
   })
 
   test('什么都没有才是空白', () => {
@@ -34,18 +34,18 @@ describe('PAGE_STATE_PROBE', () => {
 describe('createBootGuard', () => {
   test('同一个地址只重载一次、只提示一次', () => {
     const guard = createBootGuard()
-    expect(guard.next('https://a/?t=x')).toBe('reload')
-    expect(guard.next('https://a/?t=x')).toBe('report')
-    expect(guard.next('https://a/?t=x')).toBe('ignore')
-    expect(guard.next('https://a/?t=x')).toBe('ignore')
+    expect(guard.next('https://a/?access=x')).toBe('reload')
+    expect(guard.next('https://a/?access=x')).toBe('report')
+    expect(guard.next('https://a/?access=x')).toBe('ignore')
+    expect(guard.next('https://a/?access=x')).toBe('ignore')
   })
 
   test('换个地址（同一台机器的另一个会话）重新有额度', () => {
     const guard = createBootGuard()
-    expect(guard.next('https://a/?t=x&session=1')).toBe('reload')
-    expect(guard.next('https://a/?t=x&session=2')).toBe('reload')
-    expect(guard.next('https://a/?t=x&session=1')).toBe('report')
-    expect(guard.next('https://a/?t=x&session=2')).toBe('report')
+    expect(guard.next('https://a/?access=x&session=1')).toBe('reload')
+    expect(guard.next('https://a/?access=x&session=2')).toBe('reload')
+    expect(guard.next('https://a/?access=x&session=1')).toBe('report')
+    expect(guard.next('https://a/?access=x&session=2')).toBe('report')
   })
 
   test('页面起来之后额度还回去', () => {

@@ -16,7 +16,7 @@ const VERSION = 1
  * 每台电脑把自己的身份（当前 id、用过的旧 id、名字、平台）发布成一行，云端合并成一份
  * 清单再回到每台电脑。有了它，别的电脑才认得「那个旧 id 其实是同一台机器」，
  * 侧栏也才能写「公司的 Mac」而不是一串 uuid。清单只是展示用的归属信息，
- * 不参与任何写入授权——权限仍按会话文件的 `originMachineId` 判定。
+ * 不参与任何写入授权——权限仍按会话快照的 `originMachineId` 判定。
  */
 export function createMachineRegistry({ directory, readLocal = readMachineIdentity }) {
   const file = () => join(directory(), LOCAL_FILE)
@@ -108,10 +108,15 @@ export function createMachineRegistry({ directory, readLocal = readMachineIdenti
     view: () => {
       const identity = readLocal()
       const id = normalizeMachineId(identity?.id)
+      const machines = rows().sort((left, right) => {
+        if (left.id === id) return -1
+        if (right.id === id) return 1
+        return left.name.localeCompare(right.name, 'zh-CN')
+      })
       return {
         id,
         previousIds: normalizeIds(identity?.previousIds, id),
-        machines: rows()
+        machines
       }
     },
     list: rows

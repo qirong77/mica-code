@@ -224,7 +224,7 @@ describe('SubagentProcess.start', () => {
       child = await SubagentProcess.start({
         cwd: dir,
         resumeSessionId: 'sess-1',
-        // resume 的来历以会话文件为准：覆盖 `--parent` 会把老会话的从属关系悄悄改掉。
+        // resume 的来历以持久化会话为准：覆盖 `--parent` 会把老会话的从属关系悄悄改掉。
         parentSessionId: 'parent-1',
         launch: { command: process.execPath, prefixArgs: ['-e', script, '--', captureFile] },
         requestTimeoutMs: 5_000,

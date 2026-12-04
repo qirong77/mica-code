@@ -2,7 +2,7 @@
  * 侧栏会话搜索的纯逻辑，运行时与页面共用。
  *
  * 两侧必须对「怎样算命中」「命中排多前」「片段从哪儿切」有一致的判断：
- * 运行时在会话文件里做内容搜索（见 apps/desktop/src/host/stats.js），页面在已有元数据上
+ * 运行时在会话快照里做内容搜索（见 apps/desktop/src/host/stats.js），页面在已有元数据上
  * 做标题/目录匹配并渲染高亮。各写一份就会分叉——同一个词在一侧命中、在另一侧不命中，
  * 或者高亮区间对不上文字。所以匹配、打分、切片只保留这一份实现。
  *
@@ -200,6 +200,7 @@ export interface SessionTimeRange {
 export const SESSION_TIME_RANGES: SessionTimeRange[] = [
   { id: 'all', label: '全部', hours: 0 },
   { id: '4h', label: '4 小时', hours: 4 },
+  { id: '12h', label: '12 小时', hours: 12 },
   { id: '24h', label: '24 小时', hours: 24 },
   { id: '3d', label: '3 天', hours: 72 },
   { id: '7d', label: '7 天', hours: 168 },

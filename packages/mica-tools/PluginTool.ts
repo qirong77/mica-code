@@ -17,6 +17,8 @@ export type PluginToolDescriptor = {
   input_schema: ToolInputSchema;
   /** 只读的查询工具设 true；有写副作用的（改会话状态、文件、外部服务）必须留空。 */
   readOnly?: boolean;
+  /** 有副作用但彼此独立、可同批并行执行时设 true（例如驱动不同的子会话）。 */
+  parallelSafe?: boolean;
   /** 纯等待类工具（见 `ToolScheduleOptions.overlappable`）。 */
   overlappable?: boolean;
   /**
@@ -47,6 +49,7 @@ class DescriptorTool extends MicaTool {
   constructor(descriptor: PluginToolDescriptor) {
     super(descriptor.name, descriptor.description ?? '', descriptor.input_schema ?? { type: 'object' }, {
       readOnly: descriptor.readOnly ?? false,
+      parallelSafe: descriptor.parallelSafe ?? false,
       overlappable: descriptor.overlappable ?? false,
       icon: descriptor.icon,
     });

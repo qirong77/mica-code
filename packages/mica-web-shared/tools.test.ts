@@ -20,7 +20,8 @@ describe('tool display vocabulary', () => {
 
   it('labels renamed tools by their current name', () => {
     expect(toolLabel('skill')).toBe('Load skill');
-    expect(toolLabel('agent')).toBe('Subagent');
+    expect(toolLabel('subagent_drive')).toBe('Drive subagent');
+    expect(toolLabel('subagent_inspect')).toBe('Inspect subagent');
     expect(toolLabel('todo_write')).toBe('Plan');
   });
 

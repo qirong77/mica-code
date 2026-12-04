@@ -1,26 +1,30 @@
-import { ensureMachineIdentity, readMachineIdentity, readMachineSelfIds } from '@packages/mica-config/index.js'
+import {
+  ensureMachineIdentity,
+  readMachineIdentity,
+  readMachineSelfIds
+} from '@packages/mica-config/index.js'
 import { cloudSessionsEnabled } from './chat-session-read'
 import { localSessionStore } from './local-session.js'
 import { normalizeMachineId } from './session-origin-id.js'
 export { normalizeMachineId } from './session-origin-id.js'
 
 /**
- * 会话归属：这条会话是本机创建的，还是别的电脑同步过来的只读副本。
+ * 会话归属：这条会话是本机创建的，还是另一台电脑创建的。
  *
- * 同步会把另一台电脑写下的会话原样落到本机 `sessions/` 里。在别处「继续」它，等于用本机
- * 的 cwd、插件和 API key 续写一段本机没参与过的历史，两边随后各存一份、互相覆盖。
+ * 本地 SQLite 或云端 Session Service 都可能返回另一台电脑写下的会话。在别处「继续」它，
+ * 等于用本机的 cwd、插件和 API key 续写一段本机没参与过的历史。
  * 归属只在这里判一次，运行入口统一问它。
  *
- * 规则：有归属且对本机身份 → 可跑；有归属但对不上 → 只读副本；有归属却读不出本机身份 →
+ * 规则：有归属且对本机身份 → 可跑；有归属但对不上 → 外机会话；有归属却读不出本机身份 →
  * 先补一个（`ensureMachineIdentity`）再比，仍无法核对就拒绝；没有归属（旧会话）→ 原路径。
  *
  * 「本机身份」是当前 id **加上这台电脑用过的旧 id**：换过数据目录之后，旧会话仍写着
- * 旧 id，不认它就等于把自己写的历史判成别人的只读副本。
+ * 旧 id，不认它就等于把自己写的历史判成外机会话。
  *
- * 本地只读索引里的归属，不解析会话正文。共享账号的会话交给云端租约控制。
+ * 本地元数据里的归属，不解析会话正文。共享账号的会话交给云端租约控制。
  */
 
-/** 拒绝理由的标记：页面据此把「只读副本 / 身份无法核对」和别的发送失败分开。 */
+/** 拒绝理由的标记：页面据此把「外机会话 / 身份无法核对」和别的发送失败分开。 */
 export const FOREIGN_SESSION_CODE = 'foreign-session'
 export const UNVERIFIED_MACHINE_CODE = 'machine-identity-unverified'
 
@@ -53,7 +57,7 @@ export function readSessionOriginMachineId(sessionId) {
 }
 
 /**
- * 归属判定：`'local'` 本机 / `'foreign'` 别的电脑的副本 / `'unknown'` 没有归属信息 /
+ * 归属判定：`'local'` 本机 / `'foreign'` 别的电脑 / `'unknown'` 没有归属信息 /
  * `'unverified'` 有归属但本机身份无法核对。
  */
 export function resolveSessionOrigin(sessionId, options) {
@@ -84,19 +88,21 @@ export function rejectForeignSession(sessionId, options) {
     ok: false,
     code: FOREIGN_SESSION_CODE,
     originMachineId: origin,
-    error: `这条会话是在另一台电脑（${origin.slice(0, 8)}…）上创建的，本机只同步到了它的只读副本，不能在这里继续。请回到原来那台电脑的工作区打开它。`
+    error: `这条会话是在另一台电脑（${origin.slice(0, 8)}…）上创建的，不能在这台电脑上继续。请回到创建它的电脑工作区打开它。`
   }
 }
 
 function inspectOwnership(sessionId, options) {
   const origin = readSessionOriginMachineId(sessionId)
   if (!origin) return { origin: undefined, state: 'unknown' }
-  // 显式给了 machineId（同步/测试）就只用它，不去碰本机的 machine.json。
+  // 显式给了 machineId（调用方/测试）就只用它，不去碰本机的 machine.json。
   const explicit = options && typeof options === 'object' && 'machineId' in options
   const current = explicit ? normalizeMachineId(options.machineId) : ensureCurrentMachineId()
   if (!current) return { origin, state: 'unverified' }
   const previous = explicit
-    ? (Array.isArray(options.previousMachineIds) ? options.previousMachineIds : [])
+    ? Array.isArray(options.previousMachineIds)
+      ? options.previousMachineIds
+      : []
     : readMachineSelfIds()
   const self = new Set([current, ...previous.map((id) => normalizeMachineId(id)).filter(Boolean)])
   return { origin, state: self.has(origin) ? 'local' : 'foreign' }

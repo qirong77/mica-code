@@ -24,6 +24,21 @@ let setActiveContext: typeof import('../activeContext.js').setActiveContext;
 beforeAll(async () => {
   micaHome = mkdtempSync(join(tmpdir(), 'mica-runtime-queue-'));
   process.env.MICA_HOME = micaHome;
+  const { seedLocalSettings } = await import('@packages/mica-config/localSettings.js');
+  seedLocalSettings(micaHome, {
+    config: {
+      providers: [{
+        id: 'test',
+        protocol: 'openai_chat_completions',
+        api_base: 'https://example.test/v1',
+        models: ['test-model'],
+      }],
+      defaultModel: { provider: 'test', model: 'test-model', effort: 'none' },
+      mcpServers: {},
+    },
+  });
+  const { reloadConfig } = await import('@packages/mica-config/configStore.js');
+  await reloadConfig();
   ({ LocalRuntimeController } = await import('./LocalRuntimeController.js'));
   ({ SessionController } = await import('../../session/SessionController.js'));
   ({ micaCommands } = await import('@packages/mica-commands/index.js'));

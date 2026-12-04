@@ -25,14 +25,18 @@ import {
   loopbackRuntimeUrl,
   normalizeThemePreference,
   parseRuntimePort,
-  relayTokenOf,
   resolveThemeName,
   themeCanvasColor
 } from '@packages/mica-web-shared'
-// 与运行时、插件同一份探活逻辑（含「中转机链接要带 ?t=」的判定），这里只是为了与
-// 上面那个「端口上是不是我们自己的运行时」的 probeRuntime 区分而改名
+// 与运行时、插件共用同一份探活规则；这里只是为了与上面「端口上是不是我们自己的运行时」
+// 的 probeRuntime 区分而改名。
 import { probeRuntime as probeRemoteRuntime } from '../host/runtime-probe-core.js'
-import { flushLogs, logger, processIdentity, startMemorySampler } from '@packages/mica-diagnostics/index.js'
+import {
+  flushLogs,
+  logger,
+  processIdentity,
+  startMemorySampler
+} from '@packages/mica-diagnostics/index.js'
 import { resolveLogDir } from '@packages/mica-config/brand.js'
 import { officialPluginManifests } from '@packages/mica-official-plugins/manifests.js'
 import { readDisabledPluginIds, resolvePluginStatePath } from '@packages/mica-plugin/PluginState.js'
@@ -74,7 +78,7 @@ if (userDataOverride) app.setPath('userData', resolve(userDataOverride))
  * 一份「外部进程读得到」的页面产物目录。
  *
  * 开发时就是 out/renderer；打包后页面在 app.asar 里，只有 Electron 自己能读，
- * 所以 build 把 out/renderer 解包到 app.asar.unpacked（插件要打包上传给中转机）。
+ * 所以 build 把 out/renderer 解包到 app.asar.unpacked，插件和外部启动器也能读取。
  * 两者都没有时返回空串——插件会如实说「找不到页面产物」，而不是去抠 asar。
  */
 function publishableRendererDir() {
@@ -157,7 +161,7 @@ let localPageUrl = ''
  * 远程窗口隐藏两小时后释放 renderer（见 `window-retention.js`）。
  *
  * 每份窗口状态持有它自己那台：
- * - `key`：窗口身份（中转机按 `origin + t`，其余按 origin），切换时靠它找已有窗口
+ * - `key`：窗口身份按 origin，切换时靠它找已有窗口
  * - `server`/`local`：窗口当前显示的 origin，以及它是不是本机运行时（did-navigate 更新）
  * - `apiUrl`/`unread`/`stopBadgeWatcher`：未读徽标订阅跟着这个窗口当前那台走
  * - `title`/`suffix`：标题拼成「<页面标题> — <服务器>」，让用户一眼知道连的是哪台
@@ -260,8 +264,7 @@ function spawnRuntime(port, { pageFromDevServer }) {
       MICA_BROWSER_SOCKET: browserHost?.socketPath || '',
       MICA_TERMINAL_SOCKET: terminalHost?.socketPath || '',
       MICA_SYSTEM_SOCKET: systemHost?.socketPath || '',
-      // 页面产物目录：插件要把「手机上看到的这份界面」同步到中转机，
-      // 而打包版默认只有 asar 里的一份（外部进程读不到）。
+      // 页面产物目录：打包版默认只有 asar 里的一份，而外部进程读不到。
       MICA_DESKTOP_RENDERER: publishableRendererDir() || ''
     },
     stdio: ['pipe', 'pipe', 'pipe']
@@ -396,8 +399,8 @@ const BOOT_PROBE_INTERVAL_MS = 500
  *
  * 重载与提示都按**地址**记额度（`page-boot.js`），不是按次数：窗口会在页面内换路径（同一台
  * 服务器的不同会话），一次失败就用掉全局次数的话，之后换个页面就再也不会自救了。反过来
- * 同一个地址只提示一次——中转机的「暂时不可用」页自己每 5 秒重载一次，每次都重新探测，
- * 不设门槛就会一直弹「页面加载失败」。
+ * 同一个地址只提示一次——有些外部页面会自己定时重载，每次都重新探测就会一直弹
+ * 「页面加载失败」。
  */
 function watchPageBoot(state, initialUrl) {
   const guard = createBootGuard()
@@ -471,33 +474,16 @@ async function enterWindow(state) {
   // 会抛 "Object has been destroyed"——调用方是 `void enterWindow(...)`，那就是一条
   // 没人捕获的 rejection。
   if (state.win.isDestroyed() || state.win.webContents.isDestroyed()) return
-  // 优先用页面自己的地址：中转机入口的 `?t=` 只在地址里，退回 state.server 会把入口丢掉
+  // 优先用页面自己的地址；退回 state.server 会丢掉入口路径。
   const target = state.win.webContents.getURL() || state.server
   if (!target) return
   console.warn('[mica-code-app] 窗口里是空白页，重新加载', target)
   void loadPage(state, target)
 }
 
-/**
- * 中转机入口的身份：`origin + t`。
- *
- * 一台中转机后面可以接多台机器（每台一个访问口令），只有 origin 分不出它们；同一台机器的
- * 不同 `?session=` 仍是同一个入口，所以只取 `t`。窗口按它决定挂不挂未读订阅。
- * 不是中转机入口（没有 `t`）时返回空串。
- */
-function relayEntryKey(value) {
-  const token = relayTokenOf(value)
-  if (!token) return ''
-  try {
-    return `${new URL(String(value)).origin}?t=${token}`
-  } catch {
-    return ''
-  }
-}
-
-/** 窗口身份：中转机按入口（origin + t）认，同一台中转机后面的机器各算一个；其余按 origin。 */
+/** 窗口身份按 origin 认。 */
 function windowKey(value) {
-  return relayEntryKey(value) || originOf(value)
+  return originOf(value)
 }
 
 /** 已经装着这台运行时的窗口。 */
@@ -561,8 +547,6 @@ async function switchWindowTo(state, target) {
     presentWindow(existing, state)
     return
   }
-  // 探活与打开都用**完整入口**：带 `?t=` 的中转机链接丢了查询串就只是一台没人认识的域名，
-  // 外壳于是把它当外链丢给系统浏览器（这也是「Connections 里点开会跳浏览器」的旧行为）。
   const probe = await probeRemoteRuntime(target)
   if (!probe.ok) {
     shell.openExternal(target)
@@ -578,10 +562,7 @@ function syncWindowServer(state, target) {
   state.key = windowKey(target)
   state.server = origin
   state.local = local
-  state.entryKey = relayEntryKey(target)
-  // 中转机窗口不挂未读订阅：那要再让一条 SSE 穿过中转机，而页面自己已经挂着一条了，
-  // 徽标留给本机与直连的另一台机器。
-  const apiUrl = state.entryKey ? '' : local ? runtime?.url || origin : origin
+  const apiUrl = local ? runtime?.url || origin : origin
   if (apiUrl !== state.apiUrl) {
     state.apiUrl = apiUrl
     if (apiUrl) watchUnread(state, apiUrl)
@@ -806,8 +787,6 @@ function createWindow(url, { primary = false } = {}) {
     key: windowKey(url),
     server: originOf(url),
     clientOrigin: originOf(url),
-    // 中转机入口的窗口身份（origin + t）；直连别的机器时为空
-    entryKey: relayEntryKey(url),
     local: false,
     apiUrl: '',
     unread: 0,

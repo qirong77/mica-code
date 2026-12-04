@@ -1,7 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   describeRequestError,
   isAbortError,
+  isRetryableRequestError,
   REQUEST_MAX_RETRIES,
   requestRetryDelayMs,
   withRetry,
@@ -12,20 +13,35 @@ function abort(): Error {
 }
 
 describe('withRetry', () => {
-  it('retries every failure except an abort', async () => {
+  afterEach(() => vi.useRealTimers());
+
+  it('retries transient failures but not deterministic 4xx responses', async () => {
     let calls = 0;
     const result = await withRetry(
       async () => {
         calls++;
-        if (calls === 1) throw Object.assign(new Error('invalid request'), { status: 400 });
-        if (calls === 2) throw new Error('The socket connection was closed unexpectedly');
-        if (calls === 3) throw Object.assign(new Error('Our servers are currently overloaded.'), { status: 503 });
+        if (calls === 1) throw new Error('The socket connection was closed unexpectedly');
+        if (calls === 2) throw Object.assign(new Error('Our servers are currently overloaded.'), { status: 503 });
         return 'ok';
       },
       { maxRetries: REQUEST_MAX_RETRIES, delayMs: () => 0 },
     );
     expect(result).toBe('ok');
-    expect(calls).toBe(4);
+    expect(calls).toBe(3);
+  });
+
+  it.each([400, 401, 403, 404, 413, 422])('does not retry HTTP %s', async (status) => {
+    let calls = 0;
+    await expect(
+      withRetry(
+        async () => {
+          calls++;
+          throw Object.assign(new Error(`${status} deterministic failure`), { status });
+        },
+        { maxRetries: 10, delayMs: () => 0 },
+      ),
+    ).rejects.toMatchObject({ status });
+    expect(calls).toBe(1);
   });
 
   it('stops immediately on an abort instead of retrying', async () => {
@@ -43,21 +59,23 @@ describe('withRetry', () => {
   });
 
   it('reports each retry with its number and delay, then gives up after maxRetries', async () => {
+    vi.useFakeTimers();
     const seen: Array<{ attempt: number; delayMs: number }> = [];
     let calls = 0;
-    await expect(
-      withRetry(
-        async () => {
-          calls++;
-          throw new Error('boom');
-        },
-        {
-          maxRetries: 3,
-          delayMs: requestRetryDelayMs,
-          onRetry: (info) => seen.push({ attempt: info.attempt, delayMs: info.delayMs }),
-        },
-      ),
-    ).rejects.toThrow('boom');
+    const result = withRetry(
+      async () => {
+        calls++;
+        throw new Error('boom');
+      },
+      {
+        maxRetries: 3,
+        delayMs: requestRetryDelayMs,
+        onRetry: (info) => seen.push({ attempt: info.attempt, delayMs: info.delayMs }),
+      },
+    );
+    const rejected = expect(result).rejects.toThrow('boom');
+    await vi.advanceTimersByTimeAsync(14_000);
+    await rejected;
     // 首次发送 + 3 次重试
     expect(calls).toBe(4);
     expect(seen).toEqual([
@@ -101,6 +119,35 @@ describe('isAbortError', () => {
     expect(isAbortError(new Error('socket closed'))).toBe(false);
     expect(isAbortError({ status: 503 })).toBe(false);
     expect(isAbortError(undefined)).toBe(false);
+  });
+});
+
+describe('isRetryableRequestError', () => {
+  it.each([408, 425, 429, 500, 502, 503, 504])('retries HTTP %s', (status) => {
+    expect(isRetryableRequestError(Object.assign(new Error('temporary'), { status }))).toBe(true);
+  });
+
+  it.each([400, 401, 403, 404, 413, 422])('does not retry HTTP %s', (status) => {
+    expect(isRetryableRequestError(Object.assign(new Error('deterministic'), { status }))).toBe(false);
+  });
+
+  it('retries only known transient gateway failures reported as HTTP 400', () => {
+    for (const code of ['invalid_json', 'request_incomplete', 'request_read_error', 'request_timeout']) {
+      expect(isRetryableRequestError(Object.assign(new Error('gateway body read failed'), { status: 400 }))).toBe(
+        false,
+      );
+      expect(
+        isRetryableRequestError(
+          Object.assign(new Error(`400 {"error":{"code":"${code}","message":"temporary"}}`), { status: 400 }),
+        ),
+      ).toBe(true);
+      expect(isRetryableRequestError(Object.assign(new Error('temporary'), { status: 400, code }))).toBe(true);
+    }
+  });
+
+  it('retries unknown transport failures and never retries aborts', () => {
+    expect(isRetryableRequestError(new Error('socket closed'))).toBe(true);
+    expect(isRetryableRequestError(abort())).toBe(false);
   });
 });
 

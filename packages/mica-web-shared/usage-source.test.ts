@@ -31,8 +31,11 @@ describe('usageSourceOf', () => {
   });
 
   test('groups plugin-owned requests by plugin id', () => {
-    expect(usageSourceOf({ origin: 'plugin', pluginId: 'demo', subagentType: 'demo-curator' }))
-      .toEqual({ kind: 'plugin', id: 'demo', pluginId: 'demo' });
+    expect(usageSourceOf({ origin: 'plugin', pluginId: 'demo', subagentType: 'demo-helper' })).toEqual({
+      kind: 'plugin',
+      id: 'demo',
+      pluginId: 'demo',
+    });
     // 只带 pluginId、没写 origin 的历史记录同样归到插件。
     expect(usageSourceOf({ pluginId: 'session-rename', subagentType: 'title' })).toEqual({
       kind: 'plugin',
@@ -64,11 +67,7 @@ describe('countUsageRequests', () => {
     expect(
       countUsageRequests({
         usageHistory: [{}, {}],
-        subagentUsageHistory: [
-          { requests: [{}] },
-          { requests: [{}, {}] },
-          { requests: null },
-        ],
+        subagentUsageHistory: [{ requests: [{}] }, { requests: [{}, {}] }, { requests: null }],
       }),
     ).toBe(5);
   });

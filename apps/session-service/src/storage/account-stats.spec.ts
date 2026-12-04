@@ -37,7 +37,7 @@ describe('account stats projection', () => {
       db.sessions.recordAccountUsage(null, {
         idempotencyKey: 'plugin-1',
         source: 'plugin',
-        pluginId: 'memory',
+        pluginId: 'commit',
         purpose: 'curate',
         cwd: '/work/project',
         model: 'model-b',
@@ -55,7 +55,7 @@ describe('account stats projection', () => {
       expect(ledger).toMatchObject({ cwd: '/work/project', requests: 1, totalTokens: 40 });
       expect(ledger?.days[0]?.sources[0]).toMatchObject({
         kind: 'plugin',
-        id: 'memory',
+        id: 'commit',
         purposes: ['curate'],
       });
       expect(db.sessions.getSessionMeta('session-1')).toMatchObject({

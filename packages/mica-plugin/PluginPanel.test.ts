@@ -10,24 +10,40 @@ import {
 describe('normalizePluginPanelView', () => {
   it('normalizes compact cards and preserves guarded action keys', () => {
     const card = {
-      id: 'delivery', title: ' 已交付 ', summary: ' 三项完成 ', detail: '第一行\n第二行',
-      tone: 'ok', revision: 'v2', impressionAction: 'seen',
+      id: 'delivery',
+      title: ' 已交付 ',
+      summary: ' 三项完成 ',
+      detail: '第一行\n第二行',
+      tone: 'ok',
+      revision: 'v2',
+      impressionAction: 'seen',
       actions: [{ id: 'open', label: '查看', key: 'delivery:v2', tone: 'primary' }],
     };
-    expect(normalizePluginPanelView({ cards: [card] }).cards).toEqual([{
-      ...card, title: '已交付', summary: '三项完成',
-    }]);
+    expect(normalizePluginPanelView({ cards: [card] }).cards).toEqual([
+      {
+        ...card,
+        title: '已交付',
+        summary: '三项完成',
+      },
+    ]);
   });
 
   it('bounds card count, copy and actions without inventing identifiers', () => {
     const card = {
-      id: 'one', title: 't'.repeat(100), summary: 's'.repeat(300), detail: 'd'.repeat(800),
-      revision: 'v1', actions: Array.from({ length: 5 }, (_, index) => ({
-        id: `a${index}`, label: 'l'.repeat(50), key: `v1:${index}`,
+      id: 'one',
+      title: 't'.repeat(100),
+      summary: 's'.repeat(300),
+      detail: 'd'.repeat(800),
+      revision: 'v1',
+      actions: Array.from({ length: 5 }, (_, index) => ({
+        id: `a${index}`,
+        label: 'l'.repeat(50),
+        key: `v1:${index}`,
       })),
     };
-    const cards = normalizePluginPanelView({ cards: [card, { ...card, id: 'two' },
-      { ...card, id: 'three' }, { ...card, id: 'four' }] }).cards!;
+    const cards = normalizePluginPanelView({
+      cards: [card, { ...card, id: 'two' }, { ...card, id: 'three' }, { ...card, id: 'four' }],
+    }).cards!;
     expect(cards.map((entry) => entry.id)).toEqual(['one', 'two', 'three']);
     expect(cards[0].title).toHaveLength(80);
     expect(cards[0].summary).toHaveLength(240);
@@ -39,11 +55,18 @@ describe('normalizePluginPanelView', () => {
 
   it('drops missing, duplicate and overlong card identities and revisions', () => {
     const valid = { id: 'one', title: 'One', revision: 'v1' };
-    expect(normalizePluginPanelView({ cards: [valid, { ...valid, title: 'duplicate' }, null] }).cards)
-      .toEqual([valid]);
-    for (const malformed of [null, [], {}, { ...valid, id: '' }, { ...valid, title: '' },
-      { ...valid, revision: undefined }, { ...valid, revision: 1 },
-      { ...valid, revision: 'x'.repeat(201) }, { ...valid, id: 'x'.repeat(65) }]) {
+    expect(normalizePluginPanelView({ cards: [valid, { ...valid, title: 'duplicate' }, null] }).cards).toEqual([valid]);
+    for (const malformed of [
+      null,
+      [],
+      {},
+      { ...valid, id: '' },
+      { ...valid, title: '' },
+      { ...valid, revision: undefined },
+      { ...valid, revision: 1 },
+      { ...valid, revision: 'x'.repeat(201) },
+      { ...valid, id: 'x'.repeat(65) },
+    ]) {
       expect(normalizePluginPanelView({ cards: [malformed] }).cards).toBeUndefined();
     }
     expect(normalizePluginPanelView({ cards: {} }).cards).toBeUndefined();
@@ -52,17 +75,26 @@ describe('normalizePluginPanelView', () => {
 
   it('drops invalid action targets instead of truncating a guard or running without it', () => {
     const base = { id: 'one', title: 'One', revision: 'v1' };
-    const cards = normalizePluginPanelView({ cards: [{ ...base, tone: 'pink',
-      impressionAction: 'x'.repeat(65), actions: [
-        { id: 'bad-key', label: 'Wrong', key: 'x'.repeat(201) },
-        { id: 'open', label: 'Open', tone: 'pink' },
-        { id: 'open', label: 'Duplicate', key: 'v1' },
-      ] }] }).cards;
+    const cards = normalizePluginPanelView({
+      cards: [
+        {
+          ...base,
+          tone: 'pink',
+          impressionAction: 'x'.repeat(65),
+          actions: [
+            { id: 'bad-key', label: 'Wrong', key: 'x'.repeat(201) },
+            { id: 'open', label: 'Open', tone: 'pink' },
+            { id: 'open', label: 'Duplicate', key: 'v1' },
+          ],
+        },
+      ],
+    }).cards;
     expect(cards).toEqual([{ ...base, actions: [{ id: 'open', label: 'Open' }] }]);
     for (const key of ['', null, 2, {}]) {
-      expect(normalizePluginPanelView({ cards: [{ ...base,
-        actions: [{ id: 'open', label: 'Open', key }],
-      }] }).cards?.[0].actions).toBeUndefined();
+      expect(
+        normalizePluginPanelView({ cards: [{ ...base, actions: [{ id: 'open', label: 'Open', key }] }] }).cards?.[0]
+          .actions,
+      ).toBeUndefined();
     }
   });
 
@@ -198,18 +230,33 @@ describe('normalizePluginPanelView', () => {
   it('normalizes shortcut previews only when they have a title and content', () => {
     const view = normalizePluginPanelView({
       shortcuts: [
-        { id: 'open', label: '打开', action: 'run', preview: {
-          title: '结果', text: '摘要', markdown: '# 被 Markdown 优先', note: '说明',
-          actions: [{ id: 'run', key: 'open:v1', label: '打开' }],
-        } },
+        {
+          id: 'open',
+          label: '打开',
+          action: 'run',
+          preview: {
+            title: '结果',
+            text: '摘要',
+            markdown: '# 被 Markdown 优先',
+            note: '说明',
+            actions: [{ id: 'run', key: 'open:v1', label: '打开' }],
+          },
+        },
         { id: 'empty', label: '空', action: 'run', preview: { title: '只有标题' } },
         { id: 'no-title', label: '无标题', action: 'run', preview: { text: '摘要' } },
       ],
     });
     expect(view.shortcuts).toEqual([
       {
-        id: 'open', label: '打开', action: 'run',
-        preview: { title: '结果', markdown: '# 被 Markdown 优先', note: '说明', actions: [{ id: 'run', key: 'open:v1', label: '打开' }] },
+        id: 'open',
+        label: '打开',
+        action: 'run',
+        preview: {
+          title: '结果',
+          markdown: '# 被 Markdown 优先',
+          note: '说明',
+          actions: [{ id: 'run', key: 'open:v1', label: '打开' }],
+        },
       },
       { id: 'empty', label: '空', action: 'run' },
       { id: 'no-title', label: '无标题', action: 'run' },
@@ -343,9 +390,18 @@ describe('normalizePluginPanelView', () => {
     });
     expect(tooLong.sections?.[0].editor?.readOnly).toBe(true);
     expect(tooLong.sections?.[0].editor?.value).toMatch(/超过.*字符.*文件编辑器/);
-    expect(normalizePluginPanelView({ sections: [{ editor: {
-      action: 'save', value: 'x'.repeat(MAX_EDITOR_TEXT),
-    } }] }).sections?.[0].editor?.value).toHaveLength(MAX_EDITOR_TEXT);
+    expect(
+      normalizePluginPanelView({
+        sections: [
+          {
+            editor: {
+              action: 'save',
+              value: 'x'.repeat(MAX_EDITOR_TEXT),
+            },
+          },
+        ],
+      }).sections?.[0].editor?.value,
+    ).toHaveLength(MAX_EDITOR_TEXT);
 
     // 空正文是合法的：新建一个还没写内容的文件时，编辑器就是一张白纸。
     const empty = normalizePluginPanelView({
@@ -611,7 +667,7 @@ describe('normalizePluginPanelAction', () => {
     const result = normalizePluginPanelActionResult({
       dialog: {
         title: '手机访问',
-        qr: { value: 'https://mica.example.com/?t=0123456789abcdef', caption: '扫码打开' },
+        qr: { value: 'https://mica.example.com/?access=0123456789abcdef', caption: '扫码打开' },
         configure: { label: '去插件页面配置' },
       },
     });
@@ -619,7 +675,7 @@ describe('normalizePluginPanelAction', () => {
       title: '手机访问',
       columns: [],
       rows: [],
-      qr: { value: 'https://mica.example.com/?t=0123456789abcdef', caption: '扫码打开' },
+      qr: { value: 'https://mica.example.com/?access=0123456789abcdef', caption: '扫码打开' },
       configure: { label: '去插件页面配置' },
     });
     // `configure: true` 与 `{}` 一样，只是没写自定义文案
@@ -692,8 +748,9 @@ describe('normalizePluginPanelAction', () => {
 
   it('preserves empty documents and rejects oversized writes before dispatch', () => {
     expect(normalizePluginPanelAction({ action: 'save', text: '' })).toEqual({ action: 'save', text: '' });
-    expect(normalizePluginPanelAction({ action: 'save', text: 'x'.repeat(MAX_EDITOR_TEXT) })?.text)
-      .toHaveLength(MAX_EDITOR_TEXT);
+    expect(normalizePluginPanelAction({ action: 'save', text: 'x'.repeat(MAX_EDITOR_TEXT) })?.text).toHaveLength(
+      MAX_EDITOR_TEXT,
+    );
     let dispatched = false;
     expect(() => {
       const action = normalizePluginPanelAction({ action: 'save', text: 'x'.repeat(MAX_EDITOR_TEXT + 1) });

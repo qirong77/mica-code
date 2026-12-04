@@ -1,4 +1,10 @@
-import { ensureSessionServiceRegistered, sessionServiceAuthHeaders, sessionServiceBaseUrl, sessionServiceConnection, sessionServiceEnabled } from '@packages/mica-config/sessionServiceConfig.js';
+import {
+  ensureSessionServiceRegistered,
+  sessionServiceAuthHeaders,
+  sessionServiceBaseUrl,
+  sessionServiceConnection,
+  sessionServiceEnabled,
+} from '@packages/mica-config/sessionServiceConfig.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type { PersistedSession, SessionStoreLike, SessionSummary } from './sessionStore.js';
 import { decodeCloudSession, encodeCloudSession } from './cloud-codec.js';
@@ -21,12 +27,21 @@ export class CloudSessionError extends Error {
 export class CloudSessionClient {
   private readonly base: URL;
   private readonly config: ReturnType<typeof sessionServiceConnection>;
-  constructor(raw?: string, token?: string, private readonly transport: typeof fetch = fetch) {
+  constructor(
+    raw?: string,
+    token?: string,
+    private readonly transport: typeof fetch = fetch,
+  ) {
     this.config = sessionServiceConnection(raw, token);
     this.base = sessionServiceBaseUrl(this.config);
   }
 
-  private async request<T>(path: string, body?: Json | Uint8Array, binary = false): Promise<T> {
+  private async request<T>(
+    path: string,
+    body?: Json | Uint8Array,
+    binary = false,
+    method: 'GET' | 'POST' | 'DELETE' = body === undefined ? 'GET' : 'POST',
+  ): Promise<T> {
     await ensureSessionServiceRegistered(this.config, this.transport);
     const headers = new Headers(sessionServiceAuthHeaders(this.config));
     if (body !== undefined)
@@ -34,7 +49,7 @@ export class CloudSessionClient {
     let response: Response;
     try {
       response = await this.transport(new URL(path, this.base), {
-        method: body === undefined ? 'GET' : 'POST',
+        method,
         headers,
         redirect: 'error',
         // 30 秒：列表分页、大对象读取走同一条通道，10 秒在慢链路上会把「能成功」
@@ -45,9 +60,7 @@ export class CloudSessionClient {
       if (response.ok && binary) return new Uint8Array(await response.arrayBuffer()) as T;
     } catch (error) {
       const detail =
-        error instanceof Error && error.message && error.message !== 'fetch failed'
-          ? `: ${error.message}`
-          : '';
+        error instanceof Error && error.message && error.message !== 'fetch failed' ? `: ${error.message}` : '';
       throw new Error(`Cloud session service request failed${detail}`, { cause: error });
     }
     const value = (await response.json().catch(() => null)) as {
@@ -77,7 +90,13 @@ export class CloudSessionClient {
     return this.request(`v1/sessions?${query}`);
   }
   /** 服务端全库搜索：只回命中片段，避免把整份会话拉下来再在本地筛。 */
-  search(query: string, limit = 50): Promise<{ results: { id: string; title: string | null; updatedAt: number; snippet: string }[]; truncated: boolean }> {
+  search(
+    query: string,
+    limit = 50,
+  ): Promise<{
+    results: { id: string; title: string | null; updatedAt: number; snippet: string }[];
+    truncated: boolean;
+  }> {
     const params = new URLSearchParams({ q: query, limit: String(limit) });
     return this.request(`v1/sessions/search?${params}`);
   }
@@ -124,6 +143,15 @@ export class CloudSessionClient {
   async checkpoint(id: string, body: Json): Promise<number> {
     const { revision } = await this.request<{ revision: number }>(`${this.session(id)}/checkpoint`, body);
     return checkedRevision(revision);
+  }
+  async delete(id: string, expectedRevision: number, leaseId: string): Promise<void> {
+    const { deleted } = await this.request<{ deleted: boolean }>(
+      this.session(id),
+      { expectedRevision, leaseId },
+      false,
+      'DELETE',
+    );
+    if (!deleted) throw new Error('Cloud session service did not delete the session');
   }
 }
 
@@ -221,6 +249,7 @@ export class CloudSessionStore implements SessionStoreLike {
   private readonly flushing = new Map<string, Promise<void>>();
   private readonly leases = new Map<string, CloudTurnLease>();
   private readonly acquiring = new Set<string>();
+  private readonly discarded = new Set<string>();
   constructor(
     readonly client = new CloudSessionClient(),
     private readonly ttlMs = LEASE_MS,
@@ -262,7 +291,16 @@ export class CloudSessionStore implements SessionStoreLike {
     if (!Array.isArray(sessions)) throw new Error('Invalid cloud session list');
     this.summaries.clear();
     for (const row of sessions) {
-      const value = row as { id: string; title?: string; cwd?: string; updatedAt: number; createdAt: number };
+      const value = row as {
+        id: string;
+        title?: string;
+        cwd?: string;
+        parentSessionId?: string;
+        originMachineId?: string;
+        turnState?: SessionSummary['turnState'];
+        updatedAt: number;
+        createdAt: number;
+      };
       const session = this.entries.get(value.id)?.session;
       this.summaries.set(
         value.id,
@@ -272,8 +310,11 @@ export class CloudSessionStore implements SessionStoreLike {
               id: value.id,
               title: value.title ?? 'Untitled session',
               cwd: value.cwd ?? '',
+              ...(value.parentSessionId ? { parentSessionId: value.parentSessionId } : {}),
+              ...(value.originMachineId ? { originMachineId: value.originMachineId } : {}),
               updatedAt: new Date(value.updatedAt).toISOString(),
               createdAt: new Date(value.createdAt).toISOString(),
+              ...(value.turnState ? { turnState: value.turnState } : {}),
               providerId: '',
               model: '',
               uncompleted: false,
@@ -334,13 +375,25 @@ export class CloudSessionStore implements SessionStoreLike {
 
   async release(lease: CloudTurnLease): Promise<void> {
     const id = lease.sessionId;
+    let discardCompleted = !this.discarded.has(id);
     try {
       await this.flushing.get(id);
+      if (this.discarded.has(id)) {
+        const baseline = this.entries.get(id);
+        if (!baseline) throw new Error('Cloud session discard has no refreshed revision');
+        await this.client.delete(id, baseline.revision, lease.leaseId);
+        this.entries.delete(id);
+        this.pending.delete(id);
+        discardCompleted = true;
+      }
     } finally {
       try {
         await lease.release();
       } finally {
         this.pending.delete(id);
+        // Keep the tombstone request pending in memory if DELETE failed, so the next
+        // lease for this id retries instead of silently leaving an empty cloud draft.
+        if (discardCompleted) this.discarded.delete(id);
         if (this.leases.get(id) === lease) this.leases.delete(id);
       }
     }
@@ -351,6 +404,13 @@ export class CloudSessionStore implements SessionStoreLike {
   }
   listRecent(limit = 20): SessionSummary[] {
     return this.list(limit);
+  }
+  listChildren(parentSessionId: string, limit = 20): SessionSummary[] {
+    const parent = parentSessionId.trim();
+    if (!parent) return [];
+    return this.list(5000)
+      .filter((session) => session.parentSessionId === parent)
+      .slice(0, limit);
   }
   listAllForUsage(): PersistedSession[] {
     return [...this.entries.values()].flatMap((entry) => (entry.session ? [entry.session] : []));
@@ -368,12 +428,17 @@ export class CloudSessionStore implements SessionStoreLike {
     const lease = this.leases.get(session.id);
     if (lease) lease.assertHeld();
     else if (this.entries.has(session.id)) throw new Error('Cloud session writes require an awaited lease');
+    if (this.discarded.has(session.id)) throw new Error('Cloud session is scheduled for deletion');
     const previous = this.pending.get(session.id)?.notify;
     this.pending.set(session.id, { session: structuredClone(session), notify: notify ?? previous });
   }
-  delete(): boolean {
-    return false;
-  } // There is no cloud session deletion endpoint.
+  delete(id: string): boolean {
+    if (!this.leases.has(id) || !this.entries.has(id)) return false;
+    this.pending.delete(id);
+    this.discarded.add(id);
+    this.summaries.delete(id);
+    return true;
+  }
 
   patchAwaitingInput(id: string, text: string | null): boolean {
     const session = this.load(id);

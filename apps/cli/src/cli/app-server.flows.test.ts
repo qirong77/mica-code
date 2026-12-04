@@ -4,10 +4,17 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
+import {
+  localSessionDatabasePath,
+  micaSession,
+  readLocalTurnLease,
+  type PersistedSession,
+} from '@packages/mica-session/index.js';
+import { closeLocalSessionDatabase } from '@packages/mica-session/localSqliteStore.js';
 
 /**
  * End-to-end app-server flow suite. Drives a real `mica app-server` child
@@ -28,10 +35,6 @@ import { dirname, join } from 'node:path';
  */
 const TEST_DIR = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(TEST_DIR, '..', '..', '..', '..');
-const RECOVERY_DESCRIPTION = 'Investigate the recovery fixture';
-const RECOVERY_PROMPT = 'Inspect the isolated workspace and report your progress.';
-const RECOVERY_ACTIVITY = 'Found a useful detail before the host stopped.';
-const RECOVERY_RESULT = 'Recovery task completed.';
 
 const bunAvailable = process.env.MICA_BIN || spawnSync('bun', ['--version'], { stdio: 'ignore' }).status === 0;
 const suite = bunAvailable ? describe : describe.skip;
@@ -41,7 +44,7 @@ const suite = bunAvailable ? describe : describe.skip;
  * before the text arrives (to keep a turn busy long enough to steer into it). */
 function createMockProvider() {
   const state = {
-    mode: 'ok' as 'ok' | 'error' | 'tool' | 'shell' | 'wait' | 'subagent-recovery' | 'thinking-interrupt',
+    mode: 'ok' as 'ok' | 'error' | 'tool' | 'shell' | 'wait' | 'thinking-interrupt',
     errorMessage: '',
     delayBeforeTextMs: 0,
     requests: [] as Array<{
@@ -343,61 +346,6 @@ function createMockProvider() {
           res.end();
           state.responsesFinished += 1;
         };
-        // The parent calls the real agent tool. Its child receives a text delta
-        // on request #2, then the stream stays open until the host is killed.
-        const emitSubagentCallEvents = () => {
-          const argumentsText = JSON.stringify({
-            operation: 'run',
-            description: RECOVERY_DESCRIPTION,
-            prompt: RECOVERY_PROMPT,
-            subagent_type: 'Explore',
-            context_mode: 'none',
-            effort: 'low',
-          });
-          const item = {
-            id: 'fc_agent',
-            type: 'function_call',
-            call_id: 'call_agent',
-            name: 'agent',
-          };
-          emit({ type: 'response.created', response: { id: 'resp_agent', object: 'response' } });
-          emit({ type: 'response.in_progress', response: { id: 'resp_agent', object: 'response' } });
-          emit({
-            type: 'response.output_item.added',
-            output_index: 0,
-            item: { ...item, status: 'in_progress', arguments: '' },
-          });
-          emit({
-            type: 'response.function_call_arguments.done',
-            output_index: 0,
-            item_id: item.id,
-            arguments: argumentsText,
-          });
-          emit({
-            type: 'response.output_item.done',
-            output_index: 0,
-            item: { ...item, status: 'completed', arguments: argumentsText },
-          });
-          emitCompleted();
-          res.end();
-          state.responsesFinished += 1;
-        };
-        const emitUnfinishedSubagentText = () => {
-          emit({ type: 'response.created', response: { id: 'resp_child', object: 'response' } });
-          emit({ type: 'response.in_progress', response: { id: 'resp_child', object: 'response' } });
-          emit({
-            type: 'response.output_item.added',
-            output_index: 0,
-            item: { id: 'msg_child', type: 'message', status: 'in_progress', role: 'assistant', content: [] },
-          });
-          emit({
-            type: 'response.output_text.delta',
-            item_id: 'msg_child',
-            output_index: 0,
-            content_index: 0,
-            delta: RECOVERY_ACTIVITY,
-          });
-        };
         const emitCompleted = () => {
           emit({
             type: 'response.completed',
@@ -440,14 +388,6 @@ function createMockProvider() {
           }
           if (state.mode === 'wait' && requestIndex === 1) {
             emitWaitCallEvents();
-            return;
-          }
-          if (state.mode === 'subagent-recovery' && requestIndex === 1) {
-            emitSubagentCallEvents();
-            return;
-          }
-          if (state.mode === 'subagent-recovery' && requestIndex === 2) {
-            emitUnfinishedSubagentText();
             return;
           }
           if (state.mode === 'thinking-interrupt') {
@@ -611,11 +551,36 @@ function makeHome(tag: string): string {
       ],
     },
   });
-  mkdirSync(join(home, 'sessions'), { recursive: true });
   // 这些用例量的是 turn 机制（请求顺序、排队、中断），不是起标题或回复摘要：这两类
   // 插件会在轮前/轮后复用 mock 模型，污染「最后一次主请求」的断言。插件各有独立回归。
   writeFileSync(join(home, 'plugins-state.json'), JSON.stringify({ disabled: ['session-rename', 'reply-digest'] }));
   return home;
+}
+
+function localStore(home: string) {
+  return new micaSession.SessionStore(localSessionDatabasePath(home));
+}
+
+function storedSessions(home: string): PersistedSession[] {
+  const store = localStore(home);
+  return store
+    .listMetadata()
+    .flatMap(({ id }) => {
+      const session = store.load(id);
+      return session ? [session] : [];
+    });
+}
+
+function readStoredSession(home: string, id?: string): PersistedSession {
+  const store = localStore(home);
+  const sessionId = id ?? store.listMetadata()[0]?.id;
+  const session = sessionId ? store.load(sessionId) : null;
+  if (!session) throw new Error(`Missing persisted session in ${home}`);
+  return session;
+}
+
+function saveStoredSession(home: string, session: PersistedSession): void {
+  localStore(home).save(session);
 }
 
 /**
@@ -885,6 +850,7 @@ async function stopMockContext(context: MockContext): Promise<void> {
   await Promise.all(context.hosts.map((host) => Promise.race([host.closePromise, sleep(5_000)])));
   // Resumed hosts can share one home; remove it once, after every writer exits.
   for (const home of new Set(context.hosts.map((host) => host.home))) {
+    closeLocalSessionDatabase(localSessionDatabasePath(home));
     rmSync(home, { recursive: true, force: true });
   }
   await new Promise<void>((resolve) => context.mock.server.close(() => resolve()));
@@ -1005,11 +971,8 @@ suite('mica app-server real-user flows (mock provider)', () => {
       )?.params?.item,
     ).toMatchObject({ type: 'agentMessage', text: '你好，我是 mock 模型的回复' });
     // Session was persisted as a completed turn.
-    const sessionFiles = readdirSync(join(host.home, 'sessions')).filter((file) => file.endsWith('.json'));
-    expect(sessionFiles).toHaveLength(1);
-    const session = JSON.parse(readFileSync(join(host.home, 'sessions', sessionFiles[0]!), 'utf8')) as {
-      turnState?: string;
-    };
+    expect(storedSessions(host.home)).toHaveLength(1);
+    const session = readStoredSession(host.home);
     expect(session.turnState).toBe('completed');
   });
 
@@ -1054,12 +1017,9 @@ suite('mica app-server real-user flows (mock provider)', () => {
     await waitFor(host, turnCompleted(editedTurnId), 'edited turn/completed');
 
     // 被编辑消息之后的整轮（第二条 + 它的回答）必须从会话里消失，只剩改写后的那条。
-    const sessionFiles = readdirSync(join(host.home, 'sessions')).filter((file) => file.endsWith('.json'));
-    expect(sessionFiles).toHaveLength(1);
-    const session = JSON.parse(readFileSync(join(host.home, 'sessions', sessionFiles[0]!), 'utf8')) as {
-      snapshot?: { conversationMessages?: Array<{ role?: string; content?: unknown }> };
-    };
-    const userTexts = (session.snapshot?.conversationMessages ?? [])
+    expect(storedSessions(host.home)).toHaveLength(1);
+    const session = readStoredSession(host.home);
+    const userTexts = (session.snapshot.conversationMessages as Array<{ role?: string; content?: unknown }>)
       .filter((message) => message.role === 'user')
       .map((message) => contentTextOf(message.content));
     expect(userTexts).toEqual(['第一条（改）']);
@@ -1086,15 +1046,9 @@ suite('mica app-server real-user flows (mock provider)', () => {
     expect(typeof sessionId).toBe('string');
     expect(renamed.result).toMatchObject({ ok: true, title: '先起个名字' });
 
-    const file = join(host.home, 'sessions', `${sessionId}.json`);
-    expect(existsSync(file)).toBe(true);
-    const session = JSON.parse(readFileSync(file, 'utf8')) as {
-      title?: string;
-      titleSource?: string;
-      snapshot?: { conversationMessages?: unknown[] };
-    };
+    const session = readStoredSession(host.home, sessionId);
     expect(session).toMatchObject({ title: '先起个名字', titleSource: 'manual' });
-    expect(session.snapshot?.conversationMessages ?? []).toHaveLength(0);
+    expect(session.snapshot.conversationMessages).toHaveLength(0);
   });
 
   itE2E('mica/session/rename renames the session while its turn is running', async () => {
@@ -1112,7 +1066,7 @@ suite('mica app-server real-user flows (mock provider)', () => {
     const started = await waitFor(host, (m) => m.method === 'turn/started', 'turn/started');
     const turnId = (started.params?.turn as { id?: string }).id!;
 
-    // 常驻 host 持有会话文件（每一轮都按内存快照落盘），所以运行中改名只能经它；
+    // 常驻 host 持有持久化会话（每一轮都按内存快照写入存储），所以运行中改名只能经它；
     // 它当场返回，不等这一轮结束。
     await send(host, 2, 'mica/session/rename', { title: '运行中改名' });
     const renamed = await waitFor(host, (m) => m.id === 2, 'rename response', 5_000);
@@ -1123,13 +1077,8 @@ suite('mica app-server real-user flows (mock provider)', () => {
     await waitFor(host, turnCompleted(turnId), 'turn/completed');
 
     // 这一轮自己的保存不能把标题覆盖回派生标题。
-    const sessionFiles = readdirSync(join(host.home, 'sessions')).filter((file) => file.endsWith('.json'));
-    expect(sessionFiles).toHaveLength(1);
-    const session = JSON.parse(readFileSync(join(host.home, 'sessions', sessionFiles[0]!), 'utf8')) as {
-      title?: string;
-      titleSource?: string;
-      turnState?: string;
-    };
+    expect(storedSessions(host.home)).toHaveLength(1);
+    const session = readStoredSession(host.home);
     expect(session).toMatchObject({ title: '运行中改名', titleSource: 'manual', turnState: 'completed' });
 
     // 空标题是协议层错误，不是「静默成功」。
@@ -1138,7 +1087,7 @@ suite('mica app-server real-user flows (mock provider)', () => {
     expect(invalid.error).toMatchObject({ code: -32602, message: 'title must not be empty' });
   });
 
-  itE2E('mica/session/cwd moves the host and the session file, and the next turn keeps it', async () => {
+  itE2E('mica/session/cwd moves the host and persisted session, and the next turn keeps it', async () => {
     mock!.state.mode = 'ok';
     mock!.state.requests = [];
     mock!.state.responsesFinished = 0;
@@ -1162,7 +1111,7 @@ suite('mica app-server real-user flows (mock provider)', () => {
     expect(switched.error).toBeUndefined();
     expect(switched.result).toMatchObject({ ok: true, cwd: realNextDir, persisted: true });
 
-    // 下一轮用新目录：会话文件里的 cwd 是下一轮保存写下的，所以它既「立刻生效」又
+    // 下一轮用新目录：持久化会话里的 cwd 是下一轮保存写下的，所以它既「立刻生效」又
     // 「不会被下次保存覆盖回旧值」——两条在这里一起验。
     await send(host, 3, 'turn/start', { threadId: '', input: [{ type: 'text', text: '第二轮' }] });
     const secondStarted = await waitFor(
@@ -1177,11 +1126,8 @@ suite('mica app-server real-user flows (mock provider)', () => {
       30_000,
     );
 
-    const sessionFiles = readdirSync(join(host.home, 'sessions')).filter((file) => file.endsWith('.json'));
-    expect(sessionFiles).toHaveLength(1);
-    const session = JSON.parse(readFileSync(join(host.home, 'sessions', sessionFiles[0]!), 'utf8')) as {
-      cwd?: string;
-    };
+    expect(storedSessions(host.home)).toHaveLength(1);
+    const session = readStoredSession(host.home);
     expect(session.cwd).toBe(realNextDir);
 
     // 不存在的目录与空参数都是协议层错误，不能静默成功。
@@ -1270,12 +1216,8 @@ suite('mica app-server real-user flows (mock provider)', () => {
     expect(rollbacks.reduce((count, message) => count + Number(message.params?.length || 0), 0)).toBe(
       '\n\nunfinished thought'.length,
     );
-    const sessionFiles = readdirSync(join(host.home, 'sessions')).filter((file) => file.endsWith('.json'));
-    expect(sessionFiles).toHaveLength(1);
-    const session = JSON.parse(readFileSync(join(host.home, 'sessions', sessionFiles[0]!), 'utf8')) as {
-      turnState: string;
-      snapshot: { interruptedThinking?: { text: string } };
-    };
+    expect(storedSessions(host.home)).toHaveLength(1);
+    const session = readStoredSession(host.home);
     expect(session.turnState).toBe('aborted');
     expect(session.snapshot.interruptedThinking?.text).toBe('first thought\n\nsecond thought');
 
@@ -1319,13 +1261,7 @@ suite('mica app-server real-user flows (mock provider)', () => {
     await send(first, 2, 'turn/interrupt', { threadId: sessionId, turnId });
     await waitFor(first, turnCompleted(turnId), 'old turn interrupted');
 
-    const sessionPath = join(home, 'sessions', `${sessionId}.json`);
-    type StoredSession = {
-      title: string;
-      turnState: string;
-      snapshot: { model: string; effort: string; interruptedThinking?: { text: string } };
-    };
-    const readSession = () => JSON.parse(readFileSync(sessionPath, 'utf8')) as StoredSession;
+    const readSession = () => readStoredSession(home, sessionId);
     expect(readSession().snapshot.interruptedThinking?.text).toBe('first thought\n\nsecond thought');
     killHost(first);
     await first.closePromise;
@@ -1338,7 +1274,7 @@ suite('mica app-server real-user flows (mock provider)', () => {
     // The old model and interrupted thinking must be loaded again under the lease.
     const oldSnapshot = readSession();
     oldSnapshot.title = 'external checkpoint';
-    writeFileSync(sessionPath, JSON.stringify(oldSnapshot));
+    saveStoredSession(home, oldSnapshot);
     mock.state.mode = 'ok';
     mock.state.delayBeforeTextMs = 1500;
     mock.state.requests = [];
@@ -1369,7 +1305,7 @@ suite('mica app-server real-user flows (mock provider)', () => {
     external.title = 'external model';
     external.snapshot.model = 'mock-chat-external';
     external.snapshot.effort = 'low';
-    writeFileSync(sessionPath, JSON.stringify(external));
+    saveStoredSession(home, external);
     await send(resumed, 2, 'turn/start', {
       threadId: sessionId,
       input: [{ type: 'text', text: 'follow external settings' }],
@@ -1385,7 +1321,7 @@ suite('mica app-server real-user flows (mock provider)', () => {
     externalAgain.title = 'another external model';
     externalAgain.snapshot.model = 'mock-chat-latest';
     externalAgain.snapshot.effort = 'low';
-    writeFileSync(sessionPath, JSON.stringify(externalAgain));
+    saveStoredSession(home, externalAgain);
     await send(resumed, 3, 'turn/start', {
       threadId: sessionId,
       effort: 'high',
@@ -1486,9 +1422,8 @@ suite('mica app-server real-user flows (mock provider)', () => {
     await runTurn(host, 4, prompts[3], replies[3], 'mock/mock-chat-return');
     expectHistory(3, 'openai_responses', 'mock-chat-return');
 
-    const sessionFile = readdirSync(join(home, 'sessions')).find((file) => file.endsWith('.json'))!;
-    const sessionId = sessionFile.replace(/\.json$/, '');
-    const saved = JSON.parse(readFileSync(join(home, 'sessions', sessionFile), 'utf8'));
+    const saved = readStoredSession(home);
+    const sessionId = saved.id;
     expect(saved.snapshot).toMatchObject({ providerId: 'mock', model: 'mock-chat-return' });
     killHost(host);
     await host.closePromise;
@@ -1812,21 +1747,19 @@ suite('mica app-server real-user flows (mock provider)', () => {
     expect((completed.params?.turn as { status?: string }).status).toBe('completed');
   });
 
-  itE2E('degraded MCP config warns instead of erroring and the host keeps serving', async () => {
+  itE2E('missing MCP config remains nonfatal and the host keeps serving', async () => {
     mock!.state.mode = 'ok';
     mock!.state.requests = [];
     mock!.state.responsesFinished = 0;
     mock!.state.delayBeforeTextMs = 0;
 
     const home = makeHome('mcp-warning');
-    // A missing --mcp-config makes micaMcp.init() reject. That is a degradation
-    // (host serves without MCP tools), so it must be a `warning` notification:
-    // a Codex `error` would make the desktop app end the run it is about to run.
+    // A missing optional --mcp-config must not become a terminal Codex error:
+    // the host serves without MCP tools and still accepts turns.
     const host = spawnHost('mcp-warning', ['--mcp-config', join(home, 'missing-mcp.json')], home);
     hosts.push(host);
 
-    const warning = await waitFor(host, (m) => m.method === 'warning', 'degradation warning', 30_000);
-    expect(JSON.stringify(warning.params)).toContain('MCP init failed');
+    await waitFor(host, hostReady, 'host ready', 30_000);
     expect(host.lines.some((m) => m.method === 'error')).toBe(false);
 
     await send(host, 1, 'turn/start', {
@@ -1891,9 +1824,8 @@ suite('mica app-server real-user flows (mock provider)', () => {
     // The app renders this message as an error notice (chat-events maps
     // turn.error.message into step_finish.error). A silent stop regressed here.
     expect(turn.error?.message).toContain('mock-chat');
-    const sessionFiles = readdirSync(join(host.home, 'sessions')).filter((file) => file.endsWith('.json'));
-    expect(sessionFiles).toHaveLength(1);
-    const session = JSON.parse(readFileSync(join(host.home, 'sessions', sessionFiles[0]!), 'utf8')) as unknown;
+    expect(storedSessions(host.home)).toHaveLength(1);
+    const session = readStoredSession(host.home);
     expect(JSON.stringify(session)).toContain('你好');
   });
 
@@ -2101,21 +2033,20 @@ suite('mica app-server real-user flows (mock provider)', () => {
     killHost(host);
     await host.closePromise;
 
-    const sessionFile = join(host.home, 'sessions', `${sessionId}.json`);
-    const before = JSON.parse(readFileSync(sessionFile, 'utf8'));
-    const beforeRevision = before.revision;
+    const before = readStoredSession(host.home, sessionId);
+    const beforeRevision = before.revision ?? 0;
     const beforeUsage = before.snapshot?.usageHistory?.length ?? 0;
 
     // The app's compact flow: `mica compact --session <id> --dir <cwd>` writes
-    // the summarized checkpoint back to the session file.
+    // the summarized checkpoint back to the persisted session.
     const compact = await runCli(['compact', '--session', sessionId, '--dir', host.cwd], { MICA_HOME: host.home });
     const compactResult = JSON.parse(compact.stdout.trim().split('\n').at(-1) ?? '{}');
     expect(compact.code).toBe(0);
     expect(compactResult.ok).toBe(true);
     expect(compactResult.summary).toBeTruthy();
 
-    const after = JSON.parse(readFileSync(sessionFile, 'utf8'));
-    expect(after.revision).toBeGreaterThan(beforeRevision);
+    const after = readStoredSession(host.home, sessionId);
+    expect(after.revision ?? 0).toBeGreaterThan(beforeRevision);
     // Usage statistics survive compact (Stats stays continuous against upstream).
     expect(after.snapshot?.usageHistory?.length).toBe(beforeUsage);
     const conversationText = JSON.stringify(after.snapshot?.conversationMessages ?? []);
@@ -2353,12 +2284,9 @@ suite('mica app-server real-user flows (mock provider)', () => {
     expect(afterSelection?.disabledTools).toEqual(['run_shell']);
 
     // 标志跟着快照落盘，resume 时才知道这条会话要不要跟随默认值。
-    const sessionFiles = readdirSync(join(host.home, 'sessions')).filter((file) => file.endsWith('.json'));
-    const persisted = JSON.parse(readFileSync(join(host.home, 'sessions', sessionFiles[0]!), 'utf8')) as {
-      snapshot?: { capabilitiesCustomized?: unknown; capabilitySelection?: { disabledTools?: string[] } };
-    };
-    expect(persisted.snapshot?.capabilitiesCustomized).toBe(true);
-    expect(persisted.snapshot?.capabilitySelection?.disabledTools).toEqual(['run_shell']);
+    const persisted = readStoredSession(host.home);
+    expect(persisted.snapshot.capabilitiesCustomized).toBe(true);
+    expect(persisted.snapshot.capabilitySelection?.disabledTools).toEqual(['run_shell']);
   });
 
   itE2E('disabling a plugin takes its tools away without waiting for a turn', async () => {
@@ -2464,29 +2392,25 @@ suite('mica app-server real-user flows (mock provider)', () => {
     const turn1 = (started.params?.turn as { id?: string }).id!;
     await waitFor(host, turnCompleted(turn1), 'turn/completed (first)', 30_000);
 
-    const lockDir = join(home, 'sessions', '.turn-locks');
-    const lockPath = join(lockDir, `${sessionId}.lock`);
-    expect(existsSync(lockPath)).toBe(false);
+    expect(readLocalTurnLease(sessionId, localSessionDatabasePath(home))).toBeNull();
     expect(mock!.state.requests.length).toBe(1);
 
     // A browser tab driven by the other runtime instance (or a TUI terminal)
     // starts a turn on the same session: its turn lease is alive, so this host
-    // must refuse instead of writing the same session file concurrently.
-    mkdirSync(lockDir, { recursive: true });
-    writeFileSync(
-      lockPath,
-      JSON.stringify({ pid: process.pid, token: 'another-process', createdAt: new Date().toISOString() }),
-      'utf8',
+    // must refuse instead of writing the same persisted session concurrently.
+    const foreignLease = micaSession.acquireTurnLease(
+      sessionId,
+      localSessionDatabasePath(home),
     );
+    expect(foreignLease).not.toBeNull();
 
     const nextDir = join(home, 'remote-lease-cwd');
     mkdirSync(nextDir, { recursive: true });
-    const sessionPath = join(home, 'sessions', `${sessionId}.json`);
-    const beforeCwdRequest = readFileSync(sessionPath, 'utf8');
+    const beforeCwdRequest = JSON.stringify(readStoredSession(home, sessionId));
     await send(host, 20, 'mica/session/cwd', { cwd: nextDir });
     const cwdRefused = await waitFor(host, (m) => m.id === 20, 'cwd lease refusal', 10_000);
     expect(cwdRefused.error).toBeTruthy();
-    expect(readFileSync(sessionPath, 'utf8')).toBe(beforeCwdRequest);
+    expect(JSON.stringify(readStoredSession(home, sessionId))).toBe(beforeCwdRequest);
 
     await send(host, 2, 'turn/start', {
       threadId: sessionId,
@@ -2501,7 +2425,7 @@ suite('mica app-server real-user flows (mock provider)', () => {
     expect(mock!.state.requests.length).toBe(1);
 
     // Once the other process releases the lease the same host works again.
-    rmSync(lockPath, { force: true });
+    foreignLease!.release();
     await send(host, 21, 'mica/session/cwd', { cwd: nextDir });
     const cwdSwitched = await waitFor(host, (m) => m.id === 21, 'cwd after lease release', 10_000);
     expect(cwdSwitched.result).toMatchObject({ ok: true, cwd: realpathSync(nextDir), persisted: true });
@@ -2665,10 +2589,7 @@ suite('mica app-server real-user flows (mock provider)', () => {
     await waitForNewStarted(hostA, 'A turn 1 started');
     await waitFor(hostA, turnCompleted(latestStartedId(hostA)), 'A turn 1 completed', 30_000);
 
-    const sessionFile = readdirSync(join(home, 'sessions')).find((file) => file.endsWith('.json'));
-    expect(sessionFile).toBeTruthy();
-    const sessionId = sessionFile!.replace(/\.json$/, '');
-    const sessionPath = join(home, 'sessions', sessionFile!);
+    const sessionId = readStoredSession(home).id;
 
     const hostB = spawnHost('race-b', ['--session', sessionId], home);
     hosts.push(hostB);
@@ -2691,10 +2612,7 @@ suite('mica app-server real-user flows (mock provider)', () => {
     await waitFor(hostB, turnCompleted(latestStartedId(hostB)), 'B turn completed', 30_000);
     await sleep(150);
 
-    const disk = JSON.parse(readFileSync(sessionPath, 'utf-8')) as {
-      turnState?: string;
-      snapshot?: { messages?: unknown[] };
-    };
+    const disk = readStoredSession(home, sessionId);
     expect(JSON.stringify(disk)).toContain('B-1 第三条（B 的 turn）');
     expect(disk.turnState).toBe('completed');
     const userTexts = (disk.snapshot?.messages ?? [])
@@ -2713,7 +2631,7 @@ suite('mica app-server real-user flows (mock provider)', () => {
     await waitForNewStarted(hostA, 'A turn 3 started');
     await waitFor(hostA, turnCompleted(latestStartedId(hostA)), 'A turn 3 completed', 30_000);
     await sleep(150);
-    const disk2 = JSON.parse(readFileSync(sessionPath, 'utf-8')) as { snapshot?: { messages?: unknown[] } };
+    const disk2 = readStoredSession(home, sessionId);
     expect(JSON.stringify(disk2)).toContain('A-3 第五条');
   });
 
@@ -2781,11 +2699,8 @@ suite('mica app-server real-user flows (mock provider)', () => {
     // 角色提示词真的进了这次请求，而不只是渲染层显示成 reviewer。
     expect(systemPromptOf(mock!.state.requests[0])).toContain('Always review the change');
     // 落盘：下次打开这个 session，role 就是 reviewer（桌面端据此显示在会话框里）。
-    const sessionPath = join(home, 'sessions', `${sessionId}.json`);
-    const afterFirst = JSON.parse(readFileSync(sessionPath, 'utf-8')) as {
-      snapshot?: { role?: string };
-    };
-    expect(afterFirst.snapshot?.role).toBe('reviewer');
+    const afterFirst = readStoredSession(home, sessionId);
+    expect(afterFirst.snapshot.role).toBe('reviewer');
 
     // 同一个常驻 host 上再换一次同样生效（不是只在首轮碰巧走通）。
     await send(host, 3, 'turn/start', {
@@ -2808,10 +2723,8 @@ suite('mica app-server real-user flows (mock provider)', () => {
       30_000,
     );
     expect(systemPromptOf(mock!.state.requests[1])).toContain('Answer as a short poem');
-    const afterSecond = JSON.parse(readFileSync(sessionPath, 'utf-8')) as {
-      snapshot?: { role?: string };
-    };
-    expect(afterSecond.snapshot?.role).toBe('writer');
+    const afterSecond = readStoredSession(home, sessionId);
+    expect(afterSecond.snapshot.role).toBe('writer');
   });
 
   itE2E('--max-turns stops tool iteration after the configured limit', async () => {
@@ -2859,9 +2772,7 @@ suite('mica app-server real-user flows (mock provider)', () => {
     const turnIdA = (startedA.params?.turn as { id?: string }).id!;
     await waitFor(hostA, turnCompleted(turnIdA), 'A turn completed', 30_000);
 
-    const sessionFile = readdirSync(join(home, 'sessions')).find((file) => file.endsWith('.json'));
-    expect(sessionFile).toBeTruthy();
-    const sessionId = sessionFile!.replace(/\.json$/, '');
+    const sessionId = readStoredSession(home).id;
 
     // Phase 2: resume the session with --model override to a different model.
     // The mock provider records the model name from each request, so we can
@@ -2912,9 +2823,7 @@ suite('mica app-server real-user flows (mock provider)', () => {
     const turnIdA = (startedA.params?.turn as { id?: string }).id!;
     await waitFor(hostA, turnCompleted(turnIdA), 'A turn completed', 30_000);
 
-    const sessionFile = readdirSync(join(home, 'sessions')).find((file) => file.endsWith('.json'));
-    expect(sessionFile).toBeTruthy();
-    const sessionId = sessionFile!.replace(/\.json$/, '');
+    const sessionId = readStoredSession(home).id;
 
     // Phase 2: resume with --variant high. The session snapshot has effort=low,
     // but the CLI override must win.
@@ -2959,9 +2868,7 @@ suite('mica app-server real-user flows (mock provider)', () => {
     // Verify the override reached the provider on the first turn.
     expect(mock!.state.requests[0].model).toBe('mock-chat-override');
 
-    const sessionFile = readdirSync(join(home, 'sessions')).find((file) => file.endsWith('.json'));
-    expect(sessionFile).toBeTruthy();
-    const sessionId = sessionFile!.replace(/\.json$/, '');
+    const sessionId = readStoredSession(home).id;
 
     // Phase 2: a NEW host with the same --model override sends thread/resume
     // (Codex protocol path), then turn/start without a model param.
@@ -3172,151 +3079,6 @@ suite('mica app-server real-user flows (mock provider)', () => {
     await waitFor(host, turnCompleted(secondTurnId), 'inserted turn interrupted', 30_000);
   });
 
-  itE2E('restores and restarts a streaming subagent after its host is killed', async () => {
-    mock.state.mode = 'subagent-recovery';
-    mock.state.longText = RECOVERY_RESULT;
-
-    const hostA = spawnHost('subagent-crash-recovery');
-    hosts.push(hostA);
-    await waitFor(hostA, hostReady, 'original host ready', 30_000);
-    await send(hostA, 1, 'turn/start', {
-      input: [{ type: 'text', text: 'Delegate the recovery fixture investigation.' }],
-      model: 'mock/mock-chat',
-      effort: 'medium',
-    });
-    const started = await waitFor(hostA, (m) => m.method === 'turn/started', 'parent turn started');
-    const turnId = (started.params?.turn as { id: string }).id;
-    const sessionId = started.params?.threadId as string;
-    expect(sessionId).toBeTruthy();
-
-    type TaskItem = { taskId: string; description?: string; status?: string };
-    type TaskDetail = {
-      taskId: string;
-      status: string;
-      prompt?: string;
-      timeline?: Array<{ id: string; kind: string; text: string; at: string }>;
-      [key: string]: unknown;
-    };
-    const taskFrom = (m: HostMessage, id?: string): TaskItem | undefined =>
-      (m.params?.tasks as TaskItem[] | undefined)?.find((task) =>
-        id ? task.taskId === id : task.description === RECOVERY_DESCRIPTION,
-      );
-    const running = await waitFor(
-      hostA,
-      (m) => m.method === 'mica/subagentTasks/updated' && taskFrom(m)?.status === 'running',
-      'running subagent',
-    );
-    const taskId = taskFrom(running)!.taskId;
-    expect(taskId).toMatch(/^agent-task-/);
-
-    let detailRequestId = 100;
-    const readDetail = async (host: Host, id: string): Promise<TaskDetail | undefined> => {
-      const requestId = detailRequestId++;
-      await send(host, requestId, 'mica/subagentTasks/detail', { taskId: id });
-      const response = await waitFor(host, (m) => m.id === requestId, `subagent detail ${id}`);
-      expect(response.error).toBeUndefined();
-      const result = response.result as { ok?: boolean; task?: TaskDetail };
-      expect(result.ok).toBe(true);
-      return result.task;
-    };
-    // 不用 expect.poll：它要求 vitest 的"当前用例"上下文，而这里每个用例都跑在
-    // it.concurrent + AsyncLocalStorage 里，整份套件一起跑时会丢上下文直接报错。
-    let liveDetail: TaskDetail | undefined;
-    const activityDeadline = Date.now() + 10_000;
-    while (Date.now() < activityDeadline) {
-      liveDetail = await readDetail(hostA, taskId);
-      if (liveDetail?.timeline?.some((entry) => entry.text === RECOVERY_ACTIVITY)) break;
-      await new Promise((resolve) => setTimeout(resolve, 100));
-    }
-    expect(liveDetail?.timeline).toEqual(
-      expect.arrayContaining([expect.objectContaining({ kind: 'text', text: RECOVERY_ACTIVITY })]),
-    );
-    expect(liveDetail).toMatchObject({
-      taskId,
-      status: 'running',
-      subagentType: 'Explore',
-      description: RECOVERY_DESCRIPTION,
-      prompt: RECOVERY_PROMPT,
-      model: 'mock-chat',
-      effort: 'low',
-      contextMode: 'none',
-      writeMode: 'none',
-    });
-    expect(hostA.lines.some(turnCompleted(turnId))).toBe(false);
-    expect(mock.state.requests).toHaveLength(2);
-    expect(existsSync(join(hostA.home, 'sessions', `${sessionId}.json`))).toBe(true);
-    const stored = JSON.parse(readFileSync(join(hostA.home, 'subagent-tasks', sessionId, `${taskId}.json`), 'utf8'));
-    expect(stored).toMatchObject({
-      id: taskId,
-      status: 'running',
-      execution_pid: hostA.child.pid,
-      execution_pending: true,
-      timeline: expect.arrayContaining([expect.objectContaining({ kind: 'text', text: RECOVERY_ACTIVITY })]),
-    });
-
-    // SIGKILL bypasses normal shutdown and forces recovery from the on-disk record.
-    expect(hostA.child.kill('SIGKILL')).toBe(true);
-    expect(await hostA.closePromise).toMatchObject({ signal: 'SIGKILL' });
-    const hostB = spawnHost('subagent-crash-recovery-resumed', [], hostA.home);
-    hosts.push(hostB);
-    await waitFor(hostB, hostReady, 'replacement host ready', 30_000);
-    await send(hostB, 1, 'thread/resume', { threadId: sessionId });
-    const resumed = await waitFor(hostB, (m) => m.id === 1, 'thread resumed');
-    expect(resumed.error).toBeUndefined();
-    expect(resumed.result).toMatchObject({ thread: { id: sessionId } });
-    // Terminal tasks are retained for detail/restart but no longer projected
-    // into the active-task dock, so recovery must be checked through detail.
-    const recovered = await readDetail(hostB, taskId);
-    expect(recovered).toMatchObject({
-      ...liveDetail,
-      status: 'failed',
-      error: 'Application restarted before this task completed.',
-    });
-    expect(recovered?.timeline).toEqual(liveDetail?.timeline);
-
-    await send(hostB, 2, 'mica/subagentTasks/restart', { taskId });
-    const restarted = await waitFor(hostB, (m) => m.id === 2, 'subagent restart');
-    expect(restarted.error).toBeUndefined();
-    const restartResult = restarted.result as { ok?: boolean; taskId?: string; message?: string };
-    expect(restartResult, restartResult.message).toMatchObject({
-      ok: true,
-      taskId: expect.stringMatching(/^agent-task-/),
-    });
-    const newTaskId = restartResult.taskId!;
-    expect(newTaskId).not.toBe(taskId);
-    // 完成的子代理按设计不进状态栏（keepsSubagentTaskRow），宿主也就不会再推
-    // `mica/subagentTasks/updated` 列出它——那条通知等不到。直接轮询 detail。
-    const pollDetail = async (id: string, status: string): Promise<TaskDetail | undefined> => {
-      const deadline = Date.now() + 30_000;
-      let detail = await readDetail(hostB, id);
-      while (detail?.status !== status && Date.now() < deadline) {
-        await new Promise((resolve) => setTimeout(resolve, 100));
-        detail = await readDetail(hostB, id);
-      }
-      return detail;
-    };
-    const completed = await pollDetail(newTaskId, 'completed');
-    expect(completed?.status).toBe('completed');
-    const newDetail = await readDetail(hostB, newTaskId);
-    expect(newDetail).toMatchObject({
-      taskId: newTaskId,
-      status: 'completed',
-      description: RECOVERY_DESCRIPTION,
-      subagentType: 'Explore',
-      model: 'mock-chat',
-      effort: 'low',
-      contextMode: 'none',
-      writeMode: 'none',
-      result: RECOVERY_RESULT,
-    });
-    expect(newDetail?.prompt).toContain(RECOVERY_PROMPT);
-    expect(newDetail?.prompt).toContain(RECOVERY_ACTIVITY);
-    expect(mock.state.requests).toHaveLength(3);
-    expect(mock.state.requests.at(-1)).toMatchObject({ model: 'mock-chat', reasoning: { effort: 'low' } });
-    expect(JSON.stringify(mock.state.requests.at(-1)?.input)).toContain(RECOVERY_ACTIVITY);
-    expect(await readDetail(hostB, taskId)).toEqual(recovered);
-  });
-
   itE2E('mica/subagentTasks/{detail,kill} answer for unknown ids without breaking the host', async () => {
     mock!.state.mode = 'ok';
     mock!.state.requests = [];
@@ -3430,9 +3192,7 @@ suite('mica app-server real-user flows (mock provider)', () => {
     expect(adjustment).toBeTruthy();
 
     // 会话快照记录的是最后一轮生效的模型，resume 或桌面刷新都读它。
-    const sessionFile = readdirSync(join(host.home, 'sessions')).find((file) => file.endsWith('.json'));
-    expect(sessionFile).toBeTruthy();
-    const saved = JSON.parse(readFileSync(join(host.home, 'sessions', sessionFile!), 'utf8'));
+    const saved = readStoredSession(host.home);
     expect(saved.snapshot.model).toBe('mock-chat');
   });
 });

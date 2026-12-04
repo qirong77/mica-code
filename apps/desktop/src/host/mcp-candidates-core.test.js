@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createServer } from 'node:http'
@@ -50,13 +50,21 @@ describe('composer MCP candidates', () => {
         type: 'http',
         url: 'http://127.0.0.1:1/mcp/terminal',
         tools: [],
-        source: { kind: 'config', label: 'settings://config', detail: 'settings://config#mcpServers' }
+        source: {
+          kind: 'config',
+          label: 'settings://config',
+          detail: 'settings://config#mcpServers'
+        }
       },
       {
         name: 'sequential-thinking',
         type: 'stdio',
         tools: [],
-        source: { kind: 'config', label: 'settings://config', detail: 'settings://config#mcpServers' }
+        source: {
+          kind: 'config',
+          label: 'settings://config',
+          detail: 'settings://config#mcpServers'
+        }
       }
     ])
   })

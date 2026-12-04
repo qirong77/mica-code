@@ -8,7 +8,7 @@ import { acquireSessionTurnLease, localSessionDatabasePath, readLocalLiveTurn } 
 it('stores only bounded live display behind the owning lease and clears it on release', () => {
   const home = mkdtempSync(join(tmpdir(), 'mica-session-live-'));
   const path = localSessionDatabasePath(home);
-  const lease = acquireSessionTurnLease('session', join(home, 'sessions'))!;
+  const lease = acquireSessionTurnLease('session', path)!;
   const base = { baseRevision: 1, savedRevision: 2, text: 'hello', activity: [] };
   try {
     expect(readLocalLiveTurn('session', path)).toBeNull();

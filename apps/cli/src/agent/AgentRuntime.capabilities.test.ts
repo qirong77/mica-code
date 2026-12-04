@@ -1,5 +1,10 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { IMicaConfig } from '@packages/mica-config/index.js';
+import { reloadConfig } from '@packages/mica-config/configStore.js';
+import { seedLocalSettings } from '@packages/mica-config/localSettings.js';
 import type { IAgent, ModelClientOptions } from '@packages/mica-agent/index.js';
 import { micaSkills } from '@packages/mica-skills/index.js';
 import { mcpToolNamePrefix } from '@packages/mica-tools/index.js';
@@ -13,6 +18,7 @@ let defaults = {
   disabledTools: [] as string[],
   disabledMcpServers: [] as string[],
 };
+let home: string;
 
 const testConfig: IMicaConfig = {
   provider: 'test-provider',
@@ -76,9 +82,25 @@ function createModelClientStub(): IAgent<ModelClientOptions> {
 }
 
 describe('AgentRuntime capability selection', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
+    home = mkdtempSync(join(tmpdir(), 'mica-runtime-capabilities-'));
+    vi.stubEnv('MICA_HOME', home);
+    vi.stubEnv('MICA_SESSION_SERVICE_URL', '');
+    seedLocalSettings(home, {
+      config: {
+        providers: testConfig.providers,
+        defaultModel: { provider: 'test-provider', model: 'test-model', effort: 'none' },
+        mcpServers: {},
+      },
+    });
+    await reloadConfig();
     configState = { ...testConfig, providers: [...testConfig.providers] };
     defaults = { version: 1, disabledSkills: [], disabledTools: [], disabledMcpServers: [] };
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    rmSync(home, { recursive: true, force: true });
   });
 
   it('starts from the configured defaults', async () => {

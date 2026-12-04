@@ -48,6 +48,7 @@ export async function executeProviderToolCalls(params: {
   onToolCall?: AgentCallbacks['onToolCall'];
   onToolResult?: AgentCallbacks['onToolResult'];
   checkpoint?: () => void;
+  onAfterIterationInputQueued?: (handler: () => void) => () => void;
 }): Promise<ProviderToolCallOutcome[]> {
   // 调度和执行共用解析结果，包括解析失败；不能为了分类重复调用 parseArgs。
   const calls = params.calls.map((call) => {
@@ -86,6 +87,7 @@ export async function executeProviderToolCalls(params: {
       toolFilter: params.toolFilter,
       onToolCall: params.onToolCall,
       onToolResult: params.onToolResult,
+      onAfterIterationInputQueued: params.onAfterIterationInputQueued,
     });
     outcomes[position] = { name: call.name, id: call.id, ...outcome };
   };
@@ -144,7 +146,7 @@ export async function executeProviderToolCalls(params: {
  */
 function isParallelSafeTool(name: string): boolean {
   try {
-    return micaTools.isReadOnly(name);
+    return micaTools.isParallelSafe(name);
   } catch {
     return false;
   }
@@ -168,6 +170,7 @@ export async function executeProviderToolCall(params: {
   toolFilter: ModelClientOptions['toolFilter'];
   onToolCall?: AgentCallbacks['onToolCall'];
   onToolResult?: AgentCallbacks['onToolResult'];
+  onAfterIterationInputQueued?: (handler: () => void) => () => void;
 }): Promise<{ result: string; images: ToolResultImageBlock[]; isError: boolean }> {
   params.onToolCall?.(params.name, params.argsText, params.id);
   let rawResult: ToolResult;
@@ -176,7 +179,11 @@ export async function executeProviderToolCall(params: {
     rawResult = await micaTools.execute(
       params.name,
       params.parseArgs(),
-      { signal: params.signal, context: withToolCallId(params.context, params.id) },
+      {
+        signal: params.signal,
+        context: withToolCallId(params.context, params.id),
+        onAfterIterationInputQueued: params.onAfterIterationInputQueued,
+      },
       params.toolFilter,
     );
   } catch (error) {

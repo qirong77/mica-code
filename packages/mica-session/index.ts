@@ -1,7 +1,8 @@
 import { micaSessionStore } from './sessionStore.js';
 import { cloudSessionEnabled, createCloudSessionStore } from './cloudSession.js';
-import { listSessionTurnLocks } from './liveSessions.js';
+import { listSessionTurnLeases } from './liveSessions.js';
 import { readSessionWrites, recordSessionWrite } from './sessionWrites.js';
+import { listLocalAccountUsage, recordLocalAccountUsage } from './accountUsage.js';
 
 /** 会话持久化入口，负责保存、恢复、列出和删除 agent runtime 快照。 */
 export const micaSession = {
@@ -11,14 +12,17 @@ export const micaSession = {
   createStore: () => (cloudSessionEnabled() ? createCloudSessionStore() : micaSessionStore.createStore()),
   createId: micaSessionStore.createId,
   acquireTurnLease: micaSessionStore.acquireTurnLease,
-  listTurnLocks: listSessionTurnLocks,
+  listTurnLeases: listSessionTurnLeases,
   recordWrite: recordSessionWrite,
   readWrites: readSessionWrites,
+  recordAccountUsage: recordLocalAccountUsage,
+  listAccountUsage: listLocalAccountUsage,
   SessionStore: micaSessionStore.SessionStore,
 };
 
-export { isProcessAlive, listRecentSessionFiles, listSessionTurnLocks, readFileHead } from './liveSessions.js';
-export { readSessionWrites, recordSessionWrite, sessionWritesPath } from './sessionWrites.js';
+export { isProcessAlive, listRecentSessions, listSessionTurnLeases } from './liveSessions.js';
+export { readSessionWrites, recordSessionWrite } from './sessionWrites.js';
+export { listLocalAccountUsage, recordLocalAccountUsage } from './accountUsage.js';
 // 保存后紧接着算内容签名时用：省掉一次整份序列化（见 sessionStore 里的说明）。
 export {
   localSessionDatabasePath,
@@ -50,9 +54,10 @@ export type {
 
 export type {
   ListRecentSessionsOptions,
-  ListSessionTurnLocksOptions,
-  RecentSessionFile,
-  SessionTurnLock,
+  ListSessionTurnLeasesOptions,
+  RecentSession,
+  SessionTurnLeaseInfo,
 } from './liveSessions.js';
 
 export type { ReadSessionWritesOptions, RecordSessionWriteOptions, SessionWriteRecord } from './sessionWrites.js';
+export type { ListAccountUsageOptions, LocalAccountUsageRecord, RecordAccountUsageOptions } from './accountUsage.js';

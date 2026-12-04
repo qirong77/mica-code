@@ -5,24 +5,14 @@ import {
   DEFAULT_RUNTIME_URL,
   isLoopbackRuntime,
   normalizeEntryAddress,
-  relayTokenOf,
   runtimeLabel,
 } from '@packages/mica-web-shared/index.js';
 import { MAX_PEER_NOTE_LENGTH, emptyPeerStore, findPeer, peerRows, rememberPeer, samePeer, setPeerNote } from './peers';
 import { createPeerPersistence } from './persistence';
 
-/**
- * 行里显示的地址：中转机链接的 `t=` 是凭据，不能明文摊在侧栏上。
- * 别的部分（尤其 `session`）照旧显示，否则两条链接看起来一模一样。
- */
-function displayAddress(url) {
-  const text = String(url ?? '');
-  return relayTokenOf(text) ? text.replace(/([?&])t=[^&]*/, '$1t=…') : text;
-}
-
 function isOrdinaryWebAddress(value) {
   const raw = String(value ?? '').trim();
-  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(raw) || relayTokenOf(raw)) return false;
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(raw)) return false;
   const normalized = normalizeEntryAddress(raw);
   if (!normalized) return false;
   try {
@@ -63,8 +53,7 @@ export default function ConnectionsCard({ api, onClose }) {
   const persistence = useMemo(() => createPeerPersistence(api.client ?? api), [api]);
   const [localHost, setLocalHost] = useState('');
 
-  const currentTarget = api.currentTarget?.() || api.currentHost();
-  const current = relayTokenOf(currentTarget) ? currentTarget : api.currentHost();
+  const current = api.currentHost();
   // 客户端返回真实本机页面地址（含开发端口或端口回退）；浏览器按回环地址判断。
   const showLocal = localHost ? !samePeer(current, localHost) : !isLoopbackRuntime(current);
   const rows = peerRows(current, store, localHost || undefined);
@@ -206,18 +195,6 @@ export default function ConnectionsCard({ api, onClose }) {
         setError(result?.error || '连接失败');
         return;
       }
-      // 中转机链接：它背后是另一台机器的完整界面（手机用的就是这条）。
-      // 桥没连上时页面会是自动重试那一页，先说明原因，仍然打开——桥一起来它就自己恢复。
-      if (result.kind === 'relay') {
-        if (!result.online) {
-          setError(`中转机连着，但 ${result.label} 上的 Mica 没在运行：页面打开后会自己重试。`);
-        }
-        // 名字取中转机回报的机器名，作为这条记录的默认备注（用户改过就不动）
-        await update((previous) => rememberPeer(previous, result.url, result.label));
-        await openRemote(result.url);
-        onClose?.();
-        return;
-      }
       // 对方没开「局域网/公网可访问」时，除了探活指纹之外什么都拿不到：
       // 直接开窗只会得到一个 404 页面。这里说清该去哪台机器上做什么。
       if (result.access === 'off') {
@@ -285,7 +262,7 @@ export default function ConnectionsCard({ api, onClose }) {
       <div className="mb-2.5 rounded-sm border border-line bg-overlay-subtle">
         <div className="group/peer flex items-center gap-2 px-2.5 py-1.5">
           <Monitor size={14} className="shrink-0 text-fg-muted" />
-          <PeerIdentity address={displayAddress(current)} name={currentEntry?.note} />
+          <PeerIdentity address={current} name={currentEntry?.note} />
           <Tag tone="green">当前</Tag>
           {currentEntry && (
             <>
@@ -310,7 +287,7 @@ export default function ConnectionsCard({ api, onClose }) {
               className="min-w-0 flex-1 text-left disabled:opacity-60"
               onClick={() => void connect(entry.url)}
             >
-              <PeerIdentity address={displayAddress(entry.url)} name={entry.note} />
+              <PeerIdentity address={entry.url} name={entry.note} />
             </button>
             {busy === entry.url && <Tag tone="blue">连接中…</Tag>}
             <NoteEditButton onClick={() => startNoteEdit(entry.url)} />

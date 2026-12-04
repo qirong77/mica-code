@@ -159,7 +159,7 @@ describe('turn log visual', () => {
   })
 
   it('wires the head state from host props only', () => {
-    expect(view).toContain('waiting={Boolean(pendingAsk)}')
+    expect(view).toContain('waiting={Boolean(pendingAsk || observed?.waiting)}')
     expect(view).toContain('data-turn-state={headState}')
     expect(view).toContain('turnLogHeadLabel({ running, waiting, interrupted })')
     expect(view).toContain("const headState = waiting ? 'waiting' : running ? 'running'")
@@ -178,7 +178,7 @@ describe('turn log visual', () => {
   })
 
   it('drops the summary while the newest activity is still the previous round', () => {
-    expect(view).toContain('liveTurnKey={activityTurnId}')
+    expect(view).toContain('liveTurnKey={observed?.preview ? observed.turn : activityTurnId}')
     expect(view).toContain(
       'turnLogHeadFollowsTurn({ roundKey: liveRound.key, turnKey: liveTurnKey })'
     )

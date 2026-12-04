@@ -3,7 +3,7 @@ import type { CommandAgent, CommandRuntimeServices } from '@packages/mica-builti
 import type { ToolExecuteCallbacks } from '@packages/mica-tools/index.js';
 import { ToolSessionPeers } from '../SessionAutonomyTools.js';
 import { buildConcurrencyNotice } from '../SessionAutonomyPlugin.js';
-import type { SessionTurnLock } from '@packages/mica-session/index.js';
+import type { SessionTurnLeaseInfo } from '@packages/mica-session/index.js';
 
 function mockAgent(taskOwnerId = 'agent-1'): CommandAgent {
   return {
@@ -48,14 +48,12 @@ function withAgent(deps: ReturnType<typeof makeDeps>): ToolExecuteCallbacks {
   return { context: { agent: deps.agent } };
 }
 
-function lock(overrides: Partial<SessionTurnLock> & Pick<SessionTurnLock, 'sessionId' | 'pid'>): SessionTurnLock {
+function lease(overrides: Partial<SessionTurnLeaseInfo> & Pick<SessionTurnLeaseInfo, 'sessionId' | 'pid'>): SessionTurnLeaseInfo {
   return {
     sessionId: overrides.sessionId,
     pid: overrides.pid,
     startedAt: overrides.startedAt ?? new Date().toISOString(),
     alive: overrides.alive ?? true,
-    lockPath: `/locks/${overrides.sessionId}.lock`,
-    sessionPath: `/sessions/${overrides.sessionId}.json`,
     title: overrides.title ?? '某个会话',
     cwd: overrides.cwd ?? '/repo',
     updatedAt: overrides.updatedAt,
@@ -65,14 +63,14 @@ function lock(overrides: Partial<SessionTurnLock> & Pick<SessionTurnLock, 'sessi
 }
 
 describe('session_peers tool', () => {
-  it('lists running instances with their session file paths, marks the caller and explains how to read', async () => {
+  it('lists running instances, marks the caller and reports stale leases', async () => {
     const deps = makeDeps();
     const output = await new ToolSessionPeers({
       ...deps,
-      listTurnLocks: () => [
-        lock({ sessionId: 'sess-1', pid: 111, title: '当前会话', cwd: '/repo' }),
-        lock({ sessionId: 'sess-2', pid: 222, title: '另一个会话', turnState: 'running' }),
-        lock({ sessionId: 'sess-dead', pid: 333, alive: false }),
+      listTurnLeases: () => [
+        lease({ sessionId: 'sess-1', pid: 111, title: '当前会话', cwd: '/repo' }),
+        lease({ sessionId: 'sess-2', pid: 222, title: '另一个会话', turnState: 'running' }),
+        lease({ sessionId: 'sess-dead', pid: 333, alive: false }),
       ],
       describeProcess: (pid) => `mica app-server (${pid})`,
     }).execute({}, withAgent(deps));
@@ -80,32 +78,29 @@ describe('session_peers tool', () => {
     expect(output).toContain('正在运行的 Mica 会话：2 个');
     expect(output).toContain('sess-1（本会话）');
     expect(output).toContain('另一个会话');
-    expect(output).toContain('/sessions/sess-2.json');
     expect(output).toContain('mica app-server (222)');
-    expect(output).toContain('残留 turn 锁');
+    expect(output).toContain('失效 turn lease');
     expect(output).toContain('sess-dead(pid 333)');
-    // The reading guidance is part of the contract: conversation text first, never the whole file.
-    expect(output).toContain('snapshot.conversationMessages');
-    expect(output).toContain('不要用 read_file 直接读整个文件');
+    expect(output).not.toContain('/sessions/');
   });
 
   it('says so explicitly when no other instance is running', async () => {
     const deps = makeDeps();
     const output = await new ToolSessionPeers({
       ...deps,
-      listTurnLocks: () => [],
+      listTurnLeases: () => [],
       describeProcess: () => undefined,
     }).execute({}, withAgent(deps));
 
     expect(output).toContain('当前没有正在运行的 Mica 会话');
-    expect(output).toContain('conversationMessages');
+    expect(output).not.toContain('/sessions/');
   });
 
   it('reports when only the calling session is running', async () => {
     const deps = makeDeps();
     const output = await new ToolSessionPeers({
       ...deps,
-      listTurnLocks: () => [lock({ sessionId: 'sess-1', pid: 111 })],
+      listTurnLeases: () => [lease({ sessionId: 'sess-1', pid: 111 })],
       describeProcess: () => undefined,
     }).execute({}, withAgent(deps));
 
@@ -116,10 +111,10 @@ describe('session_peers tool', () => {
     const deps = makeDeps();
     const output = await new ToolSessionPeers({
       ...deps,
-      listTurnLocks: () => [
-        lock({ sessionId: 'sess-1', pid: 111, cwd: '/repo/mica-code' }),
-        lock({ sessionId: 'sess-same', pid: 222, cwd: '/repo/mica-code' }),
-        lock({ sessionId: 'sess-other', pid: 333, cwd: '/repo/other' }),
+      listTurnLeases: () => [
+        lease({ sessionId: 'sess-1', pid: 111, cwd: '/repo/mica-code' }),
+        lease({ sessionId: 'sess-same', pid: 222, cwd: '/repo/mica-code' }),
+        lease({ sessionId: 'sess-other', pid: 333, cwd: '/repo/other' }),
       ],
       describeProcess: () => undefined,
     }).execute({}, withAgent(deps));
@@ -133,10 +128,10 @@ describe('session_peers tool', () => {
     const startedAt = '2026-11-05T02:00:00.000Z';
     const output = await new ToolSessionPeers({
       ...deps,
-      listTurnLocks: () => [
-        lock({ sessionId: 'sess-1', pid: 111, cwd: '/repo/mica-code' }),
-        lock({ sessionId: 'sess-same', pid: 222, cwd: '/repo/mica-code', startedAt }),
-        lock({ sessionId: 'sess-other', pid: 333, cwd: '/repo/other', startedAt }),
+      listTurnLeases: () => [
+        lease({ sessionId: 'sess-1', pid: 111, cwd: '/repo/mica-code' }),
+        lease({ sessionId: 'sess-same', pid: 222, cwd: '/repo/mica-code', startedAt }),
+        lease({ sessionId: 'sess-other', pid: 333, cwd: '/repo/other', startedAt }),
       ],
       listSessionWrites: (sessionId) =>
         sessionId === 'sess-same'
@@ -162,7 +157,7 @@ describe('session_peers tool', () => {
     deps.setCurrentAgent(undefined);
     const output = await new ToolSessionPeers({
       ...deps,
-      listTurnLocks: () => [],
+      listTurnLeases: () => [],
       describeProcess: () => undefined,
     }).execute({}, withAgent(deps));
     expect(output).toContain('只能在交互式主会话中使用');
@@ -173,7 +168,7 @@ describe('session_peers tool', () => {
     let asked = false;
     const output = await new ToolSessionPeers({
       ...deps,
-      listTurnLocks: () => [lock({ sessionId: 'sess-1', pid: 111 })],
+      listTurnLeases: () => [lease({ sessionId: 'sess-1', pid: 111 })],
       listRecentSessions: () => {
         asked = true;
         return [];
@@ -191,34 +186,31 @@ describe('session_peers tool', () => {
     const endedAt = new Date(Date.now() - 30 * 60_000).toISOString();
     const output = await new ToolSessionPeers({
       ...deps,
-      listTurnLocks: () => [lock({ sessionId: 'sess-1', pid: 111 }), lock({ sessionId: 'sess-busy', pid: 222 })],
+      listTurnLeases: () => [lease({ sessionId: 'sess-1', pid: 111 }), lease({ sessionId: 'sess-busy', pid: 222 })],
       listRecentSessions: (since) => {
         sinceSeen.push(since);
         return [
           {
             sessionId: 'sess-1',
-            sessionPath: '/sessions/sess-1.json',
             title: '本会话',
             updatedAt: endedAt,
-            modifiedAt: endedAt,
+            writtenAt: endedAt,
           },
           {
             sessionId: 'sess-busy',
-            sessionPath: '/sessions/sess-busy.json',
             title: '还在跑',
             turnState: 'running',
             updatedAt: endedAt,
-            modifiedAt: endedAt,
+            writtenAt: endedAt,
           },
           {
             sessionId: 'sess-done',
-            sessionPath: '/sessions/sess-done.json',
             title: '刚结束的会话',
             cwd: '/repo/finished',
             turnState: 'completed',
             model: 'mock-chat',
             updatedAt: endedAt,
-            modifiedAt: endedAt,
+            writtenAt: endedAt,
           },
         ];
       },
@@ -228,21 +220,20 @@ describe('session_peers tool', () => {
     expect(sinceSeen).toHaveLength(1);
     expect(Date.now() - sinceSeen[0]!).toBeGreaterThanOrEqual(3 * 3_600_000 - 5_000);
     expect(output).toContain('最近 3 小时内结束的会话：1 个');
-    expect(output).toContain('/sessions/sess-done.json');
     expect(output).toContain('刚结束的会话');
     expect(output).toContain('turnState completed');
     expect(output).toContain('30 分钟前');
     // The caller and live instances keep their own block; the ended list holds one entry.
     const endedSection = output.slice(output.indexOf('最近 3 小时内结束的会话'));
-    expect(endedSection).not.toContain('/sessions/sess-1.json');
-    expect(endedSection).not.toContain('/sessions/sess-busy.json');
+    expect(endedSection).not.toContain('sess-1');
+    expect(endedSection).not.toContain('sess-busy');
   });
 
   it('says so when nothing finished inside the window', async () => {
     const deps = makeDeps();
     const output = await new ToolSessionPeers({
       ...deps,
-      listTurnLocks: () => [lock({ sessionId: 'sess-1', pid: 111 })],
+      listTurnLeases: () => [lease({ sessionId: 'sess-1', pid: 111 })],
       listRecentSessions: () => [],
       describeProcess: () => undefined,
     }).execute({ hours: 6 }, withAgent(deps));
@@ -256,9 +247,9 @@ describe('concurrency prompt section', () => {
     const deps = makeDeps();
     const notice = buildConcurrencyNotice({
       services: deps.services,
-      listTurnLocks: () => [
-        lock({ sessionId: 'sess-1', pid: 111, cwd: '/repo/mica-code' }),
-        lock({ sessionId: 'sess-other', pid: 333, cwd: '/repo/other' }),
+      listTurnLeases: () => [
+        lease({ sessionId: 'sess-1', pid: 111, cwd: '/repo/mica-code' }),
+        lease({ sessionId: 'sess-other', pid: 333, cwd: '/repo/other' }),
       ],
     });
 
@@ -271,9 +262,9 @@ describe('concurrency prompt section', () => {
     const startedAt = new Date(Date.now() - 42 * 60_000).toISOString();
     const notice = buildConcurrencyNotice({
       services: deps.services,
-      listTurnLocks: () => [
-        lock({ sessionId: 'sess-1', pid: 111, cwd: '/repo/mica-code' }),
-        lock({ sessionId: 'sess-peer', pid: 222, cwd: '/repo/mica-code', title: '改筛选列表', startedAt }),
+      listTurnLeases: () => [
+        lease({ sessionId: 'sess-1', pid: 111, cwd: '/repo/mica-code' }),
+        lease({ sessionId: 'sess-peer', pid: 222, cwd: '/repo/mica-code', title: '改筛选列表', startedAt }),
       ],
     });
 
@@ -289,9 +280,9 @@ describe('concurrency prompt section', () => {
     const deps = makeDeps();
     const notice = buildConcurrencyNotice({
       services: deps.services,
-      listTurnLocks: () => [
-        lock({ sessionId: 'sess-1', pid: 111, cwd: '/repo/mica-code' }),
-        lock({ sessionId: 'sess-dead', pid: 999, cwd: '/repo/mica-code', alive: false }),
+      listTurnLeases: () => [
+        lease({ sessionId: 'sess-1', pid: 111, cwd: '/repo/mica-code' }),
+        lease({ sessionId: 'sess-dead', pid: 999, cwd: '/repo/mica-code', alive: false }),
       ],
     });
 

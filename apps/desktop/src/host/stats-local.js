@@ -1,11 +1,17 @@
-import { parseSessionEvents, parseSessionText, summarizeStatsSession } from './stats-core.js'
+import {
+  parseSessionEvents,
+  parseSessionText,
+  summarizeLedgerEntries,
+  summarizeStatsSession
+} from './stats-core.js'
+import { listLocalAccountUsage } from '@packages/mica-session/accountUsage.js'
 
 const yieldToHost = () => new Promise((resolve) => setImmediate(resolve))
 
 /** SQLite metadata is cheap; never read a session body to refresh the sidebar. */
 export function createLocalStatsSource(getStore) {
   let meta = { key: '', rows: [] }
-  let usage = { path: null, entries: new Map(), owners: new Map(), rows: [] }
+  let usage = { path: null, accountKey: '', entries: new Map(), owners: new Map(), rows: [] }
   let pending = null
   const textCache = new Map()
 
@@ -33,6 +39,8 @@ export function createLocalStatsSource(getStore) {
       if (pending?.path === store.databasePath) return pending.task
       const task = (async () => {
         const headers = store.listMetadata()
+        const accountUsage = listLocalAccountUsage({ databasePath: store.databasePath })
+        const accountKey = JSON.stringify(accountUsage)
         const previous = usage.path === store.databasePath ? usage.entries : new Map()
         const entries = new Map()
         let changed = previous.size !== headers.length
@@ -52,7 +60,7 @@ export function createLocalStatsSource(getStore) {
             budget = Date.now()
           }
         }
-        if (!changed && usage.path === store.databasePath) return usage
+        if (!changed && usage.path === store.databasePath && usage.accountKey === accountKey) return usage
         // Keep duplicate receipts owned by the oldest session (including old forks
         // that copied usage), and use the same ownership when building details.
         const ordered = [...entries.values()].map(({ parsed }) => parsed).filter(Boolean)
@@ -70,7 +78,8 @@ export function createLocalStatsSource(getStore) {
           owners.set(session.id, owned)
           return summarizeStatsSession(session, unique)
         })
-        return (usage = { path: store.databasePath, entries, owners, rows })
+        rows.push(...summarizeLedgerEntries(accountUsage))
+        return (usage = { path: store.databasePath, accountKey, entries, owners, rows })
       })()
       pending = { path: store.databasePath, task }
       try { return await task } finally { if (pending?.task === task) pending = null }

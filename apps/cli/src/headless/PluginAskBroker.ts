@@ -44,7 +44,7 @@ export type PluginAskBrokerOptions = {
   /** 把当前问题推给客户端（`mica/ask/updated`）。 */
   notify(snapshot: MicaAskSnapshot): void;
   /**
-   * 在会话文件上标出「这条在等用户做一个选择」，让侧栏能提醒。
+   * 在会话快照上标出「这条在等用户做一个选择」，让侧栏能提醒。
    *
    * 传 `null` 清除。落盘与信号广播都由宿主实现：插件只说出「在等什么」。
    */
@@ -104,7 +104,7 @@ export function createPluginAskBroker(options: PluginAskBrokerOptions): PluginAs
     // 先撤掉界面再叫醒工具：反过来的话，工具（可能是插件自己跑一段脚本）跑完之前，
     // 用户会对着一个已经没人等的问题继续点。
     //
-    // 两个宿主回调都可能抛（会话文件写失败、客户端管道已断），但它们是这段等待唯一的出口
+    // 两个宿主回调都可能抛（会话快照写失败、客户端管道已断），但它们是这段等待唯一的出口
     // 之前的两步：抛出去会让下面的 resolve 永不执行，工具永远 await，而 settled 已经置位、
     // 定时器也已清掉，没有人能再叫醒它。所以无论如何都要 resolve。
     try {

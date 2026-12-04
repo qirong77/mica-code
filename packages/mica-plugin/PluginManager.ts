@@ -1,6 +1,6 @@
-import { statSync, unwatchFile, watchFile } from 'node:fs';
+import { statSync, watch } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { Disposable } from '@packages/mica-common/index.js';
 import type { MicaPlugin } from './Plugin.js';
 import type { PluginContext } from './PluginContext.js';
@@ -31,7 +31,12 @@ import { PLUGIN_STATE_FILE, readPluginState, resolvePluginStatePath } from './Pl
 import { createPluginStatus, writePluginStatus, type PluginHostKind } from './PluginStatus.js';
 import type { FilePluginLoadResult } from './FilePluginLoader.js';
 import { micaSkills } from '@packages/mica-skills/index.js';
-import { createPluginOperations, observePluginHandler, observePluginTool, skippedOperation } from './PluginOperations.js';
+import {
+  createPluginOperations,
+  observePluginHandler,
+  observePluginTool,
+  skippedOperation,
+} from './PluginOperations.js';
 import { diagnosticPluginVersion, processIdentity } from '@packages/mica-diagnostics/identity.js';
 import { flushPluginHeartbeats } from '@packages/mica-diagnostics/heartbeat.js';
 import { operationResult } from '@packages/mica-diagnostics/operation.js';
@@ -102,7 +107,17 @@ export type PluginStateSyncOptions = {
  */
 export type PluginBaseContext = Omit<
   PluginContext,
-  'pluginId' | 'pluginStatus' | 'onDispose' | 'logger' | 'settings' | 'sessionSettings' | 'health' | 'skills' | 'models' | 'data' | 'operations'
+  | 'pluginId'
+  | 'pluginStatus'
+  | 'onDispose'
+  | 'logger'
+  | 'settings'
+  | 'sessionSettings'
+  | 'health'
+  | 'skills'
+  | 'models'
+  | 'data'
+  | 'operations'
 > & {
   logger?: PluginContext['logger'];
   /**
@@ -195,6 +210,8 @@ export class PluginManager {
   /** 名单变化后等一小段再对齐：一次写盘会连发几个 mtime 事件。 */
   private stateSyncTimer: ReturnType<typeof setTimeout> | null = null;
   private watchedStatePath: string | null = null;
+  private stateDirectoryWatcher: ReturnType<typeof watch> | null = null;
+  private statePollTimer: ReturnType<typeof setInterval> | null = null;
   /** `plugins-state.json` 的 mtime+size：没变就不必读、更不必重装。 */
   private stateSignature: string | null = null;
   /** 用户插件的磁盘加载结果：`plugin-status.json` 要按它补上入口文件与加载失败。 */
@@ -208,16 +225,16 @@ export class PluginManager {
    * 是一次性进程（`mica plugin-action`）。
    */
   private readonly actions = new PluginActionRegistry((pluginId) => {
-    const manifest = this.plugins.get(pluginId)?.manifest
-    if (!manifest) return []
-    const keys = (manifest.actions ?? []).map((entry) => entry.key)
+    const manifest = this.plugins.get(pluginId)?.manifest;
+    if (!manifest) return [];
+    const keys = (manifest.actions ?? []).map((entry) => entry.key);
     // 设置项里引用的动作（动态下拉的「取列表」「新建」）不是页面上的按钮，但同样是
     // 插件注册的动作；只认 actions[] 会把这类插件判成加载失败。
     for (const field of manifest.settings ?? []) {
-      if (field.optionsAction) keys.push(field.optionsAction)
-      if (field.createAction) keys.push(field.createAction)
+      if (field.optionsAction) keys.push(field.optionsAction);
+      if (field.createAction) keys.push(field.createAction);
     }
-    return keys
+    return keys;
   });
 
   /** 执行某个插件声明的配置页动作。找不到处理器时报错由调用方翻译成用户能读懂的话。 */
@@ -284,10 +301,16 @@ export class PluginManager {
     for (const plugin of this.sortedPlugins()) {
       if (options.only && !options.only.includes(plugin.id)) continue;
       if (disabled.has(plugin.id)) {
-        observePluginHandler({
-          plugin: plugin.id, pluginVersion: plugin.version, operation: 'lifecycle.setup', surface: 'lifecycle',
-          classify: () => ({ outcome: 'skipped', code: 'disabled' }),
-        }, () => undefined);
+        observePluginHandler(
+          {
+            plugin: plugin.id,
+            pluginVersion: plugin.version,
+            operation: 'lifecycle.setup',
+            surface: 'lifecycle',
+            classify: () => ({ outcome: 'skipped', code: 'disabled' }),
+          },
+          () => undefined,
+        );
         continue;
       }
       await this.setupPlugin(plugin, baseContext, options, report);
@@ -313,7 +336,11 @@ export class PluginManager {
     };
     const logger = createPluginLogger(plugin.id, baseContext.logger, { pluginVersion: plugin.version });
     const observation = { plugin: plugin.id, pluginVersion: plugin.version };
-    const failureIdentity = { schemaVersion: 2 as const, pluginVersion: diagnosticPluginVersion(plugin.version), ...processIdentity() };
+    const failureIdentity = {
+      schemaVersion: 2 as const,
+      pluginVersion: diagnosticPluginVersion(plugin.version),
+      ...processIdentity(),
+    };
     const configDir = baseContext.paths?.config;
     // 这个插件注册成功的 skill 与它声明的角色：每次注册后整份重写它的索引文件
     // （见 PluginSkills.ts）。
@@ -352,7 +379,9 @@ export class PluginManager {
             health.clear(issueKey);
             this.runtimeFaults.delete(key);
           }
-        } catch { /* auxiliary state must not change the handler's result */ }
+        } catch {
+          /* auxiliary state must not change the handler's result */
+        }
       };
       const failed = (error: unknown): never => {
         const owners = failedHandlers.get(issueKey) ?? new Set<object>();
@@ -363,10 +392,15 @@ export class PluginManager {
       try {
         const value = task();
         if (value && typeof (value as { then?: unknown }).then === 'function')
-          return Promise.resolve(value).then((result) => { recover(result); return result; }, failed) as T;
+          return Promise.resolve(value).then((result) => {
+            recover(result);
+            return result;
+          }, failed) as T;
         recover(value);
         return value;
-      } catch (error) { return failed(error); }
+      } catch (error) {
+        return failed(error);
+      }
     };
     /**
      * 注册一条 skill 并把归属记在这个插件名下。
@@ -457,27 +491,45 @@ export class PluginManager {
     // contract. Input arguments never enter the metadata-only operation log.
     ctx.commands = new Proxy(baseContext.commands, {
       get(target, key) {
-        if (key === 'register') return (command: Parameters<typeof target.register>[0]) => trackRegistration(target.register({
-          ...command, pluginId: plugin.id,
-          handler: (...args) => observePluginHandler(
-            { ...observation, operation: 'command.execute', surface: 'command' }, () => command.handler(...args),
-          ),
-        }));
+        if (key === 'register')
+          return (command: Parameters<typeof target.register>[0]) =>
+            trackRegistration(
+              target.register({
+                ...command,
+                pluginId: plugin.id,
+                handler: (...args) =>
+                  observePluginHandler({ ...observation, operation: 'command.execute', surface: 'command' }, () =>
+                    command.handler(...args),
+                  ),
+              }),
+            );
         const value = Reflect.get(target, key, target);
         return typeof value === 'function' ? value.bind(target) : value;
       },
     });
     ctx.hooks = new Proxy(baseContext.hooks, {
       get(target, key) {
-        if (key === 'on') return (name: string, handler: Parameters<typeof target.on>[1], hookOptions: Parameters<typeof target.on>[2]) => {
-          const owner = {};
-          return trackRegistration(target.on(name, (...args) => {
-            // Per-token observations must not recursively observe observers.
-            if (name === 'agent:observe' || name === 'plugin:observe') return handler(...args);
-            return observePluginHandler({ ...observation, operation: 'hook.execute', surface: 'hook' }, () =>
-              recoverExecution(managerIssueKey('hook', name), owner, () => handler(...args)));
-          }, { ...hookOptions, pluginId: plugin.id }));
-        };
+        if (key === 'on')
+          return (
+            name: string,
+            handler: Parameters<typeof target.on>[1],
+            hookOptions: Parameters<typeof target.on>[2],
+          ) => {
+            const owner = {};
+            return trackRegistration(
+              target.on(
+                name,
+                (...args) => {
+                  // Per-token observations must not recursively observe observers.
+                  if (name === 'agent:observe' || name === 'plugin:observe') return handler(...args);
+                  return observePluginHandler({ ...observation, operation: 'hook.execute', surface: 'hook' }, () =>
+                    recoverExecution(managerIssueKey('hook', name), owner, () => handler(...args)),
+                  );
+                },
+                { ...hookOptions, pluginId: plugin.id },
+              ),
+            );
+          };
         const value = Reflect.get(target, key, target);
         return typeof value === 'function' ? value.bind(target) : value;
       },
@@ -486,15 +538,17 @@ export class PluginManager {
     delete ctx.data;
     if (configDir && pluginDataPath(configDir, plugin.id)) {
       const data = createPluginDataApi(configDir, plugin.id);
-      const observedData = (target: object) => new Proxy(target, {
-        get(object, key) {
-          const value = Reflect.get(object, key, object);
-          if (typeof value !== 'function') return value;
-          return (...args: unknown[]) => observePluginHandler(
-            { ...observation, operation: key === 'write' ? 'data.write' : 'data.read' }, () => value.apply(object, args),
-          );
-        },
-      });
+      const observedData = (target: object) =>
+        new Proxy(target, {
+          get(object, key) {
+            const value = Reflect.get(object, key, object);
+            if (typeof value !== 'function') return value;
+            return (...args: unknown[]) =>
+              observePluginHandler({ ...observation, operation: key === 'write' ? 'data.write' : 'data.read' }, () =>
+                value.apply(object, args),
+              );
+          },
+        });
       const documents = observedData(data.documents);
       const observed = observedData(data);
       ctx.data = new Proxy(data, {
@@ -533,11 +587,22 @@ export class PluginManager {
       ...background,
       register: (task) => {
         const owner = {};
-        return background.register({ ...task, run: (input) => observePluginHandler(
-          { ...observation, operation: 'background.tick', surface: 'background', signal: input.signal,
-            taskId: diagnosticTaskId(task.id), heartbeat: true },
-          () => recoverExecution(managerIssueKey('background', task.id), owner, () => task.run(input), input.signal),
-        ) });
+        return background.register({
+          ...task,
+          run: (input) =>
+            observePluginHandler(
+              {
+                ...observation,
+                operation: 'background.tick',
+                surface: 'background',
+                signal: input.signal,
+                taskId: diagnosticTaskId(task.id),
+                heartbeat: true,
+              },
+              () =>
+                recoverExecution(managerIssueKey('background', task.id), owner, () => task.run(input), input.signal),
+            ),
+        });
       },
     };
     localDisposables.push({ dispose: () => flushPluginHeartbeats(plugin.id) });
@@ -547,15 +612,22 @@ export class PluginManager {
     if (askFor) {
       const ask = askFor(plugin.id);
       ctx.ask = {
-        request: (question, requestOptions) => observePluginHandler(
-          { ...observation, operation: 'ask.answer', surface: 'action', signal: requestOptions?.signal },
-          () => ask.request(question, requestOptions),
-        ),
+        request: (question, requestOptions) =>
+          observePluginHandler(
+            { ...observation, operation: 'ask.answer', surface: 'action', signal: requestOptions?.signal },
+            () => ask.request(question, requestOptions),
+          ),
         post: (question, requestOptions) => {
-          const handle = observePluginHandler({ ...observation, operation: 'ask.post', surface: 'action' }, () => ask.post(question, requestOptions));
-          return { ...handle, answered: observePluginHandler(
-            { ...observation, operation: 'ask.answer', surface: 'action', signal: requestOptions?.signal }, () => handle.answered,
-          ) };
+          const handle = observePluginHandler({ ...observation, operation: 'ask.post', surface: 'action' }, () =>
+            ask.post(question, requestOptions),
+          );
+          return {
+            ...handle,
+            answered: observePluginHandler(
+              { ...observation, operation: 'ask.answer', surface: 'action', signal: requestOptions?.signal },
+              () => handle.answered,
+            ),
+          };
         },
       };
     }
@@ -602,11 +674,14 @@ export class PluginManager {
     // 共用同一个包装，登记表里只会有这一个处理器。
     const hasSessionMenuItems = (plugin.manifest?.desktopSessionMenu.length ?? 0) > 0;
     const registerSessionMenu = (registry: PluginSessionMenuRegistry, handler: PluginSessionMenuHandler) =>
-      trackRegistration(registry.add(plugin.id, {
-        run: (input) => observePluginHandler(
-          { ...observation, operation: 'menu.execute', surface: 'menu' }, () => handler.run(input),
-        ),
-      }));
+      trackRegistration(
+        registry.add(plugin.id, {
+          run: (input) =>
+            observePluginHandler({ ...observation, operation: 'menu.execute', surface: 'menu' }, () =>
+              handler.run(input),
+            ),
+        }),
+      );
     const sessionMenuRegistry = baseContext.sessionMenus;
     if (sessionMenuRegistry && hasSessionMenuItems) {
       ctx.sessionMenu = { register: (handler) => registerSessionMenu(sessionMenuRegistry, handler) };
@@ -621,15 +696,25 @@ export class PluginManager {
       ctx.desktop = {
         host: 'desktop',
         ...(panels && plugin.manifest?.desktopPanel
-          ? { panel: (handler: PluginPanelHandler) => trackRegistration(panels.add(plugin.id, {
-              view: (input) => observePluginHandler({ ...observation, operation: 'panel.view', surface: 'panel' }, () => handler.view(input)),
-              action: (...args) => observePluginHandler({ ...observation, operation: 'panel.action', surface: 'panel' }, () => handler.action(...args)),
-            })) }
+          ? {
+              panel: (handler: PluginPanelHandler) =>
+                trackRegistration(
+                  panels.add(plugin.id, {
+                    view: (input) =>
+                      observePluginHandler({ ...observation, operation: 'panel.view', surface: 'panel' }, () =>
+                        handler.view(input),
+                      ),
+                    action: (...args) =>
+                      observePluginHandler({ ...observation, operation: 'panel.action', surface: 'panel' }, () =>
+                        handler.action(...args),
+                      ),
+                  }),
+                ),
+            }
           : {}),
         ...(desktopSessionMenus && hasSessionMenuItems
           ? {
-              sessionMenu: (handler: PluginSessionMenuHandler) =>
-                registerSessionMenu(desktopSessionMenus, handler),
+              sessionMenu: (handler: PluginSessionMenuHandler) => registerSessionMenu(desktopSessionMenus, handler),
             }
           : {}),
       };
@@ -639,9 +724,14 @@ export class PluginManager {
     if ((plugin.manifest?.actions.length ?? 0) > 0) {
       const actionStore = this.actions;
       ctx.actions = {
-        register: (key, handler) => trackRegistration(actionStore.add(plugin.id, key, (input) => observePluginHandler(
-          { ...observation, operation: 'action.execute', surface: 'action' }, () => handler(input),
-        ))),
+        register: (key, handler) =>
+          trackRegistration(
+            actionStore.add(plugin.id, key, (input) =>
+              observePluginHandler({ ...observation, operation: 'action.execute', surface: 'action' }, () =>
+                handler(input),
+              ),
+            ),
+          ),
       };
     }
     if (plugin.manifest?.llm && modelsHandler) {
@@ -667,7 +757,10 @@ export class PluginManager {
       report.skipped.push({ pluginId: plugin.id, missing });
       this.attempts.set(plugin.id, { status: 'skipped', missing });
       logger.warn('plugin:skipped', { missing });
-      observePluginHandler({ ...observation, operation: 'lifecycle.setup', surface: 'lifecycle', classify: skippedOperation }, () => undefined);
+      observePluginHandler(
+        { ...observation, operation: 'lifecycle.setup', surface: 'lifecycle', classify: skippedOperation },
+        () => undefined,
+      );
       return;
     }
 
@@ -676,9 +769,15 @@ export class PluginManager {
     const settingIssues = settings.validate();
     if (settingIssues.length > 0) {
       logger.warn('plugin:settings-invalid', { issues: settingIssues });
-      observePluginHandler({ ...observation, operation: 'lifecycle.settings', surface: 'lifecycle',
-        classify: () => ({ outcome: 'skipped', code: 'configuration_invalid' }),
-      }, () => undefined);
+      observePluginHandler(
+        {
+          ...observation,
+          operation: 'lifecycle.settings',
+          surface: 'lifecycle',
+          classify: () => ({ outcome: 'skipped', code: 'configuration_invalid' }),
+        },
+        () => undefined,
+      );
       ctx.health.report({
         issueKey: 'configuration:settings',
         level: 'warn',
@@ -738,7 +837,10 @@ export class PluginManager {
     }
 
     try {
-      const disposable = await observePluginHandler({ ...observation, operation: 'lifecycle.setup', surface: 'lifecycle' }, () => plugin.setup(ctx));
+      const disposable = await observePluginHandler(
+        { ...observation, operation: 'lifecycle.setup', surface: 'lifecycle' },
+        () => plugin.setup(ctx),
+      );
       if (disposable) localDisposables.push(disposable);
       // 保留这份登记表：常驻插件在 setup 返回之后仍可能注册界面或清理回调。按插件分开存，
       // 停用这一个插件时只释放这一份，不碰别人的工具、命令与钩子。
@@ -853,7 +955,10 @@ export class PluginManager {
     this.stateSettledHook = null;
     if (this.stateSyncTimer) clearTimeout(this.stateSyncTimer);
     this.stateSyncTimer = null;
-    if (this.watchedStatePath) unwatchFile(this.watchedStatePath);
+    this.stateDirectoryWatcher?.close();
+    this.stateDirectoryWatcher = null;
+    if (this.statePollTimer) clearInterval(this.statePollTimer);
+    this.statePollTimer = null;
     this.watchedStatePath = null;
     if (errors.length > 0) throw new AggregateError(errors, 'Failed to dispose plugin resources');
   }
@@ -863,10 +968,16 @@ export class PluginManager {
     const disposables = this.runs.get(pluginId);
     this.runs.delete(pluginId);
     this.attempts.delete(pluginId);
-    if (disposables) await observePluginHandler(
-      { plugin: pluginId, pluginVersion: this.plugins.get(pluginId)?.version, operation: 'lifecycle.dispose', surface: 'lifecycle' },
-      () => disposeResources(disposables),
-    );
+    if (disposables)
+      await observePluginHandler(
+        {
+          plugin: pluginId,
+          pluginVersion: this.plugins.get(pluginId)?.version,
+          operation: 'lifecycle.dispose',
+          surface: 'lifecycle',
+        },
+        () => disposeResources(disposables),
+      );
   }
 
   /**
@@ -929,22 +1040,34 @@ export class PluginManager {
    * 盯着 `plugins-state.json`：用户在配置页点开关之后，插件应当立刻装上 / 撤下，
    * 而不是等到下一轮对话。
    *
-   * 用 `watchFile`（stat 轮询）而不是 `watch` 目录：这份文件可能还不存在，目录也可能
-   * 在第一次写盘前才被创建；300ms 轮询的代价只有一次 stat。
+   * 目录事件负责低延迟，单定时器 stat 轮询负责兜底：文件可能还不存在，macOS 上每个
+   * `watchFile` 都占一个系统 watcher；套件里大量临时 manager 会耗尽配额，导致两条
+   * 通知路径一起失效。这里只保留一个普通 interval，路径和内容签名不变时仍是一次 stat。
    */
   private watchStateFile(baseContext: PluginBaseContext): void {
     const path = resolveStatePath(baseContext);
     if (this.watchedStatePath === path) return;
-    if (this.watchedStatePath) unwatchFile(this.watchedStatePath);
+    this.stateDirectoryWatcher?.close();
+    this.stateDirectoryWatcher = null;
+    if (this.statePollTimer) clearInterval(this.statePollTimer);
+    this.statePollTimer = null;
     this.watchedStatePath = path;
     try {
-      watchFile(path, { interval: 300 }, (curr, prev) => {
-        if (curr.mtimeMs === prev.mtimeMs && curr.size === prev.size) return;
-        this.scheduleStateSync(path);
+      this.stateDirectoryWatcher = watch(dirname(path), { persistent: false }, (_event, filename) => {
+        if (!filename || String(filename) === PLUGIN_STATE_FILE) this.scheduleStateSync(path);
+      });
+      this.stateDirectoryWatcher.on('error', () => {
+        this.stateDirectoryWatcher?.close();
+        this.stateDirectoryWatcher = null;
       });
     } catch (error) {
       baseContext.logger?.warn?.('plugin:state-watch-failed', { error: errorMessage(error) });
     }
+    this.statePollTimer = setInterval(() => {
+      if (!this.baseContext || resolveStatePath(this.baseContext) !== path) return;
+      void this.runStateSync(this.baseContext);
+    }, 300);
+    this.statePollTimer.unref?.();
   }
 
   private scheduleStateSync(path: string): void {
@@ -1024,7 +1147,9 @@ export class PluginManager {
       const owner = pluginId ?? '(unscoped)';
       let logger = loggers.get(owner);
       if (!logger) {
-        logger = createPluginLogger(owner, baseContext.logger, { pluginVersion: pluginId ? this.plugins.get(pluginId)?.version : undefined });
+        logger = createPluginLogger(owner, baseContext.logger, {
+          pluginVersion: pluginId ? this.plugins.get(pluginId)?.version : undefined,
+        });
         loggers.set(owner, logger);
       }
       const message = errorMessage(error);
@@ -1063,12 +1188,14 @@ type HookErrorReporterInstaller = (reporter: (error: unknown, hook: string, plug
 
 function managerIssueKey(domain: string, id: string): string {
   const raw = `${domain}:${id}`;
-  return /^[a-z0-9][a-z0-9:._-]{0,119}$/i.test(raw) ? raw
+  return /^[a-z0-9][a-z0-9:._-]{0,119}$/i.test(raw)
+    ? raw
     : `${domain}:${createHash('sha256').update(id).digest('hex').slice(0, 24)}`;
 }
 
 function diagnosticTaskId(id: string): string {
-  return /^[a-z][a-z0-9:._-]{0,79}$/i.test(id) ? id
+  return /^[a-z][a-z0-9:._-]{0,79}$/i.test(id)
+    ? id
     : `task.${createHash('sha256').update(id).digest('hex').slice(0, 24)}`;
 }
 

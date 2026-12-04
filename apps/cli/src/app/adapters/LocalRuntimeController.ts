@@ -410,9 +410,7 @@ export class LocalRuntimeController implements RuntimeController {
       return { ok: false, reason: 'busy' };
     }
 
-    const lease = targetSessionController.cloud
-      ? await targetSessionController.acquireRuntimeLease()
-      : targetSessionController.acquireTurnLease();
+    const lease = await targetSessionController.acquireRuntimeLease();
     if (!lease) {
       this.events.publish({
         type: 'notification',
@@ -437,9 +435,7 @@ export class LocalRuntimeController implements RuntimeController {
     gate: SubmitGate,
   ): Promise<'ran' | 'changed'> {
     try {
-      const refreshed = sessionController.cloud
-        ? await sessionController.refreshFromStoreAsync()
-        : sessionController.refreshFromStore();
+      const refreshed = await sessionController.refreshFromStoreAsync();
       if (refreshed?.ok) {
         this.applyRefreshedSession(agent, refreshed.session.turnState);
       }
@@ -449,8 +445,7 @@ export class LocalRuntimeController implements RuntimeController {
       await this.runTurn(input, agent, sessionController, lease);
       return 'ran';
     } finally {
-      if (sessionController.cloud) await sessionController.releaseRuntimeLease(lease);
-      else lease.release();
+      await sessionController.releaseRuntimeLease(lease);
     }
   }
 
@@ -593,8 +588,7 @@ export class LocalRuntimeController implements RuntimeController {
       }
       const live = lease && !('turnId' in lease) ? new LiveTurnProjection(lease, agent, sessionController) : undefined;
       if (live) this.liveTurns.set(agent, live);
-      const initialSaved = sessionController.saveCurrent({ allowEmpty: true, turnState: 'running' });
-      if (sessionController.cloud) await sessionController.flushCloud();
+      const initialSaved = await sessionController.saveCurrentAsync({ allowEmpty: true, turnState: 'running' });
       live?.checkpoint(initialSaved);
       await this.hooks.emit('turn:before', { runtime: this, owner: agent, input, content });
       const promptBuildEvent = await this.hooks.pipeline('prompt:build', { runtime: this, input, content });
@@ -606,6 +600,9 @@ export class LocalRuntimeController implements RuntimeController {
       const result = await agent.run(runContent, {
         reservedRunId,
         promptControls,
+        onAfterIterationInputQueued: (handler) => this.queueFor(agent).onAfterIterationUserInputQueued(() => {
+          if (!this.systemQueues.get(agent)?.length) handler();
+        }),
         onIterationComplete: async () => {
           const saved = await this.saveIterationCheckpoint(agent, sessionController);
           live?.checkpoint(saved);
@@ -684,8 +681,7 @@ export class LocalRuntimeController implements RuntimeController {
       live?.finalResponseInHistory();
       await this.hooks.emit('turn:beforePersist', { runtime: this, input, content, result });
       if (!agent.isCurrent(runId)) throw new AgentAbortError(runId);
-      sessionController.saveCurrent({ turnState: 'completed' });
-      if (sessionController.cloud) await sessionController.flushCloud();
+      await sessionController.saveCurrentAsync({ turnState: 'completed' });
       return;
     } catch (error) {
       if (error instanceof AgentAbortError) {
@@ -718,8 +714,7 @@ export class LocalRuntimeController implements RuntimeController {
         }
         this.liveTurns.get(agent)?.finalResponseInHistory();
         await this.hooks.emit('turn:abort', { runtime: this, input, content, error });
-        if (!this.clearingAgents.has(agent)) sessionController.saveCurrent({ turnState: 'aborted' });
-        if (sessionController.cloud) await sessionController.flushCloud();
+        if (!this.clearingAgents.has(agent)) await sessionController.saveCurrentAsync({ turnState: 'aborted' });
         if (this.isActiveAgent(agent)) {
           micaUi.panels.status.idle();
           this.events.publish({ type: 'turn:aborted', input, owner: agent });
@@ -768,8 +763,7 @@ export class LocalRuntimeController implements RuntimeController {
         micaUi.panels.status.idle();
       }
       this.liveTurns.get(agent)?.finalResponseInHistory();
-      sessionController.saveCurrent({ turnState: 'error' });
-      if (sessionController.cloud) await sessionController.flushCloud();
+      await sessionController.saveCurrentAsync({ turnState: 'error' });
     } finally {
       if (session) delete session.displayCheckpoint;
       this.liveTurns.get(agent)?.close();
@@ -882,8 +876,7 @@ export class LocalRuntimeController implements RuntimeController {
     const session = getActiveContext<RuntimeActiveContext>()?.agentSessions.findByAgent(agent);
     const responseBuffer = this.responseBuffers.get(agent) ?? '';
     if (!session || !responseBuffer.trim()) {
-      const saved = sessionController.saveCurrent({ turnState: 'running' });
-      if (sessionController.cloud) await sessionController.flushCloud();
+      const saved = await sessionController.saveCurrentAsync({ turnState: 'running' });
       return saved;
     }
 
@@ -898,8 +891,7 @@ export class LocalRuntimeController implements RuntimeController {
     session.displayCheckpoint = projection.at(-1);
     let saved = false;
     try {
-      saved = sessionController.saveCurrent({ turnState: 'running', conversationMessages: projection });
-      if (sessionController.cloud) await sessionController.flushCloud();
+      saved = await sessionController.saveCurrentAsync({ turnState: 'running', conversationMessages: projection });
       return saved;
     } finally {
       if (!saved) session.displayCheckpoint = previous;

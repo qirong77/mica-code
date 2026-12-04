@@ -17,7 +17,7 @@ export function projectSession(raw) {
   const text = (content) => typeof content === 'string' ? content : Array.isArray(content)
     ? content.map((block) => block?.type === 'text' ? block.text : block?.type === 'image' ? '[图片]' : '').join('')
     : ''
-  // 行上的时刻只认会话文件记下的那份（Unix ms）。旧记录、provider 没计时的回复、
+  // 行上的时刻只认会话快照记下的那份（Unix ms）。旧记录、provider 没计时的回复、
   // 合成行都没有这个字段，界面就不显示时间——绝不拿文件 mtime 或当前时钟补一个。
   const recordedMs = (value) =>
     typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.round(value) : undefined

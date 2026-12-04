@@ -1,14 +1,16 @@
 /**
- * 请求级重试策略：一次模型请求没有正常结束就重发，唯一不重发的是用户自己按了停止。
- *
- * 这里不再按错误类型挑「值不值得重试」：400 的网关解析失败、429、5xx、连接被掐、
- * 流中途断、握手成功后长时间没有数据，全部走同一条路。确定性错误（上下文超长、
- * 参数不合法）重发也不会变好，但那是把「重试了几次、最后一次为什么失败」摆到界面上
- * 让人决定要不要停，比在客户端猜哪些错误不该重发更可靠。
+ * 请求级重试策略：网络中断、限流、超时和 5xx 会重发；认证、参数、上下文超限、
+ * 模型不存在等确定性 4xx 立即返回。后者重发不会改变结果，只会把错误界面推迟几分钟。
  */
 export const REQUEST_MAX_RETRIES = 10;
 const REQUEST_RETRY_BASE_DELAY_MS = 2_000;
 const REQUEST_RETRY_MAX_DELAY_MS = 30_000;
+const RETRYABLE_GATEWAY_400_CODES = new Set([
+  'invalid_json',
+  'request_incomplete',
+  'request_read_error',
+  'request_timeout',
+]);
 
 /**
  * 第 `retry` 次重试前等多久（`retry` 从 1 开始）：2s 起步、每次翻倍、封顶 30s。
@@ -25,6 +27,22 @@ export function isAbortError(error: unknown): boolean {
   if (!error || typeof error !== 'object') return false;
   const name = (error as { name?: unknown }).name;
   return name === 'AbortError' || name === 'AgentAbortError';
+}
+
+/** 这次请求失败是否值得原样重发。 */
+export function isRetryableRequestError(error: unknown): boolean {
+  if (isAbortError(error)) return false;
+  const record = error && typeof error === 'object' ? (error as Record<string, unknown>) : undefined;
+  const status = record?.status;
+  if (typeof status === 'number') {
+    if (status === 408 || status === 425 || status === 429 || status >= 500) return true;
+    if (status !== 400) return false;
+    const code = typeof record?.code === 'string' ? record.code : '';
+    if (RETRYABLE_GATEWAY_400_CODES.has(code)) return true;
+    const message = error instanceof Error ? error.message : String(error ?? '');
+    return [...RETRYABLE_GATEWAY_400_CODES].some((candidate) => message.includes(`"${candidate}"`));
+  }
+  return true;
 }
 
 /**
@@ -99,7 +117,7 @@ export async function withRetry<T>(
     try {
       return await fn();
     } catch (error) {
-      if (isAbortError(error) || options.signal?.aborted || retry >= options.maxRetries) throw error;
+      if (!isRetryableRequestError(error) || options.signal?.aborted || retry >= options.maxRetries) throw error;
       const delayMs = options.delayMs(retry + 1);
       options.onRetry?.({ attempt: retry + 1, error, delayMs });
       await sleep(delayMs, options.signal);

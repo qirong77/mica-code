@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { init, use } from 'echarts/core'
+import { init, use as registerEchartsModules } from 'echarts/core'
 import { BarChart, LineChart, PieChart } from 'echarts/charts'
 import { AriaComponent, GridComponent, TooltipComponent } from 'echarts/components'
 import { SVGRenderer } from 'echarts/renderers'
@@ -16,7 +16,15 @@ import {
   trendRows
 } from './chart-model.js'
 
-use([PieChart, LineChart, BarChart, AriaComponent, GridComponent, TooltipComponent, SVGRenderer])
+registerEchartsModules([
+  PieChart,
+  LineChart,
+  BarChart,
+  AriaComponent,
+  GridComponent,
+  TooltipComponent,
+  SVGRenderer
+])
 
 const PALETTE = [
   '--color-fg-strong',

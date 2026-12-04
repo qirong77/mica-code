@@ -6,7 +6,7 @@ import { resolveMicaHome } from './brand.js';
 /**
  * 本地模式的配置存储。
  *
- * 云模式下配置是账号在 Session Service 里的 `app_settings`；没有服务地址时（本机会话文件
+ * 云模式下配置是账号在 Session Service 里的 `app_settings`；没有服务地址时（本机会话快照
  * 那一套还没删干净），配置落在本机同一份 schema 的 SQLite 里，而不是再写一份 JSON 文件：
  * 一个 `settings` 表、每个 key 一行、revision 做乐观并发。两种模式共用同一份读取/写入语义，
  * 上层（`configStore.ts`、配置页）不需要知道自己连的是谁。
@@ -119,7 +119,7 @@ export function readLocalSetting(
   path = localSettingsPath(),
 ): { revision: number; value: unknown; updatedAt: number } | null {
   assertKey(key);
-  const row = statement(open(path), 'SELECT key, value_json, revision, updated_at FROM settings WHERE key = ?1').get(key);
+  const row = statement(open(path), 'SELECT key, value_json, revision, updated_at FROM settings WHERE key = ?').get(key);
   if (!row) return null;
   return { revision: Number(row.revision), value: JSON.parse(String(row.value_json)), updatedAt: Number(row.updated_at) };
 }
@@ -140,7 +140,7 @@ export function writeLocalSetting(
   const now = Date.now();
   database.exec('BEGIN IMMEDIATE');
   try {
-    const row = statement(database, 'SELECT revision FROM settings WHERE key = ?1').get(key);
+    const row = statement(database, 'SELECT revision FROM settings WHERE key = ?').get(key);
     const current = row ? Number(row.revision) : 0;
     if (expectedRevision !== undefined && expectedRevision !== current) {
       throw new LocalSettingsError(
@@ -152,9 +152,9 @@ export function writeLocalSetting(
     const revision = current + 1;
     statement(
       database,
-      'INSERT INTO settings (key, value_json, revision, updated_at) VALUES (?1, ?2, ?3, ?4) ' +
-        'ON CONFLICT(key) DO UPDATE SET value_json = ?2, revision = ?3, updated_at = ?4',
-    ).run(key, stored, revision, now);
+      'INSERT INTO settings (key, value_json, revision, updated_at) VALUES (?, ?, ?, ?) ' +
+        'ON CONFLICT(key) DO UPDATE SET value_json = ?, revision = ?, updated_at = ?',
+    ).run(key, stored, revision, now, stored, revision, now);
     database.exec('COMMIT');
     return { revision, value: JSON.parse(stored), updatedAt: now };
   } catch (error) {
@@ -171,7 +171,8 @@ export function localSettingsExists(path = localSettingsPath()): boolean {
  * 给一个隔离的 `MICA_HOME` 预置配置文档。
  *
  * 子进程（`mica exec`、桌面宿主）起来后读的是同一份 `settings.sqlite3`；测试用它替代过去
- * "写一份 config.json" 的 fixture。放在这里而不是测试工具里，是因为它不依赖任何测试框架。
+ * Versioned settings fixture. It lives here instead of a test helper because
+ * it does not depend on any test framework.
  */
 export function seedLocalSettings(home: string, documents: Record<string, unknown>): void {
   const path = resolve(home, 'settings.sqlite3');

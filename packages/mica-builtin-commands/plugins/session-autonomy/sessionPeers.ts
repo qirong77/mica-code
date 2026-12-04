@@ -1,41 +1,41 @@
-import { listSessionTurnLocks, type SessionTurnLock } from '@packages/mica-session/index.js';
+import { listSessionTurnLeases, type SessionTurnLeaseInfo } from '@packages/mica-session/index.js';
 import type { CommandRuntimeServices } from '@packages/mica-builtin-commands/index.js';
 
 export type SessionPeerDeps = {
   services: CommandRuntimeServices;
-  /** 运行中会话枚举；测试注入用，默认读 `$MICA_HOME/sessions/.turn-locks`。 */
-  listTurnLocks?: () => SessionTurnLock[];
+  /** 运行中会话枚举；测试注入用，默认读取本地 SQLite 的 turn lease。 */
+  listTurnLeases?: () => SessionTurnLeaseInfo[];
 };
 
 export type PeerSnapshot = {
   currentSessionId: string;
-  running: SessionTurnLock[];
-  stale: SessionTurnLock[];
-  selfLock: SessionTurnLock | undefined;
+  running: SessionTurnLeaseInfo[];
+  stale: SessionTurnLeaseInfo[];
+  selfLease: SessionTurnLeaseInfo | undefined;
   /**
    * 与本会话同一工作目录、且仍在跑的其它会话。
    *
    * 这一项是「工作区不是本会话独占」的唯一判据：`git status` 里看不到作者，能证明
    * 还有别的手在改同一批文件的，只有这些活着的租约。
    */
-  sameCwd: SessionTurnLock[];
+  sameCwd: SessionTurnLeaseInfo[];
 };
 
 export function readPeerSnapshot(deps: SessionPeerDeps): PeerSnapshot {
   const currentSessionId = deps.services.getCurrentAgentSessionId?.() ?? '';
-  const locks = (deps.listTurnLocks ?? listSessionTurnLocks)();
-  const running = locks.filter((lock) => lock.alive);
-  const stale = locks.filter((lock) => !lock.alive);
-  const selfLock = running.find((lock) => Boolean(currentSessionId) && lock.sessionId === currentSessionId);
-  const sameCwd = selfLock?.cwd
-    ? running.filter((lock) => lock.sessionId !== selfLock.sessionId && lock.cwd === selfLock.cwd)
+  const leases = (deps.listTurnLeases ?? listSessionTurnLeases)();
+  const running = leases.filter((lease) => lease.alive);
+  const stale = leases.filter((lease) => !lease.alive);
+  const selfLease = running.find((lease) => Boolean(currentSessionId) && lease.sessionId === currentSessionId);
+  const sameCwd = selfLease?.cwd
+    ? running.filter((lease) => lease.sessionId !== selfLease.sessionId && lease.cwd === selfLease.cwd)
     : [];
-  return { currentSessionId, running, stale, selfLock, sameCwd };
+  return { currentSessionId, running, stale, selfLease, sameCwd };
 }
 
 /** 给 prompt 段落用的一行摘要；`session_peers` 里有完整版，这里只留判据。 */
-export function formatSameCwdPeer(lock: SessionTurnLock, now = Date.now()): string {
-  const started = Date.parse(lock.startedAt);
+export function formatSameCwdPeer(lease: SessionTurnLeaseInfo, now = Date.now()): string {
+  const started = Date.parse(lease.startedAt);
   const elapsed = Number.isFinite(started) ? Math.max(0, now - started) : 0;
   const minutes = Math.floor(elapsed / 60_000);
   const since = !Number.isFinite(started)
@@ -45,6 +45,6 @@ export function formatSameCwdPeer(lock: SessionTurnLock, now = Date.now()): stri
       : minutes < 60
         ? `本轮已跑 ${minutes} 分钟`
         : `本轮已跑 ${Math.floor(minutes / 60)} 小时 ${minutes % 60} 分`;
-  const title = lock.title?.trim() || '(标题未读到)';
-  return `- ${lock.sessionId} · ${title} · ${since}`;
+  const title = lease.title?.trim() || '(标题未读到)';
+  return `- ${lease.sessionId} · ${title} · ${since}`;
 }

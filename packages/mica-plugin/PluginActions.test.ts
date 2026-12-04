@@ -8,14 +8,16 @@ function registry(declared: Record<string, string[]> = {}) {
 describe('PluginActionRegistry', () => {
   it('runs the handler registered for the declared key', async () => {
     const actions = registry({ demo: ['register'] });
-    const handler = vi.fn(async () => ({ message: '已注册', link: 'https://relay.example/?t=abc' }));
+    const handler = vi.fn(async () => ({ message: '已注册', link: 'https://service.example/access?token=abc' }));
     actions.add('demo', 'register', handler);
 
-    await expect(actions.run('demo', 'register', { values: { relayUrl: 'https://relay.example' } })).resolves.toEqual({
+    await expect(
+      actions.run('demo', 'register', { values: { serviceUrl: 'https://service.example' } }),
+    ).resolves.toEqual({
       message: '已注册',
-      link: 'https://relay.example/?t=abc',
+      link: 'https://service.example/access?token=abc',
     });
-    expect(handler).toHaveBeenCalledWith({ values: { relayUrl: 'https://relay.example' } });
+    expect(handler).toHaveBeenCalledWith({ values: { serviceUrl: 'https://service.example' } });
   });
 
   // 没声明的 key 在页面上根本没有按钮，静默接受注册只会让插件以为用户点得到它

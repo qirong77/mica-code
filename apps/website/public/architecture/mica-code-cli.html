@@ -5246,8 +5246,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <text data-detail="context" x="1235" y="316" class="t-muted" font-size="9" text-anchor="middle">chat / responses</text>
         </g>
 
-        <g id="node-localstate" data-node-id="localstate" data-node-label="本地状态" tabindex="0" role="button" aria-label="聚焦本地状态，$MICA_HOME · sessions, 本机进程（Bun 运行时）" aria-pressed="false" data-node-kind="database" data-node-sublabel="$MICA_HOME · sessions" data-node-context="本机进程（Bun 运行时）">
-          <title>本地状态 · $MICA_HOME · sessions · 本机进程（Bun 运行时）</title>
+        <g id="node-localstate" data-node-id="localstate" data-node-label="本地状态" tabindex="0" role="button" aria-label="聚焦本地状态，$MICA_HOME · session.sqlite3, 本机进程（Bun 运行时）" aria-pressed="false" data-node-kind="database" data-node-sublabel="$MICA_HOME · session.sqlite3" data-node-context="本机进程（Bun 运行时）">
+          <title>本地状态 · $MICA_HOME · session.sqlite3 · 本机进程（Bun 运行时）</title>
           <rect x="40" y="470" width="170" height="64" rx="6" class="c-mask"/>
           <rect x="40" y="470" width="170" height="64" rx="6" class="c-database" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="database" class="semantic-sigil s-database" transform="translate(46 476) scale(0.6875)">
@@ -5255,7 +5255,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
             <path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2"/>
           </g>
           <text data-node-label="" data-detail-anchor="" x="125" y="500" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">本地状态</text>
-        <text data-detail="context" x="125" y="516" class="t-muted" font-size="9" text-anchor="middle">$MICA_HOME · sessions</text>
+        <text data-detail="context" x="125" y="516" class="t-muted" font-size="9" text-anchor="middle">$MICA_HOME · session.sqlite3</text>
         </g>
 
         <g id="node-plugins" data-node-id="plugins" data-node-label="内置插件 / 命令" tabindex="0" role="button" aria-label="聚焦内置插件 / 命令，hooks · 命令 · 工具, 本机进程（Bun 运行时）" aria-pressed="false" data-node-kind="backend" data-node-sublabel="hooks · 命令 · 工具" data-node-context="本机进程（Bun 运行时）">
@@ -5582,7 +5582,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <ul>
           <li>&bull; turn 级最多重试 5 次（间隔 10s），只重放尚未产生副作用的阶段</li>
           <li>&bull; provider 内建 5 次指数退避，仅在本次尝试还没有输出时重发</li>
-          <li>&bull; 会话 JSON + turn lease 单写者，$MICA_HOME 收拢 config / sessions / cache</li>
+          <li>&bull; SessionController 经统一数据协议选择本地 SQLite 或 Session Service；租约与 revision 由同一层管理</li>
         </ul>
       </div>
 

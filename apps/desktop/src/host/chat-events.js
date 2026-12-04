@@ -137,7 +137,7 @@ export function buildAppServerArgs({
   // status line, matching the pre-codex `mica run --format json --thinking`.
   const args = ['app-server', '--thinking']
   if (sessionId) args.push('--session', sessionId)
-  // 只有新会话（没有 --session）才传 --parent：resume 时父会话以文件里记录的为准，
+  // 只有新会话（没有 --session）才传 --parent：resume 时父会话以持久化元数据为准，
   // 再用页签参数覆盖会把一条老会话的来历改成当前页签。
   if (!sessionId && parentSessionId) args.push('--parent', parentSessionId)
   if (cwd) args.push('--dir', cwd)
@@ -146,7 +146,7 @@ export function buildAppServerArgs({
   if (role) args.push('--role', role)
   if (Number.isInteger(maxTurns) && maxTurns > 0) args.push('--max-turns', String(maxTurns))
   // 受控浏览器 / 终端以 MCP 形式接入：每会话一份配置（带 x-mica-owner），
-  // 与用户自己的 ~/.mica/config.json 合并（不是替换）。
+  // 与用户自己的配置文档合并（不是替换）。
   if (mcpConfigPath) args.push('--mcp-config', mcpConfigPath)
   return args
 }

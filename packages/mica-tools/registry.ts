@@ -530,6 +530,11 @@ export function isToolReadOnly(name: string): boolean {
   return tool?.readOnly === true;
 }
 
+/** 有副作用、但可与其后的独立调用并行执行（例如同时驱动不同子会话）。 */
+export function isToolParallelSafe(name: string): boolean {
+  return isToolReadOnly(name) || findTool(name)?.parallelSafe === true;
+}
+
 /** 按工具及输入判断能否与同一条消息里其余调用重叠执行（见 `ToolScheduleOptions`）。 */
 export function isToolOverlappable(name: string, input?: ToolInput): boolean {
   const tool = findTool(name);

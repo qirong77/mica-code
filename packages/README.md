@@ -12,6 +12,7 @@
 `runPluginAction(id, action, values, cwd)` 在 HTTP / IPC / CLI 间传递，不从服务进程推断。
 `mica-plugin` 的 `createPluginStatus()` 纯函数生成装配快照，`ctx.pluginStatus?.()` 读取当前 manager
 的本地装配结论；共享 `plugin-status.json` 只用于展示最近宿主状态，不用于运行归因。
+
 - `mica-config-ui` 的 `readPluginStatusRows(id)` 提供单插件的声明式状态刷新；`mica-plugin` 的 `status[].live` 绑定独立状态文档，`actions[].requiresSavedSettings` 让配置页先确认保存再执行。
 
 `ctx.ui.notice` 可用 `displayContent` 指定正文的短展示版本；完整正文仍随 notice 保存，桌面端可展开查看。
@@ -28,7 +29,7 @@
 `mica-plugin` 的 `PluginTurnPrepareEvent` 描述持久 headless 会话的异步轮前维护钩子：
 在 lease 内、用户输入落盘前读取前后模型配置并可压缩历史。
 
-`mica-plugin` 的 `ctx.agent.compactIdleHistory()` 在轮次之外改会话文件：一次调用只占一个
+`mica-plugin` 的 `ctx.agent.compactIdleHistory()` 在轮次之外改会话快照：一次调用只占一个
 lease、一个维护窗口、一次落盘。`{ mode: 'quick', clearToolResultsOnly: true }` 只清工具输出，
 保留调用和其它消息；`{ mode: 'quick', modelAboveTokens }` 先暂存本地清理结果，
 估算仍高于门槛才接模型压缩，任一步失败/取消、`shouldApply` 在提交前回 false、或估算没变小都
@@ -46,7 +47,7 @@ lease、一个维护窗口、一次落盘。`{ mode: 'quick', clearToolResultsOn
 - `mica-ui`：Ink 终端 UI 组件和 UI 状态。
 - `mica-runtime`：运行时协议、事件、状态、输入、消息队列，以及 Codex 两套协议（`codexExecEvents.ts` 的 exec `ThreadEvent`、`codexProtocol.ts` 的 app-server v2 JSONL，含 `mica/notice/updated` 会话 notice 实时更新）。
 - `@anthropic/ink`：仓库内 vendored 的 Ink 分支，`mica-ui` 各组件唯一的 Ink 来源。
-- `mica-session`：会话快照的本地保存、读取和列表，并提供绑定 turn lease 的临时 `.live` 展示发布；`SessionTurnLease.isHeld()` 按磁盘 token 校验句柄归属，删除与 turn 共用租约，活跃 writer 存在时拒绝删除。
+- `mica-session`：统一会话协议与本地 SQLite adapter，云端 adapter 使用同一份 `SessionStoreLike` / `SessionController` 契约；本地租约提供临时 live 展示，云端 live 只发布已确认 checkpoint，活跃 writer 存在时拒绝删除。
 - `mica-config`：本地配置读写；provider 模型列表由用户手填，`defaultModel` 配置新会话的 provider/model/effort，`micaConfig.resetSessionModelDefaults()` 重读默认值。机器身份在 `machine.json`，`readMachineSelfIds()` 交出「当前 id + 用过的旧 id」，换过数据目录之后仍能认出自己写的历史。
 - `mica-commands`：通用斜杠命令注册与分发。
 - `mica-builtin-commands`：Mica Code 内置产品命令。
@@ -60,7 +61,7 @@ lease、一个维护窗口、一次落盘。`{ mode: 'quick', clearToolResultsOn
 - `PluginHealthInput.issueKey?` 指定独立恢复边界，默认 `runtime`；健康存储使用 schemaVersion 2 issues，`read()` 聚合最高严重度，业务 ok/clear 不影响独立的 `llm:degraded`。旧形态不解析。
 - 插件面板编辑器的正文上限为 200000 字符：超限读取只读告知、超限提交拒绝且不调用处理器，空字符串正文可正常提交；不静默截断可写内容。
 - `mica-official-plugins`：官方插件目录。清单来自仓库根 `plugins/<id>/plugin.json`，入口静态登记；只想列清单的宿主用 `manifests.js`，避免把插件实现拖进进程。
-- 会话体验扩展使用 `mica-plugin` 的 `PluginPanelView.cards` 摘要卡与 `createPluginExperience()` 本地元数据记录；`summarizePluginExperience()` 提供可自动化分析的版本化聚合。Mobile Relay 已使用统一事件记录面板操作，格式见 [埋点与导出](../docs/plugin-experience.md)。
+- 会话体验扩展使用 `mica-plugin` 的 `PluginPanelView.cards` 摘要卡与 `createPluginExperience()` 本地元数据记录；`summarizePluginExperience()` 提供可自动化分析的版本化聚合。面板操作统一走这份事件记录，格式见 [埋点与导出](../docs/plugin-experience.md)。
 - `mica-common`：跨包共享的底层工具，包括图片格式与尺寸识别、`chatQuote.ts` 的「引用对话」文本约定、`promptText.ts` 的消息定位归一化（CLI 与桌面端共用的 `comparableText`）、`capabilities.ts` 的会话能力开关、`todoState.ts` 的待办解析归一化与展示投影（TUI 面板与 desktop 计划 dock 共用）。
 - `mica-common/subagentState.ts` 的 `isStoredSubagentTask` 统一校验任务记录；任务只使用每任务独立文件，旧会话级数组不再支持。
 - `mica-diagnostics`： 操作、插件日志和失败通知以装载版本及 pid/generation 归属，独立 writer-health 持久检查点保留采集丢失下界，不以零样本冒充健康。诊断日志的唯一写入器（node-only）。JSONL 落 `resolveLogDir()`、2s 批量 flush、7 天与 256MB 保留策略、环形缓冲与慢操作聚合；`startMemorySampler()` 让每个常驻进程每 30s 上报自己的 `memoryUsage()`，`readPerformanceSummary()` 把渲染采样、通道耗时与进程内存聚合成配置页 Performance 用的形状。桌面运行时、Electron 主进程、`mica app-server`、TUI、`mica exec` 共用这一份。
@@ -124,4 +125,4 @@ bunx tsc --noEmit
 
 提示词段落的可选 `available()` 表达插件自身的启用条件，检查快照返回对应 `available`；不可用时用户正文覆盖也不注入。可用性是即时检查结果，不写入提示词控制文件或会话数据。
 
-Capabilities 的真实会话目录使用 `micaSkills.getCatalog()` 保留技能 `pluginId`，工具目录包含完整 `inputSchema`。全局提示词控制纯类型在 `mica-common/promptControls.ts`，读写在 `mica-config/promptControls.ts`；`PluginPromptSections.inspect(controls?)` 与 `mica-agent/prompt/index.ts` 的 `inspectSystemPrompt(options)` 提供来源快照，宿主将其与最近发送存档分开展示。`PluginPromptSection.label` 和快照的 `pluginName` 只提供可读名称，不影响控制键与 XML；内置段落在界面直接显示段名。`ConfigWebApp.capabilitiesRuntime` 可选适配当前会话的读取与能力选择，独立配置宿主不冒充实际运行时。`mica-builtin-commands.setupCommandMemory` 入口不再支持。
+Capabilities 的真实会话目录使用 `micaSkills.getCatalog()` 保留技能 `pluginId`，工具目录包含完整 `inputSchema`。全局提示词控制纯类型在 `mica-common/promptControls.ts`，读写在 `mica-config/promptControls.ts`；`PluginPromptSections.inspect(controls?)` 与 `mica-agent/prompt/index.ts` 的 `inspectSystemPrompt(options)` 提供来源快照，宿主将其与最近发送存档分开展示。`PluginPromptSection.label` 和快照的 `pluginName` 只提供可读名称，不影响控制键与 XML；内置段落在界面直接显示段名。`ConfigWebApp.capabilitiesRuntime` 可选适配当前会话的读取与能力选择，独立配置宿主不冒充实际运行时。

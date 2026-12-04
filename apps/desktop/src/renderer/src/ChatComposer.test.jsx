@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 import { Children, createElement } from 'react'
+import { readFileSync } from 'node:fs'
 import { renderToStaticMarkup } from 'react-dom/server'
 import ChatComposer from './ChatComposer'
 
@@ -37,6 +38,13 @@ describe('ChatComposer', () => {
   it('disables the textarea for sessions owned by another machine', () => {
     const textarea = textareaOf({ value: '', disabled: true })
     expect(textarea.props.disabled).toBe(true)
+    const css = readFileSync(new URL('../assets/main-chat.css', import.meta.url), 'utf8')
+    expect(css).toMatch(
+      /\.main-chat \.chat-composer-input > textarea:disabled \{[^}]*cursor: default;[^}]*caret-color: transparent;/
+    )
+    expect(css).toMatch(
+      /\.main-chat \.chat-composer-input > textarea \{[^}]*font-weight: inherit;[^}]*caret-color: auto;/
+    )
   })
 
   it('forwards the current textarea value as a string', () => {

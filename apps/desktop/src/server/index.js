@@ -1044,8 +1044,6 @@ function createRequestHandler({
           if (req.method === 'POST' && url.pathname === '/api/invoke')
             return await handleInvoke(req, res)
           if (attachmentUploads && await attachmentUploads.handle(req, res, url)) return
-          if (url.pathname === '/api/paste-image' || url.pathname === '/api/attachment')
-            return sendJson(res, 410, { ok: false, error: '旧版 JSON 上传不再支持，请刷新页面' })
           if (req.method === 'GET' && url.pathname === '/api/events') return handleEvents(req, res)
           if (req.method === 'GET' && url.pathname === '/api/image')
             return await handleImage(res, url)

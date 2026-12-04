@@ -579,7 +579,7 @@ export interface MemorySamplerOptions {
   /** 进程身份（`runtime` / `main` / `app-server` / `tui`），Performance 页按它分组。 */
   host: string;
   intervalMs?: number;
-  /** 每次采样时补充的现场（会话 id、子进程数、当前会话文件大小…）。抛错不影响采样。 */
+  /** 每次采样时补充的现场（会话 id、子进程数、当前会话快照大小…）。抛错不影响采样。 */
   describe?: () => Record<string, unknown> | null | undefined;
   /** 立刻采一条（默认 true），否则第一份数据要等一个间隔。 */
   immediate?: boolean;

@@ -51,8 +51,8 @@ describe('plugin health', () => {
 
   it('drops a report written by another plugin version', () => {
     // 上一版留下的「连不上 X」会让用户去修一个这一版可能早就不存在的问题。
-    writePluginHealth('demo', { level: 'error', message: '连不上中转机' }, { configDir, version: '1.0.0' });
-    expect(readPluginHealth('demo', { configDir, version: '1.0.0' })?.message).toBe('连不上中转机');
+    writePluginHealth('demo', { level: 'error', message: '连不上外部服务' }, { configDir, version: '1.0.0' });
+    expect(readPluginHealth('demo', { configDir, version: '1.0.0' })?.message).toBe('连不上外部服务');
     expect(readPluginHealth('demo', { configDir, version: '2.0.0' })).toBeNull();
     // 早期报告没有版本号，同样不算这一版说的话。
     writePluginHealth('demo', { level: 'error', message: '旧的' }, { configDir });

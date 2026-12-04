@@ -32,7 +32,7 @@ Mica 是一个可以实际动手的 coding agent：阅读项目、修改代码�
 | 我想…… | 从这里开始 |
 | --- | --- |
 | 安装并连接模型 | [快速开始](https://qirong77.github.io/mica-code/docs/getting-started/) · [模型与配置](https://qirong77.github.io/mica-code/docs/configuration/) |
-| 在工作区中完成任务 | [实战演示](https://qirong77.github.io/mica-code/docs/demos/) · [日常开发流程](https://qirong77.github.io/mica-code/docs/workflows/) · [桌面与浏览器](https://qirong77.github.io/mica-code/docs/desktop/) · [命令与快捷键](https://qirong77.github.io/mica-code/docs/commands/) |
+| 在工作区中完成任务 | [日常开发流程](https://qirong77.github.io/mica-code/docs/workflows/) · [桌面与浏览器](https://qirong77.github.io/mica-code/docs/desktop/) · [命令与快捷键](https://qirong77.github.io/mica-code/docs/commands/) |
 | 连接其他设备或扩展能力 | [远程与手机访问](https://qirong77.github.io/mica-code/docs/remote-access/) · [插件与能力管理](https://qirong77.github.io/mica-code/docs/plugins/) · [Skills、MCP 与角色](https://qirong77.github.io/mica-code/docs/extensions/) |
 | 集成或了解内部设计 | [自动化与协议](https://qirong77.github.io/mica-code/docs/headless/) · [架构概览](https://qirong77.github.io/mica-code/docs/architecture/) · [设计文档](./docs/README.md) |
 
@@ -41,14 +41,14 @@ Mica 是一个可以实际动手的 coding agent：阅读项目、修改代码�
 <p align="center">
   <img src="./images/app-chat.png?v=3bcd4ffe" width="1100" alt="Mica 工作区：在示例项目中查看任务过程、代码与验证结果">
 </p>
-<p align="center"><sub>截图来自真实运行时与隔离示例项目；模型响应由本地脚本生成，图中用量为演示值。<a href="./docs/demo-assets.md">了解截图的复现方式</a></sub></p>
+<p align="center"><sub>截图来自真实运行时。</sub></p>
 
 ## 围绕真实任务构建
 
 - **从理解到验证**：搜索和引用文件、修改代码、运行 Shell 或交互式终端，并查看实际输出。
-- **为长任务保留线索**：恢复或分叉会话；用会话笔记保存跨会话的偏好和项目经验。
+- **为长任务保留线索**：恢复或分叉会话，把跨会话的偏好和项目约定写进项目指令或 Skill。
 - **缓存优先的上下文**：保持请求前缀稳定，先在本地清理冗长工具输出，再按需生成模型摘要。用 `/context` 查看当前占用，压缩完成后即可看到新的估算。实际缓存效果取决于模型服务。
-- 设置 `MICA_SESSION_SERVICE_URL` 后，CLI、Headless app-server 和 Desktop 进入严格云会话模式：session、usage、插件状态和附件只写云端；`mica compact --tool-results-only` 走云端硬删除压缩，不会回落本地 JSON。Desktop 还要求 `MICA_CLI_PATH` 指向支持 cloud-sql-v1 的 CLI。
+- 设置 `MICA_SESSION_SERVICE_URL` 后，CLI、Headless app-server 和 Desktop 进入严格云会话模式：session、usage 与插件状态只写 Session Service；任一请求失败都显式报错。Desktop 还要求 `MICA_CLI_PATH` 指向同一协议的 CLI。
 - **让工作并行推进**：用子代理分担探索、实现、审查和测试；用 Subagent 派一条可以持续追问的独立子会话。
 - **选择适合的入口**：终端 TUI、桌面与 Web 工作区、手机连接、Headless 自动化，各自面向不同工作场景。
 - **组合自己的工具**：连接兼容模型服务和 MCP，用 Skills、角色与插件复用工作方法。
@@ -87,8 +87,6 @@ mica
 
 执行时可以输入 `@` 引用文件、继续发送补充要求；输入框为空时按 `Shift+←` 撤回待发消息，按 `Ctrl+C` 停止当前任务。完成后查看 diff 和测试输出，再决定下一步。用 `/resume` 可以恢复已有会话；更多操作见[命令与快捷键](https://qirong77.github.io/mica-code/docs/commands/)。
 
-想先在隔离项目中练习？[实战演示](https://qirong77.github.io/mica-code/docs/demos/)从一段有失败测试的代码出发，展示审查、修复、子代理协作和自动化事件处理。
-
 ## 选择你的工作入口
 
 ### 桌面与浏览器
@@ -98,7 +96,7 @@ mica
 <p align="center">
   <img src="./images/app-turn-log.png?v=0f5503ca" width="1100" alt="Mica 执行记录：示例任务中的工具调用、代码修改与测试输出">
 </p>
-<p align="center"><sub>演示使用真实运行时和工具；模型响应由本地脚本生成，用量为演示值。</sub></p>
+<p align="center"><sub>截图使用隔离示例数据；界面、运行时和工具调用来自真实装配。</sub></p>
 
 目前 Release 提供的是预构建 **CLI**；桌面与独立 Web 工作区从源码启动。下面以 macOS / Linux 为例，准备 Git、Bun、Node.js 22+ 和 npm。示例将源码 CLI 安装到独立目录，以便与上面的发布版共存：
 
@@ -132,21 +130,21 @@ MICA_CLI_PATH="$HOME/.local/bin/mica-dev/mica" \
 
 ### 手机与远程访问
 
-设备可以直连开发机时，通过 **Connections** 打开运行时地址并输入访问口令；跨网络时可通过 **Mobile Relay** 插件接入中转机。模型请求、文件操作和命令仍在开发机上执行。
+设备可以直连开发机时，通过 **Connections** 打开运行时地址并输入访问口令；跨网络时可填写已有的 HTTPS 反向代理或隧道地址。模型请求、文件操作和命令仍在开发机上执行。
 
 <details>
   <summary>查看手机布局</summary>
   <p align="center">
     <img src="./images/app-mobile.png?v=1482d98f" width="280" alt="Mica 手机布局：查看示例任务的进度与结果">
   </p>
-  <p align="center"><sub>隔离示例项目与脚本化模型响应，图中用量为演示值。</sub></p>
+  <p align="center"><sub>隔离示例项目与模型响应，图中用量为示例数据。</sub></p>
 </details>
 
-运行时默认监听 `0.0.0.0:8887`；启用完整远程访问前应修改初始口令 `0000`。分享链接也是访问凭据，可调用运行时 API。仅在本机使用时，可按上面的 Web 命令绑定 `127.0.0.1`。连接步骤和访问范围见[远程与手机访问](https://qirong77.github.io/mica-code/docs/remote-access/)。
+运行时默认监听 `0.0.0.0:8787`；启用完整远程访问前应修改初始口令 `0000`。分享链接也是访问凭据，可调用运行时 API。仅在本机使用时，可按上面的 Web 命令绑定 `127.0.0.1`。连接步骤和访问范围见[远程与手机访问](https://qirong77.github.io/mica-code/docs/remote-access/)。
 
 ### 自动化与客户端集成
 
-如需使用 Session Service，在 **设置 → 插件 → mica-server** 填写服务地址和本机名称，再点击 **连接** 验证登记。同一服务内每台机器需要不同的名称；留空地址使用本地 SQLite，不同步旧文件。[插件设置与故障排查](plugins/mica-server/README.md)
+如需使用 Session Service，在 **设置 → 插件 → mica-server** 填写服务地址和本机名称，再点击 **连接** 验证登记。同一服务内每台机器需要不同的名称；留空地址使用本地 SQLite。[插件设置与故障排查](plugins/mica-server/README.md)
 
 配置好模型后，在项目目录运行一次任务，或把结构化事件交给其他程序：
 
@@ -163,7 +161,6 @@ mica app-server
 - **Skills 与项目指令**：将可复用的流程写入 `.mica/skills/<name>/SKILL.md`，将项目约定放在 `AGENT.md` 或 `AGENTS.md`。
 - **MCP 与角色**：连接外部服务与工具，为规划、实现或审查选择合适的工作方式。
 - **插件与会话能力**：管理官方和用户插件，在会话设置中选择工具、Skills 和 MCP；Capabilities 可查看当前会话实际携带的能力与完整提示词，按插件或段落控制注入并编辑正文。部分插件设置可以按会话覆盖。
-- **会话笔记**：笔记随会话保存，需要跨会话保留的约定请写进项目文档。
 
 从[插件与能力管理](https://qirong77.github.io/mica-code/docs/plugins/)或 [Skills、MCP 与角色](https://qirong77.github.io/mica-code/docs/extensions/)开始。
 
@@ -193,5 +190,5 @@ bun run test -- packages/mica-agent/prompt/index.test.ts
 | --- | --- |
 | [设计文档](./docs/README.md) · [共享包索引](./packages/README.md) | 协议、运行时和包的公开入口 |
 | [架构概览](https://qirong77.github.io/mica-code/docs/architecture/) · [交互架构图](https://qirong77.github.io/mica-code/architecture/) | 执行链路、应用边界与源码导航 |
-| [开发记录](./blogs/README.md) · [演示素材复现](./docs/demo-assets.md) | 设计取舍、实现过程与截图方法 |
+| [开发记录](./blogs/README.md) | 设计取舍与实现过程 |
 | [问题反馈](https://github.com/qirong77/mica-code/issues) | Bug 报告、使用问题与改进建议 |

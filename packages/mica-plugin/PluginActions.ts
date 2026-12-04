@@ -1,7 +1,7 @@
 /**
  * 配置页动作。
  *
- * 有些事属于插件、却不属于任何一次会话：注册到中转机、试连一次接口、生成一个访问链接。
+ * 有些事属于插件、却不属于任何一次会话：登记到外部服务、试连一次接口、生成一个访问链接。
  * 这类操作要的是「插件自己那点逻辑 + 一个不需要会话的宿主」，所以它不能挂在会话面板上
  * （`ctx.desktop.panel` 需要常驻会话宿主），也不该由内核替插件实现。
  *
@@ -45,33 +45,33 @@ export type PluginActionInput = {
   values: PluginSettingValues;
 };
 
-export type PluginActionResult = (Partial<OperationOutcome> & {
-  /**
-   * 给动态 `select` 用的候选项（设置项声明了 `optionsAction` 时）。
-   *
-   * 宿主只按 `value` / `label` 画列表，不解释含义；`createAction` 返回时带上 `value`
-   * 表示「建完之后选中这一项」。
-   */
-  options?: PluginActionOption[];
-  /** 动态 `select` 建完之后应该选中的值。 */
-  value?: string;
-  /** 给用户看的一句话（成功或失败都行）。 */
-  message?: string;
-  /** 一条可以点开的地址：注册拿到访问链接这类。 */
-  link?: string;
-  /**
-   * 交给一个新会话去做（`send: false` 时只把提示词放进那个会话的输入框，等用户自己发）。
-   *
-   * 有些动作的下一步只能由 agent 完成：读一堆本机状态、看情况重建产物、失败了换条路再试。
-   * 插件不该把这些步骤硬编码成按钮逻辑，也不该在配置页里假装做完了——声明一段提示词，
-   * 由宿主开一个会话、把话递给用户，之后是人和 agent 的事。
-   */
-  newSession?: PluginNewSession;
-}) | void;
+export type PluginActionResult =
+  | (Partial<OperationOutcome> & {
+      /**
+       * 给动态 `select` 用的候选项（设置项声明了 `optionsAction` 时）。
+       *
+       * 宿主只按 `value` / `label` 画列表，不解释含义；`createAction` 返回时带上 `value`
+       * 表示「建完之后选中这一项」。
+       */
+      options?: PluginActionOption[];
+      /** 动态 `select` 建完之后应该选中的值。 */
+      value?: string;
+      /** 给用户看的一句话（成功或失败都行）。 */
+      message?: string;
+      /** 一条可以点开的地址：注册拿到访问链接这类。 */
+      link?: string;
+      /**
+       * 交给一个新会话去做（`send: false` 时只把提示词放进那个会话的输入框，等用户自己发）。
+       *
+       * 有些动作的下一步只能由 agent 完成：读一堆本机状态、看情况重建产物、失败了换条路再试。
+       * 插件不该把这些步骤硬编码成按钮逻辑，也不该在配置页里假装做完了——声明一段提示词，
+       * 由宿主开一个会话、把话递给用户，之后是人和 agent 的事。
+       */
+      newSession?: PluginNewSession;
+    })
+  | void;
 
-export type PluginActionHandler = (
-  input: PluginActionInput,
-) => PluginActionResult | Promise<PluginActionResult>;
+export type PluginActionHandler = (input: PluginActionInput) => PluginActionResult | Promise<PluginActionResult>;
 
 type RegisteredAction = {
   pluginId: string;
@@ -113,9 +113,7 @@ export class PluginActionRegistry {
   }
 
   keys(pluginId: string): string[] {
-    return [...this.actions.values()]
-      .filter((entry) => entry.pluginId === pluginId)
-      .map((entry) => entry.key);
+    return [...this.actions.values()].filter((entry) => entry.pluginId === pluginId).map((entry) => entry.key);
   }
 
   async run(pluginId: string, key: string, input: PluginActionInput): Promise<PluginActionResult> {

@@ -5,7 +5,7 @@ describe('mcp catalog', () => {
   it('merges user config, session config and connected servers', () => {
     const catalog = buildMcpCatalog({
       configured: { 'sequential-thinking': { command: 'npx', args: ['-y', 'server'] } },
-      // 桌面端按会话生成的内置 server：不在 config.json 里
+      // 桌面端按会话生成的内置 server：不在账号配置里
       extra: {
         'mica-browser': { type: 'http', url: 'http://127.0.0.1:8787/mcp/browser' },
         'mica-terminal': { type: 'http', url: 'http://127.0.0.1:8787/mcp/terminal' },

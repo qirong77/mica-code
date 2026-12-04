@@ -38,7 +38,11 @@ import { capturePluginModelUsageRecorder, createPluginModels } from '../plugins/
 import type { SubagentTaskManager } from '../agents/SubagentTaskManager.js';
 import type { SessionController } from '../session/SessionController.js';
 import { micaSession } from '@packages/mica-session/index.js';
-import { listPluginHistoricalSessions } from '../plugins/pluginSessionHistory.js';
+import {
+  getPluginHistoricalSession,
+  listPluginHistoricalChildren,
+  listPluginHistoricalSessions,
+} from '../plugins/pluginSessionHistory.js';
 import { commandHostToken } from '@packages/mica-builtin-commands/commandHost.js';
 import { createPluginPaths } from '../plugins/pluginPaths.js';
 import {
@@ -191,8 +195,7 @@ export async function startAsSubmit(
  * - user file plugins ($MICA_HOME/plugins) are not scanned.
  *
  * Everything that shapes the agent's capabilities is shared: session_* tools,
- * message queueing, Memory's history guidance, todo_write and
- * the app-notify hooks.
+ * message queueing, todo_write and the app-notify hooks.
  */
 export function createHeadlessPluginHost(options: HeadlessPluginHostOptions): HeadlessPluginHost {
   const { hooks, agent, sessionController, subagentTasks } = options;
@@ -214,7 +217,7 @@ export function createHeadlessPluginHost(options: HeadlessPluginHostOptions): He
   const panels = new micaPlugin.PluginPanelRegistry();
   const sessionMenus = new micaPlugin.PluginSessionMenuRegistry();
   const queue = new micaRuntime.MessageQueueService();
-  // Notices live in the session file's conversationMessages, not in the
+  // Notices live in the persisted session's conversationMessages, not in the
   // provider history: they are display-only and never reach the model.
   const noticeLog = new TurnNoticeLog(() => agent.toConversationMessages());
   let noticesSessionId: string | null = null;
@@ -304,8 +307,8 @@ export function createHeadlessPluginHost(options: HeadlessPluginHostOptions): He
   const builtinPlugins: Array<{ id: string; name: string; required?: boolean; setup: MicaPlugin['setup'] }> = [
     { id: 'runtime.messageQueue', name: 'Message Queue', setup: setupMessageQueue },
     { id: 'session-autonomy', name: 'Session Autonomy', setup: setupSessionAutonomy },
-    // 笔记工具与 prompt 注入在 TUI / app-server / exec 三端必须一致：只注册在一处，
-    // 会出现「桌面端能记、headless 记不了」的不对称。
+    // 内置 prompt 与工具注册在 TUI / app-server / exec 三端必须一致：只注册在一处，
+    // 三端装配必须一致。
     { id: 'builtin.mica-code-app-notify', name: `Built-in ${APP_NAME} App Notify`, setup: setupMicaCodeAppNotify },
   ];
   for (const plugin of builtinPlugins) {
@@ -386,6 +389,9 @@ export function createHeadlessPluginHost(options: HeadlessPluginHostOptions): He
     },
     historicalSessions: {
       listRecent: (historyOptions) => listPluginHistoricalSessions(sessionStore, historyOptions),
+      get: (id) => getPluginHistoricalSession(sessionStore, id),
+      listChildren: (parentSessionId, historyOptions) =>
+        listPluginHistoricalChildren(sessionStore, parentSessionId, historyOptions),
     },
     sessionStateFor: (pluginId) => ({
       get: () => agent.getPluginState(pluginId),
@@ -435,9 +441,7 @@ export function createHeadlessPluginHost(options: HeadlessPluginHostOptions): He
                     conversationMessages: () => getConversationMessages(),
                     ...(hook?.mode ? { mode: hook.mode } : {}),
                     ...(hook?.clearToolResultsOnly ? { clearToolResultsOnly: true } : {}),
-                    ...(hook?.modelAboveTokens !== undefined
-                      ? { modelAboveTokens: hook.modelAboveTokens }
-                      : {}),
+                    ...(hook?.modelAboveTokens !== undefined ? { modelAboveTokens: hook.modelAboveTokens } : {}),
                     ...(hook?.summarize ? { summarize: hook.summarize } : {}),
                     // 插件在「读到那份历史」时决定要压；宿主取到 lease 后先对齐磁盘，
                     // 所以这一次核对看到的就是真要压的那份记录。
@@ -500,14 +504,15 @@ export function createHeadlessPluginHost(options: HeadlessPluginHostOptions): He
       submit() {},
       showMessage() {},
       notice(content, noticeOptions = {}) {
-        const publish = () => runtimeServices.showNotice(content, undefined, {
-          ...(noticeOptions.displayContent !== undefined ? { displayContent: noticeOptions.displayContent } : {}),
-          ...(noticeOptions.variant ? { variant: noticeOptions.variant } : {}),
-          ...(noticeOptions.command ? { command: noticeOptions.command } : {}),
-          ...(noticeOptions.surface ? { surface: noticeOptions.surface } : {}),
-          ...(noticeOptions.status ? { status: noticeOptions.status } : {}),
-          ...(noticeOptions.replace ? { replace: true } : {}),
-        });
+        const publish = () =>
+          runtimeServices.showNotice(content, undefined, {
+            ...(noticeOptions.displayContent !== undefined ? { displayContent: noticeOptions.displayContent } : {}),
+            ...(noticeOptions.variant ? { variant: noticeOptions.variant } : {}),
+            ...(noticeOptions.command ? { command: noticeOptions.command } : {}),
+            ...(noticeOptions.surface ? { surface: noticeOptions.surface } : {}),
+            ...(noticeOptions.status ? { status: noticeOptions.status } : {}),
+            ...(noticeOptions.replace ? { replace: true } : {}),
+          });
         if (!options.runIdleTask) return publish();
         const written = sessionController.withCurrentWriteLease((acquired) => {
           if (acquired) {

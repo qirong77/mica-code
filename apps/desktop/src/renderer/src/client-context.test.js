@@ -4,16 +4,18 @@ import { createClientContextApi } from './client-context.js'
 function fixture() {
   const calls = []
   const bridge = Object.fromEntries(
-    ['context', 'readData', 'writeData', 'probe', 'open', 'openWindow', 'local'].map((operation) => [
-      operation,
-      async (...args) => {
-        calls.push([operation, ...args])
-        return {
-          ok: true,
-          result: operation === 'writeData' ? { ok: false, conflict: true } : null
+    ['context', 'readData', 'writeData', 'probe', 'open', 'openWindow', 'local'].map(
+      (operation) => [
+        operation,
+        async (...args) => {
+          calls.push([operation, ...args])
+          return {
+            ok: true,
+            result: operation === 'writeData' ? { ok: false, conflict: true } : null
+          }
         }
-      }
-    ])
+      ]
+    )
   )
   return { calls, bridge, api: createClientContextApi('bookmarks', { bridge }) }
 }
@@ -36,15 +38,15 @@ describe('native client context API', () => {
     ])
   })
 
-  test('Local uses the native bridge without fetching, and relay targets retain their token', async () => {
+  test('Local uses the native bridge without fetching, and remote URLs keep their query', async () => {
     const { api, calls } = fixture()
     await api.local()
-    await api.open('https://relay.example/?t=machine-b&session=two')
-    await api.openWindow('https://relay.example/?t=machine-b&session=two')
+    await api.open('https://remote.example/?session=two')
+    await api.openWindow('https://remote.example/?session=two')
     expect(calls).toEqual([
       ['local'],
-      ['open', 'https://relay.example/?t=machine-b&session=two'],
-      ['openWindow', 'https://relay.example/?t=machine-b&session=two']
+      ['open', 'https://remote.example/?session=two'],
+      ['openWindow', 'https://remote.example/?session=two']
     ])
   })
 

@@ -81,7 +81,7 @@ export function createCapabilitiesCommand(
         try {
           agent.setCapabilities?.(next);
           selectionAtom.set(cloneCapabilitySelection(next));
-          // 草稿会话还没有 id：首轮保存会带上这份选择，这里不凭空造一个空会话文件。
+          // 草稿会话还没有 id：首轮保存会带上这份选择，这里不凭空造一个空会话快照。
           if (sessionController.getCurrentSessionId?.()) {
             sessionController.saveCurrent({ allowEmpty: true });
           }

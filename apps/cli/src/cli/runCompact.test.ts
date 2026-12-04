@@ -109,10 +109,12 @@ beforeEach(() => {
     }),
   };
   mocks.sessionController = {
-    acquireTurnLease: vi.fn(() => ({ release: vi.fn() })),
-    resume: vi.fn(() => ({ ok: true, session: { cwd: '/tmp' } })),
+    acquireRuntimeLease: vi.fn(async () => ({ release: vi.fn() })),
+    releaseRuntimeLease: vi.fn(async (lease: { release: () => void }) => lease.release()),
+    resumeAsync: vi.fn(async () => ({ ok: true, session: { cwd: '/tmp' } })),
     getCurrentSessionId: vi.fn(() => 'session-1'),
-    saveCurrent: vi.fn(() => true),
+    saveCurrentAsync: vi.fn(async () => true),
+    recordAccountReceipt: vi.fn(async () => undefined),
   };
   mocks.compact.mockImplementation(async (input) => {
     await input.summarize('transcript', 'prompt');
@@ -123,8 +125,8 @@ beforeEach(() => {
 describe('runCompact', () => {
   it('does not publish success if the save is refused, and releases the session lease', async () => {
     const release = vi.fn();
-    mocks.sessionController.acquireTurnLease.mockReturnValue({ release });
-    mocks.sessionController.saveCurrent.mockReturnValue(false);
+    mocks.sessionController.acquireRuntimeLease.mockResolvedValue({ release });
+    mocks.sessionController.saveCurrentAsync.mockResolvedValue(false);
     mocks.compact.mockResolvedValue(compactResult);
     const result = await runCompact({ sessionId: 'session-1', toolResultsOnly: true });
     expect(result).toMatchObject({ ok: false, code: 'error' });
@@ -159,7 +161,7 @@ describe('runCompact', () => {
       expect.objectContaining({ messages: compactResult.messages, subagentUsageHistory: expect.any(Array),
         displayUsage: expect.objectContaining({ totalTokens: result.afterTokenEstimate }) }),
     );
-    expect(mocks.sessionController.saveCurrent).toHaveBeenCalledTimes(1);
+    expect(mocks.sessionController.saveCurrentAsync).toHaveBeenCalledTimes(1);
   });
 
   it('records query failures as failed while retaining usage', async () => {
@@ -182,7 +184,7 @@ describe('runCompact', () => {
       expect.objectContaining({ status: 'failed', requests: [expect.objectContaining({ usageId: 'summary-usage' })] }),
     );
     expect(mocks.agent.loadSnapshot).not.toHaveBeenCalled();
-    expect(mocks.sessionController.saveCurrent).not.toHaveBeenCalled();
+    expect(mocks.sessionController.saveCurrentAsync).not.toHaveBeenCalled();
   });
 
   it('passes abort to the query and does not apply or save compacted history', async () => {
@@ -223,6 +225,6 @@ describe('runCompact', () => {
       expect.objectContaining({ status: 'killed', requests: [expect.objectContaining({ usageId: 'summary-usage' })] }),
     );
     expect(mocks.agent.loadSnapshot).not.toHaveBeenCalled();
-    expect(mocks.sessionController.saveCurrent).not.toHaveBeenCalled();
+    expect(mocks.sessionController.saveCurrentAsync).not.toHaveBeenCalled();
   });
 });

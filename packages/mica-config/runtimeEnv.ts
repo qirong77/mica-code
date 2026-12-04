@@ -10,7 +10,7 @@ export const runtimeEnv = readRuntimeEnvConfig();
 /**
  * 从环境变量读取运行时调参配置。
  *
- * 这些配置只影响当前进程的 UI 节流、日志展示和文本截断策略，不写入 config.json。
+ * 这些配置只影响当前进程的 UI 节流、日志展示和文本截断策略，不写入账号配置文档。
  */
 export function readRuntimeEnvConfig(env: RuntimeEnvSource = process.env) {
   return {

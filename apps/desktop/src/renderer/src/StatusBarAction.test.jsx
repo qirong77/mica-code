@@ -13,11 +13,16 @@ function click({ detail = 1, collapsed = true, contains = true } = {}) {
     onClick: () => calls.push('open'),
     children: '/project/mica'
   })
-  const selection = {
-    isCollapsed: collapsed,
-    containsNode: (node, partial) => node === target && partial && contains
+  const target = {
+    ownerDocument: {
+      defaultView: {
+        getSelection: () => ({
+          isCollapsed: collapsed,
+          containsNode: (node, partial) => node === target && partial && contains
+        })
+      }
+    }
   }
-  const target = { ownerDocument: { defaultView: { getSelection: () => selection } } }
   tree.props.onClick({ detail, currentTarget: target })
   return { tree, calls, ref }
 }

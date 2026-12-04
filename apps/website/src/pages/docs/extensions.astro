@@ -70,7 +70,7 @@ const roleExample = `你是一名代码审查者。
           <td>MCP</td>
           <td>文档检索、数据库或团队服务提供的工具。</td>
           <td>
-            <code>config.json</code> 中的 <code>mcpServers</code>。
+            配置页的 MCP 列表，或统一配置文档中的 <code>mcpServers</code>。
           </td>
         </tr>
         <tr>
@@ -142,8 +142,8 @@ const roleExample = `你是一名代码审查者。
 
   <h2>连接 MCP 工具</h2>
   <p>
-    MCP 用于连接提供工具的外部服务。在 <code>~/.mica/config.json</code> 或 <code>$MICA_HOME/config.json</code> 中添加{' '}
-    <code>mcpServers</code>，保留已有 provider 与其他字段。 服务器名称由你定义，Mica 会在启动时连接并发现工具。
+    MCP 用于连接提供工具的外部服务。在配置页的 MCP 列表中添加或通过统一配置文档维护
+    <code>mcpServers</code>。服务器名称由你定义，Mica 会在启动时连接并发现工具。
   </p>
 
   <h3>本地进程：stdio</h3>
@@ -217,7 +217,7 @@ const roleExample = `你是一名代码审查者。
   </p>
   <p>
     项目指令保持简短稳定；专项长流程放进 Skill，个人工作风格放进角色，跨会话的约定写进项目指令与文档。
-    长任务中的笔记、压缩和协作安排见 <a href={`${base}docs/workflows/`}>日常开发流程</a>；终端操作参考见{' '}
+    长任务中的压缩和协作安排见 <a href={`${base}docs/workflows/`}>日常开发流程</a>；终端操作参考见{' '}
     <a href={`${base}docs/commands/`}>命令与快捷键</a>。
   </p>
 </DocLayout>

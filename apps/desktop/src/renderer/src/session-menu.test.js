@@ -3,7 +3,6 @@ import {
   draftMenuItems,
   renameTargetOf,
   sessionMenuItems,
-  sessionDragText,
   withExtraMenuItems
 } from './session-menu'
 

@@ -31,12 +31,12 @@ describe('pickPluginAttention', () => {
 
   it('carries the plugin id, text and tone through', () => {
     const picked = pickPluginAttention([
-      enabled('mobile-relay', { text: ' 手机端页面落后 ', tone: 'error', action: 'sync-page' })
+      enabled('sample-plugin', { text: ' 页面产物落后 ', tone: 'error', action: 'sync-page' })
     ])
     expect(picked).toEqual({
-      pluginId: 'mobile-relay',
-      pluginName: 'mobile-relay',
-      text: '手机端页面落后',
+      pluginId: 'sample-plugin',
+      pluginName: 'sample-plugin',
+      text: '页面产物落后',
       tone: 'error'
     })
   })
@@ -51,18 +51,20 @@ describe('pickPluginAttention', () => {
   })
 
   // 同一对版本只点一次：点开过的那条（记在本地，按插件 + 文案去重）不再点亮侧栏。
-  // 文案里带着版本号，所以本机重新构建 / 中转机换了一份时是另一条提示，会重新出现。
+  // 文案里带着版本号，所以外部资源换了一份时是另一条提示，会重新出现。
   it('skips the one the user already opened', () => {
     const plugins = [
-      enabled('mobile-relay', { text: '手机端页面落后（本机 a，中转机 b）', tone: 'warn' }),
+      enabled('sample-plugin', { text: '页面产物落后（本机 a，远端 b）', tone: 'warn' }),
       enabled('other', { text: '另一件事', tone: 'warn' })
     ]
-    const seen = [attentionFingerprint({ pluginId: 'mobile-relay', text: '手机端页面落后（本机 a，中转机 b）' })]
+    const seen = [
+      attentionFingerprint({ pluginId: 'sample-plugin', text: '页面产物落后（本机 a，远端 b）' })
+    ]
 
     expect(pickPluginAttention(plugins, seen)?.pluginId).toBe('other')
-    expect(pickPluginAttention(plugins, ['mobile-relay:手机端页面落后（本机 a，中转机 c）'])?.pluginId).toBe(
-      'mobile-relay'
-    )
+    expect(
+      pickPluginAttention(plugins, ['sample-plugin:页面产物落后（本机 a，远端 c）'])?.pluginId
+    ).toBe('sample-plugin')
   })
 
   it('fingerprints only complete attentions', () => {

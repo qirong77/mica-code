@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test'
 import { resolveModelProtocol, resolveProviderProtocol } from './chat-protocol'
 
-// providers 结构对应 ~/.mica/config.json 的 providers 数组子集。
+// providers 结构对应 settings://config 的 providers 数组子集。
 const providers = [
   { id: 'krill', protocol: 'openai_responses' },
   { id: 'krill-prod', protocol: 'openai_chat_completions' },

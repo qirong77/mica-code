@@ -20,7 +20,7 @@ export type ModelEffortRule = Partial<Record<ProviderProtocol, ModelRequestPatch
 
 export interface ProviderDefinition {
   id: string;
-  /** Disabled providers remain in config.json but cannot be selected or used for requests. */
+  /** Disabled providers remain in the config document but cannot be selected or used. */
   disabled?: boolean;
   api_base: string;
   api_key?: string;
@@ -99,7 +99,7 @@ export function providerSupportsModel(provider: ProviderDefinition, model: strin
   return provider.models.includes(model);
 }
 
-/** A provider is usable unless it is explicitly disabled in config.json. */
+/** A provider is usable unless it is explicitly disabled in the config document. */
 export function isProviderEnabled(provider: Pick<ProviderDefinition, 'disabled'>): boolean {
   return provider.disabled !== true;
 }

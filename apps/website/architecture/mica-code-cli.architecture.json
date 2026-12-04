@@ -10,35 +10,19 @@
       {
         "id": "turn-path",
         "label": "一次 turn 的主路径",
-        "focus": [
-          "tui",
-          "runtime",
-          "agent",
-          "llm"
-        ],
+        "focus": ["tui", "runtime", "agent", "llm"],
         "note": "输入经命令分发与 turn loop 进入 agent，再由 provider adapter 发出流式请求。"
       },
       {
         "id": "capabilities",
         "label": "工具、插件与 MCP",
-        "focus": [
-          "agent",
-          "tools",
-          "plugins",
-          "mcp",
-          "mcpsrv"
-        ],
+        "focus": ["agent", "tools", "plugins", "mcp", "mcpsrv"],
         "note": "插件与 MCP 都把能力注册进唯一的工具 registry，agent 只面向 registry。"
       },
       {
         "id": "headless",
         "label": "Headless 与桌面端",
-        "focus": [
-          "desktopapp",
-          "headless",
-          "runtime",
-          "localstate"
-        ],
+        "focus": ["desktopapp", "headless", "runtime", "localstate"],
         "note": "app-server 复用同一条 turn loop，会话落盘由 turn lease 仲裁单写者。"
       }
     ]
@@ -49,179 +33,100 @@
       "type": "frontend",
       "label": "mica-code-app",
       "sublabel": "Web / Electron",
-      "pos": [
-        40,
-        70
-      ],
-      "size": [
-        170,
-        64
-      ]
+      "pos": [40, 70],
+      "size": [170, 64]
     },
     {
       "id": "headless",
       "type": "backend",
       "label": "Headless 执行",
       "sublabel": "exec · app-server",
-      "pos": [
-        320,
-        70
-      ],
-      "size": [
-        180,
-        64
-      ]
+      "pos": [320, 70],
+      "size": [180, 64]
     },
     {
       "id": "tui",
       "type": "frontend",
       "label": "终端 TUI",
       "sublabel": "Ink · mica-ui",
-      "pos": [
-        40,
-        270
-      ],
-      "size": [
-        170,
-        64
-      ]
+      "pos": [40, 270],
+      "size": [170, 64]
     },
     {
       "id": "runtime",
       "type": "backend",
       "label": "运行时核心",
       "sublabel": "apps/cli · turn loop",
-      "pos": [
-        320,
-        270
-      ],
-      "size": [
-        180,
-        64
-      ]
+      "pos": [320, 270],
+      "size": [180, 64]
     },
     {
       "id": "agent",
       "type": "backend",
       "label": "mica-agent",
       "sublabel": "prompt · provider adapter",
-      "pos": [
-        600,
-        270
-      ],
-      "size": [
-        180,
-        64
-      ]
+      "pos": [600, 270],
+      "size": [180, 64]
     },
     {
       "id": "llm",
       "type": "external",
       "label": "LLM API",
       "sublabel": "chat / responses",
-      "pos": [
-        1150,
-        270
-      ],
-      "size": [
-        170,
-        64
-      ]
+      "pos": [1150, 270],
+      "size": [170, 64]
     },
     {
       "id": "localstate",
       "type": "database",
       "label": "本地状态",
-      "sublabel": "$MICA_HOME · sessions",
-      "pos": [
-        40,
-        470
-      ],
-      "size": [
-        170,
-        64
-      ]
+      "sublabel": "$MICA_HOME · session.sqlite3",
+      "pos": [40, 470],
+      "size": [170, 64]
     },
     {
       "id": "plugins",
       "type": "backend",
       "label": "内置插件 / 命令",
       "sublabel": "hooks · 命令 · 工具",
-      "pos": [
-        320,
-        470
-      ],
-      "size": [
-        180,
-        64
-      ]
+      "pos": [320, 470],
+      "size": [180, 64]
     },
     {
       "id": "tools",
       "type": "backend",
       "label": "mica-tools",
       "sublabel": "唯一工具 registry",
-      "pos": [
-        600,
-        470
-      ],
-      "size": [
-        180,
-        64
-      ]
+      "pos": [600, 470],
+      "size": [180, 64]
     },
     {
       "id": "mcp",
       "type": "backend",
       "label": "mica-mcp",
       "sublabel": "MCP 生命周期",
-      "pos": [
-        880,
-        470
-      ],
-      "size": [
-        180,
-        64
-      ]
+      "pos": [880, 470],
+      "size": [180, 64]
     },
     {
       "id": "mcpsrv",
       "type": "external",
       "label": "MCP Servers",
       "sublabel": "远端工具",
-      "pos": [
-        1150,
-        470
-      ],
-      "size": [
-        170,
-        64
-      ]
+      "pos": [1150, 470],
+      "size": [170, 64]
     }
   ],
   "boundaries": [
     {
       "kind": "region",
       "label": "本机进程（Bun 运行时）",
-      "wraps": [
-        "desktopapp",
-        "headless",
-        "tui",
-        "runtime",
-        "agent",
-        "localstate",
-        "plugins",
-        "tools",
-        "mcp"
-      ]
+      "wraps": ["desktopapp", "headless", "tui", "runtime", "agent", "localstate", "plugins", "tools", "mcp"]
     },
     {
       "kind": "region",
       "label": "外部依赖（网络）",
-      "wraps": [
-        "llm",
-        "mcpsrv"
-      ]
+      "wraps": ["llm", "mcpsrv"]
     }
   ],
   "connections": [
@@ -240,10 +145,7 @@
       "label": "同一 turn loop",
       "fromSide": "bottom",
       "toSide": "top",
-      "labelAt": [
-        410,
-        202
-      ]
+      "labelAt": [410, 202]
     },
     {
       "id": "tui-to-runtime",
@@ -279,10 +181,7 @@
       "label": "工具调用",
       "fromSide": "bottom",
       "toSide": "top",
-      "labelAt": [
-        690,
-        402
-      ]
+      "labelAt": [690, 402]
     },
     {
       "id": "plugins-to-tools",
@@ -299,10 +198,7 @@
       "label": "snapshot · turn lease",
       "fromSide": "bottom",
       "toSide": "top",
-      "labelAt": [
-        260,
-        402
-      ]
+      "labelAt": [260, 402]
     },
     {
       "id": "mcp-to-tools",
@@ -336,7 +232,7 @@
       "title": "Turn loop 与本地状态",
       "items": [
         "请求级重试 10 次（2/4/8/16s 后封顶 30s），只重发当前请求，不重放已执行的工具",
-        "会话 JSON + turn lease 单写者，$MICA_HOME 收拢 config / sessions / cache"
+        "SessionController 经统一数据协议选择本地 SQLite 或 Session Service；租约与 revision 由同一层管理"
       ]
     },
     {

@@ -13,7 +13,7 @@
 
 远程服务器上跑的是本仓库 `apps/session-service` 的部署副本，部署方式与连接方式见第 3 节。
 
-**另一个仓库 `qirong-application` 放的是插件用到的服务端**（只读看板 `apps/mica-server`、旧的 `apps/mica-cloud-server` 等）。两边只通过 HTTP 契约和约定的数据目录打交道：
+**另一个仓库 `qirong-application` 放的是只读看板 `apps/mica-server`。** 两边只通过 HTTP 契约和约定的数据目录打交道：
 
 - 看板读 `/var/lib/mica-session-service/data`、探 `127.0.0.1:9877/health`，走 `mica-server-api` 自己的前缀；
 - 本仓库不 import 对方源码、不拼对方仓库路径，对方也不 import 本仓库代码；
@@ -31,7 +31,7 @@
 - 搜索用 `rg`，默认排除 `temp/`、`.backups/`、`node_modules/`、`dist/`、`out/`。
 - 验证只跑到「与改动最接近」为止：针对性单测 + `bun run typecheck`。不跑全量测试、全量 lint 与真实子进程 E2E，除非用户要发布或明确要求（尺度见 `agent/build.md`）。
 - 临时复现用隔离的 `MICA_HOME`；起桌面实例还要独立 `MICA_DESKTOP_USER_DATA`、`MICA_DESKTOP_PORT` 与 `--user-data-dir`。
-- 界面探针要反复看就放 `apps/desktop/.probe/<名字>/`，纳入 git、附运行方式；一次性的探针、复现脚本与临时测试统一放 gitignore 的 `temp/` 下，不落到仓库其它位置，用完即删，交付前 `git status --short` 确认无残留。
+- 不维护独立的界面探针、演示页或样例入口；临时复现脚本只放 gitignore 的 `temp/`，用完删除。界面验证直接使用真实页面装配、隔离运行时与隔离数据，交付前 `git status --short` 确认无残留。
 - 用户要求构建时按 `agent/build.md` 的命令做：构建只产出新产物，不会让运行中的实例自我重载；什么时候重启由用户自己决定。
 - 产品能力优先做成插件：内核里不出现具体插件名词，插件也不靠改别人的数据伪造界面。
 - 插件系统本身仍在迭代：现有 `PluginContext` 承载不了时先重构能力面，再在新机制上实现；不为单个插件在宿主里写死分支（见 `agent/plugins.md`）。
@@ -41,17 +41,17 @@
 
 ## 2. 模块路由
 
-| 文件                    | 改这些之前读它                                                                                    |
-| ----------------------- | ------------------------------------------------------------------------------------------------- |
-| `agent/architecture.md` | 代码地图、包职责、跨包依赖、新包或新 app                                                          |
-| `agent/cli-runtime.md`  | CLI 启动、turn 循环与队列、重试与中止、provider adapter、prompt 拼装、模型档位                    |
-| `agent/storage.md`      | 配置、会话快照字段、索引、turn lock、任何持久化形态                                               |
-| `agent/headless.md`     | `mica app-server`、Codex 协议与 `mica/*` 通知、headless turn                                      |
-| `agent/plugins.md`      | 插件系统与能力面、清单驱动的界面、命令、工具、MCP、skills、数据迁移                               |
-| `agent/agents.md`       | 子代理、压缩、运行观察                                                                            |
-| `agent/desktop.md`      | 桌面端三层边界、对话与输入、统计、文件 / Git / 侧栏、受控浏览器与终端、日志与性能                |
-| `agent/ui.md`           | Ink 组件、配置页、共享控件、主题、移动端与界面审查清单                                            |
-| `agent/build.md`        | 构建与发布命令、测试项目、验证尺度、对外文档                                                      |
+| 文件                    | 改这些之前读它                                                                    |
+| ----------------------- | --------------------------------------------------------------------------------- |
+| `agent/architecture.md` | 代码地图、包职责、跨包依赖、新包或新 app                                          |
+| `agent/cli-runtime.md`  | CLI 启动、turn 循环与队列、重试与中止、provider adapter、prompt 拼装、模型档位    |
+| `agent/storage.md`      | 配置、会话快照字段、索引、turn lock、任何持久化形态                               |
+| `agent/headless.md`     | `mica app-server`、Codex 协议与 `mica/*` 通知、headless turn                      |
+| `agent/plugins.md`      | 插件系统与能力面、清单驱动的界面、命令、工具、MCP 与 skills                       |
+| `agent/agents.md`       | 子代理、压缩、运行观察                                                            |
+| `agent/desktop.md`      | 桌面端三层边界、对话与输入、统计、文件 / Git / 侧栏、受控浏览器与终端、日志与性能 |
+| `agent/ui.md`           | Ink 组件、配置页、共享控件、主题、移动端与界面审查清单                            |
+| `agent/build.md`        | 构建与发布命令、测试项目、验证尺度、对外文档                                      |
 
 ## 3. 云服务（Session Service）
 
@@ -83,16 +83,16 @@ objects/<前两位>/<sha256>   明文对象文件（图片、大工具结果、�
 
 ### 3.3 远程服务器
 
-| 项目 | 值 |
-| --- | --- |
-| 主机 | `123.56.109.230` |
+| 项目         | 值                                                                                                                                                                       |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 主机         | `123.56.109.230`                                                                                                                                                         |
 | 运维脚本接口 | `POST http://123.56.109.230:9100/shell/script`，body `{"script":"...","cwd":"/opt/...","timeout":20000,"shell":"/bin/bash"}`，返回 `{ok, data:{stdout,stderr,exitCode}}` |
-| 部署目录 | `/opt/mica-session-service/app`（`apps/session-service` 与 `docs` 的副本，不是 git 仓库） |
-| 运行时 | `/opt/mica-session-service/bin/bun` |
-| 服务单元 | `mica-session-service.service`（`User=mica-session`，`Restart=on-failure`，`UMask=0077`） |
-| 监听 | `127.0.0.1:9877`（只回环，未做公网反向代理） |
-| 数据 | `DATA_ROOT=/var/lib/mica-session-service/data`，`USER_ID=default-user` |
-| 鉴权 | 单元里没有设置 `MICA_SESSION_SERVICE_TOKEN`，服务只在回环可用 |
+| 部署目录     | `/opt/mica-session-service/app`（`apps/session-service` 与 `docs` 的副本，不是 git 仓库）                                                                                |
+| 运行时       | `/opt/mica-session-service/bin/bun`                                                                                                                                      |
+| 服务单元     | `mica-session-service.service`（`User=mica-session`，`Restart=on-failure`，`UMask=0077`）                                                                                |
+| 监听         | `127.0.0.1:9877`；公网经 Nginx 的 `/sessions/` 反向代理，不直接暴露内部端口                                                                                              |
+| 数据         | `DATA_ROOT=/var/lib/mica-session-service/data`，`USER_ID=default-user`                                                                                                   |
+| 鉴权         | 单元里没有设置 `MICA_SESSION_SERVICE_TOKEN`；公网 `/sessions/` 目前没有应用层认证，必须依赖外部访问控制，不能把该路由视为安全边界                                        |
 
 运维脚本接口本身没有鉴权，只当运维通道用：不要在里面贴 API key、会话正文或 token。
 
@@ -125,6 +125,6 @@ objects/<前两位>/<sha256>   明文对象文件（图片、大工具结果、�
 - **写入要带租约与 revision**：正文写入要求 `leaseId` + `expectedRevision`；冲突返回 409，不合并、不覆盖。
 - **每种模式只有一个事实来源**：本地会话存在 `$MICA_HOME/session.sqlite3`；云模式只从服务恢复，不写本地会话副本。配置与提示词控制用同一套 key/revision 语义，本地落在 `$MICA_HOME/settings.sqlite3`，云端落在 `app_settings`；配置页展示的位置是 `settings://config`。
 - **不为旧形态留兼容**：改了表结构、字段或目录布局就直接改，旧数据报"不再支持"，不写迁移分支。
-- **数据库保持可移植**：显式 UUID/ULID、毫秒时间戳、JSON 存 TEXT、事务与 CAS 封装在 Repository；SQLite 只是当前 adapter，PostgreSQL 是下一个 adapter，不是已支持后端。
+- **数据库边界明确**：服务端唯一支持的数据库是每用户一个 SQLite；显式 ID、毫秒时间戳、事务与 CAS 封装在 Repository，HTTP/API/domain 不直接依赖 `bun:sqlite`。
 
 同一件事的约束只写在一个模块里，本文件不复制正文——两处都写必然漂移。独立端口、UI 调试步骤与验证证据统一维护在 `agent/build.md`，桌面运行时的架构事实仍维护在 `agent/desktop.md`。

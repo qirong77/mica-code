@@ -1,6 +1,6 @@
 import { builtinModules } from 'node:module'
 import { resolve } from 'node:path'
-import { build, defineConfig } from 'vite'
+import { defineConfig } from 'vite'
 
 /**
  * HTTP 服务端构建：把 src/server 入口连同 src/main 下的业务模块打成一个 Node ESM 包，
@@ -11,21 +11,7 @@ import { build, defineConfig } from 'vite'
  */
 const external = [...builtinModules, ...builtinModules.map((name) => `node:${name}`), 'node-pty']
 
-// Node workers in packaged Electron cannot depend on loading a module from inside app.asar.
-// Bundle the same projection used by source-mode workers into the server as an inline script.
-export async function sessionReaderWorkerSource() {
-  const bundle = await build({
-    configFile: false, logLevel: 'silent', ssr: { noExternal: true },
-    build: {
-      ssr: resolve('src/host/session-reader-worker.mjs'), write: false, target: 'node20',
-      rollupOptions: { external, output: { format: 'cjs' } }
-    }
-  })
-  return bundle.output[0].code
-}
-
-export default defineConfig(async () => ({
-  define: { __MICA_SESSION_READER_WORKER__: JSON.stringify(await sessionReaderWorkerSource()) },
+export default defineConfig(() => ({
   plugins: [
     {
       name: 'text-import',

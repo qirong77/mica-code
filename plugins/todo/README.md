@@ -12,7 +12,7 @@
 - 正常结束后面板收起，新一轮开始时清除旧计划。中断或失败后保留最近清单并展示
   （`in_progress` 按 `pending` 呈现），下一轮的请求附带中断前完整状态，即使工具批次
   尚未写入对话历史也能继续。用户隐藏面板的选择仍然生效。
-- 进度落盘在插件的 session state 中（本地随 session JSON、云模式随 Session Service 的
+- 进度落盘在插件的 session state 中（本地随 SQLite 会话快照、云模式随 Session Service 的
   `plugin_data` 行），按会话与轮次校验，所以关掉应用、恢复会话之后仍然知道上次做到哪一步。注入用一条 `system` 消息，
   不改用户消息、也不写进 `conversationMessages`；`mica exec` 不落盘。
 - 全部完成时在运行中仍显示（收成一行 `all done`），收起由轮次结束负责，不由「做完了」负责。

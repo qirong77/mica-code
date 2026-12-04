@@ -53,6 +53,12 @@ vi.mock('@packages/mica-config/index.js', async (importOriginal) => {
         return configState;
       },
       assertValid: () => {},
+      readCapabilityDefaults: () => ({
+        version: 1,
+        disabledSkills: [],
+        disabledTools: [],
+        disabledMcpServers: [],
+      }),
       getModelRule: () => ({ contextSize: 1000 }),
     },
   };
@@ -68,6 +74,16 @@ vi.mock('@packages/mica-agent/index.js', async (importOriginal) => {
     },
   };
 });
+
+vi.mock('@packages/mica-config/promptControls.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@packages/mica-config/promptControls.js')>()),
+  // 这个文件验证 Agent 运行状态，不重复覆盖 prompt-controls 的持久化测试。
+  readPromptControls: () => ({
+    version: 1,
+    disabledPlugins: [],
+    sections: {},
+  }),
+}));
 
 describe('AgentRuntime tool status', () => {
   beforeEach(() => {

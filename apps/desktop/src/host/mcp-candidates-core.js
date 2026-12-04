@@ -62,10 +62,10 @@ export function builtinMcpCandidates(env = process.env) {
 }
 
 /** 按名字排序的候选；配置文档里没有 `mcpServers` 时只有内置与插件那几项。 */
-export function listMcpCandidates() {
+export function listMcpCandidates(document = configDocument()) {
   const builtin = [...builtinMcpCandidates(), ...pluginMcpCandidates(process.env[CONTROL_ORIGIN_ENV])]
   const builtinNames = new Set(builtin.map((server) => server.name))
-  const configured = configDocument().mcpServers ?? {}
+  const configured = document.mcpServers ?? {}
   if (!configured || typeof configured !== 'object' || Array.isArray(configured)) return builtin.sort(byName)
 
   // 同名时内置的赢：运行时挂在会话上的那份带 owner 头，用户手抄一份也不会更准。

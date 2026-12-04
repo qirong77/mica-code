@@ -14,7 +14,7 @@ import { installSessionWriteTracking } from './sessionWriteTracking.js';
 export function buildConcurrencyNotice(deps: SessionPeerDeps): string {
   const snapshot = readPeerSnapshot(deps);
   if (snapshot.sameCwd.length === 0) return '';
-  const peers = snapshot.sameCwd.map((lock) => formatSameCwdPeer(lock)).join('\n');
+  const peers = snapshot.sameCwd.map((lease) => formatSameCwdPeer(lease)).join('\n');
   return `# 并发会话（同一工作目录）
 
 这个工作目录上还有 ${snapshot.sameCwd.length} 个 Mica 会话正在跑：

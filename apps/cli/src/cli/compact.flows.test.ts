@@ -4,19 +4,24 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
+import {
+  localSessionDatabasePath,
+  micaSession,
+  type PersistedSession,
+} from '@packages/mica-session/index.js';
 
 /**
  * End-to-end tests for `mica compact --prune-only` (headless session compaction).
  *
  * Unlike the full compact flow (which calls the model to summarize), prune-only
  * mode only trims tool arguments, media, and base64 payloads in-place — no
- * provider request is needed. These tests manually create session JSON files
- * with known content, run `mica compact --prune-only --session <id>`, and verify
- * the result on disk.
+ * provider request is needed. These tests seed the local session database with
+ * known content, run `mica compact --prune-only --session <id>`, and verify the
+ * persisted result.
  *
  * Runs on every `bun run test` (CI includes bun). MICA_BIN overrides the bun
  * invocation, e.g. point it at a built `dist/mica` binary.
@@ -73,7 +78,6 @@ function makeHome(tag: string): string {
       ],
     },
   });
-  mkdirSync(join(home, 'sessions'), { recursive: true });
   currentMock().homes.push(home);
   return home;
 }
@@ -150,14 +154,16 @@ async function stopMockContext(context: MockContext): Promise<void> {
   for (const home of context.homes) rmSync(home, { recursive: true, force: true });
 }
 
-/** Write a session JSON file into `<home>/sessions/<id>.json`. */
-function writeSession(home: string, sessionId: string, session: Record<string, unknown>): void {
-  writeFileSync(join(home, 'sessions', `${sessionId}.json`), JSON.stringify(session, null, 2));
+/** Persist one session through the local data protocol. */
+function writeSession(home: string, _sessionId: string, session: Record<string, unknown>): void {
+  new micaSession.SessionStore(localSessionDatabasePath(home)).save(session as unknown as PersistedSession);
 }
 
-/** Read a session JSON file from `<home>/sessions/<id>.json`. */
+/** Read one session through the local data protocol. */
 function readSession(home: string, sessionId: string): Record<string, unknown> {
-  return JSON.parse(readFileSync(join(home, 'sessions', `${sessionId}.json`), 'utf8'));
+  const session = new micaSession.SessionStore(localSessionDatabasePath(home)).load(sessionId);
+  if (!session) throw new Error(`Missing session ${sessionId}`);
+  return session as unknown as Record<string, unknown>;
 }
 
 // ── pi 消息夹具 ────────────────────────────────────────────────────────────
@@ -535,10 +541,9 @@ suite('mica compact --tool-results-only flows', () => {
     expect(parsedFirst.mediaItemsReplaced).toBe(1);
     expect(parsedFirst.afterCount).toBe(parsedFirst.beforeCount);
 
-    const raw = readFileSync(join(home, 'sessions', `${sessionId}.json`), 'utf8');
     // 粘贴图常驻的 base64 必须真的从落盘历史里消失，否则每个请求都要重发这几十万字符。
-    expect(raw).not.toContain(imageBase64);
     const after = readSession(home, sessionId);
+    expect(JSON.stringify(after)).not.toContain(imageBase64);
     const messages = (after.snapshot as Record<string, unknown[]>).messages as Array<Record<string, unknown>>;
     expect(messages.length).toBe(2);
     expect(JSON.stringify(messages[0])).toContain('[Image](~/.mica/images/shot.png)');

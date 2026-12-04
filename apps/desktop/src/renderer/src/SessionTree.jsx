@@ -27,7 +27,6 @@ import { activeTimeLabel, relativeTimeShort } from './relative-time'
 import Collapse from './Collapse'
 import { collectGroupStates, liveSessionRowState, mergeRowStates } from './session-state'
 import { sessionSourceAppearance } from './session-source'
-import { SessionSyncStatus } from './SessionSyncStatus'
 import '../assets/session-tree.css'
 import {
   byUpdatedDesc,
@@ -41,8 +40,8 @@ import {
   cwdLabel,
   filterByCwd,
   filterDrafts,
+  filterSessionsByMachine,
   filterSessions,
-  localOnlySessions,
   sessionFilterMode
 } from './session-filter'
 import { orderRecentDrafts } from './recent-drafts'
@@ -289,15 +288,15 @@ function RowAnnotationDots({ badges }) {
   )
 }
 
-function RowTail({ label, labelTitle, relativeTime }) {
+function RowTail({ label, labelTitle, relativeTime, subagent }) {
   return (
     <span className="relative flex min-w-4 shrink-0 items-center justify-end gap-2">
-      {label && (
+      {subagent ? <span className="rounded bg-overlay px-1.5 text-[10px] text-fg-muted">subagent</span> : label && (
         <span className="max-w-[88px] truncate text-[11px] text-fg-dim" title={labelTitle}>
           {label}
         </span>
       )}
-      <span className="block shrink-0 text-[11px] tabular-nums text-fg-dim">{relativeTime}</span>
+      {!subagent && <span className="block shrink-0 text-[11px] tabular-nums text-fg-dim">{relativeTime}</span>}
     </span>
   )
 }
@@ -475,6 +474,8 @@ function ContextMenu({ menu, onClose, onAction }) {
 
 export function SessionTree({
   sessions,
+  machines = [],
+  localMachineId = null,
   pins,
   sortOrder,
   projects,
@@ -501,6 +502,7 @@ export function SessionTree({
   onDeleteDraft,
   onShareSession,
   onForkSession,
+  onNewMachine,
   onReorderSessions,
   onCreateGroup,
   onRenameGroup,
@@ -520,7 +522,7 @@ export function SessionTree({
     DEFAULT_SESSION_TREE_UI_STATE
   )
   const treeState = normalizeSessionTreeUiState(storedTreeState)
-  const { query, filterMode, localOnly, searchScope, cwdFilter, filterLimit, recentLimit } = treeState
+  const { query, filterMode, machineFilter, searchScope, cwdFilter, filterLimit, recentLimit } = treeState
   const updateTreeState = useCallback(
     (patch) => setStoredTreeState((current) => updateSessionTreeUiState(current, patch)),
     [setStoredTreeState]
@@ -537,7 +539,7 @@ export function SessionTree({
     project: false
   })
   const [collapsedGroups, setCollapsedGroups] = useSharedState('sessionTreeCollapsedGroups', {})
-  // 子会话的折叠：只影响渲染，父子的存续关系由会话文件决定。
+  // 子会话的折叠：只影响渲染，父子的存续关系由会话快照决定。
   const [collapsedChildIds, setCollapsedChildIds] = useSharedState(
     'sessionTreeCollapsedChildren',
     []
@@ -563,15 +565,12 @@ export function SessionTree({
     [pins, projects]
   )
 
-  // 「本机」和时间档是两条轴：时间档只问「最近多久」，它只问「谁写下的」，同一份
-  // 列表先后收窄。它默认打开，也不会跟着「收起漏斗＝回到不筛」复位——那是时间档的
-  // 规则，而这一枚回答的是「这份侧栏是谁的清单」。
+  // 机器和时间档是两条轴：时间档只问「最近多久」，机器只问「谁写下的」。
   const visibleSessions = useMemo(
-    () => (localOnly ? localOnlySessions(sessions) : sessions),
-    [localOnly, sessions]
+    () => filterSessionsByMachine(sessions, machineFilter, localMachineId),
+    [localMachineId, machineFilter, sessions]
   )
-  // 被它挡住的外机会话条数：列表因此空掉时，用这一条说清「不是没有会话」。
-  const hiddenRemoteCount = localOnly ? sessions.length - visibleSessions.length : 0
+  const hiddenByMachineCount = machineFilter === 'all' ? 0 : sessions.length - visibleSessions.length
 
   const roots = useMemo(() => sessionRoots(visibleSessions), [visibleSessions])
   const effectiveSectionOf = useCallback(
@@ -590,8 +589,8 @@ export function SessionTree({
     [sessions, effectiveSectionOf, pins, sortOrder.pinned]
   )
   const pinned = useMemo(
-    () => (localOnly ? localOnlySessions(pinnedAll) : pinnedAll),
-    [localOnly, pinnedAll]
+    () => filterSessionsByMachine(pinnedAll, machineFilter, localMachineId),
+    [localMachineId, machineFilter, pinnedAll]
   )
   const recentCandidates = useMemo(
     () =>
@@ -659,14 +658,14 @@ export function SessionTree({
     const request = pendingRevealRef.current
     if (!request) return
     if (searching) return
-    // 目标被「本机」挡在外面时先放开它：否则展开的是别的分区，要找的那一行根本不在
+    // 目标被机器筛选挡在外面时先放开它：否则展开的是别的分区，要找的那一行根本不在
     // 树里，用户等到的只是一次什么都没有的闪烁。请求留着，下一轮在完整的树上落地。
     if (
-      localOnly &&
+      machineFilter !== 'all' &&
       request.sessionId &&
-      sessions.some((session) => session.id === request.sessionId && session.remoteSource)
+      !visibleSessions.some((session) => session.id === request.sessionId)
     ) {
-      updateTreeState({ localOnly: false })
+      updateTreeState({ machineFilter: 'all' })
       return
     }
     pendingRevealRef.current = null
@@ -714,7 +713,7 @@ export function SessionTree({
     collapsedGroups,
     collapsedSections,
     draftGroups,
-    localOnly,
+    machineFilter,
     pins,
     projects,
     recentCandidates,
@@ -909,23 +908,28 @@ export function SessionTree({
    * 快捷筛选：几档时间窗口互斥，生效时整份列表平铺（按 updatedAt 倒序、沿用 Recent 的
    * 今天 / 昨天 / 近七天分桶）。分区与分组不再参与——这一档问的是「最近在动的都有
    * 哪些」，不是「它们各自归在哪儿」；置顶会话照样会出现，只是行首多一枚图钉说明身份。
-   * 「本机」不参与这次平铺：它只是从平铺结果里去掉外机会话，档位仍是「全部」时侧栏
+   * 机器筛选不参与这次平铺：它只从结果里收窄来源，档位仍是「全部」时侧栏
    * 照旧是 Pinned / Projects / Recent。
    */
-  // 默认展示整个账号；只有主动勾选「仅看本机」才算一次筛选。漏斗按钮据此高亮，
+  const selectedMachine = machines.find((machine) => machine.id === machineFilter)
+  // 默认展示整个账号；选择具体机器也算一次筛选。漏斗按钮据此高亮，
   // 摘要写进它的 title：面板收起来之后也得看得出「列表为什么只有这几条」。
-  const filterActive = filterMode !== 'all' || !localOnly || !!cwdFilter
+  const filterActive = filterMode !== 'all' || machineFilter !== 'all' || !!cwdFilter
   const filterSummary = [
     sessionFilterMode(filterMode).hours ? sessionFilterMode(filterMode).label : '',
     cwdFilter ? cwdLabel(cwdFilter) : '',
-    localOnly ? '' : '含其他电脑'
+    selectedMachine
+      ? selectedMachine.id === localMachineId
+        ? `${selectedMachine.name || '本机'}（本机）`
+        : selectedMachine.name || '指定机器'
+      : ''
   ]
     .filter(Boolean)
     .join(' · ')
   const clearFilters = () =>
     updateTreeState({
       filterMode: 'all',
-      localOnly: DEFAULT_SESSION_TREE_UI_STATE.localOnly,
+      machineFilter: DEFAULT_SESSION_TREE_UI_STATE.machineFilter,
       cwdFilter: '',
       filterLimit: SESSION_TREE_FILTER_PREVIEW_LIMIT
     })
@@ -1380,13 +1384,15 @@ export function SessionTree({
     const draggingThis = drag?.id === session.id && drag?.kind === 'session'
     // 行尾是「最近结束时间」。Recent 里每行都给（时间就是这一列的语义）；Pinned / Projects
     // 是长期归档，只给 24 小时内活跃过的行，否则整列都是 15d / 4d 的噪声。
-    const relativeTime =
-      section === 'recent'
+    const isSubagent = Boolean(session.parentSessionId)
+    const relativeTime = isSubagent
+      ? ''
+      : section === 'recent'
         ? relativeTimeShort(session.updatedAtMs)
         : activeTimeLabel(session.updatedAtMs)
     // Recent 行尾显示工作目录名，方便区分同名会话。筛选结果的平铺行不给：那一列已经是
     // 时间，再挤一个目录名就把标题截得只剩两三个字。
-    const cwdLabel = !filtered && section === 'recent' ? baseName(session.cwd) : ''
+    const cwdLabel = isSubagent ? 'subagent' : !filtered && section === 'recent' ? baseName(session.cwd) : ''
     const flashing = reveal?.key === `s:${session.id}`
     const source = sessionSourceAppearance(session.remoteSource)
     const longPress = longPressHandlers((event) =>
@@ -1509,6 +1515,7 @@ export function SessionTree({
             </span>
           )}
           <RowTail
+            subagent={isSubagent}
             label={cwdLabel}
             labelTitle={session.cwd}
             relativeTime={relativeTime}
@@ -1982,7 +1989,9 @@ export function SessionTree({
             {/* 与 Connections 一样贴在侧栏右边展开，卡片自己承接表面与滚动。 */}
             <SessionFilterPopover
               filterMode={filterMode}
-              localOnly={localOnly}
+              machines={machines}
+              localMachineId={localMachineId}
+              machineId={machineFilter}
               cwdFilter={cwdFilter}
               cwdChoices={cwdChoices}
               filterActive={filterActive}
@@ -1991,7 +2000,10 @@ export function SessionTree({
               onCwdFilterChange={(cwd) =>
                 updateTreeState({ cwdFilter: cwd, filterLimit: SESSION_TREE_FILTER_PREVIEW_LIMIT })
               }
-              onLocalOnlyChange={(checked) => updateTreeState({ localOnly: checked })}
+              onMachineChange={(machineId) =>
+                updateTreeState({ machineFilter: machineId || DEFAULT_SESSION_TREE_UI_STATE.machineFilter })
+              }
+              onNewMachine={onNewMachine}
               onReset={clearFilters}
             />
           </div>
@@ -2217,8 +2229,8 @@ export function SessionTree({
                   </>
                 ) : (
                   <p className="py-1 pr-2 text-xs text-fg-dim" style={{ paddingLeft: NAME_OFFSET }}>
-                    {hiddenRemoteCount > 0
-                      ? `本机暂无最近会话；其他电脑的 ${hiddenRemoteCount} 条被「本机」挡住了。`
+                    {hiddenByMachineCount > 0
+                      ? `这台机器暂无最近会话；另有 ${hiddenByMachineCount} 条属于其他机器。`
                       : '暂无最近会话。'}
                   </p>
                 ))}
@@ -2226,7 +2238,6 @@ export function SessionTree({
           </div>
         )}
       </div>
-      <SessionSyncStatus />
       {menuNode && (
         <ContextMenu menu={menuNode} onClose={() => setMenu(null)} onAction={runAction} />
       )}

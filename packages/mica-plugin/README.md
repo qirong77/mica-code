@@ -22,7 +22,7 @@ lease 并应用配置后、保存用户输入前执行，可通过事件上的 `
   类型见 `PluginLauncher.ts`。桌面运行时按插件持有唯一实例，不依赖会话；context 提供
   插件设置 get/set、版本化数据、私有 `dataDirectory`、`background`（最小 100ms）、`health` 和绑定插件身份的
   原生 `control`。清单 `desktop.background: true` 使无窗口插件在启用时初始化后端，浮窗插件使用 `desktop.launcher.background: true`。`shortcutSetting` 指向设置键并即时重注册快捷键。
-  启动器可通过 `context.sessionList?.progress()` 报告传输方向与数量，通过 `changed()` 通知一批会话已落盘，使用 `sources(rows)` 发布已核实的同步来源供侧栏展示；需要同步桌面侧栏元数据时使用宿主提供的 `documents`，由宿主在实际落盘时刷新侧栏。空闲时调用 `progress(null)`。
+  启动器通过 `context.sessionList?.changed()` 通知宿主已有会话实际落盘；需要更新桌面侧栏元数据时使用宿主提供的 `documents`，由宿主在实际写入时刷新侧栏。
   停用时中止任务并释放资源。可选 `webContent` 为启动器声明隔离的原生网页视图；
   插件界面通过 `api.launcher.web` 管理导航与订阅状态。完整约定见根 `plugins/README.md`。
 
@@ -175,7 +175,7 @@ export default function setup(context: PluginContext) {
   端点和 server 命名的共同约定。
 
 应用宿主实施 Streamable HTTP、schema 校验、启停/退出释放与访问守卫；桌面/Web 的会话宿主
-启动时自动合并实际可用的端点，不写用户 `config.json`，输入补全只读清单而不初始化模块。
+启动时自动合并实际可用的端点，不写账号配置文档，输入补全只读清单而不初始化模块。
 用法与完整边界见 [独立 MCP](../../plugins/README.md#独立-mcp)。
 
 ### 独立 HTTP 接口
@@ -207,18 +207,25 @@ export default function setup(context: PluginContext) {
 ```ts
 const data = context.data!; // plugin.json: requires: ["data"]
 const current = data.read<{ items: string[] }>();
-const saved = data.write({ items: [...(current.value?.items ?? []), 'new'] }, {
-  expectedVersion: current.version,
-});
+const saved = data.write(
+  { items: [...(current.value?.items ?? []), 'new'] },
+  {
+    expectedVersion: current.version,
+  },
+);
 if (!saved.ok) {
   // 冲突时重新读取，只重放本次修改，不要直接重写旧副本。
 }
 
 const document = data.documents.read<{ text: string }>('page-1');
 const latest = data.documents.version('page-1'); // 仅 { version }，供外部更新检查使用，不传正文。
-const result = data.documents.write('page-1', { text: '正文' }, {
-  expectedVersion: document.version,
-});
+const result = data.documents.write(
+  'page-1',
+  { text: '正文' },
+  {
+    expectedVersion: document.version,
+  },
+);
 // 成功时 result.version 就是本次提交的版本，下一次 CAS 无需为确认版本重读整篇文档。
 ```
 
@@ -308,7 +315,7 @@ context.onDispose(() => registration.dispose());
 调用与结果聚合成一条占位调用、丢掉思考、把图片与文档换成占位符（不调用模型，对话正文不动）；
 `mode: 'model'` 把用户与助手的对话（工具调用与结果不进摘要输入）交给模型写 checkpoint 摘要。
 与上面那个句柄里的 `compact()` 的区别是改哪一份：那里改的是一次请求即将发送的历史，
-这里把当前压缩结果写回会话文件，并据此同步 `conversationMessages`；对话区完整展示当前
+这里把当前压缩结果写回会话快照，并据此同步 `conversationMessages`；对话区完整展示当前
 持久化记录，模型压缩后旧历史随之变为摘要加最近几轮，重开会话也读取这份记录。
 
 「先快速压缩、估算仍高再让模型压缩」这件事**一次调用就够**：传
@@ -316,10 +323,10 @@ context.onDispose(() => registration.dispose());
 与工具定义的固定开销，与 `afterTokens`、界面上的 ctx 数字同一口径）仍高于 `modelAboveTokens`
 才接着做模型压缩，两步都算完只落一次盘。别连着调两次：那会开两个维护窗口、写两次盘，中间
 那次已经生效的快速压缩也没法跟着后面的失败一起回滚。第二步失败或被取消时整体放弃——
-会话文件与内存都还是压缩前那份，调用方拿到的是异常，不是「压了一半」的结果。
+会话快照与内存都还是压缩前那份，调用方拿到的是异常，不是「压了一半」的结果。
 `applied` 里 `appliedModes` 说明实际压了哪几步（`['quick']` / `['model']` / `['quick','model']`）。
 
-它只在能独占写会话文件的常驻宿主里提供（`mica app-server`）：没有 turn 在跑、没有别的进程
+它只在能独占写会话快照的常驻宿主里提供（`mica app-server`）：没有 turn 在跑、没有别的进程
 持有 turn lease 时才会执行，否则回 `{ status: 'skipped', reason: 'busy' }`；历史里没有可
 清理的内容回 `reason: 'empty'`；压完估算没变小回 `reason: 'no-gain'`（不写盘）；`shouldApply`
 在宿主对齐磁盘之后与最终提交之前各问一次，回 `false` 就整体放弃并回 `reason: 'changed'`。

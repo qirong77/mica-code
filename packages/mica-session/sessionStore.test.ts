@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
@@ -46,7 +46,7 @@ function bun(source: string) {
 }
 
 describe('local session SQLite store', () => {
-  it('saves, lists by recency, reopens and deletes without any session, index or turn-lock files', () => {
+  it('saves, lists by recency, reopens and deletes from the database only', () => {
     const store = micaSession.createStore();
     expect(store).toBeInstanceOf(SessionStore);
     const path = join(home, 'session.sqlite3');
@@ -112,22 +112,6 @@ describe('local session SQLite store', () => {
     closeLocalSessionDatabase(path);
     expect(new SessionStore().load(second.id)).toBeNull();
     expect(new SessionStore().list().map((entry) => entry.id)).toEqual(['first']);
-  });
-
-  it('never imports or modifies old session JSON and index files', () => {
-    mkdirSync(join(home, 'sessions'));
-    const session = makeSession('legacy', '/tmp', '2026-01-01T00:00:00.000Z');
-    const filename = join(home, 'sessions', 'legacy.json');
-    const text = JSON.stringify(session);
-    writeFileSync(filename, text);
-    writeFileSync(join(home, 'session-index.json'), '{"sessions":[]}');
-    const store = new SessionStore();
-    expect(store.load(session.id)).toBeNull();
-    expect(store.list()).toEqual([]);
-    store.save({ ...session, title: 'SQLite' });
-    expect(store.load(session.id)?.title).toBe('SQLite');
-    expect(readFileSync(filename, 'utf8')).toBe(text);
-    expect(readFileSync(join(home, 'session-index.json'), 'utf8')).toBe('{"sessions":[]}');
   });
 
   it('does not open a local database while configured for Session Service', () => {

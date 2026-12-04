@@ -12,7 +12,7 @@ import { usePopoverDismiss } from './Popover'
  *
  * 只负责展示与选中回调，选中后怎么改写输入框由 ChatView 决定——这里不执行任何动作。
  * 两种补全都是紧凑的单行：一行放得下「叫什么、干什么、是哪一类」，一屏能扫十几条；说明被
- * 截成一行，全文与出处（SKILL.md / config.json / 插件 id）在悬停提示里。
+ * 截成一行，全文与出处（SKILL.md / 配置文档 / 插件 id）在悬停提示里。
  * 名称与说明里命中查询的字符都会高亮（`highlights` / `descriptionHighlights` 是下标数组）。
  *
  * 滚动只发生在候选列表（`.chat-completion-list`）上：head 与键位提示固定在两端，

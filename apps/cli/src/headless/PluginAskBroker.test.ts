@@ -166,7 +166,7 @@ describe('createPluginAskBroker', () => {
     });
   });
 
-  // 收尾那一步要通知宿主（清侧栏标记、推空卡片），但它们是等待方之外的东西：写会话文件
+  // 收尾那一步要通知宿主（清侧栏标记、推空卡片），但它们是等待方之外的东西：写会话快照
   // 失败、管道已断都会抛。抛出去就等于没人叫醒工具，这一轮永远卡在 await 上。
   it('still answers the tool when clearing the host signals throws', async () => {
     const notifications: MicaAskSnapshot[] = [];
@@ -174,7 +174,7 @@ describe('createPluginAskBroker', () => {
     const host = createPluginAskBroker({
       notify: (snapshot) => notifications.push(snapshot),
       markWaiting: (summary) => {
-        if (summary === null && failClear) throw new Error('session file is read-only');
+        if (summary === null && failClear) throw new Error('session store is read-only');
       },
       threadId: () => 'thread-1',
     });
@@ -189,7 +189,7 @@ describe('createPluginAskBroker', () => {
     const host = createPluginAskBroker({
       notify: (snapshot) => notifications.push(snapshot),
       markWaiting: () => {
-        throw new Error('session file is read-only');
+        throw new Error('session store is read-only');
       },
       threadId: () => 'thread-1',
     });

@@ -158,13 +158,7 @@ describe('parseCliArgs', () => {
   // 配置页按钮走这个隐藏入口：它必须和 `--plugin` / `--action` 一起出现，缺一个就说清楚
   it('parses plugin-action invocations', () => {
     expect(
-      parseCliArgs([
-        'plugin-action',
-        '--plugin=video',
-        '--action=check',
-        '--dir',
-        '/project with spaces',
-      ]),
+      parseCliArgs(['plugin-action', '--plugin=video', '--action=check', '--dir', '/project with spaces']),
     ).toMatchObject({
       mode: 'plugin-action',
       cwd: '/project with spaces',
@@ -172,24 +166,24 @@ describe('parseCliArgs', () => {
     expect(
       parseCliArgs([
         'plugin-action',
-        '--plugin=mobile-relay',
+        '--plugin=sample-plugin',
         '--action=register',
-        '--values={"relayUrl":"https://x"}',
+        '--values={"serviceUrl":"https://x"}',
       ]),
     ).toEqual({
       mode: 'plugin-action',
-      pluginId: 'mobile-relay',
+      pluginId: 'sample-plugin',
       action: 'register',
-      values: { relayUrl: 'https://x' },
+      values: { serviceUrl: 'https://x' },
     });
-    expect(parseCliArgs(['plugin-action', '--plugin', 'mobile-relay', '--action', 'register'])).toEqual({
+    expect(parseCliArgs(['plugin-action', '--plugin', 'sample-plugin', '--action', 'register'])).toEqual({
       mode: 'plugin-action',
-      pluginId: 'mobile-relay',
+      pluginId: 'sample-plugin',
       action: 'register',
       values: undefined,
     });
     expect(parseCliArgs(['plugin-action', '--action=register'])).toMatchObject({ mode: 'error' });
-    expect(parseCliArgs(['plugin-action', '--plugin=mobile-relay'])).toMatchObject({ mode: 'error' });
+    expect(parseCliArgs(['plugin-action', '--plugin=sample-plugin'])).toMatchObject({ mode: 'error' });
     expect(parseCliArgs(['plugin-action', '--plugin=a', '--action=b', '--values=nope'])).toMatchObject({
       mode: 'error',
     });
@@ -251,7 +245,10 @@ describe('parseCliArgs', () => {
 
   // 远程会话宿主画菜单，但不是一个桌面端：这个开关只多开一面会话菜单能力。
   it('enables the session-menu host capability for remote hosts', () => {
-    expect(parseCliArgs(['app-server', '--dir', '/work'])).toMatchObject({ mode: 'app-server', sessionMenuHost: false });
+    expect(parseCliArgs(['app-server', '--dir', '/work'])).toMatchObject({
+      mode: 'app-server',
+      sessionMenuHost: false,
+    });
     expect(parseCliArgs(['app-server', '--session-menu-host', '--ask-host', '--dir', '/work'])).toMatchObject({
       mode: 'app-server',
       sessionMenuHost: true,
@@ -328,5 +325,4 @@ describe('parseCliArgs', () => {
       cwd: '/work/task',
     });
   });
-
 });

@@ -37,7 +37,11 @@ import { finalizeInteractiveUi } from './finalizeInteractiveUi.js';
 import setupFilePlugins from '@packages/mica-builtin-commands/startup/file-plugins.js';
 import setupModelEffortContext from '@packages/mica-builtin-commands/startup/model-effort-context/index.js';
 import { startDiagnostics, type DiagnosticsHandle } from '../diagnostics/index.js';
-import { listPluginHistoricalSessions } from '../plugins/pluginSessionHistory.js';
+import {
+  getPluginHistoricalSession,
+  listPluginHistoricalChildren,
+  listPluginHistoricalSessions,
+} from '../plugins/pluginSessionHistory.js';
 
 export class Application {
   private renderInstance: Awaited<ReturnType<typeof wrappedRender>> | null = null;
@@ -226,6 +230,9 @@ export class Application {
         },
         historicalSessions: {
           listRecent: (options) => listPluginHistoricalSessions(sessionStore, options),
+          get: (id) => getPluginHistoricalSession(sessionStore, id),
+          listChildren: (parentSessionId, options) =>
+            listPluginHistoricalChildren(sessionStore, parentSessionId, options),
         },
         // 插件状态跟着「当前 agent」走：多 agent 会话下 owner 决定写哪一条，
         // 不传 owner 就是当前会话。

@@ -119,7 +119,6 @@ function makeHome(tag: string, baseUrl: string, manifest: Record<string, unknown
       ],
     },
   });
-  mkdirSync(join(home, 'sessions'), { recursive: true });
   const pluginDir = join(home, 'plugins', 'menu-fixture');
   mkdirSync(pluginDir, { recursive: true });
   writeFileSync(join(pluginDir, 'plugin.json'), JSON.stringify(manifest, null, 2));

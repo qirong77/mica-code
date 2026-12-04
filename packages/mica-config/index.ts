@@ -79,11 +79,11 @@ export const micaConfig = {
   markEffortLevelRejected,
   /** 只给测试与配置重载用。 */
   resetRejectedEffortLevels,
-  /** 新会话默认能力（config.json 的 capabilityDefaults）。 */
+  /** 新会话默认能力（配置文档的 capabilityDefaults）。 */
   readCapabilityDefaults,
   /** 保存新会话默认能力；不改动已有会话。 */
   updateCapabilityDefaults,
-  /** 运行时调参配置，只读取环境变量，不写入 config.json。 */
+  /** 运行时调参配置，只读取环境变量，不写入配置文档。 */
   runtimeEnv,
   storage: {
     path: MICA_STORAGE_PATH,

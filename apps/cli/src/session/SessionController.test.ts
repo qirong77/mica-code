@@ -1050,7 +1050,7 @@ describe('SessionController', () => {
     expect(persisted).toMatchObject({ title: 'Named before chatting', titleSource: 'manual' });
   });
 
-  it('keeps persisting after an empty save removed the session file', async () => {
+  it('keeps persisting after an empty save removed the session record', async () => {
     const { SessionController } = await import('./SessionController.js');
     let messages: Array<{ role: 'user'; content: string }> = [];
     let persisted: PersistedSession | null = null;
@@ -1441,7 +1441,7 @@ describe('SessionController', () => {
     expect(saved.at(-1)?.snapshot.displayUsage).toBeUndefined();
   });
 
-  it('keeps saving when another process rewrote the session file (no permanent skip)', async () => {
+  it('keeps saving when another process rewrote the persisted session (no permanent skip)', async () => {
     const { SessionController } = await import('./SessionController.js');
     let disk: PersistedSession | null = null;
     const saves: PersistedSession[] = [];
@@ -1999,7 +1999,7 @@ describe('SessionController', () => {
   });
 
   /**
-   * 自己刚写下的会话文件不能被当成「别的进程改过」：签名用整份 JSON 算，所以
+   * 自己刚写下的持久化会话不能被当成「别的进程改过」：签名用整份快照算，所以
    * `toPersistedSnapshot` 写下去的字段必须在 `parsePersistedSession` 里原样读回来。
    * 之前 `capabilitiesCustomized: false` 写出、读回成 `undefined`，于是每个 turn
    * 都触发一次 resume，把刚应用的 role 盖回快照里的旧角色。

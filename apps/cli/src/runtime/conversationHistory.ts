@@ -9,7 +9,7 @@
  * provider history，两个 runtime（`LocalRuntimeController` 与
  * `HeadlessTurnExecutor`）必须用同一套口径，否则有一边会把已经落盘的文本再写一遍。
  *
- * 持久化的会话文件没有逐条消息 id，历史里的用户消息与 UI 展示文本也不完全同源，
+ * 持久化的会话快照没有逐条消息 id，历史里的用户消息与 UI 展示文本也不完全同源，
  * 所以定位只能按「空白折叠后的文本相等」来做——两处调用方必须用同一个归一化，
  * 否则 desktop 里的第 N 条同文本消息会在 CLI 端错位。
  */

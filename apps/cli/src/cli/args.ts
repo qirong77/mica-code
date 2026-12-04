@@ -110,7 +110,7 @@ export const CLI_USAGE = [
   '  --ask-host                        Enable interactive plugin questions for an app-server client',
   '  --session-menu-host               Let this app-server client run plugin session-menu actions',
   '  --json                            Emit Codex exec-style ThreadEvent JSONL',
-  '  --no-save                         Run without persisting a session file',
+  '  --no-save                         Run without persisting the session',
   '  --dangerously-skip-permissions    Compatibility flag; headless mode already runs without prompts',
   '  --mcp-config <path>               Load MCP servers from a JSON file',
   '  --strict-mcp-config               Do not merge the local MCP config',
@@ -230,7 +230,10 @@ export function parseCliArgs(argv: string[]): CliInvocation {
       if (valueOption.name === '--dir') cwd = valueOption.value;
       if (valueOption.name === '--values') {
         valuesFromStdin = valueOption.value === '-';
-        if (valuesFromStdin) { values = undefined; continue; }
+        if (valuesFromStdin) {
+          values = undefined;
+          continue;
+        }
         try {
           values = parsePluginActionValues(valueOption.value);
         } catch {
@@ -240,7 +243,14 @@ export function parseCliArgs(argv: string[]): CliInvocation {
     }
     if (!pluginId) return cliError('plugin-action 缺少 --plugin');
     if (!action) return cliError('plugin-action 缺少 --action');
-    return { mode: 'plugin-action', pluginId, action, values, ...(valuesFromStdin ? { valuesFromStdin } : {}), ...(cwd ? { cwd } : {}) };
+    return {
+      mode: 'plugin-action',
+      pluginId,
+      action,
+      values,
+      ...(valuesFromStdin ? { valuesFromStdin } : {}),
+      ...(cwd ? { cwd } : {}),
+    };
   }
   if (argv[0] === 'app-server') {
     let sessionId: string | undefined;
@@ -532,7 +542,9 @@ export function parsePluginActionValues(text: string): Record<string, string> {
   try {
     const values: unknown = JSON.parse(text);
     if (values && typeof values === 'object' && !Array.isArray(values)) return values as Record<string, string>;
-  } catch { /* Do not include input containing passwords in parse errors. */ }
+  } catch {
+    /* Do not include input containing passwords in parse errors. */
+  }
   throw new Error('--values 必须是 JSON 对象');
 }
 

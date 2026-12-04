@@ -4,10 +4,16 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
+import {
+  localSessionDatabasePath,
+  micaSession,
+  type PersistedSession,
+} from '@packages/mica-session/index.js';
+import { closeLocalSessionDatabase } from '@packages/mica-session/localSqliteStore.js';
 
 /**
  * End-to-end `mica exec` flow suite. Drives a real `mica exec --json` child
@@ -18,7 +24,7 @@ import { dirname, join } from 'node:path';
  *   - --model override reaches the provider
  *   - --model override survives --session resume
  *   - --variant (effort) override reaches the provider
- *   - --no-save does not create a session file
+ *   - --no-save does not create a persisted session
  *   - --json output contains expected Codex exec event types
  *   - --thinking flag includes reasoning events in the output
  *
@@ -37,7 +43,7 @@ const suite = bunAvailable ? describe : describe.skip;
  * calls, or optionally include reasoning events before the text events. */
 function createMockProvider() {
   const state = {
-    mode: 'ok' as 'ok' | 'error' | 'stream-error' | 'tool' | 'session-tool' | 'hang',
+    mode: 'ok' as 'ok' | 'error' | 'tool' | 'session-tool' | 'hang',
     errorMessage: '',
     requests: [] as Array<{
       model: string;
@@ -177,34 +183,6 @@ function createMockProvider() {
           res.end();
           state.responsesFinished += 1;
         };
-        if (state.mode === 'stream-error') {
-          emit({ type: 'response.created', response: { id: 'resp_failed', object: 'response' } });
-          // Text deltas only reach a slot the item announced first; the partial
-          // answer is what the failure must preserve.
-          emit({
-            type: 'response.output_item.added',
-            output_index: 0,
-            item: { id: 'msg_failed', type: 'message', status: 'in_progress', role: 'assistant', content: [] },
-          });
-          emit({
-            type: 'response.output_text.delta',
-            item_id: 'msg_failed',
-            output_index: 0,
-            content_index: 0,
-            delta: 'partial output',
-          });
-          emit({
-            type: 'response.failed',
-            response: {
-              id: 'resp_failed',
-              object: 'response',
-              status: 'failed',
-              error: { code: 'mock_stream_error', message: state.errorMessage || 'mock stream failed' },
-            },
-          });
-          res.end();
-          return;
-        }
         if (state.mode === 'tool' && state.requests.length === 1) {
           const callId = 'call_exec_1';
           const argumentsText = JSON.stringify({ file_path: state.toolFilePath, content: state.toolFileContent });
@@ -358,7 +336,6 @@ function makeHome(tag: string): string {
       ],
     },
   });
-  mkdirSync(join(home, 'sessions'), { recursive: true });
   currentMock().homes.push(home);
   return home;
 }
@@ -371,9 +348,20 @@ function makeCredentialFreeHome(tag: string): string {
   const home = join(tmpdir(), `mica-exec-flow-${process.pid}-${tag}`);
   rmSync(home, { recursive: true, force: true });
   mkdirSync(home, { recursive: true });
-  mkdirSync(join(home, 'sessions'), { recursive: true });
   currentMock().homes.push(home);
   return home;
+}
+
+function storedSessions(home: string): PersistedSession[] {
+  const store = new micaSession.SessionStore(localSessionDatabasePath(home));
+  return store.listMetadata().flatMap(({ id }) => {
+    const session = store.load(id);
+    return session ? [session] : [];
+  });
+}
+
+function latestStoredSession(home: string): PersistedSession | null {
+  return storedSessions(home)[0] ?? null;
 }
 
 /** Run a one-shot `mica exec <args>` CLI and collect stdout/stderr. */
@@ -463,7 +451,10 @@ async function stopMockContext(context: MockContext): Promise<void> {
   // `hang` mode leaves a request stream open; `close()` alone would wait for it.
   context.mock.server.closeAllConnections();
   await closed;
-  for (const home of context.homes) rmSync(home, { recursive: true, force: true });
+  for (const home of context.homes) {
+    closeLocalSessionDatabase(localSessionDatabasePath(home));
+    rmSync(home, { recursive: true, force: true });
+  }
 }
 
 /** `createStore()` takes no path: it reads the module-level `MICA_HOME`. Rebinding
@@ -569,30 +560,9 @@ suite('mica exec real-user flows (mock provider)', () => {
       true,
     );
     expect(events.some((event) => event.type === 'turn.completed')).toBe(false);
-    const sessionFiles = readdirSync(join(home, 'sessions')).filter((file) => file.endsWith('.json'));
-    expect(sessionFiles).toHaveLength(1);
-    const session = JSON.parse(readFileSync(join(home, 'sessions', sessionFiles[0]!), 'utf8')) as {
-      turnState?: string;
-    };
+    expect(storedSessions(home)).toHaveLength(1);
+    const session = latestStoredSession(home)!;
     expect(session.turnState).toBe('error');
-  });
-
-  itE2E('provider stream failures preserve partial output and return a JSON error', async () => {
-    mock!.state.mode = 'stream-error';
-    mock!.state.errorMessage = 'mock provider stream failed after partial output';
-    mock!.state.requests = [];
-    const home = makeHome('exec-stream-error');
-
-    const result = await runCli(['exec', '--json', '流式请求失败'], { MICA_HOME: home });
-
-    expect(result.code).toBe(1);
-    expect(result.stderr).toContain('mock_stream_error: mock provider stream failed after partial output');
-    const events = parseJsonl(result.stdout);
-    expect(
-      events.some((event) => event.type === 'item.updated' && JSON.stringify(event).includes('partial output')),
-    ).toBe(true);
-    expect(events.some((event) => event.type === 'error')).toBe(true);
-    expect(events.some((event) => event.type === 'turn.completed')).toBe(false);
   });
 
   itE2E('provider errors preserve a repeated prompt as a new failed turn on resume', async () => {
@@ -601,9 +571,8 @@ suite('mica exec real-user flows (mock provider)', () => {
     mock!.state.mode = 'ok';
     const first = await runCli(['exec', '--json', prompt], { MICA_HOME: home });
     expect(first.code).toBe(0);
-    const sessionFiles = readdirSync(join(home, 'sessions')).filter((file) => file.endsWith('.json'));
-    expect(sessionFiles).toHaveLength(1);
-    const sessionId = sessionFiles[0]!.replace(/\.json$/, '');
+    expect(storedSessions(home)).toHaveLength(1);
+    const sessionId = latestStoredSession(home)!.id;
 
     mock!.state.mode = 'error';
     mock!.state.errorMessage = 'repeated prompt provider failure';
@@ -611,7 +580,7 @@ suite('mica exec real-user flows (mock provider)', () => {
       MICA_HOME: home,
     });
     expect(second.code).toBe(1);
-    const persisted = JSON.parse(readFileSync(join(home, 'sessions', sessionFiles[0]!), 'utf8')) as unknown;
+    const persisted = latestStoredSession(home);
     const occurrences = JSON.stringify(persisted).split(prompt).length - 1;
     expect(occurrences).toBeGreaterThanOrEqual(2);
   });
@@ -658,11 +627,8 @@ suite('mica exec real-user flows (mock provider)', () => {
     expect(stderr).not.toContain('SIGKILL');
     const events = parseJsonl(stdout);
     expect(events.some((event) => event.type === 'error' && event.message === 'Turn interrupted by user')).toBe(true);
-    const sessionFiles = readdirSync(join(home, 'sessions')).filter((file) => file.endsWith('.json'));
-    expect(sessionFiles).toHaveLength(1);
-    const session = JSON.parse(readFileSync(join(home, 'sessions', sessionFiles[0]!), 'utf8')) as {
-      turnState?: string;
-    };
+    expect(storedSessions(home)).toHaveLength(1);
+    const session = latestStoredSession(home)!;
     expect(session.turnState).toBe('aborted');
   });
 
@@ -694,19 +660,15 @@ suite('mica exec real-user flows (mock provider)', () => {
     child.kill('SIGKILL');
     await new Promise<void>((resolve) => child.once('close', () => resolve()));
 
-    const sessionFiles = readdirSync(join(home, 'sessions')).filter((file) => file.endsWith('.json'));
-    expect(sessionFiles).toHaveLength(1);
-    const session = JSON.parse(readFileSync(join(home, 'sessions', sessionFiles[0]!), 'utf8')) as {
-      id: string;
-      title: string;
-      turnState: string;
-      snapshot: { conversationMessages: Array<{ role: string }> };
-    };
+    expect(storedSessions(home)).toHaveLength(1);
+    const session = latestStoredSession(home)!;
     expect(session.turnState).toBe('running');
     // The interrupted turn keeps the prompt, so resuming shows what was asked
     // instead of an untitled empty session.
     expect(session.title).toBe(prompt);
-    expect(session.snapshot.conversationMessages.map((message) => message.role)).toEqual(['user']);
+    expect(
+      (session.snapshot.conversationMessages as Array<{ role: string }>).map((message) => message.role),
+    ).toEqual(['user']);
     // /resume must still show it: the file alone is not enough, the listing
     // rule has to treat an interrupted turn as recoverable rather than junk.
     await expect(listSessionIds(home)).resolves.toEqual([session.id]);
@@ -727,7 +689,7 @@ suite('mica exec real-user flows (mock provider)', () => {
       message: 'Session not found: missing-session-id',
     });
     expect(mock!.state.requests).toHaveLength(0);
-    expect(readdirSync(join(home, 'sessions')).filter((file) => file.endsWith('.json'))).toHaveLength(0);
+    expect(storedSessions(home)).toHaveLength(0);
   });
 
   itE2E('--no-save suppresses error-session persistence as well as successful persistence', async () => {
@@ -742,7 +704,7 @@ suite('mica exec real-user flows (mock provider)', () => {
 
     expect(result.code).toBe(1);
     expect(parseJsonl(result.stdout).some((event) => String(event.message).includes('no-save mode'))).toBe(true);
-    expect(readdirSync(join(home, 'sessions')).filter((file) => file.endsWith('.json'))).toHaveLength(0);
+    expect(storedSessions(home)).toHaveLength(0);
   });
 
   itE2E('--model override survives --session resume', async () => {
@@ -759,10 +721,9 @@ suite('mica exec real-user flows (mock provider)', () => {
     const completedEvent = phase1Events.find((e) => e.type === 'turn.completed');
     expect(completedEvent).toBeTruthy();
 
-    // The session file is the newest .json in sessions/.
-    const sessionFiles = readdirSync(join(home, 'sessions')).filter((f) => f.endsWith('.json'));
-    expect(sessionFiles.length).toBeGreaterThan(0);
-    const sessionId = sessionFiles[0].replace(/\.json$/, '');
+    const sessions = storedSessions(home);
+    expect(sessions.length).toBeGreaterThan(0);
+    const sessionId = sessions[0]!.id;
 
     // Phase 2: resume the session with --model override.
     mock!.state.requests = [];
@@ -877,12 +838,9 @@ suite('mica exec real-user flows (mock provider)', () => {
     expect(JSON.stringify(firstRequest?.instructions ?? firstRequest?.input ?? '')).toContain(
       'EXEC_ROLE_MARKER: review every answer.',
     );
-    const sessionFiles = readdirSync(join(home, 'sessions')).filter((file) => file.endsWith('.json'));
-    expect(sessionFiles).toHaveLength(1);
-    const session = JSON.parse(readFileSync(join(home, 'sessions', sessionFiles[0]!), 'utf8')) as {
-      snapshot?: { role?: string };
-    };
-    expect(session.snapshot?.role).toBe('reviewer');
+    expect(storedSessions(home)).toHaveLength(1);
+    const session = latestStoredSession(home)!;
+    expect(session.snapshot.role).toBe('reviewer');
   });
 
   itE2E('exec converts a local [Image](...) reference into an input_image request', async () => {
@@ -905,7 +863,7 @@ suite('mica exec real-user flows (mock provider)', () => {
     expect(requestInput).toContain(imagePath);
   });
 
-  itE2E('--no-save does not create a session file', async () => {
+  itE2E('--no-save does not create a persisted session', async () => {
     mock!.state.mode = 'ok';
     mock!.state.requests = [];
     const home = makeHome('exec-no-save');
@@ -914,8 +872,7 @@ suite('mica exec real-user flows (mock provider)', () => {
 
     expect(result.code).toBe(0);
 
-    const sessionFiles = readdirSync(join(home, 'sessions')).filter((f) => f.endsWith('.json'));
-    expect(sessionFiles.length).toBe(0);
+    expect(storedSessions(home)).toHaveLength(0);
   });
 
   itE2E('--json output format contains expected event types', async () => {

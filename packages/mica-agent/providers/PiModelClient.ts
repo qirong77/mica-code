@@ -460,6 +460,7 @@ export class PiModelClient extends BaseAgent<ModelClientOptions, Message, AgentU
         onToolCall: this.onToolCall,
         onToolResult: this.onToolResult,
         checkpoint: () => throwIfQueryStopped(options),
+        onAfterIterationInputQueued: options?.onAfterIterationInputQueued,
       });
       for (const outcome of outcomes) {
         messages.push({

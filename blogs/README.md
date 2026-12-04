@@ -2,7 +2,7 @@
 
 这里记录 mica-code 的开发过程。不是教程，不是文档——是真实遇到的问题和解法。
 
-mica-code 是一个轻量 CLI code agent，基于 Bun + TypeScript + React（Ink）+ Anthropic SDK。整个项目从零搭建，过程中有些问题值得记下来。
+mica-code 是一个由 Mica、CLI、桌面端与插件共同组成的 code agent。会话通过统一数据协议落在本地 SQLite 或云 Session Service；下面是开发过程中值得记录的问题与取舍。
 
 ## 文章规范
 
@@ -21,7 +21,7 @@ mica-code 是一个轻量 CLI code agent，基于 Bun + TypeScript + React（Ink
 每篇文章的 h1 标题后必须紧跟以下 blockquote（内容完全一致）：
 
 ```markdown
-> 本文是 [mica-code](https://github.com/qirong77/mica-code) 系列文章之一。mica-code 是一个从零搭建的 CLI code agent，基于 Bun + TypeScript + React（Ink）+ Anthropic SDK，目标是搞清楚 Claude Code 这类工具底层到底怎么工作。
+> 本文是 [mica-code](https://github.com/qirong77/mica-code) 系列文章之一。mica-code 从 CLI 与终端交互起步，现已扩展到桌面端、插件和本地/云端统一会话协议。
 ```
 
 之后空一行再接正文。禁止在项目介绍 blockquote 前后添加其他内容。
@@ -84,17 +84,14 @@ mica-code 是一个轻量 CLI code agent，基于 Bun + TypeScript + React（Ink
 
 ---
 
-## 文章列表（当前共 9 篇）
+## 文章列表（当前共 6 篇）
 
 - [工具设计的防御性编程：限制输入、执行与输出](./defensive-tool-design.md)
 - [后台命令执行：让长任务不阻塞 Agent](./background-shell-tasks.md)
 - [离屏终端：从一次性 Shell 到可交互 Session](./offscreen-terminal-sessions.md)
 - [Agent Skills：不是更长的 Prompt](./agent-skills.md)
 - [上下文压缩：不只是总结聊天记录](./context-compaction.md)
-- [Agent 内存治理：从一个关不掉的 mica 进程说起](./agent-memory-lifecycle.md)
 - [Agent Runtime 协议：Mica 为什么选择 DevEco](./multica-runtime-protocol.md)
-- [把两个 MCP 变成 Skill：卸载 37 个常驻工具](./mcp-to-skill.md)
-- [MemGPT 的自我编辑记忆：把上下文管理权交还给模型](./memgpt-self-editing-memory.md)
 
 ---
 
@@ -102,6 +99,6 @@ mica-code 是一个轻量 CLI code agent，基于 Bun + TypeScript + React（Ink
 
 动手原因很简单：想真正搞清楚 Claude Code 这类工具在底层是怎么工作的。光读代码不够，得自己写一遍。
 
-技术栈选择也尽量克制——Bun 原生运行 TypeScript 省掉构建配置，Ink 处理终端 UI，Anthropic SDK 负责模型调用。插件系统从一开始就是核心，因为 agent 的能力扩展不应该改主干代码。
+技术栈选择尽量克制：Bun 原生运行 TypeScript，Ink 处理终端界面，桌面端复用同一套运行时与数据协议。插件系统从一开始就是核心，agent 的能力扩展不需要改主干代码。
 
-项目地址：`/src` 目录，入口是 `src/index.ts`。
+项目地址：[qirong77/mica-code](https://github.com/qirong77/mica-code)；架构入口见仓库根目录的 [AGENT.md](../AGENT.md)。

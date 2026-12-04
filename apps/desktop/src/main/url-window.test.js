@@ -41,7 +41,11 @@ class FakeWindow extends EventEmitter {
 
   close() {
     let prevented = false
-    this.emit('close', { preventDefault: () => { prevented = true } })
+    this.emit('close', {
+      preventDefault: () => {
+        prevented = true
+      }
+    })
     if (!prevented) this.destroy()
   }
 
@@ -98,7 +102,7 @@ test('does not reuse windows and forgets a window after it is closed', () => {
 })
 
 test('does not intercept close, and destroys all outstanding windows on shutdown', () => {
-  const { controller, created, external } = fixture()
+  const { controller, external } = fixture()
   const first = controller.open('https://example.com/')
   const second = controller.open('http://example.org/')
 

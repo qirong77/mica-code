@@ -438,7 +438,7 @@ export type MicaTurnRetrying = {
  *   (prompt, streamed timeline, result, usage) live in the host's
  *   `SubagentTaskManager` and are never persisted, so the desktop's detail modal
  *   reads them from the host.
- * - `mica/session/rename`: the resident host owns the session file and writes it
+ * - `mica/session/rename`: the resident host owns persisted session state and writes it
  *   from its in-memory snapshot, so renaming while a turn runs (or while the host
  *   is merely idle but still alive) has to go through it — a client-side
  *   read-modify-write would be overwritten by the host's next save.
@@ -490,7 +490,7 @@ export const MICA_METHODS = {
    * 切换本会话的工作目录（页面右下角那个项目路径）。宿主自己 `process.chdir` 并按新
    * 目录落盘，所以下一轮起的工具、prompt 里的 cwd 与磁盘上那份一起变。
    *
-   * 不能由页面直接改会话文件：保存时 cwd 取自 `process.cwd()`，下一轮会把它覆盖回去。
+   * 不能由页面直接改会话快照：保存时 cwd 取自 `process.cwd()`，下一轮会把它覆盖回去。
    * 运行中（这一轮已经在旧目录里跑）拒绝，客户端如实告诉用户等这一轮结束。
    */
   sessionCwd: 'mica/session/cwd',

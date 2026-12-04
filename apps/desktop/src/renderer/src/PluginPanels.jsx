@@ -24,7 +24,6 @@ import {
   ConfigSwitch,
   Empty,
   Input,
-  PluginIcon,
   SecretInput,
   Segmented,
   SelectMenu,
@@ -116,7 +115,10 @@ const TAG_TONES = {
 /** 动作的 `tone` → 共享 `Button` 的变体；没声明的一律是行内次要动作。 */
 const BUTTON_VARIANTS = { primary: 'primary', danger: 'danger', default: 'default' }
 const CARD_BUTTON_VARIANTS = {
-  primary: 'accent', default: 'default', ghost: 'ghost', danger: 'danger-ghost'
+  primary: 'accent',
+  default: 'default',
+  ghost: 'ghost',
+  danger: 'danger-ghost'
 }
 
 export const PREVIEW_HOVER_DELAY_MS = 180
@@ -147,14 +149,16 @@ export function QuickbarPreview({
 
   useEffect(() => {
     const close = (event) => {
-      if (event.target?.closest?.('.chat-plugin-quickbar-group, .chat-plugin-quickbar-preview')) return
+      if (event.target?.closest?.('.chat-plugin-quickbar-group, .chat-plugin-quickbar-preview'))
+        return
       onClose()
     }
     const keydown = (event) => {
       if (event.key === 'Escape') onClose()
     }
     const focus = (event) => {
-      if (event.target?.closest?.('.chat-plugin-quickbar-group, .chat-plugin-quickbar-preview')) return
+      if (event.target?.closest?.('.chat-plugin-quickbar-group, .chat-plugin-quickbar-preview'))
+        return
       onClose()
     }
     const viewport = (event) => {
@@ -186,8 +190,12 @@ export function QuickbarPreview({
     >
       {(preview?.title || preview?.subtitle) && (
         <header className="chat-plugin-quickbar-preview-head">
-          {preview.title && <strong className="chat-plugin-quickbar-preview-title">{preview.title}</strong>}
-          {preview.subtitle && <span className="chat-plugin-quickbar-preview-subtitle">{preview.subtitle}</span>}
+          {preview.title && (
+            <strong className="chat-plugin-quickbar-preview-title">{preview.title}</strong>
+          )}
+          {preview.subtitle && (
+            <span className="chat-plugin-quickbar-preview-subtitle">{preview.subtitle}</span>
+          )}
         </header>
       )}
       {(markdown || text) && (
@@ -199,7 +207,11 @@ export function QuickbarPreview({
         <div className="chat-plugin-quickbar-preview-table-wrap">
           <table className="chat-plugin-table is-compact chat-plugin-quickbar-preview-table">
             <thead>
-              <tr>{columns.map((column) => <th key={column}>{column}</th>)}</tr>
+              <tr>
+                {columns.map((column) => (
+                  <th key={column}>{column}</th>
+                ))}
+              </tr>
             </thead>
             <tbody>
               {rows.map((row, rowIndex) => (
@@ -232,7 +244,13 @@ export function QuickbarPreview({
                   /* 次要动作是文字按钮：整卡只有一颗带底色的主操作，其余按钮各带一层
                      灰底时，页脚会变成一排一样重的方块，谁是真的下一步看不出来。 */
                   appearance={action.tone === 'primary' ? 'primary' : 'text'}
-                  tone={action.tone === 'danger' ? 'danger' : action.tone === 'primary' ? 'accent' : undefined}
+                  tone={
+                    action.tone === 'danger'
+                      ? 'danger'
+                      : action.tone === 'primary'
+                        ? 'accent'
+                        : undefined
+                  }
                   onClick={() => {
                     onClose()
                     onRun(action)
@@ -262,8 +280,12 @@ export function QuickbarPreview({
       <span
         aria-hidden="true"
         style={{
-          position: 'fixed', pointerEvents: 'none', left: anchor.left, top: anchor.top,
-          width: anchor.right - anchor.left, height: anchor.bottom - anchor.top
+          position: 'fixed',
+          pointerEvents: 'none',
+          left: anchor.left,
+          top: anchor.top,
+          width: anchor.right - anchor.left,
+          height: anchor.bottom - anchor.top
         }}
       />
     </ArcoPopover>,
@@ -351,13 +373,19 @@ function PluginSummaryCard({ card, panel, busy, onRun, onImpression }) {
       aria-label={`${panel.label} · ${card.title}`}
     >
       <div className="plugin-summary-card-heading">
-        <span className="plugin-summary-card-owner" title={panel.label}>{panel.label}</span>
-        <strong className="plugin-summary-card-title" title={card.title}>{card.title}</strong>
+        <span className="plugin-summary-card-owner" title={panel.label}>
+          {panel.label}
+        </span>
+        <strong className="plugin-summary-card-title" title={card.title}>
+          {card.title}
+        </strong>
       </div>
       {card.summary && <p className="plugin-summary-card-summary">{card.summary}</p>}
       {card.detail && (
         <details className="plugin-summary-card-detail">
-          <summary>详情<span className="sr-only">：{card.title}</span></summary>
+          <summary>
+            详情<span className="sr-only">：{card.title}</span>
+          </summary>
           <p>{card.detail}</p>
         </details>
       )}
@@ -441,15 +469,22 @@ export function PluginQuickBar({
   inflight.current = scope.inflight
   const panelsRef = useRef(panels)
   panelsRef.current = panels
-  const isCurrent = useCallback((panel) => scope.active && contextRef.current === scope &&
-    panelsRef.current.some((entry) => entry.id === panel.id), [scope])
+  const isCurrent = useCallback(
+    (panel) =>
+      scope.active &&
+      contextRef.current === scope &&
+      panelsRef.current.some((entry) => entry.id === panel.id),
+    [scope]
+  )
   const canReadPanel = useCallback(
     (panel) => isCurrent(panel) && visibleRef.current && pageIsActive(),
     [isCurrent]
   )
   useEffect(() => {
     scope.active = true
-    return () => { scope.active = false }
+    return () => {
+      scope.active = false
+    }
   }, [scope])
   const hoverTimer = useRef(0)
   useEffect(() => {
@@ -512,8 +547,15 @@ export function PluginQuickBar({
           setStatusBars((current) => ({ ...current, [panel.id]: view.statusBar || null }))
           setCardViews((current) => {
             const cards = view.cards || []
-            if (current?.scope === scope && JSON.stringify(current.cards[panel.id] || []) === JSON.stringify(cards)) return current
-            return { scope, cards: { ...(current?.scope === scope ? current.cards : {}), [panel.id]: cards } }
+            if (
+              current?.scope === scope &&
+              JSON.stringify(current.cards[panel.id] || []) === JSON.stringify(cards)
+            )
+              return current
+            return {
+              scope,
+              cards: { ...(current?.scope === scope ? current.cards : {}), [panel.id]: cards }
+            }
           })
           // 没有按钮时清成空数组：视图不再给那几个按钮，这一排就该收起来。内容没变就不换
           // 引用——这一份直接决定 `items` 要不要重算，30 秒一次的轮询不该让整排重渲染。
@@ -587,8 +629,10 @@ export function PluginQuickBar({
     // 常驻状态就来自这里，不能等用户点开面板才出现。按钮由视图给的面板同理——不问就没有那
     // 一排按钮，而它正是这个面板存在的全部理由。
     // 摘要卡复用 dynamicShortcuts 的动态视图声明，静态面板不参与后台轮询。
-    const statusOnly = panels.filter((panel) =>
-      panelNeedsQuickbarView(panel) && !wanted.some((entry) => entry.panel.id === panel.id))
+    const statusOnly = panels.filter(
+      (panel) =>
+        panelNeedsQuickbarView(panel) && !wanted.some((entry) => entry.panel.id === panel.id)
+    )
     if (!wanted.length && !statusOnly.length) return undefined
     const refresh = () => {
       if (!pageIsActive()) return
@@ -686,17 +730,26 @@ export function PluginQuickBar({
     }
     try {
       const result = await window.mica.chat.pluginPanels
-        .action(nodeId, { pluginId: panel.id, action, key, sessionId, cwd, ...(values ? { values } : {}) })
+        .action(nodeId, {
+          pluginId: panel.id,
+          action,
+          key,
+          sessionId,
+          cwd,
+          ...(values ? { values } : {})
+        })
         .catch((cause) => ({ ok: false, error: String(cause?.message || cause) }))
       if (!isCurrent(panel)) return
-      if (!impression) applyPanelResult(result, {
-        onCompose,
-        onLaunchSession,
-        onDialog: (dialog) => onDialog?.(withPluginDialog(dialog, panel.id)),
-        onOpenPath,
-        onOpenReview
-      })
-      if (!impression) setFeedback(result?.ok === false ? result.error || '动作失败' : result?.message || '')
+      if (!impression)
+        applyPanelResult(result, {
+          onCompose,
+          onLaunchSession,
+          onDialog: (dialog) => onDialog?.(withPluginDialog(dialog, panel.id)),
+          onOpenPath,
+          onOpenReview
+        })
+      if (!impression)
+        setFeedback(result?.ok === false ? result.error || '动作失败' : result?.message || '')
       // 等旧读请求结束再刷新，不能把动作前的在途视图当作动作后的结果。
       await scope.inflight.get(`${context}\u0000${panel.id}`)
       if (!isCurrent(panel)) return
@@ -760,37 +813,43 @@ export function PluginQuickBar({
     else showMenu(event?.currentTarget?.getBoundingClientRect?.() || null, panel, shortcut, key)
   }
 
-  const showPreview = useCallback((eventOrRect, panel, shortcut, key, source = 'focus') => {
-    if (!shortcut?.preview) return
-    const rect = eventOrRect?.currentTarget?.getBoundingClientRect?.() || eventOrRect
-    if (!rect) return
-    clearHover()
-    clearTimeout(previewCloseTimer.current)
-    setOpenMenu('')
-    setPreviewState({
-      key,
-      panel,
-      shortcut,
-      source,
-      anchor: {
-        left: Math.round(rect.left),
-        top: Math.round(rect.top),
-        bottom: Math.round(rect.bottom),
-        right: Math.round(rect.right)
-      }
-    })
-  }, [clearHover])
+  const showPreview = useCallback(
+    (eventOrRect, panel, shortcut, key, source = 'focus') => {
+      if (!shortcut?.preview) return
+      const rect = eventOrRect?.currentTarget?.getBoundingClientRect?.() || eventOrRect
+      if (!rect) return
+      clearHover()
+      clearTimeout(previewCloseTimer.current)
+      setOpenMenu('')
+      setPreviewState({
+        key,
+        panel,
+        shortcut,
+        source,
+        anchor: {
+          left: Math.round(rect.left),
+          top: Math.round(rect.top),
+          bottom: Math.round(rect.bottom),
+          right: Math.round(rect.right)
+        }
+      })
+    },
+    [clearHover]
+  )
 
-  const hoverPreview = useCallback((event, panel, shortcut, key) => {
-    if (!shortcut?.preview) return
-    clearHover()
-    const rect = event?.currentTarget?.getBoundingClientRect?.()
-    if (!rect) return
-    hoverTimer.current = window.setTimeout(() => {
-      hoverTimer.current = 0
-      showPreview(rect, panel, shortcut, key, 'hover')
-    }, PREVIEW_HOVER_DELAY_MS)
-  }, [clearHover, showPreview])
+  const hoverPreview = useCallback(
+    (event, panel, shortcut, key) => {
+      if (!shortcut?.preview) return
+      clearHover()
+      const rect = event?.currentTarget?.getBoundingClientRect?.()
+      if (!rect) return
+      hoverTimer.current = window.setTimeout(() => {
+        hoverTimer.current = 0
+        showPreview(rect, panel, shortcut, key, 'hover')
+      }, PREVIEW_HOVER_DELAY_MS)
+    },
+    [clearHover, showPreview]
+  )
 
   // 悬停打开的卡片跟着鼠标走：离开按钮一小会儿就收起，但这点时间足够把指针移到卡片
   // 上——移上去就取消收起，于是「瞄一眼」和「认真读并点里面按钮」都不会被打断。
@@ -813,33 +872,59 @@ export function PluginQuickBar({
 
   return (
     <>
-      {summaryHost && cards.length > 0 && createPortal(
-        <div className="mica-config-ui plugin-summary-cards" role="region" aria-label="插件摘要">
-          {cards.map(({ panel, card, key }) => (
-            <PluginSummaryCard
-              key={key}
-              card={card}
-              panel={panel}
-              busy={pending ? (pending.startsWith(`${key}:`) ? pending.slice(key.length + 1) : true) : ''}
-              onRun={(action) => void runAction(panel, action.id, action.key, `${key}:${action.id}`, {
-                values: { cardId: card.id, revision: card.revision }
-              })}
-              onImpression={visible && card.impressionAction ? () => {
-                if (!isCurrent(panel) || !pageIsActive()) return
-                const impressionKey = panelCardImpressionKey(nodeId, sessionId, panel.id, card)
-                if (impressions.current.has(impressionKey)) return
-                impressions.current.add(impressionKey)
-                void runAction(panel, card.impressionAction, card.revision, '', {
-                  impression: true, values: { cardId: card.id, revision: card.revision }
-                })
-              } : undefined}
-            />
-          ))}
-        </div>, summaryHost
-      )}
-      {summaryHost && feedback && createPortal(
-        <p className="chat-plugin-quickbar-note" role="status">{feedback}</p>, summaryHost
-      )}
+      {summaryHost &&
+        cards.length > 0 &&
+        createPortal(
+          <div className="mica-config-ui plugin-summary-cards" role="region" aria-label="插件摘要">
+            {cards.map(({ panel, card, key }) => (
+              <PluginSummaryCard
+                key={key}
+                card={card}
+                panel={panel}
+                busy={
+                  pending
+                    ? pending.startsWith(`${key}:`)
+                      ? pending.slice(key.length + 1)
+                      : true
+                    : ''
+                }
+                onRun={(action) =>
+                  void runAction(panel, action.id, action.key, `${key}:${action.id}`, {
+                    values: { cardId: card.id, revision: card.revision }
+                  })
+                }
+                onImpression={
+                  visible && card.impressionAction
+                    ? () => {
+                        if (!isCurrent(panel) || !pageIsActive()) return
+                        const impressionKey = panelCardImpressionKey(
+                          nodeId,
+                          sessionId,
+                          panel.id,
+                          card
+                        )
+                        if (impressions.current.has(impressionKey)) return
+                        impressions.current.add(impressionKey)
+                        void runAction(panel, card.impressionAction, card.revision, '', {
+                          impression: true,
+                          values: { cardId: card.id, revision: card.revision }
+                        })
+                      }
+                    : undefined
+                }
+              />
+            ))}
+          </div>,
+          summaryHost
+        )}
+      {summaryHost &&
+        feedback &&
+        createPortal(
+          <p className="chat-plugin-quickbar-note" role="status">
+            {feedback}
+          </p>,
+          summaryHost
+        )}
       {statusBar && (
         <ArcoAction
           type="button"
@@ -860,9 +945,7 @@ export function PluginQuickBar({
           : null
         const disabled = state?.disabled === true
         const active =
-          Boolean(shortcut.section) &&
-          openPlugin === panel.id &&
-          focusSection === shortcut.section
+          Boolean(shortcut.section) && openPlugin === panel.id && focusSection === shortcut.section
         const group = Boolean(shortcut.items || shortcut.menu)
         // 静态分组（清单直接给 items）不需要等面板视图；动态分组才读插件返回的那一块。
         const menuItems = shortcut.items ? quickbarMenuItems(shortcut) : []
@@ -874,12 +957,16 @@ export function PluginQuickBar({
           <div
             key={key}
             className="chat-plugin-quickbar-group"
-            onMouseEnter={!disabled ? (event) => {
-              // 从隔壁按钮直接挪过来时，别让上一颗按钮的收起定时器把卡片闪掉。
-              cancelPreviewClose()
-              if (shortcut.preview) hoverPreview(event, panel, shortcut, key)
-              else if (group) hoverMenu(event, panel, shortcut, key)
-            } : undefined}
+            onMouseEnter={
+              !disabled
+                ? (event) => {
+                    // 从隔壁按钮直接挪过来时，别让上一颗按钮的收起定时器把卡片闪掉。
+                    cancelPreviewClose()
+                    if (shortcut.preview) hoverPreview(event, panel, shortcut, key)
+                    else if (group) hoverMenu(event, panel, shortcut, key)
+                  }
+                : undefined
+            }
             onMouseLeave={() => {
               clearHover()
               schedulePreviewClose()
@@ -957,9 +1044,7 @@ export function PluginQuickBar({
                             }}
                           >
                             <span className="truncate">{item.label}</span>
-                            {item.detail && (
-                              <span className="plugin-menu-hint">{item.detail}</span>
-                            )}
+                            {item.detail && <span className="plugin-menu-hint">{item.detail}</span>}
                           </ArcoAction>
                         ))}
                       </>
@@ -980,12 +1065,13 @@ export function PluginQuickBar({
           onPointerLeave={schedulePreviewClose}
           onRun={(action) => {
             const id = previewActionId(action)
-            if (id) void runAction(
-              previewState.panel,
-              id,
-              typeof action.key === 'string' ? action.key : undefined,
-              `${previewState.key}:preview:${id}`
-            )
+            if (id)
+              void runAction(
+                previewState.panel,
+                id,
+                typeof action.key === 'string' ? action.key : undefined,
+                `${previewState.key}:preview:${id}`
+              )
           }}
         />
       )}
@@ -1001,13 +1087,29 @@ export function PluginQuickBar({
  * 把新名字补进列表并选中。取列表失败时把错误显示在控件下面，而不是安静地显示空列表——
  * 「没有机器」和「连不上」是两回事。
  */
-function DynamicSelectField({ field, pluginId, nodeId, sessionId, cwd, value, getValues, onChange, disabled, notify }) {
+function DynamicSelectField({
+  field,
+  pluginId,
+  nodeId,
+  sessionId,
+  cwd,
+  value,
+  getValues,
+  onChange,
+  disabled,
+  notify
+}) {
   const [options, setOptions] = useState([])
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [prompt, setPrompt] = useState(null)
   const aliveRef = useRef(true)
-  useEffect(() => () => { aliveRef.current = false }, [])
+  useEffect(
+    () => () => {
+      aliveRef.current = false
+    },
+    []
+  )
 
   const runAction = useCallback(
     async (action, extraValues) => {
@@ -1034,7 +1136,9 @@ function DynamicSelectField({ field, pluginId, nodeId, sessionId, cwd, value, ge
     setError(result?.ok === false ? String(result.error || '读取失败') : '')
   }, [field.optionsAction, runAction])
 
-  useEffect(() => { void load() }, [load])
+  useEffect(() => {
+    void load()
+  }, [load])
 
   const create = async (name) => {
     setPrompt(null)
@@ -1057,12 +1161,9 @@ function DynamicSelectField({ field, pluginId, nodeId, sessionId, cwd, value, ge
   const NEW = '__mica_new__'
   const choices = [
     ...options,
-    ...(field.createAction
-      ? [{ value: NEW, label: field.createLabel || '＋ 新建…' }]
-      : [])
+    ...(field.createAction ? [{ value: NEW, label: field.createLabel || '＋ 新建…' }] : [])
   ]
-  const current =
-    choices.some((option) => option.value === value) ? value : ''
+  const current = choices.some((option) => option.value === value) ? value : ''
   return (
     <>
       <SelectMenu
@@ -1076,7 +1177,11 @@ function DynamicSelectField({ field, pluginId, nodeId, sessionId, cwd, value, ge
         ariaLabel={field.label}
         onChange={(next) => {
           if (next === NEW) {
-            setPrompt({ title: field.label, hint: '给这台机器起个名字（之后在下拉里选中它）', initial: '' })
+            setPrompt({
+              title: field.label,
+              hint: '给这台机器起个名字（之后在下拉里选中它）',
+              initial: ''
+            })
             return
           }
           onChange(next)
@@ -1262,7 +1367,9 @@ function PluginPanelDock({
           key,
           // 动作只属于发起它的那块分区：草稿按分区存，交出去时还原成插件认识的扁平字段表。
           values: {
-            ...(options.draftScope === undefined ? {} : sectionDrafts(submitted, options.draftScope)),
+            ...(options.draftScope === undefined
+              ? {}
+              : sectionDrafts(submitted, options.draftScope)),
             ...extraValues
           },
           // 就地编辑器提交的是整篇正文（`section.editor`）：它不进 `values`——那一列是
@@ -1274,12 +1381,13 @@ function PluginPanelDock({
         .catch((cause) => ({ ok: false, error: String(cause?.message || cause) }))
       actionsRef.current -= 1
       if (!aliveRef.current) {
-        if (result?.ok === false) notify({
-          key: `plugin-panel-save:${context}:${pluginId}`,
-          text: `${label}：自动保存失败`,
-          detail: result.error || '动作失败，请重新打开面板重试',
-          level: 'error'
-        })
+        if (result?.ok === false)
+          notify({
+            key: `plugin-panel-save:${context}:${pluginId}`,
+            text: `${label}：自动保存失败`,
+            detail: result.error || '动作失败，请重新打开面板重试',
+            level: 'error'
+          })
         return result
       }
       if (reads !== readsRef.current) return result
@@ -1325,13 +1433,26 @@ function PluginPanelDock({
   performRef.current = performAction
   const queue = useMemo(() => createPanelActionQueue((task) => performRef.current(task)), [])
   useEffect(() => () => queue.flush(), [queue])
-  const runAction = useCallback((action, key, extraValues, options = {}) =>
-    queue.action(options.draftScope, {
-      action, key, extraValues, options, submitted: { ...draftsRef.current }
-    }), [queue])
-  const commitDrafts = useCallback((action, draftScope) => queue.commit(draftScope, {
-    action, options: { keepDrafts: true, draftScope }, submitted: { ...draftsRef.current }
-  }), [queue])
+  const runAction = useCallback(
+    (action, key, extraValues, options = {}) =>
+      queue.action(options.draftScope, {
+        action,
+        key,
+        extraValues,
+        options,
+        submitted: { ...draftsRef.current }
+      }),
+    [queue]
+  )
+  const commitDrafts = useCallback(
+    (action, draftScope) =>
+      queue.commit(draftScope, {
+        action,
+        options: { keepDrafts: true, draftScope },
+        submitted: { ...draftsRef.current }
+      }),
+    [queue]
+  )
 
   const sections = useMemo(() => view?.sections || [], [view])
   const statusTone = view?.status?.tone || 'muted'
@@ -1372,14 +1493,16 @@ function PluginPanelDock({
       setDrafts={updateDrafts}
       // 输入停顿后的自动提交不能让整块草稿跟着服务端视图归位：请求在途时用户还在打字，
       // 那几笔没提交过的字符会被直接抹掉（下一拍才又被当成新改动）。
-      commit={
-        section.commit
-          ? () => commitDrafts(section.commit, index)
-          : null
-      }
+      commit={section.commit ? () => commitDrafts(section.commit, index) : null}
       flushCommit={() => queue.flush(index)}
       busy={busy}
       runAction={runAction}
+      pluginId={pluginId}
+      nodeId={nodeId}
+      sessionId={sessionId}
+      cwd={cwd}
+      draftsRef={draftsRef}
+      notify={notify}
     />
   )
 
@@ -1479,7 +1602,14 @@ function PluginPanelDock({
           <span>{view?.title || label}</span>
           {view?.status && <Tag tone={tagTone(statusTone)}>{view.status.label}</Tag>}
         </div>
-        <ArcoAction type="button" iconOnly className="chat-plugin-close" title="收起" aria-label="收起" onClick={onClose}>
+        <ArcoAction
+          type="button"
+          iconOnly
+          className="chat-plugin-close"
+          title="收起"
+          aria-label="收起"
+          onClick={onClose}
+        >
           <X size={13} />
         </ArcoAction>
       </header>
@@ -1510,7 +1640,13 @@ export function PluginPanelSection({
   commit,
   flushCommit,
   busy,
-  runAction
+  runAction,
+  pluginId,
+  nodeId,
+  sessionId,
+  cwd,
+  draftsRef,
+  notify
 }) {
   const flushRef = useRef(flushCommit)
   flushRef.current = flushCommit
@@ -1534,6 +1670,12 @@ export function PluginPanelSection({
       changeDraft={changeDraft}
       busy={busy}
       runAction={act}
+      pluginId={pluginId}
+      nodeId={nodeId}
+      sessionId={sessionId}
+      cwd={cwd}
+      draftsRef={draftsRef}
+      notify={notify}
     />
   )
 
@@ -1556,7 +1698,20 @@ export function PluginPanelSection({
 }
 
 /** 一块分区的内容：只读行、条目、输入框、动作，全部落在共享 `SettingRow` 上。 */
-function PluginPanelRows({ section, drafts, draftScope = 0, changeDraft, busy, runAction }) {
+function PluginPanelRows({
+  section,
+  drafts,
+  draftScope = 0,
+  changeDraft,
+  busy,
+  runAction,
+  pluginId,
+  nodeId,
+  sessionId,
+  cwd,
+  draftsRef,
+  notify
+}) {
   const hasBody = Boolean(section.text || section.markdown || section.editor)
   const tableRows = section.table?.rows || []
   const hasRows = (section.rows?.length || 0) + (section.items?.length || 0) + tableRows.length > 0

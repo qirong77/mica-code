@@ -3,6 +3,11 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
+  SessionStore,
+  localSessionDatabasePath
+} from '../../../../packages/mica-session/sessionStore.ts'
+import { closeLocalSessionDatabase } from '../../../../packages/mica-session/localSqliteStore.ts'
+import {
   FOREIGN_SESSION_CODE,
   UNVERIFIED_MACHINE_CODE,
   currentMachineId,
@@ -14,7 +19,7 @@ import {
 } from './session-origin'
 
 /**
- * 归属守卫的四条规则（见 session-origin.js）：外机副本拒绝、缺归属的旧会话照常、
+ * 归属守卫的四条规则（见 session-origin.js）：外机会话拒绝、缺归属的旧会话照常、
  * 本机身份缺失时先补再比、补不出来就拒绝。运行入口的行为见 chat-foreign-session.test.js。
  */
 
@@ -23,6 +28,7 @@ const REMOTE = '22222222-2222-4222-8222-222222222222'
 
 let home
 const previousHome = process.env.MICA_HOME
+const previousServiceUrl = process.env.MICA_SESSION_SERVICE_URL
 
 function writeMachine(id) {
   writeFileSync(
@@ -31,37 +37,42 @@ function writeMachine(id) {
   )
 }
 
-/** 一个可解析的会话文件；`padding` 把字段推到文件头之外。 */
-function writeSession(id, fields = {}, { padding = 0 } = {}) {
-  mkdirSync(join(home, 'sessions'), { recursive: true })
-  writeFileSync(
-    join(home, 'sessions', `${id}.json`),
-    JSON.stringify(
-      {
-        version: 1,
-        id,
-        title: id,
-        createdAt: '2026-01-01T00:00:00.000Z',
-        updatedAt: '2026-01-01T00:00:00.000Z',
-        cwd: '/tmp/project',
-        turnState: 'completed',
-        ...fields,
-        snapshot: { padding: 'x'.repeat(padding) }
-      },
-      null,
-      2
-    )
-  )
+function writeSession(id, fields = {}) {
+  new SessionStore(localSessionDatabasePath(home)).save({
+    version: 1,
+    id,
+    title: id,
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+    cwd: '/tmp/project',
+    turnState: 'completed',
+    ...fields,
+    snapshot: {
+      messageFormat: 'pi-ai-v1',
+      providerId: 'provider',
+      protocol: 'openai_responses',
+      model: 'model',
+      effort: 'medium',
+      role: 'default',
+      messages: [],
+      conversationMessages: [],
+      usageHistory: []
+    }
+  })
 }
 
 beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), 'mica-session-origin-'))
   process.env.MICA_HOME = home
+  process.env.MICA_SESSION_SERVICE_URL = ''
 })
 
 afterEach(() => {
   if (previousHome === undefined) delete process.env.MICA_HOME
   else process.env.MICA_HOME = previousHome
+  if (previousServiceUrl === undefined) delete process.env.MICA_SESSION_SERVICE_URL
+  else process.env.MICA_SESSION_SERVICE_URL = previousServiceUrl
+  closeLocalSessionDatabase(localSessionDatabasePath(home))
   rmSync(home, { recursive: true, force: true })
 })
 
@@ -82,7 +93,7 @@ describe('machine identity', () => {
 })
 
 describe('session ownership', () => {
-  it('treats a missing session file as unknown', () => {
+  it('treats a missing session as unknown', () => {
     writeMachine(LOCAL)
     expect(readSessionOriginMachineId('missing')).toBeUndefined()
     expect(resolveSessionOrigin('missing')).toBe('unknown')
@@ -103,32 +114,28 @@ describe('session ownership', () => {
     expect(rejectForeignSession('mine')).toBeNull()
   })
 
-  it('rejects a synced copy from another machine and points back to its workspace', () => {
+  it('rejects a session from another machine and points back to its workspace', () => {
     writeMachine(LOCAL)
     writeSession('theirs', { originMachineId: REMOTE })
     expect(resolveSessionOrigin('theirs')).toBe('foreign')
     const rejection = rejectForeignSession('theirs')
-    expect(rejection).toMatchObject({ ok: false, code: FOREIGN_SESSION_CODE, originMachineId: REMOTE })
+    expect(rejection).toMatchObject({
+      ok: false,
+      code: FOREIGN_SESSION_CODE,
+      originMachineId: REMOTE
+    })
     expect(rejection.error).toContain('另一台电脑')
-    expect(rejection.error).toContain('只读副本')
+    expect(rejection.error).toContain('另一台电脑')
     expect(rejection.error).toContain('工作区')
     expect(rejection.error).toContain(REMOTE.slice(0, 8))
   })
 
-  it('reads the ownership out of the file head, without parsing a large session', () => {
+  it('reads ownership from the SQLite metadata projection', () => {
     writeMachine(LOCAL)
-    writeSession('big-theirs', { originMachineId: REMOTE }, { padding: 64 * 1024 })
-    writeSession('big-mine', { originMachineId: LOCAL }, { padding: 64 * 1024 })
+    writeSession('big-theirs', { originMachineId: REMOTE })
+    writeSession('big-mine', { originMachineId: LOCAL })
     expect(resolveSessionOrigin('big-theirs')).toBe('foreign')
     expect(resolveSessionOrigin('big-mine')).toBe('local')
-  })
-
-  it('checks the owner with a long title or a title named snapshot', () => {
-    writeMachine(LOCAL)
-    for (const title of ['snapshot', '标题'.repeat(5000)]) {
-      writeSession('remote-title', { title, originMachineId: REMOTE }, { padding: 32 * 1024 })
-      expect(rejectForeignSession('remote-title')).toMatchObject({ code: FOREIGN_SESSION_CODE })
-    }
   })
 
   it('generates a local identity rather than trusting a session tagged for another machine', () => {
@@ -141,12 +148,12 @@ describe('session ownership', () => {
     expect(readSessionOriginMachineId('theirs')).toBe(REMOTE)
   })
 
-  it('repairs a corrupt machine.json and still refuses the foreign copy', () => {
+  it('keeps a corrupt machine.json untouched and refuses the foreign copy', () => {
     writeSession('theirs', { originMachineId: REMOTE })
     writeFileSync(join(home, 'machine.json'), '{ not json')
     expect(currentMachineId()).toBeNull()
-    expect(ensureCurrentMachineId()).not.toBeNull()
-    expect(rejectForeignSession('theirs')).toMatchObject({ code: FOREIGN_SESSION_CODE })
+    expect(ensureCurrentMachineId()).toBeNull()
+    expect(rejectForeignSession('theirs')).toMatchObject({ code: UNVERIFIED_MACHINE_CODE })
   })
 
   it('refuses to run when the local identity cannot be established at all', () => {
@@ -178,7 +185,7 @@ describe('session ownership', () => {
     expect(rejectForeignSession('dirty')).toBeNull()
   })
 
-  it('ignores ids that cannot name a session file', () => {
+  it('ignores ids that are not valid session identifiers', () => {
     writeMachine(LOCAL)
     for (const id of ['', '../escape', '/etc/passwd', null, undefined]) {
       expect(rejectForeignSession(id)).toBeNull()
@@ -194,4 +201,3 @@ describe('session ownership', () => {
     expect(existsSync(join(home, 'machine.json'))).toBe(false)
   })
 })
-

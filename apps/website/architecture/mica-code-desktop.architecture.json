@@ -10,33 +10,19 @@
       {
         "id": "web-runtime",
         "label": "Web 运行时三层",
-        "focus": [
-          "page",
-          "runtime",
-          "host"
-        ],
+        "focus": ["page", "runtime", "host"],
         "note": "页面是应用本体，经 HTTP 与 SSE 访问 host 能力；Electron 只是容器。"
       },
       {
         "id": "child-processes",
         "label": "子进程与终端",
-        "focus": [
-          "host",
-          "mica",
-          "pty",
-          "llm"
-        ],
+        "focus": ["host", "mica", "pty", "llm"],
         "note": "host 派生的 mica 子进程持有模型与 MCP 连接，PTY 终端是真终端。"
       },
       {
         "id": "container",
         "label": "容器与配置页",
-        "focus": [
-          "shell",
-          "page",
-          "configweb",
-          "fs"
-        ],
+        "focus": ["shell", "page", "configweb", "fs"],
         "note": "外壳负责拉起运行时与跨机导航，配置页是跨源 iframe，数据都落在本机。"
       }
     ]
@@ -47,136 +33,79 @@
       "type": "frontend",
       "label": "Electron 外壳",
       "sublabel": "main · 无 preload",
-      "pos": [
-        40,
-        70
-      ],
-      "size": [
-        180,
-        64
-      ]
+      "pos": [40, 70],
+      "size": [180, 64]
     },
     {
       "id": "configweb",
       "type": "backend",
       "label": "config-web 配置页",
       "sublabel": "跨源 iframe",
-      "pos": [
-        600,
-        70
-      ],
-      "size": [
-        190,
-        64
-      ]
+      "pos": [600, 70],
+      "size": [190, 64]
     },
     {
       "id": "page",
       "type": "frontend",
       "label": "Renderer 页面",
       "sublabel": "React · transport.js",
-      "pos": [
-        40,
-        270
-      ],
-      "size": [
-        180,
-        64
-      ]
+      "pos": [40, 270],
+      "size": [180, 64]
     },
     {
       "id": "runtime",
       "type": "backend",
       "label": "运行时",
       "sublabel": "HTTP /api/invoke",
-      "pos": [
-        320,
-        270
-      ],
-      "size": [
-        180,
-        64
-      ]
+      "pos": [320, 270],
+      "size": [180, 64]
     },
     {
       "id": "host",
       "type": "backend",
       "label": "Host 业务核心",
       "sublabel": "chat · terminals · files",
-      "pos": [
-        600,
-        270
-      ],
-      "size": [
-        190,
-        64
-      ]
+      "pos": [600, 270],
+      "size": [190, 64]
     },
     {
       "id": "mica",
       "type": "backend",
       "label": "mica 子进程",
       "sublabel": "app-server · commit",
-      "pos": [
-        890,
-        270
-      ],
-      "size": [
-        180,
-        64
-      ]
+      "pos": [890, 270],
+      "size": [180, 64]
     },
     {
       "id": "pty",
       "type": "backend",
       "label": "PTY 终端",
       "sublabel": "node-pty 真终端",
-      "pos": [
-        320,
-        470
-      ],
-      "size": [
-        180,
-        64
-      ]
+      "pos": [320, 470],
+      "size": [180, 64]
     },
     {
       "id": "fs",
       "type": "database",
       "label": "本机数据",
-      "sublabel": "userData · 会话文件",
-      "pos": [
-        600,
-        470
-      ],
-      "size": [
-        190,
-        64
-      ]
+      "sublabel": "userData · SQLite / Session Service",
+      "pos": [600, 470],
+      "size": [190, 64]
     },
     {
       "id": "llm",
       "type": "external",
       "label": "LLM API",
       "sublabel": "模型 · MCP servers",
-      "pos": [
-        890,
-        470
-      ],
-      "size": [
-        180,
-        64
-      ]
+      "pos": [890, 470],
+      "size": [180, 64]
     }
   ],
   "boundaries": [
     {
       "kind": "security-group",
       "label": "无认证 HTTP 端口（等价宿主 shell）",
-      "wraps": [
-        "runtime",
-        "host"
-      ]
+      "wraps": ["runtime", "host"]
     }
   ],
   "connections": [
@@ -187,10 +116,7 @@
       "label": "loadURL 加载页面",
       "fromSide": "bottom",
       "toSide": "top",
-      "labelAt": [
-        130,
-        202
-      ]
+      "labelAt": [130, 202]
     },
     {
       "id": "shell-to-runtime",
@@ -200,10 +126,7 @@
       "variant": "emphasis",
       "fromSide": "right",
       "toSide": "top",
-      "labelAt": [
-        315,
-        102
-      ]
+      "labelAt": [315, 102]
     },
     {
       "id": "page-to-runtime",
@@ -237,10 +160,7 @@
       "variant": "emphasis",
       "fromSide": "bottom",
       "toSide": "top",
-      "labelAt": [
-        980,
-        402
-      ]
+      "labelAt": [980, 402]
     },
     {
       "id": "host-to-configweb",
@@ -249,22 +169,16 @@
       "label": "拉起配置页",
       "fromSide": "top",
       "toSide": "bottom",
-      "labelAt": [
-        695,
-        202
-      ]
+      "labelAt": [695, 202]
     },
     {
       "id": "host-to-fs",
       "from": "host",
       "to": "fs",
-      "label": "userData · 会话文件",
+      "label": "统一会话数据协议",
       "fromSide": "bottom",
       "toSide": "top",
-      "labelAt": [
-        695,
-        440
-      ]
+      "labelAt": [695, 440]
     },
     {
       "id": "host-to-pty",
@@ -273,10 +187,7 @@
       "label": "PTY 会话",
       "fromSide": "bottom",
       "toSide": "top",
-      "labelAt": [
-        550,
-        402
-      ]
+      "labelAt": [550, 402]
     }
   ],
   "cards": [

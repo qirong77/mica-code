@@ -3,7 +3,7 @@ import { turnTimingStateFromRecord, type TurnTimingRecord } from '@packages/mica
 import { TurnTimingView, type TurnTimingRound } from './TurnTimingView.js';
 
 /**
- * 会话详情里的「耗时」页签：读会话文件里落盘的最近若干轮。
+ * 会话详情里的「耗时」页签：读会话快照里落盘的最近若干轮。
  *
  * 数据跟着详情的头部一起来（`turnTimings`），不另外发请求：一份记录只有几千字节，
  * 而每次都要为它多开一条通道并不划算。运行中的那一轮还不在文件里——它由跑着这条

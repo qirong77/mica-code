@@ -11,6 +11,7 @@ bun run typecheck
 bun run test -- <测试文件>   # Vitest；根项目不要用 bun test
 bun run test:unit          # 只跑 unit project（进程内单测，并行）
 bun run test:process       # 只跑 process project（真实子进程 E2E，文件串行）
+bun run test:session-service # Bun 运行时下的 Session Service SQLite / HTTP 测试
 bun run build              # typecheck → 单二进制编译 → 安装本地入口
 bun run build:config-web   # 配置页产物 + generatedStaticAssets.ts
 bun run format             # 全仓格式化；局部任务只格式化改动文件
@@ -40,7 +41,7 @@ npm run start:web          # 运行已构建的 Web 运行时
 
 UI 改动需要肉眼确认或需要让用户查看时，启动一个**独立 Web 运行时**，不要连接当前正在使用的桌面实例。它与项目使用同一份构建产物和 renderer，差异只在运行时端口、用户数据、日志和会话目录；这样可以复现真实页面，又不会污染用户会话或抢占当前实例。
 
-**给用户查看时必须打开真实项目页面。** 使用项目实际入口、页面装配和包含本轮改动的 renderer；可使用隔离运行时和测试数据，但不得新建 mock、静态 HTML 或临时 React 页面，也不得用已有的 `.probe` 页面替代。探针只用于内部定位，不作为真实页面的验收证据。真实页面无法启动或缺少必要数据时，直接说明阻塞原因。
+**给用户查看时必须打开真实项目页面。** 使用项目实际入口、页面装配和包含本轮改动的 renderer；可使用隔离运行时和测试数据，但不得新建 mock、静态 HTML 或临时 React 页面，也不能用探针替代真实页面验收。真实页面无法启动或缺少必要数据时，直接说明阻塞原因。
 
 ### 标准隔离启动
 
@@ -71,20 +72,19 @@ open "http://127.0.0.1:$MICA_DESKTOP_PORT/"
 
 ### 让预览加载真实会话与配置
 
-用户希望在预览里看到自己的真实会话和配置时，**只读复制**，不让预览进程直接挂到真实目录上：真实 `~/.mica` 常有若干 GB（`sessions/`、`images/`、`backups/`、`file-history/` 占绝大部分），也不允许被预览写入。
+用户希望在预览里看到自己的真实会话和配置时，**只读复制**，不让预览进程直接挂到真实目录上：真实 `~/.mica` 的会话库、图片和文件历史可能有若干 GB，不允许被预览写入。
 
-- 复制范围：`config*.json`、`model-rules.json`、`plugin-settings/`、`plugin-skills/`、`plugin-roles/`、`memory/`、`desktop/`（侧栏置顶与项目分组）、`desktop-stats-index.json`，外加按 `session-index.json` 里 `updatedAt` 取最近 N 条（默认 60）的 `sessions/<id>.json`。
-- 复制后要写一份裁剪过的 `session-index.json`，只保留被复制的会话，`rejects` 置空；否则页面会列出打不开的条目。
+- 配置与会话只经数据层复制：`settings.sqlite3` 用 `sqlite3 .backup` 生成一致性副本，`session.sqlite3` 同理；会话量太大时通过本地 `SessionStore` 只导出最近 N 条到隔离数据库，不解析或拼装旧 JSON。其余可复制 `plugin-settings/`、`plugin-skills/`、`plugin-roles/` 与桌面 `userData/` 里的侧栏布局。
 - 不复制 `backups/`、`images/`、`file-history/`、`cache/`、`plugin-data/`；临时脚本放 `temp/`，复现方式写进交付说明。
 - 副本里含 provider 凭据与真实对话内容，属于本地一次性数据：交付时说明它是副本，收尾时随预览目录一起删除。
-- 打开某条真实会话用 `?session=<id>`；会话 id 形如 `20261202T150518Z-pnsp9k`，对应 `sessions/<id>.json`。
+- 打开某条真实会话用 `?session=<id>`；会话 id 形如 `20261202T150518Z-pnsp9k`，由隔离的本地 SQLite 或 Session Service 提供。
 
 ### 调试约定
 
 1. **先判定范围**：纯逻辑改动不启动 UI 服务；renderer、CSS、页面布局、交互或桌面 Web 路由改动，用户要求预览或验证时才启动独立服务。
 2. **先确认身份**：检查 `git status --short` 和 `session_peers`；确认预览使用的 renderer 路径、端口、`MICA_HOME` 和 user-data 都是本轮隔离值。
 3. **先健康后页面**：依次核对 `curl /api/health`、启动日志的实际 `host/port`、页面 HTTP 响应，再检查浏览器控制台 / 页面异常。端口连通不等于页面渲染成功。
-4. **固定复现条件**：记录视口尺寸、主题、会话 cwd、入口 URL、改动前后现象；需要重复观察的界面放到 `apps/desktop/.probe/<名字>/`，一次性脚本放 `temp/`。
+4. **固定复现条件**：记录视口尺寸、主题、会话 cwd、入口 URL、改动前后现象；临时复现脚本只放 `temp/`，结束即清理。
 5. **验证最小闭环**：UI 改动至少做一次目标视口检查；涉及状态或交互时补对应 renderer/host 单测；最后运行 `git diff --check`，必要时再运行 `bun run typecheck`。不以截图代替测试，也不以测试通过代替视觉检查。
 6. **证据可追溯**：交付时报告实际 URL、端口、隔离目录、验证命令和结果；如果未启动预览或无法完成视觉检查，明确写出，不把推测当作已验证。
 7. **收尾清理**：停止后台服务，确认没有残留监听端口、临时探针或 `temp/` 之外的复现文件；不要清理、回滚或覆盖其他会话的改动。
@@ -94,7 +94,7 @@ open "http://127.0.0.1:$MICA_DESKTOP_PORT/"
 - 默认生产/开发运行时端口仍由 `mica-web-shared/runtime-port.js` 和 `MICA_DESKTOP_PORT` 决定；文档不得再维护第二份业务端口常量。
 - 预览默认使用 `127.0.0.1:8899`，当前实例若已占用则改用临时端口；禁止自动杀掉占用端口的进程。
 - 预览只监听回环地址，除非用户明确要求局域网访问；不打开分享、远程控制或 MCP 入口作为 UI 验证手段。
-- 预览必须使用独立 `MICA_HOME` 与 `MICA_DESKTOP_USER_DATA`；禁止让预览进程直接读写用户的默认 `~/.mica`、默认应用 user-data 或当前会话文件。需要真实内容时按上节只读复制到隔离目录。
+- 预览必须使用独立 `MICA_HOME` 与 `MICA_DESKTOP_USER_DATA`；禁止让预览进程直接读写用户的默认 `~/.mica`、默认应用 user-data 或当前会话快照。需要真实内容时按上节只读复制到隔离目录。
 - runtime 监听 stdin 的 `end` / `close`，一旦触发就 `shutdown('容器已退出')`（`apps/desktop/src/server/index.js`）。后台启动必须让 stdin 保持常开（如 `tail -f /dev/null | node ...`），否则会打印 `ready` 后立刻退出、端口随即消失。
 - 长进程使用后台任务启动，使用 `wait_for` 的 `port` / `http` 条件等待就绪；禁止用大数字 `sleep` 代替健康检查。
 
@@ -123,7 +123,7 @@ open "http://127.0.0.1:$MICA_DESKTOP_PORT/"
 **默认只跑与改动最接近的那一两条单测 + `bun run typecheck`。** 全量 `bun run test`（实测 8 核、load 8–10 的机器上约 4 分钟：unit 43s + process 209s，另加 desktop `npm test` 51s）、`npx eslint src/`（desktop 全量，带缓存约 8s）、`apps/cli/src/cli/app-server.flows.test.ts` 这类真实子进程 E2E 只在发布前、跨慢套件改动或用户明确要求时跑；不要用长测试兜底，也不要为「更保险」重复跑同一批。
 
 - 局部改动跑相关测试 + `bun run typecheck` + `git diff --check`。
-- `bun run test` 走 `scripts/run-tests.mjs`：先 `scripts/prune-test-temp.mjs` 清掉 `os.tmpdir()` 下过期的 `mica*` 测试目录（保留 `mica-tasks`，`MICA_TEST_TEMP_MAX_AGE_HOURS` 默认 6h），再串行跑两个 project，unit 失败即跳过 process。`test/globalSetup.ts` 用 `MICA_TEST_ROOT` 作整轮唯一的临时根并在结束时删除；worker 是被直接杀掉的，`setupFiles` 里的 exit 钩子不会触发，清理只能放在 globalSetup。
+- `bun run test` 走 `scripts/run-tests.mjs`：先 `scripts/prune-test-temp.mjs` 清掉 `os.tmpdir()` 下过期的 `mica*` 测试目录（保留 `mica-tasks`，`MICA_TEST_TEMP_MAX_AGE_HOURS` 默认 6h），再串行跑 unit、process 与 Bun 下的 `apps/session-service`；前一段失败就跳过后面的慢段。Session Service 直接依赖 `bun:sqlite`，不能在 Node/Vitest 里冒充它的运行时。`test/globalSetup.ts` 用 `MICA_TEST_ROOT` 作整轮唯一的临时根并在结束时删除；worker 是被直接杀掉的，`setupFiles` 里的 exit 钩子不会触发，清理只能放在 globalSetup。
 - 测试分两个 project（`vitest.config.ts`）：`unit` 是进程内单测、按文件并行；`process` 是真实子进程 / PTY / TUI 的 E2E，文件串行、文件内用例并发。慢的根源是每个用例 spawn 一次真实 `mica`（冷启动 1–1.5s），所以新增 E2E 用例要用 `it.concurrent` 语义（每用例自带 mock provider 与 `MICA_HOME`），不要把 `process` 项目丢回并行池：它和 unit 的 worker 抢 CPU 时会打挂 turn lease 这类时序敏感用例。
 - `testTimeout` 显式给定而不是沿用 Vitest 默认 5s：unit 里有真实 git 仓库与文件 I/O，process 的 PTY 用例内部就按 20s 等待。机器一忙（多个 worker + 开发者自己的进程）5s 会打挂与代码无关的用例。desktop 的 `npm test` 同理显式给 `--timeout=20000`：那里的 git 夹具用例常态就要 3–8s，沿用 bun 默认 5s 会随机报「timed out after 5000ms」。并发上限：`unit` 的 `maxWorkers` 固定 4（6 个实测有 7 个用例超时）；`process` 的 `maxConcurrency` 是 6（实测 3 → 6 把整轮 397s 压到 209s，失败数不变）。
 - desktop 的 `npm test` 通过 `scripts/run-tests.mjs` 用 `--parallel=4` 执行；`npm test -- <测试文件>` 可只跑指定文件。启动 Bun 前设置 `GIT_CONFIG_GLOBAL` 为系统空设备，PATH 前置只含 `git → /usr/bin/git` 的临时目录，结束后清理。隔离必须在父进程完成：Bun 并行 worker 内 preload 对 `process.env` 的修改不会进入未显式传 `env` 的子进程，单靠 `test-setup.js` 仍会执行本机 hooks。preload 为直接运行的串行 `bun test` 保留相同隔离。
@@ -136,15 +136,13 @@ open "http://127.0.0.1:$MICA_DESKTOP_PORT/"
 - 浏览器与终端控制必须真窗口验证，单测不能替代。
 - 起测试实例要同时给 `MICA_HOME` / `MICA_DESKTOP_USER_DATA` / `MICA_DESKTOP_PORT` 与独立 `--user-data-dir`。
 - 长进程放后台任务，用 `wait_for`（http / port / 文件）等就绪，不用大数字 `sleep` 硬等。
-- 要反复看的界面探针放 `apps/desktop/.probe/<名字>/` 并纳入 git（每套一个子目录，运行方式见 `apps/desktop/.probe/README.md`）；一次性的探针、复现脚本与临时测试一律放在 gitignore 的 `temp/` 下，用完即删，交付前 `git status --short` 确认无残留。
 - 判断服务不可用先看证据（curl、lsof、日志 ready 行）；整页空白先查渲染期异常。
 
-## 对外文档与演示素材
+## 对外文档与视觉素材
 
 - README 面向使用者；`docs/` 放稳定设计；`apps/website` 是官网；`blogs/` 是开发记录；包 README 只讲单包 API 与边界。
-- 对外文案不依赖个人路径与未公开项目；不写虚构成果或无证据排行。
+- 对外文案不依赖个人路径与未公开项目；不写虚构成果或无证据排行。截图必须截自真实页面装配，并在需要时明确标注隔离示例数据。
 - 命令表必须与代码一致（`ALLOW_DURING_TURN_COMMANDS` 与 `allowDuringTurn`），新增/删除命令同步 README、命令页与 `packages/mica-builtin-commands/README.md`。
-- 截图必须可复现：脚本化 mock provider（`scripts/demo-mock-provider.mjs`）→ 隔离 demo home → 运行时 → `chat:start` → 受控浏览器截图。产物固定三个，内容只用示例数据。
 
 ## 隔离插件 Web 运行时
 

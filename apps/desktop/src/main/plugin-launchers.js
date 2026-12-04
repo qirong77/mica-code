@@ -264,13 +264,23 @@ export function createPluginLaunchers({
   }
 
   function allowedWebUrl(value) {
-    if (typeof value !== 'string' || /[\s\x00-\x1f\x7f]/.test(value) || value.length > 8192) return false
+    // URL 中的空白和 ASCII 控制字符一律拒绝；这是安全边界，不是格式偏好。
+    // eslint-disable-next-line no-control-regex
+    if (typeof value !== 'string' || /[\s\x00-\x1f\x7f]/.test(value) || value.length > 8192)
+      return false
     if (value === 'about:blank') return true
     if (!/^https?:\/\//i.test(value)) return false
     try {
       const url = new URL(value)
-      return ['http:', 'https:'].includes(url.protocol) && !!url.hostname && !url.username && !url.password
-    } catch { return false }
+      return (
+        ['http:', 'https:'].includes(url.protocol) &&
+        !!url.hostname &&
+        !url.username &&
+        !url.password
+      )
+    } catch {
+      return false
+    }
   }
 
   function webState(record) {
@@ -299,7 +309,11 @@ export function createPluginLaunchers({
     if (!win || win.isDestroyed() || !record.view || record.view.webContents.isDestroyed()) return
     if (!isLauncherPage(win.webContents.getURL(), id)) return
     const detail = JSON.stringify({ pluginId: id, state: webState(record) })
-    void win.webContents.executeJavaScript(`window.dispatchEvent(new CustomEvent('mica:launcher-web-state', { detail: ${detail} }))`).catch(() => {})
+    void win.webContents
+      .executeJavaScript(
+        `window.dispatchEvent(new CustomEvent('mica:launcher-web-state', { detail: ${detail} }))`
+      )
+      .catch(() => {})
   }
 
   /**
@@ -341,10 +355,14 @@ export function createPluginLaunchers({
   }
 
   function attachWebContent(id, record, win) {
-    const view = new WebContentsView({ webPreferences: {
-      partition: `persist:mica-launcher-${id}`,
-      sandbox: true, contextIsolation: true, nodeIntegration: false
-    } })
+    const view = new WebContentsView({
+      webPreferences: {
+        partition: `persist:mica-launcher-${id}`,
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false
+      }
+    })
     record.view = view
     const wc = view.webContents
     wc.session.setPermissionRequestHandler((_wc, _permission, callback) => callback(false))
@@ -357,7 +375,9 @@ export function createPluginLaunchers({
     }
     resize()
     win.on('resize', resize)
-    const guard = (event, url) => { if (!allowedWebUrl(event.url ?? url)) event.preventDefault() }
+    const guard = (event, url) => {
+      if (!allowedWebUrl(event.url ?? url)) event.preventDefault()
+    }
     wc.on('will-navigate', guard)
     wc.on('will-redirect', guard)
     wc.on('will-frame-navigate', guard)
@@ -365,7 +385,12 @@ export function createPluginLaunchers({
       if (allowedWebUrl(url)) void wc.loadURL(url).catch(() => {})
       return { action: 'deny' }
     })
-    for (const event of ['did-navigate', 'did-navigate-in-page', 'did-start-loading', 'did-stop-loading']) {
+    for (const event of [
+      'did-navigate',
+      'did-navigate-in-page',
+      'did-start-loading',
+      'did-stop-loading'
+    ]) {
       wc.on(event, () => {
         if (event === 'did-start-loading') record.webError = ''
         pushWebState(id, record)
@@ -375,15 +400,20 @@ export function createPluginLaunchers({
       if (record.webHome) return
       // Inline icons arrive as `data:image/…` and are already drawable by the page;
       // sites that declare one this way usually have no `/favicon.ico` to fall back to.
-      const candidate = Array.isArray(favicons) ? favicons.find((value) => {
-        return allowedWebUrl(value) || Boolean(inlineIconDataUrl(value))
-      }) : ''
+      const candidate = Array.isArray(favicons)
+        ? favicons.find((value) => {
+            return allowedWebUrl(value) || Boolean(inlineIconDataUrl(value))
+          })
+        : ''
       record.webFavicon = candidate || ''
       record.webFaviconFor = candidate ? wc.getURL() : ''
       pushWebState(id, record)
     })
     wc.on('did-fail-load', (_event, code, description, _url, mainFrame) => {
-      if (mainFrame && code !== -3) { record.webError = description; pushWebState(id, record) }
+      if (mainFrame && code !== -3) {
+        record.webError = description
+        pushWebState(id, record)
+      }
     })
     win.webContents.on('did-finish-load', () => pushWebState(id, record))
   }
@@ -437,9 +467,10 @@ export function createPluginLaunchers({
       // join all Spaces, including fullscreen. setVisibleOnAllWorkspaces would
       // additionally transform the app's process type and disturb other windows.
       if (platform !== 'darwin') win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
-      if (!spec.webContent) win.on('blur', () => {
-        if (!win.isDestroyed()) win.hide()
-      })
+      if (!spec.webContent)
+        win.on('blur', () => {
+          if (!win.isDestroyed()) win.hide()
+        })
       win.on('close', (event) => {
         if (!disposed && records.has(id)) {
           event.preventDefault()
@@ -535,7 +566,8 @@ export function createPluginLaunchers({
     clearTimeout(record.positionTimer)
     record.positionTimer = null
     record.positionTracking = false
-    if (record.settingsPath && record.onSettings) unwatchFile(record.settingsPath, record.onSettings)
+    if (record.settingsPath && record.onSettings)
+      unwatchFile(record.settingsPath, record.onSettings)
     record.settingsPath = null
     record.onSettings = null
     if (record.registered) globalShortcut.unregister(record.shortcut)
@@ -583,8 +615,7 @@ export function createPluginLaunchers({
         }
       } else if (action === 'web.reload') {
         if (!record.webHome) wc.reload()
-      }
-      else if (action === 'web.cover') {
+      } else if (action === 'web.cover') {
         // 页面要在网页区域上画浮层（地址栏的最近访问列表）：临时把网页视图摘下来，
         // 关掉再挂回去。与 web.home 不同，`webHome` 不变——页面仍是「正在浏览」的那一页，
         // 只是暂时让位；摘下来的视图还活着，滚动位置与登录态都不受影响。
@@ -593,12 +624,11 @@ export function createPluginLaunchers({
         } else {
           hideWebContent(record)
         }
-      }
-      else if (action === 'web.favicon') {
-        if (!allowedWebUrl(url) && !inlineIconDataUrl(url)) throw new Error('只允许有效的 HTTP(S) 图标地址')
+      } else if (action === 'web.favicon') {
+        if (!allowedWebUrl(url) && !inlineIconDataUrl(url))
+          throw new Error('只允许有效的 HTTP(S) 图标地址')
         return { dataUrl: (await webIcons(record).load(url)) ?? '' }
-      }
-      else throw new Error('不支持的网页动作')
+      } else throw new Error('不支持的网页动作')
       return {}
     }
     if (action === 'status')

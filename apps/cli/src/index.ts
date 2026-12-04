@@ -8,7 +8,6 @@ import { VERSION_LABEL } from '@packages/mica-config/brand.js';
 import { loadConfig } from '@packages/mica-config/configStore.js';
 import {
   initializeSessionServiceConfig,
-  sessionServiceEnabled,
   SESSION_SERVICE_PLUGIN_ID,
   SESSION_SERVICE_RECOVERY,
 } from '@packages/mica-config/sessionServiceConfig.js';
@@ -150,30 +149,8 @@ if (invocation.mode === 'exec') {
 }
 
 if (invocation.mode === 'compact') {
-  // An explicitly configured service is an opt-in cloud boundary.  Keep this
-  // dispatch before importing runCompact: the local implementation constructs
-  // AgentRuntime/SessionController and reads local sessions.
-  if (sessionServiceEnabled() && invocation.toolResultsOnly) {
-    const abortController = new AbortController();
-    const requestAbort = () => abortController.abort();
-    process.once('SIGINT', requestAbort);
-    process.once('SIGTERM', requestAbort);
-    process.once('SIGHUP', requestAbort);
-    let exitCode = 0;
-    try {
-      const { runCloudCompact } = await import('./cli/runCloudCompact.js');
-      const result = await runCloudCompact({ sessionId: invocation.sessionId, signal: abortController.signal });
-      process.stdout.write(`${JSON.stringify(result)}\n`);
-      if (!result.ok) exitCode = 1;
-      if (!result.ok && result.error) console.error(result.error);
-    } catch (error) {
-      exitCode = 1;
-      const message = error instanceof Error ? error.message : String(error);
-      process.stdout.write(`${JSON.stringify({ ok: false, code: 'error', error: message })}\n`);
-      console.error(message);
-    }
-    await exitAfterStdoutFlush(exitCode);
-  }
+  // Storage selection stays inside SessionController; the command has one
+  // implementation for local SQLite and the cloud Session Service.
   const { runCompact } = await import('./cli/runCompact.js');
   const abortController = new AbortController();
   const requestAbort = () => abortController.abort();

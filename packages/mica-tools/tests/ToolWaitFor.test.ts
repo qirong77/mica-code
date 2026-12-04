@@ -418,6 +418,22 @@ describe('wait_for http and port conditions', () => {
 });
 
 describe('wait_for duration and abort', () => {
+  it('returns a model-facing queued result without cancelling the observed process', async () => {
+    const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 2000)'], { stdio: 'ignore' });
+    let notify: (() => void) | undefined;
+    const resultPromise = tool.execute(
+      { kind: 'process', pid: child.pid!, timeout_ms: 5_000, ...FAST },
+      { onAfterIterationInputQueued: (handler) => ((notify = handler), () => {}) },
+    );
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    notify?.();
+    const result = await resultPromise;
+    expect(parseField(result, 'status')).toBe('input_queued');
+    expect(result).toContain('未取消后台任务或进程');
+    expect(child.exitCode).toBeNull();
+    child.kill('SIGKILL');
+  });
+
   it('honours a duration wait', async () => {
     const started = Date.now();
     const result = await tool.execute({ kind: 'duration', seconds: 0.2, timeout_ms: 2_000, ...FAST });

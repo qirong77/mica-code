@@ -1,11 +1,11 @@
 # mica-builtin-commands
 
-`mica-builtin-commands` 是 Mica Code 的内置命令与宿主扩展包。它定义全部产品命令实现（`commands/`）、运行期插件装配（`plugins/`，含 `command-*.ts`、MCP、message queue、文件 mention、`mica-code-app-notify.ts`、session-autonomy）、启动扩展（`startup/`，validate-config、process-diagnostics、file-plugins、model-effort-context）以及 command host 契约与运行时服务类型。运行期插件与启动扩展统一从本包 `index.ts` 导出。旧 `setupCommandMemory` 入口不再支持。
+`mica-builtin-commands` 是 Mica Code 的内置命令与宿主扩展包。它定义全部产品命令实现（`commands/`）、运行期插件装配（`plugins/`，含 `command-*.ts`、MCP、message queue、文件 mention、`mica-code-app-notify.ts`、session-autonomy）、启动扩展（`startup/`，validate-config、process-diagnostics、file-plugins、model-effort-context）以及 command host 契约与运行时服务类型。运行期插件与启动扩展统一从本包 `index.ts` 导出。
 
 ## 主要能力
 
 - `/context` 显示最近请求覆盖的上下文与后续消息增量。压缩保存后即显示新估算，`/context detail` 可查看来源。空对话的 `preview` 展示首次请求的预估开销。
-- 设置 `MICA_SESSION_SERVICE_URL` 后，CLI 的 `mica compact --tool-results-only` 改走云端 lease/compact；token 为 `MICA_SESSION_SERVICE_TOKEN`，不会回落本地 JSON。
+- 设置 `MICA_SESSION_SERVICE_URL` 后，CLI 的 `mica compact --tool-results-only` 走云端 lease/compact；token 为 `MICA_SESSION_SERVICE_TOKEN`，云端失败不会回落到本地存储。
 - 提供全部产品内置命令实现：`/cd`、`/clear`、`/compact`、`/config`、`/exit`、`/fork`、`/model`、`/effort`、`/role`、`/capabilities`、`/mcp`、`/skills`、`/status`、`/task`、`/context`、`/new`、`/rename`、`/resume`。`/commit` 由官方插件 `plugins/commit` 提供，不在本包。
 - `/todo [show|hide|clear]` 由官方插件 `plugins/todo` 提供，运行中可用；不在本包实现，停用插件后命令消失。
 - 通过 `CommandHostService` 支持 `plugins/command-*.ts` 装配层注册全部命令（TUI 与 headless 共用）。
@@ -66,4 +66,4 @@ packages/mica-builtin-commands/
 
 System prompt 指引统一注册到 `ctx.prompt.section()`，对应插件清单需声明 `requires: ["prompt"]`。段落提供可读 `label`，宿主统一生成带插件与 section 来源的 XML injection 边界；显示名不改变标识、顺序或正文。Loop 使用 -100 的 order，只在循环运行时注入。`session_peers` 用法只在工具描述中提供，不再另注入静态「会话自治」说明。
 
-`session-autonomy` 只保留 order 1100 的 `concurrency` 动态段落，界面直接显示「并发会话」：同一工作目录上还有活着的会话租约时才渲染（没有并发就返回空串、不占 token），内容是同 cwd 会话清单 +「`git status` 不记录作者，不要据此推断归属」。它排在最末，因为内容随别的会话起落变化，放进前缀会连累前面稳定的段落一起让 prompt cache 失效。`session_peers` 会列出这些会话本轮写过的文件——写入路径由 `observeToolExecution`（`mica-tools`）在工具执行后记进 `$MICA_HOME/sessions/.turn-locks/<id>.writes`，`run_shell` 里的重定向不在其中。
+`session-autonomy` 只保留 order 1100 的 `concurrency` 动态段落，界面直接显示「并发会话」：同一工作目录上还有活着的会话租约时才渲染（没有并发就返回空串、不占 token），内容是同 cwd 会话清单 +「`git status` 不记录作者，不要据此推断归属」。它排在最末，因为内容随别的会话起落变化，放进前缀会连累前面稳定的段落一起让 prompt cache 失效。`session_peers` 会列出这些会话本轮写过的文件——写入路径由 `observeToolExecution`（`mica-tools`）在工具执行后记进本地 SQLite，`run_shell` 里的重定向不在其中。

@@ -8,17 +8,33 @@ const source = readFileSync(new URL('../public/runtime-boot-v3.js', import.meta.
 const originalFetch = globalThis.fetch
 const sharedSnapshot = { workspace: { activeId: 'demo' } }
 const envResponse = (platform = 'test') => ({ ok: true, json: async () => ({ platform }) })
-const uiStateResponse = () => ({ ok: true, json: async () => ({ ok: true, result: sharedSnapshot }) })
+const uiStateResponse = () => ({
+  ok: true,
+  json: async () => ({ ok: true, result: sharedSnapshot })
+})
 
-function setup({ pathname = '/', search = '', protocol = 'https:', envFetch = async () => envResponse() } = {}) {
+function setup({
+  pathname = '/',
+  search = '',
+  protocol = 'https:',
+  envFetch = async () => envResponse()
+} = {}) {
   const location = { pathname, search, protocol }
   globalThis.window = { location, addEventListener: vi.fn() }
   globalThis.document = { addEventListener: vi.fn(), hidden: false }
   globalThis.EventSource = class {}
-  globalThis.fetch = vi.fn((url) => url === '/api/env' ? envFetch() : Promise.resolve(uiStateResponse()))
-  return () => runInNewContext(source, {
-    window, location, fetch: globalThis.fetch, URLSearchParams, Promise, AbortController
-  })
+  globalThis.fetch = vi.fn((url) =>
+    url === '/api/env' ? envFetch() : Promise.resolve(uiStateResponse())
+  )
+  return () =>
+    runInNewContext(source, {
+      window,
+      location,
+      fetch: globalThis.fetch,
+      URLSearchParams,
+      Promise,
+      AbortController
+    })
 }
 
 afterEach(() => {
@@ -29,15 +45,25 @@ afterEach(() => {
 })
 
 describe('并行请求运行时环境与共享界面状态', () => {
-  for (const [pathname, search] of [['/', ''], ['/share', ''], ['/share', '?session=1'], ['/', '?pluginLauncher=x']]) {
+  for (const [pathname, search] of [
+    ['/', ''],
+    ['/share', ''],
+    ['/share', '?session=1'],
+    ['/', '?pluginLauncher=x']
+  ]) {
     it(`复用 ${pathname}${search} 的两条提前请求`, async () => {
       const boot = setup({ pathname, search })
       boot()
       expect(fetch).toHaveBeenCalledTimes(2)
       expect(fetch).toHaveBeenCalledWith('/api/env', expect.objectContaining({ cache: 'no-store' }))
-      expect(fetch).toHaveBeenCalledWith('/api/invoke', expect.objectContaining({
-        method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"channel":"ui-state:get"}'
-      }))
+      expect(fetch).toHaveBeenCalledWith(
+        '/api/invoke',
+        expect.objectContaining({
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: '{"channel":"ui-state:get"}'
+        })
+      )
       expect(await startupUiStateApi().get()).toEqual(sharedSnapshot)
       const api = await ensureMicaApi()
       expect(api.platform).toBe('test')
@@ -46,11 +72,8 @@ describe('并行请求运行时环境与共享界面状态', () => {
     })
   }
 
-  it('静态演示、file 页面及已有桌面接口不提前请求', () => {
-    let boot = setup({ search: '?quick-buttons-demo=1' })
-    boot()
-    expect(fetch).not.toHaveBeenCalled()
-    boot = setup({ protocol: 'file:' })
+  it('file 页面及已有桌面接口不提前请求', () => {
+    let boot = setup({ protocol: 'file:' })
     boot()
     expect(fetch).not.toHaveBeenCalled()
     boot = setup()
@@ -63,7 +86,12 @@ describe('并行请求运行时环境与共享界面状态', () => {
 
   it('主模块先启动时并行请求，迟到的脚本不重复请求', async () => {
     let resolveEnv
-    const boot = setup({ envFetch: () => new Promise((resolve) => { resolveEnv = resolve }) })
+    const boot = setup({
+      envFetch: () =>
+        new Promise((resolve) => {
+          resolveEnv = resolve
+        })
+    })
     const uiState = startupUiStateApi().get()
     const api = ensureMicaApi()
     boot()
@@ -75,7 +103,12 @@ describe('并行请求运行时环境与共享界面状态', () => {
 
   it('主模块复用在途请求；SSE 恢复不再次消费初始响应', async () => {
     let resolveEnv
-    const boot = setup({ envFetch: () => new Promise((resolve) => { resolveEnv = resolve }) })
+    const boot = setup({
+      envFetch: () =>
+        new Promise((resolve) => {
+          resolveEnv = resolve
+        })
+    })
     boot()
     const uiState = startupUiStateApi()
     const api = ensureMicaApi()
@@ -88,7 +121,10 @@ describe('并行请求运行时环境与共享界面状态', () => {
   })
 
   it('保留 403 错误以及失败后重试行为', async () => {
-    const envFetch = vi.fn().mockResolvedValueOnce({ status: 403, ok: false }).mockResolvedValueOnce(envResponse('retry'))
+    const envFetch = vi
+      .fn()
+      .mockResolvedValueOnce({ status: 403, ok: false })
+      .mockResolvedValueOnce(envResponse('retry'))
     setup({ envFetch })()
     await expect(ensureMicaApi()).rejects.toBeInstanceOf(AccessDeniedError)
     expect((await ensureMicaApi()).platform).toBe('retry')
@@ -96,7 +132,10 @@ describe('并行请求运行时环境与共享界面状态', () => {
   })
 
   it('提前请求遇到 502 时只重读失败的启动资源', async () => {
-    const envFetch = vi.fn().mockResolvedValueOnce({ status: 502, ok: false }).mockResolvedValueOnce(envResponse())
+    const envFetch = vi
+      .fn()
+      .mockResolvedValueOnce({ status: 502, ok: false })
+      .mockResolvedValueOnce(envResponse())
     setup({ envFetch })()
     const [api, workspace] = await Promise.all([ensureMicaApi(), startupUiStateApi().get()])
     expect(api.platform).toBe('test')
@@ -105,18 +144,34 @@ describe('并行请求运行时环境与共享界面状态', () => {
   })
 
   it('登录跳转不作为瞬态故障自动重试', async () => {
-    const envFetch = vi.fn().mockResolvedValue({ redirected: true, headers: new Headers({ 'content-type': 'text/html' }) })
+    const envFetch = vi
+      .fn()
+      .mockResolvedValue({
+        redirected: true,
+        headers: new Headers({ 'content-type': 'text/html' })
+      })
     setup({ envFetch })()
     await expect(ensureMicaApi()).rejects.toMatchObject({ status: 401 })
     expect(envFetch).toHaveBeenCalledTimes(1)
   })
 
   it('收到响应头后正文停住仍会超时，切换会话时也能取消读取', async () => {
-    const stalled = (signal) => new Response(new ReadableStream({
-      start(body) { signal.addEventListener('abort', () => body.error(new DOMException('aborted', 'AbortError'))) }
-    })).json()
-    await expect(readWithDeadline(stalled, { timeoutMs: 10 })).rejects.toMatchObject({ name: 'TimeoutError' })
-    await expect(readWithDeadline(() => new Promise(() => {}), { timeoutMs: 10 })).rejects.toMatchObject({ name: 'TimeoutError' })
+    const stalled = (signal) =>
+      new Response(
+        new ReadableStream({
+          start(body) {
+            signal.addEventListener('abort', () =>
+              body.error(new DOMException('aborted', 'AbortError'))
+            )
+          }
+        })
+      ).json()
+    await expect(readWithDeadline(stalled, { timeoutMs: 10 })).rejects.toMatchObject({
+      name: 'TimeoutError'
+    })
+    await expect(
+      readWithDeadline(() => new Promise(() => {}), { timeoutMs: 10 })
+    ).rejects.toMatchObject({ name: 'TimeoutError' })
     const controller = new AbortController()
     const pending = readWithDeadline(stalled, { signal: controller.signal })
     controller.abort()
@@ -133,13 +188,28 @@ describe('并行请求运行时环境与共享界面状态', () => {
 
   it('保留网络、JSON 解析错误和同步请求异常', async () => {
     const networkError = new Error('network failed')
-    setup({ envFetch: async () => { throw networkError } })()
+    setup({
+      envFetch: async () => {
+        throw networkError
+      }
+    })()
     await expect(ensureMicaApi()).rejects.toBe(networkError)
     const jsonError = new Error('invalid JSON')
-    setup({ envFetch: async () => ({ ok: true, json: async () => { throw jsonError } }) })()
+    setup({
+      envFetch: async () => ({
+        ok: true,
+        json: async () => {
+          throw jsonError
+        }
+      })
+    })()
     await expect(ensureMicaApi()).rejects.toBe(jsonError)
     const syncError = new Error('fetch unavailable')
-    setup({ envFetch: () => { throw syncError } })()
+    setup({
+      envFetch: () => {
+        throw syncError
+      }
+    })()
     await expect(ensureMicaApi()).rejects.toBe(syncError)
     setup({ envFetch: async () => ({ status: 500, ok: false }) })()
     await expect(ensureMicaApi()).rejects.toThrow('无法连接 Mica Code 服务端')

@@ -178,17 +178,17 @@ describe('subagent_drive: 新建、接管、追加是同一个动作', () => {
 });
 
 describe('subagent_inspect: 状态与内容是一个「看」轴的六档', () => {
-  /** 登记表 + 磁盘两侧：没接管的会话只存在于会话文件里（`disk` 模拟那一份）。 */
+  /** 登记表 + 持久化协议两侧：没接管的会话只存在于宿主投影里（`disk` 模拟那一份）。 */
   function registry(entries: unknown[], disk: SessionHistory[] = []) {
     return {
       sweep: vi.fn(),
       get: vi.fn((id: string) => entries.find((item) => (item as { id: string }).id.startsWith(id))),
       list: vi.fn(() => entries),
-      listChildrenOnDisk: vi.fn(() =>
+      listPersistedChildren: vi.fn(async () =>
         disk.map(({ id, title, updatedAt, turnState }) => ({ id, title, cwd: '/tmp/work', updatedAt, turnState })),
       ),
-      readSessionFromDisk: vi.fn((id: string) => disk.find((item) => item.id === id) ?? null),
-      isChildOnDisk: vi.fn((id: string) => disk.some((item) => item.id === id)),
+      readPersistedSession: vi.fn(async (id: string) => disk.find((item) => item.id === id) ?? null),
+      isPersistedChild: vi.fn(async (id: string) => disk.some((item) => item.id === id)),
       markRead: vi.fn(),
     } as unknown as SubagentRegistry;
   }
@@ -273,7 +273,7 @@ describe('subagent_inspect: 状态与内容是一个「看」轴的六档', () =
     );
   });
 
-  /** 一条只剩会话文件的子会话（宿主重启、切过会话之后的常态）。 */
+  /** 一条只剩持久化投影的子会话（宿主重启、切过会话之后的常态）。 */
   function historyOf(id: string, text = '三个用例失败'): SessionHistory {
     return {
       id,
@@ -296,11 +296,11 @@ describe('subagent_inspect: 状态与内容是一个「看」轴的六档', () =
     };
   }
 
-  it('登记表空了也能从磁盘列出「这条会话派过谁」', async () => {
+  it('登记表空了也能从持久化存储列出「这条会话派过谁」', async () => {
     const tool = new SubagentInspectTool(registry([], [historyOf('child-a')]));
     const text = await tool.execute({});
-    // 宿主重启之后这就是模型唯一的线索：盘上的子会话 + 行首那个能直接接回去的 id。
-    expect(text).toContain('磁盘上还有 1 个子会话');
+    // 宿主重启之后这就是模型唯一的线索：持久化记录 + 行首那个能直接接回去的 id。
+    expect(text).toContain('持久化存储里还有 1 个子会话');
     expect(text).toContain('child-a · 未接管');
     expect(text).toContain('subagent_drive({ session_id })');
   });
@@ -308,24 +308,24 @@ describe('subagent_inspect: 状态与内容是一个「看」轴的六档', () =
   it('没接管的会话报的是「盘上停在哪」，不是「空闲」', async () => {
     const tool = new SubagentInspectTool(registry([], [historyOf('child-a')]));
     const text = await tool.execute({ session_id: 'child-a' });
-    expect(text).toContain('未接管：只有会话文件，进程没起');
+    expect(text).toContain('未接管：只有持久化记录，进程没起');
     expect(text).toContain('三个用例失败');
     // 空闲会被读成「它等着你」，而这条进程根本没起。
     expect(text).not.toContain('空闲');
     expect(text).toContain('subagent_drive({ session_id: "child-a" })');
   });
 
-  it('磁盘上的会话也能读三档内容视图，并标出来源', async () => {
+  it('持久化会话也能读三档内容视图，并标出来源', async () => {
     const tool = new SubagentInspectTool(registry([], [historyOf('child-a')]));
     const turns = await tool.execute({ session_id: 'child-a', view: 'turns' });
     expect(turns).toContain('会话 child-a');
-    expect(turns).toContain('（未接管：内容来自会话文件，工具调用只有名字');
+    expect(turns).toContain('（未接管：内容来自持久化会话，工具调用只有名字');
     expect(turns).toContain('三个用例失败');
     expect(await tool.execute({ session_id: 'child-a', view: 'grep', pattern: '用例' })).toContain('[第1轮 · 助手]');
     expect(await tool.execute({ session_id: 'child-a', view: 'transcript' })).toContain('接着干');
   });
 
-  it('磁盘上的会话也认唯一前缀（与登记表同一个口径）', async () => {
+  it('持久化会话也认唯一前缀（与登记表同一个口径）', async () => {
     const tool = new SubagentInspectTool(registry([], [historyOf('20261125T095054Z-rrtwhn')]));
     expect(await tool.execute({ session_id: '20261125T09', view: 'turns' })).toContain('20261125T095054Z-rrtwhn');
   });
@@ -333,25 +333,25 @@ describe('subagent_inspect: 状态与内容是一个「看」轴的六档', () =
   it('等一条没接管的子会话时，先让它去接管而不是说「找不到」', async () => {
     const tool = new SubagentWaitTool({
       get: () => undefined,
-      isChildOnDisk: (id: string) => id === 'child-a',
+      isPersistedChild: async (id: string) => id === 'child-a',
     } as unknown as SubagentRegistry);
     const text = await tool.execute({ session_id: 'child-a' });
     expect(text).toContain('找不到子会话：child-a');
     expect(text).toContain('先 `subagent_drive({ session_id })` 接管');
   });
 
-  it('收尾视图也带磁盘上那几条（隔一阵回来收尾时登记表已经空了）', async () => {
+  it('收尾视图也带持久化存储里那几条（隔一阵回来收尾时登记表已经空了）', async () => {
     const tool = new SubagentInspectTool(registry([], [historyOf('child-a')]));
     const text = await tool.execute({ full: true });
-    expect(text).toContain('磁盘上还有 1 个子会话');
+    expect(text).toContain('持久化存储里还有 1 个子会话');
     expect(text).toContain('child-a · 未接管');
   });
 
-  it('指定的那几条只剩会话文件时，收尾视图说清先接管', async () => {
+  it('指定的那几条只剩持久化记录时，收尾视图说清先接管', async () => {
     const tool = new SubagentInspectTool(registry([], [historyOf('child-a')]));
     const text = await tool.execute({ session_ids: ['child-a'], full: true });
     expect(text).toContain('找不到子会话：child-a');
-    expect(text).toContain('只剩会话文件（没接管）');
+    expect(text).toContain('仍在持久化存储里（没接管）');
   });
 });
 

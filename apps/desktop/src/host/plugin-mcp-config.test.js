@@ -59,11 +59,12 @@ describe('plugin MCP session configuration', () => {
     process.env.MICA_HOME = mkdtempSync(join(tmpdir(), 'mica-plugin-mcp-candidates-'))
     directories.push(process.env.MICA_HOME)
     process.env.MICA_DESKTOP_ORIGIN = 'http://127.0.0.1:9099'
-    expect(listMcpCandidates().find((candidate) => candidate.name === 'mica-plugin-demo')).toEqual({
+    const document = { mcpServers: {} }
+    expect(listMcpCandidates(document).find((candidate) => candidate.name === 'mica-plugin-demo')).toEqual({
       name: 'mica-plugin-demo', type: 'http', url: 'http://127.0.0.1:9099/plugin/demo/mcp',
       description: '示例插件', tools: [], source: { kind: 'plugin', label: 'demo', detail: 'demo' }
     })
-    expect(listMcpCandidates().find((candidate) => candidate.name === 'mica-plugin-notes')).toBeUndefined()
+    expect(listMcpCandidates(document).find((candidate) => candidate.name === 'mica-plugin-notes')).toBeUndefined()
     enabled = false
     expect(pluginMcpCandidates(process.env.MICA_DESKTOP_ORIGIN)).toEqual([])
     expect(buildPluginMcpServers({ origin: process.env.MICA_DESKTOP_ORIGIN })).toEqual({})

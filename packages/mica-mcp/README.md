@@ -46,7 +46,7 @@ await micaMcp.init();
 // Headless/managed runtime: explicit servers override local servers.
 await micaMcp.init({ configPath: '/tmp/mcp.json' });
 
-// Strict mode does not merge ~/.mica/config.json.
+// Strict mode does not merge the user's editable config document.
 await micaMcp.init({ configPath: '/tmp/mcp.json', strict: true });
 
 // Headless cancellation is forwarded to connect/list/call requests.

@@ -7,10 +7,14 @@ import { micaRuntime } from '@packages/mica-runtime/index.js';
 import { readActiveProviderConfig } from '@packages/mica-config/index.js';
 import { createPluginModels } from '../plugins/pluginModels.js';
 import { createPluginPaths } from '../plugins/pluginPaths.js';
-import { appendPluginUsage } from '../plugins/usageLedger.js';
+import { appendPluginUsage } from '../plugins/pluginUsage.js';
 import { isAbsolute } from 'node:path';
 import { micaSession } from '@packages/mica-session/index.js';
-import { listPluginHistoricalSessions } from '../plugins/pluginSessionHistory.js';
+import {
+  getPluginHistoricalSession,
+  listPluginHistoricalChildren,
+  listPluginHistoricalSessions,
+} from '../plugins/pluginSessionHistory.js';
 
 /**
  * 一次性执行某个插件的配置页动作（配置页的「注册」「测试连接」这类按钮走这里）。
@@ -92,6 +96,9 @@ export async function runPluginAction(options: PluginActionRunOptions): Promise<
         paths,
         historicalSessions: {
           listRecent: (historyOptions) => listPluginHistoricalSessions(sessionStore, historyOptions),
+          get: (id) => getPluginHistoricalSession(sessionStore, id),
+          listChildren: (parentSessionId, historyOptions) =>
+            listPluginHistoricalChildren(sessionStore, parentSessionId, historyOptions),
         },
         services,
         hooks,
@@ -102,7 +109,7 @@ export async function runPluginAction(options: PluginActionRunOptions): Promise<
         pluginModels: createPluginModels({
           resolveMainProvider: (model) => readActiveProviderConfig(model ? { model } : {}),
           // 动作里真的问了一次模型时（不是「测试连接」——那个走 probe，不记账）同样不能漏：
-          // 这个进程没有会话，用量记进无会话账本，统计页并进总量。
+          // 这个进程没有会话，用量仍通过统一的数据协议记成账号级用量。
           record: (entry) =>
             appendPluginUsage({
               pluginId: entry.pluginId,

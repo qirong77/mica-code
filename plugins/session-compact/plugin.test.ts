@@ -10,6 +10,7 @@ import type {
   PluginIdleCompactOptions,
   PluginIdleCompactOutcome,
   PluginSessionMenuHandler,
+  PluginSessionMenuResult,
   PluginTurnPrepareEvent,
 } from '@packages/mica-plugin/index.js';
 import type {
@@ -50,7 +51,7 @@ type HarnessOptions = {
 };
 
 type Harness = {
-  run: (action: string) => Promise<{ message?: string } | void>;
+  run: (action: string) => Promise<PluginSessionMenuResult | void>;
   prepare: (event: PluginTurnPrepareEvent) => Promise<void>;
   before: (event: RuntimeTurnBeforeHookEvent) => Promise<void>;
   after: (event: { input: RuntimeInput; outcome: RuntimeTurnAfterHookEvent['outcome'] }) => Promise<void>;
@@ -367,7 +368,7 @@ describe('session compaction menu', () => {
     const harness = createHarness(applied());
     const config = { providerId: 'p', model: 'a', effort: 'low' };
     const compactHistory = async () => {
-      throw new Error('压缩结果没能写入会话文件，已保留原历史');
+      throw new Error('压缩结果没能写入会话快照，已保留原历史');
     };
 
     // 处理器不抛错：宿主的 failPolicy 会吞掉异常，用户就只剩「什么都没发生」。
@@ -375,7 +376,7 @@ describe('session compaction menu', () => {
       harness.prepare({ previous: config, current: { ...config, model: 'b' }, compactHistory }),
     ).resolves.toBeUndefined();
     expect(harness.notices.map((notice) => notice.content)).toEqual([
-      '切换模型后的自动快速压缩没做成：压缩结果没能写入会话文件，已保留原历史。这一轮照常发送。',
+      '切换模型后的自动快速压缩没做成：压缩结果没能写入会话快照，已保留原历史。这一轮照常发送。',
     ]);
     expect(harness.logs[0]).toMatchObject({ event: 'compact.turn-prepare-failed' });
   });
@@ -394,29 +395,19 @@ describe('session compaction menu', () => {
     expect(harness.logs).toEqual([]);
   });
 
-  it('offers both quick modes and model compaction in the chat menu', () => {
+  it('offers one storage-independent compaction action in the chat menu', () => {
     expect(manifest.desktop.sessionMenu.map(({ action, label, surface }) => [action, label, surface])).toEqual([
-      ['tool-results', '快速压缩', 'chat'],
-      ['quick', '快速压缩（强力）', 'chat'],
-      ['model', '模型压缩', 'chat'],
+      ['compact', '压缩', 'chat'],
     ]);
   });
 
-  it('keeps the two quick compaction paths local and distinct', async () => {
+  it('runs pruning first and lets the host summarize only when the context is still too large', async () => {
     const harness = createHarness(applied());
 
-    expect((await harness.run('tool-results'))?.message).toBe('快速压缩完成：806K → 约 46K（清掉 760K）');
-    expect((await harness.run('quick'))?.message).toBe('快速压缩（强力）完成：806K → 约 46K（清掉 760K）');
-    expect(harness.calls).toEqual([{ mode: 'quick', clearToolResultsOnly: true }, { mode: 'quick' }]);
-    expect(harness.requests).toEqual([]);
-  });
+    const result = await harness.run('compact');
 
-  it('model compaction sends the dialogue through the plugin llm', async () => {
-    const harness = createHarness(applied());
-
-    const result = await harness.run('model');
-
-    expect(harness.calls.map((call) => call.mode)).toEqual(['model']);
+    expect(harness.calls).toHaveLength(1);
+    expect(harness.calls[0]).toMatchObject({ mode: 'quick', modelAboveTokens: 100_000 });
     const summarize = harness.calls[0]!.summarize!;
     await expect(summarize('用户：看看构建为什么慢', '写一段摘要')).resolves.toBe('## 摘要');
     expect(harness.requests[0]).toMatchObject({
@@ -424,43 +415,36 @@ describe('session compaction menu', () => {
       system: '写一段摘要',
       user: '用户：看看构建为什么慢',
     });
-    expect(result?.message).toBe('模型压缩完成：806K → 约 46K（清掉 760K）');
+    expect(result?.message).toBe('压缩完成：806K → 约 46K（清掉 760K）');
   });
 
   it('reports why nothing happened instead of failing silently', async () => {
-    expect(await createHarness(skipped('busy')).run('quick')).toEqual({
+    expect(await createHarness(skipped('busy')).run('compact')).toEqual({
       outcome: 'busy',
       code: 'session_busy',
       message: '这条会话正忙，等这一轮结束再压',
     });
-    expect(await createHarness(skipped('empty')).run('tool-results')).toEqual({
+    expect(await createHarness(skipped('empty')).run('compact')).toEqual({
       outcome: 'skipped',
       code: 'empty',
-      message: '没有可清理的工具结果',
-    });
-    expect(await createHarness(skipped('empty')).run('model')).toEqual({
-      outcome: 'skipped',
-      code: 'empty',
-      message: '当前没有可压缩的历史，或压缩后预计不会节省上下文',
+      message: '没有可压缩的历史，或压缩后预计不会节省上下文',
     });
   });
 
-  it('does not call the model when the summarization model is unconfigured', async () => {
+  it('leaves summarization to the host fallback when the plugin model is unconfigured', async () => {
     const harness = createHarness(applied(), { configured: false });
 
-    expect(await harness.run('model')).toEqual({
-      outcome: 'declined',
-      code: 'unconfigured',
-      message: '压缩摘要模型未配置：在插件设置里复用当前会话模型，或填写接口地址与模型',
-    });
-    expect(harness.calls).toEqual([]);
+    expect((await harness.run('compact'))?.outcome).toBe('success');
+    expect(harness.calls[0]).toMatchObject({ mode: 'quick', modelAboveTokens: 100_000 });
+    expect(harness.calls[0]?.summarize).toBeUndefined();
+    expect(harness.requests).toEqual([]);
   });
 
   it('turns a host failure into a readable menu message', async () => {
-    expect(await createHarness(new Error('摘要请求超时')).run('model')).toEqual({
+    expect(await createHarness(new Error('摘要请求超时')).run('compact')).toEqual({
       outcome: 'error',
       code: 'compact_failed',
-      message: '模型压缩失败：摘要请求超时',
+      message: '压缩失败：摘要请求超时',
     });
   });
 
@@ -539,7 +523,7 @@ describe('自动交接压缩', () => {
     await h.rewrite();
     await h.after({ input: turn(h), outcome: 'completed' });
     expect(h.submitted).toEqual([]);
-    expect(await h.run('quick')).toMatchObject({ outcome: 'success' });
+    expect(await h.run('compact')).toMatchObject({ outcome: 'success' });
   });
 
   it('被撤回的交接不能复用上次交接或无关回复', async () => {

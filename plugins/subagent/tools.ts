@@ -42,10 +42,10 @@ const EXECUTE_NOTE = '子会话是一个独立的 mica 会话（自己的上下�
 
 const DEFAULT_WAIT_TIMEOUT_MS = 180_000;
 
-/** 从会话文件补出来的那一档：不标出来，旧的快照会被当成实时进度。 */
-const UNATTACHED_NOTE = '（未接管：内容来自会话文件，工具调用只有名字；下面的状态是文件里的旧样子，进程没起）';
+/** 从持久化投影补出来的那一档：不标出来，旧的快照会被当成实时进度。 */
+const UNATTACHED_NOTE = '（未接管：内容来自持久化会话，工具调用只有名字；下面的状态是上次落盘的样子，进程没起）';
 
-/** 读到磁盘上的子会话时给的下一步：这一段存在的理由就是「接着干」。 */
+/** 读到持久化会话时给的下一步：这一段存在的理由就是「接着干」。 */
 const CONTINUE_HINT = '接着干：`subagent_drive({ session_id })` 接管它，再带 prompt 就是下一句。';
 
 function parseTimeout(value: unknown): number {
@@ -80,7 +80,7 @@ async function deliver(entry: SubagentEntry, text: string): Promise<string> {
     return queued ? `已排进 ${entry.id} 的当前这一轮（下一迭代边界注入）。` : `已发送，${entry.id} 开始新的一轮。`;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    // 进程已经不在了：会话本身还在磁盘上，接回来接着干，别让上下文白丢。
+    // 进程已经不在了：会话本身还在持久化存储里，接回来接着干，别让上下文白丢。
     if (entry.process.closed) {
       return (
         `${entry.id} 的进程已经退出（${message}）。\n` +
@@ -101,8 +101,8 @@ export class SubagentDriveTool extends MicaTool {
         '**给 session_id + prompt** = 往这条会话里投一句话（跑着时排到下一迭代边界，空闲时开新一轮）；' +
         '它还没被驱动过就顺手接管——这也是「收掉之后接回来接着干」的写法。' +
         '**只给 session_id** = 接管一条已经落盘的会话（用户别的会话、别处收掉的子会话、重启前留下的），' +
-        '历史从会话文件补进来（工具调用只有名字），不新建、不产生空壳。' +
-        '记不清 id 就先 `subagent_inspect()` 列出这条会话派过的（含只在磁盘上的）。' +
+        '历史从持久化会话补进来（工具调用只有名字），不新建、不产生空壳。' +
+        '记不清 id 就先 `subagent_inspect()` 列出这条会话派过的（含当前没接管的）。' +
         EXECUTE_NOTE +
         '投完先用 subagent_wait 等结果，不要立刻连续追加。',
       {
@@ -133,6 +133,7 @@ export class SubagentDriveTool extends MicaTool {
           effort: { type: 'string', description: '推理档位，取该模型声明的档位名；不确定就省略。接管时忽略。' },
         },
       },
+      { parallelSafe: true },
     );
   }
 
@@ -177,7 +178,7 @@ export class SubagentDriveTool extends MicaTool {
       '· 跑完用 `subagent_stop({ action: "close" })` 收掉进程（不收也会一直待着，像正常会话一样）',
       '',
       '它每一轮结束、卡住、进程退出都会记成一条动态，你下一轮开工时自动看到——不必反复轮询。',
-      '注意：会话文件要等它这一轮结束才会落盘，在那之前侧栏还看不到它。',
+      '注意：会话要等它这一轮结束才会持久化，在那之前侧栏还看不到它。',
     ].join('\n');
   }
 
@@ -205,7 +206,7 @@ export class SubagentDriveTool extends MicaTool {
       '',
       '它现在空闲，接着干的下一步：',
       '· `subagent_drive({ session_id, prompt })` 交给它下一句',
-      '· `subagent_inspect({ session_id, view: "turns" })` 看它之前做到哪了（历史来自会话文件）',
+      '· `subagent_inspect({ session_id, view: "turns" })` 看它之前做到哪了（历史来自持久化会话）',
     ].join('\n');
   }
 
@@ -230,12 +231,12 @@ type InspectInput = {
 };
 
 /**
- * 「读」的目标：登记表里的条目，或只剩会话文件的子会话。
+ * 「读」的目标：登记表里的条目，或只剩持久化记录的会话。
  *
- * `fromDisk` 要一路带到输出里——两边的数据新鲜度完全不同（一个是活的转录，一个是
+ * `fromPersisted` 要一路带到输出里——两边的数据新鲜度完全不同（一个是活的转录，一个是
  * 上次落盘的样子，工具输出只剩名字）。不标出来，模型会把一段旧快照当成实时进度。
  */
-type ReadTarget = { id: string; title: string; source: TranscriptSource; fromDisk: boolean };
+type ReadTarget = { id: string; title: string; source: TranscriptSource; fromPersisted: boolean };
 
 export class SubagentInspectTool extends MicaTool {
   constructor(private readonly registry: SubagentRegistry) {
@@ -243,12 +244,12 @@ export class SubagentInspectTool extends MicaTool {
       'subagent_inspect',
       '看子会话，六档详细度，**按成本从低到高走，不要跳级**。不给 view 就是状态：' +
         '带 session_id 看这一条的进度（在不在跑、这一轮说到哪、调了哪些工具、上一轮结论），' +
-        '什么都不带就列出全部（每条一行，**含磁盘上派过、登记表里已经没有的**——宿主重启、切过会话之后它们只剩会话文件）；' +
+        '什么都不带就列出全部（每条一行，**含持久化存储里派过、登记表里已经没有的**——宿主重启、切过会话之后它们只剩持久化记录）；' +
         '`full: true` 换成收尾视图——每条的状态、轮数、最后一轮结论、失败的工具与用量，一屏替代 wait×N + 读正文×N。' +
         '给 view 就是读内容：`turns` 轮次索引（每轮一行，先定位第几轮）→ ' +
         '`grep` 命中行（`pattern`，`scope: "tools"` 连命令输出与测试报错一起搜）→ ' +
         `\`transcript\` 正文（用户 + 助手，不含工具与思考，按字符预算截断，默认 ${DEFAULT_TRANSCRIPT_CHARS}、默认只读最近 1 轮）。` +
-        '没接管的会话也能这样读（内容来自会话文件，工具调用只有名字）；要接着干就 subagent_drive({ session_id })。' +
+        '没接管的会话也能这样读（内容来自持久化投影，工具调用只有名字）；要接着干就 subagent_drive({ session_id })。' +
         '给 `session_ids` 可以一次读多条（按条分摊预算），不必一条一条来。' +
         '只读，运行中随时可看；状态投影自上次查看后没有新输出时只回一行，反复查不会把上下文撑大。',
       {
@@ -302,7 +303,7 @@ export class SubagentInspectTool extends MicaTool {
   }
 
   /** 内容视图：轮次索引 / 命中行 / 正文。 */
-  private read(input: InspectInput): string {
+  private async read(input: InspectInput): Promise<string> {
     const view = String(input.view ?? '').trim();
     // 参数问题先答，别让模型以为「找不到会话」是它没选对视图。
     if (view !== 'turns' && view !== 'grep' && view !== 'transcript') return 'view 必须为 turns、grep 或 transcript。';
@@ -336,19 +337,19 @@ export class SubagentInspectTool extends MicaTool {
       if (entry) {
         this.registry.markRead(entry.id);
         entries.push(entry);
-        targets.push({ id: entry.id, title: entry.title, source: viewSource(entry), fromDisk: false });
+        targets.push({ id: entry.id, title: entry.title, source: viewSource(entry), fromPersisted: false });
         continue;
       }
-      // 登记表里没有不等于不存在：宿主重启、切过会话之后，子会话只剩会话文件。
-      const history = this.fromDisk(id);
+      // 登记表里没有不等于不存在：宿主重启、切过会话之后，子会话只剩持久化记录。
+      const history = await this.fromPersisted(id);
       if (!history) {
         missing.push(id);
         continue;
       }
-      targets.push({ id: history.id, title: history.title, source: sourceOf(history), fromDisk: true });
+      targets.push({ id: history.id, title: history.title, source: sourceOf(history), fromPersisted: true });
     }
     if (!targets.length) {
-      return `找不到子会话：${requested.join('、')}。用 subagent_inspect 列出当前有哪些（含磁盘上派过的）。`;
+      return `找不到子会话：${requested.join('、')}。用 subagent_inspect 列出当前有哪些（含持久化存储里派过的）。`;
     }
 
     // 多条的预算按条分摊：一次读三条不该等于把三份全文都灌进上下文。
@@ -374,8 +375,8 @@ export class SubagentInspectTool extends MicaTool {
                 maxChars: perChars,
               });
       const head = [
-        count === 1 && !target.fromDisk ? '' : `会话 ${target.id}「${clip(target.title, 30)}」`,
-        target.fromDisk ? UNATTACHED_NOTE : '',
+        count === 1 && !target.fromPersisted ? '' : `会话 ${target.id}「${clip(target.title, 30)}」`,
+        target.fromPersisted ? UNATTACHED_NOTE : '',
       ].filter(Boolean);
       return [...head, body].join('\n');
     });
@@ -391,18 +392,18 @@ export class SubagentInspectTool extends MicaTool {
             ? renderSubagent(entries[0]!, { full: true })
             : renderCollect(entries)
         : '';
-    const hint = targets.some((target) => target.fromDisk) ? CONTINUE_HINT : '';
+    const hint = targets.some((target) => target.fromPersisted) ? CONTINUE_HINT : '';
     return [state, ...blocks, hint].filter(Boolean).join('\n\n');
   }
 
   /** 状态视图：一条的进度 / 全部一行 / 收尾汇总。 */
-  private state(input: InspectInput): string {
+  private async state(input: InspectInput): Promise<string> {
     this.registry.sweep();
     if (input.session_id) {
       const entry = this.registry.get(String(input.session_id));
       if (!entry) {
         // 没接管不等于没派过：这时能给的只有「盘上它停在哪」，读法见上方 read()。
-        const history = this.fromDisk(String(input.session_id));
+        const history = await this.fromPersisted(String(input.session_id));
         if (!history) return `找不到子会话：${input.session_id}`;
         return this.diskState(history);
       }
@@ -413,8 +414,8 @@ export class SubagentInspectTool extends MicaTool {
     const ids = (input.session_ids ?? []).map(String);
     if (ids.length || input.full === true) return this.collect(ids);
     const entries = this.registry.list();
-    const onDisk = this.childrenOnDisk(entries);
-    if (!entries.length && !onDisk.length) return '当前没有子会话。需要时用 subagent_drive 开一个。';
+    const persisted = await this.persistedChildren(entries);
+    if (!entries.length && !persisted.length) return '当前没有子会话。需要时用 subagent_drive 开一个。';
     const lines = entries.map((entry) => {
       const transcript = entry.process.transcript;
       const latest = transcript.latestTurn;
@@ -432,71 +433,71 @@ export class SubagentInspectTool extends MicaTool {
       lines.push('（已退出的会话仍能读最后一轮；不再需要时用 subagent_stop({ action: "close" }) 清掉）');
     }
     const blocks = [lines.join('\n')];
-    if (onDisk.length) blocks.push(this.diskBlock(onDisk));
+    if (persisted.length) blocks.push(this.diskBlock(persisted));
     return blocks.filter(Boolean).join('\n\n');
   }
 
-  /** 「磁盘上还有 N 个」那一段：列表视图与收尾视图共用，措辞只写一处。 */
+  /** 「持久化存储里还有 N 个」那一段：列表视图与收尾视图共用，措辞只写一处。 */
   private diskBlock(children: ChildSessionFile[]): string {
     return [
-      `磁盘上还有 ${children.length} 个子会话是这条会话派出去的，登记表里已经没有（宿主重启、切过会话，或进程被收掉）：`,
+      `持久化存储里还有 ${children.length} 个子会话是这条会话派出去的，登记表里已经没有（宿主重启、切过会话，或进程被收掉）：`,
       renderChildSessions(children),
-      '它们只剩会话文件：`subagent_inspect({ session_id })` 直接读它停在哪，' +
-        '`subagent_drive({ session_id })` 接管它、带 prompt 就接着干（历史会从会话文件补回去）。',
+      '它们只剩持久化记录：`subagent_inspect({ session_id })` 直接读它停在哪，' +
+        '`subagent_drive({ session_id })` 接管它、带 prompt 就接着干（历史会从持久化投影补回去）。',
     ].join('\n');
   }
 
   /**
-   * 从磁盘补一条没接管的子会话：先按完整 id，再按唯一前缀。
+   * 从持久化协议补一条没接管的子会话：先按完整 id，再按唯一前缀。
    *
-   * 前缀是模型最爱省的写法，登记表与磁盘必须同一个口径——同一串 id，在登记表里能
+   * 前缀是模型最爱省的写法，登记表与持久化查询必须同一个口径——同一串 id，在登记表里能
    * 解析、在文件里解析不了，只会让它以为自己记错了。
    */
-  private fromDisk(requested: string): SessionHistory | null {
-    const exact = this.registry.readSessionFromDisk(requested);
+  private async fromPersisted(requested: string): Promise<SessionHistory | null> {
+    const exact = await this.registry.readPersistedSession(requested);
     if (exact) return exact;
     const key = requested.trim();
     if (!key) return null;
-    const matches = this.registry.listChildrenOnDisk().filter((child) => child.id.startsWith(key));
-    return matches.length === 1 ? this.registry.readSessionFromDisk(matches[0]!.id) : null;
+    const matches = (await this.registry.listPersistedChildren()).filter((child) => child.id.startsWith(key));
+    return matches.length === 1 ? this.registry.readPersistedSession(matches[0]!.id) : null;
   }
 
-  /** 登记表里没有、但会话文件里记着「这条会话派过它」的子会话。 */
-  private childrenOnDisk(entries: readonly SubagentEntry[]): ChildSessionFile[] {
+  /** 登记表里没有、但持久化记录里写着「这条会话派过它」的子会话。 */
+  private async persistedChildren(entries: readonly SubagentEntry[]): Promise<ChildSessionFile[]> {
     const known = new Set(entries.map((entry) => entry.id));
-    return this.registry.listChildrenOnDisk().filter((child) => !known.has(child.id));
+    return (await this.registry.listPersistedChildren()).filter((child) => !known.has(child.id));
   }
 
   /**
    * 一条没接管的子会话停在哪。
    *
-   * 不当成「状态」来渲染（那会读成「它空闲着、等着你」），而是明说这是文件里的旧样子：
+   * 不当成「状态」来渲染（那会读成「它空闲着、等着你」），而是明说这是持久化存储里的旧样子：
    * 进程没起，能确定的只有它上次写到哪、会不会是跑到一半断的。
    */
   private diskState(history: SessionHistory): string {
     const at = history.updatedAt ? Date.parse(history.updatedAt) : NaN;
     const lines = [
       `会话 ${history.id}「${clip(history.title, 40)}」`,
-      `未接管：只有会话文件，进程没起（${Number.isFinite(at) ? `最后落盘 ${sinceLabel(at)}` : '落盘时间不明'}）`,
+      `未接管：只有持久化记录，进程没起（${Number.isFinite(at) ? `最后落盘 ${sinceLabel(at)}` : '落盘时间不明'}）`,
       `共 ${history.totalTurns} 轮${history.turnState === 'running' ? ' · 上次一轮没跑完（宿主退出时没来得及收尾）' : ''}`,
       `目录：${history.cwd || '未知'}`,
     ];
     const latest = history.turns.at(-1);
     if (latest) {
-      lines.push('', '—— 最后一轮（文件里的样子）——', clip(latest.text || '（这一轮没有正文）', 2_000));
+      lines.push('', '—— 最后一轮（持久化存储里的样子）——', clip(latest.text || '（这一轮没有正文）', 2_000));
     } else {
-      lines.push('', '文件里没有对话内容。');
+      lines.push('', '持久化存储里没有对话内容。');
     }
     lines.push(
       '',
-      `接着干：\`subagent_drive({ session_id: "${history.id}" })\` 接管它（历史从会话文件补回上下文），带上 prompt 就是下一句；` +
+      `接着干：\`subagent_drive({ session_id: "${history.id}" })\` 接管它（历史从持久化投影补回上下文），带上 prompt 就是下一句；` +
         '只想读全文先用 `subagent_inspect({ session_id, view: "transcript" })`。',
     );
     return lines.join('\n');
   }
 
   /** 收尾视图：一屏给出每条会话的终态、结论、失败工具与用量。 */
-  private collect(ids: string[]): string {
+  private async collect(ids: string[]): Promise<string> {
     const entries = ids.length
       ? ids.map((id) => this.registry.get(id)).filter((entry): entry is SubagentEntry => Boolean(entry))
       : this.registry.list();
@@ -506,10 +507,14 @@ export class SubagentInspectTool extends MicaTool {
       if (missing.length) {
         // 收尾视图读的是进程里的转录，没接管的给不了；但「它在盘上」这件事得说出来，
         // 否则模型会以为自己记错了一条正在干的活。
-        const onDisk = missing.filter((id) => this.registry.isChildOnDisk(id));
+        const persisted = (
+          await Promise.all(missing.map(async (id) => ((await this.registry.isPersistedChild(id)) ? id : null)))
+        ).filter((id): id is string => id !== null);
         return [
           `找不到子会话：${missing.join('、')}`,
-          onDisk.length ? `${onDisk.join('、')} 只剩会话文件（没接管）：先 \`subagent_drive({ session_id })\` 接管，再要收尾视图。` : '',
+          persisted.length
+            ? `${persisted.join('、')} 仍在持久化存储里（没接管）：先 \`subagent_drive({ session_id })\` 接管，再要收尾视图。`
+            : '',
         ]
           .filter(Boolean)
           .join('\n');
@@ -519,8 +524,8 @@ export class SubagentInspectTool extends MicaTool {
     const blocks = [entries.length ? renderCollect(entries) : ''];
     // `full: true` 常常是隔了一阵回来收尾用的：登记表空了，盘上那几条同样是「这条会话
     // 派出去的结果」，不能只回一句「当前没有子会话」。
-    const onDisk = this.childrenOnDisk(entries);
-    if (onDisk.length) blocks.push(this.diskBlock(onDisk));
+    const persisted = await this.persistedChildren(entries);
+    if (persisted.length) blocks.push(this.diskBlock(persisted));
     if (entries.some((entry) => !entry.process.closed && !entry.process.transcript.busy)) {
       blocks.push('不再需要的用 `subagent_stop({ action: "close", idle: true })` 收掉跑完的（历史与会话仍在，可 drive 接回）。');
     }
@@ -590,13 +595,15 @@ export class SubagentWaitTool extends MicaTool {
     const entries = ids.map((id) => this.registry.get(String(id)));
     const missing = ids.filter((_, index) => !entries[index]);
     if (missing.length) {
-      // 没接管不等于丢了：登记表之外还有会话文件那一份。说清「先接管」，别让模型以为
+      // 没接管不等于丢了：登记表之外还有持久化记录那一份。说清「先接管」，别让模型以为
       // 白等了或者 id 抄错了。
-      const onDisk = missing.filter((id) => this.registry.isChildOnDisk(String(id)));
+      const persisted = (
+        await Promise.all(missing.map(async (id) => ((await this.registry.isPersistedChild(String(id))) ? id : null)))
+      ).filter((id): id is string => id !== null);
       return [
         `找不到子会话：${missing.join('、')}`,
-        onDisk.length
-          ? `${onDisk.join('、')} 在磁盘上有会话文件（宿主重启前派过、现在没接管）：先 \`subagent_drive({ session_id })\` 接管，再等它。`
+        persisted.length
+          ? `${persisted.join('、')} 在持久化存储里有记录（宿主重启前派过、现在没接管）：先 \`subagent_drive({ session_id })\` 接管，再等它。`
           : '',
       ]
         .filter(Boolean)

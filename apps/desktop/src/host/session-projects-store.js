@@ -4,12 +4,27 @@ import { join } from 'node:path'
 import { isRecord } from '@packages/mica-common/guards.js'
 import { acquireProcessLock } from '@packages/mica-common/processLock.js'
 import { writeTextFileAtomic } from '@packages/mica-config/atomicWrite.js'
-import { emptyProjects, isProjectEntryId, normalizeProjects, PROJECTS_VERSION, setAssignment } from './session-projects.js'
+import {
+  emptyProjects,
+  isProjectEntryId,
+  normalizeProjects,
+  PROJECTS_VERSION,
+  setAssignment
+} from './session-projects.js'
 import { stripSessionFromSort } from './session-delete.js'
-import { decodeProjects, encodeProjects, mergeProjects, normalizeOrder, PROJECTS_SYNC_KEY } from './session-projects-sync.js'
+import {
+  decodeProjects,
+  encodeProjects,
+  mergeProjects,
+  normalizeOrder,
+  PROJECTS_SYNC_KEY
+} from './session-projects-sync.js'
 
 const LOCAL_SECTIONS = ['pinned', 'sessions', 'recent']
-const isProjectSection = (section) => typeof section === 'string' && section.startsWith('project:') && isProjectEntryId(section.slice(8))
+const isProjectSection = (section) =>
+  typeof section === 'string' &&
+  section.startsWith('project:') &&
+  isProjectEntryId(section.slice(8))
 const validSection = (section) => LOCAL_SECTIONS.includes(section) || isProjectSection(section)
 const fileLimit = 2 * 1024 * 1024
 const json = (value) => `${JSON.stringify(value, null, 2)}\n`
@@ -24,7 +39,8 @@ function readJson(file) {
   }
   try {
     const stat = fstatSync(fd)
-    if (!stat.isFile() || stat.size > fileLimit) throw new Error('Projects 文件不可读或超过大小上限')
+    if (!stat.isFile() || stat.size > fileLimit)
+      throw new Error('Projects 文件不可读或超过大小上限')
     const raw = JSON.parse(readFileSync(fd, 'utf8'))
     if (!isRecord(raw)) throw new Error('Projects 文件内容无效')
     return raw
@@ -33,11 +49,11 @@ function readJson(file) {
   }
 }
 
-// Reordering visible rows shouldn't drop the position of a local pin or one that hasn't synced yet.
+// Reordering visible rows shouldn't drop the position of a local pin or one not persisted yet.
 function reorderVisible(prior, visible) {
   const visibleIds = new Set(visible)
   let index = 0
-  const next = prior.map((id) => visibleIds.has(id) ? visible[index++] : id)
+  const next = prior.map((id) => (visibleIds.has(id) ? visible[index++] : id))
   return [...next, ...visible.slice(index)]
 }
 
@@ -48,7 +64,10 @@ export function createSessionProjectsStore({ directory, changed = () => {} }) {
 
   function readProjects() {
     const raw = readJson(projectsFile())
-    if (raw && (raw.version !== PROJECTS_VERSION || !Array.isArray(raw.groups) || !isRecord(raw.assignments))) {
+    if (
+      raw &&
+      (raw.version !== PROJECTS_VERSION || !Array.isArray(raw.groups) || !isRecord(raw.assignments))
+    ) {
       throw new Error('Projects 文件格式无效或不再支持')
     }
     return raw ? normalizeProjects(raw) : null
@@ -58,7 +77,9 @@ export function createSessionProjectsStore({ directory, changed = () => {} }) {
     const raw = readJson(sortFile()) ?? {}
     return Object.fromEntries([
       ...LOCAL_SECTIONS.map((key) => [key, normalizeOrder(raw[key])]),
-      ...Object.entries(raw).filter(([key]) => isProjectSection(key)).map(([key, ids]) => [key, normalizeOrder(ids)])
+      ...Object.entries(raw)
+        .filter(([key]) => isProjectSection(key))
+        .map(([key, ids]) => [key, normalizeOrder(ids)])
     ])
   }
 
@@ -83,8 +104,10 @@ export function createSessionProjectsStore({ directory, changed = () => {} }) {
       const prior = { projects: readProjects(), sort: readSort() }
       const next = update(prior)
       if (!next) return false
-      if (Object.hasOwn(next, 'projects')) modified = writeIfChanged(projectsFile(), prior.projects, next.projects)
-      if (Object.hasOwn(next, 'sort')) modified = writeIfChanged(sortFile(), prior.sort, next.sort) || modified
+      if (Object.hasOwn(next, 'projects'))
+        modified = writeIfChanged(projectsFile(), prior.projects, next.projects)
+      if (Object.hasOwn(next, 'sort'))
+        modified = writeIfChanged(sortFile(), prior.sort, next.sort) || modified
       return { ...prior, ...next }
     } finally {
       release()
@@ -92,8 +115,10 @@ export function createSessionProjectsStore({ directory, changed = () => {} }) {
     }
   }
 
-  const busy = () => { throw new Error('Projects 正在另一个进程中更新，请重试') }
-  const exportOf = ({ projects, sort }) => projects ? encodeProjects(projects, sort) : null
+  const busy = () => {
+    throw new Error('Projects 正在另一个进程中更新，请重试')
+  }
+  const exportOf = ({ projects, sort }) => (projects ? encodeProjects(projects, sort) : null)
   const readLocked = () => {
     const release = acquireProcessLock(projectsFile())
     if (!release) return busy()
@@ -106,28 +131,34 @@ export function createSessionProjectsStore({ directory, changed = () => {} }) {
   const document = {
     read: readLocked,
     replace(bytes, expectedHash) {
-      return Boolean(edit((prior) => {
-        const current = exportOf(prior)
-        const hash = current ? createHash('sha256').update(current).digest('hex') : null
-        if (hash !== expectedHash) return null
-        if (bytes === null) {
-          return {
-            projects: null,
-            sort: Object.fromEntries(LOCAL_SECTIONS.map((key) => [key, prior.sort[key]]))
-          }
-        }
-        const { order, ...projects } = decodeProjects(bytes)
-        const sort = Object.fromEntries(LOCAL_SECTIONS.map((key) => [key, prior.sort[key]]))
-        for (const [id, ids] of Object.entries(order)) sort[`project:${id}`] = ids
-        return { projects, sort }
-      }, () => null))
+      return Boolean(
+        edit(
+          (prior) => {
+            const current = exportOf(prior)
+            const hash = current ? createHash('sha256').update(current).digest('hex') : null
+            if (hash !== expectedHash) return null
+            if (bytes === null) {
+              return {
+                projects: null,
+                sort: Object.fromEntries(LOCAL_SECTIONS.map((key) => [key, prior.sort[key]]))
+              }
+            }
+            const { order, ...projects } = decodeProjects(bytes)
+            const sort = Object.fromEntries(LOCAL_SECTIONS.map((key) => [key, prior.sort[key]]))
+            for (const [id, ids] of Object.entries(order)) sort[`project:${id}`] = ids
+            return { projects, sort }
+          },
+          () => null
+        )
+      )
     },
     merge: mergeProjects
   }
   return {
     list: () => readProjects() ?? emptyProjects(),
     listSort: readSort,
-    update: (change) => edit(({ projects }) => ({ projects: change(projects ?? emptyProjects()) }), busy).projects,
+    update: (change) =>
+      edit(({ projects }) => ({ projects: change(projects ?? emptyProjects()) }), busy).projects,
     setSort(section, ids) {
       if (!validSection(section)) return readSort()
       return edit(({ projects, sort }) => {
@@ -136,14 +167,25 @@ export function createSessionProjectsStore({ directory, changed = () => {} }) {
         const id = section.slice(8)
         if (!projects?.groups.some((group) => group.id === id)) return {}
         const matches = (sessionId) => projects.assignments[sessionId] === id
-        return { sort: { ...sort, [section]: reorderVisible((sort[section] ?? []).filter(matches), requested.filter(matches)) } }
+        return {
+          sort: {
+            ...sort,
+            [section]: reorderVisible(
+              (sort[section] ?? []).filter(matches),
+              requested.filter(matches)
+            )
+          }
+        }
       }, busy).sort
     },
     removeSession(sessionId) {
-      return edit(({ projects, sort }) => ({
-        projects: projects ? setAssignment(projects, sessionId, null) : null,
-        sort: stripSessionFromSort(sort, sessionId)
-      }), busy)
+      return edit(
+        ({ projects, sort }) => ({
+          projects: projects ? setAssignment(projects, sessionId, null) : null,
+          sort: stripSessionFromSort(sort, sessionId)
+        }),
+        busy
+      )
     },
     documents: new Map([[PROJECTS_SYNC_KEY, document]])
   }

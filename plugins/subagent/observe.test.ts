@@ -1,7 +1,5 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { PluginHistoricalSession } from '@packages/mica-plugin/index.js';
 import { SubagentRegistry, type SubagentRegistryOptions } from './registry.js';
 import { SubagentTranscript } from './transcript.js';
 
@@ -190,44 +188,33 @@ describe('subagent events', () => {
   });
 });
 
-const homes: string[] = [];
-
-afterEach(() => {
-  for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true });
-});
-
-function homeWithSession(id: string): string {
-  const home = mkdtempSync(join(tmpdir(), 'mica-subagent-attach-'));
-  homes.push(home);
-  const sessions = join(home, 'sessions');
-  mkdirSync(sessions, { recursive: true });
-  writeFileSync(
-    join(sessions, `${id}.json`),
-    JSON.stringify({
-      version: 1,
+function registryWithSessions(ids: string[]) {
+  const sessions = new Map<string, PluginHistoricalSession>(
+    ids.map((id) => [id, {
       id,
       title: '之前那条会话',
       cwd: '/repo/api',
-      snapshot: {
-        conversationMessages: [
-          { role: 'user', content: '把测试跑一遍' },
-          { role: 'assistant', content: [{ type: 'text', text: '三个用例失败' }] },
-        ],
-      },
-    }),
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T01:00:00.000Z',
+      turnState: 'completed',
+      messages: [
+        { role: 'user', content: '把测试跑一遍' },
+        { role: 'assistant', content: '三个用例失败' },
+      ],
+    }]),
   );
-  return home;
+  return makeRegistry({}, {
+    historicalSessions: {
+      listRecent: () => [...sessions.values()],
+      get: async (id: string) => sessions.get(id) ?? null,
+      listChildren: async () => [],
+    },
+  });
 }
 
 describe('subagent attach', () => {
   it('resumes the session and seeds the history the notification stream does not carry', async () => {
-    const home = homeWithSession('sess-1');
-    // `home` 是系统家目录，`config` 才是 MICA_HOME：会话必须从后者找，
-    // 拿 home 拼会去 `~/sessions` 里找一个永远不存在的文件。
-    const registry = makeRegistry(
-      {},
-      { paths: { home: join(home, 'os-home'), config: home, plugins: join(home, 'plugins') } },
-    );
+    const registry = registryWithSessions(['sess-1']);
     startMock.mockImplementation(async (options: { resumeSessionId?: string }) =>
       makeProcess(options.resumeSessionId ?? 'fresh').process,
     );
@@ -245,27 +232,17 @@ describe('subagent attach', () => {
     expect(registry.takeEventsForPrompt().map((event) => event.kind)).toEqual(['attach']);
   });
 
-  it('refuses a session that never landed on disk', async () => {
-    const home = mkdtempSync(join(tmpdir(), 'mica-subagent-attach-'));
-    homes.push(home);
-    const registry = makeRegistry(
-      {},
-      { paths: { home: join(home, 'os-home'), config: home, plugins: home } },
-    );
+  it('refuses a session that was never persisted', async () => {
+    const registry = registryWithSessions([]);
     const result = await registry.attach({ sessionId: 'missing' });
     expect(result.ok).toBe(false);
     expect(result.ok ? '' : result.error).toContain('找不到会话');
-    // 报错里给的是真正查过的目录：指到系统家目录会把人带到错的排查方向。
-    expect(result.ok ? '' : result.error).toContain(join(home, 'sessions'));
+    expect(result.ok ? '' : result.error).not.toContain('/sessions');
     expect(startMock).not.toHaveBeenCalled();
   });
 
   it('returns the existing entry instead of attaching twice', async () => {
-    const home = homeWithSession('sess-2');
-    const registry = makeRegistry(
-      {},
-      { paths: { home: join(home, 'os-home'), config: home, plugins: home } },
-    );
+    const registry = registryWithSessions(['sess-2']);
     startMock.mockImplementation(async (options: { resumeSessionId?: string }) =>
       makeProcess(options.resumeSessionId ?? 'fresh').process,
     );

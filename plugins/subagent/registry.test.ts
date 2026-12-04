@@ -1,7 +1,8 @@
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type {
+  PluginHistoricalSession,
+  PluginHistoricalSessionInfo,
+} from '@packages/mica-plugin/index.js';
 import {
   MAX_DEAD_ENTRIES,
   SubagentRegistry,
@@ -22,7 +23,16 @@ vi.mock('./subagentProcess.js', async (importOriginal) => {
 const noopLogger = { info() {}, warn() {}, error() {}, debug() {} };
 
 function makeRegistry(): SubagentRegistry {
-  return new SubagentRegistry({ logger: noopLogger, health: { report() {} } } as never, null, '/tmp', () => undefined);
+  return new SubagentRegistry(
+    {
+      logger: noopLogger,
+      health: { report() {} },
+      historicalSessions: { listRecent: () => [], listChildren: () => [] },
+    } as never,
+    null,
+    '/tmp',
+    () => undefined,
+  );
 }
 
 function fakeEntry(id: string, closed: boolean, createdAt = 1): SubagentEntry {
@@ -45,54 +55,40 @@ beforeEach(() => {
   startMock.mockReset();
 });
 
-const dirs: string[] = [];
-
-afterEach(() => {
-  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
-});
-
-describe('listChildrenOnDisk', () => {
-  /** 一个带 MICA_HOME 的登记表：`paths.config` 决定去哪里找会话文件。 */
-  function registryIn(home: string, parentId: string | null): SubagentRegistry {
-    return new SubagentRegistry(
+describe('persisted historical sessions', () => {
+  it('reads children and one transcript through the host protocol', async () => {
+    const info: PluginHistoricalSessionInfo = {
+      id: 'mine-a',
+      title: '会话 mine-a',
+      cwd: '/repo',
+      parentSessionId: 'parent-1',
+      createdAt: '2026-11-01T09:00:00.000Z',
+      updatedAt: '2026-11-01T10:00:00.000Z',
+      turnState: 'completed',
+    };
+    const session: PluginHistoricalSession = {
+      ...info,
+      messages: [{ role: 'user', content: '继续' }, { role: 'assistant', content: '完成' }],
+    };
+    const registry = new SubagentRegistry(
       {
         logger: noopLogger,
         health: { report() {} },
-        paths: { home, config: home, plugins: home },
+        historicalSessions: {
+          listRecent: () => [],
+          listChildren: (parent: string) => (parent === 'parent-1' ? [info] : []),
+          get: (id: string) => (id === session.id ? session : null),
+        },
       } as never,
-      parentId,
+      'parent-1',
       '/tmp',
       () => undefined,
     );
-  }
 
-  it('读的是当前会话名下、MICA_HOME 里落盘的子会话', () => {
-    const home = mkdtempSync(join(tmpdir(), 'mica-subagent-registry-'));
-    dirs.push(home);
-    mkdirSync(join(home, 'sessions'));
-    const child = (id: string, parentSessionId: string) =>
-      writeFileSync(
-        join(home, 'sessions', `${id}.json`),
-        JSON.stringify({
-          version: 1,
-          id,
-          title: `会话 ${id}`,
-          cwd: '/repo',
-          updatedAt: '2026-11-01T10:00:00.000Z',
-          parentSessionId,
-          snapshot: {},
-        }),
-      );
-    child('mine-a', 'parent-1');
-    child('other', 'parent-2');
-
-    // 登记表是空的（宿主刚重启）：派过谁只剩盘上那一份。
-    const registry = registryIn(home, 'parent-1');
     expect(registry.list()).toEqual([]);
-    expect(registry.listChildrenOnDisk().map((entry) => entry.id)).toEqual(['mine-a']);
-    expect(registry.readSessionFromDisk('mine-a')).toMatchObject({ id: 'mine-a' });
-    // 前缀不在这里解析（工具层跟登记表用同一个口径解析）。没有这条会话就是 null。
-    expect(registry.readSessionFromDisk('nope')).toBeNull();
+    expect((await registry.listPersistedChildren()).map((entry) => entry.id)).toEqual(['mine-a']);
+    expect(await registry.readPersistedSession('mine-a')).toMatchObject({ id: 'mine-a', totalTurns: 1 });
+    expect(await registry.readPersistedSession('nope')).toBeNull();
   });
 });
 

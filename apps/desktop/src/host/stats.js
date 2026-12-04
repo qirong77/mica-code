@@ -11,15 +11,17 @@ import {
   filterOwnedSubagentRecords,
   filterOwnedUsage,
   projectSubagentRecords,
-  projectUsage,
-  normalizeUsageEvent,
-  parseSessionText,
-  summarizeStatsSession
+  projectUsage
 } from './stats-core'
 import { extractSnippet, tokenizeSearchQuery } from '@packages/mica-web-shared/session-search.js'
-import { isInterruptedSession } from './session-lease'
+import { isInterruptedSession } from './local-session'
 import { isValidSessionId } from './session-delete'
-import { SessionStore, acquireSessionTurnLease, isProcessAlive, readLocalTurnLease } from '@packages/mica-session/sessionStore.js'
+import {
+  SessionStore,
+  acquireSessionTurnLease,
+  isProcessAlive,
+  readLocalTurnLease
+} from '@packages/mica-session/sessionStore.js'
 import { resolveMicaHome } from '@packages/mica-config/brand.js'
 import { createLocalStatsSource } from './stats-local.js'
 import { listSessionAnnotations, setSessionAnnotation } from './session-annotations'
@@ -27,13 +29,14 @@ import { createSessionMover } from './session-move'
 import { createSessionListVersions } from './session-list-versions.js'
 import { rejectForeignSession } from './session-origin'
 import { createMachineRegistry, MACHINES_SYNC_KEY } from './machine-registry'
-import { createSessionSyncState } from './session-sync-state.js'
+import { createSessionSourceProjection } from './session-source-projection.js'
 import { getUiStateKey, patchUiState } from './ui-state.js'
 import { cloudSessionClient, cloudSessionsEnabled, readCloudSnapshot } from './chat-session-read.js'
 import { readCloudPages } from './cloud-session-client.js'
-import { MAIN_USAGE_SOURCE } from '@packages/mica-web-shared/usage-source.js'
 
-function getLocalStore() { return new SessionStore() }
+function getLocalStore() {
+  return new SessionStore()
+}
 const localStats = createLocalStatsSource(getLocalStore)
 
 function hasLiveTurnLease(id) {
@@ -42,10 +45,9 @@ function hasLiveTurnLease(id) {
 
 let broadcastStats = () => {}
 const machineRegistry = createMachineRegistry({ directory: resolveMicaHome })
-const sessionSync = createSessionSyncState({
+const sessionSources = createSessionSourceProjection({
   readHues: () => getUiStateKey('sessionSourceHues'),
   saveHues: (sessionSourceHues) => patchUiState({ sessionSourceHues }),
-  onProgress: (progress) => broadcastStats('stats:changed', { reason: 'session-sync', progress }),
   onMetadataChanged: () => {
     // 机器清单也走这条：别的电脑改了名字或多出旧身份时，侧栏的提示要跟着换。
     broadcastStats('session-projects:changed', {})
@@ -57,10 +59,13 @@ const sessionSync = createSessionSyncState({
 })
 
 export function bindSessionList() {
-  const binding = sessionSync.bind()
+  const binding = sessionSources.bind()
   return {
     ...binding,
-    api: { ...binding.api, documents: new Map([...projectStore.documents, [MACHINES_SYNC_KEY, machineRegistry.document]]) }
+    api: {
+      ...binding.api,
+      documents: new Map([...projectStore.documents, [MACHINES_SYNC_KEY, machineRegistry.document]])
+    }
   }
 }
 
@@ -72,7 +77,7 @@ export function setStatsBroadcaster(fn) {
 /**
  * 侧栏列表需要立刻重读时用它。
  *
- * 「某个会话正在等你选」这类标记既不进统计索引、也不改用量，只有会话文件变了一次；
+ * 「某个会话正在等你选」这类标记既不进统计索引、也不改用量，只有会话快照变了一次；
  * 光靠 10 秒轮询会让提醒最多晚十秒才亮。真正的重读仍走 `stats:list-sessions`，
  * 这里只是提前叫醒页面。
  */
@@ -154,12 +159,19 @@ const moveSession = createSessionMover({
       throw error
     }
   },
-  readProjects: projectStore.list, updateProjects: projectStore.update, setPin
+  readProjects: projectStore.list,
+  updateProjects: projectStore.update,
+  setPin
 })
 
 function setSessionParent({ sessionId, parentId = null, parentSessionId = parentId } = {}) {
   if (!isValidSessionId(sessionId)) throw new Error('Invalid session id')
-  const next = parentSessionId == null ? null : typeof parentSessionId === 'string' ? parentSessionId.trim() || null : parentSessionId
+  const next =
+    parentSessionId == null
+      ? null
+      : typeof parentSessionId === 'string'
+        ? parentSessionId.trim() || null
+        : parentSessionId
   if (next !== null && !isValidSessionId(next)) throw new Error('Invalid parent session id')
   if (next === sessionId) throw new Error('Cannot nest a session into itself')
 
@@ -168,7 +180,7 @@ function setSessionParent({ sessionId, parentId = null, parentSessionId = parent
   try {
     const store = getLocalStore()
     const seen = new Set([sessionId])
-    for (let id = next; id; ) {
+    for (let id = next; id;) {
       if (seen.has(id)) throw new Error('Cannot nest a session into its own descendant')
       seen.add(id)
       const parent = store.metadata(id)
@@ -179,10 +191,16 @@ function setSessionParent({ sessionId, parentId = null, parentSessionId = parent
     const session = store.load(sessionId)
     if (!session) throw new Error('Session not found')
     if ((session.parentSessionId ?? null) !== next) {
-      store.save({ ...session, parentSessionId: next ?? undefined, revision: (session.revision ?? 0) + 1 })
+      store.save({
+        ...session,
+        parentSessionId: next ?? undefined,
+        revision: (session.revision ?? 0) + 1
+      })
     }
     return { parentSessionId: next }
-  } finally { lease.release() }
+  } finally {
+    lease.release()
+  }
 }
 
 /**
@@ -199,8 +217,8 @@ function normalizeDisplayUsage(value) {
 }
 
 /**
- * 同步来的只读副本（`originMachineId` 指向另一台电脑）不能在本机会话动作里被改写或删除：
- * 同步会把本机这次改动原样推回原机器。`stats:*` 里只有真正写会话文件的那几个要过这一关
+ * 其他机器创建的会话（`originMachineId` 指向另一台电脑）不能在本机会话动作里被改写或删除。
+ * `stats:*` 里只有真正写会话快照的那几个要过这一关
  * ——pin / 标签 / 分组 / 排序不改会话正文，不禁。
  *
  * 抛错而不是回 `{ok:false}`：删除这条通路把「有返回」当成功（页面据此关页签、刷新列表），
@@ -223,7 +241,8 @@ function deleteSession(sessionId) {
   const store = getLocalStore()
   // delete() takes the same lease as CLI writers. A false result means either
   // absent or busy; never clear sidebar metadata while the session still exists.
-  if (!store.delete(sessionId) && (store.statSignature(sessionId) || hasLiveTurnLease(sessionId))) throw busy()
+  if (!store.delete(sessionId) && (store.statSignature(sessionId) || hasLiveTurnLease(sessionId)))
+    throw busy()
   const { projects, sort } = projectStore.removeSession(sessionId)
   notifySessionListChanged()
   return { pins: setPin(sessionId, false), projects: projects ?? emptyProjects(), sort }
@@ -291,8 +310,8 @@ function timestampMs(value) {
 /**
  * 会话内容搜索：在 title/cwd 之外的对话正文里找词（见 stats-core 的 parseSessionText）。
  *
- * 只在 `sinceMs` 范围内的会话上做——这是这个功能能成立的前提：正文投影要解析整个会话
- * 文件，把全部历史会话都读一遍既慢又白占内存，而用户找的多半是最近聊过的东西。范围、
+ * 本地模式只在 `sinceMs` 范围内的会话上做——正文投影要读整份会话历史，
+ * 把全部旧会话都读一遍既慢又白占内存，而用户找的多半是最近聊过的东西。范围、
  * 匹配、片段切片全部与渲染层共用 `@packages/mica-web-shared/session-search`，两侧不会
  * 出现「同一句话一边命中一边不命中」。
  *
@@ -315,7 +334,7 @@ async function searchSessions({ query, sinceMs, limit } = {}) {
     }
     return { results: hits, scanned: results.length, truncated }
   }
-  const candidates = (cloud ? await cloudSessionRows() : localStats.list()).filter((row) => !since || row.updatedAtMs >= since)
+  const candidates = localStats.list().filter((row) => !since || row.updatedAtMs >= since)
 
   const results = []
   let scanned = 0
@@ -329,7 +348,7 @@ async function searchSessions({ query, sinceMs, limit } = {}) {
       truncated = true
       break
     }
-    const text = cloud ? parseSessionText(await readCloudSnapshot(row.id)) : localStats.readText(row.id)
+    const text = localStats.readText(row.id)
     if (!text) continue
     scanned += 1
     const snippet = extractSnippet(text.text, tokens)
@@ -341,11 +360,15 @@ async function searchSessions({ query, sinceMs, limit } = {}) {
 async function cloudSessionRows(client = cloudSessionClient()) {
   const rows = await readCloudPages(client.list, 'sessions')
   return [...new Map(rows.map((row) => [row.id, row])).values()].map((row) => ({
-    id: row.id, title: row.title ?? null, cwd: row.cwd ?? null,
+    id: row.id,
+    title: row.title ?? null,
+    cwd: row.cwd ?? null,
     ...(row.parentSessionId ? { parentSessionId: row.parentSessionId } : {}),
     ...(row.originMachineId ? { originMachineId: row.originMachineId } : {}),
-    updatedAtMs: timestampMs(row.updatedAt), createdAtMs: timestampMs(row.createdAt),
-    turnState: normalizedTurnState(row.turnState), model: row.model ?? null
+    updatedAtMs: timestampMs(row.updatedAt),
+    createdAtMs: timestampMs(row.createdAt),
+    turnState: normalizedTurnState(row.turnState),
+    model: row.model ?? null
   }))
 }
 
@@ -405,43 +428,6 @@ function refreshCloudSessionList() {
   return sessionListRefresh
 }
 
-async function cloudUsageRows(client = cloudSessionClient()) {
-  const [sessions, ledger] = await Promise.all([
-    cloudSessionRows(client), readCloudPages(client.usage, 'usageEvents')
-  ])
-  const groups = new Map(sessions.map((row) => [row.id, { row, events: [] }]))
-  const detached = new Map()
-  for (const entry of ledger) {
-    const occurredAt = entry.metadata?.occurredAt ?? entry.createdAt
-    const at = timestampMs(occurredAt)
-    if (at <= 0) continue
-    const model = entry.model ?? entry.metadata?.model
-    const event = normalizeUsageEvent({ ...entry, usageId: entry.id, occurredAt: new Date(at).toISOString() }, at, model)
-    const kind = entry.source === 'session' || !entry.source ? 'main' : entry.source
-    const pluginId = entry.pluginId || null
-    event.source = kind === 'main' ? MAIN_USAGE_SOURCE : {
-      kind, id: entry.helperId || pluginId || kind, pluginId
-    }
-    event.taskId = entry.taskId
-    event.purpose = entry.purpose
-    let group = groups.get(entry.sessionId)
-    if (!group) {
-      // Receipts outlive deletion; keep them in totals without creating a phantom session.
-      const cwd = entry.cwd ?? null
-      group = detached.get(cwd)
-      if (!group) {
-        group = { row: { id: null, ledger: true, title: '账本用量', cwd,
-          createdAtMs: at, updatedAtMs: at, turnState: 'completed' }, events: [] }
-        detached.set(cwd, group)
-      }
-      group.row.createdAtMs = Math.min(group.row.createdAtMs, at)
-      group.row.updatedAtMs = Math.max(group.row.updatedAtMs, at)
-    }
-    group.events.push(event)
-  }
-  return [...groups.values(), ...detached.values()].map(({ row, events }) => summarizeStatsSession(row, events))
-}
-
 const cloudStatsCachePath = () => join(app.getPath('userData'), 'cloud-stats-cache.json')
 let cloudStatsCacheLoaded = false
 let cloudStatsCache = null
@@ -472,7 +458,8 @@ function writeCloudStatsCache(value) {
 
 function refreshCloudStats() {
   if (cloudStatsRefresh) return cloudStatsRefresh
-  cloudStatsRefresh = cloudSessionClient().stats()
+  cloudStatsRefresh = cloudSessionClient()
+    .stats()
     .then((value) => {
       if (!value || !Array.isArray(value.sessions)) throw new Error('云统计服务返回无效响应')
       const previous = cloudStatsCache
@@ -526,8 +513,11 @@ export function registerStatsIpc() {
   }
   ipcMain.handle('stats:session-detail', async (_event, { sessionId } = {}) => {
     const cloud = cloudSessionsEnabled()
-    const raw = cloud ? await readCloudSnapshot(sessionId) :
-      isValidSessionId(sessionId) ? getLocalStore().load(sessionId) : null
+    const raw = cloud
+      ? await readCloudSnapshot(sessionId)
+      : isValidSessionId(sessionId)
+        ? getLocalStore().load(sessionId)
+        : null
     if (!raw) throw new Error('Session not found')
     const snap = raw.snapshot || {}
     const usageHistory = Array.isArray(snap.usageHistory) ? snap.usageHistory : []
@@ -536,7 +526,7 @@ export function registerStatsIpc() {
       : []
     // 列表与详情必须共用同一个归属口径（见统计扫描器的归属表）：老 fork 文件里复制的
     // 用量记录归来源会话，详情不能把它们展示成自己的。
-    const owned = cloud ? null : (await localStats.usage()).owners.get(sessionId) ?? null
+    const owned = cloud ? null : ((await localStats.usage()).owners.get(sessionId) ?? null)
     const lastUsage = snap.lastUsage ? projectUsage(snap.lastUsage) : null
     const displayUsage = normalizeDisplayUsage(snap.displayUsage)
     return {
@@ -552,7 +542,7 @@ export function registerStatsIpc() {
       role: snap.role || null,
       contextWindowSize: snap.contextWindowSize || null,
       displayUsage,
-      // 与列表同一个归属口径：fork 之前写入的会话文件里带着来源会话的用量副本，那些
+      // 与列表同一个归属口径：fork 之前写入的会话快照里带着来源会话的用量副本，那些
       // 记录归来源会话，详情视图不能把它们展示成自己的（否则列表 0 请求、详情 106 条）。
       usageHistory: filterOwnedUsage(usageHistory, owned).map(projectUsage),
       lastUsage,
@@ -561,7 +551,6 @@ export function registerStatsIpc() {
       )
     }
   })
-  ipcMain.handle('stats:session-sync-progress', () => sessionSync.progress())
   ipcMain.handle('stats:list-sessions', async (_event, options = {}) => {
     if (cloudSessionsEnabled()) {
       // 首屏用磁盘缓存立刻出图，云端刷新在后台跑完再通知页面重读：2500+ 会话时
@@ -569,20 +558,22 @@ export function registerStatsIpc() {
       const cached = readSessionListCache()
       if (cached) {
         void refreshCloudSessionList().catch(() => {})
-        return cloudListVersions(sessionSync.project(cached, machineRegistry.view()), options)
+        return cloudListVersions(sessionSources.project(cached, machineRegistry.view()), options)
       }
       const rows = (await refreshCloudSessionList()).rows
-      return cloudListVersions(sessionSync.project(rows, machineRegistry.view()), options)
+      return cloudListVersions(sessionSources.project(rows, machineRegistry.view()), options)
     }
     const sessions = scanMeta()
-    return sessionListVersions(sessionSync.project(sessions, machineRegistry.view()), options)
+    return sessionListVersions(sessionSources.project(sessions, machineRegistry.view()), options)
   })
+  // 侧栏机器筛选与来源染色共用同一份账号机器清单；本机永远排第一。
+  ipcMain.handle('stats:machines', () => machineRegistry.view())
   // 会话行上的插件标记（标签色点等）：宿主只提供通用读写面，具体有哪些、叫什么由插件决定。
   ipcMain.handle('stats:list-annotations', () => listSessionAnnotations())
   ipcMain.handle('stats:set-annotation', (_event, payload = {}) => setSessionAnnotation(payload))
   ipcMain.handle('stats:session-title', async (_event, { sessionId } = {}) => {
     if (cloudSessionsEnabled()) return (await cloudSessionClient().detail(sessionId))?.title || null
-    return isValidSessionId(sessionId) ? getLocalStore().metadata(sessionId)?.title ?? null : null
+    return isValidSessionId(sessionId) ? (getLocalStore().metadata(sessionId)?.title ?? null) : null
   })
   ipcMain.handle('stats:delete-session', async (_event, { sessionId } = {}) => {
     if (cloudSessionsEnabled()) {
@@ -594,17 +585,23 @@ export function registerStatsIpc() {
     return deleteSession(sessionId)
   })
   ipcMain.handle('stats:sidebar-layout', () => ({
-    pins: readPins(), projects: projectStore.list(), sort: projectStore.listSort()
+    pins: readPins(),
+    projects: projectStore.list(),
+    sort: projectStore.listSort()
   }))
   ipcMain.handle('stats:move-session', (_event, payload = {}) => moveSession(payload))
   // 会话树的父子关系（拖进 / 拖出另一个会话）：写入后通知页面重读。
   ipcMain.handle('stats:set-session-parent', async (_event, payload = {}) => {
     if (cloudSessionsEnabled()) {
       try {
-        const result = await cloudSessionClient().update(payload.sessionId, { parentSessionId: payload.parentSessionId ?? null })
+        const result = await cloudSessionClient().update(payload.sessionId, {
+          parentSessionId: payload.parentSessionId ?? null
+        })
         notifySessionListChanged()
         return { ok: true, parentSessionId: result.parentSessionId ?? null }
-      } catch (error) { return { ok: false, error: error.message } }
+      } catch (error) {
+        return { ok: false, error: error.message }
+      }
     }
     // 校验失败（会成环、目标不存在、文件被反复改写）要如实回给页面提示，不能静默什么都不发生。
     try {
@@ -615,9 +612,13 @@ export function registerStatsIpc() {
       return { ok: false, error: error instanceof Error ? error.message : String(error) }
     }
   })
-  ipcMain.handle('stats:set-sort', (_event, { section, ids } = {}) => projectStore.setSort(section, ids))
+  ipcMain.handle('stats:set-sort', (_event, { section, ids } = {}) =>
+    projectStore.setSort(section, ids)
+  )
   ipcMain.handle('stats:create-project-group', (_event, { name, parentId } = {}) =>
-    projectStore.update((projects) => createGroup(projects, { id: randomUUID(), name, parentId, now: Date.now() }))
+    projectStore.update((projects) =>
+      createGroup(projects, { id: randomUUID(), name, parentId, now: Date.now() })
+    )
   )
   ipcMain.handle('stats:rename-project-group', (_event, { groupId, name } = {}) =>
     projectStore.update((projects) => renameGroup(projects, groupId, name))

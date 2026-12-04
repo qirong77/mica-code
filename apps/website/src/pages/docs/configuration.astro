@@ -54,13 +54,13 @@ mica exec --model "openai/YOUR_MODEL_ID" --no-save "概述当前项目结构"`;
 
   <h2>配置文件与入口</h2>
   <p>
-    在终端输入 <code>/config</code> 打开配置页面，桌面应用中使用设置入口。也可以编辑 <code>~/.mica/config.json</code>
-    。首次启动会创建默认配置；设置 <code>MICA_HOME</code> 后，路径改为 <code>$MICA_HOME/config.json</code>，会话、Skills
-    和角色目录也随之切换。
+    在终端输入 <code>/config</code> 打开配置页面，桌面应用中使用设置入口。配置通过页面修改；本地模式保存到
+    <code>$MICA_HOME/settings.sqlite3</code> 的版本化文档，云端模式保存到 Session Service， 配置以{' '}
+    <code>settings://config</code> 为唯一入口。设置 <code>MICA_HOME</code> 后，本地数据库、Skills 和角色目录也随之切换。
   </p>
   <p>
-    配置文件使用标准 JSON，不支持注释。修改前保留已有 provider、MCP 和其他设置；下面的完整示例适合新建配置。将{' '}
-    <code>YOUR_API_KEY</code> 替换为实际凭证。
+    下面用 JSON 说明 provider 结构；实际修改统一经配置页，并在保存前做完整校验。将 <code>YOUR_API_KEY</code>{' '}
+    替换为实际凭证。
   </p>
 
   <h2>连接模型服务</h2>
@@ -137,8 +137,8 @@ mica exec --model "openai/YOUR_MODEL_ID" --no-save "概述当前项目结构"`;
             <code>protocol</code>
           </td>
           <td>
-            <code>openai_chat_completions</code>、<code>openai_responses</code>、<code>anthropic_messages</code>
-            或 <code>google_generative_ai</code>，须与服务实际支持的协议一致。四种协议共用同一份 pi-ai 消息历史，
+            <code>openai_chat_completions</code>、<code>openai_responses</code>、<code>anthropic_messages</code>或{' '}
+            <code>google_generative_ai</code>，须与服务实际支持的协议一致。四种协议共用同一份 pi-ai 消息历史，
             实时正文、思考内容与工具调用都由这一层解析。
           </td>
         </tr>
@@ -197,8 +197,8 @@ mica exec --model "openai/YOUR_MODEL_ID" --no-save "概述当前项目结构"`;
     没有可选档位时省略此参数。未知模型若确实支持强度，可按服务端支持情况配置 <code>effortLevels</code>。
   </p>
   <p>
-    会话内选择保存在会话状态；新会话默认值由 <code>defaultModel</code> 决定。写在 <code>config.json</code> 顶层的{' '}
-    <code>model</code> 或 <code>effort</code> 在保存时会被丢弃。已有对话切换 API 协议受到限制；需要切换协议时新建会话。
+    会话内选择保存在会话状态；新会话默认值由 <code>defaultModel</code> 决定。写在配置文档顶层的 <code>model</code> 或{' '}
+    <code>effort</code> 在保存时会被丢弃。已有对话切换 API 协议受到限制；需要切换协议时新建会话。
   </p>
 
   <h2>在自动化中使用环境变量</h2>
@@ -273,7 +273,7 @@ mica exec --model "openai/YOUR_MODEL_ID" --no-save "概述当前项目结构"`;
     <code>web_search</code> 由官方插件 <code>web-search</code> 提供，使用 SearXNG 实例，实例需启用 JSON
     格式响应。地址在配置页的 <code>Plugins</code> → <code>Web Search</code> 中填写：插件设置里的地址优先，
     留空时读取环境变量 <code>SEARXNG_URL</code>，两者都未提供则使用 <code>http://127.0.0.1:8080</code>。 这项配置保存在{' '}
-    <code>$MICA_HOME/plugin-settings/web-search.json</code>，与模型 API 分开管理，不写在 <code>config.json</code>。
+    <code>$MICA_HOME/plugin-settings/web-search.json</code>，与模型 API 分开管理。
   </p>
   <h2>排查连接问题</h2>
   <ul>

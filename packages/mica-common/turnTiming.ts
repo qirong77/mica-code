@@ -442,7 +442,7 @@ function normalizeSegment(value: unknown): TurnTimingRecord['segments'][number] 
 }
 
 /**
- * 读盘清洗：会话文件里的 `turnTimings` 可能是旧版本写的、也可能被人手改过。
+ * 读盘清洗：会话快照里的 `turnTimings` 可能是旧版本写的、也可能被人手改过。
  * 坏掉的整条记录直接丢掉，但一条坏记录不该让整份会话被判成损坏——它只影响这一个页签。
  */
 export function normalizeTurnTimings(value: unknown): TurnTimingRecord[] {
