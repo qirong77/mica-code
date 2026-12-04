@@ -97,13 +97,9 @@ test('separates real UUID collisions across tree, search and restart, keeping es
   ])
   expect(host.project(rows.slice(0, 4), local)[3].remoteSource.hue).toBe(273)
   const sessions = host.project(rows, local)
+  // 行上不再按来源染色，色相留在投影里只作为机器身份的稳定标记。
   const colors = (items) =>
-    Object.fromEntries(
-      items.map(({ session }) => [
-        session.id,
-        sessionSourceAppearance(session.remoteSource).style['--session-source-hue']
-      ])
-    )
+    Object.fromEntries(items.map(({ session }) => [session.id, session.remoteSource.hue]))
   const expected = {
     'session-0': 196,
     'session-1': 121,

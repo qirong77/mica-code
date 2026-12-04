@@ -2,7 +2,8 @@ import { normalizeMachineId } from './session-origin-id.js'
 import { assignSourceHues } from './session-source-hues.js'
 
 /**
- * 侧栏的机器来源投影，只用来染色与提示，从不用于授权写入。
+ * 侧栏的机器来源投影，只用来给行补一台「创建机器」的提示（外加一个稳定的机器色相，
+ * 行上目前不据此染色），从不用于授权写入。
  *
  * 机器的判定只看会话元数据里的**创建机器**（`originMachineId`）。曾经试过用同步基线里的
  * 「云端最后写入者」补位，结果一台电脑换过身份、或两台电脑共用过同一个身份时，整段历史

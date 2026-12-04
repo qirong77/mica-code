@@ -104,7 +104,9 @@ export function SessionFilterPopover({
       </div>
 
       <div className="session-filter-fields">
-        <label className="session-filter-field">
+        {/* 字段用 div 而不是 label：Arco Select 内部有 <input>，把它包进 label 之后浏览器会把
+            点击再转发给那个 input，Select 收到第二次切换信号，下拉刚展开就被关掉。 */}
+        <div className="session-filter-field">
           <span className="session-filter-label">机器</span>
           <Select
             size="default"
@@ -132,7 +134,7 @@ export function SessionFilterPopover({
             className="session-filter-select session-filter-machine-select"
             getPopupContainer={popupContainer}
           />
-        </label>
+        </div>
         <div className="session-filter-field">
           <span className="session-filter-label">时间范围</span>
           <div className="session-filter-time-tags" role="group" aria-label="时间范围">
@@ -152,7 +154,7 @@ export function SessionFilterPopover({
             ))}
           </div>
         </div>
-        <label className="session-filter-field">
+        <div className="session-filter-field">
           <span className="session-filter-label">项目</span>
           <Select
             size="default"
@@ -171,7 +173,7 @@ export function SessionFilterPopover({
             allowSearch
             getPopupContainer={popupContainer}
           />
-        </label>
+        </div>
       </div>
     </>
   )
@@ -216,6 +218,8 @@ export function SessionFilterPopover({
           anchorRef={anchorRef}
           onPointerEnter={openPanel}
           onPointerLeave={scheduleClose}
+          // 下拉挂在卡片节点里，卡片外层不能再裁切，否则弹层会在卡片边框处被切掉。
+          scroll={false}
         >
           <div
             ref={panelRef}

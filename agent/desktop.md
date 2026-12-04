@@ -285,7 +285,7 @@
 - Git 自动刷新（`git:changed` / turn 结束）传 `invalidate: true`：跳过旧值但共享同代在途扫描；用户手动 `refresh: true` 仍强制独立读取。完成时复核起读的 HEAD/epoch 与请求身份，过时代不能回填或清掉替代请求。仓库根使用 realpath，支持 worktree/submodule 的 `.git` 文件、`commondir` 与 packed refs。
 - `stats:list-sessions` 首次返回完整轻量索引；侧栏之后带 `{since, delta:true}`，未变只回 unchanged，小范围变化回变更行、删除 ID 和顺序 ID。`host/session-list-versions.js` 只留四份进程内版本，大范围变化、基线过期或重启时发完整索引；`renderer/session-list-update.js` 验证基线与顺序完整性，失配时重读。全局搜索、项目分组与快速打开仍保留完整索引。列表来自 SQLite 元数据投影或云端列表，不等待所有会话正文与用量解析。
 - 页面收到存储变化、来源变化或 SSE 重连时，带上一次 etag 重读；宿主按 revision/signature 广播新增、删除与元数据变化，不再扫描文件或依赖文件头。
-- 会话树的创建来源（`originMachineId`）与连接登记是两个概念。`machineName` 由 Session Service 在账号库内校验唯一；登记本身不切换运行中的会话，也不在另一台机器上执行工具。侧栏按规范化后的机器 id 分配稳定来源色，并在行左侧画 2px 色条；本机（含 `machine.json.previousIds`）不染色。
+- 会话树的创建来源（`originMachineId`）与连接登记是两个概念。`machineName` 由 Session Service 在账号库内校验唯一；登记本身不切换运行中的会话，也不在另一台机器上执行工具。来源只用于提示与筛选：机器名写进行尾的 hover 提示，行上不染色、不画左侧色条（那种高亮会被读成选中态）；本机（含 `machine.json.previousIds`）与本机历史身份都不提示。宿主仍按规范化机器 id 分配稳定色相，留给将来需要区分机器的界面用，当前没有渲染方。
 - 本地统计从 SQLite 的 `summary_json` 元数据投影与按 revision 缓存的会话快照生成；不再维护文件索引或扫描器。云端统计在 Session Service 内聚合，桌面只取会话 × 本地日的紧凑结果。统计口径和 usage 身份计算集中在 `stats-core.js`。
 - `stats:read` 的载荷是「会话 × 本地日」聚合行（上千会话约 1 MB），不是逐条 usage 事件；区间切换只是对日行做加法（`renderer/src/stats/scope.js`），不要再把事件级明细塞回载荷。跨会话的用量去重靠扫描器的「身份归属表」（最早创建的会话拥有），`stats:session-detail` 与列表共用同一份归属。
 - 每一次模型请求都要能在统计页上看到，所以来源只有一个口径（`mica-web-shared/usage-source` 的 `usageSourceOf`）：`main` 主对话、`delegation` 委派、`plugin`（+`pluginId`）插件、`helper` 内核后台。判定顺序是 `origin: 'delegation'` / `initiatedByCallId` → 委派、`origin: 'plugin'` / `pluginId` → 插件、其余 → 内核 helper；host 的日行聚合与会话详情都调这一份，不各算一套。插件起的子代理由宿主写 `pluginId`（`ctx.subagents.run/background` 记到插件名下，委派带 `initiatedByCallId` 记成 `delegation`）。

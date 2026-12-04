@@ -235,12 +235,17 @@ function sidebarRightEdge(rowEl) {
 /**
  * 卡片浮层。`placement` 决定贴哪一边：`side` 贴在侧栏右边界上并桥接那 6px 缝隙（鼠标划
  * 过去不会先触发关闭），`below` 贴在顶栏按钮下面、与按钮右对齐。
+ *
+ * `scroll` 默认给卡片一层「超出窗口就在卡片内滚动」的裁切。卡片自己带浮层的（筛选面板的
+ * 下拉菜单）必须关掉：绝对定位的弹层会溢出卡片边框，被这层 `overflow` 在卡片边缘切一刀，
+ * 看起来就是「选项只露出来几条」。
  */
 export function SidebarCardPopover({
   anchorRef,
   placement = 'side',
   onPointerEnter,
   onPointerLeave,
+  scroll = true,
   children
 }) {
   const ref = useRef(null)
@@ -285,7 +290,9 @@ export function SidebarCardPopover({
   return createPortal(
     <div
       ref={ref}
-      className={`fixed z-[10500] overflow-y-auto ${placement === 'below' ? 'pt-1.5' : 'pl-1.5'}`}
+      className={`fixed z-[10500] ${scroll ? 'overflow-y-auto' : 'overflow-visible'} ${
+        placement === 'below' ? 'pt-1.5' : 'pl-1.5'
+      }`}
       // 卡片内容由插件决定，长的能有好几屏（一个排期卡片能列出十几天的节点）。宿主管的是
       // 这块容器，所以高度上限也在这里：超出窗口的部分在卡片内滚动，而不是被窗口边缘切掉。
       //
@@ -295,8 +302,8 @@ export function SidebarCardPopover({
       style={{
         left: pos?.left ?? -9999,
         top: pos?.top ?? -9999,
-        maxHeight: pos ? `calc(100vh - ${Math.round(pos.top) + 8}px)` : undefined,
-        overscrollBehavior: 'contain'
+        maxHeight: scroll && pos ? `calc(100vh - ${Math.round(pos.top) + 8}px)` : undefined,
+        overscrollBehavior: scroll ? 'contain' : undefined
       }}
       onMouseEnter={onPointerEnter}
       onMouseLeave={onPointerLeave}

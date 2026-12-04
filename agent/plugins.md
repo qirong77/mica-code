@@ -152,7 +152,7 @@ Electron 外壳 `main/plugin-launchers.js` 管理系统快捷键与独立浮窗�
 `focusOnShow: false` 让浮窗出现时不取键鼠焦点（只露出来，点一下才输入），适合浏览器浮窗；
 靠键盘直接操作的启动器保持默认 `true`，否则唤出来还打不了字。
 停用时两端一起释放；宿主不认识搜索等业务逻辑。
-后台通过可选的 `ctx.sessionList` 通知侧栏重读：会话列表数据变化后调用 `changed()`，机器清单等轻量元数据变化后把 `metadataChanged?.()` 留给宿主决定刷新路径。会话来源只认 `originMachineId`，不接受“云端最后写入者”作为染色依据。`documents` 是宿主显式提供的版本化小文档；校验、CAS、锁内写入和侧栏刷新仍由宿主负责，不开放任意 `userData` 路径。
+后台通过可选的 `ctx.sessionList` 通知侧栏重读：会话列表数据变化后调用 `changed()`，机器清单等轻量元数据变化后把 `metadataChanged?.()` 留给宿主决定刷新路径。会话来源只认 `originMachineId`，不接受“云端最后写入者”作为归属依据。`documents` 是宿主显式提供的版本化小文档；校验、CAS、锁内写入和侧栏刷新仍由宿主负责，不开放任意 `userData` 路径。
 
 前端 `api.launcher` 提供 `request` / `status` / `retry` / `show` / `close` / `configure` / `openPath`；
 原生动作走已有私有系统 socket 的 `/plugin-launcher`，路径交给主窗口唯一的编辑器入口。

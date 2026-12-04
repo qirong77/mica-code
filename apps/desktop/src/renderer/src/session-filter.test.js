@@ -64,6 +64,29 @@ describe('会话筛选弹出层', () => {
     expect(css).toMatch(/\.session-filter-card\s*\{[^}]*position:\s*relative/)
   })
 
+  it('下拉弹层不会被卡片外层的滚动裁切切掉', () => {
+    // 弹层绝对定位在卡片节点里，卡片的溢出必须交给它自己：外层一旦 overflow-y-auto，
+    // 弹层就在卡片边框处被切掉，只剩头几条选项。
+    expect(picker).toContain('scroll={false}')
+    expect(readFileSync(new URL('./PluginEntries.jsx', import.meta.url), 'utf8')).toContain(
+      "scroll ? 'overflow-y-auto' : 'overflow-visible'"
+    )
+  })
+
+  it('字段不把 Arco Select 包进 label，避免点击被转发、下拉刚展开就收起', () => {
+    expect(panel).not.toMatch(/<label/)
+    expect(panel).toMatch(/className="session-filter-field"/)
+  })
+
+  it('时间范围是 subagent 那枚小灰标签的样子，不是胶囊按钮', () => {
+    const tag = css.match(/\.session-filter-time-tag\s*\{([^}]*)\}/)?.[1]
+    expect(tag).toBeDefined()
+    expect(tag).toMatch(/background:\s*var\(--color-overlay\)/)
+    expect(tag).toMatch(/font-size:\s*10px/)
+    expect(tag).not.toContain('999px')
+    expect(tag).not.toMatch(/border:\s*1px solid/)
+  })
+
   it('使用与 Connections 一致的不透明卡片表面', () => {
     const layout = css.match(/\.session-filter-card\s*\{([^}]*)\}/)?.[1]
     expect(layout).toBeDefined()
@@ -72,10 +95,11 @@ describe('会话筛选弹出层', () => {
     expect(css).toContain('width: min(360px, calc(100vw - 20px))')
   })
 
-  it('其他机器创建的会话有稳定的来源色与左侧色条', () => {
-    expect(css).toMatch(/\[data-session-source\]\s*\{[^}]*--session-source-accent:/)
-    expect(css).toMatch(/\[data-session-source\]\s*\{[^}]*box-shadow:\s*inset 2px 0 0/)
-    expect(css).toMatch(/\[data-session-source\]\s*\{[^}]*background-image:/)
+  it('会话行不按来源染色，也不画左侧色条', () => {
+    // 侧边高亮会被读成选中态；来源机器只留在悬停提示与筛选里。
+    expect(css).not.toContain('data-session-source')
+    expect(css).not.toContain('--session-source-hue')
+    expect(source).not.toContain('data-session-source')
   })
 
   it('机器是独立下拉：全部、机器清单和新建入口不与时间档混在一起', () => {
