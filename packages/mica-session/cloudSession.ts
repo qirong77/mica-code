@@ -4,7 +4,6 @@ import {
   sessionServiceBaseUrl,
   sessionServiceConnection,
   sessionServiceEnabled,
-  sessionMediaUploadsEnabled,
 } from '@packages/mica-config/sessionServiceConfig.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type { PersistedSession, SessionStoreLike, SessionSummary } from './sessionStore.js';
@@ -12,6 +11,7 @@ import { decodeCloudSession, encodeCloudSession } from './cloud-codec.js';
 import { fetchSessionService, readSessionServiceBytes, readSessionServiceJson } from '@packages/mica-common/wireObfuscation.js';
 
 const LEASE_MS = 30_000;
+const READ_RETRY_DELAYS_MS = [200, 600] as const;
 type Json = Record<string, unknown>;
 
 export { sessionServiceEnabled as cloudSessionEnabled };
@@ -44,27 +44,63 @@ export class CloudSessionClient {
     binary = false,
     method: 'GET' | 'POST' | 'DELETE' = body === undefined ? 'GET' : 'POST',
   ): Promise<T> {
-    await ensureSessionServiceRegistered(this.config, this.transport);
-    const headers = new Headers(sessionServiceAuthHeaders(this.config));
-    if (body !== undefined)
-      headers.set('content-type', body instanceof Uint8Array ? 'application/octet-stream' : 'application/json');
-    const signal = AbortSignal.timeout(30_000);
-    let response: Response;
-    try {
-      response = await fetchSessionService(this.transport, new URL(path, this.base), {
-        method,
-        headers,
-        redirect: 'error',
-        // 30 秒：列表分页、大对象读取走同一条通道，10 秒在慢链路上会把「能成功」
-        // 误判成失败（2500+ 会话时实测单页就要 5–10 秒）。
-        signal,
-        body: body === undefined ? undefined : body instanceof Uint8Array ? Buffer.from(body) : JSON.stringify(body),
-      });
-    } catch (error) {
-      const detail =
-        error instanceof Error && error.message && error.message !== 'fetch failed' ? `: ${error.message}` : '';
-      throw new Error(signal.aborted ? 'Cloud session service request timed out before response headers' : `Cloud session service request failed${detail}`, { cause: error });
+    const retries = method === 'GET' ? READ_RETRY_DELAYS_MS : [];
+    let response: Response | undefined;
+    let lastNetworkError: unknown;
+    let lastSignal: AbortSignal | undefined;
+    for (let attempt = 0; attempt <= retries.length; attempt += 1) {
+      const headers = new Headers(sessionServiceAuthHeaders(this.config));
+      if (body !== undefined)
+        headers.set(
+          'content-type',
+          body instanceof Uint8Array ? 'application/octet-stream' : 'application/json',
+        );
+      const signal = AbortSignal.timeout(30_000);
+      lastSignal = signal;
+      try {
+        await ensureSessionServiceRegistered(this.config, this.transport);
+        response = await fetchSessionService(this.transport, new URL(path, this.base), {
+          method,
+          headers,
+          redirect: 'error',
+          // 30 秒：列表分页、大对象读取走同一条通道，10 秒在慢链路上会把「能成功」
+          // 误判成失败（2500+ 会话时实测单页就要 5–10 秒）。
+          signal,
+          body:
+            body === undefined
+              ? undefined
+              : body instanceof Uint8Array
+                ? Buffer.from(body)
+                : JSON.stringify(body),
+        });
+      } catch (error) {
+        lastNetworkError = error;
+        if (attempt < retries.length && !signal.aborted) {
+          await retryDelay(retries[attempt]!);
+          continue;
+        }
+        const detail =
+          error instanceof Error && error.message && error.message !== 'fetch failed'
+            ? `: ${error.message}`
+            : '';
+        throw new Error(
+          signal.aborted
+            ? 'Cloud session service request timed out before response headers'
+            : `Cloud session service request failed${detail}`,
+          { cause: error },
+        );
+      }
+      // Reads are safe to replay. A transient gateway failure should not surface as
+      // an empty session list or a broken history page when the next hop recovers.
+      if ([502, 503, 504].includes(response.status) && attempt < retries.length) {
+        await response.body?.cancel();
+        await retryDelay(retries[attempt]!);
+        response = undefined;
+        continue;
+      }
+      break;
     }
+    if (!response) throw new Error('Cloud session service request failed', { cause: lastNetworkError });
     let value: {
       ok?: boolean;
       data?: T;
@@ -74,7 +110,7 @@ export class CloudSessionClient {
       if (response.ok && binary) return new Uint8Array(await readSessionServiceBytes(response)) as T;
       value = await readSessionServiceJson(response);
     } catch (error) {
-      const reason = signal.aborted ? 'timed out' : 'could not be read or decoded';
+      const reason = lastSignal?.aborted ? 'timed out' : 'could not be read or decoded';
       throw new Error(`Cloud session service response body ${reason} (HTTP ${response.status})`, { cause: error });
     }
     if (!response.ok || value?.ok !== true || value.data === undefined)
@@ -162,6 +198,10 @@ export class CloudSessionClient {
     );
     if (!deleted) throw new Error('Cloud session service did not delete the session');
   }
+}
+
+function retryDelay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function digest(bytes: Uint8Array): string {
@@ -272,7 +312,6 @@ export class CloudSessionStore implements SessionStoreLike {
   constructor(
     readonly client = new CloudSessionClient(),
     private readonly ttlMs = LEASE_MS,
-    private readonly uploadMedia = sessionMediaUploadsEnabled(),
   ) {}
 
   async read(id: string): Promise<PersistedSession | null> {
@@ -515,13 +554,12 @@ export class CloudSessionStore implements SessionStoreLike {
             uploads.set(hash, upload);
           }
           return upload;
-        }, { uploadMedia: this.uploadMedia }).finally(async () => {
+        }).finally(async () => {
           await Promise.allSettled(uploads.values());
         });
         lease.assertHeld();
         const nextDigests = wireDigests(encoded.messages);
         const keepMessages = matchingPrefix(baseline.wireDigests, nextDigests);
-        const encodedUsageKeys = usageKeys(encoded.usage);
         const usage = encoded.usage.filter((record) => !baseline.usageKeys.has(record.idempotencyKey));
         const turn = lease.turnId ? { id: lease.turnId, status: session.turnState } : undefined;
         const revision = await this.client.checkpoint(id, {
@@ -543,12 +581,9 @@ export class CloudSessionStore implements SessionStoreLike {
           objects: hashes(encoded),
           usageKeys: new Set([...baseline.usageKeys, ...usageKeys(usage)]),
           wireDigests: nextDigests,
-          // Do not reuse a projection that still has local-only media or omits
-          // receipts the server intentionally retains across history rewrites.
-          usageCount: this.uploadMedia && baseline.usageCount !== null &&
-            [...baseline.usageKeys].every((key) => encodedUsageKeys.has(key))
-            ? baseline.usageCount + usageKeys(usage).size
-            : null,
+          // Image bytes no longer round-trip through the service, so refresh the
+          // receipt count from the next lease instead of reusing a stale projection.
+          usageCount: null,
         });
         if (this.pending.get(id) === staged) this.pending.delete(id);
         this.summaries.set(id, summary(saved));

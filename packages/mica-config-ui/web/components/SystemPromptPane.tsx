@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { readSessionSystemPrompt } from '../api.js';
-import { JsonEditor } from './JsonEditor.js';
+import { TextEditor } from './TextEditor.js';
 import { Button, Tag } from './Ui.js';
 import { Input } from './ArcoSettings.js';
 import { formatCharCount } from '../format.js';
@@ -344,7 +344,7 @@ export function SystemPromptPane({
           <div className="editor-host prompt-editor">
             {/* Markdown 高亮：提示词本身就是 markdown（标题、列表、围栏代码块），外加 <system>
                 这类标签——用 plaintext 只能看到一整片同色文字。 */}
-            <JsonEditor
+            <TextEditor
               value={shownText}
               language="markdown"
               readOnly

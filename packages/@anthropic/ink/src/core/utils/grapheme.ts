@@ -21,30 +21,6 @@ export function getGraphemeSegmenter(): Intl.Segmenter {
   return graphemeSegmenter;
 }
 
-/**
- * Extract the first grapheme cluster from a string.
- * Returns '' for empty strings.
- */
-export function firstGrapheme(text: string): string {
-  if (!text) return '';
-  const segments = getGraphemeSegmenter().segment(text);
-  const first = segments[Symbol.iterator]().next().value;
-  return first?.segment ?? '';
-}
-
-/**
- * Extract the last grapheme cluster from a string.
- * Returns '' for empty strings.
- */
-export function lastGrapheme(text: string): string {
-  if (!text) return '';
-  let last = '';
-  for (const { segment } of getGraphemeSegmenter().segment(text)) {
-    last = segment;
-  }
-  return last;
-}
-
 export function getWordSegmenter(): Intl.Segmenter {
   if (!wordSegmenter) {
     wordSegmenter = new Intl.Segmenter(undefined, { granularity: 'word' });

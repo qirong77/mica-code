@@ -35,10 +35,6 @@ export function clearText(): void {
   text.set('');
 }
 
-export function setQueueStatusText(value: string): void {
-  queueStatusText.set(value);
-}
-
 export function setPlaceholder(value: string): void {
   placeholder.set(value);
 }
@@ -82,10 +78,6 @@ export function setOnCycleRole(cb: (() => void) | null): void {
 
 export function cycleRole(): void {
   cycleRoleHandler?.();
-}
-
-export function setFileMentionProvider(provider: TerminalFileMentionProvider | null): void {
-  baseFileMentionProvider = provider;
 }
 
 export function registerFileMentionProvider(provider: TerminalFileMentionProvider): { dispose(): void } {

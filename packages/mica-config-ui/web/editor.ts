@@ -1,5 +1,5 @@
 import type { ComponentType } from 'react';
-import { PlainJsonEditor } from './components/PlainJsonEditor.js';
+import { PlainTextEditor } from './components/PlainTextEditor.js';
 
 /**
  * 配置页里那个「文本编辑器」是可替换的部件。
@@ -12,6 +12,8 @@ export type ConfigWebEditorProps = {
   value: string;
   language?: string;
   readOnly?: boolean;
+  /** 给读屏用的名字：这几处编辑器都是无标题的独立面板。 */
+  ariaLabel?: string;
   /**
    * 把某一行滚到视野中央（只读查看长文时用）。
    *
@@ -31,5 +33,5 @@ export function setConfigWebEditor(next: ConfigWebEditor | null): void {
 }
 
 export function getConfigWebEditor(): ConfigWebEditor {
-  return editor ?? PlainJsonEditor;
+  return editor ?? PlainTextEditor;
 }

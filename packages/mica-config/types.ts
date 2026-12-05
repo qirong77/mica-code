@@ -134,10 +134,3 @@ export function firstProviderModel(provider: ProviderDefinition | Record<string,
   return undefined;
 }
 
-export function requireProvider(config: IMicaConfig, providerId: string): ProviderDefinition {
-  const provider = config.providers.find((item) => item.id === providerId);
-  if (!provider || !isProviderEnabled(provider)) {
-    throw new Error(`Provider not found: ${providerId || '(empty)'}`);
-  }
-  return provider;
-}

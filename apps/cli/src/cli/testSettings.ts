@@ -25,10 +25,6 @@ export function readLocalConfig(home: string): any {
   return row ? JSON.parse(row.value_json) : null;
 }
 
-export function writeLocalConfig(home: string, config: unknown): void {
-  seedLocalSettings(home, { config });
-}
-
 /** Local CLI test children must not inherit the developer's cloud endpoint. */
 export function localCliEnv(overrides: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const env = { ...process.env, ...overrides };

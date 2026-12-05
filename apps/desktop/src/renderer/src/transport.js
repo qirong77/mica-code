@@ -394,15 +394,16 @@ function createWebApi(env) {
       pluginPanels: {
         // `hidden` 只是给日志用的（调用方按自己那块 ChatView 是否可见传）：它让 Performance
         // 页能看出「这条会话是隐藏的却还在轮询」，可见性门控有没有生效靠这一条验证。
-        view: (id, { pluginId, sessionId, cwd, hidden } = {}) =>
+        view: (id, { pluginId, sessionId, cwd, role, hidden } = {}) =>
           invoke('chat:plugin-panel-view', {
             id,
             pluginId,
             sessionId: sessionId || null,
             cwd: cwd || null,
+            role: role || null,
             ...(hidden ? { hidden: true } : {})
           }),
-        action: (id, { pluginId, action, key, values, text, sessionId, cwd } = {}) =>
+        action: (id, { pluginId, action, key, values, text, sessionId, cwd, role } = {}) =>
           invoke('chat:plugin-panel-action', {
             id,
             pluginId,
@@ -412,7 +413,8 @@ function createWebApi(env) {
             // 就地编辑器提交的整篇正文：单独一个字段，不混进 `values`（那是「一行状态」）。
             ...(typeof text === 'string' ? { text } : {}),
             sessionId: sessionId || null,
-            cwd: cwd || null
+            cwd: cwd || null,
+            role: role || null
           })
       },
       // 会话右键菜单里的插件动作（清单 `desktop.sessionMenu`）：结果里的 `copyText`

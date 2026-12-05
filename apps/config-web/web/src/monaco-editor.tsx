@@ -184,10 +184,11 @@ const onMount: OnMount = (_editor, monaco) => {
   bindDocumentTheme(monaco);
 };
 
-export function MonacoJsonEditor({
+export function MonacoTextEditor({
   value,
   language = 'json',
   readOnly = false,
+  ariaLabel,
   reveal = null,
   onChange,
 }: ConfigWebEditorProps) {
@@ -220,6 +221,7 @@ export function MonacoJsonEditor({
       value={value}
       options={{
         readOnly,
+        ariaLabel,
         minimap: { enabled: false },
         fontSize: 13,
         lineHeight: 21,

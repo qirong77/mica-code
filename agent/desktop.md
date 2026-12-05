@@ -16,6 +16,9 @@
   停手或隐藏时落盘，再次显示或重启后回到用户拖到的位置；坐标只在建窗时从记录里取，
   已存在的窗口不动它。只有窗口与所有屏幕的可见重叠都不足 80×40 时（拔掉副屏、换分辨率）才
   挪回最近那块屏幕；部分探出屏幕边缘是用户的选择，照旧保留。从没打开过才在光标所在屏幕居中偏上。
+  拖窗有两个来源：标题栏这类 CSS `-webkit-app-region: drag` 区域由系统直接拖；页内自己的可点区域
+  （浏览器浮窗的标签栏）走 `window.dragBegin` / `window.dragEnd`，主进程按系统光标每帧挪窗口——
+  窗口跟着光标走时页面里的鼠标坐标反而不变，页面自己算不出位移。松手、窗口隐藏、插件停用都会停掉。
 - 启动器可通过清单 `webContent` 显式申请同窗内嵌的隔离网页视图；视图布局跟随窗口尺寸，
   从顶部工具栏（清单里的 `top`）下方开始。网页与插件 UI 使用不同上下文，窗口失焦不隐藏，停用时随启动器释放。
   **标签页是外壳的事实**：每个标签页一个 `WebContentsView`（同一 `persist:mica-launcher-<id>` 分区，
@@ -167,7 +170,7 @@
 
 ## 设备注册（mica-server）
 
-`mica-server` 是配置插件，只提供 `serverUrl`、`machineName` 与「不上传图片与文件」（`skipMediaUpload`）。点击「连接」时用本机稳定 ID 调用
+`mica-server` 是配置插件，只提供 `serverUrl` 与 `machineName`。图片和上传附件固定留在本机，云端只保存对话与引用占位。点击「连接」时用本机稳定 ID 调用
 `POST /v1/machines/register`；服务端按规范化名称保证唯一，同机重连幂等，重命名冲突保留旧名并返回
 `machine_name_conflict`。插件不保存或发送 token、不执行同步或远程会话，setup 也不会自动切换存储。
 留空 `serverUrl` 表示本地 SQLite；地址或名称出错时在设置页修正后重新连接。
@@ -306,6 +309,6 @@
 - 页面收到存储变化、来源变化或 SSE 重连时，带上一次 etag 重读；宿主按 revision/signature 广播新增、删除与元数据变化，不再扫描文件或依赖文件头。
 - 会话树的创建来源（`originMachineId`）与连接登记是两个概念。`machineName` 由 Session Service 在账号库内校验唯一；登记本身不切换运行中的会话，也不在另一台机器上执行工具。来源只用于提示与筛选：机器名写进行尾的 hover 提示，行上不染色、不画左侧色条（那种高亮会被读成选中态）；本机（含 `machine.json.previousIds`）与本机历史身份都不提示。宿主仍按规范化机器 id 分配稳定色相，留给将来需要区分机器的界面用，当前没有渲染方。
 - 本地统计从 SQLite 的 `summary_json` 元数据投影与按 revision 缓存的会话快照生成；不再维护文件索引或扫描器。云端统计在 Session Service 内聚合，桌面只取会话 × 本地日的紧凑结果。统计口径和 usage 身份计算集中在 `stats-core.js`。
-- `stats:read` 的载荷是「会话 × 本地日」聚合行（上千会话约 1 MB），不是逐条 usage 事件；区间切换只是对日行做加法（`renderer/src/stats/scope.js`），不要再把事件级明细塞回载荷。跨会话的用量去重靠扫描器的「身份归属表」（最早创建的会话拥有），`stats:session-detail` 与列表共用同一份归属。
+- `stats:read` 按当前区间向 Session Service 请求「会话 × 本地日」聚合行，另带每日一行 `activity` 供完整日历使用；默认 7 天不再先下载全部历史。`renderer/src/stats/scope.js` 负责把预设区间映射成 `from` / `to`，切换区间必须重新取数，不能拿上一个区间的会话行硬裁剪。客户端只缓存按区间分开的 v2 统计文件。跨会话的用量去重靠扫描器的「身份归属表」（最早创建的会话拥有），`stats:session-detail` 与列表共用同一份归属。
 - 每一次模型请求都要能在统计页上看到，所以来源只有一个口径（`mica-web-shared/usage-source` 的 `usageSourceOf`）：`main` 主对话、`delegation` 委派、`plugin`（+`pluginId`）插件、`helper` 内核后台。判定顺序是 `origin: 'delegation'` / `initiatedByCallId` → 委派、`origin: 'plugin'` / `pluginId` → 插件、其余 → 内核 helper；host 的日行聚合与会话详情都调这一份，不各算一套。插件起的子代理由宿主写 `pluginId`（`ctx.subagents.run/background` 记到插件名下，委派带 `initiatedByCallId` 记成 `delegation`）。
 - 没有会话可写的请求（`mica commit` 这类一次性插件命令，含桌面右键 commit；以及 `mica plugin-action` 里真的问了一次模型的插件动作）本地写入 `session.sqlite3` 的 `account_usage` 表，云端 POST `/v1/usage` 的账号级 receipt。两边都以 `ledger: true`、`id: null` 聚合成按 cwd 分组的无会话行，不冒充会话。配置页的「测试连接」只是一次连通性探测，不入账。

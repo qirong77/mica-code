@@ -8,7 +8,5 @@
  */
 export const PI_MESSAGE_FORMAT = 'pi-ai-v1' as const;
 
-export type PiMessageFormat = typeof PI_MESSAGE_FORMAT;
-
 /** 读到非当前形态快照时的统一说法。 */
 export const PI_MESSAGE_FORMAT_ERROR = '会话的模型历史不是当前格式，无法读取。';

@@ -111,7 +111,6 @@ open "http://127.0.0.1:$MICA_DESKTOP_PORT/"
 - `mica.build.env` 定义品牌键，同名环境变量优先；改键同步构建文件与本文。
 - models.dev 种子用 `bun scripts/update-models-dev-seed.mjs` 刷新。
 - 发布链路 `build-binaries.yml`：`checks` / `desktop-checks` 拦住 CLI 二进制构建。
-- 打包按平台取 node-pty 原生产物（`scripts/stage-node-pty.mjs`）；`spawn-helper` 只属于 macOS。
 - desktop 用 `scripts/run-parallel.mjs` 并行跑三份构建；Vite 8 需搭配 electron-vite 6。
 - `npm run build:app` = 三份构建 + 强制跳过 electron-builder 签名的 `--dir` 打包 + 本机快速签名，只产出可运行的 `.app`；没有本机证书时签名步骤安全跳过。DMG + zip 走 `npm run build:mac`：`hdiutil` 单压 277MB 的 app 就要 9s，zip 与 blockmap 再加 6s，两者串行约 20s，占整个 `build:mac` 的四分之三。
 - 构建产物是唯一的共享点（`~/.local/lib/mica/mica` 与运行中的 `.app` 会被覆盖）：同一台机器上多个会话可能同时构建，动手前先争 `$HOME/.mica/.build-lock`（`mkdir` 自旋，结束 `rmdir`），并在动手前说明会覆盖哪些产物。
@@ -128,10 +127,8 @@ open "http://127.0.0.1:$MICA_DESKTOP_PORT/"
 - `testTimeout` 显式给定而不是沿用 Vitest 默认 5s：unit 里有真实 git 仓库与文件 I/O，process 的 PTY 用例内部就按 20s 等待。机器一忙（多个 worker + 开发者自己的进程）5s 会打挂与代码无关的用例。desktop 的 `npm test` 同理显式给 `--timeout=20000`：那里的 git 夹具用例常态就要 3–8s，沿用 bun 默认 5s 会随机报「timed out after 5000ms」。并发上限：`unit` 的 `maxWorkers` 固定 4（6 个实测有 7 个用例超时）；`process` 的 `maxConcurrency` 是 6（实测 3 → 6 把整轮 397s 压到 209s，失败数不变）。
 - desktop 的 `npm test` 通过 `scripts/run-tests.mjs` 用 `--parallel=4` 执行；`npm test -- <测试文件>` 可只跑指定文件。启动 Bun 前设置 `GIT_CONFIG_GLOBAL` 为系统空设备，PATH 前置只含 `git → /usr/bin/git` 的临时目录，结束后清理。隔离必须在父进程完成：Bun 并行 worker 内 preload 对 `process.env` 的修改不会进入未显式传 `env` 的子进程，单靠 `test-setup.js` 仍会执行本机 hooks。preload 为直接运行的串行 `bun test` 保留相同隔离。
 - desktop 的 `test-setup.js` 将 React、JSX runtime、React DOM 与 server renderer 指向根依赖的真实实现，与 Vite 的 dedupe 对齐，避免共享 UI 从根加载 React、测试 renderer 从 desktop 加载另一份而报 invalid hook call。
-- 根测试用 Vitest / Node；`PtyDriver` 仅 Node/vitest 可用，Bun 用 manager + Node helper。
 - `app-server.flows.test.ts` 用本地 mock provider，无需真实 key；resume 用隔离 `MICA_HOME`。
 - 允许使用用户真实 Mica 配置中的 API 做少量、与当前改动直接相关的冒烟测试、复现和验证，无需逐次征求同意；仍使用隔离的 `MICA_HOME`，不改写原配置、不输出凭据，临时凭据副本用完清理。控制实际 API 请求总量，计入工具迭代、重试及 helper/subagent 请求；大量请求（批量评测、压力测试、长循环或大规模并发）必须先说明目的、预计请求量与成本范围，并取得用户同意，不能拆成多批少量请求绕过。
-- PTY 真实 provider 冒烟须显式开关并指向真实配置：单轮用 `MICA_PTY_SMOKE=1`，用户流程用 `MICA_PTY_FLOW_SMOKE=1`，两者都读 `MICA_PTY_SOURCE_HOME`（默认 `~/.mica`）。
 - desktop 改动按改动面跑：`npm test`（host / renderer / main 全量）在收尾时可省，改到哪一侧就只跑那一侧（`bun test src/host` 等）；新增运行时依赖另构建 server 验证自包含（`npm run build:server`）。
 - 浏览器与终端控制必须真窗口验证，单测不能替代。
 - 起测试实例要同时给 `MICA_HOME` / `MICA_DESKTOP_USER_DATA` / `MICA_DESKTOP_PORT` 与独立 `--user-data-dir`。
@@ -146,4 +143,4 @@ open "http://127.0.0.1:$MICA_DESKTOP_PORT/"
 
 ## 隔离插件 Web 运行时
 
-桌面 renderer 的 `pluginWebAssets()` 自动构建提供 `plugins/*/web-build.mjs` 的随包插件，静态文件进入 `out/renderer/plugin-web/<id>/`。共享编辑器 `packages/mica-editor` 不走这条路径：两个宿主都用它的 `editorWebAssets()`（`build.mjs`）输出 `/editor/`，桌面进 `out/renderer/editor/`、配置 Web 进 `apps/config-web/web/dist/editor/`，开发期按需构建到 `temp/editor-web-dev/`；开发服务观察运行时源码、共享主题及 `web/assets/yuque/` 图标，资源变化后下次请求刷新隔离产物。它的运行时单独管理开发依赖与类型检查（`packages/mica-editor/runtime` 下 `npm ci --ignore-scripts`、`npm run typecheck`），第三方库在运行时由 CDN 加载，主仓库 `typecheck` 不重复检查这份独立项目。隔离调试只向 `temp/` 或 `/private/tmp` 输出，不覆盖已安装应用。
+桌面 renderer 的 `pluginWebAssets()` 自动构建提供 `plugins/*/web-build.mjs` 的随包插件，静态文件进入 `out/renderer/plugin-web/<id>/`。编辑器统一是 monaco：桌面用应用自带的本地包（`apps/desktop/src/renderer/src/monaco-runtime.js`），配置 Web 从 CDN 加载（`apps/config-web/web/src/monaco-editor.tsx`），两端都通过 `ConfigWebEditorProps` 接同一批页面组件。

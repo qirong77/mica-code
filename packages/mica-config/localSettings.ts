@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
 import { resolveMicaHome } from './brand.js';
@@ -161,10 +161,6 @@ export function writeLocalSetting(
     database.exec('ROLLBACK');
     throw error;
   }
-}
-
-export function localSettingsExists(path = localSettingsPath()): boolean {
-  return existsSync(path);
 }
 
 /**

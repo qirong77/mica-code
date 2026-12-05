@@ -23,6 +23,20 @@ export function rangeStart(range) {
   return dayStartMs(addDays(today, -(Number.parseInt(range, 10) - 1)))
 }
 
+/** 服务端只传当前区间的会话×日明细；日历所需的完整历史由 activity 每日汇总提供。 */
+export function statsRequestRange(range, today = localDayKey(Date.now())) {
+  if (range === 'all') return {}
+  if (isDayRange(range)) return { from: range.day, to: range.day }
+  const from =
+    range === 'today' ? today : addDays(today, -(Number.parseInt(range, 10) - 1))
+  return { from, to: today }
+}
+
+export function statsRangeKey(range) {
+  const value = statsRequestRange(range)
+  return `${value.from ?? ''}:${value.to ?? ''}`
+}
+
 /** 本地日键是否落在范围内。区间都是整天边界，字符串比较即可。 */
 export function dayInRange(day, range) {
   if (isDayRange(range)) return day === range.day

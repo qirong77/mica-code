@@ -82,13 +82,17 @@ describe('侧栏会话筛选', () => {
     expect(panel).toMatch(/className="session-filter-field"/)
   })
 
-  it('时间标签在窄侧栏整枚换行，触屏上增大点按高度', () => {
-    expect(css).toMatch(/\.session-filter-time-tags\s*\{[^}]*flex-wrap:\s*wrap/)
+  it('时间标签按可用宽度等分，触屏上增大点按高度', () => {
+    const tags = css.match(/\.session-filter-time-tags\s*\{([^}]*)\}/)?.[1]
+    expect(tags).toMatch(/display:\s*grid/)
+    expect(tags).toMatch(/grid-auto-flow:\s*column/)
+    expect(tags).toMatch(/grid-auto-columns:\s*minmax\(0,\s*1fr\)/)
     const tag = css.match(/\.session-filter-time-tag\s*\{([^}]*)\}/)?.[1]
-    expect(tag).toMatch(/flex:\s*none/)
+    expect(tag).toMatch(/display:\s*inline-flex/)
+    expect(tag).toMatch(/min-width:\s*0/)
     expect(tag).toMatch(/white-space:\s*nowrap/)
-    expect(tag).toMatch(/min-height:\s*22px/)
-    expect(css).toMatch(/@media \(pointer: coarse\)\s*\{\s*\.session-filter-time-tag\s*\{[^}]*min-height:\s*32px/)
+    expect(tag).toMatch(/min-height:\s*30px/)
+    expect(css).toMatch(/@media \(pointer: coarse\)\s*\{\s*\.session-filter-time-tag\s*\{[^}]*min-height:\s*36px/)
   })
 
   it('使用与 Connections 一致的不透明卡片表面', () => {

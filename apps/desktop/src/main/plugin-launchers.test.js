@@ -31,6 +31,8 @@ function fixture({
   }
   const disabled = new Set()
   const bindings = new Map()
+  // 拖动窗口按系统光标算，测试里自己挪光标。
+  const cursor = { x: -500, y: 500 }
   const windows = []
   const views = []
   const delivered = []
@@ -153,7 +155,7 @@ function fixture({
       }
     },
     screen: {
-      getCursorScreenPoint: () => ({ x: -500, y: 500 }),
+      getCursorScreenPoint: () => ({ ...cursor }),
       getDisplayNearestPoint: () => ({ workArea: { x: -1920, y: 100, width: 1920, height: 1080 } }),
       getAllDisplays: () => [{ workArea: { x: -1920, y: 100, width: 1920, height: 1080 } }]
     },
@@ -191,6 +193,10 @@ function fixture({
     opened,
     home,
     settingsPath,
+    setCursor: (x, y) => {
+      cursor.x = x
+      cursor.y = y
+    },
     sync: () => controller.sync(),
     settingsValues,
     releaseShortcut: () => {
@@ -422,6 +428,32 @@ describe('manifest desktop launchers', () => {
     await f.control('show')
     expect(f.windows).toHaveLength(1)
     expect(win.position).toEqual([-500, 240])
+  })
+
+  test('drags the whole window while a tab is held and stops on release', async () => {
+    const f = fixture()
+    // 浮窗还没出来：拖动无从谈起，如实报错而不是悄悄什么都不做。
+    await expect(f.control('window.dragBegin')).rejects.toThrow('尚未打开')
+    await f.control('show')
+    const win = f.windows[0]
+    const [left, top] = win.position
+    f.setCursor(0, 0)
+    await f.control('window.dragBegin')
+    // 窗口按系统光标跟手：光标走多少，窗口就走多少。
+    f.setCursor(30, -20)
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    expect(win.position).toEqual([left + 30, top - 20])
+    await f.control('window.dragEnd')
+    f.setCursor(300, 300)
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    expect(win.position).toEqual([left + 30, top - 20])
+    // 还按着的时候窗口被收起来（Esc / 快捷键）：这次拖动到此为止，别在后台继续跟光标。
+    f.setCursor(40, 40)
+    await f.control('window.dragBegin')
+    win.emit('hide')
+    f.setCursor(400, 400)
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    expect(win.position).toEqual([left + 30, top - 20])
   })
 
   test('a fresh window starts at the position saved by the previous run', async () => {

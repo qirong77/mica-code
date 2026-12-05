@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto'
 import { ensureSessionServiceRegistered, sessionServiceAuthHeaders, sessionServiceBaseUrl, sessionServiceConnection } from '@packages/mica-config/sessionServiceConfig.js'
 import { fetchSessionService, readSessionServiceBytes, readSessionServiceJson } from '@packages/mica-common/wireObfuscation.js'
 
+const READ_RETRY_DELAYS_MS = [200, 600]
+
 export class CloudSessionServiceError extends Error {
   constructor(message, status = 0, code = 'request_failed') {
     super(message)
@@ -38,7 +40,7 @@ export function createCloudSessionClient({
   const selected = sessionServiceConnection(url, token)
   const base = sessionServiceBaseUrl(selected)
 
-  async function request(path, { method = 'GET', body, bytes = false, signal } = {}) {
+  async function requestOnce(path, { method = 'GET', body, bytes = false, signal } = {}) {
     const timeout = AbortSignal.timeout(timeoutMs)
     const deadline = signal ? AbortSignal.any([signal, timeout]) : timeout
     await ensureSessionServiceRegistered(selected, fetchImpl)
@@ -76,6 +78,27 @@ export function createCloudSessionClient({
     }
   }
 
+  async function request(path, options = {}) {
+    const read = (options.method ?? 'GET') === 'GET' && options.body === undefined
+    const retries = read ? READ_RETRY_DELAYS_MS : []
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        return await requestOnce(path, options)
+      } catch (error) {
+        const transient =
+          error instanceof CloudSessionServiceError &&
+          (error.code === 'network_error' || [502, 503, 504].includes(error.status))
+        if (
+          !transient ||
+          attempt >= retries.length ||
+          options.signal?.aborted
+        )
+          throw error
+        await retryDelay(retries[attempt])
+      }
+    }
+  }
+
   const detail = (id, options) => request(sessionPath(id), options)
   const meta = (id) => request(`${sessionPath(id)}/meta`)
   function checkedRevision(revision) {
@@ -102,7 +125,7 @@ export function createCloudSessionClient({
     health: () => request('health'),
     list: ({ cursor, limit } = {}) => request(`v1/sessions${query({ cursor, limit })}`),
     search: (q, limit) => request(`v1/sessions/search${query({ q, limit })}`),
-    stats: () => request('v1/stats'),
+    stats: ({ from, to } = {}) => request(`v1/stats${query({ from, to })}`),
     meta,
     history: (id) => request(`${sessionPath(id)}/history`),
     detail,
@@ -120,6 +143,10 @@ export function createCloudSessionClient({
     }),
     compact: (id) => mutate(id, 'POST', '/compact')
   }
+}
+
+function retryDelay(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
 /** Sidebar and stats need a full index; never publish only the first page as the index. */

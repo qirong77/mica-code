@@ -26,12 +26,6 @@ export function localSessionOwner(id) {
   const owner = readLocalTurnLease(id, localSessionDatabasePath())
   return owner && isProcessAlive(owner.pid) ? owner : null
 }
-export function localSessionLive(id) {
-  const owner = localSessionOwner(id)
-  const live = owner ? readLocalLiveTurn(id, localSessionDatabasePath()) : null
-  return live && live.token === owner.token ? live : null
-}
-
 /** A running row is interrupted only when no live process still owns its SQLite lease. */
 export function isInterruptedSession(row, hasLiveLease) {
   if (row?.turnState === 'error') return true

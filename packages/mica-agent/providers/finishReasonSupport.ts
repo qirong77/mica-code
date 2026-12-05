@@ -22,8 +22,3 @@ export function providerOmitsFinishReason(provider: ProviderDefinition, model: s
 export function markProviderOmitsFinishReason(provider: ProviderDefinition, model: string): void {
   silentProviders.add(scopeKey(provider, model));
 }
-
-/** 只给测试用。 */
-export function resetFinishReasonSupport(): void {
-  silentProviders.clear();
-}

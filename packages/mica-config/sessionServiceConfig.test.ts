@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getSetting, resetSettingsTransport, setSettingsTransport } from './settingsClient.js';
-import { ensureSessionServiceRegistered, resolveSessionServiceConfig, sessionMediaUploadsEnabled, sessionServiceBaseUrl, sessionServiceChildEnv } from './sessionServiceConfig.js';
+import { ensureSessionServiceRegistered, resolveSessionServiceConfig, sessionServiceBaseUrl, sessionServiceChildEnv } from './sessionServiceConfig.js';
 
 const homes: string[] = [];
 afterEach(() => {
@@ -51,19 +51,6 @@ describe('Session Service selector', () => {
     const home = configuredHome({ serverUrl: '', machineName: 'Mac' });
     vi.stubEnv('MICA_HOME', home);
     expect(resolveSessionServiceConfig()).toEqual({ url: '', token: '' });
-  });
-
-  it('reads the media upload switch from plugin settings and rejects any value other than true/false', () => {
-    vi.stubEnv('MICA_SESSION_SERVICE_URL', undefined);
-    vi.stubEnv('MICA_HOME', configuredHome({ serverUrl: 'https://sessions.example', machineName: 'Mac' }));
-    expect(sessionMediaUploadsEnabled()).toBe(true);
-
-    vi.stubEnv('MICA_HOME', configuredHome({ serverUrl: 'https://sessions.example', machineName: 'Mac', skipMediaUpload: 'true' }));
-    expect(resolveSessionServiceConfig()).toMatchObject({ skipMediaUpload: true });
-    expect(sessionMediaUploadsEnabled()).toBe(false);
-
-    vi.stubEnv('MICA_HOME', configuredHome({ serverUrl: 'https://sessions.example', machineName: 'Mac', skipMediaUpload: 'yes' }));
-    expect(() => resolveSessionServiceConfig()).toThrow(/Invalid Session Service plugin settings/);
   });
 
   it('registers once before use, shares concurrent handshakes, and sends no bearer token', async () => {
@@ -133,21 +120,4 @@ describe('Session Service selector', () => {
     expect(() => child.initializeSessionServiceConfig()).toThrow(/settings changed/);
   });
 
-  it('rejects a child when only the media upload policy changed', async () => {
-    const home = configuredHome({ serverUrl: 'https://one.example', machineName: 'Mac', skipMediaUpload: 'false' });
-    vi.stubEnv('MICA_HOME', home);
-    vi.stubEnv('MICA_SESSION_SERVICE_URL', undefined);
-    vi.stubEnv('MICA_SESSION_SERVICE_EXPECTED_TARGET', undefined);
-    vi.resetModules();
-    const parent = await import('./sessionServiceConfig.js');
-    parent.initializeSessionServiceConfig();
-    writeFileSync(
-      join(home, 'plugin-settings', 'mica-server.json'),
-      JSON.stringify({ serverUrl: 'https://one.example', machineName: 'Mac', skipMediaUpload: 'true' }),
-    );
-    vi.stubEnv('MICA_SESSION_SERVICE_EXPECTED_TARGET', parent.sessionServiceChildEnv().MICA_SESSION_SERVICE_EXPECTED_TARGET);
-    vi.resetModules();
-    const child = await import('./sessionServiceConfig.js');
-    expect(() => child.initializeSessionServiceConfig()).toThrow(/settings changed/);
-  });
 });

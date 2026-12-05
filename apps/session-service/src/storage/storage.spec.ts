@@ -107,7 +107,7 @@ describe('session SQLite storage', () => {
     const session = db.sessions.createSession({ id: 'fts-session' });
     const message = db.sessions.appendMessage(session.id, { id: 'fts-message', role: 'user' }, 0);
     db.sessions.appendPart(message.id, { id: 'fts-part', partType: 'text', inlinePayload: 'searchable needle' }, 1);
-    expect(db.sessions.searchContents('needle', 10)).toHaveLength(1);
+    expect((await db.sessions.searchContents('needle', 10)).hits).toHaveLength(1);
     const probe = new Database(db.path);
     try {
       expect(probe.query('SELECT part_id FROM parts_fts_map').all()).toEqual([{ part_id: 'fts-part' }]);
@@ -119,7 +119,48 @@ describe('session SQLite storage', () => {
     } finally {
       probe.close();
     }
-    expect(db.sessions.searchContents('needle', 10)).toEqual([]);
+    expect((await db.sessions.searchContents('needle', 10)).hits).toEqual([]);
+    db.close();
+  });
+
+  it('finds 1–2 character queries in recent session text without a full-table LIKE scan', async () => {
+    const db = await database();
+    const session = db.sessions.createSession({ id: 'short-query-session' });
+    const message = db.sessions.appendMessage(session.id, { id: 'short-query-message', role: 'user' }, 0);
+    db.sessions.appendPart(message.id, { id: 'short-query-part', partType: 'text', inlinePayload: '把压缩包解开' }, 1);
+    db.sessions.appendPart(message.id, { id: 'short-query-ascii', partType: 'text', inlinePayload: 'Needle 在这里' }, 2);
+    // 两个字必须能搜到正文：trigram 只支持 ≥3 字符，短词走的是近优先分片扫描。
+    const twoChars = await db.sessions.searchContents('压缩', 10);
+    expect(twoChars.hits.map((hit) => hit.sessionId)).toEqual(['short-query-session']);
+    expect(twoChars.partial).toBe(false);
+    const oneChar = await db.sessions.searchContents('压', 10);
+    expect(oneChar.hits.map((hit) => hit.sessionId)).toEqual(['short-query-session']);
+    // 大小写：LIKE 时代不区分 ASCII 大小写，短词路径还得保持一致。
+    expect((await db.sessions.searchContents('NE', 10)).hits.map((hit) => hit.text)).toEqual(['Needle 在这里']);
+    // 打字时同一个词会被连发好几次：几秒内重复问应当复用同一次扫描，而不是重扫一遍。
+    expect(await db.sessions.searchContents('压缩', 10)).toBe(twoChars);
+    db.close();
+  });
+
+  it('drops cached short-query results once the content changes', async () => {
+    const db = await database();
+    const session = db.sessions.createSession({ id: 'cache-session' });
+    const message = db.sessions.appendMessage(session.id, { id: 'cache-message', role: 'user' }, 0);
+    db.sessions.appendPart(message.id, { id: 'cache-part-1', partType: 'text', inlinePayload: '压缩包在这里' }, 1);
+    expect((await db.sessions.searchContents('压缩', 10)).hits).toHaveLength(1);
+    db.sessions.appendPart(message.id, { id: 'cache-part-2', partType: 'text', inlinePayload: '再压缩一次' }, 2);
+    // 写事务提交后复用结果必须作废，否则压缩/删除之后还会答出已经不存在的片段。
+    expect((await db.sessions.searchContents('压缩', 10)).hits).toHaveLength(2);
+    db.close();
+  });
+
+  it('drops the cached session list as soon as a session is written', async () => {
+    const db = await database();
+    db.sessions.createSession({ id: 'list-cache-a', title: 'a' });
+    expect(db.sessions.listSessions({ limit: 10 }).map((row) => row.id)).toEqual(['list-cache-a']);
+    db.sessions.createSession({ id: 'list-cache-b', title: 'b' });
+    // 列表结果被复用，但写事务提交后必须作废，否则侧栏会一直看不到新会话。
+    expect(db.sessions.listSessions({ limit: 10 }).map((row) => row.id)).toEqual(['list-cache-b', 'list-cache-a']);
     db.close();
   });
 

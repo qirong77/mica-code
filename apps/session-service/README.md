@@ -27,6 +27,7 @@ bun run apps/session-service/src/main.ts
 | `MICA_SESSION_SERVICE_TOKEN` | 空          | 非空时要求 `Authorization: Bearer ...` 或 `x-session-service-token` |
 | `MAX_BODY_BYTES`             | 2097152     | JSON 请求上限                                                       |
 | `OBJECT_MAX_BODY_BYTES`      | 67108864    | 对象上传上限                                                        |
+| `MICA_SESSION_READ_WORKERS`  | min(CPU,2)  | 只读 SQLite 查询使用的独立 Bun 进程数；HTTP 主进程不执行列表/统计/搜索/历史查询 |
 
 服务 token 是最小访问控制，不是复杂认证方案；不会写入日志。生产部署应由反向代理、TLS 和正式身份系统提供额外保护。
 
@@ -42,8 +43,8 @@ curl -X POST "$base/v1/sessions" \
 curl "$base/v1/sessions"
 curl "$base/v1/sessions/session-1"
 
-# Compact account stats: session × local-day aggregates, not raw usage receipts.
-curl "$base/v1/stats"
+# Selected session × local-day aggregates plus full-history one-row-per-day activity.
+curl "$base/v1/stats?from=2026-12-01&to=2026-12-07"
 
 # expectedRevision / operationId 可放 JSON，也可放对应请求头；内容写入需要先持有 lease
 lease=$(curl -sS -X POST "$base/v1/sessions/session-1/lease" \
@@ -115,9 +116,14 @@ key 形如 `^[a-z][a-z0-9-]{0,63}$`；单份文档序列化后上限 2 MB；每�
 
 生命周期接口还包括 `PATCH/DELETE /v1/sessions/:id`、`POST /v1/sessions/:id/fork`、`GET/POST /v1/usage`。删除是 tombstone：正文和对象引用回收，但 usage 账单保留；fork 只复制当前仍存在的内容与插件状态，不复制账单。
 
-`GET /v1/stats` 在服务端完成用量聚合，返回会话 × 本地日的模型、来源、速度与 token 统计。桌面端不再逐页下载几十万条 `usage_events`；服务端对同一份聚合结果做 10 秒短缓存，避免多个窗口同时打开「用量全景」时重复扫描。
+`GET /v1/stats?from=YYYY-MM-DD&to=YYYY-MM-DD` 在服务端完成用量聚合：`sessions` 只含所选区间的会话 × 本地日明细，`activity` 是完整历史每日一行的会话数、请求、轮次和 token 汇总，供日历与连续活跃天数使用。省略日期参数时返回全部明细；非法日期或反向区间返回 422。桌面端不再为默认的 7 天视图下载全部会话历史，服务端按区间做 10 秒短缓存，并合并在途的相同请求。
 
 `GET /v1/sessions` 的行里带 `running: true` 当且仅当该会话此刻还有**未过期的租约**（有进程正在写它）。侧栏据此给那一行点亮呼吸灯：快照里的 `turnState` 在宿主崩溃后会一直停在 `running`，拿它画灯就是让一条已经没人在写的会话永远闪下去，所以只认租约；租约过期或显式释放后这一行不再有该字段。它也覆盖跑在其他进程里的会话——派发出去的派生会话（子代理）不在桌面宿主里执行，客户端收不到它的轮次事件。
+
+列表、模型统计、会话 meta/history/detail、搜索和 usage 分页由独立只读进程执行；写事务仍由主进程的唯一数据库连接负责。
+主进程每次成功写入后会向所有读进程发送缓存失效，不会让不同连接复用旧列表或旧短词搜索结果。读进程意外退出时会自动重启。
+
+`GET /v1/sessions/search?q=` 按正文搜会话：3 个字符以上走 `parts_fts` 的 trigram 索引，1–2 个字符没有索引可用，改成从最近更新的会话往回分片扫（每片读 120 行正文、跑满 40ms 就让出事件循环、总预算 2 秒）。短词扫到预算用完就返回已找到的部分，响应里 `partial: true` 表示**更早的会话没扫到、结果可能不全**；`truncated: true` 仍然只表示「命中比返回的多」。这条路径的存在意义是绝不让一次短词搜索把单进程的事件循环占满 40 秒——线上那次的客户端超时就是这么来的。
 
 ## 验证
 

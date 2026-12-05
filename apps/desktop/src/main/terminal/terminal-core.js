@@ -369,11 +369,6 @@ export function screenMatchText(term, screen = readScreen(term)) {
   return lines.join('\n')
 }
 
-/** 屏幕文本（不含坐标信息），给 `format=text` 用 */
-export function screenText(term, options) {
-  return readScreen(term, options).text
-}
-
 /* ----------------------------------------------------------------- 输出缓冲 */
 
 /**

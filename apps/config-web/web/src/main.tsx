@@ -17,7 +17,7 @@ import {
   setConfigWebThemeHost,
 } from '@packages/mica-config-ui/web/index.js';
 import { createHttpConfigWebClient } from './http-client.js';
-import { MonacoJsonEditor } from './monaco-editor.js';
+import { MonacoTextEditor } from './monaco-editor.js';
 
 /**
  * 浏览器宿主的主题能力。
@@ -100,7 +100,7 @@ window.addEventListener('storage', (event) => {
 
 // 宿主侧接线：页面组件来自共享包，数据源、编辑器与主题能力由这个壳提供。
 setConfigWebClient(createHttpConfigWebClient());
-setConfigWebEditor(MonacoJsonEditor);
+setConfigWebEditor(MonacoTextEditor);
 // 首帧脚本已经上过色；这里再跑一次，保证缓存被禁用或脚本被拦截时也落在同一个主题上。
 applyTheme();
 setConfigWebThemeHost({

@@ -37,7 +37,7 @@ describe('session lifecycle and account usage API', () => {
       const hash = (await uploaded.json() as { data: { hash: string } }).data.hash;
       await f.request('/v1/sessions/source/append', {
         leaseId: lease, expectedRevision: 2, messageId: 'm',
-        part: { partType: 'attachment', objectHash: hash },
+        part: { partType: 'text', objectHash: hash },
       });
       await f.request('/v1/sessions/source/usage', { idempotencyKey: 'source-use', totalTokens: 9 });
       await f.request('/v1/sessions/source/plugins/p/overrides', { expectedVersion: 0, value: { enabled: true } }, 'PUT');

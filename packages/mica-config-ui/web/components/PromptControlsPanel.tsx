@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { PromptControls, PromptSectionSnapshot, RuntimePromptInspection } from '@packages/mica-common/promptControls.js';
 import { Button, Empty, Switch, Tag } from './Ui.js';
-import { JsonEditor } from './JsonEditor.js';
+import { TextEditor } from './TextEditor.js';
 import { CAPABILITY_LABELS as L, promptSectionLabel, promptSectionSourceLabel } from '../labels.js';
 import {
   effectivePromptSection,
@@ -227,7 +227,7 @@ const PromptSectionRow = ({
         <div className={`prompt-control-body-wrap${body.expanded ? ' is-open' : ''}`}>
           <div className="prompt-control-body">
             <div className={`editor-host prompt-control-editor${effective.content.trim() ? '' : ' is-empty'}`}>
-              <JsonEditor
+              <TextEditor
                 key={`${section.id}:${showOriginal}`}
                 language="markdown"
                 value={text}

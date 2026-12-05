@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, Globe, GripVertical, House, Plus, RotateCw, Star, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Globe, House, Plus, RotateCw, Star, X } from 'lucide-react';
 import { ArcoAction, Input } from '@mica-config-ui/web';
 import { compactUrl, filterRecent, isRecentUrl, moveHighlight } from '@packages/mica-web-shared/index.js';
 import { normalizeAddress, persistableAddress, persistableOrigin } from './address.js';
@@ -19,6 +19,23 @@ const TABS_SAVE_DELAY_MS = 800;
 
 /** 网页能力一项都不能少：外壳旧到没有标签页时，界面按「不支持」处理而不是半残。 */
 const WEB_METHODS = ['state', 'navigate', 'home', 'back', 'forward', 'reload', 'subscribe', 'openTab', 'selectTab', 'closeTab', 'favicon'];
+
+/** 按在标签上走开这么多像素才算拖动窗口：手抖不该把窗口挪开、也不该吞掉一次点击。 */
+const DRAG_THRESHOLD_PX = 4;
+
+/** 窗口刚被拖过：松开鼠标时浏览器还会补一次 `click`，那一下不是点标签页。 */
+const DRAG_CLICK_SUPPRESS_MS = 300;
+
+/**
+ * 标签栏拖动窗口：按下标签、走开几像素就开始拖，窗口跟着系统光标走（见 `launcher.drag`）。
+ * 拖完松开，浏览器还会给这个标签补一次 `click`——那一下不能顺带切标签页。
+ */
+export function beyondDragThreshold(from, to, threshold = DRAG_THRESHOLD_PX) {
+  if (!from || !to) return false;
+  const dx = (Number(to.x) || 0) - (Number(from.x) || 0);
+  const dy = (Number(to.y) || 0) - (Number(from.y) || 0);
+  return dx * dx + dy * dy >= threshold * threshold;
+}
 
 /**
  * 地址栏下拉要画的行。最近访问在插件数据里是一串完整地址（没有标题），先补成
@@ -200,7 +217,50 @@ export function Welcome({ favorites = [], recent = [], favicons = {}, onOpen, on
   </main>;
 }
 
-export function TabStrip({ tabs = [], activeId = '', onSelect, onClose, onNew, available, loadIcon = null }) {
+export function TabStrip({ tabs = [], activeId = '', onSelect, onClose, onNew, onWindowDrag = null, available, loadIcon = null }) {
+  // 一次拖动 = 一次按下：`started` 之前都还可能是普通点击。
+  const drag = useRef(null);
+  const draggedAt = useRef(0);
+
+  const stopDrag = useCallback(() => {
+    const session = drag.current;
+    if (!session) return;
+    drag.current = null;
+    window.removeEventListener('mousemove', session.move);
+    window.removeEventListener('mouseup', session.up);
+    if (!session.started) return;
+    // 真的拖过窗口：松开那一下的 `click` 不算点标签页。
+    draggedAt.current = Date.now();
+    onWindowDrag?.(false);
+  }, [onWindowDrag]);
+
+  // 标签栏卸载（窗口收起、插件停用）时别把外壳留在「正在拖」的状态里。
+  useEffect(() => stopDrag, [stopDrag]);
+
+  const startDrag = (event) => {
+    if (event.button !== 0 || typeof onWindowDrag !== 'function') return;
+    // 新的一次按下意味着紧接着的那次 click 是真正的点击。
+    stopDrag();
+    draggedAt.current = 0;
+    const from = { x: event.clientX, y: event.clientY };
+    const session = { started: false };
+    session.move = (moveEvent) => {
+      if (session.started) return;
+      if (!beyondDragThreshold(from, { x: moveEvent.clientX, y: moveEvent.clientY })) return;
+      session.started = true;
+      onWindowDrag(true);
+    };
+    session.up = () => stopDrag();
+    drag.current = session;
+    window.addEventListener('mousemove', session.move);
+    window.addEventListener('mouseup', session.up);
+  };
+
+  const selectTab = (id) => {
+    if (Date.now() - draggedAt.current < DRAG_CLICK_SUPPRESS_MS) { draggedAt.current = 0; return; }
+    onSelect(id);
+  };
+
   return <div className="floatingwindow-tabs" role="tablist" aria-label="标签页">
     <div className="floatingwindow-tabs-scroll">
       {tabs.map((tab) => {
@@ -208,7 +268,9 @@ export function TabStrip({ tabs = [], activeId = '', onSelect, onClose, onNew, a
         return <div key={tab.id} className={selected ? 'floatingwindow-tab active' : 'floatingwindow-tab'}>
           <button type="button" role="tab" aria-selected={selected} className="floatingwindow-tab-main"
             title={tab.error ? `${tab.error}${tab.url ? ` · ${tab.url}` : ''}` : tab.url || '新标签页'}
-            onClick={() => onSelect(tab.id)}
+            // 按住标签拖走 = 拖整扇浮窗（像浏览器那样）；不移动就是一次点击，切到这一页。
+            onMouseDown={startDrag}
+            onClick={() => selectTab(tab.id)}
             // 中键点标签页 = 关掉它，和浏览器一样。
             onAuxClick={(event) => { if (event.button === 1) { event.preventDefault(); onClose(tab.id); } }}>
             <SiteIcon url={tab.url} faviconUrl={tab.faviconUrl || ''} loadIcon={loadIcon} />
@@ -218,6 +280,7 @@ export function TabStrip({ tabs = [], activeId = '', onSelect, onClose, onNew, a
         </div>;
       })}
     </div>
+    {/* 新建按钮紧跟在最后一个标签页后面（浏览器就是这么放的），右边剩下的空白留给拖动窗口。 */}
     <ArcoAction iconOnly className="floatingwindow-tab-new" title="新建标签页" aria-label="新建标签页" disabled={!available} onClick={() => onNew()}><Plus size={14} /></ArcoAction>
   </div>;
 }
@@ -586,6 +649,15 @@ export function Launcher({ api }) {
   }, [web]);
 
   /**
+   * 拖动浮窗：外壳按系统光标跟手，页面只负责开始与结束。没有原生窗口的宿主里没有这个能力，
+   * 标签栏就退回「点一下切页」。
+   */
+  const dragWindow = useCallback((active) => {
+    if (typeof launcher?.drag !== 'function') return;
+    void Promise.resolve(launcher.drag(active)).catch(() => {});
+  }, [launcher]);
+
+  /**
    * 键盘：页面自己有焦点时这里接；网页视图有焦点时外壳把同样的键转过来（`web.onKey`）。
    * 两条路都落到同一组动作上，用户不必先点一下标签栏。
    */
@@ -638,13 +710,12 @@ export function Launcher({ api }) {
   return (
     <section className="mica-config-ui floatingwindow" aria-label="浏览器浮窗">
       <TabStrip tabs={tabs} activeId={view.activeId} available={available} loadIcon={loadIcon}
-        onSelect={(id) => void selectTab(id)} onClose={(id) => void closeTab(id)} onNew={() => void newTab()} />
+        onSelect={(id) => void selectTab(id)} onClose={(id) => void closeTab(id)} onNew={() => void newTab()} onWindowDrag={dragWindow} />
       <form className="floatingwindow-toolbar" onSubmit={navigate}>
         <ArcoAction iconOnly title="后退" aria-label="后退" disabled={!available || home || !back} onClick={() => void run('back')}><ArrowLeft size={15} /></ArcoAction>
         <ArcoAction iconOnly title="前进" aria-label="前进" disabled={!available || home || !forward} onClick={() => void run('forward')}><ArrowRight size={15} /></ArcoAction>
         <ArcoAction iconOnly title="刷新" aria-label="刷新" disabled={!available || home} onClick={() => void run('reload')}><RotateCw size={15} /></ArcoAction>
         <ArcoAction iconOnly title="欢迎页" aria-label="欢迎页" disabled={!available || home} onClick={() => void run('home')}><House size={15} /></ArcoAction>
-        <ArcoAction iconOnly className="floatingwindow-drag" title="拖动窗口" aria-label="拖动窗口"><GripVertical size={15} /></ArcoAction>
         <div className="floatingwindow-address-wrap">
           <Input ref={addressRef} className="floatingwindow-address" aria-label="网址" aria-expanded={suggestVisible} placeholder="输入域名或网址" autoComplete="off" spellCheck={false} disabled={!available} value={address}
             onFocus={() => openSuggest()}

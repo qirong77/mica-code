@@ -6,10 +6,11 @@ import { loadMonaco } from './monaco'
  * script-src 'self' 限制），主题与应用其它编辑器一致。配置页组件只认
  * `ConfigWebEditorProps`，浏览器端换成 CDN 版即可（apps/config-web）。
  */
-export function LocalJsonEditor({
+export function LocalTextEditor({
   value,
   language = 'json',
   readOnly = false,
+  ariaLabel,
   reveal = null,
   onChange
 }) {
@@ -36,6 +37,7 @@ export function LocalJsonEditor({
       editor = monaco.editor.create(hostRef.current, {
         model,
         readOnly: readOnlyRef.current,
+        ariaLabel,
         minimap: { enabled: false },
         fontSize: 13,
         lineHeight: 21,

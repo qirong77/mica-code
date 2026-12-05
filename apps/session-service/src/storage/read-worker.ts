@@ -1,0 +1,105 @@
+import { Database } from 'bun:sqlite'
+import { createInterface } from 'node:readline'
+import { SqliteRepository } from './repository.js'
+
+type WorkerInput =
+  | { type: 'open'; dbPath: string; userId: string }
+  | { type: 'invalidate' }
+  | {
+      type: 'request'
+      id: number
+      method:
+        | 'listSessions'
+        | 'liveLeaseSessionIds'
+        | 'accountStats'
+        | 'getSessionMeta'
+        | 'getSessionContents'
+        | 'getSessionHistoryContents'
+        | 'searchContents'
+        | 'listAccountUsage'
+        | 'listChanges'
+      args: unknown[]
+    }
+
+let db: Database | undefined
+let repo: SqliteRepository | undefined
+
+async function handle(input: WorkerInput): Promise<void> {
+  if (input.type === 'open') {
+    db = new Database(input.dbPath, { readonly: true, strict: true })
+    db.exec('PRAGMA busy_timeout=5000; PRAGMA query_only=ON;')
+    repo = new SqliteRepository(db, input.userId)
+    write({ ready: true })
+    return
+  }
+  if (!repo) throw new Error('Session read worker received a request before open')
+  if (input.type === 'invalidate') {
+    repo.invalidateReadCaches()
+    return
+  }
+  try {
+    const result = await read(input.method, input.args)
+    write({ id: input.id, ok: true, result })
+  } catch (error) {
+    const value = error as Error & { code?: string; entity?: string; id?: string; status?: number }
+    write({
+      id: input.id,
+      ok: false,
+      error: {
+        name: value?.name || 'Error',
+        message: value instanceof Error ? value.message : String(value),
+        code: value?.code,
+        entity: value?.entity,
+        entityId: value?.id,
+        status: value?.status
+      }
+    })
+  }
+}
+
+async function read(
+  method: Exclude<WorkerInput, { type: 'open' } | { type: 'invalidate' }>['method'],
+  args: unknown[]
+) {
+  if (!repo) throw new Error('Session read worker is not open')
+  switch (method) {
+    case 'listSessions':
+      return repo.listSessions(args[0] as { limit?: number; offset?: number })
+    case 'liveLeaseSessionIds':
+      return repo.liveLeaseSessionIds(args[0] as number | undefined)
+    case 'accountStats':
+      return repo.accountStats(args[0] as Parameters<SqliteRepository['accountStats']>[0])
+    case 'getSessionMeta':
+      return repo.getSessionMeta(String(args[0]))
+    case 'getSessionContents':
+      return repo.getSessionContents(String(args[0]))
+    case 'getSessionHistoryContents':
+      return repo.getSessionHistoryContents(String(args[0]))
+    case 'searchContents':
+      return repo.searchContents(String(args[0]), Number(args[1]))
+    case 'listAccountUsage':
+      return repo.listAccountUsage(args[0] as Parameters<SqliteRepository['listAccountUsage']>[0])
+    case 'listChanges':
+      return repo.listChanges(args[0] as Parameters<SqliteRepository['listChanges']>[0])
+  }
+}
+
+function write(value: unknown): void {
+  process.stdout.write(`${JSON.stringify(value)}\n`)
+}
+
+if (import.meta.main) {
+  const lines = createInterface({ input: process.stdin, crlfDelay: Infinity })
+  let chain = Promise.resolve()
+  lines.on('line', (line) => {
+    chain = chain
+      .then(() => handle(JSON.parse(line) as WorkerInput))
+      .catch((error) => {
+        console.error(error instanceof Error ? error.message : String(error))
+        process.exitCode = 1
+      })
+  })
+  lines.on('close', () => {
+    void chain.finally(() => db?.close())
+  })
+}

@@ -3,7 +3,7 @@ import React from 'react';
 import { Box, Text } from '@anthropic/ink';
 import { themeColors } from '../theme.js';
 import { Spin } from '../primitives/Spin.js';
-import { OneLineItem, getOneLineColumnWidth } from '../primitives/OneLineItem.js';
+import { OneLineItem } from '../primitives/OneLineItem.js';
 import { getWorkingStatusDisplay } from '../utils/workingStatusDisplay.js';
 import { formatElapsed, formatSessionListTime } from '../utils/format.js';
 import type { MicaUiAgentStatusItem } from '../types.js';
@@ -13,22 +13,6 @@ export type AgentRowLayout = {
   workspaceWidth: number;
   statusWidth: number;
 };
-
-export function getAgentRowLayout(agents: readonly MicaUiAgentStatusItem[]): AgentRowLayout {
-  const workspaceWidth = getOneLineColumnWidth(
-    agents.map((agent) => formatAgentWorkspace(agent)),
-    { min: 18, max: 24, padding: 1 },
-  );
-  const statusWidth = getOneLineColumnWidth(
-    agents.map((agent) => getWorkingStatusDisplay(agent.status).text),
-    { min: 10, max: 18, padding: 1 },
-  );
-
-  return {
-    workspaceWidth,
-    statusWidth,
-  };
-}
 
 export function AgentRow({
   agent,

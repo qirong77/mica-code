@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { readMcpDetails, writeMcpServers } from '../api.js';
 import { confirmDialog } from '../components/DialogHost.js';
-import { JsonEditor } from '../components/JsonEditor.js';
+import { TextEditor } from '../components/TextEditor.js';
 import { McpServerCard } from '../components/McpServerCard.js';
 import { PageFrame } from '../components/PageFrame.js';
 import { Alert, Button, SaveStatus, SettingsGroup } from '../components/Ui.js';
@@ -205,7 +205,7 @@ export function McpPage() {
         ) : jsonMode ? (
           <div className="config-page-body config-page-body-json">
             <div className="editor-host config-json-host">
-              <JsonEditor value={jsonText} language="json" onChange={applyJsonText} />
+              <TextEditor value={jsonText} language="json" onChange={applyJsonText} />
             </div>
           </div>
         ) : entries ? (

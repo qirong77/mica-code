@@ -5,7 +5,9 @@ import {
   modelPerformance,
   modelSpeed,
   modelSpeedPerformance,
-  scopeSession
+  scopeSession,
+  statsRangeKey,
+  statsRequestRange
 } from './scope.js'
 
 const at = (y, m, d, h = 12) => new Date(y, m - 1, d, h).getTime()
@@ -345,4 +347,19 @@ describe('Stats day buckets', () => {
     expect(first.tokens).toBe(140)
   })
 
+})
+
+describe('Stats request ranges', () => {
+  test('asks the service only for the selected detail range', () => {
+    expect(statsRequestRange('7d', '2026-08-08')).toEqual({
+      from: '2026-08-02',
+      to: '2026-08-08'
+    })
+    expect(statsRequestRange({ day: '2026-08-03' })).toEqual({
+      from: '2026-08-03',
+      to: '2026-08-03'
+    })
+    expect(statsRequestRange('all')).toEqual({})
+    expect(statsRangeKey('all')).toBe(':')
+  })
 })

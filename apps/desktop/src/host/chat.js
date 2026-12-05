@@ -41,6 +41,7 @@ import {
   resolveMaintenanceDispatch
 } from './chat-queue'
 import { resolveWarmAction } from './chat-warm'
+import { resolveHostRole } from './chat-host-role'
 import { requestHostTask, settlePendingHostRequests } from './chat-host-requests'
 import { createPanelViewCache } from './chat-panel-cache'
 import { resolvePanelRunId, resolveSessionMenuRunId } from './chat-panel-routing'
@@ -450,13 +451,30 @@ function validatedLocalCwd(value) {
 }
 
 async function cloudWorkspace(sessionId, requested, fallback) {
-  if (!sessionId) return validatedLocalCwd(requested || fallback || process.cwd())
+  if (!sessionId)
+    return { cwd: validatedLocalCwd(requested || fallback || process.cwd()), role: 'default' }
   const session = await cloudSessionClient().meta(sessionId)
   if (session.id !== sessionId) throw new Error('云会话服务返回了不匹配的会话')
   const cwd = validatedLocalCwd(session.cwd)
   if (requested && !isSameDirectory(cwd, validatedLocalCwd(requested)))
     throw new Error('工作目录与云会话记录不符，请先通过切换目录更新会话')
-  return cwd
+  return {
+    cwd,
+    role: typeof session.role === 'string' && session.role.trim() ? session.role.trim() : 'default'
+  }
+}
+
+const cloudWorkspaceReads = new Map()
+function cloudWorkspaceFor(sessionId, requested, fallback) {
+  const key = JSON.stringify([sessionId, requested || '', fallback || ''])
+  let pending = cloudWorkspaceReads.get(key)
+  if (!pending) {
+    pending = cloudWorkspace(sessionId, requested, fallback).finally(() => {
+      if (cloudWorkspaceReads.get(key) === pending) cloudWorkspaceReads.delete(key)
+    })
+    cloudWorkspaceReads.set(key, pending)
+  }
+  return pending
 }
 
 function withCloudWorkspace(id, payload, runAction) {
@@ -467,18 +485,65 @@ function withCloudWorkspace(id, payload, runAction) {
       const sessionId = payload.sessionId || runSessionId(run) || ''
       const mismatch = rejectWrongChatSession(run, sessionId)
       if (mismatch) return mismatch
-      const cwd = await cloudWorkspace(sessionId, payload.cwd, run?.cwd)
+      // A resident host already passed the cloud workspace check when it was
+      // spawned and keeps the validated cwd/role for its lifetime. Re-reading
+      // session meta for every panel view added ~500ms to an otherwise local
+      // host round trip and caused duplicate network work across panels.
+      if (
+        sessionId &&
+        run?.child?.stdin?.writable &&
+        runSessionId(run) === sessionId
+      ) {
+        if (
+          payload.cwd &&
+          run.cwd &&
+          !isSameDirectory(validatedLocalCwd(payload.cwd), validatedLocalCwd(run.cwd))
+        )
+          throw new Error('工作目录与当前会话宿主不符，请先切换目录')
+        return runAction({
+          ...payload,
+          sessionId,
+          cwd: run.cwd,
+          sessionRole: run.role
+        })
+      }
+      const workspace = await cloudWorkspaceFor(sessionId, payload.cwd, run?.cwd)
       const current = runs.get(id)
       if (
         current &&
         (rejectWrongChatSession(current, sessionId) || (!sessionId && runSessionId(current)))
       )
         return { ok: false, error: '工作目录校验期间会话已切换，请重试' }
-      return runAction({ ...payload, sessionId, cwd })
+      return runAction({
+        ...payload,
+        sessionId,
+        cwd: workspace.cwd,
+        sessionRole: workspace.role
+      })
     } catch (error) {
       return { ok: false, error: error.message }
     }
   })()
+}
+
+/**
+ * 插件面板、预热和能力读取可以在用户发消息前先启动宿主。它们原来的载荷没有角色，
+ * 会先按 default 起一个进程；紧接着发送带「项目开发」等角色的消息又被迫重启，
+ * 所有还在等待握手的请求就一起变成「chat host 已关闭」。
+ *
+ * 同一会话的角色读取要合并，避免几个面板同时打开时各发一次 meta 请求。
+ */
+const storedHostRoleReads = new Map()
+function storedSessionRole(sessionId) {
+  let pending = storedHostRoleReads.get(sessionId)
+  if (!pending) {
+    pending = readSessionById(sessionId)
+      .then((result) => result?.meta?.role)
+      .catch(() => 'default')
+      .finally(() => storedHostRoleReads.delete(sessionId))
+    storedHostRoleReads.set(sessionId, pending)
+  }
+  return pending
 }
 
 async function startCommitRun(sender, commitId, payload) {
@@ -615,7 +680,7 @@ function parseCommitResult(buffer) {
   }
 }
 
-async function startRun(sender, id, payload) {
+async function startRun(sender, id, payload, restartCount = 0) {
   // 外机会话不能在这台电脑起一轮：本机没有那段历史的运行上下文。
   const existing = runs.get(id)
   const foreign = rejectWrongChatSession(existing, payload?.sessionId)
@@ -655,7 +720,11 @@ async function startRun(sender, id, payload) {
       } catch (error) {
         return { ok: false, error: error.message }
       }
-      if (runs.get(id) !== existing) return { ok: false, error: 'chat host 已关闭，请重试' }
+      if (runs.get(id) !== existing) {
+        if (restartCount < 1 && runs.get(id)?.child?.stdin?.writable)
+          return startRun(sender, id, payload, restartCount + 1)
+        return { ok: false, error: 'chat host 已关闭，请重试' }
+      }
     }
     // 宿主正占着会话做一段耗时工作（自动压缩：轮次之外的空闲压缩，或轮内的模型
     // 摘要）：这段时间它读不到 stdin，发过去的 turn/start 只会干等。先本地排队——
@@ -825,7 +894,11 @@ async function startRun(sender, id, payload) {
   } catch (error) {
     return { ok: false, error: error.message }
   }
-  if (runs.get(id) !== run) return { ok: false, error: 'chat host 已关闭，请重试' }
+  if (runs.get(id) !== run) {
+    if (restartCount < 1 && runs.get(id)?.child?.stdin?.writable)
+      return startRun(sender, id, payload, restartCount + 1)
+    return { ok: false, error: 'chat host 已关闭，请重试' }
+  }
   // Optimistically mark the host busy so a rapid second message queues instead
   // of racing ahead of turn/started; the turn/completed event clears it.
   run.running = true
@@ -2001,17 +2074,29 @@ export function registerChatIpc() {
     return withCloudWorkspace(id, payload, (checked) => ensureResidentRun(id, event, checked))
   }
 
-  function ensureResidentRun(id, event, { sessionId, cwd, role } = {}) {
+  async function ensureResidentRun(id, event, { sessionId, cwd, role, sessionRole } = {}) {
+    const roleWasSpecified =
+      (typeof role === 'string' && Boolean(role.trim())) ||
+      (typeof sessionRole === 'string' && Boolean(sessionRole.trim()))
+    const explicitRole = resolveHostRole({ explicitRole: role, sessionRole })
     const run = runs.get(id)
     if (run?.child?.stdin?.writable) {
       const rejection = rejectWrongChatSession(run, sessionId)
       if (rejection) return { error: rejection.error }
       run.sender = event.sender
-      const requestedRole = typeof role === 'string' && role.trim() ? role.trim() : 'default'
-      if (run.running || run.role === requestedRole) return { run }
+      // 没有显式角色时，活着的宿主就是当前事实，不要为了一次面板读取再查 meta、
+      // 更不能因此重启一个已经握手的宿主。
+      if (!roleWasSpecified || run.running || run.role === explicitRole)
+        return { run }
       disposeHost(id)
     }
-    return startResidentHost(id, event, { sessionId, cwd, role })
+    const requestedRole =
+      resolveHostRole({
+        explicitRole: role,
+        sessionRole,
+        storedRole: sessionId ? await storedSessionRole(sessionId) : undefined
+      })
+    return startResidentHost(id, event, { sessionId, cwd, role: requestedRole })
   }
 
   ipcMain.handle('chat:history', (_event, { sessionId } = {}) => {

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { MarkdownEditor, type MarkdownEditorHandle } from '../../../mica-editor/index.js';
+import { TextEditor } from '../components/TextEditor.js';
 import { createSkill, deleteSkill, readSkillsDetails, writeSkill } from '../api.js';
 import { confirmDialog, promptDialog } from '../components/DialogHost.js';
 import { PageFrame } from '../components/PageFrame.js';
@@ -21,7 +21,6 @@ export function SkillsPage() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const editorRef = useRef<MarkdownEditorHandle>(null);
   const actionPending = useRef(false);
   const detailsRef = useRef(details);
   const saveError = useRef<string | null>(null);
@@ -59,7 +58,7 @@ export function SkillsPage() {
   }
 
   async function flushEditor() {
-    const value = await editorRef.current?.flush() ?? content;
+    const value = content;
     if (editable && saveError.current) schedule({ name: selectedName, content: value });
     await flush();
     if (saveError.current) throw new Error(saveError.current);
@@ -221,9 +220,8 @@ export function SkillsPage() {
                 ) : null}
               </div>
               <div className="editor-host role-editor-host">
-                <MarkdownEditor
-                  ref={editorRef}
-                  documentId={`skill:${selectedSkill?.baseDir ?? selectedName}`}
+                <TextEditor
+                  language="markdown"
                   ariaLabel={`Skill ${selectedName}`}
                   value={content}
                   readOnly={!editable}

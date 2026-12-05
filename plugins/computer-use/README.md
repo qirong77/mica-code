@@ -41,8 +41,8 @@
 `mica build` 把官方插件编译进单二进制，运行时没有插件目录可读。而 skill 正文里必须给出
 **真实可执行的绝对路径**，helper 也需要稳定的编译产物位置。所以：
 
-1. `scripts/generate-computer-use-sources.mjs` 把 `runtime/**` 内嵌成 `runtimeSources.ts`
-   （与 `mica-pty` 的 `ptyServerSource.ts` 同一套做法，`index.test.ts` 断言两者同步）；
+1. `scripts/generate-computer-use-sources.mjs` 把 `runtime/**` 内嵌成 `runtimeSources.ts`，
+   `index.test.ts` 断言内嵌内容与源文件同步；
 2. setup 把内嵌内容写到 `$MICA_HOME/computer-use/`（内容没变就不写——helper 的编译缓存
    按源码 mtime 判断，每次重写会让每次启动都重新编译）；
 3. 用落盘路径替换 SKILL.md 里的 `{{RUNTIME_DIR}}`，再注册 skill。

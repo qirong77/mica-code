@@ -26,7 +26,8 @@ class FakeRepository implements SessionRepository {
   async listSessions(): Promise<SessionRecord[]> {
     return [...this.sessions.values()];
   }
-  async statsOverview(): Promise<unknown> {
+  async statsOverview(range?: { from?: string; to?: string }): Promise<unknown> {
+    this.calls.push(`stats:${JSON.stringify(range)}`);
     return { sessions: [{ id: 'one', requests: 2, days: [] }], scannedAt: 1 };
   }
   async sessionMeta(id: string): Promise<Record<string, unknown>> {
@@ -154,12 +155,14 @@ describe('session service HTTP API', () => {
 
   it('serves the compact account stats projection', async () => {
     const api = await client();
-    const response = await api.request('/v1/stats');
+    const response = await api.request('/v1/stats?from=2026-01-01&to=2026-01-07');
     expect(response.status).toBe(200);
     expect((await response.json()).data).toEqual({
       sessions: [{ id: 'one', requests: 2, days: [] }],
       scannedAt: 1,
     });
+    expect((await api.request('/v1/stats?from=2026-02-30')).status).toBe(422);
+    expect((await api.request('/v1/stats?from=2026-02-02&to=2026-02-01')).status).toBe(422);
   });
 
   it('routes append, usage and compact and transmits revision headers', async () => {

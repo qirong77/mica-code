@@ -62,7 +62,8 @@ interface SessionRow {
   cwd: string | null;
   created_at: number;
   updated_at: number;
-  metadata_json: string;
+  /** `json_extract(metadata_json, '$.model', '$.providerId', '$.turnState')` 的结果数组。 */
+  meta: string | null;
 }
 
 interface AggregateRow {
@@ -99,6 +100,11 @@ interface AggregateRow {
   generation_duration_ms: number;
 }
 
+export interface AccountStatsRange {
+  from?: string;
+  to?: string;
+}
+
 const TOKEN_KEYS = [
   'inputTokens',
   'cachedInputTokens',
@@ -106,17 +112,6 @@ const TOKEN_KEYS = [
   'outputTokens',
   'totalTokens',
 ] as const;
-
-function parseMetadata(value: string): Record<string, unknown> {
-  try {
-    const parsed: unknown = JSON.parse(value);
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : {};
-  } catch {
-    return {};
-  }
-}
 
 function normalizedTurnState(value: unknown): SessionStats['turnState'] {
   return value === 'running' || value === 'aborted' || value === 'error' ? value : 'completed';
@@ -321,6 +316,17 @@ function serializeSession(group: SessionStats) {
   return { ...group, ...totals, days };
 }
 
+/** `json_extract` 多路径返回一个 JSON 数组字符串；解析失败按「没有元数据」处理。 */
+function parseMeta(value: string | null): unknown[] {
+  if (typeof value !== 'string') return [];
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
 /**
  * Account-level stats projection used by `GET /v1/stats`.
  *
@@ -328,17 +334,35 @@ function serializeSession(group: SessionStats) {
  * receipt into Bun first made a 338k-row ledger take tens of seconds and starved
  * unrelated list/search requests on the same service.
  */
-export function readAccountStats(db: Database, userId: string) {
+export function readAccountStats(db: Database, userId: string, range: AccountStatsRange = {}) {
+  const usageDays: string[] = [];
+  const usageArgs: string[] = [];
+  if (range.from) {
+    usageDays.push('u.day >= ?');
+    usageArgs.push(range.from);
+  }
+  if (range.to) {
+    usageDays.push('u.day <= ?');
+    usageArgs.push(range.to);
+  }
+  const dayFilter = usageDays.length ? ` AND ${usageDays.join(' AND ')}` : '';
+  // 只取投影要用的三个元数据字段，不要把 metadata_json 整份搬进 JS：线上这张表
+  // 合计 63MB、单行最大 1MB，整份 JSON.parse 一次就要近 1 秒，直接卡住事件循环。
+  // 三个路径写在同一次 json_extract 里：多一条路径 SQLite 就要把那 1MB 再解析一遍。
   const sessionRows = db
-    .query<SessionRow, [string, string]>(`SELECT s.id, s.title, s.cwd, s.created_at, s.updated_at, s.metadata_json
+    .query<SessionRow, string[]>(`SELECT s.id, s.title, s.cwd, s.created_at, s.updated_at,
+        json_extract(s.metadata_json, '$.model', '$.providerId', '$.turnState') AS meta
       FROM sessions s
       WHERE s.user_id = ? AND s.status <> 'deleted'
-        AND EXISTS (SELECT 1 FROM usage_events u WHERE u.user_id = ? AND u.session_id = s.id)
+        AND EXISTS (
+          SELECT 1 FROM usage_daily u
+          WHERE u.user_id = ? AND u.session_id = s.id${dayFilter}
+        )
       ORDER BY s.updated_at DESC`)
-    .all(userId, userId);
+    .all(userId, userId, ...usageArgs);
   const groups = new Map<string, SessionStats>();
   for (const row of sessionRows) {
-    const metadata = parseMetadata(row.metadata_json);
+    const [model, providerId, turnState] = parseMeta(row.meta);
     groups.set(
       `session:${row.id}`,
       emptySession({
@@ -347,15 +371,15 @@ export function readAccountStats(db: Database, userId: string) {
         cwd: row.cwd,
         createdAtMs: row.created_at,
         updatedAtMs: row.updated_at,
-        model: typeof metadata.model === 'string' ? metadata.model : null,
-        providerId: typeof metadata.providerId === 'string' ? metadata.providerId : null,
-        turnState: normalizedTurnState(metadata.turnState),
+        model: typeof model === 'string' ? model : null,
+        providerId: typeof providerId === 'string' ? providerId : null,
+        turnState: normalizedTurnState(turnState),
       }),
     );
   }
 
   const rows = db
-    .query<AggregateRow, [string]>(`
+    .query<AggregateRow, string[]>(`
       SELECT
         CASE WHEN s.id IS NOT NULL AND s.status <> 'deleted' THEN 'session:' || u.session_id
           ELSE 'ledger:' || COALESCE(u.cwd, '') END AS group_key,
@@ -391,16 +415,42 @@ export function readAccountStats(db: Database, userId: string) {
         u.generation_duration_ms AS generation_duration_ms
       FROM usage_daily u
       LEFT JOIN sessions s ON s.user_id = u.user_id AND s.id = u.session_id
-      WHERE u.user_id = ?
-      ORDER BY at`)
-    .all(userId);
+      WHERE u.user_id = ?${dayFilter}
+      ORDER BY u.max_at`)
+    .all(userId, ...usageArgs);
   for (const row of rows) aggregate(groups, row);
+
+  // 日历与连续活跃天数看的是账号完整历史，但完整会话×日明细只在用户选择的
+  // 区间内传输。这条聚合把日历所需数据压成每日一行，避免为了 7 天视图下载
+  // 多年历史后又全丢在浏览器里。
+  const activity = db
+    .query<
+      { day: string; sessions: number; requests: number; turns: number; tokens: number },
+      [string]
+    >(`SELECT day,
+        COUNT(DISTINCT group_key) AS sessions,
+        SUM(requests) AS requests,
+        SUM(json_array_length(turn_ids)) AS turns,
+        SUM(total_tokens) AS tokens
+      FROM usage_daily
+      WHERE user_id = ?
+      GROUP BY day
+      ORDER BY day`)
+    .all(userId)
+    .map((row) => ({
+      day: row.day,
+      sessions: Number(row.sessions),
+      requests: Number(row.requests),
+      turns: Number(row.turns),
+      tokens: Number(row.tokens),
+    }));
 
   return {
     sessions: [...groups.values()]
       .filter((group) => group.days.size > 0)
       .map(serializeSession)
       .sort((a, b) => b.updatedAtMs - a.updatedAtMs),
+    activity,
     scannedAt: Date.now(),
   };
 }

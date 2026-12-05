@@ -1,0 +1,259 @@
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { availableParallelism } from 'node:os'
+import { createInterface } from 'node:readline'
+import { fileURLToPath } from 'node:url'
+import { NotFoundError } from './types.js'
+import type { SessionReadRepository } from '../application/read-repository.js'
+import type { UsagePageInput } from './usage.js'
+
+type Reply = {
+  id: number
+  ok: boolean
+  result?: unknown
+  error?: {
+    name?: string
+    message?: string
+    code?: string
+    entity?: string
+    entityId?: string
+    status?: number
+  }
+}
+
+type Pending = {
+  resolve(value: unknown): void
+  reject(error: unknown): void
+}
+
+type Slot = {
+  child: ChildProcessWithoutNullStreams
+  pending: Map<number, Pending>
+  exited: boolean
+  closing: boolean
+  stderr: string
+  restarting: Promise<void> | null
+  dbPath: string
+  userId: string
+}
+
+/**
+ * SQLite reads are synchronous in Bun. Running them on the HTTP thread means
+ * one cold list/stats/search blocks every conversation request. This pool
+ * keeps read-only connections in separate Bun processes while mutations stay
+ * on the primary connection. A crashed reader is replaced before the next
+ * request is accepted.
+ */
+export class SessionReadWorkerPool implements SessionReadRepository {
+  private sequence = 0
+
+  private constructor(private readonly slots: Slot[]) {}
+
+  static async open(dbPath: string, userId: string, count = defaultWorkerCount()): Promise<SessionReadWorkerPool> {
+    const workers = Math.max(1, Math.min(4, Math.floor(count)))
+    const slots: Slot[] = []
+    try {
+      for (let index = 0; index < workers; index += 1) {
+        const slot = createSlot(dbPath, userId)
+        slots.push(slot)
+        await attach(slot)
+      }
+      return new SessionReadWorkerPool(slots)
+    } catch (error) {
+      await Promise.allSettled(slots.map((slot) => terminate(slot)))
+      throw error
+    }
+  }
+
+  listSessions(options: { limit?: number; offset?: number }) {
+    return this.request('listSessions', [options]) as Promise<Awaited<ReturnType<SessionReadRepository['listSessions']>>>
+  }
+  liveLeaseSessionIds(at?: number) {
+    return this.request('liveLeaseSessionIds', [at]) as Promise<string[]>
+  }
+  accountStats(range?: Parameters<SessionReadRepository['accountStats']>[0]) {
+    return this.request('accountStats', [range]) as Promise<Awaited<ReturnType<SessionReadRepository['accountStats']>>>
+  }
+  getSessionMeta(sessionId: string) {
+    return this.request('getSessionMeta', [sessionId]) as Promise<Awaited<ReturnType<SessionReadRepository['getSessionMeta']>>>
+  }
+  getSessionContents(sessionId: string) {
+    return this.request('getSessionContents', [sessionId]) as Promise<Awaited<ReturnType<SessionReadRepository['getSessionContents']>>>
+  }
+  getSessionHistoryContents(sessionId: string) {
+    return this.request('getSessionHistoryContents', [sessionId]) as Promise<
+      Awaited<ReturnType<SessionReadRepository['getSessionHistoryContents']>>
+    >
+  }
+  searchContents(query: string, limit: number) {
+    return this.request('searchContents', [query, limit]) as Promise<
+      Awaited<ReturnType<SessionReadRepository['searchContents']>>
+    >
+  }
+  listAccountUsage(input?: UsagePageInput) {
+    return this.request('listAccountUsage', [input]) as Promise<
+      Awaited<ReturnType<SessionReadRepository['listAccountUsage']>>
+    >
+  }
+  listChanges(options?: Parameters<SessionReadRepository['listChanges']>[0]) {
+    return this.request('listChanges', [options]) as Promise<
+      Awaited<ReturnType<SessionReadRepository['listChanges']>>
+    >
+  }
+
+  invalidateReadCaches(): void {
+    for (const slot of this.slots) {
+      if (!slot.exited) send(slot, { type: 'invalidate' })
+    }
+  }
+
+  async close(): Promise<void> {
+    await Promise.allSettled(this.slots.map((slot) => terminate(slot)))
+  }
+
+  private async request(method: string, args: unknown[]): Promise<unknown> {
+    let live = this.slots.filter((slot) => !slot.exited)
+    if (!live.length) {
+      await Promise.allSettled(this.slots.map((slot) => slot.restarting).filter(Boolean))
+      live = this.slots.filter((slot) => !slot.exited)
+    }
+    if (!live.length) throw new Error('Session read workers are unavailable')
+    live.sort((left, right) => left.pending.size - right.pending.size)
+    const slot = live[0]!
+    const id = ++this.sequence
+    return new Promise((resolve, reject) => {
+      slot.pending.set(id, { resolve, reject })
+      try {
+        send(slot, { type: 'request', id, method, args })
+      } catch (error) {
+        slot.pending.delete(id)
+        reject(error)
+      }
+    })
+  }
+}
+
+function defaultWorkerCount(): number {
+  const configured = Number(process.env.MICA_SESSION_READ_WORKERS)
+  if (Number.isSafeInteger(configured) && configured > 0) return configured
+  return Math.max(1, Math.min(2, availableParallelism()))
+}
+
+function createSlot(dbPath: string, userId: string): Slot {
+  return {
+    child: undefined as unknown as ChildProcessWithoutNullStreams,
+    pending: new Map(),
+    exited: true,
+    closing: false,
+    stderr: '',
+    restarting: null,
+    dbPath,
+    userId
+  }
+}
+
+function attach(slot: Slot): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [fileURLToPath(new URL('./read-worker.ts', import.meta.url))], {
+      stdio: ['pipe', 'pipe', 'pipe'],
+      env: process.env
+    })
+    slot.child = child
+    slot.exited = false
+    slot.stderr = ''
+    let settled = false
+    const ready = setTimeout(() => {
+      if (settled) return
+      settled = true
+      void terminate(slot)
+      reject(new Error(`Session read worker startup timed out: ${slot.stderr.slice(-1000)}`))
+    }, 10_000)
+    ready.unref?.()
+    const finish = (error?: unknown) => {
+      if (settled) return
+      settled = true
+      clearTimeout(ready)
+      if (error) reject(error)
+      else resolve()
+    }
+    createInterface({ input: child.stdout, crlfDelay: Infinity }).on('line', (line) => {
+      let reply: Reply | { ready?: boolean }
+      try {
+        reply = JSON.parse(line)
+      } catch {
+        return
+      }
+      if ('ready' in reply) {
+        finish()
+        return
+      }
+      if (!('id' in reply)) return
+      const pending = slot.pending.get(reply.id)
+      if (!pending) return
+      slot.pending.delete(reply.id)
+      if (reply.ok) pending.resolve(reply.result)
+      else pending.reject(workerError(reply.error))
+    })
+    child.stderr.on('data', (chunk) => {
+      slot.stderr = `${slot.stderr}${chunk}`.slice(-4000)
+    })
+    child.on('error', (error) => {
+      failPending(slot, error)
+      finish(error)
+      scheduleRestart(slot)
+    })
+    child.on('exit', (code) => {
+      const error = new Error(
+        `Session read worker exited with code ${code}: ${slot.stderr.slice(-1000)}`
+      )
+      failPending(slot, error)
+      finish(error)
+      scheduleRestart(slot)
+    })
+    send(slot, { type: 'open', dbPath: slot.dbPath, userId: slot.userId })
+  })
+}
+
+function scheduleRestart(slot: Slot): void {
+  if (slot.closing || slot.restarting) return
+  slot.exited = true
+  slot.restarting = new Promise((resolve) => setTimeout(resolve, 100))
+    .then(() => attach(slot))
+    .catch((error) => console.error('session-service: read worker restart failed', error))
+    .finally(() => {
+      slot.restarting = null
+    })
+}
+
+function failPending(slot: Slot, error: unknown): void {
+  for (const pending of slot.pending.values()) pending.reject(error)
+  slot.pending.clear()
+}
+
+function send(slot: Slot, value: unknown): void {
+  if (!slot.exited) slot.child.stdin.write(`${JSON.stringify(value)}\n`)
+}
+
+async function terminate(slot: Slot): Promise<void> {
+  slot.closing = true
+  const child = slot.child
+  if (!child || child.exitCode !== null) return
+  await new Promise<void>((resolve) => {
+    child.once('exit', () => resolve())
+    child.stdin.end()
+    const timer = setTimeout(() => child.kill('SIGKILL'), 2000)
+    timer.unref?.()
+  })
+}
+
+function workerError(value: Reply['error']): Error {
+  if (value?.name === 'NotFoundError' && value.entity && value.entityId)
+    return new NotFoundError(value.entity, value.entityId)
+  const error = new Error(value?.message || 'Session read worker failed') as Error & {
+    code?: string
+    status?: number
+  }
+  error.name = value?.name || 'Error'
+  if (value?.code) error.code = value.code
+  if (value?.status !== undefined) error.status = value.status
+  return error
+}

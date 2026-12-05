@@ -182,7 +182,3 @@ export function applyRemoteAccessPatch(patch = {}) {
   return writeRemoteAccessPolicy(next)
 }
 
-export function resetRemoteAccessForTests() {
-  cache = null
-  cacheStamp = { file: '', mtimeMs: -1, size: -1 }
-}

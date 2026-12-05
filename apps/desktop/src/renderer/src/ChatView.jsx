@@ -7287,7 +7287,8 @@ export function ChatView({
           action,
           ...(key ? { key } : {}),
           sessionId: sessionIdRef.current || null,
-          cwd: cwdRef.current || null
+          cwd: cwdRef.current || null,
+          role: activeRole || null
         })
       } catch (cause) {
         appendNotice(`${panel.label}：${String(cause?.message || cause)}`, 'error')
@@ -7305,7 +7306,7 @@ export function ChatView({
         appendNotice(`${panel.label}：${result.error || '插件没有响应'}`, 'error')
       }
     },
-    [appendNotice, composeFromPlugin, requestPluginSession]
+    [appendNotice, composeFromPlugin, requestPluginSession, activeRole]
   )
 
   const startMessageEdit = useCallback((message) => {

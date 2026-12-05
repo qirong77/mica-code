@@ -8,7 +8,14 @@ import { OverviewVisuals } from './OverviewVisuals'
 import { StatsPanel } from './StatsPanel'
 import { buildOverview } from './overview'
 import { SessionDetailModal } from './SessionDetailModal'
-import { bucketByDay, isDayRange, modelSpeed, scopeSession } from './scope'
+import {
+  bucketByDay,
+  isDayRange,
+  modelSpeed,
+  scopeSession,
+  statsRangeKey,
+  statsRequestRange
+} from './scope'
 import { ProjectChart, preloadUsageCharts } from './lazy-usage-charts'
 import {
   USAGE_KIND_COLORS as SOURCE_COLORS,
@@ -43,8 +50,8 @@ const RANGE_OPTIONS = [
 // 按会话的明细表一页放多少行。它会长到几百条；来源表是两层树（插件 → 子项），
 // 分页会把父行和它的子项劈到两页上，所以那张表不分页。
 const SESSION_PAGE_SIZE = 10
-// 载荷是「会话 × 本地日」的聚合结果（上千个会话约 1MB，见 host/stats-core），面板只看
-// 总量，半分钟一次足够；首次构建索引期间运行时另行推送 stats:changed，不靠这个间隔。
+// 载荷只含当前区间的「会话 × 本地日」明细，另带每日一行完整活跃汇总给日历。
+// 面板半分钟刷新一次；写入后运行时另推 stats:changed，不靠这个间隔。
 const STATS_REFRESH_MS = 30_000
 const MONTH_SHORT = [
   'Jan',
@@ -112,7 +119,7 @@ function dayShort(day) {
   return `${Number(d[1])}/${Number(d[2])}`
 }
 
-function ActivityModule({ sessions, range, onSelectDay, calendar }) {
+function ActivityModule({ sessions, activity, range, onSelectDay, calendar }) {
   const busiest = useMemo(
     () =>
       [
@@ -122,10 +129,7 @@ function ActivityModule({ sessions, range, onSelectDay, calendar }) {
       ].sort((a, b) => b.sessions - a.sessions || b.tokens - a.tokens)[0],
     [sessions, range]
   )
-  const allDays = useMemo(
-    () => [...new Set(sessions.flatMap((s) => (s.days || []).map((d) => d.day)))].sort(),
-    [sessions]
-  )
+  const allDays = useMemo(() => activity.map((row) => row.day).sort(), [activity])
   const streaks = useMemo(
     () => ({
       longest: longestStreak(allDays),
@@ -133,7 +137,7 @@ function ActivityModule({ sessions, range, onSelectDay, calendar }) {
     }),
     [allDays]
   )
-  const byDayMap = useMemo(() => bucketByDay(sessions), [sessions])
+  const byDayMap = useMemo(() => new Map(activity.map((row) => [row.day, row])), [activity])
   const calendarWeeks = calendar.calendarWeeks
   const thresholds = useMemo(
     () =>
@@ -731,6 +735,7 @@ export function StatsView({ visible }) {
   // 都读不出东西），而近 7 天仍能回答「这几天花了多少」。要精确到某一轮就切「今天」。
   const [range, setRange] = useState('7d')
   const [snap, setSnap] = useState(null)
+  const [snapRangeKey, setSnapRangeKey] = useState('')
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
   const [metric, setMetric] = useState('tokens')
@@ -740,6 +745,9 @@ export function StatsView({ visible }) {
   const [calendarYear, setCalendarYear] = useState(null)
   const [detailSessionId, setDetailSessionId] = useState(null)
   const readQueueRef = useRef(null)
+  const rangeRef = useRef(range)
+  const requestedRangeRef = useRef('')
+  rangeRef.current = range
 
   useEffect(() => {
     if (!visible) return undefined
@@ -747,9 +755,12 @@ export function StatsView({ visible }) {
     void preloadUsageCharts().catch(() => {})
     const reads = createReadQueue(
       async (isCurrent) => {
-        const data = await window.mica.stats.read()
+        const requested = statsRequestRange(rangeRef.current)
+        const requestedKey = statsRangeKey(rangeRef.current)
+        const data = await window.mica.stats.read(requested)
         if (isCurrent()) {
           setSnap(data)
+          setSnapRangeKey(requestedKey)
           setLoadError('')
           setLoading(false)
         }
@@ -766,6 +777,7 @@ export function StatsView({ visible }) {
     )
     readQueueRef.current = reads
     const tick = () => {
+      requestedRangeRef.current = statsRangeKey(rangeRef.current)
       void reads.refresh()
     }
     tick()
@@ -794,12 +806,26 @@ export function StatsView({ visible }) {
     }
   }, [visible])
 
-  const sessions = useMemo(() => snap?.sessions || [], [snap])
+  const currentRangeKey = statsRangeKey(range)
+  const sessions = useMemo(
+    () => (snapRangeKey === currentRangeKey ? snap?.sessions || [] : []),
+    [snap, snapRangeKey, currentRangeKey]
+  )
+  const activity = useMemo(() => {
+    if (snapRangeKey === currentRangeKey && Array.isArray(snap?.activity)) return snap.activity
+    return [...bucketByDay(sessions).values()]
+  }, [snap, snapRangeKey, currentRangeKey, sessions])
+
+  useEffect(() => {
+    if (!visible || requestedRangeRef.current === currentRangeKey) return
+    requestedRangeRef.current = currentRangeKey
+    setLoading(true)
+    void readQueueRef.current?.refresh({ trailing: true })
+  }, [visible, currentRangeKey])
 
   const calendar = useMemo(() => {
     const today = localDayKey(Date.now())
-    const years = new Set()
-    for (const s of sessions) for (const day of s.days || []) years.add(day.day.slice(0, 4))
+    const years = new Set(activity.map((row) => row.day.slice(0, 4)))
     const yearList = [...years].sort().reverse()
     const startDay = calendarYear != null ? `${calendarYear}-01-01` : addDays(today, -364)
     const endDay =
@@ -812,7 +838,7 @@ export function StatsView({ visible }) {
       year: calendarYear,
       onYear: setCalendarYear
     }
-  }, [sessions, calendarYear])
+  }, [activity, calendarYear])
 
   const scoped = useMemo(() => {
     return sessions.map((session) => scopeSession(session, range)).filter(Boolean)
@@ -926,6 +952,7 @@ export function StatsView({ visible }) {
             afterMetrics={
               <ActivityModule
                 sessions={sessions}
+                activity={activity}
                 range={range}
                 onSelectDay={(day) => setRange({ day })}
                 calendar={calendar}

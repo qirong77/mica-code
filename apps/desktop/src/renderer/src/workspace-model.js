@@ -19,13 +19,6 @@ export function findActiveWorkspace(workspaces, cwd) {
   if (!target || !Array.isArray(workspaces)) return null
   return workspaces.find((workspace) => workspacePrimaryPath(workspace) === target) || null
 }
-
-/** 目录名与上级路径：工作区列表行与输入条按钮共用这一份拆分。 */
-export function workspacePathParts(workspace) {
-  const primary = workspacePrimaryPath(workspace)
-  return { ...splitCwd(primary), primary }
-}
-
 /** 行上那句「/a · /b」；目录多时只列前两个，剩下的折成「+2」。 */
 export function workspacePathsSummary(workspace, { max = 2 } = {}) {
   const paths = (workspace?.paths || []).map((path) => normalizeCwd(path)).filter(Boolean)

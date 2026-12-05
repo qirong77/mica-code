@@ -65,9 +65,7 @@ lease、一个维护窗口、一次落盘。`{ mode: 'quick', clearToolResultsOn
 - `mica-common`：跨包共享的底层工具，包括图片格式与尺寸识别、`chatQuote.ts` 的「引用对话」文本约定、`promptText.ts` 的消息定位归一化（CLI 与桌面端共用的 `comparableText`）、`capabilities.ts` 的会话能力开关、`todoState.ts` 的待办解析归一化与展示投影（TUI 面板与 desktop 计划 dock 共用）。
 - `mica-common/subagentState.ts` 的 `isStoredSubagentTask` 统一校验任务记录；任务只使用每任务独立文件，旧会话级数组不再支持。
 - `mica-diagnostics`： 操作、插件日志和失败通知以装载版本及 pid/generation 归属，独立 writer-health 持久检查点保留采集丢失下界，不以零样本冒充健康。诊断日志的唯一写入器（node-only）。JSONL 落 `resolveLogDir()`、2s 批量 flush、7 天与 256MB 保留策略、环形缓冲与慢操作聚合；`startMemorySampler()` 让每个常驻进程每 30s 上报自己的 `memoryUsage()`，`readPerformanceSummary()` 把渲染采样、通道耗时与进程内存聚合成配置页 Performance 用的形状。桌面运行时、Electron 主进程、`mica app-server`、TUI、`mica exec` 共用这一份。
-- `mica-pty`：PTY 能力包。`PtyDriver` 是基于 node-pty 的测试驱动（Node/vitest 环境）；`PtyManager` 是 Bun-safe 的程序化会话管理器，通过懒启动的 Node helper 和 JSONL IPC 管理 PTY 会话，node-pty 只在 Node 子进程中加载。
 - `mica-web-shared`：`apps/desktop` renderer 与其运行时共用的纯函数（端口常量与「本机」地址、单端口上的路径约定、时间/token/工具图标与展示名格式化、界面状态的补丁语义、侧栏会话搜索的匹配/高亮/片段、模型用量来源分类与无会话用量账本的解析），无 React、无运行时依赖。
-- `mica-editor`：共享 Lexical Markdown 编辑器（只收发 Markdown 字符串，文件视图 `.md` 与配置页 Role / Skill 用）。runtime 在无 `allow-same-origin` 的 sandbox iframe 中运行，宿主通过 `MarkdownEditor`、`flush()` 及可选 `onSave` 接入保存；第三方库按固定版本走 CDN，宿主用 `build.mjs` 的 `editorWebAssets()` 产出 `/editor/` 资源。代码块与 Mermaid 预览共用同一套插件；Markdown 表格支持按内容自适应与拖拽，列宽不写入 Markdown。文本进出的唯一口径在 `runtime/src/markdown/markdownDocument.ts`，不保留 Markdown 空行、沿用原文件收尾换行；无损不了的写法由 `markdownPolicy.ts` 留在源码模式。细节见 [包 README](./mica-editor/README.md)。
 - `mica-file-mentions`：`@` 文件补全的唯一实现（触发判定、工作区扫描 + 缓存、评分排序、插入文本）。CLI 输入框/插件与 `apps/desktop` 的聊天输入框共用它，纯逻辑在 `rank.ts`，Node 侧扫描在 `search.ts`。
 - `mica-config-ui`：配置页（Mica Config）的唯一实现——页面组件、数据动作与共享类型；Web 基础控件统一以 Arco Design React 实现，公开 `Input` / `InputNumber` / `Select`、全应用 `ArcoProvider`、富内容浮层 `ArcoPopover`、共享动作菜单 `MenuList` / `MenuItem` / `MenuSeparator`、透传原生按钮事件与 ref 的 `ArcoAction` 和保留业务接口的按钮、开关、下拉、日期、表格供宿主与插件复用，布局不由组件库接管。浏览器宿主 `apps/config-web` 用它托管页面（HTTP `/api/*`），桌面宿主 `apps/desktop` 直接渲染它的组件、数据走运行时 IPC，两端共用 `web/actionClient.ts` 传递具名参数，`sessionView.ts` 提供相同的会话详情、分页与上下文计算。
 
@@ -91,7 +89,6 @@ lease、一个维护窗口、一次落盘。`{ mode: 'quick', clearToolResultsOn
 - 子包 README 需要说明包职责、主要能力、使用入口和目录结构。
 - 包内实现应保持职责单一，不把应用装配逻辑塞进 package。
 - 新增公共能力时同步更新对应包的 README 和导出入口。
-- 默认不使用动态导入；Bun 代码使用 `PtyManager` 时应直接导入 `mica-pty/src/manager.js`，避免从 `mica-pty/index.js` 带入 node-pty。
 - import 路径风格保持与所在文件周边一致。
 
 ## 依赖边界

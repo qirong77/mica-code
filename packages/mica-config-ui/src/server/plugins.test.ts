@@ -81,12 +81,10 @@ describe('getPluginsDetails', () => {
     expect(save({ serverUrl: '', machineName: '', token: 'discarded' })?.settings?.values).toEqual({
       serverUrl: '',
       machineName: '',
-      skipMediaUpload: 'false',
     });
     expect(save({ serverUrl: 'https://sessions.example.test', machineName: 'Studio' })?.settings?.values).toEqual({
       serverUrl: 'https://sessions.example.test',
       machineName: 'Studio',
-      skipMediaUpload: 'false',
     });
   });
 

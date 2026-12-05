@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { MarkdownEditor, type MarkdownEditorHandle } from '../../../mica-editor/index.js';
+import { TextEditor } from '../components/TextEditor.js';
 import { createRole, deleteRole, readRolesDetails, writeDefaultRole, writeRole } from '../api.js';
 import { confirmDialog, promptDialog } from '../components/DialogHost.js';
 import { PageFrame } from '../components/PageFrame.js';
@@ -24,7 +24,6 @@ export function RolesPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copiedName, setCopiedName] = useState<string | null>(null);
-  const editorRef = useRef<MarkdownEditorHandle>(null);
   const actionPending = useRef(false);
   const detailsRef = useRef(details);
   const saveError = useRef<string | null>(null);
@@ -72,7 +71,7 @@ export function RolesPage() {
   }
 
   async function flushEditor() {
-    const value = await editorRef.current?.flush() ?? content;
+    const value = content;
     // A failed write is retried from the editor's current source, not from an old server response.
     if (editable && saveError.current) schedule({ name: selectedName, content: value });
     await flush();
@@ -171,7 +170,7 @@ export function RolesPage() {
       return;
     }
     try {
-      const value = await editorRef.current?.flush() ?? content;
+      const value = content;
       await navigator.clipboard.writeText(value);
       setCopiedName(selectedName);
     } catch (cause) {
@@ -260,9 +259,8 @@ export function RolesPage() {
                 </Button>
               </div>
               <div className="editor-host role-editor-host">
-                <MarkdownEditor
-                  ref={editorRef}
-                  documentId={`role:${details.root}/${selectedName}`}
+                <TextEditor
+                  language="markdown"
                   ariaLabel={isDefault ? ROLE_LABELS.defaultPrompt : `Role ${selectedName}`}
                   value={content}
                   readOnly={!editable}

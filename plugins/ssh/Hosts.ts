@@ -12,8 +12,6 @@ import { acquireProcessLock } from '@packages/mica-common/processLock.js';
  * 口令不进这个文件：它属于 `Secrets.ts`（本机 0600 明文文件，见那里的说明）。
  */
 
-export const SSH_DATA_FILE = 'data.json';
-
 /**
  * 只有两种认证：密码、私钥。
  *

@@ -17,7 +17,7 @@ const packages = [
   ['mica-commands / mica-builtin-commands', '命令机制、产品命令与官方运行期扩展。'],
   ['mica-plugin / mica-skills', '插件生命周期与 Skills 的发现、解析和缓存。'],
   ['mica-official-plugins', '随产品分发的官方插件清单与入口登记。'],
-  ['mica-ui / mica-pty', 'Ink 终端界面与 Node helper 承载的 PTY 能力。'],
+  ['mica-ui', 'Ink 终端界面。'],
   ['mica-common / mica-web-shared / mica-file-mentions', '跨入口复用的纯逻辑、Web 状态约定与文件引用。'],
   ['mica-config-ui', '终端配置页与桌面设置共用的配置界面。'],
 ];
@@ -177,7 +177,7 @@ const packages = [
   />
   <p>
     根测试套件使用 Vitest，需通过 <code>bun run test</code> 调用。CLI
-    构建会编译程序、生成配置页资源，并安装本机入口；程序化 PTY 会话可通过 Node helper 加载随包的原生依赖。
+    构建会编译程序、生成配置页资源，并安装本机入口。
   </p>
   <p>
     桌面应用有独立的 npm 构建与验证命令，见 <a href={`${base}docs/desktop/`}>桌面源码启动指南</a>。协议集成见{' '}

@@ -5,8 +5,6 @@ import {
   MenuList,
   MenuSeparator as ArcoMenuSeparator
 } from '@mica-config-ui/web'
-// Markdown 文件默认用共享 Lexical 编辑器打开（内部是沙箱 iframe，只收发 Markdown 字符串）。
-import { MarkdownEditor } from '@packages/mica-editor/index.js'
 import { flushSync } from 'react-dom'
 import { confirmAction } from './desktop-dialog'
 import { lazyView } from './lazy-view'
@@ -59,14 +57,11 @@ import { editorOptions, fileName, languageFor, loadMonaco } from './monaco'
 import {
   createDocumentTaskQueue,
   editorOptionsForTab,
-  editorSurface,
   isDocumentKey,
-  isMarkdownFile,
   planDocumentOpen,
   readFileWithEditor,
   saveDocumentTab,
-  uniqueDocumentTitle,
-  writeModelText
+  uniqueDocumentTitle
 } from './files-document'
 import {
   collapseNodes,
@@ -340,14 +335,6 @@ export const FilesView = forwardRef(function FilesView(
   const viewRef = useRef(null)
   const editorHostRef = useRef(null)
   const editorRef = useRef(null)
-  /** 共享 Markdown 编辑器：所有 .md 页签共用这一个实例，换页签只换 documentId。 */
-  const markdownRef = useRef(null)
-  const markdownHostRef = useRef(null)
-  /**
-   * 交给 Markdown 编辑器的正文，只在「换了文档」时更新。
-   * 逐字更新会让整个文件视图每敲一个字重渲染一次（目录树、Git 面板都在里面）。
-   */
-  const [markdownValue, setMarkdownValue] = useState('')
   /** ensureEditor() 的单调 promise：monaco 装载 + 编辑器创建只做一次 */
   const editorReadyRef = useRef(null)
   const tabListRef = useRef(null)
@@ -497,19 +484,6 @@ export const FilesView = forwardRef(function FilesView(
       ),
     [setTabs]
   )
-  const synchronizeDocument = useCallback(
-    async (tab = tabsRef.current.find((item) => item.path === activeRef.current)) => {
-      if (!tab?.model || editorSurface(tab) !== 'markdown' || tab.path !== activeRef.current)
-        return
-      const markdown = markdownRef.current
-      if (!markdown) throw new Error('Markdown 编辑器尚未就绪，请稍后再试')
-      const text = await markdown.flush()
-      if (!findDocumentTab(tab)) throw new Error('文档已关闭')
-      writeModelText(tab.model, text)
-    },
-    [findDocumentTab]
-  )
-
   const selectGitFile = useCallback(
     (file, section = 'changes') => {
       if (!file?.path) return
@@ -648,38 +622,28 @@ export const FilesView = forwardRef(function FilesView(
     editorRef.current.focus()
   }, [])
 
-  /**
-   * 把焦点交给当前可见的那套界面。
-   *
-   * Markdown 页签背后那个 monaco 只是正文的宿主（被 visibility 隐藏），聚焦它等于什么都没点着。
-   */
-  const focusSurface = useCallback((surface) => {
-    if (surface === 'markdown') markdownHostRef.current?.querySelector('iframe')?.focus()
-    else editorRef.current?.focus()
+  const focusEditor = useCallback(() => {
+    editorRef.current?.focus()
   }, [])
 
-  // 只在文档任务内调用；调用前已经收集了旧 Markdown 的最新输入。
   const displayFile = useCallback(
     (path, focus = true) => {
       const tab = tabsRef.current.find((item) => item.path === path)
       if (!tab) return
-      const surface = editorSurface(tab)
       if (activeRef.current === path && editorRef.current?.getModel() === tab.model) {
         if (tab.model) {
           editorRef.current?.updateOptions(editorOptionsForTab(tab))
           showMessage('')
         }
-        if (focus) focusSurface(surface)
+        if (focus) focusEditor()
         return
       }
       const previous = tabsRef.current.find((item) => item.path === activeRef.current)
       if (previous?.model && previous.path !== path) {
         previous.viewState = editorRef.current?.saveViewState()
       }
-      // 队列的下一项可能立即 flush；先提交 React 更新，确保 ref/documentId 已切到新页签。
       flushSync(() => {
         setActivePath(path)
-        if (surface === 'markdown') setMarkdownValue(tab.model?.getValue() ?? '')
       })
       if (!tab.model) {
         editorRef.current?.setModel(null)
@@ -687,7 +651,6 @@ export const FilesView = forwardRef(function FilesView(
         return
       }
       editorRef.current?.setModel(tab.model)
-      // Markdown 页签的正文由 model 供一次；之后归编辑器自己持有，逐字回灌会让整页重渲染。
       // editor 是唯一实例，只读状态跟着页签走：虚拟文档（工具输出预览）不可编辑。
       editorRef.current?.updateOptions(editorOptionsForTab(tab))
       if (tab.viewState) editorRef.current?.restoreViewState(tab.viewState)
@@ -695,7 +658,7 @@ export const FilesView = forwardRef(function FilesView(
       requestAnimationFrame(() => {
         if (activeRef.current !== path || editorRef.current?.getModel() !== tab.model) return
         editorRef.current?.layout()
-        if (focus) focusSurface(surface)
+        if (focus) focusEditor()
         const current = tabsRef.current.find((item) => item.path === path)
         if (current?.pendingPosition) {
           revealPosition(current.pendingPosition)
@@ -703,7 +666,7 @@ export const FilesView = forwardRef(function FilesView(
         }
       })
     },
-    [focusSurface, revealPosition, setActivePath, showMessage]
+    [focusEditor, revealPosition, setActivePath, showMessage]
   )
 
   const activateFile = useCallback(
@@ -711,13 +674,11 @@ export const FilesView = forwardRef(function FilesView(
       const request = ++openRequestRef.current
       return runDocumentTask(async () => {
         if (request !== openRequestRef.current) return false
-        await synchronizeDocument()
-        if (request !== openRequestRef.current) return false
         displayFile(path, focus)
         return true
       })
     },
-    [displayFile, runDocumentTask, synchronizeDocument]
+    [displayFile, runDocumentTask]
   )
 
   /**
@@ -734,8 +695,6 @@ export const FilesView = forwardRef(function FilesView(
       const request = ++openRequestRef.current
       const generation = lifecycleRef.current
       return runDocumentTask(async () => {
-        if (request !== openRequestRef.current) return false
-        await synchronizeDocument()
         if (request !== openRequestRef.current) return false
         const monaco = await ensureEditor()
         if (generation !== lifecycleRef.current || request !== openRequestRef.current) return false
@@ -769,7 +728,7 @@ export const FilesView = forwardRef(function FilesView(
         return true
       })
     },
-    [displayFile, ensureEditor, runDocumentTask, setTabs, synchronizeDocument]
+    [displayFile, ensureEditor, runDocumentTask, setTabs]
   )
 
   const openFile = useCallback(
@@ -777,8 +736,6 @@ export const FilesView = forwardRef(function FilesView(
       if (!path) return
       const request = ++openRequestRef.current
       return runDocumentTask(async () => {
-        if (request !== openRequestRef.current) return false
-        await synchronizeDocument()
         if (request !== openRequestRef.current) return false
         setGitPreview(false)
         // eslint-disable-next-line no-use-before-define -- 回调打开文件时才执行，setter 早已定义
@@ -809,8 +766,6 @@ export const FilesView = forwardRef(function FilesView(
           savedVersion: null,
           diskVersion: null,
           dirty: false,
-          // .md 默认用 Markdown 编辑器；正文仍然是这份 monaco model，保存 / 未保存 / 冲突逻辑不变。
-          markdown: isMarkdownFile(path),
           pendingPosition: position,
           loading: true,
           saving: false
@@ -841,9 +796,6 @@ export const FilesView = forwardRef(function FilesView(
           })
           flushSync(() => {
             setTabs((items) => items.map((item) => (item === tab ? { ...tab } : item)))
-            // 磁盘正文与 model 就绪状态一起提交，再允许下一项任务采集输入。
-            if (activeRef.current === path && editorSurface(tab) === 'markdown')
-              setMarkdownValue(result.content)
           })
           if (activeRef.current === path) {
             editorRef.current?.setModel(model)
@@ -852,7 +804,7 @@ export const FilesView = forwardRef(function FilesView(
             requestAnimationFrame(() => {
               if (activeRef.current !== path || editorRef.current?.getModel() !== model) return
               editorRef.current?.layout()
-              focusSurface(editorSurface(tab))
+              focusEditor()
               const current = tabsRef.current.find((item) => item.path === path)
               revealPosition(current?.pendingPosition)
               if (current) current.pendingPosition = null
@@ -883,13 +835,12 @@ export const FilesView = forwardRef(function FilesView(
     [
       displayFile,
       ensureEditor,
-      focusSurface,
+      focusEditor,
       revealPosition,
       runDocumentTask,
       setActivePath,
       setTabs,
-      showMessage,
-      synchronizeDocument
+      showMessage
     ]
   )
 
@@ -939,7 +890,6 @@ export const FilesView = forwardRef(function FilesView(
             tab,
             findTab: findDocumentTab,
             updateTab: updateDocumentTab,
-            synchronize: synchronizeDocument,
             write: (target, content, version) => window.mica.files.write(target, content, version)
           })
           if (result) {
@@ -950,14 +900,7 @@ export const FilesView = forwardRef(function FilesView(
         '保存失败'
       )
     },
-    [
-      findDocumentTab,
-      onRefreshGit,
-      runDocumentTask,
-      showMessage,
-      synchronizeDocument,
-      updateDocumentTab
-    ]
+    [findDocumentTab, onRefreshGit, runDocumentTask, showMessage, updateDocumentTab]
   )
   saveActionRef.current = saveActive
 
@@ -973,10 +916,6 @@ export const FilesView = forwardRef(function FilesView(
             showMessage('文件正在保存，请稍后再关闭', true, true)
             return false
           }
-          // dirty 可能还没收到 iframe 的输入；先采集再决定是否需要确认。
-          await synchronizeDocument(tab)
-          tab = findDocumentTab(tab)
-          if (!tab) return false
           if (
             tab.dirty &&
             !(await confirmAction(`“${tab.name}” 的更改尚未保存。是否放弃更改并关闭？`))
@@ -1005,15 +944,7 @@ export const FilesView = forwardRef(function FilesView(
         '无法关闭文件'
       )
     },
-    [
-      displayFile,
-      findDocumentTab,
-      runDocumentTask,
-      setActivePath,
-      setTabs,
-      showMessage,
-      synchronizeDocument
-    ]
+    [displayFile, findDocumentTab, runDocumentTask, setActivePath, setTabs, showMessage]
   )
 
   useEffect(() => {
@@ -1615,7 +1546,6 @@ export const FilesView = forwardRef(function FilesView(
 
   const reloadAfterGitChange = useCallback(
     (nextRoot) => runDocumentTask(async () => {
-      await synchronizeDocument()
       if (tabsRef.current.some((tab) => tab.dirty || tab.saving || tab.loading)) return false
       const generation = lifecycleRef.current
       const request = ++reloadRef.current
@@ -1637,8 +1567,7 @@ export const FilesView = forwardRef(function FilesView(
         })
       )
       if (generation !== lifecycleRef.current || request !== reloadRef.current) return false
-      // 磁盘读取期间也可能有新输入；不能用磁盘版本盖掉尚未回传的 Markdown。
-      await synchronizeDocument()
+      // 磁盘读取期间也可能有新输入；不能用磁盘版本盖掉它。
       if (tabsRef.current.some((tab) => tab.dirty || tab.saving || tab.loading)) return false
 
       const responses = new Map(results.map((result) => [result.path, result]))
@@ -1667,7 +1596,6 @@ export const FilesView = forwardRef(function FilesView(
           loading: false
         })
       }
-      // 提交 documentId 与正文后，下一项文档任务才能安全地使用 Markdown ref。
       flushSync(() => {
         setTabs(nextTabs)
         const nextActive = nextTabs.find((tab) => tab.path === activeRef.current) || nextTabs.at(-1)
@@ -1676,9 +1604,6 @@ export const FilesView = forwardRef(function FilesView(
           editorRef.current?.setModel(nextActive.model)
           editorRef.current?.updateOptions(editorOptionsForTab(nextActive))
           if (nextActive.viewState) editorRef.current?.restoreViewState(nextActive.viewState)
-          // 正文被磁盘内容覆盖了：Markdown 那一侧也要跟着换，否则它还在显示旧文字。
-          if (editorSurface(nextActive) === 'markdown' && nextActive.model)
-            setMarkdownValue(nextActive.model.getValue())
         } else {
           setActivePath(null)
           editorRef.current?.setModel(null)
@@ -1695,7 +1620,7 @@ export const FilesView = forwardRef(function FilesView(
       )
       return true
     }, '无法重新加载文件'),
-    [loadRoot, runDocumentTask, setActivePath, setTabs, showMessage, synchronizeDocument]
+    [loadRoot, runDocumentTask, setActivePath, setTabs, showMessage]
   )
 
   const toggleDirectory = useCallback(
@@ -1771,14 +1696,6 @@ export const FilesView = forwardRef(function FilesView(
   )
 
   const activeTab = tabs.find((tab) => tab.path === activePath)
-  // Markdown 页签：正文交给共享 Lexical 编辑器，monaco 只作为 model 的宿主（隐藏）。
-  const markdownTab = activeTab?.model && editorSurface(activeTab) === 'markdown' ? activeTab : null
-  /** Markdown 编辑器交回整篇正文：只替换 model 里变化的那一段，撤销栈与 dirty 判定都保持不变。 */
-  const changeMarkdown = useCallback((path, text) => {
-    const tab = tabsRef.current.find((item) => item.path === path)
-    if (!tab?.model || tab.readOnly) return
-    writeModelText(tab.model, text)
-  }, [])
   // 虚拟文档（工具输出预览）不在工作区里，面包屑就是它自己的标题
   const breadcrumbs = !activeTab
     ? []
@@ -2366,26 +2283,7 @@ export const FilesView = forwardRef(function FilesView(
             </div>
           )}
           <div className="relative min-h-0 flex-1">
-            {/* Markdown 页签里 monaco 只当 model 宿主：用 visibility 隐藏，保住尺寸，
-                切回普通文件时不需要重新 layout。 */}
-            <div
-              ref={editorHostRef}
-              className={`size-full ${markdownTab ? 'invisible' : ''}`}
-              aria-hidden={markdownTab ? 'true' : undefined}
-            />
-            {markdownTab && (
-              <div ref={markdownHostRef} className="absolute inset-0 flex">
-                <MarkdownEditor
-                  ref={markdownRef}
-                  documentId={markdownTab.path}
-                  value={markdownValue}
-                  onChange={(text) => changeMarkdown(markdownTab.path, text)}
-                  onSave={() => saveActionRef.current?.(markdownTab.path)}
-                  readOnly={Boolean(markdownTab.readOnly)}
-                  ariaLabel={`${markdownTab.name} Markdown 编辑器`}
-                />
-              </div>
-            )}
+            <div ref={editorHostRef} className="size-full" />
             {!tabs.length && !(message && !message.transient) && <EmptyEditorWatermark />}
             {message && !message.transient && (
               <div

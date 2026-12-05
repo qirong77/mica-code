@@ -54,10 +54,6 @@ function persist(next) {
   return normalized
 }
 
-export function getSharedSessions() {
-  return load()
-}
-
 export function registerSharedSessionIpc() {
   ipcMain.handle('share:list', () => ({ ok: true, entries: load().entries }))
 

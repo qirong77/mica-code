@@ -16,16 +16,14 @@
     "packages/mica-ui",
     "packages/mica-config",
     "packages/mica-config-ui",
-    "packages/mica-editor",
     "apps/config-web",
     "packages/mica-session",
     "packages/mica-skills",
     "packages/mica-mcp",
-    "packages/mica-pty",
     "packages/mica-web-shared",
     "packages/mica-diagnostics",
     "packages/mica-file-mentions",
     "packages/@anthropic/ink/src"
   ],
-  "exclude": ["**/dist", "**/node_modules", "packages/mica-editor/runtime"]
+  "exclude": ["**/dist", "**/node_modules"]
 }

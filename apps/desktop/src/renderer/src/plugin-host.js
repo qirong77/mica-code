@@ -62,7 +62,13 @@ export function createPluginHostApi(pluginId, session = null, { createSession, b
   const host = window.mica?.pluginHost
   const chat = window.mica?.chat
   const stats = window.mica?.stats
-  const target = session ? { sessionId: session.sessionId || null, cwd: session.cwd || null } : null
+  const target = session
+    ? {
+        sessionId: session.sessionId || null,
+        cwd: session.cwd || null,
+        ...(session.role ? { role: session.role } : {})
+      }
+    : null
   // chat 的键是工作区 nodeId，不一定等于 sessionId。保持双向归属以认领不带
   // sessionId 的 queue-error；不创建/改写工作区，也不启动额外的会话宿主。
   const nodeSessions = new Map()
@@ -217,6 +223,14 @@ export function createPluginHostApi(pluginId, session = null, { createSession, b
       close: () => launcherControl('close'),
       configure: () => launcherControl('configure'),
       openPath: (path) => launcherControl('openPath', path),
+      /**
+       * 拖动整扇浮窗：页内按下（标签栏这类位置）走开几像素后 `drag(true)`，松手
+       * `drag(false)`。窗口按系统光标跟手，页面这边只负责开始与结束——窗口跟着光标走时，
+       * 页面里的鼠标坐标反而不变，拖动本身算不出来。没有原生窗口的宿主为 `null`。
+       */
+      drag: isElectronShell(navigator.userAgent)
+        ? (active) => launcherControl(active ? 'window.dragBegin' : 'window.dragEnd')
+        : null,
       web: isElectronShell(navigator.userAgent)
         ? {
             state: () => launcherControl('web.state'),

@@ -122,10 +122,6 @@ export function removePluginStatusItem(id: string): boolean {
   return true;
 }
 
-export function clearPluginStatusItems(): void {
-  pluginStatusItems.set([]);
-}
-
 export function setCommandPanelItems(items: MicaUiCommandPanelItem[]): void {
   commandPanelItems.set(trimCommandPanelItems(items));
 }
@@ -166,10 +162,6 @@ export function setBackgroundTaskItems(items: MicaUiBackgroundTaskItem[]): void 
 
 export function setSubagentTaskItems(items: MicaUiSubagentTaskItem[]): void {
   subagentTaskItems.set([...items]);
-}
-
-export function setStartupBanner(state: Partial<MicaUiStartupBannerState>): void {
-  startupBanner.set({ ...startupBanner.get(), ...state });
 }
 
 let _onAbortAgent: (() => void) | null = null;

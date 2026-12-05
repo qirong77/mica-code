@@ -3,14 +3,16 @@ import { readConfig } from './config.js';
 import { createSessionServer } from './http/server.js';
 import { StorageRepositoryAdapter } from './application/storage-adapter.js';
 import { openUserDatabase, ObjectStore } from './storage/index.js';
+import { SessionReadWorkerPool } from './storage/read-worker-pool.js';
 
 export async function startFromEnvironment() {
   const config = readConfig();
   const database = await openUserDatabase(config.dataRoot, config.userId);
+  const reads = await SessionReadWorkerPool.open(database.path, config.userId);
   const files = new AccountObjects(database.sessions, new ObjectStore(config.dataRoot, config.userId));
   const server = createSessionServer(
     {
-      repository: new StorageRepositoryAdapter(database.sessions, files),
+      repository: new StorageRepositoryAdapter(database.sessions, files, reads),
       objects: files,
     },
     { ...config, pluginData: database.pluginData, settings: database.settings, machines: database.machines },
@@ -24,6 +26,7 @@ export async function startFromEnvironment() {
       });
     });
   } catch (error) {
+    await reads.close();
     database.close();
     throw error;
   }
@@ -33,7 +36,10 @@ export async function startFromEnvironment() {
   timer.unref();
   server.once('close', () => {
     clearInterval(timer);
-    void files.exclusive(async () => database.close());
+    void files.exclusive(async () => {
+      await reads.close();
+      database.close();
+    });
   });
   return server;
 }

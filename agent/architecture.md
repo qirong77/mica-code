@@ -30,11 +30,9 @@
 | `mica-builtin-commands`       | 产品命令、运行期插件、启动扩展                                          |
 | `mica-skills` / `mica-plugin` | skills 扫描解析缓存 / 插件机制与能力面                                  |
 | `mica-common`                 | 跨端纯逻辑（引用、消息定位、自动链接、能力开关等）          |
-| `mica-pty`                    | PTY 驱动与 Node helper；native binding 只在 Node 子进程加载             |
 | `mica-web-shared`             | desktop renderer 与运行时共享的展示、状态、搜索、地址约定               |
 | `mica-file-mentions`          | CLI / desktop 共用的文件补全触发、扫描、排序、插入                      |
 | `mica-config-ui`              | 配置页唯一实现：页面、数据动作、共享类型                                |
-| `mica-editor`                 | 共享 Lexical Markdown 编辑器、隔离 runtime、CDN 依赖  |
 | `mica-diagnostics`            | 诊断日志唯一写入器：JSONL 落盘、慢操作聚合、进程内存采样（node-only）   |
 | `mica-official-plugins`       | 官方插件目录：`manifests.js` 只含清单，`index.js` 才带入口              |
 | `@anthropic/ink`              | 仓库内 vendored 的 Ink 分支：终端渲染原语，`mica-ui` 的唯一 Ink 来源    |
@@ -46,6 +44,6 @@
 - 底层需要上层能力时，通过类型、回调、service、hook 或 adapter 注入。
 - `mica-config` 是配置与本地状态的唯一入口；UI / commands / runtime / adapter 不自行拼路径。
 - TypeScript 使用 strict、isolatedModules、verbatimModuleSyntax；类型导入用 `import type`。
-- 默认静态导入；进程模式分派、PTY 首次加载、renderer 重模块可按需动态 import。
-- 生产代码禁止静态 import `node-pty` 或 `mica-pty/index.js`：native binding 必须保持 external。
+- 默认静态导入；进程模式分派、renderer 重模块可按需动态 import。
+- `node-pty` 只由桌面端的 Node/Electron 进程加载，构建时保持为 external；CLI 不依赖它。
 - 只想列插件的宿主只 import `mica-official-plugins/manifests.js`，别把插件实现拖进进程。

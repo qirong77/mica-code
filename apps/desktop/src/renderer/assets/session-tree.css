@@ -84,25 +84,34 @@
 }
 
 .session-filter-time-tags {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
   gap: 4px;
   margin-top: 4px;
 }
 
-/* 与侧栏里 subagent 标签同一套语言：小号灰底方标签，不做胶囊、不加描边。 */
+/*
+ * 与侧栏里 subagent 标签同一套语言：灰底方标签，不做胶囊、不加描边。
+ * 五档共用一条等分列：宽度随面板自适应、彼此永远一样大，换档时点按面积不跟着文案变。
+ */
 .session-filter-time-tag {
-  flex: none;
-  min-height: 22px;
-  padding: 2px 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: 30px;
+  padding: 0 4px;
   border: 0;
   border-radius: 4px;
   background: var(--color-overlay);
   color: var(--color-fg-muted);
   font: inherit;
-  font-size: 11px;
-  line-height: 1.4;
+  font-size: 13px;
+  line-height: 1.2;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   cursor: pointer;
 }
 
@@ -122,8 +131,7 @@
 
 @media (pointer: coarse) {
   .session-filter-time-tag {
-    min-height: 32px;
-    padding-inline: 8px;
+    min-height: 36px;
   }
 }
 

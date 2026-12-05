@@ -12,8 +12,8 @@ let root, server, port
 
 beforeAll(async () => {
   root = mkdtempSync(join(tmpdir(), 'mica-static-response-'))
-  mkdirSync(join(root, 'editor'))
-  writeFileSync(join(root, 'editor', 'bundle-abcd1234.js'), script)
+  mkdirSync(join(root, 'plugin-web', 'example'), { recursive: true })
+  writeFileSync(join(root, 'plugin-web', 'example', 'bundle-abcd1234.js'), script)
   writeFileSync(join(root, 'index.html'), html)
   writeFileSync(join(root, 'theme-boot.js'), 'init()')
   writeFileSync(join(root, 'icon.png'), Buffer.alloc(2048, 1))
@@ -56,7 +56,7 @@ test('negotiates compressed JS by quality, preserving bytes, immutable caching a
     ['br;q=0, gzip;q=0', undefined],
     ['br;q=0.5, identity;q=1', undefined]
   ]) {
-    const { status, headers, body } = await get('/editor/bundle-abcd1234.js', offer)
+    const { status, headers, body } = await get('/plugin-web/example/bundle-abcd1234.js', offer)
     expect(status).toBe(200)
     expect(headers['content-encoding']).toBe(encoding)
     expect(headers['content-type']).toContain('javascript')

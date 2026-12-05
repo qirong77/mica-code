@@ -53,8 +53,8 @@ vi.mock('../components/Ui.js', () => ({
 vi.mock('../components/SelectMenu.js', () => ({
   SelectMenu: ({ value }: { value: string }) => <select value={value} onChange={() => undefined} disabled />,
 }));
-vi.mock('../../../mica-editor/index.js', () => ({
-  MarkdownEditor: ({ value, readOnly }: { value: string; readOnly: boolean }) => (
+vi.mock('../components/TextEditor.js', () => ({
+  TextEditor: ({ value, readOnly }: { value: string; readOnly: boolean }) => (
     <textarea value={value} readOnly={readOnly} onChange={() => undefined} />
   ),
 }));
@@ -90,7 +90,10 @@ afterEach(() => vi.unstubAllGlobals());
 function editorIn(root: ReactNode) {
   return elements(
     root,
-    (node) => typeof node.props === 'object' && node.props !== null && 'documentId' in node.props,
+    (node) =>
+      typeof node.props === 'object' &&
+      node.props !== null &&
+      (node.props as { language?: string }).language === 'markdown',
   )[0]!;
 }
 

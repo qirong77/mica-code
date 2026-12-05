@@ -131,6 +131,3 @@ export function clearWaitRecords(): void {
   records.clear();
 }
 
-export function removeWaitRecord(id: string): boolean {
-  return records.delete(id);
-}

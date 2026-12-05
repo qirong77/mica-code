@@ -1,0 +1,53 @@
+import type { SessionRepository as Store } from '../storage/repository.js';
+import type { UsagePageInput } from '../storage/usage.js';
+
+/**
+ * The read-only portion of session storage that can live outside the HTTP
+ * event loop. Writes remain on the primary connection so transactions,
+ * leases, and object cleanup keep one authority.
+ */
+export interface SessionReadRepository {
+  listSessions(options: { limit?: number; offset?: number }): Promise<ReturnType<Store['listSessions']>>;
+  liveLeaseSessionIds(at?: number): Promise<string[]>;
+  accountStats(range?: Parameters<Store['accountStats']>[0]): Promise<ReturnType<Store['accountStats']>>;
+  getSessionMeta(sessionId: string): Promise<ReturnType<Store['getSessionMeta']>>;
+  getSessionContents(sessionId: string): Promise<ReturnType<Store['getSessionContents']>>;
+  getSessionHistoryContents(sessionId: string): Promise<ReturnType<Store['getSessionHistoryContents']>>;
+  searchContents(query: string, limit: number): Promise<Awaited<ReturnType<Store['searchContents']>>>;
+  listAccountUsage(input?: UsagePageInput): Promise<ReturnType<Store['listAccountUsage']>>;
+  listChanges(options?: Parameters<Store['listChanges']>[0]): Promise<ReturnType<Store['listChanges']>>;
+  invalidateReadCaches?(): void;
+  close?(): Promise<void>;
+}
+
+export function localSessionReads(repo: Store): SessionReadRepository {
+  return {
+    async listSessions(options) {
+      return repo.listSessions(options);
+    },
+    async liveLeaseSessionIds(at) {
+      return repo.liveLeaseSessionIds(at);
+    },
+    async accountStats(range) {
+      return repo.accountStats(range);
+    },
+    async getSessionMeta(sessionId) {
+      return repo.getSessionMeta(sessionId);
+    },
+    async getSessionContents(sessionId) {
+      return repo.getSessionContents(sessionId);
+    },
+    async getSessionHistoryContents(sessionId) {
+      return repo.getSessionHistoryContents(sessionId);
+    },
+    searchContents(query, limit) {
+      return repo.searchContents(query, limit);
+    },
+    async listAccountUsage(input) {
+      return repo.listAccountUsage(input);
+    },
+    async listChanges(options) {
+      return repo.listChanges(options);
+    }
+  };
+}

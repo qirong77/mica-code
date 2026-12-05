@@ -78,6 +78,55 @@ function all<T extends Row>(db: Database, sql: string, params: readonly SqlValue
   return db.query(sql).all(...params) as T[];
 }
 
+/** 1–2 个字符搜索的总预算：到点就返回已扫到的部分，绝不长时间占住事件循环。 */
+const SHORT_QUERY_BUDGET_MS = 2_000;
+/** 每个同步分片最多跑这么久，跑满就让出一次事件循环，让别的请求先过。 */
+const SHORT_QUERY_SLICE_MS = 40;
+/** 一次读多少行正文：单个会话的巨型工具输出也不会独占一整个分片。 */
+const SHORT_QUERY_ROWS_PER_PAGE = 120;
+/** 一次翻多少个会话（走 sessions_user_updated_idx，从新到旧）。 */
+const SHORT_QUERY_SESSION_PAGE = 12;
+/** 每条命中只保留命中点前后这么长的一段：工具结果动辄几十 KB，整段留在内存里没意义。 */
+const SHORT_QUERY_WINDOW = 2_000;
+/** 同一个短词在这段时间内重复问（打字时不罕见）直接复用结果，不再扫一遍。 */
+const SHORT_QUERY_REUSE_MS = 5_000;
+/** 复用表最多留几条，防止长时间运行堆出几十 MB。 */
+const SHORT_QUERY_REUSE_ENTRIES = 8;
+/** 会话列表复用表的上限：侧栏只翻前面几页，留 8 组够用。 */
+const SESSION_LIST_CACHE_ENTRIES = 8;
+
+function yieldToEventLoop(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+/** 命中点前后各留一段就够拼 snippet 了，别把整段工具输出顶进内存和响应体。 */
+function clipAround(text: string, at: number): string {
+  if (text.length <= SHORT_QUERY_WINDOW) return text;
+  const from = Math.max(0, at - 600);
+  return text.slice(from, from + SHORT_QUERY_WINDOW);
+}
+
+interface ContentSearchRow extends Row {
+  sessionId: string;
+  title: string | null;
+  updatedAt: number;
+  text: string;
+}
+
+/** 列表投影：只有侧栏/机器归属要用的字段，metadata 只剩 originMachineId。 */
+interface SessionListRow extends Row {
+  id: string;
+  user_id: string;
+  title: string | null;
+  cwd: string | null;
+  parent_session_id: string | null;
+  status: string;
+  created_at: number;
+  updated_at: number;
+  content_revision: number;
+  origin_machine_id: string | null;
+}
+
 interface SessionRow extends Row {
   id: string;
   user_id: string;
@@ -191,6 +240,22 @@ function mapSession(row: SessionRow): Session {
   };
 }
 
+function mapSessionListRow(row: SessionListRow): Session {
+  return {
+    id: row.id,
+    userId: row.user_id,
+    title: row.title,
+    cwd: row.cwd,
+    parentSessionId: row.parent_session_id,
+    status: row.status as Session['status'],
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    contentRevision: row.content_revision,
+    // 列表投影只带这一个元数据字段，别在这里指望拿到完整 metadata。
+    metadata: row.origin_machine_id === null ? {} : { originMachineId: row.origin_machine_id },
+  };
+}
+
 function mapTurn(row: TurnRow): Turn {
   return {
     id: row.id,
@@ -286,13 +351,30 @@ function mapObjectRef(row: ObjectRefRow): ObjectRef {
  * call checkpointSession which repeats the lease/CAS check inside the write
  * transaction.
  */
+export interface ContentSearchHit {
+  sessionId: string;
+  title: string | null;
+  updatedAt: number;
+  text: string;
+}
+
+export interface ContentSearchResult {
+  hits: ContentSearchHit[];
+  /** 已经捞到调用方要的行数，库里可能还有更多命中。 */
+  truncated: boolean;
+  /** 预算用完了就收工：更早的会话没扫到，结果可能不全。 */
+  partial: boolean;
+  /** 实际扫过多少个会话，用于告诉用户「搜了多大范围」。 */
+  scannedSessions: number;
+}
+
 export interface SessionRepository {
   createSession(input?: CreateSessionInput): Session;
   listSessions(options?: { limit?: number; offset?: number }): Session[];
   liveLeaseSessionIds(at?: number): string[];
-  accountStats(): ReturnType<typeof readAccountStats>;
+  accountStats(range?: Parameters<typeof readAccountStats>[2]): ReturnType<typeof readAccountStats>;
   getSessionMeta(sessionId: string): Record<string, unknown>;
-  searchContents(query: string, limit: number): { sessionId: string; title: string | null; updatedAt: number; text: string }[];
+  searchContents(query: string, limit: number): Promise<ContentSearchResult>;
   getSession(sessionId: string): Session;
   getSessionContents(sessionId: string): SessionContents;
   getSessionHistoryContents(sessionId: string): SessionHistoryContents;
@@ -326,16 +408,29 @@ export interface SessionRepository {
 }
 
 export class SqliteRepository implements SessionRepository {
+  /** 短词搜索的复用表：同一查询在几秒内重复问就不再扫一遍（见 searchShortQuery）。 */
+  private readonly shortQueryCache = new Map<string, { at: number; result: Promise<ContentSearchResult> }>();
+  /** 会话列表的复用表：键是 `limit:offset`，写入后整表作废（见 listSessions）。 */
+  private readonly sessionListCache = new Map<string, Session[]>();
+
   constructor(
     private readonly db: Database,
     private readonly userId: string,
   ) {}
+
+  /** Drop projections derived from current WAL state after another connection writes. */
+  invalidateReadCaches(): void {
+    this.shortQueryCache.clear();
+    this.sessionListCache.clear();
+  }
 
   private transaction<T>(callback: () => T): T {
     this.db.exec('BEGIN IMMEDIATE');
     try {
       const result = callback();
       this.db.exec('COMMIT');
+      // 正文变了，短词搜索的复用结果就得作废：压缩/删除之后不能再把旧片段答给用户。
+      this.invalidateReadCaches();
       return result;
     } catch (error) {
       this.db.exec('ROLLBACK');
@@ -427,12 +522,27 @@ export class SqliteRepository implements SessionRepository {
     // (the desktop sidebar in particular) believe the account has only 500 sessions.
     const limit = Math.max(1, Math.min(5000, Math.floor(options.limit ?? 100)));
     const offset = Math.max(0, Math.floor(options.offset ?? 0));
-    return all<SessionRow>(
+    const key = `${limit}:${offset}`;
+    const cached = this.sessionListCache.get(key);
+    if (cached) return cached;
+    // 列表只要很少几个元数据字段（`summary()` 里就一个 originMachineId），绝不能把
+    // metadata_json 整份搬进 JS：线上这张表 metadata_json 合计 63MB、单行最大 1MB，
+    // `SELECT *` + JSON.parse 让一次 limit=5000 的列表要 0.6 秒，而侧栏每秒都在问。
+    const rows = all<SessionListRow>(
       this.db,
-      `SELECT * FROM sessions WHERE user_id = ? AND status <> 'deleted'
-      ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?`,
+      `SELECT id, user_id, title, cwd, parent_session_id, status, created_at, updated_at,
+              content_revision, json_extract(metadata_json, '$.originMachineId') AS origin_machine_id
+       FROM sessions WHERE user_id = ? AND status <> 'deleted'
+       ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?`,
       [this.userId, limit, offset],
-    ).map(mapSession);
+    );
+    const value = rows.map(mapSessionListRow);
+    if (this.sessionListCache.size >= SESSION_LIST_CACHE_ENTRIES) {
+      const oldest = this.sessionListCache.keys().next();
+      if (!oldest.done) this.sessionListCache.delete(oldest.value);
+    }
+    this.sessionListCache.set(key, value);
+    return value;
   }
 
   /**
@@ -450,8 +560,8 @@ export class SqliteRepository implements SessionRepository {
     ).map((row) => row.session_id);
   }
 
-  accountStats(): ReturnType<typeof readAccountStats> {
-    return readAccountStats(this.db, this.userId);
+  accountStats(range?: Parameters<typeof readAccountStats>[2]): ReturnType<typeof readAccountStats> {
+    return readAccountStats(this.db, this.userId, range);
   }
 
   getSessionMeta(sessionId: string): Record<string, unknown> {
@@ -529,38 +639,137 @@ export class SqliteRepository implements SessionRepository {
    *
    * 客户端以前是「先把每个会话的快照整份拉下来再搜」，2500+ 会话时等于不可用；
    * 下沉到服务端后只回传命中行，网络代价从 GB 降到 KB。
+   *
+   * 两条路，都不允许出现「一次搜索拖死整个服务」：
+   *
+   * - ≥3 个字符：trigram 索引（`parts_fts`），一次查询几十毫秒到 1 秒；
+   * - 1–2 个字符：trigram 索引不支持两个字以下的子串，全表 `LIKE`/`instr` 在这台机器上
+   *   实测 40 秒以上（57 万 parts、4.6 亿字节正文，磁盘 228MB/s，瓶颈是逐字符比对的 CPU），
+   *   而 `bun:sqlite` 是同步的，这 40 秒里整个进程不响应任何请求，其它请求全部撞上客户端
+   *   的 30 秒超时。所以短词改成**按会话从新到旧分片扫描**：扫到的命中已经够用就停，
+   *   每跑 40ms 让出一次事件循环，总预算 2 秒封顶，超了返回已扫到的部分并标记 `partial`。
+   *   常见的两字词几乎总能在最近几个会话里命中，等于毫秒级；冷门词也有确定的上限。
    */
-  searchContents(query: string, limit: number): { sessionId: string; title: string | null; updatedAt: number; text: string }[] {
+  async searchContents(query: string, limit: number): Promise<ContentSearchResult> {
     const trimmed = query.trim();
-    if (!trimmed) return [];
     const max = Math.max(1, Math.min(2000, Math.floor(limit)));
-    // 3 个字符以上走 FTS（trigram 索引），更短的走 LIKE：trigram 不支持 1–2 字符的子串。
-    if ([...trimmed].length >= 3) {
-      const phrase = `"${trimmed.replace(/"/g, '""')}"`;
-      return all<{ sessionId: string; title: string | null; updatedAt: number; text: string }>(
-        this.db,
-        `SELECT parts_fts.session_id AS sessionId, s.title AS title, s.updated_at AS updatedAt,
-                snippet(parts_fts, 0, '', '', '…', 16) AS text
-         FROM parts_fts JOIN sessions s ON s.id = parts_fts.session_id
-         WHERE parts_fts MATCH ? AND s.user_id = ? AND s.status <> 'deleted'
-         ORDER BY rank LIMIT ?`,
-        [phrase, this.userId, max],
-      );
-    }
-    const escaped = trimmed.replace(/[\\%_]/g, (match) => `\\${match}`);
-    return all<{ sessionId: string; title: string | null; updatedAt: number; text: string }>(
+    if (!trimmed) return { hits: [], truncated: false, partial: false, scannedSessions: 0 };
+    if ([...trimmed].length < 3) return this.searchShortQuery(trimmed, max);
+    const phrase = `"${trimmed.replace(/"/g, '""')}"`;
+    const hits = all<ContentSearchRow>(
       this.db,
-      `SELECT m.session_id AS sessionId, s.title AS title, s.updated_at AS updatedAt, p.inline_payload AS text
-       FROM parts p
-       JOIN messages m ON m.id = p.message_id
-       JOIN sessions s ON s.id = m.session_id
-       WHERE s.user_id = ? AND s.status <> 'deleted'
-         AND p.inline_payload IS NOT NULL
-         AND p.inline_payload LIKE ? ESCAPE '\\'
-       ORDER BY s.updated_at DESC, m.seq DESC, p.ordinal ASC
-       LIMIT ?`,
-      [this.userId, `%${escaped}%`, max],
+      `SELECT parts_fts.session_id AS sessionId, s.title AS title, s.updated_at AS updatedAt,
+              snippet(parts_fts, 0, '', '', '…', 16) AS text
+       FROM parts_fts JOIN sessions s ON s.id = parts_fts.session_id
+       WHERE parts_fts MATCH ? AND s.user_id = ? AND s.status <> 'deleted'
+       ORDER BY rank LIMIT ?`,
+      [phrase, this.userId, max],
     );
+    return { hits, truncated: hits.length >= max, partial: false, scannedSessions: 0 };
+  }
+
+  /**
+   * 短词的入口：合并并发相同查询，并在几秒内复用结果。
+   *
+   * 打字时同一个词被连发好几次是常态（线上日志里 `q=压缩` 一次连发 4 条），
+   * 每次重扫一遍既拖慢界面又白占 CPU；并发相同查询本来就该共用一次扫描。
+   */
+  private searchShortQuery(query: string, limit: number): Promise<ContentSearchResult> {
+    const key = `${limit}\u0000${query}`;
+    const cached = this.shortQueryCache.get(key);
+    if (cached && performance.now() - cached.at < SHORT_QUERY_REUSE_MS) return cached.result;
+    const result = this.searchRecentContents(query, limit).catch((error: unknown) => {
+      // 失败不要留在复用表里：下次同一个词应当重新扫，而不是把上次的错再抛一遍。
+      this.shortQueryCache.delete(key);
+      throw error;
+    });
+    this.shortQueryCache.set(key, { at: performance.now(), result });
+    while (this.shortQueryCache.size > SHORT_QUERY_REUSE_ENTRIES) {
+      const oldest = this.shortQueryCache.keys().next();
+      if (oldest.done) break;
+      this.shortQueryCache.delete(oldest.value);
+    }
+    return result;
+  }
+
+  /**
+   * 1–2 个字符的正文搜索。
+   *
+   * 会话按 `updated_at` 倒序翻页（走 `sessions_user_updated_idx`），每个会话的正文再按
+   * rowid 分页读，比对放在 JS 里做 `includes`——比让 SQLite 逐字节跑 `LIKE` 快一个量级，
+   * 而且每页之间可以让出事件循环。停止条件有三个：够数、超预算、扫完。
+   */
+  private async searchRecentContents(query: string, limit: number): Promise<ContentSearchResult> {
+    const hits: ContentSearchHit[] = [];
+    const deadline = performance.now() + SHORT_QUERY_BUDGET_MS;
+    // LIKE 对 ASCII 不区分大小写，短词路径得跟上；纯中文查询没有大小写，省掉折叠开销。
+    const folded = /[a-z]/i.test(query) ? query.toLowerCase() : null;
+    const matchAt = (text: string): number => {
+      const direct = text.indexOf(query);
+      if (direct >= 0) return direct;
+      return folded === null ? -1 : text.toLowerCase().indexOf(folded);
+    };
+    let scannedSessions = 0;
+    let cursorUpdatedAt = Number.MAX_SAFE_INTEGER;
+    let cursorId = '\uffff';
+    let sliceStart = performance.now();
+
+    for (;;) {
+      const sessions = all<{ id: string; title: string | null; updated_at: number }>(
+        this.db,
+        `SELECT id, title, updated_at FROM sessions
+         WHERE user_id = ? AND status <> 'deleted'
+           AND (updated_at < ? OR (updated_at = ? AND id < ?))
+         ORDER BY updated_at DESC, id DESC LIMIT ?`,
+        [this.userId, cursorUpdatedAt, cursorUpdatedAt, cursorId, SHORT_QUERY_SESSION_PAGE],
+      );
+      if (!sessions.length) return { hits, truncated: false, partial: false, scannedSessions };
+
+      for (const session of sessions) {
+        let afterRowId = -1;
+        for (;;) {
+          const rows = all<{ rowid: number; inline: string }>(
+            this.db,
+            `SELECT p.rowid AS rowid, p.inline_payload AS inline
+             FROM parts p JOIN messages m ON m.id = p.message_id
+             WHERE m.session_id = ? AND p.rowid > ? AND p.inline_payload IS NOT NULL
+             ORDER BY p.rowid LIMIT ?`,
+            [session.id, afterRowId, SHORT_QUERY_ROWS_PER_PAGE],
+          );
+          if (!rows.length) break;
+          for (const row of rows) {
+            afterRowId = row.rowid;
+            const at = matchAt(row.inline);
+            if (at < 0) continue;
+            hits.push({
+              sessionId: session.id,
+              title: session.title,
+              updatedAt: session.updated_at,
+              text: clipAround(row.inline, at),
+            });
+            if (hits.length >= limit) return { hits, truncated: true, partial: false, scannedSessions };
+          }
+          // 预算按页检查：一条超长正文也不会把「2 秒封顶」顶穿。
+          if (performance.now() >= deadline) return { hits, truncated: false, partial: true, scannedSessions };
+          if (rows.length < SHORT_QUERY_ROWS_PER_PAGE) break;
+          // 一片扫完先让出事件循环：一次搜索最多占用 40ms，别的请求不必排队等它。
+          if (performance.now() - sliceStart >= SHORT_QUERY_SLICE_MS) {
+            await yieldToEventLoop();
+            sliceStart = performance.now();
+          }
+        }
+        scannedSessions += 1;
+        if (performance.now() >= deadline) return { hits, truncated: false, partial: true, scannedSessions };
+      }
+
+      const last = sessions[sessions.length - 1];
+      cursorUpdatedAt = last.updated_at;
+      cursorId = last.id;
+      if (sessions.length < SHORT_QUERY_SESSION_PAGE) return { hits, truncated: false, partial: false, scannedSessions };
+      await yieldToEventLoop();
+      sliceStart = performance.now();
+      if (performance.now() >= deadline) return { hits, truncated: false, partial: true, scannedSessions };
+    }
   }
 
   getSessionContents(sessionId: string): SessionContents {

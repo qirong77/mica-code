@@ -17,8 +17,6 @@ import { micaContext } from '@packages/mica-context/index.js';
 import { comparableContentText, comparableMessageText, comparableText } from '@packages/mica-common/promptText.js';
 import type { AgentRuntimeSnapshot } from '../agent/AgentRuntime.js';
 
-export type ConversationMessage = Record<string, unknown>;
-
 export { comparableContentText, comparableMessageText, comparableText };
 
 export function contentText(content: unknown): string {
@@ -39,13 +37,6 @@ export function messageText(message: unknown): string {
   if (!message || typeof message !== 'object' || !('content' in message)) return '';
   return contentText(message.content);
 }
-
-/** UI 层展示文本（`displayContent` 优先），插件注入消息靠它区分本体与展示。 */
-export function displayMessageText(message: unknown): string {
-  if (!message || typeof message !== 'object' || !('displayContent' in message)) return '';
-  return contentText(message.displayContent);
-}
-
 /**
  * 本 turn 里**还没进 provider history** 的那段流式文本。
  *

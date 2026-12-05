@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { openUserDatabase, ObjectStore } from '../storage/index.js';
 import { AccountObjects } from './account-objects.js';
 import { StorageRepositoryAdapter } from './storage-adapter.js';
+import type { SessionReadRepository } from './read-repository.js';
 
 const roots: string[] = [];
 
@@ -54,5 +55,101 @@ describe('Session Service history projection', () => {
     } finally {
       db.close();
     }
+  });
+
+  it('rejects image bytes and accepts only a local-only placeholder', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'session-local-media-'));
+    roots.push(root);
+    const db = await openUserDatabase(root, 'user');
+    try {
+      db.sessions.createSession({ id: 'images', title: 'Images' });
+      const lease = db.sessions.acquireLease('images', 'writer', 30_000);
+      const objects = new AccountObjects(db.sessions, new ObjectStore(root, 'user'));
+      const adapter = new StorageRepositoryAdapter(db.sessions, objects);
+      const base = {
+        sessionId: 'images',
+        leaseId: lease.id,
+        expectedRevision: 0,
+        keepMessages: 0,
+        metadata: {},
+        messages: [
+          {
+            role: 'user',
+            parts: [
+              {
+                partType: 'image',
+                objectHash: 'a'.repeat(64),
+                mimeType: 'image/png'
+              }
+            ]
+          }
+        ]
+      };
+      await expect(adapter.checkpoint(base)).rejects.toThrow(/bytes must stay local/);
+      await expect(
+        adapter.checkpoint({
+          ...base,
+          messages: [
+            {
+              role: 'user',
+              parts: [
+                {
+                  partType: 'image',
+                  inlinePayload: '',
+                  mimeType: 'image/png',
+                  metadata: { localOnly: true }
+                }
+              ]
+            }
+          ]
+        })
+      ).resolves.toMatchObject({ revision: 1 });
+    } finally {
+      db.close();
+    }
+  });
+
+  it('coalesces concurrent cold list and stats reads', async () => {
+    let releaseList!: () => void;
+    let releaseStats!: () => void;
+    let listCalls = 0;
+    let statsCalls = 0;
+    const reads = {
+      listSessions: async () => {
+        listCalls++;
+        await new Promise<void>((resolve) => {
+          releaseList = resolve;
+        });
+        return [];
+      },
+      liveLeaseSessionIds: async () => [],
+      accountStats: async () => {
+        statsCalls++;
+        await new Promise<void>((resolve) => {
+          releaseStats = resolve;
+        });
+        return { sessions: [], activity: [], scannedAt: 0 };
+      }
+    } as unknown as SessionReadRepository;
+    const adapter = new StorageRepositoryAdapter({} as never, {} as never, reads);
+    const listA = adapter.listSessions({ limit: 10 });
+    const listB = adapter.listSessions({ limit: 10 });
+    await Promise.resolve();
+    expect(listCalls).toBe(1);
+    releaseList();
+    await expect(Promise.all([listA, listB])).resolves.toEqual([
+      { sessions: [], nextCursor: null },
+      { sessions: [], nextCursor: null }
+    ]);
+
+    const statsA = adapter.statsOverview();
+    const statsB = adapter.statsOverview();
+    await Promise.resolve();
+    expect(statsCalls).toBe(1);
+    releaseStats();
+    await expect(Promise.all([statsA, statsB])).resolves.toEqual([
+      { sessions: [], activity: [], scannedAt: 0 },
+      { sessions: [], activity: [], scannedAt: 0 }
+    ]);
   });
 });

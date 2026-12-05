@@ -17,6 +17,8 @@ export interface HttpServerOptions {
 }
 
 const OBJECT_LIMIT = 64 * 1024 * 1024;
+/** 超过这个耗时就留一条日志：单线程服务里，慢请求就是别的请求的排队时间。 */
+const SLOW_REQUEST_MS = 300;
 
 type SendJson = (status: number, value: unknown) => Promise<void>;
 
@@ -110,6 +112,23 @@ function pageQuery(request: IncomingMessage): { cursor?: string; limit?: number 
   return { ...(params.get('cursor') ? { cursor: params.get('cursor')! } : {}), limit };
 }
 
+function statsQuery(request: IncomingMessage): { from?: string; to?: string } {
+  const params = query(request);
+  const day = (name: 'from' | 'to') => {
+    const value = params.get(name);
+    if (value === null) return undefined;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) throw invalid(`${name} must be YYYY-MM-DD`);
+    const parsed = new Date(`${value}T00:00:00Z`);
+    if (Number.isNaN(parsed.valueOf()) || parsed.toISOString().slice(0, 10) !== value)
+      throw invalid(`${name} is not a valid calendar day`);
+    return value;
+  };
+  const from = day('from');
+  const to = day('to');
+  if (from && to && from > to) throw invalid('from must not be after to');
+  return { ...(from ? { from } : {}), ...(to ? { to } : {}) };
+}
+
 function headerContext(request: IncomingMessage, body: Record<string, unknown>): Record<string, unknown> {
   const operationId = request.headers['x-operation-id'];
   const revision = request.headers['x-expected-revision'];
@@ -170,6 +189,16 @@ export function createSessionServer(
   const objectMaxBodyBytes = options.objectMaxBodyBytes ?? OBJECT_LIMIT;
 
   return createServer(async (request, response) => {
+    // 慢请求与出错请求各留一行：没有这行日志，线上只能靠 nginx 侧反推「谁慢、慢多少」。
+    const startedAt = performance.now();
+    response.on('close', () => {
+      const elapsed = performance.now() - startedAt;
+      if (elapsed < SLOW_REQUEST_MS && response.statusCode < 400) return;
+      const ua = request.headers['user-agent'] ?? '-';
+      console.error(
+        `[request] ${request.method} ${pathname(request)} ${response.statusCode} ${elapsed.toFixed(0)}ms ua=${ua}`,
+      );
+    });
     const wire = request.headers[MICA_WIRE_HEADER] === MICA_WIRE_VERSION;
     const gzip = wire && acceptsGzip(request.headers['accept-encoding']);
     const send = async (status: number, data: Uint8Array, contentType: string) => {
@@ -239,7 +268,7 @@ export function createSessionServer(
         return;
       }
       if (method === 'GET' && path === '/v1/stats') {
-        await sendJson(200, { ok: true, data: await service.statsOverview() });
+        await sendJson(200, { ok: true, data: await service.statsOverview(statsQuery(request)) });
         return;
       }
       if (method === 'POST' && path === '/v1/sessions') {
@@ -337,13 +366,4 @@ export function createSessionServer(
       }
     }
   });
-}
-
-export function startSessionServer(
-  dependencies: { repository: SessionRepository; objects: ObjectStore } | ApplicationService,
-  options: HttpServerOptions & { host: string; port: number },
-): Server {
-  const server = createSessionServer(dependencies, options);
-  server.listen(options.port, options.host);
-  return server;
 }

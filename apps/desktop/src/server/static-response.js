@@ -74,7 +74,7 @@ export async function serveStatic(req, res, rendererRoot, urlPath) {
 
   // 隔离插件页面不授予 same-origin；只开放它自己的静态资源供模块/CSS读取，
   // 不对 /api 或其它宿主数据开放跨源访问。
-  if (relative.startsWith('plugin-web/') || relative.startsWith('editor/')) {
+  if (relative.startsWith('plugin-web/')) {
     res.setHeader('access-control-allow-origin', '*')
   }
   const extension = extname(file).toLowerCase()

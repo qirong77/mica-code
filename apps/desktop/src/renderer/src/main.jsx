@@ -9,7 +9,7 @@ import {
 import { NotificationHost } from './NotificationHost'
 import { ErrorBoundary } from './ErrorBoundary'
 import '../assets/app.css'
-import { LocalJsonEditor } from './config-web-editor'
+import { LocalTextEditor } from './config-web-editor'
 import { ensureMicaApi, readSessionPreview, startupUiStateApi } from './transport'
 import { ensureUiState, subscribeUiState, uiStateKeys } from './ui-state'
 import {
@@ -55,7 +55,7 @@ document.body.classList.add('mica-arco-theme')
 
 // 编辑器在这里注册一次：设置页、会话详情和插件卡片（笔记）都读这一份。跟着设置页懒加载
 // 会让「还没打开过设置就点开插件页面」拿到朴素文本域，再也不会切回 monaco。
-setConfigWebEditor(LocalJsonEditor)
+setConfigWebEditor(LocalTextEditor)
 import {
   currentThemePreference,
   initThemeFromCache,

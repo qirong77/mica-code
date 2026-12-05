@@ -1,6 +1,6 @@
 import { isRecord } from '@packages/mica-common/guards.js';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, isAbsolute, join, relative } from 'node:path';
+import { join } from 'node:path';
 import { resolveMicaHome } from '@packages/mica-config/brand.js';
 import { PLUGIN_STATE_FILE, readDisabledPluginIds } from './PluginState.js';
 
@@ -74,27 +74,6 @@ export function loadManifestRoles(
   }
 
   return { roles, problems };
-}
-
-/** 清单里声明的路径只允许相对插件目录：绝对路径与 `..` 一律拒绝。 */
-export function validateRolePaths(value: unknown): { ok: true; value: string[] } | { ok: false; error: string } {
-  if (!Array.isArray(value)) return { ok: false, error: 'roles 必须是数组' };
-  const paths: string[] = [];
-  for (const item of value) {
-    if (typeof item !== 'string' || !item.trim()) {
-      return { ok: false, error: 'roles 里的每一项都必须是非空字符串' };
-    }
-    const trimmed = item.trim();
-    if (isAbsolute(trimmed)) {
-      return { ok: false, error: `roles 不能是绝对路径：${trimmed}` };
-    }
-    const normalized = relative('.', trimmed).replace(/\\/g, '/');
-    if (normalized.startsWith('..')) {
-      return { ok: false, error: `roles 不能指向插件目录之外：${trimmed}` };
-    }
-    paths.push(trimmed);
-  }
-  return { ok: true, value: paths };
 }
 
 export function resolvePluginRolesDir(options: PluginRolesOptions = {}): string {
@@ -204,8 +183,6 @@ function indexFileName(pluginId: string): string {
     .replace(/^\.+/, '');
   return safe ? `${safe}.json` : '';
 }
-
-export const pluginRoleInternals = { roleNameOf, indexFileName, dirname };
 
 function safeRoleFileName(name: string): string {
   return name.replace(/[^\p{L}\p{N}._-]+/gu, '_').replace(/^\.+/, '') || 'role';

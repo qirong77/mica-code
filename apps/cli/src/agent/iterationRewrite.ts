@@ -73,10 +73,6 @@ export function clearIterationRewrites(): void {
   registrations.length = 0;
 }
 
-export function iterationRewriteCount(): number {
-  return registrations.length;
-}
-
 /**
  * 依次应用所有插件重写。单个插件失败只影响它自己那一步：重写历史是「顺手做的事」，
  * 一个插件的策略算错不该让正在跑的 turn 挂掉（错误交给宿主记进插件日志与健康状态）。

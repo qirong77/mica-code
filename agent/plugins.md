@@ -44,7 +44,7 @@ setup 必须先登记独立动作再按能力装配会话工具；动作宿主�
 
 需要「一直在跑」的东西（周期轮询、心跳、增量同步）注册成 `ctx.background.register(...)`，不要自己 `setInterval`，更不要装成 launchd / systemd 服务：那种形态在插件停用后还在跑，用户以为关了其实没有。间隔用 `every: number | (() => number)` 声明，退避策略留在插件里；单轮抛错只记健康状态与日志。跟着插件一起结束的子进程在 `ctx.onDispose()` 里杀掉，状态写 `$MICA_HOME/plugin-data/<id>/`。
 
-官方插件载在**每会话**的 app-server 里（会话关掉进程就退），所以「必须活得比会话久」的常驻工作不能只靠进程内循环，要由常驻任务监管一个脱离父进程的子进程；随包脚本先落盘到 `$MICA_HOME` 再用 `node` 跑（`packages/mica-pty` 的 helper 与 computer-use 的 runtime 都是这个模式），源码内嵌由脚本生成。
+官方插件载在**每会话**的 app-server 里（会话关掉进程就退），所以「必须活得比会话久」的常驻工作不能只靠进程内循环，要由常驻任务监管一个脱离父进程的子进程；随包脚本先落盘到 `$MICA_HOME` 再用 `node` 跑（computer-use 的 runtime 就是这个模式），源码内嵌由脚本生成。
 
 ### skills
 
@@ -159,7 +159,8 @@ Electron 外壳 `main/plugin-launchers.js` 管理系统快捷键与独立浮窗�
 停用时两端一起释放；宿主不认识搜索等业务逻辑。
 后台通过可选的 `ctx.sessionList` 通知侧栏重读：会话列表数据变化后调用 `changed()`，机器清单等轻量元数据变化后把 `metadataChanged?.()` 留给宿主决定刷新路径。会话来源只认 `originMachineId`，不接受“云端最后写入者”作为归属依据。`documents` 是宿主显式提供的版本化小文档；校验、CAS、锁内写入和侧栏刷新仍由宿主负责，不开放任意 `userData` 路径。
 
-前端 `api.launcher` 提供 `request` / `status` / `retry` / `show` / `close` / `configure` / `openPath`；
+前端 `api.launcher` 提供 `request` / `status` / `retry` / `show` / `close` / `configure` / `openPath` / `drag`
+（`drag(true|false)` 开始与结束一次拖窗：窗口按系统光标跟手，页面只负责开始与结束，因为窗口跟着光标走时页面里的鼠标坐标反而不变）；
 原生动作走已有私有系统 socket 的 `/plugin-launcher`，路径交给主窗口唯一的编辑器入口。
 插件设置页可打开启动器；浏览器宿主用整页显示同一组件，系统快捷键与浮窗仅桌面应用可用。
 声明 `webContent: { top }` 时，外壳在同一个窗口内为不可信网页提供隔离视图；窗口可调整大小、失焦不隐藏，
@@ -264,7 +265,7 @@ macOS 浮窗只取键盘焦点、不连带唤起主应用；原生窗口策略�
 - 通过 `CommandRuntimeServices` / active proxy 注入依赖；耗时且改状态的命令走 exclusive task。
 - turn 运行中是否可执行由注册时的 `allowDuringTurn` 决定；exclusive task 期间仅 status、task、agents、new。
 
-## 工具与程序化 PTY
+## 工具
 
 - `mica-tools` 是唯一 registry，产品工具优先经插件 `ctx.tools.register()`；新增工具继承 `MicaTool`，声明 schema、展示、错误格式与 `readOnly`。
 - 工具行左侧的 emoji 由工具自己声明：内置工具在类里写 `icon = '📖'`，插件在 `ctx.tools.register(tool, { icon })` 里给（用户插件的纯描述工具写 `icon` 字段）。界面不再各存一张名字→emoji 的表：终端直查注册表（`micaTools.getIcon()`）；桌面渲染层在另一个进程，读的是注册表的投影 `$MICA_HOME/tool-icons.json`，由 `micaTools.publishIcons()` 打开——只有常驻宿主（`mica app-server`）写这份文件，一次性宿主（`mica exec`）那份会少掉它没装配的插件。没声明（历史消息、已停用的插件、模型调错名字）时 `mica-common/toolIcons.ts` 按工具名的语义词推断（`list*` → 📂、`ssh*` → 🖥️、`read*` → 📖），认不出来才用拼图 🧩；**不要回落到齿轮**，齿轮看起来像设置入口。新增工具时仍然要声明 `icon`，推断只是兜底。
@@ -274,7 +275,6 @@ macOS 浮窗只取键盘焦点、不连带唤起主应用；原生窗口策略�
 - `overlappable: true` 用于只是等待外部条件的工具；`parallelSafe: true` 用于有副作用但彼此独立的调用（例如 `subagent_drive`）。二者都与普通写屏障分开声明，不按工具名硬编码。
 - 只在会话里注册的通用工具（`subagent_drive`、`todo_write`、`session_peers`）由真实清单与运行期目录投影进入配置页；改描述要同步对应测试。插件业务操作（例如复盘、手机页面同步）不应新增一个模型工具名：复用配置页动作、插件面板、命令或通用 `read_file` / `skill` 能力。真正装配插件的宿主关闭静态兜底，注册表就是唯一事实来源。
 - 插件自己注册的一整族工具（`subagent_*`、`ask_user`、`ssh_*`）不往 `RUNTIME_TOOL_DESCRIPTORS` 里抄描述：装配过插件的宿主调 `micaTools.publishCatalog(dir)` 把注册表投影成 `$MICA_HOME/plugin-tools.json`（只收带 `group: plugin:<id>` 的工具，工具增减时同一 tick 合并重写，写盘按插件合并、不动别的宿主写的那几组），配置页 / 桌面设置页读它补目录行。读侧按 `plugins-state.json` 过滤停用插件，所以停用后不必等某个宿主再写一次。投影是派生缓存，不写迁移；没跑过任何装配插件宿主的机器上这些工具仍然缺席，那是这台机器还没装配过、不是权限问题。
-- 程序化 PTY 会话由 `PtyManager` 懒启动的 Node helper（`mica-pty/src/server.mjs`）承载；改 `server.mjs` 后跑 `bun run scripts/generate-pty-server-source.mjs` 同步 `ptyServerSource.ts`。
 
 ### Todo
 
@@ -309,6 +309,6 @@ macOS 浮窗只取键盘焦点、不连带唤起主应用；原生窗口策略�
 
 随包插件声明清单 `api: true` 并提供 `api.ts` 的 `default createApi(context)`，就是给模型与任何 HTTP 客户端的一份**接口文档**（契约 `mica-plugin/PluginApi.ts`）。宿主把 `/plugin/<id>/api` 挂在应用现有端口：根路径直接回插件给的 `description` / `guide` / `endpoints` 文档，其余子路径按 `GET/POST/PATCH/PUT/DELETE` 与 JSON 体交给 `handle(request)`（method、已解码校验的路径段、query、已解析 body、signal）。成功回 `{ ok: true, data }`；插件抛 `PluginApiError(status, code, message)` 决定失败回包，其它异常统一 500 且不透出内部信息。请求/响应字节、查询串、并发与 30 秒时限由宿主兜住，超时/断连经 signal 传到插件。路由必须在 remoteGate 与独立 MCP **之前**分派（MCP 接管整个 `/plugin/*`，排在后面就轮不到），沿用 Host/Origin 校验，分享 cookie 不开放，只跑在应用运行时里，不占新端口、不启动会话。Schedule 走这条路：工具 `schedule` 已删除，能力只剩 `api.ts` 端点，清单里挂一条 `uriApis`（`/plugin/schedule/api`），用到才读文档、才调用。
 
-随包插件可提供 `web-build.mjs`，桌面 `scripts/plugin-web-assets.mjs` 通用构建到 renderer 的 `plugin-web/<id>/`，开发临时产物在 `temp/plugin-web-dev/`。此静态目录支持 CORS 供 opaque sandbox 加载，宿主 API 不开放。共享包 `packages/mica-editor` 用一份隔离运行时承载 Markdown（文件视图与配置页 Role / Skill），宿主用它的 `editorWebAssets()` 输出 `/editor/`；固定版本 CDN 库不混入本地运行时，主题使用同一份 `mica-config-ui/web/arco-settings.css` 而不是复制皮肤。Markdown 模式的文本口径与降级策略见该包 README。
+随包插件可提供 `web-build.mjs`，桌面 `scripts/plugin-web-assets.mjs` 通用构建到 renderer 的 `plugin-web/<id>/`，开发临时产物在 `temp/plugin-web-dev/`。此静态目录支持 CORS 供 opaque sandbox 加载，宿主 API 不开放。页面里的编辑器不另建运行时：配置页与文件视图都用 monaco（桌面本地包 / 配置 Web CDN），主题色在各自的 monaco 主题表里镜像 `--color-*`。
 
 插件工具通过 `ctx.tools.register()` 注册时，由 PluginManager 自动注入 `group: { key, label }`（插件 id 与清单名称），宿主传给工具 registry。会话能力与默认能力列表按插件归组，只提供整组开关；工具详情的开关同样作用于整组。

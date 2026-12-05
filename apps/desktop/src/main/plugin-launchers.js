@@ -14,6 +14,10 @@ const REACHABLE_WIDTH = 80
 const REACHABLE_HEIGHT = 40
 /** 同时开着的网页标签页上限：每个标签页都是独立渲染进程，浮窗不该变成资源黑洞。 */
 const MAX_WEB_TABS = 12
+/** 拖动浮窗时多久读一次系统光标（一帧一次）。 */
+const DRAG_POLL_MS = 16
+/** 松手那一下没到（页面被别的视图接走、窗口被隐藏）时兜底：一次拖动撑不过一分钟。 */
+const DRAG_MAX_MS = 60_000
 
 /**
  * Native lifecycle for manifest-declared launchers. No session process is needed.
@@ -233,7 +237,9 @@ export function createPluginLaunchers({
       settingsPath: null,
       onSettings: null,
       positionTracking: false,
-      positionTimer: null
+      positionTimer: null,
+      /** 正在进行的「拖动标签栏移动窗口」的轮询句柄（`null` = 没有在拖）。 */
+      dragTimer: null
     }
   }
 
@@ -556,6 +562,40 @@ export function createPluginLaunchers({
     })
   }
 
+  /**
+   * 拖动整扇浮窗：页面按住标签栏走开几像素后开一次拖动，主进程按系统光标挪窗口。
+   * 页面读不出这件事——窗口跟着光标走时，鼠标在页面里的坐标反而不变，所以只能在这里
+   * 按帧读光标；松手由页面调 `dragEnd` 收尾。
+   */
+  function endWindowDrag(record) {
+    if (record.dragTimer) clearInterval(record.dragTimer)
+    record.dragTimer = null
+  }
+
+  function beginWindowDrag(record) {
+    const win = record.win
+    if (!win || win.isDestroyed()) throw new Error('浮窗尚未打开')
+    endWindowDrag(record)
+    const origin = screen.getCursorScreenPoint()
+    const [left, top] = win.getPosition()
+    const startedAt = Date.now()
+    const timer = setInterval(() => {
+      const current = record.win
+      if (!current || current.isDestroyed() || Date.now() - startedAt > DRAG_MAX_MS) {
+        endWindowDrag(record)
+        return
+      }
+      const point = screen.getCursorScreenPoint()
+      current.setPosition(
+        Math.round(left + point.x - origin.x),
+        Math.round(top + point.y - origin.y)
+      )
+    }, DRAG_POLL_MS)
+    // 拖动不该是「进程还活着」的理由。
+    timer.unref?.()
+    record.dragTimer = timer
+  }
+
   async function show(id) {
     const record = requireRecord(id)
     // A failed or occupied shortcut is retried when the user opens the launcher, and
@@ -688,6 +728,8 @@ export function createPluginLaunchers({
       })
       // 拖完马上按 Esc 隐藏时不能把最后这段位移丢掉。
       win.on('hide', () => {
+        // 窗口收起来了，还按着的那次拖动到此为止：别让它在后台继续跟光标。
+        endWindowDrag(record)
         if (!record.positionTimer) return
         clearTimeout(record.positionTimer)
         record.positionTimer = null
@@ -713,6 +755,7 @@ export function createPluginLaunchers({
   function remove(id, record = records.get(id)) {
     if (!record) return
     if (records.get(id) === record) records.delete(id)
+    endWindowDrag(record)
     clearTimeout(record.positionTimer)
     record.positionTimer = null
     record.positionTracking = false
@@ -735,6 +778,15 @@ export function createPluginLaunchers({
 
   async function control({ pluginId, action, path, url } = {}) {
     const record = requireRecord(pluginId)
+    // 拖动窗口是整个浮窗的事，不依赖网页视图：标签栏按下走开几像素就开拖，松手结束。
+    if (action === 'window.dragBegin') {
+      beginWindowDrag(record)
+      return {}
+    }
+    if (action === 'window.dragEnd') {
+      endWindowDrag(record)
+      return {}
+    }
     if (typeof action === 'string' && action.startsWith('web.')) {
       if (!record.spec.webContent) throw new Error('此启动器未声明网页内容')
       const win = requireWeb(record)

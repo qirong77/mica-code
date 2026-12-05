@@ -1,12 +1,11 @@
 import { generatedStaticAssets } from './generatedStaticAssets.js';
 
-const IMMUTABLE_ASSET_RE = /^\/(?:editor\/)?assets\//;
+const IMMUTABLE_ASSET_RE = /^\/assets\//;
 
 export function serveGeneratedStaticAsset(pathname: string): Response | null {
   const assetPath = normalizeAssetPath(pathname);
   if (assetPath === null) return null;
-  const editorAsset = assetPath.startsWith('/editor/');
-  const asset = generatedStaticAssets[assetPath] ?? (IMMUTABLE_ASSET_RE.test(assetPath) || editorAsset ? undefined : generatedStaticAssets['/index.html']);
+  const asset = generatedStaticAssets[assetPath] ?? (IMMUTABLE_ASSET_RE.test(assetPath) ? undefined : generatedStaticAssets['/index.html']);
   if (!asset) return null;
 
   const bytes = Uint8Array.from(atob(asset.bodyBase64), (char) => char.charCodeAt(0));
@@ -14,7 +13,6 @@ export function serveGeneratedStaticAsset(pathname: string): Response | null {
     headers: {
       'content-type': asset.contentType,
       'cache-control': IMMUTABLE_ASSET_RE.test(assetPath) ? 'public, max-age=31536000, immutable' : 'no-cache',
-      ...(editorAsset ? {'access-control-allow-origin': '*', 'x-content-type-options': 'nosniff'} : {}),
     },
   });
 }

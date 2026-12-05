@@ -25,6 +25,27 @@ afterEach(() => {
 })
 
 describe('cloud session client', () => {
+  it('retries transient reads but never replays a mutation', async () => {
+    let reads = 0
+    let writes = 0
+    globalThis.fetch = vi.fn(async (url) => {
+      const path = new URL(String(url)).pathname
+      if (path === '/v1/sessions/s') {
+        reads++
+        if (reads === 1) throw new Error('socket reset')
+        return wireJson({ ok: true, data: { id: 's' } })
+      }
+      writes++
+      return new Response(null, { status: 503 })
+    })
+    const client = createCloudSessionClient({ url: 'http://127.0.0.1:8787', token: 'x', timeoutMs: 1000 })
+    await expect(client.detail('s')).resolves.toEqual({ id: 's' })
+    expect(reads).toBe(2)
+
+    await expect(client.update('s', { title: 'x' })).rejects.toMatchObject({ status: 503 })
+    expect(writes).toBe(1)
+  })
+
   it('adds bearer auth and paginates session requests', async () => {
     const calls = []
     globalThis.fetch = vi.fn(async (url, init) => {
@@ -38,9 +59,11 @@ describe('cloud session client', () => {
   })
 
   it('supports metadata, search, stats, fork, delete, changes and object bytes', async () => {
+    const calls = []
     const paths = []
     globalThis.fetch = vi.fn(async (url, init) => {
       const parsed = new URL(String(url))
+      calls.push({ url: String(url), init })
       paths.push([parsed.pathname, init.method || 'GET'])
       if (parsed.pathname.includes('/objects/')) {
         return new Response(obfuscateMicaWire(new Uint8Array([1, 2, 3])), { status: 200, headers: { [MICA_WIRE_HEADER]: MICA_WIRE_VERSION, 'content-type': 'application/octet-stream' } })
@@ -52,7 +75,7 @@ describe('cloud session client', () => {
     await client.meta('a:b')
     await client.history('a:b')
     await client.search('needle', 12)
-    await client.stats()
+    await client.stats({ from: '2026-01-01', to: '2026-01-07' })
     await client.update('a', { title: 'Renamed' })
     await client.fork('a')
     await client.delete('a')
@@ -64,6 +87,8 @@ describe('cloud session client', () => {
       ['/v1/sessions/search', 'GET'], ['/v1/stats', 'GET'], ['/v1/sessions/a', 'PATCH'],
       ['/v1/sessions/a/fork', 'POST'], ['/v1/sessions/a', 'DELETE'], ['/v1/changes', 'GET']
     ]))
+    const statsCall = calls.find(({ url }) => new URL(url).pathname === '/v1/stats')
+    expect(new URL(statsCall.url).search).toBe('?from=2026-01-01&to=2026-01-07')
   })
 
   it('uses a public HTTP mica-server URL directly and never sends plugin credentials', async () => {

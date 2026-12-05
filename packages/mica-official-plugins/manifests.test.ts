@@ -26,7 +26,6 @@ describe('official plugin manifests', () => {
         optionsAction: 'machines',
         createAction: 'create-machine'
       },
-      { key: 'skipMediaUpload', type: 'switch', default: 'false' },
     ]);
   });
 

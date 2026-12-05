@@ -5,7 +5,6 @@ import {
   isSameRuntime,
   normalizeEntryAddress,
   normalizeRuntimeAddress,
-  runtimeLabel,
 } from '@packages/mica-web-shared/index.js';
 
 /**
@@ -133,12 +132,6 @@ export function peerRows(current: unknown, store: PeerStore, localHost?: string)
     return true;
   });
 }
-
-/** 卡片上这一行的名字：起过备注就用备注，否则退回地址的显示名（回环叫 `Local`）。 */
-export function peerLabel(peer: PeerEntry): string {
-  return peer.note || runtimeLabel(peer.url);
-}
-
 function asPeerEntry(value: unknown): PeerEntry | null {
   if (!isRecord(value)) return null;
   // 普通网页保留完整入口；直连运行时补 8787 并丢掉路径。

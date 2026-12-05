@@ -5,9 +5,12 @@ import type { AppendPartInput, CheckpointInput, Session, SessionContents } from 
 import { metadataInput, parentId, revision, sessionId, usageInput, writerInput } from './lifecycle-input.js';
 import type { UsagePageInput } from '../storage/usage.js';
 import { invalid, notFound, type SessionRepository, type MutationContext } from './ports.js';
+import { localSessionReads, type SessionReadRepository } from './read-repository.js';
 
 type Body = Record<string, unknown>;
 type Mutation = Body & MutationContext & { sessionId: string };
+type SessionListPromise = ReturnType<SessionRepository['listSessions']>;
+type SessionSearchResult = Awaited<ReturnType<NonNullable<SessionRepository['searchSessions']>>>;
 
 function object(value: unknown, field: string): Body {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw invalid(`${field} must be an object`);
@@ -120,7 +123,13 @@ function checkpointPart(value: unknown): AppendPartInput {
   const objectHash = part.objectHash;
   if ((inlinePayload === undefined) === (objectHash === undefined) || (objectHash !== undefined && (typeof objectHash !== 'string' || !hashPattern.test(objectHash)))) throw invalid('Supply either inlinePayload or a SHA-256 objectHash');
   if (inlinePayload !== undefined && typeof inlinePayload !== 'string') throw invalid('inlinePayload must be a string');
-  return { partType: text(part.partType, 'partType'), inlinePayload: inlinePayload as string | undefined, objectHash: objectHash as string | undefined, mimeType: optionalText(part, 'mimeType'), metadata: part.metadata === undefined ? undefined : object(part.metadata, 'part.metadata'), compressible: compressible(part) };
+  const partType = text(part.partType, 'partType');
+  assertLocalMedia(partType, inlinePayload as string | undefined, objectHash as string | undefined);
+  return { partType, inlinePayload: inlinePayload as string | undefined, objectHash: objectHash as string | undefined, mimeType: optionalText(part, 'mimeType'), metadata: part.metadata === undefined ? undefined : object(part.metadata, 'part.metadata'), compressible: compressible(part) };
+}
+function assertLocalMedia(partType: string, inlinePayload?: string, objectHash?: string): void {
+  if ((partType === 'image' || partType === 'attachment') && (objectHash !== undefined || inlinePayload !== ''))
+    throw invalid('Image and attachment bytes must stay local; use an empty localOnly part');
 }
 function checkpointInput(body: Mutation): CheckpointInput {
   keys(body, ['sessionId','leaseId','expectedRevision','idempotencyKey','keepMessages','messages','metadata','usage','plugins','turn']);
@@ -153,11 +162,28 @@ function withRevision<T extends object>(repo: Store, sessionId: string, value: T
 }
 
 export class StorageRepositoryAdapter implements SessionRepository {
-  private statsCache: { at: number; value: ReturnType<Store['accountStats']> } | null = null;
+  private readonly statsCache = new Map<string, { at: number; value: ReturnType<Store['accountStats']> }>();
+  private readonly statsInflight = new Map<string, Promise<ReturnType<Store['accountStats']>>>();
+  private readonly listInflight = new Map<string, SessionListPromise>();
+  private readonly searchInflight = new Map<string, Promise<SessionSearchResult>>();
+  private readonly reads: SessionReadRepository;
+  private readGeneration = 0;
   constructor(
     private readonly repo: Store,
     private readonly files: AccountObjects,
-  ) {}
+    reads?: SessionReadRepository,
+  ) {
+    this.reads = reads ?? localSessionReads(repo);
+  }
+
+  private changed(): void {
+    this.readGeneration += 1;
+    this.statsCache.clear();
+    this.statsInflight.clear();
+    this.listInflight.clear();
+    this.searchInflight.clear();
+    this.reads.invalidateReadCaches?.();
+  }
 
   private appendPart(messageId: string, p: Body, expectedRevision: number | undefined) {
     const inlinePayload = optionalText(p, 'inlinePayload');
@@ -167,11 +193,13 @@ export class StorageRepositoryAdapter implements SessionRepository {
       (objectHash !== undefined && !hashPattern.test(objectHash))
     )
       throw invalid('Supply either inlinePayload or a SHA-256 objectHash');
+    const partType = text(p.partType, 'partType');
+    assertLocalMedia(partType, inlinePayload, objectHash);
     return this.repo.appendPart(
       messageId,
       {
         ...common(p),
-        partType: text(p.partType, 'partType'),
+        partType,
         inlinePayload,
         objectHash,
         byteSize: integer(p, 'byteSize'),
@@ -184,7 +212,7 @@ export class StorageRepositoryAdapter implements SessionRepository {
   async createSession(body: Body & MutationContext) {
     const id = optionalText(body, 'id');
     if (id !== undefined && !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/.test(id)) throw invalid('Invalid session id');
-    return summary(
+    const value = summary(
       this.repo.createSession({
         id,
         title: optionalText(body, 'title'),
@@ -197,30 +225,66 @@ export class StorageRepositoryAdapter implements SessionRepository {
         metadata: body.metadata === undefined ? undefined : object(body.metadata, 'metadata'),
       }),
     );
+    this.changed();
+    return value;
   }
   async listSessions({ cursor, limit = 100 }: { cursor?: string; limit?: number }) {
     const offset = Number(cursor ?? 0);
+    const key = `${offset}:${limit}`;
+    const inflight = this.listInflight.get(key);
+    if (inflight) return inflight;
+    const request = this.listSessionsUncached(offset, limit).finally(() => {
+      if (this.listInflight.get(key) === request) this.listInflight.delete(key);
+    });
+    if (this.listInflight.size >= 8) {
+      const oldest = this.listInflight.keys().next();
+      if (!oldest.done) this.listInflight.delete(oldest.value);
+    }
+    this.listInflight.set(key, request);
+    return request;
+  }
+  private async listSessionsUncached(offset: number, limit: number) {
     // 「有人正持租约」跟列表一起给出：侧栏据此给那条会话点亮呼吸灯。放在列表里而不是
     // 让客户端逐条探租约，是因为一页 5000 条就变成 5000 次往返；也只给 true，没过期的
     // 租约就是「这一轮还在跑」，崩溃残留的租约过期后自然消失。
-    const live = new Set(this.repo.liveLeaseSessionIds());
-    const sessions = this.repo
-      .listSessions({ offset, limit })
+    const [leaseIds, listed] = await Promise.all([
+      this.reads.liveLeaseSessionIds(),
+      this.reads.listSessions({ offset, limit })
+    ]);
+    const live = new Set(leaseIds);
+    const sessions = listed
       .map((session) => (live.has(session.id) ? { ...summary(session), running: true } : summary(session)));
     return { sessions, nextCursor: sessions.length === limit ? String(offset + limit) : null };
   }
-  async statsOverview() {
+  async statsOverview(
+    range: Parameters<NonNullable<SessionRepository['statsOverview']>>[0] = {},
+  ) {
+    const key = JSON.stringify([range?.from ?? '', range?.to ?? '']);
     const now = Date.now();
-    if (this.statsCache && now - this.statsCache.at < 10_000) return this.statsCache.value;
-    const value = this.repo.accountStats();
-    this.statsCache = { at: now, value };
-    return value;
+    const cached = this.statsCache.get(key);
+    if (cached && now - cached.at < 10_000) return cached.value;
+    const inflight = this.statsInflight.get(key);
+    if (inflight) return inflight;
+    const generation = this.readGeneration;
+    const request = this.reads.accountStats(range)
+      .then((value) => {
+        if (generation === this.readGeneration) {
+          this.statsCache.set(key, { at: Date.now(), value });
+          while (this.statsCache.size > 12) this.statsCache.delete(this.statsCache.keys().next().value!);
+        }
+        return value;
+      })
+      .finally(() => {
+        if (this.statsInflight.get(key) === request) this.statsInflight.delete(key);
+      });
+    this.statsInflight.set(key, request);
+    return request;
   }
   async sessionMeta(id: string) {
-    return this.repo.getSessionMeta(id);
+    return this.reads.getSessionMeta(id);
   }
   async sessionHistory(id: string) {
-    const contents = this.repo.getSessionHistoryContents(id);
+    const contents = await this.reads.getSessionHistoryContents(id);
     const record = summary(contents.session);
     return {
       ...record,
@@ -231,16 +295,31 @@ export class StorageRepositoryAdapter implements SessionRepository {
     };
   }
   async getSession(id: string) {
-    return detail(this.repo.getSessionContents(id));
+    return detail(await this.reads.getSessionContents(id));
   }
   /**
    * 搜索：一个会话只回第一条命中，按更新时间倒序；`truncated` 表示还有更多命中没回。
+   * `partial` 表示 1–2 个字符的查询因为预算用完没扫完整个库，结果可能不全。
    */
   async searchSessions({ q, limit }: { q?: string; limit?: number }) {
     const query = typeof q === 'string' ? q.trim() : '';
-    if (!query) return { results: [], truncated: false };
+    if (!query) return { results: [], truncated: false, partial: false };
     const max = Math.max(1, Math.min(200, Math.floor(limit ?? 50)));
-    const hits = this.repo.searchContents(query, max * 5 + 1);
+    const key = `${max}\u0000${query}`;
+    const inflight = this.searchInflight.get(key);
+    if (inflight) return inflight;
+    const request = this.searchSessionsUncached(query, max).finally(() => {
+      if (this.searchInflight.get(key) === request) this.searchInflight.delete(key);
+    });
+    if (this.searchInflight.size >= 8) {
+      const oldest = this.searchInflight.keys().next();
+      if (!oldest.done) this.searchInflight.delete(oldest.value);
+    }
+    this.searchInflight.set(key, request);
+    return request;
+  }
+  private async searchSessionsUncached(query: string, max: number) {
+    const { hits, truncated, partial } = await this.reads.searchContents(query, max * 5 + 1);
     const seen = new Set<string>();
     const results: { id: string; title: string | null; updatedAt: number; snippet: string }[] = [];
     for (const hit of hits) {
@@ -257,7 +336,7 @@ export class StorageRepositoryAdapter implements SessionRepository {
       });
       if (results.length >= max) break;
     }
-    return { results, truncated: hits.length > results.length };
+    return { results, truncated: truncated || hits.length > results.length, partial };
   }
   async acquireLease(body: Mutation) {
     if (body.action === 'release')
@@ -287,7 +366,9 @@ export class StorageRepositoryAdapter implements SessionRepository {
       },
       body.expectedRevision,
     );
-    return withRevision(this.repo, body.sessionId, turn);
+    const value = withRevision(this.repo, body.sessionId, turn);
+    this.changed();
+    return value;
   }
   async append(body: Mutation) {
     // One HTTP command = one repository transaction; never partially commit a batch.
@@ -310,7 +391,9 @@ export class StorageRepositoryAdapter implements SessionRepository {
         },
         body.expectedRevision,
       );
-      return withRevision(this.repo, body.sessionId, message);
+      const value = withRevision(this.repo, body.sessionId, message);
+      this.changed();
+      return value;
     }
     const p = object(body.part, 'part');
     const messageId = text(body.messageId, 'messageId');
@@ -336,18 +419,24 @@ export class StorageRepositoryAdapter implements SessionRepository {
         normalized = { ...normalized, byteSize: stored.size };
       }
       this.requireWriter(body);
-      return withRevision(this.repo, body.sessionId, this.appendPart(messageId, normalized, body.expectedRevision));
+      const value = withRevision(this.repo, body.sessionId, this.appendPart(messageId, normalized, body.expectedRevision));
+      this.changed();
+      return value;
     });
   }
   async recordUsage(body: Mutation) {
-    return this.repo.recordUsage(body.sessionId, usageInput(body, body.sessionId));
+    const value = this.repo.recordUsage(body.sessionId, usageInput(body, body.sessionId));
+    this.changed();
+    return value;
   }
   async recordAccountUsage(body: Body) {
     const scope = body.sessionId == null ? null : sessionId(body.sessionId);
-    return this.repo.recordAccountUsage(scope, usageInput(body, scope));
+    const value = this.repo.recordAccountUsage(scope, usageInput(body, scope));
+    this.changed();
+    return value;
   }
   async listAccountUsage({ cursor, ...options }: Omit<UsagePageInput, 'after'> & { cursor?: string }) {
-    return this.repo.listAccountUsage({ ...options, after: Number(cursor ?? 0) });
+    return this.reads.listAccountUsage({ ...options, after: Number(cursor ?? 0) });
   }
   async forkSession(id: string, body: Body) {
     const input = {
@@ -355,17 +444,24 @@ export class StorageRepositoryAdapter implements SessionRepository {
       ...metadataInput(body),
       expectedRevision: body.expectedRevision === undefined ? undefined : revision(body.expectedRevision),
     };
-    return this.files.exclusive(async () => summary(this.repo.forkSession(id, input)));
+    return this.files.exclusive(async () => {
+      const value = summary(this.repo.forkSession(id, input));
+      this.changed();
+      return value;
+    });
   }
   async patchSession(id: string, body: Body) {
-    return summary(this.repo.patchSession(id, {
+    const value = summary(this.repo.patchSession(id, {
       ...writerInput(body), ...metadataInput(body), parentSessionId: parentId(body.parentSessionId),
     }));
+    this.changed();
+    return value;
   }
   async deleteSession(id: string, body: Body) {
     const input = writerInput(body);
     return this.files.exclusive(async () => {
       const result = this.repo.deleteSession(id, input);
+      this.changed();
       await this.files.drain().catch(() => console.warn('session-service: deferred object cleanup'));
       return result;
     });
@@ -389,9 +485,11 @@ export class StorageRepositoryAdapter implements SessionRepository {
           part.byteSize = stored.size;
         }
       }
-      return ack === 'revision'
+      const value = ack === 'revision'
         ? { revision: this.repo.checkpointSession(body.sessionId, input, requestHash, true) }
         : detail(this.repo.checkpointSession(body.sessionId, input, requestHash));
+      this.changed();
+      return value;
     });
   }
   async compact(body: Mutation) {
@@ -406,13 +504,14 @@ export class StorageRepositoryAdapter implements SessionRepository {
         expectedContentRevision: body.expectedRevision!,
         messageIds: ids,
       });
+      this.changed();
       // SQLite has committed. Don't report a failed compact if file cleanup must be retried.
       await this.files.drain().catch(() => console.warn('session-service: deferred object cleanup'));
       return { ...result, revision: result.resultingRevision };
     });
   }
   async listChanges({ cursor, limit = 100 }: { cursor?: string; limit?: number }) {
-    const changes = this.repo.listChanges({ after: Number(cursor ?? 0), limit });
+    const changes = await this.reads.listChanges({ after: Number(cursor ?? 0), limit });
     return { changes, nextCursor: String(changes.at(-1)?.cursor ?? cursor ?? 0) };
   }
 }

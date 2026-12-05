@@ -5,9 +5,9 @@
 - **本地模式（默认）**：没有配置 mica-server，或 `serverUrl` 为空时，session、usage、插件会话状态和租约保存在 `$MICA_HOME/session.sqlite3`（默认 `~/.mica/session.sqlite3`）。
 - **云模式**：在 mica-server 插件中填写非空 `serverUrl` 后，CLI、TUI、app-server 和 Desktop 使用 Session Service。客户端只保留内存镜像，服务端 SQLite 是唯一事实来源。
 
-mica-server 只有 `serverUrl`、`machineName` 与「不上传图片与文件」（`skipMediaUpload`），不配置 token。设备登记使用 `POST /v1/machines/register`，名称唯一性由服务端保证；这是适用于可信网络的设备登记，不改变服务端既有认证边界。显式 `MICA_SESSION_SERVICE_URL` 可作为开发时的地址覆盖，但没有地址时必须选择本地 SQLite。启动装载配置时若远程登记或请求失败，本次进程改选本地 SQLite 并输出警告，保留远程插件配置供下次重试；后端只在启动选择阶段回退，不在会话中途切换或迁移云端数据。显式 `MICA_SESSION_SERVICE_URL` 覆盖不享受这层回退：显式目标失败必须报错。
+mica-server 只有 `serverUrl` 与 `machineName`，不配置 token。设备登记使用 `POST /v1/machines/register`，名称唯一性由服务端保证；这是适用于可信网络的设备登记，不改变服务端既有认证边界。显式 `MICA_SESSION_SERVICE_URL` 可作为开发时的地址覆盖，但没有地址时必须选择本地 SQLite。启动装载配置时若远程登记或请求失败，本次进程改选本地 SQLite 并输出警告，保留远程插件配置供下次重试；后端只在启动选择阶段回退，不在会话中途切换或迁移云端数据。显式 `MICA_SESSION_SERVICE_URL` 覆盖不享受这层回退：显式目标失败必须报错。
 
-打开 `skipMediaUpload` 后，云模式的编码器给图片写一条 `inlinePayload: ''` + `metadata.localOnly` 的占位 part 而不调用 `POST /v1/objects`；解码端把它还原成「图片未上传」文本标记，保证只有一张图的用户消息不会整条消失。超过 `INLINE_MAX_BYTES`（64 KiB）的文本与工具结果不受影响，仍上传成对象。这个开关不改变存储后端，也不影响发给模型的请求。
+图片与上传附件固定只在本机。云模式编码器给图片写一条 `inlinePayload: ''` + `metadata.localOnly` 的占位 part，从不调用 `POST /v1/objects`；本地路径留在同一用户消息的文本 part 中。历史旧形态已迁移到 `~/.mica/images/cloud-<sha256>.<ext>` 并写 `metadata.localPath`，解码器只允许读 `$MICA_HOME/images` 内的白名单图片类型；路径失效时还原成「图片仅保留在本机」标记，保证只有一张图的用户消息不会整条消失。服务端不再接受图片/附件的 `objectHash`。超过 `INLINE_MAX_BYTES`（64 KiB）的文本与工具结果属于对话正文，仍上传成对象；它们不是用户文件。
 
 ## 配置
 

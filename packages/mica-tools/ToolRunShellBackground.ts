@@ -160,18 +160,6 @@ export function markBackgroundTaskSpawnFailed(id: string, message: string): void
   });
 }
 
-export function markBackgroundTaskExited(id: string, code: number | null, signal: NodeJS.Signals | null): void {
-  const meta = loadBackgroundTask(id);
-  if (!meta) return;
-  writeTaskMeta({
-    ...meta,
-    status: meta.status === 'killed' ? 'killed' : 'finished',
-    finished_at: new Date().toISOString(),
-    exit_code: code,
-    signal,
-  });
-}
-
 export function markBackgroundTaskOutputLimitExceeded(meta: BackgroundTaskMeta): void {
   writeTaskMeta({
     ...meta,

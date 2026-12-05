@@ -3,7 +3,6 @@ import {
   chmodSync,
   mkdirSync,
   mkdtempSync,
-  readFileSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -592,21 +591,6 @@ export function readHostFingerprint(ctx: RemoteContext, host: SshHost): string |
     return null;
   }
 }
-
-/** 强制重新信任：删掉 known_hosts 里这台机器的条目（换机器/重装系统后用）。 */
-export function forgetHostKey(ctx: RemoteContext, host: SshHost): void {
-  const file = knownHostsPath(ctx.dataDir);
-  const entry = host.port === 22 ? host.host : `[${host.host}]:${host.port}`;
-  try {
-    const lines = readFileSync(file, 'utf8').split('\n');
-    const kept = lines.filter((line) => line && !line.startsWith(`${entry} `) && !line.split(' ')[0].includes(entry));
-    writeFileSync(file, kept.join('\n'), 'utf8');
-  } catch {
-    // 文件不存在就是没有条目要删
-  }
-  closeControlMaster(ctx, host);
-}
-
 /** 面板「测试连接」用：一条不依赖远端环境的命令。 */
 export async function testConnection(
   ctx: RemoteContext,

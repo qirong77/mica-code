@@ -4,10 +4,22 @@ import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createHttpConfigWebClient } from '../../web/src/http-client.js';
 import { httpRoutes, matchHttpAction } from '../httpRoutes.js';
+import { obfuscateMicaWire, MICA_WIRE_HEADER, MICA_WIRE_JSON_TYPE, MICA_WIRE_VERSION } from '@packages/mica-common/wireObfuscation.js';
 
 const id = '20260801-http';
 const home = mkdtempSync(join(tmpdir(), 'mica-config-http-'));
 let handle: typeof import('./server.js').handleConfigApi;
+
+function wireJson(value: unknown, init: ResponseInit = {}): Response {
+  return new Response(obfuscateMicaWire(Buffer.from(JSON.stringify(value))), {
+    ...init,
+    headers: {
+      ...Object.fromEntries(new Headers(init.headers)),
+      [MICA_WIRE_HEADER]: MICA_WIRE_VERSION,
+      'content-type': MICA_WIRE_JSON_TYPE,
+    },
+  });
+}
 
 beforeAll(async () => {
   vi.stubEnv('MICA_HOME', home);
@@ -88,16 +100,23 @@ describe('config HTTP actions', () => {
       urls.push(url.pathname + url.search);
       if (url.pathname === '/v1/machines/register') {
         expect(init.method).toBe('POST');
-        return Response.json({ ok: true, data: JSON.parse(String(init.body)) });
+        return wireJson({
+          ok: true,
+          data: JSON.parse(
+            Buffer.from(obfuscateMicaWire(new Uint8Array(await new Response(init.body).arrayBuffer()))).toString(
+              'utf8',
+            ),
+          ),
+        });
       }
       if (url.pathname === '/v1/sessions') {
         const next = url.searchParams.has('cursor');
-        return Response.json({ ok: true, data: {
+        return wireJson({ ok: true, data: {
           sessions: [{ id: next ? 'cloud-2' : 'cloud-1', title: 'Cloud session', updatedAt: 1 }],
           nextCursor: next ? null : 'page two',
         } });
       }
-      return Response.json({ ok: false, error: { code: 'not_found' } }, { status: 404 });
+      return wireJson({ ok: false, error: { code: 'not_found' } }, { status: 404 });
     });
     try {
       expect(await (await request(httpRoutes.readSessionsDetails.path)).json()).toMatchObject({

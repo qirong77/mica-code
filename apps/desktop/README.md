@@ -97,7 +97,6 @@ npm run start:web -- --host 127.0.0.1 --port 8787 --no-share
 | `src/renderer/`                   | 页面、HTTP/SSE transport 与视图状态                          |
 | `../../packages/mica-web-shared/` | 跨宿主的地址、主题、状态、展示和用量纯逻辑                   |
 | `../../packages/mica-config-ui/`  | 配置页及 Arco 共享控件                                       |
-| `../../packages/mica-editor/`     | 隔离的 Lexical Markdown 编辑器                               |
 | `../../plugins/`                  | 清单驱动的产品能力及其桌面模块                               |
 
 对话宿主使用 CLI 的 `mica app-server`，通过 stdio 交换 Codex v2 风格协议子集；浏览器页面使用 HTTP/SSE 访问 Web 运行时。两个接口的用途与支持范围见 [Headless 设计](../../docs/headless-design.md) 与 [客户端接入](../../docs/multica-runtime.md)。
@@ -114,7 +113,7 @@ npm run start:web -- --host 127.0.0.1 --port 8787 --no-share
 
 整页可用 `desktop.page.route` 注册 `/plugins/<id>/<route>`，只读数据模块用 `web: true` 与随包 `web.ts` 注册 `GET /plugins/<id>/api/<query>`；两者均复用主端口和访问守卫，不启动聊天会话或额外服务。分享 cookie 不开放该私有命名空间。
 
-文件视图的 Markdown 与配置页 Role/Skill 共用同一份编辑器能力：它运行在 sandbox iframe 中，第三方依赖首次从 CDN 加载，说明见 [mica-editor](../../packages/mica-editor/README.md)。
+文件视图与配置页 Role/Skill 的编辑都用应用自带的 monaco：`.md` 走 markdown 语言、Role/Skill 正文同理，主题色由 `monaco-runtime.js` 按当前主题镜像。
 
 会话压缩由 [Session Compact](../../plugins/session-compact/README.md) 提供。快速压缩聚合较早工具过程并移除思考/媒体载荷，保留用户和助手正文；模型压缩保存摘要加最近几轮，界面同步显示当前持久化记录。切换服务商/模型后，插件在下一次发送前快速压缩；没有按占用阈值或空闲时间自动生成摘要的设置。
 

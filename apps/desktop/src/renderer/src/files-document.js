@@ -64,80 +64,6 @@ export function editorOptionsForTab(tab) {
   return { readOnly: Boolean(tab && tab.readOnly) }
 }
 
-/**
- * 哪些文件默认交给 Markdown 编辑器。
- *
- * 只认 `.md` / `.markdown`：`.mdx` 里是 JSX，Markdown 往返表达不了，按普通文本开更安全。
- */
-const MARKDOWN_EXTENSIONS = ['md', 'markdown']
-
-export function isMarkdownFile(path) {
-  const name = String(path ?? '')
-    .replaceAll('\\', '/')
-    .split('/')
-    .filter(Boolean)
-    .at(-1)
-  if (!name || !name.includes('.')) return false
-  return MARKDOWN_EXTENSIONS.includes(name.split('.').at(-1).toLowerCase())
-}
-
-/**
- * 这个页签当前用哪一套编辑界面。
- *
- * `markdown` 是共享 Lexical 编辑器的 Markdown 模式，`source` 是 monaco 纯文本。
- * 没有 `markdown` 标记的页签（普通文件、虚拟文档）永远走源码，与以前完全一致。
- */
-export function editorSurface(tab) {
-  return tab && tab.markdown ? 'markdown' : 'source'
-}
-
-/**
- * 新旧文本之间真正变化的那一段：公共前缀之后的 `[start, end)` 换成 `text`。
- *
- * Markdown 编辑器每敲一个字都会把整篇正文交回来。整篇 `setValue` 会让 monaco 丢掉撤销栈、
- * 并对整篇重新分词（大文档每敲一个字都卡一次）；只替换变化的那一段，撤销、分词和视口都
- * 保持增量。相同文本返回 null。
- */
-export function planTextReplacement(previous, next) {
-  if (previous === next) return null
-  const shorter = Math.min(previous.length, next.length)
-  let start = 0
-  while (start < shorter && previous[start] === next[start]) start += 1
-  let tail = 0
-  while (tail < shorter - start && previous[previous.length - 1 - tail] === next[next.length - 1 - tail])
-    tail += 1
-  return { start, end: previous.length - tail, text: next.slice(start, next.length - tail) }
-}
-
-/**
- * 把整段文本写回 monaco 模型，只动变化的那一段。
- *
- * 先按 model 的换行符归一化：Monaco 写入时也会这样做，提前对齐才能识别没有变化的 flush，
- * 避免 CRLF 文件保存后又被同一份 LF Markdown 标成 dirty。
- */
-export function writeModelText(model, next) {
-  const previous = model.getValue()
-  if (previous === next) return false
-  const eol = model.getEOL()
-  const normalized = eol === '\n' ? next.replace(/\r\n|\r/g, eol) : next.replace(/\r\n|\r|\n/g, eol)
-  const change = planTextReplacement(previous, normalized)
-  if (!change) return false
-  const from = model.getPositionAt(change.start)
-  const to = model.getPositionAt(change.end)
-  model.applyEdits([
-    {
-      range: {
-        startLineNumber: from.lineNumber,
-        startColumn: from.column,
-        endLineNumber: to.lineNumber,
-        endColumn: to.column
-      },
-      text: change.text
-    }
-  ])
-  return true
-}
-
 /** 文档操作按发起顺序执行；一次失败不阻塞后续的保存、切换或关闭。 */
 export function createDocumentTaskQueue() {
   let tail = Promise.resolve()
@@ -149,16 +75,15 @@ export function createDocumentTaskQueue() {
 }
 
 /**
- * 保存绑定到发起时的 model。先加锁、取得最新 Markdown，再检查版本是否需要写盘。
+ * 保存绑定到发起时的 model。先加锁，再检查版本是否需要写盘。
  * findTab / updateTab 必须按 model 身份查找，不能把等待期间产生的新页签或 dirty 状态覆盖掉。
  */
-export async function saveDocumentTab({ tab, findTab, updateTab, synchronize, write }) {
+export async function saveDocumentTab({ tab, findTab, updateTab, write }) {
   const current = findTab(tab)
   if (!current?.model || current.readOnly || current.loading || current.saving) return null
   const model = current.model
   updateTab(current, { saving: true })
   try {
-    await synchronize(current)
     const latest = findTab(current)
     if (!latest) return null
     const content = model.getValue()

@@ -129,14 +129,6 @@ export function toolOutput(tool) {
   }
   return { lines, capped }
 }
-
-/** 超过一分钟换成「m s」：工具行与状态行都用它显示耗时。 */
-export function formatDuration(ms) {
-  if (!Number.isFinite(ms) || ms < 1000) return ''
-  if (ms < 60_000) return `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)}s`
-  return `${Math.floor(ms / 60_000)}m ${Math.floor((ms % 60_000) / 1000)}s`
-}
-
 /**
  * 一次工具调用已经花掉的时间。
  *

@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { acquireProcessLock } from '@packages/mica-common/processLock.js';
@@ -96,12 +96,4 @@ function mutateSecrets(dataDir: string, mutate: (values: Record<string, string>)
   } finally {
     release();
   }
-}
-
-/** 口令真正落在哪儿（面板上如实告诉用户：本机明文、0600，不进钥匙串）。 */
-export function secretsLocation(dataDir: string): string {
-  const file = secretsFile(dataDir);
-  return existsSync(file)
-    ? `${file}（本机 0600 明文文件，不进钥匙串）`
-    : `${file}（本机 0600 明文文件，尚未写入）`;
 }

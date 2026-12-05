@@ -4,7 +4,7 @@ import { PageFrame } from '../components/PageFrame.js';
 import { Alert, Button, Empty, SaveStatus } from '../components/Ui.js';
 import { CapabilityList, CapabilityParameters, type CapabilityItem } from '../components/CapabilityList.js';
 import { PromptControlsPanel } from '../components/PromptControlsPanel.js';
-import { JsonEditor } from '../components/JsonEditor.js';
+import { TextEditor } from '../components/TextEditor.js';
 import { applyGroupEnabled, capabilityToggleNames } from '../capabilityGroups.js';
 import { Modal } from '../components/Modal.js';
 import { readCapabilityDefaults, writeCapabilityDefaults, readPromptControls, writePromptControls } from '../api.js';
@@ -386,7 +386,7 @@ export function CapabilitiesPage({ runtime }: { runtime?: ConfigWebCapabilitiesR
               <CapabilityParameters parameters={detail.parameters} />
               {detail.inputSchema ? (
                 <div className="editor-host capability-schema-host">
-                  <JsonEditor
+                  <TextEditor
                     language="json"
                     value={JSON.stringify(detail.inputSchema, null, 2)}
                     readOnly

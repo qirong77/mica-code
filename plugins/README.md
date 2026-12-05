@@ -9,7 +9,7 @@
 
 `browser-cookie-sync` 通过随包 Chrome 扩展与本机口令服务自动双向同步 cookie，不读取 Chrome 数据库；安装说明与安全边界见 [Browser Cookie Sync](browser-cookie-sync/README.md)。
 
-**[mica-server](mica-server/README.md)** 只有 `serverUrl`、`machineName` 和「不上传图片与文件」（`skipMediaUpload`）三项设置，不配置或发送 token。填写服务地址和本机名称后，可以点「连接」登记设备并确认名称可用。设备通过 `POST /v1/machines/register` 登记，名称由服务端保证唯一，重名时换个名称再试。设备登记不是认证，只适用于可信网络；不要把无鉴权服务暴露到公网。插件不执行远程会话，也不复制、合并或同步会话快照；关掉上传只让图片不出本机（云端保留占位），不改存储位置。
+**[mica-server](mica-server/README.md)** 只有 `serverUrl`、`machineName` 两项设置，不配置或发送 token。填写服务地址和本机名称后，可以点「连接」登记设备并确认名称可用。设备通过 `POST /v1/machines/register` 登记，名称由服务端保证唯一，重名时换个名称再试。设备登记不是认证，只适用于可信网络；不要把无鉴权服务暴露到公网。插件不执行远程会话，也不复制、合并或同步会话快照；图片与上传附件只保存在本机，服务端只存对话和引用占位。
 
 没有服务器配置时，宿主使用 `$MICA_HOME/session.sqlite3`；配置非空地址后，会话、用量和插件会话状态由 Session Service 的 SQLite 承载。启动装载配置时服务不可用会改选本地 SQLite 并警告云端会话不可见，插件配置保留供下次启动重试；运行中的会话不会中途切换后端。
 
@@ -671,7 +671,10 @@ macOS 使用非激活式浮窗，唤出搜索时只接收键盘输入，不连�
 普通启动器仍按需加载；`shortcutSetting: "设置键"` 让全局快捷键跟随本插件设置，修改即时撤旧注册新，
 空值或冲突显示为错误。插件前端通过 `api.launcher.request(action, input)` 调后端；
 `status()` 读取快捷键注册状态，`retry()` 重试注册，`openPath(path)` 让外壳新开一扇**编辑器窗口**
-（`?editor=<路径>`，主窗口不动；同一条路径只留一扇），`configure()` 打开本插件设置，`close()` 收起浮窗。后端模块、界面模块和清单
+（`?editor=<路径>`，主窗口不动；同一条路径只留一扇），`configure()` 打开本插件设置，`close()` 收起浮窗。
+`drag(active)` 开始 / 结束一次**拖窗**：页内按下并走开几像素后 `drag(true)`、松手 `drag(false)`，窗口由外壳
+按系统光标跟手（窗口跟着光标走时页面里的鼠标坐标反而不变，拖动本身在页面里算不出来）；浏览器宿主里它是 `null`。
+后端模块、界面模块和清单
 按目录发现，宿主不登记具体插件的业务代码。与 `desktop.jsx` 一样，运行时安装的用户插件
 不支持这一构建期入口。
 

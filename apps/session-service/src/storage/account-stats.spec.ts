@@ -71,4 +71,33 @@ describe('account stats projection', () => {
       db.close();
     }
   });
+
+  it('returns selected days for session rows but keeps compact full-history activity', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'mica-account-stats-range-'));
+    roots.push(root);
+    const db = await openUserDatabase(root, 'user-1');
+    try {
+      db.sessions.createSession({ id: 'session-1', title: 'Range' });
+      for (const day of [1, 3]) {
+        db.sessions.recordAccountUsage('session-1', {
+          idempotencyKey: `usage-${day}`,
+          model: 'model-a',
+          inputTokens: day * 10,
+          outputTokens: day,
+          createdAt: new Date(2026, 11, day, 10).getTime(),
+        });
+      }
+
+      const stats = db.sessions.accountStats({ from: '2026-12-03', to: '2026-12-03' });
+      expect(stats.sessions).toHaveLength(1);
+      expect(stats.sessions[0]?.days.map((row) => row.day)).toEqual(['2026-12-03']);
+      expect(stats.sessions[0]).toMatchObject({ requests: 1, inputTokens: 30, outputTokens: 3 });
+      expect(stats.activity).toEqual([
+        { day: '2026-12-01', sessions: 1, requests: 1, turns: 0, tokens: 11 },
+        { day: '2026-12-03', sessions: 1, requests: 1, turns: 0, tokens: 33 },
+      ]);
+    } finally {
+      db.close();
+    }
+  });
 });

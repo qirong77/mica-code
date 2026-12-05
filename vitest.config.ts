@@ -39,8 +39,8 @@ const ALL_TESTS = [
 ];
 
 /**
- * Tests that spawn real child processes (`mica app-server`, `mica exec`, PTY
- * helpers). They are the slow part of the suite — several hundred real process
+ * Tests that spawn real child processes (`mica app-server`, `mica exec`).
+ * They are the slow part of the suite — several hundred real process
  * boots — and they fight each other for CPU, so they get their own serial
  * project instead of sharing a pool with the in-process unit tests.
  *
@@ -50,10 +50,6 @@ const ALL_TESTS = [
  */
 const PROCESS_TESTS = [
   'apps/**/*.flows.test.ts',
-  'packages/mica-pty/**/*.test.ts',
-  'packages/mica-builtin-commands/**/*.pty.test.ts',
-  // 插件自己的 E2E 同样要真起 `dist/mica`，不能进并行的 unit 池。
-  'plugins/**/*.pty.test.ts',
 ];
 
 export default defineConfig({
@@ -74,7 +70,7 @@ export default defineConfig({
     environment: 'node',
     globalSetup: ['./test/globalSetup.ts'],
     setupFiles: ['./test/setup.ts'],
-    exclude: ['**/node_modules/**', '**/dist/**', 'temp/**', 'packages/mica-editor/runtime/**'],
+    exclude: ['**/node_modules/**', '**/dist/**', 'temp/**'],
     // Vitest 默认 5s 是给纯内存单测留的预算，这套测试不是：unit 里有真实 git 仓库和
     // 文件 I/O，process 里的 PTY 用例自身就按 20s 等待。机器一忙（多个 worker + 开发者
     // 自己的进程）5s 就会随机打挂与代码无关的用例，所以显式给出预算而不是沿用默认值。
@@ -86,7 +82,7 @@ export default defineConfig({
         test: {
           name: 'unit',
           include: ALL_TESTS,
-          exclude: ['**/node_modules/**', '**/dist/**', 'temp/**', 'packages/mica-editor/runtime/**', ...PROCESS_TESTS],
+          exclude: ['**/node_modules/**', '**/dist/**', 'temp/**', ...PROCESS_TESTS],
           fileParallelism: true,
           // 8 核上 7 个 worker 会把「首个用例加载整个模块图」和 git 子进程压到 5s
           // 默认超时之外（实测 6 个 worker 有 7 个用例超时）。4 个 worker 是这台机器的

@@ -23,7 +23,13 @@ export async function openUserDatabase(dataRoot: string, userId: string): Promis
   const path = join(await directory(dataRoot, ['users', userId], true), 'session.sqlite3');
   const sqlite = new Database(path, { create: true, strict: true });
   try {
-    sqlite.exec('PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL;');
+    // WAL 自动折回按页算：默认 1000 页（4MB）在 3.6G 的库上会让某一次提交独自承担整段
+    // 折回的 fsync（线上 checkpoint 的 p95 就是被它拉长的）。放到 2000 页、并把 WAL 上限
+    // 钉在 32MB：单次折回的工作量有上限，也不会让 WAL 无限长。
+    sqlite.exec(
+      'PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL;' +
+        ' PRAGMA wal_autocheckpoint=2000; PRAGMA journal_size_limit=33554432;',
+    );
     applyMigrations(sqlite);
     return {
       userId,

@@ -1,4 +1,7 @@
 import { createHash } from 'node:crypto';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { AssistantMessage, Message } from '@earendil-works/pi-ai';
 import type { AgentUsageRecord } from '@packages/mica-agent/index.js';
 import { PI_MESSAGE_FORMAT } from '@packages/mica-common/messageFormat.js';
@@ -198,11 +201,12 @@ describe('cloud session codec', () => {
         generationOutputTokens: 4,
       },
     ]);
-    expect(put).toHaveBeenCalledExactlyOnceWith(Buffer.from([0, 255, 1, 128]));
+    expect(put).not.toHaveBeenCalled();
     expect(bundle.messages.flatMap((message) => message.parts)).toContainEqual({
       partType: 'image',
-      objectHash: expect.any(String),
+      inlinePayload: '',
       mimeType: 'image/png',
+      metadata: { localOnly: true, byteSize: 4 },
       compressible: true,
     });
     const restored = await decodeCloudSession(serviceDetail(bundle), get);
@@ -217,21 +221,36 @@ describe('cloud session codec', () => {
       originMachineId: 'machine-id',
       titleSource: 'manual',
     });
-    expect(restored.snapshot.messages).toEqual(messages);
-    expect(restored.snapshot.conversationMessages).toEqual(source.snapshot.conversationMessages);
+    expect(restored.snapshot.messages).toEqual([
+      messages[0],
+      {
+        role: 'user',
+        timestamp: 1000,
+        content: [
+          { type: 'text', text: 'question' },
+          { type: 'text', text: '[图片仅保留在本机]' },
+        ],
+      },
+      messages[2],
+      messages[3],
+    ]);
+    expect(restored.snapshot.conversationMessages).toEqual([
+      { role: 'user', content: 'question[图片仅保留在本机]', displayContent: 'visible question', sentAt: 990 },
+      ...source.snapshot.conversationMessages.slice(1),
+    ]);
     for (const field of ['lastUsage', 'usageHistory', 'pluginState', 'pluginSessionSettings', 'turnTimings'] as const) {
       expect(restored.snapshot[field]).toEqual(source.snapshot[field]);
     }
     expect(restored.snapshot.systemPrompt).toBe(source.snapshot.systemPrompt);
   });
 
-  it('keeps media local when uploads are off: one placeholder part, no object, and the message survives', async () => {
+  it('keeps image bytes local: one placeholder part, no object, and the message survives', async () => {
     const { put, get } = objects();
     const messages: Message[] = [
       { role: 'user', timestamp: 1000, content: [image] },
       assistant([{ type: 'text', text: 'answer' }]),
     ];
-    const bundle = await encodeCloudSession(session(messages), put, { uploadMedia: false });
+    const bundle = await encodeCloudSession(session(messages), put);
     expect(put).not.toHaveBeenCalled();
     expect(bundle.messages[0]?.parts).toEqual([
       {
@@ -247,8 +266,65 @@ describe('cloud session codec', () => {
     expect(restored.snapshot.messages).toHaveLength(2);
     expect(restored.snapshot.messages[0]).toMatchObject({
       role: 'user',
-      content: [{ type: 'text', text: '[图片未上传]' }],
+      content: [{ type: 'text', text: '[图片仅保留在本机]' }],
     });
+  });
+
+  it('restores a migrated local-only image from the guarded Mica images directory', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'mica-cloud-local-image-'));
+    const previousHome = process.env.MICA_HOME;
+    try {
+      mkdirSync(join(home, 'images'));
+      writeFileSync(join(home, 'images', 'cloud.png'), Buffer.from(image.data, 'base64'));
+      process.env.MICA_HOME = home;
+      const bundle = await encodeCloudSession(session([{ role: 'user', timestamp: 1000, content: [image] }]), async () => {
+        throw new Error('image upload must not run');
+      });
+      bundle.messages[0]!.parts[0] = {
+        ...bundle.messages[0]!.parts[0]!,
+        metadata: {
+          localOnly: true,
+          localPath: '~/.mica/images/cloud.png',
+          byteSize: 4,
+        },
+      };
+      const restored = await decodeCloudSession(serviceDetail(bundle), async () => {
+        throw new Error('migrated image must not read an object');
+      });
+      expect(restored.snapshot.messages[0]).toMatchObject({
+        role: 'user',
+        content: [image],
+      });
+      const history = await decodeCloudSession(serviceDetail(bundle), async () => {
+        throw new Error('migrated image must not read an object');
+      }, { historyOnly: true });
+      expect(history.snapshot.conversationMessages).toContainEqual(
+        expect.objectContaining({
+          role: 'user',
+          content: '[图片](~/.mica/images/cloud.png)',
+        }),
+      );
+      writeFileSync(join(home, 'secret.png'), Buffer.from(image.data, 'base64'));
+      bundle.messages[0]!.parts[0] = {
+        ...bundle.messages[0]!.parts[0]!,
+        metadata: {
+          localOnly: true,
+          localPath: '~/.mica/secret.png',
+          byteSize: 4,
+        },
+      };
+      const rejected = await decodeCloudSession(serviceDetail(bundle), async () => {
+        throw new Error('migrated image must not read an object');
+      });
+      expect(rejected.snapshot.messages[0]).toMatchObject({
+        role: 'user',
+        content: [{ type: 'text', text: '[图片仅保留在本机]' }],
+      });
+    } finally {
+      if (previousHome === undefined) delete process.env.MICA_HOME;
+      else process.env.MICA_HOME = previousHome;
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 
   it('uses a UTF-8 threshold and uploads oversized content and oversized signatures without leaking them into metadata', async () => {
@@ -341,11 +417,18 @@ describe('cloud session codec', () => {
     stored.clear();
     const restored = await decodeCloudSession(detail, get);
     expect(restored.snapshot.messages).toEqual([
-      { role: 'user', timestamp: 1000, content: [{ type: 'text', text: 'keep user' }] },
+      {
+        role: 'user',
+        timestamp: 1000,
+        content: [
+          { type: 'text', text: 'keep user' },
+          { type: 'text', text: '[图片仅保留在本机]' },
+        ],
+      },
       assistant([{ type: 'text', text: 'keep answer' }]),
     ]);
     expect(restored.snapshot.conversationMessages).toEqual([
-      { role: 'user', content: 'keep user', sentAt: 1000 },
+      { role: 'user', content: 'keep user[图片仅保留在本机]', sentAt: 1000 },
       { role: 'assistant', content: 'keep answer', finishedAt: 1112 },
     ]);
     expect(restored.snapshot.usageHistory).toEqual([receipt]);
@@ -386,7 +469,13 @@ describe('cloud session codec', () => {
       turnState: 'running',
       snapshot: {
         activeThinking: source.snapshot.activeThinking,
-        activeTurn: source.snapshot.activeTurn,
+        activeTurn: {
+          committed: false,
+          input: [
+            { type: 'text', text: 'not model history' },
+            { type: 'text', text: '[图片仅保留在本机]' },
+          ],
+        },
         messages: [],
         conversationMessages: [],
       },

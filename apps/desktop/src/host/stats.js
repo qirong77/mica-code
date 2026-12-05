@@ -1,6 +1,7 @@
 import { app, ipcMain } from 'electron'
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, readFileSync, writeFileSync } from 'fs'
+import { readFileSync } from 'fs'
+import { mkdir, rename, writeFile } from 'fs/promises'
 import { dirname, join } from 'path'
 import { isChatSessionRunning } from './chat'
 import { createGroup, deleteGroup, emptyProjects, moveGroup, renameGroup } from './session-projects'
@@ -326,13 +327,15 @@ async function searchSessions({ query, sinceMs, limit } = {}) {
   const cloud = cloudSessionsEnabled()
   if (cloud) {
     // 云端模式下搜索必须下沉到服务端：以前是逐条拉快照再筛，2500+ 会话时等于不可用。
-    const { results, truncated } = await cloudSessionClient().search(query, max)
+    // `partial` = 1–2 个字符的短词搜索没扫完整个库（服务端预算封顶），对界面来说与
+    // `truncated` 是同一件事：只覆盖了最近的一部分，要如实告诉用户。
+    const { results, truncated, partial } = await cloudSessionClient().search(query, max)
     const hits = []
     for (const hit of results) {
       const snippet = extractSnippet(hit.snippet, tokens)
       if (snippet) hits.push({ id: hit.id, snippet, textTruncated: false })
     }
-    return { results: hits, scanned: results.length, truncated }
+    return { results: hits, scanned: results.length, truncated: truncated || !!partial }
   }
   const candidates = localStats.list().filter((row) => !since || row.updatedAtMs >= since)
 
@@ -436,72 +439,121 @@ function refreshCloudSessionList() {
   return sessionListRefresh
 }
 
-const cloudStatsCachePath = () => join(app.getPath('userData'), 'cloud-stats-cache.json')
+const cloudStatsCachePath = () => join(app.getPath('userData'), 'cloud-stats-v2.json')
 let cloudStatsCacheLoaded = false
 let cloudStatsCache = null
-let cloudStatsRefresh = null
+const cloudStatsRefresh = new Map()
+
+function statsRangeOptions(options = {}) {
+  const day = (value) => {
+    if (value === undefined || value === null || value === '') return undefined
+    if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value))
+      throw new Error('统计日期必须是 YYYY-MM-DD')
+    return value
+  }
+  const from = day(options.from)
+  const to = day(options.to)
+  if (from && to && from > to) throw new Error('统计开始日期不能晚于结束日期')
+  return { ...(from ? { from } : {}), ...(to ? { to } : {}) }
+}
+
+function statsRangeKey(options) {
+  return `${options.from ?? ''}:${options.to ?? ''}`
+}
 
 function readCloudStatsCache() {
   if (cloudStatsCacheLoaded) return cloudStatsCache
   cloudStatsCacheLoaded = true
   try {
     const parsed = JSON.parse(readFileSync(cloudStatsCachePath(), 'utf8'))
-    cloudStatsCache = parsed && Array.isArray(parsed.sessions) ? parsed : null
+    cloudStatsCache =
+      parsed?.version === 2 &&
+      parsed.ranges &&
+      typeof parsed.ranges === 'object' &&
+      !Array.isArray(parsed.ranges)
+        ? parsed
+        : { version: 2, ranges: {} }
   } catch {
-    cloudStatsCache = null
+    cloudStatsCache = { version: 2, ranges: {} }
   }
   return cloudStatsCache
 }
 
-function writeCloudStatsCache(value) {
-  cloudStatsCache = value
-  cloudStatsCacheLoaded = true
+function readCloudStatsRange(options) {
+  const entry = readCloudStatsCache().ranges[statsRangeKey(options)]
+  return entry && Array.isArray(entry.sessions) ? entry : null
+}
+
+async function writeCloudStatsRange(options, value) {
+  const cache = readCloudStatsCache()
+  cache.ranges[statsRangeKey(options)] = { ...value, cachedAt: Date.now() }
+  const entries = Object.entries(cache.ranges).sort(
+    ([, left], [, right]) => Number(right.cachedAt) - Number(left.cachedAt)
+  )
+  cache.ranges = Object.fromEntries(entries.slice(0, 16))
+  const target = cloudStatsCachePath()
+  const temporary = `${target}.${process.pid}.${randomUUID()}.tmp`
   try {
-    mkdirSync(dirname(cloudStatsCachePath()), { recursive: true })
-    writeFileSync(cloudStatsCachePath(), JSON.stringify(value))
+    await mkdir(dirname(target), { recursive: true })
+    await writeFile(temporary, JSON.stringify(cache), { mode: 0o600 })
+    await rename(temporary, target)
   } catch {
     // A read-only cache directory must not prevent the live response from rendering.
   }
 }
 
-function refreshCloudStats() {
-  if (cloudStatsRefresh) return cloudStatsRefresh
-  cloudStatsRefresh = cloudSessionClient()
-    .stats()
+function refreshCloudStats(options = {}) {
+  const range = statsRangeOptions(options)
+  const key = statsRangeKey(range)
+  const pending = cloudStatsRefresh.get(key)
+  if (pending) return pending
+  const request = cloudSessionClient()
+    .stats(range)
     .then((value) => {
       if (!value || !Array.isArray(value.sessions)) throw new Error('云统计服务返回无效响应')
-      const previous = cloudStatsCache
-      const next = { sessions: value.sessions, scannedAt: Number(value.scannedAt) || Date.now() }
-      writeCloudStatsCache(next)
-      if (!previous || JSON.stringify(previous.sessions) !== JSON.stringify(next.sessions))
+      const previous = readCloudStatsRange(range)
+      const next = {
+        sessions: value.sessions,
+        activity: Array.isArray(value.activity) ? value.activity : [],
+        scannedAt: Number(value.scannedAt) || Date.now()
+      }
+      if (
+        !previous ||
+        JSON.stringify(previous.sessions) !== JSON.stringify(next.sessions) ||
+        JSON.stringify(previous.activity ?? []) !== JSON.stringify(next.activity)
+      )
         broadcastStats('stats:changed', { reason: 'stats' })
+      void writeCloudStatsRange(range, next)
       return next
     })
     .finally(() => {
-      cloudStatsRefresh = null
+      if (cloudStatsRefresh.get(key) === request) cloudStatsRefresh.delete(key)
     })
-  return cloudStatsRefresh
+  cloudStatsRefresh.set(key, request)
+  return request
 }
 
 export function registerStatsIpc() {
   ipcMain.handle('stats:search-sessions', (_event, payload = {}) => searchSessions(payload))
-  ipcMain.handle('stats:read', async () => {
+  ipcMain.handle('stats:read', async (_event, options = {}) => {
     if (cloudSessionsEnabled()) {
+      const range = statsRangeOptions(options)
       // The service aggregates inside SQLite and returns compact session × day rows.
       // Pulling every raw usage receipt here used to require hundreds of sequential
       // HTTP pages and kept the settings/chat IPC path busy for minutes.
-      const cached = readCloudStatsCache()
+      const cached = readCloudStatsRange(range)
       if (cached) {
-        void refreshCloudStats().catch(() => {})
+        void refreshCloudStats(range).catch(() => {})
         return {
           ...cached,
           progress: { building: false, done: cached.sessions.length, total: cached.sessions.length }
         }
       }
-      const stats = await refreshCloudStats()
+      const stats = await refreshCloudStats(range)
       const sessions = stats.sessions
       return {
         sessions,
+        activity: stats.activity,
         progress: { building: false, done: sessions.length, total: sessions.length },
         scannedAt: Number(stats?.scannedAt) || Date.now()
       }
@@ -513,12 +565,6 @@ export function registerStatsIpc() {
       scannedAt: Date.now()
     }
   })
-  if (cloudSessionsEnabled()) {
-    const timer = setTimeout(() => {
-      void refreshCloudStats().catch(() => {})
-    }, 5_000)
-    timer.unref?.()
-  }
   ipcMain.handle('stats:session-detail', async (_event, { sessionId } = {}) => {
     const cloud = cloudSessionsEnabled()
     const raw = cloud

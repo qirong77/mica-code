@@ -2,7 +2,6 @@ import { execSync } from 'node:child_process';
 import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { chmodSpawnHelpers, stageNodePty } from './stage-node-pty.mjs';
 
 const outFile = process.env.MICA_BUILD_OUTFILE ?? join('dist', process.env.MICA_BUILD_NAME ?? 'mica');
 if (!existsSync(outFile)) {
@@ -24,20 +23,9 @@ try {
   copyFileSync(outFile, packagedBinary);
   chmodSync(packagedBinary, 0o755);
 
-  // 复制 node-pty 运行时，让程序化 PTY 会话不依赖用户机器上的 node_modules。
-  // 旧版残留（如 sharp 时代的整个 node_modules）只清理 sharp，不再删 node-pty。
-  const legacySharp = join(packageDir, 'node_modules', 'sharp');
-  if (existsSync(legacySharp)) rmSync(legacySharp, { recursive: true, force: true });
-  try {
-    const platform = process.platform === 'darwin' ? 'darwin' : process.platform === 'win32' ? 'win32' : 'linux';
-    const ptyRoot = join(packageDir, 'node_modules', 'node-pty');
-    stageNodePty({ dest: ptyRoot, platform, arch: process.arch });
-    chmodSpawnHelpers(ptyRoot, platform, process.arch);
-  } catch (error) {
-    console.log(
-      `Warning: node-pty staging skipped (${error instanceof Error ? error.message : String(error)}). 程序化 PTY 会话将不可用。`,
-    );
-  }
+  // 安装目录里只放二进制。旧版发布包曾在这里摊一份 node_modules（sharp、node-pty），
+  // 现在没有任何随包运行时依赖，残留整块删掉，免得下次升级还带着几十 MB 死重量。
+  rmSync(join(packageDir, 'node_modules'), { recursive: true, force: true });
 
   const launcher = join(binDir, binName);
   writeFileSync(
@@ -48,7 +36,6 @@ try {
   chmodSync(launcher, 0o755);
   console.log(`Installed launcher to: ${launcher}`);
   console.log(`Packaged binary: ${packagedBinary}`);
-  console.log(`node-pty runtime: ${join(packageDir, 'node_modules', 'node-pty')}`);
 
   if (process.env.MICA_NO_RC !== '1') {
     const rcFiles = [join(home, '.zshrc'), join(home, '.bashrc'), join(home, '.bash_profile'), join(home, '.profile')];

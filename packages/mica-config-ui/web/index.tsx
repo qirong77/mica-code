@@ -21,7 +21,7 @@ export type { ConfigWebEditor, ConfigWebEditorProps } from './editor.js';
  * 插件卡片要一段能编辑 markdown / JSON 的正文时用它：宿主注册的那份实现与设置页
  * 是同一个，主题、字体与光标行为都一致。
  */
-export { JsonEditor } from './components/JsonEditor.js';
+export { TextEditor } from './components/TextEditor.js';
 export type { ConfigWebSection } from '../src/shared/types.js';
 
 /**

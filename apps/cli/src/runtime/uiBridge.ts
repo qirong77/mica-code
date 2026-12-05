@@ -11,17 +11,6 @@ export function reportRuntimeError(error: unknown, title = '运行错误') {
   micaUi.messageBar.addMessage({ id: `error-${Date.now()}`, text: `${title}: ${message}` });
 }
 
-export function resetActiveTurnUI() {
-  micaUi.conversation.clearResponseText();
-  micaUi.conversation.clearPendingInput();
-  micaUi.panels.thinkingText.set('');
-  micaUi.panels.clearAgentTurnLogItems();
-  micaUi.panels.clearPluginUIs();
-  micaUi.messageBar.clearMessages();
-  micaUi.panels.status.idle();
-  micaUi.terminalInput.clearText();
-}
-
 export function syncModelDisplay(agent: AgentRuntime) {
   micaUi.panels.modelDisplay.name.set(agent.config.model);
   micaUi.panels.modelDisplay.effort.set(agent.config.provider.supportsEffort !== false ? agent.config.effort : 'none');

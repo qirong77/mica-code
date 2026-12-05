@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { JsonEditor } from '../components/JsonEditor.js';
+import { TextEditor } from '../components/TextEditor.js';
 import { PageFrame } from '../components/PageFrame.js';
 import { ProviderEditor } from '../components/ProviderEditor.js';
 import { Button, Input, Select } from '../components/ArcoSettings.js';
@@ -206,7 +206,7 @@ export function ConfigPage() {
         ) : jsonMode ? (
           <div className="config-page-body config-page-body-json">
             <div className="editor-host config-json-host">
-              <JsonEditor value={jsonText} language="json" onChange={applyJsonText} />
+              <TextEditor value={jsonText} language="json" onChange={applyJsonText} />
             </div>
           </div>
         ) : !draft ? null : (

@@ -51,7 +51,7 @@ export interface SessionRepository extends LifecycleRepository {
   createSession(input: Record<string, unknown> & MutationContext): Promise<SessionRecord>;
   listSessions(input: { cursor?: string; limit?: number }): Promise<SessionListResult | SessionRecord[]>;
   /** Compact account-wide stats projection; raw usage rows stay inside the service. */
-  statsOverview?(): Promise<unknown>;
+  statsOverview?(range?: { from?: string; to?: string }): Promise<unknown>;
   /** Lightweight session header for the desktop composer/context strip. */
   sessionMeta?(sessionId: string): Promise<Record<string, unknown>>;
   /** First-paint conversation rows; excludes provider context and usage ledgers. */
@@ -103,11 +103,6 @@ export interface StoredObject {
 export interface ObjectStore {
   put(data: Uint8Array, metadata?: { mimeType?: string; operationId?: string }): Promise<StoredObject>;
   get(hash: string): Promise<{ data: Uint8Array; mimeType?: string } | Uint8Array | null>;
-}
-
-export interface SessionServiceDependencies {
-  repository: SessionRepository;
-  objects: ObjectStore;
 }
 
 export class ServiceError extends Error {

@@ -230,12 +230,6 @@ function copyNative(text: string): void {
       return;
   }
 }
-
-/** @internal test-only */
-export function _resetLinuxCopyCache(): void {
-  linuxCopy = undefined;
-}
-
 /**
  * OSC command numbers
  */

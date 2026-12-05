@@ -22,10 +22,7 @@ type SessionServiceConfig = Readonly<
   (
     | { url: string; token: string; machineName?: never }
     | { url: string; machineName: string; token?: '' }
-  ) & {
-    /** 插件里打开了「不上传图片与文件」：云端只留占位，图片字节不出本机。 */
-    skipMediaUpload?: boolean;
-  }
+  )
 >;
 const LOCAL: SessionServiceConfig = Object.freeze({ url: '', token: '' });
 let startupConfig: SessionServiceConfig | undefined;
@@ -52,20 +49,16 @@ export function resolveSessionServiceConfig(): SessionServiceConfig {
   }
   // Unexpected corruption must not silently send the user to a different store.
   try {
-    const stored = JSON.parse(raw) as { serverUrl?: unknown; machineName?: unknown; skipMediaUpload?: unknown } | null;
+    const stored = JSON.parse(raw) as { serverUrl?: unknown; machineName?: unknown } | null;
     if (!stored || typeof stored !== 'object' || Array.isArray(stored)) throw new Error();
     if (stored.serverUrl !== undefined && typeof stored.serverUrl !== 'string') throw new Error();
     const url = stored.serverUrl?.trim() ?? '';
     if (!url) return LOCAL;
     if (stored.machineName !== undefined && typeof stored.machineName !== 'string') throw new Error();
-    // 开关只有 'true' / 'false' 两种合法取值（页面就是这么写的），其它值一律当配置坏了。
-    if (stored.skipMediaUpload !== undefined && stored.skipMediaUpload !== 'true' && stored.skipMediaUpload !== 'false')
-      throw new Error();
     // The plugin uses the registration protocol, not bearer authentication.
     return {
       url,
       machineName: stored.machineName?.trim() ?? '',
-      ...(stored.skipMediaUpload === 'true' ? { skipMediaUpload: true } : {}),
     };
   } catch {
     // Parsing errors can quote the source document, including the token.
@@ -124,16 +117,6 @@ export function sessionServiceFallbackMessage(fallback: SessionServiceLocalFallb
   ].join('\n');
 }
 
-/**
- * 云端模式下是否允许把图片字节写进会话服务的对象存储。
- *
- * 默认允许。插件里把「不上传图片与文件」打开后返回 false，编码器只写一条占位 part，
- * 图片留在本机；超过 INLINE_MAX_BYTES 的文本分片不受这个开关影响。
- */
-export function sessionMediaUploadsEnabled(): boolean {
-  return sessionServiceConfig().skipMediaUpload !== true;
-}
-
 /** Explicit client overrides must not borrow credentials from disk, either. */
 export function sessionServiceConnection(url?: string, token?: string): SessionServiceConfig {
   if (url !== undefined) return { url, token: token ?? '' };
@@ -153,7 +136,7 @@ export function sessionServiceAuthHeaders(config: SessionServiceConfig): Record<
 }
 
 function serviceTarget(config: SessionServiceConfig): string {
-  return JSON.stringify([config.url, config.machineName, config.skipMediaUpload === true]);
+  return JSON.stringify([config.url, config.machineName]);
 }
 
 /** Preserve host selection across env merges and abort child startup on changed plugin settings. */

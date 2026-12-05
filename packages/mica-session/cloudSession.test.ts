@@ -23,6 +23,20 @@ afterEach(() => {
 });
 
 describe('CloudSessionClient', () => {
+  it('retries a transient read failure without replaying writes', async () => {
+    let reads = 0;
+    const transport = vi.fn(async (url: URL) => {
+      if (url.pathname === '/v1/sessions/s') {
+        reads++;
+        if (reads === 1) throw new Error('socket reset');
+      }
+      return wireResponse({ ok: true, data: { id: 's' } });
+    });
+    const client = new CloudSessionClient('http://127.0.0.1:9877', '', transport as unknown as typeof fetch);
+    await expect(client.detail('s')).resolves.toEqual({ id: 's' });
+    expect(reads).toBe(2);
+  });
+
   it('uses a public HTTP mica-server URL without an authorization header', async () => {
     const home = mkdtempSync(join(tmpdir(), 'mica-session-service-'));
     homes.push(home);
@@ -75,7 +89,7 @@ describe('CloudSessionClient', () => {
       lease: vi.fn(async () => ({ id: 'lease', revision, usageCount })),
       release: vi.fn(async () => {}),
     };
-    const store = new CloudSessionStore(client as unknown as CloudSessionClient, 30_000, true);
+    const store = new CloudSessionStore(client as unknown as CloudSessionClient, 30_000);
     const load = async () => {
       const lease = (await store.acquire('s'))!;
       try {
@@ -158,7 +172,7 @@ describe('CloudSessionClient', () => {
     expect(client.delete).toHaveBeenLastCalledWith('draft', 1, 'lease-2');
   });
 
-  it('checkpoints a placeholder instead of uploading bytes when the store has media uploads off', async () => {
+  it('checkpoints an image placeholder instead of uploading bytes', async () => {
     const client = {
       create: vi.fn(async () => 1),
       lease: vi.fn(async () => 'lease-1'),
@@ -166,7 +180,7 @@ describe('CloudSessionClient', () => {
       checkpoint: vi.fn(async (_id: string, _body: unknown) => 2),
       release: vi.fn(async () => {}),
     };
-    const store = new CloudSessionStore(client as unknown as CloudSessionClient, 30_000, false);
+    const store = new CloudSessionStore(client as unknown as CloudSessionClient, 30_000);
     const lease = await store.acquire('draft', {
       version: 1,
       id: 'draft',

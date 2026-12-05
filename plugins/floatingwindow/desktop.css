@@ -23,7 +23,10 @@
 .floatingwindow-tabs-scroll {
   display: flex;
   min-width: 0;
-  flex: 1 1 auto;
+  /* 只占标签页本身那么宽：新建按钮紧跟在最后一个标签页后面，剩下那截空白归标签栏，
+     也就还是窗口的拖动区。 */
+  max-width: 100%;
+  flex: 0 1 auto;
   align-items: center;
   gap: 4px;
   overflow-x: auto;
@@ -93,8 +96,6 @@
   -webkit-app-region: drag;
 }
 .floatingwindow-toolbar > * { -webkit-app-region: no-drag; }
-.floatingwindow-toolbar .floatingwindow-drag { -webkit-app-region: drag; cursor: grab; }
-.floatingwindow-toolbar .floatingwindow-drag:active { cursor: grabbing; }
 .floatingwindow-address-wrap {
   position: relative;
   flex: 1 1 auto;

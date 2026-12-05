@@ -2,7 +2,7 @@ import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ArcoProvider } from '@mica-config-ui/web';
-import { Launcher, TabStrip, Welcome, cycleTab, faviconSources, iconToRemember, readTabs, resolveIcon, restorePlan, seedAfterPush, siteFavicon, suggestItems, tabCommand, tabLabel } from './desktop.jsx';
+import { Launcher, TabStrip, Welcome, beyondDragThreshold, cycleTab, faviconSources, iconToRemember, readTabs, resolveIcon, restorePlan, seedAfterPush, siteFavicon, suggestItems, tabCommand, tabLabel } from './desktop.jsx';
 import manifest from './plugin.json';
 
 beforeEach(() => vi.stubGlobal('React', React));
@@ -128,7 +128,8 @@ it('renders a starred toolbar action for the current site', () => {
   expect(html).toContain('aria-label="收藏"');
   expect(html).toContain('floatingwindow-address-wrap');
   expect(html).toContain('floatingwindow-address-favorite');
-  expect(html).toContain('aria-label="拖动窗口"');
+  // 拖窗口靠标签栏（按住标签就能拖），工具栏不再留一颗专门的拖动按钮。
+  expect(html).not.toContain('aria-label="拖动窗口"');
   // 顶栏要有刷新：欢迎页没有网页可刷，按钮在场但禁用。
   expect(html).toContain('aria-label="刷新"');
   expect(html).toMatch(/aria-label="刷新"[^>]*disabled/);
@@ -158,6 +159,17 @@ it('draws one tab per page with its own icon, title and close action', () => {
   expect(html).toContain('新标签页');
   expect(html.match(/aria-label="关闭标签页"/g)).toHaveLength(3);
   expect(html.match(/aria-selected="true"/g)).toHaveLength(1);
+  // 新建按钮紧跟在最后一个标签页后面（右边剩下的空白才是拖动区），不飘到整条标签栏的最右端。
+  expect(html.indexOf('aria-label="新建标签页"')).toBeGreaterThan(html.lastIndexOf('floatingwindow-tab-close'));
+});
+
+it('only calls a window drag once the pointer really moved', () => {
+  // 手抖一两个像素还是一次点击：不能把窗口挪走，也不能吞掉切换标签页。
+  expect(beyondDragThreshold({ x: 10, y: 10 }, { x: 11, y: 11 })).toBe(false);
+  expect(beyondDragThreshold({ x: 10, y: 10 }, { x: 14, y: 10 })).toBe(true);
+  expect(beyondDragThreshold({ x: 10, y: 10 }, { x: 10, y: 6 })).toBe(true);
+  expect(beyondDragThreshold(null as any, { x: 10, y: 10 })).toBe(false);
+  expect(beyondDragThreshold({ x: 10, y: 10 }, null as any)).toBe(false);
 });
 
 it('names a tab by its title, its site, or the new-tab page', () => {

@@ -4,7 +4,7 @@ import { SESSION_CONTEXT_UPDATED_EVENT } from '../contextView.js';
 import { useAutoSave } from '../useAutoSave.js';
 import { ConversationPane } from './ConversationPane.js';
 import { ContextPane } from './ContextPane.js';
-import { JsonEditor } from './JsonEditor.js';
+import { TextEditor } from './TextEditor.js';
 import { SystemPromptPane } from './SystemPromptPane.js';
 import { TurnTimingPane } from './TurnTimingPane.js';
 import { Button, Empty, SaveStatus, Tag } from './Ui.js';
@@ -316,7 +316,7 @@ export function SessionDetailView({
               </Button>
             </div>
             <div className="editor-host session-raw-editor">
-              <JsonEditor value={rawContent} language="json" readOnly={running} onChange={editRawContent} />
+              <TextEditor value={rawContent} language="json" readOnly={running} onChange={editRawContent} />
             </div>
           </div>
         ) : null}

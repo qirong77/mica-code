@@ -28,13 +28,6 @@
       "createAction": "create-machine",
       "createLabel": "＋ 新建…",
       "description": "从服务端已登记的机器里选；没有你的机器就选「新建」——登记之后在下拉里挑它。"
-    },
-    {
-      "key": "skipMediaUpload",
-      "type": "switch",
-      "label": "不上传图片与文件",
-      "default": "false",
-      "description": "打开后，会话里的图片只留在本机，不写入会话服务的对象存储；云端历史里保留一条「图片未上传」标记。超过 64KB 的工具结果和长文本仍按原样上传。重启 Mica 后生效。"
     }
   ],
   "actions": [

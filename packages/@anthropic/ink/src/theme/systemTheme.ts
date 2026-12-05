@@ -51,6 +51,3 @@ export function getSystemThemeName(): SystemTheme {
   return cachedSystemTheme;
 }
 
-export function setCachedSystemTheme(theme: SystemTheme): void {
-  cachedSystemTheme = theme;
-}

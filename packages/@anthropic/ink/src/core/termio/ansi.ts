@@ -60,12 +60,6 @@ export const ESC_TYPE = {
   SOS: 0x58, // X - Start of String
   ST: 0x5c, // \ - String Terminator
 } as const;
-
-/** Check if a byte is a C0 control character */
-export function isC0(byte: number): boolean {
-  return byte < 0x20 || byte === 0x7f;
-}
-
 /**
  * Check if a byte is an ESC sequence final byte (0-9, :, ;, <, =, >, ?, @ through ~)
  * ESC sequences have a wider final byte range than CSI

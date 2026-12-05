@@ -1,4 +1,4 @@
-自包含单二进制，覆盖 macOS（Apple Silicon / Intel）与 Linux（x64 / arm64），内置 PTY 运行时，不依赖本机 `node_modules`。
+自包含单二进制，覆盖 macOS（Apple Silicon / Intel）与 Linux（x64 / arm64），不依赖本机 `node_modules`。
 
 ## 安装
 

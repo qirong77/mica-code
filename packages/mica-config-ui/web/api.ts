@@ -303,10 +303,6 @@ export function testPluginLlm(id: string, values?: Record<string, string>): Prom
   return current.testPluginLlm(id, values);
 }
 
-export function supportsPluginLlmTest(): boolean {
-  return typeof client?.testPluginLlm === 'function';
-}
-
 /**
  * 试连一个服务商：用页面当前填的地址 / Key / 协议 / 模型发一次真实请求。
  *

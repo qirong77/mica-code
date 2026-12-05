@@ -66,7 +66,7 @@ it('hands child processes an explicit local target so agents still start after f
   const childEnv = sessionConfig.sessionServiceChildEnv();
   // 只留 EXPECTED_TARGET 不够：子进程会从插件设置里重新读出远程地址，目标校验当场失败。
   expect(childEnv.MICA_SESSION_SERVICE_URL).toBe('');
-  expect(childEnv.MICA_SESSION_SERVICE_EXPECTED_TARGET).toBe('["",null,false]');
+  expect(childEnv.MICA_SESSION_SERVICE_EXPECTED_TARGET).toBe('["",null]');
 
   vi.stubEnv('MICA_SESSION_SERVICE_URL', childEnv.MICA_SESSION_SERVICE_URL);
   vi.stubEnv('MICA_SESSION_SERVICE_EXPECTED_TARGET', childEnv.MICA_SESSION_SERVICE_EXPECTED_TARGET);

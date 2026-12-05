@@ -1,6 +1,3 @@
-/** 活动栏上的面板 id（顺序就是画出来的顺序）。 */
-export const ACTIVITY_PANELS = ['explorer', 'search', 'git', 'git-tree', 'git-graph']
-
 /**
  * 点一个活动栏图标之后，面板与侧栏各自该是什么样。
  *

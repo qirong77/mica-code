@@ -38,14 +38,6 @@ export function safeGit(args: string[], cwd: string, timeout = 30_000): string {
   }
 }
 
-export async function safeGitAsync(args: string[], cwd: string, timeout = 30_000): Promise<string> {
-  try {
-    return await gitAsync(args, cwd, timeout);
-  } catch {
-    return '';
-  }
-}
-
 /** Read-only previews retain a bounded prefix even when Git exceeds the output budget. */
 export async function gitPreview(args: string[], cwd: string, maxBytes = 32_000): Promise<string> {
   try {

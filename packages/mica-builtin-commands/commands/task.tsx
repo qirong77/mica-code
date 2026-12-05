@@ -74,12 +74,6 @@ export function createTaskCommand(services: CommandRuntimeServices) {
   } satisfies Parameters<typeof micaUi.dropdown.setQuickCommands>[0][number];
 }
 
-export function syncBackgroundTasks(): MicaUiBackgroundTaskItem[] {
-  const tasks = loadBackgroundTasks();
-  micaUi.panels.setBackgroundTaskItems(tasks);
-  return tasks;
-}
-
 function showTaskPanel(services: CommandRuntimeServices) {
   micaUi.panels.setAgentStatusItems(services.listRunningAgents());
 

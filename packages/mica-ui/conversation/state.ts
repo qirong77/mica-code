@@ -47,12 +47,6 @@ export function clearResponseText(): void {
   responseText.set('');
 }
 
-export function setPendingInput(text: string, queueMode: MicaUiPendingInputQueueMode | null = null): void {
-  pendingInput.set(text);
-  pendingInputs.set(text ? [text] : []);
-  pendingQueueMode.set(text ? queueMode : null);
-}
-
 export function clearPendingInput(): void {
   pendingInput.set('');
   pendingInputs.set([]);
@@ -64,10 +58,6 @@ export function setPendingInputs(texts: string[], queueMode: MicaUiPendingInputQ
   pendingInputs.set(nextTexts);
   pendingInput.set(nextTexts.at(-1) ?? '');
   pendingQueueMode.set(nextTexts.length > 0 ? queueMode : null);
-}
-
-export function appendPendingInput(text: string): void {
-  setPendingInputs([...pendingInputs.get(), text]);
 }
 
 function sanitizeMessageForUi(message: MicaUiMessageParam): MicaUiMessageParam {

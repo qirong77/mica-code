@@ -54,7 +54,7 @@ describe('stats controls', () => {
     expect(stats + overview).not.toMatch(/from ['"]\.\/usage-charts/)
     expect(charts).toContain("import('./usage-charts')")
     expect(stats).toMatch(
-      /if \(!visible\) return undefined\s+(?:\/\/[^\n]*\n\s*)?void preloadUsageCharts\(\)[\s\S]*?window\.mica\.stats\.read\(\)/
+      /if \(!visible\) return undefined\s+(?:\/\/[^\n]*\n\s*)?void preloadUsageCharts\(\)[\s\S]*?window\.mica\.stats\.read\(requested\)/
     )
     for (const name of ['DonutChart', 'TrendChart', 'ProjectChart']) {
       expect(charts).toContain(`lazyView(preloadUsageCharts, '${name}')`)
