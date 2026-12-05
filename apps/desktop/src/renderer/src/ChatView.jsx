@@ -123,7 +123,6 @@ import {
   groupActivityRounds,
   isActivityMessage,
   mergeTurnThinking,
-  roundSwitchLabel,
   turnActivitySettledAt
 } from './chat-turn-activity'
 import { ModalMeta, ModalSection, ModalShell } from './chat-modal'
@@ -232,16 +231,7 @@ import {
   turnLogScrollOffset,
   writeScrollEntry
 } from './chat-scroll'
-import { turnLogVisible } from './chat-process-layout'
-import {
-  DEFAULT_TURN_LOG_OPEN,
-  TURN_LOG_OPEN_STATE_KEY,
-  toggleTurnLogOpen,
-  turnLogContentCollapsed,
-  turnLogHeadFollowsTurn,
-  turnLogHeadLabel,
-  turnLogHeadMeta
-} from './chat-turn-log-state'
+import { turnLogHeadFollowsTurn } from './chat-turn-log-state'
 import { mergeRecalledDraft, resolveQueueRecall } from './chat-recall'
 import { uid } from './workspace'
 import { setUiStateEntries, subscribeUiState, uiStateKeys, useSharedState } from './ui-state'
@@ -262,8 +252,11 @@ const MAX_INPUT_ROWS = 10
 const SCROLL_BOTTOM_THRESHOLD = 72
 // 模型目录只在配置变化时才变：渲染层留一份，浮层展开时先画它、过一阵才后台刷新。
 const MODEL_CATALOG_TTL_MS = 60_000
-const MIN_TURN_LOG_HEIGHT = 60
-const MAX_TURN_LOG_HEIGHT_RATIO = 0.6
+// 回复流里的思考块：内容长了自己滚，默认最多占窗口的三分之一多一点，给对话
+// 留出主视野；拖动手柄可以在更大的上限内调整，双击手柄恢复自动高度。
+const MIN_THINKING_HEIGHT = 64
+const MAX_THINKING_HEIGHT_RATIO = 0.62
+const THINKING_HEIGHT_STATE_KEY = 'thinkingHeight'
 const SUPPORTS_FIELD_SIZING =
   typeof CSS !== 'undefined' && typeof CSS.supports === 'function'
     ? CSS.supports('field-sizing', 'content')
@@ -1337,28 +1330,31 @@ function SubagentStatusDock({ tasks, now = Date.now(), onOpen }) {
 export function BackgroundTasksDock({ tasks, now = Date.now(), onOpen, onKill, killingId }) {
   if (!tasks.length) return null
   return (
-    <section className="chat-task-dock chat-background-dock" aria-label="运行中的后台任务">
+    <section className="chat-task-dock chat-background-dock chat-task-lines" aria-label="运行中的后台任务">
       {tasks.map((task) => {
         const age = formatLogElapsed(Math.max(0, now - (Date.parse(task.startedAt) || now)))
-        const shell = shellBaseName(task.shell)
         return (
-          <div className="chat-task-row" key={task.id}>
+          <div className="chat-task-line" key={task.id} title={`任务 ${task.id}`}>
+            <IconTerminal size={12} className="chat-task-line-icon" aria-hidden="true" />
             <button
               type="button"
-              className="chat-task-summary-row chat-task-openable"
-              title="查看输出"
+              className="chat-task-line-main"
+              title={`${task.command}\n点击查看输出`}
               onClick={() => onOpen?.(task)}
             >
-              <span className="chat-task-kind">$ ({shell})</span>
-              <span className="chat-task-status chat-task-status-running">{task.status}</span>
-              <span className="chat-task-runtime">{age}</span>
-              <span className="chat-task-type">{task.id}</span>
-              <span className="chat-task-description">{compactLine(task.command, 180)}</span>
+              <span className="chat-task-line-command">{compactLine(task.command, 180)}</span>
             </button>
+            <span className="chat-task-line-status" data-status={task.status}>
+              <span className="chat-task-line-dot" aria-hidden="true" />
+              <span className="chat-task-line-status-label">
+                {backgroundTaskStatusLabel(task.status)}
+              </span>
+            </span>
+            <span className="chat-task-line-age">{age}</span>
             <ArcoAction
               iconOnly
               type="button"
-              className="chat-task-action"
+              className="chat-task-line-stop"
               title="终止后台任务"
               aria-label={`终止后台任务 ${task.id}`}
               disabled={killingId === task.id}
@@ -1484,7 +1480,7 @@ function useStickToBottom(watch) {
   const bodyRef = useRef(null)
   const stickToBottomRef = useRef(true)
 
-  // 与 TurnLogDock 一致：只有读者停留在底部时才跟随滚动。
+  // 与思考块一致：只有读者停留在底部时才跟随滚动。
   useLayoutEffect(() => {
     const body = bodyRef.current
     if (body && stickToBottomRef.current) body.scrollTop = body.scrollHeight
@@ -2465,46 +2461,72 @@ export function restoredTodoInterrupted(meta, state) {
 }
 
 export function TodoDock({ panel }) {
-  const [expanded, setExpanded] = useState(null)
+  const [hovered, setHovered] = useState(false)
+  const [pinned, setPinned] = useState(false)
   if (!panel.visible) return null
 
   const { items } = panel
   const progress = summarizeTodoProgress(items)
-  const open = expanded ?? progress.remaining > 0
+  const nextItem = progress.active
+    ? null
+    : (items.find((item) => item.status === 'pending') ?? null)
+  const activeLabel = progress.active
+    ? todoItemLabel(progress.active)
+    : nextItem
+      ? `待办 · ${todoItemLabel(nextItem)}`
+      : progress.remaining > 0
+        ? `剩余 ${progress.remaining} 项`
+        : '全部完成'
+  const lineOpen = pinned || hovered
 
   return (
-    <section className="chat-plan" aria-label="计划">
-      <ArcoAction
+    <section
+      className="chat-plan chat-plan-line"
+      aria-label="计划"
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+    >
+      <button
         type="button"
-        className="chat-todo-toggle mica-arco-row"
+        className="chat-plan-line-head"
+        aria-expanded={lineOpen}
         aria-label={`计划，已完成 ${progress.completed} 项，共 ${progress.total} 项`}
-        aria-expanded={open}
-        onClick={() => setExpanded(!open)}
+        onClick={() => {
+          setPinned((value) => !value)
+          setHovered(false)
+        }}
       >
-        <span className="chat-task-lead" aria-hidden="true">
-          {open ? <IconChevronDown size={12} /> : <IconChevronRight size={12} />}
-        </span>
-        <span>计划</span>
+        <IconChevronDown
+          size={11}
+          aria-hidden="true"
+          className={`chat-plan-line-chevron${lineOpen ? ' is-open' : ''}`}
+        />
+        <span className="chat-plan-line-title">计划</span>
         <span className="chat-plan-count">
           {progress.completed}/{progress.total}
         </span>
-      </ArcoAction>
-      <Collapse open={open}>
-        <ul className="chat-plan-items">
-          {items.map((item) => (
-            <li key={item.id} data-status={item.status}>
-              {item.status === 'completed' ? (
-                <IconCircleCheck size={14} role="img" aria-label="已完成" />
-              ) : item.status === 'in_progress' ? (
-                <IconCircleDot size={14} role="img" aria-label="进行中" />
-              ) : (
-                <IconCircle size={14} role="img" aria-label="待办" />
-              )}
-              <span>{todoItemLabel(item)}</span>
-            </li>
-          ))}
-        </ul>
-      </Collapse>
+        <span className="chat-plan-line-current" title={activeLabel}>
+          {activeLabel}
+        </span>
+      </button>
+      {lineOpen && (
+        <div className="chat-plan-popover chat-plan-line-popover" role="dialog" aria-label="计划详情">
+          <ul className="chat-plan-items">
+            {items.map((item) => (
+              <li key={item.id} data-status={item.status}>
+                {item.status === 'completed' ? (
+                  <IconCircleCheck size={14} role="img" aria-label="已完成" />
+                ) : item.status === 'in_progress' ? (
+                  <IconCircleDot size={14} role="img" aria-label="进行中" />
+                ) : (
+                  <IconCircle size={14} role="img" aria-label="待办" />
+                )}
+                <span>{todoItemLabel(item)}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
     </section>
   )
 }
@@ -2579,320 +2601,231 @@ const TurnLogItem = memo(TurnLogItemView, (previous, next) => {
   return settled ? true : previous.now === next.now
 })
 
-/** 一轮的过程行：思考合并成一块 + 工具行照旧一行行排（与运行中同一份排版）。 */
-function TurnLogRoundBody({ messages, now, onOpenActivity }) {
+/**
+ * 最新一轮的过程行：思考合并成一块 + 工具行一行行排。
+ *
+ * 历史轮次整块不再显示。思考区回答的是「这一轮现在在想什么」，前一轮的原文留在
+ * 对话记录里就够了；把每一轮都摊在输入框上方，最该看的那几句反而被顶到看不见。
+ *
+ * `b` 变体只把思考留在台面上，工具行收成一条计数（点开才铺开），把停靠区压回
+ * 两三行；`a` / `c` 仍保留逐行工具。
+ */
+function TurnLogRoundBody({
+  messages,
+  now,
+  onOpenActivity,
+  variant = 'a',
+  toolsOpen = false,
+  onToggleTools
+}) {
   const rows = useMemo(() => mergeTurnThinking(messages), [messages])
+  if (variant !== 'b') {
+    return (
+      <div className="chat-turn-log-round-body">
+        {rows.map((message) => (
+          <TurnLogItem key={message.id} message={message} now={now} onOpen={onOpenActivity} />
+        ))}
+      </div>
+    )
+  }
+  const thoughts = rows.filter((message) => message.kind === 'reasoning')
+  const tools = rows.filter((message) => message.kind !== 'reasoning')
+  const toolsRunning = tools.some((message) =>
+    ['pending', 'running'].includes(message.tool?.status)
+  )
   return (
-    <div className="chat-turn-log-round-body">
-      {rows.map((message) => (
+    <div className="chat-turn-log-round-body chat-turn-log-focus-body">
+      {thoughts.map((message) => (
         <TurnLogItem key={message.id} message={message} now={now} onOpen={onOpenActivity} />
       ))}
+      {tools.length > 0 && (
+        <div className="chat-focus-tools">
+          <button
+            type="button"
+            className="chat-focus-tools-toggle"
+            aria-expanded={toolsOpen}
+            title={toolsOpen ? '收起工具调用' : '展开工具调用'}
+            onClick={onToggleTools}
+          >
+            <IconAdjustments size={12} aria-hidden="true" />
+            <span>{tools.length} 个工具调用</span>
+            {toolsRunning && <span className="chat-focus-tools-live">进行中</span>}
+            <IconChevronDown
+              size={12}
+              aria-hidden="true"
+              className={`chat-focus-tools-chevron${toolsOpen ? ' is-open' : ''}`}
+            />
+          </button>
+          <Collapse open={toolsOpen}>
+            <div className="chat-focus-tools-body">
+              {tools.map((message) => (
+                <TurnLogItem key={message.id} message={message} now={now} onOpen={onOpenActivity} />
+              ))}
+            </div>
+          </Collapse>
+        </div>
+      )}
     </div>
   )
+}
+
+function useThinkingNow(active) {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (!active) return undefined
+    const id = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(id)
+  }, [active])
+  return now
 }
 
 /**
- * 停靠区里的一轮：同一时刻只摊开一轮。看历史轮次时正在跑的那一轮先收成一行，
- * 两块正文不会接连摊在一起。
+ * 回复流里的思考块。
  *
- * 收起的那一行不是空壳——它报这一轮干了什么（最近一条活动）与步数 / 耗时，
- * 所以收起来也不等于看不见。
+ * 它和模型回复共用一条消息的骨架（左侧标记 + 正文列），但内容是可收起的思考原文：
+ * 最新一轮默认展开、跟着流式增长；旧轮次收成一行「已思考 · 12s」，点开才铺原文。
+ * 底栏因此不再承担思考，计划和后台任务可以贴着输入框固定住。
  */
-function TurnLogRound({ round, live, framed = true, expanded, onToggle, now, onOpenActivity }) {
-  const settled = useMemo(() => turnActivitySettledAt(round.messages) ?? now, [round.messages, now])
-  const head = useMemo(() => turnLogHeadSummary(round.messages, settled), [round.messages, settled])
-  // 步数用这一轮真实的条目数，耗时只在算得出来且不为 0 时才写（单条活动的中断轮
-  // 里首条活动与收尾时刻相同，写「0ms」比不写更像算错了）。
-  const meta = turnLogHeadMeta({
-    steps: head?.steps ?? round.messages.length,
-    elapsed: head?.elapsedMs > 0 ? formatLogElapsed(head.elapsedMs) : ''
-  })
-  // 摊开的那一轮没有标题行：它就在下面摊着，再加一行「轮次N」只是噪声；收起时才有一行
-  // （正在跑的也一样）。
-  const open = expanded
-  // 整场只有一轮时没有「轮次」可言：不加框、不加标签，与加这个功能之前一致。
-  if (!framed) {
-    return <TurnLogRoundBody messages={round.messages} now={now} onOpenActivity={onOpenActivity} />
-  }
-
-  return (
-    <div className={`chat-turn-log-round${live ? ' is-current' : ''}`}>
-      {open ? null : (
-        <button
-          type="button"
-          className="chat-turn-log-round-head"
-          aria-expanded={open}
-          title={`展开${round.label}`}
-          onClick={onToggle}
-        >
-          <IconChevronRight size={12} />
-          <span className="chat-turn-log-round-label">{round.label}</span>
-          {head?.doing && <span className="chat-turn-log-round-doing">{head.doing}</span>}
-          {meta && <span className="chat-turn-log-round-meta">{meta}</span>}
-        </button>
-      )}
-      {open && (
-        <TurnLogRoundBody messages={round.messages} now={now} onOpenActivity={onOpenActivity} />
-      )}
-    </div>
-  )
-}
-
-export function TurnLogDock({
-  rounds = [],
-  now = Date.now(),
+function ThinkingBlock({
+  round,
+  latest = false,
   running = false,
-  onOpenActivity,
   interrupted = false,
-  waiting = false,
-  // 当前轮次的键（宿主的 `step_start`，按下发送后是 `pending:<乐观 id>`）：用来判断
-  // 最新那一块活动到底属不属于这一轮。
-  liveTurnKey = null
+  onOpenActivity
 }) {
+  const [manualOpen, setManualOpen] = useState(null)
+  const open = manualOpen ?? latest
+  const now = useThinkingNow(running)
+  const [storedHeight, setStoredHeight] = useSharedState(THINKING_HEIGHT_STATE_KEY, null)
   const scrollRef = useRef(null)
-  const roundsRef = useRef(null)
-  // 这块日志的高度也是界面状态：换个窗口打开时保持同一高度，重启后还在。
-  const [storedHeight, setStoredHeight] = useSharedState('turnLogHeight', null)
-  // 展开是使用者的选择，也跨窗口、跨会话保留。没有手动选择时默认收起，
-  // 运行状态变化不能把它偷偷摊开或收起。
-  const [open, setOpen] = useSharedState(TURN_LOG_OPEN_STATE_KEY, DEFAULT_TURN_LOG_OPEN)
-  const height =
-    Number.isFinite(storedHeight) && storedHeight >= MIN_TURN_LOG_HEIGHT
-      ? Math.min(storedHeight, window.innerHeight * MAX_TURN_LOG_HEIGHT_RATIO)
-      : null
-  // 拖出来的高度跟着「正在看的那一块」走：看历史轮次时落在目录上，回到最新一轮时落回
-  // 正文，切换时停靠区整体高度不会跳一下。
-  const paneStyle = height != null ? { height, maxHeight: 'none' } : undefined
-  const contentCollapsed = turnLogContentCollapsed(open)
-  const dockVisible = turnLogVisible({ roundCount: rounds.length, running, interrupted })
   const stickToBottomRef = useRef(true)
-  // 展开的历史轮次：同一时刻只摊开一轮（`null` = 看正在跑的这一轮）。两块长正文接连
-  // 摊开时分不清哪一段属于哪一轮，所以点开历史轮次时最新一轮先让位。
-  const [openRoundKey, setOpenRoundKey] = useState(null)
-  // 历史轮次整块默认隐藏：停靠区的主体只留正在跑的这一轮，前面几轮由右上角的
-  // 开关按需摊开。这是看日志时的临时选择，所以不跨窗口保留。
-  const [showRounds, setShowRounds] = useState(false)
-  const toggleRounds = useCallback(() => setShowRounds((value) => !value), [])
-  const toggleRound = useCallback((key) => {
-    setOpenRoundKey((previous) => (previous === key ? null : key))
-  }, [])
-  // 收起正在跑的那一轮就回到它摊开的样子（看历史时点它，等于把位置还给它）。
-  const showLiveRound = useCallback(() => setOpenRoundKey(null), [])
-  const liveRound = rounds[rounds.length - 1] ?? null
-  const historyRounds = rounds.length > 1 ? rounds.slice(0, -1) : []
-  const roundsVisible = showRounds && historyRounds.length > 0
-  // 目录收起、或展开的那一轮已被挤出保留窗口时，都算没在看历史：最新一轮自然摊开。
-  const viewingRound =
-    roundsVisible && openRoundKey != null
-      ? (historyRounds.find((round) => round.key === openRoundKey) ?? null)
+  const height =
+    Number.isFinite(storedHeight) && storedHeight >= MIN_THINKING_HEIGHT
+      ? Math.min(storedHeight, window.innerHeight * MAX_THINKING_HEIGHT_RATIO)
       : null
-  const liveExpanded = viewingRound == null
-  const liveKey = liveRound?.key ?? null
-  // 新一轮刚开跑、模型还没吐出第一段思考时，最新那一块活动仍是上一轮的：那一刻
-  // 标题行只留状态词，不把上一轮的原文与耗时挂到「正在思考」旁边。
-  const headFollowsLiveTurn =
-    liveRound == null || turnLogHeadFollowsTurn({ roundKey: liveRound.key, turnKey: liveTurnKey })
-  const head = useMemo(() => {
-    if (!headFollowsLiveTurn) return null
-    const messages = liveRound?.messages ?? []
-    return turnLogHeadSummary(messages, running ? now : (turnActivitySettledAt(messages) ?? now))
-  }, [headFollowsLiveTurn, liveRound, now, running])
-  // 标题行只报宿主已经给出的状态：停在 Ask 上等用户选、这一轮在跑、中断后留着的回看。
-  // 这三档决定状态词与箭头颜色，渲染层不另算「模型在想什么」。
-  const headState = waiting ? 'waiting' : running ? 'running' : interrupted ? 'interrupted' : 'idle'
-  const headLabel = turnLogHeadLabel({ running, waiting, interrupted })
-  // 新一轮开跑就回到最新那一轮：正在想什么才是这时候该看的，上一轮的选择只在那一刻成立。
-  useEffect(() => {
-    setOpenRoundKey(null)
-  }, [liveKey])
-  useLayoutEffect(() => {
-    stickToBottomRef.current = true
-  }, [liveKey, liveExpanded])
-  // 只有用户停留在底部时才跟随滚动，手动上翻后不打扰。依赖要含 `rounds`：
-  // 思考是逐字增长的，只盯轮次数的话流式正文会跑到可视区外面。
+  const paneStyle = height != null ? { height, maxHeight: 'none' } : undefined
+  const hasActivity = round.messages.some((message) => isActivityMessage(message))
+
+  const settled = turnActivitySettledAt(round.messages) ?? now
+  const head = turnLogHeadSummary(round.messages, settled)
+  // 回复流里的思考块不像日志那样报步数：只留「多久」，步数与工具次数都退到脚注。
+  const meta = head?.elapsedMs > 0 ? formatLogElapsed(head.elapsedMs) : ''
+  const state = running ? 'running' : interrupted && latest ? 'interrupted' : 'done'
+  const label = running ? '思考中' : state === 'interrupted' ? '思考已中断' : '已思考'
   useLayoutEffect(() => {
     const scroll = scrollRef.current
     if (scroll && stickToBottomRef.current) scroll.scrollTop = scroll.scrollHeight
-  }, [rounds, height, contentCollapsed, roundsVisible, liveExpanded])
+  }, [round.messages, height, open])
   useLayoutEffect(() => {
-    const scroll = scrollRef.current
-    if (!scroll || typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(() => {
-      if (stickToBottomRef.current && scroll.clientHeight > 0)
-        scroll.scrollTop = scroll.scrollHeight
-    })
-    observer.observe(scroll)
-    return () => observer.disconnect()
-  }, [contentCollapsed, dockVisible])
-
-  // 标题行整行就是把手：向上拖变高，夹取规则与沿用下来的高度状态一致。
-  // 不 preventDefault——那会连带吞掉 click / dblclick，双击复位就再也收不到。
+    stickToBottomRef.current = true
+  }, [round.key])
   const startResize = useCallback(
     (event) => {
       if (event.button !== 0) return
+      const scroll = scrollRef.current
+      if (!scroll) return
+      event.preventDefault()
       document.body.classList.add('is-resizing-terminal')
       const startY = event.clientY
-      // 从正在看的那一块量起：看历史轮次时这里是目录，不是收起来的正文。
-      const startHeight =
-        (viewingRound ? roundsRef.current : scrollRef.current)?.getBoundingClientRect().height || 0
+      const startHeight = scroll.getBoundingClientRect().height || 0
+      const maxHeight = Math.max(
+        MIN_THINKING_HEIGHT,
+        Math.round(window.innerHeight * MAX_THINKING_HEIGHT_RATIO)
+      )
       const onMove = (moveEvent) => {
         const delta = startY - moveEvent.clientY
-        const next = Math.round(
-          Math.min(
-            window.innerHeight * MAX_TURN_LOG_HEIGHT_RATIO,
-            Math.max(MIN_TURN_LOG_HEIGHT, startHeight + delta)
-          )
+        setStoredHeight(
+          Math.round(Math.min(maxHeight, Math.max(MIN_THINKING_HEIGHT, startHeight + delta)))
         )
-        setStoredHeight(next)
       }
       const finish = () => {
+        document.body.classList.remove('is-resizing-terminal')
         window.removeEventListener('pointermove', onMove)
         window.removeEventListener('pointerup', finish)
         window.removeEventListener('pointercancel', finish)
-        document.body.classList.remove('is-resizing-terminal')
       }
       window.addEventListener('pointermove', onMove)
       window.addEventListener('pointerup', finish)
       window.addEventListener('pointercancel', finish)
     },
-    [setStoredHeight, viewingRound]
+    [setStoredHeight]
   )
-
-  // 双击回到「跟着内容走」：默认高度由 CSS 的 max-height 决定，不拖过就不会有空白。
   const resetHeight = useCallback(() => setStoredHeight(null), [setStoredHeight])
-  const toggleCollapsed = useCallback(() => setOpen(toggleTurnLogOpen), [setOpen])
-
-  // 所有宽度都停靠在输入区上方；正常结束后隐藏，中断日志保留供回看。
-  if (!dockVisible) return null
-
-  // 还没跑出第一条活动时不写「0 步」：那一刻标题行该说的只有状态词。
-  const meta = turnLogHeadMeta({
-    steps: head?.steps ?? 0,
-    elapsed: head?.elapsedMs > 0 ? formatLogElapsed(head.elapsedMs) : ''
-  })
+  if (!hasActivity && !running) return null
 
   return (
-    <section
-      className={`chat-turn-log${contentCollapsed ? ' is-collapsed' : ''}${
-        roundsVisible ? ' has-rounds' : ''
-      }${viewingRound ? ' is-reading-history' : ''}`}
-      data-turn-state={headState}
-      aria-label="当前回合的思考与工具日志"
-    >
-      <header
-        className="chat-turn-log-head"
-        onPointerDown={contentCollapsed ? undefined : startResize}
-        onDoubleClick={contentCollapsed ? undefined : resetHeight}
-        onClick={contentCollapsed ? toggleCollapsed : undefined}
-        title={contentCollapsed ? '点击展开这一轮的思考与工具日志' : '拖动调整日志高度，双击复位'}
-      >
-        <ArcoAction
-          iconOnly
-          type="button"
-          className="chat-turn-log-toggle"
-          aria-expanded={!contentCollapsed}
-          aria-label={contentCollapsed ? '展开回合日志' : '收起回合日志'}
-          onPointerDown={(event) => event.stopPropagation()}
-          onClick={(event) => {
-            event.stopPropagation()
-            toggleCollapsed()
-          }}
-          onDoubleClick={(event) => event.stopPropagation()}
-        >
-          {/* 一个箭头原地转 90°（与列表里其它 disclosure 同一套过渡），收起 / 展开之间
-              不会换一个图形重新出现。 */}
-          <IconChevronRight
-            size={12}
-            aria-hidden="true"
-            className={`transition-transform${contentCollapsed ? '' : ' rotate-90'}`}
-          />
-        </ArcoAction>
-        <span className="chat-turn-log-head-label">{headLabel}</span>
-        {contentCollapsed ? (
-          // 摘要是收起时的替代品：展开后下面每一行都在，标题行只留把手与标签。
-          // 收起时也没有列表可切，所以这个位置不放假开关。
-          <>
-            {head?.doing && <span className="chat-turn-log-head-doing">{head.doing}</span>}
-            {meta && <span className="chat-turn-log-head-meta">{meta}</span>}
-          </>
-        ) : historyRounds.length > 0 ? (
-          <button
-            type="button"
-            className="chat-turn-log-rounds-toggle"
-            aria-expanded={roundsVisible}
-            title={roundsVisible ? '收起前面的轮次' : '展开前面的轮次'}
-            onPointerDown={(event) => event.stopPropagation()}
-            onDoubleClick={(event) => event.stopPropagation()}
-            onClick={(event) => {
-              event.stopPropagation()
-              toggleRounds()
+    <div className="chat-thinking" data-state={state} aria-label="思考过程">
+      <div className="chat-thinking-main">
+        <div className="chat-thinking-head">
+          <span className="chat-thinking-dot" data-live={running || undefined} aria-hidden="true" />
+          <span className="chat-thinking-label">{label}</span>
+          {!open && latest && head?.doing && (
+            <span className="chat-thinking-summary">{head.doing}</span>
+          )}
+          {meta && <span className="chat-thinking-meta">{meta}</span>}
+        </div>
+        <Collapse open={open}>
+          <div
+            ref={scrollRef}
+            className="chat-thinking-scroll"
+            style={paneStyle}
+            onScroll={(event) => {
+              const element = event.currentTarget
+              if (element.clientHeight === 0) return
+              stickToBottomRef.current =
+                element.scrollHeight - element.scrollTop - element.clientHeight < 24
             }}
           >
-            <span>{roundSwitchLabel(rounds.length, running)}</span>
+            <div className="chat-thinking-body">
+              {hasActivity ? (
+                // 和原来底栏里的那套完全一致：思考与工具行按真实出现顺序平铺，
+                // 只合并相邻的思考段，绝不把工具行挪到末尾再折起来。
+                <TurnLogRoundBody
+                  messages={round.messages}
+                  now={now}
+                  onOpenActivity={onOpenActivity}
+                  variant="a"
+                />
+              ) : (
+                <div className="chat-thinking-empty">正在整理思路…</div>
+              )}
+              {running && <span className="chat-thinking-caret" aria-hidden="true" />}
+            </div>
+          </div>
+        </Collapse>
+        {/* 收起 / 展开放在块底部：正文再长，操作也落在读完的位置。 */}
+        <div className={`chat-thinking-footer${open ? '' : ' is-collapsed'}`}>
+          {open && (
+            <div
+              className="chat-thinking-resize"
+              role="separator"
+              aria-label="调整思考区域高度"
+              aria-orientation="horizontal"
+              title="拖动调整高度，双击恢复自动高度"
+              onPointerDown={startResize}
+              onDoubleClick={resetHeight}
+            />
+          )}
+          <button
+            type="button"
+            className="chat-thinking-collapse"
+            aria-expanded={open}
+            aria-label={open ? '收起思考' : '展开思考'}
+            onClick={() => setManualOpen(!open)}
+          >
+            {open ? '收起' : '展开'}
+            <IconChevronDown
+              size={11}
+              aria-hidden="true"
+              className={`chat-thinking-chevron${open ? ' is-open' : ''}`}
+            />
           </button>
-        ) : null}
-      </header>
-      {!contentCollapsed && roundsVisible && (
-        // 历史轮次是**固定的目录**：它不跟正文一起滚。正文一长就把它顶出视野，
-        // 看上去就只剩正在跑的这一轮，等于没留下历史。
-        <div
-          ref={roundsRef}
-          className="chat-turn-log-rounds"
-          style={viewingRound ? paneStyle : undefined}
-        >
-          {historyRounds.map((round) => (
-            <TurnLogRound
-              key={round.key || `round-${round.index}`}
-              round={round}
-              live={false}
-              expanded={viewingRound === round}
-              onToggle={() => toggleRound(round.key)}
-              now={now}
-              onOpenActivity={onOpenActivity}
-            />
-          ))}
         </div>
-      )}
-      {/* 收起时内容要留到高度过渡播完才卸载（`Collapse` 负责），否则这一块是瞬间
-          消失、标题行却还在原地的"跳变"。 */}
-      <Collapse open={!contentCollapsed}>
-        <div
-          ref={scrollRef}
-          className="chat-turn-log-scroll"
-          // 看历史轮次时这里只剩收起来的一行，拖出来的高度不落在一个空盒子上。
-          style={liveExpanded ? paneStyle : undefined}
-          onScroll={(event) => {
-            const element = event.currentTarget
-            if (element.clientHeight === 0 || !liveExpanded) return
-            stickToBottomRef.current =
-              element.scrollHeight - element.scrollTop - element.clientHeight <
-              SCROLL_BOTTOM_THRESHOLD
-          }}
-        >
-          {liveRound ? (
-            // 只有一轮时不分块：没有历史就没有「轮次」这件事，直接平铺这一轮的过程，
-            // 多出来的边框与「轮次一」标签只是给唯一的内容套了个空壳。
-            <TurnLogRound
-              round={liveRound}
-              live
-              framed={roundsVisible}
-              expanded={liveExpanded}
-              onToggle={showLiveRound}
-              now={now}
-              onOpenActivity={onOpenActivity}
-            />
-          ) : running ? (
-            <div className="chat-process-empty">等待思考与工具活动…</div>
-          ) : null}
-        </div>
-      </Collapse>
-    </section>
+      </div>
+    </div>
   )
 }
 
-// 对话区里选中的文字（选区操作条用它）：只认主对话列表与回合日志里的选区，
-// 输入框、浮层里的选择不参与。选区跨了消息边界时不给署名——半句我、半句模型，
-// 标成任何一方都是错的，交给默认的「对话」。
 function readTranscriptSelection() {
   const selection = window.getSelection?.()
   if (!selection || selection.isCollapsed) return null
@@ -7424,9 +7357,24 @@ export function ChatView({
     promptMessagesRef.current = timelineUserMessages(transcriptMessages, promptMessagesRef.current)
     return promptMessagesRef.current
   }, [transcriptMessages])
-  // 停靠区按轮次留过程：最新一轮摊开（跟着流式长），更早的收成一行，所以一轮
-  // 跑完不会连同模型的思考一起消失，也不会被下一轮顶掉。
-  const turnLogRounds = useMemo(() => groupActivityRounds(displayMessages), [displayMessages])
+  // 思考块跟着回复流走：每一轮只留一个可收起的块，最新一轮默认展开，旧轮次收成
+  // 一行「已思考」。这样思考有上下文位置，底栏只负责计划和后台任务。
+  const activityRounds = useMemo(
+    () => groupActivityRounds(displayMessages),
+    [displayMessages]
+  )
+  const liveActivityTurnKey = observed?.preview ? observed.turn : activityTurnId
+  const latestActivityRound = activityRounds[activityRounds.length - 1] ?? null
+  const thinkingRunning = running || remoteRunning
+  const latestThinkingRound =
+    thinkingRunning &&
+    latestActivityRound &&
+    !turnLogHeadFollowsTurn({
+      roundKey: latestActivityRound.key,
+      turnKey: liveActivityTurnKey
+    })
+      ? null
+      : latestActivityRound
   const queuedDisplayItems = useMemo(() => {
     // 排队消息只在输入框上方的 dock 里出现（对话历史过滤掉它们）。host 确认之前
     // 那条乐观行只在 `messages` 里带 queued，这里补成一条待发送项，免得确认通知
@@ -8063,7 +8011,7 @@ export function ChatView({
     const lastReply = transcriptMessages.findLast(
       (item) => item.role === 'assistant' && item.kind === 'message'
     )
-    return transcriptMessages.map((message) => (
+    const messageRow = (message) => (
       <MessageRow
         key={message.id}
         message={message}
@@ -8087,9 +8035,55 @@ export function ChatView({
         onEditSubmit={submitMessageEdit}
         latestReply={message === lastReply}
       />
-    ))
+    )
+    // 思考块只挂在有思考的轮次上，位置在该轮第一段回复之前；这一轮还没有回复时
+    // （正在想、或者中断在半路）挂在末尾，跟着回复流一起滚。
+    const thinkingRounds = new Map()
+    for (const round of activityRounds) {
+      if (round.messages.some((message) => message.kind === 'reasoning')) {
+        thinkingRounds.set(round.key, round)
+      }
+    }
+    const renderThinking = (round) => (
+      <ThinkingBlock
+        key={`thinking:${round.key}`}
+        round={round}
+        latest={round.key === latestThinkingRound?.key}
+        running={thinkingRunning && round.key === latestThinkingRound?.key}
+        interrupted={todoInterrupted}
+        onOpenActivity={openActivityDetail}
+      />
+    )
+    const rows = []
+    const inserted = new Set()
+    for (const message of transcriptMessages) {
+      const turnKey = message.turnId ?? ''
+      if (
+        message.role === 'assistant' &&
+        message.kind === 'message' &&
+        thinkingRounds.has(turnKey) &&
+        !inserted.has(turnKey)
+      ) {
+        rows.push(renderThinking(thinkingRounds.get(turnKey)))
+        inserted.add(turnKey)
+      }
+      rows.push(messageRow(message))
+    }
+    if (
+      latestThinkingRound &&
+      thinkingRounds.has(latestThinkingRound.key) &&
+      !inserted.has(latestThinkingRound.key)
+    ) {
+      rows.push(renderThinking(thinkingRounds.get(latestThinkingRound.key)))
+    }
+    return rows
   }, [
     transcriptMessages,
+    activityRounds,
+    latestThinkingRound,
+    thinkingRunning,
+    todoInterrupted,
+    openActivityDetail,
     transcriptOpenFile,
     handleCommandAction,
     messageEdit,
@@ -8231,42 +8225,6 @@ export function ChatView({
           <div ref={composerDockRef} className="chat-bottom-dock">
             {showEmpty && <h2 className="chat-start-title">今天想做点什么？</h2>}
             <div ref={bottomScrollRef} className="chat-bottom-scroll">
-              {/* 回合日志仍在对话滚动区外，但与其它底部状态一起共享可滚动的剩余空间。 */}
-              <TurnLogDock
-                rounds={turnLogRounds}
-                now={Date.now()}
-                running={
-                  running ||
-                  (remoteRunning && (Boolean(observed?.preview) || turnLogRounds.length > 0))
-                }
-                waiting={Boolean(pendingAsk || observed?.waiting)}
-                liveTurnKey={observed?.preview ? observed.turn : activityTurnId}
-                onOpenActivity={openActivityDetail}
-                interrupted={todoInterrupted}
-              />
-              {/* 计划 / 子代理 / 后台任务 / 等待合成一张表：四块共用同一套列宽（`.chat-task-grid`
-              的 subgrid），否则每行的「状态 / 数值 / 标识 / 描述」各按自己那行的内容长短
-              排，竖着看是一排错开的文字。 */}
-              <div className="chat-task-grid">
-                <TodoDock key={`${nodeId}:${activityTurnId}`} panel={todoPanel} />
-                <SubagentStatusDock
-                  tasks={subagentTasks.filter((task) => keepsSubagentTaskRow(task))}
-                  now={taskNow}
-                  onOpen={(task) => openTaskDetail('subagent', task)}
-                />
-                <BackgroundTasksDock
-                  tasks={backgroundTasks.filter(keepsBackgroundTaskRow)}
-                  now={taskNow}
-                  onOpen={(task) => openTaskDetail('background', task)}
-                  onKill={killBackgroundTask}
-                  killingId={killingTaskId}
-                />
-                <WaitTasksDock
-                  tasks={waitTasks}
-                  now={taskNow}
-                  onOpen={(task) => openTaskDetail('wait', task)}
-                />
-              </div>
               <QueueDock
                 items={remoteRunning ? [] : queuedDisplayItems}
                 onRecall={recallQueued}
@@ -8300,6 +8258,30 @@ export function ChatView({
                 onCancel={cancelAsk}
                 onActivity={updateAskActivity}
               />
+            </div>
+            {/* 计划和后台任务固定在整个输入操作区之上：在 workspace 工具条、插件按钮
+                和发送区之前，不跟对话滚动，也不被这些操作按钮挤到下面。 */}
+            <div className="chat-status-dock">
+              <div className="chat-task-grid">
+                <TodoDock key={`${nodeId}:${activityTurnId}`} panel={todoPanel} />
+                <SubagentStatusDock
+                  tasks={subagentTasks.filter((task) => keepsSubagentTaskRow(task))}
+                  now={taskNow}
+                  onOpen={(task) => openTaskDetail('subagent', task)}
+                />
+                <BackgroundTasksDock
+                  tasks={backgroundTasks.filter(keepsBackgroundTaskRow)}
+                  now={taskNow}
+                  onOpen={(task) => openTaskDetail('background', task)}
+                  onKill={killBackgroundTask}
+                  killingId={killingTaskId}
+                />
+                <WaitTasksDock
+                  tasks={waitTasks}
+                  now={taskNow}
+                  onOpen={(task) => openTaskDetail('wait', task)}
+                />
+              </div>
             </div>
             <div className="chat-composer-dock">
               <div

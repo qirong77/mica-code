@@ -1267,24 +1267,1389 @@ html .main-chat .chat-selection-bar {
   color: var(--chat-log-detail-fg);
 }
 
-/* 历史轮次的标题行也是 disclosure：标签可读、数值退到辅助层，与最新那一行的层级一致。 */
-.main-chat .chat-turn-log-round-head {
+/* 停靠区只是一块「这一轮在做什么」的连续区域：思考、计划、后台任务各占一段，
+   不再分成几张互不相干的表。`data-dock-variant` 只改变版式，不改变数据来源。 */
+.main-chat .chat-activity {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+}
+
+/* 展开后标题行右侧的那一小段摘要：收起时摘要仍在 doing 后面，展开时它单独靠右，
+   让标题行在「只留把手与标签」之外还有一份可读的进度。 */
+.main-chat .chat-turn-log-head-hint {
+  margin-left: auto;
+  color: var(--chat-log-detail-fg);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.main-chat .chat-turn-log-head-meta-open {
+  margin-left: auto;
+}
+
+.main-chat .chat-turn-log-head-hint + .chat-turn-log-head-meta-open {
+  margin-left: 0;
+}
+
+/* ---------------------------------------------------------------------------
+ * 变体 b：聚焦。停靠区是一张轻卡片，思考占主位，工具收成一条计数。
+ * ------------------------------------------------------------------------- */
+.main-chat .chat-activity[data-dock-variant='b'] {
+  margin: 4px 0 6px;
+  overflow: hidden;
+  border: 1px solid var(--color-line);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--color-panel) 55%, var(--color-canvas));
+}
+
+.main-chat .chat-activity[data-dock-variant='b'] .chat-turn-log {
+  border-top: 0;
+  background: transparent;
+}
+
+.main-chat .chat-activity[data-dock-variant='b'] .chat-turn-log-head {
+  height: calc(var(--chat-log-row-height) + 12px);
+  padding: 0 14px 0 12px;
+}
+
+.main-chat .chat-activity[data-dock-variant='b'] .chat-turn-log-scroll {
+  max-height: calc(var(--chat-log-row-height) * 13);
+  padding: 0 14px 9px 12px;
+}
+
+.main-chat .chat-activity[data-dock-variant='b'] .chat-task-grid {
+  border-top: 1px solid var(--color-line-soft);
+  background: transparent;
+  padding: 0 14px 4px 12px;
+}
+
+.main-chat .chat-turn-log-b .chat-turn-log-thinking {
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--color-fg-muted);
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+.main-chat .chat-turn-log-b .chat-turn-log-thinking + .chat-turn-log-thinking {
+  margin-top: 6px;
+}
+
+.main-chat .chat-focus-tools {
+  margin-top: 7px;
+}
+
+.main-chat .chat-focus-tools-toggle {
+  display: flex;
+  min-height: 18px;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--chat-log-detail-fg);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.main-chat .chat-focus-tools-toggle:hover {
+  color: var(--color-fg);
+}
+
+.main-chat .chat-focus-tools-live {
+  color: var(--color-teal);
+}
+
+.main-chat .chat-focus-tools-chevron {
+  transition: transform 150ms ease;
+}
+
+.main-chat .chat-focus-tools-chevron.is-open {
+  transform: rotate(180deg);
+}
+
+.main-chat .chat-focus-tools-body {
+  margin-top: 2px;
+  padding-left: 18px;
+  border-left: 1px solid var(--color-line-soft);
+}
+
+/* ---------------------------------------------------------------------------
+ * 变体 c：时间线。思考、工具、计划都排在一条细轨上，读的时候顺着往下走。
+ * ------------------------------------------------------------------------- */
+.main-chat .chat-turn-log-c .chat-turn-log-round-body {
+  position: relative;
+  padding-left: 18px;
+}
+
+/* 时间线把思考行排得比默认版松一档，给同一块内容留出更多高度；仍由外层滚动
+   兜住更长的思考。 */
+.main-chat .chat-turn-log-c .chat-turn-log-scroll {
+  max-height: calc(var(--chat-log-row-height) * 14 + 14px);
+}
+
+.main-chat .chat-turn-log-c .chat-turn-log-round-body::before {
+  content: '';
+  position: absolute;
+  top: 5px;
+  bottom: 5px;
+  left: 4px;
+  width: 1px;
+  background: var(--color-line);
+}
+
+.main-chat .chat-turn-log-c .chat-turn-log-thinking,
+.main-chat .chat-turn-log-c .chat-turn-log-row {
+  position: relative;
+}
+
+.main-chat .chat-turn-log-c .chat-turn-log-thinking::before,
+.main-chat .chat-turn-log-c .chat-turn-log-row::before {
+  content: '';
+  position: absolute;
+  top: 7px;
+  left: -18px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--color-line-strong);
+}
+
+.main-chat .chat-turn-log-c .chat-turn-log-thinking::before {
+  background: color-mix(in srgb, var(--color-info) 60%, var(--color-line-strong));
+}
+
+.main-chat .chat-turn-log-c .chat-turn-log-running::before {
+  background: var(--color-teal);
+}
+
+.main-chat .chat-turn-log-c .chat-turn-log-thinking {
+  padding: 0;
+  background: transparent;
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+.main-chat .chat-plan-timeline .chat-plan-items {
+  padding-left: calc(var(--chat-rail-width) + var(--chat-rail-gap) + 4px);
+}
+
+.main-chat .chat-plan-timeline .chat-plan-items li[data-status='completed'] > span {
+  color: var(--color-fg-faint);
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--color-fg-faint) 60%, transparent);
+}
+
+.main-chat .chat-plan-timeline .chat-plan-items li[data-status='in_progress'] {
   border-radius: 4px;
+  background: color-mix(in srgb, var(--color-accent) 7%, transparent);
 }
 
-.main-chat .chat-turn-log-round-label {
+/* ---------------------------------------------------------------------------
+ * 计划：默认版在标题行加一条细进度条；聚焦版压成一行（进度点 + 当前项）。
+ * ------------------------------------------------------------------------- */
+.main-chat .chat-plan .chat-plan-bar {
+  width: clamp(48px, 16%, 132px);
+  height: 3px;
+  flex: 0 0 auto;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--color-line);
+}
+
+.main-chat .chat-plan .chat-plan-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--color-accent);
+  transition: width 240ms ease;
+}
+
+.main-chat .chat-plan-focus {
+  grid-column: 1 / -1;
+}
+
+.main-chat .chat-plan-focus-head {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  min-height: calc(var(--chat-log-row-height) + 6px);
+  align-items: center;
+  gap: 7px;
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--color-fg);
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.main-chat .chat-plan-focus-head:hover {
+  color: var(--color-fg-strong);
+}
+
+.main-chat .chat-plan-focus-title {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 5px;
+  color: var(--color-fg);
+  font-weight: 500;
+}
+
+.main-chat .chat-plan-dots {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 3px;
+}
+
+.main-chat .chat-plan-dots > span {
+  width: 13px;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--color-line-strong);
+}
+
+.main-chat .chat-plan-dots > span[data-status='completed'] {
+  background: var(--color-success);
+}
+
+.main-chat .chat-plan-dots > span[data-status='in_progress'] {
+  background: var(--color-accent);
+}
+
+.main-chat .chat-plan-focus-active {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  color: var(--color-fg-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.main-chat .chat-plan-focus-chevron {
+  flex: 0 0 auto;
+  color: var(--chat-log-detail-fg);
+  transition: transform 150ms ease;
+}
+
+.main-chat .chat-plan-focus-chevron.is-open {
+  transform: rotate(90deg);
+}
+
+.main-chat .chat-plan-focus .chat-plan-items {
+  max-height: min(9rem, 26dvh);
+  padding-left: calc(var(--chat-rail-width) + var(--chat-rail-gap) + 4px);
+}
+
+/* ---------------------------------------------------------------------------
+ * 后台任务：聚焦 / 时间线版只留一排筹码，命令、耗时与终止都在里面。
+ * ------------------------------------------------------------------------- */
+.main-chat .chat-task-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 7px;
+  padding: 4px 0 5px;
+}
+
+.main-chat .chat-task-chips-label {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 4px;
+  color: var(--color-fg-dim);
+  font-family: var(--reading-font);
+  font-size: 11.5px;
+}
+
+.main-chat .chat-task-chip {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid var(--color-line);
+  border-radius: 999px;
+  padding: 1px 8px 1px 7px;
+  background: color-mix(in srgb, var(--color-panel) 55%, transparent);
+}
+
+.main-chat .chat-task-chip-dot {
+  width: 5px;
+  height: 5px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: var(--color-teal);
+}
+
+.main-chat .chat-task-chip-live {
+  display: inline-flex;
+  width: 9px;
+  height: 9px;
+  flex: 0 0 auto;
+  align-items: flex-end;
+  gap: 1.5px;
+}
+
+.main-chat .chat-task-chip-live i {
+  width: 2px;
+  border-radius: 1px;
+  background: var(--color-accent);
+  transform-origin: bottom;
+  animation: chat-task-eq 1.15s ease-in-out infinite;
+}
+
+.main-chat .chat-task-chip-live i:nth-child(1) {
+  height: 4px;
+  animation-delay: -0.25s;
+}
+
+.main-chat .chat-task-chip-live i:nth-child(2) {
+  height: 8px;
+  animation-delay: -0.5s;
+}
+
+.main-chat .chat-task-chip-live i:nth-child(3) {
+  height: 5px;
+  animation-delay: -0.1s;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .main-chat .chat-task-chip-dot {
+    animation: chat-dot-breathe 2.4s ease-in-out infinite;
+  }
+}
+
+.main-chat .chat-task-chip-main {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 5px;
+  border: 0;
+  background: none;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.main-chat .chat-task-chip-main:hover .chat-task-chip-command {
   color: var(--color-fg);
 }
 
-.main-chat .chat-turn-log-round-doing,
-.main-chat .chat-turn-log-round-meta {
-  color: var(--chat-log-detail-fg);
+.main-chat .chat-task-chip-shell {
+  flex: 0 0 auto;
+  color: var(--color-fg-strong);
+  font-size: 11px;
 }
 
-.main-chat .chat-turn-log-rounds-toggle {
-  color: var(--chat-log-detail-fg);
+.main-chat .chat-task-chip-icon {
+  flex: 0 0 auto;
+  color: var(--color-fg-dim);
 }
 
-.main-chat .chat-turn-log-rounds-toggle:hover {
+.main-chat .chat-task-chip-command {
+  max-width: 34ch;
+  overflow: hidden;
+  color: var(--color-fg-dim);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.main-chat .chat-task-chip-age {
+  flex: 0 0 auto;
+  color: var(--color-fg-faint);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.main-chat .chat-task-chip-stop {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  color: var(--color-fg-faint);
+  font-size: 9px;
+  opacity: 0;
+  transition: opacity 120ms ease, background 120ms ease;
+}
+
+.main-chat .chat-task-chip:hover .chat-task-chip-stop,
+.main-chat .chat-task-chip-stop:focus-visible {
+  opacity: 1;
+}
+
+.main-chat .chat-task-chip-stop:hover {
+  background: color-mix(in srgb, var(--color-danger) 14%, transparent);
+  color: var(--color-danger);
+}
+
+@media (hover: none) {
+  .main-chat .chat-task-chip-stop {
+    opacity: 1;
+  }
+}
+
+.main-chat .chat-task-chips-timeline .chat-task-chip {
+  border-color: var(--color-line-soft);
+  background: color-mix(in srgb, var(--color-panel) 62%, transparent);
+  padding-left: 7px;
+}
+
+.main-chat .chat-task-chips-timeline .chat-task-chip-stop {
+  opacity: 0.55;
+}
+
+/* 默认版的后台任务行没有「标识」列：任务 id 对读的人没有信息量，命令才是。
+   让描述跨过标识与描述两列，长命令能多显示一截。 */
+.main-chat .chat-background-label {
+  grid-column: 1 / -1;
+  padding-top: 2px;
+  color: var(--color-fg-dim);
+  font-size: 11.5px;
+}
+
+.main-chat .chat-background-dock .chat-task-summary-row > .chat-task-description {
+  grid-column: 5 / 7;
+}
+
+/* ---------------------------------------------------------------------------
+ * 思考块：回复流里的一个可收起段落。
+ *
+ * 它和回复共用「左侧标记 + 正文列」的骨架（`.chat-transcript > .chat-message-assistant`
+ * 的缩进），但正文更暗、更小，标题行承担状态与耗时。最新一轮展开，旧轮次默认收起。
+ * ------------------------------------------------------------------------- */
+.main-chat .chat-transcript > .chat-thinking {
+  position: relative;
+  padding-block: 5px 2px;
+  padding-inline-start: 20px;
+}
+
+.main-chat .chat-thinking-main {
+  position: relative;
+  min-width: 0;
+  padding-left: 12px;
+  border-left: 1px solid var(--color-line);
+}
+
+.main-chat .chat-thinking-head {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  min-height: 19px;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  color: var(--color-fg-muted);
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+}
+
+.main-chat .chat-thinking-label {
+  flex: 0 0 auto;
+  color: var(--color-fg);
+  font-weight: 500;
+}
+
+.main-chat .chat-thinking-dot {
+  width: 5px;
+  height: 5px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: var(--color-fg-faint);
+}
+
+.main-chat .chat-thinking-dot[data-live] {
+  background: var(--color-teal);
+  animation: chat-thinking-breathe 1.9s ease-in-out infinite;
+}
+
+.main-chat .chat-thinking-summary {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  color: var(--chat-log-detail-fg);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.main-chat .chat-thinking-meta {
+  flex: 0 0 auto;
+  margin-left: auto;
+  color: var(--color-fg-faint);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.main-chat .chat-thinking-chevron {
+  flex: 0 0 auto;
+  color: var(--color-fg-faint);
+  transition: transform 150ms ease;
+}
+
+.main-chat .chat-thinking-chevron.is-open {
+  transform: rotate(180deg);
+}
+
+.main-chat .chat-thinking-body {
+  position: relative;
+  padding-top: 0;
+}
+
+/* 思考原文不把对话顶走：内容超过窗口高度的约三分之一就在块内滚动；拖动下面的
+   手柄可以改高度，双击手柄回到自动高度。 */
+.main-chat .chat-thinking-scroll {
+  max-height: min(36dvh, 380px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-top: 2px;
+}
+
+.main-chat .chat-thinking-resize {
+  position: relative;
+  height: 7px;
+  min-width: 0;
+  flex: 1 1 auto;
+  border-radius: 3px;
+  cursor: ns-resize;
+  touch-action: none;
+  user-select: none;
+}
+
+.main-chat .chat-thinking-resize::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 50%;
+  width: 26px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--color-line-strong);
+  opacity: 0.55;
+  transform: translateX(-50%);
+}
+
+.main-chat .chat-thinking-resize:hover::after {
+  opacity: 1;
+}
+
+.main-chat .chat-thinking-collapse {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  border: 0;
+  background: none;
+  padding: 0;
+  flex: 0 0 auto;
+  color: var(--color-fg-faint);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.main-chat .chat-thinking-collapse:hover {
   color: var(--color-fg);
 }
+
+.main-chat .chat-thinking-footer {
+  display: flex;
+  min-height: 16px;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
+  padding-top: 2px;
+  border-top: 1px solid var(--color-line-soft);
+}
+
+.main-chat .chat-thinking-footer.is-collapsed {
+  justify-content: flex-end;
+  border-top: 0;
+}
+
+.main-chat .chat-thinking-body .chat-turn-log-thinking {
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--color-fg-muted);
+  font-size: 13px;
+  line-height: 1.65;
+  animation: chat-thinking-in 160ms ease-out both;
+}
+
+.main-chat .chat-thinking-body .chat-turn-log-thinking + .chat-turn-log-thinking {
+  margin-top: 5px;
+}
+
+.main-chat .chat-thinking-empty {
+  color: var(--chat-log-detail-fg);
+  font-size: 12.5px;
+}
+
+.main-chat .chat-thinking-caret {
+  display: block;
+  width: 26px;
+  height: 2px;
+  margin-top: 6px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, transparent, var(--color-teal), transparent);
+  background-size: 200% 100%;
+  animation: chat-thinking-sheen 1.5s linear infinite;
+}
+
+.main-chat .chat-thinking-tools {
+  margin-top: 6px;
+  color: var(--color-fg-faint);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.main-chat .chat-thinking-tools-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 0;
+  background: none;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.main-chat .chat-thinking-tools-toggle:hover {
+  color: var(--color-fg);
+}
+
+.main-chat .chat-thinking-tools-body {
+  margin-top: 4px;
+  padding-left: 14px;
+  border-left: 1px solid var(--color-line-soft);
+}
+
+/* 思考块挂在一条细轨上，标题行左侧是这一轮的节点。 */
+.main-chat .chat-thinking .chat-thinking-head {
+  position: relative;
+}
+
+.main-chat .chat-thinking .chat-thinking-head::before {
+  content: '';
+  position: absolute;
+  top: 6px;
+  left: -16px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--color-info) 55%, var(--color-line-strong));
+}
+
+.main-chat .chat-thinking[data-state='running'] .chat-thinking-head::before {
+  background: var(--color-teal);
+  animation: chat-thinking-breathe 1.9s ease-in-out infinite;
+}
+
+/* ---------------------------------------------------------------------------
+ * 底栏：只有计划 / 后台任务 / 等待，贴着输入框固定。
+ * ------------------------------------------------------------------------- */
+.main-chat .chat-status-dock {
+  position: relative;
+  flex: 0 0 auto;
+  min-width: 0;
+}
+
+.main-chat .chat-status-dock[data-dock-variant='b'] {
+  margin: 4px 0 6px;
+  overflow: hidden;
+  border: 1px solid var(--color-line);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--color-panel) 55%, var(--color-canvas));
+}
+
+.main-chat .chat-status-dock[data-dock-variant='b'] .chat-task-grid {
+  background: transparent;
+}
+
+.main-chat .chat-status-dock[data-dock-variant='c'] {
+  margin: 2px 0 4px;
+  padding: 0 6px;
+  border-top: 1px solid var(--color-line-soft);
+  background: transparent;
+}
+
+.main-chat .chat-status-dock[data-dock-variant='c'] .chat-task-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  background: transparent;
+  padding: 0;
+}
+
+/* 时间线版的状态列表：计划一行 + 每个后台任务一行，所有行同高、命令不换行。 */
+.main-chat .chat-plan-line {
+  position: relative;
+  border-bottom: 1px solid var(--color-line-soft);
+}
+
+.main-chat .chat-plan-line:hover {
+  background: color-mix(in srgb, var(--color-fg) 4%, transparent);
+}
+
+.main-chat .chat-plan-line-head {
+  display: flex;
+  width: 100%;
+  height: 26px;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  border: 0;
+  background: none;
+  padding: 0 2px;
+  color: var(--color-fg);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.main-chat .chat-plan-line-chevron {
+  display: grid;
+  width: 14px;
+  flex: 0 0 auto;
+  place-items: center;
+  color: var(--color-fg-muted);
+  transition: transform 150ms ease;
+}
+
+.main-chat .chat-plan-line-chevron.is-open {
+  transform: rotate(180deg);
+}
+
+.main-chat .chat-plan-line-title {
+  flex: 0 0 auto;
+  color: var(--color-fg);
+  font-weight: 500;
+}
+
+.main-chat .chat-plan-line-current {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  color: var(--color-fg-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.main-chat .chat-plan-line-popover {
+  bottom: 100%;
+  left: -4px;
+  margin-bottom: 0;
+}
+
+.main-chat .chat-task-lines {
+  display: flex;
+  flex-direction: column;
+}
+
+.main-chat .chat-task-line {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr) auto auto 18px;
+  height: 26px;
+  align-items: center;
+  gap: 8px;
+  border-bottom: 1px solid var(--color-line-soft);
+  padding: 0 2px;
+}
+
+.main-chat .chat-task-line:last-child {
+  border-bottom: 0;
+}
+
+.main-chat .chat-task-line:hover {
+  background: color-mix(in srgb, var(--color-fg) 4%, transparent);
+}
+
+.main-chat .chat-task-line-icon {
+  color: var(--color-fg-muted);
+}
+
+.main-chat .chat-task-line-main {
+  min-width: 0;
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--color-fg);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.main-chat .chat-task-line-command {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.main-chat .chat-task-line-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--color-fg-muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.main-chat .chat-task-line-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--color-success);
+}
+
+.main-chat .chat-task-line-status[data-status='failed'] .chat-task-line-dot {
+  background: var(--color-danger);
+}
+
+.main-chat .chat-task-line-age {
+  color: var(--color-fg-muted);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.main-chat .chat-task-line-stop {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  color: var(--color-fg-muted);
+  font-size: 9px;
+  opacity: 0.55;
+}
+
+.main-chat .chat-task-line:hover .chat-task-line-stop,
+.main-chat .chat-task-line-stop:focus-visible {
+  opacity: 1;
+}
+
+.main-chat .chat-task-line-stop:hover {
+  background: color-mix(in srgb, var(--color-danger) 14%, transparent);
+  color: var(--color-danger);
+}
+
+/* 时间线版的两个入口：计划 / 后台各一枚按钮，详情都收在上方浮层里。 */
+.main-chat .chat-plan-pill-wrap,
+.main-chat .chat-task-pill-wrap {
+  position: relative;
+  min-width: 0;
+}
+
+.main-chat .chat-plan-pill-wrap {
+  flex: 0 1 auto;
+}
+
+.main-chat .chat-task-pill-wrap {
+  flex: 0 0 auto;
+  display: block;
+  width: max-content;
+  max-width: 100%;
+}
+
+.main-chat .chat-plan-pill,
+.main-chat .chat-task-pill {
+  display: inline-flex;
+  height: 26px;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--color-line);
+  border-radius: 7px;
+  background: var(--color-panel);
+  padding: 0 8px;
+  color: var(--color-fg);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.main-chat .chat-plan-pill:hover,
+.main-chat .chat-task-pill:hover {
+  border-color: var(--color-line-strong);
+  background: color-mix(in srgb, var(--color-panel) 82%, var(--color-canvas));
+}
+
+.main-chat .chat-task-pill {
+  border-color: var(--color-line-strong);
+}
+
+.main-chat .chat-plan-ring {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: conic-gradient(
+    var(--color-success) var(--plan-progress, 0%),
+    var(--color-line) 0
+  );
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 0);
+  mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 0);
+}
+
+.main-chat .chat-plan-pill-title,
+.main-chat .chat-task-pill-title {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 4px;
+  color: var(--color-fg);
+  font-weight: 500;
+}
+
+.main-chat .chat-plan-count {
+  flex: 0 0 auto;
+  color: var(--color-fg-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.main-chat .chat-plan-pill-current {
+  min-width: 0;
+  max-width: 17ch;
+  flex: 0 1 auto;
+  overflow: hidden;
+  color: var(--color-fg-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.main-chat .chat-plan-pill .chat-plan-focus-chevron,
+.main-chat .chat-task-pill .chat-plan-focus-chevron {
+  flex: 0 0 auto;
+  color: var(--color-fg-faint);
+}
+
+.main-chat .chat-task-pill-icons {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  padding-left: 3px;
+}
+
+.main-chat .chat-task-pill-icon {
+  display: grid;
+  width: 16px;
+  height: 16px;
+  place-items: center;
+  margin-left: -5px;
+  border: 1px solid var(--color-line);
+  border-radius: 50%;
+  background: var(--color-canvas);
+  color: var(--color-fg);
+}
+
+.main-chat .chat-task-pill-icon:first-child {
+  margin-left: 0;
+}
+
+.main-chat .chat-task-popover {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 7px);
+  z-index: 30;
+  width: min(380px, 82vw);
+  max-height: 260px;
+  overflow: auto;
+  padding: 6px;
+  border: 1px solid var(--color-line);
+  border-radius: 8px;
+  background: var(--color-panel);
+  box-shadow: 0 10px 28px color-mix(in srgb, #000 18%, transparent);
+}
+
+.main-chat .chat-task-popover-head {
+  padding: 2px 4px 5px;
+  color: var(--color-fg-muted);
+  font-size: 11px;
+}
+
+.main-chat .chat-task-popover-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px;
+  border-radius: 5px;
+}
+
+.main-chat .chat-task-popover-row:hover {
+  background: color-mix(in srgb, var(--color-fg) 6%, transparent);
+}
+
+.main-chat .chat-task-popover-icon {
+  flex: 0 0 auto;
+  color: var(--color-fg);
+}
+
+.main-chat .chat-task-popover-main {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 8px;
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--color-fg);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.main-chat .chat-task-popover-command {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.main-chat .chat-task-popover-age {
+  flex: 0 0 auto;
+  color: var(--color-fg-muted);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.main-chat .chat-task-popover-stop {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  color: var(--color-fg-muted);
+  font-size: 9px;
+}
+
+.main-chat .chat-task-popover-stop:hover {
+  background: color-mix(in srgb, var(--color-danger) 14%, transparent);
+  color: var(--color-danger);
+}
+
+@media (max-width: 1000px) {
+  .main-chat .chat-plan-pill-current {
+    max-width: 12ch;
+  }
+}
+
+/* 时间线版的计划：一条分段轨道 + 当前项，点开铺完整清单。 */
+.main-chat .chat-plan-rail {
+  grid-column: 1 / -1;
+  position: relative;
+  min-width: 0;
+  flex: 0 0 auto;
+  padding: 0 9px 0 0;
+  border-right: 1px solid var(--color-line-soft);
+}
+
+.main-chat .chat-status-dock[data-dock-variant='c'] .chat-task-chips {
+  min-width: 0;
+  flex: 1 1 auto;
+  flex-wrap: nowrap;
+  overflow: hidden;
+  padding: 0;
+  border-top: 0;
+}
+
+.main-chat .chat-status-dock[data-dock-variant='c'] .chat-task-chip {
+  flex: 0 0 auto;
+  gap: 4px;
+  padding: 1px 6px;
+}
+
+.main-chat .chat-status-dock[data-dock-variant='c'] .chat-task-chip-command {
+  max-width: 7ch;
+}
+
+.main-chat .chat-status-dock[data-dock-variant='c'] .chat-task-chip-age {
+  font-size: 10px;
+}
+
+.main-chat .chat-status-dock[data-dock-variant='c'] .chat-plan-rail-current {
+  max-width: 16ch;
+  flex: 0 0 auto;
+}
+
+/* 窗口窄时把任务耗时收进 tooltip，保留短标签；再把终止按钮浮到右侧，
+   一行仍然放得下四个任务。 */
+@media (max-width: 1000px) {
+  .main-chat .chat-status-dock[data-dock-variant='c'] .chat-plan-rail-current {
+    max-width: 12ch;
+  }
+
+  .main-chat .chat-status-dock[data-dock-variant='c'] .chat-task-chip-age {
+    display: none;
+  }
+
+  .main-chat .chat-status-dock[data-dock-variant='c'] .chat-task-chip {
+    gap: 3px;
+    padding: 1px 5px;
+  }
+
+  .main-chat .chat-status-dock[data-dock-variant='c'] .chat-task-chip-stop {
+    position: absolute;
+    right: 2px;
+    top: 50%;
+    width: 14px;
+    height: 14px;
+    opacity: 0;
+    transform: translateY(-50%);
+  }
+
+  .main-chat .chat-status-dock[data-dock-variant='c'] .chat-task-chip {
+    position: relative;
+  }
+
+  .main-chat .chat-status-dock[data-dock-variant='c'] .chat-task-chip:hover .chat-task-chip-stop,
+  .main-chat .chat-status-dock[data-dock-variant='c'] .chat-task-chip-stop:focus-visible {
+    opacity: 1;
+  }
+}
+
+.main-chat .chat-plan-popover {
+  position: absolute;
+  bottom: calc(100% + 7px);
+  left: 0;
+  z-index: 30;
+  width: min(420px, 72vw);
+  max-height: 230px;
+  overflow: auto;
+  padding: 6px 8px;
+  border: 1px solid var(--color-line);
+  border-radius: 8px;
+  background: var(--color-panel);
+  box-shadow: 0 10px 28px color-mix(in srgb, #000 18%, transparent);
+}
+
+.main-chat .chat-plan-popover .chat-plan-items {
+  max-height: none;
+  padding-left: calc(var(--chat-rail-width) + var(--chat-rail-gap) + 4px);
+}
+
+.main-chat .chat-plan-rail-head {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  min-height: calc(var(--chat-log-row-height) + 3px);
+  align-items: center;
+  gap: 8px;
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--color-fg);
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.main-chat .chat-plan-rail-head:hover {
+  color: var(--color-fg-strong);
+}
+
+.main-chat .chat-plan-rail-title {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 5px;
+  font-weight: 500;
+}
+
+.main-chat .chat-plan-nodes {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  margin-left: 2px;
+}
+
+.main-chat .chat-plan-node-unit {
+  display: flex;
+  align-items: center;
+}
+
+.main-chat .chat-plan-node {
+  display: grid;
+  width: 14px;
+  height: 14px;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 1px solid var(--color-line-strong);
+  border-radius: 50%;
+  background: var(--color-canvas);
+  color: transparent;
+}
+
+.main-chat .chat-plan-node[data-status='completed'] {
+  border-color: var(--color-success);
+  background: var(--color-success);
+  color: var(--color-canvas);
+}
+
+.main-chat .chat-plan-node[data-status='in_progress'] {
+  border-color: var(--color-accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-accent) 12%, transparent);
+}
+
+.main-chat .chat-plan-node-core {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--color-line-strong);
+}
+
+.main-chat .chat-plan-node[data-status='in_progress'] .chat-plan-node-core {
+  background: var(--color-accent);
+  animation: chat-plan-node-pulse 1.8s ease-in-out infinite;
+}
+
+.main-chat .chat-plan-node-link {
+  width: 10px;
+  height: 1px;
+  background: var(--color-line);
+}
+
+.main-chat .chat-plan-node-link[data-done] {
+  background: color-mix(in srgb, var(--color-success) 55%, var(--color-line));
+}
+
+.main-chat .chat-plan-rail-current {
+  min-width: 0;
+  max-width: 28ch;
+  flex: 0 1 auto;
+  overflow: hidden;
+  color: var(--color-fg-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.main-chat .chat-plan-rail .chat-plan-items {
+  max-height: min(9rem, 26dvh);
+  padding-left: calc(var(--chat-rail-width) + var(--chat-rail-gap) + 4px);
+}
+
+.main-chat .chat-plan-focus .chat-plan-items li[data-status='in_progress'] > span,
+.main-chat .chat-plan-rail .chat-plan-items li[data-status='in_progress'] > span {
+  color: var(--color-accent);
+}
+
+.main-chat .chat-plan-items li[data-status='in_progress'] > svg {
+  animation: chat-plan-active-pulse 1.8s ease-in-out infinite;
+}
+
+.main-chat .chat-task-chip {
+  animation: chat-chip-in 180ms ease-out both;
+}
+
+@keyframes chat-thinking-in {
+  from {
+    opacity: 0;
+    transform: translateY(1px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes chat-plan-active-pulse {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes chat-plan-node-pulse {
+  0%,
+  100% {
+    transform: scale(0.72);
+    opacity: 0.55;
+  }
+  50% {
+    transform: scale(1.08);
+    opacity: 1;
+  }
+}
+
+@keyframes chat-task-eq {
+  0%,
+  100% {
+    transform: scaleY(0.45);
+    opacity: 0.5;
+  }
+  50% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+@keyframes chat-thinking-breathe {
+  0%,
+  100% {
+    opacity: 0.45;
+    transform: scale(0.85);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.15);
+  }
+}
+
+@keyframes chat-thinking-sheen {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+@keyframes chat-plan-flow {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+@keyframes chat-chip-in {
+  from {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .main-chat .chat-thinking-dot[data-live],
+  .main-chat .chat-thinking-caret,
+  .main-chat .chat-thinking[data-state='running'] .chat-thinking-head::before {
+    animation: none;
+  }
+
+  .main-chat .chat-thinking-chevron {
+    transition: none;
+  }
+}
+

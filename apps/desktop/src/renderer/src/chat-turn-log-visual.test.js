@@ -94,94 +94,68 @@ function splitSelectorList(selector) {
 /** 文件里所有提到回合日志的选择器（含 `@media` 里面那条）。 */
 function selectorsOf(text, needle) {
   return [...text.matchAll(/^[^@{}\s][^{}]*\{/gm)]
-    .map((match) =>
-      match[0]
-        .slice(0, -1)
-        .replace(/\s+/g, ' ')
-        .trim()
-    )
+    .map((match) => match[0].slice(0, -1).replace(/\s+/g, ' ').trim())
     .filter((selector) => selector.includes(needle))
     .flatMap(splitSelectorList)
 }
 
-describe('turn log visual', () => {
-  it('styles the thinking area for the main chat only', () => {
-    expect(marker).toBeGreaterThan(-1)
-    const selectors = selectorsOf(css, '.chat-turn-log')
-    expect(selectors.length).toBeGreaterThan(10)
-    // 工具详情弹窗复用同一套 `.chat-turn-log-*` 类，但它 portal 到 body、不在 `.main-chat` 里：
-    // 每条规则都必须以 `.main-chat` 起头，否则会连带把弹窗一起改掉。
-    for (const selector of selectors) expect(selector.startsWith('.main-chat')).toBe(true)
+describe('thinking block visual', () => {
+  it('lives in the reply flow instead of the bottom dock', () => {
+    expect(view).toContain('function ThinkingBlock(')
+    expect(view).toContain('className="chat-thinking"')
+    // 底栏只保留计划和后台任务；思考块由 transcriptRows 插进回复流。
+    expect(view).toContain('className="chat-status-dock"')
+    const bottomDock = view.indexOf('className="chat-bottom-dock"')
+    expect(view.indexOf('<TurnLogDock', bottomDock)).toBe(-1)
+    expect(view).toContain('<ThinkingBlock')
+    expect(view).toContain('{transcriptRows}')
   })
 
-  it('reads as a compact disclosure instead of a terminal line', () => {
+  it('styles the thinking body for the main chat only', () => {
     expect(css).toMatch(
-      /\.main-chat \.chat-turn-log-head \{[^}]*height: calc\(var\(--chat-log-row-height\) \+ 6px\)/
+      /\.main-chat \.chat-transcript > \.chat-thinking \{[^}]*padding-inline-start: 20px/
     )
-    expect(css).toMatch(/\.main-chat \.chat-turn-log-head \{[^}]*font-family: var\(--reading-font\)/)
-    // 一条线画在整块日志上边：收起时那一行不再上下各夹一条线。
     expect(css).toMatch(
-      /\.main-chat \.chat-turn-log \{[^}]*border-top: 1px solid var\(--color-line-soft\)[^}]*border-bottom: 0/
+      /\.main-chat \.chat-thinking-body \.chat-turn-log-thinking \{[^}]*font-size: 13px[^}]*line-height: 1\.65/
     )
-    // 思考是正文，工具行才是指向详情的一行索引。
     expect(css).toMatch(
-      /\.main-chat \.chat-turn-log-thinking \{[^}]*font-family: var\(--reading-font\)[^}]*line-height: var\(--chat-log-row-height\)/
-    )
-  })
-
-  it('keeps one text color per level, readable in the light theme', () => {
-    expect(css).toMatch(/\.main-chat \.chat-turn-log-head-label \{[^}]*color: var\(--color-fg\)/)
-    expect(css).toMatch(
-      /\.main-chat \.chat-turn-log-head-doing,\s*\.main-chat \.chat-turn-log-head-meta \{[^}]*color: var\(--chat-log-detail-fg\)/
-    )
-    // `--color-fg-faint` 在浅色主题里贴着浅底，标题与辅助信息都不该退到那一档。
-    expect(css).not.toMatch(
-      /\.main-chat \.chat-turn-log-head[^{]*\{[^}]*var\(--color-fg-faint\)/
+      /\.main-chat \.chat-thinking-main \{[^}]*border-left: 1px solid/
     )
   })
 
-  it('colors the header by the state the host reports', () => {
+  it('renders plan and background as aligned one-line rows', () => {
+    expect(view).toContain('chat-plan-line')
+    expect(view).toContain('chat-task-line')
+    expect(css).toMatch(/\.main-chat \.chat-plan-line-head/)
+    expect(css).toMatch(/\.main-chat \.chat-task-line \{[^}]*grid-template-columns/)
+    expect(css).toMatch(/\.main-chat \.chat-task-line-command \{[^}]*white-space: nowrap/)
+  })
+
+  it('caps the thinking height and offers resize / collapse', () => {
+    expect(view).toContain('thinkingHeight')
+    expect(view).toContain('startResize')
+    expect(view).toContain('chat-thinking-resize')
+    expect(view).toContain('收起')
+    expect(view).toContain('chat-thinking-footer')
+    expect(css).toMatch(/\.main-chat \.chat-thinking-scroll \{[^}]*max-height: min\(36dvh, 380px\)/)
+    expect(css).toMatch(/\.main-chat \.chat-thinking-resize \{[^}]*cursor: ns-resize/)
+  })
+
+  it('breathes and shimmers only while the user allows motion', () => {
     expect(css).toMatch(
-      /\.main-chat \.chat-turn-log\[data-turn-state='running'\] \.chat-turn-log-toggle \{\s*color: var\(--color-accent\)/
+      /\.main-chat \.chat-thinking\[data-state='running'\] \.chat-thinking-head::before \{[^}]*animation: chat-thinking-breathe/
     )
+    expect(css).toMatch(/\.main-chat \.chat-thinking-caret \{[^}]*animation: chat-thinking-sheen/)
     expect(css).toMatch(
-      /\.main-chat \.chat-turn-log\[data-turn-state='waiting'\]\s*:is\(\.chat-turn-log-toggle, \.chat-turn-log-head-label\) \{\s*color: color-mix\(in srgb, var\(--color-ask\)/
-    )
-    expect(css).toMatch(
-      /\[data-turn-state='interrupted'\]\s*:is\(\.chat-turn-log-toggle, \.chat-turn-log-head-label\) \{\s*color: color-mix\(in srgb, var\(--color-warn\)/
+      /@media \(prefers-reduced-motion: reduce\)[\s\S]*?\.main-chat \.chat-thinking\[data-state='running'\] \.chat-thinking-head::before[\s\S]*?animation: none/
     )
   })
 
-  it('only breathes while the user allows motion', () => {
-    expect(css).toMatch(
-      /@media \(prefers-reduced-motion: no-preference\) \{\s*\.main-chat \.chat-turn-log\[data-turn-state='running'\] \.chat-turn-log-toggle \{\s*animation: chat-dot-breathe/
-    )
-  })
-
-  it('wires the head state from host props only', () => {
-    expect(view).toContain('waiting={Boolean(pendingAsk || observed?.waiting)}')
-    expect(view).toContain('data-turn-state={headState}')
-    expect(view).toContain('turnLogHeadLabel({ running, waiting, interrupted })')
-    expect(view).toContain("const headState = waiting ? 'waiting' : running ? 'running'")
-    // 状态词由上面的函数给出，源码里不再有写死的「模型思考中」。
-    expect(view).not.toContain('模型思考中')
-  })
-
-  it('leaves empty numbers out of the collapsed summary', () => {
-    // 两处摘要（标题行与历史轮次那一行）都走同一个拼接函数，且耗时只在大于 0 时才算出来。
-    expect(view).toContain('turnLogHeadMeta({')
-    expect(view.match(/turnLogHeadMeta\(\{/g)?.length).toBe(2)
-    expect(view).toContain("head?.elapsedMs > 0 ? formatLogElapsed(head.elapsedMs) : ''")
-    // 源码里不再有「步数永远是数字」的写法。
-    expect(view).not.toContain('`${head?.steps ?? 0} 步`')
-    expect(view).not.toContain('`${head?.steps ?? round.messages.length} 步`')
-  })
-
-  it('drops the summary while the newest activity is still the previous round', () => {
-    expect(view).toContain('liveTurnKey={observed?.preview ? observed.turn : activityTurnId}')
-    expect(view).toContain(
-      'turnLogHeadFollowsTurn({ roundKey: liveRound.key, turnKey: liveTurnKey })'
-    )
-    expect(view).toContain('if (!headFollowsLiveTurn) return null')
+  it('keeps the status dock between the transcript and the composer', () => {
+    const transcript = view.indexOf('<div ref={transcriptRef}')
+    const statusDock = view.indexOf('className="chat-status-dock"', transcript)
+    const composer = view.indexOf('className={`chat-composer ', statusDock)
+    expect(statusDock).toBeGreaterThan(transcript)
+    expect(composer).toBeGreaterThan(statusDock)
   })
 })
