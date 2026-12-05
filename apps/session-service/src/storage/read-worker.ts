@@ -18,6 +18,7 @@ type WorkerInput =
         | 'searchContents'
         | 'listAccountUsage'
         | 'listChanges'
+        | 'objectState'
       args: unknown[]
     }
 
@@ -81,6 +82,8 @@ async function read(
       return repo.listAccountUsage(args[0] as Parameters<SqliteRepository['listAccountUsage']>[0])
     case 'listChanges':
       return repo.listChanges(args[0] as Parameters<SqliteRepository['listChanges']>[0])
+    case 'objectState':
+      return repo.objectState(String(args[0]))
   }
 }
 

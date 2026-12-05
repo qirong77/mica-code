@@ -1,0 +1,214 @@
+import type { SessionRepository } from './ports.js'
+import {
+  projectHistoryMetadata,
+  projectSessionDetail,
+  projectSessionSummary,
+} from './storage-adapter.js'
+import type { SessionReadRepository } from './read-repository.js'
+import type { SessionWriteWorker } from '../storage/write-worker-pool.js'
+
+/**
+ * Main-process repository facade. Reads use the read-worker pool; every write
+ * goes to the single writer process, so the HTTP event loop never opens a
+ * writable SQLite connection.
+ */
+export class SessionRepositoryRouter implements SessionRepository {
+  private readonly statsCache = new Map<string, { at: number; value: unknown }>()
+  private readonly statsInflight = new Map<string, Promise<unknown>>()
+  private readonly listInflight = new Map<
+    string,
+    Promise<Awaited<ReturnType<SessionRepository['listSessions']>>>
+  >()
+  private readonly searchInflight = new Map<string, Promise<unknown>>()
+  private readGeneration = 0
+
+  constructor(
+    private readonly reads: SessionReadRepository,
+    private readonly writer: SessionWriteWorker,
+  ) {}
+
+  private changed(): void {
+    this.readGeneration++
+    this.statsCache.clear()
+    this.statsInflight.clear()
+    this.listInflight.clear()
+    this.searchInflight.clear()
+    this.reads.invalidateReadCaches?.()
+  }
+
+  private async mutate<T>(method: string, ...args: unknown[]): Promise<T> {
+    const value = await this.writer.request(method, ...args)
+    this.changed()
+    return value as T
+  }
+
+  async createSession(input: Record<string, unknown>) {
+    return this.mutate<Awaited<ReturnType<SessionRepository['createSession']>>>('createSession', input)
+  }
+
+  async listSessions({ cursor, limit = 100 }: { cursor?: string; limit?: number }) {
+    const offset = Number(cursor ?? 0)
+    const key = `${offset}:${limit}`
+    const existing = this.listInflight.get(key)
+    if (existing) return existing
+    const request = this.listSessionsUncached(offset, limit).finally(() => {
+      if (this.listInflight.get(key) === request) this.listInflight.delete(key)
+    })
+    if (this.listInflight.size >= 8) {
+      const oldest = this.listInflight.keys().next()
+      if (!oldest.done) this.listInflight.delete(oldest.value)
+    }
+    this.listInflight.set(key, request)
+    return request
+  }
+
+  private async listSessionsUncached(offset: number, limit: number) {
+    const [leaseIds, listed] = await Promise.all([
+      this.reads.liveLeaseSessionIds(),
+      this.reads.listSessions({ offset, limit }),
+    ])
+    const live = new Set(leaseIds)
+    const sessions = listed.map((session) =>
+      live.has(session.id)
+        ? { ...projectSessionSummary(session), running: true }
+        : projectSessionSummary(session),
+    )
+    return { sessions, nextCursor: sessions.length === limit ? String(offset + limit) : null }
+  }
+
+  async statsOverview(range?: { from?: string; to?: string }) {
+    const key = JSON.stringify([range?.from ?? '', range?.to ?? ''])
+    const cached = this.statsCache.get(key)
+    if (cached && Date.now() - cached.at < 10_000) return cached.value
+    const existing = this.statsInflight.get(key)
+    if (existing) return existing
+    const generation = this.readGeneration
+    const request = this.reads.accountStats(range).then((value) => {
+      if (generation === this.readGeneration) {
+        this.statsCache.set(key, { at: Date.now(), value })
+        while (this.statsCache.size > 12) this.statsCache.delete(this.statsCache.keys().next().value!)
+      }
+      return value
+    }).finally(() => {
+      if (this.statsInflight.get(key) === request) this.statsInflight.delete(key)
+    })
+    this.statsInflight.set(key, request)
+    return request
+  }
+
+  async sessionMeta(id: string) {
+    return this.reads.getSessionMeta(id)
+  }
+
+  async sessionHistory(id: string) {
+    const contents = await this.reads.getSessionHistoryContents(id)
+    const record = projectSessionSummary(contents.session)
+    return {
+      ...record,
+      session: record,
+      metadata: projectHistoryMetadata(contents.session.metadata),
+      messages: contents.messages,
+      plugins: contents.plugins,
+    }
+  }
+
+  async getSession(id: string) {
+    return projectSessionDetail(await this.reads.getSessionContents(id))
+  }
+
+  async searchSessions({ q, limit }: { q?: string; limit?: number }) {
+    const query = typeof q === 'string' ? q.trim() : ''
+    if (!query) return { results: [], truncated: false, partial: false }
+    const max = Math.max(1, Math.min(200, Math.floor(limit ?? 50)))
+    const key = `${max}\u0000${query}`
+    const existing = this.searchInflight.get(key)
+    if (existing) return existing
+    const request = this.searchSessionsUncached(query, max).finally(() => {
+      if (this.searchInflight.get(key) === request) this.searchInflight.delete(key)
+    })
+    if (this.searchInflight.size >= 8) {
+      const oldest = this.searchInflight.keys().next()
+      if (!oldest.done) this.searchInflight.delete(oldest.value)
+    }
+    this.searchInflight.set(key, request)
+    return request
+  }
+
+  private async searchSessionsUncached(query: string, max: number) {
+    const { hits, truncated, partial } = await this.reads.searchContents(query, max * 5 + 1)
+    const seen = new Set<string>()
+    const results: { id: string; title: string | null; updatedAt: number; snippet: string }[] = []
+    for (const hit of hits) {
+      if (seen.has(hit.sessionId)) continue
+      seen.add(hit.sessionId)
+      const at = hit.text.toLowerCase().indexOf(query.toLowerCase())
+      const from = Math.max(0, at - 600)
+      results.push({
+        id: hit.sessionId,
+        title: hit.title,
+        updatedAt: hit.updatedAt,
+        snippet: hit.text.slice(from, Math.min(hit.text.length, (at < 0 ? 0 : at) + 600)),
+      })
+      if (results.length >= max) break
+    }
+    return { results, truncated: truncated || hits.length > results.length, partial }
+  }
+
+  async acquireLease(input: Record<string, unknown>) {
+    return this.mutate('acquireLease', input)
+  }
+
+  async appendTurn(input: Record<string, unknown>) {
+    return this.mutate('appendTurn', input)
+  }
+
+  async append(input: Record<string, unknown>) {
+    return this.mutate('append', input)
+  }
+
+  async recordUsage(input: Record<string, unknown>) {
+    return this.mutate('recordUsage', input)
+  }
+
+  async compact(input: Record<string, unknown>) {
+    return this.mutate('compact', input)
+  }
+
+  async checkpoint(input: Record<string, unknown>, ack?: 'revision') {
+    return this.mutate('checkpoint', input, ack ?? null)
+  }
+
+  async forkSession(id: string, body: Record<string, unknown>) {
+    return this.mutate('forkSession', id, body)
+  }
+
+  async patchSession(id: string, body: Record<string, unknown>) {
+    return this.mutate('patchSession', id, body)
+  }
+
+  async deleteSession(id: string, body: Record<string, unknown>) {
+    return this.mutate('deleteSession', id, body)
+  }
+
+  async recordAccountUsage(body: Record<string, unknown>) {
+    return this.mutate('recordAccountUsage', body)
+  }
+
+  async listAccountUsage({
+    cursor,
+    ...input
+  }: {
+    cursor?: string
+    limit?: number
+    sessionId?: string | null
+    source?: 'session' | 'plugin' | 'helper' | 'delegation'
+  }) {
+    return this.reads.listAccountUsage({ ...input, after: Number(cursor ?? 0) })
+  }
+
+  async listChanges(input: { cursor?: string; limit?: number } = {}) {
+    const { cursor, limit = 100 } = input
+    const changes = await this.reads.listChanges({ after: Number(cursor ?? 0), limit })
+    return { changes, nextCursor: String(changes.at(-1)?.cursor ?? cursor ?? 0) }
+  }
+}

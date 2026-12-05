@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from 'fs'
 import { basename, join } from 'path'
-import { homedir } from 'os'
 import { randomUUID } from 'crypto'
+import { resolveMicaHome } from '@packages/mica-config/brand.js'
 
 /**
  * 把「添加附件」选中的文件落盘到 `$MICA_HOME/attachments/`，返回绝对路径。
@@ -11,7 +11,7 @@ import { randomUUID } from 'crypto'
  * 模型读到的就是这份路径——与粘贴图片的 `[Image](...)` 走同一条思路。
  */
 export function saveAttachmentBytes(bytes, name = 'file') {
-  const micaHome = process.env.MICA_HOME || join(homedir(), '.mica')
+  const micaHome = resolveMicaHome()
   const dir = join(micaHome, 'attachments')
   const safeName = sanitizeFileName(name)
   try {

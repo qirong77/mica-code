@@ -25,7 +25,7 @@ afterEach(() => {
 describe('CloudSessionClient', () => {
   it('retries a transient read failure without replaying writes', async () => {
     let reads = 0;
-    const transport = vi.fn(async (url: URL) => {
+    const transport = vi.fn(async (url: URL, _init?: RequestInit) => {
       if (url.pathname === '/v1/sessions/s') {
         reads++;
         if (reads === 1) throw new Error('socket reset');
@@ -35,6 +35,31 @@ describe('CloudSessionClient', () => {
     const client = new CloudSessionClient('http://127.0.0.1:9877', '', transport as unknown as typeof fetch);
     await expect(client.detail('s')).resolves.toEqual({ id: 's' });
     expect(reads).toBe(2);
+  });
+
+  it('retries a checkpoint with its stable idempotency key', async () => {
+    let attempts = 0;
+    const transport = vi.fn(async (url: URL, _init?: RequestInit) => {
+      if (url.pathname.endsWith('/checkpoint') && ++attempts === 1) throw new Error('socket reset');
+      return wireResponse({ ok: true, data: { revision: 2 } });
+    });
+    const client = new CloudSessionClient('http://127.0.0.1:9877', '', transport as unknown as typeof fetch);
+    await expect(client.checkpoint('s', { idempotencyKey: 'stable', expectedRevision: 1 })).resolves.toBe(2);
+    expect(transport).toHaveBeenCalledTimes(2);
+    const bodies = transport.mock.calls.map(([, init]) => wireRequestBody(init as RequestInit));
+    expect(bodies[1]).toMatchObject({ idempotencyKey: 'stable', expectedRevision: 1 });
+  });
+
+  it('retries content-addressed object uploads', async () => {
+    const hash = 'a'.repeat(64);
+    let attempts = 0;
+    const transport = vi.fn(async (url: URL, _init?: RequestInit) => {
+      if (url.pathname === '/v1/objects' && ++attempts === 1) throw new Error('socket reset');
+      return wireResponse({ ok: true, data: { hash } });
+    });
+    const client = new CloudSessionClient('http://127.0.0.1:9877', '', transport as unknown as typeof fetch);
+    await expect(client.put(new Uint8Array([1, 2, 3]), hash)).resolves.toBe(hash);
+    expect(transport).toHaveBeenCalledTimes(2);
   });
 
   it('uses a public HTTP mica-server URL without an authorization header', async () => {
@@ -210,7 +235,11 @@ describe('CloudSessionClient', () => {
     await store.flush('draft');
 
     expect(client.put).not.toHaveBeenCalled();
-    const body = client.checkpoint.mock.calls[0]?.[1] as { messages: { parts: unknown[] }[] };
+    const body = client.checkpoint.mock.calls[0]?.[1] as {
+      idempotencyKey: string;
+      messages: { parts: unknown[] }[];
+    };
+    expect(body.idempotencyKey).toEqual(expect.any(String));
     expect(body.messages[0]?.parts[0]).toMatchObject({
       partType: 'image',
       inlinePayload: '',

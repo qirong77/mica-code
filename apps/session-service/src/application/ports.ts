@@ -78,18 +78,20 @@ export interface SettingRecord {
   updatedAt: number;
 }
 
+type MaybePromise<T> = T | Promise<T>;
+
 export interface SettingsRepository {
-  getSetting(key: string): SettingRecord;
-  putSetting(key: string, value: unknown, expectedRevision?: number): SettingRecord;
+  getSetting(key: string): MaybePromise<SettingRecord>;
+  putSetting(key: string, value: unknown, expectedRevision?: number): MaybePromise<SettingRecord>;
 }
 
 export type MachineRegistration = { machineId: string; machineName: string };
 
 export interface MachineRepository {
   /** Registers or renames atomically. Null means another machine already owns the normalized name. */
-  register(machine: MachineRegistration, nameKey: string): MachineRegistration | null;
+  register(machine: MachineRegistration, nameKey: string): MaybePromise<MachineRegistration | null>;
   /** 该账号下已登记的机器，设置页用它画下拉列表。 */
-  list(): MachineRegistration[];
+  list(): MaybePromise<MachineRegistration[]>;
 }
 
 export interface StoredObject {

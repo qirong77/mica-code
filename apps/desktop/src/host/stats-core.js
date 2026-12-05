@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { localDayKey } from '@packages/mica-web-shared/stats-day.js'
 import { MAIN_USAGE_SOURCE, usageSourceOf } from '@packages/mica-web-shared/usage-source.js'
+import { COMPACT_BOUNDARY_PREFIX, COMPACT_SUMMARY_PREFIX } from '@packages/mica-context/CompactionService.js'
 
 /** 把消息 content（string 或 blocks 数组）投影为纯文本，图片/特殊块用占位符。 */
 export function projectContent(content, limit) {
@@ -533,12 +534,6 @@ export function summarizeLedgerEntries(entries) {
 
 /** 内容搜索的正文上限（每个会话）：够长到能查到上下文，又不至于把几百个会话全留在内存里。 */
 export const SESSION_SEARCH_TEXT_LIMIT = 20000
-
-/** compact 元数据消息的前缀（packages/mica-context 的 COMPACT_BOUNDARY_PREFIX）。 */
-const COMPACT_BOUNDARY_PREFIX = '[Mica compact boundary]'
-
-/** compact 摘要消息的前缀（packages/mica-context 的 COMPACT_SUMMARY_PREFIX）。 */
-const COMPACT_SUMMARY_PREFIX = '[Mica compact checkpoint]'
 
 /** 超长会话中间被丢掉时留下的标记。 */
 const OMITTED_MARKER = '\n…\n'

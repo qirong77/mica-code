@@ -11,12 +11,16 @@ export function settingKey(segment: string): string {
   return key;
 }
 
-export function putSetting(repository: SettingsRepository, key: string, body: Record<string, unknown>) {
+export async function putSetting(
+  repository: SettingsRepository,
+  key: string,
+  body: Record<string, unknown>,
+) {
   if (!Object.hasOwn(body, 'value')) throw invalid('value is required');
   if (Object.keys(body).some((field) => field !== 'value' && field !== 'expectedRevision'))
     throw invalid('Unexpected settings field');
   const expected = body.expectedRevision;
   if (expected !== undefined && (typeof expected !== 'number' || !Number.isSafeInteger(expected) || expected < 0))
     throw invalid('expectedRevision must be a non-negative integer');
-  return repository.putSetting(key, body.value, expected);
+  return await repository.putSetting(key, body.value, expected);
 }

@@ -309,6 +309,6 @@ macOS 浮窗只取键盘焦点、不连带唤起主应用；原生窗口策略�
 
 随包插件声明清单 `api: true` 并提供 `api.ts` 的 `default createApi(context)`，就是给模型与任何 HTTP 客户端的一份**接口文档**（契约 `mica-plugin/PluginApi.ts`）。宿主把 `/plugin/<id>/api` 挂在应用现有端口：根路径直接回插件给的 `description` / `guide` / `endpoints` 文档，其余子路径按 `GET/POST/PATCH/PUT/DELETE` 与 JSON 体交给 `handle(request)`（method、已解码校验的路径段、query、已解析 body、signal）。成功回 `{ ok: true, data }`；插件抛 `PluginApiError(status, code, message)` 决定失败回包，其它异常统一 500 且不透出内部信息。请求/响应字节、查询串、并发与 30 秒时限由宿主兜住，超时/断连经 signal 传到插件。路由必须在 remoteGate 与独立 MCP **之前**分派（MCP 接管整个 `/plugin/*`，排在后面就轮不到），沿用 Host/Origin 校验，分享 cookie 不开放，只跑在应用运行时里，不占新端口、不启动会话。Schedule 走这条路：工具 `schedule` 已删除，能力只剩 `api.ts` 端点，清单里挂一条 `uriApis`（`/plugin/schedule/api`），用到才读文档、才调用。
 
-随包插件可提供 `web-build.mjs`，桌面 `scripts/plugin-web-assets.mjs` 通用构建到 renderer 的 `plugin-web/<id>/`，开发临时产物在 `temp/plugin-web-dev/`。此静态目录支持 CORS 供 opaque sandbox 加载，宿主 API 不开放。页面里的编辑器不另建运行时：配置页与文件视图都用 monaco（桌面本地包 / 配置 Web CDN），主题色在各自的 monaco 主题表里镜像 `--color-*`。
+随包插件可提供 `web-build.mjs`，桌面 `apps/desktop/scripts/plugin-web-assets.mjs` 通用构建到 renderer 的 `plugin-web/<id>/`，开发临时产物在 `temp/plugin-web-dev/`。此静态目录支持 CORS 供 opaque sandbox 加载，宿主 API 不开放。页面里的编辑器不另建运行时：配置页与文件视图都用 monaco（桌面本地包 / 配置 Web CDN），主题色在各自的 monaco 主题表里镜像 `--color-*`。
 
 插件工具通过 `ctx.tools.register()` 注册时，由 PluginManager 自动注入 `group: { key, label }`（插件 id 与清单名称），宿主传给工具 registry。会话能力与默认能力列表按插件归组，只提供整组开关；工具详情的开关同样作用于整组。

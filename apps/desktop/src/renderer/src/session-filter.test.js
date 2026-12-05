@@ -103,11 +103,12 @@ describe('侧栏会话筛选', () => {
     expect(css).toContain('width: min(360px, calc(100vw - 20px))')
   })
 
-  it('会话行不按来源染色，也不画左侧色条', () => {
-    // 侧边高亮会被读成选中态；来源机器只留在悬停提示与筛选里。
-    expect(css).not.toContain('data-session-source')
-    expect(css).not.toContain('--session-source-hue')
-    expect(source).not.toContain('data-session-source')
+  it('其他机器创建的会话只有一层淡色背景，不画侧边高亮', () => {
+    expect(css).toMatch(/\[data-session-source\]\s*\{[^}]*--session-source-accent:/)
+    expect(css).toMatch(/\[data-session-source\]\s*\{[^}]*background:\s*color-mix\(in oklab, var\(--session-source-accent\) 6%/)
+    expect(css).not.toContain('box-shadow: inset 2px 0 0')
+    expect(css).not.toContain('background-image: linear-gradient')
+    expect(source).toContain('data-session-source')
   })
 
   it('机器是独立下拉：全部、机器清单和新建入口不与时间档混在一起', () => {

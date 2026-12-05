@@ -123,8 +123,14 @@ import {
   groupActivityRounds,
   isActivityMessage,
   mergeTurnThinking,
+  thinkingBlockAnchors,
   turnActivitySettledAt
 } from './chat-turn-activity'
+import {
+  clampThinkingHeight,
+  thinkingAutoMax,
+  thinkingDragMax
+} from './chat-thinking-height'
 import { ModalMeta, ModalSection, ModalShell } from './chat-modal'
 import { ToolDetailDialog } from './chat-tool-detail'
 import { lazyView } from './lazy-view'
@@ -234,7 +240,7 @@ import {
 import { turnLogHeadFollowsTurn } from './chat-turn-log-state'
 import { mergeRecalledDraft, resolveQueueRecall } from './chat-recall'
 import { uid } from './workspace'
-import { setUiStateEntries, subscribeUiState, uiStateKeys, useSharedState } from './ui-state'
+import { setUiStateEntries, subscribeUiState, uiStateKeys } from './ui-state'
 import {
   findQuoteBlocks,
   quoteIntoDraft,
@@ -252,11 +258,8 @@ const MAX_INPUT_ROWS = 10
 const SCROLL_BOTTOM_THRESHOLD = 72
 // 模型目录只在配置变化时才变：渲染层留一份，浮层展开时先画它、过一阵才后台刷新。
 const MODEL_CATALOG_TTL_MS = 60_000
-// 回复流里的思考块：内容长了自己滚，默认最多占窗口的三分之一多一点，给对话
-// 留出主视野；拖动手柄可以在更大的上限内调整，双击手柄恢复自动高度。
-const MIN_THINKING_HEIGHT = 64
-const MAX_THINKING_HEIGHT_RATIO = 0.62
-const THINKING_HEIGHT_STATE_KEY = 'thinkingHeight'
+// 回复流里的思考块：高度跟着内容长，上限按对话区实际的可用高度算（见
+// `chat-thinking-height.js`）。拖动只作用于当前这一轮，双击手柄恢复自动高度。
 const SUPPORTS_FIELD_SIZING =
   typeof CSS !== 'undefined' && typeof CSS.supports === 'function'
     ? CSS.supports('field-sizing', 'content')
@@ -1330,31 +1333,28 @@ function SubagentStatusDock({ tasks, now = Date.now(), onOpen }) {
 export function BackgroundTasksDock({ tasks, now = Date.now(), onOpen, onKill, killingId }) {
   if (!tasks.length) return null
   return (
-    <section className="chat-task-dock chat-background-dock chat-task-lines" aria-label="运行中的后台任务">
+    <section className="chat-task-dock chat-background-dock" aria-label="运行中的后台任务">
       {tasks.map((task) => {
         const age = formatLogElapsed(Math.max(0, now - (Date.parse(task.startedAt) || now)))
+        const shell = shellBaseName(task.shell)
         return (
-          <div className="chat-task-line" key={task.id} title={`任务 ${task.id}`}>
-            <IconTerminal size={12} className="chat-task-line-icon" aria-hidden="true" />
+          <div className="chat-task-row" key={task.id}>
             <button
               type="button"
-              className="chat-task-line-main"
-              title={`${task.command}\n点击查看输出`}
+              className="chat-task-summary-row chat-task-openable"
+              title="查看输出"
               onClick={() => onOpen?.(task)}
             >
-              <span className="chat-task-line-command">{compactLine(task.command, 180)}</span>
+              <span className="chat-task-kind">$ ({shell})</span>
+              <span className="chat-task-status chat-task-status-running">{task.status}</span>
+              <span className="chat-task-runtime">{age}</span>
+              <span className="chat-task-type">{task.id}</span>
+              <span className="chat-task-description">{compactLine(task.command, 180)}</span>
             </button>
-            <span className="chat-task-line-status" data-status={task.status}>
-              <span className="chat-task-line-dot" aria-hidden="true" />
-              <span className="chat-task-line-status-label">
-                {backgroundTaskStatusLabel(task.status)}
-              </span>
-            </span>
-            <span className="chat-task-line-age">{age}</span>
             <ArcoAction
               iconOnly
               type="button"
-              className="chat-task-line-stop"
+              className="chat-task-action"
               title="终止后台任务"
               aria-label={`终止后台任务 ${task.id}`}
               disabled={killingId === task.id}
@@ -2461,72 +2461,46 @@ export function restoredTodoInterrupted(meta, state) {
 }
 
 export function TodoDock({ panel }) {
-  const [hovered, setHovered] = useState(false)
-  const [pinned, setPinned] = useState(false)
+  const [expanded, setExpanded] = useState(null)
   if (!panel.visible) return null
 
   const { items } = panel
   const progress = summarizeTodoProgress(items)
-  const nextItem = progress.active
-    ? null
-    : (items.find((item) => item.status === 'pending') ?? null)
-  const activeLabel = progress.active
-    ? todoItemLabel(progress.active)
-    : nextItem
-      ? `待办 · ${todoItemLabel(nextItem)}`
-      : progress.remaining > 0
-        ? `剩余 ${progress.remaining} 项`
-        : '全部完成'
-  const lineOpen = pinned || hovered
+  const open = expanded ?? progress.remaining > 0
 
   return (
-    <section
-      className="chat-plan chat-plan-line"
-      aria-label="计划"
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
-    >
-      <button
+    <section className="chat-plan" aria-label="计划">
+      <ArcoAction
         type="button"
-        className="chat-plan-line-head"
-        aria-expanded={lineOpen}
+        className="chat-todo-toggle mica-arco-row"
         aria-label={`计划，已完成 ${progress.completed} 项，共 ${progress.total} 项`}
-        onClick={() => {
-          setPinned((value) => !value)
-          setHovered(false)
-        }}
+        aria-expanded={open}
+        onClick={() => setExpanded(!open)}
       >
-        <IconChevronDown
-          size={11}
-          aria-hidden="true"
-          className={`chat-plan-line-chevron${lineOpen ? ' is-open' : ''}`}
-        />
-        <span className="chat-plan-line-title">计划</span>
+        <span className="chat-task-lead" aria-hidden="true">
+          {open ? <IconChevronDown size={12} /> : <IconChevronRight size={12} />}
+        </span>
+        <span>计划</span>
         <span className="chat-plan-count">
           {progress.completed}/{progress.total}
         </span>
-        <span className="chat-plan-line-current" title={activeLabel}>
-          {activeLabel}
-        </span>
-      </button>
-      {lineOpen && (
-        <div className="chat-plan-popover chat-plan-line-popover" role="dialog" aria-label="计划详情">
-          <ul className="chat-plan-items">
-            {items.map((item) => (
-              <li key={item.id} data-status={item.status}>
-                {item.status === 'completed' ? (
-                  <IconCircleCheck size={14} role="img" aria-label="已完成" />
-                ) : item.status === 'in_progress' ? (
-                  <IconCircleDot size={14} role="img" aria-label="进行中" />
-                ) : (
-                  <IconCircle size={14} role="img" aria-label="待办" />
-                )}
-                <span>{todoItemLabel(item)}</span>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
+      </ArcoAction>
+      <Collapse open={open}>
+        <ul className="chat-plan-items">
+          {items.map((item) => (
+            <li key={item.id} data-status={item.status}>
+              {item.status === 'completed' ? (
+                <IconCircleCheck size={14} role="img" aria-label="已完成" />
+              ) : item.status === 'in_progress' ? (
+                <IconCircleDot size={14} role="img" aria-label="进行中" />
+              ) : (
+                <IconCircle size={14} role="img" aria-label="待办" />
+              )}
+              <span>{todoItemLabel(item)}</span>
+            </li>
+          ))}
+        </ul>
+      </Collapse>
     </section>
   )
 }
@@ -2691,19 +2665,22 @@ function ThinkingBlock({
   latest = false,
   running = false,
   interrupted = false,
+  viewportHeight = 0,
   onOpenActivity
 }) {
   const [manualOpen, setManualOpen] = useState(null)
   const open = manualOpen ?? latest
   const now = useThinkingNow(running)
-  const [storedHeight, setStoredHeight] = useSharedState(THINKING_HEIGHT_STATE_KEY, null)
+  // 拖动的高度只属于这一轮：换个轮次（或换会话）就回到自动值。存成全局值会让
+  // 某一次拉高之后，每一轮的短思考都跟着留一大片空白。
+  const [resized, setResized] = useState(null)
   const scrollRef = useRef(null)
-  const stickToBottomRef = useRef(true)
-  const height =
-    Number.isFinite(storedHeight) && storedHeight >= MIN_THINKING_HEIGHT
-      ? Math.min(storedHeight, window.innerHeight * MAX_THINKING_HEIGHT_RATIO)
-      : null
-  const paneStyle = height != null ? { height, maxHeight: 'none' } : undefined
+  // 还在跑就跟着最新一段；已经结束的块从开头读。第一次挂载时按 running 决定，
+  // 之后只在换轮次或者开始/结束跑的时候重置——运行中途用户往上翻不会被拽回去。
+  const stickToBottomRef = useRef(running)
+  const autoMax = thinkingAutoMax(viewportHeight)
+  const height = resized?.key === round.key ? resized.height : null
+  const paneStyle = height != null ? { height, maxHeight: 'none' } : { maxHeight: autoMax }
   const hasActivity = round.messages.some((message) => isActivityMessage(message))
 
   const settled = turnActivitySettledAt(round.messages) ?? now
@@ -2713,12 +2690,12 @@ function ThinkingBlock({
   const state = running ? 'running' : interrupted && latest ? 'interrupted' : 'done'
   const label = running ? '思考中' : state === 'interrupted' ? '思考已中断' : '已思考'
   useLayoutEffect(() => {
+    stickToBottomRef.current = running
+  }, [round.key, running])
+  useLayoutEffect(() => {
     const scroll = scrollRef.current
     if (scroll && stickToBottomRef.current) scroll.scrollTop = scroll.scrollHeight
-  }, [round.messages, height, open])
-  useLayoutEffect(() => {
-    stickToBottomRef.current = true
-  }, [round.key])
+  }, [round.messages, height, autoMax, open])
   const startResize = useCallback(
     (event) => {
       if (event.button !== 0) return
@@ -2728,15 +2705,13 @@ function ThinkingBlock({
       document.body.classList.add('is-resizing-terminal')
       const startY = event.clientY
       const startHeight = scroll.getBoundingClientRect().height || 0
-      const maxHeight = Math.max(
-        MIN_THINKING_HEIGHT,
-        Math.round(window.innerHeight * MAX_THINKING_HEIGHT_RATIO)
-      )
+      const maxHeight = thinkingDragMax(viewportHeight)
       const onMove = (moveEvent) => {
         const delta = startY - moveEvent.clientY
-        setStoredHeight(
-          Math.round(Math.min(maxHeight, Math.max(MIN_THINKING_HEIGHT, startHeight + delta)))
-        )
+        setResized({
+          key: round.key,
+          height: clampThinkingHeight(startHeight + delta, maxHeight)
+        })
       }
       const finish = () => {
         document.body.classList.remove('is-resizing-terminal')
@@ -2748,9 +2723,9 @@ function ThinkingBlock({
       window.addEventListener('pointerup', finish)
       window.addEventListener('pointercancel', finish)
     },
-    [setStoredHeight]
+    [round.key, viewportHeight]
   )
-  const resetHeight = useCallback(() => setStoredHeight(null), [setStoredHeight])
+  const resetHeight = useCallback(() => setResized(null), [])
   if (!hasActivity && !running) return null
 
   return (
@@ -4344,6 +4319,22 @@ export function ChatView({
   const listRef = useRef(null)
   const transcriptRef = useRef(null)
   const composerDockRef = useRef(null)
+  // 思考块的上限跟着对话区实际的可用高度走：底部的计划 / 后台任务变高、窗口变矮，
+  // 它能用的高度就少一些。量不到（还没挂载、页签隐藏）时 `thinkingAutoMax` 退回
+  // 默认上限，不按 0 处理。
+  const [transcriptViewportHeight, setTranscriptViewportHeight] = useState(0)
+  useLayoutEffect(() => {
+    const element = listRef.current
+    if (!element || typeof ResizeObserver === 'undefined') return undefined
+    const update = () => {
+      const height = element.clientHeight
+      setTranscriptViewportHeight((current) => (current === height ? current : height))
+    }
+    update()
+    const observer = new ResizeObserver(update)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [visible])
   // 补全浮层贴着自己那个工具栏按钮展开（与「项目」「Git 分支」同一个定位规则）；
   // `@` 文件补全没有自己的按钮了，退回输入框所在的 dock 定位。
   const bottomScrollRef = useRef(null)
@@ -8036,14 +8027,16 @@ export function ChatView({
         latestReply={message === lastReply}
       />
     )
-    // 思考块只挂在有思考的轮次上，位置在该轮第一段回复之前；这一轮还没有回复时
-    // （正在想、或者中断在半路）挂在末尾，跟着回复流一起滚。
+    // 思考块只挂在有思考的轮次上，位置在该轮**最后一条**可见消息之后：模型出了
+    // 正文时先读回复，过程收在回复下面；这一轮还没有回复时（正在想、或者中断在
+    // 半路）它就是最后一行，跟着回复流一起滚。
     const thinkingRounds = new Map()
     for (const round of activityRounds) {
       if (round.messages.some((message) => message.kind === 'reasoning')) {
         thinkingRounds.set(round.key, round)
       }
     }
+    const thinkingAnchors = thinkingBlockAnchors(transcriptMessages)
     const renderThinking = (round) => (
       <ThinkingBlock
         key={`thinking:${round.key}`}
@@ -8051,23 +8044,23 @@ export function ChatView({
         latest={round.key === latestThinkingRound?.key}
         running={thinkingRunning && round.key === latestThinkingRound?.key}
         interrupted={todoInterrupted}
+        viewportHeight={transcriptViewportHeight}
         onOpenActivity={openActivityDetail}
       />
     )
     const rows = []
     const inserted = new Set()
     for (const message of transcriptMessages) {
+      rows.push(messageRow(message))
       const turnKey = message.turnId ?? ''
       if (
-        message.role === 'assistant' &&
-        message.kind === 'message' &&
+        thinkingAnchors.get(turnKey) === message &&
         thinkingRounds.has(turnKey) &&
         !inserted.has(turnKey)
       ) {
         rows.push(renderThinking(thinkingRounds.get(turnKey)))
         inserted.add(turnKey)
       }
-      rows.push(messageRow(message))
     }
     if (
       latestThinkingRound &&
@@ -8088,6 +8081,7 @@ export function ChatView({
     handleCommandAction,
     messageEdit,
     running,
+    transcriptViewportHeight,
     startMessageEdit,
     changeMessageEdit,
     cancelMessageEdit,

@@ -57,6 +57,7 @@ export function createSessionSourceProjection({
     )
     const owner = new Map()
     const names = new Map()
+    const hasMachineRegistry = typeof machine === 'object' && Array.isArray(identity.machines)
     for (const row of identity.machines ?? []) {
       const canonical = normalizeMachineId(row?.id)
       if (!canonical) continue
@@ -73,6 +74,7 @@ export function createSessionSourceProjection({
     }
     return {
       selfIds,
+      known: (id) => !hasMachineRegistry || selfIds.has(id) || owner.has(id),
       canonical: (id) => {
         const key = normalizeMachineId(id)
         return key ? owner.get(key) ?? key : null
@@ -100,7 +102,7 @@ export function createSessionSourceProjection({
     if (localMachineId) {
       for (const row of rows) {
         const id = view.canonical(row.originMachineId)
-        if (id && !view.selfIds.has(id)) remoteIds.add(id)
+        if (id && view.known(id) && !view.selfIds.has(id)) remoteIds.add(id)
       }
     }
     if (remoteIds.size) {
@@ -114,7 +116,7 @@ export function createSessionSourceProjection({
     const previous = cache?.rows === rows ? cache.value : rows
     const projected = !localMachineId ? rows : rows.map((row, index) => {
       const machineId = view.canonical(row.originMachineId)
-      if (!machineId || view.selfIds.has(machineId)) return row
+      if (!machineId || !view.known(machineId) || view.selfIds.has(machineId)) return row
       const machineName = view.name(machineId)
       const old = previous[index]
       if (

@@ -1,3 +1,9 @@
+/* A translucent layer leaves the row's hover, selection and drop backgrounds visible. */
+[data-session-source] {
+  --session-source-accent: oklch(0.66 0.15 var(--session-source-hue));
+  background: color-mix(in oklab, var(--session-source-accent) 6%, transparent);
+}
+
 .session-filter-anchor {
   display: flex;
   align-items: center;

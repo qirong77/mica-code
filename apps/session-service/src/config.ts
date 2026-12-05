@@ -25,7 +25,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): SessionService
   return {
     dataRoot: resolve(env.DATA_ROOT || './data'),
     host,
-    // 与桌面运行时（默认 8887）和上游（8787）都错开：本地起服务端时不会互相顶掉。
+    // 默认 8787（与上游一致）；同机同时跑运行时和服务端时用 PORT 覆盖，避免互相顶掉。
     port: positiveInteger(env.PORT, 8787, 'PORT'),
     userId: env.USER_ID || 'demo-user',
     token: env.MICA_SESSION_SERVICE_TOKEN || '',

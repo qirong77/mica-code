@@ -4,7 +4,7 @@
   "icon": "archive",
   "version": "4.2.0",
   "description": "对话区右键提供两档快速压缩；开启自动压缩后，下一轮发送前在上下文较大时只清理工具结果。",
-  "main": "index.js",
+  "main": "index.ts",
   "priority": 100,
   "required": false,
   "requires": ["agent", "hooks", "llm", "sessionMenu", "settings", "ui"],

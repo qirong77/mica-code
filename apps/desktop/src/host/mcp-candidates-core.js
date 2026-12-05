@@ -1,5 +1,4 @@
-import { homedir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { resolveMicaHome } from '@packages/mica-config/brand.js'
 import { configDocument } from '@packages/mica-config/configStore.js'
 import { CONTROL_TOOL_NAME } from './control-mcp.js'
 import {
@@ -31,7 +30,7 @@ import { pluginMcpCandidates } from './plugin-mcp-config.js'
 const MAX_TOOLS = 50
 
 export function micaHome() {
-  return process.env.MICA_HOME ? resolve(process.env.MICA_HOME) : join(homedir(), '.mica')
+  return resolveMicaHome()
 }
 
 /**

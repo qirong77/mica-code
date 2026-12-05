@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from 'fs'
 import { join } from 'path'
-import { homedir } from 'os'
 import { randomUUID } from 'crypto'
+import { CONFIG_DIR_NAME, resolveMicaHome } from '@packages/mica-config/brand.js'
 
 /**
  * 把图片字节写入 mica 的 images 目录，返回 `[Image](...)` 引用，
@@ -10,7 +10,7 @@ import { randomUUID } from 'crypto'
  * 引用格式（`~/...` 或 MICA_HOME 下的绝对路径）是 CLI 的解析约定，改动会破坏附件链路。
  */
 export function saveImageBytes(bytes, extension = 'png') {
-  const micaHome = process.env.MICA_HOME || join(homedir(), '.mica')
+  const micaHome = resolveMicaHome()
   const dir = join(micaHome, 'images')
   try {
     mkdirSync(dir, { recursive: true })
@@ -19,7 +19,7 @@ export function saveImageBytes(bytes, extension = 'png') {
     writeFileSync(filePath, bytes)
     // The CLI resolves `~` against the real home; when MICA_HOME is set the
     // child process still resolves `~` the same way, so use the absolute path.
-    const ref = process.env.MICA_HOME ? filePath : `~/.mica/images/${fileName}`
+    const ref = process.env.MICA_HOME ? filePath : `~/${CONFIG_DIR_NAME}/images/${fileName}`
     return { ok: true, ref }
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : String(error) }

@@ -44,6 +44,7 @@ mica-server 只有 `serverUrl` 与 `machineName`，不配置 token。设备登�
 ## 用量与压缩
 
 - 云端正文与用量账本、turn 元数据、压缩记录分开；硬压缩不删账单，服务端大对象使用对象引用。
+- 云 Session Service 的 checkpoint 使用稳定 `idempotencyKey`。客户端对超时/瞬时网络失败用同一请求重试；服务端已提交但 ACK 丢失时返回原 revision，任务不能因一次超时被终止。
 - 无会话的一次性插件请求走账号级用量：本地写 `session.sqlite3.account_usage`，云端写 `/v1/usage`；统计层统一聚成 `ledger: true`、`id: null` 的按 cwd 行，不创建伪会话，也不再写 JSONL。
 - `subagentUsageHistory` 独立于主 `usageHistory`；fork 清空两类历史，只保留描述继承上下文的 `lastUsage`。
 - 插件模型用量按发起时捕获的会话追加。`SessionController.acquireTurnLease()` 显式登记该 controller 持有的租约；迟到用量只借用自己的句柄，否则异步等待写入者释放，再读取最新快照、只追加用量。不能用 PID 或 `agent.isRunning` 代替归属，也不能用 idle agent 的旧正文完整保存。记账不合并回已被截断历史移除的用量，不复活已删除的会话；新草稿的首笔用量可创建会话，有用量的空会话不作为草稿删除。`createPluginModels` 等待异步 recorder，记账异常只写日志，不重发已经计费的模型请求。

@@ -1,11 +1,11 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs'
-import { homedir } from 'os'
 import { join } from 'path'
+import { resolveMicaHome } from '@packages/mica-config/brand.js'
 
 const MAX_INPUT_HISTORY_ITEMS = 200
 
 function micaHomeDir() {
-  return process.env.MICA_HOME || join(homedir(), '.mica')
+  return resolveMicaHome()
 }
 
 // Shared input history lives in the same ~/.mica/storage.json the CLI uses

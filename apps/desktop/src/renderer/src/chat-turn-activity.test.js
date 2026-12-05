@@ -4,6 +4,7 @@ import {
   mergeTurnThinking,
   roundLabel,
   roundSwitchLabel,
+  thinkingBlockAnchors,
   turnActivitySettledAt
 } from './chat-turn-activity'
 
@@ -20,6 +21,22 @@ const tool = (id, turnId, status = 'completed', finishedAt = 20) => ({
 const shape = (rounds) => rounds.map((round) => `${round.label}:${round.messages.length}`)
 
 describe('turn log rounds', () => {
+  it('anchors the thinking block after the last visible message of its turn', () => {
+    const rows = [
+      user('u1', 't1'),
+      answer('a1', 't1'),
+      thinking('r1', 't1'),
+      user('u2', 't2'),
+      answer('a2', 't2')
+    ]
+    const anchors = thinkingBlockAnchors(rows)
+    expect(anchors.get('t1')).toBe(rows[1])
+    expect(anchors.get('t2')).toBe(rows[4])
+    // 还没有回复的轮次：用户消息就是最后一条，思考块落在它后面（本轮末尾）。
+    const onlyUser = user('u3', 't3')
+    expect(thinkingBlockAnchors([onlyUser]).get('t3')).toBe(onlyUser)
+  })
+
   it('groups activity rows by turn and keeps dialogue rows out', () => {
     const rounds = groupActivityRounds([
       user('u1', 't1'),

@@ -15,6 +15,7 @@ out
 .DS_Store
 .eslintcache
 *.log*
+.astro/
 private
 
 # electron-vite 加载 ESM 配置时会写 <config>.<时间戳>-<随机>.mjs 临时文件，

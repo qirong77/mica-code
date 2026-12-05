@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
+import { resolveMicaHome } from '@packages/mica-config/brand.js'
 import {
   loadManifestSkills,
   readPublishedPluginSkills
@@ -32,7 +33,7 @@ const MAX_SKILLS = 200
 const MAX_DESCRIPTION = 160
 
 function micaHome() {
-  return process.env.MICA_HOME ? resolve(process.env.MICA_HOME) : join(homedir(), '.mica')
+  return resolveMicaHome()
 }
 
 /**

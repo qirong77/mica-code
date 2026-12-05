@@ -78,10 +78,11 @@ lease、一个维护窗口、一次落盘。`{ mode: 'quick', clearToolResultsOn
 
 可运行产品统一放在 `apps/`：
 
-- `apps/cli`：Mica CLI 主应用（`apps/cli/src`，原根目录 `src/`）。
-- `apps/desktop`：Electron 桌面应用（原 `mica-code-app/`）。
+- `apps/cli`：Mica CLI 主应用。
+- `apps/desktop`：Electron 桌面应用。
 - `apps/config-web`：本地配置 Web 的**浏览器宿主**：Bun HTTP 服务 + 内嵌静态资源（页面与数据层在 `packages/mica-config-ui`）。
-- `apps/website`：官网与文档站（Astro，原 `mica-code-website/`）。
+- `apps/session-service`：独立 Session Service：单账号 SQLite + 明文对象目录，客户端只经 HTTP 访问。
+- `apps/website`：官网与文档站（Astro）。
 
 ## 包规范
 

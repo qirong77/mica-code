@@ -231,12 +231,12 @@ export function createSessionServer(
       }
       if (method === 'POST' && path === '/v1/machines/register' && options.machines) {
         const body = await readJson(request, Math.min(maxBodyBytes, 4096));
-        await sendJson(200, { ok: true, data: registerMachine(options.machines, body) });
+        await sendJson(200, { ok: true, data: await registerMachine(options.machines, body) });
         return;
       }
       // 设置页把「本机名称」画成下拉列表：列的是这个账号已经登记过的机器。
       if (method === 'GET' && path === '/v1/machines' && options.machines) {
-        await sendJson(200, { ok: true, data: { machines: options.machines.list() } });
+        await sendJson(200, { ok: true, data: { machines: await options.machines.list() } });
         return;
       }
       const pluginRoute = pluginDataRoute(path);
@@ -244,13 +244,13 @@ export function createSessionServer(
         if (method === 'GET') {
           await sendJson(200, {
             ok: true,
-            data: options.pluginData.get(pluginRoute.sessionId, pluginRoute.pluginId, pluginRoute.kind),
+            data: await options.pluginData.get(pluginRoute.sessionId, pluginRoute.pluginId, pluginRoute.kind),
           });
           return;
         }
         if (method === 'PUT') {
           const body = await readJson(request, maxBodyBytes);
-          await sendJson(200, { ok: true, data: putPluginData(options.pluginData, body, pluginRoute) });
+          await sendJson(200, { ok: true, data: await putPluginData(options.pluginData, body, pluginRoute) });
           return;
         }
       }
@@ -258,8 +258,8 @@ export function createSessionServer(
       if (settingRoute && options.settings && (method === 'GET' || method === 'PUT')) {
         const key = settingKey(settingRoute[1]!);
         const data = method === 'GET'
-          ? options.settings.getSetting(key)
-          : putSetting(options.settings, key, await readJson(request, maxBodyBytes));
+          ? await options.settings.getSetting(key)
+          : await putSetting(options.settings, key, await readJson(request, maxBodyBytes));
         await sendJson(200, { ok: true, data });
         return;
       }

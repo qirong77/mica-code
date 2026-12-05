@@ -23,6 +23,7 @@ type Reply = {
 type Pending = {
   resolve(value: unknown): void
   reject(error: unknown): void
+  timer: ReturnType<typeof setTimeout>
 }
 
 type Slot = {
@@ -99,6 +100,9 @@ export class SessionReadWorkerPool implements SessionReadRepository {
       Awaited<ReturnType<SessionReadRepository['listChanges']>>
     >
   }
+  objectState(hash: string) {
+    return this.request('objectState', [hash]) as Promise<'live' | 'retired' | 'unlinked'>
+  }
 
   invalidateReadCaches(): void {
     for (const slot of this.slots) {
@@ -121,10 +125,20 @@ export class SessionReadWorkerPool implements SessionReadRepository {
     const slot = live[0]!
     const id = ++this.sequence
     return new Promise((resolve, reject) => {
-      slot.pending.set(id, { resolve, reject })
+      const timer = setTimeout(() => {
+        if (!slot.pending.delete(id)) return
+        const error = new Error(
+          `Session read worker ${method} exceeded ${readTimeoutMs()}ms; restarting the worker`,
+        )
+        slot.child.kill('SIGKILL')
+        reject(error)
+      }, readTimeoutMs())
+      timer.unref?.()
+      slot.pending.set(id, { resolve, reject, timer })
       try {
         send(slot, { type: 'request', id, method, args })
       } catch (error) {
+        clearTimeout(timer)
         slot.pending.delete(id)
         reject(error)
       }
@@ -190,11 +204,13 @@ function attach(slot: Slot): Promise<void> {
       const pending = slot.pending.get(reply.id)
       if (!pending) return
       slot.pending.delete(reply.id)
+      clearTimeout(pending.timer)
       if (reply.ok) pending.resolve(reply.result)
       else pending.reject(workerError(reply.error))
     })
     child.stderr.on('data', (chunk) => {
       slot.stderr = `${slot.stderr}${chunk}`.slice(-4000)
+      process.stderr.write(chunk)
     })
     child.on('error', (error) => {
       failPending(slot, error)
@@ -225,8 +241,16 @@ function scheduleRestart(slot: Slot): void {
 }
 
 function failPending(slot: Slot, error: unknown): void {
-  for (const pending of slot.pending.values()) pending.reject(error)
+  for (const pending of slot.pending.values()) {
+    clearTimeout(pending.timer)
+    pending.reject(error)
+  }
   slot.pending.clear()
+}
+
+function readTimeoutMs(): number {
+  const configured = Number(process.env.MICA_SESSION_READ_TIMEOUT_MS)
+  return Number.isSafeInteger(configured) && configured > 0 ? configured : 20_000
 }
 
 function send(slot: Slot, value: unknown): void {

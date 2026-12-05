@@ -111,7 +111,7 @@ open "http://127.0.0.1:$MICA_DESKTOP_PORT/"
 - `mica.build.env` 定义品牌键，同名环境变量优先；改键同步构建文件与本文。
 - models.dev 种子用 `bun scripts/update-models-dev-seed.mjs` 刷新。
 - 发布链路 `build-binaries.yml`：`checks` / `desktop-checks` 拦住 CLI 二进制构建。
-- desktop 用 `scripts/run-parallel.mjs` 并行跑三份构建；Vite 8 需搭配 electron-vite 6。
+- desktop 用 `apps/desktop/scripts/run-parallel.mjs` 并行跑三份构建；Vite 8 需搭配 electron-vite 6。
 - `npm run build:app` = 三份构建 + 强制跳过 electron-builder 签名的 `--dir` 打包 + 本机快速签名，只产出可运行的 `.app`；没有本机证书时签名步骤安全跳过。DMG + zip 走 `npm run build:mac`：`hdiutil` 单压 277MB 的 app 就要 9s，zip 与 blockmap 再加 6s，两者串行约 20s，占整个 `build:mac` 的四分之三。
 - 构建产物是唯一的共享点（`~/.local/lib/mica/mica` 与运行中的 `.app` 会被覆盖）：同一台机器上多个会话可能同时构建，动手前先争 `$HOME/.mica/.build-lock`（`mkdir` 自旋，结束 `rmdir`），并在动手前说明会覆盖哪些产物。
 - 品牌 SVG 唯一源 `apps/desktop/resources/icon.svg`，位图由 `npm run icons:generate` 生成。

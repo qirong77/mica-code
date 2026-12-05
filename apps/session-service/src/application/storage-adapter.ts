@@ -51,7 +51,7 @@ function compressible(body: Body) {
 }
 // 列表只用得到标题/目录/时间这些轻字段：metadata 是整份快照的元信息（每个会话几百字节），
 // 2500+ 会话时它让一页 500 条变成 5MB 级响应，客户端会直接超时。
-const summary = (session: Session) => {
+export const projectSessionSummary = (session: Session) => {
   const { metadata: _metadata, ...rest } = session;
   return {
     ...rest,
@@ -64,6 +64,7 @@ const summary = (session: Session) => {
     revision: session.contentRevision
   };
 };
+const summary = projectSessionSummary;
 const hashPattern = /^[a-f0-9]{64}$/;
 const historyMetadataKeys = [
   'codecVersion',
@@ -88,7 +89,7 @@ const historyMetadataKeys = [
   'awaitingInput',
 ] as const;
 
-function historyMetadata(metadata: Record<string, unknown>) {
+export function projectHistoryMetadata(metadata: Record<string, unknown>) {
   const result = Object.fromEntries(
     historyMetadataKeys
       .filter((key) => metadata[key] !== undefined)
@@ -110,10 +111,11 @@ function historyMetadata(metadata: Record<string, unknown>) {
   return result;
 }
 
-function detail(contents: SessionContents) {
+export function projectSessionDetail(contents: SessionContents) {
   const record = summary(contents.session);
   return { ...record, ...contents, session: { ...record, metadata: contents.session.metadata }, metadata: contents.session.metadata };
 }
+const detail = projectSessionDetail;
 function keys(body: Body, allowed: string[]): void {
   for (const key of Object.keys(body)) if (!allowed.includes(key)) throw invalid(`Unexpected checkpoint field: ${key}`);
 }
@@ -289,7 +291,7 @@ export class StorageRepositoryAdapter implements SessionRepository {
     return {
       ...record,
       session: record,
-      metadata: historyMetadata(contents.session.metadata),
+      metadata: projectHistoryMetadata(contents.session.metadata),
       messages: contents.messages,
       plugins: contents.plugins,
     };

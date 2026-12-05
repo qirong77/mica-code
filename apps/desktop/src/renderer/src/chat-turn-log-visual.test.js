@@ -69,35 +69,6 @@ const view = readFileSync(new URL('./ChatView.jsx', import.meta.url), 'utf8')
 
 // 注释里会提到类名与旧色变量，检查选择器与色值前先把注释去掉。
 const css = rawCss.replace(/\/\*[\s\S]*?\*\//g, '')
-// 思考区那一段的注释标题：这一段必须真的存在，别被无害化成一个空检查。
-const SECTION_START = '回合日志（思考区）'
-const marker = rawCss.indexOf(SECTION_START)
-
-/** 逗号分组只在括号外拆：`:is(a, b)` 里的逗号不是并列选择器。 */
-function splitSelectorList(selector) {
-  const parts = []
-  let depth = 0
-  let start = 0
-  for (let index = 0; index < selector.length; index += 1) {
-    const char = selector[index]
-    if (char === '(') depth += 1
-    else if (char === ')') depth = Math.max(0, depth - 1)
-    else if (char === ',' && depth === 0) {
-      parts.push(selector.slice(start, index).trim())
-      start = index + 1
-    }
-  }
-  parts.push(selector.slice(start).trim())
-  return parts
-}
-
-/** 文件里所有提到回合日志的选择器（含 `@media` 里面那条）。 */
-function selectorsOf(text, needle) {
-  return [...text.matchAll(/^[^@{}\s][^{}]*\{/gm)]
-    .map((match) => match[0].slice(0, -1).replace(/\s+/g, ' ').trim())
-    .filter((selector) => selector.includes(needle))
-    .flatMap(splitSelectorList)
-}
 
 describe('thinking block visual', () => {
   it('lives in the reply flow instead of the bottom dock', () => {
@@ -118,27 +89,42 @@ describe('thinking block visual', () => {
     expect(css).toMatch(
       /\.main-chat \.chat-thinking-body \.chat-turn-log-thinking \{[^}]*font-size: 13px[^}]*line-height: 1\.65/
     )
-    expect(css).toMatch(
-      /\.main-chat \.chat-thinking-main \{[^}]*border-left: 1px solid/
-    )
+    expect(css).toMatch(/\.main-chat \.chat-thinking-main \{[^}]*border-left: 1px solid/)
   })
 
-  it('renders plan and background as aligned one-line rows', () => {
-    expect(view).toContain('chat-plan-line')
-    expect(view).toContain('chat-task-line')
-    expect(css).toMatch(/\.main-chat \.chat-plan-line-head/)
-    expect(css).toMatch(/\.main-chat \.chat-task-line \{[^}]*grid-template-columns/)
-    expect(css).toMatch(/\.main-chat \.chat-task-line-command \{[^}]*white-space: nowrap/)
+  it('keeps the original plan and background rows', () => {
+    // 计划：可折叠的「计划 x/y」+ 完整清单，不是悬浮的一行摘要。
+    expect(view).toContain('className="chat-plan"')
+    expect(view).toContain('chat-todo-toggle')
+    expect(view).toContain('chat-plan-items')
+    // 后台任务：保留原来的六列（$ shell / 状态 / 耗时 / 任务 id / 命令 / 终止），
+    // 任务 id 回到行里（`chat-task-type`），不再被隐藏。
+    expect(view).toContain('className="chat-task-row"')
+    expect(view).toContain('chat-task-summary-row chat-task-openable')
+    expect(view).toContain('chat-task-type')
+    expect(view).toContain('{task.id}')
   })
 
   it('caps the thinking height and offers resize / collapse', () => {
-    expect(view).toContain('thinkingHeight')
+    expect(view).toContain('thinkingAutoMax')
+    expect(view).toContain('viewportHeight={transcriptViewportHeight}')
     expect(view).toContain('startResize')
     expect(view).toContain('chat-thinking-resize')
     expect(view).toContain('收起')
     expect(view).toContain('chat-thinking-footer')
-    expect(css).toMatch(/\.main-chat \.chat-thinking-scroll \{[^}]*max-height: min\(36dvh, 380px\)/)
+    expect(css).toMatch(/\.main-chat \.chat-thinking-scroll \{[^}]*max-height: min\(38dvh, 420px\)/)
+    expect(css).toMatch(/\.main-chat \.chat-thinking-scroll \{[^}]*min-height: 64px/)
     expect(css).toMatch(/\.main-chat \.chat-thinking-resize \{[^}]*cursor: ns-resize/)
+  })
+
+  it('keeps the thinking block after the turn reply, not in front of it', () => {
+    expect(view).toContain('thinkingBlockAnchors')
+    expect(view).toContain('thinkingAnchors.get(turnKey) === message')
+    // 先放消息、再放思考块：模型有正文时回复在上，过程在下。
+    const pushMessage = view.indexOf('rows.push(messageRow(message))')
+    const pushThinking = view.indexOf('rows.push(renderThinking(thinkingRounds.get(turnKey)))')
+    expect(pushMessage).toBeGreaterThan(-1)
+    expect(pushThinking).toBeGreaterThan(pushMessage)
   })
 
   it('breathes and shimmers only while the user allows motion', () => {

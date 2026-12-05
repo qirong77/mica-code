@@ -33,8 +33,7 @@ export const APP_NAME = pick(rawAppName, 'Mica Code');
 /**
  * Default config directory name under the user home.
  *
- * 这一支用 `.mica-sqlite`：会话已经换成 SQLite，目录结构和上游不再通用；两个构建同时开着时
- * 也不该读同一份 settings / 会话库。
+ * 默认 `.mica`；需要隔离时用 `MICA_HOME` 覆盖。
  */
 export const CONFIG_DIR_NAME = pick(rawConfigDirName, '.mica');
 

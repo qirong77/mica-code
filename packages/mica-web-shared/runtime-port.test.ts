@@ -9,7 +9,7 @@ import {
 
 describe('DEFAULT_RUNTIME_PORT', () => {
   it('is the port the desktop runtime listens on', () => {
-    // 这一支刻意和上游（8787）错开：两个构建可以同时开着，端口不打架。
+    // 与上游一致取 8787；两个构建同时开时用 MICA_DESKTOP_PORT 错开。
     expect(DEFAULT_RUNTIME_PORT).toBe(8787);
     expect(RUNTIME_PORT_ENV).toBe('MICA_DESKTOP_PORT');
     expect(DEFAULT_RUNTIME_URL).toBe('http://127.0.0.1:8787');

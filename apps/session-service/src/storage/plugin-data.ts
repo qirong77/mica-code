@@ -25,14 +25,14 @@ export interface PluginDataRecord {
 /** Version zero means absent. PUT replaces the whole value; {} clears all setting overrides
  * but retains the version, so clearing cannot resurrect a stale writer. No defaults are merged. */
 export interface PluginDataRepository {
-  get(sessionId: string, pluginId: string, kind: PluginDataKind): PluginDataRecord;
+  get(sessionId: string, pluginId: string, kind: PluginDataKind): PluginDataRecord | Promise<PluginDataRecord>;
   put(
     sessionId: string,
     pluginId: string,
     kind: PluginDataKind,
     value: unknown,
     expectedVersion: number,
-  ): PluginDataRecord;
+  ): PluginDataRecord | Promise<PluginDataRecord>;
 }
 export class PluginDataConflictError extends Error {
   readonly status = 409;

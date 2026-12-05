@@ -1414,7 +1414,8 @@ export function SessionTree({
                 ? 'bg-active text-fg-max'
                 : 'text-nav-fg'
           } ${draggingThis ? 'opacity-40' : ''} ${flashing ? 'session-row-flash' : ''}`}
-          style={{ paddingLeft: rowIndent(indent) + childDepth * NEST_STEP }}
+          data-session-source={source ? 'origin' : undefined}
+          style={{ paddingLeft: rowIndent(indent) + childDepth * NEST_STEP, ...source?.style }}
           title={[session.title || session.id, session.cwd, source?.label].filter(Boolean).join(' — ')}
           // 子会话跟着父会话走：整行不能拖，拖走就会把父子关系拆散、树跟着乱。
           // 要把子会话挪出去走右键菜单的「移出父会话」，那是一次明确的动作。
@@ -1628,7 +1629,8 @@ export function SessionTree({
                 ? 'bg-overlay text-fg-max'
                 : 'text-nav-fg'
           }`}
-          style={{ paddingLeft: rowIndent(0) }}
+          data-session-source={source ? 'origin' : undefined}
+          style={{ paddingLeft: rowIndent(0), ...source?.style }}
           title={[
             item.title,
             snippet?.text,

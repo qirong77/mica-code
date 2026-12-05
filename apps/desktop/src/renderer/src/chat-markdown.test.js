@@ -25,7 +25,7 @@ import {
 } from './ChatView'
 
 describe('TODO dock', () => {
-  it('未完成时只显示一行，标题提供可访问的展开按钮与当前项', () => {
+  it('未完成时展开完整清单，标题保留进度', () => {
     const html = renderToStaticMarkup(
       createElement(TodoDock, {
         panel: {
@@ -50,15 +50,15 @@ describe('TODO dock', () => {
     )
     expect(html).toContain('<button')
     expect(html).toContain('aria-label="计划，已完成 1 项，共 3 项"')
-    expect(html).toContain('aria-expanded="false"')
-    expect(html.split('</button>')[0].replace(/<[^>]+>/g, '')).toBe(
-      '计划1/3正在添加折叠交互'
-    )
-    expect(html).not.toContain('<ul')
+    expect(html).toContain('aria-expanded="true"')
+    expect(html).toContain('<ul class="chat-plan-items">')
+    expect(html).toContain('已确认边界')
+    expect(html).toContain('添加折叠交互')
+    expect(html).toContain('验证键盘操作')
     expect(html).not.toContain('⎿')
   })
 
-  it('全部完成时仍保留一行入口与进度', () => {
+  it('全部完成时收成一行入口与进度', () => {
     const html = renderToStaticMarkup(
       createElement(TodoDock, {
         panel: {
@@ -69,7 +69,7 @@ describe('TODO dock', () => {
     )
     expect(html).toContain('aria-label="计划，已完成 1 项，共 1 项"')
     expect(html).toContain('aria-expanded="false"')
-    expect(html.replace(/<[^>]+>/g, '')).toBe('计划1/1全部完成')
+    expect(html.replace(/<[^>]+>/g, '')).toBe('计划1/1')
     expect(html).not.toContain('<ul')
   })
 

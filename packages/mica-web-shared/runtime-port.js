@@ -20,15 +20,15 @@
 /**
  * 默认端口：没有任何配置时运行时监听它，也是「本机」这个地址的端口。
  *
- * 这一支（SQLite / 云端重构）刻意不占用上游的 8787：两个构建经常同时开着，
- * 端口撞上时会有一边静默回退到随机端口，界面里「本机」就指到对面去了。
+ * 与上游一致取 8787；同一台机器同时开两个构建时用 MICA_DESKTOP_PORT 错开，
+ * 否则端口撞上时会有一边静默回退到随机端口，界面里「本机」就指到对面去了。
  */
 export const DEFAULT_RUNTIME_PORT = 8787;
 
 /** 覆盖默认端口的变量：运行时、Electron 外壳、Vite dev server 的代理都读同一个。 */
 export const RUNTIME_PORT_ENV = 'MICA_DESKTOP_PORT';
 
-/** Config Web 的默认端口（`apps/config-web`，独立于桌面运行时）。与 14987 上游错开。 */
+/** Config Web 的默认端口（`apps/config-web`，独立于桌面运行时），与上游一致取 13987。 */
 export const DEFAULT_CONFIG_WEB_PORT = 13987;
 
 /** 覆盖 Config Web 端口的变量。 */

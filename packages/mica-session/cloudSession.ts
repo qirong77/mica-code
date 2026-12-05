@@ -12,6 +12,8 @@ import { fetchSessionService, readSessionServiceBytes, readSessionServiceJson } 
 
 const LEASE_MS = 30_000;
 const READ_RETRY_DELAYS_MS = [200, 600] as const;
+const CHECKPOINT_RETRY_DELAYS_MS = [200, 600, 1500] as const;
+const CHECKPOINT_TIMEOUT_MS = 12_000;
 type Json = Record<string, unknown>;
 
 export { sessionServiceEnabled as cloudSessionEnabled };
@@ -43,10 +45,19 @@ export class CloudSessionClient {
     body?: Json | Uint8Array,
     binary = false,
     method: 'GET' | 'POST' | 'DELETE' = body === undefined ? 'GET' : 'POST',
+    options: {
+      retryWrites?: boolean;
+      retryDelaysMs?: readonly number[];
+      timeoutMs?: number;
+    } = {},
   ): Promise<T> {
-    const retries = method === 'GET' ? READ_RETRY_DELAYS_MS : [];
+    const safeToRetry = method === 'GET' || options.retryWrites === true;
+    const operation = `${method} ${new URL(path, this.base).pathname}`;
+    const retries = safeToRetry
+      ? (options.retryDelaysMs ??
+        (options.retryWrites ? CHECKPOINT_RETRY_DELAYS_MS : READ_RETRY_DELAYS_MS))
+      : [];
     let response: Response | undefined;
-    let lastNetworkError: unknown;
     let lastSignal: AbortSignal | undefined;
     for (let attempt = 0; attempt <= retries.length; attempt += 1) {
       const headers = new Headers(sessionServiceAuthHeaders(this.config));
@@ -55,7 +66,7 @@ export class CloudSessionClient {
           'content-type',
           body instanceof Uint8Array ? 'application/octet-stream' : 'application/json',
         );
-      const signal = AbortSignal.timeout(30_000);
+      const signal = AbortSignal.timeout(options.timeoutMs ?? 30_000);
       lastSignal = signal;
       try {
         await ensureSessionServiceRegistered(this.config, this.transport);
@@ -74,8 +85,7 @@ export class CloudSessionClient {
                 : JSON.stringify(body),
         });
       } catch (error) {
-        lastNetworkError = error;
-        if (attempt < retries.length && !signal.aborted) {
+        if (attempt < retries.length) {
           await retryDelay(retries[attempt]!);
           continue;
         }
@@ -83,16 +93,19 @@ export class CloudSessionClient {
           error instanceof Error && error.message && error.message !== 'fetch failed'
             ? `: ${error.message}`
             : '';
-        throw new Error(
+        throw new CloudSessionError(
           signal.aborted
-            ? 'Cloud session service request timed out before response headers'
-            : `Cloud session service request failed${detail}`,
-          { cause: error },
+            ? `Cloud session service ${operation} timed out before response headers ` +
+              `(attempt ${attempt + 1}/${retries.length + 1})`
+            : `Cloud session service ${operation} failed${detail} ` +
+              `(attempt ${attempt + 1}/${retries.length + 1})`,
+          0,
+          signal.aborted ? 'timeout' : 'network_error',
         );
       }
       // Reads are safe to replay. A transient gateway failure should not surface as
       // an empty session list or a broken history page when the next hop recovers.
-      if ([502, 503, 504].includes(response.status) && attempt < retries.length) {
+      if (safeToRetry && [502, 503, 504].includes(response.status) && attempt < retries.length) {
         await response.body?.cancel();
         await retryDelay(retries[attempt]!);
         response = undefined;
@@ -100,7 +113,12 @@ export class CloudSessionClient {
       }
       break;
     }
-    if (!response) throw new Error('Cloud session service request failed', { cause: lastNetworkError });
+    if (!response)
+      throw new CloudSessionError(
+        `Cloud session service ${operation} failed`,
+        0,
+        'network_error',
+      );
     let value: {
       ok?: boolean;
       data?: T;
@@ -159,7 +177,13 @@ export class CloudSessionClient {
     return checkedRevision(result.revision ?? result.contentRevision);
   }
   async put(bytes: Uint8Array, expectedHash: string): Promise<string> {
-    const { hash } = await this.request<{ hash: string }>('v1/objects', bytes);
+    const { hash } = await this.request<{ hash: string }>(
+      'v1/objects',
+      bytes,
+      false,
+      'POST',
+      { retryWrites: true, retryDelaysMs: [250, 750], timeoutMs: 15_000 },
+    );
     if (hash !== expectedHash) throw new Error('Cloud object upload returned the wrong SHA-256');
     return hash;
   }
@@ -186,7 +210,13 @@ export class CloudSessionClient {
     if (!released) throw new Error('Cloud session lease was not released');
   }
   async checkpoint(id: string, body: Json): Promise<number> {
-    const { revision } = await this.request<{ revision: number }>(`${this.session(id)}/checkpoint?ack=revision`, body);
+    const { revision } = await this.request<{ revision: number }>(
+      `${this.session(id)}/checkpoint?ack=revision`,
+      body,
+      false,
+      'POST',
+      { retryWrites: true, timeoutMs: CHECKPOINT_TIMEOUT_MS },
+    );
     return checkedRevision(revision);
   }
   async delete(id: string, expectedRevision: number, leaseId: string): Promise<void> {
@@ -232,7 +262,11 @@ type Entry = {
   // Null means the local write projection is not equivalent to a cloud read.
   usageCount: number | null;
 };
-type Staged = { session: PersistedSession; notify?: (session: PersistedSession) => void };
+type Staged = {
+  session: PersistedSession;
+  notify?: (session: PersistedSession) => void;
+  idempotencyKey: string;
+};
 
 export class CloudTurnLease {
   readonly publishLive = () => {}; // Cloud clients see acknowledged checkpoints, not a local .live file.
@@ -498,7 +532,11 @@ export class CloudSessionStore implements SessionStoreLike {
     else if (this.entries.has(session.id)) throw new Error('Cloud session writes require an awaited lease');
     if (this.discarded.has(session.id)) throw new Error('Cloud session is scheduled for deletion');
     const previous = this.pending.get(session.id)?.notify;
-    this.pending.set(session.id, { session: structuredClone(session), notify: notify ?? previous });
+    this.pending.set(session.id, {
+      session: structuredClone(session),
+      notify: notify ?? previous,
+      idempotencyKey: randomUUID(),
+    });
   }
   delete(id: string): boolean {
     if (!this.leases.has(id) || !this.entries.has(id)) return false;
@@ -563,6 +601,7 @@ export class CloudSessionStore implements SessionStoreLike {
         const usage = encoded.usage.filter((record) => !baseline.usageKeys.has(record.idempotencyKey));
         const turn = lease.turnId ? { id: lease.turnId, status: session.turnState } : undefined;
         const revision = await this.client.checkpoint(id, {
+          idempotencyKey: staged.idempotencyKey,
           leaseId: lease.leaseId,
           expectedRevision: baseline.revision,
           keepMessages,

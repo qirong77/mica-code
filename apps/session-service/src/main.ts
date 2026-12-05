@@ -1,21 +1,41 @@
-import { AccountObjects } from './application/account-objects.js';
 import { readConfig } from './config.js';
 import { createSessionServer } from './http/server.js';
-import { StorageRepositoryAdapter } from './application/storage-adapter.js';
-import { openUserDatabase, ObjectStore } from './storage/index.js';
+import { ObjectStore } from './storage/index.js';
+import { userDatabasePath } from './storage/connection.js';
 import { SessionReadWorkerPool } from './storage/read-worker-pool.js';
+import { SessionWriteWorker } from './storage/write-worker-pool.js';
+import { SessionRepositoryRouter } from './application/repository-router.js';
+import {
+  WorkerMachineRepository,
+  WorkerObjectStore,
+  WorkerPluginDataRepository,
+  WorkerSettingsRepository,
+} from './application/write-worker-adapters.js';
 
 export async function startFromEnvironment() {
   const config = readConfig();
-  const database = await openUserDatabase(config.dataRoot, config.userId);
-  const reads = await SessionReadWorkerPool.open(database.path, config.userId);
-  const files = new AccountObjects(database.sessions, new ObjectStore(config.dataRoot, config.userId));
+  const writer = await SessionWriteWorker.open(config.dataRoot, config.userId, {
+    onFatal(error) {
+      console.error(error.message);
+      process.exitCode = 1;
+      setImmediate(() => process.exit(1));
+    },
+  });
+  const databasePath = userDatabasePath(config.dataRoot, config.userId);
+  const reads = await SessionReadWorkerPool.open(databasePath, config.userId);
+  const files = new ObjectStore(config.dataRoot, config.userId);
+  const repository = new SessionRepositoryRouter(reads, writer);
   const server = createSessionServer(
     {
-      repository: new StorageRepositoryAdapter(database.sessions, files, reads),
-      objects: files,
+      repository,
+      objects: new WorkerObjectStore(files, writer, reads),
     },
-    { ...config, pluginData: database.pluginData, settings: database.settings, machines: database.machines },
+    {
+      ...config,
+      pluginData: new WorkerPluginDataRepository(writer),
+      settings: new WorkerSettingsRepository(writer),
+      machines: new WorkerMachineRepository(writer),
+    },
   );
   try {
     await new Promise<void>((resolve, reject) => {
@@ -27,19 +47,20 @@ export async function startFromEnvironment() {
     });
   } catch (error) {
     await reads.close();
-    database.close();
+    await writer.close();
     throw error;
   }
-  const maintain = () => files.maintain().catch(() => console.warn('session-service: object maintenance deferred'));
+  const maintain = () =>
+    writer.request('maintain').catch(() => console.warn('session-service: object maintenance deferred'));
   void maintain();
   const timer = setInterval(maintain, 15 * 60_000);
   timer.unref();
   server.once('close', () => {
     clearInterval(timer);
-    void files.exclusive(async () => {
+    void (async () => {
       await reads.close();
-      database.close();
-    });
+      await writer.close();
+    })();
   });
   return server;
 }

@@ -114,7 +114,10 @@ export async function encodeCloudSession(
     updatedAt: session.updatedAt,
     titleSource: session.titleSource,
     parentSessionId: session.parentSessionId,
-    originMachineId: session.originMachineId,
+    // 会话快照里的机器来源走的是短键 `n`（见 SessionController.originMachineFieldFor），
+    // 这里只读 `originMachineId` 会让新会话的机器归属整段落空——侧栏就再没有
+    // 「不同机器不同颜色」的依据。两个键都认，写入端才不会再漏。
+    originMachineId: session.originMachineId ?? (session as { n?: string }).n,
     turnState: session.turnState,
     awaitingInput: session.turnState === 'running' ? session.awaitingInput : undefined,
     providerId: snapshot.providerId,

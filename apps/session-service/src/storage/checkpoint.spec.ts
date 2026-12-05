@@ -54,7 +54,7 @@ describe('atomic session checkpoints', () => {
     expect(() => db.sessions.checkpointSession('s', input, 'different-hash')).toThrow(CheckpointConflictError);
     expect(db.sessions.listChanges()).toHaveLength(changes);
     expect(db.sessions.listUsage('s')).toHaveLength(1);
-    expect(db.pluginData.get('s', 'notes', 'state').version).toBe(1);
+    expect((await db.pluginData.get('s', 'notes', 'state')).version).toBe(1);
   });
 
   it('replaces only the suffix and retires replaced object references atomically', async () => {
@@ -137,13 +137,13 @@ describe('atomic session checkpoints', () => {
     expect(db.sessions.getSessionContents('s')).toEqual(before);
     expect(db.sessions.objectState(hash)).toBe('live');
     expect(db.sessions.listChanges()).toEqual(changes);
-    expect(db.pluginData.get('s', 'notes', 'state').version).toBe(1);
+    expect((await db.pluginData.get('s', 'notes', 'state')).version).toBe(1);
 
     input.usage = [{ idempotencyKey: 'new-usage' }, { idempotencyKey: 'already' }];
     const result = db.sessions.checkpointSession('s', input, 'successful-hash');
     expect(result.session.contentRevision).toBe(2);
     expect(db.sessions.listAccountUsage({ sessionId: 's' }).usageEvents.map((event) => event.idempotencyKey))
       .toEqual(['already', 'new-usage']);
-    expect(db.pluginData.get('s', 'notes', 'state').version).toBe(2);
+    expect((await db.pluginData.get('s', 'notes', 'state')).version).toBe(2);
   });
 });

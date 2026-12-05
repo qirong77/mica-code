@@ -10,7 +10,7 @@ import { DEFAULT_RUNTIME_PORT } from './runtime-port.js';
 
 describe('normalizeRuntimeAddress', () => {
   it('fills in the runtime port when the user only types a host', () => {
-    // 默认端口是构建期常量（这一支是 8887），断言里不要再抄字面量。
+    // 默认端口是构建期常量（8787），断言里不要再抄字面量。
     expect(normalizeRuntimeAddress('192.168.1.5')).toBe(`http://192.168.1.5:${DEFAULT_RUNTIME_PORT}`);
     expect(normalizeRuntimeAddress('mica.local:9000')).toBe('http://mica.local:9000');
   });

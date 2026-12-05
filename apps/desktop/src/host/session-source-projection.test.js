@@ -72,6 +72,19 @@ test('treats retired ids as the same computer and labels foreign rows with the m
   expect(saved.at(-1)?.[b]).toBeNumber()
 })
 
+test('does not guess that an unregistered machine id is foreign', () => {
+  const state = createSessionSourceProjection({})
+  const unknown = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'
+  const rows = [{ id: 'recent-local', originMachineId: unknown }]
+  const projected = state.project(rows, {
+    id: local,
+    previousIds: [],
+    machines: [{ id: local, name: '这台 Mac', previousIds: [] }]
+  })
+  expect(projected[0]).toBe(rows[0])
+  expect(projected[0].remoteSource).toBeUndefined()
+})
+
 test('separates real UUID collisions across tree, search and restart, keeping established hues', () => {
   const machine = (suffix) => `12345678-1234-4123-8123-${suffix.padStart(12, '0')}`
   const ids = ['4b4', '3b5', '183', '4a8', '17b'].map(machine)

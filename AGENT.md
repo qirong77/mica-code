@@ -79,7 +79,7 @@ objects/<前两位>/<sha256>   明文对象文件（超长工具结果/历史对
 
 - 在「设置 → 插件 → mica-server」填写 `serverUrl` 与 `machineName`，无需 token。设备使用 `POST /v1/machines/register` 注册，名称由服务端保证唯一；名称不是身份凭据，仅适用于可信网络，不要将无鉴权端点暴露到公网。
 - 图片与上传附件固定只保存在本机；云端编码器不再上传这些文件的字节，只写一条 `localOnly` 占位 part。超过 64 KiB 的文本与工具结果属于对话正文，照旧上传。模型请求仍按原样读取本机图片。
-- 没有服务器地址时使用本地 SQLite；配置服务器后，会话与配置只走服务，连接失败也不回落本地。显式 `MICA_SESSION_SERVICE_URL` 可用于开发时覆盖地址。更改后重启宿主，使各入口使用同一存储后端。
+- 没有服务器地址时使用本地 SQLite；配置服务器后，运行期会话与配置只走服务，请求失败不回落本地；启动选择阶段连不上云时按 §4 降级本地并明确告警。显式 `MICA_SESSION_SERVICE_URL` 不参与这层降级，失败即报错。更改后重启宿主，使各入口使用同一存储后端。
 - 桌面端还要 `MICA_CLI_PATH` 指向本仓库的 CLI 入口；宿主会核对 app-server 声明的 `sessionStorage: cloud-sql-v1` capability。
 - 插件的 `serverUrl` 支持 HTTP 或 HTTPS 直连，不发送认证头。独立的 `MICA_SESSION_SERVICE_URL` 覆盖仍只允许 HTTPS 或回环 HTTP，可配 `MICA_SESSION_SERVICE_TOKEN`。
 
@@ -129,7 +129,7 @@ objects/<前两位>/<sha256>   明文对象文件（超长工具结果/历史对
 - **每种模式只有一个事实来源**：本地会话存在 `$MICA_HOME/session.sqlite3`；云模式只从服务恢复，不写本地会话副本。配置与提示词控制用同一套 key/revision 语义，本地落在 `$MICA_HOME/settings.sqlite3`，云端落在 `app_settings`；配置页展示的位置是 `settings://config`。
 - **不为旧形态留兼容**：改了表结构、字段或目录布局就直接改，旧数据报"不再支持"，不写迁移分支。
 - **数据库边界明确**：服务端唯一支持的数据库是每用户一个 SQLite；显式 ID、毫秒时间戳、事务与 CAS 封装在 Repository，HTTP/API/domain 不直接依赖 `bun:sqlite`。
-- **同步读查询不占 HTTP 线程**：列表、统计、meta/history/detail、搜索和 usage 分页走独立只读 Bun 进程；写事务仍由主连接串行执行，写入后广播读缓存失效，读进程异常自动重启。
+- **SQLite 读写在 HTTP 线程之外**：列表、统计、meta/history/detail、搜索和 usage 分页走独立只读 Bun 进程池；checkpoint、租约、插件数据、设置和机器登记都走唯一的 writer 进程。HTTP 主进程不打开数据库，写入成功后统一失效读缓存。读写进程都有超时看门狗，writer 异常由 systemd 整体重启。
 - **云不可用必须本地降级**：启动装载配置时云端注册、连接或协议失败，一律改选本地 SQLite 继续启动——「云端坏了就连应用都打不开」是不可接受的形态。降级只发生在启动选择阶段（不中途漂移、不迁移数据），保留插件配置供下次重试，并在运行日志与 stderr 明确警告；派生进程必须一起落在本地（`sessionServiceChildEnv()` 传显式空 URL + 本地目标），否则父进程降级、子进程仍按插件设置选云端。显式 `MICA_SESSION_SERVICE_URL` 是脚本/CI/运维指定的目标，不参与这层降级。
 
 同一件事的约束只写在一个模块里，本文件不复制正文——两处都写必然漂移。独立端口、UI 调试步骤与验证证据统一维护在 `agent/build.md`，桌面运行时的架构事实仍维护在 `agent/desktop.md`。

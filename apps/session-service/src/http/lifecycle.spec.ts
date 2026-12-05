@@ -83,7 +83,7 @@ it('real HTTP + SQLite + cloud CLI: delete last object only, keep ledger, plugin
       const detail = (await (await fetch(base + target)).json()).data;
       expect(detail.messages[0].parts.map((p: { inlinePayload: string }) => p.inlinePayload)).toEqual(['keep']);
       expect(detail.usageEvents.map((u: { totalTokens: number }) => u.totalTokens)).toEqual([123]);
-      expect(db.pluginData.get(id, 'example', 'overrides').value).toEqual({ mode: 'brief' });
+      expect((await db.pluginData.get(id, 'example', 'overrides')).value).toEqual({ mode: 'brief' });
       const read = await fetch(base + '/v1/objects/' + hash);
       expect(read.status).toBe(expected);
       if (expected === 200) expect(Buffer.from(await read.arrayBuffer())).toEqual(payload);

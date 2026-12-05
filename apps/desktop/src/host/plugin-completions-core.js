@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
+import { resolveMicaHome } from '@packages/mica-config/brand.js'
 import { officialPluginManifests } from '@packages/mica-official-plugins/manifests.js'
 import { parsePluginManifest } from '@packages/mica-plugin/PluginManifest.js'
 import { completionVisibleToRole } from '@packages/mica-plugin/PluginCompletions.js'
@@ -23,7 +23,7 @@ import { PLUGIN_STATE_FILE, readDisabledPluginIds } from '@packages/mica-plugin/
 const MAX_COMPLETIONS = 120
 
 function micaHome() {
-  return process.env.MICA_HOME ? resolve(process.env.MICA_HOME) : join(homedir(), '.mica')
+  return resolveMicaHome()
 }
 
 function sourceOf(pluginId, declaredId) {

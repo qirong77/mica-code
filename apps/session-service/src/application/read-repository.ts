@@ -16,6 +16,7 @@ export interface SessionReadRepository {
   searchContents(query: string, limit: number): Promise<Awaited<ReturnType<Store['searchContents']>>>;
   listAccountUsage(input?: UsagePageInput): Promise<ReturnType<Store['listAccountUsage']>>;
   listChanges(options?: Parameters<Store['listChanges']>[0]): Promise<ReturnType<Store['listChanges']>>;
+  objectState(hash: string): Promise<'live' | 'retired' | 'unlinked'>;
   invalidateReadCaches?(): void;
   close?(): Promise<void>;
 }
@@ -48,6 +49,9 @@ export function localSessionReads(repo: Store): SessionReadRepository {
     },
     async listChanges(options) {
       return repo.listChanges(options);
-    }
+    },
+    async objectState(hash) {
+      return repo.objectState(hash);
+    },
   };
 }

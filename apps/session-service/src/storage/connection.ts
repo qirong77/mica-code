@@ -1,5 +1,5 @@
 import { Database } from 'bun:sqlite';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { applyMigrations } from './schema.js';
 import { SqliteRepository, type SessionRepository } from './repository.js';
 import { assertUserId, directory } from './paths.js';
@@ -18,6 +18,11 @@ export interface SessionDatabase {
   close(): void;
 }
 
+export function userDatabasePath(dataRoot: string, userId: string): string {
+  assertUserId(userId);
+  return join(resolve(dataRoot), 'users', userId, 'session.sqlite3');
+}
+
 export async function openUserDatabase(dataRoot: string, userId: string): Promise<SessionDatabase> {
   assertUserId(userId);
   const path = join(await directory(dataRoot, ['users', userId], true), 'session.sqlite3');
@@ -27,7 +32,11 @@ export async function openUserDatabase(dataRoot: string, userId: string): Promis
     // 折回的 fsync（线上 checkpoint 的 p95 就是被它拉长的）。放到 2000 页、并把 WAL 上限
     // 钉在 32MB：单次折回的工作量有上限，也不会让 WAL 无限长。
     sqlite.exec(
-      'PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL;' +
+      // WAL + NORMAL is durable across process crashes without paying a full
+      // filesystem flush on every checkpoint commit. FULL made multi-second
+      // virtual-disk stalls visible to every client holding the writer lock.
+      'PRAGMA busy_timeout=15000; PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL;' +
+        ' PRAGMA synchronous=NORMAL;' +
         ' PRAGMA wal_autocheckpoint=2000; PRAGMA journal_size_limit=33554432;',
     );
     applyMigrations(sqlite);

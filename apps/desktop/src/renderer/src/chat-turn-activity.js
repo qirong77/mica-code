@@ -77,6 +77,22 @@ export function groupActivityRounds(messages, { limit = MAX_TURN_LOG_ROUNDS } = 
   return kept.map((round, index) => ({ ...round, label: roundLabel(index + 1) }))
 }
 
+/**
+ * 思考块在回复流里的落点：每一轮**最后一条**可见消息之后。
+ *
+ * 模型出了正文就先读回复，过程收在回复下面。返回的是消息对象本身而不是 id：
+ * 重放 / 恢复后的 id 不保证与内存里那份一致。还没有可见消息的轮次不在表里，
+ * 由调用方把它放到回复流末尾。
+ */
+export function thinkingBlockAnchors(messages) {
+  const anchors = new Map()
+  for (const message of Array.isArray(messages) ? messages : []) {
+    if (!message || isActivityMessage(message)) continue
+    anchors.set(message.turnId ?? '', message)
+  }
+  return anchors
+}
+
 /** 「轮次一」这样的位置名：位置在停靠区里，不在整场会话里。 */
 export function roundLabel(index) {
   const numeral = ROUND_NUMERALS[index - 1]

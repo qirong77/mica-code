@@ -265,7 +265,7 @@ XML。宿主内置段落直接显示能力名，插件段落显示真实来源�
 有独立启用条件的段落可声明 `available: () => boolean`；返回 false 时，该段即使有用户正文覆盖
 也不注入，检查快照带 `available: false`，界面不能用段落开关绕过插件的启用设置。返回空正文
 仍表示「目前没有动态内容」，用户可覆盖它；这与不可用是两种状态。可用性只属于运行时检查，
-不写入 `prompt-controls.json` 或会话快照。
+不写入全局提示词控制或会话快照。
 
 ```ts
 const registration = context.prompt!.section({

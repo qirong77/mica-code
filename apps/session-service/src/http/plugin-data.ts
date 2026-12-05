@@ -20,7 +20,7 @@ export function pluginDataRoute(path: string): Route | undefined {
     throw invalid('Malformed plugin data path');
   }
 }
-export function putPluginData(
+export async function putPluginData(
   store: PluginDataRepository,
   body: Record<string, unknown>,
   { sessionId, pluginId, kind }: Route,
@@ -34,5 +34,5 @@ export function putPluginData(
     body.expectedVersion < 0
   )
     throw invalid('expectedVersion must be a non-negative integer');
-  return store.put(sessionId, pluginId, kind, body.value, body.expectedVersion);
+  return await store.put(sessionId, pluginId, kind, body.value, body.expectedVersion);
 }

@@ -11,15 +11,15 @@ async function db() { const root = await mkdtemp(join(tmpdir(), 'mica-settings-'
 describe('app settings storage', () => {
   it('reads missing values, versions writes, logs changes, and survives reopen', async () => {
     const first = await db();
-    expect(first.settings.getSetting('config')).toEqual({ key: 'config', revision: 0, value: null, updatedAt: 0 });
-    expect(first.settings.putSetting('config', { z: 1, a: true }).revision).toBe(1);
-    expect(first.settings.putSetting('config', { a: false }, 1).revision).toBe(2);
+    expect(await first.settings.getSetting('config')).toEqual({ key: 'config', revision: 0, value: null, updatedAt: 0 });
+    expect((await first.settings.putSetting('config', { z: 1, a: true })).revision).toBe(1);
+    expect((await first.settings.putSetting('config', { a: false }, 1)).revision).toBe(2);
     expect(first.sessions.listChanges().filter((c) => c.entityType === 'settings')).toHaveLength(2);
     expect(() => first.settings.putSetting('config', {}, 1)).toThrow(SettingsRevisionConflictError);
-    expect(first.settings.getSetting('config').value).toEqual({ a: false });
+    expect((await first.settings.getSetting('config')).value).toEqual({ a: false });
     const path = first.path; first.close();
     const second = await openUserDatabase(join(path, '../..', '..'), 'u');
-    expect(second.settings.getSetting('config').value).toEqual({ a: false });
+    expect((await second.settings.getSetting('config')).value).toEqual({ a: false });
     second.close();
   });
 });

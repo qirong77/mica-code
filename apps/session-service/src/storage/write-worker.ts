@@ -1,0 +1,161 @@
+import { createInterface } from 'node:readline'
+import { AccountObjects } from '../application/account-objects.js'
+import { StorageRepositoryAdapter } from '../application/storage-adapter.js'
+import { openUserDatabase } from './connection.js'
+import { ObjectStore } from './object-store.js'
+
+type Request = {
+  id: number
+  method: string
+  args: unknown[]
+}
+
+const root = process.env.DATA_ROOT
+const userId = process.env.USER_ID
+if (!root || !userId) {
+  console.error('Session write worker requires DATA_ROOT and USER_ID')
+  process.exit(1)
+}
+
+const database = await openUserDatabase(root, userId)
+const files = new AccountObjects(database.sessions, new ObjectStore(root, userId))
+const repository = new StorageRepositoryAdapter(database.sessions, files)
+let closing = false
+
+function shutdown(): void {
+  if (closing) return
+  closing = true
+  try {
+    database.close()
+  } finally {
+    process.exit(0)
+  }
+}
+
+process.once('SIGINT', shutdown)
+process.once('SIGTERM', shutdown)
+
+function reply(value: unknown): void {
+  process.stdout.write(`${JSON.stringify(value)}\n`)
+}
+
+async function handle(request: Request): Promise<unknown> {
+  const [first, second] = request.args
+  switch (request.method) {
+    case 'createSession':
+      return repository.createSession(first as Record<string, unknown>)
+    case 'acquireLease':
+      return repository.acquireLease(first as never)
+    case 'appendTurn':
+      return repository.appendTurn(first as never)
+    case 'append':
+      return repository.append(first as never)
+    case 'recordUsage':
+      return repository.recordUsage(first as never)
+    case 'compact':
+      return repository.compact(first as never)
+    case 'checkpoint':
+      return repository.checkpoint(first as never, second as 'detail' | 'revision' | undefined)
+    case 'forkSession':
+      return repository.forkSession(String(first), second as Record<string, unknown>)
+    case 'patchSession':
+      return repository.patchSession(String(first), second as Record<string, unknown>)
+    case 'deleteSession':
+      return repository.deleteSession(String(first), second as Record<string, unknown>)
+    case 'recordAccountUsage':
+      return repository.recordAccountUsage(first as Record<string, unknown>)
+    case 'pluginData.get':
+      return database.pluginData.get(String(first), String(second), request.args[2] as never)
+    case 'pluginData.put':
+      return database.pluginData.put(
+        String(first),
+        String(second),
+        request.args[2] as never,
+        request.args[3],
+        Number(request.args[4]),
+      )
+    case 'settings.get':
+      return database.settings.getSetting(String(first))
+    case 'settings.put':
+      return database.settings.putSetting(
+        String(first),
+        second,
+        request.args[2] == null ? undefined : Number(request.args[2]),
+      )
+    case 'machines.register':
+      return database.machines.register(first as never, String(second))
+    case 'machines.list':
+      return database.machines.list()
+    case 'object.forgetRetired':
+      database.sessions.forgetRetired(String(first))
+      return { forgotten: true }
+    case 'maintain':
+      await files.maintain()
+      return { maintained: true }
+    case 'close':
+      await files.exclusive(async () => database.close())
+      return { closed: true }
+    default:
+      throw new Error(`Unknown Session write worker method: ${request.method}`)
+  }
+}
+
+function writeError(id: number, error: unknown): void {
+  const value = error as Error & {
+    status?: number
+    code?: string
+    details?: unknown
+    expected?: number
+    actual?: number
+    expectedRevision?: number
+    actualRevision?: number
+  }
+  reply({
+    id,
+    ok: false,
+    error: {
+      name: value?.name || 'Error',
+      message: value instanceof Error ? value.message : String(error),
+      status: value?.status,
+      code: value?.code,
+      details: value?.details,
+      expected: value?.expected,
+      actual: value?.actual,
+      expectedRevision: value?.expectedRevision,
+      actualRevision: value?.actualRevision,
+    },
+  })
+}
+
+const lines = createInterface({ input: process.stdin, crlfDelay: Infinity })
+let chain = Promise.resolve()
+lines.on('line', (line) => {
+  chain = chain
+    .then(async () => {
+      const request = JSON.parse(line) as Request
+      const startedAt = performance.now()
+      try {
+        const result = await handle(request)
+        reply({ id: request.id, ok: true, result })
+        const elapsed = performance.now() - startedAt
+        if (elapsed >= 200) console.error(`[write] ${request.method} ${elapsed.toFixed(0)}ms`)
+        if (request.method === 'close') {
+          closing = true
+          setTimeout(() => process.exit(0), 0)
+        }
+      } catch (error) {
+        writeError(request.id, error)
+      }
+    })
+    .catch((error) => {
+      console.error(error instanceof Error ? error.message : String(error))
+      process.exitCode = 1
+    })
+})
+lines.on('close', () => {
+  void chain.finally(() => {
+    if (!closing) database.close()
+  })
+})
+
+reply({ ready: true })
