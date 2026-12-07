@@ -332,7 +332,11 @@ export async function ensureSessionServiceRegistered(
           await registerRetryDelay(REGISTER_RETRY_DELAYS_MS[attempt]!);
           continue;
         }
-        throw new Error('Unable to connect to Session Service to register this machine');
+        // Registration is machine metadata, not the storage data plane. A
+        // flaky metadata call must not hide the user's cloud sessions by
+        // selecting local SQLite; the following settings/session request is
+        // the authoritative availability check.
+        return;
       }
       if ([502, 503, 504].includes(response.status) && attempt < REGISTER_RETRY_DELAYS_MS.length) {
         await response.body?.cancel();
@@ -342,7 +346,7 @@ export async function ensureSessionServiceRegistered(
       }
       break;
     }
-    if (!response) throw new Error('Unable to connect to Session Service to register this machine');
+    if (!response) return;
     const body = (await readSessionServiceJson(response).catch(() => null)) as {
       ok?: boolean;
       data?: { machineId?: unknown; machineName?: unknown };

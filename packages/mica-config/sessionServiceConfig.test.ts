@@ -88,6 +88,17 @@ describe('Session Service selector', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(2);
   });
 
+  it('does not select local storage when only machine registration transport fails', async () => {
+    const home = configuredHome({ serverUrl: 'https://registration-outage.example', machineName: 'Outage Mac' });
+    vi.stubEnv('MICA_HOME', home);
+    vi.stubEnv('MICA_SESSION_SERVICE_URL', undefined);
+    const fetchImpl = vi.fn(async () => {
+      throw new TypeError('temporary network failure');
+    });
+    await expect(ensureSessionServiceRegistered(resolveSessionServiceConfig(), fetchImpl)).resolves.toBeUndefined();
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
   it('does not swallow a machine-name conflict or fall back to local mode', async () => {
     const home = configuredHome({ serverUrl: 'https://sessions.example', machineName: 'Taken' });
     vi.stubEnv('MICA_HOME', home);
