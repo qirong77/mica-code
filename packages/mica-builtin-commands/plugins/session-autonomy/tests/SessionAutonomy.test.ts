@@ -84,6 +84,30 @@ describe('session_peers tool', () => {
     expect(output).not.toContain('/sessions/');
   });
 
+  it('describes every local lease process in one batch instead of spawning ps per pid', async () => {
+    const deps = makeDeps();
+    const describeProcesses = vi.fn(
+      (pids: number[]) =>
+        new Map(pids.map((pid) => [pid, `mica app-server --owner ${pid}`])),
+    );
+    const describeProcess = vi.fn(() => 'should not be used');
+    const output = await new ToolSessionPeers({
+      ...deps,
+      listTurnLeases: () => [
+        lease({ sessionId: 'sess-1', pid: 111 }),
+        lease({ sessionId: 'sess-2', pid: 222 }),
+        lease({ sessionId: 'sess-3', pid: 333 }),
+      ],
+      describeProcesses,
+      describeProcess,
+    }).execute({}, withAgent(deps));
+
+    expect(describeProcesses).toHaveBeenCalledTimes(1);
+    expect(describeProcesses).toHaveBeenCalledWith([111, 222, 333]);
+    expect(describeProcess).not.toHaveBeenCalled();
+    expect(output).toContain('mica app-server --owner 222');
+  });
+
   it('says so explicitly when no other instance is running', async () => {
     const deps = makeDeps();
     const output = await new ToolSessionPeers({
@@ -258,6 +282,73 @@ describe('session_peers tool', () => {
     expect(output).not.toContain('与本会话同一工作目录');
   });
 
+  it('uses the lightweight cloud running index for the default query', async () => {
+    const deps = makeDeps();
+    const listCloudRunning = vi.fn(async () => [
+      { sessionId: 'cloud-live', running: true, originMachineId: 'machine-2' },
+    ]);
+    const listCloudSessions = vi.fn(async () => {
+      throw new Error('the full catalog should not be read');
+    });
+    const toolDeps = {
+      ...deps,
+      listTurnLeases: () => [],
+      listCloudRunning,
+      listCloudSessions,
+      describeProcess: () => undefined,
+    };
+    const output = await new ToolSessionPeers(toolDeps).execute({}, withAgent(deps));
+
+    expect(listCloudRunning).toHaveBeenCalledTimes(1);
+    expect(listCloudSessions).not.toHaveBeenCalled();
+    expect(output).toContain('cloud-live（云端运行会话）');
+    expect((toolDeps as { cloudRunning?: unknown }).cloudRunning).toEqual([
+      { sessionId: 'cloud-live', running: true, originMachineId: 'machine-2' },
+    ]);
+  });
+
+  it('deduplicates a local lease that also appears in the cloud projection', async () => {
+    const deps = makeDeps();
+    const output = await new ToolSessionPeers({
+      ...deps,
+      listTurnLeases: () => [
+        lease({ sessionId: 'sess-1', pid: 111 }),
+        lease({ sessionId: 'shared-session', pid: 222 }),
+      ],
+      listCloudRunning: async () => [
+        { sessionId: 'shared-session', running: true },
+        { sessionId: 'remote-session', running: true },
+      ],
+      describeProcess: () => undefined,
+    }).execute({}, withAgent(deps));
+
+    expect(output.match(/shared-session/g)).toHaveLength(1);
+    expect(output).toContain('remote-session（云端运行会话）');
+    expect(output).toContain('云端正在持有租约的其它会话：1 个');
+  });
+
+  it('uses the full cloud catalog only when recently ended sessions are requested', async () => {
+    const deps = makeDeps();
+    const now = Date.now();
+    const listCloudRunning = vi.fn(async () => [{ sessionId: 'live', running: true }]);
+    const listCloudSessions = vi.fn(async () => [
+      { sessionId: 'recent', running: false, updatedAt: now - 10_000 },
+      { sessionId: 'live', running: true, updatedAt: now },
+    ]);
+    const output = await new ToolSessionPeers({
+      ...deps,
+      listTurnLeases: () => [],
+      listCloudRunning,
+      listCloudSessions,
+      listRecentSessions: () => [],
+      describeProcess: () => undefined,
+    }).execute({ hours: 1 }, withAgent(deps));
+
+    expect(listCloudSessions).toHaveBeenCalledTimes(1);
+    expect(listCloudRunning).not.toHaveBeenCalled();
+    expect(output).toContain('recent（云端最近更新会话）');
+  });
+
   it('includes recently updated cloud sessions in hours, excluding cloud running leases', async () => {
     const deps = makeDeps();
     const now = Date.now();
@@ -305,6 +396,31 @@ describe('concurrency prompt section', () => {
       [{ sessionId: 'one', running: true }, { sessionId: 'two', running: true }],
     ]);
     expect(read).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the lightweight running projection metadata from the Session Service', async () => {
+    const read = vi.fn(async () => ({
+      sessionIds: ['one'],
+      sessions: [
+        {
+          id: 'one',
+          title: '同目录任务',
+          cwd: '/repo/mica-code',
+          updatedAt: Date.now(),
+          originMachineId: 'machine-b',
+        },
+      ],
+    }));
+    await expect(createCloudRunningReader(read)()).resolves.toEqual([
+      {
+        sessionId: 'one',
+        running: true,
+        title: '同目录任务',
+        cwd: '/repo/mica-code',
+        updatedAt: expect.any(Number),
+        originMachineId: 'machine-b',
+      },
+    ]);
   });
 
   it('stays empty while this session owns the working directory', () => {
@@ -363,5 +479,37 @@ describe('concurrency prompt section', () => {
 
     expect(notice).toContain('还有 1 个 Mica 会话正在跑');
     expect(notice).toContain('cloud-peer · 远端会话 · 云端租约');
+  });
+
+  it('does not repeat a local lease in the proactive cloud notice', () => {
+    const deps = makeDeps();
+    const notice = buildConcurrencyNotice({
+      services: deps.services,
+      listTurnLeases: () => [
+        lease({ sessionId: 'sess-1', pid: 111, cwd: '/repo/mica-code' }),
+        lease({ sessionId: 'local-peer', pid: 222, cwd: '/repo/mica-code' }),
+      ],
+      cloudRunning: [
+        { sessionId: 'local-peer', running: true },
+        { sessionId: 'remote-peer', running: true },
+      ],
+    });
+
+    expect(notice.match(/local-peer/g)).toHaveLength(1);
+    expect(notice).toContain('remote-peer');
+    expect(notice).toContain('此外还有 2 个 Mica 会话正在跑');
+  });
+
+  it('does not warn about a remote running session in a different workspace', () => {
+    const deps = makeDeps();
+    const notice = buildConcurrencyNotice({
+      services: deps.services,
+      listTurnLeases: () => [lease({ sessionId: 'sess-1', pid: 111, cwd: '/repo/mica-code' })],
+      cloudRunning: [
+        { sessionId: 'remote-other', running: true, cwd: '/repo/other' },
+      ],
+    });
+
+    expect(notice).toBe('');
   });
 });

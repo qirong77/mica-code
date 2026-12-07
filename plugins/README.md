@@ -9,7 +9,7 @@
 
 `browser-cookie-sync` 通过随包 Chrome 扩展与本机口令服务自动双向同步 cookie，不读取 Chrome 数据库；安装说明与安全边界见 [Browser Cookie Sync](browser-cookie-sync/README.md)。
 
-**[mica-server](mica-server/README.md)** 只有 `serverUrl`、`machineName` 两项设置，不配置或发送 token。填写服务地址和本机名称后，可以点「连接」登记设备并确认名称可用。设备通过 `POST /v1/machines/register` 登记，名称由服务端保证唯一，重名时换个名称再试。设备登记不是认证，只适用于可信网络；不要把无鉴权服务暴露到公网。插件不执行远程会话，也不复制、合并或同步会话快照；图片与上传附件只保存在本机，服务端只存对话和引用占位。
+**[mica-server](mica-server/README.md)** 有 `serverUrl`、`machineName`、`runtimeUrl` 三项设置，不配置或发送 token。填写服务地址、本机名称与可选的运行地址后，可以点「连接」登记设备并确认名称可用。输入框的「运行电脑」从这份账号级机器清单读取，不使用 Connections 的本地地址簿。设备通过 `POST /v1/machines/register` 登记，名称由服务端保证唯一，重名时换个名称再试。设备登记不是认证，只适用于可信网络；不要把无鉴权服务暴露到公网。插件不复制、合并或同步会话快照；图片与上传附件只保存在本机，服务端只存对话和引用占位。
 
 没有服务器配置时，宿主使用 `$MICA_HOME/session.sqlite3`；配置非空地址后，会话、用量和插件会话状态由 Session Service 的 SQLite 承载。启动装载配置时服务不可用会改选本地 SQLite 并警告云端会话不可见，插件配置保留供下次启动重试；运行中的会话不会中途切换后端。
 
@@ -152,6 +152,7 @@ export default function setup(ctx: PluginContext) {
 setup 先注册不依赖会话的动作，再检查 `ctx.tools/session` 等能力；一次性动作宿主不会采集轨迹或自动重建复盘。
 动作宿主在成功、失败与未注册返回时都释放插件资源。
 依赖已保存配置的动作可声明 `requiresSavedSettings: true`：配置页等当前表单保存成功后才执行，不传草稿，处理器直接读 `ctx.settings.get()`。保存失败时不运行该动作。
+再加 `onSave: true` 表示这个动作不显示按钮，而是每次设置保存成功后自动执行。连接、登记这类「配置好就应该生效」的动作用它；插件应同时写一份 live `status` 文档，让详情页右上角显示正在连接 / 已连接 / 失败。
 
 ### 运行状态（`status`）
 

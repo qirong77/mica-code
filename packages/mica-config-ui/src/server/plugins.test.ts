@@ -81,10 +81,18 @@ describe('getPluginsDetails', () => {
     expect(save({ serverUrl: '', machineName: '', token: 'discarded' })?.settings?.values).toEqual({
       serverUrl: '',
       machineName: '',
+      runtimeUrl: '',
     });
-    expect(save({ serverUrl: 'https://sessions.example.test', machineName: 'Studio' })?.settings?.values).toEqual({
+    expect(
+      save({
+        serverUrl: 'https://sessions.example.test',
+        machineName: 'Studio',
+        runtimeUrl: 'http://127.0.0.1:8896',
+      })?.settings?.values,
+    ).toEqual({
       serverUrl: 'https://sessions.example.test',
       machineName: 'Studio',
+      runtimeUrl: 'http://127.0.0.1:8896',
     });
   });
 

@@ -8,7 +8,7 @@ import type { UsagePageInput } from '../storage/usage.js';
  */
 export interface SessionReadRepository {
   listSessions(options: { limit?: number; offset?: number }): Promise<ReturnType<Store['listSessions']>>;
-  liveLeaseSessionIds(at?: number): Promise<string[]>;
+  liveLeaseSessions(at?: number): Promise<ReturnType<Store['liveLeaseSessions']>>;
   accountStats(range?: Parameters<Store['accountStats']>[0]): Promise<ReturnType<Store['accountStats']>>;
   getSessionMeta(sessionId: string): Promise<ReturnType<Store['getSessionMeta']>>;
   getSessionContents(sessionId: string): Promise<ReturnType<Store['getSessionContents']>>;
@@ -26,8 +26,8 @@ export function localSessionReads(repo: Store): SessionReadRepository {
     async listSessions(options) {
       return repo.listSessions(options);
     },
-    async liveLeaseSessionIds(at) {
-      return repo.liveLeaseSessionIds(at);
+    async liveLeaseSessions(at) {
+      return repo.liveLeaseSessions(at);
     },
     async accountStats(range) {
       return repo.accountStats(range);

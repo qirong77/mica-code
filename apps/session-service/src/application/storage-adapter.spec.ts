@@ -122,7 +122,7 @@ describe('Session Service history projection', () => {
         });
         return [];
       },
-      liveLeaseSessionIds: async () => [],
+      liveLeaseSessions: async () => [],
       accountStats: async () => {
         statsCalls++;
         await new Promise<void>((resolve) => {

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PluginActionHandler } from '@packages/mica-plugin/PluginActions.js';
-import setup from './index.js';
+import setup, { connectSessionService } from './index.js';
 
 const homes: string[] = [];
 
@@ -47,25 +47,43 @@ describe('mica-server plugin', () => {
   it('registers the stable local machine id without an auth header', async () => {
     const requests: Request[] = [];
     vi.stubGlobal('fetch', async (input: URL | RequestInfo, init?: RequestInit) => {
-      requests.push(new Request(input, init));
+      const request = new Request(input, init);
+      requests.push(request);
+      if (request.url.endsWith('/v1/machines'))
+        return micaWireJsonResponse({
+          ok: true,
+          data: { machines: [{ machineId: 'machine-id', machineName: 'Office Mac', runtimeUrl: 'http://127.0.0.1:8897' }] },
+        });
       return micaWireJsonResponse({ ok: true, data: { machineId: (await readMicaWireRequestJson(requests[0]!.clone())).machineId, machineName: 'Office Mac' } });
     });
-    const connect = fixture({ serverUrl: 'http://127.0.0.1:9877', machineName: ' Office Mac ' });
+    const connect = fixture({
+      serverUrl: 'http://127.0.0.1:9877',
+      machineName: ' Office Mac ',
+      runtimeUrl: ' http://127.0.0.1:8897 ',
+    });
     expect(requests).toHaveLength(0);
     await expect(connect()).resolves.toEqual({
-      message: '已连接会话服务，本机名称登记成功。',
+      message: '已连接会话服务，本机名称与运行地址登记成功。',
     });
-    expect(requests).toHaveLength(1);
+    expect(requests).toHaveLength(2);
     expect(requests[0]!.url).toBe('http://127.0.0.1:9877/v1/machines/register');
     expect(requests[0]!.headers.has('authorization')).toBe(false);
-    const body = await readMicaWireRequestJson<{ machineId: string; machineName: string }>(requests[0]!);
+    expect(requests[1]!.url).toBe('http://127.0.0.1:9877/v1/machines');
+    const body = await readMicaWireRequestJson<{ machineId: string; machineName: string; runtimeUrl: string }>(requests[0]!);
     expect(body.machineId).toMatch(/^[0-9a-f-]{36}$/);
     expect(body.machineName).toBe('Office Mac');
+    expect(body.runtimeUrl).toBe('http://127.0.0.1:8897');
   });
 
   it('can retry a server name conflict with corrected settings and the same local identity', async () => {
     const ids: string[] = [];
     vi.stubGlobal('fetch', async (url: URL, init: RequestInit) => {
+      if (url.pathname.endsWith('/v1/machines')) {
+        return micaWireJsonResponse({
+          ok: true,
+          data: { machines: [{ machineId: ids[0], machineName: 'Travel Mac', runtimeUrl: 'http://127.0.0.1:8897' }] },
+        });
+      }
       const data = await readMicaWireRequestJson(new Request(url, init)) as { machineId: string; machineName: string };
       ids.push(data.machineId);
       return data.machineName === 'Office Mac' ? micaWireJsonResponse(
@@ -79,5 +97,51 @@ describe('mica-server plugin', () => {
     values.machineName = 'Travel Mac';
     await expect(connect()).resolves.toMatchObject({ message: expect.any(String) });
     expect(ids).toEqual([expect.any(String), ids[0]]);
+  });
+
+  it('publishes connecting and connected state for the detail header', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'mica-server-plugin-status-'));
+    homes.push(home);
+    vi.stubEnv('MICA_HOME', home);
+    vi.stubGlobal('fetch', async (url: URL, init: RequestInit) => {
+      if (url.pathname.endsWith('/v1/machines')) {
+        return micaWireJsonResponse({
+          ok: true,
+          data: { machines: [{ machineId: 'machine-id', machineName: 'Office Mac' }] },
+        });
+      }
+      const data = await readMicaWireRequestJson(new Request(url, init));
+      return micaWireJsonResponse({ ok: true, data });
+    });
+    const statuses: unknown[] = [];
+    const health: unknown[] = [];
+    await connectSessionService({
+      settings: {
+        get: () => ({
+          serverUrl: 'http://127.0.0.1:9877',
+          machineName: 'Office Mac',
+          runtimeUrl: 'http://127.0.0.1:8897',
+        }),
+      },
+      data: {
+        documents: {
+          write: (_key: string, value: unknown) => {
+            statuses.push(value);
+            return { ok: true, version: 'v1' };
+          },
+        },
+      } as never,
+      health: {
+        report: (value: unknown) => {
+          health.push(value);
+          return null;
+        },
+      } as never,
+    });
+    expect(statuses).toEqual([
+      { connection: { text: '正在连接', tone: 'warn' } },
+      { connection: { text: '已连接', tone: 'ok' } },
+    ]);
+    expect(health.at(-1)).toMatchObject({ issueKey: 'connection', level: 'ok', message: '已连接' });
   });
 });

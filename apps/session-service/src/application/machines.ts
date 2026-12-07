@@ -15,7 +15,36 @@ export async function registerMachine(
     throw invalid('machineName must be a non-empty name of at most 100 characters without control characters');
   }
 
-  const registered = await repository.register({ machineId, machineName }, nameKey);
+  let runtimeUrl: string | undefined;
+  if (body.runtimeUrl !== undefined) {
+    if (typeof body.runtimeUrl !== 'string' || body.runtimeUrl.length > 2048) {
+      throw invalid('runtimeUrl must be an HTTP(S) URL');
+    }
+    const raw = body.runtimeUrl.trim();
+    if (raw) {
+      try {
+        const parsed = new URL(raw);
+        if (
+          !['http:', 'https:'].includes(parsed.protocol) ||
+          parsed.username ||
+          parsed.password ||
+          parsed.pathname !== '/' ||
+          parsed.search ||
+          parsed.hash
+        ) {
+          throw new Error();
+        }
+        runtimeUrl = parsed.origin;
+      } catch {
+        throw invalid('runtimeUrl must be an HTTP(S) origin without credentials, query, or fragment');
+      }
+    }
+  }
+
+  const registered = await repository.register(
+    { machineId, machineName, ...(runtimeUrl !== undefined ? { runtimeUrl } : {}) },
+    nameKey,
+  );
   if (!registered) throw new ServiceError(409, 'machine_name_conflict', 'Machine name is already in use');
   return registered;
 }

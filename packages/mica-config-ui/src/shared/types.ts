@@ -518,6 +518,8 @@ export type ConfigWebPluginAction = {
   description: string;
   tone: 'primary' | 'neutral' | 'danger';
   requiresSavedSettings?: boolean;
+  /** 设置保存成功后自动执行，不在动作区显示按钮。 */
+  onSave?: boolean;
 };
 
 /**

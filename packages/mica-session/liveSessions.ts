@@ -1,6 +1,6 @@
 import { sessionServiceEnabled } from '@packages/mica-config/sessionServiceConfig.js';
 import { localSessionDatabasePath, openLocalSessionDatabase, statement } from './localSqliteStore.js';
-import { isProcessAlive, SessionStore } from './sessionStore.js';
+import { isProcessAlive } from './sessionStore.js';
 
 export { isProcessAlive } from './sessionStore.js';
 
@@ -86,25 +86,43 @@ export function listRecentSessions(options: ListRecentSessionsOptions): RecentSe
   const path = options.databasePath ?? localSessionDatabasePath();
   const since = Number(options.since);
   const limit = Math.max(1, options.limit ?? 20);
-  const rows = new SessionStore(path).listMetadata().flatMap((meta) => {
-    if (meta.writtenAt < since) return [];
-    const updated = Date.parse(meta.updatedAt);
-    if (Number.isFinite(updated) && updated < since) return [];
-    return [
-      {
-        timestamp: Number.isFinite(updated) ? updated : meta.writtenAt,
-        sessionId: meta.id,
-        title: meta.title,
-        cwd: meta.cwd,
-        updatedAt: meta.updatedAt,
-        turnState: meta.turnState,
-        model: meta.model,
-        writtenAt: new Date(meta.writtenAt).toISOString(),
-      },
-    ];
-  });
-  return rows
-    .sort((a, b) => b.timestamp - a.timestamp)
-    .slice(0, limit)
-    .map(({ timestamp: _, ...row }) => row);
+  if (!Number.isFinite(since)) return [];
+  const database = openLocalSessionDatabase(path, false);
+  if (!database) return [];
+  return statement(
+    database,
+    `SELECT summary_json, updated_at, written_at
+       FROM sessions
+      WHERE visible = 1 AND written_at >= ?
+      ORDER BY updated_at DESC, id
+      LIMIT ?`,
+  )
+    .all(since, limit)
+    .flatMap((row) => {
+      let summary: Record<string, unknown>;
+      try {
+        const parsed = JSON.parse(String(row.summary_json));
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return [];
+        summary = parsed as Record<string, unknown>;
+      } catch {
+        return [];
+      }
+      const sessionId = typeof summary.id === 'string' ? summary.id : '';
+      const writtenAt = Number(row.written_at);
+      const updatedAt = typeof row.updated_at === 'string' ? row.updated_at : undefined;
+      const updated = Date.parse(updatedAt ?? '');
+      if (!sessionId || !Number.isFinite(writtenAt)) return [];
+      if (Number.isFinite(updated) && updated < since) return [];
+      return [
+        {
+          sessionId,
+          ...(typeof summary.title === 'string' ? { title: summary.title } : {}),
+          ...(typeof summary.cwd === 'string' ? { cwd: summary.cwd } : {}),
+          ...(updatedAt ? { updatedAt } : {}),
+          ...(typeof summary.turnState === 'string' ? { turnState: summary.turnState } : {}),
+          ...(typeof summary.model === 'string' ? { model: summary.model } : {}),
+          writtenAt: new Date(writtenAt).toISOString(),
+        },
+      ];
+    });
 }

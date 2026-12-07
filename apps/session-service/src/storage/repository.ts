@@ -371,7 +371,13 @@ export interface ContentSearchResult {
 export interface SessionRepository {
   createSession(input?: CreateSessionInput): Session;
   listSessions(options?: { limit?: number; offset?: number }): Session[];
-  liveLeaseSessionIds(at?: number): string[];
+  liveLeaseSessions(at?: number): Array<{
+    id: string;
+    title: string | null;
+    cwd: string | null;
+    updatedAt: number;
+    originMachineId?: string;
+  }>;
   accountStats(range?: Parameters<typeof readAccountStats>[2]): ReturnType<typeof readAccountStats>;
   getSessionMeta(sessionId: string): Record<string, unknown>;
   searchContents(query: string, limit: number): Promise<ContentSearchResult>;
@@ -552,12 +558,33 @@ export class SqliteRepository implements SessionRepository {
    * 会一直停在 running，按它画呼吸灯就等于让一条已死的会话永远闪下去。过期的租约行我们
    * 不清扫也不参与判断，只按 expires_at 过滤，所以客户端重连晚到一点也不会让灯闪断。
    */
-  liveLeaseSessionIds(at = Date.now()): string[] {
-    return all<{ session_id: string }>(
+  liveLeaseSessions(at = Date.now()) {
+    return all<{
+      id: string;
+      title: string | null;
+      cwd: string | null;
+      updated_at: number;
+      metadata_json: string;
+    }>(
       this.db,
-      'SELECT session_id FROM session_leases WHERE expires_at > ?',
+      `SELECT s.id, s.title, s.cwd, s.updated_at, s.metadata_json
+         FROM session_leases l
+         JOIN sessions s ON s.id = l.session_id
+        WHERE l.expires_at > ?
+        ORDER BY l.updated_at DESC, s.id`,
       [at],
-    ).map((row) => row.session_id);
+    ).map((row) => {
+      const metadata = parseJson(row.metadata_json);
+      return {
+        id: row.id,
+        title: row.title,
+        cwd: row.cwd,
+        updatedAt: Number(row.updated_at),
+        ...(typeof metadata.originMachineId === 'string'
+          ? { originMachineId: metadata.originMachineId }
+          : {}),
+      };
+    });
   }
 
   accountStats(range?: Parameters<typeof readAccountStats>[2]): ReturnType<typeof readAccountStats> {

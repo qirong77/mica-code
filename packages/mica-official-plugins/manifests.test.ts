@@ -6,15 +6,16 @@ describe('official plugin manifests', () => {
     expect(officialPluginIds.size).toBe(officialPluginManifests.length);
   });
 
-  it('ships mica-server as a settings form with a saved-settings connection check', () => {
+  it('ships mica-server as the owner of account-level computer selection', () => {
     const plugin = officialPluginManifests.find(({ id }) => id === 'mica-server');
     expect(plugin).toMatchObject({
       name: 'mica-server',
-      desktopComposer: false,
+      desktopComposer: true,
+      web: true,
       desktopEntry: null,
       desktopPage: null,
       desktopLauncher: null,
-      status: [],
+      status: [{ key: 'connection', label: '连接状态', type: 'text', live: true }],
       actions: [{ key: 'connect', requiresSavedSettings: true }],
     });
     expect(plugin?.desktopBackground).toBeUndefined();
@@ -26,7 +27,17 @@ describe('official plugin manifests', () => {
         optionsAction: 'machines',
         createAction: 'create-machine'
       },
+      { key: 'runtimeUrl', type: 'text', format: 'url', default: '' },
     ]);
+  });
+
+  it('keeps Connections as a LAN address book and removes it from composer controls', () => {
+    const plugin = officialPluginManifests.find(({ id }) => id === 'connections');
+    expect(plugin).toMatchObject({
+      desktopComposer: false,
+      desktopEntry: { label: 'Connections' },
+      desktopClientData: true,
+    });
   });
 
   it('declares a version, description and entry for every plugin', () => {

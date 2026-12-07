@@ -2,7 +2,7 @@ import type { Database } from 'bun:sqlite';
 import { PLUGIN_DATA_SCHEMA } from './plugin-data.js';
 import { LIFECYCLE_MIGRATION, lifecycleMigrationSql } from './lifecycle-migration.js';
 
-export const SCHEMA_VERSION = 9;
+export const SCHEMA_VERSION = 10;
 
 const MIGRATIONS: readonly { version: number; sql: string }[] = [
   {
@@ -342,6 +342,12 @@ const MIGRATIONS: readonly { version: number; sql: string }[] = [
         INSERT INTO parts_fts_map (part_id, fts_rowid)
         SELECT new.id, last_insert_rowid() WHERE new.inline_payload IS NOT NULL;
       END;
+    `,
+  },
+  {
+    version: 10,
+    sql: `
+      ALTER TABLE machines ADD COLUMN runtime_url TEXT;
     `,
   },
 ];

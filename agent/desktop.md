@@ -174,10 +174,13 @@
 
 ## 设备注册（mica-server）
 
-`mica-server` 是配置插件，只提供 `serverUrl` 与 `machineName`。图片和上传附件固定留在本机，云端只保存对话与引用占位。点击「连接」时用本机稳定 ID 调用
+`mica-server` 是配置插件，提供 `serverUrl`、`machineName` 与可选的 `runtimeUrl`。图片和上传附件固定留在本机，云端只保存对话与引用占位。点击「连接」时用本机稳定 ID 调用
 `POST /v1/machines/register`；服务端按规范化名称保证唯一，同机重连幂等，重命名冲突保留旧名并返回
 `machine_name_conflict`。插件不保存或发送 token、不执行同步或远程会话，setup 也不会自动切换存储。
-留空 `serverUrl` 表示本地 SQLite；地址或名称出错时在设置页修正后重新连接。
+机器清单是账号级数据，`runtimeUrl` 只记录那台电脑可达的 Mica 运行时 origin。输入框的「运行电脑」
+由 `mica-server` 的 composer 读取这份清单并打开目标机器的 Mica 窗口；`Connections` 仍只负责局域网
+地址簿、探活和远程访问策略，两者不共享数据模型。留空 `serverUrl` 表示本地 SQLite；地址或名称
+出错时在设置页修正后重新连接。
 
 ## 统计页
 

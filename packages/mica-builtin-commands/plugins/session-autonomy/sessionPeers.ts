@@ -1,5 +1,6 @@
 import { listSessionTurnLeases, type SessionTurnLeaseInfo } from '@packages/mica-session/index.js';
 import type { CommandRuntimeServices } from '@packages/mica-builtin-commands/index.js';
+import { resolve } from 'node:path';
 
 export type SessionPeerDeps = {
   services: CommandRuntimeServices;
@@ -46,9 +47,22 @@ export function readPeerSnapshot(deps: SessionPeerDeps): PeerSnapshot {
   const stale = leases.filter((lease) => !lease.alive);
   const selfLease = running.find((lease) => Boolean(currentSessionId) && lease.sessionId === currentSessionId);
   const sameCwd = selfLease?.cwd
-    ? running.filter((lease) => lease.sessionId !== selfLease.sessionId && lease.cwd === selfLease.cwd)
+    ? running.filter(
+        (lease) =>
+          lease.sessionId !== selfLease.sessionId &&
+          sameWorkspacePath(lease.cwd, selfLease.cwd),
+      )
     : [];
   return { currentSessionId, running, stale, selfLease, sameCwd };
+}
+
+export function sameWorkspacePath(left: string | undefined, right: string | undefined): boolean {
+  if (!left || !right) return false;
+  try {
+    return resolve(left) === resolve(right);
+  } catch {
+    return left === right;
+  }
 }
 
 /** 给 prompt 段落用的一行摘要；`session_peers` 里有完整版，这里只留判据。 */

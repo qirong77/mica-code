@@ -63,11 +63,11 @@ export class SessionRepositoryRouter implements SessionRepository {
   }
 
   private async listSessionsUncached(offset: number, limit: number) {
-    const [leaseIds, listed] = await Promise.all([
-      this.reads.liveLeaseSessionIds(),
+    const [liveSessions, listed] = await Promise.all([
+      this.reads.liveLeaseSessions(),
       this.reads.listSessions({ offset, limit }),
     ])
-    const live = new Set(leaseIds)
+    const live = new Set(liveSessions.map((session) => session.id))
     const sessions = listed.map((session) =>
       live.has(session.id)
         ? { ...projectSessionSummary(session), running: true }
@@ -135,8 +135,9 @@ export class SessionRepositoryRouter implements SessionRepository {
   }
 
   /** Read only the live lease index; the sidebar uses this while a turn is active. */
-  async liveSessionIds() {
-    return this.reads.liveLeaseSessionIds()
+  async liveSessions() {
+    const sessions = await this.reads.liveLeaseSessions()
+    return { sessionIds: sessions.map((session) => session.id), sessions }
   }
 
   private async searchSessionsUncached(query: string, max: number) {

@@ -31,6 +31,8 @@ export type PluginActionDeclaration = {
   tone: PluginActionTone;
   /** Save the settings form before running; the handler then reads ctx.settings, not the draft. */
   requiresSavedSettings?: boolean;
+  /** 设置保存成功后自动执行，配置页不画按钮。 */
+  onSave?: boolean;
 };
 
 export type PluginActionInput = {

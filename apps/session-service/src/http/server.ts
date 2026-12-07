@@ -270,7 +270,7 @@ export function createSessionServer(
         return;
       }
       if (method === 'GET' && path === '/v1/sessions/running') {
-        await sendJson(200, { ok: true, data: await service.liveSessionIds() });
+        await sendJson(200, { ok: true, data: await service.liveSessions() });
         return;
       }
       if (method === 'GET' && path === '/v1/stats') {

@@ -4,7 +4,13 @@ import type { CommandRuntimeServices } from '@packages/mica-builtin-commands/ind
 import { CloudSessionClient, cloudSessionEnabled } from '@packages/mica-session/index.js';
 import { logger } from '@packages/mica-diagnostics/index.js';
 import { ToolSessionPeers } from './SessionAutonomyTools.js';
-import { formatSameCwdPeer, readPeerSnapshot, type CloudPeerSession, type SessionPeerDeps } from './sessionPeers.js';
+import {
+  formatSameCwdPeer,
+  readPeerSnapshot,
+  sameWorkspacePath,
+  type CloudPeerSession,
+  type SessionPeerDeps,
+} from './sessionPeers.js';
 import { installSessionWriteTracking } from './sessionWriteTracking.js';
 
 /**
@@ -15,20 +21,39 @@ import { installSessionWriteTracking } from './sessionWriteTracking.js';
  */
 export function buildConcurrencyNotice(deps: SessionPeerDeps): string {
   const snapshot = readPeerSnapshot(deps);
-  const remoteRunning = (deps.cloudRunning ?? deps.cloudSessions ?? []).filter(
-    (session) => session.running && session.sessionId !== snapshot.currentSessionId,
+  const localIds = new Set(snapshot.running.map((lease) => lease.sessionId));
+  if (snapshot.currentSessionId) localIds.add(snapshot.currentSessionId);
+  const cloud = deps.cloudRunning ?? deps.cloudSessions ?? [];
+  const currentCloud = cloud.find((session) => session.sessionId === snapshot.currentSessionId);
+  let currentCwd = snapshot.selfLease?.cwd ?? currentCloud?.cwd;
+  if (!currentCwd && snapshot.currentSessionId) {
+    try {
+      currentCwd = deps.services.getCurrentSessionController?.()?.load?.(snapshot.currentSessionId)?.cwd;
+    } catch {
+      // A stale/unavailable local snapshot must not fabricate a workspace match.
+    }
+  }
+  const remoteRunning = cloud.filter(
+    (session) => session.running && !localIds.has(session.sessionId),
   );
-  if (snapshot.sameCwd.length === 0 && remoteRunning.length === 0) return '';
+  const relevantRemote = currentCwd
+    ? remoteRunning.filter(
+        (session) => !session.cwd || sameWorkspacePath(session.cwd, currentCwd),
+      )
+    : remoteRunning;
+  if (snapshot.sameCwd.length === 0 && relevantRemote.length === 0) return '';
   const peers = [
     ...snapshot.sameCwd.map((lease) => formatSameCwdPeer(lease)),
-    ...remoteRunning.map(
+    ...relevantRemote.map(
       (session) =>
-        `- ${session.sessionId} · ${session.title?.trim() || '(仅轻量租约索引)'} · 云端租约（机器和 cwd 未由轻量接口返回）`,
+        `- ${session.sessionId} · ${session.title?.trim() || '(仅轻量租约索引)'} · 云端租约${
+          session.cwd ? ` · cwd ${session.cwd}` : '（cwd 未返回）'
+        }`,
     ),
   ].join('\n');
   return `# 并发会话
 
-此外还有 ${snapshot.sameCwd.length + remoteRunning.length} 个 Mica 会话正在跑：
+此外还有 ${snapshot.sameCwd.length + relevantRemote.length} 个 Mica 会话正在跑：
 ${peers}
 
 本机同目录会话会直接改同一批文件；云端租约的机器可能不是本机。\`git status\` / \`git diff\` 不记录作者，所以：
@@ -65,7 +90,7 @@ export default function setupSessionAutonomy(ctx: PluginContext): void {
       id: 'cloud-session-peers',
       // Prompt context only needs running leases. The full session catalog is
       // fetched on demand by the session_peers tool.
-      every: 60_000,
+      every: 15_000,
       immediate: true,
       run: refresh,
     });
@@ -103,12 +128,40 @@ export function createCloudPeerReader(readPage: ReadCloudPage): () => Promise<Cl
 }
 
 export function createCloudRunningReader(
-  readRunning: () => Promise<{ sessionIds: string[] }>,
+  readRunning: () => Promise<{
+    sessionIds: string[];
+    sessions?: Array<{
+      id?: string;
+      title?: string | null;
+      cwd?: string | null;
+      updatedAt?: number;
+      originMachineId?: string;
+    }>;
+  }>,
 ): () => Promise<CloudPeerSession[]> {
   let inFlight: Promise<CloudPeerSession[]> | undefined;
   return () =>
     (inFlight ??= readRunning()
-      .then(({ sessionIds }) => sessionIds.map((sessionId) => ({ sessionId, running: true })))
+      .then(({ sessionIds, sessions }) => {
+        const projected = Array.isArray(sessions)
+          ? sessions.flatMap((session) => {
+              const sessionId = typeof session.id === 'string' ? session.id : '';
+              if (!sessionId) return [];
+              return [{
+                sessionId,
+                running: true,
+                ...(typeof session.title === 'string' ? { title: session.title } : {}),
+                ...(typeof session.cwd === 'string' ? { cwd: session.cwd } : {}),
+                ...(typeof session.updatedAt === 'number' ? { updatedAt: session.updatedAt } : {}),
+                ...(typeof session.originMachineId === 'string'
+                  ? { originMachineId: session.originMachineId }
+                  : {}),
+              }];
+            })
+          : [];
+        if (projected.length > 0) return projected;
+        return sessionIds.map((sessionId) => ({ sessionId, running: true }));
+      })
       .finally(() => {
         inFlight = undefined;
       }));

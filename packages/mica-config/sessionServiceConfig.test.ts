@@ -55,7 +55,11 @@ describe('Session Service selector', () => {
   });
 
   it('registers once before use, shares concurrent handshakes, and sends no bearer token', async () => {
-    const home = configuredHome({ serverUrl: 'https://sessions.example', machineName: 'My Mac' });
+    const home = configuredHome({
+      serverUrl: 'https://sessions.example',
+      machineName: 'My Mac',
+      runtimeUrl: 'http://127.0.0.1:8896',
+    });
     vi.stubEnv('MICA_HOME', home);
     vi.stubEnv('MICA_SESSION_SERVICE_URL', undefined);
     const calls: Array<{ url: string; init: RequestInit }> = [];
@@ -71,7 +75,10 @@ describe('Session Service selector', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(1);
     expect(calls[0]?.url).toBe('https://sessions.example/v1/machines/register');
     expect(new Headers(calls[0]?.init.headers).has('authorization')).toBe(false);
-    expect(await readMicaWireRequestJson(new Request(calls[0]!.url, calls[0]!.init))).toMatchObject({ machineName: 'My Mac' });
+    expect(await readMicaWireRequestJson(new Request(calls[0]!.url, calls[0]!.init))).toMatchObject({
+      machineName: 'My Mac',
+      runtimeUrl: 'http://127.0.0.1:8896',
+    });
   });
 
   it('retries the idempotent machine registration after a transient failure', async () => {

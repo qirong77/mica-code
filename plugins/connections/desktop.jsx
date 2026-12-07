@@ -10,7 +10,6 @@ import {
 import { MAX_PEER_NOTE_LENGTH, emptyPeerStore, findPeer, peerRows, rememberPeer, samePeer, setPeerNote } from './peers';
 import { createPeerPersistence } from './persistence';
 import { openConnection, probeConnection } from './runtime';
-export { Composer } from './MachinePicker';
 
 function isOrdinaryWebAddress(value) {
   const raw = String(value ?? '').trim();

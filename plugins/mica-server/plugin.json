@@ -6,6 +6,7 @@
   "icon": "server",
   "author": "Mica Code",
   "main": "index.ts",
+  "web": true,
   "assets": ["README.md"],
   "documentationUrl": "https://github.com/qirong77/mica-code/blob/main/plugins/mica-server/README.md",
   "mica": { "apiVersion": 1 },
@@ -28,15 +29,34 @@
       "createAction": "create-machine",
       "createLabel": "＋ 新建…",
       "description": "从服务端已登记的机器里选；没有你的机器就选「新建」——登记之后在下拉里挑它。"
+    },
+    {
+      "key": "runtimeUrl",
+      "type": "text",
+      "label": "运行地址",
+      "format": "url",
+      "default": "",
+      "placeholder": "http://192.168.1.20:8787",
+      "description": "其它电脑打开这台电脑 Mica 的地址。需要先在 Connections 中开启局域网访问；留空时这台机器只能查看会话，不能作为运行电脑切换。"
     }
   ],
+  "status": [
+    {
+      "key": "connection",
+      "label": "连接状态",
+      "type": "text",
+      "live": true
+    }
+  ],
+  "desktop": { "composer": true },
   "actions": [
     {
       "key": "connect",
       "label": "连接",
       "description": "用已保存的设置登记本机并确认名称可用。",
       "tone": "primary",
-      "requiresSavedSettings": true
+      "requiresSavedSettings": true,
+      "onSave": true
     }
   ]
 }

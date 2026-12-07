@@ -25,14 +25,23 @@ async function fixture(run: (start: (token?: string) => Promise<ReturnTypeForReg
       await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
       const address = server.address();
       if (!address || typeof address === 'string') throw new Error('Server did not bind');
-      return async (machineId, machineName) => {
+      const register = async (machineId: unknown, machineName: unknown, runtimeUrl?: unknown) => {
         const response = await fetch(`http://127.0.0.1:${address.port}/v1/machines/register`, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ machineId, machineName }),
+          body: JSON.stringify({
+            machineId,
+            machineName,
+            ...(runtimeUrl === undefined ? {} : { runtimeUrl }),
+          }),
         });
         return { status: response.status, body: await response.json() };
       };
+      register.list = async () => {
+        const response = await fetch(`http://127.0.0.1:${address.port}/v1/machines`);
+        return { status: response.status, body: await response.json() };
+      };
+      return register;
     });
   } finally {
     await Promise.all(cleanup.map((close) => close()));
@@ -40,16 +49,31 @@ async function fixture(run: (start: (token?: string) => Promise<ReturnTypeForReg
   }
 }
 
-type ReturnTypeForRegistration = (machineId: unknown, machineName: unknown) => Promise<{ status: number; body: unknown }>;
+type ReturnTypeForRegistration = {
+  (
+    machineId: unknown,
+    machineName: unknown,
+    runtimeUrl?: unknown,
+  ): Promise<{ status: number; body: unknown }>;
+  list(): Promise<{ status: number; body: unknown }>;
+};
 
 it('persists unique names across SQLite connections; reconnect and failed rename are safe', async () => {
   await fixture(async (start) => {
     const register = await start();
-    expect(await register('studio-id', '  Ｓtudio  ')).toEqual({
+    expect(await register('studio-id', '  Ｓtudio  ', 'http://127.0.0.1:8896')).toEqual({
       status: 200,
-      body: { ok: true, data: { machineId: 'studio-id', machineName: 'Ｓtudio' } },
+      body: {
+        ok: true,
+        data: {
+          machineId: 'studio-id',
+          machineName: 'Ｓtudio',
+          runtimeUrl: 'http://127.0.0.1:8896',
+        },
+      },
     });
     const otherConnection = await start();
+    // An idempotent reconnect without runtimeUrl keeps the known address.
     expect(await otherConnection('studio-id', 'Ｓtudio')).toEqual(await register('studio-id', 'Ｓtudio'));
     expect((await register('travel-id', 'Travel')).status).toBe(200);
     expect(await otherConnection('travel-id', 'STUDIO')).toMatchObject({
@@ -59,9 +83,46 @@ it('persists unique names across SQLite connections; reconnect and failed rename
     expect((await register('third-id', 'travel')).status).toBe(409);
     expect((await register('travel-id', 'Laptop')).status).toBe(200);
     expect((await otherConnection('third-id', 'travel')).status).toBe(200);
+    expect(await register.list()).toMatchObject({
+      status: 200,
+      body: {
+        ok: true,
+        data: {
+          machines: expect.arrayContaining([
+            expect.objectContaining({
+              machineId: 'studio-id',
+              machineName: 'Ｓtudio',
+              runtimeUrl: 'http://127.0.0.1:8896',
+            }),
+          ]),
+        },
+      },
+    });
 
     const results = await Promise.all([register('race-a', 'Shared'), otherConnection('race-b', 'ＳＨＡＲＥＤ')]);
     expect(results.map(({ status }) => status).sort()).toEqual([200, 409]);
+  });
+});
+
+it('rejects invalid runtime URLs without replacing the registered address', async () => {
+  await fixture(async (start) => {
+    const register = await start();
+    await register('studio-id', 'Studio', 'http://127.0.0.1:8896');
+    for (const runtimeUrl of [
+      'file:///tmp/runtime',
+      'http://user:pass@127.0.0.1:8896',
+      'http://127.0.0.1:8896/path',
+      'http://127.0.0.1:8896/?query=1',
+    ]) {
+      expect(await register('studio-id', 'Studio', runtimeUrl)).toMatchObject({
+        status: 422,
+        body: { ok: false, error: { code: 'invalid_request' } },
+      });
+    }
+    expect(await register('studio-id', 'Studio')).toMatchObject({
+      status: 200,
+      body: { ok: true, data: { runtimeUrl: 'http://127.0.0.1:8896' } },
+    });
   });
 });
 

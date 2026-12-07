@@ -10,7 +10,7 @@ type WorkerInput =
       id: number
       method:
         | 'listSessions'
-        | 'liveLeaseSessionIds'
+        | 'liveLeaseSessions'
         | 'accountStats'
         | 'getSessionMeta'
         | 'getSessionContents'
@@ -66,8 +66,8 @@ async function read(
   switch (method) {
     case 'listSessions':
       return repo.listSessions(args[0] as { limit?: number; offset?: number })
-    case 'liveLeaseSessionIds':
-      return repo.liveLeaseSessionIds(args[0] as number | undefined)
+    case 'liveLeaseSessions':
+      return repo.liveLeaseSessions(typeof args[0] === 'number' ? args[0] : undefined)
     case 'accountStats':
       return repo.accountStats(args[0] as Parameters<SqliteRepository['accountStats']>[0])
     case 'getSessionMeta':

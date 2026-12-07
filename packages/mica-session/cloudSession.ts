@@ -209,7 +209,16 @@ export class CloudSessionClient {
     if (cursor !== undefined) query.set('cursor', cursor);
     return this.request(`v1/sessions?${query}`);
   }
-  running(): Promise<{ sessionIds: string[] }> {
+  running(): Promise<{
+    sessionIds: string[];
+    sessions?: Array<{
+      id?: string;
+      title?: string | null;
+      cwd?: string | null;
+      updatedAt?: number;
+      originMachineId?: string;
+    }>;
+  }> {
     return this.request('v1/sessions/running');
   }
   /** 服务端全库搜索：只回命中片段，避免把整份会话拉下来再在本地筛。 */

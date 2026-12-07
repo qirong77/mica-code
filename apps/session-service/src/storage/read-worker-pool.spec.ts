@@ -20,8 +20,12 @@ describe('session read worker pool', () => {
     const pool = await SessionReadWorkerPool.open(db.path, 'user', 2)
     try {
       db.sessions.createSession({ id: 'one', title: 'One' })
+      db.sessions.acquireLease('one', 'writer', 60_000)
       pool.invalidateReadCaches()
       expect((await pool.listSessions({ limit: 10 })).map((row) => row.id)).toEqual(['one'])
+      expect(await pool.liveLeaseSessions()).toEqual([
+        expect.objectContaining({ id: 'one', title: 'One' }),
+      ])
 
       db.sessions.createSession({ id: 'two', title: 'Two' })
       pool.invalidateReadCaches()

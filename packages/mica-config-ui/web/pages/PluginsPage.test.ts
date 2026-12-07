@@ -241,6 +241,39 @@ describe('插件目录卡片', () => {
 describe('插件详情页', () => {
   const noop = () => {};
 
+  it('把连接状态放在页头，并且不显示自动连接按钮', () => {
+    const html = render(
+      createElement(PluginDetail, {
+        plugin: plugin({
+          status: [{ key: 'connection', label: '连接状态', type: 'text', live: true, value: '已连接', tone: 'ok' }],
+          actions: [
+            {
+              key: 'connect',
+              label: '连接',
+              description: '登记本机',
+              tone: 'primary',
+              requiresSavedSettings: true,
+              onSave: true,
+            },
+          ],
+        }),
+        busy: false,
+        canToggle: true,
+        canSettings: true,
+        loading: false,
+        error: null,
+        notice: null,
+        onBack: noop,
+        onRefresh: noop,
+        onToggleEnabled: noop,
+        onSaved: noop,
+      }),
+    );
+    expect(html).toContain('已连接');
+    expect(html).not.toContain('>操作<');
+    expect(html).not.toContain('>连接<');
+  });
+
   it('hero 只留一个开关，不再并排一枚状态标签', () => {
     const html = render(
       createElement(PluginDetail, {
@@ -385,5 +418,28 @@ describe('插件动作', () => {
     expect(html).toContain('title="比一次版本，落后时上传当前构建"');
     expect(html).toContain('>更新页面产物<');
     expect(html).not.toContain('plugin-action-hint');
+  });
+
+  it('保存后自动执行的动作不画按钮', () => {
+    const html = render(
+      createElement(PluginActionsGroup, {
+        plugin: plugin({
+          actions: [
+            {
+              key: 'connect',
+              label: '连接',
+              description: '保存后自动登记',
+              tone: 'primary',
+              requiresSavedSettings: true,
+              onSave: true,
+            },
+          ],
+        }),
+        values: {},
+        onDone: noop,
+      }),
+    );
+    expect(html).not.toContain('保存后自动登记');
+    expect(html).not.toContain('>连接<');
   });
 });

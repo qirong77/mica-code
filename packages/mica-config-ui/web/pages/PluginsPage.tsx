@@ -182,6 +182,66 @@ export function pluginCategory(plugin: ConfigWebPlugin): PluginCategory {
   return 'tools';
 }
 
+function visiblePluginActions(plugin: ConfigWebPlugin): ConfigWebPluginAction[] {
+  return plugin.actions.filter((action) => action.onSave !== true);
+}
+
+function usePluginLiveStatus(plugin: ConfigWebPlugin) {
+  const initial = plugin.status;
+  const [snapshot, setSnapshot] = useState<{ initial: typeof initial; rows: typeof initial } | null>(null);
+  const enabled = plugin.state === 'enabled';
+  const live = initial.some((row) => row.live);
+
+  useEffect(() => {
+    if (!enabled || !live) return;
+    let active = true;
+    let inFlight = false;
+    async function refresh() {
+      if (!active || inFlight || document.visibilityState !== 'visible') return;
+      inFlight = true;
+      try {
+        const rows = await readPluginStatusRows(plugin.id);
+        if (active && rows) setSnapshot({ initial, rows });
+      } catch {
+        if (active) setSnapshot((previous) => previous?.initial === initial ? { ...previous } : { initial, rows: initial });
+      } finally {
+        inFlight = false;
+      }
+    }
+    void refresh();
+    const timer = window.setInterval(refresh, 1_000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [enabled, live, initial, plugin.id]);
+
+  return snapshot?.initial === initial ? snapshot.rows : initial;
+}
+
+function PluginHeaderStatus({ status }: { status: ConfigWebPlugin['status'][number] | undefined }) {
+  if (!status) return null;
+  const expired = status.expiresAt !== undefined && status.expiresAt <= Date.now();
+  const text = expired ? '状态已过期' : status.value || '待检查';
+  const tone =
+    status.tone === 'ok'
+      ? 'green'
+      : status.tone === 'warn'
+        ? 'amber'
+        : status.tone === 'error'
+          ? 'red'
+          : 'default';
+  return (
+    <span title={status.label}>
+      <Tag tone={tone} dot>
+      {text}
+      </Tag>
+    </span>
+  );
+}
+
 const PLUGIN_CATEGORIES: { id: PluginCategory; label: string; description: string }[] = [
   { id: 'all', label: '全部', description: '显示所有已安装的插件' },
   { id: 'desktop', label: '桌面功能', description: '在桌面界面提供入口、面板或会话操作的官方插件' },
@@ -484,6 +544,8 @@ export function PluginDetail({
   const BackIcon = appIcons.chevronLeft;
   const RefreshIcon = appIcons.refresh;
   const enabled = plugin.state !== 'disabled';
+  const statusRows = usePluginLiveStatus(plugin);
+  const visibleActions = visiblePluginActions(plugin);
   // 整页的开与不开由宿主说了算（模块只在随包插件里），所以打不开时要说一句。
   const [pageError, setPageError] = useState<string | null>(null);
   const pageTitle = plugin.desktopPage?.title || plugin.desktopLauncher?.title || plugin.name;
@@ -498,7 +560,27 @@ export function PluginDetail({
   }
   // 设置草稿提到详情这一层：动作按钮（包括 attention 上那一个）发出去的值必须是
   // 用户刚在下面那半页里改的，不能是磁盘上那份旧的。
-  const draft = usePluginSettingsDraft(plugin, onSaved);
+  const autoRunning = useRef(false);
+  const saveAndConnect = (next: ConfigWebPluginsDetails) => {
+    onSaved(next);
+    if (autoRunning.current) return;
+    const autoActions = plugin.actions.filter((action) => action.onSave === true);
+    if (autoActions.length === 0) return;
+    autoRunning.current = true;
+    void (async () => {
+      try {
+        for (const action of autoActions) {
+          await runPluginAction(plugin.id, action.key, undefined, actionCwd);
+        }
+        onSaved(await readPluginsDetails());
+      } catch (error) {
+        setPageError(error instanceof Error ? error.message : String(error));
+      } finally {
+        autoRunning.current = false;
+      }
+    })();
+  };
+  const draft = usePluginSettingsDraft(plugin, saveAndConnect);
   // 没有任何「要动的东西」时不摆两列：右边信息栏贴着一条空的左栏，读起来像内容没加载出来。
   const hasConfigurable = plugin.desktopChecks.length > 0 || plugin.settings.fields.length > 0;
   return (
@@ -536,6 +618,7 @@ export function PluginDetail({
             </p>
           </div>
           <div className="plugin-hero-actions">
+            <PluginHeaderStatus status={statusRows[0]} />
             {/* 插件自己的整页（清单 `desktop.page`）：有些插件没有侧栏入口，页面入口就
                 只剩这里——它自己的设置页里。 */}
             {(plugin.desktopPage || plugin.desktopLauncher) && onOpenPluginPage ? (
@@ -574,7 +657,7 @@ export function PluginDetail({
         {plugin.error ? <Alert message={plugin.error} /> : null}
         {/* 插件上报的「点一下就能变好」：提示点已经把人引到这里，这里给的是那个按钮。
             一直挂着不卸载：动作成功后插件往往会撤掉 attention，结果那句话还得留在原地。 */}
-        {plugin.state === 'enabled' && (plugin.attention || plugin.actions.length > 0) ? (
+        {plugin.state === 'enabled' && (plugin.attention || visibleActions.length > 0) ? (
           <PluginAttentionBar
             actionCwd={actionCwd}
             plugin={plugin}
@@ -598,12 +681,12 @@ export function PluginDetail({
         {hasConfigurable ? (
           <div className="plugin-columns">
             <div className="plugin-column">
-              <PluginStatusGroup plugin={plugin} />
+              {statusRows.length > 1 ? <PluginStatusGroup plugin={plugin} rows={statusRows} /> : null}
               {plugin.desktopChecks.length > 0 ? <PluginChecksGroup plugin={plugin} /> : null}
               {plugin.settings.fields.length > 0 ? (
                 <PluginSettingsForm plugin={plugin} draft={draft} canSave={canSettings} />
               ) : null}
-              {plugin.actions.length > 0 ? (
+              {visibleActions.length > 0 ? (
                 <PluginActionsGroup
                   actionCwd={actionCwd}
                   plugin={plugin}
@@ -622,8 +705,8 @@ export function PluginDetail({
           // 没有可配置项：一行说明接信息表，单列往下排，不留半页空白
           <div className="plugin-columns is-solo">
             <div className="plugin-solo">
-              <PluginStatusGroup plugin={plugin} />
-              {plugin.actions.length > 0 ? (
+              {statusRows.length > 1 ? <PluginStatusGroup plugin={plugin} rows={statusRows} /> : null}
+              {visibleActions.length > 0 ? (
                 <PluginActionsGroup
                   actionCwd={actionCwd}
                   plugin={plugin}
@@ -743,7 +826,7 @@ export function PluginActionsGroup({
 
   return (
     <SettingsGroup title="操作">
-      {plugin.actions.map((action) => {
+      {visiblePluginActions(plugin).map((action) => {
         const result = results[action.key];
         const error = errors[action.key];
         const hint = hints[action.key];
@@ -870,41 +953,9 @@ function PluginAttentionBar({
   );
 }
 
-function PluginStatusGroup({ plugin }: { plugin: ConfigWebPlugin }) {
-  const initial = plugin.status;
-  const [snapshot, setSnapshot] = useState<{ initial: typeof initial; rows: typeof initial } | null>(null);
+function PluginStatusGroup({ plugin, rows }: { plugin: ConfigWebPlugin; rows: ConfigWebPlugin['status'] }) {
   const enabled = plugin.state === 'enabled';
-  const live = initial.some((row) => row.live);
-
-  useEffect(() => {
-    if (!enabled || !live) return;
-    let active = true;
-    let inFlight = false;
-    async function refresh() {
-      if (!active || inFlight || document.visibilityState !== 'visible') return;
-      inFlight = true;
-      try {
-        const rows = await readPluginStatusRows(plugin.id);
-        if (active && rows) setSnapshot({ initial, rows });
-      } catch {
-        // Keep the last known results, but re-evaluate the expiry of live activity.
-        if (active) setSnapshot((previous) => previous?.initial === initial ? { ...previous } : { initial, rows: initial });
-      } finally {
-        inFlight = false;
-      }
-    }
-    void refresh();
-    const timer = window.setInterval(refresh, 1_000);
-    document.addEventListener('visibilitychange', refresh);
-    return () => {
-      active = false;
-      window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', refresh);
-    };
-  }, [enabled, live, initial, plugin.id]);
-
-  if (initial.length === 0) return null;
-  const rows = snapshot?.initial === initial ? snapshot.rows : initial;
+  if (rows.length === 0) return null;
   return (
     <SettingsGroup title="运行状态">
       {!enabled || rows.length === 0 ? (

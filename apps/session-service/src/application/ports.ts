@@ -58,8 +58,17 @@ export interface SessionRepository extends LifecycleRepository {
   sessionHistory?(sessionId: string): Promise<Record<string, unknown>>;
   /** 全库文本搜索：只回命中片段，具体实现由存储层决定。 */
   searchSessions?(input: { q?: string; limit?: number }): Promise<unknown>;
-  /** Lightweight running-session projection; does not scan session metadata. */
-  liveSessionIds?(): Promise<string[]>;
+  /** Lightweight running-session projection; joins only currently leased rows. */
+  liveSessions?(): Promise<{
+    sessionIds: string[];
+    sessions: Array<{
+      id: string;
+      title: string | null;
+      cwd: string | null;
+      updatedAt: number;
+      originMachineId?: string;
+    }>;
+  }>;
   getSession(sessionId: string): Promise<SessionRecord | null>;
   acquireLease(input: Record<string, unknown> & MutationContext & { sessionId: string }): Promise<unknown>;
   releaseLease?(input: Record<string, unknown> & MutationContext & { sessionId: string }): Promise<unknown>;
@@ -87,7 +96,12 @@ export interface SettingsRepository {
   putSetting(key: string, value: unknown, expectedRevision?: number): MaybePromise<SettingRecord>;
 }
 
-export type MachineRegistration = { machineId: string; machineName: string };
+export type MachineRegistration = {
+  machineId: string;
+  machineName: string;
+  /** Reachable Mica runtime origin for this registered computer. */
+  runtimeUrl?: string;
+};
 
 export interface MachineRepository {
   /** Registers or renames atomically. Null means another machine already owns the normalized name. */

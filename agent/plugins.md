@@ -34,6 +34,7 @@
 需要项目目录的动作缺上下文时应明确提示，不使用一次性宿主的 `process.cwd()` 冒充。
 setup 必须先登记独立动作再按能力装配会话工具；动作宿主不伪造 `tools/session`，退出前统一释放注册资源。
 清单动作声明 `requiresSavedSettings: true` 时，详情先等自动保存确认，失败就拦截，成功才启动动作且不传草稿。动作进程继承配置页明确传入的 `MICA_HOME`，直接读同一设置仓库。
+声明 `onSave: true` 的动作不画按钮，只在该插件设置成功保存后自动执行；适合「配置本身就是操作」的连接/登记流程。执行期间插件写自己的 live `status` 文档，详情页在右上角显示结论。
 
 属于插件、但不属于任何一次会话的操作（登记到外部服务、试连接口、生成访问链接）声明成清单 `actions`，实现用 `ctx.actions.register(key, handler)`，结果是 `{ message?, link? }`。配置页在插件设置下方画按钮、就地显示结果，**不要**为此把用户跳去对话、也不要为此要求会话宿主在线：执行它的是 `mica plugin-action --plugin <id> --action <key>`，一个只装配目标插件的一次性进程（没有 agent、没有 turn）。动作通常要顺手写设置与状态文件（`ctx.settings.set()` + `plugin-data/<id>/data.json`），这样页面刷新后仍能看到结果。做不完的操作（要一串判断、要调工具）就回 `{ newSession: { prompt, send: false } }`：页面开一个新会话、把提示词放进输入框、关掉配置页，等用户按回车后由 agent 去做——提示词要能独立成立（接手的新会话看不到这里的状态）：随包 skill 用 `[skill:名字](绝对路径)` 指过去，要它落在某个仓库里做事就用 `cwd` 指定工作目录；这是与面板动作同一份 `newSession` 形状（归一化在 `mica-plugin/PluginNewSession.ts`），浏览器宿主没有会话可开时如实说「在桌面端里点」。
 

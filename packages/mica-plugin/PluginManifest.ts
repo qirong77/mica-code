@@ -1054,12 +1054,16 @@ function readActions(input: unknown): { ok: true; value: PluginActionDeclaration
     if (raw.requiresSavedSettings !== undefined && typeof raw.requiresSavedSettings !== 'boolean') {
       return { ok: false, error: `actions.${key} 的 requiresSavedSettings 必须是布尔值` };
     }
+    if (raw.onSave !== undefined && typeof raw.onSave !== 'boolean') {
+      return { ok: false, error: `actions.${key} 的 onSave 必须是布尔值` };
+    }
     actions.push({
       key,
       label: raw.label.trim(),
       description,
       tone: tone as PluginActionTone,
       ...(raw.requiresSavedSettings === true ? { requiresSavedSettings: true } : {}),
+      ...(raw.onSave === true ? { onSave: true } : {}),
     });
   }
   return { ok: true, value: actions };

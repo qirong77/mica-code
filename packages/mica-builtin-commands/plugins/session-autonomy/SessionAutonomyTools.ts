@@ -15,6 +15,8 @@ export type SessionToolDeps = SessionPeerDeps & {
   listRecentSessions?: (sinceMs: number) => RecentSession[];
   /** 进程描述；测试注入用，默认 `ps -o command=`。 */
   describeProcess?: (pid: number) => string | undefined;
+  /** 批量进程描述；默认用一次 `ps` 查询全部租约。 */
+  describeProcesses?: (pids: number[]) => Map<number, string>;
   /** 某个会话本轮写过的文件；测试注入用，默认读取本地 SQLite 写入记录。 */
   listSessionWrites?: (sessionId: string) => { path: string; at: string }[];
 };
@@ -119,19 +121,28 @@ export class ToolSessionPeers extends MicaTool {
     const agent = callerAgent(callbacks);
     if (!isActiveAgent(this.deps.services, agent)) return notAvailable('未找到当前 agent');
     const snapshot = readPeerSnapshot(this.deps);
+    const hours = readHours(input);
     let cloud: CloudPeerSession[] | undefined;
     let cloudError: unknown;
-    if (this.deps.listCloudSessions) {
+    const readCloud =
+      hours === 0 && this.deps.listCloudRunning
+        ? this.deps.listCloudRunning
+        : this.deps.listCloudSessions ?? this.deps.listCloudRunning;
+    if (readCloud) {
       try {
-        cloud = await this.deps.listCloudSessions();
+        cloud = await readCloud();
+        if (hours === 0) this.deps.cloudRunning = cloud;
+        else this.deps.cloudSessions = cloud;
       } catch (error) {
         cloudError = error;
-        cloud = this.deps.cloudSessions;
+        cloud = hours === 0 ? this.deps.cloudRunning ?? this.deps.cloudSessions : this.deps.cloudSessions;
       }
     }
     const { currentSessionId, running, stale } = snapshot;
-    const describe = this.deps.describeProcess ?? describeProcessCommand;
-    const hours = readHours(input);
+    const processDescriptions =
+      running.length === 0
+        ? new Map<number, string>()
+        : (this.deps.describeProcesses ?? describeProcessesCommand)(running.map((lease) => lease.pid));
     // Same working directory is the interesting case: that is the instance most
     // likely to touch the files this session is editing.
     const sameCwd = (lease: SessionTurnLeaseInfo): boolean =>
@@ -147,7 +158,7 @@ export class ToolSessionPeers extends MicaTool {
 
     running.forEach((lease, index) => {
       const isSelf = Boolean(currentSessionId) && lease.sessionId === currentSessionId;
-      const command = describe(lease.pid);
+      const command = processDescriptions.get(lease.pid) ?? this.deps.describeProcess?.(lease.pid);
       const marker = isSelf ? '（本会话）' : sameCwd(lease) ? '（与本会话同一工作目录）' : '';
       lines.push('', `${index + 1}. ${lease.sessionId}${marker}`);
       lines.push(`   pid: ${lease.pid}${command ? ` · ${truncate(command, 100)}` : ''}`);
@@ -186,7 +197,14 @@ export class ToolSessionPeers extends MicaTool {
     }
 
     if (cloud !== undefined) {
-      const remoteRunning = cloud.filter((session) => session.running && session.sessionId !== currentSessionId);
+      // A local lease can also appear in the cloud projection. It is still one
+      // computer and one session; only list the cloud block for remote peers we
+      // have not already reported from local SQLite.
+      const localIds = new Set(running.map((lease) => lease.sessionId));
+      if (currentSessionId) localIds.add(currentSessionId);
+      const remoteRunning = cloud.filter(
+        (session) => session.running && !localIds.has(session.sessionId),
+      );
       lines.push(
         '',
         remoteRunning.length === 0
@@ -281,12 +299,25 @@ export class ToolSessionPeers extends MicaTool {
   }
 }
 
-function describeProcessCommand(pid: number): string | undefined {
+function describeProcessesCommand(pids: number[]): Map<number, string> {
+  const unique = [...new Set(pids.filter((pid) => Number.isSafeInteger(pid) && pid > 0))];
+  if (unique.length === 0) return new Map();
   try {
-    const result = spawnSync('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8', timeout: 1000 });
-    const command = result.stdout?.split('\n')[0]?.trim();
-    return command ? command : undefined;
+    const result = spawnSync(
+      'ps',
+      ['-o', 'pid=,command=', '-p', unique.join(',')],
+      { encoding: 'utf8', timeout: 1500 },
+    );
+    const descriptions = new Map<number, string>();
+    for (const line of result.stdout?.split('\n') ?? []) {
+      const match = /^\s*(\d+)\s+(.+?)\s*$/.exec(line);
+      if (!match) continue;
+      const pid = Number(match[1]);
+      const command = match[2]?.trim();
+      if (Number.isSafeInteger(pid) && command) descriptions.set(pid, command);
+    }
+    return descriptions;
   } catch {
-    return undefined;
+    return new Map();
   }
 }

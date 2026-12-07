@@ -7,7 +7,7 @@ export interface ApplicationService {
   sessionMeta(id: string): Promise<Record<string, unknown>>;
   sessionHistory(id: string): Promise<Record<string, unknown>>;
   searchSessions(query: { q?: string; limit?: number }): Promise<unknown>;
-  liveSessionIds(): Promise<{ sessionIds: string[] }>;
+  liveSessions(): Promise<{ sessionIds: string[]; sessions: Array<Record<string, unknown>> }>;
   getSession(id: string): Promise<unknown>;
   lease(id: string, body: Record<string, unknown>): Promise<unknown>;
   appendTurn(id: string, body: Record<string, unknown>): Promise<unknown>;
@@ -80,11 +80,10 @@ export function createApplicationService(repository: SessionRepository, objects:
       if (typeof repository.searchSessions !== 'function') throw invalid('搜索在当前存储后端不可用');
       return repository.searchSessions(query);
     },
-    async liveSessionIds() {
-      const sessionIds = typeof repository.liveSessionIds === 'function'
-        ? await repository.liveSessionIds()
-        : [];
-      return { sessionIds };
+    async liveSessions() {
+      return typeof repository.liveSessions === 'function'
+        ? await repository.liveSessions()
+        : { sessionIds: [], sessions: [] };
     },
     async getSession(id) {
       const result = await repository.getSession(requireId(id));

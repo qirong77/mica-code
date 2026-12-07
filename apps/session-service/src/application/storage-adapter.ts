@@ -249,11 +249,11 @@ export class StorageRepositoryAdapter implements SessionRepository {
     // 「有人正持租约」跟列表一起给出：侧栏据此给那条会话点亮呼吸灯。放在列表里而不是
     // 让客户端逐条探租约，是因为一页 5000 条就变成 5000 次往返；也只给 true，没过期的
     // 租约就是「这一轮还在跑」，崩溃残留的租约过期后自然消失。
-    const [leaseIds, listed] = await Promise.all([
-      this.reads.liveLeaseSessionIds(),
+    const [liveSessions, listed] = await Promise.all([
+      this.reads.liveLeaseSessions(),
       this.reads.listSessions({ offset, limit })
     ]);
-    const live = new Set(leaseIds);
+    const live = new Set(liveSessions.map((session) => session.id));
     const sessions = listed
       .map((session) => (live.has(session.id) ? { ...summary(session), running: true } : summary(session)));
     return { sessions, nextCursor: sessions.length === limit ? String(offset + limit) : null };
@@ -321,8 +321,9 @@ export class StorageRepositoryAdapter implements SessionRepository {
     return request;
   }
 
-  async liveSessionIds() {
-    return this.reads.liveLeaseSessionIds();
+  async liveSessions() {
+    const sessions = await this.reads.liveLeaseSessions();
+    return { sessionIds: sessions.map((session) => session.id), sessions };
   }
 
   private async searchSessionsUncached(query: string, max: number) {
