@@ -10,8 +10,12 @@
  */
 
 import { createHash } from 'node:crypto'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+
+const GENERATED_CONFIG_NAME = /^[0-9a-f]{16}\.json$/
+const GENERATED_CONFIG_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000
+const GENERATED_CONFIG_KEEP_FILES = 64
 
 /** MCP server 名：会出现在工具名 `mcp__<server>__<tool>` 里，别带空格与斜杠。 */
 export const CONTROL_MCP_SERVERS = {
@@ -70,6 +74,49 @@ export function controlMcpConfigPath(homeDir, owner, separator = '/') {
   return [homeDir, 'desktop', 'mcp', `${digest}.json`].join(separator)
 }
 
+/** Remove only this module's hashed config files; unknown files in the directory stay untouched. */
+export function cleanupGeneratedMcpConfigs(
+  dir,
+  {
+    preserve = '',
+    now = Date.now(),
+    maxAgeMs = GENERATED_CONFIG_MAX_AGE_MS,
+    keep = GENERATED_CONFIG_KEEP_FILES
+  } = {}
+) {
+  let entries
+  try {
+    entries = readdirSync(dir, { withFileTypes: true })
+  } catch {
+    return 0
+  }
+  const files = entries
+    .filter((entry) => entry.isFile() && GENERATED_CONFIG_NAME.test(entry.name))
+    .map((entry) => {
+      const path = join(dir, entry.name)
+      try {
+        return { path, mtimeMs: statSync(path).mtimeMs }
+      } catch {
+        return null
+      }
+    })
+    .filter(Boolean)
+    .sort((a, b) => b.mtimeMs - a.mtimeMs)
+  let removed = 0
+  for (let index = 0; index < files.length; index += 1) {
+    const file = files[index]
+    if (file.path === preserve) continue
+    if (index < keep && now - file.mtimeMs <= maxAgeMs) continue
+    try {
+      unlinkSync(file.path)
+      removed += 1
+    } catch {
+      // Another host may already have collected it.
+    }
+  }
+  return removed
+}
+
 /**
  * 写配置并返回文件路径；没有可用能力或没有 owner 时返回 null（调用方就不加 `--mcp-config`）。
  *
@@ -88,8 +135,10 @@ export function writeControlMcpConfig({
   const servers = { ...buildControlMcpServers({ origin, owner, kinds }), ...extraServers }
   if (Object.keys(servers).length === 0) return null
   try {
-    mkdirSync(join(homeDir, 'desktop', 'mcp'), { recursive: true })
+    const dir = join(homeDir, 'desktop', 'mcp')
+    mkdirSync(dir, { recursive: true })
     writeFileSync(path, `${JSON.stringify({ mcpServers: servers }, null, 2)}\n`, 'utf8')
+    cleanupGeneratedMcpConfigs(dir, { preserve: path })
   } catch {
     return null
   }

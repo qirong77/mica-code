@@ -4,7 +4,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
@@ -507,7 +507,7 @@ type HostMessage = {
   params?: Record<string, unknown>;
   emittedAtMs?: number;
   result?: unknown;
-  error?: unknown;
+  error?: { message?: string } & Record<string, unknown>;
 };
 
 /** A resident `mica app-server` child + line-oriented stdout decoding, mirroring
@@ -2409,11 +2409,12 @@ suite('mica app-server real-user flows (mock provider)', () => {
     expect(host.lines.filter((m) => m.method === 'turn/started').length).toBe(1);
     expect(mock!.state.requests.length).toBe(1);
 
-    // Once the other process releases the lease the same host works again.
+    // Releasing the lease makes the host writable again, but cwd remains part
+    // of the established conversation contract: it must not change mid-session.
     foreignLease!.release();
     await send(host, 21, 'mica/session/cwd', { cwd: nextDir });
-    const cwdSwitched = await waitFor(host, (m) => m.id === 21, 'cwd after lease release', 10_000);
-    expect(cwdSwitched.result).toMatchObject({ ok: true, cwd: realpathSync(nextDir), persisted: true });
+    const cwdStillRefused = await waitFor(host, (m) => m.id === 21, 'cwd remains immutable', 10_000);
+    expect(cwdStillRefused.error?.message || '').toContain('执行目录不可修改');
     await send(host, 3, 'turn/start', {
       threadId: sessionId,
       input: [{ type: 'text', text: '锁释放后的这条' }],

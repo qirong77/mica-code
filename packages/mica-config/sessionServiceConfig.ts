@@ -180,6 +180,11 @@ export function sessionServiceBaseUrl(config: SessionServiceConfig | string): UR
 }
 
 let registration: { key: string; result: Promise<void> } | undefined;
+const REGISTER_RETRY_DELAYS_MS = [250] as const;
+
+function registerRetryDelay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 /** Complete the plugin handshake before any session/settings request. */
 /**
@@ -312,18 +317,32 @@ export async function ensureSessionServiceRegistered(
     if (!machineName) throw new Error('Set a machine name in the Session Service plugin settings');
     const identity = ensureMachineIdentity();
     const machineId = normalizeMachineIdentityId(identity.id)!;
-    let response: Response;
-    try {
-      response = await fetchSessionService(fetchImpl, new URL('v1/machines/register', base), {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        redirect: 'error',
-        signal: AbortSignal.timeout(10_000),
-        body: JSON.stringify({ machineId, machineName }),
-      });
-    } catch {
-      throw new Error('Unable to connect to Session Service to register this machine');
+    let response: Response | undefined;
+    for (let attempt = 0; attempt <= REGISTER_RETRY_DELAYS_MS.length; attempt += 1) {
+      try {
+        response = await fetchSessionService(fetchImpl, new URL('v1/machines/register', base), {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          redirect: 'error',
+          signal: AbortSignal.timeout(10_000),
+          body: JSON.stringify({ machineId, machineName }),
+        });
+      } catch {
+        if (attempt < REGISTER_RETRY_DELAYS_MS.length) {
+          await registerRetryDelay(REGISTER_RETRY_DELAYS_MS[attempt]!);
+          continue;
+        }
+        throw new Error('Unable to connect to Session Service to register this machine');
+      }
+      if ([502, 503, 504].includes(response.status) && attempt < REGISTER_RETRY_DELAYS_MS.length) {
+        await response.body?.cancel();
+        await registerRetryDelay(REGISTER_RETRY_DELAYS_MS[attempt]!);
+        response = undefined;
+        continue;
+      }
+      break;
     }
+    if (!response) throw new Error('Unable to connect to Session Service to register this machine');
     const body = (await readSessionServiceJson(response).catch(() => null)) as {
       ok?: boolean;
       data?: { machineId?: unknown; machineName?: unknown };

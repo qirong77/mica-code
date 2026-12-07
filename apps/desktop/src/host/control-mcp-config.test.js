@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'bun:test'
-import { mkdtempSync, readFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   availableControlKinds,
   buildControlMcpServers,
+  cleanupGeneratedMcpConfigs,
   controlMcpConfigPath,
   controlMcpUrl,
   writeControlMcpConfig
@@ -112,5 +113,27 @@ describe('writeControlMcpConfig', () => {
         kinds: []
       })
     ).toBe(null)
+  })
+
+  it('keeps only recent generated configs and never touches unrelated files', () => {
+    const home = mkdtempSync(join(tmpdir(), 'mica-home-'))
+    const dir = join(home, 'desktop', 'mcp')
+    mkdirSync(dir, { recursive: true })
+    const old = new Date('2026-01-01T00:00:00Z')
+    for (let index = 0; index < 80; index += 1) {
+      const path = join(dir, `${index.toString(16).padStart(16, '0')}.json`)
+      writeFileSync(path, '{}')
+      utimesSync(path, old, old)
+    }
+    for (let index = 80; index < 90; index += 1) {
+      writeFileSync(join(dir, `${index.toString(16).padStart(16, '0')}.json`), '{}')
+    }
+    writeFileSync(join(dir, 'keep-me.json'), '{}')
+    const preserve = join(dir, '0000000000000000.json')
+
+    expect(cleanupGeneratedMcpConfigs(dir, { preserve, now: Date.now(), keep: 8 })).toBe(81)
+    expect(readdirSync(dir).filter((name) => /^[0-9a-f]{16}\.json$/.test(name))).toHaveLength(9)
+    expect(readdirSync(dir)).toContain('keep-me.json')
+    expect(readdirSync(dir)).toContain('0000000000000000.json')
   })
 })

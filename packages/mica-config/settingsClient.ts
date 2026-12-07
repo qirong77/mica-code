@@ -4,6 +4,8 @@ import { fetchSessionService, readSessionServiceJson } from '@packages/mica-comm
 
 const KEY_PATTERN = /^[a-z][a-z0-9-]{0,63}$/;
 const REQUEST_TIMEOUT_MS = 10_000;
+/** GETs are safe to replay; startup already runs config and prompt-controls in parallel. */
+const READ_RETRY_DELAYS_MS = [250] as const;
 
 type Setting = { revision: number; value: unknown };
 type SettingsResponse = {
@@ -32,7 +34,18 @@ export function resetSettingsTransport(): void { transport = undefined; }
 
 export { sessionServiceEnabled as settingsServiceEnabled };
 
-async function request(key: string, method: 'GET' | 'PUT', data?: object): Promise<Setting> {
+function isTransientFailure(error: unknown): boolean {
+  return (
+    error instanceof SettingsServiceError &&
+    (error.status === 0 || [502, 503, 504].includes(error.status))
+  );
+}
+
+function retryDelay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function requestOnce(key: string, method: 'GET' | 'PUT', data?: object): Promise<Setting> {
   // 没有服务地址就是本机模式：同一份 key/revision 语义，落在本机 SQLite 里，不是 JSON。
   const config = sessionServiceConfig();
   if (!config.url) return localRequest(key, method, data);
@@ -55,7 +68,11 @@ async function request(key: string, method: 'GET' | 'PUT', data?: object): Promi
     });
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
-    throw new Error(`Settings service request failed (${url}): ${reason}`, { cause: error });
+    throw new SettingsServiceError(
+      `Settings service request failed (${url}): ${reason}`,
+      0,
+      error instanceof Error && error.name === 'TimeoutError' ? 'timeout' : 'network_error',
+    );
   }
   const body = await readSessionServiceJson<SettingsResponse>(response).catch(() => null);
   if (!response.ok || body?.ok !== true) {
@@ -73,6 +90,18 @@ async function request(key: string, method: 'GET' | 'PUT', data?: object): Promi
     throw new SettingsServiceError(`Invalid settings response (${url})`, response.status);
   }
   return { revision: row.revision, value: row.value };
+}
+
+async function request(key: string, method: 'GET' | 'PUT', data?: object): Promise<Setting> {
+  const retries = method === 'GET' ? READ_RETRY_DELAYS_MS : [];
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await requestOnce(key, method, data);
+    } catch (error) {
+      if (!isTransientFailure(error) || attempt >= retries.length) throw error;
+      await retryDelay(retries[attempt]!);
+    }
+  }
 }
 
 export async function getSetting(key: string): Promise<Setting | null> {

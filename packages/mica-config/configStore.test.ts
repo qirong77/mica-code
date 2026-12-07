@@ -79,7 +79,7 @@ it('reports background errors to the observer and flush, without blocking later 
 it('includes the service URL and reason in a load failure and leaves the previous snapshot intact', async () => {
   await reloadConfig();
   const before = getConfig();
-  service.transport.mockRejectedValueOnce(new Error('connection refused'));
+  service.transport.mockRejectedValue(new Error('connection refused'));
   await expect(reloadConfig()).rejects.toThrow(/127\.0\.0\.1:1.*connection refused/);
   expect(getConfig()).toEqual(before);
 });
