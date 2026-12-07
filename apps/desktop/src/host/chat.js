@@ -42,6 +42,12 @@ import {
 } from './chat-queue'
 import { resolveWarmAction } from './chat-warm'
 import { resolveHostRole } from './chat-host-role'
+import {
+  createHostSpawnSingleFlight,
+  hostFailureBackoffMs,
+  hostSpawnKey,
+  residentHostLimit
+} from './chat-host-lifecycle'
 import { requestHostTask, settlePendingHostRequests } from './chat-host-requests'
 import { createPanelViewCache } from './chat-panel-cache'
 import { resolvePanelRunId, resolveSessionMenuRunId } from './chat-panel-routing'
@@ -125,6 +131,9 @@ function buildSpawnEnv(owner = null, { unattended = false } = {}) {
 // changes. The run lives until its page is closed (chat:dispose), the idle reaper
 // collects it (chat-idle.js), or the host exits.
 const runs = new Map()
+const residentRuns = new Set()
+const hostSpawns = createHostSpawnSingleFlight()
+const hostSpawnFailures = new Map()
 let idleReaper = null
 const IDLE_SWEEP_MS = 60 * 1000
 const commitRuns = new Map() // commitId -> { child, buffer, stderr }
@@ -138,6 +147,44 @@ const pluginRunWaiters = new Map()
 const cloudMetaCache = new Map()
 const CLOUD_META_CACHE_MS = 750
 let notifyServer = null
+
+function hostFailureKey(id, sessionId) {
+  return sessionId || id
+}
+
+function pruneResidentRuns() {
+  for (const run of residentRuns) {
+    if (run.disposed || run.child?.exitCode !== null) residentRuns.delete(run)
+  }
+}
+
+function hostFailureMessage(failure, now = Date.now()) {
+  const seconds = Math.max(1, Math.ceil((failure.retryAt - now) / 1000))
+  return `会话宿主连续启动失败，${seconds} 秒后自动重试。${failure.message ? ` ${failure.message}` : ''}`
+}
+
+function rememberHostFailure(key, error) {
+  const previous = hostSpawnFailures.get(key)
+  const attempts = (previous?.attempts || 0) + 1
+  const delayMs = hostFailureBackoffMs(attempts)
+  const failure = {
+    attempts,
+    delayMs,
+    retryAt: Date.now() + delayMs,
+    message: error instanceof Error ? error.message : String(error || '未知错误')
+  }
+  hostSpawnFailures.set(key, failure)
+  logger('host').warn('host.spawn-backoff', {
+    key,
+    attempts,
+    delayMs,
+    error: failure.message
+  })
+}
+
+function clearHostFailure(key) {
+  hostSpawnFailures.delete(key)
+}
 
 /** 这个 run 属于哪个 session（还没绑定会话时是请求里带的那一个）。 */
 function runSessionId(run) {
@@ -1112,6 +1159,15 @@ function spawnChatHost(id, sender, payload) {
     mcpConfigPath
   })
 
+  pruneResidentRuns()
+  const hostLimit = residentHostLimit()
+  if (residentRuns.size >= hostLimit) {
+    return {
+      ok: false,
+      error: `同时运行的会话宿主已达到上限（${hostLimit}）。请关闭不用的会话，或等待闲置宿主自动回收后重试。`
+    }
+  }
+
   let child
   try {
     child = spawn(mica, args, {
@@ -1177,6 +1233,7 @@ function spawnChatHost(id, sender, payload) {
       run.sender.send('chat:event', { id, sessionId: runSessionId(run), sequence, event })
     }
   })
+  residentRuns.add(run)
   runs.set(id, run)
 
   child.stderr.on('data', (chunk) => {
@@ -1186,6 +1243,7 @@ function spawnChatHost(id, sender, payload) {
   child.stdout.on('data', (chunk) => handleHostOutput(id, run, chunk))
   child.stdin.on('error', () => {}) // close/error handlers settle pending requests
   if (cloudMode()) {
+    const failureKey = hostFailureKey(id, sessionId)
     run.cloudHandshake = verifyCloudChatHost(
       (method, params) =>
         requestHostTask(run, method, params, {
@@ -1193,14 +1251,20 @@ function spawnChatHost(id, sender, payload) {
           send: sendCodexRequest
         }),
       (message) => writeHostRequest(run, message)
-    ).catch((error) => {
+    ).then(() => {
+      clearHostFailure(failureKey)
+    }).catch((error) => {
+      rememberHostFailure(failureKey, error)
+      // Kill this exact process even if a later run has replaced its map entry.
       if (runs.get(id) === run) disposeHost(id)
+      else terminateHostRun(run)
       throw error
     })
     void run.cloudHandshake.catch(() => {})
   }
 
   child.on('error', (error) => {
+    residentRuns.delete(run)
     const message = error instanceof Error ? error.message : String(error)
     logger('host').error('host.spawn-failed', {
       nodeId: id,
@@ -1220,7 +1284,11 @@ function spawnChatHost(id, sender, payload) {
   })
 
   child.on('close', (exitCode, signal) => {
-    if (runs.get(id) !== run) return
+    residentRuns.delete(run)
+    if (runs.get(id) !== run) {
+      settlePendingHostRequests(run, 'chat host 已退出，请重试')
+      return
+    }
     runs.delete(id)
     queuedRuns.clear(id)
     // 主动中止（用户点停 / 回收进程）不是异常，日志与通知共用这一个口径。
@@ -1786,14 +1854,11 @@ function sendChatExit(id, run, payload) {
   }
 }
 
-function disposeHost(id) {
-  const run = runs.get(id)
-  if (!run) return
-  runs.delete(id)
+function terminateHostRun(run) {
+  if (!run || run.terminated) return
+  run.terminated = true
   run.disposed = true
-  failPluginRuns(id, 'chat host 已关闭，请重试')
   settlePendingHostRequests(run, 'chat host 已关闭，请重试')
-  queuedRuns.clear(id)
   try {
     writeHostRequest(run, { method: 'shutdown' })
   } catch {
@@ -1809,6 +1874,15 @@ function disposeHost(id) {
     }
   }, 500)
   timer.unref?.()
+}
+
+function disposeHost(id) {
+  const run = runs.get(id)
+  if (!run) return
+  runs.delete(id)
+  failPluginRuns(id, 'chat host 已关闭，请重试')
+  queuedRuns.clear(id)
+  terminateHostRun(run)
 }
 
 /**
@@ -2034,15 +2108,53 @@ export function registerChatIpc() {
 
   function startResidentHost(id, event, { sessionId, cwd, role }) {
     const target = typeof sessionId === 'string' ? sessionId.trim() : ''
+    const spawnKey = hostSpawnKey(id, target)
+    return hostSpawns.run(spawnKey, async () => {
+      // A capability lookup may have started this session's host while another
+      // page was still resolving its role. Re-check after every await above:
+      // one session must have one resident host, even when pages use different
+      // node ids.
+      const live = liveRunForSession(target)
+      const started = live
+        ? { run: live }
+        : startResidentHostUncoalesced(id, event, { sessionId: target, cwd, role })
+      if (!started.run?.cloudHandshake) return started
+      try {
+        // Keep the spawn key in flight through initialization. Releasing it as
+        // soon as child_process.spawn returns lets 4s panel polling create a
+        // fresh host for every request while the first one is still restoring
+        // a large cloud session.
+        await started.run.cloudHandshake
+      } catch (error) {
+        return { error: error instanceof Error ? error.message : String(error) }
+      }
+      return started
+    })
+  }
+
+  function startResidentHostUncoalesced(id, event, { sessionId, cwd, role }) {
+    const target = typeof sessionId === 'string' ? sessionId.trim() : ''
+    const failureKey = hostFailureKey(id, target)
+    const failure = hostSpawnFailures.get(failureKey)
+    if (failure && failure.retryAt > Date.now())
+      return { error: hostFailureMessage(failure) }
     // 运行面板 / 插件会话菜单 / 预热：外机会话在本机没有可接管的宿主。
     const foreign = cloudMode() ? null : rejectForeignSession(target)
     if (foreign) return { error: foreign.error }
     const unavailable = sessionBusyElsewhere(target)
     if (unavailable) return { error: unavailable }
     const spawned = spawnChatHost(id, event.sender, { sessionId: target, cwd, role })
-    if (!spawned.ok) return { error: spawned.error }
+    if (!spawned.ok) {
+      rememberHostFailure(failureKey, spawned.error)
+      return { error: spawned.error }
+    }
     const run = runs.get(id)
-    return run ? { run } : { error: 'chat host 启动失败' }
+    if (!run) {
+      rememberHostFailure(failureKey, 'chat host 启动失败')
+      return { error: 'chat host 启动失败' }
+    }
+    if (!cloudMode()) clearHostFailure(failureKey)
+    return { run }
   }
 
   /**
@@ -2726,20 +2838,9 @@ function normalizeAsk(raw) {
 }
 
 export function disposeAllChatRuns() {
-  for (const [id, run] of [...runs.entries()]) {
-    try {
-      writeHostRequest(run, { method: 'shutdown' })
-    } catch {
-      // ignore
-    }
-    try {
-      run.child?.kill('SIGTERM')
-    } catch {
-      // ignore
-    }
-    runs.delete(id)
-    settlePendingHostRequests(run, 'chat host 正在关闭')
-  }
+  for (const run of residentRuns) terminateHostRun(run)
+  residentRuns.clear()
+  runs.clear()
   for (const [commitId, run] of [...commitRuns.entries()]) {
     try {
       run.child.kill('SIGTERM')
@@ -2751,4 +2852,5 @@ export function disposeAllChatRuns() {
   queuedRuns.clearAll()
   completedRuns.clear()
   panelViewCache.clear()
+  hostSpawnFailures.clear()
 }

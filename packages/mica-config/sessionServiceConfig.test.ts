@@ -73,6 +73,21 @@ describe('Session Service selector', () => {
     expect(await readMicaWireRequestJson(new Request(calls[0]!.url, calls[0]!.init))).toMatchObject({ machineName: 'My Mac' });
   });
 
+  it('retries the idempotent machine registration after a transient failure', async () => {
+    const home = configuredHome({ serverUrl: 'https://retry-register.example', machineName: 'Retry Register Mac' });
+    vi.stubEnv('MICA_HOME', home);
+    vi.stubEnv('MICA_SESSION_SERVICE_URL', undefined);
+    let attempts = 0;
+    const fetchImpl = vi.fn(async (url: URL, init: RequestInit) => {
+      attempts += 1;
+      if (attempts === 1) throw new TypeError('temporary network failure');
+      const data = await readMicaWireRequestJson(new Request(url, init));
+      return micaWireJsonResponse({ ok: true, data });
+    });
+    await expect(ensureSessionServiceRegistered(resolveSessionServiceConfig(), fetchImpl)).resolves.toBeUndefined();
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
   it('does not swallow a machine-name conflict or fall back to local mode', async () => {
     const home = configuredHome({ serverUrl: 'https://sessions.example', machineName: 'Taken' });
     vi.stubEnv('MICA_HOME', home);
@@ -101,6 +116,33 @@ describe('Session Service selector', () => {
       'http://sessions.example/install/v1/machines/register',
       'http://sessions.example/install/v1/settings/config',
       'http://sessions.example/install/v1/settings/prompt-controls',
+    ]);
+  });
+
+  it('retries a transient settings read without replaying a write', async () => {
+    const home = configuredHome({ serverUrl: 'https://retry-settings.example', machineName: 'Retry Mac' });
+    vi.stubEnv('MICA_HOME', home);
+    vi.stubEnv('MICA_SESSION_SERVICE_URL', undefined);
+    let settingReads = 0;
+    const transport = vi.fn(async (url: URL, init: RequestInit) => {
+      if (url.pathname.endsWith('/register')) {
+        const data = await readMicaWireRequestJson(new Request(url, init));
+        return micaWireJsonResponse({ ok: true, data });
+      }
+      settingReads += 1;
+      if (settingReads === 1) throw new TypeError('temporary network failure');
+      return micaWireJsonResponse({
+        ok: true,
+        data: { key: 'config', revision: 0, value: null },
+      });
+    });
+    setSettingsTransport(transport);
+
+    await expect(getSetting('config')).resolves.toBeNull();
+    expect(transport.mock.calls.map(([url]) => url.pathname)).toEqual([
+      '/v1/machines/register',
+      '/v1/settings/config',
+      '/v1/settings/config',
     ]);
   });
 
