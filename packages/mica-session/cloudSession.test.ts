@@ -23,6 +23,35 @@ afterEach(() => {
 });
 
 describe('CloudSessionClient', () => {
+  it('coalesces concurrent full-session reads', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const metadata = {
+      codecVersion: 1,
+      messageFormat: PI_MESSAGE_FORMAT,
+      providerId: 'test',
+      protocol: 'openai',
+      model: 'test',
+      effort: 'medium',
+      role: 'default',
+    };
+    const client = {
+      detail: vi.fn(async () => {
+        await gate;
+        return { session: { id: 's', revision: 1 }, metadata, messages: [] };
+      }),
+      get: vi.fn(),
+    };
+    const store = new CloudSessionStore(client as unknown as CloudSessionClient);
+    const first = store.read('s');
+    const second = store.read('s');
+    release();
+    await expect(Promise.all([first, second])).resolves.toHaveLength(2);
+    expect(client.detail).toHaveBeenCalledTimes(1);
+  });
+
   it('retries a transient read failure without replaying writes', async () => {
     let reads = 0;
     const transport = vi.fn(async (url: URL, _init?: RequestInit) => {
@@ -48,6 +77,20 @@ describe('CloudSessionClient', () => {
     expect(transport).toHaveBeenCalledTimes(2);
     const bodies = transport.mock.calls.map(([, init]) => wireRequestBody(init as RequestInit));
     expect(bodies[1]).toMatchObject({ idempotencyKey: 'stable', expectedRevision: 1 });
+  });
+
+  it('sends tool-result compaction as a small revisioned command', async () => {
+    const transport = vi.fn(async (url: URL, _init?: RequestInit) => {
+      expect(url.pathname).toBe('/v1/sessions/s/compact');
+      return wireResponse({ ok: true, data: { revision: 8 } });
+    });
+    const client = new CloudSessionClient('http://127.0.0.1:9877', '', transport as unknown as typeof fetch);
+    await expect(client.compactToolResults('s', 'lease-1', 7)).resolves.toBe(8);
+    expect(wireRequestBody(transport.mock.calls[0]?.[1] as RequestInit)).toMatchObject({
+      leaseId: 'lease-1',
+      expectedRevision: 7,
+      toolResultsOnly: true,
+    });
   });
 
   it('retries content-addressed object uploads', async () => {

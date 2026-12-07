@@ -505,11 +505,14 @@ export class StorageRepositoryAdapter implements SessionRepository {
     const ids = body.messageIds;
     if (ids !== undefined && (!Array.isArray(ids) || !ids.every((id) => typeof id === 'string')))
       throw invalid('messageIds must be an array of strings');
+    if (body.toolResultsOnly !== undefined && typeof body.toolResultsOnly !== 'boolean')
+      throw invalid('toolResultsOnly must be boolean');
     return this.files.exclusive(async () => {
       this.repo.requireLease(body.sessionId, text(body.leaseId, 'leaseId'));
       const result = this.repo.compactSession(body.sessionId, {
         expectedContentRevision: body.expectedRevision!,
         messageIds: ids,
+        toolResultsOnly: body.toolResultsOnly === true,
       });
       this.changed();
       // SQLite has committed. Don't report a failed compact if file cleanup must be retried.

@@ -344,6 +344,20 @@ export class CloudSessionClient {
     );
     return checkedRevision(revision);
   }
+  async compactToolResults(
+    id: string,
+    leaseId: string,
+    expectedRevision: number,
+  ): Promise<number> {
+    const { revision } = await this.request<{ revision: number }>(
+      `${this.session(id)}/compact`,
+      { leaseId, expectedRevision, toolResultsOnly: true },
+      false,
+      'POST',
+      { retryWrites: true, timeoutMs: CHECKPOINT_TIMEOUT_MS },
+    );
+    return checkedRevision(revision);
+  }
   async delete(id: string, expectedRevision: number, leaseId: string): Promise<void> {
     try {
       const { deleted } = await this.request<{ deleted: boolean }>(
@@ -524,6 +538,7 @@ export class CloudSessionStore implements SessionStoreLike {
   private readonly summaries = new Map<string, SessionSummary>();
   private readonly pending = new Map<string, Staged>();
   private readonly flushing = new Map<string, Promise<void>>();
+  private readonly reads = new Map<string, Promise<PersistedSession | null>>();
   private readonly leases = new Map<string, CloudTurnLease>();
   private readonly acquiring = new Set<string>();
   private readonly discarded = new Set<string>();
@@ -533,6 +548,18 @@ export class CloudSessionStore implements SessionStoreLike {
   ) {}
 
   async read(id: string): Promise<PersistedSession | null> {
+    const existing = this.reads.get(id);
+    if (existing) return existing;
+    const request = this.readUncached(id);
+    this.reads.set(id, request);
+    try {
+      return await request;
+    } finally {
+      if (this.reads.get(id) === request) this.reads.delete(id);
+    }
+  }
+
+  private async readUncached(id: string): Promise<PersistedSession | null> {
     let detail: unknown;
     try {
       detail = await this.client.detail(id);
@@ -749,6 +776,31 @@ export class CloudSessionStore implements SessionStoreLike {
     } finally {
       if (this.flushing.get(id) === next) this.flushing.delete(id);
     }
+  }
+
+  discardPending(id: string): void {
+    this.pending.delete(id);
+  }
+
+  async compactStagedToolResults(id: string, lease: CloudTurnLease): Promise<number> {
+    const baseline = this.entries.get(id);
+    const staged = this.pending.get(id);
+    if (!baseline || !staged) throw new Error('Cloud tool-result compaction has no staged baseline');
+    lease.assertHeld();
+    const revision = await this.client.compactToolResults(id, lease.leaseId, baseline.revision);
+    if (revision !== baseline.revision + 1)
+      throw new Error('Cloud tool-result compaction did not acknowledge the next revision');
+    const saved = { ...staged.session, revision };
+    this.entries.set(id, {
+      ...baseline,
+      session: saved,
+      revision,
+      wireDigests: [],
+    });
+    if (this.pending.get(id) === staged) this.pending.delete(id);
+    this.summaries.set(id, summary(saved));
+    staged.notify?.(saved);
+    return revision;
   }
   private async flushAfter(previous: Promise<void>, id: string): Promise<void> {
     await previous;

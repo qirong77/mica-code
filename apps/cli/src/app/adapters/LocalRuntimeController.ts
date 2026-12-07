@@ -588,7 +588,10 @@ export class LocalRuntimeController implements RuntimeController {
       }
       const live = lease && !('turnId' in lease) ? new LiveTurnProjection(lease, agent, sessionController) : undefined;
       if (live) this.liveTurns.set(agent, live);
-      const initialSaved = await sessionController.saveCurrentAsync({ allowEmpty: true, turnState: 'running' });
+      const initialSaved = await this.saveCurrentAfterIteration(sessionController, {
+        allowEmpty: true,
+        turnState: 'running',
+      });
       live?.checkpoint(initialSaved);
       await this.hooks.emit('turn:before', { runtime: this, owner: agent, input, content });
       const promptBuildEvent = await this.hooks.pipeline('prompt:build', { runtime: this, input, content });
@@ -876,8 +879,7 @@ export class LocalRuntimeController implements RuntimeController {
     const session = getActiveContext<RuntimeActiveContext>()?.agentSessions.findByAgent(agent);
     const responseBuffer = this.responseBuffers.get(agent) ?? '';
     if (!session || !responseBuffer.trim()) {
-      const saved = await sessionController.saveCurrentAsync({ turnState: 'running' });
-      return saved;
+      return this.saveCurrentAfterIteration(sessionController, { turnState: 'running' });
     }
 
     const previous = session.displayCheckpoint;
@@ -891,11 +893,24 @@ export class LocalRuntimeController implements RuntimeController {
     session.displayCheckpoint = projection.at(-1);
     let saved = false;
     try {
-      saved = await sessionController.saveCurrentAsync({ turnState: 'running', conversationMessages: projection });
+      saved = await this.saveCurrentAfterIteration(sessionController, {
+        turnState: 'running',
+        conversationMessages: projection,
+      });
       return saved;
     } finally {
       if (!saved) session.displayCheckpoint = previous;
     }
+  }
+
+  private async saveCurrentAfterIteration(
+    sessionController: SessionController,
+    options: Parameters<SessionController['saveCurrent']>[0],
+  ): Promise<boolean> {
+    const checkpoint = sessionController.saveCurrentAfterIteration;
+    return typeof checkpoint === 'function'
+      ? checkpoint.call(sessionController, options)
+      : sessionController.saveCurrentAsync(options);
   }
 
   private isActiveAgent(agent: AgentRuntime): boolean {

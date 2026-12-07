@@ -1,5 +1,5 @@
 import { ensureSessionServiceRegistered, sessionServiceAuthHeaders, sessionServiceBaseUrl, sessionServiceConfig, sessionServiceEnabled } from './sessionServiceConfig.js';
-import { LocalSettingsError, readLocalSetting, writeLocalSetting } from './localSettings.js';
+import { LocalSettingsError, cacheLocalSetting, readLocalSetting, writeLocalSetting } from './localSettings.js';
 import { fetchSessionService, readSessionServiceJson } from '@packages/mica-common/wireObfuscation.js';
 
 const KEY_PATTERN = /^[a-z][a-z0-9-]{0,63}$/;
@@ -89,6 +89,11 @@ async function requestOnce(key: string, method: 'GET' | 'PUT', data?: object): P
     (row.revision === 0 && (method === 'PUT' || row.value !== null))) {
     throw new SettingsServiceError(`Invalid settings response (${url})`, response.status);
   }
+  try {
+    cacheLocalSetting(key, row.value, row.revision);
+  } catch {
+    // A read-only cache miss must not turn a valid remote response into a failure.
+  }
   return { revision: row.revision, value: row.value };
 }
 
@@ -98,7 +103,17 @@ async function request(key: string, method: 'GET' | 'PUT', data?: object): Promi
     try {
       return await requestOnce(key, method, data);
     } catch (error) {
-      if (!isTransientFailure(error) || attempt >= retries.length) throw error;
+      if (!isTransientFailure(error)) throw error;
+      if (attempt >= retries.length) {
+        if (method !== 'GET') throw error;
+        try {
+          const cached = readLocalSetting(key);
+          if (cached) return { revision: cached.revision, value: cached.value };
+        } catch {
+          // Ignore a damaged/read-only cache and keep cloud sessions with defaults.
+        }
+        return { revision: 0, value: null };
+      }
       await retryDelay(retries[attempt]!);
     }
   }

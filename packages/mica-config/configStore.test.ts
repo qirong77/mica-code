@@ -7,6 +7,7 @@ import defaults from './default.json';
 import { writePromptControls } from './promptControls.js';
 import { getSetting, putSetting, resetSettingsTransport, settingsServiceEnabled } from './settingsClient.js';
 import { fakeSettings } from './settingsTestFixture.js';
+import { micaWireJsonResponse } from '../../apps/session-service/src/http/wireObfuscation.test-helper.js';
 
 let service: ReturnType<typeof fakeSettings>;
 beforeEach(() => { service = fakeSettings(); });
@@ -76,11 +77,16 @@ it('reports background errors to the observer and flush, without blocking later 
   } finally { dispose(); }
 });
 
-it('includes the service URL and reason in a load failure and leaves the previous snapshot intact', async () => {
+it('keeps the previous snapshot when the service returns a terminal error', async () => {
   await reloadConfig();
   const before = getConfig();
-  service.transport.mockRejectedValue(new Error('connection refused'));
-  await expect(reloadConfig()).rejects.toThrow(/127\.0\.0\.1:1.*connection refused/);
+  service.transport.mockResolvedValue(
+    micaWireJsonResponse(
+      { ok: false, error: { code: 'internal_error', message: 'connection refused' } },
+      { status: 500 },
+    ),
+  );
+  await expect(reloadConfig()).rejects.toThrow(/HTTP 500/);
   expect(getConfig()).toEqual(before);
 });
 

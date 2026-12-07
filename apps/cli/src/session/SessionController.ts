@@ -107,6 +107,7 @@ export class SessionController {
   /** Only handles acquired by this controller confer ownership, even within one process. */
   private readonly turnLeases = new Map<string, SessionTurnLease>();
   private readonly cloudLeases = new Map<string, CloudTurnLease>();
+  private backgroundCheckpointError: unknown = null;
   private todoPersistenceEnabled = true;
   private snapshotPersistenceEnabled = true;
   private readonly agent: SessionAgentAdapter;
@@ -234,6 +235,11 @@ export class SessionController {
 
   private async flushCloud(): Promise<void> {
     if (!this.cloud) return;
+    if (this.backgroundCheckpointError) {
+      const error = this.backgroundCheckpointError;
+      this.backgroundCheckpointError = null;
+      throw error;
+    }
     try {
       await this.cloud.flush(this.currentSessionId);
     } catch (error) {
@@ -257,6 +263,44 @@ export class SessionController {
       return saved;
     }
     return this.writeCurrentAsync(() => this.saveCurrent(options));
+  }
+
+  /**
+   * Stage an iteration checkpoint and start its network flush without blocking
+   * the next model/tool iteration. A later awaited save joins the in-flight
+   * flush, so a failure is still surfaced before the turn is reported saved.
+   */
+  saveCurrentAfterIteration(
+    options: Parameters<SessionController['saveCurrent']>[0] = {},
+  ): boolean {
+    if (!this.cloud) return this.saveCurrent(options);
+    if (!this.snapshotPersistenceEnabled) return false;
+    const lease = this.cloudLeases.get(this.currentSessionId);
+    if (!lease?.isHeld()) throw new Error('Cloud iteration checkpoint requires an active lease');
+    const saved = this.saveCurrent(options);
+    if (saved) {
+      void this.flushCloud().catch((error) => {
+        this.backgroundCheckpointError ??= error;
+      });
+    }
+    return saved;
+  }
+
+  /** Replace the staged cloud rewrite with the service's in-place tool-result compaction. */
+  async compactStagedCloudToolResults(): Promise<boolean> {
+    if (!this.cloud) return false;
+    const lease = this.cloudLeases.get(this.currentSessionId);
+    if (!lease?.isHeld()) throw new Error('Cloud tool-result compaction requires an active lease');
+    await this.cloud.compactStagedToolResults(this.currentSessionId, lease);
+    this.currentPersistedSignature = null;
+    this.currentFileSignature = null;
+    return true;
+  }
+
+  discardStagedCloudRewrite(): void {
+    this.cloud?.discardPending(this.currentSessionId);
+    this.currentPersistedSignature = null;
+    this.currentFileSignature = null;
   }
 
   /** Acquire/refresh before mutating an idle cloud session. Active-turn writers

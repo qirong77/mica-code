@@ -1174,6 +1174,7 @@ export class SqliteRepository implements SessionRepository {
   }
 
   compactSession(sessionId: string, input: CompactInput): CompactionRun {
+    if (input.toolResultsOnly) return this.compactToolResultsSession(sessionId, input);
     return this.transaction(() => {
       this.requireRevision(sessionId, input.expectedContentRevision);
       const timestamp = input.createdAt ?? now();
@@ -1263,6 +1264,90 @@ export class SqliteRepository implements SessionRepository {
         'completed',
         resultingRevision,
         { sessionId, deletedMessages: deletedMessages, deletedParts },
+        timestamp,
+      );
+      const row = get<CompactionRow>(this.db, 'SELECT * FROM compaction_runs WHERE id = ?', [runId]);
+      if (!row) throw new NotFoundError('compaction run', runId);
+      return mapCompaction(row);
+    });
+  }
+
+  private compactToolResultsSession(sessionId: string, input: CompactInput): CompactionRun {
+    return this.transaction(() => {
+      this.requireRevision(sessionId, input.expectedContentRevision);
+      const timestamp = input.createdAt ?? now();
+      const placeholder = '[Tool output cleared]';
+      const rows = all<{
+        message_id: string;
+        part_id: string;
+        part_type: string;
+        inline_payload: string | null;
+        byte_size: number;
+      }>(
+        this.db,
+        `SELECT m.id AS message_id, p.id AS part_id, p.part_type, p.inline_payload, p.byte_size
+           FROM messages m JOIN parts p ON p.message_id = m.id
+          WHERE m.session_id = ? AND m.role = 'toolResult'
+          ORDER BY m.seq, p.ordinal`,
+        [sessionId],
+      );
+      const byMessage = new Map<string, typeof rows>();
+      for (const row of rows) {
+        const group = byMessage.get(row.message_id);
+        if (group) group.push(row);
+        else byMessage.set(row.message_id, [row]);
+      }
+      let replaced = 0;
+      let deletedParts = 0;
+      let deletedBytes = 0;
+      for (const [messageId, parts] of byMessage) {
+        if (
+          parts.length === 1 &&
+          parts[0]!.part_type === 'text' &&
+          parts[0]!.inline_payload === placeholder
+        ) continue;
+        deletedParts += parts.length;
+        deletedBytes += parts.reduce((sum, part) => sum + part.byte_size, 0);
+        run(
+          this.db,
+          `UPDATE object_refs SET deleted_at = ?
+            WHERE part_id IN (SELECT id FROM parts WHERE message_id = ?) AND deleted_at IS NULL`,
+          [timestamp, messageId],
+        );
+        run(this.db, 'DELETE FROM parts WHERE message_id = ?', [messageId]);
+        run(
+          this.db,
+          `INSERT INTO parts
+            (id, message_id, ordinal, part_type, inline_payload, object_hash, mime_type, byte_size, sha256, compressible, metadata_json)
+           VALUES (?, ?, 0, 'text', ?, NULL, NULL, ?, NULL, 1, '{}')`,
+          [id(), messageId, placeholder, Buffer.byteLength(placeholder)],
+        );
+        replaced += 1;
+      }
+      const resultingRevision = this.bumpRevision(sessionId, timestamp);
+      const runId = input.id ?? id();
+      run(
+        this.db,
+        `INSERT INTO compaction_runs
+          (id, session_id, expected_revision, resulting_revision, deleted_messages, deleted_parts, deleted_bytes, metadata_json, created_at)
+         VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?)`,
+        [
+          runId,
+          sessionId,
+          input.expectedContentRevision,
+          resultingRevision,
+          deletedParts,
+          deletedBytes,
+          json({ ...(input.metadata ?? {}), toolResultsOnly: true, replacedMessages: replaced }),
+          timestamp,
+        ],
+      );
+      this.change(
+        'compaction_run',
+        runId,
+        'completed',
+        resultingRevision,
+        { sessionId, deletedMessages: 0, deletedParts, replacedMessages: replaced },
         timestamp,
       );
       const row = get<CompactionRow>(this.db, 'SELECT * FROM compaction_runs WHERE id = ?', [runId]);

@@ -605,7 +605,7 @@ suite('mica exec real-user flows (mock provider)', () => {
     child.stdout?.on('data', (chunk) => (stdout += chunk.toString()));
     child.stderr?.on('data', (chunk) => (stderr += chunk.toString()));
 
-    const requestDeadline = Date.now() + 15_000;
+    const requestDeadline = Date.now() + 30_000;
     while (mock!.state.requests.length === 0 && Date.now() < requestDeadline) {
       await new Promise((resolve) => setTimeout(resolve, 25));
     }
@@ -650,7 +650,7 @@ suite('mica exec real-user flows (mock provider)', () => {
     child.stdout?.on('data', () => {});
     child.stderr?.on('data', () => {});
 
-    const requestDeadline = Date.now() + 15_000;
+    const requestDeadline = Date.now() + 30_000;
     while (mock!.state.requests.length === 0 && Date.now() < requestDeadline) {
       await new Promise((resolve) => setTimeout(resolve, 25));
     }

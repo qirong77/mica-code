@@ -648,7 +648,10 @@ export class HeadlessTurnExecutor {
       this.liveProjection = live;
       const controller = this.options.sessionController;
       controller.beginRuntimeTurn();
-      const initialSaved = await this.saveCurrentAsync({ allowEmpty: true, turnState: 'running' }, inFlightUser);
+      const initialSaved = this.saveCurrentAfterIteration(
+        { allowEmpty: true, turnState: 'running' },
+        inFlightUser,
+      );
       live?.checkpoint(initialSaved);
       let runContent = content;
       if (this.options.hooks) {
@@ -693,7 +696,10 @@ export class HeadlessTurnExecutor {
           maxTurns: this.options.maxTurns,
           onAfterIterationInputQueued: (handler) => this.queue.onAfterIterationUserInputQueued(handler),
           onIterationComplete: async () => {
-            const saved = await this.saveCurrentAsync({ allowEmpty: true, turnState: 'running' }, inFlightUser);
+            const saved = this.saveCurrentAfterIteration(
+              { allowEmpty: true, turnState: 'running' },
+              inFlightUser,
+            );
             // The iteration that just completed pushed its text (and tool
             // results) into the provider history: everything streamed so far
             // is committed, so an abort from here on only owes the remainder.
@@ -942,6 +948,28 @@ export class HeadlessTurnExecutor {
     return this.options.sessionController.saveCurrentAsync(
       conversationMessages ? { ...options, conversationMessages } : options,
     );
+  }
+
+  private saveCurrentAfterIteration(
+    options: {
+      allowEmpty?: boolean;
+      turnState: 'running' | 'completed' | 'aborted' | 'error';
+    },
+    inFlightUser?: InFlightUserMessage,
+  ): boolean {
+    if (this.options.save === false) return false;
+    const hostMessages = this.options.getConversationMessages?.(inFlightUser ? [inFlightUser.message] : undefined);
+    const conversationMessages = inFlightUser
+      ? mergeInFlightUserMessage(
+          hostMessages ?? [...this.options.agent.toConversationMessages(), inFlightUser.message],
+          inFlightUser,
+        )
+      : hostMessages;
+    const resolved = conversationMessages ? { ...options, conversationMessages } : options;
+    const checkpoint = this.options.sessionController.saveCurrentAfterIteration;
+    return typeof checkpoint === 'function'
+      ? checkpoint.call(this.options.sessionController, resolved)
+      : this.options.sessionController.saveCurrent(resolved);
   }
 
   private takeQueuedIterationInput(): Promise<{ content: AgentQueryContent; input: RuntimeInput } | null> {

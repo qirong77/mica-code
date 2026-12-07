@@ -47,6 +47,15 @@ describe('ChatComposer', () => {
     )
   })
 
+  it('keeps the focused composer border subordinate to the accent color', () => {
+    const css = readFileSync(new URL('../assets/main-chat.css', import.meta.url), 'utf8')
+    const rule = css.match(/\.main-chat \.chat-composer:focus-within\s*\{([^}]+)\}/)?.[1]
+    expect(rule).toContain(
+      'border-color: color-mix(in srgb, var(--color-accent) 55%, var(--color-line-strong));'
+    )
+    expect(rule).not.toMatch(/border-color:\s*var\(--color-accent\)/)
+  })
+
   it('forwards the current textarea value as a string', () => {
     const values = []
     const textarea = textareaOf({ value: '', onChange: (value) => values.push(value) })

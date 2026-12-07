@@ -163,6 +163,29 @@ export function writeLocalSetting(
   }
 }
 
+/** Persist a read-through copy with the remote revision, without pretending it is a local edit. */
+export function cacheLocalSetting(
+  key: string,
+  value: unknown,
+  revision: number,
+  path = localSettingsPath(),
+): void {
+  assertKey(key);
+  if (!Number.isSafeInteger(revision) || revision < 0) throw new LocalSettingsError('Invalid revision', 'unavailable');
+  const serialized = JSON.stringify(value);
+  if (Buffer.byteLength(serialized, 'utf8') > MAX_VALUE_BYTES) {
+    throw new LocalSettingsError(`Setting ${key} exceeds ${MAX_VALUE_BYTES} bytes`, 'payload_too_large');
+  }
+  const stored = canonical(value);
+  const database = open(path);
+  const now = Date.now();
+  statement(
+    database,
+    'INSERT INTO settings (key, value_json, revision, updated_at) VALUES (?, ?, ?, ?) ' +
+      'ON CONFLICT(key) DO UPDATE SET value_json = ?, revision = ?, updated_at = ?',
+  ).run(key, stored, revision, now, stored, revision, now);
+}
+
 /**
  * 给一个隔离的 `MICA_HOME` 预置配置文档。
  *

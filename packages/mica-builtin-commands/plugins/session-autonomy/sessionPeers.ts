@@ -7,8 +7,11 @@ export type SessionPeerDeps = {
   listTurnLeases?: () => SessionTurnLeaseInfo[];
   /** 云模式的会话列表；`running` 是服务端租约投影，不是本机进程。 */
   listCloudSessions?: () => Promise<CloudPeerSession[]>;
+  /** 轻量租约索引；后台 prompt 提醒只读这一项，不扫描完整会话目录。 */
+  listCloudRunning?: () => Promise<CloudPeerSession[]>;
   /** 最近一次异步云端查询的结果，供同步渲染主动并发提醒。 */
   cloudSessions?: CloudPeerSession[];
+  cloudRunning?: CloudPeerSession[];
 };
 
 export type CloudPeerSession = {

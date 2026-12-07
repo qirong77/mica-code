@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getSetting, resetSettingsTransport, setSettingsTransport } from './settingsClient.js';
+import { seedLocalSettings } from './localSettings.js';
 import { ensureSessionServiceRegistered, resolveSessionServiceConfig, sessionServiceBaseUrl, sessionServiceChildEnv } from './sessionServiceConfig.js';
 
 const homes: string[] = [];
@@ -97,6 +98,26 @@ describe('Session Service selector', () => {
     });
     await expect(ensureSessionServiceRegistered(resolveSessionServiceConfig(), fetchImpl)).resolves.toBeUndefined();
     expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
+  it('uses the last-known settings cache across a transient remote read failure', async () => {
+    const home = configuredHome({ serverUrl: 'https://settings-cache.example', machineName: 'Cache Mac' });
+    vi.stubEnv('MICA_HOME', home);
+    vi.stubEnv('MICA_SESSION_SERVICE_URL', undefined);
+    seedLocalSettings(home, { config: { providers: [], marker: 'cached' } });
+    const fetchImpl = vi.fn(async (url: URL, init: RequestInit) => {
+      if (url.pathname.endsWith('/machines/register')) {
+        const data = await readMicaWireRequestJson(new Request(url, init));
+        return micaWireJsonResponse({ ok: true, data });
+      }
+      throw new TypeError('temporary TLS failure');
+    });
+    setSettingsTransport(fetchImpl);
+    await expect(getSetting('config')).resolves.toMatchObject({
+      revision: 1,
+      value: { providers: [], marker: 'cached' },
+    });
+    await expect(getSetting('prompt-controls')).resolves.toBeNull();
   });
 
   it('does not swallow a machine-name conflict or fall back to local mode', async () => {

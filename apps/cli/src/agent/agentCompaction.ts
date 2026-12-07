@@ -342,5 +342,12 @@ export async function compactIdleSessionHistory(input: {
   };
   if (input.withNoticeTransaction) input.withNoticeTransaction(commit);
   else commit();
+  try {
+    await sessionController.compactStagedCloudToolResults?.();
+  } catch (error) {
+    sessionController.discardStagedCloudRewrite?.();
+    agent.loadSnapshot(snapshot);
+    throw error;
+  }
   return { status: 'applied', ...summary };
 }

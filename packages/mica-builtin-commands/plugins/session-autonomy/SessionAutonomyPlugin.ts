@@ -15,29 +15,23 @@ import { installSessionWriteTracking } from './sessionWriteTracking.js';
  */
 export function buildConcurrencyNotice(deps: SessionPeerDeps): string {
   const snapshot = readPeerSnapshot(deps);
-  const currentCwd =
-    snapshot.selfLease?.cwd ??
-    (snapshot.currentSessionId
-      ? deps.services.getCurrentSessionController()?.load?.(snapshot.currentSessionId)?.cwd
-      : undefined);
-  const remoteSameCwd = currentCwd
-    ? (deps.cloudSessions ?? []).filter(
-        (session) => session.running && session.sessionId !== snapshot.currentSessionId && session.cwd === currentCwd,
-      )
-    : [];
-  if (snapshot.sameCwd.length === 0 && remoteSameCwd.length === 0) return '';
+  const remoteRunning = (deps.cloudRunning ?? deps.cloudSessions ?? []).filter(
+    (session) => session.running && session.sessionId !== snapshot.currentSessionId,
+  );
+  if (snapshot.sameCwd.length === 0 && remoteRunning.length === 0) return '';
   const peers = [
     ...snapshot.sameCwd.map((lease) => formatSameCwdPeer(lease)),
-    ...remoteSameCwd.map(
-      (session) => `- ${session.sessionId} · ${session.title?.trim() || '(标题未读到)'} · 云端租约（机器可能不是本机）`,
+    ...remoteRunning.map(
+      (session) =>
+        `- ${session.sessionId} · ${session.title?.trim() || '(仅轻量租约索引)'} · 云端租约（机器和 cwd 未由轻量接口返回）`,
     ),
   ].join('\n');
-  return `# 并发会话（同一工作目录）
+  return `# 并发会话
 
-这个工作目录上还有 ${snapshot.sameCwd.length + remoteSameCwd.length} 个 Mica 会话正在跑：
+此外还有 ${snapshot.sameCwd.length + remoteRunning.length} 个 Mica 会话正在跑：
 ${peers}
 
-工作区不是本会话独占。\`git status\` / \`git diff\` 不记录作者，所以：
+本机同目录会话会直接改同一批文件；云端租约的机器可能不是本机。\`git status\` / \`git diff\` 不记录作者，所以：
 - 「本轮开始时 \`git status\` 是干净的」推不出「现在的改动都是我的或我子代理的」；
 - 不确定归属就调 \`session_peers\`，它会列出每个并发会话本轮写过的文件；
 - 不属于本次任务的改动只能报告（说清哪几处、疑似来自哪条会话），不能回滚、还原、重排或格式化整份文件。`;
@@ -47,17 +41,21 @@ export default function setupSessionAutonomy(ctx: PluginContext): void {
   const host = ctx.services.get(commandHostToken);
   if (!host) throw new Error('session-autonomy requires the builtin command host');
   const services: CommandRuntimeServices = host.services;
+  const cloudClient = cloudSessionEnabled() ? new CloudSessionClient() : null;
   const deps: SessionPeerDeps = {
     services,
-    ...(cloudSessionEnabled()
-      ? { listCloudSessions: createCloudPeerReader((limit, cursor) => new CloudSessionClient().list(limit, cursor)) }
+    ...(cloudClient
+      ? {
+          listCloudSessions: createCloudPeerReader((limit, cursor) => cloudClient.list(limit, cursor)),
+          listCloudRunning: createCloudRunningReader(() => cloudClient.running()),
+        }
       : {}),
   };
 
-  if (deps.listCloudSessions && ctx.background) {
+  if (deps.listCloudRunning && ctx.background) {
     const refresh = async () => {
       try {
-        deps.cloudSessions = await deps.listCloudSessions!();
+        deps.cloudRunning = await deps.listCloudRunning!();
       } catch {
         // The interactive tool reports the live error. The synchronous prompt
         // renderer keeps the last successful projection instead.
@@ -65,11 +63,8 @@ export default function setupSessionAutonomy(ctx: PluginContext): void {
     };
     const cloudRefresh = ctx.background.register({
       id: 'cloud-session-peers',
-      // This is prompt context, not a UI heartbeat.  Every host used to fetch
-      // the complete account list every 15s; a 2.6k-session account turned
-      // that into a continuous stream of sequential page reads.  The live
-      // session_peers tool remains on-demand; the prompt projection can be a
-      // minute stale without affecting correctness or leases.
+      // Prompt context only needs running leases. The full session catalog is
+      // fetched on demand by the session_peers tool.
       every: 60_000,
       immediate: true,
       run: refresh,
@@ -105,6 +100,18 @@ export function createCloudPeerReader(readPage: ReadCloudPage): () => Promise<Cl
     (inFlight ??= listCloudSessions(readPage).finally(() => {
       inFlight = undefined;
     }));
+}
+
+export function createCloudRunningReader(
+  readRunning: () => Promise<{ sessionIds: string[] }>,
+): () => Promise<CloudPeerSession[]> {
+  let inFlight: Promise<CloudPeerSession[]> | undefined;
+  return () =>
+    (inFlight ??= readRunning()
+      .then(({ sessionIds }) => sessionIds.map((sessionId) => ({ sessionId, running: true })))
+      .finally(() => {
+        inFlight = undefined;
+      }));
 }
 
 async function listCloudSessions(readPage: ReadCloudPage): Promise<CloudPeerSession[]> {

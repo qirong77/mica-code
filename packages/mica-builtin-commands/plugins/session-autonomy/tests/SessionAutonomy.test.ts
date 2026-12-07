@@ -1,8 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { CommandAgent, CommandRuntimeServices } from '@packages/mica-builtin-commands/index.js';
 import type { ToolExecuteCallbacks } from '@packages/mica-tools/index.js';
 import { ToolSessionPeers } from '../SessionAutonomyTools.js';
-import { buildConcurrencyNotice } from '../SessionAutonomyPlugin.js';
+import { buildConcurrencyNotice, createCloudRunningReader } from '../SessionAutonomyPlugin.js';
 import type { SessionTurnLeaseInfo } from '@packages/mica-session/index.js';
 
 function mockAgent(taskOwnerId = 'agent-1'): CommandAgent {
@@ -297,6 +297,16 @@ describe('session_peers tool', () => {
 });
 
 describe('concurrency prompt section', () => {
+  it('coalesces lightweight cloud lease reads without loading the session catalog', async () => {
+    const read = vi.fn(async () => ({ sessionIds: ['one', 'two'] }));
+    const refresh = createCloudRunningReader(read);
+    await expect(Promise.all([refresh(), refresh()])).resolves.toEqual([
+      [{ sessionId: 'one', running: true }, { sessionId: 'two', running: true }],
+      [{ sessionId: 'one', running: true }, { sessionId: 'two', running: true }],
+    ]);
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+
   it('stays empty while this session owns the working directory', () => {
     const deps = makeDeps();
     const notice = buildConcurrencyNotice({

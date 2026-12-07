@@ -210,6 +210,8 @@ export interface CompactInput {
   expectedContentRevision: number;
   id?: string;
   messageIds?: string[];
+  /** Replace every stored tool result with one placeholder part, preserving messages and tool identity. */
+  toolResultsOnly?: boolean;
   metadata?: Record<string, unknown>;
   createdAt?: number;
 }

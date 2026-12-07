@@ -473,7 +473,8 @@ html .main-chat .chat-selection-bar {
 }
 
 .main-chat .chat-composer:focus-within {
-  border-color: var(--color-accent);
+  /* Keep focus discoverable without letting the full accent color dominate the conversation. */
+  border-color: color-mix(in srgb, var(--color-accent) 55%, var(--color-line-strong));
 }
 
 .main-chat .chat-composer.chat-composer-queue {

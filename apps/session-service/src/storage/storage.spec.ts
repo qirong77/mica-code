@@ -313,3 +313,28 @@ it('drops assistant messages whose only parts were compacted away', async () => 
     db.close();
   }
 });
+
+it('clears tool results in place without deleting their messages or identity', async () => {
+  const db = await database();
+  const r = db.sessions;
+  try {
+    r.createSession({ id: 's' });
+    r.appendMessage('s', { id: 'tool', role: 'toolResult', metadata: { toolCallId: 'call-1', toolName: 'read_file' } });
+    r.appendPart('tool', { partType: 'tool_result', inlinePayload: 'large output', compressible: true });
+    r.appendPart('tool', { partType: 'tool_details', inlinePayload: '{"details":"duplicate"}', compressible: true });
+    const run = r.compactSession('s', {
+      expectedContentRevision: r.getSession('s').contentRevision,
+      toolResultsOnly: true,
+    });
+    const message = r.getSessionContents('s').messages[0]!;
+    expect(message.id).toBe('tool');
+    expect(message.metadata).toMatchObject({ toolCallId: 'call-1', toolName: 'read_file' });
+    expect(message.parts).toMatchObject([
+      { partType: 'text', inlinePayload: '[Tool output cleared]' },
+    ]);
+    expect(run.deletedMessages).toBe(0);
+    expect(run.deletedParts).toBe(2);
+  } finally {
+    db.close();
+  }
+});
