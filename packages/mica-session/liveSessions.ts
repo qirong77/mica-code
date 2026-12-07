@@ -47,23 +47,35 @@ export function listSessionTurnLeases(options: ListSessionTurnLeasesOptions = {}
   const database = openLocalSessionDatabase(path, false);
   if (!database) return [];
   const isAlive = options.isAlive ?? isProcessAlive;
-  const store = new SessionStore(path);
-  return statement(database, 'SELECT session_id, pid, created_at FROM turn_leases ORDER BY created_at, session_id')
+  // Keep this as one read. The old implementation opened/read the sessions table
+  // once per lease via SessionStore.metadata(), which made session_peers an N+1
+  // query and was especially visible when several stale leases accumulated.
+  return statement(
+    database,
+    `SELECT l.session_id, l.pid, l.created_at,
+            json_extract(s.summary_json, '$.title') AS title,
+            json_extract(s.summary_json, '$.cwd') AS cwd,
+            s.updated_at AS updated_at,
+            json_extract(s.summary_json, '$.turnState') AS turn_state,
+            json_extract(s.summary_json, '$.model') AS model
+       FROM turn_leases l
+       LEFT JOIN sessions s ON s.id = l.session_id
+      ORDER BY l.created_at, l.session_id`,
+  )
     .all()
     .map((owner) => {
       const sessionId = String(owner.session_id);
       const pid = Number(owner.pid);
-      const meta = store.metadata(sessionId);
       return {
         sessionId,
         pid,
         startedAt: String(owner.created_at),
         alive: isAlive(pid),
-        title: meta?.title,
-        cwd: meta?.cwd,
-        updatedAt: meta?.updatedAt,
-        turnState: meta?.turnState,
-        model: meta?.model,
+        title: typeof owner.title === 'string' ? owner.title : undefined,
+        cwd: typeof owner.cwd === 'string' ? owner.cwd : undefined,
+        updatedAt: typeof owner.updated_at === 'string' ? owner.updated_at : undefined,
+        turnState: typeof owner.turn_state === 'string' ? owner.turn_state : undefined,
+        model: typeof owner.model === 'string' ? owner.model : undefined,
       };
     });
 }

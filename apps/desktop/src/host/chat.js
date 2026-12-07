@@ -12,7 +12,7 @@ import { resolveMicaExecutable } from './mica-cli'
 import { logger } from './log'
 import { filterCurrentThinking } from './chat-thinking'
 import { historyPage, historyPreview } from './chat-history-page'
-import { createExternalTurnReader } from './chat-follow.js'
+import { createCloudTurnReader, createExternalTurnReader } from './chat-follow.js'
 import { isDirectory } from './cwd-utils'
 import {
   appendBufferedEvent,
@@ -2497,19 +2497,25 @@ export function registerChatIpc() {
 
   ipcMain.handle('chat:is-running', readChatState)
 
+  // 跟随别的写入者时读到的那一份存档：本地 SQLite 与云端走同一个数据协议。
+  const readFollowArchive = async (sessionId, from) => {
+    const result = await readSessionById(sessionId)
+    if (result.error || !result.meta) throw new Error(result.error || '暂时无法读取会话记录')
+    const meta = await readChatMeta({ sessionId }, Promise.resolve(result))
+    const rows = filterCurrentThinking(result.history, configuredProvider(meta.providerId))
+    return { page: historyPage(rows, { from }), meta }
+  }
   const readExternalTurn = createExternalTurnReader({
     isLocalRunning: (sessionId, pid) =>
       isChatSessionRunning(sessionId) || liveRunForSession(sessionId)?.child?.pid === pid,
-    async readArchive(sessionId, from) {
-      const result = await readSessionById(sessionId)
-      if (result.error || !result.meta) throw new Error(result.error || '暂时无法读取会话记录')
-      const meta = await readChatMeta({ sessionId }, Promise.resolve(result))
-      const rows = filterCurrentThinking(result.history, configuredProvider(meta.providerId))
-      return { page: historyPage(rows, { from }), meta }
-    }
+    readArchive: readFollowArchive
+  })
+  const readCloudExternalTurn = createCloudTurnReader({
+    readMeta: (sessionId) => cloudSessionClient().meta(sessionId),
+    readArchive: readFollowArchive
   })
   ipcMain.handle('chat:follow', (_event, payload) =>
-    cloudMode() ? { status: 'ended' } : readExternalTurn(payload)
+    cloudMode() ? readCloudExternalTurn(payload) : readExternalTurn(payload)
   )
 
   // Uses the same HTTP invoke access policy as the other readers.
@@ -2610,11 +2616,27 @@ export function registerChatIpc() {
         const live = liveRunForSession(target)
         if (live) {
           live.sender = event.sender
-          const result = unwrapHostResult(
-            await hostTaskRequest(live, 'mica/session/cwd', { cwd: dir })
+          const previousCwd = live.cwd || dir
+          // cwd 是会话元数据，不是正文。运行中的宿主只需要 chdir；云端用一次
+          // PATCH 改 cwd，不能为了一个字段把整段对话重新下载、再整份传回去——
+          // 长会话（几万 token）那一次搬运就是切换项目时最明显的卡顿来源。
+          const moved = unwrapHostResult(
+            await hostTaskRequest(live, 'mica/session/cwd', { cwd: dir, chdirOnly: true })
           )
-          if (result?.ok) live.cwd = result.cwd || dir
-          return result
+          if (!moved?.ok) return moved
+          try {
+            const updated = await cloudSessionClient().update(target, { cwd: dir })
+            live.cwd = updated.cwd || dir
+            return { ok: true, cwd: live.cwd, persisted: true }
+          } catch (error) {
+            // 云端没写成：把宿主进程退回旧目录，页面按失败处理，别留下「进程在
+            // 新目录、会话还记着旧目录」的分叉。
+            await hostTaskRequest(live, 'mica/session/cwd', {
+              cwd: previousCwd,
+              chdirOnly: true
+            }).catch(() => {})
+            return { ok: false, error: error.message || '已有对话的执行目录不可修改；请新建会话' }
+          }
         }
         const result = await cloudSessionClient().update(target, { cwd: dir })
         notifySessionListChanged()

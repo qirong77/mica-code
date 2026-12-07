@@ -5,8 +5,8 @@ import { acquireProcessLock } from '@packages/mica-common/processLock.js';
 /**
  * 主机清单：`$MICA_HOME/plugin-data/ssh/data.json`。
  *
- * 写它的一直是「一个进程里的几个入口」——面板动作（配置页 / 对话右侧）与 `ssh_hosts`
- * 工具会同时开着，所以照 schedule 的规矩来：**同一把跨进程锁 + 先写临时文件再 rename**。
+ * 写它的一直是「一个进程里的几个入口」——面板动作（配置页 / 对话右侧）与 SSH 面板
+ * 会同时开着，所以照 schedule 的规矩来：**同一把跨进程锁 + 先写临时文件再 rename**。
  * 现读、改一条、原子写，不把内存里那份整份盖回去。
  *
  * 口令不进这个文件：它属于 `Secrets.ts`（本机 0600 明文文件，见那里的说明）。
@@ -236,7 +236,7 @@ export async function mutateData<T>(file: string, mutate: (data: SshData) => { d
   throw Object.assign(new Error('主机清单正在保存（另一个入口在写），稍后再试一次'), { code: 'busy' });
 }
 
-/** 按别名解析；也接受直接写地址（`ssh_hosts` 的模型偶尔会这么干，不留模糊匹配）。 */
+/** 按别名解析；也接受直接写地址（面板输入偶尔会这么干，不留模糊匹配）。 */
 export function findHost(data: SshData, name: string): SshHost | null {
   const needle = name.trim();
   if (!needle) return null;

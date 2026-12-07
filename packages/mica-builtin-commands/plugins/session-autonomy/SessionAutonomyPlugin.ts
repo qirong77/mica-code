@@ -2,6 +2,7 @@ import type { PluginContext } from '@packages/mica-plugin/index.js';
 import { commandHostToken } from '@packages/mica-builtin-commands/commandHost.js';
 import type { CommandRuntimeServices } from '@packages/mica-builtin-commands/index.js';
 import { CloudSessionClient, cloudSessionEnabled } from '@packages/mica-session/index.js';
+import { logger } from '@packages/mica-diagnostics/index.js';
 import { ToolSessionPeers } from './SessionAutonomyTools.js';
 import { formatSameCwdPeer, readPeerSnapshot, type CloudPeerSession, type SessionPeerDeps } from './sessionPeers.js';
 import { installSessionWriteTracking } from './sessionWriteTracking.js';
@@ -48,7 +49,7 @@ export default function setupSessionAutonomy(ctx: PluginContext): void {
   const services: CommandRuntimeServices = host.services;
   const deps: SessionPeerDeps = {
     services,
-    ...(cloudSessionEnabled() ? { listCloudSessions } : {}),
+    ...(cloudSessionEnabled() ? { listCloudSessions: createCloudPeerReader((limit, cursor) => new CloudSessionClient().list(limit, cursor)) } : {}),
   };
 
   if (deps.listCloudSessions && ctx.background) {
@@ -88,12 +89,32 @@ export default function setupSessionAutonomy(ctx: PluginContext): void {
   ctx.onDispose(() => concurrencyDisposable.dispose());
 }
 
-async function listCloudSessions(): Promise<CloudPeerSession[]> {
-  const client = new CloudSessionClient();
+type ReadCloudPage = CloudSessionClient['list'];
+const log = logger('session-autonomy');
+
+export function createCloudPeerReader(readPage: ReadCloudPage): () => Promise<CloudPeerSession[]> {
+  let inFlight: Promise<CloudPeerSession[]> | undefined;
+  return () => (inFlight ??= listCloudSessions(readPage).finally(() => { inFlight = undefined; }));
+}
+
+async function listCloudSessions(readPage: ReadCloudPage): Promise<CloudPeerSession[]> {
+  const started = performance.now();
   const sessions: CloudPeerSession[] = [];
+  const seen = new Set<string>();
   let cursor: string | undefined;
-  do {
-    const page = await client.list(100, cursor);
+  let pages = 0;
+  let slowestPageMs = 0;
+  let complete = false;
+  try {
+    do {
+    // session_peers only needs the light session projection. Use the same large
+    // page size as the desktop index reader; 100 made a 2,500-session account
+    // require 25 sequential HTTP requests before the tool could answer.
+    pages += 1;
+    const pageStarted = performance.now();
+    const page = await readPage(5000, cursor).finally(() => {
+      slowestPageMs = Math.max(slowestPageMs, performance.now() - pageStarted);
+    });
     for (const row of page.sessions) {
       const value = row as Record<string, unknown>;
       if (typeof value.id !== 'string') continue;
@@ -108,6 +129,17 @@ async function listCloudSessions(): Promise<CloudPeerSession[]> {
       });
     }
     cursor = page.nextCursor ?? undefined;
-  } while (cursor);
-  return sessions;
+    if (cursor !== undefined) {
+      if (typeof cursor !== 'string' || !cursor || seen.has(cursor)) throw new Error('云会话服务返回无效分页游标');
+      seen.add(cursor);
+    }
+    } while (cursor !== undefined);
+    complete = true;
+    return sessions;
+  } finally {
+    const durationMs = Math.round(performance.now() - started);
+    const fields = { complete, durationMs, pages, rows: sessions.length, slowestPageMs: Math.round(slowestPageMs) };
+    if (!complete || durationMs >= 300) log.warn('cloud-peers.list', fields);
+    else log.debug('cloud-peers.list', fields);
+  }
 }

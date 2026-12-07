@@ -121,10 +121,20 @@ describe('thinking block visual', () => {
     expect(view).toContain('thinkingBlockAnchors')
     expect(view).toContain('thinkingAnchors.get(turnKey) === message')
     // 先放消息、再放思考块：模型有正文时回复在上，过程在下。
-    const pushMessage = view.indexOf('rows.push(messageRow(message))')
-    const pushThinking = view.indexOf('rows.push(renderThinking(thinkingRounds.get(turnKey)))')
+    const pushMessage = view.indexOf('rows.push(messageRow(message, entryLabel))')
+    const pushThinking = view.indexOf('rows.push(renderThinking(round))')
     expect(pushMessage).toBeGreaterThan(-1)
     expect(pushThinking).toBeGreaterThan(pushMessage)
+  })
+
+  it('moves a settled round into the reply footer instead of hanging in the flow', () => {
+    // 跑完的轮次不再占回复流里的一行：入口在脚注（复制 / 耗时那一行），点开才铺原文。
+    expect(view).toContain('const liveThinkingKey = ')
+    expect(view).toContain("return thinkingAnchors.get(turnKey) === message ? 'Thought' : undefined")
+    expect(view).toContain('rows.push(renderThinking(round, { panel: true }))')
+    expect(view).toContain('className={`chat-message-thinking${thinking.open ? \' is-open\' : \'\'}`}')
+    expect(css).toMatch(/\.main-chat \.chat-message-thinking \{[^}]*font-size: 11px/)
+    expect(css).toMatch(/\.main-chat \.chat-thinking\[data-panel\] \{/)
   })
 
   it('breathes and shimmers only while the user allows motion', () => {
@@ -135,6 +145,19 @@ describe('thinking block visual', () => {
     expect(css).toMatch(
       /@media \(prefers-reduced-motion: reduce\)[\s\S]*?\.main-chat \.chat-thinking\[data-state='running'\] \.chat-thinking-head::before[\s\S]*?animation: none/
     )
+  })
+
+  it('labels the head in one English word and keeps a single rail dot', () => {
+    // 标题行左侧只有轨道上的那一枚节点（`.chat-thinking-head::before`）：行内再挂一枚
+    // 小圆点就有两个点，读者不知道该看哪个。
+    expect(view).not.toContain('chat-thinking-dot')
+    expect(css).not.toMatch(/chat-thinking-dot/)
+    expect(view).toContain("const label = running ? 'Thinking'")
+  })
+
+  it('paints the tool duration as ordinary grey', () => {
+    // 行尾耗时只是注脚：与工具文案、思考正文同一种灰，不单独加深。
+    expect(css).toMatch(/\.main-chat \.chat-turn-log-duration \{[^}]*color: var\(--color-fg-muted\)/)
   })
 
   it('keeps the status dock between the transcript and the composer', () => {

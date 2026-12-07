@@ -398,6 +398,34 @@
   color: var(--color-fg-ghost);
 }
 
+/* 这一轮的思考入口：和复制按钮、耗时同属脚注那一行，同样克制（灰字、无底色），
+   点开才把思考原文铺回这条回复下面。跑完的轮次因此不再单独占一行「已思考」。 */
+.main-chat .chat-message-thinking {
+  flex: none;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  padding: 0 4px;
+  color: var(--color-fg-muted);
+  font-family: var(--chat-font);
+  font-size: 11px;
+  line-height: 22px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 100ms ease-in-out;
+}
+
+.main-chat .chat-message-thinking:is(:hover, :focus-visible, [aria-expanded='true']) {
+  color: var(--color-fg-strong);
+}
+
+/* 展开着的时候脚注常显：思考原文铺在下面，收起它的那枚入口不能跟着指针离开就消失。 */
+.main-chat
+  .chat-message-assistant:has(.chat-message-thinking[aria-expanded='true'])
+  > .chat-message-footer {
+  opacity: 1;
+}
+
 @media (hover: none) {
   .main-chat .chat-message-footer .arco-btn {
     width: 32px;
@@ -405,7 +433,8 @@
   }
   /* 触摸屏没有悬停：按钮更大，两段文字跟着放大到与 32px 按钮同一行高 */
   .main-chat .chat-message-time,
-  .main-chat .chat-message-elapsed {
+  .main-chat .chat-message-elapsed,
+  .main-chat .chat-message-thinking {
     font-size: 11.5px;
     line-height: 32px;
   }
@@ -413,6 +442,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .main-chat .chat-message-footer .arco-btn { transition: none; }
+  .main-chat .chat-message-thinking { transition: none; }
   .main-chat .chat-message-footer { transition: none; }
 }
 
@@ -1273,9 +1303,10 @@ html .main-chat .chat-selection-bar {
   letter-spacing: 0;
 }
 
-/* 工具行行尾的耗时与上面的步数 / 耗时同属辅助层。 */
+/* 工具行行尾的耗时：和工具文案、思考正文同一种灰，不再单独加深——它只是行尾的
+   一个注脚，读者不该先注意到它。 */
 .main-chat .chat-turn-log-duration {
-  color: var(--chat-log-detail-fg);
+  color: var(--color-fg-muted);
 }
 
 /* 停靠区只是一块「这一轮在做什么」的连续区域：思考、计划、后台任务各占一段，
@@ -1756,19 +1787,6 @@ html .main-chat .chat-selection-bar {
   font-weight: 500;
 }
 
-.main-chat .chat-thinking-dot {
-  width: 5px;
-  height: 5px;
-  flex: 0 0 auto;
-  border-radius: 50%;
-  background: var(--color-fg-faint);
-}
-
-.main-chat .chat-thinking-dot[data-live] {
-  background: var(--color-teal);
-  animation: chat-thinking-breathe 1.9s ease-in-out infinite;
-}
-
 .main-chat .chat-thinking-summary {
   min-width: 0;
   flex: 1 1 auto;
@@ -1799,6 +1817,13 @@ html .main-chat .chat-selection-bar {
 .main-chat .chat-thinking-body {
   position: relative;
   padding-top: 0;
+}
+
+/* 从回复脚注展开的形态：标题行与「收起」都不需要（脚注那一行就是它的开关），
+   但阅读面完全一样——同一套行、同一个高度上限与块内滚动。 */
+.main-chat .chat-thinking[data-panel] {
+  padding-block: 2px 6px;
+  animation: chat-thinking-in 160ms ease-out both;
 }
 
 /* 思考原文不把对话顶走：内容超过对话区可用高度的一小半就在块内滚动。真实上限由
@@ -2490,7 +2515,6 @@ html .main-chat .chat-selection-bar {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .main-chat .chat-thinking-dot[data-live],
   .main-chat .chat-thinking-caret,
   .main-chat .chat-thinking[data-state='running'] .chat-thinking-head::before {
     animation: none;

@@ -4,39 +4,19 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as remote from './Remote.js';
 import { emptyData, findHost, readData, upsertHost, writeData, type SshHost } from './Hosts.js';
-import {
-  TailBuffer,
-  buildRemoteScript,
-  buildSshArgs,
-  createRemoteContext,
-  shellQuote,
-  type RemoteContext,
-} from './Remote.js';
+import { createRemoteContext, type RemoteContext } from './Remote.js';
 import { createPromptSection, renderPromptSection } from './Prompt.js';
-import { createTools, findMutatingHint, formatResult, formatSessionResult, type ToolDeps } from './Tools.js';
-import type { PluginToolDescriptor } from '@packages/mica-tools/PluginTool.js';
 import { createPanelHandler } from './Panel.js';
 import { PANEL_STATE_FILE } from './Panel.js';
 import { createNoopScope, normalizeScopeState, scopedHosts, type SshScope } from './Scope.js';
 import type { PluginPanelView } from '@packages/mica-plugin/index.js';
-
-// 参数单测不创建/改权限于运行实例共用的 ControlMaster 目录。
-vi.mock('node:fs', async (original) => {
-  const fs = await original<typeof import('node:fs')>();
-  const isSharedControl = (path: unknown) => /^\/tmp\/mica-ssh-(?:\d+|user)$/.test(String(path));
-  return {
-    ...fs,
-    mkdirSync: (...args: Parameters<typeof fs.mkdirSync>) => isSharedControl(args[0]) ? undefined : fs.mkdirSync(...args),
-    chmodSync: (...args: Parameters<typeof fs.chmodSync>) => { if (!isSharedControl(args[0])) fs.chmodSync(...args); },
-  };
-});
 
 let dir = '';
 let ctx: RemoteContext;
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'mica-ssh-'));
-  ctx = createRemoteContext({ dataDir: dir, tailLines: 5, persistSeconds: 60 });
+  ctx = createRemoteContext({ dataDir: dir });
 });
 
 afterEach(() => {
@@ -122,220 +102,6 @@ describe('主机清单', () => {
   });
 });
 
-describe('ssh 参数', () => {
-  it('没有指纹时首次接受并记录，有指纹后严格校验', () => {
-    const first = buildSshArgs(ctx, makeHost(), { control: true });
-    expect(first).toContain('StrictHostKeyChecking=accept-new');
-    const later = buildSshArgs(ctx, makeHost({ fingerprint: 'SHA256:abc' }), { control: true });
-    expect(later).toContain('StrictHostKeyChecking=yes');
-  });
-
-  it('known_hosts 用插件自己的那一份，且不隐藏全局文件', () => {
-    const args = buildSshArgs(ctx, makeHost(), { control: true });
-    expect(args.some((arg) => arg.endsWith('known_hosts'))).toBe(true);
-    expect(args).toContain('GlobalKnownHostsFile=/dev/null');
-    expect(args).toContain('HashKnownHosts=no');
-  });
-
-  it('连接复用只在一次性执行时开，持久会话不复用', () => {
-    expect(buildSshArgs(ctx, makeHost(), { control: true })).toContain('ControlMaster=auto');
-    expect(buildSshArgs(ctx, makeHost(), { control: false, pty: true })).toContain('ControlMaster=no');
-  });
-
-  it('`-tt` 排在目标主机之前，否则它会变成远端命令的一部分', () => {
-    const args = buildSshArgs(ctx, makeHost(), { control: false, pty: true });
-    expect(args.indexOf('-tt')).toBe(args.length - 2);
-    expect(args[args.length - 1]).toBe('root@10.0.0.1');
-  });
-
-  it('密码认证禁掉公钥，私钥认证带回 -i', () => {
-    const password = buildSshArgs(ctx, makeHost({ auth: 'password' }), { control: true });
-    expect(password).toContain('PubkeyAuthentication=no');
-    const key = buildSshArgs(ctx, makeHost(), { control: true });
-    expect(key).toContain('-i');
-    expect(key).toContain('IdentitiesOnly=yes');
-  });
-
-  it('端口出现在 -p 后面', () => {
-    const args = buildSshArgs(ctx, makeHost({ port: 2202 }), { control: true });
-    expect(args[args.indexOf('-p') + 1]).toBe('2202');
-  });
-});
-
-describe('远端脚本', () => {
-  it('cwd 失败就中止，而不是在当前目录里跑下去', () => {
-    const script = buildRemoteScript({ script: 'pwd', cwd: '/srv/app' });
-    expect(script).toContain("cd -- '/srv/app' || { echo");
-    expect(script).toContain('exit 97');
-  });
-
-  it('写了 remoteLog 才 tee 到远端，只读查询不留文件', () => {
-    expect(buildRemoteScript({ script: 'ls', remoteLog: '/tmp/mica.log' })).toContain('tee "$__mica_log"');
-    expect(buildRemoteScript({ script: 'ls' })).not.toContain('tee');
-  });
-
-  it('退出码是脚本的，不是 tee 的', () => {
-    expect(buildRemoteScript({ script: 'false' })).toContain('set -o pipefail');
-  });
-
-  it('单引号路径不会把脚本拼坏', () => {
-    expect(shellQuote("a'b")).toBe(`'a'\\''b'`);
-  });
-});
-
-describe('输出裁剪', () => {
-  it('只留最后 N 行，但报告总行数', () => {
-    const tail = new TailBuffer(3);
-    tail.push('1\n2\n3\n4\n5\n');
-    expect(tail.text()).toBe('3\n4\n5');
-    expect(tail.totalLines).toBe(5);
-    expect(tail.truncated).toBe(true);
-  });
-
-  it('没超上限时一行不少、也不算截断', () => {
-    const tail = new TailBuffer(10);
-    tail.push('a\nb\n');
-    expect(tail.text()).toBe('a\nb');
-    expect(tail.totalLines).toBe(2);
-    expect(tail.truncated).toBe(false);
-  });
-
-  it('末尾没有换行的半行也算一行', () => {
-    const tail = new TailBuffer(10);
-    tail.push('a\nb');
-    expect(tail.text()).toBe('a\nb');
-    expect(tail.totalLines).toBe(2);
-  });
-});
-
-describe('给模型的结果', () => {
-  it('成功时带退出码、耗时，超长时给出远端日志路径', () => {
-    const text = formatResult(makeHost(), {
-      exitCode: 0,
-      output: 'ok',
-      totalLines: 400,
-      truncated: true,
-      logPath: '/tmp/mica-ssh-1.log',
-      durationMs: 1200,
-      timedOut: false,
-      aborted: false,
-    });
-    expect(text).toContain('[test] exit=0');
-    expect(text).toContain('/tmp/mica-ssh-1.log');
-    expect(text).toContain('400 行');
-  });
-
-  it('超时说清「已经中断，久的用 ssh_session」', () => {
-    const text = formatResult(makeHost(), {
-      exitCode: null,
-      output: '',
-      totalLines: 0,
-      truncated: false,
-      logPath: null,
-      durationMs: 500,
-      timedOut: true,
-      aborted: false,
-      error: '超过 120s 没结束，已中断。更久的任务用 ssh_session',
-    });
-    expect(text).toContain('失败');
-    expect(text).toContain('ssh_session');
-  });
-
-  it('会话等待超时说明还能继续等', () => {
-    const text = formatSessionResult('test', { output: 'tick1', exitCode: null, timedOut: true }, Date.now(), 10);
-    expect(text).toContain('还在跑');
-    expect(text).toContain('wait');
-  });
-
-  it('会话断了要求重新 open', () => {
-    expect(formatSessionResult('test', { output: '', exitCode: null, timedOut: false, dead: true }, Date.now(), 10)).toContain('open');
-  });
-});
-
-describe('工具对只读机器的约束', () => {
-  /** 默认把这台机器放进本次会话：工具的行为由会话范围决定，与只读约束是两件事。 */
-  function toolsFor(host: SshHost, inSession = true) {
-    const dataFile = join(dir, 'data.json');
-    const data = emptyData();
-    data.hosts.push(host);
-    writeData(dataFile, data);
-    const registered = new Map<string, PluginToolDescriptor>();
-    const deps: ToolDeps = {
-      ctx,
-      dataFile,
-      scope: {
-        explicit: () => (inSession ? [host.id] : []),
-        set: () => {},
-      } as SshScope,
-      sessions: new (class {
-        list() {
-          return [];
-        }
-      })() as never,
-      register: (tool) => {
-        const descriptor = tool as PluginToolDescriptor;
-        registered.set(descriptor.name, descriptor);
-        return {
-          dispose: () => {
-            registered.delete(descriptor.name);
-          },
-        };
-      },
-    };
-    createTools(deps);
-    return registered;
-  }
-
-  it('只读机器上 ssh_run 直接拒绝，并且不跑任何命令', async () => {
-    const tools = toolsFor(makeHost({ readOnly: true }));
-    const result = await tools.get('ssh_run')!.execute({ host: 'test', script: 'echo hi' });
-    expect(String(result)).toContain('只读');
-    expect(String(result)).not.toContain('[test] exit');
-  });
-
-  it('ssh_read 在只读机器上照常可用', async () => {
-    const tools = toolsFor(makeHost({ readOnly: true }));
-    expect(tools.get('ssh_read')!.readOnly).toBe(true);
-    // 没网络时它会在连接阶段失败，但绝不会被前端的「只读主机」检查挡下来。
-    expect(tools.get('ssh_read')!.name).toBe('ssh_read');
-  });
-
-  it('ssh_read 拒掉明显的写命令，并指向 ssh_run', async () => {
-    const tools = toolsFor(makeHost());
-    const result = await tools.get('ssh_read')!.execute({ host: 'test', script: 'rm -rf /tmp/x' });
-    expect(String(result)).toContain('ssh_run');
-  });
-
-  it('不认识的别名给出可操作的提示', async () => {
-    const tools = toolsFor(makeHost());
-    const result = await tools.get('ssh_run')!.execute({ host: 'nope', script: 'echo hi' });
-    expect(String(result)).toContain('找不到服务器');
-    expect(String(result)).toContain('test');
-  });
-
-  it('没添加到本次会话的机器：拒绝执行，并指向面板里的勾选框', async () => {
-    const tools = toolsFor(makeHost(), false);
-    const result = await tools.get('ssh_run')!.execute({ host: 'test', script: 'echo hi' });
-    expect(String(result)).toContain('没有添加到本次会话');
-    expect(String(result)).toContain('添加到会话');
-    expect(String(result)).not.toContain('[test] exit');
-  });
-});
-
-describe('只读工具的命令护栏', () => {
-  it('挡掉明显的写操作', () => {
-    for (const script of ['rm -rf /srv', 'echo x > /etc/hosts', 'mkfs.ext4 /dev/sdb', 'systemctl restart api', 'kill -9 1', 'apt-get install -y nginx']) {
-      expect(findMutatingHint(script), script).not.toBeNull();
-    }
-  });
-
-  it('放行普通查询', () => {
-    for (const script of ['ps aux | head', 'df -h', 'tail -n 50 /var/log/app.log', 'grep -r "500" /var/log/nginx', 'systemctl status api', 'cat /etc/os-release']) {
-      expect(findMutatingHint(script), script).toBeNull();
-    }
-  });
-});
-
 describe('prompt 段落', () => {
   it('没有配置机器时不插入 SSH 提示词', () => {
     const dataFile = join(dir, 'data.json');
@@ -343,17 +109,14 @@ describe('prompt 段落', () => {
     expect(createPromptSection(dataFile, createNoopScope())()).toBe('');
   });
 
-  it('没配置机器时指向面板，不让模型自己 ssh', () => {
+  it('没配置机器时不注入 SSH 提示词', () => {
     const text = renderPromptSection([]);
-    expect(text).toContain('「SSH」');
-    expect(text).not.toContain('ssh_run');
+    expect(text).toBe('');
   });
 
-  it('配了机器但一台都没进本次会话时，让模型请用户去勾', () => {
-    const text = renderPromptSection([], 3);
-    expect(text).toContain('3 台服务器');
-    expect(text).toContain('添加到会话');
-    expect(text).not.toContain('`test` —');
+  it('配了机器但一台都没进本次会话时，不注入 SSH 提示词', () => {
+    const text = renderPromptSection([]);
+    expect(text).toBe('');
   });
 
   it('列机器时只说别名、账号与认证方式，不带口令', () => {
@@ -361,7 +124,7 @@ describe('prompt 段落', () => {
     expect(text).toContain('`test` — root@10.0.0.1:22');
     expect(text).toContain('测试机');
     expect(text).toContain('密码认证');
-    expect(text).toContain('本次会话可用的远程服务器');
+    expect(text).toContain('本次会话已连接的 SSH 服务器');
     expect(text).not.toContain('id_ed25519');
     expect(text).not.toMatch(/ssh_(run|read|session)|多行脚本|并发|超时|全文/);
   });
@@ -370,17 +133,6 @@ describe('prompt 段落', () => {
     expect(renderPromptSection([makeHost({ readOnly: true })])).toContain('只读');
   });
 
-  it('仅配置合法 shell-api 地址时注入接口用法，不泄露 URL 凭据', () => {
-    expect(renderPromptSection([])).not.toContain('shell-api');
-    const text = renderPromptSection([], 0, 'http://127.0.0.1:9100/');
-    expect(text).toContain('POST http://127.0.0.1:9100/shell/script');
-    expect(text).toContain('run_shell');
-    expect(text).toContain('远端状态可能未知');
-    for (const url of ['http://user:secret@example.com', 'http://example.com/?token=secret', 'http://example.com/token']) {
-      expect(renderPromptSection([], 0, url)).not.toContain('secret');
-      expect(renderPromptSection([], 0, url)).not.toContain('shell-api');
-    }
-  });
 });
 
 describe('配置面板', () => {
@@ -389,8 +141,6 @@ describe('配置面板', () => {
     const data = emptyData();
     data.hosts.push(makeHost(options.autoAdd ? { autoAdd: true } : {}));
     writeData(dataFile, data);
-    const closed: string[] = [];
-    const changes: number[] = [];
     let explicit: string[] | null = options.explicit ?? null;
     const scope: SshScope = {
       explicit: () => explicit,
@@ -402,10 +152,8 @@ describe('配置面板', () => {
       ctx,
       dataFile,
       scope,
-      closeSession: (id) => closed.push(id),
-      onHostsChange: () => changes.push(Date.now()),
     });
-    return { panel, dataFile, closed, changes, scope: () => explicit };
+    return { panel, dataFile, scope: () => explicit };
   }
 
   it('服务器是一张表：服务器（名称 + 地址）/ 状态 / 操作 / 两列勾选', async () => {
@@ -436,7 +184,6 @@ describe('配置面板', () => {
       ctx,
       dataFile,
       scope: createNoopScope(),
-      closeSession: () => {},
     });
     const view = (await panel.view({ role: 'default' })) as PluginPanelView;
     const form = view.sections?.find((entry) => entry.title === '添加');
@@ -512,7 +259,6 @@ describe('配置面板', () => {
           explicit = [...ids];
         },
       },
-      closeSession: () => {},
     });
     await panel.action({ action: 'toggle-session', key: 'prod', values: { check: 'true' } });
     expect(explicit).toEqual(['test', 'prod']);
@@ -533,7 +279,6 @@ describe('配置面板', () => {
           explicit = [...ids];
         },
       },
-      closeSession: () => {},
     });
     // 模拟连接失败，不访问任何真实网络；不该加进会话，也不该留下「已连接」。
     const result = await panel.action({
@@ -551,7 +296,7 @@ describe('配置面板', () => {
   it('一台机器都没有时表格不画，只留一句空态', async () => {
     const dataFile = join(dir, 'empty.json');
     writeData(dataFile, emptyData());
-    const panel = createPanelHandler({ ctx, dataFile, scope: createNoopScope(), closeSession: () => {} });
+    const panel = createPanelHandler({ ctx, dataFile, scope: createNoopScope() });
     const view = (await panel.view({ role: 'default' })) as PluginPanelView;
     expect(view.sections?.[0]?.table).toBeUndefined();
     expect(view.sections?.[0]?.empty).toContain('「添加」');
@@ -636,7 +381,7 @@ describe('会话范围决定模型能看到什么', () => {
     return { ctx, registered, panel: () => panelHandler };
   }
 
-  it('没有机器时不注册工具，加了一台就注册四个，删掉又全部注销', async () => {
+  it('插件始终不注册远程执行工具', async () => {
     const home = mkdtempSync(join(tmpdir(), 'mica-ssh-home-'));
     const dataFile = join(home, 'plugin-data', 'ssh', 'data.json');
     writeData(dataFile, emptyData());
@@ -652,15 +397,15 @@ describe('会话范围决定模型能看到什么', () => {
       action: (input: { action: string; key?: string; values?: Record<string, string> }) => Promise<unknown>;
     };
     writeData(dataFile, { ...emptyData(), hosts: [makeHost()] });
-    // 加机器走的是面板的「连接」（会连一次网）；这里直接确认同步入口认清单。
+    // 加机器只影响面板与提示词，不会注册工具。
     await handler.action({ action: 'toggle-auto', key: 'test', values: { check: 'true' } });
     expect(fake.registered).toEqual([]);
 
-    // 再起一个宿主，清单里已经有机器 → 工具在 setup 时就注册好了。
+    // 再起一个宿主，清单里已经有机器也不会注册工具。
     const second = fakeContext(home);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     setup(second.ctx as any);
-    expect(second.registered.sort()).toEqual(['ssh_hosts', 'ssh_read', 'ssh_run', 'ssh_session']);
+    expect(second.registered).toEqual([]);
 
     const secondHandler = second.panel() as unknown as {
       action: (input: { action: string; key?: string; values?: Record<string, string> }) => Promise<unknown>;

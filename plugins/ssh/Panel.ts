@@ -18,8 +18,7 @@ import { deletePassword, hasStoredPassword, storePassword } from './Secrets.js';
  * 配置面板：插件给数据、宿主画出来（`display: 'modal'`）。
  *
  * 两块：**服务器**（一张表：名称 / 地址 / 状态 / 操作 / 两列勾选）与**添加**（表单 + 一个
- * 「连接」按钮）。最近调用记录不在这里——那是 `audit.jsonl` 的事，面板上摊一份既占地方
- * 又没人会用它的逐行脚本。
+ * 「连接」按钮）。
  *
  * 「这台机器对模型可不可见」由表里的两列回答，没有另外的全局开关：
  * - 添加到会话：本次会话，存在会话快照（见 `Scope.ts`）；
@@ -238,9 +237,6 @@ export type PanelDeps = {
   dataFile: string;
   /** 本次会话允许模型碰的机器。 */
   scope: SshScope;
-  closeSession: (hostId: string) => void;
-  /** 清单变了（加/删机器、改自动添加）：宿主据此重新注册工具。 */
-  onHostsChange?: () => void;
 };
 
 export function createPanelHandler(deps: PanelDeps): PluginPanelHandler {
@@ -260,10 +256,9 @@ export function createPanelHandler(deps: PanelDeps): PluginPanelHandler {
     if (wanted) next.add(hostId);
     else next.delete(hostId);
     scope.set([...next]);
-    if (!wanted) deps.closeSession(hostId);
     return wanted
-      ? `已把 ${hostId} 添加到本次会话：下一轮起模型能看到它`
-      : `已从本次会话移除 ${hostId}：模型看不到它，也连不上`;
+      ? `已把 ${hostId} 添加到本次会话：下一轮提示词会告知模型它已连接`
+      : `已从本次会话移除 ${hostId}：模型不会再看到它`;
   };
 
   const toggleAutoHost = async (hostId: string, wanted: boolean): Promise<string> => {
@@ -274,8 +269,7 @@ export function createPanelHandler(deps: PanelDeps): PluginPanelHandler {
       if (!hosts.some((entry) => entry.id === hostId)) throw new Error(`没有叫 ${hostId} 的服务器`);
       return { data: { ...data, hosts }, result: undefined };
     });
-    // 显式清单尚未建立时，取消自动添加也立即撤销当前授权。
-    if (!wanted && scope.explicit() === null) deps.closeSession(hostId);
+    // 显式清单尚未建立时，取消自动添加也立即从当前提示范围移除。
     return wanted ? `${hostId}：以后新开的会话会自动带上它（当前会话不受影响）` : `${hostId}：新会话不再自动带上它`;
   };
 
@@ -429,14 +423,12 @@ export function createPanelHandler(deps: PanelDeps): PluginPanelHandler {
         return { data: { ...data, hosts: next }, result: target };
       });
       deletePassword(target, ctx.dataDir);
-      deps.closeSession(target);
       // 删掉的机器也要从本次会话里去掉，否则那份清单会留着一个指向不存在机器的 id。
       const explicit = scope.explicit();
       if (explicit?.includes(target)) scope.set(explicit.filter((id) => id !== target));
       const tests = { ...(current.tests ?? {}) };
       delete tests[target];
       saveState({ pendingDelete: undefined, editingId: undefined, draft: undefined, tests });
-      deps.onHostsChange?.();
       return panelReply('success', 'host_deleted', { message: `已删除 ${target}` });
     }
     if (action === 'connect') {
@@ -510,7 +502,6 @@ export function createPanelHandler(deps: PanelDeps): PluginPanelHandler {
       deletePassword(outcome.host.id, ctx.dataDir);
     }
 
-    deps.closeSession(outcome.host.id);
     saveState({ editingId: undefined, draft: undefined });
 
     const result = await testConnection(ctx, outcome.host);
@@ -534,7 +525,6 @@ export function createPanelHandler(deps: PanelDeps): PluginPanelHandler {
         },
       },
     });
-    deps.onHostsChange?.();
     if (!result.ok) throw Object.assign(new Error(result.message), { code: 'connection_failed' });
 
     // 新机器第一次连上就顺手加进本次会话：用户刚填完地址、点了连接，意图很清楚。

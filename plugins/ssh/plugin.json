@@ -1,52 +1,15 @@
 {
   "id": "ssh",
   "name": "SSH",
-  "description": "操作远端服务器：主机清单、指纹固定、批量只读查询与持久 shell 会话",
+  "description": "管理远端服务器清单，并把用户手动添加到会话的机器告知模型",
   "version": "0.1.0",
   "icon": "server",
   "main": "index.ts",
   "priority": 40,
-  "requires": ["tools", "prompt", "sessionState", "settings", "desktop"],
+  "requires": ["prompt", "sessionState", "desktop"],
   "mica": {
     "apiVersion": 1
   },
-  "settings": [
-    {
-      "key": "defaultTimeoutSec",
-      "label": "命令默认超时（秒）",
-      "type": "number",
-      "step": 10,
-      "unit": "秒",
-      "default": "120",
-      "hint": "一次性脚本的上限；构建、安装这类更久的活交给 ssh_session"
-    },
-    {
-      "key": "tailLines",
-      "label": "默认回传行数",
-      "type": "number",
-      "step": 50,
-      "unit": "行",
-      "default": "300",
-      "hint": "超出部分留在远端 /tmp 的日志里，模型可以再去 grep"
-    },
-    {
-      "key": "controlPersistSec",
-      "label": "连接复用保持（秒）",
-      "type": "number",
-      "step": 60,
-      "unit": "秒",
-      "default": "600",
-      "hint": "同一台机器的连续命令复用一条连接；调小会在空闲后断开重连"
-    },
-    {
-      "key": "shellApiUrl",
-      "label": "shell-api 地址",
-      "type": "text",
-      "format": "url",
-      "placeholder": "http://127.0.0.1:9100",
-      "hint": "可选：仅填 HTTP(S) 地址（不含路径或凭据），配置后注入 prompt；服务端默认无认证，请勿直接暴露公网"
-    }
-  ],
   "status": [
     { "key": "hostsSummary", "label": "服务器", "type": "text" }
   ],

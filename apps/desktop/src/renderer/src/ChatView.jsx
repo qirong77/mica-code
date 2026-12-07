@@ -2273,7 +2273,7 @@ export function finishedStreamMessage(message, finishedAt, recorded = true) {
   return { ...message, done: true, ...(recorded && !archived ? { finishedAt } : {}) }
 }
 
-function MessageFooter({ text, at, kind = 'user', turnDurationMs }) {
+function MessageFooter({ text, at, kind = 'user', turnDurationMs, thinking }) {
   const [copied, copy] = useCopied()
   const time = messageTimeLabel(at, kind)
   const elapsed = turnElapsedLabel(turnDurationMs)
@@ -2292,6 +2292,19 @@ function MessageFooter({ text, at, kind = 'user', turnDurationMs }) {
       >
         {copied ? <IconCheck size={15} /> : <IconCopy size={15} />}
       </ArcoAction>
+      {/* 这一轮的思考入口：跑完的轮次不再在回复流里挂一行「已思考」，而是和复制 / 耗时
+          并排放在脚注里，点开才把原文铺回这条回复下面。 */}
+      {thinking ? (
+        <button
+          type="button"
+          className={`chat-message-thinking${thinking.open ? ' is-open' : ''}`}
+          aria-expanded={thinking.open}
+          title={thinking.title}
+          onClick={thinking.onToggle}
+        >
+          {thinking.label}
+        </button>
+      ) : null}
       {/* 耗时常显，位置固定在操作按钮与时间之间。 */}
       {elapsed ? <span className="chat-message-elapsed">{elapsed}</span> : null}
       {time ? (
@@ -2657,19 +2670,21 @@ function useThinkingNow(active) {
  * 回复流里的思考块。
  *
  * 它和模型回复共用一条消息的骨架（左侧标记 + 正文列），但内容是可收起的思考原文：
- * 最新一轮默认展开、跟着流式增长；旧轮次收成一行「已思考 · 12s」，点开才铺原文。
- * 底栏因此不再承担思考，计划和后台任务可以贴着输入框固定住。
+ * 最新一轮默认展开、跟着流式增长。跑完的轮次不再占位置——入口收进该轮回复的脚注
+ * （复制 / 耗时那一行），从那里点开才用 `panel` 形态把原文铺回回复下面。
  */
 function ThinkingBlock({
   round,
   latest = false,
   running = false,
   interrupted = false,
+  panel = false,
+  collapsed = false,
   viewportHeight = 0,
   onOpenActivity
 }) {
   const [manualOpen, setManualOpen] = useState(null)
-  const open = manualOpen ?? latest
+  const open = panel || (manualOpen ?? (collapsed ? false : latest))
   const now = useThinkingNow(running)
   // 拖动的高度只属于这一轮：换个轮次（或换会话）就回到自动值。存成全局值会让
   // 某一次拉高之后，每一轮的短思考都跟着留一大片空白。
@@ -2688,7 +2703,8 @@ function ThinkingBlock({
   // 回复流里的思考块不像日志那样报步数：只留「多久」，步数与工具次数都退到脚注。
   const meta = head?.elapsedMs > 0 ? formatLogElapsed(head.elapsedMs) : ''
   const state = running ? 'running' : interrupted && latest ? 'interrupted' : 'done'
-  const label = running ? '思考中' : state === 'interrupted' ? '思考已中断' : '已思考'
+  // 标题只留英文一个词：中文长标签在这块里比正文还显眼，读者先看到的是状态而不是想法。
+  const label = running ? 'Thinking' : state === 'interrupted' ? 'Thinking stopped' : 'Thought'
   useLayoutEffect(() => {
     stickToBottomRef.current = running
   }, [round.key, running])
@@ -2729,16 +2745,23 @@ function ThinkingBlock({
   if (!hasActivity && !running) return null
 
   return (
-    <div className="chat-thinking" data-state={state} aria-label="思考过程">
+    <div
+      className="chat-thinking"
+      data-state={state}
+      data-panel={panel || undefined}
+      aria-label="思考过程"
+    >
       <div className="chat-thinking-main">
-        <div className="chat-thinking-head">
-          <span className="chat-thinking-dot" data-live={running || undefined} aria-hidden="true" />
-          <span className="chat-thinking-label">{label}</span>
-          {!open && latest && head?.doing && (
-            <span className="chat-thinking-summary">{head.doing}</span>
-          )}
-          {meta && <span className="chat-thinking-meta">{meta}</span>}
-        </div>
+        {/* 从脚注展开的形态不再重复一遍标题行：那一行已经把「看的是哪一轮的思考」说完了。 */}
+        {panel ? null : (
+          <div className="chat-thinking-head">
+            <span className="chat-thinking-label">{label}</span>
+            {!open && latest && head?.doing && (
+              <span className="chat-thinking-summary">{head.doing}</span>
+            )}
+            {meta && <span className="chat-thinking-meta">{meta}</span>}
+          </div>
+        )}
         <Collapse open={open}>
           <div
             ref={scrollRef}
@@ -2768,34 +2791,37 @@ function ThinkingBlock({
             </div>
           </div>
         </Collapse>
-        {/* 收起 / 展开放在块底部：正文再长，操作也落在读完的位置。 */}
-        <div className={`chat-thinking-footer${open ? '' : ' is-collapsed'}`}>
-          {open && (
-            <div
-              className="chat-thinking-resize"
-              role="separator"
-              aria-label="调整思考区域高度"
-              aria-orientation="horizontal"
-              title="拖动调整高度，双击恢复自动高度"
-              onPointerDown={startResize}
-              onDoubleClick={resetHeight}
-            />
-          )}
-          <button
-            type="button"
-            className="chat-thinking-collapse"
-            aria-expanded={open}
-            aria-label={open ? '收起思考' : '展开思考'}
-            onClick={() => setManualOpen(!open)}
-          >
-            {open ? '收起' : '展开'}
-            <IconChevronDown
-              size={11}
-              aria-hidden="true"
-              className={`chat-thinking-chevron${open ? ' is-open' : ''}`}
-            />
-          </button>
-        </div>
+        {/* 收起 / 展开放在块底部：正文再长，操作也落在读完的位置。展开的 panel 由脚注收起，
+            所以只有它自己的高度手柄，没有第二条「收起」。 */}
+        {panel ? null : (
+          <div className={`chat-thinking-footer${open ? '' : ' is-collapsed'}`}>
+            {open && (
+              <div
+                className="chat-thinking-resize"
+                role="separator"
+                aria-label="调整思考区域高度"
+                aria-orientation="horizontal"
+                title="拖动调整高度，双击恢复自动高度"
+                onPointerDown={startResize}
+                onDoubleClick={resetHeight}
+              />
+            )}
+            <button
+              type="button"
+              className="chat-thinking-collapse"
+              aria-expanded={open}
+              aria-label={open ? '收起思考' : '展开思考'}
+              onClick={() => setManualOpen(!open)}
+            >
+              {open ? '收起' : '展开'}
+              <IconChevronDown
+                size={11}
+                aria-hidden="true"
+                className={`chat-thinking-chevron${open ? ' is-open' : ''}`}
+              />
+            </button>
+          </div>
+        )}
       </div>
     </div>
   )
@@ -3158,7 +3184,10 @@ export function MessageRowView({
   onEditStart,
   onEditChange,
   onEditCancel,
-  onEditSubmit
+  onEditSubmit,
+  thinkingLabel,
+  thinkingOpen = false,
+  onToggleThinking
 }) {
   if (message.kind === 'command') {
     return <CommandRow message={message} onCommandAction={onCommandAction} />
@@ -3330,6 +3359,16 @@ export function MessageRowView({
           at={message.finishedAt}
           kind="assistant"
           turnDurationMs={message.turnDurationMs}
+          thinking={
+            thinkingLabel
+              ? {
+                  label: thinkingLabel,
+                  open: thinkingOpen,
+                  title: thinkingOpen ? '收起思考原文' : '展开思考原文',
+                  onToggle: () => onToggleThinking?.(message.turnId ?? '')
+                }
+              : null
+          }
         />
       )}
     </div>
@@ -3344,6 +3383,9 @@ const MessageRow = memo(MessageRowView, (previous, next) => {
   return (
     previous.message === next.message &&
     previous.edit === next.edit &&
+    previous.thinkingLabel === next.thinkingLabel &&
+    previous.thinkingOpen === next.thinkingOpen &&
+    previous.onToggleThinking === next.onToggleThinking &&
     previous.onOpenFile === next.onOpenFile &&
     previous.onCommandAction === next.onCommandAction &&
     previous.latestReply === next.latestReply &&
@@ -3999,9 +4041,11 @@ export function ChatView({
   node,
   remoteSource = null,
   parentSessionId = null,
+  externalRunning = false,
   takeInitialPreview,
   onForegroundReady,
   leaseActive = false,
+  onRefreshSessions,
   cwd,
   workspaceActions,
   visible,
@@ -4131,6 +4175,11 @@ export function ChatView({
   // 事件流本来就会广播到这里。外部轮次只读跟随，不借用本节点的队列或中止入口。
   const [remoteRunning, setRemoteRunning] = useState(false)
   const remoteRunningRef = useLatest(remoteRunning)
+  // 会话列表给出的同一个事实（见 `session-state.js`）：本地模式是宿主按本机租约算的，
+  // 云模式是服务端按租约给的 `running`。派生会话（子代理）跑在独立进程里，宿主这段
+  // 判断在云模式下永远是 false，只有这条能把它照出来。
+  const externalRunningRef = useLatest(Boolean(externalRunning))
+  const refreshSessionsRef = useLatest(onRefreshSessions)
   const [externalFrame, setExternalFrame] = useState(null)
   const [followDisconnected, setFollowDisconnected] = useState(false)
   // 焦点回到输入框、且这一轮没在跑：告诉常驻 host「人回来了」。自动压缩据此在用户还没
@@ -4161,6 +4210,8 @@ export function ChatView({
   const [taskDetail, setTaskDetail] = useState(null)
   // 点开的回合日志详情（单槽位）：存消息 id 而不是快照，行还在流式更新时弹窗跟着刷新。
   const [activityDetailId, setActivityDetailId] = useState(null)
+  // 从回复脚注展开的思考原文（单槽位，存轮次键）：一次只铺开一轮，换一轮就收起上一轮。
+  const [openThinkingKey, setOpenThinkingKey] = useState(null)
   // 输入框右侧齿轮点开的「会话设置」弹窗。存当前分类（能力 / 插件），
   // null 表示关闭；三块开关都落在会话快照，不落到应用设置。
   const [settingsSection, setSettingsSection] = useState(null)
@@ -4674,6 +4725,10 @@ export function ChatView({
   // 回合日志的点开动作也必须是引用稳定的：TurnLogItem 是 memo 的，闭包一变，
   // 已经跑完的行就会跟着 250ms 计时器重渲染。
   const openActivityDetail = useCallback((message) => setActivityDetailId(message?.id ?? null), [])
+  const toggleThinking = useCallback(
+    (key) => setOpenThinkingKey((current) => (current === key ? null : key)),
+    []
+  )
 
   // 路径菜单里的「在 Finder 中打开」：目录交给 Finder 打开、文件在文件管理器里定位。
   // 路径可能来自另一台机器（页面连的是远程运行时），失败必须提示而不是静默。
@@ -5792,7 +5847,11 @@ export function ChatView({
         setStopping(false)
         setPhase('idle')
       }
-      remoteRunningRef.current = Boolean(state?.remoteRunning)
+      // 宿主只能报本机的租约；云模式下的派生会话跑在别的进程里、写的是云端，
+      // 那条事实由会话列表（`externalRunning`）带进来。
+      remoteRunningRef.current =
+        Boolean(state?.remoteRunning) ||
+        (Boolean(externalRunningRef.current) && !state?.running)
       setRemoteRunning(remoteRunningRef.current)
       setExternalFrame(null)
       setFollowDisconnected(false)
@@ -5805,9 +5864,10 @@ export function ChatView({
       // 中途附着上来的页面同样要看到那道还没答的选择题（它不进事件缓冲）。
       if (liveStateVersion.ask === liveStateVersionRef.current.ask)
         setPendingAsk(state?.ask || null)
-      if (state.remoteRunning && !pendingEventsRef.current.length && !pendingExitRef.current) {
+      if (remoteRunningRef.current && !pendingEventsRef.current.length && !pendingExitRef.current) {
         // The local replay and task controls belong to a previous writer. Keep the
-        // archived rows (including its current checkpoint) as the observer's base.
+        // archived rows (including its current checkpoint) as the observer's base —
+        // cloud sessions carry the running turn's active thinking as one such row.
         setBackgroundTasks([])
         setSubagentTasks([])
         setWaitTasks([])
@@ -6023,6 +6083,7 @@ export function ChatView({
   }, [
     appendNotice,
     applyEventRef,
+    externalRunningRef,
     finishPendingTools,
     inputRef,
     nodeId,
@@ -6039,6 +6100,31 @@ export function ChatView({
   useEffect(() => {
     if (pageVisible) chatResyncRef.current?.resume()
   }, [pageVisible])
+
+  // 会话列表里的「正在跑」变了：派生会话的轮次事件永远到不了这里，这条事实就是它
+  // 在界面里的运行状态。开始跑就转成只读跟随（状态行的转圈与进度刷新都由它驱动），
+  // 跑完了再读一次存档收尾。
+  useEffect(() => {
+    if (!externalRunning) {
+      if (remoteRunningRef.current) chatResyncRef.current?.request()
+      return
+    }
+    if (runningRef.current || remoteRunningRef.current) return
+    remoteRunningRef.current = true
+    setRemoteRunning(true)
+    // 初次装载正在读的那一份已经会按 externalRunningRef 判断，不必再排一次。
+    if (!restoringRef.current) chatResyncRef.current?.request()
+  }, [externalRunning])
+
+  // 跟随的写入者收尾了：让会话列表立刻重读一次，别等下一拍 10 秒轮询——那段时间里
+  // 状态行会一直说「正在跟随」，用户看不出它已经跑完。
+  const lastListRefreshRef = useRef(0)
+  const requestListRefresh = useCallback(() => {
+    const now = Date.now()
+    if (now - lastListRefreshRef.current < 3000) return
+    lastListRefreshRef.current = now
+    refreshSessionsRef.current?.()
+  }, [refreshSessionsRef])
 
   // A turn can begin elsewhere after this tab's initial restore. The existing session
   // index already probes leases; don't start another polling loop in every idle tab.
@@ -6094,7 +6180,10 @@ export function ChatView({
         })
       },
       failed: () => setFollowDisconnected(true),
-      ended: () => chatResyncRef.current?.request()
+      ended: () => {
+        chatResyncRef.current?.request()
+        requestListRefresh()
+      }
     })
   }, [
     remoteRunning,
@@ -6102,6 +6191,7 @@ export function ChatView({
     boundId,
     nodeId,
     nodeIdRef,
+    requestListRefresh,
     runningRef,
     remoteRunningRef,
     visibleRef,
@@ -7348,8 +7438,9 @@ export function ChatView({
     promptMessagesRef.current = timelineUserMessages(transcriptMessages, promptMessagesRef.current)
     return promptMessagesRef.current
   }, [transcriptMessages])
-  // 思考块跟着回复流走：每一轮只留一个可收起的块，最新一轮默认展开，旧轮次收成
-  // 一行「已思考」。这样思考有上下文位置，底栏只负责计划和后台任务。
+  // 思考跟着回复流走：还在跑的那一轮在回复流里挂一个可收起的块，跑完就收进该轮回复
+  // 的脚注（入口「Thought」，点开才铺原文）。这样思考有上下文位置，底栏只负责计划
+  // 和后台任务。
   const activityRounds = useMemo(
     () => groupActivityRounds(displayMessages),
     [displayMessages]
@@ -7914,7 +8005,13 @@ export function ChatView({
         ) : remoteRunning ? (
           <>
             <IconLoader2 size={11} className="animate-spin" />
-            <span title="本页只读。发送、停止或回答提问请在执行这轮的窗口操作。">
+            <span
+              title={
+                nestedSession
+                  ? '这是派生会话（子代理）：进度按它自己保存的记录刷新，要继续请在父会话里说。'
+                  : '本页只读。发送、停止或回答提问请在执行这轮的窗口操作。'
+              }
+            >
               {followDisconnected
                 ? '进度连接中断，正在重试'
                 : observed?.waiting
@@ -7923,7 +8020,9 @@ export function ChatView({
                     ? '正在实时跟随其他进程'
                     : window.mica.shareView
                       ? '正在其他进程运行'
-                      : '正在跟随其他进程的已保存进度'}{' '}
+                      : nestedSession
+                        ? '子代理正在运行'
+                        : '正在跟随其他进程的已保存进度'}{' '}
               · 只读
             </span>
           </>
@@ -8002,10 +8101,13 @@ export function ChatView({
     const lastReply = transcriptMessages.findLast(
       (item) => item.role === 'assistant' && item.kind === 'message'
     )
-    const messageRow = (message) => (
+    const messageRow = (message, thinkingLabel) => (
       <MessageRow
         key={message.id}
         message={message}
+        thinkingLabel={thinkingLabel}
+        thinkingOpen={thinkingLabel != null && openThinkingKey === (message.turnId ?? '')}
+        onToggleThinking={toggleThinking}
         onOpenFile={transcriptOpenFile}
         onCommandAction={handleCommandAction}
         edit={
@@ -8030,44 +8132,63 @@ export function ChatView({
     // 思考块只挂在有思考的轮次上，位置在该轮**最后一条**可见消息之后：模型出了
     // 正文时先读回复，过程收在回复下面；这一轮还没有回复时（正在想、或者中断在
     // 半路）它就是最后一行，跟着回复流一起滚。
+    //
+    // 只有**还在跑**的那一轮占位置：跑完的轮次把入口收进该轮回复的脚注（复制 / 耗时
+    // 那一行），点开才把原文铺回回复下面——结束的一轮不再在对话里挂着一行「已思考」。
     const thinkingRounds = new Map()
     for (const round of activityRounds) {
       if (round.messages.some((message) => message.kind === 'reasoning')) {
         thinkingRounds.set(round.key, round)
       }
     }
+    const liveThinkingKey = thinkingRunning ? (latestThinkingRound?.key ?? null) : null
     const thinkingAnchors = thinkingBlockAnchors(transcriptMessages)
-    const renderThinking = (round) => (
+    const renderThinking = (round, { panel = false, collapsed = false } = {}) => (
       <ThinkingBlock
         key={`thinking:${round.key}`}
         round={round}
+        panel={panel}
+        collapsed={collapsed}
         latest={round.key === latestThinkingRound?.key}
-        running={thinkingRunning && round.key === latestThinkingRound?.key}
+        running={liveThinkingKey === round.key}
         interrupted={todoInterrupted}
         viewportHeight={transcriptViewportHeight}
         onOpenActivity={openActivityDetail}
       />
     )
+    // 脚注里的入口只挂在**这一轮回复的最后一段**上：前面几段的脚注本来就被 CSS 隐掉了，
+    // 挂上去也点不到。跑完的轮次才有入口，正在跑的那一轮由回复流里的思考块承担。
+    const thinkingEntryLabel = (message) => {
+      if (message.kind !== 'message' || message.role !== 'assistant') return undefined
+      const turnKey = message.turnId ?? ''
+      const round = thinkingRounds.get(turnKey)
+      if (!round || round.key === liveThinkingKey) return undefined
+      return thinkingAnchors.get(turnKey) === message ? 'Thought' : undefined
+    }
     const rows = []
     const inserted = new Set()
     for (const message of transcriptMessages) {
-      rows.push(messageRow(message))
+      const entryLabel = thinkingEntryLabel(message)
+      rows.push(messageRow(message, entryLabel))
       const turnKey = message.turnId ?? ''
-      if (
-        thinkingAnchors.get(turnKey) === message &&
-        thinkingRounds.has(turnKey) &&
-        !inserted.has(turnKey)
-      ) {
-        rows.push(renderThinking(thinkingRounds.get(turnKey)))
-        inserted.add(turnKey)
-      }
+      const round = thinkingRounds.get(turnKey)
+      if (!round || thinkingAnchors.get(turnKey) !== message || inserted.has(turnKey)) continue
+      inserted.add(turnKey)
+      if (round.key === liveThinkingKey) rows.push(renderThinking(round))
+      else if (openThinkingKey === round.key) rows.push(renderThinking(round, { panel: true }))
+      // 落点不是一段回复（notice / 用户消息）时没有脚注可挂：这一轮的思考只能由块自己
+      // 承担，收成一行等读者点开，别让它连入口都没有。
+      else if (entryLabel == null) rows.push(renderThinking(round, { collapsed: true }))
     }
     if (
       latestThinkingRound &&
       thinkingRounds.has(latestThinkingRound.key) &&
       !inserted.has(latestThinkingRound.key)
     ) {
-      rows.push(renderThinking(thinkingRounds.get(latestThinkingRound.key)))
+      // 还没有回复落点的轮次（正在想 / 中断在半路 / 只有工具没有正文）：它还是回复流
+      // 的最后一行，否则这一轮的思考在界面上就没有任何入口。
+      const round = thinkingRounds.get(latestThinkingRound.key)
+      rows.push(renderThinking(round, { collapsed: round.key !== liveThinkingKey }))
     }
     return rows
   }, [
@@ -8075,6 +8196,8 @@ export function ChatView({
     activityRounds,
     latestThinkingRound,
     thinkingRunning,
+    openThinkingKey,
+    toggleThinking,
     todoInterrupted,
     openActivityDetail,
     transcriptOpenFile,

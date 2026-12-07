@@ -23,6 +23,7 @@ mica-server 只有 `serverUrl` 与 `machineName`，不配置 token。设备登�
 ## 会话存储与租约
 
 - 会话读写经 `mica-session` 的 store，不绕过 adapter 操作数据库。云端正文写入要求租约和 `expectedRevision`；冲突返回 409，不覆盖、不合并。
+- 会话一旦存在真实 conversation message，`cwd` 视为执行目录绑定，不允许再修改；云端在 Session Service 事务边界拒绝，CLI/app-server 的本地与 `chdirOnly` 快路径也拒绝。需要换机器或目录时新建 session。
 - 云端客户端的 Session Service 请求默认带 `X-Mica-Wire: 1`：用固定 `MICA` XOR 做传输遮掩，大正文按收益使用 gzip；服务端还原后才写入明文 SQLite/对象目录。它只防止传输内容被直接读懂，不是密码学加密。checkpoint 在客户端已有完整快照时使用 `?ack=revision` 只回版本号，避免压缩/普通保存后把整份详情再传回；无该参数的接口继续返回完整详情。
 - 列表读元数据投影，不扫描会话快照。垃圾占位须同时满足：默认占位标题、无对话、无 usage；`turnState === 'running'` 永不隐藏或删除。
 - 本地 SQLite 的 turn lease 记录写者；同 PID 的另一句柄也不能冒充写者。本地删除时若已有写者，返回 false，不删除他人的租约或会话。运行中展示是有界的派生投影，只展示回复尾部、思考与工具状态；读端核对租约与存档 revision，释放时清除。

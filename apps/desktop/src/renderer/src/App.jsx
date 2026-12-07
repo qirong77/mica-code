@@ -130,7 +130,7 @@ import {
  * 聚焦时轮询；内容没变时 `applySessions` 会直接跳过，不会引起重渲染。回到窗口时
  * 另有 focus / visibilitychange 立即补一次。
  */
-const SESSION_POLL_MS = 10000
+const SESSION_POLL_MS = 60_000
 
 /**
  * 顶栏 Git 徽标的取数节奏（只有非文件视图会走到这条路上）。
@@ -772,8 +772,7 @@ export default function App({ takeInitialPreview } = {}) {
   const [branchPickerOpen, setBranchPickerOpen] = useState(false)
   const [cwdModalOpen, setCwdModalOpen] = useState(false)
   const [cwdValid, setCwdValid] = useState(true)
-  // 切目录的进行中/失败状态只服务于选择框：失败时窗口不关，就地显示原因。
-  const [cwdSwitching, setCwdSwitching] = useState(false)
+  // 切目录的失败状态只服务于选择框：失败时窗口不关，就地显示原因。
   const [cwdSwitchError, setCwdSwitchError] = useState('')
   useEffect(() => {
     if (!isMobile) setSessionsOpen(false)
@@ -819,6 +818,18 @@ export default function App({ takeInitialPreview } = {}) {
   const [machineView, setMachineView] = useState({ id: null, machines: [] })
   const leasedSessionIds = useMemo(
     () => new Set(sessions.filter((s) => s.remoteRunning).map((s) => s.id)),
+    [sessions]
+  )
+  // 每个对话节点按 sessionId 找它的会话行（归属、父会话、跨进程运行状态）。
+  const sessionRowsById = useMemo(
+    () => new Map(sessions.map((row) => [row.id, row])),
+    [sessions]
+  )
+  // 正被派发进程跑着的派生会话（子代理）。它们的轮次事件永远到不了这个运行时，
+  // 列表里这份 `running` 就是界面能拿到的唯一运行事实（与侧栏呼吸灯同源）。
+  const derivedRunningSessionIds = useMemo(
+    () =>
+      new Set(sessions.filter((row) => row.parentSessionId && row.remoteRunning).map((row) => row.id)),
     [sessions]
   )
   const [acknowledgedInterruptions, setAcknowledgedInterruptions] = useState({})
@@ -2572,14 +2583,13 @@ export default function App({ takeInitialPreview } = {}) {
       const id = activeRef.current
       if (!dir || !id) return false
       const node = nodesRef.current.find((item) => item.id === id)
-      setCwdSwitching(true)
+      const session = node?.sessionId && sessionsRef.current.find((item) => item.id === node.sessionId)
+      if (session?.hasConversation) {
+        setCwdSwitchError('已有对话的执行目录不可修改；请新建会话')
+        return false
+      }
       setCwdSwitchError('')
       try {
-        const check = await window.mica.chat.checkCwd(dir)
-        if (!check?.exists) {
-          setCwdSwitchError('目录不存在，请重新选择')
-          return false
-        }
         // 运行中的宿主自己改 cwd 并落盘（页面直接写文件会被它下一次保存覆盖），
         // 所以这一步的结果必须看，不能吞。
         const result = await window.mica.chat.setCwd({
@@ -2591,23 +2601,25 @@ export default function App({ takeInitialPreview } = {}) {
           setCwdSwitchError(result?.error || '切换项目目录失败')
           return false
         }
-        setUiState('chatDefaultCwd', dir)
+        const nextCwd = result.cwd || dir
         setNodes((items) =>
           items.map((item) =>
-            item.id === id && item.type === 'terminal' && item.cwd !== dir
-              ? { ...item, cwd: dir, sessionId: item.sessionId }
+            item.id === id && item.type === 'terminal' && item.cwd !== nextCwd
+              ? { ...item, cwd: nextCwd, sessionId: item.sessionId }
               : item
           )
         )
         setCwdValid(true)
-        refreshGit({ cwd: dir })
-        showToast(`已切换到 ${dir}`)
+        // 选择器先关、目录先显示；默认目录与 git 徽标晚一拍再刷，不挡这一帧。
+        window.setTimeout(() => {
+          setUiState('chatDefaultCwd', nextCwd)
+          refreshGit({ cwd: nextCwd })
+        }, 0)
+        showToast(`已切换到 ${nextCwd}`)
         return true
       } catch (error) {
         setCwdSwitchError(error instanceof Error ? error.message : String(error))
         return false
-      } finally {
-        setCwdSwitching(false)
       }
     },
     [activeRef, refreshGit, showToast]
@@ -3408,17 +3420,17 @@ export default function App({ takeInitialPreview } = {}) {
                 node={node}
                 // 会话归属：宿主已经把「别的机器创建的会话」投影成 remoteSource。
                 // 输入区据此显示「本机 / 其他机器」，并在他机会话里只读。
-                remoteSource={
-                  sessions.find((item) => item.id === node.sessionId)?.remoteSource ?? null
-                }
+                remoteSource={sessionRowsById.get(node.sessionId)?.remoteSource ?? null}
                 // 派生会话（挂在父会话下面、侧栏标 subagent 的那些）在对话视图里只读：
                 // 它的消息由派发它的子进程写，界面这边发出去也没有人读。
-                parentSessionId={
-                  sessions.find((item) => item.id === node.sessionId)?.parentSessionId ?? null
-                }
+                parentSessionId={sessionRowsById.get(node.sessionId)?.parentSessionId ?? null}
+                // 派发进程此刻正在写这条派生会话：界面据此把它画成「别的写入者在跑」，
+                // 走与另一个进程持有租约时同一套只读跟随（见 chat-follow）。
+                externalRunning={derivedRunningSessionIds.has(node.sessionId)}
                 takeInitialPreview={takeInitialPreview}
                 onForegroundReady={allowBackgroundReads}
                 leaseActive={leasedSessionIds.has(node.sessionId)}
+                onRefreshSessions={refreshSessions}
                 cwd={terminalCwd(node.id)}
                 workspaceActions={
                   contextInComposer &&
@@ -3633,7 +3645,6 @@ export default function App({ takeInitialPreview } = {}) {
         <CwdModal
           cwd={terminalCwd(activeId) || git.cwd || ''}
           invalid={!cwdValid}
-          busy={cwdSwitching}
           error={cwdSwitchError || workspacesError}
           recent={recentCwds}
           workspaces={workspaces}
@@ -3644,11 +3655,7 @@ export default function App({ takeInitialPreview } = {}) {
           onApplyWorkspace={applyWorkspace}
           onInsertPrompt={insertWorkspacePrompt}
           onSaveWorkspace={saveWorkspaceEntry}
-          onApply={async (dir) => {
-            // 成功才收起：失败时用户就在这个面板里看到原因并直接改路径，
-            // 否则「点了应用、面板关掉、目录没变」没有任何线索。
-            if (await changeChatCwd(dir)) closeCwdPicker()
-          }}
+          onApply={changeChatCwd}
         />
       )}
       {/* 设置 / 插件：盖住整个窗口的一层。留一条顶部拖动条，否则整页打开后窗口没法拖

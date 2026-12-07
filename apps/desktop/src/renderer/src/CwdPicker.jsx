@@ -52,6 +52,10 @@ export function CwdPicker({
   const [highlight, setHighlight] = useState(0)
   const [pickerOpen, setPickerOpen] = useState(false)
   const [editing, setEditing] = useState(null)
+  // 一次切换只等宿主落盘（云端的 cwd 是元数据 PATCH，不搬正文）。
+  // 放在选择器内部，避免为「校验中」让整个 App 重渲染一遍。
+  const [pending, setPending] = useState(false)
+  const disabled = busy || pending
   const inputRef = useRef(null)
   const selectedRef = useRef(null)
   const listId = useId()
@@ -105,15 +109,27 @@ export function CwdPicker({
   }, [activeIndex, activeKey])
   const currentDir = normalizeCwd(cwd)
   const currentWorkspace = findActiveWorkspace(workspaces, cwd)
-  const apply = (path) => {
-    if (!busy) onApply(path)
-  }
-  const applyWorkspace = (workspace) => {
-    if (busy || !onApplyWorkspace) return
-    // 目录切换成功才关面板；失败时留在原地看错误（与手输路径同一条规则）
-    void Promise.resolve(onApplyWorkspace(workspace)).then((ok) => {
+  const apply = async (path) => {
+    if (disabled) return
+    setPending(true)
+    try {
+      const ok = await onApply(path)
+      // 成功才关；失败时把面板留在原地，错误就在下面。
       if (ok !== false) onClose()
-    })
+    } finally {
+      setPending(false)
+    }
+  }
+  const applyWorkspace = async (workspace) => {
+    if (disabled || !onApplyWorkspace) return
+    // 目录切换成功才关面板；失败时留在原地看错误（与手输路径同一条规则）
+    setPending(true)
+    try {
+      const ok = await onApplyWorkspace(workspace)
+      if (ok !== false) onClose()
+    } finally {
+      setPending(false)
+    }
   }
   const submit = () => {
     const next = value.trim()
@@ -124,7 +140,7 @@ export function CwdPicker({
     setHighlight((index) => Math.min(Math.max(index + step, 0), items.length - 1))
   }
   const chooseFolder = () => {
-    if (busy) return
+    if (disabled) return
     // 浏览器里没有原生目录选择器，改用应用内浏览（浏览的是服务端目录）
     if (window.mica?.isWeb) {
       setPickerOpen(true)
@@ -155,7 +171,7 @@ export function CwdPicker({
           anchorRef={anchorRef}
           align={anchorAlign}
           aria-label={ariaLabel}
-          aria-busy={busy}
+          aria-busy={disabled}
           inert={pickerOpen}
           onBackdrop={onClose}
           zIndex={11000}
@@ -208,7 +224,7 @@ export function CwdPicker({
                 <button
                   type="button"
                   className="quick-pick-section-action"
-                  disabled={busy}
+                  disabled={disabled}
                   onClick={() => setEditing({ workspace: null })}
                 >
                   <IconPlus size={12} />
@@ -257,7 +273,7 @@ export function CwdPicker({
                           className="quick-pick-row-action"
                           title="把默认 prompt 插入输入框（不发送）"
                           aria-label="插入默认 prompt"
-                          disabled={busy}
+                          disabled={disabled}
                           onClick={(event) => {
                             event.stopPropagation()
                             onInsertPrompt(workspace)
@@ -272,7 +288,7 @@ export function CwdPicker({
                           className="quick-pick-row-action"
                           title="编辑工作区"
                           aria-label="编辑工作区"
-                          disabled={busy}
+                          disabled={disabled}
                           onClick={(event) => {
                             event.stopPropagation()
                             setEditing({ workspace })
@@ -298,7 +314,7 @@ export function CwdPicker({
             <button
               type="button"
               className="quick-pick-option mica-picker-row"
-              disabled={busy}
+              disabled={disabled}
               onClick={chooseFolder}
             >
               <IconFolderOpen size={15} />
@@ -320,7 +336,7 @@ export function CwdPicker({
                   ref={active ? selectedRef : null}
                   type="button"
                   title={entry.path}
-                  disabled={busy}
+                  disabled={disabled}
                   className={`quick-pick-option mica-picker-row${active ? ' is-highlighted' : ''}`}
                   onMouseDown={(event) => event.preventDefault()}
                   onMouseMove={() => setHighlight(itemIndex)}
@@ -364,12 +380,12 @@ export function CwdPicker({
             />
             <ArcoAction
               type="button"
-              disabled={busy || !value.trim()}
+              disabled={disabled || !value.trim()}
               className="shrink-0"
               style={{ height: 24, paddingInline: 8, fontSize: 11 }}
               onClick={submit}
             >
-              {busy ? '验证中…' : '应用'}
+              {disabled ? '切换中…' : '应用'}
             </ArcoAction>
           </footer>
         </QuickPickDialog>

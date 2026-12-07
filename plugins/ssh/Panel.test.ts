@@ -24,11 +24,9 @@ function setup() {
   const dataFile = join(dir, 'data.json');
   writeData(dataFile, upsertHost(emptyData(), values).data);
   let explicit: string[] | null = ['test'];
-  const closeSession = vi.fn();
   const panel = createPanelHandler({
     ctx: { dataDir: dir } as RemoteContext,
     dataFile,
-    closeSession,
     scope: {
       explicit: () => explicit,
       set: (ids) => {
@@ -36,7 +34,7 @@ function setup() {
       },
     },
   });
-  return { panel, dataFile, closeSession, explicit: () => explicit };
+  return { panel, dataFile, explicit: () => explicit };
 }
 
 describe('SSH panel structured outcomes (mock transport)', () => {
@@ -96,14 +94,13 @@ describe('SSH panel structured outcomes (mock transport)', () => {
     });
   });
 
-  it('closes the old shell immediately when the panel revokes session scope', async () => {
-    const { panel, closeSession, explicit, dataFile } = setup();
+  it('revokes session scope without changing the host list', async () => {
+    const { panel, explicit, dataFile } = setup();
     expect(await panel.action({ action: 'toggle-session', key: 'test', values: { check: 'false' } })).toMatchObject({
       outcome: 'success',
       code: 'session_scope_saved',
     });
     expect(explicit()).toEqual([]);
-    expect(closeSession).toHaveBeenCalledExactlyOnceWith('test');
     expect(readData(dataFile).hosts).toHaveLength(1);
   });
 

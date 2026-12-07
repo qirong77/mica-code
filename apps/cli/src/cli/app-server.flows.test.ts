@@ -1087,7 +1087,7 @@ suite('mica app-server real-user flows (mock provider)', () => {
     expect(invalid.error).toMatchObject({ code: -32602, message: 'title must not be empty' });
   });
 
-  itE2E('mica/session/cwd moves the host and persisted session, and the next turn keeps it', async () => {
+  itE2E('mica/session/cwd is immutable after the first conversation', async () => {
     mock!.state.mode = 'ok';
     mock!.state.requests = [];
     mock!.state.responsesFinished = 0;
@@ -1104,38 +1104,23 @@ suite('mica app-server real-user flows (mock provider)', () => {
 
     const nextDir = join(host.home, 'work-next');
     mkdirSync(nextDir, { recursive: true });
-    // macOS 的临时目录是符号链接：宿主回报的是 chdir 之后解析过的真实路径。
-    const realNextDir = realpathSync(nextDir);
     await send(host, 2, 'mica/session/cwd', { cwd: nextDir });
     const switched = await waitFor(host, (m) => m.id === 2, 'cwd response', 10_000);
-    expect(switched.error).toBeUndefined();
-    expect(switched.result).toMatchObject({ ok: true, cwd: realNextDir, persisted: true });
+    expect(switched.error).toMatchObject({ code: -32602 });
 
-    // 下一轮用新目录：持久化会话里的 cwd 是下一轮保存写下的，所以它既「立刻生效」又
-    // 「不会被下次保存覆盖回旧值」——两条在这里一起验。
-    await send(host, 3, 'turn/start', { threadId: '', input: [{ type: 'text', text: '第二轮' }] });
-    const secondStarted = await waitFor(
-      host,
-      (m) => m.method === 'turn/started' && Boolean(m.params?.turn),
-      'second turn/started',
-    );
-    await waitFor(
-      host,
-      turnCompleted((secondStarted.params?.turn as { id?: string }).id!),
-      'second turn/completed',
-      30_000,
-    );
-
-    expect(storedSessions(host.home)).toHaveLength(1);
-    const session = readStoredSession(host.home);
-    expect(session.cwd).toBe(realNextDir);
+    // 即使调用方试图绕过持久化、只改变进程 cwd，也不能绕开会话锁。
+    const fastDir = join(host.home, 'work-fast');
+    mkdirSync(fastDir, { recursive: true });
+    await send(host, 6, 'mica/session/cwd', { cwd: fastDir, chdirOnly: true });
+    const fast = await waitFor(host, (m) => m.id === 6, 'chdir-only response', 10_000);
+    expect(fast.error).toMatchObject({ code: -32602 });
 
     // 不存在的目录与空参数都是协议层错误，不能静默成功。
-    await send(host, 4, 'mica/session/cwd', { cwd: join(host.home, 'nope-missing') });
-    const missing = await waitFor(host, (m) => m.id === 4 && m.error !== undefined, 'missing dir');
+    await send(host, 7, 'mica/session/cwd', { cwd: join(host.home, 'nope-missing') });
+    const missing = await waitFor(host, (m) => m.id === 7 && m.error !== undefined, 'missing dir');
     expect(missing.error).toMatchObject({ code: -32602 });
-    await send(host, 5, 'mica/session/cwd', { cwd: '  ' });
-    const blank = await waitFor(host, (m) => m.id === 5 && m.error !== undefined, 'blank cwd');
+    await send(host, 8, 'mica/session/cwd', { cwd: '  ' });
+    const blank = await waitFor(host, (m) => m.id === 8 && m.error !== undefined, 'blank cwd');
     expect(blank.error).toMatchObject({ code: -32602 });
   });
 

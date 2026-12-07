@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, mock } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -7,7 +7,7 @@ import {
   acquireSessionTurnLease,
   localSessionDatabasePath
 } from '../../../../packages/mica-session/sessionStore.ts'
-import { createExternalTurnReader } from './chat-follow.js'
+import { createCloudTurnReader, createExternalTurnReader } from './chat-follow.js'
 
 let root
 let store
@@ -134,4 +134,51 @@ it('does not follow without a live writer and rejects an invalid session id', as
   await expect(read({ sessionId: '../wrong' })).rejects.toThrow('无效')
   expect(await request()).toEqual({ status: 'ended' })
   expect(archive).not.toHaveBeenCalled()
+})
+
+// 云模式：没有本机租约，也没有实时尾巴，变化信号只有会话存档的 revision / turnState。
+// 派生会话（子代理）就跑在这条路径上——它的轮次事件永远到不了桌面端。
+describe('createCloudTurnReader', () => {
+  const metaOf = (revision, turnState = 'running') => ({ id: 's', revision, turnState })
+
+  function setup(meta) {
+    const readArchive = mock(async (_id, from) => ({ page: { rows: [], from }, meta: { revision: 7 } }))
+    return {
+      readArchive,
+      read: createCloudTurnReader({ readMeta: async () => meta, readArchive })
+    }
+  }
+
+  it('turns a new archive revision into the saved progress of that turn', async () => {
+    const { read: follow, readArchive } = setup(metaOf(7))
+    const first = await follow({ sessionId: 's', from: { index: 0 } })
+    expect(first).toMatchObject({
+      status: 'following',
+      preview: null,
+      cursor: { turn: 's', history: 7, live: 0 },
+      archive: { page: { from: { index: 0 } } }
+    })
+    expect(await follow({ sessionId: 's', since: first.cursor })).toEqual({ status: 'unchanged' })
+    expect(readArchive).toHaveBeenCalledTimes(1)
+
+    // 下一次 checkpoint 换了 revision：再读一份，但不再有实时尾巴。
+    const { read: next } = setup(metaOf(8))
+    expect(await next({ sessionId: 's', since: first.cursor })).toMatchObject({
+      status: 'following',
+      cursor: { history: 8 }
+    })
+  })
+
+  it('ends once the writer saved a finished turn', async () => {
+    const { read: follow, readArchive } = setup(metaOf(7, 'completed'))
+    expect(await follow({ sessionId: 's' })).toEqual({ status: 'ended' })
+    expect(readArchive).not.toHaveBeenCalled()
+  })
+
+  it('rejects an invalid session id and a missing revision', async () => {
+    const { read: follow } = setup(metaOf(7))
+    await expect(follow({ sessionId: '../wrong' })).rejects.toThrow('无效')
+    const { read: withoutRevision } = setup({ id: 's', turnState: 'running' })
+    expect(await withoutRevision({ sessionId: 's' })).toEqual({ status: 'ended' })
+  })
 })

@@ -34,6 +34,16 @@ export function patchSession(db: Database, session: Session, input: PatchSession
   const cwd = input.cwd === undefined ? session.cwd : input.cwd;
   const parent = input.parentSessionId === undefined ? session.parentSessionId : input.parentSessionId;
   if (title === session.title && cwd === session.cwd && parent === session.parentSessionId) return;
+  // The execution workspace is part of a conversation's identity. Once a real
+  // message exists, moving the session would make the same transcript refer to
+  // a different machine/project. Enforce this at the service boundary rather
+  // than relying on the desktop picker being disabled.
+  if (cwd !== session.cwd) {
+    const hasConversation = db.query(
+      "SELECT 1 FROM messages WHERE session_id = ? LIMIT 1",
+    ).get(session.id);
+    if (hasConversation) throw new SessionTreeConflict('A session with conversation cannot change its execution directory');
+  }
   checkParent(db, session.userId, session.id, parent);
   db.query(`UPDATE sessions SET title = ?, cwd = ?, parent_session_id = ?, updated_at = ?,
     content_revision = content_revision + 1 WHERE id = ? AND user_id = ?`)

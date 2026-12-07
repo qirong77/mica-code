@@ -271,7 +271,7 @@ describe('SessionController', () => {
     const original = process.cwd();
     const next = mkdtempSync(join(tmpdir(), 'mica-cwd-fail-'));
     const controller = await sessionController({
-      load: () => persistedSession('test'),
+      load: () => persistedSession('test', { snapshot: { ...baseSnapshot, conversationMessages: [] } }),
       save: () => { throw new Error('save failed'); },
     });
     try {
@@ -1240,33 +1240,19 @@ describe('SessionController', () => {
     expect(saves.at(-1)?.turnState).toBe('completed');
   });
 
-  it('moves the current session to a new cwd and keeps it across later saves', async () => {
-    // 换项目目录：进程真的 chdir（下一轮的工具与 prompt 读的是 live cwd），盘上那份
-    // 立刻跟上，而且之后的保存不会把它写回旧目录。
+  it('rejects moving a session after conversation content exists', async () => {
     const originalCwd = process.cwd();
     const nextDir = mkdtempSync(join(tmpdir(), 'mica-session-cwd-'));
     try {
       const saved: PersistedSession[] = [];
       const controller = await sessionController({
-        load: (id) => saved.findLast((session) => session.id === id) ?? null,
+        load: (id) => saved.findLast((session) => session.id === id) ?? persistedSession(id),
         save: (session) => {
           saved.push(session);
         },
       });
-      controller.saveCurrent();
-      const before = saved.at(-1)!;
-
-      expect(controller.setCurrentCwd(nextDir)).toBe(true);
-      const moved = saved.at(-1)!;
-      expect(moved.cwd).toBe(realpathSync(nextDir));
-      expect(moved.revision).toBe((before.revision ?? 0) + 1);
-      // 换目录不是会话活动：动 updatedAt 会把它顶到 Recent 最前面。
-      expect(moved.updatedAt).toBe(before.updatedAt);
-      expect(moved.snapshot.conversationMessages).toEqual(before.snapshot.conversationMessages);
-
-      // 之后的保存（每一轮都写）必须继续用新目录。
-      controller.saveCurrent();
-      expect(saved.at(-1)!.cwd).toBe(realpathSync(nextDir));
+      expect(() => controller.setCurrentCwd(nextDir)).toThrow('已有对话的执行目录不可修改');
+      expect(saved).toHaveLength(0);
     } finally {
       process.chdir(originalCwd);
       rmSync(nextDir, { recursive: true, force: true });

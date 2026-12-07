@@ -71,6 +71,23 @@ describe('session lifecycle and account usage API', () => {
     } finally { await new Promise<void>((r) => f.server.close(() => r())); f.db.close(); await rm(f.root, { recursive: true, force: true }); }
   });
 
+  it('locks the execution directory after the first conversation message', async () => {
+    const f = await fixture();
+    try {
+      await f.request('/v1/sessions', { id: 'bound', cwd: '/machine-a/project' });
+      const lease = (await f.request('/v1/sessions/bound/lease', { ownerId: 'writer' })).json.data.id;
+      await f.request('/v1/sessions/bound/append', {
+        leaseId: lease, expectedRevision: 0,
+        message: { id: 'user-1', role: 'user' },
+      });
+      const changed = await f.request('/v1/sessions/bound', {
+        leaseId: lease, expectedRevision: 1, cwd: '/machine-b/project',
+      }, 'PATCH');
+      expect(changed.response.status).toBe(409);
+      expect(changed.json.error?.message).toContain('execution directory');
+    } finally { await new Promise<void>((r) => f.server.close(() => r())); f.db.close(); await rm(f.root, { recursive: true, force: true }); }
+  });
+
   it('records sessionless plugin/helper receipts with stable dedupe and cursor pagination', async () => {
     const f = await fixture();
     try {

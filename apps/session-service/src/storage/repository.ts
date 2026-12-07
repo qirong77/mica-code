@@ -904,9 +904,13 @@ export class SqliteRepository implements SessionRepository {
   checkpointSession(sessionId: string, input: CheckpointInput, requestHash: string): SessionContents;
   checkpointSession(sessionId: string, input: CheckpointInput, requestHash: string, revisionOnly: true): number;
   checkpointSession(sessionId: string, input: CheckpointInput, requestHash: string, revisionOnly = false) {
-    return this.transaction(() => {
+    // Do not materialize the complete response while holding BEGIN IMMEDIATE.
+    // Detail responses can contain a large message/part and usage history; doing
+    // that read before COMMIT unnecessarily extends the single writer lock and
+    // makes unrelated lease/settings writes wait behind response assembly.
+    const result = this.transaction(() => {
       const replay = this.checkCheckpoint(sessionId, input, requestHash);
-      if (replay !== undefined) return revisionOnly ? replay : this.readContents(sessionId);
+      if (replay !== undefined) return replay;
       const timestamp = now();
       const { keepMessages, messages, metadata, turn } = input;
       if (!Number.isSafeInteger(keepMessages) || keepMessages < 0) throw new InvalidCheckpointError('keepMessages must be a non-negative integer');
@@ -947,8 +951,10 @@ export class SqliteRepository implements SessionRepository {
       this.change('session', sessionId, 'checkpoint', revision, { keepMessages, messageCount: keepMessages + messages.length }, timestamp);
       if (input.idempotencyKey !== undefined) run(this.db, `INSERT INTO checkpoint_receipts
         (session_id, idempotency_key, request_hash, revision, created_at) VALUES (?, ?, ?, ?, ?)`, [sessionId, input.idempotencyKey, requestHash, revision, timestamp]);
-      return revisionOnly ? revision : this.readContents(sessionId);
+      return revision;
     });
+    if (revisionOnly) return result;
+    return this.getSessionContents(sessionId);
   }
 
   appendTurn(sessionId: string, input: AppendTurnInput = {}, expectedRevision?: number): Turn {

@@ -1755,6 +1755,21 @@ async function handleCodexRequest(
         ctx.writeError(CODEX_ERROR_INVALID_PARAMS, `目录不存在：${dir}`);
         return;
       }
+      // 只换进程目录，不碰会话快照：云端的 cwd 由桌面宿主走一次元数据 PATCH
+      // 落盘。这样改一个目录字段不用把整段对话重新读一遍、再整份写回去。
+      if (params.chdirOnly === true) {
+        try {
+          ctx.sessionController.assertCurrentCwdChangeAllowed(dir);
+          process.chdir(dir);
+          ctx.writeResponse({ ok: true, cwd: process.cwd(), persisted: false });
+        } catch (error) {
+          ctx.writeError(
+            CODEX_ERROR_INVALID_PARAMS,
+            `切换目录失败：${error instanceof Error ? error.message : String(error)}`,
+          );
+        }
+        return;
+      }
       try {
         // 没有落过盘的草稿没有文件可改，但宿主进程同样要站到新目录里，下一轮的工具
         // 才不会还跑在旧仓库。

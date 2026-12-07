@@ -767,9 +767,10 @@ export class SessionController {
    */
   setCurrentCwd(dir: string): boolean {
     const previousCwd = process.cwd();
+    this.assertCurrentCwdChangeAllowed(dir);
+    const existing = this.store.load(this.currentSessionId);
     process.chdir(dir);
     try {
-      const existing = this.store.load(this.currentSessionId);
       if (!existing) return false;
       this.currentSessionHasBeenPersisted = true;
       const cwd = process.cwd();
@@ -787,6 +788,15 @@ export class SessionController {
     } catch (error) {
       process.chdir(previousCwd);
       throw error;
+    }
+  }
+
+  /** Also used by the cloud fast path, which changes process.cwd without checkpointing. */
+  assertCurrentCwdChangeAllowed(dir: string): void {
+    const existing = this.store.load(this.currentSessionId);
+    const messages = existing?.snapshot?.conversationMessages;
+    if (existing && Array.isArray(messages) && messages.length > 0 && realpathSync(existing.cwd) !== realpathSync(dir)) {
+      throw new Error('已有对话的执行目录不可修改；请新建会话');
     }
   }
 
