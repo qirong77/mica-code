@@ -1075,7 +1075,7 @@ const HOST_TASK_REQUEST_TIMEOUT_MS = 15_000
 // A resident host may restore a large cloud session before it can answer
 // `initialize`; the light desktop history endpoint does not make the provider
 // context resume cheap. Give that cold path a separate, explicit budget.
-const CLOUD_CHAT_HANDSHAKE_TIMEOUT_MS = 30_000
+const CLOUD_CHAT_HANDSHAKE_TIMEOUT_MS = 120_000
 // 插件面板的动作可能要落盘、跑一次外部命令（导出聊天记录）再回视图，所以给它的往返
 // 留更长一点的预算；超时只影响这一次点击，面板本身照旧可用。
 const HOST_PANEL_REQUEST_TIMEOUT_MS = 60_000
