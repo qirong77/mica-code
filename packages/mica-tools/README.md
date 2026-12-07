@@ -30,7 +30,7 @@
 - `background_tasks_list`：列出后台任务（id / 状态 / pid / 时长 / 输出大小）。
 - `background_tasks_read`：读取后台任务输出与状态。
 - `background_tasks_kill`：终止仍在运行的后台任务。
-- `wait_for`：等外部条件成立（后台任务结束、进程退出、文件出现或变化、命令/HTTP/端口就绪、固定时长），每次调用最多观察 3 分钟，超时返回可续等的 `wait_id`。超时只停止本次观察，不会终止被观察的后台任务或进程；模型应先检查状态并告知用户，确认正常后再用同一个 `wait_id` 续等。`timeout_ms` 可设置更短的本次观察预算，超过 3 分钟会按 3 分钟处理；可选 `reason` 说明为什么等（展示在客户端「等待中」列表）。除 `kind=command` 会重复执行探测命令外，它只观察、不启动任何东西，且可与同一条消息里其余调用并发执行。`kind=task` 只认 `background_tasks_start` 的 shell 任务，subagent 任务要用 `agent` 的 `operation=await/join`，也可与其他工具重叠执行；参数类错误（未知 task_id、非法正则、路径越权）立即返回 `failed`，不续等。
+- `wait_for`：等外部条件成立（后台任务结束、进程退出、文件出现或变化、命令/HTTP/端口就绪、固定时长），每次调用最多观察 3 分钟，超时返回可续等的 `wait_id`。超时只停止本次观察，不会终止被观察的后台任务或进程；模型应先检查状态并告知用户，确认正常后再用同一个 `wait_id` 续等。`timeout_ms` 可设置更短的本次观察预算，超过 3 分钟会按 3 分钟处理；可选 `reason` 说明为什么等（展示在客户端「等待中」列表）。除 `kind=command` 会重复执行探测命令外，它只观察、不启动任何东西，且可与同一条消息里其余调用并发执行。用户在等待期间发送消息时，各类等待都会在本次探测边界让位并返回占位结果；HTTP/命令/端口探测只取消本次探测，不取消被观察的进程或服务。`kind=task` 只认 `background_tasks_start` 的 shell 任务，subagent 任务要用 `agent` 的 `operation=await/join`，也可与其他工具重叠执行；参数类错误（未知 task_id、非法正则、路径越权）立即返回 `failed`，不续等。
 - `web_fetch`：抓取 URL 内容。
 - `skill`：读取并调用本地 skill 指令。
 

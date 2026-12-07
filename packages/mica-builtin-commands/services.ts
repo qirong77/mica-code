@@ -101,6 +101,8 @@ export type CommandSessionController = {
   resume(id: string): ResumeSessionResult;
   startNewSession(): void;
   saveCurrent(options?: { allowEmpty?: boolean }): void;
+  /** Cloud stores must acquire a lease before a command writes session state. */
+  saveCurrentAsync?(options?: { allowEmpty?: boolean }): Promise<boolean>;
   renameCurrent(title: string): void;
   getCurrentTitle?(): string | null;
   getCurrentSessionId?(): string;

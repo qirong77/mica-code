@@ -26,6 +26,11 @@ export function recordHelperSubagentUsage(
   const record = recordSubagentTaskUsage(agent, { usageHistory: requests }, meta);
   if (!record) return null;
   // turn 正在跑时不要插一次保存：那一轮自己的 checkpoint 会带上刚追加的用量。
-  if (!agent.isRunning) services.getCurrentSessionController?.()?.saveCurrent({ allowEmpty: true });
+  if (!agent.isRunning) {
+    const controller = services.getCurrentSessionController?.();
+    const pending = controller?.saveCurrentAsync?.({ allowEmpty: true });
+    if (pending) void pending.catch((error) => console.error('Failed to persist helper usage:', error));
+    else controller?.saveCurrent({ allowEmpty: true });
+  }
   return record;
 }

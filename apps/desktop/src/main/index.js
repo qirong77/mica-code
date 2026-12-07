@@ -105,6 +105,8 @@ applyBrowserRenderSwitch(app.commandLine, process.env)
 let runtime = null
 let quitting = false
 let pluginLaunchers = null
+let runtimeRecovery = null
+let runtimeRecoveryInFlight = false
 
 /**
  * Deliver native intents to the local editor, including when its window was hidden.
@@ -307,10 +309,16 @@ function spawnRuntime(port, { pageFromDevServer }) {
         return
       }
       if (!quitting) {
+        logger('main').error('runtime.exit', { code, signal, owned: true })
         console.error(`[mica-code-app] 运行时进程已退出（code=${code} signal=${signal}）`)
-        runtime = null
-        if (primaryWindow && !primaryWindow.win.isDestroyed()) {
-          dialog.showErrorBox('Mica Code 运行时已退出', '请重新启动应用。')
+        const current = runtime?.owned === true && runtime.child === child
+        if (current) runtime = null
+        if (current && runtimeRecovery) void runtimeRecovery()
+        else if (primaryWindow && !primaryWindow.win.isDestroyed()) {
+          dialog.showErrorBox(
+            'Mica Code 运行时已退出',
+            '运行时已停止，日志中已记录退出码和信号。请重试或重新启动应用。'
+          )
         }
       }
     })
@@ -326,6 +334,40 @@ async function resolveRuntime({ pageFromDevServer }) {
     if (existing) return existing
   }
   return spawnRuntime(preferredPort(), { pageFromDevServer })
+}
+
+async function recoverRuntime(pageFromDevServer) {
+  if (runtimeRecoveryInFlight || quitting) return
+  runtimeRecoveryInFlight = true
+  try {
+    for (let attempt = 0; attempt < 3 && !quitting; attempt += 1) {
+      await new Promise((resolvePromise) => setTimeout(resolvePromise, 250 * 2 ** attempt))
+      try {
+        const next = await resolveRuntime({ pageFromDevServer })
+        if (quitting) {
+          if (next.owned && next.child) next.child.kill('SIGTERM')
+          return
+        }
+        runtime = next
+        logger('main').info('runtime.recovered', { attempt: attempt + 1, owned: next.owned })
+        // The local page may have been left on the dead server while a remote
+        // window is in front. Reload only the local shell page; remote windows
+        // have their own origin and must not be disturbed.
+        const local = localWindow()
+        if (local && !local.win.isDestroyed()) local.win.webContents.reload()
+        return
+      } catch (error) {
+        logger('main').warn('runtime.recovery-failed', {
+          attempt: attempt + 1,
+          error: error?.message || String(error)
+        })
+      }
+    }
+    if (primaryWindow && !primaryWindow.win.isDestroyed())
+      dialog.showErrorBox('Mica Code 运行时已退出', '自动恢复失败，请重新启动应用。')
+  } finally {
+    runtimeRecoveryInFlight = false
+  }
 }
 
 /* ------------------------------------------------------------ 切换 Mica 服务器 */
@@ -930,6 +972,14 @@ async function takeWindowHeapSnapshot({ windowId } = {}) {
  */
 function startMainDiagnostics() {
   const log = logger('main')
+  process.on('uncaughtExceptionMonitor', (error) => {
+    log.error('uncaughtException', { error })
+    flushLogs()
+  })
+  process.on('unhandledRejection', (reason) => {
+    log.error('unhandledRejection', { error: reason })
+    flushLogs()
+  })
   log.info('boot', {
     ...processIdentity(),
     version: app.getVersion(),
@@ -975,6 +1025,21 @@ function startMainDiagnostics() {
       exitCode: details && details.exitCode
     })
     flushLogs()
+    const shellPage =
+      [...windows].some(
+        (state) => !state.win.isDestroyed() && state.win.webContents === contents
+      ) || editorWindows.hasContents(contents)
+    if (shellPage) {
+      setTimeout(() => {
+        if (quitting || contents.isDestroyed()) return
+        try {
+          contents.reload()
+          log.warn('render-process-reload', { webContentsId: contents.id })
+        } catch (error) {
+          log.error('render-process-reload-failed', { error, webContentsId: contents.id })
+        }
+      }, 250).unref?.()
+    }
   })
   app.on('child-process-gone', (_event, details) => {
     log.error('child-process-gone', {
@@ -1016,6 +1081,7 @@ app.whenReady().then(async () => {
   // dev 下页面走 Vite dev server（HMR），它把 /api 代理到运行时
   const devPageUrl =
     is.dev && process.env.ELECTRON_RENDERER_URL ? process.env.ELECTRON_RENDERER_URL : null
+  runtimeRecovery = () => recoverRuntime(Boolean(devPageUrl))
 
   // 受控浏览器先起：运行时启动时要拿到它的 socket（会话进程的 agent 靠它驱动窗口）
   try {

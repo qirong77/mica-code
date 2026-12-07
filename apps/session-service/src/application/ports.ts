@@ -58,6 +58,8 @@ export interface SessionRepository extends LifecycleRepository {
   sessionHistory?(sessionId: string): Promise<Record<string, unknown>>;
   /** 全库文本搜索：只回命中片段，具体实现由存储层决定。 */
   searchSessions?(input: { q?: string; limit?: number }): Promise<unknown>;
+  /** Lightweight running-session projection; does not scan session metadata. */
+  liveSessionIds?(): Promise<string[]>;
   getSession(sessionId: string): Promise<SessionRecord | null>;
   acquireLease(input: Record<string, unknown> & MutationContext & { sessionId: string }): Promise<unknown>;
   releaseLease?(input: Record<string, unknown> & MutationContext & { sessionId: string }): Promise<unknown>;

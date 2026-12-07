@@ -1,13 +1,7 @@
 import { lazyView } from './lazy-view'
 import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import {
-  ArcoAction,
-  Input,
-  MenuItem,
-  MenuList,
-  MenuSeparator
-} from '@mica-config-ui/web'
+import { ArcoAction, Input, MenuItem, MenuList, MenuSeparator } from '@mica-config-ui/web'
 import {
   IconCheck,
   IconChevronRight,
@@ -251,7 +245,9 @@ function RenameInput({ value, onCommit, onCancel }) {
   }, [])
   return (
     <Input
-      ref={(instance) => { ref.current = instance?.dom ?? null }}
+      ref={(instance) => {
+        ref.current = instance?.dom ?? null
+      }}
       defaultValue={value}
       spellCheck={false}
       className="min-w-0 flex-1"
@@ -296,12 +292,18 @@ function RowAnnotationDots({ badges }) {
 function RowTail({ label, labelTitle, relativeTime, subagent }) {
   return (
     <span className="relative flex min-w-4 shrink-0 items-center justify-end gap-2">
-      {subagent ? <span className="rounded bg-overlay px-1.5 text-[10px] text-fg-muted">subagent</span> : label && (
-        <span className="max-w-[88px] truncate text-[11px] text-fg-dim" title={labelTitle}>
-          {label}
-        </span>
+      {subagent ? (
+        <span className="rounded bg-overlay px-1.5 text-[10px] text-fg-muted">subagent</span>
+      ) : (
+        label && (
+          <span className="max-w-[88px] truncate text-[11px] text-fg-dim" title={labelTitle}>
+            {label}
+          </span>
+        )
       )}
-      {!subagent && <span className="block shrink-0 text-[11px] tabular-nums text-fg-dim">{relativeTime}</span>}
+      {!subagent && (
+        <span className="block shrink-0 text-[11px] tabular-nums text-fg-dim">{relativeTime}</span>
+      )}
     </span>
   )
 }
@@ -323,9 +325,9 @@ function RowLeading({ state, unreadKey, terminal, draft }) {
       ? 'bg-info chat-dot-unread'
       : awaiting
         ? 'bg-ask chat-dot-unread'
-      : running
-        ? 'bg-success chat-dot-running'
-        : null
+        : running
+          ? 'bg-success chat-dot-running'
+          : null
   const cornerTitle = errored
     ? '上一轮没有正常运行完成'
     : unread
@@ -387,7 +389,11 @@ function RowBadge({ state, scope }) {
         ? 'bg-success chat-dot-running'
         : 'bg-info chat-dot-unread'
   const what =
-    state === 'awaiting' ? '有会话在等你选择' : state === 'running' ? '有会话正在运行' : '有未读结果'
+    state === 'awaiting'
+      ? '有会话在等你选择'
+      : state === 'running'
+        ? '有会话正在运行'
+        : '有未读结果'
   return (
     <span
       // 状态从 running 变 unread 时要重放那一下短闪，和 RowLeading 同款
@@ -527,7 +533,8 @@ export function SessionTree({
     DEFAULT_SESSION_TREE_UI_STATE
   )
   const treeState = normalizeSessionTreeUiState(storedTreeState)
-  const { query, filterMode, machineFilter, searchScope, cwdFilter, filterLimit, recentLimit } = treeState
+  const { query, filterMode, machineFilter, searchScope, cwdFilter, filterLimit, recentLimit } =
+    treeState
   const updateTreeState = useCallback(
     (patch) => setStoredTreeState((current) => updateSessionTreeUiState(current, patch)),
     [setStoredTreeState]
@@ -558,6 +565,48 @@ export function SessionTree({
   const treeScrollRef = useRef(null)
   const [drag, setDrag] = useState(null) // { kind: 'session'|'draft'|'group', id, section, groupId }
   const [over, setOver] = useState(null) // { section, id?, groupId?, position?, cross?, header? }
+  // Browser dragover fires much faster than React needs to paint. Keep the
+  // latest semantic drop target in a ref and publish at most once per frame;
+  // otherwise every pointer tick reconciles the whole session tree.
+  const overRef = useRef(null)
+  const overFrameRef = useRef(null)
+  const sameDropTarget = (left, right) => {
+    if (left === right) return true
+    if (!left || !right) return false
+    return (
+      left.section === right.section &&
+      left.id === right.id &&
+      (left.groupId ?? null) === (right.groupId ?? null) &&
+      left.position === right.position &&
+      left.into === right.into &&
+      left.cross === right.cross &&
+      left.onGroup === right.onGroup &&
+      left.header === right.header
+    )
+  }
+  const publishDropTarget = (next) => {
+    if (sameDropTarget(overRef.current, next)) return
+    overRef.current = next
+    if (overFrameRef.current != null) return
+    overFrameRef.current = requestAnimationFrame(() => {
+      overFrameRef.current = null
+      setOver(overRef.current)
+    })
+  }
+  const clearDropTarget = () => {
+    overRef.current = null
+    if (overFrameRef.current != null) {
+      cancelAnimationFrame(overFrameRef.current)
+      overFrameRef.current = null
+    }
+    setOver(null)
+  }
+  useEffect(
+    () => () => {
+      if (overFrameRef.current != null) cancelAnimationFrame(overFrameRef.current)
+    },
+    []
+  )
   const tokens = useMemo(() => tokenizeSearchQuery(query), [query])
   const searching = tokens.length > 0
   // 搜索与侧栏浏览用同一档时间窗口：搜完回来档位不会变，也不必学两套档位。
@@ -565,6 +614,10 @@ export function SessionTree({
   const scopeId = sessionSearchScope(searchScope).id
   // 范围 = 标题时不读会话正文：本地字段的匹配在打字那一刻就有了，不必再问运行时。
   const searchContent = scopeId !== 'title'
+  // Short content searches scan a large amount of historical text; title/path
+  // matching is still immediate, but do not send a sub-trigram full-text
+  // query that can monopolize the session service for tens of seconds.
+  const contentSearchReady = searchContent && tokens.join(' ').trim().length >= 3
   const sectionOf = useCallback(
     (sessionId) => sessionSectionOf(sessionId, { pins, projects }),
     [pins, projects]
@@ -575,7 +628,8 @@ export function SessionTree({
     () => filterSessionsByMachine(sessions, machineFilter, localMachineId),
     [localMachineId, machineFilter, sessions]
   )
-  const hiddenByMachineCount = machineFilter === 'all' ? 0 : sessions.length - visibleSessions.length
+  const hiddenByMachineCount =
+    machineFilter === 'all' ? 0 : sessions.length - visibleSessions.length
 
   const roots = useMemo(() => sessionRoots(visibleSessions), [visibleSessions])
   const effectiveSectionOf = useCallback(
@@ -953,13 +1007,18 @@ export function SessionTree({
   }, [filtering, filterMode])
   const filterCandidates = useMemo(() => {
     if (!filtering) return []
-    return filterByCwd(filterSessions(visibleSessions, filterMode, { now: filterNow }), cwdFilter)
-      .sort(byUpdatedDesc)
+    return filterByCwd(
+      filterSessions(visibleSessions, filterMode, { now: filterNow }),
+      cwdFilter
+    ).sort(byUpdatedDesc)
   }, [cwdFilter, filtering, filterMode, filterNow, visibleSessions])
   // 新对话（还没落盘的草稿）没有时间戳，进不了 filterSessions，但它们是「刚刚开的」，
   // 和 Recent 一样排在这一屏最前面——否则刚点完「新对话」一切档位就找不到它了。
   const filterDraftRows = useMemo(
-    () => (filtering ? orderRecentDrafts(filterByCwd(filterDrafts(draftTabs, filterMode), cwdFilter)) : []),
+    () =>
+      filtering
+        ? orderRecentDrafts(filterByCwd(filterDrafts(draftTabs, filterMode), cwdFilter))
+        : [],
     [cwdFilter, filtering, filterMode, draftTabs]
   )
   const filterRoots = useMemo(() => sessionRoots(filterCandidates), [filterCandidates])
@@ -1025,7 +1084,7 @@ export function SessionTree({
    * 渲染层本来就有，先在本地匹配、再把命中并进来——打字时的即时反馈来自本地那一半。
    */
   useEffect(() => {
-    if (!tokens.length || !searchContent) {
+    if (!tokens.length || !contentSearchReady) {
       setContentMatches((prev) => (prev.size ? new Map() : prev))
       setSearchingContent(false)
       setContentTruncated(false)
@@ -1055,7 +1114,7 @@ export function SessionTree({
       cancelled = true
       clearTimeout(timer)
     }
-  }, [searchContent, searchSinceMs, tokens])
+  }, [contentSearchReady, searchSinceMs, tokens])
 
   // 搜索态是**一张按相关度排的平铺列表**，不再钻回四个分区里去找：命中的会话可能原本在
   // 置顶、某个分组或 Recent，按分区渲染就等于让最相关的那条排在第 5 屏。
@@ -1221,7 +1280,7 @@ export function SessionTree({
   }
   const clearDrag = () => {
     setDrag(null)
-    setOver(null)
+    clearDropTarget()
   }
   const moveDragged = (source, target) => {
     if (source.kind === 'draft') onMoveDraft?.(source.id, target)
@@ -1286,11 +1345,7 @@ export function SessionTree({
         if (section !== 'project' || !groupId) return
         event.preventDefault()
         event.stopPropagation()
-        setOver((current) =>
-          current?.section === section && current?.groupId === groupId && current?.onGroup
-            ? current
-            : { section, groupId, onGroup: true, position: 'into' }
-        )
+        publishDropTarget({ section, groupId, onGroup: true, position: 'into' })
         return
       }
       // 拖到会话行中间那条带子 = 成为它的子会话，上下两头 = 换分区 / 手动重排。
@@ -1299,38 +1354,24 @@ export function SessionTree({
       if (position === 'into') {
         event.preventDefault()
         event.stopPropagation()
-        setOver((current) =>
-          current?.section === section &&
-          current?.id === id &&
-          current?.groupId === groupId &&
-          current?.into
-            ? current
-            : { section, id, groupId, into: true }
-        )
+        publishDropTarget({ section, id, groupId, into: true })
         return
       }
       event.preventDefault()
       event.stopPropagation()
       const sameTarget = (drag.groupId ?? null) === (groupId ?? null)
       if (drag.section !== section || !sameTarget) {
-        setOver({ section, id, groupId, cross: true })
+        publishDropTarget({ section, id, groupId, cross: true })
         return
       }
       // Recent 按时间排，没有手动顺序：不画「插到这一行前后」的条。但刚才是从中间那条
       // 带子移出来的话，得把「拖进来」的高亮撤掉——否则光标已经离开中间，底色还亮着，
       // 看起来像还会嵌套进去。
       if (section === 'recent') {
-        setOver((current) => (current?.into && current?.id === id ? null : current))
+        if (overRef.current?.into && overRef.current?.id === id) publishDropTarget(null)
         return
       }
-      setOver((current) =>
-        current?.section === section &&
-        current?.id === id &&
-        current?.groupId === groupId &&
-        current?.position === position
-          ? current
-          : { section, id, groupId, position }
-      )
+      publishDropTarget({ section, id, groupId, position })
     }
 
   const dropRow =
@@ -1397,7 +1438,11 @@ export function SessionTree({
         : activeTimeLabel(session.updatedAtMs)
     // Recent 行尾显示工作目录名，方便区分同名会话。筛选结果的平铺行不给：那一列已经是
     // 时间，再挤一个目录名就把标题截得只剩两三个字。
-    const cwdLabel = isSubagent ? 'subagent' : !filtered && section === 'recent' ? baseName(session.cwd) : ''
+    const cwdLabel = isSubagent
+      ? 'subagent'
+      : !filtered && section === 'recent'
+        ? baseName(session.cwd)
+        : ''
     const flashing = reveal?.key === `s:${session.id}`
     const source = sessionSourceAppearance(session.remoteSource)
     const longPress = longPressHandlers((event) =>
@@ -1416,7 +1461,9 @@ export function SessionTree({
           } ${draggingThis ? 'opacity-40' : ''} ${flashing ? 'session-row-flash' : ''}`}
           data-session-source={source ? 'origin' : undefined}
           style={{ paddingLeft: rowIndent(indent) + childDepth * NEST_STEP, ...source?.style }}
-          title={[session.title || session.id, session.cwd, source?.label].filter(Boolean).join(' — ')}
+          title={[session.title || session.id, session.cwd, source?.label]
+            .filter(Boolean)
+            .join(' — ')}
           // 子会话跟着父会话走：整行不能拖，拖走就会把父子关系拆散、树跟着乱。
           // 要把子会话挪出去走右键菜单的「移出父会话」，那是一次明确的动作。
           draggable={!editingThis && !filtered && !session.parentSessionId}
@@ -1631,14 +1678,7 @@ export function SessionTree({
           }`}
           data-session-source={source ? 'origin' : undefined}
           style={{ paddingLeft: rowIndent(0), ...source?.style }}
-          title={[
-            item.title,
-            snippet?.text,
-            item.cwd,
-            source?.label
-          ]
-            .filter(Boolean)
-            .join('\n')}
+          title={[item.title, snippet?.text, item.cwd, source?.label].filter(Boolean).join('\n')}
           onMouseEnter={() => setSearchFocus(index)}
           onClick={() => openSearchItem(item)}
           onDoubleClick={() =>
@@ -1716,7 +1756,9 @@ export function SessionTree({
       ...sessionsHere.map((row) => renderSessionRow(row.session, depth, 'project', groupId, row))
     ]
     const toggleOpen = () => toggleGroupOpen(groupId)
-    const longPress = longPressHandlers((event) => openMenu(event, { group, items: groupMenuItems() }))
+    const longPress = longPressHandlers((event) =>
+      openMenu(event, { group, items: groupMenuItems() })
+    )
     return (
       <li key={groupId}>
         <div
@@ -1752,17 +1794,13 @@ export function SessionTree({
                     position
                   })
             if (!allowed) {
-              setOver(null)
+              publishDropTarget(null)
               return
             }
             event.preventDefault()
             event.stopPropagation()
             // 同一格里每次 dragover 都新建对象会让整棵树跟着重渲染，拖动时肉眼可见地卡
-            setOver((current) =>
-              current?.onGroup && current?.groupId === groupId && current?.position === position
-                ? current
-                : { section: 'project', groupId, onGroup: true, position }
-            )
+            publishDropTarget({ section: 'project', groupId, onGroup: true, position })
           }}
           onDrop={(event) => {
             event.preventDefault()
@@ -1887,7 +1925,7 @@ export function SessionTree({
             ? (event) => {
                 if (!acceptsDrag(drag)) return
                 event.preventDefault()
-                setOver({ header: dropSection })
+                publishDropTarget({ header: dropSection })
               }
             : undefined
         }
@@ -1949,7 +1987,9 @@ export function SessionTree({
         <div className="sticky top-0 z-10 -mx-2 mb-1.5 bg-panel px-2 pt-0.5 pb-1.5">
           <div className="flex h-7 items-center gap-1.5">
             <Input
-              ref={(instance) => { searchInputRef.current = instance?.dom ?? null }}
+              ref={(instance) => {
+                searchInputRef.current = instance?.dom ?? null
+              }}
               value={query}
               placeholder="搜索会话（⌘K）"
               aria-label="搜索会话"
@@ -2004,7 +2044,9 @@ export function SessionTree({
                 updateTreeState({ cwdFilter: cwd, filterLimit: SESSION_TREE_FILTER_PREVIEW_LIMIT })
               }
               onMachineChange={(machineId) =>
-                updateTreeState({ machineFilter: machineId || DEFAULT_SESSION_TREE_UI_STATE.machineFilter })
+                updateTreeState({
+                  machineFilter: machineId || DEFAULT_SESSION_TREE_UI_STATE.machineFilter
+                })
               }
               onNewMachine={onNewMachine}
               onReset={clearFilters}
@@ -2099,9 +2141,7 @@ export function SessionTree({
             <ul role="tree" className="flex flex-col gap-px">
               {/* 新对话（草稿）排在最前，和 Recent 里同一套规则：它们没有时间戳，
                   但「刚刚开的」本来就该在每个窗口里都算一条。 */}
-              {filterDraftRows.map((node) =>
-                renderDraftRow(node, 0, null, true)
-              )}
+              {filterDraftRows.map((node) => renderDraftRow(node, 0, null, true))}
               {filterBlocks.length ? (
                 filterBlocks.map((block) =>
                   block.kind === 'label' ? (

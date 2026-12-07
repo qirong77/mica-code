@@ -83,7 +83,14 @@ export function createCapabilitiesCommand(
           selectionAtom.set(cloneCapabilitySelection(next));
           // 草稿会话还没有 id：首轮保存会带上这份选择，这里不凭空造一个空会话快照。
           if (sessionController.getCurrentSessionId?.()) {
-            sessionController.saveCurrent({ allowEmpty: true });
+            const pending = sessionController.saveCurrentAsync?.({ allowEmpty: true });
+            if (pending) {
+              void pending.catch((error) => {
+                const message = error instanceof Error ? error.message : String(error);
+                stateAtom.set({ ...stateAtom.get(), message });
+                services.showNotice(message, undefined, { command: '/capabilities', status: 'error' });
+              });
+            } else sessionController.saveCurrent({ allowEmpty: true });
           }
           stateAtom.set({ ...stateAtom.get(), message: '已应用到本会话' });
         } catch (error) {

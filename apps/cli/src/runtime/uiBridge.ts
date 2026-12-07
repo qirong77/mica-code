@@ -1,12 +1,27 @@
 import { micaConfig } from '@packages/mica-config/index.js';
 import { micaUi } from '@packages/mica-ui/index.js';
+import { logger } from '@packages/mica-diagnostics/index.js';
+import { getActiveContext } from '../app/activeContext.js';
 import type { AgentRuntime, AgentRuntimeStatus } from '../agent/AgentRuntime.js';
 import type { SessionController } from '../session/SessionController.js';
 
+const tuiErrorLog = logger('tui');
+
 export function reportRuntimeError(error: unknown, title = '运行错误') {
   const message = error instanceof Error ? error.message : String(error);
-  micaUi.conversation.clearResponseText();
-  micaUi.panels.thinkingText.set('');
+  const active = getActiveContext<{
+    agentSessions?: { current?: () => { sessionController?: { getCurrentSessionId?: () => string } } };
+  }>();
+  const session = active?.agentSessions?.current?.().sessionController?.getCurrentSessionId?.();
+  tuiErrorLog.error('runtime-error', {
+    title,
+    error: error instanceof Error ? { name: error.name, message: error.message, stack: error.stack } : message,
+    session,
+    model: micaConfig.get().model || undefined,
+  });
+  // A process-level diagnostic is not a cache/session reset. Keep the partial
+  // response and thinking checkpoint visible; the user can decide whether to
+  // abort or retry instead of losing the only useful failure context.
   micaUi.panels.status.error();
   micaUi.messageBar.addMessage({ id: `error-${Date.now()}`, text: `${title}: ${message}` });
 }

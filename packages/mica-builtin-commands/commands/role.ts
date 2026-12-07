@@ -102,7 +102,16 @@ function applyRoleSelection(
     if (role.name === agent.role) return true;
 
     agent.setRole(role.name);
-    sessionController.saveCurrent();
+    const pending = sessionController.saveCurrentAsync?.({ allowEmpty: true });
+    if (pending) {
+      void pending.catch((error) => {
+        const message = error instanceof Error ? error.message : String(error);
+        services.showNotice(`Save role change failed: ${message}`, services.getCurrentAgentSessionId(), {
+          command: '/role',
+          status: 'error',
+        });
+      });
+    } else sessionController.saveCurrent();
     services.syncModelDisplay(agent);
     services.showNotice(`Role: ${role.name}; Prompt cache may be invalidated. Consider /compact`, services.getCurrentAgentSessionId(), {
       command: '/role',

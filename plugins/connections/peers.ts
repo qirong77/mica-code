@@ -132,6 +132,17 @@ export function peerRows(current: unknown, store: PeerStore, localHost?: string)
     return true;
   });
 }
+
+/**
+ * Entries which are valid targets for running Mica.
+ *
+ * The same Connections list also remembers ordinary web pages.  They are useful
+ * in the sidebar, but must never appear in the composer’s machine picker.
+ */
+export function runtimePeerRows(current: unknown, store: PeerStore, localHost?: string): PeerEntry[] {
+  return peerRows(current, store, localHost).filter((peer) => peer.kind !== 'web');
+}
+
 function asPeerEntry(value: unknown): PeerEntry | null {
   if (!isRecord(value)) return null;
   // 普通网页保留完整入口；直连运行时补 8787 并丢掉路径。

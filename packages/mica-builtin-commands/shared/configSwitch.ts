@@ -58,7 +58,16 @@ export async function applyConfigSwitchUpdate({
     return normalized.config;
   });
   agent.reloadConfig(false);
-  sessionController.saveCurrent();
+  // Model/effort commands run outside the turn executor. A synchronous
+  // saveCurrent() is fine for SQLite, but a *persisted* cloud session requires an
+  // awaited writer lease; otherwise the next prompt can race a half-applied model
+  // switch and surface a misleading session/lease error. A brand-new draft is the
+  // exception: an async save would create an empty cloud session before the first
+  // message, so leave it in memory for the first turn's checkpoint.
+  const currentId = sessionController.getCurrentSessionId?.();
+  const persisted = currentId && sessionController.load ? sessionController.load(currentId) : null;
+  if (sessionController.saveCurrentAsync && persisted) await sessionController.saveCurrentAsync();
+  else sessionController.saveCurrent();
   services.syncModelDisplay(agent);
   services.showNotice(formatConfigSwitchSuccess(successMessage(next), adjustments, successHint), undefined, {
     command,

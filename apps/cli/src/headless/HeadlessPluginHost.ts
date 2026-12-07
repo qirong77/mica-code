@@ -270,7 +270,9 @@ export function createHeadlessPluginHost(options: HeadlessPluginHostOptions): He
     // 旁问不属于任何 turn：记完立刻落盘，否则重启后这次开销就没了。
     persistUsage: (owner) => {
       if (owner.isRunning) return;
-      sessionController.saveCurrent({ allowEmpty: true });
+      const pending = sessionController.saveCurrentAsync?.({ allowEmpty: true });
+      if (pending) void pending.catch((error) => console.error('Failed to persist plugin usage:', error));
+      else sessionController.saveCurrent({ allowEmpty: true });
     },
   });
 

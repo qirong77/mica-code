@@ -137,7 +137,10 @@ export class Application {
         resolveSessionId: (owner) => agentSessions.findByAgent(owner)?.sessionController.getCurrentSessionId() ?? null,
         persistUsage: (owner) => {
           if (owner.isRunning) return;
-          resolvePluginSession(agentSessions, owner)?.sessionController.saveCurrent({ allowEmpty: true });
+          const controller = resolvePluginSession(agentSessions, owner)?.sessionController;
+          const pending = controller?.saveCurrentAsync?.({ allowEmpty: true });
+          if (pending) void pending.catch((error) => console.error('Failed to persist plugin usage:', error));
+          else controller?.saveCurrent({ allowEmpty: true });
         },
       });
       this.pluginSubagents = pluginSubagents;

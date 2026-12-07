@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PI_MESSAGE_FORMAT } from '@packages/mica-common/messageFormat.js';
-import { CloudSessionClient, CloudSessionStore } from './cloudSession.js';
+import { CloudSessionClient, CloudSessionStore, CloudTurnLease } from './cloudSession.js';
 import { obfuscateMicaWire, MICA_WIRE_HEADER, MICA_WIRE_VERSION } from '@packages/mica-common/wireObfuscation.js';
 
 function wireResponse(value: unknown): Response {
@@ -60,6 +60,59 @@ describe('CloudSessionClient', () => {
     const client = new CloudSessionClient('http://127.0.0.1:9877', '', transport as unknown as typeof fetch);
     await expect(client.put(new Uint8Array([1, 2, 3]), hash)).resolves.toBe(hash);
     expect(transport).toHaveBeenCalledTimes(2);
+  });
+
+  it('retries an idempotent lease when the socket closes before the response', async () => {
+    let attempts = 0;
+    const transport = vi.fn(async (url: URL, _init?: RequestInit) => {
+      if (url.pathname === '/v1/sessions/s/lease' && ++attempts === 1)
+        throw new Error('The socket connection was closed unexpectedly');
+      return wireResponse({ ok: true, data: { id: 'lease-1', revision: 3 } });
+    });
+    const client = new CloudSessionClient('http://127.0.0.1:9877', '', transport as unknown as typeof fetch);
+    await expect(client.lease('s', 'owner', 30_000)).resolves.toMatchObject({ id: 'lease-1', revision: 3 });
+    expect(attempts).toBe(2);
+  });
+
+  it('adopts an existing session when a create response is lost instead of replaying the INSERT', async () => {
+    let creates = 0;
+    const transport = vi.fn(async (url: URL, init?: RequestInit) => {
+      if (url.pathname === '/v1/sessions' && init?.method === 'POST') {
+        creates++;
+        throw new Error('The socket connection was closed unexpectedly');
+      }
+      return wireResponse({ ok: true, data: { session: { id: 's', revision: 7 }, messages: [] } });
+    });
+    const client = new CloudSessionClient('http://127.0.0.1:9877', '', transport as unknown as typeof fetch);
+    const session = {
+      version: 1,
+      id: 's',
+      title: 'Draft',
+      cwd: '/',
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      turnState: 'completed',
+      snapshot: {} as never,
+    };
+    await expect(client.create(session as never)).resolves.toBe(7);
+    // The INSERT must never be replayed blind: a lost ACK is resolved by reading.
+    expect(creates).toBe(1);
+  });
+
+  it('does not fail a turn when the lease release cannot be confirmed', async () => {
+    const transport = vi.fn(async () =>
+      wireResponse({ ok: true, data: { released: true } })
+    );
+    const client = new CloudSessionClient('http://127.0.0.1:9877', '', transport as unknown as typeof fetch);
+    await expect(client.release('s', 'lease-1')).resolves.toBeUndefined();
+    expect(transport).toHaveBeenCalledTimes(1);
+
+    const offline = vi.fn(async (url: URL) => {
+      if (url.pathname === '/v1/sessions/s/lease') throw new Error('socket closed');
+      throw new Error('unexpected request');
+    });
+    const unreachable = new CloudSessionClient('http://127.0.0.1:9877', '', offline as unknown as typeof fetch);
+    await expect(unreachable.release('s', 'lease-1')).resolves.toBeUndefined();
   });
 
   it('uses a public HTTP mica-server URL without an authorization header', async () => {
@@ -165,6 +218,34 @@ describe('CloudSessionClient', () => {
     await store.release(lease!);
     expect(client.delete).toHaveBeenCalledWith('draft', 1, 'lease-1');
     expect(client.release).toHaveBeenCalledWith('draft', 'lease-1');
+  });
+
+  it('does not leave a replacement lease behind when recovery races with release', async () => {
+    let resolveRecovery!: (value: { id: string; revision: number; usageCount: number }) => void;
+    const recovery = new Promise<{ id: string; revision: number; usageCount: number }>((resolve) => {
+      resolveRecovery = resolve;
+    });
+    const client = {
+      lease: vi.fn().mockReturnValue(recovery),
+      release: vi.fn(async () => {}),
+    };
+    const lease = new CloudTurnLease(
+      's',
+      'old',
+      client as unknown as CloudSessionClient,
+      'owner',
+      30_000,
+      false,
+      1,
+      0,
+    );
+    const recovering = lease.recover();
+    await Promise.resolve();
+    const releasing = lease.release();
+    resolveRecovery({ id: 'new', revision: 1, usageCount: 0 });
+    await expect(recovering).resolves.toBeUndefined();
+    await releasing;
+    expect(client.release).toHaveBeenCalledWith('s', 'new');
   });
 
   it('retries a failed draft deletion on the next lease instead of losing the tombstone', async () => {

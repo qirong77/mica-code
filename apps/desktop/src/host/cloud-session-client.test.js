@@ -11,6 +11,11 @@ function wireJson(value) {
   })
 }
 
+function wireBody(init) {
+  const bytes = init.body instanceof Uint8Array ? init.body : new TextEncoder().encode(String(init.body))
+  return JSON.parse(new TextDecoder().decode(obfuscateMicaWire(bytes)))
+}
+
 const originalFetch = globalThis.fetch
 const originalMicaHome = process.env.MICA_HOME
 const originalServiceUrl = process.env.MICA_SESSION_SERVICE_URL
@@ -27,7 +32,7 @@ afterEach(() => {
 describe('cloud session client', () => {
   it('retries transient reads but never replays a mutation', async () => {
     let reads = 0
-    let writes = 0
+    let mutations = 0
     globalThis.fetch = vi.fn(async (url) => {
       const path = new URL(String(url)).pathname
       if (path === '/v1/sessions/s') {
@@ -35,15 +40,52 @@ describe('cloud session client', () => {
         if (reads === 1) throw new Error('socket reset')
         return wireJson({ ok: true, data: { id: 's' } })
       }
-      writes++
       return new Response(null, { status: 503 })
     })
     const client = createCloudSessionClient({ url: 'http://127.0.0.1:8787', token: 'x', timeoutMs: 1000 })
     await expect(client.detail('s')).resolves.toEqual({ id: 's' })
     expect(reads).toBe(2)
 
-    await expect(client.update('s', { title: 'x' })).rejects.toMatchObject({ status: 503 })
-    expect(writes).toBe(1)
+    // The lease may be retried (idempotent), but the PATCH itself is never replayed.
+    globalThis.fetch = vi.fn(async (url, init) => {
+      const path = new URL(String(url)).pathname
+      if (path === '/v1/sessions/s/lease') return wireJson({ ok: true, data: { id: 'lease-1', revision: 1 } })
+      if (init?.method === 'PATCH') {
+        mutations++
+        return new Response(null, { status: 503 })
+      }
+      return wireJson({ ok: true, data: { released: true } })
+    })
+    // The client captures fetchImpl at construction: rebuild it after swapping the
+    // transport, otherwise this assertion silently exercises the read-only mock.
+    const writer = createCloudSessionClient({ url: 'http://127.0.0.1:8787', token: 'x', timeoutMs: 1000 })
+    await expect(writer.update('s', { title: 'x' })).rejects.toMatchObject({ status: 503 })
+    expect(mutations).toBe(1)
+  })
+
+  it('retries an idempotent lease but still never replays the mutation body', async () => {
+    let leases = 0
+    let patches = 0
+    globalThis.fetch = vi.fn(async (url, init) => {
+      const path = new URL(String(url)).pathname
+      const method = init?.method || 'GET'
+      if (path === '/v1/sessions/s/lease' && method === 'POST') {
+        const body = wireBody(init)
+        if (body.action === 'release') return wireJson({ ok: true, data: { released: true } })
+        leases++
+        if (leases === 1) throw new Error('The socket connection was closed unexpectedly')
+        return wireJson({ ok: true, data: { id: 'lease-1', revision: 4 } })
+      }
+      if (path === '/v1/sessions/s' && method === 'PATCH') {
+        patches++
+        return wireJson({ ok: true, data: { revision: 5 } })
+      }
+      return wireJson({ ok: true, data: {} })
+    })
+    const client = createCloudSessionClient({ url: 'http://127.0.0.1:8787', token: 'x', timeoutMs: 1000 })
+    await expect(client.update('s', { title: 'x' })).resolves.toMatchObject({ revision: 5 })
+    expect(leases).toBe(2)
+    expect(patches).toBe(1)
   })
 
   it('adds bearer auth and paginates session requests', async () => {

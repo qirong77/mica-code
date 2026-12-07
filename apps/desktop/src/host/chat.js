@@ -135,6 +135,8 @@ const commitRuns = new Map() // commitId -> { child, buffer, stderr }
 const queuedRuns = createChatQueue(MAX_QUEUED_RUNS)
 const completedRuns = createCompletedRunCache() // nodeId -> recently finished replay state
 const pluginRunWaiters = new Map()
+const cloudMetaCache = new Map()
+const CLOUD_META_CACHE_MS = 750
 let notifyServer = null
 
 /** 这个 run 属于哪个 session（还没绑定会话时是请求里带的那一个）。 */
@@ -151,7 +153,11 @@ function settlePluginRun(id, run, payload) {
   waiter.resolve({
     ...payload,
     sessionId: runSessionId(run),
-    status: payload.aborted ? 'aborted' : payload.exitCode === 0 ? 'completed' : 'failed',
+    status: payload.aborted
+      ? 'aborted'
+      : !payload.error && payload.exitCode === 0
+        ? 'completed'
+        : 'failed',
     ...(payload.error ? { message: payload.error } : {})
   })
 }
@@ -489,11 +495,7 @@ function withCloudWorkspace(id, payload, runAction) {
       // spawned and keeps the validated cwd/role for its lifetime. Re-reading
       // session meta for every panel view added ~500ms to an otherwise local
       // host round trip and caused duplicate network work across panels.
-      if (
-        sessionId &&
-        run?.child?.stdin?.writable &&
-        runSessionId(run) === sessionId
-      ) {
+      if (sessionId && run?.child?.stdin?.writable && runSessionId(run) === sessionId) {
         if (
           payload.cwd &&
           run.cwd &&
@@ -776,39 +778,6 @@ async function startRun(sender, id, payload, restartCount = 0) {
       // 「已有一条排队消息」拒绝，变成一条与消息不对应的错误事件。
       const queuedItemsNow = allQueuedItems(id, existing)
       const queuedCount = queuedItemsNow.length
-      // 用户在 wait_for / 后台任务卡住时的提前插入：不是把消息塞进当前 provider
-      // 请求，而是让 app-server 按序中止旧轮次、完成 checkpoint，再开一轮。这样
-      // prompt cache 的稳定前缀和普通队列的 FIFO 语义都不被改写。
-      if (payload.interruptActive === true) {
-        if (queuedCount > 0) {
-          return {
-            ok: false,
-            error: '已有一条排队消息，等待发送或重新编辑',
-            queuedCount,
-            queuedItems: queuedItemsNow
-          }
-        }
-        if (!sendInterruptAndStart(existing, payload)) {
-          disposeHost(id)
-          return { ok: false, error: 'chat host 不可用，请重试' }
-        }
-        return {
-          ok: true,
-          queued: true,
-          interrupting: true,
-          queueMode: 'after_iteration',
-          position: 1,
-          queuedItems: [
-            {
-              id: payload.clientMessageId || `interrupt:${id}`,
-              text: prompt,
-              queueMode: 'after_iteration',
-              waitingFor: 'interrupt',
-              waitingLabel: '用户插入了一条消息，正在重新读取任务'
-            }
-          ]
-        }
-      }
       const dispatch = resolveBusyDispatch({
         running: existing.running,
         queueMode: payload.queueMode,
@@ -868,7 +837,6 @@ async function startRun(sender, id, payload, restartCount = 0) {
         queuedItems: allQueuedItems(id, existing)
       }
     }
-    if (cloudMode()) existing.running = true
     const accepted = sendTurnStart(existing, payload)
     if (!accepted) {
       disposeHost(id)
@@ -901,7 +869,6 @@ async function startRun(sender, id, payload, restartCount = 0) {
   }
   // Optimistically mark the host busy so a rapid second message queues instead
   // of racing ahead of turn/started; the turn/completed event clears it.
-  run.running = true
   const accepted = sendTurnStart(run, payload)
   if (!accepted) {
     disposeHost(id)
@@ -912,8 +879,12 @@ async function startRun(sender, id, payload, restartCount = 0) {
 
 function writeHostRequest(run, request) {
   if (!run?.child?.stdin?.writable) return false
-  run.child.stdin.write(`${JSON.stringify(request)}\n`)
-  return true
+  try {
+    run.child.stdin.write(`${JSON.stringify(request)}\n`)
+    return true // A false stream.write return is backpressure, not rejection.
+  } catch {
+    return false
+  }
 }
 
 function sendCodexRequest(run, method, params, options = {}) {
@@ -922,7 +893,10 @@ function sendCodexRequest(run, method, params, options = {}) {
   const id = run.requestSeq
   run.pendingRequests = run.pendingRequests || new Map()
   run.pendingRequests.set(id, { method, params, resolve: options.resolve })
-  run.child.stdin.write(`${JSON.stringify({ id, method, params })}\n`)
+  if (!writeHostRequest(run, { id, method, params })) {
+    run.pendingRequests.delete(id)
+    return false
+  }
   if (isHostActivityRequest(method)) run.lastActivityAt = Date.now()
   return true
 }
@@ -948,7 +922,13 @@ function sendTurnStart(run, payload) {
     role: payload.role,
     clientMessageId: payload.clientMessageId
   })
-  return sendCodexRequest(run, 'turn/start', params)
+  if (!sendCodexRequest(run, 'turn/start', params)) return false
+  // A warm/reused host is busy as soon as the request is written, not only
+  // after its ack. A panel lookup in that gap must not replace this host.
+  run.running = true
+  run.aborting = false
+  run.exitSent = false
+  return true
 }
 
 function sendSteer(run, payload) {
@@ -957,15 +937,6 @@ function sendSteer(run, payload) {
     expectedTurnId: run.currentTurnId || '',
     input: [{ type: 'text', text: String(payload.prompt || '') }],
     // Mica extension: correlate queue events with the optimistic message id.
-    clientMessageId: payload.clientMessageId || undefined
-  })
-}
-
-function sendInterruptAndStart(run, payload) {
-  return sendCodexRequest(run, 'mica/turn/interruptAndStart', {
-    threadId: run.sessionId || run.requestedSessionId || '',
-    expectedTurnId: run.currentTurnId || '',
-    input: [{ type: 'text', text: String(payload.prompt || '') }],
     clientMessageId: payload.clientMessageId || undefined
   })
 }
@@ -1253,15 +1224,18 @@ function spawnChatHost(id, sender, payload) {
     runs.delete(id)
     queuedRuns.clear(id)
     // 主动中止（用户点停 / 回收进程）不是异常，日志与通知共用这一个口径。
-    const aborted = run.aborting || signal === 'SIGTERM' || signal === 'SIGINT'
+    const aborted = run.aborting || run.disposed === true
+    const active = Boolean(run.running || run.currentTurnId)
     // 异常退出的现场只留在内存里的 run.stderr 上，进程一走（崩溃、被 OOM 杀、宿主
     // 自己 exit）就彻底没了。这里补一条落盘记录，事后能回答「它为什么死的」。
     //
     // 这条不能跟着下面的 `exitSent` 走：一轮跑完后 `exitSent` 就置 true 了，而宿主
     // 空闲时 RSS 正处在峰值，被 OOM 杀掉恰恰发生在这一段。
-    if (!aborted) {
+    if (!aborted && (active || signal || exitCode !== 0 || run.stderr.trim())) {
       logger('host').warn('host.exit', {
         nodeId: id,
+        pid: child.pid,
+        turnId: run.currentTurnId || undefined,
         sessionId: run.sessionId || run.requestedSessionId || undefined,
         exitCode,
         signal,
@@ -1269,19 +1243,19 @@ function spawnChatHost(id, sender, payload) {
         stderr: run.stderr.trim().slice(-2000) || undefined
       })
     }
-    if (!run.exitSent) {
+    if (!run.exitSent && (active || aborted)) {
       const extra =
         run.sessionId || run.requestedSessionId
           ? { sessionId: run.sessionId || run.requestedSessionId }
           : {}
       // stderr 常常在 close 之后才到，退而求其次用退出码，别让错误只剩一句「已退出」。
-      const failure = run.stderr.trim() || `mica 进程已退出（code ${exitCode ?? 'null'}）`
+      const cause = signal || `code ${exitCode ?? 'unknown'}`
+      const failure = `会话进程在本轮完成前退出（${cause}）。请检查已执行的操作，再决定是否重试。${run.stderr.trim() ? `\n${run.stderr.trim().slice(-1000)}` : ''}`
       // host 在应答 turn/start 之前就退出（启动参数被拒绝、进程崩了）：这一轮从未跑过，
       // 撤回乐观气泡，别让用户以为消息已发送、历史里却查不到。
-      let rejected = false
       if (!aborted) {
-        // 紧随其后的 turn.error 通知会渲染成同一条错误，这里只做撤回，不重复提示。
-        rejected = rejectUnansweredTurns(id, run, failure, { silent: true })
+        // Queue error restores the draft; the exit itself explains the failure.
+        rejectUnansweredTurns(id, run, failure, { silent: true })
       }
       if (aborted) {
         postNotify(`${id}:mica`, 'turn.aborted', extra)
@@ -1291,8 +1265,7 @@ function spawnChatHost(id, sender, payload) {
       sendChatExit(id, run, {
         exitCode,
         signal,
-        // 已经用 chat:queue-error 报过同一条错误了，别再在会话里留一份一样的 /error。
-        ...(exitCode && !rejected ? { error: failure } : {})
+        ...(!aborted ? { error: failure } : {})
       })
     }
     settlePendingHostRequests(run, 'chat host 已退出，请重试')
@@ -1632,7 +1605,11 @@ function handleHostNotification(id, run, notification) {
     }
     return
   } else if (method === 'mica/notice/updated' || method === 'mica/sessionContext/updated') {
-    if (method === 'mica/sessionContext/updated') run.contextRevision = params.revision
+    if (method === 'mica/sessionContext/updated') {
+      run.contextRevision = params.revision
+      const sessionId = run.sessionId || params.threadId
+      if (sessionId) cloudMetaCache.delete(sessionId)
+    }
     // notice 已持久化；只推当前更新，不进 turn 重放，否则恢复时会与磁盘记录重复。
     // 也不能重载整份历史：后台结果可能在下一轮正文流式输出期间到达。
     run.eventPacer.flush()
@@ -1652,6 +1629,7 @@ function handleHostNotification(id, run, notification) {
     // keeping the stale messages until the session is reopened. Delivered
     // directly like the task snapshots: it is a snapshot, not a turn delta.
     const sessionID = run.sessionId || params.threadId || null
+    if (sessionID) cloudMetaCache.delete(sessionID)
     const replacedEvent = codexNotificationToEvent(notification)
     if (sessionID) readSessionById.invalidate(sessionID)
     // CloudSessionStore acknowledges checkpoints asynchronously. Never read a
@@ -1812,6 +1790,7 @@ function disposeHost(id) {
   const run = runs.get(id)
   if (!run) return
   runs.delete(id)
+  run.disposed = true
   failPluginRuns(id, 'chat host 已关闭，请重试')
   settlePendingHostRequests(run, 'chat host 已关闭，请重试')
   queuedRuns.clear(id)
@@ -1987,7 +1966,7 @@ export async function runPluginSession({ cwd, prompt } = {}, { signal } = {}) {
     const accepted = await withCloudWorkspace(
       nodeId,
       { cwd, prompt: text, pluginTurn: true },
-      (checked) => startRun(null, nodeId, checked),
+      (checked) => startRun(null, nodeId, checked)
     )
     if (!accepted?.ok) {
       pluginRunWaiters.delete(nodeId)
@@ -2086,16 +2065,14 @@ export function registerChatIpc() {
       run.sender = event.sender
       // 没有显式角色时，活着的宿主就是当前事实，不要为了一次面板读取再查 meta、
       // 更不能因此重启一个已经握手的宿主。
-      if (!roleWasSpecified || run.running || run.role === explicitRole)
-        return { run }
+      if (!roleWasSpecified || run.running || run.role === explicitRole) return { run }
       disposeHost(id)
     }
-    const requestedRole =
-      resolveHostRole({
-        explicitRole: role,
-        sessionRole,
-        storedRole: sessionId ? await storedSessionRole(sessionId) : undefined
-      })
+    const requestedRole = resolveHostRole({
+      explicitRole: role,
+      sessionRole,
+      storedRole: sessionId ? await storedSessionRole(sessionId) : undefined
+    })
     return startResidentHost(id, event, { sessionId, cwd, role: requestedRole })
   }
 
@@ -2338,11 +2315,20 @@ export function registerChatIpc() {
 
   async function readChatMeta({ sessionId } = {}, snapshot) {
     if (!sessionId) return readDefaultMeta()
-    const meta = snapshot
-      ? (await snapshot).meta
-      : cloudMode()
-        ? await cloudSessionClient().meta(sessionId)
-        : (await readSessionById(sessionId)).meta
+    let meta
+    if (snapshot) meta = (await snapshot).meta
+    else if (cloudMode()) {
+      const cached = cloudMetaCache.get(sessionId)
+      if (cached && cached.expiresAt > Date.now()) meta = await cached.value
+      else {
+        const value = cloudSessionClient().meta(sessionId)
+        cloudMetaCache.set(sessionId, { value, expiresAt: Date.now() + CLOUD_META_CACHE_MS })
+        meta = await value
+        value.catch(() => {
+          if (cloudMetaCache.get(sessionId)?.value === value) cloudMetaCache.delete(sessionId)
+        })
+      }
+    } else meta = (await readSessionById(sessionId)).meta
     if (!meta) return null
     return {
       ...meta,

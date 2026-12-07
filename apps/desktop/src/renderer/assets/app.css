@@ -584,7 +584,9 @@ html[data-appearance='light'] .chat-ask-card {
     --chat-rail-inset: 10px;
     --chat-rail-width: 14px;
     --chat-rail-gap: 8px;
-    --chat-rail-label-x: calc(var(--chat-rail-inset) + var(--chat-rail-width) + var(--chat-rail-gap));
+    --chat-rail-label-x: calc(
+      var(--chat-rail-inset) + var(--chat-rail-width) + var(--chat-rail-gap)
+    );
     /* 用户消息的行高：折叠阈值（chat-collapse.js 读 computed 值）与长消息浮层
        都按这一个数对齐，不在两处各写一份。 */
     --chat-message-line-height: 1.28;
@@ -596,8 +598,8 @@ html[data-appearance='light'] .chat-ask-card {
     box-sizing: border-box;
   }
   html,
-body,
-#root {
+  body,
+  #root {
     width: 100%;
     height: 100%;
     margin: 0;
@@ -615,28 +617,28 @@ body,
       system-ui,
       sans-serif;
   }
-  button:not([class*="arco-"]),
-input:not([class*="arco-"]),
-textarea:not([class*="arco-"]) {
+  button:not([class*='arco-']),
+  input:not([class*='arco-']),
+  textarea:not([class*='arco-']) {
     font: inherit;
   }
-  button:not([class*="arco-"]):not(:disabled) {
+  button:not([class*='arco-']):not(:disabled) {
     cursor: pointer;
   }
-  button:not([class*="arco-"]):disabled {
+  button:not([class*='arco-']):disabled {
     cursor: not-allowed;
   }
-  button:not([class*="arco-"]):active:not(:disabled) {
+  button:not([class*='arco-']):active:not(:disabled) {
     opacity: 0.78;
   }
-  button:not([class*="arco-"]):focus,
-input:not([class*="arco-"]):focus,
-textarea:not([class*="arco-"]):focus {
+  button:not([class*='arco-']):focus,
+  input:not([class*='arco-']):focus,
+  textarea:not([class*='arco-']):focus {
     outline: none;
   }
-  button:not([class*="arco-"]):focus-visible,
-input:not([class*="arco-"]):focus-visible,
-textarea:not([class*="arco-"]):focus-visible {
+  button:not([class*='arco-']):focus-visible,
+  input:not([class*='arco-']):focus-visible,
+  textarea:not([class*='arco-']):focus-visible {
     outline: 1px solid color-mix(in srgb, var(--color-fg-max) 42%, transparent);
     outline-offset: -1px;
   }
@@ -816,7 +818,7 @@ body.is-resizing.is-resizing-terminal {
    常亮终端图标表达。呼吸只做透明度（不再 scale），否则 8px 圆点会看起来在抖。 */
 @keyframes chat-dot-breathe {
   0%,
-100% {
+  100% {
     opacity: 1;
   }
   50% {
@@ -829,12 +831,12 @@ body.is-resizing.is-resizing-terminal {
 
 @keyframes chat-dot-unread {
   0%,
-42%,
-100% {
+  42%,
+  100% {
     opacity: 1;
   }
   21%,
-63% {
+  63% {
     opacity: 0.25;
   }
 }
@@ -859,7 +861,7 @@ body.is-resizing.is-resizing-terminal {
    背景与一圈描边，不改行高宽——行不能因为提示自己跳一下。 */
 @keyframes session-row-flash {
   0%,
-12% {
+  12% {
     background-color: color-mix(in srgb, var(--color-accent) 26%, transparent);
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-accent) 65%, transparent);
   }
@@ -882,9 +884,8 @@ body.is-resizing.is-resizing-terminal {
   }
   42% {
     transform: scale(1.18);
-    filter: brightness(1.5) drop-shadow(
-      0 0 6px color-mix(in srgb, var(--color-accent) 75%, transparent)
-    );
+    filter: brightness(1.5)
+      drop-shadow(0 0 6px color-mix(in srgb, var(--color-accent) 75%, transparent));
   }
   100% {
     transform: scale(1);
@@ -1123,7 +1124,7 @@ html[data-appearance='light'] .chat-modal-arco-wrap {
 
 @keyframes chat-assistant-pulse {
   0%,
-100% {
+  100% {
     opacity: 0.95;
   }
   50% {
@@ -3327,8 +3328,7 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
      列宽是**一张表**：轨道（收起箭头／行首图标）| 种类 | 状态 | 数值 | 标识 | 描述。
      四块共用同一套列宽（`ChatView` 用 `.chat-task-grid` 把它们包起来，各自 subgrid
      继承），否则每行的标识与描述各按自己那行的内容长短排，竖着看就是一排错开的字。 */
-  grid-template-columns:
-    var(--chat-rail-width) 12ch 8ch max-content max-content minmax(0, 1fr);
+  grid-template-columns: var(--chat-rail-width) 12ch 8ch max-content max-content minmax(0, 1fr);
   column-gap: var(--chat-rail-gap);
   padding: 0 12px 0 var(--chat-rail-inset);
   background: var(--color-canvas);
@@ -5271,8 +5271,8 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
      整个顶掉 —— `--vvh` 一直在写，应用却始终是整屏高，键盘弹起时输入条就留在键盘
      下面。提高一级优先级，别让别的样式表再悄悄废掉键盘避让。 */
   html,
-body,
-html body #root {
+  body,
+  html body #root {
     height: var(--vvh, 100dvh);
   }
 
@@ -5318,8 +5318,8 @@ html body #root {
      优先级压过组件上的 Tailwind 字号工具类。monaco 自带的隐藏 textarea 不参与，
      避免打乱编辑器的测量与 IME 定位。 */
   #root input,
-#root select,
-#root textarea:not(.inputarea) {
+  #root select,
+  #root textarea:not(.inputarea) {
     font-size: 16px;
   }
 
@@ -5333,7 +5333,7 @@ html body #root {
 
   /* 「+」在自己的容器里（要挂菜单），同样要跟着放大 */
   .chat-composer-actions > button,
-.chat-composer-more-trigger {
+  .chat-composer-more-trigger {
     width: 32px;
     height: 32px;
   }
@@ -5402,8 +5402,8 @@ html body #root {
 
 @media (prefers-reduced-motion: reduce) {
   .chat-message-assistant.chat-message-active .chat-message-marker,
-.chat-dot-running,
-.chat-dot-unread {
+  .chat-dot-running,
+  .chat-dot-unread {
     animation: none;
   }
   /* 侧栏定位提示不闪，改成一段常亮的高亮：它说的是「就是这一条」，不是装饰。 */
@@ -5758,7 +5758,9 @@ html body #root {
   color: var(--color-fg-soft);
 }
 
-.chat-workspace-toolbar:empty { display: none; }
+.chat-workspace-toolbar:empty {
+  display: none;
+}
 
 .chat-workspace-toolbar .arco-btn {
   box-sizing: border-box;
@@ -5777,7 +5779,9 @@ html body #root {
   color: inherit;
   font: 400 13px/16px var(--reading-font, system-ui, sans-serif);
 }
-.chat-workspace-toolbar > .arco-btn[aria-haspopup] { max-width: min(40%, 260px); }
+.chat-workspace-toolbar > .arco-btn[aria-haspopup] {
+  max-width: min(40%, 260px);
+}
 .chat-workspace-toolbar .arco-btn > span {
   min-width: 0;
   margin-inline: 0;
@@ -5785,16 +5789,30 @@ html body #root {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.chat-workspace-toolbar svg { flex: none; }
-.chat-workspace-toolbar .arco-btn:not(:disabled):is(:hover, [aria-expanded='true'], [aria-pressed='true']) {
+.chat-workspace-toolbar svg {
+  flex: none;
+}
+.chat-workspace-toolbar
+  .arco-btn:not(:disabled):is(:hover, [aria-expanded='true'], [aria-pressed='true']) {
   background: var(--color-active);
   color: var(--color-fg-strong);
 }
-.chat-workspace-toolbar .arco-btn:focus-visible { outline: 1px solid var(--color-accent); outline-offset: -1px; }
-.chat-workspace-toolbar .arco-btn-status-danger { color: var(--color-danger); }
-.chat-workspace-toolbar .arco-btn-status-success { color: var(--color-success); }
-.chat-workspace-toolbar .arco-btn-status-warning { color: var(--color-warn); }
-.chat-workspace-toolbar .arco-btn:disabled { color: var(--color-fg-faint); }
+.chat-workspace-toolbar .arco-btn:focus-visible {
+  outline: 1px solid var(--color-accent);
+  outline-offset: -1px;
+}
+.chat-workspace-toolbar .arco-btn-status-danger {
+  color: var(--color-danger);
+}
+.chat-workspace-toolbar .arco-btn-status-success {
+  color: var(--color-success);
+}
+.chat-workspace-toolbar .arco-btn-status-warning {
+  color: var(--color-warn);
+}
+.chat-workspace-toolbar .arco-btn:disabled {
+  color: var(--color-fg-faint);
+}
 
 .chat-plugin-statusbar {
   max-width: 60%;
@@ -6934,9 +6952,9 @@ html body #root {
   animation: chat-composer-image-paste-spin var(--motion-breathe) linear infinite;
 }
 
-/* 切页：对话 / 统计 / 文件三块常驻实例靠 display 切换（见 App.jsx 的 `visible`），
-   重新显示时浏览器会重播动画，读起来是"换了一页"而不是"画面瞬间换了内容"。 */
-.chat-view:not(.hidden),
+/* 统计 / 文件页是整页切换，保留一次轻微入场；对话实例是按会话缓存的，
+   切 session 只应切换可见性，不要把整段正文重新做一次 rise-in，否则运行中的思考、
+   滚动位置与输入区会像被重载一样抖一下。 */
 .stats-view:not(.hidden),
 .files-view:not(.hidden) {
   animation: motion-rise-in var(--motion-base) var(--ease-soft) backwards;

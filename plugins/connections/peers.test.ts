@@ -7,6 +7,7 @@ import {
   findPeer,
   normalizePeerStore,
   peerRows,
+  runtimePeerRows,
   rememberPeer,
   setPeerNote,
 } from './peers.js';
@@ -173,5 +174,13 @@ describe('peerRows', () => {
   it('保留备注并按原顺序排列', () => {
     const rows = peerRows('http://10.0.0.9:9102', store(peers));
     expect(rows[0]).toEqual({ url: 'http://10.0.0.2:9102', note: '办公室的 Mac' });
+  });
+
+  it('运行电脑选择器排除普通网页历史', () => {
+    const mixed = normalizePeerStore({
+      version: PEER_STORE_VERSION,
+      peers: [{ url: 'https://example.com/docs', kind: 'web' }, { url: 'http://10.0.0.2:9102' }],
+    });
+    expect(runtimePeerRows('http://10.0.0.9:9102', mixed).map((peer) => peer.url)).toEqual(['http://10.0.0.2:9102']);
   });
 });

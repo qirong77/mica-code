@@ -689,6 +689,7 @@ function createWebApi(env) {
       // 带上 `since` 时宿主会在列表没变的情况下只回一个标记（见 host/stats.js）：
       // 页面每 10 秒轮一次，不必每次把上千条会话重新序列化一遍。
       listSessions: (options) => invokeRead('stats:list-sessions', options),
+      runningSessions: () => invokeRead('stats:running-sessions'),
       machines: () => invokeRead('stats:machines'),
       // 会话行上的插件标记（标签色点等）：宿主不认识具体插件，只转交这份通用结构。
       listAnnotations: () => invokeRead('stats:list-annotations'),

@@ -154,11 +154,13 @@ describe('session lifecycle and account usage API', () => {
       const lease = (await f.request('/v1/sessions/busy/lease', { ownerId: 'writer' })).json.data.id;
       const leased = await listIds();
       expect(leased.get('busy').running).toBe(true);
+      expect((await f.request('/v1/sessions/running')).json.data.sessionIds).toEqual(['busy']);
       // turnState 说 running 但没人持租约的那一条不算在跑。
       expect(leased.get('idle').running).toBeUndefined();
 
       await f.request('/v1/sessions/busy/lease', { leaseId: lease, action: 'release' });
       expect((await listIds()).get('busy').running).toBeUndefined();
+      expect((await f.request('/v1/sessions/running')).json.data.sessionIds).toEqual([]);
     } finally { await new Promise<void>((r) => f.server.close(() => r())); f.db.close(); await rm(f.root, { recursive: true, force: true }); }
   });
 });

@@ -9,12 +9,51 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { PersistedSession, SessionStoreLike, SessionSummary } from './sessionStore.js';
 import { decodeCloudSession, encodeCloudSession } from './cloud-codec.js';
 import { fetchSessionService, readSessionServiceBytes, readSessionServiceJson } from '@packages/mica-common/wireObfuscation.js';
+import { logger } from '@packages/mica-diagnostics/index.js';
 
 const LEASE_MS = 30_000;
 const READ_RETRY_DELAYS_MS = [200, 600] as const;
 const CHECKPOINT_RETRY_DELAYS_MS = [200, 600, 1500] as const;
+/**
+ * Idempotent writes get their own budget. A dropped socket is far more common
+ * than a real conflict (mobile/proxy hops close idle connections), and a lease
+ * or release that never reached the server must not end the user's turn.
+ */
+const IDEMPOTENT_WRITE_RETRY_DELAYS_MS = [250, 750, 2000] as const;
 const CHECKPOINT_TIMEOUT_MS = 12_000;
+const cloudLog = logger('session-cloud');
 type Json = Record<string, unknown>;
+
+function shortLeaseId(value: string): string {
+  return value.length <= 10 ? value : `…${value.slice(-8)}`;
+}
+
+function sessionIdFromPath(path: string): string | undefined {
+  const match = /^v1\/sessions\/([^/?]+)/.exec(path);
+  if (!match) return undefined;
+  try { return decodeURIComponent(match[1]!); } catch { return undefined; }
+}
+
+function isLeaseLost(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  const value = error as CloudSessionError & { details?: unknown };
+  const kind = value.details && typeof value.details === 'object'
+    ? (value.details as { kind?: unknown }).kind
+    : undefined;
+  return (value.status === 409 && (
+    value.code === 'lease_required' ||
+    kind === 'lease_required' ||
+    (value.code === 'conflict' && /active writer lease/i.test(value.message))
+  )) ||
+    error.message === 'Cloud session lease expired';
+}
+
+/** Transport-level failure: there is no HTTP answer to interpret. */
+function isNetworkFailure(error: unknown): boolean {
+  return error instanceof CloudSessionError &&
+    error.status === 0 &&
+    (error.code === 'network_error' || error.code === 'timeout');
+}
 
 export { sessionServiceEnabled as cloudSessionEnabled };
 
@@ -23,6 +62,7 @@ export class CloudSessionError extends Error {
     message: string,
     readonly status: number,
     readonly code?: string,
+    readonly details?: unknown,
   ) {
     super(message);
   }
@@ -86,6 +126,12 @@ export class CloudSessionClient {
         });
       } catch (error) {
         if (attempt < retries.length) {
+          cloudLog.warn('request-retry', {
+            operation,
+            attempt: attempt + 1,
+            of: retries.length + 1,
+            error: error instanceof Error ? error.message : String(error),
+          });
           await retryDelay(retries[attempt]!);
           continue;
         }
@@ -122,7 +168,7 @@ export class CloudSessionClient {
     let value: {
       ok?: boolean;
       data?: T;
-      error?: { message?: string; code?: string };
+      error?: { message?: string; code?: string; details?: unknown };
     } | null;
     try {
       if (response.ok && binary) return new Uint8Array(await readSessionServiceBytes(response)) as T;
@@ -131,12 +177,23 @@ export class CloudSessionClient {
       const reason = lastSignal?.aborted ? 'timed out' : 'could not be read or decoded';
       throw new Error(`Cloud session service response body ${reason} (HTTP ${response.status})`, { cause: error });
     }
-    if (!response.ok || value?.ok !== true || value.data === undefined)
+    if (!response.ok || value?.ok !== true || value.data === undefined) {
+      if (response.status === 404 || response.status === 409) {
+        cloudLog.warn('request-failed', {
+          operation,
+          status: response.status,
+          code: value?.error?.code,
+          sessionId: sessionIdFromPath(path),
+          details: value?.error?.details,
+        });
+      }
       throw new CloudSessionError(
         value?.error?.message ?? `Cloud session service did not acknowledge the request (HTTP ${response.status})`,
         response.status,
         value?.error?.code,
+        value?.error?.details,
       );
+    }
     return value.data;
   }
 
@@ -152,6 +209,9 @@ export class CloudSessionClient {
     if (cursor !== undefined) query.set('cursor', cursor);
     return this.request(`v1/sessions?${query}`);
   }
+  running(): Promise<{ sessionIds: string[] }> {
+    return this.request('v1/sessions/running');
+  }
   /** 服务端全库搜索：只回命中片段，避免把整份会话拉下来再在本地筛。 */
   search(
     query: string,
@@ -164,17 +224,55 @@ export class CloudSessionClient {
     return this.request(`v1/sessions/search?${params}`);
   }
   recordAccountReceipt(body: Record<string, unknown>): Promise<unknown> {
-    return this.request('v1/usage', body);
+    // /v1/usage dedupes on idempotencyKey, so a lost ACK may be replayed. Without
+    // a key the insert is not idempotent and must stay a single attempt.
+    const idempotent = typeof body.idempotencyKey === 'string' && body.idempotencyKey !== '';
+    return this.request(
+      'v1/usage',
+      body,
+      false,
+      'POST',
+      idempotent
+        ? { retryWrites: true, retryDelaysMs: IDEMPOTENT_WRITE_RETRY_DELAYS_MS }
+        : {},
+    );
   }
   async create(session: PersistedSession): Promise<number> {
     const { id, title, cwd } = session;
-    const result = await this.request<{ id: string; revision?: number; contentRevision?: number }>('v1/sessions', {
-      id,
-      title,
-      cwd,
-    });
-    if (result.id !== id) throw new Error('Cloud session create ACK did not match the requested id');
-    return checkedRevision(result.revision ?? result.contentRevision);
+    try {
+      const result = await this.request<{ id: string; revision?: number; contentRevision?: number }>('v1/sessions', {
+        id,
+        title,
+        cwd,
+      });
+      if (result.id !== id) throw new Error('Cloud session create ACK did not match the requested id');
+      return checkedRevision(result.revision ?? result.contentRevision);
+    } catch (error) {
+      // create is a plain INSERT, so replaying it would be a duplicate key. But a
+      // connection dropped after COMMIT is indistinguishable from "never arrived":
+      // probe the id before failing. Otherwise the session exists on the server
+      // while this process believes it does not, and every later lease answers
+      // "session ... was not found".
+      const lostAck = isNetworkFailure(error) ||
+        (error instanceof CloudSessionError && error.status === 409);
+      if (!lostAck) throw error;
+      const revision = await this.existingRevision(id).catch(() => null);
+      if (revision !== null) return revision;
+      throw error;
+    }
+  }
+
+  private async existingRevision(id: string): Promise<number | null> {
+    try {
+      const detail = await this.request<{
+        session?: { id?: string; revision?: number; contentRevision?: number };
+      }>(this.session(id));
+      if (detail?.session?.id !== id) return null;
+      return checkedRevision(detail.session.revision ?? detail.session.contentRevision);
+    } catch (error) {
+      if (error instanceof CloudSessionError && error.status === 404) return null;
+      throw error;
+    }
   }
   async put(bytes: Uint8Array, expectedHash: string): Promise<string> {
     const { hash } = await this.request<{ hash: string }>(
@@ -193,21 +291,48 @@ export class CloudSessionClient {
     if (digest(bytes) !== hash) throw new Error('Cloud object download returned the wrong SHA-256');
     return bytes;
   }
-  async lease(id: string, ownerId: string, ttlMs: number): Promise<{ id: string; revision?: number; usageCount?: number }> {
+  async lease(
+    id: string,
+    ownerId: string,
+    ttlMs: number,
+    options: { timeoutMs?: number } = {},
+  ): Promise<{ id: string; revision?: number; usageCount?: number }> {
     const result = await this.request<{ id?: string; leaseId?: string; revision?: number; usageCount?: number }>(`${this.session(id)}/lease`, {
       ownerId,
       ttlMs,
+    }, false, 'POST', {
+      // The request is idempotent for one owner: replaying it either renews the
+      // same lease or returns the new lease created after an expiry. A single
+      // lost renewal must not turn a 30s lease into a hard failure.
+      retryWrites: true,
+      retryDelaysMs: [200, 600, 1500],
+      timeoutMs: options.timeoutMs,
     });
     const leaseId = result.id ?? result.leaseId;
     if (typeof leaseId !== 'string' || !leaseId) throw new Error('Cloud session lease returned no token');
     return { id: leaseId, ...(result.revision === undefined ? {} : { revision: checkedRevision(result.revision) }), ...(result.usageCount === undefined ? {} : { usageCount: checkedRevision(result.usageCount) }) };
   }
   async release(id: string, leaseId: string): Promise<void> {
-    const { released } = await this.request<{ released: boolean }>(`${this.session(id)}/lease`, {
-      action: 'release',
-      leaseId,
-    });
-    if (!released) throw new Error('Cloud session lease was not released');
+    try {
+      // Replaying a release is harmless: the second attempt finds nothing to
+      // delete, which is already the desired end state.
+      await this.request<{ released: boolean }>(
+        `${this.session(id)}/lease`,
+        { action: 'release', leaseId },
+        false,
+        'POST',
+        { retryWrites: true, retryDelaysMs: IDEMPOTENT_WRITE_RETRY_DELAYS_MS },
+      );
+    } catch (error) {
+      // Leases expire on their own (default 30s). Turning an unconfirmed release
+      // into a failed turn would be strictly worse than logging it and moving on.
+      if (!isNetworkFailure(error)) throw error;
+      cloudLog.warn('lease-release-unconfirmed', {
+        sessionId: id,
+        leaseId: shortLeaseId(leaseId),
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
   }
   async checkpoint(id: string, body: Json): Promise<number> {
     const { revision } = await this.request<{ revision: number }>(
@@ -220,13 +345,20 @@ export class CloudSessionClient {
     return checkedRevision(revision);
   }
   async delete(id: string, expectedRevision: number, leaseId: string): Promise<void> {
-    const { deleted } = await this.request<{ deleted: boolean }>(
-      this.session(id),
-      { expectedRevision, leaseId },
-      false,
-      'DELETE',
-    );
-    if (!deleted) throw new Error('Cloud session service did not delete the session');
+    try {
+      const { deleted } = await this.request<{ deleted: boolean }>(
+        this.session(id),
+        { expectedRevision, leaseId },
+        false,
+        'DELETE',
+        { retryWrites: true, retryDelaysMs: IDEMPOTENT_WRITE_RETRY_DELAYS_MS },
+      );
+      if (!deleted) throw new Error('Cloud session service did not delete the session');
+    } catch (error) {
+      // A replay of a committed DELETE finds the row already gone; that is success.
+      if (error instanceof CloudSessionError && error.status === 404) return;
+      throw error;
+    }
   }
 }
 
@@ -271,15 +403,19 @@ type Staged = {
 export class CloudTurnLease {
   readonly publishLive = () => {}; // Cloud clients see acknowledged checkpoints, not a local .live file.
   turnId: string | undefined;
+  leaseId: string;
   private renewing: Promise<void> | undefined;
+  private recovering: Promise<void> | undefined;
+  private releasing: Promise<void> | undefined;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private closed = false;
+  private leaseExpiresAt: number;
   failure: unknown;
   revision: number | undefined;
   usageCount: number | undefined;
   constructor(
     readonly sessionId: string,
-    readonly leaseId: string,
+    leaseId: string,
     private readonly client: CloudSessionClient,
     private readonly owner: string,
     private readonly ttlMs: number,
@@ -287,6 +423,8 @@ export class CloudTurnLease {
     revision?: number,
     usageCount?: number,
   ) {
+    this.leaseId = leaseId;
+    this.leaseExpiresAt = Date.now() + ttlMs;
     this.revision = revision;
     this.usageCount = usageCount;
     this.schedule();
@@ -298,38 +436,84 @@ export class CloudTurnLease {
     if (this.failure) throw this.failure;
     if (this.closed) throw new Error('Cloud session lease is closed');
   }
-  private schedule(): void {
+  /** Re-acquire after a transient renewal/lease race, keeping the same owner. */
+  async recover(): Promise<void> {
+    if (this.closed) throw new Error('Cloud session lease is closed');
+    if (this.recovering) return this.recovering;
+    clearTimeout(this.timer);
+    const recovery = (async () => {
+      await this.renewing?.catch(() => undefined);
+      if (this.closed) throw new Error('Cloud session lease is closed');
+      try {
+        const renewed = await this.client.lease(this.sessionId, this.owner, this.ttlMs, { timeoutMs: 10_000 });
+        // release() may have started while the request was in flight. Adopt the
+        // returned token so the single release path below can revoke exactly the
+        // lease that the service granted, rather than leaving a fresh lease alive.
+        this.leaseId = renewed.id;
+        this.leaseExpiresAt = Date.now() + this.ttlMs;
+        this.revision = renewed.revision;
+        this.usageCount = renewed.usageCount;
+        this.failure = undefined;
+        if (!this.closed) this.schedule();
+      } catch (error) {
+        this.failure ??= error;
+        throw error;
+      }
+    })();
+    const tracked = recovery.finally(() => {
+      if (this.recovering === tracked) this.recovering = undefined;
+    });
+    this.recovering = tracked;
+    return tracked;
+  }
+  private schedule(delayMs = Math.floor(this.ttlMs / 3)): void {
     this.timer = setTimeout(
       () => {
+        const requestTimeoutMs = Math.max(1_000, Math.min(10_000, Math.floor(this.ttlMs / 3)));
         this.renewing = this.client
-          .lease(this.sessionId, this.owner, this.ttlMs)
-          .then(async (renewed) => {
-            if (renewed.id !== this.leaseId) {
-              // Never resume a write under a new token without a new leased refresh.
-              await this.client.release(this.sessionId, renewed.id);
-              throw new Error('Cloud session lease expired');
-            }
+          .lease(this.sessionId, this.owner, this.ttlMs, { timeoutMs: requestTimeoutMs })
+          .then((renewed) => {
+            // If the old token expired before this retry reached the service,
+            // the same owner receives a new token. It is still an authoritative
+            // lease (another owner would have received lease_conflict), so adopt
+            // it instead of discarding it and killing the turn.
+            this.leaseId = renewed.id;
+            this.leaseExpiresAt = Date.now() + this.ttlMs;
             this.revision = renewed.revision;
             this.usageCount = renewed.usageCount;
           })
           .catch((error: unknown) => {
-            this.failure ??= error;
+            cloudLog.warn('lease-renew-failed', {
+              sessionId: this.sessionId,
+              leaseId: shortLeaseId(this.leaseId),
+              remainingMs: Math.max(0, this.leaseExpiresAt - Date.now()),
+              error: error instanceof Error ? error.message : String(error),
+            });
+            const remaining = this.leaseExpiresAt - Date.now();
+            if (remaining <= 1_000) this.failure ??= error;
+            else delayMs = Math.min(5_000, Math.max(500, Math.floor(remaining / 3)));
           })
           .finally(() => {
             this.renewing = undefined;
-            if (this.isHeld()) this.schedule();
+            if (this.isHeld()) this.schedule(delayMs);
           });
       },
-      Math.floor(this.ttlMs / 3),
+      delayMs,
     );
     this.timer.unref?.();
   }
   async release(): Promise<void> {
-    if (this.closed) return;
+    if (this.releasing) return this.releasing;
     this.closed = true;
     clearTimeout(this.timer);
-    await this.renewing;
-    await this.client.release(this.sessionId, this.leaseId);
+    this.releasing = (async () => {
+      // A recovery may be obtaining a replacement token at the same time as
+      // release. Wait for it, but do not let its rejection prevent revoking the
+      // final token or leave an unhandled rejection behind.
+      await Promise.allSettled([this.renewing, this.recovering]);
+      await this.client.release(this.sessionId, this.leaseId);
+    })();
+    return this.releasing;
   }
 }
 
@@ -580,8 +764,9 @@ export class CloudSessionStore implements SessionStoreLike {
         lease.assertHeld();
         const staged = this.pending.get(id)!;
         const { session, notify } = staged;
-        const baseline = this.entries.get(id);
-        if (!baseline) throw new Error('Cloud checkpoint has no refreshed revision');
+        const initialBaseline = this.entries.get(id);
+        if (!initialBaseline) throw new Error('Cloud checkpoint has no refreshed revision');
+        let baseline: Entry = initialBaseline;
         const uploads = new Map<string, Promise<string>>();
         const encoded = await encodeCloudSession(session, (bytes) => {
           const hash = digest(bytes);
@@ -598,19 +783,54 @@ export class CloudSessionStore implements SessionStoreLike {
         lease.assertHeld();
         const nextDigests = wireDigests(encoded.messages);
         const keepMessages = matchingPrefix(baseline.wireDigests, nextDigests);
-        const usage = encoded.usage.filter((record) => !baseline.usageKeys.has(record.idempotencyKey));
+        let usage = encoded.usage.filter((record) => !baseline.usageKeys.has(record.idempotencyKey));
         const turn = lease.turnId ? { id: lease.turnId, status: session.turnState } : undefined;
-        const revision = await this.client.checkpoint(id, {
-          idempotencyKey: staged.idempotencyKey,
-          leaseId: lease.leaseId,
-          expectedRevision: baseline.revision,
-          keepMessages,
-          messages: encoded.messages.slice(keepMessages),
-          metadata: encoded.metadata,
-          usage,
-          plugins: encoded.plugins,
-          turn,
-        });
+        let revision: number;
+        try {
+          revision = await this.client.checkpoint(id, {
+            idempotencyKey: staged.idempotencyKey,
+            leaseId: lease.leaseId,
+            expectedRevision: baseline.revision,
+            keepMessages,
+            messages: encoded.messages.slice(keepMessages),
+            metadata: encoded.metadata,
+            usage,
+            plugins: encoded.plugins,
+            turn,
+          });
+        } catch (error) {
+          // A renewal can lose a race with the checkpoint at the service. The
+          // service checks the lease before the transaction, so LEASE_REQUIRED
+          // is safe to replay after recovering the same owner's lease; timeouts
+          // remain non-replayed because the ACK may already have committed.
+          if (!isLeaseLost(error)) throw error;
+          cloudLog.warn('checkpoint-lease-lost', {
+            sessionId: id,
+            leaseId: shortLeaseId(lease.leaseId),
+            revision: baseline.revision,
+            error: error instanceof Error ? error.message : String(error),
+          });
+          await lease.recover();
+          // A failed refresh must not mask the lease failure we are recovering
+          // from: retry only when the revision is provably unchanged.
+          const refreshed = await this.read(id).catch(() => null);
+          const retryBaseline = this.entries.get(id);
+          if (!refreshed || !retryBaseline || retryBaseline.revision !== baseline.revision) throw error;
+          baseline = retryBaseline;
+          const retryKeepMessages = matchingPrefix(baseline.wireDigests, nextDigests);
+          usage = encoded.usage.filter((record) => !baseline.usageKeys.has(record.idempotencyKey));
+          revision = await this.client.checkpoint(id, {
+            idempotencyKey: staged.idempotencyKey,
+            leaseId: lease.leaseId,
+            expectedRevision: baseline.revision,
+            keepMessages: retryKeepMessages,
+            messages: encoded.messages.slice(retryKeepMessages),
+            metadata: encoded.metadata,
+            usage,
+            plugins: encoded.plugins,
+            turn,
+          });
+        }
         if (revision !== baseline.revision + 1)
           throw new Error('Cloud checkpoint did not acknowledge the next revision');
         const saved = { ...session, revision };
@@ -630,6 +850,11 @@ export class CloudSessionStore implements SessionStoreLike {
       }
     } catch (error) {
       // ACK may have been lost after commit. Do not retry or save stale state under this lease.
+      cloudLog.error('checkpoint-failed', {
+        sessionId: id,
+        leaseId: shortLeaseId(lease.leaseId),
+        error,
+      });
       lease.failure ??= error;
       this.pending.delete(id);
       throw error;

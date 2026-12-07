@@ -25,9 +25,9 @@
 - `MessageQueueService` 的每个操作都带 owner；pending input 只放 `pendingInputs`，不提前追加对话或 provider history。
 - TUI 与 desktop 的 Enter / Tab / Shift+Tab 统一 `after_iteration`；`after_turn` 只用于插件显式排队、必须等当前 turn 完全结束才送达的输入。
 - `after_iteration` 在排队后的第一个完整工具迭代边界消费，不额外等待一轮；provider 先追加本批全部工具结果，再把输入作为 user 消息追加到末尾，保持已有 prompt cache 前缀。冻结撤回期间不消费，释放后等下一个边界；system 输入仍优先。
-- 当 `after_iteration` 用户输入被接受、且当前迭代有 `wait_for(kind=task|process)` 或 `subagent_wait` 在等待时，runtime 只结束该等待工具并返回明确的模型可见结果：`wait_for` 是「用户输入已排队……等待中的任务未取消」，`subagent_wait` 是「用户插入了一条消息，本次等待提前返回」并附各条状态、让模型处理完再重新调用一次。后台 shell / script 进程与子会话都不被中止，输入仍在正常队列中按边界消费。`subagent_wait` 让位前先做一次条件判定：结果已经成立就把真结果交出去，而不是拿占位把已完成的结论推后。其它等待条件（file/http/port/command/duration）不触发此让出；真正的 turn abort 仍会中止整轮。
-- 新增纯等待工具（只等外部条件、不拥有子进程、不产生副作用）时按同一契约让位：订阅 `ToolExecuteCallbacks.onAfterIterationInputQueued`，命中后返回「用户插入了一条消息」的占位结果，并说明结果怎么重新获取（`wait_id` 续等 / 重新调用）；工具自己绝不取消被等的任务。
-- 桌面端在明确存在活跃 `wait_for` / 后台任务且用户再次发送时，可走独立的 `mica/turn/interruptAndStart`：先中止并完成旧轮次的 checkpoint / `turn:after`，再启动带「重新读取任务」提示的新轮次。它不插入在途 provider 请求、不触发压缩，也不越过已有队列；没有活跃任务快照时仍只走普通 `after_iteration`。
+- 当 `after_iteration` 用户输入被接受、且当前迭代有 `wait_for` 或 `subagent_wait` 在等待时，runtime 只结束该等待工具并返回明确的模型可见结果：`wait_for` 是「用户输入已排队……等待中的任务未取消」，`subagent_wait` 是「用户插入了一条消息，本次等待提前返回」并附各条状态、让模型处理完再重新调用一次。后台 shell / script 进程与子会话都不被中止，输入仍在正常队列中按边界消费。`subagent_wait` 让位前先做一次条件判定：结果已经成立就把真结果交出去，而不是拿占位把已完成的结论推后。真正的 turn abort 仍会中止整轮。
+- 新增纯等待工具（只等外部条件、不拥有子进程、不产生副作用）时按同一契约让位：订阅 `ToolExecuteCallbacks.onAfterIterationInputQueued`，命中后返回「用户插入了一条消息」的占位结果，并说明结果怎么重新获取（`wait_id` 续等 / 重新调用）；工具自己绝不取消被等的任务。`wait_for` 的 command/http/port 探测在让位时只取消本次探测，不影响被观察的外部进程或服务。
+- 桌面端在明确存在活跃 `wait_for` / 后台任务时也走普通 `after_iteration` 单槽：纯等待工具收到排队输入后先返回占位结果，模型在稳定的迭代边界看到用户消息；不取消被观察的后台任务，不另起轮次，不触发额外压缩，也不会丢掉已保存的思考 checkpoint。
 - 当前 turn 没有后续迭代时由 message-queue 的 `turn:after` 兜底；仅 `completed` 自动发送，失败/中止保留输入供撤回。
 - 两端都支持 Shift+← 撤回；desktop 的 host 槽走 `mica/queue/recall`。
 - `submit` 带两个可选准入条件（`SubmitOptions.ifIdle` / `shouldSubmit`），给「生成完才发」的自动消息用（自动压缩交接、子代理唤醒）：它们在决定要发到真正发出去之间，用户可能已经自己发了一轮、压缩刚占过会话。`ifIdle` 只接受真正空闲（没有轮次、独占任务、排队输入），**绝不排队**——需要排队的场合回 `busy`；`shouldSubmit` 是同步的最后一刻检查，回 false 时整轮放弃、回 `changed`，输入既不写进会话也不进队列；它自己抛错按「不发」处理。

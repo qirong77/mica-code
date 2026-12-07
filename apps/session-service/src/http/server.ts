@@ -191,6 +191,8 @@ export function createSessionServer(
   return createServer(async (request, response) => {
     // 慢请求与出错请求各留一行：没有这行日志，线上只能靠 nginx 侧反推「谁慢、慢多少」。
     const startedAt = performance.now();
+    const requestMethod = request.method ?? 'GET';
+    const requestPath = pathname(request);
     response.on('close', () => {
       const elapsed = performance.now() - startedAt;
       if (elapsed < SLOW_REQUEST_MS && response.statusCode < 400) return;
@@ -219,8 +221,8 @@ export function createSessionServer(
         request.resume();
         throw new ServiceError(422, 'unsupported_wire_version', 'Unsupported X-Mica-Wire version');
       }
-      const method = request.method ?? 'GET';
-      const path = pathname(request);
+      const method = requestMethod;
+      const path = requestPath;
       if (method === 'GET' && path === '/health') {
         await sendJson(200, { ok: true, status: 'ok' });
         return;
@@ -265,6 +267,10 @@ export function createSessionServer(
       }
       if (method === 'GET' && path === '/v1/sessions') {
         await sendJson(200, { ok: true, data: await service.listSessions(pageQuery(request)) });
+        return;
+      }
+      if (method === 'GET' && path === '/v1/sessions/running') {
+        await sendJson(200, { ok: true, data: await service.liveSessionIds() });
         return;
       }
       if (method === 'GET' && path === '/v1/stats') {
@@ -359,6 +365,23 @@ export function createSessionServer(
       }
       await sendJson(404, { ok: false, error: { code: 'not_found', message: 'Route not found' } });
     } catch (error) {
+      const translated = translateStorageError(error);
+      if (translated.status >= 400) {
+        const route = sessionRoute(requestPath, '/v1/sessions');
+        const details = translated.details && typeof translated.details === 'object'
+          ? translated.details as { sessionId?: unknown }
+          : null;
+        const sessionId = typeof details?.sessionId === 'string'
+          ? details.sessionId
+          : route?.id;
+        const operationId = request.headers['x-operation-id'];
+        const expectedRevision = request.headers['x-expected-revision'];
+        console.error(
+          `[request-error] ${requestMethod} ${requestPath} ${translated.status} ` +
+          `code=${translated.code} session=${sessionId ?? '-'} ` +
+          `expectedRevision=${expectedRevision ?? '-'} operationId=${operationId ?? '-'}`,
+        );
+      }
       try {
         await sendError(sendJson, error);
       } catch {

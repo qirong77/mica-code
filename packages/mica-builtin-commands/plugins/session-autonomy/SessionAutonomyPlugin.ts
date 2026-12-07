@@ -49,7 +49,9 @@ export default function setupSessionAutonomy(ctx: PluginContext): void {
   const services: CommandRuntimeServices = host.services;
   const deps: SessionPeerDeps = {
     services,
-    ...(cloudSessionEnabled() ? { listCloudSessions: createCloudPeerReader((limit, cursor) => new CloudSessionClient().list(limit, cursor)) } : {}),
+    ...(cloudSessionEnabled()
+      ? { listCloudSessions: createCloudPeerReader((limit, cursor) => new CloudSessionClient().list(limit, cursor)) }
+      : {}),
   };
 
   if (deps.listCloudSessions && ctx.background) {
@@ -63,7 +65,12 @@ export default function setupSessionAutonomy(ctx: PluginContext): void {
     };
     const cloudRefresh = ctx.background.register({
       id: 'cloud-session-peers',
-      every: 15_000,
+      // This is prompt context, not a UI heartbeat.  Every host used to fetch
+      // the complete account list every 15s; a 2.6k-session account turned
+      // that into a continuous stream of sequential page reads.  The live
+      // session_peers tool remains on-demand; the prompt projection can be a
+      // minute stale without affecting correctness or leases.
+      every: 60_000,
       immediate: true,
       run: refresh,
     });
@@ -94,7 +101,10 @@ const log = logger('session-autonomy');
 
 export function createCloudPeerReader(readPage: ReadCloudPage): () => Promise<CloudPeerSession[]> {
   let inFlight: Promise<CloudPeerSession[]> | undefined;
-  return () => (inFlight ??= listCloudSessions(readPage).finally(() => { inFlight = undefined; }));
+  return () =>
+    (inFlight ??= listCloudSessions(readPage).finally(() => {
+      inFlight = undefined;
+    }));
 }
 
 async function listCloudSessions(readPage: ReadCloudPage): Promise<CloudPeerSession[]> {
@@ -107,32 +117,32 @@ async function listCloudSessions(readPage: ReadCloudPage): Promise<CloudPeerSess
   let complete = false;
   try {
     do {
-    // session_peers only needs the light session projection. Use the same large
-    // page size as the desktop index reader; 100 made a 2,500-session account
-    // require 25 sequential HTTP requests before the tool could answer.
-    pages += 1;
-    const pageStarted = performance.now();
-    const page = await readPage(5000, cursor).finally(() => {
-      slowestPageMs = Math.max(slowestPageMs, performance.now() - pageStarted);
-    });
-    for (const row of page.sessions) {
-      const value = row as Record<string, unknown>;
-      if (typeof value.id !== 'string') continue;
-      sessions.push({
-        sessionId: value.id,
-        title: typeof value.title === 'string' ? value.title : undefined,
-        cwd: typeof value.cwd === 'string' ? value.cwd : undefined,
-        updatedAt: typeof value.updatedAt === 'number' ? value.updatedAt : undefined,
-        createdAt: typeof value.createdAt === 'number' ? value.createdAt : undefined,
-        running: value.running === true,
-        originMachineId: typeof value.originMachineId === 'string' ? value.originMachineId : undefined,
+      // session_peers only needs the light session projection. Use the same large
+      // page size as the desktop index reader; 100 made a 2,500-session account
+      // require 25 sequential HTTP requests before the tool could answer.
+      pages += 1;
+      const pageStarted = performance.now();
+      const page = await readPage(5000, cursor).finally(() => {
+        slowestPageMs = Math.max(slowestPageMs, performance.now() - pageStarted);
       });
-    }
-    cursor = page.nextCursor ?? undefined;
-    if (cursor !== undefined) {
-      if (typeof cursor !== 'string' || !cursor || seen.has(cursor)) throw new Error('云会话服务返回无效分页游标');
-      seen.add(cursor);
-    }
+      for (const row of page.sessions) {
+        const value = row as Record<string, unknown>;
+        if (typeof value.id !== 'string') continue;
+        sessions.push({
+          sessionId: value.id,
+          title: typeof value.title === 'string' ? value.title : undefined,
+          cwd: typeof value.cwd === 'string' ? value.cwd : undefined,
+          updatedAt: typeof value.updatedAt === 'number' ? value.updatedAt : undefined,
+          createdAt: typeof value.createdAt === 'number' ? value.createdAt : undefined,
+          running: value.running === true,
+          originMachineId: typeof value.originMachineId === 'string' ? value.originMachineId : undefined,
+        });
+      }
+      cursor = page.nextCursor ?? undefined;
+      if (cursor !== undefined) {
+        if (typeof cursor !== 'string' || !cursor || seen.has(cursor)) throw new Error('云会话服务返回无效分页游标');
+        seen.add(cursor);
+      }
     } while (cursor !== undefined);
     complete = true;
     return sessions;

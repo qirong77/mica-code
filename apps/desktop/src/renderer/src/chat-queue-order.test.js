@@ -26,9 +26,7 @@ describe('queued chat message ordering', () => {
     expect(activateQueuedMessage(messages, null)).toBe(messages)
   })
 
-  it('labels the interrupt handoff instead of promising an iteration boundary', () => {
-    expect(queueSendTiming([
-      { waitingFor: 'interrupt', waitingLabel: '用户插入了一条消息，正在重新读取任务' }
-    ], true)).toBe('用户插入了一条消息，正在重新读取任务')
+  it('keeps a wait_for insertion on the normal iteration boundary', () => {
+    expect(queueSendTiming([{ queueMode: 'after_iteration' }], true)).toBe('工具调用结束后发送')
   })
 })

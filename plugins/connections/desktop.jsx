@@ -9,6 +9,8 @@ import {
 } from '@packages/mica-web-shared/index.js';
 import { MAX_PEER_NOTE_LENGTH, emptyPeerStore, findPeer, peerRows, rememberPeer, samePeer, setPeerNote } from './peers';
 import { createPeerPersistence } from './persistence';
+import { openConnection, probeConnection } from './runtime';
+export { Composer } from './MachinePicker';
 
 function isOrdinaryWebAddress(value) {
   const raw = String(value ?? '').trim();
@@ -103,15 +105,6 @@ export default function ConnectionsCard({ api, onClose }) {
   };
   const save = (updater) => void update(updater).catch((caught) => setError(caught?.message || String(caught)));
 
-  // 远程连接在桌面端必须是普通独立窗口，不能复用带客户端身份的运行时窗口；浏览器保持原有打开行为。
-  const openRemote = async (url) => {
-    if (api.client) {
-      await api.client.openWindow(url);
-      return;
-    }
-    await api.open(url);
-  };
-
   const startNoteEdit = (url) => {
     const note = findPeer(storeRef.current, url)?.note ?? '';
     pendingNote.current = { url, note };
@@ -178,36 +171,24 @@ export default function ConnectionsCard({ api, onClose }) {
     try {
       if (isOrdinaryWebAddress(target)) {
         const url = normalizeEntryAddress(target);
-        await openRemote(url);
+        await openConnection(api, url);
         await update((previous) => rememberPeer(previous, url, undefined, 'web'));
         onClose?.();
         return;
       }
-      const result = await (api.client ?? api).probe(target);
+      const result = await probeConnection(api, target, { allowWeb: true });
       // 探活认出普通网页时，连同完整路径一起记入清单。
       if (result?.kind === 'web' && result.url) {
-        await openRemote(result.url);
+        await openConnection(api, result.url);
         await update((previous) => rememberPeer(previous, result.url, undefined, 'web'));
         onClose?.();
-        return;
-      }
-      if (!result?.ok) {
-        setError(result?.error || '连接失败');
-        return;
-      }
-      // 对方没开「局域网/公网可访问」时，除了探活指纹之外什么都拿不到：
-      // 直接开窗只会得到一个 404 页面。这里说清该去哪台机器上做什么。
-      if (result.access === 'off') {
-        setError(
-          `${result.url} 上的 Mica 没有开启「局域网/公网可访问」：在那台机器上打开侧栏 Connections，打开这个开关并设一个口令，再回来重连。`,
-        );
         return;
       }
       // 连回自己这台（比如从别的机器的错误页点回来）不必记进清单：它本来就在侧栏上
       if (!samePeer(result.url, current)) {
         // 探通了才记：地址已经规范成 origin，下次直接从这里点回去
         await update((previous) => rememberPeer(previous, result.url));
-        await openRemote(result.url);
+        await openConnection(api, result.url);
       }
       onClose?.();
     } catch (caught) {

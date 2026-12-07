@@ -1,6 +1,6 @@
 import { app, ipcMain } from 'electron'
 import { randomUUID } from 'node:crypto'
-import { readFileSync } from 'fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'fs'
 import { mkdir, rename, writeFile } from 'fs/promises'
 import { dirname, join } from 'path'
 import { isChatSessionRunning } from './chat'
@@ -439,6 +439,19 @@ function refreshCloudSessionList() {
   return sessionListRefresh
 }
 
+/**
+ * 运行中的会话是侧栏唯一需要高频刷新的部分。不要为一个租约状态每次都拉回几千条
+ * 会话元数据；Session Service 的 running 投影只读 lease 索引，响应保持在几 KB 内。
+ */
+async function liveSessionIds() {
+  if (!cloudSessionsEnabled()) return { supported: false, sessionIds: [] }
+  const result = await cloudSessionClient().running()
+  return {
+    supported: true,
+    sessionIds: Array.isArray(result?.sessionIds) ? result.sessionIds : []
+  }
+}
+
 const cloudStatsCachePath = () => join(app.getPath('userData'), 'cloud-stats-v2.json')
 let cloudStatsCacheLoaded = false
 let cloudStatsCache = null
@@ -620,6 +633,7 @@ export function registerStatsIpc() {
     const sessions = scanMeta()
     return sessionListVersions(sessionSources.project(sessions, machineRegistry.view()), options)
   })
+  ipcMain.handle('stats:running-sessions', async () => liveSessionIds())
   // 侧栏机器筛选与来源染色共用同一份账号机器清单；本机永远排第一。
   ipcMain.handle('stats:machines', () => machineRegistry.view())
   // 会话行上的插件标记（标签色点等）：宿主只提供通用读写面，具体有哪些、叫什么由插件决定。

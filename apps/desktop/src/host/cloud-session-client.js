@@ -3,13 +3,16 @@ import { ensureSessionServiceRegistered, sessionServiceAuthHeaders, sessionServi
 import { fetchSessionService, readSessionServiceBytes, readSessionServiceJson } from '@packages/mica-common/wireObfuscation.js'
 
 const READ_RETRY_DELAYS_MS = [200, 600]
+/** Idempotent writes (lease/release) get the same treatment as reads. */
+const WRITE_RETRY_DELAYS_MS = [250, 750, 2000]
 
 export class CloudSessionServiceError extends Error {
-  constructor(message, status = 0, code = 'request_failed') {
+  constructor(message, status = 0, code = 'request_failed', details = undefined) {
     super(message)
     this.name = 'CloudSessionServiceError'
     this.status = status
     this.code = code
+    this.details = details
   }
 }
 
@@ -65,7 +68,7 @@ export function createCloudSessionClient({
           ? '云会话服务未实现该接口'
           : ({ 401: '云会话认证失败', 404: '找不到这条会话或对象', 409: '云会话版本或租约冲突，请刷新后重试' })[response.status]
             || `云会话请求失败（HTTP ${response.status}）`
-        throw new CloudSessionServiceError(message, response.status, code)
+        throw new CloudSessionServiceError(message, response.status, code, value?.error?.details)
       }
       if (value?.ok !== true || (!Object.hasOwn(value, 'data') && path !== 'health'))
         throw new CloudSessionServiceError('云会话服务返回无效响应', response.status, 'invalid_response')
@@ -80,7 +83,9 @@ export function createCloudSessionClient({
 
   async function request(path, options = {}) {
     const read = (options.method ?? 'GET') === 'GET' && options.body === undefined
-    const retries = read ? READ_RETRY_DELAYS_MS : []
+    const retries = read || options.idempotent === true
+      ? (options.retryDelaysMs ?? (read ? READ_RETRY_DELAYS_MS : WRITE_RETRY_DELAYS_MS))
+      : []
     for (let attempt = 0; ; attempt += 1) {
       try {
         return await requestOnce(path, options)
@@ -109,7 +114,13 @@ export function createCloudSessionClient({
 
   async function mutate(id, method, suffix, body = {}) {
     const path = sessionPath(id)
-    const lease = await request(`${path}/lease`, { method: 'POST', body: { ownerId: `desktop-${randomUUID()}` } })
+    // Acquiring a lease is idempotent for one owner, and a dropped socket here
+    // used to fail the whole save. Retry it like a read.
+    const lease = await request(`${path}/lease`, {
+      method: 'POST',
+      body: { ownerId: `desktop-${randomUUID()}` },
+      idempotent: true
+    })
     const leaseId = lease?.id
     if (typeof leaseId !== 'string' || !leaseId)
       throw new CloudSessionServiceError('云会话服务返回无效租约', 0, 'invalid_response')
@@ -117,13 +128,18 @@ export function createCloudSessionClient({
       const expectedRevision = checkedRevision(lease.revision ?? (await meta(id))?.revision)
       return await request(`${path}${suffix}`, { method, body: { ...body, expectedRevision, leaseId } })
     } finally {
-      await request(`${path}/lease`, { method: 'POST', body: { action: 'release', leaseId } }).catch(() => {})
+      await request(`${path}/lease`, {
+        method: 'POST',
+        body: { action: 'release', leaseId },
+        idempotent: true
+      }).catch(() => {})
     }
   }
 
   return {
     health: () => request('health'),
     list: ({ cursor, limit } = {}) => request(`v1/sessions${query({ cursor, limit })}`),
+    running: () => request('v1/sessions/running'),
     search: (q, limit) => request(`v1/sessions/search${query({ q, limit })}`),
     stats: ({ from, to } = {}) => request(`v1/stats${query({ from, to })}`),
     meta,

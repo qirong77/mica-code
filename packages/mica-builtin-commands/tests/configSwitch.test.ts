@@ -126,6 +126,52 @@ describe('config switch commands', () => {
     }
   });
 
+  it('awaits the leased save for a persisted cloud session instead of the sync path', async () => {
+    const provider = {
+      id: 'openai',
+      api_base: 'https://api.openai.com/v1',
+      api_key: 'test-key',
+      protocol: 'openai_chat_completions' as const,
+      models: ['gpt-5.5', 'gpt-5.4'],
+    };
+    micaConfig.update(() => ({
+      provider: provider.id,
+      model: 'gpt-5.4',
+      effort: 'low',
+      contextWindowSize: 256000,
+      providers: [provider],
+    }));
+    const services = makeServices();
+    const agent = makeAgent([], {
+      provider: { ...provider, contextWindowSize: 256000 },
+      model: 'gpt-5.4',
+      effort: 'low',
+    });
+    const saveCurrent = vi.fn();
+    const saveCurrentAsync = vi.fn(async () => true);
+    const session: CommandSessionController = {
+      ...makeSession(),
+      saveCurrent,
+      saveCurrentAsync,
+      getCurrentSessionId: () => 'cloud-1',
+      load: () => ({ cwd: '/', snapshot: { model: 'gpt-5.4' } }),
+    };
+
+    try {
+      const command = await makeConfigSwitchCommand('model', agent, session, services);
+      await command.action();
+      const panel = micaUi.panels.pluginUIs.get()[0];
+      panel?.onInput?.('', { upArrow: true });
+      panel?.onInput?.('', { return: true });
+      await waitFor(() => saveCurrentAsync.mock.calls.length > 0, 'leased save');
+      expect(saveCurrentAsync).toHaveBeenCalledWith();
+      expect(saveCurrent).not.toHaveBeenCalled();
+      await waitForPanel('select-effort');
+    } finally {
+      micaUi.panels.clearPluginUIs();
+    }
+  });
+
   it('reports an effort switch and its cache warning in one notice', async () => {
     const provider = {
       id: 'openai',

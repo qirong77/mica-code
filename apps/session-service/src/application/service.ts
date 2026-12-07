@@ -7,6 +7,7 @@ export interface ApplicationService {
   sessionMeta(id: string): Promise<Record<string, unknown>>;
   sessionHistory(id: string): Promise<Record<string, unknown>>;
   searchSessions(query: { q?: string; limit?: number }): Promise<unknown>;
+  liveSessionIds(): Promise<{ sessionIds: string[] }>;
   getSession(id: string): Promise<unknown>;
   lease(id: string, body: Record<string, unknown>): Promise<unknown>;
   appendTurn(id: string, body: Record<string, unknown>): Promise<unknown>;
@@ -79,6 +80,12 @@ export function createApplicationService(repository: SessionRepository, objects:
       if (typeof repository.searchSessions !== 'function') throw invalid('搜索在当前存储后端不可用');
       return repository.searchSessions(query);
     },
+    async liveSessionIds() {
+      const sessionIds = typeof repository.liveSessionIds === 'function'
+        ? await repository.liveSessionIds()
+        : [];
+      return { sessionIds };
+    },
     async getSession(id) {
       const result = await repository.getSession(requireId(id));
       if (result === null || result === undefined) throw notFound('Session not found');
@@ -118,6 +125,9 @@ export function translateStorageError(error: unknown): ServiceError {
       details?: unknown;
       expected?: number;
       actual?: number;
+      sessionId?: string;
+      entity?: string;
+      id?: string;
     };
     if (
       candidate.status === 404 ||
@@ -125,19 +135,32 @@ export function translateStorageError(error: unknown): ServiceError {
       candidate.code === 'NOT_FOUND' ||
       candidate.code === 'SESSION_NOT_FOUND'
     ) {
-      return notFound(candidate.message);
+      return notFound(candidate.message, {
+        ...(candidate.entity === undefined ? {} : { entity: candidate.entity }),
+        ...(candidate.id === undefined ? {} : { id: candidate.id }),
+        ...(candidate.sessionId === undefined ? {} : { sessionId: candidate.sessionId }),
+      });
     }
     if (candidate.code === 'revision_conflict')
       return new ServiceError(409, candidate.code, candidate.message, candidate.details);
     if (candidate.code === 'payload_too_large') return new ServiceError(422, candidate.code, candidate.message);
+    if (candidate.code === 'LEASE_REQUIRED') {
+      return new ServiceError(409, 'lease_required', candidate.message, {
+        ...(candidate.sessionId === undefined ? {} : { sessionId: candidate.sessionId }),
+      });
+    }
+    if (candidate.code === 'LEASE_CONFLICT') {
+      return new ServiceError(409, 'lease_conflict', candidate.message, {
+        ...(candidate.sessionId === undefined ? {} : { sessionId: candidate.sessionId }),
+      });
+    }
     if (
       candidate.status === 409 ||
       candidate.code === 'conflict' ||
-      candidate.code === 'REVISION_CONFLICT' ||
-      candidate.code === 'LEASE_CONFLICT' ||
-      candidate.code === 'LEASE_REQUIRED'
+      candidate.code === 'REVISION_CONFLICT'
     ) {
       return conflict(candidate.message, {
+        ...(candidate.sessionId === undefined ? {} : { sessionId: candidate.sessionId }),
         ...(candidate.expectedRevision === undefined && candidate.expected === undefined
           ? {}
           : { expectedRevision: candidate.expectedRevision ?? candidate.expected }),

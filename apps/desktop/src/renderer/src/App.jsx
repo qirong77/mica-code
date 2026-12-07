@@ -126,11 +126,13 @@ import {
 } from './editor-terminal'
 
 /**
- * 会话列表的轮询间隔。一次返回的全部会话（上千条）要序列化过来，所以只在可见且
- * 聚焦时轮询；内容没变时 `applySessions` 会直接跳过，不会引起重渲染。回到窗口时
- * 另有 focus / visibilitychange 立即补一次。
+ * 会话列表的兜底轮询间隔。一次返回的全部会话（上千条）要序列化过来，所以只在可见且
+ * 聚焦时轮询；内容没变时 `applySessions` 会直接跳过，不会引起重渲染。运行态另走轻量
+ * lease 索引，见 `stats:running-sessions`，不把几千条元数据当心跳包反复搬运。
  */
-const SESSION_POLL_MS = 60_000
+const SESSION_POLL_MS = 15_000
+const RUNNING_SESSION_POLL_MS = 2_000
+const RUNNING_SESSION_LIST_REFRESH_MS = 10_000
 
 /**
  * 顶栏 Git 徽标的取数节奏（只有非文件视图会走到这条路上）。
@@ -821,15 +823,14 @@ export default function App({ takeInitialPreview } = {}) {
     [sessions]
   )
   // 每个对话节点按 sessionId 找它的会话行（归属、父会话、跨进程运行状态）。
-  const sessionRowsById = useMemo(
-    () => new Map(sessions.map((row) => [row.id, row])),
-    [sessions]
-  )
+  const sessionRowsById = useMemo(() => new Map(sessions.map((row) => [row.id, row])), [sessions])
   // 正被派发进程跑着的派生会话（子代理）。它们的轮次事件永远到不了这个运行时，
   // 列表里这份 `running` 就是界面能拿到的唯一运行事实（与侧栏呼吸灯同源）。
   const derivedRunningSessionIds = useMemo(
     () =>
-      new Set(sessions.filter((row) => row.parentSessionId && row.remoteRunning).map((row) => row.id)),
+      new Set(
+        sessions.filter((row) => row.parentSessionId && row.remoteRunning).map((row) => row.id)
+      ),
     [sessions]
   )
   const [acknowledgedInterruptions, setAcknowledgedInterruptions] = useState({})
@@ -961,6 +962,37 @@ export default function App({ takeInitialPreview } = {}) {
     if (!options?.cachedOnly) needsSessionScan.current = true
     void sessionReads.current?.refresh({ trailing: options?.trailing !== false })
   }, [])
+  const refreshRunningSessions = useCallback(() => {
+    // Old renderers can be paired with a runtime that predates this endpoint;
+    // absence is not an error, the full-list refresh still carries the state.
+    if (typeof window.mica.stats.runningSessions !== 'function') return Promise.resolve()
+    return window.mica.stats
+      .runningSessions()
+      .then((result) => {
+        if (result?.supported !== true) return
+        const live = new Set(
+          Array.isArray(result?.sessionIds)
+            ? result.sessionIds.filter((id) => typeof id === 'string' && id)
+            : []
+        )
+        const current = sessionIndexRef.current
+        if (!current.length) return
+        let changed = false
+        const next = current.map((row) => {
+          const active = live.has(row.id)
+          if (active === (row.remoteRunning === true)) return row
+          changed = true
+          if (active) return { ...row, remoteRunning: true }
+          const { remoteRunning: _remoteRunning, ...rest } = row
+          return rest
+        })
+        if (changed) {
+          sessionIndexRef.current = next
+          applySessions(next)
+        }
+      })
+      .catch((error) => console.error('load running sessions failed', error))
+  }, [applySessions])
   // Warm starts already have a session-index cache. Show it while the foreground
   // conversation is still restoring, then let the full refresh start when that
   // first read releases the connection.
@@ -1138,12 +1170,22 @@ export default function App({ takeInitialPreview } = {}) {
 
   const reorderSessions = useCallback(
     (section, ids) => {
+      const previous = sortOrder
+      // Paint the requested order immediately. The persisted layout is a small
+      // local document; waiting for an IPC round-trip and then reading the
+      // whole sidebar again made a successful drop feel like it did nothing.
+      setSortOrder((current) => ({ ...current, [section]: ids }))
       window.mica.stats
         .setSort(section, ids)
-        .then(refreshSidebar)
-        .catch((error) => showToast(error?.message || '调整会话顺序失败', true))
+        .then((result) => {
+          if (result && typeof result === 'object' && !Array.isArray(result)) setSortOrder(result)
+        })
+        .catch((error) => {
+          setSortOrder(previous)
+          showToast(error?.message || '调整会话顺序失败', true)
+        })
     },
-    [refreshSidebar, showToast]
+    [showToast, sortOrder]
   )
 
   // 工作区（左侧页签与文件夹树）和面板布局都是运行时的界面状态：本地照旧直接改，
@@ -1341,10 +1383,26 @@ export default function App({ takeInitialPreview } = {}) {
     refreshSessions()
     refreshMachines()
     refreshSidebar()
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === 'visible' && document.hasFocus())
-        refreshSessions({ trailing: false })
-    }, SESSION_POLL_MS)
+    let lastFullSessionRefresh = 0
+    const tick = () => {
+      if (document.visibilityState !== 'visible' || !document.hasFocus()) return
+      const hasRunningSession = sessionsRef.current.some((row) => row?.remoteRunning === true)
+      const now = Date.now()
+      if (hasRunningSession) {
+        void refreshRunningSessions()
+        if (now - lastFullSessionRefresh >= RUNNING_SESSION_LIST_REFRESH_MS) {
+          lastFullSessionRefresh = now
+          refreshSessions({ trailing: false })
+        }
+        return
+      }
+      lastFullSessionRefresh = now
+      refreshSessions({ trailing: false })
+    }
+    const timer = window.setInterval(tick, SESSION_POLL_MS)
+    const runningTimer = window.setInterval(() => {
+      if (sessionsRef.current.some((row) => row?.remoteRunning === true)) tick()
+    }, RUNNING_SESSION_POLL_MS)
     // 定时器在后台页签会被节流，回到前台可能要等到下一个周期；重新可见时立刻补一次，
     // 这样间隔放宽之后也不会有「回来先看到旧状态」的观感损失。
     const onVisibility = () => {
@@ -1376,6 +1434,7 @@ export default function App({ takeInitialPreview } = {}) {
     const offSidebar = window.mica.stats.onSidebarLayoutChanged?.(refreshSidebar)
     return () => {
       clearInterval(timer)
+      clearInterval(runningTimer)
       window.removeEventListener('focus', onVisibility)
       document.removeEventListener('visibilitychange', onVisibility)
       window.removeEventListener('mica:transport-resync', onResync)
@@ -1384,7 +1443,7 @@ export default function App({ takeInitialPreview } = {}) {
       offSidebar?.()
       sidebarRead.current++
     }
-  }, [foregroundReady, refreshSidebar, refreshAnnotations, refreshMachines, refreshSessions])
+  }, [foregroundReady, refreshSidebar, refreshAnnotations, refreshMachines, refreshRunningSessions, refreshSessions, sessionsRef])
 
   const refreshGit = useCallback(
     async ({
@@ -2201,10 +2260,15 @@ export default function App({ takeInitialPreview } = {}) {
     )
   }, [activeId, terminalNodes])
 
-  const cachedChats = useMemo(
-    () => cachedChatNodes(chatCache, terminalNodes),
-    [chatCache, terminalNodes]
-  )
+  const cachedChats = useMemo(() => {
+    // The cache state is updated in an effect after activeId changes. Include
+    // the new active node in this render too, so switching sessions never
+    // paints an empty main area for one frame before the cached instance is
+    // mounted.
+    const visibleCache =
+      activeId && !chatCache.includes(activeId) ? [...chatCache, activeId] : chatCache
+    return cachedChatNodes(visibleCache, terminalNodes)
+  }, [activeId, chatCache, terminalNodes])
   const activeNode = useMemo(
     () => terminalNodes.find((node) => node.id === activeId) || null,
     [terminalNodes, activeId]
@@ -2466,7 +2530,14 @@ export default function App({ takeInitialPreview } = {}) {
     return () => {
       if (window.__micaDesktopAction === handle) delete window.__micaDesktopAction
     }
-  }, [closeConfigPage, closePluginPage, openConfigPage, openFileInView, openPluginPageById, openSession])
+  }, [
+    closeConfigPage,
+    closePluginPage,
+    openConfigPage,
+    openFileInView,
+    openPluginPageById,
+    openSession
+  ])
   // 配置页里的路径（插件日志等）点「在 Mica 中打开」时落到这里：先收起设置那一层，
   // 再把文件交给主区编辑器——不收起的话文件在设置背后被打开，看着像没反应。
   useEffect(() => {
@@ -2583,7 +2654,8 @@ export default function App({ takeInitialPreview } = {}) {
       const id = activeRef.current
       if (!dir || !id) return false
       const node = nodesRef.current.find((item) => item.id === id)
-      const session = node?.sessionId && sessionsRef.current.find((item) => item.id === node.sessionId)
+      const session =
+        node?.sessionId && sessionsRef.current.find((item) => item.id === node.sessionId)
       if (session?.hasConversation) {
         setCwdSwitchError('已有对话的执行目录不可修改；请新建会话')
         return false

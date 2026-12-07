@@ -504,6 +504,40 @@ describe('wait_for duration and abort', () => {
     child.kill('SIGKILL');
   });
 
+  it('yields an in-flight readiness probe to input; a late probe cannot change the resumed baseline', async () => {
+    const late = Promise.withResolvers<Response>();
+    const fetch = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response('baseline'))
+      .mockReturnValueOnce(late.promise)
+      .mockResolvedValueOnce(new Response('changed'));
+    let queued!: () => void;
+    const unregister = vi.fn();
+    try {
+      const pending = tool.execute(
+        { kind: 'http', url: 'http://localhost/', until: 'body_changed', ...FAST },
+        {
+          onAfterIterationInputQueued: (handler) => {
+            queued = handler;
+            return unregister;
+          },
+        },
+      );
+      await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+      queued();
+      const yielded = await pending;
+      expect(parseField(yielded, 'status')).toBe('input_queued');
+      expect(unregister).toHaveBeenCalledOnce();
+      expect(fetch.mock.calls[1]?.[1]?.signal?.aborted).toBe(true);
+      late.resolve(new Response('late'));
+      expect(parseField(await tool.execute({ wait_id: parseWaitId(yielded), timeout_ms: 0 }), 'status')).toBe(
+        'satisfied',
+      );
+    } finally {
+      fetch.mockRestore();
+    }
+  });
+
   it('honours a duration wait', async () => {
     const started = Date.now();
     const result = await tool.execute({ kind: 'duration', seconds: 0.2, timeout_ms: 2_000, ...FAST });

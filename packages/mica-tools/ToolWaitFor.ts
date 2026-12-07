@@ -147,12 +147,9 @@ export class ToolWaitFor extends MicaTool {
     timeoutMs: number,
   ): Promise<string> {
     const signal = callbacks?.signal;
-    // Only task/pid observation can yield. A command probe can own a child
-    // process, and generic readiness predicates do not identify a background job.
-    const subscribe =
-      timeoutMs > 0 && (record.kind === 'task' || record.kind === 'process')
-        ? callbacks?.onAfterIterationInputQueued
-        : undefined;
+    // Yield the observation, never the enclosing turn or its sibling tools. A
+    // command/HTTP probe belongs to this observation, not to the observed job.
+    const subscribe = timeoutMs > 0 ? callbacks?.onAfterIterationInputQueued : undefined;
     const yieldWait = subscribe ? new AbortController() : undefined;
     const unregister = yieldWait && subscribe?.(() => yieldWait.abort());
     const wakeSignal =
@@ -191,13 +188,13 @@ export class ToolWaitFor extends MicaTool {
             condition: record.condition,
             baseline: record.baseline,
             startedAt: record.createdAt,
-            signal,
+            signal: wakeSignal,
             pathContext: callbacks?.context,
           },
           timeoutMs > 0 ? deadline : undefined,
         );
         if (signal?.aborted) return formatAbortedResult(record);
-        if (!probe) return formatTimeoutResult(record, timeoutMs);
+        if (!probe) return yieldSignal?.aborted ? formatQueuedResult(record) : formatTimeoutResult(record, timeoutMs);
         record.polls += 1;
         if (probe.detail) record.detail = probe.detail;
         if (probe.error) record.error = probe.error;
@@ -498,16 +495,21 @@ async function probeWithinWindow(params: Parameters<typeof probeCondition>[0], d
   // 探测清理可能晚于返回；不能让迟到的输出覆盖下一次续等的基线。
   const baseline = { ...params.baseline };
   const expired = Promise.withResolvers<undefined>();
-  const timer = setTimeout(() => {
+  const stop = () => {
     expired.resolve(undefined);
     controller.abort();
-  }, remaining);
+  };
+  if (signal.aborted) return undefined;
+  signal.addEventListener('abort', stop, { once: true });
+  const timer = setTimeout(stop, remaining);
   try {
     const probe = await Promise.race([probeCondition({ ...params, baseline, signal }), expired.promise]);
+    if (signal.aborted) return undefined;
     if (probe) Object.assign(params.baseline, baseline);
     return probe;
   } finally {
     clearTimeout(timer);
+    signal.removeEventListener('abort', stop);
   }
 }
 

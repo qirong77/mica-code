@@ -114,11 +114,7 @@ import { registerPluginHostIpc } from '../host/plugin-host.js'
 import { registerConfigWebIpc } from '../host/configWeb.js'
 import { isConfigWebAction } from '../host/configWebData.js'
 import { makeCallerTags } from './invoke-tags.js'
-import {
-  flushUiState,
-  registerUiStateIpc,
-  setUiStateSender
-} from '../host/ui-state.js'
+import { flushUiState, registerUiStateIpc, setUiStateSender } from '../host/ui-state.js'
 import { registerSharedSessionIpc } from '../host/shared-sessions.js'
 import { registerWorkspaceIpc, setWorkspaceBroadcaster } from '../host/workspaces.js'
 import { registerToolIconIpc } from '../host/tool-icons.js'
@@ -521,8 +517,10 @@ async function handleInvoke(req, res) {
   }
   // A share cookie opens the shared page, not the live feed of other local processes.
   // Private observation requires the same access as opening the application root.
-  if ((channel === 'chat:follow' || (channel === 'chat:restore' && body.payload?.preview === true)) &&
-      remoteGate(req, '/') !== 'allow') {
+  if (
+    (channel === 'chat:follow' || (channel === 'chat:restore' && body.payload?.preview === true)) &&
+    remoteGate(req, '/') !== 'allow'
+  ) {
     return sendJson(res, 403, { ok: false, error: '此读取需要完整工作区访问权限' })
   }
   // Launcher operations have their own redacted operation envelope and timer.
@@ -531,7 +529,8 @@ async function handleInvoke(req, res) {
   if (channel === 'plugin-host:launcher-request') {
     const controller = new AbortController()
     const abort = () => {
-      if (!res.writableEnded) controller.abort(new DOMException('Launcher caller disconnected', 'AbortError'))
+      if (!res.writableEnded)
+        controller.abort(new DOMException('Launcher caller disconnected', 'AbortError'))
     }
     req.once('aborted', abort)
     res.once('close', abort)
@@ -780,12 +779,20 @@ export async function startDesktopServer(options = {}) {
   })
   const syncPluginRuntimes = () => {
     disabledPlugins = readDisabledPluginIds({ path: pluginStatePath })
-    void pluginMcpRuntime.sync().catch((error) => runtimeLog.error('plugin-mcp:sync-failed', { error }))
-    void pluginWebRuntime.sync().catch(() => runtimeLog.error('plugin-web:sync-failed', { code: 'sync_failed' }))
-    void pluginApiRuntime.sync().catch(() => runtimeLog.error('plugin-api:sync-failed', { code: 'sync_failed' }))
+    void pluginMcpRuntime
+      .sync()
+      .catch((error) => runtimeLog.error('plugin-mcp:sync-failed', { error }))
+    void pluginWebRuntime
+      .sync()
+      .catch(() => runtimeLog.error('plugin-web:sync-failed', { code: 'sync_failed' }))
+    void pluginApiRuntime
+      .sync()
+      .catch(() => runtimeLog.error('plugin-api:sync-failed', { code: 'sync_failed' }))
   }
   watchFile(pluginStatePath, { interval: 400, persistent: false }, syncPluginRuntimes)
-  setPluginMcpCatalog(() => officialPluginManifests.filter((manifest) => pluginMcpRuntime.has(manifest.id)))
+  setPluginMcpCatalog(() =>
+    officialPluginManifests.filter((manifest) => pluginMcpRuntime.has(manifest.id))
+  )
   const pluginMcpRoute = createPluginMcpRoute({
     runtime: pluginMcpRuntime,
     handle: createPluginMcpHandler({ runtime: pluginMcpRuntime }),
@@ -809,7 +816,17 @@ export async function startDesktopServer(options = {}) {
   const sharing = !cloudSessionsEnabled() && options.sharing !== false
   const attachmentUploads = createAttachmentUploads({ sendJson })
   const server = createServer(
-    createRequestHandler({ rendererRoot, sharing, browserProxy, terminalProxy, controlMcp, pluginMcpRoute, pluginWebRoute, pluginApiRoute, attachmentUploads })
+    createRequestHandler({
+      rendererRoot,
+      sharing,
+      browserProxy,
+      terminalProxy,
+      controlMcp,
+      pluginMcpRoute,
+      pluginWebRoute,
+      pluginApiRoute,
+      attachmentUploads
+    })
   )
   const host = options.host || '0.0.0.0'
   const port = await listenWithFallback(server, host, options.port || DEFAULT_RUNTIME_PORT, {
@@ -863,7 +880,11 @@ export async function startDesktopServer(options = {}) {
     stopNotifyBridge()
     unwatchFile(pluginStatePath, syncPluginRuntimes)
     setPluginMcpCatalog()
-    await Promise.all([pluginMcpRuntime.close(), pluginWebRuntime.close(), pluginApiRuntime.close()])
+    await Promise.all([
+      pluginMcpRuntime.close(),
+      pluginWebRuntime.close(),
+      pluginApiRuntime.close()
+    ])
     await disposePluginHost()
     // 攒在防抖里的界面状态是用户最后那次输入/拖动，必须在退出前落盘
     flushUiState()
@@ -988,12 +1009,12 @@ function createRequestHandler({
 
         // 独立插件机读接口（`/plugin/<id>/api`）必须排在 MCP 之前分派：MCP 路由接管整个
         // `/plugin/*` 命名空间，其它路径直接 404，排在后面就永远轮不到这里。
-        if (pluginApiRoute && await pluginApiRoute(req, res, pathname)) return
+        if (pluginApiRoute && (await pluginApiRoute(req, res, pathname))) return
         // 独立插件 MCP：沿用前面的远程访问门禁，并由通用路由做 Host/Origin 校验。
-        if (pluginMcpRoute && await pluginMcpRoute(req, res, pathname)) return
+        if (pluginMcpRoute && (await pluginMcpRoute(req, res, pathname))) return
         // Pages and read-only queries share the current HTTP port and origin guard.
         // Consume all /plugins paths, including unknown ones, before static SPA fallback.
-        if (pluginWebRoute && await pluginWebRoute(req, res, pathname)) return
+        if (pluginWebRoute && (await pluginWebRoute(req, res, pathname))) return
 
         // 受控能力的 MCP 端点（/mcp/browser、/mcp/terminal）：agent 的唯一入口。
         // 和 /api 同一套来源校验；MCP 用 POST/GET/DELETE，不能落到下面「只允许 GET」的兜底上。
@@ -1053,7 +1074,7 @@ function createRequestHandler({
           if (!origin.ok) return sendJson(res, origin.status, { ok: false, error: origin.error })
           if (req.method === 'POST' && url.pathname === '/api/invoke')
             return await handleInvoke(req, res)
-          if (attachmentUploads && await attachmentUploads.handle(req, res, url)) return
+          if (attachmentUploads && (await attachmentUploads.handle(req, res, url))) return
           if (req.method === 'GET' && url.pathname === '/api/events') return handleEvents(req, res)
           if (req.method === 'GET' && url.pathname === '/api/image')
             return await handleImage(res, url)
@@ -1131,7 +1152,9 @@ async function main() {
       console.warn(sessionServiceFallbackMessage(loaded.fallback))
     }
   } catch (error) {
-    throw new Error(`${error instanceof Error ? error.message : String(error)}\n${SESSION_SERVICE_RECOVERY}`)
+    throw new Error(
+      `${error instanceof Error ? error.message : String(error)}\n${SESSION_SERVICE_RECOVERY}`
+    )
   }
   const options = parseArgs(process.argv.slice(2))
   const running = await startDesktopServer(options)
@@ -1189,6 +1212,11 @@ async function main() {
   process.on('uncaughtException', (error) => {
     runtimeLog.error('uncaughtException', { error })
     flushLogs()
+    // The runtime owns chat hosts, plugin state and sockets. Continuing after
+    // an uncaught exception leaves a listening but partially broken process;
+    // let the Electron parent record/recover a real exit instead of turning
+    // later requests into unexplained timeouts.
+    void shutdown('uncaughtException')
   })
   process.on('unhandledRejection', (reason) => {
     runtimeLog.error('unhandledRejection', { error: reason })

@@ -173,8 +173,25 @@ export type AppServerOptions = {
  */
 export async function runAppServer(options: AppServerOptions): Promise<void> {
   const requests = new AppServerRequestQueue();
+  let stdoutClosed = false;
+  const writeOutput = (text: string, callback?: () => void): boolean => {
+    if (stdoutClosed || process.stdout.destroyed || process.stdout.writableEnded) return false;
+    try {
+      process.stdout.write(text, callback);
+      return true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code === 'EPIPE') {
+        stdoutClosed = true;
+        return false;
+      }
+      throw error;
+    }
+  };
+  process.stdout.on('error', (error) => {
+    if ((error as NodeJS.ErrnoException)?.code === 'EPIPE') stdoutClosed = true;
+  });
   const writeNotification = (method: string, params: unknown) => {
-    process.stdout.write(encodeCodexNotification(method, params));
+    writeOutput(encodeCodexNotification(method, params));
   };
   /**
    * 宿主占着会话（空闲压缩、轮内模型压缩）的开始 / 收尾，客户端据此排队这几秒里的发送。
@@ -299,7 +316,9 @@ export async function runAppServer(options: AppServerOptions): Promise<void> {
     // console.error can drop the buffered reason, leaving the app with only
     // "mica 进程已退出（code 1）" and no explanation.
     await Promise.all([
-      new Promise<void>((resolveFlush) => process.stdout.write('', () => resolveFlush())),
+      new Promise<void>((resolveFlush) => {
+        if (!writeOutput('', resolveFlush)) resolveFlush();
+      }),
       new Promise<void>((resolveFlush) => process.stderr.write('', () => resolveFlush())),
     ]);
     process.exit(code);
@@ -729,11 +748,11 @@ export async function runAppServer(options: AppServerOptions): Promise<void> {
     try {
       message = parseCodexLine(line);
     } catch {
-      process.stdout.write(encodeCodexError(-32700, CODEX_ERROR_INVALID_REQUEST, 'Parse error'));
+      writeOutput(encodeCodexError(-32700, CODEX_ERROR_INVALID_REQUEST, 'Parse error'));
       continue;
     }
     if (!message) {
-      process.stdout.write(encodeCodexError(-32700, CODEX_ERROR_INVALID_REQUEST, 'Parse error'));
+      writeOutput(encodeCodexError(-32700, CODEX_ERROR_INVALID_REQUEST, 'Parse error'));
       continue;
     }
     if ('id' in message && 'result' in message) continue; // client response
@@ -781,10 +800,10 @@ export async function runAppServer(options: AppServerOptions): Promise<void> {
               clientRollbackCapabilities,
               turnOverrides,
               writeNotification,
-              writeResponse: (result) => process.stdout.write(encodeCodexResponse(id, result)),
+              writeResponse: (result) => writeOutput(encodeCodexResponse(id, result)),
               writeError: (code, errorMessage, data) => {
                 diagnostics?.log.warn('request.failed', appServerFailureFields(method, randomUUID(), code));
-                process.stdout.write(encodeCodexError(id, code, errorMessage, data));
+                writeOutput(encodeCodexError(id, code, errorMessage, data));
               },
               warn: (warningMessage) => writeWarning(sessionId, warningMessage),
             });
@@ -794,7 +813,7 @@ export async function runAppServer(options: AppServerOptions): Promise<void> {
               'request.failed',
               appServerFailureFields(method, randomUUID(), CODEX_ERROR_INTERNAL, error),
             );
-            process.stdout.write(encodeCodexError(id, CODEX_ERROR_INTERNAL, errorMessage));
+            writeOutput(encodeCodexError(id, CODEX_ERROR_INTERNAL, errorMessage));
           } finally {
             const finishedAt = performance.now();
             if (

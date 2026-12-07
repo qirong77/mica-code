@@ -320,6 +320,11 @@ export class StorageRepositoryAdapter implements SessionRepository {
     this.searchInflight.set(key, request);
     return request;
   }
+
+  async liveSessionIds() {
+    return this.reads.liveLeaseSessionIds();
+  }
+
   private async searchSessionsUncached(query: string, max: number) {
     const { hits, truncated, partial } = await this.reads.searchContents(query, max * 5 + 1);
     const seen = new Set<string>();

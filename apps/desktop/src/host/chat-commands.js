@@ -1,22 +1,25 @@
 /**
  * 桌面端的模型目录与角色清单。
  *
- * 两者都通过本机 `mica` CLI 的子进程完成，不把 CLI 运行时拖进 Electron 主进程；
- * 模型目录按当前配置文档内容 + TTL 缓存，并发调用共用一次请求。
+ * 角色清单只读本机索引；模型目录直接读已经加载到 Desktop runtime 的配置，
+ * 不要为一次只读查询再启动一个 `mica` CLI。CLI 启动还会重新装载 Session
+ * Service 配置，云模式下尤其容易把一个本应是内存读取的请求拖到秒级。
  */
-import { spawn } from 'child_process'
 import { readdirSync, readFileSync } from 'fs'
 import { basename, join } from 'path'
+import {
+  ensureModelRule,
+  getModelEffortOptions,
+  getModelRule,
+  isProviderEnabled,
+  isProviderProtocol,
+  micaConfig
+} from '@packages/mica-config/index.js'
+import setupModelEffortContext from '@packages/mica-builtin-commands/startup/model-effort-context/index.js'
 import { sessionServiceChildEnv } from '@packages/mica-config/sessionServiceConfig.js'
 import { readDisabledPluginIds } from '@packages/mica-plugin/PluginState.js'
-import { resolveMicaExecutable } from './mica-cli'
 import { getShellEnvSnapshot } from './shell-env'
 import { resolveMicaHome } from '@packages/mica-config/brand.js'
-import {
-  protocolForModelId,
-  protocolForProviderId,
-  readMicaConfig
-} from './chat-session-read'
 
 // Merge the login-shell environment captured at startup (e.g. exports from
 // ~/.zshrc) into a spawned mica process. Falls back to the inherited env
@@ -36,66 +39,32 @@ export function micaCliEnv() {
   }
 }
 
-function runModelsCommand(mica, args) {
-  return new Promise((resolvePromise) => {
-    let stdout = ''
-    let stderr = ''
-    let child
-    try {
-      child = spawn(mica, args, {
-        env: micaCliEnv(),
-        stdio: ['ignore', 'pipe', 'pipe']
-      })
-    } catch (error) {
-      resolvePromise({ ok: false, error: error instanceof Error ? error.message : String(error) })
-      return
-    }
-    const timer = setTimeout(() => {
-      try {
-        child.kill('SIGKILL')
-      } catch {
-        // ignore
-      }
-    }, 10000)
-    timer.unref?.()
-    child.stdout.on('data', (chunk) => {
-      stdout += chunk.toString()
-    })
-    child.stderr.on('data', (chunk) => {
-      stderr += chunk.toString()
-    })
-    child.on('error', (error) => {
-      clearTimeout(timer)
-      resolvePromise({ ok: false, error: error instanceof Error ? error.message : String(error) })
-    })
-    child.on('close', (exitCode) => {
-      clearTimeout(timer)
-      if (exitCode !== 0) {
-        resolvePromise({
-          ok: false,
-          error: stderr.trim() || `mica models 退出（code ${exitCode}）`
-        })
-        return
-      }
-      resolvePromise({ ok: true, stdout })
-    })
-  })
-}
-
 /**
  * 模型目录的缓存。
  *
- * `chat:models` 每次都要起一个 `mica models --json` 进程（本机实测 0.2s，机器一忙
- * 就到 2–4s，日志里 `slow` 记录多的就是它），而它会话切换、打开模型选择器、判定档位
- * 都会调一次。目录本身只在配置变化时变，所以按「配置文件 mtime + TTL」缓存，并发
- * 调用共用一次请求。
+ * 目录本身只在配置变化时变。旧实现每次冷缓存都起 `mica models --json`，
+ * 让 CLI 重新装载配置和模型元数据；这里改成直接复用常驻 Desktop runtime 的
+ * 配置快照。模型规则仍在后台尽力补齐，首屏先用随包种子 / provider 声明的同步信息，
+ * 不让一个私有模型或 models.dev 网络请求挡住选择器。
  */
 const MODELS_CACHE_TTL_MS = 10 * 60_000
+/**
+ * 首次打开选择器时，模型元数据可能只有随包种子：不在种子里的模型要等
+ * models.dev 解析完才有无档位。等一小会儿让首屏完整，但绝不让网络拖住界面。
+ */
+const MODEL_HYDRATION_WAIT_MS = 400
 let modelsCache = { key: null, at: 0, value: null }
-let modelsInflight = null
+let modelsHydration = null
+let modelEffortContextReady = false
 
 function modelsCacheKey() {
-  return JSON.stringify(readMicaConfig())
+  const config = micaConfig.get()
+  return JSON.stringify({
+    providers: config.providers,
+    defaultModel: config.defaultModel || null,
+    provider: config.provider || '',
+    model: config.model || ''
+  })
 }
 
 export async function listModels() {
@@ -107,45 +76,109 @@ export async function listModels() {
   ) {
     return modelsCache.value
   }
-  if (modelsInflight && modelsInflight.key === key) return modelsInflight.promise
-  const promise = loadModels()
-    .then((value) => {
-      // 失败不进缓存：下一次调用应该重新试，而不是把错误记十分钟。
-      if (value?.ok) modelsCache = { key, at: Date.now(), value }
-      return value
-    })
-    .finally(() => {
-      if (modelsInflight?.promise === promise) modelsInflight = null
-    })
-  modelsInflight = { key, promise }
-  return promise
+  let value = loadModels()
+  // A malformed/temporarily unavailable config must not be remembered for ten
+  // minutes; the next picker open should be able to recover immediately.
+  if (value.result?.ok) {
+    const hydration = scheduleModelHydration(key, value.entries)
+    if (hydration && value.entries.some((entry) => entry.efforts.length === 0)) {
+      await Promise.race([hydration, new Promise((resolve) => setTimeout(resolve, MODEL_HYDRATION_WAIT_MS))])
+      const refreshed = loadModels()
+      if (refreshed.result?.ok) value = refreshed
+    }
+    if (value.result?.ok) modelsCache = { key, at: Date.now(), value: value.result }
+  }
+  return value.result
 }
 
-async function loadModels() {
-  const mica = resolveMicaExecutable()
-  if (!mica) return { ok: false, error: '未找到 mica CLI，请先安装并确保 ~/.local/bin/mica 可用' }
-  const { provider } = readMicaConfig()
-  const buildResult = (entries) => ({
+function ensureModelEffortContext() {
+  if (modelEffortContextReady) return
+  // Desktop and the resident app-server are separate processes. The CLI used to
+  // install this resolver for every `models --json` invocation; install it once in
+  // the already-running Desktop runtime instead.
+  setupModelEffortContext()
+  modelEffortContextReady = true
+}
+
+function runtimeModelEntries(config) {
+  const entries = []
+  const seen = new Set()
+  for (const provider of config.providers || []) {
+    if (!isProviderEnabled(provider)) continue
+    const models = [...(provider.models || [])]
+    if (provider.id === config.provider && config.model && !models.includes(config.model)) {
+      models.push(config.model)
+    }
+    for (const model of models) {
+      if (typeof model !== 'string' || !model.trim()) continue
+      const id = `${provider.id}/${model}`
+      if (seen.has(id)) continue
+      seen.add(id)
+      entries.push({ id, model, provider })
+    }
+  }
+  return entries
+}
+
+function buildModelResult(config, entries) {
+  const activeProvider = config.providers?.find((item) => item.id === config.provider)
+  return {
     ok: true,
     models: entries.map((entry) => ({
       id: entry.id,
-      protocol: protocolForModelId(entry.id),
+      protocol: entry.provider.protocol,
       efforts: Array.isArray(entry.efforts) ? entry.efforts : [],
       // 模型自己声明的默认档位：渲染层按它收敛展示，与 host 每轮实际发送的档位一致。
       defaultEffort: typeof entry.defaultEffort === 'string' ? entry.defaultEffort : null
     })),
-    currentProtocol: protocolForProviderId(provider)
-  })
-
-  const result = await runModelsCommand(mica, ['models', '--json'])
-  if (!result.ok) return { ok: false, error: result.error }
-  try {
-    const parsed = JSON.parse(result.stdout.trim())
-    if (Array.isArray(parsed)) return buildResult(parsed)
-  } catch {
-    // 落到下面的统一错误
+    currentProtocol: activeProvider?.protocol || null
   }
-  return { ok: false, error: 'mica models --json 输出不是模型列表' }
+}
+
+function loadModels() {
+  try {
+    ensureModelEffortContext()
+    const config = micaConfig.get()
+    const entries = runtimeModelEntries(config)
+    const described = entries.map((entry) => {
+      const protocol = isProviderProtocol(entry.provider.protocol) ? entry.provider.protocol : undefined
+      const efforts = getModelEffortOptions(entry.model, protocol, entry.provider)
+      const rule = getModelRule(entry.model, entry.provider)
+      return {
+        ...entry,
+        efforts,
+        defaultEffort: efforts.length > 0 ? rule.defaultEffort ?? null : null
+      }
+    })
+    return { result: buildModelResult(config, described), entries: described }
+  } catch (error) {
+    return {
+      result: { ok: false, error: error instanceof Error ? error.message : String(error) },
+      entries: []
+    }
+  }
+}
+
+function scheduleModelHydration(key, entries) {
+  if (!entries.length) return undefined
+  if (modelsHydration && modelsHydration.key === key) return modelsHydration.promise
+  const promise = Promise.all(
+    entries.map((entry) =>
+      // Hydration is a refinement only. The synchronous result above is already
+      // usable, so a private model missing from models.dev must never hold up UI.
+      ensureModelRule(entry.model, undefined, entry.provider).catch(() => undefined)
+    )
+  ).then(() => {
+    if (modelsHydration?.promise !== promise) return
+    // A disk cache may contain metadata that the bundled seed did not. Make the
+    // next request publish that refined view, but do not disturb the one already
+    // rendered by the current picker.
+    if (modelsCache.key === key) modelsCache.at = 0
+  }).finally(() => {
+    if (modelsHydration?.promise === promise) modelsHydration = null
+  })
+  modelsHydration = { key, promise }
+  return promise
 }
 
 export function listRoles() {

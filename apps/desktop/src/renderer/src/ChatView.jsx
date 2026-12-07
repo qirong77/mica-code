@@ -126,11 +126,7 @@ import {
   thinkingBlockAnchors,
   turnActivitySettledAt
 } from './chat-turn-activity'
-import {
-  clampThinkingHeight,
-  thinkingAutoMax,
-  thinkingDragMax
-} from './chat-thinking-height'
+import { clampThinkingHeight, thinkingAutoMax, thinkingDragMax } from './chat-thinking-height'
 import { ModalMeta, ModalSection, ModalShell } from './chat-modal'
 import { ToolDetailDialog } from './chat-tool-detail'
 import { lazyView } from './lazy-view'
@@ -643,7 +639,6 @@ export function UserMessageImages({ images }) {
 // （自动压缩的模型摘要）时等的是那段工作收尾，宿主会带 label 说明是哪一段。
 export function queueSendTiming(items, running) {
   const first = items[0] || {}
-  if (first.waitingFor === 'interrupt') return first.waitingLabel || '正在插入消息'
   if (first.waitingFor === 'maintenance') return `${first.waitingLabel || '整理'}结束后发送`
   if (!running) return '下一轮开始时发送'
   if (first.queueMode === 'after_iteration') return '工具调用结束后发送'
@@ -662,13 +657,11 @@ function QueueDock({ items, onRecall, recallingId, running }) {
         <div
           key={item.id || `${index}:${item.text}`}
           className="chat-queue-dock-item"
-          onDoubleClick={() => item.waitingFor !== 'interrupt' && onRecall(item.id)}
+          onDoubleClick={() => onRecall(item.id)}
         >
           <div className="chat-queue-dock-head">
             <span className="chat-queue-dock-index">{index + 1}</span>
-            <span className="chat-queue-dock-state">
-              {item.waitingFor === 'interrupt' ? '正在插入' : '排队中'}
-            </span>
+            <span className="chat-queue-dock-state">排队中</span>
             <span className="chat-queue-dock-when">{timing}</span>
             <span className="chat-queue-dock-spacer" aria-hidden="true" />
             <ArcoAction
@@ -676,13 +669,9 @@ function QueueDock({ items, onRecall, recallingId, running }) {
               className="chat-queue-dock-recall"
               // pending 只是「确认通知还没回来」的乐观行，同样要能撤回：否则
               // 确认一旦丢失，这一行就永远停在排队态（既发不出去也撤不回）。
-              title={
-                item.waitingFor === 'interrupt'
-                  ? '正在按顺序切换到新消息'
-                  : '撤回到输入框（shift + ←）'
-              }
+              title="撤回到输入框（shift + ←）"
               aria-label={`撤回排队消息 ${index + 1}`}
-              disabled={Boolean(recallingId) || item.waitingFor === 'interrupt'}
+              disabled={Boolean(recallingId)}
               onClick={() => onRecall(item.id)}
             >
               {recallingId === item.id ? (
@@ -3521,13 +3510,16 @@ export async function readChatRestore(api, payload, options) {
   return { page, meta, state }
 }
 
-export function historyMessages(rows, key, noticeOffset = 0) {
+export function historyMessages(rows, key, noticeOffset = 0, rowOffset = 0) {
   let noticeIndex = noticeOffset
   // 压缩留下的 boundary（内部 JSON）与 checkpoint（摘要长文）先合成一块，压缩折叠
   // 出来的那串工具调用说明再并成一行「已清理 N 轮工具调用」。
   return collapseCompactToolNotes(
     mergeCompactCheckpoints(Array.isArray(rows) ? rows : []).map((row, index) => ({
-      id: `history-${key}-${index}`,
+      // Use the absolute row position, not the page's start cursor, so a
+      // resync/older-page prepend keeps React identities stable for rows that
+      // were already on screen.
+      id: `history-${key}-${rowOffset + index}`,
       kind:
         row.kind === 'reasoning'
           ? 'reasoning'
@@ -3565,7 +3557,7 @@ export function historyMessages(rows, key, noticeOffset = 0) {
 }
 
 export function historyPageMessages(page, key) {
-  return historyMessages(page?.rows, `${key}-page-${page?.start ?? 0}`, page?.noticeOffset ?? 0)
+  return historyMessages(page?.rows, key, page?.noticeOffset ?? 0, page?.start ?? 0)
 }
 
 // 会话里的用户文本把图片块渲染成 [图片] 占位符，输入框原文是 [Image](路径)，
@@ -4263,12 +4255,6 @@ export function ChatView({
   const hasLiveTasks =
     backgroundTasks.some((task) => task.status === 'starting' || task.status === 'running') ||
     subagentTasks.some((task) => task.status === 'running') ||
-    waitTasks.length > 0
-  // Subagents are intentionally excluded: aborting a parent turn settles their
-  // controllers, so they are not safe evidence for an insertion that promises
-  // the model it can reread a still-running task.
-  const hasInterruptibleTasks =
-    backgroundTasks.some((task) => task.status === 'starting' || task.status === 'running') ||
     waitTasks.length > 0
   useEffect(() => {
     if (!pageVisible || !hasLiveTasks) return undefined
@@ -5106,11 +5092,19 @@ export function ChatView({
     [updateMessages]
   )
 
+  // A turn can finish while the next turn is already being started (for example
+  // when a wait_for is interrupted by a user message).  Do not let the same
+  // session create a burst of identical meta reads; the context update event is
+  // already the authoritative fast path and this read is only the durable
+  // fallback.
+  const metaReadRef = useRef(null)
   const refreshMeta = useCallback(
     (sessionId = sessionIdRef.current) => {
       if (!sessionId) return
       const targetNodeId = nodeIdRef.current
-      chat
+      const previous = metaReadRef.current
+      if (previous?.sessionId === sessionId) return previous.promise
+      const promise = chat
         .meta(sessionId)
         .then((value) => {
           if (value && nodeIdRef.current === targetNodeId && sessionIdRef.current === sessionId) {
@@ -5118,6 +5112,11 @@ export function ChatView({
           }
         })
         .catch(() => {})
+        .finally(() => {
+          if (metaReadRef.current?.promise === promise) metaReadRef.current = null
+        })
+      metaReadRef.current = { sessionId, promise }
+      return promise
     },
     [nodeIdRef]
   )
@@ -5126,7 +5125,11 @@ export function ChatView({
     (sessionId = sessionIdRef.current) => {
       if (!sessionId) return
       refreshMeta(sessionId)
-      for (const delay of [250, 1000, 2500]) {
+      // One immediate read plus one settle read is enough: live context updates
+      // arrive through mica/sessionContext/updated.  Four overlapping reads made
+      // a slow cloud meta endpoint look like a UI freeze and accounted for a
+      // large part of the chat:meta tail in invoke logs.
+      for (const delay of [1000]) {
         window.setTimeout(() => refreshMeta(sessionId), delay)
       }
     },
@@ -5175,7 +5178,7 @@ export function ChatView({
           const nextTurnId = turnRef.current
           updateMessages((previous) =>
             previous.map((message) =>
-              message.kind === 'reasoning' && message.resumableThinking
+              message.kind === 'reasoning' && message.resumableThinking && !message.turnId
                 ? { ...message, turnId: nextTurnId }
                 : message
             )
@@ -5513,7 +5516,8 @@ export function ChatView({
       // host whose id differs from this tab's resident host.  Persisted session
       // projections are owned by sessionId, not by that transport id; otherwise
       // the host's history/meta replacement notification is silently dropped.
-      if (id !== currentRunKey() && !ownsSessionProjectionUpdate(event, sessionIdRef.current)) return
+      if (id !== currentRunKey() && !ownsSessionProjectionUpdate(event, sessionIdRef.current))
+        return
       if (event?.type === 'session_context_updated') {
         if (sessionIdRef.current && event.sessionID !== sessionIdRef.current) return
         setMeta((previous) => mergeSavedContext(previous, event.meta))
@@ -5850,8 +5854,7 @@ export function ChatView({
       // 宿主只能报本机的租约；云模式下的派生会话跑在别的进程里、写的是云端，
       // 那条事实由会话列表（`externalRunning`）带进来。
       remoteRunningRef.current =
-        Boolean(state?.remoteRunning) ||
-        (Boolean(externalRunningRef.current) && !state?.running)
+        Boolean(state?.remoteRunning) || (Boolean(externalRunningRef.current) && !state?.running)
       setRemoteRunning(remoteRunningRef.current)
       setExternalFrame(null)
       setFollowDisconnected(false)
@@ -6962,11 +6965,6 @@ export function ChatView({
       const optimisticId = uid('msg')
       const queueing = running || !finishedRef.current
       const hasQueuedMessage = queuedMessageIdsRef.current.length > 0
-      // wait_for / background task 卡住时，普通 turn/steer 要等当前工具调用结束。
-      // 仅在页面有明确的活跃任务快照时走「中止旧轮次、保存、再开新轮次」的安全捷径；
-      // 没有任务快照的普通运行仍完全保持原来的 after_iteration 队列和缓存边界。
-      const interrupting =
-        queueing && running && hasInterruptibleTasks && !pendingAsk && !hasQueuedMessage
       // 单槽排队（对齐 CLI）：已有排队消息时拒绝新的排队输入，避免乐观消息闪现后回滚。
       if (queueing && hasQueuedMessage) {
         appendNotice('已有一条排队消息，等待发送或重新编辑', 'warn')
@@ -7034,7 +7032,6 @@ export function ChatView({
           prompt: text,
           clientMessageId: optimisticId,
           queueMode: options.queueMode || null,
-          interruptActive: interrupting,
           maxTurns: 9999,
           model: overrides.model || null,
           variant: overrides.variant || null,
@@ -7083,11 +7080,9 @@ export function ChatView({
       appendNotice,
       activeRole,
       cwdRef,
-      hasInterruptibleTasks,
       input,
       nodeId,
       nodeIdRef,
-      pendingAsk,
       rememberInput,
       remoteRunningRef,
       running,
@@ -7441,20 +7436,23 @@ export function ChatView({
   // 思考跟着回复流走：还在跑的那一轮在回复流里挂一个可收起的块，跑完就收进该轮回复
   // 的脚注（入口「Thought」，点开才铺原文）。这样思考有上下文位置，底栏只负责计划
   // 和后台任务。
-  const activityRounds = useMemo(
-    () => groupActivityRounds(displayMessages),
-    [displayMessages]
-  )
+  const activityRounds = useMemo(() => groupActivityRounds(displayMessages), [displayMessages])
   const liveActivityTurnKey = observed?.preview ? observed.turn : activityTurnId
   const latestActivityRound = activityRounds[activityRounds.length - 1] ?? null
   const thinkingRunning = running || remoteRunning
+  const latestRoundHasResumableThinking = Boolean(
+    latestActivityRound?.messages.some(
+      (message) => message.kind === 'reasoning' && message.resumableThinking
+    )
+  )
   const latestThinkingRound =
     thinkingRunning &&
     latestActivityRound &&
     !turnLogHeadFollowsTurn({
       roundKey: latestActivityRound.key,
       turnKey: liveActivityTurnKey
-    })
+    }) &&
+    !latestRoundHasResumableThinking
       ? null
       : latestActivityRound
   const queuedDisplayItems = useMemo(() => {
@@ -8179,6 +8177,19 @@ export function ChatView({
       // 落点不是一段回复（notice / 用户消息）时没有脚注可挂：这一轮的思考只能由块自己
       // 承担，收成一行等读者点开，别让它连入口都没有。
       else if (entryLabel == null) rows.push(renderThinking(round, { collapsed: true }))
+    }
+    // An aborted wait/tool round may have no assistant reply to anchor it. Keep
+    // its resumable reasoning as a compact historical block after the next
+    // turn starts; otherwise the first new reasoning frame makes the old block
+    // vanish from both the current view and the cached transcript.
+    for (const round of activityRounds) {
+      if (inserted.has(round.key)) continue
+      if (
+        round.messages.some((message) => message.kind === 'reasoning' && message.resumableThinking)
+      ) {
+        inserted.add(round.key)
+        rows.push(renderThinking(round, { collapsed: true }))
+      }
     }
     if (
       latestThinkingRound &&

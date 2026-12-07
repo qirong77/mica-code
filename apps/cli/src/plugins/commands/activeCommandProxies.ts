@@ -77,6 +77,10 @@ export function createActiveSessionControllerProxy(fallback: SessionController):
     saveCurrent(options?: { allowEmpty?: boolean }) {
       current().saveCurrent(options);
     },
+    saveCurrentAsync(options?: { allowEmpty?: boolean }) {
+      const controller = current();
+      return controller.saveCurrentAsync?.(options) ?? Promise.resolve(controller.saveCurrent(options));
+    },
     renameCurrent(title: string) {
       current().renameCurrent(title);
     },
