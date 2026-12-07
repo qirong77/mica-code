@@ -11,7 +11,7 @@
     "postbuild": "bun scripts/install.mjs",
     "typecheck": "bunx tsc --noEmit",
     "dev:app": "cd apps/desktop && bun run dev",
-    "prebuild:app": "cd apps/desktop && [ -x node_modules/.bin/electron-vite ] || npm install",
+    "prebuild:app": "cd apps/desktop && { [ -x node_modules/.bin/electron-vite ] || npm install; } && cd ../.. && { [ -x node_modules/.bin/tsc ] && [ -e node_modules/nanostores/package.json ] && [ -e node_modules/@types/bun/package.json ] && [ -e node_modules/@types/node/package.json ] || bun install; }",
     "build:app": "cd apps/desktop && bun run build:app",
     "build:release": "cd apps/desktop && bun run build:mac",
     "test": "node scripts/run-tests.mjs",
