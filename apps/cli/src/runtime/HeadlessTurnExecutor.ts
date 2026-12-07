@@ -117,7 +117,11 @@ export type HeadlessNoticeSource = {
    * 就地改写（重试中 → 重试成功）必须同时通知客户端，否则屏幕上那条要等到重新打开
    * 会话才会变。
    */
-  show?: (notice: TurnNotice, options?: NoticeUpsertOptions) => void;
+  show?: (
+    notice: TurnNotice,
+    options?: NoticeUpsertOptions,
+    extra?: MicaUiConversationMessage[],
+  ) => void;
 };
 
 /**
@@ -726,7 +730,11 @@ export class HeadlessTurnExecutor {
             live?.rollback();
             this.pendingRetry = { attempt: info.attempt, maxAttempts: REQUEST_MAX_RETRIES, error: info.error };
             try {
-              this.writeNotice(createRetryNotice(info.error, info.attempt, REQUEST_MAX_RETRIES, info.delayMs));
+              this.writeNotice(
+                createRetryNotice(info.error, info.attempt, REQUEST_MAX_RETRIES, info.delayMs),
+                {},
+                inFlightUser,
+              );
               this.saveCurrent({ allowEmpty: true, turnState: 'running' }, inFlightUser);
             } catch {
               // 诊断性质的 notice 不能把一次还能重试的请求变成失败。
@@ -822,6 +830,7 @@ export class HeadlessTurnExecutor {
     this.writeNotice(
       retry ? createRetryFailedNotice(error, retry.attempt, retry.maxAttempts) : createTurnErrorNotice(error),
       retry ? { inPlace: true } : {},
+      inFlightUser,
     );
     return finalization.finish('error', error, inFlightUser);
   }
@@ -830,12 +839,17 @@ export class HeadlessTurnExecutor {
    * 写一条会话 notice。常驻宿主会顺手推给客户端（`show`），`mica exec` 这类没有
    * 客户端的地方只落盘。
    */
-  private writeNotice(notice: TurnNotice, options: NoticeUpsertOptions = {}): void {
+  private writeNotice(
+    notice: TurnNotice,
+    options: NoticeUpsertOptions = {},
+    inFlightUser?: InFlightUserMessage,
+  ): void {
     const notices = this.options.notices;
     if (!notices) return;
     // `--no-save` 不写会话快照，也就没有能推给客户端的那一份：只留在内存里。
-    if (notices.show && this.persistsSession) notices.show(notice, options);
-    else notices.ensure().upsert(notice, options);
+    if (notices.show && this.persistsSession) {
+      notices.show(notice, options, inFlightUser ? [inFlightUser.message] : undefined);
+    } else notices.ensure().upsert(notice, options);
   }
 
   /**

@@ -306,6 +306,20 @@ describe('createTurnNoticePublisher', () => {
     expect(h.push).not.toHaveBeenCalled();
   });
 
+  it('saves a pre-turn notice together with the in-flight user message', () => {
+    const h = mount();
+    h.publisher.show({ role: 'notice', content: '请求正在重试' }, {}, [
+      { role: 'user', content: '第一句' },
+    ]);
+
+    expect(h.save).toHaveBeenCalledOnce();
+    expect(h.save.mock.calls[0]?.[0]).toEqual([
+      { role: 'user', content: '第一句' },
+      { role: 'notice', content: '请求正在重试' },
+    ]);
+    expect(h.push).toHaveBeenCalledOnce();
+  });
+
   it('keeps a transaction notice in the log without a second write or push', () => {
     const h = mount();
     h.base.push({ role: 'user', content: 'task' });

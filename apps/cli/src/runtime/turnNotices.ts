@@ -282,9 +282,10 @@ export function publishTurnNotice(
     onNotice?: (notice: TurnNotice, options: { replace?: boolean; noticeIndex: number }) => void;
   },
   upsert: NoticeUpsertOptions = {},
+  extra: MicaUiConversationMessage[] = [],
 ): void {
   log.upsert(notice, upsert);
-  const messages = log.compose();
+  const messages = log.compose(extra);
   host.save(messages);
   const noticeIndex = messages.filter((message) => message.role === 'notice').indexOf(notice);
   host.onNotice?.(notice, { ...(upsert.replace ? { replace: true } : {}), noticeIndex });
@@ -302,7 +303,11 @@ export type TurnNoticePush = (notice: TurnNotice, options: { replace?: boolean; 
  * 成功也不用单独推送：宿主在压缩落地后发 `historyReplaced`，客户端重载到的记录里已经有它。
  */
 export type TurnNoticePublisher = {
-  show(notice: TurnNotice, options?: NoticeUpsertOptions): void;
+  show(
+    notice: TurnNotice,
+    options?: NoticeUpsertOptions,
+    extra?: MicaUiConversationMessage[],
+  ): void;
   /**
    * 把 `task` 里发布的通知暂存到日志里：成功时不额外落盘（调用方那次保存带上），
    * 失败时连同这些通知一起退回。窗口可以嵌套，每一层只撤自己加的那几条。
@@ -317,24 +322,30 @@ export function createTurnNoticePublisher(host: {
 }): TurnNoticePublisher {
   let depth = 0;
   return {
-    show(notice, options = {}) {
+    show(notice, options = {}, extra = []) {
       const log = host.log();
       if (depth) {
         log.upsert(notice, options);
         return;
       }
       const before = log.snapshot();
-      publishTurnNotice(log, notice, {
-        save(messages) {
-          try {
-            host.save(messages);
-          } catch (error) {
-            log.restoreSnapshot(before);
-            throw error;
-          }
+      publishTurnNotice(
+        log,
+        notice,
+        {
+          save(messages) {
+            try {
+              host.save(messages);
+            } catch (error) {
+              log.restoreSnapshot(before);
+              throw error;
+            }
+          },
+          onNotice: host.onNotice,
         },
-        onNotice: host.onNotice,
-      }, options);
+        options,
+        extra,
+      );
     },
     transaction(task) {
       const log = host.log();

@@ -247,8 +247,12 @@ export function createHeadlessPluginHost(options: HeadlessPluginHostOptions): He
      * 落盘 + 推给客户端。执行器用它写重试提示：那条提示先是「在重试」，重试成功后
      * 就地改成「重试成功」，客户端得跟着变，不能等重新打开会话才看到。
      */
-    show(notice: TurnNotice, noticeOptions: NoticeUpsertOptions = {}): void {
-      noticePublisher.show(notice, noticeOptions);
+    show(
+      notice: TurnNotice,
+      noticeOptions: NoticeUpsertOptions = {},
+      extra: MicaUiConversationMessage[] = [],
+    ): void {
+      noticePublisher.show(notice, noticeOptions, extra);
     },
   };
 

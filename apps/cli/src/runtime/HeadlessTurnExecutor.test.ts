@@ -188,7 +188,7 @@ function createHarness(
     ...(hooks ? { hooks, host: { getCurrentSessionId: () => sessionId } } : {}),
     notices: {
       ensure: () => noticeLog,
-      show: (notice, upsertOptions = {}) =>
+      show: (notice, upsertOptions = {}, extra = []) =>
         publishTurnNotice(
           noticeLog,
           notice,
@@ -197,6 +197,7 @@ function createHarness(
             onNotice: (pushed) => noticePushes.push(pushed),
           },
           upsertOptions,
+          extra,
         ),
     },
     // Mirrors HeadlessPluginHost: the persisted conversation is the provider
@@ -909,12 +910,39 @@ describe('HeadlessTurnExecutor', () => {
       error: 'socket disconnected',
     }));
     const saved = savedConversations.flatMap((messages) => messages ?? []);
+    expect(savedConversations.some((messages) =>
+      messages?.some(
+        (message) =>
+          message.role === 'user' &&
+          String((message as { content?: unknown }).content).includes('provider request retry'),
+      ),
+    )).toBe(true);
     expect(saved).toContainEqual(expect.objectContaining({
       role: 'notice',
       command: '/retry',
       content: expect.stringContaining('socket disconnected'),
     }));
     expect(noticeLog.size).toBe(1);
+  });
+
+  it('keeps the first failed turn when its only dialogue is still in flight', async () => {
+    const { agent, executor, savedConversations, getIdleCount } = createHarness();
+    agent.nextErrors = [new Error('provider rejected the first request')];
+
+    await executor.start(input('first failed prompt'));
+    await vi.waitFor(() => expect(getIdleCount()).toBe(1));
+
+    const saved = savedConversations.at(-1) ?? [];
+    expect(saved).toContainEqual(
+      expect.objectContaining({ role: 'user', content: 'first failed prompt' }),
+    );
+    expect(saved).toContainEqual(
+      expect.objectContaining({
+        role: 'notice',
+        command: '/error',
+        content: expect.stringContaining('provider rejected the first request'),
+      }),
+    );
   });
 
   it('shows provider request retries after a non-readonly tool call and keeps running that turn', async () => {
