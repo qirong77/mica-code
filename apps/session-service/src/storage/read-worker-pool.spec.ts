@@ -49,6 +49,14 @@ describe('session read worker pool', () => {
         pluginId: 'todo',
         value: { items: ['verify'] },
       })
+      const concurrent = await Promise.all(
+        Array.from({ length: 40 }, (_, index) =>
+          index % 2 === 0
+            ? pool.getSessionHistoryContents('one')
+            : pool.listSessions({ limit: 10 }),
+        ),
+      )
+      expect(concurrent).toHaveLength(40)
       await expect(pool.getSessionMeta('missing')).rejects.toBeInstanceOf(NotFoundError)
     } finally {
       await pool.close()

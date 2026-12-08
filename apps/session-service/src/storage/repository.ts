@@ -959,22 +959,23 @@ export class SqliteRepository implements SessionRepository {
           ?.count ?? 0;
       if (input.keepMessages > existingCount)
         throw new InvalidCheckpointError('keepMessages exceeds the existing message count');
-      const rowLimit = Math.min(existingCount, input.keepMessages + messages.length);
-      const existingRows = rowLimit === 0
+      const candidateCount = Math.max(0, Math.min(messages.length, existingCount - input.keepMessages));
+      const existingRows = candidateCount === 0
         ? []
         : all<MessageRow>(
             this.db,
-            'SELECT * FROM messages WHERE session_id=? ORDER BY seq LIMIT ?',
-            [sessionId, rowLimit],
+            'SELECT * FROM messages WHERE session_id=? ORDER BY seq LIMIT ? OFFSET ?',
+            [sessionId, candidateCount, input.keepMessages],
           );
       const existingParts = new Map<string, PartRow[]>();
       if (existingRows.length > 0) {
         const lastSeq = existingRows.at(-1)!.seq;
+        const firstSeq = existingRows[0]!.seq;
         for (const part of all<PartRow>(
           this.db,
           `SELECT p.* FROM parts p JOIN messages m ON m.id=p.message_id
-           WHERE m.session_id=? AND m.seq<=? ORDER BY m.seq, p.ordinal`,
-          [sessionId, lastSeq],
+           WHERE m.session_id=? AND m.seq BETWEEN ? AND ? ORDER BY m.seq, p.ordinal`,
+          [sessionId, firstSeq, lastSeq],
         )) {
           const parts = existingParts.get(part.message_id) ?? [];
           parts.push(part);
@@ -988,12 +989,20 @@ export class SqliteRepository implements SessionRepository {
       // identical, preserving message/part IDs and skipping that rewrite.
       let keepMessages = input.keepMessages;
       for (const message of messages) {
-        const existing = existingRows[keepMessages];
+        const existing = existingRows[keepMessages - input.keepMessages];
         if (!existing || !checkpointMessageMatches(existing, existingParts.get(existing.id) ?? [], message))
           break;
         keepMessages++;
       }
-      const boundary = keepMessages === 0 ? null : existingRows[keepMessages - 1] ?? null;
+      const boundary = keepMessages === 0
+        ? null
+        : keepMessages === input.keepMessages
+          ? get<{ seq: number }>(
+              this.db,
+              'SELECT seq FROM messages WHERE session_id=? ORDER BY seq LIMIT 1 OFFSET ?',
+              [sessionId, keepMessages - 1],
+            )
+          : existingRows[keepMessages - input.keepMessages - 1] ?? null;
       if (keepMessages > 0 && !boundary)
         throw new InvalidCheckpointError('keepMessages exceeds the existing message count');
       const tail = 'session_id=?' + (boundary ? ' AND seq > ?' : '');
@@ -1356,52 +1365,58 @@ export class SqliteRepository implements SessionRepository {
       this.requireRevision(sessionId, input.expectedContentRevision);
       const timestamp = input.createdAt ?? now();
       const placeholder = '[Tool output cleared]';
-      const rows = all<{
-        message_id: string;
-        part_id: string;
-        part_type: string;
-        inline_payload: string | null;
-        byte_size: number;
-      }>(
+      // Keep this as one set-based operation. The previous per-message loop
+      // issued 3–4 statements for every tool result, so a normal coding turn
+      // with dozens of tool calls held the single writer lock for ~1 second.
+      const targets = `SELECT m.id FROM messages m
+        WHERE m.session_id = ? AND m.role = 'toolResult'
+          AND EXISTS (
+            SELECT 1 FROM parts p
+             WHERE p.message_id = m.id
+               AND NOT (p.part_type = 'text' AND p.inline_payload = ?)
+          )`;
+      const targetParts = `SELECT p.id FROM parts p WHERE p.message_id IN (${targets})`;
+      const stats = get<{ count: number; bytes: number }>(
         this.db,
-        `SELECT m.id AS message_id, p.id AS part_id, p.part_type, p.inline_payload, p.byte_size
-           FROM messages m JOIN parts p ON p.message_id = m.id
+        `SELECT COUNT(*) AS count, COALESCE(SUM(byte_size),0) AS bytes
+           FROM parts WHERE id IN (${targetParts})`,
+        [sessionId, placeholder],
+      ) ?? { count: 0, bytes: 0 };
+      const deletedParts = Number(stats.count);
+      const deletedBytes = Number(stats.bytes);
+      const replaced = get<{ count: number }>(
+        this.db,
+        `SELECT COUNT(*) AS count FROM messages m
           WHERE m.session_id = ? AND m.role = 'toolResult'
-          ORDER BY m.seq, p.ordinal`,
-        [sessionId],
+            AND EXISTS (
+              SELECT 1 FROM parts p
+               WHERE p.message_id = m.id
+                 AND NOT (p.part_type = 'text' AND p.inline_payload = ?)
+            )`,
+        [sessionId, placeholder],
+      )?.count ?? 0;
+      run(
+        this.db,
+        `UPDATE object_refs SET deleted_at = ?
+          WHERE part_id IN (${targetParts}) AND deleted_at IS NULL`,
+        [timestamp, sessionId, placeholder],
       );
-      const byMessage = new Map<string, typeof rows>();
-      for (const row of rows) {
-        const group = byMessage.get(row.message_id);
-        if (group) group.push(row);
-        else byMessage.set(row.message_id, [row]);
-      }
-      let replaced = 0;
-      let deletedParts = 0;
-      let deletedBytes = 0;
-      for (const [messageId, parts] of byMessage) {
-        if (
-          parts.length === 1 &&
-          parts[0]!.part_type === 'text' &&
-          parts[0]!.inline_payload === placeholder
-        ) continue;
-        deletedParts += parts.length;
-        deletedBytes += parts.reduce((sum, part) => sum + part.byte_size, 0);
-        run(
-          this.db,
-          `UPDATE object_refs SET deleted_at = ?
-            WHERE part_id IN (SELECT id FROM parts WHERE message_id = ?) AND deleted_at IS NULL`,
-          [timestamp, messageId],
-        );
-        run(this.db, 'DELETE FROM parts WHERE message_id = ?', [messageId]);
+      run(
+        this.db,
+        `DELETE FROM parts WHERE id IN (${targetParts})`,
+        [sessionId, placeholder],
+      );
+      if (replaced > 0) {
         run(
           this.db,
           `INSERT INTO parts
             (id, message_id, ordinal, part_type, inline_payload, object_hash, mime_type, byte_size, sha256, compressible, metadata_json)
-           VALUES (?, ?, 0, 'text', ?, NULL, NULL, ?, NULL, 1, '{}')`,
-          [id(), messageId, placeholder, Buffer.byteLength(placeholder)],
+           SELECT lower(hex(randomblob(16))), m.id, 0, 'text', ?, NULL, NULL, ?, NULL, 1, '{}'
+             FROM messages m
+            WHERE m.session_id = ? AND m.role = 'toolResult'
+              AND NOT EXISTS (SELECT 1 FROM parts p WHERE p.message_id = m.id)`,
+          [placeholder, Buffer.byteLength(placeholder), sessionId],
         );
-        replaced += 1;
       }
       const resultingRevision = this.bumpRevision(sessionId, timestamp);
       const runId = input.id ?? id();

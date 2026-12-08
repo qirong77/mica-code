@@ -20,10 +20,35 @@ async function fixture() {
     const response = await fetch(base + path, { method, headers: { 'content-type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
     return { response, json: (await response.json()) as { data?: any; error?: any } };
   };
-  return { root, db, server, request };
+  return { root, db, server, request, base };
 }
 
 describe('session lifecycle and account usage API', () => {
+  it('revalidates unchanged history with an ETag without returning the body', async () => {
+    const f = await fixture();
+    try {
+      await f.request('/v1/sessions', { id: 'etag-session' });
+      const first = await fetch(`${f.base}/v1/sessions/etag-session/history`);
+      expect(first.status).toBe(200);
+      const etag = first.headers.get('etag');
+      expect(etag).toMatch(/^"history-etag-session-0-\d+"$/);
+      await first.arrayBuffer();
+      const unchanged = await fetch(`${f.base}/v1/sessions/etag-session/history`, {
+        headers: { 'if-none-match': etag! },
+      });
+      expect(unchanged.status).toBe(304);
+      expect(await unchanged.text()).toBe('');
+      const wildcard = await fetch(`${f.base}/v1/sessions/etag-session/history`, {
+        headers: { 'if-none-match': '*' },
+      });
+      expect(wildcard.status).toBe(304);
+    } finally {
+      await new Promise<void>((resolve) => f.server.close(() => resolve()));
+      f.db.close();
+      await rm(f.root, { recursive: true, force: true });
+    }
+  });
+
   it('forks live normalized content and plugin/object refs without usage', async () => {
     const f = await fixture();
     try {

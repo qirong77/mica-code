@@ -18,6 +18,11 @@
     "test:unit": "vitest run --project unit",
     "test:process": "vitest run --project process",
     "test:session-service": "bun test apps/session-service",
+    "test:session-stress": "bun apps/session-service/scripts/stress.ts",
+    "test:session-bigdata": "bun apps/session-service/scripts/bigdata.ts",
+    "test:session-soak": "bun apps/session-service/scripts/soak.ts",
+    "test:session-recovery": "bun apps/session-service/scripts/recovery.ts",
+    "test:session-compaction": "bun apps/session-service/scripts/compaction.ts",
     "test:watch": "vitest",
     "format": "prettier --write AGENT.md README.md package.json tsconfig.json tsconfig.base.json .prettierrc \"packages/mica-builtin-commands/**/*.{ts,tsx,js,mjs,md}\" \"apps/**/*.{ts,tsx,js,jsx,mjs,json,md}\" \"packages/**/*.{ts,tsx,js,jsx,mjs,json,md}\" \"scripts/**/*.{ts,tsx,js,jsx,mjs,json,md}\" \"docs/**/*.md\" \"agent/**/*.md\" \"blogs/**/*.md\""
   },

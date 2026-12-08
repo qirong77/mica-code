@@ -5,7 +5,7 @@
  * 路径或解析 JSON。这里只读，不持有 run 状态；写入、fork 与租约判定留在调用方。
  */
 import { configDocument } from '@packages/mica-config/configStore.js'
-import { sessionServiceEnabled } from '@packages/mica-config/sessionServiceConfig.js'
+import { sessionServiceConnection, sessionServiceEnabled } from '@packages/mica-config/sessionServiceConfig.js'
 import { resolveDefaultChatMeta } from './chat-meta'
 import { resolveModelProtocol, resolveProviderProtocol } from './chat-protocol'
 import { projectSession, unavailableSession } from './session-projection.js'
@@ -24,8 +24,17 @@ export function cloudSessionsEnabled() {
 }
 
 export function cloudSessionClient() {
-  return createCloudSessionClient()
+  const connection = sessionServiceConnection()
+  const key = JSON.stringify([connection.url, connection.machineName, connection.token])
+  if (!cachedCloudClient || cachedCloudClientKey !== key) {
+    cachedCloudClient = createCloudSessionClient()
+    cachedCloudClientKey = key
+  }
+  return cachedCloudClient
 }
+
+let cachedCloudClient
+let cachedCloudClientKey
 
 function decodeCloudDetail(detail, getObject, options) {
   return decodeCloudSession(detail, getObject, options)
