@@ -25,7 +25,8 @@ const CHECKPOINT_RETRY_DELAYS_MS = [200, 600, 1500] as const;
  * or release that never reached the server must not end the user's turn.
  */
 const IDEMPOTENT_WRITE_RETRY_DELAYS_MS = [250, 750, 2000] as const;
-const CHECKPOINT_TIMEOUT_MS = 12_000;
+const CHECKPOINT_TIMEOUT_MS = 45_000;
+const CHECKPOINT_RECOVERY_TIMEOUT_MS = 20_000;
 const cloudLog = logger('session-cloud');
 type Json = Record<string, unknown>;
 
@@ -370,14 +371,35 @@ export class CloudSessionClient {
     }
   }
   async checkpoint(id: string, body: Json): Promise<number> {
-    const { revision } = await this.request<{ revision: number }>(
-      `${this.session(id)}/checkpoint?ack=revision`,
-      body,
-      false,
-      'POST',
-      { retryWrites: true, timeoutMs: CHECKPOINT_TIMEOUT_MS },
-    );
-    return checkedRevision(revision);
+    const path = `${this.session(id)}/checkpoint?ack=revision`;
+    try {
+      const { revision } = await this.request<{ revision: number }>(
+        path,
+        body,
+        false,
+        'POST',
+        { timeoutMs: CHECKPOINT_TIMEOUT_MS },
+      );
+      return checkedRevision(revision);
+    } catch (error) {
+      if (!isNetworkFailure(error)) throw error;
+      // The service may have committed just after the socket disappeared.
+      // Replaying the exact request is safe because the stable idempotency key
+      // makes it a receipt lookup rather than a second checkpoint.
+      cloudLog.warn('checkpoint-ack-ambiguous', {
+        sessionId: id,
+        operation: `POST /v1/sessions/${id}/checkpoint`,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      const { revision } = await this.request<{ revision: number }>(
+        path,
+        body,
+        false,
+        'POST',
+        { timeoutMs: CHECKPOINT_RECOVERY_TIMEOUT_MS },
+      );
+      return checkedRevision(revision);
+    }
   }
   async compactToolResults(
     id: string,

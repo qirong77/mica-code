@@ -83,6 +83,35 @@ describe('atomic session checkpoints', () => {
     expect(db.sessions.getSessionContents('s')).toEqual(replacement);
   });
 
+  it('retains an identical full history instead of rewriting every message and FTS row', async () => {
+    const { db, lease } = await fixture();
+    const messages = [
+      { role: 'user', parts: [{ partType: 'text', inlinePayload: 'same question' }] },
+      { role: 'assistant', parts: [{ partType: 'text', inlinePayload: 'same answer' }] },
+    ];
+    const first = db.sessions.checkpointSession('s', {
+      leaseId: lease.id,
+      expectedRevision: 0,
+      keepMessages: 0,
+      messages,
+    }, '');
+    const ids = first.messages.map((message) => message.id);
+    const second = db.sessions.checkpointSession('s', {
+      leaseId: lease.id,
+      expectedRevision: 1,
+      keepMessages: 0,
+      messages,
+      metadata: { title: 'metadata-only change' },
+    }, '');
+
+    expect(second.session.contentRevision).toBe(2);
+    expect(second.messages.map((message) => message.id)).toEqual(ids);
+    expect(second.messages.map((message) => message.parts[0]?.id)).toEqual(
+      first.messages.map((message) => message.parts[0]?.id),
+    );
+    expect(second.session.metadata.title).toBe('metadata-only change');
+  });
+
   it('rolls back every table when a suffix part is invalid', async () => {
     const { db, lease } = await fixture();
     db.sessions.checkpointSession('s', { leaseId: lease.id, expectedRevision: 0, keepMessages: 0, messages: [{ role: 'user', parts: [{ partType: 'text', inlinePayload: 'kept' }] }] }, '');

@@ -1,5 +1,6 @@
 import { objectKeyFor } from './paths.js';
 import type { Database } from 'bun:sqlite';
+import { isDeepStrictEqual } from 'node:util';
 import { readAccountStats } from './account-stats.js';
 import {
   checkParent,
@@ -20,6 +21,7 @@ import {
   type ChangeListOptions,
   type CompactInput,
   type CompactionRun,
+  type CheckpointMessageInput,
   LeaseConflictError,
   LeaseRequiredError,
   type Lease,
@@ -949,11 +951,51 @@ export class SqliteRepository implements SessionRepository {
       const replay = this.checkCheckpoint(sessionId, input, requestHash);
       if (replay !== undefined) return replay;
       const timestamp = now();
-      const { keepMessages, messages, metadata, turn } = input;
-      if (!Number.isSafeInteger(keepMessages) || keepMessages < 0) throw new InvalidCheckpointError('keepMessages must be a non-negative integer');
-      const boundary = keepMessages === 0 ? null : get<{ seq: number }>(this.db,
-        'SELECT seq FROM messages WHERE session_id=? ORDER BY seq LIMIT 1 OFFSET ?', [sessionId, keepMessages - 1]);
-      if (keepMessages > 0 && !boundary) throw new InvalidCheckpointError('keepMessages exceeds the existing message count');
+      const { messages, metadata, turn } = input;
+      if (!Number.isSafeInteger(input.keepMessages) || input.keepMessages < 0)
+        throw new InvalidCheckpointError('keepMessages must be a non-negative integer');
+      const existingCount =
+        get<{ count: number }>(this.db, 'SELECT COUNT(*) AS count FROM messages WHERE session_id=?', [sessionId])
+          ?.count ?? 0;
+      if (input.keepMessages > existingCount)
+        throw new InvalidCheckpointError('keepMessages exceeds the existing message count');
+      const rowLimit = Math.min(existingCount, input.keepMessages + messages.length);
+      const existingRows = rowLimit === 0
+        ? []
+        : all<MessageRow>(
+            this.db,
+            'SELECT * FROM messages WHERE session_id=? ORDER BY seq LIMIT ?',
+            [sessionId, rowLimit],
+          );
+      const existingParts = new Map<string, PartRow[]>();
+      if (existingRows.length > 0) {
+        const lastSeq = existingRows.at(-1)!.seq;
+        for (const part of all<PartRow>(
+          this.db,
+          `SELECT p.* FROM parts p JOIN messages m ON m.id=p.message_id
+           WHERE m.session_id=? AND m.seq<=? ORDER BY m.seq, p.ordinal`,
+          [sessionId, lastSeq],
+        )) {
+          const parts = existingParts.get(part.message_id) ?? [];
+          parts.push(part);
+          existingParts.set(part.message_id, parts);
+        }
+      }
+      // A compaction or a stale client baseline can send keepMessages=0 with
+      // the entire history unchanged. Deleting and reinserting those rows
+      // fires every FTS/object trigger and can hold the only SQLite writer for
+      // 10+ seconds. Extend the retained prefix whenever the logical content is
+      // identical, preserving message/part IDs and skipping that rewrite.
+      let keepMessages = input.keepMessages;
+      for (const message of messages) {
+        const existing = existingRows[keepMessages];
+        if (!existing || !checkpointMessageMatches(existing, existingParts.get(existing.id) ?? [], message))
+          break;
+        keepMessages++;
+      }
+      const boundary = keepMessages === 0 ? null : existingRows[keepMessages - 1] ?? null;
+      if (keepMessages > 0 && !boundary)
+        throw new InvalidCheckpointError('keepMessages exceeds the existing message count');
       const tail = 'session_id=?' + (boundary ? ' AND seq > ?' : '');
       const args = boundary ? [sessionId, boundary.seq] : [sessionId];
       const tailParts = `SELECT p.id FROM parts p JOIN messages m ON m.id=p.message_id WHERE m.${tail}`;
@@ -961,7 +1003,7 @@ export class SqliteRepository implements SessionRepository {
       run(this.db, `DELETE FROM messages WHERE ${tail}`, args);
       if (turn) this.checkpointTurn(sessionId, turn, timestamp);
       let seq = boundary?.seq ?? 0;
-      for (const message of messages) {
+      for (const message of messages.slice(keepMessages - input.keepMessages)) {
         const messageId = id();
         this.insertMessage(sessionId, { ...message, turnId: turn?.id }, messageId, ++seq, timestamp);
         for (const [ordinal, part] of message.parts.entries()) this.insertPart(sessionId, messageId, part, id(), ordinal, timestamp);
@@ -1581,4 +1623,27 @@ export class SqliteRepository implements SessionRepository {
     return readSessionUsage(this.db, this.userId, sessionId);
   }
 
+}
+
+function checkpointMessageMatches(
+  existing: MessageRow,
+  existingParts: PartRow[],
+  incoming: CheckpointMessageInput,
+): boolean {
+  if (
+    existing.role !== incoming.role ||
+    existing.kind !== (incoming.kind ?? 'message') ||
+    !isDeepStrictEqual(parseJson(existing.metadata_json), incoming.metadata ?? {}) ||
+    existingParts.length !== incoming.parts.length
+  ) return false;
+  return existingParts.every((part, index) => {
+    const next = incoming.parts[index]!;
+    return (
+      part.part_type === next.partType &&
+      part.inline_payload === (next.inlinePayload ?? null) &&
+      part.object_hash === (next.objectHash ?? null) &&
+      part.mime_type === (next.mimeType ?? null) &&
+      isDeepStrictEqual(parseJson(part.metadata_json), next.metadata ?? {})
+    );
+  });
 }
