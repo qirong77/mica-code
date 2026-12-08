@@ -1,14 +1,18 @@
 import { randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { resolveMicaHome } from '@packages/mica-config/index.js';
 import type { PluginContext } from '@packages/mica-plugin/index.js';
 import type { OperationOutcome } from '@packages/mica-diagnostics/operation.js';
 import { startCookieService } from './service.js';
 import { updatePluginData } from './status.js';
-import { extensionAssets, extensionFiles, extensionFingerprint, extensionVersion } from './extensionSources.js';
+import {
+  extensionAssets,
+  extensionFiles,
+  extensionFingerprint,
+  extensionVersion,
+} from './extensionSources.js';
 
-const PORT = 19387;
+export const COOKIE_SYNC_PORT = 19387;
 
 function serviceToken(dataDir: string): string {
   mkdirSync(dataDir, { recursive: true });
@@ -87,15 +91,27 @@ function syncExtension(dataDir: string): ExtensionInfo {
   return { dir: target, version: extensionVersion, fingerprint: extensionFingerprint, updatedAt };
 }
 
-export default function setup(ctx: PluginContext): void {
-  const dataDir = join(ctx.paths?.config ?? resolveMicaHome(), 'plugin-data', ctx.pluginId);
+export type CookieSyncSetupOptions = {
+  /** 扩展、口令与同步状态都放这里；沿用原 Browser Cookie Sync 的目录，已安装的扩展不必重装。 */
+  dataDir: string;
+  /** 插件详情里的状态行读的是当前插件自己的 data.json。 */
+  statusDir: string;
+};
+
+/**
+ * Browser Cookie Sync：随 Browser Control 插件一起装配。
+ *
+ * 服务只在本机 127.0.0.1:19387 监听，多个会话宿主同时装配时只有一个能绑上端口，
+ * 其余进程按 `owned_elsewhere` 跳过并继续每 15 秒检查一次接管机会。
+ */
+export function setupCookieSync(ctx: PluginContext, { dataDir, statusDir }: CookieSyncSetupOptions): void {
   // 插件每次加载都同步一次：Mica 升级后内嵌的扩展资源变新，磁盘上的副本自动跟上，
   // 扩展自己会比对 /health 里的指纹并重载，用户不需要重新「加载已解压的扩展程序」。
   let extension = syncExtension(dataDir);
   ctx.actions?.register('connection', async () => {
     extension = syncExtension(dataDir);
     return {
-      message: `Chrome 扩展 v${extension.version}（更新于 ${new Date(extension.updatedAt).toLocaleString()}）目录：${extension.dir}（chrome://extensions → 加载已解压的扩展程序）。在扩展弹窗里粘贴连接口令：${serviceToken(dataDir)}。服务地址：http://127.0.0.1:${PORT}。口令只填到本机扩展，不要发给网站。`,
+      message: `Chrome 扩展 v${extension.version}（更新于 ${new Date(extension.updatedAt).toLocaleString()}）目录：${extension.dir}（chrome://extensions → 加载已解压的扩展程序）。在扩展弹窗里粘贴连接口令：${serviceToken(dataDir)}。服务地址：http://127.0.0.1:${COOKIE_SYNC_PORT}。口令只填到本机扩展，不要发给网站。`,
     };
   });
 
@@ -112,11 +128,12 @@ export default function setup(ctx: PluginContext): void {
     starting = true;
     try {
       const started = await startCookieService({
-        port: PORT,
+        port: COOKIE_SYNC_PORT,
         token: serviceToken(dataDir),
         micaBrowserUrl: process.env.MICA_BROWSER_URL!,
         extensionInfo: () => extension,
-        onClientCount: (count) => updatePluginData(dataDir, { target: { text: count > 0 ? 'Chrome 已连接' : '等待 Chrome' } }),
+        onClientCount: (count) =>
+          updatePluginData(statusDir, { target: { text: count > 0 ? 'Chrome 已连接' : '等待 Chrome' } }),
         onObservation: (event) => {
           const issueKey = `sync:${event.direction}`;
           if (event.outcome === 'error') {
@@ -146,12 +163,12 @@ export default function setup(ctx: PluginContext): void {
         return { outcome: 'cancelled', code: 'disposed' };
       }
       service = started;
-      updatePluginData(dataDir, { target: { text: '等待 Chrome' } });
+      updatePluginData(statusDir, { target: { text: '等待 Chrome' } });
       ctx.health.clear('service:listener');
       return { outcome: 'waiting', code: 'listener_ready' };
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EADDRINUSE') {
-        updatePluginData(dataDir, { target: { text: '服务启动失败', tone: 'error' } });
+        updatePluginData(statusDir, { target: { text: '服务启动失败', tone: 'error' } });
         ctx.health.report({
           issueKey: 'service:listener',
           level: 'error',
@@ -169,6 +186,6 @@ export default function setup(ctx: PluginContext): void {
   ctx.onDispose(async () => {
     disposed = true;
     await service?.close();
-    if (service) updatePluginData(dataDir, { target: { text: '服务已停止' } });
+    if (service) updatePluginData(statusDir, { target: { text: '服务已停止' } });
   });
 }

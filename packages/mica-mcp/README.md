@@ -65,9 +65,9 @@ await micaMcp.init({ parallel: true, initTimeoutMs: 3000 });
 ```json
 {
   "mcpServers": {
-    "mica-browser": {
+    "my-server": {
       "type": "http",
-      "url": "http://127.0.0.1:${MICA_DESKTOP_PORT:-8787}/mcp/browser"
+      "url": "http://127.0.0.1:${MICA_DESKTOP_PORT:-8787}/plugin/<id>/mcp"
     }
   }
 }

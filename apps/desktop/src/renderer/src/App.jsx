@@ -5,7 +5,6 @@ import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, use
 import {
   IconBlocks,
   IconBrandVscode,
-  IconChartBar,
   IconFolder,
   IconFolders,
   IconGitBranch,
@@ -761,10 +760,9 @@ export default function App({ takeInitialPreview } = {}) {
   const [sidebarWidth, setSidebarWidth] = useState(savedSidebarWidth)
   const [resizingSidebar, setResizingSidebar] = useState(false)
   const sidebarWidthRef = useRef(sidebarWidth)
-  // 编辑器与统计页都是整窗的一层：进去时把会话列表让出去（编辑器自带文件树那一栏，
-  // 统计页要的是整页的图表），回对话时按用户原来那份折叠偏好复原。这只是视图派生的临时
-  // 隐藏，不写进 layout——否则在这些页面里切一下视图就把用户的侧栏偏好改了。
-  const viewOwnsWindow = view === 'files' || view === 'stats'
+  // 统计页是整窗的一层。编辑器从顶栏打开时改为覆盖页面的独立弹窗，底下的对话和侧栏
+  // 仍保留在原位，关闭编辑器即可回到刚才的上下文。
+  const viewOwnsWindow = view === 'stats'
   const sidebarHidden = sidebarCollapsed || viewOwnsWindow
   // 移动端的会话抽屉同理：进了这两页就收起，不再盖在上面；页面里也没有展开它的入口。
   const drawerOpen = sessionsOpen && !viewOwnsWindow
@@ -3162,19 +3160,6 @@ export default function App({ takeInitialPreview } = {}) {
               </ArcoAction>
               <ArcoAction
                 type="button"
-                aria-pressed={view === 'stats'}
-                title="查看使用统计"
-                className="flex h-7 w-full items-center gap-2 px-2.5 mica-arco-row text-left text-[13px] font-medium transition-colors"
-                onClick={() => {
-                  closeMobileDrawer()
-                  setView('stats')
-                }}
-              >
-                <IconChartBar size={14} className="shrink-0 opacity-75" />
-                <span>Stats</span>
-              </ArcoAction>
-              <ArcoAction
-                type="button"
                 title="打开 Mica 设置"
                 className="flex h-7 w-full items-center gap-2 px-2.5 mica-arco-row text-left text-[13px] font-medium transition-colors"
                 onClick={() => {
@@ -3480,29 +3465,6 @@ export default function App({ takeInitialPreview } = {}) {
                 <StatsView visible={view === 'stats'} />
               </Suspense>
             )}
-            {filesMounted && (
-              <Suspense fallback={null}>
-                <FilesView
-                  ref={attachFilesRef}
-                  /* 评审一条 PR 时编辑器停在那个仓库上：它只是页面目录，会话 cwd 不变。 */
-                  root={reviewTarget?.cwd || activeCwd || null}
-                  contextKey={activeId}
-                  visible={view === 'files'}
-                  askText={askText}
-                  recentCwds={recentCwds}
-                  /* 打开一条 PR：编辑器直接落在 `head 相对 base` 的对比上（只读提交）。 */
-                  compare={reviewTarget}
-                  /* 两格选择框在评审时改的是这份对比本身；当前分支选回「工作区」＝评审结束。 */
-                  onCompareBaseChange={changeReviewBase}
-                  onCompareHeadChange={changeReviewHead}
-                  /* 编辑器里的分支切换只刷新会话顶栏的 Git 状态，不改会话目录。 */
-                  onGitChanged={() =>
-                    refreshGit({ cwd: terminalCwd(activeRef.current), quiet: true })
-                  }
-                  onCornerResizeStart={null}
-                />
-              </Suspense>
-            )}
             {/* 最近用过的会话各挂一个实例，只有当前这个可见：切走再切回来不重新加载，
                 思考内容 / 回合日志 / TODO 这些只活在事件流里的状态因此不会丢（见 chat-cache.js）。 */}
             {(!pluginPage ? cachedChats : []).map((node) => (
@@ -3689,8 +3651,48 @@ export default function App({ takeInitialPreview } = {}) {
           )}
         </main>
       </div>
+      {filesMounted && (
+        <section
+          className={`fixed inset-0 z-50 flex flex-col overflow-hidden bg-canvas text-fg-strong ${
+            view === 'files' ? '' : 'hidden'
+          }`}
+          role="dialog"
+          aria-modal="true"
+          aria-label="编辑器"
+        >
+          <header className="safe-top drag-region flex h-8 shrink-0 items-center border-b border-line bg-panel px-3 text-xs font-medium text-nav-fg">
+            <span className="min-w-0 truncate">编辑器</span>
+            <ArcoAction
+              type="button"
+              className="no-drag ml-auto flex h-6 items-center gap-1 px-1.5"
+              title="返回对话"
+              aria-label="关闭编辑器"
+              onClick={() => setView('chat')}
+            >
+              <IconX size={13} />
+              <span>关闭</span>
+            </ArcoAction>
+          </header>
+          <Suspense fallback={null}>
+            <FilesView
+              ref={attachFilesRef}
+              /* 评审一条 PR 时编辑器停在那个仓库上：它只是页面目录，会话 cwd 不变。 */
+              root={reviewTarget?.cwd || activeCwd || null}
+              contextKey={activeId}
+              visible={view === 'files'}
+              askText={askText}
+              recentCwds={recentCwds}
+              compare={reviewTarget}
+              onCompareBaseChange={changeReviewBase}
+              onCompareHeadChange={changeReviewHead}
+              onGitChanged={() => refreshGit({ cwd: terminalCwd(activeRef.current), quiet: true })}
+              onCornerResizeStart={null}
+            />
+          </Suspense>
+        </section>
+      )}
       {/* 编辑器与统计页里侧栏由视图让出，这枚开关此刻没有可切换的东西——留着只会点了没反应。 */}
-      {!isMobile && !shareView && !viewOwnsWindow && (
+      {!isMobile && !shareView && !viewOwnsWindow && view !== 'files' && (
         <ArcoAction
           type="button"
           iconOnly
@@ -3782,6 +3784,10 @@ export default function App({ takeInitialPreview } = {}) {
                 onClose={closeConfigPage}
                 onNewSession={launchPluginFromConfig}
                 onOpenPluginPage={openPluginPageById}
+                onOpenStats={() => {
+                  closeConfigPage()
+                  setView('stats')
+                }}
               />
             </Suspense>
           </div>

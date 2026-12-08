@@ -221,7 +221,7 @@ export function McpServerCard({
               <SettingRow
                 label="地址"
                 htmlFor={`mcp-url-${index}`}
-                hint="MCP 端点，例如 http://127.0.0.1:8787/mcp/browser。"
+                hint="MCP 端点，例如 http://127.0.0.1:8787/plugin/<id>/mcp。"
                 error={errorFor('url')}
               >
                 <Input

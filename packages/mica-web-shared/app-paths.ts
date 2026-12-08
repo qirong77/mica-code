@@ -14,8 +14,6 @@
  *   窗口由主进程创建，状态与动作走页面日志桥，见 `browser-chrome.ts`）
  * - `/remote/control/*` —— 受控浏览器（主进程的窗口服务挂在 Unix socket 上，由运行时转发，
  *   见 apps/desktop/src/host/browser-control-proxy.js）
- * - `/mcp/browser`、`/mcp/terminal` —— 两个受控能力给 agent 的 MCP 端点（单 tool，见
- *   apps/desktop/src/host/control-mcp.js）
  * - `/plugin/<id>/mcp` —— 随包插件独立 MCP（命名 helpers 在 mica-plugin/PluginMcp.ts）
  * - `/api/*` —— 运行时能力（invoke / events / env / image）
  *

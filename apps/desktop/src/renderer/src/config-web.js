@@ -37,9 +37,6 @@ export function createDesktopConfigWebClient() {
     // 系统的文件夹选择器（设置项要挑目录时用）：面板由主进程开，取消不是错误。
     pickDirectory: (options) => invoke('pickDirectory', options ?? {}),
 
-    readBrowserControlDetails: () => invoke('readBrowserControlDetails'),
-    readTerminalControlDetails: () => invoke('readTerminalControlDetails'),
-
     readPerformanceDetails: (options) => invoke('readPerformanceDetails', options),
     clearPerformanceLogs: () => invoke('clearPerformanceLogs'),
     // 渲染层堆快照：由主进程对目标窗口的 webContents 拍，落在日志目录。

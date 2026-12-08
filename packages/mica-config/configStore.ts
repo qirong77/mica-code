@@ -9,6 +9,7 @@ import {
   fallbackSessionServiceToLocalForThisRun,
   type SessionServiceLocalFallback,
 } from './sessionServiceConfig.js';
+import { readLocalSetting, writeLocalSetting } from './localSettings.js';
 
 export class ConfigNotLoadedError extends Error {
   constructor() {
@@ -26,6 +27,10 @@ export class ConfigConflictError extends Error {
 
 const CONFIG_KEY = 'config';
 const PROMPT_KEY = 'prompt-controls';
+// Role files are machine-local.  Keep the selected default role out of the
+// account-level config document as well; a role name can point at a file that
+// only exists on this machine.
+const DEFAULT_ROLE_KEY = 'default-role';
 const configAtom = atom<IMicaConfig | undefined>(undefined);
 let configState: { document: PersistedMicaConfig; baseline: { revision: number } } | undefined;
 let promptState: { document: PromptControls; revision: number } | undefined;
@@ -62,7 +67,11 @@ function promptEntry(): NonNullable<typeof promptState> {
 async function fetchDocuments(editAtStart: number): Promise<IMicaConfig> {
   const [stored, controls] = await Promise.all([getSetting(CONFIG_KEY), getSetting(PROMPT_KEY)]);
   const prompt = controls ? normalizePromptControls(controls.value) : { version: 1 as const, disabledPlugins: [], sections: {} };
-  const document = stored ? parseConfigDocument(stored.value) : structuredClone(defaultConfig) as PersistedMicaConfig;
+  const remoteDocument = stored ? parseConfigDocument(stored.value) : structuredClone(defaultConfig) as PersistedMicaConfig;
+  const document = {
+    ...remoteDocument,
+    ...readDefaultRoleDocument(),
+  };
   // A synchronous edit during reload still belongs to its old revision. Do not
   // publish over it or let its queued PUT borrow the newly fetched revision.
   if (editSequence === editAtStart) {
@@ -78,7 +87,25 @@ function parseConfigDocument(value: unknown): PersistedMicaConfig {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid settings://config document: expected an object');
   // Accept an empty provider catalog, but never fall back to defaults for a present document.
   const document = structuredClone(value) as PersistedMicaConfig;
+  // Older cloud documents may still contain this field. Ignore it rather than
+  // making the old cloud value look like a synchronized local preference.
+  delete document.defaultRole;
   return stripRuntimeFields(document, false);
+}
+
+function readDefaultRoleDocument(): Pick<PersistedMicaConfig, 'defaultRole'> {
+  const stored = readLocalSetting(DEFAULT_ROLE_KEY);
+  return typeof stored?.value === 'string' && stored.value.trim()
+    ? { defaultRole: stored.value.trim() }
+    : {};
+}
+
+function splitCloudDocument(document: PersistedMicaConfig): PersistedMicaConfig {
+  const localRole = document.defaultRole?.trim();
+  if (localRole) writeLocalSetting(DEFAULT_ROLE_KEY, localRole);
+  const cloudDocument = structuredClone(document);
+  delete cloudDocument.defaultRole;
+  return cloudDocument;
 }
 
 export function isConfigLoaded(): boolean { return configState !== undefined; }
@@ -142,7 +169,25 @@ export function replaceRuntimeConfig(next: IMicaConfig): IMicaConfig {
 }
 
 export function configRevision(): number { return configEntry().baseline.revision; }
-export function configDocument(): PersistedMicaConfig { return structuredClone(configEntry().document); }
+export function configDocument(): PersistedMicaConfig {
+  const document = structuredClone(configEntry().document);
+  delete document.defaultRole;
+  return document;
+}
+
+export function readDefaultRole(): string {
+  return readDefaultRoleDocument().defaultRole || 'default';
+}
+
+export function saveDefaultRole(name: string): void {
+  const normalized = name.trim();
+  if (!normalized) throw new Error('Default role must not be empty');
+  writeLocalSetting(DEFAULT_ROLE_KEY, normalized);
+  if (configState) {
+    configAtom.set({ ...readConfig(), defaultRole: normalized });
+    configState = { ...configState, document: { ...configState.document, defaultRole: normalized } };
+  }
+}
 
 export function updateConfig(updater: (current: IMicaConfig) => IMicaConfig): IMicaConfig {
   const previous = configEntry();
@@ -172,7 +217,7 @@ export function updateConfig(updater: (current: IMicaConfig) => IMicaConfig): IM
 
 async function writeConfig(document: PersistedMicaConfig, baseline: Batch['baseline'], expectedRevision: number): Promise<void> {
   try {
-    const stored = await putSetting(CONFIG_KEY, document, expectedRevision);
+    const stored = await putSetting(CONFIG_KEY, splitCloudDocument(document), expectedRevision);
     baseline.revision = stored.revision;
   } catch (error) {
     if (error instanceof SettingsServiceError && error.status === 409 && error.code === 'revision_conflict') {
@@ -186,6 +231,8 @@ export async function saveConfigDocument(doc: PersistedMicaConfig): Promise<void
   const current = configEntry();
   const expectedRevision = current.baseline.revision;
   const document = structuredClone(stripRuntimeFields(doc, 'provider' in doc && 'contextWindowSize' in doc));
+  // Save the Roles-page selection locally, while the Config page document
+  // remains the only configuration document eligible for cloud sync.
   pending = undefined;
   await serialize(async () => {
     const baseline = { revision: expectedRevision };

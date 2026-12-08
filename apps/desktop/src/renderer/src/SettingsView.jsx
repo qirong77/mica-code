@@ -23,7 +23,8 @@ export function SettingsView({
   capabilityTarget,
   onClose,
   onNewSession,
-  onOpenPluginPage
+  onOpenPluginPage,
+  onOpenStats
 }) {
   const targetId = capabilityTarget?.id
   const targetSessionId = capabilityTarget?.sessionId
@@ -64,6 +65,7 @@ export function SettingsView({
         closeLabel="返回对话"
         onNewSession={onNewSession}
         onOpenPluginPage={onOpenPluginPage}
+        onOpenStats={onOpenStats}
       />
     </section>
   )

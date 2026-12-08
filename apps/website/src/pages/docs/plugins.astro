@@ -164,13 +164,24 @@ const pluginTree = `~/.mica/plugins/
           </td>
         </tr>
         <tr>
-          <td>让 Mica 的浏览器直接是登录态</td>
+          <td>让模型用 Mica 自己的浏览器</td>
           <td>
-            <code>browser-cookie-sync</code>
+            <code>browser-control</code>
           </td>
           <td>
-            安装 Chrome 扩展后，通过本机服务自动双向同步 cookie；首次连接及离线重连才全量补漏，
-            不需要全磁盘访问、钥匙串授权或手动同步按钮。
+            模型通过 <code>browser_control</code> 驱动受控浏览器，系统提示词会要求网页任务优先用它而不是
+            外部 Chrome 工具。随插件附带 Chrome cookie 双向同步：安装扩展后自动同步登录态，不需要全磁盘
+            访问或钥匙串授权。
+          </td>
+        </tr>
+        <tr>
+          <td>让模型使用真实交互终端</td>
+          <td>
+            <code>terminal-control</code>
+          </td>
+          <td>
+            模型通过 <code>terminal_control</code> 读写真实 PTY，适合 TUI、REPL、SSH 登录和需要保持会话状态的命令；
+            一次性命令仍走 <code>run_shell</code>。
           </td>
         </tr>
         <tr>

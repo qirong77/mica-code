@@ -7,7 +7,7 @@
 用户自己安装的插件放在 `$MICA_HOME/plugins/<id>/`，格式与这里完全一致（入口换成 `.js` / `.mjs`）。没有
 `plugin.json` 的目录、散落成单个 `.js` / `.mjs` 的文件都不会被当成插件。
 
-`browser-cookie-sync` 通过随包 Chrome 扩展与本机口令服务自动双向同步 cookie，不读取 Chrome 数据库；安装说明与安全边界见 [Browser Cookie Sync](browser-cookie-sync/README.md)。
+[Browser Control](browser-control/README.md) 给模型一个 `browser_control` 工具，驱动 Mica 桌面端里的真实受控浏览器，并注入「网页任务优先用它」的 prompt；[Terminal Control](terminal-control/README.md) 同样提供 `terminal_control`，用于交互式终端、TUI 与 REPL。两者都不在配置页占独立侧栏页，服务地址与会话归属由桌面运行时注入。Browser Control 内合并了原 Browser Cookie Sync：通过随包 Chrome 扩展与本机口令服务自动双向同步 cookie，不读取 Chrome 数据库；安装说明与安全边界见 [cookie-sync/README.md](browser-control/cookie-sync/README.md)。
 
 **[mica-server](mica-server/README.md)** 有 `serverUrl` 与 `machineName` 两项设置，不配置或发送 token。填写服务地址和本机名称后会自动登记设备并确认名称可用。输入框的「运行电脑」从这份账号级机器清单读取，不使用 Connections 的本地地址簿；运行中的 Mica 通过 Session Service 反向领取请求，因此不需要运行地址或局域网直连。设备通过 `POST /v1/machines/register` 登记，名称由服务端保证唯一，重名时换个名称再试。设备登记不是认证，只适用于可信网络；不要把无鉴权服务暴露到公网。插件不复制、合并或同步会话快照；图片与上传附件只保存在执行电脑，服务端只存对话和引用占位。
 

@@ -1,8 +1,6 @@
 import { configWebActions as sharedActions } from '@packages/mica-config-ui/src/server/actions.ts'
 import { runPluginAction as runPluginActionProcess } from '@packages/mica-config-ui/src/server/pluginAction.ts'
 import { resolveMicaExecutable } from './mica-cli.js'
-import { readBrowserControlDetails as readBrowserControlDetailsFromHost } from './browser-control.js'
-import { readTerminalControlDetails as readTerminalControlDetailsFromHost } from './terminal-control.js'
 import {
   openSystemSettings,
   pickDirectoryNative,
@@ -40,9 +38,6 @@ export const configWebActions = {
       title: optionalText(input, 'title'),
       defaultPath: optionalText(input, 'defaultPath')
     }),
-
-  readBrowserControlDetails: () => readBrowserControlDetailsFromHost(),
-  readTerminalControlDetails: () => readTerminalControlDetailsFromHost(),
 
   readPerformanceDetails: (input) => readPerformanceSummaryAsync(input ?? {}),
   clearPerformanceLogs: () => clearLogs(),

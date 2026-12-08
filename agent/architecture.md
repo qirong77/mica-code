@@ -21,6 +21,7 @@
 | `mica-agent`                  | pi-ai 协议适配、统一消息/事件、共享工具循环、prompt；不依赖 UI、session、commands 或入口 |
 | `mica-runtime`                | runtime 协议、事件、状态、队列原语；不编排 turn loop                    |
 | `mica-tools`                  | 唯一工具 registry，接入内置工具、插件工具与 MCP                         |
+| `mica-control`                | 受控浏览器 / 终端共用的单工具门面：动作文档、HTTP 映射与图片结果        |
 | `mica-mcp`                    | MCP server 生命周期                                                     |
 | `mica-ui`                     | Ink 组件与状态 store；不调用 provider                                   |
 | `mica-session`                | 会话快照持久化与 turn lock                                              |

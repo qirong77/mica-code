@@ -11,8 +11,6 @@ export type ConfigWebSection =
   | 'skills'
   | 'capabilities'
   | 'plugins'
-  | 'browserControl'
-  | 'terminalControl'
   | 'performance';
 
 /**
@@ -921,105 +919,4 @@ export type ConfigWebRolesDetails = {
   root: string;
   defaultRole: string;
   roles: ConfigWebRole[];
-};
-
-export type ConfigWebBrowserControlEndpointParam = {
-  name: string;
-  in: string;
-  required: boolean;
-  description: string;
-};
-
-export type ConfigWebBrowserControlEndpoint = {
-  id: string;
-  method: string;
-  path: string;
-  summary: string;
-  params: ConfigWebBrowserControlEndpointParam[];
-  returns?: string;
-  example?: string;
-};
-
-export type ConfigWebBrowserControlBrowser = {
-  id: string;
-  owner: string | null;
-  label: string;
-  title: string;
-  url: string;
-  visible: boolean;
-  loading: boolean;
-  activeTabId: string | null;
-  tabs: Array<{ id: string; title: string; url: string; active: boolean }>;
-};
-
-/** 受控浏览器服务的完整视图：能力文档 + 当前窗口列表。只有桌面运行时提供。 */
-export type ConfigWebBrowserControlDetails = {
-  available: boolean;
-  serviceUrl: string | null;
-  /** agent 接入用的 MCP 端点（`/mcp/browser`），会话启动时写进 `--mcp-config`。 */
-  mcpUrl: string | null;
-  /** MCP 工具名（固定单工具 `control`）。 */
-  toolName: string;
-  version: number;
-  error: string | null;
-  browsers: ConfigWebBrowserControlBrowser[];
-  endpoints: ConfigWebBrowserControlEndpoint[];
-  /** 完整人读文档（markdown 源文）。 */
-  markdown: string;
-  /** 写给 agent 的技能文档源文。 */
-  /** 环境变量名：agent 用 `url` 拿地址、用 `owner` 认领归属。 */
-  envVars: { url: string; owner: string };
-};
-
-export type ConfigWebBrowserControlWindowInput = {
-  url?: string;
-  label?: string;
-  owner?: string;
-  show?: boolean;
-};
-
-export type ConfigWebBrowserControlWindowTarget = {
-  id: string;
-  focus?: boolean;
-};
-
-/**
- * 终端控制里的一个会话：真实 PTY + 登录 shell，窗口按需挂在应用后台。
- * 字段与 `apps/desktop/src/host/terminal-control-core.js` 的归一化结果一一对应。
- */
-export type ConfigWebTerminalControlSession = {
-  id: string;
-  owner: string | null;
-  label: string;
-  cwd: string;
-  shell: string;
-  cols: number;
-  rows: number;
-  createdAt: string | null;
-  updatedAt: string | null;
-  running: boolean;
-  exitCode: number | null;
-  signal: string | null;
-  windowVisible: boolean;
-  outputSeq: number;
-  truncated: boolean;
-};
-
-/** 终端控制服务的完整视图：能力文档 + 当前会话列表。只有桌面运行时提供。 */
-export type ConfigWebTerminalControlDetails = {
-  available: boolean;
-  serviceUrl: string | null;
-  /** agent 接入用的 MCP 端点（`/mcp/terminal`），会话启动时写进 `--mcp-config`。 */
-  mcpUrl: string | null;
-  /** MCP 工具名（固定单工具 `control`）。 */
-  toolName: string;
-  version: number;
-  error: string | null;
-  sessions: ConfigWebTerminalControlSession[];
-  /** 与受控浏览器共用同一份端点描述形状（两份服务从各自的端点目录生成文档）。 */
-  endpoints: ConfigWebBrowserControlEndpoint[];
-  /** 完整人读文档（markdown 源文）。 */
-  markdown: string;
-  /** 环境变量名：agent 用 `url` 拿地址、用 `owner` 认领归属。 */
-  envVars: { url: string; owner: string };
 };

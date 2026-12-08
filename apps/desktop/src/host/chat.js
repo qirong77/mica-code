@@ -72,10 +72,9 @@ import { notifySessionListChanged } from './stats'
 import { browserOwnerEnv } from './browser-control'
 import { terminalOwnerEnv } from './terminal-control'
 import {
-  CONTROL_ORIGIN_ENV,
-  availableControlKinds,
-  writeControlMcpConfig
-} from './control-mcp-config'
+  DESKTOP_ORIGIN_ENV,
+  writeSessionMcpConfig
+} from './session-mcp-config'
 import { buildPluginMcpServers } from './plugin-mcp-config.js'
 import { localSessionStore, localSessionOwner, changeLocalSession } from './local-session.js'
 
@@ -1134,15 +1133,13 @@ function spawnChatHost(id, sender, payload) {
 
   // 这个进程是谁：绑定会话后就是会话 id，草稿态用页签 id。
   const owner = sessionId || id
-  // 受控能力与插件 MCP 共用接入配置，owner 只写进受控能力的请求头。端口和可用能力都是
-  // 运行时的状态，所以只能在这一刻生成（`--mcp-config` 与用户配置合并）。
-  const mcpConfigPath = writeControlMcpConfig({
+  // 独立插件 MCP 按会话生成接入配置；端口是运行时的状态，所以只能在这一刻生成
+  // （`--mcp-config` 与用户配置合并）。所有者仍用来区分同机不同会话的文件。
+  const mcpConfigPath = writeSessionMcpConfig({
     homeDir: resolveMicaHome(),
-    origin: process.env[CONTROL_ORIGIN_ENV] || '',
     owner,
-    kinds: availableControlKinds(),
     extraServers: buildPluginMcpServers({
-      origin: process.env[CONTROL_ORIGIN_ENV] || '',
+      origin: process.env[DESKTOP_ORIGIN_ENV] || '',
       role
     }),
     separator: process.platform === 'win32' ? '\\' : '/'

@@ -1,0 +1,15 @@
+{
+  "id": "terminal-control",
+  "name": "Terminal Control",
+  "icon": "terminal",
+  "version": "1.0.0",
+  "description": "给模型一个 terminal_control 工具，读写 Mica 桌面端内置的真实 PTY；交互式终端、TUI 与 REPL 优先走它。",
+  "author": "Mica Code",
+  "main": "index.ts",
+  "assets": ["README.md"],
+  "priority": 56,
+  "required": false,
+  "mica": { "apiVersion": 1 },
+  "requires": ["prompt", "tools"]
+}
+

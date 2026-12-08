@@ -130,7 +130,7 @@ export function deleteSkill(name: string): ConfigWebSkillsDetails {
 export function getRolesDetails(): ConfigWebRolesDetails {
   return {
     root: micaAgent.roles.directory(),
-    defaultRole: isConfigLoaded() ? micaConfig.document().defaultRole?.trim() || 'default' : 'default',
+    defaultRole: isConfigLoaded() ? micaConfig.readDefaultRole() : 'default',
     roles: micaAgent.roles.list().map((role) => ({
       name: role.name,
       content: role.prompt,
@@ -144,7 +144,7 @@ export async function writeDefaultRole(name: string): Promise<ConfigWebRolesDeta
   const normalized = name.trim().replace(/\.md$/i, '');
   const role = micaAgent.roles.get(normalized);
   if (!role) throw new Error(`Role not found: ${name}`);
-  await saveConfigWebDocument({ ...micaConfig.document(), defaultRole: role.name });
+  micaConfig.saveDefaultRole(role.name);
   return getRolesDetails();
 }
 

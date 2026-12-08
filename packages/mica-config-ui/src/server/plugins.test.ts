@@ -204,14 +204,14 @@ describe('getPluginsDetails', () => {
       JSON.stringify({
         host: 'tui',
         plugins: [
-          { id: 'browser-cookie-sync', status: 'skipped', error: '缺少宿主能力：desktop' },
+          { id: 'browser-control', status: 'skipped', error: '缺少宿主能力：desktop' },
           { id: 'todo', status: 'loaded' },
         ],
       }),
     );
 
     const details = getPluginsDetails();
-    const skipped = details.plugins.find((plugin) => plugin.id === 'browser-cookie-sync');
+    const skipped = details.plugins.find((plugin) => plugin.id === 'browser-control');
     expect(skipped).toMatchObject({
       state: 'enabled',
       loadStatus: 'skipped',

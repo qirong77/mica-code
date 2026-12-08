@@ -5,13 +5,11 @@ import { Sidebar, type ConfigWebAppSection } from './layout/Sidebar.js';
 import { CapabilitiesPage } from './pages/CapabilitiesPage.js';
 import { AppearancePage } from './pages/AppearancePage.js';
 import { ConfigPage } from './pages/ConfigPage.js';
-import { BrowserControlPage } from './pages/BrowserControlPage.js';
 import { McpPage } from './pages/McpPage.js';
 import { PluginsPage } from './pages/PluginsPage.js';
 import { RolesPage } from './pages/RolesPage.js';
 import { SessionsPage } from './pages/SessionsPage.js';
 import { SkillsPage } from './pages/SkillsPage.js';
-import { TerminalControlPage } from './pages/TerminalControlPage.js';
 import { PerformancePage } from './pages/PerformancePage.js';
 import { connectHeartbeat } from './api.js';
 import type { ConfigWebCapabilitiesRuntime, ConfigWebPluginNewSession } from '../src/shared/types.js';
@@ -42,6 +40,8 @@ export type ConfigWebAppProps = {
    * 浏览器宿主不传，插件详情里因此不出现那个按钮。
    */
   onOpenPluginPage?(pluginId: string): boolean | void | Promise<boolean | void>;
+  /** 打开桌面宿主的统计页；浏览器配置页不传。 */
+  onOpenStats?(): void;
 };
 
 export function App({
@@ -53,6 +53,7 @@ export function App({
   closeLabel,
   onNewSession,
   onOpenPluginPage,
+  onOpenStats,
 }: ConfigWebAppProps = {}) {
   const [section, setSection] = useState<ConfigWebAppSection>(() => initialSection ?? readInitialSection());
   // 当前打开的插件详情：宿主（插件菜单）或地址栏（浏览器深链）指定，插件页只负责呈现。
@@ -89,12 +90,11 @@ export function App({
             onChange={(next) => void changeSection(next)}
             onClose={onClose}
             closeLabel={closeLabel}
+            onOpenStats={onOpenStats}
           />
           <div className="content-shell">
             {section === 'config' ? <ConfigPage /> : null}
             {section === 'appearance' ? <AppearancePage /> : null}
-            {section === 'browserControl' ? <BrowserControlPage /> : null}
-            {section === 'terminalControl' ? <TerminalControlPage /> : null}
             {section === 'performance' ? <PerformancePage /> : null}
             {section === 'sessions' ? <SessionsPage /> : null}
             {section === 'roles' ? <RolesPage /> : null}
@@ -140,17 +140,12 @@ function writeUrl({ section, plugin }: { section: ConfigWebAppSection; plugin: s
   window.history.replaceState(null, '', url);
 }
 
-/**
- * 深链里的 section 必须真的存在，否则退回 Config（Browser Control 的入口各处都在，
- * 拿不到服务时页面自己说明未开启）。
- */
+/** 深链里的 section 必须真的存在，否则退回 Config。 */
 function isSectionAvailable(candidate: string | null): boolean {
   if (!candidate) return false;
   const known: ConfigWebAppSection[] = [
     'config',
     'appearance',
-    'browserControl',
-    'terminalControl',
     'performance',
     'sessions',
     'roles',

@@ -1,6 +1,6 @@
 /**
  * 终端控制的端点目录与文档。**唯一事实来源**：服务路由由它编译，`/terminal/capabilities`、
- * `/terminal/docs`、设置页与 MCP server 暴露给 agent 的操作清单都从它生成，
+ * `/terminal/docs` 与 `terminal-control` 插件暴露给模型的动作清单都从它生成，
  * 不会出现「文档写了但路由没实现」的漂移。
  */
 
@@ -238,7 +238,7 @@ const RAW_ENDPOINTS = [
   }
 ]
 
-/** 路径参数（`:id`）由 `withPathParams` 补齐，MCP 门面才能把会话 id 填进 path。 */
+/** 路径参数（`:id`）由 `withPathParams` 补齐，工具门面才能把会话 id 填进 path。 */
 export const TERMINAL_ENDPOINTS = withPathParams(RAW_ENDPOINTS, () => '终端会话 id')
 
 const byId = new Map(TERMINAL_ENDPOINTS.map((endpoint) => [endpoint.id, endpoint]))
@@ -261,7 +261,7 @@ function paramLabel(param) {
 }
 
 /**
- * 给 agent 的短提示：MCP tool 返回的 doc 列表里带这段，比让模型翻整份 markdown 更省上下文。
+ * 给 agent 的短提示：`terminal_control` 返回的动作清单里带这段，比让模型翻整份 markdown 更省上下文。
  * 详细文档仍然由 `buildDocsMarkdown` 生成（`/docs` 与设置页用）。
  */
 export const TERMINAL_GUIDE = [

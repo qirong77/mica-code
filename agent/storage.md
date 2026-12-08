@@ -11,7 +11,7 @@ mica-server 只有 `serverUrl` 与 `machineName`，不配置 token。设备登�
 
 ## 配置
 
-- **没有应用配置 JSON 文件**：配置与提示词控制是 `config` / `prompt-controls` 两个文档，各有 revision。云模式通过 `GET/PUT /v1/settings/:key` 读写 `app_settings`；本地落在 `$MICA_HOME/settings.sqlite3` 的 `settings` 表。客户端启动时 `loadConfig()` 装载一次，之后读内存快照，写回串行排队、CAS 冲突显式报错。配置页展示的位置是 `settings://config`。
+- **没有应用配置 JSON 文件**：配置与提示词控制是 `config` / `prompt-controls` 两个文档，各有 revision。云模式通过 `GET/PUT /v1/settings/:key` 读写 `app_settings`；本地落在 `$MICA_HOME/settings.sqlite3` 的 `settings` 表。客户端启动时 `loadConfig()` 装载一次，之后读内存快照，写回串行排队、CAS 冲突显式报错。配置页展示的位置是 `settings://config`。Roles 页选择的新会话默认 Role 单独落在本机 `settings.sqlite3` 的 `default-role`，不写入云端 `config` 文档；Role / Skills 正文也始终是本机文件。
 - `MICA_HOME` 覆盖全部用户路径，默认 `~/.mica`；品牌目录经 `brand.ts` 解析。
 - 提示词控制文档（version 1）：`disabledPlugins` 关闭整插件注入，`sections[id]` 保存可选 `enabled` / `content`，插件段键为 `plugin:<pluginId>/<sectionId>`，基础段键为 role / project-instructions / skills / context；可选的 `order` 是用户拖拽出来的段落顺序，只装可编辑段落（写 `system` 直接报错）。缺省即无覆盖，损坏内容显式报错，写入先整份校验；每段最多 200000 字符、整份最多 1 MiB。固定 system 不接受覆盖。它不进入会话快照，不随 resume/fork 复制。
 - `PersistedMicaConfig` 只存静态字段；运行时用 `stripRuntimeFields` 去除 provider/model/effort/contextWindowSize。新会话默认值唯一来自配置文档的 `defaultModel: { provider, model, effort? }`；未配置取第一个启用 provider 的第一个模型，`providers[].disabled: true` 的服务商保留在配置里但不参与模型选择或请求；未填 effort 用模型默认档位；`providers[].models` 是纯手填数据，没有任何运行时拉取或缓存。`micaConfig.resetSessionModelDefaults()` 从当前文档重算默认值，TUI `/new`、`/clear` 同样调用；恢复会话与显式选择保留自己的值。`storage.json` 不再读写目录模型偏好。

@@ -5,7 +5,7 @@
  *
  *     {
  *       "sequential-thinking": { "command": "npx", "args": ["-y", "…"] },
- *       "browser": { "url": "http://127.0.0.1:${MICA_DESKTOP_PORT}/mcp/browser" }
+ *       "my-server": { "url": "http://127.0.0.1:${MICA_DESKTOP_PORT}/plugin/<id>/mcp" }
  *     }
  *
  * 协议只有两种、字段是固定的几个，所以这一页把它摊成一列卡片：一张卡片一个 server。这份
