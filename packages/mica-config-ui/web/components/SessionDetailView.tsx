@@ -84,7 +84,6 @@ export function SessionDetailView({
     if (tab !== 'raw') lastViewRef.current = tab;
   }, [tab]);
   const running = header?.turnState === 'running';
-  const hasHeader = header !== null;
 
   function requestTurnTimings() {
     if (timingsRequestRef.current?.sessionId === sessionId) {
@@ -104,7 +103,7 @@ export function SessionDetailView({
   // The header is deliberately light. Warm the heavier observation views after
   // first paint so clicking their tabs does not start a cold cloud round trip.
   useEffect(() => {
-    if (!hasHeader || turnTimings !== undefined) return;
+    if (turnTimings !== undefined) return;
     let cancelled = false;
     const timer = window.setTimeout(() => {
       setTimingsLoading(true);
@@ -116,21 +115,21 @@ export function SessionDetailView({
         .finally(() => {
           if (!cancelled) setTimingsLoading(false);
         });
-    }, 200);
+    }, 100);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [hasHeader, sessionId, turnTimings]);
+  }, [sessionId, turnTimings]);
 
   useEffect(() => {
-    if (!hasHeader || contextPreloadedRef.current === sessionId) return;
+    if (contextPreloadedRef.current === sessionId) return;
     contextPreloadedRef.current = sessionId;
     const timer = window.setTimeout(() => {
       void readSessionContextAnalysis(sessionId).catch(() => undefined);
-    }, 600);
+    }, 100);
     return () => window.clearTimeout(timer);
-  }, [hasHeader, sessionId]);
+  }, [sessionId]);
 
   useEffect(() => {
     if (tab !== 'timing' || turnTimings !== undefined || timingsLoading) return;
