@@ -75,9 +75,6 @@ export type CloudSessionBundle = {
 const INLINE_MAX_BYTES = 64 * 1024;
 const CODEC_VERSION = 1;
 const epoch = '1970-01-01T00:00:00.000Z';
-/** 图片字节只留在本机；云端历史用这个标记保证只有图片的消息不会整条消失。 */
-const LOCAL_IMAGE_MARKER = '[图片仅保留在本机]';
-
 /** Provider parts are the sole transcript; only UI-specific notices and display overrides are written separately. */
 export async function encodeCloudSession(
   session: PersistedSession,
@@ -371,16 +368,9 @@ export async function decodeCloudSession(
               ? metadata.localPath
               : undefined;
           const local = localImageBytes(localPath, string(part.mimeType));
-          parts.push({
-            type: 'text',
-            text:
-              localPath
-                ? local
-                  ? `[图片](${localPath})`
-                  : LOCAL_IMAGE_MARKER
-                : '[Image]',
-            fields: {},
-          });
+          if (localPath && local) {
+            parts.push({ type: 'text', text: `[图片](${localPath})`, fields: {} });
+          }
           continue;
         }
         if (type !== 'text' && type !== 'display_text') continue;
@@ -734,8 +724,8 @@ async function decodePart(part: RecordValue, get: Get): Promise<DecodedPart | un
   if (type === 'image') {
     if (bytes && mimeType)
       return { type, text: '', fields, image: { type: 'image', mimeType, data: Buffer.from(bytes).toString('base64') } };
-    // 图片字节只保留在本机；还一条文本标记，否则只有图片的用户消息会整条消失。
-    if (fields.localOnly === true) return { type: 'text', text: LOCAL_IMAGE_MARKER, fields: {} };
+    // 图片字节只保留在本机；本机文件不可用时不向用户显示占位提示。
+    if (fields.localOnly === true) return;
     return;
   }
   const text = inline ?? Buffer.from(bytes!).toString('utf8');

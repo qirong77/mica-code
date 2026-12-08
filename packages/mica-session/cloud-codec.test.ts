@@ -226,16 +226,13 @@ describe('cloud session codec', () => {
       {
         role: 'user',
         timestamp: 1000,
-        content: [
-          { type: 'text', text: 'question' },
-          { type: 'text', text: '[图片仅保留在本机]' },
-        ],
+        content: [{ type: 'text', text: 'question' }],
       },
       messages[2],
       messages[3],
     ]);
     expect(restored.snapshot.conversationMessages).toEqual([
-      { role: 'user', content: 'question[图片仅保留在本机]', displayContent: 'visible question', sentAt: 990 },
+      { role: 'user', content: 'question', displayContent: 'visible question', sentAt: 990 },
       ...source.snapshot.conversationMessages.slice(1),
     ]);
     for (const field of ['lastUsage', 'usageHistory', 'pluginState', 'pluginSessionSettings', 'turnTimings'] as const) {
@@ -244,7 +241,7 @@ describe('cloud session codec', () => {
     expect(restored.snapshot.systemPrompt).toBe(source.snapshot.systemPrompt);
   });
 
-  it('keeps image bytes local: one placeholder part, no object, and the message survives', async () => {
+  it('keeps image bytes local: one placeholder part, no object, and does not show a notice', async () => {
     const { put, get } = objects();
     const messages: Message[] = [
       { role: 'user', timestamp: 1000, content: [image] },
@@ -261,13 +258,10 @@ describe('cloud session codec', () => {
         compressible: true,
       },
     ]);
-    // 只有一张图的消息也必须在历史里留一条至少含文本 part 的行，否则整条用户消息会被丢掉。
+    // 只有一张图且本机文件不可用时不显示任何占位提示。
     const restored = await decodeCloudSession(serviceDetail(bundle), get);
-    expect(restored.snapshot.messages).toHaveLength(2);
-    expect(restored.snapshot.messages[0]).toMatchObject({
-      role: 'user',
-      content: [{ type: 'text', text: '[图片仅保留在本机]' }],
-    });
+    expect(restored.snapshot.messages).toHaveLength(1);
+    expect(restored.snapshot.messages[0]).toMatchObject({ role: 'assistant' });
   });
 
   it('restores a migrated local-only image from the guarded Mica images directory', async () => {
@@ -316,10 +310,7 @@ describe('cloud session codec', () => {
       const rejected = await decodeCloudSession(serviceDetail(bundle), async () => {
         throw new Error('migrated image must not read an object');
       });
-      expect(rejected.snapshot.messages[0]).toMatchObject({
-        role: 'user',
-        content: [{ type: 'text', text: '[图片仅保留在本机]' }],
-      });
+      expect(rejected.snapshot.messages).toEqual([]);
     } finally {
       if (previousHome === undefined) delete process.env.MICA_HOME;
       else process.env.MICA_HOME = previousHome;
@@ -369,7 +360,10 @@ describe('cloud session codec', () => {
     const getSpy = vi.fn(get);
     const restored = await decodeCloudSession(serviceDetail(bundle), getSpy, { historyOnly: true });
     expect(restored.snapshot.messages).toEqual([]);
-    expect(restored.snapshot.conversationMessages).toEqual(source.snapshot.conversationMessages);
+    expect(restored.snapshot.conversationMessages).toEqual([
+      { role: 'user', content: 'question', sentAt: 990 },
+      { role: 'assistant', content: 'answer', finishedAt: 1112 },
+    ]);
     expect(getSpy).not.toHaveBeenCalled();
   });
 
@@ -420,15 +414,12 @@ describe('cloud session codec', () => {
       {
         role: 'user',
         timestamp: 1000,
-        content: [
-          { type: 'text', text: 'keep user' },
-          { type: 'text', text: '[图片仅保留在本机]' },
-        ],
+        content: [{ type: 'text', text: 'keep user' }],
       },
       assistant([{ type: 'text', text: 'keep answer' }]),
     ]);
     expect(restored.snapshot.conversationMessages).toEqual([
-      { role: 'user', content: 'keep user[图片仅保留在本机]', sentAt: 1000 },
+      { role: 'user', content: 'keep user', sentAt: 1000 },
       { role: 'assistant', content: 'keep answer', finishedAt: 1112 },
     ]);
     expect(restored.snapshot.usageHistory).toEqual([receipt]);
@@ -473,7 +464,6 @@ describe('cloud session codec', () => {
           committed: false,
           input: [
             { type: 'text', text: 'not model history' },
-            { type: 'text', text: '[图片仅保留在本机]' },
           ],
         },
         messages: [],
