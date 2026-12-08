@@ -34,7 +34,7 @@ mica-server 只有 `serverUrl` 与 `machineName`，不配置 token。设备登�
 
 ## 会话字段
 
-- 模型历史固定为 `messageFormat: 'pi-ai-v1'` 与 pi-ai `Message[]`，不按 wire 协议存两份结构。格式标记与拒绝提示由 `packages/mica-common/messageFormat.ts` 提供；旧 OpenAI 原生历史不读取或转换。新增字段要定义版本、默认值与校验规则。
+- 模型历史固定为 `messageFormat: 'pi-ai-v1'` 与 pi-ai `Message[]`，不按 wire 协议存两份结构。格式标记与拒绝提示由 `packages/mica-common/messageFormat.ts` 提供；旧 OpenAI 原生历史不读取或转换。云端的 `revision: 0` 草稿在首次 checkpoint 前没有 codec 元数据且没有任何消息，解码器只对这种零消息形态合成空快照；只要存在消息，缺少当前格式仍拒绝。新增字段要定义版本、默认值与校验规则。
 - `parentSessionId` 是会话树的父标识，由 `--parent`、`thread/start` 或侧栏显式嵌套设置。手动 Fork 创建顶层会话，不复制此字段；非法值或自指不作为有效父标识。
 - `originMachineId` 表示创建会话的机器。宿主按该字段核对外机会话的编辑权限，不用云端最近写入者推测它。`$MICA_HOME/machine.json` 是本机数据目录的身份（`{ version: 1, id: uuid, name, createdAt, previousIds? }`）；`readMachineSelfIds()` 把 `previousIds` 算作本机。`machineIdentityPath()` 每次调用都解析 `MICA_HOME`，不要在模块顶层缓存路径。
 - 会话级状态都在快照里：`capabilitySelection` / `capabilitiesCustomized`、`pluginState`（插件自己的 JSON）、`pluginSessionSettings`（插件设置的会话覆盖，只存改过的键）。`startNewSession` 清空，resume/fork 沿用。`turnTimings`（最近 50 轮的耗时分解）是例外：它记录这条会话跑过的轮次，`startNewSession` 与 fork 都清空，读盘时坏掉的条目丢掉而不是判整份会话损坏。

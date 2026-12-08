@@ -47,21 +47,16 @@ describe('reply-digest plugin', () => {
     expect(harness.notices).toEqual([]);
   });
 
-  it('shows running before the pending request completes and replaces it with the summary', async () => {
+  it('keeps summary generation silent until it has a result', async () => {
     const pending = deferred();
     const harness = createHarness();
     harness.query.mockImplementationOnce(() => {
-      expect(harness.visible().map((entry) => entry.options.status)).toEqual(['running']);
+      expect(harness.visible()).toEqual([]);
       return pending.promise;
     });
     await harness.emitAfter();
     expect(harness.query).toHaveBeenCalledOnce();
-    expect(harness.visible()).toEqual([
-      {
-        content: expect.stringContaining('正在整理'),
-        options: { owner: harness.owner, command: 'reply-digest:input-1', variant: 'digest', status: 'running' },
-      },
-    ]);
+    expect(harness.visible()).toEqual([]);
     expect(harness.query.mock.calls[0]?.[0]).toEqual(
       expect.objectContaining({
         user: expect.stringContaining('Agent 最终回复：'),
@@ -112,7 +107,7 @@ describe('reply-digest plugin', () => {
     expect(harness.notices).toEqual([]);
   });
 
-  it.each(['failure', 'empty', 'cancelled'] as const)('stops the running card after a %s response', async (kind) => {
+  it.each(['failure', 'empty', 'cancelled'] as const)('shows a warning after a %s response', async (kind) => {
     const pending = deferred();
     const harness = createHarness();
     harness.query.mockReturnValueOnce(pending.promise);
@@ -133,18 +128,17 @@ describe('reply-digest plugin', () => {
     expect(harness.health.report).toHaveBeenCalledWith(expect.objectContaining({ level: 'warn' }));
   });
 
-  it('stops the pending card on an aborted turn and ignores its late result', async () => {
+  it('silently discards a pending summary on an aborted turn and ignores its late result', async () => {
     const pending = deferred();
     const harness = createHarness();
     harness.query.mockReturnValueOnce(pending.promise);
     await harness.emitAfter();
     await harness.emitAfter(longMessages, 'aborted');
-    expect(harness.visible()[0]?.options.status).toBe('warning');
+    expect(harness.visible()).toEqual([]);
     expect(harness.query.mock.calls[0]?.[0].signal?.aborted).toBe(true);
     pending.resolve(result());
     await flush();
-    expect(harness.notices).toHaveLength(2);
-    expect(harness.visible()[0]?.options.status).toBe('warning');
+    expect(harness.notices).toEqual([]);
   });
 
   it('stops immediately on disposal even when the provider ignores abort', async () => {
@@ -154,8 +148,7 @@ describe('reply-digest plugin', () => {
     await harness.emitAfter();
     harness.dispose();
     expect(harness.query.mock.calls[0]?.[0].signal?.aborted).toBe(true);
-    expect(harness.visible()[0]?.options.status).toBe('warning');
-    expect(harness.visible()[0]?.content).toContain('插件已停用');
+    expect(harness.visible()).toEqual([]);
     const noticeCount = harness.notices.length;
     pending.resolve(result('迟到的摘要'));
     await flush();
@@ -170,12 +163,12 @@ describe('reply-digest plugin', () => {
     harness.query.mockReturnValueOnce(pending.promise);
     await harness.emitAfter();
     await harness.emitAfter();
-    expect(harness.notices).toHaveLength(1);
+    expect(harness.notices).toEqual([]);
     expect(harness.query.mock.calls[0]?.[0].signal?.aborted).toBe(false);
     pending.resolve(result());
     await flush();
     await harness.emitAfter();
-    expect(harness.notices).toHaveLength(2);
+    expect(harness.notices).toHaveLength(1);
     expect(harness.query).toHaveBeenCalledOnce();
   });
 
@@ -204,32 +197,31 @@ describe('reply-digest plugin', () => {
       await harness.emitAfter();
       await harness.emitAfter(longMessages, 'completed', 'session', 'input-2');
       expect(harness.query.mock.calls[0]?.[0].signal?.aborted).toBe(true);
-      expect(harness.visible().map((entry) => entry.options.status)).toEqual(['warning', 'running']);
+      expect(harness.visible()).toEqual([]);
       if (late === 'resolve') old.resolve(result('旧结果'));
       else old.reject(new Error('旧请求错误'));
       await flush();
-      expect(harness.visible().map((entry) => entry.options.status)).toEqual(['warning', 'running']);
+      expect(harness.visible()).toEqual([]);
       expect(harness.logger.warn).not.toHaveBeenCalled();
       next.resolve(result('新结果'));
       await flush();
-      expect(harness.visible().map((entry) => entry.content)).toEqual([expect.stringContaining('已取消'), '新结果']);
+      expect(harness.visible().map((entry) => entry.content)).toEqual(['新结果']);
     },
   );
 
-  it('stops the previous spinner as soon as a new turn starts, even if its reply is short', async () => {
+  it('silently stops the previous summary as soon as a new turn starts, even if its reply is short', async () => {
     const pending = deferred();
     const harness = createHarness();
     harness.query.mockReturnValueOnce(pending.promise);
     await harness.emitAfter();
     await harness.emitBefore('input-2');
-    expect(harness.visible()[0]?.options.status).toBe('warning');
+    expect(harness.visible()).toEqual([]);
     expect(harness.query.mock.calls[0]?.[0].signal?.aborted).toBe(true);
     await harness.emitAfter([{ role: 'assistant', content: '短回复' }], 'completed', 'session', 'input-2');
     pending.resolve(result());
     await flush();
     expect(harness.query).toHaveBeenCalledOnce();
-    expect(harness.visible()).toHaveLength(1);
-    expect(harness.visible()[0]?.options.status).toBe('warning');
+    expect(harness.visible()).toEqual([]);
   });
 
   it('isolates concurrent owners even for the same input id', async () => {
@@ -240,8 +232,8 @@ describe('reply-digest plugin', () => {
     await harness.emitAfter();
     await harness.emitAfter(longMessages, 'completed', 'session', 'input-1', harness.otherOwner);
     expect(harness.query.mock.calls[0]?.[0].signal?.aborted).toBe(false);
-    expect(harness.visible(harness.owner)[0]?.options.status).toBe('running');
-    expect(harness.visible(harness.otherOwner)[0]?.options.status).toBe('running');
+    expect(harness.visible(harness.owner)).toEqual([]);
+    expect(harness.visible(harness.otherOwner)).toEqual([]);
     second.resolve(result('会话二摘要'));
     first.resolve(result('会话一摘要'));
     await flush();
@@ -257,7 +249,7 @@ describe('reply-digest plugin', () => {
     harness.sessions.set(harness.owner, 'resumed-session');
     pending.resolve(result('旧会话结果'));
     await flush();
-    expect(harness.notices).toHaveLength(1);
+    expect(harness.notices).toEqual([]);
   });
 });
 

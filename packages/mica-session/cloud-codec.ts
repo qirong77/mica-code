@@ -11,6 +11,7 @@ import type {
   Usage,
 } from '@earendil-works/pi-ai';
 import type { AgentQueryContent, AgentUsageRecord, SubagentUsageRecord } from '@packages/mica-agent/index.js';
+import { isEffortLevelName, isProviderProtocol } from '@packages/mica-config/index.js';
 import { isRecord } from '@packages/mica-common/guards.js';
 import { PI_MESSAGE_FORMAT, PI_MESSAGE_FORMAT_ERROR } from '@packages/mica-common/messageFormat.js';
 import { normalizeTurnTimings } from '@packages/mica-common/turnTiming.js';
@@ -309,7 +310,11 @@ export async function decodeCloudSession(
   prefetch();
   const row = record(detail.session ?? detail);
   const meta = record(detail.metadata ?? row.metadata);
-  if (meta.codecVersion !== CODEC_VERSION || meta.messageFormat !== PI_MESSAGE_FORMAT)
+  // create writes a row before the first checkpoint can write its codec envelope.
+  // A row with no messages has no model history to protect, so it is a valid blank
+  // draft; non-empty history must still carry the current Pi format.
+  const blank = detail.messages.length === 0;
+  if (!blank && (meta.codecVersion !== CODEC_VERSION || meta.messageFormat !== PI_MESSAGE_FORMAT))
     throw new Error(PI_MESSAGE_FORMAT_ERROR);
   const id = requiredString(row.id ?? meta.id, 'session id');
   const turnState =
@@ -318,11 +323,15 @@ export async function decodeCloudSession(
   const ledger = decodeUsage(detail.usageEvents ?? detail.usage);
   const inherited = decodeReceipt(meta.inheritedUsage);
   const snapshot: Snapshot = {
-    providerId: requiredString(meta.providerId, 'providerId'),
-    protocol: requiredString(meta.protocol, 'protocol') as Snapshot['protocol'],
-    model: requiredString(meta.model, 'model'),
-    effort: requiredString(meta.effort, 'effort'),
-    role: requiredString(meta.role, 'role'),
+    providerId: blank ? (string(meta.providerId) ?? '') : requiredString(meta.providerId, 'providerId'),
+    protocol: blank
+      ? isProviderProtocol(meta.protocol)
+        ? meta.protocol
+        : 'openai_responses'
+      : (requiredString(meta.protocol, 'protocol') as Snapshot['protocol']),
+    model: blank ? (string(meta.model) ?? '') : requiredString(meta.model, 'model'),
+    effort: blank ? (isEffortLevelName(meta.effort) ? meta.effort : 'medium') : requiredString(meta.effort, 'effort'),
+    role: blank ? (string(meta.role) ?? 'default') : requiredString(meta.role, 'role'),
     capabilitySelection: meta.capabilitySelection as Snapshot['capabilitySelection'],
     capabilitiesCustomized: meta.capabilitiesCustomized === true ? true : undefined,
     contextWindowSize: finite(meta.contextWindowSize),

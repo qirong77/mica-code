@@ -21,7 +21,7 @@ const DEFAULT_PROMPT = [
 
 export { DEFAULT_PROMPT };
 
-type DigestState = { inputId: string; cancel: (message: string) => void };
+type DigestState = { inputId: string; discard: () => void };
 
 export default function setup(ctx: PluginContext): void {
   const states = new Map<string, DigestState>();
@@ -39,7 +39,7 @@ export default function setup(ctx: PluginContext): void {
 
   ctx.onDispose(() => {
     disposed = true;
-    for (const state of states.values()) state.cancel('摘要生成已取消：插件已停用，原回复不受影响。');
+    for (const state of states.values()) state.discard();
     states.clear();
     handled.clear();
   });
@@ -51,7 +51,7 @@ export default function setup(ctx: PluginContext): void {
       const info = ctx.session?.describe(event.owner);
       const previous = info && states.get(info.id);
       if (previous && previous.inputId !== event.input.id) {
-        previous.cancel('摘要生成已取消：已开始新一轮对话，原回复不受影响。');
+        previous.discard();
       }
     },
     { pluginId: ctx.pluginId },
@@ -76,12 +76,12 @@ export default function setup(ctx: PluginContext): void {
       if (event.outcome !== 'completed') {
         const previous = states.get(info.id);
         if (!alreadyHandled || previous?.inputId === event.input.id) {
-          previous?.cancel('摘要生成已取消：对话已中止或失败，原回复不受影响。');
+          previous?.discard();
         }
         return;
       }
       if (alreadyHandled) return;
-      states.get(info.id)?.cancel('摘要生成已取消：对话已进入下一轮，原回复不受影响。');
+      states.get(info.id)?.discard();
 
       const settings = ctx.settings.get();
       const limits = {
@@ -104,7 +104,7 @@ export default function setup(ctx: PluginContext): void {
 
       ctx.health.report({ issueKey: 'configuration', level: 'ok', message: '摘要模型配置已填写' });
       const controller = new AbortController();
-      // 默认只替换同 command 的 running 项，按 input 隔离以保留每轮摘要。
+      // command 按 input 隔离，同一轮重复事件只保留一张最终摘要卡。
       const noticeOptions = {
         owner: event.owner,
         command: `${ctx.pluginId}:${event.input.id}`,
@@ -119,13 +119,12 @@ export default function setup(ctx: PluginContext): void {
       };
       const state: DigestState = {
         inputId: event.input.id,
-        cancel: (message) => {
-          finish(message, 'warning');
+        discard: () => {
+          if (states.get(info.id) === state) states.delete(info.id);
           controller.abort();
         },
       };
       states.set(info.id, state);
-      ui.notice('正在整理这次长回复的重点，请稍候…', { ...noticeOptions, status: 'running' });
       const generate = () => summarize(ctx, event, digestInput(reply, limits.inputLimit), controller.signal);
       void (ctx.operations ? ctx.operations.run('digest.generate', generate, { signal: controller.signal }) : generate())
         .then((summary) => {

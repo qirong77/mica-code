@@ -60,10 +60,12 @@ export async function fetchSessionServiceWithNode(
 ): Promise<Response> {
   return new Promise((resolve, reject) => {
     const headers = Object.fromEntries(new Headers(init.headers).entries());
+    headers.connection = 'close';
     const request = httpsRequest(url, {
       method: init.method ?? 'GET',
       headers,
       signal: init.signal ?? undefined,
+      agent: false,
     }, (response) => {
       const status = response.statusCode ?? 502;
       if (init.redirect === 'error' && status >= 300 && status < 400) {
@@ -137,7 +139,15 @@ export async function fetchSessionService(
     response = await fetchImpl(url, { ...init, headers, body });
   } catch (error) {
     if (fetchImpl !== globalThis.fetch || !isCertificateVerificationError(error)) throw error;
-    response = await fetchSessionServiceWithNode(url, { ...init, headers, body });
+    try {
+      response = await fetchSessionServiceWithNode(url, { ...init, headers, body });
+    } catch (fallbackError) {
+      if (!isCertificateVerificationError(fallbackError)) throw fallbackError;
+      // A fresh connection avoids stale TLS session state and also picks up a
+      // certificate chain that a proxy may have refreshed between attempts.
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      response = await fetchSessionServiceWithNode(url, { ...init, headers, body });
+    }
   }
   if (response.ok && response.headers.get(MICA_WIRE_HEADER) !== MICA_WIRE_VERSION) {
     void response.body?.cancel().catch(() => {});
