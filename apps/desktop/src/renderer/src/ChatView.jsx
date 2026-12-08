@@ -4049,6 +4049,7 @@ export function ChatView({
   onOpenFile,
   onOpenDocument,
   onOpenReview,
+  onOpenPage,
   onNewSession,
   onResumeSession,
   onOpenTerminal,
@@ -4085,6 +4086,7 @@ export function ChatView({
   const onSessionDirectoryRef = useLatest(onSessionDirectory)
   const onOpenFileRef = useLatest(onOpenFile)
   const onOpenReviewRef = useLatest(onOpenReview)
+  const onOpenPageRef = useLatest(onOpenPage)
   const onOpenDocumentRef = useLatest(onOpenDocument)
   const onNewSessionRef = useLatest(onNewSession)
   const onResumeSessionRef = useLatest(onResumeSession)
@@ -7304,12 +7306,14 @@ export function ChatView({
         return
       }
       applyPanelResult(result, {
+        pluginId: panel.id,
         onCompose: composeFromPlugin,
         onLaunchSession: requestPluginSession,
         onDialog: (dialog) => setPluginDialog({ ...dialog, pluginId: panel.id }),
         onOpenPath: (path, line, options) =>
           onOpenFileRef.current?.(path, line ? { line } : {}, options),
-        onOpenReview: (review) => onOpenReviewRef.current?.(review)
+        onOpenReview: (review) => onOpenReviewRef.current?.(review),
+        onOpenPage: (pluginId, search) => onOpenPageRef.current?.(pluginId, search)
       })
       if (result?.ok === false) {
         appendNotice(`${panel.label}：${result.error || '插件没有响应'}`, 'error')
@@ -8461,6 +8465,10 @@ export function ChatView({
                     closePluginPanel()
                     onOpenReviewRef.current?.(review)
                   }}
+                  onOpenPage={(pluginId, search) => {
+                    closePluginPanel()
+                    onOpenPageRef.current?.(pluginId, search)
+                  }}
                 />
               </div>
               <div
@@ -9016,6 +9024,10 @@ export function ChatView({
           onOpenReview={(review) => {
             closePluginPanel()
             onOpenReviewRef.current?.(review)
+          }}
+          onOpenPage={(pluginId, search) => {
+            closePluginPanel()
+            onOpenPageRef.current?.(pluginId, search)
           }}
         />
         {pluginTask && (

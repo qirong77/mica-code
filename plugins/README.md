@@ -49,7 +49,7 @@ plugins/<id>/
 | `mcp`              | 否   | `true` 声明随包 `mcp.ts` 独立模块，挂到应用现有端口 `/plugin/<id>/mcp`，默认关闭；见「独立 MCP」                                                                                                                                                                                           |
 | `mcpRoles`         | 否   | 角色名数组；声明后 MCP 只在这些角色的会话中接入，也不会出现在默认 `/` 快捷列表里                                                                                                                                                                                                           |
 | `web`              | 否   | `true` 声明随包 `web.ts` 只读查询目录，由应用同端口托管 `/plugins/<id>/api/<query>`；见「只读 Web 查询」                                                                                                                                                                                   |
-| `api`              | 否   | `true` 声明随包 `api.ts` 机读 HTTP 接口，挂到应用现有端口 `/plugin/<id>/api`：根路径回接口文档，其余按方法与 JSON 体分派；见「独立 HTTP 接口」                                                                                                                                             |
+| `api`              | 否   | `true` 声明机读 HTTP 接口，挂到应用现有端口 `/plugin/<id>/api`：根路径回接口文档，其余按方法与 JSON 体分派。随包插件写 `api.ts`，用户插件写 `api.mjs`（或 `api.js` + `package.json` 的 `type: module`）；见「独立 HTTP 接口」                                                                   |
 | `assets`           | 否   | 随插件分发的资源（样式、文档、图标），同样不许跳出版块目录                                                                                                                                                                                                                                 |
 | `dependencies`     | 否   | 需要先 setup 的插件 id                                                                                                                                                                                                                                                                     |
 | `required`         | 否   | setup 失败是否中断启动；用户插件默认 `false`                                                                                                                                                                                                                                               |
@@ -452,13 +452,19 @@ export default function createApi(ctx: PluginApiContext): PluginApiHandler {
 - 方法只认 `GET` / `POST` / `PATCH` / `PUT` / `DELETE`（`HEAD` 按 GET）；GET 与 DELETE 不带请求体。
   查询串、JSON 体、并发、单次时限（30 秒）与序列化后的响应字节都有上限；超时与断连经
   `signal` 传到插件，并发槽在 handler 真正结束后才归还。
-- 上下文只有 `pluginId`、`pluginVersion`、绑定该插件的 `data` 与只读 `settings.get()`，不提供
-  agent、会话、原始 req/res 或额外 socket。业务校验、CAS 版本与错误码语义由插件自己负责。
+- 上下文有 `pluginId`、`pluginVersion`、绑定该插件的 `data`、`configDir`（`$MICA_HOME`）与只读
+  `settings.get()`，不提供 agent、会话、原始 req/res 或额外 socket。业务校验、CAS 版本与
+  错误码语义由插件自己负责；`configDir` 是给「页面与会话共享同一份插件目录」用的，宿主不解析
+  那份布局。
 - 路由在 remoteGate 与独立 MCP **之前**分派（MCP 接管整个 `/plugin/*` 命名空间，排在后面就
   轮不到），沿用 Host/Origin 校验，未知路径 404、不回落 SPA，分享 cookie 不开放。它只跑在应用
   运行时里（桌面 / Web 宿主），不占新端口、不启动会话；TUI 与外部客户端要等应用在运行。
-- 当前只加载随包模块。Schedule 是使用方：它不再提供工具，能力只剩接口，清单里挂一条
-  `uriApis`，模型按 `$MICA_DESKTOP_ORIGIN`（或插入的 URI）直连文档与端点。
+- 用户插件同样是使用方：清单声明 `"api": true`，入口写插件目录里的 `api.mjs`（或 `api.js`
+  加 `package.json` 的 `"type": "module"`），运行时从磁盘 import，安装 / 停用立刻生效。
+  这类模块拿不到宿主的 `PluginApiError` 类，所以**按形状抛错**：`error.status` 是 4xx/5xx、
+  `error.code` 是小写标识、`message` 是给人看的一句话；宿主认这三样，其余异常照旧归一成 500。
+  Schedule 是随包那一侧的样板：它不再提供工具，能力只剩接口，清单里挂一条 `uriApis`，
+  模型按 `$MICA_DESKTOP_ORIGIN`（或插入的 URI）直连文档与端点。
 
 ## 只读 Web 查询
 
@@ -788,6 +794,9 @@ export function summary(api) { return api.currentHost() } // 可选：入口行�
   渲染不出入口，所以 `desktop.entry` 不必也不能靠 `requires: ["desktop"]` 表达——
   它不依赖 app-server 的能力面。
 
+  整页是这条限制的**唯一例外**：清单写 `desktop.page.static` 时页面是插件目录里的
+  静态文件，由运行时直接托管（见下节「整页」），不经过打包，用户插件照样能有。
+
 ### 整页（`page`）
 
 浮层只有 320px 宽、也没有高度预算，时间轴、看板这类要整屏的界面放不下。同一个 `desktop.jsx`
@@ -817,6 +826,28 @@ canonical 地址，不另保留该插件的默认地址别名。宿主生成页�
 前端隐藏入口授权。
 `pages` 是默认整页命名空间，id 为 `pages` 的插件不能声明自定义 route。启动器已有的浏览器
 整页 `/plugins/pages/<id>` 仍可使用，不要求为同一个启动器再声明一份 `desktop.page`。
+
+### 静态整页（`desktop.page.static`）
+
+用户插件没有构建期打包的 `desktop.jsx`，但可以直接写一份页面：在插件目录里放一个静态目录，
+清单声明它，运行时把同一个地址指向那几个文件。
+
+```json
+"desktop": { "page": { "title": "需求开发", "static": "page" } }
+```
+
+- 目录名只能是**一个路径段**（`page`、`web` 这类），里面的 `index.html` 是入口；同目录的
+  js / css / 图片按相对路径照常取。`/plugins/pages/<插件 id>` 与它下面的子路径都由运行时
+  托管，只接受 GET / HEAD，一律 `no-store`——改一行 HTML 刷新就生效，不会被缓存骗。
+- 应用里打开时用同源 iframe，顶栏仍是宿主的返回 + 标题 + 可复制地址；浏览器里打开
+  `/plugins/pages/<插件 id>` 直接就是这份页面本身（不加载渲染层产物）。
+- 页面与插件自己的机读接口同源，所以 `fetch('/plugin/<插件 id>/api/…')` 就是它拿数据的
+  通道（见「独立 HTTP 接口」）。页面不该拼宿主的别名、也不该读别的插件的数据。
+- 有了 `static` 就不再找 `desktop.jsx`：这份页面是唯一的整页内容。它可以是插件唯一的
+  界面——面板里留一颗 `action` 按钮，动作回 `{ "openPage": {} }` 就把整页打开，插件不必
+  知道自己的运行期 id。
+- 页面目录里的文件不经过任何打包与转换：写原生 HTML / JS / CSS（ES 模块需要插件目录的
+  `package.json` 声明 `"type": "module"`，或者用 `.mjs`）。
 
 ### 输入框控件（`composer`）
 

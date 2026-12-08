@@ -671,6 +671,23 @@ export default function App({ takeInitialPreview } = {}) {
     },
     [releasePluginPageAddress]
   )
+  /**
+   * 面板里的按钮可以直接要求「打开我这个插件的整页」（动作回包 `openPage`）。
+   *
+   * 插件说的是「我的页面」，不是某个地址：宿主按 id 现取入口，开的还是同一份页面、
+   * 同一份数据。没有整页（插件没声明、或这一版产物里没有它的模块）时如实说一句——
+   * 点完毫无反应的按钮比一句「打不开」更难查。
+   */
+  const openPluginPageForPlugin = useCallback(
+    (pluginId, search) => {
+      if (typeof pluginId !== 'string' || !pluginId) return
+      void openPluginPageById(pluginId, { search, pageOnly: true }).then((opened) => {
+        if (opened) return
+        notify({ key: 'plugin-page-missing', text: '这个插件没有可打开的页面', level: 'warn' })
+      })
+    },
+    [openPluginPageById]
+  )
   // 文件视图按需挂载：打开过一次后保持挂载（切回对话再切回来不丢已打开/未保存的文件），
   // 但没被打开过时它的 chunk（文件树、图标清单）不进启动路径。
   const [filesMounted, setFilesMounted] = useState(view === 'files')
@@ -2973,6 +2990,7 @@ export default function App({ takeInitialPreview } = {}) {
       onOpenFile: openChatFile,
       onOpenDocument: openDocumentInView,
       onOpenReview: openReviewInView,
+      onOpenPage: openPluginPageForPlugin,
       onOpenTerminal: (target) => {
         const chatId = target?.sessionId
           ? openSession({ id: target.sessionId, cwd: target.cwd })
@@ -2993,6 +3011,7 @@ export default function App({ takeInitialPreview } = {}) {
       openChatFile,
       openDocumentInView,
       openReviewInView,
+      openPluginPageForPlugin,
       openSession,
       createRightTerm,
       openConfigPage,
@@ -3522,6 +3541,7 @@ export default function App({ takeInitialPreview } = {}) {
                 onOpenFile={openChatFile}
                 onOpenDocument={openDocumentInView}
                 onOpenReview={openReviewInView}
+                onOpenPage={openPluginPageForPlugin}
                 onNewSession={createChatSession}
                 onResumeSession={openSession}
                 onOpenTerminal={openChatTerminal}

@@ -13,7 +13,7 @@ import {
 import type { DesktopCheckId } from './PluginDesktop.js';
 import type { PluginSettingField } from './PluginSettings.js';
 import type { PluginLlmSpec } from './PluginLlm.js';
-import type { PluginDesktopPanel } from './PluginDesktop.js';
+import type { PluginDesktopPage, PluginDesktopPanel } from './PluginDesktop.js';
 import type { PluginActionDeclaration } from './PluginActions.js';
 import type { PluginSessionMenuItem } from './PluginSessionMenu.js';
 import type { MicaPlugin } from './Plugin.js';
@@ -69,6 +69,8 @@ export type PluginInspection = {
   actions: PluginActionDeclaration[];
   /** 清单声明的对话右侧面板；没声明（或清单坏掉）时为 null。 */
   desktopPanel: PluginDesktopPanel | null;
+  /** 清单声明的整页；用户插件只有声明了 `desktop.page.static` 时才真的能打开。 */
+  desktopPage: PluginDesktopPage | null;
   /** 清单声明的会话右键菜单项；没声明（或清单坏掉）时为空。 */
   desktopSessionMenu: PluginSessionMenuItem[];
   /** 清单解析 / 入口缺失等静态问题；加载期错误由 plugin-status.json 提供。 */
@@ -79,6 +81,58 @@ export type PluginInspectionResult = {
   root: string;
   plugins: PluginInspection[];
 };
+
+/** 用户插件目录里能被运行时直接托管的那部分声明（清单 + 目录），不导入任何代码。 */
+export type UserPluginDeclaration = {
+  /** 运行时 id：`user.<清单 id>`，与 `loadFilePlugins` 同一份规则。 */
+  id: string;
+  /** 插件目录的绝对路径。 */
+  dir: string;
+  manifest: PluginManifest;
+};
+
+/**
+ * 扫描用户插件目录，只读清单、不导入入口。
+ *
+ * 运行时进程要用它回答两类与 HTTP 有关的问题：这个插件的页面目录在哪（`desktop.page.static`）、
+ * 它有没有声明机读接口（`api: true`）。这两件事都必须能在插件代码跑起来之前回答——
+ * 浏览器打开一个地址时没有会话，也不该为一次静态资源请求起一个插件进程。
+ *
+ * 坏清单、没有清单的目录一律跳过：这里是能力面，不是列表页（列表页用 `inspectPlugins`）。
+ */
+export function readUserPluginDeclarations(options: FilePluginLoaderOptions = {}): UserPluginDeclaration[] {
+  const root = resolvePluginsDir(options);
+  if (!existsSync(root)) return [];
+  const disabled = new Set(options.disabled ?? []);
+  let dirs: string[];
+  try {
+    dirs = readdirSync(root, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name)
+      .sort();
+  } catch (error) {
+    if (isMissingDirectory(error)) return [];
+    throw error;
+  }
+  const declarations: UserPluginDeclaration[] = [];
+  for (const name of dirs) {
+    const dir = join(root, name);
+    const manifestFile = join(dir, PLUGIN_MANIFEST_FILE);
+    if (!existsSync(manifestFile)) continue;
+    let manifest: PluginManifest;
+    try {
+      const parsed = parsePluginManifest(JSON.parse(readFileSync(manifestFile, 'utf-8')));
+      if (!parsed.ok) continue;
+      manifest = parsed.manifest;
+    } catch {
+      continue;
+    }
+    const id = userPluginId(manifest);
+    if (disabled.has(id)) continue;
+    declarations.push({ id, dir, manifest });
+  }
+  return declarations;
+}
 
 /**
  * 加载 `$MICA_HOME/plugins` 下的用户插件。
@@ -229,6 +283,7 @@ function inspectPlugin(dir: string, manifestFile: string, dirName: string): Plug
     status: [],
     actions: [],
     desktopPanel: null,
+    desktopPage: null,
     desktopSessionMenu: [],
   };
 
@@ -260,6 +315,9 @@ function inspectPlugin(dir: string, manifestFile: string, dirName: string): Plug
     status: manifest.status,
     actions: manifest.actions,
     desktopPanel: manifest.desktopPanel,
+    // 整页只认静态目录：用户插件没有打包进页面的前端模块，声明了 `entry` 也没有卡片，
+    // 但一份自己写的 HTML 页面是运行时能直接托管的。
+    desktopPage: manifest.desktopPage?.static ? manifest.desktopPage : null,
     desktopSessionMenu: manifest.desktopSessionMenu,
     error: existsSync(entryFile) ? undefined : `入口文件不存在：${manifest.main}`,
   };

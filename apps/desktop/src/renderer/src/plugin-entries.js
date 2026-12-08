@@ -118,6 +118,25 @@ const CARD_MIN_WIDTH = 240
 const CARD_MAX_WIDTH = 960
 
 /**
+ * 声明了静态页面目录的插件（通常是用户插件）：页面是运行时托管的那几个文件。
+ *
+ * 这类插件没有前端模块可加载，宿主用同源 iframe 打开同一份地址——应用里点开、
+ * 浏览器里打开、手机上打开都是同一个页面。没有静态目录时返回 null，交回模块那条路。
+ */
+export function staticPageEntry(plugin) {
+  const page = plugin?.desktopPage
+  if (!plugin?.id || !page?.static) return null
+  return {
+    id: plugin.id,
+    label: plugin.desktopEntry?.label || plugin.name || plugin.id,
+    icon: plugin.icon,
+    launcher: null,
+    page,
+    staticPage: true
+  }
+}
+
+/**
  * 只声明了 `desktop.page`、没有 `desktop.entry` 的插件（例如标签：它没有侧栏一行，
  * 入口在 Plugins 页里那张卡上）也要能打开整页。
  *
@@ -127,11 +146,13 @@ const CARD_MAX_WIDTH = 960
  */
 export async function loadPluginPageEntry(pluginId) {
   if (!pluginId) return null
-  const load = pluginEntryLoader(pluginId)
-  if (!load) return null
   const plugins = await readPluginsDetails()
   const plugin = plugins.find((item) => item?.id === pluginId)
   if (plugin?.state !== 'enabled' || !(plugin?.desktopPage || plugin?.desktopLauncher)) return null
+  const staticEntry = staticPageEntry(plugin)
+  if (staticEntry) return staticEntry
+  const load = pluginEntryLoader(pluginId)
+  if (!load) return null
   try {
     const module = await load()
     if (!(module?.Page ?? module?.default)) return null

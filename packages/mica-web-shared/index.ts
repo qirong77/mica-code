@@ -38,9 +38,11 @@ export {
   normalizePathname,
   pluginPagePath,
   readPluginPageId,
+  readPluginPageRequest,
   terminalControlPath,
   toAssetPath,
 } from './app-paths.js';
+export type { PluginPageRequest } from './app-paths.js';
 export {
   CHROME_MESSAGE_PREFIX,
   chromeUpdateScript,

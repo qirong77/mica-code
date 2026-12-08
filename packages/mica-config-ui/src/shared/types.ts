@@ -509,6 +509,8 @@ export type ConfigWebPluginDesktopEntry = {
 export type ConfigWebPluginDesktopPage = {
   title: string;
   route?: string;
+  /** 插件目录里的静态页面目录：运行时直接托管它，宿主用同源 iframe 打开。 */
+  static?: string;
 };
 
 /** 配置页上的一个动作按钮：清单声明文案，插件执行。 */

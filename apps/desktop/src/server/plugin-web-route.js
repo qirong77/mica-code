@@ -1,7 +1,13 @@
 import { isPluginWebQuery } from '@packages/mica-plugin/PluginWeb.js'
-import { matchesPluginPagePath, readPluginPageId } from '@packages/mica-web-shared/app-paths.js'
+import {
+  matchesPluginPagePath,
+  pluginPagePath,
+  readPluginPageId,
+  readPluginPageRequest
+} from '@packages/mica-web-shared/app-paths.js'
 import { observePluginOperation, startPluginOperation } from '@packages/mica-diagnostics/operation.js'
 import { PluginWebError } from '../host/plugin-web-runtime.js'
+import { servePluginStaticPage } from './plugin-page-route.js'
 
 export const PLUGIN_WEB_MAX_BYTES = 1024 * 1024
 export const PLUGIN_WEB_TIMEOUT_MS = 15_000
@@ -9,10 +15,18 @@ const MAX_PARAMS = 16
 const MAX_PARAM_KEY = 64
 const MAX_PARAM_VALUE = 2048
 
-/** Entire /plugins namespace is private and terminal: it never falls back to the SPA. */
+/**
+ * Entire /plugins namespace is private and terminal: it never falls back to the SPA.
+ *
+ * 两种插件页面各走一条：
+ * - 声明了 `desktop.page.static` 的插件（用户插件的唯一形态）由 `staticPages` 给出目录，
+ *   这里直接托管插件自己的 HTML / JS / CSS；
+ * - 其余（随包插件）仍回渲染层产物的那一份 `index.html`，由页面按 pathname 画组件。
+ */
 export function createPluginWebRoute({
   runtime, manifests = [], readDisabled = () => new Set(),
-  verifyOrigin, servePage, timeoutMs = PLUGIN_WEB_TIMEOUT_MS, maxConcurrent = 16
+  verifyOrigin, servePage, staticPages = { rootOf: () => null, manifestOf: () => null },
+  timeoutMs = PLUGIN_WEB_TIMEOUT_MS, maxConcurrent = 16
 }) {
   const pages = new Map(manifests.filter((manifest) => manifest.desktopPage || manifest.desktopLauncher).map((manifest) => [manifest.id, manifest]))
   const versions = new Map(manifests.map((manifest) => [manifest.id, manifest.version]))
@@ -24,6 +38,27 @@ export function createPluginWebRoute({
     const origin = verifyOrigin(req)
     if (!origin.ok) {
       sendJson(res, origin.status, { ok: false, error: origin.error })
+      return true
+    }
+
+    // 插件目录里的静态页面：地址、清单、启停都要对上，然后只回那一个文件。
+    const pageRequest = readPluginPageRequest(pathname)
+    const staticRoot = pageRequest ? staticPages.rootOf(pageRequest.id) : null
+    if (pageRequest && staticRoot) {
+      const manifest = staticPages.manifestOf(pageRequest.id)
+      const base = manifest?.desktopPage ? pluginPagePath(pageRequest.id, manifest.desktopPage.route) : null
+      const allowed = () =>
+        Boolean(base) &&
+        !runtime.signal.aborted &&
+        !readDisabled().has(pageRequest.id) &&
+        (pathname === base || pathname.startsWith(`${base}/`))
+      if (!allowed()) sendJson(res, 404, { ok: false, error: '没有这个插件页面' })
+      else if (req.method !== 'GET' && req.method !== 'HEAD') {
+        sendJson(res, 405, { ok: false, error: '插件页面只接受 GET / HEAD' }, { allow: 'GET, HEAD' })
+      } else {
+        // 页面地址没有尾斜杠，相对资源要靠 `<base>` 指回页面目录本身。
+        await servePluginStaticPage(req, res, staticRoot, pageRequest.rest, { baseHref: `${base}/` })
+      }
       return true
     }
 

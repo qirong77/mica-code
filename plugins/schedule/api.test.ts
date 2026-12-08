@@ -67,6 +67,7 @@ function createHandler(store: ReturnType<typeof memoryStore>): PluginApiHandler 
   return createApi({
     pluginId: 'schedule',
     pluginVersion: '3.1.0',
+    configDir: '',
     data: store.data,
     settings: { get: () => ({}) },
   });
@@ -256,6 +257,7 @@ describe('Schedule plugin api', () => {
     const handler = createApi({
       pluginId: 'schedule',
       pluginVersion: '3.1.0',
+      configDir: '',
       data: {
         ...store.data,
         write: () => {
@@ -281,6 +283,7 @@ describe('Schedule plugin api', () => {
     const handler = createApi({
       pluginId: 'schedule',
       pluginVersion: '3.1.0',
+      configDir: '',
       data: {
         ...store.data,
         write: (value, options) => {

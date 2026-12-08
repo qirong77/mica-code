@@ -598,6 +598,20 @@ describe('normalizePluginPanelAction', () => {
     expect(normalizePluginPanelActionResult({ message: 'x'.repeat(300) }).message?.length).toBe(120);
   });
 
+  it('keeps "open my own page" an intent the page can act on', () => {
+    // `{}` 是最常见的写法：打开这块面板所属插件的整页，不必复述运行期 id。
+    expect(normalizePluginPanelActionResult({ openPage: {} })).toEqual({ openPage: {} });
+    expect(normalizePluginPanelActionResult({ openPage: true })).toEqual({ openPage: {} });
+    expect(normalizePluginPanelActionResult({ openPage: { pluginId: 'user.demand-dev' } })).toEqual({
+      openPage: { pluginId: 'user.demand-dev' },
+    });
+    expect(
+      normalizePluginPanelActionResult({ openPage: { search: { demand: '20261201T101010Z-abc', empty: '' } } }),
+    ).toEqual({ openPage: { search: { demand: '20261201T101010Z-abc' } } });
+    // 认不出的形状当没写：不拿一个字符串去开页面。
+    expect(normalizePluginPanelActionResult({ openPage: 'now' })).toEqual({});
+  });
+
   it('carries text meant for the composer without sending it', () => {
     expect(normalizePluginPanelActionResult({ compose: '  看一眼群消息  ' })).toEqual({
       compose: '看一眼群消息',

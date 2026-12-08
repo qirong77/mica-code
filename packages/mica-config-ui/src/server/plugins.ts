@@ -104,9 +104,10 @@ export function getPluginsDetails(): ConfigWebPluginsDetails {
         settings: readSettings(plugin.id, plugin.settings, configRoot),
         llm: readLlm(plugin.id, plugin.llm, plugin.settings, configRoot),
         desktopChecks: resolveDesktopChecks(plugin.desktopChecks),
-        // 用户插件没有打包进页面的前端模块，声明了 `desktop.entry` 也渲染不出入口。
+        // 用户插件没有打包进页面的前端模块，声明了 `desktop.entry` 也渲染不出入口；
+        // 整页是个例外——声明 `desktop.page.static` 的页面文件由运行时直接托管。
         desktopEntry: null,
-        desktopPage: null,
+        desktopPage: plugin.desktopPage,
         desktopComposer: false,
         desktopLauncher: null,
         status: readStatus(plugin.status ?? [], data, plugin.id, configRoot),

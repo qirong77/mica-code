@@ -365,10 +365,12 @@ export function quickbarButtonLook(
  * `dialog` 也一样：表格内容由插件给，弹窗、排版、把链接交给系统浏览器是页面的事。
  * `openReview` 是「看这条分支相对主分支改了什么」——宿主把主窗口切到编辑器上的这份对比，
  * 只读提交、不切工作区，所以评审别人的分支不会改动当前会话的目录。
+ * `openPage` 是「打开这个插件自己的整页」：一个按钮进整页干正事，插件不必自己拼地址，
+ * 也不必知道此刻在哪个窗口。
  */
 export function applyPanelResult(
   result,
-  { onCompose, onLaunchSession, onDialog, onOpenPath, onOpenReview } = {}
+  { pluginId, onCompose, onLaunchSession, onDialog, onOpenPath, onOpenReview, onOpenPage } = {}
 ) {
   if (!result || result.ok === false) return
   if (typeof result.compose === 'string' && result.compose.trim()) onCompose?.(result.compose)
@@ -390,6 +392,14 @@ export function applyPanelResult(
   }
   if (result.openReview && typeof result.openReview.cwd === 'string' && result.openReview.cwd) {
     onOpenReview?.(result.openReview)
+  }
+  // 打开插件自己的整页：`pluginId` 省略时为「这块面板所属的插件」，插件因此不必在回包里
+  // 复述一个运行期才定下来的 id（用户插件还带 `user.` 前缀）。
+  if (result.openPage) {
+    const target = typeof result.openPage.pluginId === 'string' && result.openPage.pluginId
+      ? result.openPage.pluginId
+      : pluginId
+    if (target) onOpenPage?.(target, result.openPage.search)
   }
   // 打开地址交给系统浏览器：页面自己不做导航，也不接管用户已经开着的标签页。
   if (typeof result.openExternal === 'string' && result.openExternal) {

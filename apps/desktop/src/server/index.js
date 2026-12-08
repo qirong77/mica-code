@@ -1,7 +1,7 @@
 import { createServer } from 'node:http'
 import { createReadStream, existsSync, statSync, unwatchFile, watchFile } from 'node:fs'
 import { extname, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { networkInterfaces, release as osRelease } from 'node:os'
 import { processIdentity } from '@packages/mica-diagnostics/index.js'
 import { setBroadcast, invokeChannel, ipcMain } from './electron-shim.js'
@@ -91,6 +91,7 @@ import { createRemoteRuntimeRoute } from './remote-runtime-route.js'
 import { servePluginPage } from './plugin-page-route.js'
 import { officialPluginManifests } from '@packages/mica-official-plugins/manifests.js'
 import { readDisabledPluginIds } from '@packages/mica-plugin/PluginState.js'
+import { readUserPluginDeclarations } from '@packages/mica-plugin/FilePluginLoader.js'
 import { resolveMicaHome } from '@packages/mica-config/index.js'
 import {
   DEFAULT_RUNTIME_PORT,
@@ -751,6 +752,31 @@ export async function startDesktopServer(options = {}) {
   const home = resolveMicaHome()
   const pluginStatePath = join(home, 'plugins-state.json')
   let disabledPlugins = readDisabledPluginIds({ path: pluginStatePath })
+  /**
+   * 用户插件里能被运行时直接托管的那部分声明。
+   *
+   * 只在启停变化时重读（`syncPluginRuntimes`）：静态页面与机读接口都是 HTTP 上回答的，
+   * 每个请求都去扫一遍插件目录既慢又会让「刚刚还打得开」变得不确定。清单是用户的文件，
+   * 改完重启宿主就生效——与其它插件声明同一个节奏。
+   */
+  let userPluginDeclarations = new Map()
+  const refreshUserPluginDeclarations = () => {
+    userPluginDeclarations = new Map(
+      // 这里给的是 `$MICA_HOME/plugins`：`homeDir` 在加载器里指「用户主目录」，
+      // 而运行时手上的 `home` 已经是 `$MICA_HOME`（可能被 MICA_HOME 覆盖过）。
+      readUserPluginDeclarations({ pluginsDir: join(home, 'plugins'), disabled: disabledPlugins }).map((item) => [item.id, item])
+    )
+  }
+  refreshUserPluginDeclarations()
+  /** 插件整页的静态目录：声明了 `desktop.page.static` 的插件（通常就是用户插件）才有。 */
+  const pluginStaticPages = {
+    rootOf: (pluginId) => {
+      const declaration = userPluginDeclarations.get(pluginId)
+      const dir = declaration?.manifest.desktopPage?.static
+      return declaration && dir ? join(declaration.dir, dir) : null
+    },
+    manifestOf: (pluginId) => userPluginDeclarations.get(pluginId)?.manifest ?? null
+  }
   const pluginMcpRuntime = createPluginMcpRuntime({
     manifests: officialPluginManifests,
     loaders: pluginMcpLoaders,
@@ -773,14 +799,49 @@ export async function startDesktopServer(options = {}) {
     const match = /\/([^/]+)\/api\.ts$/.exec(file)
     if (match) pluginApiLoaders.set(match[1], load)
   }
+  /**
+   * 用户插件的机读接口：`<插件目录>/api.js`，按清单 `api: true` 现用现加载。
+   *
+   * 随包插件的接口文件在构建期被打进产物（上面的 glob），用户插件没有这一步，只能
+   * 从磁盘导入——这也是「插件自己写页面」能配上「页面自己拿数据」的唯一一条路：
+   * 页面在 URL 上打开，靠同源的 `/plugin/<id>/api` 读写，不经过任何会话。
+   * 运行期 id 带 `user.` 前缀，与 app-server 里那份插件代码是同一个命名空间。
+   */
+  const userPluginApiManifests = () =>
+    [...userPluginDeclarations.values()]
+      .filter((declaration) => declaration.manifest.api === true)
+      .map((declaration) => ({ ...declaration.manifest, id: declaration.id }))
+  const userPluginApiLoaders = () => {
+    const loaders = new Map()
+    for (const declaration of userPluginDeclarations.values()) {
+      if (declaration.manifest.api !== true) continue
+      // ESM 优先：`api.mjs` 一定是 ES 模块；`api.js` 只有在插件目录的 package.json 声明
+      // `type: "module"` 时才不会被 Node 当成 CJS。运行时是直接 import 磁盘文件的，
+      // 没有构建期帮插件决定模块类型。
+      const file = ['api.mjs', 'api.js']
+        .map((name) => join(declaration.dir, name))
+        .find((candidate) => existsSync(candidate))
+      if (!file) continue
+      loaders.set(declaration.id, () => import(pathToFileURL(file).href))
+    }
+    return loaders
+  }
   const pluginApiRuntime = createPluginApiRuntime({
-    manifests: officialPluginManifests,
-    loaders: pluginApiLoaders,
+    // 用户插件的清单在运行期才知道，所以这里给的是函数：runtime 每次判断都现算，
+    // 装一个、停一个之后立刻反映到 has() / manifestOf() 上。
+    manifests: () => [...officialPluginManifests, ...userPluginApiManifests()],
+    loaders: () => {
+      const merged = new Map(pluginApiLoaders)
+      for (const [id, load] of userPluginApiLoaders()) merged.set(id, load)
+      return merged
+    },
     home,
     readDisabled: () => disabledPlugins
   })
   const syncPluginRuntimes = () => {
     disabledPlugins = readDisabledPluginIds({ path: pluginStatePath })
+    // 用户插件的页面目录与接口模块跟着启停一起刷新：停用的插件不该留下一个还打得开的页面。
+    refreshUserPluginDeclarations()
     void pluginMcpRuntime
       .sync()
       .catch((error) => runtimeLog.error('plugin-mcp:sync-failed', { error }))
@@ -812,6 +873,8 @@ export async function startDesktopServer(options = {}) {
     manifests: officialPluginManifests,
     readDisabled: () => disabledPlugins,
     verifyOrigin: verifyRequestOrigin,
+    // 用户插件声明的静态页面：目录来自插件自己的目录，宿主只负责把它托管在同一组地址上。
+    staticPages: pluginStaticPages,
     servePage: (req, res, allowed) => servePluginPage(req, res, rendererRoot, allowed)
   })
   const machineRelay = createMachineRelayClient()

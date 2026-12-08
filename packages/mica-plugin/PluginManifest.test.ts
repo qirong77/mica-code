@@ -555,6 +555,23 @@ describe('parsePluginManifest desktop page', () => {
     expect(result.ok).toBe(true);
     if (result.ok) expect(result.manifest.desktopPage).toBeNull();
   });
+
+  it('accepts a static page directory and keeps it on the page', () => {
+    const result = parsePluginManifest(base({ desktop: { page: { title: '需求开发', static: 'page' } } }));
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.manifest.desktopPage).toEqual({ title: '需求开发', static: 'page' });
+      expect(result.manifest.desktopEntry).toBeNull();
+    }
+  });
+
+  it('rejects static page paths that leave the plugin directory', () => {
+    for (const staticDir of ['../pages', 'page/next', '/abs', '.', '..', '', 1]) {
+      const result = parsePluginManifest(base({ desktop: { page: { static: staticDir } } }));
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.error).toContain('desktop.page.static');
+    }
+  });
 });
 
 describe('parsePluginManifest desktop panel', () => {

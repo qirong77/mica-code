@@ -37,6 +37,36 @@ function endpoints() {
   return [{ method: 'GET', path: '/notes/:id', summary: '读一条笔记', returns: '{ note }' }]
 }
 
+describe('runtime-declared plugins', () => {
+  it('reads manifests and loaders lazily so a plugin installed at runtime becomes available', async () => {
+    let manifests = []
+    let loaders = new Map()
+    const { runtime } = fixture(async () => {
+      throw new Error('unused')
+    }, {
+      manifests: () => manifests,
+      loaders: () => loaders
+    })
+    expect(runtime.has('user.demo')).toBe(false)
+    manifests = [{ id: 'user.demo', name: 'Demo', version: '1.0.0', api: true, settings: [] }]
+    loaders = new Map([
+      [
+        'user.demo',
+        async () => ({
+          default: () => ({ endpoints: endpoints(), handle: () => ({ body: { ok: true } }) })
+        })
+      ]
+    ])
+    expect(runtime.has('user.demo')).toBe(true)
+    expect(runtime.manifestOf('user.demo').version).toBe('1.0.0')
+    await runtime.load('user.demo')
+    await expect(runtime.invoke('user.demo', read, {})).resolves.toEqual({ body: { ok: true } })
+    // 停用之后连函数形态的清单也立刻生效，不留下一个还能调用的接口。
+    manifests = []
+    expect(runtime.has('user.demo')).toBe(false)
+  })
+})
+
 function fixture(load, options = {}) {
   const home = mkdtempSync(join(tmpdir(), 'mica-plugin-api-runtime-'))
   homes.push(home)
@@ -80,7 +110,8 @@ describe('bundled plugin API runtime', () => {
     const handler = await runtime.load('demo')
     expect(await runtime.load('demo')).toBe(handler)
     expect(calls).toBe(1)
-    expect(Object.keys(context).sort()).toEqual(['data', 'pluginId', 'pluginVersion', 'settings'])
+    // `configDir` 是给页面接口拼插件数据目录用的（`$MICA_HOME`）；它与会话无关，只是路径。
+    expect(Object.keys(context).sort()).toEqual(['configDir', 'data', 'pluginId', 'pluginVersion', 'settings'])
     expect(context.pluginId).toBe('demo')
     expect(context.pluginVersion).toBe('1.2.3')
     expect(Object.keys(context.settings)).toEqual(['get'])
@@ -269,6 +300,42 @@ describe('bundled plugin API runtime', () => {
     expect(disposed).toBe(0)
     releases[1]({ body: 'still alive' })
     expect(await second).toEqual({ body: 'still alive' })
+  })
+
+  it('recognizes a disk-loaded plugin failure by shape, without sharing PluginApiError', async () => {
+    // 用户插件的模块是运行期从磁盘 import 的，拿不到宿主这份类；它抛一个带
+    // `status` + `code` 的普通错误就该按自己的失败回包处理，而不是变成 500。
+    class DiskPluginError extends Error {
+      constructor(status, code, message) {
+        super(message)
+        this.status = status
+        this.code = code
+      }
+    }
+    const { runtime } = fixture(async () => ({
+      default: () => ({
+        endpoints: endpoints(),
+        handle: ({ path }) => {
+          if (path[0] === 'conflict') throw new DiskPluginError(409, 'demand_busy', '需求档案正被写入')
+          if (path[0] === 'weird-code') throw new DiskPluginError(400, 'Not A Code', 'bad')
+          if (path[0] === 'wrong-status') throw new DiskPluginError(302, 'redirect', 'bad')
+          return { body: null }
+        }
+      })
+    }))
+    await runtime.load('demo')
+    await expect(runtime.invoke('demo', { ...read, path: ['conflict'] }, {})).rejects.toMatchObject({
+      status: 409,
+      code: 'demand_busy',
+      message: '需求档案正被写入'
+    })
+    // 形状不对的照旧归一成 500，不把内部信息漏出去。
+    for (const path of [['weird-code'], ['wrong-status']]) {
+      await expect(runtime.invoke('demo', { ...read, path }, {})).rejects.toMatchObject({
+        code: 'request_failed',
+        status: 500
+      })
+    }
   })
 
   it('passes PluginApiError through and normalizes every other exception', async () => {

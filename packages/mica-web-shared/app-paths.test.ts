@@ -15,6 +15,7 @@ import {
   matchesPluginPagePath,
   pluginPagePath,
   readPluginPageId,
+  readPluginPageRequest,
   toAssetPath,
 } from './app-paths.js';
 
@@ -177,5 +178,29 @@ describe('plugin pages', () => {
     expect(readPluginPageId('/plugins/pages/%2e%2e')).toBe(null);
     expect(readPluginPageId('/plugins/pages/.hidden')).toBe(null);
     expect(readPluginPageId('/plugins/pages/%E0%A4%A')).toBe(null);
+  });
+
+  it('splits a page request into the plugin id and a safe relative path', () => {
+    expect(readPluginPageRequest('/plugins/pages/user.demand-dev')).toEqual({ id: 'user.demand-dev', rest: '' });
+    expect(readPluginPageRequest('/plugins/pages/user.demand-dev/')).toEqual({ id: 'user.demand-dev', rest: '' });
+    expect(readPluginPageRequest('/plugins/pages/user.demand-dev/app.js')).toEqual({
+      id: 'user.demand-dev',
+      rest: 'app.js'
+    });
+    expect(readPluginPageRequest('/plugins/user.demand-dev/console/assets/logo.svg')).toEqual({
+      id: 'user.demand-dev',
+      rest: 'assets/logo.svg'
+    });
+    // 逐段解码：名称里带空格的文件也能取到，但解码后仍是同一段。
+    expect(readPluginPageRequest('/plugins/pages/demo/a%20b.css')).toEqual({ id: 'demo', rest: 'a b.css' });
+    for (const path of [
+      '/plugins/pages/demo/../secret',
+      '/plugins/pages/demo/%2e%2e/secret',
+      '/plugins/pages/demo/a%2Fb',
+      '/plugins/pages/%2e%2e',
+      '/plugins/demo/api/x'
+    ]) {
+      expect(readPluginPageRequest(path)).toBeNull();
+    }
   });
 });

@@ -569,6 +569,7 @@ export function PluginConversation({
               onOpenFile={callbacks.onOpenFile}
               onOpenDocument={callbacks.onOpenDocument}
               onOpenReview={callbacks.onOpenReview}
+              onOpenPage={callbacks.onOpenPage}
               onNewSession={callbacks.onNewSession}
               onResumeSession={callbacks.onResumeSession}
               onOpenTerminal={callbacks.onOpenTerminal}

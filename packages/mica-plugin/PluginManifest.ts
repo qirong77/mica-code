@@ -677,7 +677,22 @@ function readDesktopPage(
   if (input.route !== undefined && !isPluginPageRoute(input.route)) {
     return { ok: false, error: 'desktop.page.route 必须为 1–64 位字母数字、下划线或短横线，不能是 api / pages' };
   }
-  return { ok: true, value: { title, ...(input.route !== undefined ? { route: input.route } : {}) } };
+  // 静态页面目录：只收插件目录里的一个路径段。多段 / `..` / 绝对路径都会让页面托管
+  // 变成任意目录浏览，所以在清单这一层就拒绝，而不是等运行时去判断。
+  if (input.static !== undefined) {
+    const raw = input.static;
+    if (typeof raw !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(raw.trim())) {
+      return { ok: false, error: 'desktop.page.static 必须是插件目录里的一个目录名' };
+    }
+  }
+  return {
+    ok: true,
+    value: {
+      title,
+      ...(input.route !== undefined ? { route: input.route } : {}),
+      ...(typeof input.static === 'string' ? { static: input.static.trim() } : {}),
+    },
+  };
 }
 
 /** Launcher 必须声明标题；尺寸只接受有限数字，再限制到宿主支持的窗口范围。 */

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test'
 import { createElement, Suspense } from 'react'
 import { renderToPipeableStream } from 'react-dom/server'
 import { PassThrough } from 'node:stream'
-import { deferredPluginPage } from './plugin-entries.js'
+import { deferredPluginPage, staticPageEntry } from './plugin-entries.js'
 
 async function render(Component) {
   const chunks = []
@@ -51,5 +51,25 @@ describe('manifest-only plugin page entries', () => {
     expect(loaded).toBe(false)
     expect(await render(entry.Page)).toContain('default page')
     expect(loaded).toBe(true)
+  })
+
+  it('describes a static plugin page without a front-end module', () => {
+    const entry = staticPageEntry({
+      id: 'user.demand-dev',
+      name: 'Demand Dev',
+      icon: 'clipboard-text',
+      desktopPage: { title: '需求开发', static: 'page' }
+    })
+    expect(entry).toEqual({
+      id: 'user.demand-dev',
+      label: 'Demand Dev',
+      icon: 'clipboard-text',
+      launcher: null,
+      page: { title: '需求开发', static: 'page' },
+      staticPage: true
+    })
+    // 普通的打包页仍走模块那条路，这里不该替它编一个入口。
+    expect(staticPageEntry({ id: 'schedule', desktopPage: { title: '排期' } })).toBeNull()
+    expect(staticPageEntry({ id: 'x' })).toBeNull()
   })
 })

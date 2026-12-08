@@ -142,6 +142,14 @@ export type PluginDesktopPage = {
   title: string;
   /** 自定义单段地址 /plugins/<id>/<route>；省略时使用 /plugins/pages/<id>。 */
   route?: string;
+  /**
+   * 插件目录里的静态页面目录（单段名字，里面的 `index.html` 是入口）。
+   *
+   * 声明它就不再找 `desktop.jsx`：运行时按 `/plugins/pages/<id>`（或声明的 route）
+   * 直接托管这个目录，页面里的相对资源（js / css / 图片）照常解析。目录只能是一个
+   * 路径段、不能跳出插件目录——页面是插件自己的文件，不是任意目录浏览。
+   */
+  static?: string;
 };
 
 /**

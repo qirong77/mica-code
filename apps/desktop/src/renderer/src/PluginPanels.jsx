@@ -433,7 +433,8 @@ export function PluginQuickBar({
   onLaunchSession,
   onDialog,
   onOpenPath,
-  onOpenReview
+  onOpenReview,
+  onOpenPage
 }) {
   const pageVisible = usePageVisible(visible, true)
   const visibleRef = useRef(visible)
@@ -749,11 +750,13 @@ export function PluginQuickBar({
       if (!isCurrent(panel)) return
       if (!impression)
         applyPanelResult(result, {
+          pluginId: panel.id,
           onCompose,
           onLaunchSession,
           onDialog: (dialog) => onDialog?.(withPluginDialog(dialog, panel.id)),
           onOpenPath,
-          onOpenReview
+          onOpenReview,
+          onOpenPage
         })
       if (!impression)
         setFeedback(result?.ok === false ? result.error || '动作失败' : result?.message || '')
@@ -1213,7 +1216,8 @@ export function PluginPanels({
   onLaunchSession,
   onDialog,
   onOpenPath,
-  onOpenReview
+  onOpenReview,
+  onOpenPage
 }) {
   const panels = usePluginPanels(role)
   const open = panels.find((panel) => panel.id === openPlugin) || null
@@ -1242,6 +1246,7 @@ export function PluginPanels({
       onDialog={onDialog}
       onOpenPath={onOpenPath}
       onOpenReview={onOpenReview}
+      onOpenPage={onOpenPage}
     />
   )
 }
@@ -1261,7 +1266,8 @@ function PluginPanelDock({
   onLaunchSession,
   onDialog,
   onOpenPath,
-  onOpenReview
+  onOpenReview,
+  onOpenPage
 }) {
   const pageVisible = usePageVisible(visible, true)
   const visibleRef = useRef(visible)
@@ -1408,11 +1414,13 @@ function PluginPanelDock({
           : { resetDrafts: true, submitted, draftScope: options.draftScope }
       )
       applyPanelResult(result, {
+        pluginId,
         onCompose,
         onLaunchSession,
         onDialog: (dialog) => onDialog?.(withPluginDialog(dialog, pluginId)),
         onOpenPath,
-        onOpenReview
+        onOpenReview,
+        onOpenPage
       })
       setFeedback(result?.ok === false ? result.error || '动作失败' : result?.message || '')
       // 动作可能改了插件状态（开关、连接、增删机器）：快捷栏的状态行与菜单要跟着变。
@@ -1431,6 +1439,7 @@ function PluginPanelDock({
       onLaunchSession,
       onOpenPath,
       onOpenReview,
+      onOpenPage,
       pluginId,
       sessionId
     ]

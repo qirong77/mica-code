@@ -1137,6 +1137,24 @@ function threadResponse(ctx: HostContext): Record<string, unknown> {
   };
 }
 
+/**
+ * UI 动作（面板按钮、插件设置、会话级状态、能力选择）之后补一次落盘。
+ *
+ * 这些动作都发生在两轮之间，手上没有 turn 的租约：本地会话直接写就行，云端会话却要求
+ * 「写入必须持有已 await 的租约」，同步 `saveCurrent` 会抛 `Cloud session writes require
+ * an awaited lease`——用户点一下按钮就收到一条后台错误，而这次点击本身什么也没做成。
+ * `saveCurrentAsync` 会自己租一次、写完释放；拿不到租约（另一个窗口正在写同一条会话）
+ * 时只把这一份留到下一轮 checkpoint，动作不该因此失败。
+ */
+export async function saveSessionAfterUiAction(ctx: HostContext): Promise<void> {
+  if (!ctx.sessionId) return;
+  try {
+    await ctx.sessionController.saveCurrentAsync({ allowEmpty: true });
+  } catch {
+    // 动作本身已经生效（状态在内存里），落盘竞争下一轮会补上；这里不把用户的操作变成报错。
+  }
+}
+
 async function handleCodexRequest(
   _id: CodexRequestId,
   method: string,
@@ -1920,7 +1938,7 @@ async function handleCodexRequest(
       // 选择存在会话快照里（不是 config），所以只影响这条会话；落盘后其他窗口/进程
       // 打开同一会话也能读到。
       // 草稿会话（还没有 id）没有可写的文件；首轮保存时会带上这份选择。
-      if (ctx.sessionId) ctx.sessionController.saveCurrent({ allowEmpty: true });
+      await saveSessionAfterUiAction(ctx);
       ctx.writeNotification(MICA_CAPABILITY_NOTIFICATIONS.updated, {
         threadId: ctx.sessionId,
         disabledSkills: selection.disabledSkills,
@@ -1949,7 +1967,7 @@ async function handleCodexRequest(
         ctx.writeResponse({ ok: false, error: result.error, issues: result.issues });
         return;
       }
-      if (ctx.sessionId) ctx.sessionController.saveCurrent({ allowEmpty: true });
+      await saveSessionAfterUiAction(ctx);
       ctx.writeResponse({ ok: true, plugins: listPluginSessionSettings(ctx) });
       return;
     }
@@ -1963,7 +1981,7 @@ async function handleCodexRequest(
       }
       const value = params.value ?? null;
       ctx.agent.setPluginState(pluginId, value === null ? undefined : value);
-      if (ctx.sessionId) ctx.sessionController.saveCurrent({ allowEmpty: true });
+      await saveSessionAfterUiAction(ctx);
       ctx.writeNotification(MICA_SESSION_STATE_NOTIFICATIONS.updated, {
         threadId: ctx.sessionId,
         pluginId,
@@ -2042,7 +2060,7 @@ async function handleCodexRequest(
       // 面板动作可以改会话级插件状态（渠道清单、调度参数这类），而会话状态平时只在
       // 本轮结束时随 checkpoint 落盘。动作之后不补一次落盘，用户配完关掉窗口就丢，
       // 也许久不会开下一轮。落盘交给宿主，插件不需要知道这件事。
-      if (ctx.sessionId) ctx.sessionController.saveCurrent({ allowEmpty: true });
+      await saveSessionAfterUiAction(ctx);
       // 动作可以回一句话（「先添加频道」这类），页面把它显示在按钮旁边。
       ctx.writeResponse({
         ...(await readPluginPanel(ctx, params)),

@@ -139,6 +139,52 @@ export function readPluginPageId(pathname: unknown): string | null {
   return isPluginPathId(id) ? id : null;
 }
 
+/**
+ * 插件页面的一次请求：哪个插件、页面里的哪个相对路径。
+ *
+ * 与 `readPluginPageId` 的区别是它也认页面目录里的子路径（`/plugins/pages/<id>/app.js`）：
+ * 声明了 `desktop.page.static` 的插件由运行时直接托管目录里的静态文件，所以运行时要能
+ * 从同一个地址上分出「哪一个文件的哪一个路径段」。
+ *
+ * `rest` 是已经逐段解码、校验过的相对路径（不带前导斜杠，空串＝页面本身）；路径穿越、
+ * 空段、`.` / `..` 一律返回 null——这是插件自己的页面目录，不是任意目录浏览。
+ */
+export type PluginPageRequest = { id: string; rest: string };
+
+export function readPluginPageRequest(pathname: unknown): PluginPageRequest | null {
+  const value = normalizePathname(pathname);
+  const match = /^\/plugins\/([^/]+)\/([^/]+)((?:\/[^/]+)*)$/.exec(value);
+  if (!match) return null;
+  let id: string;
+  let route: string | null = null;
+  try {
+    if (match[1] === 'pages') id = decodeURIComponent(match[2]!);
+    else {
+      id = decodeURIComponent(match[1]!);
+      route = decodeURIComponent(match[2]!);
+    }
+  } catch {
+    return null;
+  }
+  if (!isPluginPathId(id)) return null;
+  if (route !== null && !isPluginPageRoute(route)) return null;
+  const parts: string[] = [];
+  const suffix = match[3] ?? '';
+  if (suffix) {
+    for (const raw of suffix.split('/').slice(1)) {
+      let part: string;
+      try {
+        part = decodeURIComponent(raw);
+      } catch {
+        return null;
+      }
+      if (!part || part === '.' || part === '..' || part.includes('/') || part.includes('\\')) return null;
+      parts.push(part);
+    }
+  }
+  return { id, rest: parts.join('/') };
+}
+
 /** 是不是应用页面（根路径或它下面的子路径，以及 `/mica-web` 这个显式名字）。 */
 export function isAppPath(pathname: unknown): boolean {
   const value = normalizePathname(pathname);

@@ -505,6 +505,27 @@ export type PluginPanelActionResult = Partial<OperationOutcome> & {
    */
   openExternal?: string;
   openReview?: PluginPanelOpenReview;
+  /**
+   * 让宿主打开**这个插件自己的整页**（清单 `desktop.page`）。
+   *
+   * 面板是「一眼看几行状态」的地方；插件的正事（多份档案、时间轴、看板）在整页里。
+   * 插件只声明意图，宿主按 id 打开同一份页面（随包插件是 `desktop.jsx`，声明了
+   * `desktop.page.static` 的是插件目录里那几份静态文件），所以插件不必自己拼地址，
+   * 也不必知道运行期 id 带没带 `user.` 前缀。
+   */
+  openPage?: PluginPanelOpenPage;
+};
+
+/**
+ * 打开插件整页时带的东西。
+ *
+ * `pluginId` 省略就是「这块面板所属的插件」——插件通常只为自己开页面，写出来反而要
+ * 复述一个运行期才定下来的 id。`search` 是给页面的初始查询参数（页面自己读回来），
+ * 让「从这个按钮直达那一块」可以是一个真地址。
+ */
+export type PluginPanelOpenPage = {
+  pluginId?: string;
+  search?: Record<string, string>;
 };
 
 /**
@@ -1387,6 +1408,7 @@ export function normalizePluginPanelActionResult(input: unknown): PluginPanelAct
   const openPath = openPathOf(raw.openPath);
   const openExternal = openExternalOf(raw.openExternal);
   const openReview = openReviewOf(raw.openReview);
+  const openPage = openPageOf(raw.openPage);
   return {
     ...(message ? { message } : {}),
     ...(compose ? { compose } : {}),
@@ -1396,6 +1418,7 @@ export function normalizePluginPanelActionResult(input: unknown): PluginPanelAct
     ...(openPath ? { openPath } : {}),
     ...(openExternal ? { openExternal } : {}),
     ...(openReview ? { openReview } : {}),
+    ...(openPage ? { openPage } : {}),
   };
 }
 
@@ -1406,6 +1429,32 @@ export function normalizePluginPanelActionResult(input: unknown): PluginPanelAct
 function openExternalOf(value: unknown): string | undefined {
   const url = text(value, MAX_CELL_LINK);
   return /^(https?:|mailto:)/i.test(url) ? url : undefined;
+}
+
+/**
+ * 「打开我自己的整页」：`{}` 也是合法写法（就是「开我这个插件的页面」）。
+ *
+ * 不能因为对象空就丢掉——那正是最常见的一种写法。只有明确给了 pluginId 或 search 时才
+ * 需要长度归一化；认不出的形状（字符串、数组）当没写，宿主不会拿它去开一个空页面。
+ */
+function openPageOf(value: unknown): PluginPanelOpenPage | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value === 'object' && !Array.isArray(value)) {
+    const raw = value as Record<string, unknown>;
+    const pluginId = text(raw.pluginId, 120);
+    const search: Record<string, string> = {};
+    for (const [key, item] of Object.entries(record(raw.search))) {
+      const name = key.trim().slice(0, 64);
+      const content = text(item, 512);
+      if (name && content) search[name] = content;
+    }
+    return {
+      ...(pluginId ? { pluginId } : {}),
+      ...(Object.keys(search).length > 0 ? { search } : {}),
+    };
+  }
+  // `openPage: true` 与 `{}` 同义：插件在一份 JSON 里写「打开我的页面」。
+  return value === true ? {} : undefined;
 }
 
 function openReviewOf(value: unknown): PluginPanelOpenReview | undefined {

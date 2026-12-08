@@ -223,7 +223,7 @@ export function PluginPage({
     }),
     [Conversation, hostApi, beforeClose, close, pagePath, pin, setPageSearch]
   )
-  const Page = entry.module.Page ?? entry.module.default
+  const Page = entry.staticPage ? null : entry.module.Page ?? entry.module.default
 
   return (
     <div className="no-drag fixed inset-0 z-[9500] flex flex-col bg-canvas">
@@ -259,17 +259,46 @@ export function PluginPage({
       </header>
       {/* is-fill 让插件内容占满标题栏以下的空间。 */}
       <div className="mica-config-ui is-embed is-fill min-h-0 flex-1 overflow-hidden">
-        <Suspense
-          fallback={
-            <div className="grid h-full place-items-center text-xs text-fg-muted">正在加载…</div>
-          }
-        >
-          <PluginSurface api={api} surface="page" className="h-full min-h-0">
-            <Page api={api} onClose={close} />
-          </PluginSurface>
-        </Suspense>
+        {entry.staticPage ? (
+          <StaticPluginPage entry={entry} pagePath={pagePath} search={initialSearch} />
+        ) : (
+          <Suspense
+            fallback={
+              <div className="grid h-full place-items-center text-xs text-fg-muted">正在加载…</div>
+            }
+          >
+            <PluginSurface api={api} surface="page" className="h-full min-h-0">
+              <Page api={api} onClose={close} />
+            </PluginSurface>
+          </Suspense>
+        )}
       </div>
     </div>
+  )
+}
+
+/**
+ * 插件自己写的那份页面（清单 `desktop.page.static`）。
+ *
+ * 地址就是运行时托管插件目录的那一个（`/plugins/pages/<id>`），所以同源 iframe 里
+ * 既能取到自己的 js / css，也能同源 `fetch('/plugin/<id>/api/…')`——页面与接口是插件
+ * 自己的两半，宿主只提供壳（返回、标题、可复制的地址）。
+ *
+ * `src` 只取首次挂载时的值：静态页面自己管自己的 history（列表里换一个需求不该让整页
+ * 重新加载），宿主跟着 `search` 改 `src` 只会把页面刷掉。
+ */
+function StaticPluginPage({ entry, pagePath, search }) {
+  // 只在首屏拼一次：之后的查询参数由页面自己维护（`history.replaceState`），宿主若跟着
+  // 改 src，换一个需求就会把整页刷新一次。
+  const src = useMemo(() => `${window.location.origin}${pagePath}${search || ''}`, [pagePath, search])
+  return (
+    <iframe
+      key={entry.id}
+      title={entry.page.title || entry.label}
+      src={src}
+      className="h-full w-full border-0 bg-canvas"
+      allow="clipboard-read; clipboard-write"
+    />
   )
 }
 

@@ -425,6 +425,30 @@ describe('applyPanelResult', () => {
     applyPanelResult(null, handlers)
     expect(seen).toEqual({ composed: '', launched: null, dialog: null })
   })
+
+  test('opens the panel plugin page, defaulting to the plugin that declared the panel', () => {
+    const opened = []
+    applyPanelResult(
+      { ok: true, openPage: {} },
+      { pluginId: 'user.demand-dev', onOpenPage: (pluginId, search) => opened.push({ pluginId, search }) }
+    )
+    expect(opened).toEqual([{ pluginId: 'user.demand-dev', search: undefined }])
+  })
+
+  test('lets an action name another plugin page and pass its initial search', () => {
+    const opened = []
+    applyPanelResult(
+      { ok: true, openPage: { pluginId: 'schedule', search: { task: 'abc' } } },
+      { pluginId: 'user.demand-dev', onOpenPage: (pluginId, search) => opened.push({ pluginId, search }) }
+    )
+    expect(opened).toEqual([{ pluginId: 'schedule', search: { task: 'abc' } }])
+  })
+
+  test('does not open a page when the host cannot tell which plugin it belongs to', () => {
+    let calls = 0
+    applyPanelResult({ ok: true, openPage: {} }, { onOpenPage: () => (calls += 1) })
+    expect(calls).toBe(0)
+  })
 })
 
 describe('pluginPanelTabs', () => {

@@ -84,6 +84,52 @@ function fixture({ queries = { summary: () => ({ count: 1 }) }, loader, ...route
   return { route, runtime, disabled, call, loads: () => loads }
 }
 
+describe('plugin static pages', () => {
+  function staticFixture() {
+    const pageRoot = tempDir()
+    writeFileSync(join(pageRoot, 'index.html'), '<html><body>DEMAND</body></html>')
+    writeFileSync(join(pageRoot, 'app.js'), 'console.log(1)')
+    const manifest = {
+      id: 'user.demand-dev',
+      name: 'Demand',
+      version: '1.0.0',
+      desktopPage: { title: '需求开发', static: 'page' }
+    }
+    const harness = fixture({
+      staticPages: {
+        rootOf: (pluginId) => (pluginId === 'user.demand-dev' ? pageRoot : null),
+        manifestOf: (pluginId) => (pluginId === 'user.demand-dev' ? manifest : null)
+      }
+    })
+    return { ...harness, pageRoot, manifest }
+  }
+
+  it('serves the plugin directory as its page, including relative assets', async () => {
+    const { call } = staticFixture()
+    const page = await call('/plugins/pages/user.demand-dev')
+    expect(page.handled).toBe(true)
+    expect(page.res.status).toBe(200)
+    expect(page.res.headers['content-type']).toContain('text/html')
+    // 静态文件按字节回，测试里的 response 记录的是 Buffer。
+    expect(String(page.res.body)).toContain('DEMAND')
+    // 页面地址没有尾斜杠：补一条 <base> 让 `./app.js` 解析到页面目录。
+    expect(String(page.res.body)).toContain('<base href="/plugins/pages/user.demand-dev/" />')
+    const asset = await call('/plugins/pages/user.demand-dev/app.js')
+    expect(asset.res.status).toBe(200)
+    expect(asset.res.headers['content-type']).toContain('text/javascript')
+    expect(String(asset.res.body)).toContain('console.log')
+  });
+
+  it('keeps the page read-only and terminal: no SPA fallback, no POST, no traversal', async () => {
+    const { call, disabled } = staticFixture()
+    expect((await call('/plugins/pages/user.demand-dev/missing.js')).res.status).toBe(404)
+    expect((await call('/plugins/pages/user.demand-dev/../secret')).res.status).toBe(404)
+    expect((await call('/plugins/pages/user.demand-dev', { method: 'POST' })).res.status).toBe(405)
+    disabled.add('user.demand-dev')
+    expect((await call('/plugins/pages/user.demand-dev')).res.status).toBe(404)
+  });
+});
+
 describe('application /plugins namespace', () => {
   it('serves only the precise declared page route; a custom route has no default alias', async () => {
     const { call, disabled, loads } = fixture()

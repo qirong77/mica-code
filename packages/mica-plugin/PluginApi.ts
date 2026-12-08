@@ -12,6 +12,11 @@ export type PluginApiContext = {
   pluginId: string;
   pluginVersion: string;
   data: PluginDataApi;
+  /**
+   * `$MICA_HOME`。插件自己的目录布局（需求档案这类结构化的东西）由插件解释，宿主不解析；
+   * 页面与接口要跟会话读写同一份文件时，就靠它拼出插件数据目录。
+   */
+  configDir: string;
   settings: Pick<PluginSettingsStore, 'get'>;
 };
 
