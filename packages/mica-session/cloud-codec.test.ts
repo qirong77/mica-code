@@ -126,6 +126,68 @@ function serviceDetail(bundle: CloudSessionBundle) {
 }
 
 describe('cloud session codec', () => {
+  it.each([false, true])(
+    'reads a newly-created empty session before its first checkpoint (historyOnly=%s)',
+    async (historyOnly) => {
+      const restored = await decodeCloudSession(
+        {
+          id: 'blank-session',
+          contentRevision: 0,
+          title: 'Untitled session',
+          cwd: '/project',
+          createdAt: 1_000,
+          updatedAt: 1_000,
+          metadata: {},
+          messages: [],
+          usageEvents: [],
+          plugins: {},
+        },
+        async () => {
+          throw new Error('empty sessions must not fetch objects');
+        },
+        { historyOnly },
+      );
+
+      expect(restored).toMatchObject({
+        id: 'blank-session',
+        revision: 0,
+        title: 'Untitled session',
+        cwd: '/project',
+        turnState: 'completed',
+        snapshot: {
+          providerId: '',
+          protocol: 'openai_responses',
+          model: '',
+          effort: 'medium',
+          role: 'default',
+          messageFormat: PI_MESSAGE_FORMAT,
+          messages: [],
+          conversationMessages: [],
+          usageHistory: [],
+          lastUsage: undefined,
+        },
+      });
+    },
+  );
+
+  it('continues to reject non-empty history without the Pi format', async () => {
+    await expect(
+      decodeCloudSession(
+        {
+          id: 'legacy-session',
+          contentRevision: 1,
+          metadata: {},
+          messages: [{ role: 'user', seq: 0, metadata: {}, parts: [] }],
+          usageEvents: [],
+          plugins: {},
+        },
+        async () => {
+          throw new Error('invalid history must not fetch objects');
+        },
+      ),
+    ).rejects.toThrow('会话的模型历史不是当前格式');
+  });
+
   it('round-trips signed Pi history, independent usage, UI notices and plugin data through the service wire', async () => {
     const { put, get } = objects();
     const messages: Message[] = [
