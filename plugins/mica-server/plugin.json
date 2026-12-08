@@ -1,8 +1,8 @@
 {
   "id": "mica-server",
   "name": "mica-server",
-  "version": "1.0.0",
-  "description": "配置会话服务地址与本机名称。留空地址可使用本地 SQLite。",
+  "version": "1.1.0",
+  "description": "配置会话服务与本机名称，并通过服务端中继在其它电脑上运行。",
   "icon": "server",
   "author": "Mica Code",
   "main": "index.ts",
@@ -29,15 +29,6 @@
       "createAction": "create-machine",
       "createLabel": "＋ 新建…",
       "description": "从服务端已登记的机器里选；没有你的机器就选「新建」——登记之后在下拉里挑它。"
-    },
-    {
-      "key": "runtimeUrl",
-      "type": "text",
-      "label": "运行地址",
-      "format": "url",
-      "default": "",
-      "placeholder": "http://192.168.1.20:8787",
-      "description": "其它电脑打开这台电脑 Mica 的地址。需要先在 Connections 中开启局域网访问；留空时这台机器只能查看会话，不能作为运行电脑切换。"
     }
   ],
   "status": [

@@ -225,7 +225,7 @@ it('reopens the migration without duplicating it and isolates users', async () =
     );
     expect(probe.query('SELECT version FROM schema_migrations').all()).toEqual([
       { version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }, { version: 5 }, { version: 6 }, { version: 7 },
-      { version: 8 }, { version: 9 }, { version: 10 },
+      { version: 8 }, { version: 9 }, { version: 10 }, { version: 11 },
     ]);
   } finally {
     probe.close();
@@ -239,6 +239,44 @@ it('reopens the migration without duplicating it and isolates users', async () =
   } finally {
     reopened.close();
     other.close();
+  }
+});
+
+it('removes the retired machine runtime URL without losing registered machines', async () => {
+  const db = await database();
+  db.close();
+  const legacy = new Database(db.path);
+  try {
+    legacy.exec(`
+      ALTER TABLE machines ADD COLUMN runtime_url TEXT;
+      DELETE FROM schema_migrations WHERE version = 11;
+      INSERT INTO machines (machine_id, machine_name, name_key, runtime_url)
+      VALUES ('11111111-1111-4111-8111-111111111111', 'Travel Mac', 'travel mac', 'http://192.168.1.2:8787');
+    `);
+  } finally {
+    legacy.close();
+  }
+
+  const upgraded = await openUserDatabase(roots.at(-1)!, 'user-1');
+  try {
+    const probe = new Database(upgraded.path, { readonly: true });
+    try {
+      expect(
+        probe
+          .query<{ name: string }, []>('PRAGMA table_info(machines)')
+          .all()
+          .map((column) => column.name),
+      ).not.toContain('runtime_url');
+      expect(
+        probe.query<{ machineName: string }, []>(
+          'SELECT machine_name AS machineName FROM machines',
+        ).all(),
+      ).toEqual([{ machineName: 'Travel Mac' }]);
+    } finally {
+      probe.close();
+    }
+  } finally {
+    upgraded.close();
   }
 });
 

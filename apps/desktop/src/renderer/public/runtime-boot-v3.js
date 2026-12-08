@@ -2,6 +2,8 @@
 ;(function startRuntimeRequests() {
   if (window.__micaRuntimeBootV3 || window.mica) return
   if (location.protocol !== 'http:' && location.protocol !== 'https:') return
+  var machineId = new URLSearchParams(location.search).get('remoteMachine') || ''
+  var runtimeBase = machineId ? '/remote-runtime/' + encodeURIComponent(machineId) : ''
   // 即使主模块还没加载，失败也立即被接住；由 transport 原样处理状态和异常。
   function fetchEarly(url, options) {
     const controller = new AbortController()
@@ -17,8 +19,8 @@
     return { pending: pending, abort: function (reason) { controller.abort(reason) } }
   }
   window.__micaRuntimeBootV3 = {
-    env: fetchEarly('/api/env', { cache: 'no-store' }),
-    uiState: fetchEarly('/api/invoke', {
+    env: fetchEarly(runtimeBase + '/api/env', { cache: 'no-store' }),
+    uiState: fetchEarly(runtimeBase + '/api/invoke', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: '{"channel":"ui-state:get"}'

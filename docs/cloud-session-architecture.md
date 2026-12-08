@@ -149,6 +149,13 @@ SQLite 删除后的空闲页可复用，不承诺数据库文件即时缩小或�
 - `GET/POST /v1/usage`
 - `GET /v1/machines`
 - `POST /v1/machines/register`
+- `GET /v1/machines/:machineId/relay/commands`
+- `POST /v1/machines/:machineId/relay/requests`
+- `GET /v1/machines/:machineId/relay/requests/:id`
+- `POST /v1/machines/:machineId/relay/requests/:id/response`
+- `GET|POST /v1/machines/:machineId/relay/requests/:id/events`
+- `POST /v1/machines/:machineId/relay/requests/:id/finish`
+- `POST /v1/machines/:machineId/relay/requests/:id/cancel`
 - `GET /v1/changes`
 - `POST /v1/objects`
 - `GET /v1/objects/:hash`
@@ -156,6 +163,11 @@ SQLite 删除后的空闲页可复用，不承诺数据库文件即时缩小或�
 - `PUT /v1/settings/:key`
 
 正文与压缩写入要求有效 `leaseId` 和 `expectedRevision`。`usage` 以收据唯一键去重，对象以内容去重；普通 append 不保证盲重试成功，响应丢失时重读 revision 和实体 ID。不缓存已删除的正文来应答重试。
+
+机器中继由运行中的每台 Mica 主动向 Session Service 长轮询。远程窗口从当前电脑加载 UI；
+`/api/*`、`/plugins/*` 与 SSE 事件经 `/remote-runtime/:machineId/*` 转成中继请求，由目标电脑的
+运行时本地执行并回传。中继队列只存在服务进程内存中，不持久化请求正文；服务重启、目标离线或
+请求超时会显式中止，不会退回当前电脑执行，也不会写入另一份会话数据。
 
 `GET /v1/stats?from=YYYY-MM-DD&to=YYYY-MM-DD` 是只读投影：服务端直接在 `usage_daily` 上按会话、本地日、模型和来源聚合所选区间，响应中不包含逐条收据；`activity` 另给完整历史每日一行的紧凑汇总，维持日历与连续活跃天数。省略日期参数时才返回全部会话明细；非法或反向区间返回 422。桌面端只按已选区间渲染，不会为了默认 7 天视图下载全部历史。
 

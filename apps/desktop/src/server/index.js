@@ -86,6 +86,8 @@ import { createPluginWebRuntime } from '../host/plugin-web-runtime.js'
 import { createPluginWebRoute } from './plugin-web-route.js'
 import { createPluginApiRuntime } from '../host/plugin-api-runtime.js'
 import { createPluginApiRoute } from './plugin-api-route.js'
+import { createMachineRelayClient, startMachineRelayAgent } from '../host/machine-relay-client.js'
+import { createRemoteRuntimeRoute } from './remote-runtime-route.js'
 import { servePluginPage } from './plugin-page-route.js'
 import { officialPluginManifests } from '@packages/mica-official-plugins/manifests.js'
 import { readDisabledPluginIds } from '@packages/mica-plugin/PluginState.js'
@@ -812,6 +814,8 @@ export async function startDesktopServer(options = {}) {
     verifyOrigin: verifyRequestOrigin,
     servePage: (req, res, allowed) => servePluginPage(req, res, rendererRoot, allowed)
   })
+  const machineRelay = createMachineRelayClient()
+  const remoteRuntimeRoute = createRemoteRuntimeRoute({ relay: machineRelay })
 
   const sharing = !cloudSessionsEnabled() && options.sharing !== false
   const attachmentUploads = createAttachmentUploads({ sendJson })
@@ -825,13 +829,20 @@ export async function startDesktopServer(options = {}) {
       pluginMcpRoute,
       pluginWebRoute,
       pluginApiRoute,
-      attachmentUploads
+      attachmentUploads,
+      remoteRuntimeRoute
     })
   )
   const host = options.host || '0.0.0.0'
   const port = await listenWithFallback(server, host, options.port || DEFAULT_RUNTIME_PORT, {
     label: '端口'
   })
+  const relayAbort = new AbortController()
+  const stopMachineRelay = startMachineRelayAgent(
+    machineRelay,
+    `http://127.0.0.1:${port}`,
+    { signal: relayAbort.signal }
+  )
 
   // 分享链接要拼出「别人能连到」的地址（自己这个端口 + /share），所以必须在端口确定
   // （可能已回退）之后告知
@@ -863,6 +874,8 @@ export async function startDesktopServer(options = {}) {
   const close = async () => {
     if (closing) return
     closing = true
+    relayAbort.abort()
+    stopMachineRelay()
     for (const res of sseClients) {
       try {
         res.end()
@@ -959,7 +972,8 @@ function createRequestHandler({
   pluginMcpRoute = null,
   pluginApiRoute = null,
   pluginWebRoute = null,
-  attachmentUploads = null
+  attachmentUploads = null,
+  remoteRuntimeRoute = null
 }) {
   return (req, res) => {
     void (async () => {
@@ -1015,6 +1029,7 @@ function createRequestHandler({
         // Pages and read-only queries share the current HTTP port and origin guard.
         // Consume all /plugins paths, including unknown ones, before static SPA fallback.
         if (pluginWebRoute && (await pluginWebRoute(req, res, pathname))) return
+        if (remoteRuntimeRoute && (await remoteRuntimeRoute(req, res, pathname, url))) return
 
         // 受控能力的 MCP 端点（/mcp/browser、/mcp/terminal）：agent 的唯一入口。
         // 和 /api 同一套来源校验；MCP 用 POST/GET/DELETE，不能落到下面「只允许 GET」的兜底上。

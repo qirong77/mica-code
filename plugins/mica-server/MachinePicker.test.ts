@@ -65,27 +65,26 @@ describe('mica-server computer picker', () => {
         {
           configured: true,
           currentMachineName: 'Studio',
-          currentRuntimeUrl: 'http://127.0.0.1:8896',
           machines: [
             {
               machineId: 'machine-a',
               machineName: 'Studio',
-              runtimeUrl: 'http://127.0.0.1:8896',
+              online: true,
             },
             {
               machineId: 'machine-b',
               machineName: 'Travel',
-              runtimeUrl: 'http://127.0.0.1:8897',
+              online: true,
             },
           ],
         },
-        'http://127.0.0.1:8896',
+        'machine-a',
       ),
     ).toEqual([
       {
         machineId: 'machine-b',
         machineName: 'Travel',
-        runtimeUrl: 'http://127.0.0.1:8897',
+        online: true,
       },
     ]);
   });
@@ -96,13 +95,12 @@ describe('mica-server computer picker', () => {
         {
           configured: true,
           currentMachineName: 'Studio',
-          currentRuntimeUrl: 'http://127.0.0.1:8896',
           machines: [
-            { value: 'Studio', label: 'Studio', machineId: 'machine-a', runtimeUrl: 'http://127.0.0.1:8896' },
-            { value: 'Travel Mac', label: 'Travel Mac', machineId: 'machine-b', runtimeUrl: 'http://127.0.0.1:8897' },
+            { value: 'Studio', label: 'Studio', machineId: 'machine-a', online: true },
+            { value: 'Travel Mac', label: 'Travel Mac', machineId: 'machine-b', online: true },
           ],
         },
-        'http://127.0.0.1:8896',
+        'machine-a',
       )[0],
     ).toMatchObject({ label: 'Travel Mac', machineId: 'machine-b' });
   });
@@ -114,19 +112,18 @@ describe('mica-server computer picker', () => {
         read: vi.fn(async () => ({
           configured: true,
           currentMachineName: 'Studio',
-          currentRuntimeUrl: 'http://127.0.0.1:8896',
           machines: [
             {
               value: 'Studio',
               label: 'Studio',
               machineId: 'machine-a',
-              runtimeUrl: 'http://127.0.0.1:8896',
+              online: true,
             },
             {
               value: 'Travel',
               label: 'Travel',
               machineId: 'machine-b',
-              runtimeUrl: 'http://127.0.0.1:8897',
+              online: true,
             },
           ],
         })),
@@ -166,7 +163,6 @@ describe('mica-server computer picker', () => {
         read: vi.fn(async () => ({
           configured: false,
           currentMachineName: 'Studio',
-          currentRuntimeUrl: '',
           machines: [],
         })),
       },

@@ -99,8 +99,6 @@ export interface SettingsRepository {
 export type MachineRegistration = {
   machineId: string;
   machineName: string;
-  /** Reachable Mica runtime origin for this registered computer. */
-  runtimeUrl?: string;
 };
 
 export interface MachineRepository {

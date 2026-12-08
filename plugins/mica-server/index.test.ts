@@ -52,27 +52,25 @@ describe('mica-server plugin', () => {
       if (request.url.endsWith('/v1/machines'))
         return micaWireJsonResponse({
           ok: true,
-          data: { machines: [{ machineId: 'machine-id', machineName: 'Office Mac', runtimeUrl: 'http://127.0.0.1:8897' }] },
+          data: { machines: [{ machineId: 'machine-id', machineName: 'Office Mac', online: true }] },
         });
       return micaWireJsonResponse({ ok: true, data: { machineId: (await readMicaWireRequestJson(requests[0]!.clone())).machineId, machineName: 'Office Mac' } });
     });
     const connect = fixture({
       serverUrl: 'http://127.0.0.1:9877',
       machineName: ' Office Mac ',
-      runtimeUrl: ' http://127.0.0.1:8897 ',
     });
     expect(requests).toHaveLength(0);
     await expect(connect()).resolves.toEqual({
-      message: '已连接会话服务，本机名称与运行地址登记成功。',
+      message: '已连接会话服务，本机名称登记成功。',
     });
     expect(requests).toHaveLength(2);
     expect(requests[0]!.url).toBe('http://127.0.0.1:9877/v1/machines/register');
     expect(requests[0]!.headers.has('authorization')).toBe(false);
     expect(requests[1]!.url).toBe('http://127.0.0.1:9877/v1/machines');
-    const body = await readMicaWireRequestJson<{ machineId: string; machineName: string; runtimeUrl: string }>(requests[0]!);
+    const body = await readMicaWireRequestJson<{ machineId: string; machineName: string }>(requests[0]!);
     expect(body.machineId).toMatch(/^[0-9a-f-]{36}$/);
     expect(body.machineName).toBe('Office Mac');
-    expect(body.runtimeUrl).toBe('http://127.0.0.1:8897');
   });
 
   it('can retry a server name conflict with corrected settings and the same local identity', async () => {
@@ -81,7 +79,7 @@ describe('mica-server plugin', () => {
       if (url.pathname.endsWith('/v1/machines')) {
         return micaWireJsonResponse({
           ok: true,
-          data: { machines: [{ machineId: ids[0], machineName: 'Travel Mac', runtimeUrl: 'http://127.0.0.1:8897' }] },
+          data: { machines: [{ machineId: ids[0], machineName: 'Travel Mac', online: true }] },
         });
       }
       const data = await readMicaWireRequestJson(new Request(url, init)) as { machineId: string; machineName: string };
@@ -120,7 +118,6 @@ describe('mica-server plugin', () => {
         get: () => ({
           serverUrl: 'http://127.0.0.1:9877',
           machineName: 'Office Mac',
-          runtimeUrl: 'http://127.0.0.1:8897',
         }),
       },
       data: {

@@ -1,3 +1,5 @@
+import { runtimeUrl } from './runtime-url.js'
+
 // 渲染层性能探针：每秒采一个点，每 15 秒整批交给运行时落盘
 // （`host/perf.js` → `~/Library/Logs/mica/perf-YYYYMMDD.jsonl`，保留 7 天）。
 //
@@ -13,7 +15,6 @@
 //   `rows` 只数**可见**那个对话的记录行，面板里看到的才是「这条会话多长」。
 //
 // 错误采集在 log-probe.js（scope=renderer），这里只负责计时，避免两处重复记录。
-const INVOKE = '/api/invoke'
 const SAMPLE_MS = 1000
 const FLUSH_MS = 15000
 // 内存里最多攒 5 分钟（300 点）；写盘失败时不丢，攒到下轮重试。
@@ -164,7 +165,7 @@ export function startPerfProbe(win, doc) {
     const tailDropped = dropped
     dropped = 0
     try {
-      const response = await win.fetch(INVOKE, {
+      const response = await win.fetch(runtimeUrl('/api/invoke'), {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({

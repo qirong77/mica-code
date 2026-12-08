@@ -1,3 +1,5 @@
+import { runtimeUrl } from './runtime-url.js'
+
 // 单次请求保持在常见反向代理的 1 MiB 限制以内；三路并行减少高 RTT 下逐块等待。
 const CHUNK_BYTES = 512 * 1024
 const MAX_FILE_BYTES = 64 * 1024 * 1024
@@ -74,7 +76,7 @@ export async function uploadAttachment(file, { kind = 'attachment', onProgress, 
   try {
     onProgress?.({ loaded: 0, total: file.size, phase: 'uploading' })
     const created = await uploadRequest(
-      '/api/uploads',
+      runtimeUrl('/api/uploads'),
       {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -90,7 +92,7 @@ export async function uploadAttachment(file, { kind = 'attachment', onProgress, 
     id = created.id
     if (typeof id !== 'string' || !/^[a-z0-9-]+$/i.test(id) || created.chunkSize !== CHUNK_BYTES)
       throw new UploadError('上传接口版本不一致，请刷新页面后重试')
-    const url = `/api/uploads/${encodeURIComponent(id)}`
+    const url = runtimeUrl(`/api/uploads/${encodeURIComponent(id)}`)
     let nextOffset = 0
     let loaded = 0
     const worker = async () => {
@@ -136,7 +138,7 @@ export async function uploadAttachment(file, { kind = 'attachment', onProgress, 
     controller.abort(error)
     if (id) {
       // 清理使用独立信号，不能沿用刚刚中断的上传信号。
-      await fetch(`/api/uploads/${encodeURIComponent(id)}`, {
+      await fetch(runtimeUrl(`/api/uploads/${encodeURIComponent(id)}`), {
         method: 'DELETE',
         signal: AbortSignal.timeout(5000)
       }).catch(() => {})

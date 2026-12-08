@@ -6,7 +6,6 @@ import type { PluginWebContext, PluginWebHandler } from '@packages/mica-plugin/i
  *
  * This deliberately reads the account-level machine registry rather than the
  * local Connections address book. Registration owns computer identity; the
- * optional runtimeUrl only tells peers where that computer's Mica UI lives.
  */
 export default function createWeb(context: PluginWebContext): PluginWebHandler {
   return {
@@ -16,13 +15,10 @@ export default function createWeb(context: PluginWebContext): PluginWebHandler {
         const serverUrl = typeof settings.serverUrl === 'string' ? settings.serverUrl.trim() : '';
         const currentMachineName =
           typeof settings.machineName === 'string' ? settings.machineName.trim() : '';
-        const currentRuntimeUrl =
-          typeof settings.runtimeUrl === 'string' ? settings.runtimeUrl.trim() : '';
         if (!serverUrl) {
           return {
             configured: false,
             currentMachineName,
-            currentRuntimeUrl,
             machines: [],
           };
         }
@@ -35,7 +31,6 @@ export default function createWeb(context: PluginWebContext): PluginWebHandler {
           return {
             configured: true,
             currentMachineName,
-            currentRuntimeUrl,
             machines,
           };
         } catch (error) {
@@ -43,7 +38,6 @@ export default function createWeb(context: PluginWebContext): PluginWebHandler {
           return {
             configured: true,
             currentMachineName,
-            currentRuntimeUrl,
             machines: [],
             error: error instanceof Error ? error.message : String(error),
           };

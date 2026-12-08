@@ -1,3 +1,5 @@
+import { runtimeUrl } from './runtime-url.js'
+
 // 渲染层错误采集：把 console.error/warn 与未捕获异常推到 host 日志（scope=renderer）。
 //
 // 白屏、渲染抛错、接口失败的现场最容易丢，因为用户往往只看到界面不对。
@@ -5,7 +7,6 @@
 //
 // 限流策略：同样的消息 10 秒内只记一次（React 报错常成片刷屏），
 // 每轮最多推 50 条，避免日志本身影响性能。
-const INVOKE = '/api/invoke'
 const FLUSH_MS = 5000
 const DEDUPE_MS = 10000
 const MAX_BATCH = 50
@@ -54,7 +55,7 @@ export function startLogProbe(win) {
     if (pending.length === 0 || stopped) return
     const entries = pending.splice(0, MAX_BATCH)
     try {
-      const response = await win.fetch(INVOKE, {
+      const response = await win.fetch(runtimeUrl('/api/invoke'), {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ channel: 'log:report', payload: { scope: 'renderer', entries } })

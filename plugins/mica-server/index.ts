@@ -44,11 +44,9 @@ export default function setup(ctx: SetupContext): void {
     const name = typeof values?.createName === 'string' ? values.createName.trim() : '';
     if (!name) throw new Error('机器名称不能为空');
 
-    const runtimeUrl = typeof values?.runtimeUrl === 'string' ? values.runtimeUrl.trim() : '';
     await registerSessionServiceMachine(url, {
       machineId: crypto.randomUUID(),
       machineName: name,
-      ...(runtimeUrl ? { runtimeUrl } : {}),
     });
     const machines = await listSessionServiceMachines(url);
     return {
@@ -79,7 +77,7 @@ type ConnectionContext = {
 };
 
 export async function connectSessionService(ctx: ConnectionContext): Promise<string> {
-  const { serverUrl, machineName, runtimeUrl } = ctx.settings.get();
+  const { serverUrl, machineName } = ctx.settings.get();
   const url = serverUrl?.trim();
   const name = machineName?.trim();
   if (!url) {
@@ -96,12 +94,11 @@ export async function connectSessionService(ctx: ConnectionContext): Promise<str
     await ensureSessionServiceRegistered({
       url,
       machineName: name,
-      runtimeUrl: runtimeUrl?.trim() || '',
       token: '',
     });
     await listSessionServiceMachines(url);
     reportConnection(ctx, { level: 'ok', text: '已连接' });
-    return '已连接会话服务，本机名称与运行地址登记成功。';
+    return '已连接会话服务，本机名称登记成功。';
   } catch (error) {
     reportConnection(ctx, { level: 'error', text: '连接失败' });
     throw error;

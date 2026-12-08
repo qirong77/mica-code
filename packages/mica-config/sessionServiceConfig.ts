@@ -20,8 +20,8 @@ export type SessionServiceLocalFallback = Readonly<{
 
 type SessionServiceConfig = Readonly<
   (
-    | { url: string; token: string; machineName?: never; runtimeUrl?: never }
-    | { url: string; machineName: string; token?: ''; runtimeUrl?: string }
+    | { url: string; token: string; machineName?: never }
+    | { url: string; machineName: string; token?: '' }
   )
 >;
 const LOCAL: SessionServiceConfig = Object.freeze({ url: '', token: '' });
@@ -49,19 +49,16 @@ export function resolveSessionServiceConfig(): SessionServiceConfig {
   }
   // Unexpected corruption must not silently send the user to a different store.
   try {
-    const stored = JSON.parse(raw) as { serverUrl?: unknown; machineName?: unknown; runtimeUrl?: unknown } | null;
+    const stored = JSON.parse(raw) as { serverUrl?: unknown; machineName?: unknown } | null;
     if (!stored || typeof stored !== 'object' || Array.isArray(stored)) throw new Error();
     if (stored.serverUrl !== undefined && typeof stored.serverUrl !== 'string') throw new Error();
     const url = stored.serverUrl?.trim() ?? '';
     if (!url) return LOCAL;
     if (stored.machineName !== undefined && typeof stored.machineName !== 'string') throw new Error();
-    if (stored.runtimeUrl !== undefined && typeof stored.runtimeUrl !== 'string') throw new Error();
-    const runtimeUrl = stored.runtimeUrl?.trim() ?? '';
     // The plugin uses the registration protocol, not bearer authentication.
     return {
       url,
       machineName: stored.machineName?.trim() ?? '',
-      ...(runtimeUrl ? { runtimeUrl } : {}),
     };
   } catch {
     // Parsing errors can quote the source document, including the token.
@@ -139,11 +136,7 @@ export function sessionServiceAuthHeaders(config: SessionServiceConfig): Record<
 }
 
 function serviceTarget(config: SessionServiceConfig): string {
-  return JSON.stringify([
-    config.url,
-    config.machineName,
-    ...(config.runtimeUrl ? [config.runtimeUrl] : []),
-  ]);
+  return JSON.stringify([config.url, config.machineName]);
 }
 
 /** Preserve host selection across env merges and abort child startup on changed plugin settings. */
@@ -203,7 +196,7 @@ function registerRetryDelay(ms: number): Promise<void> {
 export async function listSessionServiceMachines(
   url: string,
   fetchImpl: (url: URL, init: RequestInit) => Promise<Response> = fetch,
-): Promise<{ value: string; label: string; machineId: string; runtimeUrl?: string }[]> {
+): Promise<{ value: string; label: string; machineId: string; online?: boolean }[]> {
   const base = url.trim();
   if (!base) return [];
   let response: Response;
@@ -219,7 +212,7 @@ export async function listSessionServiceMachines(
   const body = (await readSessionServiceJson(response).catch(() => null)) as
     | {
         ok?: boolean;
-        data?: { machines?: { machineId?: unknown; machineName?: unknown; runtimeUrl?: unknown }[] };
+        data?: { machines?: { machineId?: unknown; machineName?: unknown; online?: unknown }[] };
       }
     | null;
   if (!response.ok || body?.ok !== true) throw new Error('读取机器列表失败');
@@ -229,9 +222,7 @@ export async function listSessionServiceMachines(
       value: typeof machine.machineName === 'string' ? machine.machineName : '',
       label: typeof machine.machineName === 'string' ? machine.machineName : '',
       machineId: typeof machine.machineId === 'string' ? machine.machineId : '',
-      ...(typeof machine.runtimeUrl === 'string' && machine.runtimeUrl.trim()
-        ? { runtimeUrl: machine.runtimeUrl.trim() }
-        : {}),
+      ...(typeof machine.online === 'boolean' ? { online: machine.online } : {}),
     }))
     .filter((machine) => machine.value !== '');
 }
@@ -239,7 +230,7 @@ export async function listSessionServiceMachines(
 /** 用指定名称登记一台机器（「新建」用：id 由调用方生成，不占用本机身份）。 */
 export async function registerSessionServiceMachine(
   url: string,
-  machine: { machineId: string; machineName: string; runtimeUrl?: string },
+  machine: { machineId: string; machineName: string },
   fetchImpl: (url: URL, init: RequestInit) => Promise<Response> = fetch,
 ): Promise<void> {
   const base = sessionServiceBaseUrl({ url: url.trim(), machineName: machine.machineName });
@@ -253,7 +244,6 @@ export async function registerSessionServiceMachine(
       body: JSON.stringify({
         machineId: machine.machineId,
         machineName: machine.machineName,
-        ...(machine.runtimeUrl ? { runtimeUrl: machine.runtimeUrl } : {}),
       }),
     });
   } catch {
@@ -345,7 +335,6 @@ export async function ensureSessionServiceRegistered(
           body: JSON.stringify({
             machineId,
             machineName,
-            ...(config.runtimeUrl ? { runtimeUrl: config.runtimeUrl } : {}),
           }),
         });
       } catch {

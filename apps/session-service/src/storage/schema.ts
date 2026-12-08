@@ -2,7 +2,7 @@ import type { Database } from 'bun:sqlite';
 import { PLUGIN_DATA_SCHEMA } from './plugin-data.js';
 import { LIFECYCLE_MIGRATION, lifecycleMigrationSql } from './lifecycle-migration.js';
 
-export const SCHEMA_VERSION = 10;
+export const SCHEMA_VERSION = 11;
 
 const MIGRATIONS: readonly { version: number; sql: string }[] = [
   {
@@ -348,6 +348,12 @@ const MIGRATIONS: readonly { version: number; sql: string }[] = [
     version: 10,
     sql: `
       ALTER TABLE machines ADD COLUMN runtime_url TEXT;
+    `,
+  },
+  {
+    version: 11,
+    sql: `
+      ALTER TABLE machines DROP COLUMN runtime_url;
     `,
   },
 ];

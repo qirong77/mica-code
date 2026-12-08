@@ -1,5 +1,6 @@
 import { findImageReferences } from './chat-paths'
 import { IconLoader2 } from '@tabler/icons-react'
+import { runtimeUrl } from './runtime-url'
 
 /**
  * 输入框里的图片素材：`[Image](路径)` 引用 → 可点缩略图。**凡是渲染输入草稿的地方
@@ -20,7 +21,7 @@ export function resolveImageSource(source) {
     const normalized = expanded.replace(/\\/g, '/')
     // 浏览器无法加载 file://，HTTP 部署时改由服务端按路径回吐图片
     if (typeof window !== 'undefined' && window.mica?.isWeb) {
-      return `/api/image?path=${encodeURIComponent(normalized)}`
+      return runtimeUrl(`/api/image?path=${encodeURIComponent(normalized)}`)
     }
     return `file://${encodeURI(normalized.startsWith('/') ? normalized : `/${normalized}`)}`
   }

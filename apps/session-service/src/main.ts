@@ -5,6 +5,7 @@ import { userDatabasePath } from './storage/connection.js';
 import { SessionReadWorkerPool } from './storage/read-worker-pool.js';
 import { SessionWriteWorker } from './storage/write-worker-pool.js';
 import { SessionRepositoryRouter } from './application/repository-router.js';
+import { MachineRelayHub } from './http/machine-relay.js';
 import {
   WorkerMachineRepository,
   WorkerObjectStore,
@@ -25,6 +26,7 @@ export async function startFromEnvironment() {
   const reads = await SessionReadWorkerPool.open(databasePath, config.userId);
   const files = new ObjectStore(config.dataRoot, config.userId);
   const repository = new SessionRepositoryRouter(reads, writer);
+  const relay = new MachineRelayHub();
   const server = createSessionServer(
     {
       repository,
@@ -35,6 +37,7 @@ export async function startFromEnvironment() {
       pluginData: new WorkerPluginDataRepository(writer),
       settings: new WorkerSettingsRepository(writer),
       machines: new WorkerMachineRepository(writer),
+      relay,
     },
   );
   try {
@@ -56,6 +59,7 @@ export async function startFromEnvironment() {
   const timer = setInterval(maintain, 15 * 60_000);
   timer.unref();
   server.once('close', () => {
+    relay.close();
     clearInterval(timer);
     void (async () => {
       await reads.close();

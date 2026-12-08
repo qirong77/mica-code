@@ -13,6 +13,7 @@ import { SESSION_CONTEXT_UPDATED_EVENT } from '@packages/mica-config-ui/web/cont
 import { isSharePath } from '@packages/mica-web-shared'
 import { uploadAttachment } from './attachment-upload'
 import { readWithDeadline } from './read-deadline.js'
+import { runtimeUrl } from './runtime-url.js'
 
 const EVENT_CHANNELS = [
   'terminal:data',
@@ -81,7 +82,7 @@ function emit(channel, payload) {
 }
 
 async function invoke(channel, payload, signal, priority) {
-  const response = await fetch('/api/invoke', {
+  const response = await fetch(runtimeUrl('/api/invoke'), {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ channel, payload }),
@@ -180,7 +181,7 @@ export function startupUiStateApi() {
       readBootRequest(
         'uiState',
         (signal) =>
-          fetch('/api/invoke', {
+          fetch(runtimeUrl('/api/invoke'), {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
             body: '{"channel":"ui-state:get"}',
@@ -241,7 +242,7 @@ function connectEvents() {
 
   const open = () => {
     reconnectTimer = null
-    const current = new EventSource('/api/events')
+    const current = new EventSource(runtimeUrl('/api/events'))
     source = current
     current.onopen = () => {
       if (source !== current) return
@@ -780,7 +781,7 @@ export async function ensureMicaApi() {
 
   const env = await readBootRequest(
     'env',
-    (signal) => fetch('/api/env', { cache: 'no-store', signal }),
+    (signal) => fetch(runtimeUrl('/api/env'), { cache: 'no-store', signal }),
     (response) => {
       checkLoginRedirect(response)
       if (response.status === 401)

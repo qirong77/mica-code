@@ -1,26 +1,23 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Input } from '@mica-config-ui/web';
 import { ChevronDown, LoaderCircle, Monitor, Server } from 'lucide-react';
-import { runtimeLabel } from '@packages/mica-web-shared/index.js';
-
-function runtimeOrigin(value) {
-  try {
-    return new URL(value).origin;
-  } catch {
-    return '';
-  }
-}
 
 function peerTitle(machine) {
   return machine.machineName || machine.label || machine.value || machine.machineId || '未命名电脑';
 }
 
-export function selectableMachines(catalog, currentHostValue) {
-  const currentHost = runtimeOrigin(currentHostValue);
+function currentRemoteMachineId() {
+  try {
+    return new URLSearchParams(globalThis.location?.search || '').get('remoteMachine')?.trim() || '';
+  } catch {
+    return '';
+  }
+}
+
+export function selectableMachines(catalog, currentMachineId = '') {
   const currentName = typeof catalog?.currentMachineName === 'string'
     ? catalog.currentMachineName.trim().toLocaleLowerCase()
     : '';
-  const currentUrl = runtimeOrigin(catalog?.currentRuntimeUrl) || currentHost;
   return Array.isArray(catalog?.machines)
     ? catalog.machines.filter((machine) => {
         if (!machine || typeof machine !== 'object') return false;
@@ -32,9 +29,8 @@ export function selectableMachines(catalog, currentHostValue) {
               : typeof machine.value === 'string'
                 ? machine.value
                 : '';
-        const url = typeof machine.runtimeUrl === 'string' ? runtimeOrigin(machine.runtimeUrl) : '';
+        if (currentMachineId && machine.machineId === currentMachineId) return false;
         if (currentName && name.trim().toLocaleLowerCase() === currentName) return false;
-        if (currentUrl && url === currentUrl) return false;
         return Boolean(machine.machineId || name);
       })
     : [];
@@ -53,7 +49,6 @@ export function Composer({ api, QuickPickDialog }) {
   const [catalog, setCatalog] = useState({
     configured: false,
     currentMachineName: '',
-    currentRuntimeUrl: '',
     machines: [],
   });
   const [query, setQuery] = useState('');
@@ -66,7 +61,6 @@ export function Composer({ api, QuickPickDialog }) {
       setCatalog({
         configured: next?.configured === true,
         currentMachineName: typeof next?.currentMachineName === 'string' ? next.currentMachineName : '',
-        currentRuntimeUrl: typeof next?.currentRuntimeUrl === 'string' ? next.currentRuntimeUrl : '',
         machines: Array.isArray(next?.machines) ? next.machines : [],
         ...(typeof next?.error === 'string' && next.error ? { error: next.error } : {}),
       });
@@ -80,44 +74,44 @@ export function Composer({ api, QuickPickDialog }) {
     void refresh();
   }, [api]);
 
-  const currentHost = runtimeOrigin(api.currentHost?.());
+  const remoteMachine = currentRemoteMachineId();
   const currentMachineName = catalog.currentMachineName;
   const machines = useMemo(
-    () => selectableMachines(catalog, currentHost),
-    [catalog, currentHost],
+    () => selectableMachines(catalog, remoteMachine),
+    [catalog, remoteMachine],
   );
 
   const filtered = useMemo(() => {
     const needle = query.trim().toLocaleLowerCase();
     if (!needle) return machines;
     return machines.filter((machine) =>
-      `${peerTitle(machine)} ${machine.runtimeUrl || ''}`.toLocaleLowerCase().includes(needle),
+      `${peerTitle(machine)} ${machine.online ? '在线' : '离线'}`.toLocaleLowerCase().includes(needle),
     );
   }, [machines, query]);
 
-  const title = currentMachineName || runtimeLabel(currentHost) || '当前电脑';
+  const remoteTarget = remoteMachine
+    ? catalog.machines.find((machine) => machine.machineId === remoteMachine)
+    : null;
+  const title = remoteTarget ? peerTitle(remoteTarget) : currentMachineName || '当前电脑';
 
   const select = async (machine) => {
-    const target = typeof machine?.runtimeUrl === 'string' ? machine.runtimeUrl.trim() : '';
-    if (!target) {
-      setError(`「${peerTitle(machine)}」还没有登记运行地址，请在那台电脑的 mica-server 设置里填写。`);
+    const machineId = typeof machine?.machineId === 'string' ? machine.machineId.trim() : '';
+    if (!machineId) {
+      setError(`「${peerTitle(machine)}」没有可用的机器标识`);
+      return;
+    }
+    if (machine.online === false) {
+      setError(`「${peerTitle(machine)}」当前离线，请先在那台电脑上启动 Mica`);
       return;
     }
     if (busy) return;
-    setBusy(machine.machineId || target);
+    setBusy(machineId);
     setError('');
     try {
-      const transport = api.client ?? api;
-      const probed = await transport.probe(target);
-      if (!probed?.ok) throw new Error(probed?.error || '连接失败');
-      if (probed.kind !== 'runtime' || !probed.url) throw new Error('目标地址不是 Mica 运行时');
-      if (probed.access === 'off') {
-        throw new Error(
-          `请在 ${probed.url} 的 Connections 中开启「局域网/公网可访问」并设置口令，再重试。`,
-        );
-      }
-      if (api.client) await api.client.openWindow(probed.url);
-      else await api.open(probed.url);
+      const target = new URL('/', window.location.origin);
+      target.searchParams.set('remoteMachine', machineId);
+      if (api.client) await api.client.openWindow(target.toString());
+      else await api.open(target.toString());
       setOpen(false);
       setQuery('');
     } catch (caught) {
@@ -169,7 +163,6 @@ export function Composer({ api, QuickPickDialog }) {
           <div className="max-h-60 overflow-auto px-1 pb-1" role="listbox" aria-label="会话服务里的运行电脑">
             {filtered.length ? (
               filtered.map((machine) => {
-                const target = runtimeOrigin(machine.runtimeUrl);
                 return (
                   <button
                     key={machine.machineId || machine.machineName}
@@ -179,7 +172,7 @@ export function Composer({ api, QuickPickDialog }) {
                     className="quick-pick-row mica-picker-row w-full text-left"
                     onClick={() => void select(machine)}
                   >
-                    {busy === (machine.machineId || target) ? (
+                    {busy === machine.machineId ? (
                       <LoaderCircle size={13} className="animate-spin" />
                     ) : (
                       <Monitor size={13} />
@@ -187,7 +180,7 @@ export function Composer({ api, QuickPickDialog }) {
                     <span className="min-w-0 flex-1">
                       <span className="mica-picker-label block truncate">{peerTitle(machine)}</span>
                       <span className="mica-picker-meta block truncate">
-                        {target || '未登记运行地址'}
+                        {machine.online === false ? '离线' : '通过会话服务在线'}
                       </span>
                     </span>
                   </button>
@@ -205,7 +198,7 @@ export function Composer({ api, QuickPickDialog }) {
           </div>
           {error && <div className="px-3 pb-2 text-xs text-danger">{error}</div>}
           <div className="flex items-center justify-between border-t border-line px-3 py-2 text-[11px] text-fg-muted">
-            <span>来自会话服务的电脑登记；只切换打开位置</span>
+            <span>通过会话服务中继运行；无需配置地址</span>
             <button type="button" className="text-fg-soft hover:text-fg-max" onClick={() => setOpen(false)}>
               关闭
             </button>

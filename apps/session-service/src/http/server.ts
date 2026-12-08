@@ -6,6 +6,7 @@ import { registerMachine } from '../application/machines.js';
 import { putSetting, settingKey } from '../application/settings.js';
 import { lifecycleRoute } from './lifecycle-routes.js';
 import { pluginDataRoute, putPluginData, type PluginDataRepository } from './plugin-data.js';
+import { handleMachineRelayRoute, type MachineRelayHub } from './machine-relay.js';
 
 export interface HttpServerOptions {
   token?: string;
@@ -14,6 +15,7 @@ export interface HttpServerOptions {
   pluginData?: PluginDataRepository;
   settings?: SettingsRepository;
   machines?: MachineRepository;
+  relay?: MachineRelayHub;
 }
 
 const OBJECT_LIMIT = 64 * 1024 * 1024;
@@ -231,6 +233,22 @@ export function createSessionServer(
         await sendJson(401, { ok: false, error: { code: 'unauthorized', message: 'Unauthorized' } });
         return;
       }
+      if (
+        options.relay &&
+        (await handleMachineRelayRoute({
+          hub: options.relay,
+          request,
+          response,
+          method,
+          path,
+          url: new URL(request.url ?? '/', 'http://session-service.invalid'),
+          readJson,
+          sendJson,
+          maxBodyBytes,
+        }))
+      ) {
+        return;
+      }
       if (method === 'POST' && path === '/v1/machines/register' && options.machines) {
         const body = await readJson(request, Math.min(maxBodyBytes, 4096));
         await sendJson(200, { ok: true, data: await registerMachine(options.machines, body) });
@@ -238,7 +256,16 @@ export function createSessionServer(
       }
       // 设置页把「本机名称」画成下拉列表：列的是这个账号已经登记过的机器。
       if (method === 'GET' && path === '/v1/machines' && options.machines) {
-        await sendJson(200, { ok: true, data: { machines: await options.machines.list() } });
+        const machines = await options.machines.list();
+        await sendJson(200, {
+          ok: true,
+          data: {
+            machines: machines.map((machine) => ({
+              ...machine,
+              ...(options.relay ? { online: options.relay.online(machine.machineId) } : {}),
+            })),
+          },
+        });
         return;
       }
       const pluginRoute = pluginDataRoute(path);

@@ -17,14 +17,14 @@ function context(values: Record<string, string>) {
 }
 
 describe('mica-server composer machine catalog', () => {
-  it('reads the account machine registry and exposes reachable runtime addresses', async () => {
+  it('reads the account machine registry and exposes relay presence', async () => {
     const fetchSpy = vi.fn(async () =>
       micaWireJsonResponse({
         ok: true,
         data: {
           machines: [
-            { machineId: 'machine-a', machineName: 'Studio', runtimeUrl: 'http://127.0.0.1:8896' },
-            { machineId: 'machine-b', machineName: 'Travel', runtimeUrl: 'http://127.0.0.1:8897' },
+            { machineId: 'machine-a', machineName: 'Studio', online: true },
+            { machineId: 'machine-b', machineName: 'Travel', online: true },
           ],
         },
       }),
@@ -34,17 +34,15 @@ describe('mica-server composer machine catalog', () => {
       context({
         serverUrl: 'http://127.0.0.1:9877',
         machineName: 'Studio',
-        runtimeUrl: 'http://127.0.0.1:8896',
       }),
     );
     const result = await handler.queries.machines!({}, { signal: new AbortController().signal });
     expect(result).toEqual({
       configured: true,
       currentMachineName: 'Studio',
-      currentRuntimeUrl: 'http://127.0.0.1:8896',
       machines: [
-        { value: 'Studio', label: 'Studio', machineId: 'machine-a', runtimeUrl: 'http://127.0.0.1:8896' },
-        { value: 'Travel', label: 'Travel', machineId: 'machine-b', runtimeUrl: 'http://127.0.0.1:8897' },
+        { value: 'Studio', label: 'Studio', machineId: 'machine-a', online: true },
+        { value: 'Travel', label: 'Travel', machineId: 'machine-b', online: true },
       ],
     });
     expect(fetchSpy).toHaveBeenCalledTimes(1);
@@ -59,7 +57,6 @@ describe('mica-server composer machine catalog', () => {
     ).resolves.toEqual({
       configured: false,
       currentMachineName: 'Studio',
-      currentRuntimeUrl: '',
       machines: [],
     });
     expect(fetchSpy).not.toHaveBeenCalled();

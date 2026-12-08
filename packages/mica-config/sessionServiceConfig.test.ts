@@ -58,7 +58,6 @@ describe('Session Service selector', () => {
     const home = configuredHome({
       serverUrl: 'https://sessions.example',
       machineName: 'My Mac',
-      runtimeUrl: 'http://127.0.0.1:8896',
     });
     vi.stubEnv('MICA_HOME', home);
     vi.stubEnv('MICA_SESSION_SERVICE_URL', undefined);
@@ -77,7 +76,6 @@ describe('Session Service selector', () => {
     expect(new Headers(calls[0]?.init.headers).has('authorization')).toBe(false);
     expect(await readMicaWireRequestJson(new Request(calls[0]!.url, calls[0]!.init))).toMatchObject({
       machineName: 'My Mac',
-      runtimeUrl: 'http://127.0.0.1:8896',
     });
   });
 

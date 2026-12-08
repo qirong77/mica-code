@@ -27,7 +27,6 @@ describe('official plugin manifests', () => {
         optionsAction: 'machines',
         createAction: 'create-machine'
       },
-      { key: 'runtimeUrl', type: 'text', format: 'url', default: '' },
     ]);
   });
 

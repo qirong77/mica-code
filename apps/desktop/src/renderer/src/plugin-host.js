@@ -1,6 +1,7 @@
 import { isElectronShell } from './shell-env'
 import { createClientContextApi } from './client-context'
 import { pluginWebPath } from '@packages/mica-plugin/PluginWeb.js'
+import { runtimeUrl } from './runtime-url'
 
 /**
  * 插件的前端模块能用的宿主能力。
@@ -177,7 +178,7 @@ export function createPluginHostApi(pluginId, session = null, { createSession, b
         }
         const encoded = search.toString()
         if (encoded.length > 8191) throw new Error('插件只读查询参数过长')
-        const response = await fetch(`${path}${encoded ? `?${encoded}` : ''}`, {
+        const response = await fetch(runtimeUrl(`${path}${encoded ? `?${encoded}` : ''}`), {
           method: 'GET',
           credentials: 'same-origin',
           mode: 'same-origin',
