@@ -124,7 +124,7 @@ describe('config HTTP actions', () => {
       });
       expect((await request(`${httpRoutes.readSessionDetails.path}?id=${id}`)).status).toBe(404);
       expect((await request(httpRoutes.writeSession.path, { method: 'PUT', body: JSON.stringify({ id, content: '{}' }) })).status).toBe(400);
-      expect(urls).toEqual(['/v1/machines/register', '/v1/sessions?limit=500', '/v1/sessions?limit=500&cursor=page+two', `/v1/sessions/${id}`]);
+      expect(urls).toEqual(['/v1/machines/register', '/v1/sessions?limit=500', '/v1/sessions?limit=500&cursor=page+two', `/v1/sessions/${id}/meta`]);
     } finally {
       rmSync(pluginPath, { force: true });
     }

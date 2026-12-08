@@ -1,6 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import { ensureSessionServiceRegistered, sessionServiceAuthHeaders, sessionServiceBaseUrl, sessionServiceConnection } from '@packages/mica-config/sessionServiceConfig.js'
-import { fetchSessionService, readSessionServiceBytes, readSessionServiceJson } from '@packages/mica-common/wireObfuscation.js'
+import {
+  fetchSessionService,
+  isCertificateVerificationError,
+  readSessionServiceBytes,
+  readSessionServiceJson
+} from '@packages/mica-common/wireObfuscation.js'
 
 const READ_RETRY_DELAYS_MS = [200, 600]
 /** Idempotent writes (lease/release) get the same treatment as reads. */
@@ -75,6 +80,12 @@ export function createCloudSessionClient({
       return path === 'health' ? value : value.data
     } catch (error) {
       if (error instanceof CloudSessionServiceError) throw error
+      if (isCertificateVerificationError(error))
+        throw new CloudSessionServiceError(
+          '云会话服务 TLS 证书校验失败，请检查系统时间、VPN/代理证书和受信任根证书',
+          0,
+          'tls_certificate'
+        )
       if (timeout.aborted) throw new CloudSessionServiceError('云会话请求超时', 0, 'timeout')
       if (signal?.aborted) throw signal.reason
       throw new CloudSessionServiceError('无法连接云会话服务', 0, 'network_error')

@@ -591,7 +591,7 @@ export class SqliteRepository implements SessionRepository {
     return readAccountStats(this.db, this.userId, range);
   }
 
-  getSessionMeta(sessionId: string): Record<string, unknown> {
+  getSessionMeta(sessionId: string, includeTurnTimings = false): Record<string, unknown> {
     const session = this.requireSession(sessionId);
     const metadata = parseJson(session.metadata_json);
     const latest = get<{
@@ -615,6 +615,12 @@ export class SqliteRepository implements SessionRepository {
     const messages =
       get<{ count: number }>(this.db, 'SELECT COUNT(*) AS count FROM messages WHERE session_id = ?', [sessionId])
         ?.count ?? 0;
+    const usageCount =
+      get<{ count: number }>(
+        this.db,
+        'SELECT COUNT(*) AS count FROM usage_events WHERE user_id = ? AND session_id = ?',
+        [this.userId, sessionId],
+      )?.count ?? 0;
     const todo = get<{ value_json: string }>(
       this.db,
       `SELECT value_json FROM plugin_data
@@ -653,6 +659,10 @@ export class SqliteRepository implements SessionRepository {
       contextUsage: lastUsage ? { totalTokens: lastUsage.totalTokens, estimated: true } : null,
       lastUsage,
       messageCount: messages,
+      usageCount,
+      ...(includeTurnTimings && Array.isArray(metadata.turnTimings)
+        ? { turnTimings: metadata.turnTimings }
+        : {}),
       todoInput: Array.isArray(todoValue.items) ? todoValue.items : null,
     };
   }

@@ -54,6 +54,8 @@ export function SessionDetailView({
   const [rawContent, setRawContent] = useState('');
   const [rawSavedContent, setRawSavedContent] = useState('');
   const [rawLoaded, setRawLoaded] = useState(false);
+  const [turnTimings, setTurnTimings] = useState(header?.turnTimings);
+  const [timingsLoading, setTimingsLoading] = useState(false);
 
   const lastUpdatedAtRef = useRef<string | null>(null);
   const headerRef = useRef<ConfigWebSessionDetails | null>(null);
@@ -72,6 +74,32 @@ export function SessionDetailView({
     if (tab !== 'raw') lastViewRef.current = tab;
   }, [tab]);
   const running = header?.turnState === 'running';
+
+  useEffect(() => {
+    if (header?.turnTimings) setTurnTimings(header.turnTimings);
+  }, [header?.turnTimings]);
+
+  useEffect(() => {
+    if (tab !== 'timing' || turnTimings !== undefined || timingsLoading) return;
+    let cancelled = false;
+    setTimingsLoading(true);
+    void readSessionDetails(sessionId, { includeTurnTimings: true })
+      .then((next) => {
+        if (!cancelled) setTurnTimings(next.turnTimings ?? []);
+      })
+      .catch((loadError) => {
+        if (!cancelled) {
+          setTurnTimings([]);
+          setError(formatError(loadError));
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setTimingsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionId, tab, turnTimings, timingsLoading]);
 
   // 半句 JSON 不写盘：本地先解析一遍，解析不过就只显示提示，等内容合法再落盘。
   const jsonError = useMemo(() => {
@@ -286,8 +314,14 @@ export function SessionDetailView({
         {tab === 'context' ? (
           <ContextPane key={`context:${sessionId}`} sessionId={sessionId} refreshToken={version} />
         ) : null}
-        {/* 耗时用已经取到的详情头：一份记录只有几千字节，不必为它再开一条通道。 */}
-        {tab === 'timing' ? <TurnTimingPane timings={header.turnTimings} /> : null}
+        {/* 耗时明细可达 MB 级：只在打开这个页签时按需读取，不拖慢详情首屏。 */}
+        {tab === 'timing' ? (
+          turnTimings === undefined ? (
+            <div className="page-loading">{timingsLoading ? '正在加载耗时…' : '还没有耗时记录'}</div>
+          ) : (
+            <TurnTimingPane timings={turnTimings} />
+          )
+        ) : null}
         {tab === 'prompt' ? (
           <SystemPromptPane
             key={`prompt:${sessionId}`}

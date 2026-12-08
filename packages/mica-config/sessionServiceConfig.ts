@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fetchSessionService, readSessionServiceJson } from '@packages/mica-common/wireObfuscation.js';
 import { resolveMicaHome } from './brand.js';
+import { micaClientVersion, MICA_CLIENT_VERSION_HEADER } from './runtimeVersion.js';
 import {
   ensureMachineIdentity,
   normalizeMachineIdentityId,
@@ -131,8 +132,9 @@ export function sessionServiceConnection(url?: string, token?: string): SessionS
  * reaching the request clients.
  */
 export function sessionServiceAuthHeaders(config: SessionServiceConfig): Record<string, string> {
-  if (config.machineName !== undefined || !config.token) return {};
-  return { authorization: `Bearer ${config.token}` };
+  const version = { [MICA_CLIENT_VERSION_HEADER]: micaClientVersion() };
+  if (config.machineName !== undefined || !config.token) return version;
+  return { authorization: `Bearer ${config.token}`, ...version };
 }
 
 function serviceTarget(config: SessionServiceConfig): string {
@@ -199,10 +201,12 @@ export async function listSessionServiceMachines(
 ): Promise<{ value: string; label: string; machineId: string; online?: boolean }[]> {
   const base = url.trim();
   if (!base) return [];
+  const config = { url: base, machineName: '' } as const;
   let response: Response;
   try {
-    response = await fetchSessionService(fetchImpl, new URL('v1/machines', sessionServiceBaseUrl({ url: base, machineName: '' })), {
+    response = await fetchSessionService(fetchImpl, new URL('v1/machines', sessionServiceBaseUrl(config)), {
       method: 'GET',
+      headers: sessionServiceAuthHeaders(config),
       redirect: 'error',
       signal: AbortSignal.timeout(10_000),
     });
@@ -234,11 +238,15 @@ export async function registerSessionServiceMachine(
   fetchImpl: (url: URL, init: RequestInit) => Promise<Response> = fetch,
 ): Promise<void> {
   const base = sessionServiceBaseUrl({ url: url.trim(), machineName: machine.machineName });
+  const config = { url: url.trim(), machineName: machine.machineName } as const;
   let response: Response;
   try {
     response = await fetchSessionService(fetchImpl, new URL('v1/machines/register', base), {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: {
+        'content-type': 'application/json',
+        ...sessionServiceAuthHeaders(config),
+      },
       redirect: 'error',
       signal: AbortSignal.timeout(10_000),
       body: JSON.stringify({
@@ -263,10 +271,12 @@ export async function readSessionServiceSetting(
   fetchImpl: (url: URL, init: RequestInit) => Promise<Response> = fetch,
 ): Promise<{ value: unknown; revision: number } | null> {
   const base = sessionServiceBaseUrl({ url: url.trim(), machineName: '' });
+  const config = { url: url.trim(), machineName: '' } as const;
   let response: Response;
   try {
     response = await fetchSessionService(fetchImpl, new URL(`v1/settings/${encodeURIComponent(key)}`, base), {
       method: 'GET',
+      headers: sessionServiceAuthHeaders(config),
       redirect: 'error',
       signal: AbortSignal.timeout(30_000),
     });
@@ -292,11 +302,15 @@ export async function writeSessionServiceSetting(
   fetchImpl: (url: URL, init: RequestInit) => Promise<Response> = fetch,
 ): Promise<number> {
   const base = sessionServiceBaseUrl({ url: url.trim(), machineName: '' });
+  const config = { url: url.trim(), machineName: '' } as const;
   let response: Response;
   try {
     response = await fetchSessionService(fetchImpl, new URL(`v1/settings/${encodeURIComponent(key)}`, base), {
       method: 'PUT',
-      headers: { 'content-type': 'application/json' },
+      headers: {
+        'content-type': 'application/json',
+        ...sessionServiceAuthHeaders(config),
+      },
       redirect: 'error',
       signal: AbortSignal.timeout(30_000),
       body: JSON.stringify({ value, expectedRevision }),
@@ -329,7 +343,10 @@ export async function ensureSessionServiceRegistered(
       try {
         response = await fetchSessionService(fetchImpl, new URL('v1/machines/register', base), {
           method: 'POST',
-          headers: { 'content-type': 'application/json' },
+          headers: {
+            'content-type': 'application/json',
+            ...sessionServiceAuthHeaders(config),
+          },
           redirect: 'error',
           signal: AbortSignal.timeout(10_000),
           body: JSON.stringify({

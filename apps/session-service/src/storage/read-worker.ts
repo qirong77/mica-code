@@ -1,6 +1,9 @@
 import { Database } from 'bun:sqlite'
 import { createInterface } from 'node:readline'
 import { SqliteRepository } from './repository.js'
+import { SqlitePluginDataRepository } from './plugin-data.js'
+import { SqliteSettingsRepository } from './settings.js'
+import { SqliteMachineRepository } from './machines.js'
 
 type WorkerInput =
   | { type: 'open'; dbPath: string; userId: string }
@@ -19,17 +22,26 @@ type WorkerInput =
         | 'listAccountUsage'
         | 'listChanges'
         | 'objectState'
+        | 'settings.get'
+        | 'machines.list'
+        | 'pluginData.get'
       args: unknown[]
     }
 
 let db: Database | undefined
 let repo: SqliteRepository | undefined
+let pluginData: SqlitePluginDataRepository | undefined
+let settings: SqliteSettingsRepository | undefined
+let machines: SqliteMachineRepository | undefined
 
 async function handle(input: WorkerInput): Promise<void> {
   if (input.type === 'open') {
     db = new Database(input.dbPath, { readonly: true, strict: true })
     db.exec('PRAGMA busy_timeout=5000; PRAGMA query_only=ON;')
     repo = new SqliteRepository(db, input.userId)
+    pluginData = new SqlitePluginDataRepository(db, input.userId)
+    settings = new SqliteSettingsRepository(db, input.userId)
+    machines = new SqliteMachineRepository(db)
     write({ ready: true })
     return
   }
@@ -71,7 +83,7 @@ async function read(
     case 'accountStats':
       return repo.accountStats(args[0] as Parameters<SqliteRepository['accountStats']>[0])
     case 'getSessionMeta':
-      return repo.getSessionMeta(String(args[0]))
+      return repo.getSessionMeta(String(args[0]), args[1] === true)
     case 'getSessionContents':
       return repo.getSessionContents(String(args[0]))
     case 'getSessionHistoryContents':
@@ -84,6 +96,15 @@ async function read(
       return repo.listChanges(args[0] as Parameters<SqliteRepository['listChanges']>[0])
     case 'objectState':
       return repo.objectState(String(args[0]))
+    case 'settings.get':
+      if (!settings) throw new Error('Session read worker has no settings repository')
+      return settings.getSetting(String(args[0]))
+    case 'machines.list':
+      if (!machines) throw new Error('Session read worker has no machine repository')
+      return machines.list()
+    case 'pluginData.get':
+      if (!pluginData) throw new Error('Session read worker has no plugin-data repository')
+      return pluginData.get(String(args[0]), String(args[1]), args[2] as 'state' | 'overrides')
   }
 }
 

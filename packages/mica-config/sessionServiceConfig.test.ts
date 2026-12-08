@@ -5,7 +5,13 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getSetting, resetSettingsTransport, setSettingsTransport } from './settingsClient.js';
 import { seedLocalSettings } from './localSettings.js';
-import { ensureSessionServiceRegistered, resolveSessionServiceConfig, sessionServiceBaseUrl, sessionServiceChildEnv } from './sessionServiceConfig.js';
+import {
+  ensureSessionServiceRegistered,
+  resolveSessionServiceConfig,
+  sessionServiceAuthHeaders,
+  sessionServiceBaseUrl,
+  sessionServiceChildEnv,
+} from './sessionServiceConfig.js';
 
 const homes: string[] = [];
 afterEach(() => {
@@ -23,6 +29,17 @@ function configuredHome(values: Record<string, string>): string {
 }
 
 describe('Session Service selector', () => {
+  it('sends the client build identity without changing authentication semantics', () => {
+    vi.stubEnv('MICA_CLIENT_VERSION', 'mica-code/0.1.0+abc123');
+    expect(sessionServiceAuthHeaders({ url: 'https://sessions.example', machineName: 'Mac' })).toEqual({
+      'x-mica-client-version': 'mica-code/0.1.0+abc123',
+    });
+    expect(sessionServiceAuthHeaders({ url: 'https://sessions.example', token: 'secret' })).toEqual({
+      authorization: 'Bearer secret',
+      'x-mica-client-version': 'mica-code/0.1.0+abc123',
+    });
+  });
+
   it('prefers explicit URL and token, while plugin settings never provide credentials', () => {
     const home = configuredHome({ serverUrl: 'https://from-plugin.example', machineName: 'Mac', token: 'legacy' });
     vi.stubEnv('MICA_HOME', home);

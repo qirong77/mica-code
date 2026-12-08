@@ -34,9 +34,9 @@ export async function startFromEnvironment() {
     },
     {
       ...config,
-      pluginData: new WorkerPluginDataRepository(writer),
-      settings: new WorkerSettingsRepository(writer),
-      machines: new WorkerMachineRepository(writer),
+      pluginData: new WorkerPluginDataRepository(writer, reads),
+      settings: new WorkerSettingsRepository(writer, reads),
+      machines: new WorkerMachineRepository(writer, reads),
       relay,
     },
   );

@@ -1,5 +1,7 @@
 import type { SessionRepository as Store } from '../storage/repository.js';
 import type { UsagePageInput } from '../storage/usage.js';
+import type { MachineRegistration, SettingRecord } from './ports.js';
+import type { PluginDataRecord } from '../storage/plugin-data.js';
 
 /**
  * The read-only portion of session storage that can live outside the HTTP
@@ -10,13 +12,23 @@ export interface SessionReadRepository {
   listSessions(options: { limit?: number; offset?: number }): Promise<ReturnType<Store['listSessions']>>;
   liveLeaseSessions(at?: number): Promise<ReturnType<Store['liveLeaseSessions']>>;
   accountStats(range?: Parameters<Store['accountStats']>[0]): Promise<ReturnType<Store['accountStats']>>;
-  getSessionMeta(sessionId: string): Promise<ReturnType<Store['getSessionMeta']>>;
+  getSessionMeta(
+    sessionId: string,
+    includeTurnTimings?: boolean,
+  ): Promise<ReturnType<Store['getSessionMeta']>>;
   getSessionContents(sessionId: string): Promise<ReturnType<Store['getSessionContents']>>;
   getSessionHistoryContents(sessionId: string): Promise<ReturnType<Store['getSessionHistoryContents']>>;
   searchContents(query: string, limit: number): Promise<Awaited<ReturnType<Store['searchContents']>>>;
   listAccountUsage(input?: UsagePageInput): Promise<ReturnType<Store['listAccountUsage']>>;
   listChanges(options?: Parameters<Store['listChanges']>[0]): Promise<ReturnType<Store['listChanges']>>;
   objectState(hash: string): Promise<'live' | 'retired' | 'unlinked'>;
+  getSetting?(key: string): Promise<SettingRecord>;
+  listMachines?(): Promise<MachineRegistration[]>;
+  getPluginData?(
+    sessionId: string,
+    pluginId: string,
+    kind: 'state' | 'overrides',
+  ): Promise<PluginDataRecord>;
   invalidateReadCaches?(): void;
   close?(): Promise<void>;
 }

@@ -98,6 +98,7 @@ class FakeObjects implements ObjectStore {
 
 const servers: ReturnType<typeof createSessionServer>[] = [];
 afterEach(async () => {
+  delete process.env.MICA_SERVICE_VERSION;
   await Promise.all(servers.splice(0).map((server) => new Promise<void>((resolve) => server.close(() => resolve()))));
 });
 
@@ -134,8 +135,18 @@ describe('session service HTTP API', () => {
   });
 
   it('serves health and session create/list/get', async () => {
+    process.env.MICA_SERVICE_VERSION = 'server-build-42';
     const api = await client();
-    expect((await api.request('/health')).status).toBe(200);
+    const health = await api.request('/health', {
+      headers: { 'x-mica-client-version': 'client-build-7' },
+    });
+    expect(health.status).toBe(200);
+    expect(health.headers.get('x-mica-server-version')).toBe('server-build-42');
+    expect(await health.json()).toMatchObject({
+      ok: true,
+      status: 'ok',
+      version: 'server-build-42',
+    });
     const created = await api.request('/v1/sessions', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },

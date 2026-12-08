@@ -41,6 +41,7 @@ type RelayRequest = {
 
 type Agent = {
   token: string;
+  startedAt: number;
   lastSeen: number;
   waiters: Set<() => void>;
 };
@@ -83,18 +84,30 @@ export class MachineRelayHub {
     this.cleanupTimer.unref?.();
   }
 
-  touchAgent(machineIdValue: string, tokenValue: string): boolean {
+  touchAgent(
+    machineIdValue: string,
+    tokenValue: string,
+    startedAtValue: unknown = 0,
+  ): boolean {
     const machineId = validMachineId(machineIdValue);
     const token = String(tokenValue || '').trim();
     if (!token || token.length > 200) return false;
+    const startedAt = Number(startedAtValue);
+    if (!Number.isSafeInteger(startedAt) || startedAt < 0) return false;
     const current = this.agents.get(machineId);
     const now = Date.now();
-    if (current && now - current.lastSeen < AGENT_STALE_MS && current.token !== token) return false;
+    if (
+      current &&
+      now - current.lastSeen < AGENT_STALE_MS &&
+      current.token !== token &&
+      startedAt <= current.startedAt
+    ) return false;
     if (current && current.token === token) {
+      current.startedAt = Math.max(current.startedAt, startedAt);
       current.lastSeen = now;
     } else {
       for (const wake of [...(current?.waiters ?? [])]) wake();
-      this.agents.set(machineId, { token, lastSeen: now, waiters: new Set() });
+      this.agents.set(machineId, { token, startedAt, lastSeen: now, waiters: new Set() });
     }
     return true;
   }
@@ -142,10 +155,11 @@ export class MachineRelayHub {
     machineIdValue: string,
     token: string,
     waitValue: string | null,
+    startedAt = 0,
     signal?: AbortSignal,
   ): Promise<RelayRequest | null> {
     const machineId = validMachineId(machineIdValue);
-    if (!this.touchAgent(machineId, token)) {
+    if (!this.touchAgent(machineId, token, startedAt)) {
       const error = new Error('Machine relay token changed');
       Object.assign(error, { status: 409, code: 'relay_conflict' });
       throw error;
@@ -169,8 +183,8 @@ export class MachineRelayHub {
     return null;
   }
 
-  heartbeat(machineId: string, token: string): boolean {
-    return this.touchAgent(machineId, token);
+  heartbeat(machineId: string, token: string, startedAt = 0): boolean {
+    return this.touchAgent(machineId, token, startedAt);
   }
 
   async waitForResponse(
@@ -472,6 +486,7 @@ export async function handleMachineRelayRoute(options: RelayRouteOptions): Promi
         command[1]!,
         url.searchParams.get('token') || '',
         url.searchParams.get('wait'),
+        Number(url.searchParams.get('startedAt') || 0),
         abort.signal,
       );
       if (!next) await sendJson(200, { ok: true, data: null });
@@ -489,7 +504,11 @@ export async function handleMachineRelayRoute(options: RelayRouteOptions): Promi
   const heartbeat = /^\/v1\/machines\/([^/]+)\/relay\/heartbeat$/.exec(path);
   if (heartbeat && method === 'POST') {
     const body = await readJson(request, Math.min(maxBodyBytes, 4096));
-    const ok = hub.heartbeat(heartbeat[1]!, String(body.token || ''));
+    const ok = hub.heartbeat(
+      heartbeat[1]!,
+      String(body.token || ''),
+      Number(body.startedAt || 0),
+    );
     await sendJson(ok ? 200 : 409, ok ? { ok: true } : { ok: false, error: { code: 'relay_conflict', message: 'relay token changed' } });
     return true;
   }

@@ -1,6 +1,10 @@
 import { ensureSessionServiceRegistered, sessionServiceAuthHeaders, sessionServiceBaseUrl, sessionServiceConfig, sessionServiceEnabled } from './sessionServiceConfig.js';
 import { LocalSettingsError, cacheLocalSetting, readLocalSetting, writeLocalSetting } from './localSettings.js';
-import { fetchSessionService, readSessionServiceJson } from '@packages/mica-common/wireObfuscation.js';
+import {
+  fetchSessionService,
+  isCertificateVerificationError,
+  readSessionServiceJson,
+} from '@packages/mica-common/wireObfuscation.js';
 
 const KEY_PATTERN = /^[a-z][a-z0-9-]{0,63}$/;
 const REQUEST_TIMEOUT_MS = 10_000;
@@ -37,6 +41,7 @@ export { sessionServiceEnabled as settingsServiceEnabled };
 function isTransientFailure(error: unknown): boolean {
   return (
     error instanceof SettingsServiceError &&
+    error.code !== 'tls_certificate' &&
     (error.status === 0 || [502, 503, 504].includes(error.status))
   );
 }
@@ -71,7 +76,11 @@ async function requestOnce(key: string, method: 'GET' | 'PUT', data?: object): P
     throw new SettingsServiceError(
       `Settings service request failed (${url}): ${reason}`,
       0,
-      error instanceof Error && error.name === 'TimeoutError' ? 'timeout' : 'network_error',
+      isCertificateVerificationError(error)
+        ? 'tls_certificate'
+        : error instanceof Error && error.name === 'TimeoutError'
+          ? 'timeout'
+          : 'network_error',
     );
   }
   const body = await readSessionServiceJson<SettingsResponse>(response).catch(() => null);

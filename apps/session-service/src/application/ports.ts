@@ -53,7 +53,10 @@ export interface SessionRepository extends LifecycleRepository {
   /** Compact account-wide stats projection; raw usage rows stay inside the service. */
   statsOverview?(range?: { from?: string; to?: string }): Promise<unknown>;
   /** Lightweight session header for the desktop composer/context strip. */
-  sessionMeta?(sessionId: string): Promise<Record<string, unknown>>;
+  sessionMeta?(
+    sessionId: string,
+    includeTurnTimings?: boolean,
+  ): Promise<Record<string, unknown>>;
   /** First-paint conversation rows; excludes provider context and usage ledgers. */
   sessionHistory?(sessionId: string): Promise<Record<string, unknown>>;
   /** 全库文本搜索：只回命中片段，具体实现由存储层决定。 */

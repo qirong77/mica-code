@@ -66,6 +66,42 @@ describe('CloudSessionClient', () => {
     expect(reads).toBe(2);
   });
 
+  it('reads lightweight metadata without downloading the session body', async () => {
+    const transport = vi.fn(async (url: URL) => {
+      expect(url.pathname).toBe('/v1/sessions/s/meta');
+      return wireResponse({
+        ok: true,
+        data: {
+          id: 's',
+          revision: 12,
+          messageCount: 9,
+          usageCount: 4,
+          turnTimings: [{ startedAt: 'a', endedAt: 'b', outcome: 'completed' }],
+        },
+      });
+    });
+    const client = new CloudSessionClient('http://127.0.0.1:9877', '', transport as unknown as typeof fetch);
+    await expect(client.meta('s')).resolves.toMatchObject({
+      id: 's',
+      revision: 12,
+      messageCount: 9,
+      usageCount: 4,
+    });
+    expect(transport).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not retry a deterministic TLS certificate verification failure', async () => {
+    const transport = vi.fn(async () => {
+      throw new Error('unknown certificate verification error');
+    });
+    const client = new CloudSessionClient('http://127.0.0.1:9877', '', transport as unknown as typeof fetch);
+    await expect(client.lease('s', 'owner', 30_000)).rejects.toMatchObject({
+      status: 0,
+      code: 'tls_certificate',
+    });
+    expect(transport).toHaveBeenCalledTimes(1);
+  });
+
   it('retries a checkpoint with its stable idempotency key', async () => {
     let attempts = 0;
     const transport = vi.fn(async (url: URL, _init?: RequestInit) => {

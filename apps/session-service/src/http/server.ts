@@ -7,6 +7,11 @@ import { putSetting, settingKey } from '../application/settings.js';
 import { lifecycleRoute } from './lifecycle-routes.js';
 import { pluginDataRoute, putPluginData, type PluginDataRepository } from './plugin-data.js';
 import { handleMachineRelayRoute, type MachineRelayHub } from './machine-relay.js';
+import {
+  MICA_CLIENT_VERSION_HEADER,
+  MICA_SERVER_VERSION_HEADER,
+  sessionServiceVersion,
+} from '../version.js';
 
 export interface HttpServerOptions {
   token?: string;
@@ -199,11 +204,15 @@ export function createSessionServer(
       const elapsed = performance.now() - startedAt;
       if (elapsed < SLOW_REQUEST_MS && response.statusCode < 400) return;
       const ua = request.headers['user-agent'] ?? '-';
+      const clientVersion = request.headers[MICA_CLIENT_VERSION_HEADER] ?? '-';
       console.error(
-        `[request] ${request.method} ${pathname(request)} ${response.statusCode} ${elapsed.toFixed(0)}ms ua=${ua}`,
+        `[request] ${request.method} ${pathname(request)} ${response.statusCode} ${elapsed.toFixed(0)}ms ` +
+          `client=${clientVersion} server=${sessionServiceVersion()} ua=${ua}`,
       );
     });
     const wire = request.headers[MICA_WIRE_HEADER] === MICA_WIRE_VERSION;
+    const serverVersion = sessionServiceVersion();
+    response.setHeader(MICA_SERVER_VERSION_HEADER, serverVersion);
     const gzip = wire && acceptsGzip(request.headers['accept-encoding']);
     const send = async (status: number, data: Uint8Array, contentType: string) => {
       const encoded = wire ? await encodeMicaWire(data, gzip) : { body: data, gzip: false };
@@ -226,7 +235,7 @@ export function createSessionServer(
       const method = requestMethod;
       const path = requestPath;
       if (method === 'GET' && path === '/health') {
-        await sendJson(200, { ok: true, status: 'ok' });
+        await sendJson(200, { ok: true, status: 'ok', version: serverVersion });
         return;
       }
       if (token && bearer(request) !== token) {
@@ -335,7 +344,10 @@ export function createSessionServer(
       if (sessionRouteValue !== undefined) {
         const { id: sessionId, action } = sessionRouteValue;
         if (method === 'GET' && action === 'meta') {
-          await sendJson(200, { ok: true, data: await service.sessionMeta(sessionId) });
+          await sendJson(200, {
+            ok: true,
+            data: await service.sessionMeta(sessionId, query(request).get('timings') === '1'),
+          });
           return;
         }
         if (method === 'GET' && action === 'history') {

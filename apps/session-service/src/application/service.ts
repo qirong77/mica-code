@@ -4,7 +4,7 @@ export interface ApplicationService {
   createSession(body: Record<string, unknown>): Promise<unknown>;
   listSessions(query: { cursor?: string; limit?: number }): Promise<unknown>;
   statsOverview(range?: { from?: string; to?: string }): Promise<unknown>;
-  sessionMeta(id: string): Promise<Record<string, unknown>>;
+  sessionMeta(id: string, includeTurnTimings?: boolean): Promise<Record<string, unknown>>;
   sessionHistory(id: string): Promise<Record<string, unknown>>;
   searchSessions(query: { q?: string; limit?: number }): Promise<unknown>;
   liveSessions(): Promise<{ sessionIds: string[]; sessions: Array<Record<string, unknown>> }>;
@@ -67,9 +67,9 @@ export function createApplicationService(repository: SessionRepository, objects:
       if (typeof repository.statsOverview !== 'function') throw invalid('Stats are unavailable on this storage backend');
       return repository.statsOverview(range);
     },
-    async sessionMeta(id) {
+    async sessionMeta(id, includeTurnTimings = false) {
       if (typeof repository.sessionMeta !== 'function') throw invalid('Session metadata is unavailable');
-      return repository.sessionMeta(requireId(id));
+      return repository.sessionMeta(requireId(id), includeTurnTimings);
     },
     async sessionHistory(id) {
       if (typeof repository.sessionHistory !== 'function') throw invalid('Session history is unavailable');

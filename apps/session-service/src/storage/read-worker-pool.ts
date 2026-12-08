@@ -76,8 +76,10 @@ export class SessionReadWorkerPool implements SessionReadRepository {
   accountStats(range?: Parameters<SessionReadRepository['accountStats']>[0]) {
     return this.request('accountStats', [range]) as Promise<Awaited<ReturnType<SessionReadRepository['accountStats']>>>
   }
-  getSessionMeta(sessionId: string) {
-    return this.request('getSessionMeta', [sessionId]) as Promise<Awaited<ReturnType<SessionReadRepository['getSessionMeta']>>>
+  getSessionMeta(sessionId: string, includeTurnTimings = false) {
+    return this.request('getSessionMeta', [sessionId, includeTurnTimings]) as Promise<
+      Awaited<ReturnType<SessionReadRepository['getSessionMeta']>>
+    >
   }
   getSessionContents(sessionId: string) {
     return this.request('getSessionContents', [sessionId]) as Promise<Awaited<ReturnType<SessionReadRepository['getSessionContents']>>>
@@ -104,6 +106,21 @@ export class SessionReadWorkerPool implements SessionReadRepository {
   }
   objectState(hash: string) {
     return this.request('objectState', [hash]) as Promise<'live' | 'retired' | 'unlinked'>
+  }
+  getSetting(key: string) {
+    return this.request('settings.get', [key]) as Promise<
+      Awaited<ReturnType<NonNullable<SessionReadRepository['getSetting']>>>
+    >
+  }
+  listMachines() {
+    return this.request('machines.list', []) as Promise<
+      Awaited<ReturnType<NonNullable<SessionReadRepository['listMachines']>>>
+    >
+  }
+  getPluginData(sessionId: string, pluginId: string, kind: 'state' | 'overrides') {
+    return this.request('pluginData.get', [sessionId, pluginId, kind]) as Promise<
+      Awaited<ReturnType<NonNullable<SessionReadRepository['getPluginData']>>>
+    >
   }
 
   invalidateReadCaches(): void {

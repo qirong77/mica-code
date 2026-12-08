@@ -30,6 +30,7 @@ import {
 import {
   cloudSessionViews,
   getCloudSessionsDetails,
+  getCloudSessionDetails,
   getSessionContent,
   getSessionContextAnalysis,
   getSessionConversationPage,
@@ -109,7 +110,10 @@ export const configWebActions = {
 
   readSessionsDetails: (_input: ConfigWebActionInput) =>
     sessionServiceEnabled() ? getCloudSessionsDetails() : getSessionsDetails(),
-  readSessionDetails: (input: ConfigWebActionInput) => sessionView(input, getSessionDetails, cloudSessionViews.details),
+  readSessionDetails: (input: ConfigWebActionInput) =>
+    sessionServiceEnabled()
+      ? getCloudSessionDetails(text(input, 'id'), input.includeTurnTimings === true)
+      : getSessionDetails(text(input, 'id')),
   readSessionContent: (input: ConfigWebActionInput) => sessionView(input, getSessionContent, cloudSessionViews.content),
   readSessionConversationPage: (input: ConfigWebActionInput) =>
     sessionView(input, getSessionConversationPage, cloudSessionViews.conversation,

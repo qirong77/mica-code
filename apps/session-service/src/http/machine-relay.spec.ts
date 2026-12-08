@@ -128,6 +128,8 @@ it('isolates requests by machine and rejects a competing live agent token', asyn
     const command = await relay.nextCommand(MACHINE, 'agent-a', '0');
     expect(command?.id).toBe(submitted.id);
     expect(relay.requestActive(other, 'agent-a', submitted.id)).toBe(false);
+    expect(relay.heartbeat(MACHINE, 'new-process', Date.now())).toBe(true);
+    expect(relay.heartbeat(MACHINE, 'agent-a')).toBe(false);
   } finally {
     relay.close();
   }

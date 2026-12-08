@@ -126,20 +126,25 @@ export function createMachineRelayClient({
         5000
       ).catch(() => undefined)
     },
-    async nextCommand(token, waitMs, signal) {
+    async nextCommand(token, waitMs, startedAt, signal) {
       if (!enabled || !machineId) return null
+      const query = new URLSearchParams({
+        token,
+        wait: String(Math.max(0, Math.min(MAX_WAIT_MS, waitMs))),
+        startedAt: String(startedAt)
+      })
       return await relayJson(
         config,
         relayUrl(
           config,
           machineId,
-          `commands?token=${encodeURIComponent(token)}&wait=${Math.max(0, Math.min(MAX_WAIT_MS, waitMs))}`
+          `commands?${query}`
         ),
         { method: 'GET', signal },
         MAX_WAIT_MS + 10_000
       )
     },
-    async heartbeat(token) {
+    async heartbeat(token, startedAt) {
       if (!enabled || !machineId) return
       await relayJson(
         config,
@@ -147,7 +152,7 @@ export function createMachineRelayClient({
         {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ token })
+          body: JSON.stringify({ token, startedAt })
         },
         5000
       )
@@ -333,6 +338,7 @@ async function executeCommand(relay, localOrigin, command, token) {
 export function startMachineRelayAgent(relay, localOrigin, { signal } = {}) {
   if (!relay.enabled) return () => {}
   const token = randomUUID()
+  const startedAt = Date.now()
   let stopped = false
   const aborter = new AbortController()
   const stop = () => {
@@ -341,14 +347,14 @@ export function startMachineRelayAgent(relay, localOrigin, { signal } = {}) {
   }
   signal?.addEventListener('abort', stop, { once: true })
   const heartbeat = setInterval(() => {
-    void relay.heartbeat(token).catch(() => undefined)
+    void relay.heartbeat(token, startedAt).catch(() => undefined)
   }, HEARTBEAT_MS)
   heartbeat.unref?.()
   const running = new Set()
   const loop = async () => {
     while (!stopped && !aborter.signal.aborted) {
       try {
-        const command = await relay.nextCommand(token, MAX_WAIT_MS, aborter.signal)
+        const command = await relay.nextCommand(token, MAX_WAIT_MS, startedAt, aborter.signal)
         if (!command) continue
         if (running.size >= MAX_CONCURRENT_COMMANDS) {
           if (command.stream) {
@@ -370,8 +376,9 @@ export function startMachineRelayAgent(relay, localOrigin, { signal } = {}) {
           })
       } catch (error) {
         if (stopped || aborter.signal.aborted) break
-        if (error?.status === 409) break
-        await new Promise((resolve) => setTimeout(resolve, 1000))
+        // A restarted runtime can briefly overlap the old long-poll token.
+        // Retry after the stale window instead of permanently disabling relay.
+        await new Promise((resolve) => setTimeout(resolve, error?.status === 409 ? 13_000 : 1000))
       }
     }
   }

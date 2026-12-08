@@ -1,5 +1,6 @@
 import { builtinModules } from 'node:module'
 import { resolve } from 'node:path'
+import { execFileSync } from 'node:child_process'
 import { defineConfig } from 'vite'
 
 /**
@@ -10,8 +11,21 @@ import { defineConfig } from 'vite'
  * node-pty 是原生模块，必须保持 external。
  */
 const external = [...builtinModules, ...builtinModules.map((name) => `node:${name}`), 'node-pty']
+let clientVersion = process.env.MICA_VERSION?.trim()
+if (!clientVersion) {
+  try {
+    clientVersion = execFileSync('git', ['describe', '--tags', '--always', '--dirty'], {
+      encoding: 'utf8'
+    }).trim()
+  } catch {
+    clientVersion = 'dev'
+  }
+}
 
 export default defineConfig(() => ({
+  define: {
+    __MICA_CLIENT_VERSION__: JSON.stringify(clientVersion)
+  },
   plugins: [
     {
       name: 'text-import',

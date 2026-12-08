@@ -12,10 +12,13 @@ import type { SessionWriteWorker } from '../storage/write-worker-pool.js'
 import type { SessionReadRepository } from './read-repository.js'
 
 export class WorkerSettingsRepository implements SettingsRepository {
-  constructor(private readonly writer: SessionWriteWorker) {}
+  constructor(
+    private readonly writer: SessionWriteWorker,
+    private readonly reads: SessionReadRepository,
+  ) {}
 
   getSetting(key: string): Promise<SettingRecord> {
-    return this.writer.request('settings.get', key) as Promise<SettingRecord>
+    return this.reads.getSetting?.(key) ?? (this.writer.request('settings.get', key) as Promise<SettingRecord>)
   }
 
   putSetting(key: string, value: unknown, expectedRevision?: number): Promise<SettingRecord> {
@@ -24,22 +27,29 @@ export class WorkerSettingsRepository implements SettingsRepository {
 }
 
 export class WorkerMachineRepository implements MachineRepository {
-  constructor(private readonly writer: SessionWriteWorker) {}
+  constructor(
+    private readonly writer: SessionWriteWorker,
+    private readonly reads: SessionReadRepository,
+  ) {}
 
   register(machine: MachineRegistration, nameKey: string): Promise<MachineRegistration | null> {
     return this.writer.request('machines.register', machine, nameKey) as Promise<MachineRegistration | null>
   }
 
   list(): Promise<MachineRegistration[]> {
-    return this.writer.request('machines.list') as Promise<MachineRegistration[]>
+    return this.reads.listMachines?.() ?? (this.writer.request('machines.list') as Promise<MachineRegistration[]>)
   }
 }
 
 export class WorkerPluginDataRepository implements PluginDataRepository {
-  constructor(private readonly writer: SessionWriteWorker) {}
+  constructor(
+    private readonly writer: SessionWriteWorker,
+    private readonly reads: SessionReadRepository,
+  ) {}
 
   get(sessionId: string, pluginId: string, kind: 'state' | 'overrides'): Promise<PluginDataRecord> {
-    return this.writer.request('pluginData.get', sessionId, pluginId, kind) as Promise<PluginDataRecord>
+    return this.reads.getPluginData?.(sessionId, pluginId, kind) ??
+      (this.writer.request('pluginData.get', sessionId, pluginId, kind) as Promise<PluginDataRecord>)
   }
 
   put(

@@ -15,6 +15,8 @@ import {
 import { CLI_USAGE, parseCliArgs, parsePluginActionValues } from './cli/args.js';
 import { VERSION } from './buildMeta.js';
 
+process.env.MICA_CLIENT_VERSION ||= `${VERSION_LABEL}/${VERSION}`;
+
 if (await startConfigWebWorker()) {
   await new Promise(() => undefined);
 }

@@ -8,7 +8,12 @@ import {
 import { createHash, randomUUID } from 'node:crypto';
 import type { PersistedSession, SessionStoreLike, SessionSummary } from './sessionStore.js';
 import { decodeCloudSession, encodeCloudSession } from './cloud-codec.js';
-import { fetchSessionService, readSessionServiceBytes, readSessionServiceJson } from '@packages/mica-common/wireObfuscation.js';
+import {
+  fetchSessionService,
+  isCertificateVerificationError,
+  readSessionServiceBytes,
+  readSessionServiceJson,
+} from '@packages/mica-common/wireObfuscation.js';
 import { logger } from '@packages/mica-diagnostics/index.js';
 
 const LEASE_MS = 30_000;
@@ -125,6 +130,18 @@ export class CloudSessionClient {
                 : JSON.stringify(body),
         });
       } catch (error) {
+        if (isCertificateVerificationError(error)) {
+          cloudLog.error('tls-certificate-failed', {
+            operation,
+            error: error instanceof Error ? error.message : String(error),
+          });
+          throw new CloudSessionError(
+            `Cloud session service ${operation} failed TLS certificate verification. ` +
+              'Check the system clock, VPN/proxy certificate, and trusted root certificates.',
+            0,
+            'tls_certificate',
+          );
+        }
         if (attempt < retries.length) {
           cloudLog.warn('request-retry', {
             operation,
@@ -203,6 +220,15 @@ export class CloudSessionClient {
   }
   detail(id: string): Promise<unknown> {
     return this.request(this.session(id));
+  }
+  async meta(
+    id: string,
+    { includeTurnTimings = false }: { includeTurnTimings?: boolean } = {},
+  ): Promise<Record<string, unknown> & { revision: number }> {
+    const query = includeTurnTimings ? '?timings=1' : '';
+    const value = await this.request<Record<string, unknown>>(`${this.session(id)}/meta${query}`);
+    if (value?.id !== id) throw new Error('Invalid cloud session metadata');
+    return { ...value, revision: checkedRevision(value.revision) };
   }
   list(limit: number, cursor?: string): Promise<{ sessions: unknown[]; nextCursor?: string | null }> {
     const query = new URLSearchParams({ limit: String(limit) });

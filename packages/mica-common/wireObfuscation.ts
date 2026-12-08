@@ -1,5 +1,8 @@
 import { promisify } from 'node:util';
 import { gunzip, gzip } from 'node:zlib';
+import { createGunzip } from 'node:zlib';
+import { request as httpsRequest } from 'node:https';
+import { Readable } from 'node:stream';
 
 export const MICA_WIRE_HEADER = 'x-mica-wire';
 export const MICA_WIRE_VERSION = '1';
@@ -26,6 +29,81 @@ export async function encodeMicaWire(input: Uint8Array, allowGzip: boolean) {
 }
 
 export type SessionServiceFetch = (url: URL, init: RequestInit) => Promise<Response>;
+
+export function isCertificateVerificationError(error: unknown): boolean {
+  const seen = new Set<unknown>();
+  const visit = (value: unknown): boolean => {
+    if (value == null || seen.has(value)) return false;
+    seen.add(value);
+    if (typeof value === 'string') {
+      return /unknown certificate verification error|certificate verify failed|unable to verify|certificate is not trusted|self[- ]signed certificate|ERR_TLS_CERT_ALTNAME_INVALID/i.test(value);
+    }
+    if (typeof value !== 'object') return false;
+    const candidate = value as { message?: unknown; code?: unknown; cause?: unknown };
+    return (
+      visit(candidate.message) ||
+      visit(candidate.code) ||
+      visit(candidate.cause)
+    );
+  };
+  return visit(error);
+}
+
+/**
+ * Fallback for the rare Bun TLS verifier failure that does not reproduce with
+ * the platform verifier. It never disables verification: Node still validates
+ * the chain and hostname normally.
+ */
+export async function fetchSessionServiceWithNode(
+  url: URL,
+  init: RequestInit,
+): Promise<Response> {
+  return new Promise((resolve, reject) => {
+    const headers = Object.fromEntries(new Headers(init.headers).entries());
+    const request = httpsRequest(url, {
+      method: init.method ?? 'GET',
+      headers,
+      signal: init.signal ?? undefined,
+    }, (response) => {
+      const status = response.statusCode ?? 502;
+      if (init.redirect === 'error' && status >= 300 && status < 400) {
+        response.resume();
+        reject(new TypeError(`Unexpected redirect (HTTP ${status})`));
+        return;
+      }
+      const responseHeaders = new Headers();
+      for (const [key, value] of Object.entries(response.headers)) {
+        if (Array.isArray(value)) for (const item of value) responseHeaders.append(key, item);
+        else if (value !== undefined) responseHeaders.set(key, String(value));
+      }
+      let stream: Readable = response;
+      if (/\bgzip\b/i.test(String(response.headers['content-encoding'] ?? ''))) {
+        stream = response.pipe(createGunzip());
+        responseHeaders.delete('content-encoding');
+        responseHeaders.delete('content-length');
+      }
+      resolve(new Response(Readable.toWeb(stream) as unknown as ReadableStream, {
+        status,
+        headers: responseHeaders,
+      }));
+    });
+    request.once('error', reject);
+    const body = init.body;
+    if (body == null) {
+      request.end();
+      return;
+    }
+    if (typeof body === 'string' || body instanceof Uint8Array) {
+      request.end(body);
+      return;
+    }
+    if (body instanceof ArrayBuffer) {
+      request.end(new Uint8Array(body));
+      return;
+    }
+    request.destroy(new TypeError('Unsupported Session Service request body for HTTPS fallback'));
+  });
+}
 
 /**
  * Accepts already-serialized JSON strings or binary bytes in init.body.
@@ -54,7 +132,13 @@ export async function fetchSessionService(
       headers.set('content-type', MICA_WIRE_JSON_TYPE);
   }
   init.signal?.throwIfAborted();
-  const response = await fetchImpl(url, { ...init, headers, body });
+  let response: Response;
+  try {
+    response = await fetchImpl(url, { ...init, headers, body });
+  } catch (error) {
+    if (fetchImpl !== globalThis.fetch || !isCertificateVerificationError(error)) throw error;
+    response = await fetchSessionServiceWithNode(url, { ...init, headers, body });
+  }
   if (response.ok && response.headers.get(MICA_WIRE_HEADER) !== MICA_WIRE_VERSION) {
     void response.body?.cancel().catch(() => {});
     throw new Error('Session Service wire protocol mismatch: expected X-Mica-Wire: 1');

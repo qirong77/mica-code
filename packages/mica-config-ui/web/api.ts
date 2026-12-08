@@ -162,7 +162,10 @@ export type ConfigWebClient = {
   }>;
 
   readSessionsDetails(): Promise<ConfigWebSessionsDetails>;
-  readSessionDetails(id: string): Promise<ConfigWebSessionDetails>;
+  readSessionDetails(
+    id: string,
+    options?: { includeTurnTimings?: boolean },
+  ): Promise<ConfigWebSessionDetails>;
   readSessionContent(id: string): Promise<{ content: string }>;
   readSessionConversationPage(
     id: string,
@@ -549,8 +552,11 @@ export function readSessionsDetails(): Promise<ConfigWebSessionsDetails> {
   return requireClient().readSessionsDetails();
 }
 
-export function readSessionDetails(id: string): Promise<ConfigWebSessionDetails> {
-  return requireClient().readSessionDetails(id);
+export function readSessionDetails(
+  id: string,
+  options?: { includeTurnTimings?: boolean },
+): Promise<ConfigWebSessionDetails> {
+  return requireClient().readSessionDetails(id, options);
 }
 
 export function readSessionContent(id: string): Promise<{ content: string }> {

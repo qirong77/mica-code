@@ -36,7 +36,8 @@ export function createConfigDataClient(invoke: Invoke): DataClient {
     testPluginLlm: (id, values) => invoke('testPluginLlm', { id, values }),
     runPluginAction: (id, action, values, cwd) => invoke('runPluginAction', { id, action, values, cwd }),
     readSessionsDetails: () => invoke('readSessionsDetails'),
-    readSessionDetails: (id) => invoke('readSessionDetails', { id }),
+    readSessionDetails: (id, options) =>
+      invoke('readSessionDetails', { id, includeTurnTimings: options?.includeTurnTimings === true }),
     readSessionContent: (id) => invoke('readSessionContent', { id }),
     readSessionConversationPage: (id, offset, limit, tail = false) =>
       invoke('readSessionConversationPage', { id, offset, limit, tail }),

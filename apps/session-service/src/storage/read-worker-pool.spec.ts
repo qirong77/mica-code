@@ -28,9 +28,27 @@ describe('session read worker pool', () => {
       ])
 
       db.sessions.createSession({ id: 'two', title: 'Two' })
+      db.settings.putSetting('projects', { pinned: ['two'] })
+      db.machines.register(
+        { machineId: '11111111-1111-4111-8111-111111111111', machineName: 'Reader Mac' },
+        'reader mac',
+      )
+      db.pluginData.put('one', 'todo', 'state', { items: ['verify'] }, 0)
       pool.invalidateReadCaches()
       expect((await pool.listSessions({ limit: 10 })).map((row) => row.id).sort()).toEqual(['one', 'two'])
       expect((await pool.getSessionMeta('one')).title).toBe('One')
+      expect(await pool.getSetting('projects')).toMatchObject({
+        key: 'projects',
+        value: { pinned: ['two'] },
+      })
+      expect(await pool.listMachines()).toEqual([
+        { machineId: '11111111-1111-4111-8111-111111111111', machineName: 'Reader Mac' },
+      ])
+      expect(await pool.getPluginData('one', 'todo', 'state')).toMatchObject({
+        sessionId: 'one',
+        pluginId: 'todo',
+        value: { items: ['verify'] },
+      })
       await expect(pool.getSessionMeta('missing')).rejects.toBeInstanceOf(NotFoundError)
     } finally {
       await pool.close()

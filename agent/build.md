@@ -117,6 +117,23 @@ open "http://127.0.0.1:$MICA_DESKTOP_PORT/"
 - 品牌 SVG 唯一源 `apps/desktop/resources/icon.svg`，位图由 `npm run icons:generate` 生成。
 - 官网架构图只改 `apps/website/architecture/*.architecture.json`，再由 Archify 生成。
 
+### Session Service 数据迁移与部署
+
+生产库可能接近 4 GB。先判断迁移会碰哪些表，不要把所有数据库改动都升级成整库复制：
+
+- `machines`、`app_settings`、`plugin_data` 这类小表的结构变更，迁移前只复制受影响表到同库的
+  `*_backup_v<schema>` 表，并保留当前 `schema_migrations`；回滚时恢复这些表即可。不要再对一个
+  只执行 `ALTER TABLE machines ...` 的版本做十几分钟的整库在线备份。
+- 会重写 `parts`、`messages`、`sessions` 等大表，或需要跨表搬数据时，才做整库一致性快照。快照
+  与部署分开执行，不在部署路径里跑第二次全库完整性检查；启动后的 `health`、目标接口和行数/
+  版本检查才是部署门禁。
+- 每次部署先打包应用目录，再把新 `src` 解到 `src.next`。切换时停服务、原子重命名目录、启动并
+  在 60 秒内检查 `health`；失败保留旧目录和表快照，不做原地覆盖。
+- 迁移后在服务本机用只读 SQLite 连接检查 `schema_migrations`、目标表列和关键行数，再从公网检查
+  `health` 与一个真实只读接口。两步都通过才清理 `src.previous-*` 和临时 tar。
+- Schema 迁移与性能回归要分开测：迁移只看结构/数据完整性，缓存、写队列和接口延迟用生产形状的
+  数据跑基准，避免为了验证一个删列而阻塞大库上的普通读写。
+
 ## 验证
 
 **默认只跑与改动最接近的那一两条单测 + `bun run typecheck`。** 全量 `bun run test`（实测 8 核、load 8–10 的机器上约 4 分钟：unit 43s + process 209s，另加 desktop `npm test` 51s）、`npx eslint src/`（desktop 全量，带缓存约 8s）、`apps/cli/src/cli/app-server.flows.test.ts` 这类真实子进程 E2E 只在发布前、跨慢套件改动或用户明确要求时跑；不要用长测试兜底，也不要为「更保险」重复跑同一批。

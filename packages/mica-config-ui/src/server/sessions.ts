@@ -2,7 +2,12 @@ import { getAgentRole } from '@packages/mica-agent/prompt/roles.js';
 import { applyBrandTemplate } from '@packages/mica-agent/prompt/brandTemplate.js';
 import { wrapPromptXml } from '@packages/mica-common/promptXml.js';
 import { CloudSessionClient, CloudSessionStore, micaSession, type PersistedSession } from '@packages/mica-session/index.js';
-import type { ConfigWebConversationItem, ConfigWebSessionPrompt, ConfigWebSessionsDetails } from '../shared/types.js';
+import type {
+  ConfigWebConversationItem,
+  ConfigWebSessionDetails,
+  ConfigWebSessionPrompt,
+  ConfigWebSessionsDetails,
+} from '../shared/types.js';
 import {
   buildSessionHeader,
   conversationItemAt,
@@ -14,12 +19,19 @@ import {
 const SESSION_CACHE_BYTES_BUDGET = 64 * 1024 * 1024;
 const ITEMS_CACHE_BYTES_BUDGET = 48 * 1024 * 1024;
 const CONTENT_CACHE_ENTRIES = 2;
+const CLOUD_VIEW_CACHE_ENTRIES = 8;
 
 type CachedEntry<T> = { signature: string; size: number; value: T };
 type LoadedSession = CachedEntry<PersistedSession> & { fileId: string };
 const sessionCache = new Map<string, LoadedSession>();
 const itemsCache = new Map<string, CachedEntry<ConfigWebConversationItem[]>>();
 const contentCache = new Map<string, CachedEntry<string>>();
+const cloudViewCache = new Map<string, { revision: number; session: PersistedSession }>();
+const cloudViewReads = new Map<string, Promise<PersistedSession | null>>();
+const cloudViewRefreshes = new Map<string, Promise<void>>();
+const cloudConversationItems = new WeakMap<PersistedSession, ConfigWebConversationItem[]>();
+const cloudContextViews = new WeakMap<PersistedSession, ReturnType<typeof sessionContextAnalysis>>();
+let cloudViewStore: CloudSessionStore | undefined;
 
 export function getSessionsDetails() {
   const store = new micaSession.SessionStore();
@@ -110,26 +122,148 @@ export async function getCloudSessionsDetails(): Promise<ConfigWebSessionsDetail
   return { root: 'Session Service', sessions };
 }
 
+export async function getCloudSessionDetails(
+  id: string,
+  includeTurnTimings = false,
+): Promise<ConfigWebSessionDetails> {
+  return buildCloudSessionHeader(
+    await new CloudSessionClient().meta(id, { includeTurnTimings }),
+  );
+}
+
+function buildCloudSessionHeader(meta: Record<string, unknown>): ConfigWebSessionDetails {
+  const turnState =
+    (['running', 'completed', 'aborted', 'error'] as const).find((state) => state === meta.turnState) ??
+    'completed';
+  const lastUsage = meta.lastUsage && typeof meta.lastUsage === 'object'
+    ? meta.lastUsage as Record<string, unknown>
+    : null;
+  return {
+    id: typeof meta.id === 'string' ? meta.id : '',
+    title: typeof meta.title === 'string' && meta.title.trim() ? meta.title : String(meta.id ?? ''),
+    createdAt: isoDate(meta.createdAt),
+    updatedAt: isoDate(meta.updatedAt),
+    cwd: typeof meta.cwd === 'string' ? meta.cwd : '',
+    turnState,
+    providerId: typeof meta.providerId === 'string' ? meta.providerId : '',
+    model: typeof meta.model === 'string' ? meta.model : '',
+    role: typeof meta.role === 'string' && meta.role.trim() ? meta.role : 'default',
+    fileSizeBytes: 0,
+    messageCount: finiteInteger(meta.messageCount),
+    usageCount: finiteInteger(meta.usageCount),
+    ...(typeof meta.contextWindowSize === 'number'
+      ? { contextWindowSize: meta.contextWindowSize }
+      : {}),
+    ...(lastUsage
+      ? {
+          lastUsage: {
+            inputTokens: finiteInteger(lastUsage.inputTokens),
+            cachedInputTokens: finiteInteger(lastUsage.cachedInputTokens),
+            outputTokens: finiteInteger(lastUsage.outputTokens),
+            totalTokens: finiteInteger(lastUsage.totalTokens),
+          },
+        }
+      : {}),
+    ...(Array.isArray(meta.turnTimings) && meta.turnTimings.length
+      ? { turnTimings: meta.turnTimings as ConfigWebSessionDetails['turnTimings'] }
+      : {}),
+  };
+}
+
+function isoDate(value: unknown): string {
+  const timestamp = Number(value);
+  return Number.isFinite(timestamp) ? new Date(timestamp).toISOString() : new Date(0).toISOString();
+}
+
+function finiteInteger(value: unknown): number {
+  const number = Number(value);
+  return Number.isFinite(number) ? Math.max(0, Math.trunc(number)) : 0;
+}
+
 export async function readCloudSession<T>(id: string, project: (session: PersistedSession) => T): Promise<T> {
-  const session = await new CloudSessionStore().read(id);
+  const cached = cloudViewCache.get(id);
+  if (cached) {
+    cloudViewCache.delete(id);
+    cloudViewCache.set(id, cached);
+    void refreshCloudSession(id, cached.revision).catch(() => undefined);
+    return project(cached.session);
+  }
+  const session = await loadCloudSession(id);
   if (!session) throw new Error('Session not found');
+  rememberCloudSession(session);
   return project(session);
+}
+
+async function loadCloudSession(id: string): Promise<PersistedSession | null> {
+  let pending = cloudViewReads.get(id);
+  if (!pending) {
+    cloudViewStore ??= new CloudSessionStore();
+    pending = cloudViewStore.read(id);
+    cloudViewReads.set(id, pending);
+  }
+  const session = await pending.finally(() => {
+    if (cloudViewReads.get(id) === pending) cloudViewReads.delete(id);
+  });
+  return session;
+}
+
+async function refreshCloudSession(id: string, revision: number): Promise<void> {
+  let pending = cloudViewRefreshes.get(id);
+  if (!pending) {
+    pending = (async () => {
+      const meta = await new CloudSessionClient().meta(id);
+      if (meta.revision === revision) return;
+      const session = await loadCloudSession(id);
+      if (session) rememberCloudSession(session);
+    })().finally(() => {
+      if (cloudViewRefreshes.get(id) === pending) cloudViewRefreshes.delete(id);
+    });
+    cloudViewRefreshes.set(id, pending);
+  }
+  return pending;
+}
+
+function rememberCloudSession(session: PersistedSession): void {
+  const id = session.id;
+  cloudViewCache.delete(id);
+  cloudViewCache.set(id, { revision: session.revision ?? 0, session });
+  while (cloudViewCache.size > CLOUD_VIEW_CACHE_ENTRIES) {
+    cloudViewCache.delete(cloudViewCache.keys().next().value!);
+  }
 }
 
 export const cloudSessionViews = {
   details: (session: PersistedSession) => buildSessionHeader(session, 0),
   content: (session: PersistedSession) => ({ content: JSON.stringify(session, null, 2) }),
   conversation: (session: PersistedSession, offset: number, limit: number, tail: boolean) =>
-    sliceConversationPage(session.id, sessionConversationItems(session.snapshot, currentRolePrompt), offset, limit, tail),
+    sliceConversationPage(session.id, cloudConversationView(session), offset, limit, tail),
   item: (session: PersistedSession, sequence: number) => {
-    const item = conversationItemAt(sessionConversationItems(session.snapshot, currentRolePrompt), sequence);
+    const item = conversationItemAt(cloudConversationView(session), sequence);
     if (!item) throw new Error(`Conversation item not found: sequence ${sequence}`);
     return item;
   },
-  context: (session: PersistedSession) => sessionContextAnalysis(session.snapshot, currentRolePrompt),
+  context: cloudContextView,
   systemPrompt: ({ snapshot }: PersistedSession) =>
     ({ prompt: snapshot.systemPrompt ?? '', rolePrompt: currentRolePrompt(snapshot.role) }),
 };
+
+function cloudConversationView(session: PersistedSession): ConfigWebConversationItem[] {
+  let items = cloudConversationItems.get(session);
+  if (!items) {
+    items = sessionConversationItems(session.snapshot, currentRolePrompt);
+    cloudConversationItems.set(session, items);
+  }
+  return items;
+}
+
+function cloudContextView(session: PersistedSession) {
+  let context = cloudContextViews.get(session);
+  if (!context) {
+    context = sessionContextAnalysis(session.snapshot, currentRolePrompt);
+    cloudContextViews.set(session, context);
+  }
+  return context;
+}
 
 function loadSessionCached(id: string): LoadedSession {
   const safeId = id.trim().replace(/\.json$/, '');
