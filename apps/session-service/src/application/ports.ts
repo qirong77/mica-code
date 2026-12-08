@@ -56,6 +56,7 @@ export interface SessionRepository extends LifecycleRepository {
   sessionMeta?(
     sessionId: string,
     includeTurnTimings?: boolean,
+    includeSystemPrompt?: boolean,
   ): Promise<Record<string, unknown>>;
   /** First-paint conversation rows; excludes provider context and usage ledgers. */
   sessionHistory?(sessionId: string, revisionHint?: number): Promise<Record<string, unknown>>;

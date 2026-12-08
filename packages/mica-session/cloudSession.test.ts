@@ -90,6 +90,31 @@ describe('CloudSessionClient', () => {
     expect(transport).toHaveBeenCalledTimes(1);
   });
 
+  it('requests system prompts on demand through metadata', async () => {
+    const transport = vi.fn(async (url: URL) => {
+      expect(url.pathname).toBe('/v1/sessions/s/meta');
+      expect(url.search).toBe('?timings=1&prompt=1');
+      return wireResponse({
+        ok: true,
+        data: {
+          id: 's',
+          revision: 12,
+          role: 'default',
+          systemPrompt: '<system>prompt</system>',
+        },
+      });
+    });
+    const client = new CloudSessionClient('http://127.0.0.1:9877', '', transport as unknown as typeof fetch);
+    await expect(client.meta('s', {
+      includeTurnTimings: true,
+      includeSystemPrompt: true,
+    })).resolves.toMatchObject({
+      revision: 12,
+      role: 'default',
+      systemPrompt: '<system>prompt</system>',
+    });
+  });
+
   it('does not retry a deterministic TLS certificate verification failure', async () => {
     const transport = vi.fn(async () => {
       throw new Error('unknown certificate verification error');

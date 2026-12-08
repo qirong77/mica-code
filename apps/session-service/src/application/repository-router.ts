@@ -123,8 +123,8 @@ export class SessionRepositoryRouter implements SessionRepository {
     return request
   }
 
-  async sessionMeta(id: string, includeTurnTimings = false) {
-    return this.reads.getSessionMeta(id, includeTurnTimings)
+  async sessionMeta(id: string, includeTurnTimings = false, includeSystemPrompt = false) {
+    return this.reads.getSessionMeta(id, includeTurnTimings, includeSystemPrompt)
   }
 
   async sessionHistory(id: string, revisionHint?: number) {

@@ -83,8 +83,8 @@ export class SessionReadWorkerPool implements SessionReadRepository {
   accountStats(range?: Parameters<SessionReadRepository['accountStats']>[0]) {
     return this.request('accountStats', [range]) as Promise<Awaited<ReturnType<SessionReadRepository['accountStats']>>>
   }
-  getSessionMeta(sessionId: string, includeTurnTimings = false) {
-    return this.request('getSessionMeta', [sessionId, includeTurnTimings]) as Promise<
+  getSessionMeta(sessionId: string, includeTurnTimings = false, includeSystemPrompt = false) {
+    return this.request('getSessionMeta', [sessionId, includeTurnTimings, includeSystemPrompt]) as Promise<
       Awaited<ReturnType<SessionReadRepository['getSessionMeta']>>
     >
   }

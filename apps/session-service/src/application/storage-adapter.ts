@@ -282,8 +282,8 @@ export class StorageRepositoryAdapter implements SessionRepository {
     this.statsInflight.set(key, request);
     return request;
   }
-  async sessionMeta(id: string, includeTurnTimings = false) {
-    return this.reads.getSessionMeta(id, includeTurnTimings);
+  async sessionMeta(id: string, includeTurnTimings = false, includeSystemPrompt = false) {
+    return this.reads.getSessionMeta(id, includeTurnTimings, includeSystemPrompt);
   }
   async sessionHistory(id: string) {
     const contents = await this.reads.getSessionHistoryContents(id);

@@ -355,7 +355,11 @@ export function createSessionServer(
         if (method === 'GET' && action === 'meta') {
           await sendJson(200, {
             ok: true,
-            data: await service.sessionMeta(sessionId, query(request).get('timings') === '1'),
+            data: await service.sessionMeta(
+              sessionId,
+              query(request).get('timings') === '1',
+              query(request).get('prompt') === '1',
+            ),
           });
           return;
         }

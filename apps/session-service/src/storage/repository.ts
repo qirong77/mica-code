@@ -381,7 +381,7 @@ export interface SessionRepository {
     originMachineId?: string;
   }>;
   accountStats(range?: Parameters<typeof readAccountStats>[2]): ReturnType<typeof readAccountStats>;
-  getSessionMeta(sessionId: string): Record<string, unknown>;
+  getSessionMeta(sessionId: string, includeTurnTimings?: boolean, includeSystemPrompt?: boolean): Record<string, unknown>;
   searchContents(query: string, limit: number): Promise<ContentSearchResult>;
   getSession(sessionId: string): Session;
   getSessionContents(sessionId: string): SessionContents;
@@ -593,7 +593,11 @@ export class SqliteRepository implements SessionRepository {
     return readAccountStats(this.db, this.userId, range);
   }
 
-  getSessionMeta(sessionId: string, includeTurnTimings = false): Record<string, unknown> {
+  getSessionMeta(
+    sessionId: string,
+    includeTurnTimings = false,
+    includeSystemPrompt = false,
+  ): Record<string, unknown> {
     const session = this.requireSession(sessionId);
     const metadata = parseJson(session.metadata_json);
     const latest = get<{
@@ -666,6 +670,9 @@ export class SqliteRepository implements SessionRepository {
         ? { turnTimings: metadata.turnTimings }
         : {}),
       todoInput: Array.isArray(todoValue.items) ? todoValue.items : null,
+      ...(includeSystemPrompt && typeof metadata.systemPrompt === 'string'
+        ? { systemPrompt: metadata.systemPrompt }
+        : {}),
     };
   }
 
@@ -863,9 +870,20 @@ export class SqliteRepository implements SessionRepository {
       mapTurn,
     );
     const rows = all<MessageRow>(this.db, 'SELECT * FROM messages WHERE session_id = ? ORDER BY seq', [sessionId]);
+    const partsByMessage = new Map<string, Part[]>();
+    for (const part of all<PartRow>(
+      this.db,
+      `SELECT p.* FROM parts p JOIN messages m ON m.id = p.message_id
+       WHERE m.session_id = ? ORDER BY m.seq, p.ordinal`,
+      [sessionId],
+    )) {
+      const list = partsByMessage.get(part.message_id);
+      if (list) list.push(mapPart(part));
+      else partsByMessage.set(part.message_id, [mapPart(part)]);
+    }
     const messages = rows.map((row) => ({
       ...mapMessage(row),
-      parts: all<PartRow>(this.db, 'SELECT * FROM parts WHERE message_id = ? ORDER BY ordinal', [row.id]).map(mapPart),
+      parts: partsByMessage.get(row.id) ?? [],
     }));
     const usageEvents = readSessionUsage(this.db, this.userId, sessionId);
     const compactionRuns = all<CompactionRow>(

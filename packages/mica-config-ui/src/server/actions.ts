@@ -31,6 +31,7 @@ import {
   cloudSessionViews,
   getCloudSessionsDetails,
   getCloudSessionDetails,
+  getCloudSessionPrompt,
   getSessionContent,
   getSessionContextAnalysis,
   getSessionConversationPage,
@@ -123,7 +124,9 @@ export const configWebActions = {
   readSessionContextAnalysis: (input: ConfigWebActionInput) =>
     sessionView(input, getSessionContextAnalysis, cloudSessionViews.context),
   readSessionSystemPrompt: (input: ConfigWebActionInput) =>
-    sessionView(input, getSessionSystemPrompt, cloudSessionViews.systemPrompt),
+    sessionServiceEnabled()
+      ? getCloudSessionPrompt(text(input, 'id'))
+      : getSessionSystemPrompt(text(input, 'id')),
   writeSession: (input: ConfigWebActionInput) => {
     if (sessionServiceEnabled()) throw new Error('Raw session replacement is not supported by Session Service');
     return writeSessionDetails(text(input, 'id'), text(input, 'content'));
