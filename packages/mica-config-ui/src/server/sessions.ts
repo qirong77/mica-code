@@ -132,9 +132,17 @@ export async function getCloudSessionDetails(
 }
 
 export async function getCloudSessionPrompt(id: string): Promise<ConfigWebSessionPrompt> {
-  const meta = await new CloudSessionClient().meta(id, { includeSystemPrompt: true });
+  const client = new CloudSessionClient();
+  const meta = await client.meta(id, { includeSystemPrompt: true });
+  const hash = typeof meta.systemPromptObjectHash === 'string' ? meta.systemPromptObjectHash : '';
+  const prompt =
+    typeof meta.systemPrompt === 'string'
+      ? meta.systemPrompt
+      : /^[a-f0-9]{64}$/.test(hash)
+        ? Buffer.from(await client.get(hash)).toString('utf8')
+        : '';
   return {
-    prompt: typeof meta.systemPrompt === 'string' ? meta.systemPrompt : '',
+    prompt,
     rolePrompt: currentRolePrompt(
       typeof meta.role === 'string' && meta.role.trim() ? meta.role : 'default',
     ),

@@ -33,8 +33,15 @@ describe('session lifecycle and account usage API', () => {
         leaseId: lease,
         expectedRevision: 0,
         keepMessages: 0,
-        messages: [{ role: 'user', parts: [{ partType: 'text', inlinePayload: 'hello' }] }],
-        metadata: { systemPrompt: '<system>prompt body</system>', model: 'm' },
+        messages: [
+          {
+            role: 'system',
+            kind: 'system_prompt',
+            parts: [{ partType: 'text', inlinePayload: '<system>prompt body</system>' }],
+          },
+          { role: 'user', parts: [{ partType: 'text', inlinePayload: 'hello' }] },
+        ],
+        metadata: { model: 'm' },
         usage: [],
         plugins: {},
       });

@@ -634,6 +634,16 @@ export class SqliteRepository implements SessionRepository {
       [sessionId],
     );
     const todoValue = todo ? parseJson(todo.value_json) : {};
+    const systemPrompt = includeSystemPrompt
+      ? get<{ inline_payload: string | null; object_hash: string | null }>(
+          this.db,
+          `SELECT p.inline_payload, p.object_hash
+             FROM parts p JOIN messages m ON m.id = p.message_id
+            WHERE m.session_id = ? AND m.kind = 'system_prompt' AND p.part_type = 'text'
+            ORDER BY m.seq DESC, p.ordinal DESC LIMIT 1`,
+          [sessionId],
+        )
+      : null;
     const lastUsage = latest
       ? {
           usageId: latest.id,
@@ -670,8 +680,13 @@ export class SqliteRepository implements SessionRepository {
         ? { turnTimings: metadata.turnTimings }
         : {}),
       todoInput: Array.isArray(todoValue.items) ? todoValue.items : null,
-      ...(includeSystemPrompt && typeof metadata.systemPrompt === 'string'
-        ? { systemPrompt: metadata.systemPrompt }
+      ...(includeSystemPrompt && (systemPrompt || typeof metadata.systemPrompt === 'string')
+        ? {
+            systemPrompt:
+              systemPrompt?.inline_payload ??
+              (typeof metadata.systemPrompt === 'string' ? metadata.systemPrompt : undefined),
+            ...(systemPrompt?.object_hash ? { systemPromptObjectHash: systemPrompt.object_hash } : {}),
+          }
         : {}),
     };
   }
