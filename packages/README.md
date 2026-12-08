@@ -31,10 +31,10 @@
 
 `mica-plugin` 的 `ctx.agent.compactIdleHistory()` 在轮次之外改会话快照：一次调用只占一个
 lease、一个维护窗口、一次落盘。`{ mode: 'quick', clearToolResultsOnly: true }` 只清工具输出，
-保留调用和其它消息；`{ mode: 'quick', modelAboveTokens }` 先暂存本地清理结果，
-估算仍高于门槛才接模型压缩，任一步失败/取消、`shouldApply` 在提交前回 false、或估算没变小都
-整体放弃（`skipped: 'changed' | 'no-gain'`），`applied.appliedModes` 报实际压了哪几步。
-`afterApply` 里发的 notice 由同一次保存带下去（失败一起撤回），成功时客户端按历史重载同步。
+保留调用和其它消息；`{ mode: 'quick' }` 聚合工具参数与结构；`{ mode: 'model' }` 才调用摘要
+模型。失败/取消、`shouldApply` 在提交前回 false、或估算没变小都整体放弃
+（`skipped: 'changed' | 'no-gain'`）。`afterApply` 里发的 notice 由同一次保存带下去
+（失败一起撤回），成功时客户端按历史重载同步。
 
 `mica-plugin` 的 `PluginManifest.desktopClientData` 由可选的清单 `desktop.clientData` 解析（默认 false），
 用于原生客户端插件数据授权。`api.client` 的本机数据、探活和窗口动作不随当前远程运行时切换；

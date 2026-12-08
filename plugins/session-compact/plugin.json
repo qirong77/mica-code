@@ -2,8 +2,8 @@
   "id": "session-compact",
   "name": "会话压缩",
   "icon": "archive",
-  "version": "4.2.0",
-  "description": "对话区右键提供两档快速压缩；开启自动压缩后，下一轮发送前在上下文较大时只清理工具结果。",
+  "version": "4.3.0",
+  "description": "对话区右键提供快速、强力、模型三种压缩；自动压缩只清理工具结果。",
   "main": "index.ts",
   "priority": 100,
   "required": false,
@@ -26,29 +26,19 @@
       "step": 1000,
       "unit": "tokens",
       "description": "发送前的历史上下文达到此值时自动快速压缩。使用绝对 token 数，与模型窗口大小无关。"
-    },
-    {
-      "key": "modelCompactThreshold",
-      "label": "模型压缩阈值",
-      "type": "number",
-      "default": "100000",
-      "min": 10000,
-      "max": 1000000,
-      "step": 10000,
-      "unit": "tokens",
-      "description": "手动强力档清理工具过程后，上下文估算仍高于此值时再摘要旧对话。"
     }
   ],
   "desktop": {
     "sessionMenu": [
       { "label": "快速压缩", "action": "compact", "icon": "eraser", "position": "top", "surface": "chat" },
-      { "label": "快速压缩（强力）", "action": "compact-strong", "icon": "archive", "position": "top", "surface": "chat" }
+      { "label": "快速强力压缩", "action": "compact-strong", "icon": "archive", "position": "top", "surface": "chat" },
+      { "label": "模型压缩", "action": "compact-model", "icon": "brain", "position": "top", "surface": "chat" }
     ]
   },
   "llm": {
     "label": "压缩摘要模型",
-    "description": "仅手动强力压缩按需用它摘要旧对话；自动快速压缩不调用模型。",
-    "required": true,
+    "description": "仅「模型压缩」调用它；快速压缩与快速强力压缩完全在本地完成。",
+    "required": false,
     "modelPlaceholder": "gpt-4.1-mini"
   }
 }

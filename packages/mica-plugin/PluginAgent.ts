@@ -89,26 +89,16 @@ export type PluginCompactKind = 'quick' | 'model';
 /**
  * `compactIdleHistory` 的选项。
  *
- * 一次调用只占一次租约、一个维护窗口、一次落盘：`modelAboveTokens` 让「先快速压缩、估算
- * 还高再模型压缩」这件事在宿主内部完成，插件不必连着调两次（那会开两次窗口、写两次盘，
- * 中间那次已经生效的快速压缩也没法跟着后面的失败一起回滚）。
+ * 一次调用只占一次租约、一个维护窗口、一次落盘，并且只执行一种压缩方式。
  *
  * `afterApply` 是压缩真正应用之后、落盘之前的那一刻：插件在这里写会话状态、发 notice，
  * 宿主随后会把压缩结果与这些写入**一起**存下来。回调抛错会让宿主回滚这次压缩并不落盘。
  */
 export type PluginIdleCompactOptions = {
-  /** 第一步压哪一种；缺省 `quick`。 */
+  /** 压哪一种；缺省 `quick`。 */
   mode?: PluginCompactKind;
-  /** `quick` 的轻量入口只清空工具结果正文；不传则使用强力快速压缩的旧逻辑。 */
+  /** `quick` 只清空工具结果正文；不传则聚合工具参数与结构。 */
   clearToolResultsOnly?: boolean;
-  /**
-   * 快速压缩之后估算仍高于这个 token 数，就接着在**同一次提交**里做模型压缩。
-   *
-   * 口径与 `applied.afterTokens` 一致（历史估算 + 系统提示词与工具定义），可以直接拿
-   * 界面上的 ctx 数字或 `lastUsage().inputTokens` 附近的值当门槛。不给就只压 `mode`
-   * 那一步。两步都算完才写一次盘：模型那一步失败或取消时，快速那一步也不落地。
-   */
-  modelAboveTokens?: number;
   /**
    * `mode: 'model'` 的摘要请求。插件自己发（`ctx.llm`）就能选模型；不给则由宿主用
    * 会话模型起一个摘要子代理。

@@ -122,7 +122,7 @@ async function mountSession(input: { messages: Message[]; contextWindowSize?: nu
 async function compactIdle(input: {
   messages: Message[];
   contextWindowSize?: number;
-  modelAboveTokens?: number;
+  mode?: 'quick' | 'model';
   shouldApply?: () => boolean;
 }) {
   const { compactIdleSessionHistory } = await import('./agentCompaction.js');
@@ -131,8 +131,7 @@ async function compactIdle(input: {
   const outcome = await compactIdleSessionHistory({
     agent: session.agent,
     sessionController: session.controller,
-    mode: 'quick',
-    ...(input.modelAboveTokens !== undefined ? { modelAboveTokens: input.modelAboveTokens } : {}),
+    mode: input.mode ?? 'quick',
     ...(input.shouldApply ? { shouldApply: input.shouldApply } : {}),
     summarize,
   });
@@ -208,12 +207,11 @@ describe('idle compaction on a real session', () => {
     expect(contextUsageMeta(run.agent.getSnapshot()).cachedRate).toBe(1 / 3);
   });
 
-  it('stages quick, then lets the model fold the dialogue, and saves once', async () => {
+  it('lets only model compaction fold the dialogue and saves once', async () => {
     const original = mixed(8);
-    const run = await compactIdle({ messages: original, contextWindowSize: 4_000, modelAboveTokens: 1 });
+    const run = await compactIdle({ messages: original, contextWindowSize: 4_000, mode: 'model' });
 
-    // 两步都真的压出了东西：工具过程先被聚合，对话再折成 checkpoint 摘要。
-    expect(run.outcome).toMatchObject({ status: 'applied', appliedModes: ['quick', 'model'] });
+    expect(run.outcome).toMatchObject({ status: 'applied', appliedModes: ['model'] });
     expect(run.summarize).toHaveBeenCalledOnce();
     expect(JSON.stringify(run.messages)).toContain(micaContext.COMPACT_SUMMARY_PREFIX);
     expect(JSON.stringify(run.messages)).not.toContain('shell1');
@@ -225,22 +223,8 @@ describe('idle compaction on a real session', () => {
     expect(run.persistedUsage?.totalTokens).toBeLessThan(micaContext.estimateContextTokens(original));
   });
 
-  it('still lets the model do the work when quick had nothing to clean', async () => {
-    const original = dialogue(10);
-    const run = await compactIdle({ messages: original, contextWindowSize: 4_000, modelAboveTokens: 1 });
-
-    // 只有对话、没有工具过程：快速压缩这一步没有可清理的内容，模型那步才是真正压的。
-    expect(run.outcome).toMatchObject({ status: 'applied', appliedModes: ['model'] });
-    expect(run.summarize).toHaveBeenCalledOnce();
-    // 对话被折成 checkpoint 摘要 + 最近几轮，旧的正文不再原样发送。
-    expect(JSON.stringify(run.messages)).toContain(micaContext.COMPACT_SUMMARY_PREFIX);
-    expect(JSON.stringify(run.messages)).not.toContain('task 1 ');
-    expect(run.saveCurrent).toHaveBeenCalledOnce();
-    expect(run.persisted).toEqual(run.messages);
-  });
-
-  it('does not call the model when the quick step already brought the estimate down', async () => {
-    const run = await compactIdle({ messages: history(4), modelAboveTokens: 10_000_000 });
+  it('does not call the model during quick compaction', async () => {
+    const run = await compactIdle({ messages: history(4) });
 
     expect(run.outcome).toMatchObject({ status: 'applied', appliedModes: ['quick'] });
     expect(run.summarize).not.toHaveBeenCalled();
@@ -251,7 +235,7 @@ describe('idle compaction on a real session', () => {
     const original = history(4);
     const run = await compactIdle({
       messages: original,
-      modelAboveTokens: 1,
+      mode: 'model',
       shouldApply: () => false,
     });
 
@@ -289,8 +273,7 @@ describe('idle compaction on a real session', () => {
       compactIdleSessionHistory({
         agent: session.agent,
         sessionController: session.controller,
-        mode: 'quick',
-        modelAboveTokens: 1,
+        mode: 'model',
         afterApply: () => {
           throw new Error('save rejected');
         },

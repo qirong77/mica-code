@@ -184,10 +184,8 @@ export function compactContextResult(snapshot: AgentRuntimeSnapshot, result: Com
  * 不改对话正文；`model` 把用户与助手的对话交给模型写成一段 checkpoint 摘要，工具调用
  * 与结果不进摘要输入（它们只让摘要请求变长，不进结论）。
  *
- * 一次调用最多两步、只写一次盘：给了 `modelAboveTokens` 时先暂存快速压缩的结果，估算
- * 仍高于那个数才接着做模型压缩，两次都在内存里算完，最后 `loadSnapshot` + `saveCurrent`
- * 各一次。中途任何一步失败、被取消、或 `shouldApply` 说不该动手，整体放弃——会话快照
- * 与内存快照都保持原样，调用方不会拿到「压了一半」的历史。
+ * 一次调用只执行一种压缩，最后 `loadSnapshot` + `saveCurrent` 各一次。失败、被取消、
+ * 或 `shouldApply` 说不该动手时整体放弃——会话快照与内存快照都保持原样。
  *
  * 调用方必须已经独占这条会话（持有 turn lease）：这里会直接覆盖会话快照。
  */
@@ -198,18 +196,10 @@ export async function compactIdleSessionHistory(input: {
   withNoticeTransaction?: (commit: () => void) => void;
   /** 触发这次压缩的插件 id（插件经 `ctx.agent.compactIdleHistory` 调用时由宿主传入）。 */
   pluginId?: string;
-  /** 压哪一种；缺省 `quick`。给了 `modelAboveTokens` 时这是第一步压哪一种。 */
+  /** 压哪一种；缺省 `quick`。 */
   mode?: CompactMessagesMode;
   /** 默认快速压缩只清空工具结果；不传则使用强力快速压缩的旧逻辑。 */
   clearToolResultsOnly?: boolean;
-  /**
-   * 快速压缩之后估算仍高于这个 token 数，就在同一次提交里接着做模型压缩。
-   *
-   * 口径与结果里的 `afterTokens` 一致（历史估算 + 系统提示词与工具定义），所以插件可以
-   * 直接拿界面上的 ctx 数字当门槛。只有 `mode: 'quick'` 会用到它：`mode: 'model'` 已经
-   * 是最后一步，没有「再看一眼要不要压」的余地。
-   */
-  modelAboveTokens?: number;
   /** `mode: 'model'` 的摘要请求；不给就用宿主的摘要子代理（会话模型）。 */
   summarize?: (transcript: string, prompt: string) => Promise<string>;
   /** 落盘时要写回的对话记录（含 notice）；不给就退回 agent 自己的投影。 */
@@ -248,8 +238,7 @@ export async function compactIdleSessionHistory(input: {
   const contextWindowSize = snapshot.contextWindowSize;
   const appliedModes: CompactMessagesMode[] = [];
 
-  // 第一步：快速压缩只在内存里做。压过的历史先拿着，不落盘——后面模型压缩失败、被
-  // 取消、或者核对说不该动手时，这份中间结果跟着一起丢掉，磁盘与内存都不用回滚。
+  // 快速压缩直接在内存里产出结果；模型压缩走独立分支，不会先跑这一步。
   let messages = snapshot.messages;
   let quick: CompactResult | null = null;
   if (mode === 'quick') {
@@ -279,12 +268,9 @@ export async function compactIdleSessionHistory(input: {
   const beforeEstimate = quick ? quick.beforeTokenEstimate : micaContext.estimateContextTokens(snapshot.messages);
   const { overhead, beforeTokens } = compactionBudget(snapshot, beforeEstimate);
   const afterQuickEstimate = quick ? quick.afterTokenEstimate : beforeEstimate;
-  const needsModel =
-    mode === 'model' ||
-    (input.modelAboveTokens !== undefined && afterQuickEstimate + overhead > input.modelAboveTokens);
+  const needsModel = mode === 'model';
 
-  // 第二步：估算仍高于门槛才值得再让模型写一次摘要。内容少到不值得压时 `compact` 会报
-  // not-needed——那是「这一步没做」，不是失败，第一步的结果照旧成立。
+  // 模型压缩只做摘要；内容少到不值得压时 `compact` 会报 not-needed。
   let model: CompactResult | null = null;
   if (needsModel) {
     try {

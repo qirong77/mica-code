@@ -3,7 +3,10 @@ import { DEFAULT_THRESHOLD_TOKENS, reachesThreshold, readAutoCompactSettings } f
 
 describe('发送前自动快速压缩', () => {
   it('默认阈值是 128K，且不受模型窗口大小影响', () => {
-    expect(readAutoCompactSettings({})).toMatchObject({ enabled: true, thresholdTokens: 128_000 });
+    expect(readAutoCompactSettings({ modelCompactThreshold: '100000' })).toEqual({
+      enabled: true,
+      thresholdTokens: 128_000,
+    });
     expect(reachesThreshold(128_000, DEFAULT_THRESHOLD_TOKENS)).toBe(true);
     expect(reachesThreshold(200_000, DEFAULT_THRESHOLD_TOKENS)).toBe(true);
   });

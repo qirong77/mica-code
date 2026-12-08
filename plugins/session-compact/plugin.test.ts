@@ -13,6 +13,7 @@ type Harness = {
   runMenu: (action: string) => Promise<unknown>;
   calls: PluginIdleCompactOptions[];
   notices: string[];
+  llmRequests: unknown[];
   setUsage: (tokens: number | null) => void;
 };
 
@@ -23,13 +24,20 @@ const applied: PluginIdleCompactOutcome = {
   savedTokens: 120_000,
 };
 
-function createHarness(options: { usage?: number | null; settings?: Record<string, string> } = {}): Harness {
+function createHarness(
+  options: {
+    usage?: number | null;
+    settings?: Record<string, string>;
+    llmConfigured?: boolean;
+  } = {},
+): Harness {
   let usage: number | null = options.usage === undefined ? 128_000 : options.usage;
   let prepareHook: ((event: PluginTurnPrepareEvent) => Promise<void>) | undefined;
   let menu: PluginSessionMenuHandler | undefined;
   const calls: PluginIdleCompactOptions[] = [];
   const notices: string[] = [];
-  const values = { autoCompact: 'true', thresholdTokens: '128000', modelCompactThreshold: '100000', ...options.settings };
+  const llmRequests: unknown[] = [];
+  const values = { autoCompact: 'true', thresholdTokens: '128000', ...options.settings };
 
   const compact = async (input: PluginIdleCompactOptions = {}): Promise<PluginIdleCompactOutcome> => {
     calls.push(input);
@@ -56,6 +64,13 @@ function createHarness(options: { usage?: number | null; settings?: Record<strin
       contextWindowSize: 1_000_000,
     },
     settings: { get: () => values },
+    llm: {
+      configured: () => options.llmConfigured !== false,
+      request: async (request: unknown) => {
+        llmRequests.push(request);
+        return { text: '<analysis>draft</analysis><summary>summary</summary>' };
+      },
+    },
   } as unknown as PluginContext);
 
   return {
@@ -74,6 +89,7 @@ function createHarness(options: { usage?: number | null; settings?: Record<strin
     runMenu: async (action) => menu?.run({ action }),
     calls,
     notices,
+    llmRequests,
     setUsage: (tokens) => {
       usage = tokens;
     },
@@ -113,9 +129,54 @@ describe('session-compact 自动压缩', () => {
     expect(failedTurn.calls).toEqual([]);
   });
 
-  it('右键手动快速压缩仍保留', async () => {
+  it('手动快速压缩只清工具结果', async () => {
     const harness = createHarness({ usage: null });
     await harness.runMenu('compact');
     expect(harness.calls).toEqual([{ mode: 'quick', clearToolResultsOnly: true }]);
+  });
+
+  it('快速强力压缩只聚合本地工具结构，不调用模型', async () => {
+    const harness = createHarness({ usage: null });
+    await harness.runMenu('compact-strong');
+
+    expect(harness.calls).toEqual([{ mode: 'quick' }]);
+    expect(harness.llmRequests).toEqual([]);
+  });
+
+  it('模型压缩是唯一会请求 LLM 的手动压缩', async () => {
+    const harness = createHarness({ usage: null });
+    await harness.runMenu('compact-model');
+
+    expect(harness.calls).toHaveLength(1);
+    expect(harness.calls[0]).toMatchObject({
+      mode: 'model',
+      summarize: expect.any(Function),
+    });
+    await harness.calls[0]!.summarize?.('transcript', 'prompt');
+    expect(harness.llmRequests).toEqual([
+      expect.objectContaining({
+        purpose: '会话压缩摘要',
+        system: 'prompt',
+        user: 'transcript',
+        timeoutMs: 120_000,
+      }),
+    ]);
+  });
+
+  it('没有可用模型时只禁用模型压缩', async () => {
+    const harness = createHarness({ usage: null, llmConfigured: false });
+
+    await expect(harness.runMenu('compact-model')).resolves.toMatchObject({
+      outcome: 'skipped',
+      code: 'llm_unconfigured',
+    });
+    expect(harness.calls).toEqual([]);
+
+    await harness.runMenu('compact');
+    await harness.runMenu('compact-strong');
+    expect(harness.calls).toEqual([
+      { mode: 'quick', clearToolResultsOnly: true },
+      { mode: 'quick' },
+    ]);
   });
 });

@@ -215,7 +215,7 @@ function estimate(messages: Message[], before: number, after: number): CompactRe
  * 快速 + 可选模型压缩要在**一次**提交里完成：租约、维护窗口与写盘都只有一份，中途
  * 失败或不值得压时整体放弃，绝不留下「只压了一半」的历史。
  */
-describe('compactIdleSessionHistory staged quick + model', () => {
+describe('compactIdleSessionHistory compaction modes', () => {
   function harness(options: { messages?: Message[] } = {}) {
     const original = options.messages ?? [piUser('task'), piAssistant('answer')];
     let snapshot: AgentRuntimeSnapshot = {
@@ -262,37 +262,31 @@ describe('compactIdleSessionHistory staged quick + model', () => {
     };
   }
 
-  it('runs the model step on top of the staged quick result and saves once', async () => {
-    const h = harness();
-    const quicked = [piUser('task'), piAssistant('answer')];
+  it('runs only the model step when model compaction is requested', async () => {
+    const h = harness({
+      messages: [
+        piUser('original context '.repeat(5000)),
+        piAssistant('answer '.repeat(5000)),
+      ],
+    });
     const summarized = [piUser('checkpoint summary')];
     const compact = vi
       .spyOn(micaContext.CompactionService.prototype, 'compact')
-      .mockResolvedValueOnce(estimate(quicked, 100_000, 60_000))
-      .mockResolvedValueOnce(estimate(summarized, 60_000, 5_000));
+      .mockResolvedValueOnce(estimate(summarized, 100_000, 5_000));
 
     const outcome = await compactIdleSessionHistory({
       agent: h.agent,
       sessionController: h.sessionController,
-      mode: 'quick',
-      // 快速压缩后估算（60k）仍高于门槛 → 接着让模型写一次摘要。
-      modelAboveTokens: 50_000,
+      mode: 'model',
       summarize: async () => 'summary',
     });
 
-    expect(compact).toHaveBeenCalledTimes(2);
-    // 第二步压的是第一步的结果，不是原始历史。
-    expect((compact.mock.calls[1]?.[0] as { messages: Message[] }).messages).toBe(quicked);
-    expect(outcome).toEqual({
-      status: 'applied',
-      // 节省量与区间按「原始历史 → 最终结果」算，不是两步各报一半。
-      savedTokens: 95_000,
-      beforeTokens: 100_000,
-      afterTokens: 5_000,
-      appliedModes: ['quick', 'model'],
-    });
+    expect(compact).toHaveBeenCalledOnce();
+    expect(outcome).toMatchObject({ status: 'applied', appliedModes: ['model'] });
+    if (outcome.status !== 'applied') throw new Error(`Expected compaction, got ${outcome.reason}`);
+    expect(outcome.savedTokens).toBeGreaterThan(0);
+    expect(outcome.afterTokens).toBeLessThan(outcome.beforeTokens);
     expect(h.snapshot().messages).toEqual(summarized);
-    // 只提交一次：中间那份快速压缩的结果没有单独写盘。
     expect(h.saveCurrent).toHaveBeenCalledOnce();
   });
 
@@ -307,8 +301,6 @@ describe('compactIdleSessionHistory staged quick + model', () => {
       agent: h.agent,
       sessionController: h.sessionController,
       mode: 'quick',
-      modelAboveTokens: 50_000,
-      summarize: async () => 'summary',
     });
 
     expect(compact).toHaveBeenCalledOnce();
@@ -316,47 +308,20 @@ describe('compactIdleSessionHistory staged quick + model', () => {
     expect(h.saveCurrent).toHaveBeenCalledOnce();
   });
 
-  it('still considers the model step when quick had nothing to clean', async () => {
-    const h = harness();
-    const summarized = [piUser('checkpoint summary')];
-    // 快速压缩没跑成时，门槛用的是真实估算出的原始占用（宿主不替 mock 编数字）。
-    const before = micaContext.estimateContextTokens(h.snapshot().messages);
-    const compact = vi
-      .spyOn(micaContext.CompactionService.prototype, 'compact')
-      .mockRejectedValueOnce(new micaContext.CompactionNotNeededError())
-      .mockResolvedValueOnce(estimate(summarized, before, 1));
-
-    const outcome = await compactIdleSessionHistory({
-      agent: h.agent,
-      sessionController: h.sessionController,
-      mode: 'quick',
-      // 门槛比原始估算低：快速压缩没压出东西，估算还是高的，模型那一步照旧该跑。
-      modelAboveTokens: 1,
-      summarize: async () => 'summary',
-    });
-
-    expect(compact).toHaveBeenCalledTimes(2);
-    expect(outcome).toMatchObject({ status: 'applied', appliedModes: ['model'] });
-    expect(h.snapshot().messages).toEqual(summarized);
-  });
-
-  it('abandons both steps when the model step fails', async () => {
+  it('writes nothing when model compaction fails', async () => {
     const h = harness();
     vi.spyOn(micaContext.CompactionService.prototype, 'compact')
-      .mockResolvedValueOnce(estimate([piUser('quicked')], 100_000, 60_000))
       .mockRejectedValueOnce(new Error('摘要请求失败'));
 
     await expect(
       compactIdleSessionHistory({
         agent: h.agent,
         sessionController: h.sessionController,
-        mode: 'quick',
-        modelAboveTokens: 50_000,
+        mode: 'model',
         summarize: async () => 'summary',
       }),
     ).rejects.toThrow('摘要请求失败');
 
-    // 快速压缩那一步没有偷偷落盘：内存还是原始历史，磁盘一次都没写。
     expect(h.loadSnapshot).not.toHaveBeenCalled();
     expect(h.snapshot().messages).toEqual(h.original);
     expect(h.saveCurrent).not.toHaveBeenCalled();
@@ -380,16 +345,14 @@ describe('compactIdleSessionHistory staged quick + model', () => {
   it('drops the finished result when shouldApply refuses before the commit', async () => {
     const h = harness();
     vi.spyOn(micaContext.CompactionService.prototype, 'compact')
-      .mockResolvedValueOnce(estimate([piUser('quicked')], 100_000, 60_000))
-      .mockResolvedValueOnce(estimate([piUser('summary')], 60_000, 5_000));
+      .mockResolvedValueOnce(estimate([piUser('summary')], 100_000, 5_000));
     // 第一次（对齐磁盘后）同意，第二次（写盘前）发现历史已经被换掉。
     const shouldApply = vi.fn().mockReturnValueOnce(true).mockReturnValueOnce(false);
 
     const outcome = await compactIdleSessionHistory({
       agent: h.agent,
       sessionController: h.sessionController,
-      mode: 'quick',
-      modelAboveTokens: 50_000,
+      mode: 'model',
       summarize: async () => 'summary',
       shouldApply,
     });

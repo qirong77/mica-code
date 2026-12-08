@@ -52,4 +52,17 @@ describe('official plugin manifests', () => {
   it('ships at least the todo plugin', () => {
     expect([...officialPluginIds]).toContain('todo');
   });
+
+  it('keeps fast, strong and model compaction as separate explicit modes', () => {
+    const plugin = officialPluginManifests.find(({ id }) => id === 'session-compact');
+    expect(plugin?.desktopSessionMenu).toMatchObject([
+      { label: '快速压缩', action: 'compact', icon: 'eraser' },
+      { label: '快速强力压缩', action: 'compact-strong', icon: 'archive' },
+      { label: '模型压缩', action: 'compact-model', icon: 'brain' },
+    ]);
+    expect(plugin?.llm).toMatchObject({ required: false });
+    expect(plugin?.settings).not.toEqual(
+      expect.arrayContaining([expect.objectContaining({ key: 'modelCompactThreshold' })]),
+    );
+  });
 });

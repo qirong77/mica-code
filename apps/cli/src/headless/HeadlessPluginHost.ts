@@ -447,7 +447,6 @@ export function createHeadlessPluginHost(options: HeadlessPluginHostOptions): He
                     conversationMessages: () => getConversationMessages(),
                     ...(hook?.mode ? { mode: hook.mode } : {}),
                     ...(hook?.clearToolResultsOnly ? { clearToolResultsOnly: true } : {}),
-                    ...(hook?.modelAboveTokens !== undefined ? { modelAboveTokens: hook.modelAboveTokens } : {}),
                     ...(hook?.summarize ? { summarize: hook.summarize } : {}),
                     // 插件在「读到那份历史」时决定要压；宿主取到 lease 后先对齐磁盘，
                     // 所以这一次核对看到的就是真要压的那份记录。

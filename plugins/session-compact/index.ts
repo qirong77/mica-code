@@ -10,7 +10,7 @@ function isCancellation(error: unknown): boolean {
 }
 
 /**
- * 会话压缩：右键菜单保留两档手动压缩，自动路径只做一件事：
+ * 会话压缩：右键菜单提供三种明确的手动方式，自动路径只做一件事：
  * 下一轮发送前，达到绝对 token 阈值时清理工具结果。
  */
 export default function setup(ctx: PluginContext): void {
@@ -76,7 +76,7 @@ export default function setup(ctx: PluginContext): void {
   ctx.onDispose(() => prepare.dispose());
 
   const runManualCompact = ({ action }: { action: string }) => {
-    if (action !== 'compact' && action !== 'compact-strong') {
+    if (action !== 'compact' && action !== 'compact-strong' && action !== 'compact-model') {
       return { outcome: 'declined' as const, code: 'unknown_action', message: `未知动作：${action}` };
     }
     if (action === 'compact') {
@@ -86,16 +86,24 @@ export default function setup(ctx: PluginContext): void {
         '没有可清理的工具结果',
       );
     }
-    const current = settings();
+    if (action === 'compact-strong') {
+      return report(
+        () => compact({ mode: 'quick' }),
+        '快速强力压缩',
+        '没有可聚合的工具过程',
+      );
+    }
+    if (!ctx.llm?.configured()) {
+      return {
+        outcome: 'skipped' as const,
+        code: 'llm_unconfigured',
+        message: '模型压缩未配置摘要模型，请先在插件设置中选择模型',
+      };
+    }
     return report(
-      () =>
-        compact({
-          mode: 'quick',
-          modelAboveTokens: current.modelCompactThreshold,
-          ...(ctx.llm?.configured() ? { summarize } : {}),
-        }),
-      '快速压缩（强力）',
-      '没有可压缩的历史，或压缩后预计不会节省上下文',
+      () => compact({ mode: 'model', summarize }),
+      '模型压缩',
+      '没有适合模型压缩的历史',
     );
   };
   menu.register({ run: runManualCompact });
@@ -103,7 +111,7 @@ export default function setup(ctx: PluginContext): void {
   ctx.health.report({
     issueKey: 'dependency:host',
     level: 'ok',
-    message: '会话压缩已就绪：右键可手动压缩，下一轮发送前可自动清理工具结果',
+    message: '会话压缩已就绪：右键提供快速、强力、模型三种压缩；自动入口只清理工具结果',
   });
 }
 
