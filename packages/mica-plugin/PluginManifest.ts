@@ -596,6 +596,8 @@ function readDesktop(
   if (rawEntry === undefined) {
     const page = readDesktopPage(input.page, pluginName);
     if (!page.ok) return page;
+    const pageShortcut = openPageShortcutError(panel.value, page.value);
+    if (pageShortcut) return { ok: false, error: pageShortcut };
     return {
       ok: true,
       value: {
@@ -637,6 +639,8 @@ function readDesktop(
   const position: PluginEntryPosition = isPluginEntryPosition(rawPosition) ? rawPosition : 'default';
   const page = readDesktopPage(input.page, label);
   if (!page.ok) return page;
+  const pageShortcut = openPageShortcutError(panel.value, page.value);
+  if (pageShortcut) return { ok: false, error: pageShortcut };
   return {
     ok: true,
     value: {
@@ -652,6 +656,23 @@ function readDesktop(
       sessionMenu: sessionMenu.value,
     },
   };
+}
+
+/**
+ * `openPage` 按钮必须有页面可开。
+ *
+ * 没写 `desktop.page` 时宿主打开的是「这个插件没有整页」，按钮点了毫无反应；与其让用户
+ * 对着一个永远没动静的按钮，不如在清单里报错。
+ */
+function openPageShortcutError(
+  panel: PluginDesktopPanel | null,
+  page: PluginDesktopPage | null,
+): string {
+  if (page) return '';
+  const opened = (panel?.shortcuts ?? []).filter((shortcut) => shortcut.openPage);
+  return opened.length > 0
+    ? `desktop.panel.shortcuts「${opened[0].label}」声明了 openPage，但没有 desktop.page 可打开`
+    : '';
 }
 
 /**
@@ -940,20 +961,29 @@ function readPanelShortcuts(input: unknown): { ok: true; value: PluginPanelShort
     const menu = readString(entry.menu)?.trim();
     const items = readShortcutItems(entry.items, label);
     if (!items.ok) return items;
+    // `openPage` 只认 `true`：写成 `false` 等于没写，写在别的形态旁边就是清单错误
+    // （宿主不知道该开页面还是跑动作）。
+    if (entry.openPage !== undefined && typeof entry.openPage !== 'boolean') {
+      return {
+        ok: false,
+        error: `desktop.panel.shortcuts「${label}」的 openPage 必须是布尔值`,
+      };
+    }
+    const openPage = entry.openPage === true;
     // `menu` 只决定悬停看到什么，`section` / `action` 决定点击做什么，所以这两个可以并存：
     // 「设置」这类按钮点开面板改配置，悬停时想先看一眼现在写了什么。其余组合仍然是错的。
-    const kinds = [action, section, menu, items.value].filter(Boolean).length;
+    const kinds = [action, section, menu, items.value, openPage].filter(Boolean).length;
     if (kinds === 0) {
       return {
         ok: false,
-        error: `desktop.panel.shortcuts「${label}」需要 action、section、items 或 menu`,
+        error: `desktop.panel.shortcuts「${label}」需要 action、section、items、menu 或 openPage`,
       };
     }
     const coexists = Boolean(menu && section && !action && !items.value);
     if (kinds > 1 && !coexists) {
       return {
         ok: false,
-        error: `desktop.panel.shortcuts「${label}」只能给 action、section、items、menu 中的一种（menu 可额外配 section）`,
+        error: `desktop.panel.shortcuts「${label}」只能给 action、section、items、menu、openPage 中的一种（menu 可额外配 section）`,
       };
     }
     const style = shortcutStyleOf(entry.style);
@@ -964,6 +994,7 @@ function readPanelShortcuts(input: unknown): { ok: true; value: PluginPanelShort
       ...(section ? { section } : {}),
       ...(menu ? { menu } : {}),
       ...(items.value ? { items: items.value } : {}),
+      ...(openPage ? { openPage: true } : {}),
       ...(style ? { style } : {}),
     });
   }

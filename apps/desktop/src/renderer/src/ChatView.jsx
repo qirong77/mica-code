@@ -4060,6 +4060,12 @@ export function ChatView({
 }) {
   const chat = window.mica.chat
   const pageVisible = usePageVisible(visible)
+  // 视觉方案仅用于真实页面评审，不改变 composer 的交互或数据流。
+  // 通过 ?composer-design=a|b|c|d 切换，未指定时保持产品默认样式。
+  const requestedComposerDesign = new URLSearchParams(window.location.search).get('composer-design')
+  const composerDesign = ['a', 'b', 'b1', 'b2', 'b3', 'b4', 'b5', 'b6', 'c', 'd'].includes(requestedComposerDesign)
+    ? requestedComposerDesign
+    : ''
 
   // 别的机器创建的会话：这里只显示归属并禁用输入，不提供切换（切换还没做）。
   // 名字取宿主投影的 machineName，拿不到就退回 uuid 前 8 位——只给一串 uuid
@@ -8230,7 +8236,7 @@ export function ChatView({
   return (
     <ChatPathContext.Provider value={pathActions}>
       <div
-        className={`chat-view main-chat no-drag ${isMobile ? 'is-mobile ' : ''}${visible ? 'flex' : 'hidden'}`}
+        className={`chat-view main-chat no-drag ${isMobile ? 'is-mobile ' : ''}${composerDesign ? `composer-design-${composerDesign} ` : ''}${visible ? 'flex' : 'hidden'}`}
         // 性能探针（`perf-probe.js`）按它把采样归到具体会话：嵌在 DOM 里比让探针去问
         // 状态更省事，也不需要在页面里维护第二份「当前会话」。
         data-perf-session={visible && node?.sessionId ? node.sessionId : undefined}

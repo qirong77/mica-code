@@ -337,14 +337,20 @@ export function shortcutStyleOf(value: unknown): PluginPanelShortcutStyle | unde
 }
 
 /**
- * 一个快捷按钮，四种形态里选一种：
+ * 一个快捷按钮，五种形态里选一种：
  * - `action`：点了直接把该动作交给插件的 `action` 处理器（不打开面板）；
  * - `section`：点了打开面板并展开指定标题的那一块（`PluginPanelSection.title`）；
  * - `items`：悬停/点击展开一层**静态**菜单，条目各自是 action 或 section；
  * - `menu`：同样是一层菜单，但条目由插件在视图的 `menus[menu]` 里给（运行期才知道的
  *   内容：认领的开发副本、本机已配的通道）。
+ * - `openPage`：点了直接打开这个插件自己的整页（清单 `desktop.page`）。
  *
- * 四种都给、或者一种都不给都算清单错误——宿主不知道该怎么表现，只能猜。
+ * 五种都给、或者一种都不给都算清单错误——宿主不知道该怎么表现，只能猜。
+ *
+ * `openPage` 与 `action` 的区别是「要不要问服务端」：`action` 是会话级动作，要经过常驻
+ * 宿主（云端会话还要租约 + 落盘），点一下可能就是几秒；`openPage` 只是打开一份静态页面，
+ * 页面自己用 `/plugin/<id>/api` 取数据，所以宿主立刻就能开，不必等任何往返。入口只有
+ * 「进整页」这一件事的插件应当写它，而不是写一个只回 `openPage` 的动作。
  *
  * 为什么需要分组：同一个能力面常常是「一个常用动作 + 它的配置」。两个按钮并排会一路
  * 把输入框上方挤满，名字还都很长；收进一层菜单之后入口只剩一个词，悬停就看到两件事。
@@ -357,6 +363,8 @@ export type PluginPanelShortcut = {
   section?: string;
   menu?: string;
   items?: PluginPanelShortcutItem[];
+  /** 打开这个插件自己的整页（`desktop.page`）。宿主不等服务端，点了立刻开。 */
+  openPage?: boolean;
   /**
    * 外观规格（图标 / 强调色 / 形状 / 纯图标）。不写就是宿主默认的描边胶囊。
    *

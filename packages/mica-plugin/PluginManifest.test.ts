@@ -741,13 +741,41 @@ describe('parsePluginManifest desktop panel', () => {
   it('rejects a shortcut that could not do anything when clicked', () => {
     const noTarget = parsePluginManifest(base({ desktop: { panel: { shortcuts: [{ label: '立刻检查' }] } } }));
     expect(noTarget.ok).toBe(false);
-    if (!noTarget.ok) expect(noTarget.error).toContain('action、section、items 或 menu');
+    if (!noTarget.ok) expect(noTarget.error).toContain('action、section、items、menu 或 openPage');
 
     const both = parsePluginManifest(
       base({ desktop: { panel: { shortcuts: [{ label: '立刻检查', action: 'a', section: 'b' }] } } }),
     );
     expect(both.ok).toBe(false);
     if (!both.ok) expect(both.error).toContain('只能给');
+  });
+
+  it('accepts a shortcut that opens the plugin page itself', () => {
+    const result = parsePluginManifest(
+      base({
+        desktop: {
+          page: { title: '需求开发', static: 'page' },
+          panel: { shortcuts: [{ label: '需求开发', openPage: true, style: { icon: 'clipboard-text' } }] },
+        },
+      }),
+    );
+    expect(result.ok).toBe(true);
+    if (result.ok)
+      expect(result.manifest.desktopPanel?.shortcuts).toEqual([
+        { label: '需求开发', openPage: true, style: { icon: 'clipboard-text' } },
+      ]);
+
+    // 与别的形态并列就是清单错误：宿主不知道该开页面还是跑动作。
+    const both = parsePluginManifest(
+      base({ desktop: { panel: { shortcuts: [{ label: '需求开发', openPage: true, action: 'open' }] } } }),
+    );
+    expect(both.ok).toBe(false);
+    // 只认 `true`：写成别的类型是笔误，静默当成没写会让按钮点了没反应。
+    const notBoolean = parsePluginManifest(
+      base({ desktop: { panel: { shortcuts: [{ label: '需求开发', openPage: 'yes' }] } } }),
+    );
+    expect(notBoolean.ok).toBe(false);
+    if (!notBoolean.ok) expect(notBoolean.error).toContain('openPage 必须是布尔值');
   });
 
   it('accepts a grouped shortcut and a view-driven menu', () => {

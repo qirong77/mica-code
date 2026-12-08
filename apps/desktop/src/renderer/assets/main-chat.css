@@ -477,6 +477,291 @@ html .main-chat .chat-selection-bar {
   border-color: color-mix(in srgb, var(--color-accent) 55%, var(--color-line-strong));
 }
 
+/* Composer design review variants. These are intentionally opt-in through the URL so
+   product behaviour, keyboard handling and the default page remain unchanged while the
+   visual direction is being compared on the real page. */
+.main-chat.composer-design-a .chat-start-title {
+  margin-bottom: 28px;
+  font-size: 24px;
+  letter-spacing: -0.02em;
+}
+
+.main-chat.composer-design-a .chat-composer {
+  padding: 2px 10px 8px;
+  border-color: var(--color-line);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--color-panel) 54%, var(--color-canvas));
+  box-shadow: 0 8px 24px color-mix(in srgb, #000 6%, transparent);
+}
+
+.main-chat.composer-design-a .chat-composer:focus-within {
+  border-color: color-mix(in srgb, var(--color-accent) 42%, var(--color-line-strong));
+  box-shadow: 0 8px 24px color-mix(in srgb, #000 8%, transparent),
+    0 0 0 3px color-mix(in srgb, var(--color-accent) 8%, transparent);
+}
+
+.main-chat.composer-design-a .chat-composer-input > textarea {
+  padding: 10px 2px 6px;
+}
+
+.main-chat.composer-design-a .chat-composer-actions {
+  margin-top: 2px;
+}
+
+.main-chat.composer-design-b .chat-start-title {
+  margin-bottom: 34px;
+  font-size: 28px;
+  letter-spacing: -0.035em;
+}
+
+.main-chat.composer-design-b .chat-workspace-toolbar {
+  justify-content: center;
+  margin-bottom: 8px;
+  opacity: .72;
+}
+
+.main-chat.composer-design-b .chat-composer {
+  padding: 4px 12px 10px;
+  border-color: color-mix(in srgb, var(--color-fg) 11%, transparent);
+  border-radius: 14px;
+  background: var(--color-panel);
+  box-shadow: 0 14px 36px color-mix(in srgb, #000 10%, transparent);
+}
+
+.main-chat.composer-design-b .chat-composer-input > textarea {
+  min-height: 58px;
+  padding: 12px 3px 8px;
+  font-size: 15px;
+}
+
+.main-chat.composer-design-b .chat-composer-actions {
+  margin-top: 4px;
+  padding-inline: 1px;
+}
+
+.main-chat.composer-design-b .composer-execute-tools {
+  gap: 4px;
+}
+
+/* B 的后续对比稿：只调整输入卡片本身，顶部 workspace toolbar 不在这些选择器中，
+   因此保持默认的排列、间距和透明度。三个版本都把阴影压到很轻，避免输入区像浮在页面上。 */
+.main-chat:is(.composer-design-b1, .composer-design-b2, .composer-design-b3) .chat-start-title {
+  margin-bottom: 34px;
+  font-size: 28px;
+  letter-spacing: -0.035em;
+}
+
+.main-chat:is(.composer-design-b1, .composer-design-b2, .composer-design-b3) .chat-composer {
+  padding: 4px 12px 10px;
+  border-color: color-mix(in srgb, var(--color-fg) 11%, transparent);
+  border-radius: 14px;
+  background: var(--color-panel);
+}
+
+.main-chat.composer-design-b1 .chat-composer {
+  box-shadow: 0 8px 22px color-mix(in srgb, #000 4%, transparent);
+}
+
+.main-chat.composer-design-b1 .chat-composer:focus-within {
+  box-shadow: 0 8px 22px color-mix(in srgb, #000 4%, transparent),
+    0 0 0 3px color-mix(in srgb, var(--color-accent) 6%, transparent);
+}
+
+.main-chat.composer-design-b1 .chat-composer-input > textarea,
+.main-chat.composer-design-b2 .chat-composer-input > textarea,
+.main-chat.composer-design-b3 .chat-composer-input > textarea {
+  min-height: 58px;
+  padding: 12px 3px 8px;
+  font-size: 15px;
+}
+
+.main-chat:is(.composer-design-b1, .composer-design-b2, .composer-design-b3) .chat-composer-actions {
+  margin-top: 4px;
+  padding-inline: 1px;
+}
+
+.main-chat:is(.composer-design-b1, .composer-design-b2, .composer-design-b3) .composer-execute-tools {
+  gap: 4px;
+}
+
+/* B1：保留卡片感，但让层次主要靠边框和留白，而不是阴影。 */
+.main-chat.composer-design-b1 .chat-composer {
+  border-color: var(--color-line);
+}
+
+/* B2：最平的一版，适合希望页面更安静的场景。 */
+.main-chat.composer-design-b2 .chat-composer {
+  box-shadow: 0 2px 10px color-mix(in srgb, #000 2.5%, transparent);
+}
+
+.main-chat.composer-design-b2 .chat-composer:focus-within {
+  box-shadow: 0 2px 10px color-mix(in srgb, #000 2.5%, transparent),
+    0 0 0 3px color-mix(in srgb, var(--color-accent) 6%, transparent);
+}
+
+.main-chat.composer-design-b2 .chat-composer-input > textarea {
+  min-height: 54px;
+  padding-block: 10px 7px;
+}
+
+/* B3：输入面积略大，阴影只保留一层很软的底部悬浮感。 */
+.main-chat.composer-design-b3 .chat-composer {
+  padding: 6px 14px 11px;
+  box-shadow: 0 10px 24px color-mix(in srgb, #000 3.5%, transparent);
+}
+
+.main-chat.composer-design-b3 .chat-composer:focus-within {
+  box-shadow: 0 10px 24px color-mix(in srgb, #000 3.5%, transparent),
+    0 0 0 3px color-mix(in srgb, var(--color-accent) 7%, transparent);
+}
+
+.main-chat.composer-design-b3 .chat-composer-input > textarea {
+  min-height: 64px;
+  padding-top: 13px;
+}
+
+/* B 的极轻量版本：边框退到页面分隔线以下，阴影只作为极弱的底部层次。
+   顶部 workspace toolbar 不在这里改动。 */
+.main-chat:is(.composer-design-b4, .composer-design-b5, .composer-design-b6) .chat-start-title {
+  margin-bottom: 34px;
+  font-size: 28px;
+  letter-spacing: -0.035em;
+}
+
+.main-chat:is(.composer-design-b4, .composer-design-b5, .composer-design-b6) .chat-composer {
+  padding: 4px 12px 10px;
+  border-radius: 14px;
+  background: var(--color-panel);
+}
+
+.main-chat:is(.composer-design-b4, .composer-design-b5, .composer-design-b6) .chat-composer-input > textarea {
+  min-height: 58px;
+  padding: 12px 3px 8px;
+  font-size: 15px;
+}
+
+.main-chat:is(.composer-design-b4, .composer-design-b5, .composer-design-b6) .chat-composer-actions {
+  margin-top: 4px;
+  padding-inline: 1px;
+}
+
+.main-chat:is(.composer-design-b4, .composer-design-b5, .composer-design-b6) .composer-execute-tools {
+  gap: 4px;
+}
+
+/* B4：只有一条非常浅的边界线，不使用阴影。 */
+.main-chat.composer-design-b4 .chat-composer {
+  border-color: color-mix(in srgb, var(--color-line) 68%, transparent);
+  box-shadow: none;
+}
+
+.main-chat.composer-design-b4 .chat-composer:focus-within {
+  border-color: color-mix(in srgb, var(--color-accent) 32%, var(--color-line) 68%);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-accent) 4%, transparent);
+}
+
+/* B5：边框进一步退为画布与面板之间的轻微差异，适合暗色主题。 */
+.main-chat.composer-design-b5 .chat-composer {
+  border-color: color-mix(in srgb, var(--color-panel) 72%, var(--color-line) 28%);
+  box-shadow: 0 2px 8px color-mix(in srgb, #000 1.5%, transparent);
+}
+
+.main-chat.composer-design-b5 .chat-composer:focus-within {
+  border-color: color-mix(in srgb, var(--color-accent) 24%, var(--color-panel) 76%);
+  box-shadow: 0 2px 8px color-mix(in srgb, #000 1.5%, transparent),
+    0 0 0 2px color-mix(in srgb, var(--color-accent) 4%, transparent);
+}
+
+/* B6：几乎无容器感，只保留焦点状态；默认状态不画边框和阴影。 */
+.main-chat.composer-design-b6 .chat-composer {
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.main-chat.composer-design-b6 .chat-composer:focus-within {
+  border-color: color-mix(in srgb, var(--color-accent) 28%, transparent);
+  box-shadow: 0 1px 0 color-mix(in srgb, var(--color-accent) 18%, transparent);
+}
+
+/* 最终对比要求：B 系列聚焦时也不画边框或光晕，避免输入框跳变。 */
+.main-chat:is(
+    .composer-design-b1,
+    .composer-design-b2,
+    .composer-design-b3,
+    .composer-design-b4,
+    .composer-design-b5,
+    .composer-design-b6
+  )
+  .chat-composer:focus-within {
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.main-chat.composer-design-c .chat-workspace-toolbar {
+  min-height: 30px;
+  align-items: center;
+  margin-bottom: 6px;
+  padding: 4px 8px;
+  border: 1px solid var(--color-line);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--color-panel) 60%, var(--color-canvas));
+}
+
+.main-chat.composer-design-c .chat-composer {
+  padding: 8px 10px 9px;
+  border-color: var(--color-line-strong);
+  border-radius: 10px;
+  background: var(--color-panel);
+  box-shadow: 0 10px 26px color-mix(in srgb, #000 8%, transparent);
+}
+
+.main-chat.composer-design-c .chat-composer-input > textarea {
+  min-height: 62px;
+  padding: 4px 2px 10px;
+}
+
+.main-chat.composer-design-c .chat-composer-actions {
+  margin-top: 6px;
+  padding-top: 7px;
+  border-top: 1px solid var(--color-line);
+}
+
+.main-chat.composer-design-c .composer-divider {
+  height: 18px;
+}
+
+.main-chat.composer-design-d .chat-start-title {
+  margin-bottom: 30px;
+  font-size: 25px;
+}
+
+.main-chat.composer-design-d .chat-composer {
+  padding: 0 2px 4px;
+  border: 0;
+  border-bottom: 1px solid var(--color-line-strong);
+  border-radius: 0;
+  background: transparent;
+}
+
+.main-chat.composer-design-d .chat-composer:focus-within {
+  border-color: var(--color-accent);
+  box-shadow: 0 1px 0 color-mix(in srgb, var(--color-accent) 45%, transparent);
+}
+
+.main-chat.composer-design-d .chat-composer-input > textarea {
+  min-height: 54px;
+  padding: 11px 4px 7px;
+}
+
+.main-chat.composer-design-d .chat-composer-actions {
+  margin-top: 3px;
+}
+
+.main-chat.composer-design-d .chat-workspace-toolbar {
+  margin-bottom: 3px;
+  padding-inline: 2px;
+}
+
 .main-chat .chat-composer.chat-composer-queue {
   border-color: var(--color-warn);
 }

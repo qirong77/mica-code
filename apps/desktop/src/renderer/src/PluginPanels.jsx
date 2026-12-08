@@ -807,6 +807,14 @@ export function PluginQuickBar({
   const runShortcut = async (event, panel, shortcut, key) => {
     clearHover()
     setPreviewState(null)
+    // `openPage` 不等服务端：它只是打开这个插件自己的整页，页面自己去 `/plugin/<id>/api`
+    // 取数据。走一次动作往返（常驻宿主、云端会话还有租约与落盘）要让用户干等几秒，
+    // 而这条路上服务端根本没有要回答的问题。
+    if (shortcut.openPage) {
+      setOpenMenu('')
+      onOpenPage?.(panel.id)
+      return
+    }
     // `menu` 说的是悬停看到什么，`section` / `action` 说的是点击做什么：两者共存时点击
     // 应该真的进面板改配置，而不是停在预览上。
     if (shortcut.section) {
