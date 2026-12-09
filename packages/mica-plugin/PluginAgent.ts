@@ -3,9 +3,8 @@ import type { Disposable } from '@packages/mica-common/index.js';
 /**
  * 插件与「模型请求」之间的扩展面。
  *
- * 自动压缩是第一个需要它的插件，但它不是自动压缩专属的：任何想影响「这次请求要发什么
- * 历史」的插件（历史裁剪、按会话注入上下文、按成本降级）都走同一套入口，内核不需要再
- * 为每种策略各开一条通路。
+ * 任何想影响「这次请求要发什么历史」的插件（历史裁剪、按会话注入上下文、按成本降级）
+ * 都走同一套入口，内核不需要为每种策略各开一条通路。
  *
  * 边界刻意定得很窄：插件拿到的是一次模型请求所属的那个 agent 的**句柄**，而不是 agent
  * 本身。句柄只暴露「最近一次用量、本插件的会话状态、压缩这段历史」三件事，插件改不到
@@ -47,7 +46,7 @@ export type PluginCompactOptions = {
  *
  * 开着的那几秒里客户端不该把用户的发送直接交给会话：它会被客户端收进输入框上方的
  * 排队行（可见、可撤回），窗口结束后再补发。所以窗口要有名字——客户端把 `label`
- * 拼成「自动压缩结束后发送」给用户看。
+ * 拼成「维护结束后发送」给用户看。
  */
 export type PluginMaintenanceWindow = {
   /** Defer client sends across turns while allowing normal RPCs such as interrupt and recall. */
@@ -135,15 +134,6 @@ export type PluginTurnPrepareEvent = {
   current: { providerId: string; model: string; effort: string };
   inputSource: 'ui' | 'plugin' | 'command' | 'system';
   previousTurnState: 'running' | 'completed' | 'aborted' | 'error';
-  /** Context before the new input, using the same baseline as the context badge. */
-  contextTokens(): number;
-  compactHistory(options?: {
-    mode?: 'quick';
-    /** quick 的轻量入口：只清理工具结果正文，保留工具调用与参数。 */
-    clearToolResultsOnly?: boolean;
-    /** 与 `compactIdleHistory` 的同名选项一致：提交前发现历史换了就整体放弃。 */
-    shouldApply?: () => boolean;
-  }): Promise<PluginIdleCompactOutcome>;
 };
 
 /** 一次模型请求所属 agent 的句柄。 */

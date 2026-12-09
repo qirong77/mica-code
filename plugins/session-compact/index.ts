@@ -2,11 +2,9 @@ import type {
   PluginContext,
   PluginIdleCompactOptions,
   PluginIdleCompactOutcome,
-  PluginTurnPrepareEvent,
 } from '@packages/mica-plugin/index.js';
 import { formatTokenCount } from '@packages/mica-common/format.js';
 import type { OperationOutcome } from '@packages/mica-diagnostics/operation.js';
-import { readAutoCompactSettings, reachesThreshold } from './autoCompact.js';
 
 type CompactHistory = NonNullable<NonNullable<PluginContext['agent']>['compactIdleHistory']>;
 /** 压缩落盘前那一刻的回调：结果写进同一次提交的会话快照。 */
@@ -16,10 +14,7 @@ function isCancellation(error: unknown): boolean {
   return error instanceof Error && (error.name === 'AbortError' || error.name === 'AgentAbortError');
 }
 
-/**
- * 会话压缩：右键菜单提供三种明确的手动方式，自动路径只做一件事：
- * 下一轮发送前，达到绝对 token 阈值时清理工具结果。
- */
+/** 会话压缩：所有压缩都由会话菜单中的明确手动操作触发。 */
 export default function setup(ctx: PluginContext): void {
   const compact = ctx.agent?.compactIdleHistory;
   const menu = ctx.sessionMenu;
@@ -33,8 +28,6 @@ export default function setup(ctx: PluginContext): void {
     return;
   }
 
-  const settings = () => readAutoCompactSettings(ctx.settings?.get?.() ?? {});
-
   const summarize = async (transcript: string, prompt: string, signal?: AbortSignal): Promise<string> => {
     if (!ctx.llm) throw new Error('当前宿主没有模型接口');
     const result = await ctx.llm.request({
@@ -47,40 +40,6 @@ export default function setup(ctx: PluginContext): void {
     if (!result.text.trim()) throw new Error('摘要请求返回了空内容');
     return result.text;
   };
-
-  /**
-   * turn:prepare 发生在保存新用户输入之前：上一轮已经结束，下一轮正要发送。
-   * 因此自动压缩不会打断当前任务，也不会把当前新任务算进待清理的历史。
-   */
-  const prepare = ctx.hooks.on<PluginTurnPrepareEvent>('turn:prepare', async (event) => {
-    if (event.inputSource !== 'ui' || event.previousTurnState !== 'completed') return;
-    const { enabled, thresholdTokens } = settings();
-    if (!enabled) return;
-    const contextTokens = event.contextTokens();
-    if (!reachesThreshold(contextTokens, thresholdTokens)) return;
-
-    try {
-      const outcome = await event.compactHistory({ mode: 'quick', clearToolResultsOnly: true });
-      ctx.logger.info('compact.auto-quick', {
-        status: outcome.status,
-        thresholdTokens,
-        contextTokens,
-        ...(outcome.status === 'applied'
-          ? { beforeTokens: outcome.beforeTokens, afterTokens: outcome.afterTokens, savedTokens: outcome.savedTokens }
-          : { reason: outcome.reason }),
-      });
-    } catch (error) {
-      if (isCancellation(error)) return;
-      const message = error instanceof Error ? error.message : String(error);
-      // 自动维护失败不阻塞新任务发送；下一次发送仍可重试。
-      ctx.logger.warn('compact.auto-quick-failed', { message, thresholdTokens });
-      ctx.ui?.notice(`自动快速压缩未生效：${message}。这一轮照常发送。`, {
-        status: 'warning',
-        variant: 'compact',
-      });
-    }
-  });
-  ctx.onDispose(() => prepare.dispose());
 
   /**
    * 压缩结果同时落成一条会话 notice。
@@ -132,7 +91,7 @@ export default function setup(ctx: PluginContext): void {
   ctx.health.report({
     issueKey: 'dependency:host',
     level: 'ok',
-    message: '会话压缩已就绪：右键提供快速、强力、模型三种压缩；自动入口只清理工具结果',
+    message: '会话压缩已就绪：右键提供快速、强力、模型三种手动压缩',
   });
 }
 

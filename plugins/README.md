@@ -296,12 +296,11 @@ const { text } = await llm.request({ purpose: '自动起标题', system, user })
 checkpoint 摘要（工具过程不进摘要输入）。它只在能取得会话写入租约的常驻宿主里提供——`mica exec`
 不落盘、TUI 走 `/compact`，两边都没有它，插件要当成可选能力。要不要在轮次之外动手由插件自己决定，
 会话压缩插件把它挂在会话菜单上（桌面右键，或远程会话宿主的菜单）；可订阅的客户端信号是 `input:activity`（用户在输入框敲字）与
-`input:focus`（焦点放回输入框）。会话压缩插件的自动路径只在上一轮正常完成后的下一条 UI 消息发送前，通过 `turn:prepare` 的 `contextTokens()` 检查历史大小，默认达到 128K 绝对 token 时调用 `compactHistory({ mode: 'quick', clearToolResultsOnly: true })`；不按模型窗口百分比判断，不询问、不写交接、不自动续跑。没有这条宿主能力时保留手动入口。
-判断「现在要不要压」时，发送前维护插件使用 `turn:prepare` 的 `contextTokens()`：它与界面 ctx 徽标同源，
+`input:focus`（焦点放回输入框）。会话压缩插件不在发送前或轮次准备阶段自动改写历史，压缩只通过会话菜单的手动入口触发。没有压缩宿主能力时保留插件的其它声明，但不提供可用的压缩动作。
+判断会话当前状态时，插件可使用与界面 ctx 徽标同源的上下文信息，
 并包含当前历史的固定提示词与工具定义。插件不要自己估历史，也不按模型窗口百分比换算。
-持久 headless 会话还在取得 turn lease、应用配置后和保存输入前 await `turn:prepare`：
-事件的 `previous` / `current` 表示模型配置，`compactHistory()` 使用已持有的 lease，
-避免轮次中重新抢锁。会话压缩插件在下一次发送时用它快速清理工具结果，展示历史保留。
+持久 headless 会话还在取得 turn lease、应用配置后和保存输入前 await `turn:prepare`，
+供需要在保存输入前观察模型配置的插件使用；会话压缩插件不在这条路径上工作。
 要占住会话几秒的耗时工作（模型摘要）用 `ctx.agent.withMaintenance({ reason, label }, task)`：窗口开着时
 宿主通知客户端「别急着发」，用户这段时间的发送留在客户端的排队行里（可见、可撤回），窗口结束后由客户端
 补发——不会被塞进正在重写的历史，也不会混进正在写的摘要。只有能跟客户端说话的常驻宿主（`mica app-server`）

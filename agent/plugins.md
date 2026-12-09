@@ -66,8 +66,8 @@ Capabilities 可按插件查看实际工具、技能和提示词贡献。工具�
 
 ### agent（改写历史、压缩、维护窗口）
 
-- 持久 headless 会话在取得 lease、刷新并应用本轮配置之后、保存输入之前 await `turn:prepare`；事件携带前后模型配置和不重新抢锁的 `compactHistory`。插件可据此做轮前维护；`compactHistory` 将当前压缩结果落盘并同步展示记录，界面与持久化历史一致。前一模型优先取最近一次真实请求的 usage，缺失时取刷新后的会话配置。
-- `session-compact` 的自动路径使用 `turn:prepare`：上一轮正常完成、下一条 UI 消息发送前，`contextTokens()` 达到默认 128K 绝对 token 阈值时调用 `compactHistory({ mode: 'quick', clearToolResultsOnly: true })`。它不按模型窗口百分比判断，不调用模型、不写交接、不自动续跑；设置开关关闭后只保留手动菜单。
+- 持久 headless 会话在取得 lease、刷新并应用本轮配置之后、保存输入之前 await `turn:prepare`；事件携带前后模型配置，插件可据此做轮前维护。前一模型优先取最近一次真实请求的 usage，缺失时取刷新后的会话配置。
+- `session-compact` 只通过会话菜单提供手动压缩；快速、强力和模型压缩都由用户明确触发，不在发送前或轮次准备阶段自动改写历史。
 - 宿主形态由 `ctx.agent.mode` 回答（`session` / `one-shot`，后者是 `mica exec`），与迭代重写句柄上的同名属性一致；会改变成本或输出的策略只在 `session` 生效。
 - 影响模型请求的插件用 `ctx.agent.onIterationRewrite(handler)`：在迭代边界改写接下来要发送的历史。句柄只暴露 `sessionId`、`mode`、`lastUsage()`、`getState()` / `setState()`、`compact()`；这里的 `compact(messages, options)` 只压传入的请求历史副本，不直接改写落盘记录。
 - 同一能力面的另一半是 `ctx.agent.compactIdleHistory(options?)`：在轮次之外把已落盘的历史压一次，`mode: 'quick', clearToolResultsOnly: true` 只清工具结果输出并保留调用；`mode: 'quick'` 不传该选项则用原来的本地清理（压缩区里的调用与结果聚合成一条占位调用、思考丢掉、图片与文档换占位符；对话正文与轮次结构不动，不调模型），`mode: 'model'` 把用户与助手的对话（`summaryInput: 'dialogue'`，工具过程不进摘要输入）交给模型写 checkpoint 摘要。它由宿主提供（`HeadlessTurnExecutor.runIdleMaintenance` 取 turn lease → 对齐磁盘 → 调 `compactIdleSessionHistory` → 落盘；宿主把调用方的 `pluginId` 一起传下去，没配自己摘要模型时那笔内核摘要记在插件名下，Stats 的 By source 才看得出来是谁在压），结果为 `applied` 或 `skipped`（`busy` 为会话忙，`empty` 为没有内容，`changed` 为条件失效，`no-gain` 为预计无收益）。要在压缩结果旁边一起落盘的写入（`ctx.ui.notice`）放在 `options.afterApply` 里——宿主在落盘**之前**调它，所以是同一次写；`await` 返回后发布的 notice 另行写入。`mica exec` 不落盘、TUI 走 `/compact`，两边都不提供，插件必须当可选能力。

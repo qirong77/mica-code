@@ -2,32 +2,12 @@
   "id": "session-compact",
   "name": "会话压缩",
   "icon": "archive",
-  "version": "4.3.0",
-  "description": "对话区右键提供快速、强力、模型三种压缩；自动压缩只清理工具结果。",
+  "version": "4.4.0",
+  "description": "对话区右键提供快速、强力、模型三种手动压缩。",
   "main": "index.ts",
   "priority": 100,
   "required": false,
-  "requires": ["agent", "hooks", "llm", "sessionMenu", "settings", "ui"],
-  "settings": [
-    {
-      "key": "autoCompact",
-      "label": "自动压缩",
-      "type": "switch",
-      "default": "true",
-      "description": "上一轮正常结束后，发送下一条消息时检查历史上下文；达到阈值只清理工具结果。"
-    },
-    {
-      "key": "thresholdTokens",
-      "label": "触发阈值",
-      "type": "number",
-      "default": "128000",
-      "min": 10000,
-      "max": 2000000,
-      "step": 1000,
-      "unit": "tokens",
-      "description": "发送前的历史上下文达到此值时自动快速压缩。使用绝对 token 数，与模型窗口大小无关。"
-    }
-  ],
+  "requires": ["agent", "llm", "sessionMenu", "ui"],
   "desktop": {
     "sessionMenu": [
       { "label": "快速压缩", "action": "compact", "icon": "eraser", "position": "top", "surface": "chat" },

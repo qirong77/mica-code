@@ -23,10 +23,8 @@ import {
   type NoticeUpsertOptions,
   type TurnNotice,
 } from './turnNotices.js';
-import { compactIdleSessionHistory } from '../agent/agentCompaction.js';
 import type { PluginTurnPrepareEvent } from '@packages/mica-plugin/index.js';
 import { readPromptControls } from '@packages/mica-config/promptControls.js';
-import { currentContextUsage } from '@packages/mica-context/contextUsage.js';
 import { LiveTurnProjection } from './LiveTurnProjection.js';
 
 export type HeadlessTurnStatus = 'completed' | 'aborted' | 'error';
@@ -335,7 +333,7 @@ export class HeadlessTurnExecutor {
   }
 
   /**
-   * 在轮次之外独占一次会话，让调用方改它（自动压缩用它把历史压小）。
+   * 在轮次之外独占一次会话，让调用方执行手动维护操作（例如用户触发的压缩）。
    *
    * 拿不到独占权时返回 `busy`（调用方给的值），这不是错误：这一轮正在跑、另一个进程
    * （另一个窗口 / 终端）持有 turn lease、或者刚好有人按了发送（`starting`）。调用方
@@ -621,24 +619,6 @@ export class HeadlessTurnExecutor {
           current: { providerId: current.providerId, model: current.model, effort: current.effort },
           inputSource: input.source,
           previousTurnState: this.options.sessionController.getCurrentTurnState(),
-          contextTokens: () => currentContextUsage(current).totalTokens,
-          compactHistory: async (options) => {
-            this.throwIfTurnStopped(signal);
-            const result = await compactIdleSessionHistory({
-              agent,
-              sessionController: this.options.sessionController,
-              // 与轮次之外那条手动通路同一份展示记录：provider 投影 + 会话 notice。
-              // 只写投影会把 notice（重试提示、命令结果、插件提问）从这次落盘里抹掉，
-              // 而它们要等的下一轮保存才回来——中途崩溃就真丢了。
-              conversationMessages: () => this.options.getConversationMessages?.() ?? agent.toConversationMessages(),
-              ...options,
-              shouldApply: () => !signal.aborted && options?.shouldApply?.() !== false,
-            });
-            this.throwIfTurnStopped(signal);
-            // 结论原样交回去（applied 带 appliedModes，skipped 带真实原因）：插件要按
-            // afterTokens 判断下一次还要不要压，这里替它改写只会让判断失真。
-            return result;
-          },
         };
         await this.options.hooks.emit('turn:prepare', event);
       }
