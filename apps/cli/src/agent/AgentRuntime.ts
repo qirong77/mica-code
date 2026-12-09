@@ -20,7 +20,6 @@ import type { EffortOption, ProviderProtocol } from '@packages/mica-config/index
 import { micaConfig } from '@packages/mica-config/index.js';
 import { normalizePromptControls, readPromptControls } from '@packages/mica-config/promptControls.js';
 import { inspectSystemPrompt } from '@packages/mica-agent/prompt/index.js';
-import { workspacePromptOptions } from './workspace.js';
 import type { PromptControls, RuntimePromptInspection } from '@packages/mica-common/promptControls.js';
 import { renderPluginPromptSections } from '@packages/mica-plugin/PluginPrompt.js';
 import { PI_MESSAGE_FORMAT, PI_MESSAGE_FORMAT_ERROR } from '@packages/mica-common/messageFormat.js';
@@ -833,13 +832,10 @@ export class AgentRuntime {
 
   private renderSystemPrompt(controls: PromptControls) {
     const role = this.resolveCurrentRole();
-    // 工作区（多目录 + 默认不读 AGENT.md）是**本机**事实：每次拼提示词现读一次配置，
-    // 用户在设置里改了工作区，下一轮就生效，不用重启会话。
     const base = inspectSystemPrompt({
       rolePrompt: role.name === DEFAULT_ROLE_NAME ? undefined : role.prompt,
       skills: this.availableSkills(),
       promptControls: controls,
-      ...workspacePromptOptions(process.cwd()),
     });
     // 插件段落固定追加在最末：它们才是「每轮可能变」的内容（插件状态、循环说明），
     // 放在最后才不会让前面稳定的 system / AGENT.md / skills / context 跟着一起失效。

@@ -5,7 +5,8 @@ import { FilesView } from './FilesView'
 import { BranchPicker } from './BranchPicker'
 import { CwdPicker } from './CwdPicker'
 import { EditorTerminal } from './EditorTerminal'
-import { normalizeCwd } from './cwd-recents'
+import { normalizeCwd, withRecentCwd } from './cwd-recents'
+import { setUiState, uiStateKeys } from './ui-state'
 import { useIsMobile, useLatest } from './hooks'
 import { useGitWorkspace } from './useGitWorkspace'
 
@@ -44,7 +45,6 @@ export const EditorWorkspace = forwardRef(function EditorWorkspace(
   const [picker, setPicker] = useState(null)
   const [pathError, setPathError] = useState('')
   const [pathBusy, setPathBusy] = useState(false)
-  const [localRecent, setLocalRecent] = useState([])
   const [activePath, setActivePath] = useState(null)
   const mobile = useIsMobile()
   const { git, compareBase, compareHead, refresh, setCompareBase, setCompareHead } =
@@ -69,7 +69,8 @@ export const EditorWorkspace = forwardRef(function EditorWorkspace(
       // 评审中的页面目录由那次评审决定：换目录等于离开这份对比，否则选完什么都不会变。
       if (compare?.head) onCompareHeadChange?.(null)
       setSelection({ contextKey: current.current.contextKey, path: next })
-      setLocalRecent((previous) => [next, ...previous.filter((item) => item !== next)].slice(0, 20))
+      // 与对话里的目录切换共用同一份「最近路径」：编辑器里刚打开的目录也排到最前面
+      setUiState('recentCwds', withRecentCwd(uiStateKeys().recentCwds, next))
     },
     [compare?.head, current, onCompareHeadChange]
   )
@@ -83,14 +84,14 @@ export const EditorWorkspace = forwardRef(function EditorWorkspace(
 
   const recent = useMemo(() => {
     const paths = new Map()
-    for (const path of [cwd, root, ...localRecent]) {
-      if (path) paths.set(path, { path, usedAtMs: 0, sessionCount: 0 })
+    for (const path of [cwd, root]) {
+      if (path) paths.set(path, { path })
     }
     for (const entry of recentCwds) {
       if (!paths.has(entry.path)) paths.set(entry.path, entry)
     }
     return [...paths.values()]
-  }, [cwd, root, localRecent, recentCwds])
+  }, [cwd, root, recentCwds])
 
   const closePicker = useCallback(() => {
     selectionRequest.current += 1

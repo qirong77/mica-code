@@ -18,8 +18,6 @@ mica-server 只有 `serverUrl` 与 `machineName`，不配置 token。设备登�
 - 搜索配置只读 `plugin-settings/web-search.json`；配置文档里的 `searxngUrl` 不再读取。
 - 配置语义校验统一在 `startup/validate-config.ts` 的纯函数 `validateConfig` / `validateConfigText`，配置页保存复用它；文件级的"读盘→补默认值→写回"那条路径已删除。
 - 仅当所有 provider 都没有 api_key 时，`envProvider.ts` 从 `OPENAI_API_KEY` / `OPENAI_BASE_URL` 合成运行时 provider；环境 provider 永不写回配置文档。
-- **工作区不走配置文档，落在本机 JSON**：`$MICA_HOME/workspaces.json`（`{ version: 1, workspaces: [...] }`，原子写、0600）。它不进 Session Service、不进会话快照：目录路径只在这台机器上有意义，桌面端与 CLI 读同一份。会话靠「cwd 等于工作区主目录（`paths[0]`）」绑定工作区，所以本地/云端两套会话 schema 都不用加字段；主目录在文件内唯一，两个工作区抢同一个主目录会被拒绝（否则「这条会话属于哪个工作区」没有答案），比较按真实路径做（macOS 的 `/var` 与 `/private/var` 是同一个目录）。文件坏掉时读接口显式报错、保存也拒绝写，避免把用户的工作区覆盖成空表；单条坏数据只丢那一条。工作区的 `prompt` 是插进输入框的默认文本，不参与提示词拼装。
-
 ## 会话存储与租约
 
 - 会话读写经 `mica-session` 的 store，不绕过 adapter 操作数据库。云端正文写入要求租约和 `expectedRevision`；冲突返回 409，不覆盖、不合并。

@@ -55,7 +55,6 @@ export type PromptOutline = {
 const SECTION_LABELS: Record<string, string> = {
   system: '系统提示词正文',
   role: '追加 Role',
-  workspace: '工作区目录',
   'project-instructions': '项目说明（AGENT.md）',
   skills: 'Skills 索引',
   context: '环境信息',

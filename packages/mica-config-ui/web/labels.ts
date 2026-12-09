@@ -40,7 +40,6 @@ export function promptSectionLabel(id: string, fallback: string): string {
   const labels: Record<string, string> = {
     system: '默认系统提示词',
     role: '追加 Role',
-    workspace: '工作区目录',
     'project-instructions': '项目说明',
     skills: 'Skills 索引',
     context: '环境信息',

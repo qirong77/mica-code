@@ -23,7 +23,6 @@ import type {
   PluginSubagentWriteMode,
 } from '@packages/mica-plugin/index.js';
 import type { AgentRuntime } from '../agent/AgentRuntime.js';
-import { workspacePromptOptions } from '../agent/workspace.js';
 import { createPluginThread } from './PluginSubagentThread.js';
 import { buildSubagentToolFilter } from './subagentToolFilter.js';
 import { SubagentTaskManager, summarizeSubagentUsage, type SubagentTaskRecord } from './SubagentTaskManager.js';
@@ -754,9 +753,9 @@ function buildSubagentSystemPrompt(definition: PluginSubagentType): string {
     '</write-policy>',
   ].join('\n');
   return [
-    // 子代理在同一个进程、同一个 cwd 里跑：工作区（多目录、默认不读 AGENT.md）也要一致，
-    // 否则父会话按工作区跑、子代理却把目录里的 AGENT.md 捡回来。
-    micaAgent.buildSystemPrompt(workspacePromptOptions()),
+    // 子代理在同一个进程、同一个 cwd 里跑：系统提示词与父会话走同一条拼装，
+    // 否则两边对目录规则（AGENT.md）的理解会分叉。
+    micaAgent.buildSystemPrompt(),
     '',
     wrapPromptXml('subagent-instructions', SUBAGENT_INSTRUCTIONS),
     '',

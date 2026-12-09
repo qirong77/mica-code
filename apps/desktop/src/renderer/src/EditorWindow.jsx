@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { EditorWorkspace } from './EditorWorkspace'
 import { TextPrompt } from './text-prompt'
-import { collectRecentCwds } from './cwd-recents'
+import { recentCwdEntries } from './cwd-recents'
+import { useUiStateValue } from './ui-state'
+
+/** 最近路径为空时的稳定空表（useUiStateValue 的 fallback 必须是同一个引用）。 */
+const EMPTY_RECENT_CWDS = []
 
 /** 路径的父目录：目录本身用它自己。`/a/b.md` → `/a`，`/a` → `/`。 */
 function dirOf(path) {
@@ -31,10 +35,12 @@ export default function EditorWindow({ path }) {
   // 这里没有会话那套输入弹窗，但底栏的分支菜单要「创建新分支」时得问一句名字：
   // 用与对话区同一个 `TextPrompt`，别为了一扇窗口再写一个输入框。
   const [prompt, setPrompt] = useState(null)
-  const [recentCwds, setRecentCwds] = useState([])
   const promptResolver = useRef(null)
   const root = useMemo(() => dirOf(path), [path])
   const contextKey = useMemo(() => `editor:${root}`, [root])
+  // 最近路径与对话里那份是同一个：运行时共享的界面状态，不按会话统计
+  const storedRecentCwds = useUiStateValue('recentCwds', EMPTY_RECENT_CWDS)
+  const recentCwds = useMemo(() => recentCwdEntries(storedRecentCwds), [storedRecentCwds])
 
   const askText = useCallback(
     (title, initial = '', hint = '') =>
@@ -59,21 +65,6 @@ export default function EditorWindow({ path }) {
     // 首次挂载时 FilesView 已经在同一批 commit 里 ref 就位；目录会在它内部切成新的根。
     void filesRef.current?.openPath?.(path)
   }, [path])
-
-  useEffect(() => {
-    let alive = true
-    void window.mica?.stats
-      ?.listSessions?.({ cachedOnly: true })
-      ?.then((result) => {
-        if (!alive) return
-        const sessions = Array.isArray(result) ? result : result?.sessions || result?.rows || []
-        setRecentCwds(collectRecentCwds(sessions))
-      })
-      .catch(() => undefined)
-    return () => {
-      alive = false
-    }
-  }, [])
 
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-canvas text-fg-strong">

@@ -1,13 +1,14 @@
 /**
- * 「最近目录」的收集、筛选与排序（纯逻辑，便于单测）。
+ * 「最近路径」的收集、筛选与排序（纯逻辑，便于单测）。
  *
- * 目录清单来自会话记录：每个会话都带着 cwd，按最近使用时间排一遍就是最自然的「最近目录」，
- * 不需要另外记账。面板里的搜索只在这份清单上过滤 + 重排，**不查文件系统**——用户要找的是
- * 自己用过的目录，去扫盘既慢又会把无关目录塞进来。
+ * 清单只有一个来源：用户自己切过的目录。谁切过去就记一条，写在运行时共享的界面状态
+ * （`ui-state` 的 `recentCwds`）里，最多留 10 条——**不按会话记录统计**：同一个目录
+ * 开过几百条会话，与「我最近在哪里干活」是两件事。面板里的搜索只在这份清单上过滤 + 重排，
+ * 不查文件系统：用户要找的是自己用过的目录，去扫盘既慢又会把无关目录塞进来。
  */
 
-/** 面板里最多准备多少条：会话里出现过的目录可能上百个，收进这里、靠搜索收敛即可。 */
-export const MAX_RECENT_CWDS = 60
+/** 最近路径最多保留多少条（也是面板里显示的上限）。 */
+export const MAX_RECENT_CWDS = 10
 
 /** 目录路径归一：去掉首尾空白与末尾斜杠（根目录除外），同一个目录不要出现两条。 */
 export function normalizeCwd(value) {
@@ -18,24 +19,33 @@ export function normalizeCwd(value) {
   return stripped || trimmed
 }
 
-/** 会话列表 → 最近目录条目（去重，按最近使用时间倒序）。 */
-export function collectRecentCwds(sessions, { limit = MAX_RECENT_CWDS } = {}) {
-  const map = new Map()
-  for (const session of Array.isArray(sessions) ? sessions : []) {
-    const path = normalizeCwd(session?.cwd)
-    if (!path) continue
-    const usedAtMs = Number(session?.updatedAtMs) || 0
-    const previous = map.get(path)
-    if (previous) {
-      previous.usedAtMs = Math.max(previous.usedAtMs, usedAtMs)
-      previous.sessionCount += 1
-      continue
-    }
-    map.set(path, { path, usedAtMs, sessionCount: 1 })
+/** 界面状态里的值 → 规整后的路径数组：只认字符串，去空、去重、截断。 */
+export function sanitizeRecentCwds(value, { limit = MAX_RECENT_CWDS } = {}) {
+  const list = Array.isArray(value) ? value : []
+  const capped = Math.max(0, limit)
+  const seen = new Set()
+  const paths = []
+  for (const item of list) {
+    const path = normalizeCwd(item)
+    if (!path || seen.has(path)) continue
+    seen.add(path)
+    paths.push(path)
+    if (paths.length >= capped) break
   }
-  return [...map.values()]
-    .sort((a, b) => b.usedAtMs - a.usedAtMs || a.path.localeCompare(b.path))
-    .slice(0, Math.max(0, limit))
+  return paths
+}
+
+/** 把一个刚切过去的路径提到最前面，返回新的最近路径数组。 */
+export function withRecentCwd(value, path, { limit = MAX_RECENT_CWDS } = {}) {
+  const next = normalizeCwd(path)
+  const current = Array.isArray(value) ? value : []
+  if (!next) return sanitizeRecentCwds(current, { limit })
+  return sanitizeRecentCwds([next, ...current], { limit })
+}
+
+/** 最近路径 → 选择器条目；数组顺序就是「最近用过」的顺序。 */
+export function recentCwdEntries(value, { limit = MAX_RECENT_CWDS } = {}) {
+  return sanitizeRecentCwds(value, { limit }).map((path) => ({ path }))
 }
 
 /** 查询串 → 小写词元。多段查询（`mica desktop`）按「每段都要命中路径」理解。 */
@@ -71,7 +81,7 @@ export function cwdMatchRank(path, token) {
 
 /**
  * 过滤 + 重排。查询为空时保持「最近使用」的原顺序；有查询时先按末段命中档位，再按路径短的
- * 优先，然后才是最近使用——同名项目在浅目录里的那个通常才是用户要的。
+ * 优先，然后才回到原有次序——同名项目在浅目录里的那个通常才是用户要的。
  */
 export function rankCwdMatches(entries, query, { limit = MAX_RECENT_CWDS } = {}) {
   const list = Array.isArray(entries) ? entries : []
@@ -79,20 +89,20 @@ export function rankCwdMatches(entries, query, { limit = MAX_RECENT_CWDS } = {})
   const tokens = cwdQueryTokens(query)
   if (tokens.length === 0) return list.slice(0, capped)
   const scored = []
-  for (const entry of list) {
+  for (const [index, entry] of list.entries()) {
     const path = String(entry?.path ?? '')
     if (!matchesCwdQuery(path, tokens)) continue
     // 取所有词里最好的一档：多词查询（`mica desktop`）里只要有一词命中项目名，
     // 就说明这个词指的就是这个目录，不该被另一个只在路径中段命中的词压下去。
     let rank = 3
     for (const token of tokens) rank = Math.min(rank, cwdMatchRank(path, token))
-    scored.push({ entry, rank })
+    scored.push({ entry, rank, index })
   }
   scored.sort(
     (a, b) =>
       a.rank - b.rank ||
       a.entry.path.length - b.entry.path.length ||
-      (b.entry.usedAtMs || 0) - (a.entry.usedAtMs || 0) ||
+      a.index - b.index ||
       a.entry.path.localeCompare(b.entry.path)
   )
   return scored.slice(0, capped).map((item) => item.entry)

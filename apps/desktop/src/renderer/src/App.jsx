@@ -6,7 +6,6 @@ import {
   IconBlocks,
   IconBrandVscode,
   IconFolder,
-  IconFolders,
   IconGitBranch,
   IconLayoutSidebarLeftCollapse,
   IconMenu2,
@@ -68,8 +67,7 @@ import {
   useLatest,
   useVisualViewportHeight
 } from './hooks'
-import { collectRecentCwds, normalizeCwd, splitCwd } from './cwd-recents'
-import { findActiveWorkspace } from './workspace-model'
+import { normalizeCwd, recentCwdEntries, splitCwd, withRecentCwd } from './cwd-recents'
 import { gitChangeBadge } from './git-badge'
 import {
   collapseTerminalStates,
@@ -388,6 +386,8 @@ const MAX_SIDEBAR_WIDTH = 640
 
 /** useUiStateValue 的 fallback 必须是稳定的引用，避免无意义的订阅更新。 */
 const EMPTY_TERMINAL_OPEN = {}
+/** 最近路径为空时的稳定空表（同上）。 */
+const EMPTY_RECENT_CWDS = []
 // 底部终端面板（VSCode 风格）：高度可拖，默认给对话留出大半屏，最高不超过视高的 3/4。
 const DEFAULT_TERMINAL_HEIGHT = 320
 const MIN_TERMINAL_HEIGHT = 120
@@ -1287,35 +1287,14 @@ export default function App({ takeInitialPreview } = {}) {
     },
     [nodesRef]
   )
-  // 「最近目录」= 会话里出现过的所有 cwd（含使用时间与次数），筛选与排序在 `cwd-recents.js`
-  const recentCwds = useMemo(() => collectRecentCwds(sessions), [sessions])
   /**
-   * 工作区：一组目录 + 一段默认 prompt。事实在 `$MICA_HOME/workspaces.json`（CLI 拼提示词
-   * 时读同一份），宿主读写后广播；这里只缓存一份给选择器与输入条按钮用。
+   * 「最近路径」：用户自己切过的目录，最近用的在前，最多 10 条。
+   *
+   * 事实在运行时共享的界面状态里（`recentCwds`），谁切谁记一条——不按会话统计：同一目录
+   * 开过多少条会话与「我最近在哪里干活」是两件事。
    */
-  const [workspaces, setWorkspaces] = useState([])
-  const [workspacesError, setWorkspacesError] = useState('')
-  const applyWorkspaceList = useCallback((result) => {
-    if (!result) return
-    if (Array.isArray(result.workspaces)) setWorkspaces(result.workspaces)
-    setWorkspacesError(result.ok === false ? result.error || '读取工作区失败' : '')
-  }, [])
-  useEffect(() => {
-    let alive = true
-    window.mica.workspaces
-      .list()
-      .then((result) => {
-        if (alive) applyWorkspaceList(result)
-      })
-      .catch((error) => {
-        if (alive) setWorkspacesError(error?.message || String(error))
-      })
-    const off = window.mica.workspaces.onChanged?.((payload) => applyWorkspaceList(payload))
-    return () => {
-      alive = false
-      off?.()
-    }
-  }, [applyWorkspaceList])
+  const storedRecentCwds = useUiStateValue('recentCwds', EMPTY_RECENT_CWDS)
+  const recentCwds = useMemo(() => recentCwdEntries(storedRecentCwds), [storedRecentCwds])
 
   const restoreLinkedDirectory = useCallback(
     (id, sessionId, cwd) => {
@@ -2448,11 +2427,6 @@ export default function App({ takeInitialPreview } = {}) {
   )
   const gitIsCurrent = git.terminalId === activeId
   const activeCwd = terminalCwd(activeId) || (gitIsCurrent ? git.cwd : null)
-  // 这条会话在哪个工作区里：判定只看主目录（与 CLI 拼提示词时同一条规则）
-  const activeWorkspace = useMemo(
-    () => findActiveWorkspace(workspaces, activeCwd),
-    [activeCwd, workspaces]
-  )
   const gitBadge = gitIsCurrent ? gitChangeBadge(git.counts) : null
   useEffect(() => {
     let cancelled = false
@@ -2713,6 +2687,8 @@ export default function App({ takeInitialPreview } = {}) {
           )
         )
         setCwdValid(true)
+        // 刚切过去的目录排到最近路径的最前面（最多 10 条，去重、跨窗口共享）
+        setUiState('recentCwds', withRecentCwd(uiStateKeys().recentCwds, nextCwd))
         // 选择器先关、目录先显示；默认目录与 git 徽标晚一拍再刷，不挡这一帧。
         window.setTimeout(() => {
           setUiState('chatDefaultCwd', nextCwd)
@@ -2727,66 +2703,7 @@ export default function App({ takeInitialPreview } = {}) {
     },
     [activeRef, refreshGit, showToast]
   )
-  /**
-   * 把一段工作区默认 prompt 插进输入框：**追加**而不是覆盖。
-   *
-   * 交接走 `plugin-launch` 那条一次性通道（`send: false` = 只填不发）：当前会话的 ChatView
-   * 已经在场就立刻取走，新建的会话则等它挂载、读完历史后取。这里自己读一次共享草稿，
-   * 是因为「追加」要在页面侧拼好整段文本——通道只负责搬运。
-   */
-  const insertWorkspacePrompt = useCallback(
-    (workspace) => {
-      const text = String(workspace?.prompt || '').trim()
-      const id = activeRef.current
-      if (!text || !id) return false
-      const current = String(uiStateKeys().drafts?.[id] || '')
-      const next = current.trim() ? `${current.replace(/\s+$/, '')}\n\n${text}` : text
-      // 值是整段草稿：交接单自己会 trim，段落之间的空行不受影响
-      const queued = queuePluginLaunch(id, { prompt: next, send: false })
-      if (queued) showToast('已插入工作区默认 prompt')
-      return queued
-    },
-    [activeRef, showToast]
-  )
-  /**
-   * 选一个工作区：cwd 换成主目录（会话因此归到这个工作区），再把默认 prompt 插进输入框。
-   *
-   * 输入框里已经有内容时**不插**：那可能是一段正在写的需求，静默覆盖比少插一次更糟；
-   * 需要时用户可以在选择器里点行尾那颗「插入默认 prompt」。
-   */
-  const applyWorkspace = useCallback(
-    async (workspace) => {
-      const primary = String(workspace?.paths?.[0] || '')
-      if (!primary) return false
-      // 切目录是异步的：中途换了页签就不该把 prompt 塞进另一条会话
-      const targetId = activeRef.current
-      if (!(await changeChatCwd(primary))) return false
-      const text = String(workspace?.prompt || '').trim()
-      if (!text) return true
-      if (!targetId || activeRef.current !== targetId) return true
-      const current = String(uiStateKeys().drafts?.[targetId] || '')
-      if (current.trim()) {
-        showToast('已切换到工作区；输入框已有内容，默认 prompt 没有插入')
-        return true
-      }
-      queuePluginLaunch(targetId, { prompt: text, send: false })
-      return true
-    },
-    [activeRef, changeChatCwd, showToast]
-  )
-  const saveWorkspaceEntry = useCallback(
-    async (payload) => {
-      try {
-        const result = await window.mica.workspaces.save(payload)
-        applyWorkspaceList(result)
-        if (result?.ok) showToast(payload?.id ? '工作区已更新' : '工作区已创建')
-        return result
-      } catch (error) {
-        return { ok: false, error: error?.message || String(error) }
-      }
-    },
-    [applyWorkspaceList, showToast]
-  )
+
   const closeSearchFile = useCallback(
     () => view === 'files' && !!filesRef.current?.closeActive(),
     [view]
@@ -3043,11 +2960,9 @@ export default function App({ takeInitialPreview } = {}) {
       title={
         !cwdValid
           ? `${activeCwd}\n当前目录不存在或已被移动，点击切换正确的项目目录`
-          : activeWorkspace
-            ? `工作区「${activeWorkspace.name}」\n${activeWorkspace.paths.join('\n')}`
-            : activeCwd || '选择工作目录'
+          : activeCwd || '选择工作目录'
       }
-      aria-label={activeWorkspace ? '切换工作区' : '选择工作目录'}
+      aria-label="选择工作目录"
       aria-haspopup="dialog"
       aria-expanded={cwdModalOpen}
       tone={cwdValid ? undefined : 'danger'}
@@ -3063,15 +2978,11 @@ export default function App({ takeInitialPreview } = {}) {
     >
       {contextInComposer ? (
         <>
-          {activeWorkspace ? <IconFolders size={15} /> : <IconFolder size={15} />}
-          <span>
-            {activeWorkspace
-              ? activeWorkspace.name
-              : splitCwd(normalizeCwd(activeCwd)).tail || activeCwd || '选择工作目录'}
-          </span>
+          <IconFolder size={15} />
+          <span>{splitCwd(normalizeCwd(activeCwd)).tail || activeCwd || '选择工作目录'}</span>
         </>
       ) : (
-        (activeWorkspace?.name ?? activeCwd)
+        activeCwd
       )}
     </StatusBarAction>
   )
@@ -3697,7 +3608,6 @@ export default function App({ takeInitialPreview } = {}) {
               contextKey={activeId}
               visible={view === 'files'}
               askText={askText}
-              recentCwds={recentCwds}
               compare={reviewTarget}
               onCompareBaseChange={changeReviewBase}
               onCompareHeadChange={changeReviewHead}
@@ -3755,16 +3665,12 @@ export default function App({ takeInitialPreview } = {}) {
         <CwdModal
           cwd={terminalCwd(activeId) || git.cwd || ''}
           invalid={!cwdValid}
-          error={cwdSwitchError || workspacesError}
+          error={cwdSwitchError}
           recent={recentCwds}
-          workspaces={workspaces}
           autoFocus={!cwdHover.byHover}
           anchorRef={isMobile ? null : cwdButtonRef}
           anchorAlign={contextInComposer ? 'start' : 'end'}
           onClose={closeCwdPicker}
-          onApplyWorkspace={applyWorkspace}
-          onInsertPrompt={insertWorkspacePrompt}
-          onSaveWorkspace={saveWorkspaceEntry}
           onApply={changeChatCwd}
         />
       )}

@@ -1,16 +1,16 @@
 import { describe, expect, it } from 'bun:test'
 import {
   MAX_RECENT_CWDS,
-  collectRecentCwds,
   cwdMatchRank,
   cwdQueryTokens,
   matchesCwdQuery,
   normalizeCwd,
   rankCwdMatches,
-  splitCwd
+  recentCwdEntries,
+  sanitizeRecentCwds,
+  splitCwd,
+  withRecentCwd
 } from './cwd-recents'
-
-const session = (cwd, updatedAtMs) => ({ id: `${cwd}-${updatedAtMs}`, cwd, updatedAtMs })
 
 describe('normalizeCwd', () => {
   it('trims whitespace and drops trailing separators', () => {
@@ -26,37 +26,46 @@ describe('normalizeCwd', () => {
   })
 })
 
-describe('collectRecentCwds', () => {
-  it('dedupes cwds, keeps the latest use and counts sessions', () => {
-    const entries = collectRecentCwds([
-      session('/a', 10),
-      session('/b', 30),
-      session('/a', 20),
-      session('', 99),
-      session(null, 99)
-    ])
-    expect(entries).toEqual([
-      { path: '/b', usedAtMs: 30, sessionCount: 1 },
-      { path: '/a', usedAtMs: 20, sessionCount: 2 }
-    ])
-  })
-
-  it('sorts by recency and caps the pool', () => {
-    const entries = collectRecentCwds([session('/a', 1), session('/b', 3), session('/c', 2)], {
-      limit: 2
-    })
-    expect(entries.map((entry) => entry.path)).toEqual(['/b', '/c'])
+describe('sanitizeRecentCwds', () => {
+  it('normalizes, dedupes and drops junk while keeping the order', () => {
+    expect(sanitizeRecentCwds(['/b/', ' /a ', '/b', '', null, 42])).toEqual(['/b', '/a'])
   })
 
   it('never returns more than the default cap', () => {
-    const many = Array.from({ length: MAX_RECENT_CWDS + 20 }, (_, index) =>
-      session(`/dir-${index}`, index)
-    )
-    expect(collectRecentCwds(many)).toHaveLength(MAX_RECENT_CWDS)
+    const many = Array.from({ length: MAX_RECENT_CWDS + 20 }, (_, index) => `/dir-${index}`)
+    expect(sanitizeRecentCwds(many)).toHaveLength(MAX_RECENT_CWDS)
+    expect(MAX_RECENT_CWDS).toBe(10)
   })
 
-  it('tolerates a missing session list', () => {
-    expect(collectRecentCwds(undefined)).toEqual([])
+  it('tolerates a missing value', () => {
+    expect(sanitizeRecentCwds(undefined)).toEqual([])
+    expect(sanitizeRecentCwds('not-a-list')).toEqual([])
+  })
+})
+
+describe('withRecentCwd', () => {
+  it('moves the freshly used path to the front without duplicating it', () => {
+    expect(withRecentCwd(['/a', '/b', '/c'], '/b')).toEqual(['/b', '/a', '/c'])
+    expect(withRecentCwd(['/a'], '/c/')).toEqual(['/c', '/a'])
+  })
+
+  it('drops the oldest entry once past the cap', () => {
+    const list = Array.from({ length: MAX_RECENT_CWDS }, (_, index) => `/dir-${index}`)
+    const next = withRecentCwd(list, '/fresh')
+    expect(next).toHaveLength(MAX_RECENT_CWDS)
+    expect(next[0]).toBe('/fresh')
+    expect(next).not.toContain(`/dir-${MAX_RECENT_CWDS - 1}`)
+  })
+
+  it('ignores an empty path and still trims the existing list', () => {
+    expect(withRecentCwd(['/a/'], '')).toEqual(['/a'])
+  })
+})
+
+describe('recentCwdEntries', () => {
+  it('turns the stored paths into picker rows in the same order', () => {
+    expect(recentCwdEntries(['/b', '/a'])).toEqual([{ path: '/b' }, { path: '/a' }])
+    expect(recentCwdEntries(undefined)).toEqual([])
   })
 })
 
@@ -91,10 +100,10 @@ describe('cwdMatchRank', () => {
 
 describe('rankCwdMatches', () => {
   const entries = [
-    { path: '/Users/qi/mica-code', usedAtMs: 50, sessionCount: 3 },
-    { path: '/Users/qi/mica-code/apps/desktop', usedAtMs: 10, sessionCount: 1 },
-    { path: '/Users/qi/desktop', usedAtMs: 1, sessionCount: 1 },
-    { path: '/tmp/other', usedAtMs: 90, sessionCount: 1 }
+    { path: '/Users/qi/mica-code' },
+    { path: '/Users/qi/mica-code/apps/desktop' },
+    { path: '/Users/qi/desktop' },
+    { path: '/tmp/other' }
   ]
 
   it('keeps the recency order when the query is empty', () => {
@@ -123,8 +132,8 @@ describe('rankCwdMatches', () => {
     // `mica des`：两条都命中（`Desktop` 段里也有 des），但只有 desktop 是项目名直接命中
     const ranked = rankCwdMatches(
       [
-        { path: '/Users/qi/Desktop/mica-code/website', usedAtMs: 90, sessionCount: 1 },
-        { path: '/Users/qi/Desktop/mica-code/apps/desktop', usedAtMs: 1, sessionCount: 1 }
+        { path: '/Users/qi/Desktop/mica-code/website' },
+        { path: '/Users/qi/Desktop/mica-code/apps/desktop' }
       ],
       'mica des'
     )
@@ -136,13 +145,15 @@ describe('rankCwdMatches', () => {
 
   it('prefers the shorter path for the same rank', () => {
     const ranked = rankCwdMatches(
-      [
-        { path: '/deep/nested/desktop', usedAtMs: 90, sessionCount: 1 },
-        { path: '/desktop', usedAtMs: 1, sessionCount: 1 }
-      ],
+      [{ path: '/deep/nested/desktop' }, { path: '/desktop' }],
       'desktop'
     )
     expect(ranked.map((entry) => entry.path)).toEqual(['/desktop', '/deep/nested/desktop'])
+  })
+
+  it('keeps the recency order between equally good hits', () => {
+    const ranked = rankCwdMatches([{ path: '/b/desktop' }, { path: '/a/desktop' }], 'desktop')
+    expect(ranked.map((entry) => entry.path)).toEqual(['/b/desktop', '/a/desktop'])
   })
 
   it('is case insensitive', () => {
