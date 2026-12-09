@@ -97,6 +97,28 @@ const SHORT_QUERY_REUSE_ENTRIES = 8;
 /** 会话列表复用表的上限：侧栏只翻前面几页，留 8 组够用。 */
 const SESSION_LIST_CACHE_ENTRIES = 8;
 
+/**
+ * 压缩写下的 `displayUsage` 是否还作数：它描述的是「压缩之后」的占用，比压缩前那条
+ * 用量回执新。压缩之后又来了新回执，就以回执为准（回执才是真实请求量出来的）。
+ *
+ * 客户端按同一套规则判断（`packages/mica-context/contextUsage.js` 的
+ * `activeDisplayUsage`）。服务端只看时刻：`displayUsage.usageId` 与这里的用量行 id
+ * 不是同一个 id，拿它比对永远对不上。
+ */
+function activeDisplayUsage(
+  value: unknown,
+  lastUsage: { occurredAt: string } | null,
+): { totalTokens: number } | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const display = value as Row;
+  const totalTokens = display.totalTokens;
+  if (typeof totalTokens !== 'number' || !Number.isFinite(totalTokens) || totalTokens < 0) return null;
+  const compactedAt = Date.parse(typeof display.compactedAt === 'string' ? display.compactedAt : '');
+  if (!Number.isFinite(compactedAt)) return null;
+  const reportedAt = Date.parse(lastUsage?.occurredAt ?? '');
+  return reportedAt > compactedAt ? null : { totalTokens };
+}
+
 function yieldToEventLoop(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));
 }
@@ -658,6 +680,9 @@ export class SqliteRepository implements SessionRepository {
             latest.total_tokens ?? (latest.input_tokens ?? 0) + (latest.output_tokens ?? 0),
         }
       : null;
+    // 压缩之后上下文会一下小很多，但最后一条用量回执还是压缩前那次的数：只看回执，
+    // 客户端的占用读数会一直停在旧值，直到下一次请求为止。
+    const displayUsage = activeDisplayUsage(metadata.displayUsage, lastUsage);
     return {
       id: session.id,
       title: session.title,
@@ -672,7 +697,11 @@ export class SqliteRepository implements SessionRepository {
       turnState: metadata.turnState ?? 'completed',
       awaitingInput: metadata.awaitingInput ?? null,
       contextWindowSize: metadata.contextWindowSize ?? null,
-      contextUsage: lastUsage ? { totalTokens: lastUsage.totalTokens, estimated: true } : null,
+      contextUsage: displayUsage
+        ? { totalTokens: displayUsage.totalTokens, estimated: true }
+        : lastUsage
+          ? { totalTokens: lastUsage.totalTokens, estimated: true }
+          : null,
       lastUsage,
       messageCount: messages,
       usageCount,

@@ -132,7 +132,19 @@ export async function runSessionMenuPluginActionWithNotice({
   }
 }
 
-/** 压缩回推的新历史替换当前消息时，保留尚未收到动作结果的那条进度通知。 */
-export function retainPendingMenuNotices(messages, pendingIds) {
-  return messages.filter((message) => message.queued || pendingIds.has(message.id))
+/**
+ * 压缩回推的新历史替换当前消息时，保留尚未收到动作结果的那条进度通知。
+ *
+ * `persisted` 是重载回来的历史行：插件自己往会话里写了一条同文的 notice（压缩会把
+ * 「压掉了多少」落成会话记录），本地那条进度行就没必要再并排留着——它只是同一条结果
+ * 的临时版本。
+ */
+export function retainPendingMenuNotices(messages, pendingIds, persisted = []) {
+  const kept = messages.filter((message) => message.queued || pendingIds.has(message.id))
+  if (kept.length === 0 || persisted.length === 0) return kept
+  const recorded = new Set(
+    persisted.filter((row) => row?.kind === 'notice' && row.text).map((row) => row.text)
+  )
+  if (recorded.size === 0) return kept
+  return kept.filter((message) => !(message.kind === 'notice' && recorded.has(message.text)))
 }

@@ -5091,11 +5091,17 @@ export function ChatView({
   const updateNotice = useCallback(
     (id, text, variant = 'info', status = '') => {
       if (!id || !text) return
-      updateMessages((previous) =>
-        previous.map((message) =>
+      updateMessages((previous) => {
+        // 插件（压缩）把结果写进了会话，历史重载已经带回一条同文的 notice：这条本地
+        // 进度行就是它的临时版本，收尾时让位，别在对话里并排留下两条一样的提示。
+        const recorded = previous.some(
+          (message) => message.kind === 'notice' && message.id !== id && message.text === text
+        )
+        if (recorded) return previous.filter((message) => message.id !== id)
+        return previous.map((message) =>
           message.id === id ? { ...message, text, variant, status } : message
         )
-      )
+      })
     },
     [updateMessages]
   )
@@ -5424,7 +5430,8 @@ export function ChatView({
             // 排队中的乐观行和菜单动作的进度通知在 `messages` 里还要留着：
             // 输入框上方的 dock 靠这些行补出「确认通知还没回来」的待发送项
             // （queuedDisplayItems 的 pending）；进度通知等动作回包后原位更新。
-            const pending = retainPendingMenuNotices(previous, pendingMenuNoticesRef.current)
+            // 插件自己把结果写进会话的（压缩）已经在 `rows` 里了，本地那条同文的进度行让位。
+            const pending = retainPendingMenuNotices(previous, pendingMenuNoticesRef.current, rows)
             return pending.length > 0 ? [...rows, ...pending] : rows
           })
           // 历史被改写通常也改了上下文占用（压缩写 displayUsage），徽标要跟着走。
@@ -6859,18 +6866,28 @@ export function ChatView({
           refreshMeta(targetSessionId)
           const page = await window.mica.chat.historyPage(targetSessionId).catch(() => null)
           if (page && isCurrentNode() && sessionIdRef.current === targetSessionId) {
+            const rows = historyPageMessages(page, targetSessionId)
             updateHistoryPage(page)
-            updateMessages([
-              ...historyPageMessages(page, targetSessionId),
-              {
-                id: compactNoticeId,
-                kind: 'notice',
-                role: 'notice',
-                text: result.message,
-                variant: 'compact',
-                status: 'success'
-              }
-            ])
+            // 压缩自己把结果落成了会话里的一条 notice：重载回来的历史里已经有它，
+            // 再补一条本地行就是同一句话写两遍。
+            const recorded = rows.some(
+              (row) => row.kind === 'notice' && row.text === result.message
+            )
+            updateMessages(
+              recorded
+                ? rows
+                : [
+                    ...rows,
+                    {
+                      id: compactNoticeId,
+                      kind: 'notice',
+                      role: 'notice',
+                      text: result.message,
+                      variant: 'compact',
+                      status: 'success'
+                    }
+                  ]
+            )
           }
         } catch (error) {
           if (isCurrentNode()) {

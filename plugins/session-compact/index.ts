@@ -1,9 +1,16 @@
-import type { PluginContext, PluginIdleCompactOutcome, PluginTurnPrepareEvent } from '@packages/mica-plugin/index.js';
+import type {
+  PluginContext,
+  PluginIdleCompactOptions,
+  PluginIdleCompactOutcome,
+  PluginTurnPrepareEvent,
+} from '@packages/mica-plugin/index.js';
 import { formatTokenCount } from '@packages/mica-common/format.js';
 import type { OperationOutcome } from '@packages/mica-diagnostics/operation.js';
 import { readAutoCompactSettings, reachesThreshold } from './autoCompact.js';
 
 type CompactHistory = NonNullable<NonNullable<PluginContext['agent']>['compactIdleHistory']>;
+/** 压缩落盘前那一刻的回调：结果写进同一次提交的会话快照。 */
+type CompactAfterApply = NonNullable<PluginIdleCompactOptions['afterApply']>;
 
 function isCancellation(error: unknown): boolean {
   return error instanceof Error && (error.name === 'AbortError' || error.name === 'AgentAbortError');
@@ -75,22 +82,35 @@ export default function setup(ctx: PluginContext): void {
   });
   ctx.onDispose(() => prepare.dispose());
 
+  /**
+   * 压缩结果同时落成一条会话 notice。
+   *
+   * 菜单回包只活在页面里：历史一重载（压缩自己就会重载一次）本地那条提示就没了，用户
+   * 只看到数字变了、不知道刚才压掉了什么。notice 落在会话里，跟着历史一起保存，重开
+   * 会话还在；`afterApply` 让它在压缩落盘的同一次提交里写下去，压缩失败时一起撤回。
+   */
+  const recordResult = (message: string) => {
+    ctx.ui?.notice(message, { variant: 'compact', status: 'success', command: 'session-compact' });
+  };
+
   const runManualCompact = ({ action }: { action: string }) => {
     if (action !== 'compact' && action !== 'compact-strong' && action !== 'compact-model') {
       return { outcome: 'declined' as const, code: 'unknown_action', message: `未知动作：${action}` };
     }
     if (action === 'compact') {
       return report(
-        () => compact({ mode: 'quick', clearToolResultsOnly: true }),
+        (afterApply) => compact({ mode: 'quick', clearToolResultsOnly: true, afterApply }),
         '快速压缩',
         '没有可清理的工具结果',
+        recordResult,
       );
     }
     if (action === 'compact-strong') {
       return report(
-        () => compact({ mode: 'quick' }),
+        (afterApply) => compact({ mode: 'quick', afterApply }),
         '快速强力压缩',
         '没有可聚合的工具过程',
+        recordResult,
       );
     }
     if (!ctx.llm?.configured()) {
@@ -101,9 +121,10 @@ export default function setup(ctx: PluginContext): void {
       };
     }
     return report(
-      () => compact({ mode: 'model', summarize }),
+      (afterApply) => compact({ mode: 'model', summarize, afterApply }),
       '模型压缩',
       '没有适合模型压缩的历史',
+      recordResult,
     );
   };
   menu.register({ run: runManualCompact });
@@ -115,15 +136,30 @@ export default function setup(ctx: PluginContext): void {
   });
 }
 
+/** 一次压缩的结论：落进会话的那条提示与菜单回包用同一句话。 */
+function compactMessage(
+  label: string,
+  result: { beforeTokens: number; afterTokens: number; savedTokens: number },
+): string {
+  const show = (tokens: number) => formatTokenCount(tokens, { roundedThousands: true });
+  return `${label}完成：${show(result.beforeTokens)} → 约 ${show(result.afterTokens)}（清掉 ${show(result.savedTokens)}）`;
+}
+
 /** 菜单动作没有别的地方可以说结果，这里的一句话就是全部反馈。 */
 async function report(
-  run: () => ReturnType<CompactHistory>,
+  run: (afterApply: CompactAfterApply) => ReturnType<CompactHistory>,
   label: string,
   emptyMessage: string,
+  record: (message: string) => void,
 ): Promise<{ message: string } & OperationOutcome> {
   let outcome: PluginIdleCompactOutcome;
+  // 落盘那一刻写下的那句话；成功时它就是回包正文，两边不会各说各的。
+  let recorded = '';
   try {
-    outcome = await run();
+    outcome = await run((result) => {
+      recorded = compactMessage(label, result);
+      record(recorded);
+    });
   } catch (error) {
     const cancelled = isCancellation(error);
     return {
@@ -142,10 +178,9 @@ async function report(
       code: outcome.reason === 'busy' ? 'session_busy' : 'empty',
       message: outcome.reason === 'busy' ? '这条会话正忙，等这一轮结束再压' : emptyMessage,
     };
-  const show = (tokens: number) => formatTokenCount(tokens, { roundedThousands: true });
   return {
     outcome: 'success',
     code: 'applied',
-    message: `${label}完成：${show(outcome.beforeTokens)} → 约 ${show(outcome.afterTokens)}（清掉 ${show(outcome.savedTokens)}）`,
+    message: recorded || compactMessage(label, outcome),
   };
 }
