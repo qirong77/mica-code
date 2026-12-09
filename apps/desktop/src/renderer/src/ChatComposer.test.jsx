@@ -47,12 +47,11 @@ describe('ChatComposer', () => {
     )
   })
 
-  it('keeps the focused composer border subordinate to the accent color', () => {
+  it('keeps the composer border and shadow quiet while focused', () => {
     const css = readFileSync(new URL('../assets/main-chat.css', import.meta.url), 'utf8')
     const rule = css.match(/\.main-chat \.chat-composer:focus-within\s*\{([^}]+)\}/)?.[1]
-    expect(rule).toContain(
-      'border-color: color-mix(in srgb, var(--color-accent) 55%, var(--color-line-strong));'
-    )
+    expect(rule).toContain('border-color: transparent;')
+    expect(rule).toContain('box-shadow: none;')
     expect(rule).not.toMatch(/border-color:\s*var\(--color-accent\)/)
   })
 

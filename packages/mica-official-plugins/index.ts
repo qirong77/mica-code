@@ -13,6 +13,7 @@ import replyDigestSetup from '../../plugins/reply-digest/index.js';
 import scheduleSetup from '../../plugins/schedule/index.js';
 import scheduledTasksSetup from '../../plugins/scheduled-tasks/index.js';
 import sessionCompactSetup from '../../plugins/session-compact/index.js';
+import sessionInspectSetup from '../../plugins/session-inspect/index.js';
 import sessionRenameSetup from '../../plugins/session-rename/index.js';
 import sshSetup from '../../plugins/ssh/index.js';
 import subagentSetup from '../../plugins/subagent/index.js';
@@ -31,6 +32,7 @@ export { OFFICIAL_PLUGINS_DIR, officialPluginIds, officialPluginManifests } from
  */
 const officialSetups: Record<string, MicaPlugin['setup']> = {
   'session-compact': sessionCompactSetup,
+  'session-inspect': sessionInspectSetup,
   'scheduled-tasks': scheduledTasksSetup,
   ask: askSetup,
   'browser-control': browserControlSetup,

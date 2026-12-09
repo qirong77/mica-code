@@ -13,6 +13,7 @@ import replyDigestManifest from '../../plugins/reply-digest/plugin.json';
 import scheduleManifest from '../../plugins/schedule/plugin.json';
 import scheduledTasksManifest from '../../plugins/scheduled-tasks/plugin.json';
 import sessionCompactManifest from '../../plugins/session-compact/plugin.json';
+import sessionInspectManifest from '../../plugins/session-inspect/plugin.json';
 import sessionRenameManifest from '../../plugins/session-rename/plugin.json';
 import sshManifest from '../../plugins/ssh/plugin.json';
 import subagentManifest from '../../plugins/subagent/plugin.json';
@@ -31,6 +32,7 @@ export const OFFICIAL_PLUGINS_DIR = 'plugins';
 
 export const officialPluginManifests: PluginManifest[] = [
   readManifest(sessionCompactManifest),
+  readManifest(sessionInspectManifest),
   readManifest(scheduledTasksManifest),
   readManifest(askManifest),
   readManifest(browserControlManifest),

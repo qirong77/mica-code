@@ -1,0 +1,16 @@
+{
+  "id": "session-inspect",
+  "name": "Session Inspect",
+  "icon": "search",
+  "version": "1.0.0",
+  "description": "按会话 id 读任意一条已落盘会话的内容：状态、轮次索引、命中行与正文，本地 SQLite 与会话服务同一套只读投影；不驱动、不修改、不需要接管。",
+  "author": "Mica",
+  "main": "index.ts",
+  "assets": ["README.md"],
+  "required": false,
+  "priority": 206,
+  "mica": {
+    "apiVersion": 1
+  },
+  "requires": ["historicalSessions", "tools"]
+}

@@ -23,6 +23,8 @@
 
 [Subagent](subagent/README.md) 派一个独立的 mica 会话去干活并观测它：子会话是常驻的 `mica app-server` 进程，四个动词一个主语（`drive` / `inspect` / `wait` / `stop`），读内容按成本分三档（`inspect` 的 `turns` → `grep` → `transcript`），`inspect({ full: true })` 一次收齐全部结论。它还**反向汇报**：轮次结束、进程退出、停滞都记成一条动态，父会话下一轮开工时由 prompt 段落注入一次、读后即清；`subagent_wait` 超时会把条件登记成后台提醒，所以长任务不必把父会话钉在阻塞等待上。桌面端右侧面板与输入框上方的状态行让用户能直接看住、打断、收掉这些进程；空闲回收与 `subagent_drive`（`thread/resume` 接管任意已持久化会话——用户自己的会话、别处收掉的子会话都行）负责让它们既不常驻烧内存，也不至于丢了线索。
 
+[Session Inspect](session-inspect/README.md) 是它的只读对偶：`session_inspect` 按会话 id（可只给唯一前缀）读**盘上任意一条**已落盘会话——状态、轮次索引、命中行、正文，走宿主的 `historicalSessions` 只读投影，本地 SQLite 与会话服务同一份形状。不驱动、不接管、不起进程、不占 turn lease，也不含工具调用参数与工具输出。不给 id 时列出最近落盘的会话，用来找 id。
+
 面板视图可返回 `cards`（每插件最多 3 张）：`{ id, title, summary?, detail?, tone?, revision, actions?, impressionAction? }`。卡片动作 `{ id, label, key?, tone? }` 复用面板动作通道；`key` 应携带版本并由插件校验，拒绝旧界面执行新内容。`impressionAction` 仅用于记录实际展示，不应产生用户可见操作。清单声明 `desktop.panel.dynamicShortcuts: true` 让快捷区获取卡片视图。卡片里显示摘要，详细清单仍放 `sections`。
 
 ## 目录结构
