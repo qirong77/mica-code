@@ -1,12 +1,5 @@
-import { resolveMicaHome } from '@packages/mica-config/brand.js'
 import { configDocument } from '@packages/mica-config/configStore.js'
-import { CONTROL_TOOL_NAME } from './control-mcp.js'
-import {
-  CONTROL_MCP_SERVERS,
-  CONTROL_ORIGIN_ENV,
-  availableControlKinds,
-  controlMcpUrl
-} from './control-mcp-config.js'
+import { DESKTOP_ORIGIN_ENV } from './session-mcp-config.js'
 import { readCachedMcpResult } from './mcp-probe.js'
 import { pluginMcpCandidates } from './plugin-mcp-config.js'
 
@@ -17,59 +10,28 @@ import { pluginMcpCandidates } from './plugin-mcp-config.js'
  * （http 3s 超时、stdio 还要起进程）就来不及了。工具名只在「刚刚探测过同一个配置」时
  * 交给 `mcp-probe` 的缓存带出来，没探过就只报名字。
  *
- * 除了用户配置的那些，运行时自己还会挂两个 MCP server（受控浏览器 / 终端）：它们是
- * 按会话生成 `--mcp-config` 的，从不写进账号配置，所以这里直接按当前进程的
- * socket 能力算出来——内置能力不该要求用户抄一遍配置。
+ * 除了用户配置的那些，运行时还会把声明了 `mcp: true` 的随包插件挂成 server；
+ * 它们按会话生成 `--mcp-config`，从不写进账号配置，所以这里直接按运行时发布的目录
+ * 列出来。受控浏览器与终端是插件工具，不再占 MCP 候选。
  *
  * 与 `skills-core.listSkills` 相对：两者共同组成 `/` 的候选列表，都只负责「列出来」，
  * 选中后插什么文本由渲染层决定（见 chat-completions.js）。
  *
- * 每条候选带 `source`：内置（运行时挂的）与配置里的分开标，用户才知道要改去哪里。
+ * 每条候选带 `source`：插件（运行时挂的）与配置里的分开标，用户才知道要改去哪里。
  */
 
 const MAX_TOOLS = 50
 
-export function micaHome() {
-  return resolveMicaHome()
-}
-
-/**
- * 运行时自带、不需要任何配置的 MCP server。
- *
- * 判据只有一条：宿主真的提供了对应能力（主进程注入了浏览器 / 终端的 socket 变量）。
- * 纯 Web 宿主两个都没有，于是这里什么都不返回——列一个连不上的 server 比不列更糟。
- */
-export function builtinMcpCandidates(env = process.env) {
-  const origin = env?.[CONTROL_ORIGIN_ENV] ?? ''
-  return availableControlKinds(env)
-    .map((kind) => {
-      const name = CONTROL_MCP_SERVERS[kind]
-      if (!name) return null
-      const url = controlMcpUrl(origin, kind)
-      return {
-        name,
-        type: 'http',
-        // 这两个 server 只有一个 tool，名字是契约的一部分（见 control-mcp.js），不必探测。
-        tools: [CONTROL_TOOL_NAME],
-        // 只给实体名（`browser` / `terminal`，不带 server 名里的 `mica-`），归属与类别的
-        // `mica · builtin · ` 由渲染层按 kind 拼（见 chat-completions.js）
-        source: { kind: 'builtin', label: kind },
-        ...(url ? { url } : {})
-      }
-    })
-    .filter(Boolean)
-}
-
-/** 按名字排序的候选；配置文档里没有 `mcpServers` 时只有内置与插件那几项。 */
+/** 按名字排序的候选；配置文档里没有 `mcpServers` 时只有插件那几项。 */
 export function listMcpCandidates(document = configDocument()) {
-  const builtin = [...builtinMcpCandidates(), ...pluginMcpCandidates(process.env[CONTROL_ORIGIN_ENV])]
-  const builtinNames = new Set(builtin.map((server) => server.name))
+  const pluginCandidates = pluginMcpCandidates(process.env[DESKTOP_ORIGIN_ENV])
+  const pluginNames = new Set(pluginCandidates.map((server) => server.name))
   const configured = document.mcpServers ?? {}
-  if (!configured || typeof configured !== 'object' || Array.isArray(configured)) return builtin.sort(byName)
+  if (!configured || typeof configured !== 'object' || Array.isArray(configured)) return pluginCandidates.sort(byName)
 
-  // 同名时内置的赢：运行时挂在会话上的那份带 owner 头，用户手抄一份也不会更准。
+  // 同名时插件提供的赢：运行时挂在会话上的那份和实际启停一致，用户手抄一份也不会更准。
   const configuredCandidates = Object.entries(configured)
-    .filter(([name]) => !builtinNames.has(name))
+    .filter(([name]) => !pluginNames.has(name))
     .map(([name, config]) => {
       const cached = readCachedMcpResult(name, config)
       const tools = (cached?.tools ?? [])
@@ -88,7 +50,7 @@ export function listMcpCandidates(document = configDocument()) {
       }
     })
 
-  return [...builtin, ...configuredCandidates].sort(byName)
+  return [...pluginCandidates, ...configuredCandidates].sort(byName)
 }
 
 function byName(left, right) {

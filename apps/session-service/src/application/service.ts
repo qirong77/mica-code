@@ -4,8 +4,12 @@ export interface ApplicationService {
   createSession(body: Record<string, unknown>): Promise<unknown>;
   listSessions(query: { cursor?: string; limit?: number }): Promise<unknown>;
   statsOverview(range?: { from?: string; to?: string }): Promise<unknown>;
-  sessionMeta(id: string, includeTurnTimings?: boolean): Promise<Record<string, unknown>>;
-  sessionHistory(id: string): Promise<Record<string, unknown>>;
+  sessionMeta(
+    id: string,
+    includeTurnTimings?: boolean,
+    includeSystemPrompt?: boolean,
+  ): Promise<Record<string, unknown>>;
+  sessionHistory(id: string, revisionHint?: number): Promise<Record<string, unknown>>;
   searchSessions(query: { q?: string; limit?: number }): Promise<unknown>;
   liveSessions(): Promise<{ sessionIds: string[]; sessions: Array<Record<string, unknown>> }>;
   getSession(id: string): Promise<unknown>;
@@ -67,13 +71,13 @@ export function createApplicationService(repository: SessionRepository, objects:
       if (typeof repository.statsOverview !== 'function') throw invalid('Stats are unavailable on this storage backend');
       return repository.statsOverview(range);
     },
-    async sessionMeta(id, includeTurnTimings = false) {
+    async sessionMeta(id, includeTurnTimings = false, includeSystemPrompt = false) {
       if (typeof repository.sessionMeta !== 'function') throw invalid('Session metadata is unavailable');
-      return repository.sessionMeta(requireId(id), includeTurnTimings);
+      return repository.sessionMeta(requireId(id), includeTurnTimings, includeSystemPrompt);
     },
-    async sessionHistory(id) {
+    async sessionHistory(id, revisionHint) {
       if (typeof repository.sessionHistory !== 'function') throw invalid('Session history is unavailable');
-      return repository.sessionHistory(requireId(id));
+      return repository.sessionHistory(requireId(id), revisionHint);
     },
     async searchSessions(query) {
       // 搜索要落到底层存储的全文能力上；换后端时如果没实现，宁可明确报错也不要静默返回空。

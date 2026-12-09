@@ -1,0 +1,38 @@
+{
+  "id": "browser-control",
+  "name": "Browser Control",
+  "icon": "globe",
+  "version": "1.0.0",
+  "description": "给模型一个 browser_control 工具，驱动 Mica 桌面端里的真实受控浏览器；随插件附带 Chrome cookie 双向同步。",
+  "author": "Mica Code",
+  "main": "index.ts",
+  "assets": [
+    "README.md",
+    "cookie-sync/README.md",
+    "cookie-sync/extension/README.md",
+    "cookie-sync/extension/manifest.json",
+    "cookie-sync/extension/service-worker.js",
+    "cookie-sync/extension/options.html",
+    "cookie-sync/extension/options.js",
+    "cookie-sync/extension/popup.html",
+    "cookie-sync/extension/popup.js",
+    "cookie-sync/extension/version.json",
+    "cookie-sync/extension/icons/icon16.png",
+    "cookie-sync/extension/icons/icon32.png",
+    "cookie-sync/extension/icons/icon48.png",
+    "cookie-sync/extension/icons/icon128.png"
+  ],
+  "priority": 55,
+  "required": false,
+  "mica": { "apiVersion": 1 },
+  "requires": ["actions", "background", "operations", "prompt", "tools"],
+  "actions": [
+    {
+      "key": "connection",
+      "label": "安装 Chrome 扩展",
+      "description": "查看扩展目录、本地服务地址和连接口令"
+    }
+  ],
+  "status": [{ "key": "target", "label": "Cookie 同步", "type": "text" }]
+}
+

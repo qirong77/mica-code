@@ -126,6 +126,8 @@ key 形如 `^[a-z][a-z0-9-]{0,63}$`；单份文档序列化后上限 2 MB；每�
 
 列表、模型统计、会话 meta/history/detail、搜索和 usage 分页由独立只读进程执行；checkpoint、租约、插件数据、设置和机器登记由唯一的 writer 进程执行。HTTP 主进程本身不打开 SQLite，因此一个大 checkpoint 不会阻塞健康检查、历史读取或列表响应。主进程在 writer 成功后向所有读进程发送缓存失效，不会让不同连接复用旧列表或旧短词搜索结果。读进程意外退出时会自动重启；writer 异常由 systemd 重启服务。
 
+每个读进程最多保留 4 个在途请求，超出后由主进程排队，避免高并发 history/list 响应同时堆在内存里。主进程按 session revision 复用最多 4 份、总计最多 64 MiB 的 history 投影；相同历史的并发读取合并成一次存储读取。`GET /v1/sessions/:id/history` 返回基于 revision 和 `updatedAt` 的 ETag，客户端用 `If-None-Match` 复验时直接返回 `304`，不会再读取或传输整份正文。writer 进程每 500ms 尝试一次 `wal_checkpoint(PASSIVE)`；持续读流量让 WAL 超过 32 MiB 时执行一次受限的 `wal_checkpoint(TRUNCATE)`，这样既不会让读请求永久饿死 checkpoint，也不会让 WAL 文件无限增长。
+
 `GET /v1/sessions/search?q=` 按正文搜会话：3 个字符以上走 `parts_fts` 的 trigram 索引，1–2 个字符没有索引可用，改成从最近更新的会话往回分片扫（每片读 120 行正文、跑满 40ms 就让出事件循环、总预算 2 秒）。短词扫到预算用完就返回已找到的部分，响应里 `partial: true` 表示**更早的会话没扫到、结果可能不全**；`truncated: true` 仍然只表示「命中比返回的多」。这条路径的存在意义是绝不让一次短词搜索把单进程的事件循环占满 40 秒——线上那次的客户端超时就是这么来的。
 
 ## 验证
@@ -136,4 +138,20 @@ bunx vitest run apps/session-service/src/http/server.test.ts
 bunx tsc --ignoreConfig --noEmit --strict --target ESNext --module ESNext --moduleResolution bundler \
   --types node,bun --skipLibCheck apps/session-service/src/main.ts \
   apps/session-service/src/application/*.ts apps/session-service/src/config.ts
+
+# 并发写、读和租约竞争
+bun run test:session-stress
+
+# 大数据矩阵和 60 秒混合负载（默认先清理临时库）
+bun run test:session-bigdata
+
+# SIGKILL 后从 WAL 恢复、租约过期后重连和新 checkpoint
+bun run test:session-recovery
+
+# 快速/强力压缩后立即刷新、续写和切换模型
+bun run test:session-compaction
+
+# 可配置并发/时长的 soak；结束前还会校验 revision、messageCount 和正文尾部
+STRESS_DURATION_MS=600000 STRESS_CONCURRENCY=64 STRESS_IDLE_MS=60000 \
+  bun run test:session-soak
 ```

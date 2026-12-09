@@ -1,7 +1,7 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { expandMcpEnv } from '@packages/mica-mcp/config.js'
-import { CONTROL_ORIGIN_ENV } from './control-mcp-config.js'
+import { DESKTOP_ORIGIN_ENV } from './session-mcp-config.js'
 
 /**
  * 配置页 MCP 列表的连通性探测。
@@ -56,7 +56,7 @@ function isProbeable(config) {
 function probeEnv() {
   const env = { ...process.env }
   if (env.MICA_DESKTOP_PORT) return env
-  const origin = env[CONTROL_ORIGIN_ENV]
+  const origin = env[DESKTOP_ORIGIN_ENV]
   if (!origin) return env
   try {
     const { port } = new URL(origin)

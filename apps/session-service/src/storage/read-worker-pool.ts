@@ -6,6 +6,8 @@ import { NotFoundError } from './types.js'
 import type { SessionReadRepository } from '../application/read-repository.js'
 import type { UsagePageInput } from './usage.js'
 
+const MAX_PENDING_PER_WORKER = 4
+
 type Reply = {
   id: number
   ok: boolean
@@ -35,6 +37,7 @@ type Slot = {
   restarting: Promise<void> | null
   dbPath: string
   userId: string
+  notify?: () => void
 }
 
 /**
@@ -46,6 +49,8 @@ type Slot = {
  */
 export class SessionReadWorkerPool implements SessionReadRepository {
   private sequence = 0
+  private closing = false
+  private readonly waiters: Array<() => void> = []
 
   private constructor(private readonly slots: Slot[]) {}
 
@@ -58,7 +63,9 @@ export class SessionReadWorkerPool implements SessionReadRepository {
         slots.push(slot)
         await attach(slot)
       }
-      return new SessionReadWorkerPool(slots)
+      const pool = new SessionReadWorkerPool(slots)
+      for (const slot of slots) slot.notify = () => pool.notifyAvailability()
+      return pool
     } catch (error) {
       await Promise.allSettled(slots.map((slot) => terminate(slot)))
       throw error
@@ -76,8 +83,8 @@ export class SessionReadWorkerPool implements SessionReadRepository {
   accountStats(range?: Parameters<SessionReadRepository['accountStats']>[0]) {
     return this.request('accountStats', [range]) as Promise<Awaited<ReturnType<SessionReadRepository['accountStats']>>>
   }
-  getSessionMeta(sessionId: string, includeTurnTimings = false) {
-    return this.request('getSessionMeta', [sessionId, includeTurnTimings]) as Promise<
+  getSessionMeta(sessionId: string, includeTurnTimings = false, includeSystemPrompt = false) {
+    return this.request('getSessionMeta', [sessionId, includeTurnTimings, includeSystemPrompt]) as Promise<
       Awaited<ReturnType<SessionReadRepository['getSessionMeta']>>
     >
   }
@@ -130,22 +137,38 @@ export class SessionReadWorkerPool implements SessionReadRepository {
   }
 
   async close(): Promise<void> {
+    this.closing = true
+    this.notifyAvailability()
     await Promise.allSettled(this.slots.map((slot) => terminate(slot)))
   }
 
   private async request(method: string, args: unknown[]): Promise<unknown> {
-    let live = this.slots.filter((slot) => !slot.exited)
-    if (!live.length) {
-      await Promise.allSettled(this.slots.map((slot) => slot.restarting).filter(Boolean))
-      live = this.slots.filter((slot) => !slot.exited)
+    let slot: Slot
+    for (;;) {
+      if (this.closing) throw new Error('Session read worker pool is closed')
+      let live = this.slots.filter((candidate) => !candidate.exited)
+      if (!live.length) {
+        await Promise.allSettled(this.slots.map((candidate) => candidate.restarting).filter(Boolean))
+        if (this.closing) throw new Error('Session read worker pool is closed')
+        live = this.slots.filter((candidate) => !candidate.exited)
+      }
+      if (!live.length) throw new Error('Session read workers are unavailable')
+      live.sort((left, right) => left.pending.size - right.pending.size)
+      const candidate = live[0]!
+      if (candidate.pending.size < MAX_PENDING_PER_WORKER) {
+        slot = candidate
+        break
+      }
+      // The workers execute synchronously. Sending an unbounded burst only
+      // buffers large history/list responses in the main process; wait for a
+      // slot to drain instead of trading throughput for memory pressure.
+      await new Promise<void>((resolve) => this.waiters.push(resolve))
     }
-    if (!live.length) throw new Error('Session read workers are unavailable')
-    live.sort((left, right) => left.pending.size - right.pending.size)
-    const slot = live[0]!
     const id = ++this.sequence
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         if (!slot.pending.delete(id)) return
+        this.notifyAvailability()
         const error = new Error(
           `Session read worker ${method} exceeded ${readTimeoutMs()}ms; restarting the worker`,
         )
@@ -159,9 +182,14 @@ export class SessionReadWorkerPool implements SessionReadRepository {
       } catch (error) {
         clearTimeout(timer)
         slot.pending.delete(id)
+        this.notifyAvailability()
         reject(error)
       }
     })
+  }
+
+  private notifyAvailability(): void {
+    for (const resolve of this.waiters.splice(0)) resolve()
   }
 }
 
@@ -216,6 +244,7 @@ function attach(slot: Slot): Promise<void> {
         return
       }
       if ('ready' in reply) {
+        slot.notify?.()
         finish()
         return
       }
@@ -223,6 +252,7 @@ function attach(slot: Slot): Promise<void> {
       const pending = slot.pending.get(reply.id)
       if (!pending) return
       slot.pending.delete(reply.id)
+      slot.notify?.()
       clearTimeout(pending.timer)
       if (reply.ok) pending.resolve(reply.result)
       else pending.reject(workerError(reply.error))
@@ -265,6 +295,7 @@ function failPending(slot: Slot, error: unknown): void {
     pending.reject(error)
   }
   slot.pending.clear()
+  slot.notify?.()
 }
 
 function readTimeoutMs(): number {

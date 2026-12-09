@@ -43,6 +43,7 @@ lease、一个维护窗口、一次落盘。`{ mode: 'quick', clearToolResultsOn
 - `mica-agent`：agent 抽象、pi-ai 模型适配、共享工具循环与 prompt 构建。`PiModelClient` 统一处理 Chat Completions、Responses、Anthropic Messages 和 Google Generative AI；`ModelMessage`、`PiHistoryNormalizer` 提供跨协议历史与展示投影，快照标记 `messageFormat: 'pi-ai-v1'`。请求用量可附服务商 ID、总耗时与首字等待。生成速率使用成对的 `generationOutputTokens` / `generationDurationMs`，只采纳上游明确报告推理用量且足够长的正文流。`IAgent.getSnapshot({ includeConversation: false })` 可省去展示消息投影。
   其请求观察还可由宿主把 provider payload 的工具定义压缩为 `AgentToolSchemas`（近似 token、来源与可信 MCP server 元数据），仅用于会话 Context 展示，不把完整 schema 写入快照。
 - `mica-tools`：内置工具、支持文本/图片的工具结果、工具 registry、MCP 工具接入；`MicaTool.canOverlap(input)` 与 `micaTools.isOverlappable(name, input)` 为 provider 提供按调用输入判断的重叠调度能力。子代理文件写入由 `assertWritablePath()` 按精确租约检查；`assertShellPathAccess()` 允许从工作区内包含租约的目录运行命令，外部 checkout 以最近 `.git` 为祖先上界，独立外部路径的祖先只到直接父目录，详见该包 README。
+- `mica-control`：受控浏览器 / 终端共用的单工具门面：把服务端动作目录压成文档、把 `{ action, params }` 映射成 HTTP 请求、校验参数名与路径参数，并把截图转成模型可见的图片块。
 - `mica-mcp`：MCP 配置读取、server 连接管理和工具注册；图片通过共享 `prepareImageForApi` 检查/缩小，单图失败换成说明，保留混合图文顺序及文本资源，二进制不转成截断的 JSON/base64 文本。
 - `mica-ui`：Ink 终端 UI 组件和 UI 状态。
 - `mica-runtime`：运行时协议、事件、状态、输入、消息队列，以及 Codex 两套协议（`codexExecEvents.ts` 的 exec `ThreadEvent`、`codexProtocol.ts` 的 app-server v2 JSONL，含 `mica/notice/updated` 会话 notice 实时更新）。

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { buildPluginMcpServers, pluginMcpCandidates, setPluginMcpCatalog } from './plugin-mcp-config.js'
 import { listMcpCandidates } from './mcp-candidates-core.js'
-import { writeControlMcpConfig } from './control-mcp-config.js'
+import { writeSessionMcpConfig } from './session-mcp-config.js'
 
 const manifests = [
   { id: 'demo', name: 'Demo', description: '示例插件', mcp: true },
@@ -41,11 +41,11 @@ describe('plugin MCP session configuration', () => {
     })
   })
 
-  it('writes plugin servers even when the Web runtime has no native control sockets', () => {
+  it('writes plugin servers without requiring a native control capability', () => {
     const home = mkdtempSync(join(tmpdir(), 'mica-plugin-mcp-config-'))
     directories.push(home)
-    const path = writeControlMcpConfig({
-      homeDir: home, origin: 'http://127.0.0.1:9099', owner: 'session-1', kinds: [],
+    const path = writeSessionMcpConfig({
+      homeDir: home, owner: 'session-1',
       extraServers: buildPluginMcpServers({ origin: 'http://127.0.0.1:9099', manifests })
     })
     expect(JSON.parse(readFileSync(path, 'utf8')).mcpServers).toEqual({

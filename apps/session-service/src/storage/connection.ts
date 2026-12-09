@@ -11,10 +11,12 @@ import type { MachineRepository, SettingsRepository } from '../application/ports
 export interface SessionDatabase {
   readonly userId: string;
   readonly path: string;
+  readonly pageSize: number;
   readonly sessions: SessionRepository;
   readonly pluginData: PluginDataRepository;
   readonly settings: SettingsRepository;
   readonly machines: MachineRepository;
+  checkpointWal(mode?: 'PASSIVE' | 'TRUNCATE'): { busy: number; log: number; checkpointed: number };
   close(): void;
 }
 
@@ -40,13 +42,23 @@ export async function openUserDatabase(dataRoot: string, userId: string): Promis
         ' PRAGMA wal_autocheckpoint=2000; PRAGMA journal_size_limit=33554432;',
     );
     applyMigrations(sqlite);
+    const pageSize = sqlite.query<{ page_size: number }, []>('PRAGMA page_size').get()?.page_size ?? 4096;
     return {
       userId,
       path,
+      pageSize,
       sessions: new SqliteRepository(sqlite, userId),
       pluginData: new SqlitePluginDataRepository(sqlite, userId),
       settings: new SqliteSettingsRepository(sqlite, userId),
       machines: new SqliteMachineRepository(sqlite),
+      checkpointWal: (mode = 'PASSIVE') => {
+        const row = sqlite.query<{
+          busy: number;
+          log: number;
+          checkpointed: number;
+        }, []>(`PRAGMA wal_checkpoint(${mode})`).get();
+        return row ?? { busy: 0, log: 0, checkpointed: 0 };
+      },
       close: () => sqlite.close(),
     };
   } catch (error) {

@@ -84,7 +84,7 @@ mica-code 是一个由 Mica、CLI、桌面端与插件共同组成的 code agent
 
 ---
 
-## 文章列表（当前共 6 篇）
+## 文章列表（当前共 7 篇）
 
 - [工具设计的防御性编程：限制输入、执行与输出](./defensive-tool-design.md)
 - [后台命令执行：让长任务不阻塞 Agent](./background-shell-tasks.md)
@@ -92,6 +92,7 @@ mica-code 是一个由 Mica、CLI、桌面端与插件共同组成的 code agent
 - [Agent Skills：不是更长的 Prompt](./agent-skills.md)
 - [上下文压缩：不只是总结聊天记录](./context-compaction.md)
 - [Agent Runtime 协议：Mica 为什么选择 DevEco](./multica-runtime-protocol.md)
+- [云端会话并发压测：从“请求没报错”到真正能用的延迟](./cloud-session-concurrency-soak.md)
 
 ---
 

@@ -42,13 +42,13 @@ describe('BROWSER_ENDPOINTS', () => {
     expect(catalog.map((item) => item.path)).toEqual(BROWSER_ENDPOINTS.map((item) => item.path))
   })
 
-  it('distinguishes the MCP screenshot image default from the direct HTTP JSON default', () => {
+  it('distinguishes the browser_control screenshot image default from the direct HTTP JSON default', () => {
     const screenshot = BROWSER_ENDPOINTS.find((endpoint) => endpoint.id === 'screenshot')
     const raw = screenshot.params.find((param) => param.name === 'raw')
-    expect(raw.description).toContain('MCP 默认 true（推荐）')
+    expect(raw.description).toContain('browser_control 工具默认 true（推荐）')
     expect(raw.description).toContain('raw=false')
     expect(raw.description).toContain('直接 HTTP 调用默认 false')
-    expect(screenshot.returns).toContain('MCP 默认返回图片')
+    expect(screenshot.returns).toContain('browser_control 默认返回图片')
     expect(screenshot.returns).toContain('dataUrl')
   })
 })
@@ -68,10 +68,10 @@ describe('buildDocsMarkdown', () => {
     expect(markdown).toContain('只是隐藏')
   })
 
-  // 文档要「一次说清」：每个动作的必填参数、以及 control 工具里怎么传
-  it('names the required params of each action and the control call shape', () => {
+  // 文档要「一次说清」：每个动作的必填参数、以及 browser_control 工具里怎么传
+  it('names the required params of each action and the browser_control call shape', () => {
     expect(markdown).toContain('必填参数：id、expression')
-    expect(markdown).toContain('control({ action: "evaluate"')
+    expect(markdown).toContain('browser_control({ action: "evaluate"')
     expect(markdown).toContain('不带 `action` 调用')
   })
 })
@@ -104,8 +104,8 @@ describe('BROWSER_GUIDE', () => {
     expect(show.summary).toContain('明确要给用户演示')
   })
 
-  it('recommends model-visible MCP screenshots rather than base64 text', () => {
-    expect(BROWSER_GUIDE).toContain('MCP 调用默认 raw=true（推荐）')
+  it('recommends model-visible browser_control screenshots rather than base64 text', () => {
+    expect(BROWSER_GUIDE).toContain('browser_control 调用默认 raw=true（推荐）')
     expect(BROWSER_GUIDE).toContain('不要把 base64 当文本读')
     expect(BROWSER_GUIDE).toContain('raw=false')
     expect(BROWSER_GUIDE).toContain('直接 HTTP 调用仍默认返回 JSON')

@@ -1,6 +1,6 @@
 import { parsePluginManifest, type PluginManifest } from '@packages/mica-plugin/PluginManifest.js';
 import askManifest from '../../plugins/ask/plugin.json';
-import browserCookieSyncManifest from '../../plugins/browser-cookie-sync/plugin.json';
+import browserControlManifest from '../../plugins/browser-control/plugin.json';
 import commitManifest from '../../plugins/commit/plugin.json';
 import computerUseManifest from '../../plugins/computer-use/plugin.json';
 import connectionsManifest from '../../plugins/connections/plugin.json';
@@ -16,6 +16,7 @@ import sessionCompactManifest from '../../plugins/session-compact/plugin.json';
 import sessionRenameManifest from '../../plugins/session-rename/plugin.json';
 import sshManifest from '../../plugins/ssh/plugin.json';
 import subagentManifest from '../../plugins/subagent/plugin.json';
+import terminalControlManifest from '../../plugins/terminal-control/plugin.json';
 import todoManifest from '../../plugins/todo/plugin.json';
 import webSearchManifest from '../../plugins/web-search/plugin.json';
 
@@ -32,7 +33,8 @@ export const officialPluginManifests: PluginManifest[] = [
   readManifest(sessionCompactManifest),
   readManifest(scheduledTasksManifest),
   readManifest(askManifest),
-  readManifest(browserCookieSyncManifest),
+  readManifest(browserControlManifest),
+  readManifest(terminalControlManifest),
   readManifest(micaServerManifest),
   readManifest(commitManifest),
   readManifest(webSearchManifest),

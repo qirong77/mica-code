@@ -3,7 +3,13 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const root = join(dirname(fileURLToPath(import.meta.url)), '..', 'plugins', 'browser-cookie-sync')
+const root = join(
+  dirname(fileURLToPath(import.meta.url)),
+  '..',
+  'plugins',
+  'browser-control',
+  'cookie-sync'
+)
 const dir = join(root, 'extension')
 const text = ['manifest.json', 'service-worker.js', 'options.html', 'options.js', 'popup.html', 'popup.js', 'README.md']
 const binary = ['icons/icon16.png', 'icons/icon32.png', 'icons/icon48.png', 'icons/icon128.png']

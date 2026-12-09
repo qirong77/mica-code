@@ -21,10 +21,41 @@ const database = await openUserDatabase(root, userId)
 const files = new AccountObjects(database.sessions, new ObjectStore(root, userId))
 const repository = new StorageRepositoryAdapter(database.sessions, files)
 let closing = false
+let walMaintenance: ReturnType<typeof setInterval> | undefined
+const walSoftLimitPages = Math.max(1, Math.floor(32 * 1024 * 1024 / database.pageSize))
+
+// WAL auto-checkpoint can repeatedly observe a concurrent reader and defer
+// forever under a read-heavy workload. Retry passive checkpointing while the
+// writer is otherwise idle; readers are never blocked and a successful pass
+// lets journal_size_limit reclaim already-consumed WAL frames.
+walMaintenance = setInterval(() => {
+  if (closing) return
+  try {
+    const passive = database.checkpointWal()
+    if (passive.log >= walSoftLimitPages) {
+      const started = performance.now()
+      const forced = database.checkpointWal('TRUNCATE')
+      const elapsed = performance.now() - started
+      if (forced.busy) {
+        console.error(
+          `session-service: WAL truncate remained busy at ${forced.log} pages after ${elapsed.toFixed(0)}ms`,
+        )
+      } else if (elapsed >= 200) {
+        console.error(`session-service: WAL truncate took ${elapsed.toFixed(0)}ms`)
+      }
+    }
+  } catch (error) {
+    console.error(
+      `session-service: WAL maintenance failed: ${error instanceof Error ? error.message : String(error)}`,
+    )
+  }
+}, 500)
+walMaintenance.unref()
 
 function shutdown(): void {
   if (closing) return
   closing = true
+  if (walMaintenance) clearInterval(walMaintenance)
   try {
     database.close()
   } finally {
@@ -141,6 +172,7 @@ lines.on('line', (line) => {
         if (elapsed >= 200) console.error(`[write] ${request.method} ${elapsed.toFixed(0)}ms`)
         if (request.method === 'close') {
           closing = true
+          if (walMaintenance) clearInterval(walMaintenance)
           setTimeout(() => process.exit(0), 0)
         }
       } catch (error) {

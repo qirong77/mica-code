@@ -171,6 +171,15 @@ function sessionRoute(path: string, prefix: string): { id: string; action?: stri
   }
 }
 
+function etagMatches(value: string | string[] | undefined, etag: string): boolean {
+  if (value === undefined) return false
+  const header = Array.isArray(value) ? value.join(',') : value
+  return header.split(',').some((candidate) => {
+    const token = candidate.trim()
+    return token === '*' || token === etag || token === `W/${etag}`
+  })
+}
+
 function objectHashFrom(path: string): string | undefined {
   const prefix = '/v1/objects/';
   if (!path.startsWith(prefix)) return undefined;
@@ -217,7 +226,7 @@ export function createSessionServer(
     const send = async (status: number, data: Uint8Array, contentType: string) => {
       const encoded = wire ? await encodeMicaWire(data, gzip) : { body: data, gzip: false };
       response.statusCode = status;
-      response.setHeader('cache-control', 'no-store');
+      if (!response.hasHeader('cache-control')) response.setHeader('cache-control', 'no-store');
       response.setHeader('vary', 'X-Mica-Wire, Accept-Encoding');
       response.setHeader('content-type', contentType);
       if (wire) response.setHeader(MICA_WIRE_HEADER, MICA_WIRE_VERSION);
@@ -346,12 +355,32 @@ export function createSessionServer(
         if (method === 'GET' && action === 'meta') {
           await sendJson(200, {
             ok: true,
-            data: await service.sessionMeta(sessionId, query(request).get('timings') === '1'),
+            data: await service.sessionMeta(
+              sessionId,
+              query(request).get('timings') === '1',
+              query(request).get('prompt') === '1',
+            ),
           });
           return;
         }
         if (method === 'GET' && action === 'history') {
-          await sendJson(200, { ok: true, data: await service.sessionHistory(sessionId) });
+          const meta = await service.sessionMeta(sessionId);
+          const revision = Number.isSafeInteger(meta.revision) && Number(meta.revision) >= 0
+            ? Number(meta.revision)
+            : 0;
+          const updatedAt = meta.updatedAt ?? meta.createdAt ?? 0;
+          const etag = `"history-${sessionId}-${revision}-${updatedAt}"`;
+          response.setHeader('etag', etag);
+          response.setHeader('cache-control', 'private, no-cache');
+          if (etagMatches(request.headers['if-none-match'], etag)) {
+            response.statusCode = 304;
+            response.removeHeader('content-type');
+            response.removeHeader('content-length');
+            response.end();
+            return;
+          }
+          const history = await service.sessionHistory(sessionId, revision);
+          await sendJson(200, { ok: true, data: history });
           return;
         }
         if (method === 'GET' && action === undefined) {

@@ -20,7 +20,12 @@ afterEach(() => {
 });
 
 it('rereads this session after a checkpoint arriving during an in-flight read', async () => {
-  const target = Object.assign(new EventTarget(), { setInterval: vi.fn(), clearInterval: vi.fn() });
+  const target = Object.assign(new EventTarget(), {
+    setInterval: vi.fn(),
+    clearInterval: vi.fn(),
+    setTimeout: vi.fn(),
+    clearTimeout: vi.fn(),
+  });
   vi.stubGlobal('window', target);
   const dispatch = (sessionId: string) =>
     target.dispatchEvent(new CustomEvent(SESSION_CONTEXT_UPDATED_EVENT, { detail: { sessionId } }));

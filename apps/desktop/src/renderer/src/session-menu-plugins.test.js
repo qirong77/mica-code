@@ -274,3 +274,12 @@ test('history replacement keeps queued prompts and pending menu progress, not ol
     queued, pending
   ])
 })
+
+test('a persisted notice with the same text supersedes the local progress row', () => {
+  const pending = { id: 'progress', kind: 'notice', text: '快速压缩完成：180K → 约 60K' }
+  const other = { id: 'other', kind: 'notice', text: '正在压缩…' }
+  const persisted = [{ kind: 'notice', text: '快速压缩完成：180K → 约 60K' }]
+  expect(
+    retainPendingMenuNotices([pending, other], new Set(['progress', 'other']), persisted)
+  ).toEqual([other])
+})

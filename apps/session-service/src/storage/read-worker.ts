@@ -83,7 +83,7 @@ async function read(
     case 'accountStats':
       return repo.accountStats(args[0] as Parameters<SqliteRepository['accountStats']>[0])
     case 'getSessionMeta':
-      return repo.getSessionMeta(String(args[0]), args[1] === true)
+      return repo.getSessionMeta(String(args[0]), args[1] === true, args[2] === true)
     case 'getSessionContents':
       return repo.getSessionContents(String(args[0]))
     case 'getSessionHistoryContents':

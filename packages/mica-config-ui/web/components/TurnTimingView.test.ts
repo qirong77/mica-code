@@ -83,4 +83,19 @@ describe('TurnTimingView sorting', () => {
     expect(html).toContain('还没有耗时记录');
     expect(html).not.toContain('执行过程排序');
   });
+
+  it('bounds the initial timeline DOM for very long turns', () => {
+    const state = fixture();
+    state.segments = Array.from({ length: 200 }, (_, index) => ({
+      kind: 'wait' as const,
+      start: 1000 + index * 10,
+      end: 1009 + index * 10,
+    }));
+    state.endedAt = 3000;
+    const html = renderToStaticMarkup(
+      createElement(TurnTimingView, { rounds: [{ id: '1000', state }] }),
+    );
+    expect((html.match(/class="timing-item /g) ?? [])).toHaveLength(120);
+    expect(html).toContain('显示更多（已显示 120 / 200）');
+  });
 });

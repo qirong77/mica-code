@@ -22,7 +22,7 @@ import {
   updateCapabilityDefaults,
 } from './config.js';
 import { runtimeEnv } from './runtimeEnv.js';
-import { configDocument, configRevision, flushConfigWrites, isConfigLoaded, loadConfig, reloadConfig, saveConfigDocument } from './configStore.js';
+import { configDocument, configRevision, flushConfigWrites, isConfigLoaded, loadConfig, readDefaultRole, reloadConfig, saveConfigDocument, saveDefaultRole } from './configStore.js';
 import {
   MICA_STORAGE_PATH,
   appendInputHistory,
@@ -38,6 +38,8 @@ export const micaConfig = {
   isLoaded: isConfigLoaded,
   revision: configRevision,
   document: configDocument,
+  readDefaultRole,
+  saveDefaultRole,
   saveDocument: saveConfigDocument,
   flushWrites: flushConfigWrites,
   providerProtocols: PROVIDER_PROTOCOLS,

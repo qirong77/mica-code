@@ -12,7 +12,7 @@ type Harness = {
   prepare: (patch?: Partial<PluginTurnPrepareEvent>) => Promise<void>;
   runMenu: (action: string) => Promise<unknown>;
   calls: PluginIdleCompactOptions[];
-  notices: string[];
+  notices: { text: string; options: unknown }[];
   llmRequests: unknown[];
   setUsage: (tokens: number | null) => void;
 };
@@ -35,12 +35,14 @@ function createHarness(
   let prepareHook: ((event: PluginTurnPrepareEvent) => Promise<void>) | undefined;
   let menu: PluginSessionMenuHandler | undefined;
   const calls: PluginIdleCompactOptions[] = [];
-  const notices: string[] = [];
+  const notices: { text: string; options: unknown }[] = [];
   const llmRequests: unknown[] = [];
   const values = { autoCompact: 'true', thresholdTokens: '128000', ...options.settings };
 
   const compact = async (input: PluginIdleCompactOptions = {}): Promise<PluginIdleCompactOutcome> => {
     calls.push(input);
+    // 宿主在压缩落盘前调用它：插件写会话状态与提示的那一格。
+    if (applied.status === 'applied') input.afterApply?.(applied);
     return applied;
   };
 
@@ -48,7 +50,9 @@ function createHarness(
     pluginId: 'session-compact',
     health: { report: () => undefined },
     logger: { info: () => undefined, warn: () => undefined, error: () => undefined },
-    ui: { notice: (text: string) => notices.push(text) },
+    ui: {
+      notice: (text: string, noticeOptions?: unknown) => notices.push({ text, options: noticeOptions }),
+    },
     hooks: {
       on: (_name: string, hook: (event: PluginTurnPrepareEvent) => Promise<void>) => {
         prepareHook = hook;
@@ -132,15 +136,28 @@ describe('session-compact 自动压缩', () => {
   it('手动快速压缩只清工具结果', async () => {
     const harness = createHarness({ usage: null });
     await harness.runMenu('compact');
-    expect(harness.calls).toEqual([{ mode: 'quick', clearToolResultsOnly: true }]);
+    expect(harness.calls).toEqual([expect.objectContaining({ mode: 'quick', clearToolResultsOnly: true })]);
   });
 
   it('快速强力压缩只聚合本地工具结构，不调用模型', async () => {
     const harness = createHarness({ usage: null });
     await harness.runMenu('compact-strong');
 
-    expect(harness.calls).toEqual([{ mode: 'quick' }]);
+    expect(harness.calls).toEqual([expect.objectContaining({ mode: 'quick' })]);
     expect(harness.llmRequests).toEqual([]);
+  });
+
+  it('手动压缩把结果落成会话里的一条提示，回包与它同一句话', async () => {
+    const harness = createHarness({ usage: null });
+    const result = await harness.runMenu('compact');
+
+    expect(harness.notices).toEqual([
+      {
+        text: '快速压缩完成：180K → 约 60K（清掉 120K）',
+        options: { variant: 'compact', status: 'success', command: 'session-compact' },
+      },
+    ]);
+    expect(result).toMatchObject({ outcome: 'success', message: '快速压缩完成：180K → 约 60K（清掉 120K）' });
   });
 
   it('模型压缩是唯一会请求 LLM 的手动压缩', async () => {
@@ -175,8 +192,8 @@ describe('session-compact 自动压缩', () => {
     await harness.runMenu('compact');
     await harness.runMenu('compact-strong');
     expect(harness.calls).toEqual([
-      { mode: 'quick', clearToolResultsOnly: true },
-      { mode: 'quick' },
+      expect.objectContaining({ mode: 'quick', clearToolResultsOnly: true }),
+      expect.objectContaining({ mode: 'quick' }),
     ]);
   });
 });

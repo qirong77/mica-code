@@ -74,9 +74,7 @@ import {
   createTerminalControlProxy,
   isTerminalControlPath
 } from '../host/terminal-control-proxy.js'
-import { CONTROL_MCP_PREFIX, createControlMcpHandler } from '../host/control-mcp.js'
-import { requestJson } from '../host/control-client.js'
-import { CONTROL_ORIGIN_ENV } from '../host/control-mcp-config.js'
+import { DESKTOP_ORIGIN_ENV } from '../host/session-mcp-config.js'
 import { createPluginMcpRuntime } from '../host/plugin-mcp-runtime.js'
 import { createPluginMcpHandler } from '../host/plugin-mcp.js'
 import { withPluginLauncherRequest } from '../host/plugin-launcher-runtime.js'
@@ -736,13 +734,6 @@ export async function startDesktopServer(options = {}) {
   const terminalProxy = createTerminalControlProxy({
     socketPath: process.env[TERMINAL_SOCKET_ENV]
   })
-  // agent 面向的入口是 MCP：两个能力各暴露一个 `/mcp/<kind>` 端点，只挂一个 tool，
-  // 文档按需返回（见 host/control-mcp.js）。纯 Web 宿主没有主进程服务，这里就是空的。
-  const controlMcp = createControlMcpEndpoints({
-    browserSocket: process.env[BROWSER_SOCKET_ENV],
-    terminalSocket: process.env[TERMINAL_SOCKET_ENV]
-  })
-
   // 插件独立后端与 launcher 一样由应用托管，不借用任何会话 app-server。
   const pluginMcpLoaders = new Map()
   for (const [file, load] of Object.entries(import.meta.glob('../../../../plugins/*/mcp.ts'))) {
@@ -888,7 +879,6 @@ export async function startDesktopServer(options = {}) {
       sharing,
       browserProxy,
       terminalProxy,
-      controlMcp,
       pluginMcpRoute,
       pluginWebRoute,
       pluginApiRoute,
@@ -913,16 +903,16 @@ export async function startDesktopServer(options = {}) {
   // 口令卡片要回答「别人从哪个地址进来」，端口可能已从默认值回退，所以只能等到这里才告知
   setRemoteAccessPort(port)
 
-  // 会话进程按这个地址拼 MCP 端点（`${origin}/mcp/browser`）；端口可能从默认值回退，
-  // 所以只能等到这里才写。
-  process.env[CONTROL_ORIGIN_ENV] = `http://127.0.0.1:${port}`
+  // 会话进程按这个地址拼插件 MCP 端点（`${origin}/plugin/<id>/mcp`）；端口可能从默认值
+  // 回退，所以只能等到这里才写。
+  process.env[DESKTOP_ORIGIN_ENV] = `http://127.0.0.1:${port}`
 
   // HTTP 代理地址：**运行时自己的端口** + /remote/control（端口可能已从默认值回退，
-  // 所以必须等到这里才定）。页面与排查用的 curl 仍走这条路径；agent 走上面的 MCP 端点。
+  // 所以必须等到这里才定）。页面、插件工具与排查用的 curl 都走这条路径。
   if (process.env[BROWSER_SOCKET_ENV]) {
     process.env[BROWSER_URL_ENV] = `http://127.0.0.1:${port}${BROWSER_CONTROL_PREFIX}`
   }
-  // 挂上浏览器服务：取一次窗口列表 + 文档（设置页要用），再订阅它的 SSE。
+  // 挂上浏览器服务：取一次窗口列表，再订阅它的 SSE。
   // 纯浏览器宿主（`npm run start:web`）没有 socket，什么都不做。
   void startBrowserControl()
 
@@ -981,47 +971,6 @@ export async function startDesktopServer(options = {}) {
 }
 
 /**
- * 两个受控能力的 MCP 端点（`/mcp/browser`、`/mcp/terminal`）。
- *
- * 主进程没给 socket 就不创建：纯浏览器宿主（`npm run start:web`）里没有窗口与终端服务，
- * 与其挂一个只会超时的假入口，不如让它 404 —— agent 的 mcp-config 本来也不会指向它。
- */
-function createControlMcpEndpoints({ browserSocket, terminalSocket }) {
-  const endpoints = {}
-  if (browserSocket) {
-    endpoints.browser = createControlMcpHandler({
-      kind: 'mica-browser',
-      title: '受控浏览器',
-      usage:
-        '这是 Mica 会话执行浏览器任务的首选工具。驱动 Mica 桌面端内置的真实浏览器窗口：新开窗口与标签页、导航、读页面内容、点击、输入、按键、滚动、截图、读 cookie 与控制台/网络记录。凡是要操作网页、登录态或页面 DOM 的任务，优先使用本工具，不要改用 Chrome/Playwright/其他浏览器 MCP；只有用户明确要求操作外部 Chrome，或本工具不可用时才改用别的浏览器工具。窗口默认隐藏，操作不会打断用户。',
-      socketPath: browserSocket,
-      label: '受控浏览器服务',
-      loadCatalog: () =>
-        requestJson(browserSocket, '/browser/docs', {
-          timeoutMs: 4000,
-          label: '受控浏览器服务'
-        })
-    })
-  }
-  if (terminalSocket) {
-    endpoints.terminal = createControlMcpHandler({
-      kind: 'mica-terminal',
-      title: '终端控制',
-      usage:
-        '操作 Mica 桌面端内置的真实终端（node-pty）：新开会话、写输入、发按键、改尺寸、按条件等待输出、读当前屏幕、显示/隐藏/关闭窗口。',
-      socketPath: terminalSocket,
-      label: '终端控制服务',
-      loadCatalog: () =>
-        requestJson(terminalSocket, '/docs', {
-          timeoutMs: 4000,
-          label: '终端控制服务'
-        })
-    })
-  }
-  return endpoints
-}
-
-/**
  * 一个端口上的请求处理：先按路径分派服务（/api/*、/remote/control/*、/share、页面产物），
  * 再交给静态服务。`/share` 与 `/mica-web` 都是页面产物的别名，页面自己按 location.pathname
  * 判断「是不是分享视图」——判断只有一份，在 @packages/mica-web-shared 的 app-paths 里。
@@ -1031,7 +980,6 @@ function createRequestHandler({
   sharing = true,
   browserProxy = null,
   terminalProxy = null,
-  controlMcp = {},
   pluginMcpRoute = null,
   pluginApiRoute = null,
   pluginWebRoute = null,
@@ -1093,24 +1041,6 @@ function createRequestHandler({
         // Consume all /plugins paths, including unknown ones, before static SPA fallback.
         if (pluginWebRoute && (await pluginWebRoute(req, res, pathname))) return
         if (remoteRuntimeRoute && (await remoteRuntimeRoute(req, res, pathname, url))) return
-
-        // 受控能力的 MCP 端点（/mcp/browser、/mcp/terminal）：agent 的唯一入口。
-        // 和 /api 同一套来源校验；MCP 用 POST/GET/DELETE，不能落到下面「只允许 GET」的兜底上。
-        if (url.pathname.startsWith(`${CONTROL_MCP_PREFIX}/`)) {
-          const origin = verifyRequestOrigin(req)
-          if (!origin.ok) return sendJson(res, origin.status, { ok: false, error: origin.error })
-          const kind = url.pathname.slice(CONTROL_MCP_PREFIX.length + 1)
-          // 只认自己挂上去的端点：`controlMcp` 是普通对象，`/mcp/toString` 会摸到原型链上的
-          // 方法，把它当处理器调用既不回包也不报错，请求就挂在那里。
-          const handler = Object.hasOwn(controlMcp, kind) ? controlMcp[kind] : null
-          if (!handler) {
-            return sendJson(res, 404, {
-              ok: false,
-              error: `没有这个 MCP 端点：${url.pathname}（只有桌面应用里才有）`
-            })
-          }
-          return await handler(req, res)
-        }
 
         // 受控浏览器：窗口服务住在 Electron 主进程里（只有它开得了窗口），只监听 Unix
         // socket，这里原样转发，agent 于是只用到运行时这一个端口。校验与 /api 同款

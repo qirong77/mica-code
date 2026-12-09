@@ -224,9 +224,15 @@ export class CloudSessionClient {
   }
   async meta(
     id: string,
-    { includeTurnTimings = false }: { includeTurnTimings?: boolean } = {},
+    {
+      includeTurnTimings = false,
+      includeSystemPrompt = false,
+    }: { includeTurnTimings?: boolean; includeSystemPrompt?: boolean } = {},
   ): Promise<Record<string, unknown> & { revision: number }> {
-    const query = includeTurnTimings ? '?timings=1' : '';
+    const params = new URLSearchParams();
+    if (includeTurnTimings) params.set('timings', '1');
+    if (includeSystemPrompt) params.set('prompt', '1');
+    const query = params.size ? `?${params}` : '';
     const value = await this.request<Record<string, unknown>>(`${this.session(id)}/meta${query}`);
     if (value?.id !== id) throw new Error('Invalid cloud session metadata');
     return { ...value, revision: checkedRevision(value.revision) };

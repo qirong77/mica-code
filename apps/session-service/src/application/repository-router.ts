@@ -7,6 +7,24 @@ import {
 import type { SessionReadRepository } from './read-repository.js'
 import type { SessionWriteWorker } from '../storage/write-worker-pool.js'
 
+type HistoryValue = Awaited<ReturnType<NonNullable<SessionRepository['sessionHistory']>>>
+const HISTORY_CACHE_ENTRIES = 4
+const HISTORY_CACHE_BYTES = 64 * 1024 * 1024
+
+function estimatedBytes(value: unknown, limit = HISTORY_CACHE_BYTES): number {
+  let total = 0
+  const pending: unknown[] = [value]
+  while (pending.length > 0) {
+    const current = pending.pop()
+    if (typeof current === 'string') total += current.length * 2
+    else if (Array.isArray(current)) pending.push(...current)
+    else if (current && typeof current === 'object')
+      pending.push(...Object.values(current as Record<string, unknown>))
+    if (total > limit) return total
+  }
+  return total
+}
+
 /**
  * Main-process repository facade. Reads use the read-worker pool; every write
  * goes to the single writer process, so the HTTP event loop never opens a
@@ -20,7 +38,16 @@ export class SessionRepositoryRouter implements SessionRepository {
     Promise<Awaited<ReturnType<SessionRepository['listSessions']>>>
   >()
   private readonly searchInflight = new Map<string, Promise<unknown>>()
+  private readonly historyCache = new Map<
+    string,
+    { revision: number; bytes: number; value: HistoryValue }
+  >()
+  private readonly historyInflight = new Map<
+    string,
+    Promise<HistoryValue>
+  >()
   private readGeneration = 0
+  private historyCacheBytes = 0
 
   constructor(
     private readonly reads: SessionReadRepository,
@@ -96,20 +123,55 @@ export class SessionRepositoryRouter implements SessionRepository {
     return request
   }
 
-  async sessionMeta(id: string, includeTurnTimings = false) {
-    return this.reads.getSessionMeta(id, includeTurnTimings)
+  async sessionMeta(id: string, includeTurnTimings = false, includeSystemPrompt = false) {
+    return this.reads.getSessionMeta(id, includeTurnTimings, includeSystemPrompt)
   }
 
-  async sessionHistory(id: string) {
-    const contents = await this.reads.getSessionHistoryContents(id)
-    const record = projectSessionSummary(contents.session)
-    return {
-      ...record,
-      session: record,
-      metadata: projectHistoryMetadata(contents.session.metadata),
-      messages: contents.messages,
-      plugins: contents.plugins,
+  async sessionHistory(id: string, revisionHint?: number) {
+    const revision = Number.isSafeInteger(revisionHint) && revisionHint! >= 0
+      ? revisionHint!
+      : Number((await this.reads.getSessionMeta(id)).revision)
+    const cached = this.historyCache.get(id)
+    if (cached?.revision === revision) {
+      this.historyCache.delete(id)
+      this.historyCache.set(id, cached)
+      return cached.value
     }
+    const existing = this.historyInflight.get(id)
+    if (existing) return existing
+    const request = this.reads.getSessionHistoryContents(id).then((contents) => {
+      const record = projectSessionSummary(contents.session)
+      const value = {
+        ...record,
+        session: record,
+        metadata: projectHistoryMetadata(contents.session.metadata),
+        messages: contents.messages,
+        plugins: contents.plugins,
+      }
+      const bytes = Math.max(1, estimatedBytes(value))
+      if (bytes <= HISTORY_CACHE_BYTES) {
+        const previous = this.historyCache.get(id)
+        if (previous) this.historyCacheBytes -= previous.bytes
+        this.historyCache.delete(id)
+        this.historyCache.set(id, { revision, bytes, value })
+        this.historyCacheBytes += bytes
+        while (
+          this.historyCache.size > HISTORY_CACHE_ENTRIES ||
+          this.historyCacheBytes > HISTORY_CACHE_BYTES
+        ) {
+          const oldest = this.historyCache.keys().next().value
+          if (oldest === undefined) break
+          const removed = this.historyCache.get(oldest)
+          this.historyCache.delete(oldest)
+          if (removed) this.historyCacheBytes -= removed.bytes
+        }
+      }
+      return value
+    }).finally(() => {
+      if (this.historyInflight.get(id) === request) this.historyInflight.delete(id)
+    })
+    this.historyInflight.set(id, request)
+    return request
   }
 
   async getSession(id: string) {

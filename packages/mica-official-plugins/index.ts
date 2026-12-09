@@ -1,6 +1,6 @@
 import type { MicaPlugin } from '@packages/mica-plugin/index.js';
 import askSetup from '../../plugins/ask/index.js';
-import browserCookieSyncSetup from '../../plugins/browser-cookie-sync/index.js';
+import browserControlSetup from '../../plugins/browser-control/index.js';
 import commitSetup from '../../plugins/commit/index.js';
 import computerUseSetup from '../../plugins/computer-use/index.js';
 import connectionsSetup from '../../plugins/connections/index.js';
@@ -16,6 +16,7 @@ import sessionCompactSetup from '../../plugins/session-compact/index.js';
 import sessionRenameSetup from '../../plugins/session-rename/index.js';
 import sshSetup from '../../plugins/ssh/index.js';
 import subagentSetup from '../../plugins/subagent/index.js';
+import terminalControlSetup from '../../plugins/terminal-control/index.js';
 import todoSetup from '../../plugins/todo/index.js';
 import webSearchSetup from '../../plugins/web-search/index.js';
 import { officialPluginManifests } from './manifests.js';
@@ -32,7 +33,8 @@ const officialSetups: Record<string, MicaPlugin['setup']> = {
   'session-compact': sessionCompactSetup,
   'scheduled-tasks': scheduledTasksSetup,
   ask: askSetup,
-  'browser-cookie-sync': browserCookieSyncSetup,
+  'browser-control': browserControlSetup,
+  'terminal-control': terminalControlSetup,
   'mica-server': micaServerSetup,
   commit: commitSetup,
   'web-search': webSearchSetup,

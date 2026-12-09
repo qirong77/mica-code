@@ -8,7 +8,7 @@
 
 ## 安装
 
-1. 在 Mica 的 Settings → Plugins → Browser Cookie Sync 点击「安装 Chrome 扩展」，得到扩展目录与连接口令（扩展写到 `$MICA_HOME/plugin-data/browser-cookie-sync/extension-v2/`）。
+1. 在 Mica 的 Settings → Plugins → Browser Control 点击「安装 Chrome 扩展」，得到扩展目录与连接口令（扩展写到 `$MICA_HOME/plugin-data/browser-cookie-sync/extension-v2/`）。
 2. 在 Chrome 打开 `chrome://extensions`，打开开发者模式，点击「加载已解压的扩展程序」，选择上一步给出的绝对目录。
 3. 把扩展的「网站访问权限」设为「在所有网站上」，否则 Chrome 不给它读写 cookie。然后点扩展图标，在弹窗里粘贴口令并保存。弹窗显示连接状态、扩展版本与上次更新时间和「立即同步」「重新连接」两个按钮。
 4. 保持 Mica 桌面端运行。插件服务只监听本机 `127.0.0.1:19387`，不对外网提供服务。连接口令保存在 `$MICA_HOME/plugin-data/browser-cookie-sync/token`（0600），请不要发给网站或他人。

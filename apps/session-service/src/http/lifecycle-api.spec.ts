@@ -20,10 +20,68 @@ async function fixture() {
     const response = await fetch(base + path, { method, headers: { 'content-type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
     return { response, json: (await response.json()) as { data?: any; error?: any } };
   };
-  return { root, db, server, request };
+  return { root, db, server, request, base };
 }
 
 describe('session lifecycle and account usage API', () => {
+  it('serves system prompts only when the lightweight meta request asks for them', async () => {
+    const f = await fixture();
+    try {
+      await f.request('/v1/sessions', { id: 'prompt-session' });
+      const lease = (await f.request('/v1/sessions/prompt-session/lease', { ownerId: 'writer' })).json.data.id;
+      const checkpoint = await f.request('/v1/sessions/prompt-session/checkpoint?ack=revision', {
+        leaseId: lease,
+        expectedRevision: 0,
+        keepMessages: 0,
+        messages: [
+          {
+            role: 'system',
+            kind: 'system_prompt',
+            parts: [{ partType: 'text', inlinePayload: '<system>prompt body</system>' }],
+          },
+          { role: 'user', parts: [{ partType: 'text', inlinePayload: 'hello' }] },
+        ],
+        metadata: { model: 'm' },
+        usage: [],
+        plugins: {},
+      });
+      expect(checkpoint.response.status).toBe(200);
+      const regular = await f.request('/v1/sessions/prompt-session/meta');
+      expect(regular.json.data.systemPrompt).toBeUndefined();
+      const prompt = await f.request('/v1/sessions/prompt-session/meta?prompt=1');
+      expect(prompt.json.data.systemPrompt).toBe('<system>prompt body</system>');
+    } finally {
+      await new Promise<void>((resolve) => f.server.close(() => resolve()));
+      f.db.close();
+      await rm(f.root, { recursive: true, force: true });
+    }
+  });
+
+  it('revalidates unchanged history with an ETag without returning the body', async () => {
+    const f = await fixture();
+    try {
+      await f.request('/v1/sessions', { id: 'etag-session' });
+      const first = await fetch(`${f.base}/v1/sessions/etag-session/history`);
+      expect(first.status).toBe(200);
+      const etag = first.headers.get('etag');
+      expect(etag).toMatch(/^"history-etag-session-0-\d+"$/);
+      await first.arrayBuffer();
+      const unchanged = await fetch(`${f.base}/v1/sessions/etag-session/history`, {
+        headers: { 'if-none-match': etag! },
+      });
+      expect(unchanged.status).toBe(304);
+      expect(await unchanged.text()).toBe('');
+      const wildcard = await fetch(`${f.base}/v1/sessions/etag-session/history`, {
+        headers: { 'if-none-match': '*' },
+      });
+      expect(wildcard.status).toBe(304);
+    } finally {
+      await new Promise<void>((resolve) => f.server.close(() => resolve()));
+      f.db.close();
+      await rm(f.root, { recursive: true, force: true });
+    }
+  });
+
   it('forks live normalized content and plugin/object refs without usage', async () => {
     const f = await fixture();
     try {

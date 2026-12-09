@@ -16,10 +16,7 @@ type SidebarGroup = { key: string; label?: string; items: SidebarEntry[] };
 //
 // 带 `available` 的条目由宿主能力决定是否出现（Appearance 依赖宿主注册的主题能力）。
 //
-// Browser Control 与 Terminal Control **刻意不带这个门控**：它们是「Mica 里有一套能真正
-// 打开的浏览器 / 终端」这件事的唯一说明处，藏起来会让人以为 Mica 没有这个能力。服务没开
-// 时页面自己说清楚（见 pages/BrowserControlPage.tsx 与 browserControl.ts 的
-// unavailableBrowserControlDetails）。Performance 同理：入口始终在，拿不到数据由页面说明。
+// Performance 不带门控：入口始终在，拿不到数据由页面说明。
 const groups: SidebarGroup[] = [
   {
     key: 'general',
@@ -46,14 +43,6 @@ const groups: SidebarGroup[] = [
     items: [{ key: 'sessions', label: 'Sessions' }],
   },
   {
-    key: 'desktop',
-    label: 'Desktop',
-    items: [
-      { key: 'browserControl', label: 'Browser Control' },
-      { key: 'terminalControl', label: 'Terminal Control' },
-    ],
-  },
-  {
     key: 'diagnostics',
     label: 'Diagnostics',
     items: [{ key: 'performance', label: 'Performance' }],
@@ -72,10 +61,13 @@ type SidebarProps = {
   onClose?(): void;
   /** 「回到应用」的文案，默认「返回应用」。 */
   closeLabel?: string;
+  /** 桌面宿主提供的统计页入口；统计页属于宿主，不在配置页包内实现。 */
+  onOpenStats?(): void;
 };
 
-export function Sidebar({ section, onChange, onClose, closeLabel = '返回应用' }: SidebarProps) {
+export function Sidebar({ section, onChange, onClose, closeLabel = '返回应用', onOpenStats }: SidebarProps) {
   const BackIcon = appIcons.chevronLeft;
+  const StatsIcon = appIcons.stats;
   // 宿主拿不到数据的整组直接不渲染，不留一个只有标题的空组。
   const visibleGroups = groups
     .map((group) => ({ ...group, items: group.items.filter((item) => !item.available || item.available()) }))
@@ -94,6 +86,16 @@ export function Sidebar({ section, onChange, onClose, closeLabel = '返回应用
         <span className="brand-tag">设置</span>
       </div>
       <nav className="nav-menu">
+        {onOpenStats ? (
+          <div className="nav-group">
+            <button className="nav-item" type="button" onClick={onOpenStats}>
+              <span className="nav-icon">
+                <StatsIcon size={14} strokeWidth={2} />
+              </span>
+              <span className="nav-label">Stats</span>
+            </button>
+          </div>
+        ) : null}
         {visibleGroups.map((group) => (
           <div
             key={group.key}

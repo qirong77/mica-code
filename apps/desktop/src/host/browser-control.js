@@ -1,24 +1,21 @@
 import { ipcMain } from 'electron'
 import { openSocketRequest, readAllText } from './control-client.js'
 import {
-  BROWSER_MCP_KIND,
   BROWSER_OWNER_ENV,
   BROWSER_SOCKET_ENV,
   BROWSER_URL_ENV,
-  detailsFrom,
   emptyBrowserSnapshot,
   normalizeBrowserSummaries,
   parseSseData,
   sameBrowsers
 } from './browser-control-core.js'
-import { controlMcpUrl } from './control-mcp-config.js'
 
 /**
- * 受控浏览器在运行时的门面：页面（顶栏图标、设置页）与 agent 各自从这一层进出。
+ * 受控浏览器在运行时的门面：页面（顶栏图标）与插件工具各自从这一层进出。
  *
  * - **页面**通过 `browser-control:*` IPC 读列表、新建、显示/隐藏/关闭窗口；
- * - **agent** 不经过这里：它通过运行时同源端口上的 MCP 端点 `/mcp/browser` 使用这个能力
- *   （见 control-mcp.js），配置由 control-mcp-config.js 按会话生成。
+ * - **agent** 不经过这里：`browser-control` 插件注册的 `browser_control` 工具直接请求
+ *   运行时同源端口上的 `/remote/control/*`（地址与归属由本模块注入进程环境）。
  *
  * 浏览器窗口活在 Electron 主进程里，运行时是纯 Node，两边只能靠本机通道通信：主进程把
  * 服务监听在一个 **Unix socket** 上（不占端口），运行时既把它代理成自己端口上的
@@ -31,7 +28,7 @@ const CONTROL_LABEL = '受控浏览器服务'
 const RECONNECT_DELAY_MS = 2000
 
 let broadcaster = () => {}
-let state = { ...emptyBrowserSnapshot(), docs: null }
+let state = { ...emptyBrowserSnapshot() }
 let streamController = null
 let started = false
 
@@ -53,15 +50,6 @@ function hasService() {
   return Boolean(socketPath())
 }
 
-/** 运行时端口上的 MCP 端点：设置页展示它，agent 的 `--mcp-config` 也指向它。 */
-function mcpUrl() {
-  try {
-    return controlMcpUrl(new URL(serviceUrl()).origin, BROWSER_MCP_KIND)
-  } catch {
-    return ''
-  }
-}
-
 function publish(reason = 'change') {
   const snapshot = getBrowserControlSnapshot()
   broadcaster('browser:changed', { reason, ...snapshot })
@@ -72,7 +60,6 @@ export function getBrowserControlSnapshot() {
   return {
     available: hasService() && !state.error,
     serviceUrl: state.serviceUrl || null,
-    mcpUrl: mcpUrl() || null,
     browsers: state.browsers || [],
     error: state.error || null
   }
@@ -101,7 +88,7 @@ async function request(path, { method = 'GET', body } = {}) {
 /** 刷新窗口列表；失败只记录错误，不清空已知列表（服务重启时会自愈） */
 async function refresh(reason = 'refresh') {
   if (!hasService()) {
-    state = { ...emptyBrowserSnapshot(), docs: state.docs }
+    state = { ...emptyBrowserSnapshot() }
     return getBrowserControlSnapshot()
   }
   state.serviceUrl = serviceUrl() || null
@@ -117,22 +104,6 @@ async function refresh(reason = 'refresh') {
     publish('error')
   }
   return getBrowserControlSnapshot()
-}
-
-async function loadDocs() {
-  if (state.docs) return state.docs
-  try {
-    const payload = await request('/browser/docs')
-    state.docs = {
-      version: payload.version,
-      endpoints: payload.endpoints,
-      markdown: payload.markdown,
-      guide: payload.guide
-    }
-  } catch (error) {
-    state.error = error instanceof Error ? error.message : String(error)
-  }
-  return state.docs
 }
 
 /* ------------------------------------------------------------------ SSE 订阅 */
@@ -190,7 +161,7 @@ async function streamLoop(controller) {
 }
 
 /**
- * 由 server 在启动时调用一次：先取一次列表与文档，再挂上 SSE。
+ * 由 server 在启动时调用一次：先取一次列表，再挂上 SSE。
  * 没有服务地址（浏览器宿主、纯 `npm run start:web`）时什么都不做。
  */
 export async function startBrowserControl() {
@@ -199,7 +170,6 @@ export async function startBrowserControl() {
   state.serviceUrl = serviceUrl() || null
   if (!hasService()) return getBrowserControlSnapshot()
   await refresh('startup')
-  await loadDocs()
   streamController = new AbortController()
   void streamLoop(streamController)
   return getBrowserControlSnapshot()
@@ -253,14 +223,13 @@ export function registerBrowserControlIpc() {
     closeBrowserControlWindow(input)
   )
 
-  ipcMain.handle('browser-control:details', () => readBrowserControlDetails())
 }
 
 /**
- * 窗口的三个命令（显示 / 隐藏 / 销毁）：顶栏图标入口与设置页都走这里。
+ * 窗口的三个命令（显示 / 隐藏 / 销毁）：顶栏图标入口走这里。
  *
- * 没有服务时返回 `available: false` 的快照而不是抛错——设置页据此显示「不可用」，
- * 顶栏图标则根本不会出现，两边都不需要自己判空。
+ * 没有服务时返回 `available: false` 的快照而不是抛错——顶栏图标根本不会出现，
+ * 调用方不需要自己判空。
  */
 export async function closeBrowserControlWindow({ id } = {}) {
   if (!hasService()) return getBrowserControlSnapshot()
@@ -278,24 +247,6 @@ export async function hideBrowserControlWindow({ id } = {}) {
   if (!hasService()) return getBrowserControlSnapshot()
   await mutate(`/browser/browsers/${encodeURIComponent(id)}/hide`)
   return getBrowserControlSnapshot()
-}
-
-/** 设置页用：文档 + 当前窗口 + MCP 端点 + 最近一次错误 */
-export async function readBrowserControlDetails() {
-  const service = serviceUrl()
-  state.serviceUrl = service || null
-  if (!hasService()) {
-    return detailsFrom({ docs: null, browsers: [], serviceUrl: '', mcpUrl: '' })
-  }
-  await refresh('details')
-  const docs = await loadDocs()
-  return detailsFrom({
-    docs,
-    browsers: state.browsers,
-    serviceUrl: service,
-    mcpUrl: mcpUrl(),
-    error: state.error || null
-  })
 }
 
 /* --------------------------------------------------------- 供会话进程使用的环境 */

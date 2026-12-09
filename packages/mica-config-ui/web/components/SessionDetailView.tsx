@@ -1,5 +1,10 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { readSessionContent, readSessionDetails, writeSession } from '../api.js';
+import {
+  readSessionContent,
+  readSessionContextAnalysis,
+  readSessionDetails,
+  writeSession,
+} from '../api.js';
 import { SESSION_CONTEXT_UPDATED_EVENT } from '../contextView.js';
 import { useAutoSave } from '../useAutoSave.js';
 import { ConversationPane } from './ConversationPane.js';
@@ -56,6 +61,11 @@ export function SessionDetailView({
   const [rawLoaded, setRawLoaded] = useState(false);
   const [turnTimings, setTurnTimings] = useState(header?.turnTimings);
   const [timingsLoading, setTimingsLoading] = useState(false);
+  const timingsRequestRef = useRef<{
+    sessionId: string;
+    promise: Promise<ConfigWebSessionDetails>;
+  } | null>(null);
+  const contextPreloadedRef = useRef<string | null>(null);
 
   const lastUpdatedAtRef = useRef<string | null>(null);
   const headerRef = useRef<ConfigWebSessionDetails | null>(null);
@@ -75,15 +85,57 @@ export function SessionDetailView({
   }, [tab]);
   const running = header?.turnState === 'running';
 
+  function requestTurnTimings() {
+    if (timingsRequestRef.current?.sessionId === sessionId) {
+      return timingsRequestRef.current.promise;
+    }
+    const promise = readSessionDetails(sessionId, { includeTurnTimings: true }).finally(() => {
+      if (timingsRequestRef.current?.promise === promise) timingsRequestRef.current = null;
+    });
+    timingsRequestRef.current = { sessionId, promise };
+    return promise;
+  }
+
   useEffect(() => {
     if (header?.turnTimings) setTurnTimings(header.turnTimings);
   }, [header?.turnTimings]);
+
+  // The header is deliberately light. Warm the heavier observation views after
+  // first paint so clicking their tabs does not start a cold cloud round trip.
+  useEffect(() => {
+    if (turnTimings !== undefined) return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      setTimingsLoading(true);
+      void requestTurnTimings()
+        .then((next) => {
+          if (!cancelled) setTurnTimings(next.turnTimings ?? []);
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          if (!cancelled) setTimingsLoading(false);
+        });
+    }, 100);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [sessionId, turnTimings]);
+
+  useEffect(() => {
+    if (contextPreloadedRef.current === sessionId) return;
+    contextPreloadedRef.current = sessionId;
+    const timer = window.setTimeout(() => {
+      void readSessionContextAnalysis(sessionId).catch(() => undefined);
+    }, 100);
+    return () => window.clearTimeout(timer);
+  }, [sessionId]);
 
   useEffect(() => {
     if (tab !== 'timing' || turnTimings !== undefined || timingsLoading) return;
     let cancelled = false;
     setTimingsLoading(true);
-    void readSessionDetails(sessionId, { includeTurnTimings: true })
+    void requestTurnTimings()
       .then((next) => {
         if (!cancelled) setTurnTimings(next.turnTimings ?? []);
       })
@@ -181,7 +233,7 @@ export function SessionDetailView({
       // 正在编辑原始文件时不要用磁盘上的版本盖掉手上的改动。
       if (dirtyRef.current) return;
       void refresh(false);
-    }, 2000);
+    }, 5000);
     return () => {
       cancelled = true;
       window.removeEventListener(SESSION_CONTEXT_UPDATED_EVENT, onContextUpdate);

@@ -1,8 +1,5 @@
 import { describe, expect, it } from 'bun:test'
 import {
-  BROWSER_OWNER_ENV,
-  BROWSER_URL_ENV,
-  detailsFrom,
   emptyBrowserSnapshot,
   normalizeBrowserSummaries,
   parseSseData,
@@ -69,43 +66,11 @@ describe('normalizeBrowserSummaries', () => {
   })
 })
 
-describe('detailsFrom', () => {
-  it('assembles the settings page payload', () => {
-    const details = detailsFrom({
-      docs: { version: 3, endpoints: [{ id: 'health' }], markdown: 'md' },
-      browsers: [{ id: 'brw-1', owner: 'sess-1' }],
-      serviceUrl: 'http://127.0.0.1:18767',
-      mcpUrl: 'http://127.0.0.1:18767/mcp/browser'
-    })
-    expect(details).toMatchObject({
-      available: true,
-      serviceUrl: 'http://127.0.0.1:18767',
-      mcpUrl: 'http://127.0.0.1:18767/mcp/browser',
-      toolName: 'control',
-      version: 3,
-      error: null,
-      envVars: { url: BROWSER_URL_ENV, owner: BROWSER_OWNER_ENV }
-    })
-    expect(details.endpoints).toHaveLength(1)
-    expect(details.browsers[0].id).toBe('brw-1')
-  })
-
-  it('reports unavailable without a service url and tolerates missing docs', () => {
-    const details = detailsFrom({ docs: null, browsers: [], serviceUrl: '' })
-    expect(details.available).toBe(false)
-    expect(details.serviceUrl).toBeNull()
-    expect(details.version).toBe(0)
-    expect(details.endpoints).toEqual([])
-    expect(details.markdown).toBe('')
-  })
-})
-
 describe('emptyBrowserSnapshot / sameBrowsers / parseSseData', () => {
   it('starts from an empty, unavailable snapshot', () => {
     expect(emptyBrowserSnapshot()).toEqual({
       available: false,
       serviceUrl: null,
-      mcpUrl: null,
       browsers: [],
       error: null
     })

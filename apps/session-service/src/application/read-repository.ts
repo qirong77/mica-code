@@ -15,6 +15,7 @@ export interface SessionReadRepository {
   getSessionMeta(
     sessionId: string,
     includeTurnTimings?: boolean,
+    includeSystemPrompt?: boolean,
   ): Promise<ReturnType<Store['getSessionMeta']>>;
   getSessionContents(sessionId: string): Promise<ReturnType<Store['getSessionContents']>>;
   getSessionHistoryContents(sessionId: string): Promise<ReturnType<Store['getSessionHistoryContents']>>;
@@ -44,8 +45,8 @@ export function localSessionReads(repo: Store): SessionReadRepository {
     async accountStats(range) {
       return repo.accountStats(range);
     },
-    async getSessionMeta(sessionId) {
-      return repo.getSessionMeta(sessionId);
+    async getSessionMeta(sessionId, includeTurnTimings, includeSystemPrompt) {
+      return repo.getSessionMeta(sessionId, includeTurnTimings, includeSystemPrompt);
     },
     async getSessionContents(sessionId) {
       return repo.getSessionContents(sessionId);

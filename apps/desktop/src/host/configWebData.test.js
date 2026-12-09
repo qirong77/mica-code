@@ -32,7 +32,7 @@ test('extends the shared config action table and keeps native actions addressabl
     'writeRole',
     'readPluginsDetails',
     'readDesktopChecks',
-    'readBrowserControlDetails',
+    'readPerformanceDetails',
     'takeHeapSnapshot'
   ]) {
     expect(typeof configWebActions[action]).toBe('function')

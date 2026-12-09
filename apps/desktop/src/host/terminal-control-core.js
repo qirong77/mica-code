@@ -1,10 +1,11 @@
 /**
- * 终端控制在运行时的纯逻辑：环境变量约定、会话摘要归一化、设置页详情装配、SSE 解析。
+ * 终端控制在运行时的纯逻辑：环境变量约定、会话摘要归一化与 SSE 解析。
  *
  * 不 import electron、不发请求 —— 请求与 IPC 在 terminal-control.js，这里只放能直接测的部分。
  */
 
 import { TERMINAL_CONTROL_PREFIX } from '@packages/mica-web-shared/index.js'
+import { TERMINAL_OWNER_ENV, TERMINAL_URL_ENV } from '@packages/mica-control/env.js'
 
 /**
  * 地址、归属与 socket 三个变量名：一起写进设置页，别在两处各写一份。
@@ -13,8 +14,7 @@ import { TERMINAL_CONTROL_PREFIX } from '@packages/mica-web-shared/index.js'
  * Unix socket；运行时在**自己已有的端口**上把 `/remote/terminal/*` 代理过去，所以 agent
  * 只需要一个普通 HTTP 地址（`MICA_TERMINAL_URL`）。
  */
-export const TERMINAL_URL_ENV = 'MICA_TERMINAL_URL'
-export const TERMINAL_OWNER_ENV = 'MICA_TERMINAL_OWNER'
+export { TERMINAL_OWNER_ENV, TERMINAL_URL_ENV }
 export const TERMINAL_SOCKET_ENV = 'MICA_TERMINAL_SOCKET'
 /**
  * 运行时把主进程的终端服务挂在哪个路径下（`MICA_TERMINAL_URL` 的路径部分）。
@@ -22,11 +22,8 @@ export const TERMINAL_SOCKET_ENV = 'MICA_TERMINAL_SOCKET'
  */
 export { TERMINAL_CONTROL_PREFIX }
 
-/** 运行时暴露给 agent 的 MCP 端点（`/mcp/terminal`）。 */
-export const TERMINAL_MCP_KIND = 'terminal'
-
 export function emptyTerminalSnapshot(error = null) {
-  return { available: false, serviceUrl: null, mcpUrl: null, sessions: [], error }
+  return { available: false, serviceUrl: null, sessions: [], error }
 }
 
 /** 归一化服务端返回的终端列表：界面只用这些字段，缺的给默认值 */
@@ -54,21 +51,6 @@ export function normalizeTerminalSummaries(value) {
       }
     })
     .filter((item) => item && item.id)
-}
-
-export function terminalDetailsFrom({ docs, sessions, serviceUrl, mcpUrl = '', error = null }) {
-  return {
-    available: Boolean(serviceUrl),
-    serviceUrl: serviceUrl || null,
-    mcpUrl: mcpUrl || null,
-    toolName: 'control',
-    version: Number(docs?.version) || 0,
-    error,
-    sessions: normalizeTerminalSummaries(sessions),
-    endpoints: Array.isArray(docs?.endpoints) ? docs.endpoints : [],
-    markdown: typeof docs?.markdown === 'string' ? docs.markdown : '',
-    envVars: { url: TERMINAL_URL_ENV, owner: TERMINAL_OWNER_ENV }
-  }
 }
 
 /** 与受控浏览器同一帧格式：`{ channel, payload }` */

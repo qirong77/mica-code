@@ -4,8 +4,8 @@
  * 桌面运行时（chat.js）与同端口 HTTP 服务（server/index.js）都从这里读会话，不各自拼
  * 路径或解析 JSON。这里只读，不持有 run 状态；写入、fork 与租约判定留在调用方。
  */
-import { configDocument } from '@packages/mica-config/configStore.js'
-import { sessionServiceEnabled } from '@packages/mica-config/sessionServiceConfig.js'
+import { configDocument, readDefaultRole } from '@packages/mica-config/configStore.js'
+import { sessionServiceConnection, sessionServiceEnabled } from '@packages/mica-config/sessionServiceConfig.js'
 import { resolveDefaultChatMeta } from './chat-meta'
 import { resolveModelProtocol, resolveProviderProtocol } from './chat-protocol'
 import { projectSession, unavailableSession } from './session-projection.js'
@@ -24,8 +24,17 @@ export function cloudSessionsEnabled() {
 }
 
 export function cloudSessionClient() {
-  return createCloudSessionClient()
+  const connection = sessionServiceConnection()
+  const key = JSON.stringify([connection.url, connection.machineName, connection.token])
+  if (!cachedCloudClient || cachedCloudClientKey !== key) {
+    cachedCloudClient = createCloudSessionClient()
+    cachedCloudClientKey = key
+  }
+  return cachedCloudClient
 }
+
+let cachedCloudClient
+let cachedCloudClientKey
 
 function decodeCloudDetail(detail, getObject, options) {
   return decodeCloudSession(detail, getObject, options)
@@ -139,12 +148,12 @@ export function sessionExists(sessionId) {
 }
 
 export function readMicaConfig() {
-  // 配置是账号文档，不再是本机文件：宿主启动时已经 `loadConfig()`，这里读同一份内存快照。
+  // providers / defaultModel 来自账号文档；默认 Role 是机器本地偏好，不能随云端配置同步。
   const document = configDocument()
   return {
     providers: Array.isArray(document.providers) ? document.providers : [],
     defaultModel: document.defaultModel || null,
-    defaultRole: document.defaultRole || null
+    defaultRole: readDefaultRole()
   }
 }
 

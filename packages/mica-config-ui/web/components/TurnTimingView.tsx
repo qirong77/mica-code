@@ -8,7 +8,7 @@ import {
 import { formatElapsed } from '@packages/mica-web-shared/index.js';
 import { TIMING_SORT_OPTIONS } from '../labels.js';
 import { SelectMenu } from './SelectMenu.js';
-import { Segmented } from './Ui.js';
+import { Button, Segmented } from './Ui.js';
 
 /**
  * 一轮的时间去哪了。
@@ -50,6 +50,7 @@ const KIND_HINT: Record<TurnTimingKind, string> = {
 
 /** 工具排行只列前三，其余折成「另有 N 种」，完整清单在悬停提示里。 */
 const TOOL_BREAKDOWN_LIMIT = 3;
+const TIMING_RENDER_STEP = 120;
 
 type TimingSort = 'time' | 'duration';
 
@@ -214,6 +215,7 @@ export function TurnTimingView({
   const sorted = useMemo(() => [...rounds].sort((a, b) => a.state.startedAt - b.state.startedAt), [rounds]);
   const [selectedId, setSelectedId] = useState<string>('');
   const [sortOrder, setSortOrder] = useState<TimingSort>('time');
+  const [visibleCount, setVisibleCount] = useState(TIMING_RENDER_STEP);
   const newestId = sorted.length ? sorted[sorted.length - 1]!.id : '';
 
   // 默认停在最新一轮；选中的那一轮被裁掉（超过保留上限）时同样落回最新一轮，而不是空白。
@@ -234,6 +236,7 @@ export function TurnTimingView({
   if (!timing) return <div className="timing-empty">{emptyLabel}</div>;
   const options = roundOptions(sorted);
   const rows = sortTimingItems(timing, sortOrder);
+  const visibleRows = rows.slice(0, visibleCount);
   const byDuration = sortOrder === 'duration';
 
   return (
@@ -245,7 +248,10 @@ export function TurnTimingView({
             <SelectMenu
               value={selected.id}
               options={options}
-              onChange={setSelectedId}
+              onChange={(next) => {
+                setSelectedId(next);
+                setVisibleCount(TIMING_RENDER_STEP);
+              }}
               ariaLabel="选择要查看的轮次"
               menuMinWidth={260}
               size="compact"
@@ -273,7 +279,10 @@ export function TurnTimingView({
         <Segmented
           value={sortOrder}
           options={TIMING_SORT_OPTIONS}
-          onChange={(next) => setSortOrder(next === 'duration' ? 'duration' : 'time')}
+          onChange={(next) => {
+            setSortOrder(next === 'duration' ? 'duration' : 'time');
+            setVisibleCount(TIMING_RENDER_STEP);
+          }}
           ariaLabel="执行过程排序"
           size="compact"
         />
@@ -287,7 +296,7 @@ export function TurnTimingView({
         className={`timing-list${byDuration ? ' is-duration' : ''}`}
         aria-label={byDuration ? '按耗时从长到短的执行过程' : '按时间顺序的执行过程'}
       >
-        {rows.map(({ item, index }) => {
+        {visibleRows.map(({ item, index }) => {
           const badge = itemStatusLabel(item);
           const detail = itemLabel(item.kind, item);
           const slowest = index === timing.slowestIndex && timing.timeline.length > 1;
@@ -317,6 +326,14 @@ export function TurnTimingView({
           );
         })}
       </ol>
+      {visibleCount < rows.length ? (
+        <Button
+          fullWidth
+          onClick={() => setVisibleCount((count) => count + TIMING_RENDER_STEP)}
+        >
+          显示更多（已显示 {Math.min(visibleCount, rows.length)} / {rows.length}）
+        </Button>
+      ) : null}
       <div className="timing-note">
         区间首尾相接，三类合计就是整轮耗时。「等待模型」是请求发出到第一个 token 回来的那段时间，模型慢、
         网关慢、网络慢都在这一段里；调用方的排队与页面渲染不计入。

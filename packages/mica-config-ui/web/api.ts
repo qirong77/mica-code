@@ -1,7 +1,6 @@
 import type { PromptControls } from '@packages/mica-common/promptControls.js';
 import type {
   ConfigWebCapabilityDefaults,
-  ConfigWebBrowserControlDetails,
   ConfigWebContextAnalysis,
   ConfigWebConversationItem,
   ConfigWebConversationPage,
@@ -23,10 +22,7 @@ import type {
   ConfigWebSessionPrompt,
   ConfigWebSessionsDetails,
   ConfigWebSkillsDetails,
-  ConfigWebTerminalControlDetails,
 } from '../src/shared/types.js';
-import { unavailableBrowserControlDetails } from './browserControl.js';
-import { unavailableTerminalControlDetails } from './terminalControl.js';
 
 /**
  * 配置页用到的全部数据操作。
@@ -119,25 +115,6 @@ export type ConfigWebClient = {
    * 页面上留手动输入的路，而不是给一个点了没反应的按钮。
    */
   pickDirectory?(options?: ConfigWebPickDirectoryOptions): Promise<ConfigWebPickDirectory>;
-
-  /**
-   * 受控浏览器（Mica 里那套能真正打开的浏览器）只在桌面运行时里：窗口活在 Electron 主进程，
-   * 运行时通过本机 HTTP 服务读写。浏览器宿主（apps/config-web）拿不到这份数据，所以这些方法
-   * 是可选的，缺了就不显示这一节。
-   *
-   * 只有「读详情」一个方法：窗口的开 / 显示 / 隐藏 / 关闭是 agent 经接口与主区顶栏图标做的，
-   * 配置页不提供入口（见 `pages/BrowserControlPage.tsx`）。
-   */
-  readBrowserControlDetails?(): Promise<ConfigWebBrowserControlDetails>;
-
-  /**
-   * 终端控制（真实 PTY + 后台窗口）同样只在桌面运行时里：服务由 Electron 主进程提供，
-   * 运行时在已有端口上代理 `/remote/terminal/*`。浏览器宿主读不到这份数据，所以方法是
-   * 可选的 —— 缺了就由页面给出显式「未开启」，而不是把侧栏条目藏掉。
-   *
-   * 与受控浏览器一样只有「读详情」：会话由 agent 经接口创建，配置页不提供入口。
-   */
-  readTerminalControlDetails?(): Promise<ConfigWebTerminalControlDetails>;
 
   /**
    * 性能与诊断只活在桌面运行时里（数据是运行时写的本地 JSONL），浏览器宿主没有，
@@ -425,55 +402,6 @@ export async function openPathInEditor(path: string): Promise<ConfigWebPathActio
     return { ok: false, path, error: '当前宿主没有可以打开文件的编辑器' };
   }
   return current.openPathInEditor(path);
-}
-
-/**
- * 这个宿主能不能读到受控浏览器的数据（桌面运行时能，浏览器宿主不能）。
- *
- * 注意它**不再决定侧栏条目是否出现**：这一节的入口默认就在（见 layout/Sidebar.tsx），
- * 拿不到数据时由 `readBrowserControlDetails()` 交回显式「未开启」的详情，页面照常说明白。
- */
-export function supportsBrowserControl(): boolean {
-  return typeof client?.readBrowserControlDetails === 'function';
-}
-
-type BrowserControlClient = ConfigWebClient & Required<Pick<ConfigWebClient, 'readBrowserControlDetails'>>;
-
-/**
- * 读详情。宿主没有这个能力时**不抛错**，而是交回一份显式「未开启」的详情 —— 侧栏条目
- * 默认可见，页面必须能在没有服务的情况下正常渲染并提示未开启。
- */
-export function readBrowserControlDetails(): Promise<ConfigWebBrowserControlDetails> {
-  if (!supportsBrowserControl()) return Promise.resolve(unavailableBrowserControlDetails());
-  return requireBrowserControl().readBrowserControlDetails();
-}
-
-function requireBrowserControl(): BrowserControlClient {
-  const current = requireClient();
-  if (!supportsBrowserControl()) throw new Error('当前宿主不支持受控浏览器');
-  return current as BrowserControlClient;
-}
-
-/**
- * 这个宿主能不能读到终端控制的数据（桌面运行时能，浏览器宿主不能）。
- * 与 `supportsBrowserControl()` 同理：它不影响侧栏条目，只决定数据从哪来。
- */
-export function supportsTerminalControl(): boolean {
-  return typeof client?.readTerminalControlDetails === 'function';
-}
-
-type TerminalControlClient = ConfigWebClient & Required<Pick<ConfigWebClient, 'readTerminalControlDetails'>>;
-
-/** 读详情。宿主没有这个能力时交回一份显式「未开启」的详情，页面照常渲染。 */
-export function readTerminalControlDetails(): Promise<ConfigWebTerminalControlDetails> {
-  if (!supportsTerminalControl()) return Promise.resolve(unavailableTerminalControlDetails());
-  return requireTerminalControl().readTerminalControlDetails();
-}
-
-function requireTerminalControl(): TerminalControlClient {
-  const current = requireClient();
-  if (!supportsTerminalControl()) throw new Error('当前宿主不支持终端控制');
-  return current as TerminalControlClient;
 }
 
 /** 这个宿主能不能读到性能数据（桌面运行时能，浏览器宿主不能）。 */

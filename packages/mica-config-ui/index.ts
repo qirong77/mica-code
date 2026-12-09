@@ -25,12 +25,6 @@ export {
   getSkillsRootPath,
 } from './src/server/paths.js';
 export type {
-  ConfigWebBrowserControlBrowser,
-  ConfigWebBrowserControlDetails,
-  ConfigWebBrowserControlEndpoint,
-  ConfigWebBrowserControlEndpointParam,
-  ConfigWebBrowserControlWindowInput,
-  ConfigWebBrowserControlWindowTarget,
   ConfigWebContextAnalysis,
   ConfigWebContextEntry,
   ConfigWebContextTurn,

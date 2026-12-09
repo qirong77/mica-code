@@ -10,6 +10,8 @@ import {
 const READ_RETRY_DELAYS_MS = [200, 600]
 /** Idempotent writes (lease/release) get the same treatment as reads. */
 const WRITE_RETRY_DELAYS_MS = [250, 750, 2000]
+const HISTORY_CACHE_ENTRIES = 4
+const HISTORY_CACHE_BYTES = 64 * 1024 * 1024
 
 export class CloudSessionServiceError extends Error {
   constructor(message, status = 0, code = 'request_failed', details = undefined) {
@@ -35,6 +37,19 @@ function sessionPath(id) {
   return `v1/sessions/${encodeURIComponent(id)}`
 }
 
+function estimatedBytes(value, limit = HISTORY_CACHE_BYTES) {
+  let total = 0
+  const pending = [value]
+  while (pending.length > 0) {
+    const current = pending.pop()
+    if (typeof current === 'string') total += current.length * 2
+    else if (Array.isArray(current)) pending.push(...current)
+    else if (current && typeof current === 'object') pending.push(...Object.values(current))
+    if (total > limit) return total
+  }
+  return total
+}
+
 /** Host only. Do not send service credentials or raw provider errors to the renderer. */
 export function createCloudSessionClient({
   url,
@@ -47,8 +62,18 @@ export function createCloudSessionClient({
 } = {}) {
   const selected = sessionServiceConnection(url, token)
   const base = sessionServiceBaseUrl(selected)
+  const historyCache = new Map()
+  const historyInflight = new Map()
+  let historyCacheBytes = 0
 
-  async function requestOnce(path, { method = 'GET', body, bytes = false, signal } = {}) {
+  async function requestOnce(path, {
+    method = 'GET',
+    body,
+    bytes = false,
+    signal,
+    ifNoneMatch,
+    includeResponseMetadata = false
+  } = {}) {
     const timeout = AbortSignal.timeout(timeoutMs)
     const deadline = signal ? AbortSignal.any([signal, timeout]) : timeout
     await ensureSessionServiceRegistered(selected, fetchImpl)
@@ -58,11 +83,19 @@ export function createCloudSessionClient({
         headers: {
           accept: bytes ? '*/*' : 'application/json',
           ...sessionServiceAuthHeaders(selected),
+          ...(ifNoneMatch ? { 'if-none-match': ifNoneMatch } : {}),
           ...(body !== undefined ? { 'content-type': 'application/json' } : {})
         },
         ...(body !== undefined ? { body: JSON.stringify(body) } : {})
       })
       if (response.ok && bytes) return new Uint8Array(await readSessionServiceBytes(response))
+      if (response.status === 304 && ifNoneMatch) {
+        await response.body?.cancel()
+        return {
+          notModified: true,
+          etag: response.headers.get('etag') || ifNoneMatch
+        }
+      }
       const value = await readSessionServiceJson(response).catch((error) => {
         if (deadline.aborted) throw error
         return null
@@ -77,7 +110,10 @@ export function createCloudSessionClient({
       }
       if (value?.ok !== true || (!Object.hasOwn(value, 'data') && path !== 'health'))
         throw new CloudSessionServiceError('云会话服务返回无效响应', response.status, 'invalid_response')
-      return path === 'health' ? value : value.data
+      const data = path === 'health' ? value : value.data
+      return includeResponseMetadata
+        ? { data, etag: response.headers.get('etag') }
+        : data
     } catch (error) {
       if (error instanceof CloudSessionServiceError) throw error
       if (isCertificateVerificationError(error))
@@ -117,6 +153,51 @@ export function createCloudSessionClient({
 
   const detail = (id, options) => request(sessionPath(id), options)
   const meta = (id) => request(`${sessionPath(id)}/meta`)
+  function history(id) {
+    if (typeof id !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/.test(id))
+      throw new Error('无效的会话 ID')
+    const existing = historyInflight.get(id)
+    if (existing) return existing
+    const cached = historyCache.get(id)
+    const pending = request(`${sessionPath(id)}/history`, {
+      ifNoneMatch: cached?.etag,
+      includeResponseMetadata: true
+    }).then((result) => {
+      if (result?.notModified) {
+        if (!cached) throw new CloudSessionServiceError('云会话服务返回无效的未修改响应', 304, 'invalid_response')
+        historyCache.delete(id)
+        historyCache.set(id, cached)
+        return cached.value
+      }
+      if (!result || !Object.hasOwn(result, 'data'))
+        throw new CloudSessionServiceError('云会话服务返回无效历史', 0, 'invalid_response')
+      const etag = typeof result.etag === 'string' && result.etag ? result.etag : null
+      const previous = historyCache.get(id)
+      if (previous) {
+        historyCache.delete(id)
+        historyCacheBytes -= previous.bytes
+      }
+      if (etag) {
+        const bytes = Math.max(1, estimatedBytes(result.data))
+        if (bytes <= HISTORY_CACHE_BYTES) {
+          historyCache.set(id, { etag, bytes, value: result.data })
+          historyCacheBytes += bytes
+        }
+      }
+      while (historyCache.size > HISTORY_CACHE_ENTRIES || historyCacheBytes > HISTORY_CACHE_BYTES) {
+        const oldest = historyCache.keys().next().value
+        if (oldest === undefined) break
+        const removed = historyCache.get(oldest)
+        historyCache.delete(oldest)
+        if (removed) historyCacheBytes -= removed.bytes
+      }
+      return result.data
+    }).finally(() => {
+      if (historyInflight.get(id) === pending) historyInflight.delete(id)
+    })
+    historyInflight.set(id, pending)
+    return pending
+  }
   function checkedRevision(revision) {
     if (!Number.isSafeInteger(revision) || revision < 0)
       throw new CloudSessionServiceError('云会话服务返回无效版本', 0, 'invalid_response')
@@ -154,7 +235,7 @@ export function createCloudSessionClient({
     search: (q, limit) => request(`v1/sessions/search${query({ q, limit })}`),
     stats: ({ from, to } = {}) => request(`v1/stats${query({ from, to })}`),
     meta,
-    history: (id) => request(`${sessionPath(id)}/history`),
+    history,
     detail,
     usage: ({ cursor, limit, sessionId, standalone, source } = {}) =>
       request(`v1/usage${query({ cursor, limit, sessionId, standalone, source })}`),

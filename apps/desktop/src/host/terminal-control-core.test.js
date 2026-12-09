@@ -1,11 +1,9 @@
 import { describe, expect, it } from 'bun:test'
 import {
   TERMINAL_OWNER_ENV,
-  TERMINAL_URL_ENV,
   normalizeTerminalSummaries,
   parseTerminalSseData,
   sameTerminalSessions,
-  terminalDetailsFrom,
   terminalOwnerEnv
 } from './terminal-control-core.js'
 
@@ -66,28 +64,5 @@ describe('sse and owner', () => {
   it('compares session snapshots structurally', () => {
     expect(sameTerminalSessions([{ id: 'a' }], [{ id: 'a' }])).toBe(true)
     expect(sameTerminalSessions([{ id: 'a' }], [{ id: 'b' }])).toBe(false)
-  })
-})
-
-describe('terminalDetailsFrom', () => {
-  it('marks availability from the service url', () => {
-    const details = terminalDetailsFrom({
-      docs: { version: 1, endpoints: [{ id: 'health' }], markdown: '# docs' },
-      sessions: [{ id: 'term-1' }],
-      serviceUrl: 'http://127.0.0.1:8787/remote/terminal',
-      mcpUrl: 'http://127.0.0.1:8787/mcp/terminal'
-    })
-    expect(details).toMatchObject({
-      available: true,
-      version: 1,
-      mcpUrl: 'http://127.0.0.1:8787/mcp/terminal',
-      toolName: 'control',
-      envVars: { url: TERMINAL_URL_ENV, owner: TERMINAL_OWNER_ENV }
-    })
-    expect(details.sessions).toHaveLength(1)
-    expect(details.markdown).toBe('# docs')
-    expect(
-      terminalDetailsFrom({ docs: null, sessions: [], serviceUrl: '', mcpUrl: '' }).available
-    ).toBe(false)
   })
 })

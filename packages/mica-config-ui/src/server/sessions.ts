@@ -131,6 +131,24 @@ export async function getCloudSessionDetails(
   );
 }
 
+export async function getCloudSessionPrompt(id: string): Promise<ConfigWebSessionPrompt> {
+  const client = new CloudSessionClient();
+  const meta = await client.meta(id, { includeSystemPrompt: true });
+  const hash = typeof meta.systemPromptObjectHash === 'string' ? meta.systemPromptObjectHash : '';
+  const prompt =
+    typeof meta.systemPrompt === 'string'
+      ? meta.systemPrompt
+      : /^[a-f0-9]{64}$/.test(hash)
+        ? Buffer.from(await client.get(hash)).toString('utf8')
+        : '';
+  return {
+    prompt,
+    rolePrompt: currentRolePrompt(
+      typeof meta.role === 'string' && meta.role.trim() ? meta.role : 'default',
+    ),
+  };
+}
+
 function buildCloudSessionHeader(meta: Record<string, unknown>): ConfigWebSessionDetails {
   const turnState =
     (['running', 'completed', 'aborted', 'error'] as const).find((state) => state === meta.turnState) ??

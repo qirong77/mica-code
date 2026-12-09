@@ -5,9 +5,13 @@ import { join } from 'node:path'
 import { createCloudSessionClient } from './cloud-session-client.js'
 import { obfuscateMicaWire, MICA_WIRE_HEADER, MICA_WIRE_VERSION } from '@packages/mica-common/wireObfuscation.js'
 
-function wireJson(value) {
+function wireJson(value, init = {}) {
+  const headers = new Headers(init.headers)
+  headers.set(MICA_WIRE_HEADER, MICA_WIRE_VERSION)
+  headers.set('content-type', 'application/x-mica-json')
   return new Response(obfuscateMicaWire(new TextEncoder().encode(JSON.stringify(value))), {
-    headers: { [MICA_WIRE_HEADER]: MICA_WIRE_VERSION, 'content-type': 'application/x-mica-json' }
+    ...init,
+    headers
   })
 }
 
@@ -131,6 +135,32 @@ describe('cloud session client', () => {
     ]))
     const statsCall = calls.find(({ url }) => new URL(url).pathname === '/v1/stats')
     expect(new URL(statsCall.url).search).toBe('?from=2026-01-01&to=2026-01-07')
+  })
+
+  it('revalidates cached history and reuses the body after a 304', async () => {
+    let calls = 0
+    const conditionalHeaders = []
+    globalThis.fetch = vi.fn(async (_url, init) => {
+      calls += 1
+      const headers = new Headers(init.headers)
+      conditionalHeaders.push(headers.get('if-none-match'))
+      if (calls === 1) {
+        return wireJson(
+          { ok: true, data: { id: 'cached', messages: [{ role: 'user', parts: [{ partType: 'text', inlinePayload: 'hello' }] }] } },
+          { headers: { etag: '"history-cached-3-10"' } }
+        )
+      }
+      return new Response(null, {
+        status: 304,
+        headers: { etag: '"history-cached-3-10"' }
+      })
+    })
+    const client = createCloudSessionClient({ url: 'http://127.0.0.1:8787', token: 'x', timeoutMs: 1000 })
+    const first = await client.history('cached')
+    const second = await client.history('cached')
+    expect(second).toEqual(first)
+    expect(calls).toBe(2)
+    expect(conditionalHeaders).toEqual([null, '"history-cached-3-10"'])
   })
 
   it('uses a public HTTP mica-server URL directly and never sends plugin credentials', async () => {
