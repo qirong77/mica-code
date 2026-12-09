@@ -24,6 +24,62 @@ async function fixture() {
 }
 
 describe('session lifecycle and account usage API', () => {
+  it('records creator provenance from the request and never overwrites it', async () => {
+    const f = await fixture();
+    const machineA = '11111111-1111-4111-8111-111111111111';
+    const machineB = '22222222-2222-4222-8222-222222222222';
+    try {
+      const created = await fetch(`${f.base}/v1/sessions`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-mica-machine-id': machineA },
+        body: JSON.stringify({ id: 'provenance', title: 'provenance', metadata: {} }),
+      });
+      expect(created.status).toBe(201);
+      const lease = (await f.request('/v1/sessions/provenance/lease', { ownerId: 'writer' })).json.data.id;
+      const checkpoint = await fetch(`${f.base}/v1/sessions/provenance/checkpoint?ack=revision`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-mica-machine-id': machineB },
+        body: JSON.stringify({
+          leaseId: lease,
+          expectedRevision: 0,
+          keepMessages: 0,
+          messages: [{ role: 'user', parts: [{ partType: 'text', inlinePayload: 'hello' }] }],
+          metadata: { model: 'm' },
+          usage: [],
+          plugins: {},
+        }),
+      });
+      expect(checkpoint.status).toBe(200);
+      const listed = await f.request('/v1/sessions?limit=10');
+      expect(listed.json.data.sessions.find((row: any) => row.id === 'provenance')?.originMachineId)
+        .toBe(machineA);
+
+      await f.request('/v1/sessions', { id: 'legacy-provenance', metadata: {} });
+      const legacyLease = (await f.request('/v1/sessions/legacy-provenance/lease', { ownerId: 'writer' })).json.data.id;
+      const backfill = await fetch(`${f.base}/v1/sessions/legacy-provenance/checkpoint?ack=revision`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-mica-machine-id': machineB },
+        body: JSON.stringify({
+          leaseId: legacyLease,
+          expectedRevision: 0,
+          keepMessages: 0,
+          messages: [{ role: 'user', parts: [{ partType: 'text', inlinePayload: 'legacy' }] }],
+          metadata: { model: 'm' },
+          usage: [],
+          plugins: {},
+        }),
+      });
+      expect(backfill.status).toBe(200);
+      const afterBackfill = await f.request('/v1/sessions?limit=10');
+      expect(afterBackfill.json.data.sessions.find((row: any) => row.id === 'legacy-provenance')?.originMachineId)
+        .toBe(machineB);
+    } finally {
+      await new Promise<void>((resolve) => f.server.close(() => resolve()));
+      f.db.close();
+      await rm(f.root, { recursive: true, force: true });
+    }
+  });
+
   it('serves system prompts only when the lightweight meta request asks for them', async () => {
     const f = await fixture();
     try {

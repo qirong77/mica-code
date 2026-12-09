@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { EditorWorkspace } from './EditorWorkspace'
 import { TextPrompt } from './text-prompt'
+import { collectRecentCwds } from './cwd-recents'
 
 /** 路径的父目录：目录本身用它自己。`/a/b.md` → `/a`，`/a` → `/`。 */
 function dirOf(path) {
@@ -30,6 +31,7 @@ export default function EditorWindow({ path }) {
   // 这里没有会话那套输入弹窗，但底栏的分支菜单要「创建新分支」时得问一句名字：
   // 用与对话区同一个 `TextPrompt`，别为了一扇窗口再写一个输入框。
   const [prompt, setPrompt] = useState(null)
+  const [recentCwds, setRecentCwds] = useState([])
   const promptResolver = useRef(null)
   const root = useMemo(() => dirOf(path), [path])
   const contextKey = useMemo(() => `editor:${root}`, [root])
@@ -58,6 +60,21 @@ export default function EditorWindow({ path }) {
     void filesRef.current?.openPath?.(path)
   }, [path])
 
+  useEffect(() => {
+    let alive = true
+    void window.mica?.stats
+      ?.listSessions?.({ cachedOnly: true })
+      ?.then((result) => {
+        if (!alive) return
+        const sessions = Array.isArray(result) ? result : result?.sessions || result?.rows || []
+        setRecentCwds(collectRecentCwds(sessions))
+      })
+      .catch(() => undefined)
+    return () => {
+      alive = false
+    }
+  }, [])
+
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-canvas text-fg-strong">
       {/* 桌面端留一条拖动条：交通灯由系统画在页面之上，这条空档让下面不再被它们压住。 */}
@@ -73,7 +90,9 @@ export default function EditorWindow({ path }) {
         contextKey={contextKey}
         visible
         askText={askText}
-        showFilePath
+        recentCwds={recentCwds}
+        // 左下角切分支，右下角切项目；当前文件路径已经在顶部标题条显示。
+        showFilePath={false}
         onActivePathChange={setActivePath}
       />
       {prompt && <TextPrompt prompt={prompt} onClose={closePrompt} />}

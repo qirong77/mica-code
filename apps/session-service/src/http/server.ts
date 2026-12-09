@@ -9,6 +9,7 @@ import { pluginDataRoute, putPluginData, type PluginDataRepository } from './plu
 import { handleMachineRelayRoute, type MachineRelayHub } from './machine-relay.js';
 import {
   MICA_CLIENT_VERSION_HEADER,
+  MICA_MACHINE_ID_HEADER,
   MICA_SERVER_VERSION_HEADER,
   sessionServiceVersion,
 } from '../version.js';
@@ -145,6 +146,29 @@ function headerContext(request: IncomingMessage, body: Record<string, unknown>):
     ...(body.expectedRevision === undefined && typeof revision === 'string'
       ? { expectedRevision: Number(revision) }
       : {}),
+  };
+}
+
+/**
+ * The creating machine is immutable session provenance, not an authorization
+ * token. Older cloud drafts lost it, so use the caller identity only when the
+ * submitted metadata has no owner and never replace an existing one.
+ */
+function withOriginMachine(
+  request: IncomingMessage,
+  body: Record<string, unknown>,
+): Record<string, unknown> {
+  const raw = request.headers[MICA_MACHINE_ID_HEADER];
+  const machineId = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(machineId)) return body;
+  const metadata = body.metadata;
+  if (metadata !== undefined && (metadata === null || typeof metadata !== 'object' || Array.isArray(metadata)))
+    return body;
+  const value = (metadata ?? {}) as Record<string, unknown>;
+  if (typeof value.originMachineId === 'string' && value.originMachineId.trim()) return body;
+  return {
+    ...body,
+    metadata: { ...value, originMachineId: machineId },
   };
 }
 
@@ -323,7 +347,10 @@ export function createSessionServer(
         return;
       }
       if (method === 'POST' && path === '/v1/sessions') {
-        const body = headerContext(request, await readJson(request, maxBodyBytes));
+        const body = withOriginMachine(
+          request,
+          headerContext(request, await readJson(request, maxBodyBytes)),
+        );
         await sendJson(201, { ok: true, data: await service.createSession(body) });
         return;
       }
@@ -390,7 +417,10 @@ export function createSessionServer(
         const body = headerContext(request, await readJson(request, maxBodyBytes));
         if (method === 'POST' && action === 'checkpoint') {
           const ack = query(request).get('ack') === 'revision' ? 'revision' : undefined;
-          await sendJson(200, { ok: true, data: await service.checkpoint(sessionId, body, ack) });
+          await sendJson(200, {
+            ok: true,
+            data: await service.checkpoint(sessionId, withOriginMachine(request, body), ack),
+          });
           return;
         }
         if (method === 'POST' && action === 'lease') {

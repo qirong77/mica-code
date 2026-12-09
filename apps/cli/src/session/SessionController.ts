@@ -588,7 +588,6 @@ export class SessionController {
    */
   private originMachineFieldFor(existing: PersistedSession | null | undefined): { originMachineId?: string } {
     if (existing?.originMachineId) return { originMachineId: existing.originMachineId };
-    if (this.cloud) return {};
     if (this.boundWorkspace) return { originMachineId: this.boundWorkspace.machineId };
     return { originMachineId: localMachineId() };
   }

@@ -4,10 +4,15 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fetchSessionService, readSessionServiceJson } from '@packages/mica-common/wireObfuscation.js';
 import { resolveMicaHome } from './brand.js';
-import { micaClientVersion, MICA_CLIENT_VERSION_HEADER } from './runtimeVersion.js';
+import {
+  micaClientVersion,
+  MICA_CLIENT_VERSION_HEADER,
+  MICA_MACHINE_ID_HEADER,
+} from './runtimeVersion.js';
 import {
   ensureMachineIdentity,
   normalizeMachineIdentityId,
+  readMachineIdentity,
   writeMachineIdentity,
 } from './machineIdentity.js';
 
@@ -132,9 +137,14 @@ export function sessionServiceConnection(url?: string, token?: string): SessionS
  * reaching the request clients.
  */
 export function sessionServiceAuthHeaders(config: SessionServiceConfig): Record<string, string> {
+  const machineId = readMachineIdentity()?.id;
   const version = { [MICA_CLIENT_VERSION_HEADER]: micaClientVersion() };
-  if (config.machineName !== undefined || !config.token) return version;
-  return { authorization: `Bearer ${config.token}`, ...version };
+  const headers = {
+    ...(machineId ? { [MICA_MACHINE_ID_HEADER]: machineId } : {}),
+    ...version,
+  };
+  if (config.machineName !== undefined || !config.token) return headers;
+  return { authorization: `Bearer ${config.token}`, ...headers };
 }
 
 function serviceTarget(config: SessionServiceConfig): string {

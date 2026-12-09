@@ -2598,6 +2598,22 @@ export default function App({ takeInitialPreview } = {}) {
     setFilesMounted(true)
     setView((current) => (current === 'files' ? 'chat' : 'files'))
   }, [])
+  /**
+   * The top-bar entry is a real editor window. In-window `view=files` remains
+   * the fallback for browsers, tool documents and PR review deep links.
+   */
+  const openProjectEditor = useCallback(() => {
+    if (view === 'files') {
+      setView('chat')
+      return
+    }
+    const target = reviewTarget?.cwd || activeCwd
+    if (target && typeof window.micaClient?.openEditorWindow === 'function') {
+      void window.micaClient.openEditorWindow(target).catch(() => toggleFilesView())
+      return
+    }
+    toggleFilesView()
+  }, [activeCwd, reviewTarget?.cwd, toggleFilesView, view])
   // 网页端的终端文件链接由 transport 派发到应用内编辑器（Electron 走本机 VS Code）
   useEffect(() => {
     const handler = (event) => {
@@ -3403,19 +3419,19 @@ export default function App({ takeInitialPreview } = {}) {
                     view === 'files'
                       ? '返回对话'
                       : gitBadge
-                        ? `${gitBadge.title}\n打开编辑器`
-                        : '打开编辑器'
+                        ? `${gitBadge.title}\n在独立窗口中打开编辑器`
+                        : '在独立窗口中打开编辑器'
                   }
                   aria-label={
                     view === 'files'
                       ? '返回对话'
                       : gitBadge
-                        ? `打开编辑器（${gitBadge.title}）`
-                        : '打开编辑器'
+                        ? `在独立窗口中打开编辑器（${gitBadge.title}）`
+                        : '在独立窗口中打开编辑器'
                   }
                   aria-pressed={view === 'files'}
                   className="flex h-6 items-center gap-1 px-1 transition-colors"
-                  onClick={toggleFilesView}
+                  onClick={openProjectEditor}
                 >
                   <IconBrandVscode size={14} />
                   {/* 变更量：加绿减红，千位以上缩写（见 git-badge.js）。精确行数与

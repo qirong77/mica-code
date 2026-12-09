@@ -1,6 +1,7 @@
 declare const __MICA_CLIENT_VERSION__: string | undefined;
 
 export const MICA_CLIENT_VERSION_HEADER = 'x-mica-client-version';
+export const MICA_MACHINE_ID_HEADER = 'x-mica-machine-id';
 
 let cachedVersion: string | undefined;
 

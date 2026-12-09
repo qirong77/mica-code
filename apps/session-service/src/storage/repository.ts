@@ -1081,6 +1081,14 @@ export class SqliteRepository implements SessionRepository {
       }
       if (metadata !== undefined) {
         const session = this.requireSession(sessionId);
+        const existingMetadata = parseJson(session.metadata_json);
+        const existingOrigin =
+          typeof existingMetadata.originMachineId === 'string' && existingMetadata.originMachineId.trim()
+            ? existingMetadata.originMachineId
+            : undefined;
+        const nextMetadata = existingOrigin
+          ? { ...metadata, originMachineId: existingOrigin }
+          : metadata;
         const title = typeof metadata.title === 'string' || metadata.title === null ? metadata.title : session.title;
         const cwd = typeof metadata.cwd === 'string' || metadata.cwd === null ? metadata.cwd : session.cwd;
         const requestedParent = metadata.parentSessionId;
@@ -1088,7 +1096,7 @@ export class SqliteRepository implements SessionRepository {
           throw new InvalidCheckpointError('metadata.parentSessionId must be a session id or null');
         const parentSessionId = requestedParent === undefined ? session.parent_session_id : requestedParent;
         checkParent(this.db, this.userId, sessionId, parentSessionId);
-        run(this.db, 'UPDATE sessions SET metadata_json=?, title=?, cwd=?, parent_session_id=? WHERE id=? AND user_id=?', [json(metadata), title, cwd, parentSessionId, sessionId, this.userId]);
+        run(this.db, 'UPDATE sessions SET metadata_json=?, title=?, cwd=?, parent_session_id=? WHERE id=? AND user_id=?', [json(nextMetadata), title, cwd, parentSessionId, sessionId, this.userId]);
       }
       if (input.plugins) writePluginSnapshot(this.db, sessionId, input.plugins);
       for (const usage of input.usage ?? []) insertUsageInTransaction(this.db, this.userId, sessionId, usage, (event, revision) => this.change('usage_event', event.id, 'created', revision, { sessionId }, timestamp));

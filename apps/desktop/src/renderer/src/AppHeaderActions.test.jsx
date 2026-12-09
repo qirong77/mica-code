@@ -44,7 +44,7 @@ describe('App header icon actions', () => {
       'activeTerminals.map',
       'BrowserWindowsButton',
       'toggleActiveTerminal',
-      'toggleFilesView'
+      'openProjectEditor'
     ]) {
       expect(actions).toContain(action)
     }

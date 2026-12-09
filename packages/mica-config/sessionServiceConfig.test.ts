@@ -12,6 +12,7 @@ import {
   sessionServiceBaseUrl,
   sessionServiceChildEnv,
 } from './sessionServiceConfig.js';
+import { ensureMachineIdentity } from './machineIdentity.js';
 
 const homes: string[] = [];
 afterEach(() => {
@@ -30,13 +31,19 @@ function configuredHome(values: Record<string, string>): string {
 
 describe('Session Service selector', () => {
   it('sends the client build identity without changing authentication semantics', () => {
+    const home = mkdtempSync(join(tmpdir(), 'mica-machine-headers-'));
+    homes.push(home);
+    vi.stubEnv('MICA_HOME', home);
+    const machine = ensureMachineIdentity();
     vi.stubEnv('MICA_CLIENT_VERSION', 'mica-code/0.1.0+abc123');
     expect(sessionServiceAuthHeaders({ url: 'https://sessions.example', machineName: 'Mac' })).toEqual({
       'x-mica-client-version': 'mica-code/0.1.0+abc123',
+      'x-mica-machine-id': machine.id,
     });
     expect(sessionServiceAuthHeaders({ url: 'https://sessions.example', token: 'secret' })).toEqual({
       authorization: 'Bearer secret',
       'x-mica-client-version': 'mica-code/0.1.0+abc123',
+      'x-mica-machine-id': machine.id,
     });
   });
 
