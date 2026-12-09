@@ -127,7 +127,7 @@ describe('composer presentation', () => {
     const usageCss = read('../assets/chat-context-usage.css')
     expect(chatCss).toMatch(/\.chat-composer-actions \{[^}]*font: 12px\/1\.5 var\(--reading-font\)/)
     for (const rule of [
-      chatCss.match(/\.composer-picker-trigger \{([^}]+)\}/)?.[1],
+      chatCss.match(/^\.main-chat \.composer-picker-trigger \{([^}]+)\}/m)?.[1],
       usageCss.match(/\.chat-context-usage \{([^}]+)\}/)?.[1]
     ]) {
       expect(rule).toContain('font: inherit;')

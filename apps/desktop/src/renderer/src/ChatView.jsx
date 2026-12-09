@@ -8793,7 +8793,6 @@ export function ChatView({
                         </MenuList>
                       ) : null}
                     </div>
-                    <span className="composer-divider" aria-hidden="true" />
                     {(activeRole !== 'default' || picker?.kind === 'role') && (
                       <ComposerRolePicker
                         value={activeRole}

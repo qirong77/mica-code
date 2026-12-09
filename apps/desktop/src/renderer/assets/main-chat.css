@@ -461,23 +461,30 @@ html .main-chat .chat-selection-bar {
 }
 
 .main-chat .chat-composer {
+  --composer-edge: color-mix(in srgb, var(--color-line) 72%, transparent);
+  --composer-shadow-ink: rgb(0 0 0 / 10%);
   box-sizing: border-box;
   display: flex;
   width: 100%;
   flex-direction: column;
   align-items: stretch;
-  padding: 6px 14px 10px;
-  /* 透明实线边框：视觉上无容器感，但排队状态的告警色仍能直接改 border-color。 */
-  border: 1px solid transparent;
-  border-radius: 12px;
-  background: var(--color-panel);
-  box-shadow: none;
+  padding: 5px 10px 7px;
+  border: 1px solid var(--composer-edge);
+  border-radius: 19px;
+  background: color-mix(in srgb, var(--color-canvas) 65%, var(--color-panel));
+  /* 接触层、近景层、扩散层。 */
+  box-shadow:
+    0 1px 2px var(--composer-shadow-ink),
+    0 4px 9px -5px var(--composer-shadow-ink),
+    0 9px 17px -12px var(--composer-shadow-ink);
+}
+
+html[data-appearance='light'] .main-chat .chat-composer {
+  --composer-shadow-ink: rgb(0 0 0 / 5%);
 }
 
 .main-chat .chat-composer:focus-within {
-  /* 输入区聚焦不画边框、不加光晕，避免点击输入框时布局和配色跳变。 */
-  border-color: transparent;
-  box-shadow: none;
+  border-color: color-mix(in srgb, var(--color-fg-muted) 34%, var(--composer-edge));
 }
 
 .main-chat .chat-composer.chat-composer-queue {
@@ -501,8 +508,8 @@ html .main-chat .chat-selection-bar {
 }
 
 .main-chat .chat-composer-input > textarea {
-  min-height: var(--chat-composer-min-h, 76px);
-  padding: 10px 2px 12px;
+  min-height: var(--chat-composer-min-h, 58px);
+  padding: 8px 5px 6px;
   font-family: var(--reading-font);
   font-size: max(15px, var(--chat-text-size));
   line-height: 1.55;
@@ -516,13 +523,13 @@ html .main-chat .chat-selection-bar {
 }
 
 .main-chat .chat-composer-actions {
+  --chat-control-height: 26px;
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-top: 2px;
   height: auto;
   min-height: var(--chat-control-height);
-  padding: 8px 0 0;
+  padding: 0;
   color: var(--color-fg-muted);
   font: 12px/1.5 var(--reading-font);
 }
@@ -543,16 +550,13 @@ html .main-chat .chat-selection-bar {
 .main-chat .composer-execute-tools {
   min-width: 0;
   max-width: 68%;
-  gap: 6px;
+  gap: 4px;
+  padding: 2px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--color-line) 25%, var(--color-panel));
   flex-wrap: wrap;
   justify-content: flex-end;
   flex: 0 1 auto;
-}
-
-.main-chat .composer-divider {
-  height: 14px;
-  width: 1px;
-  background: var(--color-line-strong);
 }
 
 .main-chat .composer-picker {
@@ -626,6 +630,11 @@ html .main-chat .chat-selection-bar {
   /* 继承动作条行高，为省略号容器里的字形留出垂直空间。 */
   font: inherit;
   cursor: pointer;
+}
+
+.main-chat .composer-model-picker .composer-picker-trigger {
+  padding-inline: 8px;
+  border-radius: 999px;
 }
 
 .main-chat .composer-picker-trigger:hover:not(:disabled),
@@ -845,11 +854,16 @@ html .main-chat .chat-selection-bar {
 
 .main-chat .composer-execute-tools .composer-submit,
 .main-chat .composer-execute-tools .chat-composer-stop {
-  border-radius: 4px;
+  border-radius: 50%;
 }
 
 .main-chat .composer-submit.arco-btn:not(:disabled) {
-  color: var(--color-fg-strong);
+  background: var(--color-fg-strong);
+  color: var(--color-canvas);
+}
+
+.main-chat .composer-submit.arco-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--color-fg-strong) 85%, var(--color-canvas));
 }
 
 .main-chat .composer-submit.arco-btn:disabled {
@@ -937,7 +951,7 @@ html .main-chat .chat-selection-bar {
 }
 
 @media (pointer: coarse) {
-  .main-chat .chat-conversation-layout {
+  .main-chat :is(.chat-conversation-layout, .chat-composer-actions) {
     --chat-control-height: 32px;
   }
   .main-chat .chat-workspace-toolbar .arco-btn,

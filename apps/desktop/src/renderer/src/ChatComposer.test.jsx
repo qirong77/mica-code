@@ -47,11 +47,11 @@ describe('ChatComposer', () => {
     )
   })
 
-  it('keeps the composer border and shadow quiet while focused', () => {
+  it('marks focus without changing the composer elevation', () => {
     const css = readFileSync(new URL('../assets/main-chat.css', import.meta.url), 'utf8')
     const rule = css.match(/\.main-chat \.chat-composer:focus-within\s*\{([^}]+)\}/)?.[1]
-    expect(rule).toContain('border-color: transparent;')
-    expect(rule).toContain('box-shadow: none;')
+    expect(rule).toContain('var(--composer-edge)')
+    expect(rule).not.toContain('box-shadow:')
     expect(rule).not.toMatch(/border-color:\s*var\(--color-accent\)/)
   })
 
