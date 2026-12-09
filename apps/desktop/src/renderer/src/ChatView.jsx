@@ -4063,7 +4063,7 @@ export function ChatView({
   // 视觉方案仅用于真实页面评审，不改变 composer 的交互或数据流。
   // 通过 ?composer-design=a|b|c|d 切换，未指定时保持产品默认样式。
   const requestedComposerDesign = new URLSearchParams(window.location.search).get('composer-design')
-  const composerDesign = ['a', 'b', 'b1', 'b2', 'b3', 'b4', 'b5', 'b6', 'c', 'd'].includes(requestedComposerDesign)
+  const composerDesign = ['a', 'b', 'b1', 'b2', 'b3', 'b4', 'b5', 'b6', 'b7', 'b8', 'b9', 'b10', 'c', 'd'].includes(requestedComposerDesign)
     ? requestedComposerDesign
     : ''
 

@@ -697,6 +697,105 @@ html .main-chat .chat-selection-bar {
   box-shadow: none;
 }
 
+/* B7-B9：继续保持无边框、无 focus 反馈，只比较输入区的表面和留白。 */
+.main-chat:is(.composer-design-b7, .composer-design-b8, .composer-design-b9) .chat-start-title {
+  margin-bottom: 34px;
+  font-size: 28px;
+  letter-spacing: -0.035em;
+}
+
+.main-chat:is(.composer-design-b7, .composer-design-b8, .composer-design-b9) .chat-composer {
+  padding: 4px 12px 10px;
+  border: 0;
+  border-radius: 14px;
+  box-shadow: none;
+}
+
+.main-chat:is(.composer-design-b7, .composer-design-b8, .composer-design-b9) .chat-composer:focus-within {
+  border: 0;
+  box-shadow: none;
+}
+
+.main-chat:is(.composer-design-b7, .composer-design-b8, .composer-design-b9) .chat-composer-input > textarea {
+  min-height: 58px;
+  padding: 12px 3px 8px;
+  font-size: 15px;
+}
+
+.main-chat:is(.composer-design-b7, .composer-design-b8, .composer-design-b9) .chat-composer-actions {
+  margin-top: 4px;
+  padding-inline: 1px;
+}
+
+.main-chat:is(.composer-design-b7, .composer-design-b8, .composer-design-b9) .composer-execute-tools {
+  gap: 4px;
+}
+
+/* B7：纯面板表面，不描边、不投影。 */
+.main-chat.composer-design-b7 .chat-composer {
+  background: var(--color-panel);
+}
+
+/* B8：更接近页面底色，输入区只靠轻微色差与内边距存在。 */
+.main-chat.composer-design-b8 .chat-composer {
+  background: color-mix(in srgb, var(--color-panel) 42%, var(--color-canvas));
+}
+
+.main-chat.composer-design-b8 .chat-composer-input > textarea {
+  min-height: 54px;
+  padding-block: 10px 7px;
+}
+
+/* B9：最宽松的一版，输入区变薄，页面重心回到标题与内容。 */
+.main-chat.composer-design-b9 .chat-composer {
+  padding-inline: 4px;
+  background: transparent;
+}
+
+.main-chat.composer-design-b9 .chat-composer-input > textarea {
+  min-height: 50px;
+  padding: 9px 4px 6px;
+}
+
+/* B10：以 B7 为基础的改造版。保留纯面板表面，但让输入内容更舒展、
+   动作区更像一条轻量工具带；顶部 workspace toolbar 完全保持原样。 */
+.main-chat.composer-design-b10 .chat-start-title {
+  margin-bottom: 32px;
+  font-size: 27px;
+  letter-spacing: -0.03em;
+}
+
+.main-chat.composer-design-b10 .chat-composer {
+  min-height: 142px;
+  padding: 6px 14px 10px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--color-panel);
+  box-shadow: none;
+}
+
+.main-chat.composer-design-b10 .chat-composer:focus-within {
+  border: 0;
+  box-shadow: none;
+}
+
+.main-chat.composer-design-b10 .chat-composer-input > textarea {
+  min-height: 76px;
+  padding: 10px 2px 12px;
+  font-size: 15px;
+  line-height: 1.55;
+}
+
+.main-chat.composer-design-b10 .chat-composer-actions {
+  margin-top: 2px;
+  padding: 8px 0 0;
+  border-top: 0;
+}
+
+.main-chat.composer-design-b10 .composer-execute-tools {
+  gap: 6px;
+}
+
 .main-chat.composer-design-c .chat-workspace-toolbar {
   min-height: 30px;
   align-items: center;
