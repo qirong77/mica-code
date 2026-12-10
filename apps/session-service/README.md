@@ -186,7 +186,7 @@ symlink、启动和健康检查；不会使用 `pkill -f`，也不会按命令�
 ```
 
 `scripts/session-service-backup.sh` 通过 `VACUUM INTO` 读取在线一致性快照，
-先写 `.next`，校验 schema 与会话数后才原子替换正式快照。成功后它会删除
+先写 `.next`，校验快照可读且 schema 与源库一致后才原子替换正式快照。成功后它会删除
 `/var/backups` 下其他 `mica-*` 历史副本；失败时不会破坏上一份可用快照。
 脚本有全局锁和“源库大小 + 512MB”的磁盘空间下限。
 
