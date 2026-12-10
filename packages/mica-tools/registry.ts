@@ -43,6 +43,13 @@ export type RuntimeToolRegistrationOptions = {
    * 走——终端直接读注册表，桌面读的是这份注册表的投影（见 `toolIconCatalog.ts`）。
    */
   icon?: string;
+  /**
+   * 由哪条 skill 打开这个工具（`ctx.tools.register(tool, { skill })`）。
+   *
+   * 声明后它照常注册、照常出现在能力目录与图标投影里，但**不进工具列表**：会话里加载过
+   * 这条 skill 之后，它才出现在接下来的请求里。见 `getToolGateSkill()`。
+   */
+  skill?: string;
 };
 
 export type ToolCatalogEntry = {
@@ -353,6 +360,20 @@ function toolAllowed(tool: MicaTool, requestedName: string, filter?: ToolFilter)
   return !filter || filter(tool.name) || filter(requestedName);
 }
 
+/**
+ * 工具被过滤掉时回给模型的话。
+ *
+ * 门控工具最常见的不可用原因是「打开它的 skill 还没加载」，这时只说一句「不在允许范围
+ * 内」模型要么换个工具、要么直接放弃；把该做的事写清楚，一次调用就能自己恢复。
+ */
+function toolUnavailableMessage(tool: MicaTool, requestedName: string): string {
+  const gateSkill = runtimeToolOptions.get(tool)?.skill?.trim();
+  if (gateSkill) {
+    return `工具 ${requestedName} 现在不可用：它由 skill \`${gateSkill}\` 打开，先调用 skill 工具加载 \`${gateSkill}\`（加载后它出现在接下来的工具列表里）。`;
+  }
+  return `工具 ${requestedName} 不在当前 agent 的允许工具范围内。`;
+}
+
 export function getToolDefinitions(filter?: ToolFilter): Tool[] {
   return getAllToolsForPrompt()
     .filter((t) => toolAllowed(t, t.name, filter))
@@ -475,7 +496,7 @@ export async function executeTool(
 ): Promise<ToolResult> {
   const tool = findTool(name);
   if (!tool) return `未知工具: ${name}`;
-  if (!toolAllowed(tool, name, filter)) return `工具 ${name} 不在当前 agent 的允许工具范围内。`;
+  if (!toolAllowed(tool, name, filter)) return toolUnavailableMessage(tool, name);
 
   const validation = tool.validateInput(input);
   if (!validation.valid) {
@@ -544,4 +565,18 @@ export function isToolOverlappable(name: string, input?: ToolInput): boolean {
 export function isToolPrimaryAgentOnly(name: string): boolean {
   const tool = findTool(name);
   return tool ? runtimeToolOptions.get(tool)?.primaryAgentOnly === true : false;
+}
+
+/**
+ * 这条工具由哪条 skill 打开（注册时声明的 `skill`）。
+ *
+ * 门控工具照样注册、照样进能力目录，但不进工具列表——「本会话加载过这条 skill 没有」
+ * 只有会话自己知道（注册表是进程级的，一个进程里可能同时跑着几条会话），所以判定留在
+ * 调用方的工具过滤里（`AgentRuntime.isToolEnabledByCapabilities`），这里只回答归属。
+ */
+export function getToolGateSkill(name: string): string | undefined {
+  const tool = findTool(name);
+  const skill = tool ? runtimeToolOptions.get(tool)?.skill : undefined;
+  const trimmed = typeof skill === 'string' ? skill.trim() : '';
+  return trimmed || undefined;
 }

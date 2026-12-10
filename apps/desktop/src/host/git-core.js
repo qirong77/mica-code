@@ -83,6 +83,21 @@ export function baseBranchLabel(ref) {
 }
 
 /**
+ * 比较标题上的短名：`refs/remotes/origin/master` → `master`，`refs/heads/feature/x` → `feature/x`。
+ *
+ * 与 `baseBranchLabel` 的差别只有一处：分支名里的 `/`（`feature/x`、`2026_1104/a`）是名字
+ * 的一部分，不能按第一个 `/` 切——那会把 `feature/ddp-x` 显示成 `ddp-x`，看着像另一条分支。
+ * 远端名只在确实是远端 ref（`refs/remotes/…` 或 `origin/…`）时才去掉。
+ */
+export function compareRefLabel(ref) {
+  const value = String(ref || '')
+  if (value.startsWith('refs/remotes/')) {
+    return value.slice('refs/remotes/'.length).replace(REMOTE_PREFIX_RE, '')
+  }
+  return shortRefName(value).replace(/^origin\//, '')
+}
+
+/**
  * 完整 ref 名 → 短名：`for-each-ref` 给的是 `refs/heads/main` 这种全名，直接显示在
  * 比较基线上会很难看（而 `origin/master` 这种短名照原样用）。
  */

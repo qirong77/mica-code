@@ -7,11 +7,16 @@
 | 块 | 位置 | 说明 |
 | --- | --- | --- |
 | skill | `skill/SKILL.md` | 模型的操作手册。setup 时通过 `ctx.skills.register()` 注册，与用户自己的 skill 同权 |
-| tool | `Tool.ts` | `computer_use` 工具：模型动桌面的**唯一入口**。一次调用 = 一批步骤 = 一次用户确认 |
+| tool | `Tool.ts` | `computer_use` 工具：模型动桌面的**唯一入口**。一次调用 = 一批步骤 = 一次用户确认；注册时声明 `skill: 'computer-use'`，**读过 skill 之后才出现在工具列表里** |
 | runtime | `runtime/scripts/desktop.mjs` + `runtime/src/helper.m` | 零 npm 依赖；AX 元素树与 CGEvent 键鼠都在 ObjC helper 里，首次用到时 clang 编译一次 |
 | 运行条件 | `plugin.json` 的 `desktop.checks` | 只声明 id；状态由桌面端探测，显示在配置页的插件详情里，可一键跳到系统设置 |
 
 ## 确认与门禁
+
+工具是**按需出现**的：`computer_use` 注册时声明由 `computer-use` 这条 skill 打开，会话里没读过
+skill 时它不进工具列表，所以每轮请求只带一行 skill 索引，而不是一整套桌面自动化工具定义。模型
+读一次 skill（索引一直在 system prompt 里），工具就从下一次迭代起可用；加载状态只记在会话内存里，
+恢复会话后重读一次即可。
 
 写命令（`tap` `setval` `type` `paste` `key` `press` `move` `click` `dclick` `rclick` `drag` `scroll`
 `focus` `launch` `clip`）会改用户的鼠标、键盘、焦点或剪贴板，所以：

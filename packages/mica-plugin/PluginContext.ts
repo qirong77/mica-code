@@ -39,6 +39,14 @@ export type PluginStatusItem = {
 export type PluginToolRegistrationOptions = {
   icon?: string;
   primaryAgentOnly?: boolean;
+  /**
+   * 这条工具由哪条 skill 打开：会话里还没加载过那条 skill 时，工具不进工具列表。
+   *
+   * 给「不常用、但一用就要一串约定」的能力（受控浏览器、桌面操作、真实终端）用：每轮都
+   * 带着一整份工具定义是纯开销。工具照常注册、照常出现在能力目录里，模型先读 skill（索引
+   * 一直在 system prompt 里），读完它才出现在接下来的请求里。
+   */
+  skill?: string;
   /** 宿主由 PluginManager 注入，插件无需声明。 */
   group?: { key: string; label: string };
 };

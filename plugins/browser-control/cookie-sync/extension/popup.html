@@ -12,11 +12,8 @@
       :root {
         color-scheme: dark;
         --panel: #3c3f41;
-        --canvas: #2b2b2b;
         --line: #4b4b4b;
-        --line-soft: rgb(255 255 255 / 7%);
         --overlay: rgb(255 255 255 / 6%);
-        --overlay-strong: rgb(255 255 255 / 10%);
         --fg-strong: #d4d4d4;
         --fg-soft: #a1a1a1;
         --fg-faint: #707070;
@@ -33,11 +30,8 @@
         :root {
           color-scheme: light;
           --panel: #f9fafb;
-          --canvas: #ffffff;
           --line: rgb(0 0 0 / 10%);
-          --line-soft: rgb(0 0 0 / 4%);
           --overlay: rgb(38 49 72 / 6%);
-          --overlay-strong: rgb(38 49 72 / 10%);
           --fg-strong: #0f1115;
           --fg-soft: #61666b;
           --fg-faint: #979da6;
@@ -151,7 +145,7 @@
         color: var(--accent-hover);
       }
 
-      /* 主次两级动作：同步是主动作（实心强调），保存口令是配置动作（描边）。 */
+      /* 主次两级动作：同步是主动作（实心强调），重连是普通动作（描边）。 */
       .actions {
         display: flex;
         gap: 8px;
@@ -210,68 +204,6 @@
         }
       }
 
-      /* 口令区折叠起来：填好之后它不再是每天要看的控件，只留一行入口。 */
-      .section {
-        margin-top: 12px;
-        padding-top: 12px;
-        border-top: 1px solid var(--line-soft);
-      }
-      .disclosure {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        width: 100%;
-        padding: 0;
-        border: 0;
-        background: transparent;
-        color: var(--fg-soft);
-        font-size: 12px;
-        cursor: pointer;
-      }
-      .disclosure:hover {
-        color: var(--fg-strong);
-      }
-      .disclosure[aria-expanded='true'] .chevron {
-        transform: rotate(90deg);
-      }
-      .chevron {
-        transition: transform 120ms ease;
-      }
-      .token-form {
-        display: grid;
-        gap: 8px;
-        margin-top: 10px;
-      }
-      .token-form[hidden] {
-        display: none;
-      }
-      label {
-        color: var(--fg-soft);
-        font-size: 12px;
-      }
-      input {
-        width: 100%;
-        height: var(--control-h);
-        padding: 0 9px;
-        border: 1px solid var(--line);
-        border-radius: var(--radius);
-        /* 输入框是凹进去的：底色比面板暗一档（与 .text-input 同一处理）。 */
-        background: var(--canvas);
-        color: var(--fg-strong);
-        font-size: 13px;
-        outline: none;
-      }
-      input::placeholder {
-        color: var(--fg-faint);
-      }
-      input:hover:not(:disabled) {
-        border-color: color-mix(in srgb, var(--fg-strong) 28%, var(--line));
-      }
-      input:focus {
-        border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
-        box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 16%, transparent);
-      }
-
       .foot {
         margin-top: 10px;
         color: var(--fg-faint);
@@ -299,17 +231,6 @@
       <div class="actions">
         <button type="button" class="btn btn-primary" id="sync">立即同步</button>
         <button type="button" class="btn" id="retry">重新连接</button>
-      </div>
-      <div class="section">
-        <button type="button" class="disclosure" id="toggle" aria-expanded="false" aria-controls="token-form">
-          <span id="toggle-label">修改连接口令</span>
-          <span class="chevron">›</span>
-        </button>
-        <form class="token-form" id="token-form" hidden>
-          <label for="token">连接口令</label>
-          <input id="token" type="password" autocomplete="off" spellcheck="false" placeholder="从 Mica 插件设置页复制">
-          <button type="submit" class="btn" id="save">保存口令</button>
-        </form>
       </div>
       <p class="foot" id="foot"></p>
     </div>

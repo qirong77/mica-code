@@ -7,7 +7,7 @@
 用户自己安装的插件放在 `$MICA_HOME/plugins/<id>/`，格式与这里完全一致（入口换成 `.js` / `.mjs`）。没有
 `plugin.json` 的目录、散落成单个 `.js` / `.mjs` 的文件都不会被当成插件。
 
-[Browser Control](browser-control/README.md) 给模型一个 `browser_control` 工具，驱动 Mica 桌面端里的真实受控浏览器，并注入「网页任务优先用它」的 prompt；[Terminal Control](terminal-control/README.md) 同样提供 `terminal_control`，用于交互式终端、TUI 与 REPL。两者都不在配置页占独立侧栏页，服务地址与会话归属由桌面运行时注入。Browser Control 内合并了原 Browser Cookie Sync：通过随包 Chrome 扩展与本机口令服务自动双向同步 cookie，不读取 Chrome 数据库；安装说明与安全边界见 [cookie-sync/README.md](browser-control/cookie-sync/README.md)。
+[Browser Control](browser-control/README.md) 给模型一条 `browser-control` skill 和它背后的 `browser_control` 工具，驱动 Mica 桌面端里的真实受控浏览器；[Terminal Control](terminal-control/README.md) 同样是一条 `terminal-control` skill + `terminal_control` 工具，用于交互式终端、TUI 与 REPL。两者都是「先读 skill、工具随后出现」的按需形态（见「工具跟着 skill 打开」），不把整份工具定义挂在每一轮请求里，也在 skill 里写清「网页 / 交互式终端优先走它」。两者不在配置页占独立侧栏页，服务地址与会话归属由桌面运行时注入。Browser Control 还自带一个 Chrome 扩展同步登录态：cookie 与本机 `127.0.0.1:19387` 服务双向增量对账，站点 `localStorage` / `sessionStorage` 按来源单向搬进 Mica；不需要口令，也不读取 Chrome 数据库。安装说明与边界见 [cookie-sync/README.md](browser-control/cookie-sync/README.md)。
 
 **[mica-server](mica-server/README.md)** 有 `serverUrl` 与 `machineName` 两项设置，不配置或发送 token。填写服务地址和本机名称后会自动登记设备并确认名称可用。输入框的「运行电脑」从这份账号级机器清单读取，不使用 Connections 的本地地址簿；运行中的 Mica 通过 Session Service 反向领取请求，因此不需要运行地址或局域网直连。设备通过 `POST /v1/machines/register` 登记，名称由服务端保证唯一，重名时换个名称再试。设备登记不是认证，只适用于可信网络；不要把无鉴权服务暴露到公网。插件不复制、合并或同步会话快照；图片与上传附件只保存在执行电脑，服务端只存对话和引用占位。
 
@@ -596,6 +596,22 @@ skill 与 MCP 工具是常驻的：每一轮都进 prompt 索引，哪怕这个�
 const skill = micaSkills.parseMarkdown(SKILL_MD);
 ctx.skills.register({ ...skill, name: skill.name!, description: skill.description!, baseDir: runtimeDir });
 ```
+
+随包插件只有一条 skill、不需要额外运行时目录时别手写这三行：用 `registerBundledSkill()`，
+它把正文写到 `$MICA_HOME/<dirName>/SKILL.md`（内容没变就不动文件）再注册，返回落盘目录、
+解析好的 `skill` 与注册结果（`skipped` 要自己报成健康状态）。内置的 Browser Control、
+Terminal Control 都走这一条：
+
+```ts
+import SKILL_MD from './skill/SKILL.md' with { type: 'text' };
+
+const bundled = registerBundledSkill(ctx, { dirName: 'browser-control', markdown: SKILL_MD });
+ctx.tools.register(tool, { icon: '🌐', skill: bundled.skill.name });
+```
+
+**不要用清单 `skills` 给官方插件带 skill**：编进单二进制之后没有插件目录（`MicaPlugin.root`
+是 `undefined`），那串相对路径读不到正文。清单 `skills` 适合用户插件与确实能读到磁盘目录的
+场景；随包插件走 `registerBundledSkill()`。
 
 注册进来的 skill 与磁盘扫描出来的完全同权：进 system prompt 索引、`skill` 工具能加载、会话能力
 页签能关掉它。差别只有两点：
@@ -1373,3 +1389,28 @@ CDN 版本与 CSP，宿主不写具体插件分支。UI 仍复用宿主共享主
 插件工具通过 `ctx.tools.register()` 注册时，由 PluginManager 自动注入 `group: { key, label }`（插件 id 与清单名称），宿主传给工具 registry。会话能力与默认能力列表按插件归组，只提供整组开关；工具详情的开关同样作用于整组。
 
 工具行那个 emoji 在注册选项里声明：`ctx.tools.register(tool, { icon: '📅' })`（纯描述工具写 `icon` 字段）。终端与桌面共用这一处声明——桌面读的是注册表的投影 `$MICA_HOME/tool-icons.json`，所以插件声明的图标在历史消息里也一样。没声明时界面按工具名的语义词推断（`list*` → 📂、`ssh*` → 🖥️、`read*` → 📖），认不出来才用 🧩；**不会显示齿轮**。同一族的工具可以共用一个图标（如 `subagent_*` 全是 🤖），但新增工具时仍应主动声明。
+
+### 工具跟着 skill 打开（门控）
+
+「不常用、但一用就要一串约定」的能力（受控浏览器、真实终端、桌面操作）不该把一整份工具定义
+和配套纪律挂在每一轮请求里。这类能力做成 **skill + 门控工具**：正文进 skills 索引（便宜、
+一直在），工具则声明由哪条 skill 打开——
+
+```ts
+ctx.tools.register(tool, { icon: '🌐', skill: 'browser-control' });
+```
+
+声明之后工具**照常注册**（能执行、进能力目录与图标投影），但**不进工具列表**：本会话加载过
+这条 skill（模型调用 `skill` 工具读到正文）之后，它才出现在**下一次迭代**的请求里。判定在会话
+侧（`AgentRuntime` 记着本会话加载过哪些 skill），注册表只回答归属——一个进程里可能同时跑着几条
+会话，不能拿进程级状态冒充会话状态。被挡住的工具如果仍被调用，回包里会直接说「它由某条 skill
+打开，先加载它」，模型一次调用就能自己恢复。
+
+三条配套约定：
+
+- skill 名字要与注册时用的门控名一致（`registerBundledSkill` 返回的 `skill.name` 就是它），
+  否则工具永远出不来。
+- 加载状态只在会话内存里，不落盘：恢复会话之后模型要重读一次 skill（一次调用）。别为一个
+  「模型读过哪份说明书」的派生状态去扩会话快照。
+- 只有一条 skill 一套工具、且工具本身就带完整用法（动作清单、guide）时才这么拆；普通工具
+  直接注册即可，多一层读 skill 只是多一次往返。

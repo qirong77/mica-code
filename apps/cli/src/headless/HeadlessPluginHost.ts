@@ -497,6 +497,8 @@ export function createHeadlessPluginHost(options: HeadlessPluginHostOptions): He
           group: toolOptions.group,
           // 图标跟着工具实例走：桌面渲染层读的是注册表的投影（见 publishIcons）。
           icon: toolOptions.icon,
+          // 门控工具：会话里加载过这条 skill 之后才进工具列表（见 AgentRuntime 的工具过滤）。
+          skill: toolOptions.skill,
         });
         return {
           dispose: () => {

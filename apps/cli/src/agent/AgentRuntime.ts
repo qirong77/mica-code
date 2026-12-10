@@ -536,12 +536,32 @@ export class AgentRuntime {
     return micaSkills.getLoaded().filter((skill) => !disabled.has(skill.name));
   }
 
+  /**
+   * 本会话加载过的 skill：门控工具（`ctx.tools.register(tool, { skill })`）据此出现在
+   * 接下来的请求里。
+   *
+   * 只存在会话内存里，不落盘：恢复会话之后模型要重新读一次 skill——它本来就在 skills
+   * 索引里，一次调用就能补上，比为一个「模型已经读过哪份说明书」的派生状态扩会话快照
+   * 划算。工具列表本来就每迭代重拼一次，所以读完 skill 的**下一次迭代**就能看到工具。
+   */
+  private readonly loadedSkills = new Set<string>();
+
+  /** `skill` 工具执行成功时由它回调（见 `ToolSkill`）。 */
+  markSkillLoaded(name: string): void {
+    const key = name.trim();
+    if (key) this.loadedSkills.add(key);
+  }
+
   private isToolEnabledByCapabilities = (name: string): boolean => {
     const capabilities = this.resolvedCapabilities();
     if (capabilities.disabledTools.includes(name)) return false;
     for (const server of capabilities.disabledMcpServers) {
       if (name.startsWith(mcpToolNamePrefix(server))) return false;
     }
+    // 门控工具：本会话还没加载打开它的那条 skill 时，它不进工具列表。判定只在这里做——
+    // 注册表是进程级的，一个进程里可能同时跑着几条会话。
+    const gateSkill = micaTools.getGateSkill(name);
+    if (gateSkill && !this.loadedSkills.has(gateSkill)) return false;
     return true;
   };
 

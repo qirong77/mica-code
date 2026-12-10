@@ -11,7 +11,7 @@ const root = join(
   'cookie-sync'
 )
 const dir = join(root, 'extension')
-const text = ['manifest.json', 'service-worker.js', 'options.html', 'options.js', 'popup.html', 'popup.js', 'README.md']
+const text = ['manifest.json', 'service-worker.js', 'popup.html', 'popup.js', 'README.md']
 const binary = ['icons/icon16.png', 'icons/icon32.png', 'icons/icon48.png', 'icons/icon128.png']
 const read = (name) => readFileSync(join(dir, name))
 const files = Object.fromEntries(text.map((name) => [name, read(name).toString('utf8')]))

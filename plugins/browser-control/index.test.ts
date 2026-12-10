@@ -1,10 +1,11 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { PluginContext } from '@packages/mica-plugin/index.js';
-import setup, { BROWSER_PROMPT } from './index.js';
+import setup from './index.js';
+import type { Skill } from '@packages/mica-skills/types.js';
 import {
   extensionAssets,
   extensionFiles,
@@ -13,17 +14,23 @@ import {
 } from './cookie-sync/extensionSources.js';
 import manifest from './plugin.json';
 
+// 安装动作会往剪贴板写路径、在 Finder 里定位、打开 Chrome 的扩展页；测试里只留「被调用过」。
+const install = vi.hoisted(() => ({
+  prepareExtensionInstall: vi.fn(() => ({ copied: true, revealed: true, opened: true })),
+}));
+vi.mock('./cookie-sync/install.js', () => ({ prepareExtensionInstall: install.prepareExtensionInstall }));
+
 const homes: string[] = [];
 afterEach(() => {
   vi.unstubAllEnvs();
   for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true });
 });
 
-function fakeContext(home: string, options: { tools?: boolean; prompt?: boolean } = {}) {
+function fakeContext(home: string, options: { tools?: boolean } = {}) {
   const handlers = new Map<string, () => Promise<{ message: string }>>();
-  const toolRegistrations: Array<{ name: string; icon?: string }> = [];
+  const toolRegistrations: Array<{ name: string; icon?: string; skill?: string }> = [];
   const tools: Array<{ execute: (input: Record<string, unknown>) => Promise<unknown> }> = [];
-  const promptSections: Array<{ id: string; label?: string; render: () => string }> = [];
+  const skills: Skill[] = [];
   const ctx = {
     pluginId: 'browser-control',
     paths: { config: home },
@@ -38,20 +45,10 @@ function fakeContext(home: string, options: { tools?: boolean; prompt?: boolean 
           tools: {
             register: (
               tool: { name: string; execute: (input: Record<string, unknown>) => Promise<unknown> },
-              registerOptions: { icon?: string },
+              registerOptions: { icon?: string; skill?: string },
             ) => {
-              toolRegistrations.push({ name: tool.name, icon: registerOptions?.icon });
+              toolRegistrations.push({ name: tool.name, icon: registerOptions?.icon, skill: registerOptions?.skill });
               tools.push(tool);
-              return { dispose: vi.fn() };
-            },
-          },
-        }
-      : {}),
-    ...(options.prompt
-      ? {
-          prompt: {
-            section: (section: { id: string; label?: string; render: () => string }) => {
-              promptSections.push(section);
               return { dispose: vi.fn() };
             },
           },
@@ -60,29 +57,38 @@ function fakeContext(home: string, options: { tools?: boolean; prompt?: boolean 
     health: { report: vi.fn(), clear: vi.fn(), read: vi.fn() },
     logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
     background: { register: vi.fn() },
+    skills: {
+      register: (skill: Skill) => {
+        skills.push(skill);
+        return { dispose: vi.fn(), skipped: [] };
+      },
+    },
     onDispose: vi.fn(),
   } as unknown as PluginContext;
-  return { ctx, handlers, toolRegistrations, tools, promptSections };
+  return { ctx, handlers, toolRegistrations, tools, skills };
 }
 
-it('installs the embedded extension and keeps one private token across actions', async () => {
+it('installs the embedded extension and prepares the Chrome extension directory', async () => {
   vi.stubEnv('MICA_BROWSER_URL', '');
   const home = mkdtempSync(join(tmpdir(), 'mica-cookie-install-'));
   homes.push(home);
   const { ctx, handlers } = fakeContext(home);
   setup(ctx);
-  const result = await handlers.get('connection')!();
-  const data = join(home, 'plugin-data', 'browser-cookie-sync');
-  const token = readFileSync(join(data, 'token'), 'utf8');
-  expect(token).toMatch(/^[a-f0-9]{64}$/);
-  expect(result.message).toContain(token);
-  expect(result.message).toContain(join(data, 'extension-v2'));
-  expect(await handlers.get('connection')!()).toEqual(result);
+  const result = await handlers.get('install')!();
+  const data = join(home, 'plugin-data', 'browser-control');
+  const dir = join(data, 'extension');
+  expect(result.message).toContain(dir);
+  expect(result.message).toContain('chrome://extensions');
+  // 装扩展不需要口令，也不再往插件目录里写任何凭据。
+  expect(result.message).not.toMatch(/Bearer|连接口令/);
+  expect(existsSync(join(data, 'token'))).toBe(false);
+  expect(install.prepareExtensionInstall).toHaveBeenCalledWith(dir);
+  expect(await handlers.get('install')!()).toEqual(result);
   for (const [name, content] of Object.entries(extensionFiles)) {
-    expect(readFileSync(join(data, 'extension-v2', name), 'utf8')).toBe(content);
+    expect(readFileSync(join(dir, name), 'utf8')).toBe(content);
   }
   for (const [name, base64] of Object.entries(extensionAssets)) {
-    expect(readFileSync(join(data, 'extension-v2', name)).toString('base64')).toBe(base64);
+    expect(readFileSync(join(dir, name)).toString('base64')).toBe(base64);
   }
   expect(manifest).not.toHaveProperty('desktop.panel');
 });
@@ -91,7 +97,7 @@ it('refreshes the on-disk extension when the embedded build changes and keeps th
   vi.stubEnv('MICA_BROWSER_URL', '');
   const home = mkdtempSync(join(tmpdir(), 'mica-cookie-update-'));
   homes.push(home);
-  const data = join(home, 'plugin-data', 'browser-cookie-sync');
+  const data = join(home, 'plugin-data', 'browser-control');
   const metaFile = join(data, 'extension-meta.json');
   const readMeta = () => JSON.parse(readFileSync(metaFile, 'utf8')) as Record<string, unknown>;
 
@@ -106,35 +112,37 @@ it('refreshes the on-disk extension when the embedded build changes and keeps th
   expect(readMeta().updatedAt).toBe(first.updatedAt);
 
   // 文件被改动（或旧版本残留）：重写回内嵌的那份，并推进更新时间。
-  writeFileSync(join(data, 'extension-v2', 'popup.js'), 'stale');
+  writeFileSync(join(data, 'extension', 'popup.js'), 'stale');
   await new Promise((resolve) => setTimeout(resolve, 15));
   setup(fakeContext(home).ctx);
-  expect(readFileSync(join(data, 'extension-v2', 'popup.js'), 'utf8')).toBe(extensionFiles['popup.js']);
+  expect(readFileSync(join(data, 'extension', 'popup.js'), 'utf8')).toBe(extensionFiles['popup.js']);
   expect(readMeta().updatedAt).toBeGreaterThan(first.updatedAt as number);
 });
 
-it('registers browser_control and its prompt when the desktop service address exists', () => {
+it('registers browser_control behind the packaged browser-control skill', () => {
   vi.stubEnv('MICA_BROWSER_URL', 'http://127.0.0.1:8787/remote/control');
   vi.stubEnv('MICA_BROWSER_OWNER', 'sess-1');
   const home = mkdtempSync(join(tmpdir(), 'mica-browser-control-'));
   homes.push(home);
-  const { ctx, toolRegistrations, promptSections } = fakeContext(home, { tools: true, prompt: true });
+  const { ctx, toolRegistrations, skills } = fakeContext(home, { tools: true });
   setup(ctx);
-  expect(toolRegistrations).toEqual([{ name: 'browser_control', icon: '🌐' }]);
-  const section = promptSections.find((entry) => entry.id === 'usage');
-  expect(section?.render()).toBe(BROWSER_PROMPT);
-  expect(BROWSER_PROMPT).toContain('browser_control');
-  expect(BROWSER_PROMPT).toContain('Chrome DevTools');
+  // 工具跟着 skill 门控：本会话没加载过 browser-control 时它不进工具列表。
+  expect(toolRegistrations).toEqual([{ name: 'browser_control', icon: '🌐', skill: 'browser-control' }]);
+  // skill 落盘（`/` 补全插入的就是这个路径）再注册，与门控用的是同一个名字。
+  expect(skills).toHaveLength(1);
+  expect(skills[0]).toMatchObject({ name: 'browser-control', baseDir: join(home, 'browser-control') });
+  expect(readFileSync(join(home, 'browser-control', 'SKILL.md'), 'utf8')).toContain('name: browser-control');
 });
 
 it('does not register the tool when the service address is missing', () => {
   vi.stubEnv('MICA_BROWSER_URL', '');
   const home = mkdtempSync(join(tmpdir(), 'mica-browser-control-off-'));
   homes.push(home);
-  const { ctx, toolRegistrations, promptSections } = fakeContext(home, { tools: true, prompt: true });
+  const { ctx, toolRegistrations, skills } = fakeContext(home, { tools: true });
   setup(ctx);
+  // 没有服务就没有工具，也不必为一个用不上的工具发说明书。
   expect(toolRegistrations).toEqual([]);
-  expect(promptSections).toEqual([]);
+  expect(skills).toEqual([]);
 });
 
 it('drives the documented HTTP service with the session owner header', async () => {
@@ -171,7 +179,7 @@ it('drives the documented HTTP service with the session owner header', async () 
   const home = mkdtempSync(join(tmpdir(), 'mica-browser-control-http-'));
   homes.push(home);
   try {
-    const { ctx, tools } = fakeContext(home, { tools: true, prompt: true });
+    const { ctx, tools } = fakeContext(home, { tools: true });
     setup(ctx);
     const result = await tools[0]!.execute({ action: 'listBrowsers' });
     expect(JSON.parse(String(result))).toMatchObject({ ok: true, browsers: [{ id: 'brw-1' }] });
@@ -191,4 +199,11 @@ it('keeps embedded assets in sync with the distributable extension', () => {
   for (const [name, base64] of Object.entries(extensionAssets)) {
     expect(readFileSync(new URL(`./cookie-sync/extension/${name}`, import.meta.url)).toString('base64')).toBe(base64);
   }
+});
+
+it('ships the browser-control skill the tool is gated behind', () => {
+  // 正文随包（`skill/SKILL.md`）内嵌、装配时落盘——不是清单 `skills`：官方插件编进单二进制
+  // 之后没有插件目录，那条路读不到正文。名字必须与门控名一致，否则工具永远出不来。
+  expect(manifest.assets).toContain('skill/SKILL.md');
+  expect(readFileSync(new URL('./skill/SKILL.md', import.meta.url), 'utf8')).toContain('name: browser-control');
 });

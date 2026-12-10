@@ -70,7 +70,7 @@ describe('materializeRuntime', () => {
 function harness(pluginId = 'computer-use') {
   const skills: PluginSkillDefinition[] = [];
   const health: { level: string; message: string }[] = [];
-  const tools: Array<{ name: string }> = [];
+  const tools: Array<{ name: string; skill?: string }> = [];
   const ctx = {
     pluginId,
     paths: { home: tempHome(), config: '', plugins: '' },
@@ -81,8 +81,8 @@ function harness(pluginId = 'computer-use') {
       },
     },
     tools: {
-      register: (tool: { name: string }) => {
-        tools.push(tool);
+      register: (tool: { name: string }, options: { skill?: string } = {}) => {
+        tools.push({ name: tool.name, skill: options.skill });
         return { dispose() {} };
       },
     },
@@ -104,6 +104,8 @@ describe('setup', () => {
     expect(skills).toHaveLength(1);
     // 工具是模型动桌面的唯一入口，缺了它写操作就只剩 prompt 约束
     expect(tools.map((tool) => tool.name)).toEqual(['computer_use']);
+    // 工具跟着这条 skill 门控：没读过 skill 时它不进每轮请求
+    expect(tools[0]?.skill).toBe(SKILL_NAME);
     const skill = skills[0]!;
     expect(skill.name).toBe(SKILL_NAME);
     expect(skill.baseDir).toBe(runtimeDir);

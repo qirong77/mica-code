@@ -27,8 +27,8 @@ type Worker = {
   normalize(cookie: object): Cookie | null;
   key(cookie: Cookie): string;
   fingerprint(cookie: Cookie): Promise<string>;
-  reconcile(token: string): Promise<SyncStats>;
-  checkVersion(token: string): Promise<void>;
+  reconcile(): Promise<SyncStats>;
+  checkVersion(): Promise<void>;
   incoming(event: Event): Promise<void>;
   readEvents(response: Response): Promise<void>;
   connect(): Promise<void>;
@@ -64,24 +64,27 @@ const raw = (value: Cookie): RawCookie => ({
 
 async function harness(initial: Cookie[] = []) {
   const state: {
-    token: string;
     baseline: Record<string, string>;
     extensionInfo?: { version: string; fingerprint: string; updatedAt: number; checkedAt: number; current: string | null };
     lastUpdate?: { from: string; to: string; at: number };
     reloadGuard?: { fingerprint: string; at: number; attempts: number };
     lastSync?: SyncStats & { at: number };
-  } = { token: '', baseline: {} };
+  } = { baseline: {} };
   let jar = initial.map(raw);
   let snapshot: Cookie[] = [];
   let revision = 0;
   const posts: Event[] = [];
+  const storagePosts: Array<{ origin: string; local: Record<string, string>; session: Record<string, string> }> = [];
+  const diagnosticsPosts: Array<{ partitioned: string[] }> = [];
+  const tabsState: Array<{ id: number; url: string; active: boolean }> = [];
+  const tabStorage = new Map<number, { local: Record<string, string>; session: Record<string, string> }>();
+  const tabUpdatedListeners: Array<(tabId: number, changeInfo: { status?: string }, tab: { id: number; url: string }) => void> = [];
   const cookieListeners: Array<(event: { cookie: RawCookie; removed: boolean; cause: string }) => void> = [];
-  const storageListeners: Array<(changes: object, area: string) => void> = [];
   const alarmListeners: Array<(alarm: { name: string }) => void> = [];
   const messageListeners: Array<
     (message: unknown, sender: object, respond: (value: unknown) => void) => boolean | void
   > = [];
-  const build = { version: '1.2.0', fingerprint: 'own-fingerprint' };
+  const build = { version: '1.3.0', fingerprint: 'own-fingerprint' };
   let health = (): object | undefined => undefined;
   const reload = vi.fn();
   const storage = {
@@ -154,6 +157,14 @@ async function harness(initial: Cookie[] = []) {
     if (url.endsWith('/health')) return Response.json({ ok: true, connected: false, extension: health() });
     if (url.endsWith('/snapshot')) return Response.json({ cookies: snapshot, revision, repairEpoch: 0, deliveryId: 'delivery-test' });
     if (url.endsWith('/ack')) return Response.json({ ok: true });
+    if (url.endsWith('/storage') && init?.method === 'POST') {
+      storagePosts.push(JSON.parse(String(init.body)) as (typeof storagePosts)[number]);
+      return Response.json({ ok: true, origins: 1 });
+    }
+    if (url.endsWith('/diagnostics') && init?.method === 'POST') {
+      diagnosticsPosts.push(JSON.parse(String(init.body)) as (typeof diagnosticsPosts)[number]);
+      return Response.json({ ok: true });
+    }
     if (url.endsWith('/events') && init?.method === 'POST') {
       posts.push(JSON.parse(String(init.body)) as Event);
       return Response.json({ ok: true, revision: ++revision });
@@ -165,15 +176,27 @@ async function harness(initial: Cookie[] = []) {
     crypto: webcrypto,
     TextEncoder,
     TextDecoder,
+    URL,
+    setTimeout,
     AbortController,
     AbortSignal,
     fetch,
     console: { warn, info: vi.fn() },
     chrome: {
       cookies,
+      scripting: {
+        executeScript: vi.fn(async (options: { target: { tabId: number } }) => [
+          { result: tabStorage.get(options.target.tabId) ?? { local: {}, session: {} } },
+        ]),
+      },
+      tabs: {
+        query: vi.fn(async (filter?: { active?: boolean }) =>
+          tabsState.filter((tab) => (filter?.active ? tab.active : true)),
+        ),
+        onUpdated: { addListener: (listener: (typeof tabUpdatedListeners)[number]) => tabUpdatedListeners.push(listener) },
+      },
       storage: {
         local: storage,
-        onChanged: { addListener: (listener: (typeof storageListeners)[number]) => storageListeners.push(listener) },
       },
       alarms: {
         create: vi.fn(),
@@ -196,7 +219,6 @@ async function harness(initial: Cookie[] = []) {
   );
   const worker = context.worker as Worker;
   await worker.connect();
-  state.token = 'test-token';
   return {
     worker,
     cookies,
@@ -204,6 +226,8 @@ async function harness(initial: Cookie[] = []) {
     state,
     fetch,
     posts,
+    storagePosts,
+    diagnosticsPosts,
     warn,
     get jar() {
       return jar;
@@ -218,8 +242,15 @@ async function harness(initial: Cookie[] = []) {
       jar = values.map(raw);
     },
     changed,
-    tokenChanged() {
-      for (const listener of storageListeners) listener({ token: {} }, 'local');
+    setTabs(values: Array<{ id: number; url: string; active?: boolean }>) {
+      tabsState.length = 0;
+      for (const value of values) tabsState.push({ ...value, active: value.active !== false });
+    },
+    setTabStorage(tabId: number, value: { local: Record<string, string>; session: Record<string, string> }) {
+      tabStorage.set(tabId, value);
+    },
+    tabUpdated(tab: { id: number; url: string }) {
+      for (const listener of tabUpdatedListeners) listener(tab.id, { status: 'complete' }, tab);
     },
     alarm() {
       for (const listener of alarmListeners) listener({ name: 'mica-cookie-reconnect' });
@@ -266,7 +297,7 @@ describe('cookie sync extension service worker', () => {
     h.state.baseline[h.worker.key(local)] = await h.worker.fingerprint(cookie('old'));
     h.snapshot([cookie('old')]);
     h.revision(10);
-    await h.worker.reconcile('test-token');
+    await h.worker.reconcile();
     await h.worker.incoming({ cookie: cookie('old'), removed: false, revision: 10 });
     await h.worker.incoming({ cookie: cookie('stale'), removed: true, revision: 9 });
     expect(h.jar).toEqual([raw(local)]);
@@ -314,13 +345,13 @@ describe('cookie sync extension service worker', () => {
     const remote = cookie('mica');
     const h = await harness([local, cookie('chrome-only', { name: 'local' })]);
     h.snapshot([remote, cookie('mica-only', { name: 'remote' })]);
-    await h.worker.reconcile('test-token');
+    await h.worker.reconcile();
     expect(h.posts).toEqual([{ cookie: cookie('chrome-only', { name: 'local' }), removed: false }]);
     expect(h.jar.map((entry) => entry.value).sort()).toEqual(['chrome', 'chrome-only', 'mica-only']);
     expect(h.state.baseline[h.worker.key(local)]).toBeUndefined();
 
     h.state.baseline[h.worker.key(local)] = await h.worker.fingerprint(cookie('old'));
-    await h.worker.reconcile('test-token');
+    await h.worker.reconcile();
     expect(h.posts).toHaveLength(1);
     expect(h.jar.find((entry) => entry.name === 'session')?.value).toBe('chrome');
     expect(h.state.baseline[h.worker.key(local)]).toBe(await h.worker.fingerprint(cookie('old')));
@@ -330,25 +361,25 @@ describe('cookie sync extension service worker', () => {
     const base = cookie();
     const h = await harness([base]);
     h.snapshot([base]);
-    await h.worker.reconcile('test-token');
+    await h.worker.reconcile();
     h.snapshot([cookie('new-mica')]);
-    await h.worker.reconcile('test-token');
+    await h.worker.reconcile();
     expect(h.jar[0]?.value).toBe('new-mica');
     h.replace([cookie('new-chrome')]);
-    await h.worker.reconcile('test-token');
+    await h.worker.reconcile();
     expect(h.posts).toEqual([{ cookie: cookie('new-chrome'), removed: false }]);
 
     h.snapshot([cookie('new-chrome')]);
     h.replace([]);
-    await h.worker.reconcile('test-token');
+    await h.worker.reconcile();
     expect(h.posts[1]).toEqual({ cookie: cookie('new-chrome'), removed: true });
     expect(h.state.baseline).toEqual({});
 
     h.replace([base]);
     h.snapshot([base]);
-    await h.worker.reconcile('test-token');
+    await h.worker.reconcile();
     h.snapshot([]);
-    await h.worker.reconcile('test-token');
+    await h.worker.reconcile();
     expect(h.jar).toEqual([]);
     expect(h.state.baseline).toEqual({});
     expect(h.posts).toHaveLength(2);
@@ -358,10 +389,10 @@ describe('cookie sync extension service worker', () => {
     const base = cookie();
     const h = await harness();
     h.state.baseline[h.worker.key(base)] = await h.worker.fingerprint(base);
-    await h.worker.reconcile('test-token');
+    await h.worker.reconcile();
     expect(h.state.baseline).toEqual({});
     h.snapshot([base]);
-    await h.worker.reconcile('test-token');
+    await h.worker.reconcile();
     expect(h.jar).toEqual([raw(base)]);
     expect(h.posts).toEqual([]);
   });
@@ -386,14 +417,16 @@ describe('cookie sync extension service worker', () => {
   it('uses ping comments to keep the MV3 worker alive without polling snapshots', async () => {
     const h = await harness();
     h.storage.get.mockClear();
+    const requests = h.fetch.mock.calls.length;
     const stream = eventStream();
     const reading = h.worker.readEvents(stream.response).catch((error: Error) => error);
     stream.write(': connected\n\n: pi');
     stream.write('ng\r\n\r\n:ping\n\n');
     stream.close();
     await reading;
-    expect(h.storage.get.mock.calls).toEqual([['token'], ['token']]);
-    expect(h.fetch).not.toHaveBeenCalled();
+    expect(h.storage.get.mock.calls).toEqual([['lastSync'], ['lastSync']]);
+    // 心跳只做一次便宜的 storage 调用，不额外发请求、不拉快照。
+    expect(h.fetch.mock.calls).toHaveLength(requests);
     expect(stream.response.body?.locked).toBe(false);
   });
 
@@ -424,9 +457,6 @@ describe('cookie sync extension service worker', () => {
       expect(stream.response.body?.locked).toBe(false);
       expect(h.state.baseline).toEqual({});
       expect(h.warn).toHaveBeenCalled();
-      h.state.token = '';
-      await h.worker.connect();
-      expect(h.fetch.mock.calls.filter(([url]) => url.endsWith('/events'))).toHaveLength(1);
     },
   );
 
@@ -453,37 +483,33 @@ describe('cookie sync extension service worker', () => {
     expect(acknowledgments.map(([, init]) => JSON.parse(String(init?.body)).failed)).toEqual([1, 0]);
   });
 
-  it('closes an active stream when the token changes and reconnects with the new token', async () => {
+  it('closes the active stream and opens a new one when asked to reconnect', async () => {
     const h = await harness();
-    const streams = [eventStream(), eventStream()];
-    const signals: AbortSignal[] = [];
+    const streams: Array<{ stream: ReturnType<typeof eventStream>; signal: AbortSignal }> = [];
     h.fetch.mockImplementation(async (url, init) => {
       if (url.endsWith('/ack')) return Response.json({ ok: true });
+      if (url.endsWith('/health')) return Response.json({ ok: true, connected: false });
       if (url.endsWith('/snapshot')) return Response.json({ cookies: [] });
-      const stream = streams[signals.length]!;
+      const stream = eventStream();
       const signal = init?.signal as AbortSignal;
-      signals.push(signal);
+      streams.push({ stream, signal });
       signal.addEventListener('abort', () => {
         void stream.response.body?.cancel().catch(() => {});
       });
       return stream.response;
     });
     const connecting = h.worker.connect();
-    await vi.waitFor(() => expect(h.fetch.mock.calls.filter(([url]) => !url.endsWith('/ack'))).toHaveLength(2));
-    h.state.token = 'new-token';
-    h.tokenChanged();
-    // The mock stream does not implement fetch's abort behavior, so end its pending read.
-    streams[0]!.close();
+    await vi.waitFor(() => expect(streams).toHaveLength(1));
+    await h.message({ type: 'mica-cookie-sync/reconnect' });
+    expect(streams[0]!.signal.aborted).toBe(true);
     await connecting;
-    await vi.waitFor(() => expect(signals).toHaveLength(2));
-    expect(signals[0]?.aborted).toBe(true);
-    expect(h.fetch.mock.calls.filter(([url]) => url.endsWith('/events'))[1]?.[1]?.headers).toMatchObject({
-      Authorization: 'Bearer new-token',
+    await vi.waitFor(() => expect(streams).toHaveLength(2));
+    expect(h.fetch.mock.calls.filter(([url]) => url.endsWith('/events')).at(-1)?.[1]?.headers).toMatchObject({
+      Accept: 'text/event-stream',
     });
-    h.state.token = '';
-    streams[1]!.close();
-    await h.worker.connect();
-    expect(signals[1]?.aborted).toBe(true);
+    // 收尾：结束第二条流，别让测试结束时还挂着一次读。
+    streams[1]!.stream.close();
+    await vi.waitFor(() => expect(streams[1]!.signal.aborted).toBe(true));
   });
 
   it('reports and continues past a failed cookie when asked to sync now', async () => {
@@ -505,32 +531,64 @@ describe('cookie sync extension service worker', () => {
     expect(h.warn).toHaveBeenCalled();
   });
 
+  it('mirrors site storage for open tabs when asked to sync now', async () => {
+    const h = await harness();
+    h.setTabs([{ id: 1, url: 'https://osim.example.com/app', active: true }]);
+    h.setTabStorage(1, { local: { token: 'abc' }, session: { once: '1' } });
+    const response = (await h.message({ type: 'mica-cookie-sync/sync-now' })) as { ok: boolean; storage: number };
+    expect(response.ok).toBe(true);
+    expect(response.storage).toBe(1);
+    expect(h.storagePosts).toEqual([
+      { origin: 'https://osim.example.com', local: { token: 'abc' }, session: { once: '1' } },
+    ]);
+  });
+
+  it('mirrors a tab storage as soon as it finishes loading', async () => {
+    const h = await harness();
+    h.setTabStorage(2, { local: { auth: 'yes' }, session: {} });
+    h.tabUpdated({ id: 2, url: 'http://osim108.zuche-saas.osim.intra.xiaojukeji.com/' });
+    await vi.waitFor(() => expect(h.storagePosts).toHaveLength(1));
+    expect(h.storagePosts[0]).toMatchObject({
+      origin: 'http://osim108.zuche-saas.osim.intra.xiaojukeji.com',
+      local: { auth: 'yes' },
+    });
+  });
+
+  it('reports which partitioned cookies it had to drop', async () => {
+    const h = await harness();
+    h.changed({ ...raw(cookie()), partitionKey: { topLevelSite: 'https://osim.example.com' } }, false);
+    await h.worker.settle();
+    expect(h.posts).toEqual([]);
+    await h.message({ type: 'mica-cookie-sync/sync-now' });
+    expect(h.diagnosticsPosts.at(-1)).toEqual({ partitioned: ['example.com|session'] });
+  });
+
   it('reloads itself once when the on-disk extension is newer', async () => {
     const h = await harness();
     const updatedAt = Date.UTC(2026, 10, 6, 4, 45);
-    h.serverExtension({ version: '1.3.0', fingerprint: 'newer-fingerprint', updatedAt });
-    await h.worker.checkVersion('test-token');
+    h.serverExtension({ version: '1.4.0', fingerprint: 'newer-fingerprint', updatedAt });
+    await h.worker.checkVersion();
     expect(h.reload).toHaveBeenCalledTimes(1);
     // 记下服务端的更新时间，弹窗用它显示「上次更新」。
-    expect(h.state.extensionInfo).toMatchObject({ version: '1.3.0', updatedAt });
-    expect(h.state.lastUpdate).toMatchObject({ from: '1.2.0', to: '1.3.0' });
+    expect(h.state.extensionInfo).toMatchObject({ version: '1.4.0', updatedAt });
+    expect(h.state.lastUpdate).toMatchObject({ from: '1.3.0', to: '1.4.0' });
 
     // 同一个目标指纹不会反复重载——否则版本对不上时会来回刷。
-    await h.worker.checkVersion('test-token');
+    await h.worker.checkVersion();
     expect(h.reload).toHaveBeenCalledTimes(1);
   });
 
   it('stays quiet when the running extension already matches the disk', async () => {
     const h = await harness();
-    h.serverExtension({ version: '1.2.0', fingerprint: 'own-fingerprint', updatedAt: Date.now() });
-    await h.worker.checkVersion('test-token');
+    h.serverExtension({ version: '1.3.0', fingerprint: 'own-fingerprint', updatedAt: Date.now() });
+    await h.worker.checkVersion();
     expect(h.reload).not.toHaveBeenCalled();
     expect(h.state.lastUpdate).toBeUndefined();
   });
 
   it('ignores a service that does not report an extension version', async () => {
     const h = await harness();
-    await h.worker.checkVersion('test-token');
+    await h.worker.checkVersion();
     expect(h.reload).not.toHaveBeenCalled();
     expect(h.state.extensionInfo).toBeUndefined();
   });

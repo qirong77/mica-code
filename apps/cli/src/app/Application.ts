@@ -315,6 +315,8 @@ export class Application {
               group: options.group,
               // 图标跟着工具实例走：终端直接读注册表，桌面读它的投影（见 publishIcons）。
               icon: options.icon,
+              // 门控工具：会话里加载过这条 skill 之后才进工具列表（见 AgentRuntime 的工具过滤）。
+              skill: options.skill,
             });
             return {
               dispose: () => {

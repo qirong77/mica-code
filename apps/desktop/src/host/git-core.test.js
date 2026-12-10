@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test'
 import {
   baseBranchLabel,
   compareChangePaths,
+  compareRefLabel,
   isBaseBranch,
   parseNameStatus,
   parseNumstat,
@@ -101,6 +102,15 @@ describe('base branch', () => {
     expect(baseBranchLabel('origin/master')).toBe('master')
     expect(baseBranchLabel('master')).toBe('master')
     expect(baseBranchLabel('')).toBe('')
+  })
+
+  it('比较标题只去掉远端名，分支名里的 / 原样保留', () => {
+    expect(compareRefLabel('refs/remotes/origin/master')).toBe('master')
+    expect(compareRefLabel('origin/master')).toBe('master')
+    expect(compareRefLabel('refs/heads/feature/ddp-x')).toBe('feature/ddp-x')
+    expect(compareRefLabel('feature/ddp-x')).toBe('feature/ddp-x')
+    expect(compareRefLabel('refs/tags/v1.2.0')).toBe('v1.2.0')
+    expect(compareRefLabel('')).toBe('')
   })
 
   it('完整 ref 名取短名（for-each-ref 给的是 refs/heads/...）', () => {

@@ -16,6 +16,15 @@ if (process.env.MICA_FILES_TEST_CHILD === '1') {
   mock.module('@packages/mica-file-mentions/index.js', () => ({ findFileMentions: mock() }))
   mock.module('./git-ignore', () => ({ ignoredEntries: mock() }))
   mock.module('./git-ops', () => ({ noteWorktreeChange: mock(), repositoryRootOf: mock() }))
+
+  const picks = []
+  mock.module('./system-checks', () => ({
+    pickDirectoryNative: mock(async (input) => {
+      picks.push(input)
+      return { canceled: false, path: '/picked/dir' }
+    })
+  }))
+
   mock.module('./search-files', () => ({ listSearchFiles: mock(() => []) }))
   mock.module('./search-core', () => ({
     asciiNeedle: mock(() => null),
@@ -57,6 +66,15 @@ if (process.env.MICA_FILES_TEST_CHILD === '1') {
       searches[2].resolve({ items: [], truncated: false, cancelled: true })
       expect((await second).cancelled).toBe(false)
       await replacement
+    })
+  })
+
+  describe('native directory picker', () => {
+    it('把标题与默认目录转给主进程的面板', async () => {
+      const pick = handlers.get('files:pick-directory')
+      const result = await pick(null, { title: '选择项目目录', defaultPath: '/repo/one' })
+      expect(result).toEqual({ canceled: false, path: '/picked/dir' })
+      expect(picks.at(-1)).toEqual({ title: '选择项目目录', defaultPath: '/repo/one' })
     })
   })
 } else {

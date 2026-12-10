@@ -21,6 +21,7 @@ import {
   isToolParallelSafe,
   isToolOverlappable,
   isToolPrimaryAgentOnly,
+  getToolGateSkill,
   observeToolExecution,
 } from './registry.js';
 import { mcpToolNamePrefix, sanitizeToolNamePart } from './toolNames.js';
@@ -68,6 +69,8 @@ export const micaTools = {
   isOverlappable: isToolOverlappable,
   /** 判断工具是否只允许顶层 agent 使用。 */
   isPrimaryAgentOnly: isToolPrimaryAgentOnly,
+  /** 这条工具由哪条 skill 打开（`ctx.tools.register(tool, { skill })`）；没门控时为 undefined。 */
+  getGateSkill: getToolGateSkill,
   /** 观察所有工具执行，用于审计、变更追踪等横切能力。 */
   observeExecution: observeToolExecution,
   sanitizeToolNamePart,

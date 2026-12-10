@@ -3,6 +3,7 @@ import {
   buildCompareRows,
   comparePickerItems,
   comparePreferences,
+  compareTitle,
   compareTreeKey,
   filterCompareFiles,
   isFileReviewed,
@@ -237,5 +238,21 @@ describe('base picker choices', () => {
     })
     expect(picked.find((item) => item.current)?.name).toBe('v1')
     expect(picked[0].current).toBe(false)
+  })
+})
+
+describe('comparison titles', () => {
+  test('评审别人的分支时标题用要比的那条分支，不是工作区检出的分支', () => {
+    const repository = { headLabel: '2026_1104_yikoujia', baseLabel: 'master' }
+    expect(compareTitle(repository, { branch: 'feature/checked-out' })).toBe(
+      '2026_1104_yikoujia · 相对 master'
+    )
+  })
+
+  test('比的是工作区（宿主没给 headLabel）时退回检出分支名', () => {
+    expect(compareTitle({ baseLabel: 'master' }, { branch: 'feature/x' })).toBe(
+      'feature/x · 相对 master'
+    )
+    expect(compareTitle(null)).toBe('HEAD · 相对 HEAD')
   })
 })

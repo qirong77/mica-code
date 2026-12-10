@@ -2,6 +2,7 @@ import { ArcoAction } from '@mica-config-ui/web'
 import { IconArrowLeft, IconCheck, IconFileDiff, IconX } from '@tabler/icons-react'
 import { useEffect, useRef } from 'react'
 import { FileIcon } from './FileIcon'
+import { compareTitle } from './git-compare-model'
 import { isFileReviewed } from './git-review'
 import { fileName } from './monaco'
 
@@ -111,18 +112,32 @@ export function GitReviewTabs({
 export function GitCompareWelcome({ repository, branch, reviewed, onOpen, loading }) {
   const files = repository?.files || []
   const remaining = files.filter((file) => !isFileReviewed(file, reviewed))
+  // 已合入基线：比出来为空是事实，说清楚原因，别让人以为漏了差异。
+  const merged = !files.length && Boolean(repository?.merged)
   return (
     <div className="grid min-h-0 flex-1 place-items-center overflow-auto p-6">
       <div className="max-w-sm text-center text-[13px] text-fg-muted">
         <IconFileDiff size={42} stroke={1} className="mx-auto mb-4 text-fg-faint" />
         <div className="mb-2 text-[16px] text-fg">
-          {files.length ? '查看分支上的每一处更改' : loading ? '正在读取比较…' : 'Git 比较'}
+          {files.length
+            ? '查看分支上的每一处更改'
+            : loading
+              ? '正在读取比较…'
+              : merged
+                ? '这条分支已经合入基线'
+                : 'Git 比较'}
         </div>
         <p className="break-all">
           {repository
-            ? `${branch || 'HEAD'} · 相对 ${repository.baseLabel || 'HEAD'}`
+            ? compareTitle(repository, { branch })
             : '从左侧选择目标分支，查看当前工作区的完整差异。'}
         </p>
+        {merged && (
+          <p className="mt-3">
+            它的提交全都已经在基线里了，所以相对基线没有差异可看。想看它当初改了什么，
+            把目标分支换成一个更早的 ref（它分出来时的那个提交或 tag）。
+          </p>
+        )}
         {!!files.length && (
           <>
             <p className="mt-3">

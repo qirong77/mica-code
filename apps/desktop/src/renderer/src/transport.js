@@ -513,11 +513,6 @@ function createWebApi(env) {
       renameDraft: (id, cwd, title) => invoke('chat:rename-session', { id, cwd, title })
     },
 
-    workspace: {
-      // 服务端没有原生选择器；网页端改用应用内目录选择器（App.jsx 的 CwdModal）
-      selectDirectory: async () => ({ canceled: true })
-    },
-
     // 界面状态的唯一事实来源在运行时（草稿 / 最近路径 / 面板布局），页面返回的就是
     // 所有窗口共享的那一份；`ui-state:changed` 会把变更推给每一个已连接页面。
     uiState: webUiState,
@@ -572,6 +567,9 @@ function createWebApi(env) {
       read: (path) => invoke('files:read', { path }),
       // 路径点击要先知道目标是文件还是目录（页面侧没有文件系统）
       stat: (path) => invoke('files:stat', { path }),
+      // 系统原生的目录面板（macOS 的 sheet 由主进程开）。纯浏览器里没有，
+      // 回 `{ canceled: true, error }`，调用方退回应用内目录浏览。
+      pickDirectory: (options = {}) => invoke('files:pick-directory', options),
       write: (path, content, expectedVersion) =>
         invoke('files:write', { path, content, expectedVersion }),
       // `@` 补全候选：与 CLI 的 file-mention 插件共用 mica-file-mentions

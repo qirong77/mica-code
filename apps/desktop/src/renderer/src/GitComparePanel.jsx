@@ -318,6 +318,9 @@ export function GitComparePanel({
       : compareBase?.kind && compareBase.kind !== 'auto'
         ? compareBase.name || compareBase.ref || repository?.baseLabel || '选择基线'
         : repository?.baseLabel || '自动基线'
+  // 标题用宿主算好的短名（去掉 `origin/`，与右侧编辑器、欢迎页同一口径）；
+  // `baseName` 留给选择框，那里要显示用户点的是哪一个 ref。
+  const baseLabel = repository?.baseLabel || baseName
   const failure = error || repository?.error
   // 评审模式：当前分支不是当前工作区，所以「工作区」那套文案不适用。
   const reviewMode = Boolean(compareHead)
@@ -327,6 +330,9 @@ export function GitComparePanel({
     ? repository?.headLabel || compareHead?.name || compareHead?.ref || '选择分支'
     : '工作区'
   const targetName = reviewMode ? headName : branchName
+  // 要比的那一侧已经合入基线：diff 为空是事实，得说出原因，否则像漏算了差异。
+  const merged = Boolean(repository?.merged)
+  const canSwitchToWorktree = Boolean(!loading && merged && reviewMode && onCompareHeadChange)
   const filtered = Boolean(query.trim() || preferences.unreviewedOnly)
   const unavailable = !cwd || !repository || Boolean(failure)
 
@@ -564,21 +570,23 @@ export function GitComparePanel({
         </ArcoAction>
       </header>
 
-      {/* 比较的两头各一格：上「当前分支」（我在开发的一侧，缺省工作区），下「目标分支」
-          （合入的去处，通常是默认分支）。两格随时可换，改的只是这一页的对比，不碰会话。 */}
+      {/* 比较的两头各一格：上「比较分支」（我在开发的一侧，缺省工作区），下「目标分支」
+          （合入的去处，通常是默认分支）。两格随时可换，改的只是这一页的对比，不碰会话。
+          上面那格不能叫「当前分支」：它是按仓库记住的选择，checkout 到别的分支后仍停在
+          上一条分支上（评审别人的需求就是这种用法），叫当前分支会让人以为在比工作区。 */}
       <div className="mx-2 mb-1 shrink-0 overflow-hidden rounded-sm border border-line-soft bg-overlay-subtle">
         <ArcoAction
           type="button"
           className="flex h-8 w-full min-w-0 items-center gap-2 px-2 mica-arco-row text-left focus-visible:outline focus-visible:outline-1 focus-visible:outline-accent disabled:opacity-40"
           disabled={!cwd || !onCompareHeadChange}
-          title={`当前分支：${headName} · 点击选择分支、标签或提交`}
-          aria-label={`当前分支：${headName}`}
+          title={`比较分支：${headName} · 点击选择分支、标签或提交`}
+          aria-label={`比较分支：${headName}`}
           aria-haspopup="dialog"
           aria-expanded={pickerOpen === 'head'}
           onClick={() => setPickerOpen('head')}
         >
           <IconFileDiff size={15} className="shrink-0 text-fg-soft" />
-          <span className="shrink-0 select-text text-[11px] text-fg-muted">当前分支</span>
+          <span className="shrink-0 select-text text-[11px] text-fg-muted">比较分支</span>
           <span className="min-w-0 flex-1 select-text truncate text-[12px] text-fg-strong">
             {headName}
           </span>
@@ -671,7 +679,7 @@ export function GitComparePanel({
           />
           <IconGitBranch size={12} className="shrink-0 text-fg-dim" />
           <span className="min-w-0 flex-1 truncate text-[11px] text-fg-soft">
-            {reviewMode ? `${targetName} · 相对 ${baseName}` : `${branchName} · 工作区`}
+            {reviewMode ? `${targetName} · 相对 ${baseLabel}` : `${branchName} · 工作区`}
           </span>
           <span className="mr-1 text-[10px] tabular-nums text-fg-muted">
             {filtered ? `${visibleFiles.length}/` : ''}
@@ -713,13 +721,28 @@ export function GitComparePanel({
             <p>
               {loading
                 ? '正在比较…'
-                : headComparison
-                  ? '工作区没有未提交的更改。'
-                  : `相对 ${baseName} 没有更改。`}
+                : merged
+                  ? `${targetName} 已经合入 ${baseLabel}，没有自己的提交。`
+                  : headComparison
+                    ? '工作区没有未提交的更改。'
+                    : `相对 ${baseLabel} 没有更改。`}
             </p>
+            {/* 这里最常见的一种「空」不是漏算，而是选中的那一侧早就合进了基线：给一条
+                回到工作区的路，比让人去猜选择框为什么还停在上一条分支上要好。 */}
+            {canSwitchToWorktree && (
+              <ArcoAction
+                type="button"
+                className="mt-2 hover:underline"
+                onClick={() =>
+                  onCompareHeadChange({ kind: 'worktree', ref: null, name: '工作区' })
+                }
+              >
+                切回工作区比较
+              </ArcoAction>
+            )}
             <ArcoAction
               type="button"
-              className="mt-2 hover:underline"
+              className={canSwitchToWorktree ? 'mt-1 hover:underline' : 'mt-2 hover:underline'}
               onClick={() => setPickerOpen('base')}
             >
               选择其他目标分支

@@ -64,6 +64,12 @@ lease 并应用配置后、保存用户输入前执行，供插件观察轮前�
   manager 按 `MicaPlugin.root` 读进来注册，插件不必写代码。注册进来的 skill 与磁盘扫描出来的完全同权
   （system prompt 索引、`skill` 工具、会话能力开关）；磁盘上的同名 skill 优先，被遮蔽的条目会报成一条
   健康状态。正文来自内存 / 需要运行时生成时仍用 `ctx.skills.register()`，`skipped` 同理。
+- 随包单条 skill：官方插件编进单二进制后没有 `root`，清单 `skills` 那条路读不到正文——用
+  `registerBundledSkill(ctx, { dirName, markdown })`（`PluginBundledSkill.ts`）：正文内嵌
+  （`import … with { type: 'text' }`），装配时写到 `$MICA_HOME/<dirName>/SKILL.md`（内容没变不动文件）
+  再注册，返回 `{ dir, skill, registration }`。落盘不是可选项：`/` 补全插入的就是 `baseDir/SKILL.md`。
+- 工具门控：`ctx.tools.register(tool, { skill: 'name' })` 注册的工具**不进工具列表**，本会话加载过那条
+  skill 之后才出现（判定在 `AgentRuntime`，注册表只回答归属）。给「不常用但一用就要一串约定」的能力用。
 - 内置角色：普通目录插件从 `MicaPlugin.root` 读取清单 `roles`；编译进产物、没有目录的官方插件可以用
   `embeddedRoles` 发布同样的角色索引。两者都带 `tag: "plugin"`，正文进入角色 prompt 而不是默认 prompt。
 - 运行条件：清单里的 `desktop.checks` 声明插件依赖的权限与外部工具，取值只能来自
@@ -392,3 +398,5 @@ context.onDispose(() => registration.dispose());
 - `index.ts`：公共 API 聚合导出。
 
 插件工具通过 `ctx.tools.register()` 注册时，由 PluginManager 自动注入 `group: { key, label }`（插件 id 与清单名称），宿主传给工具 registry。会话能力与默认能力列表按插件归组，只提供整组开关；工具详情的开关同样作用于整组。
+
+注册选项里的 `skill` 是**工具门控**（不是分类）：声明后工具照常注册、照常出现在能力目录与图标投影里，但不进本轮请求的工具列表，直到这个会话加载过那条 skill。`PluginManager` 原样把它转给 `micaTools.registerRuntime()`，由 `getToolGateSkill()` 回答归属、`AgentRuntime.isToolEnabledByCapabilities()` 结合本会话的加载记录判定——注册表是进程级的，不能拿它冒充会话状态。

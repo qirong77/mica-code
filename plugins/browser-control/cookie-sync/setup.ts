@@ -1,10 +1,10 @@
-import { randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { PluginContext } from '@packages/mica-plugin/index.js';
 import type { OperationOutcome } from '@packages/mica-diagnostics/operation.js';
+import { prepareExtensionInstall, type InstallPrep } from './install.js';
 import { startCookieService } from './service.js';
-import { updatePluginData } from './status.js';
+import { updatePluginStatus } from './status.js';
 import {
   extensionAssets,
   extensionFiles,
@@ -14,27 +14,9 @@ import {
 
 export const COOKIE_SYNC_PORT = 19387;
 
-function serviceToken(dataDir: string): string {
-  mkdirSync(dataDir, { recursive: true });
-  const file = join(dataDir, 'token');
-  try {
-    const token = readFileSync(file, 'utf8').trim();
-    if (token.length >= 32) return token;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-  }
-  const generated = randomBytes(32).toString('hex');
-  try {
-    writeFileSync(file, generated, { flag: 'wx', mode: 0o600 });
-    return generated;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
-      const existing = readFileSync(file, 'utf8').trim();
-      if (existing.length >= 32) return existing;
-    }
-    throw error;
-  }
-}
+/** 插件详情里的状态行。等待态顺带说清「还没装扩展」这个最常见的原因。 */
+const STATUS_WAITING = '等待 Chrome（首次需在 Chrome 里加载扩展）';
+const STATUS_CONNECTED = 'Chrome 已连接';
 
 export type ExtensionInfo = { dir: string; version: string; fingerprint: string; updatedAt: number };
 
@@ -59,7 +41,7 @@ function readMeta(file: string): ExtensionMeta | null {
  * 它表示「这份扩展最近一次被更新是什么时候」，不能每次启动都变成当前时间。
  */
 function syncExtension(dataDir: string): ExtensionInfo {
-  const target = join(dataDir, 'extension-v2');
+  const target = join(dataDir, 'extension');
   const metaFile = join(dataDir, 'extension-meta.json');
   const meta = readMeta(metaFile);
   const expected: Array<[string, Buffer]> = Object.entries(extensionFiles).map(([name, content]) => [
@@ -91,28 +73,48 @@ function syncExtension(dataDir: string): ExtensionInfo {
   return { dir: target, version: extensionVersion, fingerprint: extensionFingerprint, updatedAt };
 }
 
+/**
+ * 「安装 Chrome 扩展」动作的结果。
+ *
+ * 配置页把结果摊成一行，所以这里写成一整段：先说清目录在哪、已经替他做了什么，再把
+ * Chrome 那边剩下的三步按顺序说完。装好之后扩展不需要任何配置——口令那一层已经没有了。
+ */
+export function installMessage(extension: ExtensionInfo, prep: InstallPrep): string {
+  const prepared = [
+    prep.copied ? '路径已复制到剪贴板' : '',
+    prep.revealed ? '已在 Finder 里定位这个目录' : '',
+    prep.opened ? '已替你打开扩展页' : '',
+  ]
+    .filter(Boolean)
+    .join('、');
+  return [
+    `Chrome 扩展 v${extension.version} 的目录：${extension.dir}${prepared ? `（${prepared}）` : ''}。`,
+    '1) 打开 chrome://extensions，右上角开「开发者模式」；',
+    '2) 点「加载已解压的扩展程序」，在文件框按 ⌘⇧G 粘贴这个目录路径、选中它；',
+    '3) 装好即连，不用填口令、不用改任何设置，点扩展图标就能看到状态。',
+    'Chrome 里如果还挂着这条扩展的旧条目，先移除再加载这个目录。',
+    `同步服务只在本机 127.0.0.1:${COOKIE_SYNC_PORT} 监听，Mica 退出就停止同步。`,
+  ].join('');
+}
+
 export type CookieSyncSetupOptions = {
-  /** 扩展、口令与同步状态都放这里；沿用原 Browser Cookie Sync 的目录，已安装的扩展不必重装。 */
+  /** 扩展、上次写入记录与状态行都在这个插件的 data 目录里。 */
   dataDir: string;
-  /** 插件详情里的状态行读的是当前插件自己的 data.json。 */
-  statusDir: string;
 };
 
 /**
- * Browser Cookie Sync：随 Browser Control 插件一起装配。
+ * Cookie 同步（Chrome 扩展）：随 Browser Control 插件一起装配。
  *
  * 服务只在本机 127.0.0.1:19387 监听，多个会话宿主同时装配时只有一个能绑上端口，
  * 其余进程按 `owned_elsewhere` 跳过并继续每 15 秒检查一次接管机会。
  */
-export function setupCookieSync(ctx: PluginContext, { dataDir, statusDir }: CookieSyncSetupOptions): void {
+export function setupCookieSync(ctx: PluginContext, { dataDir }: CookieSyncSetupOptions): void {
   // 插件每次加载都同步一次：Mica 升级后内嵌的扩展资源变新，磁盘上的副本自动跟上，
   // 扩展自己会比对 /health 里的指纹并重载，用户不需要重新「加载已解压的扩展程序」。
   let extension = syncExtension(dataDir);
-  ctx.actions?.register('connection', async () => {
+  ctx.actions?.register('install', async () => {
     extension = syncExtension(dataDir);
-    return {
-      message: `Chrome 扩展 v${extension.version}（更新于 ${new Date(extension.updatedAt).toLocaleString()}）目录：${extension.dir}（chrome://extensions → 加载已解压的扩展程序）。在扩展弹窗里粘贴连接口令：${serviceToken(dataDir)}。服务地址：http://127.0.0.1:${COOKIE_SYNC_PORT}。口令只填到本机扩展，不要发给网站。`,
-    };
+    return { message: installMessage(extension, prepareExtensionInstall(extension.dir)) };
   });
 
   if (!process.env.MICA_BROWSER_URL || !ctx.desktop) return;
@@ -129,28 +131,30 @@ export function setupCookieSync(ctx: PluginContext, { dataDir, statusDir }: Cook
     try {
       const started = await startCookieService({
         port: COOKIE_SYNC_PORT,
-        token: serviceToken(dataDir),
         micaBrowserUrl: process.env.MICA_BROWSER_URL!,
         extensionInfo: () => extension,
+        // 浏览器拒收某条 cookie 时把名字与原因记下来：不同步值，但足够判断是哪类属性写不进去。
+        onWriteRejected: (entries) => ctx.logger.warn('cookie-sync:write-rejected', { entries }),
+        onInvalidCookie: (entry) => ctx.logger.warn('cookie-sync:rejected-event', entry),
         onClientCount: (count) =>
-          updatePluginData(statusDir, { target: { text: count > 0 ? 'Chrome 已连接' : '等待 Chrome' } }),
+          updatePluginStatus(dataDir, { target: { text: count > 0 ? STATUS_CONNECTED : STATUS_WAITING } }),
         onObservation: (event) => {
           const issueKey = `sync:${event.direction}`;
           if (event.outcome === 'error') {
             ctx.logger.warn('cookie-sync:operation', event);
             if (degradedDirections.get(event.direction) !== event.code)
-              ctx.health.report({ issueKey, level: 'warn', message: `Cookie 同步 ${event.direction} 异常（${event.code}），正在自动恢复` });
+              ctx.health.report({ issueKey, level: 'warn', message: `登录态同步 ${event.direction} 异常（${event.code}），正在自动恢复` });
             degradedDirections.set(event.direction, event.code);
           } else if (event.outcome === 'recovered' || (!observedDirections.has(event.direction) && !['incremental', 'to-browser'].includes(event.direction))) {
             ctx.logger.info('cookie-sync:recovered', event);
             if (degradedDirections.has(event.direction) || ctx.health.read?.(issueKey)?.level === 'warn')
-              ctx.health.report({ issueKey, level: 'ok', message: `Cookie 同步 ${event.direction} 已恢复` });
+              ctx.health.report({ issueKey, level: 'ok', message: `登录态同步 ${event.direction} 已恢复` });
             degradedDirections.delete(event.direction);
           }
           if (event.direction === 'reconcile' && event.outcome !== 'error' && event.repairPending === 0) {
             for (const direction of ['incremental', 'to-browser']) {
               if (degradedDirections.has(direction) || ctx.health.read?.(`sync:${direction}`)?.level === 'warn') {
-                ctx.health.report({ issueKey: `sync:${direction}`, level: 'ok', message: 'Cookie 同步补偿已由 Chrome 确认完成' });
+                ctx.health.report({ issueKey: `sync:${direction}`, level: 'ok', message: '登录态同步补偿已由 Chrome 确认完成' });
                 degradedDirections.delete(direction);
               }
             }
@@ -163,16 +167,16 @@ export function setupCookieSync(ctx: PluginContext, { dataDir, statusDir }: Cook
         return { outcome: 'cancelled', code: 'disposed' };
       }
       service = started;
-      updatePluginData(statusDir, { target: { text: '等待 Chrome' } });
+      updatePluginStatus(dataDir, { target: { text: STATUS_WAITING } });
       ctx.health.clear('service:listener');
       return { outcome: 'waiting', code: 'listener_ready' };
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EADDRINUSE') {
-        updatePluginData(statusDir, { target: { text: '服务启动失败', tone: 'error' } });
+        updatePluginStatus(dataDir, { target: { text: '服务启动失败', tone: 'error' } });
         ctx.health.report({
           issueKey: 'service:listener',
           level: 'error',
-          message: `Cookie 服务启动失败：${error instanceof Error ? error.message : String(error)}`,
+          message: `同步服务启动失败：${error instanceof Error ? error.message : String(error)}`,
         });
         return { outcome: 'error', code: 'listener_failed' };
       }
@@ -186,6 +190,6 @@ export function setupCookieSync(ctx: PluginContext, { dataDir, statusDir }: Cook
   ctx.onDispose(async () => {
     disposed = true;
     await service?.close();
-    if (service) updatePluginData(statusDir, { target: { text: '服务已停止' } });
+    if (service) updatePluginStatus(dataDir, { target: { text: '服务已停止' } });
   });
 }

@@ -1,27 +1,12 @@
-import type { MicaPlugin, PluginContext } from '@packages/mica-plugin/index.js';
+import { registerBundledSkill, type MicaPlugin, type PluginContext } from '@packages/mica-plugin/index.js';
 import { ControlTool, TERMINAL_OWNER_ENV, TERMINAL_URL_ENV } from '@packages/mica-control/index.js';
+import SKILL_MD from './skill/SKILL.md' with { type: 'text' };
 
 const PLUGIN_ID = 'terminal-control';
 
-/**
- * 写给模型的终端纪律。
- *
- * 终端控制以前是 MCP server（工具名 `control`），模型常常改去用 osascript 驱动
- * Terminal.app，或者用 run_shell + sleep 假装交互。插件工具的这一步把「什么时候该用
- * 真实 PTY」说清楚，同时保留 run_shell 对一次性命令的优势。
- */
-export const TERMINAL_PROMPT = [
-  '需要交互式终端时优先使用 `terminal_control`：真实 PTY + 登录 shell，可以读当前屏幕、写输入、发按键 / Ctrl+C、等特定输出。TUI、REPL、SSH 登录、需要保持会话状态的命令都走它。',
-  '一次性命令仍用 `run_shell`（更快、输出更直接）；不要用 `run_shell` 里反复 sleep / 轮询来模拟交互终端，也不要用 osascript / AppleScript 驱动 Terminal.app。',
-  '不要用 shell / curl 直接请求 `/remote/terminal` 接口来绕过这个工具：归属、会话隔离与结果格式都由工具统一处理。',
-  '第一次操作前先不带 `action` 调用一次 `terminal_control`，读返回的 actions 与 guide；随后用 `action` + `params` 执行，不要猜 action 名或参数名。',
-  '`waitFor` 的 `idleMs` 只表示这段时间没有新输出，不代表命令结束或成功；要判断退出码，按 guide 里的唯一标记做法读实际结果。',
-].join('\n');
-
 const TOOL_DESCRIPTION = [
   'Mica 内置真实终端（node-pty + 登录 shell）：新开会话、写输入、发按键、改尺寸、按条件等待输出、读当前屏幕、显示 / 隐藏 / 关闭窗口。',
-  '需要交互式 shell、TUI、REPL、SSH 登录或保持会话状态的命令时优先用它；一次性命令仍用 run_shell。不要用 osascript 驱动 Terminal.app，也不要用 run_shell + sleep 模拟交互。',
-  '不带 action 调用返回动作与参数清单；带 action + params 执行对应操作。',
+  '不带 action 调用返回动作与参数清单（先读它，不要猜动作名）；带 action + params 执行对应操作。一次性命令仍用 run_shell。',
 ].join(' ');
 
 const plugin: MicaPlugin = {
@@ -62,7 +47,38 @@ const plugin: MicaPlugin = {
       onSuccess: () => ctx.health.clear('dependency:terminal'),
     });
 
-    const registration = ctx.tools?.register(tool, { icon: '🖥️' });
+    // 真实终端是「偶尔用、但一用就要一串约定」的能力：工具定义 + 每轮纪律都挂在提示词里，
+    // 大部分会话一次都用不到。所以纪律搬进随包 skill（`skill/SKILL.md`，装配时落盘到
+    // `$MICA_HOME/terminal-control`），工具挂在它名下——本会话读过这条 skill，工具才进工具
+    // 列表；索引一直能看到，真正要动手时读一次就够。
+    let gateSkill: string;
+    try {
+      const bundled = registerBundledSkill(ctx, { dirName: PLUGIN_ID, markdown: SKILL_MD });
+      gateSkill = bundled.skill.name;
+      const shadowed = bundled.registration.skipped.map((entry) => entry.name).join('、');
+      if (shadowed) {
+        // 磁盘上有同名 skill 时优先用磁盘那份：不静默，能力页看到的开关要对得上实际生效的那份。
+        ctx.health.report({
+          issueKey: 'skill',
+          level: 'warn',
+          message: `内置 skill 被磁盘上的同名 skill 覆盖（${shadowed}）`,
+          hint: '删掉 $MICA_HOME/skills 下的同名目录后重开会话，才会用内置这份。',
+        });
+      } else {
+        ctx.health.clear('skill');
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      ctx.health.report({
+        issueKey: 'skill',
+        level: 'error',
+        message: `skill 落盘失败：${message}`,
+        hint: '检查 $MICA_HOME 是否可写；terminal_control 要等这条 skill 落盘之后才可用。',
+      });
+      return;
+    }
+
+    const registration = ctx.tools?.register(tool, { icon: '🖥️', skill: gateSkill });
     if (!registration) {
       ctx.health.report({
         issueKey: 'dependency:tools',
@@ -71,12 +87,6 @@ const plugin: MicaPlugin = {
       });
     }
 
-    ctx.prompt?.section({
-      id: 'usage',
-      label: 'Terminal Control',
-      order: 21,
-      render: () => TERMINAL_PROMPT,
-    });
     ctx.health.clear('dependency:service');
     ctx.logger.info('terminal-control:ready', { baseUrl });
   },

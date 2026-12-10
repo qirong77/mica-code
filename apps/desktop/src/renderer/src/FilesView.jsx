@@ -47,6 +47,7 @@ import { creationDirectory, entryNameError } from './files-explorer'
 import { GitPanel, SearchPanel } from './FileSidePanels'
 import { GitComparePanel } from './GitComparePanel'
 import { GitCompareWelcome, GitReviewTabs } from './GitReviewTabs'
+import { compareTitle } from './git-compare-model'
 import { isFileReviewed } from './git-review'
 import { useGitReview } from './useGitReview'
 import { planActivityBarClick } from './editor-activity-bar'
@@ -2095,9 +2096,7 @@ export const FilesView = forwardRef(function FilesView(
                 file={showDiff ? selectedDiff : null}
                 comparisonLabel={
                   isGitTree
-                    ? gitCompareHead
-                      ? `${gitBranchChanges?.headLabel || gitCompareHead.name} · 相对 ${gitBranchChanges?.baseLabel || 'HEAD'}`
-                      : `${gitBranch || 'HEAD'} · 相对 ${gitBranchChanges?.baseLabel || 'HEAD'}`
+                    ? compareTitle(gitBranchChanges, { branch: gitBranch })
                     : selectedDiff?.section === 'staged'
                       ? '暂存的更改'
                       : '工作区更改'

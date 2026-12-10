@@ -1,6 +1,14 @@
 import { MicaTool, type ToolExecuteCallbacks } from './MicaTool.js';
 import { micaSkills, type Skill } from '@packages/mica-skills/index.js';
 
+/**
+ * 执行上下文里，`skill` 工具只找这一件事：把「这条 skill 加载过了」记到当前会话上。
+ *
+ * 门控工具（`ctx.tools.register(tool, { skill })`）靠它出现在接下来的工具列表里。宿主
+ * 没有这个概念时什么也不会发生——那条工具就一直按「没加载」处理。
+ */
+type SkillGateHost = { markSkillLoaded?: (name: string) => void };
+
 function findSkill(name: string): Skill | undefined {
   return micaSkills.getLoaded().find((skill) => skill.name === name || skill.name === name.replace(/^\//, ''));
 }
@@ -74,6 +82,10 @@ export class ToolSkill extends MicaTool {
     if (disabledSkills?.includes(skill.name)) {
       return `skill 已被当前会话关闭: ${skill.name}`;
     }
+
+    // 读到正文就算加载过：门控工具在接下来的请求里出现。放在这里而不是注册时，是因为
+    // 「加载」是会话里发生的事，而注册是插件装配时发生的。
+    (callbacks?.context as { agent?: SkillGateHost } | undefined)?.agent?.markSkillLoaded?.(skill.name);
 
     return substituteArgs(skill.content, typeof input.args === 'string' ? input.args : undefined, skill);
   }

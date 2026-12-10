@@ -1,11 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { EditorWorkspace } from './EditorWorkspace'
 import { TextPrompt } from './text-prompt'
-import { recentCwdEntries } from './cwd-recents'
-import { useUiStateValue } from './ui-state'
-
-/** 最近路径为空时的稳定空表（useUiStateValue 的 fallback 必须是同一个引用）。 */
-const EMPTY_RECENT_CWDS = []
 
 /** 路径的父目录：目录本身用它自己。`/a/b.md` → `/a`，`/a` → `/`。 */
 function dirOf(path) {
@@ -38,10 +33,6 @@ export default function EditorWindow({ path }) {
   const promptResolver = useRef(null)
   const root = useMemo(() => dirOf(path), [path])
   const contextKey = useMemo(() => `editor:${root}`, [root])
-  // 最近路径与对话里那份是同一个：运行时共享的界面状态，不按会话统计
-  const storedRecentCwds = useUiStateValue('recentCwds', EMPTY_RECENT_CWDS)
-  const recentCwds = useMemo(() => recentCwdEntries(storedRecentCwds), [storedRecentCwds])
-
   const askText = useCallback(
     (title, initial = '', hint = '') =>
       new Promise((resolve) => {
@@ -81,7 +72,6 @@ export default function EditorWindow({ path }) {
         contextKey={contextKey}
         visible
         askText={askText}
-        recentCwds={recentCwds}
         // 左下角切分支，右下角切项目；当前文件路径已经在顶部标题条显示。
         showFilePath={false}
         onActivePathChange={setActivePath}

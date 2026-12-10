@@ -7,8 +7,8 @@ afterEach(() => {
   else globalThis.window = originalWindow
 })
 
-describe('plugin action workspace transport', () => {
-  it('forwards the supplied workspace, and does not invent one without context', async () => {
+describe('plugin action cwd transport', () => {
+  it('forwards the supplied cwd, and does not invent one without context', async () => {
     const calls = []
     globalThis.window = {
       mica: {
@@ -21,14 +21,14 @@ describe('plugin action workspace transport', () => {
       }
     }
     const client = createDesktopConfigWebClient()
-    await client.runPluginAction('test-plugin', 'check', {}, '/workspace/current')
-    await client.runPluginAction('browser-control', 'connection')
+    await client.runPluginAction('test-plugin', 'check', {}, '/repo/current')
+    await client.runPluginAction('browser-control', 'install')
     expect(calls).toEqual([
       [
         'runPluginAction',
-        { id: 'test-plugin', action: 'check', values: {}, cwd: '/workspace/current' }
+        { id: 'test-plugin', action: 'check', values: {}, cwd: '/repo/current' }
       ],
-      ['runPluginAction', { id: 'browser-control', action: 'connection', values: undefined, cwd: undefined }]
+      ['runPluginAction', { id: 'browser-control', action: 'install', values: undefined, cwd: undefined }]
     ])
   })
 })

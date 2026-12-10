@@ -78,7 +78,7 @@ const RAW_ENDPOINTS = [
     id: 'pickDirectory',
     method: 'POST',
     path: '/pick-directory',
-    summary: '打开系统的文件夹选择器挑一个目录（设置页里「选择文件夹…」用）',
+    summary: '打开系统的文件夹选择器挑一个目录（设置页与编辑器的「选择目录」用）',
     params: [
       { name: 'title', in: 'body', required: false, description: '面板标题，缺省「选择文件夹」' },
       {

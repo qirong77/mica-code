@@ -142,6 +142,35 @@ describe('AgentRuntime capability selection', () => {
     expect(options.toolFilter?.('read_file')).toBe(true);
   });
 
+  it('keeps skill-gated tools out of the request until the skill is loaded', async () => {
+    const { AgentRuntime } = await import('./AgentRuntime.js');
+    const { micaTools } = await import('@packages/mica-tools/index.js');
+    class GatedTool extends micaTools.MicaTool {
+      constructor() {
+        super('gated_tool', 'gated', { type: 'object', properties: {} });
+      }
+      async execute() {
+        return 'ok';
+      }
+      onToolUseDisplayText() {
+        return 'gated';
+      }
+    }
+    micaTools.registerRuntime(new GatedTool(), { skill: 'gated-skill' });
+    try {
+      const agent = new AgentRuntime();
+      // 没读过 skill：工具定义不进请求，另一条会话也拿不到（注册表是进程级的，
+      // 判定必须在会话这一侧）。
+      expect(agent.createClientOptions().toolFilter?.('gated_tool')).toBe(false);
+      // 读过之后的下一次迭代才出现。
+      agent.markSkillLoaded('gated-skill');
+      expect(agent.createClientOptions().toolFilter?.('gated_tool')).toBe(true);
+      expect(new AgentRuntime().createClientOptions().toolFilter?.('gated_tool')).toBe(false);
+    } finally {
+      micaTools.unregisterAllRuntime();
+    }
+  });
+
   it('hides disabled skills from the prompt but keeps the rest', async () => {
     const { AgentRuntime } = await import('./AgentRuntime.js');
     const getLoaded = vi.spyOn(micaSkills, 'getLoaded').mockReturnValue([

@@ -13,12 +13,17 @@ const cookie = {
   httpOnly: true,
   sameSite: 'lax',
 };
-const token = 'test-token';
-
 async function fixture(extensionInfo?: () => { version: string; fingerprint: string; updatedAt: number }) {
   const calls: Array<{ path: string; body: any }> = [];
   const observations: CookieSyncObservation[] = [];
   const streams = new Set<ServerResponse>();
+  const tabStreams = new Set<ServerResponse>();
+  const evaluations: Array<{ tabId: string; expression: string }> = [];
+  const reloads: string[] = [];
+  let tabs: Array<{ id: string; url: string; browserId?: string }> = [];
+  let evaluateChanged = 1;
+  const writeRejected: Array<{ name: string; domain: string; reason: string }> = [];
+  let writeFailed: Array<{ name: string; domain: string; reason: string }> = [];
   let writeStatus = 200;
   let snapshot: Record<string, unknown> = { ok: true, cookies: [{ ...cookie }], total: 1, truncated: false };
   const upstream = createServer(async (req, res) => {
@@ -28,6 +33,25 @@ async function fixture(extensionInfo?: () => { version: string; fingerprint: str
       res.write(': connected\n\n');
       streams.add(res);
       res.on('close', () => streams.delete(res));
+    } else if (path === '/browser/events') {
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.write(': connected\n\n');
+      tabStreams.add(res);
+      res.on('close', () => tabStreams.delete(res));
+    } else if (path === '/browser/tabs') {
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({ ok: true, tabs }));
+    } else if (path.includes('/browser/tabs/') && path.endsWith('/evaluate')) {
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const body = JSON.parse(Buffer.concat(chunks).toString() || '{}') as { expression?: unknown };
+      evaluations.push({ tabId: decodeURIComponent(path.split('/')[3] || ''), expression: String(body.expression || '') });
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({ ok: true, value: { changed: evaluateChanged } }));
+    } else if (path.includes('/browser/tabs/') && path.endsWith('/navigate')) {
+      reloads.push(decodeURIComponent(path.split('/')[3] || ''));
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({ ok: true }));
     } else if (path === '/browser/cookies/all' || path === '/browser/cookies') {
       res.setHeader('content-type', 'application/json');
       res.end(JSON.stringify(snapshot));
@@ -37,34 +61,40 @@ async function fixture(extensionInfo?: () => { version: string; fingerprint: str
       calls.push({ path, body: JSON.parse(Buffer.concat(chunks).toString()) });
       res.statusCode = writeStatus;
       res.setHeader('content-type', 'application/json');
-      res.end(JSON.stringify({ ok: true, written: 1, removed: 1 }));
+      res.end(JSON.stringify({ ok: true, written: 1, removed: 1, failed: writeFailed }));
     }
   });
   await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', resolve));
   const browserPort = (upstream.address() as { port: number }).port;
   const service = await startCookieService({
-    token,
     micaBrowserUrl: `http://127.0.0.1:${browserPort}`,
     port: 0,
     onObservation: (event) => observations.push(event),
+    onWriteRejected: (entries) => writeRejected.push(...entries),
     ...(extensionInfo ? { extensionInfo } : {}),
   });
   const url = `http://127.0.0.1:${service.port}`;
-  const request = (path: string, init: RequestInit = {}) =>
-    fetch(`${url}${path}`, {
-      ...init,
-      headers: { authorization: `Bearer ${token}`, ...init.headers },
-    });
+  const request = (path: string, init: RequestInit = {}) => fetch(`${url}${path}`, init);
   return {
     calls,
     observations,
     streams,
+    tabStreams,
+    evaluations,
+    reloads,
+    writeRejected,
     url,
     request,
     setSnapshot(value: Record<string, unknown>) {
       snapshot = value;
     },
     setWriteStatus(status: number) { writeStatus = status; },
+    setWriteFailed(value: Array<{ name: string; domain: string; reason: string }>) { writeFailed = value; },
+    setTabs(value: Array<{ id: string; url: string; browserId?: string }>) { tabs = value; },
+    setChanged(value: number) { evaluateChanged = value; },
+    emitTab(value: unknown) {
+      for (const stream of tabStreams) stream.write(`data: ${JSON.stringify(value)}\n\n`);
+    },
     emit(value: unknown) {
       for (const stream of streams) stream.write(`data: ${JSON.stringify(value)}\n\n`);
     },
@@ -72,6 +102,7 @@ async function fixture(extensionInfo?: () => { version: string; fingerprint: str
     async close() {
       await service.close();
       for (const stream of streams) stream.end();
+      for (const stream of tabStreams) stream.end();
       upstream.closeAllConnections();
       await new Promise<void>((resolve) => upstream.close(() => resolve()));
     },
@@ -123,9 +154,9 @@ describe('cookie loopback service', () => {
     expect((await acknowledge(complete)).status).toBe(200);
     expect(service.observations.filter((row) => row.direction === 'to-browser').at(-1)).toMatchObject({ outcome: 'recovered', repairCompleted: 2, repairPending: 0 });
     expect((await acknowledge(complete)).status).toBe(409);
-    expect(JSON.stringify(service.observations)).not.toMatch(/secret|example\.com|sid|test-token/);
+    expect(JSON.stringify(service.observations)).not.toMatch(/secret|example\.com|sid/);
   });
-  it('reports parse failure and recovery without retaining cookie data or token', async () => {
+  it('reports parse failure and recovery without retaining cookie data', async () => {
     const service = await setup();
     await waitFor(() => service.streams.size > 0);
     service.emitRaw('{PRIVATE_COOKIE_INVALID_JSON');
@@ -144,7 +175,7 @@ describe('cookie loopback service', () => {
     expect((await service.request('/ack', post({ kind: 'snapshot', deliveryId: snapshot.deliveryId,
       revision: snapshot.revision, repairEpoch: snapshot.repairEpoch, failed: 0, skipped: 0 }))).status).toBe(200);
     expect(service.observations.filter((row) => row.direction === 'incremental').at(-1)).toMatchObject({ outcome: 'recovered', repairCompleted: 1, repairPending: 0 });
-    expect(JSON.stringify(service.observations)).not.toMatch(/PRIVATE|secret|test-token|example.com/);
+    expect(JSON.stringify(service.observations)).not.toMatch(/PRIVATE|secret|example.com/);
     const failure = service.observations.find((row) => row.code === 'invalid-json')!;
     expect(failure).toMatchObject({ direction: 'incremental', failures: 1 });
     await reader.cancel();
@@ -162,10 +193,10 @@ describe('cookie loopback service', () => {
     expect(await (await plain.request('/health')).json()).toEqual({ ok: true, connected: false });
   });
 
-  it('rejects unauthenticated, webpage-origin and partitioned events without CORS', async () => {
+  it('serves plain loopback calls while rejecting webpage origins and partitioned events without CORS', async () => {
     const service = await setup();
-    const noAuth = await fetch(`${service.url}/snapshot`);
-    expect(noAuth.status).toBe(401);
+    // 没有口令这一层：扩展不做任何认证，边界是「只监听回环 + 只认扩展来源」。
+    expect((await fetch(`${service.url}/snapshot`)).status).toBe(200);
     const foreign = await service.request('/snapshot', { headers: { origin: 'https://example.com' } });
     expect(foreign.status).toBe(403);
     expect(foreign.headers.get('access-control-allow-origin')).toBeNull();
@@ -194,7 +225,7 @@ describe('cookie loopback service', () => {
       '/events',
       post({ cookie: { ...cookie, host: '.EXAMPLE.com' }, removed: false }),
     );
-    expect(await changed.json()).toEqual({ ok: true, revision: 1 });
+    expect(await changed.json()).toEqual({ ok: true, revision: 1, skipped: 0 });
     expect((await service.request('/events', post({ cookie, removed: true }))).status).toBe(200);
     expect(service.calls.map(({ path }) => path)).toEqual(['/browser/cookies/set', '/browser/cookies/remove']);
     expect(service.calls[0]?.body.cookies[0]).toMatchObject({ domain: 'example.com', name: 'sid', value: 'secret' });
@@ -258,5 +289,66 @@ describe('cookie loopback service', () => {
     for (const stream of service.streams) stream.end();
     expect((await reader.read()).done).toBe(true);
     expect(service.observations.some((row) => row.direction === 'upstream' && row.code === 'stream-ended')).toBe(true);
+  });
+
+  it('mirrors site storage into a matching tab, reloading only when something actually changed', async () => {
+    const service = await setup();
+    service.setTabs([{ id: 'tab-1', url: 'http://example.com/app', browserId: 'brw-1' }]);
+    const body = { origin: 'http://example.com', local: { token: 'abc' }, session: { once: '1' } };
+    expect((await service.request('/storage', post(body))).status).toBe(200);
+    await waitFor(() => service.evaluations.length === 1);
+    expect(service.evaluations[0]?.tabId).toBe('tab-1');
+    expect(service.evaluations[0]?.expression).toContain('localStorage.setItem');
+    expect(service.evaluations[0]?.expression).toContain('abc');
+    await waitFor(() => service.reloads.length === 1);
+
+    // 第二份快照写进去时值已经一致：仍然比对，但不再重载页面。
+    service.setChanged(0);
+    expect((await service.request('/storage', post(body))).status).toBe(200);
+    await waitFor(() => service.evaluations.length === 2);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(service.reloads).toEqual(['tab-1']);
+    // 观察指标里不出现存储内容。
+    expect(JSON.stringify(service.observations)).not.toContain('abc');
+  });
+
+  it('applies stored site data when a matching tab opens later', async () => {
+    const service = await setup();
+    await waitFor(() => service.tabStreams.size > 0);
+    expect(
+      (await service.request('/storage', post({ origin: 'https://osim.example.com', local: { t: '1' }, session: {} })))
+        .status,
+    ).toBe(200);
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect(service.evaluations).toEqual([]);
+    service.setTabs([{ id: 'tab-9', url: 'https://osim.example.com/home', browserId: 'brw-2' }]);
+    service.emitTab({ channel: 'browser:changed', payload: { browsers: [] } });
+    await waitFor(() => service.evaluations.length === 1);
+    expect(service.evaluations[0]?.tabId).toBe('tab-9');
+  });
+
+  it('rejects storage snapshots that are not bare http(s) origins or are too large', async () => {
+    const service = await setup();
+    for (const origin of ['chrome-extension://abc', 'file:///tmp/x', 'http://example.com/path', 'about:blank']) {
+      expect((await service.request('/storage', post({ origin, local: {}, session: {} }))).status).toBe(400);
+    }
+    const oversized = { origin: 'http://example.com', local: { token: 'x'.repeat(300 * 1024) }, session: {} };
+    expect((await service.request('/storage', post(oversized))).status).toBe(400);
+  });
+
+  it('counts browser rejections as skipped instead of feeding the repair loop', async () => {
+    const service = await setup();
+    service.setWriteFailed([{ name: 'sid', domain: '.example.com', reason: 'SameSite=None without Secure' }]);
+    const response = await service.request('/events', post({ cookie, removed: false }));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ ok: true, skipped: 1 });
+    // 逐条拒收不是传输故障：这一轮仍然算成功，不产生新的待补偿。
+    const last = service.observations.filter((row) => row.direction === 'to-browser').at(-1);
+    expect(last).toMatchObject({ outcome: 'success', code: 'ok', skipped: 1 });
+    expect(last?.repairPending).toBe(0);
+    expect(service.writeRejected).toEqual([
+      { name: 'sid', domain: '.example.com', reason: 'SameSite=None without Secure' },
+    ]);
+    expect(JSON.stringify(service.observations)).not.toContain('SameSite=None without Secure');
   });
 });

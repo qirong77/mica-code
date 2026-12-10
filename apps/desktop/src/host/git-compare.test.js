@@ -357,6 +357,20 @@ describe('file comparison modes and refs', () => {
     expect(summary.headLabel).toBe('remote-label')
     expect(summary.baseLabel).toBe('main')
   })
+
+  it('带斜杠的分支名在标题上不被缩写', async () => {
+    // `baseBranchLabel` 按第一个 `/` 切（那是给 `origin/master` 用的）；`feature/x`
+    // 的前半段是分支名本身，缩写之后标题会说成另一条分支。
+    await git(root, ['checkout', '-qb', 'feature/ddp-x'])
+    await write('slash.txt', 'slash\n')
+    await commit('slashed')
+    const summary = await getRefSummary(root, {
+      head: 'refs/heads/feature/ddp-x',
+      base: 'refs/heads/main'
+    })
+    expect(summary.headLabel).toBe('feature/ddp-x')
+    expect(summary.baseLabel).toBe('main')
+  })
 })
 
 describe('ref review', () => {
@@ -423,6 +437,35 @@ describe('ref review', () => {
     await commit('feature')
     const summary = await getRefSummary(root, { head: 'feature' })
     expect(summary.baseLabel).toBe('main')
+    expect(summary.files.map((item) => item.path)).toEqual(['feature.txt'])
+  })
+
+  it('已合入基线的分支：diff 本来就是空的，结果要标出 merged', async () => {
+    // 分支合进主分支之后，merge-base 就是这条分支的 tip，「相对主分支」的空 diff 是对的，
+    // 但界面得说得出原因，不能只写一句「没有更改」。
+    await git(root, ['checkout', '-qb', 'feature'])
+    await write('feature.txt', 'feature\n')
+    const feature = await commit('feature')
+    await git(root, ['checkout', '-q', 'main'])
+    await git(root, ['merge', '-q', '--no-ff', '-m', 'merge feature', 'feature'])
+    await write('later.txt', 'later\n')
+    await commit('later on main')
+    const summary = await getRefSummary(root, { head: 'feature', base: 'main' })
+    expect(summary).toMatchObject({
+      headHash: feature,
+      mergeBase: feature,
+      compareRef: feature,
+      merged: true
+    })
+    expect(summary.files).toEqual([])
+  })
+
+  it('还差提交的分支不算已合入，merged 为 false', async () => {
+    await git(root, ['checkout', '-qb', 'feature'])
+    await write('feature.txt', 'feature\n')
+    await commit('feature')
+    const summary = await getRefSummary(root, { head: 'feature', base: 'main' })
+    expect(summary.merged).toBe(false)
     expect(summary.files.map((item) => item.path)).toEqual(['feature.txt'])
   })
 })

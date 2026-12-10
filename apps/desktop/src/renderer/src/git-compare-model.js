@@ -33,6 +33,18 @@ export function reviewSummary(files, reviewed = {}) {
   }
 }
 
+/**
+ * 一次比较的标题：`<要比的一侧> · 相对 <基线>`。
+ *
+ * 两侧都优先用宿主算好的短名（`headLabel` / `baseLabel`，已经去掉 `origin/`），这样一个比较
+ * 在面板标题、编辑器和欢迎页上写的是同一件事。要比的一侧尤其不能用工作区检出的 `branch` 顶：
+ * 评审模式下比的是选择框里那条分支，顶上 `branch` 会让左边说 A 分支、右边说 B 分支。
+ */
+export function compareTitle(repository, { branch = '' } = {}) {
+  const head = repository?.headLabel || branch || 'HEAD'
+  return `${head} · 相对 ${repository?.baseLabel || 'HEAD'}`
+}
+
 export function filterCompareFiles(files, query, unreviewedOnly, reviewed = {}) {
   const words = String(query || '')
     .trim()
@@ -194,12 +206,12 @@ export function compareTreeKey(rows, focusedId, key, collapsed = new Set()) {
 }
 
 /**
- * 比较两头各有一个选择框：`mode: 'base'` 是目标分支（合入的去处），`mode: 'head'` 是当前分支
- * （我在开发的一侧，缺省工作区）。
+ * 比较两头各有一个选择框：`mode: 'base'` 是目标分支（合入的去处），`mode: 'head'` 是比较分支
+ * ——我在开发的那一侧，缺省工作区（它不是「当前检出的分支」，选择按仓库记住）。
  *
- * 目标分支可以选择「自动基线 / HEAD」这类比较方式；当前分支那边「工作区」就是比较方式本身——
+ * 目标分支可以选择「自动基线 / HEAD」这类比较方式；比较分支那边「工作区」就是比较方式本身——
  * 它代表当前检出的文件（也就是以前唯一的那种比较），再往下才是可以挑的分支与标签。
- * 当前分支会把当前检出的分支也列出来：拿它跟别的分支对比正是这一格最常见的用法。
+ * 这里会把当前检出的分支也列出来：拿它跟别的分支对比正是这一格最常见的用法。
  */
 export function comparePickerItems(refs, current, query = '', { mode = 'base' } = {}) {
   const target = mode === 'head'

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { ArcoAction, Input } from '@mica-config-ui/web'
 import { IconArrowUp, IconFolder, IconFolderOpen } from '@tabler/icons-react'
 import { normalizeCwd, rankCwdMatches, splitCwd } from './cwd-recents'
+import { pickDirectory } from './pick-directory'
 import { QuickPickDialog } from './QuickPickDialog'
 
 /**
@@ -79,18 +80,16 @@ export function CwdPicker({
     if (matches.length === 0) return
     setHighlight((index) => Math.min(Math.max(index + step, 0), matches.length - 1))
   }
-  const chooseFolder = () => {
+  const chooseFolder = async () => {
     if (disabled) return
-    // 浏览器里没有原生目录选择器，改用应用内浏览（浏览的是服务端目录）
-    if (window.mica?.isWeb) {
-      setPickerOpen(true)
+    const result = await pickDirectory({ title: '选择工作目录', defaultPath: cwd })
+    if (result.path) {
+      void apply(result.path)
       return
     }
-    void window.mica.workspace
-      .selectDirectory({ title: '选择工作目录', defaultPath: cwd })
-      .then((result) => {
-        if (result && !result.canceled && result.path) apply(result.path)
-      })
+    // 只有「这台机器上没有原生面板」才退回应用内浏览（浏览的是运行时那台机器的目录）；
+    // 用户点取消时什么都不做。
+    if (result.error) setPickerOpen(true)
   }
   const activateActive = () => {
     if (activeItem) apply(activeItem.path)

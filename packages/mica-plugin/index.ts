@@ -370,6 +370,8 @@ export type {
 export type { PluginBackgroundApi, PluginBackgroundState, PluginBackgroundTask } from './PluginBackground.js';
 export { createPluginBackgroundScheduler } from './PluginBackground.js';
 export { PluginPromptSections } from './PluginPrompt.js';
+export { registerBundledSkill } from './PluginBundledSkill.js';
+export type { BundledSkillResult } from './PluginBundledSkill.js';
 export {
   DESKTOP_CHECKS,
   DESKTOP_CHECK_IDS,

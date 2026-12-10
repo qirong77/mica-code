@@ -2,8 +2,8 @@
 import { createHash } from 'crypto'
 import { lstat, readFile, readlink } from 'fs/promises'
 import {
-  baseBranchLabel,
   compareChangePaths,
+  compareRefLabel,
   isBaseBranch,
   parseNameStatus,
   parseStatusCode,
@@ -134,14 +134,19 @@ async function comparison(root, head, requested, direct, { headName = '', review
     }
   }
   const useDirect = Boolean(direct || base.name === 'HEAD' || !mergeBase)
+  // head 已经是基线的祖先（或与基线同一个提交）：这条分支没有自己的提交，merge-base 就是
+  // head 自己，三点比较必然是空的。界面要能说出这个原因——否则「相对 master 没有更改」
+  // 看着像漏算了差异，实际是这条分支早就合进去了。
+  const merged = !useDirect && head !== EMPTY_TREE && mergeBase === head
   return {
     base: base.name,
     // 显示名去掉 `origin/`：评审别人的分支时基线常常只写成远端 ref，界面上
     // 「origin/master · 相对 origin/master」既长又难读，而这两处只是标题。
-    baseLabel: baseBranchLabel(shortRefName(base.name)),
+    baseLabel: compareRefLabel(base.name),
     mergeBase,
     direct: useDirect,
     compareRef: useDirect ? base.hash : mergeBase,
+    merged,
     ...(warning ? { warning } : {})
   }
 }
@@ -347,7 +352,8 @@ export async function getRefSummary(cwd, { head = null, base = null, direct = fa
     ...selected,
     head: headName,
     headHash,
-    headLabel: baseBranchLabel(shortRefName(headName)),
+    // `feature/ddp-x` 的前半段是分支名的一部分，只去掉远端名，别把分支缩写。
+    headLabel: compareRefLabel(headName),
     files,
     additions: files.reduce((total, file) => total + file.additions, 0),
     deletions: files.reduce((total, file) => total + file.deletions, 0)

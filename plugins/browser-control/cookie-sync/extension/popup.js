@@ -8,10 +8,6 @@ const meta = document.getElementById('meta');
 const foot = document.getElementById('foot');
 const syncButton = document.getElementById('sync');
 const retryButton = document.getElementById('retry');
-const input = document.getElementById('token');
-const form = document.getElementById('token-form');
-const toggle = document.getElementById('toggle');
-const toggleLabel = document.getElementById('toggle-label');
 
 function setState(tone, html) {
   lamp.dataset.tone = tone;
@@ -79,23 +75,15 @@ function formatStats(stats) {
   return parts.join(' · ');
 }
 
-async function currentToken() {
-  const { token } = await chrome.storage.local.get('token');
-  return typeof token === 'string' ? token.trim() : '';
-}
-
-async function probe(token) {
+/** 只问一句「Mica 在不在、连上没有」。扩展不需要口令，所以这里没有认证失败这一档。 */
+async function probe() {
   let response;
   try {
-    response = await fetch(`${BASE}/health`, {
-      headers: { Authorization: `Bearer ${token}` },
-      cache: 'no-store',
-      signal: AbortSignal.timeout(4000),
-    });
+    response = await fetch(`${BASE}/health`, { cache: 'no-store', signal: AbortSignal.timeout(4000) });
   } catch {
     return { tone: 'error', text: '连不上 Mica：确认 Mica 在运行、这个扩展已启用' };
   }
-  if (response.status === 401) return { tone: 'error', text: '口令不正确，重新从 Mica 复制一次' };
+  if (response.status === 403) return { tone: 'error', text: '本机服务拒绝了这个扩展，重新从 Mica 安装一次' };
   if (!response.ok) return { tone: 'error', text: `本机服务返回 ${response.status}` };
   const body = await response.json().catch(() => null);
   if (!body || typeof body.connected !== 'boolean') return { tone: 'error', text: '本机服务响应异常' };
@@ -114,26 +102,10 @@ async function showLastSync() {
 }
 
 async function refresh() {
-  const token = await currentToken();
-  if (!token) {
-    setState('warn', '还没填口令：从 Mica 的插件设置页复制，展开下面填进来');
-    revealTokenForm(true);
-    syncButton.disabled = true;
-    setFoot('');
-    return;
-  }
-  syncButton.disabled = false;
-  const result = await probe(token);
+  const result = await probe();
   setState(result.tone, result.text);
   await renderVersion(result.extension);
   await showLastSync();
-}
-
-function revealTokenForm(open) {
-  form.hidden = !open;
-  toggle.setAttribute('aria-expanded', String(open));
-  toggleLabel.textContent = open ? '收起' : '修改连接口令';
-  if (open) input.focus();
 }
 
 async function withBusy(button, label, job) {
@@ -148,18 +120,6 @@ async function withBusy(button, label, job) {
   }
 }
 
-toggle.addEventListener('click', () => revealTokenForm(form.hidden));
-
-form.addEventListener('submit', async (event) => {
-  event.preventDefault();
-  const token = input.value.trim();
-  if (!token) return;
-  await chrome.storage.local.set({ token });
-  revealTokenForm(false);
-  setState('idle', '口令已保存，正在连接…');
-  setTimeout(refresh, 1200);
-});
-
 retryButton.addEventListener('click', () => {
   chrome.runtime.sendMessage({ type: RECONNECT }).catch(() => {});
   setState('idle', '正在重新连接…');
@@ -172,26 +132,15 @@ syncButton.addEventListener('click', async () => {
     chrome.runtime.sendMessage({ type: SYNC_NOW }).catch((error) => ({ ok: false, message: String(error) })),
   );
   if (!result || !result.ok) {
-    const reason = result?.reason === 'no-token' ? '还没填口令' : result?.message || result?.reason || '未知原因';
-    setFoot(`同步失败：${reason}`, 'danger');
+    setFoot(`同步失败：${result?.message || result?.reason || '未知原因'}`, 'danger');
     return;
   }
-  const { stats } = result;
-  setFoot(`刚刚同步 · ${formatStats(stats)}`);
+  const { stats, storage } = result;
+  setFoot(`刚刚同步 · ${formatStats(stats)}${storage ? ` · 登录态 ${storage} 个站点` : ''}`);
   // 同步会推进连接状态，重新探一次再显示。
-  const token = await currentToken();
-  if (token) {
-    const probeResult = await probe(token);
-    setState(probeResult.tone, probeResult.text);
-    await renderVersion(probeResult.extension);
-  }
+  const probeResult = await probe();
+  setState(probeResult.tone, probeResult.text);
+  await renderVersion(probeResult.extension);
 });
-
-chrome.storage.local
-  .get('token')
-  .then(({ token }) => {
-    if (typeof token === 'string') input.value = token;
-  })
-  .catch(() => setFoot('读取本地口令失败', 'danger'));
 
 void refresh();

@@ -12,6 +12,12 @@ let snapshotRevision = -1;
 let ownBuild;
 const localRevisions = new Map();
 const echoes = new Map();
+/**
+ * 被我们主动丢弃的分区 cookie（CHIPS）身份：`domain|name`，只留名字用于排查。
+ * Electron 的 cookie 存储不接受 partitionKey，搬过去也无法还原它的分区语义，
+ * 所以这一批目前只能不同步——但要能回答「为什么这个站点同步完还是没登录」。
+ */
+const partitionedCookies = new Set();
 
 function serialize(job) {
   const result = chain.then(job);
@@ -20,9 +26,13 @@ function serialize(job) {
 }
 
 function normalize(cookie) {
+  if (cookie && cookie.partitionKey) {
+    const id = `${String(cookie.domain || '')}|${String(cookie.name || '')}`;
+    if (id !== '|') partitionedCookies.add(id.slice(0, 300));
+    return null;
+  }
   if (
     !cookie ||
-    cookie.partitionKey ||
     (cookie.storeId && cookie.storeId !== '0') ||
     typeof cookie.name !== 'string' ||
     typeof cookie.value !== 'string'
@@ -96,21 +106,15 @@ function consumeEcho(cookie, removed) {
   return index >= 0;
 }
 
-async function request(path, token, init = {}, timeoutMs = 15000) {
+async function request(path, init = {}, timeoutMs = 15000) {
   const timeout = AbortSignal.timeout(timeoutMs);
   const response = await fetch(`${BASE}${path}`, {
     ...init,
-    headers: { Authorization: `Bearer ${token}`, ...init.headers },
     signal: timeout,
     cache: 'no-store',
   });
   if (!response.ok) throw new Error(`Local service returned ${response.status}`);
   return response;
-}
-
-async function currentToken() {
-  const { token } = await chrome.storage.local.get('token');
-  return typeof token === 'string' ? token.trim() : '';
 }
 
 /** 自己这份代码的版本与指纹（由生成脚本写进 version.json）。 */
@@ -133,11 +137,10 @@ async function ownVersion() {
  * 不一致就重载扩展本身（chrome.runtime.reload 会重新从目录读取 manifest 与代码），
  * 用户不需要再去 chrome://extensions 手动「重新加载」。
  */
-async function checkVersion(token) {
+async function checkVersion() {
   let health;
   try {
     const response = await fetch(`${BASE}/health`, {
-      headers: { Authorization: `Bearer ${token}` },
       cache: 'no-store',
       signal: AbortSignal.timeout(5000),
     });
@@ -166,14 +169,121 @@ async function checkVersion(token) {
   chrome.runtime.reload();
 }
 
-async function post(cookie, removed, token) {
-  const response = await request('/events', token, {
+async function post(cookie, removed) {
+  const response = await request('/events', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ cookie, removed }),
   });
   const result = await response.json();
   if (Number.isSafeInteger(result.revision)) localRevisions.set(key(cookie), result.revision);
+}
+
+/**
+ * 站点本地存储的搬运：登录态常常是 token，只存在 localStorage / sessionStorage 里，
+ * cookie 同步带不过来。这条线只有 Chrome → Mica 一个方向（Mica 是镜像，不回写）。
+ *
+ * 内容脚本只能在「Chrome 里已经打开的那个标签页」里读，所以同步是按标签页触发的：
+ * 连接时、标签页加载完成时、每分钟的 alarm（只扫每个窗口的当前标签页）以及手动「立即同步」。
+ * IndexedDB / CacheStorage 不在这一层：它们没有稳定的字符串视图，复制过去只会是半个库。
+ */
+const STORAGE_MAX_BYTES = 256 * 1024;
+
+function originOf(url) {
+  try {
+    const parsed = new URL(String(url || ''));
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.origin : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 在目标标签页里把两种 Web Storage 读成普通对象；读不到（禁用了存储）就返回空表。 */
+function readTabStorage(tabId) {
+  return chrome.scripting.executeScript({
+    target: { tabId },
+    func: () => {
+      const dump = (storage) => {
+        const out = {};
+        try {
+          for (let index = 0; index < storage.length; index += 1) {
+            const name = storage.key(index);
+            if (name !== null) out[name] = storage.getItem(name) ?? '';
+          }
+        } catch {
+          // 页面禁用了存储：当作没有。
+        }
+        return out;
+      };
+      return { local: dump(localStorage), session: dump(sessionStorage) };
+    },
+  });
+}
+
+async function readTabStorageWithRetry(tabId, attempt = 0) {
+  try {
+    const [entry] = await readTabStorage(tabId);
+    return entry?.result ?? null;
+  } catch (error) {
+    // 文档刚提交时还注入不了：稍等一次再试，仍失败就当作这个标签页这一轮没有存储可读。
+    if (attempt >= 1) throw error;
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    return readTabStorageWithRetry(tabId, attempt + 1);
+  }
+}
+
+async function pushTabStorage(tab) {
+  const origin = originOf(tab?.url);
+  if (!origin || typeof tab.id !== 'number') return false;
+  let dumped;
+  try {
+    dumped = await readTabStorageWithRetry(tab.id);
+  } catch (error) {
+    // 标签页正在关闭、没有权限、或页面不能注入：跳过。
+    return false;
+  }
+  if (!dumped || typeof dumped !== 'object') return false;
+  const body = JSON.stringify({ origin, local: dumped.local ?? {}, session: dumped.session ?? {} });
+  if (body.length > STORAGE_MAX_BYTES + 1024) return false;
+  await request('/storage', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
+  return true;
+}
+
+/** 把打开的标签页按来源去重后各推一份；`activeOnly` 只扫每个窗口的当前标签页（alarm 用）。 */
+async function pushAllStorage({ activeOnly = false } = {}) {
+  let tabs = [];
+  try {
+    tabs = await chrome.tabs.query(activeOnly ? { active: true } : {});
+  } catch {
+    return 0;
+  }
+  const seen = new Set();
+  let pushed = 0;
+  for (const tab of tabs) {
+    const origin = originOf(tab?.url);
+    if (!origin || seen.has(origin)) continue;
+    seen.add(origin);
+    try {
+      if (await pushTabStorage(tab)) pushed += 1;
+    } catch (error) {
+      console.warn('Mica cookie sync:', error.message);
+    }
+  }
+  return pushed;
+}
+
+/** 把「有哪些分区 cookie 被丢弃」报给服务端，供排查；只有名字，没有值。 */
+async function reportDiagnostics() {
+  if (partitionedCookies.size === 0) return;
+  try {
+    await request('/diagnostics', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ partitioned: [...partitionedCookies].slice(0, 200) }),
+    });
+  } catch (error) {
+    console.warn('Mica cookie sync:', error.message);
+  }
 }
 
 function cookieUrl(cookie) {
@@ -242,8 +352,8 @@ async function updateBaseline(cookie, removed) {
   await chrome.storage.local.set({ baseline });
 }
 
-async function reconcile(token) {
-  const response = await request('/snapshot', token, {}, 60000);
+async function reconcile() {
+  const response = await request('/snapshot', {}, 60000);
   const snapshot = await response.json();
   snapshotRevision = Number.isSafeInteger(snapshot.revision) ? snapshot.revision : -1;
   localRevisions.clear();
@@ -289,7 +399,7 @@ async function reconcile(token) {
         else delete baseline[id];
         stats.toChrome += 1;
       } else {
-        await post(local || remote, !local, token);
+        await post(local || remote, !local);
         if (local) baseline[id] = localHash;
         else delete baseline[id];
         stats.toMica += 1;
@@ -301,7 +411,7 @@ async function reconcile(token) {
   }
   await chrome.storage.local.set({ baseline, lastSync: { at: Date.now(), ...stats } });
   // A delivered snapshot is not a completed repair until Chrome has applied/reconciled it.
-  await request('/ack', token, {
+  await request('/ack', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ kind: 'snapshot', deliveryId: snapshot.deliveryId, revision: snapshot.revision,
@@ -347,7 +457,9 @@ async function readEvents(response) {
         } else if (line.startsWith('data:')) {
           data.push(line.slice(5).trimStart());
         } else if (/^:\s*ping\s*$/.test(line)) {
-          await chrome.storage.local.get('token');
+          // 每 20 秒一次的心跳只用来重置 MV3 worker 的空闲计时器；读一条小记录比读整份
+          // baseline 便宜，也不碰浏览器 cookie。
+          await chrome.storage.local.get('lastSync');
         }
       }
     }
@@ -364,16 +476,18 @@ function connect() {
     controller = activeController;
     let response;
     try {
-      const token = await currentToken();
-      if (!token || activeController.signal.aborted) return;
+      if (activeController.signal.aborted) return;
       response = await fetch(`${BASE}/events`, {
-        headers: { Authorization: `Bearer ${token}`, Accept: 'text/event-stream' },
+        headers: { Accept: 'text/event-stream' },
         cache: 'no-store',
         signal: activeController.signal,
       });
       if (!response.ok || !response.body) throw new Error(`Local event stream returned ${response.status}`);
-      const stats = await serialize(() => reconcile(token));
+      const stats = await serialize(() => reconcile());
       if (stats.failed > 0) throw new Error('Cookie reconciliation incomplete; retry on reconnect');
+      // 连接成功后补一次存储：cookie 对、token 缺，页面照样是未登录。
+      void pushAllStorage().catch((error) => console.warn('Mica cookie sync:', error.message));
+      void reportDiagnostics();
       await readEvents(response);
     } finally {
       activeController.abort();
@@ -395,10 +509,8 @@ chrome.cookies.onChanged.addListener(({ cookie, removed, cause }) => {
   const normalized = normalize(cookie);
   if (!normalized || consumeEcho(normalized, removed)) return;
   serialize(async () => {
-    const token = await currentToken();
-    if (!token) return;
     try {
-      await post(normalized, removed, token);
+      await post(normalized, removed);
       await updateBaseline(normalized, removed);
     } catch (error) {
       controller?.abort();
@@ -408,24 +520,30 @@ chrome.cookies.onChanged.addListener(({ cookie, removed, cause }) => {
 });
 
 chrome.alarms.create(ALARM, { periodInMinutes: 1 });
+// 地址一变就试着推一次（文档刚提交时可能还注入不了，稍等重试一次），加载完成后再推一次：
+// 登录态是「页面开着」才读得到的，早一步推，Mica 那边打开同一地址时正好赶在应用启动之前。
+function pushStorageSoon(tab) {
+  if (!originOf(tab?.url)) return;
+  void serialize(() => pushTabStorage(tab)).catch(() => {});
+}
+chrome.tabs.onUpdated.addListener((_tabId, changeInfo, tab) => {
+  if (changeInfo.url) pushStorageSoon(tab);
+  else if (changeInfo.status === 'complete') pushStorageSoon(tab);
+});
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name !== ALARM) return;
   void connect();
-  void checkVersionWithCurrentToken();
+  void checkVersion();
+  void pushAllStorage({ activeOnly: true }).catch(() => {});
 });
 chrome.runtime.onStartup.addListener(() => {
   void connect();
-  void checkVersionWithCurrentToken();
+  void checkVersion();
 });
 chrome.runtime.onInstalled.addListener(() => {
   void connect();
-  void checkVersionWithCurrentToken();
+  void checkVersion();
 });
-
-async function checkVersionWithCurrentToken() {
-  const token = await currentToken();
-  if (token) await checkVersion(token);
-}
 
 function restart() {
   controller?.abort();
@@ -433,29 +551,22 @@ function restart() {
   else void connect();
 }
 
-chrome.storage.onChanged.addListener((changes, area) => {
-  if (area !== 'local' || !changes.token) return;
-  restart();
-});
 chrome.runtime.onMessage.addListener((message, _sender, respond) => {
   if (!message) return;
   if (message.type === RECONNECT) {
     restart();
-    void checkVersionWithCurrentToken();
+    void checkVersion();
     respond({ ok: true });
     return;
   }
   if (message.type !== SYNC_NOW) return;
   // 返回 true 表示这个通道要异步回复。
   (async () => {
-    const token = await currentToken();
-    if (!token) {
-      respond({ ok: false, reason: 'no-token' });
-      return;
-    }
     try {
       // 走同一条串行链，避免和定时重连的比对交错写。
-      respond({ ok: true, stats: await serialize(() => reconcile(token)) });
+      const stats = await serialize(() => reconcile());
+      await reportDiagnostics();
+      respond({ ok: true, stats, storage: await pushAllStorage() });
     } catch (error) {
       respond({ ok: false, reason: 'error', message: error.message });
     }

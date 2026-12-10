@@ -20,6 +20,7 @@ import { createFileEntry, renameFileEntry } from './file-entry-operations'
 import { ignoredEntries } from './git-ignore'
 import { noteWorktreeChange, repositoryRootOf } from './git-ops'
 import { listSearchFiles } from './search-files'
+import { pickDirectoryNative } from './system-checks'
 import {
   asciiNeedle,
   collectSearchMatches,
@@ -392,6 +393,19 @@ export function registerFilesIpc() {
       return { ok: false, path: target, error: `路径不存在：${target}` }
     }
   })
+
+  /**
+   * 系统原生的目录选择器（「选择项目目录」用）。
+   *
+   * 主窗口的页面是运行时用 HTTP 提供的，和浏览器里的 Mica 是同一份 renderer，页面自己
+   * 拿不到 Electron；macOS 的面板也只有主进程开得了（还会贴着当前窗口画成 sheet）。
+   * 所以这里转给系统 socket 上的主进程（见 `main/system/system-host.js` 的
+   * `pickDirectoryDialog`）。纯浏览器运行时没有那条 socket，回 `error`——调用方据此
+   * 退回应用内目录浏览，不是「用户点了取消」。
+   */
+  ipcMain.handle('files:pick-directory', async (_event, payload = {}) =>
+    pickDirectoryNative({ title: payload.title, defaultPath: payload.defaultPath })
+  )
 
   ipcMain.handle('files:read', async (_event, payload = {}) => {
     const filePath = normalizeDirectory(payload.path)

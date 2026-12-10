@@ -147,7 +147,7 @@ export function GitComparePicker({ cwd, current, mode = 'base', onPick, onClose 
     }
   }
 
-  const title = target ? '选择当前分支' : '选择目标分支'
+  const title = target ? '选择比较分支' : '选择目标分支'
   return createPortal(
     <div
       className="fixed inset-0 z-[11000] bg-black/25"
@@ -176,7 +176,7 @@ export function GitComparePicker({ cwd, current, mode = 'base', onPick, onClose 
             iconOnly
             type="button"
             title="关闭"
-            aria-label={target ? '关闭当前分支选择器' : '关闭目标分支选择器'}
+            aria-label={target ? '关闭比较分支选择器' : '关闭目标分支选择器'}
             onClick={onClose}
             style={{ width: 24, height: 24, padding: 0 }}
           >
