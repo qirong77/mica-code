@@ -82,7 +82,7 @@
 - 模型、提问历史、会话快开、目录、分支、输入补全及上下文摘要采用 `arco-settings.css` 的 `.mica-picker-surface` 和 `.mica-picker-row`。主文字优先保留宽度，元信息按列对齐。可选择行支持键盘高亮和触控尺寸，只读占用行用条宽表示同一分母下的比例。
 - 快捷按钮预览和设置页路径菜单使用共享 `ArcoPopover`，对话里的文本悬停提示使用共享 `ArcoTooltip`。Arco 负责定位与浮层表面；Arco 浮层（设置页、预览、选择器）里的动作行复用 `MenuList` / `MenuItem`，对话与列表的右键动作菜单走 `ConversationMenu`（见下一条），两边都不要再另写菜单皮肤。其它 Portal 到 `body` 的专用浮层要声明自己的 `font-size` / `line-height` 并遵守减少动态效果偏好；纯文本保留换行，预览里的 Markdown 与纯文本使用同一字号行高。
 - 右键动作菜单只有一套皮肤：`renderer/src/ConversationMenu.jsx`，主会话正文的右键菜单就是它，会话侧栏 / 会话列表必须复用同一组组件（`ConversationMenu` / `ConversationMenuRow` / `ConversationMenuSeparator`），插件项用 `leading` 放色点、勾选放在行尾。表面是纵向 flex、宽度由内容决定；`w-full` 的行只负责铺满，别在调用处补 width / min-width / padding——补了就会把菜单撑到跨区。编辑器的 VS Code 菜单、Maccy 和其它菜单不随之改样式。
-- 耗时、工具与任务详情显式使用 `ModalShell reading`，标题与说明分行，状态与正文只隔一条线。其余宿主（特别是编辑器的输入和确认弹窗）仍走默认外壳、遮罩与字号。
+- 耗时与任务详情显式使用 `ModalShell reading`，标题与说明分行，状态与正文只隔一条线。工具详情（`chat-tool-detail.jsx`）仍走默认外壳：它要显示命令与日志，浅色大边距的阅读版会让人和代码块一起糊在背景上。其余宿主（特别是编辑器的输入和确认弹窗）同样走默认外壳、遮罩与字号。
 - 快捷操作预览的正文使用对话阅读字体，代码与路径副标题使用等宽字体。预览标题与副标题排成一行，长文本自然换行，字号分别取 12.5/600 与 `calc(var(--chat-text-size) - 2px)`。主操作使用 `--color-accent-subtle` 与强调色文字，其余动作使用文字按钮。
 - `app.css` 认识的状态色是 `--color-success` / `--color-warn` / `--color-danger` / `--color-accent`（明暗各一套）；`--green` / `--amber` / `--red` / `--blue` 只在组件库 `web/styles.css` 的 `.mica-config-ui` 作用域内定义，在 `app.css` 里引用它们等于没写，`color` 会静默落回继承——写状态色时先确认变量属于哪份表。
 - 选中态不要用 `border-left` 或 `inset ... 0 0` 造竖直亮条，用背景、圆角边框与字重区分。

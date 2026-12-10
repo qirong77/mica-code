@@ -4,6 +4,7 @@ import { pluginEntryLoader } from './plugin-entries'
 import { createPluginHostApi } from './plugin-host'
 import { lazyView } from './lazy-view'
 import { QuickPickDialog } from './QuickPickDialog'
+import { useHoverOpen } from './hover-open'
 
 const controls = new Map()
 
@@ -26,7 +27,15 @@ function ComposerControl({ pluginId, session, ...props }) {
   return View ? (
     <Suspense fallback={null}>
       <div className="flex min-w-0 items-center">
-        <View api={api} session={session} QuickPickDialog={QuickPickDialog} {...props} />
+        <View
+          api={api}
+          session={session}
+          QuickPickDialog={QuickPickDialog}
+          // 工具栏选择器一律支持「悬停预览打开」：延迟、收起与「不抢焦点」的规则只写在
+          // hover-open.js 一处，插件不各抄一套定时器。
+          useHoverOpen={useHoverOpen}
+          {...props}
+        />
       </div>
     </Suspense>
   ) : null

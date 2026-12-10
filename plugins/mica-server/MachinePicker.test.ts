@@ -176,4 +176,34 @@ describe('mica-server computer picker', () => {
     await vi.waitFor(() => expect(api.web.read).toHaveBeenCalledTimes(1));
     expect(api.readData).not.toHaveBeenCalled();
   });
+
+  it('wires the host hover-open hook to the trigger instead of opening on hover itself', () => {
+    const api = {
+      web: { read: vi.fn(async () => ({ configured: true, currentMachineName: 'Studio', machines: [] })) },
+    };
+    const onPointerEnter = vi.fn();
+    const seen: Record<string, unknown> = {};
+    const useHoverOpen = (options: Record<string, unknown>) => {
+      Object.assign(seen, options);
+      return { byHover: false, hoverProps: { onPointerEnter, onPointerLeave: vi.fn() } };
+    };
+    hooks.cursor = 0;
+    hooks.effects = [];
+    const tree = Composer({
+      api,
+      QuickPickDialog: ({ children }: { children: unknown }) => children,
+      useHoverOpen,
+    });
+    for (const effect of hooks.effects) effect();
+    const trigger = elements(tree).find((element) =>
+      String(element.props['aria-label'] || '').startsWith('运行电脑：'),
+    )!;
+    // 延迟、收起与焦点规则都由宿主的 hook 决定，插件只把触发按钮交出去。
+    expect(seen.enabled).toBe(true);
+    expect(seen.open).toBe(false);
+    expect(seen.onOpen).toBeInstanceOf(Function);
+    expect(seen.onClose).toBeInstanceOf(Function);
+    expect(seen.triggerRef).toBeTruthy();
+    expect(trigger.props.onPointerEnter).toBe(onPointerEnter);
+  });
 });

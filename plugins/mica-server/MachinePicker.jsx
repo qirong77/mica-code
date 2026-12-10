@@ -6,6 +6,14 @@ function peerTitle(machine) {
   return machine.machineName || machine.label || machine.value || machine.machineId || '未命名电脑';
 }
 
+/**
+ * 宿主没给悬停能力时（老入口、单测直接调用）只保留「点开」，不绑任何指针事件。
+ * @param {Record<string, unknown>} _options 与宿主 `useHoverOpen` 同一份入参，这里用不上。
+ */
+function noHoverOpen(_options) {
+  return { byHover: false, hoverProps: {} };
+}
+
 function currentRemoteMachineId() {
   try {
     return new URLSearchParams(globalThis.location?.search || '').get('remoteMachine')?.trim() || '';
@@ -43,7 +51,7 @@ export function selectableMachines(catalog, currentMachineId = '') {
  * local Connections card is intentionally not involved: it remains a LAN
  * runtime address book, not the account's computer identity model.
  */
-export function Composer({ api, QuickPickDialog }) {
+export function Composer({ api, isMobile = false, QuickPickDialog, useHoverOpen = noHoverOpen }) {
   const anchorRef = useRef(null);
   const [open, setOpen] = useState(false);
   const [catalog, setCatalog] = useState({
@@ -85,7 +93,9 @@ export function Composer({ api, QuickPickDialog }) {
     const needle = query.trim().toLocaleLowerCase();
     if (!needle) return machines;
     return machines.filter((machine) =>
-      `${peerTitle(machine)} ${machine.online ? '在线' : '离线'}`.toLocaleLowerCase().includes(needle),
+      `${peerTitle(machine)} ${machine.online === false ? '离线' : '在线'}`
+        .toLocaleLowerCase()
+        .includes(needle),
     );
   }, [machines, query]);
 
@@ -93,6 +103,24 @@ export function Composer({ api, QuickPickDialog }) {
     ? catalog.machines.find((machine) => machine.machineId === remoteMachine)
     : null;
   const title = remoteTarget ? peerTitle(remoteTarget) : currentMachineName || '当前电脑';
+
+  const closePicker = () => {
+    setQuery('');
+    setOpen(false);
+  };
+  // 悬停预览与底栏的项目目录 / 分支选择器同一套规则（见 renderer/src/hover-open.js）：
+  // 160ms 后展开、指针离开 600ms 后收起、焦点落进面板就交给用户。面板与判断都由宿主提供，
+  // 插件只把按钮 ref 交出去。
+  const hover = useHoverOpen({
+    enabled: !isMobile && !busy,
+    open,
+    onOpen: () => {
+      setOpen(true);
+      void refresh();
+    },
+    onClose: closePicker,
+    triggerRef: anchorRef,
+  });
 
   const select = async (machine) => {
     const machineId = typeof machine?.machineId === 'string' ? machine.machineId.trim() : '';
@@ -125,6 +153,7 @@ export function Composer({ api, QuickPickDialog }) {
     <div className="relative flex min-w-0 items-center">
       <Button
         ref={anchorRef}
+        {...hover.hoverProps}
         variant="ghost"
         disabled={busy !== ''}
         title={`运行电脑：${title}`}
@@ -145,42 +174,48 @@ export function Composer({ api, QuickPickDialog }) {
           icon={<Server size={14} />}
           anchorRef={anchorRef}
           portal
-          onBackdrop={() => !busy && setOpen(false)}
+          onBackdrop={() => !busy && closePicker()}
           className="w-80"
         >
           <div className="p-2">
             <Input
-              autoFocus
+              // 悬停预览展开时别把焦点从草稿里抢到搜索框：鼠标扫过按钮不该改变输入位置。
+              autoFocus={!hover.byHover}
               value={query}
               placeholder="搜索会话服务里的电脑"
               onChange={setQuery}
               onKeyDown={(event) => {
-                if (event.key === 'Escape' && !busy) setOpen(false);
+                if (event.key === 'Escape' && !busy) closePicker();
               }}
             />
           </div>
           <div className="max-h-60 overflow-auto px-1 pb-1" role="listbox" aria-label="会话服务里的运行电脑">
             {filtered.length ? (
               filtered.map((machine) => {
+                const label = peerTitle(machine);
+                // 只有服务端明确说离线才算离线（没有 relay 时列表里没有这个字段）。
+                const online = machine.online !== false;
                 return (
                   <button
                     key={machine.machineId || machine.machineName}
                     type="button"
                     role="option"
                     disabled={Boolean(busy)}
+                    title={label}
                     className="quick-pick-row mica-picker-row w-full text-left"
                     onClick={() => void select(machine)}
                   >
                     {busy === machine.machineId ? (
-                      <LoaderCircle size={13} className="animate-spin" />
+                      <LoaderCircle size={13} className="shrink-0 animate-spin" />
                     ) : (
-                      <Monitor size={13} />
+                      <Monitor size={13} className="shrink-0" />
                     )}
-                    <span className="min-w-0 flex-1">
-                      <span className="mica-picker-label block truncate">{peerTitle(machine)}</span>
-                      <span className="mica-picker-meta block truncate">
-                        {machine.online === false ? '离线' : '通过会话服务在线'}
-                      </span>
+                    <span className="mica-picker-label flex-1 truncate">{label}</span>
+                    {/* 一行一个选项：状态挤在行尾，省掉第二行；在线绿字，离线灰字。 */}
+                    <span
+                      className={`shrink-0 text-xs ${online ? 'text-success' : 'text-fg-muted'}`}
+                    >
+                      {online ? '在线' : '离线'}
                     </span>
                   </button>
                 );
@@ -198,7 +233,7 @@ export function Composer({ api, QuickPickDialog }) {
           {error && <div className="px-3 pb-2 text-xs text-danger">{error}</div>}
           <div className="flex items-center justify-between border-t border-line px-3 py-2 text-[11px] text-fg-muted">
             <span>通过会话服务中继运行；无需配置地址</span>
-            <button type="button" className="text-fg-soft hover:text-fg-max" onClick={() => setOpen(false)}>
+            <button type="button" className="text-fg-soft hover:text-fg-max" onClick={closePicker}>
               关闭
             </button>
           </div>

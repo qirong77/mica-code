@@ -893,6 +893,10 @@ export function Composer({ api, isMobile, appendText, onOpenSettings }) { … }
   `/api/uploads` 二进制分块接口（与「添加附件」同一条通道、同一个目录），**不**往草稿里插路径——上传的是临时
   素材而不是用户想引用的文件，用哪个由插件自己决定。
 - 控件只在**启用期间**存在：停用插件后按钮立刻消失，不需要它的 `dispose` 去补界面。
+- 控件要开「悬停就展开」的选择面板时，用宿主给的 `QuickPickDialog` + `useHoverOpen`：
+  `useHoverOpen({ enabled, open, onOpen, onClose, triggerRef })` 返回 `hoverProps`（贴到触发按钮上）
+  与 `byHover`（悬停打开时关掉面板输入的 `autoFocus`，别把焦点从草稿里抢走）。延迟与收起规则只在
+  `renderer/src/hover-open.js` 一处实现，插件不另写定时器。
 
 ## 对话右侧面板
 
