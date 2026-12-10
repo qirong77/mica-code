@@ -1,0 +1,67 @@
+/* Only conversation detail dialogs opt in. The editor uses the same ModalShell without this class. */
+html[data-appearance='light'] {
+  --chat-detail-mask: color-mix(in srgb, var(--color-fg-strong) 28%, transparent);
+}
+
+.chat-modal-arco-wrap .arco-modal.chat-detail-reading {
+  --detail-inset: clamp(14px, 2.5vw, 24px);
+  border: 1px solid var(--color-line);
+  border-radius: 12px;
+  background: var(--color-canvas);
+  box-shadow: 0 12px 36px color-mix(in srgb, var(--color-black) 16%, transparent);
+  font-family: var(--reading-font, system-ui, sans-serif);
+}
+.chat-detail-reading .chat-modal-header {
+  align-items: flex-start;
+  padding: 16px var(--detail-inset) 14px;
+  background: transparent;
+}
+.chat-detail-reading .chat-modal-header:has(+ .chat-modal-meta) {
+  border-bottom: 0;
+  padding-bottom: 8px;
+}
+.chat-detail-reading .chat-modal-mark {
+  height: 26px;
+  background: transparent;
+  color: var(--color-fg-muted);
+}
+.chat-detail-reading .chat-modal-heading {
+  display: grid;
+  gap: 4px;
+}
+.chat-detail-reading .chat-modal-title {
+  min-width: 0;
+  margin: 0;
+  color: var(--color-fg-max);
+  font: 650 18px/26px var(--reading-font, system-ui, sans-serif);
+}
+.chat-detail-reading .chat-modal-subtitle {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  color: var(--color-fg-soft);
+  font-size: 13px;
+}
+.chat-detail-reading .chat-modal-actions .chat-modal-close {
+  width: 28px;
+  height: 28px;
+}
+.chat-detail-reading .chat-modal-meta {
+  padding: 0 var(--detail-inset) 12px;
+  background: transparent;
+  color: var(--color-fg-muted);
+  font-size: 12px;
+}
+.chat-detail-reading .chat-modal-body {
+  padding: 16px var(--detail-inset) 20px;
+}
+.chat-detail-reading .chat-modal-section-head {
+  margin-bottom: 8px;
+  color: var(--color-fg-strong);
+  font-size: 13px;
+  font-weight: 600;
+  text-transform: none;
+  letter-spacing: normal;
+}

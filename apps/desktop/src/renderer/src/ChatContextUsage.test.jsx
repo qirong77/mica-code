@@ -410,7 +410,9 @@ describe('触发件', () => {
     expect(html).toContain('data-state="empty"')
     expect(html).toContain('—')
     expect(html).toContain('aria-label="上下文用量：还没有请求数据"')
-    expect(html).not.toContain('aria-haspopup')
+    // 点一下仍然能展开用量卡（哪怕此刻是空的），所以还是声明自己会开一个 dialog。
+    expect(html).toContain('aria-haspopup="dialog"')
+    expect(html).toContain('aria-expanded="false"')
   })
 
   test('宿主算好的 token 档位类落在数字上', () => {

@@ -33,9 +33,6 @@ function labelPicker(handle, label) {
 
 const MODEL_PANEL_WIDTH = 520
 const MODEL_PANEL_HEIGHT = 384
-const HOVER_OPEN_DELAY = 140
-const HOVER_CLOSE_DELAY = 160
-
 /** 面板里按词找模型：服务商名命中就整组留下，否则逐条比名字与 id。 */
 function filterModelGroups(options, query) {
   const needle = String(query || '').trim().toLocaleLowerCase()
@@ -81,7 +78,6 @@ export function ComposerModelPicker({
   const triggerRef = useRef(null)
   const panelRef = useRef(null)
   const searchRef = useRef(null)
-  const hoverTimer = useRef(0)
   const [query, setQuery] = useState('')
   const [activeId, setActiveId] = useState(value || '')
   const [position, setPosition] = useState(null)
@@ -145,24 +141,6 @@ export function ComposerModelPicker({
     return () => document.removeEventListener('pointerdown', onPointerDown, true)
   }, [onVisibleChange, open])
 
-  useEffect(() => () => window.clearTimeout(hoverTimer.current), [])
-
-  const hoverOpen = () => {
-    window.clearTimeout(hoverTimer.current)
-    if (open) return
-    hoverTimer.current = window.setTimeout(() => {
-      if (!disabled) onVisibleChange(true)
-    }, HOVER_OPEN_DELAY)
-  }
-  const hoverClose = () => {
-    window.clearTimeout(hoverTimer.current)
-    hoverTimer.current = window.setTimeout(() => {
-      // 指针可能已经从触发器移到面板里：面板 portal 到 body，不在触发器的子树里。
-      if (triggerRef.current?.matches(':hover') || panelRef.current?.matches(':hover')) return
-      onVisibleChange(false)
-    }, HOVER_CLOSE_DELAY)
-  }
-
   const choose = useCallback(
     (modelId) => {
       if (modelId) onSelect(modelId)
@@ -217,14 +195,7 @@ export function ComposerModelPicker({
         aria-expanded={open}
         aria-label={`模型：${label || '未选择'}`}
         title={value || label || '选择模型'}
-        onPointerEnter={(event) => {
-          if (event.pointerType !== 'touch') hoverOpen()
-        }}
-        onPointerLeave={() => {
-          if (open) hoverClose()
-        }}
         onClick={() => {
-          window.clearTimeout(hoverTimer.current)
           if (open) {
             onVisibleChange(false)
             return
@@ -250,8 +221,6 @@ export function ComposerModelPicker({
               width: position.width,
               height: position.height
             }}
-            onPointerEnter={() => window.clearTimeout(hoverTimer.current)}
-            onPointerLeave={() => hoverClose()}
           >
             <div className="composer-model-panel-body">
               <div className="composer-model-panel-main">

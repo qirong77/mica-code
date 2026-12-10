@@ -110,6 +110,7 @@ export function ToolDetailDialog({ tool, onOpenInEditor, onClose, nested = false
 
   return (
     <ModalShell
+      reading
       title={toolDisplayName(tool)}
       icon={toolIcon(tool.tool, icons)}
       subtitle={summary || null}

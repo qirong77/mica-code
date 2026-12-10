@@ -245,7 +245,7 @@ body.chrome-recent-root {
 /* ---------------------------------------- 最近访问（独立浮层窗口，组件库菜单） */
 
 /*
- * 这个窗口就是一个菜单：撑满它（尺寸由主进程按 `.mica-menu-item` 的 32px 行高算好），
+ * 这个窗口就是一个菜单：撑满它（尺寸由主进程按 `.mica-menu-item` 的 28px 行高算好），
  * 上沿不留边框也不收圆角——它紧贴顶栏下沿，那条分隔线由顶栏自己画，看起来才像从地址栏
  * 下面长出来的，而不是飘着的一张卡片。投影由窗口画（`hasShadow`）：CSS 的 box-shadow
  * 会画到窗口外面，被窗口边界裁掉，等于没有。
@@ -267,7 +267,7 @@ body.chrome-recent-root {
 
 /* 键盘高亮与 hover 同一个颜色：两者指的是同一行 */
 .recent-item.active {
-  background: var(--mica-arco-active);
+  background: var(--mica-arco-raised);
 }
 
 .recent-item .recent-favicon {

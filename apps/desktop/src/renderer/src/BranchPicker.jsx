@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Input } from '@mica-config-ui/web'
-import { IconCheck, IconGitBranch, IconPlus, IconTag } from '@tabler/icons-react'
+import { IconCheck, IconGitBranch, IconPlus, IconSearch, IconTag } from '@tabler/icons-react'
 import { formatTracking, relativeDateZh } from './git-refs'
 import { QuickPickDialog } from './QuickPickDialog'
 
@@ -169,7 +169,7 @@ export function BranchPicker({
 
   return (
       <QuickPickDialog
-        title="Git 分支" icon={<IconGitBranch size={15} />} anchorRef={anchorRef}
+        title="" icon={<IconSearch size={15} />} anchorRef={anchorRef}
         aria-label={title} onBackdrop={() => !busy && onClose()}
         headerExtra={
           <Input

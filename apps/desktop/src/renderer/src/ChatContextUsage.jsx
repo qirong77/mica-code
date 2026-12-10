@@ -9,11 +9,11 @@ import {
   contextTotalTokens,
   formatTokens
 } from '@packages/mica-config-ui/web/contextView.js'
-import { TOOLTIP_CLOSE_DELAY_MS, TOOLTIP_MARGIN, TOOLTIP_OPEN_DELAY_MS, tooltipLayout } from './chat-tooltip'
+import { TOOLTIP_MARGIN, tooltipLayout } from './chat-tooltip'
 import '../assets/chat-context-usage.css'
 
 /**
- * 输入条上的上下文读数 + 悬停 / 键盘详情，紧跟模型名（`79.5K (cached 99%, ctx 8%)`）。
+ * 输入条上的上下文读数 + 点击展开的用量卡片，紧跟模型名（`79.5K (cached 99%, ctx 8%)`）。
  *
  * 读数、摘要和详情共用当前快照的占用。回执之后新增的消息和压缩后的历史显示估算值。
  * 已打开的摘要按会话保存版本刷新。
@@ -23,36 +23,18 @@ import '../assets/chat-context-usage.css'
  *   src/vs/workbench/contrib/chat/browser/widgetHosts/viewPane/chatContextUsageDetails.ts
  *   src/vs/workbench/contrib/chat/browser/widgetHosts/viewPane/media/chatContextUsageWidget.css
  *   Copyright (c) Microsoft Corporation. Licensed under the MIT License.
- * 沿用它的交互形状（一行读数 + 悬停展开的卡片 + 点击看详情）；读数位置原本是它的
+ * 沿用它的形状（一行读数 + 展开的卡片 + 卡片底部的详细分析）；读数位置原本是它的
  * 顶部顺时针圆环，2026-12 按「数字比圆环好读」换成了文字。卡片内容按 Mica
  * 快照里真的有的数据重写：autocompact buffer、deferred tools 这类上游有、我们快照里
  * 没有的项一律不画，也不从当前工具集 / 当前配置推断历史。
  *
- * 读存档只在悬停 / 键盘聚焦时发生；每次打开都重读（新一轮、压缩之后的快照不该被上一份
+ * 读存档只在卡片打开时发生，打开的唯一入口是点这行读数：悬停不弹（指针路过输入条
+ * 就冒出一张卡太吵）。每次打开都重读（新一轮、压缩之后的快照不该被上一份
  * 结果顶住），缓存里只留展示用的投影（不是整份 `items`）。切会话按会话 id 认领结果，
  * 旧会话晚到的响应不会盖到新会话上。
  */
 
 const PANEL_MAX_WIDTH = 340
-
-/**
- * 触屏判定（`hover: none`）。
- *
- * 手机上没有「悬停」这一步：桌面那套「悬停看摘要卡、点击进详细分析」在手机上的实测结果
- * 是**点一下直接跳出整页详情**，摘要卡永远打不开。所以触屏上改成「点一下看摘要、卡片底部
- * 再进详情」。跟着媒体查询走而不是只读一次：平板接上鼠标之后它就该回到桌面那套。
- */
-function useNoHover() {
-  const [query] = useState(() => typeof window === 'undefined' ? null : window.matchMedia?.('(hover: none)'))
-  const [noHover, setNoHover] = useState(Boolean(query?.matches))
-  useEffect(() => {
-    if (!query?.addEventListener) return undefined
-    const sync = () => setNoHover(query.matches)
-    query.addEventListener('change', sync)
-    return () => query.removeEventListener('change', sync)
-  }, [query])
-  return noHover
-}
 
 /** 占比文字：小数值给一位小数（1.8%），几乎为零时不说成 0%（看起来像没占）。 */
 export function formatPct(value) {
@@ -205,15 +187,15 @@ function ToolSchemaSection({ view }) {
 }
 
 /**
- * 卡片正文：纯 props 渲染（无 hooks），静态渲染与真实悬停走同一份实现。
+ * 卡片正文：纯 props 渲染（无 hooks），静态渲染与真实展开走同一份实现。
  *
  * 只放标签与值：口径换算、逐条消息、完整说明都在「详细分析」里。
  *
  * `view` 是 `contextEstimate` 的投影（可能是上一次打开留下的，先顶上再刷新）；
  * `status`：`none`（没有会话 id）/ `idle` / `loading` / `refreshing` / `ready` / `error`。
  *
- * `onOpenDetail` 只在触屏上传（`noHover`）：手机上点这行读数先看到的是这张摘要卡，详细分析
- * 得从卡片底部这一步走进去；桌面上悬停看摘要、点击直接进详情，卡片里不需要这个按钮。
+ * `onOpenDetail` 给了就在卡片底部渲染「查看详细分析」：点读数先看到的是摘要卡，
+ * 详细分析从这一步走进去（桌面与触屏同一条路径）。
  */
 export function ChatContextUsagePanel({
   id,
@@ -330,28 +312,13 @@ export const ChatContextUsage = memo(function ChatContextUsage({
   const panelId = useId()
   const anchorRef = useRef(null)
   const panelRef = useRef(null)
-  const timers = useRef({ open: 0, close: 0 })
-  const hovered = useRef(false)
-  // 键盘聚焦（`:focus-visible`）打开的卡片不跟鼠标走：焦点还在这行读数上就一直开着。
-  // 鼠标点按过后按钮同样拿到焦点，但那种情况不能算——否则指针移开卡片再也关不掉。
-  const keyboardFocus = useRef(false)
-  const pressedWithTouch = useRef(false)
   // 只留展示投影（分类行那种标量），不把整份分析（含 `items`）挂在后台。
   const cache = useRef({ sessionId: '', view: null })
   const [open, setOpen] = useState(false)
   const [layout, setLayout] = useState(null)
   const [record, setRecord] = useState({ sessionId: '', status: 'idle', view: null, error: '' })
-  const noHover = useNoHover()
-  const touchSummary = noHover || layout?.fromTouch
 
-  const clearTimers = useCallback(() => {
-    window.clearTimeout(timers.current.open)
-    window.clearTimeout(timers.current.close)
-    timers.current.open = 0
-    timers.current.close = 0
-  }, [])
-
-  const show = useCallback((fromTouch = false) => {
+  const show = useCallback(() => {
     const anchor = anchorRef.current
     if (!anchor) return
     const bounds = anchor.getBoundingClientRect()
@@ -366,38 +333,14 @@ export const ChatContextUsage = memo(function ChatContextUsage({
     const maxWidth = Math.min(PANEL_MAX_WIDTH, window.innerWidth - TOOLTIP_MARGIN * 2)
     const right = Math.min(window.innerWidth - maxWidth - TOOLTIP_MARGIN,
       Math.max(TOOLTIP_MARGIN, window.innerWidth - bounds.right))
-    setLayout({ ...next, right, maxWidth, fromTouch })
+    setLayout({ ...next, right, maxWidth })
     setOpen(true)
   }, [])
 
   const hide = useCallback(() => {
-    clearTimers()
     setOpen(false)
     setLayout(null)
-  }, [clearTimers])
-
-  const scheduleShow = useCallback(() => {
-    clearTimers()
-    timers.current.open = window.setTimeout(show, TOOLTIP_OPEN_DELAY_MS)
-  }, [clearTimers, show])
-
-  // 收起前再看一眼：指针还在这行读数上、或键盘焦点还在读数 / 卡片里就不收。
-  const scheduleHide = useCallback(() => {
-    // 触屏没有「指针离开」这回事——点按之后 pointerleave 紧跟着就来，照收就等于卡片
-    // 一闪就没了。触屏上的收起只有三条路：再点一次这行读数、点卡片外面、Esc。
-    if (touchSummary) return
-    clearTimers()
-    timers.current.close = window.setTimeout(() => {
-      timers.current.close = 0
-      if (hovered.current || keyboardFocus.current) return
-      const active = document.activeElement
-      if (panelRef.current?.contains(active)) return
-      setOpen(false)
-      setLayout(null)
-    }, TOOLTIP_CLOSE_DELAY_MS)
-  }, [clearTimers, touchSummary])
-
-  useEffect(() => () => clearTimers(), [clearTimers])
+  }, [])
 
   // 打开期间：Esc、点别处、改窗口大小都收起。卡片锚在状态行上，对话区滚动不影响它。
   useEffect(() => {
@@ -492,15 +435,7 @@ export const ChatContextUsage = memo(function ChatContextUsage({
             view={data.view}
             status={data.status}
             error={data.error}
-            onOpenDetail={touchSummary && onOpenDetail ? () => { hide(); onOpenDetail() } : undefined}
-            onPointerEnter={() => {
-              // 指针挪进卡片（读文字 / 选数字）不算离开；这里只取消收起倒计时。
-              clearTimers()
-            }}
-            onPointerLeave={() => {
-              hovered.current = false
-              scheduleHide()
-            }}
+            onOpenDetail={onOpenDetail ? () => { hide(); onOpenDetail() } : undefined}
           />,
           document.body
         )
@@ -514,55 +449,15 @@ export const ChatContextUsage = memo(function ChatContextUsage({
         className={`chat-context-usage ${className}`.trim()}
         data-state={ring.state}
         aria-label={ringAriaLabel(ring)}
-        aria-haspopup={touchSummary || onOpenDetail ? 'dialog' : undefined}
-        aria-expanded={touchSummary ? open : undefined}
+        aria-haspopup="dialog"
+        aria-expanded={open}
         aria-controls={open ? panelId : undefined}
         aria-describedby={open ? panelId : undefined}
-        title={
-          onOpenDetail
-            ? touchSummary
-              ? '上下文使用：点一下看摘要，详细分析在卡片底部'
-              : '上下文使用：点击查看详细分析'
-            : '上下文使用'
-        }
-        onPointerEnter={(event) => {
-          if (event.pointerType === 'touch' || event.buttons) return
-          hovered.current = true
-          scheduleShow()
-        }}
-        onPointerLeave={() => {
-          hovered.current = false
-          scheduleHide()
-        }}
-        onPointerDown={(event) => {
-          pressedWithTouch.current = event.pointerType === 'touch'
-          keyboardFocus.current = false
-        }}
-        onPointerCancel={() => { pressedWithTouch.current = false }}
-        onFocus={(event) => {
-          // 鼠标点按不算「看数字」：只在键盘聚焦（:focus-visible）时展开，且不再等悬停延迟。
-          if (pressedWithTouch.current || !event.target?.matches?.(':focus-visible')) return
-          keyboardFocus.current = true
-          clearTimers()
-          show()
-        }}
-        onBlur={() => {
-          keyboardFocus.current = false
-          scheduleHide()
-        }}
-        onClick={(event) => {
-          // 触屏：点一下给摘要卡（再点一下收起），详细分析从卡片底部走。
-          const tap = event.nativeEvent.pointerType === 'touch' ||
-            (event.detail > 0 && (pressedWithTouch.current || noHover))
-          pressedWithTouch.current = false
-          if (tap || (noHover && !onOpenDetail)) {
-            clearTimers()
-            if (open && touchSummary) hide()
-            else show(true)
-            return
-          }
-          hide()
-          onOpenDetail?.()
+        title={onOpenDetail ? '上下文使用：点击查看用量，详细分析在卡片底部' : '上下文使用：点击查看用量'}
+        onClick={() => {
+          // 悬停不弹（指针路过就冒出一张卡太吵）：点一下展开用量卡，再点一下收起。
+          if (open) hide()
+          else show()
         }}
       >
         {/* 只报已用 token 数：缓存命中率与窗口占比在卡片里看，输入条上多这两截只会更吵。

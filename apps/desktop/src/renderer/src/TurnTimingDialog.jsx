@@ -51,6 +51,7 @@ export function TurnTimingDialog({ sessionId, liveRound, now, onClose }) {
   const loading = records === null
   return (
     <ModalShell
+      reading
       title="耗时分析"
       icon={<IconStopwatch size={14} />}
       subtitle="每一轮的时间都切成了等待模型 / 模型输出 / 工具执行"

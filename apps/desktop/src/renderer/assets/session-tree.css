@@ -92,9 +92,18 @@
 .session-filter-time-tags {
   display: grid;
   grid-auto-flow: column;
-  grid-auto-columns: minmax(0, 1fr);
+  /* 窄面板不换行、也不把五档挤到放不下文案：「24 小时」保底 58px，放不下就横向滚。
+     够宽时 1fr 把五档等分，滚动条藏起来（触控板/Shift+滚轮/方向键仍可移动）。 */
+  grid-auto-columns: minmax(58px, 1fr);
   gap: 4px;
   margin-top: 4px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+
+.session-filter-time-tags::-webkit-scrollbar {
+  display: none;
 }
 
 /*

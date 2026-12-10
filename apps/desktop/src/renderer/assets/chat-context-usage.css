@@ -38,9 +38,10 @@
   text-overflow: ellipsis;
 }
 
-/* 没有档位类（阈值都没过）时的中性色；挂上 chat-status-* 的节点由宿主配色。 */
+/* 没有档位类（阈值都没过）时跟同一行的模型名同一个颜色：两个数字并排时不能一个深一个浅。
+   挂上 chat-status-* 的节点仍由宿主配色。 */
 .chat-context-usage-tokens:not([class*='chat-status-']) {
-  color: var(--color-fg-soft);
+  color: inherit;
 }
 
 .chat-context-usage[data-state='empty'] .chat-context-usage-tokens:not([class*='chat-status-']) {

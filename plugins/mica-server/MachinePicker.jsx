@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Input } from '@mica-config-ui/web';
-import { ChevronDown, LoaderCircle, Monitor, Server } from 'lucide-react';
+import { LoaderCircle, Monitor, Server } from 'lucide-react';
 
 function peerTitle(machine) {
   return machine.machineName || machine.label || machine.value || machine.machineId || '未命名电脑';
@@ -138,7 +138,6 @@ export function Composer({ api, QuickPickDialog }) {
       >
         {busy ? <LoaderCircle size={13} className="animate-spin" /> : <Server size={13} />}
         <span className="max-w-32 truncate">{title}</span>
-        <ChevronDown size={12} />
       </Button>
       {open && (
         <QuickPickDialog

@@ -101,7 +101,10 @@ function itemStatusLabel(item: TurnTimingSummary['timeline'][number]): string {
   return '';
 }
 
-/** 三类的段宽就是各自的合计耗时；段内直接写百分比，窄到放不下就只留 hover。 */
+/**
+ * 三类的段宽就是各自的合计耗时。条本身只有 6px 高，放不进文字：百分比交给下面的图例，
+ * 这里只保留 hover 提示（曾经在段内写过字号 9px 的百分比，被 overflow 裁掉半截）。
+ */
 function GroupBar({ timing }: { timing: TurnTimingSummary }) {
   const rows = timing.groups
     .map((group, index) => ({ group, percent: timing.percents[index] ?? 0 }))
@@ -115,9 +118,7 @@ function GroupBar({ timing }: { timing: TurnTimingSummary }) {
           className={`timing-bar-seg is-${group.id}`}
           title={`${KIND_LABEL[group.id]} ${formatElapsed(group.totalMs)} · ${percent}%`}
           style={{ flexGrow: group.totalMs }}
-        >
-          {percent >= 8 ? <span className="timing-bar-pct">{percent}%</span> : null}
-        </span>
+        />
       ))}
     </div>
   );

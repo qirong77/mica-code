@@ -483,8 +483,11 @@ html[data-appearance='light'] .main-chat .chat-composer {
   --composer-shadow-ink: rgb(0 0 0 / 5%);
 }
 
-.main-chat .chat-composer:focus-within {
-  border-color: color-mix(in srgb, var(--color-fg-muted) 34%, var(--composer-edge));
+/* 聚焦不改输入条的边框与阴影：它就保持平时那张卡的样子，输入区自己也不画 outline，
+   光标落在哪儿已经够清楚了。 */
+.main-chat .chat-composer-input > textarea:focus,
+.main-chat .chat-composer-input > textarea:focus-visible {
+  outline: none;
 }
 
 .main-chat .chat-composer.chat-composer-queue {
@@ -663,12 +666,14 @@ html[data-appearance='light'] .main-chat .chat-composer {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  border: 1px solid var(--color-line-strong);
-  border-radius: 10px;
-  background: var(--color-panel);
-  box-shadow: 0 16px 40px rgb(0 0 0 / 22%);
+  /* 与 `.mica-menu` / `.mica-picker-surface` 同一套浮层皮肤（白底 / 1px 细边 / 6px 圆角 /
+     一层淡投影），别在这里另写一份。 */
+  border: 1px solid var(--color-line);
+  border-radius: 6px;
+  background: var(--color-canvas);
+  box-shadow: 0 6px 18px -6px rgb(0 0 0 / 12%);
   color: var(--color-fg-soft);
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .composer-model-panel-body {
@@ -692,8 +697,8 @@ html[data-appearance='light'] .main-chat .chat-composer {
   height: 28px;
   margin: 8px 8px 4px;
   padding: 0 8px;
-  border-radius: 6px;
-  background: var(--color-active);
+  border-radius: 4px;
+  background: var(--color-panel-hi);
   color: var(--color-fg-dim);
 }
 
@@ -703,7 +708,7 @@ html[data-appearance='light'] .main-chat .chat-composer {
   border: 0;
   background: transparent;
   color: var(--color-fg-strong);
-  font-size: 12.5px;
+  font-size: 13px;
   outline: none;
 }
 
@@ -717,10 +722,8 @@ html[data-appearance='light'] .main-chat .chat-composer {
 .composer-model-panel-group-title {
   margin: 8px 8px 2px;
   color: var(--color-fg-dim);
-  font-size: 10.5px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  font-size: 12px;
+  font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -731,15 +734,19 @@ html[data-appearance='light'] .main-chat .chat-composer {
   align-items: center;
   gap: 8px;
   width: 100%;
-  height: 30px;
+  height: 28px;
   padding: 0 8px;
   border: 0;
-  border-radius: 6px;
+  border-radius: 4px;
   background: transparent;
-  color: var(--color-fg-soft);
-  font-size: 12.5px;
+  color: var(--color-fg-strong);
+  font-size: 13px;
   text-align: left;
   cursor: pointer;
+}
+
+.composer-model-panel-row:hover {
+  background: var(--color-panel-hi);
 }
 
 .composer-model-panel-row-label {
@@ -751,7 +758,7 @@ html[data-appearance='light'] .main-chat .chat-composer {
 }
 
 .composer-model-panel-row.is-active {
-  background: var(--color-active);
+  background: var(--color-panel-hi);
   color: var(--color-fg-strong);
 }
 
@@ -791,13 +798,13 @@ html[data-appearance='light'] .main-chat .chat-composer {
   align-items: center;
   gap: 8px;
   width: 100%;
-  height: 30px;
+  height: 28px;
   padding: 0 8px;
   border: 0;
-  border-radius: 6px;
+  border-radius: 4px;
   background: transparent;
-  color: var(--color-fg-soft);
-  font-size: 12.5px;
+  color: var(--color-fg-strong);
+  font-size: 13px;
   text-align: left;
   cursor: pointer;
 }
@@ -811,7 +818,7 @@ html[data-appearance='light'] .main-chat .chat-composer {
 }
 
 .composer-model-panel-effort:hover {
-  background: var(--color-active);
+  background: var(--color-panel-hi);
   color: var(--color-fg-strong);
 }
 

@@ -378,19 +378,30 @@ html[data-appearance='light'] :is(body.mica-arco-theme, .mica-config-ui) {
 
 /* The model list, history picker and usage report share a surface. Their host owns
    placement, scrolling and semantics: a read-only metric does not act like an option. */
+/* 浮层只有一套皮肤（Arco 的扁平风）：白底、1px 细边、6px 圆角、一层很淡的投影。
+   动作菜单（`.mica-menu`）、选择器 / 用量卡（`.mica-picker-surface`）、模型面板都取这一份，
+   不要在调用处再各写一套边框、圆角与阴影。 */
+.mica-menu,
 :is(body.mica-arco-theme, .mica-config-ui) .mica-picker-surface {
-  --picker-shadow: 32%;
+  --popup-shadow: 18%;
   box-sizing: border-box;
-  border: 1px solid var(--mica-arco-line-strong);
-  border-radius: 8px;
-  background: var(--mica-arco-panel);
+  border: 1px solid var(--mica-arco-line);
+  border-radius: 6px;
+  background: var(--mica-arco-bg);
   color: var(--mica-arco-text);
-  box-shadow: 0 6px 20px color-mix(in srgb, var(--color-black) var(--picker-shadow), transparent),
-    0 2px 6px color-mix(in srgb, var(--color-black) 6%, transparent);
-  font: 13px/1.4 var(--reading-font, -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif);
+  box-shadow: 0 6px 18px -6px color-mix(in srgb, var(--color-black) var(--popup-shadow), transparent);
+  font-size: 13px;
+  line-height: 20px;
 }
 
-html[data-appearance='light'] .mica-picker-surface { --picker-shadow: 14%; }
+/* 亮色下白底面板本来就「跳」，阴影再收一档；暗色留 18%，否则浮层和底色糊在一起。 */
+html[data-appearance='light'] .mica-picker-surface {
+  --popup-shadow: 12%;
+}
+
+html[data-appearance='light'] .mica-menu {
+  --popup-shadow: 12%;
+}
 
 .mica-picker-row {
   box-sizing: border-box;
@@ -399,13 +410,14 @@ html[data-appearance='light'] .mica-picker-surface { --picker-shadow: 14%; }
   gap: 8px;
   width: 100%;
   min-width: 0;
-  min-height: 30px;
-  padding: 4px 8px;
+  min-height: 28px;
+  padding: 0 8px;
   border: 0;
   border-radius: 4px;
   background: transparent;
   color: var(--mica-arco-text);
   font: inherit;
+  font-size: 13px;
   text-align: start;
 }
 
@@ -417,12 +429,14 @@ html[data-appearance='light'] .mica-picker-surface { --picker-shadow: 14%; }
 @media (hover: hover) {
   .mica-picker-row:where(button:enabled, [role='option']):hover {
     --picker-meta: var(--mica-arco-text);
-    background: var(--mica-arco-active);
+    /* 悬浮是「轻按一下」，选中态才用 `active` 那档实色。 */
+    background: var(--mica-arco-raised);
   }
 }
 
 .mica-picker-row:focus-visible {
-  outline: 1px solid var(--mica-arco-accent);
+  /* 键盘可达即可：中性描边，不用 accent 画一圈蓝框。 */
+  outline: 1px solid var(--mica-arco-text-faint);
   outline-offset: -1px;
 }
 
@@ -450,18 +464,9 @@ html[data-appearance='light'] .mica-picker-surface { --picker-shadow: 14%; }
   max-width: calc(100vw - 16px);
   max-height: calc(100dvh - 24px);
   overflow: auto;
-  padding: 6px;
-  border: 1px solid var(--mica-arco-line-soft);
-  border-radius: 8px;
+  padding: 4px;
   outline: none;
-  background: var(--mica-arco-bg);
-  color: var(--mica-arco-text);
-  box-shadow:
-    0 6px 20px color-mix(in srgb, var(--color-black) 14%, transparent),
-    0 2px 6px color-mix(in srgb, var(--color-black) 6%, transparent);
   font-family: inherit;
-  font-size: 12px;
-  line-height: 20px;
 }
 
 .mica-menu-item.arco-btn {
@@ -471,15 +476,15 @@ html[data-appearance='light'] .mica-picker-surface { --picker-shadow: 14%; }
   gap: 8px;
   width: 100%;
   min-width: 0;
-  height: 32px;
+  height: 28px;
   padding: 0 8px;
   border: 0;
-  border-radius: 6px;
+  border-radius: 4px;
   background: transparent;
   color: var(--mica-arco-text);
   box-shadow: none;
   font-family: inherit;
-  font-size: 12px;
+  font-size: 13px;
   line-height: 20px;
   text-align: left;
   white-space: nowrap;
@@ -496,10 +501,18 @@ html[data-appearance='light'] .mica-picker-surface { --picker-shadow: 14%; }
 }
 
 .mica-menu-item:not(:disabled):not([aria-disabled='true']):is(:hover, :focus-visible) {
-  background: var(--mica-arco-active);
+  /* 悬浮是「轻按一下」，不是「选中」：别借用选中态的实色块（轻色下会糊成一条灰带）。 */
+  background: var(--mica-arco-raised);
+  /* Arco 的 `.arco-btn-text:hover` 会把文字染成主色，菜单行的图标跟着 currentColor 一起变蓝；
+     动作菜单悬浮只换底，不换字色。 */
+  color: var(--mica-arco-text);
 }
 
 .mica-menu-item.is-danger {
+  color: var(--mica-arco-danger);
+}
+
+.mica-menu-item.is-danger:not(:disabled):not([aria-disabled='true']):is(:hover, :focus-visible) {
   color: var(--mica-arco-danger);
 }
 
@@ -519,8 +532,8 @@ html[data-appearance='light'] .mica-picker-surface { --picker-shadow: 14%; }
 }
 
 .mica-menu-item .mica-menu-icon > svg {
-  width: 16px;
-  height: 16px;
+  width: 14px;
+  height: 14px;
 }
 
 .mica-menu-item .icon-text-container {

@@ -82,11 +82,13 @@ describe('侧栏会话筛选', () => {
     expect(panel).toMatch(/className="session-filter-field"/)
   })
 
-  it('时间标签按可用宽度等分，触屏上增大点按高度', () => {
+  it('时间标签按可用宽度等分，面板变窄时横向滚动而不是换行或挤掉文案，触屏上增大点按高度', () => {
     const tags = css.match(/\.session-filter-time-tags\s*\{([^}]*)\}/)?.[1]
     expect(tags).toMatch(/display:\s*grid/)
     expect(tags).toMatch(/grid-auto-flow:\s*column/)
-    expect(tags).toMatch(/grid-auto-columns:\s*minmax\(0,\s*1fr\)/)
+    // 每档保底 58px：「24 小时」放得下；放不下就横向滚，不换行也不把五档一起压扁。
+    expect(tags).toMatch(/grid-auto-columns:\s*minmax\(58px,\s*1fr\)/)
+    expect(tags).toMatch(/overflow-x:\s*auto/)
     const tag = css.match(/\.session-filter-time-tag\s*\{([^}]*)\}/)?.[1]
     expect(tag).toMatch(/display:\s*inline-flex/)
     expect(tag).toMatch(/min-width:\s*0/)

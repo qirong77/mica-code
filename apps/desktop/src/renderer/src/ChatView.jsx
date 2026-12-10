@@ -76,6 +76,7 @@ import {
   resolvePluginIcon
 } from '@mica-config-ui/web'
 import { ChatLink, ChatPathContext, PathText, PathToken } from './PathToken'
+import { ConversationMenu, ConversationMenuRow, ConversationMenuSeparator } from './ConversationMenu'
 import { ChatFind } from './ChatFind'
 import { ChatPromptTimeline } from './ChatPromptTimeline'
 import {
@@ -1497,6 +1498,7 @@ function TaskDetailModal({
 }) {
   return (
     <ModalShell
+      reading
       title={title}
       icon={icon}
       subtitle={subtitle}
@@ -2881,30 +2883,6 @@ function ChatSelectionBar({ bar, onQuote, onCopy, copied }) {
 }
 
 function ChatContextMenu({ menu, onAction, onClose, commitRunning = false, pluginItems = [] }) {
-  const ref = useRef(null)
-  const [pos, setPos] = useState({ x: menu.x, y: menu.y })
-  useEffect(() => {
-    const close = () => onClose()
-    const keydown = (event) => event.key === 'Escape' && onClose()
-    window.addEventListener('pointerdown', close)
-    window.addEventListener('blur', close)
-    window.addEventListener('keydown', keydown)
-    return () => {
-      window.removeEventListener('pointerdown', close)
-      window.removeEventListener('blur', close)
-      window.removeEventListener('keydown', keydown)
-    }
-  }, [onClose])
-  useLayoutEffect(() => {
-    if (!ref.current) return
-    const w = ref.current.offsetWidth
-    const h = ref.current.offsetHeight
-    let px = menu.x
-    let py = menu.y
-    if (px + w > window.innerWidth - 4) px = Math.max(4, window.innerWidth - w - 4)
-    if (py + h > window.innerHeight - 4) py = Math.max(4, window.innerHeight - h - 4)
-    setPos({ x: px, y: py })
-  }, [menu.x, menu.y])
   // 插件贡献的项（清单 `desktop.sessionMenu`）：和侧栏会话行是同一份清单，宿主不认识
   // 任何具体插件。动作要读会话内容，没有会话时给不出东西，所以跟着「分享链接」的门槛走。
   const pluginAction = (item) => ({
@@ -2977,35 +2955,23 @@ function ChatContextMenu({ menu, onAction, onClose, commitRunning = false, plugi
     (item, index, all) => !item.separator || (index > 0 && index < all.length - 1)
   )
   return (
-    <div
-      ref={ref}
-      className="fixed z-[10000] min-w-[220px] rounded-md border border-line bg-panel/98 p-1 shadow-2xl backdrop-blur"
-      style={{ left: pos.x, top: pos.y }}
-      role="menu"
-      data-no-chat-focus
-      onPointerDown={(event) => event.stopPropagation()}
-    >
+    <ConversationMenu x={menu.x} y={menu.y} onClose={onClose}>
       {items.map((item, index) =>
         item.separator ? (
-          <div key={`separator-${index}`} className="mx-1 my-1 h-px bg-overlay-strong" />
+          <ConversationMenuSeparator key={`separator-${index}`} />
         ) : (
-          <ArcoAction
+          <ConversationMenuRow
             key={item.id}
-            type="button"
-            role="menuitem"
-            disabled={item.disabled}
+            icon={item.icon}
+            label={item.label}
             title={item.title}
-            className={`flex h-7 w-full items-center gap-2 px-2 mica-arco-row text-left text-[13px] disabled:opacity-35 ${item.danger ? '' : ' '}`}
+            danger={item.danger}
+            disabled={item.disabled}
             onClick={() => onAction(item.id)}
-          >
-            <span className="grid w-4 shrink-0 place-items-center">
-              <item.icon size={14} className="shrink-0 opacity-75" />
-            </span>
-            <span className="flex-1">{item.label}</span>
-          </ArcoAction>
+          />
         )
       )}
-    </div>
+    </ConversationMenu>
   )
 }
 

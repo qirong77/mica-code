@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { ArcoAction, Input } from '@mica-config-ui/web'
-import { IconArrowUp, IconFolder, IconFolderOpen } from '@tabler/icons-react'
+import { IconArrowUp, IconFolder, IconFolderOpen, IconSearch } from '@tabler/icons-react'
 import { normalizeCwd, rankCwdMatches, splitCwd } from './cwd-recents'
 import { pickDirectory } from './pick-directory'
 import { QuickPickDialog } from './QuickPickDialog'
@@ -22,7 +22,8 @@ export function CwdPicker({
   anchorAlign = 'end',
   error = '',
   busy = false,
-  ariaLabel = '切换项目目录',
+  // 标题不再画在头部（只留搜索图标），名字靠 aria-label 保留给读屏与测试。
+  ariaLabel = '选择项目目录',
   autoFocus = true
 }) {
   const [value, setValue] = useState(cwd || '')
@@ -98,8 +99,8 @@ export function CwdPicker({
   return (
     <>
       <QuickPickDialog
-        title="选择项目目录"
-        icon={<IconFolder size={15} />}
+        title=""
+        icon={<IconSearch size={15} />}
         anchorRef={anchorRef}
         align={anchorAlign}
         aria-label={ariaLabel}

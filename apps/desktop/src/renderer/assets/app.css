@@ -3100,6 +3100,13 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
   white-space: nowrap;
 }
 
+/* 头部只剩搜索图标 + 输入框：聚焦时把描边压深一档，不用 Arco 默认的主色蓝框。 */
+.quick-pick-heading .arco-input:focus,
+.quick-pick-heading .arco-input.arco-input-focus {
+  border-color: var(--color-line-strong);
+  box-shadow: none;
+}
+
 .quick-pick-title {
   display: flex;
   min-width: 0;
@@ -7060,7 +7067,8 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
    的地址——窗口名字经常是「新标签页」这种，地址才是分辨哪一扇的线索。
    「显示 / 隐藏」由行的选中态（`aria-checked`）表达，不再自带一套两行字与状态文字。 */
 .browser-windows-menu {
-  min-width: 248px;
+  /* 只有「新建」这一行时别撑成 248px 的空卡片：宽度跟着内容走，有窗口行时再由地址撑开。 */
+  width: max-content;
   max-width: min(380px, calc(100vw - 16px));
 }
 

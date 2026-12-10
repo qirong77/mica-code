@@ -398,11 +398,14 @@ describe('app.css 颜色 token 主题契约', () => {
     }
   })
 
-  it('模型、补全和历史弹窗使用同一份亮暗浮层样式', () => {
+  it('菜单与选择器共用一套浮层皮肤，亮暗各给一档阴影', () => {
     const shared = readFileSync(resolve(RENDERER_DIR, '../../../../../packages/mica-config-ui/web/arco-settings.css'), 'utf8')
     const surface = blockFor(shared, /:is\(body\.mica-arco-theme, \.mica-config-ui\) \.mica-picker-surface\s*\{/)
-    expect(surface).toContain('background: var(--mica-arco-panel)')
-    expect(surface).toContain('var(--picker-shadow)')
+    // 白底、1px 细边、6px 圆角：菜单和选择器读的是同一组声明（`.mica-menu` 与它同一条
+    // 选择器列表），阴影按亮暗各给一档，别在调用处各写一份。
+    expect(surface).toContain('background: var(--mica-arco-bg)')
+    expect(surface).toContain('border-radius: 6px')
+    expect(surface).toContain('var(--popup-shadow)')
     expect(shared).toContain("html[data-appearance='light'] .mica-picker-surface")
     for (const file of ['ChatView.jsx', 'QuickPickDialog.jsx', 'ChatPromptTimeline.jsx', 'SessionQuickOpen.jsx']) {
       expect(readFileSync(resolve(RENDERER_DIR, file), 'utf8')).toContain('mica-picker-surface')

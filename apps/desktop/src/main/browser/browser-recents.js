@@ -16,7 +16,8 @@ export const RECENT_LIMIT = 50
  * 浮层每行高度（px）。这是组件库 `.mica-menu-item.arco-btn` 的高度：浮层里用的就是
  * 设置页那套菜单（`MenuList` / `MenuItem`），行高由组件库决定，这里只跟着它算窗口大小。
  */
-export const RECENT_ROW_HEIGHT = 32
+// 与 `@mica-config-ui/menu` 的 `.mica-menu-item` 行高一致；改了共享菜单的行高，这里要跟着改。
+export const RECENT_ROW_HEIGHT = 28
 /**
  * 浮层除列表以外的固定高度（px）：菜单上下内边距 6 + 6，加 1px 下边框。
  * 上边不留边框——浮层紧贴顶栏下沿，那条线由顶栏自己的分隔线画。

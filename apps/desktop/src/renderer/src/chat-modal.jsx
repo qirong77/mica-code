@@ -1,7 +1,8 @@
-import { cloneElement, createContext, useContext, useEffect, useRef } from 'react'
+import { cloneElement, createContext, useContext, useEffect, useId, useRef } from 'react'
 import ArcoModal from '@arco-design/web-react/es/Modal'
 import { ArcoAction } from '@mica-config-ui/web'
 import { IconX } from '@tabler/icons-react'
+import '../assets/conversation-overlays.css'
 
 /**
  * 当前打开的弹窗（后打开的在栈顶）。
@@ -79,9 +80,13 @@ export function ModalShell({
    * 同一行模型与目录会在窗口边框和正文里各出现一次，正文凭空少掉三行。
    */
   bare = false,
+  reading = false,
   className = '',
   children
 }) {
+  const titleId = useId()
+  const descriptionId = useId()
+  const Title = reading ? 'h2' : 'span'
   const closeRef = useRef(onClose)
   closeRef.current = onClose
   const parent = useContext(ModalParent)
@@ -91,6 +96,19 @@ export function ModalShell({
   entry.depth = depth
 
   useEffect(() => registerModal(entry), [entry])
+
+  const closeButton = (
+    <ArcoAction
+      iconOnly
+      type="button"
+      className={bare ? 'chat-modal-close chat-modal-close-float' : 'chat-modal-close'}
+      aria-label="关闭"
+      title="关闭（Esc）"
+      onClick={onClose}
+    >
+      <IconX size={reading ? 16 : 14} aria-hidden="true" />
+    </ArcoAction>
+  )
 
   return (
     <ModalParent.Provider value={entry}>
@@ -103,47 +121,47 @@ export function ModalShell({
         focusLock
         autoFocus
         getPopupContainer={getModalContainer}
-        className={`chat-modal ${className}`.trim()}
+        className={`chat-modal ${reading ? 'chat-detail-reading ' : ''}${className}`.trim()}
         wrapClassName={`chat-modal-arco-wrap no-drag${nested ? ' is-nested' : ''}`}
         wrapStyle={{ zIndex: 10000 + depth * 10 }}
         maskStyle={{
           zIndex: 10000 + depth * 10,
-          backgroundColor: nested ? 'rgb(0 0 0 / 24%)' : 'var(--color-mask-bg, rgb(0 0 0 / 55%))'
+          backgroundColor: reading
+            ? nested
+              ? 'color-mix(in srgb, var(--chat-detail-mask, var(--color-mask-bg)) 45%, transparent)'
+              : 'var(--chat-detail-mask, var(--color-mask-bg))'
+            : nested
+              ? 'rgb(0 0 0 / 24%)'
+              : 'var(--color-mask-bg, rgb(0 0 0 / 55%))'
         }}
         onCancel={() => {
           if (canCloseModal(entry)) entry.close()
         }}
         modalRender={(modal) =>
           cloneElement(modal, {
-            'aria-label': typeof title === 'string' ? title : undefined,
+            'aria-label': !reading && typeof title === 'string' ? title : undefined,
+            'aria-labelledby': reading ? titleId : undefined,
+            'aria-describedby': reading && subtitle ? descriptionId : undefined,
             onClick: (event) => event.stopPropagation()
           })
         }
       >
         {bare ? (
-          <ArcoAction
-            iconOnly
-            type="button"
-            className="chat-modal-close chat-modal-close-float"
-            aria-label="关闭"
-            title="关闭（Esc）"
-            onClick={onClose}
-          >
-            <IconX size={14} />
-          </ArcoAction>
+          closeButton
         ) : (
           <header className="chat-modal-header">
-            {/* 没有图标就整块不占位：标题与正文的左边缘对齐（留一条 22px 空位会让标题凭空缩进
-                一截，插件面板这类正文从 0 内边距铺开的弹窗里尤其明显） */}
             {icon ? (
               <span className="chat-modal-mark" aria-hidden="true">
                 {icon}
               </span>
             ) : null}
             <div className="chat-modal-heading">
-              <span className="chat-modal-title">{title}</span>
+              <Title id={reading ? titleId : undefined} className="chat-modal-title">
+                {title}
+              </Title>
               {subtitle ? (
                 <span
+                  id={reading ? descriptionId : undefined}
                   className="chat-modal-subtitle"
                   title={typeof subtitle === 'string' ? subtitle : undefined}
                 >
@@ -154,16 +172,7 @@ export function ModalShell({
             {/* 操作区与底栏同样套上共享控件的作用域：`Tag` 与文字按钮都来自那一套 */}
             <div className="chat-modal-actions mica-config-ui is-embed">
               {actions}
-              <ArcoAction
-                iconOnly
-                type="button"
-                className="chat-modal-close"
-                aria-label="关闭"
-                title="关闭（Esc）"
-                onClick={onClose}
-              >
-                <IconX size={14} />
-              </ArcoAction>
+              {closeButton}
             </div>
           </header>
         )}

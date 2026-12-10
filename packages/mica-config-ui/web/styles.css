@@ -6108,13 +6108,6 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
   justify-content: center;
 }
 
-.timing-bar-pct {
-  color: var(--accent-contrast);
-  font-size: 9px;
-  font-variant-numeric: tabular-nums;
-  line-height: 1;
-}
-
 .timing-dot {
   width: 7px;
   height: 7px;

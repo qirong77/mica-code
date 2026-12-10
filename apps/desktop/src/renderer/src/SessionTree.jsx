@@ -1,9 +1,20 @@
 import { lazyView } from './lazy-view'
-import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ArcoAction, Input, MenuItem, MenuList, MenuSeparator } from '@mica-config-ui/web'
+import { ArcoAction, Input, resolvePluginIcon } from '@mica-config-ui/web'
 import {
+  IconArrowBackUp,
   IconCheck,
+  IconCopy,
+  IconFolderMinus,
+  IconFolderPlus,
+  IconGitFork,
+  IconInfoCircle,
+  IconMessagePlus,
+  IconPinnedOff,
+  IconPuzzle,
+  IconShare,
+  IconTrash,
   IconChevronRight,
   IconDots,
   IconFolder,
@@ -17,6 +28,7 @@ import {
   IconTerminal2,
   IconX
 } from '@tabler/icons-react'
+import { ConversationMenu, ConversationMenuRow, ConversationMenuSeparator } from './ConversationMenu'
 import { activeTimeLabel, relativeTimeShort } from './relative-time'
 import Collapse from './Collapse'
 import { collectGroupStates, liveSessionRowState, mergeRowStates } from './session-state'
@@ -404,82 +416,51 @@ function RowBadge({ state, scope }) {
   )
 }
 
+const sidebarMenuIcons = {
+  pin: IconPin, unpin: IconPinnedOff, detail: IconInfoCircle, fork: IconGitFork,
+  share: IconShare, 'copy-id': IconCopy, rename: IconPencil, delete: IconTrash,
+  unassign: IconFolderMinus, unnest: IconArrowBackUp, 'new-session': IconMessagePlus,
+  'new-subgroup': IconFolderPlus, 'rename-group': IconPencil, 'delete-group': IconTrash
+}
+
 function ContextMenu({ menu, onClose, onAction }) {
-  const ref = useRef(null)
-  const opener = useRef(document.activeElement)
-  const [pos, setPos] = useState({ x: menu.x, y: menu.y })
-  useEffect(() => {
-    const close = (event) => {
-      if (!event.target.closest?.('[data-session-menu]')) onClose()
-    }
-    const escape = (event) => event.key === 'Escape' && onClose()
-    document.addEventListener('pointerdown', close)
-    document.addEventListener('keydown', escape)
-    return () => {
-      document.removeEventListener('pointerdown', close)
-      document.removeEventListener('keydown', escape)
-    }
-  }, [onClose])
-
-  useLayoutEffect(() => {
-    if (!ref.current) return
-    const w = ref.current.offsetWidth
-    const h = ref.current.offsetHeight
-    let px = menu.x
-    let py = menu.y
-    if (px + w > window.innerWidth - 4) px = Math.max(4, window.innerWidth - w - 4)
-    if (py + h > window.innerHeight - 4) py = Math.max(4, window.innerHeight - h - 4)
-    setPos({ x: px, y: py })
-  }, [menu.x, menu.y])
-
-  const items = menu.items || []
-  return createPortal(
-    <MenuList
-      ref={ref}
-      aria-label="会话操作"
-      autoFocus
-      data-session-menu
-      className="fixed z-[10000]"
-      style={{ left: pos.x, top: pos.y }}
-      onClose={() => {
-        onClose()
-        opener.current?.focus?.({ preventScroll: true })
-      }}
-    >
-      {items.map((item, index) => {
-        if (item === 'separator') return <MenuSeparator key={`sep-${index}`} />
+  return (
+    <ConversationMenu x={menu.x} y={menu.y} onClose={onClose}>
+      {menu.items.map((item, index) => {
+        if (item === 'separator') return <ConversationMenuSeparator key={`sep-${index}`} />
         // 元组是常用的简写；插件给的标记项要带色点和对勾，所以也接受对象。
         const [action, label, danger, dot, checked] = Array.isArray(item)
           ? item
           : [item.action, item.label, item.danger, item.dot, item.checked]
+        const Icon = item.icon ? resolvePluginIcon(item.icon) : sidebarMenuIcons[action] || IconPuzzle
         return (
-          <MenuItem
+          <ConversationMenuRow
             key={action}
             aria-label={label}
             danger={danger}
-            selected={checked}
-            icon={
+            leading={
               dot ? (
                 <span
                   className="size-2.5 shrink-0 rounded-full ring-1 ring-line-strong"
                   style={{ backgroundColor: dot }}
                 />
-              ) : undefined
+              ) : (
+                <Icon size={14} className="shrink-0 opacity-75" />
+              )
             }
             onClick={() => {
               onClose()
               onAction(action, menu)
             }}
           >
-            <span className="mica-menu-label">{label}</span>
+            <span className="flex-1">{label}</span>
             {checked ? (
               <IconCheck size={12} stroke={2.5} className="shrink-0 text-fg-soft" />
             ) : null}
-          </MenuItem>
+          </ConversationMenuRow>
         )
       })}
-    </MenuList>,
-    document.body
+    </ConversationMenu>
   )
 }
 

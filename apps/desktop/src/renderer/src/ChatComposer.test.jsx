@@ -47,12 +47,12 @@ describe('ChatComposer', () => {
     )
   })
 
-  it('marks focus without changing the composer elevation', () => {
+  it('leaves the composer card alone on focus and drops the inner outline', () => {
     const css = readFileSync(new URL('../assets/main-chat.css', import.meta.url), 'utf8')
-    const rule = css.match(/\.main-chat \.chat-composer:focus-within\s*\{([^}]+)\}/)?.[1]
-    expect(rule).toContain('var(--composer-edge)')
-    expect(rule).not.toContain('box-shadow:')
-    expect(rule).not.toMatch(/border-color:\s*var\(--color-accent\)/)
+    // 聚焦时这张卡一点不挪：不换边框、不加阴影、不画 outline。
+    expect(css).not.toMatch(/\.main-chat \.chat-composer:focus-within\s*\{/)
+    // 输入区自己不画 outline：卡里再套一圈线就是框里套框。
+    expect(css).toMatch(/\.chat-composer-input > textarea:focus-visible \{[^}]*outline: none;/)
   })
 
   it('forwards the current textarea value as a string', () => {
