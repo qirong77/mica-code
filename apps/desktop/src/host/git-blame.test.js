@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { execFile } from 'child_process'
-import { mkdtemp, readFile, rm, writeFile } from 'fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'fs/promises'
 import { tmpdir } from 'os'
 import path from 'path'
 import { promisify } from 'util'
@@ -119,5 +119,21 @@ describe('blameLine', () => {
   it('不会因为读 blame 改动工作区', async () => {
     await blameLine(dir, 'a.txt', { line: 1 })
     expect(await readFile(path.join(dir, 'a.txt'), 'utf8')).toBe('one\ntwo\nthree\n')
+  })
+
+  it('普通文件以实际目录和绝对路径查询，保留文件名并匹配行内容', async () => {
+    const nested = path.join(dir, 'nested')
+    const file = path.join(nested, 'a #b.txt')
+    await mkdir(nested)
+    await writeFile(file, '\uFEFFhello\r\n')
+    await git(dir, ['add', '--', 'nested'])
+    await commit(dir, 'nested file')
+    const result = await blameLine(nested, file, { line: 1, expectedText: 'hello' })
+    expect(result.summary).toBe('nested file')
+  })
+
+  it('屏幕内容与磁盘不同时不返回过时归属', async () => {
+    const result = await blameLine(dir, 'a.txt', { line: 1, expectedText: 'edited' })
+    expect(result.error).toBeTruthy()
   })
 })

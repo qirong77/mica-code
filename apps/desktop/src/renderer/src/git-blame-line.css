@@ -1,0 +1,5 @@
+.monaco-editor .mica-current-line-blame {
+  color: var(--color-fg-dim);
+  font-style: italic;
+  pointer-events: none;
+}

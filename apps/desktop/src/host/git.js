@@ -506,10 +506,12 @@ export function registerGitIpc() {
     getFile(cwd, filePath, options || base)
   )
 
-  // 行悬停用：`{ ref, index, line }` 三种取值口径见 `git-blame.js`；读失败（文件不在
+  // 行悬停用：`{ ref, index, line, expectedText }` 三种取值口径见 `git-blame.js`；读失败（文件不在
   // 那个提交里、还没提交过）回 `{ error }` 而不是抛错——悬停不该把界面变成红字。
-  ipcMain.handle('git:blame', (_event, { cwd, filePath, ref = null, index = false, line } = {}) =>
-    blameLine(cwd, filePath, { ref, index: index === true, line })
+  ipcMain.handle(
+    'git:blame',
+    (_event, { cwd, filePath, ref = null, index = false, line, expectedText } = {}) =>
+      blameLine(cwd, filePath, { ref, index: index === true, line, expectedText })
   )
 
   // 图谱页面：提交历史（只读）与单条提交的详情。

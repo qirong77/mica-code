@@ -53,6 +53,8 @@ import { useGitReview } from './useGitReview'
 import { planActivityBarClick } from './editor-activity-bar'
 import { FloatingMenu, MenuItem, MenuSeparator } from './FloatingMenu'
 import { buildGitDecorations, stagedCode, worktreeCode } from './git-decorations'
+import { createCurrentLineBlameController, savedFilePath } from './git-blame-line'
+import './git-blame-line.css'
 import { useIsMobile, usePaneWidth } from './hooks'
 import { editorOptions, fileName, languageFor, loadMonaco } from './monaco'
 import {
@@ -336,6 +338,7 @@ export const FilesView = forwardRef(function FilesView(
   const viewRef = useRef(null)
   const editorHostRef = useRef(null)
   const editorRef = useRef(null)
+  const blameControllerRef = useRef(null)
   /** ensureEditor() 的单调 promise：monaco 装载 + 编辑器创建只做一次 */
   const editorReadyRef = useRef(null)
   const tabListRef = useRef(null)
@@ -576,6 +579,8 @@ export const FilesView = forwardRef(function FilesView(
       reloadRef.current += 1
       treeRequests.reset()
       clearTimeout(messageTimer.current)
+      blameControllerRef.current?.dispose()
+      blameControllerRef.current = null
       const currentTabs = tabsRef.current
       tabsRef.current = []
       activeRef.current = null
@@ -608,6 +613,16 @@ export const FilesView = forwardRef(function FilesView(
           saveActionRef.current?.()
         )
         editorRef.current = editor
+        blameControllerRef.current = createCurrentLineBlameController({
+          editor,
+          cursorStops: monaco.editor.InjectedTextCursorStops.None,
+          // A tab can come from outside the tree (or from a nested repository).
+          read: (path, options) => window.mica.git.blame(dirOf(path), path, options),
+          getPath: (model) => {
+            const tab = tabsRef.current.find((item) => item.model === model)
+            return savedFilePath(tab, model)
+          }
+        })
         return monaco
       })()
     }
@@ -785,6 +800,7 @@ export const FilesView = forwardRef(function FilesView(
             monaco.Uri.file(path)
           )
           tab.model = model
+          tab.diskPath = result.path
           tab.diskVersion = result.version
           tab.loading = false
           tab.savedVersion = model.getAlternativeVersionId()
@@ -895,6 +911,7 @@ export const FilesView = forwardRef(function FilesView(
           })
           if (result) {
             showMessage(result.dirty ? '已保存，文件仍有新的更改' : '已保存', true)
+            blameControllerRef.current?.refresh()
             void onRefreshGit?.()
           }
         },
@@ -1610,6 +1627,7 @@ export const FilesView = forwardRef(function FilesView(
           editorRef.current?.setModel(null)
         }
       })
+      blameControllerRef.current?.refresh()
       await treeTask
       if (generation !== lifecycleRef.current || request !== reloadRef.current) return false
       showMessage(

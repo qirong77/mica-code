@@ -20,7 +20,10 @@ export function parseBlamePorcelain(output) {
   let current = null
   for (const record of String(output || '').split('\n')) {
     if (record.startsWith('\t')) {
-      if (current) lines.set(current.finalLine, current)
+      if (current) {
+        current.text = record.slice(1).replace(/\r$/, '')
+        lines.set(current.finalLine, current)
+      }
       continue
     }
     const header = COMMIT_HEADER.exec(record)
@@ -103,7 +106,11 @@ async function commitHashOf(root, ref) {
  * 取不到就回 `{ error }`：切换分支后文件消失、还没提交过、目录不是仓库都属于常态，
  * 悬停不该因此把界面弄崩。
  */
-async function blameLines(cwd, filePath, { ref = null, index = false, from = 1, to = from } = {}) {
+async function blameLines(
+  cwd,
+  filePath,
+  { ref = null, index = false, from = 1, to = from, expectedText } = {}
+) {
   const start = Math.max(1, Math.floor(Number(from) || 1))
   const end = Math.max(start, Math.floor(Number(to) || start))
   let temporary = null
@@ -120,20 +127,28 @@ async function blameLines(cwd, filePath, { ref = null, index = false, from = 1, 
       args.push(await commitHashOf(root, ref.trim()))
     }
     args.push('--', filePath)
-    const records = [...parseBlamePorcelain(await git(root, args)).values()].map((record) => ({
-      line: record.finalLine,
-      hash: record.hash,
-      shortHash: record.hash.slice(0, 8),
-      author: record.author || '',
-      authorMail: record.authorMail || '',
-      time: record.authorTime || 0,
-      summary: record.summary || '',
-      filename: record.filename || filePath,
-      previous: record.previous || null,
-      boundary: record.boundary === true,
-      uncommitted: record.uncommitted === true,
-      source
-    }))
+    const records = [...parseBlamePorcelain(await git(root, args)).values()]
+      // The open file may have been edited externally. Only annotate the text actually on screen.
+      .filter(
+        (record) =>
+          typeof expectedText !== 'string' ||
+          (record.finalLine === 1 ? record.text.replace(/^\uFEFF/, '') : record.text) ===
+            (record.finalLine === 1 ? expectedText.replace(/^\uFEFF/, '') : expectedText)
+      )
+      .map((record) => ({
+        line: record.finalLine,
+        hash: record.hash,
+        shortHash: record.hash.slice(0, 8),
+        author: record.author || '',
+        authorMail: record.authorMail || '',
+        time: record.authorTime || 0,
+        summary: record.summary || '',
+        filename: record.filename || filePath,
+        previous: record.previous || null,
+        boundary: record.boundary === true,
+        uncommitted: record.uncommitted === true,
+        source
+      }))
     return { start, end, source, records }
   } catch (error) {
     return {
