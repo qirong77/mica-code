@@ -163,9 +163,9 @@ import { displayedModelId, modelPickerGroups, sameModelCatalogOptions } from './
 import { notify } from './notify'
 import {
   parseSessionMenuAction,
-  retainPendingMenuNotices,
   runSessionMenuPluginAction,
   runSessionMenuPluginActionWithNotice,
+  settleRetainedMenuNotices,
   useSessionMenuPlugins
 } from './session-menu-plugins'
 
@@ -236,6 +236,7 @@ import {
 } from './chat-scroll'
 import { turnLogHeadFollowsTurn } from './chat-turn-log-state'
 import { mergeRecalledDraft, resolveQueueRecall } from './chat-recall'
+import { pruneSentQueueItems, staleQueueItemIds } from './chat-queue-view'
 import { uid } from './workspace'
 import { setUiStateEntries, subscribeUiState, uiStateKeys } from './ui-state'
 import {
@@ -4123,6 +4124,10 @@ export function ChatView({
   const [messages, setMessages] = useState([])
   // 会话菜单动作可能在模型压缩期间改写整份历史；保住等待中的 notice，直到动作回包。
   const pendingMenuNoticesRef = useRef(new Set())
+  // 动作已经回包、但这次历史重载还没把它带回来的本地 notice。重载与回包谁先到
+  // 不确定：如果回包先到就把 id 丢掉，晚到的那次重载会把结果行整行冲掉——用户
+  // 只看到「快速压缩完成…」闪一下。等重载里真的出现同文 notice 才放手。
+  const retainedMenuNoticesRef = useRef(new Set())
   const [input, setInput] = useState('')
   const inputRef = useLatest(input)
   const imagePasteCountRef = useRef(0)
@@ -4154,6 +4159,7 @@ export function ChatView({
   // 页签那个 run」的概念。
   const runKey = nodeId
   const [queuedItems, setQueuedItems] = useState([])
+  const queuedItemsRef = useLatest(queuedItems)
   // 插件（工具）抛出、还没人回答的选择题。宿主把它和队列行一样当作「这一轮卡在这里」
   // 的输入：卡片就画在输入框上方，点了直接把答案送回还在 await 的那个工具。
   const [pendingAsk, setPendingAsk] = useState(null)
@@ -5110,6 +5116,83 @@ export function ChatView({
     [refreshMeta]
   )
 
+  /** 队列状态只有一个落地口：live 推送和补读都走这里，消息行与单槽记录不会分叉。 */
+  const applyQueueState = useCallback(
+    (items) => {
+      const next = Array.isArray(items) ? items : []
+      setQueuedItems(next)
+      const queuedIds = new Set(next.map((item) => item?.id))
+      // 排队 id 列表只保留 host 现在真正持有的条目：消息投递（dequeue）之后
+      // 残留的 id 会误判「已有一条排队消息」，把下一次 Enter 挡在本地。
+      queuedMessageIdsRef.current = queuedMessageIdsRef.current.filter((queuedId) =>
+        queuedIds.has(queuedId)
+      )
+      updateMessages((previous) => {
+        let changed = false
+        const messages = previous.map((message) => {
+          const isQueued = queuedIds.has(message.id)
+          if (message.queued === isQueued) return message
+          changed = true
+          return { ...message, queued: isQueued }
+        })
+        return changed ? messages : previous
+      })
+    },
+    [updateMessages]
+  )
+  /** 只摘掉 host 已经确认不在队列里的条目；不碰刚发出去、还没收到回包的乐观行。 */
+  const dropQueuedItems = useCallback(
+    (ids) => {
+      if (!ids || ids.size === 0) return
+      setQueuedItems((items) => items.filter((item) => !ids.has(item.id)))
+      queuedMessageIdsRef.current = queuedMessageIdsRef.current.filter((id) => !ids.has(id))
+      updateMessages((previous) => {
+        let changed = false
+        const messages = previous.map((message) => {
+          if (message.queued !== true || !ids.has(message.id)) return message
+          changed = true
+          return { ...message, queued: false }
+        })
+        return changed ? messages : previous
+      })
+    },
+    [updateMessages]
+  )
+  const queueReadRef = useRef(false)
+  /**
+   * 队列快照是单发推送：multi-window 里 sender 被后一个页面换掉、或页面重连时
+   * 丢掉一帧，dock 就会一直停在「排队中」。每次模型请求后（usage 事件）补读一次
+   * host 的队列；只有当前确实有 host 确认过的排队项时才读，失败保持现状。
+   */
+  const reconcileQueue = useCallback(async () => {
+    // 隐藏的缓存页不参与：它会顺手把 host 的 sender 换到自己身上，正在看的页面
+    // 反而收不到后续事件。只让可见页补读。
+    if (!visibleRef.current || queueReadRef.current || queuedItemsRef.current.length === 0) return
+    const id = nodeIdRef.current
+    const sessionId = sessionIdRef.current || null
+    if (!id) return
+    queueReadRef.current = true
+    try {
+      const state = await chat.isRunning(id, sessionId)
+      if (nodeIdRef.current !== id || !state || typeof state !== 'object') return
+      const authoritative = new Set(
+        (Array.isArray(state.queuedItems) ? state.queuedItems : []).map((item) => item?.id)
+      )
+      const stale = new Set(
+        queuedItemsRef.current
+          .map((item) => item?.id)
+          .filter((itemId) => itemId && !authoritative.has(itemId))
+      )
+      // 只处理「host 明确说已经不在了」的那几条：补读可能比一次新的发送更早出发，
+      // 不能拿它去清掉还没被 host 确认的乐观行。
+      dropQueuedItems(stale)
+    } catch {
+      // 读不到就保持现状，等下一次 usage 或页面恢复。
+    } finally {
+      queueReadRef.current = false
+    }
+  }, [dropQueuedItems])
+
   const applyEvent = useCallback(
     (event) => {
       if (!event) return
@@ -5291,6 +5374,9 @@ export function ChatView({
             setMeta((previous) =>
               mergeRequestContext(previous, metaUsageFromStepTokens(event.tokens), event)
             )
+          // 一次模型请求意味着上一个迭代边界已经结算：如果 dock 还挂着 host 的
+          // 排队项，顺手向 host 对一次账，补上丢失的 dequeue 推送。
+          void reconcileQueue()
           break
         case 'step_finish': {
           finishStream(timestamp, eventTime != null)
@@ -5391,7 +5477,13 @@ export function ChatView({
             // 输入框上方的 dock 靠这些行补出「确认通知还没回来」的待发送项
             // （queuedDisplayItems 的 pending）；进度通知等动作回包后原位更新。
             // 插件自己把结果写进会话的（压缩）已经在 `rows` 里了，本地那条同文的进度行让位。
-            const pending = retainPendingMenuNotices(previous, pendingMenuNoticesRef.current, rows)
+            // 动作已经回包、重载晚到的（retained）同样要留到这份记录真的带上它。
+            const pending = settleRetainedMenuNotices(
+              previous,
+              pendingMenuNoticesRef.current,
+              retainedMenuNoticesRef.current,
+              rows
+            )
             return pending.length > 0 ? [...rows, ...pending] : rows
           })
           // 历史被改写通常也改了上下文占用（压缩写 displayUsage），徽标要跟着走。
@@ -5409,6 +5501,7 @@ export function ChatView({
       setHistoryLoaded,
       nodeIdRef,
       onSessionBoundRef,
+      reconcileQueue,
       refreshMetaSoon,
       updateHistoryPage,
       updateMessages,
@@ -5534,27 +5627,10 @@ export function ChatView({
     const offQueueState = chat.onQueueState((payload) => {
       if (payload.id !== currentRunKey()) return
       liveStateVersionRef.current.queue += 1
-      const items = Array.isArray(payload.queuedItems) ? payload.queuedItems : []
-      setQueuedItems(items)
       // 同步消息的排队标记：host 的 after_iteration 排队（mica/queue/queued
       // 扩展通知）也会把对应乐观消息标记为排队，dequeue 后恢复，与本地
-      // after_turn 排队展示一致。
-      const queuedIds = new Set(items.map((item) => item?.id))
-      // 排队 id 列表只保留 host 现在真正持有的条目：消息投递（dequeue）之后
-      // 残留的 id 会误判「已有一条排队消息」，把下一次 Enter 挡在本地。
-      queuedMessageIdsRef.current = queuedMessageIdsRef.current.filter((queuedId) =>
-        queuedIds.has(queuedId)
-      )
-      updateMessages((previous) => {
-        let changed = false
-        const next = previous.map((message) => {
-          const isQueued = queuedIds.has(message.id)
-          if (message.queued === isQueued) return message
-          changed = true
-          return { ...message, queued: isQueued }
-        })
-        return changed ? next : previous
-      })
+      // after_turn 排队展示一致。补读走同一个入口（见 reconcileQueue）。
+      applyQueueState(payload.queuedItems)
     })
     const offQueueError = chat.onQueueError((payload) => {
       if (payload.id !== nodeIdRef.current) return
@@ -5596,6 +5672,7 @@ export function ChatView({
     }
   }, [
     appendNotice,
+    applyQueueState,
     applyEventRef,
     nodeId,
     nodeIdRef,
@@ -5715,6 +5792,8 @@ export function ChatView({
     setTodoInterrupted(todoInterruptedRef.current.get(nodeId) === true)
     setPicker(null)
     queuedMessageIdsRef.current = []
+    pendingMenuNoticesRef.current.clear()
+    retainedMenuNoticesRef.current.clear()
     recallingQueueRef.current = null
     setRunning(false)
     setRemoteRunning(false)
@@ -6859,7 +6938,10 @@ export function ChatView({
             )
           }
         } finally {
+          // 回包不是「历史已经带上它」的证据：重载可能还在路上，先把 id 交给
+          // retained，等 session_history_replaced 确认后再放手。
           pendingMenuNoticesRef.current.delete(compactNoticeId)
+          retainedMenuNoticesRef.current.add(compactNoticeId)
           compactBusyRef.current = false
         }
         return
@@ -6949,6 +7031,18 @@ export function ChatView({
       }
       const optimisticId = uid('msg')
       const queueing = running || !finishedRef.current
+      // 队列快照可能比消息行晚到（甚至丢失）：那条消息已经解除 queued 时，它就不再
+      // 占单槽。先把这些 id 从本地记录里剔掉，否则下一次 Enter 会换来一句根本不存在
+      // 的「已有一条排队消息」。
+      const staleQueued = staleQueueItemIds(
+        queuedMessageIdsRef.current.map((id) => ({ id })),
+        messagesRef.current
+      )
+      if (staleQueued.size > 0) {
+        queuedMessageIdsRef.current = queuedMessageIdsRef.current.filter(
+          (id) => !staleQueued.has(id)
+        )
+      }
       const hasQueuedMessage = queuedMessageIdsRef.current.length > 0
       // 单槽排队（对齐 CLI）：已有排队消息时拒绝新的排队输入，避免乐观消息闪现后回滚。
       if (queueing && hasQueuedMessage) {
@@ -7446,7 +7540,9 @@ export function ChatView({
     // 排队消息只在输入框上方的 dock 里出现（对话历史过滤掉它们）。host 确认之前
     // 那条乐观行只在 `messages` 里带 queued，这里补成一条待发送项，免得确认通知
     // 还没回来时 dock 是空的、用户看着像没排上。
-    const items = [...queuedItems]
+    // 反过来，host 的 dequeue 快照迟到/丢失时，消息行已经解除 queued 了，dock
+    // 不能还挂着同一条——这会让「已经发出去的话」看起来一直在排队。
+    const items = [...pruneSentQueueItems(queuedItems, messages)]
     for (const message of messages) {
       if (!message.queued || items.some((item) => item.id === message.id)) continue
       items.push({ id: message.id, text: message.text, pending: true, queueMode: 'after_turn' })
@@ -7839,7 +7935,10 @@ export function ChatView({
           updateNotice,
           onPendingChange: (id, pending) => {
             if (pending) pendingMenuNoticesRef.current.add(id)
-            else pendingMenuNoticesRef.current.delete(id)
+            else {
+              pendingMenuNoticesRef.current.delete(id)
+              retainedMenuNoticesRef.current.add(id)
+            }
           }
         })
         return

@@ -62,6 +62,8 @@ describe('chat host lifecycle guards', () => {
   })
 
   test('keeps a hard process cap that can be overridden safely', () => {
+    // 这是防进程泄漏的上限，不是并发会话的产品限制：至少能同时开 20 个。
+    expect(DEFAULT_MAX_RESIDENT_HOSTS).toBe(20)
     expect(residentHostLimit(undefined)).toBe(DEFAULT_MAX_RESIDENT_HOSTS)
     expect(residentHostLimit('2')).toBe(2)
     expect(residentHostLimit('0')).toBe(DEFAULT_MAX_RESIDENT_HOSTS)

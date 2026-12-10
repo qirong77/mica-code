@@ -12,14 +12,31 @@ export const THINKING_MIN_AUTO = 84
 export const THINKING_MAX_AUTO = 420
 export const THINKING_DRAG_RATIO = 0.72
 export const THINKING_DRAG_MAX = 560
+/**
+ * 对话区高度按这个步长取整再算上限。
+ *
+ * 输入框每多一行、计划 / 后台任务多一行，`.chat-scroll` 就少 20 来像素；如果上限
+ * 跟着逐像素变化，思考区（以及它下面的正文）会在打字和任务状态跳动时跟着伸缩。
+ * 取整后只有真正改变布局（窗口缩放、停靠区整块出现/收起）才换上限。
+ */
+export const THINKING_VIEWPORT_STEP = 80
 
 function measured(value) {
   return Number.isFinite(value) && value > 0 ? value : 0
 }
 
+function stableViewportHeight(value) {
+  const height = measured(value)
+  if (!height) return 0
+  return Math.max(
+    THINKING_VIEWPORT_STEP,
+    Math.round(height / THINKING_VIEWPORT_STEP) * THINKING_VIEWPORT_STEP
+  )
+}
+
 /** 自动上限：对话区高度的 38%，夹在 84–420px 之间；量不到时用上限值。 */
 export function thinkingAutoMax(viewportHeight) {
-  const height = measured(viewportHeight)
+  const height = stableViewportHeight(viewportHeight)
   if (!height) return THINKING_MAX_AUTO
   return Math.round(
     Math.min(THINKING_MAX_AUTO, Math.max(THINKING_MIN_AUTO, height * THINKING_MAX_RATIO))
@@ -28,7 +45,7 @@ export function thinkingAutoMax(viewportHeight) {
 
 /** 拖动上限：比自动上限再高一些，但仍给回复留位置。 */
 export function thinkingDragMax(viewportHeight) {
-  const height = measured(viewportHeight)
+  const height = stableViewportHeight(viewportHeight)
   if (!height) return THINKING_DRAG_MAX
   return Math.round(
     Math.min(THINKING_DRAG_MAX, Math.max(THINKING_MIN_HEIGHT, height * THINKING_DRAG_RATIO))

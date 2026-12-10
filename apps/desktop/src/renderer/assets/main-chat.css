@@ -1932,7 +1932,6 @@ html[data-appearance='light'] .main-chat .chat-composer {
   color: var(--color-fg-muted);
   font-size: 13px;
   line-height: 1.65;
-  animation: chat-thinking-in 160ms ease-out both;
 }
 
 .main-chat .chat-thinking-body .chat-turn-log-thinking + .chat-turn-log-thinking {

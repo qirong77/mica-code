@@ -105,6 +105,7 @@ export function mergeQueuedItems(id, hostPending, localItems) {
     text: item.text || '',
     position: index + 1,
     queueMode: item.queueMode || 'after_iteration',
+    ...(Number.isFinite(item.queuedAt) ? { queuedAt: item.queuedAt } : {}),
     // 宿主占着会话做维护工作（自动压缩）时，排队行要说清「等的是这段工作收尾」，
     // 而不是等一个根本不存在的迭代边界。
     ...(item.waitingFor ? { waitingFor: item.waitingFor } : {}),

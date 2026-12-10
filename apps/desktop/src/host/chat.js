@@ -264,6 +264,9 @@ function queuedItems(id, run) {
       text: item.payload?.prompt || '',
       position: index + 1,
       queueMode: 'after_turn',
+      // 队列项的创建时刻：渲染层恢复后队列项与历史行的 id 对不上时，只能用
+      // 「最后一条用户消息是不是在它之后送出的」判断这条是否已经投递。
+      ...(Number.isFinite(item.queuedAt) ? { queuedAt: item.queuedAt } : {}),
       ...(waitingFor ? { waitingFor } : {}),
       ...(waitingFor && waitingLabel ? { waitingLabel } : {})
     }
@@ -274,6 +277,27 @@ function queuedItems(id, run) {
 // The single-slot rule means at most one of the two is ever non-empty.
 function allQueuedItems(id, run) {
   return mergeQueuedItems(id, run?.hostPending, queuedItems(id, run))
+}
+
+/** Host 队列通知里的条目：保留这条第一次被看到的时间，重推不刷新。 */
+function hostPendingItems(run, params, now = Date.now()) {
+  const previous = new Map((run.hostPending || []).map((item) => [item?.id, item?.queuedAt]))
+  const raw = Array.isArray(params.pending)
+    ? params.pending
+    : params.input
+      ? [params.input]
+      : []
+  return raw.map((item) => {
+    const queuedAt = previous.get(item?.id)
+    return {
+      ...item,
+      queuedAt: Number.isFinite(queuedAt)
+        ? queuedAt
+        : Number.isFinite(item?.queuedAt)
+          ? item.queuedAt
+          : now
+    }
+  })
 }
 
 /**
@@ -794,6 +818,7 @@ async function startRun(sender, id, payload, restartCount = 0) {
       const waitingLabel = existing.maintenance?.label || ''
       const enqueued = queuedRuns.enqueue(id, {
         sender,
+        queuedAt: Date.now(),
         payload: {
           ...payload,
           prompt,
@@ -852,7 +877,8 @@ async function startRun(sender, id, payload, restartCount = 0) {
             {
               id: payload.clientMessageId,
               text: prompt,
-              queueMode: 'after_iteration'
+              queueMode: 'after_iteration',
+              queuedAt: Date.now()
             }
           ]
         }
@@ -866,7 +892,11 @@ async function startRun(sender, id, payload, restartCount = 0) {
           queuedItems: queuedItemsNow
         }
       }
-      const enqueued = queuedRuns.enqueue(id, { sender, payload: { ...payload, prompt } })
+      const enqueued = queuedRuns.enqueue(id, {
+        sender,
+        queuedAt: Date.now(),
+        payload: { ...payload, prompt }
+      })
       if (!enqueued.ok) {
         return {
           ok: false,
@@ -1565,11 +1595,7 @@ function handleHostNotification(id, run, notification) {
   } else if (method === 'mica/queue/queued') {
     // Host accepted an after_iteration steer input; show it as a waiting
     // queue row until the iteration boundary fires (mica/queue/dequeue).
-    run.hostPending = Array.isArray(params.pending)
-      ? params.pending
-      : params.input
-        ? [params.input]
-        : []
+    run.hostPending = hostPendingItems(run, params)
     pushQueueState(id, run)
     return
   } else if (method === 'mica/queue/dequeue') {
@@ -1577,7 +1603,7 @@ function handleHostNotification(id, run, notification) {
     pushQueueState(id, run)
     return
   } else if (method === 'mica/queue/changed') {
-    run.hostPending = Array.isArray(params.pending) ? params.pending : []
+    run.hostPending = hostPendingItems(run, params)
     pushQueueState(id, run)
     return
   } else if (method === 'mica/host/maintenance') {
@@ -1817,7 +1843,8 @@ function replayMaintenanceQueue(id, run) {
       {
         id: first.payload.clientMessageId,
         text: first.payload.prompt || '',
-        queueMode: 'after_iteration'
+        queueMode: 'after_iteration',
+        queuedAt: first.queuedAt || Date.now()
       }
     ]
   }

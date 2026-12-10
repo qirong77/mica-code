@@ -2096,6 +2096,8 @@ suite('mica app-server real-user flows (mock provider)', () => {
       clientMessageId: 'optimistic-steer',
     });
     await waitFor(host, (m) => m.method === 'mica/queue/queued', 'mica/queue/queued (steer)');
+    // 注入边界必须把「已经送出」这件事告诉客户端；桌面宿主据此撤掉排队行。
+    await waitFor(host, (m) => m.method === 'mica/queue/dequeue', 'mica/queue/dequeue (steer)');
 
     const completed = await waitFor(host, turnCompleted(turn1), 'turn/completed (tool iteration)', 30_000);
     expect((completed.params?.turn as { status?: string }).status).toBe('completed');

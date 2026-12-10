@@ -148,3 +148,26 @@ export function retainPendingMenuNotices(messages, pendingIds, persisted = []) {
   if (recorded.size === 0) return kept
   return kept.filter((message) => !(message.kind === 'notice' && recorded.has(message.text)))
 }
+
+/**
+ * 一次历史重载之后，本地菜单 notice 的归宿。
+ *
+ * `retained` 是「动作已经回包、但还没被历史确认」的 id：重载里已经有同文 notice
+ * 就放手（页面用持久化那条），没有就继续留着——压缩这类动作的重载与回包没有
+ * 先后保证，动作先回包时把它丢掉，晚到的重载就会让结果提示凭空消失。
+ *
+ * 返回下一次 `messages` 的尾部行；同时把 `retained` 里已经落定的 id 删掉。
+ */
+export function settleRetainedMenuNotices(messages, pendingIds, retained, persisted = []) {
+  const recorded = new Set(
+    (Array.isArray(persisted) ? persisted : [])
+      .filter((row) => row?.kind === 'notice' && row.text)
+      .map((row) => row.text)
+  )
+  for (const id of [...(retained || [])]) {
+    const message = messages.find((row) => row?.id === id)
+    if (!message || (message.kind === 'notice' && recorded.has(message.text))) retained.delete(id)
+  }
+  const keep = new Set([...(pendingIds || []), ...(retained || [])])
+  return retainPendingMenuNotices(messages, keep, persisted)
+}

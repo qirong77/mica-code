@@ -1,4 +1,7 @@
-export const DEFAULT_MAX_RESIDENT_HOSTS = 4
+// 一个会话一个常驻 app-server。上限只用来挡住失控的进程泄漏，不是「同时只能开
+// 几个会话」的产品限制：20 个宿主已经覆盖日常并排开的会话，真要更多可以用
+// MICA_CHAT_MAX_HOSTS 调大。闲置宿主仍有各自的回收策略（chat-idle.js）。
+export const DEFAULT_MAX_RESIDENT_HOSTS = 20
 export const DEFAULT_HOST_FAILURE_BACKOFF_MS = 5_000
 export const MAX_HOST_FAILURE_BACKOFF_MS = 60_000
 

@@ -47,13 +47,27 @@ export async function readCloudSnapshot(sessionId, client = cloudSessionClient()
   return raw
 }
 
-function mergeServiceMeta(meta, serviceMeta) {
+export function mergeServiceMeta(meta, serviceMeta, { preferProjectedContext = false } = {}) {
   if (!meta || !serviceMeta || typeof serviceMeta !== 'object') return meta
   const lastUsage = serviceMeta.lastUsage && typeof serviceMeta.lastUsage === 'object'
     ? serviceMeta.lastUsage
     : meta.lastUsage
+  // 完整解码的快照带全部 provider 消息，能算出压缩之后新增的尾部；服务端的 meta
+  // 只是近似值。轻量 history 只有 UI 行，不能拿它的空消息投影去盖服务端结果。
+  const keepProjectedContext = Boolean(meta.contextUsage && preferProjectedContext)
+  const projectedContext = keepProjectedContext
+    ? {
+        contextUsage: meta.contextUsage,
+        ...(meta.contextWindowSize !== undefined
+          ? { contextWindowSize: meta.contextWindowSize }
+          : {}),
+        ...(meta.lastUsage !== undefined ? { lastUsage: meta.lastUsage } : {}),
+        ...(meta.cachedRate !== undefined ? { cachedRate: meta.cachedRate } : {})
+      }
+    : {}
   return {
     ...meta,
+    ...projectedContext,
     ...(serviceMeta.providerId !== undefined ? { providerId: serviceMeta.providerId } : {}),
     ...(serviceMeta.model !== undefined ? { model: serviceMeta.model } : {}),
     ...(serviceMeta.effort !== undefined ? { effort: serviceMeta.effort } : {}),
@@ -64,11 +78,15 @@ function mergeServiceMeta(meta, serviceMeta) {
     ...(serviceMeta.updatedAt !== undefined ? { updatedAt: serviceMeta.updatedAt } : {}),
     ...(serviceMeta.awaitingInput !== undefined ? { awaitingInput: serviceMeta.awaitingInput } : {}),
     ...(serviceMeta.todoInput !== undefined ? { todoInput: serviceMeta.todoInput } : {}),
-    ...(serviceMeta.contextUsage !== undefined ? { contextUsage: serviceMeta.contextUsage } : {}),
-    ...(serviceMeta.contextWindowSize !== undefined ? { contextWindowSize: serviceMeta.contextWindowSize } : {}),
-    ...(lastUsage !== undefined ? { lastUsage } : {}),
+    ...(serviceMeta.contextUsage !== undefined && !keepProjectedContext
+      ? { contextUsage: serviceMeta.contextUsage }
+      : {}),
+    ...(serviceMeta.contextWindowSize !== undefined && !keepProjectedContext
+      ? { contextWindowSize: serviceMeta.contextWindowSize }
+      : {}),
+    ...(lastUsage !== undefined && !keepProjectedContext ? { lastUsage } : {}),
     ...(serviceMeta.messageCount !== undefined ? { messageCount: serviceMeta.messageCount } : {}),
-    ...(lastUsage?.inputTokens > 0 && Number.isFinite(lastUsage.cachedInputTokens)
+    ...(lastUsage?.inputTokens > 0 && Number.isFinite(lastUsage.cachedInputTokens) && !keepProjectedContext
       ? { cachedRate: lastUsage.cachedInputTokens / lastUsage.inputTokens }
       : {})
   }
@@ -114,11 +132,16 @@ export function createChatSessionRead({
     let pending
     pending = Promise.resolve().then(async () => {
       const client = cloudClient ?? cloudSessionClient()
-      const snapshot = typeof client.history === 'function'
+      const fullSnapshot = typeof client.history !== 'function'
+      const snapshot = !fullSnapshot
         ? await readCloudHistory(sessionId, client, decode)
         : await readCloudSnapshot(sessionId, client, decode)
       const value = projectSession(snapshot)
-      value.meta = mergeServiceMeta(value.meta, snapshot.serviceMeta)
+      // 完整详情的本地投影带全部 provider 消息，能算出压缩之后新增的尾部；轻量
+      // history 只有 UI 行，占用仍以服务端 meta 为准。
+      value.meta = mergeServiceMeta(value.meta, snapshot.serviceMeta, {
+        preferProjectedContext: fullSnapshot
+      })
       if ((generations.get(sessionId) ?? 0) === generation && cacheTtlMs > 0 && !value.error) {
         recent.delete(sessionId)
         recent.set(sessionId, { expiresAt: Date.now() + cacheTtlMs, value })

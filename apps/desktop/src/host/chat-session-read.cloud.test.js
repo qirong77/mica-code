@@ -2,7 +2,11 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterEach, describe, expect, it } from 'vitest'
-import { cloudSessionsEnabled, createChatSessionRead } from './chat-session-read.js'
+import {
+  cloudSessionsEnabled,
+  createChatSessionRead,
+  mergeServiceMeta
+} from './chat-session-read.js'
 import { obfuscateMicaWire, MICA_WIRE_HEADER, MICA_WIRE_VERSION } from '@packages/mica-common/wireObfuscation.js'
 
 function wireJson(value, init = {}) {
@@ -90,6 +94,40 @@ describe('cloud chat session reader', () => {
       }
     })
     expect(calls).toEqual(['history:cloud-fast', 'meta:cloud-fast'])
+  })
+
+  it('keeps a full decoded context instead of the service approximation', () => {
+    const projected = {
+      contextUsage: { totalTokens: 400, estimated: true },
+      contextWindowSize: 1000,
+      lastUsage: { usageId: 'main', totalTokens: 500 },
+      cachedRate: 0.5
+    }
+    const serviceMeta = {
+      contextUsage: { totalTokens: 1300, estimated: true },
+      contextWindowSize: 2000,
+      lastUsage: {
+        usageId: 'helper',
+        inputTokens: 1200,
+        cachedInputTokens: 0,
+        outputTokens: 100,
+        totalTokens: 1300
+      }
+    }
+    // 完整解码的快照（带 provider 消息，能算压缩后的尾部）优先。
+    expect(
+      mergeServiceMeta(projected, serviceMeta, { preferProjectedContext: true })
+    ).toMatchObject({
+      contextUsage: { totalTokens: 400, estimated: true },
+      contextWindowSize: 1000,
+      lastUsage: { usageId: 'main', totalTokens: 500 },
+      cachedRate: 0.5
+    })
+    // 轻量 history 没有消息可算，仍用服务端 meta。
+    expect(mergeServiceMeta(projected, serviceMeta)).toMatchObject({
+      contextUsage: { totalTokens: 1300, estimated: true },
+      lastUsage: { usageId: 'helper', totalTokens: 1300 }
+    })
   })
 
   it('drops the short-lived snapshot after the host replaces session history', async () => {

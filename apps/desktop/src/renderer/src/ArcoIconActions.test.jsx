@@ -7,7 +7,7 @@ const cases = [
   ['./FilesView.jsx', 9],
   ['./FileSidePanels.jsx', 4],
   ['./EditorTerminal.jsx', 3],
-  ['./chat-modal.jsx', 2],
+  ['./chat-modal.jsx', 1],
   ['./Popover.jsx', 1],
   ['./GitComparePicker.jsx', 1],
   ['./ShareIndex.jsx', 4],

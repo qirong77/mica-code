@@ -65,10 +65,12 @@ describe('turnLogHeadFollowsTurn', () => {
 })
 
 const rawCss = readFileSync(new URL('../assets/main-chat.css', import.meta.url), 'utf8')
+const rawAppCss = readFileSync(new URL('../assets/app.css', import.meta.url), 'utf8')
 const view = readFileSync(new URL('./ChatView.jsx', import.meta.url), 'utf8')
 
 // 注释里会提到类名与旧色变量，检查选择器与色值前先把注释去掉。
 const css = rawCss.replace(/\/\*[\s\S]*?\*\//g, '')
+const appCss = rawAppCss.replace(/\/\*[\s\S]*?\*\//g, '')
 
 describe('thinking block visual', () => {
   it('lives in the reply flow instead of the bottom dock', () => {
@@ -158,6 +160,15 @@ describe('thinking block visual', () => {
   it('paints the tool duration as ordinary grey', () => {
     // 行尾耗时只是注脚：与工具文案、思考正文同一种灰，不单独加深。
     expect(css).toMatch(/\.main-chat \.chat-turn-log-duration \{[^}]*color: var\(--color-fg-muted\)/)
+  })
+
+  it('breathes the running subagent status instead of leaving a static word', () => {
+    // subagent / 后台任务行共用这套状态列：running 既要有呼吸文字，也要有一枚
+    // 画在列前间隙里的状态点——进程在干活这件事得看得见。
+    expect(appCss).toMatch(/\.chat-task-status-running \{[^}]*animation: chat-dot-breathe/)
+    expect(appCss).toMatch(
+      /\.chat-task-status-running::before \{[^}]*border-radius: 50%[^}]*background: currentColor/
+    )
   })
 
   it('keeps the status dock between the transcript and the composer', () => {

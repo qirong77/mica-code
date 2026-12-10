@@ -3435,6 +3435,22 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
 
 .chat-task-status-running {
   color: var(--color-teal);
+  /* 运行中的 subagent / 后台任务：状态文字就是那盏呼吸灯。列宽是固定的，所以
+     圆点画在列前的间隙里（gap 8px），不参与排版，也不会把标识列挤走。 */
+  position: relative;
+  animation: chat-dot-breathe 2.4s ease-in-out infinite;
+}
+
+.chat-task-status-running::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: -7px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  transform: translateY(-50%);
 }
 
 .chat-task-status-completed {

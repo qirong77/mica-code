@@ -4,6 +4,7 @@ import {
   retainPendingMenuNotices,
   runSessionMenuPluginAction,
   runSessionMenuPluginActionWithNotice,
+  settleRetainedMenuNotices,
   sessionMenuPluginItems
 } from './session-menu-plugins'
 
@@ -282,4 +283,30 @@ test('a persisted notice with the same text supersedes the local progress row', 
   expect(
     retainPendingMenuNotices([pending, other], new Set(['progress', 'other']), persisted)
   ).toEqual([other])
+})
+
+test('a completed menu notice survives a late reload that does not carry it yet', () => {
+  // 压缩动作先回包、historyReplaced 后到：本地结果行还在，重载的 rows 里没有它。
+  // 这时不能把本地行当旧通知丢掉，否则用户只看到「压缩完成」闪一下。
+  const result = { id: 'result', kind: 'notice', text: '快速压缩完成：180K → 约 60K' }
+  const retained = new Set(['result'])
+  const pending = new Set()
+  expect(settleRetainedMenuNotices([result], pending, retained, [])).toEqual([result])
+  expect([...retained]).toEqual(['result'])
+})
+
+test('a retained notice hands over once the reloaded history contains the same text', () => {
+  const result = { id: 'result', kind: 'notice', text: '快速压缩完成：180K → 约 60K' }
+  const retained = new Set(['result'])
+  const persisted = [{ kind: 'notice', text: '快速压缩完成：180K → 约 60K' }]
+  expect(settleRetainedMenuNotices([result], new Set(), retained, persisted)).toEqual([])
+  expect([...retained]).toEqual([])
+})
+
+test('a pending notice still survives the first reload while the action is running', () => {
+  const progress = { id: 'progress', kind: 'notice', text: '正在快速压缩…' }
+  const retained = new Set()
+  const pending = new Set(['progress'])
+  expect(settleRetainedMenuNotices([progress], pending, retained, [])).toEqual([progress])
+  expect([...pending]).toEqual(['progress'])
 })
