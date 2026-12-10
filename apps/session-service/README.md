@@ -176,3 +176,23 @@ symlink、启动和健康检查；不会使用 `pkill -f`，也不会按命令�
 恢复上一个 release 并再次检查健康。每个发布的结果写入
 `/opt/mica-session-service/deployments/<release-id>.json`，服务日志位于同目录的
 `logs/`。`--skip-tests` 只用于已验证过的重新发布，不应作为日常默认路径。
+
+## 数据库备份
+
+生产库只保留一份完整快照：
+
+```text
+/var/backups/mica-session-service-current.sqlite3
+```
+
+`scripts/session-service-backup.sh` 通过 `VACUUM INTO` 读取在线一致性快照，
+先写 `.next`，校验 schema 与会话数后才原子替换正式快照。成功后它会删除
+`/var/backups` 下其他 `mica-*` 历史副本；失败时不会破坏上一份可用快照。
+脚本有全局锁和“源库大小 + 512MB”的磁盘空间下限。
+
+生产用 `mica-session-backup.timer` 每周轮换一次。不要再手工创建带时间戳的
+第二份数据库副本；需要立即刷新时执行：
+
+```bash
+sudo systemctl start mica-session-backup.service
+```

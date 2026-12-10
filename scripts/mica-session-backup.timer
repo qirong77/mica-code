@@ -1,0 +1,11 @@
+[Unit]
+Description=Weekly Mica Session Service snapshot rotation
+
+[Timer]
+OnCalendar=Sun *-*-* 04:30:00
+RandomizedDelaySec=15min
+Persistent=true
+Unit=mica-session-backup.service
+
+[Install]
+WantedBy=timers.target
