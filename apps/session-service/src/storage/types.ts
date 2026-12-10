@@ -120,6 +120,8 @@ export interface AppendPartInput {
   partType: string;
   inlinePayload?: string | null;
   objectHash?: string | null;
+  /** Internal bounded preview for an object-backed part; never returned as body content. */
+  searchText?: string | null;
   mimeType?: string | null;
   byteSize?: number;
   sha256?: string | null;

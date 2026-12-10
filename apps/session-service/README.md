@@ -130,6 +130,8 @@ key 形如 `^[a-z][a-z0-9-]{0,63}$`；单份文档序列化后上限 2 MB；每�
 
 `GET /v1/sessions/search?q=` 按正文搜会话：3 个字符以上走 `parts_fts` 的 trigram 索引，1–2 个字符没有索引可用，改成从最近更新的会话往回分片扫（每片读 120 行正文、跑满 40ms 就让出事件循环、总预算 2 秒）。短词扫到预算用完就返回已找到的部分，响应里 `partial: true` 表示**更早的会话没扫到、结果可能不全**；`truncated: true` 仍然只表示「命中比返回的多」。这条路径的存在意义是绝不让一次短词搜索把单进程的事件循环占满 40 秒——线上那次的客户端超时就是这么来的。
 
+trigram 索引不再在 checkpoint/compact 事务里同步更新：parts 只写一条 `parts_fts_queue`，writer 进程每 150ms 取一批（最多 16 条、8KB 文本）应用。单条 part 的索引文本上限为 8K 字符，超出时保留头尾，避免一个 64KB 工具结果单独把写锁占住数秒。因此 ≥3 字符的搜索可能比最新一次写入晚几百毫秒；大工具结果不会再让 checkpoint 持锁数秒。
+
 ## 验证
 
 ```bash
@@ -155,3 +157,22 @@ bun run test:session-compaction
 STRESS_DURATION_MS=600000 STRESS_CONCURRENCY=64 STRESS_IDLE_MS=60000 \
   bun run test:session-soak
 ```
+
+## 发布与回滚
+
+生产发布统一使用：
+
+```bash
+bun run deploy:session-service
+```
+
+这个命令先在本地执行类型检查和 Session Service 测试，再把独立 release
+上传到 `/opt/mica-session-service/releases/<release-id>`。远端由独立的
+systemd 一次性任务协调发布，因此 SSH 短暂断开不会把发布做到一半。
+关键路径只有精确停止 `mica-session-service.service`、原子切换 `current`
+symlink、启动和健康检查；不会使用 `pkill -f`，也不会按命令行模糊匹配进程。
+
+新版本启动或健康检查失败时，协调器会自动把搜索 schema 反向迁移到上一个版本、
+恢复上一个 release 并再次检查健康。每个发布的结果写入
+`/opt/mica-session-service/deployments/<release-id>.json`，服务日志位于同目录的
+`logs/`。`--skip-tests` 只用于已验证过的重新发布，不应作为日常默认路径。

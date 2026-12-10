@@ -6,6 +6,7 @@ import { SessionReadWorkerPool } from './storage/read-worker-pool.js';
 import { SessionWriteWorker } from './storage/write-worker-pool.js';
 import { SessionRepositoryRouter } from './application/repository-router.js';
 import { MachineRelayHub } from './http/machine-relay.js';
+import type { Server } from 'node:http';
 import {
   WorkerMachineRepository,
   WorkerObjectStore,
@@ -13,7 +14,12 @@ import {
   WorkerSettingsRepository,
 } from './application/write-worker-adapters.js';
 
-export async function startFromEnvironment() {
+export interface RunningSessionService {
+  server: Server;
+  shutdown(): Promise<void>;
+}
+
+export async function startFromEnvironment(): Promise<RunningSessionService> {
   const config = readConfig();
   const writer = await SessionWriteWorker.open(config.dataRoot, config.userId, {
     onFatal(error) {
@@ -56,23 +62,43 @@ export async function startFromEnvironment() {
   const maintain = () =>
     writer.request('maintain').catch(() => console.warn('session-service: object maintenance deferred'));
   void maintain();
+  void writer
+    .request('reconcileStaleTurns')
+    .then((result) => {
+      const reconciled = Number((result as { reconciled?: unknown } | undefined)?.reconciled ?? 0);
+      if (reconciled > 0) console.warn(`session-service: reconciled ${reconciled} stale running turns`);
+    })
+    .catch((error) => console.warn('session-service: stale turn reconciliation deferred', error?.message ?? error));
   const timer = setInterval(maintain, 15 * 60_000);
   timer.unref();
-  server.once('close', () => {
+  let closing: Promise<void> | undefined;
+  const shutdown = (): Promise<void> => {
+    if (closing) return closing;
+    // Wake relay long-polls before waiting for HTTP connections. Without this,
+    // a deploy stop can sit behind a 25-second command poll and look hung.
     relay.close();
     clearInterval(timer);
-    void (async () => {
-      await reads.close();
-      await writer.close();
-    })();
-  });
-  return server;
+    closing = new Promise<void>((resolve) => {
+      const force = setTimeout(() => server.closeAllConnections(), 5_000);
+      force.unref?.();
+      server.close(() => {
+        clearTimeout(force);
+        void Promise.allSettled([reads.close(), writer.close()]).finally(resolve);
+      });
+      server.closeIdleConnections?.();
+    });
+    return closing;
+  };
+  server.once('close', () => void shutdown());
+  return { server, shutdown };
 }
 
 if (import.meta.main) {
   try {
-    const server = await startFromEnvironment();
-    const stop = () => server.close();
+    const service = await startFromEnvironment();
+    const stop = () => {
+      void service.shutdown().finally(() => process.exit(0));
+    };
     process.once('SIGINT', stop);
     process.once('SIGTERM', stop);
   } catch (error) {

@@ -88,6 +88,27 @@ describe('HTTP checkpoint contract', () => {
     expect(replay).toEqual(result);
     const ack = await post(`${checkpoint}?ack=revision`, { ...body, idempotencyKey: 'checkpoint-ack-1', expectedRevision: 1 });
     expect(ack).toEqual({ revision: 2 });
+    const headMarker = 'objectheadneedle';
+    const tailMarker = 'objecttailneedle';
+    const large = await post(`${checkpoint}?ack=revision`, {
+      leaseId: lease.id,
+      expectedRevision: 2,
+      idempotencyKey: 'checkpoint-object-preview-1',
+      keepMessages: 0,
+      messages: [{
+        role: 'tool',
+        parts: [{
+          partType: 'tool_result',
+          inlinePayload: `${headMarker} ${'x'.repeat(70_000)} ${tailMarker}`,
+        }],
+      }],
+    });
+    expect(large.revision).toBe(3);
+    const stored = database.sessions.getSessionContents('s').messages[0]?.parts[0];
+    expect(stored?.objectHash).toMatch(/^[0-9a-f]{64}$/);
+    database.drainSearchIndex();
+    expect((await database.sessions.searchContents(headMarker, 10)).hits).toHaveLength(1);
+    expect((await database.sessions.searchContents(tailMarker, 10)).hits).toHaveLength(1);
     const detail = await (await fetch(base + '/v1/sessions/s')).json() as { data: any };
     expect(detail.data.metadata.codecVersion).toBe(1);
     expect(detail.data.plugins.overrides.settings.compact).toBe(true);

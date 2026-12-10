@@ -1,8 +1,82 @@
 import type { Database } from 'bun:sqlite';
 import { PLUGIN_DATA_SCHEMA } from './plugin-data.js';
 import { LIFECYCLE_MIGRATION, lifecycleMigrationSql } from './lifecycle-migration.js';
+import { drainPartsFtsQueue } from './parts-fts.js';
 
-export const SCHEMA_VERSION = 11;
+export const SCHEMA_VERSION = 13;
+
+const SYNC_FTS_TRIGGERS_SQL = `
+  DROP TRIGGER IF EXISTS parts_fts_insert;
+  DROP TRIGGER IF EXISTS parts_fts_delete;
+  DROP TRIGGER IF EXISTS parts_fts_update;
+  CREATE TRIGGER parts_fts_insert AFTER INSERT ON parts WHEN new.inline_payload IS NOT NULL
+  BEGIN
+    INSERT INTO parts_fts (text, session_id, part_id)
+    VALUES (new.inline_payload, (SELECT session_id FROM messages WHERE id = new.message_id), new.id);
+    INSERT INTO parts_fts_map (part_id, fts_rowid) VALUES (new.id, last_insert_rowid());
+  END;
+  CREATE TRIGGER parts_fts_delete AFTER DELETE ON parts
+  BEGIN
+    DELETE FROM parts_fts
+    WHERE rowid = (SELECT fts_rowid FROM parts_fts_map WHERE part_id = old.id);
+    DELETE FROM parts_fts_map WHERE part_id = old.id;
+  END;
+  CREATE TRIGGER parts_fts_update AFTER UPDATE OF inline_payload, message_id ON parts
+  BEGIN
+    DELETE FROM parts_fts
+    WHERE rowid = (SELECT fts_rowid FROM parts_fts_map WHERE part_id = old.id);
+    DELETE FROM parts_fts_map WHERE part_id = old.id;
+    INSERT INTO parts_fts (text, session_id, part_id)
+    SELECT new.inline_payload, m.session_id, new.id
+    FROM messages m WHERE m.id = new.message_id AND new.inline_payload IS NOT NULL;
+    INSERT INTO parts_fts_map (part_id, fts_rowid)
+    SELECT new.id, last_insert_rowid() WHERE new.inline_payload IS NOT NULL;
+  END;
+`;
+
+const ASYNC_FTS_SEARCH_TEXT_TRIGGERS_SQL = `
+  DROP TRIGGER IF EXISTS parts_fts_enqueue_insert;
+  DROP TRIGGER IF EXISTS parts_fts_enqueue_delete;
+  DROP TRIGGER IF EXISTS parts_fts_enqueue_update;
+  CREATE TRIGGER parts_fts_enqueue_insert
+  AFTER INSERT ON parts
+  WHEN new.inline_payload IS NOT NULL OR new.search_text IS NOT NULL
+  BEGIN
+    INSERT INTO parts_fts_queue (part_id, op, session_id, byte_size, queued_at)
+    VALUES (new.id, 'upsert', (SELECT session_id FROM messages WHERE id = new.message_id),
+            COALESCE(new.byte_size, 0), CAST(strftime('%s','now') AS INTEGER) * 1000)
+    ON CONFLICT(part_id) DO UPDATE SET
+      op='upsert', session_id=excluded.session_id, byte_size=excluded.byte_size, queued_at=excluded.queued_at;
+  END;
+  CREATE TRIGGER parts_fts_enqueue_delete AFTER DELETE ON parts
+  BEGIN
+    INSERT INTO parts_fts_queue (part_id, op, session_id, byte_size, queued_at)
+    VALUES (old.id, 'delete', (SELECT session_id FROM messages WHERE id = old.message_id),
+            0, CAST(strftime('%s','now') AS INTEGER) * 1000)
+    ON CONFLICT(part_id) DO UPDATE SET
+      op='delete', session_id=excluded.session_id, byte_size=0, queued_at=excluded.queued_at;
+  END;
+  CREATE TRIGGER parts_fts_enqueue_update
+  AFTER UPDATE OF inline_payload, object_hash, search_text, message_id ON parts
+  BEGIN
+    INSERT INTO parts_fts_queue (part_id, op, session_id, byte_size, queued_at)
+    VALUES (new.id,
+            CASE WHEN new.inline_payload IS NULL AND new.search_text IS NULL THEN 'delete' ELSE 'upsert' END,
+            (SELECT session_id FROM messages WHERE id = new.message_id),
+            COALESCE(new.byte_size, 0), CAST(strftime('%s','now') AS INTEGER) * 1000)
+    ON CONFLICT(part_id) DO UPDATE SET
+      op=excluded.op, session_id=excluded.session_id, byte_size=excluded.byte_size, queued_at=excluded.queued_at;
+  END;
+`;
+
+function searchTextMigrationSql(db: Database): string {
+  const hasSearchText = db
+    .query<{ name: string }, []>('PRAGMA table_info(parts)')
+    .all()
+    .some((column) => column.name === 'search_text');
+  return `${hasSearchText ? '' : 'ALTER TABLE parts ADD COLUMN search_text TEXT;'}
+${ASYNC_FTS_SEARCH_TEXT_TRIGGERS_SQL}`;
+}
 
 const MIGRATIONS: readonly { version: number; sql: string }[] = [
   {
@@ -311,37 +385,13 @@ const MIGRATIONS: readonly { version: number; sql: string }[] = [
   {
     version: 9,
     sql: `
-      DROP TRIGGER IF EXISTS parts_fts_insert;
-      DROP TRIGGER IF EXISTS parts_fts_delete;
       CREATE TABLE parts_fts_map (
         part_id TEXT PRIMARY KEY NOT NULL,
         fts_rowid INTEGER NOT NULL UNIQUE
       );
       INSERT OR IGNORE INTO parts_fts_map (part_id, fts_rowid)
       SELECT part_id, rowid FROM parts_fts;
-      CREATE TRIGGER parts_fts_insert AFTER INSERT ON parts WHEN new.inline_payload IS NOT NULL
-      BEGIN
-        INSERT INTO parts_fts (text, session_id, part_id)
-        VALUES (new.inline_payload, (SELECT session_id FROM messages WHERE id = new.message_id), new.id);
-        INSERT INTO parts_fts_map (part_id, fts_rowid) VALUES (new.id, last_insert_rowid());
-      END;
-      CREATE TRIGGER parts_fts_delete AFTER DELETE ON parts
-      BEGIN
-        DELETE FROM parts_fts
-        WHERE rowid = (SELECT fts_rowid FROM parts_fts_map WHERE part_id = old.id);
-        DELETE FROM parts_fts_map WHERE part_id = old.id;
-      END;
-      CREATE TRIGGER parts_fts_update AFTER UPDATE OF inline_payload, message_id ON parts
-      BEGIN
-        DELETE FROM parts_fts
-        WHERE rowid = (SELECT fts_rowid FROM parts_fts_map WHERE part_id = old.id);
-        DELETE FROM parts_fts_map WHERE part_id = old.id;
-        INSERT INTO parts_fts (text, session_id, part_id)
-        SELECT new.inline_payload, m.session_id, new.id
-        FROM messages m WHERE m.id = new.message_id AND new.inline_payload IS NOT NULL;
-        INSERT INTO parts_fts_map (part_id, fts_rowid)
-        SELECT new.id, last_insert_rowid() WHERE new.inline_payload IS NOT NULL;
-      END;
+      ${SYNC_FTS_TRIGGERS_SQL}
     `,
   },
   {
@@ -356,6 +406,51 @@ const MIGRATIONS: readonly { version: number; sql: string }[] = [
       ALTER TABLE machines DROP COLUMN runtime_url;
     `,
   },
+  {
+    version: 12,
+    sql: `
+      DROP TRIGGER IF EXISTS parts_fts_insert;
+      DROP TRIGGER IF EXISTS parts_fts_delete;
+      DROP TRIGGER IF EXISTS parts_fts_update;
+      CREATE TABLE parts_fts_queue (
+        part_id TEXT PRIMARY KEY NOT NULL,
+        op TEXT NOT NULL CHECK (op IN ('upsert', 'delete')),
+        session_id TEXT,
+        byte_size INTEGER NOT NULL DEFAULT 0,
+        queued_at INTEGER NOT NULL
+      );
+      CREATE INDEX parts_fts_queue_order_idx ON parts_fts_queue (queued_at, part_id);
+      CREATE TRIGGER parts_fts_enqueue_insert AFTER INSERT ON parts WHEN new.inline_payload IS NOT NULL
+      BEGIN
+        INSERT INTO parts_fts_queue (part_id, op, session_id, byte_size, queued_at)
+        VALUES (new.id, 'upsert', (SELECT session_id FROM messages WHERE id = new.message_id),
+                new.byte_size, CAST(strftime('%s','now') AS INTEGER) * 1000)
+        ON CONFLICT(part_id) DO UPDATE SET
+          op='upsert', session_id=excluded.session_id, byte_size=excluded.byte_size, queued_at=excluded.queued_at;
+      END;
+      CREATE TRIGGER parts_fts_enqueue_delete AFTER DELETE ON parts
+      BEGIN
+        INSERT INTO parts_fts_queue (part_id, op, session_id, byte_size, queued_at)
+        VALUES (old.id, 'delete', (SELECT session_id FROM messages WHERE id = old.message_id),
+                0, CAST(strftime('%s','now') AS INTEGER) * 1000)
+        ON CONFLICT(part_id) DO UPDATE SET
+          op='delete', session_id=excluded.session_id, byte_size=0, queued_at=excluded.queued_at;
+      END;
+      CREATE TRIGGER parts_fts_enqueue_update AFTER UPDATE OF inline_payload, message_id ON parts
+      BEGIN
+        INSERT INTO parts_fts_queue (part_id, op, session_id, byte_size, queued_at)
+        VALUES (new.id, CASE WHEN new.inline_payload IS NULL THEN 'delete' ELSE 'upsert' END,
+                (SELECT session_id FROM messages WHERE id = new.message_id),
+                COALESCE(new.byte_size, 0), CAST(strftime('%s','now') AS INTEGER) * 1000)
+        ON CONFLICT(part_id) DO UPDATE SET
+          op=excluded.op, session_id=excluded.session_id, byte_size=excluded.byte_size, queued_at=excluded.queued_at;
+      END;
+    `,
+  },
+  {
+    version: 13,
+    sql: '',
+  },
 ];
 
 export function applyMigrations(db: Database): void {
@@ -368,9 +463,96 @@ export function applyMigrations(db: Database): void {
       throw new Error('Unsupported session schema migration history');
     }
     for (const migration of MIGRATIONS.slice(applied.length)) {
-      const sql = migration.version === 4 ? lifecycleMigrationSql(db) : migration.sql;
+      const sql =
+        migration.version === 4
+          ? lifecycleMigrationSql(db)
+          : migration.version === 13
+            ? searchTextMigrationSql(db)
+            : migration.sql;
       db.exec(sql);
       db.query('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(migration.version, Date.now());
     }
   }).immediate();
+}
+
+/**
+ * Reverse the asynchronous FTS migrations to the previous release's schema.
+ * The deploy coordinator calls this before restoring an older release. Draining first is essential:
+ * otherwise every queued insert/update made by the newer release would disappear
+ * from search when the old synchronous triggers come back.
+ */
+export function rollbackFtsSchema(
+  db: Database,
+  targetVersion: 11 | 12,
+  limits: { maxJobs?: number; maxBytes?: number } = {},
+): { drained: number } {
+  const latest = db
+    .query<{ version: number }, []>('SELECT version FROM schema_migrations ORDER BY version DESC LIMIT 1')
+    .get();
+  const current = latest?.version ?? 0;
+  if (current === targetVersion) return { drained: 0 };
+  if (current !== 13 && current !== 12)
+    throw new Error(`Cannot roll back search schema: latest migration is v${current || 'none'}`);
+  if (targetVersion === 12 && current !== 13)
+    throw new Error(`Cannot roll back schema v${current} to v12`);
+
+  let drained = 0;
+  const hasQueue = db
+    .query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type='table' AND name='parts_fts_queue'")
+    .get();
+  if (hasQueue) {
+    for (;;) {
+      const result = drainPartsFtsQueue(db, {
+        maxJobs: limits.maxJobs ?? 64,
+        maxBytes: limits.maxBytes ?? 2 * 1024 * 1024,
+      });
+      drained += result.applied;
+      if (!result.hasMore) break;
+    }
+  }
+
+  db.transaction(() => {
+    db.exec(
+      'DROP TRIGGER IF EXISTS parts_fts_enqueue_insert;' +
+      ' DROP TRIGGER IF EXISTS parts_fts_enqueue_delete;' +
+      ' DROP TRIGGER IF EXISTS parts_fts_enqueue_update;',
+    );
+    if (targetVersion === 12) {
+      db.exec(`
+        CREATE TRIGGER parts_fts_enqueue_insert AFTER INSERT ON parts WHEN new.inline_payload IS NOT NULL
+        BEGIN
+          INSERT INTO parts_fts_queue (part_id, op, session_id, byte_size, queued_at)
+          VALUES (new.id, 'upsert', (SELECT session_id FROM messages WHERE id = new.message_id),
+                  new.byte_size, CAST(strftime('%s','now') AS INTEGER) * 1000)
+          ON CONFLICT(part_id) DO UPDATE SET
+            op='upsert', session_id=excluded.session_id, byte_size=excluded.byte_size, queued_at=excluded.queued_at;
+        END;
+        CREATE TRIGGER parts_fts_enqueue_delete AFTER DELETE ON parts
+        BEGIN
+          INSERT INTO parts_fts_queue (part_id, op, session_id, byte_size, queued_at)
+          VALUES (old.id, 'delete', (SELECT session_id FROM messages WHERE id = old.message_id),
+                  0, CAST(strftime('%s','now') AS INTEGER) * 1000)
+          ON CONFLICT(part_id) DO UPDATE SET
+            op='delete', session_id=excluded.session_id, byte_size=0, queued_at=excluded.queued_at;
+        END;
+        CREATE TRIGGER parts_fts_enqueue_update AFTER UPDATE OF inline_payload, message_id ON parts
+        BEGIN
+          INSERT INTO parts_fts_queue (part_id, op, session_id, byte_size, queued_at)
+          VALUES (new.id, CASE WHEN new.inline_payload IS NULL THEN 'delete' ELSE 'upsert' END,
+                  (SELECT session_id FROM messages WHERE id = new.message_id),
+                  COALESCE(new.byte_size, 0), CAST(strftime('%s','now') AS INTEGER) * 1000)
+          ON CONFLICT(part_id) DO UPDATE SET
+            op=excluded.op, session_id=excluded.session_id, byte_size=excluded.byte_size, queued_at=excluded.queued_at;
+        END;
+        DELETE FROM schema_migrations WHERE version = 13;
+      `);
+    } else {
+      db.exec(`
+        DROP TABLE IF EXISTS parts_fts_queue;
+        ${SYNC_FTS_TRIGGERS_SQL}
+        DELETE FROM schema_migrations WHERE version IN (12, 13);
+      `);
+    }
+  }).immediate();
+  return { drained };
 }

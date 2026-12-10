@@ -37,7 +37,9 @@ let machines: SqliteMachineRepository | undefined
 async function handle(input: WorkerInput): Promise<void> {
   if (input.type === 'open') {
     db = new Database(input.dbPath, { readonly: true, strict: true })
-    db.exec('PRAGMA busy_timeout=5000; PRAGMA query_only=ON;')
+    // 32MB per reader keeps the hot session/FTS pages in process instead of
+    // re-reading them from a multi-gigabyte file on every search/list.
+    db.exec('PRAGMA busy_timeout=5000; PRAGMA query_only=ON; PRAGMA cache_size=-32768;')
     repo = new SqliteRepository(db, input.userId)
     pluginData = new SqlitePluginDataRepository(db, input.userId)
     settings = new SqliteSettingsRepository(db, input.userId)

@@ -107,11 +107,13 @@ describe('session SQLite storage', () => {
     const session = db.sessions.createSession({ id: 'fts-session' });
     const message = db.sessions.appendMessage(session.id, { id: 'fts-message', role: 'user' }, 0);
     db.sessions.appendPart(message.id, { id: 'fts-part', partType: 'text', inlinePayload: 'searchable needle' }, 1);
+    db.drainSearchIndex();
     expect((await db.sessions.searchContents('needle', 10)).hits).toHaveLength(1);
     const probe = new Database(db.path);
     try {
       expect(probe.query('SELECT part_id FROM parts_fts_map').all()).toEqual([{ part_id: 'fts-part' }]);
       probe.query("DELETE FROM parts WHERE id = 'fts-part'").run();
+      db.drainSearchIndex();
       expect(probe.query('SELECT COUNT(*) AS count FROM parts_fts_map').get()).toEqual({ count: 0 });
       expect(probe.query("SELECT COUNT(*) AS count FROM parts_fts WHERE part_id = 'fts-part'").get()).toEqual({
         count: 0,
@@ -129,6 +131,7 @@ describe('session SQLite storage', () => {
     const message = db.sessions.appendMessage(session.id, { id: 'short-query-message', role: 'user' }, 0);
     db.sessions.appendPart(message.id, { id: 'short-query-part', partType: 'text', inlinePayload: '把压缩包解开' }, 1);
     db.sessions.appendPart(message.id, { id: 'short-query-ascii', partType: 'text', inlinePayload: 'Needle 在这里' }, 2);
+    db.drainSearchIndex();
     // 两个字必须能搜到正文：trigram 只支持 ≥3 字符，短词走的是近优先分片扫描。
     const twoChars = await db.sessions.searchContents('压缩', 10);
     expect(twoChars.hits.map((hit) => hit.sessionId)).toEqual(['short-query-session']);
@@ -147,8 +150,10 @@ describe('session SQLite storage', () => {
     const session = db.sessions.createSession({ id: 'cache-session' });
     const message = db.sessions.appendMessage(session.id, { id: 'cache-message', role: 'user' }, 0);
     db.sessions.appendPart(message.id, { id: 'cache-part-1', partType: 'text', inlinePayload: '压缩包在这里' }, 1);
+    db.drainSearchIndex();
     expect((await db.sessions.searchContents('压缩', 10)).hits).toHaveLength(1);
     db.sessions.appendPart(message.id, { id: 'cache-part-2', partType: 'text', inlinePayload: '再压缩一次' }, 2);
+    db.drainSearchIndex();
     // 写事务提交后复用结果必须作废，否则压缩/删除之后还会答出已经不存在的片段。
     expect((await db.sessions.searchContents('压缩', 10)).hits).toHaveLength(2);
     db.close();
@@ -221,11 +226,12 @@ it('reopens the migration without duplicating it and isolates users', async () =
         'machines',
         'parts_fts',
         'parts_fts_map',
+        'parts_fts_queue',
       ].sort(),
     );
     expect(probe.query('SELECT version FROM schema_migrations').all()).toEqual([
       { version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }, { version: 5 }, { version: 6 }, { version: 7 },
-      { version: 8 }, { version: 9 }, { version: 10 }, { version: 11 },
+      { version: 8 }, { version: 9 }, { version: 10 }, { version: 11 }, { version: 12 }, { version: 13 },
     ]);
   } finally {
     probe.close();
@@ -248,8 +254,12 @@ it('removes the retired machine runtime URL without losing registered machines',
   const legacy = new Database(db.path);
   try {
     legacy.exec(`
+      DROP TRIGGER IF EXISTS parts_fts_enqueue_insert;
+      DROP TRIGGER IF EXISTS parts_fts_enqueue_delete;
+      DROP TRIGGER IF EXISTS parts_fts_enqueue_update;
+      DROP TABLE IF EXISTS parts_fts_queue;
       ALTER TABLE machines ADD COLUMN runtime_url TEXT;
-      DELETE FROM schema_migrations WHERE version = 11;
+      DELETE FROM schema_migrations WHERE version IN (11, 12, 13);
       INSERT INTO machines (machine_id, machine_name, name_key, runtime_url)
       VALUES ('11111111-1111-4111-8111-111111111111', 'Travel Mac', 'travel mac', 'http://192.168.1.2:8787');
     `);

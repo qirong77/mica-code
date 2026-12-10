@@ -1,0 +1,35 @@
+import { Database } from 'bun:sqlite';
+import { resolve } from 'node:path';
+import { userDatabasePath } from './connection.js';
+import { rollbackFtsSchema } from './schema.js';
+
+function argument(name: string): string | undefined {
+  const index = process.argv.indexOf(`--${name}`);
+  return index >= 0 ? process.argv[index + 1] : undefined;
+}
+
+const dataRoot = resolve(argument('data-root') ?? process.env.DATA_ROOT ?? './data');
+const userId = argument('user-id') ?? process.env.USER_ID ?? 'default-user';
+const target = Number(argument('target') ?? 11);
+if (target !== 11 && target !== 12) throw new Error('Schema rollback target must be 11 or 12');
+const databasePath = userDatabasePath(dataRoot, userId);
+const database = new Database(databasePath, { strict: true });
+
+try {
+  const result = rollbackFtsSchema(database, target);
+  process.stdout.write(
+    `${JSON.stringify({
+      ok: true,
+      database: databasePath,
+      toVersion: target,
+      drained: result.drained,
+    })}\n`,
+  );
+} catch (error) {
+  process.stderr.write(
+    `Session schema rollback failed: ${error instanceof Error ? error.message : String(error)}\n`,
+  );
+  process.exitCode = 1;
+} finally {
+  database.close();
+}

@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { searchIndexText } from '../search-index-text.js';
 import type { SessionRepository as Store } from '../storage/repository.js';
 import { AccountObjects } from './account-objects.js';
 import type { AppendPartInput, CheckpointInput, Session, SessionContents } from '../storage/types.js';
@@ -417,7 +418,12 @@ export class StorageRepositoryAdapter implements SessionRepository {
         Buffer.byteLength(p.inlinePayload) > 65536
       ) {
         const stored = await this.files.stage(Buffer.from(p.inlinePayload));
-        normalized = { ...p, inlinePayload: undefined, objectHash: stored.hash };
+        normalized = {
+          ...p,
+          inlinePayload: undefined,
+          objectHash: stored.hash,
+          searchText: searchIndexText(p.inlinePayload),
+        };
       }
       if (normalized.objectHash !== undefined) {
         const hash = text(normalized.objectHash, 'objectHash');
@@ -467,25 +473,37 @@ export class StorageRepositoryAdapter implements SessionRepository {
   }
   async deleteSession(id: string, body: Body) {
     const input = writerInput(body);
-    return this.files.exclusive(async () => {
+    const result = await this.files.exclusive(async () => {
       const result = this.repo.deleteSession(id, input);
       this.changed();
-      await this.files.drain().catch(() => console.warn('session-service: deferred object cleanup'));
       return result;
     });
+    await this.files.drain(16).catch(() => console.warn('session-service: deferred object cleanup'));
+    return result;
   }
   async checkpoint(body: Mutation, ack: 'detail' | 'revision' = 'detail') {
     const input = checkpointInput(body);
     const requestHash = input.idempotencyKey === undefined ? '' : checkpointHash(input);
-    return this.files.exclusive(async () => {
+    const startedAt = performance.now();
+    let enteredAt = 0;
+    let preflightAt = 0;
+    let stagedAt = 0;
+    let committedAt = 0;
+    const value = await this.files.exclusive(async () => {
+      enteredAt = performance.now();
       const replay = ack === 'revision'
         ? this.repo.checkpointPreflight(body.sessionId, input, requestHash, true)
         : this.repo.checkpointPreflight(body.sessionId, input, requestHash);
       if (replay !== undefined) return typeof replay === 'number' ? { revision: replay } : detail(replay);
+      preflightAt = performance.now();
       for (const message of input.messages) for (const part of message.parts) {
         if (typeof part.inlinePayload === 'string' && Buffer.byteLength(part.inlinePayload) > 65536) {
+          const preview = searchIndexText(part.inlinePayload);
           const stored = await this.files.stage(Buffer.from(part.inlinePayload));
-          part.inlinePayload = undefined; part.objectHash = stored.hash; part.byteSize = stored.size;
+          part.inlinePayload = undefined;
+          part.objectHash = stored.hash;
+          part.byteSize = stored.size;
+          part.searchText = preview;
         }
         if (part.objectHash) {
           const stored = await this.files.available(part.objectHash);
@@ -493,12 +511,25 @@ export class StorageRepositoryAdapter implements SessionRepository {
           part.byteSize = stored.size;
         }
       }
+      stagedAt = performance.now();
       const value = ack === 'revision'
         ? { revision: this.repo.checkpointSession(body.sessionId, input, requestHash, true) }
         : detail(this.repo.checkpointSession(body.sessionId, input, requestHash));
       this.changed();
+      committedAt = performance.now();
       return value;
     });
+    const total = performance.now() - startedAt;
+    if (total >= 1000) {
+      console.warn(
+        `session-service: slow checkpoint ${total.toFixed(0)}ms ` +
+          `(wait=${(enteredAt ? enteredAt - startedAt : -1).toFixed(0)} ` +
+          `preflight=${(preflightAt && enteredAt ? preflightAt - enteredAt : -1).toFixed(0)} ` +
+          `staged=${(stagedAt && preflightAt ? stagedAt - preflightAt : -1).toFixed(0)} ` +
+          `db=${(committedAt && stagedAt ? committedAt - stagedAt : -1).toFixed(0)})`,
+      );
+    }
+    return value;
   }
   async compact(body: Mutation) {
     if (body.expectedRevision === undefined) throw invalid('compact requires expectedRevision');
@@ -508,7 +539,7 @@ export class StorageRepositoryAdapter implements SessionRepository {
       throw invalid('messageIds must be an array of strings');
     if (body.toolResultsOnly !== undefined && typeof body.toolResultsOnly !== 'boolean')
       throw invalid('toolResultsOnly must be boolean');
-    return this.files.exclusive(async () => {
+    const value = await this.files.exclusive(async () => {
       this.repo.requireLease(body.sessionId, text(body.leaseId, 'leaseId'));
       const result = this.repo.compactSession(body.sessionId, {
         expectedContentRevision: body.expectedRevision!,
@@ -516,10 +547,16 @@ export class StorageRepositoryAdapter implements SessionRepository {
         toolResultsOnly: body.toolResultsOnly === true,
       });
       this.changed();
-      // SQLite has committed. Don't report a failed compact if file cleanup must be retried.
-      await this.files.drain().catch(() => console.warn('session-service: deferred object cleanup'));
+      // Retired objects are drained by the maintenance loop in bounded batches.
+      // Unlinking hundreds of files here held the only writer (and every
+      // checkpoint queued behind it) for seconds.
       return { ...result, revision: result.resultingRevision };
     });
+    // Still remove the common "last reference just disappeared" case promptly,
+    // but cap it: a big compaction can retire hundreds of objects, and the
+    // maintenance loop will drain the rest without holding the writer.
+    await this.files.drain(16).catch(() => console.warn('session-service: deferred object cleanup'));
+    return value;
   }
   async listChanges({ cursor, limit = 100 }: { cursor?: string; limit?: number }) {
     const changes = await this.reads.listChanges({ after: Number(cursor ?? 0), limit });

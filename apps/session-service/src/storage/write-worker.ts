@@ -22,6 +22,7 @@ const files = new AccountObjects(database.sessions, new ObjectStore(root, userId
 const repository = new StorageRepositoryAdapter(database.sessions, files)
 let closing = false
 let walMaintenance: ReturnType<typeof setInterval> | undefined
+let ftsMaintenance: ReturnType<typeof setInterval> | undefined
 const walSoftLimitPages = Math.max(1, Math.floor(32 * 1024 * 1024 / database.pageSize))
 
 // WAL auto-checkpoint can repeatedly observe a concurrent reader and defer
@@ -52,10 +53,31 @@ walMaintenance = setInterval(() => {
 }, 500)
 walMaintenance.unref()
 
+// Trigram FTS updates are applied here, between client requests, instead of
+// inside the checkpoint transaction. The batch is bounded by jobs and text so
+// an arriving checkpoint waits at most one small batch rather than the whole
+// tool result that caused it.
+ftsMaintenance = setInterval(() => {
+  if (closing) return
+  const started = performance.now()
+  try {
+    const result = database.drainSearchIndex({ maxJobs: 16, maxBytes: 8 * 1024 })
+    const elapsed = performance.now() - started
+    if (result.applied > 0 && elapsed >= 200)
+      console.error(`[fts] applied ${result.applied} (${result.bytes}B) ${elapsed.toFixed(0)}ms`)
+  } catch (error) {
+    console.error(
+      `session-service: FTS maintenance failed: ${error instanceof Error ? error.message : String(error)}`,
+    )
+  }
+}, 150)
+ftsMaintenance.unref()
+
 function shutdown(): void {
   if (closing) return
   closing = true
   if (walMaintenance) clearInterval(walMaintenance)
+  if (ftsMaintenance) clearInterval(ftsMaintenance)
   try {
     database.close()
   } finally {
@@ -123,7 +145,12 @@ async function handle(request: Request): Promise<unknown> {
     case 'maintain':
       await files.maintain()
       return { maintained: true }
+    case 'reconcileStaleTurns':
+      return { reconciled: database.reconcileStaleTurns() }
     case 'close':
+      closing = true
+      if (walMaintenance) clearInterval(walMaintenance)
+      if (ftsMaintenance) clearInterval(ftsMaintenance)
       await files.exclusive(async () => database.close())
       return { closed: true }
     default:
@@ -173,6 +200,7 @@ lines.on('line', (line) => {
         if (request.method === 'close') {
           closing = true
           if (walMaintenance) clearInterval(walMaintenance)
+          if (ftsMaintenance) clearInterval(ftsMaintenance)
           setTimeout(() => process.exit(0), 0)
         }
       } catch (error) {

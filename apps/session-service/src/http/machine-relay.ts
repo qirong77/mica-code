@@ -78,6 +78,7 @@ export class MachineRelayHub {
   private readonly requests = new Map<string, RelayRequest>();
   private readonly pending = new Map<string, Set<string>>();
   private readonly cleanupTimer: ReturnType<typeof setInterval>;
+  private closed = false;
 
   constructor() {
     this.cleanupTimer = setInterval(() => this.sweep(), 60_000);
@@ -119,6 +120,11 @@ export class MachineRelayHub {
   }
 
   submit(machineIdValue: string, input: SubmitRelayRequest): { id: string } {
+    if (this.closed) {
+      const error = new Error('Session Service is stopping');
+      Object.assign(error, { status: 503, code: 'service_stopping' });
+      throw error;
+    }
     const machineId = validMachineId(machineIdValue);
     if (!this.online(machineId)) {
       const error = new Error('Machine runtime is offline');
@@ -165,7 +171,7 @@ export class MachineRelayHub {
       throw error;
     }
     const deadline = Date.now() + waitMs(waitValue);
-    while (!signal?.aborted) {
+    while (!signal?.aborted && !this.closed) {
       const pending = this.pending.get(machineId);
       const requestId = pending?.values().next().value as string | undefined;
       const request = requestId ? this.requests.get(requestId) : undefined;
@@ -197,7 +203,7 @@ export class MachineRelayHub {
     const request = this.requests.get(id);
     if (!request || request.machineId !== machineId) return null;
     const deadline = Date.now() + waitMs(waitValue);
-    while (!signal?.aborted) {
+    while (!signal?.aborted && !this.closed) {
       if (request.status === 'completed') {
         const response = request.response ?? {
           status: 502,
@@ -281,7 +287,7 @@ export class MachineRelayHub {
     const request = this.requests.get(id);
     if (!request || request.machineId !== machineId) return null;
     const deadline = Date.now() + waitMs(waitValue);
-    while (!signal?.aborted) {
+    while (!signal?.aborted && !this.closed) {
       const events = request.events.filter((event) => event.sequence > after);
       if (events.length > 0 || request.done || request.error) {
         return {
@@ -365,6 +371,8 @@ export class MachineRelayHub {
   }
 
   close(): void {
+    if (this.closed) return;
+    this.closed = true;
     clearInterval(this.cleanupTimer);
     for (const request of this.requests.values()) {
       request.status = 'cancelled';
@@ -372,6 +380,9 @@ export class MachineRelayHub {
       request.error = 'Session Service stopped';
       this.notifyResponse(request);
       this.notifyEvents(request);
+    }
+    for (const agent of this.agents.values()) {
+      for (const wake of [...agent.waiters]) wake();
     }
     this.agents.clear();
     this.pending.clear();

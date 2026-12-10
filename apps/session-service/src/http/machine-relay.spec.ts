@@ -134,3 +134,16 @@ it('isolates requests by machine and rejects a competing live agent token', asyn
     relay.close();
   }
 });
+
+it('wakes an idle command long-poll immediately when the service closes', async () => {
+  const relay = new MachineRelayHub();
+  const waiting = relay.nextCommand(MACHINE, 'agent-a', '10000');
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  relay.close();
+  expect(
+    await Promise.race([
+      waiting,
+      new Promise((resolve) => setTimeout(() => resolve('timeout'), 500)),
+    ]),
+  ).toBeNull();
+});

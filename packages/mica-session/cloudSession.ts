@@ -26,7 +26,14 @@ const CHECKPOINT_RETRY_DELAYS_MS = [200, 600, 1500] as const;
  */
 const IDEMPOTENT_WRITE_RETRY_DELAYS_MS = [250, 750, 2000] as const;
 const CHECKPOINT_TIMEOUT_MS = 45_000;
-const CHECKPOINT_RECOVERY_TIMEOUT_MS = 20_000;
+/**
+ * A checkpoint that loses its response is replayed exactly once with the same
+ * idempotency key. When the first attempt committed, the service answers the
+ * replay from its receipt table, so this is a confirmation rather than a second
+ * write; when it did not, the replay performs the write the client never saw
+ * acknowledged.
+ */
+const CHECKPOINT_REPLAY_DELAY_MS = 500;
 const cloudLog = logger('session-cloud');
 type Json = Record<string, unknown>;
 
@@ -112,10 +119,14 @@ export class CloudSessionClient {
           'content-type',
           body instanceof Uint8Array ? 'application/octet-stream' : 'application/json',
         );
-      const signal = AbortSignal.timeout(options.timeoutMs ?? 30_000);
-      lastSignal = signal;
+      // Registration is its own retried metadata call. Starting the operation
+      // clock before it charges a slow registration to the request budget and
+      // turns a healthy write into a timeout.
+      let signal: AbortSignal | undefined;
       try {
         await ensureSessionServiceRegistered(this.config, this.transport);
+        signal = AbortSignal.timeout(options.timeoutMs ?? 30_000);
+        lastSignal = signal;
         response = await fetchSessionService(this.transport, new URL(path, this.base), {
           method,
           headers,
@@ -158,13 +169,13 @@ export class CloudSessionClient {
             ? `: ${error.message}`
             : '';
         throw new CloudSessionError(
-          signal.aborted
+          signal?.aborted
             ? `Cloud session service ${operation} timed out before response headers ` +
               `(attempt ${attempt + 1}/${retries.length + 1})`
             : `Cloud session service ${operation} failed${detail} ` +
               `(attempt ${attempt + 1}/${retries.length + 1})`,
           0,
-          signal.aborted ? 'timeout' : 'network_error',
+          signal?.aborted ? 'timeout' : 'network_error',
         );
       }
       // Reads are safe to replay. A transient gateway failure should not surface as
@@ -378,34 +389,18 @@ export class CloudSessionClient {
   }
   async checkpoint(id: string, body: Json): Promise<number> {
     const path = `${this.session(id)}/checkpoint?ack=revision`;
-    try {
-      const { revision } = await this.request<{ revision: number }>(
-        path,
-        body,
-        false,
-        'POST',
-        { timeoutMs: CHECKPOINT_TIMEOUT_MS },
-      );
-      return checkedRevision(revision);
-    } catch (error) {
-      if (!isNetworkFailure(error)) throw error;
-      // The service may have committed just after the socket disappeared.
-      // Replaying the exact request is safe because the stable idempotency key
-      // makes it a receipt lookup rather than a second checkpoint.
-      cloudLog.warn('checkpoint-ack-ambiguous', {
-        sessionId: id,
-        operation: `POST /v1/sessions/${id}/checkpoint`,
-        error: error instanceof Error ? error.message : String(error),
-      });
-      const { revision } = await this.request<{ revision: number }>(
-        path,
-        body,
-        false,
-        'POST',
-        { timeoutMs: CHECKPOINT_RECOVERY_TIMEOUT_MS },
-      );
-      return checkedRevision(revision);
-    }
+    const { revision } = await this.request<{ revision: number }>(
+      path,
+      body,
+      false,
+      'POST',
+      {
+        retryWrites: true,
+        retryDelaysMs: [CHECKPOINT_REPLAY_DELAY_MS],
+        timeoutMs: CHECKPOINT_TIMEOUT_MS,
+      },
+    );
+    return checkedRevision(revision);
   }
   async compactToolResults(
     id: string,

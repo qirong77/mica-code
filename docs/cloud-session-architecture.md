@@ -162,7 +162,7 @@ SQLite 删除后的空闲页可复用，不承诺数据库文件即时缩小或�
 - `GET /v1/settings/:key`
 - `PUT /v1/settings/:key`
 
-正文与压缩写入要求有效 `leaseId` 和 `expectedRevision`。`usage` 以收据唯一键去重，对象以内容去重；普通 append 不保证盲重试成功，响应丢失时重读 revision 和实体 ID。不缓存已删除的正文来应答重试。
+正文与压缩写入要求有效 `leaseId` 和 `expectedRevision`。`usage` 以收据唯一键去重，对象以内容去重；普通 append 不保证盲重试成功，响应丢失时重读 revision 和实体 ID。不缓存已删除的正文来应答重试。checkpoint 以 `idempotencyKey` 留收据：同一请求重放时返回已提交的 revision，不会二次写入。
 
 机器中继由运行中的每台 Mica 主动向 Session Service 长轮询。远程窗口从当前电脑加载 UI；
 `/api/*`、`/plugins/*` 与 SSE 事件经 `/remote-runtime/:machineId/*` 转成中继请求，由目标电脑的

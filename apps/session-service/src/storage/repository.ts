@@ -107,12 +107,20 @@ const SESSION_LIST_CACHE_ENTRIES = 8;
  */
 function activeDisplayUsage(
   value: unknown,
-  lastUsage: { occurredAt: string } | null,
+  lastUsage: { usageId?: string; occurredAt: string } | null,
 ): { totalTokens: number } | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const display = value as Row;
   const totalTokens = display.totalTokens;
   if (typeof totalTokens !== 'number' || !Number.isFinite(totalTokens) || totalTokens < 0) return null;
+  // 客户端按回执 id 判断（`packages/mica-context/contextUsage.js` 的
+  // `activeDisplayUsage`）：压缩基线只在「它记的那次请求仍是最后一条回执」时
+  // 成立。仅比时刻会被同一时刻附近的子代理 / 辅助请求骗过去，读数和会话详情
+  // 就会各说各的。
+  if (display.usageId !== undefined) {
+    const displayUsageId = typeof display.usageId === 'string' ? display.usageId : null;
+    return displayUsageId === (lastUsage?.usageId ?? null) ? { totalTokens } : null;
+  }
   const compactedAt = Date.parse(typeof display.compactedAt === 'string' ? display.compactedAt : '');
   if (!Number.isFinite(compactedAt)) return null;
   const reportedAt = Date.parse(lastUsage?.occurredAt ?? '');
@@ -431,6 +439,7 @@ export interface SessionRepository {
   listObjectDeleteCandidates(limit?: number): ObjectCandidate[];
   objectState(hash: string): 'live' | 'retired' | 'unlinked';
   forgetRetired(hash: string): void;
+  forgetRetiredMany(hashes: readonly string[]): number;
   liveHashes(): Set<string>;
   ownsMessage(sessionId: string, messageId: string): boolean;
   ownsTurn(sessionId: string, turnId: string): boolean;
@@ -622,8 +631,9 @@ export class SqliteRepository implements SessionRepository {
   ): Record<string, unknown> {
     const session = this.requireSession(sessionId);
     const metadata = parseJson(session.metadata_json);
-    const latest = get<{
+    type UsageRow = {
       id: string;
+      idempotency_key: string;
       created_at: number;
       provider: string | null;
       provider_id: string | null;
@@ -632,12 +642,26 @@ export class SqliteRepository implements SessionRepository {
       cached_input_tokens: number | null;
       output_tokens: number | null;
       total_tokens: number | null;
-    }>(
+    };
+    const usageByKey = (key: string) =>
+      get<UsageRow>(
+        this.db,
+        `SELECT id, idempotency_key, created_at, provider, provider_id, model, input_tokens,
+          cached_input_tokens, output_tokens, total_tokens
+         FROM usage_events WHERE user_id = ? AND session_id = ? AND idempotency_key = ?
+         LIMIT 1`,
+        [this.userId, sessionId, key],
+      );
+    // 快照里的 `lastUsageKey` 才是这条会话的主回执（客户端解码也是按它取）。
+    // 直接取 `sequence` 最大的一条会把随后记账的子代理 / 辅助请求当成主用量，
+    // 客户端的占用读数与会话详情因此对不上。只有 key 缺失或已找不到时才回退。
+    const lastUsageKey = typeof metadata.lastUsageKey === 'string' ? metadata.lastUsageKey : '';
+    const latest = (lastUsageKey ? usageByKey(lastUsageKey) : null) ?? get<UsageRow>(
       this.db,
-      `SELECT id, created_at, provider, provider_id, model, input_tokens,
+      `SELECT id, idempotency_key, created_at, provider, provider_id, model, input_tokens,
         cached_input_tokens, output_tokens, total_tokens
        FROM usage_events WHERE user_id = ? AND session_id = ?
-       ORDER BY sequence DESC LIMIT 1`,
+       ORDER BY (turn_id IS NOT NULL) DESC, sequence DESC LIMIT 1`,
       [this.userId, sessionId],
     );
     const messages =
@@ -668,7 +692,10 @@ export class SqliteRepository implements SessionRepository {
       : null;
     const lastUsage = latest
       ? {
-          usageId: latest.id,
+          // 客户端认的是快照里的 usageId（写入时就是 idempotency_key），不是这一行的
+          // 数据库主键；返回行 id 会让 `mergeSavedContext` / `activeDisplayUsage` 把
+          // 同一条回执当成两条。
+          usageId: latest.idempotency_key,
           occurredAt: new Date(latest.created_at).toISOString(),
           provider: latest.provider,
           providerId: latest.provider_id,
@@ -750,7 +777,9 @@ export class SqliteRepository implements SessionRepository {
       this.db,
       `SELECT parts_fts.session_id AS sessionId, s.title AS title, s.updated_at AS updatedAt,
               snippet(parts_fts, 0, '', '', '…', 16) AS text
-       FROM parts_fts JOIN sessions s ON s.id = parts_fts.session_id
+       FROM parts_fts
+       JOIN parts p ON p.id = parts_fts.part_id
+       JOIN sessions s ON s.id = parts_fts.session_id
        WHERE parts_fts MATCH ? AND s.user_id = ? AND s.status <> 'deleted'
        ORDER BY rank LIMIT ?`,
       [phrase, this.userId, max],
@@ -961,9 +990,9 @@ export class SqliteRepository implements SessionRepository {
     if (size === undefined || !Number.isSafeInteger(size) || size < 0) throw new TypeError('Invalid part byteSize');
     const compressible = input.compressible !== false && (['tool_call', 'tool_result', 'toolCall', 'toolResult', 'reasoning', 'thinking', 'image', 'attachment'].includes(input.partType) || (input.compressible === true && input.partType !== 'text'));
     run(this.db, `INSERT INTO parts
-      (id, message_id, ordinal, part_type, inline_payload, object_hash, mime_type, byte_size, sha256, compressible, metadata_json)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [partId, messageId, ordinal, input.partType, inlinePayload, objectHash,
-      input.mimeType ?? null, size, input.sha256 ?? null, compressible ? 1 : 0, json(input.metadata)]);
+      (id, message_id, ordinal, part_type, inline_payload, object_hash, search_text, mime_type, byte_size, sha256, compressible, metadata_json)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [partId, messageId, ordinal, input.partType, inlinePayload, objectHash,
+      input.searchText ?? null, input.mimeType ?? null, size, input.sha256 ?? null, compressible ? 1 : 0, json(input.metadata)]);
     if (objectHash !== null) run(this.db, `INSERT INTO object_refs
       (id,user_id,session_id,part_id,object_hash,object_key,byte_size,mime_type,created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, [id(), this.userId, sessionId, partId, objectHash,
@@ -1230,8 +1259,8 @@ export class SqliteRepository implements SessionRepository {
       run(
         this.db,
         `INSERT INTO parts
-        (id, message_id, ordinal, part_type, inline_payload, object_hash, mime_type, byte_size, sha256, compressible, metadata_json)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        (id, message_id, ordinal, part_type, inline_payload, object_hash, search_text, mime_type, byte_size, sha256, compressible, metadata_json)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           partId,
           messageId,
@@ -1239,6 +1268,7 @@ export class SqliteRepository implements SessionRepository {
           input.partType,
           inlinePayload,
           objectHash,
+          input.searchText ?? null,
           input.mimeType ?? null,
           size,
           input.sha256 ?? null,
@@ -1480,8 +1510,8 @@ export class SqliteRepository implements SessionRepository {
         run(
           this.db,
           `INSERT INTO parts
-            (id, message_id, ordinal, part_type, inline_payload, object_hash, mime_type, byte_size, sha256, compressible, metadata_json)
-           SELECT lower(hex(randomblob(16))), m.id, 0, 'text', ?, NULL, NULL, ?, NULL, 1, '{}'
+            (id, message_id, ordinal, part_type, inline_payload, object_hash, search_text, mime_type, byte_size, sha256, compressible, metadata_json)
+           SELECT lower(hex(randomblob(16))), m.id, 0, 'text', ?, NULL, NULL, NULL, ?, NULL, 1, '{}'
              FROM messages m
             WHERE m.session_id = ? AND m.role = 'toolResult'
               AND NOT EXISTS (SELECT 1 FROM parts p WHERE p.message_id = m.id)`,
@@ -1679,10 +1709,24 @@ export class SqliteRepository implements SessionRepository {
   }
 
   forgetRetired(hash: string): void {
-    run(this.db, 'DELETE FROM object_refs WHERE object_hash=? AND user_id=? AND deleted_at IS NOT NULL', [
-      hash,
-      this.userId,
-    ]);
+    this.forgetRetiredMany([hash]);
+  }
+
+  forgetRetiredMany(hashes: readonly string[]): number {
+    const unique = [...new Set(hashes)].filter(Boolean);
+    let deleted = 0;
+    for (let offset = 0; offset < unique.length; offset += 400) {
+      const chunk = unique.slice(offset, offset + 400);
+      const result = this.db
+        .query(
+          `DELETE FROM object_refs
+            WHERE user_id = ? AND deleted_at IS NOT NULL
+              AND object_hash IN (${chunk.map(() => '?').join(',')})`,
+        )
+        .run(this.userId, ...chunk);
+      deleted += result.changes;
+    }
+    return deleted;
   }
 
   liveHashes(): Set<string> {

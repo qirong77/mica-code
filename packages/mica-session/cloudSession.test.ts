@@ -6,8 +6,9 @@ import { PI_MESSAGE_FORMAT } from '@packages/mica-common/messageFormat.js';
 import { CloudSessionClient, CloudSessionStore, CloudTurnLease } from './cloudSession.js';
 import { obfuscateMicaWire, MICA_WIRE_HEADER, MICA_WIRE_VERSION } from '@packages/mica-common/wireObfuscation.js';
 
-function wireResponse(value: unknown): Response {
+function wireResponse(value: unknown, status = 200): Response {
   return new Response(obfuscateMicaWire(new TextEncoder().encode(JSON.stringify(value))), {
+    status,
     headers: { [MICA_WIRE_HEADER]: MICA_WIRE_VERSION },
   });
 }
@@ -138,6 +139,29 @@ describe('CloudSessionClient', () => {
     expect(transport).toHaveBeenCalledTimes(2);
     const bodies = transport.mock.calls.map(([, init]) => wireRequestBody(init as RequestInit));
     expect(bodies[1]).toMatchObject({ idempotencyKey: 'stable', expectedRevision: 1 });
+  });
+
+  it('replays a checkpoint after a transient gateway failure', async () => {
+    let attempts = 0;
+    const transport = vi.fn(async (url: URL) => {
+      if (url.pathname.endsWith('/checkpoint') && ++attempts === 1)
+        return wireResponse({ ok: false, error: { message: 'bad gateway' } }, 502);
+      return wireResponse({ ok: true, data: { revision: 2 } });
+    });
+    const client = new CloudSessionClient('http://127.0.0.1:9877', '', transport as unknown as typeof fetch);
+    await expect(client.checkpoint('s', { idempotencyKey: 'stable', expectedRevision: 1 })).resolves.toBe(2);
+    expect(transport).toHaveBeenCalledTimes(2);
+  });
+
+  it('reports the checkpoint replay count when both attempts fail', async () => {
+    const transport = vi.fn(async () => {
+      throw new Error('socket reset');
+    });
+    const client = new CloudSessionClient('http://127.0.0.1:9877', '', transport as unknown as typeof fetch);
+    await expect(
+      client.checkpoint('s', { idempotencyKey: 'stable', expectedRevision: 1 }),
+    ).rejects.toThrow(/attempt 2\/2/);
+    expect(transport).toHaveBeenCalledTimes(2);
   });
 
   it('sends tool-result compaction as a small revisioned command', async () => {

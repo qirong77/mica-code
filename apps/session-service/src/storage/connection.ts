@@ -6,6 +6,8 @@ import { assertUserId, directory } from './paths.js';
 import { SqlitePluginDataRepository, type PluginDataRepository } from './plugin-data.js';
 import { SqliteSettingsRepository } from './settings.js';
 import { SqliteMachineRepository } from './machines.js';
+import { drainPartsFtsQueue, type FtsDrainLimits, type FtsDrainResult } from './parts-fts.js';
+import { reconcileStaleTurns } from './session-repair.js';
 import type { MachineRepository, SettingsRepository } from '../application/ports.js';
 
 export interface SessionDatabase {
@@ -16,6 +18,9 @@ export interface SessionDatabase {
   readonly pluginData: PluginDataRepository;
   readonly settings: SettingsRepository;
   readonly machines: MachineRepository;
+  /** Apply queued trigram-FTS updates in a bounded batch. */
+  drainSearchIndex(limits?: FtsDrainLimits): FtsDrainResult;
+  reconcileStaleTurns(): number;
   checkpointWal(mode?: 'PASSIVE' | 'TRUNCATE'): { busy: number; log: number; checkpointed: number };
   close(): void;
 }
@@ -37,9 +42,13 @@ export async function openUserDatabase(dataRoot: string, userId: string): Promis
       // WAL + NORMAL is durable across process crashes without paying a full
       // filesystem flush on every checkpoint commit. FULL made multi-second
       // virtual-disk stalls visible to every client holding the writer lock.
+      // The database is several gigabytes while SQLite defaults to a 2MB page
+      // cache. Keeping the hot B-tree/FTS pages costs far less than the random
+      // reads they replace, and this process is the only writer.
       'PRAGMA busy_timeout=15000; PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL;' +
         ' PRAGMA synchronous=NORMAL;' +
-        ' PRAGMA wal_autocheckpoint=2000; PRAGMA journal_size_limit=33554432;',
+        ' PRAGMA wal_autocheckpoint=2000; PRAGMA journal_size_limit=33554432;' +
+        ' PRAGMA cache_size=-65536;',
     );
     applyMigrations(sqlite);
     const pageSize = sqlite.query<{ page_size: number }, []>('PRAGMA page_size').get()?.page_size ?? 4096;
@@ -51,6 +60,8 @@ export async function openUserDatabase(dataRoot: string, userId: string): Promis
       pluginData: new SqlitePluginDataRepository(sqlite, userId),
       settings: new SqliteSettingsRepository(sqlite, userId),
       machines: new SqliteMachineRepository(sqlite),
+      drainSearchIndex: (limits) => drainPartsFtsQueue(sqlite, limits),
+      reconcileStaleTurns: () => reconcileStaleTurns(sqlite, userId),
       checkpointWal: (mode = 'PASSIVE') => {
         const row = sqlite.query<{
           busy: number;
