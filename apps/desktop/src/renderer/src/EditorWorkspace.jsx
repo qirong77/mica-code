@@ -1,12 +1,11 @@
-import { forwardRef, useCallback, useEffect, useRef, useState } from 'react'
+import { forwardRef, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { IconGitBranch } from '@tabler/icons-react'
 import { StatusBarAction } from './StatusBarAction'
 import { FilesView } from './FilesView'
 import { BranchPicker } from './BranchPicker'
-import { DirectoryPicker } from './CwdPicker'
+import { CwdPicker } from './CwdPicker'
 import { EditorTerminal } from './EditorTerminal'
 import { normalizeCwd, withRecentCwd } from './cwd-recents'
-import { pickDirectory } from './pick-directory'
 import { setUiState, uiStateKeys } from './ui-state'
 import { useIsMobile, useLatest } from './hooks'
 import { useGitWorkspace } from './useGitWorkspace'
@@ -18,6 +17,7 @@ export const EditorWorkspace = forwardRef(function EditorWorkspace(
     contextKey = null,
     visible = true,
     askText,
+    recentCwds = [],
     // 「提交对提交」：给了 `head` 就只读提交，Git 面板变成 base...head 的对比。
     // 插件点一条 `项目 · 分支` 时由宿主传进来（`App.jsx` 的 `reviewTarget`）。
     compare = null,
@@ -40,14 +40,11 @@ export const EditorWorkspace = forwardRef(function EditorWorkspace(
   const filesRef = useRef(null)
   const terminalRef = useRef(null)
   const branchAnchorRef = useRef(null)
+  const cwdAnchorRef = useRef(null)
   const selectionRequest = useRef(0)
   const [picker, setPicker] = useState(null)
   const [pathError, setPathError] = useState('')
   const [pathBusy, setPathBusy] = useState(false)
-  // 没有原生面板时（纯浏览器）才用的应用内目录浏览
-  const [browseOpen, setBrowseOpen] = useState(false)
-  // 原生面板还开着的时候别再开第二个
-  const [picking, setPicking] = useState(false)
   const [activePath, setActivePath] = useState(null)
   const mobile = useIsMobile()
   const { git, compareBase, compareHead, refresh, setCompareBase, setCompareHead } =
@@ -81,15 +78,24 @@ export const EditorWorkspace = forwardRef(function EditorWorkspace(
   useEffect(() => {
     selectionRequest.current += 1
     setPicker(null)
-    setBrowseOpen(false)
     setPathError('')
     setPathBusy(false)
   }, [contextKey, cwd, visible])
 
+  const recent = useMemo(() => {
+    const paths = new Map()
+    for (const path of [cwd, root]) {
+      if (path) paths.set(path, { path })
+    }
+    for (const entry of recentCwds) {
+      if (!paths.has(entry.path)) paths.set(entry.path, entry)
+    }
+    return [...paths.values()]
+  }, [cwd, root, recentCwds])
+
   const closePicker = useCallback(() => {
     selectionRequest.current += 1
     setPicker(null)
-    setBrowseOpen(false)
     setPathBusy(false)
     setPathError('')
   }, [])
@@ -147,32 +153,12 @@ export const EditorWorkspace = forwardRef(function EditorWorkspace(
     },
     [onActivePathChange, showFilePath]
   )
-  /**
-   * 换项目目录：直接开系统原生的目录面板（macOS 上是贴着窗口的 sheet），
-   * 不再先弹一层自定义列表让人再点一次。
-   *
-   * 只有「这台机器上没有原生面板」（纯浏览器里的 Mica）才退回应用内逐级浏览；
-   * 用户点取消就什么都不做。
-   */
-  const chooseDirectory = useCallback(async () => {
-    if (pathBusy || picking) return
+  // 换项目目录：先给「最近路径」快选（一键切回刚用过的项目），要选具体路径时
+  // 在面板里点「选择文件夹…」才开系统原生面板（见 CwdPicker）。
+  const openPathPicker = () => {
     setPathError('')
-    setPicking(true)
-    let result
-    try {
-      result = await pickDirectory({
-        title: '选择项目目录',
-        defaultPath: current.current.cwd || undefined
-      })
-    } finally {
-      setPicking(false)
-    }
-    if (result.path) {
-      await applyDirectory(result.path)
-      return
-    }
-    if (result.error) setBrowseOpen(true)
-  }, [applyDirectory, current, pathBusy, picking])
+    setPicker('cwd')
+  }
 
   return (
     <div className={`min-h-0 flex-1 flex-col overflow-hidden ${visible ? 'flex' : 'hidden'}`}>
@@ -229,30 +215,19 @@ export const EditorWorkspace = forwardRef(function EditorWorkspace(
             {activePath || cwd || '未打开文件'}
           </span>
         ) : (
-          <>
-            {pathError && (
-              <span
-                role="alert"
-                className="ml-auto max-w-[45%] truncate text-danger-soft"
-                style={{ paddingInline: 6, fontSize: 11 }}
-                title={pathError}
-              >
-                {pathError}
-              </span>
-            )}
-            <StatusBarAction
-              type="button"
-              className={`${pathError ? '' : 'ml-auto '}min-w-0 truncate text-right`}
-              style={{ height: 24, paddingInline: 6, fontSize: 12 }}
-              title={cwd ? `${cwd}\n点击选择其他目录…` : '选择项目目录…'}
-              aria-label="选择项目目录"
-              aria-busy={pathBusy || picking}
-              disabled={pathBusy || picking}
-              onClick={chooseDirectory}
-            >
-              {pathBusy || picking ? '切换中…' : cwd || '选择目录…'}
-            </StatusBarAction>
-          </>
+          <StatusBarAction
+            ref={cwdAnchorRef}
+            type="button"
+            className="ml-auto min-w-0 truncate text-right"
+            style={{ height: 24, paddingInline: 6, fontSize: 12 }}
+            title={cwd ? `${cwd}\n切换目录…` : '选择编辑器目录…'}
+            aria-label="切换编辑器目录"
+            aria-haspopup="dialog"
+            aria-expanded={picker === 'cwd'}
+            onClick={openPathPicker}
+          >
+            {cwd || '选择目录…'}
+          </StatusBarAction>
         )}
       </footer>
       {visible && picker === 'branch' && cwd && (
@@ -267,16 +242,16 @@ export const EditorWorkspace = forwardRef(function EditorWorkspace(
           onClose={closePicker}
         />
       )}
-      {/* 没有原生面板的机器（纯浏览器里的 Mica）才用应用内浏览：在运行时那台机器上
-          逐级点目录，选完仍然走 applyDirectory 校验一次。 */}
-      {visible && !showFilePath && browseOpen && (
-        <DirectoryPicker
-          initialPath={cwd || undefined}
-          onClose={() => setBrowseOpen(false)}
-          onPick={(dir) => {
-            setBrowseOpen(false)
-            void applyDirectory(dir)
-          }}
+      {visible && !showFilePath && picker === 'cwd' && (
+        <CwdPicker
+          cwd={cwd || ''}
+          recent={recent}
+          anchorRef={mobile ? null : cwdAnchorRef}
+          ariaLabel="切换编辑器目录"
+          error={pathError}
+          busy={pathBusy}
+          onApply={applyDirectory}
+          onClose={closePicker}
         />
       )}
     </div>

@@ -1,6 +1,5 @@
 import { test } from 'vitest';
 import assert from 'node:assert/strict';
-import { EventEmitter } from 'node:events';
 import * as fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
@@ -19,8 +18,8 @@ async function file(root: string, relative: string) {
   return target;
 }
 
-function settings(root: string, editorApp?: string) {
-  return { searchDirectories: root, maxDepth: '6', ...(editorApp ? { editorApp } : {}) };
+function settings(root: string) {
+  return { searchDirectories: root, maxDepth: '6' };
 }
 
 function context(initialSettings: any) {
@@ -38,106 +37,58 @@ function context(initialSettings: any) {
   };
 }
 
-/** 记下命令并立刻用一个子进程的样子回报结果；不开真实应用。 */
-function spawnRecorder({ code = 0, stderr = '', error = null }: { code?: number; stderr?: string; error?: Error | null } = {}) {
-  const calls: Array<{ command: string; args: string[] }> = [];
-  const spawn = (command: string, args: string[]) => {
-    calls.push({ command, args });
-    const child: any = new EventEmitter();
-    child.stderr = new EventEmitter();
-    child.kill = () => {};
-    setImmediate(() => {
-      if (stderr) child.stderr.emit('data', stderr);
-      if (error) child.emit('error', error);
-      else child.emit('close', code);
-    });
-    return child;
-  };
-  return { spawn, calls };
-}
-
-const installed = () => true;
-
-test('openEditor hands the path to open -a with the configured app', async (t) => {
+test('search returns matches and no editor hand-off', async (t) => {
   const root = await fixture(t);
-  const target = await file(root, '中文 项目/资料.ts');
-  const { spawn, calls } = spawnRecorder();
-  const launcher = createLauncher(context(settings(root)), { platform: 'darwin', home: root, exists: installed, spawn });
+  await file(root, 'notes.md');
+  const launcher = createLauncher(context(settings(root)));
   t.onTestFinished(() => launcher.dispose());
 
-  assert.deepEqual(await launcher.request('openEditor', { path: target }), {
-    ok: true,
-    app: 'Visual Studio Code',
-  });
-  assert.deepEqual(calls, [{ command: 'open', args: ['-a', 'Visual Studio Code', target] }]);
+  const result = (await launcher.request('search', { query: 'notes' })) as any;
+  assert.deepEqual(
+    result.items.map((item: any) => item.name),
+    ['notes.md'],
+  );
+  assert.equal('editor' in result, false);
+  await assert.rejects(launcher.request('openEditor', { path: root }), /Unknown Global Search action/);
 });
 
-test('openEditor reports what open wrote to stderr instead of assuming success', async (t) => {
+test('search rejects a non-string query', async (t) => {
   const root = await fixture(t);
-  const target = await file(root, 'report.md');
-  const { spawn } = spawnRecorder({ code: 1, stderr: "Unable to find application named 'Visual Studio Code'\n" });
-  const launcher = createLauncher(context(settings(root)), { platform: 'darwin', home: root, exists: installed, spawn });
+  const launcher = createLauncher(context(settings(root)));
   t.onTestFinished(() => launcher.dispose());
 
-  await assert.rejects(launcher.request('openEditor', { path: target }), /Unable to find application named/);
+  await assert.rejects(launcher.request('search', { query: 1 } as any), /search\.query must be a string/);
 });
 
-test('openEditor refuses paths outside the configured roots and never spawns', async (t) => {
+test('remember keeps the newest path first and de-duplicates', async (t) => {
+  const root = await fixture(t);
+  const first = await file(root, 'a.ts');
+  const second = await file(root, 'b.ts');
+  const ctx = context(settings(root));
+  const launcher = createLauncher(ctx);
+  t.onTestFinished(() => launcher.dispose());
+
+  assert.deepEqual(await launcher.request('remember', { path: first }), { ok: true });
+  await launcher.request('remember', { path: second });
+  await launcher.request('remember', { path: first });
+
+  const snapshot = await ctx.readData();
+  assert.deepEqual(snapshot.value.recent, [first, second]);
+});
+
+test('remember refuses paths outside the configured roots', async (t) => {
   const root = await fixture(t);
   const outside = await file(path.join(root, '..'), `outside-${path.basename(root)}.md`);
   t.onTestFinished(() => fs.rm(outside, { force: true }));
-  const { spawn, calls } = spawnRecorder();
-  const launcher = createLauncher(context(settings(root)), { platform: 'darwin', home: root, exists: installed, spawn });
+  const launcher = createLauncher(context(settings(root)));
   t.onTestFinished(() => launcher.dispose());
 
-  await assert.rejects(launcher.request('openEditor', { path: outside }), /只能打开当前搜索目录内存在的文件或文件夹/);
-  await assert.rejects(launcher.request('openEditor', { path: path.join(root, 'missing.md') }), /只能打开当前搜索目录内存在的文件或文件夹/);
-  assert.deepEqual(calls, []);
-});
-
-test('editorApp setting is honoured and a trailing .app is dropped', async (t) => {
-  const root = await fixture(t);
-  const target = await file(root, 'workspace');
-  const { spawn, calls } = spawnRecorder();
-  const launcher = createLauncher(context(settings(root, ' Cursor.app ')), {
-    platform: 'darwin',
-    home: root,
-    exists: installed,
-    spawn,
-  });
-  t.onTestFinished(() => launcher.dispose());
-
-  assert.deepEqual(await launcher.request('openEditor', { path: target }), { ok: true, app: 'Cursor' });
-  assert.deepEqual(calls[0], { command: 'open', args: ['-a', 'Cursor', target] });
-});
-
-test('search reports the editor so the page knows whether to draw its rows', async (t) => {
-  const root = await fixture(t);
-  await file(root, 'notes.md');
-  const launcher = createLauncher(context(settings(root)), { platform: 'darwin', home: root, exists: installed });
-  t.onTestFinished(() => launcher.dispose());
-  const available = (await launcher.request('search', { query: '' })) as { editor: { app: string; available: boolean } };
-  assert.deepEqual(available.editor, { app: 'Visual Studio Code', available: true });
-
-  const missing = createLauncher(context(settings(root)), {
-    platform: 'darwin',
-    home: root,
-    exists: () => false,
-    spawn: spawnRecorder().spawn,
-  });
-  t.onTestFinished(() => missing.dispose());
-  const unavailable = (await missing.request('search', { query: '' })) as { editor: { available: boolean } };
-  assert.equal(unavailable.editor.available, false);
-  await assert.rejects(missing.request('openEditor', { path: root }), /没有找到 Visual Studio Code/);
-});
-
-test('platforms without LaunchServices fall back to the code command', async (t) => {
-  const root = await fixture(t);
-  const target = await file(root, 'app.ts');
-  const { spawn, calls } = spawnRecorder();
-  const launcher = createLauncher(context(settings(root)), { platform: 'linux', home: root, spawn });
-  t.onTestFinished(() => launcher.dispose());
-
-  assert.deepEqual(await launcher.request('openEditor', { path: target }), { ok: true, app: 'Visual Studio Code' });
-  assert.deepEqual(calls, [{ command: 'code', args: [target] }]);
+  await assert.rejects(
+    launcher.request('remember', { path: outside }),
+    /只能记住当前搜索目录内存在的文件或文件夹/,
+  );
+  await assert.rejects(
+    launcher.request('remember', { path: path.join(root, 'missing.md') }),
+    /只能记住当前搜索目录内存在的文件或文件夹/,
+  );
 });
