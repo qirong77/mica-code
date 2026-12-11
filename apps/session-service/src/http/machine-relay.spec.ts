@@ -7,7 +7,7 @@ const MACHINE = '11111111-1111-4111-8111-111111111111';
 it('relays request/response and event frames through the account service', async () => {
   const relay = new MachineRelayHub();
   const machines = [
-    { machineId: MACHINE, machineName: 'Travel Mac' },
+    { machineId: MACHINE, machineName: 'Travel Mac', previousIds: [] },
   ];
   const server = createSessionServer(
     {

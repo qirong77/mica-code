@@ -62,6 +62,9 @@ export const projectSessionSummary = (session: Session) => {
     ...(typeof session.metadata.originMachineId === 'string'
       ? { originMachineId: session.metadata.originMachineId }
       : {}),
+    ...(typeof session.metadata.originMachineName === 'string'
+      ? { originMachineName: session.metadata.originMachineName }
+      : {}),
     revision: session.contentRevision
   };
 };

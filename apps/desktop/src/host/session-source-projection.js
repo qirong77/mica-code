@@ -102,7 +102,8 @@ export function createSessionSourceProjection({
     if (localMachineId) {
       for (const row of rows) {
         const id = view.canonical(row.originMachineId)
-        if (id && view.known(id) && !view.selfIds.has(id)) remoteIds.add(id)
+        if (id && (view.known(id) || row.originMachineName) && !view.selfIds.has(id))
+          remoteIds.add(id)
       }
     }
     if (remoteIds.size) {
@@ -116,8 +117,13 @@ export function createSessionSourceProjection({
     const previous = cache?.rows === rows ? cache.value : rows
     const projected = !localMachineId ? rows : rows.map((row, index) => {
       const machineId = view.canonical(row.originMachineId)
-      if (!machineId || !view.known(machineId) || view.selfIds.has(machineId)) return row
-      const machineName = view.name(machineId)
+      if (
+        !machineId ||
+        (!view.known(machineId) && !row.originMachineName) ||
+        view.selfIds.has(machineId)
+      )
+        return row
+      const machineName = view.name(machineId) ?? row.originMachineName
       const old = previous[index]
       if (
         old.remoteSource?.machineId === machineId &&

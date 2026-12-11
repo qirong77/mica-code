@@ -362,6 +362,7 @@ export async function ensureSessionServiceRegistered(
           body: JSON.stringify({
             machineId,
             machineName,
+            previousIds: identity.previousIds ?? [],
           }),
         });
       } catch {

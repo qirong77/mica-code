@@ -30,7 +30,11 @@ describe('session read worker pool', () => {
       db.sessions.createSession({ id: 'two', title: 'Two' })
       db.settings.putSetting('projects', { pinned: ['two'] })
       db.machines.register(
-        { machineId: '11111111-1111-4111-8111-111111111111', machineName: 'Reader Mac' },
+        {
+          machineId: '11111111-1111-4111-8111-111111111111',
+          machineName: 'Reader Mac',
+          previousIds: [],
+        },
         'reader mac',
       )
       db.pluginData.put('one', 'todo', 'state', { items: ['verify'] }, 0)
@@ -42,7 +46,11 @@ describe('session read worker pool', () => {
         value: { pinned: ['two'] },
       })
       expect(await pool.listMachines()).toEqual([
-        { machineId: '11111111-1111-4111-8111-111111111111', machineName: 'Reader Mac' },
+        {
+          machineId: '11111111-1111-4111-8111-111111111111',
+          machineName: 'Reader Mac',
+          previousIds: [],
+        },
       ])
       expect(await pool.getPluginData('one', 'todo', 'state')).toMatchObject({
         sessionId: 'one',

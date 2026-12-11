@@ -111,8 +111,9 @@ key 形如 `^[a-z][a-z0-9-]{0,63}$`；单份文档序列化后上限 2 MB；每�
 
 ## 机器登记
 
-`POST /v1/machines/register` 接收 `{ "machineId": "...", "machineName": "..." }`，返回登记后的
-`{ "machineId", "machineName" }`。服务端按 NFKC、去首尾空白并小写后的名称建立 SQLite 唯一索引；同一
+`POST /v1/machines/register` 接收 `{ "machineId": "...", "machineName": "...", "previousIds": ["..."] }`，返回登记后的
+`{ "machineId", "machineName", "previousIds" }`。`previousIds` 是该物理机器用过的旧身份；
+会话列表用它把旧 `originMachineId` 解析到当前机器名。服务端按 NFKC、去首尾空白并小写后的名称建立 SQLite 唯一索引；同一
 `machineId` 重复登记是幂等的，重命名冲突返回 `409 machine_name_conflict`，且不会改掉旧名称。
 该接口沿用服务现有的 Bearer 准入控制（若服务配置了 token），不会新增认证方式或移除现有控制。
 

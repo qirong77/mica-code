@@ -162,6 +162,8 @@ export type SessionSummary = {
   parentSessionId?: string;
   /** 这条会话的创建机器，见 {@link PersistedSession.originMachineId}。 */
   originMachineId?: string;
+  /** Server-resolved display name for the creating machine. */
+  originMachineName?: string;
   providerId: string;
   model: string;
   uncompleted: boolean;

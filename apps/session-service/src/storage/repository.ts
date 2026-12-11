@@ -157,6 +157,7 @@ interface SessionListRow extends Row {
   updated_at: number;
   content_revision: number;
   origin_machine_id: string | null;
+  origin_machine_name: string | null;
 }
 
 interface SessionRow extends Row {
@@ -284,7 +285,12 @@ function mapSessionListRow(row: SessionListRow): Session {
     updatedAt: row.updated_at,
     contentRevision: row.content_revision,
     // 列表投影只带这一个元数据字段，别在这里指望拿到完整 metadata。
-    metadata: row.origin_machine_id === null ? {} : { originMachineId: row.origin_machine_id },
+    metadata: row.origin_machine_id === null
+      ? {}
+      : {
+          originMachineId: row.origin_machine_id,
+          ...(row.origin_machine_name ? { originMachineName: row.origin_machine_name } : {}),
+        },
   };
 }
 
@@ -569,10 +575,22 @@ export class SqliteRepository implements SessionRepository {
     // `SELECT *` + JSON.parse 让一次 limit=5000 的列表要 0.6 秒，而侧栏每秒都在问。
     const rows = all<SessionListRow>(
       this.db,
-      `SELECT id, user_id, title, cwd, parent_session_id, status, created_at, updated_at,
-              content_revision, json_extract(metadata_json, '$.originMachineId') AS origin_machine_id
-       FROM sessions WHERE user_id = ? AND status <> 'deleted'
-       ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?`,
+      `SELECT s.id, s.user_id, s.title, s.cwd, s.parent_session_id, s.status,
+              s.created_at, s.updated_at, s.content_revision,
+              json_extract(s.metadata_json, '$.originMachineId') AS origin_machine_id,
+              (
+                SELECT m.machine_name
+                  FROM machines m
+                 WHERE m.machine_id = json_extract(s.metadata_json, '$.originMachineId')
+                    OR EXISTS (
+                      SELECT 1 FROM json_each(m.previous_ids_json)
+                       WHERE json_each.value = json_extract(s.metadata_json, '$.originMachineId')
+                    )
+                 LIMIT 1
+              ) AS origin_machine_name
+         FROM sessions s
+        WHERE s.user_id = ? AND s.status <> 'deleted'
+        ORDER BY s.updated_at DESC, s.id DESC LIMIT ? OFFSET ?`,
       [this.userId, limit, offset],
     );
     const value = rows.map(mapSessionListRow);

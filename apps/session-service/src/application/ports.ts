@@ -103,6 +103,7 @@ export interface SettingsRepository {
 export type MachineRegistration = {
   machineId: string;
   machineName: string;
+  previousIds: string[];
 };
 
 export interface MachineRepository {

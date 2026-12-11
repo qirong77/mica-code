@@ -25,11 +25,11 @@ async function fixture(run: (start: (token?: string) => Promise<ReturnTypeForReg
       await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
       const address = server.address();
       if (!address || typeof address === 'string') throw new Error('Server did not bind');
-      const register = async (machineId: unknown, machineName: unknown) => {
+      const register = async (machineId: unknown, machineName: unknown, previousIds?: unknown) => {
         const response = await fetch(`http://127.0.0.1:${address.port}/v1/machines/register`, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ machineId, machineName }),
+          body: JSON.stringify({ machineId, machineName, previousIds }),
         });
         return { status: response.status, body: await response.json() };
       };
@@ -49,6 +49,7 @@ type ReturnTypeForRegistration = {
   (
     machineId: unknown,
     machineName: unknown,
+    previousIds?: unknown,
   ): Promise<{ status: number; body: unknown }>;
   list(): Promise<{ status: number; body: unknown }>;
 };
@@ -63,6 +64,7 @@ it('persists unique names across SQLite connections; reconnect and failed rename
         data: {
           machineId: 'studio-id',
           machineName: 'Ｓtudio',
+          previousIds: [],
         },
       },
     });
@@ -75,21 +77,26 @@ it('persists unique names across SQLite connections; reconnect and failed rename
     });
     expect((await register('third-id', 'travel')).status).toBe(409);
     expect((await register('travel-id', 'Laptop')).status).toBe(200);
-    expect((await otherConnection('third-id', 'travel')).status).toBe(200);
-    expect(await register.list()).toMatchObject({
+    expect(
+      await register('studio-id', 'Studio', [
+        '11111111-1111-4111-8111-111111111111',
+        '11111111-1111-4111-8111-111111111111',
+      ]),
+    ).toMatchObject({
       status: 200,
       body: {
-        ok: true,
         data: {
-          machines: expect.arrayContaining([
-            expect.objectContaining({
-              machineId: 'studio-id',
-              machineName: 'Ｓtudio',
-            }),
-          ]),
+          machineId: 'studio-id',
+          previousIds: ['11111111-1111-4111-8111-111111111111'],
         },
       },
     });
+    expect((await otherConnection('third-id', 'travel')).status).toBe(200);
+    const listed = await register.list();
+    expect(
+      (listed.body as { data: { machines: Array<Record<string, unknown>> } }).data.machines
+        .find((machine) => machine.machineId === 'studio-id'),
+    ).toMatchObject({ machineName: 'Studio' });
 
     const results = await Promise.all([register('race-a', 'Shared'), otherConnection('race-b', 'ＳＨＡＲＥＤ')]);
     expect(results.map(({ status }) => status).sort()).toEqual([200, 409]);

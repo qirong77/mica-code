@@ -3,7 +3,7 @@ import { PLUGIN_DATA_SCHEMA } from './plugin-data.js';
 import { LIFECYCLE_MIGRATION, lifecycleMigrationSql } from './lifecycle-migration.js';
 import { drainPartsFtsQueue } from './parts-fts.js';
 
-export const SCHEMA_VERSION = 13;
+export const SCHEMA_VERSION = 14;
 
 const SYNC_FTS_TRIGGERS_SQL = `
   DROP TRIGGER IF EXISTS parts_fts_insert;
@@ -76,6 +76,16 @@ function searchTextMigrationSql(db: Database): string {
     .some((column) => column.name === 'search_text');
   return `${hasSearchText ? '' : 'ALTER TABLE parts ADD COLUMN search_text TEXT;'}
 ${ASYNC_FTS_SEARCH_TEXT_TRIGGERS_SQL}`;
+}
+
+function machineAliasesMigrationSql(db: Database): string {
+  const hasPreviousIds = db
+    .query<{ name: string }, []>('PRAGMA table_info(machines)')
+    .all()
+    .some((column) => column.name === 'previous_ids_json');
+  return hasPreviousIds
+    ? ''
+    : "ALTER TABLE machines ADD COLUMN previous_ids_json TEXT NOT NULL DEFAULT '[]';";
 }
 
 const MIGRATIONS: readonly { version: number; sql: string }[] = [
@@ -451,6 +461,10 @@ const MIGRATIONS: readonly { version: number; sql: string }[] = [
     version: 13,
     sql: '',
   },
+  {
+    version: 14,
+    sql: '',
+  },
 ];
 
 export function applyMigrations(db: Database): void {
@@ -468,8 +482,10 @@ export function applyMigrations(db: Database): void {
           ? lifecycleMigrationSql(db)
           : migration.version === 13
             ? searchTextMigrationSql(db)
+            : migration.version === 14
+              ? machineAliasesMigrationSql(db)
             : migration.sql;
-      db.exec(sql);
+      if (sql.trim()) db.exec(sql);
       db.query('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(migration.version, Date.now());
     }
   }).immediate();
@@ -489,7 +505,11 @@ export function rollbackFtsSchema(
   const latest = db
     .query<{ version: number }, []>('SELECT version FROM schema_migrations ORDER BY version DESC LIMIT 1')
     .get();
-  const current = latest?.version ?? 0;
+  let current = latest?.version ?? 0;
+  if (current === 14) {
+    rollbackMachineAliasesSchema(db, 13);
+    current = 13;
+  }
   if (current === targetVersion) return { drained: 0 };
   if (current !== 13 && current !== 12)
     throw new Error(`Cannot roll back search schema: latest migration is v${current || 'none'}`);
@@ -555,4 +575,20 @@ export function rollbackFtsSchema(
     }
   }).immediate();
   return { drained };
+}
+
+/**
+ * Schema v14 only adds machine aliases. Keeping the nullable column while
+ * restoring the v13 migration marker is safe: v13 code ignores the extra
+ * column, and re-applying v14 detects it instead of issuing ALTER twice.
+ */
+export function rollbackMachineAliasesSchema(db: Database, targetVersion: 13): void {
+  const latest = db
+    .query<{ version: number }, []>('SELECT version FROM schema_migrations ORDER BY version DESC LIMIT 1')
+    .get();
+  if (latest?.version === targetVersion) return;
+  if (latest?.version !== 14) {
+    throw new Error(`Cannot roll back machine aliases from v${latest?.version ?? 'none'} to v13`);
+  }
+  db.query('DELETE FROM schema_migrations WHERE version = 14').run();
 }

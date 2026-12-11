@@ -169,6 +169,34 @@ describe('session SQLite storage', () => {
     db.close();
   });
 
+  it('resolves current and retired machine ids to the registered display name', async () => {
+    const db = await database();
+    const current = '11111111-1111-4111-8111-111111111111';
+    const retired = '22222222-2222-4222-8222-222222222222';
+    db.machines.register(
+      { machineId: current, machineName: '家里的 MAC', previousIds: [retired] },
+      '家里的 mac',
+    );
+    db.sessions.createSession({
+      id: 'current-origin',
+      metadata: { originMachineId: current },
+    });
+    db.sessions.createSession({
+      id: 'retired-origin',
+      metadata: { originMachineId: retired },
+    });
+    const rows = db.sessions.listSessions({ limit: 10 });
+    expect(rows.find((row) => row.id === 'current-origin')?.metadata).toMatchObject({
+      originMachineId: current,
+      originMachineName: '家里的 MAC',
+    });
+    expect(rows.find((row) => row.id === 'retired-origin')?.metadata).toMatchObject({
+      originMachineId: retired,
+      originMachineName: '家里的 MAC',
+    });
+    db.close();
+  });
+
   it('returns more than the old 500-row list hard cap and keeps ownership metadata', async () => {
     const db = await database();
     const marker = 'origin-machine';
@@ -232,6 +260,7 @@ it('reopens the migration without duplicating it and isolates users', async () =
     expect(probe.query('SELECT version FROM schema_migrations').all()).toEqual([
       { version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }, { version: 5 }, { version: 6 }, { version: 7 },
       { version: 8 }, { version: 9 }, { version: 10 }, { version: 11 }, { version: 12 }, { version: 13 },
+      { version: 14 },
     ]);
   } finally {
     probe.close();
@@ -259,7 +288,7 @@ it('removes the retired machine runtime URL without losing registered machines',
       DROP TRIGGER IF EXISTS parts_fts_enqueue_update;
       DROP TABLE IF EXISTS parts_fts_queue;
       ALTER TABLE machines ADD COLUMN runtime_url TEXT;
-      DELETE FROM schema_migrations WHERE version IN (11, 12, 13);
+      DELETE FROM schema_migrations WHERE version IN (11, 12, 13, 14);
       INSERT INTO machines (machine_id, machine_name, name_key, runtime_url)
       VALUES ('11111111-1111-4111-8111-111111111111', 'Travel Mac', 'travel mac', 'http://192.168.1.2:8787');
     `);

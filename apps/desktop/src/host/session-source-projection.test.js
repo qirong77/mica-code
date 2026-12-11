@@ -85,6 +85,25 @@ test('does not guess that an unregistered machine id is foreign', () => {
   expect(projected[0].remoteSource).toBeUndefined()
 })
 
+test('uses the server-resolved origin name when the local machine registry is stale', () => {
+  const stale = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+  const current = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
+  const state = createSessionSourceProjection({})
+  const projected = state.project(
+    [{ id: 'home-session', originMachineId: current, originMachineName: '家里的 MAC' }],
+    {
+      id: stale,
+      previousIds: [],
+      machines: [{ id: stale, name: '家里的 Macbook', previousIds: [] }]
+    }
+  )
+  expect(projected[0].remoteSource).toMatchObject({
+    machineId: current,
+    machineName: '家里的 MAC'
+  })
+  expect(sessionSourceAppearance(projected[0].remoteSource).label).toBe('创建机器：家里的 MAC')
+})
+
 test('separates real UUID collisions across tree, search and restart, keeping established hues', () => {
   const machine = (suffix) => `12345678-1234-4123-8123-${suffix.padStart(12, '0')}`
   const ids = ['4b4', '3b5', '183', '4a8', '17b'].map(machine)

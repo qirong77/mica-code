@@ -29,7 +29,7 @@ import { listSessionAnnotations, setSessionAnnotation } from './session-annotati
 import { createSessionMover } from './session-move'
 import { createSessionListVersions } from './session-list-versions.js'
 import { rejectForeignSession } from './session-origin'
-import { createMachineRegistry, MACHINES_SYNC_KEY } from './machine-registry'
+import { applyServerMachineRows, createMachineRegistry } from './machine-registry'
 import { createSessionSourceProjection } from './session-source-projection.js'
 import { getUiStateKey, patchUiState } from './ui-state.js'
 import { cloudSessionClient, cloudSessionsEnabled, readCloudSnapshot } from './chat-session-read.js'
@@ -46,6 +46,21 @@ function hasLiveTurnLease(id) {
 
 let broadcastStats = () => {}
 const machineRegistry = createMachineRegistry({ directory: resolveMicaHome })
+let machineServerCache = null
+
+async function resolvedMachineView() {
+  const base = machineRegistry.view()
+  if (!cloudSessionsEnabled()) return base
+  if (machineServerCache && Date.now() - machineServerCache.at < 10_000)
+    return applyServerMachineRows(base, machineServerCache.value)
+  try {
+    const value = await cloudSessionClient().machines()
+    machineServerCache = { at: Date.now(), value }
+    return applyServerMachineRows(base, value)
+  } catch {
+    return base
+  }
+}
 const sessionSources = createSessionSourceProjection({
   readHues: () => getUiStateKey('sessionSourceHues'),
   saveHues: (sessionSourceHues) => patchUiState({ sessionSourceHues }),
@@ -65,7 +80,7 @@ export function bindSessionList() {
     ...binding,
     api: {
       ...binding.api,
-      documents: new Map([...projectStore.documents, [MACHINES_SYNC_KEY, machineRegistry.document]])
+      documents: projectStore.documents
     }
   }
 }
@@ -368,6 +383,7 @@ async function cloudSessionRows(client = cloudSessionClient()) {
     cwd: row.cwd ?? null,
     ...(row.parentSessionId ? { parentSessionId: row.parentSessionId } : {}),
     ...(row.originMachineId ? { originMachineId: row.originMachineId } : {}),
+    ...(row.originMachineName ? { originMachineName: row.originMachineName } : {}),
     updatedAtMs: timestampMs(row.updatedAt),
     createdAtMs: timestampMs(row.createdAt),
     turnState: normalizedTurnState(row.turnState),
@@ -619,23 +635,24 @@ export function registerStatsIpc() {
     }
   })
   ipcMain.handle('stats:list-sessions', async (_event, options = {}) => {
+    const machineView = await resolvedMachineView()
     if (cloudSessionsEnabled()) {
       // 首屏用磁盘缓存立刻出图，云端刷新在后台跑完再通知页面重读：2500+ 会话时
       // 一次全量拉取要 2–5 秒，不该让用户对着空白侧栏等。
       const cached = readSessionListCache()
       if (cached) {
         void refreshCloudSessionList().catch(() => {})
-        return cloudListVersions(sessionSources.project(cached, machineRegistry.view()), options)
+        return cloudListVersions(sessionSources.project(cached, machineView), options)
       }
       const rows = (await refreshCloudSessionList()).rows
-      return cloudListVersions(sessionSources.project(rows, machineRegistry.view()), options)
+      return cloudListVersions(sessionSources.project(rows, machineView), options)
     }
     const sessions = scanMeta()
-    return sessionListVersions(sessionSources.project(sessions, machineRegistry.view()), options)
+    return sessionListVersions(sessionSources.project(sessions, machineView), options)
   })
   ipcMain.handle('stats:running-sessions', async () => liveSessionIds())
   // 侧栏机器筛选与来源染色共用同一份账号机器清单；本机永远排第一。
-  ipcMain.handle('stats:machines', () => machineRegistry.view())
+  ipcMain.handle('stats:machines', () => resolvedMachineView())
   // 会话行上的插件标记（标签色点等）：宿主只提供通用读写面，具体有哪些、叫什么由插件决定。
   ipcMain.handle('stats:list-annotations', () => listSessionAnnotations())
   ipcMain.handle('stats:set-annotation', (_event, payload = {}) => setSessionAnnotation(payload))

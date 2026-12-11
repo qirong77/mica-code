@@ -1,7 +1,7 @@
 import { Database } from 'bun:sqlite';
 import { resolve } from 'node:path';
 import { userDatabasePath } from './connection.js';
-import { rollbackFtsSchema } from './schema.js';
+import { rollbackFtsSchema, rollbackMachineAliasesSchema } from './schema.js';
 
 function argument(name: string): string | undefined {
   const index = process.argv.indexOf(`--${name}`);
@@ -11,12 +11,19 @@ function argument(name: string): string | undefined {
 const dataRoot = resolve(argument('data-root') ?? process.env.DATA_ROOT ?? './data');
 const userId = argument('user-id') ?? process.env.USER_ID ?? 'default-user';
 const target = Number(argument('target') ?? 11);
-if (target !== 11 && target !== 12) throw new Error('Schema rollback target must be 11 or 12');
+if (target !== 11 && target !== 12 && target !== 13)
+  throw new Error('Schema rollback target must be 11, 12 or 13');
 const databasePath = userDatabasePath(dataRoot, userId);
 const database = new Database(databasePath, { strict: true });
 
 try {
-  const result = rollbackFtsSchema(database, target);
+  if (target === 13) {
+    rollbackMachineAliasesSchema(database, 13);
+  }
+  const result =
+    target === 13
+      ? { drained: 0 }
+      : rollbackFtsSchema(database, target);
   process.stdout.write(
     `${JSON.stringify({
       ok: true,

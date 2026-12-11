@@ -15,7 +15,15 @@ export async function registerMachine(
     throw invalid('machineName must be a non-empty name of at most 100 characters without control characters');
   }
 
-  const registered = await repository.register({ machineId, machineName }, nameKey);
+  const previousIds = Array.isArray(body.previousIds)
+    ? [...new Set(
+        body.previousIds
+          .filter((value): value is string => typeof value === 'string')
+          .map((value) => value.trim().toLowerCase())
+          .filter((value) => value !== machineId && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value)),
+      )].slice(0, 32)
+    : [];
+  const registered = await repository.register({ machineId, machineName, previousIds }, nameKey);
   if (!registered) throw new ServiceError(409, 'machine_name_conflict', 'Machine name is already in use');
   return registered;
 }

@@ -92,8 +92,8 @@ rollback() {
 
   local current_schema
   current_schema=$(schema_version 2>/dev/null || echo unknown)
-  if [[ ( "$schema_before" == 11 || "$schema_before" == 12 ) &&
-        ( "$current_schema" == 12 || "$current_schema" == 13 ) &&
+  if [[ ( "$schema_before" == 11 || "$schema_before" == 12 || "$schema_before" == 13 ) &&
+        ( "$current_schema" == 12 || "$current_schema" == 13 || "$current_schema" == 14 ) &&
         "$current_schema" != "$schema_before" ]]; then
     DATA_ROOT="$data_root" USER_ID="$user_id" \
       "$bun" "$release_app/apps/session-service/src/storage/schema-rollback.ts" \
@@ -102,7 +102,7 @@ rollback() {
         write_status rollback failed "schema rollback failed after $reason"
         return 1
       }
-  elif [[ "$schema_before" != "$current_schema" && "$schema_before" != 13 ]]; then
+  elif [[ "$schema_before" != "$current_schema" && "$schema_before" != 14 ]]; then
     write_status rollback failed "unexpected schema $current_schema after $reason"
     return 1
   fi
@@ -159,7 +159,7 @@ fi
 
 previous_target=$(readlink -f "$current")
 schema_before=$(schema_version)
-if [[ "$schema_before" != 11 && "$schema_before" != 12 && "$schema_before" != 13 ]]; then
+if [[ "$schema_before" != 11 && "$schema_before" != 12 && "$schema_before" != 13 && "$schema_before" != 14 ]]; then
   echo "Unsupported production schema v$schema_before" >&2
   exit 65
 fi

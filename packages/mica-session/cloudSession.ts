@@ -253,6 +253,16 @@ export class CloudSessionClient {
     if (cursor !== undefined) query.set('cursor', cursor);
     return this.request(`v1/sessions?${query}`);
   }
+  machines(): Promise<{
+    machines: Array<{
+      machineId: string;
+      machineName: string;
+      previousIds: string[];
+      online?: boolean;
+    }>;
+  }> {
+    return this.request('v1/machines');
+  }
   running(): Promise<{
     sessionIds: string[];
     sessions?: Array<{
@@ -660,6 +670,7 @@ export class CloudSessionStore implements SessionStoreLike {
         cwd?: string;
         parentSessionId?: string;
         originMachineId?: string;
+        originMachineName?: string;
         turnState?: SessionSummary['turnState'];
         updatedAt: number;
         createdAt: number;
@@ -675,6 +686,7 @@ export class CloudSessionStore implements SessionStoreLike {
               cwd: value.cwd ?? '',
               ...(value.parentSessionId ? { parentSessionId: value.parentSessionId } : {}),
               ...(value.originMachineId ? { originMachineId: value.originMachineId } : {}),
+              ...(value.originMachineName ? { originMachineName: value.originMachineName } : {}),
               updatedAt: new Date(value.updatedAt).toISOString(),
               createdAt: new Date(value.createdAt).toISOString(),
               ...(value.turnState ? { turnState: value.turnState } : {}),
