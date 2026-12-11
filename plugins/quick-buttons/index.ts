@@ -5,18 +5,17 @@ import { renderQuickButtonsPrompt } from './prompt.js';
 import { QuickButtonsTool, type QuickButtonsStore } from './QuickButtonsTool.js';
 
 /**
- * `quick-buttons`：输入框上方那一排「点一下就走」的按钮。
+ * `quick-buttons`：输入框上方那一排「点一下就能打开」的链接。
  *
- * 三块能力，各自独立：
+ * 两块能力，各自独立：
  *
- * - **工具** `quick_buttons`：模型建/改这一排（本会话的 `pluginState`）；
- * - **面板**：按钮由视图在运行期给出（清单 `dynamicShortcuts`），点一下回到插件的
- *   `run`；面板本身是维护界面，看一眼、删一个、手动加一个；
- * - **prompt**：只在桌面宿主里说明这套东西该怎么用。
+ * - **工具** `quick_buttons`：模型给整排按钮（本会话的 `pluginState`），全由它决定；
+ * - **视图**：按钮由视图在运行期给出（清单 `dynamicShortcuts`），点一下回到插件的 `run`。
+ *   用户那边没有这个面板——清单写 `menu: false`，输入框左下角「＋」菜单里看不到它，
+ *   也没有维护界面：不是每件事都值得开口让模型做。
  *
- * 工具在所有宿主里都注册：`mica exec` / TUI 里按钮没有落点，但工具结果会把每个按钮的
- * 地址与文本摊平成可读的行——CLI 里这个能力的形态就是那几行链接。因此清单的 `requires`
- * 不写 `desktop`，`ctx.desktop` 只是可选的。
+ * 工具在所有宿主里都注册：`mica exec` / TUI 里按钮没有落点，但工具结果会把每个地址摊平成
+ * 可读的链接——CLI 里这个能力的形态就是那几行。因此清单的 `requires` 不写 `desktop`。
  */
 
 export const QUICK_BUTTONS_PLUGIN_ID = 'quick-buttons';
@@ -39,14 +38,7 @@ export default function setupQuickButtons(ctx: PluginContext): void {
   });
   ctx.onDispose(() => tool.dispose());
 
-  const cwd = () => ctx.session?.describe()?.cwd;
-  const panel = ctx.desktop?.panel?.(
-    createPanelHandler({
-      read: store.read,
-      write: store.write,
-      cwd,
-    }),
-  );
+  const panel = ctx.desktop?.panel?.(createPanelHandler({ read: store.read }));
   if (panel) ctx.onDispose(() => panel.dispose());
 
   const section = ctx.prompt?.section({

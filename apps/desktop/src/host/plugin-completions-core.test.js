@@ -44,7 +44,7 @@ describe('插件补全候选', () => {
     const entry = listPluginCompletions('').find((item) => item.name === 'quick-buttons')
     expect(entry).toMatchObject({
       pluginId: 'quick-buttons',
-      insert: '请使用 quick_buttons 工具，帮我：'
+      insert: '请使用 quick_buttons 工具，把这个页面放到输入框上方：'
     })
   })
 

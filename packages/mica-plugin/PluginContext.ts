@@ -147,10 +147,43 @@ export type PluginHistoricalSession = PluginSessionInfo & {
   updatedAt: string;
   turnState: 'running' | 'completed' | 'aborted' | 'error';
   messages: MicaUiConversationMessage[];
+  /**
+   * 这条会话里跑过的工具调用（参数与结果都已按预算截断），按发生顺序。
+   *
+   * 与 `messages` 分开而不是塞进消息块：消息是 UI 视角的「谁说了什么」，工具调用是
+   * 「它做了什么」——两件事的读者和截断预算都不一样。位置用 `afterUserMessages` 给出，
+   * 读的一方据此把它折回对应的轮次（见 `plugins/session-inspect`）。
+   *
+   * 宿主可以不提供（老宿主、只为列表读元信息的路径），缺失表示这条会话没有可读的工具记录。
+   */
+  toolCalls?: PluginHistoricalToolCall[];
 };
 
 /** The metadata half of a persisted session. Listing children must not load every transcript. */
-export type PluginHistoricalSessionInfo = Omit<PluginHistoricalSession, 'messages'>;
+export type PluginHistoricalSessionInfo = Omit<PluginHistoricalSession, 'messages' | 'toolCalls'>;
+
+/**
+ * 一次工具调用：谁、带什么参数、拿到什么结果。
+ *
+ * 三个字段都是**已经截断过的文本**：参数是 JSON 字符串，结果是工具回给模型的那段正文。
+ * 投影是只读的阅读面，不是给插件拿去做程序化处理的通道——要完整内容只能读产物本身。
+ */
+export type PluginHistoricalToolCall = {
+  /**
+   * 这次调用之前已经发生过几条用户消息（0 表示在第一句用户输入之前）。
+   *
+   * 用它而不是消息下标：UI 投影会合并连续的用户消息、丢掉没有正文的助手消息，
+   * 下标对不上；「第几条用户消息之后」在两边是同一件事。
+   */
+  afterUserMessages: number;
+  name: string;
+  /** 入参（JSON 字符串，已截断）；工具没有入参时缺失。 */
+  input?: string;
+  /** 结果正文（已截断）；调用还没跑完、或结果被压缩删掉时缺失。 */
+  result?: string;
+  isError?: boolean;
+  durationMs?: number;
+};
 
 export type PluginHistoricalSessionOptions = {
   /** Maximum number of persisted sessions to inspect. Hosts clamp this. */

@@ -2,8 +2,8 @@
   "id": "quick-buttons",
   "name": "Quick Buttons",
   "icon": "zap",
-  "version": "1.0.0",
-  "description": "让模型在输入框上方放一排按钮：打开页面、把话说进输入框、开个新会话、打开文件。点一下就到位，不用复制粘贴。按钮只属于当前会话。",
+  "version": "2.0.0",
+  "description": "让模型在输入框上方放一排链接按钮：点一下就打开那个页面，悬停能看到一句话说明。按钮只属于当前会话，全部由模型决定。",
   "author": "Mica Code",
   "main": "index.ts",
   "assets": ["README.md"],
@@ -15,14 +15,15 @@
   "completions": [
     {
       "name": "quick-buttons",
-      "description": "在输入框上方添加快捷按钮",
-      "insert": "请使用 quick_buttons 工具，帮我："
+      "description": "把这个页面放到输入框上方",
+      "insert": "请使用 quick_buttons 工具，把这个页面放到输入框上方："
     }
   ],
   "desktop": {
     "panel": {
       "label": "快捷按钮",
-      "dynamicShortcuts": true
+      "dynamicShortcuts": true,
+      "menu": false
     }
   }
 }

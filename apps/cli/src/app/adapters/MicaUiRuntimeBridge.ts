@@ -6,7 +6,7 @@ import {
   getBackgroundTaskOutputSize,
   listBackgroundTasks,
   readBackgroundTaskOutput,
-  ToolBackgroundStart,
+  ToolBackgroundTasks,
   type BackgroundTaskMeta,
 } from '@packages/mica-tools/index.js';
 import { AgentRuntime, type AgentRuntimeStatus } from '../../agent/AgentRuntime.js';
@@ -33,7 +33,7 @@ export class MicaUiRuntimeBridge {
   private readonly bridgeDisposers: Array<Disposable | (() => void) | undefined> = [];
   private backgroundTaskSyncTimer: ReturnType<typeof setInterval> | null = null;
   private readonly bashTaskSessions = new Map<string, string>();
-  private readonly backgroundShell = new ToolBackgroundStart();
+  private readonly backgroundShell = new ToolBackgroundTasks();
 
   constructor(
     private agent: AgentRuntime,
@@ -217,7 +217,7 @@ export class MicaUiRuntimeBridge {
       return;
     }
     const result = await this.backgroundShell.execute(
-      { command, cwd: process.cwd() },
+      { action: 'start', command, cwd: process.cwd() },
       { context: { agent: session.agent } },
     );
     const taskId = result.match(/id: ([a-f0-9]{12})/)?.[1];

@@ -132,7 +132,7 @@ function probeTask(condition: Extract<NormalizedWaitCondition, { kind: 'task' }>
 }
 
 /**
- * `wait_for(kind=task)` 只认 `background_tasks_start` 启动的 shell 任务。
+ * `wait_for(kind=task)` 只认 `background_tasks(action: "start")` 启动的 shell 任务。
  * 模型很容易把 subagent 的 `agent-task-*` 传进来（「等三个实现子任务完成」
  * 读起来就是在等 task），所以这里点名它、并给出真正能等它的入口——
  * 只说「未知 task_id」模型只会换个写法再猜一次。
@@ -140,11 +140,11 @@ function probeTask(condition: Extract<NormalizedWaitCondition, { kind: 'task' }>
 function unknownTaskMessage(taskId: string): string {
   if (taskId.startsWith('agent-task-')) {
     return [
-      `${taskId} 是 subagent 任务，wait_for 只能等 background_tasks_start 启动的 shell 任务。`,
+      `${taskId} 是 subagent 任务，wait_for 只能等 background_tasks(action: "start") 启动的 shell 任务。`,
       `等子代理改用 agent({ operation: "await", task_ids: ["${taskId}"] })（只看结果用 "read"，需要合并改动时用 "join"）。`,
     ].join('');
   }
-  return `未知 task_id: ${taskId}。它必须是 background_tasks_start 返回的那个 id，不确定时先用 background_tasks_list 查。`;
+  return `未知 task_id: ${taskId}。它必须是 background_tasks(action: "start") 返回的那个 id，不确定时先用 background_tasks(action: "list") 查。`;
 }
 
 function readTaskTail(meta: BackgroundTaskMeta): string {
@@ -190,7 +190,7 @@ function probeProcess(
       error: [
         `pid ${condition.pid} 在第一次探测时就不存在，等不到它退出。`,
         '确认 pid 是否正确（pid 写错时永远等不到）；如果它确实已经结束，直接继续下一步即可。',
-        '等 background_tasks_start 启动的任务请改用 kind="task"。',
+        '等 background_tasks(action: "start") 启动的任务请改用 kind="task"。',
       ].join(''),
       fatal: true,
     };

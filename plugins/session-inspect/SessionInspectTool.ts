@@ -7,6 +7,7 @@ import {
   projectSession,
   renderSessionList,
   renderStatus,
+  renderToolCalls,
   renderTranscript,
   renderTurnIndex,
 } from './views.js';
@@ -20,13 +21,13 @@ import {
  * 所以它不需要先 drive 一遍就能回答「那条会话最后几轮说了什么」。
  *
  * 数据来自 `ctx.historicalSessions`：宿主对持久化会话的只读投影，本地 SQLite 与云端
- * Session Service 同一份形状。插件不接触存储实现，也拿不到工具调用与结果——想看完整
- * 过程（工具参数、输出）要走 subagent 那条链路。
+ * Session Service 同一份形状。插件不接触存储实现；工具调用（参数与结果）来自同一份投影的
+ * `toolCalls`，在宿主侧按预算截断过。要完整过程、实时进度或接管继续干才走 subagent 那条链路。
  *
- * 四档视图按成本排：状态 → 轮次索引 → 命中行 → 正文。不给 id 时列最近落盘的会话，
+ * 五档视图按成本排：状态 → 轮次索引 → 命中行 → 正文 → 工具调用。不给 id 时列最近落盘的会话，
  * 这是「忘了 id」时唯一的入口。
  */
-const VIEWS = ['status', 'turns', 'grep', 'transcript'] as const;
+const VIEWS = ['status', 'turns', 'grep', 'transcript', 'tools'] as const;
 type View = (typeof VIEWS)[number];
 
 /** 读一条会话的两件事：按 id 取、列最近的。 */
@@ -40,10 +41,10 @@ export class SessionInspectTool extends MicaTool {
     super(
       'session_inspect',
       [
-        '按会话 id（可只给唯一前缀）读一条**已落盘**会话的内容：状态、轮次索引、命中行、正文。',
+        '按会话 id（可只给唯一前缀）读一条**已落盘**会话的内容：状态、轮次索引、命中行、正文、工具调用。',
         '只读：不驱动、不接管、不起进程、不改任何东西，本地 SQLite 与会话服务（云端）同一份只读投影。',
-        '按成本从低到高用：`status`（默认，这条会话是什么、停在哪、最后一轮说了什么）→ `turns`（每轮一行，先定位第几轮）→ `grep`（在对话里搜词，只回命中行）→ `transcript`（正文，用 last_turns / max_chars 控制大小）。',
-        '这份投影只有「用户说了什么、助手回了什么」与元信息，**不含工具调用参数与工具输出**；要看完整过程、实时进度或接管继续干，用 `subagent_inspect` / `subagent_drive`（那条路会起进程）。',
+        '按成本从低到高用：`status`（默认，这条会话是什么、停在哪、最后一轮说了什么）→ `turns`（每轮一行，先定位第几轮）→ `grep`（在对话与工具调用里搜词，只回命中行）→ `transcript`（正文，用 last_turns / max_chars 控制大小）→ `tools`（这一轮 / 最近几次工具调用的参数与结果，用 turn / limit / max_chars 控制大小）。',
+        '工具调用是可读投影而不是原始转录：参数与结果都在宿主侧按预算截断（单次调用参数约 1.2k 字、结果约 4k 字），要看完整过程、实时进度或接管继续干，用 `subagent_inspect` / `subagent_drive`（那条路会起进程）。',
         '不给 session_id 时列出最近落盘的会话（一行一条），用来找 id。',
       ].join(''),
       {
@@ -56,17 +57,19 @@ export class SessionInspectTool extends MicaTool {
           view: {
             type: 'string',
             enum: [...VIEWS],
-            description: 'status（默认）状态 / turns 每轮一行 / grep 命中行 / transcript 正文',
+            description:
+              'status（默认）状态 / turns 每轮一行 / grep 命中行 / transcript 正文 / tools 工具调用的参数与结果',
           },
           limit: {
             type: 'integer',
-            description: `turns 列最近几轮（默认 10，最多 20）；不给 session_id 时是最多列几条会话（默认 10，最多 ${MAX_LIST_LIMIT}）`,
+            description: `turns 列最近几轮（默认 10，最多 20）；tools 列最近几次调用（默认 8，最多 40）；不给 session_id 时是最多列几条会话（默认 10，最多 ${MAX_LIST_LIMIT}）`,
           },
           last_turns: { type: 'integer', description: 'transcript：取最近几轮，默认 1，最多 20' },
           include_user: { type: 'boolean', description: 'transcript / grep：是否带上用户消息，默认 true' },
           max_chars: { type: 'integer', description: 'transcript：这次输出的字符预算，默认 8000，最多 60000' },
           pattern: { type: 'string', description: 'grep：正则（区分大小写）。' },
           max_matches: { type: 'integer', description: 'grep：最多列几处命中，默认 8，最多 30' },
+          turn: { type: 'integer', description: 'tools：只看第几轮（1 起，与 view: "turns" 的编号一致）' },
         },
         required: [],
       },
@@ -104,10 +107,13 @@ export class SessionInspectTool extends MicaTool {
         maxChars: input.max_chars,
       });
     }
+    if (view === 'tools') {
+      return renderToolCalls(session, { turn: input.turn, limit: input.limit, maxChars: input.max_chars });
+    }
     if (view === 'grep') {
       const pattern = this.patternOf(input.pattern);
       if (!pattern) {
-        return 'grep 要给 pattern（正则，区分大小写）。想看某几轮的完整内容用 view: "transcript"。';
+        return 'grep 要给 pattern（正则，区分大小写）。想看某几轮的完整内容用 view: "transcript"；看工具调用用 view: "tools"。';
       }
       return grepSession(session, {
         pattern,

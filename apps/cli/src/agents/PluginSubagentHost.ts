@@ -1268,18 +1268,19 @@ function classifyToolActivity(name: string, argsText: string): ToolActivity {
     const command = clampOneLine(compactString(args.command) || 'command', 72);
     return { kind: 'other', description: `Running ${command}…` };
   }
-  if (name === 'background_tasks_start') {
-    const command = clampOneLine(compactString(args.command) || 'command', 72);
-    return { kind: 'other', description: `Starting ${command} in the background…` };
+  if (name === 'background_tasks') {
+    if (args.action === 'start') {
+      const command = clampOneLine(compactString(args.command) || 'command', 72);
+      return { kind: 'other', description: `Starting ${command} in the background…` };
+    }
+    if (args.action === 'list') return { kind: 'other', description: 'Checking background tasks…' };
+    if (args.action === 'read') return { kind: 'other', description: 'Checking task output…' };
+    if (args.action === 'kill') return { kind: 'other', description: 'Stopping background task…' };
   }
   if (name === 'web_fetch') return { kind: 'other', description: `Fetching ${urlTarget(args.url)}…` };
   if (name === 'skill') {
     return { kind: 'other', description: `Using the ${compactString(args.skill) || 'selected'} skill…` };
   }
-  if (name === 'background_tasks_list') return { kind: 'other', description: 'Checking background tasks…' };
-  if (name === 'background_tasks_read') return { kind: 'other', description: 'Checking task output…' };
-  if (name === 'background_tasks_kill') return { kind: 'other', description: 'Stopping background task…' };
-
   try {
     const display = clampOneLine(micaTools.getDisplayText(name, args), 80);
     if (display && !display.startsWith('未知工具:')) {

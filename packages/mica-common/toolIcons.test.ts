@@ -29,9 +29,7 @@ describe('toolIcon', () => {
     expect(toolIcon('subagent_inspect')).toBe('🤖');
     expect(toolIcon('ask_user')).toBe('❓');
     expect(toolIcon('wait_for')).toBe('⏳');
-    expect(toolIcon('background_tasks_start')).toBe('⚡️');
-    expect(toolIcon('background_tasks_read')).toBe('📄');
-    expect(toolIcon('background_tasks_kill')).toBe('🛑');
+    expect(toolIcon('background_tasks')).toBe('📋');
     expect(toolIcon('web_search')).toBe('🔍');
     expect(toolIcon('web_fetch')).toBe('🔗');
     expect(toolIcon('readImage')).toBe('📷');

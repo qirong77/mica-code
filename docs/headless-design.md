@@ -180,7 +180,7 @@ or a replaced session history. Mica adds these as **incremental extensions**
   instead of assuming their local queue is complete.
 - `mica/backgroundTasks/updated`, `mica/subagentTasks/updated`,
   `mica/waitTasks/updated` (`MICA_TASK_NOTIFICATIONS`): snapshot pushes of
-  long-lived host state that outlives a turn (`background_tasks_start` tasks,
+  long-lived host state that outlives a turn (`background_tasks` start tasks,
   running subagents including `run_in_background`, in-flight `wait_for` waits).
   The host emits only when the serialized snapshot changed and pushes a
   replacement whole list.

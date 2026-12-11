@@ -128,7 +128,7 @@ export function buildCommandResult({
       ? [
           '',
           `[超时] 命令在 ${timeout}ms 后被终止（run_shell 上限 ${RUN_SHELL_TIMEOUT_MS.max}ms）。`,
-          '调大 timeout_ms 只会再等一次并被同样的上限截断；确实需要更久的命令改用 background_tasks_start 启动，再用 wait_for(kind="task") 等它结束。',
+          '调大 timeout_ms 只会再等一次并被同样的上限截断；确实需要更久的命令改用 background_tasks(action: "start") 启动，再用 wait_for(kind="task") 等它结束。',
         ]
       : []),
   ].join('\n');

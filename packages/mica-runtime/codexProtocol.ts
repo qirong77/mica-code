@@ -125,7 +125,7 @@ export type MicaQueueItem = {
 
 /**
  * Mica extension notifications for long-lived host state that outlives a single
- * turn: background shell tasks (`run_shell` background/`background_tasks`) and
+ * turn: background shell tasks (`background_tasks` started ones) and
  * subagents (including `run_in_background: true` tasks still running after the
  * parent turn finished). The Codex protocol has no event for either, so the
  * desktop app would otherwise lose the input-above-composer status rows the

@@ -55,16 +55,11 @@ describe('tool catalog', () => {
     }
   });
 
-  it('groups the background task family by the shared prefix', () => {
-    const byName = new Map(getToolCatalog().map((tool) => [tool.name, tool]));
-    for (const name of [
-      'background_tasks_start',
-      'background_tasks_list',
-      'background_tasks_read',
-      'background_tasks_kill',
-    ]) {
-      expect(byName.get(name)?.group, name).toEqual({ key: 'background_tasks', label: '后台任务' });
-    }
+  it('keeps the merged background task tool in a single row', () => {
+    // 启动 / 列表 / 读输出 / 终止已经收成同一个工具的四个 action，目录里只剩一行。
+    const names = getToolCatalog().map((tool) => tool.name);
+    expect(names.filter((name) => name.startsWith('background_tasks'))).toEqual(['background_tasks']);
+    expect(getToolCatalog().find((tool) => tool.name === 'background_tasks')?.group).toBeNull();
   });
 
   it('stays flat for prefixes that are not declared as a family', () => {

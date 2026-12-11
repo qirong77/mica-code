@@ -31,14 +31,14 @@ const DESCRIPTION = [
   '等一个外部条件成立后返回。除了 `kind=command` 会反复执行你给的那条探测命令，它不启动任何东西、不产生副作用。',
   '',
   '用它：等后台任务跑完、等文件出现或内容变化、等服务端口可连、等某个命令输出匹配。',
-  '别用它启动进程——真正执行命令的是 `run_shell`（前台等它跑完）或 `background_tasks_start`（后台，先拿 task_id）。',
+  '别用它启动进程——真正执行命令的是 `run_shell`（前台等它跑完）或 `background_tasks(action: "start")`（后台，先拿 task_id）。',
   '别用它代替 `sleep` 轮询：`duration` 只用于确实需要等固定时长、且没有更好观察条件的场合。',
   '',
   '等待不会占住整条消息：同一条消息里的其他工具调用会与它并发执行，结果最后一起返回。因此正确用法是把「要等的事」和「等待期间能做的其他调用」放进同一条消息——不要先单独空等一轮再动手。',
   '它**立刻开始**观察，不等同条消息里的其他调用，所以 `[wait_for(文件出现), run_shell(生成它)]` 这种写法是有效的：等待在生成命令运行期间就看到了变化。',
   '',
   'kind 决定等什么：',
-  '- task：等一个 **shell 后台任务**结束（task_id 必须来自 `background_tasks_start`）。subagent 的 `agent-task-*` 不是这个 kind，等子代理用 `agent({ operation: "await", task_ids: [...] })`。dev server、watch 这类不会自己退出的进程也不要用它等结束——它们不会结束，只会耗到超时；改用 `port` / `http` 等它「起来了」，或直接 `background_tasks_read` 看输出。',
+  '- task：等一个 **shell 后台任务**结束（task_id 必须来自 `background_tasks(action: "start")`）。subagent 的 `agent-task-*` 不是这个 kind，等子代理用 `agent({ operation: "await", task_ids: [...] })`。dev server、watch 这类不会自己退出的进程也不要用它等结束——它们不会结束，只会耗到超时；改用 `port` / `http` 等它「起来了」，或直接 `background_tasks(action: "read")` 看输出。',
   '- process：等某个 pid 退出。第一次探测时该 pid 就不存在会直接返回 failed（多半是 pid 写错），等你自己的后台任务请用 `task`。',
   '- file：等文件出现 / 消失 / 内容变化 / 内容匹配正则（until 取 exists|missing|changed|matches，matches 只扫尾部 2MB）。',
   '- command：反复执行一条命令，等它满足退出码或输出条件（until 取 exit_zero|exit_nonzero|expected_exit_code|stdout_matches|stdout_changed）。例如 until=exit_zero + command="curl -sf http://127.0.0.1:3000/health"。**命令会被重复执行**（默认每秒一次），只能写幂等的只读探测，绝不要传 `make build`、`curl -X POST` 这类有副作用的命令。单次执行超过 10s 会被杀掉算一次轮询失败。',
@@ -82,7 +82,7 @@ export class ToolWaitFor extends MicaTool {
           task_id: {
             type: 'string',
             description:
-              'kind=task：background_tasks_start 返回的 shell 任务 ID。不接受 subagent 的 agent-task-*（那要用 Agent 的 operation=await/read/join）。',
+              'kind=task：background_tasks(action: "start") 返回的 shell 任务 ID。不接受 subagent 的 agent-task-*（那要用 Agent 的 operation=await/read/join）。',
           },
           pid: { type: 'number', description: 'kind=process：要等待退出的进程 pid。' },
           file_path: { type: 'string', description: 'kind=file：文件路径（相对路径按当前工作目录解析）。' },
@@ -521,7 +521,7 @@ function formatTimeoutResult(record: WaitRecord, timeoutMs: number): string {
   const window = timeoutMs === OBSERVATION_LIMIT_MS ? OBSERVATION_LIMIT_LABEL : formatElapsed(timeoutMs);
   const check =
     record.condition.kind === 'task'
-      ? `用 background_tasks_read({ task_id: "${record.condition.taskId}" }) 检查任务状态和最近输出`
+      ? `用 background_tasks({ action: "read", task_id: "${record.condition.taskId}" }) 检查任务状态和最近输出`
       : '检查相关状态和日志';
   const observationMessage =
     timeoutMs === OBSERVATION_LIMIT_MS

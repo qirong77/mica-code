@@ -100,8 +100,6 @@ describe('getToolDefinitions', () => {
         'grep_search',
         'web_fetch',
         'skill',
-        'background_tasks_list',
-        'background_tasks_read',
       ]) {
         expect(isToolReadOnly(name), `${name} should be read-only`).toBe(true);
       }
@@ -112,8 +110,8 @@ describe('getToolDefinitions', () => {
         'write_file',
         'apply_patch',
         'run_shell',
-        'background_tasks_start',
-        'background_tasks_kill',
+        // 四种动作共用一个工具：保守地整条按「会改」算（启动与终止都改运行时状态）。
+        'background_tasks',
         'wait_for',
       ]) {
         expect(isToolReadOnly(name), `${name} must NOT be read-only`).toBe(false);

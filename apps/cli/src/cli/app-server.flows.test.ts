@@ -67,7 +67,7 @@ function createMockProvider() {
     /** Second tool call content (kept separate so the two calls are distinct). */
     toolFileContent2: 'hello from mock (second call)',
     toolRounds: 2,
-    /** `shell` mode: the command the mock asks `background_tasks_start` to
+    /** `shell` mode: the command the mock asks `background_tasks` (action:start) to
      * start, so the tests can drive `mica/backgroundTasks/*`.
      * `/bin/echo` instead of the shell builtin: bash block-buffers builtin output
      * when stdout is a file, so on Linux the first lines only land once `sleep`
@@ -264,11 +264,11 @@ function createMockProvider() {
           if (state.delayBeforeTextMs > 0) setTimeout(finishTool, state.delayBeforeTextMs);
           else finishTool();
         };
-        /** `shell` mode: one `background_tasks_start` call, answered immediately —
+        /** `shell` mode: one `background_tasks` start call, answered immediately —
          * the task it starts outlives this response (and the turn), which is
          * exactly the state `mica/backgroundTasks/*` has to reach. */
         const emitShellCallEvents = () => {
-          const argumentsText = JSON.stringify({ command: state.shellCommand });
+          const argumentsText = JSON.stringify({ action: 'start', command: state.shellCommand });
           emit({ type: 'response.created', response: { id: 'resp_3', object: 'response' } });
           emit({ type: 'response.in_progress', response: { id: 'resp_3', object: 'response' } });
           emit({
@@ -279,7 +279,7 @@ function createMockProvider() {
               type: 'function_call',
               status: 'in_progress',
               call_id: 'call_shell',
-              name: 'background_tasks_start',
+              name: 'background_tasks',
               arguments: '',
             },
           });
@@ -297,7 +297,7 @@ function createMockProvider() {
               type: 'function_call',
               status: 'completed',
               call_id: 'call_shell',
-              name: 'background_tasks_start',
+              name: 'background_tasks',
               arguments: argumentsText,
             },
           });

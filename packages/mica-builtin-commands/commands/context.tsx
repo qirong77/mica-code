@@ -469,7 +469,8 @@ function recordToolCallWorkset(stats: ConversationStats, name: string, args: unk
     stats.shellCommands++;
     return;
   }
-  if (name === 'background_tasks_start') {
+  // 后台启动也是「跑了一条命令」：工具合并成一个 `background_tasks` 之后，看 action 分辨。
+  if (name === 'background_tasks' && input.action === 'start') {
     stats.shellCommands++;
     stats.backgroundTasks++;
   }

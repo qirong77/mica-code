@@ -26,7 +26,7 @@ const DESCRIPTION = [
   '在前台执行 shell 命令并等它结束，返回合并后的输出与退出码。',
   '',
   `用于：构建、单测、typecheck、git、grep 这类通常几十秒内结束的命令。严格超时：默认 ${DEFAULT_TIMEOUT_MS / 1000}s、最长 ${MAX_TIMEOUT_MS / 1000}s（\`timeout_ms\`），到点会终止进程，不会无限等。`,
-  '不要用于：dev server、watch 模式，或预计超过 2 分钟的构建/测试——那样只会白跑一趟再被超时杀掉。这类命令用 `background_tasks_start` 启动，再用 `wait_for` / `background_tasks_read` 取结果。',
+  '不要用于：dev server、watch 模式，或预计超过 2 分钟的构建/测试——那样只会白跑一趟再被超时杀掉。这类命令用 `background_tasks(action: "start")` 启动，再用 `wait_for` / `background_tasks(action: "read")` 取结果。',
 ].join('\n');
 
 export class ToolRunShell extends MicaTool {

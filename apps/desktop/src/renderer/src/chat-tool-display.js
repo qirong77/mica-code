@@ -43,20 +43,27 @@ export function toolSummary(tool, max = 0) {
     case 'grep_search':
       return compactLine([input.pattern, input.path].filter(Boolean).join(' · '), max)
     case 'run_shell':
-    case 'background_tasks_start':
       // shell 命令保留换行：网页上可以整段折行展示，压成一行会看不出多行脚本的结构
       return max ? compactLine(input.command, max) : String(input.command ?? '').trim()
+    case 'background_tasks':
+      // 一个工具四个动作：先看 action，再挑这次调用最有说明力的字段。
+      switch (input.action) {
+        case 'start':
+          return max ? compactLine(input.command, max) : String(input.command ?? '').trim()
+        case 'list':
+          return compactLine(input.status || 'all', max)
+        case 'read':
+        case 'kill':
+          return compactLine(input.task_id, max)
+        default:
+          return compactLine(input.action, max)
+      }
     case 'web_search':
       return compactLine(input.query, max)
     case 'web_fetch':
       return compactLine(input.url, max)
     case 'skill':
       return compactLine(input.skill, max)
-    case 'background_tasks_list':
-      return compactLine(input.status || 'all', max)
-    case 'background_tasks_read':
-    case 'background_tasks_kill':
-      return compactLine(input.task_id, max)
     case 'wait_for':
       // 续等调用只有 wait_id，新调用才有 kind 与条件字段。
       if (!input.kind) return compactLine(input.wait_id ? `续等 ${input.wait_id}` : '', max)

@@ -3,6 +3,7 @@ import type {
   PluginHistoricalSession,
   PluginHistoricalSessionInfo,
   PluginHistoricalSessionOptions,
+  PluginHistoricalToolCall,
 } from '@packages/mica-plugin/index.js';
 import {
   isCloudSessionStore,
@@ -67,7 +68,13 @@ async function readProjected(
 
 function project(session: PersistedSession): PluginHistoricalSession | null {
   const summary = infoFromSession(session);
-  return summary ? { ...summary, messages: conversationMessages(session.snapshot.conversationMessages) } : null;
+  if (!summary) return null;
+  const toolCalls = toolCallsOf(session.snapshot.messages);
+  return {
+    ...summary,
+    messages: conversationMessages(session.snapshot.conversationMessages),
+    ...(toolCalls.length > 0 ? { toolCalls } : {}),
+  };
 }
 
 function info(summary: SessionSummary): PluginHistoricalSessionInfo | null {
@@ -125,6 +132,91 @@ function conversationMessages(value: unknown): MicaUiConversationMessage[] {
   });
 }
 
+/**
+ * 工具调用：从**provider 消息**里取，而不是从 UI 投影里取。
+ *
+ * UI 投影只留「用户说了什么、助手回了什么」，工具调用的参数与结果从来没进过它；provider
+ * 消息里才有 `toolCall` 分片与配对的 `toolResult` 消息。两处都按预算截断：这是给阅读用的
+ * 投影，一次 `read_file` 的结果可能有一兆，原样搬进插件上下文没有意义。
+ */
+function toolCallsOf(value: unknown): PluginHistoricalToolCall[] {
+  if (!Array.isArray(value)) return [];
+  const calls: PluginHistoricalToolCall[] = [];
+  /** callId → 采集中的那一条：结果消息可能隔一条助手消息才到。 */
+  const pending = new Map<string, PluginHistoricalToolCall>();
+  let userMessages = 0;
+  for (const item of value) {
+    const message = asRecord(item);
+    if (!message) continue;
+    if (message.role === 'user') {
+      userMessages += 1;
+      continue;
+    }
+    if (message.role === 'assistant') {
+      for (const block of Array.isArray(message.content) ? message.content : []) {
+        const call = asRecord(block);
+        if (!call || call.type !== 'toolCall') continue;
+        const name = typeof call.name === 'string' ? call.name.trim() : '';
+        if (!name) continue;
+        const input = call.arguments === undefined ? '' : clipJson(call.arguments, TOOL_INPUT_CHARS);
+        const record: PluginHistoricalToolCall = {
+          afterUserMessages: userMessages,
+          name,
+          ...(input ? { input } : {}),
+        };
+        const id = typeof call.id === 'string' ? call.id : '';
+        if (id) pending.set(id, record);
+        calls.push(record);
+      }
+      continue;
+    }
+    if (message.role !== 'toolResult') continue;
+    const id = typeof message.toolCallId === 'string' ? message.toolCallId : '';
+    const record = id ? pending.get(id) : undefined;
+    if (id) pending.delete(id);
+    if (!record) continue;
+    const result = clipText(resultText(message.content), TOOL_RESULT_CHARS);
+    if (result) record.result = result;
+    if (message.isError === true) record.isError = true;
+    if (typeof message.durationMs === 'number' && Number.isFinite(message.durationMs) && message.durationMs >= 0) {
+      record.durationMs = Math.round(message.durationMs);
+    }
+  }
+  return calls;
+}
+
+/** 工具结果里的正文；图片块只留一句占位，别把 base64 搬进上下文。 */
+function resultText(content: unknown): string {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  return content
+    .flatMap((block) => {
+      const record = asRecord(block);
+      if (!record) return [];
+      if (record.type === 'text' && typeof record.text === 'string') return [record.text];
+      if (record.type === 'image') return ['[image]'];
+      return [];
+    })
+    .join('\n');
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+}
+
+function clipJson(value: unknown, max: number): string {
+  try {
+    return clipText(JSON.stringify(value), max);
+  } catch {
+    return '';
+  }
+}
+
+function clipText(value: string, max: number): string {
+  const text = value.trim();
+  return text.length <= max ? text : `${text.slice(0, max)}…`;
+}
+
 function clampLimit(value: number | undefined): number {
   if (!Number.isFinite(value)) return 10;
   return Math.min(20, Math.max(1, Math.floor(value!)));
@@ -146,3 +238,12 @@ function within(value: string, after: number | null, before: number | null): boo
 }
 
 const CLOUD_CATALOG_LIMIT = 5_000;
+
+/**
+ * 单次工具调用的阅读预算：参数与结果各自截断。
+ *
+ * 投影会被一次读几条会话的调用反复消费，所以额度要小到「一眼看得出这次调用干了什么」，
+ * 又要大到不用回头翻原文（路径、命令、报错首行都在这几百字里）。
+ */
+const TOOL_INPUT_CHARS = 1_200;
+const TOOL_RESULT_CHARS = 4_000;

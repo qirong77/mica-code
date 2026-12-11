@@ -7,6 +7,7 @@ import {
   projectSession,
   renderSessionList,
   renderStatus,
+  renderToolCalls,
   renderTranscript,
   renderTurnIndex,
   sinceLabel,
@@ -207,6 +208,116 @@ describe('grepSession', () => {
     const text = grepSession(projectionOf(), { pattern: /第/g });
     expect(text).toContain('[第1轮 · 用户]');
     expect(text).toContain('[第2轮 · 用户]');
+  });
+
+  it('searches tool arguments and results too', () => {
+    const session = projectionOf({
+      toolCalls: [{ afterUserMessages: 2, name: 'run_shell', input: '{"command":"bun test"}', result: '1 failed' }],
+    });
+    expect(grepSession(session, { pattern: /bun test/ })).toContain('[第2轮 · 工具 run_shell]');
+    expect(grepSession(session, { pattern: /1 failed/ })).toContain('[第2轮 · 工具 run_shell]');
+  });
+});
+
+describe('tool calls', () => {
+  const withTools = () =>
+    projectionOf({
+      toolCalls: [
+        { afterUserMessages: 1, name: 'read_file', input: '{"file_path":"a.ts"}', result: 'export {}', durationMs: 40 },
+        { afterUserMessages: 2, name: 'run_shell', input: '{"command":"bun test"}', result: '12 passed', durationMs: 1_200 },
+        { afterUserMessages: 2, name: 'run_shell', input: '{"command":"bun run lint"}', isError: true },
+      ],
+    });
+
+  it('folds each call into the turn that was running when it happened', () => {
+    const session = withTools();
+    expect(session.toolCount).toBe(3);
+    expect(session.turns[0]?.tools.map((call) => call.name)).toEqual(['read_file']);
+    expect(session.turns[1]?.tools.map((call) => call.name)).toEqual(['run_shell', 'run_shell']);
+  });
+
+  it('keeps calls that arrived before the first user message on the opening turn', () => {
+    const session = projectionOf({ toolCalls: [{ afterUserMessages: 0, name: 'list_files', input: '{}' }] });
+    expect(session.turns[0]?.tools.map((call) => call.name)).toEqual(['list_files']);
+  });
+
+  it('counts tools in the status and turn index without breaking the old figures', () => {
+    const session = withTools();
+    expect(renderStatus(session)).toContain('工具 3 次');
+    expect(renderTurnIndex(session)).toContain('工具 2 次');
+  });
+
+  it('keeps the tool calls of a session whose body was wiped', () => {
+    // 正文被压缩删掉、只剩工具记录时，也要读得到「它当时干了什么」。
+    const session = projectionOf({
+      messages: [],
+      toolCalls: [{ afterUserMessages: 0, name: 'run_shell', input: '{"command":"bun test"}', result: 'ok' }],
+    });
+    expect(session.toolCount).toBe(1);
+    expect(renderToolCalls(session)).toContain('run_shell');
+  });
+
+  it('shows a tool line inside the transcript', () => {
+    const text = renderTranscript(withTools(), { lastTurns: 2, maxChars: 8_000 });
+    expect(text).toContain('[工具] read_file');
+    expect(text).toContain('[工具] run_shell');
+  });
+});
+
+describe('renderToolCalls', () => {
+  const session = () =>
+    projectionOf({
+      toolCalls: [
+        {
+          afterUserMessages: 1,
+          name: 'read_file',
+          input: '{"file_path":"a.ts"}',
+          result: 'export const a = 1',
+          durationMs: 40,
+        },
+        {
+          afterUserMessages: 2,
+          name: 'run_shell',
+          input: '{"command":"bun test"}',
+          result: 'Command failed with exit code 1',
+          isError: true,
+          durationMs: 2_400,
+        },
+      ],
+    });
+
+  it('renders arguments and results per call', () => {
+    const text = renderToolCalls(session());
+    expect(text).toContain('2 次工具调用');
+    expect(text).toContain('—— 第 1 轮 · read_file · ok · 40ms ——');
+    expect(text).toContain('in:  {"file_path":"a.ts"}');
+    expect(text).toContain('out: export const a = 1');
+    expect(text).toContain('—— 第 2 轮 · run_shell · 错误 · 2.4s ——');
+  });
+
+  it('filters by turn and says when that turn has none', () => {
+    expect(renderToolCalls(session(), { turn: 1 })).toContain('read_file');
+    expect(renderToolCalls(session(), { turn: 1 })).not.toContain('run_shell');
+    expect(renderToolCalls(session(), { turn: 9 })).toContain('第 9 轮没有工具调用');
+  });
+
+  it('truncates results to the requested budget and keeps the newest calls', () => {
+    const long = 'x'.repeat(5_000);
+    const projection = projectionOf({
+      toolCalls: [
+        { afterUserMessages: 1, name: 'read_file', input: '{}', result: long },
+        { afterUserMessages: 2, name: 'run_shell', input: '{}', result: long },
+      ],
+    });
+    const text = renderToolCalls(projection, { limit: 1, maxChars: 200 });
+    expect(text).toContain('只列最近 1 次');
+    expect(text).not.toContain('read_file');
+    expect(text.match(/x{200}/)).not.toBeNull();
+    expect(text).not.toContain('x'.repeat(201));
+  });
+
+  it('explains an empty projection instead of printing a blank view', () => {
+    expect(renderToolCalls(projectionOf())).toContain('没有记录到工具调用');
   });
 });
 

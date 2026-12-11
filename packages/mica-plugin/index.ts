@@ -340,6 +340,7 @@ export type {
   PluginHistoricalSessionApi,
   PluginHistoricalSessionInfo,
   PluginHistoricalSessionOptions,
+  PluginHistoricalToolCall,
   PluginSessionApi,
   PluginSessionInfo,
   PluginSessionRenameOptions,

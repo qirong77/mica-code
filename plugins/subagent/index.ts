@@ -152,7 +152,7 @@ const plugin: MicaPlugin = {
       { pluginId: ctx.pluginId },
     );
     // primaryAgentOnly：子代理不该再派生会话，否则会变成没人收的进程树。
-    // 图标整族一个（同 background_tasks_*）：它们说的是同一件事——一条被派出去的子会话。
+    // 图标整族一个：它们说的是同一件事——一条被派出去的子会话。
     // 四个动词，一个主语：给活 / 看 / 等 / 停。同一件事的不同力度用参数表达，
     // 不再一档一个工具名——工具 schema 进每次请求的前缀，名字越少越省。
     const options = { icon: '🤖', primaryAgentOnly: true } as const;

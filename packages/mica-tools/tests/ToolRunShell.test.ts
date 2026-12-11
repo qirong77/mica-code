@@ -11,10 +11,7 @@ import {
   listBackgroundTasks,
   waitForBackgroundSpawn,
 } from '../ToolRunShellBackground.js';
-import { ToolBackgroundStart } from '../ToolBackgroundStart.js';
 import { ToolBackgroundTasks } from '../ToolBackgroundTasks.js';
-import { ToolBackgroundRead } from '../ToolBackgroundRead.js';
-import { ToolKillTask } from '../ToolKillTask.js';
 
 function bunEval(script: string): string {
   return `${JSON.stringify(process.execPath)} -e ${JSON.stringify(script)}`;
@@ -145,9 +142,15 @@ describe('ToolRunShell', () => {
       const callbacks = {
         context: { cwd: workspace, writeMode: 'owned_paths', ownedPaths: [path.join(directory, 'owned.ts')] },
       };
-      for (const tool of [new ToolRunShell(), new ToolBackgroundStart()]) {
+      // 前台与后台走同一道路径检查：合并成一个工具之后两条路仍要各自验一遍。
+      const runners = [
+        (cwd?: string) => new ToolRunShell().execute({ command: 'echo should-not-run', cwd }, callbacks),
+        (cwd?: string) =>
+          new ToolBackgroundTasks().execute({ action: 'start', command: 'echo should-not-run', cwd }, callbacks),
+      ];
+      for (const run of runners) {
         for (const cwd of [undefined, '.', 'packages/mica-tools']) {
-          const result = await tool.execute({ command: 'echo should-not-run', cwd }, callbacks);
+          const result = await run(cwd);
           expect(result).toContain('outside subagent owned_paths');
           expect(result).not.toContain('[stdout]');
           expect(result).not.toContain('输出文件:');
@@ -162,9 +165,9 @@ describe('ToolRunShell', () => {
     const workspace = realpathSync(mkdtempSync(path.join(tmpdir(), 'mica-file-lease-background-')));
     let outputPath: string | undefined;
     try {
-      const tool = new ToolBackgroundStart();
+      const tool = new ToolBackgroundTasks();
       const result = await tool.execute(
-        { command: 'echo file-lease-background-ok', cwd: workspace },
+        { action: 'start', command: 'echo file-lease-background-ok', cwd: workspace },
         { context: { cwd: workspace, writeMode: 'owned_paths', ownedPaths: [path.join(workspace, 'new-file')] } },
       );
       outputPath = parseOutputPath(result);
@@ -214,12 +217,11 @@ describe('ToolRunShell', () => {
   });
 
   it('starts background commands with pid/cwd metadata and an output file header', async () => {
-    const tool = new ToolBackgroundStart();
-    const readTaskOutput = new ToolBackgroundRead();
+    const tool = new ToolBackgroundTasks();
     const cwd = process.cwd();
 
     const result = await tool.execute(
-      { command: bunEval("console.log('background ok')") },
+      { action: 'start', command: bunEval("console.log('background ok')") },
       { context: { agent: { taskOwnerId: 'test-agent-owner' } } },
     );
     const outputPath = parseOutputPath(result);
@@ -233,8 +235,8 @@ describe('ToolRunShell', () => {
       expect(listBackgroundTasks({ status: 'all' }).find((task) => task.id === taskId)?.agent_owner_id).toBe(
         'test-agent-owner',
       );
-      expect(result).toContain(`查看输出: background_tasks_read(task_id="${taskId}")`);
-      expect(result).toContain(`终止任务: background_tasks_kill(task_id="${taskId}")`);
+      expect(result).toContain(`查看输出: background_tasks(action: "read", task_id: "${taskId}")`);
+      expect(result).toContain(`终止任务: background_tasks(action: "kill", task_id: "${taskId}")`);
 
       const content = await waitForFileContains(outputPath, '[mica background task exited]');
       expect(content).toContain('[mica background task]');
@@ -243,7 +245,7 @@ describe('ToolRunShell', () => {
       expect(content).toContain('background ok');
       expect(content).toContain('[mica background task exited]');
 
-      const outputResult = await readTaskOutput.execute({ task_id: taskId });
+      const outputResult = await tool.execute({ action: 'read', task_id: taskId });
       expect(outputResult).toContain('status: finished');
     } finally {
       cleanupTask(outputPath);
@@ -292,12 +294,10 @@ describe('ToolRunShell', () => {
   });
 
   it('lists, reads, and kills background tasks by id', async () => {
-    const startTask = new ToolBackgroundStart();
-    const listTasks = new ToolBackgroundTasks();
-    const readTaskOutput = new ToolBackgroundRead();
-    const killTask = new ToolKillTask();
+    const tasks = new ToolBackgroundTasks();
 
-    const result = await startTask.execute({
+    const result = await tasks.execute({
+      action: 'start',
       command: bunEval("console.log('ready'); setInterval(() => console.log('tick'), 200)"),
     });
     const outputPath = parseOutputPath(result);
@@ -306,15 +306,15 @@ describe('ToolRunShell', () => {
     try {
       await waitForFileContains(outputPath, 'ready');
 
-      const listResult = await listTasks.execute({ status: 'running' });
+      const listResult = await tasks.execute({ action: 'list', status: 'running' });
       expect(listResult).toContain(taskId);
       expect(listResult).toContain('running');
 
-      const outputResult = await readTaskOutput.execute({ task_id: taskId });
+      const outputResult = await tasks.execute({ action: 'read', task_id: taskId });
       expect(outputResult).toContain(`Task ${taskId}`);
       expect(outputResult).toContain('ready');
 
-      const killResult = await killTask.execute({ task_id: taskId, force_after_ms: 100 });
+      const killResult = await tasks.execute({ action: 'kill', task_id: taskId, force_after_ms: 100 });
       expect(killResult).toContain(`id: ${taskId}`);
       expect(killResult).toContain(`output: ${outputPath}`);
     } finally {

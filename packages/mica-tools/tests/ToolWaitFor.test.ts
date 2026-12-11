@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ToolBackgroundStart } from '../ToolBackgroundStart.js';
+import { ToolBackgroundTasks } from '../ToolBackgroundTasks.js';
 import { getTaskMetaPath, getTaskOutputPath, killBackgroundTask } from '../ToolRunShellBackground.js';
 import { ToolWaitFor } from '../ToolWaitFor.js';
 import { clearWaitRecords, listActiveWaits, listWaitRecords, pruneWaitRecords } from '../waitFor/registry.js';
@@ -290,7 +290,7 @@ describe('wait_for unfixable conditions', () => {
     });
     expect(parseField(result, 'status')).toBe('failed');
     expect(result).toMatch(/polls: 1\b/);
-    expect(result).toContain('background_tasks_list');
+    expect(result).toContain('background_tasks');
   });
 
   it('refuses to resume a failed wait', async () => {
@@ -466,7 +466,8 @@ describe('wait_for duration and abort', () => {
   });
 
   it('leaves the background task running and returns its eventual nonzero exit on resume', async () => {
-    const started = await new ToolBackgroundStart().execute({
+    const started = await new ToolBackgroundTasks().execute({
+      action: 'start',
       cwd: dir,
       command: 'while [ ! -f finish ]; do sleep 0.05; done; exit 7',
     });
@@ -475,7 +476,7 @@ describe('wait_for duration and abort', () => {
     try {
       const checkpoint = await tool.execute({ kind: 'task', task_id: id, timeout_ms: 100, ...FAST });
       expect(parseField(checkpoint, 'status')).toBe('timeout');
-      expect(checkpoint).toContain(`background_tasks_read({ task_id: "${id}" })`);
+      expect(checkpoint).toContain(`background_tasks({ action: "read", task_id: "${id}" })`);
       writeFileSync(path.join(dir, 'finish'), '');
       const done = await tool.execute({ wait_id: parseWaitId(checkpoint), timeout_ms: 5_000 });
       // `satisfied` means the observed task ended, not that it succeeded.

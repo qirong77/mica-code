@@ -26,7 +26,7 @@ const TOOL_LABELS: Record<string, string> = {
   list_files: 'List files',
   grep_search: 'Search code',
   run_shell: 'Shell',
-  background_tasks_start: 'Start task',
+  background_tasks: 'Background task',
   web_fetch: 'Fetch web',
   web_search: 'Search web',
   skill: 'Load skill',
@@ -35,9 +35,6 @@ const TOOL_LABELS: Record<string, string> = {
   subagent_wait: 'Wait for subagent',
   subagent_stop: 'Stop subagent',
   todo_write: 'Plan',
-  background_tasks_list: 'List tasks',
-  background_tasks_kill: 'Stop task',
-  background_tasks_read: 'Task output',
   wait_for: 'Wait for',
 };
 

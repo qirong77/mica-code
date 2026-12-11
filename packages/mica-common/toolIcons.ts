@@ -30,7 +30,7 @@ type ToolIconRule = readonly [readonly string[], string];
 
 /**
  * 词根 → emoji。顺序即优先级：越具体的语义越靠前（`read_image` 先命中 image，
- * `background_tasks_read` 先命中 background）。
+ * `background_tasks` 先命中 background）。
  *
  * 只放**通用动词 / 名词**，不放具体工具名；新增工具仍然应该在自己的声明里给图标，
  * 这张表只负责「名字里已经写清楚了它在干什么」的兜底。
@@ -119,13 +119,6 @@ export function inferToolIcon(name: string | null | undefined): string {
   if (raw.toLowerCase().startsWith('mcp__')) return MCP_TOOL_ICON;
   const tokens = new Set(toolNameTokens(raw));
   if (tokens.size === 0) return FALLBACK_TOOL_ICON;
-  const has = (...words: string[]) => words.some((word) => tokens.has(word));
-  // 后台任务族同名不同动词：启动 / 读输出 / 终止各用各的图标，别整族一个 📋。
-  if (has('background')) {
-    if (has('kill', 'stop', 'abort', 'cancel', 'terminate')) return '🛑';
-    if (has('read', 'output', 'result', 'log', 'logs')) return '📄';
-    if (has('start', 'run', 'launch', 'spawn')) return '⚡️';
-  }
   for (const [words, icon] of TOOL_ICON_RULES) {
     if (words.some((word) => tokens.has(word))) return icon;
   }

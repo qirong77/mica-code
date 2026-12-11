@@ -12,10 +12,7 @@ import { MicaTool } from './MicaTool.js';
 import { toMicaTool } from './PluginTool.js';
 import type { PluginToolDescriptor } from './PluginTool.js';
 import { ToolRunShell } from './ToolRunShell.js';
-import { ToolBackgroundStart } from './ToolBackgroundStart.js';
 import { ToolBackgroundTasks } from './ToolBackgroundTasks.js';
-import { ToolBackgroundRead } from './ToolBackgroundRead.js';
-import { ToolKillTask } from './ToolKillTask.js';
 import { ToolReadImage } from './ToolReadImage.js';
 import { ToolWaitFor } from './ToolWaitFor.js';
 import type { ToolExecuteCallbacks, ToolInput, ToolSource } from './MicaTool.js';
@@ -88,7 +85,6 @@ export type ToolParameterEntry = {
  */
 const TOOL_FAMILY_LABELS: Record<string, string> = {
   session: '会话自治',
-  background_tasks: '后台任务',
 };
 
 /**
@@ -128,10 +124,7 @@ const builtinTools: MicaTool[] = [
   new ToolListFiles(),
   new ToolGrepSearch(),
   new ToolRunShell(),
-  new ToolBackgroundStart(),
   new ToolBackgroundTasks(),
-  new ToolBackgroundRead(),
-  new ToolKillTask(),
   new ToolWaitFor(),
   new ToolWebFetch(),
   new ToolSkill(),
@@ -443,9 +436,12 @@ function orphanDescriptorNames(registered: Set<string>): string[] {
  * 不同用途，自动成组后按组开关会连带关掉不相干的能力。所以只认显式
  * 声明的族；其余工具（含 `run_shell`、`apply_patch`、`Agent`）一律独立成行。
  *
- * 成员判定是「等于前缀」或「以前缀加下划线开头」，因此 `background_tasks_start` /
- * `_list` / `_read` / `_kill` 同属一族（启动、查询、读输出、终止是同一件事的四个动作，
- * 整族开关才符合直觉）。前缀本身可以含下划线，长的优先匹配。
+ * 成员判定是「等于前缀」或「以前缀加下划线开头」，因此 `session_peers` /
+ * `session_inspect` 这类同族工具会一起成组（一个开关关掉它们）。前缀本身可以含下划线，
+ * 长的优先匹配。
+ *
+ * 后台任务不再靠这里分组：启动 / 列表 / 读输出 / 终止已经是同一个工具的几个 `action`
+ * （见 `ToolBackgroundTasks`），工具表里本来就只有一行。
  */
 function toolFamilies(names: string[]): Map<string, ToolGroupEntry> {
   const families = new Map<string, ToolGroupEntry>();

@@ -73,13 +73,30 @@ describe('session_inspect', () => {
     expect(text).toContain('不带 session_id');
   });
 
-  it('dispatches the three content views', async () => {
+  it('dispatches the four content views', async () => {
     const tool = toolFor([sessionOf()]);
     expect(await tool.execute({ session_id: 'session-1', view: 'turns' })).toContain('共 1 轮');
     expect(await tool.execute({ session_id: 'session-1', view: 'transcript' })).toContain('[助手] 第一答');
     expect(await tool.execute({ session_id: 'session-1', view: 'grep', pattern: '第一答' })).toContain(
       '[第1轮 · 助手]',
     );
+    expect(await tool.execute({ session_id: 'session-1', view: 'tools' })).toContain('没有记录到工具调用');
+  });
+
+  it('shows tool arguments and results through the tools view', async () => {
+    const session = sessionOf({
+      toolCalls: [
+        { afterUserMessages: 1, name: 'run_shell', input: '{"command":"bun test"}', result: '12 passed', durationMs: 900 },
+      ],
+    });
+    const tool = toolFor([session]);
+
+    const text = await tool.execute({ session_id: 'session-1', view: 'tools' });
+    expect(text).toContain('—— 第 1 轮 · run_shell · ok · 900ms ——');
+    expect(text).toContain('in:  {"command":"bun test"}');
+    expect(text).toContain('out: 12 passed');
+    // 轮次筛选走同一个参数名：`turn` 与 `view: "turns"` 的编号一致。
+    expect(await tool.execute({ session_id: 'session-1', view: 'tools', turn: 2 })).toContain('第 2 轮没有工具调用');
   });
 
   it('falls back to the status view for an unknown view name', async () => {
