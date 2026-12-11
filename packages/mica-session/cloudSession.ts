@@ -68,6 +68,12 @@ function isNetworkFailure(error: unknown): boolean {
     (error.code === 'network_error' || error.code === 'timeout');
 }
 
+function isRevisionConflict(error: unknown): boolean {
+  return error instanceof CloudSessionError &&
+    error.status === 409 &&
+    (error.code === 'revision_conflict' || /content revision is \d+; expected \d+/.test(error.message));
+}
+
 export { sessionServiceEnabled as cloudSessionEnabled };
 
 export class CloudSessionError extends Error {
@@ -904,54 +910,71 @@ export class CloudSessionStore implements SessionStoreLike {
         });
         lease.assertHeld();
         const nextDigests = wireDigests(encoded.messages);
-        const keepMessages = matchingPrefix(baseline.wireDigests, nextDigests);
+        let keepMessages = matchingPrefix(baseline.wireDigests, nextDigests);
         let usage = encoded.usage.filter((record) => !baseline.usageKeys.has(record.idempotencyKey));
         const turn = lease.turnId ? { id: lease.turnId, status: session.turnState } : undefined;
         let revision: number;
-        try {
-          revision = await this.client.checkpoint(id, {
-            idempotencyKey: staged.idempotencyKey,
-            leaseId: lease.leaseId,
-            expectedRevision: baseline.revision,
-            keepMessages,
-            messages: encoded.messages.slice(keepMessages),
-            metadata: encoded.metadata,
-            usage,
-            plugins: encoded.plugins,
-            turn,
-          });
-        } catch (error) {
-          // A renewal can lose a race with the checkpoint at the service. The
-          // service checks the lease before the transaction, so LEASE_REQUIRED
-          // is safe to replay after recovering the same owner's lease; timeouts
-          // remain non-replayed because the ACK may already have committed.
-          if (!isLeaseLost(error)) throw error;
-          cloudLog.warn('checkpoint-lease-lost', {
-            sessionId: id,
-            leaseId: shortLeaseId(lease.leaseId),
-            revision: baseline.revision,
-            error: error instanceof Error ? error.message : String(error),
-          });
-          await lease.recover();
-          // A failed refresh must not mask the lease failure we are recovering
-          // from: retry only when the revision is provably unchanged.
-          const refreshed = await this.read(id).catch(() => null);
-          const retryBaseline = this.entries.get(id);
-          if (!refreshed || !retryBaseline || retryBaseline.revision !== baseline.revision) throw error;
-          baseline = retryBaseline;
-          const retryKeepMessages = matchingPrefix(baseline.wireDigests, nextDigests);
-          usage = encoded.usage.filter((record) => !baseline.usageKeys.has(record.idempotencyKey));
-          revision = await this.client.checkpoint(id, {
-            idempotencyKey: staged.idempotencyKey,
-            leaseId: lease.leaseId,
-            expectedRevision: baseline.revision,
-            keepMessages: retryKeepMessages,
-            messages: encoded.messages.slice(retryKeepMessages),
-            metadata: encoded.metadata,
-            usage,
-            plugins: encoded.plugins,
-            turn,
-          });
+        let revisionRebases = 0;
+        for (;;) {
+          try {
+            revision = await this.client.checkpoint(id, {
+              idempotencyKey: staged.idempotencyKey,
+              leaseId: lease.leaseId,
+              expectedRevision: baseline.revision,
+              keepMessages,
+              messages: encoded.messages.slice(keepMessages),
+              metadata: encoded.metadata,
+              usage,
+              plugins: encoded.plugins,
+              turn,
+            });
+            break;
+          } catch (error) {
+            // A renewal can lose a race with the checkpoint at the service. The
+            // service checks the lease before the transaction, so LEASE_REQUIRED
+            // is safe to replay after recovering the same owner's lease; timeouts
+            // remain non-replayed because the ACK may already have committed.
+            if (isLeaseLost(error)) {
+              cloudLog.warn('checkpoint-lease-lost', {
+                sessionId: id,
+                leaseId: shortLeaseId(lease.leaseId),
+                revision: baseline.revision,
+                error: error instanceof Error ? error.message : String(error),
+              });
+              await lease.recover();
+              // A failed refresh must not mask the lease failure we are recovering
+              // from: retry only when the revision is provably unchanged.
+              const refreshed = await this.read(id).catch(() => null);
+              const retryBaseline = this.entries.get(id);
+              if (!refreshed || !retryBaseline || retryBaseline.revision !== baseline.revision) throw error;
+              baseline = retryBaseline;
+              keepMessages = matchingPrefix(baseline.wireDigests, nextDigests);
+              usage = encoded.usage.filter((record) => !baseline.usageKeys.has(record.idempotencyKey));
+              continue;
+            }
+            // Two flush owners can race after both observed the same baseline.
+            // Once one commits, rebase this full desired snapshot on the newer
+            // server revision instead of surfacing a raw 409 to the turn.
+            if (isRevisionConflict(error) && revisionRebases < 2) {
+              revisionRebases += 1;
+              cloudLog.warn('checkpoint-rebase', {
+                sessionId: id,
+                leaseId: shortLeaseId(lease.leaseId),
+                revision: baseline.revision,
+                attempt: revisionRebases,
+                error: error instanceof Error ? error.message : String(error),
+              });
+              const refreshed = await this.read(id);
+              const retryBaseline = this.entries.get(id);
+              if (!refreshed || !retryBaseline || retryBaseline.revision <= baseline.revision) throw error;
+              baseline = retryBaseline;
+              lease.revision = baseline.revision;
+              keepMessages = matchingPrefix(baseline.wireDigests, nextDigests);
+              usage = encoded.usage.filter((record) => !baseline.usageKeys.has(record.idempotencyKey));
+              continue;
+            }
+            throw error;
+          }
         }
         if (revision !== baseline.revision + 1)
           throw new Error('Cloud checkpoint did not acknowledge the next revision');

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PI_MESSAGE_FORMAT } from '@packages/mica-common/messageFormat.js';
-import { CloudSessionClient, CloudSessionStore, CloudTurnLease } from './cloudSession.js';
+import { CloudSessionClient, CloudSessionError, CloudSessionStore, CloudTurnLease } from './cloudSession.js';
 import { obfuscateMicaWire, MICA_WIRE_HEADER, MICA_WIRE_VERSION } from '@packages/mica-common/wireObfuscation.js';
 
 function wireResponse(value: unknown, status = 200): Response {
@@ -456,5 +456,72 @@ describe('CloudSessionClient', () => {
       metadata: { localOnly: true },
     });
     await store.release(lease!);
+  });
+
+  it('rebases a checkpoint once when another committed write advanced the revision', async () => {
+    let revision = 1;
+    let checkpointCalls = 0;
+    const metadata = {
+      codecVersion: 1,
+      messageFormat: PI_MESSAGE_FORMAT,
+      providerId: 'test',
+      protocol: 'openai',
+      model: 'test',
+      effort: 'medium',
+      role: 'default',
+    };
+    const client = {
+      detail: vi.fn(async () => ({
+        session: { id: 's', revision },
+        metadata,
+        messages: [],
+        usageEvents: [],
+      })),
+      lease: vi.fn(async () => ({ id: 'lease', revision, usageCount: 0 })),
+      checkpoint: vi.fn(async (_id: string, _body: Record<string, unknown>) => {
+        checkpointCalls += 1;
+        if (checkpointCalls === 1) {
+          revision = 2;
+          throw new CloudSessionError(
+            'session s content revision is 2; expected 1',
+            409,
+            'revision_conflict',
+          );
+        }
+        revision = 3;
+        return 3;
+      }),
+      release: vi.fn(async () => {}),
+    };
+    const store = new CloudSessionStore(client as unknown as CloudSessionClient, 30_000);
+    const lease = (await store.acquire('s'))!;
+    const baseline = (await store.refresh('s', lease))!;
+    store.stage({
+      ...baseline,
+      updatedAt: new Date().toISOString(),
+      snapshot: {
+        ...baseline.snapshot,
+        messages: [{ role: 'user', timestamp: 1000, content: [{ type: 'text', text: 'after conflict' }] }],
+        conversationMessages: [],
+        usageHistory: [],
+      },
+    });
+
+    await store.flush('s');
+
+    expect(client.checkpoint).toHaveBeenCalledTimes(2);
+    const first = client.checkpoint.mock.calls[0]![1] as {
+      expectedRevision: number;
+      idempotencyKey: string;
+    };
+    const second = client.checkpoint.mock.calls[1]![1] as {
+      expectedRevision: number;
+      idempotencyKey: string;
+    };
+    expect(first.expectedRevision).toBe(1);
+    expect(second.expectedRevision).toBe(2);
+    expect(second.idempotencyKey).toBe(first.idempotencyKey);
+    expect(store.load('s')?.revision).toBe(3);
+    await store.release(lease);
   });
 });
