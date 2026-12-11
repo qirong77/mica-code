@@ -152,6 +152,7 @@ export function createCloudSessionClient({
   }
 
   const detail = (id, options) => request(sessionPath(id), options)
+  const sessionUsage = (id) => request(`${sessionPath(id)}/usage`)
   const meta = (id) => request(`${sessionPath(id)}/meta`)
   function history(id) {
     if (typeof id !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/.test(id))
@@ -237,6 +238,7 @@ export function createCloudSessionClient({
     meta,
     history,
     detail,
+    sessionUsage,
     usage: ({ cursor, limit, sessionId, standalone, source } = {}) =>
       request(`v1/usage${query({ cursor, limit, sessionId, standalone, source })}`),
     changes: ({ cursor, limit } = {}) => request(`v1/changes${query({ cursor, limit })}`),

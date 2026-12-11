@@ -18,6 +18,7 @@ export interface SessionReadRepository {
     includeSystemPrompt?: boolean,
   ): Promise<ReturnType<Store['getSessionMeta']>>;
   getSessionContents(sessionId: string): Promise<ReturnType<Store['getSessionContents']>>;
+  getSessionUsageContents(sessionId: string): Promise<ReturnType<Store['getSessionUsageContents']>>;
   getSessionHistoryContents(sessionId: string): Promise<ReturnType<Store['getSessionHistoryContents']>>;
   searchContents(query: string, limit: number): Promise<Awaited<ReturnType<Store['searchContents']>>>;
   listAccountUsage(input?: UsagePageInput): Promise<ReturnType<Store['listAccountUsage']>>;
@@ -50,6 +51,9 @@ export function localSessionReads(repo: Store): SessionReadRepository {
     },
     async getSessionContents(sessionId) {
       return repo.getSessionContents(sessionId);
+    },
+    async getSessionUsageContents(sessionId) {
+      return repo.getSessionUsageContents(sessionId);
     },
     async getSessionHistoryContents(sessionId) {
       return repo.getSessionHistoryContents(sessionId);

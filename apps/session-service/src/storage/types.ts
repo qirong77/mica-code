@@ -71,6 +71,12 @@ export interface SessionHistoryContents {
   plugins: PluginSnapshot;
 }
 
+/** Usage-only projection for statistics and cost inspection; excludes transcript messages. */
+export interface SessionUsageContents {
+  session: Session;
+  usageEvents: UsageEvent[];
+}
+
 export interface PluginSnapshot {
   state: Record<string, unknown>;
   overrides: Record<string, unknown>;

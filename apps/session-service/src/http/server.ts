@@ -410,6 +410,10 @@ export function createSessionServer(
           await sendJson(200, { ok: true, data: history });
           return;
         }
+        if (method === 'GET' && action === 'usage') {
+          await sendJson(200, { ok: true, data: await service.sessionUsage(sessionId) });
+          return;
+        }
         if (method === 'GET' && action === undefined) {
           await sendJson(200, { ok: true, data: await service.getSession(sessionId) });
           return;

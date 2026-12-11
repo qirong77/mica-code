@@ -120,6 +120,7 @@ describe('cloud session client', () => {
     await client.detail('a:b')
     await client.meta('a:b')
     await client.history('a:b')
+    await client.sessionUsage('a:b')
     await client.search('needle', 12)
     await client.stats({ from: '2026-01-01', to: '2026-01-07' })
     await client.update('a', { title: 'Renamed' })
@@ -130,6 +131,7 @@ describe('cloud session client', () => {
     expect(paths).toEqual(expect.arrayContaining([
       ['/v1/sessions/a%3Ab', 'GET'], ['/v1/sessions/a%3Ab/meta', 'GET'],
       ['/v1/sessions/a%3Ab/history', 'GET'],
+      ['/v1/sessions/a%3Ab/usage', 'GET'],
       ['/v1/sessions/search', 'GET'], ['/v1/stats', 'GET'], ['/v1/sessions/a', 'PATCH'],
       ['/v1/sessions/a/fork', 'POST'], ['/v1/sessions/a', 'DELETE'], ['/v1/changes', 'GET']
     ]))

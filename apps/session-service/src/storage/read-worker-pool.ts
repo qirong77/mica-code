@@ -91,6 +91,11 @@ export class SessionReadWorkerPool implements SessionReadRepository {
   getSessionContents(sessionId: string) {
     return this.request('getSessionContents', [sessionId]) as Promise<Awaited<ReturnType<SessionReadRepository['getSessionContents']>>>
   }
+  getSessionUsageContents(sessionId: string) {
+    return this.request('getSessionUsageContents', [sessionId]) as Promise<
+      Awaited<ReturnType<SessionReadRepository['getSessionUsageContents']>>
+    >
+  }
   getSessionHistoryContents(sessionId: string) {
     return this.request('getSessionHistoryContents', [sessionId]) as Promise<
       Awaited<ReturnType<SessionReadRepository['getSessionHistoryContents']>>

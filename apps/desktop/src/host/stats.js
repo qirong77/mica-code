@@ -596,6 +596,20 @@ export function registerStatsIpc() {
   })
   ipcMain.handle('stats:session-detail', async (_event, { sessionId } = {}) => {
     const cloud = cloudSessionsEnabled()
+    if (cloud) {
+      const usage = await cloudSessionClient()
+        .sessionUsage(sessionId)
+        .catch(() => null)
+      if (usage?.id === sessionId) {
+        return {
+          ...usage,
+          usageHistory: Array.isArray(usage.usageHistory) ? usage.usageHistory : [],
+          subagentUsageHistory: Array.isArray(usage.subagentUsageHistory)
+            ? usage.subagentUsageHistory
+            : []
+        }
+      }
+    }
     const raw = cloud
       ? await readCloudSnapshot(sessionId)
       : isValidSessionId(sessionId)
@@ -657,7 +671,7 @@ export function registerStatsIpc() {
   ipcMain.handle('stats:list-annotations', () => listSessionAnnotations())
   ipcMain.handle('stats:set-annotation', (_event, payload = {}) => setSessionAnnotation(payload))
   ipcMain.handle('stats:session-title', async (_event, { sessionId } = {}) => {
-    if (cloudSessionsEnabled()) return (await cloudSessionClient().detail(sessionId))?.title || null
+    if (cloudSessionsEnabled()) return (await cloudSessionClient().meta(sessionId))?.title || null
     return isValidSessionId(sessionId) ? (getLocalStore().metadata(sessionId)?.title ?? null) : null
   })
   ipcMain.handle('stats:delete-session', async (_event, { sessionId } = {}) => {

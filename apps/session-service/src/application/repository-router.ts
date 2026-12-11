@@ -3,6 +3,7 @@ import {
   projectHistoryMetadata,
   projectSessionDetail,
   projectSessionSummary,
+  projectSessionUsage,
 } from './storage-adapter.js'
 import type { SessionReadRepository } from './read-repository.js'
 import type { SessionWriteWorker } from '../storage/write-worker-pool.js'
@@ -176,6 +177,9 @@ export class SessionRepositoryRouter implements SessionRepository {
 
   async getSession(id: string) {
     return projectSessionDetail(await this.reads.getSessionContents(id))
+  }
+  async sessionUsage(id: string) {
+    return projectSessionUsage(await this.reads.getSessionUsageContents(id))
   }
 
   async searchSessions({ q, limit }: { q?: string; limit?: number }) {

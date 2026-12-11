@@ -109,6 +109,64 @@ describe('Session Service history projection', () => {
     }
   });
 
+  it('projects statistics usage without loading transcript messages', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'session-usage-'));
+    roots.push(root);
+    const db = await openUserDatabase(root, 'user');
+    try {
+      db.sessions.createSession({
+        id: 'usage-only',
+        title: 'Usage',
+        metadata: {
+          providerId: 'provider',
+          model: 'model',
+          effort: 'high',
+          role: 'default',
+          turnState: 'completed',
+          contextWindowSize: 1000,
+        },
+      });
+      db.sessions.recordUsage('usage-only', {
+        idempotencyKey: 'usage-1',
+        provider: 'provider',
+        model: 'model',
+        inputTokens: 80,
+        cachedInputTokens: 30,
+        outputTokens: 20,
+        totalTokens: 100,
+        createdAt: 1234,
+      });
+      const objects = new AccountObjects(db.sessions, new ObjectStore(root, 'user'));
+      const usage = await new StorageRepositoryAdapter(
+        db.sessions,
+        objects,
+      ).sessionUsage('usage-only');
+
+      expect(usage).toMatchObject({
+        id: 'usage-only',
+        title: 'Usage',
+        providerId: 'provider',
+        model: 'model',
+        effort: 'high',
+        turnState: 'completed',
+        usageHistory: [
+          {
+            usageId: 'usage-1',
+            provider: 'provider',
+            model: 'model',
+            inputTokens: 80,
+            cachedInputTokens: 30,
+            outputTokens: 20,
+            totalTokens: 100,
+          },
+        ],
+      });
+      expect(usage).not.toHaveProperty('messages');
+    } finally {
+      db.close();
+    }
+  });
+
   it('coalesces concurrent cold list and stats reads', async () => {
     let releaseList!: () => void;
     let releaseStats!: () => void;

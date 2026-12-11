@@ -2,7 +2,13 @@ import { createHash } from 'node:crypto';
 import { searchIndexText } from '../search-index-text.js';
 import type { SessionRepository as Store } from '../storage/repository.js';
 import { AccountObjects } from './account-objects.js';
-import type { AppendPartInput, CheckpointInput, Session, SessionContents } from '../storage/types.js';
+import type {
+  AppendPartInput,
+  CheckpointInput,
+  Session,
+  SessionContents,
+  SessionUsageContents,
+} from '../storage/types.js';
 import { metadataInput, parentId, revision, sessionId, usageInput, writerInput } from './lifecycle-input.js';
 import type { UsagePageInput } from '../storage/usage.js';
 import { invalid, notFound, type SessionRepository, type MutationContext } from './ports.js';
@@ -118,6 +124,63 @@ export function projectHistoryMetadata(metadata: Record<string, unknown>) {
 export function projectSessionDetail(contents: SessionContents) {
   const record = summary(contents.session);
   return { ...record, ...contents, session: { ...record, metadata: contents.session.metadata }, metadata: contents.session.metadata };
+}
+export function projectSessionUsage(contents: SessionUsageContents) {
+  const metadata = contents.session.metadata;
+  const usageHistory = contents.usageEvents
+    .filter((event) => !event.taskId)
+    .map((event) => {
+      const requestIndex = Number((event.metadata as Body).requestIndex);
+      const totalTokens = event.totalTokens ?? 0;
+      const cachedInputTokens = event.cachedInputTokens ?? 0;
+      return {
+        usageId: event.idempotencyKey,
+        occurredAt: new Date(event.createdAt).toISOString(),
+        turnId: event.turnId,
+        requestIndex: Number.isSafeInteger(requestIndex) ? requestIndex : null,
+        model: event.model,
+        provider: event.provider,
+        providerId: event.providerId,
+        inputTokens: event.inputTokens ?? 0,
+        cachedInputTokens,
+        outputTokens: event.outputTokens ?? 0,
+        totalTokens,
+        paidTokenRate: totalTokens > 0 ? Math.max(0, totalTokens - cachedInputTokens) / totalTokens : 0,
+      };
+    });
+  const lastUsageKey = typeof metadata.lastUsageKey === 'string' ? metadata.lastUsageKey : null;
+  const inheritedUsage =
+    metadata.inheritedUsage && typeof metadata.inheritedUsage === 'object' && !Array.isArray(metadata.inheritedUsage)
+      ? metadata.inheritedUsage
+      : null;
+  const lastUsage =
+    (lastUsageKey ? usageHistory.find((event) => event.usageId === lastUsageKey) : undefined) ??
+    inheritedUsage ??
+    usageHistory.at(-1) ??
+    null;
+  const turnState = (['running', 'completed', 'aborted', 'error'] as const).find(
+    (state) => state === metadata.turnState,
+  ) ?? 'completed';
+  return {
+    id: contents.session.id,
+    title: contents.session.title,
+    cwd: contents.session.cwd,
+    revision: contents.session.contentRevision,
+    createdAt: contents.session.createdAt,
+    updatedAt: contents.session.updatedAt,
+    turnState,
+    providerId: metadata.providerId ?? null,
+    model: metadata.model ?? null,
+    effort: metadata.effort ?? null,
+    role: metadata.role ?? null,
+    contextWindowSize: metadata.contextWindowSize ?? null,
+    displayUsage: metadata.displayUsage ?? null,
+    usageHistory,
+    lastUsage,
+    subagentUsageHistory: Array.isArray(metadata.subagentUsageHistory)
+      ? metadata.subagentUsageHistory
+      : [],
+  };
 }
 const detail = projectSessionDetail;
 function keys(body: Body, allowed: string[]): void {
@@ -302,6 +365,9 @@ export class StorageRepositoryAdapter implements SessionRepository {
   }
   async getSession(id: string) {
     return detail(await this.reads.getSessionContents(id));
+  }
+  async sessionUsage(id: string) {
+    return projectSessionUsage(await this.reads.getSessionUsageContents(id));
   }
   /**
    * 搜索：一个会话只回第一条命中，按更新时间倒序；`truncated` 表示还有更多命中没回。

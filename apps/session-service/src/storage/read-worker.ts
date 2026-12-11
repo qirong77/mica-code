@@ -17,6 +17,7 @@ type WorkerInput =
         | 'accountStats'
         | 'getSessionMeta'
         | 'getSessionContents'
+        | 'getSessionUsageContents'
         | 'getSessionHistoryContents'
         | 'searchContents'
         | 'listAccountUsage'
@@ -88,6 +89,8 @@ async function read(
       return repo.getSessionMeta(String(args[0]), args[1] === true, args[2] === true)
     case 'getSessionContents':
       return repo.getSessionContents(String(args[0]))
+    case 'getSessionUsageContents':
+      return repo.getSessionUsageContents(String(args[0]))
     case 'getSessionHistoryContents':
       return repo.getSessionHistoryContents(String(args[0]))
     case 'searchContents':

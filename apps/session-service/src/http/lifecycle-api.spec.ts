@@ -138,6 +138,39 @@ describe('session lifecycle and account usage API', () => {
     }
   });
 
+  it('serves usage statistics without transcript messages', async () => {
+    const f = await fixture();
+    try {
+      await f.request('/v1/sessions', {
+        id: 'usage-only',
+        title: 'Usage only',
+        metadata: { providerId: 'provider', model: 'model', effort: 'high' },
+      });
+      await f.request('/v1/sessions/usage-only/usage', {
+        idempotencyKey: 'usage-only-1',
+        provider: 'provider',
+        model: 'model',
+        inputTokens: 10,
+        outputTokens: 5,
+        totalTokens: 15,
+      });
+      const usage = await f.request('/v1/sessions/usage-only/usage');
+      expect(usage.response.status).toBe(200);
+      expect(usage.json.data).toMatchObject({
+        id: 'usage-only',
+        title: 'Usage only',
+        providerId: 'provider',
+        model: 'model',
+        usageHistory: [{ usageId: 'usage-only-1', totalTokens: 15 }],
+      });
+      expect(usage.json.data).not.toHaveProperty('messages');
+    } finally {
+      await new Promise<void>((resolve) => f.server.close(() => resolve()));
+      f.db.close();
+      await rm(f.root, { recursive: true, force: true });
+    }
+  });
+
   it('forks live normalized content and plugin/object refs without usage', async () => {
     const f = await fixture();
     try {

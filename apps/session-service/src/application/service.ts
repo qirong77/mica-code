@@ -10,6 +10,7 @@ export interface ApplicationService {
     includeSystemPrompt?: boolean,
   ): Promise<Record<string, unknown>>;
   sessionHistory(id: string, revisionHint?: number): Promise<Record<string, unknown>>;
+  sessionUsage(id: string): Promise<Record<string, unknown>>;
   searchSessions(query: { q?: string; limit?: number }): Promise<unknown>;
   liveSessions(): Promise<{ sessionIds: string[]; sessions: Array<Record<string, unknown>> }>;
   getSession(id: string): Promise<unknown>;
@@ -78,6 +79,10 @@ export function createApplicationService(repository: SessionRepository, objects:
     async sessionHistory(id, revisionHint) {
       if (typeof repository.sessionHistory !== 'function') throw invalid('Session history is unavailable');
       return repository.sessionHistory(requireId(id), revisionHint);
+    },
+    async sessionUsage(id) {
+      if (typeof repository.sessionUsage !== 'function') throw invalid('Session usage is unavailable');
+      return repository.sessionUsage(requireId(id));
     },
     async searchSessions(query) {
       // 搜索要落到底层存储的全文能力上；换后端时如果没实现，宁可明确报错也不要静默返回空。

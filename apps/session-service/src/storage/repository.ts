@@ -35,6 +35,7 @@ import {
   type Session,
   type SessionContents,
   type SessionHistoryContents,
+  type SessionUsageContents,
   type CreateSessionInput,
   type Turn,
   type UsageEvent,
@@ -421,6 +422,7 @@ export interface SessionRepository {
   searchContents(query: string, limit: number): Promise<ContentSearchResult>;
   getSession(sessionId: string): Session;
   getSessionContents(sessionId: string): SessionContents;
+  getSessionUsageContents(sessionId: string): SessionUsageContents;
   getSessionHistoryContents(sessionId: string): SessionHistoryContents;
   checkpointPreflight(sessionId: string, input: CheckpointInput, requestHash: string): SessionContents | undefined;
   checkpointPreflight(sessionId: string, input: CheckpointInput, requestHash: string, revisionOnly: true): number | undefined;
@@ -911,6 +913,16 @@ export class SqliteRepository implements SessionRepository {
 
   getSessionContents(sessionId: string): SessionContents {
     return this.db.transaction(() => this.readContents(sessionId)).deferred();
+  }
+
+  getSessionUsageContents(sessionId: string): SessionUsageContents {
+    return this.db.transaction(() => {
+      const session = this.requireSession(sessionId);
+      return {
+        session: mapSession(session),
+        usageEvents: readSessionUsage(this.db, this.userId, sessionId),
+      };
+    }).deferred();
   }
 
   /**
