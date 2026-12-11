@@ -55,7 +55,10 @@ const head = execFileSync('git', ['rev-parse', '--short=12', 'HEAD'], {
   cwd: root,
   encoding: 'utf8',
 }).trim();
-const dirty = execFileSync('git', ['status', '--porcelain'], { cwd: root, encoding: 'utf8' }).trim()
+const dirty = execFileSync('git', ['status', '--porcelain', '--', 'apps/session-service'], {
+  cwd: root,
+  encoding: 'utf8',
+}).trim()
   ? '-dirty'
   : '';
 const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
