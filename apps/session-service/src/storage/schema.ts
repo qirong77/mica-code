@@ -3,7 +3,7 @@ import { PLUGIN_DATA_SCHEMA } from './plugin-data.js';
 import { LIFECYCLE_MIGRATION, lifecycleMigrationSql } from './lifecycle-migration.js';
 import { drainPartsFtsQueue } from './parts-fts.js';
 
-export const SCHEMA_VERSION = 14;
+export const SCHEMA_VERSION = 15;
 
 const SYNC_FTS_TRIGGERS_SQL = `
   DROP TRIGGER IF EXISTS parts_fts_insert;
@@ -86,6 +86,17 @@ function machineAliasesMigrationSql(db: Database): string {
   return hasPreviousIds
     ? ''
     : "ALTER TABLE machines ADD COLUMN previous_ids_json TEXT NOT NULL DEFAULT '[]';";
+}
+
+function sessionOriginMachineMigrationSql(db: Database): string {
+  const hasOriginMachineId = db
+    .query<{ name: string }, []>('PRAGMA table_info(sessions)')
+    .all()
+    .some((column) => column.name === 'origin_machine_id');
+  return `${hasOriginMachineId ? '' : 'ALTER TABLE sessions ADD COLUMN origin_machine_id TEXT;'}
+UPDATE sessions
+   SET origin_machine_id = json_extract(metadata_json, '$.originMachineId')
+ WHERE origin_machine_id IS NULL;`;
 }
 
 const MIGRATIONS: readonly { version: number; sql: string }[] = [
@@ -465,6 +476,10 @@ const MIGRATIONS: readonly { version: number; sql: string }[] = [
     version: 14,
     sql: '',
   },
+  {
+    version: 15,
+    sql: '',
+  },
 ];
 
 export function applyMigrations(db: Database): void {
@@ -484,6 +499,8 @@ export function applyMigrations(db: Database): void {
             ? searchTextMigrationSql(db)
             : migration.version === 14
               ? machineAliasesMigrationSql(db)
+              : migration.version === 15
+                ? sessionOriginMachineMigrationSql(db)
             : migration.sql;
       if (sql.trim()) db.exec(sql);
       db.query('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(migration.version, Date.now());
@@ -506,6 +523,10 @@ export function rollbackFtsSchema(
     .query<{ version: number }, []>('SELECT version FROM schema_migrations ORDER BY version DESC LIMIT 1')
     .get();
   let current = latest?.version ?? 0;
+  if (current === 15) {
+    rollbackSessionOriginSchema(db, 14);
+    current = 14;
+  }
   if (current === 14) {
     rollbackMachineAliasesSchema(db, 13);
     current = 13;
@@ -591,4 +612,19 @@ export function rollbackMachineAliasesSchema(db: Database, targetVersion: 13): v
     throw new Error(`Cannot roll back machine aliases from v${latest?.version ?? 'none'} to v13`);
   }
   db.query('DELETE FROM schema_migrations WHERE version = 14').run();
+}
+
+/**
+ * Schema v15 keeps the denormalized origin machine column after rollback. v14
+ * ignores it safely, and a later v15 upgrade detects the existing column.
+ */
+export function rollbackSessionOriginSchema(db: Database, targetVersion: 14): void {
+  const latest = db
+    .query<{ version: number }, []>('SELECT version FROM schema_migrations ORDER BY version DESC LIMIT 1')
+    .get();
+  if (latest?.version === targetVersion) return;
+  if (latest?.version !== 15) {
+    throw new Error(`Cannot roll back session origin cache from v${latest?.version ?? 'none'} to v14`);
+  }
+  db.query('DELETE FROM schema_migrations WHERE version = 15').run();
 }

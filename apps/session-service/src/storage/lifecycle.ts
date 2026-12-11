@@ -56,10 +56,16 @@ export function forkSession(db: Database, source: Session, input: ForkSessionInp
   const target = input.id ?? crypto.randomUUID();
   const prefix = crypto.randomUUID();
   const metadata = { ...source.metadata, id: target, parentSessionId: null, turnState: 'completed', awaitingInput: undefined, lastUsage: undefined, lastUsageKey: null, inheritedUsage: undefined };
-  db.query(`INSERT INTO sessions (id, user_id, title, cwd, created_at, updated_at, metadata_json)
-    VALUES (?, ?, ?, ?, ?, ?, ?)`)
+  const originMachineId =
+    typeof source.metadata.originMachineId === 'string' && source.metadata.originMachineId.trim()
+      ? source.metadata.originMachineId
+      : null;
+  db.query(`INSERT INTO sessions
+    (id, user_id, title, cwd, created_at, updated_at, metadata_json, origin_machine_id)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
     .run(target, source.userId, input.title === undefined ? source.title : input.title,
-      input.cwd === undefined ? source.cwd : input.cwd, at, at, JSON.stringify(metadata));
+      input.cwd === undefined ? source.cwd : input.cwd, at, at, JSON.stringify(metadata),
+      originMachineId);
 
   // Seq/ordinal are unique in their respective scopes. Use a fresh namespace so
   // all foreign keys can be remapped in SQL without loading the conversation into JS.
@@ -109,7 +115,8 @@ export function deleteSession(db: Database, session: Session, at: number, change
   db.query('DELETE FROM plugin_data WHERE session_id = ?').run(id);
   db.query('DELETE FROM session_leases WHERE session_id = ?').run(id);
   db.query(`UPDATE sessions SET status = 'deleted', title = NULL, cwd = NULL, parent_session_id = NULL,
-    metadata_json = '{}', content_revision = content_revision + 1, updated_at = ? WHERE id = ? AND user_id = ?`).run(at, id, userId);
+    metadata_json = '{}', origin_machine_id = NULL, content_revision = content_revision + 1,
+    updated_at = ? WHERE id = ? AND user_id = ?`).run(at, id, userId);
   const revision = contentRevision + 1;
   change(id, 'deleted', revision);
   return { id, deleted: true as const, revision };

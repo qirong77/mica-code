@@ -544,8 +544,9 @@ export class SqliteRepository implements SessionRepository {
       run(
         this.db,
         `INSERT INTO sessions
-        (id, user_id, title, cwd, parent_session_id, status, created_at, updated_at, content_revision, metadata_json)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
+        (id, user_id, title, cwd, parent_session_id, status, created_at, updated_at,
+         content_revision, metadata_json, origin_machine_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
         [
           sessionId,
           this.userId,
@@ -556,6 +557,9 @@ export class SqliteRepository implements SessionRepository {
           createdAt,
           updatedAt,
           json(input.metadata),
+          typeof input.metadata?.originMachineId === 'string'
+            ? input.metadata.originMachineId
+            : null,
         ],
       );
       this.change('session', sessionId, 'created', 0, {}, createdAt);
@@ -579,23 +583,38 @@ export class SqliteRepository implements SessionRepository {
       this.db,
       `SELECT s.id, s.user_id, s.title, s.cwd, s.parent_session_id, s.status,
               s.created_at, s.updated_at, s.content_revision,
-              json_extract(s.metadata_json, '$.originMachineId') AS origin_machine_id,
-              (
-                SELECT m.machine_name
-                  FROM machines m
-                 WHERE m.machine_id = json_extract(s.metadata_json, '$.originMachineId')
-                    OR EXISTS (
-                      SELECT 1 FROM json_each(m.previous_ids_json)
-                       WHERE json_each.value = json_extract(s.metadata_json, '$.originMachineId')
-                    )
-                 LIMIT 1
-              ) AS origin_machine_name
+              s.origin_machine_id
          FROM sessions s
         WHERE s.user_id = ? AND s.status <> 'deleted'
         ORDER BY s.updated_at DESC, s.id DESC LIMIT ? OFFSET ?`,
       [this.userId, limit, offset],
     );
-    const value = rows.map(mapSessionListRow);
+    const machineNames = new Map<string, string>();
+    for (const machine of all<{
+      machine_id: string;
+      machine_name: string;
+      previous_ids_json: string;
+    }>(this.db, 'SELECT machine_id, machine_name, previous_ids_json FROM machines')) {
+      machineNames.set(machine.machine_id, machine.machine_name);
+      let previousIds: unknown = [];
+      try {
+        previousIds = JSON.parse(machine.previous_ids_json);
+      } catch {
+        // A malformed historical alias must not break the whole session list.
+      }
+      for (const previousId of Array.isArray(previousIds) ? previousIds : []) {
+        if (typeof previousId === 'string') machineNames.set(previousId, machine.machine_name);
+      }
+    }
+    const value = rows.map((row) =>
+      mapSessionListRow({
+        ...row,
+        origin_machine_name:
+          row.origin_machine_id === null
+            ? null
+            : machineNames.get(row.origin_machine_id) ?? null,
+      }),
+    );
     if (this.sessionListCache.size >= SESSION_LIST_CACHE_ENTRIES) {
       const oldest = this.sessionListCache.keys().next();
       if (!oldest.done) this.sessionListCache.delete(oldest.value);
@@ -1155,7 +1174,14 @@ export class SqliteRepository implements SessionRepository {
           throw new InvalidCheckpointError('metadata.parentSessionId must be a session id or null');
         const parentSessionId = requestedParent === undefined ? session.parent_session_id : requestedParent;
         checkParent(this.db, this.userId, sessionId, parentSessionId);
-        run(this.db, 'UPDATE sessions SET metadata_json=?, title=?, cwd=?, parent_session_id=? WHERE id=? AND user_id=?', [json(nextMetadata), title, cwd, parentSessionId, sessionId, this.userId]);
+        const originMachineId =
+          typeof nextMetadata.originMachineId === 'string' && nextMetadata.originMachineId.trim()
+            ? nextMetadata.originMachineId
+            : null;
+        run(this.db, `UPDATE sessions
+          SET metadata_json=?, title=?, cwd=?, parent_session_id=?, origin_machine_id=?
+          WHERE id=? AND user_id=?`,
+        [json(nextMetadata), title, cwd, parentSessionId, originMachineId, sessionId, this.userId]);
       }
       if (input.plugins) writePluginSnapshot(this.db, sessionId, input.plugins);
       for (const usage of input.usage ?? []) insertUsageInTransaction(this.db, this.userId, sessionId, usage, (event, revision) => this.change('usage_event', event.id, 'created', revision, { sessionId }, timestamp));

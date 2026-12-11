@@ -237,7 +237,7 @@ describe('parts FTS queue', () => {
         DROP TRIGGER IF EXISTS parts_fts_enqueue_delete;
         DROP TRIGGER IF EXISTS parts_fts_enqueue_update;
         DROP TABLE IF EXISTS parts_fts_queue;
-        DELETE FROM schema_migrations WHERE version IN (12, 13, 14);
+        DELETE FROM schema_migrations WHERE version IN (12, 13, 14, 15);
       `);
     } finally {
       raw.close();
