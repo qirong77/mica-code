@@ -9,6 +9,7 @@ import { normalizeCwd, withRecentCwd } from './cwd-recents'
 import { setUiState, uiStateKeys } from './ui-state'
 import { useIsMobile, useLatest } from './hooks'
 import { useGitWorkspace } from './useGitWorkspace'
+import { useGitComparePins } from './useGitComparePins'
 
 /** A page owns its browsing directory. Changing it never writes a chat/session directory. */
 export const EditorWorkspace = forwardRef(function EditorWorkspace(
@@ -47,11 +48,20 @@ export const EditorWorkspace = forwardRef(function EditorWorkspace(
   const [pathBusy, setPathBusy] = useState(false)
   const [activePath, setActivePath] = useState(null)
   const mobile = useIsMobile()
-  const { git, compareBase, compareHead, refresh, setCompareBase, setCompareHead } =
-    useGitWorkspace(cwd, {
-      enabled: visible,
-      compare
-    })
+  const {
+    git,
+    compareBase,
+    compareHead,
+    refresh,
+    setCompareBase,
+    setCompareHead,
+    applyComparison
+  } = useGitWorkspace(cwd, {
+    enabled: visible,
+    compare
+  })
+  // 收藏的 Git 比较：清单在宿主那一份文件里，页面只管读、写与「有人改了」的重读。
+  const { pins, put: putPin, remove: removePin } = useGitComparePins()
 
   const setFilesRef = useCallback(
     (node) => {
@@ -65,7 +75,10 @@ export const EditorWorkspace = forwardRef(function EditorWorkspace(
   const selectDirectory = useCallback(
     (path) => {
       const next = normalizeCwd(path)
-      if (!next || next === current.current.cwd) return
+      if (!next) return
+      // 评审模式下页面目录由那次评审决定，所以「选同一个目录」也是一次有意义的操作：
+      // 点了收藏里属于当前仓库的那一份，要先回到这一页自己选的目录，那份比较才留得住。
+      if (next === current.current.cwd && !compare?.head) return
       // 评审中的页面目录由那次评审决定：换目录等于离开这份对比，否则选完什么都不会变。
       if (compare?.head) onCompareHeadChange?.(null)
       setSelection({ contextKey: current.current.contextKey, path: next })
@@ -73,6 +86,19 @@ export const EditorWorkspace = forwardRef(function EditorWorkspace(
       setUiState('recentCwds', withRecentCwd(uiStateKeys().recentCwds, next))
     },
     [compare?.head, current, onCompareHeadChange]
+  )
+
+  /**
+   * 点一份收藏：把这份比较（仓库 + 两侧 ref）装进这一页。属于别的仓库就先把页面换过去——
+   * 收藏的意义就是「一键切回那份 PR」，不该逼人先自己把目录选对。
+   */
+  const applyPin = useCallback(
+    (pin) => {
+      if (!pin?.repository) return
+      applyComparison(pin.repository, { head: pin.head, base: pin.base })
+      selectDirectory(pin.repository)
+    },
+    [applyComparison, selectDirectory]
   )
 
   useEffect(() => {
@@ -179,6 +205,10 @@ export const EditorWorkspace = forwardRef(function EditorWorkspace(
         gitCompareHead={compareHead}
         onGitCompareBaseChange={compare?.head ? onCompareBaseChange : setCompareBase}
         onGitCompareHeadChange={compare?.head ? onCompareHeadChange : setCompareHead}
+        pins={pins}
+        onPinPut={putPin}
+        onPinRemove={removePin}
+        onApplyPin={applyPin}
         onRefreshGit={() => refresh({ quiet: true, refresh: true })}
         onOpenTerminal={openTerminalAt}
         onActivePathChange={reportActivePath}

@@ -130,7 +130,9 @@ export function GitCompareWelcome({ repository, branch, reviewed, onOpen, loadin
         <p className="break-all">
           {repository
             ? compareTitle(repository, { branch })
-            : '从左侧选择目标分支，查看当前工作区的完整差异。'}
+            : loading
+              ? '正在读取仓库…'
+              : '这个目录不属于 Git 仓库；把鼠标放到左侧的星星上，可以一键切到一份收藏的 PR。'}
         </p>
         {merged && (
           <p className="mt-3">

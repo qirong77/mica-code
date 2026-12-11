@@ -183,6 +183,28 @@ export function useGitWorkspace(cwd, { enabled = true, compare = null } = {}) {
     [cwdRef, gitRef]
   )
 
+  // 点一份收藏：仓库、要比的一侧与目标分支一次写进去。不能复用上面两个 setter——它们按
+  // 「这一页此刻的仓库」落地，而收藏可能属于另一个仓库（点它等于换目录，见 EditorWorkspace）。
+  const applyComparison = useCallback(
+    (target, { head = null, base = null } = {}) => {
+      if (!target) return
+      setUiStateEntries('gitCompareBase', {
+        [target]: base ? { kind: 'branch', ref: base, name: base } : null
+      })
+      setUiStateEntries('gitCompareHead', {
+        [target]: head ? { kind: 'branch', ref: head, name: head } : null
+      })
+      setGit((previous) => ({
+        ...(previous.cwd === cwdRef.current ? previous : EMPTY_GIT),
+        cwd: cwdRef.current,
+        branch: null,
+        compareError: null,
+        loading: true
+      }))
+    },
+    [cwdRef]
+  )
+
   const activeGit =
     git.cwd === (cwd || null) ? git : { ...EMPTY_GIT, cwd: cwd || null, loading: !!cwd }
   const root = activeGit.repository?.root
@@ -273,5 +295,13 @@ export function useGitWorkspace(cwd, { enabled = true, compare = null } = {}) {
     }
   }, [enabled, refresh, compareRef, cwdRef, gitRef])
 
-  return { git: activeGit, compareBase, compareHead, refresh, setCompareBase, setCompareHead }
+  return {
+    git: activeGit,
+    compareBase,
+    compareHead,
+    refresh,
+    setCompareBase,
+    setCompareHead,
+    applyComparison
+  }
 }

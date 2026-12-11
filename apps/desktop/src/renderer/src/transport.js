@@ -30,6 +30,7 @@ const EVENT_CHANNELS = [
   'stats:changed',
   'session-projects:changed',
   'git:changed',
+  'git:pins-changed',
   'browser:changed',
   'terminal:changed',
   'browser:activity',
@@ -670,7 +671,14 @@ function createWebApi(env) {
       unstage: (cwd, filePath) => invoke('git:unstage', { cwd, filePath }),
       discard: (cwd, filePath) => invoke('git:discard', { cwd, filePath }),
       // 文件夹级回退：目录下所有已跟踪文件回到索引里那份，未跟踪文件删掉。
-      discardDir: (cwd, dirPath) => invoke('git:discard-dir', { cwd, dirPath })
+      discardDir: (cwd, dirPath) => invoke('git:discard-dir', { cwd, dirPath }),
+      // 收藏的 Git 比较：一份是「仓库 + 要比的一侧 + 目标分支」。它不在界面状态里，而是一份
+      // 人人可读写的清单（`$MICA_HOME/git-compare-pins.json`），所以第三方脚本能直接写文件，
+      // 也能调这三个动作——运行时负责校验、原子写，并把变化推给所有窗口。
+      pins: () => invoke('git:compare-pins', { action: 'list' }),
+      putPin: (pin) => invoke('git:compare-pins', { action: 'put', pin }),
+      removePin: (pin) => invoke('git:compare-pins', { action: 'remove', pin }),
+      onPinsChanged: (callback) => subscribe('git:pins-changed', callback)
     },
 
     stats: {

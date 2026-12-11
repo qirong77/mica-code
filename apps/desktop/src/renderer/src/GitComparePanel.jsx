@@ -15,10 +15,17 @@ import {
   IconSearch,
   IconSquareMinus,
   IconSquarePlus,
+  IconStar,
+  IconStarFilled,
   IconX
 } from '@tabler/icons-react'
 import { FileSystemIcon } from './FileIcon'
-import { ArcoAction, Checkbox, Input } from '@mica-config-ui/web'
+import { ArcoAction, ArcoPopover, Checkbox, Input } from '@mica-config-ui/web'
+import {
+  findGitComparePin,
+  gitComparePinSubtitle,
+  gitComparePinTitle
+} from '@packages/mica-common/gitComparePins.js'
 import Collapse from './Collapse'
 import { FloatingMenu, MenuItem, MenuSeparator } from './FloatingMenu'
 import { GitComparePicker } from './GitComparePicker'
@@ -38,6 +45,7 @@ import {
 
 const EMPTY_FILES = []
 const EMPTY_REVIEWED = {}
+const EMPTY_PINS = []
 const ACTION =
   'grid size-6 shrink-0 place-items-center rounded-sm text-fg-muted hover:bg-overlay-strong hover:text-fg-max focus-visible:outline focus-visible:outline-1 focus-visible:outline-accent disabled:opacity-30'
 
@@ -243,6 +251,79 @@ function CompareRow({
   )
 }
 
+/**
+ * 星星上悬停弹出来的收藏列表：点一条把这一页切到那份比较，行尾 × 取消收藏。
+ *
+ * 不做成常驻的「收藏条」：在仓库里它要吃掉面板一整块高度，而真正需要它的时刻只有
+ * 「我要切到另一个 PR」这一下。列表是整份的（含别的仓库），所以它也是跨仓库的入口。
+ */
+function PinsMenu({ pins, currentPin, onApply, onRemove }) {
+  if (!pins.length) {
+    return (
+      <p className="w-[220px] rounded-md border border-line bg-panel px-2.5 py-2 text-[11px] leading-relaxed text-fg-muted shadow-xl">
+        还没有收藏的比较。点上面那颗星，把现在这一份存下来。
+      </p>
+    )
+  }
+  return (
+    // 浮层自己给表面：这套 Popover 只做定位，`.mica-menu` 那类列表才自带背景。
+    <div
+      role="menu"
+      aria-label="收藏的比较"
+      className="w-[320px] overflow-hidden rounded-md border border-line bg-panel py-1 shadow-xl"
+    >
+      <div className="px-2.5 pb-0.5 pt-1 text-[10px] text-fg-muted">收藏的比较 · {pins.length}</div>
+      <ul className="max-h-[min(360px,60vh)] overflow-y-auto pb-1">
+        {pins.map((pin) => {
+          const active = currentPin?.id === pin.id
+          const subtitle = pin.label ? gitComparePinSubtitle(pin) : ''
+          return (
+            <li
+              key={pin.id}
+              className={`group/pin flex items-center gap-1 pr-1 ${active ? 'bg-accent/15' : ''}`}
+            >
+              <button
+                type="button"
+                role="menuitem"
+                className="flex min-w-0 flex-1 flex-col justify-center px-2.5 py-1 text-left hover:bg-list-hover focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-accent disabled:opacity-40"
+                title={`${gitComparePinTitle(pin)}\n${gitComparePinSubtitle(pin)}\n${pin.repository}`}
+                aria-current={active ? 'true' : undefined}
+                disabled={!onApply}
+                onClick={() => onApply?.(pin)}
+              >
+                <span
+                  className={`block w-full truncate text-[12px] leading-4 ${active ? 'text-fg-max' : 'text-fg-strong'}`}
+                >
+                  {gitComparePinTitle(pin)}
+                </span>
+                {subtitle && (
+                  <span className="block w-full truncate text-[10px] leading-3.5 text-fg-dim">
+                    {subtitle}
+                  </span>
+                )}
+              </button>
+              <ArcoAction
+                iconOnly
+                type="button"
+                tabIndex={-1}
+                title={`取消收藏：${gitComparePinTitle(pin)}`}
+                aria-label={`取消收藏：${gitComparePinTitle(pin)}`}
+                /* 行尾的 × 只在悬停/聚焦这一行时出现：常显会让每条收藏看起来都像「要删掉」。
+                   用 opacity 而不是 hidden——Arco 按钮自身的 display 规则比 Tailwind 的
+                   `.hidden` 更靠后，藏不住。 */
+                className="size-[18px] shrink-0 place-items-center opacity-0 transition-opacity pointer-events-none group-focus-within/pin:pointer-events-auto group-focus-within/pin:opacity-100 group-hover/pin:pointer-events-auto group-hover/pin:opacity-100"
+                onClick={() => onRemove?.(pin)}
+              >
+                <IconX size={11} />
+              </ArcoAction>
+            </li>
+          )
+        })}
+      </ul>
+    </div>
+  )
+}
+
 /** Dedicated read-only Git Tree Compare surface. Reviewed fingerprints are owned by the parent. */
 export function GitComparePanel({
   cwd,
@@ -265,6 +346,11 @@ export function GitComparePanel({
   onRevealFile,
   onCopyPath,
   onOpenAll,
+  // 收藏的 Git 比较：`pins` 是整份清单（含别的仓库），点了就切到那一条上。
+  pins = EMPTY_PINS,
+  onPinPut,
+  onPinRemove,
+  onApplyPin,
   reviewed = EMPTY_REVIEWED,
   onToggleReviewed
 }) {
@@ -280,6 +366,8 @@ export function GitComparePanel({
   const [searchOpen, setSearchOpen] = useState(false)
   // `null` | 'base'（目标分支）| 'head'（当前分支）
   const [pickerOpen, setPickerOpen] = useState(null)
+  // 悬停打开的收藏列表：自己控制开合，点一条之后立刻收起（否则它盖在刚打开的那份 diff 上）。
+  const [pinsOpen, setPinsOpen] = useState(false)
   const [menu, setMenu] = useState(null)
   const [focusedId, setFocusedId] = useState(null)
   const treeRef = useRef(null)
@@ -335,6 +423,27 @@ export function GitComparePanel({
   const canSwitchToWorktree = Boolean(!loading && merged && reviewMode && onCompareHeadChange)
   const filtered = Boolean(query.trim() || preferences.unreviewedOnly)
   const unavailable = !cwd || !repository || Boolean(failure)
+  // 现在这份比较的身份：收藏就是把它整个存下来。`head` 为空＝比工作区，`base` 为空＝自动基线，
+  // 与 `useGitWorkspace` 写进界面的那两个键同一套含义，所以收藏点回来就是原样。
+  const pinRepository = repository?.root || ''
+  const pinHead = compareHead?.ref || null
+  const pinBase = compareBase && compareBase.kind !== 'auto' ? compareBase.ref || null : null
+  const currentPin = findGitComparePin(pins, {
+    repository: pinRepository,
+    head: pinHead,
+    base: pinBase
+  })
+  const canPin = Boolean(pinRepository && onPinPut)
+
+  function togglePin() {
+    if (!pinRepository) return
+    if (currentPin) {
+      onPinRemove?.(currentPin)
+      return
+    }
+    // 标签留空：面板自己按「仓库 · 两侧 ref」拼主标题，第三方（`job pin` 之类）才带自己的名字。
+    onPinPut?.({ repository: pinRepository, head: pinHead, base: pinBase, source: 'user' })
+  }
 
   const closeMenu = useCallback(() => {
     setMenu(null)
@@ -502,6 +611,59 @@ export function GitComparePanel({
         >
           {repoName || 'Git 比较'}
         </span>
+        {/* 收藏这份比较：一次存下仓库 + 要比的一侧 + 目标分支，之后在「收藏的比较」里一键切回。 */}
+        {/* 星＝收藏 / 取消收藏这份比较；**鼠标悬停**在上面弹出收藏列表，点一条切过去。
+            这里不做「收藏条」常驻：仓库目录里它占掉一整块，而真正需要它的是切 PR 的那一刻。
+            目录不是仓库时星也照样能悬（点它没有意义，所以只做淡出，不用 disabled——
+            禁用的按钮在部分浏览器里连 mouseenter 都不发，列表就永远打不开）。 */}
+        <ArcoPopover
+          className="mica-menu-popover"
+          popupVisible={pinsOpen}
+          onVisibleChange={setPinsOpen}
+          trigger="hover"
+          position="br"
+          escToClose
+          triggerProps={{ showArrow: false, popupAlign: { top: 6 } }}
+          getPopupContainer={() => document.body}
+          style={{ zIndex: 10000 }}
+          content={
+            <PinsMenu
+              pins={pins}
+              currentPin={currentPin}
+              onApply={(pin) => {
+                // 先收起再切：切过去之后这个浮层正好压在刚打开的 diff 上。
+                setPinsOpen(false)
+                onApplyPin?.(pin)
+              }}
+              onRemove={onPinRemove}
+            />
+          }
+        >
+          <ArcoAction
+            iconOnly
+            type="button"
+            className={`${ACTION} ${canPin ? '' : 'opacity-40'}`}
+            title={
+              canPin
+                ? `${currentPin ? '取消收藏这份比较' : '收藏这份比较'} · 悬停查看收藏列表`
+                : '收藏的比较 · 悬停查看'
+            }
+            aria-label={currentPin ? '取消收藏这份比较' : '收藏这份比较'}
+            aria-pressed={Boolean(currentPin)}
+            aria-haspopup="menu"
+            aria-expanded={pinsOpen}
+            aria-disabled={!canPin}
+            onClick={() => {
+              if (canPin) togglePin()
+            }}
+          >
+            {currentPin ? (
+              <IconStarFilled size={15} className="text-warn-soft" />
+            ) : (
+              <IconStar size={15} />
+            )}
+          </ArcoAction>
+        </ArcoPopover>
         <ArcoAction
           iconOnly
           type="button"
@@ -573,8 +735,10 @@ export function GitComparePanel({
       {/* 比较的两头各一格：上「比较分支」（我在开发的一侧，缺省工作区），下「目标分支」
           （合入的去处，通常是默认分支）。两格随时可换，改的只是这一页的对比，不碰会话。
           上面那格不能叫「当前分支」：它是按仓库记住的选择，checkout 到别的分支后仍停在
-          上一条分支上（评审别人的需求就是这种用法），叫当前分支会让人以为在比工作区。 */}
-      <div className="mx-2 mb-1 shrink-0 overflow-hidden rounded-sm border border-line-soft bg-overlay-subtle">
+          上一条分支上（评审别人的需求就是这种用法），叫当前分支会让人以为在比工作区。
+          不是仓库时这两格没有意义（选什么都没得比），收起来，只留收藏与那句说明。 */}
+      {repository && (
+        <div className="mx-2 mb-1 shrink-0 overflow-hidden rounded-sm border border-line-soft bg-overlay-subtle">
         <ArcoAction
           type="button"
           className="flex h-8 w-full min-w-0 items-center gap-2 px-2 mica-arco-row text-left focus-visible:outline focus-visible:outline-1 focus-visible:outline-accent disabled:opacity-40"
@@ -610,7 +774,8 @@ export function GitComparePanel({
           </span>
           <IconChevronRight size={12} className="shrink-0 rotate-90 text-fg-muted" />
         </ArcoAction>
-      </div>
+        </div>
+      )}
 
       {searchOpen && (
         <div className="mx-2 mb-1 flex h-[26px] shrink-0 items-center gap-1 rounded-sm border border-line bg-overlay-subtle px-2 focus-within:border-accent/70">
@@ -712,9 +877,12 @@ export function GitComparePanel({
             选择一个项目或终端会话以比较 Git 更改。
           </p>
         ) : !repository ? (
-          <p role="status" className="px-4 py-4 text-[12px] leading-relaxed text-fg-muted">
-            {loading ? '正在读取仓库…' : '当前目录不属于 Git 仓库。'}
-          </p>
+          <div role="status" className="px-4 py-4 text-[12px] leading-relaxed text-fg-muted">
+            <p>{loading ? '正在读取仓库…' : '当前目录不属于 Git 仓库。'}</p>
+            {!loading && pins.length > 0 && (
+              <p className="mt-1">鼠标移到上方的星星上，可以切到收藏的 PR（共 {pins.length} 份）。</p>
+            )}
+          </div>
         ) : !files.length ? (
           <div role="status" className="px-4 py-5 text-[12px] leading-relaxed text-fg-muted">
             <IconCheck size={22} className="mb-2 text-fg-faint" />
@@ -955,6 +1123,12 @@ export function GitComparePanel({
                   label="选择目标分支…"
                   disabled={!cwd || !onCompareBaseChange}
                   onClick={() => menuAction(() => setPickerOpen(true))}
+                />
+                <MenuItem
+                  icon={IconStar}
+                  label={currentPin ? '取消收藏这份比较' : '收藏这份比较'}
+                  disabled={!canPin}
+                  onClick={() => menuAction(togglePin)}
                 />
                 <MenuItem
                   icon={IconFileDiff}

@@ -329,6 +329,10 @@ export const FilesView = forwardRef(function FilesView(
     onGitCompareHeadChange,
     gitLoading,
     gitBranch,
+    pins,
+    onPinPut,
+    onPinRemove,
+    onApplyPin,
     onRefreshGit,
     onOpenTerminal,
     onActivePathChange
@@ -1896,6 +1900,10 @@ export const FilesView = forwardRef(function FilesView(
             }}
             reviewed={review.reviewed}
             onToggleReviewed={review.toggleReviewed}
+            pins={pins}
+            onPinPut={onPinPut}
+            onPinRemove={onPinRemove}
+            onApplyPin={onApplyPin}
             onOpenFile={openGitFile}
             onRevealFile={revealGitFile}
             onCopyPath={copyGitPath}

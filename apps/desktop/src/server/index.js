@@ -104,6 +104,11 @@ import {
 import { registerFilesIpc } from '../host/files.js'
 import { registerGitIpc } from '../host/git.js'
 import { disposeGitWatchers, setGitWatchBroadcaster } from '../host/git-watch.js'
+import {
+  registerGitComparePinsIpc,
+  setGitComparePinsBroadcaster,
+  stopGitComparePinsWatch
+} from '../host/git-compare-pins.js'
 import { bindSessionList, registerStatsIpc, setStatsBroadcaster } from '../host/stats.js'
 import { setAnnotationBroadcaster } from '../host/session-annotations.js'
 import { registerSkillsIpc } from '../host/skills.js'
@@ -696,6 +701,9 @@ export async function startDesktopServer(options = {}) {
   // 仓库变更由宿主里的 `.git` 监听推给页面：提交 / 切分支 / 暂存之后编辑器与徽标
   // 立刻刷新，不必等 3s / 10s 的兜底轮询（见 host/git-watch.js）
   setGitWatchBroadcaster(broadcast)
+  // 收藏的 Git 比较落在 `$MICA_HOME/git-compare-pins.json`：脚本（`job pin` 之类）直接写
+  // 这个文件，运行时只负责校验、原子写与把变化推给页面（见 host/git-compare-pins.js）
+  setGitComparePinsBroadcaster(broadcast)
   // 与 Electron 版 index.js 的 notify 桥一致：PTY 里的插件上报状态后推给所有页面
   const stopNotifyBridge = notifyServer.onChange((payload) => broadcast('notify:changed', payload))
 
@@ -707,6 +715,7 @@ export async function startDesktopServer(options = {}) {
   registerToolIconIpc()
   registerFilesIpc()
   registerGitIpc()
+  registerGitComparePinsIpc()
   registerStatsIpc()
   registerSkillsIpc()
   registerMcpCandidatesIpc()
@@ -936,6 +945,7 @@ export async function startDesktopServer(options = {}) {
     disposeAllTerminals()
     disposeAllChatRuns()
     disposeGitWatchers()
+    stopGitComparePinsWatch()
     stopBrowserControl()
     stopTerminalControl()
     stopNotifyBridge()

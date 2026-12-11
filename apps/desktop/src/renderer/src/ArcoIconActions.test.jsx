@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 
 const cases = [
   ['./ChatFind.jsx', 3],
-  ['./GitComparePanel.jsx', 9],
+  ['./GitComparePanel.jsx', 11],
   ['./FilesView.jsx', 9],
   ['./FileSidePanels.jsx', 4],
   ['./EditorTerminal.jsx', 3],
@@ -19,8 +19,13 @@ const cases = [
 ]
 
 const icon = '<(?:Icon(?:[A-Z]\\w*)?|Settings2|X)\\b[^<>]*\\/>'
+/**
+ * 只有一枚图标（或「二选一」的一枚图标）的 children 才算 icon-only。
+ * 三元分支可能整个包在括号里、也可能换行，判定里都认。
+ */
+const branch = `\\s*\\(?\\s*${icon}\\s*\\)?`
 const iconChildren = new RegExp(
-  `^\\s*(?:${icon}|\\{[^<>]*\\?\\s*${icon}\\s*:\\s*${icon}\\s*\\})\\s*$`
+  `^\\s*(?:${icon}|\\{[^<>]*\\?${branch}\\s*:\\s*${branch}\\})\\s*$`
 )
 
 function childrenOf(action) {
