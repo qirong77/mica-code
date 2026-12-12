@@ -18,6 +18,8 @@ import { logger } from '@packages/mica-diagnostics/index.js';
 
 const LEASE_MS = 30_000;
 const READ_RETRY_DELAYS_MS = [200, 600] as const;
+/** Running leases are a UI hint; do not let a broken proxy hold the poll for 30s. */
+const RUNNING_TIMEOUT_MS = 8_000;
 const CHECKPOINT_RETRY_DELAYS_MS = [200, 600, 1500] as const;
 /**
  * Idempotent writes get their own budget. A dropped socket is far more common
@@ -90,6 +92,16 @@ export class CloudSessionError extends Error {
 export class CloudSessionClient {
   private readonly base: URL;
   private readonly config: ReturnType<typeof sessionServiceConnection>;
+  private runningInFlight: Promise<{
+    sessionIds: string[];
+    sessions?: Array<{
+      id?: string;
+      title?: string | null;
+      cwd?: string | null;
+      updatedAt?: number;
+      originMachineId?: string;
+    }>;
+  }> | undefined;
   constructor(
     raw?: string,
     token?: string,
@@ -279,7 +291,27 @@ export class CloudSessionClient {
       originMachineId?: string;
     }>;
   }> {
-    return this.request('v1/sessions/running');
+    // The desktop and background autonomy prompt can ask for the same lease
+    // index at the same time. Sharing one request prevents a stalled public
+    // proxy from multiplying into a queue of 30s timeouts and retries.
+    if (this.runningInFlight) return this.runningInFlight;
+    const request = this.request<{
+      sessionIds: string[];
+      sessions?: Array<{
+        id?: string;
+        title?: string | null;
+        cwd?: string | null;
+        updatedAt?: number;
+        originMachineId?: string;
+      }>;
+    }>('v1/sessions/running', undefined, false, 'GET', {
+      timeoutMs: RUNNING_TIMEOUT_MS,
+      retryDelaysMs: READ_RETRY_DELAYS_MS,
+    }).finally(() => {
+      if (this.runningInFlight === request) this.runningInFlight = undefined;
+    });
+    this.runningInFlight = request;
+    return request;
   }
   /** 服务端全库搜索：只回命中片段，避免把整份会话拉下来再在本地筛。 */
   search(

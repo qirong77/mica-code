@@ -67,6 +67,7 @@ describe('turnLogHeadFollowsTurn', () => {
 const rawCss = readFileSync(new URL('../assets/main-chat.css', import.meta.url), 'utf8')
 const rawAppCss = readFileSync(new URL('../assets/app.css', import.meta.url), 'utf8')
 const view = readFileSync(new URL('./ChatView.jsx', import.meta.url), 'utf8')
+const flow = readFileSync(new URL('./chat-turn-activity.js', import.meta.url), 'utf8')
 
 // 注释里会提到类名与旧色变量，检查选择器与色值前先把注释去掉。
 const css = rawCss.replace(/\/\*[\s\S]*?\*\//g, '')
@@ -120,20 +121,22 @@ describe('thinking block visual', () => {
   })
 
   it('keeps the thinking block after the turn reply, not in front of it', () => {
-    expect(view).toContain('thinkingBlockAnchors')
-    expect(view).toContain('thinkingAnchors.get(turnKey) === message')
+    // 落点规则在 planThinkingFlow 里，排布顺序由它的单测守着。
+    expect(view).toContain('planThinkingFlow(transcriptMessages')
+    expect(flow).toContain('thinkingBlockAnchors(rows)')
+    expect(flow).toContain('anchors.get(turnKey) === message')
     // 先放消息、再放思考块：模型有正文时回复在上，过程在下。
-    const pushMessage = view.indexOf('rows.push(messageRow(message, entryLabel))')
-    const pushThinking = view.indexOf('rows.push(renderThinking(round))')
+    const pushMessage = flow.indexOf("out.push({ type: 'message', message")
+    const pushThinking = flow.indexOf('out.push(block(round))')
     expect(pushMessage).toBeGreaterThan(-1)
     expect(pushThinking).toBeGreaterThan(pushMessage)
   })
 
   it('moves a settled round into the reply footer instead of hanging in the flow', () => {
     // 跑完的轮次不再占回复流里的一行：入口在脚注（复制 / 耗时那一行），点开才铺原文。
-    expect(view).toContain('const liveThinkingKey = ')
-    expect(view).toContain("return thinkingAnchors.get(turnKey) === message ? 'Thought' : undefined")
-    expect(view).toContain('rows.push(renderThinking(round, { panel: true }))')
+    expect(flow).toContain('const liveKey = ')
+    expect(view).toContain("entry.footnote ? 'Thought' : undefined")
+    expect(flow).toContain('out.push(block(round, { panel: true }))')
     expect(view).toContain('className={`chat-message-thinking${thinking.open ? \' is-open\' : \'\'}`}')
     expect(css).toMatch(/\.main-chat \.chat-message-thinking \{[^}]*font-size: 11px/)
     expect(css).toMatch(/\.main-chat \.chat-thinking\[data-panel\] \{/)

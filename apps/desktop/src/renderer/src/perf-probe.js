@@ -10,7 +10,7 @@ import { runtimeUrl } from './runtime-url.js'
 // - lag：定时器实际间隔 vs 预期，直接反映主线程被占住多久（卡顿最直接的证据）
 // - long：PerformanceObserver 的 longtask（>50ms 的任务块）与最长一次
 // - heap/dom/rows：堆大小、DOM 节点数、对话行数，用来判断"是不是会话太长"
-// - sid：当前可见会话的 id。页面里同时挂着多个 ChatView（`chat-cache` 保留 5 个），
+// - sid：当前可见会话的 id。页面里同时挂着少量 ChatView（`chat-cache` 保留当前 + 最近一个），
 //   DOM 是它们叠起来的，不带会话 id 的 `dom`/`rows` 回答不了「哪条会话占了 3 万节点」。
 //   `rows` 只数**可见**那个对话的记录行，面板里看到的才是「这条会话多长」。
 //

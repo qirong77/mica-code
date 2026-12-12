@@ -11,8 +11,8 @@
  * 超出上限的按「最久没用过」淘汰，下次切回去走正常的 restore（与刷新页面同一条路径）。
  */
 
-/** 最多同时挂着的会话数（含当前这个）。 */
-export const CHAT_CACHE_LIMIT = 5
+/** 最多同时挂着的会话数（含当前这个）：控制隐藏 ChatView 的 DOM/订阅开销。 */
+export const CHAT_CACHE_LIMIT = 2
 
 /**
  * 把 `activeId` 记成「最近用过」并裁到上限。`previous` 视为按使用时间升序

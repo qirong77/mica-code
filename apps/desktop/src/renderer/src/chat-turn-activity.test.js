@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test'
 import {
   groupActivityRounds,
   mergeTurnThinking,
+  planThinkingFlow,
   roundLabel,
   roundSwitchLabel,
   thinkingBlockAnchors,
@@ -129,5 +130,95 @@ describe('merged thinking blocks', () => {
     const messages = [thinking('r1', 't1', '第一段'), thinking('r2', 't1', '第二段在长')]
     const grown = [messages[0], { ...messages[1], text: '第二段在长，还在长' }]
     expect(mergeTurnThinking(grown)[0].text).toBe('第一段\n\n第二段在长，还在长')
+  })
+})
+
+describe('thinking flow', () => {
+  const dialogues = (messages) => messages.filter((message) => message.kind === 'message')
+  const flow = (messages, options) =>
+    planThinkingFlow(dialogues(messages), {
+      rounds: groupActivityRounds(messages),
+      ...options
+    })
+  const blocks = (rows) => rows.filter((row) => row.type === 'thinking')
+  const keys = (rows) => blocks(rows).map((row) => row.round.key)
+
+  it('keeps one block in the flow while a turn runs', () => {
+    // 历史里恢复的中断思考自成一轮（键是 `interrupted-…`），谁都没有这个 turnId，
+    // 所以它永远挂不上脚注。再给正在跑的那一轮挂一个块，界面上就是上下两段原文：
+    // 上面 `Thought`、下面 `Thinking`。
+    const messages = [
+      user('u1', undefined),
+      answer('a1', undefined),
+      thinking('r1', 'interrupted-session', '老思考', { resumableThinking: true }),
+      user('u2', undefined),
+      thinking('r2', 's:123')
+    ]
+    const rows = flow(messages, { thinkingRunning: true, liveTurnKey: 's:123' })
+    expect(keys(rows)).toEqual(['s:123'])
+    expect(blocks(rows)[0]).toMatchObject({ running: true, latest: true, collapsed: false })
+  })
+
+  it('moves a settled round into the reply footer', () => {
+    const messages = [
+      user('u1', 't1'),
+      thinking('r1', 't1'),
+      answer('a1', 't1'),
+      user('u2', 't2'),
+      thinking('r2', 't2')
+    ]
+    const rows = flow(messages, { thinkingRunning: true, liveTurnKey: 't2' })
+    expect(
+      rows.filter((row) => row.type === 'message' && row.footnote).map((row) => row.message.id)
+    ).toEqual(['a1'])
+    expect(keys(rows)).toEqual(['t2'])
+  })
+
+  it('keeps the block for a round that has no reply to anchor it', () => {
+    const messages = [user('u1', 't1'), { ...thinking('r1', 't1', 'x'), resumableThinking: true }]
+    const rows = flow(messages, { thinkingRunning: false })
+    expect(keys(rows)).toEqual(['t1'])
+    expect(blocks(rows)[0]).toMatchObject({ running: false, latest: true, collapsed: true })
+  })
+
+  it('keeps the entry for the interrupted thinking next to a settled turn', () => {
+    const messages = [
+      user('u1', 't1'),
+      thinking('r1', 't1'),
+      answer('a1', 't1'),
+      { ...thinking('r2', 'interrupted-session', 'x'), resumableThinking: true }
+    ]
+    const rows = flow(messages, { thinkingRunning: false })
+    // 已回复的轮次收进脚注，剩下那份中断的思考占流里这一行——两个块不会同时出现。
+    expect(keys(rows)).toEqual(['interrupted-session'])
+    expect(rows.filter((row) => row.type === 'message' && row.footnote)).toHaveLength(1)
+  })
+
+  it('waits for the new turn before hanging a block under the running label', () => {
+    // 新一轮刚开跑、还没有自己的活动：不能把上一轮原文挂到「Thinking」下面。
+    const messages = [user('u1', 't1'), thinking('r1', 't1'), answer('a1', 't1'), user('u2', 't2')]
+    const rows = flow(messages, { thinkingRunning: true, liveTurnKey: 't2' })
+    expect(blocks(rows)).toHaveLength(0)
+    expect(rows.filter((row) => row.type === 'message' && row.footnote)).toHaveLength(1)
+  })
+
+  it('opens a settled round as a panel instead of a second block', () => {
+    const messages = [user('u1', 't1'), thinking('r1', 't1'), answer('a1', 't1')]
+    const rows = flow(messages, { thinkingRunning: false, openKey: 't1' })
+    expect(blocks(rows)).toHaveLength(1)
+    expect(blocks(rows)[0]).toMatchObject({ panel: true, running: false })
+  })
+
+  it('keeps the running block open when the checkpoint sits in its own round', () => {
+    // 跑到一半重连时，历史里那份 checkpoint 行没有 turnId，自成一轮；这一轮的实时
+    // 思考仍要摊开显示，别收成一行「Thinking」。
+    const messages = [
+      user('u1', 's:1'),
+      thinking('r1', 's:1'),
+      { ...thinking('ck', null, 'checkpoint'), resumableThinking: true, activeCheckpoint: true }
+    ]
+    const rows = flow(messages, { thinkingRunning: true, liveTurnKey: 's:1' })
+    expect(blocks(rows)).toHaveLength(1)
+    expect(blocks(rows)[0]).toMatchObject({ running: true, collapsed: false })
   })
 })

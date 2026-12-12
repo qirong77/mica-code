@@ -124,7 +124,7 @@ import {
   groupActivityRounds,
   isActivityMessage,
   mergeTurnThinking,
-  thinkingBlockAnchors,
+  planThinkingFlow,
   turnActivitySettledAt
 } from './chat-turn-activity'
 import { clampThinkingHeight, thinkingAutoMax, thinkingDragMax } from './chat-thinking-height'
@@ -234,7 +234,6 @@ import {
   turnLogScrollOffset,
   writeScrollEntry
 } from './chat-scroll'
-import { turnLogHeadFollowsTurn } from './chat-turn-log-state'
 import { mergeRecalledDraft, resolveQueueRecall } from './chat-recall'
 import { pruneSentQueueItems, staleQueueItemIds } from './chat-queue-view'
 import { uid } from './workspace'
@@ -5079,11 +5078,17 @@ export function ChatView({
   // fallback.
   const metaReadRef = useRef(null)
   const refreshMeta = useCallback(
-    (sessionId = sessionIdRef.current) => {
+    (sessionId = sessionIdRef.current, { force = false } = {}) => {
       if (!sessionId) return
       const targetNodeId = nodeIdRef.current
       const previous = metaReadRef.current
-      if (previous?.sessionId === sessionId) return previous.promise
+      // A history rewrite (most notably quick compaction) invalidates the read
+      // that may still be in flight from the preceding turn. Reusing that
+      // promise leaves the context badge on the pre-compaction estimate until
+      // another request happens to arrive. Forced reads are only used after a
+      // known rewrite; mergeSavedContext still rejects an older revision if
+      // the superseded request resolves later.
+      if (!force && previous?.sessionId === sessionId) return previous.promise
       const promise = chat
         .meta(sessionId)
         .then((value) => {
@@ -5102,15 +5107,15 @@ export function ChatView({
   )
 
   const refreshMetaSoon = useCallback(
-    (sessionId = sessionIdRef.current) => {
+    (sessionId = sessionIdRef.current, options = {}) => {
       if (!sessionId) return
-      refreshMeta(sessionId)
+      refreshMeta(sessionId, options)
       // One immediate read plus one settle read is enough: live context updates
       // arrive through mica/sessionContext/updated.  Four overlapping reads made
       // a slow cloud meta endpoint look like a UI freeze and accounted for a
       // large part of the chat:meta tail in invoke logs.
       for (const delay of [1000]) {
-        window.setTimeout(() => refreshMeta(sessionId), delay)
+        window.setTimeout(() => refreshMeta(sessionId, options), delay)
       }
     },
     [refreshMeta]
@@ -5487,7 +5492,10 @@ export function ChatView({
             return pending.length > 0 ? [...rows, ...pending] : rows
           })
           // 历史被改写通常也改了上下文占用（压缩写 displayUsage），徽标要跟着走。
+          // 正常路径直接使用同一份替换历史时读出的 meta；旧宿主/旧协议可能只推
+          // historyPage，这时强制补一读，不能复用改写前仍在途的 meta 请求。
           if (event.meta) setMeta((previous) => mergeSavedContext(previous, event.meta))
+          else if (event.sessionID) refreshMetaSoon(event.sessionID, { force: true })
           setHistoryLoaded(true)
           break
         }
@@ -6902,7 +6910,7 @@ export function ChatView({
             return
           }
           updateNotice(compactNoticeId, result.message, 'compact', 'success')
-          refreshMeta(targetSessionId)
+          refreshMetaSoon(targetSessionId, { force: true })
           const page = await window.mica.chat.historyPage(targetSessionId).catch(() => null)
           if (page && isCurrentNode() && sessionIdRef.current === targetSessionId) {
             const rows = historyPageMessages(page, targetSessionId)
@@ -7519,23 +7527,7 @@ export function ChatView({
   // 和后台任务。
   const activityRounds = useMemo(() => groupActivityRounds(displayMessages), [displayMessages])
   const liveActivityTurnKey = observed?.preview ? observed.turn : activityTurnId
-  const latestActivityRound = activityRounds[activityRounds.length - 1] ?? null
   const thinkingRunning = running || remoteRunning
-  const latestRoundHasResumableThinking = Boolean(
-    latestActivityRound?.messages.some(
-      (message) => message.kind === 'reasoning' && message.resumableThinking
-    )
-  )
-  const latestThinkingRound =
-    thinkingRunning &&
-    latestActivityRound &&
-    !turnLogHeadFollowsTurn({
-      roundKey: latestActivityRound.key,
-      turnKey: liveActivityTurnKey
-    }) &&
-    !latestRoundHasResumableThinking
-      ? null
-      : latestActivityRound
   const queuedDisplayItems = useMemo(() => {
     // 排队消息只在输入框上方的 dock 里出现（对话历史过滤掉它们）。host 确认之前
     // 那条乐观行只在 `messages` 里带 queued，这里补成一条待发送项，免得确认通知
@@ -7923,12 +7915,13 @@ export function ChatView({
       const pluginMenu = parseSessionMenuAction(action)
       if (pluginMenu) {
         const sessionId = sessionIdRef.current
+        const targetNodeId = nodeIdRef.current
         if (!sessionId) {
           appendNotice('发送第一条消息后才能复制会话内容', 'error')
           return
         }
         const item = sessionMenuPlugins.find((entry) => entry.action === action)
-        await runSessionMenuPluginActionWithNotice({
+        const result = await runSessionMenuPluginActionWithNotice({
           item: { ...pluginMenu, label: item?.label },
           target: { id: nodeIdRef.current, sessionId, cwd: cwdRef.current },
           appendNotice,
@@ -7941,6 +7934,17 @@ export function ChatView({
             }
           }
         })
+        // The compaction result is calculated from the rewritten snapshot, but
+        // the menu response only contains the human-readable summary. Refresh
+        // the authoritative session meta after the action so the composer
+        // badge adopts the same estimate instead of waiting for a later turn.
+        if (
+          result?.ok &&
+          pluginMenu.pluginId === 'session-compact' &&
+          nodeIdRef.current === targetNodeId
+        ) {
+          refreshMetaSoon(sessionId, { force: true })
+        }
         return
       }
       if (action === 'retry') {
@@ -8013,6 +8017,7 @@ export function ChatView({
       running,
       sessionMenuPlugins,
       send,
+      refreshMetaSoon,
       startCommitTask,
       updateNotice
     ]
@@ -8213,86 +8218,44 @@ export function ChatView({
         latestReply={message === lastReply}
       />
     )
-    // 思考块只挂在有思考的轮次上，位置在该轮**最后一条**可见消息之后：模型出了
-    // 正文时先读回复，过程收在回复下面；这一轮还没有回复时（正在想、或者中断在
-    // 半路）它就是最后一行，跟着回复流一起滚。
-    //
-    // 只有**还在跑**的那一轮占位置：跑完的轮次把入口收进该轮回复的脚注（复制 / 耗时
-    // 那一行），点开才把原文铺回回复下面——结束的一轮不再在对话里挂着一行「已思考」。
-    const thinkingRounds = new Map()
-    for (const round of activityRounds) {
-      if (round.messages.some((message) => message.kind === 'reasoning')) {
-        thinkingRounds.set(round.key, round)
-      }
-    }
-    const liveThinkingKey = thinkingRunning ? (latestThinkingRound?.key ?? null) : null
-    const thinkingAnchors = thinkingBlockAnchors(transcriptMessages)
-    const renderThinking = (round, { panel = false, collapsed = false } = {}) => (
+    // 思考块的位置与归属见 `planThinkingFlow`：位置在该轮**最后一条**可见消息之后
+    // （模型出了正文时先读回复，过程收在回复下面），只有**还在跑**的那一轮占这一行；
+    // 跑完的轮次把入口收进该轮回复的脚注（复制 / 耗时那一行），点开才把原文铺回来。
+    // 同一时刻流里只有一个块：并排挂两个时读者分不清哪个是这一轮的思考。
+    const renderThinking = ({
+      round,
+      panel = false,
+      collapsed = false,
+      running: blockRunning = false,
+      latest = false
+    }) => (
       <ThinkingBlock
         key={`thinking:${round.key}`}
         round={round}
         panel={panel}
         collapsed={collapsed}
-        latest={round.key === latestThinkingRound?.key}
-        running={liveThinkingKey === round.key}
+        latest={latest}
+        running={blockRunning}
         interrupted={todoInterrupted}
         viewportHeight={transcriptViewportHeight}
         onOpenActivity={openActivityDetail}
       />
     )
-    // 脚注里的入口只挂在**这一轮回复的最后一段**上：前面几段的脚注本来就被 CSS 隐掉了，
-    // 挂上去也点不到。跑完的轮次才有入口，正在跑的那一轮由回复流里的思考块承担。
-    const thinkingEntryLabel = (message) => {
-      if (message.kind !== 'message' || message.role !== 'assistant') return undefined
-      const turnKey = message.turnId ?? ''
-      const round = thinkingRounds.get(turnKey)
-      if (!round || round.key === liveThinkingKey) return undefined
-      return thinkingAnchors.get(turnKey) === message ? 'Thought' : undefined
-    }
-    const rows = []
-    const inserted = new Set()
-    for (const message of transcriptMessages) {
-      const entryLabel = thinkingEntryLabel(message)
-      rows.push(messageRow(message, entryLabel))
-      const turnKey = message.turnId ?? ''
-      const round = thinkingRounds.get(turnKey)
-      if (!round || thinkingAnchors.get(turnKey) !== message || inserted.has(turnKey)) continue
-      inserted.add(turnKey)
-      if (round.key === liveThinkingKey) rows.push(renderThinking(round))
-      else if (openThinkingKey === round.key) rows.push(renderThinking(round, { panel: true }))
-      // 落点不是一段回复（notice / 用户消息）时没有脚注可挂：这一轮的思考只能由块自己
-      // 承担，收成一行等读者点开，别让它连入口都没有。
-      else if (entryLabel == null) rows.push(renderThinking(round, { collapsed: true }))
-    }
-    // An aborted wait/tool round may have no assistant reply to anchor it. Keep
-    // its resumable reasoning as a compact historical block after the next
-    // turn starts; otherwise the first new reasoning frame makes the old block
-    // vanish from both the current view and the cached transcript.
-    for (const round of activityRounds) {
-      if (inserted.has(round.key)) continue
-      if (
-        round.messages.some((message) => message.kind === 'reasoning' && message.resumableThinking)
-      ) {
-        inserted.add(round.key)
-        rows.push(renderThinking(round, { collapsed: true }))
-      }
-    }
-    if (
-      latestThinkingRound &&
-      thinkingRounds.has(latestThinkingRound.key) &&
-      !inserted.has(latestThinkingRound.key)
-    ) {
-      // 还没有回复落点的轮次（正在想 / 中断在半路 / 只有工具没有正文）：它还是回复流
-      // 的最后一行，否则这一轮的思考在界面上就没有任何入口。
-      const round = thinkingRounds.get(latestThinkingRound.key)
-      rows.push(renderThinking(round, { collapsed: round.key !== liveThinkingKey }))
-    }
-    return rows
+    return planThinkingFlow(transcriptMessages, {
+      rounds: activityRounds,
+      thinkingRunning,
+      liveTurnKey: liveActivityTurnKey,
+      openKey: openThinkingKey
+    }).map((entry) =>
+      entry.type === 'message'
+        ? messageRow(entry.message, entry.footnote ? 'Thought' : undefined)
+        : renderThinking(entry)
+    )
   }, [
     transcriptMessages,
     activityRounds,
-    latestThinkingRound,
     thinkingRunning,
+    liveActivityTurnKey,
     openThinkingKey,
     toggleThinking,
     todoInterrupted,

@@ -9,6 +9,8 @@
  * 一行，停靠区展开时最新一轮摊开——一轮跑完不会消失，也不会被下一轮的思考顶掉。
  */
 
+import { turnLogHeadFollowsTurn } from './chat-turn-log-state'
+
 const ROUND_NUMERALS = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十']
 
 export function isActivityMessage(message) {
@@ -91,6 +93,124 @@ export function thinkingBlockAnchors(messages) {
     anchors.set(message.turnId ?? '', message)
   }
   return anchors
+}
+
+/**
+ * 回复流里思考块的排布。
+ *
+ * 一轮的思考落在该轮**最后一条可见消息之后**（`thinkingBlockAnchors`），跑完的轮次把
+ * 入口收进那段回复的脚注，只有从脚注点开时才铺出 `panel` 形态。
+ *
+ * 这里唯一需要守的约束是**这一行只挂一个块**。除了正在跑的那一轮，历史里恢复的中断
+ * 思考、中断在半路还没有回复可挂的轮次同样要入口，它们各自成块之后就会并排成两段原文：
+ * 上面一个 `Thought`、下面一个 `Thinking`，读者分不清哪个是这一轮的思考。所以旧轮次
+ * 只在流里没有别的块时，才由「最新那条没有脚注可挂的轮次」占这一行。
+ *
+ * 返回的是按顺序排好的行：对话行 `{ type: 'message', message, footnote }`（`footnote`
+ * 表示这一行带脚注入口）与思考块
+ * `{ type: 'thinking', round, panel, collapsed, running, latest }`。
+ */
+export function planThinkingFlow(
+  messages,
+  { rounds, thinkingRunning = false, liveTurnKey = '', openKey = null } = {}
+) {
+  const rows = Array.isArray(messages) ? messages : []
+  const activityRounds = Array.isArray(rounds) ? rounds : []
+  const latestRound = activityRounds[activityRounds.length - 1] ?? null
+  // 新一轮刚开跑、还没产出自己的活动时，最新一块仍属于上一轮：这时候不能把它当成
+  // 这一轮的思考，否则标题行的「Thinking」下面铺的是上一轮的原文。中断留下的那份
+  // 续跑思考是例外——它马上会被并进这一轮。
+  const latestRoundResumable = Boolean(
+    latestRound?.messages.some(
+      (message) => message?.kind === 'reasoning' && message.resumableThinking
+    )
+  )
+  const latestThinkingRound =
+    thinkingRunning &&
+    latestRound &&
+    !turnLogHeadFollowsTurn({ roundKey: latestRound.key, turnKey: liveTurnKey }) &&
+    !latestRoundResumable
+      ? null
+      : latestRound
+  const liveKey = thinkingRunning ? (latestThinkingRound?.key ?? null) : null
+  const thinkingRounds = new Map()
+  for (const round of activityRounds) {
+    if (round.messages.some((message) => message?.kind === 'reasoning')) {
+      thinkingRounds.set(round.key, round)
+    }
+  }
+  const anchors = thinkingBlockAnchors(rows)
+  // 脚注只挂在**这一轮回复的最后一段**上：前面几段的脚注本来就被 CSS 隐掉了，挂上去
+  // 也点不到。正在跑的那一轮由流里的块承担，不挂脚注。
+  const footnotedKeys = new Set()
+  for (const [key, round] of thinkingRounds) {
+    if (round.key === liveKey) continue
+    const anchor = anchors.get(key)
+    if (anchor?.kind === 'message' && anchor.role === 'assistant') footnotedKeys.add(key)
+  }
+  const footnoteOf = (message) => {
+    if (message.kind !== 'message' || message.role !== 'assistant') return null
+    const turnKey = message.turnId ?? ''
+    if (!footnotedKeys.has(turnKey)) return null
+    return anchors.get(turnKey) === message ? turnKey : null
+  }
+  let flowKey = liveKey
+  if (flowKey == null) {
+    for (let index = activityRounds.length - 1; index >= 0; index -= 1) {
+      const round = activityRounds[index]
+      if (!thinkingRounds.has(round.key) || footnotedKeys.has(round.key)) continue
+      flowKey = round.key
+      break
+    }
+  }
+  const block = (round, { panel = false, collapsed = false } = {}) => ({
+    type: 'thinking',
+    round,
+    panel,
+    collapsed,
+    running: round.key === liveKey,
+    latest: round.key === latestThinkingRound?.key
+  })
+  const out = []
+  const inserted = new Set()
+  for (const message of rows) {
+    const footnote = footnoteOf(message)
+    if (!isActivityMessage(message))
+      out.push({ type: 'message', message, footnote: footnote != null })
+    const turnKey = message.turnId ?? ''
+    const round = thinkingRounds.get(turnKey)
+    if (!round || anchors.get(turnKey) !== message || inserted.has(turnKey)) continue
+    inserted.add(turnKey)
+    if (round.key === liveKey) {
+      out.push(block(round))
+      continue
+    }
+    if (openKey === round.key) {
+      out.push(block(round, { panel: true }))
+      continue
+    }
+    // 落点不是一段回复（notice / 用户消息）时没有脚注可挂：这一轮的思考只能由块自己
+    // 承担，收成一行等读者点开。但流里已经有一个块时不再并排挂第二个。
+    if (footnote == null && round.key === flowKey) out.push(block(round, { collapsed: true }))
+  }
+  // 没有回复落点的轮次（中断在半路、只有工具没有正文）连落点都没有：它的入口只能是
+  // 块自己，否则这段思考在界面上完全消失。
+  for (const round of activityRounds) {
+    if (inserted.has(round.key) || round.key !== flowKey) continue
+    if (
+      !round.messages.some((message) => message?.kind === 'reasoning' && message.resumableThinking)
+    )
+      continue
+    inserted.add(round.key)
+    // 正在跑的那一轮由这个块承担：它得是摊开的，收着的「Thinking」看起来像没在跑。
+    out.push(block(round, { collapsed: round.key !== liveKey }))
+  }
+  const latestBlock = latestThinkingRound ? thinkingRounds.get(latestThinkingRound.key) : null
+  if (latestBlock && latestBlock.key === flowKey && !inserted.has(flowKey)) {
+    inserted.add(flowKey)
+    out.push(block(latestBlock, { collapsed: flowKey !== liveKey }))
+  }
+  return out
 }
 
 /** 「轮次一」这样的位置名：位置在停靠区里，不在整场会话里。 */

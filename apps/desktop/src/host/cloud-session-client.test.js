@@ -67,6 +67,26 @@ describe('cloud session client', () => {
     expect(mutations).toBe(1)
   })
 
+  it('retries a timed-out read instead of surfacing the first timeout', async () => {
+    let attempts = 0
+    globalThis.fetch = vi.fn((_url, init) => {
+      attempts += 1
+      if (attempts === 1) {
+        return new Promise((_resolve, reject) => {
+          init.signal.addEventListener(
+            'abort',
+            () => reject(new DOMException('timed out', 'AbortError')),
+            { once: true }
+          )
+        })
+      }
+      return Promise.resolve(wireJson({ ok: true, data: { id: 's' } }))
+    })
+    const client = createCloudSessionClient({ url: 'http://127.0.0.1:8787', token: 'x', timeoutMs: 10 })
+    await expect(client.detail('s')).resolves.toEqual({ id: 's' })
+    expect(attempts).toBe(2)
+  })
+
   it('retries an idempotent lease but still never replays the mutation body', async () => {
     let leases = 0
     let patches = 0
@@ -102,6 +122,29 @@ describe('cloud session client', () => {
     await expect(client.list({ cursor: '2', limit: 2 })).resolves.toEqual({ sessions: [], nextCursor: '4' })
     expect(calls[0].url).toBe('https://cloud.example.test/api/v1/sessions?cursor=2&limit=2')
     expect(new Headers(calls[0].init.headers).get('authorization')).toBe('Bearer secret')
+  })
+
+  it('coalesces concurrent running lease polls', async () => {
+    let release
+    const gate = new Promise((resolve) => {
+      release = resolve
+    })
+    const calls = []
+    globalThis.fetch = vi.fn(async (url, init) => {
+      calls.push({ url: String(url), init })
+      expect(new URL(String(url)).pathname).toBe('/v1/sessions/running')
+      await gate
+      return wireJson({ ok: true, data: { sessionIds: ['s'] } })
+    })
+    const client = createCloudSessionClient({ url: 'http://127.0.0.1:8787', token: 'x' })
+    const first = client.running()
+    const second = client.running()
+    release()
+    await expect(Promise.all([first, second])).resolves.toEqual([
+      { sessionIds: ['s'] },
+      { sessionIds: ['s'] }
+    ])
+    expect(calls).toHaveLength(1)
   })
 
   it('supports metadata, search, stats, fork, delete, changes and object bytes', async () => {

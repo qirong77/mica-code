@@ -97,6 +97,8 @@ const SHORT_QUERY_REUSE_MS = 5_000;
 const SHORT_QUERY_REUSE_ENTRIES = 8;
 /** 会话列表复用表的上限：侧栏只翻前面几页，留 8 组够用。 */
 const SESSION_LIST_CACHE_ENTRIES = 8;
+/** Limit checkpoint prefix comparison so an early rewrite mismatch does not load the whole history. */
+const CHECKPOINT_COMPARE_BATCH = 128;
 
 /**
  * 压缩写下的 `displayUsage` 是否还作数：它描述的是「压缩之后」的占用，比压缩前那条
@@ -1099,18 +1101,30 @@ export class SqliteRepository implements SessionRepository {
           ?.count ?? 0;
       if (input.keepMessages > existingCount)
         throw new InvalidCheckpointError('keepMessages exceeds the existing message count');
-      const candidateCount = Math.max(0, Math.min(messages.length, existingCount - input.keepMessages));
-      const existingRows = candidateCount === 0
-        ? []
-        : all<MessageRow>(
-            this.db,
-            'SELECT * FROM messages WHERE session_id=? ORDER BY seq LIMIT ? OFFSET ?',
-            [sessionId, candidateCount, input.keepMessages],
-          );
-      const existingParts = new Map<string, PartRow[]>();
-      if (existingRows.length > 0) {
-        const lastSeq = existingRows.at(-1)!.seq;
+      // A compaction or a stale client baseline can send keepMessages=0 with
+      // the entire history unchanged. Deleting and reinserting those rows
+      // fires every FTS/object trigger and can hold the only SQLite writer for
+      // 10+ seconds. Extend the retained prefix whenever the logical content is
+      // identical, preserving message/part IDs and skipping that rewrite. Read
+      // candidates in bounded chunks and stop at the first mismatch: a rewrite
+      // normally differs at the first changed row, so loading the entire old
+      // history just to discover that fact needlessly holds BEGIN IMMEDIATE.
+      let keepMessages = input.keepMessages;
+      const comparableCount = Math.min(messages.length, existingCount - input.keepMessages);
+      for (let offset = 0; offset < comparableCount;) {
+        // Probe the first row alone: full-history rewrites usually diverge
+        // immediately, while unchanged replays can switch to larger chunks.
+        const batchSize = offset === 0 ? 1 : CHECKPOINT_COMPARE_BATCH;
+        const count = Math.min(batchSize, comparableCount - offset);
+        const existingRows = all<MessageRow>(
+          this.db,
+          'SELECT * FROM messages WHERE session_id=? ORDER BY seq LIMIT ? OFFSET ?',
+          [sessionId, count, input.keepMessages + offset],
+        );
+        if (existingRows.length === 0) break;
+        const existingParts = new Map<string, PartRow[]>();
         const firstSeq = existingRows[0]!.seq;
+        const lastSeq = existingRows.at(-1)!.seq;
         for (const part of all<PartRow>(
           this.db,
           `SELECT p.* FROM parts p JOIN messages m ON m.id=p.message_id
@@ -1121,28 +1135,26 @@ export class SqliteRepository implements SessionRepository {
           parts.push(part);
           existingParts.set(part.message_id, parts);
         }
-      }
-      // A compaction or a stale client baseline can send keepMessages=0 with
-      // the entire history unchanged. Deleting and reinserting those rows
-      // fires every FTS/object trigger and can hold the only SQLite writer for
-      // 10+ seconds. Extend the retained prefix whenever the logical content is
-      // identical, preserving message/part IDs and skipping that rewrite.
-      let keepMessages = input.keepMessages;
-      for (const message of messages) {
-        const existing = existingRows[keepMessages - input.keepMessages];
-        if (!existing || !checkpointMessageMatches(existing, existingParts.get(existing.id) ?? [], message))
-          break;
-        keepMessages++;
+        let mismatch = false;
+        for (let index = 0; index < existingRows.length; index += 1) {
+          const existing = existingRows[index]!;
+          const message = messages[offset + index]!;
+          if (!checkpointMessageMatches(existing, existingParts.get(existing.id) ?? [], message)) {
+            mismatch = true;
+            break;
+          }
+          keepMessages += 1;
+        }
+        if (mismatch || existingRows.length < count) break;
+        offset += count;
       }
       const boundary = keepMessages === 0
         ? null
-        : keepMessages === input.keepMessages
-          ? get<{ seq: number }>(
-              this.db,
-              'SELECT seq FROM messages WHERE session_id=? ORDER BY seq LIMIT 1 OFFSET ?',
-              [sessionId, keepMessages - 1],
-            )
-          : existingRows[keepMessages - input.keepMessages - 1] ?? null;
+        : get<{ seq: number }>(
+            this.db,
+            'SELECT seq FROM messages WHERE session_id=? ORDER BY seq LIMIT 1 OFFSET ?',
+            [sessionId, keepMessages - 1],
+          );
       if (keepMessages > 0 && !boundary)
         throw new InvalidCheckpointError('keepMessages exceeds the existing message count');
       const tail = 'session_id=?' + (boundary ? ' AND seq > ?' : '');

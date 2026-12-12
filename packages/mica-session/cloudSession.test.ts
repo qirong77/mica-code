@@ -67,6 +67,27 @@ describe('CloudSessionClient', () => {
     expect(reads).toBe(2);
   });
 
+  it('coalesces concurrent running lease polls', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const transport = vi.fn(async (url: URL) => {
+      expect(url.pathname).toBe('/v1/sessions/running');
+      await gate;
+      return wireResponse({ ok: true, data: { sessionIds: ['s'] } });
+    });
+    const client = new CloudSessionClient('http://127.0.0.1:9877', '', transport as unknown as typeof fetch);
+    const first = client.running();
+    const second = client.running();
+    release();
+    await expect(Promise.all([first, second])).resolves.toEqual([
+      { sessionIds: ['s'] },
+      { sessionIds: ['s'] },
+    ]);
+    expect(transport).toHaveBeenCalledTimes(1);
+  });
+
   it('reads lightweight metadata without downloading the session body', async () => {
     const transport = vi.fn(async (url: URL) => {
       expect(url.pathname).toBe('/v1/sessions/s/meta');

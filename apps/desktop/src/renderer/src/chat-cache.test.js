@@ -30,10 +30,10 @@ describe('nextChatCache', () => {
     let cache = []
     for (const id of ['a', 'b', 'c', 'd', 'e', 'f']) cache = nextChatCache(cache, id)
     expect(cache).toHaveLength(CHAT_CACHE_LIMIT)
-    expect(cache).toEqual(['b', 'c', 'd', 'e', 'f'])
+    expect(cache).toEqual(['a', 'b', 'c', 'd', 'e', 'f'].slice(-CHAT_CACHE_LIMIT))
     // 回到 b：它还在缓存里，从「最旧」变成「最新」
     cache = nextChatCache(cache, 'b')
-    expect(cache).toEqual(['c', 'd', 'e', 'f', 'b'])
+    expect(cache).toEqual(['e', 'f', 'b'].slice(-CHAT_CACHE_LIMIT))
     // 淘汰掉 a 之后再回来，a 需要重新挂载（走 restore）
     expect(cache).not.toContain('a')
   })

@@ -8,6 +8,9 @@ import {
 } from '@packages/mica-common/wireObfuscation.js'
 
 const READ_RETRY_DELAYS_MS = [200, 600]
+// Running leases only drive a sidebar hint. A dead proxy must not occupy the
+// client for the generic 30s request budget, especially while the renderer polls.
+const RUNNING_TIMEOUT_MS = 8_000
 /** Idempotent writes (lease/release) get the same treatment as reads. */
 const WRITE_RETRY_DELAYS_MS = [250, 750, 2000]
 const HISTORY_CACHE_ENTRIES = 4
@@ -65,6 +68,7 @@ export function createCloudSessionClient({
   const historyCache = new Map()
   const historyInflight = new Map()
   let historyCacheBytes = 0
+  let runningInflight
 
   async function requestOnce(path, {
     method = 'GET',
@@ -72,9 +76,10 @@ export function createCloudSessionClient({
     bytes = false,
     signal,
     ifNoneMatch,
-    includeResponseMetadata = false
+    includeResponseMetadata = false,
+    timeoutMs: requestTimeoutMs
   } = {}) {
-    const timeout = AbortSignal.timeout(timeoutMs)
+    const timeout = AbortSignal.timeout(requestTimeoutMs ?? timeoutMs)
     const deadline = signal ? AbortSignal.any([signal, timeout]) : timeout
     await ensureSessionServiceRegistered(selected, fetchImpl)
     try {
@@ -139,7 +144,7 @@ export function createCloudSessionClient({
       } catch (error) {
         const transient =
           error instanceof CloudSessionServiceError &&
-          (error.code === 'network_error' || [502, 503, 504].includes(error.status))
+          (error.code === 'network_error' || error.code === 'timeout' || [502, 503, 504].includes(error.status))
         if (
           !transient ||
           attempt >= retries.length ||
@@ -232,7 +237,17 @@ export function createCloudSessionClient({
   return {
     health: () => request('health'),
     list: ({ cursor, limit } = {}) => request(`v1/sessions${query({ cursor, limit })}`),
-    running: () => request('v1/sessions/running'),
+    running: () => {
+      if (runningInflight) return runningInflight
+      const pending = request('v1/sessions/running', {
+        timeoutMs: RUNNING_TIMEOUT_MS,
+        retryDelaysMs: READ_RETRY_DELAYS_MS
+      }).finally(() => {
+        if (runningInflight === pending) runningInflight = undefined
+      })
+      runningInflight = pending
+      return pending
+    },
     search: (q, limit) => request(`v1/sessions/search${query({ q, limit })}`),
     stats: ({ from, to } = {}) => request(`v1/stats${query({ from, to })}`),
     meta,

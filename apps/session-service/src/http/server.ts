@@ -184,6 +184,10 @@ function pathname(request: IncomingMessage): string {
   return value === '/' ? value : value.replace(/\/$/, '');
 }
 
+function isExpectedLongPoll(path: string): boolean {
+  return path.includes('/relay/commands') || path.includes('/relay/requests/');
+}
+
 function sessionRoute(path: string, prefix: string): { id: string; action?: string } | undefined {
   if (!path.startsWith(`${prefix}/`)) return undefined;
   const rest = path.slice(prefix.length + 1).split('/');
@@ -235,6 +239,10 @@ export function createSessionServer(
     const requestPath = pathname(request);
     response.on('close', () => {
       const elapsed = performance.now() - startedAt;
+      // Relay command/response endpoints deliberately wait up to 25s. Logging
+      // every normal poll as a slow request floods journal and hides the real
+      // latency signals; errors and unusually long polls still remain visible.
+      if (isExpectedLongPoll(requestPath) && response.statusCode < 400 && elapsed < 30_000) return;
       if (elapsed < SLOW_REQUEST_MS && response.statusCode < 400) return;
       const ua = request.headers['user-agent'] ?? '-';
       const clientVersion = request.headers[MICA_CLIENT_VERSION_HEADER] ?? '-';

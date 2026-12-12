@@ -535,7 +535,7 @@ export default function App({ takeInitialPreview } = {}) {
   const rightTermActivityRef = useRef(new Map())
   const [activeId, setActiveId] = useState(bootstrap.activeId)
   const activeRef = useLatest(activeId)
-  // 右侧主区挂着哪几个会话（最近用过的最多 5 个）：切走的只隐藏、不卸载，见 chat-cache.js
+  // 右侧主区挂着哪几个会话（当前 + 最近一个）：切走的只隐藏、不卸载，见 chat-cache.js
   const [chatCache, setChatCache] = useState(() => (bootstrap.activeId ? [bootstrap.activeId] : []))
   // 面板里可见的是活跃会话那一组；TerminalHost 拿到的是全量列表，别的会话的
   // PTY 只是被隐藏，切回来时不会重开 shell。
