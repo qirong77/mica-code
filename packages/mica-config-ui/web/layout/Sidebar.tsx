@@ -17,37 +17,45 @@ type SidebarGroup = { key: string; label?: string; items: SidebarEntry[] };
 // 带 `available` 的条目由宿主能力决定是否出现（Appearance 依赖宿主注册的主题能力）。
 //
 // Performance 不带门控：入口始终在，拿不到数据由页面说明。
-const groups: SidebarGroup[] = [
-  {
-    key: 'general',
-    items: [
-      { key: 'config', label: 'Config' },
-      // 主题能力由宿主注册；没注册时这一页不出现（不给点了没反应的单选）。
-      { key: 'appearance', label: 'Appearance', available: hasConfigWebThemeHost },
-    ],
-  },
-  {
-    key: 'agent',
-    label: 'Agent',
-    items: [
-      { key: 'capabilities', label: 'Capabilities' },
-      { key: 'skills', label: 'Skills' },
-      { key: 'mcp', label: 'MCP' },
-      { key: 'roles', label: 'Roles' },
-      { key: 'plugins', label: 'Plugins' },
-    ],
-  },
-  {
-    key: 'sessions',
-    label: 'Sessions',
-    items: [{ key: 'sessions', label: 'Sessions' }],
-  },
-  {
-    key: 'diagnostics',
-    label: 'Diagnostics',
-    items: [{ key: 'performance', label: 'Performance' }],
-  },
-];
+//
+// Stats 的数据与页面都在宿主里（桌面端传 `statsPage`），没有数据的宿主不出现这个入口——
+// 它是这一列里的普通一项，不再单独占一整页。
+function sidebarGroups(statsAvailable: boolean): SidebarGroup[] {
+  return [
+    {
+      key: 'general',
+      items: [
+        { key: 'config', label: 'Config' },
+        // 主题能力由宿主注册；没注册时这一页不出现（不给点了没反应的单选）。
+        { key: 'appearance', label: 'Appearance', available: hasConfigWebThemeHost },
+      ],
+    },
+    {
+      key: 'agent',
+      label: 'Agent',
+      items: [
+        { key: 'capabilities', label: 'Capabilities' },
+        { key: 'skills', label: 'Skills' },
+        { key: 'mcp', label: 'MCP' },
+        { key: 'roles', label: 'Roles' },
+        { key: 'plugins', label: 'Plugins' },
+      ],
+    },
+    {
+      key: 'sessions',
+      label: 'Sessions',
+      items: [
+        ...(statsAvailable ? [{ key: 'stats' as const, label: 'Stats' }] : []),
+        { key: 'sessions', label: 'Sessions' },
+      ],
+    },
+    {
+      key: 'diagnostics',
+      label: 'Diagnostics',
+      items: [{ key: 'performance', label: 'Performance' }],
+    },
+  ];
+}
 
 type SidebarProps = {
   section: ConfigWebAppSection;
@@ -61,15 +69,20 @@ type SidebarProps = {
   onClose?(): void;
   /** 「回到应用」的文案，默认「返回应用」。 */
   closeLabel?: string;
-  /** 桌面宿主提供的统计页入口；统计页属于宿主，不在配置页包内实现。 */
-  onOpenStats?(): void;
+  /** 桌面宿主提供了统计页；统计页属于宿主，不在配置页包内实现。 */
+  statsAvailable?: boolean;
 };
 
-export function Sidebar({ section, onChange, onClose, closeLabel = '返回应用', onOpenStats }: SidebarProps) {
+export function Sidebar({
+  section,
+  onChange,
+  onClose,
+  closeLabel = '返回应用',
+  statsAvailable = false,
+}: SidebarProps) {
   const BackIcon = appIcons.chevronLeft;
-  const StatsIcon = appIcons.stats;
   // 宿主拿不到数据的整组直接不渲染，不留一个只有标题的空组。
-  const visibleGroups = groups
+  const visibleGroups = sidebarGroups(statsAvailable)
     .map((group) => ({ ...group, items: group.items.filter((item) => !item.available || item.available()) }))
     .filter((group) => group.items.length > 0);
   return (
@@ -86,16 +99,6 @@ export function Sidebar({ section, onChange, onClose, closeLabel = '返回应用
         <span className="brand-tag">设置</span>
       </div>
       <nav className="nav-menu">
-        {onOpenStats ? (
-          <div className="nav-group">
-            <button className="nav-item" type="button" onClick={onOpenStats}>
-              <span className="nav-icon">
-                <StatsIcon size={14} strokeWidth={2} />
-              </span>
-              <span className="nav-label">Stats</span>
-            </button>
-          </div>
-        ) : null}
         {visibleGroups.map((group) => (
           <div
             key={group.key}

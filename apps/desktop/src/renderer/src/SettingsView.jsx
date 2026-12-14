@@ -1,7 +1,12 @@
 // 编辑器（应用自带的 monaco）与数据源都在渲染层入口（main.jsx）注册过一次：会话详情、
 // 插件卡片也会在设置页之外打开，跟着设置页懒加载会晚一拍。
 import { ConfigWebApp } from '@mica-config-ui/web'
-import { useMemo } from 'react'
+import { Suspense, lazy, useMemo } from 'react'
+
+// 统计页只在用户真的点开 Stats 时才拉进来：它带着图表与日历，打开设置本身不该付这份成本。
+const StatsPage = lazy(() =>
+  import('./stats/StatsView').then((module) => ({ default: module.StatsView }))
+)
 
 /**
  * 设置 / 插件页：整页打开的配置页。
@@ -15,6 +20,9 @@ import { useMemo } from 'react'
  *
  * 每次打开都重新挂载（`key` 含 section / 插件 id）：入口决定了落在哪一页，残留的上一页
  * 导航状态会让人以为点错了地方（例如从插件菜单进却停在上次的 Performance）。
+ *
+ * 统计页（Stats）由这里作为 `statsPage` 注入：它的数据与图表都活在渲染层，配置页包不该
+ * 认识这些东西；对用户来说它只是导航里的普通一项，内容落在右侧内容区。
  */
 export function SettingsView({
   section = 'config',
@@ -23,8 +31,7 @@ export function SettingsView({
   capabilityTarget,
   onClose,
   onNewSession,
-  onOpenPluginPage,
-  onOpenStats
+  onOpenPluginPage
 }) {
   const targetId = capabilityTarget?.id
   const targetSessionId = capabilityTarget?.sessionId
@@ -65,7 +72,11 @@ export function SettingsView({
         closeLabel="返回对话"
         onNewSession={onNewSession}
         onOpenPluginPage={onOpenPluginPage}
-        onOpenStats={onOpenStats}
+        statsPage={
+          <Suspense fallback={null}>
+            <StatsPage />
+          </Suspense>
+        }
       />
     </section>
   )

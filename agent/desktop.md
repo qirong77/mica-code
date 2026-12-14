@@ -66,7 +66,7 @@
 - `electron.vite.config.mjs` 的 `resolve.dedupe: ['react', 'react-dom']` 不能删。
 - `tablerIconDeepImports()` 只影响 build，新增图标无需同步清单。
 - 页面根节点必须套 `renderer/src/ErrorBoundary.jsx`。按需视图统一用 `renderer/src/lazy-view.jsx` 的 `lazyView(loader, name)`：校验导出、局部捕获失败，重试时重建 lazy 实例；外层仍由 `Suspense` 提供加载占位，单个视图失败不能卸掉整个对话页面。
-- 统计页与文件视图都是首次打开才挂载、之后隐藏保留：只有动态 import 但首屏无条件渲染 lazy 组件仍会下载其依赖，不算按需加载。整页插件入口先按清单显示，`plugin-entries.js` 只在页面实际渲染时加载其模块；卡片所需的 summary/width 仍读插件模块，但逐个到位即发布，不等所有入口一起完成。
+- 文件视图首次打开才挂载、之后隐藏保留；统计页是设置页里的一页，点开才挂载、切走即卸载。只有动态 import 但首屏无条件渲染 lazy 组件仍会下载其依赖，不算按需加载。整页插件入口先按清单显示，`plugin-entries.js` 只在页面实际渲染时加载其模块；卡片所需的 summary/width 仍读插件模块，但逐个到位即发布，不等所有入口一起完成。
 - 运行时启动即 `stripContainerEnv()`；受控浏览器与终端 socket 只在 `will-quit` 关闭。
 - 同一时刻只起一个 Electron 实例；验证时串行。
 
@@ -186,9 +186,9 @@ Session Service 中继到 B 执行，不需要运行地址、端口直连或 Con
 
 ## 统计页
 
-- 当前 Stats 视图可见时才加载 ECharts，和首个 `stats:read` 并行。KPI 和明细表不等待图表模块，失败留在各自的图表局部。共享的会话详情默认打开「对话记录」，逐请求统计只在打开「用量」时读取，失败不影响其它页签。
+- 统计页就是设置页导航里的普通一项（Sessions 组的 Stats），内容渲染在设置页右侧内容区，不再是一套盖住整个窗口的独立视图：`SettingsView` 把 `<StatsView />` 作为 `statsPage` 注入 `ConfigWebApp`，配置页包只负责这一项导航与内容区，不认识统计的数据与图表；浏览器宿主不传 `statsPage`，那列里就没有 Stats。视图状态因此只有 chat / files 两个值，`App.jsx` 里没有 `viewOwnsWindow` 这套让位逻辑，返回走设置页自己的「返回对话」。
 
-- 统计页和编辑器一样是**整窗的一层**（`App.jsx` 的 `viewOwnsWindow`）：进页面时会话列表整个让出（侧栏宽度归 0、左上留出红绿灯的位置、侧栏开关不画、手机抽屉收起），返回只走主区顶栏最左的「返回对话」，⌘K 在这两页里也是先回对话再聚焦搜索框。视图本身不写进 layout 的折叠偏好，退出后按用户原来那份复原。
+- 页头用设置页公共的 `PageFrame`（标题「用量全景」、区间与活跃会话数作说明、右侧是区间切换与「清除单日筛选」），与其它页签同一套标题栏、分隔线和滚动区；`StatsView` 自己不再画整页外壳。进入这一页（组件挂载）时才开始加载 ECharts，和首个 `stats:read` 并行。KPI 和明细表不等待图表模块，失败留在各自的图表局部。共享的会话详情默认打开「对话记录」，逐请求统计只在打开「用量」时读取，失败不影响其它页签。
 
 - Stats 页（`renderer/src/stats/StatsView.jsx`）默认区间是**近 7 天**（只看今天会让日历与模型速度大半空着，要精确到某一轮就切「今天」），采用方案 A「用量全景」：四项 KPI（真实 Arco Card / Statistic）→ **活跃日历**（经 `OverviewVisuals` 的 `afterMetrics` 槽插在 KPI 条下面，和四项 KPI 同属「区间总量」这一层，不要压到页面下半部分）→ 每日用量趋势与 Token 环形构成 → 模型排行（宽卡片里排两列：单列时模型名贴卡片左边、数值贴右边，中间空出一千多像素，六个模型就占满一屏）。之后是三个各自独立的模块（`.stats-modules`，与 banner 同一条容器查询）：**模型速度 → 项目明细 → 来源明细**——它们原先挤在「精确明细」的页签里，点一下才看得见一个。项目明细是「上图下表」：上按来源堆叠的横条（`ProjectChart`，取用量最高的 12 个项目，高度按条数算而不是固定 216px——项目只有两三个时固定高度会把它们摊在一大片空白里），下是完整可排序的表；项目贡献图不再出现在 banner 里，同一份数据画两次会让人以为看漏了什么。最下面的「精确明细」只留会话明细与模型明细两个页签，会话行可打开原有共享详情。日历按近 12 个月 / 所选年份独立展示，点某日才改变顶部区间；其余模块与明细均与顶部区间一致。点项目＝把它下面的会话筛出来，再点同一行取消；筛选只作用于会话表，不改上方总量。
 - 日聚合与区间裁剪仍在 `scope.js`，`overview.js` 从这份结果投影总量 / 模型 / 项目，账本只加用量、不计会话；项目身份用完整 cwd。`usage-charts.jsx` / `chart-model.js` 按需使用现有 ECharts SVG 模块，颜色与顺序只认 `stats/usage-series.js` 的共享定义，订阅主题即时重绘并在卸载时清理实例 / observer。日期点选仅展示精确值，不暗改全页筛选；缺失日期补零，单日不推测小时数据，缓存命中率以输入为分母、环图占比以全部 Tokens 为分母。模型点击进入模型明细、项目点击筛出它的会话。`StatsPanel` 与 `stats.css` 只负责本页 Arco 卡片和布局，不叠旧自绘卡片皮肤。
@@ -242,7 +242,7 @@ Session Service 中继到 B 执行，不需要运行地址、端口直连或 Con
 - 实际打开新文件时，在旧页签同步输入之后并发请求正文和 Monaco chunk；读失败不等 Monaco，只有文件与编辑器都就绪且页签仍有效才建模型。不因进入空编辑器或聊天页提前下载 Monaco。
 - **编辑器窗口**（`?editor=<绝对路径>`）是「一个文件一扇窗」：`main/editor-window.js` 建窗（与主窗口同一套 preload 与外观，同路径只留一扇、关掉即销毁，**不进**主窗口的 `windows` 集合，不参与未读徽标 / 标题后缀 / 切服务器），地址是**本机页面**加这个参数——要打开的文件在这台机器上，窗口就算正连着另一台运行时也必须落本机。`main.jsx` 按参数选 `EditorWindow` 视图：一条可拖动的 h-8 标题条 + `EditorWorkspace`（`showFilePath`），底栏左下 Git 分支、右下当前文件路径。入口有两条：文件树右键「在新窗口打开」（`micaClient.openEditorWindow(path)` → `mica:editor-window`，sender 必须是自家窗口），以及插件启动器的 `openPath`（全局搜索第二行的 Mica 入口）——所以**用全局搜索打开默认落在新窗口**，当前窗口不动。浏览器宿主没有窗口，右键菜单里不出现这一项。
 - 对话输入框上方和编辑器底栏的分支名、目录共用 `StatusBarAction`（基于共享 `ArcoAction`）。选择器跟随当前按钮定位。允许原生拖选与复制；选区涉及当前按钮时忽略鼠标点击，键盘触发不受影响。两个按钮都支持悬停预览（`renderer/src/hover-open.js`）：细指针停 160ms 展开，指针停在按钮或面板里不收起，离开 600ms 收起；悬停打开的那次**不抢焦点、不自动聚焦搜索框**，只有点击打开才把焦点放进面板。
-- 编辑器底部终端 `EditorTerminal.jsx` 复用 `TerminalHost`（`pane: 'terminal'`，一个标签页就是它的一个节点，PTY id 为 `<标签 id>:terminal`），不另写一套 xterm/PTY 装配：回放、失败重试、文件链接与对话底部终端完全同一份行为。开关与高度存 ui-state 的 `editorTerminal`，标签与 PTY 只属于页面。Ctrl+`与顶栏终端图标按视图分工——对话视图管会话终端、编辑器视图管编辑器终端，两处各装各的监听，不在同一处判断该切谁；统计页两者都没有——会话终端的显隐由 `chatTerminalVisible` 收窄成「只在对话视图」，那页不装 Ctrl+` 监听、也不出顶栏图标，否则按会话记住的展开状态会把终端默认带进整窗的统计页；右键文件树 / 资源管理器根节点的「在终端中打开」把目录递给面板，一个标签一个目录。关闭标签前用 `terminal:foreground` 问一次前台在跑什么（`processRunning` 是轮询出来的滞后标记，实时 `ps` 才拦得住刚起的命令），命中就二次确认。外壳原有主窗口点关闭只隐藏、保留页面和 PTY，不触发标签关闭确认；Connections 创建的普通窗口不适用这套保活规则。页面卸载 / 刷新时把 PTY 一并 dispose——PTY 活在运行时里，页面没了它不会自己结束。
+- 编辑器底部终端 `EditorTerminal.jsx` 复用 `TerminalHost`（`pane: 'terminal'`，一个标签页就是它的一个节点，PTY id 为 `<标签 id>:terminal`），不另写一套 xterm/PTY 装配：回放、失败重试、文件链接与对话底部终端完全同一份行为。开关与高度存 ui-state 的 `editorTerminal`，标签与 PTY 只属于页面。Ctrl+`与顶栏终端图标按视图分工——对话视图管会话终端、编辑器视图管编辑器终端，两处各装各的监听，不在同一处判断该切谁；会话终端的显隐由 `chatTerminalVisible` 收窄成「只在对话视图」，编辑器那页不装 Ctrl+` 监听、也不出顶栏图标；右键文件树 / 资源管理器根节点的「在终端中打开」把目录递给面板，一个标签一个目录。关闭标签前用 `terminal:foreground` 问一次前台在跑什么（`processRunning` 是轮询出来的滞后标记，实时 `ps` 才拦得住刚起的命令），命中就二次确认。外壳原有主窗口点关闭只隐藏、保留页面和 PTY，不触发标签关闭确认；Connections 创建的普通窗口不适用这套保活规则。页面卸载 / 刷新时把 PTY 一并 dispose——PTY 活在运行时里，页面没了它不会自己结束。
 - Git 分暂存/工作区两段，写操作仅 stage/unstage/discard（含文件夹级 `git:discard-dir`），一律先确认；所有 Git 命令带 `GIT_OPTIONAL_LOCKS=0`。文件夹回退（`git-ops.js` 的 `discardDirectory`）让 git 自己枚举目录条目再 `restore --worktree`，所以被筛选隐藏的改动、还没进面板的未跟踪文件一并回退，删掉未跟踪的计数回给界面；恢复来源是**索引**而不是 HEAD（与单文件版一致），拒绝回退整个仓库。
 - diff 编辑器的行悬停显示该行作者 / 提交 / 时间：`git:blame` 走 `git-blame.js`，`{ ref }` 查某个提交、`{ index: true }` 查索引、都不给查工作区（未提交的行如实说「未提交的更改」并给上一版提交），读不到时回 `{ error }` 而不是抛错。这一侧到底是哪份内容由 `git:file` 返回的 `blame` 说明，渲染层不按 mode 猜；模型与悬停的连接在 `renderer/src/git-blame-hover.js`（`bindBlameModel`），格式化与缓存去重在 `git-blame.js`（`buildBlameHover` / `createBlameResolver`）。
 - 普通文件编辑器（主界面与独立编辑器共用 `FilesView`）在光标所在行末尾显示只读的当前行 blame：`renderer/src/git-blame-line.js` 用 Monaco injected text 画淡色「作者，多久前 • 单行提交摘要」，提示不进入 model、剪贴板或 undo。只对已保存的真实 `file:` model 请求当前工作区 blame；虚拟文档、未保存内容、未跟踪/非仓库/读取失败均静默不画。单行过长不查询，工作区记录与屏幕行文本不符也不显示；请求有短延迟，并以 model、版本、行号和路径校验晚回结果，防止快速移动或切换页签覆盖新内容；diff 的悬停链路不共用这层装饰。
@@ -267,8 +267,8 @@ Session Service 中继到 B 执行，不需要运行地址、端口直连或 Con
 
 ## 侧栏入口与整页设置
 
-- 会话侧栏顶部保持固定导航顺序：清单 `desktop.entry.position: "top"` 的应用级入口 / New Session / Stats / Settings / 其它插件声明的侧栏入口 / Plugins。插件入口由清单 `desktop.entry` 声明、按清单顺序渲染（`Connections` 是浮层卡片）；`placement: "header"` 的入口不占侧栏位置，画在主区顶栏右侧那一簇的最左边（`Schedule` 是整页 + 顶栏图标——顶栏只有 32px 高，所以只画图标，窗口类图标仍贴最右），宿主只画一行与容器，不知道里面是什么；加一个桌面插件只改插件目录，不改侧栏代码。只声明 `desktop.page`、不写 `entry` 的插件不占这一列：它的整页入口是 Plugins 页里那张卡的「打开…」按钮（`plugin-entries.js` 的 `loadPluginPageEntry` 按 id 现取模块，`SettingsView` 经 `onOpenPluginPage` 交回 `App` 打开；标签就这样，不再占侧栏一行）。Plugins 虽然在最末，但它只是一个页面入口——点它进插件整页（目录 → 点一张卡进详情），不做下拉面板、不在侧栏里列插件。
-- 设置与插件页都以覆盖整窗的一层打开（`configPage` 状态 + `fixed inset-0` + 顶部拖拽条），不在对话区右侧再开一栏：配置页自带侧栏导航，套两层侧栏只会把内容挤窄。返回走配置页侧栏顶部的「返回对话」，主区顶栏的返回只管 Files / Stats。
+- 会话侧栏顶部保持固定导航顺序：清单 `desktop.entry.position: "top"` 的应用级入口 / New Session / Settings / 其它插件声明的侧栏入口 / Plugins。插件入口由清单 `desktop.entry` 声明、按清单顺序渲染（`Connections` 是浮层卡片）；`placement: "header"` 的入口不占侧栏位置，画在主区顶栏右侧那一簇的最左边（`Schedule` 是整页 + 顶栏图标——顶栏只有 32px 高，所以只画图标，窗口类图标仍贴最右），宿主只画一行与容器，不知道里面是什么；加一个桌面插件只改插件目录，不改侧栏代码。只声明 `desktop.page`、不写 `entry` 的插件不占这一列：它的整页入口是 Plugins 页里那张卡的「打开…」按钮（`plugin-entries.js` 的 `loadPluginPageEntry` 按 id 现取模块，`SettingsView` 经 `onOpenPluginPage` 交回 `App` 打开；标签就这样，不再占侧栏一行）。Plugins 虽然在最末，但它只是一个页面入口——点它进插件整页（目录 → 点一张卡进详情），不做下拉面板、不在侧栏里列插件。
+- 设置与插件页都以覆盖整窗的一层打开（`configPage` 状态 + `fixed inset-0` + 顶部拖拽条），不在对话区右侧再开一栏：配置页自带侧栏导航，套两层侧栏只会把内容挤窄。返回走配置页侧栏顶部的「返回对话」，主区顶栏的返回只管 Files。统计页是这一层里的一页（见「统计页」），不再是主区视图。
 - `SettingsView` 每次打开重新挂载，`key` 含 section 与插件 id：入口决定落在哪一页，残留的上一页导航会让人以为点错了地方。
 
 ## 受控浏览器与终端控制

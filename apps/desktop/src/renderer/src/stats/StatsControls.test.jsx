@@ -50,11 +50,11 @@ describe('stats controls', () => {
     expect(sharedDetail).toContain('tab === item.id ? <div key={item.id}>{item.content}</div> : null')
   })
 
-  it('starts the chart chunk from the visible stats effect without blocking the first read', () => {
+  it('starts the chart chunk from the mount effect without blocking the first read', () => {
     expect(stats + overview).not.toMatch(/from ['"]\.\/usage-charts/)
     expect(charts).toContain("import('./usage-charts')")
     expect(stats).toMatch(
-      /if \(!visible\) return undefined\s+(?:\/\/[^\n]*\n\s*)?void preloadUsageCharts\(\)[\s\S]*?window\.mica\.stats\.read\(requested\)/
+      /useEffect\(\(\) => \{\s+(?:\/\/[^\n]*\n\s+)?void preloadUsageCharts\(\)[\s\S]*?window\.mica\.stats\.read\(requested\)/
     )
     for (const name of ['DonutChart', 'TrendChart', 'ProjectChart']) {
       expect(charts).toContain(`lazyView(preloadUsageCharts, '${name}')`)

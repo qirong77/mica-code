@@ -5,6 +5,7 @@ import type { ProviderProtocol } from '@packages/mica-config/providerProtocol.js
 export type ConfigWebSection =
   | 'config'
   | 'appearance'
+  | 'stats'
   | 'sessions'
   | 'roles'
   | 'mcp'

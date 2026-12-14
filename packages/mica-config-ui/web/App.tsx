@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { DialogHost } from './components/DialogHost.js';
 import { ArcoSettings } from './components/ArcoSettings.js';
 import { Sidebar, type ConfigWebAppSection } from './layout/Sidebar.js';
@@ -40,8 +40,12 @@ export type ConfigWebAppProps = {
    * 浏览器宿主不传，插件详情里因此不出现那个按钮。
    */
   onOpenPluginPage?(pluginId: string): boolean | void | Promise<boolean | void>;
-  /** 打开桌面宿主的统计页；浏览器配置页不传。 */
-  onOpenStats?(): void;
+  /**
+   * 宿主自己的统计页内容（桌面端是用量全景）。
+   *
+   * 传了才在导航里出现 Stats，并与其它页签一样渲染在右侧内容区；浏览器配置页不传。
+   */
+  statsPage?: ReactNode;
 };
 
 export function App({
@@ -53,9 +57,11 @@ export function App({
   closeLabel,
   onNewSession,
   onOpenPluginPage,
-  onOpenStats,
+  statsPage,
 }: ConfigWebAppProps = {}) {
-  const [section, setSection] = useState<ConfigWebAppSection>(() => initialSection ?? readInitialSection());
+  const [section, setSection] = useState<ConfigWebAppSection>(
+    () => initialSection ?? readInitialSection(statsPage !== undefined),
+  );
   // 当前打开的插件详情：宿主（插件菜单）或地址栏（浏览器深链）指定，插件页只负责呈现。
   const [pluginId, setPluginId] = useState<string | null>(() => initialPluginId ?? readInitialPluginId());
 
@@ -90,11 +96,12 @@ export function App({
             onChange={(next) => void changeSection(next)}
             onClose={onClose}
             closeLabel={closeLabel}
-            onOpenStats={onOpenStats}
+            statsAvailable={statsPage !== undefined}
           />
           <div className="content-shell">
             {section === 'config' ? <ConfigPage /> : null}
             {section === 'appearance' ? <AppearancePage /> : null}
+            {section === 'stats' ? statsPage : null}
             {section === 'performance' ? <PerformancePage /> : null}
             {section === 'sessions' ? <SessionsPage /> : null}
             {section === 'roles' ? <RolesPage /> : null}
@@ -120,9 +127,9 @@ export function App({
   );
 }
 
-function readInitialSection(): ConfigWebAppSection {
+function readInitialSection(statsAvailable: boolean): ConfigWebAppSection {
   const candidate = new URLSearchParams(window.location.search).get('section');
-  return isSectionAvailable(candidate) ? (candidate as ConfigWebAppSection) : 'config';
+  return isSectionAvailable(candidate, statsAvailable) ? (candidate as ConfigWebAppSection) : 'config';
 }
 
 /** 深链里的插件详情（`?section=plugins&plugin=<id>`）：只认非空字符串，存在性由插件页判断。 */
@@ -140,12 +147,13 @@ function writeUrl({ section, plugin }: { section: ConfigWebAppSection; plugin: s
   window.history.replaceState(null, '', url);
 }
 
-/** 深链里的 section 必须真的存在，否则退回 Config。 */
-function isSectionAvailable(candidate: string | null): boolean {
+/** 深链里的 section 必须真的存在（且这个宿主真的有这一页），否则退回 Config。 */
+function isSectionAvailable(candidate: string | null, statsAvailable: boolean): boolean {
   if (!candidate) return false;
   const known: ConfigWebAppSection[] = [
     'config',
     'appearance',
+    ...(statsAvailable ? (['stats'] as const) : []),
     'performance',
     'sessions',
     'roles',

@@ -50,8 +50,7 @@ describe('isTerminalToggleShortcut', () => {
 describe('chatTerminalVisible', () => {
   it('shows the session terminal only in the chat view', () => {
     expect(chatTerminalVisible('chat', true)).toBe(true)
-    // 展开状态按会话记着，但统计页/编辑器没有会话终端的位置。
-    expect(chatTerminalVisible('stats', true)).toBe(false)
+    // 展开状态按会话记着，但编辑器里没有会话终端的位置。
     expect(chatTerminalVisible('files', true)).toBe(false)
   })
 

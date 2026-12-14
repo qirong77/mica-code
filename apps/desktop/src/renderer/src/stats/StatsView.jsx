@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Button, DataTable, Empty, Segmented, SelectMenu, Tag } from '@mica-config-ui/web'
+import { Button, DataTable, Empty, PageFrame, Segmented, SelectMenu, Tag } from '@mica-config-ui/web'
 import Alert from '@arco-design/web-react/es/Alert'
 import { IconX } from '@tabler/icons-react'
 import { CalendarHeatmap } from './charts'
@@ -730,7 +730,7 @@ function BySessionCard({ scoped, onDetail }) {
   )
 }
 
-export function StatsView({ visible }) {
+export function StatsView() {
   // 默认看近 7 天：只看今天会让活跃日历与模型速度大半空着（周末、刚换机器、只在昨天干过活
   // 都读不出东西），而近 7 天仍能回答「这几天花了多少」。要精确到某一轮就切「今天」。
   const [range, setRange] = useState('7d')
@@ -750,7 +750,6 @@ export function StatsView({ visible }) {
   rangeRef.current = range
 
   useEffect(() => {
-    if (!visible) return undefined
     // Start ECharts alongside the first stats read; chart slots handle loading/errors locally.
     void preloadUsageCharts().catch(() => {})
     const reads = createReadQueue(
@@ -790,8 +789,7 @@ export function StatsView({ visible }) {
     document.addEventListener('visibilitychange', onFocus)
     // 首次构建索引要遍历全部会话快照：运行时按进度推送，这里跟着刷新，页面因此是
     // 逐个填充而不是先空着等一次全量扫描。
-    // 页签没显示时整段都不挂（上面的 early return）：可见时索引补齐的进度推送直接跟着刷，
-    // 页面因此是逐个填充而不是先空着等一次全量扫描。
+    // 这一页只在被选中时挂载（切走就卸载），所以不需要额外的「可见」开关。
     const offChanged = window.mica.stats.onChanged?.(() => {
       // 扫描进度可能比读取更快：在途时只补一次最新结果，避免整份统计叠着传输/解析。
       void reads.refresh({ trailing: true })
@@ -804,7 +802,7 @@ export function StatsView({ visible }) {
       document.removeEventListener('visibilitychange', onFocus)
       offChanged?.()
     }
-  }, [visible])
+  }, [])
 
   const currentRangeKey = statsRangeKey(range)
   const sessions = useMemo(
@@ -817,11 +815,11 @@ export function StatsView({ visible }) {
   }, [snap, snapRangeKey, currentRangeKey, sessions])
 
   useEffect(() => {
-    if (!visible || requestedRangeRef.current === currentRangeKey) return
+    if (requestedRangeRef.current === currentRangeKey) return
     requestedRangeRef.current = currentRangeKey
     setLoading(true)
     void readQueueRef.current?.refresh({ trailing: true })
-  }, [visible, currentRangeKey])
+  }, [currentRangeKey])
 
   const calendar = useMemo(() => {
     const today = localDayKey(Date.now())
@@ -889,151 +887,143 @@ export function StatsView({ visible }) {
     ? `${overview.days[0].day} — ${overview.days.at(-1).day}`
     : rangeText
 
+  // 页头用设置页公共的 PageFrame：这一页现在的身份是导航里的普通一项，与 Performance、
+  // Sessions 共用同一条标题栏与同一种滚动区，不再自带一套整页外壳。
   return (
-    <section
-      className={`stats-view min-h-0 flex-1 flex-col overflow-hidden ${visible ? 'flex' : 'hidden'}`}
-      aria-hidden={!visible}
-    >
-      <div className="h-full min-h-0 overflow-y-auto">
-        <div className="stats-page">
-          <header className="stats-header">
-            <div>
-              <h1>用量全景</h1>
-              <p className="stats-meta">
-                {periodText} · {overview.totals.activeSessions} 个活跃会话
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              {isDayRange(range) && (
-                <Button
-                  size="compact"
-                  variant="ghost"
-                  onClick={() => setRange('today')}
-                  title="清除单日筛选"
-                  icon={<IconX size={12} />}
-                >
-                  {dayShort(range.day)}
-                </Button>
-              )}
-              <Segmented
-                size="compact"
-                value={isDayRange(range) ? 'day' : range}
-                options={RANGE_OPTIONS.map(([value, label]) => ({ value, label }))}
-                ariaLabel="统计区间"
-                onChange={setRange}
-              />
-            </div>
-          </header>
-          {loadError ? (
-            <Alert
-              type="error"
-              content={`用量数据读取失败：${loadError}`}
-              action={
-                <Button size="compact" onClick={() => void readQueueRef.current?.refresh()}>
-                  重试
-                </Button>
-              }
-            />
-          ) : null}
-          {loading && !snap ? (
-            <p className="py-8 text-center text-xs text-fg-muted">正在统计用量…</p>
-          ) : null}
-          {progress?.building && (
-            <Alert
-              type="info"
-              content={`正在统计会话用量 ${progress.done} / ${progress.total}，先展示已统计的部分…`}
-            />
+    <PageFrame
+      title="用量全景"
+      description={`${periodText} · ${overview.totals.activeSessions} 个活跃会话`}
+      actions={
+        <>
+          {isDayRange(range) && (
+            <Button
+              size="compact"
+              variant="ghost"
+              onClick={() => setRange('today')}
+              title="清除单日筛选"
+              icon={<IconX size={12} />}
+            >
+              {dayShort(range.day)}
+            </Button>
           )}
-          <OverviewVisuals
-            overview={overview}
-            metric={metric}
-            onMetricChange={setMetric}
-            onSelectModel={selectModel}
-            afterMetrics={
-              <ActivityModule
-                sessions={sessions}
-                activity={activity}
-                range={range}
-                onSelectDay={(day) => setRange({ day })}
-                calendar={calendar}
-              />
-            }
+          <Segmented
+            size="compact"
+            value={isDayRange(range) ? 'day' : range}
+            options={RANGE_OPTIONS.map(([value, label]) => ({ value, label }))}
+            ariaLabel="统计区间"
+            onChange={setRange}
           />
-          {/* banner 之后依次是三个各自独立的模块：模型速度 → 项目 → 来源。它们原先挤在
-              「精确明细」的页签里，点一下才看得见一个；现在一屏铺开，只是把需要横向比较
-              的表格留在最下面的明细区。活跃日历不在这里——它在 KPI 条下面（见上面的
-              `afterMetrics`），和四项 KPI 同属「区间总量」那一层。 */}
-          <div className="stats-modules">
-            <ModelSpeedModule scoped={activeScoped} />
-            <ProjectModule
-              rows={overview.projects}
-              total={overview.totals.totalTokens}
-              selected={projectFilter}
-              onSelect={selectProject}
-            />
-            <SourceModule scoped={activeScoped} />
-          </div>
-          <StatsPanel title="精确明细" extra="与上方图表使用同一统计区间" className="stats-details">
-            <div id="stats-details" className="stats-detail-tabs">
-              <Segmented
-                size="compact"
-                value={report}
-                options={REPORT_OPTIONS}
-                ariaLabel="用量明细"
-                onChange={setReport}
-              />
-            </div>
-            {(modelFilter !== null || projectFilter !== null) && (
-              <div className="stats-detail-toolbar">
-                <>
-                  <span className="stats-meta">
-                    会话筛选：
-                    {modelFilter ??
-                      overview.projects.find((row) => row.id === projectFilter)?.label}
-                    ，上方指标仍为全区间
-                  </span>
-                  <Button
-                    size="compact"
-                    variant="ghost"
-                    onClick={() => {
-                      setSelectedModel(null)
-                      setSelectedProject(null)
-                    }}
-                  >
-                    清除筛选
-                  </Button>
-                </>
-              </div>
-            )}
-            {report === 'sessions' &&
-              (filteredSessions.length ? (
-                <BySessionCard
-                  key={`${JSON.stringify(range)}:${modelFilter}:${projectFilter}`}
-                  scoped={filteredSessions}
-                  onDetail={setDetailSessionId}
-                />
-              ) : (
-                <Empty description="当前筛选下没有会话用量" />
-              ))}
-            {report === 'models' && (
-              <BreakdownReport
-                rows={overview.models}
-                type="models"
-                total={overview.totals.totalTokens}
-                selected={modelFilter}
-                onSelect={(id) => {
-                  setSelectedModel(id)
-                  setSelectedProject(null)
-                  showReport('sessions')
-                }}
-              />
-            )}
-          </StatsPanel>
-        </div>
+        </>
+      }
+    >
+      {loadError ? (
+        <Alert
+          type="error"
+          content={`用量数据读取失败：${loadError}`}
+          action={
+            <Button size="compact" onClick={() => void readQueueRef.current?.refresh()}>
+              重试
+            </Button>
+          }
+        />
+      ) : null}
+      {loading && !snap ? (
+        <p className="py-8 text-center text-xs text-fg-muted">正在统计用量…</p>
+      ) : null}
+      {progress?.building && (
+        <Alert
+          type="info"
+          content={`正在统计会话用量 ${progress.done} / ${progress.total}，先展示已统计的部分…`}
+        />
+      )}
+      <OverviewVisuals
+        overview={overview}
+        metric={metric}
+        onMetricChange={setMetric}
+        onSelectModel={selectModel}
+        afterMetrics={
+          <ActivityModule
+            sessions={sessions}
+            activity={activity}
+            range={range}
+            onSelectDay={(day) => setRange({ day })}
+            calendar={calendar}
+          />
+        }
+      />
+      {/* banner 之后依次是三个各自独立的模块：模型速度 → 项目 → 来源。它们原先挤在
+          「精确明细」的页签里，点一下才看得见一个；现在一屏铺开，只是把需要横向比较
+          的表格留在最下面的明细区。活跃日历不在这里——它在 KPI 条下面（见上面的
+          `afterMetrics`），和四项 KPI 同属「区间总量」那一层。 */}
+      <div className="stats-modules">
+        <ModelSpeedModule scoped={activeScoped} />
+        <ProjectModule
+          rows={overview.projects}
+          total={overview.totals.totalTokens}
+          selected={projectFilter}
+          onSelect={selectProject}
+        />
+        <SourceModule scoped={activeScoped} />
       </div>
+      <StatsPanel title="精确明细" extra="与上方图表使用同一统计区间" className="stats-details">
+        <div id="stats-details" className="stats-detail-tabs">
+          <Segmented
+            size="compact"
+            value={report}
+            options={REPORT_OPTIONS}
+            ariaLabel="用量明细"
+            onChange={setReport}
+          />
+        </div>
+        {(modelFilter !== null || projectFilter !== null) && (
+          <div className="stats-detail-toolbar">
+            <>
+              <span className="stats-meta">
+                会话筛选：
+                {modelFilter ??
+                  overview.projects.find((row) => row.id === projectFilter)?.label}
+                ，上方指标仍为全区间
+              </span>
+              <Button
+                size="compact"
+                variant="ghost"
+                onClick={() => {
+                  setSelectedModel(null)
+                  setSelectedProject(null)
+                }}
+              >
+                清除筛选
+              </Button>
+            </>
+          </div>
+        )}
+        {report === 'sessions' &&
+          (filteredSessions.length ? (
+            <BySessionCard
+              key={`${JSON.stringify(range)}:${modelFilter}:${projectFilter}`}
+              scoped={filteredSessions}
+              onDetail={setDetailSessionId}
+            />
+          ) : (
+            <Empty description="当前筛选下没有会话用量" />
+          ))}
+        {report === 'models' && (
+          <BreakdownReport
+            rows={overview.models}
+            type="models"
+            total={overview.totals.totalTokens}
+            selected={modelFilter}
+            onSelect={(id) => {
+              setSelectedModel(id)
+              setSelectedProject(null)
+              showReport('sessions')
+            }}
+          />
+        )}
+      </StatsPanel>
       {detailSessionId && (
         <SessionDetailModal sessionId={detailSessionId} onClose={() => setDetailSessionId(null)} />
       )}
-    </section>
+    </PageFrame>
   )
 }

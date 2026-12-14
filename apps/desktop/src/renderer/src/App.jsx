@@ -53,11 +53,10 @@ import { StatusBarAction } from './StatusBarAction'
 // 启动必需的三块留在入口：侧栏（会话列表）、对话视图、分支选择。
 // 其余视图各自带着自己的重依赖（FilesView→monaco、TerminalHost→xterm），
 // 按需加载才能让首屏不必先解析它们。
-const { FilesView, QuickSearch, SettingsView, StatsView, TerminalHost } = {
+const { FilesView, QuickSearch, SettingsView, TerminalHost } = {
   FilesView: lazyView(() => import('./EditorWorkspace'), 'EditorWorkspace'),
   QuickSearch: lazyView(() => import('./QuickSearch'), 'QuickSearch'),
   SettingsView: lazyView(() => import('./SettingsView'), 'SettingsView', { overlay: true }),
-  StatsView: lazyView(() => import('./stats/StatsView'), 'StatsView'),
   TerminalHost: lazyView(() => import('./TerminalHost'), 'TerminalHost')
 }
 import {
@@ -555,15 +554,13 @@ export default function App({ takeInitialPreview } = {}) {
   const handleFindRequestHandled = useCallback(() => setFindRequest(null), [])
   // 配置页的插件详情里点「打开面板」：面板活在对话里，所以这里先关掉整页设置，再把
   // 请求交给当前会话的 ChatView 去开——与上面的查找请求同一条一次性通道。
-  // 主区视图：chat | files | stats。对话里的路径链接、顶栏的编辑器按钮与插件评审都落到
-  // 这一层（编辑器就是这一层的 files 视图，不再另开窗口）；终端是主区底部可收起的下拉面板。
-  // 设置与插件不在这套视图里：它们是盖住整个窗口的一层（见下面的 configPage）。
+  // 主区视图：chat | files。对话里的路径链接、顶栏的编辑器按钮与插件评审都落到这一层
+  // （编辑器就是这一层的 files 视图，不再另开窗口）；终端是主区底部可收起的下拉面板。
+  // 设置、插件与统计不在这套视图里：它们是盖住整个窗口的一层（见下面的 configPage）。
   const [view, setView] = useState(() => {
     // 分享页只从对话开始（布局是跨页面共享的，别把分享者那边的视图带过来）
     if (shareView || urlState.sessionId) return 'chat'
-    return storedLayout().view === 'stats' || storedLayout().view === 'files'
-      ? storedLayout().view
-      : 'chat'
+    return storedLayout().view === 'files' ? 'files' : 'chat'
   })
   // Give the foreground conversation the first use of the connection. Never
   // hold the sidebar hostage if a conversation or the tunnel is already slow.
@@ -690,7 +687,6 @@ export default function App({ takeInitialPreview } = {}) {
   // 文件视图按需挂载：打开过一次后保持挂载（切回对话再切回来不丢已打开/未保存的文件），
   // 但没被打开过时它的 chunk（文件树、图标清单）不进启动路径。
   const [filesMounted, setFilesMounted] = useState(view === 'files')
-  const [statsMounted, setStatsMounted] = useState(view === 'stats')
   // 插件点开的一条 PR：主区整块切到编辑器并停在这份 `base...head` 对比上。
   const [reviewTarget, setReviewTarget] = useState(null)
   const [desktopFileOpen, setDesktopFileOpen] = useState(null)
@@ -700,7 +696,6 @@ export default function App({ takeInitialPreview } = {}) {
   }, [activeId])
   useEffect(() => {
     if (view === 'files') setFilesMounted(true)
-    if (view === 'stats') setStatsMounted(true)
   }, [view])
   // FilesView 第一次挂上来（filesReady 变真）时补开刚才排队的那次「打开文件」。
   useEffect(() => {
@@ -760,31 +755,25 @@ export default function App({ takeInitialPreview } = {}) {
   const [sidebarWidth, setSidebarWidth] = useState(savedSidebarWidth)
   const [resizingSidebar, setResizingSidebar] = useState(false)
   const sidebarWidthRef = useRef(sidebarWidth)
-  // 统计页是整窗的一层。编辑器从顶栏打开时改为覆盖页面的独立弹窗，底下的对话和侧栏
-  // 仍保留在原位，关闭编辑器即可回到刚才的上下文。
-  const viewOwnsWindow = view === 'stats'
-  const sidebarHidden = sidebarCollapsed || viewOwnsWindow
-  // 移动端的会话抽屉同理：进了这两页就收起，不再盖在上面；页面里也没有展开它的入口。
-  const drawerOpen = sessionsOpen && !viewOwnsWindow
   useEffect(() => {
-    if (drawerOpen || view !== 'chat') allowBackgroundReads()
-  }, [allowBackgroundReads, drawerOpen, view])
+    if (sessionsOpen || view !== 'chat') allowBackgroundReads()
+  }, [allowBackgroundReads, sessionsOpen, view])
   // 两个视图各有一套底部终端：对话的是会话终端，编辑器的是编辑器终端。同一格里只显示
   // 当前视图那一个——在编辑器里按下 Ctrl+` 却弹出会话的终端，用户分不清自己在操作谁。
   // 编辑器那套见 EditorTerminal（开关与它在同一份界面状态里）。
   const editorTerminal = useUiStateValue(EDITOR_TERMINAL_KEY, null)
   const editorTerminalOpen = editorTerminal?.open === true
-  // 会话终端只在对话里出现：统计页和编辑器一样是整窗的一层（`viewOwnsWindow`），把侧栏
-  // 都让出去了，却把底部终端带过去的话——那一格是「按会话记住的展开状态」，只要在对话里
-  // 开过终端，每次点 Stats 都会默认压着一条终端在图表下面。判定见 `chatTerminalVisible`。
+  // 会话终端只在对话里出现：编辑器把侧栏都让出去了，却把底部终端带过去的话——那一格是
+  // 「按会话记住的展开状态」，只要在对话里开过终端，每次打开编辑器都会默认压着一屏。
+  // 判定见 `chatTerminalVisible`。
   const terminalVisible = chatTerminalVisible(view, terminalOpen)
   /** 顶栏终端图标与 Ctrl+` 此刻管的是哪一个：编辑器视图里是编辑器终端。 */
   const activeTerminalOpen =
     view === 'files' ? editorTerminalOpen : view === 'chat' ? terminalVisible : false
   // 宽度状态变化时同步到根节点的变量（拖动分隔条期间由拖拽处理直接改写同一变量）
   useLayoutEffect(() => {
-    setLayoutVar(SIDEBAR_WIDTH_VAR, `${sidebarHidden ? 0 : sidebarWidth}px`)
-  }, [sidebarHidden, sidebarWidth])
+    setLayoutVar(SIDEBAR_WIDTH_VAR, `${sidebarCollapsed ? 0 : sidebarWidth}px`)
+  }, [sidebarCollapsed, sidebarWidth])
   const [prompt, setPrompt] = useState(null)
   const [branchPickerOpen, setBranchPickerOpen] = useState(false)
   const [cwdModalOpen, setCwdModalOpen] = useState(false)
@@ -1270,12 +1259,7 @@ export default function App({ takeInitialPreview } = {}) {
     if (typeof remoteLayout.sidebarCollapsed === 'boolean')
       setSidebarCollapsed(remoteLayout.sidebarCollapsed)
     if (Number.isFinite(remoteLayout.terminalHeight)) setTerminalHeight(remoteLayout.terminalHeight)
-    if (
-      remoteLayout.view === 'chat' ||
-      remoteLayout.view === 'files' ||
-      remoteLayout.view === 'stats'
-    )
-      setView(remoteLayout.view)
+    if (remoteLayout.view === 'chat' || remoteLayout.view === 'files') setView(remoteLayout.view)
   }, [remoteLayout])
 
   const terminalCwd = useCallback(
@@ -2830,8 +2814,6 @@ export default function App({ takeInitialPreview } = {}) {
   // Ctrl+` 显示/隐藏底部终端面板（顶栏终端图标是同一个入口）。
   // 编辑器视图里同一条快捷键归编辑器自己的终端，所以那个视图里这里不装监听——
   // 两个面板各自管各自的显隐，不用在一个地方判断「现在该切谁」。
-  // 统计页里也不装：那页没有会话终端可切，装上只会把展开状态改成 true，什么都不显示，
-  // 却在回到对话时突然多出一条终端。
   // 插件整页（例如另一台机器的远程工作区）盖住对话时也不装：那时 `view` 仍是 chat，
   // 但用户面对的不是本机这条会话，Ctrl+` 不该在背后拉起本机终端。
   useEffect(() => {
@@ -2893,8 +2875,6 @@ export default function App({ takeInitialPreview } = {}) {
       event.preventDefault()
       event.stopPropagation()
       // 侧栏收着（桌面折叠 / 手机抽屉）时先把它露出来，否则聚焦的是一个看不见的输入框。
-      // 编辑器与统计页里会话列表整个让出去了，先回对话再聚焦。
-      if (viewOwnsWindow) setView('chat')
       if (isMobile) setSessionsOpen(true)
       else if (sidebarCollapsed) setSidebarCollapsed(false)
       sendSidebarIntent({ kind: 'search' })
@@ -2909,9 +2889,7 @@ export default function App({ takeInitialPreview } = {}) {
     prompt,
     sendSidebarIntent,
     shareView,
-    sidebarCollapsed,
-    view,
-    viewOwnsWindow
+    sidebarCollapsed
   ])
 
   // Embedded plugin conversations use the same ChatView callbacks as the main page. Keep this
@@ -3021,7 +2999,7 @@ export default function App({ takeInitialPreview } = {}) {
               { gridTemplateColumns: shareView ? '1fr' : `var(${SIDEBAR_WIDTH_VAR}) 1fr` }
         }
       >
-        {isMobile && drawerOpen && !shareView && (
+        {isMobile && sessionsOpen && !shareView && (
           <div
             className="fixed inset-0 z-[9050] bg-black/55"
             aria-hidden="true"
@@ -3033,17 +3011,17 @@ export default function App({ takeInitialPreview } = {}) {
             className={
               isMobile
                 ? `safe-top safe-bottom absolute inset-y-0 left-0 z-[9100] flex w-[86vw] max-w-[330px] min-w-0 flex-col overflow-hidden border-r border-line bg-panel shadow-2xl transition-transform duration-200 ${
-                    drawerOpen ? 'translate-x-0' : '-translate-x-full'
+                    sessionsOpen ? 'translate-x-0' : '-translate-x-full'
                   }`
-                : `safe-top safe-bottom relative flex min-w-0 flex-col overflow-hidden border-r border-line bg-panel ${sidebarHidden ? 'invisible pointer-events-none border-r-0' : ''}`
+                : `safe-top safe-bottom relative flex min-w-0 flex-col overflow-hidden border-r border-line bg-panel ${sidebarCollapsed ? 'invisible pointer-events-none border-r-0' : ''}`
             }
             style={
               isMobile
                 ? undefined
-                : { width: sidebarHidden ? undefined : `var(${SIDEBAR_WIDTH_VAR})` }
+                : { width: sidebarCollapsed ? undefined : `var(${SIDEBAR_WIDTH_VAR})` }
             }
           >
-            {!isMobile && !sidebarHidden && (
+            {!isMobile && !sidebarCollapsed && (
               <div
                 role="separator"
                 aria-orientation="vertical"
@@ -3217,15 +3195,15 @@ export default function App({ takeInitialPreview } = {}) {
         )}
         <main className="relative flex min-w-0 min-h-0 flex-1 flex-col overflow-hidden bg-canvas">
           <header
-            className={`safe-top drag-region flex shrink-0 items-center gap-1.5 border-b border-line bg-panel px-3 font-medium text-nav-fg transition-[padding] ${isMobile ? 'h-9 text-sm' : 'h-8 text-xs'} ${!isMobile && !shareView && sidebarHidden ? 'pl-30' : ''}`}
+            className={`safe-top drag-region flex shrink-0 items-center gap-1.5 border-b border-line bg-panel px-3 font-medium text-nav-fg transition-[padding] ${isMobile ? 'h-9 text-sm' : 'h-8 text-xs'} ${!isMobile && !shareView && sidebarCollapsed ? 'pl-30' : ''}`}
           >
-            {isMobile && !shareView && !viewOwnsWindow && (
+            {isMobile && !shareView && (
               <ArcoAction
                 type="button"
                 iconOnly
                 title="会话列表"
                 aria-label="会话列表"
-                aria-expanded={drawerOpen}
+                aria-expanded={sessionsOpen}
                 className="no-drag -ml-1 grid size-9 shrink-0 place-items-center"
                 onClick={() => setSessionsOpen((open) => !open)}
               >
@@ -3309,20 +3287,17 @@ export default function App({ takeInitialPreview } = {}) {
                   onClose={closeBrowser}
                   onCreate={createBrowser}
                 />
-                {/* 统计页没有终端可切（见 `terminalVisible`）：留着这枚图标只会点了没反应。 */}
-                {view !== 'stats' && (
-                  <ArcoAction
-                    iconOnly
-                    type="button"
-                    title={activeTerminalOpen ? '收起终端 (Ctrl+`)' : '展开终端 (Ctrl+`)'}
-                    aria-label={activeTerminalOpen ? '收起终端' : '展开终端'}
-                    aria-pressed={activeTerminalOpen}
-                    className="grid size-6 place-items-center transition-colors"
-                    onClick={toggleActiveTerminal}
-                  >
-                    <IconTerminal2 size={14} />
-                  </ArcoAction>
-                )}
+                <ArcoAction
+                  iconOnly
+                  type="button"
+                  title={activeTerminalOpen ? '收起终端 (Ctrl+`)' : '展开终端 (Ctrl+`)'}
+                  aria-label={activeTerminalOpen ? '收起终端' : '展开终端'}
+                  aria-pressed={activeTerminalOpen}
+                  className="grid size-6 place-items-center transition-colors"
+                  onClick={toggleActiveTerminal}
+                >
+                  <IconTerminal2 size={14} />
+                </ArcoAction>
                 <ArcoAction
                   type="button"
                   iconOnly={!gitBadge}
@@ -3386,11 +3361,6 @@ export default function App({ takeInitialPreview } = {}) {
                   openSession(session)
                 }}
               />
-            )}
-            {statsMounted && (
-              <Suspense fallback={null}>
-                <StatsView visible={view === 'stats'} />
-              </Suspense>
             )}
             {/* 最近用过的会话各挂一个实例，只有当前这个可见：切走再切回来不重新加载，
                 思考内容 / 回合日志 / TODO 这些只活在事件流里的状态因此不会丢（见 chat-cache.js）。 */}
@@ -3556,7 +3526,7 @@ export default function App({ takeInitialPreview } = {}) {
                     visible={terminalVisible}
                     pane="terminal"
                     docked={false}
-                    sidebarCollapsed={sidebarHidden}
+                    sidebarCollapsed={sidebarCollapsed}
                     resolveCwd={rightTermCwd}
                     commandFor={commandFor}
                     onRead={(id, reason) => {
@@ -3617,8 +3587,8 @@ export default function App({ takeInitialPreview } = {}) {
           </Suspense>
         </section>
       )}
-      {/* 编辑器与统计页里侧栏由视图让出，这枚开关此刻没有可切换的东西——留着只会点了没反应。 */}
-      {!isMobile && !shareView && !viewOwnsWindow && view !== 'files' && (
+      {/* 编辑器里侧栏由视图让出，这枚开关此刻没有可切换的东西——留着只会点了没反应。 */}
+      {!isMobile && !shareView && view !== 'files' && (
         <ArcoAction
           type="button"
           iconOnly
@@ -3706,10 +3676,6 @@ export default function App({ takeInitialPreview } = {}) {
                 onClose={closeConfigPage}
                 onNewSession={launchPluginFromConfig}
                 onOpenPluginPage={openPluginPageById}
-                onOpenStats={() => {
-                  closeConfigPage()
-                  setView('stats')
-                }}
               />
             </Suspense>
           </div>

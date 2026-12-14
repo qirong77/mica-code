@@ -6879,10 +6879,9 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
   animation: chat-composer-image-paste-spin var(--motion-breathe) linear infinite;
 }
 
-/* 统计 / 文件页是整页切换，保留一次轻微入场；对话实例是按会话缓存的，
+/* 文件页是整页切换，保留一次轻微入场；对话实例是按会话缓存的，
    切 session 只应切换可见性，不要把整段正文重新做一次 rise-in，否则运行中的思考、
    滚动位置与输入区会像被重载一样抖一下。 */
-.stats-view:not(.hidden),
 .files-view:not(.hidden) {
   animation: motion-rise-in var(--motion-base) var(--ease-soft) backwards;
 }

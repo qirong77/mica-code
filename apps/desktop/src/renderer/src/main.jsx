@@ -149,7 +149,7 @@ void import('./log-probe')
     const uiStateReady = ensureUiState(startupUiStateApi()).then(() => {
       startup.mark('uiState')
       const { workspace, layout } = uiStateKeys()
-      if (Array.isArray(workspace?.nodes) && layout?.view !== 'files' && layout?.view !== 'stats') {
+      if (Array.isArray(workspace?.nodes) && layout?.view !== 'files') {
         prefetchPreview(workspace.nodes.find((node) => node?.id === workspace.activeId)?.sessionId)
       }
     })

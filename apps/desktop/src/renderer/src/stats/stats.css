@@ -3,57 +3,8 @@
 @import '@arco-design/web-react/es/Card/style/index.css' layer(mica-arco);
 @import '@arco-design/web-react/es/Statistic/style/index.css' layer(mica-arco);
 
-.stats-view {
-  container: stats-view / inline-size;
-  min-width: 0;
-  min-height: 0;
-  overflow: auto;
-  background: var(--color-canvas);
-  color: var(--color-fg-strong);
-  font-size: 14px;
-  line-height: 1.5;
-}
-
-.stats-page {
-  width: 100%;
-  max-width: 1300px;
-  box-sizing: border-box;
-  margin: 0 auto;
-  padding: 28px 32px 24px;
-}
-
-.stats-header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  margin-bottom: 24px;
-}
-
-.stats-header h1 {
-  margin: 0;
-  font-size: 24px;
-  font-weight: 600;
-  letter-spacing: -0.02em;
-}
-
-.stats-header p {
-  margin: 5px 0 0;
-  color: var(--color-fg-soft);
-  font-size: 13px;
-}
-
-.stats-period {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  min-width: 0;
-  font-variant-numeric: tabular-nums;
-}
-
+/* 统计页现在是设置页里的一页（PageFrame 提供标题栏、滚动区与容器宽度），
+   这里只管统计自己的模块排版：外层外壳与页头样式随着整窗视图一起删掉了。 */
 .stats-overview {
   container: stats-overview / inline-size;
   display: grid;
@@ -84,7 +35,7 @@
   border-radius: 6px;
   background: var(--color-panel);
   /* 进页面时卡片按阅读顺序依次落位（延迟见下面的 `:nth-child`）。
-     曲线与时长取 app.css 的动效 token，切页时的淡入由 `.stats-view` 那条规则负责。 */
+     曲线与时长取 app.css 的动效 token；整页的入场由设置页那一层负责。 */
   animation: motion-rise-in var(--motion-slow) var(--ease-soft) backwards;
 }
 
@@ -548,17 +499,6 @@
   }
 }
 
-@container stats-view (max-width: 860px) {
-  .stats-page {
-    padding: 24px 20px;
-  }
-
-  .stats-header,
-  .stats-period {
-    justify-content: flex-start;
-  }
-}
-
 @container stats-overview (max-width: 480px) {
   .stats-metric {
     padding-inline: 0;
@@ -588,15 +528,5 @@
 
   .stats-rank-wrap {
     gap: 8px;
-  }
-}
-
-@container stats-view (max-width: 480px) {
-  .stats-page {
-    padding: 20px 12px;
-  }
-
-  .stats-header h1 {
-    font-size: 22px;
   }
 }
