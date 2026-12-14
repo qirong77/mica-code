@@ -554,9 +554,8 @@ html[data-appearance='light'] .main-chat .chat-composer {
   min-width: 0;
   max-width: 68%;
   gap: 4px;
-  padding: 2px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--color-line) 25%, var(--color-panel));
+  padding: 0;
+  background: none;
   flex-wrap: wrap;
   justify-content: flex-end;
   flex: 0 1 auto;
@@ -638,6 +637,8 @@ html[data-appearance='light'] .main-chat .chat-composer {
 .main-chat .composer-model-picker .composer-picker-trigger {
   padding-inline: 8px;
   border-radius: 999px;
+  background: var(--color-panel-hi);
+  color: var(--color-fg-soft);
 }
 
 .main-chat .composer-picker-trigger:hover:not(:disabled),
@@ -854,6 +855,18 @@ html[data-appearance='light'] .main-chat .chat-composer {
   color: var(--color-fg-muted);
 }
 
+/* 与移动端一致：「+」与禁用态发送键都是一枚浅底圆形按钮，模型选择器是浅底胶囊。 */
+.main-chat .chat-composer-more-trigger {
+  border-radius: 999px;
+  background: var(--color-panel-hi);
+}
+
+.main-chat .chat-composer-more-trigger:hover:not(:disabled),
+.main-chat .chat-composer-more-trigger.is-active {
+  background: var(--color-active);
+  color: var(--color-fg-strong);
+}
+
 .main-chat .chat-composer-more-menu {
   left: 0;
   right: auto;
@@ -874,8 +887,8 @@ html[data-appearance='light'] .main-chat .chat-composer {
 }
 
 .main-chat .composer-submit.arco-btn:disabled {
-  background: transparent;
-  color: var(--color-fg-faint);
+  background: var(--color-panel-hi);
+  color: var(--color-fg-muted);
 }
 
 .main-chat .composer-execute-tools .chat-composer-stop {

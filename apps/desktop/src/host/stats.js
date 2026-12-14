@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync } from 'fs'
 import { mkdir, rename, writeFile } from 'fs/promises'
 import { dirname, join } from 'path'
-import { isChatSessionRunning } from './chat'
+import { invalidateChatSession, isChatSessionRunning } from './chat'
 import { createGroup, deleteGroup, emptyProjects, moveGroup, renameGroup } from './session-projects'
 import { createSessionProjectsStore } from './session-projects-store.js'
 import { PROJECTS_SYNC_KEY } from './session-projects-sync.js'
@@ -432,7 +432,12 @@ function readSessionListCache() {
 function writeSessionListCache(rows) {
   // 「正在跑」是这一刻的探测结果，不是列表内容：写进磁盘缓存后，下次启动会先拿它画一屏，
   // 而那时这一轮早就结束了（离线时甚至永远等不到刷新来纠正）——缓存里只留列表字段。
-  const cacheable = rows.map(({ remoteRunning: _running, ...rest }) => rest)
+  const cacheable = rows.map((row) => {
+    if (!Object.hasOwn(row, 'remoteRunning')) return row
+    const saved = { ...row }
+    delete saved.remoteRunning
+    return saved
+  })
   // 本进程的后续读取仍需看到活租约。只有跨启动的磁盘副本需要剔除它。
   sessionListCacheRows = rows
   sessionListCacheLoaded = true
@@ -454,6 +459,8 @@ function refreshCloudSessionList() {
       const signature = JSON.stringify(rows)
       const changed = cloudList.signature !== signature
       if (changed) {
+        const ids = new Set(rows.map((row) => row.id))
+        for (const row of cloudList.rows) if (!ids.has(row.id)) invalidateChatSession(row.id)
         cloudList = { signature, rows }
         writeSessionListCache(rows)
         broadcastStats('stats:changed', { reason: 'built' })
@@ -693,6 +700,7 @@ export function registerStatsIpc() {
   ipcMain.handle('stats:delete-session', async (_event, { sessionId } = {}) => {
     if (cloudSessionsEnabled()) {
       await cloudSessionClient().delete(sessionId)
+      invalidateChatSession(sessionId)
       const { projects, sort } = projectStore.removeSession(sessionId)
       notifySessionListChanged()
       return { pins: setPin(sessionId, false), projects: projects ?? emptyProjects(), sort }

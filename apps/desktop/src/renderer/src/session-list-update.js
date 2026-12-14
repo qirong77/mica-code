@@ -6,8 +6,13 @@ export function withSessionLeases(rows, live) {
     const active = live.has(row.id)
     if (active === (row.remoteRunning === true)) continue
     if (next === rows) next = rows.slice()
-    const { remoteRunning: _running, awaiting: _awaiting, ...rest } = row
-    next[index] = active ? { ...row, remoteRunning: true } : rest
+    const updated = { ...row }
+    if (active) updated.remoteRunning = true
+    else {
+      delete updated.remoteRunning
+      delete updated.awaiting
+    }
+    next[index] = updated
   }
   return next
 }
@@ -17,12 +22,27 @@ export function applySessionListUpdate(previous, result, previousEtag) {
   if (result?.unchanged) return previous
   if (!Array.isArray(result?.sessions)) return null
   if (!result.delta) return result.sessions
-  if (
-    result.baseEtag !== previousEtag ||
-    !Array.isArray(result.order) ||
-    !Array.isArray(result.removed)
-  )
-    return null
+  if (result.baseEtag !== previousEtag || !Array.isArray(result.removed)) return null
+  if (Array.isArray(result.positions)) {
+    const { positions, sessions, total, removed } = result
+    if (positions.length !== sessions.length) return null
+    const touched = new Set(removed)
+    let last = -1
+    for (const [i, index] of positions.entries()) {
+      const id = sessions[i]?.id
+      if (!id || touched.has(id) || !Number.isInteger(index) || index <= last || index >= total)
+        return null
+      last = index
+      touched.add(id)
+    }
+    const kept = previous.filter((row) => !touched.has(row.id))
+    if (kept.length + sessions.length !== total) return null
+    let changed = 0
+    return Array.from({ length: total }, (_, i) =>
+      positions[changed] === i ? sessions[changed++] : kept[i - changed]
+    )
+  }
+  if (!Array.isArray(result.order)) return null
   const rows = new Map(previous.map((row) => [row.id, row]))
   for (const id of result.removed) rows.delete(id)
   for (const row of result.sessions) {

@@ -4,7 +4,7 @@ import { runInNewContext } from 'node:vm'
 import { AccessDeniedError, ensureMicaApi, startupUiStateApi } from './transport.js'
 import { readWithDeadline } from './read-deadline.js'
 
-const source = readFileSync(new URL('../public/runtime-boot-v4.js', import.meta.url), 'utf8')
+const source = readFileSync(new URL('../public/runtime-boot-v5.js', import.meta.url), 'utf8')
 const originalFetch = globalThis.fetch
 const sharedSnapshot = { workspace: { activeId: 'demo' } }
 const envResponse = (platform = 'test') => ({ ok: true, json: async () => ({ platform }) })
@@ -71,6 +71,32 @@ describe('并行请求运行时环境与共享界面状态', () => {
       expect(fetch).toHaveBeenCalledTimes(2)
     })
   }
+
+  it('手机只发送标签页中的缓存版本，禁用存储时仍读取完整工作区', () => {
+    const id = 'a'.repeat(36)
+    for (const [pathname, search, allowed] of [
+      ['/', '?layout=mobile', true],
+      ['/share', '?layout=mobile', false],
+      ['/', '?layout=desktop', false],
+      ['/', '?layout=mobile&editor=file', false]
+    ]) {
+      const boot = setup({ pathname, search })
+      window.crypto = globalThis.crypto
+      window.sessionStorage = { getItem: (key) => (key === 'mica.workspace.id' ? id : 'private') }
+      boot()
+      const { payload } = JSON.parse(fetch.mock.calls[1][1].body)
+      expect(payload.workspaceCache).toBe(allowed ? id : undefined)
+    }
+    const boot = setup({ search: '?layout=mobile' })
+    window.crypto = globalThis.crypto
+    Object.defineProperty(window, 'sessionStorage', {
+      get() {
+        throw new Error('disabled')
+      }
+    })
+    boot()
+    expect(JSON.parse(fetch.mock.calls[1][1].body).payload).toEqual({ versioned: true })
+  })
 
   it('file 页面及已有桌面接口不提前请求', () => {
     let boot = setup({ protocol: 'file:' })

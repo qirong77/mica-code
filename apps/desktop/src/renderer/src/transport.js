@@ -15,6 +15,7 @@ import { uploadAttachment } from './attachment-upload'
 import { readWithDeadline } from './read-deadline.js'
 import { remoteMachineId, runtimeUrl } from './runtime-url.js'
 import { createUiStateUpload } from './ui-state-upload.js'
+import { resolveWorkspaceSnapshot, restoreSessionIndex } from './workspace-cache.js'
 
 const EVENT_CHANNELS = [
   'terminal:data',
@@ -104,9 +105,10 @@ function invokeRead(channel, payload, { signal, priority } = {}) {
 }
 
 /** Independent of /api/env so the first chat can start reading during boot. */
-export function readSessionPreview(sessionId, signal) {
+export function readSessionPreview(sessionId, signal, cachedOnly = false) {
   return readWithDeadline(
-    (requestSignal) => invoke('chat:restore', { sessionId, preview: true }, requestSignal, 'high'),
+    (requestSignal) =>
+      invoke('chat:restore', { sessionId, preview: true, cachedOnly }, requestSignal, 'high'),
     { signal, timeoutMs: 4_000 }
   ).then(
     (result) => (Array.isArray(result?.preview) ? result.preview : null),
@@ -138,7 +140,7 @@ async function readInvokeResponse(response, channel) {
 }
 
 function takeEarlyRequest(key) {
-  const boot = (window.__micaRuntimeBootV4 ??= {})
+  const boot = (window.__micaRuntimeBootV5 ??= {})
   const pending = boot[key]
   delete boot[key]
   return pending
@@ -184,6 +186,7 @@ export function startupUiStateApi() {
   if (window.mica) return window.mica.uiState
   // 中继窗口的页面与运行时分属两台机器，跨机器调用保持普通键值表契约。
   const versioned = !remoteMachineId(window.location.search)
+  let workspaceCache
   const getSnapshot = async (since) => {
     const result = await readBootRequest(
       'uiState',
@@ -193,7 +196,7 @@ export function startupUiStateApi() {
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({
             channel: 'ui-state:get',
-            payload: versioned ? { versioned, since } : undefined
+            payload: versioned ? { versioned, since, workspaceCache } : undefined
           }),
           signal
         }),
@@ -201,7 +204,17 @@ export function startupUiStateApi() {
     )
     if (!versioned) return { keys: result }
     if (typeof result?.version !== 'string' || !result.version) throw new Error('界面状态缺少版本')
-    return result
+    return resolveWorkspaceSnapshot(
+      window,
+      result,
+      () => {
+        workspaceCache = undefined
+        return invokeRead('ui-state:get', { versioned: true }, { priority: 'high' })
+      },
+      (id) => {
+        workspaceCache = id
+      }
+    )
   }
   return { ...webUiState, getSnapshot, get: async () => (await getSnapshot()).keys }
 }
@@ -285,6 +298,7 @@ function connectEvents() {
 }
 
 function createWebApi(env) {
+  const listSessions = (options) => invokeRead('stats:list-sessions', options, { priority: 'low' })
   const appState = { focused: typeof document === 'undefined' || !document.hidden, visible: true }
 
   const publishWindowState = () => {
@@ -386,6 +400,9 @@ function createWebApi(env) {
           priority: 'high'
         }),
       preview: readSessionPreview,
+      cachedPreview: env.cloudSessions && !remoteMachineId(window.location.search)
+        ? (sessionId, signal) => readSessionPreview(sessionId, signal, true)
+        : undefined,
       inputHistory: {
         read: () => invokeRead('chat:input-history:read'),
         append: (text) => invoke('chat:input-history:append', { text })
@@ -718,7 +735,14 @@ function createWebApi(env) {
       sessionDetail: (sessionId) => invoke('stats:session-detail', { sessionId }),
       // 带上 `since` 时宿主会在列表没变的情况下只回一个标记（见 host/stats.js）：
       // 页面每 10 秒轮一次，不必每次把上千条会话重新序列化一遍。
-      listSessions: (options) => invokeRead('stats:list-sessions', options, { priority: 'low' }),
+      listSessions: (options) => {
+        if (!options?.cacheIndex) return listSessions(options)
+        const query = { ...options }
+        delete query.cacheIndex
+        if (query.since || remoteMachineId(window.location.search) || isSharePath(window.location.pathname))
+          return listSessions(query)
+        return restoreSessionIndex(window, query, listSessions)
+      },
       runningSessions: () => invokeRead('stats:running-sessions'),
       machines: () => invokeRead('stats:machines'),
       // 会话行上的插件标记（标签色点等）：宿主不认识具体插件，只转交这份通用结构。

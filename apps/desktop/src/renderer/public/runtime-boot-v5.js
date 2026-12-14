@@ -1,6 +1,6 @@
 // Versioned URL so cached HTML assets cannot claim requests from another boot protocol.
 ;(function startRuntimeRequests() {
-  if (window.__micaRuntimeBootV4 || window.mica) return
+  if (window.__micaRuntimeBootV5 || window.mica) return
   if (location.protocol !== 'http:' && location.protocol !== 'https:') return
   var params = new URLSearchParams(location.search)
   var machineId = (params.get('remoteMachine') || '').trim()
@@ -28,17 +28,6 @@
       }
     }
   }
-  window.__micaRuntimeBootV4 = {
-    env: fetchEarly(runtimeBase + '/api/env', { cache: 'no-store' }),
-    uiState: fetchEarly(runtimeBase + '/api/invoke', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: machineId
-        ? '{"channel":"ui-state:get"}'
-        : '{"channel":"ui-state:get","payload":{"versioned":true}}'
-    })
-  }
-
   const chatPage =
     ['/', '/index.html', '/mica-web', '/mica-web/'].includes(location.pathname) &&
     !params.get('editor') &&
@@ -49,7 +38,34 @@
   const layout = params.get('layout')
   const mobile =
     layout === 'mobile' ||
-    (layout !== 'desktop' && window.matchMedia?.('(max-width: 767px)').matches)
+    (layout !== 'desktop' &&
+      window.matchMedia?.(
+        '(max-width: 767px), (pointer: coarse) and (hover: none) and (max-width: 1024px) and (max-height: 500px)'
+      ).matches)
+  // 只把缓存版本发给运行时。会话正文和未提交的草稿不进入浏览器缓存。
+  let workspaceCache
+  if (chatPage && mobile && !machineId && window.crypto?.subtle) {
+    try {
+      const storage = window.sessionStorage
+      if (storage) {
+        const id = storage.getItem('mica.workspace.id')
+        workspaceCache = id && id.length === 36 ? id : true
+      }
+    } catch {
+      /* 禁用存储时直接读取 */
+    }
+  }
+  window.__micaRuntimeBootV5 = {
+    env: fetchEarly(runtimeBase + '/api/env', { cache: 'no-store' }),
+    uiState: fetchEarly(runtimeBase + '/api/invoke', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        channel: 'ui-state:get',
+        payload: machineId ? undefined : { versioned: true, workspaceCache }
+      })
+    })
+  }
   if (
     chatPage &&
     mobile &&
@@ -58,27 +74,44 @@
     typeof setTimeout === 'function'
   ) {
     const sessionId = (params.get('session') || '').trim()
-    const request = fetchEarly('/api/invoke', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      priority: 'high',
-      body: JSON.stringify({
-        channel: 'chat:restore',
-        payload: { preview: true, startup: true, sessionId }
+    const valid = (result) =>
+      result?.sessionId &&
+      (!sessionId || sessionId === result.sessionId) &&
+      Array.isArray(result.preview) &&
+      result.preview.length > 0
+    async function loadPreview() {
+      const data = document.getElementById('mica-preview-data')
+      if (data?.textContent) {
+        try {
+          const result = JSON.parse(data.textContent)
+          if (valid(result)) return result
+        } catch {
+          /* 无可用预览时通过只读接口获取 */
+        } finally {
+          data.remove()
+        }
+      }
+      const request = fetchEarly('/api/invoke', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        priority: 'high',
+        body: JSON.stringify({
+          channel: 'chat:restore',
+          payload: { preview: true, startup: true, sessionId }
+        })
       })
-    })
-    const timer = setTimeout(() => request.abort(), 4000)
-    const preview = request.pending
-      .then(async ({ response }) => {
+      const timer = setTimeout(() => request.abort(), 4000)
+      try {
+        const { response } = await request.pending
         if (!response?.ok || response.redirected) return null
         const { ok, result } = await response.json()
-        if (!ok || !result?.sessionId || (sessionId && sessionId !== result.sessionId)) return null
-        if (!Array.isArray(result.preview) || !result.preview.length) return null
-        return result
-      })
-      .catch(() => null)
-      .finally(() => clearTimeout(timer))
-    window.__micaRuntimeBootV4.preview = preview
+        return ok && valid(result) ? result : null
+      } finally {
+        clearTimeout(timer)
+      }
+    }
+    const preview = loadPreview().catch(() => null)
+    window.__micaRuntimeBootV5.preview = preview
     const paint = (result) => {
       const container = document.getElementById('boot-preview')
       if (!result || !container || document.hidden) return
@@ -94,12 +127,20 @@
     }
     preview.then((result) => {
       if (document.body) paint(result)
-      else document.addEventListener('DOMContentLoaded', () => paint(result), { once: true })
+      else {
+        // HTML 解析结束就画，DOMContentLoaded 还要等整个模块图。
+        const parsed = () => {
+          if (!document.body) return
+          document.removeEventListener('readystatechange', parsed)
+          paint(result)
+        }
+        document.addEventListener('readystatechange', parsed)
+      }
     })
   }
 
   const styles = /* mainStyles */ []
-  window.__micaRuntimeBootV4.styles = Promise.all(
+  window.__micaRuntimeBootV5.styles = Promise.all(
     styles.map(
       (file) =>
         new Promise((resolve) => {

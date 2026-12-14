@@ -1,5 +1,5 @@
 import { app, ipcMain } from 'electron'
-import { randomUUID } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'fs'
 import { dirname, join } from 'path'
 import {
@@ -31,6 +31,9 @@ const BROADCAST_DEBOUNCE_MS = 80
 
 let keys = null
 let snapshotVersion = randomUUID()
+// Only a matching, authorized read can reuse a previous tab's encrypted workspace.
+// Rotate independently of drafts, which change on every keystroke.
+let workspaceCache
 let writeTimer = null
 let broadcastTimer = null
 let pendingBroadcast = {}
@@ -113,9 +116,15 @@ export function getUiStateSnapshot() {
 function readUiState(options) {
   if (!options?.versioned) return getUiStateSnapshot()
   const version = snapshotVersion
-  return options.since === version
-    ? { version, unchanged: true }
-    : { version, keys: getUiStateSnapshot() }
+  if (options.since === version) return { version, unchanged: true }
+  const snapshot = getUiStateSnapshot()
+  if (!options.workspaceCache || !Array.isArray(snapshot.workspace?.nodes)) {
+    return { version, keys: snapshot }
+  }
+  workspaceCache ??= { id: randomUUID(), key: randomBytes(32).toString('base64') }
+  const reused = options.workspaceCache === workspaceCache.id
+  if (reused) delete snapshot.workspace
+  return { version, keys: snapshot, workspaceCache: { ...workspaceCache, reused } }
 }
 
 export function getUiStateKey(key) {
@@ -133,6 +142,7 @@ export function patchUiState(patch) {
   keys = next
   snapshotVersion = randomUUID()
   const changed = uiStateChangeSet(current, next)
+  if (Object.hasOwn(changed, 'workspace')) workspaceCache = undefined
   scheduleWrite()
   scheduleBroadcast(changed)
   return changed

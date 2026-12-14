@@ -5,8 +5,8 @@ import { runInNewContext } from 'node:vm'
 import { rendererBoot } from '../../../scripts/renderer-boot.mjs'
 
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8').replace(
-  'src="/runtime-boot-v4.js"',
-  'src="./runtime-boot-v4.js"'
+  'src="/runtime-boot-v5.js"',
+  'src="./runtime-boot-v5.js"'
 )
 const bundle = {
   'app.js': {
@@ -68,7 +68,7 @@ it('移动首页在主模块之前显示纯文本预览，页面样式失败也�
   })
   const code = result.match(/<script>([\s\S]*?)<\/script>/)[1]
   const text = '<b>测试消息</b>'
-  async function load(pathname, search) {
+  async function load(pathname, search, embedded) {
     const rows = []
     const container = { hidden: true, appendChild: (child) => rows.push(child) }
     const calls = []
@@ -78,7 +78,7 @@ it('移动首页在主模块之前显示纯文本预览，页面样式失败也�
       location: { protocol: 'https:', pathname, search },
       document: {
         body: {},
-        getElementById: () => container,
+        getElementById: (id) => (id === 'boot-preview' ? container : embedded),
         head: { appendChild: (link) => link.onerror?.() },
         createElement: () => ({ relList: { supports: () => true } })
       },
@@ -97,7 +97,7 @@ it('移动首页在主模块之前显示纯文本预览，页面样式失败也�
         }
       }
     })
-    const boot = window.__micaRuntimeBootV4
+    const boot = window.__micaRuntimeBootV5
     await boot.preview
     expect(await boot.styles).toEqual([false])
     return { rows, calls, container }
@@ -107,6 +107,13 @@ it('移动首页在主模块之前显示纯文本预览，页面样式失败也�
   expect(rows[0].textContent).toBe(text)
   expect(rows[0].innerHTML).toBeUndefined()
   expect(container.hidden).toBe(false)
+  const embedded = {
+    textContent: JSON.stringify({ sessionId: 'one', preview: [{ role: 'assistant', text }] }),
+    remove() {}
+  }
+  const cached = await load('/', '?session=one', embedded)
+  expect(cached.calls).toEqual(['ui-state:get'])
+  expect(cached.rows[0].textContent).toBe(text)
   expect((await load('/', '?session=other')).rows).toHaveLength(0)
   for (const [path, search] of [
     ['/share', ''],

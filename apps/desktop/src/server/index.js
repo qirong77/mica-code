@@ -124,7 +124,7 @@ import { registerConfigWebIpc } from '../host/configWeb.js'
 import { isConfigWebAction } from '../host/configWebData.js'
 import { makeCallerTags } from './invoke-tags.js'
 import { flushUiState, getUiStateKey, registerUiStateIpc, setUiStateSender } from '../host/ui-state.js'
-import { startupPreview } from './startup-preview.js'
+import { mobileNavigation, startupPreview } from './startup-preview.js'
 import { registerSharedSessionIpc } from '../host/shared-sessions.js'
 import { registerToolIconIpc } from '../host/tool-icons.js'
 import { initializeDesktopProcessPath, stripContainerEnv } from '../host/desktop-process-env.js'
@@ -538,7 +538,10 @@ async function handleInvoke(req, res) {
   // A share cookie opens the shared page, not the live feed of other local processes.
   // Private observation requires the same access as opening the application root.
   if (
-    (channel === 'chat:follow' || (channel === 'chat:restore' && body.payload?.preview === true)) &&
+    (channel === 'chat:follow' ||
+      (channel === 'chat:restore' && body.payload?.preview === true) ||
+      (channel === 'stats:list-sessions' && body.payload?.cacheIndex) ||
+      (channel === 'ui-state:get' && body.payload?.workspaceCache)) &&
     remoteGate(req, '/') !== 'allow'
   ) {
     return sendJson(res, 403, { ok: false, error: '此读取需要完整工作区访问权限' })
@@ -1147,6 +1150,16 @@ function createRequestHandler({
         // 页面不访问任何 HTTP 接口，状态与动作走主进程的日志桥。
         if (isBrowserChromePagePath(url.pathname)) {
           return await serveStatic(req, res, rendererRoot, '/browser-chrome.html')
+        }
+        // 仅已授权的根路径能接收内存预览。缺失时直接发原始页面，不在此处等网络。
+        if (pathname === '/' && mobileNavigation(req, url) && verifyRequestOrigin(req).ok) {
+          const sessionId = (url.searchParams.get('session') || '').trim()
+          const preview = await startupPreview(
+            { sessionId, cachedOnly: true, warmCurrent: cloudSessionsEnabled() },
+            getUiStateKey,
+            invokeChannel
+          ).catch(() => null)
+          if (preview) return await serveStatic(req, res, rendererRoot, '/', preview)
         }
         // 页面产物：`/share` 与 `/mica-web` 都是别名，剥掉服务前缀后走同一份静态资源。
         // 产物里的资源引用是相对的（`./assets/x.js`），从 `/mica-web/`、`/share/` 下取时会

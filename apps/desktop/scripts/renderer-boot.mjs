@@ -44,7 +44,7 @@ export function rendererBoot() {
           }
         )
         const hashes = []
-        for (const name of ['runtime-boot-v4.js', 'theme-boot.js']) {
+        for (const name of ['runtime-boot-v5.js', 'theme-boot.js']) {
           const source = await readFile(
             new URL(`../src/renderer/public/${name}`, import.meta.url),
             'utf8'

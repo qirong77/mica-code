@@ -1,10 +1,12 @@
 import { createReadStream } from 'node:fs'
-import { stat } from 'node:fs/promises'
+import { readFile, stat } from 'node:fs/promises'
+import { Readable } from 'node:stream'
 import { extname, join, normalize, resolve, sep } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { constants, createBrotliCompress, createGzip } from 'node:zlib'
 import { encodingQualities } from './accept-encoding.js'
 import { sendJson } from './json-response.js'
+import { withStartupPreview } from './startup-preview.js'
 
 export const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -58,7 +60,7 @@ async function fileStat(file) {
   }
 }
 
-export async function serveStatic(req, res, rendererRoot, urlPath) {
+export async function serveStatic(req, res, rendererRoot, urlPath, preview = null) {
   const relative = decodeURIComponent(urlPath).replace(/^\/+/, '')
   let file = resolve(rendererRoot, normalize(relative || 'index.html'))
   const insideRoot = file === rendererRoot || file.startsWith(rendererRoot + sep)
@@ -95,13 +97,21 @@ export async function serveStatic(req, res, rendererRoot, urlPath) {
   if (compressible) headers.vary = 'accept-encoding'
   if (encoding === 'identity') headers['content-length'] = String(info.size)
   else headers['content-encoding'] = encoding
+  let privatePage
+  if (preview && urlPath === '/' && req.method === 'GET') {
+    privatePage = Buffer.from(withStartupPreview(await readFile(file, 'utf8'), preview))
+    headers['cache-control'] = 'private, no-store, no-transform'
+    headers['cdn-cache-control'] = 'no-store'
+    headers['x-frame-options'] = 'DENY'
+    if (encoding === 'identity') headers['content-length'] = String(privatePage.length)
+  }
   res.writeHead(200, headers)
   if (req.method === 'HEAD') {
     res.end()
     return
   }
 
-  const source = createReadStream(file)
+  const source = privatePage ? Readable.from([privatePage]) : createReadStream(file)
   if (encoding === 'identity') return pipeline(source, res)
   const transform =
     encoding === 'br'

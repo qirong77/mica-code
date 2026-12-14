@@ -77,9 +77,11 @@
 
 - 运行时只有一份 workspace / drafts / recentCwds / layout / rightTerms / terminalOpenByChat / cwd / Git 偏好，落盘 `userData/ui-state.json`；语义在 `mica-web-shared/ui-state.ts`。
 - Web 事件流没有断线补放：页面从隐藏恢复、SSE 重连或桥报告事件缺口时，`transport.js` 发 `mica:transport-resync`，聊天视图重读历史和运行态并合并读取期间的事件，`ui-state.js` 重读共享状态并保护本地待写与并发广播。恢复请求可合并，不能用旧快照覆盖恢复期间的新事件。
-- `renderer-boot.mjs` 在生产入口内联 `runtime-boot-v4.js` 和 `theme-boot.js`，用 CSP 哈希限定脚本。首页只预加载 App 的静态依赖，独立插件页、分享页、启动器与编辑器窗口不预加载对话包。文件搜索随文件视图加载。
-- `runtime-boot-v4.js` 并发请求 `/api/env` 和只读 `ui-state:get`。主模块认领在途请求，订阅共享状态后连接 SSE，两次读取均成功才挂载工作区。单次读取含正文限时 12 秒，网络中断、超时或 HTTP 502/503/504 时对失败项再读一次。启动失败可重新加载当前地址。`?session=` 在首个 ChatView 挂载前选定目标页签，目录可随会话快照返回。手机版在对话首次有内容、打开抽屉或等待达到 2.5 秒时启动索引读取，抽屉关闭后仍同步当前对话需要的租约与归属。
+- `renderer-boot.mjs` 在生产入口内联 `runtime-boot-v5.js` 和 `theme-boot.js`，用 CSP 哈希限定脚本。首页只预加载 App 的静态依赖，独立插件页、分享页、启动器与编辑器窗口不预加载对话包。文件搜索随文件视图加载。
+- `runtime-boot-v5.js` 并发请求 `/api/env` 和只读 `ui-state:get`。主模块认领在途请求，订阅共享状态后连接 SSE，两次读取均成功才挂载工作区。单次读取含正文限时 12 秒，网络中断、超时或 HTTP 502/503/504 时对失败项再读一次。启动失败可重新加载当前地址。`?session=` 在首个 ChatView 挂载前选定目标页签，目录可随会话快照返回。手机版在对话首次有内容、打开抽屉或等待达到 2.5 秒时启动索引读取，抽屉关闭后仍同步当前对话需要的租约与归属。
 - `ui-state:get` 带 `versioned: true` 时返回 `{ version, keys }`，带 `since` 命中同一版时只回 `{ version, unchanged: true }`。运行时重启或写入实际变化时版本失效。只有完整应用过、没有本地写入和并发广播的快照才能用于下次校验。普通 `get()` 和 `remoteMachine` 跨机器中继仍读取键值表。`ui-state:patch` 成功只回确认，变更内容由 `ui-state:changed` 广播。
+- 手机完整工作区在 `sessionStorage` 分开保存页签和目录的 AES-GCM 密文，每份原文上限 2 MiB。读取时仅上送版本，运行时在通过完整工作区校验后返回对应解密材料，密钥不写入浏览器存储。草稿、消息正文不写入这份缓存。页签版本随 workspace 改动失效，目录按宿主保留的版本应用增量，重启、版本失配或解密失败时读完整数据再挂载。分享视图和跨机中继不启用。直连运行时声明 `uiPatchGzip` 时，较大的界面补丁可用浏览器原生 gzip 上传，失败不重放写请求。
+- 手机顶层打开 `/` 时，只有通过完整访问和来源校验、来源为直接或同源的导航可带短消息预览。响应 `private, no-store, no-transform`，禁止 CDN 缓存及嵌入，启动脚本只用 `textContent` 展示。没有命中时首页不等云端，当前会话在发送页面时开始预热，其他深链由浏览器请求。分享、插件和跨机中继页面不携带预览。云会话预览最多保留 16 份、2 分钟，每份至多 4 条、每条 600 字符，只在 Mac 进程内存里。删除、替换、切换存储目标会失效，预览始终由正式恢复校准。手机首次 `chat:restore` 取最近约 16 条，保持轮次完整，已有游标沿用已加载范围，向前补读仍默认 80 条。
 - 普通终端恢复用 `terminal:snapshot` 只读现存 PTY 的输出尾部和全局序号，不创建新进程；`terminal:data` / `terminal:exit` 带序号，渲染层回放快照并合并快照之后的事件。尾部长度有限，不是完整屏幕快照，恢复不主动调整 PTY 尺寸。
 - 条目补丁用 `setUiStateEntries`，null 表示删除；回声在 store 的 `applyRemote` 认领一次，组件不得各自认领。
 - 同一 session 在所有页面是同一 node、run、终端；`dedupeSessionNodes` 合并重复页签。
@@ -315,7 +317,7 @@ Session Service 中继到 B 执行，不需要运行地址、端口直连或 Con
 - 采样全量记录，不做「异常才写」；隐藏窗口的 `lag` 记 null。
 - `lag` 只在**前后两次采样都可见**时才量：从隐藏恢复的那一帧，间隔是「隐藏了多久」而不是「卡了多久」。`visibilitychange` 里虽然也会把基准点挪到当下，但它和恢复后的第一跳是同一次事件循环里的两个任务，先后顺序不保证——实测出现过 `lag=11744ms` 而 `longN=0`（那一秒没有任何长任务）的假数据，它会把 p99 和「今天最卡的一次」一起带偏。两重判断都只影响 `lag`，其余维度照常记录。
 - 调用方归因：`logger.timedResult(event, fn, limit, meta)` 的 `meta` 只写进事件行（`plugin` / `sid` / `cwd` / `hidden`），**不进** `slowReport()` 与聚合表的键——同一个通道被十几个调用方打，按通道名聚合回答不了「这 600 次是谁发的」，但让高基数键进聚合又会把表撑开。`server/index.js` 的 `callerTags()` 从 payload 里挑这几个字段；渲染层按自己那块 ChatView 是否可见传 `hidden`。
-- 面板轮询跟可见性走（Stats 30s + 可见且聚焦；会话列表 10s，回到窗口立即补一次）；配置页 Performance 的聚合在 host 侧做完。会话列表轮询带 **etag**：`stats:list-sessions` 在 `scanMeta()` 没换过数组引用时（内容确实没变）只回 `{ unchanged: true, etag }`，页面继续用手上那份——否则每次轮询都要把一千多条约 250KB 的行序列化过 IPC，还让侧栏白刷一遍。`since` 由页面自己带，其他调用方（`/resume`、分享页）不传就照旧拿全量列表。
+- 面板轮询跟可见性走。Stats 30 秒，前台会话租约 2 秒，目录在有运行会话时约 10 秒、空闲时约 15 秒，恢复焦点立即补读。`stats:list-sessions` 以 `since` 校验目录版本，未变化只回 `unchanged` 和 `etag`。`delta` 增量附上变化行和删除 ID，启用 `compactOrder` 且其余行相对顺序不变时只传变化行的目标位置和总数，否则给出完整顺序。客户端验证失败则读取完整索引。`cacheIndex` 只用于移动端首次恢复，宿主最多保留 4 个目录版本。配置页 Performance 的聚合在 host 侧做完。
 - 插件提示轮询（`plugin-attention.js`，30s）**不走 `readPluginsDetails({ force: true })`**：那会绕过 `plugins-details.js` 的 60 秒缓存，让每个窗口每 30 秒重读一遍全部插件清单（实测一天 2800 多次 `config-web:invoke`、167 秒）。启停插件有 `mica:plugins-changed`、窗口重新聚焦也会让缓存失效，两条都比 30 秒轮询更及时。
 - 读取队列（`renderer/src/read-queue.js`）合并在途轮询，连续推送最多补读一次。插件动作使更早的读取结果失效。隐藏 ChatView 暂停状态查询和计时，恢复可见时补读。正文流式更新从尾部定位活动行。`chat-cache` 常驻当前和上一个 ChatView。卸载时按节点交接消息、历史范围和活动状态。切回同一会话时，首帧一起显示思考、计划、任务和计时。运行通知已换轮或跟随租约已结束时跳过相应活动预览。缓存只供展示，停止和任务控制等宿主确认后再启用。已保存部分回复时先核对轮次是否结束，再一起更新历史与重放事件，成功后释放旧快照。工具行按轮次和 `callID` 匹配，避免跨轮更新旧计划。补齐同一节点的工作目录沿用现有恢复结果。
 - Stats 的 `stats:changed` 推送与定时轮询共用可见和焦点门控；窗口失焦后不要因为后台索引进度持续重读整份统计。

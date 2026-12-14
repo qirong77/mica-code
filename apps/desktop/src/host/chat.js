@@ -11,7 +11,7 @@ import { verifyCloudChatHost } from './chat-cloud-host.js'
 import { resolveMicaExecutable } from './mica-cli'
 import { logger } from './log'
 import { filterCurrentThinking } from './chat-thinking'
-import { historyPage, historyPreview } from './chat-history-page'
+import { historyPage } from './chat-history-page'
 import { createCloudTurnReader, createExternalTurnReader } from './chat-follow.js'
 import { readCloudLiveTurn } from '@packages/mica-session/cloudLiveTurn.js'
 import { isDirectory } from './cwd-utils'
@@ -405,6 +405,7 @@ function sessionBusyElsewhere(sessionId) {
 
 const cloudMode = cloudSessionsEnabled
 const readSessionById = createChatSessionRead()
+export const invalidateChatSession = readSessionById.invalidate
 /** 这条会话当时用的 provider：协议映射与 api_base 都从它来（找不到就是没有）。 */
 function configuredProvider(providerId) {
   return readMicaConfig().providers.find((provider) => provider.id === providerId)
@@ -2646,12 +2647,10 @@ export function registerChatIpc() {
   )
 
   // Uses the same HTTP invoke access policy as the other readers.
-  ipcMain.handle('chat:restore', async (event, { id, sessionId, from, preview, following, limit } = {}) => {
+  ipcMain.handle('chat:restore', async (event, { id, sessionId, from, preview, following, limit, cachedOnly } = {}) => {
     if (preview === true) {
       // No cursor hashing, configuration reads, lease checks, or live replay on this path.
-      const archive = await readSessionById(sessionId)
-      if (archive.error) throw new Error(archive.error)
-      return { preview: historyPreview(archive.history) }
+      return { preview: await readSessionById.preview(sessionId, { cachedOnly }) }
     }
     const errors = {}
     const read = async (field, load) => {

@@ -133,8 +133,8 @@ void import('./log-probe')
   }
   void loadView(expectedView)
   const linkedSessionId = readAppUrl(window.location.search).sessionId
-  const earlyPreview = window.__micaRuntimeBootV4?.preview
-  if (earlyPreview) delete window.__micaRuntimeBootV4.preview
+  const earlyPreview = window.__micaRuntimeBootV5?.preview
+  if (earlyPreview) delete window.__micaRuntimeBootV5.preview
   const previewEnabled =
     expectedView === 'app' &&
     !isSharePath(window.location.pathname) &&
@@ -179,7 +179,7 @@ void import('./log-probe')
             : 'app'
     const [{ module, error, loadedAt }, styles] = await Promise.all([
       loadView(view),
-      window.__micaRuntimeBootV4?.styles
+      window.__micaRuntimeBootV5?.styles
     ])
     if (error || styles?.includes(false)) {
       const failure = error || new Error('页面样式加载失败')

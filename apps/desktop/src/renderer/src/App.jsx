@@ -939,6 +939,7 @@ export default function App({ takeInitialPreview } = {}) {
   }, [])
 
   const sessionReads = useRef(null)
+  const cacheMobileIndex = useRef(isMobile && !shareView)
   const needsSessionScan = useRef(false)
   // 上一次拿到的会话列表版本号：轮询时带上它，宿主在列表没变时只回一个标记，
   // 省掉「1273 条 × 每 10 秒 × 每个窗口」的序列化与 IPC。
@@ -951,7 +952,13 @@ export default function App({ takeInitialPreview } = {}) {
       needsSessionScan.current = false
       await Promise.all([
         window.mica.stats
-          .listSessions({ since: sessionsEtag.current, delta: true, cachedOnly })
+          .listSessions({
+            since: sessionsEtag.current,
+            delta: true,
+            compactOrder: true,
+            cacheIndex: cacheMobileIndex.current && !sessionsEtag.current,
+            cachedOnly
+          })
           .then(async (result) => {
             if (!isCurrent()) return
             if (result?.unchanged) return

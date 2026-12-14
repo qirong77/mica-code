@@ -12,6 +12,7 @@ import { projectSession, unavailableSession } from './session-projection.js'
 import { createCloudSessionClient } from './cloud-session-client.js'
 import { localSessionStore } from './local-session.js'
 import { isValidSessionId } from './session-delete.js'
+import { historyPreview } from './chat-history-page.js'
 import { decodeCloudSession } from '@packages/mica-session/cloud-codec.js'
 
 /**
@@ -127,9 +128,23 @@ export function createChatSessionRead({
   const readLocal = localRead ?? createLocalSessionReader()
   const inflight = new Map()
   const recent = new Map()
-  const generations = new Map()
+  // 只保留少量已成功读取过的短文本供预览。正式历史、运行态、权限和操作
+  // 一律走 read，不能把预览的寿命当作完整快照的有效期。
+  const previews = new Map()
+  let previousClient
+  function selectedClient() {
+    const client = cloudClient ?? (cloudSessionsEnabled() ? cloudSessionClient() : null)
+    if (previousClient !== client) {
+      previousClient = client
+      inflight.clear()
+      recent.clear()
+      previews.clear()
+    }
+    return client
+  }
   function read(sessionId, revision) {
-    if (!cloudClient && !cloudSessionsEnabled()) return readLocal(sessionId)
+    const client = selectedClient()
+    if (!client) return readLocal(sessionId)
     if (inflight.has(sessionId)) return inflight.get(sessionId)
     const cached = recent.get(sessionId)
     if (
@@ -137,10 +152,8 @@ export function createChatSessionRead({
       (revision === undefined || revision === cached.value.meta?.revision)
     ) return Promise.resolve(cached.value)
     recent.delete(sessionId)
-    const generation = generations.get(sessionId) ?? 0
     let pending
     pending = Promise.resolve().then(async () => {
-      const client = cloudClient ?? cloudSessionClient()
       const fullSnapshot = typeof client.history !== 'function'
       const snapshot = !fullSnapshot
         ? await readCloudHistory(sessionId, client, decode)
@@ -151,10 +164,16 @@ export function createChatSessionRead({
       value.meta = mergeServiceMeta(value.meta, snapshot.serviceMeta, {
         preferProjectedContext: fullSnapshot
       })
-      if ((generations.get(sessionId) ?? 0) === generation && cacheTtlMs > 0 && !value.error) {
+      if (inflight.get(sessionId) === pending && cacheTtlMs > 0 && !value.error) {
         recent.delete(sessionId)
         recent.set(sessionId, { expiresAt: Date.now() + cacheTtlMs, value })
         while (recent.size > 8) recent.delete(recent.keys().next().value)
+        const rows = historyPreview(value.history)
+        previews.delete(sessionId)
+        if (rows.length) {
+          previews.set(sessionId, { rows, expiresAt: Date.now() + 120_000 })
+          while (previews.size > 16) previews.delete(previews.keys().next().value)
+        }
       }
       return value
     }).finally(() => {
@@ -163,8 +182,27 @@ export function createChatSessionRead({
     inflight.set(sessionId, pending)
     return pending
   }
+  read.preview = async (sessionId, { cachedOnly = false } = {}) => {
+    const client = selectedClient()
+    if (!client && cachedOnly) return readLocal.preview?.(sessionId) ?? []
+    const cached = previews.get(sessionId)
+    if (cached && cached.expiresAt > Date.now()) {
+      // 重新验证与稍后的正式恢复共用在途读取，失败不续期。
+      if (!cachedOnly) {
+        void read(sessionId).catch(() => {
+          if (previews.get(sessionId) === cached) previews.delete(sessionId)
+        })
+      }
+      return cached.rows
+    }
+    previews.delete(sessionId)
+    if (cachedOnly) return []
+    const archive = await read(sessionId)
+    if (archive.error) throw new Error(archive.error)
+    return historyPreview(archive.history)
+  }
   read.invalidate = (sessionId) => {
-    generations.set(sessionId, (generations.get(sessionId) ?? 0) + 1)
+    previews.delete(sessionId)
     recent.delete(sessionId)
     inflight.delete(sessionId)
   }
@@ -211,7 +249,7 @@ export function readSessionCwd(sessionId) {
 export function createLocalSessionReader({ getStore = localSessionStore } = {}) {
   const cache = new Map()
   const maxBytes = 48 * 1024 * 1024
-  return async function read(sessionId) {
+  async function read(sessionId) {
     if (!isValidSessionId(sessionId)) return unavailableSession()
     try {
       const store = getStore()
@@ -232,4 +270,10 @@ export function createLocalSessionReader({ getStore = localSessionStore } = {}) 
       return unavailableSession(error)
     }
   }
+  read.preview = (sessionId) => {
+    const entry = cache.get(sessionId)
+    if (!entry || getStore().statSignature(sessionId) !== entry.signature) return []
+    return historyPreview(entry.value.history)
+  }
+  return read
 }

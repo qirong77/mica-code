@@ -4271,17 +4271,26 @@ export function ChatView({
     )
       return undefined
     const controller = new AbortController()
-    // Only the initially targeted session gets a speculative request. Normal
-    // session switches keep using the real restore and the in-memory cache.
-    const pending = takeInitialPreview(archivedSessionId)
-    if (!pending) return undefined
-    void pending.then((rows) => {
+    const show = (rows) => {
       if (rows?.length && !controller.signal.aborted) {
         setArchivePreview({ nodeId, sessionId: archivedSessionId, rows })
       }
-    })
-    return () => controller.abort()
-  }, [archivedSessionId, historyLoaded, nodeId, takeInitialPreview, visible])
+    }
+    const pending = takeInitialPreview(archivedSessionId)
+    // 切换时先发正常恢复，80ms 内完成就不必另发预览请求。
+    // 慢连接则只问宿主有没有现成的短预览，不再排一次云端读取。
+    let timer
+    if (pending) void pending.then(show)
+    else if (mobileRef.current && chat.cachedPreview) {
+      timer = setTimeout(() => {
+        void chat.cachedPreview(archivedSessionId, controller.signal).then(show)
+      }, 80)
+    }
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
+    }
+  }, [archivedSessionId, chat, historyLoaded, mobileRef, nodeId, takeInitialPreview, visible])
   useEffect(() => {
     if (!visible || !(historyLoaded || historyLoadError || previewRows || messages.length)) return
     onForegroundReady?.()

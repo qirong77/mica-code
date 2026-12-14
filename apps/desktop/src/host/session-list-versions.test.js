@@ -12,6 +12,35 @@ const row = (id, extra = {}) => ({
 })
 
 describe('session index versions', () => {
+  it('sends only positions for a small change, insertion and deletion in a long list', () => {
+    const list = createSessionListVersions()
+    const previous = Array.from({ length: 2700 }, (_, i) => row(`session-${i}`))
+    const { etag } = list(previous)
+    const expected = [
+      row('session-999', { title: 'new' }),
+      ...previous.slice(1, 999),
+      row('new'),
+      ...previous.slice(1000)
+    ]
+    const options = { since: etag, delta: true, compactOrder: true }
+    const patch = list(expected, options)
+    expect(patch.positions).toEqual([0, 999])
+    expect(patch.order).toBeUndefined()
+    expect(JSON.stringify(patch).length).toBeLessThan(500)
+    const next = applySessionListUpdate(previous, patch, etag)
+    expect(next).toEqual(expected)
+    expect(next[3]).toBe(previous[3])
+    for (const positions of [[1], [0, 0], [1, 0], [0, 2700], [-1, 1], [1, 2.5]]) {
+      expect(applySessionListUpdate(previous, { ...patch, positions }, etag)).toBeNull()
+    }
+    expect(applySessionListUpdate(previous, { ...patch, total: 3 }, etag)).toBeNull()
+    expect(applySessionListUpdate(previous, patch, 'old')).toBeNull()
+    const sorted = [...expected].reverse()
+    const fullOrder = list(sorted, options)
+    expect(fullOrder.order).toHaveLength(2700)
+    expect(applySessionListUpdate(previous, fullOrder, etag)).toEqual(sorted)
+  })
+
   it('lights a child on a warm list and keeps a stale directory delta from reviving it', () => {
     const rows = [row('parent'), row('child', { parentSessionId: 'parent' }), row('idle')]
     const list = createSessionListVersions()

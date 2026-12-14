@@ -25,6 +25,57 @@ afterEach(() => {
 })
 
 describe('cloud chat session reader', () => {
+  it('returns a warm preview while a single fresh read supplies the authoritative history', async () => {
+    let reads = 0
+    const refresh = Promise.withResolvers()
+    const snapshot = (text) => ({
+      id: 'a',
+      snapshot: { conversationMessages: [{ role: 'assistant', content: text }] }
+    })
+    const read = createChatSessionRead({
+      cloudClient: { detail: async () => (++reads === 1 ? snapshot('previous') : refresh.promise) },
+      cacheTtlMs: 10,
+      decode: async (row) => row
+    })
+    await read('a')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(await read.preview('missing', { cachedOnly: true })).toEqual([])
+    expect(await read.preview('a', { cachedOnly: true })).toEqual([
+      { role: 'assistant', text: 'previous' }
+    ])
+    expect(reads).toBe(1)
+    const preview = await read.preview('a')
+    expect(preview).toEqual([{ role: 'assistant', text: 'previous' }])
+    expect(reads).toBe(2)
+    const history = read('a')
+    refresh.resolve(snapshot('new'))
+    expect((await history).history[0].text).toBe('new')
+    expect((await read.preview('a', { cachedOnly: true }))[0].text).toBe('new')
+    expect(reads).toBe(2)
+  })
+
+  it('does not restore a preview from a read overtaken by deletion or replacement', async () => {
+    const old = Promise.withResolvers()
+    let reads = 0
+    const read = createChatSessionRead({
+      cloudClient: {
+        detail: async () => {
+          if (++reads === 1) return old.promise
+          throw new Error('deleted')
+        }
+      },
+      decode: async (row) => row
+    })
+    const pending = read('a')
+    read.invalidate('a')
+    old.resolve({
+      id: 'a',
+      snapshot: { conversationMessages: [{ role: 'user', content: 'removed' }] }
+    })
+    await pending
+    await expect(read.preview('a')).rejects.toThrow('deleted')
+  })
+
   it('uses the injected cloud decoder and survives a process restart without local files', async () => {
     process.env.MICA_SESSION_SERVICE_URL = 'https://cloud.example.test'
     const calls = []
