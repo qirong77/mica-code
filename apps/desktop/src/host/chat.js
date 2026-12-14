@@ -2208,7 +2208,7 @@ export function registerChatIpc() {
     const requestedRole = resolveHostRole({
       explicitRole: role,
       sessionRole,
-      storedRole: sessionId ? await storedSessionRole(sessionId) : undefined
+      storedRole: sessionId && !roleWasSpecified ? await storedSessionRole(sessionId) : undefined
     })
     return startResidentHost(id, event, { sessionId, cwd, role: requestedRole })
   }
@@ -2460,10 +2460,12 @@ export function registerChatIpc() {
       else {
         const value = cloudSessionClient().meta(sessionId)
         cloudMetaCache.set(sessionId, { value, expiresAt: Date.now() + CLOUD_META_CACHE_MS })
-        meta = await value
-        value.catch(() => {
+        try {
+          meta = await value
+        } catch (error) {
           if (cloudMetaCache.get(sessionId)?.value === value) cloudMetaCache.delete(sessionId)
-        })
+          throw error
+        }
       }
     } else meta = (await readSessionById(sessionId)).meta
     if (!meta) return null
@@ -2644,7 +2646,7 @@ export function registerChatIpc() {
   )
 
   // Uses the same HTTP invoke access policy as the other readers.
-  ipcMain.handle('chat:restore', async (event, { id, sessionId, from, preview, following } = {}) => {
+  ipcMain.handle('chat:restore', async (event, { id, sessionId, from, preview, following, limit } = {}) => {
     if (preview === true) {
       // No cursor hashing, configuration reads, lease checks, or live replay on this path.
       const archive = await readSessionById(sessionId)
@@ -2667,7 +2669,7 @@ export function registerChatIpc() {
     if (following && sessionId && cloudMode()) readSessionById.invalidate(sessionId)
     const snapshot = sessionId ? Promise.resolve().then(() => readSessionById(sessionId)) : null
     const [page, meta] = await Promise.all([
-      sessionId ? read('page', () => readChatHistoryPage({ id, sessionId, from }, snapshot)) : null,
+      sessionId ? read('page', () => readChatHistoryPage({ id, sessionId, from, limit }, snapshot)) : null,
       read('meta', () => readChatMeta({ sessionId }, snapshot))
     ])
     // Sample after both reads: a run can start or finish while history is loading.

@@ -18,6 +18,8 @@ export const FTS_MAX_TEXT_CHARS = SEARCH_INDEX_TEXT_CHARS;
 export interface FtsDrainLimits {
   maxJobs?: number;
   maxBytes?: number;
+  /** Soft wall-clock budget between rows, including queue selection. */
+  maxMs?: number;
 }
 
 export interface FtsDrainResult {
@@ -48,6 +50,7 @@ export function drainPartsFtsQueue(
   db: Database,
   limits: FtsDrainLimits = {},
 ): FtsDrainResult {
+  const deadline = performance.now() + (limits.maxMs ?? Infinity);
   const maxJobs = Math.max(1, Math.floor(limits.maxJobs ?? 16));
   const maxBytes = Math.max(1, Math.floor(limits.maxBytes ?? 8 * 1024));
   // Read a bounded window; the byte cap below decides how much of it to apply.
@@ -77,9 +80,12 @@ export function drainPartsFtsQueue(
   if (batch.length === 0) return { applied: 0, bytes: 0, hasMore: false };
 
   let applied = 0;
+  let appliedBytes = 0;
   db.exec('BEGIN IMMEDIATE');
   try {
     for (const row of batch) {
+      if (applied && performance.now() >= deadline) break;
+      if (row.op === 'upsert') appliedBytes += Math.min(row.byte_size, FTS_MAX_TEXT_CHARS * 3);
       deleteFtsRow(db, row.part_id);
       if (row.op === 'upsert') {
         const part = db
@@ -111,5 +117,5 @@ export function drainPartsFtsQueue(
   }
   const hasMore =
     db.query<{ more: number }, []>('SELECT 1 AS more FROM parts_fts_queue LIMIT 1').get() !== null;
-  return { applied, bytes, hasMore };
+  return { applied, bytes: appliedBytes, hasMore };
 }

@@ -4022,6 +4022,7 @@ export function ChatView({
   onSessionBound,
   onSessionDirectory,
   onOpenFile,
+  onPreviewFile,
   onOpenDocument,
   onOpenReview,
   onOpenPage,
@@ -4054,12 +4055,14 @@ export function ChatView({
     nestedSession
   })
   const visibleRef = useLatest(visible)
+  const mobileRef = useLatest(isMobile)
   const nodeId = node?.id || null
   const nodeIdRef = useLatest(nodeId)
   const cwdRef = useLatest(cwd)
   const onSessionBoundRef = useLatest(onSessionBound)
   const onSessionDirectoryRef = useLatest(onSessionDirectory)
   const onOpenFileRef = useLatest(onOpenFile)
+  const onPreviewFileRef = useLatest(onPreviewFile)
   const onOpenReviewRef = useLatest(onOpenReview)
   const onOpenPageRef = useLatest(onOpenPage)
   const onOpenDocumentRef = useLatest(onOpenDocument)
@@ -5887,6 +5890,8 @@ export function ChatView({
           id: nodeId,
           sessionId,
           from: historyPageRef.current?.startCursor,
+          // 后续补读用现有游标保留已加载范围，旋转屏幕无需重跑恢复。
+          ...(mobileRef.current && !historyPageRef.current?.startCursor ? { limit: 16 } : {}),
           ...(remoteRunningRef.current && !externalRunningRef.current ? { following: true } : {})
         },
         { ...request, isCurrent: isCurrentRestore, getSessionId: () => sessionIdRef.current }
@@ -6159,6 +6164,7 @@ export function ChatView({
     onSessionBoundRef,
     onSessionDirectoryRef,
     processExitRef,
+    mobileRef,
     updateHistoryPage,
     updateMessages,
     visibleRef
@@ -8221,10 +8227,16 @@ export function ChatView({
   // 打开文件 / 预览图片的回调要跨渲染保持同一引用：Markdown 的 memo 与它内部的
   // components useMemo 都按引用比较，换新会每次都让 react-markdown 重新解析整篇
   // markdown（运行中 ChatView 每 250ms 重渲染一次）。
-  const transcriptOpenFile = useCallback(
-    (path, position) => onOpenFileRef.current?.(resolveChatPath(path, cwdRef.current), position),
-    []
-  )
+  // 对话里的文件链接默认走预览弹窗（宿主提供 onPreviewFile 时）；没有弹窗宿主的嵌入
+  // 场景退回 onOpenFile，保持原来的编辑器视图落点。
+  const transcriptOpenFile = useCallback((path, position) => {
+    const resolved = resolveChatPath(path, cwdRef.current)
+    if (onPreviewFileRef.current) {
+      onPreviewFileRef.current(resolved, position)
+      return
+    }
+    onOpenFileRef.current?.(resolved, position)
+  }, [])
   // 工具详情里的「在编辑器中打开」：内容在内存里，不需要按 cwd 解析路径。
   const openToolDocument = useCallback((document) => onOpenDocumentRef.current?.(document), [])
   // 必须稳定：内联箭头每次渲染都换新引用，会让 MessageRow 的 memo 全部失效。
@@ -9034,7 +9046,9 @@ export function ChatView({
                   alt={imagePreview.alt}
                   onClose={() => setImagePreview(null)}
                   onReveal={pathActions.reveal}
-                  onOpenFile={(path) => pathActions.openFile(path, {})}
+                  /* 图片预览已经是弹窗了，这里的「在编辑器中打开」要落到完整编辑器
+                     （FilesView 里的图片页签也是快速预览），不要再叠一层预览弹窗。 */
+                  onOpenFile={(path) => onOpenFileRef.current?.(path, {})}
                 />
               )}
               {statusLine}

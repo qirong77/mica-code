@@ -1,4 +1,3 @@
-import { spawnSync } from 'node:child_process';
 import { relative } from 'node:path';
 import { MicaTool, type ToolExecuteCallbacks, type ToolInput } from '@packages/mica-tools/index.js';
 import type { CommandAgent, CommandRuntimeServices } from '@packages/mica-builtin-commands/index.js';
@@ -6,18 +5,13 @@ import {
   listRecentSessions,
   readSessionWrites,
   type RecentSession,
-  type SessionTurnLeaseInfo,
 } from '@packages/mica-session/index.js';
-import { readPeerSnapshot, type CloudPeerSession, type SessionPeerDeps } from './sessionPeers.js';
+import { readPeerSnapshot, type LocalPeer, type SessionPeerDeps } from './sessionPeers.js';
 
 export type SessionToolDeps = SessionPeerDeps & {
-  /** 最近结束的会话枚举；测试注入用，默认读取本地 SQLite 元数据。 */
+  /** 最近结束的会话枚举；测试注入用，默认读取本地 SQLite 元数据（云模式为空）。 */
   listRecentSessions?: (sinceMs: number) => RecentSession[];
-  /** 进程描述；测试注入用，默认 `ps -o command=`。 */
-  describeProcess?: (pid: number) => string | undefined;
-  /** 批量进程描述；默认用一次 `ps` 查询全部租约。 */
-  describeProcesses?: (pids: number[]) => Map<number, string>;
-  /** 某个会话本轮写过的文件；测试注入用，默认读取本地 SQLite 写入记录。 */
+  /** 某个会话本轮写过的文件；测试注入用，默认读取本地 SQLite 写入记录（云模式为空）。 */
   listSessionWrites?: (sessionId: string) => { path: string; at: string }[];
 };
 
@@ -56,9 +50,9 @@ function notAvailable(message: string): string {
   return `session 工具只能在交互式主会话中使用（${message}）`;
 }
 
-function formatElapsed(startedAt: string): string {
-  const started = Date.parse(startedAt);
-  if (!Number.isFinite(started)) return '时间未知';
+function formatElapsed(startedAt: string | undefined): string {
+  const started = Date.parse(startedAt ?? '');
+  if (!Number.isFinite(started)) return '运行时间未知';
   const elapsed = Date.now() - started;
   if (elapsed < 60_000) return '刚刚开始';
   const minutes = Math.floor(elapsed / 60_000);
@@ -86,10 +80,6 @@ function readHours(input: ToolInput): number {
   return Math.min(MAX_HOURS, Math.max(0, Math.floor(raw)));
 }
 
-function truncate(text: string, max: number): string {
-  return text.length <= max ? text : `${text.slice(0, max - 1)}…`;
-}
-
 export class ToolSessionPeers extends MicaTool {
   icon = '👥';
 
@@ -97,11 +87,12 @@ export class ToolSessionPeers extends MicaTool {
     super(
       'session_peers',
       [
-        '列出当前正在运行的 Mica 实例（其他窗口/终端里的 TUI、mica exec、desktop 的 app-server 进程）。',
-        '同一工作目录的并发会话还会列出它本轮写过的文件——`git status` / `git diff` 不记录作者，判断一批未提交改动属于谁只能靠这里。',
+        '列出本机正在运行的 Mica 会话（其他窗口/终端里的 TUI、mica exec、desktop 的 app-server 进程）。与 `mica peers` 命令读同一份本机记录。',
+        '只做本机检测：会话宿主拿到运行租约时自己登记本机在场记录（`$MICA_HOME/live/peers`），不查询云端；其它机器上的会话不会出现在结果里。',
+        '同一工作目录的并发会话还会列出它本轮写过的文件——`git status` / `git diff` 不记录作者，判断一批未提交改动属于谁只能靠这里（写入台账只在本地模式可用）。',
         '文件内容与预期不符、改动突然消失、或要确认有没有别的会话在同一个仓库工作时，先调用它再动手，不要凭「本轮开始时工作区是干净的」推断归属。',
-        '只读，不修改任何东西。注意：只列出正在执行 turn 的实例，空闲实例不会改动文件，因此不在列表中。',
-        '默认只列正在运行的实例；传 hours 后额外列出最近 N 小时内结束的会话（已释放 turn lease，仍可能刚改过工作区），0 表示不列。',
+        '只读，不修改任何东西。只列出正在执行 turn 的会话：空闲实例不持有运行租约，因此不在列表中。',
+        '默认只列正在运行的会话；传 hours 后额外列出最近 N 小时内结束的会话（本地 SQLite 记录，已释放 turn lease，仍可能刚改过工作区），0 表示不列。',
       ].join(' '),
       {
         type: 'object',
@@ -122,62 +113,38 @@ export class ToolSessionPeers extends MicaTool {
     if (!isActiveAgent(this.deps.services, agent)) return notAvailable('未找到当前 agent');
     const snapshot = readPeerSnapshot(this.deps);
     const hours = readHours(input);
-    let cloud: CloudPeerSession[] | undefined;
-    let cloudError: unknown;
-    const readCloud =
-      hours === 0 && this.deps.listCloudRunning
-        ? this.deps.listCloudRunning
-        : this.deps.listCloudSessions ?? this.deps.listCloudRunning;
-    if (readCloud) {
-      try {
-        cloud = await readCloud();
-        if (hours === 0) this.deps.cloudRunning = cloud;
-        else this.deps.cloudSessions = cloud;
-      } catch (error) {
-        cloudError = error;
-        cloud = hours === 0 ? this.deps.cloudRunning ?? this.deps.cloudSessions : this.deps.cloudSessions;
-      }
-    }
-    const { currentSessionId, running, stale } = snapshot;
-    const processDescriptions =
-      running.length === 0
-        ? new Map<number, string>()
-        : (this.deps.describeProcesses ?? describeProcessesCommand)(running.map((lease) => lease.pid));
+    const { running, stale } = snapshot;
     // Same working directory is the interesting case: that is the instance most
     // likely to touch the files this session is editing.
-    const sameCwd = (lease: SessionTurnLeaseInfo): boolean =>
-      snapshot.sameCwd.some((peer) => peer.sessionId === lease.sessionId);
+    const sameCwd = (peer: LocalPeer): boolean => snapshot.sameCwd.includes(peer);
 
     const header =
       running.length === 0
-        ? cloud === undefined
-          ? '当前没有正在运行的 Mica 会话（按本地 SQLite turn lease 的持有进程是否存活判定）。'
-          : '本机没有正在运行的 Mica 进程；以下云端租约单独列出。'
-        : `正在运行的 Mica 会话：${running.length} 个（按本地 turn lease 持有进程是否存活判定）`;
+        ? '本机没有正在运行的 Mica 会话（按本机在场记录判定，不查询云端）。'
+        : `本机正在运行的 Mica 会话：${running.length} 个（按本机在场记录判定，不查询云端）`;
     const lines: string[] = [header];
 
-    running.forEach((lease, index) => {
-      const isSelf = Boolean(currentSessionId) && lease.sessionId === currentSessionId;
-      const command = processDescriptions.get(lease.pid) ?? this.deps.describeProcess?.(lease.pid);
-      const marker = isSelf ? '（本会话）' : sameCwd(lease) ? '（与本会话同一工作目录）' : '';
-      lines.push('', `${index + 1}. ${lease.sessionId}${marker}`);
-      lines.push(`   pid: ${lease.pid}${command ? ` · ${truncate(command, 100)}` : ''}`);
-      lines.push(`   标题: ${lease.title ?? '(未读到)'}`);
-      lines.push(`   cwd: ${lease.cwd ?? '(未读到)'}`);
+    running.forEach((peer, index) => {
+      const isSelf = peer === snapshot.self;
+      const marker = isSelf ? '（本会话）' : sameCwd(peer) ? '（与本会话同一工作目录）' : '';
+      lines.push('', `${index + 1}. ${peer.sessionId}${marker}`);
+      lines.push(`   pid: ${peer.pid}`);
+      if (peer.title) lines.push(`   标题: ${peer.title}`);
+      lines.push(`   cwd: ${peer.cwd ?? '(未读到)'}`);
       const meta = [
-        lease.model ? `model ${lease.model}` : '',
-        lease.turnState ? `turnState ${lease.turnState}` : '',
-        `本轮${formatElapsed(lease.startedAt)}（自 ${lease.startedAt || '未知'}）`,
+        peer.model ? `model ${peer.model}` : '',
+        peer.role ? `role ${peer.role}` : '',
+        `本轮${formatElapsed(peer.startedAt)}`,
       ].filter(Boolean);
       lines.push(`   ${meta.join(' · ')}`);
-      if (!isSelf && sameCwd(lease)) {
-        const written = this.peerWrites(lease);
+      if (!isSelf && sameCwd(peer)) {
+        const written = this.peerWrites(peer);
         if (written) lines.push(`   ${written}`);
       }
     });
 
     if (running.length > 0) {
-      const others = running.filter((lease) => lease.sessionId !== currentSessionId);
+      const others = running.filter((peer) => peer !== snapshot.self);
       if (others.length === 0) lines.push('', '除本会话外，没有其他 Mica 会话在运行。');
     }
     if (snapshot.sameCwd.length > 0) {
@@ -196,47 +163,20 @@ export class ToolSessionPeers extends MicaTool {
       );
     }
 
-    if (cloud !== undefined) {
-      // A local lease can also appear in the cloud projection. It is still one
-      // computer and one session; only list the cloud block for remote peers we
-      // have not already reported from local SQLite.
-      const localIds = new Set(running.map((lease) => lease.sessionId));
-      if (currentSessionId) localIds.add(currentSessionId);
-      const remoteRunning = cloud.filter(
-        (session) => session.running && !localIds.has(session.sessionId),
-      );
-      lines.push(
-        '',
-        remoteRunning.length === 0
-          ? '云端没有其它正在持有租约的会话（服务端 running 投影，不代表本机进程）。'
-          : `云端正在持有租约的其它会话：${remoteRunning.length} 个（服务端投影；机器可能不是本机，不能据此认定本地进程）`,
-      );
-      remoteRunning.forEach((session, index) => this.appendCloudSession(lines, session, index));
-    }
-    if (cloudError) {
-      lines.push(
-        '',
-        `云端会话状态暂时不可用：${cloudError instanceof Error ? cloudError.message : '请求失败'}（以下云端条目可能是上次成功查询的缓存）`,
-      );
-    }
-
     if (hours > 0) {
       // Running sessions already have their own block and a leftover lease is
       // reported above: what is new here is "ended recently, still warm".
-      const busy = new Set(running.map((lease) => lease.sessionId));
-      if (currentSessionId) busy.add(currentSessionId);
+      const busy = new Set(running.map((peer) => peer.sessionId));
+      if (snapshot.currentSessionId) busy.add(snapshot.currentSessionId);
       const listRecent =
         this.deps.listRecentSessions ?? ((sinceMs: number) => listRecentSessions({ since: sinceMs, limit: 5000 }));
       const since = Date.now() - hours * HOUR_MS;
       const ended = listRecent(since).filter((session) => !busy.has(session.sessionId));
-      const cloudRecent = (cloud ?? [])
-        .filter((session) => !session.running && session.sessionId !== currentSessionId && !busy.has(session.sessionId))
-        .filter((session) => (session.updatedAt ?? session.createdAt ?? 0) >= since);
       lines.push(
         '',
-        ended.length + cloudRecent.length === 0
+        ended.length === 0
           ? `最近 ${hours} 小时内没有已结束或最近更新且当前空闲的其他会话。`
-          : `最近 ${hours} 小时内已结束或最近更新且当前空闲的会话：${ended.length + cloudRecent.length} 个（云端条目按最后更新时间且 running=false 判断）`,
+          : `最近 ${hours} 小时内已结束或最近更新且当前空闲的会话：${ended.length} 个（本地 SQLite 记录）`,
       );
       ended.forEach((session, index) => {
         lines.push('', `${index + 1}. ${session.sessionId}`);
@@ -249,40 +189,31 @@ export class ToolSessionPeers extends MicaTool {
         ].filter(Boolean);
         lines.push(`   ${meta.join(' · ')}`);
       });
-      cloudRecent.forEach((session, index) => this.appendCloudSession(lines, session, ended.length + index));
     }
     return lines.join('\n');
-  }
-
-  private appendCloudSession(lines: string[], session: CloudPeerSession, index: number): void {
-    lines.push('', `${index + 1}. ${session.sessionId}（${session.running ? '云端运行会话' : '云端最近更新会话'}）`);
-    lines.push(`   标题: ${session.title ?? '(未读到)'}`);
-    lines.push(`   cwd: ${session.cwd ?? '(未读到)'}`);
-    lines.push(`   running ${session.running ? 'true' : 'false'} · 最后更新时间 ${session.updatedAt ? new Date(session.updatedAt).toISOString() : '(未读到)'}`);
-    if (session.originMachineId) lines.push(`   创建机器: ${session.originMachineId}（不是当前租约持有机器）`);
   }
 
   /**
    * 这个会话本轮写过哪些文件。
    *
    * 只对同一工作目录的并发会话有用：那正是「同一批文件被另一只手改过」的场景。
-   * 台账来自工具层的写入记录，`run_shell` 里的重定向不在其中，所以它只当证据之一。
+   * 台账来自工具层的写入记录（本地 SQLite），`run_shell` 里的重定向不在其中，所以它只当证据之一。
    */
-  private peerWrites(lease: SessionTurnLeaseInfo): string | undefined {
+  private peerWrites(peer: LocalPeer): string | undefined {
     const read = this.deps.listSessionWrites ?? ((sessionId: string) => readSessionWrites(sessionId));
     let records: { path: string; at: string }[];
     try {
-      records = read(lease.sessionId);
+      records = read(peer.sessionId);
     } catch {
       return undefined;
     }
-    const since = Date.parse(lease.startedAt);
+    const since = Date.parse(peer.startedAt);
     const seen = new Set<string>();
     const files: string[] = [];
     for (const record of records) {
       const at = Date.parse(record.at);
       if (Number.isFinite(since) && Number.isFinite(at) && at < since) continue;
-      const rel = lease.cwd ? relative(lease.cwd, record.path) : record.path;
+      const rel = peer.cwd ? relative(peer.cwd, record.path) : record.path;
       const label = rel && !rel.startsWith('..') ? rel : record.path;
       if (seen.has(label)) continue;
       seen.add(label);
@@ -296,28 +227,5 @@ export class ToolSessionPeers extends MicaTool {
 
   onToolUseDisplayText(): string {
     return '查看运行中的 Mica 会话';
-  }
-}
-
-function describeProcessesCommand(pids: number[]): Map<number, string> {
-  const unique = [...new Set(pids.filter((pid) => Number.isSafeInteger(pid) && pid > 0))];
-  if (unique.length === 0) return new Map();
-  try {
-    const result = spawnSync(
-      'ps',
-      ['-o', 'pid=,command=', '-p', unique.join(',')],
-      { encoding: 'utf8', timeout: 1500 },
-    );
-    const descriptions = new Map<number, string>();
-    for (const line of result.stdout?.split('\n') ?? []) {
-      const match = /^\s*(\d+)\s+(.+?)\s*$/.exec(line);
-      if (!match) continue;
-      const pid = Number(match[1]);
-      const command = match[2]?.trim();
-      if (Number.isSafeInteger(pid) && command) descriptions.set(pid, command);
-    }
-    return descriptions;
-  } catch {
-    return new Map();
   }
 }

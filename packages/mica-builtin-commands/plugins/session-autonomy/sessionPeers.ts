@@ -1,59 +1,71 @@
-import { listSessionTurnLeases, type SessionTurnLeaseInfo } from '@packages/mica-session/index.js';
+import {
+  listLocalSessionPresence,
+  listSessionTurnLeases,
+  type LocalSessionPresence,
+  type SessionTurnLeaseInfo,
+} from '@packages/mica-session/index.js';
 import type { CommandRuntimeServices } from '@packages/mica-builtin-commands/index.js';
 import { resolve } from 'node:path';
 
 export type SessionPeerDeps = {
   services: CommandRuntimeServices;
-  /** 运行中会话枚举；测试注入用，默认读取本地 SQLite 的 turn lease。 */
+  /** 本机在场记录（会话宿主拿到运行租约时自己登记）；测试注入用，默认读 `$MICA_HOME/live/peers`。 */
+  listLocalPresence?: () => LocalSessionPresence[];
+  /** 本地 turn lease：只用来报失效租约；云模式恒为空。 */
   listTurnLeases?: () => SessionTurnLeaseInfo[];
-  /** 云模式的会话列表；`running` 是服务端租约投影，不是本机进程。 */
-  listCloudSessions?: () => Promise<CloudPeerSession[]>;
-  /** 轻量租约索引；后台 prompt 提醒只读这一项，不扫描完整会话目录。 */
-  listCloudRunning?: () => Promise<CloudPeerSession[]>;
-  /** 最近一次异步云端查询的结果，供同步渲染主动并发提醒。 */
-  cloudSessions?: CloudPeerSession[];
-  cloudRunning?: CloudPeerSession[];
+  /** 当前进程 pid；测试注入用，默认 process.pid。 */
+  selfPid?: number;
+  /** 当前会话工作目录；测试注入用，默认 process.cwd()（app-server 每轮 chdir 到会话 cwd）。 */
+  currentCwd?: () => string | undefined;
 };
 
-export type CloudPeerSession = {
-  sessionId: string;
-  title?: string;
-  cwd?: string;
-  updatedAt?: number;
-  createdAt?: number;
-  running: boolean;
-  /** 创建机器，不能用它推断当前租约在哪台机器。 */
-  originMachineId?: string;
-};
+/**
+ * 本机一个正在执行的会话轮次（本机在场记录）。
+ *
+ * 只看本机事实，不查云端：别的机器上的会话不会出现在这里。
+ * 本地与云模式走同一条路——登记由持有运行租约的进程自己做，本地 SQLite 在云模式下不可用也不影响。
+ */
+export type LocalPeer = LocalSessionPresence;
 
 export type PeerSnapshot = {
   currentSessionId: string;
-  running: SessionTurnLeaseInfo[];
+  currentCwd: string | undefined;
+  currentPid: number;
+  /** 当前会话自己（按 pid 或会话 id 对号）。 */
+  self: LocalPeer | undefined;
+  /** 本机所有正在执行的会话轮次（含本会话）。 */
+  running: LocalPeer[];
   stale: SessionTurnLeaseInfo[];
-  selfLease: SessionTurnLeaseInfo | undefined;
   /**
-   * 与本会话同一工作目录、且仍在跑的其它会话。
+   * 与本会话同一工作目录的其它本机会话。
    *
    * 这一项是「工作区不是本会话独占」的唯一判据：`git status` 里看不到作者，能证明
-   * 还有别的手在改同一批文件的，只有这些活着的租约。
+   * 还有别的手在改同一批文件的，只有本机还活着的这些会话。
    */
-  sameCwd: SessionTurnLeaseInfo[];
+  sameCwd: LocalPeer[];
 };
+
+function safeProcessCwd(): string | undefined {
+  try {
+    return process.cwd();
+  } catch {
+    return undefined;
+  }
+}
 
 export function readPeerSnapshot(deps: SessionPeerDeps): PeerSnapshot {
   const currentSessionId = deps.services.getCurrentAgentSessionId?.() ?? '';
-  const leases = (deps.listTurnLeases ?? listSessionTurnLeases)();
-  const running = leases.filter((lease) => lease.alive);
-  const stale = leases.filter((lease) => !lease.alive);
-  const selfLease = running.find((lease) => Boolean(currentSessionId) && lease.sessionId === currentSessionId);
-  const sameCwd = selfLease?.cwd
-    ? running.filter(
-        (lease) =>
-          lease.sessionId !== selfLease.sessionId &&
-          sameWorkspacePath(lease.cwd, selfLease.cwd),
-      )
+  const currentPid = deps.selfPid ?? process.pid;
+  const running = (deps.listLocalPresence ?? listLocalSessionPresence)();
+  const stale = (deps.listTurnLeases ?? listSessionTurnLeases)().filter((lease) => !lease.alive);
+  const isSelf = (peer: LocalPeer): boolean =>
+    peer.pid === currentPid || (Boolean(currentSessionId) && peer.sessionId === currentSessionId);
+  const self = running.find(isSelf);
+  const currentCwd = self?.cwd ?? deps.currentCwd?.() ?? safeProcessCwd();
+  const sameCwd = currentCwd
+    ? running.filter((peer) => !isSelf(peer) && sameWorkspacePath(peer.cwd, currentCwd))
     : [];
-  return { currentSessionId, running, stale, selfLease, sameCwd };
+  return { currentSessionId, currentCwd, currentPid, self, running, stale, sameCwd };
 }
 
 export function sameWorkspacePath(left: string | undefined, right: string | undefined): boolean {
@@ -66,17 +78,20 @@ export function sameWorkspacePath(left: string | undefined, right: string | unde
 }
 
 /** 给 prompt 段落用的一行摘要；`session_peers` 里有完整版，这里只留判据。 */
-export function formatSameCwdPeer(lease: SessionTurnLeaseInfo, now = Date.now()): string {
-  const started = Date.parse(lease.startedAt);
-  const elapsed = Number.isFinite(started) ? Math.max(0, now - started) : 0;
-  const minutes = Math.floor(elapsed / 60_000);
-  const since = !Number.isFinite(started)
-    ? '起步时间未知'
-    : minutes < 1
-      ? '本轮刚刚开始'
-      : minutes < 60
-        ? `本轮已跑 ${minutes} 分钟`
-        : `本轮已跑 ${Math.floor(minutes / 60)} 小时 ${minutes % 60} 分`;
-  const title = lease.title?.trim() || '(标题未读到)';
-  return `- ${lease.sessionId} · ${title} · ${since}`;
+export function formatSameCwdPeer(peer: LocalPeer, now = Date.now()): string {
+  const title = peer.title?.trim() || '(标题未读到)';
+  const started = Date.parse(peer.startedAt);
+  let progress: string;
+  if (!Number.isFinite(started)) {
+    progress = '本轮开始时间未知';
+  } else {
+    const minutes = Math.floor(Math.max(0, now - started) / 60_000);
+    progress =
+      minutes < 1
+        ? '本轮刚刚开始'
+        : minutes < 60
+          ? `本轮已跑 ${minutes} 分钟`
+          : `本轮已跑 ${Math.floor(minutes / 60)} 小时 ${minutes % 60} 分`;
+  }
+  return `- ${peer.sessionId} · ${title} · ${progress}`;
 }

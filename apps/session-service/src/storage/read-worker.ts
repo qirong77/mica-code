@@ -13,6 +13,7 @@ type WorkerInput =
       id: number
       method:
         | 'listSessions'
+        | 'syncSessionList'
         | 'liveLeaseSessions'
         | 'accountStats'
         | 'getSessionMeta'
@@ -81,6 +82,8 @@ async function read(
   switch (method) {
     case 'listSessions':
       return repo.listSessions(args[0] as { limit?: number; offset?: number })
+    case 'syncSessionList':
+      return repo.syncSessionList(typeof args[0] === 'string' ? args[0] : undefined)
     case 'liveLeaseSessions':
       return repo.liveLeaseSessions(typeof args[0] === 'number' ? args[0] : undefined)
     case 'accountStats':

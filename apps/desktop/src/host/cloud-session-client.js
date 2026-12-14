@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto'
+import { timeCloudRequest } from '@packages/mica-session/cloudRequestTiming.js'
+import { createCloudDirectory } from '@packages/mica-session/cloudDirectory.js'
 import { ensureSessionServiceRegistered, sessionServiceAuthHeaders, sessionServiceBaseUrl, sessionServiceConnection } from '@packages/mica-config/sessionServiceConfig.js'
 import {
   fetchSessionService,
@@ -79,20 +81,23 @@ export function createCloudSessionClient({
     includeResponseMetadata = false,
     timeoutMs: requestTimeoutMs
   } = {}) {
+    await ensureSessionServiceRegistered(selected, fetchImpl)
+    const timing = timeCloudRequest(method, path)
     const timeout = AbortSignal.timeout(requestTimeoutMs ?? timeoutMs)
     const deadline = signal ? AbortSignal.any([signal, timeout]) : timeout
-    await ensureSessionServiceRegistered(selected, fetchImpl)
     try {
       const response = await fetchSessionService(fetchImpl, new URL(path, base), {
         method, signal: deadline, redirect: 'error',
         headers: {
           accept: bytes ? '*/*' : 'application/json',
+          'x-mica-trace': timing.trace,
           ...sessionServiceAuthHeaders(selected),
           ...(ifNoneMatch ? { 'if-none-match': ifNoneMatch } : {}),
           ...(body !== undefined ? { 'content-type': 'application/json' } : {})
         },
         ...(body !== undefined ? { body: JSON.stringify(body) } : {})
-      })
+      }, timing.sending)
+      timing.headers(response)
       if (response.ok && bytes) return new Uint8Array(await readSessionServiceBytes(response))
       if (response.status === 304 && ifNoneMatch) {
         await response.body?.cancel()
@@ -130,6 +135,8 @@ export function createCloudSessionClient({
       if (timeout.aborted) throw new CloudSessionServiceError('云会话请求超时', 0, 'timeout')
       if (signal?.aborted) throw signal.reason
       throw new CloudSessionServiceError('无法连接云会话服务', 0, 'network_error')
+    } finally {
+      timing.finish()
     }
   }
 
@@ -158,17 +165,28 @@ export function createCloudSessionClient({
 
   const detail = (id, options) => request(sessionPath(id), options)
   const sessionUsage = (id) => request(`${sessionPath(id)}/usage`)
-  const meta = (id) => request(`${sessionPath(id)}/meta`)
+  const directory = createCloudDirectory((since) => request(`v1/sessions${query({ limit: 5000, sync: 1, since })}`))
+  const metaInflight = new Map()
+  function meta(id) {
+    const current = metaInflight.get(id)
+    if (current) return current
+    const pending = request(`${sessionPath(id)}/meta`).finally(() => {
+      if (metaInflight.get(id) === pending) metaInflight.delete(id)
+    })
+    metaInflight.set(id, pending)
+    return pending
+  }
   function history(id) {
     if (typeof id !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/.test(id))
       throw new Error('无效的会话 ID')
     const existing = historyInflight.get(id)
     if (existing) return existing
     const cached = historyCache.get(id)
-    const pending = request(`${sessionPath(id)}/history`, {
+    const pending = request(`${sessionPath(id)}/history?meta=1`, {
       ifNoneMatch: cached?.etag,
       includeResponseMetadata: true
     }).then((result) => {
+      if (historyInflight.get(id) !== pending) return result.notModified ? cached?.value : result.data
       if (result?.notModified) {
         if (!cached) throw new CloudSessionServiceError('云会话服务返回无效的未修改响应', 304, 'invalid_response')
         historyCache.delete(id)
@@ -224,7 +242,10 @@ export function createCloudSessionClient({
       throw new CloudSessionServiceError('云会话服务返回无效租约', 0, 'invalid_response')
     try {
       const expectedRevision = checkedRevision(lease.revision ?? (await meta(id))?.revision)
-      return await request(`${path}${suffix}`, { method, body: { ...body, expectedRevision, leaseId } })
+      const result = await request(`${path}${suffix}`, { method, body: { ...body, expectedRevision, leaseId } })
+      metaInflight.delete(id)
+      historyInflight.delete(id)
+      return result
     } finally {
       await request(`${path}/lease`, {
         method: 'POST',
@@ -236,7 +257,9 @@ export function createCloudSessionClient({
 
   return {
     health: () => request('health'),
-    list: ({ cursor, limit } = {}) => request(`v1/sessions${query({ cursor, limit })}`),
+    list: ({ cursor, limit } = {}) => limit === 5000 && cursor === undefined
+      ? directory()
+      : request(`v1/sessions${query({ cursor, limit })}`),
     running: () => {
       if (runningInflight) return runningInflight
       const pending = request('v1/sessions/running', {
@@ -252,6 +275,7 @@ export function createCloudSessionClient({
     stats: ({ from, to } = {}) => request(`v1/stats${query({ from, to })}`),
     meta,
     history,
+    historyWithMeta: true,
     detail,
     sessionUsage,
     usage: ({ cursor, limit, sessionId, standalone, source } = {}) =>
@@ -285,6 +309,7 @@ export async function readCloudPages(read, field, options = {}) {
     // round trip for accounts with a few thousand sessions.
     const page = await read({ ...options, cursor, limit: 5000 })
     if (!Array.isArray(page?.[field])) throw new Error('云会话服务返回无效分页')
+    if (!cursor && page.nextCursor == null) return page[field]
     rows.push(...page[field])
     cursor = page.nextCursor
     if (cursor != null && (typeof cursor !== 'string' || !cursor || seen.has(cursor)))

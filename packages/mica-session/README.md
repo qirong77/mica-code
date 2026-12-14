@@ -9,6 +9,8 @@
 
 ## 主要能力
 
+- 云端 `CloudSessionStore.flushCompaction(id, mode)` 在现有租约下等待已暂存的压缩结果提交，`mode` 为 `clear`、`strong`、`model`。普通保存和压缩共同维护同一份消息摘要，若会话版本或用量条数改变，下一次取租会重新加载。`CloudSessionClient.list(5000)` 自动使用连接内目录增量，返回给调用者的仍是合并后的列表页。
+
 - 压缩后的 `displayUsage` 记录估算值、覆盖的消息数与最近回执 ID，重读和继续会话时可复用这一边界。
 
 - 创建会话 store：`micaSession.createStore()`。
@@ -20,6 +22,8 @@
 - 使用 `micaSession.acquireTurnLease(id)` 获取本地写入租约。拿不到租约返回 `null`；`isHeld()` 核对租约归属，`release()` 只释放自身持有的租约。执行端可用租约上的 `publishLive(display)` 发布有界的运行中展示数据。
 - 删除本地会话：`store.delete(id)`；先取得同一把写入租约，已有 writer 持锁时返回 `false`，不会清除其锁或会话数据。云会话的修改和删除走服务 API，不操作本地镜像。
 - 列出本地会话的租约：`listSessionTurnLeases()` 读取 SQLite 中的租约及持有进程的存活状态。
+- 列出本机会话写过的文件路径：`recordSessionWrite()` / `readSessionWrites()`（本地 SQLite 的 `session_writes` 表，只落本机，云模式本地 session 库不可用；不含文件内容与 shell 重定向）。
+- 本机在场记录：`registerLocalSessionPresence()` 在拿到运行租约时登记 `$MICA_HOME/live/peers/<hash>.json`（sessionId / pid / cwd / title / role / model / startedAt），返回清除函数（按 token 核对，不清掉同一会话下一轮的登记）；`listLocalSessionPresence()` 读出仍存活的记录并按 pid 存活丢弃残留。本地与云模式都写，供 `mica peers` 命令、`session_peers` 工具与并发提醒使用，不查询云端。
 - 查询最近更新的本地会话：`listRecentSessions({ since, limit })` 从 SQLite 读取元数据投影。
 
 ## 使用入口
@@ -35,7 +39,7 @@ const sessions = store.list(10);
 
 - 本包只负责会话持久化，不直接调用 provider 或渲染 UI；本地与云端都通过同一份 store / lease 契约。
 - 运行中展示是有界的派生投影，不是第二份会话事实；轮次结束后以 SQLite checkpoint 为准。
-- turn lease 是「某个进程正在跑这一轮」的唯一跨进程事实来源；空闲实例不持有租约，因此不在运行列表里。
+- turn lease 是「某个进程正在跑这一轮」的唯一跨进程事实来源；空闲实例不持有租约，因此不在 `listSessionTurnLeases()` 的结果里。云模式下租约在服务端，本机改由在场记录（上一条）判断哪些会话正在本机跑——由持有租约的会话宿主自己登记，不解析进程表，也不查云端。
 - 会话 ID 进入 SQLite 查询前必须收窄，不把 ID 当路径拼接。
 - 保存内容应是可序列化快照，便于后续 resume、fork 或 session graph 扩展。
 - 当前 `snapshot.messages` 统一保存 `@earendil-works/pi-ai` 的 `Message[]`，每份快照必须明确写 `messageFormat: 'pi-ai-v1'`。协议只决定下一次请求的传输；跨协议切换保留消息、工具结果和签名。没有标记的旧 Chat / Responses wire 历史不再支持；未知标记或非法协议拒绝读取。

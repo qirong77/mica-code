@@ -1,9 +1,10 @@
-import type { SessionRepository } from './ports.js'
+import type { SessionRepository, SessionListQuery } from './ports.js'
 import {
   projectHistoryMetadata,
   projectSessionDetail,
   projectSessionSummary,
   projectSessionUsage,
+  syncSessionList,
 } from './storage-adapter.js'
 import type { SessionReadRepository } from './read-repository.js'
 import type { SessionWriteWorker } from '../storage/write-worker-pool.js'
@@ -74,7 +75,8 @@ export class SessionRepositoryRouter implements SessionRepository {
     return this.mutate<Awaited<ReturnType<SessionRepository['createSession']>>>('createSession', input)
   }
 
-  async listSessions({ cursor, limit = 100 }: { cursor?: string; limit?: number }) {
+  async listSessions({ cursor, limit = 100, sync, since }: SessionListQuery) {
+    if (sync && !cursor && limit === 5000) return syncSessionList(this.reads, since)
     const offset = Number(cursor ?? 0)
     const key = `${offset}:${limit}`
     const existing = this.listInflight.get(key)
@@ -138,7 +140,8 @@ export class SessionRepositoryRouter implements SessionRepository {
       this.historyCache.set(id, cached)
       return cached.value
     }
-    const existing = this.historyInflight.get(id)
+    const key = `${id}:${revision}`
+    const existing = this.historyInflight.get(key)
     if (existing) return existing
     const request = this.reads.getSessionHistoryContents(id).then((contents) => {
       const record = projectSessionSummary(contents.session)
@@ -154,7 +157,7 @@ export class SessionRepositoryRouter implements SessionRepository {
         const previous = this.historyCache.get(id)
         if (previous) this.historyCacheBytes -= previous.bytes
         this.historyCache.delete(id)
-        this.historyCache.set(id, { revision, bytes, value })
+        this.historyCache.set(id, { revision: record.revision, bytes, value })
         this.historyCacheBytes += bytes
         while (
           this.historyCache.size > HISTORY_CACHE_ENTRIES ||
@@ -169,9 +172,9 @@ export class SessionRepositoryRouter implements SessionRepository {
       }
       return value
     }).finally(() => {
-      if (this.historyInflight.get(id) === request) this.historyInflight.delete(id)
+      if (this.historyInflight.get(key) === request) this.historyInflight.delete(key)
     })
-    this.historyInflight.set(id, request)
+    this.historyInflight.set(key, request)
     return request
   }
 

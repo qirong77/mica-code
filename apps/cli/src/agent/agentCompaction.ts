@@ -193,7 +193,7 @@ export async function compactIdleSessionHistory(input: {
   agent: AgentRuntime;
   sessionController: SessionController;
   /** Stage notices only during the synchronous commit, after any model request has settled. */
-  withNoticeTransaction?: (commit: () => void) => void;
+  withNoticeTransaction?: (commit: () => void) => void | (() => void);
   /** 触发这次压缩的插件 id（插件经 `ctx.agent.compactIdleHistory` 调用时由宿主传入）。 */
   pluginId?: string;
   /** 压哪一种；缺省 `quick`。 */
@@ -326,11 +326,11 @@ export async function compactIdleSessionHistory(input: {
       throw error;
     }
   };
-  if (input.withNoticeTransaction) input.withNoticeTransaction(commit);
-  else commit();
+  const rollbackNotice = input.withNoticeTransaction ? input.withNoticeTransaction(commit) : commit();
   try {
-    await sessionController.compactStagedCloudToolResults?.();
+    await sessionController.flushCompaction(mode === 'model' ? 'model' : input.clearToolResultsOnly ? 'clear' : 'strong');
   } catch (error) {
+    rollbackNotice?.();
     sessionController.discardStagedCloudRewrite?.();
     agent.loadSnapshot(snapshot);
     throw error;

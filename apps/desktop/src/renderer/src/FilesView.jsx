@@ -44,6 +44,8 @@ import {
 import { FileIcon } from './FileIcon'
 import { FileExplorerTree } from './FileExplorerTree'
 import { creationDirectory, entryNameError } from './files-explorer'
+import { filePreviewKind, showsFilePreview } from './file-preview'
+import { ImageFilePreview } from './FilePreviewView'
 import { GitPanel, SearchPanel } from './FileSidePanels'
 import { GitComparePanel } from './GitComparePanel'
 import { GitCompareWelcome, GitReviewTabs } from './GitReviewTabs'
@@ -650,24 +652,61 @@ export const FilesView = forwardRef(function FilesView(
     (path, focus = true) => {
       const tab = tabsRef.current.find((item) => item.path === path)
       if (!tab) return
-      if (activeRef.current === path && editorRef.current?.getModel() === tab.model) {
-        if (tab.model) {
+      const previewing = showsFilePreview(tab)
+      const previous = tabsRef.current.find((item) => item.path === activeRef.current)
+      if (
+        previous?.model &&
+        editorRef.current?.getModel() === previous.model &&
+        (previous.path !== path || previewing)
+      ) {
+        previous.viewState = editorRef.current?.saveViewState()
+      }
+      if (activeRef.current === path) {
+        if (previewing) {
+          editorRef.current?.setModel(null)
+          showMessage('')
+          return
+        }
+        if (tab.model && editorRef.current?.getModel() === tab.model) {
           editorRef.current?.updateOptions(editorOptionsForTab(tab))
           showMessage('')
+          if (focus) focusEditor()
+          return
         }
-        if (focus) focusEditor()
+        if (!tab.model) {
+          editorRef.current?.setModel(null)
+          if (tab.previewKind !== 'svg') showMessage(`正在打开 ${tab.name}…`)
+          else showMessage('正在加载源码…')
+          return
+        }
+        editorRef.current?.setModel(tab.model)
+        editorRef.current?.updateOptions(editorOptionsForTab(tab))
+        if (tab.viewState) editorRef.current?.restoreViewState(tab.viewState)
+        showMessage('')
+        requestAnimationFrame(() => {
+          if (activeRef.current !== path || editorRef.current?.getModel() !== tab.model) return
+          editorRef.current?.layout()
+          if (focus) focusEditor()
+          const current = tabsRef.current.find((item) => item.path === path)
+          if (current?.pendingPosition) {
+            revealPosition(current.pendingPosition)
+            current.pendingPosition = null
+          }
+        })
         return
-      }
-      const previous = tabsRef.current.find((item) => item.path === activeRef.current)
-      if (previous?.model && previous.path !== path) {
-        previous.viewState = editorRef.current?.saveViewState()
       }
       flushSync(() => {
         setActivePath(path)
       })
+      // 图片 / SVG 预览不需要 Monaco：先把共享 editor 的 model 摘掉，页签自己画预览。
+      if (previewing) {
+        editorRef.current?.setModel(null)
+        showMessage('')
+        return
+      }
       if (!tab.model) {
         editorRef.current?.setModel(null)
-        showMessage(`正在打开 ${tab.name}…`)
+        showMessage(tab.previewKind === 'svg' ? '正在加载源码…' : `正在打开 ${tab.name}…`)
         return
       }
       editorRef.current?.setModel(tab.model)
@@ -751,6 +790,95 @@ export const FilesView = forwardRef(function FilesView(
     [displayFile, ensureEditor, runDocumentTask, setTabs]
   )
 
+  /**
+   * 文本页签的正文与 Monaco model：打开普通文件、SVG 第一次切到源码都用这一条。
+   * 图片预览页签不经过这里（`files:read` 拒绝二进制），SVG 预览模式也不读文件。
+   */
+  const loadTabText = useCallback(
+    async (tab) => {
+      const path = tab.path
+      const generation = lifecycleRef.current
+      try {
+        const { result, runtime } = await readFileWithEditor(
+          () => window.mica.files.read(path),
+          loadMonaco
+        )
+        if (generation !== lifecycleRef.current || !tabsRef.current.includes(tab)) return false
+        const monaco = await ensureEditor(runtime)
+        if (generation !== lifecycleRef.current || !tabsRef.current.includes(tab)) return false
+        if (tab.model) return true
+        const model = monaco.editor.createModel(
+          result.content,
+          languageFor(path),
+          monaco.Uri.file(path)
+        )
+        tab.model = model
+        tab.diskPath = result.path
+        tab.diskVersion = result.version
+        tab.loading = false
+        tab.savedVersion = model.getAlternativeVersionId()
+        tab.subscription = model.onDidChangeContent(() => {
+          const current = tabsRef.current.find((item) => item.path === path)
+          if (!current?.model) return
+          const dirty = current.model.getAlternativeVersionId() !== current.savedVersion
+          if (dirty !== current.dirty)
+            setTabs((items) => items.map((item) => (item === current ? { ...item, dirty } : item)))
+        })
+        flushSync(() => {
+          setTabs((items) => items.map((item) => (item === tab ? { ...tab } : item)))
+        })
+        if (activeRef.current === path && !showsFilePreview(tab)) {
+          editorRef.current?.setModel(model)
+          editorRef.current?.updateOptions(editorOptionsForTab(tab))
+          showMessage('')
+          requestAnimationFrame(() => {
+            if (activeRef.current !== path || editorRef.current?.getModel() !== model) return
+            editorRef.current?.layout()
+            focusEditor()
+            const current = tabsRef.current.find((item) => item.path === path)
+            if (current?.pendingPosition) {
+              revealPosition(current.pendingPosition)
+              current.pendingPosition = null
+            }
+          })
+        }
+        return true
+      } catch (error) {
+        if (!tabsRef.current.includes(tab)) return false
+        const text = `无法打开文件：${error?.message || error}`
+        // SVG 只是切源码失败：页签留着回到渲染预览，不要把用户正在看的那张图关掉。
+        if (tab.previewKind === 'svg') {
+          tab.loading = false
+          tab.previewMode = true
+          flushSync(() => {
+            setTabs((items) => items.map((item) => (item === tab ? { ...tab } : item)))
+          })
+          if (activeRef.current === path) displayFile(path)
+          showMessage(text, true, true)
+          return false
+        }
+        setTabs((items) => items.filter((item) => item !== tab))
+        if (activeRef.current === path) {
+          const fallback = tabsRef.current.at(-1)
+          if (fallback) {
+            displayFile(fallback.path, false)
+            showMessage(text, true, true)
+          } else {
+            flushSync(() => setActivePath(null))
+            editorRef.current?.setModel(null)
+            showMessage(text)
+          }
+        } else {
+          const activeTab = tabsRef.current.find((item) => item.path === activeRef.current)
+          if (activeTab?.model) showMessage(text, true, true)
+          else if (activeTab?.loading) showMessage(`正在打开 ${activeTab.name}…`)
+        }
+        return false
+      }
+    },
+    [displayFile, ensureEditor, focusEditor, revealPosition, setActivePath, setTabs, showMessage]
+  )
+
   const openFile = useCallback(
     async (path, position = null) => {
       if (!path) return
@@ -777,6 +905,8 @@ export const FilesView = forwardRef(function FilesView(
           })
           return
         }
+        const kind = filePreviewKind(path)
+        const previewKind = kind === 'text' ? null : kind
         const tab = {
           path,
           name: fileName(path),
@@ -787,82 +917,24 @@ export const FilesView = forwardRef(function FilesView(
           diskVersion: null,
           dirty: false,
           pendingPosition: position,
-          loading: true,
-          saving: false
+          // 图片与 SVG 先给渲染预览，不读正文、不下载 Monaco；SVG 切源码时才 loadTabText。
+          loading: kind === 'text',
+          saving: false,
+          ...(previewKind
+            ? {
+                previewKind,
+                previewMode: previewKind === 'svg',
+                readOnly: previewKind === 'image'
+              }
+            : {})
         }
         setTabs((items) => [...items, tab])
         displayFile(path)
-        const generation = lifecycleRef.current
-        try {
-          const { result, runtime } = await readFileWithEditor(() => window.mica.files.read(path), loadMonaco)
-          if (generation !== lifecycleRef.current || !tabsRef.current.includes(tab)) return
-          const monaco = await ensureEditor(runtime)
-          if (generation !== lifecycleRef.current || !tabsRef.current.includes(tab)) return
-          const model = monaco.editor.createModel(
-            result.content,
-            languageFor(path),
-            monaco.Uri.file(path)
-          )
-          tab.model = model
-          tab.diskPath = result.path
-          tab.diskVersion = result.version
-          tab.loading = false
-          tab.savedVersion = model.getAlternativeVersionId()
-          tab.subscription = model.onDidChangeContent(() => {
-            const current = tabsRef.current.find((item) => item.path === path)
-            if (!current?.model) return
-            const dirty = current.model.getAlternativeVersionId() !== current.savedVersion
-            if (dirty !== current.dirty)
-              setTabs((items) => items.map((item) => (item === current ? { ...item, dirty } : item)))
-          })
-          flushSync(() => {
-            setTabs((items) => items.map((item) => (item === tab ? { ...tab } : item)))
-          })
-          if (activeRef.current === path) {
-            editorRef.current?.setModel(model)
-            editorRef.current?.updateOptions(editorOptionsForTab(tab))
-            showMessage('')
-            requestAnimationFrame(() => {
-              if (activeRef.current !== path || editorRef.current?.getModel() !== model) return
-              editorRef.current?.layout()
-              focusEditor()
-              const current = tabsRef.current.find((item) => item.path === path)
-              revealPosition(current?.pendingPosition)
-              if (current) current.pendingPosition = null
-            })
-          }
-        } catch (error) {
-          if (!tabsRef.current.includes(tab)) return
-          const text = `无法打开文件：${error?.message || error}`
-          setTabs((items) => items.filter((item) => item !== tab))
-          if (activeRef.current === path) {
-            const fallback = tabsRef.current.at(-1)
-            if (fallback) {
-              displayFile(fallback.path, false)
-              showMessage(text, true, true)
-            } else {
-              flushSync(() => setActivePath(null))
-              editorRef.current?.setModel(null)
-              showMessage(text)
-            }
-          } else {
-            const activeTab = tabsRef.current.find((item) => item.path === activeRef.current)
-            if (activeTab?.model) showMessage(text, true, true)
-            else if (activeTab?.loading) showMessage(`正在打开 ${activeTab.name}…`)
-          }
-        }
+        if (previewKind) return
+        await loadTabText(tab)
       })
     },
-    [
-      displayFile,
-      ensureEditor,
-      focusEditor,
-      revealPosition,
-      runDocumentTask,
-      setActivePath,
-      setTabs,
-      showMessage
-    ]
+    [displayFile, loadTabText, revealPosition, runDocumentTask, setTabs]
   )
 
   /**
@@ -918,6 +990,7 @@ export const FilesView = forwardRef(function FilesView(
             blameControllerRef.current?.refresh()
             void onRefreshGit?.()
           }
+          return result
         },
         '保存失败'
       )
@@ -925,6 +998,46 @@ export const FilesView = forwardRef(function FilesView(
     [findDocumentTab, onRefreshGit, runDocumentTask, showMessage, updateDocumentTab]
   )
   saveActionRef.current = saveActive
+
+  /**
+   * SVG 页签在渲染预览与 Monaco 源码之间切换。
+   *
+   * 源码改动过就先保存再回预览（预览读的是磁盘上的图，不保存会看到旧内容）；
+   * 第一次切到源码才读正文 / 加载 Monaco，单纯的图片预览不背编辑器成本。
+   */
+  const toggleSvgPreview = useCallback(
+    async (path) => {
+      let tab = tabsRef.current.find((item) => item.path === path)
+      if (!tab || tab.previewKind !== 'svg' || tab.loading) return
+      if (tab.previewMode) {
+        const needsLoad = !tab.model
+        tab.previewMode = false
+        tab.loading = needsLoad
+        flushSync(() => {
+          setTabs((items) => items.map((item) => (item === tab ? { ...tab } : item)))
+        })
+        displayFile(path)
+        if (needsLoad) {
+          const current = tabsRef.current.find((item) => item.path === path)
+          if (current) await loadTabText(current)
+        }
+        return
+      }
+      if (tab.dirty) {
+        const saved = await saveActive(path)
+        if (!saved) return
+        tab = tabsRef.current.find((item) => item.path === path)
+        if (!tab) return
+      }
+      tab.previewMode = true
+      tab.previewVersion = Date.now()
+      flushSync(() => {
+        setTabs((items) => items.map((item) => (item === tab ? { ...tab } : item)))
+      })
+      displayFile(path)
+    },
+    [displayFile, loadTabText, saveActive, setTabs]
+  )
 
   const closeFile = useCallback(
     (path) => {
@@ -1580,7 +1693,10 @@ export const FilesView = forwardRef(function FilesView(
       const treeTask = loadRoot(nextRoot)
       const results = await Promise.all(
         snapshot.map(async (tab) => {
-          if (tab.virtual) return { path: tab.path, virtual: true }
+          // 图片 / 尚未切到源码的 SVG 预览页签没有 Monaco model，也没有文本可读：
+          // `files:read` 会拒绝二进制文件，不能拿它来判定「文件已删除」。
+          if (tab.virtual || tab.previewKind === 'image' || !tab.model)
+            return { path: tab.path, virtual: true }
           try {
             return { path: tab.path, value: await window.mica.files.read(tab.path) }
           } catch (error) {
@@ -1598,7 +1714,10 @@ export const FilesView = forwardRef(function FilesView(
       for (const tab of tabsRef.current) {
         const response = responses.get(tab.path)
         if (!response || response.virtual || tab.dirty || tab.saving) {
-          nextTabs.push(tab)
+          // 分支 / 工作区回退后磁盘上的图可能已经变了：预览页签换个版本号重拉一次。
+          nextTabs.push(
+            tab.previewKind && !tab.model ? { ...tab, previewVersion: Date.now() } : tab
+          )
           continue
         }
         if (response.error) {
@@ -1719,6 +1838,7 @@ export const FilesView = forwardRef(function FilesView(
   )
 
   const activeTab = tabs.find((tab) => tab.path === activePath)
+  const activePreview = showsFilePreview(activeTab)
   // 虚拟文档（工具输出预览）不在工作区里，面包屑就是它自己的标题
   const breadcrumbs = !activeTab
     ? []
@@ -2296,19 +2416,44 @@ export const FilesView = forwardRef(function FilesView(
                   </span>
                 </span>
               ))}
-              <span className="ml-auto shrink-0">
-                {activeTab.saving
-                  ? '正在保存…'
-                  : activeTab.dirty
-                    ? '未保存'
-                    : activeTab.readOnly
-                      ? '只读'
-                      : ''}
+              <span className="ml-auto flex shrink-0 items-center gap-2">
+                {activeTab.previewKind === 'svg' ? (
+                  <ArcoAction
+                    type="button"
+                    title={activeTab.previewMode ? '查看 SVG 源码' : '预览 SVG'}
+                    className="flex h-5 shrink-0 items-center rounded px-1 text-[11px] text-fg-muted hover:bg-overlay hover:text-fg-strong"
+                    onClick={() => void toggleSvgPreview(activeTab.path)}
+                  >
+                    {activeTab.previewMode ? '查看源码' : '预览'}
+                  </ArcoAction>
+                ) : null}
+                <span>
+                  {activeTab.saving
+                    ? '正在保存…'
+                    : activeTab.dirty
+                      ? '未保存'
+                      : activeTab.previewKind === 'image'
+                        ? '图片预览'
+                        : activeTab.previewKind === 'svg' && activeTab.previewMode
+                          ? 'SVG 预览'
+                          : activeTab.readOnly
+                            ? '只读'
+                            : ''}
+                </span>
               </span>
             </div>
           )}
           <div className="relative min-h-0 flex-1">
-            <div ref={editorHostRef} className="size-full" />
+            <div ref={editorHostRef} className={`size-full${activePreview ? ' hidden' : ''}`} />
+            {activePreview && (
+              <div className="absolute inset-0 overflow-auto bg-canvas">
+                <ImageFilePreview
+                  path={activeTab.path}
+                  alt={activeTab.name}
+                  version={activeTab.previewVersion || ''}
+                />
+              </div>
+            )}
             {!tabs.length && !(message && !message.transient) && <EmptyEditorWatermark />}
             {message && !message.transient && (
               <div

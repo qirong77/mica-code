@@ -11,7 +11,8 @@ import {
 import { fetchSessionService, readSessionServiceJson } from '@packages/mica-common/wireObfuscation.js'
 
 const MAX_WAIT_MS = 25_000
-const HEARTBEAT_MS = 3_000
+// Leave room within the 12s online window for a 5s timeout and a retry.
+const HEARTBEAT_MS = 4_000
 const ACTIVE_CHECK_MS = 5_000
 const MAX_CONCURRENT_COMMANDS = 64
 
@@ -144,13 +145,14 @@ export function createMachineRelayClient({
         MAX_WAIT_MS + 10_000
       )
     },
-    async heartbeat(token, startedAt) {
+    async heartbeat(token, startedAt, signal) {
       if (!enabled || !machineId) return
       await relayJson(
         config,
         relayUrl(config, machineId, 'heartbeat'),
         {
           method: 'POST',
+          signal,
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ token, startedAt })
         },
@@ -336,20 +338,34 @@ async function executeCommand(relay, localOrigin, command, token) {
 }
 
 export function startMachineRelayAgent(relay, localOrigin, { signal } = {}) {
-  if (!relay.enabled) return () => {}
+  if (!relay.enabled || signal?.aborted) return () => {}
   const token = randomUUID()
   const startedAt = Date.now()
   let stopped = false
   const aborter = new AbortController()
+  let heartbeat
   const stop = () => {
     stopped = true
+    clearTimeout(heartbeat)
     aborter.abort()
   }
   signal?.addEventListener('abort', stop, { once: true })
-  const heartbeat = setInterval(() => {
-    void relay.heartbeat(token, startedAt).catch(() => undefined)
-  }, HEARTBEAT_MS)
-  heartbeat.unref?.()
+  const scheduleHeartbeat = (delay) => {
+    if (stopped) return
+    heartbeat = setTimeout(async () => {
+      const start = performance.now()
+      try {
+        await relay.heartbeat(token, startedAt, aborter.signal)
+        scheduleHeartbeat(Math.max(250, HEARTBEAT_MS - (performance.now() - start)))
+      } catch (error) {
+        // Avoid a second heartbeat racing an unanswered first one. A superseded
+        // runtime should not keep sending aggressive retries to the new owner.
+        scheduleHeartbeat(error?.status === 409 ? HEARTBEAT_MS : 1000)
+      }
+    }, delay)
+    heartbeat.unref?.()
+  }
+  scheduleHeartbeat(HEARTBEAT_MS)
   const running = new Set()
   const loop = async () => {
     while (!stopped && !aborter.signal.aborted) {
@@ -385,7 +401,6 @@ export function startMachineRelayAgent(relay, localOrigin, { signal } = {}) {
   void loop()
   return () => {
     stop()
-    clearInterval(heartbeat)
     signal?.removeEventListener('abort', stop)
   }
 }

@@ -75,6 +75,9 @@ export class SessionReadWorkerPool implements SessionReadRepository {
   listSessions(options: { limit?: number; offset?: number }) {
     return this.request('listSessions', [options]) as Promise<Awaited<ReturnType<SessionReadRepository['listSessions']>>>
   }
+  syncSessionList(since?: string) {
+    return this.request('syncSessionList', [since]) as ReturnType<SessionReadRepository['syncSessionList']>
+  }
   liveLeaseSessions(at?: number) {
     return this.request('liveLeaseSessions', [at]) as Promise<
       Awaited<ReturnType<SessionReadRepository['liveLeaseSessions']>>

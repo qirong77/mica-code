@@ -207,6 +207,9 @@ export interface CheckpointInput {
   expectedRevision: number;
   idempotencyKey?: string;
   keepMessages: number;
+  /** Zero-based positions in the retained wire prefix, never provider indices. */
+  toolResultUpdates?: { index: number; toolCallId: string; parts: AppendPartInput[] }[];
+  compaction?: 'clear' | 'strong' | 'model';
   messages: CheckpointMessageInput[];
   metadata?: Record<string, unknown>;
   usage?: UsageInput[];

@@ -1,4 +1,5 @@
-import { createServer, type IncomingMessage, type Server } from 'node:http';
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { newTiming, timingFields, timings } from '../request-timing.js';
 import { encodeMicaWire, gunzipMicaWire, MICA_WIRE_HEADER, MICA_WIRE_JSON_TYPE, MICA_WIRE_VERSION, obfuscateMicaWire } from './wireObfuscation.js';
 import { createApplicationService, translateStorageError, type ApplicationService } from '../application/service.js';
 import { JSON_LIMIT, ServiceError, invalid, type MachineRepository, type ObjectStore, type SessionRepository, type SettingsRepository } from '../application/ports.js';
@@ -57,6 +58,8 @@ async function sendError(sendJson: SendJson, error: unknown): Promise<void> {
 }
 
 async function readBody(request: IncomingMessage, maxBytes: number): Promise<Uint8Array> {
+  const timing = timings.getStore();
+  const startedAt = performance.now();
   const contentLength = Number(request.headers['content-length']);
   if (Number.isFinite(contentLength) && contentLength > maxBytes) {
     request.resume();
@@ -73,6 +76,11 @@ async function readBody(request: IncomingMessage, maxBytes: number): Promise<Uin
     }
     chunks.push(buffer);
   }
+  const receivedAt = performance.now();
+  if (timing) {
+    timing.inputBytes = size;
+    timing.receiveMs = receivedAt - startedAt;
+  }
   const wire = request.headers[MICA_WIRE_HEADER] === MICA_WIRE_VERSION;
   let body = Buffer.concat(chunks, size);
   const encoding = request.headers['content-encoding']?.trim().toLowerCase();
@@ -86,18 +94,24 @@ async function readBody(request: IncomingMessage, maxBytes: number): Promise<Uin
   } else if (encoding !== undefined && encoding !== 'identity') {
     throw new ServiceError(422, 'unsupported_content_encoding', 'Unsupported request Content-Encoding');
   }
-  return wire ? obfuscateMicaWire(body) : body;
+  const result = wire ? obfuscateMicaWire(body) : body;
+  if (timing) timing.decodeMs = performance.now() - receivedAt;
+  return result;
 }
 
 async function readJson(request: IncomingMessage, maxBytes: number): Promise<Record<string, unknown>> {
   const body = await readBody(request, maxBytes);
   if (body.byteLength === 0) return {};
+  const parseAt = performance.now();
   try {
     const parsed: unknown = JSON.parse(new TextDecoder().decode(body));
     if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('not object');
     return parsed as Record<string, unknown>;
   } catch {
     throw invalid('Request body must be a valid JSON object');
+  } finally {
+    const timing = timings.getStore();
+    if (timing) timing.decodeMs = (timing.decodeMs ?? 0) + performance.now() - parseAt;
   }
 }
 
@@ -185,7 +199,7 @@ function pathname(request: IncomingMessage): string {
 }
 
 function isExpectedLongPoll(path: string): boolean {
-  return path.includes('/relay/commands') || path.includes('/relay/requests/');
+  return /^\/v1\/machines\/[^/]+\/relay\/(?:commands|requests\/[^/]+(?:\/events)?)$/.test(path);
 }
 
 function sessionRoute(path: string, prefix: string): { id: string; action?: string } | undefined {
@@ -232,7 +246,14 @@ export function createSessionServer(
   const maxBodyBytes = options.maxBodyBytes ?? JSON_LIMIT;
   const objectMaxBodyBytes = options.objectMaxBodyBytes ?? OBJECT_LIMIT;
 
-  return createServer(async (request, response) => {
+  return createServer((request, response) => {
+    const timing = newTiming(request.headers['x-mica-trace']);
+    response.setHeader('x-mica-trace', timing.trace);
+    return timings.run(timing, () => handle(request, response));
+  });
+
+  async function handle(request: IncomingMessage, response: ServerResponse) {
+    const timing = timings.getStore()!;
     // 慢请求与出错请求各留一行：没有这行日志，线上只能靠 nginx 侧反推「谁慢、慢多少」。
     const startedAt = performance.now();
     const requestMethod = request.method ?? 'GET';
@@ -242,20 +263,20 @@ export function createSessionServer(
       // Relay command/response endpoints deliberately wait up to 25s. Logging
       // every normal poll as a slow request floods journal and hides the real
       // latency signals; errors and unusually long polls still remain visible.
-      if (isExpectedLongPoll(requestPath) && response.statusCode < 400 && elapsed < 30_000) return;
+      if (requestMethod === 'GET' && isExpectedLongPoll(requestPath) && response.statusCode < 400 && elapsed < 30_000) return;
       if (elapsed < SLOW_REQUEST_MS && response.statusCode < 400) return;
       const ua = request.headers['user-agent'] ?? '-';
       const clientVersion = request.headers[MICA_CLIENT_VERSION_HEADER] ?? '-';
       console.error(
         `[request] ${request.method} ${pathname(request)} ${response.statusCode} ${elapsed.toFixed(0)}ms ` +
-          `client=${clientVersion} server=${sessionServiceVersion()} ua=${ua}`,
+          `client=${clientVersion} server=${sessionServiceVersion()} ${timingFields(timing, performance.now())} ua=${ua}`,
       );
     });
     const wire = request.headers[MICA_WIRE_HEADER] === MICA_WIRE_VERSION;
     const serverVersion = sessionServiceVersion();
     response.setHeader(MICA_SERVER_VERSION_HEADER, serverVersion);
     const gzip = wire && acceptsGzip(request.headers['accept-encoding']);
-    const send = async (status: number, data: Uint8Array, contentType: string) => {
+    const send = async (status: number, data: Uint8Array, contentType: string, encodeAt = performance.now()) => {
       const encoded = wire ? await encodeMicaWire(data, gzip) : { body: data, gzip: false };
       response.statusCode = status;
       if (!response.hasHeader('cache-control')) response.setHeader('cache-control', 'no-store');
@@ -264,10 +285,15 @@ export function createSessionServer(
       if (wire) response.setHeader(MICA_WIRE_HEADER, MICA_WIRE_VERSION);
       if (encoded.gzip) response.setHeader('content-encoding', 'gzip');
       response.setHeader('content-length', encoded.body.byteLength);
+      timing.outputBytes = encoded.body.byteLength;
+      timing.replyAt = performance.now();
+      timing.encodeMs = timing.replyAt - encodeAt;
       response.end(encoded.body);
     };
-    const sendJson: SendJson = (status, value) =>
-      send(status, Buffer.from(JSON.stringify(value)), wire ? MICA_WIRE_JSON_TYPE : 'application/json; charset=utf-8');
+    const sendJson: SendJson = (status, value) => {
+      const encodeAt = performance.now();
+      return send(status, Buffer.from(JSON.stringify(value)), wire ? MICA_WIRE_JSON_TYPE : 'application/json; charset=utf-8', encodeAt);
+    };
     try {
       if (request.headers[MICA_WIRE_HEADER] !== undefined && !wire) {
         request.resume();
@@ -343,7 +369,12 @@ export function createSessionServer(
         return;
       }
       if (method === 'GET' && path === '/v1/sessions') {
-        await sendJson(200, { ok: true, data: await service.listSessions(pageQuery(request)) });
+        const page = pageQuery(request);
+        const params = query(request);
+        const sync = params.get('sync') === '1' && !page.cursor && page.limit === 5000;
+        const since = params.get('since');
+        const version = since && /^\d{1,16}\.[a-z0-9-]{1,64}\.[a-f0-9]{24}$/.test(since) ? since : undefined;
+        await sendJson(200, { ok: true, data: await service.listSessions(sync ? { ...page, sync, since: version } : page) });
         return;
       }
       if (method === 'GET' && path === '/v1/sessions/running') {
@@ -404,7 +435,9 @@ export function createSessionServer(
             ? Number(meta.revision)
             : 0;
           const updatedAt = meta.updatedAt ?? meta.createdAt ?? 0;
-          const etag = `"history-${sessionId}-${revision}-${updatedAt}"`;
+          const includeMeta = query(request).get('meta') === '1';
+          const suffix = includeMeta ? `-meta-${meta.usageCount ?? 0}` : '';
+          const etag = `"history-${sessionId}-${revision}-${updatedAt}${suffix}"`;
           response.setHeader('etag', etag);
           response.setHeader('cache-control', 'private, no-cache');
           if (etagMatches(request.headers['if-none-match'], etag)) {
@@ -415,7 +448,11 @@ export function createSessionServer(
             return;
           }
           const history = await service.sessionHistory(sessionId, revision);
-          await sendJson(200, { ok: true, data: history });
+          // A concurrent write can land between the meta and history reads.
+          // Never cache or attach metadata to a different revision.
+          const consistent = history.revision === revision;
+          if (!consistent) response.removeHeader('etag');
+          await sendJson(200, { ok: true, data: includeMeta && consistent ? { ...history, serviceMeta: meta } : history });
           return;
         }
         if (method === 'GET' && action === 'usage') {
@@ -488,7 +525,7 @@ export function createSessionServer(
         const expectedRevision = request.headers['x-expected-revision'];
         console.error(
           `[request-error] ${requestMethod} ${requestPath} ${translated.status} ` +
-          `code=${translated.code} session=${sessionId ?? '-'} ` +
+          `code=${translated.code} session=${sessionId ?? '-'} trace=${timing.trace} ` +
           `expectedRevision=${expectedRevision ?? '-'} operationId=${operationId ?? '-'}`,
         );
       }
@@ -498,5 +535,5 @@ export function createSessionServer(
         response.destroy();
       }
     }
-  });
+  }
 }

@@ -1,3 +1,4 @@
+import '@packages/mica-config-ui/web/styles.css'
 import { createRoot } from 'react-dom/client'
 import { lazy, Suspense } from 'react'
 import {
@@ -132,15 +133,20 @@ void import('./log-probe')
   }
   void loadView(expectedView)
   const linkedSessionId = readAppUrl(window.location.search).sessionId
+  const earlyPreview = window.__micaRuntimeBootV4?.preview
+  if (earlyPreview) delete window.__micaRuntimeBootV4.preview
   const previewEnabled =
     expectedView === 'app' &&
     !isSharePath(window.location.pathname) &&
-    !isLoopbackRuntime(window.location.origin)
+    (earlyPreview || !isLoopbackRuntime(window.location.origin))
   const previewController = new AbortController()
   let initialPreview = null
   function prefetchPreview(sessionId) {
     if (!previewEnabled || typeof sessionId !== 'string' || !sessionId || initialPreview) return
-    initialPreview = { sessionId, pending: readSessionPreview(sessionId, previewController.signal) }
+    const pending = earlyPreview
+      ? earlyPreview.then((result) => result?.sessionId === sessionId ? result.preview : null)
+      : readSessionPreview(sessionId, previewController.signal)
+    initialPreview = { sessionId, pending }
   }
   prefetchPreview(linkedSessionId)
 
@@ -171,11 +177,15 @@ void import('./log-probe')
           : api.shareView && !readAppUrl(window.location.search).sessionId
             ? 'share'
             : 'app'
-    const { module, error, loadedAt } = await loadView(view)
-    if (error) {
-      console.error('加载页面资源失败', error)
+    const [{ module, error, loadedAt }, styles] = await Promise.all([
+      loadView(view),
+      window.__micaRuntimeBootV4?.styles
+    ])
+    if (error || styles?.includes(false)) {
+      const failure = error || new Error('页面样式加载失败')
+      console.error('加载页面资源失败', failure)
       startup.setView('error')
-      renderBootError(error, true)
+      renderBootError(failure, true)
       return
     }
     startup.mark('viewReady')

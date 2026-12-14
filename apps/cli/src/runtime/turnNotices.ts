@@ -311,8 +311,9 @@ export type TurnNoticePublisher = {
   /**
    * 把 `task` 里发布的通知暂存到日志里：成功时不额外落盘（调用方那次保存带上），
    * 失败时连同这些通知一起退回。窗口可以嵌套，每一层只撤自己加的那几条。
+   * 返回的撤销函数用于处理异步保存失败。
    */
-  transaction(task: () => void): void;
+  transaction(task: () => void): () => void;
 };
 
 export function createTurnNoticePublisher(host: {
@@ -354,6 +355,9 @@ export function createTurnNoticePublisher(host: {
       depth += 1;
       try {
         task();
+        const staged = new Set(log.snapshot().map((entry) => entry.message));
+        // A failed asynchronous commit must not discard later independent notices.
+        return () => log.restoreSnapshot([...before, ...log.snapshot().filter((entry) => !staged.has(entry.message))]);
       } catch (error) {
         // 这次调用整体没发生：它顺带写的通知也一并撤掉，别在对话里留一条只属于它的提示。
         log.restoreSnapshot(before);

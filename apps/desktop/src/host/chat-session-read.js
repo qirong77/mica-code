@@ -94,8 +94,8 @@ export function mergeServiceMeta(meta, serviceMeta, { preferProjectedContext = f
 
 /**
  * Desktop first paint uses the service's conversation projection: it contains
- * only visible rows and text parts, while the compact meta endpoint supplies
- * exact context accounting. Both requests run concurrently.
+ * visible rows and text parts with matching context accounting. Use the meta
+ * endpoint separately if the server did not attach a consistent projection.
  */
 export async function readCloudHistory(sessionId, client = cloudSessionClient(), decode = decodeCloudDetail) {
   const detail = client.history(sessionId).catch((error) => {
@@ -104,7 +104,10 @@ export async function readCloudHistory(sessionId, client = cloudSessionClient(),
   })
   const [raw, serviceMeta] = await Promise.all([
     detail.then((row) => decode(row, (hash) => client.objectGet(hash), { historyOnly: true })),
-    client.meta(sessionId)
+    client.historyWithMeta
+      ? detail.then((row) => row.serviceMeta?.id === sessionId && row.serviceMeta.revision === row.revision
+        ? row.serviceMeta : client.meta(sessionId))
+      : client.meta(sessionId)
   ])
   if (raw?.id !== sessionId) throw new Error('云会话服务返回了不匹配的会话')
   // 两个请求之间可能恰逢一次 checkpoint。正文只能与它自己的 revision 拼接实时尾部。

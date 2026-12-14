@@ -17,6 +17,7 @@ import {
   micaSession,
   isCloudSessionStore,
   CloudTurnLease,
+  registerLocalSessionPresence,
   type CloudSessionStore,
   takeLastSerializedSession,
   type PersistedRuntimeSnapshot,
@@ -107,6 +108,8 @@ export class SessionController {
   /** Only handles acquired by this controller confer ownership, even within one process. */
   private readonly turnLeases = new Map<string, SessionTurnLease>();
   private readonly cloudLeases = new Map<string, CloudTurnLease>();
+  /** 本机在场记录的清除函数，按运行租约对象对号（释放时清掉这一轮的登记）。 */
+  private readonly presenceCleanups = new Map<RuntimeTurnLease, () => void>();
   private backgroundCheckpointError: unknown = null;
   private todoPersistenceEnabled = true;
   private snapshotPersistenceEnabled = true;
@@ -154,7 +157,11 @@ export class SessionController {
   }
 
   async acquireRuntimeLease(id = this.currentSessionId, allowDraft = true): Promise<RuntimeTurnLease | null> {
-    if (!this.cloud) return this.acquireTurnLease(id);
+    if (!this.cloud) {
+      const lease = this.acquireTurnLease(id);
+      if (lease) this.markLocalPresence(lease, id);
+      return lease;
+    }
     const now = new Date().toISOString();
     const draft =
       allowDraft && id === this.currentSessionId && !this.currentSessionHasBeenPersisted && !this.cloud.load(id)
@@ -173,12 +180,38 @@ export class SessionController {
           }
         : undefined;
     const lease = await this.cloud.acquire(id, draft);
-    if (lease) this.cloudLeases.set(id, lease);
+    if (lease) {
+      this.cloudLeases.set(id, lease);
+      this.markLocalPresence(lease, id);
+    }
     return lease;
+  }
+
+  /**
+   * 本机在场登记：别处（`mica peers` 命令、`session_peers` 工具、并发提醒）靠它知道
+   * 这条会话此刻正在本机哪个目录跑。只写本机 `$MICA_HOME/live/peers/`，不碰云端。
+   */
+  private markLocalPresence(lease: RuntimeTurnLease, sessionId: string): void {
+    const snapshot = this.agent.getSnapshot();
+    this.presenceCleanups.set(
+      lease,
+      registerLocalSessionPresence({
+        sessionId,
+        cwd: process.cwd(),
+        ...(this.currentTitleOverride ? { title: this.currentTitleOverride } : {}),
+        ...(snapshot.role ? { role: snapshot.role } : {}),
+        ...(snapshot.model ? { model: snapshot.model } : {}),
+      }),
+    );
   }
 
   async releaseRuntimeLease(lease: RuntimeTurnLease | null | undefined): Promise<void> {
     if (!lease) return;
+    const clearPresence = this.presenceCleanups.get(lease);
+    if (clearPresence) {
+      this.presenceCleanups.delete(lease);
+      clearPresence();
+    }
     if (lease instanceof CloudTurnLease && this.cloud) {
       try {
         await this.cloud.release(lease);
@@ -286,15 +319,10 @@ export class SessionController {
     return saved;
   }
 
-  /** Replace the staged cloud rewrite with the service's in-place tool-result compaction. */
-  async compactStagedCloudToolResults(): Promise<boolean> {
-    if (!this.cloud) return false;
-    const lease = this.cloudLeases.get(this.currentSessionId);
-    if (!lease?.isHeld()) throw new Error('Cloud tool-result compaction requires an active lease');
-    await this.cloud.compactStagedToolResults(this.currentSessionId, lease);
-    this.currentPersistedSignature = null;
-    this.currentFileSignature = null;
-    return true;
+  /** Persist the actual compacted snapshot, including its notice, display usage and plugin state. */
+  async flushCompaction(mode: 'clear' | 'strong' | 'model'): Promise<void> {
+    if (!this.cloud) return;
+    await this.cloud.flushCompaction(this.currentSessionId, mode);
   }
 
   discardStagedCloudRewrite(): void {

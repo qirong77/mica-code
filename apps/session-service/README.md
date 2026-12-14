@@ -109,6 +109,14 @@ key 形如 `^[a-z][a-z0-9-]{0,63}$`；单份文档序列化后上限 2 MB；每�
 
 `operationId` 由 HTTP 传给 application port。checkpoint 使用可选的 `idempotencyKey` 记录一次性回执；重复请求必须带有效 lease，并返回原 revision，不新增 change log。usage 按自身 `idempotencyKey` 去重，即使其 `turnId` 尚未创建也会保留为账本关联。checkpoint 的 `keepMessages` 是保留的消息前缀数量，`messages` 是完整替换/追加 suffix；旧前缀不可删除，替换的 suffix 会在同一事务内回收 object refs。插件 PUT 使用独立版本 CAS，同时推进 session revision，避免 checkpoint 的裸插件快照覆盖外部并发更新。对象按内容 hash 去重。不要假定所有写操作都支持跨重启重放：内容写入请带上 `expectedRevision`，冲突后先 GET 最新状态。
 
+## 增量保存与请求计时（本地已实现，未部署）
+
+`POST /v1/sessions/:id/lease` 成功取租时的 `sparseCheckpoint: true` 表示服务端支持以下 checkpoint 扩展。未声明能力时，客户端继续按前缀与后缀提交准确的快照。
+
+- `toolResultUpdates` 是按零基消息位置递增的数组，每项包含 `index`、`toolCallId`、`parts`。位置按含 notice 和辅助行的存档顺序计算，必须落在 `keepMessages` 内。服务端在同一事务内验证角色与工具调用 ID、替换分片、回收引用，并保留原消息和轮次。普通历史截短也可使用这条路径。
+- `compaction` 取 `clear`、`strong` 或 `model`。手动压缩把精确结果、通知、显示用量和插件状态随 checkpoint 一次提交，按实际移除的行和分片写 `compaction_runs`。重复回执不会重复计数，压缩遇到版本冲突直接拒绝。独立 `/compact` 接口仍支持原地清理工具结果，占位分片为 `tool_result`。
+- 一次 HTTP 尝试使用一个随机 `X-Mica-Trace` UUID。客户端的 `session-cloud/request-timing` 记录超过一秒、传输失败或 HTTP 错误的尝试，包含准备、等待响应头与读取响应阶段。服务端慢请求日志记录收包、解码、编码、回包和字节数。`[write]` 的 `queueMs` 含 IPC 传输和排队，checkpoint 日志另列校验与哈希、预检、对象暂存、数据库阶段及变更条数。缺阶段不补算。正常 GET 长轮询在 30 秒内不报慢。
+
 ## 机器登记
 
 `POST /v1/machines/register` 接收 `{ "machineId": "...", "machineName": "...", "previousIds": ["..."] }`，返回登记后的
@@ -125,13 +133,17 @@ key 形如 `^[a-z][a-z0-9-]{0,63}$`；单份文档序列化后上限 2 MB；每�
 
 侧栏在发现有运行中的会话后，会改用 `GET /v1/sessions/running` 高频读取轻量租约索引，响应为 `{ "sessionIds": [...] }`；它只用于更新已加载列表里的运行灯，不重复传输整份会话目录。
 
+`GET /v1/sessions?limit=5000&sync=1` 在同一读事务中返回目录及其 `version`。下次带 `since=<version>`，`delta: true` 时 `sessions` 只含变化行，`removed` 为删除 ID，`runningIds` 为当前租约全集，客户端须验证 `baseVersion`。变更超过 512 条、机器清单改变、游标断档或无效时自动回完整页。达到 5000 条仍走原分页，不对不完整目录建立增量基线。
+
+`GET /v1/sessions/:id/history?meta=1` 在历史版本一致时附带 `serviceMeta`，该视图的 ETag 还包括用量条数。并发写入导致版本错位时不附带元信息或 ETag，客户端另读元信息。
+
 列表、模型统计、会话 meta/history/detail、搜索和 usage 分页由独立只读进程执行；checkpoint、租约、插件数据、设置和机器登记由唯一的 writer 进程执行。HTTP 主进程本身不打开 SQLite，因此一个大 checkpoint 不会阻塞健康检查、历史读取或列表响应。主进程在 writer 成功后向所有读进程发送缓存失效，不会让不同连接复用旧列表或旧短词搜索结果。读进程意外退出时会自动重启；writer 异常由 systemd 重启服务。
 
 每个读进程最多保留 4 个在途请求，超出后由主进程排队，避免高并发 history/list 响应同时堆在内存里。主进程按 session revision 复用最多 4 份、总计最多 64 MiB 的 history 投影；相同历史的并发读取合并成一次存储读取。`GET /v1/sessions/:id/history` 返回基于 revision 和 `updatedAt` 的 ETag，客户端用 `If-None-Match` 复验时直接返回 `304`，不会再读取或传输整份正文。writer 进程每 500ms 尝试一次 `wal_checkpoint(PASSIVE)`；持续读流量让 WAL 超过 32 MiB 时执行一次受限的 `wal_checkpoint(TRUNCATE)`，这样既不会让读请求永久饿死 checkpoint，也不会让 WAL 文件无限增长。
 
 `GET /v1/sessions/search?q=` 按正文搜会话：3 个字符以上走 `parts_fts` 的 trigram 索引，1–2 个字符没有索引可用，改成从最近更新的会话往回分片扫（每片读 120 行正文、跑满 40ms 就让出事件循环、总预算 2 秒）。短词扫到预算用完就返回已找到的部分，响应里 `partial: true` 表示**更早的会话没扫到、结果可能不全**；`truncated: true` 仍然只表示「命中比返回的多」。这条路径的存在意义是绝不让一次短词搜索把单进程的事件循环占满 40 秒——线上那次的客户端超时就是这么来的。
 
-trigram 索引不再在 checkpoint/compact 事务里同步更新：parts 只写一条 `parts_fts_queue`，writer 进程每 150ms 取一批（最多 16 条、8KB 文本）应用。单条 part 的索引文本上限为 8K 字符，超出时保留头尾，避免一个 64KB 工具结果单独把写锁占住数秒。因此 ≥3 字符的搜索可能比最新一次写入晚几百毫秒；大工具结果不会再让 checkpoint 持锁数秒。
+全文索引由 writer 每 150 毫秒检查一次。写请求排队或刚结束时优先处理写入，持续繁忙时每约 2 秒仍尝试一条。短暂空闲时每批最多 4 条，空闲超过 500 毫秒时最多 16 条。按行检查 10、20、35 毫秒的软预算，无法抢占单条 SQLite 操作或 COMMIT。单条索引最多 8K 字符，保留头尾。索引延迟取决于写入量和积压，未处理的任务保留在 `parts_fts_queue` 中。
 
 ## 验证
 

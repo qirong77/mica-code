@@ -13,7 +13,8 @@ import { SESSION_CONTEXT_UPDATED_EVENT } from '@packages/mica-config-ui/web/cont
 import { isSharePath } from '@packages/mica-web-shared'
 import { uploadAttachment } from './attachment-upload'
 import { readWithDeadline } from './read-deadline.js'
-import { runtimeUrl } from './runtime-url.js'
+import { remoteMachineId, runtimeUrl } from './runtime-url.js'
+import { createUiStateUpload } from './ui-state-upload.js'
 
 const EVENT_CHANNELS = [
   'terminal:data',
@@ -82,18 +83,24 @@ function emit(channel, payload) {
 }
 
 async function invoke(channel, payload, signal, priority) {
+  return sendInvoke(channel, JSON.stringify({ channel, payload }), { signal, priority })
+}
+
+async function sendInvoke(channel, body, { signal, priority, gzip } = {}) {
   const response = await fetch(runtimeUrl('/api/invoke'), {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ channel, payload }),
+    headers: { 'content-type': 'application/json', ...(gzip ? { 'content-encoding': 'gzip' } : {}) },
+    body,
     ...(signal ? { signal } : {}),
     ...(priority ? { priority } : {})
   })
   return readInvokeResponse(response, channel)
 }
 
-function invokeRead(channel, payload, { signal } = {}) {
-  return readWithDeadline((requestSignal) => invoke(channel, payload, requestSignal), { signal })
+function invokeRead(channel, payload, { signal, priority } = {}) {
+  return readWithDeadline((requestSignal) => invoke(channel, payload, requestSignal, priority), {
+    signal
+  })
 }
 
 /** Independent of /api/env so the first chat can start reading during boot. */
@@ -131,7 +138,7 @@ async function readInvokeResponse(response, channel) {
 }
 
 function takeEarlyRequest(key) {
-  const boot = (window.__micaRuntimeBootV3 ??= {})
+  const boot = (window.__micaRuntimeBootV4 ??= {})
   const pending = boot[key]
   delete boot[key]
   return pending
@@ -172,24 +179,31 @@ const webUiState = {
   onChanged: (callback) => subscribe('ui-state:changed', callback)
 }
 
-/** Read the initial snapshot without waiting for /api/env; later reads use the usual RPC. */
+/** 首次复用启动请求，后续从同一运行时校验最后完整应用的版本。 */
 export function startupUiStateApi() {
   if (window.mica) return window.mica.uiState
-  return {
-    ...webUiState,
-    get: () =>
-      readBootRequest(
-        'uiState',
-        (signal) =>
-          fetch(runtimeUrl('/api/invoke'), {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: '{"channel":"ui-state:get"}',
-            signal
+  // 中继窗口的页面与运行时分属两台机器，跨机器调用保持普通键值表契约。
+  const versioned = !remoteMachineId(window.location.search)
+  const getSnapshot = async (since) => {
+    const result = await readBootRequest(
+      'uiState',
+      (signal) =>
+        fetch(runtimeUrl('/api/invoke'), {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            channel: 'ui-state:get',
+            payload: versioned ? { versioned, since } : undefined
           }),
-        (response) => readInvokeResponse(response, 'ui-state:get')
-      )
+          signal
+        }),
+      (response) => readInvokeResponse(response, 'ui-state:get')
+    )
+    if (!versioned) return { keys: result }
+    if (typeof result?.version !== 'string' || !result.version) throw new Error('界面状态缺少版本')
+    return result
   }
+  return { ...webUiState, getSnapshot, get: async () => (await getSnapshot()).keys }
 }
 
 /** `navigator.clipboard` 只在 https / localhost 下可用，局域网 http 访问时回退到 execCommand */
@@ -366,8 +380,11 @@ function createWebApi(env) {
       history: (sessionId) => invokeRead('chat:history', { sessionId }),
       historyPage: (sessionId, options = {}, request) =>
         invokeRead('chat:history-page', { sessionId, ...options }, request),
-      restore: ({ id, sessionId, from, following }, request) =>
-        invokeRead('chat:restore', { id, sessionId, from, following }, request),
+      restore: ({ id, sessionId, from, following, limit }, request) =>
+        invokeRead('chat:restore', { id, sessionId, from, following, limit }, {
+          ...request,
+          priority: 'high'
+        }),
       preview: readSessionPreview,
       inputHistory: {
         read: () => invokeRead('chat:input-history:read'),
@@ -516,7 +533,12 @@ function createWebApi(env) {
 
     // 界面状态的唯一事实来源在运行时（草稿 / 最近路径 / 面板布局），页面返回的就是
     // 所有窗口共享的那一份；`ui-state:changed` 会把变更推给每一个已连接页面。
-    uiState: webUiState,
+    uiState: env.uiPatchGzip && !remoteMachineId(window.location.search)
+      ? {
+          ...webUiState,
+          patch: createUiStateUpload((body, gzip) => sendInvoke('ui-state:patch', body, { gzip }))
+        }
+      : webUiState,
 
     notify: {
       list: () => invokeRead('notify:list'),
@@ -696,7 +718,7 @@ function createWebApi(env) {
       sessionDetail: (sessionId) => invoke('stats:session-detail', { sessionId }),
       // 带上 `since` 时宿主会在列表没变的情况下只回一个标记（见 host/stats.js）：
       // 页面每 10 秒轮一次，不必每次把上千条会话重新序列化一遍。
-      listSessions: (options) => invokeRead('stats:list-sessions', options),
+      listSessions: (options) => invokeRead('stats:list-sessions', options, { priority: 'low' }),
       runningSessions: () => invokeRead('stats:running-sessions'),
       machines: () => invokeRead('stats:machines'),
       // 会话行上的插件标记（标签色点等）：宿主不认识具体插件，只转交这份通用结构。

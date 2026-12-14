@@ -8,6 +8,18 @@ const turns = (count) =>
   ]).flat()
 
 describe('history wire pages', () => {
+  test('mobile first read retains a full turn and supports older pages and resync', () => {
+    const rows = turns(120)
+    const first = historyPage(rows, { limit: 16 })
+    expect(first.rows).toEqual(rows.slice(-16))
+    const earlier = historyPage(rows, { before: first.nextBefore })
+    expect(earlier.rows).toHaveLength(80)
+    const refreshed = historyPage(rows, { from: earlier.startCursor })
+    expect(refreshed.rows).toEqual([...earlier.rows, ...first.rows])
+    const longTurn = [{ role: 'user', text: '当前提问' }, ...rows.filter((r) => r.role === 'assistant')]
+    expect(historyPage([...rows, ...longTurn], { limit: 16 }).rows).toEqual(longTurn)
+  })
+
   test('sends only the latest 80 rows, with a cursor to older history', () => {
     const rows = turns(150)
     const page = historyPage(rows)

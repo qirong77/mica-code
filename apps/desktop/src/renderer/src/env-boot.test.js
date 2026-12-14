@@ -4,13 +4,13 @@ import { runInNewContext } from 'node:vm'
 import { AccessDeniedError, ensureMicaApi, startupUiStateApi } from './transport.js'
 import { readWithDeadline } from './read-deadline.js'
 
-const source = readFileSync(new URL('../public/runtime-boot-v3.js', import.meta.url), 'utf8')
+const source = readFileSync(new URL('../public/runtime-boot-v4.js', import.meta.url), 'utf8')
 const originalFetch = globalThis.fetch
 const sharedSnapshot = { workspace: { activeId: 'demo' } }
 const envResponse = (platform = 'test') => ({ ok: true, json: async () => ({ platform }) })
 const uiStateResponse = () => ({
   ok: true,
-  json: async () => ({ ok: true, result: sharedSnapshot })
+  json: async () => ({ ok: true, result: { version: 'demo-v1', keys: sharedSnapshot } })
 })
 
 function setup({
@@ -61,7 +61,7 @@ describe('并行请求运行时环境与共享界面状态', () => {
         expect.objectContaining({
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: '{"channel":"ui-state:get"}'
+          body: '{"channel":"ui-state:get","payload":{"versioned":true}}'
         })
       )
       expect(await startupUiStateApi().get()).toEqual(sharedSnapshot)
@@ -129,6 +129,39 @@ describe('并行请求运行时环境与共享界面状态', () => {
     await expect(ensureMicaApi()).rejects.toBeInstanceOf(AccessDeniedError)
     expect((await ensureMicaApi()).platform).toBe('retry')
     expect(envFetch).toHaveBeenCalledTimes(2)
+  })
+
+  it('仅在带版本的补读中提交 since，正文恢复与会话索引使用不同优先级', async () => {
+    setup()()
+    const state = startupUiStateApi()
+    const snapshot = await state.getSnapshot()
+    expect(snapshot).toEqual({ version: 'demo-v1', keys: sharedSnapshot })
+    const api = await ensureMicaApi()
+    await state.getSnapshot(snapshot.version)
+    expect(JSON.parse(fetch.mock.calls[2][1].body)).toEqual({
+      channel: 'ui-state:get',
+      payload: { versioned: true, since: 'demo-v1' }
+    })
+    await api.chat.restore({ id: 'node', sessionId: 'session' })
+    await api.stats.listSessions({ cachedOnly: true })
+    expect(fetch.mock.calls[3][1].priority).toBe('high')
+    expect(fetch.mock.calls[4][1].priority).toBe('low')
+  })
+
+  it('跨机器中继的提前请求与后续补读都只请求普通键值表', async () => {
+    const boot = setup({ search: '?remoteMachine=other' })
+    globalThis.fetch = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ ok: true, result: sharedSnapshot })
+    }))
+    boot()
+    const state = startupUiStateApi()
+    expect(await state.getSnapshot()).toEqual({ keys: sharedSnapshot })
+    expect(await state.getSnapshot()).toEqual({ keys: sharedSnapshot })
+    expect(fetch.mock.calls[1][0]).toBe('/remote-runtime/other/api/invoke')
+    for (const index of [1, 2]) {
+      expect(JSON.parse(fetch.mock.calls[index][1].body)).toEqual({ channel: 'ui-state:get' })
+    }
   })
 
   it('提前请求遇到 502 时只重读失败的启动资源', async () => {

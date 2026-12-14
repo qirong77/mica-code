@@ -1,4 +1,5 @@
 import { app, ipcMain } from 'electron'
+import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'fs'
 import { dirname, join } from 'path'
 import {
@@ -29,6 +30,7 @@ const WRITE_DEBOUNCE_MS = 250
 const BROADCAST_DEBOUNCE_MS = 80
 
 let keys = null
+let snapshotVersion = randomUUID()
 let writeTimer = null
 let broadcastTimer = null
 let pendingBroadcast = {}
@@ -107,6 +109,15 @@ export function getUiStateSnapshot() {
   return { ...load() }
 }
 
+// 版本只在当前运行时有效，重启和每次真实修改都会失效。普通调用仍直接读取键值表。
+function readUiState(options) {
+  if (!options?.versioned) return getUiStateSnapshot()
+  const version = snapshotVersion
+  return options.since === version
+    ? { version, unchanged: true }
+    : { version, keys: getUiStateSnapshot() }
+}
+
 export function getUiStateKey(key) {
   return load()[key] ?? null
 }
@@ -120,6 +131,7 @@ export function patchUiState(patch) {
   const next = applyUiStatePatch(current, patch)
   if (!next) return {}
   keys = next
+  snapshotVersion = randomUUID()
   const changed = uiStateChangeSet(current, next)
   scheduleWrite()
   scheduleBroadcast(changed)
@@ -137,11 +149,13 @@ export function flushUiState() {
 }
 
 export function registerUiStateIpc() {
-  ipcMain.handle('ui-state:get', () => getUiStateSnapshot())
+  ipcMain.handle('ui-state:get', (_event, options) => readUiState(options))
   ipcMain.handle('ui-state:patch', (_event, patch) => {
     if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
       return { ok: false, error: '界面状态补丁不合法' }
     }
-    return { ok: true, changed: patchUiState(patch) }
+    // 写入方已持有补丁，变化内容通过 ui-state:changed 广播给所有页面。
+    patchUiState(patch)
+    return { ok: true }
   })
 }

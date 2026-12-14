@@ -81,6 +81,7 @@ export type CliInvocation =
   | PluginActionCliInvocation
   | AppServerCliInvocation
   | { mode: 'models'; verbose: boolean; json: boolean }
+  | { mode: 'peers'; json: boolean }
   | { mode: 'version' }
   | { mode: 'help' }
   | { mode: 'error'; message: string };
@@ -92,6 +93,8 @@ export const CLI_USAGE = [
   `  ${RUNTIME_NAME} --version`,
   `  ${RUNTIME_NAME} models`,
   `  ${RUNTIME_NAME} models --json`,
+  `  ${RUNTIME_NAME} peers`,
+  `  ${RUNTIME_NAME} peers --json`,
   `  ${RUNTIME_NAME} exec [--json] [options] "<prompt>"`,
   `  ${RUNTIME_NAME} compact --session <id> [--dir <path>] [--force] [--prune-only] [--tool-results-only]`,
   `  ${RUNTIME_NAME} commit [--dir <path>]`,
@@ -158,6 +161,11 @@ export function parseCliArgs(argv: string[]): CliInvocation {
       return { mode: 'models', verbose: options.has('--verbose'), json: options.has('--json') };
     }
     return { mode: 'error', message: `Unknown models option: ${rest.join(' ')}` };
+  }
+  if (argv[0] === 'peers') {
+    const rest = argv.slice(1);
+    if (rest.every((option) => option === '--json')) return { mode: 'peers', json: rest.includes('--json') };
+    return { mode: 'error', message: `Unknown peers option: ${rest.join(' ')}` };
   }
   if (argv[0] === 'compact') {
     let sessionId: string | undefined;

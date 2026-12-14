@@ -48,6 +48,7 @@ lease、一个维护窗口、一次落盘。`{ mode: 'quick', clearToolResultsOn
 - `mica-ui`：Ink 终端 UI 组件和 UI 状态。
 - `mica-runtime`：运行时协议、事件、状态、输入、消息队列，以及 Codex 两套协议（`codexExecEvents.ts` 的 exec `ThreadEvent`、`codexProtocol.ts` 的 app-server v2 JSONL，含 `mica/notice/updated` 会话 notice 实时更新）。
 - `@anthropic/ink`：仓库内 vendored 的 Ink 分支，`mica-ui` 各组件唯一的 Ink 来源。
+- 云端 `CloudSessionStore.flushCompaction()` 提交真实压缩快照并等待确认，`CloudSessionClient.list(5000)` 在完整首屏上自动增量同步。协议见 `apps/session-service/README.md`。
 - `mica-session`：统一会话协议与本地 SQLite adapter，云端 adapter 使用同一份 `SessionStoreLike` / `SessionController` 契约；本地租约提供临时运行进度，云端 headless 轮次可在同机通过私有 Unix socket 读取实时显示帧，跨机按已确认 checkpoint 跟随。活跃 writer 存在时拒绝删除。
 - `mica-config`：本地配置读写；provider 模型列表由用户手填，`defaultModel` 配置新会话的 provider/model/effort，`micaConfig.resetSessionModelDefaults()` 重读默认值。机器身份在 `machine.json`，`readMachineSelfIds()` 交出「当前 id + 用过的旧 id」，换过数据目录之后仍能认出自己写的历史。
 - `mica-commands`：通用斜杠命令注册与分发。

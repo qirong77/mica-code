@@ -1,6 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
+import { timings } from '../request-timing.js'
 
 type Pending = {
   resolve(value: unknown): void
@@ -156,7 +157,7 @@ export class SessionWriteWorker {
       timer.unref?.()
       this.pending.set(id, { resolve, reject, timer })
       try {
-        this.child.stdin.write(`${JSON.stringify({ id, method, args })}\n`)
+        this.child.stdin.write(`${JSON.stringify({ id, method, args, sentAt: Date.now(), trace: timings.getStore()?.trace })}\n`)
       } catch (error) {
         clearTimeout(timer)
         this.pending.delete(id)

@@ -124,6 +124,42 @@ describe('cloud session client', () => {
     expect(new Headers(calls[0].init.headers).get('authorization')).toBe('Bearer secret')
   })
 
+  it('merges session deltas and current leases, coalesces reads and recovers from an invalid base', async () => {
+    const calls = []
+    const pages = [
+      { sessions: [{ id: 'a', updatedAt: 2, running: true }, { id: 'b', updatedAt: 1 }], version: 'one' },
+      { sessions: [{ id: 'b', updatedAt: 4 }, { id: 'c', updatedAt: 4 }], removed: [], runningIds: ['b'], delta: true, baseVersion: 'one', version: 'two' },
+      { sessions: [], removed: ['a'], runningIds: [], delta: true, baseVersion: 'two', version: 'three' },
+      { sessions: [], removed: [], runningIds: [], delta: true, baseVersion: 'wrong', version: 'four' },
+      { sessions: [{ id: 'new', updatedAt: 7 }], version: 'reset' }
+    ]
+    const fetchImpl = vi.fn(async (url) => {
+      expect(url.searchParams.get('sync')).toBe('1')
+      calls.push(url.searchParams.get('since'))
+      return wireJson({ ok: true, data: pages.shift() })
+    })
+    const client = createCloudSessionClient({ url: 'http://127.0.0.1:8787', fetchImpl })
+    const read = () => client.list({ limit: 5000 })
+    const [first, second] = await Promise.all([read(), read()])
+    expect(second).toBe(first)
+    expect((await read()).sessions).toEqual([
+      { id: 'c', updatedAt: 4 }, { id: 'b', updatedAt: 4, running: true }, { id: 'a', updatedAt: 2 }
+    ])
+    expect((await read()).sessions).toEqual([{ id: 'c', updatedAt: 4 }, { id: 'b', updatedAt: 4 }])
+    await expect(read()).rejects.toThrow(/delta/)
+    expect((await read()).sessions[0].id).toBe('new')
+    expect(calls).toEqual([null, 'one', 'two', 'three', null])
+  })
+
+  it('shares concurrent metadata requests without caching across refreshes', async () => {
+    let calls = 0
+    const fetchImpl = async () => wireJson({ ok: true, data: { id: 's', revision: ++calls } })
+    const client = createCloudSessionClient({ url: 'http://127.0.0.1:8787', fetchImpl })
+    await Promise.all([client.meta('s'), client.meta('s')])
+    expect(calls).toBe(1)
+    expect((await client.meta('s')).revision).toBe(2)
+  })
+
   it('coalesces concurrent running lease polls', async () => {
     let release
     const gate = new Promise((resolve) => {

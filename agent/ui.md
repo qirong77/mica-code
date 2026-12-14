@@ -105,7 +105,7 @@
 
 ## 移动端
 
-- <768px 单栏 + 会话抽屉，Files 树/编辑器切换；`?layout=mobile|desktop` 可预览。
+- <768px 单栏 + 会话抽屉，Files 树/编辑器切换。`?layout=mobile|desktop` 可预览。手机首次打开抽屉才挂载会话树，关闭时保留滚动位置、暂停正文搜索和列表属性更新。`SessionBlocks` 对 Recent 和时间筛选长列表按可见范围分组渲染，保留定位、拖动和编辑中的行。单行与分桶标题（含外边距）均高 1.5rem，行间距为 1px，调整行高时同步更新占位计算。
 - safe-area 处理；表单字号至少 16px（Monaco 除外）。
 - 根高度取 visual viewport / innerHeight / clientHeight 中明显更小的信号，保持 `--vvh-top` 补偿。
 - `TerminalKeyBar` 经 `term.input()`；xterm 使用 DOM 渲染器，字号/颜色走 options。

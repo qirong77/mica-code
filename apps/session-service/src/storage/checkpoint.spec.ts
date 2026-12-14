@@ -112,6 +112,29 @@ describe('atomic session checkpoints', () => {
     expect(second.session.metadata.title).toBe('metadata-only change');
   });
 
+  it('replays a compacted result once and rolls back a failed sibling update and usage', async () => {
+    const { db, lease } = await fixture();
+    const first = db.sessions.checkpointSession('s', {
+      leaseId: lease.id, expectedRevision: 0, keepMessages: 0, messages: [
+        { role: 'toolResult', metadata: { toolCallId: 'c' }, parts: [{ partType: 'tool_result', inlinePayload: 'original' }] },
+      ], usage: [{ id: 'existing', idempotencyKey: 'first' }],
+    }, '');
+    const input: CheckpointInput = {
+      leaseId: lease.id, expectedRevision: 1, keepMessages: 1, messages: [], idempotencyKey: 'compact', compaction: 'clear',
+      toolResultUpdates: [{ index: 0, toolCallId: 'c', parts: [{ partType: 'tool_result', inlinePayload: 'cleared' }] }],
+      usage: [{ id: 'existing', idempotencyKey: 'new' }],
+    };
+    expect(() => db.sessions.checkpointSession('s', input, 'bad')).toThrow();
+    expect(db.sessions.getSessionContents('s')).toEqual(first);
+    input.usage = [{ idempotencyKey: 'new' }];
+    const after = db.sessions.checkpointSession('s', input, 'good');
+    expect(db.sessions.checkpointSession('s', input, 'good')).toEqual(after);
+    expect(after.compactionRuns).toHaveLength(1);
+    expect(after.usageEvents).toHaveLength(2);
+    expect(after.messages[0]?.id).toEqual(first.messages[0]?.id);
+    expect(after.messages[0]?.parts[0]?.inlinePayload).toBe('cleared');
+  });
+
   it('rolls back every table when a suffix part is invalid', async () => {
     const { db, lease } = await fixture();
     db.sessions.checkpointSession('s', { leaseId: lease.id, expectedRevision: 0, keepMessages: 0, messages: [{ role: 'user', parts: [{ partType: 'text', inlinePayload: 'kept' }] }] }, '');

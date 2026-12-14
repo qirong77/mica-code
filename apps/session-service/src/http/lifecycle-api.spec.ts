@@ -24,6 +24,59 @@ async function fixture() {
 }
 
 describe('session lifecycle and account usage API', () => {
+  it('syncs only changed directory rows, including deletion, expiry, machine aliases and cursor resets', async () => {
+    const f = await fixture();
+    const sync = async (since = '') => (await f.request(`/v1/sessions?limit=5000&sync=1&since=${since}`)).json.data;
+    try {
+      await f.request('/v1/sessions', { id: 'a', metadata: { originMachineId: 'mac' } });
+      await f.request('/v1/sessions', { id: 'b' });
+      const initial = await sync();
+      expect(initial.sessions).toHaveLength(2);
+      expect(initial.version).toBeTruthy();
+      const leaseId = (await f.request('/v1/sessions/a/lease', { ownerId: 'desktop' })).json.data.id;
+      expect(await sync(initial.version)).toMatchObject({ delta: true, runningIds: ['a'], sessions: [], removed: [] });
+      await f.request('/v1/sessions/a', { leaseId, expectedRevision: 0, title: 'new name' }, 'PATCH');
+      const changed = await sync(initial.version);
+      expect(changed.sessions).toMatchObject([{ id: 'a', running: true, title: 'new name' }]);
+      f.db.sessions.releaseLease('a', leaseId);
+      f.db.sessions.acquireLease('b', 'expired', 1, 1);
+      expect(await sync(changed.version)).toMatchObject({ delta: true, sessions: [], runningIds: [] });
+      f.db.machines.register({ machineId: 'mac', machineName: 'My Mac', previousIds: [] }, 'my mac');
+      const reset = await sync(changed.version);
+      expect(reset.delta).toBeUndefined();
+      expect(reset.sessions.find((r: {id: string}) => r.id === 'a').originMachineName).toBe('My Mac');
+      const second = f.db.sessions.acquireLease('b', 'writer');
+      await f.request('/v1/sessions/b', { leaseId: second.id, expectedRevision: 0 }, 'DELETE');
+      await f.request('/v1/sessions', { id: 'c' });
+      expect(await sync(reset.version)).toMatchObject({ delta: true, sessions: [{ id: 'c' }], removed: ['b'] });
+      expect((await sync('invalid')).sessions).toHaveLength(2);
+      expect((await sync(reset.version.replace(/\.[^.]+\./, '.wrong.'))).delta).toBeUndefined();
+      for (let i = 0; i < 513; i++) f.db.settings.putSetting('foo', { i });
+      expect((await sync(reset.version)).delta).toBeUndefined();
+    } finally {
+      await new Promise<void>((done) => f.server.close(() => done()));
+      f.db.close();
+      await rm(f.root, { recursive: true, force: true });
+    }
+  });
+
+  it('correlates requests using bounded random IDs and rejects arbitrary trace values', async () => {
+    const f = await fixture();
+    try {
+      const trace = crypto.randomUUID();
+      const request = (value: string) => fetch(`${f.base}/health`, { headers: { 'x-mica-trace': value } });
+      const [accepted, replaced] = await Promise.all([request(trace), request('invalid')]);
+      expect(accepted.headers.get('x-mica-trace')).toBe(trace);
+      expect(replaced.headers.get('x-mica-trace')).toMatch(/^[a-f0-9-]{36}$/);
+      expect(replaced.headers.get('x-mica-trace')).not.toBe(trace);
+      await Promise.all([accepted.text(), replaced.text()]);
+    } finally {
+      await new Promise<void>((done) => f.server.close(() => done()));
+      f.db.close();
+      await rm(f.root, { recursive: true, force: true });
+    }
+  });
+
   it('records creator provenance from the request and never overwrites it', async () => {
     const f = await fixture();
     const machineA = '11111111-1111-4111-8111-111111111111';
@@ -127,6 +180,21 @@ describe('session lifecycle and account usage API', () => {
       });
       expect(unchanged.status).toBe(304);
       expect(await unchanged.text()).toBe('');
+      const combined = await fetch(`${f.base}/v1/sessions/etag-session/history?meta=1`, {
+        headers: { 'if-none-match': etag! },
+      });
+      const combinedTag = combined.headers.get('etag');
+      expect(combinedTag).not.toBe(etag);
+      expect((await combined.json()).data.serviceMeta).toMatchObject({ id: 'etag-session', revision: 0, usageCount: 0 });
+      const same = await fetch(`${f.base}/v1/sessions/etag-session/history?meta=1`, {
+        headers: { 'if-none-match': combinedTag! },
+      });
+      expect(same.status).toBe(304);
+      f.db.sessions.recordUsage('etag-session', { idempotencyKey: 'out-of-band', inputTokens: 20 });
+      const refreshed = await fetch(`${f.base}/v1/sessions/etag-session/history?meta=1`, {
+        headers: { 'if-none-match': combinedTag! },
+      });
+      expect((await refreshed.json()).data.serviceMeta.usageCount).toBe(1);
       const wildcard = await fetch(`${f.base}/v1/sessions/etag-session/history`, {
         headers: { 'if-none-match': '*' },
       });

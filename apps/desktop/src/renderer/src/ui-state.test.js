@@ -121,4 +121,42 @@ describe('ui-state 恢复同步', () => {
     await Promise.resolve()
     expect(uiStateKeys()['resync-order']).toBe('new')
   })
+
+  it('只校验完整应用的快照，变化、在途广播和未提交的草稿都使基线失效', async () => {
+    await ensureUiState()
+    const api = window.mica.uiState
+    const requested = []
+    const resync = async (result) => {
+      api.getSnapshot = async (since) => {
+        requested.push(since)
+        return result()
+      }
+      windowListeners.get('mica:transport-resync')()
+      await Promise.resolve()
+      await Promise.resolve()
+    }
+    try {
+      await resync(() => ({ version: 'v1', keys: { a: 1 } }))
+      const first = uiStateKeys()
+      await resync(() => ({ version: 'v1', unchanged: true }))
+      expect(uiStateKeys()).toBe(first)
+      await resync(() => ({ version: 'v2', keys: { a: 2 } }))
+      expect(uiStateKeys().a).toBe(2)
+      await resync(() => {
+        broadcast({ a: 3 })
+        return { version: 'v3', keys: { a: 2, b: 1 } }
+      })
+      expect(uiStateKeys()).toEqual({ a: 3, b: 1 })
+      await resync(() => ({ version: 'v4', keys: { a: 3 } }))
+      setUiState('drafts', { local: '未提交' })
+      await resync(() => ({ version: 'v5', keys: { a: 4 } }))
+      expect(uiStateKeys().drafts).toEqual({ local: '未提交' })
+      await flushUiState()
+      await resync(() => ({ version: 'v6', keys: { a: 5 } }))
+      expect(requested).toEqual([undefined, 'v1', 'v1', 'v2', undefined, undefined, undefined])
+      expect(uiStateKeys()).toEqual({ a: 5 })
+    } finally {
+      delete api.getSnapshot
+    }
+  })
 })

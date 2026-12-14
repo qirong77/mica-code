@@ -35,6 +35,15 @@ if (invocation.mode === 'version') {
   await exitAfterStdoutFlush(0);
 }
 
+// 本机在场记录只读本机文件：不装载配置、不连 Session Service，云不可用时也照样能用。
+if (invocation.mode === 'peers') {
+  const { listLocalSessionPresence } = await import('@packages/mica-session/index.js');
+  const { formatLocalPeers } = await import('./cli/runPeers.js');
+  const sessions = listLocalSessionPresence();
+  process.stdout.write(`${invocation.json ? JSON.stringify(sessions) : formatLocalPeers(sessions)}\n`);
+  await exitAfterStdoutFlush(0);
+}
+
 if (invocation.mode === 'exec' && invocation.cwd) {
   const cwd = resolve(invocation.cwd);
   try {

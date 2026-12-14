@@ -10,8 +10,8 @@ import { isImagePath, splitTextByLinksAndPaths, splitTextByPaths } from './chat-
  *
  * 值：{ resolvePath(raw) -> 绝对路径, openFile(path, position), reveal(path), preview(path, text) }
  *
- * `openFile` 落到主区文件视图（文件开编辑器、目录把文件树切过去），`reveal` 交给
- * 系统文件管理器——两者就是点击菜单里的那两个选项。
+ * `openFile` 打开文件链接（宿主默认弹预览弹窗；目录仍会切到文件视图的文件树），
+ * `reveal` 交给系统文件管理器——两者就是点击菜单里的那两个选项。
  */
 export const ChatPathContext = createContext(null)
 

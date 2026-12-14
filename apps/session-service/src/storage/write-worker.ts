@@ -1,13 +1,17 @@
 import { createInterface } from 'node:readline'
 import { AccountObjects } from '../application/account-objects.js'
 import { StorageRepositoryAdapter } from '../application/storage-adapter.js'
+import { timings } from '../request-timing.js'
 import { openUserDatabase } from './connection.js'
+import { indexBatch } from './fts-schedule.js'
 import { ObjectStore } from './object-store.js'
 
 type Request = {
   id: number
   method: string
   args: unknown[]
+  sentAt: number
+  trace?: string
 }
 
 const root = process.env.DATA_ROOT
@@ -21,6 +25,9 @@ const database = await openUserDatabase(root, userId)
 const files = new AccountObjects(database.sessions, new ObjectStore(root, userId))
 const repository = new StorageRepositoryAdapter(database.sessions, files)
 let closing = false
+let outstanding = 0
+let lastForeground = 0
+let lastDrain = performance.now()
 let walMaintenance: ReturnType<typeof setInterval> | undefined
 let ftsMaintenance: ReturnType<typeof setInterval> | undefined
 const walSoftLimitPages = Math.max(1, Math.floor(32 * 1024 * 1024 / database.pageSize))
@@ -60,8 +67,11 @@ walMaintenance.unref()
 ftsMaintenance = setInterval(() => {
   if (closing) return
   const started = performance.now()
+  const limits = indexBatch(outstanding, started - lastForeground, started - lastDrain)
+  if (!limits) return
+  lastDrain = started
   try {
-    const result = database.drainSearchIndex({ maxJobs: 16, maxBytes: 8 * 1024 })
+    const result = database.drainSearchIndex(limits)
     const elapsed = performance.now() - started
     if (result.applied > 0 && elapsed >= 200)
       console.error(`[fts] applied ${result.applied} (${result.bytes}B) ${elapsed.toFixed(0)}ms`)
@@ -188,15 +198,15 @@ function writeError(id: number, error: unknown): void {
 const lines = createInterface({ input: process.stdin, crlfDelay: Infinity })
 let chain = Promise.resolve()
 lines.on('line', (line) => {
+  outstanding++
   chain = chain
     .then(async () => {
       const request = JSON.parse(line) as Request
       const startedAt = performance.now()
+      const queuedMs = Math.max(0, Date.now() - request.sentAt)
       try {
-        const result = await handle(request)
+        const result = await timings.run({ trace: request.trace ?? '-' }, () => handle(request))
         reply({ id: request.id, ok: true, result })
-        const elapsed = performance.now() - startedAt
-        if (elapsed >= 200) console.error(`[write] ${request.method} ${elapsed.toFixed(0)}ms`)
         if (request.method === 'close') {
           closing = true
           if (walMaintenance) clearInterval(walMaintenance)
@@ -205,12 +215,18 @@ lines.on('line', (line) => {
         }
       } catch (error) {
         writeError(request.id, error)
+      } finally {
+        lastForeground = performance.now()
+        const elapsed = lastForeground - startedAt
+        if (elapsed + queuedMs >= 200)
+          console.error(`[write] ${request.method} ${elapsed.toFixed(0)}ms queueMs=${queuedMs} trace=${request.trace ?? '-'}`)
       }
     })
     .catch((error) => {
       console.error(error instanceof Error ? error.message : String(error))
       process.exitCode = 1
     })
+    .finally(() => { outstanding-- })
 })
 lines.on('close', () => {
   void chain.finally(() => {

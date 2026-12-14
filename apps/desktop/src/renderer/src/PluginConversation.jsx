@@ -425,6 +425,7 @@ export function PluginConversation({
 
   const callbacks = {
     onOpenFile: hostCallbacks.onOpenFile || defaultOpenFile,
+    onPreviewFile: hostCallbacks.onPreviewFile || null,
     onOpenDocument: hostCallbacks.onOpenDocument || (() => unavailable('在编辑器中打开')),
     onOpenReview: hostCallbacks.onOpenReview || (() => unavailable('打开评审')),
     onNewSession,
@@ -567,6 +568,7 @@ export function PluginConversation({
               isMobile={isMobile}
               onSessionBound={onSessionBound}
               onOpenFile={callbacks.onOpenFile}
+              onPreviewFile={callbacks.onPreviewFile}
               onOpenDocument={callbacks.onOpenDocument}
               onOpenReview={callbacks.onOpenReview}
               onOpenPage={callbacks.onOpenPage}

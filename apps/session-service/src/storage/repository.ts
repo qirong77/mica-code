@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { objectKeyFor } from './paths.js';
 import type { Database } from 'bun:sqlite';
 import { isDeepStrictEqual } from 'node:util';
@@ -412,6 +413,9 @@ export interface ContentSearchResult {
 export interface SessionRepository {
   createSession(input?: CreateSessionInput): Session;
   listSessions(options?: { limit?: number; offset?: number }): Session[];
+  syncSessionList(since?: string): {
+    sessions: Session[]; runningIds: string[]; removed: string[]; delta: boolean; version?: string;
+  };
   liveLeaseSessions(at?: number): Array<{
     id: string;
     title: string | null;
@@ -581,6 +585,17 @@ export class SqliteRepository implements SessionRepository {
     // 列表只要很少几个元数据字段（`summary()` 里就一个 originMachineId），绝不能把
     // metadata_json 整份搬进 JS：线上这张表 metadata_json 合计 63MB、单行最大 1MB，
     // `SELECT *` + JSON.parse 让一次 limit=5000 的列表要 0.6 秒，而侧栏每秒都在问。
+    const value = this.readListRows(limit, offset);
+    if (this.sessionListCache.size >= SESSION_LIST_CACHE_ENTRIES) {
+      const oldest = this.sessionListCache.keys().next();
+      if (!oldest.done) this.sessionListCache.delete(oldest.value);
+    }
+    this.sessionListCache.set(key, value);
+    return value;
+  }
+
+  private readListRows(limit: number, offset: number, ids?: string[]): Session[] {
+    if (ids?.length === 0) return [];
     const rows = all<SessionListRow>(
       this.db,
       `SELECT s.id, s.user_id, s.title, s.cwd, s.parent_session_id, s.status,
@@ -588,8 +603,9 @@ export class SqliteRepository implements SessionRepository {
               s.origin_machine_id
          FROM sessions s
         WHERE s.user_id = ? AND s.status <> 'deleted'
+          ${ids ? 'AND s.id IN (SELECT value FROM json_each(?))' : ''}
         ORDER BY s.updated_at DESC, s.id DESC LIMIT ? OFFSET ?`,
-      [this.userId, limit, offset],
+      [this.userId, ...(ids ? [JSON.stringify(ids)] : []), limit, offset],
     );
     const machineNames = new Map<string, string>();
     for (const machine of all<{
@@ -608,7 +624,7 @@ export class SqliteRepository implements SessionRepository {
         if (typeof previousId === 'string') machineNames.set(previousId, machine.machine_name);
       }
     }
-    const value = rows.map((row) =>
+    return rows.map((row) =>
       mapSessionListRow({
         ...row,
         origin_machine_name:
@@ -617,12 +633,46 @@ export class SqliteRepository implements SessionRepository {
             : machineNames.get(row.origin_machine_id) ?? null,
       }),
     );
-    if (this.sessionListCache.size >= SESSION_LIST_CACHE_ENTRIES) {
-      const oldest = this.sessionListCache.keys().next();
-      if (!oldest.done) this.sessionListCache.delete(oldest.value);
-    }
-    this.sessionListCache.set(key, value);
-    return value;
+  }
+
+  // Read the cursor, changed rows and expiring leases from one SQLite snapshot.
+  // A changed machine alias or replaced DB invalidates the entire client view.
+  syncSessionList(since?: string) {
+    return this.db.transaction(() => {
+      const latest = get<{ sequence: number; id: string }>(this.db,
+        'SELECT sequence, id FROM change_log WHERE user_id=? ORDER BY sequence DESC LIMIT 1', [this.userId]);
+      const sequence = latest?.sequence ?? 0;
+      const machines = all<Row>(this.db,
+        'SELECT machine_id, machine_name, previous_ids_json FROM machines ORDER BY machine_id');
+      const registry = createHash('sha256').update(JSON.stringify(machines)).digest('hex').slice(0, 24);
+      const version = `${sequence}.${latest?.id ?? 'empty'}.${registry}`;
+      const runningIds = all<{ id: string }>(this.db,
+        'SELECT session_id AS id FROM session_leases WHERE expires_at > ? ORDER BY session_id', [now()]).map((r) => r.id);
+      const [offset, anchor, names] = (since ?? '').split('.');
+      const after = Number(offset);
+      if (registry === names && Number.isSafeInteger(after) && after >= 0 && after <= sequence && sequence - after <= 512) {
+        const base = after === 0 ? 'empty' : get<{ id: string }>(this.db,
+          'SELECT id FROM change_log WHERE user_id=? AND sequence=?', [this.userId, after])?.id;
+        if (base && base === anchor) {
+          const changes = this.listChanges({ after, limit: 512 });
+          const ids = new Set<string>();
+          let complete = changes.length === sequence - after;
+          for (const change of changes) {
+            if (change.entityType === 'settings' || change.entityType === 'object_ref' || change.entityType === 'usage_event') continue;
+            const id = change.entityType === 'session' ? change.entityId : change.payload.sessionId;
+            if (typeof id !== 'string') { complete = false; break; }
+            ids.add(id);
+          }
+          if (complete) {
+            const sessions = this.readListRows(512, 0, [...ids]);
+            for (const row of sessions) ids.delete(row.id);
+            return { sessions, runningIds, removed: [...ids], delta: true, version };
+          }
+        }
+      }
+      const sessions = this.readListRows(5000, 0);
+      return { sessions, runningIds, removed: [], delta: false, version: sessions.length < 5000 ? version : undefined };
+    }).deferred();
   }
 
   /**
@@ -638,24 +688,23 @@ export class SqliteRepository implements SessionRepository {
       title: string | null;
       cwd: string | null;
       updated_at: number;
-      metadata_json: string;
+      origin_machine_id: string | null;
     }>(
       this.db,
-      `SELECT s.id, s.title, s.cwd, s.updated_at, s.metadata_json
+      `SELECT s.id, s.title, s.cwd, s.updated_at, s.origin_machine_id
          FROM session_leases l
          JOIN sessions s ON s.id = l.session_id
         WHERE l.expires_at > ?
         ORDER BY l.updated_at DESC, s.id`,
       [at],
     ).map((row) => {
-      const metadata = parseJson(row.metadata_json);
       return {
         id: row.id,
         title: row.title,
         cwd: row.cwd,
         updatedAt: Number(row.updated_at),
-        ...(typeof metadata.originMachineId === 'string'
-          ? { originMachineId: metadata.originMachineId }
+        ...(typeof row.origin_machine_id === 'string'
+          ? { originMachineId: row.origin_machine_id }
           : {}),
       };
     });
@@ -1082,6 +1131,37 @@ export class SqliteRepository implements SessionRepository {
     return receipt?.revision;
   }
 
+  /** Resolve positions once. A compacted session can have gaps in seq. Never
+   * replace a different message if the caller's view of the prefix is wrong. */
+  private replaceToolResults(sessionId: string, input: CheckpointInput, timestamp: number) {
+    const updates = input.toolResultUpdates ?? [];
+    if (!updates.length) return { parts: 0, bytes: 0 };
+    const prefix = all<{ id: string; role: string; callId: string | null }>(this.db,
+      `SELECT id, role, json_extract(metadata_json, '$.toolCallId') AS callId FROM messages
+       WHERE session_id=? ORDER BY seq LIMIT ?`, [sessionId, input.keepMessages]);
+    let previous = -1;
+    const ids = updates.map(({ index, toolCallId, parts }) => {
+      const row = prefix[index];
+      if (!Number.isSafeInteger(index) || index <= previous || !row || row.role !== 'toolResult' ||
+          !toolCallId || row.callId !== toolCallId || !parts.length)
+        throw new InvalidCheckpointError('Tool update does not match the retained result');
+      previous = index;
+      return row.id;
+    });
+    const targets = 'message_id IN (SELECT value FROM json_each(?))';
+    const idsJson = JSON.stringify(ids);
+    const removed = get<{ parts: number; bytes: number }>(this.db,
+      `SELECT COUNT(*) AS parts, COALESCE(SUM(byte_size),0) AS bytes FROM parts WHERE ${targets}`, [idsJson])!;
+    run(this.db, `UPDATE object_refs SET deleted_at=? WHERE part_id IN
+      (SELECT id FROM parts WHERE ${targets}) AND deleted_at IS NULL`, [timestamp, idsJson]);
+    run(this.db, `DELETE FROM parts WHERE ${targets}`, [idsJson]);
+    for (const [i, update] of updates.entries()) {
+      for (const [ordinal, part] of update.parts.entries())
+        this.insertPart(sessionId, ids[i]!, part, id(), ordinal, timestamp);
+    }
+    return removed;
+  }
+
   checkpointSession(sessionId: string, input: CheckpointInput, requestHash: string): SessionContents;
   checkpointSession(sessionId: string, input: CheckpointInput, requestHash: string, revisionOnly: true): number;
   checkpointSession(sessionId: string, input: CheckpointInput, requestHash: string, revisionOnly = false) {
@@ -1160,8 +1240,17 @@ export class SqliteRepository implements SessionRepository {
       const tail = 'session_id=?' + (boundary ? ' AND seq > ?' : '');
       const args = boundary ? [sessionId, boundary.seq] : [sessionId];
       const tailParts = `SELECT p.id FROM parts p JOIN messages m ON m.id=p.message_id WHERE m.${tail}`;
-      run(this.db, `UPDATE object_refs SET deleted_at=? WHERE user_id=? AND part_id IN (${tailParts}) AND deleted_at IS NULL`, [timestamp, this.userId, ...args]);
-      run(this.db, `DELETE FROM messages WHERE ${tail}`, args);
+      const removed = this.replaceToolResults(sessionId, input, timestamp);
+      if (keepMessages < existingCount) {
+        if (input.compaction) {
+          const suffix = get<{ parts: number; bytes: number }>(this.db,
+            `SELECT COUNT(*) AS parts, COALESCE(SUM(byte_size),0) AS bytes FROM parts WHERE id IN (${tailParts})`, args)!;
+          removed.parts += suffix.parts;
+          removed.bytes += suffix.bytes;
+        }
+        run(this.db, `UPDATE object_refs SET deleted_at=? WHERE user_id=? AND part_id IN (${tailParts}) AND deleted_at IS NULL`, [timestamp, this.userId, ...args]);
+        run(this.db, `DELETE FROM messages WHERE ${tail}`, args);
+      }
       if (turn) this.checkpointTurn(sessionId, turn, timestamp);
       let seq = boundary?.seq ?? 0;
       for (const message of messages.slice(keepMessages - input.keepMessages)) {
@@ -1203,7 +1292,20 @@ export class SqliteRepository implements SessionRepository {
       const declaredUpdatedAt = typeof metadata?.updatedAt === 'string' ? Date.parse(metadata.updatedAt) : NaN;
       if (Number.isFinite(declaredUpdatedAt) && declaredUpdatedAt > 0)
         run(this.db, 'UPDATE sessions SET updated_at=? WHERE id=? AND user_id=?', [declaredUpdatedAt, sessionId, this.userId]);
-      this.change('session', sessionId, 'checkpoint', revision, { keepMessages, messageCount: keepMessages + messages.length }, timestamp);
+      const replacedMessages = input.toolResultUpdates?.length ?? 0;
+      if (input.compaction) {
+        const runId = id();
+        const deletedMessages = existingCount - keepMessages;
+        run(this.db, `INSERT INTO compaction_runs
+          (id,session_id,expected_revision,resulting_revision,deleted_messages,deleted_parts,deleted_bytes,metadata_json,created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, [runId, sessionId, input.expectedRevision, revision,
+          deletedMessages, removed.parts, removed.bytes, json({ mode: input.compaction, replacedMessages }), timestamp]);
+        this.change('compaction_run', runId, 'completed', revision,
+          { sessionId, deletedMessages, deletedParts: removed.parts, replacedMessages }, timestamp);
+      }
+      this.change('session', sessionId, 'checkpoint', revision, {
+        keepMessages, messageCount: input.keepMessages + messages.length, replacedMessages,
+      }, timestamp);
       if (input.idempotencyKey !== undefined) run(this.db, `INSERT INTO checkpoint_receipts
         (session_id, idempotency_key, request_hash, revision, created_at) VALUES (?, ?, ?, ?, ?)`, [sessionId, input.idempotencyKey, requestHash, revision, timestamp]);
       return revision;
@@ -1541,7 +1643,7 @@ export class SqliteRepository implements SessionRepository {
           AND EXISTS (
             SELECT 1 FROM parts p
              WHERE p.message_id = m.id
-               AND NOT (p.part_type = 'text' AND p.inline_payload = ?)
+               AND NOT (p.part_type = 'tool_result' AND p.inline_payload IS ?)
           )`;
       const targetParts = `SELECT p.id FROM parts p WHERE p.message_id IN (${targets})`;
       const stats = get<{ count: number; bytes: number }>(
@@ -1559,7 +1661,7 @@ export class SqliteRepository implements SessionRepository {
             AND EXISTS (
               SELECT 1 FROM parts p
                WHERE p.message_id = m.id
-                 AND NOT (p.part_type = 'text' AND p.inline_payload = ?)
+                 AND NOT (p.part_type = 'tool_result' AND p.inline_payload IS ?)
             )`,
         [sessionId, placeholder],
       )?.count ?? 0;
@@ -1579,7 +1681,7 @@ export class SqliteRepository implements SessionRepository {
           this.db,
           `INSERT INTO parts
             (id, message_id, ordinal, part_type, inline_payload, object_hash, search_text, mime_type, byte_size, sha256, compressible, metadata_json)
-           SELECT lower(hex(randomblob(16))), m.id, 0, 'text', ?, NULL, NULL, NULL, ?, NULL, 1, '{}'
+           SELECT lower(hex(randomblob(16))), m.id, 0, 'tool_result', ?, NULL, NULL, NULL, ?, NULL, 1, '{}'
              FROM messages m
             WHERE m.session_id = ? AND m.role = 'toolResult'
               AND NOT EXISTS (SELECT 1 FROM parts p WHERE p.message_id = m.id)`,

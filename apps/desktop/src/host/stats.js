@@ -48,6 +48,7 @@ function hasLiveTurnLease(id) {
 let broadcastStats = () => {}
 const machineRegistry = createMachineRegistry({ directory: resolveMicaHome })
 let machineServerCache = null
+let machineRefresh
 
 async function resolvedMachineView() {
   const base = machineRegistry.view()
@@ -55,8 +56,10 @@ async function resolvedMachineView() {
   if (machineServerCache && Date.now() - machineServerCache.at < 10_000)
     return applyServerMachineRows(base, machineServerCache.value)
   try {
-    const value = await cloudSessionClient().machines()
-    machineServerCache = { at: Date.now(), value }
+    const value = await (machineRefresh ??= cloudSessionClient().machines().then((result) => {
+      machineServerCache = { at: Date.now(), value: result }
+      return result
+    }).finally(() => { machineRefresh = undefined }))
     return applyServerMachineRows(base, value)
   } catch {
     return base
@@ -105,6 +108,7 @@ export function notifySessionListChanged() {
 let metaInterrupted = { rows: null, key: '', value: null }
 const sessionListVersions = createSessionListVersions()
 const cloudListVersions = createSessionListVersions()
+let lastDirectoryRows
 let cloudList = { signature: '', rows: [] }
 
 /** 置顶会话存储：userData/session-pins.json，{ [sessionId]: pinnedAtMs } */
@@ -378,6 +382,8 @@ async function searchSessions({ query, sinceMs, limit } = {}) {
 
 async function cloudSessionRows(client = cloudSessionClient()) {
   const rows = await readCloudPages(client.list, 'sessions')
+  if (lastDirectoryRows === rows) return cloudList.rows
+  lastDirectoryRows = rows
   return [...new Map(rows.map((row) => [row.id, row])).values()].map((row) => ({
     id: row.id,
     title: row.title ?? null,
@@ -443,6 +449,7 @@ function refreshCloudSessionList() {
   sessionListRefresh = (async () => {
     try {
       const rows = await cloudSessionRows()
+      if (rows === cloudList.rows) return cloudList
       // 侧栏 etag 依赖引用相等：内容没变就复用同一份数组。
       const signature = JSON.stringify(rows)
       const changed = cloudList.signature !== signature
@@ -658,20 +665,20 @@ export function registerStatsIpc() {
     }
   })
   ipcMain.handle('stats:list-sessions', async (_event, options = {}) => {
-    const machineView = await resolvedMachineView()
+    const view = resolvedMachineView()
     if (cloudSessionsEnabled()) {
       // 首屏用磁盘缓存立刻出图，云端刷新在后台跑完再通知页面重读：2500+ 会话时
       // 一次全量拉取要 2–5 秒，不该让用户对着空白侧栏等。
       const cached = readSessionListCache()
       if (cached) {
         if (!options.cachedOnly) void refreshCloudSessionList().catch(() => {})
-        return cloudListVersions(sessionSources.project(cached, machineView), options)
+        return cloudListVersions(sessionSources.project(cached, await view), options)
       }
-      const rows = (await refreshCloudSessionList()).rows
+      const [{ rows }, machineView] = await Promise.all([refreshCloudSessionList(), view])
       return cloudListVersions(sessionSources.project(rows, machineView), options)
     }
     const sessions = scanMeta()
-    return sessionListVersions(sessionSources.project(sessions, machineView), options)
+    return sessionListVersions(sessionSources.project(sessions, await view), options)
   })
   ipcMain.handle('stats:running-sessions', async () => liveSessionIds())
   // 侧栏机器筛选与来源染色共用同一份账号机器清单；本机永远排第一。

@@ -92,6 +92,9 @@ describe('parseCliArgs', () => {
       verbose: true,
       json: true,
     });
+    expect(parseCliArgs(['peers'])).toEqual({ mode: 'peers', json: false });
+    expect(parseCliArgs(['peers', '--json'])).toEqual({ mode: 'peers', json: true });
+    expect(parseCliArgs(['peers', '--nope'])).toMatchObject({ mode: 'error' });
   });
 
   it('parses the --no-save flag for one-shot background tasks', () => {

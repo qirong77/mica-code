@@ -10,6 +10,7 @@ import type { PluginDataRecord } from '../storage/plugin-data.js';
  */
 export interface SessionReadRepository {
   listSessions(options: { limit?: number; offset?: number }): Promise<ReturnType<Store['listSessions']>>;
+  syncSessionList(since?: string): Promise<ReturnType<Store['syncSessionList']>>;
   liveLeaseSessions(at?: number): Promise<ReturnType<Store['liveLeaseSessions']>>;
   accountStats(range?: Parameters<Store['accountStats']>[0]): Promise<ReturnType<Store['accountStats']>>;
   getSessionMeta(
@@ -39,6 +40,9 @@ export function localSessionReads(repo: Store): SessionReadRepository {
   return {
     async listSessions(options) {
       return repo.listSessions(options);
+    },
+    async syncSessionList(since) {
+      return repo.syncSessionList(since);
     },
     async liveLeaseSessions(at) {
       return repo.liveLeaseSessions(at);

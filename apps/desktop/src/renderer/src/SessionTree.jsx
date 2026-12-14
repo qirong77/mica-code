@@ -1,5 +1,6 @@
 import { lazyView } from './lazy-view'
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { SessionBlocks } from './SessionBlocks'
 import { createPortal } from 'react-dom'
 import { ArcoAction, Input, resolvePluginIcon } from '@mica-config-ui/web'
 import {
@@ -468,7 +469,23 @@ function ContextMenu({ menu, onClose, onAction }) {
   )
 }
 
-export function SessionTree({
+// 首次打开才挂载，之后保留滚动位置。关闭时暂停父组件触发的列表刷新，
+// 重新打开时一次接收最新列表和回调。
+export const SessionTree = memo(
+  function SessionTree(props) {
+    const [mounted, setMounted] = useState(!props.suspended)
+    useEffect(() => {
+      if (!props.suspended) setMounted(true)
+    }, [props.suspended])
+    if (!mounted && props.suspended) return null
+    return <SessionTreeContent {...props} />
+  },
+  (previous, next) => previous.suspended && next.suspended
+)
+
+function SessionTreeContent({
+  mobile = false,
+  suspended = false,
   sessions,
   machines = [],
   localMachineId = null,
@@ -1076,6 +1093,7 @@ export function SessionTree({
    * 渲染层本来就有，先在本地匹配、再把命中并进来——打字时的即时反馈来自本地那一半。
    */
   useEffect(() => {
+    if (suspended) return
     if (!tokens.length || !contentSearchReady) {
       setContentMatches((prev) => (prev.size ? new Map() : prev))
       setSearchingContent(false)
@@ -1106,7 +1124,7 @@ export function SessionTree({
       cancelled = true
       clearTimeout(timer)
     }
-  }, [contentSearchReady, searchSinceMs, tokens])
+  }, [contentSearchReady, searchSinceMs, suspended, tokens])
 
   // 搜索态是**一张按相关度排的平铺列表**，不再钻回四个分区里去找：命中的会话可能原本在
   // 置顶、某个分组或 Recent，按分区渲染就等于让最相关的那条排在第 5 屏。
@@ -2090,6 +2108,24 @@ export function SessionTree({
     )
   }
 
+  const blockProps = {
+    mobile,
+    scrollRef: treeScrollRef,
+    retain: [editing?.id, menu?.session?.id, drag?.id, reveal?.key?.slice(2)]
+  }
+  const renderBlock = (block, filtered) =>
+    block.kind === 'label' ? (
+      <li
+        key={`bucket-${block.bucket}`}
+        className="mt-1 flex h-5 items-center text-[11px] font-medium tracking-wide text-fg-dim"
+        style={{ paddingLeft: rowIndent(0) }}
+      >
+        {block.label}
+      </li>
+    ) : (
+      renderSessionRow(block.row.session, 0, 'recent', null, block.row, filtered)
+    )
+
   return (
     <>
       <div ref={treeScrollRef} className="min-h-0 flex-1 overflow-auto px-2 pb-2 no-drag">
@@ -2254,19 +2290,9 @@ export function SessionTree({
                   但「刚刚开的」本来就该在每个窗口里都算一条。 */}
               {filterDraftRows.map((node) => renderDraftRow(node, 0, null, true))}
               {filterBlocks.length ? (
-                filterBlocks.map((block) =>
-                  block.kind === 'label' ? (
-                    <li
-                      key={`filter-bucket-${block.bucket}`}
-                      className="mt-1 flex h-5 items-center text-[11px] font-medium tracking-wide text-fg-dim"
-                      style={{ paddingLeft: rowIndent(0) }}
-                    >
-                      {block.label}
-                    </li>
-                  ) : (
-                    renderSessionRow(block.row.session, 0, 'recent', null, block.row, true)
-                  )
-                )
+                <SessionBlocks {...blockProps} blocks={filterBlocks}>
+                  {(block) => renderBlock(block, true)}
+                </SessionBlocks>
               ) : filterDraftRows.length ? null : (
                 <li>
                   <p className="py-1 pr-2 text-xs text-fg-dim" style={{ paddingLeft: NAME_OFFSET }}>
@@ -2370,19 +2396,9 @@ export function SessionTree({
                       {/* 草稿全部排在最近会话之前（正在用的那条最前）：新建会话还没落盘时
                           它只存在于这里，排在列表末尾等于让用户找不到刚开的对话。 */}
                       {recentDrafts.map((node) => renderDraftRow(node, 0, null))}
-                      {recentBlocks.map((block) =>
-                        block.kind === 'label' ? (
-                          <li
-                            key={`bucket-${block.bucket}`}
-                            className="mt-1 flex h-5 items-center text-[11px] font-medium tracking-wide text-fg-dim"
-                            style={{ paddingLeft: rowIndent(0) }}
-                          >
-                            {block.label}
-                          </li>
-                        ) : (
-                          renderSessionRow(block.row.session, 0, 'recent', null, block.row)
-                        )
-                      )}
+                      <SessionBlocks {...blockProps} blocks={recentBlocks}>
+                        {(block) => renderBlock(block, false)}
+                      </SessionBlocks>
                     </ul>
                     {recentOverflow > 0 && (
                       <button

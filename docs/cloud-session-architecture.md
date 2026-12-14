@@ -106,7 +106,7 @@ Desktop 云模式要求 `MICA_CLI_PATH` 指向支持 `sessionStorage: cloud-sql-
 
 客户端只有一套压缩语义，本地与云端不产生两个按钮或两套提示。插件/CLI 通过统一的数据协议
 调用 `compactIdleHistory`；本地存储与 Session Service 各自在后面执行租约、历史改写和事务。
-下文的 `POST /v1/sessions/:id/compact` 是云端后端的物理操作，不是另一种用户功能。
+手动压缩使用带版本检查的 checkpoint，服务端在租约回执中通过 `sparseCheckpoint` 声明支持按工具调用身份原地更新结果。`clear` 模式保留未改消息，`strong`、`model` 模式提交实际改写的历史。通知、用量、压缩记录和消息在同一事务生效。`POST /v1/sessions/:id/compact` 仍供独立操作调用。
 
 压缩是协议层的同一能力；云端事务不保存压缩前正文版本：
 
@@ -133,11 +133,12 @@ SQLite 删除后的空闲页可复用，不承诺数据库文件即时缩小或�
 客户端到 Session Service 的一方请求默认使用 `X-Mica-Wire: 1`：固定 `MICA` XOR 只做内容遮掩，较大 body 额外使用 HTTP gzip；服务端恢复明文后再进入 SQLite 与对象存储。该机制不是密码学加密，不替代 HTTPS；未带 wire 头的明文接口保留给健康检查和独立运维客户端。
 
 - `GET /health`
-- `GET /v1/sessions`
+- `GET /v1/sessions`，完整首屏可用 `limit=5000&sync=1` 获取版本，随后按 `since` 复验并合并新增、修改、删除和当前租约
 - `GET /v1/stats`
 - `POST /v1/sessions`
 - `GET /v1/sessions/:id`
-- `GET /v1/sessions/:id/history`
+- `GET /v1/sessions/:id/history`，`meta=1` 随历史返回同版本的元信息
+- `POST /v1/sessions/:id/checkpoint`，`toolResultUpdates` 只改保留前缀中的工具结果分片
 - `GET /v1/sessions/:id/meta`
 - `POST /v1/sessions/:id/lease`
 - `POST /v1/sessions/:id/turns`
@@ -164,7 +165,7 @@ SQLite 删除后的空闲页可复用，不承诺数据库文件即时缩小或�
 
 正文与压缩写入要求有效 `leaseId` 和 `expectedRevision`。`usage` 以收据唯一键去重，对象以内容去重；普通 append 不保证盲重试成功，响应丢失时重读 revision 和实体 ID。不缓存已删除的正文来应答重试。checkpoint 以 `idempotencyKey` 留收据：同一请求重放时返回已提交的 revision，不会二次写入。
 
-机器中继由运行中的每台 Mica 主动向 Session Service 长轮询。远程窗口从当前电脑加载 UI；
+机器中继由运行中的每台 Mica 主动向 Session Service 长轮询。桌面端正常每 4 秒发送一次心跳，同一时间只允许一个在途心跳。网络失败后约 1 秒重试，服务端仍按 12 秒判断离线。远程窗口从当前电脑加载 UI；
 `/api/*`、`/plugins/*` 与 SSE 事件经 `/remote-runtime/:machineId/*` 转成中继请求，由目标电脑的
 运行时本地执行并回传。中继队列只存在服务进程内存中，不持久化请求正文；服务重启、目标离线或
 请求超时会显式中止，不会退回当前电脑执行，也不会写入另一份会话数据。

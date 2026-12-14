@@ -7,7 +7,9 @@ import {
 } from '@packages/mica-config/sessionServiceConfig.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type { PersistedSession, SessionStoreLike, SessionSummary } from './sessionStore.js';
-import { decodeCloudSession, encodeCloudSession } from './cloud-codec.js';
+import { decodeCloudSession, encodeCloudSession, type CloudSessionMessage } from './cloud-codec.js';
+import { timeCloudRequest } from './cloudRequestTiming.js';
+import { createCloudDirectory } from './cloudDirectory.js';
 import { createCloudLivePublisher } from './cloudLiveTurn.js';
 import type { LiveTurnDisplay } from './liveTurn.js';
 import {
@@ -120,6 +122,7 @@ export class CloudSessionClient {
     method: 'GET' | 'POST' | 'DELETE' = body === undefined ? 'GET' : 'POST',
     options: {
       retryWrites?: boolean;
+      replayAck?: boolean;
       retryDelaysMs?: readonly number[];
       timeoutMs?: number;
     } = {},
@@ -131,7 +134,11 @@ export class CloudSessionClient {
         (options.retryWrites ? CHECKPOINT_RETRY_DELAYS_MS : READ_RETRY_DELAYS_MS))
       : [];
     let response: Response | undefined;
-    let lastSignal: AbortSignal | undefined;
+    let value: {
+      ok?: boolean;
+      data?: T;
+      error?: { message?: string; code?: string; details?: unknown };
+    } | null = null;
     for (let attempt = 0; attempt <= retries.length; attempt += 1) {
       const headers = new Headers(sessionServiceAuthHeaders(this.config));
       if (body !== undefined)
@@ -142,11 +149,13 @@ export class CloudSessionClient {
       // Registration is its own retried metadata call. Starting the operation
       // clock before it charges a slow registration to the request budget and
       // turns a healthy write into a timeout.
+      let timing: ReturnType<typeof timeCloudRequest> | undefined;
       let signal: AbortSignal | undefined;
       try {
         await ensureSessionServiceRegistered(this.config, this.transport);
+        timing = timeCloudRequest(method, path);
+        headers.set('x-mica-trace', timing.trace);
         signal = AbortSignal.timeout(options.timeoutMs ?? 30_000);
-        lastSignal = signal;
         response = await fetchSessionService(this.transport, new URL(path, this.base), {
           method,
           headers,
@@ -160,8 +169,10 @@ export class CloudSessionClient {
               : body instanceof Uint8Array
                 ? Buffer.from(body)
                 : JSON.stringify(body),
-        });
+        }, timing.sending);
+        timing.headers(response);
       } catch (error) {
+        timing?.finish();
         if (isCertificateVerificationError(error)) {
           cloudLog.error('tls-certificate-failed', {
             operation,
@@ -201,10 +212,29 @@ export class CloudSessionClient {
       // Reads are safe to replay. A transient gateway failure should not surface as
       // an empty session list or a broken history page when the next hop recovers.
       if (safeToRetry && [502, 503, 504].includes(response.status) && attempt < retries.length) {
+        timing.finish();
         await response.body?.cancel();
         await retryDelay(retries[attempt]!);
         response = undefined;
         continue;
+      }
+      try {
+        if (response.ok && binary) return new Uint8Array(await readSessionServiceBytes(response)) as T;
+        value = await readSessionServiceJson(response);
+      } catch (error) {
+        // Lost revision ACK after headers. The service's receipt authorizes
+        // the same single replay as a broken connection before headers.
+        if (response.ok && options.replayAck && attempt < retries.length) {
+          timing.finish(true);
+          await retryDelay(retries[attempt]!);
+          response = undefined;
+          continue;
+        }
+        timing.finish(true);
+        const reason = signal.aborted ? 'timed out' : 'could not be read or decoded';
+        throw new Error(`Cloud session service response body ${reason} (HTTP ${response.status})`, { cause: error });
+      } finally {
+        timing.finish();
       }
       break;
     }
@@ -214,18 +244,6 @@ export class CloudSessionClient {
         0,
         'network_error',
       );
-    let value: {
-      ok?: boolean;
-      data?: T;
-      error?: { message?: string; code?: string; details?: unknown };
-    } | null;
-    try {
-      if (response.ok && binary) return new Uint8Array(await readSessionServiceBytes(response)) as T;
-      value = await readSessionServiceJson(response);
-    } catch (error) {
-      const reason = lastSignal?.aborted ? 'timed out' : 'could not be read or decoded';
-      throw new Error(`Cloud session service response body ${reason} (HTTP ${response.status})`, { cause: error });
-    }
     if (!response.ok || value?.ok !== true || value.data === undefined) {
       if (response.status === 404 || response.status === 409) {
         cloudLog.warn('request-failed', {
@@ -268,7 +286,14 @@ export class CloudSessionClient {
     if (value?.id !== id) throw new Error('Invalid cloud session metadata');
     return { ...value, revision: checkedRevision(value.revision) };
   }
+  private readonly directory = createCloudDirectory((since) => {
+    const query = new URLSearchParams({ limit: '5000', sync: '1' });
+    if (since) query.set('since', since);
+    return this.request(`v1/sessions?${query}`);
+  });
+
   list(limit: number, cursor?: string): Promise<{ sessions: unknown[]; nextCursor?: string | null }> {
+    if (limit === 5000 && cursor === undefined) return this.directory();
     const query = new URLSearchParams({ limit: String(limit) });
     if (cursor !== undefined) query.set('cursor', cursor);
     return this.request(`v1/sessions?${query}`);
@@ -399,8 +424,8 @@ export class CloudSessionClient {
     ownerId: string,
     ttlMs: number,
     options: { timeoutMs?: number } = {},
-  ): Promise<{ id: string; revision?: number; usageCount?: number }> {
-    const result = await this.request<{ id?: string; leaseId?: string; revision?: number; usageCount?: number }>(`${this.session(id)}/lease`, {
+  ): Promise<{ id: string; revision?: number; usageCount?: number; sparseCheckpoint?: boolean }> {
+    const result = await this.request<{ id?: string; leaseId?: string; revision?: number; usageCount?: number; sparseCheckpoint?: boolean }>(`${this.session(id)}/lease`, {
       ownerId,
       ttlMs,
     }, false, 'POST', {
@@ -413,7 +438,12 @@ export class CloudSessionClient {
     });
     const leaseId = result.id ?? result.leaseId;
     if (typeof leaseId !== 'string' || !leaseId) throw new Error('Cloud session lease returned no token');
-    return { id: leaseId, ...(result.revision === undefined ? {} : { revision: checkedRevision(result.revision) }), ...(result.usageCount === undefined ? {} : { usageCount: checkedRevision(result.usageCount) }) };
+    return {
+      id: leaseId,
+      ...(result.sparseCheckpoint === true ? { sparseCheckpoint: true } : {}),
+      ...(result.revision === undefined ? {} : { revision: checkedRevision(result.revision) }),
+      ...(result.usageCount === undefined ? {} : { usageCount: checkedRevision(result.usageCount) }),
+    };
   }
   async release(id: string, leaseId: string): Promise<void> {
     try {
@@ -439,13 +469,15 @@ export class CloudSessionClient {
   }
   async checkpoint(id: string, body: Json): Promise<number> {
     const path = `${this.session(id)}/checkpoint?ack=revision`;
+    const idempotent = typeof body.idempotencyKey === 'string' && !!body.idempotencyKey.trim();
     const { revision } = await this.request<{ revision: number }>(
       path,
       body,
       false,
       'POST',
       {
-        retryWrites: true,
+        retryWrites: idempotent,
+        replayAck: idempotent,
         retryDelaysMs: [CHECKPOINT_REPLAY_DELAY_MS],
         timeoutMs: CHECKPOINT_TIMEOUT_MS,
       },
@@ -462,7 +494,7 @@ export class CloudSessionClient {
       { leaseId, expectedRevision, toolResultsOnly: true },
       false,
       'POST',
-      { retryWrites: true, timeoutMs: CHECKPOINT_TIMEOUT_MS },
+      { timeoutMs: CHECKPOINT_TIMEOUT_MS },
     );
     return checkedRevision(revision);
   }
@@ -512,11 +544,12 @@ type Entry = {
   objects: Set<string>;
   usageKeys: Set<string>;
   /** Stable digests of the rows returned by the service, in service order. */
-  wireDigests: string[];
+  wireDigests: WireDigest[];
   // Null means the local write projection is not equivalent to a cloud read.
   usageCount: number | null;
 };
 type Staged = {
+  compaction?: 'clear' | 'strong' | 'model';
   session: PersistedSession;
   notify?: (session: PersistedSession) => void;
   idempotencyKey: string;
@@ -551,6 +584,7 @@ export class CloudTurnLease {
     readonly created: boolean,
     revision?: number,
     usageCount?: number,
+    readonly sparseCheckpoint = false,
   ) {
     this.leaseId = leaseId;
     this.leaseExpiresAt = Date.now() + ttlMs;
@@ -772,7 +806,10 @@ export class CloudSessionStore implements SessionStoreLike {
         const token = typeof leased === 'string' ? leased : leased.id;
         const revision = typeof leased === 'string' ? undefined : leased.revision;
         const usageCount = typeof leased === 'string' ? undefined : leased.usageCount;
-        const lease = new CloudTurnLease(id, token, this.client, owner, this.ttlMs, created, revision, usageCount);
+        const lease = new CloudTurnLease(
+          id, token, this.client, owner, this.ttlMs, created, revision, usageCount,
+          typeof leased !== 'string' && leased.sparseCheckpoint === true,
+        );
         this.leases.set(id, lease);
         return lease;
       } catch (error) {
@@ -901,30 +938,47 @@ export class CloudSessionStore implements SessionStoreLike {
     this.pending.delete(id);
   }
 
-  async compactStagedToolResults(id: string, lease: CloudTurnLease): Promise<number> {
-    const baseline = this.entries.get(id);
+  async flushCompaction(id: string, mode: NonNullable<Staged['compaction']>): Promise<void> {
     const staged = this.pending.get(id);
-    if (!baseline || !staged) throw new Error('Cloud tool-result compaction has no staged baseline');
-    lease.assertHeld();
-    const revision = await this.client.compactToolResults(id, lease.leaseId, baseline.revision);
-    if (revision !== baseline.revision + 1)
-      throw new Error('Cloud tool-result compaction did not acknowledge the next revision');
-    const saved = { ...staged.session, revision };
-    this.entries.set(id, {
-      ...baseline,
-      session: saved,
-      revision,
-      wireDigests: [],
-    });
-    if (this.pending.get(id) === staged) this.pending.delete(id);
-    this.summaries.set(id, summary(saved));
-    staged.notify?.(saved);
-    return revision;
+    if (!staged || !this.entries.has(id)) throw new Error('Cloud compaction has no staged baseline');
+    staged.compaction = mode;
+    await this.flush(id);
   }
+
   private async flushAfter(previous: Promise<void>, id: string): Promise<void> {
     await previous;
     await this.flush(id);
   }
+  private async encodeForCheckpoint(session: PersistedSession, baseline: Entry, lease: CloudTurnLease) {
+    // Hashing gives the codec a deterministic reference immediately. Keep only
+    // three payloads in flight and wait for all ACKs before publishing the refs.
+    const known = new Set(baseline.objects);
+    const active = new Set<Promise<void>>();
+    let failed: { error: unknown } | undefined;
+    const check = () => {
+      if (failed) throw failed.error;
+      lease.assertHeld();
+    };
+    try {
+      const encoded = await encodeCloudSession(session, async (bytes) => {
+        const hash = digest(bytes);
+        if (known.has(hash)) return hash;
+        if (active.size >= 3) await Promise.race(active);
+        check();
+        known.add(hash);
+        const upload = this.client.put(bytes, hash).then(() => {}, (error) => { failed ??= { error }; })
+          .finally(() => active.delete(upload));
+        active.add(upload);
+        return hash;
+      });
+      await Promise.all(active);
+      check();
+      return encoded;
+    } finally {
+      if (active.size) await Promise.allSettled(active);
+    }
+  }
+
   private async flushPending(id: string): Promise<void> {
     const lease = this.leases.get(id);
     if (!lease) throw new Error('Cloud checkpoint requires an awaited lease');
@@ -938,34 +992,22 @@ export class CloudSessionStore implements SessionStoreLike {
         const initialBaseline = this.entries.get(id);
         if (!initialBaseline) throw new Error('Cloud checkpoint has no refreshed revision');
         let baseline: Entry = initialBaseline;
-        const uploads = new Map<string, Promise<string>>();
-        const encoded = await encodeCloudSession(session, (bytes) => {
-          const hash = digest(bytes);
-          if (baseline.objects.has(hash)) return Promise.resolve(hash);
-          let upload = uploads.get(hash);
-          if (!upload) {
-            upload = this.client.put(bytes, hash);
-            uploads.set(hash, upload);
-          }
-          return upload;
-        }).finally(async () => {
-          await Promise.allSettled(uploads.values());
-        });
+        const encoded = await this.encodeForCheckpoint(session, baseline, lease);
         lease.assertHeld();
         const nextDigests = wireDigests(encoded.messages);
-        let keepMessages = matchingPrefix(baseline.wireDigests, nextDigests);
         let usage = encoded.usage.filter((record) => !baseline.usageKeys.has(record.idempotencyKey));
         const turn = lease.turnId ? { id: lease.turnId, status: session.turnState } : undefined;
         let revision: number;
         let revisionRebases = 0;
+        let recoveredLease = false;
         for (;;) {
           try {
             revision = await this.client.checkpoint(id, {
               idempotencyKey: staged.idempotencyKey,
               leaseId: lease.leaseId,
               expectedRevision: baseline.revision,
-              keepMessages,
-              messages: encoded.messages.slice(keepMessages),
+              ...checkpointDelta(baseline.wireDigests, nextDigests, encoded.messages, lease.sparseCheckpoint),
+              ...(lease.sparseCheckpoint && staged.compaction ? { compaction: staged.compaction } : {}),
               metadata: encoded.metadata,
               usage,
               plugins: encoded.plugins,
@@ -977,7 +1019,8 @@ export class CloudSessionStore implements SessionStoreLike {
             // service checks the lease before the transaction, so LEASE_REQUIRED
             // is safe to replay after recovering the same owner's lease; timeouts
             // remain non-replayed because the ACK may already have committed.
-            if (isLeaseLost(error)) {
+            if (isLeaseLost(error) && !recoveredLease) {
+              recoveredLease = true;
               cloudLog.warn('checkpoint-lease-lost', {
                 sessionId: id,
                 leaseId: shortLeaseId(lease.leaseId),
@@ -991,14 +1034,13 @@ export class CloudSessionStore implements SessionStoreLike {
               const retryBaseline = this.entries.get(id);
               if (!refreshed || !retryBaseline || retryBaseline.revision !== baseline.revision) throw error;
               baseline = retryBaseline;
-              keepMessages = matchingPrefix(baseline.wireDigests, nextDigests);
               usage = encoded.usage.filter((record) => !baseline.usageKeys.has(record.idempotencyKey));
               continue;
             }
             // Two flush owners can race after both observed the same baseline.
             // Once one commits, rebase this full desired snapshot on the newer
             // server revision instead of surfacing a raw 409 to the turn.
-            if (isRevisionConflict(error) && revisionRebases < 2) {
+            if (!staged.compaction && isRevisionConflict(error) && revisionRebases < 2) {
               revisionRebases += 1;
               cloudLog.warn('checkpoint-rebase', {
                 sessionId: id,
@@ -1012,7 +1054,6 @@ export class CloudSessionStore implements SessionStoreLike {
               if (!refreshed || !retryBaseline || retryBaseline.revision <= baseline.revision) throw error;
               baseline = retryBaseline;
               lease.revision = baseline.revision;
-              keepMessages = matchingPrefix(baseline.wireDigests, nextDigests);
               usage = encoded.usage.filter((record) => !baseline.usageKeys.has(record.idempotencyKey));
               continue;
             }
@@ -1022,15 +1063,19 @@ export class CloudSessionStore implements SessionStoreLike {
         if (revision !== baseline.revision + 1)
           throw new Error('Cloud checkpoint did not acknowledge the next revision');
         const saved = { ...session, revision };
+        const currentKeys = usageKeys(encoded.usage);
+        const keys = new Set([...baseline.usageKeys, ...currentKeys]);
+        // Only reuse a complete, acknowledged projection. Media placeholders, a
+        // partial ledger or a rebase require a fresh read on the next lease.
+        const reusable = revisionRebases === 0 && !recoveredLease && keys.size === currentKeys.size && currentKeys.size === encoded.usage.length &&
+          !encoded.messages.some((row) => row.parts.some((part) => part.metadata?.localOnly));
         this.entries.set(id, {
           session: saved,
           revision,
           objects: hashes(encoded),
-          usageKeys: new Set([...baseline.usageKeys, ...usageKeys(usage)]),
+          usageKeys: keys,
           wireDigests: nextDigests,
-          // Image bytes no longer round-trip through the service, so refresh the
-          // receipt count from the next lease instead of reusing a stale projection.
-          usageCount: null,
+          usageCount: reusable ? keys.size : null,
         });
         if (this.pending.get(id) === staged) this.pending.delete(id);
         this.summaries.set(id, summary(saved));
@@ -1050,18 +1095,25 @@ export class CloudSessionStore implements SessionStoreLike {
   }
 }
 
-function matchingPrefix(previous: string[], next: string[]): number {
-  // The service row count includes notices, diagnostics and active-turn rows,
-  // while the provider history does not. Compare the normalized wire rows
-  // instead of trying to translate one count into the other. This also makes a
-  // shorter (for example compacted) suffix safe: every row that is still
-  // present may be retained, and the service replaces the rest with the new
-  // suffix. A mismatch must stop at the first row; using a provider index here
-  // can retain an auxiliary row at the wrong position and discard new input.
-  const common = Math.min(previous.length, next.length);
-  let keep = 0;
-  while (keep < common && previous[keep] === next[keep]) keep++;
-  return keep;
+type WireDigest = { hash: string; toolIdentity?: string };
+
+// Preserve the actual wire prefix (including notices). A result with the same
+// identity can change in place when a historical output is shortened or cleared.
+// Any other difference, including a shifted tool call, starts a normal suffix.
+function checkpointDelta(previous: WireDigest[], next: WireDigest[], messages: CloudSessionMessage[], sparse: boolean) {
+  const updates: { index: number; toolCallId: string; parts: CloudSessionMessage['parts'] }[] = [];
+  let keepMessages = 0;
+  for (; keepMessages < Math.min(previous.length, next.length); keepMessages++) {
+    const before = previous[keepMessages]!;
+    const after = next[keepMessages]!;
+    if (before.hash === after.hash) continue;
+    const row = messages[keepMessages]!;
+    const toolCallId = row.metadata?.toolCallId;
+    if (!sparse || !before.toolIdentity || before.toolIdentity !== after.toolIdentity ||
+        typeof toolCallId !== 'string' || !toolCallId.trim() || row.parts.length === 0) break;
+    updates.push({ index: keepMessages, toolCallId, parts: row.parts });
+  }
+  return { keepMessages, messages: messages.slice(keepMessages), ...(updates.length ? { toolResultUpdates: updates } : {}) };
 }
 
 /**
@@ -1070,7 +1122,7 @@ function matchingPrefix(previous: string[], next: string[]): number {
  * the client only needs to know whether a logical row is still the same row
  * before asking the service to retain it.
  */
-function wireDigests(rows: unknown[]): string[] {
+function wireDigests(rows: unknown[]): WireDigest[] {
   return inWireOrder(rows, 'seq').map((row) => {
     const normalized = [
       row.role,
@@ -1084,7 +1136,8 @@ function wireDigests(rows: unknown[]): string[] {
         normalizeMetadata(part.metadata),
       ]),
     ];
-    return createHash('sha256').update(JSON.stringify(normalized)).digest('hex');
+    const hash = createHash('sha256').update(JSON.stringify(normalized)).digest('hex');
+    return row.role === 'toolResult' ? { hash, toolIdentity: JSON.stringify(normalized.slice(0, 3)) } : { hash };
   });
 }
 

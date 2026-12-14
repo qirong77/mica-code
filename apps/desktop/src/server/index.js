@@ -1,4 +1,6 @@
 import { createServer } from 'node:http'
+import { promisify } from 'node:util'
+import { gunzip } from 'node:zlib'
 import { createReadStream, existsSync, statSync, unwatchFile, watchFile } from 'node:fs'
 import { extname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -121,7 +123,8 @@ import { registerPluginHostIpc } from '../host/plugin-host.js'
 import { registerConfigWebIpc } from '../host/configWeb.js'
 import { isConfigWebAction } from '../host/configWebData.js'
 import { makeCallerTags } from './invoke-tags.js'
-import { flushUiState, registerUiStateIpc, setUiStateSender } from '../host/ui-state.js'
+import { flushUiState, getUiStateKey, registerUiStateIpc, setUiStateSender } from '../host/ui-state.js'
+import { startupPreview } from './startup-preview.js'
 import { registerSharedSessionIpc } from '../host/shared-sessions.js'
 import { registerToolIconIpc } from '../host/tool-icons.js'
 import { initializeDesktopProcessPath, stripContainerEnv } from '../host/desktop-process-env.js'
@@ -164,6 +167,7 @@ const runtimeLog = logger('runtime')
 const MODULE_DIR = resolve(fileURLToPath(new URL('.', import.meta.url)))
 const PACKAGE_ROOT = resolve(MODULE_DIR, '..', '..')
 const MAX_BODY_BYTES = 64 * 1024 * 1024
+const gunzipBody = promisify(gunzip)
 const HEARTBEAT_MS = 15000
 
 /** 分享视图开关：`0`/`off`/`false` 关掉 `/share` 路由，其余值表示开启。 */
@@ -458,7 +462,7 @@ function errorMessage(error) {
   return message.replace(/^Error invoking remote method '[^']*':\s*(Error:\s*)?/, '')
 }
 
-function readBody(req) {
+function readBody(req, binary = false) {
   return new Promise((resolvePromise, reject) => {
     const chunks = []
     let size = 0
@@ -471,7 +475,10 @@ function readBody(req) {
       }
       chunks.push(chunk)
     })
-    req.on('end', () => resolvePromise(Buffer.concat(chunks).toString('utf8')))
+    req.on('end', () => {
+      const data = Buffer.concat(chunks)
+      resolvePromise(binary ? data : data.toString('utf8'))
+    })
     req.on('error', reject)
   })
 }
@@ -511,7 +518,14 @@ const callerTags = makeCallerTags(isConfigWebAction)
 async function handleInvoke(req, res) {
   let body
   try {
-    body = JSON.parse((await readBody(req)) || '{}')
+    const gzip = req.headers['content-encoding'] === 'gzip'
+    const text = gzip
+      ? (await gunzipBody(await readBody(req, true), { maxOutputLength: MAX_BODY_BYTES })).toString('utf8')
+      : await readBody(req)
+    body = JSON.parse(text || '{}')
+    if (gzip && body?.channel !== 'ui-state:patch') {
+      return sendJson(res, 415, { ok: false, error: '仅界面状态补丁支持 gzip' })
+    }
   } catch {
     sendJson(res, 400, { ok: false, error: '请求体不是合法 JSON' })
     return
@@ -560,7 +574,10 @@ async function handleInvoke(req, res) {
     // 否则日志只剩一条慢调用，分不清是超时、被取消还是真报错。
     const result = await invokeLog.timedResult(
       channel,
-      () => invokeChannel(channel, body.payload),
+      () =>
+        channel === 'chat:restore' && body.payload?.preview === true && body.payload.startup === true
+          ? startupPreview(body.payload, getUiStateKey, invokeChannel)
+          : invokeChannel(channel, body.payload),
       undefined,
       callerTags(channel, body.payload)
     )
@@ -1096,6 +1113,7 @@ function createRequestHandler({
           if (req.method === 'GET' && url.pathname === '/api/env') {
             return sendJson(res, 200, {
               platform: process.platform,
+              uiPatchGzip: true,
               homeDir: process.env.HOME || '',
               // 当前绑定端口与分享视图的地址：页面用它拼分享链接（`shareBaseUrl` 在
               // access:info 里另有一份「别人能连到」的地址）。

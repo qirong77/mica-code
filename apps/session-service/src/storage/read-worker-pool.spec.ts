@@ -27,7 +27,10 @@ describe('session read worker pool', () => {
         expect.objectContaining({ id: 'one', title: 'One' }),
       ])
 
+      const initial = await pool.syncSessionList()
+      expect(initial.runningIds).toEqual(['one'])
       db.sessions.createSession({ id: 'two', title: 'Two' })
+      expect(await pool.syncSessionList(initial.version)).toMatchObject({ delta: true, sessions: [{ id: 'two' }] })
       db.settings.putSetting('projects', { pinned: ['two'] })
       db.machines.register(
         {

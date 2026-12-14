@@ -437,7 +437,7 @@ it('clears tool results in place without deleting their messages or identity', a
     expect(message.id).toBe('tool');
     expect(message.metadata).toMatchObject({ toolCallId: 'call-1', toolName: 'read_file' });
     expect(message.parts).toMatchObject([
-      { partType: 'text', inlinePayload: '[Tool output cleared]' },
+      { partType: 'tool_result', inlinePayload: '[Tool output cleared]' },
     ]);
     expect(run.deletedMessages).toBe(0);
     expect(run.deletedParts).toBe(2);

@@ -19,6 +19,13 @@ export interface SessionRecord {
   [key: string]: unknown;
 }
 
+export interface SessionListQuery {
+  cursor?: string;
+  limit?: number;
+  sync?: boolean;
+  since?: string;
+}
+
 export interface SessionListResult {
   sessions: SessionRecord[];
   nextCursor?: string | null;
@@ -49,7 +56,7 @@ export interface LifecycleRepository {
  */
 export interface SessionRepository extends LifecycleRepository {
   createSession(input: Record<string, unknown> & MutationContext): Promise<SessionRecord>;
-  listSessions(input: { cursor?: string; limit?: number }): Promise<SessionListResult | SessionRecord[]>;
+  listSessions(input: SessionListQuery): Promise<SessionListResult | SessionRecord[]>;
   /** Compact account-wide stats projection; raw usage rows stay inside the service. */
   statsOverview?(range?: { from?: string; to?: string }): Promise<unknown>;
   /** Lightweight session header for the desktop composer/context strip. */

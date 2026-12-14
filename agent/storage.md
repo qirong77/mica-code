@@ -28,7 +28,7 @@ mica-server 只有 `serverUrl` 与 `machineName`，不配置 token。设备登�
 - 本地 SQLite 的 turn lease 记录写者；同 PID 的另一句柄也不能冒充写者。本地删除时若已有写者，返回 false，不删除他人的租约或会话。运行中展示是有界的派生投影，只展示回复尾部、思考与工具状态；读端核对租约与存档 revision，释放时清除。
 - 云存储下，保存型 headless 轮次通过 `mica-session/cloudLiveTurn.ts` 提供同机只读进度。`$MICA_HOME/live` 必须为当前用户私有目录，Unix socket 按存储目标与会话 ID 隔离，只提供内存中的有界 `LiveTurnDisplay`。租约失效后停止提供内容，释放时关闭 socket。此通道不写会话副本、不传租约凭据，不参与运行状态判定。跨机器、Windows 或 socket 不可用时按服务端 checkpoint 查看进度。
 - 「有人正在写这条会话」在两种模式下各有一次探测，结论必须一致：本地是 `turn_leases` 表 + 进程存活，云端是 `session_leases.expires_at`。云端的这个结论随 `GET /v1/sessions` 一起给（行的 `running: true`，桌面端投影成侧栏的 `remoteRunning`），不让客户端逐条探租约。判「正在跑」只认租约，不认快照里的 `turnState`——宿主崩溃后那个字段会一直停在 `running`，按它画呼吸灯等于让死掉的会话永远闪；过期租约不清扫，只按 `expires_at` 过滤。
-- `session_peers` 本地模式通过 `sessionWrites.ts` 读取本地的本轮写路径，按对方 turn 的开始时间过滤；云模式读取 Session Service 的会话列表（其中 `running` 是服务端租约投影）。云端列表没有当前租约持有机器或 PID，不能把云端条目误报成本机进程，也不能仅凭 `originMachineId` 判断同机。写入方只能观察工具的 `write_file` / `apply_patch`，不记录 shell 重定向；它只是判断未提交改动归属的证据之一。
+- `session_peers` 与 `mica peers` 读同一份**本机在场记录**（`mica-session/localPresence.ts`，每条一个文件 `$MICA_HOME/live/peers/<hash>.json`）：会话宿主拿到运行租约时由持有进程自己登记（sessionId / pid / cwd / title / role / model / startedAt），释放租约时按 token 删除；进程崩溃留下的残留文件按 pid 存活判定丢弃。本地与云模式都登记（云模式下本地 session 库不可用，这份记录仍写本机），不查询云端，别的机器上的会话不会出现在这里。`session_peers` 另外从本地 `turn_leases` 报失效租约（云模式为空）；本轮写过的文件来自 `sessionWrites.ts` 的本地台账（本地模式可用，云模式本地 session 库关闭，没有这份数据），按对方开始时间过滤。写入方只能观察工具的 `write_file` / `apply_patch`，不记录 shell 重定向；它只是判断未提交改动归属的证据之一。
 - `awaitingInput` 是顶层可选字符串（≤120 字符），表示会话在等待用户选择（`ctx.ask` 的 `summary`）；轮次结束时清除。单独更新标记可以绕开「尚无对话内容」的保护，写入仍受 turn lease 保护。
 
 ## 会话字段
@@ -43,6 +43,8 @@ mica-server 只有 `serverUrl` 与 `machineName`，不配置 token。设备登�
 - 无手动标题时取最后一条真实用户消息（最长 60 字符）；自动改名不得覆盖 `titleSource === 'manual'`。
 
 ## 用量与压缩
+
+- 云端三种手动压缩都须等待真实 checkpoint 确认。租约声明 `sparseCheckpoint` 时，以存档位置及 `toolCallId` 原地更新保留前缀的工具结果分片，和后缀、通知、账单及压缩记录一起提交。压缩冲突不自动覆盖，成功后保留新基线。大对象按哈希去重，每次保存最多 3 个并行上传，全部确认后才能引用。协议与分段计时见 `apps/session-service/README.md`。
 
 - 云端正文与用量账本、turn 元数据、压缩记录分开；硬压缩不删账单，服务端大对象使用对象引用。
 - 云 Session Service 的 checkpoint 使用稳定 `idempotencyKey`。客户端对超时/瞬时网络失败用同一请求重试；服务端已提交但 ACK 丢失时返回原 revision，任务不能因一次超时被终止。

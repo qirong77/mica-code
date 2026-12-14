@@ -1,8 +1,8 @@
-import { ServiceError, conflict, invalid, notFound, type ObjectStore, type SessionRepository } from './ports.js';
+import { ServiceError, conflict, invalid, notFound, type ObjectStore, type SessionListQuery, type SessionRepository } from './ports.js';
 
 export interface ApplicationService {
   createSession(body: Record<string, unknown>): Promise<unknown>;
-  listSessions(query: { cursor?: string; limit?: number }): Promise<unknown>;
+  listSessions(query: SessionListQuery): Promise<unknown>;
   statsOverview(range?: { from?: string; to?: string }): Promise<unknown>;
   sessionMeta(
     id: string,

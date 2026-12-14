@@ -116,6 +116,7 @@ export async function fetchSessionService(
   fetchImpl: SessionServiceFetch,
   url: URL,
   init: RequestInit,
+  onSending?: (encodedBytes: number) => void,
 ): Promise<Response> {
   const headers = new Headers(init.headers);
   headers.set(MICA_WIRE_HEADER, MICA_WIRE_VERSION);
@@ -134,6 +135,7 @@ export async function fetchSessionService(
       headers.set('content-type', MICA_WIRE_JSON_TYPE);
   }
   init.signal?.throwIfAborted();
+  onSending?.(body instanceof Uint8Array ? body.byteLength : 0);
   let response: Response;
   try {
     response = await fetchImpl(url, { ...init, headers, body });

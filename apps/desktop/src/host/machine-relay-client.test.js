@@ -22,6 +22,48 @@ async function closeServer(server) {
 }
 
 describe('machine relay client', () => {
+  test('never overlaps heartbeats, retries after failure and stops even on external abort', async () => {
+    const saved = globalThis.setTimeout
+    const savedClear = globalThis.clearTimeout
+    const timers = new Map()
+    const aborter = new AbortController()
+    const first = Promise.withResolvers()
+    let calls = 0
+    let aborted = false
+    try {
+      globalThis.setTimeout = (callback, ms) => { timers.set(callback, ms); return callback }
+      globalThis.clearTimeout = (key) => timers.delete(key)
+      const tick = async () => {
+        const [callback] = timers.keys()
+        timers.delete(callback)
+        await callback()
+      }
+      const stop = startMachineRelayAgent({
+        enabled: true,
+        nextCommand: (_token, _wait, _started, signal) => new Promise((resolve) => {
+          signal.addEventListener('abort', () => { aborted = true; resolve(null) }, { once: true })
+        }),
+        heartbeat: async () => { if (++calls === 1) await first.promise }
+      }, 'http://127.0.0.1', { signal: aborter.signal })
+      expect([...timers.values()]).toEqual([4000])
+      const outstanding = tick()
+      expect(timers.size).toBe(0)
+      first.reject(new Error('network'))
+      await outstanding
+      expect([...timers.values()]).toEqual([1000])
+      await tick()
+      expect(calls).toBe(2)
+      expect(timers.size).toBe(1)
+      aborter.abort()
+      expect(timers.size).toBe(0)
+      expect(aborted).toBe(true)
+      stop()
+    } finally {
+      globalThis.setTimeout = saved
+      globalThis.clearTimeout = savedClear
+    }
+  })
+
   test('keeps the event stream open without blocking API calls and propagates cancellation', async () => {
     const localRequests = []
     let streamStarted

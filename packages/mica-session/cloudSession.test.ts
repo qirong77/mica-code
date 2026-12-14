@@ -162,6 +162,23 @@ describe('CloudSessionClient', () => {
     expect(bodies[1]).toMatchObject({ idempotencyKey: 'stable', expectedRevision: 1 });
   });
 
+  it('confirms a truncated ACK only for keyed checkpoints with a fresh trace per attempt', async () => {
+    const traces: (string | null)[] = [];
+    const transport = vi.fn(async (_url: URL, init: RequestInit) => {
+      traces.push(new Headers(init.headers).get('x-mica-trace'));
+      if (traces.length === 2) return wireResponse({ ok: true, data: { revision: 3 } });
+      return new Response(new ReadableStream({ start(controller) { controller.error(new Error('disconnected')); } }),
+        { headers: { [MICA_WIRE_HEADER]: MICA_WIRE_VERSION } });
+    });
+    const client = new CloudSessionClient('http://127.0.0.1:9877', '', transport as unknown as typeof fetch);
+    await expect(client.checkpoint('s', { idempotencyKey: 'same', expectedRevision: 2 })).resolves.toBe(3);
+    expect(wireRequestBody(transport.mock.calls[0]![1])).toEqual(wireRequestBody(transport.mock.calls[1]![1]));
+    await expect(client.checkpoint('s', { expectedRevision: 3 })).rejects.toThrow(/response body/);
+    expect(traces).toHaveLength(3);
+    expect(traces).not.toContain(null);
+    expect(new Set(traces).size).toBe(3);
+  });
+
   it('replays a checkpoint after a transient gateway failure', async () => {
     let attempts = 0;
     const transport = vi.fn(async (url: URL) => {
@@ -427,6 +444,57 @@ describe('CloudSessionClient', () => {
     expect(client.delete).toHaveBeenLastCalledWith('draft', 1, 'lease-2');
   });
 
+  it.each([true, false])('bounds and deduplicates object uploads before checkpoint (failure=%s)', async (fail) => {
+    let active = 0;
+    let max = 0;
+    let revision = 0;
+    const client = {
+      create: vi.fn(async () => 0),
+      lease: vi.fn(async () => ({ id: 'lease', revision, usageCount: 0 })),
+      release: vi.fn(async () => {}),
+      detail: vi.fn(),
+      put: vi.fn(async (bytes: Uint8Array, hash: string) => {
+        max = Math.max(max, ++active);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        active--;
+        if (fail && bytes[0] === 98) throw new Error('upload failed');
+        return hash;
+      }),
+      checkpoint: vi.fn(async () => {
+        expect(active).toBe(0);
+        return ++revision;
+      }),
+    };
+    const store = new CloudSessionStore(client as unknown as CloudSessionClient);
+    const draft = {
+      version: 1 as const, id: 'draft', title: 'test', cwd: '/', turnState: 'completed' as const,
+      createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+      snapshot: {
+        messageFormat: PI_MESSAGE_FORMAT, conversationMessages: [], usageHistory: [],
+        messages: [...'abcdefa'].map((c) => ({ role: 'user', timestamp: 1, content: c.repeat(70000) })),
+      } as never,
+    };
+    const lease = (await store.acquire('draft', draft))!;
+    store.stage(draft);
+    if (fail) {
+      await expect(store.flush('draft')).rejects.toThrow('upload failed');
+      expect(client.checkpoint).not.toHaveBeenCalled();
+    } else {
+      await store.flush('draft');
+      expect(client.put).toHaveBeenCalledTimes(6);
+      expect(client.checkpoint).toHaveBeenCalledOnce();
+    }
+    expect(max).toBe(3);
+    expect(active).toBe(0);
+    await store.release(lease);
+    if (!fail) {
+      const next = (await store.acquire('draft'))!;
+      expect((await store.refresh('draft', next))?.revision).toBe(1);
+      expect(client.detail).not.toHaveBeenCalled();
+      await store.release(next);
+    }
+  });
+
   it('checkpoints an image placeholder instead of uploading bytes', async () => {
     const client = {
       create: vi.fn(async () => 1),
@@ -477,6 +545,39 @@ describe('CloudSessionClient', () => {
       metadata: { localOnly: true },
     });
     await store.release(lease!);
+  });
+
+  it('retains the exact compacted suffix when the lease has no sparse checkpoint capability', async () => {
+    const client = {
+      create: vi.fn(async () => 0),
+      lease: vi.fn(async () => ({ id: 'lease', revision: 0, usageCount: 0 })),
+      release: vi.fn(async () => {}),
+      checkpoint: vi.fn(async (_id: string, body: Record<string, unknown>) => Number(body.expectedRevision) + 1),
+    };
+    const store = new CloudSessionStore(client as unknown as CloudSessionClient);
+    const tool = (text: string) => ({ role: 'toolResult', toolCallId: 'c1', timestamp: 2, toolName: 'test',
+      isError: false, content: [{ type: 'text', text }] });
+    const draft = (text: string) => ({
+      version: 1 as const, id: 's', title: 'test', cwd: '/', turnState: 'completed' as const,
+      createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+      snapshot: { messageFormat: PI_MESSAGE_FORMAT, usageHistory: [], conversationMessages: [],
+        messages: [{ role: 'user', timestamp: 1, content: 'user' }, tool(text)] } as never,
+    });
+    const lease = (await store.acquire('s', draft('first')))!;
+    try {
+      store.stage(draft('first'));
+      await store.flush('s');
+      store.stage(draft('[Tool output cleared]'));
+      await store.flushCompaction('s', 'clear');
+      const body = client.checkpoint.mock.calls[1]![1];
+      expect(body).toMatchObject({ keepMessages: 1, messages: [{ role: 'toolResult', parts: [
+        { partType: 'tool_result', inlinePayload: '[Tool output cleared]' },
+      ] }] });
+      expect(body).not.toHaveProperty('compaction');
+      expect(body).not.toHaveProperty('toolResultUpdates');
+    } finally {
+      await store.release(lease);
+    }
   });
 
   it('rebases a checkpoint once when another committed write advanced the revision', async () => {

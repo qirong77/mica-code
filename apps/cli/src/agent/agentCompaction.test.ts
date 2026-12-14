@@ -45,6 +45,7 @@ describe('compactIdleSessionHistory display history', () => {
         estimateRequestOverheadTokens: () => 0,
       } as unknown as AgentRuntime;
       const sessionController = {
+        flushCompaction: vi.fn(),
         getConversationMessages: () => persisted,
         saveCurrent: (options: { conversationMessages?: MicaUiConversationMessage[] }) => {
           persisted = options.conversationMessages ?? display(snapshot.messages);
@@ -89,7 +90,7 @@ describe('compactIdleSessionHistory display history', () => {
         getSubagentUsageHistory: () => [],
         estimateRequestOverheadTokens: () => 0,
       } as unknown as AgentRuntime,
-      sessionController: { saveCurrent } as unknown as SessionController,
+      sessionController: { saveCurrent, flushCompaction: vi.fn() } as unknown as SessionController,
     });
     expect(saveCurrent.mock.calls[0]?.[0]).not.toHaveProperty('conversationMessages');
   });
@@ -122,7 +123,7 @@ describe('compactIdleSessionHistory display history', () => {
         getSubagentUsageHistory: () => [],
         estimateRequestOverheadTokens: () => 0,
       } as unknown as AgentRuntime,
-      sessionController: { saveCurrent: () => true } as unknown as SessionController,
+      sessionController: { saveCurrent: () => true, flushCompaction: vi.fn() } as unknown as SessionController,
       mode: 'model',
       summarize: async () => 'summary',
     });
@@ -249,7 +250,7 @@ describe('compactIdleSessionHistory compaction modes', () => {
       getSubagentUsageHistory: () => [],
       estimateRequestOverheadTokens: () => 0,
     } as unknown as AgentRuntime;
-    const sessionController = { saveCurrent } as unknown as SessionController;
+    const sessionController = { saveCurrent, flushCompaction: vi.fn() } as unknown as SessionController;
     return {
       agent,
       sessionController,
@@ -286,8 +287,25 @@ describe('compactIdleSessionHistory compaction modes', () => {
     if (outcome.status !== 'applied') throw new Error(`Expected compaction, got ${outcome.reason}`);
     expect(outcome.savedTokens).toBeGreaterThan(0);
     expect(outcome.afterTokens).toBeLessThan(outcome.beforeTokens);
+    expect(h.sessionController.flushCompaction).toHaveBeenCalledWith('model');
     expect(h.snapshot().messages).toEqual(summarized);
     expect(h.saveCurrent).toHaveBeenCalledOnce();
+  });
+
+  it('withdraws a staged notice and restores memory on a rejected cloud compaction', async () => {
+    const h = harness();
+    const rollback = vi.fn();
+    vi.spyOn(micaContext.CompactionService.prototype, 'compact').mockResolvedValueOnce(
+      estimate([piUser('shortened')], 90_000, 500),
+    );
+    vi.mocked(h.sessionController.flushCompaction).mockRejectedValueOnce(new Error('revision changed'));
+    await expect(compactIdleSessionHistory({
+      agent: h.agent, sessionController: h.sessionController, clearToolResultsOnly: true,
+      withNoticeTransaction(commit) { commit(); return rollback; },
+    })).rejects.toThrow('revision changed');
+    expect(h.sessionController.flushCompaction).toHaveBeenCalledWith('clear');
+    expect(rollback).toHaveBeenCalledOnce();
+    expect(h.snapshot().messages).toEqual(h.original);
   });
 
   it('stops after the quick step when the estimate is already low enough', async () => {
@@ -305,6 +323,7 @@ describe('compactIdleSessionHistory compaction modes', () => {
 
     expect(compact).toHaveBeenCalledOnce();
     expect(outcome).toMatchObject({ status: 'applied', appliedModes: ['quick'], savedTokens: 80_000 });
+    expect(h.sessionController.flushCompaction).toHaveBeenCalledWith('strong');
     expect(h.saveCurrent).toHaveBeenCalledOnce();
   });
 

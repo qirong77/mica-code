@@ -22,6 +22,8 @@ let flushTimer = null
 const keyVersions = new Map()
 const inFlight = new Map()
 let snapshotGeneration = 0
+let snapshotVersion
+let changeCount = 0
 const outbound = new Map() // key -> Map<值的序列化, 尚未认领的回声数>
 // 每个键最后一次写入的时刻：广播丢失时（页面重载、运行时重启、连接断开那一瞬），
 // 未认领的计数就永远留在这里。键里含会话 id 与输入框草稿文本，切会话越多留得越多。
@@ -68,6 +70,8 @@ function applyLocal(patch) {
 }
 
 function markChanged(key) {
+  changeCount++
+  snapshotVersion = undefined
   keyVersions.set(key, (keyVersions.get(key) || 0) + 1)
 }
 
@@ -203,8 +207,14 @@ async function refreshUiState(api) {
   const generation = ++snapshotGeneration
   const versions = new Map(keyVersions)
   const writing = new Set([...Object.keys(pending), ...inFlight.keys()])
-  const snapshot = await api.get()
+  const since = snapshotVersion
+  const baseline = changeCount
+  const result = api.getSnapshot ? await api.getSnapshot(since) : await api.get()
   if (generation !== snapshotGeneration) return
+  if (api.getSnapshot && since && result?.unchanged === true && result.version === since) return
+  // 只有完整应用的服务端快照才是下一次的基线。挂起的本地写入和晚到的广播
+  // 都会改变本地副本，下一次恢复必须重新核对所有键。
+  const snapshot = api.getSnapshot ? result?.keys : result
   if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) throw new Error('无法读取共享工作区')
   const patch = {}
   for (const key of new Set([...Object.keys(keys), ...Object.keys(snapshot)])) {
@@ -212,6 +222,8 @@ async function refreshUiState(api) {
     if ((versions.get(key) || 0) !== (keyVersions.get(key) || 0)) continue
     patch[key] = Object.hasOwn(snapshot, key) ? snapshot[key] : null
   }
+  snapshotVersion =
+    api.getSnapshot && !writing.size && baseline === changeCount ? result.version : undefined
   applyLocal(patch)
 }
 

@@ -298,6 +298,15 @@ describe('createTurnNoticePublisher', () => {
     expect(h.push).toHaveBeenCalledOnce();
   });
 
+  it('removes a rejected staged notice while retaining later independent notices', () => {
+    const { publisher, log } = mount();
+    publisher.show({ role: 'notice', content: 'before' });
+    const rollback = publisher.transaction(() => publisher.show({ role: 'notice', content: 'staged' }));
+    publisher.show({ role: 'notice', content: 'later' });
+    rollback();
+    expect(log.compose().map((m) => m.content)).toEqual(['before', 'later']);
+  });
+
   it('discards a notice whose ordinary save failed', () => {
     const h = mount();
     h.save.mockImplementationOnce(() => { throw new Error('save failed'); });

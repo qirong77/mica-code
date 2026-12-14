@@ -5,6 +5,7 @@ import react from '@vitejs/plugin-react'
 import { resolve } from 'path'
 import { fileIconAssets } from './scripts/file-icon-assets.mjs'
 import { pluginWebAssets } from './scripts/plugin-web-assets.mjs'
+import { rendererBoot } from './scripts/renderer-boot.mjs'
 
 /**
  * 应用的运行时是 Web 页面（由 vite.server.config.mjs 构建的 out/server 托管），
@@ -81,7 +82,14 @@ export default defineConfig({
     }
   },
   renderer: {
-    plugins: [tablerIconDeepImports(), fileIconAssets(), pluginWebAssets(), react(), tailwindcss()],
+    plugins: [
+      tablerIconDeepImports(),
+      fileIconAssets(),
+      pluginWebAssets(),
+      rendererBoot(),
+      react(),
+      tailwindcss()
+    ],
     resolve: {
       // packages/mica-config-ui 的源码从仓库根 node_modules 解析 react，页面脚本则从
       // apps/desktop/node_modules 解析，两份物理路径不同的 react 会被当成两个实例打进包：
@@ -124,6 +132,30 @@ export default defineConfig({
           terminal: resolve('src/renderer/terminal.html'),
           // 受控浏览器顶栏 / 最近访问浮层：主进程窗口加载的独立入口（运行时托管）
           browserChrome: resolve('src/renderer/browser-chrome.html')
+        },
+        // 回程较慢时，共享依赖拆成数十个小文件会排队。把控件和工作区按使用范围
+        // 归组，独立插件页和编辑器窗口不应因此加载 ChatView。
+        output: {
+          codeSplitting: {
+            groups: [
+              {
+                name: 'workspace-styles',
+                test: /\/renderer\/assets\/(?:app|main-chat|chat-mobile|session-tree|conversation-overlays|chat-context-usage|plugin-cards)\.css$|\/mica-config-ui\/web\/(?:styles|components\/context-source-list)\.css$/,
+                includeDependenciesRecursively: false
+              },
+              {
+                name: 'base',
+                test: /node_modules\/(?:@tabler\/icons-react|lucide-react|react|react-dom|scheduler)\/|\/mica-web-shared\/(?:theme|runtime-|app-paths|browser-recents)|\/renderer\/src\/(?:theme\.js|ErrorBoundary\.jsx)|\/components\/(?:ArcoSettings|ActionMenu)\.tsx/
+              },
+              {
+                name: 'workspace',
+                test: (id) =>
+                  /\/renderer\/src\/(?:PluginPage|Collapse|desktop-dialog|editor-terminal|CwdPicker|BranchPicker|composer-images|terminal-keys|text-prompt|FloatingMenu|StatusBarAction|plugin-entries|plugins-details|lazy-view)\.[jt]sx?$/.test(id) ||
+                  /\/mica-config-ui\/web\/(?:components\/(?:Ui|Modal|SelectMenu|SecretInput|QrCode|dialogState)|api|contextView|pluginIcons)\.[jt]sx?$/.test(id) ||
+                  /\/mica-common\/(?:autolink|guards)\.ts$|\/mica-plugin\/PluginWeb\.ts$/.test(id)
+              }
+            ]
+          }
         }
       },
       // electron-vite 的 renderer 默认 build.minify = false（它只对 main/preload

@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { timings } from '../request-timing.js';
 import { searchIndexText } from '../search-index-text.js';
 import type { SessionRepository as Store } from '../storage/repository.js';
 import { AccountObjects } from './account-objects.js';
@@ -11,7 +12,7 @@ import type {
 } from '../storage/types.js';
 import { metadataInput, parentId, revision, sessionId, usageInput, writerInput } from './lifecycle-input.js';
 import type { UsagePageInput } from '../storage/usage.js';
-import { invalid, notFound, type SessionRepository, type MutationContext } from './ports.js';
+import { invalid, notFound, type SessionRepository, type SessionListQuery, type MutationContext } from './ports.js';
 import { localSessionReads, type SessionReadRepository } from './read-repository.js';
 
 type Body = Record<string, unknown>;
@@ -74,6 +75,16 @@ export const projectSessionSummary = (session: Session) => {
     revision: session.contentRevision
   };
 };
+export async function syncSessionList(reads: SessionReadRepository, since?: string) {
+  const { sessions, runningIds, removed, version, delta } = await reads.syncSessionList(since);
+  const live = new Set(runningIds);
+  return {
+    sessions: sessions.map((row) => live.has(row.id) ? { ...projectSessionSummary(row), running: true } : projectSessionSummary(row)),
+    nextCursor: sessions.length === 5000 ? '5000' : null,
+    version,
+    ...(delta ? { delta, baseVersion: since, removed, runningIds } : {}),
+  };
+}
 const summary = projectSessionSummary;
 const hashPattern = /^[a-f0-9]{64}$/;
 const historyMetadataKeys = [
@@ -201,8 +212,22 @@ function assertLocalMedia(partType: string, inlinePayload?: string, objectHash?:
     throw invalid('Image and attachment bytes must stay local; use an empty localOnly part');
 }
 function checkpointInput(body: Mutation): CheckpointInput {
-  keys(body, ['sessionId','leaseId','expectedRevision','idempotencyKey','keepMessages','messages','metadata','usage','plugins','turn']);
+  keys(body, ['sessionId','leaseId','expectedRevision','idempotencyKey','keepMessages','toolResultUpdates','compaction','messages','metadata','usage','plugins','turn']);
   if (body.expectedRevision === undefined || body.keepMessages === undefined || !Array.isArray(body.messages)) throw invalid('checkpoint requires expectedRevision, keepMessages and messages');
+  const keepMessages = revision(body.keepMessages);
+  if (body.toolResultUpdates !== undefined && !Array.isArray(body.toolResultUpdates))
+    throw invalid('toolResultUpdates must be an array');
+  let previous = -1;
+  const toolResultUpdates = body.toolResultUpdates?.map((raw) => {
+    const value = object(raw, 'tool update');
+    keys(value, ['index', 'toolCallId', 'parts']);
+    const index = integer(value, 'index');
+    if (index === undefined || index <= previous || index >= keepMessages)
+      throw invalid('Tool updates must be ordered unique indices in the retained prefix');
+    if (!Array.isArray(value.parts) || !value.parts.length) throw invalid('Tool update requires parts');
+    previous = index;
+    return { index, toolCallId: text(value.toolCallId, 'toolCallId'), parts: value.parts.map(checkpointPart) };
+  });
   const messages = body.messages.map((raw) => { const value = object(raw, 'message'); if (!Array.isArray(value.parts)) throw invalid('message.parts must be an array'); return { role: text(value.role, 'role'), kind: optionalText(value, 'kind'), metadata: value.metadata === undefined ? undefined : object(value.metadata, 'message.metadata'), parts: value.parts.map(checkpointPart) }; });
   const plugins = body.plugins === undefined ? undefined : object(body.plugins, 'plugins');
   const turn = body.turn === undefined ? undefined : object(body.turn, 'turn');
@@ -213,7 +238,9 @@ function checkpointInput(body: Mutation): CheckpointInput {
     leaseId: text(body.leaseId, 'leaseId'),
     expectedRevision: revision(body.expectedRevision),
     idempotencyKey: body.idempotencyKey === undefined ? undefined : text(body.idempotencyKey, 'idempotencyKey'),
-    keepMessages: revision(body.keepMessages),
+    keepMessages,
+    toolResultUpdates,
+    compaction: choice(body.compaction, ['clear', 'strong', 'model'] as const),
     messages,
     metadata: body.metadata === undefined ? undefined : object(body.metadata, 'metadata'),
     usage: body.usage?.map((event) => usageInput(object(event, 'usage event'), body.sessionId)),
@@ -297,7 +324,8 @@ export class StorageRepositoryAdapter implements SessionRepository {
     this.changed();
     return value;
   }
-  async listSessions({ cursor, limit = 100 }: { cursor?: string; limit?: number }) {
+  async listSessions({ cursor, limit = 100, sync, since }: SessionListQuery) {
+    if (sync && !cursor && limit === 5000) return syncSessionList(this.reads, since);
     const offset = Number(cursor ?? 0);
     const key = `${offset}:${limit}`;
     const inflight = this.listInflight.get(key);
@@ -422,7 +450,7 @@ export class StorageRepositoryAdapter implements SessionRepository {
     if (body.action !== undefined && body.action !== 'acquire') throw invalid('Invalid lease action');
     const ttl = integer(body, 'ttlMs') ?? 30_000;
     if (ttl < 1 || ttl > 86_400_000) throw invalid('ttlMs must be between 1 and 86400000');
-    return this.repo.acquireLease(body.sessionId, text(body.ownerId, 'ownerId'), ttl);
+    return { ...this.repo.acquireLease(body.sessionId, text(body.ownerId, 'ownerId'), ttl), sparseCheckpoint: true };
   }
   private requireWriter(body: Mutation) {
     if (body.expectedRevision === undefined) throw invalid('Content writes require expectedRevision');
@@ -551,6 +579,7 @@ export class StorageRepositoryAdapter implements SessionRepository {
     return result;
   }
   async checkpoint(body: Mutation, ack: 'detail' | 'revision' = 'detail') {
+    const receivedAt = performance.now();
     const input = checkpointInput(body);
     const requestHash = input.idempotencyKey === undefined ? '' : checkpointHash(input);
     const startedAt = performance.now();
@@ -565,7 +594,8 @@ export class StorageRepositoryAdapter implements SessionRepository {
         : this.repo.checkpointPreflight(body.sessionId, input, requestHash);
       if (replay !== undefined) return typeof replay === 'number' ? { revision: replay } : detail(replay);
       preflightAt = performance.now();
-      for (const message of input.messages) for (const part of message.parts) {
+      const changed = input.toolResultUpdates?.length ? [...input.toolResultUpdates, ...input.messages] : input.messages;
+      for (const message of changed) for (const part of message.parts) {
         if (typeof part.inlinePayload === 'string' && Buffer.byteLength(part.inlinePayload) > 65536) {
           const preview = searchIndexText(part.inlinePayload);
           const stored = await this.files.stage(Buffer.from(part.inlinePayload));
@@ -588,14 +618,16 @@ export class StorageRepositoryAdapter implements SessionRepository {
       committedAt = performance.now();
       return value;
     });
-    const total = performance.now() - startedAt;
-    if (total >= 1000) {
+    const total = performance.now() - receivedAt;
+    if (total >= 300) {
       console.warn(
         `session-service: slow checkpoint ${total.toFixed(0)}ms ` +
           `(wait=${(enteredAt ? enteredAt - startedAt : -1).toFixed(0)} ` +
           `preflight=${(preflightAt && enteredAt ? preflightAt - enteredAt : -1).toFixed(0)} ` +
           `staged=${(stagedAt && preflightAt ? stagedAt - preflightAt : -1).toFixed(0)} ` +
-          `db=${(committedAt && stagedAt ? committedAt - stagedAt : -1).toFixed(0)})`,
+          `db=${(committedAt && stagedAt ? committedAt - stagedAt : -1).toFixed(0)}) ` +
+          `parseHashMs=${(startedAt - receivedAt).toFixed(0)} trace=${timings.getStore()?.trace ?? '-'} ` +
+          `suffix=${input.messages.length} toolUpdates=${input.toolResultUpdates?.length ?? 0} mode=${input.compaction ?? 'save'}`,
       );
     }
     return value;

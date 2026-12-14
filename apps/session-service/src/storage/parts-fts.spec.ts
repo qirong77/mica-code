@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openUserDatabase } from './index';
 import { FTS_MAX_TEXT_CHARS, indexedText } from './parts-fts';
+import { indexBatch } from './fts-schedule.js';
 import { rollbackFtsSchema } from './schema';
 
 const roots: string[] = [];
@@ -29,6 +30,25 @@ function count(path: string, table: string): number {
 }
 
 describe('parts FTS queue', () => {
+  it('yields to foreground work and bounds progress under continuous load', async () => {
+    expect(indexBatch(2, 500, 1999)).toBeUndefined();
+    expect(indexBatch(0, 99, 500)).toBeUndefined();
+    expect(indexBatch(1, 0, 2000)?.maxJobs).toBe(1);
+    expect(indexBatch(0, 150, 500)?.maxJobs).toBe(4);
+    expect(indexBatch(0, 800, 500)?.maxJobs).toBe(16);
+    const db = await database();
+    try {
+      db.sessions.createSession({ id: 's' });
+      const message = db.sessions.appendMessage('s', { role: 'user' });
+      for (let i = 0; i < 3; i++) db.sessions.appendPart(message.id, { partType: 'text', inlinePayload: 'line' });
+      expect(db.drainSearchIndex({ maxMs: 0 })).toEqual({ applied: 1, bytes: 4, hasMore: true });
+      expect(count(db.path, 'parts_fts_queue')).toBe(2);
+      expect(db.drainSearchIndex()).toEqual({ applied: 2, bytes: 8, hasMore: false });
+    } finally {
+      db.close();
+    }
+  });
+
   it('defers inserts to the bounded drain instead of the write transaction', async () => {
     const db = await database();
     try {

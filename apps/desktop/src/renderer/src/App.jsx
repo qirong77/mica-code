@@ -61,6 +61,10 @@ const { FilesView, QuickSearch, SettingsView, TerminalHost } = {
 }
 // 侧栏文本文件的编辑器：和 FilesView 一样按需加载（它要 monaco），但只占对话区那一块。
 const DocumentPane = lazyView(() => import('./DocumentPane'), 'DocumentPane')
+// 对话里点文件链接的预览弹窗：文本走只读 Monaco、SVG / 图片直接渲染，按需加载。
+const FilePreviewModal = lazyView(() => import('./FilePreviewModal'), 'FilePreviewModal', {
+  overlay: true
+})
 import {
   CHAT_MOBILE_QUERY,
   longPressHandlers,
@@ -874,6 +878,8 @@ export default function App({ takeInitialPreview } = {}) {
   const documentsRef = useLatest(documents)
   // 正在主区打开的文本文件（Recent 里点开的那一份）。null = 主区显示对话。
   const [openDocument, setOpenDocument] = useState(null)
+  // 对话里点文件链接打开的预览弹窗：`{ path, line, column }`，null = 没开。
+  const [filePreview, setFilePreview] = useState(null)
   const sessionsRef = useLatest(sessions)
   // 新建但还没绑定真实会话的草稿归属：草稿是界面状态里的临时节点，归属等它拿到
   // sessionId 才落盘（见 moveSession），在那之前只记在渲染层。
@@ -975,14 +981,13 @@ export default function App({ takeInitialPreview } = {}) {
     if (!options?.cachedOnly) needsSessionScan.current = true
     void sessionReads.current?.refresh({ trailing: options?.trailing !== false })
   }, [])
-  // Warm starts already have a session-index cache. Show it while the foreground
-  // conversation is still restoring, then let the full refresh start when that
-  // first read releases the connection.
+  // 桌面侧栏首屏可见，先读缓存。手机上让对话优先，打开抽屉、对话就绪或
+  // 到达上面的等待上限时，正常的索引读取就会启动。
   useEffect(() => {
-    if (foregroundReady) return
+    if (foregroundReady || isMobile) return
     refreshSessions({ cachedOnly: true, trailing: false })
     refreshMachines()
-  }, [foregroundReady, refreshMachines, refreshSessions])
+  }, [foregroundReady, isMobile, refreshMachines, refreshSessions])
 
   // 点菜单里的标记项：写盘的是插件目录下的数据文件（host 代写，见 host/session-annotations.js），
   // 返回的整份标记表直接替换本地状态，省一次重读。
@@ -1368,6 +1373,7 @@ export default function App({ takeInitialPreview } = {}) {
   const viewRef = useLatest(view)
 
   useEffect(() => {
+    // 当前对话也依赖索引中的父子关系、来源和租约。抽屉关闭后仍需接收变化。
     if (!foregroundReady) return undefined
     refreshSessions()
     refreshMachines()
@@ -2543,11 +2549,13 @@ export default function App({ takeInitialPreview } = {}) {
     const fromTerminal = id ? await terminalRef.current?.getCwd(id) : null
     return fromTerminal || (id ? terminalCwd(id) : null) || gitRef.current?.cwd || null
   }, [activeRef, gitRef, terminalCwd, viewRef])
-  // 对话里的路径链接、终端文件链接、Cmd/Ctrl+P 的结果都落到同一个入口：切到主区
-  // 文件视图并打开那个目标——文件开编辑器，目录把文件树切过去（判断在 FilesView 里，
+  // 终端文件链接、Cmd/Ctrl+P、插件与预览弹窗的「在编辑器中打开」都落到这里：切到主区
+  // 文件视图并打开那个目标——文件开编辑器页签，目录把文件树切过去（判断在 FilesView 里，
   // 它才知道文件系统）。FilesView 能立刻打开就直接开（它隐藏时也能接收），只有按需
-  // 挂载的 chunk 还没到位时才把这次请求记下来，等 FilesView 挂上来再补开。
+  // 挂载的 chunk 还没到位时才把这次请求记下来，等 FilesView 挂上来再补开。对话里的
+  // 文件链接默认走 `openChatFilePreview` 的预览弹窗，不经过这里。
   const openFileInView = useCallback((path, position, options) => {
+    setFilePreview(null)
     setFilesMounted(true)
     setView('files')
     const files = filesRef.current
@@ -2559,6 +2567,29 @@ export default function App({ takeInitialPreview } = {}) {
   }, [])
   const openSearchFile = openFileInView
   const openChatFile = openFileInView
+  // 对话里的文件链接（路径 / markdown 文件链接）：先判目标是文件还是目录；目录仍按
+  // 原来的落点切到编辑器的文件树，文件打开预览弹窗，不再整块让出对话区。
+  const openChatFilePreview = useCallback(
+    async (path, position) => {
+      if (!path) return
+      let info = null
+      try {
+        info = await window.mica.files.stat(path)
+      } catch {
+        info = null
+      }
+      if (info?.ok && info.kind === 'directory') {
+        openFileInView(info.path, position)
+        return
+      }
+      setFilePreview({
+        path: info?.ok ? info.path : path,
+        line: position?.line ?? null,
+        column: position?.column ?? null
+      })
+    },
+    [openFileInView]
+  )
   // Wait for the new non-review root and the current imperative handle to commit first.
   useEffect(() => {
     if (!desktopFileOpen || reviewTarget || !filesReady || view !== 'files') return
@@ -2999,6 +3030,7 @@ export default function App({ takeInitialPreview } = {}) {
   const pluginConversationCallbacks = useMemo(
     () => ({
       onOpenFile: openChatFile,
+      onPreviewFile: openChatFilePreview,
       onOpenDocument: openDocumentInView,
       onOpenReview: openReviewInView,
       onOpenPage: openPluginPageForPlugin,
@@ -3020,6 +3052,7 @@ export default function App({ takeInitialPreview } = {}) {
     }),
     [
       openChatFile,
+      openChatFilePreview,
       openDocumentInView,
       openReviewInView,
       openPluginPageForPlugin,
@@ -3110,6 +3143,7 @@ export default function App({ takeInitialPreview } = {}) {
         )}
         {!shareView && (
           <aside
+            inert={isMobile && !sessionsOpen}
             className={
               isMobile
                 ? `safe-top safe-bottom absolute inset-y-0 left-0 z-[9100] flex w-[86vw] max-w-[330px] min-w-0 flex-col overflow-hidden border-r border-line bg-panel shadow-2xl transition-transform duration-200 ${
@@ -3214,6 +3248,8 @@ export default function App({ takeInitialPreview } = {}) {
               </ArcoAction>
             </nav>
             <SessionTree
+              mobile={isMobile}
+              suspended={isMobile && !sessionsOpen}
               sessions={displayedSessions}
               machines={machineView.machines}
               localMachineId={machineView.id}
@@ -3512,6 +3548,7 @@ export default function App({ takeInitialPreview } = {}) {
                 onSessionBound={setSessionId}
                 onSessionDirectory={restoreLinkedDirectory}
                 onOpenFile={openChatFile}
+                onPreviewFile={openChatFilePreview}
                 onOpenDocument={openDocumentInView}
                 onOpenReview={openReviewInView}
                 onOpenPage={openPluginPageForPlugin}
@@ -3730,16 +3767,16 @@ export default function App({ takeInitialPreview } = {}) {
           <IconLayoutSidebarLeftCollapse size={16} />
         </ArcoAction>
       )}
-      <Suspense fallback={null}>
-        <QuickSearch
-          getRoot={getSearchRoot}
-          openFile={openSearchFile}
-          closeActiveFile={closeSearchFile}
-          /* ⌘P 在文件视图里是「搜索文件」；别的视图留给快速打开会话（见上面的
-             sessionQuickOpen），所以这里按视图收窄。 */
-          disabled={branchPickerOpen || !!prompt || view !== 'files'}
-        />
-      </Suspense>
+      {view === 'files' && (
+        <Suspense fallback={null}>
+          <QuickSearch
+            getRoot={getSearchRoot}
+            openFile={openSearchFile}
+            closeActiveFile={closeSearchFile}
+            disabled={branchPickerOpen || !!prompt}
+          />
+        </Suspense>
+      )}
       {branchPickerOpen && git.cwd && (
         <BranchPicker
           cwd={git.cwd}
@@ -3754,6 +3791,16 @@ export default function App({ takeInitialPreview } = {}) {
         />
       )}
       {prompt && <TextPrompt prompt={prompt} onClose={closePrompt} />}
+      {filePreview && (
+        <Suspense fallback={null}>
+          <FilePreviewModal
+            key={`${filePreview.path}:${filePreview.line ?? ''}:${filePreview.column ?? ''}`}
+            target={filePreview}
+            onClose={() => setFilePreview(null)}
+            onOpenInEditor={(path, position) => openFileInView(path, position)}
+          />
+        </Suspense>
+      )}
       {cwdModalOpen && (
         <CwdModal
           cwd={terminalCwd(activeId) || git.cwd || ''}
