@@ -24,8 +24,8 @@ describe('composer presentation', () => {
       // 补全浮层用 `position: fixed` 贴着工具栏按钮展开：它必须在容器查询的那层
       // （`.chat-conversation-layout`）之外，否则坐标系是那一块而不是窗口。
       const next = {
-        composer: flags.composer || (node.type === 'JSXElement' && name.includes('chat-composer ${running')),
-        layout: flags.layout || (node.type === 'JSXElement' && name.includes('chat-conversation-layout'))
+        composer: flags.composer || name.includes('`chat-composer '),
+        layout: flags.layout || name.includes('chat-conversation-layout')
       }
       if (node.type === 'JSXOpeningElement' && ['ComposerModelPicker', 'ComposerRolePicker', 'ComposerCompletionPalette'].includes(node.name.name)) {
         inside[node.name.name] = { composer: flags.composer, layout: flags.layout }
@@ -44,7 +44,10 @@ describe('composer presentation', () => {
   })
 
   test('wraps plugin shortcuts after context actions in the same toolbar and keeps cards above it', () => {
-    const toolbar = chat.slice(chat.indexOf('className="chat-workspace-toolbar"'), chat.indexOf('className={`chat-composer ${running'))
+    const start = chat.indexOf('className="chat-workspace-toolbar"')
+    const end = chat.indexOf('className={`chat-composer ', start)
+    expect(end).toBeGreaterThan(start)
+    const toolbar = chat.slice(start, end)
     // 「选择能力」按钮已经删掉：换能力只在输入框里打 `/`，工具栏不再有这枚常驻按钮。
     expect(toolbar).not.toContain('选择能力')
   expect(toolbar).not.toContain("'本机'")

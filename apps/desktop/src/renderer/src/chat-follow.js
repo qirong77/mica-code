@@ -1,3 +1,9 @@
+export function externalTurnPhase(preview, runningToolNames) {
+  if (runningToolNames.length) return 'working'
+  if (preview?.text) return 'streaming'
+  return preview?.activity.at(-1)?.kind === 'reasoning' ? 'thinking' : 'connecting'
+}
+
 // This is a *display* tail, not chat events. Feeding it to applyEvent would mark this page
 // as the owner and enable Stop/steer. Keep it out of transcript caches and saved history.
 export function externalDisplayRows(messages, frame) {

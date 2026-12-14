@@ -77,6 +77,7 @@ import {
 } from '@mica-config-ui/web'
 import { ChatLink, ChatPathContext, PathText, PathToken } from './PathToken'
 import { ConversationMenu, ConversationMenuRow, ConversationMenuSeparator } from './ConversationMenu'
+import { composerDropText, droppedFilePaths } from './composer-drop'
 import { ChatFind } from './ChatFind'
 import { ChatPromptTimeline } from './ChatPromptTimeline'
 import {
@@ -86,13 +87,14 @@ import {
 } from './chat-context-meta.js'
 import { ChatContextUsage } from './ChatContextUsage'
 import {
+  previewChatActivity,
   readCachedTranscript,
   readRestoreTranscript,
   takeCachedTranscript,
   writeCachedTranscript
 } from './chat-cache'
 import { createChatResyncQueue } from './chat-resync'
-import { externalDisplayRows, startExternalFollow } from './chat-follow'
+import { externalDisplayRows, externalTurnPhase, startExternalFollow } from './chat-follow'
 import {
   historyPageRequestStatus,
   historyPageState,
@@ -121,6 +123,7 @@ import { formatLogElapsed, turnLogHeadSummary } from './chat-tool-display'
 import { askRemainingMs, formatAskCountdown } from './chat-ask'
 import { ReasoningRow, ToolActivityRow } from './chat-tool-views'
 import {
+  findTurnToolIndex,
   groupActivityRounds,
   isActivityMessage,
   mergeTurnThinking,
@@ -649,11 +652,11 @@ export function queueSendTiming(items, running) {
 // 排队消息只在这里出现（不进对话历史，见 transcriptMessages 的过滤）：每条一张卡，
 // 头部是编号 / 状态 / 时机芯片 / 撤回动作，正文两行截断、悬停看全文。整卡双击与
 // 按钮同为一次撤回（shift + ←）。
-function QueueDock({ items, onRecall, recallingId, running }) {
+function QueueDock({ items, onRecall, recallingId, running, preview }) {
   if (!items.length) return null
   const timing = queueSendTiming(items, running)
   return (
-    <section className="chat-queue-dock" aria-label="等待发送的消息">
+    <section className="chat-queue-dock" aria-label="等待发送的消息" inert={preview}>
       {items.map((item, index) => (
         <div
           key={item.id || `${index}:${item.text}`}
@@ -831,6 +834,7 @@ function AskQuestion({ ask, visible = true, submitting, onSubmit, onCancel, onAc
   return (
     <section
       className="chat-ask-card"
+      inert={!visible}
       data-actions={actionRow || undefined}
       role="region"
       aria-label={ask.passive ? '需要你确认' : '等你做一个选择'}
@@ -2689,7 +2693,7 @@ function ThinkingBlock({
   const paneStyle = height != null ? { height, maxHeight: 'none' } : { maxHeight: autoMax }
   const hasActivity = round.messages.some((message) => isActivityMessage(message))
 
-  const settled = turnActivitySettledAt(round.messages) ?? now
+  const settled = running ? now : (turnActivitySettledAt(round.messages) ?? now)
   const head = turnLogHeadSummary(round.messages, settled)
   // 回复流里的思考块不像日志那样报步数：只留「多久」，步数与工具次数都退到脚注。
   const meta = head?.elapsedMs > 0 ? formatLogElapsed(head.elapsedMs) : ''
@@ -2994,7 +2998,9 @@ export function shortPath(path, max = 46) {
 
 function PhaseElapsedLabel({ startedAt, visible = true }) {
   const pageVisible = usePageVisible(visible)
-  const [elapsed, setElapsed] = useState(0)
+  const [elapsed, setElapsed] = useState(() =>
+    startedAt ? Math.max(0, Date.now() - startedAt) : 0
+  )
   useEffect(() => {
     if (!startedAt) {
       setElapsed(0)
@@ -3014,7 +3020,9 @@ function PhaseElapsedLabel({ startedAt, visible = true }) {
 // （含全部消息行）每秒重渲染 4 次。这里只重渲染这一个 span。
 function RunElapsedLabel({ runStartedAt, visible = true }) {
   const pageVisible = usePageVisible(visible)
-  const [elapsed, setElapsed] = useState(0)
+  const [elapsed, setElapsed] = useState(() =>
+    runStartedAt ? Math.max(0, Date.now() - runStartedAt) : 0
+  )
   useEffect(() => {
     if (!runStartedAt) {
       setElapsed(0)
@@ -4000,6 +4008,7 @@ export function ChatView({
   remoteSource = null,
   parentSessionId = null,
   externalRunning = false,
+  localRunAt,
   takeInitialPreview,
   onForegroundReady,
   leaseActive = false,
@@ -4120,7 +4129,14 @@ export function ChatView({
   const pendingScrollRestoreRef = useRef(null)
   const previousVisibleRef = useRef(visible)
 
-  const [messages, setMessages] = useState([])
+  // 被淘汰的实例重新挂载时，首帧就用同一份消息和活动画面。发送、停止和跟随
+  // 始终以宿主确认的运行态为准，缓存不接管这些操作。
+  const [historyLoaded, setHistoryLoaded] = useState(false)
+  const handoff =
+    !historyLoaded && !historyLoadError
+      ? readCachedTranscript(nodeId, node?.sessionId ?? null)
+      : null
+  const [messages, setMessages] = useState(() => handoff?.messages ?? [])
   // 会话菜单动作可能在模型压缩期间改写整份历史；保住等待中的 notice，直到动作回包。
   const pendingMenuNoticesRef = useRef(new Set())
   // 动作已经回包、但这次历史重载还没把它带回来的本地 notice。重载与回包谁先到
@@ -4220,10 +4236,6 @@ export function ChatView({
     const timer = window.setInterval(() => setTurnTimingNow(Date.now()), 1000)
     return () => window.clearInterval(timer)
   }, [pageVisible, turnTimingOpen, turnTimingRunning])
-  // 当前阶段/工具的实时耗时（对齐 CLI WorkingStatus：状态文本带 elapsed，
-  // working 阶段从最早 running 工具 startedAt 起算，其余阶段从阶段切换起算）。
-  // 起算点在 statusLinePhase 换算之后的那一段：见下方 displayPhase 的 effect。
-  const phaseStartedAtRef = useRef(0)
   // 有活跃后台任务 / subagent / wait_for 等待时每秒刷新耗时，空闲时停表。
   const hasLiveTasks =
     backgroundTasks.some((task) => task.status === 'starting' || task.status === 'running') ||
@@ -4236,7 +4248,6 @@ export function ChatView({
     return () => clearInterval(timer)
   }, [hasLiveTasks, pageVisible])
 
-  const [historyLoaded, setHistoryLoaded] = useState(false)
   const [archivePreview, setArchivePreview] = useState(null)
   const previewRows =
     !historyLoaded &&
@@ -4253,7 +4264,7 @@ export function ChatView({
       historyLoaded ||
       !takeInitialPreview ||
       window.mica.shareView ||
-      readCachedTranscript(nodeId)
+      readCachedTranscript(nodeId, archivedSessionId)
     )
       return undefined
     const controller = new AbortController()
@@ -4272,9 +4283,9 @@ export function ChatView({
     if (!visible || !(historyLoaded || historyLoadError || previewRows || messages.length)) return
     onForegroundReady?.()
   }, [historyLoadError, historyLoaded, messages.length, onForegroundReady, previewRows, visible])
-  const [meta, setMeta] = useState(null)
+  const [meta, setMeta] = useState(() => handoff?.meta ?? null)
   const metaRef = useLatest(meta)
-  const [todoHidden, setTodoHidden] = useState(false)
+  const [todoHidden, setTodoHidden] = useState(() => handoff?.activity?.todoHidden ?? false)
   const [todoInterrupted, setTodoInterrupted] = useState(false)
   // 会话右键菜单里的插件项（清单 `desktop.sessionMenu`），来自缓存的插件列表。这里是
   // 主会话区那一处，两处都出的项与只标了 `chat` 的项都进。
@@ -4313,7 +4324,7 @@ export function ChatView({
   const commitTaskRef = useRef(null) // { id, noticeId, cwd, nodeId }
   // 输入框区域手动设定的最小高度（px）；null 表示跟随默认 30px
   const [composerMinHeight, setComposerMinHeight] = useState(null)
-  const messagesRef = useRef([])
+  const messagesRef = useRef(messages)
   const transcriptMessagesRef = useRef([])
   const modelProtocolsRef = useRef(null) // { map: { [modelId]: { protocol, efforts } }, currentProtocol }
   // 模型档位表：状态行要按它判断当前模型有没有推理强度。等选择面板打开才拉不够——首屏会
@@ -4335,9 +4346,10 @@ export function ChatView({
   const [transcriptViewportHeight, setTranscriptViewportHeight] = useState(0)
   useLayoutEffect(() => {
     const element = listRef.current
-    if (!element || typeof ResizeObserver === 'undefined') return undefined
+    if (!visible || !element || typeof ResizeObserver === 'undefined') return undefined
     const update = () => {
       const height = element.clientHeight
+      if (!height) return
       setTranscriptViewportHeight((current) => (current === height ? current : height))
     }
     update()
@@ -4385,8 +4397,8 @@ export function ChatView({
   const consumedFindNonceRef = useRef(0)
   const closeFind = useCallback(() => {
     setFindOpen(false)
-    textareaRef.current?.focus({ preventScroll: true })
-  }, [])
+    if (!isMobile) textareaRef.current?.focus({ preventScroll: true })
+  }, [isMobile])
 
   // 侧栏点开一条搜索结果：等这一轮的历史到位再开查找条，否则扫不到任何东西。请求由 App 按
   // nodeId 存着（新会话的实例下一拍才挂上来），所以按 nonce 记一次消费，别每次渲染都重开。
@@ -5310,9 +5322,7 @@ export function ChatView({
             ...((part.state?.status || 'completed') === 'pending' ? {} : { finishedAt: timestamp })
           }
           updateMessages((previous) => {
-            const existing = previous.findIndex(
-              (message) => message.kind === 'tool' && message.tool.callID === callID
-            )
+            const existing = findTurnToolIndex(previous, turnRef.current, callID)
             if (existing < 0) {
               return [
                 ...previous,
@@ -5689,15 +5699,6 @@ export function ChatView({
     updateMessages
   ])
 
-  // 组件卸载（切过的会话超过保留上限、或页签被关掉）时，把最后的渲染结果留给下次进入
-  // 这个会话时复用：磁盘历史里没有思考与 TODO，而 host 的事件缓冲本身也有上限。
-  useEffect(() => {
-    if (!nodeId) return undefined
-    return () => {
-      writeCachedTranscript(nodeId, messagesRef.current, metaRef.current, historyPageRef.current)
-    }
-  }, [nodeId])
-
   // 输入框内容变了就写进共享草稿表（本地立刻生效，别的窗口稍后收到广播）。发送、清空、
   // 撤回排队消息这些路径都经由 setInput，所以在这里统一同步，不必逐个调用点去改。
   //
@@ -5729,7 +5730,7 @@ export function ChatView({
   // 的广播入口统一认领（见 applyRemote），不会走到这里。
   //
   // 只订阅**本节点**那一条草稿，而不是整张表：整表每次按键都会换新对象，按表订阅会让同时
-  // 挂着的每个 ChatView（最多 5 个）跟着重渲染各自整段消息列表。getSnapshot 返回字符串，
+  // 挂着的每个 ChatView 跟着重渲染各自整段消息列表。getSnapshot 返回字符串，
   // 值没变时 React 直接跳过重渲染。
   const remoteDraft = useSyncExternalStore(
     subscribeUiState,
@@ -5752,15 +5753,6 @@ export function ChatView({
   useEffect(() => {
     if (!nodeId) return undefined
     const previousNodeId = loadedNodeRef.current
-    if (previousNodeId && previousNodeId !== nodeId && messagesRef.current.length > 0) {
-      // 这一份渲染结果（含只存在于事件流里的思考/工具/TODO）留给下次回到这个会话时用
-      writeCachedTranscript(
-        previousNodeId,
-        messagesRef.current,
-        metaRef.current,
-        historyPageRef.current
-      )
-    }
     if (previousNodeId && previousNodeId !== nodeId) {
       // 旧节点此刻已经隐藏，scrollTop 读出来是 0，只能用滚动时记下的那份
       writeScrollEntry(scrollCache, previousNodeId, scrollStateRef.current)
@@ -5773,7 +5765,8 @@ export function ChatView({
       previousNodeId,
       messagesRef.current,
       metaRef.current,
-      historyPageRef.current
+      historyPageRef.current,
+      sessionIdRef.current
     )
     let cachedTranscript = cachedEntry?.messages ?? null
     updateHistoryPage(cachedEntry?.historyPage ?? null)
@@ -5796,7 +5789,7 @@ export function ChatView({
       : { nodeId, top: scrollRestore.top }
     updateMessages(cachedTranscript || [])
     setInput(nextInput)
-    setTodoHidden(todoHiddenRef.current.get(nodeId) === true)
+    setTodoHidden(todoHiddenRef.current.get(nodeId) ?? cachedEntry?.activity?.todoHidden ?? false)
     setTodoInterrupted(todoInterruptedRef.current.get(nodeId) === true)
     setPicker(null)
     queuedMessageIdsRef.current = []
@@ -5811,6 +5804,7 @@ export function ChatView({
     setRecallingQueueId(null)
     setBackgroundTasks([])
     setSubagentTasks([])
+    setWaitTasks([])
     setStopping(false)
     setPhase('idle')
     setRunStartedAt(0)
@@ -5889,18 +5883,32 @@ export function ChatView({
       restoreQueueVersion = liveStateVersion.queue
       const result = await readChatRestore(
         window.mica,
-        { id: nodeId, sessionId, from: historyPageRef.current?.startCursor },
+        {
+          id: nodeId,
+          sessionId,
+          from: historyPageRef.current?.startCursor,
+          ...(remoteRunningRef.current && !externalRunningRef.current ? { following: true } : {})
+        },
         { ...request, isCurrent: isCurrentRestore, getSessionId: () => sessionIdRef.current }
       )
       if (!result || !isCurrentRestore()) return
       const { page, meta: sessionMeta, state } = result
+      const restored = historyPageMessages(page, sessionId || nodeId)
+      const stateSessionId = state.sessionId || sessionIdRef.current
+      // 已保存部分回复时还要核对轮次是否刚结束。在这次等待之前提交存档会让
+      // 页面先画一遍没有实时活动的历史，再把思考和计划插回来。
+      let persistedRunComplete = false
+      if (state.running && stateSessionId && hasPersistedTurn(restored, state.prompt)) {
+        const latestMeta = await chat.meta(stateSessionId, undefined, request).catch(() => null)
+        if (!isCurrentRestore()) return
+        persistedRunComplete = isPersistedRunComplete(latestMeta, state.startedAt)
+      }
       setHistoryLoadError('')
       if (sessionId && sessionMeta?.cwd && !cwdRef.current) {
         onSessionDirectoryRef.current?.(nodeId, sessionId, sessionMeta.cwd)
       }
       updateHistoryPage(page)
       setHistoryPageError('')
-      const restored = historyPageMessages(page, sessionId || nodeId)
       updateMessages(restored)
       setMeta((previous) => mergeSavedContext(previous, sessionMeta))
       setHistoryLoaded(true)
@@ -5913,14 +5921,13 @@ export function ChatView({
         setStopping(false)
         setPhase('idle')
       }
-      // 宿主只能报本机的租约；云模式下的派生会话跑在别的进程里、写的是云端，
-      // 那条事实由会话列表（`externalRunning`）带进来。
+      // 云端租约由会话目录提供，同机写者的实时进度另走只读跟随。
       remoteRunningRef.current =
         Boolean(state?.remoteRunning) || (Boolean(externalRunningRef.current) && !state?.running)
       setRemoteRunning(remoteRunningRef.current)
       setExternalFrame(null)
       setFollowDisconnected(false)
-      const interrupted = restoredTodoInterrupted(sessionMeta, state)
+      const interrupted = !remoteRunningRef.current && restoredTodoInterrupted(sessionMeta, state)
       todoInterruptedRef.current.set(nodeId, interrupted)
       setTodoInterrupted(interrupted)
       if (liveStateVersion.queue === liveStateVersionRef.current.queue) {
@@ -5946,21 +5953,15 @@ export function ChatView({
         ...(Array.isArray(state?.snapshots) ? state.snapshots : []),
         ...mergeReplayEvents(events, pending)
       ]
-      const stateSessionId = state?.sessionId || sessionIdRef.current
-      if (state?.running && stateSessionId && hasPersistedTurn(restored, state.prompt)) {
-        const latestMeta = await window.mica.chat
-          .meta(stateSessionId, undefined, request)
-          .catch(() => null)
-        if (generation !== restoreGenerationRef.current || nodeIdRef.current !== nodeId) return
-        if (isPersistedRunComplete(latestMeta, state.startedAt)) {
-          updateMessages(historyBeforeRunReplay(restored, state.prompt))
-          for (const event of replayEventsOf(state.events, pendingEventsRef.current)) {
-            applyEventRef.current(event)
-          }
-          pendingEventsRef.current = []
-          await restoreFinalSession(stateSessionId)
-          return
+      if (persistedRunComplete) {
+        updateMessages(historyBeforeRunReplay(restored, state.prompt))
+        for (const event of replayEventsOf(state.events, pendingEventsRef.current)) {
+          applyEventRef.current(event)
         }
+        pendingEventsRef.current = []
+        setRunning(false)
+        await restoreFinalSession(stateSessionId)
+        return
       }
       const pendingFinished = pendingEventsRef.current.some(
         (record) => (record?.event || record)?.type === 'step_finish'
@@ -5975,6 +5976,7 @@ export function ChatView({
         for (const event of replay) applyEventRef.current(event)
         if (!replayFinished) {
           finishPendingTools(state.exit?.aborted ? 'aborted' : 'error')
+          setRunning(false)
         }
         pendingEventsRef.current = []
         const finalSessionId = state.sessionId || sessionIdRef.current || pendingSessionId
@@ -6393,10 +6395,10 @@ export function ChatView({
   useEffect(() => {
     if (!visible || !nodeId || !historyLoaded) return
     // 查找条开着就别抢焦点：它自己要聚焦输入框，这里 40ms 后回填会让光标落在会话里
-    if (findOpen) return
+    if (findOpen || isMobile) return
     const timer = window.setTimeout(() => textareaRef.current?.focus({ preventScroll: true }), 40)
     return () => clearTimeout(timer)
-  }, [findOpen, historyLoaded, nodeId, visible])
+  }, [findOpen, historyLoaded, isMobile, nodeId, visible])
 
   // 挂载时加载与 CLI 共享的输入历史（~/.mica/storage.json）；失败静默，
   // 历史为空时上下键导航保持原样（无操作）。
@@ -6449,7 +6451,24 @@ export function ChatView({
     window.addEventListener('pointercancel', finish)
   }, [])
 
-  useEffect(() => resizeTextarea(), [input, resizeTextarea])
+  const previousInputLength = useRef(0)
+  useLayoutEffect(() => {
+    resizeTextarea()
+    const inserted = input.length - previousInputLength.current
+    previousInputLength.current = input.length
+    const element = textareaRef.current
+    // 粘贴长文本后输入条会先长高再开始内部滚动，浏览器可能仍停在首行。
+    if (
+      isMobile &&
+      (inserted > 1 || input.endsWith('\n')) &&
+      element &&
+      document.activeElement === element &&
+      element.selectionStart === input.length &&
+      element.selectionEnd === input.length
+    ) {
+      element.scrollTop = element.scrollHeight
+    }
+  }, [input, isMobile, resizeTextarea])
 
   const rememberInput = useCallback(
     (text) => {
@@ -6650,7 +6669,7 @@ export function ChatView({
         // 选完就收起：档位是输入框旁边另一个按钮，浮层里已经没有可接着挑的东西。
         // 挂着不关只会挡住对话，还得等指针移开才消失。
         setPicker(null)
-        requestAnimationFrame(() => textareaRef.current?.focus())
+        if (!isMobile) requestAnimationFrame(() => textareaRef.current?.focus())
         return
       }
       applyOverride('role', value)
@@ -6662,13 +6681,14 @@ export function ChatView({
         detail: '下次对话开始生效。提示词缓存可能失效，如上下文较大可在 Chat 区域右键选择 Compact',
         timeout: 4200
       })
-      requestAnimationFrame(() => textareaRef.current?.focus())
+      if (!isMobile) requestAnimationFrame(() => textareaRef.current?.focus())
     },
     [
       appendNotice,
       applyOverride,
       canSwitchModelProtocol,
       dropUnsupportedVariant,
+      isMobile,
       messages.length,
       nodeId,
       picker
@@ -6689,9 +6709,9 @@ export function ChatView({
         detail: '下次对话开始生效',
         timeout: 3200
       })
-      requestAnimationFrame(() => textareaRef.current?.focus())
+      if (!isMobile) requestAnimationFrame(() => textareaRef.current?.focus())
     },
-    [applyOverride, nodeId]
+    [applyOverride, isMobile, nodeId]
   )
 
   const closePicker = useCallback((event) => {
@@ -7503,14 +7523,50 @@ export function ChatView({
   // remoteRunning（尤其是附着在别的窗口那一轮上）时不能排队：单槽队列属于那个 run 的
   // 所有者，这里只能看。输入框不再提示「可排队」，避免点下去只换来一条警告。
   const queueReady = running && !remoteRunning && input.trim().length > 0
-  const currentTurnId = turnRef.current
+
+  // 快速来回切换可能在恢复完成前再次卸载，此时继续交接正在显示的那份快照。
+  const previewActivity =
+    !running && !remoteRunning && handoff?.messages === messages
+      ? previewChatActivity(handoff, localRunAt, leaseActive)
+      : null
+  const activity = previewActivity ?? {
+    sessionId: sessionIdRef.current,
+    localRunAt,
+    turnId: turnRef.current,
+    running,
+    remoteRunning,
+    phase,
+    streamId: streamRef.current.id,
+    retryInfo,
+    runStartedAt,
+    lastRun,
+    todoHidden,
+    todoInterrupted,
+    backgroundTasks,
+    subagentTasks,
+    waitTasks
+  }
+  // 这两类推送不等事件重放。即使推送的是空队列或已关闭的问题也要立即覆盖预览。
+  const previewAsk = Boolean(previewActivity && !liveStateVersionRef.current.ask)
+  const previewQueue = Boolean(previewActivity && !liveStateVersionRef.current.queue)
+  const displayAsk = previewAsk ? activity.pendingAsk : pendingAsk
+  const {
+    turnId: currentTurnId,
+    running: displayRunning,
+    todoInterrupted: displayInterrupted
+  } = activity
   const activityTurnId = useMemo(
-    () => activityTurnIdForDisplay(messages, currentTurnId, running),
-    [messages, currentTurnId, running]
+    () => activityTurnIdForDisplay(messages, currentTurnId, displayRunning),
+    [messages, currentTurnId, displayRunning]
   )
+  const liveActivityTurnKey = observed?.preview
+    ? observed.turn
+    : activity.remoteRunning
+      ? messages.findLast((message) => message.activeCheckpoint)?.turnId ?? `external:${nodeId}`
+      : activityTurnId
   const turnActivityMessages = useMemo(
-    () => currentTurnActivityMessages(messages, activityTurnId),
-    [activityTurnId, messages]
+    () => currentTurnActivityMessages(displayMessages, liveActivityTurnKey),
+    [liveActivityTurnKey, displayMessages]
   )
   const transcriptMessages = useMemo(() => {
     const next = transcriptMessagesForDisplay(displayMessages, transcriptMessagesRef.current)
@@ -7526,8 +7582,7 @@ export function ChatView({
   // 的脚注（入口「Thought」，点开才铺原文）。这样思考有上下文位置，底栏只负责计划
   // 和后台任务。
   const activityRounds = useMemo(() => groupActivityRounds(displayMessages), [displayMessages])
-  const liveActivityTurnKey = observed?.preview ? observed.turn : activityTurnId
-  const thinkingRunning = running || remoteRunning
+  const thinkingRunning = displayRunning || activity.remoteRunning
   const queuedDisplayItems = useMemo(() => {
     // 排队消息只在输入框上方的 dock 里出现（对话历史过滤掉它们）。host 确认之前
     // 那条乐观行只在 `messages` 里带 queued，这里补成一条待发送项，免得确认通知
@@ -7541,6 +7596,9 @@ export function ChatView({
     }
     return items
   }, [messages, queuedItems])
+  const displayQueue = previewQueue
+    ? (activity.queuedItems ?? queuedDisplayItems)
+    : queuedDisplayItems
 
   // 回答插件抛出的选择题。答案不会开一轮新对话：它只是让还在 await 的那个工具拿到结果，
   // 同一个 run 继续往下跑。成功时卡片由宿主推来的 `ask: null` 关掉（本地不抢先关，
@@ -7681,11 +7739,11 @@ export function ChatView({
   )
   // 状态文本与阶段计时都按换算后的 displayPhase（理由见 statusLinePhase）：工具结果回来后
   // 它是 waiting_model 而不是 calling_tool，计时也从那一刻重新起算。
-  const displayPhase = statusLinePhase(phase, runningToolNames)
+  const displayPhase = statusLinePhase(activity.phase, runningToolNames)
   const waitingForTurnStart = running && turnRef.current?.startsWith('pending:')
   // 当前工具（working）阶段的实时耗时：取最早 running 工具的 startedAt。
   const activeToolStartedAt = useMemo(() => {
-    if (phase !== 'working') return null
+    if (activity.phase !== 'working') return null
     const starts = turnActivityMessages
       .filter(
         (message) =>
@@ -7694,38 +7752,61 @@ export function ChatView({
       .map((message) => message.tool?.startedAt)
       .filter(Boolean)
     return starts.length ? Math.min(...starts) : null
-  }, [phase, turnActivityMessages])
+  }, [activity.phase, turnActivityMessages])
 
-  // 阶段起点：displayPhase 每次变化都重新计时，同一阶段内连续累计。
+  // 同一轮、同一阶段从预览交给实时事件时沿用起点，避免耗时先消失再从零计时。
+  const lastViewRef = useRef(null)
+  const previousActivity = previewActivity ?? lastViewRef.current?.activity
+  const samePhase =
+    previousActivity?.running &&
+    previousActivity.turnId === currentTurnId &&
+    previousActivity.displayPhase === displayPhase
+  const phaseElapsedStartedAt =
+    !displayRunning || displayPhase === 'idle'
+      ? 0
+      : displayPhase === 'working'
+        ? activeToolStartedAt
+        : samePhase
+          ? previousActivity.phaseStartedAt
+          : Date.now()
+  // 交接同一次渲染里的消息和活动，不能把刚收到的消息与上一帧的运行态拼在一起。
   useEffect(() => {
-    if (displayPhase === 'idle' || !running) return undefined
-    phaseStartedAtRef.current = Date.now()
-    return undefined
-  }, [displayPhase, running])
-
-  // 阶段耗时交给 PhaseElapsedLabel 自己计时：它每 250ms 变一次，留在 ChatView 里
-  // 会让整个会话面板每秒多出 4 次全树重渲染。
-  const phaseElapsedStartedAt = running
-    ? displayPhase === 'working'
-      ? activeToolStartedAt
-      : phaseStartedAtRef.current
-    : 0
-  const activeStreamId = streamRef.current.id
+    lastViewRef.current = {
+      messages,
+      meta,
+      historyPage: loadedHistoryPage ?? handoff?.historyPage,
+      activity: {
+        ...activity,
+        displayPhase,
+        phaseStartedAt: phaseElapsedStartedAt,
+        pendingAsk: displayAsk,
+        queuedItems: displayQueue
+      }
+    }
+  })
+  useEffect(() => {
+    if (!nodeId) return undefined
+    return () => {
+      const last = lastViewRef.current
+      writeCachedTranscript(nodeId, last.messages, last.meta, last.historyPage, last.activity)
+    }
+  }, [nodeId])
+  const activeStreamId = activity.streamId
   const activeStreamTokenEstimate = useMemo(() => {
-    if (!activeStreamId || !['thinking', 'streaming'].includes(phase)) return 0
+    if (!activeStreamId || !['thinking', 'streaming'].includes(activity.phase)) return 0
     const text = messages.findLast((message) => message.id === activeStreamId)?.text || ''
     return text ? estimateTokens(text) : 0
-  }, [activeStreamId, messages, phase])
+  }, [activeStreamId, messages, activity.phase])
   const todoPanel = useMemo(() => {
     return todoPanelForTurn(
       messages,
       activityTurnId,
-      running,
+      thinkingRunning,
       todoHidden,
-      todoInterrupted,
+      displayInterrupted,
       meta?.todoInput
     )
-  }, [activityTurnId, messages, running, todoHidden, todoInterrupted, meta?.todoInput])
+  }, [activityTurnId, messages, thinkingRunning, todoHidden, displayInterrupted, meta?.todoInput])
   const activeModel = displayedModelId(activeOverrides.model, meta?.model, meta?.providerId)
   const activeEffort = activeOverrides.variant || meta?.effort || null
   const activeEffortKey = activeModel
@@ -7844,6 +7925,8 @@ export function ChatView({
   }, [])
   const openChatContextMenu = useCallback(
     (event) => {
+      // 长按输入区要保留系统选词、粘贴和移动光标菜单。
+      if (isMobile && event.target.closest?.('.chat-composer-dock, textarea, input')) return
       event.preventDefault()
       setPicker(null)
       setContextMenu({
@@ -7854,7 +7937,7 @@ export function ChatView({
         running: running || remoteRunning
       })
     },
-    [running, remoteRunning]
+    [isMobile, running, remoteRunning]
   )
   const startCommitTask = useCallback(() => {
     if (commitTaskRef.current) return
@@ -8074,15 +8157,15 @@ export function ChatView({
     }
   }, [])
 
-  const lastRunNotice = statusLineLastRun(lastRun)
+  const lastRunNotice = statusLineLastRun(activity.lastRun)
   const statusLine = (
     <div className="chat-status-line">
       <div className="chat-status-primary">
-        {running ? (
+        {displayRunning ? (
           <>
             <IconLoader2 size={11} className="animate-spin" />
-            {retryInfo && !stopping ? (
-              <RetryCountdownLabel retryInfo={retryInfo} visible={visible} />
+            {activity.retryInfo && !stopping ? (
+              <RetryCountdownLabel retryInfo={activity.retryInfo} visible={visible} />
             ) : (
               <span>{statusLabel(displayPhase, runningToolNames)}</span>
             )}
@@ -8091,13 +8174,13 @@ export function ChatView({
               <span className="chat-status-token-delta">↓{activeStreamTokenEstimate} tokens</span>
             )}
           </>
-        ) : remoteRunning ? (
+        ) : activity.remoteRunning ? (
           <>
             <IconLoader2 size={11} className="animate-spin" />
             <span
               title={
                 nestedSession
-                  ? '这是派生会话（子代理）：进度按它自己保存的记录刷新，要继续请在父会话里说。'
+                  ? '子代理正在运行，要继续请在父会话里说。'
                   : '本页只读。发送、停止或回答提问请在执行这轮的窗口操作。'
               }
             >
@@ -8106,7 +8189,7 @@ export function ChatView({
                 : observed?.waiting
                   ? `等待在原窗口回答：${observed.waiting}`
                   : observed?.preview
-                    ? '正在实时跟随其他进程'
+                    ? statusLabel(externalTurnPhase(observed.preview, runningToolNames), runningToolNames)
                     : window.mica.shareView
                       ? '正在其他进程运行'
                       : nestedSession
@@ -8128,7 +8211,9 @@ export function ChatView({
       </div>
       <div className="chat-status-meta">
         {input.length > 4000 && <span>{input.length.toLocaleString()} 字符</span>}
-        {running && <RunElapsedLabel runStartedAt={runStartedAt} visible={visible} />}
+        {displayRunning && (
+          <RunElapsedLabel runStartedAt={activity.runStartedAt} visible={visible} />
+        )}
       </div>
     </div>
   )
@@ -8236,7 +8321,7 @@ export function ChatView({
         collapsed={collapsed}
         latest={latest}
         running={blockRunning}
-        interrupted={todoInterrupted}
+        interrupted={displayInterrupted}
         viewportHeight={transcriptViewportHeight}
         onOpenActivity={openActivityDetail}
       />
@@ -8244,6 +8329,7 @@ export function ChatView({
     return planThinkingFlow(transcriptMessages, {
       rounds: activityRounds,
       thinkingRunning,
+      following: activity.remoteRunning,
       liveTurnKey: liveActivityTurnKey,
       openKey: openThinkingKey
     }).map((entry) =>
@@ -8255,10 +8341,11 @@ export function ChatView({
     transcriptMessages,
     activityRounds,
     thinkingRunning,
+    activity.remoteRunning,
     liveActivityTurnKey,
     openThinkingKey,
     toggleThinking,
-    todoInterrupted,
+    displayInterrupted,
     openActivityDetail,
     transcriptOpenFile,
     handleCommandAction,
@@ -8279,9 +8366,9 @@ export function ChatView({
         // 性能探针（`perf-probe.js`）按它把采样归到具体会话：嵌在 DOM 里比让探针去问
         // 状态更省事，也不需要在页面里维护第二份「当前会话」。
         data-perf-session={visible && node?.sessionId ? node.sessionId : undefined}
-        onPointerDownCapture={focusComposerFromShell}
-        onPointerMoveCapture={trackShellPointerMove}
-        onMouseUp={focusComposerFromShell}
+        onPointerDownCapture={isMobile ? undefined : focusComposerFromShell}
+        onPointerMoveCapture={isMobile ? undefined : trackShellPointerMove}
+        onMouseUp={isMobile ? undefined : focusComposerFromShell}
         onContextMenu={openChatContextMenu}
         {...longPressHandlers(openChatContextMenu)}
       >
@@ -8403,10 +8490,11 @@ export function ChatView({
             {showEmpty && <h2 className="chat-start-title">今天想做点什么？</h2>}
             <div ref={bottomScrollRef} className="chat-bottom-scroll">
               <QueueDock
-                items={remoteRunning ? [] : queuedDisplayItems}
+                items={activity.remoteRunning ? [] : displayQueue}
+                preview={previewQueue}
                 onRecall={recallQueued}
                 recallingId={recallingQueueId}
-                running={running}
+                running={displayRunning}
               />
               {settingsSection && (
                 <Suspense fallback={<DialogLoading onClose={() => setSettingsSection(null)} />}>
@@ -8428,8 +8516,8 @@ export function ChatView({
               )}
               <div ref={setPluginSummaryHost} />
               <AskDock
-                ask={remoteRunning ? null : pendingAsk}
-                visible={visible}
+                ask={activity.remoteRunning ? null : displayAsk}
+                visible={visible && !previewAsk}
                 submitting={askSubmitting}
                 onSubmit={submitAsk}
                 onCancel={cancelAsk}
@@ -8439,22 +8527,22 @@ export function ChatView({
             {/* 计划和后台任务固定在整个输入操作区之上：在 workspace 工具条、插件按钮
                 和发送区之前，不跟对话滚动，也不被这些操作按钮挤到下面。 */}
             <div className="chat-status-dock">
-              <div className="chat-task-grid">
+              <div className="chat-task-grid" inert={Boolean(previewActivity)}>
                 <TodoDock key={`${nodeId}:${activityTurnId}`} panel={todoPanel} />
                 <SubagentStatusDock
-                  tasks={subagentTasks.filter((task) => keepsSubagentTaskRow(task))}
+                  tasks={activity.subagentTasks.filter((task) => keepsSubagentTaskRow(task))}
                   now={taskNow}
                   onOpen={(task) => openTaskDetail('subagent', task)}
                 />
                 <BackgroundTasksDock
-                  tasks={backgroundTasks.filter(keepsBackgroundTaskRow)}
+                  tasks={activity.backgroundTasks.filter(keepsBackgroundTaskRow)}
                   now={taskNow}
                   onOpen={(task) => openTaskDetail('background', task)}
                   onKill={killBackgroundTask}
                   killingId={killingTaskId}
                 />
                 <WaitTasksDock
-                  tasks={waitTasks}
+                  tasks={activity.waitTasks}
                   now={taskNow}
                   onOpen={(task) => openTaskDetail('wait', task)}
                 />
@@ -8517,7 +8605,7 @@ export function ChatView({
                 />
               </div>
               <div
-                className={`chat-composer ${running ? 'chat-composer-running' : ''} ${queueReady ? 'chat-composer-queue' : ''}`}
+                className={`chat-composer ${displayRunning ? 'chat-composer-running' : ''} ${queueReady ? 'chat-composer-queue' : ''}`}
                 style={
                   !isMobile && composerMinHeight != null
                     ? {
@@ -8566,10 +8654,11 @@ export function ChatView({
                 </div>
                 <ChatComposer
                   value={input}
+                  isMobile={isMobile}
                   disabled={Boolean(readonlyReason)}
                   placeholder={
                     readonlyReason ||
-                    (running
+                    (displayRunning
                       ? '消息会在下一个工具调用迭代后发送'
                       : showEmpty
                         ? '描述你想做的事…'
@@ -8592,12 +8681,34 @@ export function ChatView({
                     })
                   }}
                   onDragOver={(event) => {
+                    // 从访达拖文件进来是「把它的路径填进输入框」，和粘贴同一条规则；
+                    // 不让这一步 preventDefault，Electron 会把整个窗口导航到 file://
+                    if (event.dataTransfer.types.includes('Files')) {
+                      event.preventDefault()
+                      event.dataTransfer.dropEffect = 'copy'
+                      return
+                    }
                     if (event.dataTransfer.types.includes('application/x-mica-session')) {
                       event.preventDefault()
                       event.dataTransfer.dropEffect = 'copy'
                     }
                   }}
                   onDrop={(event) => {
+                    const dropped = Array.from(event.dataTransfer.files || [])
+                    if (dropped.length) {
+                      event.preventDefault()
+                      // 路径只有外壳的隔离桥拿得到（`File.path` 从 Electron 32 起已删除），
+                      // 拿不到时的降级规则见 composer-drop.js；一条都拿不到就如实提示。
+                      const paths = droppedFilePaths({
+                        files: dropped,
+                        uriList: event.dataTransfer.getData('text/uri-list'),
+                        resolve: window.micaClient?.filePath
+                      })
+                      const text = composerDropText(dropped, paths)
+                      if (text) insertComposerText(text)
+                      else appendNotice('拿不到拖进来的文件路径，请手动输入', 'error')
+                      return
+                    }
                     const text = event.dataTransfer.getData('application/x-mica-session')
                     if (!text) return
                     event.preventDefault()
@@ -8750,7 +8861,7 @@ export function ChatView({
                           setMoreOpen((mode) => (mode && mode !== 'hover' ? null : next))
                         }}
                       >
-                        <IconPlus size={13} />
+                        <IconPlus size={isMobile ? 21 : 13} />
                       </ArcoAction>
                       {moreOpen ? (
                         <MenuList
@@ -8838,6 +8949,7 @@ export function ChatView({
                   <div className="composer-execute-tools">
                     {/* 模型与推理强度是两个独立选项，各自一枚选择器，用量是它右边那行 `79.5K (cached 99%, ctx 8%)`。 */}
                     <ComposerModelPicker
+                      isMobile={isMobile}
                       value={activeModel}
                       open={picker?.kind === 'model'}
                       // 两列目录常驻（`modelCatalog`），只有加载态与报错跟着浮层走：
@@ -8859,6 +8971,7 @@ export function ChatView({
                     />
                     <ChatContextUsage
                       key={nodeId}
+                      isMobile={isMobile}
                       sessionId={node?.sessionId || sessionIdRef.current}
                       estimated={meta?.contextUsage?.estimated}
                       revision={meta?.revision}
@@ -8869,7 +8982,7 @@ export function ChatView({
                       ctxClass={ctxClass}
                       onOpenDetail={sessionIdRef.current ? () => setContextDetail(true) : undefined}
                     />
-                    {running ? (
+                    {displayRunning ? (
                       <>
                         {queueReady && (
                           <ArcoAction
@@ -8889,7 +9002,7 @@ export function ChatView({
                           className="chat-composer-stop"
                           title={waitingForTurnStart ? '正在建立会话' : '停止生成'}
                           aria-label="停止生成"
-                          disabled={waitingForTurnStart || stopping}
+                          disabled={!running || waitingForTurnStart || stopping}
                           onClick={stop}
                         >
                           {stopping ? (
@@ -8904,12 +9017,12 @@ export function ChatView({
                         type="button"
                         iconOnly
                         className="composer-submit"
-                        title={remoteRunning ? '该会话正在另一个进程里运行' : '发送（Enter）'}
+                        title={remoteRunning ? '该会话正在另一个进程里运行' : isMobile ? '发送' : '发送（Enter）'}
                         aria-label="发送"
                         disabled={!input.trim() || remoteRunning || Boolean(readonlyReason)}
                         onClick={send}
                       >
-                        <IconArrowUp size={17} stroke={2} />
+                        <IconArrowUp size={isMobile ? 21 : 17} stroke={2} />
                       </ArcoAction>
                     )}
                   </div>

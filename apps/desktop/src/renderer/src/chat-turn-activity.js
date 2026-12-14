@@ -22,6 +22,17 @@ export function turnActivityKey(message) {
   return message?.turnId || ''
 }
 
+// 不同轮次可能复用同一个 callID。更新旧轮的工具行会让新计划在实时界面缺席，
+// 切回会话只重放本轮时才出现。
+export function findTurnToolIndex(messages, turnId, callID) {
+  return messages.findLastIndex(
+    (message) =>
+      message.kind === 'tool' &&
+      turnActivityKey(message) === (turnId ?? '') &&
+      message.tool.callID === callID
+  )
+}
+
 /** 停靠区最多留几轮（含最新一轮）：再往前的轮次已经翻过去了，留着只是把列表拉长。 */
 export const MAX_TURN_LOG_ROUNDS = 6
 
@@ -112,10 +123,14 @@ export function thinkingBlockAnchors(messages) {
  */
 export function planThinkingFlow(
   messages,
-  { rounds, thinkingRunning = false, liveTurnKey = '', openKey = null } = {}
+  { rounds, thinkingRunning = false, liveTurnKey = '', openKey = null, following = false } = {}
 ) {
   const rows = Array.isArray(messages) ? messages : []
-  const activityRounds = Array.isArray(rounds) ? rounds : []
+  let activityRounds = Array.isArray(rounds) ? rounds : []
+  // 观察者可能先收到租约，或只拿到工具状态。用空的展示块等第一帧，不写入消息。
+  if (following && thinkingRunning && activityRounds.at(-1)?.key !== liveTurnKey) {
+    activityRounds = [...activityRounds, { key: liveTurnKey, messages: [] }]
+  }
   const latestRound = activityRounds[activityRounds.length - 1] ?? null
   // 新一轮刚开跑、还没产出自己的活动时，最新一块仍属于上一轮：这时候不能把它当成
   // 这一轮的思考，否则标题行的「Thinking」下面铺的是上一轮的原文。中断留下的那份
@@ -135,7 +150,7 @@ export function planThinkingFlow(
   const liveKey = thinkingRunning ? (latestThinkingRound?.key ?? null) : null
   const thinkingRounds = new Map()
   for (const round of activityRounds) {
-    if (round.messages.some((message) => message?.kind === 'reasoning')) {
+    if ((following && round.key === liveKey) || round.messages.some((message) => message?.kind === 'reasoning')) {
       thinkingRounds.set(round.key, round)
     }
   }

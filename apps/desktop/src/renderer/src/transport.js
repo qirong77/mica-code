@@ -366,8 +366,8 @@ function createWebApi(env) {
       history: (sessionId) => invokeRead('chat:history', { sessionId }),
       historyPage: (sessionId, options = {}, request) =>
         invokeRead('chat:history-page', { sessionId, ...options }, request),
-      restore: ({ id, sessionId, from }, request) =>
-        invokeRead('chat:restore', { id, sessionId, from }, request),
+      restore: ({ id, sessionId, from, following }, request) =>
+        invokeRead('chat:restore', { id, sessionId, from, following }, request),
       preview: readSessionPreview,
       inputHistory: {
         read: () => invokeRead('chat:input-history:read'),
@@ -601,6 +601,16 @@ function createWebApi(env) {
       openPath: (path) => invoke('files:open-path', { path }),
       orderGet: () => invoke('files:order-get'),
       orderSet: (directory, names) => invoke('files:order-set', { directory, names })
+    },
+
+    // 侧栏 Recent 里的文本文件：磁盘上是 `$MICA_HOME/documents/<名字>.md` 的真实文件，
+    // 读写走上面的 `files.*`，这里只负责列表、新建、改名、删除与排序。
+    documents: {
+      list: () => invoke('documents:list'),
+      create: (name) => invoke('documents:create', { name }),
+      rename: (id, name) => invoke('documents:rename', { id, name }),
+      delete: (id) => invoke('documents:delete', { id }),
+      order: (ids) => invoke('documents:order', { ids })
     },
 
     skills: {

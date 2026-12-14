@@ -102,6 +102,7 @@ import {
   toAssetPath
 } from '@packages/mica-web-shared'
 import { registerFilesIpc } from '../host/files.js'
+import { registerDocumentsIpc } from '../host/documents.js'
 import { registerGitIpc } from '../host/git.js'
 import { disposeGitWatchers, setGitWatchBroadcaster } from '../host/git-watch.js'
 import {
@@ -714,6 +715,7 @@ export async function startDesktopServer(options = {}) {
   registerUiStateIpc()
   registerToolIconIpc()
   registerFilesIpc()
+  registerDocumentsIpc()
   registerGitIpc()
   registerGitComparePinsIpc()
   registerStatsIpc()

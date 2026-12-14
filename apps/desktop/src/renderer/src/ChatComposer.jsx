@@ -3,6 +3,7 @@ export default function ChatComposer({
   placeholder,
   readOnly = false,
   disabled = false,
+  isMobile = false,
   textareaRef,
   onChange,
   onKeyDown,
@@ -20,6 +21,7 @@ export default function ChatComposer({
         disabled={disabled}
         placeholder={placeholder}
         rows={1}
+        enterKeyHint={isMobile ? 'enter' : undefined}
         spellCheck={false}
         autoCapitalize="off"
         autoCorrect="on"
@@ -28,6 +30,8 @@ export default function ChatComposer({
         onChange={(event) => onChange?.(event.currentTarget.value)}
         onKeyDown={(event) => {
           if (event.nativeEvent.isComposing || event.keyCode === 229) return
+          // 手机软键盘上的回车用于换行。外接键盘仍可按 Cmd/Ctrl + Enter 发送。
+          if (isMobile && event.key === 'Enter' && !event.metaKey && !event.ctrlKey) return
           onKeyDown?.(event)
         }}
         onFocus={onFocus}

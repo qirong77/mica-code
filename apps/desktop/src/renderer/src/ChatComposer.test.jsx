@@ -78,6 +78,20 @@ describe('ChatComposer', () => {
     expect(events[0]).toBe(enter)
   })
 
+  it('keeps mobile Enter native and only forwards an explicit keyboard shortcut', () => {
+    const events = []
+    const textarea = textareaOf({ isMobile: true, onKeyDown: (event) => events.push(event) })
+    const enter = { key: 'Enter', keyCode: 13, nativeEvent: { isComposing: false } }
+    expect(textarea.props.enterKeyHint).toBe('enter')
+    textarea.props.onKeyDown(enter)
+    textarea.props.onKeyDown({ ...enter, shiftKey: true })
+    textarea.props.onKeyDown({ ...enter, ctrlKey: true, keyCode: 229 })
+    expect(events).toHaveLength(0)
+    const shortcut = { ...enter, metaKey: true }
+    textarea.props.onKeyDown(shortcut)
+    expect(events).toEqual([shortcut])
+  })
+
   it('passes focus and paste handlers directly to the textarea', () => {
     const onFocus = () => {}
     const onPaste = () => {}

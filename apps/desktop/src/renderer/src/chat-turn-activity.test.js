@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 import {
+  findTurnToolIndex,
   groupActivityRounds,
   mergeTurnThinking,
   planThinkingFlow,
@@ -22,6 +23,17 @@ const tool = (id, turnId, status = 'completed', finishedAt = 20) => ({
 const shape = (rounds) => rounds.map((round) => `${round.label}:${round.messages.length}`)
 
 describe('turn log rounds', () => {
+  it('同名工具调用只更新本轮，缺失 step_start 的重放也不能改写旧轮次', () => {
+    const write = (turnId) => ({ kind: 'tool', turnId, tool: { tool: 'todo_write', callID: '1' } })
+    const rows = [write('t1')]
+    expect(findTurnToolIndex(rows, 't2', '1')).toBe(-1)
+    rows.push(write('t2'))
+    expect(findTurnToolIndex(rows, 't2', '1')).toBe(1)
+    expect(findTurnToolIndex(rows, null, '1')).toBe(-1)
+    rows.push(write(undefined))
+    expect(findTurnToolIndex(rows, null, '1')).toBe(2)
+  })
+
   it('anchors the thinking block after the last visible message of its turn', () => {
     const rows = [
       user('u1', 't1'),
@@ -142,6 +154,19 @@ describe('thinking flow', () => {
     })
   const blocks = (rows) => rows.filter((row) => row.type === 'thinking')
   const keys = (rows) => blocks(rows).map((row) => row.round.key)
+
+  it('keeps one live block before reasoning arrives and for tool-only frames', () => {
+    const options = { following: true, thinkingRunning: true, liveTurnKey: 'child:2' }
+    const old = [thinking('old', 'child:1', '之前的思考', { resumableThinking: true })]
+    expect(blocks(flow(old, options))).toMatchObject([
+      { round: { key: 'child:2', messages: [] }, running: true, collapsed: false }
+    ])
+    const call = { id: 'call', turnId: 'child:2', kind: 'tool', tool: { status: 'running' } }
+    expect(blocks(flow([...old, call], options))).toMatchObject([
+      { round: { messages: [call] }, running: true }
+    ])
+    expect(blocks(flow([call], { thinkingRunning: false }))).toHaveLength(0)
+  })
 
   it('keeps one block in the flow while a turn runs', () => {
     // 历史里恢复的中断思考自成一轮（键是 `interrupted-…`），谁都没有这个 turnId，

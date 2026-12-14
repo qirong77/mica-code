@@ -8,6 +8,8 @@ import {
 import { createHash, randomUUID } from 'node:crypto';
 import type { PersistedSession, SessionStoreLike, SessionSummary } from './sessionStore.js';
 import { decodeCloudSession, encodeCloudSession } from './cloud-codec.js';
+import { createCloudLivePublisher } from './cloudLiveTurn.js';
+import type { LiveTurnDisplay } from './liveTurn.js';
 import {
   fetchSessionService,
   isCertificateVerificationError,
@@ -521,7 +523,14 @@ type Staged = {
 };
 
 export class CloudTurnLease {
-  readonly publishLive = () => {}; // Cloud clients see acknowledged checkpoints, not a local .live file.
+  private live?: ReturnType<typeof createCloudLivePublisher>;
+  publishLive(display: LiveTurnDisplay): void {
+    if (!this.turnId || !this.isHeld()) return;
+    this.live ??= createCloudLivePublisher(this.sessionId, this.turnId, () =>
+      this.isHeld() && Date.now() < this.leaseExpiresAt,
+    );
+    this.live.publish(display);
+  }
   turnId: string | undefined;
   leaseId: string;
   private renewing: Promise<void> | undefined;
@@ -625,6 +634,8 @@ export class CloudTurnLease {
   async release(): Promise<void> {
     if (this.releasing) return this.releasing;
     this.closed = true;
+    this.live?.close();
+    this.live = undefined;
     clearTimeout(this.timer);
     this.releasing = (async () => {
       // A recovery may be obtaining a replacement token at the same time as

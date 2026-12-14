@@ -107,7 +107,10 @@ export async function readCloudHistory(sessionId, client = cloudSessionClient(),
     client.meta(sessionId)
   ])
   if (raw?.id !== sessionId) throw new Error('云会话服务返回了不匹配的会话')
-  raw.serviceMeta = serviceMeta
+  // 两个请求之间可能恰逢一次 checkpoint。正文只能与它自己的 revision 拼接实时尾部。
+  raw.serviceMeta = Number.isSafeInteger(raw.revision)
+    ? { ...serviceMeta, revision: raw.revision }
+    : serviceMeta
   return raw
 }
 
@@ -122,11 +125,14 @@ export function createChatSessionRead({
   const inflight = new Map()
   const recent = new Map()
   const generations = new Map()
-  function read(sessionId) {
+  function read(sessionId, revision) {
     if (!cloudClient && !cloudSessionsEnabled()) return readLocal(sessionId)
     if (inflight.has(sessionId)) return inflight.get(sessionId)
     const cached = recent.get(sessionId)
-    if (cached && cached.expiresAt > Date.now()) return Promise.resolve(cached.value)
+    if (
+      cached && cached.expiresAt > Date.now() &&
+      (revision === undefined || revision === cached.value.meta?.revision)
+    ) return Promise.resolve(cached.value)
     recent.delete(sessionId)
     const generation = generations.get(sessionId) ?? 0
     let pending

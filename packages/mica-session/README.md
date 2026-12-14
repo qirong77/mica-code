@@ -52,4 +52,5 @@ const sessions = store.list(10);
 - `sessionStore.ts`：会话类型、store 契约、ID 创建和校验。
 - `localSqliteStore.ts`：本地 SQLite 的连接与持久化。
 - `liveSessions.ts`：运行中会话枚举（SQLite 租约 + 会话元数据）。
+- `cloudLiveTurn.ts` 在云端 headless 轮次持有租约期间，通过 `$MICA_HOME/live` 下的私有 Unix socket 向同机桌面提供内存中的显示帧。跨机或通道不可用时只跟随云端已保存进度。
 - `index.ts`：公共 API 聚合导出。

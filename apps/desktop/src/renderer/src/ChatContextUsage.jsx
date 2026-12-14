@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { IconChartPie } from '@tabler/icons-react'
 // `.js` 后缀是渲染层导入 TypeScript 模块的既有写法（同 `config-web.js` 的 actionClient）。
 import { ContextSourceList } from '@packages/mica-config-ui/web/components/ContextSourceList.js'
 import { readSessionContextAnalysis } from '@packages/mica-config-ui/web/api.js'
@@ -298,6 +299,7 @@ export function ChatContextUsagePanel({
  *   落在摘要卡底部的按钮上，见下面 `useNoHover` 的说明。
  */
 export const ChatContextUsage = memo(function ChatContextUsage({
+  isMobile = false,
   sessionId,
   revision,
   estimated,
@@ -463,7 +465,7 @@ export const ChatContextUsage = memo(function ChatContextUsage({
         {/* 只报已用 token 数：缓存命中率与窗口占比在卡片里看，输入条上多这两截只会更吵。
             高亮走宿主的 `tokenClass`，与卡片首屏的「已用」同一个阈值。 */}
         <span className={`chat-context-usage-tokens ${tokenClass}`.trim()}>
-          {ring.hasUsed ? formatTokens(ring.used) : '—'}
+          {ring.hasUsed ? formatTokens(ring.used) : isMobile ? <IconChartPie size={18} /> : '—'}
         </span>
       </button>
       {panel}

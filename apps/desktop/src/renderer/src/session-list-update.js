@@ -1,3 +1,17 @@
+// 租约轮询和目录增量共用同一份展示结果，增量基线本身保持不变。
+export function withSessionLeases(rows, live) {
+  if (!live) return rows
+  let next = rows
+  for (const [index, row] of rows.entries()) {
+    const active = live.has(row.id)
+    if (active === (row.remoteRunning === true)) continue
+    if (next === rows) next = rows.slice()
+    const { remoteRunning: _running, awaiting: _awaiting, ...rest } = row
+    next[index] = active ? { ...row, remoteRunning: true } : rest
+  }
+  return next
+}
+
 /** 返回 null 表示增量基线失配，调用方应重读完整索引，不能把部分行当成全部列表。 */
 export function applySessionListUpdate(previous, result, previousEtag) {
   if (result?.unchanged) return previous

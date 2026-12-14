@@ -24,6 +24,7 @@ import {
   readLocalTurnLease
 } from '@packages/mica-session/sessionStore.js'
 import { resolveMicaHome } from '@packages/mica-config/brand.js'
+import { listSessionTurnLeases } from '@packages/mica-session/liveSessions.js'
 import { createLocalStatsSource } from './stats-local.js'
 import { listSessionAnnotations, setSessionAnnotation } from './session-annotations'
 import { createSessionMover } from './session-move'
@@ -426,7 +427,8 @@ function writeSessionListCache(rows) {
   // 「正在跑」是这一刻的探测结果，不是列表内容：写进磁盘缓存后，下次启动会先拿它画一屏，
   // 而那时这一轮早就结束了（离线时甚至永远等不到刷新来纠正）——缓存里只留列表字段。
   const cacheable = rows.map(({ remoteRunning: _running, ...rest }) => rest)
-  sessionListCacheRows = cacheable
+  // 本进程的后续读取仍需看到活租约。只有跨启动的磁盘副本需要剔除它。
+  sessionListCacheRows = rows
   sessionListCacheLoaded = true
   try {
     writeFileSync(sessionListCachePath(), JSON.stringify({ savedAt: Date.now(), rows: cacheable }))
@@ -444,9 +446,11 @@ function refreshCloudSessionList() {
       // 侧栏 etag 依赖引用相等：内容没变就复用同一份数组。
       const signature = JSON.stringify(rows)
       const changed = cloudList.signature !== signature
-      if (changed) cloudList = { signature, rows }
-      writeSessionListCache(rows)
-      if (changed && cloudList.signature) notifySessionListChanged()
+      if (changed) {
+        cloudList = { signature, rows }
+        writeSessionListCache(rows)
+        broadcastStats('stats:changed', { reason: 'built' })
+      }
       return cloudList
     } finally {
       sessionListRefresh = null
@@ -460,7 +464,12 @@ function refreshCloudSessionList() {
  * 会话元数据；Session Service 的 running 投影只读 lease 索引，响应保持在几 KB 内。
  */
 async function liveSessionIds() {
-  if (!cloudSessionsEnabled()) return { supported: false, sessionIds: [] }
+  if (!cloudSessionsEnabled()) {
+    const sessionIds = listSessionTurnLeases()
+      .filter((lease) => lease.alive && lease.turnState === 'running')
+      .map((lease) => lease.sessionId)
+    return { supported: true, sessionIds }
+  }
   const result = await cloudSessionClient().running()
   return {
     supported: true,
@@ -655,7 +664,7 @@ export function registerStatsIpc() {
       // 一次全量拉取要 2–5 秒，不该让用户对着空白侧栏等。
       const cached = readSessionListCache()
       if (cached) {
-        void refreshCloudSessionList().catch(() => {})
+        if (!options.cachedOnly) void refreshCloudSessionList().catch(() => {})
         return cloudListVersions(sessionSources.project(cached, machineView), options)
       }
       const rows = (await refreshCloudSessionList()).rows

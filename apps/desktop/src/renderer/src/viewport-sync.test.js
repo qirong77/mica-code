@@ -74,6 +74,22 @@ function browser() {
 }
 
 describe('syncVisualViewport', () => {
+  it('honors the short landscape touch layout when the visual viewport shrinks', () => {
+    const b = browser()
+    const landscape = '(pointer: coarse) and (max-height: 500px)'
+    b.win.matchMedia = (query) => ({ matches: query === landscape })
+    const dispose = syncVisualViewport(b.win, b.doc, landscape)
+    b.focus()
+    b.advance(1000)
+    b.doc.dispatchEvent(new Event('pointerdown'))
+    b.viewport.height = 235
+    b.win.scrollY = 120
+    b.advance(16)
+    expect(b.properties.get('--vvh')).toBe('235px')
+    expect(b.win.scrollY).toBe(0)
+    dispose()
+  })
+
   it('starts keyboard synchronization when tapping an already focused editor without a new focus event', () => {
     const b = browser()
     const dispose = syncVisualViewport(b.win, b.doc)

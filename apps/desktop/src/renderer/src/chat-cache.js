@@ -67,16 +67,36 @@ const transcriptCache = new Map()
 let transcriptRows = 0
 
 /** Keep the handoff available until async restore succeeds, including effect setup retries. */
-export function readCachedTranscript(nodeId) {
-  return transcriptCache.get(nodeId) || null
+export function readCachedTranscript(nodeId, sessionId) {
+  const entry = transcriptCache.get(nodeId)
+  const savedSession = entry?.activity?.sessionId
+  if (sessionId !== undefined && savedSession && savedSession !== sessionId) return null
+  return entry || null
+}
+
+// 只借用上次的画面。节点卸载后仍会收到运行通知，已结束或换轮的任务不能再亮起来。
+export function previewChatActivity(entry, localRunAt, leaseActive) {
+  const activity = entry?.activity
+  if (!activity) return null
+  if (activity.localRunAt !== localRunAt) return null
+  if (activity.running && localRunAt === null && !leaseActive) return null
+  if (activity.remoteRunning && !leaseActive) return null
+  return activity
 }
 
 /** 同一节点因目录等参数重新恢复时，组件已是历史的所有者，清空状态前先交接它的候选。 */
-export function readRestoreTranscript(nodeId, previousNodeId, messages, meta, historyPage) {
+export function readRestoreTranscript(
+  nodeId,
+  previousNodeId,
+  messages,
+  meta,
+  historyPage,
+  sessionId
+) {
   if (nodeId === previousNodeId && Array.isArray(messages) && messages.length) {
     return { messages, meta, ...(historyPage ? { historyPage } : {}) }
   }
-  return readCachedTranscript(nodeId)
+  return readCachedTranscript(nodeId, sessionId)
 }
 
 /** Once mounted, the component owns the transcript; don't retain its old snapshot as well. */
@@ -87,12 +107,12 @@ export function takeCachedTranscript(nodeId) {
   return entry
 }
 
-export function writeCachedTranscript(nodeId, messages, meta, historyPage) {
+export function writeCachedTranscript(nodeId, messages, meta, historyPage, activity) {
   if (!nodeId || !Array.isArray(messages) || messages.length === 0) return
   const previous = transcriptCache.get(nodeId)
   if (previous) transcriptRows -= previous.messages.length
   transcriptCache.delete(nodeId)
-  transcriptCache.set(nodeId, { messages, meta, ...(historyPage ? { historyPage } : {}) })
+  transcriptCache.set(nodeId, { messages, meta, historyPage, activity })
   transcriptRows += messages.length
   while (transcriptCache.size > TRANSCRIPT_CACHE_LIMIT || transcriptRows > TRANSCRIPT_ROW_BUDGET) {
     const oldest = transcriptCache.keys().next().value

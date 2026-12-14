@@ -625,10 +625,7 @@ export class HeadlessTurnExecutor {
       this.throwIfTurnStopped(signal);
       const reservedRunId = agent.reserveRunId();
       this.throwIfTurnStopped(signal, reservedRunId);
-      const live =
-        this.lease && !('turnId' in this.lease)
-          ? new LiveTurnProjection(this.lease, agent, this.options.sessionController)
-          : null;
+      const live = this.lease ? new LiveTurnProjection(this.lease, agent, this.options.sessionController) : null;
       this.liveProjection = live;
       const controller = this.options.sessionController;
       controller.beginRuntimeTurn();

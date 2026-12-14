@@ -96,6 +96,20 @@ describe('cloud chat session reader', () => {
     expect(calls).toEqual(['history:cloud-fast', 'meta:cloud-fast'])
   })
 
+  it('uses the archive revision during follow and bypasses an older warm snapshot', async () => {
+    let revision = 1
+    const read = createChatSessionRead({
+      cloudClient: {
+        history: async (id) => ({ id, revision, snapshot: { conversationMessages: [] } }),
+        meta: async () => ({ revision: revision + 1, turnState: 'running' })
+      },
+      decode: async (row) => row
+    })
+    expect((await read('child')).meta.revision).toBe(1)
+    revision++
+    expect((await read('child', 2)).meta.revision).toBe(2)
+  })
+
   it('keeps a full decoded context instead of the service approximation', () => {
     const projected = {
       contextUsage: { totalTokens: 400, estimated: true },

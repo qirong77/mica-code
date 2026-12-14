@@ -14,7 +14,7 @@ function isEditing(element) {
 }
 
 /** 同步根容器的可见区域；返回 disposer，供 React effect 与事件时序测试共用。 */
-export function syncVisualViewport(win, doc) {
+export function syncVisualViewport(win, doc, mobileQuery = '(max-width: 767px)') {
   const viewport = win?.visualViewport
   const root = doc?.documentElement
   if (!viewport || !root) return undefined
@@ -44,7 +44,7 @@ export function syncVisualViewport(win, doc) {
     // 再保留这次页面滚动会把整个 shell 推走（甚至只剩底栏）。只复位页面，不动聊天滚动区；
     // 用户双指缩放后的平移则必须保留。高度还没算进键盘时，也保留浏览器原生的避让。
     if (
-      win.matchMedia('(max-width: 767px)').matches &&
+      win.matchMedia(mobileQuery).matches &&
       Math.abs((viewport.scale || 1) - 1) < 0.02 &&
       ((editing && fullHeight - metrics.height >= KEYBOARD_MIN_INSET) ||
         (!editing && win.performance.now() < restoreUntil)) &&
@@ -80,7 +80,7 @@ export function syncVisualViewport(win, doc) {
     if (frame === null) frame = win.requestAnimationFrame(tick)
   }
   const onPointer = (event) => {
-    if (!win.matchMedia('(max-width: 767px)').matches) return
+    if (!win.matchMedia(mobileQuery).matches) return
     // iOS 可以让输入框先获得焦点而不弹键盘（例如加载会话后的自动聚焦、点键盘的完成）。
     // 再点同一个输入框不会有 focusin，视口事件也可能晚到；从触摸本身启动复查。
     // pointerup 再续一次，覆盖长按结束后才弹出键盘的情况。

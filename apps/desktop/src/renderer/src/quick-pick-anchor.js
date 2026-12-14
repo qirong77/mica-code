@@ -59,20 +59,31 @@ export function useQuickPickAnchor(anchorRef, { align = 'start', enabled = true 
         setStyle(null)
         return
       }
+      // 补全层在移动端位于随键盘缩小、平移的 #root 内，按同一坐标系算上方空间。
+      const root = anchor.closest('.main-chat.is-mobile')?.closest('#root')
+      const viewport = root?.getBoundingClientRect()
+      const rect = anchor.getBoundingClientRect()
       setStyle(
         anchoredQuickPickStyle({
-          rect: anchor.getBoundingClientRect(),
+          rect: viewport
+            ? { left: rect.left, right: rect.right, top: rect.top - viewport.top, bottom: rect.bottom - viewport.top }
+            : rect,
           viewportWidth: window.innerWidth,
-          viewportHeight: window.innerHeight,
+          viewportHeight: viewport?.height ?? window.innerHeight,
           align
         })
       )
     }
     measure()
     const toolbar = anchorRef?.current?.closest('.chat-workspace-toolbar')
-    const observer = toolbar ? new ResizeObserver(measure) : null
+    const observer = anchorRef?.current && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null
+    if (observer) {
+      observer.observe(anchorRef.current)
+      const root = anchorRef.current.closest('.main-chat.is-mobile')?.closest('#root')
+      if (root) observer.observe(root)
+    }
     if (toolbar) {
-      observer.observe(toolbar)
+      observer?.observe(toolbar)
       toolbar.addEventListener('scroll', measure, { passive: true })
     }
     window.addEventListener('resize', measure)

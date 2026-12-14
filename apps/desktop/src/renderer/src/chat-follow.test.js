@@ -1,5 +1,5 @@
 import { expect, it, mock } from 'bun:test'
-import { externalDisplayRows, startExternalFollow } from './chat-follow.js'
+import { externalDisplayRows, externalTurnPhase, startExternalFollow } from './chat-follow.js'
 
 const user = { role: 'user', text: 'hi' }
 const checkpoint = { role: 'assistant', kind: 'reasoning', activeCheckpoint: true, text: 'old' }
@@ -7,6 +7,13 @@ const preview = { sequence: 1, baseRevision: 3, savedRevision: 5, text: 'draft',
   { id: 'r', kind: 'reasoning', text: 'thinking', at: 300 },
   { id: 't', kind: 'tool', name: 'read', status: 'completed', at: 400, finishedAt: 450 }
 ] }
+
+it('uses the observed phase for the status line without treating a finished tool as still running', () => {
+  expect(externalTurnPhase(preview, ['read'])).toBe('working')
+  expect(externalTurnPhase(preview, [])).toBe('streaming')
+  expect(externalTurnPhase({ ...preview, text: '' }, [])).toBe('connecting')
+  expect(externalTurnPhase({ activity: preview.activity.slice(0, 1) }, [])).toBe('thinking')
+})
 
 it('keeps one stream row, replaces failed attempts, and never appends a draft to a different commit', () => {
   const history = [user, checkpoint]

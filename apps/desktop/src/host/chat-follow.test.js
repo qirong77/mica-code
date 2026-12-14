@@ -136,13 +136,11 @@ it('does not follow without a live writer and rejects an invalid session id', as
   expect(archive).not.toHaveBeenCalled()
 })
 
-// 云模式：没有本机租约，也没有实时尾巴，变化信号只有会话存档的 revision / turnState。
-// 派生会话（子代理）就跑在这条路径上——它的轮次事件永远到不了桌面端。
 describe('createCloudTurnReader', () => {
   const metaOf = (revision, turnState = 'running') => ({ id: 's', revision, turnState })
 
   function setup(meta) {
-    const readArchive = mock(async (_id, from) => ({ page: { rows: [], from }, meta: { revision: 7 } }))
+    const readArchive = mock(async (_id, from) => ({ page: { rows: [], from }, meta }))
     return {
       readArchive,
       read: createCloudTurnReader({ readMeta: async () => meta, readArchive })
@@ -173,6 +171,32 @@ describe('createCloudTurnReader', () => {
     const { read: follow, readArchive } = setup(metaOf(7, 'completed'))
     expect(await follow({ sessionId: 's' })).toEqual({ status: 'ended' })
     expect(readArchive).not.toHaveBeenCalled()
+  })
+
+  it('streams same-machine cloud activity without fetching a new archive on every frame', async () => {
+    const readMeta = mock(async () => metaOf(9, 'completed'))
+    const readArchive = mock(async (_id, from, revision) => ({ page: { from }, meta: { revision } }))
+    const invalidate = mock()
+    let frame = { turn: 't1', sequence: 1, preview: { ...display, savedRevision: 7 } }
+    const follow = createCloudTurnReader({ readLive: () => frame, readMeta, readArchive, invalidate })
+    const sample = (since) => follow({ sessionId: 's', since, from: 'first' })
+    const first = await sample()
+    expect(first).toMatchObject({ status: 'following', cursor: { turn: 't1', history: 7, live: 1 } })
+    expect(await sample(first.cursor)).toEqual({ status: 'unchanged' })
+    frame.sequence++
+    const second = await sample(first.cursor)
+    expect(second.preview.activity).toEqual(display.activity)
+    expect(second.archive).toBeUndefined()
+    expect(readArchive).toHaveBeenCalledTimes(1)
+    frame.preview.savedRevision++
+    const next = await sample(second.cursor)
+    expect(next.archive.meta.revision).toBe(8)
+    frame.turn = 't2'
+    expect((await sample(next.cursor)).cursor.turn).toBe('t2')
+    expect(readMeta).not.toHaveBeenCalled()
+    frame = null
+    expect(await sample(next.cursor)).toEqual({ status: 'ended' })
+    expect(invalidate).toHaveBeenCalledWith('s')
   })
 
   it('rejects an invalid session id and a missing revision', async () => {

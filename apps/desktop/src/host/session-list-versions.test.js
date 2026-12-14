@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test'
 import { createSessionListVersions } from './session-list-versions.js'
-import { applySessionListUpdate } from '../renderer/src/session-list-update.js'
+import { liveSessionRowState } from '../renderer/src/session-state.js'
+import { applySessionListUpdate, withSessionLeases } from '../renderer/src/session-list-update.js'
 
 const row = (id, extra = {}) => ({
   id,
@@ -11,6 +12,20 @@ const row = (id, extra = {}) => ({
 })
 
 describe('session index versions', () => {
+  it('lights a child on a warm list and keeps a stale directory delta from reviving it', () => {
+    const rows = [row('parent'), row('child', { parentSessionId: 'parent' }), row('idle')]
+    const list = createSessionListVersions()
+    const first = list(rows)
+    const running = withSessionLeases(rows, new Set(['child']))
+    expect(liveSessionRowState(running[1])).toBe('running')
+    expect(running[0]).toBe(rows[0])
+    expect(rows[1].remoteRunning).toBeUndefined()
+    const update = list(running, { since: first.etag, delta: true })
+    const base = applySessionListUpdate(rows, update, first.etag)
+    expect(liveSessionRowState(withSessionLeases(base, new Set())[1])).toBeNull()
+    expect(base[1].remoteRunning).toBe(true)
+  })
+
   it('sends a full initial index and no data for an unchanged version', () => {
     const list = createSessionListVersions()
     const rows = [row('a'), row('b')]

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { IconCheck, IconRobot, IconSearch } from '@tabler/icons-react'
-import { Select } from '@mica-config-ui/web'
+import { IconCheck, IconChevronDown, IconRobot, IconSearch, IconX } from '@tabler/icons-react'
+import { ArcoAction, Select } from '@mica-config-ui/web'
 import { modelTriggerLabel } from './chat-model-identity'
 
 const EFFORT_LABELS = {
@@ -64,6 +64,7 @@ function modelShortName(modelId) {
  * 撑开。收起时整块卸载，不留空弹层（空 options 闪「没有可用模型」就是这么来的）。
  */
 export function ComposerModelPicker({
+  isMobile = false,
   catalog,
   value,
   open,
@@ -102,7 +103,7 @@ export function ComposerModelPicker({
 
   // 固定宽高、贴着触发器右缘：面板不随模型多少伸缩，指针底下那几行也就不会动。
   useLayoutEffect(() => {
-    if (!open) {
+    if (!open || isMobile) {
       setPosition(null)
       return undefined
     }
@@ -127,7 +128,7 @@ export function ComposerModelPicker({
       window.removeEventListener('resize', place)
       window.removeEventListener('scroll', place, true)
     }
-  }, [open])
+  }, [isMobile, open])
 
   // 点面板外收起：面板 portal 在 body 上，容器的 pointerleave 判断不到它。
   useEffect(() => {
@@ -184,6 +185,7 @@ export function ComposerModelPicker({
   const effortLabel = effort && effort !== '—' ? effort : ''
   const modelLabel = modelTriggerLabel(value)
   const label = modelLabel && effortLabel ? `${modelLabel}_${effortLabel}` : modelLabel
+  const compactLabel = [modelShortName(modelLabel), effortLabel].filter(Boolean).join(' · ')
   return (
     <div className="composer-picker composer-model-picker" data-no-chat-focus>
       <button
@@ -201,27 +203,37 @@ export function ComposerModelPicker({
             return
           }
           onVisibleChange(true)
-          requestAnimationFrame(() => searchRef.current?.focus())
+          if (!isMobile) requestAnimationFrame(() => searchRef.current?.focus())
         }}
       >
-        <span className="composer-picker-trigger-label">{label}</span>
+        <span className="composer-picker-trigger-label">{isMobile ? compactLabel || '选择模型' : label}</span>
+        {isMobile && <IconChevronDown size={14} aria-hidden="true" />}
       </button>
       {open &&
-        position &&
+        (isMobile || position) &&
         createPortal(
           <div
             ref={panelRef}
             className="composer-model-panel"
+            data-mobile={isMobile || undefined}
             data-no-chat-focus
             role="dialog"
             aria-label="选择模型与推理强度"
-            style={{
+            style={isMobile ? undefined : {
               left: position.left,
               top: position.top,
               width: position.width,
               height: position.height
             }}
           >
+            {isMobile && (
+              <header className="composer-model-panel-header">
+                选择模型与推理强度
+                <ArcoAction iconOnly aria-label="关闭模型选择" onClick={() => onVisibleChange(false)}>
+                  <IconX size={18} />
+                </ArcoAction>
+              </header>
+            )}
             <div className="composer-model-panel-body">
               <div className="composer-model-panel-main">
                 <label className="composer-model-panel-search">

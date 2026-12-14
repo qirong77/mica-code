@@ -81,17 +81,20 @@
   }
 }
 
-/* Match App's mobile layout, including portrait, short landscape and forced preview. */
+/* Use the actual chat height after keyboard and safe-area adjustments. */
 .main-chat.is-mobile .chat-conversation-layout {
-  --chat-control-height: 36px;
+  container-type: size;
+  --chat-control-height: 40px;
+  --mobile-gutter: max(12px, env(safe-area-inset-left), env(safe-area-inset-right));
 }
 
 .main-chat.is-mobile :is(.chat-transcript, .chat-bottom-dock) {
-  --session-gutter: max(14px, env(safe-area-inset-left), env(safe-area-inset-right));
+  --session-gutter: var(--mobile-gutter);
 }
 
 .main-chat.is-mobile .chat-scroll {
   scrollbar-gutter: auto;
+  overscroll-behavior-y: contain;
 }
 
 .main-chat.is-mobile .chat-transcript {
@@ -102,48 +105,107 @@
   max-width: 94%;
 }
 
-/* Keep the composer from growing with every plugin shortcut. All shortcuts remain scrollable. */
+/* An empty chat keeps the input in the same place as an ongoing conversation. */
+.main-chat.is-mobile .chat-start {
+  justify-content: flex-end;
+  padding: 0;
+}
+
+.main-chat.is-mobile .chat-start > .chat-bottom-dock {
+  width: calc(min(100cqi, var(--session-column)) - 2 * var(--session-gutter));
+}
+
+.main-chat.is-mobile .chat-start-title {
+  position: absolute;
+  bottom: calc(100% + clamp(16px, 18cqb, 180px));
+  width: 100%;
+  margin: 0;
+  font-size: 23px;
+}
+
+.main-chat.is-mobile .chat-conversation-layout > .chat-bottom-dock {
+  padding-block: 2px max(8px, env(safe-area-inset-bottom));
+  max-height: calc(100% - min(16%, 96px));
+}
+
+.main-chat.is-mobile .chat-status-dock {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: min(144px, 18cqb);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.main-chat.is-mobile .chat-task-grid {
+  grid-template-columns: 16px 8ch 7ch max-content minmax(0, 6ch) minmax(0, 1fr);
+  padding-inline: 0;
+  column-gap: 6px;
+}
+
+.main-chat.is-mobile .chat-task-type {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Keep shortcuts reachable in one horizontal strip. */
 .main-chat.is-mobile .chat-workspace-toolbar {
   flex-wrap: nowrap;
   gap: 4px;
   max-height: none;
   overflow: auto hidden;
+  scrollbar-width: none;
   margin-bottom: 4px;
   padding-inline: 0;
 }
 
 .main-chat.is-mobile .chat-workspace-toolbar > * {
   flex: none;
+  max-width: 64%;
 }
 
 .main-chat.is-mobile .chat-workspace-toolbar .arco-btn {
-  min-height: 36px;
+  min-height: 40px;
+  min-width: 40px;
+  border-radius: 10px;
+  padding-inline: 8px;
+  color: var(--color-fg-soft);
 }
 
 .main-chat.is-mobile .chat-workspace-toolbar .chat-context-action {
-  width: 36px;
+  width: 40px;
   justify-content: center;
   padding: 0;
 }
 
 .main-chat.is-mobile .chat-composer {
-  border-radius: 12px;
+  border-radius: 20px;
+  padding: 3px 6px 6px;
 }
 
 .main-chat.is-mobile .chat-composer-input > textarea {
-  min-height: 44px;
-  max-height: min(180px, max(44px, calc(var(--vvh, 100dvh) * 0.25)));
-  padding: 8px 6px 4px;
+  min-height: 46px;
+  max-height: clamp(44px, 25cqb, 174px);
+  padding: 9px 9px 6px;
   font-size: max(16px, var(--chat-text-size));
+  line-height: 1.45;
+  overscroll-behavior: contain;
+  scroll-padding-block: 6px;
 }
 
 .main-chat.is-mobile .chat-composer-attachments {
-  max-height: min(110px, calc(var(--vvh, 100dvh) * 0.16));
+  max-height: min(96px, 14cqb);
+  overscroll-behavior: contain;
+}
+
+.main-chat.is-mobile .chat-composer-quote-remove.arco-btn {
+  width: 36px;
+  height: 36px;
 }
 
 .main-chat.is-mobile .chat-composer-actions {
-  --chat-control-height: 32px;
+  --chat-control-height: 44px;
   gap: 4px;
+  font-size: 13px;
 }
 
 .main-chat.is-mobile .composer-input-tools {
@@ -153,7 +215,7 @@
 }
 
 .main-chat.is-mobile .composer-input-tools > .composer-role-picker {
-  width: 36px;
+  width: 40px;
   max-width: none;
 }
 
@@ -166,7 +228,9 @@
   max-width: none;
   flex-wrap: nowrap;
   align-self: center;
-  gap: 2px;
+  gap: 4px;
+  padding: 0;
+  background: none;
 }
 
 .main-chat.is-mobile .composer-execute-tools > :not(.composer-model-picker) {
@@ -174,28 +238,167 @@
 }
 
 .main-chat.is-mobile .composer-execute-tools > .composer-model-picker {
+  flex: 1 1 0;
   min-width: 0;
+  max-width: none;
+  font-size: inherit;
 }
 
-.main-chat.is-mobile .composer-model-picker .arco-cascader-view {
+.main-chat.is-mobile .composer-model-picker .composer-picker-trigger {
+  color: var(--color-fg-soft);
+  padding-inline: 10px 8px;
+}
+
+.main-chat.is-mobile .composer-model-picker .composer-picker-trigger,
+.main-chat.is-mobile .chat-composer-more-trigger.arco-btn {
+  background: var(--color-panel-hi);
+  border-radius: 999px;
+}
+
+.main-chat.is-mobile .composer-execute-tools .chat-context-usage {
+  justify-content: center;
+  min-width: 40px;
+  max-width: 22%;
   padding-inline: 4px;
 }
 
-.main-chat.is-mobile .chat-context-usage {
-  width: auto;
-  min-width: 32px;
-  padding-inline: 6px;
+.main-chat.is-mobile .composer-execute-tools .composer-submit.arco-btn:disabled {
+  color: var(--color-fg-muted);
+  background: var(--color-panel-hi);
+}
+
+.main-chat.is-mobile .composer-execute-tools .chat-composer-queue-send.arco-btn {
+  color: var(--color-canvas);
+  background: var(--color-fg-strong);
+  border-radius: 50%;
+}
+
+.main-chat.is-mobile .chat-composer-actions :is(button, .arco-select-view),
+.main-chat.is-mobile .chat-workspace-toolbar button {
+  touch-action: manipulation;
+}
+
+.main-chat.is-mobile .chat-composer-actions button:active:not(:disabled) {
+  opacity: 0.75;
+}
+
+.main-chat.is-mobile .chat-composer-more-menu.mica-picker-surface {
+  width: min(272px, calc(100cqi - 48px));
+  min-width: 0;
+  max-height: min(384px, calc(100cqb - 84px));
+  padding: 6px;
+  border-radius: 14px;
+  overscroll-behavior: contain;
+}
+
+.main-chat.is-mobile .chat-composer-more-menu .mica-menu-item.arco-btn,
+.main-chat.is-mobile .chat-completion-palette .quick-pick-option {
+  min-height: 44px;
+  font-size: 14px;
 }
 
 .main-chat.is-mobile .chat-status-line {
   display: flex;
-  flex-wrap: wrap;
+  align-items: center;
   justify-content: space-between;
-  gap: 2px 8px;
+  gap: 8px;
+  padding-inline: 6px;
+  font-size: 12px;
 }
 
-.main-chat.is-mobile .chat-status-line > :empty {
+.main-chat.is-mobile .chat-status-primary {
+  min-width: 0;
+  flex-wrap: nowrap;
+}
+
+.main-chat.is-mobile .chat-status-primary > span:first-of-type {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.main-chat.is-mobile .chat-status-line > :empty,
+.main-chat.is-mobile .chat-completion-palette .quick-pick-status {
   display: none;
+}
+
+/* Keyboard or landscape. Keep the action row fixed and let secondary content scroll. */
+@container chat-pane (max-height: 440px) {
+  .main-chat.is-mobile .chat-start-title {
+    display: none;
+  }
+
+  .main-chat.is-mobile .chat-bottom-dock:has(textarea:focus) .chat-workspace-toolbar {
+    display: none;
+  }
+
+  .main-chat.is-mobile .chat-conversation-layout > .chat-bottom-dock:has(textarea:focus) {
+    padding-bottom: 4px;
+  }
+
+  .main-chat.is-mobile .chat-composer-input > textarea {
+    min-height: 40px;
+    max-height: clamp(40px, 21cqb, 88px);
+    padding-block: 7px 4px;
+  }
+}
+
+/* The picker is a body portal. Follow the visible viewport as the search keyboard moves. */
+.composer-model-panel[data-mobile] {
+  inset-inline: max(8px, env(safe-area-inset-left)) max(8px, env(safe-area-inset-right));
+  top: calc(var(--vvh-top, 0px) + var(--vvh, 100dvh) - max(8px, env(safe-area-inset-bottom)));
+  transform: translateY(-100%);
+  height: min(480px, calc(var(--vvh, 100dvh) - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
+  max-width: 520px;
+  margin-inline: auto;
+  border-radius: 18px;
+}
+
+.composer-model-panel-header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  padding-inline: 14px 4px;
+  border-bottom: 1px solid var(--color-line);
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--color-fg-strong);
+}
+
+.composer-model-panel-header .arco-btn {
+  width: 44px;
+  height: 44px;
+}
+
+.composer-model-panel[data-mobile] .composer-model-panel-side {
+  width: clamp(94px, 29%, 142px);
+  overscroll-behavior: contain;
+}
+
+.composer-model-panel[data-mobile] .composer-model-panel-side-title {
+  font-size: 12px;
+  margin: 6px;
+}
+
+.composer-model-panel[data-mobile] .composer-model-panel-side-title span {
+  display: none;
+}
+
+.composer-model-panel[data-mobile] .composer-model-panel-search {
+  flex: none;
+  height: 40px;
+  border-radius: 10px;
+}
+
+.composer-model-panel[data-mobile] .composer-model-panel-search input {
+  font-size: 16px;
+}
+
+.composer-model-panel[data-mobile] :is(.composer-model-panel-row, .composer-model-panel-effort) {
+  height: 44px;
+  border-radius: 8px;
+  font-size: 14px;
 }
 
 @media (hover: none) and (max-height: 500px) {

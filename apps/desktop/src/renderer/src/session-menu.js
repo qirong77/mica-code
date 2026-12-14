@@ -39,16 +39,28 @@ export function draftMenuItems() {
   return [['rename', '重命名'], 'separator', ['delete', '删除对话', true]]
 }
 
+/** 侧栏文本文件（Recent 里的真实 .md 文件）的右键菜单。 */
+export function documentMenuItems() {
+  return [
+    ['rename', '重命名'],
+    ['reveal-document', '在访达中显示'],
+    'separator',
+    ['delete', '删除文件', true]
+  ]
+}
+
 /**
  * 「重命名」该进哪一行的编辑态。
  *
- * 右键菜单的载荷两种形态：会话行带 `session`，草稿行（还未绑定真实会话的新对话）只带
- * `draft`。按 `session` 去取 id 会在草稿上抛错，编辑态永远进不去——新对话看起来就是
- * 「点了重命名没反应」。所以两种都要认，都没有时返回 null（调用方什么都不做）。
+ * 右键菜单的载荷三种形态：会话行带 `session`，草稿行（还未绑定真实会话的新对话）只带
+ * `draft`，文本文件行带 `document`。按 `session` 去取 id 会在草稿上抛错，编辑态永远进不去
+ * ——新对话看起来就是「点了重命名没反应」。所以三种都要认，都没有时返回 null（调用方
+ * 什么都不做）。
  */
 export function renameTargetOf(menuPayload) {
   if (menuPayload?.session?.id) return { kind: 'session', id: menuPayload.session.id }
   if (menuPayload?.draft?.id) return { kind: 'draft', id: menuPayload.draft.id }
+  if (menuPayload?.document?.id) return { kind: 'document', id: menuPayload.document.id }
   return null
 }
 

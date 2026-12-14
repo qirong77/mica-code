@@ -5188,7 +5188,7 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
 
 /* ---------------------------------------------------------------- 移动端 */
 
-@media (max-width: 767px) {
+@media (max-width: 767px), (pointer: coarse) and (hover: none) and (max-width: 1024px) and (max-height: 500px) {
   /* 手机浏览器地址栏会伸缩，100% 会露出一截；dvh 跟随可视视口。--vvh 由
      hooks.js 的 useVisualViewportHeight 写入，软键盘弹起时可见区变小 —— dvh 只
      跟随地址栏、不跟随键盘，底部输入条和终端功能键条会留在键盘下面。未挂载

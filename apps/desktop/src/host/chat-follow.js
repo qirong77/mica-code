@@ -44,26 +44,33 @@ async function readSqliteTurn({ sessionId, since, from, isLocalRunning, readArch
   return { status: 'following', cursor: { turn, history, live: liveCursor }, preview, ...(archive ? { archive } : {}) }
 }
 
-/**
- * 云模式下的同一个跟随：没有本机租约、也没有实时尾巴，唯一的信号是这条会话存档自己的
- * `revision` 与 `turnState`。
- *
- * 派生会话（子代理）就跑在别的进程里、写的是云端，本页永远收不到它的轮次事件；少了这条
- * 读取，那条会话在界面里只能是一张静止的历史。游标形状与本地一致，渲染层的跟随循环
- * 因此不需要知道会话存在哪里。
- */
-export function createCloudTurnReader({ readMeta, readArchive } = {}) {
+/** 同机写者的显示帧只在内存中。跨机跟随仍按服务端确认的版本读取。 */
+export function createCloudTurnReader({ readMeta, readArchive, readLive, invalidate } = {}) {
   return async function readCloudTurn({ sessionId, since, from } = {}) {
     if (!isValidSessionId(sessionId)) throw new Error('无效的会话 ID')
-    const meta = await readMeta(sessionId)
-    if (!meta) return { status: 'ended' }
-    // 存档里的 turnState 是这个写入者自己最后保存的状态：它已经不是 running，
-    // 就说明没有人在写这一轮（云模式拿不到租约，这是唯一能收尾的信号）。
-    const revision = Number.isSafeInteger(meta.revision) ? meta.revision : null
-    if (revision === null || meta.turnState !== 'running') return { status: 'ended' }
-    const turn = String(meta.id || sessionId)
-    if (since?.turn === turn && since?.history === revision) return { status: 'unchanged' }
-    const archive = await readArchive(sessionId, from)
-    return { status: 'following', cursor: { turn, history: revision, live: 0 }, preview: null, archive }
+    const live = await readLive?.(sessionId)
+    const turn = live?.turn || sessionId
+    const sequence = live?.sequence ?? 0
+    const preview = live?.preview ?? null
+    let revision = preview?.savedRevision
+    if (!preview) {
+      const meta = await readMeta(sessionId)
+      if (!Number.isSafeInteger(meta?.revision) || meta.turnState !== 'running') {
+        invalidate?.(sessionId)
+        return { status: 'ended' }
+      }
+      revision = meta.revision
+    }
+    // 只改了实时尾部，无需每 400ms 发一次云端请求。
+    const sameHistory = since?.turn === turn && since.history >= revision
+    if (sameHistory && since.live === sequence) return { status: 'unchanged' }
+    const archive = sameHistory ? null : await readArchive(sessionId, from, revision)
+    if (archive && archive.meta.revision < revision) return { status: 'retry' }
+    return {
+      status: 'following',
+      cursor: { turn, history: archive?.meta.revision ?? since?.history ?? revision, live: sequence },
+      preview,
+      ...(archive ? { archive } : {})
+    }
   }
 }

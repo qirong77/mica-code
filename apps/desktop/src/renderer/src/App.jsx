@@ -28,7 +28,7 @@ import {
   pruneCachedTranscripts
 } from './chat-cache'
 import { createReadQueue } from './read-queue'
-import { applySessionListUpdate } from './session-list-update'
+import { applySessionListUpdate, withSessionLeases } from './session-list-update'
 import { setConfigWebFileOpener } from './config-web'
 import { PluginEntries, PluginHeaderEntries } from './PluginEntries'
 import { loadPluginPageEntry } from './plugin-entries'
@@ -59,6 +59,8 @@ const { FilesView, QuickSearch, SettingsView, TerminalHost } = {
   SettingsView: lazyView(() => import('./SettingsView'), 'SettingsView', { overlay: true }),
   TerminalHost: lazyView(() => import('./TerminalHost'), 'TerminalHost')
 }
+// 侧栏文本文件的编辑器：和 FilesView 一样按需加载（它要 monaco），但只占对话区那一块。
+const DocumentPane = lazyView(() => import('./DocumentPane'), 'DocumentPane')
 import {
   CHAT_MOBILE_QUERY,
   longPressHandlers,
@@ -866,6 +868,12 @@ export default function App({ takeInitialPreview } = {}) {
   }, [applyAnnotations])
   const [projects, setProjects] = useState({ version: 1, groups: [], assignments: {} })
   const projectsRef = useLatest(projects)
+  // 侧栏 Recent 顶部的文本文件（`$MICA_HOME/documents/` 里的真实文件，见 host/documents.js）。
+  // 页面只拿列表，内容交给编辑器那条现成的读写链路。
+  const [documents, setDocuments] = useState([])
+  const documentsRef = useLatest(documents)
+  // 正在主区打开的文本文件（Recent 里点开的那一份）。null = 主区显示对话。
+  const [openDocument, setOpenDocument] = useState(null)
   const sessionsRef = useLatest(sessions)
   // 新建但还没绑定真实会话的草稿归属：草稿是界面状态里的临时节点，归属等它拿到
   // sessionId 才落盘（见 moveSession），在那之前只记在渲染层。
@@ -930,6 +938,7 @@ export default function App({ takeInitialPreview } = {}) {
   // 省掉「1273 条 × 每 10 秒 × 每个窗口」的序列化与 IPC。
   const sessionsEtag = useRef('')
   const sessionIndexRef = useRef([])
+  const liveSessionIdsRef = useRef(null)
   useEffect(() => {
     const reads = createReadQueue(async (isCurrent) => {
       const cachedOnly = !needsSessionScan.current
@@ -948,7 +957,7 @@ export default function App({ takeInitialPreview } = {}) {
             }
             if (!next) throw new Error('会话索引响应无效')
             sessionIndexRef.current = next
-            applySessions(next)
+            applySessions(withSessionLeases(next, liveSessionIdsRef.current))
             if (typeof result?.etag === 'string') sessionsEtag.current = result.etag
           })
           .catch((error) => console.error('load sessions failed', error)),
@@ -966,37 +975,6 @@ export default function App({ takeInitialPreview } = {}) {
     if (!options?.cachedOnly) needsSessionScan.current = true
     void sessionReads.current?.refresh({ trailing: options?.trailing !== false })
   }, [])
-  const refreshRunningSessions = useCallback(() => {
-    // Old renderers can be paired with a runtime that predates this endpoint;
-    // absence is not an error, the full-list refresh still carries the state.
-    if (typeof window.mica.stats.runningSessions !== 'function') return Promise.resolve()
-    return window.mica.stats
-      .runningSessions()
-      .then((result) => {
-        if (result?.supported !== true) return
-        const live = new Set(
-          Array.isArray(result?.sessionIds)
-            ? result.sessionIds.filter((id) => typeof id === 'string' && id)
-            : []
-        )
-        const current = sessionIndexRef.current
-        if (!current.length) return
-        let changed = false
-        const next = current.map((row) => {
-          const active = live.has(row.id)
-          if (active === (row.remoteRunning === true)) return row
-          changed = true
-          if (active) return { ...row, remoteRunning: true }
-          const { remoteRunning: _remoteRunning, ...rest } = row
-          return rest
-        })
-        if (changed) {
-          sessionIndexRef.current = next
-          applySessions(next)
-        }
-      })
-      .catch((error) => console.error('load running sessions failed', error))
-  }, [applySessions])
   // Warm starts already have a session-index cache. Show it while the foreground
   // conversation is still restoring, then let the full refresh start when that
   // first read releases the connection.
@@ -1122,6 +1100,39 @@ export default function App({ takeInitialPreview } = {}) {
       })
       .catch((error) => console.error('load sidebar layout failed', error))
   }, [])
+
+  /**
+   * 侧栏文本文件（Recent 顶部的笔记类文件）。
+   *
+   * 宿主的每个写操作（新建 / 改名 / 删除 / 排序）都返回整份列表：文件少、顺序又要
+   * 保持一致，页面不必自己猜新顺序，直接整份替换。
+   */
+  const applyDocuments = useCallback((list) => {
+    setDocuments(Array.isArray(list) ? list : [])
+  }, [])
+  const refreshDocuments = useCallback(
+    () =>
+      window.mica.documents
+        .list()
+        .then(applyDocuments)
+        .catch((error) => console.error('load documents failed', error)),
+    [applyDocuments]
+  )
+  useEffect(() => {
+    void refreshDocuments()
+  }, [refreshDocuments])
+  const documentAction = useCallback(
+    (run, message) =>
+      Promise.resolve()
+        .then(run)
+        .then(applyDocuments)
+        .catch((error) => {
+          console.error(message, error)
+          showToast(error?.message || message, true)
+          void refreshDocuments()
+        }),
+    [applyDocuments, refreshDocuments, showToast]
+  )
 
   /**
    * 置顶只在本机覆盖显示；移动到分组或 Recent 才修改共享归属。
@@ -1361,30 +1372,51 @@ export default function App({ takeInitialPreview } = {}) {
     refreshSessions()
     refreshMachines()
     refreshSidebar()
-    let lastFullSessionRefresh = 0
-    const tick = () => {
-      if (document.visibilityState !== 'visible' || !document.hasFocus()) return
-      const hasRunningSession = sessionsRef.current.some((row) => row?.remoteRunning === true)
-      const now = Date.now()
-      if (hasRunningSession) {
-        void refreshRunningSessions()
-        if (now - lastFullSessionRefresh >= RUNNING_SESSION_LIST_REFRESH_MS) {
-          lastFullSessionRefresh = now
+    let lastFullSessionRefresh = Date.now()
+    const foreground = () => document.visibilityState === 'visible' && document.hasFocus()
+    // 第一条子会话也可能是唯一的写者，不能先等目录里有绿点才开始查租约。
+    const leases = createReadQueue(
+      async (isCurrent) => {
+        const result = await window.mica.stats.runningSessions()
+        if (!isCurrent() || !result?.supported || !Array.isArray(result.sessionIds)) return
+        const live = new Set(result.sessionIds.filter((id) => typeof id === 'string' && id))
+        const previous = liveSessionIdsRef.current
+        liveSessionIdsRef.current = live
+        if (!live.size && previous?.size === 0) return
+        const next = withSessionLeases(sessionIndexRef.current, live)
+        applySessions(next)
+        // 派出的会话还没出现在目录里，立即补齐标题和父子关系。
+        if (live.size && next.filter((row) => row.remoteRunning).length < live.size) {
+          lastFullSessionRefresh = Date.now()
           refreshSessions({ trailing: false })
         }
-        return
+      },
+      {
+        canRead: foreground,
+        onError(error) {
+          liveSessionIdsRef.current = null
+          console.error('load running sessions failed', error)
+        }
       }
-      lastFullSessionRefresh = now
+    )
+    const tick = () => {
+      if (!foreground()) return
+      void leases.refresh()
+      const interval = liveSessionIdsRef.current?.size
+        ? RUNNING_SESSION_LIST_REFRESH_MS
+        : SESSION_POLL_MS
+      if (Date.now() - lastFullSessionRefresh < interval) return
+      lastFullSessionRefresh = Date.now()
       refreshSessions({ trailing: false })
     }
-    const timer = window.setInterval(tick, SESSION_POLL_MS)
-    const runningTimer = window.setInterval(() => {
-      if (sessionsRef.current.some((row) => row?.remoteRunning === true)) tick()
-    }, RUNNING_SESSION_POLL_MS)
+    tick()
+    const runningTimer = window.setInterval(tick, RUNNING_SESSION_POLL_MS)
     // 定时器在后台页签会被节流，回到前台可能要等到下一个周期；重新可见时立刻补一次，
     // 这样间隔放宽之后也不会有「回来先看到旧状态」的观感损失。
     const onVisibility = () => {
-      if (document.visibilityState === 'visible' && document.hasFocus()) {
+      if (foreground()) {
+        void leases.refresh()
+        lastFullSessionRefresh = Date.now()
         refreshSessions()
         refreshSidebar()
       }
@@ -1392,6 +1424,7 @@ export default function App({ takeInitialPreview } = {}) {
     window.addEventListener('focus', onVisibility)
     document.addEventListener('visibilitychange', onVisibility)
     const onResync = () => {
+      void leases.refresh()
       refreshSessions({ cachedOnly: true })
       refreshMachines()
       refreshSidebar()
@@ -1411,7 +1444,7 @@ export default function App({ takeInitialPreview } = {}) {
     const offAnnotations = window.mica.stats.onAnnotationsChanged?.(() => refreshAnnotations())
     const offSidebar = window.mica.stats.onSidebarLayoutChanged?.(refreshSidebar)
     return () => {
-      clearInterval(timer)
+      leases.dispose()
       clearInterval(runningTimer)
       window.removeEventListener('focus', onVisibility)
       document.removeEventListener('visibilitychange', onVisibility)
@@ -1421,7 +1454,7 @@ export default function App({ takeInitialPreview } = {}) {
       offSidebar?.()
       sidebarRead.current++
     }
-  }, [foregroundReady, refreshSidebar, refreshAnnotations, refreshMachines, refreshRunningSessions, refreshSessions, sessionsRef])
+  }, [foregroundReady, refreshSidebar, refreshAnnotations, refreshMachines, applySessions, refreshSessions])
 
   const refreshGit = useCallback(
     async ({
@@ -2037,8 +2070,75 @@ export default function App({ takeInitialPreview } = {}) {
     [projectsRef, refreshSidebar, showToast]
   )
 
+  const createDocument = useCallback(async () => {
+    try {
+      const list = await window.mica.documents.create()
+      applyDocuments(list)
+      // 新建的那份排在顺序表头部（见 host/documents.js），交给侧栏直接进重命名
+      return Array.isArray(list) ? (list[0] ?? null) : null
+    } catch (error) {
+      console.error('create document failed', error)
+      showToast(error?.message || '新建文本文件失败', true)
+      return null
+    }
+  }, [applyDocuments, showToast])
+
+  /**
+   * 侧栏 Recent 里的文本文件：点开就占住主区（对话右边那块），左侧列表照旧在那儿。
+   * 走的是 `view === 'files'` 那条编辑器视图会更省事，但那一层铺满整窗、把侧栏也盖住，
+   * 打开一份笔记就找不到刚点的那一行了。
+   */
+  const openDocumentFile = useCallback(
+    (doc) => {
+      if (!doc?.path) return
+      closeMobileDrawer()
+      setOpenDocument(doc)
+    },
+    [closeMobileDrawer]
+  )
+
+  const renameDocument = useCallback(
+    (id, name) =>
+      documentAction(async () => {
+        const list = await window.mica.documents.rename(id, name)
+        // 打开中的那份要跟着换路径：文件名就是 id，不换的话编辑器还在往旧文件名里保存
+        const next = Array.isArray(list)
+          ? list.find((doc) => doc.name === String(name ?? '').trim())
+          : null
+        if (next) setOpenDocument((current) => (current?.id === id ? next : current))
+        return list
+      }, '重命名文件失败'),
+    [documentAction]
+  )
+
+  const deleteDocument = useCallback(
+    async (id) => {
+      const doc = documentsRef.current.find((item) => item.id === id)
+      if (!(await confirmAction(`确定删除「${doc?.name || id}」吗？文件会进废纸篓。`))) return
+      setOpenDocument((current) => (current?.id === id ? null : current))
+      await documentAction(() => window.mica.documents.delete(id), '删除文件失败')
+    },
+    [documentAction, documentsRef]
+  )
+
+  const reorderDocuments = useCallback(
+    (ids) => {
+      // 先按拖出来的顺序画，再让宿主落盘：拖动的手感不能等一次 IPC 往返
+      setDocuments((current) => {
+        const byId = new Map(current.map((doc) => [doc.id, doc]))
+        const ordered = ids.map((id) => byId.get(id)).filter(Boolean)
+        const seen = new Set(ordered.map((doc) => doc.id))
+        return [...ordered, ...current.filter((doc) => !seen.has(doc.id))]
+      })
+      void documentAction(() => window.mica.documents.order(ids), '调整文件顺序失败')
+    },
+    [documentAction]
+  )
+
   const selectNode = useCallback(
     (node, activate = true) => {
+      // 主区可能正停在一份文本文件上：选中任意一条会话/草稿都算回到对话
+      setOpenDocument(null)
       setSelectedId(node.id)
       // 选中终端节点时始终激活右侧 Panel 的终端，确保 PTY 会话跟随
       if (activate && node.type === 'terminal') {
@@ -2067,6 +2167,8 @@ export default function App({ takeInitialPreview } = {}) {
         }))
       }
       setView('chat')
+      // 主区可能正停在一份文本文件上：点会话就是回对话
+      setOpenDocument(null)
       const existing = nodesRef.current.find(
         (node) => node.type === 'terminal' && node.sessionId === session.id
       )
@@ -3129,6 +3231,13 @@ export default function App({ takeInitialPreview } = {}) {
               annotations={annotations}
               sessionMenuPlugins={sessionMenuPlugins}
               sidebarIntent={sidebarIntent}
+              documents={documents}
+              activeDocumentId={openDocument?.id ?? null}
+              onCreateDocument={createDocument}
+              onOpenDocument={openDocumentFile}
+              onRenameDocument={renameDocument}
+              onDeleteDocument={deleteDocument}
+              onReorderDocuments={reorderDocuments}
               onToggleAnnotation={toggleAnnotation}
               onRunSessionMenu={runSessionMenuAction}
               onOpenSession={(session, options) => {
@@ -3195,7 +3304,7 @@ export default function App({ takeInitialPreview } = {}) {
         )}
         <main className="relative flex min-w-0 min-h-0 flex-1 flex-col overflow-hidden bg-canvas">
           <header
-            className={`safe-top drag-region flex shrink-0 items-center gap-1.5 border-b border-line bg-panel px-3 font-medium text-nav-fg transition-[padding] ${isMobile ? 'h-9 text-sm' : 'h-8 text-xs'} ${!isMobile && !shareView && sidebarCollapsed ? 'pl-30' : ''}`}
+            className={`safe-top drag-region flex shrink-0 items-center gap-1.5 border-b border-line bg-panel px-3 font-medium text-nav-fg transition-[padding] ${isMobile ? 'h-11 text-sm' : 'h-8 text-xs'} ${!isMobile && !shareView && sidebarCollapsed ? 'pl-30' : ''}`}
           >
             {isMobile && !shareView && (
               <ArcoAction
@@ -3204,7 +3313,7 @@ export default function App({ takeInitialPreview } = {}) {
                 title="会话列表"
                 aria-label="会话列表"
                 aria-expanded={sessionsOpen}
-                className="no-drag -ml-1 grid size-9 shrink-0 place-items-center"
+                className="no-drag -ml-2 grid size-11 shrink-0 place-items-center"
                 onClick={() => setSessionsOpen((open) => !open)}
               >
                 <IconMenu2 size={19} />
@@ -3377,6 +3486,11 @@ export default function App({ takeInitialPreview } = {}) {
                 // 派发进程此刻正在写这条派生会话：界面据此把它画成「别的写入者在跑」，
                 // 走与另一个进程持有租约时同一套只读跟随（见 chat-follow）。
                 externalRunning={derivedRunningSessionIds.has(node.sessionId)}
+                localRunAt={
+                  notifications.states[node.id]?.running
+                    ? notifications.states[node.id].lastEventAt
+                    : null
+                }
                 takeInitialPreview={takeInitialPreview}
                 onForegroundReady={allowBackgroundReads}
                 leaseActive={leasedSessionIds.has(node.sessionId)}
@@ -3539,6 +3653,15 @@ export default function App({ takeInitialPreview } = {}) {
                 {isMobile && rightActiveTerm && <TerminalKeyBar onSend={sendTerminalKey} />}
               </div>
             </section>
+          )}
+          {/* 侧栏点开的文本文件占住对话区这一块（不盖侧栏、也不卸掉下面的对话）：
+              关掉、或点任意一条会话就回到对话。 */}
+          {openDocument && (
+            <div className="absolute inset-0 z-20 flex flex-col bg-canvas">
+              <Suspense fallback={null}>
+                <DocumentPane doc={openDocument} onClose={() => setOpenDocument(null)} />
+              </Suspense>
+            </div>
           )}
           {!contextInComposer && view !== 'files' && (
             <footer className="safe-bottom flex h-7 shrink-0 items-center justify-between gap-4 border-t border-line-soft bg-shade px-3 text-xs text-fg-soft no-drag">

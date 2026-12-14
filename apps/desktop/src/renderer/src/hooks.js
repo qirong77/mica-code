@@ -46,7 +46,7 @@ export function useIsMobile(media = MOBILE_QUERY) {
 export function useVisualViewportHeight() {
   useEffect(() => {
     if (typeof window === 'undefined' || typeof document === 'undefined') return undefined
-    return syncVisualViewport(window, document)
+    return syncVisualViewport(window, document, CHAT_MOBILE_QUERY)
   }, [])
 }
 

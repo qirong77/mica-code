@@ -1,11 +1,126 @@
-import { expect, it, mock } from 'bun:test'
-import { mergeReplayEvents, readChatRestore } from './ChatView'
+import { describe, expect, it, mock } from 'bun:test'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { ChatView, mergeReplayEvents, readChatRestore } from './ChatView'
+import { resetTranscriptCache, writeCachedTranscript } from './chat-cache'
 
 const payload = { id: 'node', sessionId: 'session', from: 'cursor' }
 const page = { rows: [], startCursor: 'cursor' }
 const state = { sessionId: 'session', running: false, events: [] }
 const request = { signal: new AbortController().signal }
 const options = { ...request, isCurrent: () => true, getSessionId: () => payload.sessionId }
+
+describe('切回已卸载会话的首帧', () => {
+  const node = { id: 'a', sessionId: 'session-a' }
+  const turnId = 'session-a:100'
+  const todoInput = { todos: [{ content: '验证布局', status: 'in_progress' }] }
+  const reasoning = { id: 'r', kind: 'reasoning', turnId, text: '检查进度' }
+  const liveRows = [
+    reasoning,
+    { id: 'reply', kind: 'message', role: 'assistant', text: '部分回复', turnId },
+    {
+      id: 'tool',
+      kind: 'tool',
+      turnId,
+      tool: { tool: 'todo_write', status: 'completed', input: todoInput }
+    }
+  ]
+
+  // 服务端渲染只执行首次 render，任何依赖 effect 或 chat:restore 才出现的行都会缺失。
+  function firstFrame({ rows = liveRows, meta, activity, props = {} }) {
+    const previous = globalThis.window
+    try {
+      globalThis.window = { mica: { chat: {} } }
+      writeCachedTranscript(node.id, rows, meta, null, {
+        sessionId: node.sessionId,
+        turnId,
+        running: true,
+        localRunAt: 100,
+        phase: 'thinking',
+        backgroundTasks: [],
+        subagentTasks: [],
+        waitTasks: [],
+        ...activity
+      })
+      return renderToStaticMarkup(
+        createElement(ChatView, { node, visible: true, localRunAt: 100, ...props })
+      )
+    } finally {
+      resetTranscriptCache()
+      if (previous === undefined) delete globalThis.window
+      else globalThis.window = previous
+    }
+  }
+
+  it('同时显示回复、思考、计划与任务，恢复确认前不启用停止操作', () => {
+    const html = firstFrame({
+      activity: { backgroundTasks: [{ id: 'task-a', status: 'running', command: 'check' }] }
+    })
+    expect(html).toContain('部分回复')
+    expect(html).toContain('data-state="running"')
+    expect(html).toContain('检查进度')
+    expect(html).toContain('验证布局')
+    expect(html).toContain('task-a')
+    expect(html).toContain('思考中')
+    expect(html).toMatch(/<button(?=[^>]*chat-composer-stop)(?=[^>]*disabled)[^>]*>/)
+    expect(html).not.toContain('正在加载会话')
+  })
+
+  it('待确认问题和排队消息在首帧占据原有位置，预览期间不接受操作', () => {
+    const html = firstFrame({
+      activity: {
+        pendingAsk: { id: 'ask-a', title: '选择主题', options: [{ id: 'a', label: '浅色' }] },
+        queuedItems: [{ id: 'q', text: '补充问题', queueMode: 'after_iteration' }]
+      }
+    })
+    expect(html).toContain('选择主题')
+    expect(html).toContain('补充问题')
+    expect(html).toContain('工具调用结束后发送')
+    expect(html).toMatch(/class="chat-ask-card"[^>]*inert/)
+    expect(html).toMatch(/class="chat-queue-dock"[^>]*inert/)
+  })
+
+  it('恢复中断时直接显示暂停的计划，保留手动隐藏选择', () => {
+    const paused = {
+      rows: [{ ...reasoning, resumableThinking: true }],
+      meta: { turnState: 'aborted', todoInput },
+      activity: { running: false, localRunAt: null, todoInterrupted: true },
+      props: { localRunAt: null }
+    }
+    const html = firstFrame(paused)
+    expect(html).toContain('Thinking stopped')
+    expect(html).toContain('验证布局')
+    expect(html).toContain('data-status="pending"')
+    expect(
+      firstFrame({ ...paused, activity: { ...paused.activity, todoHidden: true } })
+    ).not.toContain('验证布局')
+  })
+
+  it.each([null, 200])('后台已结束或换轮时不显示过期活动 (%s)', (localRunAt) => {
+    const html = firstFrame({ props: { localRunAt } })
+    expect(html).not.toContain('data-state="running"')
+    expect(html).not.toContain('chat-composer-stop')
+    expect(html).not.toContain('验证布局')
+  })
+
+  it('同一个节点换绑后不借用旧会话的画面', () => {
+    const html = firstFrame({ props: { node: { ...node, sessionId: 'session-b' } } })
+    expect(html).not.toContain('部分回复')
+    expect(html).not.toContain('验证布局')
+    expect(html).toContain('正在加载会话')
+  })
+
+  it('跟随其他进程期间只显示仍有租约的活动，不显示本地停止按钮', () => {
+    const activity = { running: false, remoteRunning: true, localRunAt: null }
+    const props = { localRunAt: null, leaseActive: true }
+    const html = firstFrame({ activity, props })
+    expect(html).toContain('data-state="running"')
+    expect(html).not.toContain('chat-composer-stop')
+    expect(firstFrame({ activity, props: { ...props, leaseActive: false } })).not.toContain(
+      'data-state="running"'
+    )
+  })
+})
 
 it.each(['page', 'state'])('reports a %s error on the first read as well as reconnect', async (field) => {
   const result = { page, state, meta: null, [field]: null, errors: { [field]: `${field} failed` } }

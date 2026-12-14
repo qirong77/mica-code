@@ -17,6 +17,7 @@ import {
   IconTrash,
   IconChevronRight,
   IconDots,
+  IconFileText,
   IconFolder,
   IconFolderOpen,
   IconFolders,
@@ -39,6 +40,7 @@ import {
   groupRowDrop,
   orderSessions,
   resolveDrop,
+  rowDropPosition,
   sessionRowDropPosition
 } from './session-dnd'
 import { groupRecentRows } from './recent-buckets'
@@ -61,6 +63,7 @@ import {
   sessionRoots
 } from './session-nesting'
 import {
+  documentMenuItems,
   draftMenuItems,
   renameTargetOf,
   sessionDragText,
@@ -420,7 +423,8 @@ const sidebarMenuIcons = {
   pin: IconPin, unpin: IconPinnedOff, detail: IconInfoCircle, fork: IconGitFork,
   share: IconShare, 'copy-id': IconCopy, rename: IconPencil, delete: IconTrash,
   unassign: IconFolderMinus, unnest: IconArrowBackUp, 'new-session': IconMessagePlus,
-  'new-subgroup': IconFolderPlus, 'rename-group': IconPencil, 'delete-group': IconTrash
+  'new-subgroup': IconFolderPlus, 'rename-group': IconPencil, 'delete-group': IconTrash,
+  'reveal-document': IconFolderOpen
 }
 
 function ContextMenu({ menu, onClose, onAction }) {
@@ -482,6 +486,8 @@ export function SessionTree({
   annotations,
   sessionMenuPlugins,
   sidebarIntent,
+  documents = [],
+  activeDocumentId = null,
   onOpenSession,
   onSelectDraft,
   onTogglePin,
@@ -501,6 +507,11 @@ export function SessionTree({
   onMoveGroup,
   onDeleteGroup,
   onCreateSessionInGroup,
+  onCreateDocument,
+  onOpenDocument,
+  onRenameDocument,
+  onDeleteDocument,
+  onReorderDocuments,
   onToggleAnnotation,
   onRunSessionMenu
 }) {
@@ -1211,10 +1222,14 @@ export function SessionTree({
     else if (action === 'rename') {
       const target = renameTargetOf(menuPayload)
       if (target) setEditing(target)
+    } else if (action === 'reveal-document' && menuPayload.document) {
+      void window.mica.files.reveal(menuPayload.document.path)
     } else if (action === 'delete')
-      menuPayload.session
-        ? onDeleteSession(menuPayload.session.id)
-        : onDeleteDraft(menuPayload.draft.id)
+      menuPayload.document
+        ? onDeleteDocument?.(menuPayload.document.id)
+        : menuPayload.session
+          ? onDeleteSession(menuPayload.session.id)
+          : onDeleteDraft(menuPayload.draft.id)
     else if (action === 'rename-group') setEditing({ kind: 'group', id: menuPayload.group.id })
     else if (action === 'new-subgroup') onCreateGroup(menuPayload.group.id)
     else if (action === 'new-session') onCreateSessionInGroup(menuPayload.group.id)
@@ -1274,6 +1289,48 @@ export function SessionTree({
     [drag, sessions]
   )
 
+  /**
+   * 文本文件行之间的重排。
+   *
+   * 文件不是会话：它们不分区、不分组、也不按时间排，只在 Recent 顶部这一小段里按
+   * 用户自己的顺序站着。所以这里不做「拖到会话行上」那一整套判定（跨分区、嵌套、
+   * 成环都不存在），只认「插到另一份文件的前后」。
+   */
+  const documentOrder = useMemo(() => (documents || []).map((doc) => doc.id), [documents])
+
+  const documentDropTarget = (event) => {
+    const rect = event.currentTarget.getBoundingClientRect()
+    return rowDropPosition({
+      ratio: rect.height > 0 ? (event.clientY - rect.top) / rect.height : 0.5,
+      canNest: false
+    })
+  }
+
+  const hoverDocument = (id) => (event) => {
+    if (drag?.kind !== 'document' || drag.id === id) return
+    event.preventDefault()
+    event.stopPropagation()
+    publishDropTarget({ section: 'document', id, position: documentDropTarget(event) })
+  }
+
+  const dropDocument = (id) => (event) => {
+    if (drag?.kind !== 'document') return
+    event.preventDefault()
+    event.stopPropagation()
+    const source = drag
+    const position = documentDropTarget(event)
+    clearDrag()
+    if (source.id === id) return
+    const ids = [...documentOrder]
+    const from = ids.indexOf(source.id)
+    if (from < 0) return
+    ids.splice(from, 1)
+    const at = ids.indexOf(id)
+    if (at < 0) return
+    ids.splice(position === 'before' ? at : at + 1, 0, source.id)
+    onReorderDocuments?.(ids)
+  }
+
   const rowPosition = (event, source, id, canNestInto = true) => {
     const rect = event.currentTarget.getBoundingClientRect()
     return sessionRowDropPosition({
@@ -1320,6 +1377,9 @@ export function SessionTree({
     (section, id, groupId = null, canNestInto = true) =>
     (event) => {
       if (!drag || drag.id === id) return
+      // 文本文件只在文件行之间重排（见 hoverDocument）：会话行对它不是落点，
+      // 也不能被当成「跨分区移动」，否则会拿着文件名去挪一条不存在的会话。
+      if (drag.kind === 'document') return
       // 拖的是分组：落到某个分组里的会话行 = 挪进这个会话所在的分组（和落到分组行同义）。
       // Pinned / Recent 里的会话不属于任何分组，分组没地方可去，那里不做反应。
       if (drag.kind === 'group') {
@@ -1363,6 +1423,7 @@ export function SessionTree({
       const source = drag
       const position = rowPosition(event, source, targetId, canNestInto)
       clearDrag()
+      if (source?.kind === 'document') return
       // 分组落到分组内的会话行 = 挪进那个分组；这一下落到别处就当没发生
       if (source?.kind === 'group') {
         if (section === 'project' && groupId)
@@ -1617,6 +1678,71 @@ export function SessionTree({
             </span>
           )}
           <RowTail label="" labelTitle="" relativeTime="" />
+        </div>
+      </li>
+    )
+  }
+
+  /**
+   * 文本文件行：`$MICA_HOME/documents/` 里的一份真实文件，点击在右侧编辑器里打开。
+   *
+   * 与草稿行走同一套列栅格和行样式——用户要的是「看起来和普通的会话一样」：同样的
+   * 缩进、同样的名称列、行尾同样是最近改动时间。第一列（状态位）留空、第二列放文件
+   * 图标，名称因此仍然落在 `NAME_OFFSET` 那条线上。
+   */
+  const renderDocumentRow = (doc, indent = 0) => {
+    const editingThis = editing?.kind === 'document' && editing.id === doc.id
+    const opened = activeDocumentId === doc.id
+    const isOver = over?.section === 'document' && over?.id === doc.id
+    const draggingThis = drag?.kind === 'document' && drag.id === doc.id
+    const items = documentMenuItems()
+    const longPress = longPressHandlers((event) => openMenu(event, { document: doc, items }))
+    return (
+      <li key={`document:${doc.id}`}>
+        <div
+          className={`${rowClass} ${
+            isOver && isIntoDrop(over)
+              ? dropIntoClass
+              : opened
+                ? 'bg-active text-fg-max'
+                : 'text-nav-fg'
+          } ${draggingThis ? 'opacity-40' : ''}`}
+          style={{ paddingLeft: rowIndent(indent) }}
+          title={doc.path}
+          draggable={!editingThis}
+          {...longPress}
+          onDragStart={(event) => {
+            longPress.onDragStart?.(event)
+            startDrag(event, 'document', 'document', doc.id)
+            // 拖进输入框 = 填入它的绝对路径（与粘贴、从访达拖文件同一条规则）
+            event.dataTransfer.setData('application/x-mica-session', doc.path)
+          }}
+          onDragEnd={clearDrag}
+          onDragOver={hoverDocument(doc.id)}
+          onDrop={dropDocument(doc.id)}
+          onClick={() => onOpenDocument?.(doc)}
+          onDoubleClick={() => setEditing({ kind: 'document', id: doc.id })}
+          onContextMenu={(event) => openMenu(event, { document: doc, items })}
+        >
+          {isOver && <DropBar position={over.position} />}
+          <Slot />
+          <Slot>
+            <IconFileText size={14} stroke={1.75} className="shrink-0 text-fg-muted" />
+          </Slot>
+          {editingThis ? (
+            <RenameInput
+              value={doc.name}
+              onCommit={(value) => {
+                const text = value.trim()
+                if (text) onRenameDocument?.(doc.id, text)
+                setEditing(null)
+              }}
+              onCancel={() => setEditing(null)}
+            />
+          ) : (
+            <span className="min-w-0 flex-1 truncate">{doc.name}</span>
+          )}
+          <RowTail label="" labelTitle="" relativeTime={relativeTimeShort(doc.updatedAt)} />
         </div>
       </li>
     )
@@ -1897,7 +2023,7 @@ export function SessionTree({
       !!source && (accepts ? accepts(source) : source.kind !== 'group')
     return (
       <div
-        className={`group/header relative mt-1 flex h-6 items-center rounded-md pr-2 ${
+        className={`group/header relative mt-1 flex h-6 items-center gap-1 rounded-md pr-1 transition-colors hover:bg-overlay ${
           isOverHeader ? dropIntoClass : ''
         }`}
         style={{ paddingLeft: rowIndent(0) }}
@@ -1924,7 +2050,7 @@ export function SessionTree({
       >
         <button
           type="button"
-          className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-md text-left text-[13px] font-medium text-fg-dim transition-colors hover:bg-overlay hover:text-fg-strong"
+          className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-md text-left text-[13px] font-medium text-fg-dim transition-colors hover:text-fg-strong"
           // sectionOpen 返回的是查询串或布尔值，aria 只接受 "true"/"false"
           aria-expanded={!!sectionOpen(name)}
           onClick={() => toggleSection(name)}
@@ -1949,11 +2075,15 @@ export function SessionTree({
             iconOnly
             title={addTitle}
             aria-label={addTitle}
-            className="opacity-0 transition-opacity group-hover/header:opacity-100 focus-visible:opacity-100 max-md:opacity-100"
-            style={{ position: 'absolute', top: 0, right: 4, width: 20, height: 24, padding: 0 }}
+            // 与分区图标、标题同一个灰阶：加号是「这个分区里加一样东西」的入口，
+            // 不是一条更重要的动作，默认不该比左边那串文字更黑、更抢眼。
+            className="shrink-0 text-fg-dim opacity-0 transition-opacity hover:text-fg-strong group-hover/header:opacity-100 focus-visible:opacity-100 max-md:opacity-100"
+            // 位置由 flex 给：行高 24px、两侧各 4px 的按钮，图标因此与左侧箭头、文件夹
+            // 落在同一条水平中线上（绝对定位时它会贴着行的上沿浮起来）。
+            style={{ width: 20, height: 20, padding: 0 }}
             onClick={onAdd}
           >
-            <IconPlus size={14} />
+            <IconPlus size={14} stroke={1.75} />
           </ArcoAction>
         )}
       </div>
@@ -2218,14 +2348,25 @@ export function SessionTree({
 
             <section>
               {renderSectionHeader('recent', 'Recent', IconListTree, {
+                // 新建完直接把这一行放进重命名态：`未命名.md` 只是占位，名字当场就该能改
+                onAdd: () => {
+                  const created = onCreateDocument?.()
+                  void created?.then?.((doc) => {
+                    if (doc?.id) setEditing({ kind: 'document', id: doc.id })
+                  })
+                },
+                addTitle: '新建文本文件',
                 dropSection: 'recent',
                 hiddenState: hiddenStates.recent,
                 meta: sectionMeta.recent
               })}
               {sectionOpen('recent') &&
-                (recentList.length || rootDrafts.length ? (
+                (recentList.length || rootDrafts.length || documents.length > 0 ? (
                   <>
                     <ul role="tree" className="flex flex-col gap-px">
+                      {/* 文本文件排在最近会话之前：它们是用户自己摆在这里的参照物（笔记、
+                          清单），不随时间漂移，也不参与 Recent 的按时间排序。 */}
+                      {documents.map((doc) => renderDocumentRow(doc))}
                       {/* 草稿全部排在最近会话之前（正在用的那条最前）：新建会话还没落盘时
                           它只存在于这里，排在列表末尾等于让用户找不到刚开的对话。 */}
                       {recentDrafts.map((node) => renderDraftRow(node, 0, null))}

@@ -13,6 +13,7 @@ import { logger } from './log'
 import { filterCurrentThinking } from './chat-thinking'
 import { historyPage, historyPreview } from './chat-history-page'
 import { createCloudTurnReader, createExternalTurnReader } from './chat-follow.js'
+import { readCloudLiveTurn } from '@packages/mica-session/cloudLiveTurn.js'
 import { isDirectory } from './cwd-utils'
 import {
   appendBufferedEvent,
@@ -2620,8 +2621,8 @@ export function registerChatIpc() {
   ipcMain.handle('chat:is-running', readChatState)
 
   // 跟随别的写入者时读到的那一份存档：本地 SQLite 与云端走同一个数据协议。
-  const readFollowArchive = async (sessionId, from) => {
-    const result = await readSessionById(sessionId)
+  const readFollowArchive = async (sessionId, from, revision) => {
+    const result = await readSessionById(sessionId, revision)
     if (result.error || !result.meta) throw new Error(result.error || '暂时无法读取会话记录')
     const meta = await readChatMeta({ sessionId }, Promise.resolve(result))
     const rows = filterCurrentThinking(result.history, configuredProvider(meta.providerId))
@@ -2633,6 +2634,8 @@ export function registerChatIpc() {
     readArchive: readFollowArchive
   })
   const readCloudExternalTurn = createCloudTurnReader({
+    readLive: readCloudLiveTurn,
+    invalidate: readSessionById.invalidate,
     readMeta: (sessionId) => cloudSessionClient().meta(sessionId),
     readArchive: readFollowArchive
   })
@@ -2641,7 +2644,7 @@ export function registerChatIpc() {
   )
 
   // Uses the same HTTP invoke access policy as the other readers.
-  ipcMain.handle('chat:restore', async (event, { id, sessionId, from, preview } = {}) => {
+  ipcMain.handle('chat:restore', async (event, { id, sessionId, from, preview, following } = {}) => {
     if (preview === true) {
       // No cursor hashing, configuration reads, lease checks, or live replay on this path.
       const archive = await readSessionById(sessionId)
@@ -2660,6 +2663,8 @@ export function registerChatIpc() {
 
     // Both projections use one version of the cached session read. A failed
     // projection must not hide the other fields (initial restore is best effort).
+    // 身份从观察者切回空闲时，最后一帧可能比三秒缓存里的那份多了一段回复。
+    if (following && sessionId && cloudMode()) readSessionById.invalidate(sessionId)
     const snapshot = sessionId ? Promise.resolve().then(() => readSessionById(sessionId)) : null
     const [page, meta] = await Promise.all([
       sessionId ? read('page', () => readChatHistoryPage({ id, sessionId, from }, snapshot)) : null,
