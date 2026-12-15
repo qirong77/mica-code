@@ -5,7 +5,7 @@ import type { MicaPlugin, PluginContext } from '@packages/mica-plugin/index.js';
 import { micaSkills } from '@packages/mica-skills/index.js';
 import SKILL_MD from './skill/SKILL.md' with { type: 'text' };
 import { COMPUTER_USE_RUNTIME_FILES } from './runtimeSources.js';
-import { createComputerUseTool } from './Tool.js';
+import { createComputerUseTool, disposeComputerUseRuntime } from './Tool.js';
 
 /**
  * Computer Use：把 macOS 桌面自动化做成一个随产品分发的内置能力。
@@ -37,6 +37,21 @@ const SKILL_FILE = 'SKILL.md';
 
 export function resolveRuntimeDir(configDir?: string): string {
   return join(configDir || resolveMicaHome(), RUNTIME_DIR_NAME);
+}
+
+/** 「始终允许的 App」设置项：一行一个，空白行忽略；读写都走同一份解析。 */
+export function parseTrustedApps(value: string | undefined): string[] {
+  const seen = new Set<string>();
+  const apps: string[] = [];
+  for (const raw of String(value || '').split(/\r?\n/)) {
+    const app = raw.trim();
+    if (!app) continue;
+    const key = app.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    apps.push(app);
+  }
+  return apps;
 }
 
 /**
@@ -130,10 +145,24 @@ const plugin: MicaPlugin = {
     // （TUI / `mica exec`）里只读命令照旧可用，写操作直接拒绝——不是静默降级。
     // 它跟着上面那条 skill 门控：会话里没读过 skill 时，工具定义不进每轮请求。
     const skillName = SKILL.name || SKILL_NAME;
-    const tool = ctx.tools?.register(createComputerUseTool({ runtimeDir, ask: ctx.ask }), {
-      icon: '🖱️',
-      skill: skillName,
-    });
+    const trustedApps = {
+      list: () => parseTrustedApps(ctx.settings.get().trustedApps),
+      add: (app: string) => {
+        const current = parseTrustedApps(ctx.settings.get().trustedApps);
+        const name = app.trim();
+        if (!name) return;
+        if (current.some((item) => item.toLowerCase() === name.toLowerCase())) return;
+        ctx.settings.set({ trustedApps: [...current, name].join('\n') });
+      },
+    };
+    const tool = ctx.tools?.register(
+      createComputerUseTool({ runtimeDir, ask: ctx.ask, trustedApps }),
+      {
+        icon: '🖱️',
+        skill: skillName,
+      },
+    );
+    ctx.onDispose(() => disposeComputerUseRuntime(runtimeDir));
     if (!tool) {
       ctx.health.report({
         issueKey: 'dependency:tools',
@@ -162,7 +191,7 @@ const plugin: MicaPlugin = {
       level: 'ok',
       message: '桌面操作 skill 已就绪',
       hint:
-        '键鼠类操作执行前会先弹确认卡；权限没开时到 Settings → Plugins → Computer Use 的「运行条件」里查看状态并跳到系统设置。',
+        '写操作执行前会先弹确认卡（可在卡上选择本次会话/始终允许某个非敏感 App，始终允许名单在插件设置里可删）；权限没开时到 Settings → Plugins → Computer Use 的「运行条件」里查看状态并跳到系统设置。',
     });
   },
 };

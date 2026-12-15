@@ -23,6 +23,7 @@ import {
   IconFolderOpen,
   IconFolders,
   IconListTree,
+  IconLoader2,
   IconPencil,
   IconPin,
   IconPlus,
@@ -30,7 +31,11 @@ import {
   IconTerminal2,
   IconX
 } from '@tabler/icons-react'
-import { ConversationMenu, ConversationMenuRow, ConversationMenuSeparator } from './ConversationMenu'
+import {
+  ConversationMenu,
+  ConversationMenuRow,
+  ConversationMenuSeparator
+} from './ConversationMenu'
 import { activeTimeLabel, relativeTimeShort } from './relative-time'
 import Collapse from './Collapse'
 import { collectGroupStates, liveSessionRowState, mergeRowStates } from './session-state'
@@ -421,10 +426,20 @@ function RowBadge({ state, scope }) {
 }
 
 const sidebarMenuIcons = {
-  pin: IconPin, unpin: IconPinnedOff, detail: IconInfoCircle, fork: IconGitFork,
-  share: IconShare, 'copy-id': IconCopy, rename: IconPencil, delete: IconTrash,
-  unassign: IconFolderMinus, unnest: IconArrowBackUp, 'new-session': IconMessagePlus,
-  'new-subgroup': IconFolderPlus, 'rename-group': IconPencil, 'delete-group': IconTrash,
+  pin: IconPin,
+  unpin: IconPinnedOff,
+  detail: IconInfoCircle,
+  fork: IconGitFork,
+  share: IconShare,
+  'copy-id': IconCopy,
+  rename: IconPencil,
+  delete: IconTrash,
+  unassign: IconFolderMinus,
+  unnest: IconArrowBackUp,
+  'new-session': IconMessagePlus,
+  'new-subgroup': IconFolderPlus,
+  'rename-group': IconPencil,
+  'delete-group': IconTrash,
   'reveal-document': IconFolderOpen
 }
 
@@ -437,7 +452,9 @@ function ContextMenu({ menu, onClose, onAction }) {
         const [action, label, danger, dot, checked] = Array.isArray(item)
           ? item
           : [item.action, item.label, item.danger, item.dot, item.checked]
-        const Icon = item.icon ? resolvePluginIcon(item.icon) : sidebarMenuIcons[action] || IconPuzzle
+        const Icon = item.icon
+          ? resolvePluginIcon(item.icon)
+          : sidebarMenuIcons[action] || IconPuzzle
         return (
           <ConversationMenuRow
             key={action}
@@ -486,6 +503,7 @@ export const SessionTree = memo(
 function SessionTreeContent({
   mobile = false,
   suspended = false,
+  busy = false,
   sessions,
   machines = [],
   localMachineId = null,
@@ -574,6 +592,17 @@ function SessionTreeContent({
   const treeScrollRef = useRef(null)
   const [drag, setDrag] = useState(null) // { kind: 'session'|'draft'|'group', id, section, groupId }
   const [over, setOver] = useState(null) // { section, id?, groupId?, position?, cross?, header? }
+  const [showBusy, setShowBusy] = useState(false)
+  useEffect(() => {
+    if (!busy) {
+      setShowBusy(false)
+      return
+    }
+    // Fast local writes settle below the threshold; only waits that a person can
+    // actually feel dim the tree and show the spinner, so drags don't flash a veil.
+    const timer = window.setTimeout(() => setShowBusy(true), 120)
+    return () => window.clearTimeout(timer)
+  }, [busy])
   // Browser dragover fires much faster than React needs to paint. Keep the
   // latest semantic drop target in a ref and publish at most once per frame;
   // otherwise every pointer tick reconciles the whole session tree.
@@ -2128,308 +2157,339 @@ function SessionTreeContent({
 
   return (
     <>
-      <div ref={treeScrollRef} className="min-h-0 flex-1 overflow-auto px-2 pb-2 no-drag">
-        {/* 搜索框钉在滚动容器顶部：会话一多就要往下滚，搜索框跟着滚出去的话，想搜索
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        <div
+          ref={treeScrollRef}
+          className="min-h-0 flex-1 overflow-auto px-2 pb-2 no-drag"
+          aria-busy={busy || undefined}
+        >
+          {/* 搜索框钉在滚动容器顶部：会话一多就要往下滚，搜索框跟着滚出去的话，想搜索
             还得先滚回顶部。`-mx-2 px-2` 让底色铺满整条，滚过去的内容不会从两侧透出来。 */}
-        <div className="sticky top-0 z-10 -mx-2 mb-1.5 bg-panel px-2 pt-0.5 pb-1.5">
-          <div className="flex h-7 items-center gap-1.5">
-            <Input
-              ref={(instance) => {
-                searchInputRef.current = instance?.dom ?? null
-              }}
-              value={query}
-              placeholder="搜索会话（⌘K）"
-              aria-label="搜索会话"
-              spellCheck={false}
-              className="min-w-0 flex-1"
-              height={28}
-              style={{ fontSize: 13 }}
-              prefix={<IconSearch size={13} />}
-              onChange={(value) => updateTreeState({ query: value })}
-              onKeyDown={(event) => {
-                if (event.key === 'ArrowDown') {
-                  event.preventDefault()
-                  setSearchFocus((index) =>
-                    Math.min(index + 1, Math.max(0, searchItems.length - 1))
-                  )
-                } else if (event.key === 'ArrowUp') {
-                  event.preventDefault()
-                  setSearchFocus((index) => Math.max(0, index - 1))
-                } else if (event.key === 'Enter') {
-                  if (!searchItems.length) return
-                  event.preventDefault()
-                  openSearchItem(searchItems[Math.min(searchFocus, searchItems.length - 1)])
-                } else if (event.key === 'Escape' && query) {
-                  event.preventDefault()
-                  updateTreeState({ query: '' })
-                }
-              }}
-            />
-            {query && (
-              <ArcoAction
-                type="button"
-                iconOnly
-                title="清除搜索"
-                aria-label="清除搜索"
-                className="shrink-0"
-                style={{ width: 28, height: 28 }}
-                onClick={() => updateTreeState({ query: '' })}
-              >
-                <IconX size={14} />
-              </ArcoAction>
-            )}
-            {/* 与 Connections 一样贴在侧栏右边展开，卡片自己承接表面与滚动。 */}
-            <SessionFilterPopover
-              machines={machines}
-              localMachineId={localMachineId}
-              machineId={machineFilter}
-              cwdFilter={cwdFilter}
-              cwdChoices={cwdChoices}
-              filterActive={filterActive}
-              filterSummary={filterSummary}
-              onCwdFilterChange={(cwd) =>
-                updateTreeState({ cwdFilter: cwd, filterLimit: SESSION_TREE_FILTER_PREVIEW_LIMIT })
-              }
-              onMachineChange={(machineId) =>
-                updateTreeState({
-                  machineFilter: machineId || DEFAULT_SESSION_TREE_UI_STATE.machineFilter
-                })
-              }
-              onNewMachine={onNewMachine}
-              onReset={clearFilters}
-            />
-          </div>
-          <div className="session-filter-time-tags" role="group" aria-label="时间范围">
-            {QUICK_TIME_RANGES.map((mode) => (
-              <button
-                key={mode.id}
-                type="button"
-                className="session-filter-time-tag"
-                aria-pressed={filterMode === mode.id}
-                title={`最近 ${mode.label}内更新过的会话，再次点击取消筛选`}
-                onClick={() => chooseFilter(filterMode === mode.id ? 'all' : mode.id)}
-              >
-                {mode.label}
-              </button>
-            ))}
-          </div>
-          {searching && (
-            <div
-              role="group"
-              aria-label="搜索匹配范围"
-              className="mt-1 flex items-center gap-1 text-[11px]"
-            >
-              <span className="shrink-0 text-fg-dim">范围</span>
-              {SESSION_SEARCH_SCOPES.map((scope) => (
-                <button
-                  key={scope.id}
+          <div className="sticky top-0 z-10 -mx-2 mb-1.5 bg-panel px-2 pt-0.5 pb-1.5">
+            <div className="flex h-7 items-center gap-1.5">
+              <Input
+                ref={(instance) => {
+                  searchInputRef.current = instance?.dom ?? null
+                }}
+                value={query}
+                placeholder="搜索会话（⌘K）"
+                aria-label="搜索会话"
+                spellCheck={false}
+                className="min-w-0 flex-1"
+                height={28}
+                style={{ fontSize: 13 }}
+                prefix={<IconSearch size={13} />}
+                onChange={(value) => updateTreeState({ query: value })}
+                onKeyDown={(event) => {
+                  if (event.key === 'ArrowDown') {
+                    event.preventDefault()
+                    setSearchFocus((index) =>
+                      Math.min(index + 1, Math.max(0, searchItems.length - 1))
+                    )
+                  } else if (event.key === 'ArrowUp') {
+                    event.preventDefault()
+                    setSearchFocus((index) => Math.max(0, index - 1))
+                  } else if (event.key === 'Enter') {
+                    if (!searchItems.length) return
+                    event.preventDefault()
+                    openSearchItem(searchItems[Math.min(searchFocus, searchItems.length - 1)])
+                  } else if (event.key === 'Escape' && query) {
+                    event.preventDefault()
+                    updateTreeState({ query: '' })
+                  }
+                }}
+              />
+              {query && (
+                <ArcoAction
                   type="button"
-                  aria-pressed={scopeId === scope.id}
-                  title={scope.hint}
-                  className={`rounded px-1.5 py-0.5 transition-colors ${
-                    scopeId === scope.id
-                      ? 'bg-overlay-strong text-fg-strong'
-                      : 'text-fg-muted hover:bg-overlay hover:text-fg-soft'
-                  }`}
-                  onClick={() => updateTreeState({ searchScope: scope.id })}
+                  iconOnly
+                  title="清除搜索"
+                  aria-label="清除搜索"
+                  className="shrink-0"
+                  style={{ width: 28, height: 28 }}
+                  onClick={() => updateTreeState({ query: '' })}
                 >
-                  {scope.label}
+                  <IconX size={14} />
+                </ArcoAction>
+              )}
+              {/* 与 Connections 一样贴在侧栏右边展开，卡片自己承接表面与滚动。 */}
+              <SessionFilterPopover
+                machines={machines}
+                localMachineId={localMachineId}
+                machineId={machineFilter}
+                cwdFilter={cwdFilter}
+                cwdChoices={cwdChoices}
+                filterActive={filterActive}
+                filterSummary={filterSummary}
+                onCwdFilterChange={(cwd) =>
+                  updateTreeState({
+                    cwdFilter: cwd,
+                    filterLimit: SESSION_TREE_FILTER_PREVIEW_LIMIT
+                  })
+                }
+                onMachineChange={(machineId) =>
+                  updateTreeState({
+                    machineFilter: machineId || DEFAULT_SESSION_TREE_UI_STATE.machineFilter
+                  })
+                }
+                onNewMachine={onNewMachine}
+                onReset={clearFilters}
+              />
+            </div>
+            <div className="session-filter-time-tags" role="group" aria-label="时间范围">
+              {QUICK_TIME_RANGES.map((mode) => (
+                <button
+                  key={mode.id}
+                  type="button"
+                  className="session-filter-time-tag"
+                  aria-pressed={filterMode === mode.id}
+                  title={`最近 ${mode.label}内更新过的会话，再次点击取消筛选`}
+                  onClick={() => chooseFilter(filterMode === mode.id ? 'all' : mode.id)}
+                >
+                  {mode.label}
                 </button>
               ))}
-              <span className="ml-auto shrink-0 pl-1 text-fg-dim" title={searchCountTitle}>
-                {searchCountLabel}
-              </span>
             </div>
-          )}
-          {/* 提示不能挤动源行或挡住落点，否则短距离起拖会又落回源行。 */}
-          {drag && !searching && (
-            <p className="pointer-events-none absolute inset-x-2 top-full z-10 mt-1 rounded-md bg-panel px-2 py-1 text-[11px] leading-4 text-fg-dim shadow-sm">
-              {drag.kind === 'group'
-                ? '拖到上下边缘调整顺序；拖到分组中间可成为它的子分组'
-                : '拖到上下边缘换分区或调整顺序；拖到会话中间可成为它的子会话'}
-            </p>
-          )}
-        </div>
-
-        {searching ? (
-          <div ref={searchListRef} className="flex flex-col gap-px">
-            {searchItems.length ? (
-              <ul role="tree" className="flex flex-col gap-px">
-                {searchItems.map((item, index) => renderSearchRow(item, index))}
-              </ul>
-            ) : (
-              <p className="py-1 pr-2 text-xs text-fg-dim" style={{ paddingLeft: NAME_OFFSET }}>
-                {searchingContent ? '正在搜索会话内容…' : '没有匹配的会话。'}
-                {!searchingContent && filterMode !== 'all' && (
+            {searching && (
+              <div
+                role="group"
+                aria-label="搜索匹配范围"
+                className="mt-1 flex items-center gap-1 text-[11px]"
+              >
+                <span className="shrink-0 text-fg-dim">范围</span>
+                {SESSION_SEARCH_SCOPES.map((scope) => (
                   <button
+                    key={scope.id}
                     type="button"
-                    className="ml-1 text-fg-soft underline-offset-2 hover:text-fg-max hover:underline"
-                    onClick={() => updateTreeState({ filterMode: 'all' })}
+                    aria-pressed={scopeId === scope.id}
+                    title={scope.hint}
+                    className={`rounded px-1.5 py-0.5 transition-colors ${
+                      scopeId === scope.id
+                        ? 'bg-overlay-strong text-fg-strong'
+                        : 'text-fg-muted hover:bg-overlay hover:text-fg-soft'
+                    }`}
+                    onClick={() => updateTreeState({ searchScope: scope.id })}
                   >
-                    搜索全部时间
+                    {scope.label}
                   </button>
-                )}
-                {!searchingContent && cwdFilter && (
-                  <button
-                    type="button"
-                    className="ml-1 text-fg-soft underline-offset-2 hover:text-fg-max hover:underline"
-                    onClick={() => updateTreeState({ cwdFilter: '' })}
-                  >
-                    清除项目筛选
-                  </button>
-                )}
+                ))}
+                <span className="ml-auto shrink-0 pl-1 text-fg-dim" title={searchCountTitle}>
+                  {searchCountLabel}
+                </span>
+              </div>
+            )}
+            {/* 提示不能挤动源行或挡住落点，否则短距离起拖会又落回源行。 */}
+            {drag && !searching && (
+              <p className="pointer-events-none absolute inset-x-2 top-full z-10 mt-1 rounded-md bg-panel px-2 py-1 text-[11px] leading-4 text-fg-dim shadow-sm">
+                {drag.kind === 'group'
+                  ? '拖到上下边缘调整顺序；拖到分组中间可成为它的子分组'
+                  : '拖到上下边缘换分区或调整顺序；拖到会话中间可成为它的子会话'}
               </p>
             )}
           </div>
-        ) : filtering ? (
-          // 筛选生效：整份列表平铺。分区与分组在这一屏里没有意义——用户问的是
-          // 「最近在动的都有哪些」，不是「它们各自归在哪儿」。
-          <div className="flex flex-col gap-px">
-            <ul role="tree" className="flex flex-col gap-px">
-              {/* 新对话（草稿）排在最前，和 Recent 里同一套规则：它们没有时间戳，
-                  但「刚刚开的」本来就该在每个窗口里都算一条。 */}
-              {filterDraftRows.map((node) => renderDraftRow(node, 0, null, true))}
-              {filterBlocks.length ? (
-                <SessionBlocks {...blockProps} blocks={filterBlocks}>
-                  {(block) => renderBlock(block, true)}
-                </SessionBlocks>
-              ) : filterDraftRows.length ? null : (
-                <li>
-                  <p className="py-1 pr-2 text-xs text-fg-dim" style={{ paddingLeft: NAME_OFFSET }}>
-                    没有符合条件的会话。
+
+          {searching ? (
+            <div ref={searchListRef} className="flex flex-col gap-px">
+              {searchItems.length ? (
+                <ul role="tree" className="flex flex-col gap-px">
+                  {searchItems.map((item, index) => renderSearchRow(item, index))}
+                </ul>
+              ) : (
+                <p className="py-1 pr-2 text-xs text-fg-dim" style={{ paddingLeft: NAME_OFFSET }}>
+                  {searchingContent ? '正在搜索会话内容…' : '没有匹配的会话。'}
+                  {!searchingContent && filterMode !== 'all' && (
                     <button
                       type="button"
                       className="ml-1 text-fg-soft underline-offset-2 hover:text-fg-max hover:underline"
-                      onClick={() => chooseFilter('all')}
+                      onClick={() => updateTreeState({ filterMode: 'all' })}
                     >
-                      看全部
+                      搜索全部时间
                     </button>
-                  </p>
-                </li>
+                  )}
+                  {!searchingContent && cwdFilter && (
+                    <button
+                      type="button"
+                      className="ml-1 text-fg-soft underline-offset-2 hover:text-fg-max hover:underline"
+                      onClick={() => updateTreeState({ cwdFilter: '' })}
+                    >
+                      清除项目筛选
+                    </button>
+                  )}
+                </p>
               )}
-            </ul>
-            {filterOverflow > 0 && (
-              <button
-                type="button"
-                className={`${rowClass} w-full text-fg-muted hover:text-fg-strong`}
-                style={{ paddingLeft: rowIndent(0) }}
-                onClick={() =>
-                  updateTreeState((current) => ({
-                    filterLimit: current.filterLimit + FILTER_PAGE_SIZE
-                  }))
-                }
-              >
-                <Slot />
-                <Slot>
-                  <IconDots size={14} />
-                  <RowBadge state={filterOverflowState} scope="筛选结果" />
-                </Slot>
-                <span className="min-w-0 flex-1 truncate text-left text-[13px]">
-                  Show {filterPageSize} more
-                </span>
-              </button>
-            )}
-          </div>
-        ) : (
-          <div className="flex flex-col gap-px">
-            <section>
-              {renderSectionHeader('pinned', 'Pinned', IconPin, {
-                dropSection: 'pinned',
-                hiddenState: hiddenStates.pinned,
-                meta: sectionMeta.pinned
-              })}
-              {sectionOpen('pinned') &&
-                (pinned.length ? (
-                  <ul className="flex flex-col gap-px">
-                    {pinnedRows.map((row) => renderSessionRow(row.session, 0, 'pinned', null, row))}
-                  </ul>
-                ) : (
-                  <p className="py-1 pr-2 text-xs text-fg-dim" style={{ paddingLeft: NAME_OFFSET }}>
-                    暂无置顶会话。
-                  </p>
-                ))}
-            </section>
-
-            <section>
-              {renderSectionHeader('project', 'Projects', IconFolders, {
-                onAdd: () => onCreateGroup(null),
-                addTitle: '新建分组',
-                // 会话没有「Projects 根」这一级（取消归属是拖到 Recent），这里只接分组
-                dropSection: 'project',
-                accepts: (source) => source.kind === 'group',
-                hiddenState: hiddenStates.project,
-                meta: sectionMeta.project
-              })}
-              {sectionOpen('project') &&
-                (projects?.groups?.length ? (
-                  <ul role="tree" className="flex flex-col gap-px">
-                    {childGroups(projects, null).map((group) => renderGroup(group))}
-                  </ul>
-                ) : (
-                  <p className="py-1 pr-2 text-xs text-fg-dim" style={{ paddingLeft: NAME_OFFSET }}>
-                    暂无项目分组，先新建一个分组。
-                  </p>
-                ))}
-            </section>
-
-            <section>
-              {renderSectionHeader('recent', 'Recent', IconListTree, {
-                // 新建完直接把这一行放进重命名态：`未命名.md` 只是占位，名字当场就该能改
-                onAdd: () => {
-                  const created = onCreateDocument?.()
-                  void created?.then?.((doc) => {
-                    if (doc?.id) setEditing({ kind: 'document', id: doc.id })
-                  })
-                },
-                addTitle: '新建文本文件',
-                dropSection: 'recent',
-                hiddenState: hiddenStates.recent,
-                meta: sectionMeta.recent
-              })}
-              {sectionOpen('recent') &&
-                (recentList.length || rootDrafts.length || documents.length > 0 ? (
-                  <>
-                    <ul role="tree" className="flex flex-col gap-px">
-                      {/* 文本文件排在最近会话之前：它们是用户自己摆在这里的参照物（笔记、
-                          清单），不随时间漂移，也不参与 Recent 的按时间排序。 */}
-                      {documents.map((doc) => renderDocumentRow(doc))}
-                      {/* 草稿全部排在最近会话之前（正在用的那条最前）：新建会话还没落盘时
-                          它只存在于这里，排在列表末尾等于让用户找不到刚开的对话。 */}
-                      {recentDrafts.map((node) => renderDraftRow(node, 0, null))}
-                      <SessionBlocks {...blockProps} blocks={recentBlocks}>
-                        {(block) => renderBlock(block, false)}
-                      </SessionBlocks>
-                    </ul>
-                    {recentOverflow > 0 && (
+            </div>
+          ) : filtering ? (
+            // 筛选生效：整份列表平铺。分区与分组在这一屏里没有意义——用户问的是
+            // 「最近在动的都有哪些」，不是「它们各自归在哪儿」。
+            <div className="flex flex-col gap-px">
+              <ul role="tree" className="flex flex-col gap-px">
+                {/* 新对话（草稿）排在最前，和 Recent 里同一套规则：它们没有时间戳，
+                  但「刚刚开的」本来就该在每个窗口里都算一条。 */}
+                {filterDraftRows.map((node) => renderDraftRow(node, 0, null, true))}
+                {filterBlocks.length ? (
+                  <SessionBlocks {...blockProps} blocks={filterBlocks}>
+                    {(block) => renderBlock(block, true)}
+                  </SessionBlocks>
+                ) : filterDraftRows.length ? null : (
+                  <li>
+                    <p
+                      className="py-1 pr-2 text-xs text-fg-dim"
+                      style={{ paddingLeft: NAME_OFFSET }}
+                    >
+                      没有符合条件的会话。
                       <button
                         type="button"
-                        className={`${rowClass} w-full text-fg-muted hover:text-fg-strong`}
-                        style={{ paddingLeft: rowIndent(0) }}
-                        onClick={() =>
-                          updateTreeState((current) => ({
-                            recentLimit: current.recentLimit + RECENT_PAGE_SIZE
-                          }))
-                        }
+                        className="ml-1 text-fg-soft underline-offset-2 hover:text-fg-max hover:underline"
+                        onClick={() => chooseFilter('all')}
                       >
-                        <Slot />
-                        <Slot>
-                          <IconDots size={14} />
-                          <RowBadge state={hiddenStates.recentOverflow} scope="Recent" />
-                        </Slot>
-                        <span className="min-w-0 flex-1 truncate text-left text-[13px]">
-                          Show {recentPageSize} more
-                        </span>
+                        看全部
                       </button>
-                    )}
-                  </>
-                ) : (
-                  <p className="py-1 pr-2 text-xs text-fg-dim" style={{ paddingLeft: NAME_OFFSET }}>
-                    {hiddenByMachineCount > 0
-                      ? `这台机器暂无最近会话；另有 ${hiddenByMachineCount} 条属于其他机器。`
-                      : '暂无最近会话。'}
-                  </p>
-                ))}
-            </section>
+                    </p>
+                  </li>
+                )}
+              </ul>
+              {filterOverflow > 0 && (
+                <button
+                  type="button"
+                  className={`${rowClass} w-full text-fg-muted hover:text-fg-strong`}
+                  style={{ paddingLeft: rowIndent(0) }}
+                  onClick={() =>
+                    updateTreeState((current) => ({
+                      filterLimit: current.filterLimit + FILTER_PAGE_SIZE
+                    }))
+                  }
+                >
+                  <Slot />
+                  <Slot>
+                    <IconDots size={14} />
+                    <RowBadge state={filterOverflowState} scope="筛选结果" />
+                  </Slot>
+                  <span className="min-w-0 flex-1 truncate text-left text-[13px]">
+                    Show {filterPageSize} more
+                  </span>
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="flex flex-col gap-px">
+              <section>
+                {renderSectionHeader('pinned', 'Pinned', IconPin, {
+                  dropSection: 'pinned',
+                  hiddenState: hiddenStates.pinned,
+                  meta: sectionMeta.pinned
+                })}
+                {sectionOpen('pinned') &&
+                  (pinned.length ? (
+                    <ul className="flex flex-col gap-px">
+                      {pinnedRows.map((row) =>
+                        renderSessionRow(row.session, 0, 'pinned', null, row)
+                      )}
+                    </ul>
+                  ) : (
+                    <p
+                      className="py-1 pr-2 text-xs text-fg-dim"
+                      style={{ paddingLeft: NAME_OFFSET }}
+                    >
+                      暂无置顶会话。
+                    </p>
+                  ))}
+              </section>
+
+              <section>
+                {renderSectionHeader('project', 'Projects', IconFolders, {
+                  onAdd: () => onCreateGroup(null),
+                  addTitle: '新建分组',
+                  // 会话没有「Projects 根」这一级（取消归属是拖到 Recent），这里只接分组
+                  dropSection: 'project',
+                  accepts: (source) => source.kind === 'group',
+                  hiddenState: hiddenStates.project,
+                  meta: sectionMeta.project
+                })}
+                {sectionOpen('project') &&
+                  (projects?.groups?.length ? (
+                    <ul role="tree" className="flex flex-col gap-px">
+                      {childGroups(projects, null).map((group) => renderGroup(group))}
+                    </ul>
+                  ) : (
+                    <p
+                      className="py-1 pr-2 text-xs text-fg-dim"
+                      style={{ paddingLeft: NAME_OFFSET }}
+                    >
+                      暂无项目分组，先新建一个分组。
+                    </p>
+                  ))}
+              </section>
+
+              <section>
+                {renderSectionHeader('recent', 'Recent', IconListTree, {
+                  // 新建完直接把这一行放进重命名态：`未命名.md` 只是占位，名字当场就该能改
+                  onAdd: () => {
+                    const created = onCreateDocument?.()
+                    void created?.then?.((doc) => {
+                      if (doc?.id) setEditing({ kind: 'document', id: doc.id })
+                    })
+                  },
+                  addTitle: '新建文本文件',
+                  dropSection: 'recent',
+                  hiddenState: hiddenStates.recent,
+                  meta: sectionMeta.recent
+                })}
+                {sectionOpen('recent') &&
+                  (recentList.length || rootDrafts.length || documents.length > 0 ? (
+                    <>
+                      <ul role="tree" className="flex flex-col gap-px">
+                        {/* 文本文件排在最近会话之前：它们是用户自己摆在这里的参照物（笔记、
+                          清单），不随时间漂移，也不参与 Recent 的按时间排序。 */}
+                        {documents.map((doc) => renderDocumentRow(doc))}
+                        {/* 草稿全部排在最近会话之前（正在用的那条最前）：新建会话还没落盘时
+                          它只存在于这里，排在列表末尾等于让用户找不到刚开的对话。 */}
+                        {recentDrafts.map((node) => renderDraftRow(node, 0, null))}
+                        <SessionBlocks {...blockProps} blocks={recentBlocks}>
+                          {(block) => renderBlock(block, false)}
+                        </SessionBlocks>
+                      </ul>
+                      {recentOverflow > 0 && (
+                        <button
+                          type="button"
+                          className={`${rowClass} w-full text-fg-muted hover:text-fg-strong`}
+                          style={{ paddingLeft: rowIndent(0) }}
+                          onClick={() =>
+                            updateTreeState((current) => ({
+                              recentLimit: current.recentLimit + RECENT_PAGE_SIZE
+                            }))
+                          }
+                        >
+                          <Slot />
+                          <Slot>
+                            <IconDots size={14} />
+                            <RowBadge state={hiddenStates.recentOverflow} scope="Recent" />
+                          </Slot>
+                          <span className="min-w-0 flex-1 truncate text-left text-[13px]">
+                            Show {recentPageSize} more
+                          </span>
+                        </button>
+                      )}
+                    </>
+                  ) : (
+                    <p
+                      className="py-1 pr-2 text-xs text-fg-dim"
+                      style={{ paddingLeft: NAME_OFFSET }}
+                    >
+                      {hiddenByMachineCount > 0
+                        ? `这台机器暂无最近会话；另有 ${hiddenByMachineCount} 条属于其他机器。`
+                        : '暂无最近会话。'}
+                    </p>
+                  ))}
+              </section>
+            </div>
+          )}
+        </div>
+        {showBusy && (
+          <div className="session-tree-busy" role="status" aria-live="polite">
+            <span className="session-tree-busy-pill">
+              <IconLoader2 size={13} className="animate-spin" aria-hidden="true" />
+              <span>正在更新…</span>
+            </span>
           </div>
         )}
       </div>

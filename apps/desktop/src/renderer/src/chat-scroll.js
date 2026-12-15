@@ -13,8 +13,8 @@
  * 位置按节点记、放在模块级，与 `transcriptCache` 同一套。
  */
 
-/** 最多记多少个会话的滚动位置（与组件缓存同量级即可）。 */
-export const SCROLL_CACHE_LIMIT = 8
+/** 最多记多少个会话的滚动位置（一份只有几个数，跟着会话快照缓存放大一档）。 */
+export const SCROLL_CACHE_LIMIT = 64
 
 /** 回合日志长高挤占对话视口时，保持原视口底部附近的文字可见。 */
 export function turnLogScrollOffset(previous, current) {

@@ -31,6 +31,19 @@ let lastDrain = performance.now()
 let walMaintenance: ReturnType<typeof setInterval> | undefined
 let ftsMaintenance: ReturnType<typeof setInterval> | undefined
 const walSoftLimitPages = Math.max(1, Math.floor(32 * 1024 * 1024 / database.pageSize))
+// wal_checkpoint(TRUNCATE) normally waits up to busy_timeout (15s) for readers
+// to move past the end of the WAL. Waiting that long on the only writer blocks
+// every lease/checkpoint queued behind it: one long-lived read snapshot used to
+// stall the whole service for seconds and could trip the write watchdog. Give
+// the forced truncate a tiny budget instead, and back off while a reader still
+// needs the WAL. Each retry costs one quick busy answer, and the WAL is
+// reclaimed on the first tick after the reader lets go.
+const TRUNCATE_WAIT_MS = 25
+const TRUNCATE_BACKOFF_MIN_MS = 1_000
+const TRUNCATE_BACKOFF_MAX_MS = 10_000
+let truncateRetryAt = 0
+let truncateBackoffMs = 0
+let truncateBusyLogged = false
 
 // WAL auto-checkpoint can repeatedly observe a concurrent reader and defer
 // forever under a read-heavy workload. Retry passive checkpointing while the
@@ -40,17 +53,27 @@ walMaintenance = setInterval(() => {
   if (closing) return
   try {
     const passive = database.checkpointWal()
-    if (passive.log >= walSoftLimitPages) {
-      const started = performance.now()
-      const forced = database.checkpointWal('TRUNCATE')
-      const elapsed = performance.now() - started
-      if (forced.busy) {
+    if (passive.log < walSoftLimitPages) return
+    if (performance.now() < truncateRetryAt) return
+    const started = performance.now()
+    const forced = database.checkpointWal('TRUNCATE', { busyTimeoutMs: TRUNCATE_WAIT_MS })
+    const elapsed = performance.now() - started
+    if (forced.busy) {
+      truncateBackoffMs = Math.min(TRUNCATE_BACKOFF_MAX_MS, Math.max(TRUNCATE_BACKOFF_MIN_MS, truncateBackoffMs * 2))
+      truncateRetryAt = performance.now() + truncateBackoffMs
+      if (!truncateBusyLogged) {
+        truncateBusyLogged = true
         console.error(
-          `session-service: WAL truncate remained busy at ${forced.log} pages after ${elapsed.toFixed(0)}ms`,
+          `session-service: WAL truncate deferred at ${forced.log} pages (a reader still needs the WAL); next try in ${truncateBackoffMs}ms`,
         )
-      } else if (elapsed >= 200) {
-        console.error(`session-service: WAL truncate took ${elapsed.toFixed(0)}ms`)
       }
+      return
+    }
+    truncateBusyLogged = false
+    truncateBackoffMs = 0
+    truncateRetryAt = 0
+    if (elapsed >= 200) {
+      console.error(`session-service: WAL truncate took ${elapsed.toFixed(0)}ms`)
     }
   } catch (error) {
     console.error(

@@ -112,6 +112,77 @@ describe('atomic session checkpoints', () => {
     expect(second.session.metadata.title).toBe('metadata-only change');
   });
 
+  it('rewrites only the changed middle and leaves an identical tail in place', async () => {
+    const { db, lease } = await fixture();
+    const history = ['first', 'second', 'third', 'fourth'].map((text) => ({
+      role: 'user',
+      parts: [{ partType: 'text', inlinePayload: text }],
+    }));
+    const first = db.sessions.checkpointSession('s', {
+      leaseId: lease.id, expectedRevision: 0, keepMessages: 0, messages: history,
+    }, '');
+    const ids = first.messages.map((message) => message.id);
+    const partIds = first.messages.map((message) => message.parts[0]?.id);
+
+    // 整段重发，但只有第二条变了：尾部第三、四条应原地保留（id 与 part id 都不变）。
+    const middleChanged = history.map((message, index) =>
+      index === 1 ? { ...message, parts: [{ partType: 'text', inlinePayload: 'second-prime' }] } : message,
+    );
+    const second = db.sessions.checkpointSession('s', {
+      leaseId: lease.id, expectedRevision: 1, keepMessages: 0, messages: middleChanged,
+    }, '');
+
+    expect(second.messages.map((message) => message.parts[0]?.inlinePayload)).toEqual([
+      'first', 'second-prime', 'third', 'fourth',
+    ]);
+    expect(second.messages[0]?.id).toBe(ids[0]);
+    expect(second.messages[1]?.id).not.toBe(ids[1]);
+    expect(second.messages[2]?.id).toBe(ids[2]);
+    expect(second.messages[3]?.id).toBe(ids[3]);
+    expect(second.messages[2]?.parts[0]?.id).toBe(partIds[2]);
+    expect(second.messages[3]?.parts[0]?.id).toBe(partIds[3]);
+    expect(second.messages.map((message) => message.seq)).toEqual([1, 2, 3, 4]);
+  });
+
+  it('falls back to rewriting the tail when the new middle is longer than the old one', async () => {
+    const { db, lease } = await fixture();
+    const message = (text: string) => ({ role: 'user' as const, parts: [{ partType: 'text' as const, inlinePayload: text }] });
+    db.sessions.checkpointSession('s', {
+      leaseId: lease.id, expectedRevision: 0, keepMessages: 0, messages: [message('a'), message('b'), message('c')],
+    }, '');
+    const grown = db.sessions.checkpointSession('s', {
+      leaseId: lease.id, expectedRevision: 1, keepMessages: 0,
+      messages: [message('a'), message('b'), message('x'), message('y'), message('c')],
+    }, '');
+    expect(grown.messages.map((row) => row.parts[0]?.inlinePayload)).toEqual(['a', 'b', 'x', 'y', 'c']);
+    expect(grown.messages.map((row) => row.seq)).toEqual([1, 2, 3, 4, 5]);
+  });
+
+  it('counts only the replaced middle as deleted when a compaction keeps the tail', async () => {
+    const { db, lease } = await fixture();
+    const hash = 'b'.repeat(64);
+    const first = db.sessions.checkpointSession('s', {
+      leaseId: lease.id, expectedRevision: 0, keepMessages: 0, messages: [
+        { role: 'user', parts: [{ partType: 'text', inlinePayload: 'question' }] },
+        { role: 'toolResult', metadata: { toolCallId: 'c' }, parts: [{ partType: 'attachment', objectHash: hash, byteSize: 4 }] },
+        { role: 'assistant', parts: [{ partType: 'text', inlinePayload: 'tail answer' }] },
+      ],
+    }, '');
+    const compacted = db.sessions.checkpointSession('s', {
+      leaseId: lease.id, expectedRevision: 1, keepMessages: 0, compaction: 'clear',
+      messages: [
+        { role: 'user', parts: [{ partType: 'text', inlinePayload: 'question' }] },
+        { role: 'toolResult', metadata: { toolCallId: 'c' }, parts: [{ partType: 'text', inlinePayload: '[cleared]' }] },
+        { role: 'assistant', parts: [{ partType: 'text', inlinePayload: 'tail answer' }] },
+      ],
+    }, '');
+    expect(compacted.messages.map((row) => row.parts[0]?.inlinePayload)).toEqual(['question', '[cleared]', 'tail answer']);
+    expect(compacted.messages[0]?.id).toBe(first.messages[0]?.id);
+    expect(compacted.messages[2]?.id).toBe(first.messages[2]?.id);
+    expect(compacted.compactionRuns[0]).toMatchObject({ deletedMessages: 1, deletedParts: 1, deletedBytes: 4 });
+    expect(db.sessions.objectState(hash)).toBe('retired');
+  });
+
   it('replays a compacted result once and rolls back a failed sibling update and usage', async () => {
     const { db, lease } = await fixture();
     const first = db.sessions.checkpointSession('s', {

@@ -2,8 +2,8 @@
   "id": "computer-use",
   "name": "Computer Use",
   "icon": "mouse-pointer-click",
-  "version": "1.0.0",
-  "description": "让模型直接操作 macOS 桌面（skill 先读、computer_use 工具随后出现）：AX 元素树按名字点控件、CGEvent 发键鼠、截图读屏。权限状态显示在本页的「运行条件」里，可一键跳到系统设置。",
+  "version": "2.0.0",
+  "description": "让模型直接操作 macOS 桌面（skill 先读、computer_use 工具随后出现）：元素树快照与稳定 @id、diff、后台 AX/定向输入、CGEvent 键鼠、截图直接附在结果里。权限状态显示在本页的「运行条件」里，可一键跳到系统设置。",
   "author": "Mica",
   "main": "index.ts",
   "assets": [
@@ -17,8 +17,17 @@
   "priority": 210,
   "required": false,
   "mica": { "apiVersion": 1 },
-  "requires": ["skills", "tools", "desktop"],
+  "requires": ["skills", "tools", "desktop", "settings"],
   "desktop": {
     "checks": ["accessibility", "screen-recording", "command-line-tools"]
-  }
+  },
+  "settings": [
+    {
+      "key": "trustedApps",
+      "label": "始终允许的 App",
+      "type": "textarea",
+      "default": "",
+      "description": "一行一个 App 名（例如 Calculator）。模型操作这些 App 时不再弹确认卡；删掉对应行即可撤销。密码管理器、系统设置等敏感 App 永远不会被记住授权。"
+    }
+  ]
 }

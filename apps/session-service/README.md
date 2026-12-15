@@ -127,7 +127,7 @@ key 形如 `^[a-z][a-z0-9-]{0,63}$`；单份文档序列化后上限 2 MB；每�
 
 生命周期接口还包括 `PATCH/DELETE /v1/sessions/:id`、`POST /v1/sessions/:id/fork`、`GET/POST /v1/usage`。删除是 tombstone：正文和对象引用回收，但 usage 账单保留；fork 只复制当前仍存在的内容与插件状态，不复制账单。
 
-`GET /v1/stats?from=YYYY-MM-DD&to=YYYY-MM-DD` 在服务端完成用量聚合：`sessions` 只含所选区间的会话 × 本地日明细，`activity` 是完整历史每日一行的会话数、请求、轮次和 token 汇总，供日历与连续活跃天数使用。省略日期参数时返回全部明细；非法日期或反向区间返回 422。桌面端不再为默认的 7 天视图下载全部会话历史，服务端按区间做 10 秒短缓存，并合并在途的相同请求。
+`GET /v1/stats?from=YYYY-MM-DD&to=YYYY-MM-DD` 在服务端完成用量聚合：`sessions` 只含所选区间的会话 × 本地日明细，`activity` 是完整历史每日一行的会话数、请求、轮次和 token 汇总，供日历与连续活跃天数使用。省略日期参数时返回全部明细；非法日期或反向区间返回 422。桌面端不再为默认的 7 天视图下载全部会话历史，服务端按区间做 10 秒短缓存，并合并在途的相同请求。SQL 侧只在有 usage 的会话列表上做一次 `IN` 子查询并读一次会话 metadata 的 `model` / `providerId` / `turnState`；逐条 `usage_daily` 行不再 `json_extract(sessions.metadata_json)`（线上单行可达 1MB，按行解析会把 stats 拖到秒级），也不在 SQL 里排序，模型回退与时间范围由 JS 聚合处理。
 
 `GET /v1/sessions` 的行里带 `running: true` 当且仅当该会话此刻还有**未过期的租约**（有进程正在写它）。侧栏据此给那一行点亮呼吸灯：快照里的 `turnState` 在宿主崩溃后会一直停在 `running`，拿它画灯就是让一条已经没人在写的会话永远闪下去，所以只认租约；租约过期或显式释放后这一行不再有该字段。它也覆盖跑在其他进程里的会话——派发出去的派生会话（子代理）不在桌面宿主里执行，客户端收不到它的轮次事件。
 
@@ -139,11 +139,13 @@ key 形如 `^[a-z][a-z0-9-]{0,63}$`；单份文档序列化后上限 2 MB；每�
 
 列表、模型统计、会话 meta/history/detail、搜索和 usage 分页由独立只读进程执行；checkpoint、租约、插件数据、设置和机器登记由唯一的 writer 进程执行。HTTP 主进程本身不打开 SQLite，因此一个大 checkpoint 不会阻塞健康检查、历史读取或列表响应。主进程在 writer 成功后向所有读进程发送缓存失效，不会让不同连接复用旧列表或旧短词搜索结果。读进程意外退出时会自动重启；writer 异常由 systemd 重启服务。
 
-每个读进程最多保留 4 个在途请求，超出后由主进程排队，避免高并发 history/list 响应同时堆在内存里。主进程按 session revision 复用最多 4 份、总计最多 64 MiB 的 history 投影；相同历史的并发读取合并成一次存储读取。`GET /v1/sessions/:id/history` 返回基于 revision 和 `updatedAt` 的 ETag，客户端用 `If-None-Match` 复验时直接返回 `304`，不会再读取或传输整份正文。writer 进程每 500ms 尝试一次 `wal_checkpoint(PASSIVE)`；持续读流量让 WAL 超过 32 MiB 时执行一次受限的 `wal_checkpoint(TRUNCATE)`，这样既不会让读请求永久饿死 checkpoint，也不会让 WAL 文件无限增长。
+每个读进程最多保留 4 个在途请求，超出后由主进程排队，避免高并发 history/list 响应同时堆在内存里。主进程按 session revision 复用最多 4 份、总计最多 64 MiB 的 history 投影；相同历史的并发读取合并成一次存储读取。`GET /v1/sessions/:id/history` 返回基于 revision 和 `updatedAt` 的 ETag，客户端用 `If-None-Match` 复验时直接返回 `304`，不会再读取或传输整份正文。writer 进程每 500ms 尝试一次 `wal_checkpoint(PASSIVE)`；持续读流量让 WAL 超过 32 MiB 时再执行 `wal_checkpoint(TRUNCATE)`，但这次强制截断只在临时压到 25ms 的 `busy_timeout` 下尝试（调用方可通过 `checkpointWal(mode, { busyTimeoutMs })` 指定），有读快照挡着就立刻返回 busy，按 1s 起、上限 10s 的指数退避重试，不再把唯一 writer 压在读锁上等满 15 秒。读快照释放后的下一次维护就会把 WAL 压回 `journal_size_limit` 的 32 MiB 上限；等待期间 WAL 可能暂时超过 32 MiB，这是读快照本身需要保留的帧，不会因为强制截断而丢失。
 
 `GET /v1/sessions/search?q=` 按正文搜会话：3 个字符以上走 `parts_fts` 的 trigram 索引，1–2 个字符没有索引可用，改成从最近更新的会话往回分片扫（每片读 120 行正文、跑满 40ms 就让出事件循环、总预算 2 秒）。短词扫到预算用完就返回已找到的部分，响应里 `partial: true` 表示**更早的会话没扫到、结果可能不全**；`truncated: true` 仍然只表示「命中比返回的多」。这条路径的存在意义是绝不让一次短词搜索把单进程的事件循环占满 40 秒——线上那次的客户端超时就是这么来的。
 
 全文索引由 writer 每 150 毫秒检查一次。写请求排队或刚结束时优先处理写入，持续繁忙时每约 2 秒仍尝试一条。短暂空闲时每批最多 4 条，空闲超过 500 毫秒时最多 16 条。按行检查 10、20、35 毫秒的软预算，无法抢占单条 SQLite 操作或 COMMIT。单条索引最多 8K 字符，保留头尾。索引延迟取决于写入量和积压，未处理的任务保留在 `parts_fts_queue` 中。
+
+checkpoint 写入前的比对也覆盖尾部：除了把客户端重发的 `messages` 与已有历史按前缀对齐外，还会从末尾反向比对，把完全相同的后缀留在原地——不删除、不重插，也不产生 `parts_fts_queue` 任务或 object ref 变更，只重写真正变了的中段（例如客户端整段重发但只改了历史中间一条）。新中段需要的 seq 空位超过 `boundary` 与后缀第一条之间实际空位时（新中段比老中段长），退回原来的整段重写尾部，不在事务里搬后缀的 seq。`compaction_runs.deleted_messages` 记录真正被删除的消息数，不含原地保留的后缀。
 
 ## 验证
 

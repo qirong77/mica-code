@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it } from 'bun:test'
 import {
   CHAT_CACHE_LIMIT,
+  TRANSCRIPT_CACHE_LIMIT,
+  TRANSCRIPT_CHAR_BUDGET,
+  TRANSCRIPT_ROW_BUDGET,
   cachedChatNodes,
   nextChatCache,
   pruneChatCache,
@@ -27,15 +30,17 @@ describe('nextChatCache', () => {
   })
 
   it('keeps at most the limit, dropping the least recently used', () => {
+    const ids = Array.from({ length: CHAT_CACHE_LIMIT + 2 }, (_, index) => `node-${index}`)
     let cache = []
-    for (const id of ['a', 'b', 'c', 'd', 'e', 'f']) cache = nextChatCache(cache, id)
+    for (const id of ids) cache = nextChatCache(cache, id)
     expect(cache).toHaveLength(CHAT_CACHE_LIMIT)
-    expect(cache).toEqual(['a', 'b', 'c', 'd', 'e', 'f'].slice(-CHAT_CACHE_LIMIT))
-    // 回到 b：它还在缓存里，从「最旧」变成「最新」
-    cache = nextChatCache(cache, 'b')
-    expect(cache).toEqual(['e', 'f', 'b'].slice(-CHAT_CACHE_LIMIT))
-    // 淘汰掉 a 之后再回来，a 需要重新挂载（走 restore）
-    expect(cache).not.toContain('a')
+    expect(cache).toEqual(ids.slice(-CHAT_CACHE_LIMIT))
+    // 回到还留在缓存里的最旧一条：它从「最旧」变成「最新」，其余顺序不变
+    const oldest = cache[0]
+    cache = nextChatCache(cache, oldest)
+    expect(cache).toEqual([...ids.slice(-CHAT_CACHE_LIMIT).slice(1), oldest])
+    // 已经被挤掉的最旧一条再回来，只能重新挂载（走 restore）
+    expect(cache).not.toContain(ids[0])
   })
 
   it('tolerates a junk input', () => {
@@ -123,7 +128,9 @@ describe('unmounted transcript cache', () => {
     writeCachedTranscript('paged', messages, null, historyPage)
     const handoff = takeCachedTranscript('paged')
     expect(handoff.historyPage).toBe(historyPage)
-    expect(readRestoreTranscript('paged', 'paged', messages, null, historyPage).historyPage).toBe(historyPage)
+    expect(readRestoreTranscript('paged', 'paged', messages, null, historyPage).historyPage).toBe(
+      historyPage
+    )
   })
 
   it('releases closed nodes while preserving evicted views that still have a workspace node', () => {
@@ -134,33 +141,61 @@ describe('unmounted transcript cache', () => {
     expect(takeCachedTranscript('open').messages[0].text).toBe('visual history')
   })
 
-  it('keeps eight unmounted transcripts and preserves handoffs during async restore retries', () => {
-    for (let index = 0; index < 9; index += 1) {
+  it('keeps the most recent unmounted transcripts and preserves handoffs during async restore retries', () => {
+    const total = TRANSCRIPT_CACHE_LIMIT + 1
+    for (let index = 0; index < total; index += 1) {
       writeCachedTranscript(String(index), [{ text: `history ${index}` }], null)
     }
     expect(takeCachedTranscript('0')).toBeNull()
     expect(takeCachedTranscript('1')).not.toBeNull()
-    const pending = readCachedTranscript('8')
-    writeCachedTranscript('8', [], null)
-    expect(readCachedTranscript('8')).toBe(pending)
-    expect(takeCachedTranscript('8')).toBe(pending)
-    expect(readCachedTranscript('8')).toBeNull()
+    const last = String(total - 1)
+    const pending = readCachedTranscript(last)
+    writeCachedTranscript(last, [], null)
+    expect(readCachedTranscript(last)).toBe(pending)
+    expect(takeCachedTranscript(last)).toBe(pending)
+    expect(readCachedTranscript(last)).toBeNull()
   })
 
   /**
-   * 只按「最多 8 份」限制时，8 × 一条长会话就是几十 MB 堆——而这些快照只是给
-   * 「切回来先用旧内容顶着」用的。再加一道行数预算，超了从最旧的开始丢。
+   * 除了份数还有两道预算：碎行看行数、超长消息看文本量，超了从最旧的开始丢。
    */
   it('按行数预算淘汰长会话快照，不只看份数', () => {
     const rows = (count) => Array.from({ length: count }, (_, index) => ({ text: `row ${index}` }))
-    // 4 份各 2000 行：份数只有 4（远小于 8），但总量已经超过 4000 行的预算。
-    for (const id of ['a', 'b', 'c', 'd']) writeCachedTranscript(id, rows(2000), null)
+    const half = Math.ceil(TRANSCRIPT_ROW_BUDGET / 2)
+    // 每份都不到一整份预算，但三份加起来就超过行数预算了。
+    for (const id of ['a', 'b', 'c']) writeCachedTranscript(id, rows(half), null)
     expect(readCachedTranscript('a')).toBeNull()
-    expect(readCachedTranscript('b')).toBeNull()
-    expect(readCachedTranscript('d')).not.toBeNull()
+    expect(readCachedTranscript('b')).not.toBeNull()
+    expect(readCachedTranscript('c')).not.toBeNull()
     // 被淘汰的槽位仍然可以重新写入，不会因为计数漂移而误删。
     writeCachedTranscript('e', rows(10), null)
     expect(readCachedTranscript('e')).not.toBeNull()
-    expect(readCachedTranscript('d')).not.toBeNull()
+    expect(readCachedTranscript('b')).toBeNull()
+    expect(readCachedTranscript('c')).not.toBeNull()
+  })
+
+  it('按文本量预算淘汰超长消息的会话', () => {
+    const big = (char) => [
+      { kind: 'message', text: char.repeat(Math.ceil(TRANSCRIPT_CHAR_BUDGET * 0.6)) }
+    ]
+    writeCachedTranscript('a', big('a'), null)
+    writeCachedTranscript('b', big('b'), null)
+    // 两份合计超过文本量预算，最旧的 a 被淘汰，留下的 b 自己没超。
+    expect(readCachedTranscript('a')).toBeNull()
+    expect(readCachedTranscript('b')).not.toBeNull()
+  })
+
+  it('单份超预算的超长会话也保留刚写入的自己，只挤掉更旧的', () => {
+    const huge = [{ kind: 'tool', text: 'x'.repeat(TRANSCRIPT_CHAR_BUDGET + 1) }]
+    writeCachedTranscript('huge', huge, null)
+    // 一份就超预算：也不能把它自己丢了，否则这条会话永远命不中缓存。
+    expect(readCachedTranscript('huge')).not.toBeNull()
+    writeCachedTranscript('small', [{ text: 'short' }], null)
+    expect(readCachedTranscript('small')).not.toBeNull()
+    expect(readCachedTranscript('huge')).toBeNull()
+    // 再写 huge 时它是最新的：保留自己、挤掉旧的 small。
+    writeCachedTranscript('huge', huge, null)
+    expect(readCachedTranscript('huge')).not.toBeNull()
+    expect(readCachedTranscript('small')).toBeNull()
   })
 })

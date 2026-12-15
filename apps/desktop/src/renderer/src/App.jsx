@@ -80,7 +80,13 @@ import {
   terminalNodeId,
   unreadTerminalIds
 } from './notify-state'
-import { resolveGroupCwd } from './session-projects'
+import {
+  moveGroupLocally,
+  renameGroupLocally,
+  resolveGroupCwd,
+  setAssignment,
+  setPin
+} from './session-projects'
 import {
   TERMINAL_PANEL_SWEEP_MS,
   activeRightTermId,
@@ -105,6 +111,7 @@ import {
   runningTerminalSessions,
   sameSessionSnapshot
 } from './session-state'
+import { withStableSessionOrder } from './session-order-stability'
 import { isOwnedByNode, nodeBrowsers } from './browser-control'
 import { BrowserWindowsButton } from './BrowserWindowsButton'
 import {
@@ -540,7 +547,7 @@ export default function App({ takeInitialPreview } = {}) {
   const rightTermActivityRef = useRef(new Map())
   const [activeId, setActiveId] = useState(bootstrap.activeId)
   const activeRef = useLatest(activeId)
-  // 右侧主区挂着哪几个会话（当前 + 最近一个）：切走的只隐藏、不卸载，见 chat-cache.js
+  // 右侧主区挂着哪几个会话（最近用过的几个）：切走的只隐藏、不卸载，见 chat-cache.js
   const [chatCache, setChatCache] = useState(() => (bootstrap.activeId ? [bootstrap.activeId] : []))
   // 面板里可见的是活跃会话那一组；TerminalHost 拿到的是全量列表，别的会话的
   // PTY 只是被隐藏，切回来时不会重开 shell。
@@ -901,13 +908,17 @@ export default function App({ takeInitialPreview } = {}) {
     return subscribeUiState(sync)
   }, [])
 
+  // 运行中的会话每个检查点都会推进 updatedAtMs；侧栏排序用的时刻在这里冻结一次
+  // （规则见 session-order-stability.js），并发运行时行不会互相踩着往上跳。
+  const sessionOrderTimes = useRef(new Map())
   const applySessions = useCallback((list) => {
     // 轮询拿到的数组永远是新引用，内容却基本不变。先和上一份逐项比，一致就
     // 整个跳过 —— 否则上千行的侧栏每 10 秒白重渲染一次。
     if (sameSessionSnapshot(sessionsRef.current, list)) return
     const metadata = new Map()
     for (const row of list || []) if (row?.id) metadata.set(row.id, row)
-    setSessions((prev) => (prev === list ? prev : list || []))
+    const stable = withStableSessionOrder(list, sessionOrderTimes.current)
+    setSessions((prev) => (prev === stable ? prev : stable || []))
     setNodes((items) => {
       let changed = false
       const next = items.map((node) => {
@@ -1101,6 +1112,12 @@ export default function App({ takeInitialPreview } = {}) {
 
   const sidebarRead = useRef(0)
   const sidebarReads = useRef(null)
+  // Every sidebar write that can change the layout increments this; an older
+  // response/rollback must not paint over a newer optimistic operation.
+  const sidebarMutationSeq = useRef(0)
+  const sortMutationSeq = useRef(0)
+  const sidebarPending = useRef(0)
+  const [sidebarBusy, setSidebarBusy] = useState(false)
   const refreshSidebar = useCallback(() => {
     sidebarReads.current ??= createReadQueue(
       async (isCurrent) => {
@@ -1116,31 +1133,57 @@ export default function App({ takeInitialPreview } = {}) {
     return sidebarReads.current.refresh({ trailing: true })
   }, [])
 
+  const invalidateSidebarReads = useCallback(() => {
+    sidebarRead.current += 1
+    sidebarReads.current?.invalidate()
+  }, [])
+
+  const beginSidebarMutation = useCallback(() => {
+    invalidateSidebarReads()
+    sidebarMutationSeq.current += 1
+    return sidebarMutationSeq.current
+  }, [invalidateSidebarReads])
+
+  /** Sidebar mutations paint optimistically; this drives the tree-wide busy veil. */
+  const trackSidebarTask = useCallback((task) => {
+    const promise = Promise.resolve(task)
+    sidebarPending.current += 1
+    if (sidebarPending.current === 1) setSidebarBusy(true)
+    const settle = () => {
+      sidebarPending.current = Math.max(0, sidebarPending.current - 1)
+      if (sidebarPending.current === 0) setSidebarBusy(false)
+    }
+    promise.then(settle, settle)
+    return promise
+  }, [])
+
   // Mutations return the authoritative layout. Apply it directly instead of
   // waiting for a second sidebar read; this keeps repeated drag/create/rename
   // operations responsive and avoids an older in-flight read painting back.
-  const applySidebarLayout = useCallback((result) => {
-    if (!result || typeof result !== 'object') return false
-    // Any older sidebar read that is already in flight must lose to this
-    // mutation response. Otherwise the successful operation can flash into
-    // view and then be replaced by the pre-mutation snapshot.
-    sidebarRead.current += 1
-    sidebarReads.current?.invalidate()
-    let applied = false
-    if (result.projects && typeof result.projects === 'object') {
-      setProjects(result.projects)
-      applied = true
-    }
-    if (result.pins && typeof result.pins === 'object') {
-      setPins(result.pins)
-      applied = true
-    }
-    if (result.sort && typeof result.sort === 'object') {
-      setSortOrder(result.sort)
-      applied = true
-    }
-    return applied
-  }, [])
+  const applySidebarLayout = useCallback(
+    (result) => {
+      if (!result || typeof result !== 'object') return false
+      // Any older sidebar read that is already in flight must lose to this
+      // mutation response. Otherwise the successful operation can flash into
+      // view and then be replaced by the pre-mutation snapshot.
+      invalidateSidebarReads()
+      let applied = false
+      if (result.projects && typeof result.projects === 'object') {
+        setProjects(result.projects)
+        applied = true
+      }
+      if (result.pins && typeof result.pins === 'object') {
+        setPins(result.pins)
+        applied = true
+      }
+      if (result.sort && typeof result.sort === 'object') {
+        setSortOrder(result.sort)
+        applied = true
+      }
+      return applied
+    },
+    [invalidateSidebarReads]
+  )
 
   /**
    * 侧栏文本文件（Recent 顶部的笔记类文件）。
@@ -1164,15 +1207,14 @@ export default function App({ takeInitialPreview } = {}) {
   }, [refreshDocuments])
   const documentAction = useCallback(
     (run, message) =>
-      Promise.resolve()
-        .then(run)
+      trackSidebarTask(Promise.resolve().then(run))
         .then(applyDocuments)
         .catch((error) => {
           console.error(message, error)
           showToast(error?.message || message, true)
           void refreshDocuments()
         }),
-    [applyDocuments, refreshDocuments, showToast]
+    [applyDocuments, refreshDocuments, showToast, trackSidebarTask]
   )
 
   /**
@@ -1182,21 +1224,33 @@ export default function App({ takeInitialPreview } = {}) {
     (sessionId, target = {}) => {
       const section = target.section || 'recent'
       const groupId = section === 'project' ? target.groupId || null : null
-      if (section === 'project' && !groupId) return
+      if (section === 'project' && !groupId) return Promise.resolve()
+      const seq = beginSidebarMutation()
+      // Paint the drop immediately. Waiting for the host write + broadcast made
+      // dropping into a group feel noticeably slower than nesting into a session.
+      if (section === 'pinned') setPins((current) => setPin(current, sessionId, true))
+      else setPins((current) => setPin(current, sessionId, false))
+      if (section === 'project')
+        setProjects((current) => setAssignment(current, sessionId, groupId))
+      else if (section === 'recent')
+        setProjects((current) => setAssignment(current, sessionId, null))
       // 子会话不参与拖动（位置由父会话决定），所以这里只会收到顶层会话：
       // 宿主对 `parentSessionId` 非空的会话本来就拒绝移动。
-      window.mica.stats
-        .moveSession(sessionId, section, groupId)
+      return trackSidebarTask(window.mica.stats.moveSession(sessionId, section, groupId))
         .then((result) => {
+          if (seq !== sidebarMutationSeq.current) return
           if (!applySidebarLayout(result)) return refreshSidebar()
         })
         .catch((error) => {
           console.error('move session failed', error)
           showToast(error?.message || '移动会话失败', true)
+          if (seq === sidebarMutationSeq.current) refreshSidebar()
         })
     },
-    [applySidebarLayout, refreshSidebar, showToast]
+    [applySidebarLayout, beginSidebarMutation, refreshSidebar, showToast, trackSidebarTask]
   )
+
+  const sessionParentSeq = useRef(0)
 
   /**
    * 会话树的父子关系：拖一个顶层会话到另一个会话上就是它的子会话。子会话行本身不能拖
@@ -1205,26 +1259,35 @@ export default function App({ takeInitialPreview } = {}) {
    */
   const setSessionParent = useCallback(
     (sessionId, parentId = null) => {
-      window.mica.stats
-        .setSessionParent(sessionId, parentId)
+      const previous =
+        sessionsRef.current.find((item) => item.id === sessionId)?.parentSessionId ?? null
+      const seq = ++sessionParentSeq.current
+      const applyParent = (value) => {
+        sessionReads.current?.invalidate()
+        setSessions((items) =>
+          items.map((item) =>
+            item.id === sessionId ? { ...item, parentSessionId: value || null } : item
+          )
+        )
+      }
+      // Nesting is a property of the row itself: paint it before the host round-trip.
+      applyParent(parentId)
+      return trackSidebarTask(window.mica.stats.setSessionParent(sessionId, parentId))
         .then((result) => {
           if (result?.ok === false) throw new Error(result.error || '调整会话层级失败')
-          sessionReads.current?.invalidate()
-          setSessions((items) =>
-            items.map((item) =>
-              item.id === sessionId
-                ? { ...item, ...(result?.parentSessionId ? { parentSessionId: result.parentSessionId } : { parentSessionId: null }) }
-                : item
-            )
-          )
+          const resolved =
+            result && Object.hasOwn(result, 'parentSessionId') ? result.parentSessionId : parentId
+          if (seq === sessionParentSeq.current) applyParent(resolved)
           refreshSessions()
         })
         .catch((error) => {
           console.error('set session parent failed', error)
           showToast(error?.message || '调整会话层级失败', true)
+          if (seq === sessionParentSeq.current) applyParent(previous)
+          refreshSessions()
         })
     },
-    [refreshSessions, showToast]
+    [refreshSessions, sessionsRef, setSessions, showToast, trackSidebarTask]
   )
 
   const togglePin = useCallback(
@@ -1236,26 +1299,25 @@ export default function App({ takeInitialPreview } = {}) {
 
   const reorderSessions = useCallback(
     (section, ids) => {
-      const previous = sortOrder
       // Paint the requested order immediately. The persisted layout is a small
       // local document; waiting for an IPC round-trip and then reading the
       // whole sidebar again made a successful drop feel like it did nothing.
       // Discard any sidebar read that started before this drop, so its older
       // ordering cannot paint back over the optimistic update.
-      sidebarRead.current += 1
-      sidebarReads.current?.invalidate()
+      invalidateSidebarReads()
+      const seq = ++sortMutationSeq.current
       setSortOrder((current) => ({ ...current, [section]: ids }))
-      window.mica.stats
-        .setSort(section, ids)
+      return trackSidebarTask(window.mica.stats.setSort(section, ids))
         .then((result) => {
+          if (seq !== sortMutationSeq.current) return
           if (result && typeof result === 'object' && !Array.isArray(result)) setSortOrder(result)
         })
         .catch((error) => {
-          setSortOrder(previous)
+          if (seq === sortMutationSeq.current) refreshSidebar()
           showToast(error?.message || '调整会话顺序失败', true)
         })
     },
-    [showToast, sortOrder]
+    [invalidateSidebarReads, refreshSidebar, showToast, trackSidebarTask]
   )
 
   // 工作区（左侧页签与文件夹树）和面板布局都是运行时的界面状态：本地照旧直接改，
@@ -1378,16 +1440,13 @@ export default function App({ takeInitialPreview } = {}) {
           delete next[id]
           return next
         })
-        window.mica.stats
-          .moveSession(value, 'project', groupId)
-          .then((result) => {
-            if (!applySidebarLayout(result)) return refreshSidebar()
-          })
-          .catch((error) => console.error('assign session to project failed', error))
+        void moveSession(value, { section: 'project', groupId }).catch((error) =>
+          console.error('assign session to project failed', error)
+        )
       }
       refreshSessions()
     },
-    [applySidebarLayout, refreshSidebar, draftGroupsRef, refreshSessions]
+    [draftGroupsRef, moveSession, refreshSessions]
   )
   const canBindSessionId = useCallback(
     (nodeId) => {
@@ -2084,39 +2143,53 @@ export default function App({ takeInitialPreview } = {}) {
     async (parentId) => {
       const name = await askText(parentId ? '新建子分组' : '新建分组', '')
       if (!name || !name.trim()) return
-      window.mica.stats
-        .createProjectGroup(name.trim(), parentId || null)
+      const seq = beginSidebarMutation()
+      return trackSidebarTask(window.mica.stats.createProjectGroup(name.trim(), parentId || null))
         .then((result) => {
+          if (seq !== sidebarMutationSeq.current) return
           if (!applySidebarLayout({ projects: result })) return refreshSidebar()
         })
-        .catch((error) => showToast(error?.message || '创建分组失败', true))
+        .catch((error) => {
+          showToast(error?.message || '创建分组失败', true)
+          if (seq === sidebarMutationSeq.current) refreshSidebar()
+        })
     },
-    [applySidebarLayout, askText, refreshSidebar, showToast]
+    [applySidebarLayout, askText, beginSidebarMutation, refreshSidebar, showToast, trackSidebarTask]
   )
 
   const renameGroup = useCallback(
     (groupId, name) => {
-      window.mica.stats
-        .renameProjectGroup(groupId, name)
+      const seq = beginSidebarMutation()
+      setProjects((current) => renameGroupLocally(current, groupId, name))
+      return trackSidebarTask(window.mica.stats.renameProjectGroup(groupId, name))
         .then((result) => {
+          if (seq !== sidebarMutationSeq.current) return
           if (!applySidebarLayout({ projects: result })) return refreshSidebar()
         })
-        .catch((error) => showToast(error?.message || '重命名分组失败', true))
+        .catch((error) => {
+          showToast(error?.message || '重命名分组失败', true)
+          if (seq === sidebarMutationSeq.current) refreshSidebar()
+        })
     },
-    [applySidebarLayout, refreshSidebar, showToast]
+    [applySidebarLayout, beginSidebarMutation, refreshSidebar, showToast, trackSidebarTask]
   )
 
   /** 拖拽嵌套：分组换父级，parentId 为 null 即移回根。 */
   const moveGroup = useCallback(
     (groupId, parentId = null, placement = null) => {
-      window.mica.stats
-        .moveProjectGroup(groupId, parentId, placement)
+      const seq = beginSidebarMutation()
+      setProjects((current) => moveGroupLocally(current, groupId, parentId, placement))
+      return trackSidebarTask(window.mica.stats.moveProjectGroup(groupId, parentId, placement))
         .then((result) => {
+          if (seq !== sidebarMutationSeq.current) return
           if (!applySidebarLayout({ projects: result })) return refreshSidebar()
         })
-        .catch((error) => showToast(error?.message || '移动分组失败', true))
+        .catch((error) => {
+          showToast(error?.message || '移动分组失败', true)
+          if (seq === sidebarMutationSeq.current) refreshSidebar()
+        })
     },
-    [applySidebarLayout, refreshSidebar, showToast]
+    [applySidebarLayout, beginSidebarMutation, refreshSidebar, showToast, trackSidebarTask]
   )
 
   const deleteGroup = useCallback(
@@ -2128,19 +2201,30 @@ export default function App({ takeInitialPreview } = {}) {
         ))
       )
         return
-      window.mica.stats
-        .deleteProjectGroup(groupId)
+      const seq = beginSidebarMutation()
+      return trackSidebarTask(window.mica.stats.deleteProjectGroup(groupId))
         .then((result) => {
+          if (seq !== sidebarMutationSeq.current) return
           if (!applySidebarLayout({ projects: result })) return refreshSidebar()
         })
-        .catch((error) => showToast(error?.message || '删除分组失败', true))
+        .catch((error) => {
+          showToast(error?.message || '删除分组失败', true)
+          if (seq === sidebarMutationSeq.current) refreshSidebar()
+        })
     },
-    [applySidebarLayout, projectsRef, refreshSidebar, showToast]
+    [
+      applySidebarLayout,
+      beginSidebarMutation,
+      projectsRef,
+      refreshSidebar,
+      showToast,
+      trackSidebarTask
+    ]
   )
 
   const createDocument = useCallback(async () => {
     try {
-      const list = await window.mica.documents.create()
+      const list = await trackSidebarTask(window.mica.documents.create())
       applyDocuments(list)
       // 新建的那份排在顺序表头部（见 host/documents.js），交给侧栏直接进重命名
       return Array.isArray(list) ? (list[0] ?? null) : null
@@ -2149,7 +2233,7 @@ export default function App({ takeInitialPreview } = {}) {
       showToast(error?.message || '新建文本文件失败', true)
       return null
     }
-  }, [applyDocuments, showToast])
+  }, [applyDocuments, showToast, trackSidebarTask])
 
   /**
    * 侧栏 Recent 里的文本文件：点开就占住主区（对话右边那块），左侧列表照旧在那儿。
@@ -2364,20 +2448,34 @@ export default function App({ takeInitialPreview } = {}) {
         ))
       )
         return
+      const seq = beginSidebarMutation()
+      let deleted
       try {
-        await window.mica.stats.deleteSession(sessionId)
+        deleted = await trackSidebarTask(window.mica.stats.deleteSession(sessionId))
       } catch (error) {
         await alertAction(`删除对话失败：${error?.message || error}`)
+        if (seq === sidebarMutationSeq.current) refreshSidebar()
         return
       }
-      refreshSidebar()
+      if (seq === sidebarMutationSeq.current) {
+        if (!applySidebarLayout(deleted)) refreshSidebar()
+      }
       const node = nodesRef.current.find(
         (item) => item.type === 'terminal' && item.sessionId === sessionId
       )
       if (node) closeTab(node)
       refreshSessions()
     },
-    [closeTab, nodesRef, refreshSessions, refreshSidebar, sessionsRef]
+    [
+      applySidebarLayout,
+      beginSidebarMutation,
+      closeTab,
+      nodesRef,
+      refreshSessions,
+      refreshSidebar,
+      sessionsRef,
+      trackSidebarTask
+    ]
   )
 
   /** 草稿（还没绑定真实会话）只活在进程内，删除就是丢掉这个标签页。 */
@@ -3312,6 +3410,7 @@ export default function App({ takeInitialPreview } = {}) {
             <SessionTree
               mobile={isMobile}
               suspended={isMobile && !sessionsOpen}
+              busy={sidebarBusy}
               sessions={displayedSessions}
               machines={machineView.machines}
               localMachineId={machineView.id}
@@ -3359,11 +3458,17 @@ export default function App({ takeInitialPreview } = {}) {
               onRenameSession={(sessionId, title) => {
                 const text = (title || '').trim()
                 if (text) {
-                  window.mica.chat
-                    .renameSession(sessionId, text)
+                  // Inline rename closes its input immediately; show the accepted
+                  // title at once instead of snapping back to the old text for a round-trip.
+                  sessionReads.current?.invalidate()
+                  setSessions((items) =>
+                    items.map((item) => (item.id === sessionId ? { ...item, title: text } : item))
+                  )
+                  trackSidebarTask(window.mica.chat.renameSession(sessionId, text))
                     .then((result) => {
                       if (result?.ok === false) {
                         showToast(result.error || '重命名失败', true)
+                        refreshSessions()
                         return
                       }
                       // The mutation response already contains the accepted
@@ -3379,7 +3484,10 @@ export default function App({ takeInitialPreview } = {}) {
                       )
                       refreshSessions()
                     })
-                    .catch((error) => showToast(`重命名失败：${error?.message || error}`, true))
+                    .catch((error) => {
+                      showToast(`重命名失败：${error?.message || error}`, true)
+                      refreshSessions()
+                    })
                 }
               }}
               onRenameDraft={(nodeId, title) => {
@@ -3392,8 +3500,7 @@ export default function App({ takeInitialPreview } = {}) {
                 setNodes((items) =>
                   items.map((item) => (item.id === nodeId ? { ...item, text } : item))
                 )
-                window.mica.chat
-                  .renameDraft(nodeId, node?.cwd || null, text)
+                trackSidebarTask(window.mica.chat.renameDraft(nodeId, node?.cwd || null, text))
                   .then((result) => {
                     if (result?.ok === false) return showToast(result.error || '重命名失败', true)
                     if (result?.sessionId) setSessionId(nodeId, result.sessionId)

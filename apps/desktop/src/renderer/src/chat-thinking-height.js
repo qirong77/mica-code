@@ -52,6 +52,23 @@ export function thinkingDragMax(viewportHeight) {
   )
 }
 
+/**
+ * 下一次用来算上限的对话区高度。
+ *
+ * 状态行出现/消失（一轮开始与结束各一次）会让 `.chat-scroll` 少一行、多一行，
+ * 停靠区多一行也是。若每次照抄实际高度，取整到整步长的上限就会在相邻两档之间
+ * 来回跳（一跳 30px 上下），思考块与它下面的内容跟着整块抖动。这里加一道死区：
+ * 只有变化不小于一个取整步长（真的改变布局：窗口缩放、停靠区整块出现/收起）才
+ * 换用新高度，否则沿用上一次的值。
+ */
+export function nextThinkingViewportHeight(current, measuredHeight) {
+  const next = measured(measuredHeight)
+  if (!next) return current
+  const previous = measured(current)
+  if (!previous) return next
+  return Math.abs(next - previous) >= THINKING_VIEWPORT_STEP ? next : previous
+}
+
 /** 一次拖动之后的高度：不低过最小高度，也不超过拖动上限。 */
 export function clampThinkingHeight(height, maxHeight) {
   const top = Math.max(THINKING_MIN_HEIGHT, measured(maxHeight) || THINKING_DRAG_MAX)

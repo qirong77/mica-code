@@ -354,11 +354,11 @@ export function readAccountStats(db: Database, userId: string, range: AccountSta
         json_extract(s.metadata_json, '$.model', '$.providerId', '$.turnState') AS meta
       FROM sessions s
       WHERE s.user_id = ? AND s.status <> 'deleted'
-        AND EXISTS (
-          SELECT 1 FROM usage_daily u
-          WHERE u.user_id = ? AND u.session_id = s.id${dayFilter}
+        AND s.id IN (
+          SELECT u.session_id FROM usage_daily u
+          WHERE u.user_id = ? AND u.session_id IS NOT NULL${dayFilter}
         )
-      ORDER BY s.updated_at DESC`)
+      `)
     .all(userId, userId, ...usageArgs);
   const groups = new Map<string, SessionStats>();
   for (const row of sessionRows) {
@@ -389,7 +389,10 @@ export function readAccountStats(db: Database, userId: string, range: AccountSta
         u.source AS source,
         NULLIF(u.provider, '') AS provider,
         NULLIF(u.provider_id, '') AS provider_id,
-        COALESCE(NULLIF(u.model, ''), json_extract(s.metadata_json, '$.model')) AS model,
+        -- 不要在这里 json_extract(s.metadata_json)：这条 GROUP BY 一行对一条 usage_daily，
+        -- 每次解析会话 metadata（线上单行可达 1MB）会把 stats 拖到秒级。会话元数据里的
+        -- model 已由上面的 sessionRows 读出来并放进 group，JS 聚合时再回退。
+        NULLIF(u.model, '') AS model,
         NULLIF(u.plugin_id, '') AS plugin_id,
         NULLIF(u.helper_id, '') AS helper_id,
         u.requests AS requests,
@@ -416,7 +419,7 @@ export function readAccountStats(db: Database, userId: string, range: AccountSta
       FROM usage_daily u
       LEFT JOIN sessions s ON s.user_id = u.user_id AND s.id = u.session_id
       WHERE u.user_id = ?${dayFilter}
-      ORDER BY u.max_at`)
+      `)
     .all(userId, ...usageArgs);
   for (const row of rows) aggregate(groups, row);
 

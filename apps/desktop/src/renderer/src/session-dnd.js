@@ -4,9 +4,15 @@
  */
 
 import { groupSubtreeIds } from './session-projects'
+import { sessionOrderTime } from './session-order-stability'
 
+/**
+ * 侧栏「最近」排序：按排序时刻倒序。运行中的会话由 session-order-stability.js
+ * 冻结在开始那一拍（checkpoint 推进 updatedAtMs 不会让它来回跳），其余照旧读
+ * updatedAtMs。
+ */
 export function byUpdatedDesc(a, b) {
-  return (b.updatedAtMs || 0) - (a.updatedAtMs || 0)
+  return sessionOrderTime(b) - sessionOrderTime(a)
 }
 
 /** 按手动顺序排序，未收录的新会话按 fallback 追加到末尾 */

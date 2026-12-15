@@ -216,3 +216,72 @@ describe('desktop runtime screenshots', () => {
     expect(captures(calls).map((call) => call.argv)).toEqual([['-x', '-l', '48988', '/tmp/w.png']]);
   });
 });
+
+describe('desktop runtime compact snapshots and targeted input', () => {
+  const allowed = (args: string[]) => ({
+    env: { MICA_COMPUTER_USE_APPROVAL: permitPath },
+    files: { [permitPath]: JSON.stringify(permit([JSON.stringify(args)])) },
+  });
+
+  it('passes compact tree output through without treating it as JSON', async () => {
+    const { run, stdout } = runtimeHarness(['tree', 'Calculator'], {
+      spawn: (bin, argv) =>
+        bin.includes('/bin/helper') && argv[0] === 'tree'
+          ? { status: 0, stdout: '[snapshot #1] Calculator pid=1 nodes=2 (full)\n@1 Window "计算器"\n  @2 Button "1"\n' }
+          : undefined,
+    });
+    await run();
+    expect(stdout()).toContain('@2 Button "1"');
+    expect(stdout()).not.toContain('\\n@1');
+  });
+
+  it('forwards act/read-el with @id targets', async () => {
+    const actArgs = ['act', 'Calculator', '@12', 'AXShowMenu'];
+    const acted = runtimeHarness(actArgs, {
+      ...allowed(actArgs),
+      spawn: (bin, argv) =>
+        bin.includes('/bin/helper') && argv[0] === 'act'
+          ? { status: 0, stdout: '{"ok":true,"role":"AXButton","title":"1","action":"AXShowMenu"}' }
+          : undefined,
+    });
+    await acted.run();
+    const actCall = acted.calls.find((call) => call.bin.includes('/bin/helper') && call.argv[0] === 'act');
+    expect(actCall?.argv).toEqual(['act', 'Calculator', '@12', 'AXShowMenu']);
+    expect(acted.stdout()).toContain('performed AXShowMenu');
+
+    const read = runtimeHarness(['read-el', 'Calculator', '@12'], {
+      spawn: (bin, argv) =>
+        bin.includes('/bin/helper') && argv[0] === 'read-el'
+          ? { status: 0, stdout: '{"ok":true,"role":"AXButton","title":"1","value":"1"}' }
+          : undefined,
+    });
+    await read.run();
+    const readCall = read.calls.find((call) => call.bin.includes('/bin/helper') && call.argv[0] === 'read-el');
+    expect(readCall?.argv).toEqual(['read-el', 'Calculator', '@12']);
+    expect(read.stdout()).toContain('AXButton "1": 1');
+  });
+
+  it('sends click --app as a pid-targeted click and keys the permit on the raw args', async () => {
+    const args = ['click', '--app', 'Calculator', '10', '20'];
+    const { run, calls } = runtimeHarness(args, allowed(args));
+    await run();
+    const click = calls.find((call) => call.bin.includes('/bin/helper') && call.argv[0] === 'click');
+    expect(click?.argv).toEqual(['click', '10', '20', '--button', 'left', '--count', '1', '--app', 'Calculator']);
+  });
+
+  it('joins type --app text and forwards the app as a background target', async () => {
+    const args = ['type', '--app', 'TextEdit', 'hello', 'world'];
+    const { run, calls } = runtimeHarness(args, allowed(args));
+    await run();
+    const typed = calls.find((call) => call.bin.includes('/bin/helper') && call.argv[0] === 'type');
+    expect(typed?.argv).toEqual(['type', 'hello world', '--app', 'TextEdit']);
+  });
+
+  it('routes press --app chords through chord with the app target', async () => {
+    const args = ['press', '--app', 'TextEdit', 'cmd+c'];
+    const { run, calls } = runtimeHarness(args, allowed(args));
+    await run();
+    const chord = calls.find((call) => call.bin.includes('/bin/helper') && call.argv[0] === 'chord');
+    expect(chord?.argv).toEqual(['chord', 'cmd+c', '--app', 'TextEdit']);
+  });
+});

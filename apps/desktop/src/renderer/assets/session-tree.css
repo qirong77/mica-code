@@ -157,3 +157,40 @@
   --color-secondary-active: var(--color-accent-region);
   color: var(--color-accent);
 }
+
+/* 侧栏写操作（拖入分组 / 新建 / 改名等）等待宿主落盘时盖在整棵会话树上的一层提示。
+   不拦指针：落点已乐观画出，用户仍可继续操作；延迟显示由组件控制，避免快操作闪一下。 */
+.session-tree-busy {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  background: color-mix(in oklab, var(--color-panel) 46%, transparent);
+  animation: session-tree-busy-in 140ms ease-out both;
+}
+
+.session-tree-busy-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: 1px solid var(--color-line);
+  border-radius: 999px;
+  background: var(--color-panel-hi);
+  color: var(--color-fg-strong);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 18%);
+  font-size: 12px;
+  line-height: 1;
+}
+
+@keyframes session-tree-busy-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}

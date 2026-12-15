@@ -627,7 +627,7 @@ export function PluginQuickBar({
   }, [context, clearHover])
 
   useEffect(() => {
-    // 每个会话的 ChatView 都挂着这一排按钮（`chat-cache` 保留 5 个实例），
+    // 每个会话的 ChatView 都挂着这一排按钮（`chat-cache` 保留最近几个实例），
     // 而其中只有一个在屏幕上。不按可见性收窄，同一份视图会被 5 个实例各问一遍：
     // 实测 8 小时的日志里 8388 次 `chat:plugin-panel-view`、p75 3.5 秒，全部来自这里。
     if (!pageVisible) return undefined

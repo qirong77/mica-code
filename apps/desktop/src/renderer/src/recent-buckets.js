@@ -4,6 +4,8 @@
 //
 // 分桶只按「根会话」切：子会话永远跟在它的父会话下面，跨桶拆开会让
 // 「结构」和「时间」互相打架（子会话可能比父会话晚很多天）。
+import { sessionOrderTime } from './session-order-stability'
+
 const DAY_MS = 24 * 60 * 60 * 1000
 
 export const RECENT_BUCKET_LABELS = ['今天', '昨天', '近七天', '更早']
@@ -38,7 +40,9 @@ export function groupRecentRows(rows = [], now = Date.now()) {
   for (const row of rows) {
     const depth = row?.depth ?? 0
     if (depth === 0) {
-      const bucket = recentBucketOf(row?.session?.updatedAtMs, now)
+      // 分桶与排序用同一个时刻（运行中的会话冻结在开始那一拍），否则「今天」可能
+      // 在列表里出现两次：排序按冻结时刻、分桶却按一直往前走的 updatedAtMs。
+      const bucket = recentBucketOf(sessionOrderTime(row?.session), now)
       if (bucket !== current) {
         current = bucket
         blocks.push({ kind: 'label', label: RECENT_BUCKET_LABELS[bucket], bucket })

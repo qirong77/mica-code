@@ -21,9 +21,14 @@ export interface SessionDatabase {
   /** Apply queued trigram-FTS updates in a bounded batch. */
   drainSearchIndex(limits?: FtsDrainLimits): FtsDrainResult;
   reconcileStaleTurns(): number;
-  checkpointWal(mode?: 'PASSIVE' | 'TRUNCATE'): { busy: number; log: number; checkpointed: number };
+  checkpointWal(
+    mode?: 'PASSIVE' | 'TRUNCATE',
+    options?: { busyTimeoutMs?: number },
+  ): { busy: number; log: number; checkpointed: number };
   close(): void;
 }
+
+const DEFAULT_BUSY_TIMEOUT_MS = 15_000;
 
 export function userDatabasePath(dataRoot: string, userId: string): string {
   assertUserId(userId);
@@ -45,7 +50,7 @@ export async function openUserDatabase(dataRoot: string, userId: string): Promis
       // The database is several gigabytes while SQLite defaults to a 2MB page
       // cache. Keeping the hot B-tree/FTS pages costs far less than the random
       // reads they replace, and this process is the only writer.
-      'PRAGMA busy_timeout=15000; PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL;' +
+      `PRAGMA busy_timeout=${DEFAULT_BUSY_TIMEOUT_MS}; PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL;` +
         ' PRAGMA synchronous=NORMAL;' +
         ' PRAGMA wal_autocheckpoint=2000; PRAGMA journal_size_limit=33554432;' +
         ' PRAGMA cache_size=-65536;',
@@ -62,13 +67,22 @@ export async function openUserDatabase(dataRoot: string, userId: string): Promis
       machines: new SqliteMachineRepository(sqlite),
       drainSearchIndex: (limits) => drainPartsFtsQueue(sqlite, limits),
       reconcileStaleTurns: () => reconcileStaleTurns(sqlite, userId),
-      checkpointWal: (mode = 'PASSIVE') => {
-        const row = sqlite.query<{
-          busy: number;
-          log: number;
-          checkpointed: number;
-        }, []>(`PRAGMA wal_checkpoint(${mode})`).get();
-        return row ?? { busy: 0, log: 0, checkpointed: 0 };
+      checkpointWal: (mode = 'PASSIVE', options) => {
+        // A TRUNCATE checkpoint waits for every reader to finish (busy_timeout).
+        // Callers on the writer's event loop pass a tiny budget so a long-lived
+        // read snapshot can never park the only writer for seconds.
+        const timeout = options?.busyTimeoutMs;
+        if (timeout !== undefined) sqlite.exec(`PRAGMA busy_timeout=${Math.max(0, Math.floor(timeout))}`);
+        try {
+          const row = sqlite.query<{
+            busy: number;
+            log: number;
+            checkpointed: number;
+          }, []>(`PRAGMA wal_checkpoint(${mode})`).get();
+          return row ?? { busy: 0, log: 0, checkpointed: 0 };
+        } finally {
+          if (timeout !== undefined) sqlite.exec(`PRAGMA busy_timeout=${DEFAULT_BUSY_TIMEOUT_MS}`);
+        }
       },
       close: () => sqlite.close(),
     };

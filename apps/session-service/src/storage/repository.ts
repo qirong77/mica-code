@@ -1237,11 +1237,70 @@ export class SqliteRepository implements SessionRepository {
           );
       if (keepMessages > 0 && !boundary)
         throw new InvalidCheckpointError('keepMessages exceeds the existing message count');
-      const tail = 'session_id=?' + (boundary ? ' AND seq > ?' : '');
-      const args = boundary ? [sessionId, boundary.seq] : [sessionId];
+      const boundarySeq = boundary?.seq ?? 0;
+      // 前缀没覆盖到的部分也常常只改了中间一段：客户端整段重发时尾部一般原样
+      // 不变（例如历史里替换一条工具结果或系统提示词）。从末尾往回比对，把不变
+      // 的后缀留在原地：不删、不重插、不产生 FTS 队列任务；只重写真正变了的中段。
+      // 反向比对在遇到第一处不同时立刻停下，代价与保住的后缀长度成正比。
+      const pending = messages.slice(keepMessages - input.keepMessages);
+      let keepTail = 0;
+      let suffixFirstSeq: number | null = null;
+      if (pending.length > 0 && existingCount > keepMessages) {
+        const limit = Math.min(pending.length, existingCount - keepMessages);
+        let upperSeq: number | null = null;
+        while (keepTail < limit) {
+          const batchSize = Math.min(keepTail === 0 ? 1 : CHECKPOINT_COMPARE_BATCH, limit - keepTail);
+          const existingRows: MessageRow[] = upperSeq === null
+            ? all<MessageRow>(
+                this.db,
+                'SELECT * FROM messages WHERE session_id=? AND seq > ? ORDER BY seq DESC LIMIT ?',
+                [sessionId, boundarySeq, batchSize],
+              )
+            : all<MessageRow>(
+                this.db,
+                'SELECT * FROM messages WHERE session_id=? AND seq > ? AND seq < ? ORDER BY seq DESC LIMIT ?',
+                [sessionId, boundarySeq, upperSeq, batchSize],
+              );
+          if (existingRows.length === 0) break;
+          const existingParts = new Map<string, PartRow[]>();
+          const firstSeq: number = existingRows[existingRows.length - 1]!.seq;
+          const lastSeq: number = existingRows[0]!.seq;
+          for (const part of all<PartRow>(
+            this.db,
+            `SELECT p.* FROM parts p JOIN messages m ON m.id=p.message_id
+             WHERE m.session_id=? AND m.seq BETWEEN ? AND ? ORDER BY m.seq, p.ordinal`,
+            [sessionId, firstSeq, lastSeq],
+          )) {
+            const parts = existingParts.get(part.message_id) ?? [];
+            parts.push(part);
+            existingParts.set(part.message_id, parts);
+          }
+          let mismatch = false;
+          for (const existing of existingRows) {
+            const message = pending[pending.length - 1 - keepTail]!;
+            if (!checkpointMessageMatches(existing, existingParts.get(existing.id) ?? [], message)) {
+              mismatch = true;
+              break;
+            }
+            keepTail += 1;
+            suffixFirstSeq = existing.seq;
+          }
+          if (mismatch || existingRows.length < batchSize) break;
+          upperSeq = firstSeq;
+        }
+        // 新中段要落在 boundary 与后缀第一条之间：seq 空位不够（新中段比老中段
+        // 长）就退回整段重写，不在事务里搬后缀的 seq。
+        if (keepTail > 0 && pending.length - keepTail > suffixFirstSeq! - boundarySeq - 1) {
+          keepTail = 0;
+          suffixFirstSeq = null;
+        }
+      }
+      const tail = ['session_id=?', ...(boundary ? ['seq > ?'] : []), ...(keepTail > 0 ? ['seq < ?'] : [])].join(' AND ');
+      const args = [sessionId, ...(boundary ? [boundarySeq] : []), ...(keepTail > 0 ? [suffixFirstSeq!] : [])];
       const tailParts = `SELECT p.id FROM parts p JOIN messages m ON m.id=p.message_id WHERE m.${tail}`;
       const removed = this.replaceToolResults(sessionId, input, timestamp);
-      if (keepMessages < existingCount) {
+      const deletedCount = existingCount - keepMessages - keepTail;
+      if (deletedCount > 0) {
         if (input.compaction) {
           const suffix = get<{ parts: number; bytes: number }>(this.db,
             `SELECT COUNT(*) AS parts, COALESCE(SUM(byte_size),0) AS bytes FROM parts WHERE id IN (${tailParts})`, args)!;
@@ -1252,8 +1311,8 @@ export class SqliteRepository implements SessionRepository {
         run(this.db, `DELETE FROM messages WHERE ${tail}`, args);
       }
       if (turn) this.checkpointTurn(sessionId, turn, timestamp);
-      let seq = boundary?.seq ?? 0;
-      for (const message of messages.slice(keepMessages - input.keepMessages)) {
+      let seq = boundarySeq;
+      for (const message of pending.slice(0, pending.length - keepTail)) {
         const messageId = id();
         this.insertMessage(sessionId, { ...message, turnId: turn?.id }, messageId, ++seq, timestamp);
         for (const [ordinal, part] of message.parts.entries()) this.insertPart(sessionId, messageId, part, id(), ordinal, timestamp);
@@ -1295,7 +1354,7 @@ export class SqliteRepository implements SessionRepository {
       const replacedMessages = input.toolResultUpdates?.length ?? 0;
       if (input.compaction) {
         const runId = id();
-        const deletedMessages = existingCount - keepMessages;
+        const deletedMessages = deletedCount;
         run(this.db, `INSERT INTO compaction_runs
           (id,session_id,expected_revision,resulting_revision,deleted_messages,deleted_parts,deleted_bytes,metadata_json,created_at)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, [runId, sessionId, input.expectedRevision, revision,

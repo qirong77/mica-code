@@ -2,7 +2,11 @@ import { describe, expect, it } from 'bun:test'
 import {
   collectGroupDigests,
   groupSubtreeIds,
+  moveGroupLocally,
+  renameGroupLocally,
   resolveGroupCwd,
+  setAssignment,
+  setPin,
   sessionSectionOf,
   sessionsByGroup
 } from './session-projects'
@@ -122,5 +126,47 @@ describe('resolveGroupCwd', () => {
   it('ignores sessions without a usable cwd', () => {
     const nested = { groups: [{ id: 'root', parentId: null }], assignments: { s1: 'root' } }
     expect(resolveGroupCwd(nested, [{ id: 's1', cwd: '  ', updatedAtMs: 1 }], 'root')).toBeNull()
+  })
+})
+
+describe('optimistic sidebar updates', () => {
+  it('moves a session into a known group and clears it when assigned to recent', () => {
+    const moved = setAssignment(projects, 's3', 'child')
+    expect(moved.assignments.s3).toBe('child')
+    expect(setAssignment(moved, 's3', null).assignments.s3).toBeUndefined()
+    expect(setAssignment(projects, 's3', 'missing')).toBe(projects)
+    expect(setAssignment(projects, 's1', 'root')).toBe(projects)
+  })
+
+  it('adds and removes pins without touching project assignments', () => {
+    const pinned = setPin({}, 's1', true, 42)
+    expect(pinned).toEqual({ s1: 42 })
+    expect(setPin(pinned, 's1', false)).toEqual({})
+    expect(setPin({}, 's1', false)).toEqual({})
+    // Pinning wins while set; unpinning returns a grouped session to its old group.
+    expect(sessionSectionOf('s1', { pins: pinned, projects }).section).toBe('pinned')
+    expect(sessionSectionOf('s1', { pins: {}, projects }).groupId).toBe('root')
+  })
+
+  it('renames a group locally and skips no-op writes', () => {
+    const renamed = renameGroupLocally(projects, 'root', '  新名字  ')
+    expect(renamed.groups.find((group) => group.id === 'root').name).toBe('新名字')
+    expect(renameGroupLocally(projects, 'root', '根')).toBe(projects)
+    expect(renameGroupLocally(projects, 'missing', '新名字')).toBe(projects)
+  })
+
+  it('nests and reorders groups locally, rejecting cycles', () => {
+    const nested = moveGroupLocally(projects, 'other', 'root')
+    expect(nested.groups.find((group) => group.id === 'other').parentId).toBe('root')
+    expect(moveGroupLocally(projects, 'root', 'child')).toBe(projects)
+    expect(moveGroupLocally(projects, 'other', null)).toBe(projects)
+    expect(
+      moveGroupLocally(nested, 'other', null).groups.find((g) => g.id === 'other').parentId
+    ).toBeNull()
+    const reordered = moveGroupLocally(projects, 'other', null, {
+      targetId: 'root',
+      position: 'before'
+    })
+    expect(reordered.groups.map((group) => group.id).slice(0, 2)).toEqual(['other', 'root'])
   })
 })

@@ -130,7 +130,12 @@ import {
   planThinkingFlow,
   turnActivitySettledAt
 } from './chat-turn-activity'
-import { clampThinkingHeight, thinkingAutoMax, thinkingDragMax } from './chat-thinking-height'
+import {
+  clampThinkingHeight,
+  nextThinkingViewportHeight,
+  thinkingAutoMax,
+  thinkingDragMax
+} from './chat-thinking-height'
 import { ModalMeta, ModalSection, ModalShell } from './chat-modal'
 import { ToolDetailDialog } from './chat-tool-detail'
 import { lazyView } from './lazy-view'
@@ -2655,6 +2660,8 @@ function useThinkingNow(active) {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
     if (!active) return undefined
+    // 切回正在思考的缓存会话时先对一次表，别让标题上的耗时要等下一拍才追上。
+    setNow(Date.now())
     const id = window.setInterval(() => setNow(Date.now()), 1000)
     return () => window.clearInterval(id)
   }, [active])
@@ -2675,12 +2682,15 @@ function ThinkingBlock({
   interrupted = false,
   panel = false,
   collapsed = false,
+  visible = true,
   viewportHeight = 0,
   onOpenActivity
 }) {
   const [manualOpen, setManualOpen] = useState(null)
   const open = panel || (manualOpen ?? (collapsed ? false : latest))
-  const now = useThinkingNow(running)
+  // 隐藏的缓存实例不跑这块的表：切走时它的标题没人在看，每秒重渲染整块思考只是白做；
+  // 重新可见（active 变 true）时 `useThinkingNow` 会立刻对一次表。
+  const now = useThinkingNow(running && visible)
   // 拖动的高度只属于这一轮：换个轮次（或换会话）就回到自动值。存成全局值会让
   // 某一次拉高之后，每一轮的短思考都跟着留一大片空白。
   const [resized, setResized] = useState(null)
@@ -2705,8 +2715,13 @@ function ThinkingBlock({
   }, [round.key, running])
   useLayoutEffect(() => {
     const scroll = scrollRef.current
-    if (scroll && stickToBottomRef.current) scroll.scrollTop = scroll.scrollHeight
-  }, [round.messages, height, autoMax, open])
+    // 隐藏（display:none）时浏览器量不到 scrollHeight，也不该在看不见的时候写滚动位置。
+    // 而且切走的缓存实例仍在收事件、块内内容还会长：隐藏那一刻的偏移量会在重新显示时
+    // 被还原成「旧位置的底部」，不补一次贴底的话要等下一段思考增量才跳到最新（切回正在
+    // 思考的会话就抖一下）。所以重新可见这一帧也要补一次贴底。
+    if (!scroll || !visible) return
+    if (stickToBottomRef.current) scroll.scrollTop = scroll.scrollHeight
+  }, [round.messages, height, autoMax, open, visible])
   const startResize = useCallback(
     (event) => {
       if (event.button !== 0) return
@@ -4362,7 +4377,9 @@ export function ChatView({
     const update = () => {
       const height = element.clientHeight
       if (!height) return
-      setTranscriptViewportHeight((current) => (current === height ? current : height))
+      // 死区而不是照抄每一像素：整步长以内的变化（状态行出现/消失、停靠区多一行）
+      // 不换上限，思考块不会在相邻两档之间来回跳。
+      setTranscriptViewportHeight((current) => nextThinkingViewportHeight(current, height))
     }
     update()
     const observer = new ResizeObserver(update)
@@ -8383,6 +8400,7 @@ export function ChatView({
         latest={latest}
         running={blockRunning}
         interrupted={displayInterrupted}
+        visible={visible}
         viewportHeight={transcriptViewportHeight}
         onOpenActivity={openActivityDetail}
       />
@@ -8417,7 +8435,8 @@ export function ChatView({
     changeMessageEdit,
     cancelMessageEdit,
     submitMessageEdit,
-    remoteRunning
+    remoteRunning,
+    visible
   ])
 
   return (

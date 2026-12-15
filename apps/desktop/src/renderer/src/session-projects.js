@@ -46,6 +46,77 @@ export function sessionSectionOf(sessionId, { pins, projects } = {}) {
   return { section: 'recent', groupId: null }
 }
 
+/**
+ * 侧栏操作落点即画出时的本地更新（宿主返回后再用落盘结果校正）。
+ * 未变化时返回原对象，避免让整棵树白重渲染一次。
+ */
+export function setAssignment(projects, sessionId, groupId) {
+  if (!projects || !sessionId) return projects
+  const known = knownGroupIds(projects)
+  const current = projects.assignments?.[sessionId] ?? null
+  if (groupId && known.has(groupId)) {
+    if (current === groupId) return projects
+    return { ...projects, assignments: { ...(projects.assignments || {}), [sessionId]: groupId } }
+  }
+  if (!current) return projects
+  const assignments = { ...(projects.assignments || {}) }
+  delete assignments[sessionId]
+  return { ...projects, assignments }
+}
+
+export function setPin(pins, sessionId, pinned, now = Date.now()) {
+  if (!sessionId) return pins
+  const current = pins || {}
+  if (pinned ? Boolean(current[sessionId]) : !Object.hasOwn(current, sessionId)) return current
+  const next = { ...current }
+  if (pinned) next[sessionId] = now
+  else delete next[sessionId]
+  return next
+}
+
+export function renameGroupLocally(projects, groupId, name) {
+  if (!projects) return projects
+  const nextName = typeof name === 'string' ? name.trim().slice(0, 120) : ''
+  if (!nextName) return projects
+  const group = (projects.groups || []).find((item) => item.id === groupId)
+  if (!group || group.name === nextName) return projects
+  return {
+    ...projects,
+    groups: projects.groups.map((item) =>
+      item.id === groupId ? { ...item, name: nextName } : item
+    )
+  }
+}
+
+/** 分组的本地乐观改父级 / 同级排序（与宿主 `moveGroup` 同一口径）。 */
+export function moveGroupLocally(projects, groupId, parentId = null, placement = null) {
+  if (!projects) return projects
+  const groups = projects.groups || []
+  const group = groups.find((item) => item.id === groupId)
+  if (!group) return projects
+  const parent = typeof parentId === 'string' && parentId.trim() ? parentId.trim() : null
+  if (parent) {
+    if (!groups.some((item) => item.id === parent)) return projects
+    if (groupSubtreeIds(projects, groupId).has(parent)) return projects
+  }
+  if (placement) {
+    const { targetId, position } = placement
+    const target = groups.find((item) => item.id === targetId)
+    if (!target || !['before', 'after'].includes(position)) return projects
+    if ((target.parentId || null) !== parent) return projects
+    if (groupSubtreeIds(projects, groupId).has(targetId)) return projects
+    const next = groups.filter((item) => item.id !== groupId)
+    const index = next.findIndex((item) => item.id === targetId)
+    next.splice(index + (position === 'after' ? 1 : 0), 0, { ...group, parentId: parent })
+    return { ...projects, groups: next }
+  }
+  if ((group.parentId || null) === parent) return projects
+  return {
+    ...projects,
+    groups: groups.map((item) => (item.id === groupId ? { ...item, parentId: parent } : item))
+  }
+}
+
 /** A visible ancestor owns the section for its whole session tree. */
 export function inheritedSessionSection(sessionId, roots, options) {
   return sessionSectionOf(roots.get(sessionId) || sessionId, options)

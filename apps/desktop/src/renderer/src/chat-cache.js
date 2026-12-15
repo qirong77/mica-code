@@ -12,7 +12,7 @@
  */
 
 /** 最多同时挂着的会话数（含当前这个）：控制隐藏 ChatView 的 DOM/订阅开销。 */
-export const CHAT_CACHE_LIMIT = 2
+export const CHAT_CACHE_LIMIT = 10
 
 /**
  * 把 `activeId` 记成「最近用过」并裁到上限。`previous` 视为按使用时间升序
@@ -55,16 +55,54 @@ export function cachedChatNodes(cache, nodes) {
 
 // Unmounted views hand off their visual history, including reasoning/tools that are absent
 // from persisted chat messages and may have fallen out of the host's bounded event replay.
-const TRANSCRIPT_CACHE_LIMIT = 8
+/** 卸载后保留多少份会话快照：切换越多越需要它，一份只是一段消息数组（不是 DOM）。 */
+export const TRANSCRIPT_CACHE_LIMIT = 64
 /**
- * 这些快照是**整段消息数组**（含思考与工具行），不是索引。长会话一份就上千行，
- * 只按「最多 8 份」限制时，8 × 一条长会话足以占掉几十 MB 堆——而它们只是给
- * 「切回来时先用旧内容顶着」用的，留着 8 份长会话没有意义。
- * 再加一道行数预算：超了就从最旧的开始丢。
+ * 这些快照是**整段消息数组**（含思考与工具行），不是索引，所以除了份数还要有
+ * 两道预算：行数看碎行有多少（工具 / 通知 / 思考行），文本量看单条消息有多大
+ * （一行超长工具输出按行数看不出来）。谁先超限就从最旧的开始丢。
  */
-const TRANSCRIPT_ROW_BUDGET = 4000
+export const TRANSCRIPT_ROW_BUDGET = 60_000
+/** 文本量按字符计（JS 字符串长度）：ASCII 纯文本约 16 MB，中文按 3 字节/字算更多。 */
+export const TRANSCRIPT_CHAR_BUDGET = 16 * 1024 * 1024
 const transcriptCache = new Map()
+// nodeId -> { rows, chars }：与 transcriptCache 同增同减，用来做预算淘汰。
+const transcriptWeights = new Map()
 let transcriptRows = 0
+let transcriptChars = 0
+
+/** 估算一份快照的字符量：递归统计字符串与键名，对象只走一次（防环）。 */
+function transcriptCharsOf(value) {
+  let chars = 0
+  const pending = [value]
+  const seen = new Set()
+  while (pending.length) {
+    const item = pending.pop()
+    if (typeof item === 'string') chars += item.length
+    else if (Array.isArray(item)) {
+      for (const child of item) pending.push(child)
+    } else if (item && typeof item === 'object' && !seen.has(item)) {
+      seen.add(item)
+      for (const [key, child] of Object.entries(item)) {
+        chars += key.length
+        pending.push(child)
+      }
+    }
+  }
+  return chars
+}
+
+/** 忘掉一份快照并扣掉它占的预算；没有这一份时返回 null。 */
+function forgetCachedTranscript(nodeId) {
+  const entry = transcriptCache.get(nodeId)
+  if (!entry) return null
+  const weight = transcriptWeights.get(nodeId)
+  transcriptRows -= weight?.rows ?? 0
+  transcriptChars -= weight?.chars ?? 0
+  transcriptWeights.delete(nodeId)
+  transcriptCache.delete(nodeId)
+  return entry
+}
 
 /** Keep the handoff available until async restore succeeds, including effect setup retries. */
 export function readCachedTranscript(nodeId, sessionId) {
@@ -101,40 +139,43 @@ export function readRestoreTranscript(
 
 /** Once mounted, the component owns the transcript; don't retain its old snapshot as well. */
 export function takeCachedTranscript(nodeId) {
-  const entry = transcriptCache.get(nodeId) || null
-  if (entry) transcriptRows -= entry.messages.length
-  transcriptCache.delete(nodeId)
-  return entry
+  return forgetCachedTranscript(nodeId)
 }
 
 export function writeCachedTranscript(nodeId, messages, meta, historyPage, activity) {
   if (!nodeId || !Array.isArray(messages) || messages.length === 0) return
-  const previous = transcriptCache.get(nodeId)
-  if (previous) transcriptRows -= previous.messages.length
-  transcriptCache.delete(nodeId)
+  forgetCachedTranscript(nodeId)
+  const weight = { rows: messages.length, chars: transcriptCharsOf(messages) }
   transcriptCache.set(nodeId, { messages, meta, historyPage, activity })
-  transcriptRows += messages.length
-  while (transcriptCache.size > TRANSCRIPT_CACHE_LIMIT || transcriptRows > TRANSCRIPT_ROW_BUDGET) {
+  transcriptWeights.set(nodeId, weight)
+  transcriptRows += weight.rows
+  transcriptChars += weight.chars
+  // 份数 / 行数 / 文本量任一项超限都从最旧的（map 头部）开始丢，但**刚写进来的
+  // 这份永远留着**：它本身超预算时只把别的挤掉——否则超长会话写进来就把自己
+  // 一起丢了，每次切回它都还是重新加载。
+  while (
+    transcriptCache.size > 1 &&
+    (transcriptCache.size > TRANSCRIPT_CACHE_LIMIT ||
+      transcriptRows > TRANSCRIPT_ROW_BUDGET ||
+      transcriptChars > TRANSCRIPT_CHAR_BUDGET)
+  ) {
     const oldest = transcriptCache.keys().next().value
-    if (oldest === undefined) break
-    const dropped = transcriptCache.get(oldest)
-    transcriptRows -= dropped ? dropped.messages.length : 0
-    transcriptCache.delete(oldest)
+    if (oldest === undefined || oldest === nodeId) break
+    forgetCachedTranscript(oldest)
   }
 }
 
 /** Closed nodes have no mounted owner and shouldn't retain a whole conversation. */
 export function pruneCachedTranscripts(aliveIds) {
   const alive = new Set(aliveIds)
-  for (const id of transcriptCache.keys()) {
-    if (alive.has(id)) continue
-    const dropped = transcriptCache.get(id)
-    transcriptRows -= dropped ? dropped.messages.length : 0
-    transcriptCache.delete(id)
+  for (const id of [...transcriptCache.keys()]) {
+    if (!alive.has(id)) forgetCachedTranscript(id)
   }
 }
 
 export function resetTranscriptCache() {
   transcriptCache.clear()
+  transcriptWeights.clear()
   transcriptRows = 0
+  transcriptChars = 0
 }

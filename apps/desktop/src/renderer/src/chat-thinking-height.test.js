@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test'
 import {
   THINKING_MIN_HEIGHT,
   clampThinkingHeight,
+  nextThinkingViewportHeight,
   thinkingAutoMax,
   thinkingDragMax
 } from './chat-thinking-height'
@@ -36,6 +37,21 @@ describe('thinking pane height', () => {
     expect(thinkingAutoMax(455)).toBe(thinkingAutoMax(475))
     expect(thinkingAutoMax(890)).toBe(thinkingAutoMax(910))
     expect(thinkingDragMax(455)).toBe(thinkingDragMax(500))
+  })
+
+  it('holds the viewport height through sub-step changes so the cap never flips at a boundary', () => {
+    // 759 / 760 正好跨在取整边界上：直接按实测高度算，上限会在 274 与 304 之间
+    // 来回跳 30px（状态行出现/消失、停靠区多一行就够触发）。
+    expect(thinkingAutoMax(759)).not.toBe(thinkingAutoMax(760))
+    // 死区：不到一个步长的变化沿用上一次的高度，上限不再翻档。
+    const held = nextThinkingViewportHeight(760, 759)
+    expect(held).toBe(760)
+    expect(thinkingAutoMax(held)).toBe(thinkingAutoMax(760))
+    expect(nextThinkingViewportHeight(0, 700)).toBe(700)
+    expect(nextThinkingViewportHeight(760, 0)).toBe(760)
+    // 真正的布局变化（≥ 一个步长）照旧采用新高度。
+    expect(nextThinkingViewportHeight(760, 600)).toBe(600)
+    expect(nextThinkingViewportHeight(600, 760)).toBe(760)
   })
 
   it('clamps a drag between the minimum and the drag cap', () => {

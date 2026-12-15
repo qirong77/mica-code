@@ -910,6 +910,18 @@ html[data-appearance='light'] .main-chat .chat-composer {
   padding-block: 4px;
 }
 
+/* 状态行在输入框下面：它的高度一变，整个 composer（连输入框）就跟着上下跳——
+   一轮开始、结束各跳一次（内容出现时多 23px，消失时塌回 0）。桌面端固定占住
+   「一行 + 上下内边距」的高度，内容只是填进这一行，不再挤压输入框；手机端仍按
+   自己的换行排布，不套这条。 */
+.main-chat:not(.is-mobile) .chat-status-line {
+  box-sizing: border-box;
+  min-height: 23px;
+  align-items: center;
+  padding-block: 4px;
+  line-height: 15px;
+}
+
 /* 会话归属标记：工具栏里的一行状态，不做成按钮（切换功能还没做）。 */
 .main-chat .chat-session-origin {
   flex: none;

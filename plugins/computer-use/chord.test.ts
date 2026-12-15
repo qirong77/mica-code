@@ -17,7 +17,7 @@ describe.skipIf(compiler.status !== 0)('native chord validation', () => {
       source.indexOf('typedef struct {\n    const char *name;'),
       source.indexOf('static void postKey('),
     );
-    const command = source.slice(source.indexOf('static int cmdChord('), source.indexOf('// MARK: - 权限自检'));
+    const command = source.slice(source.indexOf('static int cmdChord('), source.indexOf('static int cmdFocus('));
     const testSource = `
       #include <stdio.h>
       #include <string.h>
@@ -32,6 +32,10 @@ describe.skipIf(compiler.status !== 0)('native chord validation', () => {
       }
       static void postFlags(CGKeyCode code, CGEventFlags flags) { printf("flag:%llu\\n", flags); }
       static void postKey(CGKeyCode code, int down, CGEventFlags flags) { printf("key:%d:%llu\\n", down, flags); }
+      static int gDeliveryPid = 0;
+      static int ensureReadyForInput(int systemLevel, int *outCode) {
+        (void)systemLevel; (void)outCode; return 1;
+      }
       #define usleep(ms) ((void)0)
       ${keys}
       ${command}

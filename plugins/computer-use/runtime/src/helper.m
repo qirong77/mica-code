@@ -17,6 +17,7 @@
 #import <CoreGraphics/CoreGraphics.h>
 #import <Foundation/Foundation.h>
 #include <libproc.h>
+#include <setjmp.h>
 #include <ctype.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -27,6 +28,21 @@
 #define MAXNODES 5000
 #define SBUF 256
 #define LBUF 512
+
+// 常驻模式（helper serve）下每条命令的输出都要被捕获成一条响应，不能直接写到 stdout：
+// 用 gOut 指向内存流，CLI 模式下保持 stdout。printf 统一走这个宏。
+static FILE *gOut = NULL;
+#define printf(...) fprintf(gOut ? gOut : stdout, __VA_ARGS__)
+
+// 命令实现里个别位置用 exit() 表示终止（例如 appElement 找不到 app）。
+// 常驻模式下 exit() 会杀掉整个 helper 进程，改成 longjmp 回到 serve 循环，
+// 把错误当作当前命令的失败返回，下一条命令照常运行。
+static jmp_buf gServeRecover;
+static int gServeActive = 0;
+static void dieNow(int code) {
+    if (gServeActive) longjmp(gServeRecover, code ? code : 1);
+    exit(code);
+}
 
 // MARK: - 输出工具
 
@@ -56,6 +72,19 @@ static int failJson(const char *fmt, ...) {
     jsonEscape(buf, esc, sizeof(esc));
     printf("{\"error\":\"%s\"}\n", esc);
     return 1;
+}
+
+// 带特定退出码的失败（7 = USER_ACTIVE，8 = SESSION_LOCKED）。错误文本仍走同一份 JSON。
+static int failWithCode(int code, const char *fmt, ...) {
+    char buf[1024];
+    char esc[2100];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    jsonEscape(buf, esc, sizeof(esc));
+    printf("{\"error\":\"%s\"}\n", esc);
+    return code;
 }
 
 // 把 CF 值转成 UTF-8 C 字符串
@@ -105,6 +134,7 @@ typedef struct {
     int pressable;
     int focused;
     int settable;
+    int disabled;
     int score;
     char actions[256];
 } Node;
@@ -166,6 +196,13 @@ static void makeNode(AXUIElementRef el, int depth, Node *n) {
     Boolean settable = 0;
     if (AXUIElementIsAttributeSettable(el, kAXValueAttribute, &settable) == kAXErrorSuccess) {
         n->settable = settable ? 1 : 0;
+    }
+    CFTypeRef en = copyAttr(el, kAXEnabledAttribute);
+    if (en) {
+        if (CFGetTypeID(en) == CFBooleanGetTypeID() && !CFBooleanGetValue((CFBooleanRef)en)) {
+            n->disabled = 1;
+        }
+        CFRelease(en);
     }
 
     AXValueRef pos = (AXValueRef)copyAttr(el, kAXPositionAttribute);
@@ -445,7 +482,7 @@ static AXUIElementRef appElement(const char *spec, int *outPid) {
     pid_t pid = resolvePid(spec);
     if (pid <= 0) {
         failJson("找不到有窗口的 app 或 pid: %s", spec);
-        exit(1);
+        dieNow(1);
     }
     if (outPid) *outPid = pid;
     return AXUIElementCreateApplication(pid);
@@ -898,7 +935,7 @@ static void cmdEnableAx(const char *spec) {
     pid_t pid = resolvePid(spec);
     if (pid <= 0) {
         failJson("找不到 app: %s", spec);
-        exit(1);
+        dieNow(1);
     }
     AXUIElementRef app = AXUIElementCreateApplication(pid);
     const char *attrs[] = {"AXManualAccessibility", "AXEnhancedUserInterface", NULL};
@@ -978,6 +1015,756 @@ static int findBest(const char *spec, const char *query, int pressBonus, Node *o
     return 1;
 }
 
+// MARK: - 元素快照（稳定 @id + 紧凑树 + diff）
+//
+// 模型操作桌面的首选流程：先 `tree` 拿一份带 @id 的紧凑快照，再按 @id 操作
+// （tap / setval / act / click-el / focus-el / read-el），改动后再次 `tree` 只看 diff。
+// @id 在 helper 常驻进程里跨快照保持稳定：同一元素在后续快照里保留原 id，新元素拿新
+// id，移除的元素 id 作废（再拿来操作会报 STALE_SNAPSHOT）。
+
+#define MAX_SNAPSHOTS 8
+
+typedef struct {
+    uintptr_t el;
+    int id;
+    int depth;
+    int parent;
+    int flag; // 0 未变 / 1 新增 / 2 变化
+    char role[SBUF];
+    char label[LBUF];
+    char key[LBUF];
+    char *text; // malloc：节点展示文本（不含 @id 与缩进）
+} SnapNode;
+
+typedef struct {
+    int used;
+    pid_t pid;
+    int windowIndex; // -1 = 全部窗口
+    int menus;
+    int generation;
+    double created;
+    SnapNode *nodes;
+    int count;
+    int truncated;
+} Snapshot;
+
+static Snapshot gSnaps[MAX_SNAPSHOTS];
+static int gSnapGen = 0;
+static int gNextElemId = 1;
+
+static void freeSnapNodes(SnapNode *nodes, int count) {
+    if (!nodes) return;
+    for (int i = 0; i < count; i++) {
+        if (nodes[i].el) CFRelease((CFTypeRef)nodes[i].el);
+        free(nodes[i].text);
+    }
+    free(nodes);
+}
+
+static void clearSnap(Snapshot *s) {
+    freeSnapNodes(s->nodes, s->count);
+    memset(s, 0, sizeof(*s));
+}
+
+// 压成一行、限制字节数（UTF-8 安全截断），引号换成单引号避免破坏树行结构。
+static void cleanField(const char *in, char *out, size_t outsz, size_t maxBytes) {
+    if (!out || outsz == 0) return;
+    out[0] = 0;
+    if (!in) return;
+    size_t limit = maxBytes;
+    if (limit > outsz - 1) limit = outsz - 1;
+    size_t j = 0;
+    for (size_t i = 0; in[i] && j < limit; i++) {
+        unsigned char c = (unsigned char)in[i];
+        if (c == '\n' || c == '\r' || c == '\t') {
+            if (j + 1 >= limit) break;
+            out[j++] = ' ';
+            continue;
+        }
+        if (c < 0x20) continue;
+        if (c == '"') {
+            if (j + 1 >= limit) break;
+            out[j++] = '\'';
+            continue;
+        }
+        int need = c < 0x80 ? 1 : ((c & 0xE0) == 0xC0 ? 2 : ((c & 0xF0) == 0xE0 ? 3 : 4));
+        if (j + (size_t)need > limit) break;
+        for (int k = 0; k < need && in[i + k]; k++) out[j++] = in[i + k];
+        i += (size_t)need - 1;
+    }
+    while (j > 0 && out[j - 1] == ' ') j--;
+    out[j] = 0;
+}
+
+static int snapActionableRole(const char *role) {
+    static const char *roles[] = {
+        "AXButton", "AXLink", "AXMenuItem", "AXCheckBox", "AXRadioButton",
+        "AXPopUpButton", "AXComboBox", "AXTab", "AXDisclosureTriangle",
+        "AXMenuBarItem", "AXMenuButton", "AXToolbarButton", "AXSwitch",
+        "AXIncrementor", "AXSlider", NULL
+    };
+    for (int i = 0; roles[i]; i++) {
+        if (strcmp(role, roles[i]) == 0) return 1;
+    }
+    return 0;
+}
+
+static void appendFmt(char *buf, size_t cap, size_t *len, const char *fmt, ...) {
+    if (*len >= cap) return;
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(buf + *len, cap - *len, fmt, ap);
+    va_end(ap);
+    if (n > 0) {
+        *len += (size_t)n;
+        if (*len >= cap) *len = cap - 1;
+    }
+}
+
+static char *renderSnapText(const Node *n, int coords) {
+    const char *role = n->role;
+    if (strncmp(role, "AX", 2) == 0) role += 2;
+    char title[LBUF], desc[LBUF], value[LBUF];
+    cleanField(n->title, title, sizeof(title), 90);
+    cleanField(n->desc, desc, sizeof(desc), 90);
+    cleanField(n->value, value, sizeof(value), 140);
+
+    size_t cap = 512 + strlen(title) + strlen(desc) + strlen(value) + 256;
+    char *buf = (char *)malloc(cap);
+    if (!buf) return NULL;
+    size_t len = 0;
+    buf[0] = 0;
+    appendFmt(buf, cap, &len, "%s", role);
+    const char *label = title[0] ? title : desc;
+    if (label[0]) appendFmt(buf, cap, &len, " \"%s\"", label);
+    if (title[0] && desc[0] && strcmp(title, desc) != 0) appendFmt(buf, cap, &len, " desc \"%s\"", desc);
+    if (value[0] && strcmp(value, label) != 0) appendFmt(buf, cap, &len, " = \"%s\"", value);
+    if (n->disabled) appendFmt(buf, cap, &len, " [disabled]");
+    if (n->focused) appendFmt(buf, cap, &len, " [focused]");
+    if (n->settable) appendFmt(buf, cap, &len, " [editable]");
+    if (n->pressable && !snapActionableRole(n->role)) appendFmt(buf, cap, &len, " [press]");
+    // 除了默认动作之外的关键动作（菜单、确认、取消、拾取……）列出来，供 act 使用；
+    // 滚动/默认 UI 切换这类噪音不展示。
+    if (n->actions[0]) {
+        char extra[256] = "";
+        char tmp[256];
+        snprintf(tmp, sizeof(tmp), "%s", n->actions);
+        char *save = NULL;
+        for (char *part = strtok_r(tmp, ",", &save); part; part = strtok_r(NULL, ",", &save)) {
+            if (!part[0] || strcmp(part, "AXPress") == 0 || strcmp(part, "AXOpen") == 0 ||
+                strcmp(part, "AXShowDefaultUI") == 0 || strcmp(part, "AXShowAlternateUI") == 0 ||
+                strncmp(part, "AXScroll", 8) == 0) {
+                continue;
+            }
+            // 只保留正常的 AX 动作名：个别 app 会返回带换行/说明的自定义动作串，不能原样进树行
+            if (strncmp(part, "AX", 2) != 0) continue;
+            int valid = 1;
+            for (const char *p = part; *p; p++) {
+                if (!isalnum((unsigned char)*p) && *p != '_') { valid = 0; break; }
+            }
+            if (!valid || strlen(part) > 48) continue;
+            if (extra[0]) strncat(extra, ",", sizeof(extra) - strlen(extra) - 1);
+            strncat(extra, part, sizeof(extra) - strlen(extra) - 1);
+        }
+        if (extra[0]) {
+            char safeExtra[256];
+            cleanField(extra, safeExtra, sizeof(safeExtra), 120);
+            appendFmt(buf, cap, &len, " {%s}", safeExtra);
+        }
+    }
+    if (coords && n->hasFrame) {
+        appendFmt(buf, cap, &len, " @%.0f,%.0f %.0fx%.0f", n->x + n->w / 2, n->y + n->h / 2, n->w, n->h);
+    }
+    return buf;
+}
+
+typedef struct {
+    SnapNode *nodes;
+    int *firstChild;
+    int *lastChild;
+    int *nextSibling;
+    int count;
+    int cap;
+    int maxNodes;
+    int maxDepth;
+    int coords;
+    int truncated;
+} SnapBuild;
+
+static void snapGrow(SnapBuild *b) {
+    if (b->count < b->cap) return;
+    int cap = b->cap ? b->cap * 2 : 256;
+    b->nodes = (SnapNode *)realloc(b->nodes, sizeof(SnapNode) * (size_t)cap);
+    b->firstChild = (int *)realloc(b->firstChild, sizeof(int) * (size_t)cap);
+    b->lastChild = (int *)realloc(b->lastChild, sizeof(int) * (size_t)cap);
+    b->nextSibling = (int *)realloc(b->nextSibling, sizeof(int) * (size_t)cap);
+    b->cap = cap;
+}
+
+static int snapAddNode(AXUIElementRef el, int depth, int parent, SnapBuild *b) {
+    if (!el) return -1;
+    if (depth > b->maxDepth || b->count >= b->maxNodes) {
+        b->truncated = 1;
+        return -1;
+    }
+    snapGrow(b);
+    int idx = b->count++;
+    Node n;
+    makeNode(el, depth, &n); // retains el
+    SnapNode *sn = &b->nodes[idx];
+    memset(sn, 0, sizeof(*sn));
+    sn->el = n.el;
+    sn->id = 0;
+    sn->depth = depth;
+    sn->parent = parent;
+    sn->flag = 0;
+    snprintf(sn->role, sizeof(sn->role), "%s", n.role);
+    const char *prim = n.title[0] ? n.title : (n.desc[0] ? n.desc : n.value);
+    cleanField(prim, sn->label, sizeof(sn->label), 100);
+    snprintf(sn->key, sizeof(sn->key), "%s|%s", n.role, sn->label);
+    sn->text = renderSnapText(&n, b->coords);
+    b->firstChild[idx] = -1;
+    b->lastChild[idx] = -1;
+    b->nextSibling[idx] = -1;
+    if (parent >= 0) {
+        if (b->firstChild[parent] < 0) b->firstChild[parent] = idx;
+        else b->nextSibling[b->lastChild[parent]] = idx;
+        b->lastChild[parent] = idx;
+    }
+
+    CFTypeRef v = copyAttr(el, kAXChildrenAttribute);
+    if (v) {
+        if (CFGetTypeID(v) == CFArrayGetTypeID()) {
+            CFArrayRef arr = (CFArrayRef)v;
+            for (CFIndex i = 0; i < CFArrayGetCount(arr); i++) {
+                if (b->count >= b->maxNodes) { b->truncated = 1; break; }
+                AXUIElementRef c = (AXUIElementRef)CFArrayGetValueAtIndex(arr, i);
+                if (c) snapAddNode(c, depth + 1, idx, b);
+            }
+        }
+        CFRelease(v);
+    }
+    return idx;
+}
+
+// 返回 AX 窗口总数；-2 表示指定的 --window 索引超出范围。
+static int snapBuildApp(pid_t pid, int windowIndex, int menus, int maxNodes, int maxDepth,
+                        int coords, SnapBuild *b) {
+    memset(b, 0, sizeof(*b));
+    b->maxNodes = maxNodes;
+    b->maxDepth = maxDepth;
+    b->coords = coords;
+    AXUIElementRef app = AXUIElementCreateApplication(pid);
+    CFTypeRef v = copyAttr(app, kAXWindowsAttribute);
+    int windows = 0;
+    int added = 0;
+    if (v && CFGetTypeID(v) == CFArrayGetTypeID()) {
+        CFArrayRef arr = (CFArrayRef)v;
+        windows = (int)CFArrayGetCount(arr);
+        if (windowIndex >= 0) {
+            if (windowIndex >= windows) {
+                CFRelease(v);
+                CFRelease(app);
+                return -2;
+            }
+            snapAddNode((AXUIElementRef)CFArrayGetValueAtIndex(arr, windowIndex), 0, -1, b);
+            added = 1;
+        } else {
+            for (CFIndex i = 0; i < CFArrayGetCount(arr); i++) {
+                snapAddNode((AXUIElementRef)CFArrayGetValueAtIndex(arr, i), 0, -1, b);
+                added++;
+            }
+        }
+    }
+    if (v) CFRelease(v);
+    if (windowIndex >= 0 && !added) {
+        CFRelease(app);
+        return -2;
+    }
+    if (windowIndex < 0 && added == 0) snapAddNode(app, 0, -1, b);
+    if (menus) {
+        CFTypeRef mb = copyAttr(app, kAXMenuBarAttribute);
+        if (mb) {
+            snapAddNode((AXUIElementRef)mb, 0, -1, b);
+            CFRelease(mb);
+        }
+    }
+    CFRelease(app);
+    return windows;
+}
+
+typedef struct {
+    int *ids;
+    int count;
+    int cap;
+} IdList;
+
+static void idListAdd(IdList *l, int id) {
+    if (l->count >= l->cap) {
+        int cap = l->cap ? l->cap * 2 : 16;
+        l->ids = (int *)realloc(l->ids, sizeof(int) * (size_t)cap);
+        l->cap = cap;
+    }
+    l->ids[l->count++] = id;
+}
+
+static void snapAssignFreshSubtree(SnapBuild *b, int root) {
+    int depth = b->nodes[root].depth;
+    for (int i = root; i < b->count; i++) {
+        if (i > root && b->nodes[i].depth <= depth) break;
+        b->nodes[i].id = gNextElemId++;
+        b->nodes[i].flag = 1;
+    }
+}
+
+static void snapCollectOldChildren(const Snapshot *old, int parent, int **out, int *count) {
+    int *ids = NULL;
+    int n = 0;
+    int cap = 0;
+    for (int i = 0; i < old->count; i++) {
+        if (old->nodes[i].parent == parent) {
+            if (n >= cap) {
+                cap = cap ? cap * 2 : 16;
+                ids = (int *)realloc(ids, sizeof(int) * (size_t)cap);
+            }
+            ids[n++] = i;
+        }
+    }
+    *out = ids;
+    *count = n;
+}
+
+static void snapMatchChildren(const Snapshot *old, SnapBuild *b, int oParent, int nParent,
+                              IdList *removed) {
+    int *oKids = NULL, oCount = 0;
+    snapCollectOldChildren(old, oParent, &oKids, &oCount);
+    int *nKids = NULL, nCount = 0;
+    if (nParent >= 0) {
+        int cap = 0;
+        for (int c = b->firstChild[nParent]; c >= 0; c = b->nextSibling[c]) {
+            if (nCount >= cap) {
+                cap = cap ? cap * 2 : 16;
+                nKids = (int *)realloc(nKids, sizeof(int) * (size_t)cap);
+            }
+            nKids[nCount++] = c;
+        }
+    } else {
+        int cap = 0;
+        for (int i = 0; i < b->count; i++) {
+            if (b->nodes[i].parent < 0) {
+                if (nCount >= cap) {
+                    cap = cap ? cap * 2 : 16;
+                    nKids = (int *)realloc(nKids, sizeof(int) * (size_t)cap);
+                }
+                nKids[nCount++] = i;
+            }
+        }
+    }
+
+    if (oCount == 0 && nCount == 0) {
+        free(oKids);
+        free(nKids);
+        return;
+    }
+    if (oCount == 0) {
+        for (int j = 0; j < nCount; j++) snapAssignFreshSubtree(b, nKids[j]);
+        free(oKids);
+        free(nKids);
+        return;
+    }
+    if (nCount == 0) {
+        for (int i = 0; i < oCount; i++) {
+            int depth = old->nodes[oKids[i]].depth;
+            for (int k = oKids[i]; k < old->count; k++) {
+                if (k > oKids[i] && old->nodes[k].depth <= depth) break;
+                idListAdd(removed, old->nodes[k].id);
+            }
+        }
+        free(oKids);
+        free(nKids);
+        return;
+    }
+
+    // 兄弟节点序列的 LCS：键相同（角色 + 主标签）视为同一元素，保留旧 id。
+    // 节点数有上限（默认 800 / 最大 5000），但极端宽树 O(n*m) 会太大——超过阈值时按位对齐。
+    int *pairO = (int *)malloc(sizeof(int) * (size_t)(oCount < nCount ? oCount : nCount));
+    int *pairN = (int *)malloc(sizeof(int) * (size_t)(oCount < nCount ? oCount : nCount));
+    int pairCount = 0;
+    int *matchedOld = (int *)calloc((size_t)oCount, sizeof(int));
+    int *matchedNew = (int *)calloc((size_t)nCount, sizeof(int));
+    if ((long long)oCount * (long long)nCount > 400000) {
+        int i = 0, j = 0;
+        while (i < oCount && j < nCount) {
+            if (strcmp(old->nodes[oKids[i]].key, b->nodes[nKids[j]].key) == 0) {
+                pairO[pairCount] = i;
+                pairN[pairCount] = j;
+                pairCount++;
+                matchedOld[i] = 1;
+                matchedNew[j] = 1;
+                i++;
+                j++;
+            } else {
+                j++;
+            }
+        }
+    } else {
+        int rows = oCount + 1, cols = nCount + 1;
+        int *dp = (int *)calloc((size_t)rows * (size_t)cols, sizeof(int));
+        for (int i = oCount - 1; i >= 0; i--) {
+            for (int j = nCount - 1; j >= 0; j--) {
+                if (strcmp(old->nodes[oKids[i]].key, b->nodes[nKids[j]].key) == 0) {
+                    dp[i * cols + j] = dp[(i + 1) * cols + (j + 1)] + 1;
+                } else {
+                    int a = dp[(i + 1) * cols + j];
+                    int c = dp[i * cols + (j + 1)];
+                    dp[i * cols + j] = a >= c ? a : c;
+                }
+            }
+        }
+        int i = 0, j = 0;
+        while (i < oCount && j < nCount) {
+            if (strcmp(old->nodes[oKids[i]].key, b->nodes[nKids[j]].key) == 0) {
+                pairO[pairCount] = i;
+                pairN[pairCount] = j;
+                pairCount++;
+                matchedOld[i] = 1;
+                matchedNew[j] = 1;
+                i++;
+                j++;
+            } else if (dp[(i + 1) * cols + j] >= dp[i * cols + (j + 1)]) {
+                i++;
+            } else {
+                j++;
+            }
+        }
+        free(dp);
+    }
+
+    for (int k = 0; k < pairCount; k++) {
+        int oi = oKids[pairO[k]];
+        int ni = nKids[pairN[k]];
+        b->nodes[ni].id = old->nodes[oi].id;
+        int changed = strcmp(old->nodes[oi].text ? old->nodes[oi].text : "",
+                             b->nodes[ni].text ? b->nodes[ni].text : "") != 0;
+        b->nodes[ni].flag = changed ? 2 : 0;
+        snapMatchChildren(old, b, oi, ni, removed);
+    }
+    for (int j = 0; j < nCount; j++) {
+        if (!matchedNew[j]) snapAssignFreshSubtree(b, nKids[j]);
+    }
+    for (int i = 0; i < oCount; i++) {
+        if (matchedOld[i]) continue;
+        int depth = old->nodes[oKids[i]].depth;
+        for (int k = oKids[i]; k < old->count; k++) {
+            if (k > oKids[i] && old->nodes[k].depth <= depth) break;
+            idListAdd(removed, old->nodes[k].id);
+        }
+    }
+    free(pairO);
+    free(pairN);
+    free(matchedOld);
+    free(matchedNew);
+    free(oKids);
+    free(nKids);
+}
+
+static int parseAtId(const char *s) {
+    if (!s || s[0] != '@' || !s[1]) return 0;
+    long v = 0;
+    for (const char *p = s + 1; *p; p++) {
+        if (*p < '0' || *p > '9') return 0;
+        v = v * 10 + (*p - '0');
+        if (v > 2147483647L) return 0;
+    }
+    return (int)v;
+}
+
+static Snapshot *snapSlotForPid(pid_t pid) {
+    Snapshot *freeSlot = NULL;
+    for (int i = 0; i < MAX_SNAPSHOTS; i++) {
+        if (gSnaps[i].used && gSnaps[i].pid == pid) return &gSnaps[i];
+        if (!gSnaps[i].used && !freeSlot) freeSlot = &gSnaps[i];
+    }
+    if (freeSlot) return freeSlot;
+    // 满了就淘汰最旧的一份
+    int oldest = 0;
+    for (int i = 1; i < MAX_SNAPSHOTS; i++) {
+        if (gSnaps[i].created < gSnaps[oldest].created) oldest = i;
+    }
+    return &gSnaps[oldest];
+}
+
+static int cmdTreeCompact(const char *spec, int full, int windowIndex, int menus, int coords,
+                          int maxNodes, int maxDepth) {
+    pid_t pid = resolvePid(spec);
+    if (pid <= 0) return failJson("找不到 app: %s", spec);
+    if (maxNodes > MAXNODES) maxNodes = MAXNODES;
+    if (maxNodes < 1) maxNodes = 1;
+    if (maxDepth < 1) maxDepth = 1;
+
+    SnapBuild b;
+    int windows = snapBuildApp(pid, windowIndex, menus, maxNodes, maxDepth, coords, &b);
+    if (windows == -2) {
+        return failJson("窗口索引 %d 超出范围：先运行 windows %s 查看可用窗口索引", windowIndex, spec);
+    }
+
+    Snapshot *slot = snapSlotForPid(pid);
+    int hasOld = slot && slot->used;
+    double now = CFAbsoluteTimeGetCurrent();
+    int canDiff = hasOld && !full && !b.truncated && !slot->truncated &&
+                  slot->windowIndex == windowIndex && slot->menus == menus &&
+                  now - slot->created < 900.0 && slot->count > 0;
+    int added = 0, changed = 0, unchanged = 0;
+    IdList removed;
+    memset(&removed, 0, sizeof(removed));
+    if (canDiff) {
+        snapMatchChildren(slot, &b, -1, -1, &removed);
+        for (int i = 0; i < b.count; i++) {
+            if (b.nodes[i].flag == 1) added++;
+            else if (b.nodes[i].flag == 2) changed++;
+            else unchanged++;
+        }
+    } else {
+        for (int i = 0; i < b.count; i++) {
+            b.nodes[i].id = gNextElemId++;
+            b.nodes[i].flag = 0;
+        }
+    }
+
+    int gen = ++gSnapGen;
+    int oldGen = (slot && slot->used) ? slot->generation : 0;
+    if (canDiff && removed.count == 0 && added == 0 && changed == 0 && unchanged == b.count) {
+        printf("[snapshot #%d] %s pid=%d nodes=%d 与 #%d 完全相同（没有变化）\n",
+               gen, spec, (int)pid, b.count, oldGen);
+    } else if (canDiff) {
+        printf("[snapshot #%d] %s pid=%d windows=%d nodes=%d diff vs #%d: +%d ~%d -%d (=%d unchanged)\n",
+               gen, spec, (int)pid, windows, b.count, oldGen, added, changed, removed.count, unchanged);
+        if (added + changed + removed.count == 0) {
+            printf("(没有变化)\n");
+        } else {
+            int used = 180, shown = 0, skipped = 0;
+            for (int i = 0; i < b.count; i++) {
+                int flag = b.nodes[i].flag;
+                if (flag != 1 && flag != 2) continue;
+                int lineLen = 12 + b.nodes[i].depth * 2 +
+                              (b.nodes[i].text ? (int)strlen(b.nodes[i].text) : 0);
+                if (used + lineLen > 10800) {
+                    skipped++;
+                    continue;
+                }
+                for (int d = 0; d < b.nodes[i].depth; d++) printf("  ");
+                printf("%s@%d %s\n", flag == 1 ? "+" : "~", b.nodes[i].id,
+                       b.nodes[i].text ? b.nodes[i].text : "");
+                used += lineLen;
+                shown++;
+            }
+            if (skipped > 0) {
+                printf("note: diff 输出超过字符预算，只显示 %d 条变化（另有 %d 条未列出）；"
+                       "用 tree %s --full 或 --window N / --limit N 看完整现状。\n",
+                       shown, skipped, spec);
+            }
+            if (removed.count > 0) {
+                printf("removed:");
+                int shown = removed.count > 40 ? 40 : removed.count;
+                for (int i = 0; i < shown; i++) printf(" @%d", removed.ids[i]);
+                if (removed.count > shown) printf(" …(+%d)", removed.count - shown);
+                printf("\n");
+            }
+        }
+    } else {
+        int budget = 10800, used = 160, limit = 0;
+        for (int i = 0; i < b.count; i++) {
+            int lineLen = 10 + b.nodes[i].depth * 2 +
+                          (b.nodes[i].text ? (int)strlen(b.nodes[i].text) : 0);
+            if (used + lineLen > budget && i > 0) {
+                b.truncated = 1;
+                break;
+            }
+            used += lineLen;
+            limit++;
+        }
+        printf("[snapshot #%d] %s pid=%d windows=%d nodes=%d%s\n",
+               gen, spec, (int)pid, windows, b.count,
+               b.truncated ? " (truncated)" : " (full)");
+        printf("用 @id 操作（tap/setval/act/click-el/focus-el/read-el）；再跑一次 tree 只看变化。\n");
+        for (int i = 0; i < limit; i++) {
+            for (int d = 0; d < b.nodes[i].depth; d++) printf("  ");
+            printf("@%d %s\n", b.nodes[i].id, b.nodes[i].text ? b.nodes[i].text : "");
+        }
+        if (limit < b.count) {
+            printf("note: 输出按字符预算截断（只列出前 %d/%d 个节点）；"
+                   "用 --limit N / --depth N 收窄，或 tree --window N 只看一个窗口。\n",
+                   limit, b.count);
+        }
+    }
+    if (b.truncated) {
+        printf("note: 树被截断（limit=%d, depth=%d）；可用 --limit N / --depth N 调大，或 tree --window N 只看一个窗口。\n",
+               maxNodes, maxDepth);
+    }
+
+    // 安装新快照（旧的释放）
+    clearSnap(slot);
+    slot->used = 1;
+    slot->pid = pid;
+    slot->windowIndex = windowIndex;
+    slot->menus = menus;
+    slot->generation = gen;
+    slot->created = now;
+    slot->nodes = b.nodes;
+    slot->count = b.count;
+    slot->truncated = b.truncated;
+    free(b.firstChild);
+    free(b.lastChild);
+    free(b.nextSibling);
+    free(removed.ids);
+    return 0;
+}
+
+typedef struct {
+    AXUIElementRef el; // retained；调用方负责 CFRelease
+    char role[SBUF];
+    char title[LBUF];
+    double cx, cy;
+    int hasFrame;
+} Target;
+
+// 解析操作目标：`@123` 走最新快照里的稳定 id；其他字符串走原来的按名字匹配。
+static int lookupTarget(const char *spec, const char *target, Target *out, char *err, size_t errsz) {
+    memset(out, 0, sizeof(*out));
+    int atId = parseAtId(target);
+    if (atId > 0) {
+        pid_t pid = resolvePid(spec);
+        if (pid <= 0) {
+            snprintf(err, errsz, "找不到 app: %s", spec);
+            return 0;
+        }
+        Snapshot *bestSnap = NULL;
+        SnapNode *bestNode = NULL;
+        for (int i = 0; i < MAX_SNAPSHOTS; i++) {
+            Snapshot *s = &gSnaps[i];
+            if (!s->used || s->pid != pid) continue;
+            if (bestSnap && s->generation <= bestSnap->generation) continue;
+            for (int k = 0; k < s->count; k++) {
+                if (s->nodes[k].id == atId) {
+                    bestSnap = s;
+                    bestNode = &s->nodes[k];
+                    break;
+                }
+            }
+        }
+        if (!bestNode) {
+            snprintf(err, errsz,
+                     "STALE_SNAPSHOT: @%d 不在「%s」当前快照里（界面已变化，或来自更早的快照）。"
+                     "先重新执行 tree %s 拿最新 @id。",
+                     atId, spec, spec);
+            return 0;
+        }
+        AXUIElementRef el = (AXUIElementRef)bestNode->el;
+        CFTypeRef rv = copyAttr(el, kAXRoleAttribute);
+        if (!rv) {
+            snprintf(err, errsz,
+                     "STALE_SNAPSHOT: @%d 对应的元素已失效（窗口可能关闭或界面变化）。重新执行 tree %s。",
+                     atId, spec);
+            return 0;
+        }
+        CFRelease(rv);
+        Node n;
+        makeNode(el, bestNode->depth, &n); // retains el
+        out->el = (AXUIElementRef)n.el;
+        snprintf(out->role, sizeof(out->role), "%s", n.role);
+        snprintf(out->title, sizeof(out->title), "%s",
+                 n.title[0] ? n.title : (n.desc[0] ? n.desc : n.value));
+        out->cx = n.x + n.w / 2;
+        out->cy = n.y + n.h / 2;
+        out->hasFrame = n.hasFrame;
+        return 1;
+    }
+    Node best;
+    if (!findBest(spec, target, 1, &best)) {
+        snprintf(err, errsz, "找不到元素: %s（先 tree <app> 拿 @id 更稳，或确认名称）", target);
+        return 0;
+    }
+    out->el = (AXUIElementRef)best.el;
+    snprintf(out->role, sizeof(out->role), "%s", best.role);
+    snprintf(out->title, sizeof(out->title), "%s",
+             best.title[0] ? best.title : (best.desc[0] ? best.desc : best.value));
+    out->cx = best.x + best.w / 2;
+    out->cy = best.y + best.h / 2;
+    out->hasFrame = best.hasFrame;
+    return 1;
+}
+
+static int cmdAct(const char *spec, const char *target, const char *action) {
+    Target t;
+    char err[LBUF];
+    if (!lookupTarget(spec, target, &t, err, sizeof(err))) return failJson("%s", err);
+    CFArrayRef actions = NULL;
+    int found = 0;
+    char avail[600] = "";
+    if (AXUIElementCopyActionNames(t.el, &actions) == kAXErrorSuccess && actions) {
+        for (CFIndex i = 0; i < CFArrayGetCount(actions); i++) {
+            CFStringRef a = (CFStringRef)CFArrayGetValueAtIndex(actions, i);
+            char ab[96];
+            if (a && CFStringGetCString(a, ab, sizeof(ab), kCFStringEncodingUTF8)) {
+                if (strcmp(ab, action) == 0) found = 1;
+                if (avail[0]) strncat(avail, ",", sizeof(avail) - strlen(avail) - 1);
+                strncat(avail, ab, sizeof(avail) - strlen(avail) - 1);
+            }
+        }
+        CFRelease(actions);
+    }
+    if (!found) {
+        CFRelease(t.el);
+        return failJson("元素不支持动作 \"%s\"；可用动作: %s", action, avail[0] ? avail : "(无)");
+    }
+    CFStringRef act = CFStringCreateWithCString(NULL, action, kCFStringEncodingUTF8);
+    AXError aerr = AXUIElementPerformAction(t.el, act);
+    CFRelease(act);
+    if (aerr != kAXErrorSuccess) {
+        CFRelease(t.el);
+        return failJson("动作 %s 失败 code=%d", action, (int)aerr);
+    }
+    char eRole[SBUF * 2], eTitle[LBUF * 2], eAct[256];
+    jsonEscape(t.role, eRole, sizeof(eRole));
+    jsonEscape(t.title, eTitle, sizeof(eTitle));
+    jsonEscape(action, eAct, sizeof(eAct));
+    printf("{\"ok\":true,\"role\":\"%s\",\"title\":\"%s\",\"action\":\"%s\"}\n", eRole, eTitle, eAct);
+    CFRelease(t.el);
+    return 0;
+}
+
+static int cmdReadEl(const char *spec, const char *target) {
+    Target t;
+    char err[LBUF];
+    if (!lookupTarget(spec, target, &t, err, sizeof(err))) return failJson("%s", err);
+    char role[SBUF], title[LBUF], value[LBUF];
+    CFTypeRef rv = copyAttr(t.el, kAXRoleAttribute);
+    if (rv) { cstr(rv, role, sizeof(role)); CFRelease(rv); }
+    CFTypeRef tv = copyAttr(t.el, kAXTitleAttribute);
+    if (tv) { cstr(tv, title, sizeof(title)); CFRelease(tv); }
+    CFTypeRef vv = copyAttr(t.el, kAXValueAttribute);
+    if (vv) { cstr(vv, value, sizeof(value)); CFRelease(vv); }
+    value[LBUF - 1] = 0;
+    char eRole[SBUF * 2], eTitle[LBUF * 2], eValue[LBUF * 2];
+    jsonEscape(role, eRole, sizeof(eRole));
+    jsonEscape(title, eTitle, sizeof(eTitle));
+    jsonEscape(value, eValue, sizeof(eValue));
+    printf("{\"ok\":true,\"role\":\"%s\",\"title\":\"%s\",\"value\":\"%s\"}\n", eRole, eTitle, eValue);
+    CFRelease(t.el);
+    return 0;
+}
+
+static int cmdFocusEl(const char *spec, const char *target) {
+    Target t;
+    char err[LBUF];
+    if (!lookupTarget(spec, target, &t, err, sizeof(err))) return failJson("%s", err);
+    AXError aerr = AXUIElementSetAttributeValue(t.el, kAXFocusedAttribute, kCFBooleanTrue);
+    CFRelease(t.el);
+    if (aerr != kAXErrorSuccess) return failJson("设置焦点失败 code=%d", (int)aerr);
+    printf("{\"ok\":true}\n");
+    return 0;
+}
+
 // 轮询等待元素出现：替代固定 sleep，既更快也更稳（异步 UI 的常规做法）
 static int cmdWaitEl(const char *spec, const char *query, int timeoutMs) {
     int waited = 0;
@@ -1006,6 +1793,64 @@ static int cmdWaitEl(const char *spec, const char *query, int timeoutMs) {
 // 键鼠全部用 CGEvent 在进程内合成：不需要 nut-js / 任何原生 npm 模块，
 // 只需要「辅助功能」权限（CGEventPost 到 kCGHIDEventTap 会被系统按此权限过滤）。
 
+// 0 = 系统级 HID 事件（会移动真实鼠标 / 进当前前台 app）；
+// >0 = 只发给这个 pid 的后台定向事件（不移动指针、不切换前台 app）。
+static pid_t gDeliveryPid = 0;
+// 一批操作里只在开始前等一次「用户安静」，避免连续步骤每一步都空等 500ms；
+// 但批次拖得久了（>4s）会再检查一次，防止用户中途接手时还继续发事件。
+static int gGapChecked = 0;
+static double gGapCheckedAt = 0;
+
+static int isScreenLocked(void) {
+    int locked = 0;
+    CFDictionaryRef d = CGSessionCopyCurrentDictionary();
+    if (d) {
+        CFBooleanRef v = (CFBooleanRef)CFDictionaryGetValue(d, CFSTR("CGSSessionScreenIsLocked"));
+        if (v && CFGetTypeID(v) == CFBooleanGetTypeID() && CFBooleanGetValue(v)) locked = 1;
+        CFRelease(d);
+    }
+    return locked;
+}
+
+static double secondsSinceAnyInput(void) {
+    CFTimeInterval t = CGEventSourceSecondsSinceLastEventType(
+        kCGEventSourceStateCombinedSessionState, kCGAnyInputEventType);
+    return (double)t;
+}
+
+// 操作前检查：屏幕锁定时拒绝；用户最近还在用键鼠时等一小段安静期，等不到就报
+// USER_ACTIVE 并且不发出任何事件（DSH 的 inputGap 同类做法）。
+// systemLevel=1 是系统键鼠/焦点（等待更久），0 是后台定向事件（更宽松）。
+static int ensureReadyForInput(int systemLevel, int *outCode) {
+    if (isScreenLocked()) {
+        failWithCode(8, "SESSION_LOCKED: 屏幕已锁定，解锁后再操作桌面。");
+        if (outCode) *outCode = 8;
+        return 0;
+    }
+    double now = CFAbsoluteTimeGetCurrent();
+    if (gGapChecked && now - gGapCheckedAt < 4.0) return 1;
+    double quiet = systemLevel ? 0.5 : 0.35;
+    double maxWait = systemLevel ? 2.0 : 1.0;
+    double waited = 0;
+    for (;;) {
+        double idle = secondsSinceAnyInput();
+        if (idle >= quiet) break;
+        if (waited >= maxWait) {
+            failWithCode(7,
+                "USER_ACTIVE: 用户最近 %.2f 秒内还在使用键鼠（已等待 %.1f 秒仍未安静），"
+                "本次没有发出任何输入。请等用户停手后再试，或先询问用户。",
+                idle, maxWait);
+            if (outCode) *outCode = 7;
+            return 0;
+        }
+        usleep(40 * 1000);
+        waited += 0.04;
+    }
+    gGapChecked = 1;
+    gGapCheckedAt = now;
+    return 1;
+}
+
 static CGPoint mousePos(void) {
     CGPoint p = CGPointMake(0, 0);
     CGEventRef e = CGEventCreate(NULL);
@@ -1020,6 +1865,20 @@ static void post(CGEventRef e) {
     if (!e) return;
     CGEventPost(kCGHIDEventTap, e);
     CFRelease(e);
+}
+
+// 发给指定 pid 的定向事件：不移动系统鼠标、不切换前台 app。
+// 返回 1 表示已投递（应用是否接受要读回验证）。
+static int postToPid(pid_t pid, CGEventRef e, long windowId) {
+    if (!e) return 0;
+    if (windowId > 0) {
+        CGEventSetIntegerValueField(e, kCGMouseEventWindowUnderMousePointer, windowId);
+        CGEventSetIntegerValueField(
+            e, kCGMouseEventWindowUnderMousePointerThatCanHandleThisEvent, windowId);
+    }
+    CGEventPostToPid(pid, e);
+    CFRelease(e);
+    return 1;
 }
 
 // CGWarpMouseCursorPosition 只挪光标、不产生事件；补一条 mouseMoved
@@ -1047,6 +1906,65 @@ static void clickAt(double x, double y, int button, int count) {
         if (i < count) usleep(35 * 1000);
     }
     usleep(20 * 1000);
+}
+
+// 包含该全局逻辑点、属于 pid 的前台顺序里第一个 layer-0 窗口
+static long windowAtPointForPid(pid_t pid, double x, double y) {
+    CFArrayRef wins = CGWindowListCopyWindowInfo(
+        kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID);
+    long found = 0;
+    if (!wins) return 0;
+    for (CFIndex i = 0; i < CFArrayGetCount(wins); i++) {
+        CFDictionaryRef w = (CFDictionaryRef)CFArrayGetValueAtIndex(wins, i);
+        CFNumberRef layer = (CFNumberRef)CFDictionaryGetValue(w, kCGWindowLayer);
+        int lv = 0;
+        if (layer) CFNumberGetValue(layer, kCFNumberIntType, &lv);
+        if (lv != 0) continue;
+        CFNumberRef pidv = (CFNumberRef)CFDictionaryGetValue(w, kCGWindowOwnerPID);
+        int owner = 0;
+        if (!pidv) continue;
+        CFNumberGetValue(pidv, kCFNumberIntType, &owner);
+        if (owner != (int)pid) continue;
+        CFDictionaryRef bd = (CFDictionaryRef)CFDictionaryGetValue(w, kCGWindowBounds);
+        CGRect r = CGRectZero;
+        if (!bd || !CGRectMakeWithDictionaryRepresentation(bd, &r)) continue;
+        if (r.size.width < 2 || r.size.height < 2) continue;
+        if (!CGRectContainsPoint(r, CGPointMake(x, y))) continue;
+        CFNumberRef num = (CFNumberRef)CFDictionaryGetValue(w, kCGWindowNumber);
+        if (num) CFNumberGetValue(num, kCFNumberLongType, &found);
+        break;
+    }
+    CFRelease(wins);
+    return found;
+}
+
+// 后台定向点击：把 mouse down/up 直接投给目标 pid 的窗口（带 windowNumber 字段），
+// 不移动系统指针、不抢焦点。很多 AppKit / Web 内容认这种事件；不认的 app 需要退回
+// 显式的系统点击（click-el --foreground 或先 focus）。
+static int clickPid(pid_t pid, double x, double y, int button, int count, long *outWindow) {
+    long wid = windowAtPointForPid(pid, x, y);
+    if (outWindow) *outWindow = wid;
+    if (wid <= 0) return 0;
+    CGEventType downType = button ? kCGEventRightMouseDown : kCGEventLeftMouseDown;
+    CGEventType upType = button ? kCGEventRightMouseUp : kCGEventLeftMouseUp;
+    CGMouseButton mb = button ? kCGMouseButtonRight : kCGMouseButtonLeft;
+    CGPoint p = CGPointMake(x, y);
+    for (int i = 1; i <= count; i++) {
+        CGEventRef d = CGEventCreateMouseEvent(NULL, downType, p, mb);
+        if (d) {
+            CGEventSetIntegerValueField(d, kCGMouseEventClickState, i);
+            postToPid(pid, d, wid);
+        }
+        usleep(12 * 1000);
+        CGEventRef u = CGEventCreateMouseEvent(NULL, upType, p, mb);
+        if (u) {
+            CGEventSetIntegerValueField(u, kCGMouseEventClickState, i);
+            postToPid(pid, u, wid);
+        }
+        if (i < count) usleep(35 * 1000);
+    }
+    usleep(20 * 1000);
+    return 1;
 }
 
 // 拖拽要发中间态 mouseDragged：只发 down/up 会被多数 app 当成点击。
@@ -1144,7 +2062,8 @@ static void postKey(CGKeyCode code, int down, CGEventFlags flags) {
     CGEventRef e = CGEventCreateKeyboardEvent(NULL, code, down ? true : false);
     if (!e) return;
     if (flags) CGEventSetFlags(e, flags);
-    CGEventPost(kCGHIDEventTap, e);
+    if (gDeliveryPid > 0) CGEventPostToPid(gDeliveryPid, e);
+    else CGEventPost(kCGHIDEventTap, e);
     CFRelease(e);
 }
 
@@ -1154,11 +2073,14 @@ static void postFlags(CGKeyCode code, CGEventFlags flags) {
     if (!e) return;
     CGEventSetType(e, kCGEventFlagsChanged);
     CGEventSetFlags(e, flags);
-    CGEventPost(kCGHIDEventTap, e);
+    if (gDeliveryPid > 0) CGEventPostToPid(gDeliveryPid, e);
+    else CGEventPost(kCGHIDEventTap, e);
     CFRelease(e);
 }
 
 static int cmdMove(double x, double y) {
+    int code = 0;
+    if (!ensureReadyForInput(1, &code)) return code;
     CGPoint before = mousePos();
     warpTo(x, y);
     // 原有 60ms + JS 等待 120ms 的读回窗口放在同一进程里，省掉两次 helper 启动。
@@ -1186,6 +2108,27 @@ static int cmdSize(void) {
 }
 
 static int cmdClick(int hasXY, double x, double y, int button, int count) {
+    int code = 0;
+    if (!ensureReadyForInput(gDeliveryPid > 0 ? 0 : 1, &code)) return code;
+    if (gDeliveryPid > 0) {
+        double cx = x, cy = y;
+        if (!hasXY) {
+            CGPoint at = mousePos();
+            cx = at.x;
+            cy = at.y;
+        }
+        long wid = 0;
+        if (!clickPid(gDeliveryPid, cx, cy, button, count, &wid)) {
+            return failJson(
+                "WINDOW_NOT_FOUND: 坐标 %.0f,%.0f 不在目标 App 的可见窗口里；"
+                "请用窗口内坐标，或改用 tap <app> @id / click-el <app> @id。",
+                cx, cy);
+        }
+        printf("{\"ok\":true,\"x\":%.1f,\"y\":%.1f,\"button\":\"%s\",\"count\":%d,"
+               "\"delivery\":\"background\",\"windowId\":%ld}\n",
+               cx, cy, button ? "right" : "left", count, wid);
+        return 0;
+    }
     if (hasXY) {
         warpTo(x, y);
         usleep(120 * 1000);
@@ -1198,6 +2141,8 @@ static int cmdClick(int hasXY, double x, double y, int button, int count) {
 }
 
 static int cmdDrag(double x1, double y1, double x2, double y2, int durationMs) {
+    int code = 0;
+    if (!ensureReadyForInput(1, &code)) return code;
     dragPath(x1, y1, x2, y2, durationMs);
     CGPoint after = mousePos();
     printf("{\"ok\":true,\"from\":{\"x\":%.1f,\"y\":%.1f},\"to\":{\"x\":%.1f,\"y\":%.1f},"
@@ -1208,6 +2153,8 @@ static int cmdDrag(double x1, double y1, double x2, double y2, int durationMs) {
 
 // dy > 0 = 向上滚（内容下移）；dx > 0 = 向左滚。与 NSEvent deltaY 同号。
 static int cmdScroll(int dy, int dx) {
+    int code = 0;
+    if (!ensureReadyForInput(1, &code)) return code;
     CGEventRef e = CGEventCreateScrollWheelEvent(
         NULL, kCGScrollEventUnitLine, 2, (int32_t)dy, (int32_t)dx);
     if (!e) return failJson("创建滚轮事件失败");
@@ -1221,6 +2168,8 @@ static int cmdScroll(int dy, int dx) {
 // 整串一次发出：CGEventKeyboardSetUnicodeString 支持任意 Unicode，
 // 不依赖键盘布局（按 keycode 拼 ASCII 在非美式布局下会打错字）。
 static int cmdType(const char *utf8) {
+    int code = 0;
+    if (!ensureReadyForInput(gDeliveryPid > 0 ? 0 : 1, &code)) return code;
     size_t len = strlen(utf8);
     if (len == 0) return failJson("type 需要非空文本");
     CFStringRef s = CFStringCreateWithBytes(
@@ -1232,25 +2181,36 @@ static int cmdType(const char *utf8) {
     CFStringGetCharacters(s, CFRangeMake(0, n), chars);
     CFRelease(s);
 
-    CGEventRef down = CGEventCreateKeyboardEvent(NULL, 0, true);
-    if (down) {
-        CGEventKeyboardSetUnicodeString(down, (UniCharCount)n, chars);
-        CGEventPost(kCGHIDEventTap, down);
-        CFRelease(down);
-    }
-    CGEventRef up = CGEventCreateKeyboardEvent(NULL, 0, false);
-    if (up) {
-        CGEventKeyboardSetUnicodeString(up, (UniCharCount)n, chars);
-        CGEventPost(kCGHIDEventTap, up);
-        CFRelease(up);
+    // 长文本分块发送：单个事件塞进上千个 UTF-16 单元时部分 app 会丢字。
+    CFIndex chunk = 24;
+    for (CFIndex offset = 0; offset < n; offset += chunk) {
+        CFIndex count = n - offset > chunk ? chunk : n - offset;
+        CGEventRef down = CGEventCreateKeyboardEvent(NULL, 0, true);
+        if (down) {
+            CGEventKeyboardSetUnicodeString(down, (UniCharCount)count, chars + offset);
+            if (gDeliveryPid > 0) CGEventPostToPid(gDeliveryPid, down);
+            else CGEventPost(kCGHIDEventTap, down);
+            CFRelease(down);
+        }
+        CGEventRef up = CGEventCreateKeyboardEvent(NULL, 0, false);
+        if (up) {
+            CGEventKeyboardSetUnicodeString(up, (UniCharCount)count, chars + offset);
+            if (gDeliveryPid > 0) CGEventPostToPid(gDeliveryPid, up);
+            else CGEventPost(kCGHIDEventTap, up);
+            CFRelease(up);
+        }
+        if (offset + chunk < n) usleep(4 * 1000);
     }
     free(chars);
     usleep(30 * 1000);
-    printf("{\"ok\":true,\"chars\":%d}\n", (int)n);
+    printf("{\"ok\":true,\"chars\":%d,\"delivery\":\"%s\"}\n", (int)n,
+           gDeliveryPid > 0 ? "background" : "system");
     return 0;
 }
 
 static int cmdKey(const char *name) {
+    int chk = 0;
+    if (!ensureReadyForInput(gDeliveryPid > 0 ? 0 : 1, &chk)) return chk;
     const KeyDef *k = findKey(name);
     if (!k) return failJson("未知键名: %s", name);
     if (k->isModifier) {
@@ -1270,6 +2230,8 @@ static int cmdKey(const char *name) {
 
 // "shift+cmd+4" → 按住修饰键、敲主键、逆序释放
 static int cmdChord(const char *spec) {
+    int chk = 0;
+    if (!ensureReadyForInput(gDeliveryPid > 0 ? 0 : 1, &chk)) return chk;
     char buf[256];
     if (strlen(spec) >= sizeof(buf)) return failJson("组合键过长: %s", spec);
     snprintf(buf, sizeof(buf), "%s", spec);
@@ -1331,6 +2293,56 @@ static int cmdChord(const char *spec) {
     return 0;
 }
 
+static int cmdFocus(const char *spec) {
+    int chk = 0;
+    if (!ensureReadyForInput(1, &chk)) return chk;
+    pid_t pid = resolvePid(spec);
+    if (pid <= 0) return failJson("找不到 app: %s", spec);
+    AXUIElementRef app = AXUIElementCreateApplication(pid);
+    AXError err = AXUIElementSetAttributeValue(app, kAXFrontmostAttribute, kCFBooleanTrue);
+    printf("{\"ok\":%s,\"pid\":%d,\"code\":%d}\n",
+           err == kAXErrorSuccess ? "true" : "false", (int)pid, (int)err);
+    CFRelease(app);
+    return err == kAXErrorSuccess ? 0 : 1;
+}
+
+// 点击元素：默认后台定向投递（不移动鼠标、不抢焦点）；--foreground 才走系统点击。
+static int cmdClickEl(const char *spec, const char *target, int background, int button, int count) {
+    Target t;
+    char err[LBUF];
+    if (!lookupTarget(spec, target, &t, err, sizeof(err))) return failJson("%s", err);
+    if (!t.hasFrame) {
+        CFRelease(t.el);
+        return failJson("元素没有可见位置（不在屏幕内），无法点击");
+    }
+    double cx = t.cx, cy = t.cy;
+    CFRelease(t.el);
+    int chk = 0;
+    if (!ensureReadyForInput(background ? 0 : 1, &chk)) return chk;
+    if (background) {
+        pid_t pid = resolvePid(spec);
+        if (pid <= 0) return failJson("找不到 app: %s", spec);
+        long wid = 0;
+        if (!clickPid(pid, cx, cy, button, count, &wid)) {
+            return failJson(
+                "WINDOW_NOT_FOUND: 元素中心 %.0f,%.0f 不在该 App 的可见窗口里；"
+                "可改用 click-el --foreground 或先 focus。",
+                cx, cy);
+        }
+        printf("{\"ok\":true,\"x\":%.1f,\"y\":%.1f,\"button\":\"%s\",\"count\":%d,"
+               "\"delivery\":\"background\",\"windowId\":%ld}\n",
+               cx, cy, button ? "right" : "left", count, wid);
+        return 0;
+    }
+    warpTo(cx, cy);
+    usleep(120 * 1000);
+    clickAt(cx, cy, button, count);
+    printf("{\"ok\":true,\"x\":%.1f,\"y\":%.1f,\"button\":\"%s\",\"count\":%d,"
+           "\"delivery\":\"system\"}\n",
+           cx, cy, button ? "right" : "left", count);
+    return 0;
+}
+
 // MARK: - 权限自检
 
 // 老 SDK 没有这个符号：弱链接后为 NULL，再用一次 1x1 截图探测兜底。
@@ -1358,15 +2370,23 @@ static int cmdCheck(void) {
 // MARK: - 参数
 
 typedef struct {
-    const char *pos[8];
+    const char *pos[12];
     int npos;
     int maxDepth;
+    int depthSet;
     int limit;
+    int limitSet;
     int menus;      // -1 = 按命令自动
     int timeoutMs;
     int button;     // 0 = left, 1 = right
     int count;
     int durationMs;
+    int json;
+    int full;
+    int coords;
+    int windowIndex; // -1 = 全部窗口
+    int background;  // click-el：-1 默认（后台）、0 前台、1 后台
+    const char *appSpec; // --app：定向输入的目标 app
 } Opts;
 
 static Opts parseArgs(int argc, char **argv) {
@@ -1379,13 +2399,17 @@ static Opts parseArgs(int argc, char **argv) {
     o.button = 0;
     o.count = 1;
     o.durationMs = 300;
+    o.windowIndex = -1;
+    o.background = -1;
 
     for (int i = 2; i < argc; i++) {
         const char *a = argv[i];
         if (strcmp(a, "--depth") == 0 && i + 1 < argc) {
             o.maxDepth = atoi(argv[++i]);
+            o.depthSet = 1;
         } else if (strcmp(a, "--limit") == 0 && i + 1 < argc) {
             o.limit = atoi(argv[++i]);
+            o.limitSet = 1;
             if (o.limit <= 0 || o.limit > MAXNODES) o.limit = MAXNODES;
         } else if (strcmp(a, "--menus") == 0) {
             o.menus = 1;
@@ -1403,9 +2427,21 @@ static Opts parseArgs(int argc, char **argv) {
         } else if (strcmp(a, "--duration") == 0 && i + 1 < argc) {
             o.durationMs = atoi(argv[++i]);
             if (o.durationMs < 0) o.durationMs = 0;
+        } else if (strcmp(a, "--window") == 0 && i + 1 < argc) {
+            o.windowIndex = atoi(argv[++i]);
+        } else if (strcmp(a, "--app") == 0 && i + 1 < argc) {
+            o.appSpec = argv[++i];
+        } else if (strcmp(a, "--full") == 0) {
+            o.full = 1;
+        } else if (strcmp(a, "--coords") == 0) {
+            o.coords = 1;
+        } else if (strcmp(a, "--background") == 0) {
+            o.background = 1;
+        } else if (strcmp(a, "--foreground") == 0) {
+            o.background = 0;
         } else if (strcmp(a, "--json") == 0) {
-            // 恒输出 JSON，接受 --json 只为兼容既有调用
-        } else if (o.npos < 8) {
+            o.json = 1;
+        } else if (o.npos < 12) {
             o.pos[o.npos++] = a;
         }
     }
@@ -1424,94 +2460,136 @@ static void usage(void) {
            "\"move <x> <y>\",\"pos\",\"size\","
            "\"click [x y] [--button left|right] [--count N]\","
            "\"drag <x1> <y1> <x2> <y2> [--duration ms]\","
-           "\"scroll <dy> [dx]\",\"type <text>\",\"key <name>\",\"check\"]}\n");
+           "\"scroll <dy> [dx]\",\"type <text>\",\"key <name>\",\"check\","
+           "\"act <app> <target> <action>\",\"click-el <app> <target>\","
+           "\"focus-el <app> <target>\",\"read-el <app> <target>\","
+           "\"tree <app> [--window N] [--full] [--coords] [--json]\","
+           "\"begin-batch\",\"session-state\",\"serve\"]}\n");
 }
 
-int main(int argc, char **argv) {
-    @autoreleasepool {
-        if (argc < 2) { usage(); return 0; }
+static void resetCommandState(void) {
+    resetNodes();
+    for (int i = 0; i < gMatchCount; i++) {
+        if (gMatches[i].el) CFRelease((CFTypeRef)gMatches[i].el);
+    }
+    gMatchCount = 0;
+    gMaxDepth = 24;
+    gLimit = MAXNODES;
+    gMenus = -1;
+    gTimeoutMs = 5000;
+    gScanDepth = 40;
+    gVisits = 0;
+    gTruncated = 0;
+    gDeliveryPid = 0;
+}
 
-        Opts o = parseArgs(argc, argv);
-        gMaxDepth = o.maxDepth;
-        gLimit = o.limit;
-        gMenus = o.menus;
-        gTimeoutMs = o.timeoutMs;
+static int runCommand(int argc, char **argv) {
+    resetCommandState();
+    Opts o = parseArgs(argc, argv);
+    gMaxDepth = o.maxDepth;
+    gLimit = o.limit;
+    gMenus = o.menus;
+    gTimeoutMs = o.timeoutMs;
 
-        const char *cmd = argv[1];
+    const char *cmd = argv[1];
 
-        if (strcmp(cmd, "check") == 0) {
-            return cmdCheck();
-        }
-        // --- 输入 ---
-        if (strcmp(cmd, "pos") == 0) {
-            return cmdPos();
-        }
-        if (strcmp(cmd, "size") == 0) {
-            return cmdSize();
-        }
-        if (strcmp(cmd, "screens") == 0) {
-            return cmdScreens();
-        }
-        if (strcmp(cmd, "move") == 0) {
-            if (o.npos < 2) return failJson("用法 move <x> <y>");
-            return cmdMove(atof(o.pos[0]), atof(o.pos[1]));
-        }
-        if (strcmp(cmd, "click") == 0) {
-            int hasXY = o.npos >= 2;
-            double x = hasXY ? atof(o.pos[0]) : 0;
-            double y = hasXY ? atof(o.pos[1]) : 0;
-            return cmdClick(hasXY, x, y, o.button, o.count);
-        }
-        if (strcmp(cmd, "drag") == 0) {
-            if (o.npos < 4) return failJson("用法 drag <x1> <y1> <x2> <y2> [--duration ms]");
-            return cmdDrag(atof(o.pos[0]), atof(o.pos[1]), atof(o.pos[2]), atof(o.pos[3]),
-                           o.durationMs);
-        }
-        if (strcmp(cmd, "scroll") == 0) {
-            if (o.npos < 1) return failJson("用法 scroll <dy> [dx]");
-            int dy = atoi(o.pos[0]);
-            int dx = o.npos >= 2 ? atoi(o.pos[1]) : 0;
-            return cmdScroll(dy, dx);
-        }
-        if (strcmp(cmd, "type") == 0) {
-            if (o.npos < 1) return failJson("用法 type <text>");
-            return cmdType(o.pos[0]);
-        }
-        if (strcmp(cmd, "key") == 0) {
-            if (o.npos < 1) return failJson("用法 key <name>");
-            return cmdKey(o.pos[0]);
-        }
-        if (strcmp(cmd, "chord") == 0) {
-            if (o.npos < 1) return failJson("用法 chord <mod+key>");
-            return cmdChord(o.pos[0]);
-        }
+    // 锁屏时不操作桌面（读/写一样拒绝）；自检、环境查询和内部批次标记除外
+    if (strcmp(cmd, "check") != 0 && strcmp(cmd, "commands") != 0 &&
+        strcmp(cmd, "begin-batch") != 0 && strcmp(cmd, "session-state") != 0 &&
+        strcmp(cmd, "wait") != 0 && isScreenLocked()) {
+        return failWithCode(8, "SESSION_LOCKED: 屏幕已锁定，解锁后再操作桌面。");
+    }
 
-        // --- AX ---
-        if (strcmp(cmd, "apps") == 0) {
-            cmdApps();
-            return 0;
+    if (o.appSpec && o.appSpec[0]) {
+        if (strcmp(cmd, "type") != 0 && strcmp(cmd, "key") != 0 &&
+            strcmp(cmd, "chord") != 0 && strcmp(cmd, "click") != 0) {
+            return failJson("--app 只支持 type / key / chord(press 组合键) / click");
         }
-        if (strcmp(cmd, "frontmost") == 0) {
-            cmdFrontmost();
-            return 0;
-        }
-        if (strcmp(cmd, "windows") == 0) {
-            if (o.npos < 1) return failJson("需要 app|pid");
-            return cmdWindows(o.pos[0]);
-        }
-        if (strcmp(cmd, "winlist") == 0) {
-            if (o.npos < 1) return failJson("需要 app|pid");
-            return cmdWinList(o.pos[0]);
-        }
-        if (strcmp(cmd, "tree") == 0) {
-            if (o.npos < 1) return failJson("需要 app|pid");
+        pid_t bg = resolvePid(o.appSpec);
+        if (bg <= 0) return failJson("找不到 app: %s", o.appSpec);
+        gDeliveryPid = bg;
+    }
+
+    if (strcmp(cmd, "check") == 0) return cmdCheck();
+    if (strcmp(cmd, "begin-batch") == 0) {
+        gGapChecked = 0;
+        gGapCheckedAt = 0;
+        printf("{\"ok\":true}\n");
+        return 0;
+    }
+    if (strcmp(cmd, "session-state") == 0) {
+        printf("{\"locked\":%s}\n", isScreenLocked() ? "true" : "false");
+        return 0;
+    }
+    // --- 输入 ---
+    if (strcmp(cmd, "pos") == 0) return cmdPos();
+    if (strcmp(cmd, "size") == 0) return cmdSize();
+    if (strcmp(cmd, "screens") == 0) return cmdScreens();
+    if (strcmp(cmd, "move") == 0) {
+        if (o.npos < 2) return failJson("用法 move <x> <y>");
+        return cmdMove(atof(o.pos[0]), atof(o.pos[1]));
+    }
+    if (strcmp(cmd, "click") == 0) {
+        int hasXY = o.npos >= 2;
+        double x = hasXY ? atof(o.pos[0]) : 0;
+        double y = hasXY ? atof(o.pos[1]) : 0;
+        return cmdClick(hasXY, x, y, o.button, o.count);
+    }
+    if (strcmp(cmd, "drag") == 0) {
+        if (o.npos < 4) return failJson("用法 drag <x1> <y1> <x2> <y2> [--duration ms]");
+        return cmdDrag(atof(o.pos[0]), atof(o.pos[1]), atof(o.pos[2]), atof(o.pos[3]),
+                       o.durationMs);
+    }
+    if (strcmp(cmd, "scroll") == 0) {
+        if (o.npos < 1) return failJson("用法 scroll <dy> [dx]");
+        int dy = atoi(o.pos[0]);
+        int dx = o.npos >= 2 ? atoi(o.pos[1]) : 0;
+        return cmdScroll(dy, dx);
+    }
+    if (strcmp(cmd, "type") == 0) {
+        if (o.npos < 1) return failJson("用法 type <text>");
+        return cmdType(o.pos[0]);
+    }
+    if (strcmp(cmd, "key") == 0) {
+        if (o.npos < 1) return failJson("用法 key <name>");
+        return cmdKey(o.pos[0]);
+    }
+    if (strcmp(cmd, "chord") == 0) {
+        if (o.npos < 1) return failJson("用法 chord <mod+key>");
+        return cmdChord(o.pos[0]);
+    }
+    if (strcmp(cmd, "paste") == 0) {
+        // 兼容旧调用：paste <text> 等价于把文本写进剪贴板后发 cmd+v
+        if (o.npos < 1) return failJson("用法 paste <text>");
+        return failJson("paste 由 desktop.mjs 处理（剪贴板 + Cmd+V）");
+    }
+
+    // --- AX ---
+    if (strcmp(cmd, "apps") == 0) {
+        cmdApps();
+        return 0;
+    }
+    if (strcmp(cmd, "frontmost") == 0) {
+        cmdFrontmost();
+        return 0;
+    }
+    if (strcmp(cmd, "windows") == 0) {
+        if (o.npos < 1) return failJson("需要 app|pid");
+        return cmdWindows(o.pos[0]);
+    }
+    if (strcmp(cmd, "winlist") == 0) {
+        if (o.npos < 1) return failJson("需要 app|pid");
+        return cmdWinList(o.pos[0]);
+    }
+    if (strcmp(cmd, "tree") == 0) {
+        if (o.npos < 1) return failJson("需要 app|pid");
+        if (o.json) {
             AXUIElementRef app = appElement(o.pos[0], NULL);
             gTruncated = 0;
-            collectRoots(app, 0);
+            collectRoots(app, o.menus == 1 ? 1 : 0);
             printf("[");
             for (int i = 0; i < gCount; i++) printNodeJSON(&gNodes[i], i == gCount - 1);
             printf("]\n");
-            // 真实页面经常超过上限：明确告知，避免把「截断的树」当成完整结果
             if (gTruncated) {
                 fprintf(stderr,
                     "note: 树已被截断（%d 节点 / 深度 %d 上限）。"
@@ -1519,108 +2597,206 @@ int main(int argc, char **argv) {
                     gCount, gMaxDepth);
             }
             CFRelease(app);
+            resetNodes();
             return 0;
         }
-        if (strcmp(cmd, "find") == 0) {
-            if (o.npos < 2) return failJson("用法 find <app|pid> <query>");
-            AXUIElementRef app = appElement(o.pos[0], NULL);
-            gMatchCount = 0;
-            walkRoots(app, 0, visitCollect, (void *)o.pos[1]);
-            // 按命中分降序（插件匹配项优先）
-            for (int a = 0; a < gMatchCount; a++) {
-                for (int b = a + 1; b < gMatchCount; b++) {
-                    if (gMatches[b].score > gMatches[a].score) {
-                        Node t = gMatches[a]; gMatches[a] = gMatches[b]; gMatches[b] = t;
-                    }
+        int maxNodes = o.limitSet ? o.limit : 200;
+        int maxDepth = o.depthSet ? o.maxDepth : 20;
+        return cmdTreeCompact(o.pos[0], o.full, o.windowIndex, o.menus == 1 ? 1 : 0,
+                              o.coords, maxNodes, maxDepth);
+    }
+    if (strcmp(cmd, "find") == 0) {
+        if (o.npos < 2) return failJson("用法 find <app|pid> <query>");
+        AXUIElementRef app = appElement(o.pos[0], NULL);
+        gMatchCount = 0;
+        walkRoots(app, 0, visitCollect, (void *)o.pos[1]);
+        for (int a = 0; a < gMatchCount; a++) {
+            for (int b = a + 1; b < gMatchCount; b++) {
+                if (gMatches[b].score > gMatches[a].score) {
+                    Node t = gMatches[a]; gMatches[a] = gMatches[b]; gMatches[b] = t;
                 }
             }
-            if (gMatchCount > 30) gMatchCount = 30;
-            printf("[");
-            for (int a = 0; a < gMatchCount; a++) printNodeJSON(&gMatches[a], a == gMatchCount - 1);
-            printf("]\n");
-            CFRelease(app);
-            return 0;
         }
-        // press 一名两用：1 个参数是组合键，2 个及以上是 AXPress（老脚本的写法）
-        if (strcmp(cmd, "press") == 0) {
-            if (o.npos == 1) return cmdChord(o.pos[0]);
-            if (o.npos < 2) return failJson("用法 press <app|pid> <query> 或 press <mod+key>");
-            AXUIElementRef app = appElement(o.pos[0], NULL);
-            BestCtx bc;
-            memset(&bc, 0, sizeof(bc));
-            bc.q = o.pos[1];
-            bc.pressBonus = 1;
-            bc.bestScore = -1000000;
-            walkRoots(app, 0, visitBest, &bc);
-            if (bc.bestScore <= -1000000) {
-                CFRelease(app);
-                return failJson("找不到元素: %s", o.pos[1]);
-            }
-            AXUIElementRef el = (AXUIElementRef)bc.best.el;
-            AXError err = AXUIElementPerformAction(el, kAXPressAction);
-            if (err != kAXErrorSuccess) {
-                CFRelease((CFTypeRef)bc.best.el);
-                CFRelease(app);
-                return failJson("AXPress 失败 code=%d", (int)err);
-            }
-            Node *n = &bc.best;
-            char er[SBUF * 2], et[LBUF * 2];
-            jsonEscape(n->role, er, sizeof(er));
-            jsonEscape(n->title, et, sizeof(et));
-            printf("{\"ok\":true,\"role\":\"%s\",\"title\":\"%s\",\"cx\":%.1f,\"cy\":%.1f}\n",
-                   er, et, n->x + n->w / 2, n->y + n->h / 2);
-            CFRelease((CFTypeRef)bc.best.el);
-            CFRelease(app);
-            return 0;
+        if (gMatchCount > 30) gMatchCount = 30;
+        printf("[");
+        for (int a = 0; a < gMatchCount; a++) printNodeJSON(&gMatches[a], a == gMatchCount - 1);
+        printf("]\n");
+        CFRelease(app);
+        for (int a = 0; a < gMatchCount; a++) {
+            if (gMatches[a].el) CFRelease((CFTypeRef)gMatches[a].el);
         }
-        if (strcmp(cmd, "setval") == 0) {
-            if (o.npos < 3) return failJson("用法 setval <app|pid> <query> <value>");
-            Node best;
-            if (!findBest(o.pos[0], o.pos[1], 0, &best)) {
-                return failJson("找不到元素: %s", o.pos[1]);
-            }
-            CFStringRef val = CFStringCreateWithCString(NULL, o.pos[2], kCFStringEncodingUTF8);
-            AXError err = AXUIElementSetAttributeValue(
-                (AXUIElementRef)best.el, kAXValueAttribute, val);
-            CFRelease(val);
-            if (err != kAXErrorSuccess) {
-                CFRelease((CFTypeRef)best.el);
-                return failJson("设置 value 失败 code=%d", (int)err);
-            }
-            char er[SBUF * 2], et[LBUF * 2], ev[LBUF * 2];
-            jsonEscape(best.role, er, sizeof(er));
-            jsonEscape(best.title, et, sizeof(et));
-            jsonEscape(o.pos[2], ev, sizeof(ev));
-            printf("{\"ok\":true,\"role\":\"%s\",\"title\":\"%s\",\"value\":\"%s\"}\n", er, et, ev);
-            CFRelease((CFTypeRef)best.el);
-            return 0;
+        gMatchCount = 0;
+        return 0;
+    }
+    if (strcmp(cmd, "act") == 0) {
+        if (o.npos < 3) return failJson("用法 act <app> <@id|query> <AXAction>");
+        return cmdAct(o.pos[0], o.pos[1], o.pos[2]);
+    }
+    if (strcmp(cmd, "read-el") == 0) {
+        if (o.npos < 2) return failJson("用法 read-el <app> <@id|query>");
+        return cmdReadEl(o.pos[0], o.pos[1]);
+    }
+    if (strcmp(cmd, "focus-el") == 0) {
+        if (o.npos < 2) return failJson("用法 focus-el <app> <@id|query>");
+        return cmdFocusEl(o.pos[0], o.pos[1]);
+    }
+    if (strcmp(cmd, "click-el") == 0) {
+        if (o.npos < 2) return failJson("用法 click-el <app> <@id|query> [--foreground]");
+        int background = o.background == 0 ? 0 : 1;
+        return cmdClickEl(o.pos[0], o.pos[1], background, o.button, o.count);
+    }
+    // press 一名两用：1 个参数是组合键，2 个及以上是 AXPress（老脚本的写法）
+    if (strcmp(cmd, "press") == 0) {
+        if (o.npos == 1) return cmdChord(o.pos[0]);
+        if (o.npos < 2) return failJson("用法 press <app|pid> <@id|query> 或 press <mod+key>");
+        Target t;
+        char err[LBUF];
+        if (!lookupTarget(o.pos[0], o.pos[1], &t, err, sizeof(err))) return failJson("%s", err);
+        AXError aerr = AXUIElementPerformAction(t.el, kAXPressAction);
+        if (aerr != kAXErrorSuccess) {
+            CFRelease(t.el);
+            return failJson("AXPress 失败 code=%d", (int)aerr);
         }
-        if (strcmp(cmd, "focus") == 0) {
-            if (o.npos < 1) return failJson("需要 app|pid");
-            pid_t pid = resolvePid(o.pos[0]);
-            if (pid <= 0) return failJson("找不到 app: %s", o.pos[0]);
-            AXUIElementRef app = AXUIElementCreateApplication(pid);
-            AXError err = AXUIElementSetAttributeValue(app, kAXFrontmostAttribute, kCFBooleanTrue);
-            printf("{\"ok\":%s,\"pid\":%d,\"code\":%d}\n",
-                   err == kAXErrorSuccess ? "true" : "false", (int)pid, (int)err);
-            CFRelease(app);
-            return err == kAXErrorSuccess ? 0 : 1;
+        char er[SBUF * 2], et[LBUF * 2];
+        jsonEscape(t.role, er, sizeof(er));
+        jsonEscape(t.title, et, sizeof(et));
+        printf("{\"ok\":true,\"role\":\"%s\",\"title\":\"%s\",\"cx\":%.1f,\"cy\":%.1f}\n",
+               er, et, t.cx, t.cy);
+        CFRelease(t.el);
+        return 0;
+    }
+    if (strcmp(cmd, "setval") == 0) {
+        if (o.npos < 3) return failJson("用法 setval <app|pid> <@id|query> <value>");
+        Target t;
+        char err[LBUF];
+        if (!lookupTarget(o.pos[0], o.pos[1], &t, err, sizeof(err))) return failJson("%s", err);
+        CFStringRef val = CFStringCreateWithCString(NULL, o.pos[2], kCFStringEncodingUTF8);
+        AXError aerr = AXUIElementSetAttributeValue(t.el, kAXValueAttribute, val);
+        CFRelease(val);
+        if (aerr != kAXErrorSuccess) {
+            CFRelease(t.el);
+            return failJson("设置 value 失败 code=%d", (int)aerr);
         }
-        if (strcmp(cmd, "webtext") == 0) {
-            if (o.npos < 1) return failJson("需要 app|pid");
-            cmdWebtext(o.pos[0]);
-            return 0;
-        }
-        if (strcmp(cmd, "enable-ax") == 0) {
-            if (o.npos < 1) return failJson("需要 app|pid");
-            cmdEnableAx(o.pos[0]);
-            return 0;
-        }
-        if (strcmp(cmd, "wait-el") == 0) {
-            if (o.npos < 2) return failJson("用法 wait-el <app|pid> <query> [--timeout ms]");
-            return cmdWaitEl(o.pos[0], o.pos[1], gTimeoutMs);
-        }
+        char er[SBUF * 2], et[LBUF * 2], ev[LBUF * 2];
+        jsonEscape(t.role, er, sizeof(er));
+        jsonEscape(t.title, et, sizeof(et));
+        jsonEscape(o.pos[2], ev, sizeof(ev));
+        printf("{\"ok\":true,\"role\":\"%s\",\"title\":\"%s\",\"value\":\"%s\"}\n", er, et, ev);
+        CFRelease(t.el);
+        return 0;
+    }
+    if (strcmp(cmd, "focus") == 0) {
+        if (o.npos < 1) return failJson("需要 app|pid");
+        return cmdFocus(o.pos[0]);
+    }
+    if (strcmp(cmd, "webtext") == 0) {
+        if (o.npos < 1) return failJson("需要 app|pid");
+        cmdWebtext(o.pos[0]);
+        return 0;
+    }
+    if (strcmp(cmd, "enable-ax") == 0) {
+        if (o.npos < 1) return failJson("需要 app|pid");
+        cmdEnableAx(o.pos[0]);
+        return 0;
+    }
+    if (strcmp(cmd, "wait-el") == 0) {
+        if (o.npos < 2) return failJson("用法 wait-el <app|pid> <query> [--timeout ms]");
+        return cmdWaitEl(o.pos[0], o.pos[1], gTimeoutMs);
+    }
+    if (strcmp(cmd, "wait") == 0) {
+        int ms = o.npos >= 1 ? atoi(o.pos[0]) : 500;
+        if (ms < 0) ms = 0;
+        usleep((useconds_t)ms * 1000);
+        printf("{\"ok\":true,\"waitedMs\":%d}\n", ms);
+        return 0;
+    }
 
-        return failJson("未知命令 %s（用 helper 不带参数看命令表）", cmd);
+    return failJson("未知命令 %s（用 helper 不带参数看命令表）", cmd);
+}
+
+// 把一条命令的原始 stdout 包装成一行 JSON 响应（serve 模式）。id 原样带回给调用方。
+static void writeServeResponse(int exitCode, const char *out, size_t len, int reqId) {
+    @autoreleasepool {
+        NSString *s = [[NSString alloc] initWithBytes:out length:len encoding:NSUTF8StringEncoding];
+        if (!s) s = [[NSString alloc] initWithString:@""];
+        NSDictionary *resp = [NSDictionary dictionaryWithObjectsAndKeys:
+            [NSNumber numberWithInt:exitCode], @"exit",
+            [NSNumber numberWithInt:reqId], @"id", s, @"stdout", nil];
+        NSData *d = [NSJSONSerialization dataWithJSONObject:resp options:0 error:nil];
+        if (d) {
+            fwrite(d.bytes, 1, d.length, stdout);
+            fputc('\n', stdout);
+        } else {
+            fputs("{\"exit\":1,\"stdout\":\"\"}\n", stdout);
+        }
+        fflush(stdout);
+        [s release];
+    }
+}
+
+static void runServeMode(void) {
+    gServeActive = 1;
+    char *line = NULL;
+    size_t cap = 0;
+    ssize_t nread;
+    while ((nread = getline(&line, &cap, stdin)) > 0) {
+        @autoreleasepool {
+            while (nread > 0 && (line[nread - 1] == '\n' || line[nread - 1] == '\r')) line[--nread] = 0;
+            if (nread == 0) continue;
+            NSData *data = [NSData dataWithBytes:line length:(NSUInteger)nread];
+            NSError *jerr = nil;
+            id obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:&jerr];
+            NSDictionary *reqDict = [obj isKindOfClass:[NSDictionary class]] ? (NSDictionary *)obj : nil;
+            NSArray *argvArr = reqDict[@"argv"];
+            int reqId = [reqDict[@"id"] isKindOfClass:[NSNumber class]]
+                ? [reqDict[@"id"] intValue] : 0;
+            if (![argvArr isKindOfClass:[NSArray class]] || argvArr.count == 0) {
+                const char *bad = "{\"error\":\"bad request: expected {\\\"argv\\\":[\\\"cmd\\\",...]}\"}";
+                writeServeResponse(1, bad, strlen(bad), reqId);
+                continue;
+            }
+            // 请求里的 argv 只放命令本身（不含程序名）；内部补上 argv[0] 与 CLI 形态对齐。
+            int reqCount = (int)argvArr.count;
+            int argc = reqCount + 1;
+            char **argv = (char **)calloc((size_t)argc + 1, sizeof(char *));
+            argv[0] = strdup("helper");
+            for (int i = 0; i < reqCount; i++) {
+                id item = argvArr[i];
+                if (![item isKindOfClass:[NSString class]]) item = [item description];
+                argv[i + 1] = strdup([item UTF8String] ?: "");
+            }
+            char *buf = NULL;
+            size_t buflen = 0;
+            FILE *mem = open_memstream(&buf, &buflen);
+            gOut = mem ? mem : stdout;
+            volatile int vcode = 0;
+            int jmp = setjmp(gServeRecover);
+            if (jmp == 0) {
+                vcode = runCommand(argc, argv);
+            } else {
+                vcode = jmp;
+            }
+            if (gOut != stdout) {
+                fflush(gOut);
+                fclose(gOut);
+                gOut = NULL;
+            }
+            writeServeResponse(vcode, buf ? buf : "", buf ? buflen : 0, reqId);
+            if (buf) free(buf);
+            for (int i = 0; i < argc; i++) free(argv[i]);
+            free(argv);
+        }
+    }
+    free(line);
+}
+
+int main(int argc, char **argv) {
+    @autoreleasepool {
+        if (argc >= 2 && strcmp(argv[1], "serve") == 0) {
+            runServeMode();
+            return 0;
+        }
+        if (argc < 2) { usage(); return 0; }
+        return runCommand(argc, argv);
     }
 }
