@@ -160,6 +160,20 @@ describe('thinking block visual', () => {
     expect(view).toContain("const label = running ? 'Thinking'")
   })
 
+  it('collapses into a single clickable summary row', () => {
+    // 收起态由标题行自己承担开合：一行摘要 + 箭头，不再在下面单独挂一条「展开」。
+    expect(view).toContain("data-collapsed={open ? undefined : 'true'}")
+    expect(view).toContain('aria-label="展开思考"')
+    expect(view).not.toContain('is-collapsed')
+    expect(css).not.toContain('chat-thinking-footer.is-collapsed')
+    expect(css).toMatch(
+      /\.main-chat \.chat-thinking\[data-collapsed\] \.chat-thinking-main \{[^}]*border-left-color: transparent/
+    )
+    expect(css).toMatch(
+      /\.main-chat \.chat-thinking\[data-collapsed\] \.chat-thinking-main:hover \{[^}]*background:/
+    )
+  })
+
   it('paints the tool duration as ordinary grey', () => {
     // 行尾耗时只是注脚：与工具文案、思考正文同一种灰，不单独加深。
     expect(css).toMatch(/\.main-chat \.chat-turn-log-duration \{[^}]*color: var\(--color-fg-muted\)/)

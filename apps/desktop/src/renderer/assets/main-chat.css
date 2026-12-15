@@ -1945,11 +1945,6 @@ html[data-appearance='light'] .main-chat .chat-composer {
   border-top: 1px solid var(--color-line-soft);
 }
 
-.main-chat .chat-thinking-footer.is-collapsed {
-  justify-content: flex-end;
-  border-top: 0;
-}
-
 .main-chat .chat-thinking-body .chat-turn-log-thinking {
   padding: 0;
   border-radius: 0;
@@ -2028,6 +2023,54 @@ html[data-appearance='light'] .main-chat .chat-composer {
 .main-chat .chat-thinking[data-state='running'] .chat-thinking-head::before {
   background: var(--color-teal);
   animation: chat-thinking-breathe 1.9s ease-in-out infinite;
+}
+
+/* 收起态：整块压成一行可点的摘要——不画贯穿到底的竖轨，标题 / 最近一条活动 / 耗时 /
+   箭头并排，悬停整行提亮。点这一行展开，展开后才出现正文与底部的「收起」。 */
+.main-chat .chat-thinking[data-collapsed] {
+  padding-block: 2px;
+}
+
+.main-chat .chat-thinking[data-collapsed] .chat-thinking-main {
+  margin-inline: -8px;
+  padding: 3px 8px 3px 21px;
+  border-left-color: transparent;
+  border-radius: 6px;
+  transition: background-color 90ms ease;
+}
+
+.main-chat .chat-thinking[data-collapsed] .chat-thinking-main:hover {
+  background: color-mix(in srgb, var(--color-fg-max) 4%, transparent);
+}
+
+.main-chat .chat-thinking[data-collapsed] .chat-thinking-head {
+  border: 0;
+  border-radius: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+  user-select: none;
+}
+
+.main-chat .chat-thinking[data-collapsed] .chat-thinking-head:focus-visible {
+  outline: none;
+}
+
+.main-chat .chat-thinking[data-collapsed] .chat-thinking-main:has(.chat-thinking-head:focus-visible) {
+  background: var(--color-active);
+  outline: 1px solid var(--color-accent);
+  outline-offset: -1px;
+}
+
+.main-chat .chat-thinking[data-collapsed] .chat-thinking-main:hover .chat-thinking-label,
+.main-chat
+  .chat-thinking[data-collapsed]
+  .chat-thinking-main:has(.chat-thinking-head:focus-visible)
+  .chat-thinking-label {
+  color: var(--color-fg-strong);
 }
 
 /* ---------------------------------------------------------------------------

@@ -2759,18 +2759,34 @@ function ThinkingBlock({
       className="chat-thinking"
       data-state={state}
       data-panel={panel || undefined}
+      data-collapsed={open ? undefined : 'true'}
       aria-label="思考过程"
     >
       <div className="chat-thinking-main">
         {/* 从脚注展开的形态不再重复一遍标题行：那一行已经把「看的是哪一轮的思考」说完了。 */}
-        {panel ? null : (
+        {panel ? null : open ? (
           <div className="chat-thinking-head">
             <span className="chat-thinking-label">{label}</span>
-            {!open && latest && head?.doing && (
+            {meta && <span className="chat-thinking-meta">{meta}</span>}
+          </div>
+        ) : (
+          // 收起时整行就是一层可点的摘要：标题、最近一条活动、耗时与箭头并排，
+          // 不再把「展开」单独挂在下面一行——那条脚注会让人以为这块是空的。
+          <button
+            type="button"
+            className="chat-thinking-head"
+            aria-expanded={false}
+            aria-label="展开思考"
+            title="展开思考原文"
+            onClick={() => setManualOpen(true)}
+          >
+            <span className="chat-thinking-label">{label}</span>
+            {latest && head?.doing && (
               <span className="chat-thinking-summary">{head.doing}</span>
             )}
             {meta && <span className="chat-thinking-meta">{meta}</span>}
-          </div>
+            <IconChevronDown size={11} aria-hidden="true" className="chat-thinking-chevron" />
+          </button>
         )}
         <Collapse open={open}>
           <div
@@ -2801,33 +2817,31 @@ function ThinkingBlock({
             </div>
           </div>
         </Collapse>
-        {/* 收起 / 展开放在块底部：正文再长，操作也落在读完的位置。展开的 panel 由脚注收起，
-            所以只有它自己的高度手柄，没有第二条「收起」。 */}
-        {panel ? null : (
-          <div className={`chat-thinking-footer${open ? '' : ' is-collapsed'}`}>
-            {open && (
-              <div
-                className="chat-thinking-resize"
-                role="separator"
-                aria-label="调整思考区域高度"
-                aria-orientation="horizontal"
-                title="拖动调整高度，双击恢复自动高度"
-                onPointerDown={startResize}
-                onDoubleClick={resetHeight}
-              />
-            )}
+        {/* 收起时由标题行自己承担开合，这里只留展开态的结束位置：正文再长，操作也落在
+            读完的位置。展开的 panel 由脚注收起，所以没有高度手柄，也没有第二条「收起」。 */}
+        {panel || !open ? null : (
+          <div className="chat-thinking-footer">
+            <div
+              className="chat-thinking-resize"
+              role="separator"
+              aria-label="调整思考区域高度"
+              aria-orientation="horizontal"
+              title="拖动调整高度，双击恢复自动高度"
+              onPointerDown={startResize}
+              onDoubleClick={resetHeight}
+            />
             <button
               type="button"
               className="chat-thinking-collapse"
-              aria-expanded={open}
-              aria-label={open ? '收起思考' : '展开思考'}
-              onClick={() => setManualOpen(!open)}
+              aria-expanded={true}
+              aria-label="收起思考"
+              onClick={() => setManualOpen(false)}
             >
-              {open ? '收起' : '展开'}
+              收起
               <IconChevronDown
                 size={11}
                 aria-hidden="true"
-                className={`chat-thinking-chevron${open ? ' is-open' : ''}`}
+                className="chat-thinking-chevron is-open"
               />
             </button>
           </div>
