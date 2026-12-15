@@ -21,35 +21,63 @@ export const CLOUD_PROJECTS_KEY = 'projects';
 
 const hashOf = (bytes) => (bytes ? createHash('sha256').update(bytes).digest('hex') : null);
 
-export function createCloudProjectsSync({ document, notify, pullMs = 15_000, pushDelayMs = 800 }) {
+export function createCloudProjectsSync({
+  document,
+  notify,
+  pullMs = 15_000,
+  pushDelayMs = 800,
+  // Tests inject these; production resolves the live Session Service config.
+  resolveUrl = () => sessionServiceConfig().url,
+  readSetting = readSessionServiceSetting,
+  writeSetting = writeSessionServiceSetting,
+}) {
   let revision = 0;
   let pushing = false;
   let pullTimer = null;
   let pushTimer = null;
+  // A pull started before a local edit must never publish its older remote
+  // snapshot over the edit. This is especially easy to hit on startup: the
+  // first pull and the first drag/new-group action can overlap.
+  let localGeneration = 0;
+  let applyingRemote = false;
 
-  const url = () => sessionServiceConfig().url;
+  const url = () => resolveUrl();
 
-  async function pull() {
+  async function pull({ allowDuringPush = false } = {}) {
     const base = url();
     if (!base) return false;
-    const stored = await readSessionServiceSetting(base, CLOUD_PROJECTS_KEY).catch(() => null);
+    const generation = localGeneration;
+    const stored = await readSetting(base, CLOUD_PROJECTS_KEY).catch(() => null);
     if (!stored) return false;
-    revision = stored.revision;
+    // A local write happened while the request was in flight. Keep the local
+    // document and let its scheduled push carry it to the service instead of
+    // making the sidebar briefly show the old remote tree.
+    if (generation !== localGeneration || (pushing && !allowDuringPush)) return false;
     const remote = stored.value;
     if (!remote || typeof remote.bytes !== 'string') return false;
+    // Two reads can overlap (startup + interval). A response carrying an older
+    // server revision must not roll back a newer snapshot that already landed.
+    if (stored.revision < revision) return false;
+    revision = stored.revision;
     const local = document.read();
     if (hashOf(local) === remote.hash) return false;
-    return document.replace(Buffer.from(remote.bytes, 'base64'), hashOf(local));
+    applyingRemote = true;
+    try {
+      return document.replace(Buffer.from(remote.bytes, 'base64'), hashOf(local));
+    } finally {
+      applyingRemote = false;
+    }
   }
 
   async function push() {
     const base = url();
     if (!base || pushing) return false;
+    const generation = localGeneration;
     const local = document.read();
     if (!local) return false;
     pushing = true;
     try {
-      revision = await writeSessionServiceSetting(base, CLOUD_PROJECTS_KEY, {
+      revision = await writeSetting(base, CLOUD_PROJECTS_KEY, {
         bytes: Buffer.from(local).toString('base64'),
         hash: hashOf(local),
       }, revision);
@@ -57,12 +85,22 @@ export function createCloudProjectsSync({ document, notify, pullMs = 15_000, pus
     } catch (error) {
       // 另一台机器先写过：以服务端为准重拉，避免两边互相覆盖。
       if (error instanceof Error && error.message === 'conflict') {
-        await pull().catch(() => {});
-        if (await pull().catch(() => false)) notify();
+        const changed = await pull({ allowDuringPush: true }).catch(() => false);
+        if (changed) notify();
       }
       return false;
     } finally {
       pushing = false;
+      // A second local edit may have landed while the PUT was in flight. The
+      // timer for it can have fired while `pushing` was true, so make sure a
+      // follow-up PUT is scheduled rather than silently dropping that edit.
+      if (localGeneration !== generation && !pushTimer) {
+        pushTimer = setTimeout(() => {
+          pushTimer = null;
+          void push();
+        }, pushDelayMs);
+        if (typeof pushTimer?.unref === 'function') pushTimer.unref();
+      }
     }
   }
 
@@ -86,6 +124,8 @@ export function createCloudProjectsSync({ document, notify, pullMs = 15_000, pus
     },
     /** 本地刚改过：攒一下再推，避免拖拽时每一步都发请求。 */
     schedule() {
+      if (applyingRemote) return;
+      localGeneration += 1;
       if (pushTimer) clearTimeout(pushTimer);
       pushTimer = setTimeout(() => {
         pushTimer = null;

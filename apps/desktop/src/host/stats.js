@@ -27,7 +27,7 @@ import { resolveMicaHome } from '@packages/mica-config/brand.js'
 import { listSessionTurnLeases } from '@packages/mica-session/liveSessions.js'
 import { createLocalStatsSource } from './stats-local.js'
 import { listSessionAnnotations, setSessionAnnotation } from './session-annotations'
-import { createSessionMover } from './session-move'
+import { createSessionMover, readParentSessionId } from './session-move'
 import { createSessionListVersions } from './session-list-versions.js'
 import { rejectForeignSession } from './session-origin'
 import { applyServerMachineRows, createMachineRegistry } from './machine-registry'
@@ -715,10 +715,13 @@ export function registerStatsIpc() {
   ipcMain.handle('stats:move-session', (_event, payload = {}) => moveSession(payload))
   // 会话树的父子关系（拖进 / 拖出另一个会话）：写入后通知页面重读。
   ipcMain.handle('stats:set-session-parent', async (_event, payload = {}) => {
+    // 页面传的是 `parentId`，而云端分支早期只认 `parentSessionId`；统一在这里取一次，
+    // 否则云端模式下「拖成子会话」会实际写成 null，刚出现的缩进立刻又弹回去。
+    const parentSessionId = readParentSessionId(payload)
     if (cloudSessionsEnabled()) {
       try {
         const result = await cloudSessionClient().update(payload.sessionId, {
-          parentSessionId: payload.parentSessionId ?? null
+          parentSessionId
         })
         notifySessionListChanged()
         return { ok: true, parentSessionId: result.parentSessionId ?? null }
@@ -728,7 +731,7 @@ export function registerStatsIpc() {
     }
     // 校验失败（会成环、目标不存在、文件被反复改写）要如实回给页面提示，不能静默什么都不发生。
     try {
-      const result = setSessionParent(payload)
+      const result = setSessionParent({ ...payload, parentSessionId })
       broadcastStats('stats:changed', { reason: 'parent' })
       return { ok: true, ...result }
     } catch (error) {

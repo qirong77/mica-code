@@ -4,6 +4,7 @@ import {
   retainPendingMenuNotices,
   runSessionMenuPluginAction,
   runSessionMenuPluginActionWithNotice,
+  mergeMenuNotices,
   settleRetainedMenuNotices,
   sessionMenuPluginItems
 } from './session-menu-plugins'
@@ -309,4 +310,63 @@ test('a pending notice still survives the first reload while the action is runni
   const pending = new Set(['progress'])
   expect(settleRetainedMenuNotices([progress], pending, retained, [])).toEqual([progress])
   expect([...pending]).toEqual(['progress'])
+})
+
+test('history restore keeps an in-flight menu notice without matching an older command notice', () => {
+  const progress = { id: 'current', kind: 'notice', text: '正在压缩会话…' }
+  const queued = { id: 'queued', kind: 'message', role: 'user', text: '下一轮', queued: true }
+  const oldResult = {
+    id: 'old-result',
+    kind: 'notice',
+    text: '上次压缩完成',
+    command: 'session-compact'
+  }
+  const restored = [{ id: 'history-0', kind: 'message', role: 'user', text: 'hello' }, oldResult]
+  const pending = new Set(['current'])
+  const retained = new Set()
+
+  expect(mergeMenuNotices([oldResult, queued, progress], restored, pending, retained)).toEqual([
+    ...restored,
+    queued,
+    progress
+  ])
+})
+
+test('history restore hands a menu result to persisted history by text, not command', () => {
+  const result = {
+    id: 'current',
+    kind: 'notice',
+    text: '快速压缩完成：180K → 约 60K',
+    variant: 'compact'
+  }
+  const persisted = [
+    {
+      id: 'history-result',
+      kind: 'notice',
+      text: result.text,
+      command: 'session-compact'
+    }
+  ]
+  const retained = new Set(['current'])
+  expect(mergeMenuNotices([result], persisted, new Set(), retained)).toEqual(persisted)
+  expect([...retained]).toEqual([])
+})
+
+test('history arriving before the action result does not leave progress beside its saved result', () => {
+  const progress = { id: 'current', kind: 'notice', text: '正在压缩会话…' }
+  const persisted = {
+    id: 'history-result',
+    kind: 'notice',
+    text: '快速压缩完成：180K → 约 60K'
+  }
+  const pending = new Set(['current'])
+  // The page cannot safely identify this different-text notice as the current
+  // action's result yet; an older compact notice is allowed to exist in the
+  // same history. Keep the live progress until the action response changes it
+  // to the exact result text, then the next replacement hands it over.
+  expect(mergeMenuNotices([progress], [persisted], pending, new Set())).toEqual([
+    persisted,
+    progress
+  ])
+  expect([...pending]).toEqual(['current'])
 })

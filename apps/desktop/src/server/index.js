@@ -89,7 +89,10 @@ import { createPluginApiRoute } from './plugin-api-route.js'
 import { createMachineRelayClient, startMachineRelayAgent } from '../host/machine-relay-client.js'
 import { createRemoteRuntimeRoute } from './remote-runtime-route.js'
 import { servePluginPage } from './plugin-page-route.js'
-import { officialPluginManifests } from '@packages/mica-official-plugins/manifests.js'
+import {
+  officialDefaultDisabledPluginIds,
+  officialPluginManifests
+} from '@packages/mica-official-plugins/manifests.js'
 import { readDisabledPluginIds } from '@packages/mica-plugin/PluginState.js'
 import { readUserPluginDeclarations } from '@packages/mica-plugin/FilePluginLoader.js'
 import { resolveMicaHome } from '@packages/mica-config/index.js'
@@ -768,7 +771,10 @@ export async function startDesktopServer(options = {}) {
   }
   const home = resolveMicaHome()
   const pluginStatePath = join(home, 'plugins-state.json')
-  let disabledPlugins = readDisabledPluginIds({ path: pluginStatePath })
+  let disabledPlugins = readDisabledPluginIds({
+    path: pluginStatePath,
+    defaultDisabled: officialDefaultDisabledPluginIds
+  })
   /**
    * 用户插件里能被运行时直接托管的那部分声明。
    *
@@ -856,7 +862,10 @@ export async function startDesktopServer(options = {}) {
     readDisabled: () => disabledPlugins
   })
   const syncPluginRuntimes = () => {
-    disabledPlugins = readDisabledPluginIds({ path: pluginStatePath })
+    disabledPlugins = readDisabledPluginIds({
+      path: pluginStatePath,
+      defaultDisabled: officialDefaultDisabledPluginIds
+    })
     // 用户插件的页面目录与接口模块跟着启停一起刷新：停用的插件不该留下一个还打得开的页面。
     refreshUserPluginDeclarations()
     void pluginMcpRuntime

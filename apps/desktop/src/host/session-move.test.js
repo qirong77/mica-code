@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test'
-import { createSessionMover } from './session-move'
+import { createSessionMover, readParentSessionId } from './session-move'
 
 function harness(parents = {}) {
   let projects = { version: 1, groups: [{ id: 'group', name: 'Group' }], assignments: {} }
@@ -23,6 +23,13 @@ function harness(parents = {}) {
 }
 
 describe('session moves', () => {
+  it('reads the nested parent from both parentId and parentSessionId payloads', () => {
+    expect(readParentSessionId({ parentId: 'parent-a' })).toBe('parent-a')
+    expect(readParentSessionId({ parentSessionId: 'parent-b' })).toBe('parent-b')
+    expect(readParentSessionId({ parentId: null, parentSessionId: undefined })).toBeNull()
+    expect(readParentSessionId({})).toBeNull()
+  })
+
   it('keeps pins local and only changes shared membership on an explicit move', () => {
     const h = harness()
     expect(h.move({ sessionId: 'root', section: 'project', groupId: 'group' }).projects.assignments.root).toBe(

@@ -1,6 +1,6 @@
 import { micaCommands } from '@packages/mica-commands/index.js';
 import { formatExecError } from '@packages/mica-common/index.js';
-import { officialPlugins } from '@packages/mica-official-plugins/index.js';
+import { officialDefaultDisabledPluginIds, officialPlugins } from '@packages/mica-official-plugins/index.js';
 import { loadUserPlugins, micaPlugin, readDisabledPluginIds } from '@packages/mica-plugin/index.js';
 import type { PluginNewSession } from '@packages/mica-plugin/index.js';
 import { micaRuntime } from '@packages/mica-runtime/index.js';
@@ -74,7 +74,7 @@ export async function runPluginAction(options: PluginActionRunOptions): Promise<
   for (const plugin of officialPlugins) {
     if (plugin.manifest) declared.set(plugin.id, actionKeys(plugin.manifest));
   }
-  const disabled = readDisabledPluginIds();
+  const disabled = readDisabledPluginIds({ defaultDisabled: officialDefaultDisabledPluginIds });
   for (const plugin of officialPlugins) {
     if (disabled.has(plugin.id)) continue;
     plugins.register(plugin);

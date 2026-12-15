@@ -1,7 +1,10 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { resolveMicaHome } from '@packages/mica-config/brand.js'
-import { officialPluginManifests } from '@packages/mica-official-plugins/manifests.js'
+import {
+  officialDefaultDisabledPluginIds,
+  officialPluginManifests
+} from '@packages/mica-official-plugins/manifests.js'
 import { parsePluginManifest } from '@packages/mica-plugin/PluginManifest.js'
 import { completionVisibleToRole } from '@packages/mica-plugin/PluginCompletions.js'
 import { PLUGIN_STATE_FILE, readDisabledPluginIds } from '@packages/mica-plugin/PluginState.js'
@@ -85,7 +88,12 @@ function declaredCompletions(role) {
 }
 
 function officialCompletions(role) {
-  const disabled = new Set(readDisabledPluginIds({ path: join(micaHome(), PLUGIN_STATE_FILE) }))
+  const disabled = new Set(
+    readDisabledPluginIds({
+      path: join(micaHome(), PLUGIN_STATE_FILE),
+      defaultDisabled: officialDefaultDisabledPluginIds
+    })
+  )
   const entries = []
   for (const manifest of officialPluginManifests) {
     if (disabled.has(manifest.id)) continue

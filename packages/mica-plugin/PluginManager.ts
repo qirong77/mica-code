@@ -27,7 +27,7 @@ import { createPluginLogger } from './PluginLog.js';
 import { createPluginSettingsStore } from './PluginSettings.js';
 import { createPluginDataApi, pluginDataPath } from './PluginData.js';
 import { PluginActionRegistry, type PluginActionInput, type PluginActionResult } from './PluginActions.js';
-import { PLUGIN_STATE_FILE, readPluginState, resolvePluginStatePath } from './PluginState.js';
+import { PLUGIN_STATE_FILE, readDisabledPluginIds, resolvePluginStatePath } from './PluginState.js';
 import { createPluginStatus, writePluginStatus, type PluginHostKind } from './PluginStatus.js';
 import type { FilePluginLoadResult } from './FilePluginLoader.js';
 import { micaSkills } from '@packages/mica-skills/index.js';
@@ -262,6 +262,20 @@ export class PluginManager {
   }
 
   /**
+   * 已登记插件里清单声明 `defaultDisabled` 的 id。
+   *
+   * 默认停用的判断跟着插件清单走：官方插件随包带清单、用户插件读 plugin.json，
+   * 所以这里不需要认识「官方插件」这个概念。
+   */
+  private defaultDisabledPluginIds(): string[] {
+    const ids: string[] = [];
+    for (const plugin of this.plugins.values()) {
+      if (plugin.manifest?.defaultDisabled === true) ids.push(plugin.id);
+    }
+    return ids;
+  }
+
+  /**
    * 装配全部已登记的插件。
    *
    * `plugins-state.json` 里停用的插件在这里被跳过：注册照旧、装配不执行。启停因此只是
@@ -288,7 +302,10 @@ export class PluginManager {
     this.watchHookErrors(baseContext);
     // 一次性宿主（`mica plugin-action` / 插件命令）没有下一轮可等，名单只在这次装配时
     // 读一次；常驻宿主从这里起步，之后由 `syncPluginState()` 跟着文件走。
-    const disabled = new Set(readPluginState({ path: resolveStatePath(baseContext) }).disabled);
+    const disabled = readDisabledPluginIds({
+      path: resolveStatePath(baseContext),
+      defaultDisabled: this.defaultDisabledPluginIds(),
+    });
     const resident = !options.only;
     if (resident) {
       this.baseContext = baseContext;
@@ -879,7 +896,9 @@ export class PluginManager {
     const signature = stateSignature(path);
     if (signature === this.stateSignature) return null;
     this.stateSignature = signature;
-    this.syncing = this.applyPluginState(baseContext, readPluginState({ path }).disabled);
+    this.syncing = this.applyPluginState(baseContext, [
+      ...readDisabledPluginIds({ path, defaultDisabled: this.defaultDisabledPluginIds() }),
+    ]);
     try {
       return await this.syncing;
     } finally {

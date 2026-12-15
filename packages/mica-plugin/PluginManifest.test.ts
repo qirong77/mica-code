@@ -5,6 +5,22 @@ function base(extra: Record<string, unknown> = {}) {
   return { id: 'demo', name: 'Demo', version: '1.0.0', ...extra };
 }
 
+describe('parsePluginManifest defaultDisabled', () => {
+  it('默认启用；只有显式声明 true 才默认停用', () => {
+    const plain = parsePluginManifest(base());
+    expect(plain.ok).toBe(true);
+    if (plain.ok) expect(plain.manifest.defaultDisabled).toBeUndefined();
+
+    const flagged = parsePluginManifest(base({ defaultDisabled: true }));
+    expect(flagged.ok).toBe(true);
+    if (flagged.ok) expect(flagged.manifest.defaultDisabled).toBe(true);
+
+    const truthy = parsePluginManifest(base({ defaultDisabled: 'yes' }));
+    expect(truthy.ok).toBe(true);
+    if (truthy.ok) expect(truthy.manifest.defaultDisabled).toBeUndefined();
+  });
+});
+
 describe('shortcut ids', () => {
   const parse = (shortcuts: unknown[]) => parsePluginManifest(base({ desktop: { panel: { shortcuts } } }));
 

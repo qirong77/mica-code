@@ -4,6 +4,7 @@ import { micaConfig } from '@packages/mica-config/index.js';
 import { micaMcp } from '@packages/mica-mcp/index.js';
 import { parsePluginManifest } from '@packages/mica-plugin/PluginManifest.js';
 import { loadManifestSkills, readPublishedPluginSkills } from '@packages/mica-plugin/PluginSkills.js';
+import { officialDefaultDisabledPluginIds } from '@packages/mica-official-plugins/manifests.js';
 import { micaSkills } from '@packages/mica-skills/index.js';
 import { micaTools, readToolCatalogProjection } from '@packages/mica-tools/index.js';
 import type { ConfigWebCapabilityDefaults } from '../shared/types.js';
@@ -34,6 +35,7 @@ export async function getCapabilityDefaultsDetails(): Promise<ConfigWebCapabilit
   }));
   const pluginSkills: ConfigWebCapabilityDefaults['skills'] = readPublishedPluginSkills({
     configDir: getConfigRootPath(),
+    defaultDisabled: officialDefaultDisabledPluginIds,
   })
     .filter((skill) => {
       const plugin = pluginById.get(skill.pluginId);

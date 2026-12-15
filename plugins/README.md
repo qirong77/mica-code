@@ -15,6 +15,8 @@
 
 [Long Reply Digest](reply-digest/README.md) 在成功回合结束后识别过长的 Agent 回复，在后台静默生成简短摘要，结果可用后才写入摘要卡；真正失败才显示未生成说明，开始新一轮会静默丢弃旧请求，各轮摘要分别保留，短回复不会额外调用模型。
 
+[Voice Input](voice-input/README.md) 在输入框动作区放一枚麦克风：录音在浏览器里重采样成 16 kHz 单声道 WAV，交给本机常驻的 Fun-ASR-Nano-2512（MLX 8-bit）识别服务转写，结果经宿主 `appendText` 追加进当前草稿（不覆盖、不发送）。清单声明 `defaultDisabled: true`——默认停用，到设置 → 插件 → Voice Input 手动启用后才出现麦克风，所以不用的人什么都不装。首次使用要在配置页或输入框里下载模型（约 1.5 GB 模型 + 约 610 MB 精简 Python 环境，落 `$MICA_HOME/voice-input/`，配置页有「卸载语音模型」随时删除）；音频只在本机回环上传递，不需要 API Key。手机浏览器录音需要 HTTPS 页面（`getUserMedia` 的安全上下文限制），控件会在非安全上下文里给出提示。
+
 [Mica Maccy](mica-maccy/README.md) 提供 macOS 本地剪贴板历史：⇧⌘C 或菜单栏图标唤出，搜索与预览文字、富文本、图片和文件引用，点一下复制、⌥ 点击回贴，固定与整理在右键菜单里，历史按 31 天自动过期。监听由桌面启动器独立承载，不依赖聊天会话；隐私过滤、存储与菜单栏行为都在插件内。
 
 [Scheduled Tasks](scheduled-tasks/README.md) 在侧栏 **Settings** 之后增加「定时任务」整页：每条任务有名称、指令、工作目录与一次 / 每天 / 每周的频率，编辑时实时预览下一次执行时间；到点由桌面启动器通过 `desktop.backgroundSessions` 的 `ctx.sessions.run` 开一条普通新会话执行（标记为无人值守，不向当前对话插消息，也不开放 `ask`），任务与运行记录分开保存（`plugin-data/scheduled-tasks/data.json`，CAS 写入）。支持暂停 / 恢复、立即运行、停止、按任务与状态筛选历史、回到结果会话；超过计划 60 秒的检查记为 skipped 不补跑，同任务不并发，进程退出遗留的 running 在下次启动收尾为 aborted。

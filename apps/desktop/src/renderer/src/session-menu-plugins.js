@@ -171,3 +171,26 @@ export function settleRetainedMenuNotices(messages, pendingIds, retained, persis
   const keep = new Set([...(pendingIds || []), ...(retained || [])])
   return retainPendingMenuNotices(messages, keep, persisted)
 }
+
+/**
+ * Merge a history replacement without dropping a menu action that is still local.
+ *
+ * A restore/replay/follow response is authoritative for persisted rows, but it is
+ * not authoritative for the short-lived progress/result row created by the page.
+ * Keep only explicitly tracked menu rows (and queued user rows); never use a
+ * command as the identity here, because an older persisted compression notice can
+ * have the same command as the action currently in flight.
+ */
+export function mergeMenuNotices(messages, next, pendingIds, retained, persisted = next) {
+  const rows = Array.isArray(next) ? next : []
+  const persistedRows = Array.isArray(persisted) ? persisted : rows
+  const kept = settleRetainedMenuNotices(messages, pendingIds, retained, persistedRows)
+  const ids = new Set(rows.map((row) => row?.id).filter(Boolean))
+  const texts = new Set(rows.filter((row) => row?.kind === 'notice' && row.text).map((row) => row.text))
+  return [
+    ...rows,
+    ...kept.filter(
+      (row) => !ids.has(row?.id) && !(row?.kind === 'notice' && row.text && texts.has(row.text))
+    )
+  ]
+}

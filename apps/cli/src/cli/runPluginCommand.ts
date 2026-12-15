@@ -2,7 +2,7 @@ import { isRecord } from '@packages/mica-common/guards.js';
 import { resolve } from 'node:path';
 import { micaCommands } from '@packages/mica-commands/index.js';
 import { formatExecError } from '@packages/mica-common/index.js';
-import { officialPlugins } from '@packages/mica-official-plugins/index.js';
+import { officialDefaultDisabledPluginIds, officialPlugins } from '@packages/mica-official-plugins/index.js';
 import { micaPlugin, readDisabledPluginIds, type PluginSetupReport } from '@packages/mica-plugin/index.js';
 import { micaRuntime } from '@packages/mica-runtime/index.js';
 import { readActiveProviderConfig } from '@packages/mica-config/index.js';
@@ -42,7 +42,7 @@ export async function runPluginCommand(options: PluginCommandRunOptions): Promis
   const events = new micaRuntime.RuntimeEventBus();
   const services = new micaPlugin.ServiceContainer();
 
-  const disabled = readDisabledPluginIds();
+  const disabled = readDisabledPluginIds({ defaultDisabled: officialDefaultDisabledPluginIds });
   for (const plugin of officialPlugins) {
     if (disabled.has(plugin.id)) continue;
     plugins.register(plugin);

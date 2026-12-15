@@ -1100,17 +1100,46 @@ export default function App({ takeInitialPreview } = {}) {
   }, [applyTerminals, refreshTerminals])
 
   const sidebarRead = useRef(0)
+  const sidebarReads = useRef(null)
   const refreshSidebar = useCallback(() => {
-    const read = ++sidebarRead.current
-    return window.mica.stats
-      .sidebarLayout()
-      .then((result) => {
-        if (read !== sidebarRead.current) return
+    sidebarReads.current ??= createReadQueue(
+      async (isCurrent) => {
+        const read = ++sidebarRead.current
+        const result = await window.mica.stats.sidebarLayout()
+        if (!isCurrent() || read !== sidebarRead.current) return
         setPins(result.pins)
         setProjects(result.projects)
         setSortOrder(result.sort)
-      })
-      .catch((error) => console.error('load sidebar layout failed', error))
+      },
+      { onError: (error) => console.error('load sidebar layout failed', error) }
+    )
+    return sidebarReads.current.refresh({ trailing: true })
+  }, [])
+
+  // Mutations return the authoritative layout. Apply it directly instead of
+  // waiting for a second sidebar read; this keeps repeated drag/create/rename
+  // operations responsive and avoids an older in-flight read painting back.
+  const applySidebarLayout = useCallback((result) => {
+    if (!result || typeof result !== 'object') return false
+    // Any older sidebar read that is already in flight must lose to this
+    // mutation response. Otherwise the successful operation can flash into
+    // view and then be replaced by the pre-mutation snapshot.
+    sidebarRead.current += 1
+    sidebarReads.current?.invalidate()
+    let applied = false
+    if (result.projects && typeof result.projects === 'object') {
+      setProjects(result.projects)
+      applied = true
+    }
+    if (result.pins && typeof result.pins === 'object') {
+      setPins(result.pins)
+      applied = true
+    }
+    if (result.sort && typeof result.sort === 'object') {
+      setSortOrder(result.sort)
+      applied = true
+    }
+    return applied
   }, [])
 
   /**
@@ -1158,13 +1187,15 @@ export default function App({ takeInitialPreview } = {}) {
       // 宿主对 `parentSessionId` 非空的会话本来就拒绝移动。
       window.mica.stats
         .moveSession(sessionId, section, groupId)
-        .then(refreshSidebar)
+        .then((result) => {
+          if (!applySidebarLayout(result)) return refreshSidebar()
+        })
         .catch((error) => {
           console.error('move session failed', error)
           showToast(error?.message || '移动会话失败', true)
         })
     },
-    [refreshSidebar, showToast]
+    [applySidebarLayout, refreshSidebar, showToast]
   )
 
   /**
@@ -1178,6 +1209,14 @@ export default function App({ takeInitialPreview } = {}) {
         .setSessionParent(sessionId, parentId)
         .then((result) => {
           if (result?.ok === false) throw new Error(result.error || '调整会话层级失败')
+          sessionReads.current?.invalidate()
+          setSessions((items) =>
+            items.map((item) =>
+              item.id === sessionId
+                ? { ...item, ...(result?.parentSessionId ? { parentSessionId: result.parentSessionId } : { parentSessionId: null }) }
+                : item
+            )
+          )
           refreshSessions()
         })
         .catch((error) => {
@@ -1201,6 +1240,10 @@ export default function App({ takeInitialPreview } = {}) {
       // Paint the requested order immediately. The persisted layout is a small
       // local document; waiting for an IPC round-trip and then reading the
       // whole sidebar again made a successful drop feel like it did nothing.
+      // Discard any sidebar read that started before this drop, so its older
+      // ordering cannot paint back over the optimistic update.
+      sidebarRead.current += 1
+      sidebarReads.current?.invalidate()
       setSortOrder((current) => ({ ...current, [section]: ids }))
       window.mica.stats
         .setSort(section, ids)
@@ -1337,12 +1380,14 @@ export default function App({ takeInitialPreview } = {}) {
         })
         window.mica.stats
           .moveSession(value, 'project', groupId)
-          .then(refreshSidebar)
+          .then((result) => {
+            if (!applySidebarLayout(result)) return refreshSidebar()
+          })
           .catch((error) => console.error('assign session to project failed', error))
       }
       refreshSessions()
     },
-    [refreshSidebar, draftGroupsRef, refreshSessions]
+    [applySidebarLayout, refreshSidebar, draftGroupsRef, refreshSessions]
   )
   const canBindSessionId = useCallback(
     (nodeId) => {
@@ -1466,6 +1511,8 @@ export default function App({ takeInitialPreview } = {}) {
       offAnnotations?.()
       offSidebar?.()
       sidebarRead.current++
+      sidebarReads.current?.dispose()
+      sidebarReads.current = null
     }
   }, [foregroundReady, refreshSidebar, refreshAnnotations, refreshMachines, applySessions, refreshSessions])
 
@@ -2039,20 +2086,24 @@ export default function App({ takeInitialPreview } = {}) {
       if (!name || !name.trim()) return
       window.mica.stats
         .createProjectGroup(name.trim(), parentId || null)
-        .then(refreshSidebar)
+        .then((result) => {
+          if (!applySidebarLayout({ projects: result })) return refreshSidebar()
+        })
         .catch((error) => showToast(error?.message || '创建分组失败', true))
     },
-    [askText, refreshSidebar, showToast]
+    [applySidebarLayout, askText, refreshSidebar, showToast]
   )
 
   const renameGroup = useCallback(
     (groupId, name) => {
       window.mica.stats
         .renameProjectGroup(groupId, name)
-        .then(refreshSidebar)
+        .then((result) => {
+          if (!applySidebarLayout({ projects: result })) return refreshSidebar()
+        })
         .catch((error) => showToast(error?.message || '重命名分组失败', true))
     },
-    [refreshSidebar, showToast]
+    [applySidebarLayout, refreshSidebar, showToast]
   )
 
   /** 拖拽嵌套：分组换父级，parentId 为 null 即移回根。 */
@@ -2060,10 +2111,12 @@ export default function App({ takeInitialPreview } = {}) {
     (groupId, parentId = null, placement = null) => {
       window.mica.stats
         .moveProjectGroup(groupId, parentId, placement)
-        .then(refreshSidebar)
+        .then((result) => {
+          if (!applySidebarLayout({ projects: result })) return refreshSidebar()
+        })
         .catch((error) => showToast(error?.message || '移动分组失败', true))
     },
-    [refreshSidebar, showToast]
+    [applySidebarLayout, refreshSidebar, showToast]
   )
 
   const deleteGroup = useCallback(
@@ -2077,10 +2130,12 @@ export default function App({ takeInitialPreview } = {}) {
         return
       window.mica.stats
         .deleteProjectGroup(groupId)
-        .then(refreshSidebar)
+        .then((result) => {
+          if (!applySidebarLayout({ projects: result })) return refreshSidebar()
+        })
         .catch((error) => showToast(error?.message || '删除分组失败', true))
     },
-    [projectsRef, refreshSidebar, showToast]
+    [applySidebarLayout, projectsRef, refreshSidebar, showToast]
   )
 
   const createDocument = useCallback(async () => {
@@ -3311,6 +3366,17 @@ export default function App({ takeInitialPreview } = {}) {
                         showToast(result.error || '重命名失败', true)
                         return
                       }
+                      // The mutation response already contains the accepted
+                      // title. Paint it now; the indexed refresh can arrive
+                      // later without making the row appear to lag behind.
+                      sessionReads.current?.invalidate()
+                      setSessions((items) =>
+                        items.map((item) =>
+                          item.id === sessionId && result?.title
+                            ? { ...item, title: result.title }
+                            : item
+                        )
+                      )
                       refreshSessions()
                     })
                     .catch((error) => showToast(`重命名失败：${error?.message || error}`, true))

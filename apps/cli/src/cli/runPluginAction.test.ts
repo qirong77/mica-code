@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 const probe = vi.hoisted(() => ({ disposed: vi.fn() }));
 vi.mock('@packages/mica-official-plugins/index.js', async () => {
   return {
+    officialDefaultDisabledPluginIds: [],
     officialPlugins: [
       {
         id: 'demo-handoff',

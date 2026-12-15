@@ -18,6 +18,7 @@ import {
 import setupModelEffortContext from '@packages/mica-builtin-commands/startup/model-effort-context/index.js'
 import { sessionServiceChildEnv } from '@packages/mica-config/sessionServiceConfig.js'
 import { readDisabledPluginIds } from '@packages/mica-plugin/PluginState.js'
+import { officialDefaultDisabledPluginIds } from '@packages/mica-official-plugins/manifests.js'
 import { getShellEnvSnapshot } from './shell-env'
 import { resolveMicaHome } from '@packages/mica-config/brand.js'
 
@@ -197,7 +198,10 @@ export function listRoles() {
   // 而读索引不需要为了一个名字去启动会话进程。同名时磁盘角色优先（与 `listAgentRoles` 一致）。
   // 停用的插件按 `plugins-state.json` 过滤：索引要等某个宿主对齐时才清，而角色箭头是
   // 「插件已经关掉了却还能切到它」的最后一条残留。
-  const disabledPlugins = readDisabledPluginIds({ path: join(resolveMicaHome(), 'plugins-state.json') })
+  const disabledPlugins = readDisabledPluginIds({
+    path: join(resolveMicaHome(), 'plugins-state.json'),
+    defaultDisabled: officialDefaultDisabledPluginIds
+  })
   try {
     for (const file of readdirSync(join(resolveMicaHome(), 'plugin-roles'))) {
       if (!file.endsWith('.json') || file.startsWith('.')) continue

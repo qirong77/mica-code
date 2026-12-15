@@ -19,10 +19,16 @@ import sshSetup from '../../plugins/ssh/index.js';
 import subagentSetup from '../../plugins/subagent/index.js';
 import terminalControlSetup from '../../plugins/terminal-control/index.js';
 import todoSetup from '../../plugins/todo/index.js';
+import voiceInputSetup from '../../plugins/voice-input/index.js';
 import webSearchSetup from '../../plugins/web-search/index.js';
 import { officialPluginManifests } from './manifests.js';
 
-export { OFFICIAL_PLUGINS_DIR, officialPluginIds, officialPluginManifests } from './manifests.js';
+export {
+  OFFICIAL_PLUGINS_DIR,
+  officialDefaultDisabledPluginIds,
+  officialPluginIds,
+  officialPluginManifests,
+} from './manifests.js';
 
 /**
  * 官方插件（入口 + 清单）的静态登记表。
@@ -52,6 +58,7 @@ const officialSetups: Record<string, MicaPlugin['setup']> = {
   'quick-buttons': quickButtonsSetup,
   'reply-digest': replyDigestSetup,
   schedule: scheduleSetup,
+  'voice-input': voiceInputSetup,
 };
 
 export const officialPlugins: MicaPlugin[] = officialPluginManifests.map((manifest) => {

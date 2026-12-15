@@ -168,7 +168,7 @@ import {
   parseSessionMenuAction,
   runSessionMenuPluginAction,
   runSessionMenuPluginActionWithNotice,
-  settleRetainedMenuNotices,
+  mergeMenuNotices,
   useSessionMenuPlugins
 } from './session-menu-plugins'
 
@@ -4457,6 +4457,25 @@ export function ChatView({
     setMessages(next)
   }, [])
 
+  // History is authoritative for persisted rows, but not for a menu action's
+  // local progress/result row. Every history replacement path (restore, replay,
+  // resync and external follow) must use the same merge; otherwise one path can
+  // make a compression notice disappear while session_history_replaced works.
+  const replaceHistoryMessages = useCallback(
+    (next, persisted = next) => {
+      updateMessages((previous) =>
+        mergeMenuNotices(
+          previous,
+          next,
+          pendingMenuNoticesRef.current,
+          retainedMenuNoticesRef.current,
+          persisted
+        )
+      )
+    },
+    [updateMessages]
+  )
+
   const loadEarlierHistory = useCallback(
     async (all = false) => {
       const current = historyPageRef.current
@@ -4639,7 +4658,7 @@ export function ChatView({
   )
 
   const appendNotice = useCallback(
-    (text, variant = 'info', status = '', fullText) => {
+    (text, variant = 'info', status = '', fullText, command) => {
       if (!text) return null
       const id = uid('notice')
       updateMessages((previous) => [
@@ -4651,6 +4670,7 @@ export function ChatView({
           text,
           variant,
           status,
+          ...(command ? { command } : {}),
           ...(typeof fullText === 'string' ? { fullText } : {})
         }
       ])
@@ -5505,13 +5525,13 @@ export function ChatView({
             // （queuedDisplayItems 的 pending）；进度通知等动作回包后原位更新。
             // 插件自己把结果写进会话的（压缩）已经在 `rows` 里了，本地那条同文的进度行让位。
             // 动作已经回包、重载晚到的（retained）同样要留到这份记录真的带上它。
-            const pending = settleRetainedMenuNotices(
+            return mergeMenuNotices(
               previous,
+              rows,
               pendingMenuNoticesRef.current,
               retainedMenuNoticesRef.current,
               rows
             )
-            return pending.length > 0 ? [...rows, ...pending] : rows
           })
           // 历史被改写通常也改了上下文占用（压缩写 displayUsage），徽标要跟着走。
           // 正常路径直接使用同一份替换历史时读出的 meta；旧宿主/旧协议可能只推
@@ -5854,12 +5874,13 @@ export function ChatView({
       const transcript = ['aborted', 'error'].includes(finalMeta?.turnState)
         ? reconcileInterruptedThinking(visualTranscript, finalMessages, turnRef.current, true)
         : visualTranscript
-      updateMessages(
+      replaceHistoryMessages(
         restoreReplayedTranscript(
           transcript,
           finalMessages,
           pendingEventsRef.current.map((record) => record.event || record)
-        )
+        ),
+        finalMessages
       )
       if (finalMeta) setMeta((previous) => mergeSavedContext(previous, finalMeta))
       if (finalMeta) {
@@ -5923,7 +5944,7 @@ export function ChatView({
       }
       updateHistoryPage(page)
       setHistoryPageError('')
-      updateMessages(restored)
+      replaceHistoryMessages(restored, restored)
       setMeta((previous) => mergeSavedContext(previous, sessionMeta))
       setHistoryLoaded(true)
 
@@ -5968,7 +5989,7 @@ export function ChatView({
         ...mergeReplayEvents(events, pending)
       ]
       if (persistedRunComplete) {
-        updateMessages(historyBeforeRunReplay(restored, state.prompt))
+        replaceHistoryMessages(historyBeforeRunReplay(restored, state.prompt), restored)
         for (const event of replayEventsOf(state.events, pendingEventsRef.current)) {
           applyEventRef.current(event)
         }
@@ -5986,7 +6007,7 @@ export function ChatView({
       if (state?.finished && Array.isArray(state.events) && state.events.length > 0) {
         const replay = replayEventsOf(state.events, pendingEventsRef.current)
         const replayFinished = replay.some((event) => event?.type === 'step_finish')
-        updateMessages(historyBeforeRunReplay(restored, state.prompt))
+        replaceHistoryMessages(historyBeforeRunReplay(restored, state.prompt), restored)
         for (const event of replay) applyEventRef.current(event)
         if (!replayFinished) {
           finishPendingTools(state.exit?.aborted ? 'aborted' : 'error')
@@ -6048,12 +6069,13 @@ export function ChatView({
           !restored.some((message) => message.activeCheckpoint) &&
           canReuseVisualTranscript(cachedTranscript, restored, cachedEntry?.meta, sessionMeta)
         usingCachedTranscript = reusable
-        updateMessages(
+        replaceHistoryMessages(
           thinkingBeforeReplay(
             reusable ? cachedTranscript : trimActiveTurn(restored),
             replayEvents,
             true
-          )
+          ),
+          restored
         )
         // 裁剪后本轮用户消息仍在列表里；只有匹配不到边界（例如带图片的输入
         // 文本与会话展示文本不一致）时才补一条，避免重复渲染同一条用户消息。
@@ -6087,9 +6109,15 @@ export function ChatView({
         canReuseVisualTranscript(cachedTranscript, restored, cachedEntry?.meta, sessionMeta)
       ) {
         usingCachedTranscript = true
-        updateMessages(thinkingBeforeReplay(trimActiveTurn(cachedTranscript), replayEvents, false))
+        replaceHistoryMessages(
+          thinkingBeforeReplay(trimActiveTurn(cachedTranscript), replayEvents, false),
+          restored
+        )
       } else {
-        updateMessages(thinkingBeforeReplay(trimActiveTurn(restored), replayEvents, false))
+        replaceHistoryMessages(
+          thinkingBeforeReplay(trimActiveTurn(restored), replayEvents, false),
+          restored
+        )
       }
 
       for (const event of replayEvents) {
@@ -6103,7 +6131,10 @@ export function ChatView({
           })
         )
       }
-      updateMessages((previous) => restoreReplayedTranscript(previous, restored, replayEvents))
+      replaceHistoryMessages(
+        restoreReplayedTranscript(messagesRef.current, restored, replayEvents),
+        restored
+      )
       pendingEventsRef.current = []
       restoringRef.current = false
       if (pendingExitRef.current) {
@@ -6176,6 +6207,7 @@ export function ChatView({
     mobileRef,
     updateHistoryPage,
     updateMessages,
+    replaceHistoryMessages,
     visibleRef
   ])
 
@@ -6246,7 +6278,7 @@ export function ChatView({
       apply: ({ cursor, preview, archive }) => {
         if (archive) {
           updateHistoryPage(archive.page)
-          updateMessages(historyPageMessages(archive.page, sessionId))
+          replaceHistoryMessages(historyPageMessages(archive.page, sessionId))
           setMeta((previous) => mergeSavedContext(previous, archive.meta))
         }
         setFollowDisconnected(false)
@@ -6278,7 +6310,7 @@ export function ChatView({
     remoteRunningRef,
     visibleRef,
     updateHistoryPage,
-    updateMessages
+    replaceHistoryMessages
   ])
 
   useLayoutEffect(() => {
@@ -6928,7 +6960,13 @@ export function ChatView({
         const compactItem = sessionMenuPlugins.find(
           (item) => item.pluginId === 'session-compact' && item.pluginAction === 'compact'
         ) ?? { pluginId: 'session-compact', pluginAction: 'compact', label: '压缩' }
-        const compactNoticeId = appendNotice('正在压缩会话…', 'compact')
+        const compactNoticeId = appendNotice(
+          '正在压缩会话…',
+          'compact',
+          'running',
+          undefined,
+          'session-compact'
+        )
         pendingMenuNoticesRef.current.add(compactNoticeId)
         try {
           const result = await runSessionMenuPluginAction({
@@ -6955,7 +6993,7 @@ export function ChatView({
             const recorded = rows.some(
               (row) => row.kind === 'notice' && row.text === result.message
             )
-            updateMessages(
+            replaceHistoryMessages(
               recorded
                 ? rows
                 : [
@@ -6968,7 +7006,8 @@ export function ChatView({
                       variant: 'compact',
                       status: 'success'
                     }
-                  ]
+                  ],
+              rows
             )
           }
         } catch (error) {
@@ -7056,6 +7095,7 @@ export function ChatView({
       refreshMeta,
       rememberInput,
       running,
+      replaceHistoryMessages,
       todoHidden,
       updateNotice,
       updateHistoryPage,

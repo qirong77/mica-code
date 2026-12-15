@@ -8,6 +8,7 @@ import {
 } from '@packages/mica-plugin/PluginSkills.js'
 import { parsePluginManifest } from '@packages/mica-plugin/PluginManifest.js'
 import { PLUGIN_STATE_FILE, readDisabledPluginIds } from '@packages/mica-plugin/PluginState.js'
+import { officialDefaultDisabledPluginIds } from '@packages/mica-official-plugins/manifests.js'
 
 /**
  * 聊天输入框 `/` 补全的 skill 候选数据源。
@@ -177,7 +178,11 @@ function scanDiskSkills(cwd) {
  * 的 `roles`），索引是全局的一份，只有读的一侧知道当前会话是什么角色。
  */
 function publishedSkills(role) {
-  return readPublishedPluginSkills({ configDir: micaHome(), role }).map((skill) => ({
+  return readPublishedPluginSkills({
+    configDir: micaHome(),
+    role,
+    defaultDisabled: officialDefaultDisabledPluginIds
+  }).map((skill) => ({
     name: skill.name,
     path: skill.path,
     description: truncateDescription(skill.description),

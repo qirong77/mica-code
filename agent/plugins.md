@@ -21,7 +21,7 @@
 
 ## 启停与装配
 
-- 启停状态在 `$MICA_HOME/plugins-state.json`（`{ "disabled": [...] }`）；停用的插件**照常注册**、在装配阶段跳过，所以启用只是「再 setup 一次」。
+- 启停状态在 `$MICA_HOME/plugins-state.json`（`{ "disabled": [...], "enabled": [...] }`）：`disabled` 是显式停用，`enabled` 是用户显式启用过的 id。清单声明 `defaultDisabled: true` 的插件（比如要下载大模型的 voice-input）在用户显式启用之前都算停用；判断停用一律走 `readDisabledPluginIds({ defaultDisabled })`，调用方把清单里的默认停用 id 传进去（官方插件用 `officialDefaultDisabledPluginIds`）。停用的插件**照常注册**、在装配阶段跳过，所以启用只是「再 setup 一次」。
 - 常驻宿主（TUI / app-server）在 `baseContext.pluginStateSync` 里交出「怎么重新扫描用户插件」与 `canSyncNow()`，manager 据此跟着 `plugins-state.json` 走：目录事件触发 120ms 去抖对齐，300ms 单 interval 只做一次 stat 兜底；停用的插件立刻卸载、重新启用的立刻装配，并重写 `plugin-status.json`。`canSyncNow()` 为 false（这一轮正在跑）时只记下来，等 `turn:after` 补做——工具与钩子不能从跑到一半的轮次脚底抽走。`turn:before` 仍兜底 stat 一次（容器 / 网络盘可能漏事件），所以漏了也不会错到下一轮之后。一次性宿主（`mica exec`、插件命令 / 动作）没有下一轮可等，名单只在装配时读一次。每插件的资源按 pluginId 分开登记，卸载一个插件不能碰别人的工具、命令与钩子。
 - `requires` 必须写全插件触碰的每一面：`actions` / `agent` / `ask` / `background` / `commands` / `data` / `desktop` / `events` / `git` / `historicalSessions` / `hooks` / `llm` / `models` / `operations` / `prompt` / `runtime` / `session` / `sessionMenu` / `sessionSettings` / `sessionState` / `settings` / `skills` / `subagents` / `tools` / `ui`。缺一项整插件跳过，原因写进 `plugin-status.json` 的 `skipped`；跳过**不写** `plugin-health`——缺哪一面是当前宿主的事实（TUI / `mica exec` 没有 `desktop`、也没有 `sessionMenu`），写进所有宿主共享的健康状态会让桌面端显示别的宿主留下的「待配置」。
 - `plugin-status.json` 由 `mica-plugin` 的 `writePluginStatus()` 唯一写盘（装配完成与每次启停对齐后各写一次）：记**全部**装配过的插件（官方与用户一视同仁）、写下 `host`（`tui` / `app-server`）。装配结论来自 manager 记的每插件 attempt（`setupReport()`），被停用的插件因此不会留下一条过期的「已加载」。配置页显示「已跳过 · TUI」，跳过不参与「插件坏了」的判定；没有记录时页面如实说「尚未加载」，不给官方插件编默认值。

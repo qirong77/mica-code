@@ -38,7 +38,10 @@ import {
   startMemorySampler
 } from '@packages/mica-diagnostics/index.js'
 import { resolveLogDir } from '@packages/mica-config/brand.js'
-import { officialPluginManifests } from '@packages/mica-official-plugins/manifests.js'
+import {
+  officialDefaultDisabledPluginIds,
+  officialPluginManifests
+} from '@packages/mica-official-plugins/manifests.js'
 import { readDisabledPluginIds, resolvePluginStatePath } from '@packages/mica-plugin/PluginState.js'
 import { createPluginLaunchers } from './plugin-launchers.js'
 import { EDITOR_WINDOW_CHANNEL, createEditorWindows, resolveEditorTarget } from './editor-window.js'
@@ -1165,7 +1168,7 @@ app.whenReady().then(async () => {
     createClientContextHandler({
       isAllowedSender: (event) => isClientSenderAllowed(windows, event),
       manifests: officialPluginManifests,
-      readDisabled: () => readDisabledPluginIds(),
+      readDisabled: () => readDisabledPluginIds({ defaultDisabled: officialDefaultDisabledPluginIds }),
       readData: (pluginId) => readPluginData(clientHome, pluginId),
       writeData: (pluginId, value, options) =>
         writePluginData(clientHome, pluginId, value, options),
@@ -1192,7 +1195,7 @@ app.whenReady().then(async () => {
   createWindow(localPageUrl, { primary: true })
   pluginLaunchers = createPluginLaunchers({
     manifests: officialPluginManifests,
-    readDisabled: readDisabledPluginIds,
+    readDisabled: () => readDisabledPluginIds({ defaultDisabled: officialDefaultDisabledPluginIds }),
     statePath: resolvePluginStatePath(),
     BrowserWindow,
     WebContentsView,

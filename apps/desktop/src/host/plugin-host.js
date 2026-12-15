@@ -9,7 +9,10 @@ import { resolveMicaExecutable } from './mica-cli'
 import { readAnnotationOptions, replaceAnnotationOptions } from './session-annotations.js'
 import { watchFile, unwatchFile } from 'node:fs'
 import { join } from 'node:path'
-import { officialPluginManifests } from '@packages/mica-official-plugins/manifests.js'
+import {
+  officialDefaultDisabledPluginIds,
+  officialPluginManifests
+} from '@packages/mica-official-plugins/manifests.js'
 import { readDisabledPluginIds } from '@packages/mica-plugin/PluginState.js'
 import { createPluginLauncherRuntime } from './plugin-launcher-runtime.js'
 import { controlPluginLauncher } from './system-checks.js'
@@ -58,7 +61,12 @@ export function registerPluginHostIpc({ bindSessionList, runSession } = {}) {
   const experience = new Map()
   ipcMain.handle('plugin-host:experience', (_event, payload = {}) => {
     const manifest = officialPluginManifests.find((item) => item.id === payload.pluginId)
-    if (!manifest || readDisabledPluginIds({ path: statePath }).has(manifest.id)) return { ok: false }
+    if (
+      !manifest ||
+      readDisabledPluginIds({ path: statePath, defaultDisabled: officialDefaultDisabledPluginIds }).has(manifest.id)
+    ) {
+      return { ok: false }
+    }
     // The renderer sends no title, text, address, session id or document key.
     // Reject unregistered free-text action/revision fields at this boundary.
     const fields = payload.fields ?? {}
@@ -81,7 +89,7 @@ export function registerPluginHostIpc({ bindSessionList, runSession } = {}) {
   }
   const launchers = createPluginLauncherRuntime({
     manifests: officialPluginManifests, loaders, home,
-    readDisabled: () => readDisabledPluginIds({ path: statePath }),
+    readDisabled: () => readDisabledPluginIds({ path: statePath, defaultDisabled: officialDefaultDisabledPluginIds }),
     // Native window actions stay on the existing private system socket. Without
     // MICA_SYSTEM_SOCKET the adapter rejects per call: the backend still loads so
     // the plugin can render「当前宿主不支持」itself.

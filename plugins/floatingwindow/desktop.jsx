@@ -390,10 +390,22 @@ export function Launcher({ api }) {
 
   // 窗口被隐藏（Esc / 快捷键）时页面收不到键盘事件：下拉得自己合上，否则网页回来时
   // 还停在「让位」状态，看起来像页面丢了。
+  // 同时让地址栏失焦：窗口再浮出来时 Chromium 会把焦点还给上次聚焦的元素，
+  // 地址栏不该自己重新聚焦、把最近访问又弹出来。
   useEffect(() => {
-    const onVisibility = () => { if (document.visibilityState === 'hidden') closeSuggest(); };
+    const dropAddressFocus = () => {
+      closeSuggest();
+      const dom = addressRef.current?.dom;
+      if (dom && document.activeElement === dom && typeof dom.blur === 'function') dom.blur();
+    };
+    const onVisibility = () => { if (document.visibilityState === 'hidden') dropAddressFocus(); };
+    const onWindowBlur = () => { dropAddressFocus(); };
     document.addEventListener('visibilitychange', onVisibility);
-    return () => document.removeEventListener('visibilitychange', onVisibility);
+    window.addEventListener('blur', onWindowBlur);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('blur', onWindowBlur);
+    };
   }, [closeSuggest]);
 
   /**
@@ -678,6 +690,9 @@ export function Launcher({ api }) {
       addressRef.current?.focus?.();
       // Arco 的 Input ref 只暴露 focus/blur，真正的 input 元素在 `dom` 上。
       addressRef.current?.dom?.select?.();
+      // 只有用户主动按 ⌘L 才展开最近访问；焦点自己回到地址栏（Chromium 恢复上次聚焦
+      // 元素）不该把下拉弹出来。
+      openSuggest();
     };
     window.addEventListener('keydown', handle);
     let off = null;
@@ -687,7 +702,7 @@ export function Launcher({ api }) {
       window.removeEventListener('keydown', handle);
       if (typeof off === 'function') off();
     };
-  }, [available, newTab, selectTab, web]);
+  }, [available, newTab, openSuggest, selectTab, web]);
 
   const toggleFavorite = async (value, nextFavorite) => {
     try {
@@ -718,7 +733,6 @@ export function Launcher({ api }) {
         <ArcoAction iconOnly title="欢迎页" aria-label="欢迎页" disabled={!available || home} onClick={() => void run('home')}><House size={15} /></ArcoAction>
         <div className="floatingwindow-address-wrap">
           <Input ref={addressRef} className="floatingwindow-address" aria-label="网址" aria-expanded={suggestVisible} placeholder="输入域名或网址" autoComplete="off" spellCheck={false} disabled={!available} value={address}
-            onFocus={() => openSuggest()}
             onClick={() => openSuggest()}
             onKeyDown={(event) => {
               if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {

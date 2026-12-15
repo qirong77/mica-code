@@ -38,6 +38,8 @@ type PluginSkillsOptions = {
   configDir?: string;
   /** 读的一方所在的会话角色：条目声明了角色时按它过滤。 */
   role?: string;
+  /** 清单声明 `defaultDisabled` 的插件 id：未显式启用时按停用处理。 */
+  defaultDisabled?: readonly string[];
 };
 
 /** 待写进索引的一条：skill 本身 + 它属于哪些会话角色（空数组 = 所有角色）。 */
@@ -153,7 +155,10 @@ export function readPublishedPluginSkills(options: PluginSkillsOptions = {}): Pu
   if (!existsSync(dir)) return [];
 
   const configDir = options.configDir || resolveMicaHome();
-  const disabled = readDisabledPluginIds({ path: join(configDir, PLUGIN_STATE_FILE) });
+  const disabled = readDisabledPluginIds({
+    path: join(configDir, PLUGIN_STATE_FILE),
+    defaultDisabled: options.defaultDisabled,
+  });
   const role = normalizeRole(options.role);
   const skills: PublishedPluginSkill[] = [];
   const seen = new Set<string>();

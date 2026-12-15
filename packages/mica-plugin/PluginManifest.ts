@@ -90,6 +90,13 @@ export type PluginManifest = {
   required: boolean;
   /** 加载顺序，小的先执行。 */
   priority: number;
+  /**
+   * 清单声明默认停用：装好之后先不装配，用户在插件页手动启用才生效。
+   *
+   * 给体积大、要下载运行时资产或涉及敏感能力的插件用——不想要的人什么都不用装、
+   * 也不占界面入口。用户启用过一次之后由 `plugins-state.json` 的 `enabled` 记住。
+   */
+  defaultDisabled?: boolean;
   apiVersion: number;
   /**
    * 插件自己的配置项。声明之后配置页会渲染对应表单，值存在
@@ -391,6 +398,7 @@ export function parsePluginManifest(input: unknown): PluginManifestParseResult {
       dependencies: dependencies.value,
       required: input.required === true,
       priority: typeof input.priority === 'number' && Number.isFinite(input.priority) ? input.priority : 0,
+      ...(input.defaultDisabled === true ? { defaultDisabled: true } : {}),
       apiVersion,
       settings: [...settings.value, ...llmFields],
       llm: llm.value ?? null,

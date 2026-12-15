@@ -1,5 +1,12 @@
 import { setAssignment } from './session-projects'
 
+/** 页面传 `parentId`，云端/旧调用方传 `parentSessionId`；统一成云端字段名。 */
+export function readParentSessionId(payload = {}) {
+  return payload.parentSessionId !== undefined
+    ? payload.parentSessionId
+    : (payload.parentId ?? null)
+}
+
 /** Check the persisted parent before changing either sidebar metadata file. */
 export function createSessionMover({ readParent, readProjects, updateProjects, setPin }) {
   return ({ sessionId, section, groupId } = {}) => {

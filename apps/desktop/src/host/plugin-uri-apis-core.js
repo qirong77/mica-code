@@ -1,7 +1,10 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { resolveMicaHome } from '@packages/mica-config/brand.js'
-import { officialPluginManifests } from '@packages/mica-official-plugins/manifests.js'
+import {
+  officialDefaultDisabledPluginIds,
+  officialPluginManifests
+} from '@packages/mica-official-plugins/manifests.js'
 import { parsePluginManifest } from '@packages/mica-plugin/PluginManifest.js'
 import { uriApiVisibleToRole } from '@packages/mica-plugin/PluginUriApis.js'
 import { PLUGIN_STATE_FILE, readDisabledPluginIds } from '@packages/mica-plugin/PluginState.js'
@@ -71,7 +74,12 @@ function declaredUriApis(role) {
 }
 
 function officialUriApis(role) {
-  const disabled = new Set(readDisabledPluginIds({ path: join(micaHome(), PLUGIN_STATE_FILE) }))
+  const disabled = new Set(
+    readDisabledPluginIds({
+      path: join(micaHome(), PLUGIN_STATE_FILE),
+      defaultDisabled: officialDefaultDisabledPluginIds
+    })
+  )
   return officialPluginManifests
     .filter((manifest) => !disabled.has(manifest.id))
     .flatMap((manifest) => toEntries(manifest, manifest.id, role))

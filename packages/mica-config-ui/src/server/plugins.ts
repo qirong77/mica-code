@@ -12,7 +12,11 @@ import type {
 } from '@packages/mica-plugin/index.js';
 import { readPluginData as readPluginDataRecord } from '@packages/mica-plugin/PluginData.js';
 import { DESKTOP_CHECKS, isPromptableDesktopCheck } from '@packages/mica-plugin/index.js';
-import { OFFICIAL_PLUGINS_DIR, officialPluginManifests } from '@packages/mica-official-plugins/manifests.js';
+import {
+  OFFICIAL_PLUGINS_DIR,
+  officialDefaultDisabledPluginIds,
+  officialPluginManifests,
+} from '@packages/mica-official-plugins/manifests.js';
 import { getConfigRootPath, getPluginsRootPath, getPluginStatePath, getPluginStatusPath } from './paths.js';
 import type {
   ConfigWebPlugin,
@@ -39,7 +43,7 @@ import type {
 export function getPluginsDetails(): ConfigWebPluginsDetails {
   const root = getPluginsRootPath();
   const configRoot = getConfigRootPath();
-  const disabled = micaPlugin.readDisabledPluginIds();
+  const disabled = micaPlugin.readDisabledPluginIds({ defaultDisabled: officialDefaultDisabledPluginIds });
   const lastRun = readPluginStatusFile();
   const statuses = lastRun.entries;
   const inspection = micaPlugin.inspectPlugins({ pluginsDir: root });
@@ -256,7 +260,12 @@ function readPluginData(id: string, configRoot: string): Record<string, unknown>
 export function getPluginStatusRows(id: string): ConfigWebPluginStatusField[] {
   const fields = officialPluginManifests.find((manifest) => manifest.id === id)?.status
     ?? micaPlugin.inspectPlugins({ pluginsDir: getPluginsRootPath() }).plugins.find((plugin) => plugin.id === id)?.status;
-  if (!fields?.some((field) => field.live) || micaPlugin.readDisabledPluginIds().has(id)) return [];
+  if (
+    !fields?.some((field) => field.live) ||
+    micaPlugin.readDisabledPluginIds({ defaultDisabled: officialDefaultDisabledPluginIds }).has(id)
+  ) {
+    return [];
+  }
   const configRoot = getConfigRootPath();
   return readStatus(fields, readPluginData(id, configRoot), id, configRoot);
 }

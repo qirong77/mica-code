@@ -32,6 +32,8 @@ export type PublishedPluginRole = {
 
 type PluginRolesOptions = {
   configDir?: string;
+  /** 清单声明 `defaultDisabled` 的插件 id：未显式启用时按停用处理。 */
+  defaultDisabled?: readonly string[];
 };
 
 /** 清单里声明的路径 → `{ name, path }`。读不到的一律跳过并给出原因。 */
@@ -136,7 +138,10 @@ export function readPublishedPluginRoles(options: PluginRolesOptions = {}): Publ
   if (!existsSync(dir)) return [];
 
   const configDir = options.configDir || resolveMicaHome();
-  const disabled = readDisabledPluginIds({ path: join(configDir, PLUGIN_STATE_FILE) });
+  const disabled = readDisabledPluginIds({
+    path: join(configDir, PLUGIN_STATE_FILE),
+    defaultDisabled: options.defaultDisabled,
+  });
   const roles: PublishedPluginRole[] = [];
   const seen = new Set<string>();
 

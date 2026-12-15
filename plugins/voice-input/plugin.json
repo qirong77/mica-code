@@ -1,0 +1,52 @@
+{
+  "id": "voice-input",
+  "name": "Voice Input",
+  "icon": "mic",
+  "version": "1.0.0",
+  "defaultDisabled": true,
+  "description": "本地离线语音输入：输入框里的麦克风录下的话，由本机 Fun-ASR-Nano 模型转写成文字写进草稿；音频不出本机，不需要 API Key。",
+  "author": "Mica Code",
+  "main": "index.ts",
+  "assets": ["README.md"],
+  "priority": 60,
+  "mica": { "apiVersion": 1 },
+  "requires": ["actions", "settings"],
+  "api": true,
+  "settings": [
+    {
+      "key": "language",
+      "label": "识别语言",
+      "type": "select",
+      "default": "auto",
+      "options": [
+        { "value": "auto", "label": "自动（中 / 英 / 日）" },
+        { "value": "zh", "label": "中文" },
+        { "value": "en", "label": "English" },
+        { "value": "ja", "label": "日本語" }
+      ],
+      "description": "说中文时选「中文」不会错判成英文；中英混说用「自动」。"
+    },
+    {
+      "key": "initialPrompt",
+      "label": "领域词汇提示（可选）",
+      "type": "textarea",
+      "default": "",
+      "description": "项目名、人名、术语等专有名词，用顿号或逗号隔开。模型会以这些词为上下文，减少同音字。"
+    }
+  ],
+  "desktop": { "composer": true },
+  "actions": [
+    {
+      "key": "install",
+      "label": "安装 / 修复语音模型",
+      "description": "在本机准备 Python 环境并下载 Fun-ASR-Nano-2512（MLX 8-bit，约 1.5 GB，仅首次；需要 uv）。",
+      "tone": "primary"
+    },
+    {
+      "key": "uninstall",
+      "label": "卸载语音模型",
+      "description": "停掉本地语音服务并删除本机的模型与 Python 环境（$MICA_HOME/voice-input，约 2.2 GB），需要时可重新下载。",
+      "tone": "danger"
+    }
+  ]
+}

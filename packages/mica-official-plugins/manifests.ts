@@ -19,6 +19,7 @@ import sshManifest from '../../plugins/ssh/plugin.json';
 import subagentManifest from '../../plugins/subagent/plugin.json';
 import terminalControlManifest from '../../plugins/terminal-control/plugin.json';
 import todoManifest from '../../plugins/todo/plugin.json';
+import voiceInputManifest from '../../plugins/voice-input/plugin.json';
 import webSearchManifest from '../../plugins/web-search/plugin.json';
 
 /**
@@ -52,9 +53,15 @@ export const officialPluginManifests: PluginManifest[] = [
   readManifest(quickButtonsManifest),
   readManifest(replyDigestManifest),
   readManifest(scheduleManifest),
+  readManifest(voiceInputManifest),
 ];
 
 export const officialPluginIds = new Set(officialPluginManifests.map((manifest) => manifest.id));
+
+/** 清单声明 `defaultDisabled` 的官方插件：装好先不装配，用户在插件页启用后才生效。 */
+export const officialDefaultDisabledPluginIds = officialPluginManifests
+  .filter((manifest) => manifest.defaultDisabled)
+  .map((manifest) => manifest.id);
 
 function readManifest(entry: unknown): PluginManifest {
   const result = parsePluginManifest(entry);

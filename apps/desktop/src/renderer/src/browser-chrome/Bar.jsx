@@ -91,14 +91,39 @@ export function Bar({ store }) {
 
   useEffect(() => () => window.clearTimeout(blurTimer.current), [])
 
-  function beginEdit() {
+  // 窗口失焦或藏起来时先让地址框失焦：否则再激活 / 显示回来时 Chromium 会把焦点
+  // 还给它，地址栏不该自己重新聚焦。
+  useEffect(() => {
+    const dropFocus = () => {
+      window.clearTimeout(blurTimer.current)
+      const dom = inputRef.current?.dom
+      if (dom && document.activeElement === dom && typeof dom.blur === 'function') dom.blur()
+    }
+    document.addEventListener('visibilitychange', dropFocus)
+    window.addEventListener('blur', dropFocus)
+    return () => {
+      document.removeEventListener('visibilitychange', dropFocus)
+      window.removeEventListener('blur', dropFocus)
+    }
+  }, [])
+
+  /**
+   * 由用户自己点地址框才开始编辑并展开最近访问。焦点自己回到输入框（切回窗口、
+   * 顶栏与网页之间挪焦点时 Chromium 恢复上次聚焦元素）不弹下拉，否则列表会莫名
+   * 其妙出现在眼前。
+   */
+  function handleMouseDown(event) {
+    if (event.button !== 0) return
+    const dom = inputRef.current?.dom
+    const alreadyFocused = !!dom && document.activeElement === dom
     window.clearTimeout(blurTimer.current)
     setDirty(false)
     setOpen(true)
     setHighlight(-1)
+    if (alreadyFocused) return
     window.requestAnimationFrame(() => {
-      const dom = inputRef.current?.dom
-      if (dom && typeof dom.select === 'function') dom.select()
+      const node = inputRef.current?.dom
+      if (node && typeof node.select === 'function') node.select()
     })
   }
 
@@ -250,7 +275,7 @@ export function Bar({ store }) {
           aria-label="地址"
           title={`${urlRef.current}\n输入网址后回车导航，Esc 取消`}
           onChange={handleChange}
-          onFocus={beginEdit}
+          onMouseDown={handleMouseDown}
           onBlur={endEdit}
           onKeyDown={handleKeyDown}
         />
