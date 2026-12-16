@@ -24,7 +24,7 @@
 - 列出本地会话的租约：`listSessionTurnLeases()` 读取 SQLite 中的租约及持有进程的存活状态。
 - 列出本机会话写过的文件路径：`recordSessionWrite()` / `readSessionWrites()`（本地 SQLite 的 `session_writes` 表，只落本机，云模式本地 session 库不可用；不含文件内容与 shell 重定向）。
 - 本机在场记录：`registerLocalSessionPresence()` 在拿到运行租约时登记 `$MICA_HOME/live/peers/<hash>.json`（sessionId / pid / cwd / title / role / model / startedAt），返回清除函数（按 token 核对，不清掉同一会话下一轮的登记）；`listLocalSessionPresence()` 读出仍存活的记录并按 pid 存活丢弃残留。本地与云模式都写，供 `mica peers` 命令、`session_peers` 工具与并发提醒使用，不查询云端。
-- 查询最近更新的本地会话：`listRecentSessions({ since, limit })` 从 SQLite 读取元数据投影。
+- 查询最近更新的会话：`await listRecentSessions({ since, limit })` 按存储后端读取元数据投影——本地模式读 SQLite；云模式读会话服务的会话列表（`updatedAt` 落在窗口内、`running` 非真），并按本机身份（`machine.json` 的当前 id + `previousIds`）只留这台电脑写的会话，读不到身份时不按机器过滤。
 
 ## 使用入口
 

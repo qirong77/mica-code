@@ -269,6 +269,45 @@ describe('session_peers tool', () => {
 
     expect(output).toContain('最近 6 小时内没有已结束或最近更新且当前空闲的其他会话');
   });
+
+  it('names the session service as the source of the ended list in cloud mode', async () => {
+    const deps = makeDeps();
+    const previous = process.env.MICA_SESSION_SERVICE_URL;
+    process.env.MICA_SESSION_SERVICE_URL = 'http://127.0.0.1:9/';
+    try {
+      const output = await new ToolSessionPeers({
+        ...deps,
+        listLocalPresence: () => [presence({ sessionId: 'sess-1', pid: 111 })],
+        // 云模式的枚举是异步的（走会话服务），调用方必须 await。
+        listRecentSessions: async () => [],
+        selfPid: 111,
+      }).execute({ hours: 24 }, withAgent(deps));
+
+      expect(output).toContain(
+        '最近 24 小时内没有已结束或最近更新且当前空闲的其他会话（会话服务记录，仅本机）',
+      );
+    } finally {
+      if (previous === undefined) delete process.env.MICA_SESSION_SERVICE_URL;
+      else process.env.MICA_SESSION_SERVICE_URL = previous;
+    }
+  });
+
+  it('reports a failed ended-session lookup instead of claiming the window is empty', async () => {
+    const deps = makeDeps();
+    const output = await new ToolSessionPeers({
+      ...deps,
+      listLocalPresence: () => [presence({ sessionId: 'sess-1', pid: 111 })],
+      listRecentSessions: async () => {
+        throw new Error('Cloud session service GET /v1/sessions timed out before response headers');
+      },
+      selfPid: 111,
+    }).execute({ hours: 6 }, withAgent(deps));
+
+    expect(output).toContain('读取最近 6 小时内结束的会话失败');
+    expect(output).toContain('timed out');
+    expect(output).not.toContain('没有已结束或最近更新且当前空闲的其他会话');
+    expect(output).toContain('sess-1');
+  });
 });
 
 describe('concurrency prompt section', () => {

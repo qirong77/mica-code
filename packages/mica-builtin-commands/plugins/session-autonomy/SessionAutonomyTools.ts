@@ -2,6 +2,7 @@ import { relative } from 'node:path';
 import { MicaTool, type ToolExecuteCallbacks, type ToolInput } from '@packages/mica-tools/index.js';
 import type { CommandAgent, CommandRuntimeServices } from '@packages/mica-builtin-commands/index.js';
 import {
+  cloudSessionEnabled,
   listRecentSessions,
   readSessionWrites,
   type RecentSession,
@@ -9,8 +10,8 @@ import {
 import { readPeerSnapshot, type LocalPeer, type SessionPeerDeps } from './sessionPeers.js';
 
 export type SessionToolDeps = SessionPeerDeps & {
-  /** 最近结束的会话枚举；测试注入用，默认读取本地 SQLite 元数据（云模式为空）。 */
-  listRecentSessions?: (sinceMs: number) => RecentSession[];
+  /** 最近结束的会话枚举；测试注入用，默认按后端读取（本地 SQLite / 云模式会话服务）。 */
+  listRecentSessions?: (sinceMs: number) => RecentSession[] | Promise<RecentSession[]>;
   /** 某个会话本轮写过的文件；测试注入用，默认读取本地 SQLite 写入记录（云模式为空）。 */
   listSessionWrites?: (sessionId: string) => { path: string; at: string }[];
 };
@@ -88,11 +89,11 @@ export class ToolSessionPeers extends MicaTool {
       'session_peers',
       [
         '列出本机正在运行的 Mica 会话（其他窗口/终端里的 TUI、mica exec、desktop 的 app-server 进程）。与 `mica peers` 命令读同一份本机记录。',
-        '只做本机检测：会话宿主拿到运行租约时自己登记本机在场记录（`$MICA_HOME/live/peers`），不查询云端；其它机器上的会话不会出现在结果里。',
+        '正在运行的会话只做本机检测：会话宿主拿到运行租约时自己登记本机在场记录（`$MICA_HOME/live/peers`），不查询云端；其它机器上的会话不会出现在这里。',
         '同一工作目录的并发会话还会列出它本轮写过的文件——`git status` / `git diff` 不记录作者，判断一批未提交改动属于谁只能靠这里（写入台账只在本地模式可用）。',
         '文件内容与预期不符、改动突然消失、或要确认有没有别的会话在同一个仓库工作时，先调用它再动手，不要凭「本轮开始时工作区是干净的」推断归属。',
         '只读，不修改任何东西。只列出正在执行 turn 的会话：空闲实例不持有运行租约，因此不在列表中。',
-        '默认只列正在运行的会话；传 hours 后额外列出最近 N 小时内结束的会话（本地 SQLite 记录，已释放 turn lease，仍可能刚改过工作区），0 表示不列。',
+        '默认只列正在运行的会话；传 hours 后额外列出最近 N 小时内结束的会话（本地模式读本地 SQLite，云模式读会话服务、只留本机写的会话；已释放 turn lease，仍可能刚改过工作区），0 表示不列。',
       ].join(' '),
       {
         type: 'object',
@@ -171,24 +172,39 @@ export class ToolSessionPeers extends MicaTool {
       const listRecent =
         this.deps.listRecentSessions ?? ((sinceMs: number) => listRecentSessions({ since: sinceMs, limit: 5000 }));
       const since = Date.now() - hours * HOUR_MS;
-      const ended = listRecent(since).filter((session) => !busy.has(session.sessionId));
-      lines.push(
-        '',
-        ended.length === 0
-          ? `最近 ${hours} 小时内没有已结束或最近更新且当前空闲的其他会话。`
-          : `最近 ${hours} 小时内已结束或最近更新且当前空闲的会话：${ended.length} 个（本地 SQLite 记录）`,
-      );
-      ended.forEach((session, index) => {
-        lines.push('', `${index + 1}. ${session.sessionId}`);
-        lines.push(`   标题: ${session.title ?? '(未读到)'}`);
-        lines.push(`   cwd: ${session.cwd ?? '(未读到)'}`);
-        const meta = [
-          session.turnState ? `turnState ${session.turnState}` : '',
-          session.model ? `model ${session.model}` : '',
-          `最后写入${formatAgo(session.updatedAt ?? session.writtenAt)}`,
-        ].filter(Boolean);
-        lines.push(`   ${meta.join(' · ')}`);
-      });
+      // 本地模式读本地 SQLite，云模式读会话服务（本地会话库在云模式下不存在）：两种模式各自
+      // 只有一个事实来源，读不到时如实说明，不能报「最近窗口内没有会话」。
+      const source = cloudSessionEnabled() ? '会话服务记录，仅本机' : '本地 SQLite 记录';
+      let ended: RecentSession[] | undefined;
+      try {
+        ended = (await listRecent(since)).filter((session) => !busy.has(session.sessionId));
+      } catch (error) {
+        lines.push(
+          '',
+          `读取最近 ${hours} 小时内结束的会话失败（${source}）：${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      }
+      if (ended) {
+        lines.push(
+          '',
+          ended.length === 0
+            ? `最近 ${hours} 小时内没有已结束或最近更新且当前空闲的其他会话（${source}）。`
+            : `最近 ${hours} 小时内已结束或最近更新且当前空闲的会话：${ended.length} 个（${source}）`,
+        );
+        ended.forEach((session, index) => {
+          lines.push('', `${index + 1}. ${session.sessionId}`);
+          lines.push(`   标题: ${session.title ?? '(未读到)'}`);
+          lines.push(`   cwd: ${session.cwd ?? '(未读到)'}`);
+          const meta = [
+            session.turnState ? `turnState ${session.turnState}` : '',
+            session.model ? `model ${session.model}` : '',
+            `最后写入${formatAgo(session.updatedAt ?? session.writtenAt)}`,
+          ].filter(Boolean);
+          lines.push(`   ${meta.join(' · ')}`);
+        });
+      }
     }
     return lines.join('\n');
   }

@@ -1,4 +1,6 @@
 import { sessionServiceEnabled } from '@packages/mica-config/sessionServiceConfig.js';
+import { readMachineSelfIds } from '@packages/mica-config/machineIdentity.js';
+import { CloudSessionClient } from './cloudSession.js';
 import { localSessionDatabasePath, openLocalSessionDatabase, statement } from './localSqliteStore.js';
 import { isProcessAlive } from './sessionStore.js';
 
@@ -39,6 +41,10 @@ export type ListRecentSessionsOptions = {
   databasePath?: string;
   since: number | Date;
   limit?: number;
+  /** 云模式下枚举会话列表的来源；测试注入用，默认新建 `CloudSessionClient`。 */
+  cloudClient?: Pick<CloudSessionClient, 'list'>;
+  /** 云模式下「本机」的机器身份（当前 id + 用过的旧 id）；默认读 `$MICA_HOME/machine.json`。 */
+  selfMachineIds?: string[];
 };
 
 export function listSessionTurnLeases(options: ListSessionTurnLeasesOptions = {}): SessionTurnLeaseInfo[] {
@@ -80,13 +86,78 @@ export function listSessionTurnLeases(options: ListSessionTurnLeasesOptions = {}
     });
 }
 
-/** Sessions written within the window, whether or not they still hold a lease. */
-export function listRecentSessions(options: ListRecentSessionsOptions): RecentSession[] {
-  if (sessionServiceEnabled()) return [];
-  const path = options.databasePath ?? localSessionDatabasePath();
+/** 云模式列表每页条数：服务端按 `updated_at` 倒序分页，最近的会话通常一页就盖住窗口。 */
+const CLOUD_RECENT_PAGE = 500;
+/** 翻页上限：窗口里全是更早的会话时也不能一直翻下去。 */
+const CLOUD_RECENT_MAX_PAGES = 20;
+
+type CloudSessionListRow = {
+  id?: unknown;
+  title?: unknown;
+  cwd?: unknown;
+  updatedAt?: unknown;
+  running?: unknown;
+  status?: unknown;
+  originMachineId?: unknown;
+};
+
+/**
+ * 云模式下「最近结束的会话」：事实来源是会话服务，不是本地 SQLite（云模式没有本地会话库）。
+ *
+ * 只留本机写的会话（`originMachineId` 命中本机身份）：别的电脑上的会话改不到这台机器的工作区，
+ * 路径字符串却可能恰好一样，混进来只会让「谁动过工作区」判断错。身份不明（读不到
+ * `machine.json`）时不按机器过滤；行上没有归属机器的老会话照旧保留。
+ */
+async function listCloudRecentSessions(options: {
+  since: number;
+  limit: number;
+  cloudClient?: Pick<CloudSessionClient, 'list'>;
+  selfMachineIds?: string[];
+}): Promise<RecentSession[]> {
+  const selfIds = new Set((options.selfMachineIds ?? readMachineSelfIds()).map((id) => id.toLowerCase()));
+  const client = options.cloudClient ?? new CloudSessionClient();
+  const recent: RecentSession[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < CLOUD_RECENT_MAX_PAGES; page += 1) {
+    const result = await client.list(CLOUD_RECENT_PAGE, cursor);
+    const sessions = Array.isArray(result?.sessions) ? (result.sessions as CloudSessionListRow[]) : [];
+    let passedWindow = false;
+    for (const row of sessions) {
+      const updatedAt = Number(row?.updatedAt);
+      if (!Number.isFinite(updatedAt)) continue;
+      if (updatedAt < options.since) {
+        passedWindow = true;
+        continue;
+      }
+      const sessionId = typeof row.id === 'string' ? row.id : '';
+      // 还在跑（服务端按租约给了 running: true）或已删除的会话不进「已结束」清单。
+      if (!sessionId || row.running === true || row.status === 'deleted') continue;
+      const machine = typeof row.originMachineId === 'string' ? row.originMachineId.toLowerCase() : '';
+      if (selfIds.size > 0 && machine && !selfIds.has(machine)) continue;
+      const timestamp = new Date(updatedAt).toISOString();
+      recent.push({
+        sessionId,
+        ...(typeof row.title === 'string' ? { title: row.title } : {}),
+        ...(typeof row.cwd === 'string' ? { cwd: row.cwd } : {}),
+        updatedAt: timestamp,
+        writtenAt: timestamp,
+      });
+      if (recent.length >= options.limit) return recent;
+    }
+    const nextCursor = typeof result?.nextCursor === 'string' && result.nextCursor ? result.nextCursor : undefined;
+    if (passedWindow || !nextCursor) break;
+    cursor = nextCursor;
+  }
+  return recent;
+}
+
+/** Sessions written within the window, whether or not they still hold a lease. 本地读 SQLite，云模式读会话服务。 */
+export async function listRecentSessions(options: ListRecentSessionsOptions): Promise<RecentSession[]> {
   const since = Number(options.since);
   const limit = Math.max(1, options.limit ?? 20);
   if (!Number.isFinite(since)) return [];
+  if (sessionServiceEnabled()) return listCloudRecentSessions({ ...options, since, limit });
+  const path = options.databasePath ?? localSessionDatabasePath();
   const database = openLocalSessionDatabase(path, false);
   if (!database) return [];
   return statement(

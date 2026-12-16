@@ -30,6 +30,7 @@ mica-server 只有 `serverUrl` 与 `machineName`，不配置 token。设备登�
 - 云存储下，保存型 headless 轮次通过 `mica-session/cloudLiveTurn.ts` 提供同机只读进度。`$MICA_HOME/live` 必须为当前用户私有目录，Unix socket 按存储目标与会话 ID 隔离，只提供内存中的有界 `LiveTurnDisplay`。租约失效后停止提供内容，释放时关闭 socket。此通道不写会话副本、不传租约凭据，不参与运行状态判定。跨机器、Windows 或 socket 不可用时按服务端 checkpoint 查看进度。
 - 「有人正在写这条会话」在两种模式下各有一次探测，结论必须一致：本地是 `turn_leases` 表 + 进程存活，云端是 `session_leases.expires_at`。云端的这个结论随 `GET /v1/sessions` 一起给（行的 `running: true`，桌面端投影成侧栏的 `remoteRunning`），不让客户端逐条探租约。判「正在跑」只认租约，不认快照里的 `turnState`——宿主崩溃后那个字段会一直停在 `running`，按它画呼吸灯等于让死掉的会话永远闪；过期租约不清扫，只按 `expires_at` 过滤。
 - `session_peers` 与 `mica peers` 读同一份**本机在场记录**（`mica-session/localPresence.ts`，每条一个文件 `$MICA_HOME/live/peers/<hash>.json`）：会话宿主拿到运行租约时由持有进程自己登记（sessionId / pid / cwd / title / role / model / startedAt），释放租约时按 token 删除；进程崩溃留下的残留文件按 pid 存活判定丢弃。本地与云模式都登记（云模式下本地 session 库不可用，这份记录仍写本机），不查询云端，别的机器上的会话不会出现在这里。`session_peers` 另外从本地 `turn_leases` 报失效租约（云模式为空）；本轮写过的文件来自 `sessionWrites.ts` 的本地台账（本地模式可用，云模式本地 session 库关闭，没有这份数据），按对方开始时间过滤。写入方只能观察工具的 `write_file` / `apply_patch`，不记录 shell 重定向；它只是判断未提交改动归属的证据之一。
+- `session_peers` 的 `hours` 窗口列出「最近结束的会话」：本地模式读本地 SQLite（`listRecentSessions`）；云模式没有本地 session 库，改读会话服务的会话列表（`GET /v1/sessions` 按 `updated_at` 倒序分页，翻到窗口外为止），只留 `originMachineId` 命中本机身份（`machine.json` 的当前 id + `previousIds`）的会话，跳过 `running: true`（还在持有租约）的；查不到时如实报错，不能报「窗口内没有会话」。别的电脑上的会话改不到这台机器的工作区，路径字符串却可能撞上，不能混进这份清单。
 - `awaitingInput` 是顶层可选字符串（≤120 字符），表示会话在等待用户选择（`ctx.ask` 的 `summary`）；轮次结束时清除。单独更新标记可以绕开「尚无对话内容」的保护，写入仍受 turn lease 保护。
 
 ## 会话字段
