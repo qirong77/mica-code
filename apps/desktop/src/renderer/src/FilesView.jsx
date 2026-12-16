@@ -31,8 +31,6 @@ import {
   IconFolderOpen,
   IconFolderPlus,
   IconGitBranch,
-  IconGitCompare,
-  IconGitMerge,
   IconPencil,
   IconRefresh,
   IconSearch,
@@ -79,11 +77,31 @@ import {
 } from './files-tree'
 // 品牌标志全仓库只有一份（apps/desktop/resources/icon.svg），空编辑器水印直接引用它。
 import brandMark from '../../../resources/icon.svg?url&no-inline'
+// 活动栏两枚图标取自对应的 VS Code 扩展，原图不改动：
+// - git-tree-compare-logo.png：letmaik/vscode-git-tree-compare 的 resources/logo.png
+//   （改编自 Twitter twemoji 的 🎄，CC-BY 4.0，复用需保留署名）
+// - git-graph-icon.svg：mhutchie/vscode-git-graph 的 resources/webview-icon.svg
+//   （仓库自定义许可，不是 MIT；来源与条款见 resources/THIRD-PARTY-ICONS.md）
+import gitTreeCompareLogo from '../../../resources/git-tree-compare-logo.png?url&no-inline'
+import gitGraphIcon from '../../../resources/git-graph-icon.svg?url&no-inline'
 
 // diff 视图静态依赖 monaco 本体，拆成独立模块后只在挑选 diff 时才下载。
 const GitDiffEditor = lazyView(() => import('./GitDiffEditor'), 'GitDiffEditor')
 // 图谱页自带提交详情与内嵌 diff（同样依赖 monaco），同样按需下载。
 const GitGraphView = lazyView(() => import('./GitGraphView'), 'GitGraphView')
+
+/** 图片图标与 Tabler 图标组件同签名，活动栏按钮的渲染分支就不用为图片另开一条。 */
+function ActivityBarImageIcon({ src, size = 24, className = '' }) {
+  return <img src={src} width={size} height={size} alt="" aria-hidden="true" className={className} />
+}
+
+function GitTreeCompareIcon(props) {
+  return <ActivityBarImageIcon src={gitTreeCompareLogo} {...props} />
+}
+
+function GitGraphIcon(props) {
+  return <ActivityBarImageIcon src={gitGraphIcon} {...props} />
+}
 
 function relativeParts(rootPath, filePath) {
   const root = String(rootPath || '')
@@ -1940,8 +1958,8 @@ export const FilesView = forwardRef(function FilesView(
           ['explorer', IconFiles, '资源管理器'],
           ['search', IconSearch, '搜索'],
           ['git', IconGitBranch, '源代码管理'],
-          ['git-tree', IconGitCompare, 'Git 比较'],
-          ['git-graph', IconGitMerge, 'Git 图谱']
+          ['git-tree', GitTreeCompareIcon, 'Git 比较'],
+          ['git-graph', GitGraphIcon, 'Git 图谱']
         ].map(([id, Icon, label]) => {
           // 「选中」＝面板是它且侧栏确实画着：收起后图标回到未选中态，再点一次才放回来。
           const active = activePanel === id && !collapseSidebar

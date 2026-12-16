@@ -58,7 +58,6 @@ export function ConfigPage() {
     onSaved: (payload, sent) => applySavedContent(payload.content, sent),
   });
   const { schedule, flush } = autoSave;
-
   useEffect(() => {
     draftRef.current = draft;
   }, [draft]);

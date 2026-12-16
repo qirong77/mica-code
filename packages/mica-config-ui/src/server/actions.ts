@@ -1,6 +1,7 @@
 import { isRecord } from '@packages/mica-common/guards.js';
 import { readPromptControls, writePromptControls } from '@packages/mica-config/promptControls.js';
 import { reloadConfig } from '@packages/mica-config/configStore.js';
+import { readNetworkProxySettings, writeNetworkProxySettings } from '@packages/mica-config/networkProxyStore.js';
 import { sessionServiceEnabled } from '@packages/mica-config/sessionServiceConfig.js';
 import type { PersistedSession } from '@packages/mica-session/index.js';
 import { readConfigWebFile, writeConfigWebFile } from './configFiles.js';
@@ -55,6 +56,8 @@ export const configWebActions = {
 
   readConfigFile: (_input: ConfigWebActionInput) => readConfigWebFile(),
   writeConfigFile: (input: ConfigWebActionInput) => writeConfigWebFile(text(input, 'content')),
+  readNetworkProxy: (_input: ConfigWebActionInput) => readNetworkProxySettings(),
+  writeNetworkProxy: (input: ConfigWebActionInput) => writeNetworkProxySettings(input),
   // 服务商试连会真的发一次模型请求，所以参数只认表单上那四项，不带别的东西。
   testProvider: (input: ConfigWebActionInput) =>
     testProviderConnection({

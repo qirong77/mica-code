@@ -1,4 +1,5 @@
 import { listSessionServiceMachines } from '@packages/mica-config/sessionServiceConfig.js';
+import { micaFetch } from '@packages/mica-common/networkProxy.js';
 import type { PluginWebContext, PluginWebHandler } from '@packages/mica-plugin/index.js';
 
 /**
@@ -25,7 +26,7 @@ export default function createWeb(context: PluginWebContext): PluginWebHandler {
         try {
           const machines = await listSessionServiceMachines(
             serverUrl,
-            (url, init) => fetch(url, { ...init, signal }),
+            (url, init) => micaFetch(url, { ...init, signal }),
           );
           signal.throwIfAborted();
           return {

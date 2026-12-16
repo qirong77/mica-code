@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { closeSync, existsSync, openSync, readFileSync, readSync, statSync } from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
+import { micaFetch } from '@packages/mica-common/networkProxy.js';
 import {
   cleanBackgroundTaskOutput,
   killChildProcess,
@@ -421,7 +422,7 @@ async function probeHttp(
 ): Promise<WaitProbeResult> {
   const link = linkAbort(signal, POLL_TIMEOUT_MS);
   try {
-    const response = await fetch(condition.url, {
+    const response = await micaFetch(condition.url, {
       method: condition.method,
       ...(condition.headers ? { headers: condition.headers } : {}),
       ...(condition.body !== undefined ? { body: condition.body } : {}),

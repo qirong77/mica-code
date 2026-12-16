@@ -13,6 +13,8 @@ export function createConfigDataClient(invoke: Invoke): DataClient {
   return {
     readConfigFile: () => invoke('readConfigFile'),
     writeConfigFile: (content) => invoke('writeConfigFile', { content }),
+    readNetworkProxy: () => invoke('readNetworkProxy'),
+    writeNetworkProxy: (input) => invoke('writeNetworkProxy', input),
     testProvider: (input) => invoke('testProvider', input),
     readMcpDetails: () => invoke('readMcpDetails'),
     writeMcpServers: (content) => invoke('writeMcpServers', { content }),

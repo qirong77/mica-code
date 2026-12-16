@@ -5,6 +5,7 @@ import type { ProviderProtocol } from '@packages/mica-config/providerProtocol.js
 export type ConfigWebSection =
   | 'config'
   | 'appearance'
+  | 'network'
   | 'stats'
   | 'sessions'
   | 'roles'
@@ -126,6 +127,17 @@ export type ConfigWebPerformanceDetails = {
 export type ConfigWebFilePayload = {
   path: string;
   content: string;
+};
+
+/**
+ * 本机网络代理设置（存本机 settings.sqlite3，不随账号同步）。
+ * - `off`：直连，和没有这个设置时完全一样；
+ * - `system`：自动跟随系统代理；
+ * - `manual`：手动指定的 HTTP 代理地址（`url` 形如 `http://127.0.0.1:17890`）。
+ */
+export type ConfigWebNetworkProxy = {
+  mode: 'off' | 'system' | 'manual';
+  url?: string;
 };
 
 export type ConfigWebServerInfo = {

@@ -10,6 +10,7 @@ import {
   type SessionServiceLocalFallback,
 } from './sessionServiceConfig.js';
 import { readLocalSetting, writeLocalSetting } from './localSettings.js';
+import { readNetworkProxySettings } from './networkProxyStore.js';
 
 export class ConfigNotLoadedError extends Error {
   constructor() {
@@ -111,6 +112,8 @@ function splitCloudDocument(document: PersistedMicaConfig): PersistedMicaConfig 
 export function isConfigLoaded(): boolean { return configState !== undefined; }
 
 export async function loadConfig(): Promise<IMicaConfig> {
+  // 本机代理设置同步读取：必须在第一份配置/会话请求发出之前生效。
+  readNetworkProxySettings();
   if (isConfigLoaded()) return readConfig();
   return reloadConfig();
 }
@@ -145,6 +148,7 @@ export async function loadConfigWithSessionServiceFallback(): Promise<ConfigLoad
 }
 
 export async function reloadConfig(): Promise<IMicaConfig> {
+  readNetworkProxySettings();
   if (loading) return loading;
   pending = undefined;
   // Capture the edit before queuing the GET, so a subsequent optimistic edit

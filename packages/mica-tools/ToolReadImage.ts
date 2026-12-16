@@ -2,6 +2,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { resolve } from 'node:path';
 import { prepareImageForApi } from '@packages/mica-common/index.js';
+import { micaFetch } from '@packages/mica-common/networkProxy.js';
 import { MicaTool, type ToolExecuteCallbacks } from './MicaTool.js';
 import type { ToolResult } from './types.js';
 import { truncateDisplayText } from './utils/display.js';
@@ -111,7 +112,7 @@ async function loadNetworkImage(source: string, externalSignal?: AbortSignal): P
     NETWORK_TIMEOUT_MS,
   );
   try {
-    const response = await fetch(url, {
+    const response = await micaFetch(url, {
       signal: controller.signal,
       headers: { Accept: 'image/jpeg,image/png,image/gif,image/webp,image/*;q=0.8' },
     });

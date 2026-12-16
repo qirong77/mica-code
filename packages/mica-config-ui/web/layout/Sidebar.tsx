@@ -28,6 +28,7 @@ function sidebarGroups(statsAvailable: boolean): SidebarGroup[] {
         { key: 'config', label: 'Config' },
         // 主题能力由宿主注册；没注册时这一页不出现（不给点了没反应的单选）。
         { key: 'appearance', label: 'Appearance', available: hasConfigWebThemeHost },
+        { key: 'network', label: 'Network' },
       ],
     },
     {

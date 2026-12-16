@@ -141,6 +141,13 @@ import { warmShellEnv } from '../host/shell-env.js'
 import { createAttachmentUploads } from './attachment-uploads.js'
 import { sendJson } from './json-response.js'
 import { MIME_TYPES, serveStatic } from './static-response.js'
+import { installNodeNetworkProxyFetch } from '../host/node-network-proxy.js'
+import { readNetworkProxySettings } from '@packages/mica-config/networkProxyStore.js'
+
+// Node 22 的内置 fetch 不认系统代理也不支持 per-request 代理参数：注册 undici 的 ProxyAgent
+// 实现；本机代理设置同步读，赶在启动后的第一份配置/会话请求之前生效（关闭代理时等同原生 fetch）。
+installNodeNetworkProxyFetch()
+readNetworkProxySettings()
 
 // host 通道统一计时：一次调用超过阈值就记 slow，并累计到 slowReport。
 const invokeLog = logger('invoke')

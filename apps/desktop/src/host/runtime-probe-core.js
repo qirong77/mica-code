@@ -8,6 +8,7 @@
  */
 
 import { normalizeRuntimeAddress } from '@packages/mica-web-shared/index.js'
+import { micaFetch } from '@packages/mica-common/networkProxy.js'
 
 export const PROBE_TIMEOUT_MS = 2000
 
@@ -23,7 +24,7 @@ export async function probeRuntime(input, timeoutMs = PROBE_TIMEOUT_MS) {
   const url = normalizeRuntimeAddress(input)
   if (!url) return { ok: false, error: '地址格式不正确' }
   try {
-    const response = await fetch(`${url}/api/health`, { signal: AbortSignal.timeout(timeoutMs) })
+    const response = await micaFetch(`${url}/api/health`, { signal: AbortSignal.timeout(timeoutMs) })
     if (!response.ok) return { ok: false, error: `目标地址返回 HTTP ${response.status}` }
     const body = await response.json()
     if (body?.app !== 'mica-code-app') return { ok: false, error: '目标地址不是 Mica Code 运行时' }

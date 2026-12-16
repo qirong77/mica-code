@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test'
-import { retryNoticeText, retryStatusLabel, statusLinePhase } from './ChatView'
+import { retryNoticeText, retryStatusView, statusLinePhase } from './ChatView'
 
 // 状态行的阶段与它的耗时是同一份判定：阶段文本由 statusLinePhase 决定，计时锚点也按它取
 // （working 取最早 running 工具的 startedAt，其余阶段取阶段起点）。这条规则得能挡住
@@ -31,13 +31,36 @@ describe('statusLinePhase', () => {
 describe('retry labels', () => {
   const retry = { attempt: 2, maxAttempts: 5, delayMs: 10000, error: 'provider 503' }
 
-  it('counts the remaining seconds down against the attempt out of the cap', () => {
-    expect(retryStatusLabel({ ...retry, startedAt: 1000 }, 1000)).toBe('10 秒后重试（2/5）')
-    expect(retryStatusLabel({ ...retry, startedAt: 1000 }, 1500)).toBe('10 秒后重试（2/5）')
-    expect(retryStatusLabel({ ...retry, startedAt: 1000 }, 8500)).toBe('3 秒后重试（2/5）')
-    // 到点还没等到下一次事件：不再写「0 秒后重试」。
-    expect(retryStatusLabel({ ...retry, startedAt: 1000 }, 12000)).toBe('即将重试（2/5）')
-    expect(retryStatusLabel(null)).toBe('')
+  it('counts the remaining seconds down during the delay and keeps the reason', () => {
+    const view = retryStatusView({ ...retry, startedAt: 1000 }, 1000)
+    expect(view.phase).toBe('waiting')
+    expect(view.text).toBe('请求失败，10 秒后重试（第 2/5 次）')
+    expect(view.error).toBe('provider 503')
+    expect(retryStatusView({ ...retry, startedAt: 1000 }, 1500).text).toBe(
+      '请求失败，10 秒后重试（第 2/5 次）'
+    )
+    expect(retryStatusView({ ...retry, startedAt: 1000 }, 8500).text).toBe(
+      '请求失败，3 秒后重试（第 2/5 次）'
+    )
+    expect(retryStatusView(null)).toBe(null)
+  })
+
+  it('switches to "waiting for the retried request" once the delay is over', () => {
+    // delay 到点：重试请求已经发出，不能还停在「即将重试」。
+    const sent = retryStatusView({ ...retry, startedAt: 1000 }, 11000)
+    expect(sent.phase).toBe('sending')
+    expect(sent.text).toBe('正在重试（第 2/5 次）· 请求已发出，等待响应')
+    // 请求卡在上游几分钟时，报的是「本次请求已等多久」。
+    const late = retryStatusView({ ...retry, startedAt: 1000 }, 1000 + 10000 + 134000)
+    expect(late.phase).toBe('sending')
+    expect(late.text).toBe('正在重试（第 2/5 次）· 本次请求已等 2m 14s')
+  })
+
+  it('puts the attempt, wait and failure reason in the tooltip', () => {
+    const view = retryStatusView({ ...retry, startedAt: 1000 }, 8500)
+    expect(view.title).toContain('第 2/5 次')
+    expect(view.title).toContain('3 秒后')
+    expect(view.title).toContain('错误：provider 503')
   })
 
   it('keeps the notice text in the same shape and appends the error', () => {

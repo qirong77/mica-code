@@ -6,6 +6,7 @@ import { CapabilitiesPage } from './pages/CapabilitiesPage.js';
 import { AppearancePage } from './pages/AppearancePage.js';
 import { ConfigPage } from './pages/ConfigPage.js';
 import { McpPage } from './pages/McpPage.js';
+import { NetworkProxyPage } from './pages/NetworkProxyPage.js';
 import { PluginsPage } from './pages/PluginsPage.js';
 import { RolesPage } from './pages/RolesPage.js';
 import { SessionsPage } from './pages/SessionsPage.js';
@@ -101,6 +102,7 @@ export function App({
           <div className="content-shell">
             {section === 'config' ? <ConfigPage /> : null}
             {section === 'appearance' ? <AppearancePage /> : null}
+            {section === 'network' ? <NetworkProxyPage /> : null}
             {section === 'stats' ? statsPage : null}
             {section === 'performance' ? <PerformancePage /> : null}
             {section === 'sessions' ? <SessionsPage /> : null}
@@ -153,6 +155,7 @@ function isSectionAvailable(candidate: string | null, statsAvailable: boolean): 
   const known: ConfigWebAppSection[] = [
     'config',
     'appearance',
+    'network',
     ...(statsAvailable ? (['stats'] as const) : []),
     'performance',
     'sessions',

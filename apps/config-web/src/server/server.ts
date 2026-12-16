@@ -16,6 +16,10 @@ import {
   sessionServiceFallbackMessage,
 } from '@packages/mica-config/sessionServiceConfig.js';
 import { SettingsServiceError } from '@packages/mica-config/settingsClient.js';
+import { readNetworkProxySettings } from '@packages/mica-config/networkProxyStore.js';
+
+// 本机网络代理设置同步读：配置页自己的云端请求也按这个设置走（关闭代理时等同原生 fetch）。
+readNetworkProxySettings();
 
 const IDLE_EXIT_DELAY_MS = 30_000;
 

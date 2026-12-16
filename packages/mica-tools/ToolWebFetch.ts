@@ -1,5 +1,6 @@
 import { LRUCache } from 'lru-cache';
 import TurndownService from 'turndown';
+import { micaFetch } from '@packages/mica-common/networkProxy.js';
 import { MicaTool } from './MicaTool.js';
 import type { ToolExecuteCallbacks } from './MicaTool.js';
 import { truncateDisplayText } from './utils/display.js';
@@ -280,7 +281,7 @@ export class ToolWebFetch extends MicaTool {
       throw new Error(`重定向次数超过 ${MAX_REDIRECTS} 次`);
     }
 
-    const response = await fetch(url, {
+    const response = await micaFetch(url, {
       signal,
       redirect: 'manual',
       headers: { Accept: 'text/html,text/markdown,text/plain,application/json,*/*' },

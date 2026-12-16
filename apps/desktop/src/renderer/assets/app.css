@@ -3714,8 +3714,27 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
 }
 
 .chat-status-retry {
+  display: inline-flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: 6px;
   color: var(--color-warn-soft);
   font-variant-numeric: tabular-nums;
+}
+
+.chat-status-retry-text {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+/* 重试原因跟在状态后面：一行放不下时先截原因（悬停看完整内容），次数、倒计时或已等
+   多久留在原地。 */
+.chat-status-retry-error {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-fg-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .chat-status-phase-elapsed {

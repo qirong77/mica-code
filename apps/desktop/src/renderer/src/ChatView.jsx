@@ -3070,9 +3070,9 @@ function RunElapsedLabel({ runStartedAt, visible = true }) {
   )
 }
 
-// 重试倒计时要实时走秒，和上面几个计时器一样单独成组件：留在 ChatView 里会让整个会话
-// 面板每秒重渲染 4 次。
-function RetryCountdownLabel({ retryInfo, visible = true }) {
+// 重试状态要实时走秒（倒计时 → 本次请求已等多久），和上面几个计时器一样单独成组件：
+// 留在 ChatView 里会让整个会话面板每秒重渲染 4 次。
+function RetryStatusLabel({ retryInfo, visible = true }) {
   const pageVisible = usePageVisible(visible)
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
@@ -3082,7 +3082,14 @@ function RetryCountdownLabel({ retryInfo, visible = true }) {
     const timer = window.setInterval(update, 250)
     return () => clearInterval(timer)
   }, [pageVisible, retryInfo])
-  return <span className="chat-status-retry">{retryStatusLabel(retryInfo, now)}</span>
+  const view = retryStatusView(retryInfo, now)
+  if (!view) return null
+  return (
+    <span className="chat-status-retry" data-phase={view.phase} title={view.title}>
+      <span className="chat-status-retry-text">{view.text}</span>
+      {view.error && <span className="chat-status-retry-error">{view.error}</span>}
+    </span>
+  )
 }
 
 /**
@@ -3413,17 +3420,60 @@ function statusLabel(phase, toolNames = []) {
   }
 }
 
-// 重试是 host 内部行为（10 次，间隔 2/4/8/16s 后封顶 30s），没有这两段文案时，
-// 等待期间与卡死无法区分：状态行倒计时到下一次重试还剩几秒、是第几次，会话里的 notice
-// 额外带上一次失败的原因。
-export function retryStatusLabel(retryInfo, now = Date.now()) {
-  if (!retryInfo) return ''
+// 重试是 host 内部行为（10 次，间隔 2/4/8/16s 后封顶 30s）。状态行要同时回答「为什么在
+// 重试、第几次了、还要等多久 / 已经等了多久」：只有倒计时时，delay 一过就停在「即将
+// 重试」（截图里的「即将重试（1/10）2m 14s」就是这种状态）——其实下一次请求早已发出，
+// 只是卡在上游还没回来，耗时是「本次请求已等」，不是「距下次重试」。
+// 所以分两段说，两段都带上一次失败的原因（状态行一行放不下，超长由 CSS 省略，完整内容
+// 在 title 里）：
+// - waiting：delay 还没走完，给距重发的秒数；
+// - sending：delay 已走完，重试请求已经发出，报它已经等了多久。
+export function retryStatusView(retryInfo, now = Date.now()) {
+  if (!retryInfo) return null
+  const attempt = `${Number(retryInfo.attempt) || 0}/${Number(retryInfo.maxAttempts) || 0}`
   const delayMs = Math.max(0, Number(retryInfo.delayMs) || 0)
-  const elapsedMs = Math.max(0, Number(now) - (Number(retryInfo.startedAt) || Number(now)))
-  const seconds = Math.ceil((delayMs - elapsedMs) / 1000)
-  const attempt = `${retryInfo.attempt}/${retryInfo.maxAttempts}`
-  // 时间到了还没收到下一次事件时停在「即将重试」，不写「0 秒后重试」。
-  return seconds > 0 ? `${seconds} 秒后重试（${attempt}）` : `即将重试（${attempt}）`
+  const startedAt = Number(retryInfo.startedAt) || Number(now)
+  const elapsedMs = Math.max(0, Number(now) - startedAt)
+  const remainingMs = delayMs - elapsedMs
+  const error = compactLine(String(retryInfo.error || ''), 400)
+  const errorLine = error ? `错误：${error}` : ''
+  const stopHint = '重试期间可点输入框右侧的「停止」按钮结束本轮'
+  if (remainingMs > 0) {
+    const seconds = Math.ceil(remainingMs / 1000)
+    return {
+      phase: 'waiting',
+      text: `请求失败，${seconds} 秒后重试（第 ${attempt} 次）`,
+      error,
+      title: [
+        `模型请求暂时失败，正在自动重试（下一次是第 ${attempt} 次）`,
+        `将在 ${seconds} 秒后重发`,
+        errorLine,
+        stopHint
+      ]
+        .filter(Boolean)
+        .join('\n')
+    }
+  }
+  // delay 到点后下一次请求已经发出：没有事件回来就说明还在等响应，时间锚点从那一刻起算。
+  const waitedMs = Math.max(0, elapsedMs - delayMs)
+  const hasWaited = Math.floor(waitedMs / 1000) > 0
+  return {
+    phase: 'sending',
+    text: `正在重试（第 ${attempt} 次）· ${
+      hasWaited ? `本次请求已等 ${formatLogElapsed(waitedMs)}` : '请求已发出，等待响应'
+    }`,
+    error,
+    title: [
+      `模型请求暂时失败，正在自动重试（第 ${attempt} 次）`,
+      hasWaited
+        ? `重试请求已发出，等待响应（本次请求已等 ${formatLogElapsed(waitedMs)}）`
+        : '重试请求已发出，等待响应',
+      errorLine,
+      stopHint
+    ]
+      .filter(Boolean)
+      .join('\n')
+  }
 }
 
 export function retryNoticeText(retryInfo) {
@@ -8251,11 +8301,15 @@ export function ChatView({
           <>
             <IconLoader2 size={11} className="animate-spin" />
             {activity.retryInfo && !stopping ? (
-              <RetryCountdownLabel retryInfo={activity.retryInfo} visible={visible} />
+              // 重试状态自带计时（倒计时 / 本次请求已等多久），不再叠一个没有说明的
+              // 阶段耗时。
+              <RetryStatusLabel retryInfo={activity.retryInfo} visible={visible} />
             ) : (
-              <span>{statusLabel(displayPhase, runningToolNames)}</span>
+              <>
+                <span>{statusLabel(displayPhase, runningToolNames)}</span>
+                <PhaseElapsedLabel startedAt={phaseElapsedStartedAt} visible={visible} />
+              </>
             )}
-            <PhaseElapsedLabel startedAt={phaseElapsedStartedAt} visible={visible} />
             {activeStreamTokenEstimate > 0 && (
               <span className="chat-status-token-delta">↓{activeStreamTokenEstimate} tokens</span>
             )}

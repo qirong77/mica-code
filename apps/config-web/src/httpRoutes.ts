@@ -8,6 +8,8 @@ export const httpRoutes: Record<ConfigWebActionName, HttpRoute> = {
   ping: { method: 'GET', path: '/api/ping' },
   readConfigFile: { method: 'GET', path: '/api/files/config' },
   writeConfigFile: { method: 'PUT', path: '/api/files/config' },
+  readNetworkProxy: { method: 'GET', path: '/api/details/network-proxy' },
+  writeNetworkProxy: { method: 'PUT', path: '/api/details/network-proxy' },
   testProvider: { method: 'POST', path: '/api/provider-test' },
   readMcpDetails: { method: 'GET', path: '/api/details/mcp' },
   writeMcpServers: { method: 'PUT', path: '/api/details/mcp' },

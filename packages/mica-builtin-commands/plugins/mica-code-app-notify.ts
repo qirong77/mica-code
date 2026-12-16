@@ -1,4 +1,5 @@
 import type { PluginContext } from '@packages/mica-plugin/index.js';
+import { micaFetch } from '@packages/mica-common/networkProxy.js';
 
 type NotifyEvent = {
   runtime?: { getCurrentSessionId?(): string };
@@ -142,7 +143,7 @@ async function postEvent(env: NotifyEnv, type: string, extra: Record<string, unk
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
-    const response = await fetch(url, {
+    const response = await micaFetch(url, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

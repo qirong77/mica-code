@@ -4,6 +4,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { logger } from '@packages/mica-diagnostics/index.js';
+import { micaFetch } from '@packages/mica-common/networkProxy.js';
 import type { McpServerConfig } from './config.js';
 
 export interface McpToolInfo {
@@ -113,6 +114,7 @@ function createTransport(config: McpServerConfig): StreamableHTTPClientTransport
   if ('url' in config) {
     return new StreamableHTTPClientTransport(new URL(config.url), {
       requestInit: config.headers ? { headers: config.headers as Record<string, string> } : undefined,
+      fetch: micaFetch,
     });
   }
   const transport = new StdioClientTransport({

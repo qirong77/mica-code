@@ -9,6 +9,7 @@ import {
   sessionServiceConfig
 } from '@packages/mica-config/sessionServiceConfig.js'
 import { fetchSessionService, readSessionServiceJson } from '@packages/mica-common/wireObfuscation.js'
+import { micaFetch } from '@packages/mica-common/networkProxy.js'
 
 const MAX_WAIT_MS = 25_000
 // Leave room within the 12s online window for a 5s timeout and a retry.
@@ -272,7 +273,7 @@ async function executeCommand(relay, localOrigin, command, token) {
   }
   const aborter = new AbortController()
   try {
-    const response = await fetch(target, {
+    const response = await micaFetch(target, {
       method: command.method,
       headers: forwardedHeaders(command.headers),
       body:

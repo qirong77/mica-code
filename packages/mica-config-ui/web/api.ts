@@ -7,6 +7,7 @@ import type {
   ConfigWebDesktopChecks,
   ConfigWebFilePayload,
   ConfigWebMcpDetails,
+  ConfigWebNetworkProxy,
   ConfigWebPerformanceDetails,
   ConfigWebPickDirectory,
   ConfigWebPickDirectoryOptions,
@@ -34,6 +35,9 @@ import type {
 export type ConfigWebClient = {
   readConfigFile(): Promise<ConfigWebFilePayload>;
   writeConfigFile(content: string): Promise<ConfigWebFilePayload>;
+  /** 本机网络代理设置（存本机，不随账号同步）。 */
+  readNetworkProxy(): Promise<ConfigWebNetworkProxy>;
+  writeNetworkProxy(input: ConfigWebNetworkProxy): Promise<ConfigWebNetworkProxy>;
   /**
    * 服务商配置的试连：拿表单上那四项发一次最小模型请求。
    *
@@ -181,6 +185,14 @@ export function readConfigFile(): Promise<ConfigWebFilePayload> {
 
 export function writeConfigFile(content: string): Promise<ConfigWebFilePayload> {
   return requireClient().writeConfigFile(content);
+}
+
+export function readNetworkProxy(): Promise<ConfigWebNetworkProxy> {
+  return requireClient().readNetworkProxy();
+}
+
+export function writeNetworkProxy(input: ConfigWebNetworkProxy): Promise<ConfigWebNetworkProxy> {
+  return requireClient().writeNetworkProxy(input);
 }
 
 export function readMcpDetails(): Promise<ConfigWebMcpDetails> {

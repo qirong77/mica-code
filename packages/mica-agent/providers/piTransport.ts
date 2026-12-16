@@ -1,4 +1,5 @@
 import { isRecord } from '@packages/mica-common/guards.js';
+import { micaFetch } from '@packages/mica-common/networkProxy.js';
 import type { Api, AssistantMessageEvent, Context, Model, StreamOptions } from '@earendil-works/pi-ai';
 import { normalizeContext } from '@earendil-works/pi-ai/utils/transcript';
 import { stream as chatStream } from '@earendil-works/pi-ai/api/openai-completions';
@@ -60,7 +61,7 @@ export type PiRequest = {
 
 /** Pi owns all wire encoding and SSE decoding; this seam only applies Mica's request policy. */
 export function streamPiRequest(request: PiRequest): AsyncIterable<AssistantMessageEvent> {
-  const fetchImpl = fetchWithReadableErrors();
+  const fetchImpl = fetchWithReadableErrors(micaFetch);
   const options: StreamOptions = {
     apiKey: request.options.apiKey || 'mica-local',
     signal: request.signal,

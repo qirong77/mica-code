@@ -1,4 +1,5 @@
 import { MicaTool } from '@packages/mica-tools/index.js';
+import { micaFetch } from '@packages/mica-common/networkProxy.js';
 import type { ToolExecuteCallbacks, ToolResult } from '@packages/mica-tools/index.js';
 import {
   buildControlDocs,
@@ -144,7 +145,7 @@ export class ControlTool extends MicaTool {
       ownerHeader: this.options.ownerHeader,
     });
     const timeoutMs = controlRequestTimeout(endpoint, params);
-    const response = await fetch(`${this.options.baseUrl}${request.path}`, {
+    const response = await micaFetch(`${this.options.baseUrl}${request.path}`, {
       method: request.method,
       headers: {
         ...request.headers,
@@ -205,7 +206,7 @@ export class ControlTool extends MicaTool {
   }
 
   private async loadCatalog(signal?: AbortSignal): Promise<ControlCatalog> {
-    const response = await fetch(joinUrl(this.options.baseUrl, this.options.docsPath), {
+    const response = await micaFetch(joinUrl(this.options.baseUrl, this.options.docsPath), {
       headers: { accept: 'application/json' },
       signal: abortSignal(signal, 8000),
     }).catch((error) => {

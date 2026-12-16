@@ -44,9 +44,10 @@ setConfigWebEditor(MyEditor)   // value/language/readOnly/reveal/onChange，见 
 render(<ConfigWebApp />)
 ```
 
-- 宿主里要开一块「整页」时用 `PageFrame`（`title` / `description` / `path` / `actions` + 可滚内容区）：设置页九个页签都用它，别自己再拼页头与滚动区，否则同一个应用会出现两种页头高度。
+- 宿主里要开一块「整页」时用 `PageFrame`（`title` / `description` / `path` / `actions` + 可滚内容区）：设置页各页签都用它，别自己再拼页头与滚动区，否则同一个应用会出现两种页头高度。
 - 宿主可以带 `initialSection` / `initialPluginId` 决定打开时落在哪一页（桌面端设置按钮进 config、插件菜单进 plugins 的某个插件详情），带 `onClose`（`closeLabel` 改文案）时侧栏顶部出现「返回对话」；浏览器宿主不传，导航完全由地址栏 `?section=` / `?plugin=` 驱动。
 - **Appearance**（主题：跟随系统 / 浅色 / 深色）由宿主注册的主题能力提供（`setConfigWebThemeHost`，见 `web/theme.ts`）：桌面宿主存运行时 ui-state，浏览器宿主存 localStorage；页面（`web/pages/AppearancePage.tsx`）只展示与转发，点卡片立即生效。没注册时侧栏不出现这一页。
+- **Network**（网络代理，`web/pages/NetworkProxyPage.tsx`）：本机设置，三选一——关闭（直连，与没有这个设置时完全一致）、自动（跟随系统代理，读 macOS 网络里的 HTTP/HTTPS 代理）、手动（填一个 HTTP 代理地址）。存 `$MICA_HOME/settings.sqlite3` 的 `network-proxy` 行，不随账号同步也不进配置文档；只作用于 Mica 自己的出网请求，本地/私网地址始终直连，切换后下一个请求即生效（运行时按 settings.sqlite3 的修改时间刷新）。一次真实变更写盘成功后，页面用 `DialogHost` 询问是否重新加载当前页面，让已有连接按新出口恢复；一次编辑只问一次，取消不会回滚已保存的设置。
 - 插件目录的图标来自清单的 `icon` 字段，映射表在 `web/pluginIcons.tsx`（未登记的名字回落 `puzzle`）。同一张表也用来画会话右键菜单里插件项的图标（清单 `desktop.sessionMenu` 每项可写 `icon`）。桌面端插件菜单只取图标，经 `@mica-config-ui/pluginIcons` alias 引入，不把整份页面拉进主 bundle。
 
 - `createConfigDataClient` 把页面方法的参数组合成具名对象。浏览器宿主的 `http-client.ts` 和 Bun 服务端共用 `apps/config-web/src/httpRoutes.ts` 中的 HTTP 方法、路径和会话视图，页面使用 CDN 版 monaco。

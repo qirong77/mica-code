@@ -4,6 +4,7 @@ import { resolveMicaHome } from '@packages/mica-config/brand.js';
 import { randomUUID } from 'node:crypto';
 import { gunzipSync } from 'node:zlib';
 import { clearResolvedModelRules, orderEffortLevels } from '@packages/mica-config/getModelRule.js';
+import { micaFetch } from '@packages/mica-common/networkProxy.js';
 import type { ModelRule } from '@packages/mica-config/types.js';
 import { nativeEffortPatch } from '@packages/mica-config/nativeModelRules.js';
 import { modelsDevSeedBase64 } from './seed/models-dev.seed.js';
@@ -170,7 +171,7 @@ function refreshModels(signal?: AbortSignal): Promise<ModelsPayload> {
   if (refreshPromise) return refreshPromise;
 
   const requestSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(15_000)]) : AbortSignal.timeout(15_000);
-  const request = fetch(MODELS_URL, { signal: requestSignal }).then(async (response) => {
+  const request = micaFetch(MODELS_URL, { signal: requestSignal }).then(async (response) => {
     if (!response.ok) throw new Error(`models.dev request failed: ${response.status} ${response.statusText}`);
     const payload = (await response.json()) as ModelsPayload;
     if (!isModelsPayload(payload)) throw new Error('models.dev returned an invalid payload');

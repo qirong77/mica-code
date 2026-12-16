@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import setupModelEffortContext from '@packages/mica-builtin-commands/startup/model-effort-context/index.js';
 import { ensureMachineIdentity, micaConfig } from '@packages/mica-config/index.js';
+import { micaFetch } from '@packages/mica-common/networkProxy.js';
 import { cloudSessionEnabled } from '@packages/mica-session/index.js';
 import { contextUsageMeta } from '@packages/mica-context/contextUsage.js';
 import { VERSION_LABEL, resolveMicaHome } from '@packages/mica-config/brand.js';
@@ -1049,7 +1050,7 @@ async function loadCodexImage(
     if (!match) throw new Error('image url must be a base64 data URL or an http(s) URL');
     bytes = Buffer.from(match[1]!, 'base64');
   } else if (source?.startsWith('http://') || source?.startsWith('https://')) {
-    const response = await fetch(source, { signal: AbortSignal.timeout(30_000) });
+    const response = await micaFetch(source, { signal: AbortSignal.timeout(30_000) });
     if (!response.ok) throw new Error(`image download failed with HTTP ${response.status}`);
     const length = Number(response.headers.get('content-length') ?? 0);
     if (length > CODEX_IMAGE_MAX_BYTES) throw new Error('image is larger than 20 MiB');

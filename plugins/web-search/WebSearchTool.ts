@@ -1,4 +1,5 @@
 import { LRUCache } from 'lru-cache';
+import { micaFetch } from '@packages/mica-common/networkProxy.js';
 import { MicaTool } from '@packages/mica-tools/index.js';
 import type { ToolExecuteCallbacks } from '@packages/mica-tools/index.js';
 import { truncateDisplayText } from '@packages/mica-tools/utils/display.js';
@@ -159,7 +160,7 @@ export class WebSearchTool extends MicaTool {
 
     let response: Response;
     try {
-      response = await fetch(`${baseUrl}/search?${params.toString()}`, {
+      response = await micaFetch(`${baseUrl}/search?${params.toString()}`, {
         signal,
       });
     } catch (error) {

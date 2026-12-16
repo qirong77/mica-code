@@ -3,6 +3,7 @@ import { gunzip, gzip } from 'node:zlib';
 import { createGunzip } from 'node:zlib';
 import { request as httpsRequest } from 'node:https';
 import { Readable } from 'node:stream';
+import { micaFetch } from './networkProxy.js';
 
 export const MICA_WIRE_HEADER = 'x-mica-wire';
 export const MICA_WIRE_VERSION = '1';
@@ -136,11 +137,14 @@ export async function fetchSessionService(
   }
   init.signal?.throwIfAborted();
   onSending?.(body instanceof Uint8Array ? body.byteLength : 0);
+  const directFetch = fetchImpl === globalThis.fetch;
+  // 传入的全局 fetch 走本机代理设置（关闭代理时 micaFetch 就是原生 fetch）。
+  const requestFetch: SessionServiceFetch = directFetch ? micaFetch : fetchImpl;
   let response: Response;
   try {
-    response = await fetchImpl(url, { ...init, headers, body });
+    response = await requestFetch(url, { ...init, headers, body });
   } catch (error) {
-    if (fetchImpl !== globalThis.fetch || !isCertificateVerificationError(error)) throw error;
+    if (!directFetch || !isCertificateVerificationError(error)) throw error;
     try {
       response = await fetchSessionServiceWithNode(url, { ...init, headers, body });
     } catch (fallbackError) {
