@@ -77,6 +77,33 @@ describe('session lifecycle and account usage API', () => {
     }
   });
 
+  it('persists titleSource on PATCH so a manual rename is visible to clients after reload', async () => {
+    const f = await fixture();
+    try {
+      await f.request('/v1/sessions', { id: 'renamed' });
+      const lease = (await f.request('/v1/sessions/renamed/lease', { ownerId: 'writer' })).json.data.id;
+      const invalid = await f.request(
+        '/v1/sessions/renamed',
+        { leaseId: lease, expectedRevision: 0, title: '手动标题', titleSource: 'somebody' },
+        'PATCH',
+      );
+      expect(invalid.response.status).toBe(422);
+      const patched = await f.request(
+        '/v1/sessions/renamed',
+        { leaseId: lease, expectedRevision: 0, title: '手动标题', titleSource: 'manual' },
+        'PATCH',
+      );
+      expect(patched.response.status).toBe(200);
+      const detail = (await f.request('/v1/sessions/renamed')).json.data;
+      expect(detail.title).toBe('手动标题');
+      expect(detail.metadata).toMatchObject({ titleSource: 'manual' });
+    } finally {
+      await new Promise<void>((resolve) => f.server.close(() => resolve()));
+      f.db.close();
+      await rm(f.root, { recursive: true, force: true });
+    }
+  });
+
   it('records creator provenance from the request and never overwrites it', async () => {
     const f = await fixture();
     const machineA = '11111111-1111-4111-8111-111111111111';

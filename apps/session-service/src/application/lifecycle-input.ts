@@ -42,8 +42,19 @@ export function writerInput(body: Body) {
   return { leaseId: text(body.leaseId, 'leaseId'), expectedRevision: revision(body.expectedRevision) };
 }
 
+function titleSource(value: unknown): 'derived' | 'auto' | 'manual' | undefined {
+  if (value === undefined) return undefined;
+  if (value !== 'derived' && value !== 'auto' && value !== 'manual')
+    throw invalid('titleSource must be derived, auto or manual');
+  return value;
+}
+
 export function metadataInput(body: Body) {
-  return { title: optionalText(body, 'title', 2000), cwd: optionalText(body, 'cwd', 4096) };
+  return {
+    title: optionalText(body, 'title', 2000),
+    cwd: optionalText(body, 'cwd', 4096),
+    titleSource: titleSource(body.titleSource),
+  };
 }
 
 export function usageSource(value: unknown): UsageSource {

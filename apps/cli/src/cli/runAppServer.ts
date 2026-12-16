@@ -295,6 +295,15 @@ export async function runAppServer(options: AppServerOptions): Promise<void> {
     executor?.abort();
     projector?.dispose();
     await Promise.all([
+      // 退出前先把会话租约交还。轮次的 finalizer 可能还没跑到 release（卡在模型请求或
+      // 一次慢 checkpoint 上），不主动释放的话云端租约要等 TTL（30s）过期才消失，这段
+      // 时间里下一次发送会拿到 lease_conflict，被报成「该会话正在另一个窗口或终端运行」。
+      // 这一步不等在途写盘，且有上限：网络慢也不会拖住退出。
+      cleanupTask(
+        'release session leases',
+        () => sessionController?.releaseHeldTurnLeases() ?? Promise.resolve(),
+        4_000,
+      ),
       cleanupTask('stop subagents', () => subagentTasks?.stop()),
       cleanupTask('stop background tools', () =>
         terminateCurrentBackgroundTasks({ signal: 'SIGTERM', forceAfterMs: 1500 }),
@@ -842,6 +851,14 @@ export async function runAppServer(options: AppServerOptions): Promise<void> {
       });
   }
 
+  // `shutdown` 通知或 stdin 关闭（桌面端关了页签 / 退了应用）：先中止在跑的一轮并交还
+  // 租约，再 drain 在途请求——drain 可能等很久（例如卡住的维护任务），租约不能排在它后面。
+  executor?.abort();
+  await cleanupTask(
+    'release session leases',
+    () => sessionController?.releaseHeldTurnLeases() ?? Promise.resolve(),
+    4_000,
+  );
   await requests.drain();
   await exit(0);
 }

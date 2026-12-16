@@ -221,6 +221,39 @@ export class SessionController {
     } else await lease.release();
   }
 
+  /**
+   * 宿主要退出时（SIGTERM / stdin 关闭 / shutdown 通知）把本控制器还握着的租约交回去。
+   *
+   * 正常收尾由轮次 finalizer 释放租约；但进程被终止时那一轮可能还没跑到 release
+   * （卡在模型请求里，或正在做一次慢 checkpoint）。云端租约在服务端按 TTL（30s）过期，
+   * 没人显式释放的话，这段时间里下一次发送都会拿到 lease_conflict，被报成「该会话正在
+   * 另一个窗口或终端运行」。这里不等在途 checkpoint，直接把租约本身交还（清掉续租定时器
+   * 并在服务端删除）。
+   */
+  async releaseHeldTurnLeases(): Promise<void> {
+    const cloud = [...this.cloudLeases.values()];
+    const local = [...this.turnLeases.values()];
+    this.cloudLeases.clear();
+    this.turnLeases.clear();
+    await Promise.all([
+      ...cloud.map((lease) => {
+        const clearPresence = this.presenceCleanups.get(lease);
+        if (clearPresence) {
+          this.presenceCleanups.delete(lease);
+          clearPresence();
+        }
+        return lease.release().catch(() => undefined);
+      }),
+      ...local.map((lease) => {
+        try {
+          lease.release();
+        } catch {
+          /* best effort */
+        }
+      }),
+    ]);
+  }
+
   async refreshFromStoreAsync(): Promise<ResumeSessionResult | null> {
     if (!this.cloud) return this.refreshFromStore();
     const lease = this.cloudLeases.get(this.currentSessionId);

@@ -123,6 +123,21 @@ describe('SessionController', () => {
     }
   });
 
+  it('releases held turn leases at shutdown so the next sender is not blocked', async () => {
+    const { micaSession } = await import('@packages/mica-session/index.js');
+    const store = { load: () => persistedSession('test'), save: vi.fn() };
+    const controller = await sessionController(store);
+    const sessionId = controller.getCurrentSessionId();
+    const lease = controller.acquireTurnLease()!;
+    expect(lease.isHeld()).toBe(true);
+    await controller.releaseHeldTurnLeases();
+    expect(lease.isHeld()).toBe(false);
+    // 进程退出时没走到轮次 finalizer 的 release：租约已被交还，下一位发送方可以直接拿到。
+    const next = micaSession.acquireTurnLease(sessionId);
+    expect(next).toBeTruthy();
+    next?.release();
+  });
+
   it('keeps a bound remote host from following changes of directory or ownership, or recreating a deleted conversation', async () => {
     const { SessionController } = await import('./SessionController.js');
     const machineId = '11111111-1111-4111-8111-111111111111';

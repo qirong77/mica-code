@@ -6,7 +6,11 @@ export interface WriterMutation {
   expectedRevision: number;
 }
 
-type Metadata = { title?: string | null; cwd?: string | null };
+type Metadata = {
+  title?: string | null;
+  cwd?: string | null;
+  titleSource?: 'derived' | 'auto' | 'manual';
+};
 export type PatchSessionInput = WriterMutation & Metadata & { parentSessionId?: string | null };
 export type ForkSessionInput = Metadata & { id?: string; expectedRevision?: number };
 
@@ -33,7 +37,9 @@ export function patchSession(db: Database, session: Session, input: PatchSession
   const title = input.title === undefined ? session.title : input.title;
   const cwd = input.cwd === undefined ? session.cwd : input.cwd;
   const parent = input.parentSessionId === undefined ? session.parentSessionId : input.parentSessionId;
-  if (title === session.title && cwd === session.cwd && parent === session.parentSessionId) return;
+  const metadataChanged = input.titleSource !== undefined && input.titleSource !== session.metadata.titleSource;
+  const metadata = metadataChanged ? { ...session.metadata, titleSource: input.titleSource } : session.metadata;
+  if (title === session.title && cwd === session.cwd && parent === session.parentSessionId && !metadataChanged) return;
   // The execution workspace is part of a conversation's identity. Once a real
   // message exists, moving the session would make the same transcript refer to
   // a different machine/project. Enforce this at the service boundary rather
@@ -45,9 +51,9 @@ export function patchSession(db: Database, session: Session, input: PatchSession
     if (hasConversation) throw new SessionTreeConflict('A session with conversation cannot change its execution directory');
   }
   checkParent(db, session.userId, session.id, parent);
-  db.query(`UPDATE sessions SET title = ?, cwd = ?, parent_session_id = ?, updated_at = ?,
+  db.query(`UPDATE sessions SET title = ?, cwd = ?, parent_session_id = ?, metadata_json = ?, updated_at = ?,
     content_revision = content_revision + 1 WHERE id = ? AND user_id = ?`)
-    .run(title, cwd, parent, at, session.id, session.userId);
+    .run(title, cwd, parent, JSON.stringify(metadata), at, session.id, session.userId);
   change(session.id, 'updated', session.contentRevision + 1);
 }
 

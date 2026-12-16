@@ -5789,6 +5789,16 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
   display: none;
 }
 
+/* 分享链接只开放对话本身：路径、分支、插件快捷操作都在输入框上方，但对拿到链接的人不可用。 */
+.chat-workspace-toolbar[aria-disabled='true'] {
+  opacity: 0.55;
+  user-select: none;
+}
+
+.chat-workspace-toolbar[aria-disabled='true'] * {
+  pointer-events: none;
+}
+
 .chat-workspace-toolbar .arco-btn {
   box-sizing: border-box;
   display: inline-flex;

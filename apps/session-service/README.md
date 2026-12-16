@@ -125,7 +125,7 @@ key 形如 `^[a-z][a-z0-9-]{0,63}$`；单份文档序列化后上限 2 MB；每�
 `machineId` 重复登记是幂等的，重命名冲突返回 `409 machine_name_conflict`，且不会改掉旧名称。
 该接口沿用服务现有的 Bearer 准入控制（若服务配置了 token），不会新增认证方式或移除现有控制。
 
-生命周期接口还包括 `PATCH/DELETE /v1/sessions/:id`、`POST /v1/sessions/:id/fork`、`GET/POST /v1/usage`。删除是 tombstone：正文和对象引用回收，但 usage 账单保留；fork 只复制当前仍存在的内容与插件状态，不复制账单。
+生命周期接口还包括 `PATCH/DELETE /v1/sessions/:id`、`POST /v1/sessions/:id/fork`、`GET/POST /v1/usage`。删除是 tombstone：正文和对象引用回收，但 usage 账单保留；fork 只复制当前仍存在的内容与插件状态，不复制账单。`PATCH` 可改 `title` / `cwd` / `parentSessionId` / `titleSource`（`derived` / `auto` / `manual`），`titleSource` 写进会话 metadata；手动改名要一起带上 `titleSource: "manual"`，否则重载后插件仍会把它当自动标题覆盖。
 
 `GET /v1/stats?from=YYYY-MM-DD&to=YYYY-MM-DD` 在服务端完成用量聚合：`sessions` 只含所选区间的会话 × 本地日明细，`activity` 是完整历史每日一行的会话数、请求、轮次和 token 汇总，供日历与连续活跃天数使用。省略日期参数时返回全部明细；非法日期或反向区间返回 422。桌面端不再为默认的 7 天视图下载全部会话历史，服务端按区间做 10 秒短缓存，并合并在途的相同请求。SQL 侧只在有 usage 的会话列表上做一次 `IN` 子查询并读一次会话 metadata 的 `model` / `providerId` / `turnState`；逐条 `usage_daily` 行不再 `json_extract(sessions.metadata_json)`（线上单行可达 1MB，按行解析会把 stats 拖到秒级），也不在 SQL 里排序，模型回退与时间范围由 JS 聚合处理。
 

@@ -100,8 +100,10 @@ export function BrowserWindowsButton({ browsers = [], flashes = {}, onToggle, on
           </MenuItem>
         </MenuList>
       }
-      popupVisible={open}
-      onVisibleChange={setOpen}
+      popupVisible={open && !disabled}
+      onVisibleChange={(next) => {
+        if (!disabled) setOpen(next)
+      }}
       // 悬停和点击都只控制列表，不直接唤出或新建窗口。
       trigger={['click', 'hover']}
       position="br"

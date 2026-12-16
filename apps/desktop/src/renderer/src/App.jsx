@@ -2529,6 +2529,14 @@ export default function App({ takeInitialPreview } = {}) {
         : null,
     [activeNode?.sessionId, sessions]
   )
+  // 分享链接打开的是某个具体会话：浏览器标签标题跟着会话名走，而不是固定的站点名。
+  const shareSessionTitle = shareView
+    ? String(activeSessionRow?.title || activeNode?.text || '').trim()
+    : ''
+  useEffect(() => {
+    if (!shareView || !shareSessionTitle) return
+    document.title = shareSessionTitle
+  }, [shareView, shareSessionTitle])
   // 顶栏图标按「当前这条会话」归属：只显示这条会话自己开的窗口，切走就一起消失。
   // 没有归属的窗口不在这里出现——主进程会直接把它们销毁（归属是图标的唯一依据）。
   const activeBrowsers = useMemo(() => nodeBrowsers(browsers, activeNode), [browsers, activeNode])
@@ -3291,6 +3299,7 @@ export default function App({ takeInitialPreview } = {}) {
       {...cwdHover.hoverProps}
       ref={cwdButtonRef}
       type="button"
+      disabled={shareView}
       title={
         !cwdValid
           ? `${activeCwd}\n当前目录不存在或已被移动，点击切换正确的项目目录`
@@ -3326,6 +3335,7 @@ export default function App({ takeInitialPreview } = {}) {
       {...branchHover.hoverProps}
       ref={branchButtonRef}
       type="button"
+      disabled={shareView}
       title={`切换或创建 Git 分支 · ${branchName}`}
       aria-label="选择 Git 分支"
       aria-haspopup="dialog"
@@ -3639,11 +3649,13 @@ export default function App({ takeInitialPreview } = {}) {
                       key={terminal.id}
                       iconOnly
                       type="button"
+                      disabled={shareView}
                       title={title}
                       aria-label={title}
                       aria-pressed={terminal.windowVisible}
                       {...longPressHandlers(() => closeTerminalControl(terminal))}
                       onContextMenu={(event) => {
+                        if (shareView) return
                         event.preventDefault()
                         closeTerminalControl(terminal)
                       }}
@@ -3669,6 +3681,7 @@ export default function App({ takeInitialPreview } = {}) {
                 <BrowserWindowsButton
                   browsers={activeBrowsers}
                   flashes={controlFlashes}
+                  disabled={shareView}
                   onToggle={toggleBrowser}
                   onClose={closeBrowser}
                   onCreate={createBrowser}
@@ -3676,6 +3689,7 @@ export default function App({ takeInitialPreview } = {}) {
                 <ArcoAction
                   iconOnly
                   type="button"
+                  disabled={shareView}
                   title={activeTerminalOpen ? '收起终端 (Ctrl+`)' : '展开终端 (Ctrl+`)'}
                   aria-label={activeTerminalOpen ? '收起终端' : '展开终端'}
                   aria-pressed={activeTerminalOpen}
@@ -3687,6 +3701,7 @@ export default function App({ takeInitialPreview } = {}) {
                 <ArcoAction
                   type="button"
                   iconOnly={!gitBadge}
+                  disabled={shareView}
                   title={
                     view === 'files'
                       ? '返回对话'

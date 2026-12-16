@@ -103,4 +103,16 @@ describe('App header icon actions', () => {
       expect(action).not.toContain('{badge && (')
     }
   })
+
+  test('locks the header window controls in share view', () => {
+    const start = source.lastIndexOf('<header', source.indexOf('data-header-actions'))
+    const header = source.slice(start, source.indexOf('</header>', start))
+    expect(header.match(/disabled=\{shareView\}/g)?.length).toBeGreaterThanOrEqual(4)
+    expect(header).toContain('disabled={shareView}')
+  })
+
+  test('share link document title follows the session title', () => {
+    expect(source).toContain('document.title = shareSessionTitle')
+    expect(source).toContain('activeSessionRow?.title || activeNode?.text')
+  })
 })

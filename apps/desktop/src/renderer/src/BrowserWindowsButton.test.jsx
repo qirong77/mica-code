@@ -57,4 +57,14 @@ describe('BrowserWindowsButton', () => {
     expect(html).toContain('>3</span>')
     expect(html).toContain('aria-expanded="false"')
   })
+
+  test('disabled looks closed and cannot open the window list', () => {
+    const html = render({
+      browsers: [{ id: 'brw-1', label: '订单页', visible: true }],
+      disabled: true
+    })
+    expect(html).toContain('disabled')
+    expect(source).toContain('popupVisible={open && !disabled}')
+    expect(source).toContain('if (!disabled) setOpen(next)')
+  })
 })

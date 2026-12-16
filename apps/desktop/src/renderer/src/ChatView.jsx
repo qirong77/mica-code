@@ -2954,17 +2954,13 @@ function ChatContextMenu({ menu, onAction, onClose, commitRunning = false, plugi
       title: commitRunning ? 'commit 任务正在执行' : undefined
     },
     { id: 'fork', label: 'Fork', icon: IconGitFork, disabled: !menu.hasSession || menu.running },
-    ...(window.mica.cloudSessions
-      ? []
-      : [
-          {
-            id: 'share',
-            label: '分享链接',
-            title: '复制一条指向这个会话的地址：打开的人从这条会话开始，看到的界面与本机一样',
-            icon: IconShare,
-            disabled: !menu.hasSession
-          }
-        ]),
+    {
+      id: 'share',
+      label: '分享链接',
+      title: '复制一条指向这个会话的地址：打开的人从这条会话开始，看到的界面与本机一样',
+      icon: IconShare,
+      disabled: !menu.hasSession
+    },
     {
       id: 'detail',
       label: '查看详情',
@@ -8701,6 +8697,8 @@ export function ChatView({
                 className="chat-workspace-toolbar"
                 role="group"
                 aria-label="对话上下文与快捷操作"
+                inert={window.mica.shareView ? true : undefined}
+                aria-disabled={window.mica.shareView ? 'true' : undefined}
               >
                 {foreignSession ? (
                   <span

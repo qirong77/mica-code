@@ -102,6 +102,13 @@ const NOTIFY_TIMEOUT_MS = 1500
 const ABORT_FORCE_KILL_MS = 5000
 /** 停止时取回排队消息的等待上限：这是交互动作，不该为一条可能不存在的队列陪等。 */
 const ABORT_RECALL_TIMEOUT_MS = 1500
+/**
+ * 关宿主的宽限：app-server 退出前要把会话租约交还（云端那是一次真实的 DELETE 请求）。
+ * 以前 500ms 就 SIGKILL，收尾被截断，租约一直留到 TTL 过期（30s），期间下一次发送会被
+ * 报成「该会话正在另一个窗口或终端运行」。宽限期后先 SIGTERM 走同一套收尾，再不退才 SIGKILL。
+ */
+const HOST_SHUTDOWN_GRACE_MS = 4000
+const HOST_TERMINATE_SIGKILL_MS = 1500
 const MAX_STDERR_CHARS = 32 * 1024
 const MAX_QUEUED_RUNS = 50
 
@@ -1890,16 +1897,29 @@ function terminateHostRun(run) {
   } catch {
     // ignore
   }
-  const timer = setTimeout(() => {
-    if (run.child) {
+  const child = run.child
+  if (!child) return
+  let sigkillTimer
+  const sigtermTimer = setTimeout(() => {
+    try {
+      child.kill('SIGTERM')
+    } catch {
+      // ignore
+    }
+    sigkillTimer = setTimeout(() => {
       try {
-        run.child.kill('SIGKILL')
+        child.kill('SIGKILL')
       } catch {
         // ignore
       }
-    }
-  }, 500)
-  timer.unref?.()
+    }, HOST_TERMINATE_SIGKILL_MS)
+    sigkillTimer.unref?.()
+  }, HOST_SHUTDOWN_GRACE_MS)
+  sigtermTimer.unref?.()
+  child.once('close', () => {
+    clearTimeout(sigtermTimer)
+    clearTimeout(sigkillTimer)
+  })
 }
 
 function disposeHost(id) {
@@ -2420,7 +2440,13 @@ export function registerChatIpc() {
     }
     if (cloudMode()) {
       try {
-        const result = await cloudSessionClient().update(target, { title: nextTitle })
+        // 手动改名要一起写上标题来源：插件自动改名靠 titleSource === 'manual' 判断
+        // 「用户命名过，不许覆盖」，只改 title 会让云端元数据仍停在 derived / auto，
+        // 下一轮自动起标题就把用户写下的名字盖掉。
+        const result = await cloudSessionClient().update(target, {
+          title: nextTitle,
+          titleSource: 'manual'
+        })
         notifySessionListChanged()
         return { ok: true, title: result?.title || nextTitle }
       } catch (error) {
