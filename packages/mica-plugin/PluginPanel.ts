@@ -370,21 +370,28 @@ export type PluginPanelView = {
 };
 
 /**
- * 视图给出的一枚快捷按钮：比清单里那份窄，只有「点了做什么」两种落点。
+ * 视图给出的一枚快捷按钮：比清单里那份窄，只有「点了做什么」三种落点。
  *
  * `id` 在视图里必填（清单里可选）：同一块面板的按钮会随视图刷新反复下发，宿主按 id 认
  * 「还是那一个按钮」，否则每一次刷新都等于换了一批按钮，点击中的那颗会闪。
  *
- * 不给菜单：要「一个按钮展开一层」就写进清单（`shortcuts[].menu`，条目仍由视图现给），
- * 那本来就是静态入口 + 动态内容的分工，不必让运行期也能造入口。
+ * `menu` 与清单里的 `shortcuts[].menu` 同一个意思：悬停/点击展开一层由视图的 `menus` 现给的
+ * 条目（按 key 取）。运行期给的按钮也可以带 `menu`——「当前选中的需求」这种入口只有运行期
+ * 才知道叫什么名字，条目本来也随状态变，放进清单是写不出来的。
  */
 export type PluginPanelViewShortcut = {
   id: string;
   label: string;
-  /** 点了执行哪个动作（`PluginPanelActionInput.action`）；与 `section` 二选一。 */
+  /** 点了执行哪个动作（`PluginPanelActionInput.action`）；与 `section` / `menu` 至少给一个。 */
   action?: string;
-  /** 点了打开面板并展开同名分区；与 `action` 二选一。 */
+  /** 点了打开面板并展开同名分区；与 `action` / `menu` 至少给一个。 */
   section?: string;
+  /**
+   * 悬停/点击展开视图 `menus[menu]` 那一层菜单；与清单里的 `shortcuts[].menu` 同一份形状。
+   *
+   * 只给 `menu` 不给 `action`/`section` 时：悬停或点击都展开菜单，不执行动作。
+   */
+  menu?: string;
   /**
    * 点它时随动作一起回传的 `key`（`PluginPanelActionInput.key`）。
    *
@@ -1229,9 +1236,12 @@ function viewShortcutsOf(value: unknown): PluginPanelViewShortcut[] | undefined 
     if (!label) continue;
     const action = text(raw.action, MAX_ACTION_ID);
     const section = text(raw.section, 60);
+    // 菜单名超出上限时截断会指向一块不存在的菜单：宁可当没写，也不做一次认不出的跳转。
+    const rawMenu = typeof raw.menu === 'string' ? raw.menu.trim() : '';
+    const menu = rawMenu.length > 0 && rawMenu.length <= 40 ? rawMenu : '';
     // `action` 与 `section` 同时给时按 `action` 画（与清单里的那条规则一致：点击做什么
-    // 只有一件事），两个都没有就没有落点。
-    if (!action && !section) continue;
+    // 只有一件事）；`menu` 只是悬停/点击展开的那一层，三者都没有就没有落点。
+    if (!action && !section && !menu) continue;
     const key = text(raw.key, MAX_ACTION_ID);
     const style = shortcutStyleOf(raw.style);
     const preview = shortcutPreviewOf(raw.preview);
@@ -1240,6 +1250,7 @@ function viewShortcutsOf(value: unknown): PluginPanelViewShortcut[] | undefined 
       label,
       ...(action ? { action } : {}),
       ...(!action && section ? { section } : {}),
+      ...(menu ? { menu } : {}),
       ...(key ? { key } : {}),
       ...(style ? { style } : {}),
       ...(preview ? { preview } : {}),

@@ -1,18 +1,26 @@
 import type { PluginContext } from '@packages/mica-plugin/index.js';
-import { QUICK_BUTTONS_STATE_VERSION, readQuickButtons, type QuickButton } from './buttons.js';
+import {
+  QUICK_BUTTONS_STATE_VERSION,
+  normalizeQuickButtonsState,
+  type QuickButton,
+} from './buttons.js';
 import { createPanelHandler } from './panel.js';
-import { renderQuickButtonsPrompt } from './prompt.js';
+import { readProjectQuickButtons, resolvedSelections } from './project.js';
+import { renderQuickButtonsPrompt, type QuickPromptSelection } from './prompt.js';
 import { QuickButtonsTool, type QuickButtonsStore } from './QuickButtonsTool.js';
 
 /**
- * `quick-buttons`：输入框上方那一排「点一下就能打开」的链接。
+ * `quick-buttons`：输入框上方那一排「点一下就能打开」的链接，以及项目配置里的选择器胶囊。
  *
- * 两块能力，各自独立：
+ * 三块能力，各自独立：
  *
  * - **工具** `quick_buttons`：模型给整排按钮（本会话的 `pluginState`），全由它决定；
  * - **视图**：按钮由视图在运行期给出（清单 `dynamicShortcuts`），点一下回到插件的 `run`。
- *   用户那边没有这个面板——清单写 `menu: false`，输入框左下角「＋」菜单里看不到它，
- *   也没有维护界面：不是每件事都值得开口让模型做。
+ *   项目目录的 `.mica/quick-buttons.json` 里的静态按钮与选择器也由它摊出来（见 `project.ts`）：
+ *   选择器是一颗「需求：xxx」的胶囊，悬停/点击展开 `view.menus` 里的选项，选了把选中值写回
+ *   本会话状态，并在提示词末尾带上「当前选择」——模型因此知道用户正在做哪一个；
+ * - **用户那边没有这个面板**：清单写 `menu: false`，输入框左下角「＋」菜单里看不到它，
+ *   也没有维护界面。
  *
  * 工具在所有宿主里都注册：`mica exec` / TUI 里按钮没有落点，但工具结果会把每个地址摊平成
  * 可读的链接——CLI 里这个能力的形态就是那几行。因此清单的 `requires` 不写 `desktop`。
@@ -25,10 +33,26 @@ export default function setupQuickButtons(ctx: PluginContext): void {
   if (!state) throw new Error('quick-buttons 需要宿主提供 sessionState');
   if (!ctx.tools) throw new Error('quick-buttons 需要宿主提供 tools');
 
-  const store: QuickButtonsStore = {
-    read: () => readQuickButtons(state.get()),
-    write: (buttons: QuickButton[]) => state.set({ version: QUICK_BUTTONS_STATE_VERSION, buttons }),
+  const readState = () => normalizeQuickButtonsState(state.get());
+  const writeState = (buttons: QuickButton[], selections: Record<string, string>) => {
+    state.set({ version: QUICK_BUTTONS_STATE_VERSION, buttons, selections });
   };
+
+  const store: QuickButtonsStore = {
+    read: () => readState().buttons,
+    // 整排替换按钮，但别把已经在项目选择器里选好的值抹掉。
+    write: (buttons: QuickButton[]) => writeState(buttons, readState().selections),
+  };
+
+  // 会话的工作目录是项目配置的锚点：每次现读（`/cd` 切目录后跟着换），不缓存成进程 cwd。
+  const readCwd = () => {
+    try {
+      return ctx.session?.describe?.()?.cwd || '';
+    } catch {
+      return '';
+    }
+  };
+  const readProject = () => readProjectQuickButtons(readCwd());
 
   const hasPanel = Boolean(ctx.desktop?.panel);
   const tool = ctx.tools.register(new QuickButtonsTool(store, { desktop: hasPanel }), {
@@ -38,8 +62,28 @@ export default function setupQuickButtons(ctx: PluginContext): void {
   });
   ctx.onDispose(() => tool.dispose());
 
-  const panel = ctx.desktop?.panel?.(createPanelHandler({ read: store.read }));
+  const panel = ctx.desktop?.panel?.(
+    createPanelHandler({
+      read: () => readState().buttons,
+      readProject,
+      readSelections: () => readState().selections,
+      writeSelection: (selectorId, value) => {
+        const current = readState();
+        writeState(current.buttons, { ...current.selections, [selectorId]: value });
+      },
+    }),
+  );
   if (panel) ctx.onDispose(() => panel.dispose());
+
+  const currentSelections = (): QuickPromptSelection[] => {
+    const project = readProject();
+    return resolvedSelections(project, readState().selections).map(({ selector, option }) => ({
+      selector: selector.label,
+      label: option.label,
+      value: option.value,
+      ...(option.detail ? { detail: option.detail } : {}),
+    }));
+  };
 
   const section = ctx.prompt?.section({
     id: QUICK_BUTTONS_PLUGIN_ID,
@@ -47,7 +91,7 @@ export default function setupQuickButtons(ctx: PluginContext): void {
     // 插件段落本来就追加在 base prompt 之后（受影响的只有它们自己这一段之后的部分），
     // 排在动态插件段落之前：这段讲的是「这一轮可以用的手段」，越早越容易被用上。
     order: 70,
-    render: () => (hasPanel ? renderQuickButtonsPrompt() : ''),
+    render: () => (hasPanel ? renderQuickButtonsPrompt({ selections: currentSelections() }) : ''),
   });
   if (section) ctx.onDispose(() => section.dispose());
 

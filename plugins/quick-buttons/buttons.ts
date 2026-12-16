@@ -7,10 +7,13 @@
  * 为什么只有「打开一个链接」：按钮唯一不可替代的价值是省掉「复制地址、切窗口、粘上去」。
  * 放进输入框、开新会话、打开文件这些落点各自都有更直接的做法，做成按钮只让这一排更难读、
  * 让模型多一类要判断的东西。要更多能力，就用工具，不要用按钮。
+ *
+ * 同一份状态里还存着项目配置选择器的选中值（`selections`）：那是用户在输入框上方点出来的
+ * 当前项（例如「当前需求」），选项集来自项目目录的 `.mica/quick-buttons.json`（见 `project.ts`）。
  */
 import { isRecord } from '@packages/mica-common/guards.js';
 
-export const QUICK_BUTTONS_STATE_VERSION = 1;
+export const QUICK_BUTTONS_STATE_VERSION = 2;
 
 /**
  * 一排按钮的上限。
@@ -44,7 +47,18 @@ export type QuickButtonInput = {
 export type QuickButtonsState = {
   version: number;
   buttons: QuickButton[];
+  /**
+   * 用户在项目配置的选择器里选中的值：`{ [选择器 id]: 选项 value }`。
+   *
+   * 存在会话状态里（跟着这条会话走，不写回项目目录）；选项集本身每次从项目的
+   * `.mica/quick-buttons.json` 现读，所以配置里删掉的选项不会留在界面上。
+   */
+  selections: Record<string, string>;
 };
+
+/** 选择器的选中值上限：与项目配置里选项 value 的上限一致。 */
+export const QUICK_SELECTION_VALUE_MAX = 120;
+const QUICK_SELECTION_LIMIT = 8;
 
 /** id 只认小写 slug：它同时要过宿主快捷按钮的 id 约定（`isValidPluginPanelShortcutId`）。 */
 export function isValidQuickButtonId(value: unknown): value is string {
@@ -68,11 +82,30 @@ export function normalizeQuickButtonsState(input: unknown): QuickButtonsState {
     buttons.push(button);
     if (buttons.length >= QUICK_BUTTON_LIMIT) break;
   }
-  return { version: QUICK_BUTTONS_STATE_VERSION, buttons };
+  return { version: QUICK_BUTTONS_STATE_VERSION, buttons, selections: normalizeSelections(raw.selections) };
 }
 
 export function readQuickButtons(input: unknown): QuickButton[] {
   return normalizeQuickButtonsState(input).buttons;
+}
+
+export function readQuickButtonsState(input: unknown): QuickButtonsState {
+  return normalizeQuickButtonsState(input);
+}
+
+/** 选择器的选中值：键必须像选择器 id（slug），值只留非空字符串，条目数有上限。 */
+export function normalizeSelections(input: unknown): Record<string, string> {
+  const raw = isRecord(input) ? input : {};
+  const out: Record<string, string> = {};
+  let count = 0;
+  for (const [key, value] of Object.entries(raw)) {
+    if (!isValidQuickButtonId(key)) continue;
+    const selected = trimTo(value, QUICK_SELECTION_VALUE_MAX);
+    if (!selected) continue;
+    Object.defineProperty(out, key, { value: selected, enumerable: true, configurable: true, writable: true });
+    if (++count >= QUICK_SELECTION_LIMIT) break;
+  }
+  return out;
 }
 
 /** 单条校验：没有可打开的地址就是一条点不动的按钮，直接丢掉。 */

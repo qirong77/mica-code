@@ -28,7 +28,8 @@ describe('normalizeQuickButtonsState', () => {
         { id: 'legacy', label: '旧按钮', kind: 'open', url: 'https://example.com' },
       ],
     });
-    expect(state.version).toBe(1);
+    expect(state.version).toBe(2);
+    expect(state.selections).toEqual({});
     expect(state.buttons.map((entry) => entry.id)).toEqual(['report', 'legacy']);
     expect(state.buttons[0]).toEqual({
       id: 'report',
@@ -52,6 +53,20 @@ describe('normalizeQuickButtonsState', () => {
     expect(readQuickButtons(null)).toEqual([]);
     expect(readQuickButtons({ buttons: 'nope' })).toEqual([]);
     expect(readQuickButtons({ buttons: [null, 3, 'x'] })).toEqual([]);
+  });
+
+  it('keeps the selected values of project selectors and drops junk keys', () => {
+    const state = normalizeQuickButtonsState({
+      version: 2,
+      buttons: [],
+      selections: {
+        demand: '2026-12-11-qiwei-replace-staff',
+        'Bad Key': 'x',
+        empty: '   ',
+        other: 3,
+      },
+    });
+    expect(state.selections).toEqual({ demand: '2026-12-11-qiwei-replace-staff' });
   });
 
   it('clips the label and the description instead of rejecting them', () => {

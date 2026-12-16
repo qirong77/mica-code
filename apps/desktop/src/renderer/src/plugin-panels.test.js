@@ -946,6 +946,21 @@ describe('pluginQuickbarItems', () => {
     expect(pluginQuickbarItems([panel({ shortcuts: [{ label: '检查', action: 'check' }] })], {})).toHaveLength(1)
     expect(pluginQuickbarItems([], null)).toEqual([])
   })
+
+  test('视图按钮可以带 menu（选择胶囊），合并后 menu 与 key 原样保留', () => {
+    const items = pluginQuickbarItems([panel()], {
+      'quick-buttons': [
+        { id: 'pick-demand', label: '需求：企微换车务', menu: 'pick-demand', key: 'demand' }
+      ]
+    })
+    expect(items).toHaveLength(1)
+    expect(items[0].shortcut).toMatchObject({
+      id: 'pick-demand',
+      menu: 'pick-demand',
+      key: 'demand'
+    })
+    expect(items[0].key).toBe('quick-buttons:view:pick-demand')
+  })
 })
 
 describe('quickbarButtonLook', () => {

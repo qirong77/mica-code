@@ -977,6 +977,27 @@ describe('normalizePluginPanelView shortcuts', () => {
     expect(normalizePluginPanelView({ title: 'x', shortcuts: [] }).shortcuts).toBeUndefined();
     expect(normalizePluginPanelView({ title: 'x', shortcuts: 'nope' }).shortcuts).toBeUndefined();
   });
+
+  it('keeps a runtime shortcut that only opens a dynamic menu', () => {
+    const view = normalizePluginPanelView({
+      title: '快捷按钮',
+      menus: {
+        'pick-demand': {
+          columns: [{ key: 'label', label: '需求', grow: true }],
+          rows: [{ key: 'demand:a', action: 'select', cells: { label: { text: '需求 A' } } }],
+        },
+      },
+      shortcuts: [
+        { id: 'pick-demand', label: '需求：需求 A', menu: 'pick-demand', key: 'demand' },
+        // menu 名过长（与 menus 的 key 上限一致）就当没写；既没有 menu 也没有 action/section 就丢掉
+        { id: 'too-long', label: '太长', menu: 'm'.repeat(41) },
+        { id: 'blank-menu', label: '空菜单', menu: '   ' },
+      ],
+    });
+    expect(view.shortcuts).toEqual([
+      { id: 'pick-demand', label: '需求：需求 A', menu: 'pick-demand', key: 'demand' },
+    ]);
+  });
 });
 
 describe('normalizePluginPanelActionResult openReview', () => {
