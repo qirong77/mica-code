@@ -110,12 +110,26 @@ export default function setup(ctx: PluginContext): void {
         command: `${ctx.pluginId}:${event.input.id}`,
         variant: 'digest' as const,
       };
-      const finish = (content: string, status: 'info' | 'warning', displayContent?: string) => {
-        if (states.get(info.id) !== state) return;
+      const finish = (content: string, status: 'info' | 'warning', displayContent?: string): boolean => {
+        if (states.get(info.id) !== state) return false;
         states.delete(info.id);
         // owner 可能已被 resume 到另一条会话，迟到结果不能写到新会话。
-        if (session.describe(event.owner)?.id !== info.id) return;
-        ui.notice(content, { ...noticeOptions, status, ...(displayContent ? { displayContent } : {}) });
+        if (session.describe(event.owner)?.id !== info.id) return false;
+        try {
+          ui.notice(content, { ...noticeOptions, status, ...(displayContent ? { displayContent } : {}) });
+          return true;
+        } catch (error) {
+          // 宿主写入失败时不要把异常抛进后台 promise 链：那样健康状态与日志都会一起丢掉。
+          const message = error instanceof Error ? error.message : String(error);
+          ctx.logger.warn('reply-digest:notice-failed', { sessionId: info.id, error: message });
+          ctx.health.report({
+            issueKey: 'digest',
+            level: 'warn',
+            message: '长回复摘要已生成，但写入会话失败',
+            hint: message,
+          });
+          return false;
+        }
       };
       const state: DigestState = {
         inputId: event.input.id,
@@ -129,8 +143,9 @@ export default function setup(ctx: PluginContext): void {
       void (ctx.operations ? ctx.operations.run('digest.generate', generate, { signal: controller.signal }) : generate())
         .then((summary) => {
           if (controller.signal.aborted || disposed || states.get(info.id) !== state) return;
-          finish(summary, 'info', summaryPreview(summary, limits.summaryLimit));
-          ctx.health.report({ issueKey: 'digest', level: 'ok', message: '长回复摘要已生成' });
+          if (finish(summary, 'info', summaryPreview(summary, limits.summaryLimit))) {
+            ctx.health.report({ issueKey: 'digest', level: 'ok', message: '长回复摘要已生成' });
+          }
         })
         .catch((error) => {
           if (controller.signal.aborted || disposed || states.get(info.id) !== state) return;

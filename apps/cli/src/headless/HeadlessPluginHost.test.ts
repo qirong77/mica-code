@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import mitt from 'mitt';
@@ -87,11 +87,14 @@ async function mount(
     loadUserPlugins?: boolean;
     sessionMenuHost?: boolean;
     runIdleTask?: <T>(task: () => Promise<T>, busy: T) => Promise<T>;
+    runIdleWrite?: <T>(task: () => Promise<T>, busy: T) => Promise<T>;
+    onNotice?: (notice: unknown, options: unknown) => void;
   } = {},
+  sessionOverrides: Partial<SessionController> = {},
 ) {
   const hooks = new micaPlugin.HookRegistry();
   const agent = mockAgent(agentOverrides);
-  const sessionController = mockSessionController(saveSpy);
+  const sessionController = { ...mockSessionController(saveSpy), ...sessionOverrides } as SessionController;
   const subagentTasks = {
     killForOwner: () => 0,
     list: () => [],
@@ -232,6 +235,68 @@ describe('HeadlessPluginHost (headless === TUI plugin surface)', () => {
     const notices = (host.getConversationMessages() ?? []).filter((message) => message.role === 'notice');
     expect(notices.map((message) => message.content)).toEqual(['会话压缩：680K → 145K']);
     await host.dispose();
+  });
+
+  it('writes a late plugin notice through the idle write path when no turn lease is held', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'mica-late-notice-'));
+    vi.stubEnv('MICA_HOME', home);
+    try {
+      const pluginDir = join(home, 'plugins', 'notice-probe');
+      mkdirSync(pluginDir, { recursive: true });
+      writeFileSync(
+        join(pluginDir, 'plugin.json'),
+        JSON.stringify({
+          id: 'notice-probe',
+          name: 'Notice Probe',
+          version: '1.0.0',
+          main: 'index.mjs',
+        }),
+      );
+      writeFileSync(
+        join(pluginDir, 'index.mjs'),
+        `export default function setup(ctx) {
+          ctx.hooks.on('runtime:start', () => {
+            ctx.ui.notice('迟到的摘要', { variant: 'digest', command: 'reply-digest:input-1', status: 'info' });
+          }, { pluginId: ctx.pluginId });
+        }`,
+      );
+      const saveSpy = vi.fn(() => true);
+      const pushed: unknown[] = [];
+      const runIdleWrite = vi.fn(<T,>(task: () => Promise<T>, _busy: T) => task());
+      const existing = {
+        id: 'sess-headless',
+        snapshot: { conversationMessages: [{ role: 'notice', content: '已有提示', command: 'old' }] },
+      };
+      const { host } = await mount(
+        saveSpy,
+        {},
+        {
+          loadUserPlugins: true,
+          runIdleTask: (task) => task(),
+          runIdleWrite,
+          onNotice: (notice) => pushed.push(notice),
+        },
+        {
+          // 模拟云端轮次结束后的状态：本轮租约已释放，同步路径拿不到写租约。
+          withCurrentWriteLease: () => false,
+          load: () => existing as never,
+        },
+      );
+      await waitFor(() => saveSpy.mock.calls.length > 0);
+      const lastCall = saveSpy.mock.calls.at(-1) as unknown[] | undefined;
+      const saved = lastCall?.[0] as
+        | { conversationMessages?: Array<{ role: string; content?: string }> }
+        | undefined;
+      expect(saved?.conversationMessages?.map((message) => message.content)).toEqual(
+        expect.arrayContaining(['已有提示', '迟到的摘要']),
+      );
+      expect(runIdleWrite).toHaveBeenCalled();
+      expect(pushed).toContainEqual(expect.objectContaining({ role: 'notice', content: '迟到的摘要' }));
+      await host.dispose();
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 
   // 启停是配置，而工具与 prompt 段落活在进程里：只改文件不动进程，配置页写着「已停用」、

@@ -108,6 +108,14 @@ export type HeadlessPluginHostOptions = {
    */
   runIdleTask?: <T>(task: () => Promise<T>, busy: T) => Promise<T>;
   /**
+   * 轮次之外单独做一次带租约的写入（落盘后由宿主 flush）。
+   *
+   * 与 `runIdleTask` 分开是因为后者带着压缩的维护窗口与 `historyReplaced` 通知；
+   * 这里只给迟到的异步结果补一次落盘（例如 `turn:after` 之后才返回的长回复摘要）。
+   * 正在跑一轮、别的进程持锁时回 `busy`，调用方稍后重试。
+   */
+  runIdleWrite?: <T>(task: () => Promise<T>, busy: T) => Promise<T>;
+  /**
    * 在维护窗口里执行一段耗时工作（`ctx.agent.withMaintenance`）。
    *
    * 窗口意味着「这几秒宿主占着会话」：客户端据此把用户这段时间的发送放进自己的排队行，
@@ -339,6 +347,48 @@ export function createHeadlessPluginHost(options: HeadlessPluginHostOptions): He
     return messages.length > 0 ? messages : undefined;
   };
 
+  // 迟到的异步 notice 可能落在轮次租约释放之后（云端尤其如此）：此时同步的
+  // `withCurrentWriteLease` 拿不到写租约，改由空闲写入路径补一次带租约的落盘。
+  // 一轮还没收尾、或者别的进程正拿着租约时短暂重试几次，不把提示直接丢掉。
+  const DEFERRED_NOTICE_RETRY_MS = 200;
+  const DEFERRED_NOTICE_MAX_ATTEMPTS = 25;
+  let hostDisposed = false;
+  const deferredNoticeTimers = new Set<ReturnType<typeof setTimeout>>();
+  const clearDeferredNotices = () => {
+    for (const timer of deferredNoticeTimers) clearTimeout(timer);
+    deferredNoticeTimers.clear();
+  };
+  const writeDeferredNotice = (sessionId: string, publish: () => void, attempt = 0): void => {
+    if (hostDisposed || !options.runIdleWrite) return;
+    if (sessionController.getCurrentSessionId() !== sessionId) return;
+    let handled = false;
+    void options
+      .runIdleWrite<boolean>(async () => {
+        if (hostDisposed || sessionController.getCurrentSessionId() !== sessionId) return false;
+        const loaded = sessionController.load(sessionId);
+        if (loaded) notices.ensure().restore(loaded.snapshot.conversationMessages);
+        publish();
+        handled = true;
+        return true;
+      }, false)
+      .then((written) => {
+        if (written || handled || hostDisposed) return;
+        if (attempt >= DEFERRED_NOTICE_MAX_ATTEMPTS) {
+          console.warn('[mica] plugin notice was not written: session stayed busy', { sessionId });
+          return;
+        }
+        const timer = setTimeout(() => {
+          deferredNoticeTimers.delete(timer);
+          writeDeferredNotice(sessionId, publish, attempt + 1);
+        }, DEFERRED_NOTICE_RETRY_MS);
+        timer.unref?.();
+        deferredNoticeTimers.add(timer);
+      })
+      .catch((error) => {
+        console.warn('[mica] plugin notice write failed:', error instanceof Error ? error.message : String(error));
+      });
+  };
+
   const paths = createPluginPaths();
   const sessionStore = micaSession.createStore();
 
@@ -528,7 +578,9 @@ export function createHeadlessPluginHost(options: HeadlessPluginHostOptions): He
           }
           publish();
         });
-        if (!written) throw new Error('会话已关闭或正在其他窗口写入，提示未保存');
+        if (written) return;
+        if (!options.runIdleWrite) throw new Error('会话已关闭或正在其他窗口写入，提示未保存');
+        writeDeferredNotice(sessionController.getCurrentSessionId(), publish);
       },
       status: {
         upsert() {},
@@ -597,6 +649,8 @@ export function createHeadlessPluginHost(options: HeadlessPluginHostOptions): He
       await hooks.emit('runtime:stop', { runtime: host });
     },
     async dispose() {
+      hostDisposed = true;
+      clearDeferredNotices();
       try {
         await plugins.disposeAll();
       } finally {

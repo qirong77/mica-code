@@ -642,6 +642,9 @@ export async function runAppServer(options: AppServerOptions): Promise<void> {
             return outcome;
           });
         }, busy),
+      // 迟到的插件 notice（长回复摘要这类轮次结束后才回来的结果）在云端没有租约可借：
+      // 和压缩共用同一套空闲写入路径，但不带压缩的维护窗口与历史重载通知。
+      runIdleWrite: (task, busy) => executor!.runIdleMaintenance(task, busy),
       // 插件自己的耗时任务（`ctx.agent.withMaintenance`）同样占住会话：它是异步的，
       // 宿主这段时间读得到 stdin，用户的发送会直接 steer 进正在跑的这一轮——正好被塞进
       // 正在重写的历史里。开窗口让客户端把这几秒的发送留在排队行，做完再补发。

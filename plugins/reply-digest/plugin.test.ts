@@ -90,6 +90,31 @@ describe('reply-digest plugin', () => {
     ]);
   });
 
+  it('reports a notice write failure instead of losing it in the background chain', async () => {
+    const harness = createHarness({
+      notice: () => {
+        throw new Error('会话已关闭或正在其他窗口写入，提示未保存');
+      },
+    });
+    await harness.emitAfter();
+    await flush();
+    expect(harness.notices).toEqual([]);
+    expect(harness.logger.warn).toHaveBeenCalledWith(
+      'reply-digest:notice-failed',
+      expect.objectContaining({ error: expect.stringContaining('提示未保存') }),
+    );
+    expect(harness.health.report).toHaveBeenCalledWith(
+      expect.objectContaining({
+        issueKey: 'digest',
+        level: 'warn',
+        message: '长回复摘要已生成，但写入会话失败',
+      }),
+    );
+    expect(harness.health.report).not.toHaveBeenCalledWith(
+      expect.objectContaining({ issueKey: 'digest', level: 'ok' }),
+    );
+  });
+
   it('does not summarize aborted, failed or one-shot turns', async () => {
     const harness = createHarness();
     await harness.emitAfter(longMessages, 'aborted');
@@ -253,7 +278,7 @@ describe('reply-digest plugin', () => {
   });
 });
 
-function createHarness() {
+function createHarness(overrides: { notice?: (content: string, options: PluginNoticeOptions) => void } = {}) {
   const hooks = new micaPlugin.HookRegistry();
   const owner = {};
   const otherOwner = {};
@@ -295,6 +320,7 @@ function createHarness() {
     llm: { configured: () => true, request: query },
     ui: {
       notice: (content: string, options: PluginNoticeOptions) => {
+        if (overrides.notice) return overrides.notice(content, options);
         const entry = { content, options };
         notices.push(entry);
         const messages = displayed.get(options.owner) ?? [];
