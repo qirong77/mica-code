@@ -90,17 +90,41 @@ const GitDiffEditor = lazyView(() => import('./GitDiffEditor'), 'GitDiffEditor')
 // 图谱页自带提交详情与内嵌 diff（同样依赖 monaco），同样按需下载。
 const GitGraphView = lazyView(() => import('./GitGraphView'), 'GitGraphView')
 
-/** 图片图标与 Tabler 图标组件同签名，活动栏按钮的渲染分支就不用为图片另开一条。 */
-function ActivityBarImageIcon({ src, size = 24, className = '' }) {
-  return <img src={src} width={size} height={size} alt="" aria-hidden="true" className={className} />
+/**
+ * 第三方图片图标按字形渲染：图片的 alpha 当蒙版、颜色取 currentColor，
+ * 跟 Tabler 图标一样是单色（默认灰、悬停/选中随文字色变亮），原图的彩色不会露出来。
+ * glyph 是字形在 24 盒子里的边长：Tabler 描边图标的内容约 20px，原图铺满整格的要内缩对齐。
+ */
+function ActivityBarGlyphIcon({ src, glyph = 24, size = 24, className = '' }) {
+  return (
+    <span
+      aria-hidden="true"
+      className={`block shrink-0 ${className}`}
+      style={{
+        width: size,
+        height: size,
+        backgroundColor: 'currentColor',
+        WebkitMaskImage: `url("${src}")`,
+        maskImage: `url("${src}")`,
+        WebkitMaskRepeat: 'no-repeat',
+        maskRepeat: 'no-repeat',
+        WebkitMaskPosition: 'center',
+        maskPosition: 'center',
+        WebkitMaskSize: `${glyph}px ${glyph}px`,
+        maskSize: `${glyph}px ${glyph}px`
+      }}
+    />
+  )
 }
 
+// 圣诞树原图 256px 铺满，字形高度略收一点，和旁边 Tabler 图标的分量对齐。
 function GitTreeCompareIcon(props) {
-  return <ActivityBarImageIcon src={gitTreeCompareLogo} {...props} />
+  return <ActivityBarGlyphIcon src={gitTreeCompareLogo} glyph={22} {...props} />
 }
 
+// Git Graph 原图内容铺满 0..24（比 Tabler 字形约 20px 显大），收到 20px 与其余按钮一致。
 function GitGraphIcon(props) {
-  return <ActivityBarImageIcon src={gitGraphIcon} {...props} />
+  return <ActivityBarGlyphIcon src={gitGraphIcon} glyph={20} {...props} />
 }
 
 function relativeParts(rootPath, filePath) {

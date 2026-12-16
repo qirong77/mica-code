@@ -4,6 +4,7 @@ import { createPluginSettingsStore } from '@packages/mica-plugin/PluginSettings.
 import { resolveMicaHome } from '@packages/mica-config/index.js'
 import { resolveEditorTarget } from './editor-window.js'
 import { createLauncherFavicons, inlineIconDataUrl } from './launcher-favicon.js'
+import { createIconFetch } from './icon-fetch.js'
 
 /** 浮窗位置：`{ "<pluginId>": { x, y } }`，键是启动器，值是窗口左上角。 */
 const WINDOW_POSITIONS_FILE = 'launcher-windows.json'
@@ -36,6 +37,7 @@ export function createPluginLaunchers({
   WebContentsView,
   globalShortcut,
   screen,
+  net,
   pageUrl,
   backgroundColor,
   deliver,
@@ -398,7 +400,11 @@ export function createPluginLaunchers({
       const tab = activeTab(record) || record.tabs[0]
       if (!tab) return null
       record.webIcons = createLauncherFavicons({
-        fetchImage: (url, options) => tab.view.webContents.session.fetch(url, options)
+        // 走 net.request 而不是 session.fetch：见 icon-fetch.js 顶部注释（响应头非 Latin-1 会炸主进程）。
+        fetchImage: createIconFetch(
+          tab.view.webContents.session,
+          (options) => net.request(options)
+        )
       })
     }
     return record.webIcons

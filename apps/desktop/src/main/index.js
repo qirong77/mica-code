@@ -5,6 +5,7 @@ import {
   dialog,
   globalShortcut,
   ipcMain,
+  net,
   nativeTheme,
   screen,
   shell
@@ -1200,6 +1201,7 @@ app.whenReady().then(async () => {
     BrowserWindow,
     WebContentsView,
     globalShortcut,
+    net,
     screen,
     pageUrl: localPageUrl,
     backgroundColor: windowBackgroundColor,

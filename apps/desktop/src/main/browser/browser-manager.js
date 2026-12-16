@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { BrowserWindow, WebContentsView, clipboard, nativeImage, session } from 'electron'
+import { BrowserWindow, WebContentsView, clipboard, nativeImage, net, session } from 'electron'
 import {
   chromeUpdateScript,
   isRecentUrl,
@@ -35,6 +35,7 @@ import { chromePageUrl } from './browser-chrome.js'
 import { createRecentWindow } from './browser-recents-window.js'
 import { pickFaviconSource, pushRecent } from './browser-recents.js'
 import { createLauncherFavicons } from '../launcher-favicon.js'
+import { createIconFetch } from '../icon-fetch.js'
 import {
   BROWSER_IDLE_REAP_MS,
   WINDOW_IDLE_SWEEP_MS,
@@ -162,7 +163,8 @@ export function createBrowserManager({
     const cached = faviconStores.get(key)
     if (cached) return cached
     const store = createLauncherFavicons({
-      fetchImage: (url, init) => record.browserSession.fetch(url, init)
+      // 走 net.request 而不是 session.fetch：见 icon-fetch.js 顶部注释（响应头非 Latin-1 会炸主进程）。
+      fetchImage: createIconFetch(record.browserSession, (options) => net.request(options))
     })
     faviconStores.set(key, store)
     return store
