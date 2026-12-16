@@ -65,7 +65,7 @@ npm run start:web -- --host 127.0.0.1 --port 8787 --no-share
 
 默认监听地址为 `0.0.0.0:8787`。运行参数包括 `--host`、`--port`、`--renderer`、`--no-share` 与 `--allow-missing-renderer`；对应环境变量为 `MICA_DESKTOP_HOST`、`MICA_DESKTOP_PORT`、`MICA_DESKTOP_RENDERER`、`MICA_DESKTOP_SHARING`。端口占用时以启动日志中的实际地址为准；`GET /api/health` 返回运行时指纹。
 
-远程访问没有账号体系。完整运行时 API 可以在宿主读写文件、运行命令；仅本机使用时绑定 `127.0.0.1`。LAN、口令与分享链接的访问范围见 [远程与手机访问](https://qirong77.github.io/mica-code/docs/remote-access/) 和 [agent/desktop.md](../../agent/desktop.md#共享状态与路由)。
+远程访问没有账号体系。完整运行时 API 可以在宿主读写文件、运行命令；仅本机使用时绑定 `127.0.0.1`。分享链接（本地 SQLite 与云端会话均支持）形如 `/share?session=<真实会话 ID>`，非本机请求不会因为拿到分享链接而进入 `/`、插件页、终端或其它页面；这些路由仍由访问守卫拦截。LAN、口令与分享链接的访问范围见 [远程与手机访问](https://qirong77.github.io/mica-code/docs/remote-access/) 和 [agent/desktop.md](../../agent/desktop.md#共享状态与路由)。
 
 ### 反向代理与附件上传
 

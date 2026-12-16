@@ -5,7 +5,8 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
   cloudSessionsEnabled,
   createChatSessionRead,
-  mergeServiceMeta
+  mergeServiceMeta,
+  sessionExistsAsync
 } from './chat-session-read.js'
 import { obfuscateMicaWire, MICA_WIRE_HEADER, MICA_WIRE_VERSION } from '@packages/mica-common/wireObfuscation.js'
 
@@ -25,6 +26,19 @@ afterEach(() => {
 })
 
 describe('cloud chat session reader', () => {
+  it('fails closed for cloud share links when the metadata lookup misses', async () => {
+    process.env.MICA_SESSION_SERVICE_URL = 'https://cloud.example.test'
+    const client = {
+      meta: async (id) => {
+        if (id === 'missing') throw new Error('not found')
+        return { id }
+      }
+    }
+    await expect(sessionExistsAsync('cloud-1', client)).resolves.toBe(true)
+    await expect(sessionExistsAsync('missing', client)).resolves.toBe(false)
+    await expect(sessionExistsAsync('../other', client)).resolves.toBe(false)
+  })
+
   it('returns a warm preview while a single fresh read supplies the authoritative history', async () => {
     let reads = 0
     const refresh = Promise.withResolvers()

@@ -509,14 +509,11 @@ export class SqliteRepository implements SessionRepository {
   }
 
   private bumpRevision(sessionId: string, timestamp: number): number {
-    run(
+    const row = get<{ content_revision: number }>(
       this.db,
-      'UPDATE sessions SET content_revision = content_revision + 1, updated_at = ? WHERE id = ? AND user_id = ?',
+      'UPDATE sessions SET content_revision = content_revision + 1, updated_at = ? WHERE id = ? AND user_id = ? RETURNING content_revision',
       [timestamp, sessionId, this.userId],
     );
-    const row = get<{ content_revision: number }>(this.db, 'SELECT content_revision FROM sessions WHERE id = ?', [
-      sessionId,
-    ]);
     if (!row) throw new NotFoundError('session', sessionId);
     return row.content_revision;
   }
@@ -1122,7 +1119,14 @@ export class SqliteRepository implements SessionRepository {
 
   private checkCheckpoint(sessionId: string, input: CheckpointInput, requestHash: string): number | undefined {
     this.requireLease(sessionId, input.leaseId);
-    const session = this.requireSession(sessionId);
+    // Only the revision is needed here. `requireSession` would read and parse the
+    // whole metadata_json row (hundreds of KB) again for every preflight/commit.
+    const session = get<{ content_revision: number }>(
+      this.db,
+      "SELECT content_revision FROM sessions WHERE id = ? AND user_id = ? AND status <> 'deleted'",
+      [sessionId, this.userId],
+    );
+    if (!session) throw new NotFoundError('session', sessionId);
     const receipt = input.idempotencyKey === undefined ? null : get<{ revision: number; request_hash: string }>(this.db,
       'SELECT revision, request_hash FROM checkpoint_receipts WHERE session_id=? AND idempotency_key=?', [sessionId, input.idempotencyKey]);
     if (receipt && receipt.request_hash !== requestHash) throw new CheckpointConflictError('Checkpoint idempotency key was already used for a different request');
@@ -1317,12 +1321,24 @@ export class SqliteRepository implements SessionRepository {
         this.insertMessage(sessionId, { ...message, turnId: turn?.id }, messageId, ++seq, timestamp);
         for (const [ordinal, part] of message.parts.entries()) this.insertPart(sessionId, messageId, part, id(), ordinal, timestamp);
       }
+      let revision: number;
       if (metadata !== undefined) {
-        const session = this.requireSession(sessionId);
-        const existingMetadata = parseJson(session.metadata_json);
+        // 只读轻列：metadata_json 整行（线上单行可达 1MB）不该为了取 origin/title/cwd
+        // 每次都读出来再 JSON.parse；origin_machine_id 列已由迁移从 metadata 回填。
+        const session = get<{
+          title: string | null;
+          cwd: string | null;
+          parent_session_id: string | null;
+          origin_machine_id: string | null;
+        }>(
+          this.db,
+          'SELECT title, cwd, parent_session_id, origin_machine_id FROM sessions WHERE id = ? AND user_id = ?',
+          [sessionId, this.userId],
+        );
+        if (!session) throw new NotFoundError('session', sessionId);
         const existingOrigin =
-          typeof existingMetadata.originMachineId === 'string' && existingMetadata.originMachineId.trim()
-            ? existingMetadata.originMachineId
+          typeof session.origin_machine_id === 'string' && session.origin_machine_id.trim()
+            ? session.origin_machine_id
             : undefined;
         const nextMetadata = existingOrigin
           ? { ...metadata, originMachineId: existingOrigin }
@@ -1338,19 +1354,24 @@ export class SqliteRepository implements SessionRepository {
           typeof nextMetadata.originMachineId === 'string' && nextMetadata.originMachineId.trim()
             ? nextMetadata.originMachineId
             : null;
-        run(this.db, `UPDATE sessions
-          SET metadata_json=?, title=?, cwd=?, parent_session_id=?, origin_machine_id=?
-          WHERE id=? AND user_id=?`,
-        [json(nextMetadata), title, cwd, parentSessionId, originMachineId, sessionId, this.userId]);
+        // 元数据、标题/目录与 revision/updatedAt 合成一次 UPDATE：分开写会让同一行
+        // （连同几百 KB 的 metadata_json）在一个事务里被反复重写 2-3 遍。
+        const declaredUpdatedAt = typeof metadata.updatedAt === 'string' ? Date.parse(metadata.updatedAt) : NaN;
+        const updatedAt = Number.isFinite(declaredUpdatedAt) && declaredUpdatedAt > 0 ? declaredUpdatedAt : timestamp;
+        const row = get<{ content_revision: number }>(this.db, `UPDATE sessions
+          SET metadata_json=?, title=?, cwd=?, parent_session_id=?, origin_machine_id=?,
+              content_revision = content_revision + 1, updated_at=?
+          WHERE id=? AND user_id=? RETURNING content_revision`,
+        [json(nextMetadata), title, cwd, parentSessionId, originMachineId, updatedAt, sessionId, this.userId]);
+        if (!row) throw new NotFoundError('session', sessionId);
+        revision = row.content_revision;
+      } else {
+        // 客户端把会话自身的更新时间放在 metadata.updatedAt（ISO 字符串）。历史会话导入时
+        // 必须按它落库，否则列表里整批都显示成「刚刚」；写入本身的先后仍用 timestamp。
+        revision = this.bumpRevision(sessionId, timestamp);
       }
       if (input.plugins) writePluginSnapshot(this.db, sessionId, input.plugins);
       for (const usage of input.usage ?? []) insertUsageInTransaction(this.db, this.userId, sessionId, usage, (event, revision) => this.change('usage_event', event.id, 'created', revision, { sessionId }, timestamp));
-      const revision = this.bumpRevision(sessionId, timestamp);
-      // 客户端把会话自身的更新时间放在 metadata.updatedAt（ISO 字符串）。历史会话导入时
-      // 必须按它落库，否则列表里整批都显示成「刚刚」；写入本身的先后仍用 timestamp。
-      const declaredUpdatedAt = typeof metadata?.updatedAt === 'string' ? Date.parse(metadata.updatedAt) : NaN;
-      if (Number.isFinite(declaredUpdatedAt) && declaredUpdatedAt > 0)
-        run(this.db, 'UPDATE sessions SET updated_at=? WHERE id=? AND user_id=?', [declaredUpdatedAt, sessionId, this.userId]);
       const replacedMessages = input.toolResultUpdates?.length ?? 0;
       if (input.compaction) {
         const runId = id();

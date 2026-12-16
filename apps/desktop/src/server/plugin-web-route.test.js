@@ -340,7 +340,9 @@ describe('application /plugins namespace', () => {
   it('wires lazy modules, common state/close and the route behind remoteGate, with no invoke alias', () => {
     const source = readFileSync(new URL('./index.js', import.meta.url), 'utf8')
     const handler = source.slice(source.indexOf('function createRequestHandler('))
-    expect(handler.indexOf('remoteGate(req, pathname)')).toBeLessThan(handler.indexOf('pluginWebRoute(req, res, pathname)'))
+    expect(handler.indexOf('remoteGate(req, pathname, shareLinkSession)')).toBeLessThan(
+      handler.indexOf('pluginWebRoute(req, res, pathname)')
+    )
     expect(handler.indexOf('pluginWebRoute(req, res, pathname)')).toBeLessThan(handler.indexOf('serveStatic(req, res'))
     expect(source).toContain("import.meta.glob('../../../../plugins/*/web.ts')")
     expect(source).toMatch(/pluginWebRuntime\s*\.sync\(\)/)

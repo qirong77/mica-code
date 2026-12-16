@@ -30,8 +30,8 @@ export function CwdPicker({
   const [query, setQuery] = useState('')
   const [highlight, setHighlight] = useState(0)
   const [pickerOpen, setPickerOpen] = useState(false)
-  // 一次切换只等宿主落盘（云端的 cwd 是元数据 PATCH，不搬正文）。
-  // 放在选择器内部，避免为「校验中」让整个 App 重渲染一遍。
+  // onApply 会先乐观更新页面再把校验交给宿主；这里只保留极短的点击保护，避免
+  // 同一枚按钮在事件边界内被重复触发。失败时由宿主回滚并通过通知提示。
   const [pending, setPending] = useState(false)
   const disabled = busy || pending
   const inputRef = useRef(null)
@@ -67,7 +67,8 @@ export function CwdPicker({
     setPending(true)
     try {
       const ok = await onApply(path)
-      // 成功才关；失败时把面板留在原地，错误就在下面。
+      // onApply 的 true 只表示选择已经接住，不代表远端校验已经结束。
+      // 后台失败由调用方回滚并提示，不能让用户再等一次网络往返才看到切换。
       if (ok !== false) onClose()
     } finally {
       setPending(false)

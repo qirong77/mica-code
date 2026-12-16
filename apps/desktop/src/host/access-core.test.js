@@ -7,7 +7,8 @@ import {
   isPrivateLanAddress,
   isTrustedClientAddress,
   pickShareBaseUrl,
-  sameSiteOriginAllowed
+  sameSiteOriginAllowed,
+  shareSessionIdFromTarget
 } from './access-core'
 
 describe('isLoopbackAddress', () => {
@@ -184,6 +185,23 @@ describe('classifyRemotePath', () => {
     expect(classifyRemotePath('/share/../terminal.html')).toBe('other')
     expect(classifyRemotePath('/share/%2e%2e/terminal.html')).toBe('other')
     expect(classifyRemotePath('//evil.example/share')).not.toBe('share')
+  })
+})
+
+describe('shareSessionIdFromTarget', () => {
+  it('only extracts a session from the exact share route', () => {
+    expect(shareSessionIdFromTarget('/share?session=abc-123')).toBe('abc-123')
+    expect(shareSessionIdFromTarget('/share?session=abc&theme=dark')).toBe('abc')
+    expect(shareSessionIdFromTarget('/share/')).toBe('')
+    expect(shareSessionIdFromTarget('/share/../terminal.html?session=abc')).toBe('')
+    expect(shareSessionIdFromTarget('/share/%2e%2e/terminal.html?session=abc')).toBe('')
+    expect(shareSessionIdFromTarget('//evil.example/share?session=abc')).toBe('')
+  })
+
+  it('rejects path-like or empty session ids before storage lookup', () => {
+    expect(shareSessionIdFromTarget('/share?session=')).toBe('')
+    expect(shareSessionIdFromTarget('/share?session=../etc/passwd')).toBe('')
+    expect(shareSessionIdFromTarget('/share?session=%2Fetc%2Fpasswd')).toBe('')
   })
 })
 

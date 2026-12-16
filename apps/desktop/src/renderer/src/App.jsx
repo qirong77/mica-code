@@ -791,8 +791,11 @@ export default function App({ takeInitialPreview } = {}) {
   const [branchPickerOpen, setBranchPickerOpen] = useState(false)
   const [cwdModalOpen, setCwdModalOpen] = useState(false)
   const [cwdValid, setCwdValid] = useState(true)
-  // 切目录的失败状态只服务于选择框：失败时窗口不关，就地显示原因。
+  // 切目录的失败状态供选择框再次打开时查看；乐观切换失败时同时走全局通知。
   const [cwdSwitchError, setCwdSwitchError] = useState('')
+  // 目录切换先更新当前页签，再让宿主校验并落盘。按 nodeId 记录请求是为了处理用户
+  // 连续点选多个目录时的乱序回包：旧请求失败不能把更新的选择回滚掉。
+  const cwdMutationRef = useRef(new Map())
   useEffect(() => {
     if (!isMobile) setSessionsOpen(false)
   }, [isMobile])
@@ -2922,16 +2925,13 @@ export default function App({ takeInitialPreview } = {}) {
   /**
    * 换当前会话的项目目录。
    *
-   * 顺序是有意的：**先**校验、**再**由会话的所有者落盘、**最后**才改界面。
-   * 以前是先 `setNodes` 再异步调持久化并且吞掉结果：路径打错、目录被删、宿主正忙
-   * 这几种情况下界面已经切过去了，磁盘上还是旧目录（甚至被下一轮保存覆盖回去），
-   * 用户看到的是「切了但没生效」，没有任何提示。
-   *
-   * 返回 `true` 表示真的切了（调用方据此关掉选择框），`false` 时保持窗口开着、
-   * 错误显示在选择框里，用户可以改路径重试。
+   * 目录按钮是输入框上方的高频操作，不能让用户等一次 IPC / 云端 PATCH 才看到切换。
+   * 这里先乐观更新页签和输入框上方的目录按钮，选择器随即关闭；宿主在后台做目录校验、
+   * chdir 和落盘。成功回包只补齐最近路径 / 默认目录 / Git 信息，失败则在仍是这次选择
+   * 时回滚并提示。连续切换时用 token 丢弃旧请求的回滚，避免乱序回包把新选择覆盖掉。
    */
   const changeChatCwd = useCallback(
-    async (cwd) => {
+    (cwd) => {
       const dir = typeof cwd === 'string' && cwd.trim() ? cwd.trim() : null
       const id = activeRef.current
       if (!dir || !id) return false
@@ -2943,42 +2943,103 @@ export default function App({ takeInitialPreview } = {}) {
         return false
       }
       setCwdSwitchError('')
-      try {
-        // 运行中的宿主自己改 cwd 并落盘（页面直接写文件会被它下一次保存覆盖），
-        // 所以这一步的结果必须看，不能吞。
-        const result = await window.mica.chat.setCwd({
-          id,
-          sessionId: node?.sessionId || null,
-          cwd: dir
-        })
-        if (!result?.ok) {
-          setCwdSwitchError(result?.error || '切换项目目录失败')
-          return false
+      const previousCwd = terminalCwd(id)
+      const previousNodeCwd = node?.cwd
+      if (previousCwd === dir) return true
+      const token = Symbol('cwd-change')
+      cwdMutationRef.current.set(id, { token, previousCwd, previousNodeCwd, nextCwd: dir })
+
+      // 先更新页面，选择器可以立刻关闭；这不会绕过服务端校验，宿主仍是最终事实来源。
+      setNodes((items) =>
+        items.map((item) =>
+          item.id === id && item.type === 'terminal'
+            ? { ...item, cwd: dir, sessionId: item.sessionId }
+            : item
+        )
+      )
+      setCwdValid(true)
+
+      const settle = (result, thrown) => {
+        const message = thrown
+          ? thrown instanceof Error
+            ? thrown.message
+            : String(thrown)
+          : result?.error || '切换项目目录失败'
+        const currentMutation = cwdMutationRef.current.get(id)
+        const superseded = currentMutation && currentMutation.token !== token
+        const currentNode = nodesRef.current.find((item) => item.id === id)
+        const stillShowingRequest =
+          currentNode?.type === 'terminal' && (currentNode.cwd === dir || terminalCwd(id) === dir)
+
+        if (!result?.ok || thrown) {
+          // 新选择已经接替了本次请求时，只提示失败，不回滚新选择。
+          if (superseded) return
+          if (stillShowingRequest) {
+            setNodes((items) =>
+              items.map((item) => {
+                if (item.id !== id || item.type !== 'terminal') return item
+                if (typeof previousNodeCwd === 'string') {
+                  return { ...item, cwd: previousNodeCwd, sessionId: item.sessionId }
+                }
+                const next = { ...item }
+                delete next.cwd
+                return next
+              })
+            )
+          }
+          cwdMutationRef.current.delete(id)
+          setCwdSwitchError(message)
+          showToast(message, true)
+          return
+        }
+
+        // 旧请求成功但当前已经切到了另一个目录：不要让旧回包改写当前页面的附属状态。
+        if (superseded) return
+        if (!stillShowingRequest) {
+          cwdMutationRef.current.delete(id)
+          return
         }
         const nextCwd = result.cwd || dir
-        setNodes((items) =>
-          items.map((item) =>
-            item.id === id && item.type === 'terminal' && item.cwd !== nextCwd
-              ? { ...item, cwd: nextCwd, sessionId: item.sessionId }
-              : item
+        cwdMutationRef.current.delete(id)
+        if (nextCwd !== dir) {
+          setNodes((items) =>
+            items.map((item) =>
+              item.id === id && item.type === 'terminal'
+                ? { ...item, cwd: nextCwd, sessionId: item.sessionId }
+                : item
+            )
           )
-        )
-        setCwdValid(true)
-        // 刚切过去的目录排到最近路径的最前面（最多 10 条，去重、跨窗口共享）
+        }
+        // 只有服务端确认成功后才写最近路径；失败的目录不会污染选择器。
         setUiState('recentCwds', withRecentCwd(uiStateKeys().recentCwds, nextCwd))
-        // 选择器先关、目录先显示；默认目录与 git 徽标晚一拍再刷，不挡这一帧。
+        // 默认目录与 Git 徽标晚一拍刷新，不挡住乐观切换后的首帧。
         window.setTimeout(() => {
           setUiState('chatDefaultCwd', nextCwd)
           refreshGit({ cwd: nextCwd })
         }, 0)
-        showToast(`已切换到 ${nextCwd}`)
-        return true
-      } catch (error) {
-        setCwdSwitchError(error instanceof Error ? error.message : String(error))
-        return false
       }
+
+      // 运行中的宿主自己改 cwd 并落盘；页面只负责立即展示，绝不把这次请求结果吞掉。
+      let request
+      try {
+        request = window.mica.chat.setCwd({
+          id,
+          sessionId: node?.sessionId || null,
+          cwd: dir
+        })
+      } catch (error) {
+        // 统一走异步收尾，让上面的乐观 setNodes 先提交；否则同步抛错时 nodesRef
+        // 仍可能指向旧快照，回滚判断会误以为页面尚未切换。
+        request = Promise.reject(error)
+      }
+      void Promise.resolve(request)
+        .then((result) => settle(result, null))
+        .catch((error) => settle(null, error))
+
+      // CwdPicker 据此立即关闭；失败时由上面的回滚和全局通知告知用户。
+      return true
     },
-    [activeRef, refreshGit, showToast]
+    [activeRef, nodesRef, refreshGit, sessionsRef, showToast, terminalCwd]
   )
 
   const closeSearchFile = useCallback(

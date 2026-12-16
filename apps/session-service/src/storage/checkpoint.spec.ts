@@ -158,6 +158,28 @@ describe('atomic session checkpoints', () => {
     expect(grown.messages.map((row) => row.seq)).toEqual([1, 2, 3, 4, 5]);
   });
 
+  it('keeps the stored origin machine and applies metadata.updatedAt in the single session update', async () => {
+    const { db, lease } = await fixture();
+    const first = db.sessions.checkpointSession('s', {
+      leaseId: lease.id, expectedRevision: 0, keepMessages: 0,
+      messages: [{ role: 'user', parts: [{ partType: 'text', inlinePayload: 'question' }] }],
+      metadata: { title: 'T1', cwd: '/work/a', originMachineId: 'machine-1', updatedAt: '2026-12-01T10:00:00.000Z' },
+    }, 'h1');
+    expect(first.session.contentRevision).toBe(1);
+    expect(first.session.metadata).toMatchObject({ title: 'T1', cwd: '/work/a', originMachineId: 'machine-1' });
+    expect(first.session.updatedAt).toBe(Date.parse('2026-12-01T10:00:00.000Z'));
+
+    // 不带 originMachineId 的后续写入必须保留已有归属；缺省 updatedAt 时用写入时间。
+    const second = db.sessions.checkpointSession('s', {
+      leaseId: lease.id, expectedRevision: 1, keepMessages: 1, messages: [],
+      metadata: { title: 'T2' },
+    }, 'h2');
+    expect(second.session.contentRevision).toBe(2);
+    expect(second.session.metadata).toMatchObject({ title: 'T2', originMachineId: 'machine-1' });
+    expect(second.session.cwd).toBe('/work/a');
+    expect(second.session.updatedAt).not.toBe(Date.parse('2026-12-01T10:00:00.000Z'));
+  });
+
   it('counts only the replaced middle as deleted when a compaction keeps the tail', async () => {
     const { db, lease } = await fixture();
     const hash = 'b'.repeat(64);

@@ -78,7 +78,10 @@ it('commits a compacted wire prefix, notice, plugins and later append without re
       expect(compacted.compactionRuns).toHaveLength(1);
       expect(compacted.compactionRuns[0]).toMatchObject({ deletedMessages: 0, deletedParts: 200,
         metadata: { mode: 'clear', replacedMessages: 200 } });
-      expect(db.sessions.listObjectDeleteCandidates().some((r) => r.objectHash === before.messages[2]?.parts[0]?.objectHash)).toBe(true);
+      // checkpoint 的 compaction 分支现在会立刻做一轮有上限的对象回收（不再等 15 分钟
+      // 维护定时器），所以这条 retired 引用已经不在待删队列里、对象也不是 live。
+      expect(db.sessions.objectState(before.messages[2]?.parts[0]?.objectHash!)).not.toBe('live');
+      expect(db.sessions.listObjectDeleteCandidates().some((r) => r.objectHash === before.messages[2]?.parts[0]?.objectHash)).toBe(false);
       const other = await readBack();
       expect(other?.snapshot.pluginState).toEqual(cleared.snapshot.pluginState);
       expect(other?.snapshot.conversationMessages.at(-1)).toMatchObject({ role: 'notice', content: 'done clearing' });

@@ -281,6 +281,24 @@ export function canonicalPathname(pathname) {
 }
 
 /**
+ * 从原始请求目标里取出分享链接携带的会话 id。
+ *
+ * 这里故意不使用 `new URL(target, base)` 或 `url.pathname`：请求目标里的
+ * `/share/../terminal.html`、协议相对路径和编码后的路径都必须在进入权限判断前被拒绝，
+ * 而不能先被 URL 解析器折叠成一条看似正常的分享路径。
+ */
+export function shareSessionIdFromTarget(target) {
+  const value = String(target ?? '')
+  if (!value.startsWith('/') || value.startsWith('//')) return ''
+  const cut = value.search(/[?#]/)
+  const path = cut < 0 ? value : value.slice(0, cut)
+  if (path !== SHARE_BASE_PATH) return ''
+  const query = cut < 0 ? '' : value.slice(cut).replace(/^[?#]/, '')
+  const sessionId = new URLSearchParams(query).get('session')?.trim() || ''
+  return /^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/.test(sessionId) ? sessionId : ''
+}
+
+/**
  * 一个路径对非本机请求属于哪一类。给「要不要放行」的判定提供唯一一份路径分类。
  *
  * 运行时把整台机器挂在同一个端口上（终端是一个真 shell、files 是任意读写、配置页里有

@@ -11,7 +11,16 @@ export const gunzipMicaWire = promisify(gunzip);
 /** Fixed payload obfuscation, not encryption. The input is never modified. */
 export function obfuscateMicaWire(input: Uint8Array): Buffer<ArrayBuffer> {
   const bytes = Buffer.from(input);
-  for (let i = 0; i < bytes.length; i++) bytes[i] ^= KEY[i % KEY.length]!;
+  // 4-byte XOR per step: the key repeats every 4 bytes, so 32-bit words XOR
+  // with the same little-endian key word. 20MB responses drop from ~20M
+  // interpreted iterations to ~5M.
+  const key = KEY.readUInt32LE(0);
+  const length = bytes.length;
+  let index = 0;
+  for (; index + 4 <= length; index += 4) {
+    bytes.writeUInt32LE((bytes.readUInt32LE(index) ^ key) >>> 0, index);
+  }
+  for (; index < length; index += 1) bytes[index]! ^= KEY[index & 3]!;
   return bytes;
 }
 

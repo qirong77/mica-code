@@ -45,9 +45,9 @@ export class ObjectStore {
       try {
         for await (const chunk of input instanceof Uint8Array ? [input] : input) {
           if (!(chunk instanceof Uint8Array)) throw new TypeError('Expected a Uint8Array chunk');
-          const bytes = Buffer.from(chunk);
-          hash.update(bytes);
-          await handle.writeFile(bytes);
+          // hash.update / writeFile 都接受 Uint8Array，不必为 20MB 的对象再复制一份 Buffer。
+          hash.update(chunk);
+          await handle.writeFile(chunk);
         }
       } finally {
         await handle.close();

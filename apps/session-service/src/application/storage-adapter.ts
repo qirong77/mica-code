@@ -251,7 +251,13 @@ function checkpointInput(body: Mutation): CheckpointInput {
     turn: turn && status !== undefined ? { id: text(turn.id, 'turn.id'), status } : undefined,
   };
 }
-function checkpointHash(input: CheckpointInput): string { return createHash('sha256').update(JSON.stringify(input, (_key, value) => value && typeof value === 'object' && !Array.isArray(value) ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, value[key]])) : value)).digest('hex'); }
+// 幂等回执只需要区分「同一个 idempotencyKey 的同一次请求」：重试发的是内存里同一份
+// 请求体，字段顺序一致，所以对 JSON.stringify 的结果取 SHA-256 就够。旧实现对每个
+// 嵌套对象做「键排序再重建对象」的 replacer，900KB metadata 上每次 checkpoint 多花
+// ~10–20ms，对重试语义没有额外收益。
+function checkpointHash(input: CheckpointInput): string {
+  return createHash('sha256').update(JSON.stringify(input)).digest('hex');
+}
 
 function withRevision<T extends object>(repo: Store, sessionId: string, value: T): T & { revision: number } {
   return { ...value, revision: repo.getSession(sessionId).contentRevision };
@@ -596,7 +602,9 @@ export class StorageRepositoryAdapter implements SessionRepository {
       preflightAt = performance.now();
       const changed = input.toolResultUpdates?.length ? [...input.toolResultUpdates, ...input.messages] : input.messages;
       for (const message of changed) for (const part of message.parts) {
-        if (typeof part.inlinePayload === 'string' && Buffer.byteLength(part.inlinePayload) > 65536) {
+        // UTF-8 byte length is never smaller than the UTF-16 length, so a long string
+        // can skip the full byteLength scan and go straight to staging.
+        if (typeof part.inlinePayload === 'string' && (part.inlinePayload.length > 65536 || Buffer.byteLength(part.inlinePayload) > 65536)) {
           const preview = searchIndexText(part.inlinePayload);
           const stored = await this.files.stage(Buffer.from(part.inlinePayload));
           part.inlinePayload = undefined;
@@ -629,6 +637,11 @@ export class StorageRepositoryAdapter implements SessionRepository {
           `parseHashMs=${(startedAt - receivedAt).toFixed(0)} trace=${timings.getStore()?.trace ?? '-'} ` +
           `suffix=${input.messages.length} toolUpdates=${input.toolResultUpdates?.length ?? 0} mode=${input.compaction ?? 'save'}`,
       );
+    }
+    if (input.compaction) {
+      // 稀疏 toolResultUpdates / compaction 会把大对象引用置为 retired：和 compact()
+      // 一样立刻清一轮（有上限），否则被清掉的几 MB 大输出要等 15 分钟的维护定时器才释放磁盘。
+      await this.files.drain(16).catch(() => console.warn('session-service: deferred object cleanup'));
     }
     return value;
   }

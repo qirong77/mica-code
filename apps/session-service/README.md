@@ -147,6 +147,8 @@ key 形如 `^[a-z][a-z0-9-]{0,63}$`；单份文档序列化后上限 2 MB；每�
 
 checkpoint 写入前的比对也覆盖尾部：除了把客户端重发的 `messages` 与已有历史按前缀对齐外，还会从末尾反向比对，把完全相同的后缀留在原地——不删除、不重插，也不产生 `parts_fts_queue` 任务或 object ref 变更，只重写真正变了的中段（例如客户端整段重发但只改了历史中间一条）。新中段需要的 seq 空位超过 `boundary` 与后缀第一条之间实际空位时（新中段比老中段长），退回原来的整段重写尾部，不在事务里搬后缀的 seq。`compaction_runs.deleted_messages` 记录真正被删除的消息数，不含原地保留的后缀。
 
+checkpoint 的写入成本也压到最低：`checkCheckpoint` 只查 `content_revision`，不再把整行 `metadata_json`（线上单行最大约 1MB）读出来解析；metadata、标题/目录、`content_revision` 与 `updated_at` 合成一条 `UPDATE ... RETURNING`，不再对同一行反复重写 2–3 次（`origin_machine_id` 列已由迁移从 metadata 回填，直接复用）。幂等回执的 request hash 直接取 `JSON.stringify(input)` 的 SHA-256：重试必须发送与首次相同的序列化请求体（同一客户端重试本来就是同一份 body），不再为键排序重建整棵对象树。带 `compaction` 的 checkpoint 结束后会立刻做一轮有上限（16 个）的 retired 对象回收，`/compact` 同；剩下的和历史遗留交给每 15 分钟一次的维护。超过 64KB 的内联文本转对象存储时不再多做一次 `Buffer.byteLength` 整段扫描与 `Buffer.from` 复制。wire 响应混淆按 32 位字做 XOR（与逐字节结果一致）。
+
 ## 验证
 
 ```bash

@@ -217,6 +217,24 @@ export function sessionExists(sessionId) {
   return !!localSessionStore().statSignature(id)
 }
 
+/**
+ * 分享链接的存在性检查：本地会话直接查 SQLite，云会话只查服务端 meta。
+ *
+ * 分享路由必须 fail closed：服务端暂时不可用、会话不存在或返回异常时，都不能把一个
+ * 只带字符串的 URL 当成有效凭据。
+ */
+export async function sessionExistsAsync(sessionId, client = undefined) {
+  const id = String(sessionId ?? '').trim()
+  if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/.test(id)) return false
+  if (!cloudSessionsEnabled()) return sessionExists(id)
+  try {
+    await (client ?? cloudSessionClient()).meta(id)
+    return true
+  } catch {
+    return false
+  }
+}
+
 export function readMicaConfig() {
   // providers / defaultModel 来自账号文档；默认 Role 是机器本地偏好，不能随云端配置同步。
   const document = configDocument()

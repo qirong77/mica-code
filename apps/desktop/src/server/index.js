@@ -13,7 +13,11 @@ import {
   trustedClients,
   verifyRequestOrigin
 } from '../host/access.js'
-import { isLoopbackAddress, isTrustedClientAddress } from '../host/access-core.js'
+import {
+  isLoopbackAddress,
+  isTrustedClientAddress,
+  shareSessionIdFromTarget
+} from '../host/access-core.js'
 import {
   REMOTE_ACCESS_COOKIE,
   REMOTE_ACCESS_LOGIN_ENDPOINT,
@@ -45,10 +49,12 @@ import {
   disposeAllChatRuns,
   registerChatIpc,
   runPluginSession,
-  sessionExists,
   setChatNotifyServer
 } from '../host/chat.js'
-import { cloudSessionsEnabled } from '../host/chat-session-read.js'
+import {
+  cloudSessionsEnabled,
+  sessionExistsAsync
+} from '../host/chat-session-read.js'
 import {
   registerBrowserControlIpc,
   setBrowserControlBroadcaster,
@@ -407,7 +413,7 @@ function handleLogout(_req, res) {
 }
 
 /** 一个远程请求过不过门（判定本身在 remote-access-core）。 */
-function remoteGate(req, pathname) {
+function remoteGate(req, pathname, shareLinkSession = '') {
   const policy = readRemoteAccessPolicy()
   const cookies = parseCookies(req?.headers?.cookie)
   return remoteAccessDecision({
@@ -415,8 +421,8 @@ function remoteGate(req, pathname) {
     policy,
     pathname: pathname ?? '',
     hasAccess: hasScopeToken(cookies, policy, 'access'),
-    hasShare: !cloudSessionsEnabled() && hasScopeToken(cookies, policy, 'share'),
-    shareLink: Boolean(shareLinkSessionId(req?.url))
+    hasShare: hasScopeToken(cookies, policy, 'share'),
+    shareLink: Boolean(shareLinkSession)
   })
 }
 
@@ -427,16 +433,11 @@ function remoteGate(req, pathname) {
  * 分享链接就是凭据（见 remote-access-core 的注释），所以这里绝不能只看到 `/share` 就认：
  * 裸 `/share` 是分享列表页，随便编个 id 更不该换到任何东西。
  */
-function shareLinkSessionId(target) {
-  // 用原始请求目标而不是 requestPathname：后者已经把查询串去掉了，`?session=` 就丢了
-  const value = String(target ?? '')
-  if (!value.startsWith('/') || value.startsWith('//')) return ''
-  const cut = value.search(/[?#]/)
-  const path = cut < 0 ? value : value.slice(0, cut)
-  if (path !== SHARE_BASE_PATH) return ''
-  const query = cut < 0 ? '' : value.slice(cut).replace(/^[?#]/, '')
-  const sessionId = new URLSearchParams(query).get('session')
-  return sessionId && sessionExists(sessionId) ? sessionId : ''
+async function shareLinkSessionId(target) {
+  const sessionId = shareSessionIdFromTarget(target)
+  if (!sessionId) return ''
+  // 本地与云端都必须验证真实存在的会话。云端验证只读轻量 meta，不下载整段历史。
+  return (await sessionExistsAsync(sessionId)) ? sessionId : ''
 }
 
 /**
@@ -906,7 +907,9 @@ export async function startDesktopServer(options = {}) {
   const machineRelay = createMachineRelayClient()
   const remoteRuntimeRoute = createRemoteRuntimeRoute({ relay: machineRelay })
 
-  const sharing = !cloudSessionsEnabled() && options.sharing !== false
+  // 分享链接只读当前运行时的会话；本地 SQLite 和云端 Session Service 都支持，不能因为
+  // 存储目标切换成云端就把已有的分享入口静默关掉。
+  const sharing = options.sharing !== false
   const attachmentUploads = createAttachmentUploads({ sendJson })
   const server = createServer(
     createRequestHandler({
@@ -1047,25 +1050,26 @@ function createRequestHandler({
         // 远程只有三件事可做——打开分享视图、用它的资源、在开启口令后凭口令进完整应用。
         // 判定在 remote-access-core 的 remoteAccessDecision 里，这里只负责接线。
         if (pathname === null) return sendRemoteNotFound(req, res)
-        const gate = remoteGate(req, pathname)
+        const shareLinkSession = await shareLinkSessionId(req.url)
+        const gate = remoteGate(req, pathname, shareLinkSession)
         if (gate === 'not-found') return sendRemoteNotFound(req, res)
         if (gate === 'login') return sendLoginRequired(req, res, pathname, url.search)
+
+        // 分享关闭时连有效链接也不能拿到 cookie；否则先签发再 404，会给浏览器留下
+        // 一张仍能调用 `/api/*` 的旧凭据。
+        if (isSharePath(url.pathname) && !sharing) {
+          return sendJson(res, 404, { ok: false, error: '分享视图已关闭' })
+        }
 
         // 打开一条**有效**的分享链接，才给它一张用 `/api/*` 的凭据：链接本身即凭据，
         // 所以裸 `/share`、编造的 id 都换不到。分享页因此不必输口令，而没拿到链接的人
         // 连接口都摸不到——之前只要请求一次 `/share` 就能换到这张 cookie，等于口令形同虚设。
         const accessPolicy = readRemoteAccessPolicy()
-        const shareLinkSession = shareLinkSessionId(req.url)
         if (shareLinkSession && /\btext\/html\b/.test(String(req.headers.accept || ''))) {
           res.setHeader(
             'set-cookie',
             remoteAccessCookie(SHARE_SCOPE_COOKIE, remoteAccessToken(accessPolicy, 'share'))
           )
-        }
-
-        // 分享视图（/share 与其子路径）：关掉分享时直接 404，免得以为还能分享。
-        if (isSharePath(url.pathname) && !sharing) {
-          return sendJson(res, 404, { ok: false, error: '分享视图已关闭' })
         }
 
         // 独立插件机读接口（`/plugin/<id>/api`）必须排在 MCP 之前分派：MCP 路由接管整个
