@@ -749,6 +749,10 @@ function createWebApi(env) {
       listAnnotations: () => invokeRead('stats:list-annotations'),
       setAnnotation: ({ pluginId, sessionId, optionId, on }) =>
         invoke('stats:set-annotation', { pluginId, sessionId, optionId, on }),
+      // 侧栏标签子菜单里新增 / 删除标签：整份替换该插件的色板（options），删掉的项宿主
+      // 同时从会话归属里摘掉；写成功后广播 annotations:changed，所有窗口的侧栏跟着重画。
+      replaceAnnotationOptions: ({ pluginId, options }) =>
+        invoke('stats:replace-annotations', { pluginId, options }),
       // 插件在自己的页面里改了色板（新增 / 改名 / 换色 / 删标签）：只重读标记，不必
       // 跟着把整份会话列表也重序列化一遍。
       onAnnotationsChanged: (callback) => subscribe('annotations:changed', callback),

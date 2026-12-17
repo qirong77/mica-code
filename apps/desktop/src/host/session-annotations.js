@@ -101,7 +101,9 @@ export function replaceAnnotationOptions({ pluginId, options } = {}) {
       ok: true,
       name: next.name,
       options: next.options,
-      counts: annotationCounts({ ...next, assignments })
+      counts: annotationCounts({ ...next, assignments }),
+      // 整份写回后把最新提供者一起交回去：侧栏右键菜单据此立刻重画（删掉的项同时已摘掉归属）。
+      providers: readAllSessionAnnotations(home)
     }
   } finally {
     release()

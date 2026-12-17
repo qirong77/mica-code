@@ -1,13 +1,33 @@
 /**
- * 插件提供的会话标记（侧栏圆点 / 右键菜单项）。
+ * 插件提供的会话标记（侧栏圆点 / 右键「标签」二级菜单）。
  *
  * 宿主不知道「标签」这个概念：它只知道某个插件（见 mica-plugin 的 sessionAnnotations）
  * 声明了一组「选项 = id + 名字 + 颜色」，并把它们挂到会话上。侧栏只负责把颜色画成圆点、
- * 把选项名放进右键菜单，语义完全由插件决定。所以这里既没有 MAX_TAGS，也没有颜色约束。
+ * 把选项收进以插件名命名的二级菜单（选项打勾、末尾「添加…」、每行可删），语义由插件决定。
  */
 
 /** 行内最多画几个圆点：再多会把标题挤没，剩下的折成 +N。 */
 const MAX_VISIBLE_DOTS = 3
+
+/** 新增选项时依次取用的颜色（旧版标签页同一组色板，明暗主题上都看得清）。 */
+export const ANNOTATION_COLOR_PALETTE = [
+  '#FF3B30',
+  '#FF9500',
+  '#FFCC00',
+  '#28CD41',
+  '#007AFF',
+  '#AF52DE',
+  '#8E8E93',
+  '#FF2D55',
+  '#00C7BE',
+  '#30B0C7',
+  '#FF6482',
+  '#A2845E'
+]
+
+/** 与宿主的 normalizeSessionAnnotations 对齐：一个来源最多 24 项、名字最多 24 字。 */
+export const MAX_ANNOTATION_OPTIONS = 24
+export const MAX_ANNOTATION_LABEL = 24
 
 /** 一个会话上挂着的所有标记，按插件顺序、插件内选项顺序摊平。 */
 export function annotationBadges(providers, sessionId) {
@@ -39,24 +59,47 @@ export function hiddenBadgeCount(badges) {
 }
 
 /**
- * 右键菜单里的标记项。选项名旁边画自己的颜色、已挂上的打勾（分隔线由调用方插入，
- * 因为分隔线该插在哪由宿主的菜单结构决定）。动作名带插件和选项 id
- * （`annotation:<pluginId>:<optionId>`），因为这两者都是运行时才知道的。
+ * 右键菜单里的标记项：每个提供者一项（名字来自 provider.name），悬停展开二级菜单。
+ *
+ * 二级菜单里先是全部选项（名字旁边画自己的颜色、已挂上的打勾，动作名带插件和选项 id：
+ * `annotation:<pluginId>:<optionId>`），最后一项是「添加…」。选项行带 `pluginId` /
+ * `optionId` / `removeLabel`，供菜单渲染删除按钮；空 options 的提供者也保留——用户把
+ * 标签全删之后仍要能从同一处再添回来。
  */
 export function annotationMenuItems(providers, sessionId) {
   if (!sessionId) return []
   const items = []
   for (const provider of providers || []) {
-    if (!provider?.options?.length) continue
+    if (!provider?.pluginId) continue
+    const name = provider.name || provider.pluginId
     const assigned = new Set(provider.assignments?.[sessionId] || [])
-    for (const option of provider.options) {
-      items.push({
+    const options = Array.isArray(provider.options) ? provider.options : []
+    const rows = options.map((option) => {
+      const label = option.label || option.id
+      return {
         action: `annotation:${provider.pluginId}:${option.id}`,
-        label: option.label || option.id,
+        label,
         dot: option.color,
-        checked: assigned.has(option.id)
-      })
-    }
+        checked: assigned.has(option.id),
+        pluginId: provider.pluginId,
+        optionId: option.id,
+        removeLabel: `删除${name}「${label}」`
+      }
+    })
+    if (rows.length) rows.push('separator')
+    rows.push({
+      action: `annotation-add:${provider.pluginId}`,
+      label: `添加${name}…`,
+      add: true,
+      pluginId: provider.pluginId
+    })
+    items.push({
+      action: `annotation-group:${provider.pluginId}`,
+      label: name,
+      icon: 'tags',
+      pluginId: provider.pluginId,
+      submenu: rows
+    })
   }
   return items
 }
@@ -78,4 +121,56 @@ export function toggleTarget(providers, sessionId, { pluginId, optionId }) {
   const provider = (providers || []).find((item) => item?.pluginId === pluginId)
   const on = !(provider?.assignments?.[sessionId] || []).includes(optionId)
   return { pluginId, optionId, on }
+}
+
+/** 选项名：去掉控制字符、收拢空白、最多 24 字（与宿主的归一化一致）。空串表示无效输入。 */
+export function cleanAnnotationLabel(value) {
+  return String(value ?? '')
+    .replace(/[\u0000-\u001f\u007f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, MAX_ANNOTATION_LABEL)
+}
+
+/**
+ * 新增一个选项：算出整份新 options 与分配给它的 id / 颜色。
+ *
+ * 校验（空名字、重名、上限）在这里一次做完，返回 `error` 就表示没改成；宿主那侧还会再
+ * 归一化一遍，所以这里给的值永远在宿主接受的范围内。新选项追加在末尾，顺序就是圆点
+ * 与菜单的显示顺序，同一组标签在任何会话上都按同一个顺序出现。
+ */
+export function planAddAnnotationOption(provider, rawLabel) {
+  const options = Array.isArray(provider?.options) ? provider.options : []
+  const label = cleanAnnotationLabel(rawLabel)
+  if (!label) return { error: '名称不能为空' }
+  const key = label.toLowerCase()
+  if (options.some((option) => String(option.label || option.id).toLowerCase() === key)) {
+    return { error: `已经有「${label}」了` }
+  }
+  if (options.length >= MAX_ANNOTATION_OPTIONS) {
+    return { error: `最多 ${MAX_ANNOTATION_OPTIONS} 个，先删掉几个不再用的` }
+  }
+  const taken = new Set(options.map((option) => option.id))
+  let index = 1
+  while (taken.has(`opt-${index}`)) index += 1
+  const id = `opt-${index}`
+  const usedColors = new Set(options.map((option) => String(option.color || '').toUpperCase()))
+  const color =
+    ANNOTATION_COLOR_PALETTE.find((value) => !usedColors.has(value)) ||
+    ANNOTATION_COLOR_PALETTE[options.length % ANNOTATION_COLOR_PALETTE.length]
+  return { id, options: [...options, { id, label, color }] }
+}
+
+/** 删除一个选项：返回去掉它之后的整份 options（宿主会把归属里的残留 id 一并摘掉）。 */
+export function planRemoveAnnotationOption(provider, optionId) {
+  const options = Array.isArray(provider?.options) ? provider.options : []
+  return { options: options.filter((option) => option.id !== optionId) }
+}
+
+/** 这个选项挂在多少个会话上（删除前告诉用户会摘掉多少东西）。 */
+export function annotationOptionUsage(provider, optionId) {
+  if (!optionId) return 0
+  return Object.values(provider?.assignments || {}).filter(
+    (ids) => Array.isArray(ids) && ids.includes(optionId)
+  ).length
 }

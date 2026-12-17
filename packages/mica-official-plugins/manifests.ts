@@ -15,6 +15,7 @@ import scheduledTasksManifest from '../../plugins/scheduled-tasks/plugin.json';
 import sessionCompactManifest from '../../plugins/session-compact/plugin.json';
 import sessionInspectManifest from '../../plugins/session-inspect/plugin.json';
 import sessionRenameManifest from '../../plugins/session-rename/plugin.json';
+import sessionTagsManifest from '../../plugins/session-tags/plugin.json';
 import sshManifest from '../../plugins/ssh/plugin.json';
 import subagentManifest from '../../plugins/subagent/plugin.json';
 import terminalControlManifest from '../../plugins/terminal-control/plugin.json';
@@ -43,6 +44,7 @@ export const officialPluginManifests: PluginManifest[] = [
   readManifest(webSearchManifest),
   readManifest(todoManifest),
   readManifest(sessionRenameManifest),
+  readManifest(sessionTagsManifest),
   readManifest(sshManifest),
   readManifest(subagentManifest),
   readManifest(computerUseManifest),

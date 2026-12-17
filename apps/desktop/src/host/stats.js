@@ -26,7 +26,7 @@ import {
 import { resolveMicaHome } from '@packages/mica-config/brand.js'
 import { listSessionTurnLeases } from '@packages/mica-session/liveSessions.js'
 import { createLocalStatsSource } from './stats-local.js'
-import { listSessionAnnotations, setSessionAnnotation } from './session-annotations'
+import { listSessionAnnotations, replaceAnnotationOptions, setSessionAnnotation } from './session-annotations'
 import { createSessionMover, parentSessionIdFromRows, readParentSessionId } from './session-move'
 import { createSessionListVersions } from './session-list-versions.js'
 import { rejectForeignSession } from './session-origin'
@@ -697,6 +697,7 @@ export function registerStatsIpc() {
   // 会话行上的插件标记（标签色点等）：宿主只提供通用读写面，具体有哪些、叫什么由插件决定。
   ipcMain.handle('stats:list-annotations', () => listSessionAnnotations())
   ipcMain.handle('stats:set-annotation', (_event, payload = {}) => setSessionAnnotation(payload))
+  ipcMain.handle('stats:replace-annotations', (_event, payload = {}) => replaceAnnotationOptions(payload))
   ipcMain.handle('stats:session-title', async (_event, { sessionId } = {}) => {
     if (cloudSessionsEnabled()) return (await cloudSessionClient().meta(sessionId))?.title || null
     return isValidSessionId(sessionId) ? (getLocalStore().metadata(sessionId)?.title ?? null) : null

@@ -11,6 +11,26 @@ export function conversationMenuPosition(x, y, w, h, viewportWidth, viewportHeig
 }
 
 /**
+ * 二级菜单贴着父行展开：默认在右侧，放不下翻到左侧；纵向与父行顶对齐，底部越界时往上收。
+ * `anchor` 是父行的 `getBoundingClientRect()` 形状（left / right / top）。
+ */
+export function submenuPosition(anchor, w, h, viewportWidth, viewportHeight) {
+  const gap = 4
+  let px = anchor.right + gap
+  if (px + w > viewportWidth - 4) px = Math.max(4, anchor.left - w - gap)
+  let py = anchor.top
+  if (py + h > viewportHeight - 4) py = Math.max(4, viewportHeight - h - 4)
+  return { x: px, y: py }
+}
+
+/**
+ * 菜单表面的统一样式：根菜单与二级菜单共用同一份皮肤（白底、描边、圆角、投影、行内边距）。
+ * 位置、层级与最小宽度由调用处补。
+ */
+export const conversationMenuSurface =
+  'fixed flex flex-col rounded-md border border-line bg-panel/98 p-1 shadow-2xl backdrop-blur'
+
+/**
  * 右键动作菜单的表面 —— 主会话正文的右键菜单就是它，会话侧栏 / 列表只能复用它，
  * 不要另写一套皮肤。定位、点外关闭与 Esc 关闭都收在这里，调用方只管给锚点和行。
  *
@@ -48,7 +68,7 @@ export function ConversationMenu({ x, y, onClose, children }) {
   return (
     <div
       ref={ref}
-      className="fixed z-[10000] flex min-w-[220px] flex-col rounded-md border border-line bg-panel/98 p-1 shadow-2xl backdrop-blur"
+      className={`${conversationMenuSurface} z-[10000] min-w-[220px]`}
       style={{ left: pos.x, top: pos.y }}
       role="menu"
       data-no-chat-focus
@@ -59,19 +79,35 @@ export function ConversationMenu({ x, y, onClose, children }) {
   )
 }
 
-/** 一行动作：图标位固定 16px，标签吃掉剩余宽度，禁用与危险态沿用同一组类。 */
-export function ConversationMenuRow({ icon: Icon, leading, label, danger, children, ...props }) {
+/**
+ * 一行动作：图标位固定 16px，标签吃掉剩余宽度，禁用与危险态沿用同一组类。
+ *
+ * `iconOnly` 给行尾的纯图标动作（例如二级菜单里每行右侧的删除）：只留居中的图标格，
+ * 不画文字位，宽度 28px。其余排版与普通行同一份皮肤。
+ */
+export function ConversationMenuRow({
+  icon: Icon,
+  leading,
+  label,
+  danger,
+  children,
+  className = '',
+  iconOnly = false,
+  ...props
+}) {
+  // danger 是调用方的语义标记（删除类动作），不落成 DOM 属性。
+  void danger
   return (
     <ArcoAction
       type="button"
       role="menuitem"
-      className={`flex h-7 w-full items-center gap-2 px-2 mica-arco-row text-left text-[13px] disabled:opacity-35 ${danger ? '' : ' '}`}
+      className={`flex h-7 ${iconOnly ? 'w-7 justify-center' : 'w-full gap-2 px-2'} items-center mica-arco-row text-left text-[13px] disabled:opacity-35${className ? ` ${className}` : ''}`}
       {...props}
     >
       <span className="grid w-4 shrink-0 place-items-center">
         {leading ?? (Icon ? <Icon size={14} className="shrink-0 opacity-75" /> : null)}
       </span>
-      {children ?? <span className="flex-1">{label}</span>}
+      {iconOnly ? null : (children ?? <span className="flex-1">{label}</span>)}
     </ArcoAction>
   )
 }

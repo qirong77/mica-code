@@ -1027,6 +1027,28 @@ export default function App({ takeInitialPreview } = {}) {
     [applyAnnotations]
   )
 
+  // 侧栏标记二级菜单里新增 / 删除选项：整份写回该插件的色板（options），宿主会把删掉
+  // 的项从会话归属里一起摘掉，并把最新的整份标记表带回来，省一次重读。
+  const replaceAnnotationOptions = useCallback(
+    async (pluginId, options) => {
+      try {
+        const result = await window.mica.stats.replaceAnnotationOptions({ pluginId, options })
+        if (!result?.ok) {
+          const error = result?.error || '没有保存成功'
+          showToast(error, true)
+          return { ok: false, error }
+        }
+        if (Array.isArray(result.providers)) applyAnnotations(result.providers)
+        return { ok: true, options: result.options }
+      } catch (error) {
+        console.error('replace session annotation options failed', error)
+        showToast('没有保存成功', true)
+        return { ok: false, error: '没有保存成功' }
+      }
+    },
+    [applyAnnotations, showToast]
+  )
+
   // 会话右键里的插件项来自清单（页面同步就能画出来），点了才去这条会话的常驻 host
   // 转发一次动作。结果里的 `copyText` 在这里写剪贴板——写的是「用户眼前这台机器」的
   // 剪贴板，运行时可能跑在另一台机器上。
@@ -3527,6 +3549,8 @@ export default function App({ takeInitialPreview } = {}) {
               onDeleteDocument={deleteDocument}
               onReorderDocuments={reorderDocuments}
               onToggleAnnotation={toggleAnnotation}
+              onReplaceAnnotationOptions={replaceAnnotationOptions}
+              onRefreshAnnotations={refreshAnnotations}
               onRunSessionMenu={runSessionMenuAction}
               onOpenSession={(session, options) => {
                 closeMobileDrawer()

@@ -130,7 +130,7 @@ describe('磁盘读写', () => {
     expect(readSessionAnnotations(home, 'broken').options).toEqual([]);
   });
 
-  it('汇总所有插件，跳过没有 options 的、按目录名排序', () => {
+  it('汇总所有写了文件的插件、按目录名排序；options 为空也算（菜单还要留着添加入口）', () => {
     writeSessionAnnotations(home, 'b-plugin', {
       version: 1,
       name: 'B',
@@ -146,7 +146,12 @@ describe('磁盘读写', () => {
     writeSessionAnnotations(home, 'empty-plugin', normalizeSessionAnnotations({}));
 
     const providers = readAllSessionAnnotations(home);
-    expect(providers.map((provider) => provider.pluginId)).toEqual(['a-plugin', 'b-plugin']);
+    expect(providers.map((provider) => provider.pluginId)).toEqual([
+      'a-plugin',
+      'b-plugin',
+      'empty-plugin',
+    ]);
+    expect(providers.find((provider) => provider.pluginId === 'empty-plugin')?.options).toEqual([]);
   });
 
   it('plugin-data 目录还不存在时返回空数组', () => {

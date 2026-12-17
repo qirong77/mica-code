@@ -1,5 +1,5 @@
 import { lazyView } from './lazy-view'
-import { memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { SessionBlocks } from './SessionBlocks'
 import { createPortal } from 'react-dom'
 import { ArcoAction, Input, resolvePluginIcon } from '@mica-config-ui/web'
@@ -34,7 +34,9 @@ import {
 import {
   ConversationMenu,
   ConversationMenuRow,
-  ConversationMenuSeparator
+  ConversationMenuSeparator,
+  conversationMenuSurface,
+  submenuPosition
 } from './ConversationMenu'
 import { activeTimeLabel, relativeTimeShort } from './relative-time'
 import Collapse from './Collapse'
@@ -81,11 +83,15 @@ import { parseSessionMenuAction } from './session-menu-plugins'
 import {
   annotationBadges,
   annotationMenuItems,
+  annotationOptionUsage,
   hiddenBadgeCount,
   parseAnnotationAction,
+  planAddAnnotationOption,
+  planRemoveAnnotationOption,
   toggleTarget,
   visibleBadges
 } from './session-annotations'
+import { confirmAction } from './desktop-dialog'
 import {
   childGroups,
   collectGroupDigests,
@@ -443,45 +449,294 @@ const sidebarMenuIcons = {
   'reveal-document': IconFolderOpen
 }
 
-function ContextMenu({ menu, onClose, onAction }) {
+/** 元组是常用的简写；插件给的标记项要带色点、对勾与二级菜单，所以也接受对象。 */
+function normalizeMenuEntry(item) {
+  if (Array.isArray(item)) {
+    const [action, label, danger, dot, checked] = item
+    return { action, label, danger, dot, checked }
+  }
+  return item || {}
+}
+
+function ContextMenuRow({ entry, trailing, onHover, onClick }) {
+  const Icon = entry.icon
+    ? resolvePluginIcon(entry.icon)
+    : entry.add
+      ? IconPlus
+      : sidebarMenuIcons[entry.action] || IconPuzzle
+  return (
+    <ConversationMenuRow
+      aria-label={entry.label}
+      danger={entry.danger}
+      leading={
+        entry.dot ? (
+          <span
+            className="size-2.5 shrink-0 rounded-full ring-1 ring-line-strong"
+            style={{ backgroundColor: entry.dot }}
+          />
+        ) : (
+          <Icon size={14} className="shrink-0 opacity-75" />
+        )
+      }
+      {...(onHover || {})}
+      onClick={onClick}
+    >
+      <span className="flex-1">{entry.label}</span>
+      {entry.checked ? (
+        <IconCheck size={12} stroke={2.5} className="shrink-0 text-fg-soft" />
+      ) : null}
+      {trailing}
+    </ConversationMenuRow>
+  )
+}
+
+/** 二级菜单面板：与根菜单同一份皮肤，贴着触发它的那一行展开。 */
+function SubmenuSurface({ anchor, onMouseEnter, onMouseLeave, children }) {
+  const ref = useRef(null)
+  const [pos, setPos] = useState(() => ({ x: anchor.right + 4, y: anchor.top }))
+  useLayoutEffect(() => {
+    const node = ref.current
+    if (!node) return
+    setPos(
+      submenuPosition(
+        anchor,
+        node.offsetWidth,
+        node.offsetHeight,
+        window.innerWidth,
+        window.innerHeight
+      )
+    )
+  }, [anchor])
+  return (
+    <div
+      ref={ref}
+      role="menu"
+      className={`${conversationMenuSurface} z-[10001] min-w-[190px]`}
+      style={{ left: pos.x, top: pos.y }}
+      onMouseEnter={onMouseEnter}
+      onMouseLeave={onMouseLeave}
+    >
+      {children}
+    </div>
+  )
+}
+
+/** 二级菜单里「添加…」那一行的输入框：自动聚焦，回车提交、Esc 收起，中文输入法组字时不误提交。 */
+function AnnotationAddInput({ label, value, onChange, onSubmit, onCancel }) {
+  const ref = useRef(null)
+  useEffect(() => {
+    ref.current?.focus()
+  }, [])
+  return (
+    <div className="flex h-7 items-center px-1">
+      <Input
+        ref={(instance) => {
+          ref.current = instance?.dom ?? null
+        }}
+        value={value}
+        placeholder={`${label}名称`}
+        aria-label={`${label}名称`}
+        spellCheck={false}
+        className="min-w-0 flex-1"
+        height={24}
+        style={{ fontSize: 13 }}
+        onChange={onChange}
+        onKeyDown={(event) => {
+          event.stopPropagation()
+          if (event.nativeEvent?.isComposing || event.keyCode === 229) return
+          if (event.key === 'Enter') {
+            event.preventDefault()
+            onSubmit()
+          } else if (event.key === 'Escape') {
+            event.preventDefault()
+            onCancel()
+          }
+        }}
+      />
+    </div>
+  )
+}
+
+function ContextMenu({ menu, items, onClose, onAction, onAddAnnotation, onRemoveAnnotation }) {
+  // 二级菜单记住「哪一项展开着 + 它那一行的位置」；条目本身每次现取 `items` 里的最新版本，
+  // 所以增删标签后菜单不用关掉重开就能看到新的一行。
+  const [submenu, setSubmenu] = useState(null) // { key, anchor }
+  const [addingKey, setAddingKey] = useState(null) // 正在输入新名字的那一层
+  const [draft, setDraft] = useState('')
+  const [addError, setAddError] = useState('')
+  const [submitting, setSubmitting] = useState(false)
+  const closeTimerRef = useRef(0)
+
+  const cancelClose = () => {
+    if (!closeTimerRef.current) return
+    window.clearTimeout(closeTimerRef.current)
+    closeTimerRef.current = 0
+  }
+  const resetAdd = () => {
+    setAddingKey(null)
+    setDraft('')
+    setAddError('')
+    setSubmitting(false)
+  }
+  const closeSubmenu = () => {
+    cancelClose()
+    setSubmenu(null)
+    resetAdd()
+  }
+  // 指针从父行挪进二级菜单要穿过两行之间的缝：等一小会儿再收，进了子菜单就取消。
+  const scheduleCloseSubmenu = () => {
+    if (addingKey) return
+    cancelClose()
+    closeTimerRef.current = window.setTimeout(() => {
+      closeTimerRef.current = 0
+      setSubmenu(null)
+    }, 160)
+  }
+  const openSubmenu = (entry, element) => {
+    cancelClose()
+    if (submenu?.key === entry.action) return
+    const rect = element.getBoundingClientRect()
+    resetAdd()
+    setSubmenu({
+      key: entry.action,
+      anchor: { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom }
+    })
+  }
+
+  // 右键换了一条会话 = 换了一份菜单：上一份展开的二级菜单与未提交的输入都不该留下。
+  useEffect(() => {
+    cancelClose()
+    setSubmenu(null)
+    resetAdd()
+  }, [menu])
+  useEffect(() => () => cancelClose(), [])
+
+  const submitAdd = async (entry) => {
+    if (submitting) return
+    setSubmitting(true)
+    setAddError('')
+    const result = await onAddAnnotation?.(entry.pluginId, draft)
+    setSubmitting(false)
+    if (!result?.ok) {
+      setAddError(result?.error || '没有保存成功')
+      return
+    }
+    resetAdd()
+  }
+
+  const activeSubmenu = submenu
+    ? items.find((item) => !Array.isArray(item) && item?.action === submenu.key) || null
+    : null
+
   return (
     <ConversationMenu x={menu.x} y={menu.y} onClose={onClose}>
-      {menu.items.map((item, index) => {
-        if (item === 'separator') return <ConversationMenuSeparator key={`sep-${index}`} />
-        // 元组是常用的简写；插件给的标记项要带色点和对勾，所以也接受对象。
-        const [action, label, danger, dot, checked] = Array.isArray(item)
-          ? item
-          : [item.action, item.label, item.danger, item.dot, item.checked]
-        const Icon = item.icon
-          ? resolvePluginIcon(item.icon)
-          : sidebarMenuIcons[action] || IconPuzzle
+      {items.map((rawItem, index) => {
+        if (rawItem === 'separator') return <ConversationMenuSeparator key={`sep-${index}`} />
+        const entry = normalizeMenuEntry(rawItem)
+        if (entry.submenu) {
+          return (
+            <ContextMenuRow
+              key={entry.action}
+              entry={entry}
+              trailing={
+                <IconChevronRight size={13} className="shrink-0 opacity-60" aria-hidden="true" />
+              }
+              onHover={{
+                onMouseEnter: (event) => openSubmenu(entry, event.currentTarget),
+                onMouseLeave: scheduleCloseSubmenu
+              }}
+              onClick={(event) => {
+                // 点击只负责展开（触屏与键盘没有 hover）；再次点击不收起，免得
+                // 鼠标悬停已经打开的菜单被顺手一点关掉。
+                openSubmenu(entry, event.currentTarget)
+              }}
+            />
+          )
+        }
         return (
-          <ConversationMenuRow
-            key={action}
-            aria-label={label}
-            danger={danger}
-            leading={
-              dot ? (
-                <span
-                  className="size-2.5 shrink-0 rounded-full ring-1 ring-line-strong"
-                  style={{ backgroundColor: dot }}
-                />
-              ) : (
-                <Icon size={14} className="shrink-0 opacity-75" />
-              )
-            }
+          <ContextMenuRow
+            key={entry.action}
+            entry={entry}
+            onHover={{ onMouseEnter: closeSubmenu }}
             onClick={() => {
               onClose()
-              onAction(action, menu)
+              onAction(entry.action, menu)
             }}
-          >
-            <span className="flex-1">{label}</span>
-            {checked ? (
-              <IconCheck size={12} stroke={2.5} className="shrink-0 text-fg-soft" />
-            ) : null}
-          </ConversationMenuRow>
+          />
         )
       })}
+      {activeSubmenu && submenu && (
+        <SubmenuSurface
+          anchor={submenu.anchor}
+          onMouseEnter={cancelClose}
+          onMouseLeave={scheduleCloseSubmenu}
+        >
+          {activeSubmenu.submenu.map((rawRow, index) => {
+            if (rawRow === 'separator') {
+              return <ConversationMenuSeparator key={`sub-sep-${index}`} />
+            }
+            const row = normalizeMenuEntry(rawRow)
+            if (row.add) {
+              if (addingKey === activeSubmenu.action) {
+                return (
+                  <div key={row.action} className="flex flex-col">
+                    <AnnotationAddInput
+                      label={activeSubmenu.label}
+                      value={draft}
+                      onChange={(value) => {
+                        setDraft(value)
+                        setAddError('')
+                      }}
+                      onSubmit={() => void submitAdd(row)}
+                      onCancel={resetAdd}
+                    />
+                    {addError ? (
+                      <span role="alert" className="px-2 pb-1 text-[12px] text-danger">
+                        {addError}
+                      </span>
+                    ) : null}
+                  </div>
+                )
+              }
+              return (
+                <ContextMenuRow
+                  key={row.action}
+                  entry={row}
+                  onClick={() => {
+                    setAddingKey(activeSubmenu.action)
+                    setDraft('')
+                    setAddError('')
+                  }}
+                />
+              )
+            }
+            return (
+              <div key={row.action} className="flex items-center">
+                <div className="min-w-0 flex-1">
+                  <ContextMenuRow
+                    entry={row}
+                    onClick={() => {
+                      onClose()
+                      onAction(row.action, menu)
+                    }}
+                  />
+                </div>
+                <ConversationMenuRow
+                  iconOnly
+                  aria-label={row.removeLabel}
+                  title={row.removeLabel}
+                  className="opacity-55 hover:opacity-100"
+                  leading={<IconTrash size={13} className="shrink-0" />}
+                  onClick={() => {
+                    onClose()
+                    onRemoveAnnotation?.(row.pluginId, row.optionId)
+                  }}
+                />
+              </div>
+            )
+          })}
+        </SubmenuSurface>
+      )}
     </ConversationMenu>
   )
 }
@@ -548,6 +803,8 @@ function SessionTreeContent({
   onDeleteDocument,
   onReorderDocuments,
   onToggleAnnotation,
+  onReplaceAnnotationOptions,
+  onRefreshAnnotations,
   onRunSessionMenu
 }) {
   const [menu, setMenu] = useState(null)
@@ -1231,6 +1488,9 @@ function SessionTreeContent({
   const openMenu = (event, payload) => {
     event.preventDefault()
     event.stopPropagation()
+    // 会话菜单里的标记（标签）来自插件写出的文件：第一次装上时是会话宿主跑起来才落盘，
+    // 打开菜单时顺手重读一次，不必等到下一轮轮询（菜单条目是现算的，读回来就会补上）。
+    if (payload.session) onRefreshAnnotations?.()
     setMenu({
       ...payload,
       x: event.clientX,
@@ -1240,6 +1500,7 @@ function SessionTreeContent({
   const openMenuAtElement = (event, payload) => {
     event.preventDefault()
     event.stopPropagation()
+    if (payload.session) onRefreshAnnotations?.()
     const rect = event.currentTarget.getBoundingClientRect()
     setMenu({ ...payload, x: rect.right, y: rect.bottom + 2 })
   }
@@ -1306,6 +1567,51 @@ function SessionTreeContent({
     'separator',
     ['delete-group', '删除分组', true]
   ]
+
+  /**
+   * 标记二级菜单里的「添加…」：把新选项整份写回该插件的色板，再把它挂到当前会话上。
+   * 校验在 session-annotations 的纯函数里做（空名、重名、上限），宿主还会再归一化一遍。
+   */
+  const addAnnotationOption = useCallback(
+    async (pluginId, rawLabel) => {
+      const provider = (annotations || []).find((item) => item.pluginId === pluginId)
+      if (!provider) return { error: '这个标记来源已经不存在了' }
+      const plan = planAddAnnotationOption(provider, rawLabel)
+      if (plan.error) return { error: plan.error }
+      const saved = await onReplaceAnnotationOptions?.(pluginId, plan.options)
+      if (!saved?.ok) return { error: saved?.error || '没有保存成功' }
+      const sessionId = menu?.session?.id
+      // 新标签默认就打在当前右键的这条会话上；不想留着就在二级菜单里再点一下去掉。
+      if (sessionId) {
+        onToggleAnnotation?.(sessionId, { pluginId, optionId: plan.id, on: true })
+      }
+      return { ok: true }
+    },
+    [annotations, menu, onReplaceAnnotationOptions, onToggleAnnotation]
+  )
+
+  /** 标记二级菜单里的删除：从所有会话上摘掉这一项（先确认，告诉用户会摘掉几个会话）。 */
+  const removeAnnotationOption = useCallback(
+    async (pluginId, optionId) => {
+      const provider = (annotations || []).find((item) => item.pluginId === pluginId)
+      if (!provider) return
+      const option = (provider.options || []).find((item) => item.id === optionId)
+      const name = provider.name || pluginId
+      const label = option?.label || optionId
+      const used = annotationOptionUsage(provider, optionId)
+      const confirmed = await confirmAction(
+        used > 0
+          ? `删除${name}「${label}」？它会从 ${used} 个会话上移除。`
+          : `删除${name}「${label}」？`
+      )
+      if (!confirmed) return
+      await onReplaceAnnotationOptions?.(
+        pluginId,
+        planRemoveAnnotationOption(provider, optionId).options
+      )
+    },
+    [annotations, onReplaceAnnotationOptions]
+  )
 
   // 拖拽重排用完整的置顶清单：眼睛看不到的外机会话也留在 session-sort.json 里。
   const sectionItems = { pinned: pinnedAll }
@@ -2056,7 +2362,11 @@ function SessionTreeContent({
     )
   }
 
+  // 会话菜单的条目每次现算：标记（标签）在菜单开着的时候也能被增删，靠这一层把新的选项
+  // 送进已经展开的二级菜单里，而不是重开菜单才看得到。其它菜单（草稿 / 文件 / 分组）
+  // 打开后不依赖会变的数据，沿用打开时的那份条目。
   const menuNode = menu
+  const menuItems = menu?.session ? menuItemsFor(menu.session) : menu?.items
   const renderSectionHeader = (name, label, Icon, options = {}) => {
     const { onAdd, addTitle, dropSection, accepts, hiddenState, meta } = options
     const isOverHeader = !!dropSection && over?.header === dropSection
@@ -2495,7 +2805,14 @@ function SessionTreeContent({
         )}
       </div>
       {menuNode && (
-        <ContextMenu menu={menuNode} onClose={() => setMenu(null)} onAction={runAction} />
+        <ContextMenu
+          menu={menuNode}
+          items={menuItems}
+          onClose={() => setMenu(null)}
+          onAction={runAction}
+          onAddAnnotation={addAnnotationOption}
+          onRemoveAnnotation={removeAnnotationOption}
+        />
       )}
       {detailSessionId &&
         createPortal(

@@ -208,7 +208,8 @@ export function writeSessionAnnotations(home: string, pluginId: string, data: Se
 /**
  * 汇总所有插件的标记数据（宿主用）。
  *
- * 只返回「有 options」的提供者：没有色板的文件画不出任何东西，列进侧栏只会多一层空菜单。
+ * 有这份文件就算一个提供者，哪怕 `options` 是空数组：用户把项全删光之后，菜单里仍要能
+ * 从同一处再添回来（「添加…」那一行与有没有 options 无关）。没有文件才算这个插件没提供标记。
  * 目录名即 pluginId，回写时用它定位文件，所以这里不接受文件里自称的 id。
  */
 export function readAllSessionAnnotations(home: string): SessionAnnotationsProvider[] {
@@ -225,7 +226,6 @@ export function readAllSessionAnnotations(home: string): SessionAnnotationsProvi
     try {
       if (!existsSync(file)) continue;
       const data = normalizeSessionAnnotations(JSON.parse(readFileSync(file, 'utf8')));
-      if (data.options.length === 0) continue;
       providers.push({ ...data, pluginId });
     } catch {
       continue;
