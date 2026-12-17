@@ -7,6 +7,13 @@ const settingOf = (bytes, revision) => ({
   revision,
   value: { bytes: Buffer.from(bytes).toString('base64'), hash: hashOf(bytes) }
 })
+const projectBytes = ({ name = 'G', ids = ['s1'], order = ids } = {}) => Buffer.from(JSON.stringify({
+  version: 1,
+  groups: [{ id: 'g', name, parentId: null, createdAt: 1 }],
+  assignments: Object.fromEntries(ids.map((id) => [id, 'g'])),
+  order: { g: order }
+}))
+const textOf = (bytes) => Buffer.from(bytes).toString()
 
 function deferred() {
   let resolve
@@ -104,21 +111,64 @@ describe('cloud projects sync', () => {
     sync.stop()
   })
 
-  it('pulls the server document on a revision conflict instead of overwriting it', async () => {
-    const h = harness({ local: 'local-edit' })
+  it('keeps the local document after repeated conflicts instead of overwriting it', async () => {
+    const remote = projectBytes({ name: 'remote-newer' })
+    const h = harness({ local: textOf(projectBytes({ name: 'local-edit' })) })
     const notices = []
     const sync = createCloudProjectsSync({
       document: h.document,
       notify: () => notices.push('changed'),
       pushDelayMs: 60_000,
       resolveUrl: () => 'http://127.0.0.1:1',
-      readSetting: async () => settingOf('remote-newer', 9),
+      readSetting: async () => settingOf(remote, 9),
       writeSetting: async () => {
         throw new Error('conflict')
       }
     })
+    sync.schedule()
     await sync.push()
-    expect(h.local()).toBe('remote-newer')
+    await sync.pull()
+    expect(h.local()).toBe(textOf(projectBytes({ name: 'local-edit' })))
+    expect(notices).toEqual([])
+    sync.stop()
+  })
+
+  it('three-way merges an independent remote edit and retries with the new revision', async () => {
+    const base = projectBytes({ ids: ['s1', 's2'], order: ['s1', 's2'] })
+    const local = projectBytes({ name: 'local rename', ids: ['s1', 's2'], order: ['s2', 's1'] })
+    const remote = projectBytes({ ids: ['s1', 's2', 's3'], order: ['s1', 's2', 's3'] })
+    const h = harness({ local: textOf(base) })
+    const notices = []
+    let server = { bytes: base, revision: 1 }
+    let writes = 0
+    const sync = createCloudProjectsSync({
+      document: h.document,
+      notify: () => notices.push('changed'),
+      pushDelayMs: 60_000,
+      resolveUrl: () => 'http://127.0.0.1:1',
+      readSetting: async () => settingOf(server.bytes, server.revision),
+      writeSetting: async (_base, key, value, expectedRevision) => {
+        expect(key).toBe(CLOUD_PROJECTS_KEY)
+        writes += 1
+        if (writes === 1) {
+          server = { bytes: remote, revision: 2 }
+          throw new Error('conflict')
+        }
+        expect(expectedRevision).toBe(2)
+        server = { bytes: Buffer.from(value.bytes, 'base64'), revision: 3 }
+        return 3
+      }
+    })
+
+    await sync.pull()
+    h.setLocal(textOf(local))
+    expect(await sync.push()).toBe(true)
+
+    const result = JSON.parse(textOf(server.bytes))
+    expect(result.groups[0].name).toBe('local rename')
+    expect(result.order.g).toEqual(['s2', 's1', 's3'])
+    expect(result.assignments).toEqual({ s1: 'g', s2: 'g', s3: 'g' })
+    expect(writes).toBe(2)
     expect(notices).toEqual(['changed'])
     sync.stop()
   })

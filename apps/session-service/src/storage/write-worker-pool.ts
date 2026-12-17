@@ -7,6 +7,10 @@ type Pending = {
   resolve(value: unknown): void
   reject(error: unknown): void
   timer: ReturnType<typeof setTimeout>
+  method: string
+  args: unknown[]
+  priority: number
+  trace?: string
 }
 
 type Reply = {
@@ -55,6 +59,8 @@ function remoteError(value: NonNullable<Reply['error']>): Error {
 export class SessionWriteWorker {
   private sequence = 0
   private readonly pending = new Map<number, Pending>()
+  private readonly queued: number[] = []
+  private activeId: number | undefined
   private exited = false
   private closing = false
   private stderr = ''
@@ -103,8 +109,10 @@ export class SessionWriteWorker {
         if (!pending) return
         worker.pending.delete(reply.id)
         clearTimeout(pending.timer)
+        if (worker.activeId === reply.id) worker.activeId = undefined
         if (reply.ok) pending.resolve(reply.result)
         else pending.reject(remoteError(reply.error ?? {}))
+        worker.drain()
       })
       child.stderr.on('data', (chunk) => {
         worker.stderr = `${worker.stderr}${chunk}`.slice(-4000)
@@ -139,7 +147,7 @@ export class SessionWriteWorker {
   }
 
   request(method: string, ...args: unknown[]): Promise<unknown> {
-    if (this.exited || this.closing) return Promise.reject(new Error('Session write worker is unavailable'))
+    if (this.exited || (this.closing && method !== 'close')) return Promise.reject(new Error('Session write worker is unavailable'))
     return this.send(method, args)
   }
 
@@ -151,19 +159,70 @@ export class SessionWriteWorker {
         const error = new Error(
           `Session write worker ${method} exceeded ${writeTimeoutMs()}ms; restarting the service`,
         )
+        if (this.activeId === id) this.activeId = undefined
         this.child.kill('SIGKILL')
         reject(error)
       }, writeTimeoutMs())
       timer.unref?.()
-      this.pending.set(id, { resolve, reject, timer })
-      try {
-        this.child.stdin.write(`${JSON.stringify({ id, method, args, sentAt: Date.now(), trace: timings.getStore()?.trace })}\n`)
-      } catch (error) {
-        clearTimeout(timer)
-        this.pending.delete(id)
-        reject(error)
-      }
+      this.pending.set(id, {
+        resolve,
+        reject,
+        timer,
+        method,
+        args,
+        priority: writePriority(method, args),
+        trace: timings.getStore()?.trace,
+      })
+      this.queued.push(id)
+      this.drain()
     })
+  }
+
+  /**
+   * SQLite writes are synchronous in the child. A queued multi-megabyte
+   * checkpoint must not make a lease renewal wait behind every earlier
+   * checkpoint. Only queued work is reordered; an already-running transaction
+   * is never preempted. Lease release stays normal priority so it cannot jump
+   * ahead of a checkpoint from the same owner.
+   */
+  private drain(): void {
+    if (this.activeId !== undefined || this.exited) return
+    let selectedIndex = -1
+    let selectedId: number | undefined
+    let selectedPriority = -Infinity
+    for (let index = 0; index < this.queued.length; index += 1) {
+      const id = this.queued[index]!
+      const pending = this.pending.get(id)
+      if (!pending) continue
+      if (pending.priority > selectedPriority) {
+        selectedIndex = index
+        selectedId = id
+        selectedPriority = pending.priority
+      }
+    }
+    if (selectedIndex < 0 || selectedId === undefined) {
+      this.queued.length = 0
+      return
+    }
+    this.queued.splice(selectedIndex, 1)
+    const pending = this.pending.get(selectedId)
+    if (!pending) return this.drain()
+    this.activeId = selectedId
+    try {
+      this.child.stdin.write(`${JSON.stringify({
+        id: selectedId,
+        method: pending.method,
+        args: pending.args,
+        sentAt: Date.now(),
+        trace: pending.trace,
+      })}\n`)
+    } catch (error) {
+      clearTimeout(pending.timer)
+      this.pending.delete(selectedId)
+      this.activeId = undefined
+      pending.reject(error)
+      this.drain()
+    }
   }
 
   async close(): Promise<void> {
@@ -189,6 +248,12 @@ export class SessionWriteWorker {
       })
     }
   }
+}
+
+function writePriority(method: string, args: unknown[]): number {
+  if (method !== 'acquireLease') return 0
+  const body = args[0]
+  return body && typeof body === 'object' && (body as { action?: unknown }).action !== 'release' ? 100 : 0
 }
 
 function writeTimeoutMs(): number {

@@ -287,6 +287,39 @@ describe('CloudSessionClient', () => {
     expect(attempts).toBe(2);
   });
 
+  it('returns the request trace when a lease deadline ends retries', async () => {
+    const traces: string[] = [];
+    const transport = vi.fn(async (_url: URL, init?: RequestInit) => {
+      const trace = new Headers(init?.headers).get('x-mica-trace');
+      if (trace) traces.push(trace);
+      await new Promise<never>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')), { once: true });
+      });
+      throw new Error('unreachable');
+    });
+    const client = new CloudSessionClient('http://127.0.0.1:9877', '', transport as unknown as typeof fetch);
+    await expect(client.lease('s', 'owner', 30_000, { timeoutMs: 10, deadlineMs: 20 })).rejects.toMatchObject({
+      code: 'timeout',
+      trace: expect.any(String),
+    });
+    expect(traces).toHaveLength(1);
+  });
+
+  it('uses the server trace from an error response', async () => {
+    const serverTrace = '11111111-1111-4111-8111-111111111111';
+    const transport = vi.fn(async () => {
+      const response = wireResponse({ ok: false, error: { code: 'lease_conflict', message: 'busy' } }, 409);
+      response.headers.set('x-mica-trace', serverTrace);
+      return response;
+    });
+    const client = new CloudSessionClient('http://127.0.0.1:9877', '', transport as unknown as typeof fetch);
+    await expect(client.lease('s', 'owner', 30_000)).rejects.toMatchObject({
+      code: 'lease_conflict',
+      trace: serverTrace,
+      message: expect.stringContaining(`trace=${serverTrace}`),
+    });
+  });
+
   it('adopts an existing session when a create response is lost instead of replaying the INSERT', async () => {
     let creates = 0;
     const transport = vi.fn(async (url: URL, init?: RequestInit) => {
@@ -405,7 +438,7 @@ describe('CloudSessionClient', () => {
       start: (controller) => controller.error(new Error('body disconnected')),
     }), { headers: { [MICA_WIRE_HEADER]: MICA_WIRE_VERSION } });
     await expect(new CloudSessionClient('https://sessions.example', '', transport as unknown as typeof fetch).detail('s'))
-      .rejects.toThrow(/response body could not be read or decoded \(HTTP 200\)/);
+      .rejects.toThrow(/response body could not be read or decoded \(HTTP 200;/);
   });
 
   it('deletes a discarded cloud draft before releasing its lease', async () => {

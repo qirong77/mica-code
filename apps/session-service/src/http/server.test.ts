@@ -237,10 +237,11 @@ describe('session service HTTP API', () => {
     };
     const internal = await api.request('/v1/sessions');
     expect(internal.status).toBe(500);
-    expect(await internal.json()).toEqual({
-      ok: false,
-      error: { code: 'internal_error', message: 'Internal server error' },
-    });
+    const internalBody = await internal.json();
+    expect(internalBody.ok).toBe(false);
+    expect(internalBody.error.code).toBe('internal_error');
+    expect(internalBody.error.message).toBe('Internal server error');
+    expect(internalBody.error.trace).toBe(internal.headers.get('x-mica-trace'));
   });
 
   it('enforces optional token', async () => {

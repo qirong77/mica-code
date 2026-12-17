@@ -45,7 +45,7 @@ function payloadTooLarge(maxBytes: number): ServiceError {
   return new ServiceError(422, 'payload_too_large', `Request body exceeds ${maxBytes} bytes`);
 }
 
-async function sendError(sendJson: SendJson, error: unknown): Promise<void> {
+async function sendError(sendJson: SendJson, error: unknown, trace?: string): Promise<void> {
   const serviceError = translateStorageError(error);
   await sendJson(serviceError.status, {
     ok: false,
@@ -53,6 +53,7 @@ async function sendError(sendJson: SendJson, error: unknown): Promise<void> {
       code: serviceError.code,
       message: serviceError.status === 500 ? 'Internal server error' : serviceError.message,
       ...(serviceError.details === undefined ? {} : { details: serviceError.details }),
+      ...(trace === undefined ? {} : { trace }),
     },
   });
 }
@@ -306,7 +307,7 @@ export function createSessionServer(
         return;
       }
       if (token && bearer(request) !== token) {
-        await sendJson(401, { ok: false, error: { code: 'unauthorized', message: 'Unauthorized' } });
+        await sendJson(401, { ok: false, error: { code: 'unauthorized', message: 'Unauthorized', trace: timing.trace } });
         return;
       }
       if (
@@ -510,7 +511,7 @@ export function createSessionServer(
         await send(200, result.data, result.mimeType ?? 'application/octet-stream');
         return;
       }
-      await sendJson(404, { ok: false, error: { code: 'not_found', message: 'Route not found' } });
+      await sendJson(404, { ok: false, error: { code: 'not_found', message: 'Route not found', trace: timing.trace } });
     } catch (error) {
       const translated = translateStorageError(error);
       if (translated.status >= 400) {
@@ -530,7 +531,7 @@ export function createSessionServer(
         );
       }
       try {
-        await sendError(sendJson, error);
+        await sendError(sendJson, error, timing.trace);
       } catch {
         response.destroy();
       }

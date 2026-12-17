@@ -88,6 +88,8 @@ export class CloudSessionError extends Error {
     readonly status: number,
     readonly code?: string,
     readonly details?: unknown,
+    readonly trace?: string,
+    readonly attemptTraces: readonly string[] = [],
   ) {
     super(message);
   }
@@ -125,6 +127,8 @@ export class CloudSessionClient {
       replayAck?: boolean;
       retryDelaysMs?: readonly number[];
       timeoutMs?: number;
+      /** Maximum wall-clock budget for all attempts, excluding registration. */
+      deadlineMs?: number;
     } = {},
   ): Promise<T> {
     const safeToRetry = method === 'GET' || options.retryWrites === true;
@@ -137,8 +141,14 @@ export class CloudSessionClient {
     let value: {
       ok?: boolean;
       data?: T;
-      error?: { message?: string; code?: string; details?: unknown };
+      error?: { message?: string; code?: string; details?: unknown; trace?: string };
     } | null = null;
+    const deadlineAt = options.deadlineMs === undefined
+      ? undefined
+      : performance.now() + Math.max(1, options.deadlineMs);
+    const attemptTraces: string[] = [];
+    let lastTrace: string | undefined;
+    let deadlineExceeded = false;
     for (let attempt = 0; attempt <= retries.length; attempt += 1) {
       const headers = new Headers(sessionServiceAuthHeaders(this.config));
       if (body !== undefined)
@@ -154,8 +164,18 @@ export class CloudSessionClient {
       try {
         await ensureSessionServiceRegistered(this.config, this.transport);
         timing = timeCloudRequest(method, path);
+        lastTrace = timing.trace;
+        attemptTraces.push(timing.trace);
         headers.set('x-mica-trace', timing.trace);
-        signal = AbortSignal.timeout(options.timeoutMs ?? 30_000);
+        const remainingMs = deadlineAt === undefined
+          ? undefined
+          : Math.floor(deadlineAt - performance.now());
+        if (remainingMs !== undefined && remainingMs <= 0) {
+          deadlineExceeded = true;
+          timing.finish();
+          break;
+        }
+        signal = AbortSignal.timeout(Math.max(1, Math.min(options.timeoutMs ?? 30_000, remainingMs ?? 30_000)));
         response = await fetchSessionService(this.transport, new URL(path, this.base), {
           method,
           headers,
@@ -176,23 +196,35 @@ export class CloudSessionClient {
         if (isCertificateVerificationError(error)) {
           cloudLog.error('tls-certificate-failed', {
             operation,
+            trace: timing?.trace,
             error: error instanceof Error ? error.message : String(error),
           });
           throw new CloudSessionError(
             `Cloud session service ${operation} failed TLS certificate verification. ` +
-              'Check the system clock, VPN/proxy certificate, and trusted root certificates.',
+              'Check the system clock, VPN/proxy certificate, and trusted root certificates. ' +
+              `trace=${timing?.trace ?? 'unknown'}`,
             0,
             'tls_certificate',
+            undefined,
+            timing?.trace,
+            attemptTraces,
           );
         }
         if (attempt < retries.length) {
+          const remainingMs = deadlineAt === undefined ? undefined : deadlineAt - performance.now();
+          const delayMs = retries[attempt]!;
+          if (remainingMs !== undefined && remainingMs <= delayMs) {
+            deadlineExceeded = true;
+            break;
+          }
           cloudLog.warn('request-retry', {
             operation,
+            trace: timing?.trace,
             attempt: attempt + 1,
             of: retries.length + 1,
             error: error instanceof Error ? error.message : String(error),
           });
-          await retryDelay(retries[attempt]!);
+          await retryDelay(delayMs);
           continue;
         }
         const detail =
@@ -202,11 +234,14 @@ export class CloudSessionClient {
         throw new CloudSessionError(
           signal?.aborted
             ? `Cloud session service ${operation} timed out before response headers ` +
-              `(attempt ${attempt + 1}/${retries.length + 1})`
+              `(attempt ${attempt + 1}/${retries.length + 1}; trace=${lastTrace ?? 'unknown'})`
             : `Cloud session service ${operation} failed${detail} ` +
-              `(attempt ${attempt + 1}/${retries.length + 1})`,
+              `(attempt ${attempt + 1}/${retries.length + 1}; trace=${lastTrace ?? 'unknown'})`,
           0,
           signal?.aborted ? 'timeout' : 'network_error',
+          undefined,
+          lastTrace,
+          attemptTraces,
         );
       }
       // Reads are safe to replay. A transient gateway failure should not surface as
@@ -214,7 +249,21 @@ export class CloudSessionClient {
       if (safeToRetry && [502, 503, 504].includes(response.status) && attempt < retries.length) {
         timing.finish();
         await response.body?.cancel();
-        await retryDelay(retries[attempt]!);
+        const remainingMs = deadlineAt === undefined ? undefined : deadlineAt - performance.now();
+        const delayMs = retries[attempt]!;
+        if (remainingMs !== undefined && remainingMs <= delayMs) {
+          deadlineExceeded = true;
+          response = undefined;
+          break;
+        }
+        cloudLog.warn('request-retry', {
+          operation,
+          trace: timing.trace,
+          status: response.status,
+          attempt: attempt + 1,
+          of: retries.length + 1,
+        });
+        await retryDelay(delayMs);
         response = undefined;
         continue;
       }
@@ -232,7 +281,14 @@ export class CloudSessionClient {
         }
         timing.finish(true);
         const reason = signal.aborted ? 'timed out' : 'could not be read or decoded';
-        throw new Error(`Cloud session service response body ${reason} (HTTP ${response.status})`, { cause: error });
+        throw new CloudSessionError(
+          `Cloud session service response body ${reason} (HTTP ${response.status}; trace=${timing.trace})`,
+          response.status,
+          'response_body',
+          undefined,
+          timing.trace,
+          attemptTraces,
+        );
       } finally {
         timing.finish();
       }
@@ -240,14 +296,22 @@ export class CloudSessionClient {
     }
     if (!response)
       throw new CloudSessionError(
-        `Cloud session service ${operation} failed`,
+        deadlineExceeded
+          ? `Cloud session service ${operation} timed out before response headers ` +
+            `(deadline; trace=${lastTrace ?? 'unknown'})`
+          : `Cloud session service ${operation} failed (trace=${lastTrace ?? 'unknown'})`,
         0,
-        'network_error',
+        deadlineExceeded ? 'timeout' : 'network_error',
+        undefined,
+        lastTrace,
+        attemptTraces,
       );
     if (!response.ok || value?.ok !== true || value.data === undefined) {
+      const responseTrace = response.headers.get('x-mica-trace') ?? value?.error?.trace ?? lastTrace;
       if (response.status === 404 || response.status === 409) {
         cloudLog.warn('request-failed', {
           operation,
+          trace: responseTrace,
           status: response.status,
           code: value?.error?.code,
           sessionId: sessionIdFromPath(path),
@@ -255,10 +319,13 @@ export class CloudSessionClient {
         });
       }
       throw new CloudSessionError(
-        value?.error?.message ?? `Cloud session service did not acknowledge the request (HTTP ${response.status})`,
+        `${value?.error?.message ?? `Cloud session service did not acknowledge the request (HTTP ${response.status})`} ` +
+          `(trace=${responseTrace ?? 'unknown'})`,
         response.status,
         value?.error?.code,
         value?.error?.details,
+        responseTrace,
+        attemptTraces,
       );
     }
     return value.data;
@@ -427,7 +494,7 @@ export class CloudSessionClient {
     id: string,
     ownerId: string,
     ttlMs: number,
-    options: { timeoutMs?: number } = {},
+    options: { timeoutMs?: number; deadlineMs?: number } = {},
   ): Promise<{ id: string; revision?: number; usageCount?: number; sparseCheckpoint?: boolean }> {
     const result = await this.request<{ id?: string; leaseId?: string; revision?: number; usageCount?: number; sparseCheckpoint?: boolean }>(`${this.session(id)}/lease`, {
       ownerId,
@@ -439,6 +506,7 @@ export class CloudSessionClient {
       retryWrites: true,
       retryDelaysMs: [200, 600, 1500],
       timeoutMs: options.timeoutMs,
+      deadlineMs: options.deadlineMs ?? Math.max(1_000, ttlMs - 1_000),
     });
     const leaseId = result.id ?? result.leaseId;
     if (typeof leaseId !== 'string' || !leaseId) throw new Error('Cloud session lease returned no token');
@@ -467,6 +535,8 @@ export class CloudSessionClient {
       cloudLog.warn('lease-release-unconfirmed', {
         sessionId: id,
         leaseId: shortLeaseId(leaseId),
+        trace: error instanceof CloudSessionError ? error.trace : undefined,
+        attemptTraces: error instanceof CloudSessionError ? error.attemptTraces : undefined,
         error: error instanceof Error ? error.message : String(error),
       });
     }
@@ -612,7 +682,11 @@ export class CloudTurnLease {
       await this.renewing?.catch(() => undefined);
       if (this.closed) throw new Error('Cloud session lease is closed');
       try {
-        const renewed = await this.client.lease(this.sessionId, this.owner, this.ttlMs, { timeoutMs: 10_000 });
+        const remainingMs = Math.max(1_000, this.leaseExpiresAt - Date.now() - 1_000);
+        const renewed = await this.client.lease(this.sessionId, this.owner, this.ttlMs, {
+          timeoutMs: Math.min(10_000, remainingMs),
+          deadlineMs: remainingMs,
+        });
         // release() may have started while the request was in flight. Adopt the
         // returned token so the single release path below can revoke exactly the
         // lease that the service granted, rather than leaving a fresh lease alive.
@@ -637,8 +711,12 @@ export class CloudTurnLease {
     this.timer = setTimeout(
       () => {
         const requestTimeoutMs = Math.max(1_000, Math.min(10_000, Math.floor(this.ttlMs / 3)));
+        const remainingMs = Math.max(1_000, this.leaseExpiresAt - Date.now() - 1_000);
         this.renewing = this.client
-          .lease(this.sessionId, this.owner, this.ttlMs, { timeoutMs: requestTimeoutMs })
+          .lease(this.sessionId, this.owner, this.ttlMs, {
+            timeoutMs: Math.min(requestTimeoutMs, remainingMs),
+            deadlineMs: remainingMs,
+          })
           .then((renewed) => {
             // If the old token expired before this retry reached the service,
             // the same owner receives a new token. It is still an authoritative
@@ -654,6 +732,8 @@ export class CloudTurnLease {
               sessionId: this.sessionId,
               leaseId: shortLeaseId(this.leaseId),
               remainingMs: Math.max(0, this.leaseExpiresAt - Date.now()),
+              trace: error instanceof CloudSessionError ? error.trace : undefined,
+              attemptTraces: error instanceof CloudSessionError ? error.attemptTraces : undefined,
               error: error instanceof Error ? error.message : String(error),
             });
             const remaining = this.leaseExpiresAt - Date.now();
