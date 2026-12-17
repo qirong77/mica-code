@@ -1,7 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { IconAt, IconPuzzle } from '@tabler/icons-react'
 import { QuickPickDialog } from './QuickPickDialog'
 import { usePopoverDismiss } from './Popover'
+import { completionGroup } from './chat-completions'
 
 /**
  * 输入框补全的候选浮层（`@` 文件 / `/` skill）。
@@ -91,8 +92,7 @@ export default function ComposerCompletionPalette({
           <div className="chat-completion-filters" aria-label="补全类型筛选">
             {[
               ['skill', 'skill'],
-              ['mcp', 'MCP'],
-              ['uri-api', 'API 文档']
+              ['mcp', 'MCP']
             ].map(([kind, label]) => (
               <button
                 key={kind}
@@ -116,30 +116,44 @@ export default function ComposerCompletionPalette({
         aria-label={title}
       >
         {items.length === 0 && <p className="quick-pick-empty">{emptyText}</p>}
-        {items.map((item, index) => (
-          <button
-            key={item.key}
-            type="button"
-            role="option"
-            aria-selected={index === activeIndex}
-            className={`quick-pick-option mica-picker-row${index === activeIndex ? ' is-highlighted' : ''}`}
-            // 悬停给出处：skill 是 SKILL.md 的绝对路径（插入的也是它），MCP 是配置位置
-            title={completionTitle(item)}
-            onMouseMove={() => onActiveIndex(index)}
-            // 保留 textarea 的焦点，点击时插入。
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={() => onSelect(item)}
-          >
-            <HighlightedLabel text={item.label} highlights={item.highlights} />
-            <span className="chat-command-description mica-picker-meta">
-              <HighlightedText
-                text={item.description || ''}
-                highlights={item.descriptionHighlights}
-              />
-            </span>
-            <CompletionKindTag kind={item.kind} />
-          </button>
-        ))}
+        {/* 能力浮层按来源分节（插件 / 项目目录 / 用户目录 / 内置…）：skill 一多，
+            先分清「这是哪来的」比逐条读名字快。分组结果由 `filterSlashCompletionOptions`
+            稳定排序，同一分类的条目一定相邻，这里只负责在换类时插一行小标题。 */}
+        {items.map((item, index) => {
+          const group = completionGroup(item)
+          const previous = index > 0 ? completionGroup(items[index - 1]) : null
+          const heading = group && group.key !== previous?.key ? group.label : ''
+          return (
+            <Fragment key={item.key}>
+              {heading && (
+                <div className="chat-completion-group" role="presentation">
+                  {heading}
+                </div>
+              )}
+              <button
+                type="button"
+                role="option"
+                aria-selected={index === activeIndex}
+                className={`quick-pick-option mica-picker-row${index === activeIndex ? ' is-highlighted' : ''}`}
+                // 悬停给出处：skill 是 SKILL.md 的绝对路径（插入的也是它），MCP 是配置位置
+                title={completionTitle(item)}
+                onMouseMove={() => onActiveIndex(index)}
+                // 保留 textarea 的焦点，点击时插入。
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => onSelect(item)}
+              >
+                <HighlightedLabel text={item.label} highlights={item.highlights} />
+                <span className="chat-command-description mica-picker-meta">
+                  <HighlightedText
+                    text={item.description || ''}
+                    highlights={item.descriptionHighlights}
+                  />
+                </span>
+                <CompletionKindTag kind={item.kind} />
+              </button>
+            </Fragment>
+          )
+        })}
       </div>
       <footer className="quick-pick-status">
         <span>↑↓ 选择 · Enter/Tab 插入 · Esc 关闭</span>
@@ -151,12 +165,12 @@ export default function ComposerCompletionPalette({
 /**
  * 候选的类型标记。
  *
- * 只认 `/` 浮层里的四类：skill、MCP server、插件声明的条目（`prompt`）与按需文档
- * （`uri-api`）。`@` 文件补全的 `file` 不画标记——那里一整屏都是文件，标一排「file」只是噪声。
+ * 只认 `/` 浮层里的三类：skill、MCP server 与插件声明的条目（`prompt`）。`@` 文件补全的
+ * `file` 不画标记——那里一整屏都是文件，标一排「file」只是噪声。
  */
 // 标签只管「这一条是什么」：来源（`mica · plugin ·`）在悬停提示里说清归属，所以不另设一枚
 // `plugin` 筛选——插件声明的提示词与按需文档本来就分属两个类型。
-const COMPLETION_KIND_LABELS = { skill: 'skill', mcp: 'MCP', prompt: 'prompt', 'uri-api': 'API' }
+const COMPLETION_KIND_LABELS = { skill: 'skill', mcp: 'MCP', prompt: 'prompt' }
 
 function CompletionKindTag({ kind }) {
   const label = COMPLETION_KIND_LABELS[kind]

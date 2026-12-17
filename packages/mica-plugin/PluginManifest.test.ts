@@ -66,20 +66,6 @@ describe('parsePluginManifest desktop checks', () => {
     if (!broken.ok) expect(broken.error).toContain('insert 不能为空');
   });
 
-  it('清单里的 uriApis 进 ` / ` 的 API 文档候选，坏条目让整份清单不通过', () => {
-    const ok = parsePluginManifest(
-      base({
-        uriApis: [{ name: 'schedule', description: '计划表的机读接口', uri: '/plugin/schedule/api' }],
-      }),
-    );
-    expect(ok.ok).toBe(true);
-    if (ok.ok) expect(ok.manifest.uriApis).toHaveLength(1);
-
-    const broken = parsePluginManifest(base({ uriApis: [{ name: 'schedule' }] }));
-    expect(broken.ok).toBe(false);
-    if (!broken.ok) expect(broken.error).toContain('uri 不能为空');
-  });
-
   it('reads the declared run requirements in declaration order', () => {
     const result = parsePluginManifest(base({ desktop: { checks: ['screen-recording', 'accessibility'] } }));
 

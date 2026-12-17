@@ -30,7 +30,8 @@ export const CAPABILITY_LABELS = {
   skills: 'Skills',
   mcpServers: 'MCP servers',
   promptScope: '提示词开关与正文覆盖对所有会话生效，从下一轮开始应用；关闭注入后，插件的工具仍可使用。',
-  defaultsNote: '这里调整默认能力；未单独定制的会话会跟随默认值。插件贡献的工具、技能与动态提示词都在这一页查看和开关。',
+  defaultsNote:
+    '这里调整默认能力；未单独定制的会话会跟随默认值。插件贡献的工具、技能与动态提示词都在这一页查看和开关。Skills 的开关是「默认注入」：关掉只是不列进系统提示词的 skills 索引，输入框 `/` 里仍能选到、显式点名时仍能加载。',
   noRuntime: '在桌面端打开一条会话后，可在这里查看这一轮实际拼装的提示词与每段的来源。',
   restore: '恢复原文',
   injection: '提示词注入',

@@ -3,6 +3,7 @@ import {
   SKILL_COMPLETION_LIMIT,
   activeCompletion,
   applyCompletion,
+  completionGroup,
   completionInsertText,
   fileCompletionOptions,
   filterSlashCompletionOptions,
@@ -436,53 +437,6 @@ describe('composer completions', () => {
     expect(options.map((option) => option.kind)).toEqual(['mcp', 'skill', 'prompt'])
   })
 
-  // 按需文档是「用到再读」：插进去的只有链接本身。把文档正文提前塞进输入框等于又注入了一次，
-  // 前面这些条目存在的意义就没了。
-  it('按需 URI 文档插入链接本身，不插入正文', () => {
-    const uriApis = [
-      {
-        name: 'schedule',
-        description: '计划表的机读接口文档',
-        uri: '/plugin/schedule/api',
-        pluginId: 'schedule',
-        source: { kind: 'plugin', label: 'schedule' }
-      },
-      {
-        name: 'schedule-site',
-        description: '线上计划站的接口文档',
-        uri: 'https://mica.qirong77.com/plugin/schedule/api',
-        pluginId: 'schedule',
-        source: { kind: 'plugin', label: 'schedule' }
-      }
-    ]
-    const options = slashCompletionOptions({ uriApis }, 'schedule')
-    expect(options.map((option) => option.kind)).toEqual(['uri-api', 'uri-api'])
-    expect(options[0]).toMatchObject({
-      label: 'api:schedule',
-      uri: '/plugin/schedule/api',
-      // 来源原样留着：悬停提示用它说明是哪家插件给的文档
-      source: { kind: 'plugin', label: 'schedule' }
-    })
-    expect(completionInsertText(options[0])).toBe('/plugin/schedule/api ')
-    // 完整的 http 地址原样插入，不拼当前端口
-    expect(completionInsertText(options[1])).toBe('https://mica.qirong77.com/plugin/schedule/api ')
-  })
-
-  it('按插件名也能搜到它给的 API 文档', () => {
-    const uriApis = [
-      {
-        name: 'session-api',
-        description: '',
-        uri: '/plugin/demand-dev/api',
-        pluginId: 'user.demand-dev',
-        source: { kind: 'plugin', label: 'demand-dev', detail: 'user.demand-dev' }
-      }
-    ]
-    expect(slashCompletionOptions({ uriApis }, 'dema').map((option) => option.name)).toEqual([
-      'session-api'
-    ])
-  })
-
   // 用户记不住那 7 个入口叫什么，只会敲插件名（`/dema`）——来源标记必须参与匹配，
   // 否则这个入口只能靠逐字背下 `/claim`、`/desc` 才用得上。
   it('按插件名也能搜到它声明的条目', () => {
@@ -506,6 +460,43 @@ describe('composer completions', () => {
   it('matchIndexes finds every occurrence, ignoring case', () => {
     expect(matchIndexes('Aa-aa-AA', 'aa')).toEqual([0, 1, 3, 4, 6, 7])
     expect(matchIndexes('abc', '')).toEqual([])
+  })
+
+  it('groups skills by where they come from and keeps the category order stable', () => {
+    const items = slashCompletionOptions(
+      {
+        skills: [
+          { name: 'user-skill', description: '', source: { kind: 'user', label: '~/.agents/skills' } },
+          { name: 'plugin-skill', description: '', source: { kind: 'plugin', label: 'computer-use' } },
+          { name: 'project-skill', description: '', source: { kind: 'project', label: '.mica/skills' } },
+          { name: 'builtin-skill', description: '', source: { kind: 'builtin', label: 'mica' } },
+          { name: 'orphan-skill', description: '' }
+        ],
+        mcpServers: [{ name: 'browser', source: { kind: 'config', label: 'settings://config' } }],
+        completions: [{ name: 'role', insert: 'x', source: { kind: 'plugin', label: 'demand-dev' } }]
+      },
+      '',
+      Infinity
+    )
+    const ordered = filterSlashCompletionOptions(items, null)
+    expect(ordered.map((item) => item.name)).toEqual([
+      'builtin-skill',
+      'plugin-skill',
+      'project-skill',
+      'user-skill',
+      'orphan-skill',
+      'browser',
+      'role'
+    ])
+    expect(ordered.map((item) => completionGroup(item)?.label)).toEqual([
+      '内置',
+      '插件 · computer-use',
+      '项目目录 · .mica/skills',
+      '用户目录 · ~/.agents/skills',
+      '其他 skill',
+      'MCP · settings://config',
+      '插件条目 · demand-dev'
+    ])
   })
 
   it('replaces the trigger token with the completion text', () => {

@@ -193,9 +193,8 @@ const INPUT_ACTIVITY_INTERVAL_MS = 2000
 function completionEmptyText(kind, loading, failed, filter) {
   if (kind === 'skill') {
     if (loading) return '正在加载…'
-    if (failed) return '加载 skill / MCP / API 文档 失败'
-    // 按需文档要插件主动声明才有：整类都空时说清楚缺的是什么，别让人以为是搜索没命中
-    return filter === 'uri-api' ? '还没有插件声明按需文档（清单 uriApis）' : '没有匹配的结果'
+    if (failed) return '加载 skill / MCP 失败'
+    return '没有匹配的结果'
   }
   if (loading) return '正在搜索文件…'
   return failed ? '文件搜索失败' : '没有找到匹配文件'
@@ -4463,6 +4462,8 @@ export function ChatView({
   const bottomScrollRef = useRef(null)
   const [pluginSummaryHost, setPluginSummaryHost] = useState(null)
   const textareaRef = useRef(null)
+  // 「扩展能力」按钮：补全浮层从它向上展开（与「项目」「Git 分支」同一套锚点规则）。
+  const capabilitiesButtonRef = useRef(null)
   const attachInputRef = useRef(null)
   // 动作区合并成一个「+」：悬停展开、点击也能开（触屏没有 hover）。
   const [moreOpen, setMoreOpen] = useState(null)
@@ -5043,22 +5044,19 @@ export function ChatView({
 
     if (completion.kind === 'skill') {
       setCompletionLoading(true)
-      // `/` 的候选有四个来源：本地 skills、配置文档里的 MCP server、插件清单声明的条目、
-      // 以及插件给「按需文档」留的 URI（选中只插链接，不注入工具）。
+      // `/` 的候选有三个来源：本地 skills、配置文档里的 MCP server、插件清单声明的条目。
       // 任一失败仍然展示其余，全都拿不到才算失败。
       Promise.allSettled([
         window.mica.skills.list(cwd || null, activeRole),
         window.mica.mcp.listCandidates(),
         // 老运行时（或连到别的机器上那台版本更早的）没有这个通道：退回空列表，不要连累另外两个来源
-        window.mica.completions?.list(activeRole) ?? Promise.resolve([]),
-        window.mica.uriApis?.list(activeRole) ?? Promise.resolve([])
-      ]).then(([skills, mcpServers, completions, uriApis]) => {
+        window.mica.completions?.list(activeRole) ?? Promise.resolve([])
+      ]).then(([skills, mcpServers, completions]) => {
         if (cancelled) return
         if (
           skills.status === 'rejected' &&
           mcpServers.status === 'rejected' &&
-          completions.status === 'rejected' &&
-          uriApis.status === 'rejected'
+          completions.status === 'rejected'
         ) {
           fail()
           return
@@ -5068,8 +5066,7 @@ export function ChatView({
             {
               skills: skills.status === 'fulfilled' ? skills.value : [],
               mcpServers: mcpServers.status === 'fulfilled' ? mcpServers.value : [],
-              completions: completions.status === 'fulfilled' ? completions.value : [],
-              uriApis: uriApis.status === 'fulfilled' ? uriApis.value : []
+              completions: completions.status === 'fulfilled' ? completions.value : []
             },
             completion.query,
             Infinity
@@ -5138,6 +5135,34 @@ export function ChatView({
     },
     [completion, inputRef, nodeId]
   )
+
+  /**
+   * 「扩展能力」按钮：等同在输入框里打一个 `/` 唤起能力浮层。
+   *
+   * 与手打 `/` 走同一条补全链路（同一个候选来源、同一个插入规则），区别只是草稿末尾
+   * 没有 `/` 时替用户补上（前面已有内容就隔一个空格）；已经有 `/` 时不重复加。
+   * 浮层已经由这枚按钮打开时再点一次收起，和 Esc 一样只收浮层、不删已经打进去的字。
+   */
+  const startCapabilityCompletion = useCallback(() => {
+    if (completion?.kind === 'skill' && completion.fromButton) {
+      setCompletion(null)
+      return
+    }
+    const draft = textareaRef.current?.value ?? inputRef.current ?? ''
+    const next =
+      draft.endsWith('/') && activeCompletion(draft, draft.length)?.query === ''
+        ? draft
+        : `${draft}${draft && !/\s$/.test(draft) ? ' ' : ''}/`
+    draftsRef.current.set(nodeId, next)
+    setInput(next)
+    setPicker(null)
+    const trigger = activeCompletion(next, next.length)
+    setCompletion(trigger ? { ...trigger, fromButton: true } : null)
+    requestAnimationFrame(() => {
+      textareaRef.current?.focus()
+      textareaRef.current?.setSelectionRange(next.length, next.length)
+    })
+  }, [completion, inputRef, nodeId])
 
   // 相册/拍照选到的图片与粘贴一样：先落到 mica 的 images 目录，再把 [Image](...) 引用
   // 插进输入框（引用格式由 CLI 解析，见 host/chat-images.js）。
@@ -8732,6 +8757,22 @@ export function ChatView({
                   onOpenPluginSettings={onOpenPluginSettings}
                 />
                 {(workspaceActions || showEmpty) && <>{workspaceActions}</>}
+                {/* 「扩展能力」：等同输入框里打 `/`，把 skill / MCP / 插件条目的浮层叫出来。
+                    外部点击判定放行这枚按钮：它自己负责开合，被先关掉再打开就等于关不上。 */}
+                <ArcoAction
+                  ref={capabilitiesButtonRef}
+                  type="button"
+                  data-popover-trigger="completion"
+                  iconOnly={isMobile}
+                  className="chat-context-action"
+                  aria-label="扩展能力"
+                  title="扩展能力（/）"
+                  aria-expanded={completion?.kind === 'skill'}
+                  onClick={startCapabilityCompletion}
+                >
+                  <IconPuzzle size={15} />
+                  {!isMobile && <span>扩展能力</span>}
+                </ArcoAction>
                 <PluginQuickBar
                   summaryHost={pluginSummaryHost}
                   nodeId={nodeId}
@@ -9206,7 +9247,7 @@ export function ChatView({
             它贴着工具栏上被点的那个按钮向上展开，和「项目」「Git 分支」同一个选择器外壳。 */}
         {completion && !picker && (
           <ComposerCompletionPalette
-            title={completion.kind === 'skill' ? '选择能力' : '引用文件'}
+            title={completion.kind === 'skill' ? '扩展能力' : '引用文件'}
             options={visibleCompletionItems}
             activeIndex={Math.min(completionIndex, Math.max(0, visibleCompletionItems.length - 1))}
             onActiveIndex={setCompletionIndex}
@@ -9226,6 +9267,9 @@ export function ChatView({
               completionFailed,
               completionFilter
             )}
+            anchorRef={
+              completion.kind === 'skill' && completion.fromButton ? capabilitiesButtonRef : null
+            }
             fallbackRef={composerDockRef}
             // 点浮层与输入条之外的地方收起；输入条要留着，因为补全时还得继续打字。
             onDismiss={() => setCompletion(null)}

@@ -48,7 +48,10 @@ describe('composer presentation', () => {
     const end = chat.indexOf('className={`chat-composer ', start)
     expect(end).toBeGreaterThan(start)
     const toolbar = chat.slice(start, end)
-    // 「选择能力」按钮已经删掉：换能力只在输入框里打 `/`，工具栏不再有这枚常驻按钮。
+    // 「扩展能力」按钮常驻在输入框上方工具栏（与项目目录、Git 分支同一排），等同在输入框打 `/`；
+    // 旧的「选择能力」「引用文件」按钮不再有。
+    expect(toolbar).toContain('扩展能力')
+    expect(toolbar).toContain('startCapabilityCompletion')
     expect(toolbar).not.toContain('选择能力')
   expect(toolbar).not.toContain("'本机'")
     // 「引用文件」不再是常驻按钮：引用走输入框里的 @（浮层退回输入框所在的 dock 定位）。

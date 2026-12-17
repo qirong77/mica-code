@@ -91,11 +91,6 @@ export function completionInsertText(item) {
   if (!item) return ''
   // 插件声明的条目自带插入正文（一段提示词），不是链接
   if (item.kind === 'prompt') return String(item.insert ?? '')
-  // URI API 是按需文档：插入原始 URI，让 agent 按需读取，而不是把文档正文提前塞进上下文。
-  if (item.kind === 'uri-api') {
-    const uri = String(item.uri ?? '')
-    return uri ? `${uri} ` : ''
-  }
   if (item.kind === 'skill' || item.kind === 'mcp') {
     // `path` 是浮层选项上的统一字段；host 的原始候选里 MCP 叫 `url`。
     return completionLink(item.kind, item.name, item.path || item.url)
@@ -205,7 +200,7 @@ export function skillCompletionOptions(items, query, limit = SKILL_COMPLETION_LI
  * 所以不分组、按同一套评分（完全匹配 → 前缀 → 包含 → 只在说明里命中）排。
  */
 export function slashCompletionOptions(
-  { skills, mcpServers, completions, uriApis } = {},
+  { skills, mcpServers, completions } = {},
   query,
   limit = SKILL_COMPLETION_LIMIT
 ) {
@@ -230,27 +225,79 @@ export function slashCompletionOptions(
       name: String(completion?.name ?? ''),
       description: String(completion?.description ?? ''),
       searchLabel: sourceSearchLabel(completion)
-    })),
-    ...(Array.isArray(uriApis) ? uriApis : []).map((uriApi) => ({
-      kind: 'uri-api',
-      item: uriApi,
-      name: String(uriApi?.name ?? ''),
-      description: String(uriApi?.description ?? ''),
-      searchLabel: sourceSearchLabel(uriApi)
     }))
   ]
   const ranked = rankCompletions(entries, query, limit)
   return ranked.map((entry) => {
     if (entry.kind === 'mcp') return mcpOption(entry.item, query)
     if (entry.kind === 'prompt') return promptOption(entry.item, query)
-    if (entry.kind === 'uri-api') return uriApiOption(entry.item, query)
     return skillOption(entry.item, query)
   })
 }
 
+/**
+ * 能力浮层里一行的来源分类：同一类的条目在列表里排在一起、共用一个小标题。
+ *
+ * 来源来自宿主（`skills:list` 的目录 / 插件、`mcp:candidates` 的配置 / 插件、`completions:list`
+ * 的插件），这里只把它翻成可读的小标题并给一个固定顺序：内置 → 插件 → 项目目录 → 用户目录
+ * → 配置。`skill` 之外的类型（MCP server、插件声明的条目）各有自己的分类，排在 skill 之后。
+ */
+const SKILL_SOURCE_GROUPS = [
+  ['builtin', '内置', 0],
+  ['plugin', '插件', 1],
+  ['project', '项目目录', 2],
+  ['user', '用户目录', 3],
+  ['config', '配置', 4]
+]
+const SKILL_SOURCE_GROUP_BY_KIND = Object.fromEntries(
+  SKILL_SOURCE_GROUPS.map(([kind, name, order]) => [kind, { name, order }])
+)
+
+/**
+ * 一行属于哪个分类：`{ key, label, order }`。没有来源的条目不编分类，
+ * 按类型单独成节（`MCP` / `插件条目`）。
+ */
+export function completionGroup(item) {
+  const source = sourceOf(item)
+  const category = source?.kind && SKILL_SOURCE_GROUP_BY_KIND[source.kind]
+  const label = String(source?.label ?? '').trim()
+  if (item?.kind === 'skill') {
+    if (!category) return { key: 'skill:other', label: '其他 skill', order: 5 }
+    return {
+      key: `skill:${source.kind}:${label}`,
+      label: label && source.kind !== 'builtin' ? `${category.name} · ${label}` : category.name,
+      order: category.order
+    }
+  }
+  if (item?.kind === 'mcp') {
+    const order = 10 + (category?.order ?? 9)
+    const name = source?.kind === 'plugin' ? '插件 MCP' : 'MCP'
+    return {
+      key: `mcp:${source?.kind ?? 'none'}:${label}`,
+      label: label ? `${name} · ${label}` : name,
+      order
+    }
+  }
+  if (item?.kind === 'prompt') {
+    const order = 20 + (category?.order ?? 9)
+    return {
+      key: `prompt:${source?.kind ?? 'none'}:${label}`,
+      label: label ? `插件条目 · ${label}` : '插件条目',
+      order
+    }
+  }
+  return null
+}
+
 export function filterSlashCompletionOptions(items, kind, limit = SKILL_COMPLETION_LIMIT) {
   const list = Array.isArray(items) ? items : []
-  return (kind ? list.filter((item) => item.kind === kind) : list).slice(0, limit)
+  const filtered = kind ? list.filter((item) => item.kind === kind) : list
+  // 同一分类的条目相邻：按分类固定顺序稳定排序，类内保留原来的评分顺序。
+  const ordered = filtered
+    .map((item, index) => ({ item, index, order: completionGroup(item)?.order ?? 99 }))
+    .sort((left, right) => left.order - right.order || left.index - right.index)
+    .map((entry) => entry.item)
+  return ordered.slice(0, limit)
 }
 
 /**
@@ -375,34 +422,6 @@ function promptOption(completion, query) {
     // label 前面多了 `/`，名称里的下标整体右移一位
     highlights: matchIndexes(name, query).map((index) => index + 1),
     descriptionHighlights: matchIndexes(description, query)
-  }
-}
-
-/** 按需 URI 文档：选中后插入 `uri`，不执行调用也不注入正文。 */
-function uriApiOption(uriApi, query) {
-  const name = String(uriApi?.name ?? '')
-  const description = String(uriApi?.description ?? '')
-  const uri = resolveUri(String(uriApi?.uri ?? ''))
-  const label = `api:${name}`
-  return {
-    key: `uri-api:${uriApi?.pluginId ?? ''}:${name}`,
-    kind: 'uri-api',
-    name,
-    uri,
-    label,
-    description,
-    ...sourceFields(uriApi),
-    highlights: matchIndexes(name, query).map((index) => index + 'api:'.length),
-    descriptionHighlights: matchIndexes(description, query)
-  }
-}
-
-function resolveUri(uri) {
-  if (!uri.startsWith('/') || typeof window === 'undefined' || !window.location?.origin) return uri
-  try {
-    return new URL(uri, window.location.origin).toString()
-  } catch {
-    return uri
   }
 }
 

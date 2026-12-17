@@ -3154,6 +3154,15 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
   padding: 1px 4px;
 }
 
+/* 能力浮层的来源分节标题（插件 / 项目目录 / 用户目录 / 内置…）：只在换类时出现一行，
+   不是可选项——不参与键盘高亮，也不接收点击。 */
+.chat-completion-group {
+  padding: 6px 8px 2px;
+  color: var(--color-fg-muted);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
 .chat-command-availability {
   border: 1px solid color-mix(in srgb, var(--color-fg-max) 8%, transparent);
   border-radius: 3px;
@@ -3255,7 +3264,7 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
   position: fixed;
   z-index: 10000;
   /* 高度由组件按「内容需要多高」钉住（ComposerCompletionPalette 的 pinnedHeight）：打开时
-     贴着条目收，切 skill / MCP / API 文档 时不跟着缩，所以框体不跳。 */
+     贴着条目收，切 skill / MCP 筛选时不跟着缩，所以框体不跳。 */
   max-height: min(420px, 56vh);
   /* 宽度跟着锚点走，窄的时候要能按自己的宽度降级（见下面的容器查询） */
   container-type: inline-size;

@@ -468,8 +468,11 @@ export default function createApi(ctx: PluginApiContext): PluginApiHandler {
   加 `package.json` 的 `"type": "module"`），运行时从磁盘 import，安装 / 停用立刻生效。
   这类模块拿不到宿主的 `PluginApiError` 类，所以**按形状抛错**：`error.status` 是 4xx/5xx、
   `error.code` 是小写标识、`message` 是给人看的一句话；宿主认这三样，其余异常照旧归一成 500。
-  Schedule 是随包那一侧的样板：它不再提供工具，能力只剩接口，清单里挂一条 `uriApis`，
-  模型按 `$MICA_DESKTOP_ORIGIN`（或插入的 URI）直连文档与端点。
+  Schedule 是随包那一侧的样板：它不再提供工具，能力只剩接口，接口用法随包落成一条 skill
+  （`registerBundledSkill`，正文 `plugins/schedule/skill/SKILL.md`，进 system prompt 的 skill
+  索引），模型用到时加载它、再按 `$MICA_DESKTOP_ORIGIN/plugin/schedule/api` 调端点。
+  不再有单独一份「按需文档」入口（清单 `uriApis` 已删除）：不常用的能力同样是一份 skill，
+  由能力的默认注入开关决定要不要列进提示词索引。
 
 ## 只读 Web 查询
 
@@ -570,27 +573,6 @@ export default function createWeb(ctx: PluginWebContext): PluginWebHandler {
 条目写在清单里而不是运行期注册，是为了**没有会话宿主时也能列出来**：刚打开应用、还没跑过任何
 一轮时也能看到。宿主只读 `plugin.json`（官方插件读编译进产物的那份清单），不导入插件入口，
 所以列几个名字不会顺带把插件实现拖进进程。
-
-## 按需文档（`uriApis`）
-
-skill 与 MCP 工具是常驻的：每一轮都进 prompt 索引，哪怕这个会话根本用不到。用得少的能力可以只挂一份文档地址，用户需要时从输入框 `/` 里挑中它 —— 插进去的是一条 URI，模型自己按需去读：
-
-```json
-{
-  "uriApis": [
-    {
-      "name": "schedule",
-      "description": "计划表的机读接口：先读文档目录，再照它增删改任务",
-      "uri": "/plugin/schedule/api"
-    }
-  ]
-}
-```
-
-- `name` 是 `/` 后面显示与匹配的名字，不能带空白；`uri` 必填。
-- `uri` 三种写法：完整 `https://…`、`file:///…`、**同源根路径**（`/plugin/<id>/api`）。最后一种在插入时按当前页面的 origin 补全 —— 页面连哪台机器的运行时，地址就跟到哪台，插件不必知道端口。
-- `/plugin/<id>/api` 只有声明了 `"api": true` 且带 `api.ts` 的插件才有（见上一节「独立 HTTP 接口」，那里的根路径就是文档本身）。只提供工具、没有说话接口的插件请写完整地址，别指向一个 404。
-- `roles` 与 `completions` 同一套门控：缺省所有角色可见，声明了就只有那些角色的会话看得到；停用插件一律跳过，重名时用户插件优先。宿主只读清单，不为列几个名字启动插件。
 
 ## 代码注册 skill（剩下的场合）
 
@@ -1024,7 +1006,7 @@ ctx.desktop.panel({
   ——`icon` 取 `@mica-config-ui/web` 那张 lucide 图标表的名字（`globe` / `external` / `search` /
   `zap` …，与清单 `icon` 同一张表），`color` 取 `accent | danger | success | warn`，`shape` 取
   `pill | soft | plain`，`iconOnly` 只画图标（`label` 退回 `title` 与无障碍名）。画成什么样由
-  宿主决定。桌面端将快捷操作排在目录、分支、引用文件和选择能力之后，与这些按钮共同换行。普通操作用中性色，危险、成功和警告动作的颜色来自主题令牌（`--color-accent` 在明暗两套里是不同色值），图标走 app 的
+  宿主决定。桌面端将快捷操作排在目录、分支、引用文件和扩展能力之后，与这些按钮共同换行。普通操作用中性色，危险、成功和警告动作的颜色来自主题令牌（`--color-accent` 在明暗两套里是不同色值），图标走 app 的
   `PluginIcon`，插件既不该自带图标库，也不该写死颜色——写死的颜色总有一边读不清。认不出的
   取值当没写（不猜一个差不多的颜色），`iconOnly` 没有 `icon` 时退回带文字，免得画出一颗空按钮。
 - **弹窗也是按钮的一种落点**：插件从 `action` 里回 `dialog`（而不是把一整页界面画出来），宿主

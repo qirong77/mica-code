@@ -28,6 +28,10 @@ import { officialDefaultDisabledPluginIds } from '@packages/mica-official-plugin
  *
  * 每条候选都带 `source`（来源标记）：用户要能一眼看出「这是我自己目录里的，还是插件带的」，
  * 同名 skill 又恰好是磁盘优先，不标就没法解释为什么改了插件里的文件却不生效。
+ *
+ * 这里**不看**能力的「默认注入」开关（`capabilityDefaults.disabledSkills` / 会话的
+ * `capabilitySelection.disabledSkills`）：那项只决定要不要把 skill 列进 system prompt 的
+ * 索引；输入框 `/` 永远列出全部 skill，用户显式点名时仍能加载（与 Codex 的语义一致）。
  */
 
 const MAX_SKILLS = 200

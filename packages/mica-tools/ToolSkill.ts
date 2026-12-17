@@ -75,14 +75,6 @@ export class ToolSkill extends MicaTool {
       return `未知 skill: ${skillName}\n可用的 skills: ${available || '无'}`;
     }
 
-    // 会话可以关掉部分 skill。索引里已经没有它，但模型仍可能凭记忆点名调用，
-    // 这里按同一份开关拒绝，避免「看不见却能加载」。
-    const disabledSkills = (callbacks?.context as { agent?: { capabilitySelection?: { disabledSkills?: string[] } } })
-      ?.agent?.capabilitySelection?.disabledSkills;
-    if (disabledSkills?.includes(skill.name)) {
-      return `skill 已被当前会话关闭: ${skill.name}`;
-    }
-
     // 读到正文就算加载过：门控工具在接下来的请求里出现。放在这里而不是注册时，是因为
     // 「加载」是会话里发生的事，而注册是插件装配时发生的。
     (callbacks?.context as { agent?: SkillGateHost } | undefined)?.agent?.markSkillLoaded?.(skill.name);

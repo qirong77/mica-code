@@ -197,7 +197,7 @@ export function createPluginSubagentHost(
       const clientOptions = createClientOptions({
         model,
         effort,
-        systemPrompt: buildSubagentSystemPrompt(definition),
+        systemPrompt: buildSubagentSystemPrompt(definition, owner),
         tools: true,
         toolFilter,
         toolContext,
@@ -738,7 +738,7 @@ function formatErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function buildSubagentSystemPrompt(definition: PluginSubagentType): string {
+function buildSubagentSystemPrompt(definition: PluginSubagentType, owner: AgentRuntime): string {
   const writePolicy = [
     '<write-policy>',
     `write_mode: ${definition.writeMode ?? 'unrestricted'}`,
@@ -754,8 +754,9 @@ function buildSubagentSystemPrompt(definition: PluginSubagentType): string {
   ].join('\n');
   return [
     // 子代理在同一个进程、同一个 cwd 里跑：系统提示词与父会话走同一条拼装，
-    // 否则两边对目录规则（AGENT.md）的理解会分叉。
-    micaAgent.buildSystemPrompt(),
+    // 否则两边对目录规则（AGENT.md）的理解会分叉。skills 索引也取自父会话的可见集合
+    // （已应用会话的默认注入开关），不把父会话没注入的 skill 又塞回子代理。
+    micaAgent.buildSystemPrompt({ skills: owner.availableSkills() }),
     '',
     wrapPromptXml('subagent-instructions', SUBAGENT_INSTRUCTIONS),
     '',

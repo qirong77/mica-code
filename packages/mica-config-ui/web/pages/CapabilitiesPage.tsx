@@ -363,7 +363,7 @@ export function CapabilitiesPage({ runtime }: { runtime?: ConfigWebCapabilitiesR
               onGroupChange={() => {}}
               counts={counts}
               items={items}
-              countLabel={`${items.filter((item) => !disabled.includes(item.name)).length} / ${items.length} 默认启用`}
+              countLabel={`${items.filter((item) => !disabled.includes(item.name)).length} / ${items.length} 默认注入`}
               disabled={loading}
               isEnabled={(name) => !disabled.includes(name)}
               onToggle={(name, enabled) => toggleNames(capabilityToggleNames(items, name), enabled)}

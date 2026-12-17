@@ -134,14 +134,6 @@ Capabilities 可按插件查看实际工具、技能和提示词贡献。工具�
 
 输入框 `/` 里的条目用清单 `completions` 声明（`[{ name, description?, insert, roles? }]`，`name` 不能带空白——`/` 后面的查询按空白截断）：选中只往输入框插 `insert` 那段文本，不执行动作，`/` 是补全而不是命令面板。写清单而不是运行期注册，是为了**没有会话宿主时也能列出来**（刚打开应用、还没跑过任何一轮）：宿主只读官方清单（编译进产物）与 `$MICA_HOME/plugins/*/plugin.json`，不导入插件入口（`host/plugin-completions-core.js`，渲染层并入 `/` 的同一套评分）。停用插件、角色不匹配都跳过；重名只留先出现的那条（用户插件排在官方前面）。
 
-### uriApis（`/` 里的按需文档）
-
-不常用、但偶尔要用的能力不要做成常驻工具或 skill：它们每一轮都占 prompt 索引的位置，而真正用到的时候很少。改成清单 `uriApis` 声明一份**文档地址**（`[{ name, description?, uri, roles? }]`），用户 `/` 里挑中它只把 URI 插进输入框，模型需要时自己去读。扫描口径与 `completions` 完全一致（`host/plugin-uri-apis-core.js`：只读清单、停用与角色过滤、重名用户插件优先）。
-
-- `uri` 三种写法：完整 `http(s)`、`file:` URI、**同源根路径**（`/plugin/<id>/api`）。最后一种最常用：随包插件的机读接口本来就在运行时端口上，渲染层按 `window.location.origin` 补全，页面连哪台机器、文档地址就跟到哪台，宿主不写死端口。
-- 指向 `/plugin/<id>/api` 的前提是插件真有 `api.ts`（见「独立 HTTP 接口」）。只有工具、没有 HTTP 接口的插件没有可指的文档端点，别编一个 404 的地址。
-- 校验按「插得进输入框、模型读得到」收紧：只收 http(s) / file / 同源路径，`//host` 这种协议相对地址与 `javascript:` 一律拒绝，一条坏条目让整份清单不通过——列表里出现点不开的假链接比没有这条更糟。
-
 ### desktop（入口、整页、面板）与会话菜单（sessionMenu）
 
 **系统启动器**由随包清单 `desktop.launcher`（`title` / `shortcut` / `width` / `height`，可选 `webContent` / `focusOnShow`）声明。
@@ -313,7 +305,7 @@ macOS 浮窗只取键盘焦点、不连带唤起主应用；原生窗口策略�
 
 ### 独立 HTTP 接口
 
-随包插件声明清单 `api: true` 并提供 `api.ts` 的 `default createApi(context)`，就是给模型与任何 HTTP 客户端的一份**接口文档**（契约 `mica-plugin/PluginApi.ts`）。宿主把 `/plugin/<id>/api` 挂在应用现有端口：根路径直接回插件给的 `description` / `guide` / `endpoints` 文档，其余子路径按 `GET/POST/PATCH/PUT/DELETE` 与 JSON 体交给 `handle(request)`（method、已解码校验的路径段、query、已解析 body、signal）。成功回 `{ ok: true, data }`；插件抛 `PluginApiError(status, code, message)` 决定失败回包，其它异常统一 500 且不透出内部信息。请求/响应字节、查询串、并发与 30 秒时限由宿主兜住，超时/断连经 signal 传到插件。路由必须在 remoteGate 与独立 MCP **之前**分派（MCP 接管整个 `/plugin/*`，排在后面就轮不到），沿用 Host/Origin 校验，分享 cookie 不开放，只跑在应用运行时里，不占新端口、不启动会话。Schedule 走这条路：工具 `schedule` 已删除，能力只剩 `api.ts` 端点，清单里挂一条 `uriApis`（`/plugin/schedule/api`），用到才读文档、才调用。
+随包插件声明清单 `api: true` 并提供 `api.ts` 的 `default createApi(context)`，就是给模型与任何 HTTP 客户端的一份**接口文档**（契约 `mica-plugin/PluginApi.ts`）。宿主把 `/plugin/<id>/api` 挂在应用现有端口：根路径直接回插件给的 `description` / `guide` / `endpoints` 文档，其余子路径按 `GET/POST/PATCH/PUT/DELETE` 与 JSON 体交给 `handle(request)`（method、已解码校验的路径段、query、已解析 body、signal）。成功回 `{ ok: true, data }`；插件抛 `PluginApiError(status, code, message)` 决定失败回包，其它异常统一 500 且不透出内部信息。请求/响应字节、查询串、并发与 30 秒时限由宿主兜住，超时/断连经 signal 传到插件。路由必须在 remoteGate 与独立 MCP **之前**分派（MCP 接管整个 `/plugin/*`，排在后面就轮不到），沿用 Host/Origin 校验，分享 cookie 不开放，只跑在应用运行时里，不占新端口、不启动会话。说明接口怎么用的**入口只有 skill**（不再有清单 `uriApis` / 输入框「API 文档」一类）：Schedule 走这条路，工具 `schedule` 已删除，能力只剩 `api.ts` 端点，用法写在随包 skill（`registerBundledSkill`，正文 `plugins/schedule/skill/SKILL.md`）里，用到时加载它、照里面的端点调 `/plugin/schedule/api`。
 
 随包插件可提供 `web-build.mjs`，桌面 `apps/desktop/scripts/plugin-web-assets.mjs` 通用构建到 renderer 的 `plugin-web/<id>/`，开发临时产物在 `temp/plugin-web-dev/`。此静态目录支持 CORS 供 opaque sandbox 加载，宿主 API 不开放。页面里的编辑器不另建运行时：配置页与文件视图都用 monaco（桌面本地包 / 配置 Web CDN），主题色在各自的 monaco 主题表里镜像 `--color-*`。
 

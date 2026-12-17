@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AgentMaxTurnsError } from '@packages/mica-agent/index.js';
+import type { Skill } from '@packages/mica-skills/index.js';
 import type { PluginSubagentApi, PluginSubagentType } from '@packages/mica-plugin/index.js';
 import type { AgentRuntime } from '../agent/AgentRuntime.js';
 import { createPluginSubagentHost } from './PluginSubagentHost.js';
@@ -72,7 +73,14 @@ function exploreType(overrides: Partial<PluginSubagentType> = {}): PluginSubagen
   };
 }
 
-function createRuntimeStub(options: { query?: QueryImpl; messages?: unknown[]; taskOwnerId?: string; provider?: { id: string; protocol: string } } = {}) {
+function createRuntimeStub(options: {
+  query?: QueryImpl;
+  messages?: unknown[];
+  taskOwnerId?: string;
+  provider?: { id: string; protocol: string };
+  /** 会话可见的 skills（已应用默认注入开关）：子代理的系统提示词要用同一份。 */
+  skills?: Skill[];
+} = {}) {
   const query = options.query ?? (async () => 'subagent output');
   const usageHistory: unknown[] = [];
   const recordSubagentUsage = vi.fn();
@@ -94,6 +102,7 @@ function createRuntimeStub(options: { query?: QueryImpl; messages?: unknown[]; t
     },
     recordSubagentUsage,
     getSnapshot: () => ({ messages: options.messages ?? [] }),
+    availableSkills: () => options.skills ?? [],
   };
   return { runtime: runtime as unknown as AgentRuntime, createSubAgent, recordSubagentUsage };
 }
@@ -727,5 +736,31 @@ describe('desktop subagent restart', () => {
     expect(pending.prompts.at(-1)).toContain('progress made');
     expect(harness.taskManager.get(restarted, harness.runtime)?.owned_paths).toEqual([fakePath('a')]);
     expect(harness.taskManager.get(first.taskId, harness.runtime)?.status).toBe('killed');
+  });
+
+  it('builds the subagent skill index from the owner session visible skills', async () => {
+    const pending = createPendingQuery();
+    const harness = createHarness({
+      query: pending.query,
+      skills: [
+        {
+          name: 'visible-skill',
+          description: '会话里可见的 skill',
+          content: '正文',
+          baseDir: '/tmp/visible-skill',
+        },
+      ],
+    });
+    harness.api.registerType(exploreType());
+
+    const running = harness.api.run({ type: 'Explore', description: 'look around', prompt: 'inspect the repo' });
+    await flushAsyncWork();
+
+    const options = harness.createSubAgent.mock.calls[0]?.[0] as { systemPrompt?: string };
+    // 子代理与父会话拿到同一份 skill 索引：父会话关掉默认注入的 skill 不会在子代理这边又出现
+    expect(options.systemPrompt).toContain('visible-skill');
+
+    pending.settle('done');
+    await running;
   });
 });
