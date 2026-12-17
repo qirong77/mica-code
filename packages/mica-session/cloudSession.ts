@@ -271,6 +271,10 @@ export class CloudSessionClient {
   detail(id: string): Promise<unknown> {
     return this.request(this.session(id));
   }
+  /** Light UI history projection (`?meta=1`); far smaller than `detail` for long sessions. */
+  history(id: string): Promise<unknown> {
+    return this.request(`${this.session(id)}/history?meta=1`);
+  }
   async meta(
     id: string,
     {
@@ -739,6 +743,27 @@ export class CloudSessionStore implements SessionStoreLike {
       usageCount: Array.isArray(record.usageEvents) ? record.usageEvents.length : 0,
     });
     this.summaries.set(id, summary(session));
+    return session;
+  }
+
+  /**
+   * Read a session for listings: only the UI history projection (tens of KB) is needed,
+   * not the full model detail (megabytes). Falls back to `read` when an older service
+   * has no history route.
+   */
+  async readForList(id: string): Promise<PersistedSession | null> {
+    let row: unknown;
+    try {
+      row = await this.client.history(id);
+    } catch (error) {
+      if (!(error instanceof CloudSessionError) || error.status !== 404) throw error;
+      if (error.code === 'not_found' && error.message === '云会话服务未实现该接口') return this.read(id);
+      return null;
+    }
+    const session = await decodeCloudSession(row, (hash) => this.client.get(hash), {
+      historyOnly: true,
+    });
+    if (session.id !== id) throw new Error('Cloud session codec returned the wrong id');
     return session;
   }
 

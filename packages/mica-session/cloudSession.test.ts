@@ -53,6 +53,53 @@ describe('CloudSessionClient', () => {
     expect(client.detail).toHaveBeenCalledTimes(1);
   });
 
+  it('reads the light history projection for listings without touching detail', async () => {
+    const metadata = {
+      codecVersion: 1,
+      messageFormat: PI_MESSAGE_FORMAT,
+      providerId: 'test',
+      protocol: 'openai',
+      model: 'test',
+      effort: 'medium',
+      role: 'default',
+    };
+    const client = {
+      history: vi.fn(async () => ({ session: { id: 's', revision: 2 }, metadata, messages: [] })),
+      detail: vi.fn(async () => {
+        throw new Error('detail must not be used for list reads');
+      }),
+      get: vi.fn(),
+    };
+    const store = new CloudSessionStore(client as unknown as CloudSessionClient);
+    const session = await store.readForList('s');
+    expect(session?.id).toBe('s');
+    expect(client.history).toHaveBeenCalledWith('s');
+    expect(client.detail).not.toHaveBeenCalled();
+  });
+
+  it('falls back to the full detail when the service has no history route', async () => {
+    const metadata = {
+      codecVersion: 1,
+      messageFormat: PI_MESSAGE_FORMAT,
+      providerId: 'test',
+      protocol: 'openai',
+      model: 'test',
+      effort: 'medium',
+      role: 'default',
+    };
+    const client = {
+      history: vi.fn(async () => {
+        throw new CloudSessionError('云会话服务未实现该接口', 404, 'not_found');
+      }),
+      detail: vi.fn(async () => ({ session: { id: 's', revision: 1 }, metadata, messages: [] })),
+      get: vi.fn(),
+    };
+    const store = new CloudSessionStore(client as unknown as CloudSessionClient);
+    const session = await store.readForList('s');
+    expect(session?.id).toBe('s');
+    expect(client.detail).toHaveBeenCalledTimes(1);
+  });
+
   it('retries a transient read failure without replaying writes', async () => {
     let reads = 0;
     const transport = vi.fn(async (url: URL, _init?: RequestInit) => {

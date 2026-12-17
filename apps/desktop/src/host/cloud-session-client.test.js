@@ -112,6 +112,41 @@ describe('cloud session client', () => {
     expect(patches).toBe(1)
   })
 
+  it('returns a metadata update without waiting for the lease release round-trip', async () => {
+    let releaseGate
+    let releaseStarted
+    const releaseReady = new Promise((resolve) => {
+      releaseStarted = resolve
+    })
+    globalThis.fetch = vi.fn(async (url, init) => {
+      const path = new URL(String(url)).pathname
+      const method = init?.method || 'GET'
+      if (path === '/v1/sessions/s/lease' && method === 'POST') {
+        const body = wireBody(init)
+        if (body.action === 'release') {
+          releaseStarted()
+          await new Promise((resolve) => {
+            releaseGate = resolve
+          })
+          return wireJson({ ok: true, data: { released: true } })
+        }
+        return wireJson({ ok: true, data: { id: 'lease-1', revision: 4 } })
+      }
+      if (path === '/v1/sessions/s' && method === 'PATCH') {
+        return wireJson({ ok: true, data: { revision: 5 } })
+      }
+      return wireJson({ ok: true, data: {} })
+    })
+    const client = createCloudSessionClient({ url: 'http://127.0.0.1:8787', token: 'x', timeoutMs: 1000 })
+    await expect(client.update('s', { title: 'x' })).resolves.toMatchObject({ revision: 5 })
+    // The release was kicked off in the background and the mutation promise
+    // already settled while its response is still pending.
+    await releaseReady
+    expect(typeof releaseGate).toBe('function')
+    releaseGate()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  })
+
   it('adds bearer auth and paginates session requests', async () => {
     const calls = []
     globalThis.fetch = vi.fn(async (url, init) => {

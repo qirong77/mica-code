@@ -163,7 +163,17 @@ export function createCloudSessionClient({
     }
   }
 
-  const detail = (id, options) => request(sessionPath(id), options)
+  const detailInflight = new Map()
+  function detail(id, options) {
+    if (options) return request(sessionPath(id), options)
+    const current = detailInflight.get(id)
+    if (current) return current
+    const pending = request(sessionPath(id)).finally(() => {
+      if (detailInflight.get(id) === pending) detailInflight.delete(id)
+    })
+    detailInflight.set(id, pending)
+    return pending
+  }
   const sessionUsage = (id) => request(`${sessionPath(id)}/usage`)
   const directory = createCloudDirectory((since) => request(`v1/sessions${query({ limit: 5000, sync: 1, since })}`))
   const metaInflight = new Map()
@@ -247,7 +257,11 @@ export function createCloudSessionClient({
       historyInflight.delete(id)
       return result
     } finally {
-      await request(`${path}/lease`, {
+      // The lease is already released as soon as the mutation answered; waiting
+      // for the release round-trip here just added a full RTT to every rename
+      // or move. Let it settle in the background (leases expire on their own
+      // after 30s if the release never lands).
+      void request(`${path}/lease`, {
         method: 'POST',
         body: { action: 'release', leaseId },
         idempotent: true

@@ -29,7 +29,12 @@ export async function listPluginHistoricalSessions(
     .list(Math.max(limit * 2, limit))
     .filter((summary) => within(summary.updatedAt, after, before))
     .slice(0, limit);
-  const sessions = await Promise.all(candidates.map((summary) => readProjected(store, summary.id)));
+  // A list read must not pull every session's model detail: for cloud stores that is one
+  // full snapshot (megabytes) per candidate, all in parallel. Use the light history
+  // projection when the store offers it and cap how many downloads run at once.
+  const sessions = await mapLimit(candidates, LIST_READ_CONCURRENCY, (summary) =>
+    readProjected(store, summary.id, { forList: true }),
+  );
   return sessions.filter((session): session is PluginHistoricalSession => session !== null);
 }
 
@@ -61,9 +66,29 @@ export async function listPluginHistoricalChildren(
 async function readProjected(
   store: SessionStoreLike,
   id: string,
+  { forList = false }: { forList?: boolean } = {},
 ): Promise<PluginHistoricalSession | null> {
-  const session = isCloudSessionStore(store) ? await store.read(id) : store.load(id);
+  const session = isCloudSessionStore(store)
+    ? forList
+      ? await store.readForList(id)
+      : await store.read(id)
+    : store.load(id);
   return session ? project(session) : null;
+}
+
+/** Keep list-time downloads from flooding the tunnel; order of results is preserved. */
+const LIST_READ_CONCURRENCY = 4;
+async function mapLimit<T, R>(items: readonly T[], limit: number, run: (item: T) => Promise<R>): Promise<R[]> {
+  const results: R[] = new Array(items.length);
+  let next = 0;
+  const worker = async (): Promise<void> => {
+    while (next < items.length) {
+      const index = next++;
+      results[index] = await run(items[index]!);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
 }
 
 function project(session: PersistedSession): PluginHistoricalSession | null {

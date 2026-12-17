@@ -2934,6 +2934,7 @@ function ChatContextMenu({ menu, onAction, onClose, commitRunning = false, plugi
   const otherPluginActions = declaredPlugins
     .filter((item) => item.position !== 'top')
     .map(pluginAction)
+  const shareView = window.mica?.shareView === true
   const allItems = [
     ...topPluginActions,
     ...(topPluginActions.length ? [{ separator: true }] : []),
@@ -2953,31 +2954,42 @@ function ChatContextMenu({ menu, onAction, onClose, commitRunning = false, plugi
       disabled: commitRunning,
       title: commitRunning ? 'commit 任务正在执行' : undefined
     },
-    { id: 'fork', label: 'Fork', icon: IconGitFork, disabled: !menu.hasSession || menu.running },
-    {
-      id: 'share',
-      label: '分享链接',
-      title: '复制一条指向这个会话的地址：打开的人从这条会话开始，看到的界面与本机一样',
-      icon: IconShare,
-      disabled: !menu.hasSession
-    },
-    {
-      id: 'detail',
-      label: '查看详情',
-      title: '这条会话的详情：对话记录 / Context 分析 / 耗时 / 系统提示词 / 用量',
-      icon: IconInfoCircle,
-      disabled: !menu.hasSession
-    },
-    {
-      id: 'timing',
-      label: '耗时分析',
-      title: '这一轮的时间去哪了：等模型 / 模型输出 / 工具执行（含还在跑的这一轮）',
-      icon: IconStopwatch,
-      disabled: !menu.hasSession
-    },
-    ...otherPluginActions,
-    { separator: true },
-    { id: 'clear', label: 'Clear', icon: IconTrash, disabled: menu.running, danger: true }
+    // 分享链接里的对话只保留本轮操作（压缩、重试、Commit）；Fork / 再次分享 / 会话详情 /
+    // 耗时分析 / 插件菜单 / Clear 都不属于分享对象，不能给拿到链接的人操作。
+    ...(shareView
+      ? []
+      : [
+          {
+            id: 'fork',
+            label: 'Fork',
+            icon: IconGitFork,
+            disabled: !menu.hasSession || menu.running
+          },
+          {
+            id: 'share',
+            label: '分享链接',
+            title: '复制一条指向这个会话的地址：打开的人从这条会话开始，看到的界面与本机一样',
+            icon: IconShare,
+            disabled: !menu.hasSession
+          },
+          {
+            id: 'detail',
+            label: '查看详情',
+            title: '这条会话的详情：对话记录 / Context 分析 / 耗时 / 系统提示词 / 用量',
+            icon: IconInfoCircle,
+            disabled: !menu.hasSession
+          },
+          {
+            id: 'timing',
+            label: '耗时分析',
+            title: '这一轮的时间去哪了：等模型 / 模型输出 / 工具执行（含还在跑的这一轮）',
+            icon: IconStopwatch,
+            disabled: !menu.hasSession
+          },
+          ...otherPluginActions,
+          { separator: true },
+          { id: 'clear', label: 'Clear', icon: IconTrash, disabled: menu.running, danger: true }
+        ])
   ].filter(Boolean)
   // 去掉落到首尾的多余分隔线
   const items = allItems.filter(

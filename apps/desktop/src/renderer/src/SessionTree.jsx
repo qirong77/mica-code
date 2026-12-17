@@ -598,9 +598,10 @@ function SessionTreeContent({
       setShowBusy(false)
       return
     }
-    // Fast local writes settle below the threshold; only waits that a person can
-    // actually feel dim the tree and show the spinner, so drags don't flash a veil.
-    const timer = window.setTimeout(() => setShowBusy(true), 120)
+    // Most sidebar writes are a local IPC or one round-trip; painting a
+    // tree-wide veil for those only makes a fast drag feel slow. Only waits a
+    // person can actually feel dim the tree and show the spinner.
+    const timer = window.setTimeout(() => setShowBusy(true), 800)
     return () => window.clearTimeout(timer)
   }, [busy])
   // Browser dragover fires much faster than React needs to paint. Keep the

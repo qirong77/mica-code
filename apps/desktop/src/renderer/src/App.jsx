@@ -142,6 +142,8 @@ import {
 const SESSION_POLL_MS = 15_000
 const RUNNING_SESSION_POLL_MS = 2_000
 const RUNNING_SESSION_LIST_REFRESH_MS = 10_000
+/** 没有会话在跑时，正在跑索引没有可显示的变化，把 2s 的轮询放慢到 8s。 */
+const RUNNING_SESSION_IDLE_POLL_MS = 8_000
 
 /**
  * 顶栏 Git 徽标的取数节奏（只有非文件视图会走到这条路上）。
@@ -1148,8 +1150,11 @@ export default function App({ takeInitialPreview } = {}) {
   }, [invalidateSidebarReads])
 
   /** Sidebar mutations paint optimistically; this drives the tree-wide busy veil. */
-  const trackSidebarTask = useCallback((task) => {
+  const trackSidebarTask = useCallback((task, { quiet = false } = {}) => {
     const promise = Promise.resolve(task)
+    // Optimistic mutations already painted their result; a tree-wide veil for
+    // the background round-trip only makes them feel slower than they are.
+    if (quiet) return promise
     sidebarPending.current += 1
     if (sidebarPending.current === 1) setSidebarBusy(true)
     const settle = () => {
@@ -1239,7 +1244,9 @@ export default function App({ takeInitialPreview } = {}) {
         setProjects((current) => setAssignment(current, sessionId, null))
       // 子会话不参与拖动（位置由父会话决定），所以这里只会收到顶层会话：
       // 宿主对 `parentSessionId` 非空的会话本来就拒绝移动。
-      return trackSidebarTask(window.mica.stats.moveSession(sessionId, section, groupId))
+      return trackSidebarTask(window.mica.stats.moveSession(sessionId, section, groupId), {
+        quiet: true
+      })
         .then((result) => {
           if (seq !== sidebarMutationSeq.current) return
           if (!applySidebarLayout(result)) return refreshSidebar()
@@ -1275,7 +1282,9 @@ export default function App({ takeInitialPreview } = {}) {
       }
       // Nesting is a property of the row itself: paint it before the host round-trip.
       applyParent(parentId)
-      return trackSidebarTask(window.mica.stats.setSessionParent(sessionId, parentId))
+      return trackSidebarTask(window.mica.stats.setSessionParent(sessionId, parentId), {
+        quiet: true
+      })
         .then((result) => {
           if (result?.ok === false) throw new Error(result.error || '调整会话层级失败')
           const resolved =
@@ -1310,7 +1319,7 @@ export default function App({ takeInitialPreview } = {}) {
       invalidateSidebarReads()
       const seq = ++sortMutationSeq.current
       setSortOrder((current) => ({ ...current, [section]: ids }))
-      return trackSidebarTask(window.mica.stats.setSort(section, ids))
+      return trackSidebarTask(window.mica.stats.setSort(section, ids), { quiet: true })
         .then((result) => {
           if (seq !== sortMutationSeq.current) return
           if (result && typeof result === 'object' && !Array.isArray(result)) setSortOrder(result)
@@ -1519,14 +1528,25 @@ export default function App({ takeInitialPreview } = {}) {
         }
       }
     )
+    let lastLeaseRefresh = 0
+    const refreshLeases = () => {
+      lastLeaseRefresh = Date.now()
+      void leases.refresh()
+    }
     const tick = () => {
       if (!foreground()) return
-      void leases.refresh()
+      const now = Date.now()
+      // `stats:running-sessions` 是侧栏最贵的后台请求（每次都要过一次云端）。
+      // 没有会话在跑时它几乎总返回空集，放慢轮询；有会话在跑时保持 2 秒。
+      const leaseInterval = liveSessionIdsRef.current?.size
+        ? RUNNING_SESSION_POLL_MS
+        : RUNNING_SESSION_IDLE_POLL_MS
+      if (now - lastLeaseRefresh >= leaseInterval) refreshLeases()
       const interval = liveSessionIdsRef.current?.size
         ? RUNNING_SESSION_LIST_REFRESH_MS
         : SESSION_POLL_MS
-      if (Date.now() - lastFullSessionRefresh < interval) return
-      lastFullSessionRefresh = Date.now()
+      if (now - lastFullSessionRefresh < interval) return
+      lastFullSessionRefresh = now
       refreshSessions({ trailing: false })
     }
     tick()
@@ -1535,7 +1555,7 @@ export default function App({ takeInitialPreview } = {}) {
     // 这样间隔放宽之后也不会有「回来先看到旧状态」的观感损失。
     const onVisibility = () => {
       if (foreground()) {
-        void leases.refresh()
+        refreshLeases()
         lastFullSessionRefresh = Date.now()
         refreshSessions()
         refreshSidebar()
@@ -1544,7 +1564,7 @@ export default function App({ takeInitialPreview } = {}) {
     window.addEventListener('focus', onVisibility)
     document.addEventListener('visibilitychange', onVisibility)
     const onResync = () => {
-      void leases.refresh()
+      refreshLeases()
       refreshSessions({ cachedOnly: true })
       refreshMachines()
       refreshSidebar()
@@ -3535,7 +3555,7 @@ export default function App({ takeInitialPreview } = {}) {
                   setSessions((items) =>
                     items.map((item) => (item.id === sessionId ? { ...item, title: text } : item))
                   )
-                  trackSidebarTask(window.mica.chat.renameSession(sessionId, text))
+                  trackSidebarTask(window.mica.chat.renameSession(sessionId, text), { quiet: true })
                     .then((result) => {
                       if (result?.ok === false) {
                         showToast(result.error || '重命名失败', true)

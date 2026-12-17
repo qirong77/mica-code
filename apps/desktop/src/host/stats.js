@@ -27,7 +27,7 @@ import { resolveMicaHome } from '@packages/mica-config/brand.js'
 import { listSessionTurnLeases } from '@packages/mica-session/liveSessions.js'
 import { createLocalStatsSource } from './stats-local.js'
 import { listSessionAnnotations, setSessionAnnotation } from './session-annotations'
-import { createSessionMover, readParentSessionId } from './session-move'
+import { createSessionMover, parentSessionIdFromRows, readParentSessionId } from './session-move'
 import { createSessionListVersions } from './session-list-versions.js'
 import { rejectForeignSession } from './session-origin'
 import { applyServerMachineRows, createMachineRegistry } from './machine-registry'
@@ -172,6 +172,10 @@ const moveSession = createSessionMover({
       return getLocalStore().metadata(sessionId)?.parentSessionId ?? null
     }
     if (typeof sessionId !== 'string' || !sessionId.trim()) throw new Error('Invalid session id')
+    // The sidebar list already carries every persisted session's parent; only
+    // fall back to the service when the list has not seen this session yet.
+    const cachedParent = parentSessionIdFromRows(cloudList.rows, sessionId)
+    if (cachedParent !== undefined) return cachedParent
     try {
       const detail = await cloudSessionClient().detail(sessionId)
       return (detail.session ?? detail).parentSessionId ?? null

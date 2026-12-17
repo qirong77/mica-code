@@ -1,5 +1,11 @@
-import { describe, expect, it } from 'vitest';
-import type { PersistedSession, SessionStoreLike, SessionSummary } from '@packages/mica-session/index.js';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  CloudSessionStore,
+  type CloudSessionClient,
+  type PersistedSession,
+  type SessionStoreLike,
+  type SessionSummary,
+} from '@packages/mica-session/index.js';
 import {
   getPluginHistoricalSession,
   listPluginHistoricalChildren,
@@ -191,5 +197,49 @@ describe('listPluginHistoricalSessions', () => {
       id: 'child',
       messages: [{ role: 'user', content: 'hello' }],
     });
+  });
+
+  it('reads cloud list entries from the light history projection instead of the full detail', async () => {
+    const metadata = {
+      codecVersion: 1,
+      messageFormat: 'pi-ai-v1',
+      providerId: 'test',
+      protocol: 'openai',
+      model: 'test',
+      effort: 'medium',
+      role: 'default',
+    };
+    const history = vi.fn(async (id: string) => ({
+      session: { id, revision: 1 },
+      metadata,
+      messages: [
+        { role: 'user', parts: [{ partType: 'text', inlinePayload: 'hello' }] },
+        { role: 'assistant', parts: [{ partType: 'text', inlinePayload: 'world' }] },
+      ],
+      usageEvents: [],
+    }));
+    const detail = vi.fn(async () => {
+      throw new Error('detail must not be used for list reads');
+    });
+    const client = {
+      history,
+      detail,
+      get: vi.fn(async () => new Uint8Array()),
+      list: vi.fn(async () => ({
+        sessions: [
+          { id: 'a', title: 'a', cwd: '/tmp', createdAt: 1, updatedAt: 2, turnState: 'completed' },
+        ],
+      })),
+    };
+    const store = new CloudSessionStore(client as unknown as CloudSessionClient);
+
+    const rows = await listPluginHistoricalSessions(store, { limit: 1 });
+
+    expect(history).toHaveBeenCalledWith('a');
+    expect(detail).not.toHaveBeenCalled();
+    expect(rows[0]?.messages).toEqual([
+      { role: 'user', content: 'hello' },
+      { role: 'assistant', content: 'world' },
+    ]);
   });
 });

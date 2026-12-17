@@ -7,6 +7,16 @@ export function readParentSessionId(payload = {}) {
     : (payload.parentId ?? null)
 }
 
+/**
+ * 侧栏列表里的行已经带着 parentSessionId（云端列表投影里就有）。
+ * 命中时直接用，不必为了一次拖动再下载整条会话详情。返回 undefined 表示列表里没有这一条。
+ */
+export function parentSessionIdFromRows(rows, sessionId) {
+  const row = Array.isArray(rows) ? rows.find((candidate) => candidate?.id === sessionId) : undefined
+  if (!row) return undefined
+  return row.parentSessionId ?? null
+}
+
 /** Check the persisted parent before changing either sidebar metadata file. */
 export function createSessionMover({ readParent, readProjects, updateProjects, setPin }) {
   return ({ sessionId, section, groupId } = {}) => {

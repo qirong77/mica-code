@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test'
-import { createSessionMover, readParentSessionId } from './session-move'
+import { createSessionMover, parentSessionIdFromRows, readParentSessionId } from './session-move'
 
 function harness(parents = {}) {
   let projects = { version: 1, groups: [{ id: 'group', name: 'Group' }], assignments: {} }
@@ -28,6 +28,13 @@ describe('session moves', () => {
     expect(readParentSessionId({ parentSessionId: 'parent-b' })).toBe('parent-b')
     expect(readParentSessionId({ parentId: null, parentSessionId: undefined })).toBeNull()
     expect(readParentSessionId({})).toBeNull()
+  })
+
+  it('reads the parent from the cached sidebar rows without fetching the whole session', () => {
+    expect(parentSessionIdFromRows([{ id: 'root' }], 'root')).toBeNull()
+    expect(parentSessionIdFromRows([{ id: 'child', parentSessionId: 'p' }], 'child')).toBe('p')
+    expect(parentSessionIdFromRows([{ id: 'other' }], 'missing')).toBeUndefined()
+    expect(parentSessionIdFromRows(undefined, 'root')).toBeUndefined()
   })
 
   it('keeps pins local and only changes shared membership on an explicit move', () => {

@@ -98,6 +98,21 @@ describe('composer presentation', () => {
     expect(css).not.toContain('.chat-ask-card.is-modal')
   })
 
+  test('hides fork, share, detail, timing, plugin and clear actions from the share-view chat menu', () => {
+    const start = chat.indexOf('function ChatContextMenu')
+    const end = chat.indexOf('export function shortPath', start)
+    const menu = chat.slice(start, end)
+    const gate = menu.indexOf('...(shareView')
+    expect(menu).toContain('const shareView = window.mica?.shareView === true')
+    expect(gate).toBeGreaterThan(0)
+    const hidden = menu.slice(gate)
+    for (const action of ["'fork'", "'share'", "'detail'", "'timing'", "'clear'"]) {
+      expect(menu.slice(0, gate)).not.toContain(`id: ${action}`)
+      expect(hidden).toContain(`id: ${action}`)
+    }
+    expect(hidden).toContain('...otherPluginActions')
+  })
+
   test('search input and both search actions use the same 28px height', () => {
     const source = read('./SessionTree.jsx')
     const toolbar = source.slice(
