@@ -7,7 +7,6 @@ function harness(parents = {}) {
   let writes = 0
   const move = createSessionMover({
     readParent: (id) => parents[id] ?? null,
-    readProjects: () => projects,
     updateProjects: (change) => {
       writes++
       projects = change(projects)

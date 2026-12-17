@@ -1,4 +1,4 @@
-import { SessionStore, acquireSessionTurnLease, localSessionDatabasePath, readLocalTurnLease, readLocalLiveTurn, isProcessAlive } from '@packages/mica-session/sessionStore.js'
+import { SessionStore, acquireSessionTurnLease, localSessionDatabasePath, readLocalTurnLease, isProcessAlive } from '@packages/mica-session/sessionStore.js'
 
 function turnLeaseBusyError() {
   const error = new Error('Session is busy')

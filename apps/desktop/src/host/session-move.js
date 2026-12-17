@@ -18,7 +18,7 @@ export function parentSessionIdFromRows(rows, sessionId) {
 }
 
 /** Check the persisted parent before changing either sidebar metadata file. */
-export function createSessionMover({ readParent, readProjects, updateProjects, setPin }) {
+export function createSessionMover({ readParent, updateProjects, setPin }) {
   return ({ sessionId, section, groupId } = {}) => {
     const parent = readParent(sessionId)
     if (parent?.then) return parent.then(move)

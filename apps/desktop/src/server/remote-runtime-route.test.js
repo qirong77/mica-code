@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test, vi } from 'bun:test'
+import { afterEach, expect, test, vi } from 'bun:test'
 import { createServer } from 'node:http'
 import {
   createRemoteRuntimeRoute,

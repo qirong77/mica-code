@@ -183,7 +183,6 @@ const moveSession = createSessionMover({
       throw error
     }
   },
-  readProjects: projectStore.list,
   updateProjects: projectStore.update,
   setPin
 })

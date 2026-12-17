@@ -8,7 +8,6 @@ const handlers = new Map()
 mock.module('electron', () => ({ ipcMain: { handle: (name, handler) => handlers.set(name, handler) } }))
 
 const {
-  applyGitComparePins,
   gitComparePinsFile,
   readGitComparePinsFile,
   registerGitComparePinsIpc,

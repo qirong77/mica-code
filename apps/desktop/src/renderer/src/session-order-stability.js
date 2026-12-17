@@ -51,7 +51,8 @@ export function withStableSessionOrder(rows, state) {
     if (at === updatedAtMs) {
       // 排序时刻与更新时间一致时不需要额外字段：byUpdatedDesc 直接读 updatedAtMs。
       if (row.orderAtMs === undefined) return row
-      const { orderAtMs: _dropped, ...rest } = row
+      const rest = { ...row }
+      delete rest.orderAtMs
       return rest
     }
     return row.orderAtMs === at ? row : { ...row, orderAtMs: at }

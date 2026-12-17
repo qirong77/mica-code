@@ -190,7 +190,7 @@ function formatTokens(value) {
 const INPUT_ACTIVITY_INTERVAL_MS = 2000
 
 /** 补全浮层的空态文案：加载中 / 失败 / 没有匹配（文件侧与 CLI 的措辞一致）。 */
-function completionEmptyText(kind, loading, failed, filter) {
+function completionEmptyText(kind, loading, failed) {
   if (kind === 'skill') {
     if (loading) return '正在加载…'
     if (failed) return '加载 skill / MCP 失败'
@@ -9261,12 +9261,7 @@ export function ChatView({
                   }
                 : undefined
             }
-            emptyText={completionEmptyText(
-              completion.kind,
-              completionLoading,
-              completionFailed,
-              completionFilter
-            )}
+            emptyText={completionEmptyText(completion.kind, completionLoading, completionFailed)}
             anchorRef={
               completion.kind === 'skill' && completion.fromButton ? capabilitiesButtonRef : null
             }

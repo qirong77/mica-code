@@ -127,6 +127,7 @@ export function toggleTarget(providers, sessionId, { pluginId, optionId }) {
 /** 选项名：去掉控制字符、收拢空白、最多 24 字（与宿主的归一化一致）。空串表示无效输入。 */
 export function cleanAnnotationLabel(value) {
   return String(value ?? '')
+    // eslint-disable-next-line no-control-regex -- 这里就是要匹配控制字符
     .replace(/[\u0000-\u001f\u007f]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
