@@ -17,6 +17,7 @@ import {
   isCertificateVerificationError,
   readSessionServiceBytes,
   readSessionServiceJson,
+  SessionServiceBodyTimeoutError,
 } from '@packages/mica-common/wireObfuscation.js';
 import { logger } from '@packages/mica-diagnostics/index.js';
 
@@ -160,7 +161,8 @@ export class CloudSessionClient {
       // clock before it charges a slow registration to the request budget and
       // turns a healthy write into a timeout.
       let timing: ReturnType<typeof timeCloudRequest> | undefined;
-      let signal: AbortSignal | undefined;
+      let controller: AbortController | undefined;
+      let headerTimer: ReturnType<typeof setTimeout> | undefined;
       try {
         await ensureSessionServiceRegistered(this.config, this.transport);
         timing = timeCloudRequest(method, path);
@@ -175,14 +177,19 @@ export class CloudSessionClient {
           timing.finish();
           break;
         }
-        signal = AbortSignal.timeout(Math.max(1, Math.min(options.timeoutMs ?? 30_000, remainingMs ?? 30_000)));
+        const requestTimeoutMs = Math.max(1, Math.min(options.timeoutMs ?? 30_000, remainingMs ?? 30_000));
+        controller = new AbortController();
+        headerTimer = setTimeout(
+          () => controller?.abort(new DOMException('response headers timed out', 'TimeoutError')),
+          requestTimeoutMs,
+        );
         response = await fetchSessionService(this.transport, new URL(path, this.base), {
           method,
           headers,
           redirect: 'error',
           // 30 秒：列表分页、大对象读取走同一条通道，10 秒在慢链路上会把「能成功」
           // 误判成失败（2500+ 会话时实测单页就要 5–10 秒）。
-          signal,
+          signal: controller.signal,
           body:
             body === undefined
               ? undefined
@@ -190,8 +197,16 @@ export class CloudSessionClient {
                 ? Buffer.from(body)
                 : JSON.stringify(body),
         }, timing.sending);
+        if (headerTimer) {
+          clearTimeout(headerTimer);
+          headerTimer = undefined;
+        }
         timing.headers(response);
       } catch (error) {
+        if (headerTimer) {
+          clearTimeout(headerTimer);
+          headerTimer = undefined;
+        }
         timing?.finish();
         if (isCertificateVerificationError(error)) {
           cloudLog.error('tls-certificate-failed', {
@@ -232,13 +247,13 @@ export class CloudSessionClient {
             ? `: ${error.message}`
             : '';
         throw new CloudSessionError(
-          signal?.aborted
+          controller?.signal.aborted
             ? `Cloud session service ${operation} timed out before response headers ` +
               `(attempt ${attempt + 1}/${retries.length + 1}; trace=${lastTrace ?? 'unknown'})`
             : `Cloud session service ${operation} failed${detail} ` +
               `(attempt ${attempt + 1}/${retries.length + 1}; trace=${lastTrace ?? 'unknown'})`,
           0,
-          signal?.aborted ? 'timeout' : 'network_error',
+          controller?.signal.aborted ? 'timeout' : 'network_error',
           undefined,
           lastTrace,
           attemptTraces,
@@ -268,19 +283,49 @@ export class CloudSessionClient {
         continue;
       }
       try {
-        if (response.ok && binary) return new Uint8Array(await readSessionServiceBytes(response)) as T;
-        value = await readSessionServiceJson(response);
+        const bodyDeadlineMs = deadlineAt === undefined
+          ? undefined
+          : Math.max(1, Math.floor(deadlineAt - performance.now()));
+        const bodyReadOptions = {
+          inactivityTimeoutMs: options.timeoutMs ?? 30_000,
+          ...(bodyDeadlineMs === undefined ? {} : { timeoutMs: bodyDeadlineMs }),
+          onProgress: (bytes: number) => timing?.progress(bytes),
+        };
+        if (response.ok && binary) return new Uint8Array(await readSessionServiceBytes(response, bodyReadOptions)) as T;
+        value = await readSessionServiceJson(response, bodyReadOptions);
       } catch (error) {
-        // Lost revision ACK after headers. The service's receipt authorizes
-        // the same single replay as a broken connection before headers.
-        if (response.ok && options.replayAck && attempt < retries.length) {
-          timing.finish(true);
-          await retryDelay(retries[attempt]!);
-          response = undefined;
-          continue;
+        const bodyTimedOut = error instanceof SessionServiceBodyTimeoutError
+          || controller?.signal.aborted === true;
+        if (bodyTimedOut) controller?.abort();
+        const retryableReadError = bodyTimedOut || !(error instanceof SyntaxError);
+        // Reads are safe to replay, and a keyed checkpoint with a lost ACK is
+        // authorized to replay by the same receipt path as before headers.
+        const shouldReplayBody =
+          (retryableReadError && safeToRetry) ||
+          (response.ok && options.replayAck === true);
+        if (
+          shouldReplayBody &&
+          attempt < retries.length
+        ) {
+          const remainingMs = deadlineAt === undefined ? undefined : deadlineAt - performance.now();
+          const delayMs = retries[attempt]!;
+          if (remainingMs === undefined || remainingMs > delayMs) {
+            timing.finish(true);
+            cloudLog.warn('request-retry', {
+              operation,
+              trace: timing.trace,
+              status: response.status,
+              attempt: attempt + 1,
+              of: retries.length + 1,
+              error: error instanceof Error ? error.message : String(error),
+            });
+            await retryDelay(delayMs);
+            response = undefined;
+            continue;
+          }
         }
         timing.finish(true);
-        const reason = signal.aborted ? 'timed out' : 'could not be read or decoded';
+        const reason = bodyTimedOut ? 'timed out' : 'could not be read or decoded';
         throw new CloudSessionError(
           `Cloud session service response body ${reason} (HTTP ${response.status}; trace=${timing.trace})`,
           response.status,

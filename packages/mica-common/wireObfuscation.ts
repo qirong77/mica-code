@@ -11,6 +11,27 @@ export const MICA_WIRE_JSON_TYPE = 'application/x-mica-json';
 const KEY = Buffer.from('MICA', 'ascii');
 const gzipAsync = promisify(gzip);
 export const gunzipMicaWire = promisify(gunzip);
+const DEFAULT_BODY_INACTIVITY_TIMEOUT_MS = 30_000;
+
+/** The connection delivered response headers but stopped making progress. */
+export class SessionServiceBodyTimeoutError extends Error {
+  constructor(
+    readonly kind: 'inactivity' | 'deadline',
+    message: string,
+  ) {
+    super(message);
+    this.name = 'SessionServiceBodyTimeoutError';
+  }
+}
+
+export type SessionServiceReadOptions = {
+  /** Reset after every received chunk. A slow stream with steady progress is not cut off. */
+  inactivityTimeoutMs?: number;
+  /** Optional hard budget for the whole response body, used by lease deadlines. */
+  timeoutMs?: number;
+  signal?: AbortSignal;
+  onProgress?: (receivedBytes: number) => void;
+};
 
 /** Fixed payload obfuscation, not encryption. The input is never modified. */
 export function obfuscateMicaWire(input: Uint8Array): Buffer<ArrayBuffer> {
@@ -162,15 +183,107 @@ export async function fetchSessionService(
   return response;
 }
 
-export async function readSessionServiceBytes(response: Response): Promise<Buffer<ArrayBuffer>> {
+export async function readSessionServiceBytes(
+  response: Response,
+  options: SessionServiceReadOptions = {},
+): Promise<Buffer<ArrayBuffer>> {
   if (response.headers.get(MICA_WIRE_HEADER) !== MICA_WIRE_VERSION) {
     void response.body?.cancel().catch(() => {});
     throw new Error('Session Service wire protocol mismatch: expected X-Mica-Wire: 1');
   }
+  const stream = response.body;
+  if (!stream) return obfuscateMicaWire(new Uint8Array(await response.arrayBuffer()));
+  const inactivityTimeoutMs = Math.max(1, options.inactivityTimeoutMs ?? DEFAULT_BODY_INACTIVITY_TIMEOUT_MS);
+  const deadlineAt = options.timeoutMs === undefined
+    ? undefined
+    : performance.now() + Math.max(1, options.timeoutMs);
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let receivedBytes = 0;
+  let abortedError: unknown;
+  let rejectAbort: ((reason: unknown) => void) | undefined;
+  const abortPromise = new Promise<never>((_resolve, reject) => {
+    rejectAbort = reject;
+  });
+  abortPromise.catch(() => {});
+  const onAbort = () => {
+    abortedError = options.signal?.reason ?? new DOMException('aborted', 'AbortError');
+    void reader.cancel(abortedError).catch(() => {});
+    rejectAbort?.(abortedError);
+  };
+  if (options.signal) {
+    if (options.signal.aborted) onAbort();
+    else options.signal.addEventListener('abort', onAbort, { once: true });
+  }
+  try {
+    while (true) {
+      if (abortedError !== undefined || options.signal?.aborted) {
+        throw abortedError ?? options.signal?.reason ?? new DOMException('aborted', 'AbortError');
+      }
+      let waitMs = inactivityTimeoutMs;
+      let timeoutKind: 'inactivity' | 'deadline' = 'inactivity';
+      if (deadlineAt !== undefined) {
+        const remaining = deadlineAt - performance.now();
+        if (remaining <= 0) {
+          throw new SessionServiceBodyTimeoutError('deadline', 'Response body deadline exceeded');
+        }
+        if (remaining < waitMs) {
+          waitMs = remaining;
+          timeoutKind = 'deadline';
+        }
+      }
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const read = reader.read().then(
+        (result) => ({ kind: 'read' as const, result }),
+        (error: unknown) => ({ kind: 'error' as const, error }),
+      );
+      const timeout = new Promise<{ kind: 'timeout' }>((resolve) => {
+        timer = setTimeout(() => resolve({ kind: 'timeout' }), waitMs);
+      });
+      const outcome = await (async () => {
+        try {
+          return await Promise.race([read, timeout, abortPromise]);
+        } finally {
+          if (timer) clearTimeout(timer);
+        }
+      })();
+      if (outcome.kind === 'timeout') {
+        const message = timeoutKind === 'inactivity'
+          ? `Response body stalled for ${Math.round(waitMs)}ms`
+          : `Response body exceeded ${Math.round(waitMs)}ms deadline`;
+        await reader.cancel().catch(() => {});
+        throw new SessionServiceBodyTimeoutError(timeoutKind, message);
+      }
+      if (outcome.kind === 'error') throw outcome.error;
+      if (outcome.result.done) break;
+      const chunk = outcome.result.value;
+      if (chunk && chunk.byteLength > 0) {
+        chunks.push(chunk);
+        receivedBytes += chunk.byteLength;
+        options.onProgress?.(receivedBytes);
+      }
+    }
+  } finally {
+    options.signal?.removeEventListener('abort', onAbort);
+    try {
+      reader.releaseLock();
+    } catch {
+      // A cancelled read may still settle after the lock was released by cancel().
+    }
+  }
+  const bytes = new Uint8Array(receivedBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
   // Fetch has already removed HTTP Content-Encoding, even if the header remains.
-  return obfuscateMicaWire(new Uint8Array(await response.arrayBuffer()));
+  return obfuscateMicaWire(bytes);
 }
 
-export async function readSessionServiceJson<T = unknown>(response: Response): Promise<T> {
-  return JSON.parse((await readSessionServiceBytes(response)).toString('utf8')) as T;
+export async function readSessionServiceJson<T = unknown>(
+  response: Response,
+  options: SessionServiceReadOptions = {},
+): Promise<T> {
+  return JSON.parse((await readSessionServiceBytes(response, options)).toString('utf8')) as T;
 }

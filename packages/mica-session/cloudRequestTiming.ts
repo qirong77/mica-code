@@ -10,6 +10,7 @@ export function timeCloudRequest(method: string, path: string) {
   let sent: number | undefined;
   let received: number | undefined;
   let inputBytes = 0;
+  let outputBytes: number | undefined;
   let status: number | undefined;
   let finished = false;
   return {
@@ -22,6 +23,9 @@ export function timeCloudRequest(method: string, path: string) {
       received = performance.now();
       status = response.status;
     },
+    progress(bytes: number) {
+      outputBytes = bytes;
+    },
     finish(bodyFailed = false) {
       if (finished) return;
       finished = true;
@@ -32,6 +36,7 @@ export function timeCloudRequest(method: string, path: string) {
         .replace(/^v1\/objects\/[^/]+/, 'v1/objects/:hash');
       log.info('request-timing', {
         trace, method, route, status, bodyFailed, inputBytes, elapsedMs: Math.round(end - start),
+        ...(outputBytes === undefined ? {} : { outputBytes }),
         prepareMs: sent === undefined ? undefined : Math.round(sent - start),
         headersMs: sent === undefined || received === undefined ? undefined : Math.round(received - sent),
         bodyMs: received === undefined ? undefined : Math.round(end - received),

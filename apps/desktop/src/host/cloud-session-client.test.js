@@ -87,6 +87,34 @@ describe('cloud session client', () => {
     expect(attempts).toBe(2)
   })
 
+  it('does not cut off a slow response body while chunks keep arriving', async () => {
+    const payload = obfuscateMicaWire(new TextEncoder().encode(JSON.stringify({ ok: true, data: { id: 'slow' } })))
+    globalThis.fetch = vi.fn(async () => new Response(new ReadableStream({
+      async start(controller) {
+        for (let offset = 0; offset < payload.length; offset += 6) {
+          if (offset > 0) await new Promise((resolve) => setTimeout(resolve, 5))
+          controller.enqueue(payload.slice(offset, offset + 6))
+        }
+        controller.close()
+      }
+    }), { headers: { [MICA_WIRE_HEADER]: MICA_WIRE_VERSION } }))
+    const client = createCloudSessionClient({ url: 'http://127.0.0.1:8787', token: 'x', timeoutMs: 20 })
+    await expect(client.detail('s')).resolves.toEqual({ id: 'slow' })
+  })
+
+  it('reports a stalled response body with its trace', async () => {
+    globalThis.fetch = vi.fn(async () => new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(new Uint8Array([1, 2, 3]))
+      }
+    }), { headers: { [MICA_WIRE_HEADER]: MICA_WIRE_VERSION } }))
+    const client = createCloudSessionClient({ url: 'http://127.0.0.1:8787', token: 'x', timeoutMs: 20 })
+    await expect(client.detail('s', { retryDelaysMs: [] })).rejects.toMatchObject({
+      code: 'timeout',
+      trace: expect.any(String)
+    })
+  })
+
   it('retries an idempotent lease but still never replays the mutation body', async () => {
     let leases = 0
     let patches = 0
