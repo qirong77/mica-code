@@ -132,6 +132,7 @@ node scripts/serve-mobile-diagnostics.mjs
 ## 图标与第三方资源
 
 品牌 SVG 唯一源为 `resources/icon.svg`。macOS 上修改后用 `npm run icons:generate` 生成窗口、安装包、网页与 PWA 图标，需要 `sips`、`iconutil` 和 Pillow。
+macOS 的 `.icns` 会从同一份 SVG 生成满幅不透明方形底，由系统套圆角容器；`.ico` 与 Linux 窗口 PNG 仍保留透明圆角和经典留白，避免在新版 macOS 上出现灰色底板。
 
 原生位图使用 Apple 的 824/1024 内容区；网页图标保持满幅。SVG 圆角需不大于图标尺寸的 `19/64`，否则 macOS 26 会加灰色底板。几何处理集中在 `scripts/generate-icons.py`，不要单独手改派生位图。
 

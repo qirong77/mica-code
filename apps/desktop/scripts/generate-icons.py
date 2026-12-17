@@ -7,8 +7,10 @@ Pillow is used for supersampled downscaling and PNG re-encoding.
 resources/icon.svg 是满幅形态（瓦片铺满 viewBox），也是全仓库唯一的品牌标志：官网、
 config-web、README 直接引用同一份文件。这里只负责桌面端需要的位图：
 
-  - 原生图标（.icns/.ico 与 resources/build 下的 icon.png）按 macOS 经典网格补上
-    824/1024 的透明外边距——渲染时外扩 viewBox，不动物件本身；
+  - macOS 的 .icns 使用满幅、不透明的方形底：macOS 26 起由系统统一套圆角容器，
+    带透明圆角和外边距的旧式 ICNS 会被当成前景图案放进灰色底板；
+  - .ico 与 resources/build 下的 icon.png 仍按经典网格补上 824/1024 的透明外边距，
+    渲染时外扩 viewBox，不动物件本身；
   - 网页图标（tab favicon、iOS 主屏图标、PWA manifest 图标）直接满幅渲染后写进
     src/renderer/public，由 Vite 复制进 renderer 产物。
 
@@ -74,6 +76,23 @@ def native_svg():
     return path
 
 
+def mac_svg():
+    """给 .icns 一份满幅不透明的方形底，让系统自己套圆角而不是加灰色底板。"""
+    with open(SVG, encoding="utf-8") as handle:
+        markup = handle.read()
+    tile = re.search(r'<path\s+id="tile"[^>]*?/>', markup)
+    if not tile:
+        sys.exit("missing tile path in %s" % SVG)
+    fill = re.search(r'fill="([^"]+)"', tile.group(0))
+    if not fill:
+        sys.exit("missing tile fill in %s" % SVG)
+    square = '<rect width="128" height="128" fill="%s"/>' % fill.group(1)
+    path = os.path.join(tempfile.gettempdir(), "mica-icon-mac.svg")
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(markup[: tile.start()] + square + markup[tile.end() :])
+    return path
+
+
 def report(path):
     print("%s (%d bytes)" % (os.path.relpath(path, ROOT), os.path.getsize(path)))
 
@@ -102,6 +121,7 @@ def main():
         sys.exit("missing %s" % SVG)
 
     native = native_svg()
+    mac = mac_svg()
 
     for target in ("resources/icon.png", "build/icon.png"):
         path = os.path.join(ROOT, target)
@@ -118,8 +138,8 @@ def main():
         iconset = os.path.join(tmp, "icon.iconset")
         os.makedirs(iconset)
         for size in ICNS_SIZES:
-            render(size, os.path.join(iconset, "icon_%dx%d.png" % (size, size)), native)
-            render(size * 2, os.path.join(iconset, "icon_%dx%d@2x.png" % (size, size)), native)
+            render(size, os.path.join(iconset, "icon_%dx%d.png" % (size, size)), mac)
+            render(size * 2, os.path.join(iconset, "icon_%dx%d@2x.png" % (size, size)), mac)
         icns = os.path.join(ROOT, "build", "icon.icns")
         subprocess.run(
             ["iconutil", "-c", "icns", iconset, "-o", icns],

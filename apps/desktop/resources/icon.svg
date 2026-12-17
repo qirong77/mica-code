@@ -1,6 +1,41 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-labelledby="title">
-  <title id="title">Mica · 三段折线 M</title>
-  <rect width="64" height="64" rx="14" fill="#668CE9"/>
-  <path d="M12 49V15h9l11 15 11-15h9v34H43V31L32 46 21 31v18Z" fill="#FFFFFF"/>
-  <path d="M12 15h9l11 15-6 8-14-19ZM43 15h9L38 38l-6 8 11-15Z" fill="#C5D3F7" fill-opacity=".64"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128" role="img" aria-labelledby="m11-title">
+  <title id="m11-title">Mica · 晴蓝 · 推荐</title>
+  <defs>
+    <linearGradient id="m11-bg" x1="29" y1="0" x2="84" y2="128" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1C416D"/>
+      <stop offset="48%" stop-color="#132A53"/>
+      <stop offset="100%" stop-color="#0B1837"/>
+    </linearGradient>
+    <linearGradient id="m11-rim" x1="22" y1="103" x2="108" y2="74" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#C8FBF0"/>
+      <stop offset="48%" stop-color="#8CE5EC"/>
+      <stop offset="100%" stop-color="#69B9FB"/>
+    </linearGradient>
+    <linearGradient id="m11-white" x1="56" y1="44" x2="65" y2="102" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="80%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#F6FBFF"/>
+    </linearGradient>
+  </defs>
+  <path id="tile" d="M64 0C87 0 98.5 0 107.2 4.45C114.25 8.04 119.96 13.75 123.55 20.8C128 29.5 128 41 128 64S128 98.5 123.55 107.2C119.96 114.25 114.25 119.96 107.2 123.55C98.5 128 87 128 64 128S29.5 128 20.8 123.55C13.75 119.96 8.04 114.25 4.45 107.2C0 98.5 0 87 0 64S0 29.5 4.45 20.8C8.04 13.75 13.75 8.04 20.8 4.45C29.5 0 41 0 64 0Z" fill="url(#m11-bg)"/>
+  <g id="mica-cloud">
+    <g id="ears">
+      <g transform="translate(39 43) rotate(-27) scale(0.935)">
+        <path d="M-6 0C-8 -5 -10 -12 -10 -17.4C-10 -23 -6 -27 0 -27C6 -27 10 -23 10 -17.4C10 -12 8 -5 6 0Q0 -1 -6 0Z" fill="url(#m11-white)"/>
+      </g>
+      <g transform="translate(79 43) rotate(27) scale(-0.935 0.935)">
+        <path d="M-6 0C-8 -5 -10 -12 -10 -17.4C-10 -23 -6 -27 0 -27C6 -27 10 -23 10 -17.4C10 -12 8 -5 6 0Q0 -1 -6 0Z" fill="url(#m11-white)"/>
+      </g>
+    </g>
+    <g id="colored-rim">
+      <path d="M65 64.5L88.8 64.3C103.5 62.6 114.2 71.5 114.2 84.4C114.2 96 105 105.1 93.3 105.1L35 105.1C26.4 105.1 19.8 100.7 16.5 94.1C15.3 91.5 14.7 88.6 14.7 86L25 76Z" fill="url(#m11-rim)"/>
+    </g>
+    <g id="cloud-face">
+      <path d="M59.2 46.1C72.6 46.1 84.4 53.2 89 64.2C96.4 62.9 100.65 70.3 100.65 79.4C100.65 91.4 93.1 99.5 81.3 99.8L35.8 99.8C22.8 99.8 14.25 92 14.25 81.7C14.25 70.2 22.9 61.8 34 61.8C39.2 51.5 48.3 46.1 59.2 46.1Z" fill="url(#m11-white)"/>
+    </g>
+    <g id="eyes" fill="#10295F">
+      <rect x="41.95" y="69.45" width="7.9" height="14.5" rx="3.95"/>
+      <rect x="64.25" y="69.45" width="7.9" height="14.5" rx="3.95"/>
+    </g>
+  </g>
 </svg>
