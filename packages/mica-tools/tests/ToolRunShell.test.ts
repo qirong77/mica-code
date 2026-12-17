@@ -81,6 +81,27 @@ describe('cleanBackgroundTaskOutput', () => {
 
     expect(cleanBackgroundTaskOutput(content)).toBe('');
   });
+
+  it('keeps output written before the spawned marker was appended', () => {
+    // 子进程可能比父进程 append spawned 标记更快：标记会落在早写出的输出后面。
+    const content = [
+      '[mica background task]',
+      'id: abcdef123456',
+      'pid: unknown',
+      'cwd: /tmp',
+      'shell: /bin/sh',
+      'command: "echo tick-1; echo tick-2"',
+      'started_at: 2026-12-17T11:15:00.000Z',
+      'output_limit: 64 MB',
+      'tick-1',
+      '[mica background task spawned]',
+      'pid: 42',
+      '',
+      'tick-2',
+    ].join('\n');
+
+    expect(cleanBackgroundTaskOutput(content)).toBe('tick-1\ntick-2');
+  });
 });
 
 describe('ToolRunShell', () => {

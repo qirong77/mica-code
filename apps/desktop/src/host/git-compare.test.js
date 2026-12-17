@@ -29,6 +29,9 @@ const file = (summary, name) => summary.files.find((item) => item.path === name)
 beforeEach(async () => {
   root = await mkdtemp(path.join(tmpdir(), 'mica-git-compare-'))
   await git(root, ['init', '-q', '-b', 'main'])
+  // merge 需要提交身份；CI runner 上没有全局 git config。
+  await git(root, ['config', 'user.name', 'Test'])
+  await git(root, ['config', 'user.email', 'test@example.com'])
   await git(root, ['config', 'core.hooksPath', '/dev/null'])
   await git(root, ['config', 'core.autocrlf', 'false'])
   await write('a.txt', 'original\n')

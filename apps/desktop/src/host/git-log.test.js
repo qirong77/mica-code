@@ -34,6 +34,9 @@ describe('getLog / getCommit', () => {
   beforeEach(async () => {
     dir = await mkdtemp(path.join(tmpdir(), 'mica-git-log-'))
     await run(dir, ['init', '-q', '-b', 'main'])
+    // notes / stash 之类的命令也会找提交身份；CI runner 上没有全局 git config。
+    await run(dir, ['config', 'user.name', 'T'])
+    await run(dir, ['config', 'user.email', 't@e.com'])
     await writeFile(path.join(dir, 'a.txt'), 'one\n')
     await git(dir, ['add', '--', 'a.txt'])
     await commit(dir, 'first')

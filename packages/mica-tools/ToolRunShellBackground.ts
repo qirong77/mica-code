@@ -307,11 +307,13 @@ export function readBackgroundTaskOutput(
 
 /** Remove mica's process bookkeeping while preserving the command's original ANSI output. */
 export function cleanBackgroundTaskOutput(content: string): string {
-  const spawnedMarker = '[mica background task spawned]';
-  const spawnedAt = content.indexOf(spawnedMarker);
-  let output = spawnedAt >= 0 ? content.slice(spawnedAt + spawnedMarker.length) : content;
-  // pid 行后面可能是空行、也可能什么都没有（任务刚启动就被读），所以不能
-  // 要求它后面还有一行。
+  // 逐段去掉 mica 的记账信息，不能从 spawned 标记一刀切：子进程在 spawn 返回前
+  // 就已经可能写出内容，标记（要等拿到 pid 才追加）会落在输出中间，前面可能是真正的输出。
+  let output = content;
+  // 顶部头部块：[mica background task] 加若干 key: value 行。
+  output = output.replace(/^\[mica background task\]\r?\n(?:[a-z_]+: [^\r\n]*\r?\n)*\r?\n?/u, '');
+  // spawned 标记与它的 pid 行；pid 行后面可能是空行、也可能什么都没有，所以不要求它后面还有一行。
+  output = output.replace(/(?:^|\r?\n)\[mica background task spawned\]\r?\npid:[^\r\n]*\r?\n?/u, '');
   output = output.replace(/^\r?\npid:[^\r\n]*\r?\n?/u, '');
   output = output.replace(/\r?\n?\[mica background task exited\]\r?\n[\s\S]*$/u, '');
   output = output.replace(
