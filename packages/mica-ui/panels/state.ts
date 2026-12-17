@@ -6,7 +6,6 @@ import type {
   MicaUiAgentStatusItem,
   MicaUiBackgroundTaskItem,
   MicaUiSubagentTaskItem,
-  MicaUiStartupBannerState,
   MicaUiCommandPanelItem,
   MicaUiPluginStatusItem,
 } from '../types.js';
@@ -26,17 +25,6 @@ export const cachedTokenRate = atom(0);
 export const agentStatusItems = atom<MicaUiAgentStatusItem[]>([]);
 export const backgroundTaskItems = atom<MicaUiBackgroundTaskItem[]>([]);
 export const subagentTaskItems = atom<MicaUiSubagentTaskItem[]>([]);
-export const startupBanner = atom<MicaUiStartupBannerState>({
-  provider: '-',
-  model: '-',
-  context: '-',
-  effort: '-',
-  tools: '-',
-  mcp: '-',
-  session: 'new',
-  workdir: '-',
-  tips: '/help for commands · /model to switch',
-});
 
 export const modelDisplay = {
   name: atom('-'),

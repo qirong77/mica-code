@@ -1,5 +1,11 @@
 import { isRecord } from '@packages/mica-common/guards.js'
-import { emptyProjects, isProjectEntryId, normalizeProjects, PROJECTS_VERSION } from './session-projects.js'
+import {
+  emptyProjects,
+  isProjectEntryId,
+  normalizeNesting,
+  normalizeProjects,
+  PROJECTS_VERSION
+} from './session-projects.js'
 
 export const PROJECTS_SYNC_KEY = 'desktop/session-projects.json'
 
@@ -33,7 +39,13 @@ export function encodeProjects(projects, sort) {
     const ids = normalizeOrder(sort[`project:${id}`]).filter((sessionId) => assignments[sessionId] === id)
     return ids.length ? [[id, ids]] : []
   }))
-  return Buffer.from(JSON.stringify({ version: PROJECTS_VERSION, groups: ordered, assignments, order }))
+  // nesting：用户手动拖出来的普通嵌套（与 subagent 的固定 parentSessionId 无关）。
+  const nesting = Object.fromEntries(
+    Object.entries(projects.nesting || {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+  )
+  return Buffer.from(
+    JSON.stringify({ version: PROJECTS_VERSION, groups: ordered, assignments, order, nesting })
+  )
 }
 
 export function decodeProjects(bytes) {
@@ -45,6 +57,16 @@ export function decodeProjects(bytes) {
   const projects = normalizeProjects(raw)
   if (projects.groups.length !== raw.groups.length || Object.keys(projects.assignments).length !== Object.keys(raw.assignments).length) {
     throw new Error('云端 Projects 分组或会话归属无效')
+  }
+  // nesting 是后加的字段：缺失当没有普通嵌套（同版本扩展，旧文档照常读入）。
+  if (raw.nesting !== undefined && !isRecord(raw.nesting)) {
+    throw new Error('云端 Projects 嵌套关系无效')
+  }
+  if (
+    raw.nesting !== undefined &&
+    Object.keys(projects.nesting).length !== Object.keys(raw.nesting).length
+  ) {
+    throw new Error('云端 Projects 嵌套关系无效')
   }
   const groups = new Set(projects.groups.map((group) => group.id))
   const order = Object.fromEntries(Object.entries(raw.order).map(([id, ids]) => {
@@ -147,5 +169,18 @@ export function mergeProjects(base, local, remote) {
     // A missing session in the file/index does not invalidate its assignment or order.
     sort[`project:${id}`] = mergeOrder(before, left, right, sessions, markConflict)
   }
+  // 普通嵌套：每个会话一条“父级”字段，沿用同一套三方合并（改动一边取改动的一边，
+  // 两边都改同一会话才记冲突并取远端）。
+  const nesting = {}
+  const bNesting = b.nesting || {}
+  const lNesting = l.nesting || {}
+  const rNesting = r.nesting || {}
+  for (const id of new Set([...Object.keys(lNesting), ...Object.keys(rNesting)])) {
+    const parent = choose(bNesting[id] ?? null, lNesting[id] ?? null, rNesting[id] ?? null)
+    if (parent) nesting[id] = parent
+  }
+  const normalizedNesting = normalizeNesting(nesting)
+  if (Object.keys(normalizedNesting).length !== Object.keys(nesting).length) markConflict()
+  projects.nesting = normalizedNesting
   return { bytes: encodeProjects(projects, sort), conflict }
 }

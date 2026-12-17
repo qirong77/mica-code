@@ -1,8 +1,13 @@
 /**
  * 嵌套会话在侧栏里的渲染顺序。
  *
- * `parentSessionId` 只记录层级，不记录兄弟顺序。这里只做一次重排——父行后面紧跟它的子树，子树内部沿用
- * 输入列表自己的顺序（Recent 按时间、分组按手动顺序）。
+ * 层级有两个来源，都只记录「挂在哪条会话下面」，不记录兄弟顺序：
+ * - `parentSessionId`：会话快照里 subagent 派生出来的固定父子关系，不能由侧栏改动；
+ * - `nestedParentSessionId`：侧栏布局里的普通嵌套（用户把一条会话拖到另一条上面），
+ *   由布局文档给出，可随时改/移出。
+ *
+ * 这里只做一次重排——父行后面紧跟它的子树，子树内部沿用输入列表自己的顺序
+ * （Recent 按时间、分组按手动顺序）。
  *
  * 三种降级都必须能正常渲染，否则一条坏数据就会让整个侧栏空掉：
  * - 父会话不在这次列表里（例如被删除）→ 当顶层；
@@ -12,6 +17,18 @@
 
 /** 最大嵌套深度：再深的派生链按同一层渲染，避免一串缩进把标题挤没。 */
 const MAX_DEPTH = 3
+
+/**
+ * 一条会话在侧栏树里的父级：固定 subagent 关系优先（派生关系不能被普通嵌套覆盖），
+ * 其次才是布局里手动拖出来的普通嵌套。
+ */
+export function sessionTreeParentId(session) {
+  const fixed = typeof session?.parentSessionId === 'string' ? session.parentSessionId.trim() : ''
+  if (fixed) return fixed
+  const nested =
+    typeof session?.nestedParentSessionId === 'string' ? session.nestedParentSessionId.trim() : ''
+  return nested || null
+}
 
 /** Resolve each visible parent chain to one stable root, including malformed cycles. */
 export function sessionRoots(items) {
@@ -36,7 +53,7 @@ export function sessionRoots(items) {
       }
       positions.set(current.id, path.length)
       path.push(current.id)
-      const parent = byId.get(current.parentSessionId)
+      const parent = byId.get(sessionTreeParentId(current))
       if (!parent) {
         root = current.id
         break
@@ -68,7 +85,7 @@ export function sessionDescendants(items, sessionId) {
   if (!sessionId) return ids
   const childrenOf = new Map()
   for (const item of items) {
-    const parentId = item.parentSessionId
+    const parentId = sessionTreeParentId(item)
     if (!parentId) continue
     if (!childrenOf.has(parentId)) childrenOf.set(parentId, [])
     childrenOf.get(parentId).push(item.id)
@@ -100,7 +117,7 @@ export function nestSessions(items, { collapsed } = {}) {
   const roots = sessionRoots(items)
   const top = []
   for (const session of items) {
-    const parentId = session.parentSessionId
+    const parentId = sessionTreeParentId(session)
     if (parentId && roots.get(session.id) !== session.id && byId.has(parentId)) {
       if (!childrenOf.has(parentId)) childrenOf.set(parentId, [])
       childrenOf.get(parentId).push(session)

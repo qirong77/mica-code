@@ -1,15 +1,20 @@
 import { describe, expect, it } from 'bun:test'
 import {
   assignmentOf,
+  clearSessionNest,
   createGroup,
   deleteGroup,
   emptyProjects,
   groupSubtreeIds,
   moveGroup,
+  normalizeNesting,
   normalizeProjects,
+  removeSessionNesting,
   renameGroup,
-  setAssignment
+  setAssignment,
+  setSessionNest
 } from './session-projects'
+import { decodeProjects, encodeProjects, mergeProjects } from './session-projects-sync'
 
 describe('normalizeProjects', () => {
   it('drops malformed groups and dangling assignments', () => {
@@ -150,5 +155,51 @@ describe('group ordering', () => {
         projects
       )
     }
+  })
+})
+
+describe('sidebar session nesting', () => {
+  it('keeps valid nesting and drops malformed or cyclic entries', () => {
+    const projects = normalizeProjects({
+      groups: [],
+      assignments: {},
+      nesting: { child: 'parent', bad: '../escape', self: 'self', a: 'b', b: 'a' }
+    })
+    expect(projects.nesting.child).toBe('parent')
+    expect(projects.nesting.bad).toBeUndefined()
+    expect(projects.nesting.self).toBeUndefined()
+    // a ↔ b 的环断掉一条，不留下成环的两条边
+    expect(Object.keys(projects.nesting).filter((id) => id === 'a' || id === 'b')).toHaveLength(1)
+    expect(normalizeNesting({ x: 'y', y: 'z' })).toEqual({ x: 'y', y: 'z' })
+  })
+
+  it('sets, rejects cycles, clears and cleans nesting when a session is removed', () => {
+    let projects = setSessionNest(emptyProjects(), 'child', 'parent')
+    expect(projects.nesting).toEqual({ child: 'parent' })
+    // 自指 / 成环 / 无变化都原样返回
+    expect(setSessionNest(projects, 'child', 'child').nesting).toEqual({ child: 'parent' })
+    expect(setSessionNest(projects, 'parent', 'child').nesting).toEqual({ child: 'parent' })
+    expect(setSessionNest(projects, 'child', 'parent').nesting).toEqual({ child: 'parent' })
+    expect(clearSessionNest(projects, 'child').nesting).toEqual({})
+    // 删除父会话：挂在它下面的会话一并摘掉，别的嵌套链保留
+    const after = removeSessionNesting(
+      { ...projects, nesting: { a: 'p', b: 'a', c: 'p' } },
+      'p'
+    )
+    expect(after.nesting).toEqual({ b: 'a' })
+  })
+
+  it('round-trips nesting through the cloud document and merges one-sided edits', () => {
+    const base = encodeProjects(emptyProjects(), {})
+    const local = encodeProjects(setSessionNest(emptyProjects(), 'child-1', 'parent'), {})
+    expect(decodeProjects(local).nesting).toEqual({ 'child-1': 'parent' })
+    expect(decodeProjects(base).nesting).toEqual({})
+
+    const remote = encodeProjects(setSessionNest(emptyProjects(), 'child-2', 'parent'), {})
+    const merged = mergeProjects(base, local, remote)
+    expect(decodeProjects(merged.bytes).nesting).toEqual({
+      'child-1': 'parent',
+      'child-2': 'parent'
+    })
   })
 })

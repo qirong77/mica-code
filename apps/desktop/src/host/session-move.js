@@ -1,4 +1,4 @@
-import { setAssignment } from './session-projects'
+import { clearSessionNest, setAssignment } from './session-projects'
 
 /** 页面传 `parentId`，云端/旧调用方传 `parentSessionId`；统一成云端字段名。 */
 export function readParentSessionId(payload = {}) {
@@ -29,14 +29,21 @@ export function createSessionMover({ readParent, readProjects, updateProjects, s
       if (parentId) throw new Error('Cannot move a child session')
 
       if (section === 'pinned' || section === 'unpin') {
-        return { pins: setPin(sessionId, section === 'pinned'), projects: readProjects() }
+        return {
+          pins: setPin(sessionId, section === 'pinned'),
+          projects: updateProjects((current) => clearSessionNest(current, sessionId))
+        }
       }
       if (section !== 'project' && section !== 'recent') throw new Error('Invalid session section')
       const projects = updateProjects((current) => {
         if (section === 'project' && !current.groups.some((group) => group.id === groupId)) {
           throw new Error('目标分组已不存在，请刷新后重试')
         }
-        return setAssignment(current, sessionId, section === 'project' ? groupId : null)
+        // 普通嵌套只在本分区内有效：会话被拖到别的分区 / 分组时，顺便把它的嵌套父级摘掉。
+        return clearSessionNest(
+          setAssignment(current, sessionId, section === 'project' ? groupId : null),
+          sessionId
+        )
       })
       return { pins: setPin(sessionId, false), projects }
     }

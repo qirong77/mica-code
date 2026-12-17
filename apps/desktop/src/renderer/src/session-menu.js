@@ -8,12 +8,13 @@
  * 「删除对话」始终给出，和标签页有没有打开无关——它删的是磁盘上的会话，不是界面上的
  * 那个页签（关页签在各页签自己的关闭按钮上）。`true` 是危险样式标记，由 ContextMenu 解读。
  */
-export function sessionMenuItems({ pinned, inProject, isChild = false }) {
-  const items = isChild ? [] : [[pinned ? 'unpin' : 'pin', pinned ? '取消置顶' : '置顶']]
-  if (inProject && !isChild) items.push(['unassign', '移出项目分组'])
-  // 子会话的位置跟着父会话，行本身不参与拖动（见 SessionTree 的 draggable）：要把它挪回顶层
-  // 只能走这一项，否则手动拖出来的嵌套就没有回头路。
-  if (isChild) items.push(['unnest', '移出父会话'])
+export function sessionMenuItems({ pinned, inProject, isChild = false, isSubagent = false }) {
+  const child = isChild || isSubagent
+  const items = child ? [] : [[pinned ? 'unpin' : 'pin', pinned ? '取消置顶' : '置顶']]
+  if (inProject && !child) items.push(['unassign', '移出项目分组'])
+  // 普通嵌套（isChild）可以「移出父会话」回到顶层；subagent 的派生关系是固定的，
+  // 没有回头路也不能改（isSubagent 不给这一项）。
+  if (isChild && !isSubagent) items.push(['unnest', '移出父会话'])
   items.push(
     ['detail', '查看详情'],
     ['fork', 'Fork'],

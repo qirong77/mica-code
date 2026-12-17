@@ -9,7 +9,9 @@ import {
   isProjectEntryId,
   normalizeProjects,
   PROJECTS_VERSION,
-  setAssignment
+  removeSessionNesting,
+  setAssignment,
+  setSessionNest
 } from './session-projects.js'
 import { stripSessionFromSort } from './session-delete.js'
 import {
@@ -181,11 +183,26 @@ export function createSessionProjectsStore({ directory, changed = () => {} }) {
     removeSession(sessionId) {
       return edit(
         ({ projects, sort }) => ({
-          projects: projects ? setAssignment(projects, sessionId, null) : null,
+          projects: projects
+            ? removeSessionNesting(setAssignment(projects, sessionId, null), sessionId)
+            : null,
           sort: stripSessionFromSort(sort, sessionId)
         }),
         busy
       )
+    },
+    /** 普通嵌套（侧栏布局）：写一次映射，落盘并触发云端布局同步。 */
+    setNest(sessionId, parentId = null) {
+      edit(
+        ({ projects }) => {
+          const current = normalizeProjects(projects ?? emptyProjects())
+          const next = setSessionNest(current, sessionId, parentId)
+          if (next === current) return null
+          return { projects: next }
+        },
+        busy
+      )
+      return readProjects() ?? emptyProjects()
     },
     documents: new Map([[PROJECTS_SYNC_KEY, document]])
   }

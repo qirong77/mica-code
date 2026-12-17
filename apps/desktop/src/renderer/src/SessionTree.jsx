@@ -294,31 +294,39 @@ function RenameInput({ value, onCommit, onCancel }) {
   )
 }
 
-// 行尾固定右对齐：可选的工作目录标签 + 相对时间。工作目录放在行尾（而不是标题前）
-// 是为了让 Recent 的标题都在同一列——标签宽度随目录名变化会把标题推得参差不齐。
-// 插件给的会话标记（标签点）跟在标题后面而不是行首：行首 w-4 的状态位是「运行中/未读」
-// 一类的即时状态，标记是长期分类，混在一起会看不出哪个是哪个。
-function RowAnnotationDots({ badges }) {
-  if (!badges.length) return null
+// 行尾固定右对齐：插件给的会话标记（标签徽标）+ 可选的工作目录标签 + 相对时间。
+// 工作目录放在行尾（而不是标题前）是为了让 Recent 的标题都在同一列——标签宽度随目录名变化
+// 会把标题推得参差不齐。会话标记放在行尾、和 subagent 徽标同一枚小圆角底色（而不是塞在
+// 标题后面或行首）：行首 w-4 的状态位是「运行中/未读」一类的即时状态，标题行只留标题。
+function RowTail({ label, labelTitle, relativeTime, subagent, badges = [] }) {
   const hidden = hiddenBadgeCount(badges)
-  const title = badges.map((badge) => badge.label).join(' / ')
+  const badgesTitle = badges.map((badge) => badge.label).join(' / ')
   return (
-    <span className="flex shrink-0 items-center gap-1" title={title}>
-      {visibleBadges(badges).map((badge) => (
+    <span className="relative flex min-w-4 shrink-0 items-center justify-end gap-1.5">
+      {badges.length > 0 && (
         <span
-          key={badge.key}
-          className="size-1.5 rounded-full ring-1 ring-black/20"
-          style={{ backgroundColor: badge.color }}
-        />
-      ))}
-      {hidden > 0 && <span className="text-[10px] leading-none text-fg-muted">+{hidden}</span>}
-    </span>
-  )
-}
-
-function RowTail({ label, labelTitle, relativeTime, subagent }) {
-  return (
-    <span className="relative flex min-w-4 shrink-0 items-center justify-end gap-2">
+          className="flex min-w-0 items-center gap-1 overflow-hidden"
+          title={badgesTitle}
+        >
+          {visibleBadges(badges).map((badge) => (
+            <span
+              key={badge.key}
+              className="flex max-w-[72px] shrink-0 items-center gap-1 rounded bg-overlay px-1.5 text-[10px] text-fg-muted"
+            >
+              {badge.color && (
+                <span
+                  className="size-1.5 shrink-0 rounded-full"
+                  style={{ backgroundColor: badge.color }}
+                />
+              )}
+              <span className="min-w-0 truncate">{badge.label}</span>
+            </span>
+          ))}
+          {hidden > 0 && (
+            <span className="shrink-0 text-[10px] leading-none text-fg-muted">+{hidden}</span>
+          )}
+        </span>
+      )}
       {subagent ? (
         <span className="rounded bg-overlay px-1.5 text-[10px] text-fg-muted">subagent</span>
       ) : (
@@ -490,7 +498,13 @@ function ContextMenuRow({ entry, trailing, onHover, onClick }) {
   )
 }
 
-/** 二级菜单面板：与根菜单同一份皮肤，贴着触发它的那一行展开。 */
+/**
+ * 二级菜单面板：与根菜单同一份皮肤，贴着触发它的那一行展开。
+ *
+ * 必须挂在 document.body 上（见 ContextMenu 的 createPortal）：根菜单表面带 backdrop-blur，
+ * 它会给内部的 position: fixed 建一个新的包含块，二级菜单的视口坐标会被再叠加一次根菜单
+ * 的偏移、飞到窗口右下角。挂到 body 才真正以视口为参照。
+ */
 function SubmenuSurface({ anchor, onMouseEnter, onMouseLeave, children }) {
   const ref = useRef(null)
   const [pos, setPos] = useState(() => ({ x: anchor.right + 4, y: anchor.top }))
@@ -513,6 +527,8 @@ function SubmenuSurface({ anchor, onMouseEnter, onMouseLeave, children }) {
       role="menu"
       className={`${conversationMenuSurface} z-[10001] min-w-[190px]`}
       style={{ left: pos.x, top: pos.y }}
+      data-no-chat-focus
+      onPointerDown={(event) => event.stopPropagation()}
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}
     >
@@ -665,78 +681,81 @@ function ContextMenu({ menu, items, onClose, onAction, onAddAnnotation, onRemove
           />
         )
       })}
-      {activeSubmenu && submenu && (
-        <SubmenuSurface
-          anchor={submenu.anchor}
-          onMouseEnter={cancelClose}
-          onMouseLeave={scheduleCloseSubmenu}
-        >
-          {activeSubmenu.submenu.map((rawRow, index) => {
-            if (rawRow === 'separator') {
-              return <ConversationMenuSeparator key={`sub-sep-${index}`} />
-            }
-            const row = normalizeMenuEntry(rawRow)
-            if (row.add) {
-              if (addingKey === activeSubmenu.action) {
+      {activeSubmenu &&
+        submenu &&
+        createPortal(
+          <SubmenuSurface
+            anchor={submenu.anchor}
+            onMouseEnter={cancelClose}
+            onMouseLeave={scheduleCloseSubmenu}
+          >
+            {activeSubmenu.submenu.map((rawRow, index) => {
+              if (rawRow === 'separator') {
+                return <ConversationMenuSeparator key={`sub-sep-${index}`} />
+              }
+              const row = normalizeMenuEntry(rawRow)
+              if (row.add) {
+                if (addingKey === activeSubmenu.action) {
+                  return (
+                    <div key={row.action} className="flex flex-col">
+                      <AnnotationAddInput
+                        label={activeSubmenu.label}
+                        value={draft}
+                        onChange={(value) => {
+                          setDraft(value)
+                          setAddError('')
+                        }}
+                        onSubmit={() => void submitAdd(row)}
+                        onCancel={resetAdd}
+                      />
+                      {addError ? (
+                        <span role="alert" className="px-2 pb-1 text-[12px] text-danger">
+                          {addError}
+                        </span>
+                      ) : null}
+                    </div>
+                  )
+                }
                 return (
-                  <div key={row.action} className="flex flex-col">
-                    <AnnotationAddInput
-                      label={activeSubmenu.label}
-                      value={draft}
-                      onChange={(value) => {
-                        setDraft(value)
-                        setAddError('')
-                      }}
-                      onSubmit={() => void submitAdd(row)}
-                      onCancel={resetAdd}
-                    />
-                    {addError ? (
-                      <span role="alert" className="px-2 pb-1 text-[12px] text-danger">
-                        {addError}
-                      </span>
-                    ) : null}
-                  </div>
+                  <ContextMenuRow
+                    key={row.action}
+                    entry={row}
+                    onClick={() => {
+                      setAddingKey(activeSubmenu.action)
+                      setDraft('')
+                      setAddError('')
+                    }}
+                  />
                 )
               }
               return (
-                <ContextMenuRow
-                  key={row.action}
-                  entry={row}
-                  onClick={() => {
-                    setAddingKey(activeSubmenu.action)
-                    setDraft('')
-                    setAddError('')
-                  }}
-                />
-              )
-            }
-            return (
-              <div key={row.action} className="flex items-center">
-                <div className="min-w-0 flex-1">
-                  <ContextMenuRow
-                    entry={row}
+                <div key={row.action} className="flex items-center">
+                  <div className="min-w-0 flex-1">
+                    <ContextMenuRow
+                      entry={row}
+                      onClick={() => {
+                        onClose()
+                        onAction(row.action, menu)
+                      }}
+                    />
+                  </div>
+                  <ConversationMenuRow
+                    iconOnly
+                    aria-label={row.removeLabel}
+                    title={row.removeLabel}
+                    className="opacity-55 hover:opacity-100"
+                    leading={<IconTrash size={13} className="shrink-0" />}
                     onClick={() => {
                       onClose()
-                      onAction(row.action, menu)
+                      onRemoveAnnotation?.(row.pluginId, row.optionId)
                     }}
                   />
                 </div>
-                <ConversationMenuRow
-                  iconOnly
-                  aria-label={row.removeLabel}
-                  title={row.removeLabel}
-                  className="opacity-55 hover:opacity-100"
-                  leading={<IconTrash size={13} className="shrink-0" />}
-                  onClick={() => {
-                    onClose()
-                    onRemoveAnnotation?.(row.pluginId, row.optionId)
-                  }}
-                />
-              </div>
-            )
-          })}
-        </SubmenuSurface>
-      )}
+              )
+            })}
+          </SubmenuSurface>,
+          document.body
+        )}
     </ConversationMenu>
   )
 }
@@ -1506,7 +1525,10 @@ function SessionTreeContent({
   }
 
   const runAction = (action, menuPayload) => {
-    if (menuPayload.session?.parentSessionId && ['pin', 'unpin', 'unassign'].includes(action))
+    if (
+      (menuPayload.session?.parentSessionId || menuPayload.session?.nestedParentSessionId) &&
+      ['pin', 'unpin', 'unassign'].includes(action)
+    )
       return
     const annotation = parseAnnotationAction(action)
     const pluginMenu = parseSessionMenuAction(action)
@@ -1550,7 +1572,9 @@ function SessionTreeContent({
     const items = sessionMenuItems({
       pinned: !!pins[session.id],
       inProject: effectiveSectionOf(session.id).section === 'project',
-      isChild: !!session.parentSessionId
+      // 普通嵌套（布局里的手动层级）可以「移出父会话」；subagent 的派生关系固定不变，不给这项。
+      isChild: !!session.nestedParentSessionId,
+      isSubagent: !!session.parentSessionId
     })
     // 插件贡献的两类项都插在删除之前：会话标记（数据，画点/勾）与插件动作（跑一段
     // 插件代码，例如把会话导出成 markdown 放进剪贴板）。
@@ -1618,8 +1642,16 @@ function SessionTreeContent({
   const sectionOrderKey = (section, groupId) =>
     section === 'project' ? `project:${groupId}` : section
 
-  const startDrag = (event, kind, section, id, groupId = null, parentSessionId = null) => {
-    setDrag({ kind, section, id, groupId, parentSessionId })
+  const startDrag = (
+    event,
+    kind,
+    section,
+    id,
+    groupId = null,
+    parentSessionId = null,
+    nestedParentSessionId = null
+  ) => {
+    setDrag({ kind, section, id, groupId, parentSessionId, nestedParentSessionId })
     event.dataTransfer.effectAllowed = 'move'
     // Firefox 不设置 data 就不会真的开始拖拽
     event.dataTransfer.setData('text/plain', id)
@@ -1759,10 +1791,10 @@ function SessionTreeContent({
         publishDropTarget({ section, id, groupId, cross: true })
         return
       }
-      // Recent 按时间排，没有手动顺序：不画「插到这一行前后」的条。但刚才是从中间那条
-      // 带子移出来的话，得把「拖进来」的高亮撤掉——否则光标已经离开中间，底色还亮着，
-      // 看起来像还会嵌套进去。
-      if (section === 'recent') {
+      // Recent 按时间排，没有手动顺序；普通嵌套子行的位置由父会话决定，也不参与手动排序：
+      // 都不画「插到这一行前后」的条。但刚才是从中间那条带子移出来的话，得把「拖进来」
+      // 的高亮撤掉——否则光标已经离开中间，底色还亮着，看起来像还会嵌套进去。
+      if (section === 'recent' || drag.nestedParentSessionId) {
         if (overRef.current?.into && overRef.current?.id === id) publishDropTarget(null)
         return
       }
@@ -1800,7 +1832,7 @@ function SessionTreeContent({
     over?.id === id && over?.section === section && (over?.groupId ?? null) === (groupId ?? null)
 
   /**
-   * 一行会话。`nesting` 来自 `nestSessions`：派生会话多缩进一层、行首带分支标记；
+   * 一行会话。`nesting` 来自 `nestSessions`：子会话（subagent 派生或普通嵌套）多缩进一层；
    * 父会话在有子会话时第一列变成折叠箭头，收起后状态由父行代显（与分组同一套规则）。
    */
   const renderSessionRow = (
@@ -1826,6 +1858,8 @@ function SessionTreeContent({
     const draggingThis = drag?.id === session.id && drag?.kind === 'session'
     // 行尾是「最近结束时间」。Recent 里每行都给（时间就是这一列的语义）；Pinned / Projects
     // 是长期归档，只给 24 小时内活跃过的行，否则整列都是 15d / 4d 的噪声。
+    // subagent = 会话快照里带固定 parentSessionId 的派生会话（只读、关系不可改）；
+    // 普通嵌套只存在于侧栏布局的 `nestedParentSessionId` 上，不是 subagent。
     const isSubagent = Boolean(session.parentSessionId)
     const relativeTime = isSubagent
       ? ''
@@ -1860,8 +1894,9 @@ function SessionTreeContent({
           title={[session.title || session.id, session.cwd, source?.label]
             .filter(Boolean)
             .join(' — ')}
-          // 子会话跟着父会话走：整行不能拖，拖走就会把父子关系拆散、树跟着乱。
-          // 要把子会话挪出去走右键菜单的「移出父会话」，那是一次明确的动作。
+          // subagent 的派生关系固定不变：整行不能拖，也不能移出父会话。
+          // 普通嵌套（nestedParentSessionId）可以拖：拖到另一条会话行中间 = 重新挂父级，
+          // 拖到别的分区/分组 = 解除嵌套并移动；要拆开也可以走右键菜单的「移出父会话」。
           draggable={!editingThis && !filtered && !session.parentSessionId}
           {...longPress}
           onDragStart={
@@ -1875,7 +1910,8 @@ function SessionTreeContent({
                     section,
                     session.id,
                     groupId,
-                    session.parentSessionId ?? null
+                    session.parentSessionId ?? null,
+                    session.nestedParentSessionId ?? null
                   )
                 }
           }
@@ -1909,8 +1945,8 @@ function SessionTreeContent({
                 onDoubleClick={(event) => event.stopPropagation()}
                 title={
                   childCollapsed
-                    ? `展开 ${nesting.childCount} 个派生会话`
-                    : `收起 ${nesting.childCount} 个派生会话`
+                    ? `展开 ${nesting.childCount} 个子会话`
+                    : `收起 ${nesting.childCount} 个子会话`
                 }
                 onClick={(event) => {
                   // 这一列是行内动作：折叠不能顺带把会话打开。
@@ -1959,7 +1995,6 @@ function SessionTreeContent({
                 </span>
               )}
               <span className="min-w-0 truncate">{session.title || session.id}</span>
-              <RowAnnotationDots badges={annotationBadges(annotations, session.id)} />
             </span>
           )}
           <RowTail
@@ -1967,6 +2002,7 @@ function SessionTreeContent({
             label={cwdLabel}
             labelTitle={session.cwd}
             relativeTime={relativeTime}
+            badges={annotationBadges(annotations, session.id)}
           />
         </div>
       </li>

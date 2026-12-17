@@ -9,7 +9,7 @@ import { TaskStatusBar } from '../panels/TaskStatusBar.js';
 import { CommandPanelUI } from '../panels/CommandPanel.js';
 import { TerminalTitle } from './TerminalTitle.js';
 import { getMainScreenHeight } from './mainScreenLayout.js';
-// import { StartupBannerUI } from './StartupBanner.js';
+import { WelcomeUI } from './Welcome.js';
 
 export function App(): React.ReactNode {
   const { rows } = useTerminalSize();
@@ -17,7 +17,7 @@ export function App(): React.ReactNode {
   return (
     <Box flexDirection="column" minHeight={getMainScreenHeight(rows)} flexShrink={0}>
       <TerminalTitle />
-      {/* <StartupBannerUI.renderFn /> */}
+      <WelcomeUI.renderFn />
       <ConversationUI.renderFn />
       <TaskStatusBar />
       <CommandPanelUI.renderFn />

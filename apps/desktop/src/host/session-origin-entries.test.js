@@ -284,19 +284,21 @@ it('refuses to delete a foreign session', async () => {
   expect(store.load('mine')).toBeNull()
 })
 
-it('refuses to re-parent a foreign session, and keeps local nesting working', async () => {
-  // 改层级是持久化会话元数据变更；外机投影不能绕过所有者执行。
+it('nests sessions in the local sidebar layout without rewriting session snapshots', async () => {
+  // 侧栏嵌套现在只写布局文档（跟置顶/分组同一类本机元数据），外机会话也能挂；
+  // 会话快照里的 `parentSessionId` 只留给 subagent 的固定派生关系，这里绝不碰。
   const foreign = await invoke('stats:set-session-parent', {
     sessionId: 'theirs',
     parentId: 'mine'
   })
-  expect(foreign).toMatchObject({ ok: false })
-  expect(foreign.error).toContain('另一台电脑')
+  expect(foreign.ok).toBe(true)
+  expect(foreign.projects.nesting).toEqual({ theirs: 'mine' })
   expect(store.load('theirs').parentSessionId).toBeUndefined()
 
   const local = await invoke('stats:set-session-parent', { sessionId: 'mine', parentId: 'legacy' })
   expect(local.ok).toBe(true)
-  expect(store.load('mine').parentSessionId).toBe('legacy')
+  expect(local.projects.nesting).toEqual({ theirs: 'mine', mine: 'legacy' })
+  expect(store.load('mine').parentSessionId).toBeUndefined()
 })
 
 it('still lets the sidebar pin and file a foreign session locally', async () => {

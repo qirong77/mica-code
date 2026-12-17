@@ -138,3 +138,38 @@ describe('session tree sections and pagination', () => {
     expect([...sessionDescendants(cyclic, 'a')].sort()).toEqual(['a', 'b'])
   })
 })
+
+describe('sidebar nesting (nestedParentSessionId)', () => {
+  it('renders an ordinary nested child under its layout parent', () => {
+    const rows = nestSessions([
+      { id: 'parent' },
+      { id: 'child', nestedParentSessionId: 'parent' }
+    ])
+    expect(ids(rows)).toEqual([
+      ['parent', 0],
+      ['child', 1]
+    ])
+  })
+
+  it('prefers the fixed subagent parent when both parents are present', () => {
+    const rows = nestSessions([
+      { id: 'sub' },
+      { id: 'nested' },
+      { id: 'child', parentSessionId: 'sub', nestedParentSessionId: 'nested' }
+    ])
+    expect(ids(rows)).toEqual([
+      ['sub', 0],
+      ['child', 1],
+      ['nested', 0]
+    ])
+  })
+
+  it('counts layout descendants in drop validation too', () => {
+    const items = [
+      { id: 'root' },
+      { id: 'a', nestedParentSessionId: 'root' },
+      { id: 'b', nestedParentSessionId: 'a' }
+    ]
+    expect([...sessionDescendants(items, 'root')].sort()).toEqual(['a', 'b'])
+  })
+})

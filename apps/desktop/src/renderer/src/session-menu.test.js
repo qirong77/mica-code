@@ -175,7 +175,14 @@ describe('derived session menu', () => {
     const actions = sessionMenuItems({ pinned: true, inProject: true, isChild: true })
       .filter(Array.isArray)
       .map((item) => item[0])
-    // 子会话不能拖：把父子关系挪回顶层只有这一项
+    // 普通嵌套（isChild）：把父子关系挪回顶层只有这一项
     expect(actions).toEqual(['unnest', 'detail', 'fork', 'share', 'copy-id', 'rename', 'delete'])
+  })
+
+  it('keeps a subagent relation fixed: no pin, no group move, no unnest', () => {
+    const actions = sessionMenuItems({ pinned: true, inProject: true, isSubagent: true })
+      .filter(Array.isArray)
+      .map((item) => item[0])
+    expect(actions).toEqual(['detail', 'fork', 'share', 'copy-id', 'rename', 'delete'])
   })
 })

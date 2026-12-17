@@ -48,7 +48,7 @@ describe('annotationBadges', () => {
     expect(annotationBadges(undefined, 's1')).toEqual([])
   })
 
-  it('行内最多显示 3 个点，其余折成计数', () => {
+  it('行尾最多显示 2 枚徽标，其余折成计数', () => {
     const many = [
       {
         pluginId: 'p',
@@ -57,8 +57,8 @@ describe('annotationBadges', () => {
       }
     ]
     const badges = annotationBadges(many, 's1')
-    expect(visibleBadges(badges)).toHaveLength(3)
-    expect(hiddenBadgeCount(badges)).toBe(2)
+    expect(visibleBadges(badges)).toHaveLength(2)
+    expect(hiddenBadgeCount(badges)).toBe(3)
     expect(hiddenBadgeCount(annotationBadges(providers, 's1'))).toBe(0)
   })
 })

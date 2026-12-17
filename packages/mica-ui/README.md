@@ -5,6 +5,7 @@
 ## 主要能力
 
 - 应用与核心视图组件：`App`、`Conversation`、`TerminalInputUI`。
+- 启动欢迎页：`Welcome` / `WelcomeUI`，空会话时显示单色块字符云朵图标与产品标语；终端太窄或太矮时自动收起图标，只留三行文字。
 - 运行状态与日志组件：`WorkingStatus`、`AgentTurnLog`。
 - 底部交互面板：`BottomSurface`、`DropDownUI`。
 - 基础组件：`Dialog`、`KeyHints`、`SelectList`、`Spin`。
@@ -32,7 +33,7 @@ micaUi.panels.status.connecting();
 
 ## 目录说明
 
-- `app/`：Ink 应用根组件。
+- `app/`：Ink 应用根组件与启动欢迎页。
 - `conversation/`：消息列表和 Markdown 渲染。
 - `input/`：终端输入组件与输入状态。
 - `bottom/`：底部面板、下拉菜单和 agent turn log。

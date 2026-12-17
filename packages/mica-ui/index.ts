@@ -8,7 +8,7 @@ import { MessageBar, MessageBarAPI } from './panels/MessageBar.js';
 import { DropDownUI } from './bottom/dropdown/index.js';
 import { TerminalInputUI } from './input/TerminalInput.js';
 import { App } from './app/App.js';
-import { StartupBanner, StartupBannerUI } from './app/StartupBanner.js';
+import { Welcome, WelcomeUI } from './app/Welcome.js';
 import { Conversation, ConversationUI } from './conversation/Conversation.js';
 import { Markdown } from './conversation/Markdown.js';
 import { WorkingStatus, WorkingStatusUI } from './panels/WorkingStatus.js';
@@ -35,8 +35,8 @@ import { createThinkingLogItem, createToolCallLogItem } from './agentTurnLogItem
 
 export const micaUi = {
   App,
-  StartupBanner,
-  StartupBannerUI,
+  Welcome,
+  WelcomeUI,
   Conversation,
   ConversationUI,
   Markdown,
@@ -165,5 +165,4 @@ export type {
   MicaUiCommandStatus,
   MicaUiCommandPanelVariant,
   MicaUiAgentStatusItem,
-  MicaUiStartupBannerState,
 } from './types.js';

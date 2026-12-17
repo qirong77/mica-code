@@ -8,7 +8,7 @@
 export const PROJECTS_VERSION = 1
 
 export function emptyProjects() {
-  return { version: PROJECTS_VERSION, groups: [], assignments: {} }
+  return { version: PROJECTS_VERSION, groups: [], assignments: {}, nesting: {} }
 }
 
 export function isProjectEntryId(id) {
@@ -65,7 +65,43 @@ export function normalizeProjects(raw) {
     assignments[sessionId] = groupId
   }
 
-  return { version: PROJECTS_VERSION, groups, assignments }
+  return { version: PROJECTS_VERSION, groups, assignments, nesting: normalizeNesting(raw?.nesting) }
+}
+
+/**
+ * 侧栏里的普通嵌套：`{ sessionId -> parentSessionId }`。
+ *
+ * 只记录用户手动拖出来的父子关系，和会话快照里 subagent 派生的 `parentSessionId` 是两套
+ * 事实：这一份属于侧栏布局（跟分组/置顶/排序一起存），可以随时改、随时移出；subagent
+ * 关系在会话快照里，固定不变。
+ */
+export function normalizeNesting(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
+  const nesting = {}
+  for (const [sessionId, parentId] of Object.entries(raw)) {
+    if (!isProjectEntryId(sessionId) || typeof parentId !== 'string' || !isProjectEntryId(parentId)) continue
+    if (sessionId === parentId) continue
+    nesting[sessionId] = parentId
+  }
+  // 断环：环里最后走到的那个节点丢掉自己的父级，其余链原样保留。
+  // 跨来源的环（嵌到某条会话的 subagent 后代下面）由渲染树的 sessionRoots 兜底。
+  const settled = new Set()
+  for (const start of Object.keys(nesting)) {
+    const path = []
+    const seen = new Map()
+    let current = start
+    while (current && nesting[current] && !settled.has(current)) {
+      if (seen.has(current)) {
+        delete nesting[current]
+        break
+      }
+      seen.set(current, path.length)
+      path.push(current)
+      current = nesting[current]
+    }
+    for (const id of path) settled.add(id)
+  }
+  return nesting
 }
 
 export function childGroups(projects, parentId = null) {
@@ -173,4 +209,51 @@ export function assignmentOf(projects, sessionId) {
   const groupId = projects?.assignments?.[sessionId]
   if (!groupId) return null
   return (projects?.groups || []).some((group) => group.id === groupId) ? groupId : null
+}
+
+/** 普通嵌套：把 `sessionId` 挂到 `parentId` 下面；`parentId` 为 null 表示移出。成环时原样返回。 */
+export function setSessionNest(projects, sessionId, parentId = null) {
+  const current = normalizeProjects(projects)
+  if (!isProjectEntryId(sessionId)) return current
+  const parent = typeof parentId === 'string' && parentId.trim() ? parentId.trim() : null
+  if (parent !== null && !isProjectEntryId(parent)) return current
+  if (parent === sessionId) return current
+  if ((current.nesting[sessionId] ?? null) === parent) return current
+  if (parent) {
+    const seen = new Set([sessionId])
+    for (let id = parent; id; id = current.nesting[id]) {
+      if (seen.has(id)) return current
+      seen.add(id)
+    }
+  }
+  const nesting = { ...current.nesting }
+  if (parent) nesting[sessionId] = parent
+  else delete nesting[sessionId]
+  return { ...current, nesting }
+}
+
+/** 移出会话自己的嵌套父级（会话被拖到别的分区 / 被置顶时用）。 */
+export function clearSessionNest(projects, sessionId) {
+  const current = normalizeProjects(projects)
+  if (!current.nesting[sessionId]) return current
+  const nesting = { ...current.nesting }
+  delete nesting[sessionId]
+  return { ...current, nesting }
+}
+
+/** 会话被删除：它自己的嵌套父级、以及挂在它下面的会话的嵌套都一并摘掉。 */
+export function removeSessionNesting(projects, sessionId) {
+  const current = normalizeProjects(projects)
+  const nesting = { ...current.nesting }
+  let changed = false
+  if (nesting[sessionId]) {
+    delete nesting[sessionId]
+    changed = true
+  }
+  for (const [childId, parentId] of Object.entries(nesting)) {
+    if (parentId !== sessionId) continue
+    delete nesting[childId]
+    changed = true
+  }
+  return changed ? { ...current, nesting } : current
 }

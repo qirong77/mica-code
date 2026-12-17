@@ -19,7 +19,6 @@ import { isInterruptedSession } from './local-session'
 import { isValidSessionId } from './session-delete'
 import {
   SessionStore,
-  acquireSessionTurnLease,
   isProcessAlive,
   readLocalTurnLease
 } from '@packages/mica-session/sessionStore.js'
@@ -189,6 +188,19 @@ const moveSession = createSessionMover({
   setPin
 })
 
+/** 会话快照里的 subagent 固定父级：只有派生出来的子会话才有，侧栏拖拽不能改动它。 */
+function fixedParentSessionId(sessionId) {
+  if (!isValidSessionId(sessionId)) return null
+  if (cloudSessionsEnabled()) return parentSessionIdFromRows(cloudList.rows, sessionId) ?? null
+  return getLocalStore().metadata(sessionId)?.parentSessionId ?? null
+}
+
+/**
+ * 侧栏里的普通嵌套：写布局文档的 `nesting`（与分组/置顶/排序同一份），**不**改会话快照。
+ *
+ * subagent 派生的会话在快照里带固定的 `parentSessionId`，那是派发关系、不是用户拖出来的
+ * 层级——这里拒绝改动它，避免把「普通嵌套」和「subagent」混成一件事。
+ */
 function setSessionParent({ sessionId, parentId = null, parentSessionId = parentId } = {}) {
   if (!isValidSessionId(sessionId)) throw new Error('Invalid session id')
   const next =
@@ -199,33 +211,20 @@ function setSessionParent({ sessionId, parentId = null, parentSessionId = parent
         : parentSessionId
   if (next !== null && !isValidSessionId(next)) throw new Error('Invalid parent session id')
   if (next === sessionId) throw new Error('Cannot nest a session into itself')
+  if (fixedParentSessionId(sessionId)) throw new Error('派生会话的父会话固定不变')
 
-  const lease = acquireSessionTurnLease(sessionId)
-  if (!lease) throw new Error('会话正在运行，请在本轮结束后调整会话层级')
-  try {
-    const store = getLocalStore()
+  const nesting = projectStore.list().nesting || {}
+  if (next) {
+    // 成环检查：父级链既包含 subagent 的固定父级，也包含布局里的普通嵌套。
     const seen = new Set([sessionId])
     for (let id = next; id;) {
       if (seen.has(id)) throw new Error('Cannot nest a session into its own descendant')
       seen.add(id)
-      const parent = store.metadata(id)
-      if (!parent && id === next) throw new Error('Parent session not found')
-      id = parent?.parentSessionId
+      id = fixedParentSessionId(id) ?? nesting[id] ?? null
     }
-    refuseForeignSession(sessionId)
-    const session = store.load(sessionId)
-    if (!session) throw new Error('Session not found')
-    if ((session.parentSessionId ?? null) !== next) {
-      store.save({
-        ...session,
-        parentSessionId: next ?? undefined,
-        revision: (session.revision ?? 0) + 1
-      })
-    }
-    return { parentSessionId: next }
-  } finally {
-    lease.release()
   }
+  const projects = projectStore.setNest(sessionId, next)
+  return { parentId: next, projects }
 }
 
 /**
@@ -718,26 +717,12 @@ export function registerStatsIpc() {
     sort: projectStore.listSort()
   }))
   ipcMain.handle('stats:move-session', (_event, payload = {}) => moveSession(payload))
-  // 会话树的父子关系（拖进 / 拖出另一个会话）：写入后通知页面重读。
+  // 侧栏普通嵌套（拖进 / 拖出另一个会话）：只写布局文档，返回整份布局让页面直接画出来。
+  // 写入后的 changed 回调会通知页面并安排云端布局同步。
   ipcMain.handle('stats:set-session-parent', async (_event, payload = {}) => {
-    // 页面传的是 `parentId`，而云端分支早期只认 `parentSessionId`；统一在这里取一次，
-    // 否则云端模式下「拖成子会话」会实际写成 null，刚出现的缩进立刻又弹回去。
     const parentSessionId = readParentSessionId(payload)
-    if (cloudSessionsEnabled()) {
-      try {
-        const result = await cloudSessionClient().update(payload.sessionId, {
-          parentSessionId
-        })
-        notifySessionListChanged()
-        return { ok: true, parentSessionId: result.parentSessionId ?? null }
-      } catch (error) {
-        return { ok: false, error: error.message }
-      }
-    }
-    // 校验失败（会成环、目标不存在、文件被反复改写）要如实回给页面提示，不能静默什么都不发生。
     try {
       const result = setSessionParent({ ...payload, parentSessionId })
-      broadcastStats('stats:changed', { reason: 'parent' })
       return { ok: true, ...result }
     } catch (error) {
       return { ok: false, error: error instanceof Error ? error.message : String(error) }

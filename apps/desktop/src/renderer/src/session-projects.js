@@ -74,6 +74,37 @@ export function setPin(pins, sessionId, pinned, now = Date.now()) {
   return next
 }
 
+/**
+ * 普通嵌套的本地乐观更新：`nesting` 是布局文档里的 `{ sessionId -> parentSessionId }`，
+ * 只表达用户手动拖出的层级；subagent 的固定关系在会话快照的 `parentSessionId` 上，不在这里。
+ */
+export function setSessionNest(projects, sessionId, parentId = null) {
+  if (!projects || !sessionId) return projects
+  const nesting = { ...(projects.nesting || {}) }
+  const parent = typeof parentId === 'string' && parentId.trim() ? parentId.trim() : null
+  if (parent === sessionId) return projects
+  if ((nesting[sessionId] ?? null) === parent) return projects
+  if (parent) {
+    const seen = new Set([sessionId])
+    for (let id = parent; id; id = nesting[id]) {
+      if (seen.has(id)) return projects
+      seen.add(id)
+    }
+    nesting[sessionId] = parent
+  } else {
+    delete nesting[sessionId]
+  }
+  return { ...projects, nesting }
+}
+
+/** 会话被拖到别的分区 / 分组：它的普通嵌套关系随之解除。 */
+export function clearSessionNest(projects, sessionId) {
+  if (!projects || !sessionId || !projects.nesting?.[sessionId]) return projects
+  const nesting = { ...projects.nesting }
+  delete nesting[sessionId]
+  return { ...projects, nesting }
+}
+
 export function renameGroupLocally(projects, groupId, name) {
   if (!projects) return projects
   const nextName = typeof name === 'string' ? name.trim().slice(0, 120) : ''

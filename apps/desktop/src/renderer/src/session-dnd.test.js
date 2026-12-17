@@ -202,6 +202,29 @@ describe('resolveDrop', () => {
         resolveDrop({ drag: child, section: 'recent', targetId: 'b', position: 'into' })
       ).toBeNull()
     })
+
+    it('lets an ordinary nested child re-nest and move across sections, but not reorder in place', () => {
+      const nested = { ...dragFrom('pinned', 'child'), nestedParentSessionId: 'a' }
+      // 拖到另一条会话行中间 = 重新挂父级
+      expect(
+        resolveDrop({ drag: nested, section: 'recent', targetId: 'b', position: 'into' })
+      ).toEqual({ kind: 'nest', parentId: 'b' })
+      // 拖到别的分区 = 移动（宿主顺带解除嵌套）
+      expect(resolveDrop({ drag: nested, section: 'recent', targetId: null })).toEqual({
+        kind: 'move',
+        target: { section: 'recent', groupId: null }
+      })
+      // 同分区里的上下排序不接：位置仍由父会话决定
+      expect(
+        resolveDrop({
+          drag: nested,
+          section: 'pinned',
+          targetId: 'b',
+          items: sessions,
+          position: 'after'
+        })
+      ).toBeNull()
+    })
   })
 
   describe('dragging a group', () => {

@@ -52,8 +52,10 @@ function resolveGroupDrop({ drag, section, groupId, groups, position }) {
 
 /**
  * 一次 drop 该做什么：
- * - 拖的是一条子会话 = 什么都不做：它在侧栏里的位置由父会话决定（行上 `draggable=false`），
- *   被拖走就会把父子关系拆散、树跟着乱，所以这里连排序也不接；
+ * - 拖的是一条 subagent 派生子会话（`parentSessionId`）= 什么都不做：派生关系固定，
+ *   行上本来就 `draggable=false`，这里再当一道防线；
+ * - 拖的是一条普通嵌套子行（`nestedParentSessionId`）= 可以改挂到别的会话下面，也可以
+ *   拖到别的分区/分组（由宿主顺带解除嵌套）；同一分区里的上下排序不接，位置仍由父会话决定；
  * - 跨分区（或跨分组）= 移动，目标分区由落点决定（Pinned / 某个分组 / Recent 三选一）；
  * - 拖的是分组 = 换父级（嵌套），见 resolveGroupDrop；
  * - 落到会话行中间那条带子 = 成为它的子会话（`parentSessionId`）；
@@ -86,6 +88,8 @@ export function resolveDrop({
   }
   const sameTarget = drag.section === section && (drag.groupId ?? null) === (groupId ?? null)
   if (!sameTarget) return { kind: 'move', target: { section, groupId } }
+  // 普通嵌套子行在同分区里同样不参与手动排序：它在侧栏的位置由父会话决定。
+  if (drag.nestedParentSessionId) return null
   // Recent 按时间排，没有手动顺序可言；Pinned 与分组内则不看工作目录——
   // 侧栏是「我自己的清单」，跨目录的两个会话照样要能前后挪。
   if (drag.kind !== 'session' || section === 'recent') return null

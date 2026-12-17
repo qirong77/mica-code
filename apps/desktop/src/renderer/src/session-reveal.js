@@ -6,7 +6,7 @@
  * 左侧看不到它在哪儿，就是这四层各挡了一次。这里只算「该展开什么」，滚动与闪烁交给
  * 组件——纯函数，方便单测。
  */
-import { sessionRoots } from './session-nesting'
+import { sessionRoots, sessionTreeParentId } from './session-nesting'
 import { sessionSectionOf } from './session-projects'
 
 /** 分组的祖先链（含自身），由外到内。父分组不存在时截断。 */
@@ -29,8 +29,8 @@ export function sessionParentChain(sessions, sessionId) {
   const chain = []
   const seen = new Set([sessionId])
   let current = byId.get(sessionId)
-  while (current?.parentSessionId) {
-    const parentId = String(current.parentSessionId)
+  while (current && sessionTreeParentId(current)) {
+    const parentId = sessionTreeParentId(current)
     if (seen.has(parentId)) break
     const parent = byId.get(parentId)
     if (!parent) break

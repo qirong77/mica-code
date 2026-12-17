@@ -81,11 +81,13 @@ import {
   unreadTerminalIds
 } from './notify-state'
 import {
+  clearSessionNest,
   moveGroupLocally,
   renameGroupLocally,
   resolveGroupCwd,
   setAssignment,
-  setPin
+  setPin,
+  setSessionNest
 } from './session-projects'
 import {
   TERMINAL_PANEL_SWEEP_MS,
@@ -856,9 +858,25 @@ export default function App({ takeInitialPreview } = {}) {
     [sessions]
   )
   const [acknowledgedInterruptions, setAcknowledgedInterruptions] = useState({})
+  const [projects, setProjects] = useState({
+    version: 1,
+    groups: [],
+    assignments: {},
+    nesting: {}
+  })
   const displayedSessions = useMemo(
-    () => dismissSessionInterruptions(sessions, acknowledgedInterruptions),
-    [sessions, acknowledgedInterruptions]
+    () =>
+      // 普通嵌套来自侧栏布局（`projects.nesting`）：合成到行上，树的计算统一读
+      // `nestedParentSessionId`；subagent 的固定 `parentSessionId` 保持原样不覆盖。
+      dismissSessionInterruptions(sessions, acknowledgedInterruptions).map((session) => {
+        const nestedParentSessionId = session.parentSessionId
+          ? null
+          : (projects.nesting?.[session.id] ?? null)
+        return nestedParentSessionId
+          ? { ...session, nestedParentSessionId }
+          : session
+      }),
+    [sessions, acknowledgedInterruptions, projects.nesting]
   )
   const [pins, setPins] = useState({})
   const [sortOrder, setSortOrder] = useState({ pinned: [], sessions: [], recent: [] })
@@ -882,7 +900,6 @@ export default function App({ takeInitialPreview } = {}) {
       .then((result) => applyAnnotations(result?.providers))
       .catch((error) => console.error('load session annotations failed', error))
   }, [applyAnnotations])
-  const [projects, setProjects] = useState({ version: 1, groups: [], assignments: {} })
   const projectsRef = useLatest(projects)
   // 侧栏 Recent 顶部的文本文件（`$MICA_HOME/documents/` 里的真实文件，见 host/documents.js）。
   // 页面只拿列表，内容交给编辑器那条现成的读写链路。
@@ -1261,11 +1278,16 @@ export default function App({ takeInitialPreview } = {}) {
       if (section === 'pinned') setPins((current) => setPin(current, sessionId, true))
       else setPins((current) => setPin(current, sessionId, false))
       if (section === 'project')
-        setProjects((current) => setAssignment(current, sessionId, groupId))
+        setProjects((current) =>
+          clearSessionNest(setAssignment(current, sessionId, groupId), sessionId)
+        )
       else if (section === 'recent')
-        setProjects((current) => setAssignment(current, sessionId, null))
-      // 子会话不参与拖动（位置由父会话决定），所以这里只会收到顶层会话：
-      // 宿主对 `parentSessionId` 非空的会话本来就拒绝移动。
+        setProjects((current) =>
+          clearSessionNest(setAssignment(current, sessionId, null), sessionId)
+        )
+      else setProjects((current) => clearSessionNest(current, sessionId))
+      // subagent 派生子会话不参与拖动（位置由父会话决定）：宿主对快照里
+      // `parentSessionId` 非空的会话会拒绝移动。
       return trackSidebarTask(window.mica.stats.moveSession(sessionId, section, groupId), {
         quiet: true
       })
@@ -1285,43 +1307,43 @@ export default function App({ takeInitialPreview } = {}) {
   const sessionParentSeq = useRef(0)
 
   /**
-   * 会话树的父子关系：拖一个顶层会话到另一个会话上就是它的子会话。子会话行本身不能拖
-   * （位置由父会话决定），要拆开走右键菜单的「移出父会话」。
-   * 只影响会话树怎么排——分区归属仍跟着父会话，恢复会话、派生子会话的行为都不变。
+   * 侧栏普通嵌套：拖一条会话到另一条会话上，只写布局文档的 `nesting`（跟分组/置顶/排序
+   * 同一份，会随侧栏布局同步）。会话快照里的 `parentSessionId` 是 subagent 派生的固定
+   * 父子关系，这里不碰，宿主也不允许改。
    */
   const setSessionParent = useCallback(
     (sessionId, parentId = null) => {
-      const previous =
-        sessionsRef.current.find((item) => item.id === sessionId)?.parentSessionId ?? null
+      const previous = projectsRef.current?.nesting?.[sessionId] ?? null
       const seq = ++sessionParentSeq.current
-      const applyParent = (value) => {
-        sessionReads.current?.invalidate()
-        setSessions((items) =>
-          items.map((item) =>
-            item.id === sessionId ? { ...item, parentSessionId: value || null } : item
-          )
-        )
-      }
+      const applyNest = (value) =>
+        setProjects((current) => setSessionNest(current, sessionId, value))
       // Nesting is a property of the row itself: paint it before the host round-trip.
-      applyParent(parentId)
+      invalidateSidebarReads()
+      applyNest(parentId)
       return trackSidebarTask(window.mica.stats.setSessionParent(sessionId, parentId), {
         quiet: true
       })
         .then((result) => {
           if (result?.ok === false) throw new Error(result.error || '调整会话层级失败')
-          const resolved =
-            result && Object.hasOwn(result, 'parentSessionId') ? result.parentSessionId : parentId
-          if (seq === sessionParentSeq.current) applyParent(resolved)
-          refreshSessions()
+          if (seq !== sessionParentSeq.current) return
+          if (result?.projects) applySidebarLayout({ projects: result.projects })
+          else refreshSidebar()
         })
         .catch((error) => {
           console.error('set session parent failed', error)
           showToast(error?.message || '调整会话层级失败', true)
-          if (seq === sessionParentSeq.current) applyParent(previous)
-          refreshSessions()
+          if (seq === sessionParentSeq.current) applyNest(previous)
+          refreshSidebar()
         })
     },
-    [refreshSessions, sessionsRef, setSessions, showToast, trackSidebarTask]
+    [
+      applySidebarLayout,
+      invalidateSidebarReads,
+      projectsRef,
+      refreshSidebar,
+      showToast,
+      trackSidebarTask
+    ]
   )
 
   const togglePin = useCallback(
