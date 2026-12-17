@@ -311,14 +311,9 @@ function RowTail({ label, labelTitle, relativeTime, subagent, badges = [] }) {
           {visibleBadges(badges).map((badge) => (
             <span
               key={badge.key}
-              className="flex max-w-[72px] shrink-0 items-center gap-1 rounded bg-overlay px-1.5 text-[10px] text-fg-muted"
+              className={`flex max-w-[72px] shrink-0 items-center rounded px-1.5 text-[10px] text-fg-muted${badge.color ? '' : ' bg-overlay'}`}
+              style={badge.color ? { backgroundColor: `${badge.color}33` } : undefined}
             >
-              {badge.color && (
-                <span
-                  className="size-1.5 shrink-0 rounded-full"
-                  style={{ backgroundColor: badge.color }}
-                />
-              )}
               <span className="min-w-0 truncate">{badge.label}</span>
             </span>
           ))}
