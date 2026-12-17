@@ -61,7 +61,10 @@ async function readSearchResponse(response: Response, signal: AbortSignal): Prom
   if (!response.body) throw new Error('搜索响应为空');
   const reader = response.body.getReader();
   const cancel = () => { void reader.cancel(signal.reason).catch(() => {}); };
-  signal.addEventListener('abort', cancel, { once: true });
+  // 调用方可能在响应头刚到、还没开始读正文时就已中止：这时 abort 事件已经错过，
+  // 不再触发监听，必须自己把响应体关掉，否则连接会一直挂到超时。
+  if (signal.aborted) cancel();
+  else signal.addEventListener('abort', cancel, { once: true });
   try {
     signal.throwIfAborted();
     const decoder = new TextDecoder();

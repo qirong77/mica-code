@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -62,8 +62,12 @@ describe('Performance summary', () => {
       join(dir, 'mem-20261104.jsonl'),
       `${'x'.repeat(1300)}\n${line('mem', 'sample', { host: 'runtime', pid: 12, rss: 80 })}`,
     );
-    writeFileSync(join(dir, 'invoke-20261104.jsonl'), `${'x'.repeat(1300)}\n${line('invoke', 'older', { ms: 11 })}`);
+    const olderFile = join(dir, 'invoke-20261104.jsonl');
+    writeFileSync(olderFile, `${'x'.repeat(1300)}\n${line('invoke', 'older', { ms: 11 })}`);
     writeFileSync(join(dir, 'invoke-20261104-1.jsonl'), line('invoke', 'newer', { ms: 15 }));
+    // 两次写入常落在同一个时间戳上；显式拉开 mtime，读取顺序才不依赖文件系统精度。
+    const olderAt = new Date(Date.now() - 60_000);
+    utimesSync(olderFile, olderAt, olderAt);
 
     const summary = readPerformanceSummary({ maxBytes: 180 });
     expect(summary.totals.samples).toBe(1);
