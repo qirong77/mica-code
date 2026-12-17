@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'bun:test'
-import { createCurrentLineBlameController, currentLineBlameText } from './git-blame-line'
+import {
+  createCurrentLineBlameController,
+  createLineBlameController,
+  currentLineBlameText
+} from './git-blame-line'
 
 const TIME = Date.parse('2024-05-06T15:00:00')
 
@@ -83,6 +87,44 @@ describe('createCurrentLineBlameController', () => {
     finish({ author: 'Ann', time: Date.now(), summary: 'old result' })
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(decorations.sets).toBe(0)
+    controller.dispose()
+  })
+})
+
+describe('createLineBlameController', () => {
+  it('按 prepare 给的 loader 取结果，并带上当前行文本校验', async () => {
+    const model = { getLineMaxColumn: () => 4, getLineContent: () => 'line' }
+    const sets = []
+    const editor = {
+      getModel: () => model,
+      getPosition: () => ({ lineNumber: 1 }),
+      createDecorationsCollection: () => ({
+        clear() {},
+        set(values) {
+          sets.push(...values)
+        }
+      }),
+      onDidChangeCursorPosition: () => ({ dispose() {} }),
+      onDidChangeModel: () => ({ dispose() {} }),
+      onDidChangeModelContent: () => ({ dispose() {} })
+    }
+    const seen = []
+    const controller = createLineBlameController({
+      editor,
+      delayMs: 0,
+      prepare(_model, line) {
+        if (line !== 1) return null
+        return async (expectedText) => {
+          seen.push(expectedText)
+          return { author: 'Ann', time: Date.now(), summary: 'fix' }
+        }
+      }
+    })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(seen).toEqual(['line'])
+    expect(sets).toHaveLength(1)
+    expect(sets[0].options.after.content).toContain('Ann')
+    expect(sets[0].options.after.inlineClassName).toBe('mica-current-line-blame')
     controller.dispose()
   })
 })

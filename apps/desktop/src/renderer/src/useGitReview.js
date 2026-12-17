@@ -3,6 +3,7 @@ import {
   closeReviewTab,
   openReviewTabs,
   reconcileReviewTabs,
+  reviewCompareBase,
   reviewScope,
   updateReviewed
 } from './git-review'
@@ -27,21 +28,7 @@ export function useGitReview({ cwd, repository, compareBase }) {
   const reviewed = reviews[scope] || EMPTY
   const [stored, setStored] = useState({ scope, tabs: [], active: null })
   const base = useMemo(
-    () =>
-      repository?.headHash
-        ? {
-            // 提交对提交：比较点与目标提交都在仓库对象库里，工作区一个字节都不读。
-            mode: 'refs',
-            ref: repository.compareRef,
-            head: repository.headHash,
-            headLabel: repository.headLabel || repository.head,
-            label: repository.baseLabel || 'HEAD'
-          }
-        : {
-            mode: 'snapshot',
-            ref: repository?.compareRef,
-            label: repository?.baseLabel || 'HEAD'
-          },
+    () => reviewCompareBase(repository),
     [
       repository?.compareRef,
       repository?.baseLabel,

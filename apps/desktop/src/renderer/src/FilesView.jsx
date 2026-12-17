@@ -48,7 +48,7 @@ import { GitPanel, SearchPanel } from './FileSidePanels'
 import { GitComparePanel } from './GitComparePanel'
 import { GitCompareWelcome, GitReviewTabs } from './GitReviewTabs'
 import { compareTitle } from './git-compare-model'
-import { isFileReviewed } from './git-review'
+import { isFileReviewed, reviewCompareBase } from './git-review'
 import { useGitReview } from './useGitReview'
 import { planActivityBarClick } from './editor-activity-bar'
 import { FloatingMenu, MenuItem, MenuSeparator } from './FloatingMenu'
@@ -1577,14 +1577,58 @@ export const FilesView = forwardRef(function FilesView(
     [gitCwd, gitRepository]
   )
 
+  /**
+   * 提交对提交的比较（分支 / 收藏的对比）：修改后一侧是某个提交里的内容，工作区里那个
+   * 路径可能根本不存在（当前检出的不是这条分支）。所以不读工作区，直接把修改后那个
+   * 提交里的版本打开成只读页签，而不是去 stat 工作区路径报 ENOENT。
+   */
+  const openGitRefFile = useCallback(
+    async (file, base) => {
+      const cwd = gitRepository?.root || gitCwd
+      if (!cwd || !base?.head) return false
+      const request = ++openRequestRef.current
+      let content
+      try {
+        content = await window.mica.git.file(cwd, file.path, base)
+      } catch (error) {
+        if (request === openRequestRef.current)
+          showMessage(`无法打开文件：${error?.message || error}`, true, true)
+        return false
+      }
+      if (request !== openRequestRef.current) return false
+      if (!content || content.error) {
+        showMessage(`无法打开文件：${content?.error || '没有这个文件的内容'}`, true, true)
+        return false
+      }
+      if (content.binary) return openFile(gitFileNode(file).path)
+      const label = content.modifiedLabel || base.headLabel || base.head
+      return openDocument({
+        id: `git-refs:${cwd}:${base.ref || ''}:${base.head}:${file.path}`,
+        title: `${fileName(file.path)} · ${label}`,
+        content: content.modified ?? '',
+        language: languageFor(file.path)
+      })
+    },
+    [gitCwd, gitFileNode, gitRepository, openDocument, openFile, showMessage]
+  )
+
   const openGitFile = useCallback(
-    (file) => {
+    (file, compareBase = null) => {
+      if (!file?.path) return
       setGitPreview(false)
       // eslint-disable-next-line no-use-before-define -- 同上：调用时 setter 已在作用域内
       setMobileTreeVisible(false)
+      const base = file.base && typeof file.base === 'object' ? file.base : compareBase
+      if (base?.mode === 'refs') return openGitRefFile(file, base)
       return openFile(gitFileNode(file).path)
     },
-    [gitFileNode, openFile]
+    [gitFileNode, openFile, openGitRefFile]
+  )
+
+  // 比较面板里的行操作拿到的只是文件本身（不带这次比较的口径），打开时按当前比较补上。
+  const openGitCompareFile = useCallback(
+    (file) => openGitFile(file, reviewCompareBase(gitBranchChanges)),
+    [gitBranchChanges, openGitFile]
   )
 
   const revealGitFile = useCallback(
@@ -2066,7 +2110,7 @@ export const FilesView = forwardRef(function FilesView(
             onPinPut={onPinPut}
             onPinRemove={onPinRemove}
             onApplyPin={onApplyPin}
-            onOpenFile={openGitFile}
+            onOpenFile={openGitCompareFile}
             onRevealFile={revealGitFile}
             onCopyPath={copyGitPath}
             onDiscard={(files) => gitFileAction('discard', files)}

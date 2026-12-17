@@ -15,7 +15,9 @@ import {
 import { FileSystemIcon } from './FileIcon'
 import { statusColor, statusLabel } from './git-decorations'
 import { createGitDiffSession, gitDiffKey } from './git-diff-session'
-import { bindBlameModel, configureBlame } from './git-blame-hover'
+import { blameRequest } from './git-blame'
+import { createLineBlameController } from './git-blame-line'
+import { bindBlameModel, blameMetaOf, configureBlame } from './git-blame-hover'
 import { editorOptions, fileName, languageFor } from './monaco'
 import { monaco } from './monaco-runtime'
 import { useSharedState } from './ui-state'
@@ -105,6 +107,22 @@ export function GitDiffEditor({
       renderGutterMenu: false
     })
     editorRef.current = editor
+    // 光标在哪一侧的哪一行，就在那一行尾显示这一行的作者、时间与提交说明（与普通
+    // 文件编辑器的当前行 blame 一致）；两侧各自按模型登记的 blame 口径去查。
+    const lineBlameControllers = [editor.getOriginalEditor(), editor.getModifiedEditor()].map(
+      (sideEditor) =>
+        createLineBlameController({
+          editor: sideEditor,
+          cursorStops: monaco.editor.InjectedTextCursorStops.None,
+          prepare(model, line) {
+            const meta = blameMetaOf(model)
+            const request = meta && blameRequest(meta.blame, line)
+            if (!request) return null
+            return (expectedText) =>
+              window.mica.git.blame(meta.cwd, meta.path, { ...request, expectedText })
+          }
+        })
+    )
     const session = createGitDiffSession({
       editor,
       readFile: (directory, path, base) => window.mica.git.file(directory, path, base),
@@ -138,6 +156,7 @@ export function GitDiffEditor({
     return () => {
       observer.disconnect()
       subscription.dispose()
+      for (const controller of lineBlameControllers) controller.dispose()
       session.dispose()
       editor.dispose()
       editorRef.current = null
@@ -239,7 +258,7 @@ export function GitDiffEditor({
               className="min-w-0 flex-1 truncate px-1 text-fg-muted"
               title={
                 comparisonLabel
-                  ? `${comparisonLabel}\n悬停代码可查看该行的作者、提交与时间`
+                  ? `${comparisonLabel}\n光标所在行显示作者、提交与时间，悬停查看详情`
                   : ''
               }
             >

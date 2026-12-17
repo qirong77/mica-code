@@ -5,6 +5,27 @@ export function reviewScope(root, base) {
   return JSON.stringify([root || '', base?.ref || 'auto', base?.head || '', !!base?.direct])
 }
 
+/**
+ * 这份比较的「原始 / 修改后」各是哪份内容（`git:file` 的 base 参数）。
+ * 提交对提交时两边都是提交；否则修改后一侧是工作区、原始一侧是基线提交。
+ */
+export function reviewCompareBase(repository) {
+  return repository?.headHash
+    ? {
+        // 提交对提交：比较点与目标提交都在仓库对象库里，工作区一个字节都不读。
+        mode: 'refs',
+        ref: repository.compareRef,
+        head: repository.headHash,
+        headLabel: repository.headLabel || repository.head,
+        label: repository.baseLabel || 'HEAD'
+      }
+    : {
+        mode: 'snapshot',
+        ref: repository?.compareRef,
+        label: repository?.baseLabel || 'HEAD'
+      }
+}
+
 export function isFileReviewed(file, reviewed) {
   return !!file?.fingerprint && reviewed?.[file.path] === file.fingerprint
 }

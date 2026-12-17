@@ -4,6 +4,7 @@ import {
   isFileReviewed,
   openReviewTabs,
   reconcileReviewTabs,
+  reviewCompareBase,
   reviewScope,
   updateReviewed
 } from './git-review'
@@ -62,5 +63,27 @@ describe('comparison review state', () => {
     expect(closeReviewTab({ tabs, active: 'c' }, 'c').active).toBe('b')
     expect(closeReviewTab({ tabs, active: 'a' }, 'b').active).toBe('a')
     expect(closeReviewTab({ tabs: [{ path: 'a' }], active: 'a' }, 'a').active).toBeNull()
+  })
+  test('提交对提交按两份提交读，工作区比较按快照读', () => {
+    expect(
+      reviewCompareBase({
+        compareRef: 'base-sha',
+        baseLabel: 'master',
+        headHash: 'head-sha',
+        head: 'feature',
+        headLabel: 'feature'
+      })
+    ).toEqual({
+      mode: 'refs',
+      ref: 'base-sha',
+      head: 'head-sha',
+      headLabel: 'feature',
+      label: 'master'
+    })
+    expect(reviewCompareBase({ compareRef: 'base-sha', baseLabel: 'master' })).toEqual({
+      mode: 'snapshot',
+      ref: 'base-sha',
+      label: 'master'
+    })
   })
 })

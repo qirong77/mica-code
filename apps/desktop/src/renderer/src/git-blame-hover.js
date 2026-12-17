@@ -41,6 +41,11 @@ export function bindBlameModel(monaco, model, meta) {
   ensureProvider(monaco, model.getLanguageId())
 }
 
+/** diff 模型登记的 blame 口径（原始 / 修改后各自是哪份内容）；普通文件的模型没有。 */
+export function blameMetaOf(model) {
+  return models.get(model) || null
+}
+
 /** 读 blame 的实现只在这里绑定一次（`window.mica.git.blame`）。 */
 export function configureBlame(read) {
   resolver = createBlameResolver(read)

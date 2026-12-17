@@ -37,14 +37,13 @@ export function savedFilePath(tab, model) {
   return tab.diskPath
 }
 
-/** The decoration belongs to the editor, not the document/clipboard/undo history. */
-export function createCurrentLineBlameController({
-  editor,
-  cursorStops,
-  read,
-  getPath,
-  delayMs = 200
-}) {
+/**
+ * 光标停在哪一行，就在那一行尾画一段「作者，时间 • 提交说明」。
+ * `prepare(model, line)` 返回 `null` 表示这一行没有可查的 blame；否则返回
+ * `(expectedText) => Promise<entry>`，按当前行文本核对结果，避免给过期的行贴标签。
+ * 装饰属于编辑器，不属于文档 / 剪贴板 / 撤销历史。
+ */
+export function createLineBlameController({ editor, cursorStops, prepare, delayMs = 200 }) {
   const decorations = editor.createDecorationsCollection()
   let timer
   let generation = 0
@@ -60,13 +59,12 @@ export function createCurrentLineBlameController({
     const line = editor.getPosition()?.lineNumber
     activeLine = line
     if (!model || !line) return
-    const path = getPath(model)
-    if (!path) return
+    const load = prepare(model, line)
+    if (!load) return
     const isCurrent = () =>
       request === generation &&
       editor.getModel() === model &&
-      editor.getPosition()?.lineNumber === line &&
-      getPath(model) === path
+      editor.getPosition()?.lineNumber === line
     timer = setTimeout(async () => {
       if (!isCurrent()) return
       const column = model.getLineMaxColumn(line)
@@ -74,7 +72,7 @@ export function createCurrentLineBlameController({
       if (column > 16_384) return
       let entry
       try {
-        entry = await read(path, { line, expectedText: model.getLineContent(line) })
+        entry = await load(model.getLineContent(line))
       } catch {
         return // unavailable repository, connection, etc.: no UI error for optional blame
       }
@@ -120,4 +118,24 @@ export function createCurrentLineBlameController({
       decorations.clear()
     }
   }
+}
+
+/** 普通文件编辑器：按文件路径读工作区那份的 blame。 */
+export function createCurrentLineBlameController({
+  editor,
+  cursorStops,
+  read,
+  getPath,
+  delayMs = 200
+}) {
+  return createLineBlameController({
+    editor,
+    cursorStops,
+    delayMs,
+    prepare(model, line) {
+      const path = getPath(model)
+      if (!path) return null
+      return (expectedText) => read(path, { line, expectedText })
+    }
+  })
 }
