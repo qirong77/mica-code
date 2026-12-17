@@ -169,9 +169,8 @@ const pluginTree = `~/.mica/plugins/
             <code>browser-control</code>
           </td>
           <td>
-            模型通过 <code>browser_control</code> 驱动受控浏览器，系统提示词会要求网页任务优先用它而不是
-            外部 Chrome 工具。随插件附带 Chrome cookie 双向同步：安装扩展后自动同步登录态，不需要全磁盘
-            访问或钥匙串授权。
+            模型通过 <code>browser_control</code> 驱动受控浏览器，系统提示词会要求网页任务优先用它而不是 外部 Chrome
+            工具。随插件附带 Chrome cookie 双向同步：安装扩展后自动同步登录态，不需要全磁盘 访问或钥匙串授权。
           </td>
         </tr>
         <tr>
@@ -192,6 +191,39 @@ const pluginTree = `~/.mica/plugins/
           <td>
             模型在输入框上方放一排按钮：打开页面（默认用受控浏览器）、把一段话放进输入框、开新会话跑一段提示词、打开文件。
             按钮只属于当前会话，切换对话就换一套。
+          </td>
+        </tr>
+        <tr>
+          <td>给会话分类整理</td>
+          <td>
+            <code>session-tags</code>
+          </td>
+          <td>在侧栏会话行右键「标签」展开二级菜单，勾选即打标；预置待办 / 稍后 / 参考，也可以添加或删除标签。</td>
+        </tr>
+        <tr>
+          <td>到点自动跑一次任务</td>
+          <td>
+            <code>scheduled-tasks</code>
+          </td>
+          <td>
+            Settings
+            之后的「定时任务」整页：每条任务有名称、指令、工作目录与频率，到点开一条普通新会话执行，可查看历史与结果会话。
+          </td>
+        </tr>
+        <tr>
+          <td>读任意一条已落盘的会话</td>
+          <td>
+            <code>session-inspect</code>
+          </td>
+          <td>按会话 id 只读查看状态、轮次索引、正文与工具调用；不驱动、不接管，也不占用会话租约。</td>
+        </tr>
+        <tr>
+          <td>把说的话写进草稿</td>
+          <td>
+            <code>voice-input</code>
+          </td>
+          <td>
+            输入框里的麦克风用本机 Fun-ASR-Nano 模型离线转写，音频不出本机。默认停用，启用后首次使用需下载语音模型。
           </td>
         </tr>
       </tbody>
