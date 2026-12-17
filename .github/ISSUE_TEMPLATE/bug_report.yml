@@ -1,0 +1,58 @@
+name: 问题反馈
+description: 报告缺陷或异常行为
+title: '[Bug] '
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！提交前请确认没有粘贴 API key、令牌、会话正文或其他凭据。
+  - type: input
+    id: version
+    attributes:
+      label: Mica 版本
+      description: 终端运行 `mica --version`；桌面端可在设置页查看
+      placeholder: 例如 0.1.x
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: 系统与环境
+      placeholder: macOS 15.x (Apple Silicon) / Ubuntu 24.04 / Node.js 22.x
+    validations:
+      required: true
+  - type: dropdown
+    id: entry
+    attributes:
+      label: 使用入口
+      options:
+        - 终端 TUI（mica）
+        - 桌面应用（apps/desktop）
+        - Web 工作区
+        - 自动化（mica exec / app-server）
+        - 其他
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: 现象与复现步骤
+      description: 请说明操作顺序、预期结果和实际结果；界面问题可附截图。
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 相关日志或报错
+      description: 请先确认已去除 API key、令牌、会话正文与个人路径。
+      render: text
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: 提交前确认
+      options:
+        - label: 已阅读 README 与使用文档，并搜索过已有 issue
+          required: true
+        - label: 内容中不包含 API key、凭据或隐私信息
+          required: true

@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="./apps/desktop/resources/icon.svg" width="64" height="64" alt="Mica Code">
+  <img src="./apps/desktop/resources/icon.svg" width="88" height="88" alt="Mica Code">
 </p>
 
 <h1 align="center">Mica Code</h1>
@@ -14,46 +14,49 @@
   <a href="https://qirong77.github.io/mica-code/docs/">文档</a> ·
   <a href="https://qirong77.github.io/mica-code/docs/getting-started/">快速开始</a> ·
   <a href="https://github.com/qirong77/mica-code/releases/latest">CLI 下载</a> ·
-  <a href="https://github.com/qirong77/mica-code/issues">问题反馈</a>
+  <a href="https://github.com/qirong77/mica-code/issues">问题反馈</a> ·
+  <a href="./README.en.md">English</a>
 </p>
 
 <p align="center">
   <a href="https://github.com/qirong77/mica-code/actions/workflows/build-binaries.yml"><img alt="Build" src="https://github.com/qirong77/mica-code/actions/workflows/build-binaries.yml/badge.svg"></a>
-  <img alt="Node.js 22+" src="https://img.shields.io/badge/Node.js-22%2B-334155?labelColor=17212d">
+  <a href="https://github.com/qirong77/mica-code/actions/workflows/deploy-pages.yml"><img alt="Docs" src="https://github.com/qirong77/mica-code/actions/workflows/deploy-pages.yml/badge.svg"></a>
+  <img alt="Node.js 22.19+" src="https://img.shields.io/badge/Node.js-22.19%2B-334155?labelColor=17212d">
   <a href="https://github.com/qirong77/mica-code/releases"><img alt="CLI: macOS / Linux" src="https://img.shields.io/badge/CLI-macOS%20%2F%20Linux-087d96?labelColor=17212d"></a>
+  <img alt="Desktop: Electron + React" src="https://img.shields.io/badge/Desktop-Electron%20%2B%20React-087d96?labelColor=17212d">
 </p>
 
-Mica 是一个可以实际动手的 coding agent：阅读项目、修改代码、运行命令和测试，再把过程与结果交给你审阅。在终端、桌面或浏览器里推进任务，也可以将同一套执行能力接入脚本和客户端。
-
-## 文档
-
-按照手头的任务选择入口，完整目录见 [Mica 文档](https://qirong77.github.io/mica-code/docs/)。
-
-| 我想…… | 从这里开始 |
-| --- | --- |
-| 安装并连接模型 | [快速开始](https://qirong77.github.io/mica-code/docs/getting-started/) · [模型与配置](https://qirong77.github.io/mica-code/docs/configuration/) |
-| 在工作区中完成任务 | [日常开发流程](https://qirong77.github.io/mica-code/docs/workflows/) · [桌面与浏览器](https://qirong77.github.io/mica-code/docs/desktop/) · [命令与快捷键](https://qirong77.github.io/mica-code/docs/commands/) |
-| 连接其他设备或扩展能力 | [远程与手机访问](https://qirong77.github.io/mica-code/docs/remote-access/) · [插件与能力管理](https://qirong77.github.io/mica-code/docs/plugins/) · [Skills、MCP 与角色](https://qirong77.github.io/mica-code/docs/extensions/) |
-| 集成或了解内部设计 | [自动化与协议](https://qirong77.github.io/mica-code/docs/headless/) · [架构概览](https://qirong77.github.io/mica-code/docs/architecture/) · [设计文档](./docs/README.md) |
-
-文档以当前仓库源码为准；已发布 CLI 的功能可能有所不同，可用 `mica --version` 查看版本并对照 [Release 说明](https://github.com/qirong77/mica-code/releases)。
+Mica Code 是一个可以实际动手的 coding agent：阅读项目、修改代码、运行命令和测试，再把过程与结果交给你审阅。它不绑定某一家模型服务，也不限定入口——在终端 TUI、桌面与 Web 工作区、手机或 Headless API 里，推进同一件事。
 
 <p align="center">
   <img src="./images/app-chat.png?v=3bcd4ffe" width="1100" alt="Mica 工作区：在示例项目中查看任务过程、代码与验证结果">
 </p>
 <p align="center"><sub>截图来自真实运行时。</sub></p>
 
-## 围绕真实任务构建
+## 能力一览
 
-- **从理解到验证**：搜索和引用文件、修改代码、运行 Shell 或交互式终端，并查看实际输出。
-- **为长任务保留线索**：恢复或分叉会话，把跨会话的偏好和项目约定写进项目指令或 Skill。
-- **缓存优先的上下文**：保持请求前缀稳定，先在本地清理冗长工具输出，再按需生成模型摘要。用 `/context` 查看当前占用，压缩完成后即可看到新的估算。实际缓存效果取决于模型服务。
-- 设置 `MICA_SESSION_SERVICE_URL` 后，CLI、Headless app-server 和 Desktop 进入严格云会话模式：session、usage 与插件状态只写 Session Service；任一请求失败都显式报错。Desktop 还要求 `MICA_CLI_PATH` 指向同一协议的 CLI。
-- **让工作并行推进**：用子代理分担探索、实现、审查和测试；用 Subagent 派一条可以持续追问的独立子会话。
-- **选择适合的入口**：终端 TUI、桌面与 Web 工作区、手机连接、Headless 自动化，各自面向不同工作场景。
-- **组合自己的工具**：连接兼容模型服务和 MCP，用 Skills、角色与插件复用工作方法。
+| 模块       | 你能得到什么                                                                                                                 |
+| ---------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| 入口       | 终端 TUI · 桌面与 Web 工作区 · 手机与远程访问 · `mica exec` / `mica app-server`                                              |
+| 模型       | 任何支持工具调用的兼容服务：Chat Completions、Responses、Anthropic Messages、Google Generative AI 四种协议，模型列表手动配置 |
+| 工作方式   | 搜索与引用文件、修改代码、运行 Shell 或交互式终端、查看真实输出；需要时分派子代理并行探索、实现与审查                        |
+| 上下文     | 缓存优先：保持请求前缀稳定，先在本地清理冗长的工具输出，再按需生成模型摘要；`/context` 查看当前占用                          |
+| 规则与扩展 | `AGENT.md` 项目指令、Skills、角色、MCP、插件；官方插件 23 个，也能写自己的                                                   |
+| 会话       | 默认本地 SQLite（`~/.mica`），或自建 Session Service 云会话；支持恢复、分叉、分享链接与跨设备接续                            |
+| 平台       | CLI：macOS / Linux（Apple Silicon、Intel、x64 / ARM64 Linux）；桌面与 Web 从源码运行；Windows 走源码入口                     |
 
-[看看一次开发任务如何推进 →](https://qirong77.github.io/mica-code/docs/workflows/)
+## 文档
+
+按照手头的任务选择入口，完整目录见 [Mica 文档](https://qirong77.github.io/mica-code/docs/) 与 [docs/README.md](./docs/README.md)。
+
+| 我想……                 | 从这里开始                                                                                                                                                                                                                      |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 安装并连接模型         | [快速开始](https://qirong77.github.io/mica-code/docs/getting-started/) · [模型与配置](https://qirong77.github.io/mica-code/docs/configuration/)                                                                                 |
+| 在工作区中完成任务     | [日常开发流程](https://qirong77.github.io/mica-code/docs/workflows/) · [桌面与浏览器](https://qirong77.github.io/mica-code/docs/desktop/) · [命令与快捷键](https://qirong77.github.io/mica-code/docs/commands/)                 |
+| 连接其他设备或扩展能力 | [远程与手机访问](https://qirong77.github.io/mica-code/docs/remote-access/) · [插件与能力管理](https://qirong77.github.io/mica-code/docs/plugins/) · [Skills、MCP 与角色](https://qirong77.github.io/mica-code/docs/extensions/) |
+| 集成或了解内部设计     | [自动化与协议](https://qirong77.github.io/mica-code/docs/headless/) · [架构概览](https://qirong77.github.io/mica-code/docs/architecture/) · [交互式架构图](https://qirong77.github.io/mica-code/architecture/)                  |
+
+文档以当前仓库源码为准；已发布 CLI 的功能可能有所不同，可用 `mica --version` 查看版本并对照 [Release 说明](https://github.com/qirong77/mica-code/releases)。
 
 ## 安装并完成第一个任务
 
@@ -164,7 +167,36 @@ mica app-server
 - **MCP 与角色**：连接外部服务与工具，为规划、实现或审查选择合适的工作方式。
 - **插件与会话能力**：管理官方和用户插件，在会话设置中选择工具、Skills 和 MCP；Capabilities 可查看当前会话实际携带的能力与完整提示词，按插件或段落控制注入并编辑正文。部分插件设置可以按会话覆盖。
 
+常用官方插件（完整清单与开发约定见 [plugins/README.md](./plugins/README.md)）：
+
+| 插件                                               | 作用                                                 |
+| -------------------------------------------------- | ---------------------------------------------------- |
+| `subagent`                                         | 派生独立的 Mica 会话去干活并持续观测、追问和收尾     |
+| `browser-control`                                  | 让模型驱动 Mica 内真实浏览器；附带 Chrome 登录态同步 |
+| `terminal-control`                                 | 让模型读写真实交互终端（TUI、REPL、SSH）             |
+| `computer-use`                                     | 让模型操作 macOS 桌面：元素树、截图与键鼠            |
+| `web-search`                                       | 通过 SearXNG 搜索，再用 `web_fetch` 读页面           |
+| `session-compact`                                  | 会话压缩：快速、强力或模型摘要，手动触发             |
+| `scheduled-tasks`                                  | 在指定工作目录定时运行 Mica，查看执行记录            |
+| `voice-input`                                      | 本机离线的语音输入，转写到草稿                       |
+| `session-tags` · `session-rename` · `reply-digest` | 会话标签、自动起标题、长回复摘要                     |
+
 从[插件与能力管理](https://qirong77.github.io/mica-code/docs/plugins/)或 [Skills、MCP 与角色](https://qirong77.github.io/mica-code/docs/extensions/)开始。
+
+## 架构与源码
+
+| 目录                                                        | 内容                                                                                      |
+| ----------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| [`apps/cli`](./apps/cli)                                    | 交互式终端、`mica exec` 与 `mica app-server`                                              |
+| [`apps/desktop`](./apps/desktop)                            | Electron 外壳、Node Web 运行时与 React 工作区 [说明](./apps/desktop/README.md)            |
+| [`apps/config-web`](./apps/config-web)                      | 配置页面的浏览器宿主                                                                      |
+| [`apps/session-service`](./apps/session-service)            | 独立会话服务：单账号 SQLite + 对象目录，客户端只经 HTTP 访问                              |
+| [`apps/website`](./apps/website)                            | 官网与文档站（Astro）                                                                     |
+| [`packages/`](./packages)                                   | 运行时、模型适配、工具、插件机制与共享组件，见 [packages/README.md](./packages/README.md) |
+| [`plugins/`](./plugins)                                     | 随产品分发的官方插件，见 [plugins/README.md](./plugins/README.md)                         |
+| [`docs/`](./docs/README.md) · [`blogs/`](./blogs/README.md) | 设计参考、协议说明与开发记录                                                              |
+
+会话通过统一数据协议落在本地 SQLite 或云 Session Service；终端、桌面与自动化共用同一套模型适配、工具与会话能力。设计细节、模块边界与扩展入口见 [agent/](./agent/) 下的模块文档与[架构概览](https://qirong77.github.io/mica-code/docs/architecture/)。
 
 ## 从源码运行与参与开发
 
@@ -188,9 +220,13 @@ bun run test -- packages/mica-agent/prompt/index.test.ts
 
 应用位于 `apps/`，共享能力在 `packages/`，官方插件在 `plugins/`。修改前阅读[维护者手册](./AGENT.md)，行为变化与文档一起更新。
 
-| 入口 | 内容 |
-| --- | --- |
-| [设计文档](./docs/README.md) · [共享包索引](./packages/README.md) | 协议、运行时和包的公开入口 |
-| [架构概览](https://qirong77.github.io/mica-code/docs/architecture/) · [交互架构图](https://qirong77.github.io/mica-code/architecture/) | 执行链路、应用边界与源码导航 |
-| [开发记录](./blogs/README.md) | 设计取舍与实现过程 |
-| [问题反馈](https://github.com/qirong77/mica-code/issues) | Bug 报告、使用问题与改进建议 |
+## 参与贡献
+
+- 提交前先搜索是否已有相同 issue；反馈问题时请附上 Mica 版本、系统、使用入口（CLI / 桌面 / Web）与复现步骤。
+- **不要**粘贴 API key、会话内容、订阅地址或任何个人访问凭据。
+- 代码改动请运行 `bun run typecheck` 与相关测试；网站或文档改动请运行 `apps/website` 的 `bun run check` 与 `bun run format:check`。
+- 文档按「产品介绍放 README 与官网首页、操作步骤放官网文档源码、设计细节放 `docs/` 与包 README」维护，完整约定见 [docs/README.md](./docs/README.md#文档维护) 与 [AGENT.md](./AGENT.md)。
+
+## 致谢
+
+Mica Code 建立在不少开源工作之上：模型访问层使用 [pi-ai](https://github.com/earendil-works/pi)；终端界面基于 vendored 的 [Ink](https://github.com/vadimdemedes/ink)；官网与配置界面使用 [Astro](https://astro.build/)、[React](https://react.dev/) 与 [Arco Design](https://arco.design/)；桌面工作区基于 [Electron](https://www.electronjs.org/) 与 [Monaco Editor](https://microsoft.github.io/monaco-editor/)。
