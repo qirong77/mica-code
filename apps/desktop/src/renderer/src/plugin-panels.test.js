@@ -53,11 +53,11 @@ test('only declared dynamic/status/shortcut panels participate in quickbar polli
 })
 
 test('collects Todo-style plan docks and skips empty ones', () => {
-  const plan = { title: 'Goal', items: [{ label: '验收一', status: 'pending' }] }
-  expect(pluginPanelPlans([{ id: 'goal' }, { id: 'skip' }], { goal: plan, skip: { title: 'x', items: [] } })).toEqual([
-    { panel: { id: 'goal' }, plan, key: 'goal' }
+  const plan = { title: 'Thread', items: [{ label: '一项', status: 'pending' }] }
+  expect(pluginPanelPlans([{ id: 'thread' }, { id: 'skip' }], { thread: plan, skip: { title: 'x', items: [] } })).toEqual([
+    { panel: { id: 'thread' }, plan, key: 'thread' }
   ])
-  expect(pluginPanelPlans([], { goal: plan })).toEqual([])
+  expect(pluginPanelPlans([], { thread: plan })).toEqual([])
 })
 
 const plugin = (overrides = {}) => ({
@@ -303,7 +303,7 @@ describe('selectPluginPanels', () => {
 
   test('carries plan through so the bar keeps polling a Todo-style dock view', () => {
     const panels = selectPluginPanels(
-      [plugin({ desktopPanel: { label: 'Goal', roles: [], plan: true } })],
+      [plugin({ desktopPanel: { label: 'Thread', roles: [], plan: true } })],
       'default'
     )
     expect(panels[0].plan).toBe(true)

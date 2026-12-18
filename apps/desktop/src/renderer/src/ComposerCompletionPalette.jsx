@@ -179,7 +179,7 @@ export default function ComposerCompletionPalette({
 /**
  * 候选的类型标记。
  *
- * 只认 `/` 浮层里的这几类：skill、MCP server、模式（`mode`，如 Goal）与插件声明的条目（`prompt`）。`@` 文件补全的
+ * 只认 `/` 浮层里的这几类：skill、MCP server、模式（`mode`，如 Thread）与插件声明的条目（`prompt`）。`@` 文件补全的
  * `file` 不画标记——那里一整屏都是文件，标一排「file」只是噪声。
  */
 // 标签只管「这一条是什么」：来源（`mica · plugin ·`）在悬停提示里说清归属，所以不另设一枚

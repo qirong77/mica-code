@@ -8,7 +8,7 @@ import { composerSpans, leadingCommand } from './composer-markdown'
 import { prefixPanelDraft } from './plugin-panels'
 
 const commands = [
-  { name: 'goal', insert: '/goal ', description: '写下期望的结果' },
+  { name: 'thread', insert: '/thread ', description: '选择一个 Thread 开始本轮' },
   { name: 'review', insert: '/review ' },
   { name: 'prompt', insert: '请帮我检查…' }
 ]
@@ -112,42 +112,42 @@ describe('desktop composer', () => {
 
 describe('plugin command at the start of a prompt', () => {
   test('only recognizes complete, visible plugin prefixes, with no action dispatch', () => {
-    for (const text of ['/goal x', '/goal resume 新要求', '  /GOAL\n细节', '/review src/a.ts']) {
+    for (const text of ['/thread x', '/thread resume 新要求', '  /THREAD\n细节', '/review src/a.ts']) {
       const prefix = leadingCommand(text, commands)
       expect(text.slice(prefix.from, prefix.to)).toBe(text.trim().split(/\s/)[0])
     }
     for (const text of [
-      '/go',
-      '/goal',
-      '/goals x',
-      '/goal/path x',
-      '参考 /goal x',
-      'a\n/goal x',
+      '/th',
+      '/thread',
+      '/threads x',
+      '/thread/path x',
+      '参考 /thread x',
+      'a\n/thread x',
       '/prompt x'
     ]) {
       expect(leadingCommand(text, commands)).toBeNull()
     }
-    expect(leadingCommand('/goal x', [])).toBeNull()
+    expect(leadingCommand('/thread x', [])).toBeNull()
   })
 
   test('shows the plugin hint after completion without including it in the text', () => {
-    const state = stateOf('/goal ')
+    const state = stateOf('/thread ')
     const [prefix, hint] = widgets(state)
-    expect(prefix.widget.span.label).toBe('/goal')
+    expect(prefix.widget.span.label).toBe('/thread')
     expect(hint.widget.text).toBe(commands[0].description)
-    expect(state.sliceDoc()).toBe('/goal ')
-    expect(widgets(stateOf('/goal status'))).toHaveLength(1)
+    expect(state.sliceDoc()).toBe('/thread ')
+    expect(widgets(stateOf('/thread status'))).toHaveLength(1)
   })
 
   test('preserves a multiline draft and its links on panel insertion and prefix removal', () => {
     const body = '用 [skill:a](/a)\n检查 `hello`'
-    const prefix = prefixPanelDraft('/goal', body)
-    const state = stateOf(prefixPanelDraft('/goal', prefix))
-    expect(state.sliceDoc()).toBe(`/goal ${body}`)
+    const prefix = prefixPanelDraft('/thread', body)
+    const state = stateOf(prefixPanelDraft('/thread', prefix))
+    expect(state.sliceDoc()).toBe(`/thread ${body}`)
     expect(widgets(state).map((x) => x.widget.span.kind)).toEqual(['command', 'skill'])
     for (const [key, caret] of [
       ['Delete', 0],
-      ['Backspace', 6]
+      ['Backspace', 8]
     ]) {
       const atEdge = select(state, caret)
       expect(atEdge.update(act(atEdge, key)).state.sliceDoc()).toBe(body)

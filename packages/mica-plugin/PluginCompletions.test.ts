@@ -30,7 +30,7 @@ describe('readPluginCompletions', () => {
     ]);
   });
 
-  it('支持把条目声明成 mode（Goal 这类模式入口），其余值直接拒绝', () => {
+  it('支持把条目声明成 mode（Thread 这类模式入口），其余值直接拒绝', () => {
     const mode = readPluginCompletions([entry({ kind: 'mode' })]);
     expect(mode.ok).toBe(true);
     if (mode.ok) expect(mode.value[0].kind).toBe('mode');

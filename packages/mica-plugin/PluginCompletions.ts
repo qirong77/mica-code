@@ -22,7 +22,7 @@ export type PluginCompletion = {
   description: string;
   /** 选中后插进输入框的正文。 */
   insert: string;
-  /** 条目类型：`prompt` 是普通插件条目，`mode` 是 `/` 浮层里的模式（如 Goal）。 */
+  /** 条目类型：`prompt` 是普通插件条目，`mode` 是 `/` 浮层里的模式（如 Thread）。 */
   kind: 'prompt' | 'mode';
   /** 只在这些角色下出现；空数组表示所有角色。 */
   roles: string[];

@@ -135,7 +135,7 @@ Capabilities 可按插件查看实际工具、技能和提示词贡献。工具�
 
 ### completions（`/` 里的条目）
 
-输入框 `/` 里的条目用清单 `completions` 声明（`[{ name, description?, insert, kind?, roles? }]`，`name` 不能带空白——`/` 后面的查询按空白截断）：选中只往输入框插 `insert` 那段文本，不执行动作，`/` 是补全而不是命令面板。`kind` 缺省为 `prompt`（普通插件条目）；`kind: "mode"` 标出模式类入口（如 Goal），在桌面端 `/` 浮层里有独立的 **Mode** 筛选与 `Mode` 节，不并入收起的「插件」组。写清单而不是运行期注册，是为了**没有会话宿主时也能列出来**（刚打开应用、还没跑过任何一轮）：宿主只读官方清单（编译进产物）与 `$MICA_HOME/plugins/*/plugin.json`，不导入插件入口（`host/plugin-completions-core.js`，渲染层并入 `/` 的同一套评分）。停用插件、角色不匹配都跳过；重名只留先出现的那条（用户插件排在官方前面）。
+输入框 `/` 里的条目用清单 `completions` 声明（`[{ name, description?, insert, kind?, roles? }]`，`name` 不能带空白——`/` 后面的查询按空白截断）：选中只往输入框插 `insert` 那段文本，不执行动作，`/` 是补全而不是命令面板。`kind` 缺省为 `prompt`（普通插件条目）；`kind: "mode"` 标出模式类入口（如 Thread），在桌面端 `/` 浮层里有独立的 **Mode** 筛选与 `Mode` 节，不并入收起的「插件」组。写清单而不是运行期注册，是为了**没有会话宿主时也能列出来**（刚打开应用、还没跑过任何一轮）：宿主只读官方清单（编译进产物）与 `$MICA_HOME/plugins/*/plugin.json`，不导入插件入口（`host/plugin-completions-core.js`，渲染层并入 `/` 的同一套评分）。停用插件、角色不匹配都跳过；重名只留先出现的那条（用户插件排在官方前面）。
 
 ### desktop（入口、整页、面板）与会话菜单（sessionMenu）
 
@@ -245,8 +245,6 @@ macOS 浮窗只取键盘焦点、不连带唤起主应用；原生窗口策略�
 **禁止原生 `<select>` / `type="date"` / `type="checkbox"`**：它们的弹层与外观由系统绘制，在浮层和内嵌视图里会飘出控件、几百个选项时铺满整屏，也和旁边的共享控件对不齐；也确实存在不了的形态（多行截断的行按钮、页签、导航项）才用结构化 `<button>` + 自己的布局类，而不是重画一个按钮控件。要新控件先加到 `web/components/Ui.tsx`（或同目录的独立组件）再从 `web/index.tsx` 导出，别在页面、面板或插件里各写一套——同一应用里三种按钮高度比样式不统一更糟的是每次改都要改两处。
 
 ## 官方插件
-
-`goal` 通过 `turn:before` 的 `control` 在显式 `/goal` 轮次绑定执行和验收策略，按 owner、输入对象和会话隔离。`ctx.sessionState` 保存条件、进度和结论，只有显式恢复能继续中断的目标。验收不在 `turn:after` 提交新消息。桌面快捷栏与卡片使用 `dynamicShortcuts`，面板 `composePrefix` 配合 `compose` 保留用户草稿。用户操作和预算见 `plugins/goal/README.md`。
 
 `thread` 是可复用的任务上下文：thread 文本目录在 `$MICA_HOME/threads/<id>/`（`thread.md` 自足 + `records/` + `meta.json`，只存文本、只在本机），绑定存在会话 `pluginState.thread`（进入运行时的 thread.md 快照），`ctx.prompt.section` 每轮注入快照与操作约定；工具 `thread_read` 读子文档与记录、`thread_record_write` 追加记录并刷新 thread.md 的「最近做了些什么」索引（最近 5 条），模型没写时 `turn:after` 兜底记一条。桌面用计划侧栏（清单 `desktop.panel.plan`，视图 `view.plan`：`itemsTitle` 是「最近做了些什么」、`showProgress: false` 不画进度条，`sections` 是 thread.md 的各小节，底部按钮只有「最新记录」；未绑定时侧栏是可选 Thread 的清单与选择按钮，`defaultOpen: false` 不自动展开），并声明 `desktop.panel.tag` 在输入框下方动作栏显示 Thread 名标签；`/thread <名字> [要求]` 一步绑定并发送。**绑定后本会话固定**：不能退出（`/thread off` 与 `off` 动作只回拒绝）、不能换别的 Thread（二级菜单只回显当前项 `已固定` 且不可点），要换请新开会话。宿主对角色同样锁定（`AgentRuntime.setRole` 在会话角色不是 default 后拒绝切换，输入框的 `/role`、角色选择器、Tab 与「+」菜单切换角色都按锁定处理）。存储按会话存储同一规则选后端（`createThreadRepository`：`sessionServiceEnabled()` 为真走 Session Service 的 `GET/PUT /v1/threads/:id` 文档——`{ version: 1, files }` 文本文件快照、写入带 `expectedRevision` 的 CAS、409 重读重算；否则读写 `$MICA_HOME/threads/<id>/` 目录）。见 `plugins/thread/README.md`。
 

@@ -6,7 +6,6 @@ import computerUseSetup from '../../plugins/computer-use/index.js';
 import connectionsSetup from '../../plugins/connections/index.js';
 import floatingWindowSetup from '../../plugins/floatingwindow/index.js';
 import globalSearchSetup from '../../plugins/global-search/index.js';
-import goalSetup from '../../plugins/goal/index.js';
 import maccySetup from '../../plugins/mica-maccy/index.js';
 import micaServerSetup from '../../plugins/mica-server/index.js';
 import quickButtonsSetup from '../../plugins/quick-buttons/index.js';
@@ -58,7 +57,6 @@ const officialSetups: Record<string, MicaPlugin['setup']> = {
   connections: connectionsSetup,
   floatingwindow: floatingWindowSetup,
   'global-search': globalSearchSetup,
-  goal: goalSetup,
   'mica-maccy': maccySetup,
   'quick-buttons': quickButtonsSetup,
   'reply-digest': replyDigestSetup,

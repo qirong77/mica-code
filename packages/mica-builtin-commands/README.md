@@ -1,7 +1,5 @@
 # mica-builtin-commands
 
-官方 [Goal 插件](../../plugins/goal/README.md) 提供 `/goal <目标>`，支持 `status`、`pause`、`resume`、`edit`、`stop` 与 `help`。常驻宿主中的独立验收沿用同一轮会话，命令随插件启停。
-
 官方 [Thread 插件](../../plugins/thread/README.md) 提供 `/thread <名字> [本轮要求]`（选中可复用的任务上下文并开始这一轮）、`/thread list` 与 `/thread off`。Thread 只存本机 `$MICA_HOME/threads/` 文本，命令随插件启停。
 
 `mica-builtin-commands` 是 Mica Code 的内置命令与宿主扩展包。它定义全部产品命令实现（`commands/`）、运行期插件装配（`plugins/`，含 `command-*.ts`、MCP、message queue、文件 mention、`mica-code-app-notify.ts`、session-autonomy）、启动扩展（`startup/`，validate-config、process-diagnostics、file-plugins、model-effort-context）以及 command host 契约与运行时服务类型。运行期插件与启动扩展统一从本包 `index.ts` 导出。

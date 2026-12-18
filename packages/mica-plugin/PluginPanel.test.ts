@@ -101,7 +101,7 @@ describe('normalizePluginPanelView', () => {
   it('normalizes a Todo-style plan dock with bounded items and actions', () => {
     const plan = normalizePluginPanelView({
       plan: {
-        title: ' Goal ',
+        title: ' Thread ',
         status: ' 已暂停 ',
         tone: 'warn',
         defaultOpen: false,
@@ -114,7 +114,7 @@ describe('normalizePluginPanelView', () => {
       },
     }).plan!;
     expect(plan).toEqual({
-      title: 'Goal',
+      title: 'Thread',
       status: '已暂停',
       tone: 'warn',
       defaultOpen: false,
@@ -124,7 +124,7 @@ describe('normalizePluginPanelView', () => {
       ],
       actions: [{ id: 'pause.run1', label: '暂停', tone: 'primary' }],
     });
-    expect(normalizePluginPanelView({ plan: { title: 'Goal', items: [] } }).plan).toBeUndefined();
+    expect(normalizePluginPanelView({ plan: { title: 'Thread', items: [] } }).plan).toBeUndefined();
     expect(normalizePluginPanelView({ plan: { title: '', items: [{ label: 'x' }] } }).plan).toBeUndefined();
   });
 
@@ -141,12 +141,12 @@ describe('normalizePluginPanelView', () => {
     expect(plan.itemsTitle).toBe('最近做了些什么');
     expect(plan.showProgress).toBe(false);
     expect(plan.actions?.[0]).toEqual({ id: 'bind', key: 'cloud-data-perf', label: '使用', tone: 'primary' });
-    // 缺省仍是「验收进度」+ 进度条（Goal 的形态）
-    const goalPlan = normalizePluginPanelView({
-      plan: { title: 'Goal', items: [{ label: '一项', status: 'completed' }] },
+    // 缺省仍是「验收进度」+ 进度条（计划清单的缺省形态）
+    const defaultPlan = normalizePluginPanelView({
+      plan: { title: 'Thread', items: [{ label: '一项', status: 'completed' }] },
     }).plan!;
-    expect(goalPlan.itemsTitle).toBeUndefined();
-    expect(goalPlan.showProgress).toBeUndefined();
+    expect(defaultPlan.itemsTitle).toBeUndefined();
+    expect(defaultPlan.showProgress).toBeUndefined();
   });
 
   it('normalizes the composer submenu items (action/key/selected/disabled)', () => {

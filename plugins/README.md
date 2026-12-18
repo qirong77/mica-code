@@ -1,7 +1,5 @@
 # 官方插件
 
-[Goal](goal/README.md) 在常驻会话中提供 `/goal` 和右侧目标面板（`desktop.panel.plan` 与 `view.plan`），按实际证据独立验收，自动修复目标内遗漏。插件通过 `turn:before` 的 `control` 绑定本轮 `TurnPolicy`，使用会话插件状态保存目标。面板动作返回 `compose` 和 `composePrefix: true` 可以给现有输入加命令前缀，保留未发送的内容。
-
 [Thread](thread/README.md) 把一类反复要做的任务收成 `$MICA_HOME/threads/<id>/` 下的文本目录（`thread.md` + `records/` + `meta.json`）：`/thread <名字> [要求]`（Mode 补全）或「+」菜单选中后，每轮注入 `thread.md` 快照，收尾用 `thread_record_write`（模型没写时由 `turn:after` 兜底）追加一条记录并刷新「最近做了些什么」索引。桌面用计划侧栏（`desktop.panel.plan` 与 `view.plan`）展示，清单小节是最近记录、底部只有「最新记录」按钮；「+」菜单里 Thread 行展开二级菜单（`desktop.panel.submenu` 与 `view.submenu`）选 Thread，绑定后本会话固定（不能退出或切换），并在输入框下方动作栏显示 Thread 名标签（`desktop.panel.tag` + `view.tag`）。只存文本：本地模式读写 `$MICA_HOME/threads/`，云模式存到 Session Service 的 thread 文档（`/v1/threads`，带 revision CAS）。
 
 这里的每个目录都是一个随产品分发的插件。`packages/mica-official-plugins` 把它们静态登记成
@@ -573,7 +571,7 @@ export default function createWeb(ctx: PluginWebContext): PluginWebHandler {
 - `insert` 必填：选中就是把它插进输入框。它是给人看的提示词，不是命令——不要写「点了会执行
   什么」。
 - `kind` 缺省是 `prompt`（普通插件条目）；声明为 `mode` 的条目属于 Mode 分类（桌面端 `/`
-  浮层有独立的 Skill / MCP / Mode 筛选，Goal 就是一条 mode）。
+  浮层有独立的 Skill / MCP / Mode 筛选，Thread 就是一条 mode）。
 - `roles` 缺省表示所有角色都可见；声明了就只有那些角色的会话看得到（与面板、随包 skill 同一条
   门控）。停用的插件一律跳过。
 
@@ -1069,6 +1067,7 @@ ctx.desktop.panel({
   显示这一行。`ctx.ui.notice()` 在常驻宿主里只落进 notice 记录，用户点完按钮往往看不到。
 - 动作还能做两件「跨出面板一步」的事，插件只声明意图，页面去做：
   - `return { compose: '一整段提示词' }` 把文本放进**当前会话的输入框**，**不发送**。
+  - `return { compose: '…', composePrefix: true }`：这段 compose 文本是**给现有输入加命令前缀**（保留用户未发送的草稿，和草稿一起拼）。
     用户还能改、能删，按回车才算数——适合「先看一眼再决定发不发」的场合。
   - `return { newSession: { prompt, role?, cwd?, confirm? } }` 开一个**新会话**，把这段
     提示词作为它的第一条消息发出去。`confirm` 默认 `true`：页面先弹窗显示**完整提示词**

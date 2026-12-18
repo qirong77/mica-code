@@ -661,11 +661,11 @@ describe('parsePluginManifest desktop panel', () => {
   });
 
   it('reads plan so the page keeps polling a Todo-style dock view', () => {
-    const on = parsePluginManifest(base({ desktop: { panel: { label: 'Goal', plan: true } } }));
+    const on = parsePluginManifest(base({ desktop: { panel: { label: 'Thread', plan: true } } }));
     expect(on.ok).toBe(true);
     if (on.ok) expect(on.manifest.desktopPanel?.plan).toBe(true);
 
-    const off = parsePluginManifest(base({ desktop: { panel: { label: 'Goal' } } }));
+    const off = parsePluginManifest(base({ desktop: { panel: { label: 'Thread' } } }));
     expect(off.ok).toBe(true);
     if (off.ok) expect(off.manifest.desktopPanel?.plan).toBe(false);
 

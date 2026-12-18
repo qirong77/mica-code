@@ -23,13 +23,13 @@ $MICA_HOME/threads/cloud-data-perf/
 
 ## 界面与入口
 
-桌面端用宿主共享的**计划侧栏**（清单 `desktop.panel.plan: true`，视图 `view.plan`）显示 Thread，和 Goal 的右侧栏同一套控件：
+桌面端用宿主共享的**计划侧栏**（清单 `desktop.panel.plan: true`，视图 `view.plan`）显示 Thread：
 
 - **未绑定**：工具栏的侧栏按钮（或「+」菜单的 Thread 行）打开侧栏：卡片在「可选的 Thread」里列出现有 thread（名字 + 要干什么摘要），底部一排按钮点一下即选中；这块不自动展开（`defaultOpen: false`）。
 - **「+」菜单 → Thread**：二级菜单（`desktop.panel.submenu` + `view.submenu`）。未绑定时直接列出全部 Thread（名字 + 任务摘要），点一行即绑定；**一旦绑定，本会话就固定在这一个 Thread 上**：二级菜单只回显当前项（`已固定`、不可点），没有退出或切换到别的 Thread。
 - **已绑定**：侧栏自动展开（收起后工具栏留一个重新打开的按钮）。顶部是 `Thread` 与 thread 名的状态标；正文按 `thread.md` 的小节铺成卡片（`要干什么` 在最前）；「最近做了些什么」把最近 5 条记录列成带状态图标的清单（摘要 + 时间）；底部共享按钮只有**最新记录**（弹出最新一条 record 全文）——没有退出或切换。
 - **输入框下方动作栏的标签**：绑定时在角色选择器旁边出现一个只读 chip（`desktop.panel.tag` + `view.tag`），显示当前 Thread 名，悬停提示「本会话已固定，不能更换」，点了打开这个侧栏。
-- 输入框 `/` 的 **Mode** 组里有 `/thread`（`completions` 里声明 `kind: "mode"`），和 Goal 并列。
+- 输入框 `/` 的 **Mode** 组里有 `/thread`（`completions` 里声明 `kind: "mode"`）。
 
 | 入口 | 作用 |
 | --- | --- |

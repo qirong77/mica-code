@@ -6,7 +6,6 @@ import computerUseManifest from '../../plugins/computer-use/plugin.json';
 import connectionsManifest from '../../plugins/connections/plugin.json';
 import floatingWindowManifest from '../../plugins/floatingwindow/plugin.json';
 import globalSearchManifest from '../../plugins/global-search/plugin.json';
-import goalManifest from '../../plugins/goal/plugin.json';
 import maccyManifest from '../../plugins/mica-maccy/plugin.json';
 import micaServerManifest from '../../plugins/mica-server/plugin.json';
 import quickButtonsManifest from '../../plugins/quick-buttons/plugin.json';
@@ -53,7 +52,6 @@ export const officialPluginManifests: PluginManifest[] = [
   readManifest(connectionsManifest),
   readManifest(floatingWindowManifest),
   readManifest(globalSearchManifest),
-  readManifest(goalManifest),
   readManifest(maccyManifest),
   readManifest(quickButtonsManifest),
   readManifest(replyDigestManifest),

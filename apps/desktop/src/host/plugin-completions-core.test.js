@@ -49,12 +49,12 @@ describe('插件补全候选', () => {
     })
   })
 
-  it('Goal 是 mode 条目，出现在输入框的模式分类里', () => {
-    const entry = listPluginCompletions('').find((item) => item.name === 'goal')
+  it('Thread 是 mode 条目，出现在输入框的模式分类里', () => {
+    const entry = listPluginCompletions('').find((item) => item.name === 'thread')
     expect(entry).toMatchObject({
-      pluginId: 'goal',
+      pluginId: 'thread',
       kind: 'mode',
-      insert: '/goal '
+      insert: '/thread '
     })
   })
 
