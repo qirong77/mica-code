@@ -22,6 +22,17 @@ import {
 import { logger } from '@packages/mica-diagnostics/index.js';
 
 const LEASE_MS = 30_000;
+/**
+ * Lease renewal policy. Renewing early with a short per-attempt timeout leaves
+ * room for several attempts inside one TTL. When the renewal budget runs out,
+ * the same owner can still re-acquire the lease (the service grants it again
+ * after expiry unless another writer took it), so a lost response must not end
+ * the turn immediately: keep trying for a bounded grace window.
+ */
+const LEASE_RENEW_DELAY_DIVISOR = 4;
+const LEASE_ATTEMPT_TIMEOUT_MS = 5_000;
+const LEASE_RENEW_CYCLE_MS = 15_000;
+const LEASE_RECOVERY_GRACE_MS = 60_000;
 const READ_RETRY_DELAYS_MS = [200, 600] as const;
 /** Running leases are a UI hint; do not let a broken proxy hold the poll for 30s. */
 const RUNNING_TIMEOUT_MS = 8_000;
@@ -79,6 +90,13 @@ function isRevisionConflict(error: unknown): boolean {
   return error instanceof CloudSessionError &&
     error.status === 409 &&
     (error.code === 'revision_conflict' || /content revision is \d+; expected \d+/.test(error.message));
+}
+
+/** Another writer holds the session: retrying the same owner cannot succeed. */
+function isLeaseConflict(error: unknown): boolean {
+  return error instanceof CloudSessionError &&
+    error.status === 409 &&
+    (error.code === 'lease_conflict' || error.code === 'conflict');
 }
 
 export { sessionServiceEnabled as cloudSessionEnabled };
@@ -691,6 +709,7 @@ export class CloudTurnLease {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private closed = false;
   private leaseExpiresAt: number;
+  private graceUntil: number | undefined;
   failure: unknown;
   revision: number | undefined;
   usageCount: number | undefined;
@@ -726,19 +745,14 @@ export class CloudTurnLease {
     const recovery = (async () => {
       await this.renewing?.catch(() => undefined);
       if (this.closed) throw new Error('Cloud session lease is closed');
+      const now = Date.now();
+      if (this.leaseExpiresAt - now <= 1_000) this.graceUntil ??= now + LEASE_RECOVERY_GRACE_MS;
       try {
-        const remainingMs = Math.max(1_000, this.leaseExpiresAt - Date.now() - 1_000);
-        const renewed = await this.client.lease(this.sessionId, this.owner, this.ttlMs, {
-          timeoutMs: Math.min(10_000, remainingMs),
-          deadlineMs: remainingMs,
-        });
+        const renewed = await this.renewLease();
         // release() may have started while the request was in flight. Adopt the
         // returned token so the single release path below can revoke exactly the
         // lease that the service granted, rather than leaving a fresh lease alive.
-        this.leaseId = renewed.id;
-        this.leaseExpiresAt = Date.now() + this.ttlMs;
-        this.revision = renewed.revision;
-        this.usageCount = renewed.usageCount;
+        this.adoptRenewedLease(renewed);
         this.failure = undefined;
         if (!this.closed) this.schedule();
       } catch (error) {
@@ -752,38 +766,85 @@ export class CloudTurnLease {
     this.recovering = tracked;
     return tracked;
   }
-  private schedule(delayMs = Math.floor(this.ttlMs / 3)): void {
+  private renewDelayMs(): number {
+    return Math.max(1_000, Math.floor(this.ttlMs / LEASE_RENEW_DELAY_DIVISOR));
+  }
+  private renewAttemptTimeoutMs(): number {
+    return Math.max(1_000, Math.min(LEASE_ATTEMPT_TIMEOUT_MS, Math.floor(this.ttlMs / 6)));
+  }
+  /** Budget for one renewal cycle: time left in this TTL (minus a 1s safety margin) or the post-expiry grace window. */
+  private renewBudgetMs(now = Date.now()): number {
+    const leaseLeftMs = this.leaseExpiresAt - now - 1_000;
+    const graceLeftMs = this.graceUntil === undefined ? 0 : this.graceUntil - now;
+    return Math.max(1_000, leaseLeftMs, graceLeftMs);
+  }
+  private renewLease(): Promise<{ id: string; revision?: number; usageCount?: number }> {
+    // Cap one cycle so an in-flight renewal cannot keep release() waiting for the whole grace window.
+    const budgetMs = Math.min(this.renewBudgetMs(), LEASE_RENEW_CYCLE_MS);
+    return this.client.lease(this.sessionId, this.owner, this.ttlMs, {
+      timeoutMs: Math.min(this.renewAttemptTimeoutMs(), budgetMs),
+      deadlineMs: budgetMs,
+    });
+  }
+  private adoptRenewedLease(renewed: { id: string; revision?: number; usageCount?: number }): void {
+    this.leaseId = renewed.id;
+    this.leaseExpiresAt = Date.now() + this.ttlMs;
+    this.revision = renewed.revision;
+    this.usageCount = renewed.usageCount;
+    this.graceUntil = undefined;
+  }
+  private schedule(delayMs = this.renewDelayMs()): void {
+    if (this.timer) clearTimeout(this.timer);
     this.timer = setTimeout(
       () => {
-        const requestTimeoutMs = Math.max(1_000, Math.min(10_000, Math.floor(this.ttlMs / 3)));
-        const remainingMs = Math.max(1_000, this.leaseExpiresAt - Date.now() - 1_000);
-        this.renewing = this.client
-          .lease(this.sessionId, this.owner, this.ttlMs, {
-            timeoutMs: Math.min(requestTimeoutMs, remainingMs),
-            deadlineMs: remainingMs,
-          })
+        this.timer = undefined;
+        this.renewing = this.renewLease()
           .then((renewed) => {
             // If the old token expired before this retry reached the service,
             // the same owner receives a new token. It is still an authoritative
             // lease (another owner would have received lease_conflict), so adopt
             // it instead of discarding it and killing the turn.
-            this.leaseId = renewed.id;
-            this.leaseExpiresAt = Date.now() + this.ttlMs;
-            this.revision = renewed.revision;
-            this.usageCount = renewed.usageCount;
+            if (this.graceUntil !== undefined) {
+              cloudLog.warn('lease-recovered', {
+                sessionId: this.sessionId,
+                leaseId: shortLeaseId(this.leaseId),
+                newLeaseId: shortLeaseId(renewed.id),
+              });
+            }
+            this.adoptRenewedLease(renewed);
           })
           .catch((error: unknown) => {
+            const now = Date.now();
+            const remaining = this.leaseExpiresAt - now;
             cloudLog.warn('lease-renew-failed', {
               sessionId: this.sessionId,
               leaseId: shortLeaseId(this.leaseId),
-              remainingMs: Math.max(0, this.leaseExpiresAt - Date.now()),
+              remainingMs: Math.max(0, remaining),
+              graceLeftMs: this.graceUntil === undefined ? undefined : Math.max(0, this.graceUntil - now),
               trace: error instanceof CloudSessionError ? error.trace : undefined,
               attemptTraces: error instanceof CloudSessionError ? error.attemptTraces : undefined,
               error: error instanceof Error ? error.message : String(error),
             });
-            const remaining = this.leaseExpiresAt - Date.now();
-            if (remaining <= 1_000) this.failure ??= error;
-            else delayMs = Math.min(5_000, Math.max(500, Math.floor(remaining / 3)));
+            if (isLeaseConflict(error)) {
+              // Another writer owns the session now; retrying cannot succeed.
+              this.failure ??= error;
+              return;
+            }
+            if (remaining > 1_000) {
+              delayMs = Math.min(5_000, Math.max(500, Math.floor(remaining / 3)));
+              return;
+            }
+            // Expired locally. The service may already have renewed this owner's
+            // lease with only the response lost in transit, and it re-grants an
+            // expired lease to the same owner. Keep recovering for a bounded
+            // grace window instead of failing the turn on a single lost reply.
+            this.graceUntil ??= now + LEASE_RECOVERY_GRACE_MS;
+            const graceLeftMs = this.graceUntil - now;
+            if (graceLeftMs <= 0) {
+              this.failure ??= error;
+              return;
+            }
+            delayMs = Math.min(2_000, Math.max(500, Math.floor(graceLeftMs / 4)));
           })
           .finally(() => {
             this.renewing = undefined;

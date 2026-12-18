@@ -792,3 +792,105 @@ describe('CloudSessionClient', () => {
     await store.release(lease);
   });
 });
+
+describe('CloudTurnLease renewal', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('renews early with a short attempt timeout so retries fit inside one TTL', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-19T00:00:00Z'));
+    const client = {
+      lease: vi.fn(async () => ({ id: 'lease-2', revision: 2, usageCount: 1 })),
+      release: vi.fn(async () => {}),
+    };
+    const lease = new CloudTurnLease('s', 'lease-1', client as unknown as CloudSessionClient, 'owner', 30_000, false, 1, 0);
+    await vi.advanceTimersByTimeAsync(7_499);
+    expect(client.lease).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(client.lease).toHaveBeenCalledWith('s', 'owner', 30_000, { timeoutMs: 5_000, deadlineMs: 15_000 });
+    expect(lease.leaseId).toBe('lease-2');
+    await lease.release();
+  });
+
+  it('keeps recovering after the lease expires instead of failing the turn', async () => {
+    vi.useFakeTimers();
+    const start = Date.now();
+    const client = {
+      lease: vi.fn(async () => {
+        if (Date.now() < start + 31_000)
+          throw new CloudSessionError('Cloud session service POST /v1/sessions/s/lease timed out (deadline; trace=t-1)', 0, 'timeout', undefined, 't-1', ['t-1']);
+        return { id: 'lease-2', revision: 3, usageCount: 2 };
+      }),
+      release: vi.fn(async () => {}),
+    };
+    const lease = new CloudTurnLease('s', 'lease-1', client as unknown as CloudSessionClient, 'owner', 30_000, false, 1, 0);
+    // Every renewal attempt fails through the old expiry; the lease must stay recoverable.
+    await vi.advanceTimersByTimeAsync(31_000);
+    expect(lease.isHeld()).toBe(true);
+    expect(lease.failure).toBeUndefined();
+    expect(lease.leaseId).toBe('lease-1');
+    // The next attempt inside the grace window re-acquires the same owner's lease.
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(lease.leaseId).toBe('lease-2');
+    expect(lease.failure).toBeUndefined();
+    expect(lease.isHeld()).toBe(true);
+    await lease.release();
+  });
+
+  it('fails only after the post-expiry grace window is exhausted', async () => {
+    vi.useFakeTimers();
+    const client = {
+      lease: vi.fn(async () => {
+        throw new CloudSessionError('deadline', 0, 'timeout', undefined, 't');
+      }),
+      release: vi.fn(async () => {}),
+    };
+    const lease = new CloudTurnLease('s', 'lease-1', client as unknown as CloudSessionClient, 'owner', 30_000, false, 1, 0);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(lease.isHeld()).toBe(true);
+    await vi.advanceTimersByTimeAsync(65_000);
+    expect(lease.isHeld()).toBe(false);
+    expect(lease.failure).toBeInstanceOf(CloudSessionError);
+    await lease.release();
+  });
+
+  it('fails immediately when another writer holds the lease', async () => {
+    vi.useFakeTimers();
+    const client = {
+      lease: vi.fn(async () => {
+        throw new CloudSessionError('active writer lease', 409, 'lease_conflict', undefined, 't');
+      }),
+      release: vi.fn(async () => {}),
+    };
+    const lease = new CloudTurnLease('s', 'lease-1', client as unknown as CloudSessionClient, 'owner', 30_000, false, 1, 0);
+    await vi.advanceTimersByTimeAsync(7_500);
+    expect(lease.isHeld()).toBe(false);
+    expect(client.lease).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(client.lease).toHaveBeenCalledTimes(1);
+    await lease.release();
+  });
+
+  it('gives recover() the grace budget instead of a one-second timeout after expiry', async () => {
+    vi.useFakeTimers();
+    let succeed = false;
+    const client = {
+      lease: vi.fn(async () => {
+        if (!succeed) throw new CloudSessionError('deadline', 0, 'timeout', undefined, 't');
+        return { id: 'lease-2', revision: 4, usageCount: 0 };
+      }),
+      release: vi.fn(async () => {}),
+    };
+    const lease = new CloudTurnLease('s', 'lease-1', client as unknown as CloudSessionClient, 'owner', 30_000, false, 1, 0);
+    await vi.advanceTimersByTimeAsync(31_000);
+    expect(lease.isHeld()).toBe(true);
+    succeed = true;
+    await lease.recover();
+    expect(client.lease).toHaveBeenLastCalledWith('s', 'owner', 30_000, { timeoutMs: 5_000, deadlineMs: 15_000 });
+    expect(lease.leaseId).toBe('lease-2');
+    expect(lease.isHeld()).toBe(true);
+    await lease.release();
+  });
+});
