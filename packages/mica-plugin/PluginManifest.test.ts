@@ -588,6 +588,7 @@ describe('parsePluginManifest desktop panel', () => {
         roles: ['需求开发', '辅助'],
         display: 'drawer',
         status: false,
+        plan: false,
         menu: true,
         dynamicShortcuts: false,
         shortcuts: [],
@@ -604,6 +605,7 @@ describe('parsePluginManifest desktop panel', () => {
         roles: [],
         display: 'drawer',
         status: false,
+        plan: false,
         menu: true,
         dynamicShortcuts: false,
         shortcuts: [],
@@ -652,6 +654,20 @@ describe('parsePluginManifest desktop panel', () => {
     const bad = parsePluginManifest(base({ desktop: { panel: { dynamicShortcuts: 'yes' } } }));
     expect(bad.ok).toBe(false);
     if (!bad.ok) expect(bad.error).toContain('dynamicShortcuts');
+  });
+
+  it('reads plan so the page keeps polling a Todo-style dock view', () => {
+    const on = parsePluginManifest(base({ desktop: { panel: { label: 'Goal', plan: true } } }));
+    expect(on.ok).toBe(true);
+    if (on.ok) expect(on.manifest.desktopPanel?.plan).toBe(true);
+
+    const off = parsePluginManifest(base({ desktop: { panel: { label: 'Goal' } } }));
+    expect(off.ok).toBe(true);
+    if (off.ok) expect(off.manifest.desktopPanel?.plan).toBe(false);
+
+    const bad = parsePluginManifest(base({ desktop: { panel: { plan: 'yes' } } }));
+    expect(bad.ok).toBe(false);
+    if (!bad.ok) expect(bad.error).toContain('desktop.panel.plan');
   });
 
   it('reads menu so a panel can stay out of the composer「＋」menu', () => {

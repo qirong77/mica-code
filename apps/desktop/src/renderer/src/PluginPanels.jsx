@@ -1,9 +1,17 @@
 import { ArcoAction, ArcoPopover } from '@mica-config-ui/web'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
+  IconChevronRight,
+  IconCircle,
+  IconCircleCheck,
+  IconCircleDot,
+  IconCircleX
+} from '@tabler/icons-react'
+import {
   Check,
   ExternalLink,
   Loader2,
+  PanelRight,
   Pencil,
   Plus,
   RefreshCw,
@@ -32,7 +40,9 @@ import {
   Tag
 } from '@mica-config-ui/web'
 import { ModalShell } from './chat-modal'
+import Collapse from './Collapse'
 import '../assets/plugin-cards.css'
+import '../assets/plan-side.css'
 import { FloatingMenu } from './FloatingMenu'
 import { ShortcutButton } from './ShortcutButton'
 import { notify } from './notify'
@@ -57,6 +67,7 @@ import {
   panelCardImpressionKey,
   panelNeedsQuickbarView,
   pluginPanelCards,
+  pluginPanelPlans,
   pluginPanelTabs,
   pluginQuickbarItems,
   quickbarMenuItems,
@@ -410,6 +421,102 @@ function PluginSummaryCard({ card, panel, busy, onRun, onImpression }) {
   )
 }
 
+const PLAN_STATUS_ICONS = {
+  completed: { Icon: IconCircleCheck, label: '已完成' },
+  in_progress: { Icon: IconCircleDot, label: '进行中' },
+  failed: { Icon: IconCircleX, label: '未通过' },
+  pending: { Icon: IconCircle, label: '待完成' }
+}
+
+/**
+ * 输入框上方的插件清单：与 Todo 的「计划」同一套排版（折叠箭头、状态图标、计数）。
+ * 插件只给数据，宿主按计划行渲染，动作仍走同一面板动作通道。
+ */
+export function PluginPlanDock({ plan, panel, busy, onRun, onDetails, detailsOpen }) {
+  const [expanded, setExpanded] = useState(null)
+  const items = Array.isArray(plan?.items) ? plan.items : []
+  if (!plan?.title || items.length === 0) return null
+  const completed = items.filter((item) => item.status === 'completed').length
+  const open = expanded ?? plan.defaultOpen !== false
+  const status = plan.status || ''
+  const label = `${plan.title}，${status ? `${status}，` : ''}已完成 ${completed} 项，共 ${items.length} 项`
+  return (
+    <section className="chat-plan chat-plugin-plan" aria-label={plan.title}>
+      <div className="chat-plugin-plan-head">
+        <ArcoAction
+          type="button"
+          className="chat-plugin-plan-toggle mica-arco-row"
+          aria-label={label}
+          aria-expanded={open}
+          onClick={() => setExpanded(!open)}
+        >
+          <span className="chat-task-lead" aria-hidden="true">
+            <IconChevronRight size={12} className="transition-transform" />
+          </span>
+          <span className="chat-plugin-plan-title" title={plan.title}>
+            {plan.title}
+          </span>
+          <span className="chat-plugin-plan-count">
+            {completed}/{items.length}
+          </span>
+          {status && (
+            <span className="chat-plugin-plan-status" data-tone={plan.tone} title={status}>
+              {status}
+            </span>
+          )}
+        </ArcoAction>
+        {Array.isArray(plan.actions) && plan.actions.length > 0 && (
+          <div
+            className="chat-plugin-plan-actions"
+            role="group"
+            aria-label={`${panel?.label || plan.title}操作`}
+          >
+            {plan.actions.map((action) => (
+              <ArcoAction
+                key={action.id}
+                type="button"
+                className={`chat-plugin-plan-action${action.tone ? ` tone-${action.tone}` : ''}`}
+                disabled={Boolean(busy) || action.disabled === true}
+                title={action.hint || action.label}
+                onClick={() => onRun(action)}
+              >
+                <span>{action.label}</span>
+              </ArcoAction>
+            ))}
+            {onDetails && (
+              <ArcoAction
+                type="button"
+                iconOnly
+                className="plan-side-trigger"
+                title={`${detailsOpen ? '收起' : '展开'}${plan.title} 详情`}
+                aria-label={`${plan.title} 详情侧栏`}
+                aria-expanded={detailsOpen}
+                onClick={onDetails}
+              >
+                <PanelRight size={15} aria-hidden="true" />
+              </ArcoAction>
+            )}
+          </div>
+        )}
+      </div>
+      <Collapse open={open}>
+        <ul className="chat-plan-items">
+          {items.map((item, index) => {
+            const state = PLAN_STATUS_ICONS[item.status] || PLAN_STATUS_ICONS.pending
+            const { Icon, label: stateLabel } = state
+            return (
+              <li key={item.key || `${index}:${item.label}`} data-status={item.status || 'pending'}>
+                <Icon size={14} role="img" aria-label={stateLabel} />
+                <span title={item.detail || undefined}>{item.label}</span>
+              </li>
+            )
+          })}
+        </ul>
+      </Collapse>
+    </section>
+  )
+}
+
 /**
  * 快捷操作接在目录、分支和引用之后。摘要和操作回执仍放在上方可以滚动的区域。
  *
@@ -421,6 +528,7 @@ function PluginSummaryCard({ card, panel, busy, onRun, onImpression }) {
  */
 export function PluginQuickBar({
   summaryHost,
+  planHost,
   running = false,
   nodeId,
   sessionId,
@@ -461,6 +569,7 @@ export function PluginQuickBar({
   // 连着哪台机器）。按插件 id 存，和 shortcutStates 一起随视图刷新。
   const [statusBars, setStatusBars] = useState({})
   const [cardViews, setCardViews] = useState(null)
+  const [planViews, setPlanViews] = useState(null)
   // 去重集合贯穿组件生命周期；切角色、轮询、卡片重新挂载都不会重复记同一版本。
   const impressions = useRef(new Set())
   const context = panelViewContext(nodeId, sessionId, cwd, role)
@@ -565,6 +674,18 @@ export function PluginQuickBar({
               cards: { ...(current?.scope === scope ? current.cards : {}), [panel.id]: cards }
             }
           })
+          setPlanViews((current) => {
+            const plan = view.plan || null
+            if (
+              current?.scope === scope &&
+              JSON.stringify(current.plans[panel.id] || null) === JSON.stringify(plan)
+            )
+              return current
+            return {
+              scope,
+              plans: { ...(current?.scope === scope ? current.plans : {}), [panel.id]: plan }
+            }
+          })
           // 没有按钮时清成空数组：视图不再给那几个按钮，这一排就该收起来。内容没变就不换
           // 引用——这一份直接决定 `items` 要不要重算，30 秒一次的轮询不该让整排重渲染。
           setRuntimeShortcuts((current) => {
@@ -623,6 +744,7 @@ export function PluginQuickBar({
     setStatusBars({})
     setRuntimeShortcuts({})
     setCardViews(null)
+    setPlanViews(null)
     setPending('')
     setFeedback('')
   }, [context, clearHover])
@@ -685,6 +807,8 @@ export function PluginQuickBar({
   const previousRun = useRef(false)
   const cardsRef = useRef(null)
   cardsRef.current = cardViews
+  const planViewsRef = useRef(null)
+  planViewsRef.current = planViews
   useEffect(() => {
     if (!pageVisible || !nodeId) return undefined
     const wasRunning = previousRun.current
@@ -693,8 +817,13 @@ export function PluginQuickBar({
     let active = true
     const refresh = async (cardsOnly) => {
       for (const panel of panels) {
-        if (!panel.dynamicShortcuts) continue
-        if (cardsOnly && !cardsRef.current?.cards?.[panel.id]?.length) continue
+        if (!panel.dynamicShortcuts && !panel.plan) continue
+        if (
+          cardsOnly &&
+          !cardsRef.current?.cards?.[panel.id]?.length &&
+          !planViewsRef.current?.plans?.[panel.id]
+        )
+          continue
         await scope.inflight.get(`${context}\u0000${panel.id}`)
         if (!active || !canReadPanel(panel)) return
         void loadView(panel)
@@ -755,6 +884,15 @@ export function PluginQuickBar({
   const statusOwner = panels.find((panel) => statusBars[panel.id]?.label) || null
   const statusBar = statusOwner ? statusBars[statusOwner.id] : null
   const cards = pluginPanelCards(panels, cardViews?.scope === scope ? cardViews.cards : {})
+  const plans = pluginPanelPlans(panels, planViews?.scope === scope ? planViews.plans : {})
+
+  const initialPlan = useRef(new URLSearchParams(globalThis.location?.search).get('panel'))
+  useEffect(() => {
+    if (!visible || !initialPlan.current || !plans.some(({ panel }) => panel.id === initialPlan.current)) return
+    const id = initialPlan.current
+    initialPlan.current = null
+    if (!openPlugin) onTogglePanel(id, '')
+  }, [visible, plans, openPlugin, onTogglePanel])
 
   const openSection = (panel, section) => {
     const active = openPlugin === panel.id && focusSection === section
@@ -918,10 +1056,32 @@ export function PluginQuickBar({
   // 提前返回必须排在所有 hook 之后：视图回来之前这一排是空的，先返回一次再渲染出按钮
   // 会让这次的 hook 数比上一次多（React #310）。只有状态栏没有按钮时也要画——那正是
   // 「功能开着、但不需要一个动作按钮」的形态。
-  if (items.length === 0 && !statusBar && cards.length === 0 && !feedback) return null
+  if (items.length === 0 && !statusBar && cards.length === 0 && plans.length === 0 && !feedback)
+    return null
 
   return (
     <>
+      {planHost &&
+        plans.map(({ panel, plan, key }) =>
+          createPortal(
+            <PluginPlanDock
+              key={key}
+              plan={plan}
+              panel={panel}
+              detailsOpen={openPlugin === panel.id}
+              onDetails={() => openSection(panel, '')}
+              busy={
+                pending
+                  ? pending.startsWith(`${key}:`)
+                    ? pending.slice(key.length + 1)
+                    : true
+                  : ''
+              }
+              onRun={(action) => void runAction(panel, action.id, action.key, `${key}:${action.id}`)}
+            />,
+            planHost
+          )
+        )}
       {summaryHost &&
         cards.length > 0 &&
         createPortal(
@@ -1240,6 +1400,39 @@ function DynamicSelectField({
       {error && <span className="chat-plugin-field-error">{error}</span>}
       {prompt && <TextPrompt prompt={prompt} onClose={(name) => void create(name)} />}
     </>
+  )
+}
+
+export function PlanDetails({ plan, sections }) {
+  const done = plan.items.filter((item) => item.status === 'completed').length
+  const info = (section, index) => (
+    <section className="plan-side-info" key={index}>
+      <h3>{section.title}</h3>
+      <p>{section.text}</p>
+    </section>
+  )
+  return (
+    <div className="plan-side-content">
+      {sections.slice(0, 1).map(info)}
+      <section className="plan-side-checks">
+        <h3>验收进度 <span>{done} / {plan.items.length}</span></h3>
+        <ol>
+          {plan.items.map((item, index) => {
+            const { Icon, label } = PLAN_STATUS_ICONS[item.status] || PLAN_STATUS_ICONS.pending
+            return (
+              <li key={item.key || index} data-status={item.status}>
+                <Icon size={16} role="img" aria-label={label} />
+                <div>
+                  <strong>{item.label}</strong>
+                  {item.detail && <p>{item.detail}</p>}
+                </div>
+              </li>
+            )
+          })}
+        </ol>
+      </section>
+      {sections.slice(1).map(info)}
+    </div>
   )
 }
 
@@ -1643,15 +1836,17 @@ function PluginPanelDock({
     )
   }
 
+  const planDetails = view?.plan && sections.every((section) => section.text && !section.actions && !section.editor && !section.rows && !section.items && !section.fields && !section.markdown)
   const body = (
     <>
       {placeholder}
-      {sections.map((section, index) => renderSection(section, index, sectionKeys[index]))}
+      {planDetails ? <PlanDetails plan={view.plan} sections={sections} /> :
+        sections.map((section, index) => renderSection(section, index, sectionKeys[index]))}
     </>
   )
 
   return (
-    <aside className="chat-plugin-dock" aria-label={`${view?.title || label} 插件面板`}>
+    <aside className={`chat-plugin-dock${planDetails ? ' plan-side' : ''}`} aria-label={`${view?.title || label} 插件面板`}>
       <header className="chat-plugin-dock-head">
         {/* 标题旁的状态徽标来自共享控件库：套上作用域才拿到 Tag 自己的底色与圆角 */}
         <div className="chat-plugin-dock-title mica-config-ui is-embed">
@@ -1675,7 +1870,7 @@ function PluginPanelDock({
           {feedback}
         </p>
       )}
-      <div className="mica-config-ui is-embed chat-plugin-dock-body">{body}</div>
+      <div className={planDetails ? 'plan-side-scroll' : 'mica-config-ui is-embed chat-plugin-dock-body'}>{body}</div>
     </aside>
   )
 }

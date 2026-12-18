@@ -212,6 +212,9 @@ export function selectPluginPanels(plugins, role) {
       // 声明了 `status` 的面板即使没有任何快捷按钮也要问一次视图：输入框上方那行状态
       // （「这个能力现在生效没有」）就来自它，丢了这一位状态行永远不会出现。
       status: plugin.desktopPanel.status === true,
+      // 视图会给出 `plan`（输入框上方与 Todo 计划同一排的可折叠清单）：没有快捷按钮与
+      // 状态栏也要持续取视图，否则清单永远不会出现。
+      plan: plugin.desktopPanel.plan === true,
       // 声明了 `dynamicShortcuts` 的面板，按钮本身在视图里（模型刚建的那一排）。没有这一位
       // 页面就不知道该去问，按钮永远不出现。
       dynamicShortcuts: plugin.desktopPanel.dynamicShortcuts === true,
@@ -230,6 +233,15 @@ export function pluginPanelCards(panels, cardsByPlugin) {
       seen.add(card.id)
       return [{ panel, card, key: JSON.stringify([panel.id, card.id, card.revision]) }]
     })
+  })
+}
+
+/** 只聚合当前清单里的 Todo 风格清单（`view.plan`）；同一插件一份，内容变化由调用方处理。 */
+export function pluginPanelPlans(panels, plansByPlugin) {
+  return (Array.isArray(panels) ? panels : []).flatMap((panel) => {
+    const plan = plansByPlugin?.[panel.id]
+    if (!plan?.title || !Array.isArray(plan.items) || plan.items.length === 0) return []
+    return [{ panel, plan, key: panel.id }]
   })
 }
 
@@ -297,6 +309,7 @@ export function observePanelCardImpression(element, onVisible, options = {}) {
 export function panelNeedsQuickbarView(panel) {
   return Boolean(
     panel?.status ||
+    panel?.plan ||
     panel?.dynamicShortcuts ||
     panel?.shortcuts?.some((shortcut) => shortcut.id || shortcut.menu)
   )

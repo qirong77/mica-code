@@ -1355,16 +1355,8 @@ html[data-appearance='light'] .chat-modal-arco-wrap {
   font-weight: 600;
 }
 
-.chat-notice-summary,
 .chat-notice-text {
   display: block;
-}
-
-.chat-notice-summary {
-  font-weight: 600;
-}
-
-.chat-notice-text {
   white-space: pre-wrap;
 }
 
@@ -3603,6 +3595,190 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
 
 .chat-plan-items [data-status='completed'] svg {
   color: var(--color-success);
+}
+
+/* 插件清单与多行回执共用对话轨道。局部变量不影响原生计划和其它通知。 */
+.chat-plugin-plan-host {
+  display: contents;
+}
+
+.chat-plugin-plan,
+.chat-command-receipt {
+  --plan-row: calc(var(--chat-log-row-height) + 6px);
+  --plan-muted: var(--color-fg-muted);
+  --plan-hover: color-mix(in srgb, var(--color-fg-max) 5%, transparent);
+  min-width: 0;
+  color: var(--color-fg);
+  font: 12.5px / 1.5 var(--reading-font, system-ui, sans-serif);
+  overflow-wrap: anywhere;
+}
+
+.chat-command-receipt {
+  display: grid;
+  grid-template-columns: var(--chat-rail-width) minmax(0, 1fr);
+  column-gap: var(--chat-rail-gap);
+  margin-block: 8px 4px;
+  padding-inline: var(--chat-rail-inset) 12px;
+}
+
+.main-chat .chat-command-receipt > .chat-notice-icon {
+  margin-top: calc((var(--plan-row) - 14px) / 2);
+  color: var(--notice-accent, var(--plan-muted));
+}
+
+.chat-receipt-toggle.arco-btn,
+.chat-plugin-plan-toggle.arco-btn,
+.chat-plugin-plan-action.arco-btn {
+  display: flex;
+  align-items: center;
+  gap: var(--chat-rail-gap);
+  min-width: 0;
+  min-height: var(--plan-row);
+  height: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+.chat-receipt-toggle.arco-btn,
+.chat-plugin-plan-toggle.arco-btn {
+  font-weight: 500;
+}
+
+.chat-receipt-toggle.arco-btn {
+  width: 100%;
+  align-items: flex-start;
+}
+
+.chat-receipt-title {
+  padding-block: calc((var(--plan-row) - 1lh) / 2);
+  white-space: normal;
+}
+
+.chat-receipt-toggle[aria-expanded='false'] .chat-receipt-title,
+.chat-receipt-preview {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.chat-receipt-action {
+  display: flex;
+  align-items: center;
+  flex: none;
+  margin-inline-start: auto;
+  gap: 4px;
+  min-height: var(--plan-row);
+  font-weight: 400;
+  color: var(--plan-muted);
+}
+
+.chat-receipt-toggle[aria-expanded='true'] svg,
+.chat-plugin-plan-toggle[aria-expanded='true'] svg {
+  rotate: 90deg;
+}
+
+.chat-command-receipt .chat-notice-text,
+.chat-receipt-preview {
+  color: var(--color-fg-soft);
+  line-height: 1.65;
+}
+
+.chat-plugin-plan-head,
+.chat-plugin-plan-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  column-gap: var(--chat-rail-gap);
+}
+
+.chat-plugin-plan-toggle.arco-btn {
+  flex: 1 1 12em;
+}
+
+.chat-plugin-plan-toggle .chat-task-lead,
+.chat-plugin-plan-count {
+  flex: none;
+}
+
+.chat-plugin-plan-title,
+.chat-plugin-plan-status,
+.chat-plugin-plan-action > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-plugin-plan-count,
+.chat-plugin-plan-status {
+  color: var(--plan-muted);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.chat-plugin-plan-status[data-tone='warn'] {
+  color: var(--color-warn);
+}
+
+.chat-plugin-plan-status[data-tone='error'],
+.chat-plugin-plan .chat-plan-items [data-status='failed'] svg {
+  color: var(--color-danger);
+}
+
+.chat-plugin-plan .chat-plan-items li {
+  gap: var(--chat-rail-gap);
+  min-height: var(--plan-row);
+  padding-block: calc((var(--plan-row) - 1lh) / 2);
+}
+
+.chat-plugin-plan .chat-plan-items [data-status='completed'] > span {
+  color: var(--plan-muted);
+}
+
+.chat-plugin-plan-actions {
+  justify-content: flex-end;
+  max-width: 100%;
+  margin-inline-start: auto;
+  column-gap: 2px;
+}
+
+.chat-plugin-plan-action.arco-btn {
+  max-width: 100%;
+  padding-inline: 6px;
+  color: var(--plan-muted);
+}
+
+.chat-plugin-plan-action.arco-btn.tone-primary {
+  color: var(--color-accent);
+}
+
+.chat-plugin-plan-action.arco-btn:disabled {
+  color: var(--mica-arco-text-disabled);
+}
+
+.chat-plugin-plan-action.arco-btn:not(:disabled):hover,
+.chat-plugin-plan-toggle.arco-btn:hover,
+.chat-receipt-toggle.arco-btn:hover {
+  background: var(--plan-hover);
+}
+
+.chat-plugin-plan-action.arco-btn:not(:disabled):hover,
+.chat-receipt-toggle:hover .chat-receipt-action {
+  color: var(--color-fg-strong);
+}
+
+.chat-plugin-plan-action.tone-danger:not(:disabled):is(:hover, :focus-visible) {
+  color: var(--color-danger);
+}
+
+:is(.chat-plugin-plan, .chat-command-receipt) .arco-btn:focus-visible {
+  outline: 1px solid var(--color-accent);
+  outline-offset: -1px;
 }
 
 /* 任务行：整行可点开详情弹窗，行尾单独一个终止按钮（终止不触发打开）。 */

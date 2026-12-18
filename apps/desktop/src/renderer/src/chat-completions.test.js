@@ -211,6 +211,39 @@ describe('composer completions', () => {
     expect(filterSlashCompletionOptions(searched, null).map((item) => item.kind)).toEqual(['mcp', 'prompt'])
   })
 
+  it('lists mode entries under their own kind and keeps them out of the plugin group', () => {
+    const candidates = {
+      skills: [{ name: 'browser-control', description: '', source: { kind: 'plugin', label: 'browser-control' } }],
+      mcpServers: [{ name: 'plugin-mcp', source: { kind: 'plugin', label: 'demo' } }],
+      completions: [
+        {
+          name: 'goal',
+          kind: 'mode',
+          description: '写下希望验收通过的目标',
+          insert: '/goal ',
+          pluginId: 'goal',
+          source: { kind: 'plugin', label: 'goal' }
+        },
+        {
+          name: 'quick',
+          insert: 'use tool',
+          pluginId: 'quick-buttons',
+          source: { kind: 'plugin', label: 'quick-buttons' }
+        }
+      ]
+    }
+    const items = slashCompletionOptions(candidates, '', Infinity)
+    const goal = items.find((item) => item.name === 'goal')
+    expect(goal).toMatchObject({ kind: 'mode', label: '/goal', insert: '/goal ', key: 'mode:goal:goal' })
+    expect(completionInsertText(goal)).toBe('/goal ')
+    expect(filterSlashCompletionOptions(items, 'mode').map((item) => item.name)).toEqual(['goal'])
+    expect(filterSlashCompletionOptions(items, 'prompt').map((item) => item.name)).toEqual(['quick'])
+    expect(completionGroup(goal)).toEqual({ key: 'mode', label: 'Mode', order: 30 })
+    expect(isPluginCompletion(goal)).toBe(false)
+    const collapsed = collapsePluginCompletions(filterSlashCompletionOptions(items, null))
+    expect(collapsed.some((item) => item.name === 'goal')).toBe(true)
+  })
+
   it('narrows the merged list to the query and marks MCP labels after the prefix', () => {
     const options = slashCompletionOptions(
       {

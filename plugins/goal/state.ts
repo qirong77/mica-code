@@ -19,9 +19,9 @@ export type Criterion = {
   status: 'pending' | 'failed' | 'verified';
   evidence: string;
 };
-export type Limits = { minutes: number; rounds: number; tokens: number; requests: number };
+export type Limits = { minutes: number; rounds: number; requests: number };
 export type Goal = {
-  version: 1;
+  version: 2;
   id: string;
   revision: number;
   objective: string;
@@ -32,13 +32,19 @@ export type Goal = {
   suggestions: string[];
   log: string[];
   elapsed: number;
-  tokens: number;
   requests: number;
   rounds: number;
   limits: Limits;
 };
-export const HELP =
-  '用 /goal <目标> 开始，或用 /goal status 查看进度。支持 pause、resume [补充要求]、edit <新目标> 和 stop。';
+export const HELP = [
+  '用法',
+  '- /goal <目标>：开始',
+  '- /goal status：查看进度',
+  '- /goal pause：暂停',
+  '- /goal resume [补充要求]：恢复并重新核对',
+  '- /goal edit <新目标>：修改目标',
+  '- /goal stop：结束目标',
+].join('\n');
 export const MAX_OBJECTIVE = 4000;
 export function limits(settings: Record<string, string | undefined>): Limits {
   const number = (key: string, fallback: number, min: number, max: number) => {
@@ -48,7 +54,6 @@ export function limits(settings: Record<string, string | undefined>): Limits {
   return {
     minutes: number('minutes', 90, 1, 1440),
     rounds: number('rounds', 6, 1, 30),
-    tokens: number('tokens', 2_000_000, 1000, 100_000_000),
     requests: number('requests', 100, 1, 1000),
   };
 }
@@ -66,7 +71,7 @@ export function record(goal: Goal, text: string) {
 }
 export function newGoal(objective: string, budget: Limits): Goal {
   return {
-    version: 1,
+    version: 2,
     id: randomUUID(),
     revision: 0,
     objective,
@@ -77,7 +82,6 @@ export function newGoal(objective: string, budget: Limits): Goal {
     suggestions: [],
     log: [],
     elapsed: 0,
-    tokens: 0,
     requests: 0,
     rounds: 0,
     limits: budget,
@@ -87,24 +91,16 @@ export function restore(raw: unknown): Goal | undefined {
   if (raw == null) return;
   const g = raw as Goal;
   if (
-    g.version !== 1 ||
+    g.version !== 2 ||
     typeof g.id !== 'string' ||
     typeof g.objective !== 'string' ||
     !g.objective.trim() ||
     !Object.hasOwn(labels, g.phase) ||
     typeof g.reason !== 'string' ||
     !g.limits ||
-    ![
-      g.revision,
-      g.elapsed,
-      g.tokens,
-      g.requests,
-      g.rounds,
-      g.limits.minutes,
-      g.limits.rounds,
-      g.limits.tokens,
-      g.limits.requests,
-    ].every((n) => Number.isSafeInteger(n) && n >= 0) ||
+    ![g.revision, g.elapsed, g.requests, g.rounds, g.limits.minutes, g.limits.rounds, g.limits.requests].every(
+      (n) => Number.isSafeInteger(n) && n >= 0,
+    ) ||
     ![g.issues, g.suggestions, g.log].every((a) => Array.isArray(a) && a.every((item) => typeof item === 'string')) ||
     !Array.isArray(g.checks) ||
     !g.checks.every(
@@ -129,23 +125,27 @@ export function restore(raw: unknown): Goal | undefined {
 }
 export function progress(g: Goal) {
   const passed = g.checks.filter((c) => c.status === 'verified').length;
-  return `${g.checks.length ? `通过 ${passed}/${g.checks.length} 项` : labels[g.phase]} · 验收 ${g.rounds} 次 · ${g.requests} 次主请求 · ${g.tokens.toLocaleString('en-US')} tokens · ${Math.floor(g.elapsed / 60000)}分${Math.floor(g.elapsed / 1000) % 60}秒`;
+  const seconds = Math.floor(g.elapsed / 1000);
+  const minutes = Math.floor(seconds / 60);
+  const time = minutes ? `${minutes} 分 ${seconds % 60} 秒` : `${seconds} 秒`;
+  const outcome = g.checks.length ? `通过 ${passed}/${g.checks.length} 项` : labels[g.phase];
+  return `${outcome} · 验收 ${g.rounds} 次 · 用时 ${time}`;
 }
 export function describe(g: Goal) {
-  return [
-    `Goal · ${labels[g.phase]}　${g.objective}`,
-    progress(g),
-    g.reason,
-    ...g.checks.map(
-      (c) =>
-        `${c.status === 'verified' ? '✓' : c.status === 'failed' ? '✗' : '○'} ${c.title}　${c.evidence || c.method}`,
-    ),
-    ...g.issues.map((issue) => `待处理 · ${issue}`),
-    ...g.suggestions.map((idea) => `建议 · ${idea}`),
-    ...(resumable(g) && !live(g.phase) ? ['用 /goal resume [补充要求] 继续，或 /goal stop 结束目标。'] : []),
-  ]
-    .filter(Boolean)
-    .join('\n');
+  const lines = [`Goal · ${labels[g.phase]}`, progress(g), '', `目标：${g.objective}`];
+  if (g.reason) lines.push('', `结论：${g.reason}`);
+  if (g.checks.length) {
+    lines.push('', '验收条件');
+    for (const c of g.checks) {
+      const mark = c.status === 'verified' ? '✓' : c.status === 'failed' ? '✗' : '○';
+      const detail = clip(c.evidence || c.method, 160);
+      lines.push(`- ${mark} ${c.title}${detail ? `：${detail}` : ''}`);
+    }
+  }
+  if (g.issues.length) lines.push('', '待处理', ...g.issues.map((issue) => `- ${issue}`));
+  if (g.suggestions.length) lines.push('', '可选改进', ...g.suggestions.map((idea) => `- ${idea}`));
+  if (resumable(g) && !live(g.phase)) lines.push('', '用 /goal resume [补充要求] 继续，或 /goal stop 结束目标。');
+  return lines.join('\n');
 }
 export type Command = { action: 'start' | 'edit' | 'resume' | 'status' | 'pause' | 'stop' | 'help'; text: string };
 export function command(input: string): Command | undefined {
@@ -168,7 +168,7 @@ export function transition(
   const { action, text } = cmd;
   if (action === 'help') return { reply: HELP };
   if (action === 'status') return { reply: current ? describe(current) : HELP };
-  if (action !== 'start' && !current) return { reply: `还没有目标。${HELP}` };
+  if (action !== 'start' && !current) return { reply: `还没有目标。\n\n${HELP}` };
   if (action === 'pause') return { reply: current ? describe(current) : HELP };
   if (action === 'stop' && current) {
     if (!resumable(current)) return { reply: describe(current) };
@@ -176,7 +176,7 @@ export function transition(
     return { reply: describe(save), save };
   }
   if (current && resumable(current) && action === 'start')
-    return { reply: `已有未结束的目标。用 /goal edit 修改，或用 /goal stop 结束后再创建。\n${describe(current)}` };
+    return { reply: `已有未结束的目标。用 /goal edit 修改，或用 /goal stop 结束后再创建。\n\n${describe(current)}` };
   if ((action === 'resume' || action === 'edit') && current && !resumable(current))
     return { reply: '目标已经结束。请用 /goal <目标> 开始新任务。' };
   const objective = action === 'resume' && current ? [current.objective, text].filter(Boolean).join('\n') : text;

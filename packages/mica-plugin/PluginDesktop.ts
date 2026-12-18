@@ -243,6 +243,13 @@ export type PluginDesktopPanel = {
    */
   status: boolean;
   /**
+   * 视图里会给出 `plan`（输入框上方与 Todo 计划同一排的可折叠清单）。
+   *
+   * 声明它是因为清单本身要在**没有快捷按钮和状态栏时也持续刷新**：宿主据此轮询视图，
+   * 把 `view.plan` 画进计划停靠区。
+   */
+  plan: boolean;
+  /**
    * 视图会给出快捷按钮（`PluginPanelView.shortcuts`），数量不定。
    *
    * 声明它是因为「有没有按钮」决定了宿主要不要为了这一排去取视图：快捷条是输入框上方

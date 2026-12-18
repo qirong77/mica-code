@@ -5,7 +5,16 @@ import {
   type PluginContext,
 } from '@packages/mica-plugin/index.js';
 import { validatePluginStateValue } from '@packages/mica-plugin/PluginSessionState.js';
-import { command, limits, newGoal, restore, transition, type Goal } from './state.js';
+import {
+  command,
+  describe as describeGoal,
+  limits,
+  newGoal,
+  progress,
+  restore,
+  transition,
+  type Goal,
+} from './state.js';
 import { Evidence, evaluate, plan } from './evaluation.js';
 import { GoalRun } from './GoalRun.js';
 import { panel, view } from './panel.js';
@@ -53,6 +62,19 @@ describe('Goal commands and state', () => {
     expect(() => restore({ ...goal(), checks: [{}] })).toThrow();
     expect(limits({ minutes: '-1', rounds: '1.1', requests: 'Infinity', tokens: '12' })).toEqual(budget);
     expect(transition(command(`/goal ${'a'.repeat(4001)}`)!, undefined, budget)).not.toHaveProperty('run');
+  });
+  it('formats status text with clear line breaks and ignores the removed token budget', () => {
+    const g = {
+      ...goal(),
+      reason: '已完成',
+      checks: [{ ...goal().checks[0], status: 'verified' as const, evidence: '读到了示例' }],
+    };
+    const text = describeGoal(g);
+    expect(text.split('\n')).toContain('验收条件');
+    expect(text).toContain('- ✓ 读回文件：读到了示例');
+    expect(text).not.toContain('tokens');
+    expect(progress(g)).not.toContain('tokens');
+    expect(limits({ tokens: '1000' })).toEqual(budget);
   });
   it('keeps long Chinese goals, conclusions and records within the session quota', () => {
     const g = goal();
@@ -144,6 +166,7 @@ function fixture(replies: string[] = [], settings: Record<string, string> = {}) 
   const stop = vi.fn();
   const request = vi.fn(async () => ({ text: replies.shift() || 'invalid' }));
   const audit = vi.fn(async () => ({ status: 'completed', output: '检查完成' }));
+  const notice = vi.fn();
   const queue: { source: string; queueMode: string }[] = [];
   const ctx = {
     session: { describe: () => ({ id: 'one' }), messages: () => [] },
@@ -152,21 +175,26 @@ function fixture(replies: string[] = [], settings: Record<string, string> = {}) 
     runtime: { queue: { list: () => queue } },
     llm: { request },
     subagents: { run: audit },
+    ui: { notice },
   } as unknown as PluginContext;
   const g = newGoal('完成指定任务', limits(settings));
   const run = new GoalRun(ctx, owner, g, vi.fn());
   run.attach(stop);
-  return { run, g, stop, owner, save, request, audit, queue };
+  return { run, g, stop, owner, save, request, audit, queue, notice };
 }
 
 describe('bounded execution', () => {
   it('returns empty or truncated drafts for correction without asking a model to approve them', async () => {
-    const { run, request, g } = fixture([planned], { rounds: '2' });
+    const { run, request, g, notice } = fixture([planned], { rounds: '2' });
     await run.prepare(controller());
     expect(await run.review('partial', controller(), true)).toEqual({ action: 'continue' });
     expect(g.phase).toBe('repairing');
-    expect(await run.review('', controller())).toMatchObject({ action: 'replace' });
+    expect(await run.review('', controller())).toMatchObject({ action: 'replace', reply: '' });
     expect(g.phase).toBe('paused');
+    expect(notice).toHaveBeenCalledWith(
+      expect.stringContaining('验收次数上限'),
+      expect.objectContaining({ variant: 'compact', command: '/goal', status: 'warning' }),
+    );
     expect(request).toHaveBeenCalledOnce();
   });
   it('persists a plan, handles a failed review, then accepts real evidence', async () => {
@@ -188,13 +216,17 @@ describe('bounded execution', () => {
     run.close();
   });
   it('does not approve malformed results or retry indefinitely', async () => {
-    const { run, request, g } = fixture();
-    expect(await run.prepare(controller())).toHaveProperty('reply');
+    const { run, request, g, notice } = fixture();
+    expect(await run.prepare(controller())).toEqual({ reply: '' });
     expect(g.phase).toBe('paused');
+    expect(notice).toHaveBeenCalledWith(
+      expect.stringContaining('规划或验收请求失败'),
+      expect.objectContaining({ command: '/goal', status: 'warning' }),
+    );
     expect(request).toHaveBeenCalledTimes(2);
   });
   it('asks for a human when genuinely blocked, without claiming success', async () => {
-    const { run, g } = fixture([
+    const { run, g, notice } = fixture([
       planned,
       JSON.stringify({
         ...approved,
@@ -206,9 +238,13 @@ describe('bounded execution', () => {
     await run.prepare(controller());
     expect(await run.review('待授权', controller())).toMatchObject({
       action: 'replace',
-      reply: expect.stringContaining('需要授权'),
+      reply: '',
     });
     expect(g.phase).toBe('blocked');
+    expect(notice).toHaveBeenCalledWith(
+      expect.stringContaining('需要授权'),
+      expect.objectContaining({ command: '/goal', status: 'warning' }),
+    );
   });
   it('handles steering at review boundaries, invalidates old criteria and replans', async () => {
     const { run, g, queue, request } = fixture([planned, planned]);
@@ -230,29 +266,46 @@ describe('bounded execution', () => {
     const a = fixture([planned]);
     await a.run.prepare(controller());
     for (let i = 0; i < 5; i++) a.run.tools([observation]);
-    expect(await a.run.prepare(controller())).toHaveProperty('reply');
+    expect(await a.run.prepare(controller())).toEqual({ reply: '' });
+    expect(a.notice).toHaveBeenCalledWith(
+      expect.stringContaining('连续四批工具调用'),
+      expect.objectContaining({ command: '/goal', status: 'warning' }),
+    );
     const b = fixture([planned, JSON.stringify(approved), JSON.stringify(approved)]);
     await b.run.prepare(controller());
     await b.run.review('未验证', controller());
-    expect(await b.run.review('未验证', controller())).toMatchObject({ action: 'replace' });
+    expect(await b.run.review('未验证', controller())).toMatchObject({ action: 'replace', reply: '' });
     expect(b.g.reason).toContain('没有新进展');
+    expect(b.notice).toHaveBeenCalledWith(
+      expect.stringContaining('没有新进展'),
+      expect.objectContaining({ command: '/goal', status: 'warning' }),
+    );
   });
-  it('enforces token, request, time and round limits separately', async () => {
+  it('enforces request, time and round limits separately', async () => {
     vi.useFakeTimers();
-    const a = fixture([], { tokens: '1000' });
-    a.run.usage(1000);
-    expect(a.run.limit()).toContain('Token');
     const b = fixture([planned], { requests: '1' });
     await b.run.prepare(controller());
     await b.run.prepare(controller());
-    expect(await b.run.prepare(controller())).toMatchObject({ reply: expect.stringContaining('请求次数') });
+    expect(await b.run.prepare(controller())).toEqual({ reply: '' });
+    expect(b.notice).toHaveBeenCalledWith(
+      expect.stringContaining('主请求次数上限'),
+      expect.objectContaining({ command: '/goal', status: 'warning' }),
+    );
     const c = fixture([planned, JSON.stringify(approved)], { rounds: '1' });
     await c.run.prepare(controller());
-    expect(await c.run.review('不足', controller())).toMatchObject({ reply: expect.stringContaining('验收次数上限') });
+    expect(await c.run.review('不足', controller())).toMatchObject({ action: 'replace', reply: '' });
+    expect(c.notice).toHaveBeenCalledWith(
+      expect.stringContaining('验收次数上限'),
+      expect.objectContaining({ command: '/goal', status: 'warning' }),
+    );
     const d = fixture([], { minutes: '1' });
     vi.advanceTimersByTime(60000);
     expect(d.stop).toHaveBeenCalledOnce();
     expect(d.g.phase).toBe('paused');
+    expect(d.notice).toHaveBeenCalledWith(
+      expect.stringContaining('时间预算'),
+      expect.objectContaining({ command: '/goal', status: 'warning' }),
+    );
   });
   it('never allows a late model reply or timeout to reactivate a stopped run', async () => {
     vi.useFakeTimers();
@@ -268,22 +321,38 @@ describe('bounded execution', () => {
 });
 
 describe('Goal desktop controls', () => {
-  it('normalizes cards and drawer actions and rejects stale actions across runs', async () => {
+  it('normalizes the plan dock and rejects stale actions across runs', async () => {
     const execute = vi.fn(async () => 'ok');
-    const g = goal();
+    const g = {
+      ...goal(),
+      checks: [{ ...goal().checks[0], status: 'failed' as const, evidence: '读到了示例' }],
+    };
     const handler = panel(() => ({ goal: g, key: 'run1' }), execute);
     const normalized = normalizePluginPanelView(view(g, 'run1'));
-    expect(normalized.cards?.[0].actions?.[0].id).toBe('pause.run1');
+    expect(normalized.cards).toBeUndefined();
+    expect(normalized.plan).toMatchObject({
+      title: 'Goal',
+      status: '制定验收标准',
+      items: [{ label: '读回文件', detail: '读到了示例', status: 'failed' }],
+    });
+    expect(normalized.plan?.actions?.map((action) => action.id)).toEqual([
+      'pause.run1',
+      'edit.run1',
+      'stop.run1',
+    ]);
     await handler.action({ action: 'stop.run0' });
     expect(execute).not.toHaveBeenCalled();
     await handler.action({ action: 'pause.run1' });
     expect(execute).toHaveBeenCalledWith('pause', 'run1');
-    await handler.action({ action: normalized.sections![0].editor!.action, text: '新目标' });
+    expect(await handler.action({ action: 'edit.run1' })).toMatchObject({
+      compose: `/goal edit ${g.objective}`,
+    });
+    await handler.action({ action: 'edit.run1', text: '新目标' });
     expect(execute).toHaveBeenCalledWith('edit 新目标', 'run1');
     expect(normalizePluginPanelActionResult(await handler.action({ action: 'start' }))).toMatchObject({
       compose: '/goal',
       composePrefix: true,
     });
-    expect(view({ ...g, phase: 'achieved' }).cards).toHaveLength(0);
+    expect(view({ ...g, phase: 'achieved' }).plan).toBeUndefined();
   });
 });
