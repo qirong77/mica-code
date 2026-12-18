@@ -7,7 +7,11 @@ export type TurnImage = {
 export type TurnPolicy = {
   checkpointOnStart?: boolean;
   prepare(signal: AbortSignal): Promise<{ instruction?: string; checkpoint?: boolean } | { reply: string }>;
-  /** Checked after accounting for a response, before executing any of its tools. */
+  /**
+   * Checked after accounting for a response, before executing any of its tools.
+   * Returning a string ends the turn locally with that reply; an empty string
+   * ends it silently (for policies that already emitted their own notice).
+   */
   limit?(): string | undefined;
   tools?(
     results: ReadonlyArray<{

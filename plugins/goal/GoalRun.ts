@@ -5,7 +5,7 @@ import { clip, command, describe, live, MAX_OBJECTIVE, record, type Goal, type P
 
 export class GoalRun implements TurnPolicy {
   private readonly start = Date.now();
-  private readonly base: Pick<Goal, 'elapsed' | 'rounds' | 'requests' | 'tokens'>;
+  private readonly base: Pick<Goal, 'elapsed' | 'rounds' | 'requests'>;
   private evidence = new Evidence();
   private readonly sessionId: string | undefined;
   private lastProgress = 0;
@@ -24,15 +24,15 @@ export class GoalRun implements TurnPolicy {
     readonly goal: Goal,
     private readonly refresh: () => void,
   ) {
-    this.base = { elapsed: goal.elapsed, rounds: goal.rounds, requests: goal.requests, tokens: goal.tokens };
+    this.base = { elapsed: goal.elapsed, rounds: goal.rounds, requests: goal.requests };
     this.sessionId = ctx.session!.describe(owner)?.id;
   }
   attach(interrupt: () => void) {
     this.interrupt = interrupt;
-    this.timer = setTimeout(
-      () => this.stop('paused', '达到时间预算，已中断当前请求。'),
-      this.goal.limits.minutes * 60000,
-    );
+    this.timer = setTimeout(() => {
+      this.stop('paused', '达到时间预算，已中断当前请求。');
+      this.reply(describe(this.goal), 'warning');
+    }, this.goal.limits.minutes * 60000);
     this.timer.unref?.();
     this.save();
   }
@@ -65,21 +65,32 @@ export class GoalRun implements TurnPolicy {
     if (reason && (live(this.goal.phase) || this.goal.phase === 'achieved')) this.end('paused', reason);
     this.closed = true;
   }
-  usage(tokens: number) {
-    if (!this.closed && Number.isSafeInteger(tokens) && tokens > 0) this.goal.tokens += tokens;
-  }
   private remaining() {
     return this.goal.limits.rounds - (this.goal.rounds - this.base.rounds);
   }
   private exceeded() {
-    if (this.goal.tokens - this.base.tokens >= this.goal.limits.tokens) return '已达到 Token 预算。';
     if (Date.now() - this.start >= this.goal.limits.minutes * 60000) return '已达到时间预算。';
     return '';
   }
+  /** 会话里显示为一条标准 notice；宿主没有 notice 通道时退回本地答复。 */
+  private reply(text: string, status: 'info' | 'success' | 'warning' | 'error' = 'info') {
+    if (!text || !this.ctx.ui?.notice) return text;
+    try {
+      this.ctx.ui.notice(text, { variant: 'compact', command: '/goal', status, owner: this.owner });
+      return '';
+    } catch (error) {
+      this.ctx.logger?.warn('goal:notice-failed', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return text;
+    }
+  }
   limit() {
+    if (!live(this.goal.phase)) return '';
     const reason = this.exceeded();
-    if (reason && live(this.goal.phase)) this.end('paused', reason);
-    return live(this.goal.phase) ? undefined : describe(this.goal);
+    if (!reason) return undefined;
+    this.end('paused', reason);
+    return this.reply(describe(this.goal), 'warning');
   }
   private pendingInput() {
     return this.ctx.runtime?.queue
@@ -101,7 +112,7 @@ export class GoalRun implements TurnPolicy {
   ) {
     for (let attempt = 0; attempt < 2; attempt++) {
       this.ensureActive(signal);
-      if (this.exceeded()) throw new Error('已达到预算');
+      if (this.exceeded()) throw new Error('已达到时间预算');
       const { text } = await this.ctx.llm!.request({
         owner: this.owner,
         purpose,
@@ -123,27 +134,27 @@ export class GoalRun implements TurnPolicy {
   }
   private unavailable(signal: AbortSignal) {
     this.ensureActive(signal);
-    if (!this.limit()) {
-      const message = '规划或验收请求失败，未判定通过。请检查 Goal 模型配置、网络和响应格式。';
-      this.ctx.health.report({
-        issueKey: 'evaluation',
-        level: 'warn',
-        message,
-        hint: '检查后使用 /goal resume 重试。',
-      });
-      this.end('paused', message);
-    }
-    return describe(this.goal);
+    const limited = this.limit();
+    if (limited !== undefined) return limited;
+    const message = '规划或验收请求失败，未判定通过。请检查 Goal 模型配置、网络和响应格式。';
+    this.ctx.health.report({
+      issueKey: 'evaluation',
+      level: 'warn',
+      message,
+      hint: '检查后使用 /goal resume 重试。',
+    });
+    this.end('paused', message);
+    return this.reply(describe(this.goal), 'warning');
   }
   async prepare(signal: AbortSignal) {
     const g = this.goal;
     const limited = this.limit();
-    if (limited) return { reply: limited };
+    if (limited !== undefined) return { reply: limited };
     this.ensureActive(signal);
     if (g.requests - this.base.requests >= g.limits.requests) this.end('paused', '达到主请求次数上限。');
     if (this.repeatedTools >= 4) this.end('paused', '连续四批工具调用没有新的结果。请补充线索后恢复。');
     if (this.overflow) this.end('paused', '补充内容过长，已保留在对话中。请用 /goal edit 精简目标后继续。');
-    if (!live(g.phase)) return { reply: describe(g) };
+    if (!live(g.phase)) return { reply: this.reply(describe(g), 'warning') };
     if (!g.checks.length) {
       try {
         const recent = this.ctx
@@ -221,7 +232,7 @@ export class GoalRun implements TurnPolicy {
       record(g, reason);
       if (this.remaining() <= 0) {
         this.end('paused', `达到验收次数上限。${reason}`);
-        return replace(describe(g));
+        return replace(this.reply(describe(g), 'warning'));
       }
       g.reason = reason;
       g.phase = 'repairing';
@@ -239,7 +250,6 @@ export class GoalRun implements TurnPolicy {
           caller: { owner: this.owner },
           signal,
           contextMode: 'none',
-          maxTokens: g.limits.tokens - (g.tokens - this.base.tokens),
           images: this.evidence.images(),
           prompt: JSON.stringify({
             objective: g.objective,
@@ -282,7 +292,7 @@ export class GoalRun implements TurnPolicy {
       return again;
     }
     const limited = this.limit();
-    if (limited) return replace(limited);
+    if (limited !== undefined) return replace(limited);
     const before = g.checks.filter((c) => c.status === 'verified').length;
     g.checks = verdict.checks;
     g.suggestions = verdict.suggestions;
@@ -296,14 +306,14 @@ export class GoalRun implements TurnPolicy {
     }
     if (verdict.blocked) {
       this.end('blocked', verdict.summary);
-      return replace(describe(g));
+      return replace(this.reply(describe(g), 'warning'));
     }
     const changed = this.evidence.distinct > this.lastProgress || passed > before;
     this.stalls = changed ? 0 : this.stalls + 1;
     this.lastProgress = this.evidence.distinct;
     if (this.remaining() <= 0 || this.stalls >= 2) {
       this.end('paused', `${this.stalls >= 2 ? '连续验收没有新进展' : '达到验收次数上限'}。${verdict.summary}`);
-      return replace(describe(g));
+      return replace(this.reply(describe(g), 'warning'));
     }
     g.phase = 'repairing';
     this.rejected = clip(draft, 4800);

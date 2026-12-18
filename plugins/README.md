@@ -559,6 +559,7 @@ export default function createWeb(ctx: PluginWebContext): PluginWebHandler {
       "name": "role",
       "description": "把这次确认的经验写回角色文件",
       "insert": "用 demand_role 把这条经验写回角色文件（先 action=list 看小节，再 append）：",
+      "kind": "prompt",
       "roles": ["需求开发"]
     }
   ]
@@ -569,6 +570,8 @@ export default function createWeb(ctx: PluginWebContext): PluginWebHandler {
   清单解析失败。
 - `insert` 必填：选中就是把它插进输入框。它是给人看的提示词，不是命令——不要写「点了会执行
   什么」。
+- `kind` 缺省是 `prompt`（普通插件条目）；声明为 `mode` 的条目属于 Mode 分类（桌面端 `/`
+  浮层有独立的 Skill / MCP / Mode 筛选，Goal 就是一条 mode）。
 - `roles` 缺省表示所有角色都可见；声明了就只有那些角色的会话看得到（与面板、随包 skill 同一条
   门控）。停用的插件一律跳过。
 

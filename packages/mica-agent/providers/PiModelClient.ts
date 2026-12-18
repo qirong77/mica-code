@@ -205,6 +205,13 @@ export class PiModelClient extends BaseAgent<ModelClientOptions, Message, AgentU
 
     const finishLocally = async (text: string): Promise<string> => {
       throwIfQueryStopped(options);
+      // A plugin that already surfaced its own notice ends the turn without a
+      // synthetic empty assistant message.
+      if (!text) {
+        await commit(false);
+        this.turnUser = undefined;
+        return totalContent;
+      }
       messages.push(this.textMessage(text));
       const delta = (totalContent && !endsWithBlankLine ? '\n\n' : '') + text;
       this.onText?.(delta);
@@ -499,7 +506,7 @@ export class PiModelClient extends BaseAgent<ModelClientOptions, Message, AgentU
         totalContent = totalCheckpoint;
         endsWithBlankLine = blankCheckpoint;
         const limited = policy.limit?.();
-        if (limited) return finishLocally(limited);
+        if (limited !== undefined) return finishLocally(limited);
         if (!calls.length && policy.review) {
           const decision = await policy.review(buffered.trim(), policySignal, response.stopReason === 'length');
           throwIfQueryStopped(options);

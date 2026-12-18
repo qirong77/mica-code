@@ -193,7 +193,7 @@ const INPUT_ACTIVITY_INTERVAL_MS = 2000
 function completionEmptyText(kind, loading, failed) {
   if (kind === 'skill') {
     if (loading) return '正在加载…'
-    if (failed) return '加载 skill / MCP 失败'
+    if (failed) return '加载扩展能力失败'
     return '没有匹配的结果'
   }
   if (loading) return '正在搜索文件…'
@@ -4464,6 +4464,7 @@ export function ChatView({
   // `@` 文件补全没有自己的按钮了，退回输入框所在的 dock 定位。
   const bottomScrollRef = useRef(null)
   const [pluginSummaryHost, setPluginSummaryHost] = useState(null)
+  const [pluginPlanHost, setPluginPlanHost] = useState(null)
   const composerRef = useRef(null)
   // 「扩展能力」按钮：补全浮层从它向上展开（与「项目」「Git 分支」同一套锚点规则）。
   const capabilitiesButtonRef = useRef(null)
@@ -8733,6 +8734,7 @@ export function ChatView({
             <div className="chat-status-dock">
               <div className="chat-task-grid" inert={Boolean(previewActivity)}>
                 <TodoDock key={`${nodeId}:${activityTurnId}`} panel={todoPanel} />
+                <div ref={setPluginPlanHost} className="chat-plugin-plan-host" />
                 <SubagentStatusDock
                   tasks={activity.subagentTasks.filter((task) => keepsSubagentTaskRow(task))}
                   now={taskNow}
@@ -8780,7 +8782,7 @@ export function ChatView({
                   onOpenPluginSettings={onOpenPluginSettings}
                 />
                 {(workspaceActions || showEmpty) && <>{workspaceActions}</>}
-                {/* 「扩展能力」：等同输入框里打 `/`，把 skill / MCP / 插件条目的浮层叫出来。
+                {/* 「扩展能力」：等同输入框里打 `/`，把 Skill / MCP / Mode / 插件条目的浮层叫出来。
                     外部点击判定放行这枚按钮：它自己负责开合，被先关掉再打开就等于关不上。 */}
                 <ArcoAction
                   ref={capabilitiesButtonRef}
@@ -8798,6 +8800,7 @@ export function ChatView({
                 </ArcoAction>
                 <PluginQuickBar
                   summaryHost={pluginSummaryHost}
+                  planHost={pluginPlanHost}
                   running={running}
                   nodeId={nodeId}
                   sessionId={node?.sessionId || sessionIdRef.current || null}

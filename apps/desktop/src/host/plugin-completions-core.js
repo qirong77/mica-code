@@ -47,6 +47,7 @@ function toEntries(manifest, pluginId, role) {
       name: completion.name,
       description: completion.description,
       insert: completion.insert,
+      kind: completion.kind,
       pluginId,
       source: sourceOf(pluginId, manifest.id)
     })

@@ -3605,6 +3605,71 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
   color: var(--color-success);
 }
 
+/* 插件清单（Goal 等）复用同一套计划行：落在计划停靠区，透明宿主让 .chat-plan 直接
+   成为 .chat-task-grid 的网格项；状态文字与文字动作都取同一档字号和颜色。 */
+.chat-plugin-plan-host {
+  display: contents;
+}
+
+.chat-plan-status {
+  color: var(--color-fg-muted);
+  font-size: 11.5px;
+  font-weight: 400;
+}
+
+.chat-plan-status.tone-accent {
+  color: var(--color-accent);
+}
+
+.chat-plan-status.tone-warn {
+  color: var(--color-warn);
+}
+
+.chat-plan-status.tone-ok {
+  color: var(--color-success);
+}
+
+.chat-plan-status.tone-error {
+  color: var(--color-danger);
+}
+
+.chat-plan-items [data-status='failed'] svg {
+  color: var(--color-danger);
+}
+
+.chat-plan-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  margin: 2px 0 4px;
+  padding-left: calc(var(--chat-rail-width) + var(--chat-rail-gap));
+}
+
+.chat-plan-actions .chat-plan-action.arco-btn {
+  height: 22px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--color-fg-muted);
+  font: inherit;
+  font-size: 11.5px;
+}
+
+.chat-plan-actions .chat-plan-action.arco-btn:not(:disabled):hover {
+  background: color-mix(in srgb, var(--color-fg-max) 6%, transparent);
+  color: var(--color-fg-strong);
+}
+
+.chat-plan-actions .chat-plan-action.tone-primary {
+  color: var(--color-accent);
+}
+
+.chat-plan-actions .chat-plan-action.tone-danger {
+  color: var(--color-danger);
+}
+
 /* 任务行：整行可点开详情弹窗，行尾单独一个终止按钮（终止不触发打开）。 */
 /* 行 + 行尾按钮（终止 / 打开）：行本身是一张表的续行，按钮浮在行尾——
    它不属于任何一列，占一格会把描述挤到下一列去。 */

@@ -98,6 +98,36 @@ describe('normalizePluginPanelView', () => {
     }
   });
 
+  it('normalizes a Todo-style plan dock with bounded items and actions', () => {
+    const plan = normalizePluginPanelView({
+      plan: {
+        title: ' Goal ',
+        status: ' 已暂停 ',
+        tone: 'warn',
+        defaultOpen: false,
+        items: [
+          { key: 'a', label: '  第一项  ', detail: ' 证据 ', status: 'completed' },
+          { label: '第二项', status: 'pink' },
+          { label: { bad: true } },
+        ],
+        actions: [{ id: 'pause.run1', label: '暂停', tone: 'primary' }],
+      },
+    }).plan!;
+    expect(plan).toEqual({
+      title: 'Goal',
+      status: '已暂停',
+      tone: 'warn',
+      defaultOpen: false,
+      items: [
+        { key: 'a', label: '第一项', detail: '证据', status: 'completed' },
+        { key: '1:第二项', label: '第二项', status: 'pending' },
+      ],
+      actions: [{ id: 'pause.run1', label: '暂停', tone: 'primary' }],
+    });
+    expect(normalizePluginPanelView({ plan: { title: 'Goal', items: [] } }).plan).toBeUndefined();
+    expect(normalizePluginPanelView({ plan: { title: '', items: [{ label: 'x' }] } }).plan).toBeUndefined();
+  });
+
   it('keeps rows, items, fields and actions', () => {
     const view = normalizePluginPanelView({
       title: '需求开发',

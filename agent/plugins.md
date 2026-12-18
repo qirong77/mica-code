@@ -132,7 +132,7 @@ Capabilities 可按插件查看实际工具、技能和提示词贡献。工具�
 
 ### completions（`/` 里的条目）
 
-输入框 `/` 里的条目用清单 `completions` 声明（`[{ name, description?, insert, roles? }]`，`name` 不能带空白——`/` 后面的查询按空白截断）：选中只往输入框插 `insert` 那段文本，不执行动作，`/` 是补全而不是命令面板。写清单而不是运行期注册，是为了**没有会话宿主时也能列出来**（刚打开应用、还没跑过任何一轮）：宿主只读官方清单（编译进产物）与 `$MICA_HOME/plugins/*/plugin.json`，不导入插件入口（`host/plugin-completions-core.js`，渲染层并入 `/` 的同一套评分）。停用插件、角色不匹配都跳过；重名只留先出现的那条（用户插件排在官方前面）。
+输入框 `/` 里的条目用清单 `completions` 声明（`[{ name, description?, insert, kind?, roles? }]`，`name` 不能带空白——`/` 后面的查询按空白截断）：选中只往输入框插 `insert` 那段文本，不执行动作，`/` 是补全而不是命令面板。`kind` 缺省为 `prompt`（普通插件条目）；`kind: "mode"` 标出模式类入口（如 Goal），在桌面端 `/` 浮层里有独立的 **Mode** 筛选与 `Mode` 节，不并入收起的「插件」组。写清单而不是运行期注册，是为了**没有会话宿主时也能列出来**（刚打开应用、还没跑过任何一轮）：宿主只读官方清单（编译进产物）与 `$MICA_HOME/plugins/*/plugin.json`，不导入插件入口（`host/plugin-completions-core.js`，渲染层并入 `/` 的同一套评分）。停用插件、角色不匹配都跳过；重名只留先出现的那条（用户插件排在官方前面）。
 
 ### desktop（入口、整页、面板）与会话菜单（sessionMenu）
 

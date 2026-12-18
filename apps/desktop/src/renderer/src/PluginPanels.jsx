@@ -2,6 +2,12 @@ import { ArcoAction, ArcoPopover } from '@mica-config-ui/web'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Check,
+  ChevronDown,
+  ChevronRight,
+  Circle,
+  CircleCheck,
+  CircleDot,
+  CircleX,
   ExternalLink,
   Loader2,
   Pencil,
@@ -32,6 +38,7 @@ import {
   Tag
 } from '@mica-config-ui/web'
 import { ModalShell } from './chat-modal'
+import Collapse from './Collapse'
 import '../assets/plugin-cards.css'
 import { FloatingMenu } from './FloatingMenu'
 import { ShortcutButton } from './ShortcutButton'
@@ -57,6 +64,7 @@ import {
   panelCardImpressionKey,
   panelNeedsQuickbarView,
   pluginPanelCards,
+  pluginPanelPlans,
   pluginPanelTabs,
   pluginQuickbarItems,
   quickbarMenuItems,
@@ -410,6 +418,81 @@ function PluginSummaryCard({ card, panel, busy, onRun, onImpression }) {
   )
 }
 
+const PLAN_STATUS_ICONS = {
+  completed: { Icon: CircleCheck, label: '已完成' },
+  in_progress: { Icon: CircleDot, label: '进行中' },
+  failed: { Icon: CircleX, label: '未通过' },
+  pending: { Icon: Circle, label: '待完成' }
+}
+
+/**
+ * 输入框上方的插件清单：与 Todo 的「计划」同一套排版（折叠箭头、状态图标、计数）。
+ * 插件只给数据，宿主按计划行渲染，动作仍走同一面板动作通道。
+ */
+export function PluginPlanDock({ plan, panel, busy, onRun }) {
+  const [expanded, setExpanded] = useState(null)
+  const items = Array.isArray(plan?.items) ? plan.items : []
+  if (!plan?.title || items.length === 0) return null
+  const completed = items.filter((item) => item.status === 'completed').length
+  const open = expanded ?? plan.defaultOpen !== false
+  const status = plan.status || ''
+  const label = `${plan.title}，${status ? `${status}，` : ''}已完成 ${completed} 项，共 ${items.length} 项`
+  return (
+    <section className="chat-plan chat-plugin-plan" aria-label={plan.title}>
+      <ArcoAction
+        type="button"
+        className="chat-todo-toggle mica-arco-row"
+        aria-label={label}
+        aria-expanded={open}
+        onClick={() => setExpanded(!open)}
+      >
+        <span className="chat-task-lead" aria-hidden="true">
+          {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+        </span>
+        <span>{plan.title}</span>
+        {status && <span className={`chat-plan-status tone-${plan.tone || 'muted'}`}>{status}</span>}
+        <span className="chat-plan-count">
+          {completed}/{items.length}
+        </span>
+      </ArcoAction>
+      <Collapse open={open}>
+        <ul className="chat-plan-items">
+          {items.map((item, index) => {
+            const state = PLAN_STATUS_ICONS[item.status] || PLAN_STATUS_ICONS.pending
+            const { Icon, label: stateLabel } = state
+            return (
+              <li key={item.key || `${index}:${item.label}`} data-status={item.status || 'pending'}>
+                <Icon size={14} role="img" aria-label={stateLabel} />
+                <span title={item.detail || undefined}>{item.label}</span>
+              </li>
+            )
+          })}
+        </ul>
+        {Array.isArray(plan.actions) && plan.actions.length > 0 && (
+          <div
+            className="chat-plan-actions"
+            role="group"
+            aria-label={`${panel?.label || plan.title}操作`}
+          >
+            {plan.actions.map((action) => (
+              <ArcoAction
+                key={action.id}
+                type="button"
+                className={`chat-plan-action${action.tone ? ` tone-${action.tone}` : ''}`}
+                disabled={Boolean(busy) || action.disabled === true}
+                title={action.hint || action.label}
+                onClick={() => onRun(action)}
+              >
+                {action.label}
+              </ArcoAction>
+            ))}
+          </div>
+        )}
+      </Collapse>
+    </section>
+  )
+}
+
 /**
  * 快捷操作接在目录、分支和引用之后。摘要和操作回执仍放在上方可以滚动的区域。
  *
@@ -421,6 +504,7 @@ function PluginSummaryCard({ card, panel, busy, onRun, onImpression }) {
  */
 export function PluginQuickBar({
   summaryHost,
+  planHost,
   running = false,
   nodeId,
   sessionId,
@@ -461,6 +545,7 @@ export function PluginQuickBar({
   // 连着哪台机器）。按插件 id 存，和 shortcutStates 一起随视图刷新。
   const [statusBars, setStatusBars] = useState({})
   const [cardViews, setCardViews] = useState(null)
+  const [planViews, setPlanViews] = useState(null)
   // 去重集合贯穿组件生命周期；切角色、轮询、卡片重新挂载都不会重复记同一版本。
   const impressions = useRef(new Set())
   const context = panelViewContext(nodeId, sessionId, cwd, role)
@@ -565,6 +650,18 @@ export function PluginQuickBar({
               cards: { ...(current?.scope === scope ? current.cards : {}), [panel.id]: cards }
             }
           })
+          setPlanViews((current) => {
+            const plan = view.plan || null
+            if (
+              current?.scope === scope &&
+              JSON.stringify(current.plans[panel.id] || null) === JSON.stringify(plan)
+            )
+              return current
+            return {
+              scope,
+              plans: { ...(current?.scope === scope ? current.plans : {}), [panel.id]: plan }
+            }
+          })
           // 没有按钮时清成空数组：视图不再给那几个按钮，这一排就该收起来。内容没变就不换
           // 引用——这一份直接决定 `items` 要不要重算，30 秒一次的轮询不该让整排重渲染。
           setRuntimeShortcuts((current) => {
@@ -623,6 +720,7 @@ export function PluginQuickBar({
     setStatusBars({})
     setRuntimeShortcuts({})
     setCardViews(null)
+    setPlanViews(null)
     setPending('')
     setFeedback('')
   }, [context, clearHover])
@@ -685,6 +783,8 @@ export function PluginQuickBar({
   const previousRun = useRef(false)
   const cardsRef = useRef(null)
   cardsRef.current = cardViews
+  const planViewsRef = useRef(null)
+  planViewsRef.current = planViews
   useEffect(() => {
     if (!pageVisible || !nodeId) return undefined
     const wasRunning = previousRun.current
@@ -693,8 +793,13 @@ export function PluginQuickBar({
     let active = true
     const refresh = async (cardsOnly) => {
       for (const panel of panels) {
-        if (!panel.dynamicShortcuts) continue
-        if (cardsOnly && !cardsRef.current?.cards?.[panel.id]?.length) continue
+        if (!panel.dynamicShortcuts && !panel.plan) continue
+        if (
+          cardsOnly &&
+          !cardsRef.current?.cards?.[panel.id]?.length &&
+          !planViewsRef.current?.plans?.[panel.id]
+        )
+          continue
         await scope.inflight.get(`${context}\u0000${panel.id}`)
         if (!active || !canReadPanel(panel)) return
         void loadView(panel)
@@ -755,6 +860,7 @@ export function PluginQuickBar({
   const statusOwner = panels.find((panel) => statusBars[panel.id]?.label) || null
   const statusBar = statusOwner ? statusBars[statusOwner.id] : null
   const cards = pluginPanelCards(panels, cardViews?.scope === scope ? cardViews.cards : {})
+  const plans = pluginPanelPlans(panels, planViews?.scope === scope ? planViews.plans : {})
 
   const openSection = (panel, section) => {
     const active = openPlugin === panel.id && focusSection === section
@@ -918,10 +1024,30 @@ export function PluginQuickBar({
   // 提前返回必须排在所有 hook 之后：视图回来之前这一排是空的，先返回一次再渲染出按钮
   // 会让这次的 hook 数比上一次多（React #310）。只有状态栏没有按钮时也要画——那正是
   // 「功能开着、但不需要一个动作按钮」的形态。
-  if (items.length === 0 && !statusBar && cards.length === 0 && !feedback) return null
+  if (items.length === 0 && !statusBar && cards.length === 0 && plans.length === 0 && !feedback)
+    return null
 
   return (
     <>
+      {planHost &&
+        plans.map(({ panel, plan, key }) =>
+          createPortal(
+            <PluginPlanDock
+              key={key}
+              plan={plan}
+              panel={panel}
+              busy={
+                pending
+                  ? pending.startsWith(`${key}:`)
+                    ? pending.slice(key.length + 1)
+                    : true
+                  : ''
+              }
+              onRun={(action) => void runAction(panel, action.id, action.key, `${key}:${action.id}`)}
+            />,
+            planHost
+          )
+        )}
       {summaryHost &&
         cards.length > 0 &&
         createPortal(
