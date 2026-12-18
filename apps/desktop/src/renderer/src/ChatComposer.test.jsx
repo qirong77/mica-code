@@ -4,12 +4,30 @@ import { readFileSync } from 'node:fs'
 import { renderToStaticMarkup } from 'react-dom/server'
 import ChatComposer from './ChatComposer'
 
-const textareaOf = (props) => Children.toArray(ChatComposer(props).props.children)[0]
+const textareaOf = (props) =>
+  Children.toArray(ChatComposer({ ...props, isMobile: true }).props.children)[0]
 
 describe('ChatComposer', () => {
-  it('renders native text and placeholder without a custom cursor', () => {
-    const textareaRef = { current: null }
-    const props = { value: 'hello\n你好 👩‍💻', placeholder: 'Write here', textareaRef }
+  it('mounts the desktop editor into a single empty host without exposing duplicate draft text', () => {
+    const props = {
+      value: '你好 [skill:demo](/a)',
+      placeholder: 'Write here',
+      composerRef: { current: null }
+    }
+    expect(renderToStaticMarkup(createElement(ChatComposer, props))).toBe(
+      '<div class="chat-composer-input"></div>'
+    )
+    expect(ChatComposer(props).props.value).toBe(props.value)
+  })
+
+  it('keeps native text, selection and the placeholder on phones', () => {
+    const composerRef = { current: null }
+    const props = {
+      value: 'hello\n你好 👩‍💻',
+      placeholder: 'Write here',
+      composerRef,
+      isMobile: true
+    }
     const tree = ChatComposer(props)
     const textarea = textareaOf(props)
 
@@ -17,7 +35,7 @@ describe('ChatComposer', () => {
     expect(tree.props.className).toBe('chat-composer-input')
     expect(textarea.type).toBe('textarea')
     expect(textarea.props).toMatchObject({
-      ref: textareaRef,
+      ref: composerRef,
       value: props.value,
       placeholder: props.placeholder,
       rows: 1,
@@ -28,7 +46,7 @@ describe('ChatComposer', () => {
       'aria-label': '对话输入'
     })
     expect(renderToStaticMarkup(createElement(ChatComposer, props))).toBe(
-      '<div class="chat-composer-input"><textarea placeholder="Write here" rows="1" spellCheck="false" autoCapitalize="off" autoCorrect="on" autoComplete="off" aria-label="对话输入">hello\n你好 👩‍💻</textarea></div>'
+      '<div class="chat-composer-input"><textarea placeholder="Write here" rows="1" enterKeyHint="enter" spellCheck="false" autoCapitalize="off" autoCorrect="on" autoComplete="off" aria-label="对话输入">hello\n你好 👩‍💻</textarea></div>'
     )
     const empty = renderToStaticMarkup(createElement(ChatComposer, { ...props, value: '' }))
     expect(empty).toContain('placeholder="Write here"')
@@ -55,6 +73,19 @@ describe('ChatComposer', () => {
     expect(css).toMatch(/\.chat-composer-input > textarea:focus-visible \{[^}]*outline: none;/)
   })
 
+  it('keeps editable code backgrounds in the native caret paint order', () => {
+    const css = readFileSync(new URL('../assets/main-chat.css', import.meta.url), 'utf8')
+    const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+    for (const kind of ['code', 'pre', 'source']) {
+      const styles = rules
+        .filter(([, selector]) => selector.includes(`.composer-${kind}`))
+        .map(([, , body]) => body)
+        .join('\n')
+      expect(styles).toContain('vertical-align:')
+      expect(styles).not.toMatch(/position:\s*(relative|absolute|fixed|sticky)/)
+    }
+  })
+
   it('forwards the current textarea value as a string', () => {
     const values = []
     const textarea = textareaOf({ value: '', onChange: (value) => values.push(value) })
@@ -63,9 +94,9 @@ describe('ChatComposer', () => {
     expect(values).toEqual(['新的草稿\nnext line'])
   })
 
-  it('forwards ordinary keys unchanged and leaves composition keys to the native input', () => {
+  it('forwards desktop shortcuts before the editor keymap, except during composition', () => {
     const events = []
-    const textarea = textareaOf({ value: '', onKeyDown: (event) => events.push(event) })
+    const textarea = ChatComposer({ value: '', onKeyDown: (event) => events.push(event) })
     const enter = { key: 'Enter', keyCode: 13, nativeEvent: { isComposing: false } }
     const shiftEnter = { ...enter, shiftKey: true }
     const arrow = { key: 'ArrowDown', keyCode: 40, nativeEvent: { isComposing: false } }
@@ -76,6 +107,21 @@ describe('ChatComposer', () => {
 
     expect(events).toEqual([enter, shiftEnter, arrow])
     expect(events[0]).toBe(enter)
+  })
+
+  it('blocks send, paste and drops in a disabled desktop composer', () => {
+    const events = []
+    const handle = () => events.push('edit')
+    const input = ChatComposer({
+      disabled: true,
+      onKeyDown: handle,
+      onPaste: handle,
+      onDrop: handle
+    })
+    input.props.onKeyDown({ key: 'Enter', nativeEvent: {} })
+    input.props.onDrop({ preventDefault: () => events.push('blocked') })
+    expect(input.props.onPaste).toBeUndefined()
+    expect(events).toEqual(['blocked'])
   })
 
   it('keeps mobile Enter native and only forwards an explicit keyboard shortcut', () => {

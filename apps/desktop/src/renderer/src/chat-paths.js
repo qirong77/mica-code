@@ -69,6 +69,14 @@ function isImageSource(value) {
   return isImagePath(source)
 }
 
+// 输入框的 Markdown 解析器也要认得宿主直接写入的、含空格的本地图片路径。
+const imageAt = new RegExp(IMAGE_REFERENCE.source, 'y')
+export function imageReferenceAt(text, offset) {
+  imageAt.lastIndex = offset
+  const match = imageAt.exec(text)
+  return match && isImageSource(match[2]) ? match : null
+}
+
 /**
  * 取出文本里的图片引用（按出现顺序，同一条路径只留一次），不改文本。
  * 输入框用它决定在输入框上方挂哪几张缩略图。

@@ -525,6 +525,152 @@ html[data-appearance='light'] .main-chat .chat-composer {
   caret-color: transparent;
 }
 
+/* Keep the native caret, wrapping and selection. Only the scroller is height-limited. */
+.main-chat .chat-composer-input .cm-editor {
+  --composer-font-size: max(14px, var(--chat-text-size));
+  --composer-inline-height: calc(var(--composer-font-size) + 6px);
+  --composer-inline-gap: 2px;
+  outline: none;
+  color: var(--color-fg);
+  font: var(--composer-font-size)/1.8 var(--reading-font);
+}
+
+.main-chat .chat-composer-input .cm-scroller {
+  max-height: var(--chat-composer-max-h, 180px);
+  font: inherit;
+  overscroll-behavior: contain;
+}
+
+.main-chat .chat-composer-input .cm-content {
+  min-width: 0;
+  min-height: var(--chat-composer-min-h, 58px);
+  padding: 6px 2px 10px;
+  caret-color: var(--mica-arco-text);
+  overflow-wrap: anywhere;
+}
+
+.main-chat .chat-composer-input .cm-line {
+  padding: 0;
+}
+
+.main-chat .chat-composer-input .cm-content[aria-disabled='true'] {
+  cursor: default;
+  caret-color: transparent;
+}
+
+.main-chat .chat-composer-input .cm-placeholder {
+  color: var(--color-text-3);
+}
+
+.chat-composer-input :is(.composer-ref, .composer-source, .composer-code, .composer-pre) {
+  margin-inline: var(--composer-inline-gap);
+}
+
+.chat-composer-input .composer-ref .arco-tag,
+.chat-composer-input :is(.composer-source, .composer-code, .composer-pre) {
+  font-size: calc(var(--composer-font-size) - 1px);
+  font-weight: 400;
+  line-height: normal;
+  /* 行内源码要能折行。用当前字体的自然行高补足每段背景，与折叠标签等高。 */
+  padding: calc((var(--composer-inline-height) - 1lh) / 2) 6px;
+  border-width: 0;
+  border-radius: var(--border-radius-small);
+}
+
+.chat-composer-input .composer-ref {
+  display: inline-flex;
+  max-width: min(calc(100% - 2 * var(--composer-inline-gap)), 32ch);
+  vertical-align: middle;
+  position: relative;
+  bottom: calc(var(--composer-font-size) * 0.11);
+  cursor: text;
+}
+
+.chat-composer-input .composer-ref .arco-tag {
+  height: var(--composer-inline-height);
+  min-width: 0;
+  transition: background-color var(--motion-fast);
+}
+
+.chat-composer-input .composer-ref .arco-tag-content {
+  min-width: 0;
+  /* 按字形居中，给 Arco 的省略裁剪留出上下空间，避免截掉笔画。 */
+  text-box: trim-both cap alphabetic;
+  padding-block: 0.3em;
+}
+
+.chat-composer-input .composer-mcp .arco-tag-content {
+  /* mcp: 的小写主体和 p 的下伸部分按 x 高度对齐插头图标。 */
+  text-box-edge: ex alphabetic;
+}
+
+.chat-composer-input .composer-ref .arco-tag-icon {
+  display: inline-flex;
+  align-items: center;
+  line-height: 0;
+}
+
+.chat-composer-input .composer-ref .arco-tag:hover { background-color: var(--color-fill-3); }
+
+/* Use the theme's higher-contrast link text on Arco's tinted tag background. */
+.chat-composer-input .composer-ref .arco-tag-blue {
+  --blue-6: from var(--color-info-soft) r g b;
+}
+
+.chat-composer-input .composer-ref .arco-tag-blue:hover {
+  --blue-6: from color-mix(in srgb, var(--color-info-soft) 85%, var(--color-text-1)) r g b;
+  background-color: var(--color-link-light-2);
+}
+
+.chat-composer-input :is(.composer-source, .composer-code, .composer-pre) {
+  /* 等宽字比正文小 1px。只调基线，定位过的背景会在 Chromium 中遮住原生光标。 */
+  vertical-align: 0.75px;
+  font-family: var(--font-mono);
+  background: var(--color-fill-2);
+  color: var(--color-inline-code);
+  box-decoration-break: clone;
+}
+
+.chat-composer-input .composer-source {
+  color: var(--color-text-2);
+  background: var(--color-link-light-1);
+}
+
+.chat-composer-input .composer-source-label,
+.chat-composer-input .composer-source.composer-command {
+  color: var(--color-info-soft);
+}
+
+.chat-composer-input .composer-skill { --capability-tone: var(--color-purple); }
+.chat-composer-input .composer-mcp { --capability-tone: var(--color-teal); }
+
+html[data-appearance='light'] .chat-composer-input :is(.composer-skill, .composer-mcp) {
+  --capability-contrast: var(--color-black);
+}
+
+/* 折叠标签与展开后的名称共用一套颜色，路径仍沿用正文色。 */
+.chat-composer-input :is(.composer-skill, .composer-mcp)
+  :is(.arco-tag, .arco-tag-icon, .composer-source-label) {
+  color: color-mix(
+    in srgb,
+    var(--capability-tone) 72%,
+    var(--capability-contrast, var(--color-fg-max))
+  );
+}
+
+.chat-composer-input :is(.composer-skill, .composer-mcp) .arco-tag,
+.chat-composer-input .composer-source:is(.composer-skill, .composer-mcp) {
+  background-color: color-mix(in srgb, var(--capability-tone) 10%, var(--color-canvas));
+}
+
+.chat-composer-input :is(.composer-skill, .composer-mcp) .arco-tag:hover {
+  background-color: color-mix(in srgb, var(--capability-tone) 16%, var(--color-canvas));
+}
+
+.chat-composer-input .composer-strong { color: var(--color-fg-max); }
+.chat-composer-input .composer-emphasis { font-style: italic; }
+.chat-composer-input .composer-punctuation { color: var(--color-fg-muted); }
+
 .main-chat .chat-composer-actions {
   --chat-control-height: 26px;
   display: flex;

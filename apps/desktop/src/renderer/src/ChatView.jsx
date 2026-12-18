@@ -4461,7 +4461,7 @@ export function ChatView({
   // `@` 文件补全没有自己的按钮了，退回输入框所在的 dock 定位。
   const bottomScrollRef = useRef(null)
   const [pluginSummaryHost, setPluginSummaryHost] = useState(null)
-  const textareaRef = useRef(null)
+  const composerRef = useRef(null)
   // 「扩展能力」按钮：补全浮层从它向上展开（与「项目」「Git 分支」同一套锚点规则）。
   const capabilitiesButtonRef = useRef(null)
   const attachInputRef = useRef(null)
@@ -4499,7 +4499,7 @@ export function ChatView({
   const consumedFindNonceRef = useRef(0)
   const closeFind = useCallback(() => {
     setFindOpen(false)
-    if (!isMobile) textareaRef.current?.focus({ preventScroll: true })
+    if (!isMobile) composerRef.current?.focus({ preventScroll: true })
   }, [isMobile])
 
   // 侧栏点开一条搜索结果：等这一轮的历史到位再开查找条，否则扫不到任何东西。请求由 App 按
@@ -4901,7 +4901,28 @@ export function ChatView({
     [appendNotice, runKey]
   )
 
-  // 把文本插到光标处（粘贴图片与移动端「上传照片」共用）。以 textarea 当前的值为准，
+  // 由用户发起的补全、引用和插入也进入编辑器撤销栈。手机端等受控值写回后再定位。
+  const applyComposerEdit = useCallback(
+    (text, caret, focus = true) => {
+      const editor = composerRef.current
+      if (editor?.replaceDraft) {
+        editor.replaceDraft(text, caret)
+        if (focus) editor.focus()
+        return
+      }
+      draftsRef.current.set(nodeId, text)
+      setInput(text)
+      if (!focus) return
+      requestAnimationFrame(() => {
+        if (!editor || editor !== composerRef.current) return
+        if (caret != null) editor.setSelectionRange(caret, caret)
+        editor.focus()
+      })
+    },
+    [nodeId]
+  )
+
+  // 把文本插到光标处（粘贴图片与移动端「上传照片」共用）。以输入框当前的值为准，
   // 因为选照片/上传是异步的，回调执行时闭包里的 input 可能已经过期。
   // `at` 用来固定在某个位置插入（插件回填的整段文字要落在末尾，而不是用户此刻的光标处）；
   // `focus` 给异步回填用，别在手机上把输入法弹到刚识别出的那段话上面。
@@ -4910,22 +4931,14 @@ export function ChatView({
       // 派生会话的输入框是只读的：拖进来的文本、插件追加的文本同样不该写进草稿，
       // 否则输入框里会出现一段既不能编辑、也发不出去的字。
       if (!text || nestedSessionRef.current) return
-      const element = textareaRef.current
+      const element = composerRef.current
       const current = element?.value ?? inputRef.current ?? ''
       const start = at ?? element?.selectionStart ?? current.length
       const end = at ?? element?.selectionEnd ?? current.length
       const next = current.slice(0, start) + text + current.slice(end)
-      draftsRef.current.set(nodeId, next)
-      setInput(next)
-      if (!focus) return
-      requestAnimationFrame(() => {
-        const el = textareaRef.current
-        if (!el) return
-        el.setSelectionRange(start + text.length, start + text.length)
-        el.focus()
-      })
+      applyComposerEdit(next, focus ? start + text.length : null, focus)
     },
-    [inputRef, nestedSessionRef, nodeId]
+    [applyComposerEdit, inputRef, nestedSessionRef]
   )
 
   // 图片粘贴会先经过剪贴板路径解析或写入磁盘；这段时间保留一个稳定的占位项，
@@ -4944,7 +4957,7 @@ export function ChatView({
   const appendComposerText = useCallback(
     (text) => {
       if (!text || !visibleRef.current) return
-      const current = textareaRef.current?.value ?? inputRef.current ?? ''
+      const current = composerRef.current?.value ?? inputRef.current ?? ''
       // 识别出的是一段话，和已有草稿之间只补一个换行，不吞掉用户正在写的内容。
       insertComposerText(
         (current && !/\s$/.test(current) ? '\n' : '') + text,
@@ -4957,44 +4970,35 @@ export function ChatView({
   )
 
   // 把一条消息引用进草稿（消息脚注的「引用」按钮）。和 insertComposerText
-  // 同源：以 textarea 当前的值为准，插完把光标落在引用块后面的空行上；同一条消息
+  // 同源：以输入框当前的值为准，插完把光标落在引用块后面的空行上；同一条消息
   // 重复点不重复插入（quoteIntoDraft 负责），只把光标送回已有的那个块。
   const quoteMessage = useCallback(
     ({ role, text, label }) => {
-      const element = textareaRef.current
+      const element = composerRef.current
       const current = element?.value ?? inputRef.current ?? ''
       const caret = element ? element.selectionStart : current.length
       const next = quoteIntoDraft(current, caret, { role, text, label })
-      draftsRef.current.set(nodeId, next.text)
-      setInput(next.text)
-      requestAnimationFrame(() => {
-        const el = textareaRef.current
-        if (!el) return
-        el.focus()
-        el.setSelectionRange(next.caret, next.caret)
-      })
+      applyComposerEdit(next.text, next.caret)
     },
-    [inputRef, nodeId]
+    [applyComposerEdit, inputRef]
   )
 
   // 引用条上的 ✕：只删那一个引用块，用户自己写的正文不动。
   const removeQuoteFromComposer = useCallback(
     (block) => {
-      const element = textareaRef.current
+      const element = composerRef.current
       const current = element?.value ?? inputRef.current ?? ''
       const next = removeQuoteBlock(current, block)
       if (next === current) return
-      draftsRef.current.set(nodeId, next)
-      setInput(next)
-      requestAnimationFrame(() => textareaRef.current?.focus())
+      applyComposerEdit(next)
     },
-    [inputRef, nodeId]
+    [applyComposerEdit, inputRef]
   )
 
   // 补全触发器：`/` 只在行首且还没输入空白时算，`@` 要求词首；输入变化时重算一次，
   // 只在 kind/start/query 真的变了才换对象，避免每次按键都重渲染候选列表。
   useEffect(() => {
-    const element = textareaRef.current
+    const element = composerRef.current
     const caret = element && element.value === input ? element.selectionStart : input.length
     const next = activeCompletion(input, caret)
     setCompletion((current) =>
@@ -5112,7 +5116,7 @@ export function ChatView({
   const selectCompletion = useCallback(
     (item) => {
       if (!item) return
-      const element = textareaRef.current
+      const element = composerRef.current
       const current = element?.value ?? inputRef.current ?? ''
       const caret = element?.selectionStart ?? current.length
       const { text: next, caret: nextCaret } = applyCompletion(
@@ -5121,19 +5125,12 @@ export function ChatView({
         completion?.start ?? caret,
         completionInsertText(item)
       )
-      draftsRef.current.set(nodeId, next)
-      setInput(next)
+      applyComposerEdit(next, nextCaret)
       setCompletion(null)
       setCompletionItems([])
       setCompletionIndex(0)
-      requestAnimationFrame(() => {
-        const node = textareaRef.current
-        if (!node) return
-        node.setSelectionRange(nextCaret, nextCaret)
-        node.focus()
-      })
     },
-    [completion, inputRef, nodeId]
+    [applyComposerEdit, completion, inputRef]
   )
 
   /**
@@ -5148,21 +5145,16 @@ export function ChatView({
       setCompletion(null)
       return
     }
-    const draft = textareaRef.current?.value ?? inputRef.current ?? ''
+    const draft = composerRef.current?.value ?? inputRef.current ?? ''
     const next =
       draft.endsWith('/') && activeCompletion(draft, draft.length)?.query === ''
         ? draft
         : `${draft}${draft && !/\s$/.test(draft) ? ' ' : ''}/`
-    draftsRef.current.set(nodeId, next)
-    setInput(next)
+    applyComposerEdit(next, next.length)
     setPicker(null)
     const trigger = activeCompletion(next, next.length)
     setCompletion(trigger ? { ...trigger, fromButton: true } : null)
-    requestAnimationFrame(() => {
-      textareaRef.current?.focus()
-      textareaRef.current?.setSelectionRange(next.length, next.length)
-    })
-  }, [completion, inputRef, nodeId])
+  }, [applyComposerEdit, completion, inputRef])
 
   // 相册/拍照选到的图片与粘贴一样：先落到 mica 的 images 目录，再把 [Image](...) 引用
   // 插进输入框（引用格式由 CLI 解析，见 host/chat-images.js）。
@@ -6513,11 +6505,11 @@ export function ChatView({
     const clampComposerHeight = () => {
       const available = layout.getBoundingClientRect().height
       if (available <= 0) return
-      const textarea = dock.querySelector('.chat-composer textarea')
-      if (!textarea) return
+      const editor = dock.querySelector('.chat-composer-input')
+      if (!editor) return
       const scrollableHeight = bottomScrollRef.current?.offsetHeight ?? 0
       // Reserve the title, workspace row, attachments and toolbars when resizing the editor.
-      const chrome = Math.max(0, dock.scrollHeight - scrollableHeight - textarea.offsetHeight)
+      const chrome = Math.max(0, dock.scrollHeight - scrollableHeight - editor.offsetHeight)
       const maxHeight = Math.max(30, Math.min(400, available - chrome))
       if (composerMinHeight > maxHeight) setComposerMinHeight(maxHeight)
     }
@@ -6557,7 +6549,7 @@ export function ChatView({
     if (!visible || !nodeId || !historyLoaded) return
     // 查找条开着就别抢焦点：它自己要聚焦输入框，这里 40ms 后回填会让光标落在会话里
     if (findOpen || isMobile) return
-    const timer = window.setTimeout(() => textareaRef.current?.focus({ preventScroll: true }), 40)
+    const timer = window.setTimeout(() => composerRef.current?.focus({ preventScroll: true }), 40)
     return () => clearTimeout(timer)
   }, [findOpen, historyLoaded, isMobile, nodeId, visible])
 
@@ -6573,7 +6565,7 @@ export function ChatView({
   }, [])
 
   const resizeTextarea = useCallback(() => {
-    const element = textareaRef.current
+    const element = composerRef.current
     if (!element || SUPPORTS_FIELD_SIZING) return
     // Chromium 117+ 的 field-sizing: content 让 textarea 高度自动跟随内容，
     // 无需 JS 逐键测量（style.height='auto' + scrollHeight 读取会强制整页
@@ -6586,7 +6578,8 @@ export function ChatView({
     event.preventDefault()
     event.stopPropagation()
     const startY = event.clientY
-    const startH = textareaRef.current?.parentElement?.offsetHeight ?? 30
+    const startH =
+      composerDockRef.current?.querySelector('.chat-composer-input')?.offsetHeight ?? 30
     const resizer = event.currentTarget
     const onMove = (moveEvent) => {
       const delta = startY - moveEvent.clientY
@@ -6614,10 +6607,10 @@ export function ChatView({
 
   const previousInputLength = useRef(0)
   useLayoutEffect(() => {
-    resizeTextarea()
+    if (isMobile) resizeTextarea()
     const inserted = input.length - previousInputLength.current
     previousInputLength.current = input.length
-    const element = textareaRef.current
+    const element = composerRef.current
     // 粘贴长文本后输入条会先长高再开始内部滚动，浏览器可能仍停在首行。
     if (
       isMobile &&
@@ -6830,7 +6823,7 @@ export function ChatView({
         // 选完就收起：档位是输入框旁边另一个按钮，浮层里已经没有可接着挑的东西。
         // 挂着不关只会挡住对话，还得等指针移开才消失。
         setPicker(null)
-        if (!isMobile) requestAnimationFrame(() => textareaRef.current?.focus())
+        if (!isMobile) requestAnimationFrame(() => composerRef.current?.focus())
         return
       }
       applyOverride('role', value)
@@ -6842,7 +6835,7 @@ export function ChatView({
         detail: '下次对话开始生效。提示词缓存可能失效，如上下文较大可在 Chat 区域右键选择 Compact',
         timeout: 4200
       })
-      if (!isMobile) requestAnimationFrame(() => textareaRef.current?.focus())
+      if (!isMobile) requestAnimationFrame(() => composerRef.current?.focus())
     },
     [
       appendNotice,
@@ -6870,14 +6863,14 @@ export function ChatView({
         detail: '下次对话开始生效',
         timeout: 3200
       })
-      if (!isMobile) requestAnimationFrame(() => textareaRef.current?.focus())
+      if (!isMobile) requestAnimationFrame(() => composerRef.current?.focus())
     },
     [applyOverride, isMobile, nodeId]
   )
 
   const closePicker = useCallback((event) => {
     setPicker(null)
-    if (event?.key === 'Escape') textareaRef.current?.focus({ preventScroll: true })
+    if (event?.key === 'Escape') composerRef.current?.focus({ preventScroll: true })
   }, [])
 
   const appendCommandResult = useCallback(
@@ -7402,7 +7395,7 @@ export function ChatView({
       })
       historyCursorRef.current = -1
       requestAnimationFrame(() => {
-        const element = textareaRef.current
+        const element = composerRef.current
         if (!element) return
         element.focus()
         element.setSelectionRange(element.value.length, element.value.length)
@@ -7444,15 +7437,16 @@ export function ChatView({
    * 用户可能想改几个字、换个时间窗再发，所以这条路径不经过 send，也不发生任何请求；
    * 按回车才算数。草稿同样写进共享草稿表，切走再回来文本还在。
    */
-  const composeFromPlugin = useCallback((text, prefix = false) => {
-    const target = nodeIdRef.current
-    if (!target || !String(text ?? '').trim()) return
-    const draft = textareaRef.current?.value ?? draftsRef.current.get(target) ?? ''
-    const value = prefix ? prefixPanelDraft(text, draft) : String(text)
-    draftsRef.current.set(target, value)
-    setInput(value)
-    textareaRef.current?.focus({ preventScroll: true })
-  }, [])
+  const composeFromPlugin = useCallback(
+    (text, prefix = false) => {
+      const target = nodeIdRef.current
+      if (!target || !String(text ?? '').trim()) return
+      const draft = composerRef.current?.value ?? draftsRef.current.get(target) ?? ''
+      const value = prefix ? prefixPanelDraft(text, draft) : String(text)
+      applyComposerEdit(value, value.length)
+    },
+    [applyComposerEdit, nodeIdRef]
+  )
 
   const sendRef = useLatest(send)
 
@@ -7674,7 +7668,7 @@ export function ChatView({
       if (value === null) return
       setInput(value)
       requestAnimationFrame(() => {
-        const element = textareaRef.current
+        const element = composerRef.current
         if (element) element.setSelectionRange(value.length, value.length)
       })
     },
@@ -7828,7 +7822,7 @@ export function ChatView({
         })
         historyCursorRef.current = -1
         requestAnimationFrame(() => {
-          const element = textareaRef.current
+          const element = composerRef.current
           if (!element) return
           element.focus()
           element.setSelectionRange(element.value.length, element.value.length)
@@ -8299,7 +8293,7 @@ export function ChatView({
         inTranscript: Boolean(target.closest('.chat-scroll, .chat-transcript, .chat-turn-log'))
       }
       if (shellPointerRef.current.inTranscript) return
-      textareaRef.current?.focus({ preventScroll: true })
+      composerRef.current?.focus({ preventScroll: true })
       return
     }
 
@@ -8309,14 +8303,14 @@ export function ChatView({
       requestAnimationFrame(() => {
         const selection = window.getSelection?.()
         if (pointer.moved || (selection && !selection.isCollapsed)) return
-        textareaRef.current?.focus({ preventScroll: true })
+        composerRef.current?.focus({ preventScroll: true })
       })
       return
     }
 
     const selection = window.getSelection?.()
     if (selection && !selection.isCollapsed) return
-    textareaRef.current?.focus({ preventScroll: true })
+    composerRef.current?.focus({ preventScroll: true })
   }, [])
 
   const trackShellPointerMove = useCallback((event) => {
@@ -8854,6 +8848,8 @@ export function ChatView({
                   <ComposerQuoteStrip text={input} onRemove={removeQuoteFromComposer} />
                 </div>
                 <ChatComposer
+                  key={nodeId}
+                  role={activeRole}
                   value={input}
                   isMobile={isMobile}
                   disabled={Boolean(readonlyReason)}
@@ -8865,7 +8861,7 @@ export function ChatView({
                         ? '描述你想做的事…'
                         : '继续对话…')
                   }
-                  textareaRef={textareaRef}
+                  composerRef={composerRef}
                   onFocus={handleComposerFocus}
                   onChange={(nextValue) => {
                     draftsRef.current.set(nodeId, nextValue)
@@ -8964,7 +8960,7 @@ export function ChatView({
                       !event.ctrlKey &&
                       !event.metaKey &&
                       // 与 CLI 的 TerminalInput 同一条规则：输入框为空时 shift + ← 才是
-                      // 「撤回排队消息」，非空时留给 textarea 自己扩展选区。
+                      // 「撤回排队消息」，非空时留给输入框自己扩展选区。
                       input.length === 0 &&
                       queuedDisplayItems.length > 0 &&
                       !event.nativeEvent.isComposing
@@ -8973,7 +8969,7 @@ export function ChatView({
                       void recallQueued()
                       return
                     }
-                    // 输入历史只由 Alt+↑/↓ 触发；单独的 ↑/↓ 交给 textarea 自己移动光标
+                    // 输入历史只由 Alt+↑/↓ 触发；单独的 ↑/↓ 交给输入框自己移动光标
                     // （多行输入里逐行上下移动，不做「到首/末行就翻历史」的隐式切换）。
                     if (event.altKey && event.key === 'ArrowUp' && !event.nativeEvent.isComposing) {
                       event.preventDefault()
