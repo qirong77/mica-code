@@ -204,9 +204,11 @@ import {
   FILE_COMPLETION_DEBOUNCE_MS,
   activeCompletion,
   applyCompletion,
+  collapsePluginCompletions,
   completionInsertText,
   fileCompletionOptions,
   filterSlashCompletionOptions,
+  isPluginCompletion,
   slashCompletionOptions
 } from './chat-completions'
 import ComposerCompletionPalette from './ComposerCompletionPalette'
@@ -4402,6 +4404,7 @@ export function ChatView({
   const [completionItems, setCompletionItems] = useState([])
   const [completionIndex, setCompletionIndex] = useState(0)
   const [completionFilter, setCompletionFilter] = useState(null)
+  const [completionPluginOpen, setCompletionPluginOpen] = useState(false)
   const [completionLoading, setCompletionLoading] = useState(false)
   const [completionFailed, setCompletionFailed] = useState(false)
   // 当前候选列表属于哪一类触发字符（`@` 文件 / `/` skill），换类时先清空旧结果
@@ -5105,17 +5108,41 @@ export function ChatView({
 
   useEffect(() => {
     setCompletionIndex(0)
+    setCompletionPluginOpen(false)
   }, [completion, completionFilter])
 
-  const visibleCompletionItems =
+  const filteredCompletionItems =
     completion?.kind === 'skill'
       ? filterSlashCompletionOptions(completionItems, completionFilter)
       : completionItems
+  // `/` 空查询时把插件带来的条目收成一枚「插件」项（选中才展开）：每个插件各占一行小标题
+  // 太占地方。按名字搜到的结果不收——一按回车就该插进去。
+  const visibleCompletionItems = completionPluginOpen
+    ? filteredCompletionItems.filter(isPluginCompletion)
+    : completion?.kind === 'skill' && !completion.query
+      ? collapsePluginCompletions(filteredCompletionItems)
+      : filteredCompletionItems
+
+  // 浮层里的「返回上一级」（Esc / 头部返回）：在插件子列表里就退回完整列表，否则收起浮层。
+  const dismissCompletion = useCallback(() => {
+    if (completionPluginOpen) {
+      setCompletionPluginOpen(false)
+      setCompletionIndex(0)
+      return
+    }
+    setCompletion(null)
+  }, [completionPluginOpen])
 
   // 把光标前那段触发文本整体换成候选的插入文本（`@src/a.ts ` / `/ask `），只改输入框。
   const selectCompletion = useCallback(
     (item) => {
       if (!item) return
+      // 收起来的「插件」项不是候选：只展开它带来的那些条目，不往输入框里插东西。
+      if (Array.isArray(item.pluginItems)) {
+        setCompletionPluginOpen(true)
+        setCompletionIndex(0)
+        return
+      }
       const element = composerRef.current
       const current = element?.value ?? inputRef.current ?? ''
       const caret = element?.selectionStart ?? current.length
@@ -5129,6 +5156,7 @@ export function ChatView({
       setCompletion(null)
       setCompletionItems([])
       setCompletionIndex(0)
+      setCompletionPluginOpen(false)
     },
     [applyComposerEdit, completion, inputRef]
   )
@@ -8915,7 +8943,7 @@ export function ChatView({
                     // 补全打开时优先吃掉方向键/Enter/Tab/Esc，避免直接发送或移动光标
                     if (completion && event.key === 'Escape') {
                       event.preventDefault()
-                      setCompletion(null)
+                      dismissCompletion()
                       return
                     }
                     if (completion && visibleCompletionItems.length > 0) {
@@ -9245,7 +9273,13 @@ export function ChatView({
             它贴着工具栏上被点的那个按钮向上展开，和「项目」「Git 分支」同一个选择器外壳。 */}
         {completion && !picker && (
           <ComposerCompletionPalette
-            title={completion.kind === 'skill' ? '扩展能力' : '引用文件'}
+            title={
+              completion.kind === 'skill'
+                ? completionPluginOpen
+                  ? '插件能力'
+                  : '扩展能力'
+                : '引用文件'
+            }
             options={visibleCompletionItems}
             activeIndex={Math.min(completionIndex, Math.max(0, visibleCompletionItems.length - 1))}
             onActiveIndex={setCompletionIndex}
@@ -9265,7 +9299,15 @@ export function ChatView({
             }
             fallbackRef={composerDockRef}
             // 点浮层与输入条之外的地方收起；输入条要留着，因为补全时还得继续打字。
-            onDismiss={() => setCompletion(null)}
+            onDismiss={dismissCompletion}
+            onBack={
+              completion.kind === 'skill' && completionPluginOpen
+                ? () => {
+                    setCompletionPluginOpen(false)
+                    setCompletionIndex(0)
+                  }
+                : null
+            }
             ignoreRef={composerDockRef}
           />
         )}

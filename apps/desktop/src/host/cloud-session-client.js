@@ -6,7 +6,8 @@ import {
   fetchSessionService,
   isCertificateVerificationError,
   readSessionServiceBytes,
-  readSessionServiceJson
+  readSessionServiceJson,
+  SessionServiceBodyTimeoutError
 } from '@packages/mica-common/wireObfuscation.js'
 
 const READ_RETRY_DELAYS_MS = [200, 600]
@@ -19,12 +20,13 @@ const HISTORY_CACHE_ENTRIES = 4
 const HISTORY_CACHE_BYTES = 64 * 1024 * 1024
 
 export class CloudSessionServiceError extends Error {
-  constructor(message, status = 0, code = 'request_failed', details = undefined) {
+  constructor(message, status = 0, code = 'request_failed', details = undefined, trace = undefined) {
     super(message)
     this.name = 'CloudSessionServiceError'
     this.status = status
     this.code = code
     this.details = details
+    this.trace = trace
   }
 }
 
@@ -59,9 +61,9 @@ function estimatedBytes(value, limit = HISTORY_CACHE_BYTES) {
 export function createCloudSessionClient({
   url,
   token,
-  // Large migrated session details can legitimately take >10s over the public
-  // HTTPS endpoint. Use the same 30s budget as the CLI client so a slow read is
-  // not surfaced as a generic "Cloud session service request failed".
+  // 30s is the wait for response headers and the maximum silence while reading
+  // a response body. A large session transferring steadily over the public
+  // HTTPS endpoint must not be cut off just because its total time exceeds 30s.
   timeoutMs = 30_000,
   fetchImpl = globalThis.fetch
 } = {}) {
@@ -83,11 +85,22 @@ export function createCloudSessionClient({
   } = {}) {
     await ensureSessionServiceRegistered(selected, fetchImpl)
     const timing = timeCloudRequest(method, path)
-    const timeout = AbortSignal.timeout(requestTimeoutMs ?? timeoutMs)
-    const deadline = signal ? AbortSignal.any([signal, timeout]) : timeout
+    const attemptTimeoutMs = requestTimeoutMs ?? timeoutMs
+    const controller = new AbortController()
+    let headerTimedOut = false
+    const headerTimer = setTimeout(() => {
+      headerTimedOut = true
+      controller.abort(new DOMException('response headers timed out', 'TimeoutError'))
+    }, attemptTimeoutMs)
+    const onExternalAbort = () => controller.abort(signal?.reason)
+    if (signal) {
+      if (signal.aborted) onExternalAbort()
+      else signal.addEventListener('abort', onExternalAbort, { once: true })
+    }
+    let response
     try {
-      const response = await fetchSessionService(fetchImpl, new URL(path, base), {
-        method, signal: deadline, redirect: 'error',
+      response = await fetchSessionService(fetchImpl, new URL(path, base), {
+        method, signal: controller.signal, redirect: 'error',
         headers: {
           accept: bytes ? '*/*' : 'application/json',
           'x-mica-trace': timing.trace,
@@ -97,8 +110,14 @@ export function createCloudSessionClient({
         },
         ...(body !== undefined ? { body: JSON.stringify(body) } : {})
       }, timing.sending)
+      clearTimeout(headerTimer)
       timing.headers(response)
-      if (response.ok && bytes) return new Uint8Array(await readSessionServiceBytes(response))
+      const readOptions = {
+        inactivityTimeoutMs: attemptTimeoutMs,
+        onProgress: (bytes) => timing.progress(bytes),
+        ...(signal ? { signal } : {})
+      }
+      if (response.ok && bytes) return new Uint8Array(await readSessionServiceBytes(response, readOptions))
       if (response.status === 304 && ifNoneMatch) {
         await response.body?.cancel()
         return {
@@ -106,10 +125,13 @@ export function createCloudSessionClient({
           etag: response.headers.get('etag') || ifNoneMatch
         }
       }
-      const value = await readSessionServiceJson(response).catch((error) => {
-        if (deadline.aborted) throw error
-        return null
-      })
+      let value
+      try {
+        value = await readSessionServiceJson(response, readOptions)
+      } catch (error) {
+        if (response.ok || error instanceof SessionServiceBodyTimeoutError) throw error
+        value = null
+      }
       if (!response.ok) {
         const code = value?.error?.code
         const message = code === 'not_found' && value?.error?.message === 'Route not found'
@@ -130,12 +152,33 @@ export function createCloudSessionClient({
         throw new CloudSessionServiceError(
           '云会话服务 TLS 证书校验失败，请检查系统时间、VPN/代理证书和受信任根证书',
           0,
-          'tls_certificate'
+          'tls_certificate',
+          undefined,
+          timing.trace
         )
-      if (timeout.aborted) throw new CloudSessionServiceError('云会话请求超时', 0, 'timeout')
+      if (error instanceof SessionServiceBodyTimeoutError) {
+        controller.abort()
+        throw new CloudSessionServiceError(
+          `云会话响应体读取超时（HTTP ${response?.status ?? 0}；trace=${timing.trace}）`,
+          response?.status ?? 0,
+          'timeout',
+          undefined,
+          timing.trace
+        )
+      }
+      if (headerTimedOut)
+        throw new CloudSessionServiceError(`云会话请求超时（trace=${timing.trace}）`, 0, 'timeout', undefined, timing.trace)
       if (signal?.aborted) throw signal.reason
-      throw new CloudSessionServiceError('无法连接云会话服务', 0, 'network_error')
+      throw new CloudSessionServiceError(
+        `无法连接云会话服务（trace=${timing.trace}）`,
+        0,
+        'network_error',
+        undefined,
+        timing.trace
+      )
     } finally {
+      clearTimeout(headerTimer)
+      signal?.removeEventListener('abort', onExternalAbort)
       timing.finish()
     }
   }

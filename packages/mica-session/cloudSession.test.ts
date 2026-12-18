@@ -12,6 +12,21 @@ function wireResponse(value: unknown, status = 200): Response {
     headers: { [MICA_WIRE_HEADER]: MICA_WIRE_VERSION },
   });
 }
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+function slowWireResponse(value: unknown, chunkSize: number, chunkDelayMs: number): Response {
+  const bytes = obfuscateMicaWire(new TextEncoder().encode(JSON.stringify(value)));
+  return new Response(new ReadableStream({
+    async start(controller) {
+      for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+        if (offset > 0) await sleep(chunkDelayMs);
+        controller.enqueue(bytes.slice(offset, offset + chunkSize));
+      }
+      controller.close();
+    },
+  }), {
+    headers: { [MICA_WIRE_HEADER]: MICA_WIRE_VERSION },
+  });
+}
 function wireRequestBody(init: RequestInit): Record<string, unknown> {
   const bytes = init.body instanceof Uint8Array ? init.body : new TextEncoder().encode(String(init.body));
   return JSON.parse(new TextDecoder().decode(obfuscateMicaWire(bytes))) as { machineId: string; machineName: string };
@@ -303,6 +318,56 @@ describe('CloudSessionClient', () => {
       trace: expect.any(String),
     });
     expect(traces).toHaveLength(1);
+  });
+
+  it('uses an inactivity timeout for response bodies instead of the header timeout', async () => {
+    const transport = vi.fn(async () => slowWireResponse(
+      { ok: true, data: { id: 'lease-1', revision: 3 } },
+      6,
+      5,
+    ));
+    const client = new CloudSessionClient('http://127.0.0.1:9877', '', transport as unknown as typeof fetch);
+    await expect(client.lease('s', 'owner', 30_000, { timeoutMs: 20 })).resolves.toMatchObject({
+      id: 'lease-1',
+      revision: 3,
+    });
+  });
+
+  it('reports a stalled response body with its trace', async () => {
+    const transport = vi.fn(async () => new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(new Uint8Array([1, 2, 3]));
+      },
+    }), {
+      headers: { [MICA_WIRE_HEADER]: MICA_WIRE_VERSION },
+    }));
+    const client = new CloudSessionClient('http://127.0.0.1:9877', '', transport as unknown as typeof fetch);
+    await expect(client.lease('s', 'owner', 30_000, { timeoutMs: 20, deadlineMs: 60 })).rejects.toMatchObject({
+      code: 'response_body',
+      trace: expect.any(String),
+      message: expect.stringContaining('timed out'),
+    });
+  });
+
+  it('retries an idempotent request after a stalled response body', async () => {
+    let attempts = 0;
+    const transport = vi.fn(async () => {
+      attempts += 1;
+      if (attempts === 1) return new Response(new ReadableStream({
+        start(controller) {
+          controller.enqueue(new Uint8Array([1, 2, 3]));
+        },
+      }), {
+        headers: { [MICA_WIRE_HEADER]: MICA_WIRE_VERSION },
+      });
+      return wireResponse({ ok: true, data: { id: 'lease-after-retry', revision: 4 } });
+    });
+    const client = new CloudSessionClient('http://127.0.0.1:9877', '', transport as unknown as typeof fetch);
+    await expect(client.lease('s', 'owner', 30_000, { timeoutMs: 20, deadlineMs: 1_000 })).resolves.toMatchObject({
+      id: 'lease-after-retry',
+      revision: 4,
+    });
+    expect(attempts).toBe(2);
   });
 
   it('uses the server trace from an error response', async () => {
