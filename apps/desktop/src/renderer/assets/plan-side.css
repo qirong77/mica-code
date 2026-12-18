@@ -1,0 +1,174 @@
+@media (min-width: 1000px) {
+  .chat-view:has(> .plan-side) > .chat-conversation-layout {
+    margin-inline-end: 320px;
+  }
+
+  .chat-plugin-dock.plan-side {
+    width: 320px;
+  }
+}
+
+.chat-plugin-dock.plan-side {
+  --plan-border: color-mix(in srgb, var(--color-fg) 12%, transparent);
+  --plan-muted: var(--color-fg-muted);
+  --plan-gutter: 12px;
+  font: 13px/20px var(--font-sans, system-ui, sans-serif);
+  background: var(--color-canvas);
+  border-color: var(--plan-border);
+}
+
+.plan-side .chat-plugin-dock-head {
+  min-height: 48px;
+  padding: 10px var(--plan-gutter) 10px 16px;
+  border-color: var(--plan-border);
+}
+
+.plan-side .chat-plugin-dock-title {
+  gap: 8px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--color-fg-max);
+}
+
+.plan-side-scroll {
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--color-panel);
+}
+
+.plan-side-content.mica-config-ui {
+  display: grid;
+  font-size: 13px;
+  line-height: 20px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding: var(--plan-gutter);
+  overflow-wrap: anywhere;
+}
+
+.plan-side-content section {
+  padding: 10px 14px;
+  border: 1px solid var(--plan-border);
+  border-radius: var(--radius-md);
+  background: var(--color-canvas);
+}
+
+.plan-side-content h3 {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin: 0 0 6px;
+  color: var(--color-fg-max);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 20px;
+}
+
+.plan-side-content p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.plan-side-checks h3 span,
+.plan-side-checks p {
+  color: var(--plan-muted);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+}
+
+.plan-side-checks progress {
+  appearance: none;
+  display: block;
+  width: 100%;
+  height: 4px;
+  margin: 8px 0 6px;
+}
+
+.plan-side-checks progress::-webkit-progress-bar {
+  background: var(--plan-border);
+  border-radius: 2px;
+}
+
+.plan-side-checks progress::-webkit-progress-value {
+  background: var(--color-success);
+  border-radius: 2px;
+}
+
+.plan-side-checks ol {
+  display: grid;
+  gap: 10px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.plan-side-checks li {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  gap: 8px;
+}
+
+.plan-side-checks svg {
+  margin-top: 2.5px;
+  color: var(--plan-muted);
+}
+
+.plan-side-checks [data-status='completed'] svg {
+  color: var(--color-success);
+}
+
+.plan-side-checks [data-status='failed'] svg {
+  color: var(--color-danger);
+}
+
+.plan-side-checks [data-status='in_progress'] svg {
+  color: var(--color-accent);
+}
+
+.plan-side-checks strong {
+  color: var(--color-fg-strong);
+  font-weight: 500;
+}
+
+.plan-side-checks li p {
+  margin-top: 2px;
+  text-wrap: balance;
+}
+
+.plan-side-quantity {
+  white-space: nowrap;
+}
+
+.plan-side-actions.mica-config-ui {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: var(--plan-gutter);
+  border-top: 1px solid var(--plan-border);
+}
+
+.plan-side-actions .ui-button.arco-btn-secondary {
+  border: 1px solid var(--mica-arco-line-strong);
+  background: var(--color-canvas);
+}
+
+.plan-side-actions .ui-button.arco-btn-secondary:not(:disabled):hover {
+  background: var(--mica-arco-raised);
+  border-color: var(--color-fg-muted);
+}
+
+.plan-side-actions .ui-button.arco-btn-status-danger {
+  margin-inline-start: auto;
+  border-color: color-mix(in srgb, var(--color-danger) 40%, var(--color-canvas));
+}
+
+.plan-side-actions .ui-button.arco-btn-status-danger:not(:disabled):hover {
+  background: color-mix(in srgb, var(--color-danger) 7%, var(--color-canvas));
+  border-color: var(--color-danger);
+}

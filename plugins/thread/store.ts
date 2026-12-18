@@ -1,0 +1,337 @@
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { join, resolve, sep } from 'node:path';
+
+/**
+ * Thread 的落盘形态：`$MICA_HOME/threads/<id>/`。
+ *
+ *   thread.md          主任务、最近记录索引、关键路径、约束、资源（自足，注入模型）
+ *   records/<时间>-<会话>.md  每次运行一条记录
+ *   meta.json          名称、id、时间、记录数（程序读）
+ *
+ * 附属文件（图片、日志、录屏）不在这里：只在 thread.md 的「资源」里记本机路径。
+ */
+export const THREADS_DIR = 'threads';
+export const THREAD_META_VERSION = 1;
+export const RECENT_RECORDS_KEPT = 5;
+export const MAX_SUMMARY_CHARS = 200;
+export const MAX_RECORD_FIELD_CHARS = 4000;
+export const MAX_THREAD_MD_CHARS = 40_000;
+export const MAX_READ_CHARS = 30_000;
+
+export type ThreadMeta = {
+  version: 1;
+  id: string;
+  name: string;
+  createdAt: string;
+  updatedAt: string;
+  recordCount: number;
+};
+
+export type ThreadRecentEntry = { time: string; file: string; summary: string };
+
+export type Thread = {
+  id: string;
+  name: string;
+  dir: string;
+  threadMd: string;
+  meta: ThreadMeta;
+  recent: ThreadRecentEntry[];
+};
+
+export type ThreadRecordInput = {
+  summary: string;
+  done: string;
+  evidence?: string;
+  leftovers?: string;
+  artifacts?: string[];
+};
+
+export function threadsRoot(home: string): string {
+  return join(home, THREADS_DIR);
+}
+
+export function isValidThreadId(id: string): boolean {
+  return typeof id === 'string' && /^[a-z0-9][a-z0-9._-]{0,63}$/i.test(id) && !id.includes('..');
+}
+
+export function clip(value: string, max: number): string {
+  const text = String(value ?? '');
+  return text.length <= max ? text : text.slice(0, Math.max(0, max - 1)) + '…';
+}
+
+export function oneLine(value: string): string {
+  return String(value ?? '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function readMeta(dir: string): ThreadMeta | undefined {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(readFileSync(join(dir, 'meta.json'), 'utf8'));
+  } catch {
+    return undefined;
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const meta = raw as Record<string, unknown>;
+  if (
+    meta.version !== THREAD_META_VERSION ||
+    typeof meta.id !== 'string' ||
+    typeof meta.name !== 'string' ||
+    !meta.name.trim() ||
+    typeof meta.createdAt !== 'string' ||
+    typeof meta.updatedAt !== 'string' ||
+    typeof meta.recordCount !== 'number' ||
+    !Number.isSafeInteger(meta.recordCount) ||
+    meta.recordCount < 0
+  ) {
+    return undefined;
+  }
+  return {
+    version: 1,
+    id: meta.id,
+    name: meta.name.trim(),
+    createdAt: meta.createdAt,
+    updatedAt: meta.updatedAt,
+    recordCount: meta.recordCount,
+  };
+}
+
+function readThreadMd(dir: string): string | undefined {
+  try {
+    return readFileSync(join(dir, 'thread.md'), 'utf8');
+  } catch {
+    return undefined;
+  }
+}
+
+/** `## <title>` 这一节的正文（去掉首尾空行）；找不到返回空串。 */
+export function sectionBody(markdown: string, title: string): string {
+  const lines = markdown.split(/\r?\n/);
+  const heading = lines.findIndex((line) => line.trim() === `## ${title}`);
+  if (heading < 0) return '';
+  const body: string[] = [];
+  for (let index = heading + 1; index < lines.length; index += 1) {
+    if (/^##\s/.test(lines[index]!.trim())) break;
+    body.push(lines[index]!);
+  }
+  return body.join('\n').trim();
+}
+
+const RECENT_LINE =
+  /^-\s+(\d{4}-\d{2}-\d{2} \d{2}:\d{2})\s+·\s+\[([^\]]+)\]\(([^)]+)\)\s+—\s+(.+)$/;
+
+/** `thread.md` 的全部 `## ` 小节（保持原文顺序）。计划侧栏按它铺成一张张小卡片。 */
+export function parseThreadSections(markdown: string): { title: string; body: string }[] {
+  const lines = markdown.split(/\r?\n/);
+  const sections: { title: string; body: string }[] = [];
+  let current: { title: string; lines: string[] } | undefined;
+  const flush = () => {
+    if (!current) return;
+    sections.push({ title: current.title, body: current.lines.join('\n').trim() });
+  };
+  for (const line of lines) {
+    const heading = /^##\s+(.+?)\s*$/.exec(line);
+    if (heading && !/^###/.test(line)) {
+      flush();
+      current = { title: heading[1]!, lines: [] };
+    } else if (current) {
+      current.lines.push(line);
+    }
+  }
+  flush();
+  return sections;
+}
+
+export function parseRecentRecords(markdown: string): ThreadRecentEntry[] {
+  const body = sectionBody(markdown, '最近做了些什么');
+  const entries: ThreadRecentEntry[] = [];
+  for (const line of body.split(/\r?\n/)) {
+    const match = RECENT_LINE.exec(line.trim());
+    if (!match) continue;
+    entries.push({ time: match[1]!, file: match[3]!, summary: match[4]! });
+  }
+  return entries;
+}
+
+/** 在「最近做了些什么」顶部插入一行索引，只保留最近 5 条；没有该节就追加到文末。 */
+export function insertRecentLine(markdown: string, line: string): string {
+  const lines = markdown.split(/\r?\n/);
+  const heading = lines.findIndex((item) => item.trim() === '## 最近做了些什么');
+  if (heading < 0) {
+    const trimmed = markdown.replace(/\s+$/, '');
+    return `${trimmed ? `${trimmed}\n\n` : ''}## 最近做了些什么\n\n${line}\n`;
+  }
+  let next = lines.findIndex((item, index) => index > heading && /^##\s/.test(item.trim()));
+  if (next < 0) next = lines.length;
+  const entries = lines
+    .slice(heading + 1, next)
+    .map((item) => item.trim())
+    .filter((item) => /^-\s+/.test(item));
+  const block = ['', line, ...entries.slice(0, RECENT_RECORDS_KEPT - 1)];
+  const tail = lines.slice(next);
+  if (tail.length) block.push('');
+  return [...lines.slice(0, heading + 1), ...block, ...tail].join('\n');
+}
+
+export function loadThread(home: string, id: string): Thread | undefined {
+  if (!isValidThreadId(id)) return undefined;
+  const dir = join(threadsRoot(home), id);
+  const meta = readMeta(dir);
+  if (!meta || meta.id !== id) return undefined;
+  const threadMd = readThreadMd(dir);
+  if (threadMd === undefined) return undefined;
+  return { id, name: meta.name, dir, threadMd, meta, recent: parseRecentRecords(threadMd) };
+}
+
+export function listThreads(home: string): Thread[] {
+  let names: string[];
+  try {
+    names = readdirSync(threadsRoot(home), { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name);
+  } catch {
+    return [];
+  }
+  return names
+    .map((id) => loadThread(home, id))
+    .filter((thread): thread is Thread => Boolean(thread))
+    .sort((a, b) => (a.meta.updatedAt < b.meta.updatedAt ? 1 : a.meta.updatedAt > b.meta.updatedAt ? -1 : 0));
+}
+
+function writeAtomic(file: string, content: string): void {
+  const temp = `${file}.tmp-${process.pid}-${Date.now()}`;
+  writeFileSync(temp, content, 'utf8');
+  renameSync(temp, file);
+}
+
+function writeMeta(dir: string, meta: ThreadMeta): void {
+  writeAtomic(join(dir, 'meta.json'), `${JSON.stringify(meta, null, 2)}\n`);
+}
+
+export function formatLocalTime(date: Date): string {
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function formatFileStamp(date: Date): string {
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}`;
+}
+
+/** 会话 id 的短后缀（`20261218T095030Z-eqjqrh` → `eqjqrh`），用在记录文件名里方便回溯。 */
+export function sessionShort(sessionId: string | undefined): string {
+  const raw = String(sessionId ?? '').trim();
+  const tail = raw.includes('-') ? raw.slice(raw.lastIndexOf('-') + 1) : raw;
+  const clean = tail.replace(/[^a-zA-Z0-9]/g, '').slice(-8);
+  return clean || 'run';
+}
+
+export function renderRecord(
+  input: ThreadRecordInput,
+  meta: { time: string; sessionId?: string },
+): string {
+  const sections: string[] = [];
+  const add = (title: string, body: string | undefined) => {
+    const text = String(body ?? '').trim();
+    if (text) sections.push(`## ${title}\n${text}`);
+  };
+  add('做了什么', clip(input.done, MAX_RECORD_FIELD_CHARS));
+  add('结果与依据', input.evidence ? clip(input.evidence, MAX_RECORD_FIELD_CHARS) : '');
+  add('遗留', input.leftovers ? clip(input.leftovers, MAX_RECORD_FIELD_CHARS) : '');
+  const artifacts = (input.artifacts ?? []).map((item) => String(item).trim()).filter(Boolean);
+  if (artifacts.length) add('产物', artifacts.map((item) => `- ${clip(item, 400)}`).join('\n'));
+  const who = meta.sessionId ? ` · ${meta.sessionId}` : '';
+  return `# ${meta.time}${who}\n\n${sections.join('\n\n')}\n`;
+}
+
+export type AppendRecordResult = {
+  file: string;
+  time: string;
+  summary: string;
+  threadMd: string;
+};
+
+/** 写一条记录：生成 records/<时间>-<会话>.md，并在 thread.md 索引里插一行、保留最近 5 条。 */
+export function appendRecord(
+  home: string,
+  threadId: string,
+  input: ThreadRecordInput,
+  options: { now?: Date; sessionId?: string } = {},
+): AppendRecordResult {
+  const thread = loadThread(home, threadId);
+  if (!thread) throw new Error(`Thread 不存在或文件损坏：${threadId}`);
+  const summary = clip(oneLine(input.summary), MAX_SUMMARY_CHARS);
+  if (!summary) throw new Error('记录缺少 summary（一句话概括这次运行做了什么）。');
+  const done = String(input.done ?? '').trim();
+  if (!done) throw new Error('记录缺少 done（这次运行具体做了什么）。');
+  const now = options.now ?? new Date();
+  const time = formatLocalTime(now);
+  const recordsDir = join(thread.dir, 'records');
+  mkdirSync(recordsDir, { recursive: true });
+  const base = `${formatFileStamp(now)}-${sessionShort(options.sessionId)}`;
+  let file = `records/${base}.md`;
+  for (let suffix = 2; existsSync(join(thread.dir, file)); suffix += 1) {
+    file = `records/${base}-${suffix}.md`;
+  }
+  const content = renderRecord(
+    { ...input, summary, done },
+    { time, sessionId: options.sessionId },
+  );
+  writeAtomic(join(thread.dir, file), content);
+  const indexLine = `- ${time} · [${file}](${file}) — ${summary}`;
+  const threadMd = insertRecentLine(thread.threadMd, indexLine);
+  writeAtomic(join(thread.dir, 'thread.md'), threadMd);
+  writeMeta(thread.dir, {
+    ...thread.meta,
+    updatedAt: now.toISOString(),
+    recordCount: thread.meta.recordCount + 1,
+  });
+  return { file, time, summary, threadMd };
+}
+
+/** 保存编辑器提交的整篇 thread.md（保留名称与 meta，只刷新 updatedAt）。 */
+export function saveThreadMd(home: string, threadId: string, text: string, now = new Date()): Thread {
+  const thread = loadThread(home, threadId);
+  if (!thread) throw new Error(`Thread 不存在或文件损坏：${threadId}`);
+  const value = String(text ?? '');
+  if (!value.trim()) throw new Error('thread.md 不能为空。');
+  if (value.length > MAX_THREAD_MD_CHARS) throw new Error(`thread.md 超过 ${MAX_THREAD_MD_CHARS} 字上限。`);
+  writeAtomic(join(thread.dir, 'thread.md'), value);
+  writeMeta(thread.dir, { ...thread.meta, updatedAt: now.toISOString() });
+  return { ...thread, threadMd: value, meta: { ...thread.meta, updatedAt: now.toISOString() } };
+}
+
+/** 读 thread 目录内的相对路径；越界、不存在返回原因文案，目录则列出条目。 */
+export function readThreadPath(home: string, threadId: string, relPath: string): string {
+  const thread = loadThread(home, threadId);
+  if (!thread) return `Thread 不存在或文件损坏：${threadId}`;
+  const cleaned = String(relPath ?? '').trim().replace(/^\/+/, '') || 'thread.md';
+  const base = resolve(thread.dir);
+  const target = resolve(base, cleaned);
+  if (target !== base && !target.startsWith(base + sep)) {
+    return `路径越界：${cleaned} 不在 Thread 目录里。`;
+  }
+  let stats;
+  try {
+    stats = statSync(target);
+  } catch {
+    return `找不到文件：${cleaned}（thread 目录 ${thread.dir}）。`;
+  }
+  if (stats.isDirectory()) {
+    const entries = readdirSync(target, { withFileTypes: true })
+      .map((entry) => (entry.isDirectory() ? `${entry.name}/` : entry.name))
+      .sort();
+    return entries.length ? entries.join('\n') : '（空目录）';
+  }
+  try {
+    const text = readFileSync(target, 'utf8');
+    return clip(text, MAX_READ_CHARS);
+  } catch (error) {
+    return `读不了 ${cleaned}：${error instanceof Error ? error.message : String(error)}`;
+  }
+}
+
+export function threadTask(thread: Thread): string {
+  return sectionBody(thread.threadMd, '要干什么');
+}

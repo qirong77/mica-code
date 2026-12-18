@@ -4997,6 +4997,52 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
   font: inherit;
 }
 
+/* 「+」菜单里带二级菜单的入口（清单 desktop.panel.submenu）：条目来自插件视图，悬停/点击展开。 */
+.chat-composer-more-menu .chat-composer-submenu-anchor {
+  display: flex;
+}
+
+.chat-composer-more-menu .chat-composer-submenu-anchor .mica-picker-label {
+  flex: 1;
+}
+
+.chat-composer-submenu-caret {
+  flex: none;
+  margin-inline-start: auto;
+  opacity: 0.55;
+}
+
+.chat-composer-submenu.mica-picker-surface {
+  display: flex;
+  min-width: 240px;
+  max-width: 380px;
+  max-height: min(60vh, 380px);
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px;
+  overflow-y: auto;
+}
+
+.chat-composer-submenu .mica-menu-item.arco-btn {
+  height: auto;
+  flex: none;
+  font: inherit;
+}
+
+.chat-composer-submenu .chat-composer-submenu-label {
+  flex: 1;
+}
+
+.chat-composer-submenu .chat-composer-submenu-hint {
+  flex: 0 1 auto;
+  max-width: 45%;
+  overflow: hidden;
+  color: var(--color-fg-muted);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* 只管动作区直接的按钮。`.chat-composer-more` 里的展开菜单也是 button，
    被这条压成 25×25 的 grid 后图标和文字会叠在同一个格子里。 */
 .chat-composer-actions > button {

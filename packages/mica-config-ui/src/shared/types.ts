@@ -660,6 +660,10 @@ export type ConfigWebPluginDesktopPanel = {
   display?: 'drawer' | 'modal';
   /** 输入框上方那行状态（「这个能力现在生效没有」）是否来自这块面板。 */
   status?: boolean;
+  /** 视图会提供右侧计划清单（清单 `desktop.panel.plan`）。 */
+  plan?: boolean;
+  /** 「+」菜单里这一行展开二级菜单，条目来自视图 `view.submenu`（清单 `desktop.panel.submenu`）。 */
+  submenu?: boolean;
   /** 快捷按钮由面板视图在运行期给出（清单 `desktop.panel.dynamicShortcuts`）。 */
   dynamicShortcuts?: boolean;
   /**

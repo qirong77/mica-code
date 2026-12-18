@@ -98,6 +98,78 @@ describe('normalizePluginPanelView', () => {
     }
   });
 
+  it('normalizes a Todo-style plan dock with bounded items and actions', () => {
+    const plan = normalizePluginPanelView({
+      plan: {
+        title: ' Goal ',
+        status: ' 已暂停 ',
+        tone: 'warn',
+        defaultOpen: false,
+        items: [
+          { key: 'a', label: '  第一项  ', detail: ' 证据 ', status: 'completed' },
+          { label: '第二项', status: 'pink' },
+          { label: { bad: true } },
+        ],
+        actions: [{ id: 'pause.run1', label: '暂停', tone: 'primary' }],
+      },
+    }).plan!;
+    expect(plan).toEqual({
+      title: 'Goal',
+      status: '已暂停',
+      tone: 'warn',
+      defaultOpen: false,
+      items: [
+        { key: 'a', label: '第一项', detail: '证据', status: 'completed' },
+        { key: '1:第二项', label: '第二项', status: 'pending' },
+      ],
+      actions: [{ id: 'pause.run1', label: '暂停', tone: 'primary' }],
+    });
+    expect(normalizePluginPanelView({ plan: { title: 'Goal', items: [] } }).plan).toBeUndefined();
+    expect(normalizePluginPanelView({ plan: { title: '', items: [{ label: 'x' }] } }).plan).toBeUndefined();
+  });
+
+  it('supports a plain plan list (custom heading, no progress) and action keys', () => {
+    const plan = normalizePluginPanelView({
+      plan: {
+        title: 'Thread',
+        itemsTitle: ' 最近做了些什么 ',
+        showProgress: false,
+        items: [{ key: 'records/a.md', label: '一次运行', detail: '2026-12-18 17:56', status: 'completed' }],
+        actions: [{ id: 'bind', key: 'cloud-data-perf', label: '使用', tone: 'primary' }],
+      },
+    }).plan!;
+    expect(plan.itemsTitle).toBe('最近做了些什么');
+    expect(plan.showProgress).toBe(false);
+    expect(plan.actions?.[0]).toEqual({ id: 'bind', key: 'cloud-data-perf', label: '使用', tone: 'primary' });
+    // 缺省仍是「验收进度」+ 进度条（Goal 的形态）
+    const goalPlan = normalizePluginPanelView({
+      plan: { title: 'Goal', items: [{ label: '一项', status: 'completed' }] },
+    }).plan!;
+    expect(goalPlan.itemsTitle).toBeUndefined();
+    expect(goalPlan.showProgress).toBeUndefined();
+  });
+
+  it('normalizes the composer submenu items (action/key/selected/disabled)', () => {
+    const submenu = normalizePluginPanelView({
+      submenu: {
+        items: [
+          { action: 'bind', key: 'a', label: ' 第一个 ', hint: ' 任务 ', selected: true },
+          { action: 'off', label: '退出', tone: 'danger' },
+          { action: '', label: '没有动作' },
+          { action: 'x', label: { bad: true } },
+        ],
+      },
+    }).submenu!;
+    expect(submenu).toEqual({
+      items: [
+        { action: 'bind', key: 'a', label: '第一个', hint: '任务', selected: true },
+        { action: 'off', label: '退出', tone: 'danger' },
+      ],
+    });
+    expect(normalizePluginPanelView({ submenu: { note: ' 还没有 Thread ' } }).submenu).toEqual({ note: '还没有 Thread' });
+    expect(normalizePluginPanelView({ submenu: { items: [], note: '' } }).submenu).toBeUndefined();
+  });
+
   it('keeps rows, items, fields and actions', () => {
     const view = normalizePluginPanelView({
       title: '需求开发',

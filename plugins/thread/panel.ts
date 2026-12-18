@@ -1,0 +1,190 @@
+import type {
+  PluginPanelAction,
+  PluginPanelActionInput,
+  PluginPanelActionResult,
+  PluginPanelHandler,
+  PluginPanelPlanItem,
+  PluginPanelSection,
+  PluginPanelSubmenu,
+  PluginPanelSubmenuItem,
+  PluginPanelView,
+} from '@packages/mica-plugin/index.js';
+import type { ThreadBinding } from './state.js';
+import {
+  clip,
+  listThreads,
+  loadThread,
+  oneLine,
+  parseRecentRecords,
+  parseThreadSections,
+  readThreadPath,
+  sectionBody,
+  type Thread,
+  type ThreadRecentEntry,
+} from './store.js';
+
+export type ThreadPanelDeps = {
+  home: string;
+  /** 当前会话绑定的 Thread（面板视图与动作都作用在它上面）。 */
+  currentBinding(): ThreadBinding | undefined;
+  bind(threadId: string): { ok: true; name: string } | { ok: false; message: string };
+  unbind(): void;
+};
+
+function taskLine(thread: Thread): string {
+  const task = oneLine(sectionBody(thread.threadMd, '要干什么'));
+  if (task) return clip(task, 120);
+  const first = thread.threadMd
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .find((line) => line && !line.startsWith('#'));
+  return clip(first || `${thread.recent.length} 条运行记录`, 120);
+}
+
+function recordItems(entries: ThreadRecentEntry[], fallbackText: string): PluginPanelPlanItem[] {
+  if (!entries.length) {
+    return [{ key: 'empty', label: fallbackText, status: 'pending' }];
+  }
+  return entries.map((entry) => ({
+    key: entry.file,
+    label: clip(entry.summary, 160),
+    detail: entry.time,
+    status: 'completed' as const,
+  }));
+}
+
+/** 「+」菜单里 Thread 的二级菜单：直接列出 Thread 选一个，已绑定时标出当前项并可退出。 */
+function menuForThreads(threads: Thread[], boundId?: string): PluginPanelSubmenu {
+  const items: PluginPanelSubmenuItem[] = threads.map((thread) => ({
+    action: 'bind',
+    key: thread.id,
+    label: clip(thread.name, 60),
+    hint: clip(taskLine(thread), 48),
+    ...(thread.id === boundId ? { selected: true } : {}),
+  }));
+  if (boundId) items.push({ action: 'off', label: '退出 Thread 模式', tone: 'danger' });
+  return items.length ? { items } : { note: '还没有 Thread。在 $MICA_HOME/threads/ 下放一个 thread 目录。' };
+}
+
+function boundView(home: string, binding: ThreadBinding, threads: Thread[]): PluginPanelView {
+  const thread = loadThread(home, binding.threadId);
+  const threadMd = thread?.threadMd ?? binding.snapshot;
+  const entries = thread ? thread.recent : parseRecentRecords(threadMd);
+  const sections: PluginPanelSection[] = parseThreadSections(threadMd)
+    .filter((section) => section.title !== '最近做了些什么' && section.body)
+    .map((section) => ({ title: section.title, text: clip(section.body, 6000) }));
+  if (!thread) {
+    sections.push({
+      title: '文件缺失',
+      text: `找不到 $MICA_HOME/threads/${binding.threadId}/（thread.md 或 meta.json 缺失、损坏）。上面显示的是进入本次运行时的快照；可以退出模式，或把文件补回来。`,
+    });
+  }
+  if (!sections.length) sections.push({ title: 'thread.md', text: clip(threadMd, 6000) });
+
+  const actions: PluginPanelAction[] = [];
+  if (entries.length) actions.push({ id: 'latest', label: '最新记录', icon: 'external' });
+  actions.push({ id: 'off', label: '退出模式', icon: 'close', tone: 'danger' });
+
+  return {
+    title: 'Thread',
+    subtitle: entries.length ? `${entries.length} 条运行记录` : '还没有运行记录',
+    status: { label: clip(binding.name, 40), tone: thread ? 'accent' : 'warn' },
+    sections,
+    plan: {
+      title: 'Thread',
+      status: clip(binding.name, 40),
+      tone: thread ? 'accent' : 'warn',
+      itemsTitle: '最近做了些什么',
+      showProgress: false,
+      items: recordItems(entries, '还没有记录：本轮收尾时写入第一条'),
+      actions,
+    },
+    submenu: menuForThreads(threads, binding.threadId),
+  };
+}
+
+function unboundView(threads: Thread[]): PluginPanelView {
+  if (!threads.length) {
+    return {
+      title: 'Thread',
+      status: { label: '没有 Thread', tone: 'muted' },
+      sections: [
+        {
+          title: '还没有 Thread',
+          text: '在 $MICA_HOME/threads/ 下放一个 thread 目录（参考 plugins/thread/README.md），或在输入框输入 /thread 看用法。',
+        },
+      ],
+    };
+  }
+  return {
+    title: 'Thread',
+    subtitle: `${threads.length} 个可选的 Thread`,
+    status: { label: '未选择', tone: 'muted' },
+    sections: [
+      {
+        title: '怎么用',
+        text: '输入 /thread <名字> [本轮要求] 一步选中并开始，或在下面点一个 Thread。选中后每次运行独立，跨运行的记忆来自 thread.md 与 records/。',
+      },
+    ],
+    plan: {
+      title: '选择 Thread',
+      status: '未选择',
+      tone: 'muted',
+      defaultOpen: false,
+      itemsTitle: '可选的 Thread',
+      showProgress: false,
+      items: threads.map((thread) => ({
+        key: thread.id,
+        label: clip(thread.name, 160),
+        detail: taskLine(thread),
+        status: 'pending' as const,
+      })),
+      actions: threads.slice(0, 7).map((thread, index) => ({
+        id: 'bind',
+        key: thread.id,
+        label: clip(thread.name, 24),
+        hint: taskLine(thread),
+        tone: index === 0 ? ('primary' as const) : ('default' as const),
+      })),
+    },
+    submenu: menuForThreads(threads),
+  };
+}
+
+export function createThreadPanel(deps: ThreadPanelDeps): PluginPanelHandler {
+  const view = (): PluginPanelView => {
+    const threads = listThreads(deps.home);
+    const binding = deps.currentBinding();
+    if (!binding) return unboundView(threads);
+    return boundView(deps.home, binding, threads);
+  };
+
+  const action = (input: PluginPanelActionInput): PluginPanelActionResult | void => {
+    const { action: id, key } = input;
+    if (id === 'bind') {
+      if (!key) return { message: '缺少要选择的 Thread。' };
+      const result = deps.bind(key);
+      return {
+        message: result.ok ? `已进入 Thread：${result.name}` : result.message,
+      };
+    }
+    if (id === 'off') {
+      deps.unbind();
+      return { message: '已退出 Thread 模式。' };
+    }
+    const binding = deps.currentBinding();
+    if (!binding) return { message: '当前会话没有绑定 Thread。' };
+    if (id === 'latest') {
+      const thread = loadThread(deps.home, binding.threadId);
+      const entries = thread ? thread.recent : parseRecentRecords(binding.snapshot);
+      const file = entries[0]?.file;
+      if (!file) return { message: '还没有运行记录。' };
+      const content = readThreadPath(deps.home, binding.threadId, file);
+      const title = file.split('/').pop() || file;
+      return { dialog: { title, subtitle: `${binding.name} · ${file}`, markdown: content } };
+    }
+    return { message: `未知操作：${id}` };
+  };
+
+  return { view, action };
+}

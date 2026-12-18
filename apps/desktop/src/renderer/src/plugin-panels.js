@@ -212,6 +212,11 @@ export function selectPluginPanels(plugins, role) {
       // 声明了 `status` 的面板即使没有任何快捷按钮也要问一次视图：输入框上方那行状态
       // （「这个能力现在生效没有」）就来自它，丢了这一位状态行永远不会出现。
       status: plugin.desktopPanel.status === true,
+      // 视图会给出 `plan`（右侧计划面板）：没有快捷按钮与
+      // 状态栏也要持续取视图，否则清单永远不会出现。
+      plan: plugin.desktopPanel.plan === true,
+      // 「+」菜单里这一行展开二级菜单：条目来自视图的 `view.submenu`（清单只声明有它）。
+      submenu: plugin.desktopPanel.submenu === true,
       // 声明了 `dynamicShortcuts` 的面板，按钮本身在视图里（模型刚建的那一排）。没有这一位
       // 页面就不知道该去问，按钮永远不出现。
       dynamicShortcuts: plugin.desktopPanel.dynamicShortcuts === true,
@@ -231,6 +236,32 @@ export function pluginPanelCards(panels, cardsByPlugin) {
       return [{ panel, card, key: JSON.stringify([panel.id, card.id, card.revision]) }]
     })
   })
+}
+
+/** 只聚合当前会话的侧栏计划（`view.plan`）；同一插件一份，内容变化由调用方处理。 */
+export function pluginPanelPlans(panels, plansByPlugin) {
+  return (Array.isArray(panels) ? panels : []).flatMap((panel) => {
+    const plan = plansByPlugin?.[panel.id]
+    if (!plan?.title || !Array.isArray(plan.items) || plan.items.length === 0) return []
+    return [{ panel, plan, key: panel.id }]
+  })
+}
+
+// 只在展示层去掉当前计划对应的最后一条自动回执。历史、用户查询、错误和其他命令保持原样。
+export function withoutPlanReceipts(messages, plans) {
+  if (!plans.length) return messages
+  const hidden = new Set()
+  for (const { panel, plan } of plans) {
+    if (!plan.status) continue
+    const heading = `${plan.title} · ${plan.status}`
+    const index = messages.findLastIndex((row) => {
+      if (row.kind !== 'notice' || row.variant !== 'compact' || row.status !== 'warning') return false
+      if (row.command !== `/${panel.id}`) return false
+      return String(row.fullText ?? row.text ?? '').startsWith(`${heading}\n`)
+    })
+    if (index >= 0) hidden.add(index)
+  }
+  return hidden.size ? messages.filter((_, index) => !hidden.has(index)) : messages
 }
 
 /** 不含角色、目录或轮询次数：同一会话里同一版本只计一次。 */
@@ -297,6 +328,7 @@ export function observePanelCardImpression(element, onVisible, options = {}) {
 export function panelNeedsQuickbarView(panel) {
   return Boolean(
     panel?.status ||
+    panel?.plan ||
     panel?.dynamicShortcuts ||
     panel?.shortcuts?.some((shortcut) => shortcut.id || shortcut.menu)
   )

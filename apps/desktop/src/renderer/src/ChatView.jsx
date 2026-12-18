@@ -77,6 +77,7 @@ import {
 } from '@mica-config-ui/web'
 import { ChatLink, ChatPathContext, PathText, PathToken } from './PathToken'
 import { ConversationMenu, ConversationMenuRow, ConversationMenuSeparator } from './ConversationMenu'
+import { FloatingMenu } from './FloatingMenu'
 import { composerDropText, droppedFilePaths } from './composer-drop'
 import { ChatFind } from './ChatFind'
 import { ChatPromptTimeline } from './ChatPromptTimeline'
@@ -193,7 +194,7 @@ const INPUT_ACTIVITY_INTERVAL_MS = 2000
 function completionEmptyText(kind, loading, failed) {
   if (kind === 'skill') {
     if (loading) return '正在加载…'
-    if (failed) return '加载 skill / MCP 失败'
+    if (failed) return '加载扩展能力失败'
     return '没有匹配的结果'
   }
   if (loading) return '正在搜索文件…'
@@ -213,7 +214,7 @@ import {
 } from './chat-completions'
 import ComposerCompletionPalette from './ComposerCompletionPalette'
 import { PluginPanels, PluginQuickBar } from './PluginPanels'
-import { applyPanelResult, prefixPanelDraft, usePluginPanels } from './plugin-panels'
+import { applyPanelResult, prefixPanelDraft, usePluginPanels, withoutPlanReceipts } from './plugin-panels'
 import { queuePluginLaunch, subscribePluginLaunch, takePluginLaunch } from './plugin-launch'
 import { usePopoverDismiss } from './Popover'
 import {
@@ -3183,6 +3184,63 @@ const noticeStates = {
   error: { label: '出错了', tone: 'error', icon: IconAlertCircle }
 }
 
+// 回执只有纯文本。优先展示显式结论，普通命令取标题后的第一行，其余段落按原顺序保留。
+function CompactCommandBrief({ lines, command, state }) {
+  const [open, setOpen] = useState(false)
+  const Marker = state.icon
+  const [heading, ...body] = lines
+  const title = heading.trim() || command
+  const titleParts = title.split(' · ')
+  const resultLabel = /^(结论|结果|摘要|总结)[:：]/
+  const hasMetrics = body[0]?.length < 100 && body[0].includes(' · ') && !resultLabel.test(body[0])
+  const metrics = hasMetrics ? body.shift().split(' · ').filter((part) => !titleParts.includes(part)) : []
+  const result = body.findIndex((line) => resultLabel.test(line))
+  const lead = result >= 0 ? result : body.findIndex((line) => line.trim())
+  const summary = lead >= 0 ? body.splice(lead, 1)[0] : ''
+  const details = body.join('\n').trim()
+  const hasMore = Boolean(details) || summary.length > 160
+  const showCommand = titleParts[0].replace(/^\//, '').toLowerCase() !== command.replace(/^\//, '').toLowerCase()
+  return (
+    <div className="chat-notice chat-notice-compact chat-command-brief" data-tone={state.tone}>
+      <Marker className="chat-notice-icon" size={16} aria-label={state.label} />
+      <div className="chat-notice-body">
+        <div className="chat-brief-heading" title={command}>
+          <strong>{title}</strong>
+          {showCommand && <span>{command}</span>}
+          {metrics.map((metric, index) => (
+            <span key={index}>{metric}</span>
+          ))}
+        </div>
+        {summary && (
+          <div className="chat-brief-summary">
+            <PathText text={!open && summary.length > 160 ? compactLine(summary, 160) : summary} />
+          </div>
+        )}
+        {hasMore && (
+          <ArcoAction
+            type="button"
+            className="chat-brief-toggle mica-arco-row"
+            aria-expanded={open}
+            onClick={() => setOpen(!open)}
+          >
+            <IconChevronRight size={13} className="transition-transform" aria-hidden="true" />
+            <span>{open ? '收起详情' : '查看详情'}</span>
+          </ArcoAction>
+        )}
+        <Collapse open={open && Boolean(details)}>
+          <div className="chat-brief-details">
+            {details.split(/\n\s*\n/).map((paragraph, index) => (
+              <div key={index} className="chat-notice-text">
+                <PathText text={paragraph} />
+              </div>
+            ))}
+          </div>
+        </Collapse>
+      </div>
+    </div>
+  )
+}
+
 export function MessageRowView({
   message,
   onOpenFile,
@@ -3247,6 +3305,9 @@ export function MessageRowView({
           </div>
         </details>
       )
+    }
+    if (command && message.variant === 'compact' && noticeLines.length > 1) {
+      return <CompactCommandBrief lines={noticeLines} command={command} state={state} />
     }
     const Marker = state.icon
     return (
@@ -4464,6 +4525,7 @@ export function ChatView({
   // `@` 文件补全没有自己的按钮了，退回输入框所在的 dock 定位。
   const bottomScrollRef = useRef(null)
   const [pluginSummaryHost, setPluginSummaryHost] = useState(null)
+  const [sidebarPlans, setSidebarPlans] = useState([])
   const composerRef = useRef(null)
   // 「扩展能力」按钮：补全浮层从它向上展开（与「项目」「Git 分支」同一套锚点规则）。
   const capabilitiesButtonRef = useRef(null)
@@ -4473,14 +4535,29 @@ export function ChatView({
   const moreRoot = useRef(null)
   const moreTrigger = useRef(null)
   const moreHoverTimer = useRef(null)
+  // 「+」菜单里带二级菜单的面板（清单 `desktop.panel.submenu`）：条目来自视图的 `view.submenu`，
+  // 每次展开现取——有哪些 Thread / 工作区是运行期的事实，静态清单写不出来。
+  const [moreSubmenu, setMoreSubmenu] = useState(null)
+  const moreSubmenuRef = useRef(null)
+  const moreSubmenuSeq = useRef(0)
+  const moreSubmenuOpenTimer = useRef(null)
+  const moreSubmenuCloseTimer = useRef(null)
+  const closeMoreSubmenu = useCallback(() => {
+    clearTimeout(moreSubmenuOpenTimer.current)
+    clearTimeout(moreSubmenuCloseTimer.current)
+    moreSubmenuSeq.current += 1
+    setMoreSubmenu(null)
+  }, [])
   const closeMore = () => {
     clearTimeout(moreHoverTimer.current)
+    closeMoreSubmenu()
     setMoreOpen(null)
   }
   usePopoverDismiss({
     active: visible && Boolean(moreOpen),
     name: 'composer-more',
     ref: moreRoot,
+    ignoreRef: moreSubmenuRef,
     onDismiss: (event) => {
       closeMore()
       if (event?.key === 'Escape' && moreRoot.current?.contains(document.activeElement)) {
@@ -4489,9 +4566,70 @@ export function ChatView({
     }
   })
   useEffect(() => {
-    if (!visible) setMoreOpen(null)
-    return () => clearTimeout(moreHoverTimer.current)
-  }, [visible])
+    if (!visible) {
+      setMoreOpen(null)
+      closeMoreSubmenu()
+    }
+    return () => {
+      clearTimeout(moreHoverTimer.current)
+      clearTimeout(moreSubmenuOpenTimer.current)
+      clearTimeout(moreSubmenuCloseTimer.current)
+    }
+  }, [visible, closeMoreSubmenu])
+
+  // 二级菜单：先占位再取视图；慢请求回来时若已经换了别的入口（seq 变了）就丢掉。
+  const fetchMoreSubmenu = useCallback(
+    async (panel, x, y) => {
+      const seq = (moreSubmenuSeq.current += 1)
+      setMoreSubmenu({ panelId: panel.id, x, y, loading: true, items: [], note: '', failed: false })
+      let result = null
+      try {
+        result = await window.mica.chat.pluginPanels.view(nodeId, {
+          pluginId: panel.id,
+          sessionId: sessionIdRef.current || null,
+          cwd: cwdRef.current || null,
+          role: activeRole || null
+        })
+      } catch {
+        result = null
+      }
+      if (seq !== moreSubmenuSeq.current) return
+      const view = result && result.ok !== false ? result.view || result : null
+      const submenu = view?.submenu
+      if (!submenu) {
+        setMoreSubmenu({ panelId: panel.id, x, y, loading: false, items: [], note: '暂时没有可选项', failed: true })
+        return
+      }
+      setMoreSubmenu({
+        panelId: panel.id,
+        x,
+        y,
+        loading: false,
+        items: Array.isArray(submenu.items) ? submenu.items : [],
+        note: submenu.note || '',
+        failed: false
+      })
+    },
+    [nodeId, activeRole]
+  )
+  const openMoreSubmenu = useCallback(
+    (panel, anchor) => {
+      const rect = anchor?.getBoundingClientRect?.()
+      if (!rect) return
+      void fetchMoreSubmenu(panel, Math.round(rect.right + 4), Math.round(rect.top))
+    },
+    [fetchMoreSubmenu]
+  )
+  const scheduleMoreSubmenu = (panel, anchor) => {
+    clearTimeout(moreSubmenuOpenTimer.current)
+    clearTimeout(moreSubmenuCloseTimer.current)
+    moreSubmenuOpenTimer.current = setTimeout(() => openMoreSubmenu(panel, anchor), 120)
+  }
+  const scheduleCloseMoreSubmenu = () => {
+    clearTimeout(moreSubmenuOpenTimer.current)
+    clearTimeout(moreSubmenuCloseTimer.current)
+    moreSubmenuCloseTimer.current = setTimeout(() => closeMoreSubmenu(), 200)
+  }
 
   // 主对话区的查找条（Cmd/Ctrl+F）。`findFocusSignal` 只为「已经开着时再按一次」服务：
   // 变化一次就重新聚焦并全选查询，和 VS Code 的 find widget 一样。
@@ -7615,9 +7753,21 @@ export function ChatView({
       if (result?.ok === false) {
         appendNotice(`${panel.label}：${result.error || '插件没有响应'}`, 'error')
       }
+      return result
     },
     [appendNotice, composeFromPlugin, requestPluginSession, activeRole]
   )
+
+  /** 「+」菜单二级菜单的一行：执行它的动作，成功后把这个插件的侧栏打开看结果（选中的 Thread 等）。 */
+  const runMoreSubmenuItem = async (panel, item) => {
+    if (!panel || !item || item.disabled === true) return
+    closeMoreSubmenu()
+    closeMore()
+    const result = await runPanelEntryAction(panel, item.action, item.key)
+    if (result?.ok === false) return
+    setPluginPanelOpen(panel.id)
+    setPluginPanelSection('')
+  }
 
   const startMessageEdit = useCallback((message) => {
     if (!message?.id || message.queued) return
@@ -7761,10 +7911,11 @@ export function ChatView({
     [liveActivityTurnKey, displayMessages]
   )
   const transcriptMessages = useMemo(() => {
-    const next = transcriptMessagesForDisplay(displayMessages, transcriptMessagesRef.current)
+    const rows = withoutPlanReceipts(displayMessages, sidebarPlans)
+    const next = transcriptMessagesForDisplay(rows, transcriptMessagesRef.current)
     transcriptMessagesRef.current = next
     return next
-  }, [displayMessages])
+  }, [displayMessages, sidebarPlans])
   const promptMessagesRef = useRef([])
   const promptMessages = useMemo(() => {
     promptMessagesRef.current = timelineUserMessages(transcriptMessages, promptMessagesRef.current)
@@ -8780,7 +8931,7 @@ export function ChatView({
                   onOpenPluginSettings={onOpenPluginSettings}
                 />
                 {(workspaceActions || showEmpty) && <>{workspaceActions}</>}
-                {/* 「扩展能力」：等同输入框里打 `/`，把 skill / MCP / 插件条目的浮层叫出来。
+                {/* 「扩展能力」：等同输入框里打 `/`，把 Skill / MCP / Mode / 插件条目的浮层叫出来。
                     外部点击判定放行这枚按钮：它自己负责开合，被先关掉再打开就等于关不上。 */}
                 <ArcoAction
                   ref={capabilitiesButtonRef}
@@ -8798,6 +8949,7 @@ export function ChatView({
                 </ArcoAction>
                 <PluginQuickBar
                   summaryHost={pluginSummaryHost}
+                  onPlansChange={setSidebarPlans}
                   running={running}
                   nodeId={nodeId}
                   sessionId={node?.sessionId || sessionIdRef.current || null}
@@ -9133,29 +9285,131 @@ export function ChatView({
                           （`desktop.panel`），宿主不认识任何具体插件。 */}
                           {pluginPanels
                             .filter((panel) => panel.menu !== false)
-                            .map((panel) => (
-                              <MenuItem
-                                key={`panel-${panel.id}`}
-                                icon={<PluginIcon name={panel.icon} size={15} />}
-                                className="mica-picker-row"
-                                onClick={() => {
-                                  closeMore()
-                                  // 入口自己就是一个动作时不打开抽屉（「手机访问」只弹二维码）。
-                                  if (panel.openAction) {
-                                    void runPanelEntryAction(panel)
-                                    return
-                                  }
-                                  setPluginPanelOpen(panel.id)
-                                  setPluginPanelSection('')
-                                }}
-                              >
-                                {/* 图标来自插件清单：所有面板都画同一个插头时，「手机访问」和
-                              「SSH」在菜单里就只剩文字能区分。 */}
-                                <span className="mica-picker-label">{panel.label}</span>
-                              </MenuItem>
-                            ))}
+                            .map((panel) =>
+                              panel.submenu ? (
+                                <div
+                                  key={`panel-${panel.id}`}
+                                  className="chat-composer-submenu-anchor"
+                                  onPointerEnter={(event) => {
+                                    if (event.pointerType === 'touch') return
+                                    scheduleMoreSubmenu(
+                                      panel,
+                                      event.currentTarget.firstElementChild || event.currentTarget
+                                    )
+                                  }}
+                                  onPointerLeave={(event) => {
+                                    if (event.pointerType === 'touch') return
+                                    scheduleCloseMoreSubmenu()
+                                  }}
+                                >
+                                  <MenuItem
+                                    icon={<PluginIcon name={panel.icon} size={15} />}
+                                    className="mica-picker-row"
+                                    aria-haspopup="menu"
+                                    aria-expanded={moreSubmenu?.panelId === panel.id}
+                                    onClick={(event) => {
+                                      event.stopPropagation()
+                                      if (moreSubmenu?.panelId === panel.id) {
+                                        closeMoreSubmenu()
+                                        return
+                                      }
+                                      openMoreSubmenu(panel, event.currentTarget)
+                                    }}
+                                  >
+                                    <span className="mica-picker-label">{panel.label}</span>
+                                    <IconChevronRight
+                                      size={14}
+                                      className="chat-composer-submenu-caret"
+                                      aria-hidden="true"
+                                    />
+                                  </MenuItem>
+                                </div>
+                              ) : (
+                                <MenuItem
+                                  key={`panel-${panel.id}`}
+                                  icon={<PluginIcon name={panel.icon} size={15} />}
+                                  className="mica-picker-row"
+                                  onClick={() => {
+                                    closeMore()
+                                    // 入口自己就是一个动作时不打开抽屉（「手机访问」只弹二维码）。
+                                    if (panel.openAction) {
+                                      void runPanelEntryAction(panel)
+                                      return
+                                    }
+                                    setPluginPanelOpen(panel.id)
+                                    setPluginPanelSection('')
+                                  }}
+                                >
+                                  {/* 图标来自插件清单：所有面板都画同一个插头时，「手机访问」和
+                                「SSH」在菜单里就只剩文字能区分。 */}
+                                  <span className="mica-picker-label">{panel.label}</span>
+                                </MenuItem>
+                              )
+                            )}
                         </MenuList>
                       ) : null}
+                      {moreOpen && moreSubmenu
+                        ? createPortal(
+                            <div
+                              ref={moreSubmenuRef}
+                              onPointerEnter={(event) => {
+                                if (event.pointerType === 'touch') return
+                                clearTimeout(moreSubmenuOpenTimer.current)
+                                clearTimeout(moreSubmenuCloseTimer.current)
+                              }}
+                              onPointerLeave={(event) => {
+                                if (event.pointerType === 'touch') return
+                                scheduleCloseMoreSubmenu()
+                              }}
+                            >
+                              <FloatingMenu
+                                x={moreSubmenu.x}
+                                y={moreSubmenu.y}
+                                minWidth={248}
+                                ignoreSelector=".chat-composer-more, .chat-composer-submenu"
+                                onClose={closeMoreSubmenu}
+                              >
+                                <MenuList
+                                  className="chat-composer-submenu mica-picker-surface"
+                                  aria-label="二级菜单"
+                                  onClose={closeMoreSubmenu}
+                                >
+                                  {moreSubmenu.loading ? (
+                                    <span className="plugin-menu-loading">正在读取…</span>
+                                  ) : moreSubmenu.items.length === 0 ? (
+                                    <span className="plugin-menu-loading">
+                                      {moreSubmenu.note || '暂时没有可选项'}
+                                    </span>
+                                  ) : (
+                                    moreSubmenu.items.map((item, index) => (
+                                      <MenuItem
+                                        key={`${item.action}:${item.key || ''}:${index}`}
+                                        className="mica-picker-row"
+                                        disabled={item.disabled === true}
+                                        danger={item.tone === 'danger'}
+                                        icon={item.selected ? <IconCheck size={14} /> : undefined}
+                                        onClick={() => {
+                                          const panel = pluginPanels.find(
+                                            (entry) => entry.id === moreSubmenu.panelId
+                                          )
+                                          if (panel) void runMoreSubmenuItem(panel, item)
+                                        }}
+                                      >
+                                        <span className="mica-picker-label chat-composer-submenu-label">
+                                          {item.label}
+                                        </span>
+                                        {item.hint && (
+                                          <span className="chat-composer-submenu-hint">{item.hint}</span>
+                                        )}
+                                      </MenuItem>
+                                    ))
+                                  )}
+                                </MenuList>
+                              </FloatingMenu>
+                            </div>,
+                            document.body
+                          )
+                        : null}
                     </div>
                     {(activeRole !== 'default' || picker?.kind === 'role') && (
                       <ComposerRolePicker

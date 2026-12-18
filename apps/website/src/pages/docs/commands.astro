@@ -40,6 +40,7 @@ const groups = [
       ['/skills', '查看当前发现的 Skills。', false],
       ['/todo', 'show / hide / clear 查看、收起或清空本轮计划（官方插件 Todo 提供）。', true],
       ['/goal', '根据目标自主执行和验收，支持 status、pause、resume、edit、stop 与 help。', true],
+      ['/thread', '选择 Thread 模式并开始本轮要求；/thread list 列出全部，/thread off 退出（官方插件 Thread 提供）。', true],
       ['/commit', '生成提交说明并执行 Git 提交、尝试推送（官方插件 commit 提供）。', true],
     ],
   },
@@ -126,7 +127,7 @@ const groups = [
   <h3>让 Mica 验收目标</h3>
   <CodeBlock code={'/goal 修复切换会话后草稿丢失的问题，并验证重新打开后的内容\n/goal status\n/goal pause\n/goal resume\n/goal edit 保留不同会话的独立草稿，验证发送和切换\n/goal stop'} lang="text" />
   <p>
-    在桌面或交互终端发送目标后，Mica 会建立验收条件，检查实际结果，并在预算内修复遗漏。桌面 Goal 面板可以查看证据、修改目标或立即暂停。
+    在桌面或交互终端发送目标后，Mica 会建立验收条件，检查实际结果，并在限额内修复遗漏。桌面 Goal 面板可以查看证据、修改目标或立即暂停。
     中断后手动恢复会重新分配预算并核对现场。停止会结束目标，已执行的操作不会回滚。可在插件设置中调整预算与验收模型。
   </p>
 

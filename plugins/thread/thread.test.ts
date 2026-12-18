@@ -1,0 +1,408 @@
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { normalizePluginPanelView, type PluginPanelActionResult } from '@packages/mica-plugin/index.js';
+import { createThreadPanel } from './panel.js';
+import setup from './index.js';
+import { renderThreadPrompt } from './prompt.js';
+import { makeBinding, parseThreadArgs, restoreBinding } from './state.js';
+import {
+  appendRecord,
+  insertRecentLine,
+  listThreads,
+  loadThread,
+  parseRecentRecords,
+  readThreadPath,
+  saveThreadMd,
+} from './store.js';
+import { ThreadReadTool, ThreadRecordWriteTool } from './tools.js';
+
+const EXAMPLE = join(__dirname, 'examples', 'cloud-data-perf');
+const homes: string[] = [];
+
+function home(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'mica-thread-test-'));
+  homes.push(dir);
+  return dir;
+}
+
+/** 把示例 thread 复制进隔离的 $MICA_HOME/threads/。 */
+function seed(dir: string, id = 'cloud-data-perf'): void {
+  const target = join(dir, 'threads', id);
+  mkdirSync(join(target, 'records'), { recursive: true });
+  writeFileSync(join(target, 'thread.md'), readFileSync(join(EXAMPLE, 'thread.md'), 'utf8'));
+  writeFileSync(join(target, 'meta.json'), readFileSync(join(EXAMPLE, 'meta.json'), 'utf8').replace('cloud-data-perf', id));
+  for (const file of ['2026-12-18-1725-piwdlh.md', '2026-12-18-1749-piwdlh.md', '2026-12-18-1756-eqjqrh.md']) {
+    writeFileSync(join(target, 'records', file), readFileSync(join(EXAMPLE, 'records', file), 'utf8'));
+  }
+}
+
+afterEach(() => {
+  for (const dir of homes.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+describe('thread store', () => {
+  it('loads the example thread and parses its recent-record index', () => {
+    const dir = home();
+    seed(dir);
+    const threads = listThreads(dir);
+    expect(threads).toHaveLength(1);
+    const thread = threads[0]!;
+    expect(thread.name).toBe('云服务端数据性能优化');
+    expect(thread.recent).toHaveLength(3);
+    expect(thread.recent[0]).toEqual({
+      time: '2026-12-18 17:56',
+      file: 'records/2026-12-18-1756-eqjqrh.md',
+      summary: '落地两处优化：租约重试链限 10s、目录快照复用省 /running 往返；19 测试通过',
+    });
+  });
+
+  it('keeps only the five newest index lines when inserting', () => {
+    let md = '# t\n\n## 最近做了些什么\n\n';
+    for (let i = 1; i <= 5; i += 1) md += `- 2026-12-1${i} 10:00 · [records/r${i}.md](records/r${i}.md) — 第 ${i} 条\n`;
+    md += '\n## 关键路径\n- 某处\n';
+    const next = insertRecentLine(md, '- 2026-12-20 10:00 · [records/r6.md](records/r6.md) — 第 6 条');
+    const entries = parseRecentRecords(next);
+    expect(entries.map((entry) => entry.summary)).toEqual(['第 6 条', '第 1 条', '第 2 条', '第 3 条', '第 4 条']);
+    expect(next).toContain('## 关键路径\n- 某处');
+  });
+
+  it('appends a record file, refreshes thread.md and meta.json', () => {
+    const dir = home();
+    seed(dir);
+    const result = appendRecord(
+      dir,
+      'cloud-data-perf',
+      { summary: '验证列表滚动帧时间', done: '改了虚拟列表行高缓存', evidence: '24ms → 11ms', leftovers: 'resize 失效' },
+      { now: new Date(2026, 11, 19, 9, 15), sessionId: '20261219T011500Z-abc123' },
+    );
+    expect(result.file).toBe('records/2026-12-19-0915-abc123.md');
+    expect(result.threadMd).toContain('— 验证列表滚动帧时间');
+    const record = readFileSync(join(dir, 'threads', 'cloud-data-perf', 'records', '2026-12-19-0915-abc123.md'), 'utf8');
+    expect(record).toContain('## 做了什么\n改了虚拟列表行高缓存');
+    expect(record).toContain('## 结果与依据\n24ms → 11ms');
+    expect(record).toContain('## 遗留\nresize 失效');
+    const meta = JSON.parse(readFileSync(join(dir, 'threads', 'cloud-data-perf', 'meta.json'), 'utf8'));
+    expect(meta.recordCount).toBe(4);
+    const thread = loadThread(dir, 'cloud-data-perf')!;
+    expect(thread.recent.map((entry) => entry.summary)[0]).toBe('验证列表滚动帧时间');
+    expect(thread.recent).toHaveLength(4);
+    expect(parseRecentRecords(result.threadMd)).toHaveLength(4);
+  });
+
+  it('rejects path traversal and accepts records listing', () => {
+    const dir = home();
+    seed(dir);
+    expect(readThreadPath(dir, 'cloud-data-perf', '../meta.json')).toContain('路径越界');
+    expect(readThreadPath(dir, 'cloud-data-perf', 'records')).toContain('2026-12-18-1756-eqjqrh.md');
+    expect(readThreadPath(dir, 'cloud-data-perf', 'records/2026-12-18-1756-eqjqrh.md')).toContain('断连时租约轮询');
+    expect(readThreadPath(dir, 'cloud-data-perf', '')).toContain('# 云服务端数据性能优化');
+    expect(readThreadPath(dir, 'cloud-data-perf', 'missing.md')).toContain('找不到文件');
+  });
+
+  it('saves edited thread.md and rejects an empty document', () => {
+    const dir = home();
+    seed(dir);
+    expect(() => saveThreadMd(dir, 'cloud-data-perf', '   ')).toThrow();
+    saveThreadMd(dir, 'cloud-data-perf', '# 改过的标题\n\n## 要干什么\n新的目标\n');
+    expect(loadThread(dir, 'cloud-data-perf')!.threadMd).toContain('新的目标');
+  });
+
+  it('treats invalid ids and broken meta as missing threads', () => {
+    const dir = home();
+    seed(dir);
+    expect(loadThread(dir, '../cloud-data-perf')).toBeUndefined();
+    writeFileSync(join(dir, 'threads', 'cloud-data-perf', 'meta.json'), '{"version":0}');
+    expect(listThreads(dir)).toHaveLength(0);
+  });
+});
+
+describe('thread binding and /thread arguments', () => {
+  it('builds and restores a binding snapshot', () => {
+    const dir = home();
+    seed(dir);
+    const thread = loadThread(dir, 'cloud-data-perf')!;
+    const binding = makeBinding(thread, new Date('2026-12-19T01:00:00Z'));
+    expect(binding.threadId).toBe('cloud-data-perf');
+    expect(binding.snapshot).toContain('## 要干什么');
+    expect(restoreBinding(binding)).toEqual(binding);
+    expect(restoreBinding({ version: 1 })).toBeUndefined();
+    expect(restoreBinding(null)).toBeUndefined();
+  });
+
+  it('binds by name or id, keeps names with spaces, and handles subcommands', () => {
+    const dir = home();
+    seed(dir);
+    const threads = listThreads(dir);
+    expect(parseThreadArgs('', threads)).toEqual({ action: 'status' });
+    expect(parseThreadArgs('off', threads)).toEqual({ action: 'off' });
+    expect(parseThreadArgs('list', threads)).toEqual({ action: 'list' });
+    expect(parseThreadArgs('云服务端数据性能优化 修一下列表滚动', threads)).toEqual({
+      action: 'bind',
+      threadId: 'cloud-data-perf',
+      request: '修一下列表滚动',
+    });
+    expect(parseThreadArgs('云服务端数据性能优化', threads)).toEqual({
+      action: 'bind',
+      threadId: 'cloud-data-perf',
+      request: '',
+    });
+    expect(parseThreadArgs('cloud-data-perf 测一下', threads)).toEqual({
+      action: 'bind',
+      threadId: 'cloud-data-perf',
+      request: '测一下',
+    });
+    expect(parseThreadArgs('云服务端数据性能优化x 要求', threads)).toEqual({
+      action: 'unknown',
+      text: '云服务端数据性能优化x 要求',
+    });
+  });
+});
+
+describe('thread prompt', () => {
+  it('renders nothing when unbound and injects snapshot + rules when bound', () => {
+    expect(renderThreadPrompt(undefined)).toBe('');
+    const dir = home();
+    seed(dir);
+    const binding = makeBinding(loadThread(dir, 'cloud-data-perf')!);
+    const prompt = renderThreadPrompt(binding);
+    expect(prompt).toContain('# Thread · 云服务端数据性能优化');
+    expect(prompt).toContain('<thread-md>');
+    expect(prompt).toContain('## 要干什么');
+    expect(prompt).toContain('thread_record_write');
+  });
+});
+
+describe('thread tools', () => {
+  function deps(dir: string, owner: object, binding?: ReturnType<typeof makeBinding>) {
+    const recorded: unknown[] = [];
+    let current: ReturnType<typeof makeBinding> | undefined = binding;
+    return {
+      deps: {
+        home: dir,
+        currentBinding: (value: unknown) => (value === owner ? current : undefined),
+        captureOwner: (context: unknown) => context,
+        markRecorded: (value: unknown) => recorded.push(value),
+        sessionIdOf: () => '20261219T011500Z-abc123',
+      },
+      recorded,
+      setBinding(value: ReturnType<typeof makeBinding> | undefined) {
+        current = value;
+      },
+    };
+  }
+
+  it('reads thread files only when bound', async () => {
+    const dir = home();
+    seed(dir);
+    const owner = {};
+    const helper = deps(dir, owner);
+    const tool = new ThreadReadTool(helper.deps);
+    expect(await tool.execute({}, { context: owner })).toContain('没有绑定 Thread');
+    helper.setBinding(makeBinding(loadThread(dir, 'cloud-data-perf')!));
+    expect(await tool.execute({}, { context: owner })).toContain('# 云服务端数据性能优化');
+    expect(await tool.execute({ path: 'records' }, { context: owner })).toContain('2026-12-18-1756-eqjqrh.md');
+    expect(await tool.execute({ path: '../x' }, { context: owner })).toContain('路径越界');
+  });
+
+  it('writes a record and marks the turn as recorded', async () => {
+    const dir = home();
+    seed(dir);
+    const owner = {};
+    const helper = deps(dir, owner, makeBinding(loadThread(dir, 'cloud-data-perf')!));
+    const tool = new ThreadRecordWriteTool(helper.deps);
+    expect(await tool.execute({ summary: '', done: 'x' }, { context: owner })).toContain('写入记录失败');
+    const reply = await tool.execute(
+      { summary: '补一条记录', done: '验证写入', evidence: '测试通过', leftovers: '无' },
+      { context: owner },
+    );
+    expect(reply).toContain('已写入 records/');
+    expect(helper.recorded).toContain(owner);
+    expect(loadThread(dir, 'cloud-data-perf')!.recent[0]!.summary).toBe('补一条记录');
+  });
+});
+
+describe('thread panel', () => {
+  function panelFor(dir: string, initial?: ReturnType<typeof makeBinding>) {
+    let binding = initial;
+    const handler = createThreadPanel({
+      home: dir,
+      currentBinding: () => binding,
+      bind: (threadId) => {
+        const thread = loadThread(dir, threadId);
+        if (!thread) return { ok: false, message: '找不到' };
+        binding = makeBinding(thread);
+        return { ok: true, name: thread.name };
+      },
+      unbind: () => {
+        binding = undefined;
+      },
+    });
+    return { handler, binding: () => binding };
+  }
+
+  it('unbound: 用计划侧栏列出可选的 Thread，按钮一次绑定', async () => {
+    const dir = home();
+    seed(dir);
+    const panel = panelFor(dir);
+    const view = normalizePluginPanelView(await panel.handler.view({ role: 'default' }))!;
+    expect(view.title).toBe('Thread');
+    expect(view.status).toMatchObject({ label: '未选择', tone: 'muted' });
+    expect(view.plan?.title).toBe('选择 Thread');
+    expect(view.plan?.itemsTitle).toBe('可选的 Thread');
+    expect(view.plan?.showProgress).toBe(false);
+    expect(view.plan?.defaultOpen).toBe(false);
+    expect(view.plan?.items?.[0]).toMatchObject({ key: 'cloud-data-perf', label: '云服务端数据性能优化' });
+    expect(view.plan?.actions?.[0]).toMatchObject({ id: 'bind', key: 'cloud-data-perf' });
+    expect(view.submenu?.items?.[0]).toMatchObject({ action: 'bind', key: 'cloud-data-perf', label: '云服务端数据性能优化' });
+    const result = (await panel.handler.action({ action: 'bind', key: 'cloud-data-perf' })) as PluginPanelActionResult;
+    expect(result.message).toContain('已进入 Thread');
+    expect(panel.binding()?.threadId).toBe('cloud-data-perf');
+  });
+
+  it('bound: 计划侧栏显示记录清单与 thread.md 的小节，不再出摘要卡', async () => {
+    const dir = home();
+    seed(dir);
+    const panel = panelFor(dir, makeBinding(loadThread(dir, 'cloud-data-perf')!));
+    const view = normalizePluginPanelView(await panel.handler.view({ role: 'default' }))!;
+    expect(view.subtitle).toBe('3 条运行记录');
+    expect(view.status).toMatchObject({ label: '云服务端数据性能优化', tone: 'accent' });
+    expect(view.cards).toBeUndefined();
+    expect(view.plan?.itemsTitle).toBe('最近做了些什么');
+    expect(view.plan?.showProgress).toBe(false);
+    expect(view.plan?.items).toHaveLength(3);
+    expect(view.plan?.items?.[0]).toMatchObject({
+      label: '落地两处优化：租约重试链限 10s、目录快照复用省 /running 往返；19 测试通过',
+      detail: '2026-12-18 17:56',
+      status: 'completed',
+    });
+    // 计划侧栏要求所有小节都是纯文本：thread.md 的各节铺成卡片
+    expect(view.sections?.map((section) => section.title)).toEqual([
+      '要干什么',
+      '关键路径',
+      '约束与验证',
+      '延伸与遗留',
+      '资源',
+    ]);
+    expect(view.sections?.every((section) => Boolean(section.text) && !section.markdown && !section.items)).toBe(true);
+    expect(view.plan?.actions?.map((action) => action.id)).toEqual(['latest', 'off']);
+    expect(view.plan?.actions?.find((action) => action.id === 'off')).toMatchObject({ icon: 'close', tone: 'danger' });
+    // 「+」菜单二级菜单：列出全部 Thread，当前项打勾，末尾是退出模式
+    expect(view.submenu?.items?.[0]).toMatchObject({ action: 'bind', key: 'cloud-data-perf', selected: true });
+    expect(view.submenu?.items?.at(-1)).toMatchObject({ action: 'off', label: '退出 Thread 模式', tone: 'danger' });
+  });
+
+  it('latest 打开最新一条记录，off 退出模式', async () => {
+    const dir = home();
+    seed(dir);
+    const panel = panelFor(dir, makeBinding(loadThread(dir, 'cloud-data-perf')!));
+    const dialog = (await panel.handler.action({ action: 'latest' })) as PluginPanelActionResult;
+    expect(dialog.dialog?.title).toBe('2026-12-18-1756-eqjqrh.md');
+    expect(dialog.dialog?.markdown).toContain('断连时租约轮询');
+    const off = (await panel.handler.action({ action: 'off' })) as PluginPanelActionResult;
+    expect(off.message).toContain('已退出');
+    expect(panel.binding()).toBeUndefined();
+  });
+
+  it('surfaces a missing thread directory instead of throwing', async () => {
+    const dir = home();
+    seed(dir);
+    const binding = makeBinding(loadThread(dir, 'cloud-data-perf')!);
+    rmSync(join(dir, 'threads', 'cloud-data-perf'), { recursive: true, force: true });
+    const panel = panelFor(dir, binding);
+    const view = normalizePluginPanelView(await panel.handler.view({ role: 'default' }))!;
+    expect(view.status?.tone).toBe('warn');
+    expect(view.sections?.map((section) => section.title)).toContain('文件缺失');
+    // 快照里仍有最近记录索引，侧栏照常显示
+    expect(view.plan?.items).toHaveLength(3);
+  });
+});
+
+
+describe('thread plugin setup', () => {
+  it('answers /thread locally, binds on selection, and falls back to an auto record after a real turn', async () => {
+    const dir = home();
+    seed(dir);
+    const owner = {};
+    const saved = new Map<object, unknown>();
+    const hooks = new Map<string, (event: Record<string, unknown>) => unknown>();
+    const tools = new Map<string, { execute: (input: Record<string, unknown>, callbacks?: unknown) => Promise<string> }>();
+    const shown: string[] = [];
+    const ctx = {
+      pluginId: 'thread',
+      paths: { home: dir, config: dir, plugins: join(dir, 'plugins') },
+      sessionState: {
+        get: (who?: unknown) => saved.get((who as object) ?? owner),
+        set: (value: unknown, who?: unknown) => saved.set((who as object) ?? owner, value),
+        clear: (who?: unknown) => saved.delete((who as object) ?? owner),
+      },
+      session: {
+        captureOwner: () => owner,
+        describe: () => ({ id: '20261219T011500Z-abc123' }),
+        messages: () => [{ role: 'assistant', content: '这一轮的最后答复' }],
+      },
+      tools: {
+        register: (tool: { name: string }) => {
+          tools.set(tool.name, tool as never);
+          return { dispose: () => {} };
+        },
+      },
+      commands: { register: () => ({ dispose: () => {} }) },
+      hooks: {
+        on: (name: string, handler: (event: Record<string, unknown>) => unknown) => {
+          hooks.set(name, handler);
+          return { dispose: () => {} };
+        },
+      },
+      prompt: { section: () => ({ dispose: () => {} }) },
+      ui: { showMessage: (message: string) => shown.push(message) },
+      logger: { info: () => {}, warn: () => {}, error: () => {} },
+      onDispose: () => {},
+    } as never;
+    setup(ctx);
+
+    const before = hooks.get('turn:before')!;
+    const after = hooks.get('turn:after')!;
+    let policy: { prepare: (signal: AbortSignal) => Promise<{ reply?: string }> } | undefined;
+    const control = (next: typeof policy) => {
+      policy = next;
+    };
+    const signal = new AbortController().signal;
+
+    // 1) /thread list 在本地回一句，不进入模型
+    before({ owner, control, input: { source: 'ui', text: '/thread list' } });
+    expect((await policy!.prepare(signal)).reply).toContain('云服务端数据性能优化（cloud-data-perf）');
+    after({ owner, outcome: 'completed', input: { text: '/thread list' } });
+    expect(loadThread(dir, 'cloud-data-perf')!.recent).toHaveLength(3);
+
+    // 2) /thread <名字> 只绑定并回一句本地回复
+    policy = undefined;
+    before({ owner, control, input: { source: 'ui', text: '/thread 云服务端数据性能优化' } });
+    expect((await policy!.prepare(signal)).reply).toContain('已进入 Thread：云服务端数据性能优化');
+    expect(restoreBinding(saved.get(owner))?.threadId).toBe('cloud-data-perf');
+    after({ owner, outcome: 'completed', input: { text: '/thread 云服务端数据性能优化' } });
+    expect(loadThread(dir, 'cloud-data-perf')!.recent).toHaveLength(3);
+
+    // 3) 绑定后的普通一轮：模型没写记录 → 兜底写一条
+    policy = undefined;
+    before({ owner, control, input: { source: 'ui', text: '修一下列表滚动' } });
+    expect(policy).toBeUndefined();
+    after({ owner, outcome: 'completed', input: { text: '修一下列表滚动' } });
+    const fallback = loadThread(dir, 'cloud-data-perf')!.recent[0]!;
+    expect(fallback.summary).toContain('自动兜底：修一下列表滚动');
+    expect(readThreadPath(dir, 'cloud-data-perf', fallback.file)).toContain('这一轮的最后答复');
+
+    // 4) 模型调用 thread_record_write 后，本轮不再兜底
+    const count = loadThread(dir, 'cloud-data-perf')!.recent.length;
+    await tools.get('thread_record_write')!.execute(
+      { summary: '模型写的记录', done: '做了事', evidence: '有证据' },
+      { context: owner },
+    );
+    after({ owner, outcome: 'completed', input: { text: '修一下列表滚动' } });
+    const thread = loadThread(dir, 'cloud-data-perf')!;
+    expect(thread.recent).toHaveLength(count + 1);
+    expect(thread.recent[0]!.summary).toBe('模型写的记录');
+    expect(shown).toEqual([]);
+  });
+});

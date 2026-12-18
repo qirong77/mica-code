@@ -1,6 +1,8 @@
 # 官方插件
 
-[Goal](goal/README.md) 在常驻会话中提供 `/goal` 和目标面板，按实际证据独立验收，自动修复目标内遗漏。插件通过 `turn:before` 的 `control` 绑定本轮 `TurnPolicy`，使用会话插件状态保存目标。面板动作返回 `compose` 和 `composePrefix: true` 可以给现有输入加命令前缀，保留未发送的内容。
+[Goal](goal/README.md) 在常驻会话中提供 `/goal` 和右侧目标面板（`desktop.panel.plan` 与 `view.plan`），按实际证据独立验收，自动修复目标内遗漏。插件通过 `turn:before` 的 `control` 绑定本轮 `TurnPolicy`，使用会话插件状态保存目标。面板动作返回 `compose` 和 `composePrefix: true` 可以给现有输入加命令前缀，保留未发送的内容。
+
+[Thread](thread/README.md) 把一类反复要做的任务收成 `$MICA_HOME/threads/<id>/` 下的文本目录（`thread.md` + `records/` + `meta.json`）：`/thread <名字> [要求]`（Mode 补全）或「+」菜单选中后，每轮注入 `thread.md` 快照，收尾用 `thread_record_write`（模型没写时由 `turn:after` 兜底）追加一条记录并刷新「最近做了些什么」索引。桌面用计划侧栏（`desktop.panel.plan` 与 `view.plan`）展示，清单小节是最近记录、底部是「最新记录」与「退出模式」按钮；「+」菜单里 Thread 行展开二级菜单（`desktop.panel.submenu` 与 `view.submenu`），直接选 Thread 或退出模式。只存文本、只在本机，暂不随云端会话服务同步。
 
 这里的每个目录都是一个随产品分发的插件。`packages/mica-official-plugins` 把它们静态登记成
 插件目录（清单来自各自的 `plugin.json`，入口来自各自的 `index.ts`），所以编译后的单二进制
@@ -559,6 +561,7 @@ export default function createWeb(ctx: PluginWebContext): PluginWebHandler {
       "name": "role",
       "description": "把这次确认的经验写回角色文件",
       "insert": "用 demand_role 把这条经验写回角色文件（先 action=list 看小节，再 append）：",
+      "kind": "prompt",
       "roles": ["需求开发"]
     }
   ]
@@ -569,6 +572,8 @@ export default function createWeb(ctx: PluginWebContext): PluginWebHandler {
   清单解析失败。
 - `insert` 必填：选中就是把它插进输入框。它是给人看的提示词，不是命令——不要写「点了会执行
   什么」。
+- `kind` 缺省是 `prompt`（普通插件条目）；声明为 `mode` 的条目属于 Mode 分类（桌面端 `/`
+  浮层有独立的 Skill / MCP / Mode 筛选，Goal 就是一条 mode）。
 - `roles` 缺省表示所有角色都可见；声明了就只有那些角色的会话看得到（与面板、随包 skill 同一条
   门控）。停用的插件一律跳过。
 
@@ -1042,12 +1047,16 @@ ctx.desktop.panel({
   按钮的 `tone` 取 `primary`（这一块的主动作）/ `default`（普通描边按钮）/ `ghost`（行内的
   次要动作，常态无边框）/ `danger`；**不声明等于 `default`**（有描边和底色，一眼看得出是
   按钮），一个 section 里最多一个 `primary`。按钮还能带 `icon`（`add` / `trash` / `edit` /
-  `refresh` / `save` / `external` / `close` / `check`，取值见 `PLUGIN_PANEL_ICONS`）：
-  **带图标的按钮只画图标**，`label` 退成 `title` 与无障碍名——清单每行挂一个带字的「删除」，
+  `refresh` / `save` / `external` / `close` / `check` / `play` / `pause` / `stop`，取值见 `PLUGIN_PANEL_ICONS`）。
+  计划侧栏底部的 `plan.actions` 同时显示图标与文字。**分区行内带图标的按钮只画图标**，`label` 退成 `title` 与无障碍名——清单每行挂一个带字的「删除」，
   整张表就成了一列按钮墙。认不出的名字当没写，退回文字按钮。
   不想要「+」菜单里那一行就写 `"panel": { "menu": false }`（默认 `true`）：**只关这一行**，
   抽屉、快捷按钮、状态行与设置页里的「打开面板」都不受影响（Subagent 就是这样：派活走工具
   与侧栏子会话，抽屉只是偶尔看一眼）。
+  清单写 `"panel": { "submenu": true }` 时「+」菜单里这一行是**二级菜单的入口**：右侧展开
+  `view.submenu`（`{ items: [{ action, key?, label, hint?, selected?, disabled?, tone? }], note? }`，
+  最多 12 条），点一行调用它的 `action`（带 `key`），成功后宿主打开这个插件的侧栏看结果。
+  有哪些 Thread / 工作区是运行期的事实，清单只声明「这一行有二级菜单」。
 - section 有输入框时用 `commit` 声明「改完自动生效」的动作 id：宿主在输入停顿约 0.5s 后
   带着整块字段值调它，用户不用再点一次按钮。工具栏式的 section 不声明，仍靠底部按钮提交。
 - 抽屉形态下每个 section 是一块独立折叠卡片（`collapsed: true` 表示初始收起），抽屉盖在对话区右侧。

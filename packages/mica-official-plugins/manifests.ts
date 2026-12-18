@@ -20,6 +20,7 @@ import sessionTagsManifest from '../../plugins/session-tags/plugin.json';
 import sshManifest from '../../plugins/ssh/plugin.json';
 import subagentManifest from '../../plugins/subagent/plugin.json';
 import terminalControlManifest from '../../plugins/terminal-control/plugin.json';
+import threadManifest from '../../plugins/thread/plugin.json';
 import todoManifest from '../../plugins/todo/plugin.json';
 import voiceInputManifest from '../../plugins/voice-input/plugin.json';
 import webSearchManifest from '../../plugins/web-search/plugin.json';
@@ -57,6 +58,7 @@ export const officialPluginManifests: PluginManifest[] = [
   readManifest(quickButtonsManifest),
   readManifest(replyDigestManifest),
   readManifest(scheduleManifest),
+  readManifest(threadManifest),
   readManifest(voiceInputManifest),
 ];
 

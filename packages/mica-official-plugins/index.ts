@@ -20,6 +20,7 @@ import sessionTagsSetup from '../../plugins/session-tags/index.js';
 import sshSetup from '../../plugins/ssh/index.js';
 import subagentSetup from '../../plugins/subagent/index.js';
 import terminalControlSetup from '../../plugins/terminal-control/index.js';
+import threadSetup from '../../plugins/thread/index.js';
 import todoSetup from '../../plugins/todo/index.js';
 import voiceInputSetup from '../../plugins/voice-input/index.js';
 import webSearchSetup from '../../plugins/web-search/index.js';
@@ -62,6 +63,7 @@ const officialSetups: Record<string, MicaPlugin['setup']> = {
   'quick-buttons': quickButtonsSetup,
   'reply-digest': replyDigestSetup,
   schedule: scheduleSetup,
+  thread: threadSetup,
   'voice-input': voiceInputSetup,
 };
 

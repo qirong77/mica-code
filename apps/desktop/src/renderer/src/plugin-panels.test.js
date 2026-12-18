@@ -15,6 +15,7 @@ import {
   panelDrafts,
   panelViewContext,
   pluginPanelCards,
+  pluginPanelPlans,
   pluginPanelTabs,
   pluginQuickbarItems,
   quickbarButtonLook,
@@ -46,7 +47,16 @@ test('only declared dynamic/status/shortcut panels participate in quickbar polli
   expect(panelNeedsQuickbarView({ shortcuts: [{ label: '打开', action: 'open' }] })).toBe(false)
   expect(panelNeedsQuickbarView({ dynamicShortcuts: true, shortcuts: [] })).toBe(true)
   expect(panelNeedsQuickbarView({ status: true })).toBe(true)
+  expect(panelNeedsQuickbarView({ plan: true })).toBe(true)
   expect(panelNeedsQuickbarView({ shortcuts: [{ menu: 'services' }] })).toBe(true)
+})
+
+test('collects Todo-style plan docks and skips empty ones', () => {
+  const plan = { title: 'Goal', items: [{ label: '验收一', status: 'pending' }] }
+  expect(pluginPanelPlans([{ id: 'goal' }, { id: 'skip' }], { goal: plan, skip: { title: 'x', items: [] } })).toEqual([
+    { panel: { id: 'goal' }, plan, key: 'goal' }
+  ])
+  expect(pluginPanelPlans([], { goal: plan })).toEqual([])
 })
 
 const plugin = (overrides = {}) => ({
@@ -242,10 +252,21 @@ describe('selectPluginPanels', () => {
         menu: true,
         display: 'drawer',
         status: false,
+        plan: false,
+        submenu: false,
         dynamicShortcuts: false,
         shortcuts: []
       }
     ])
+  })
+
+  test('carries submenu through so the + menu knows the row opens a submenu', () => {
+    const panels = selectPluginPanels(
+      [plugin({ desktopPanel: { label: '选择', roles: [], submenu: true, plan: true } })],
+      'default'
+    )
+    expect(panels[0].submenu).toBe(true)
+    expect(panels[0].plan).toBe(true)
   })
 
   test('carries dynamicShortcuts through so the bar knows it has to ask the view', () => {
@@ -255,6 +276,14 @@ describe('selectPluginPanels', () => {
     )
     expect(panels[0].dynamicShortcuts).toBe(true)
     expect(panels[0].shortcuts).toEqual([])
+  })
+
+  test('carries plan through so the bar keeps polling a Todo-style dock view', () => {
+    const panels = selectPluginPanels(
+      [plugin({ desktopPanel: { label: 'Goal', roles: [], plan: true } })],
+      'default'
+    )
+    expect(panels[0].plan).toBe(true)
   })
 
   test('carries menu through, defaulting to the「＋」menu row', () => {

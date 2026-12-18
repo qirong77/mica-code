@@ -23,13 +23,18 @@
     "ui"
   ],
   "completions": [
-    { "name": "goal", "description": "写下希望验收通过的目标，或输入 /goal resume 恢复", "insert": "/goal " }
+    {
+      "name": "goal",
+      "kind": "mode",
+      "description": "写下希望验收通过的目标，或输入 /goal resume 恢复",
+      "insert": "/goal "
+    }
   ],
   "desktop": {
     "panel": {
       "label": "Goal",
-      "dynamicShortcuts": true,
-      "shortcuts": [{ "id": "goal", "label": "Goal", "section": "目标" }]
+      "menu": false,
+      "plan": true
     }
   },
   "settings": [
@@ -41,7 +46,7 @@
       "min": 1,
       "max": 1440,
       "perSession": true,
-      "description": "每次启动或手动恢复的时间预算。到期中断并保留检查点。"
+      "description": "每次启动或手动恢复的时间上限。到期中断并保留检查点。"
     },
     {
       "key": "rounds",
@@ -52,16 +57,6 @@
       "max": 30,
       "perSession": true,
       "description": "每次启动或恢复后允许的验收次数。反复没有新进展会提前暂停。"
-    },
-    {
-      "key": "tokens",
-      "label": "Token 预算",
-      "type": "number",
-      "default": "2000000",
-      "min": 1000,
-      "max": 100000000,
-      "perSession": true,
-      "description": "按当前会话报告的用量（含缓存、规划、验收及会话内委派）在请求边界检查。单次请求可能超出预算，其他独立会话另计。"
     },
     {
       "key": "requests",

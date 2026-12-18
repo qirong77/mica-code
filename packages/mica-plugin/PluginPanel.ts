@@ -53,6 +53,64 @@ export type PluginPanelCardAction = {
   tone?: PluginPanelButtonTone;
 };
 
+export type PluginPanelPlanItemStatus = 'pending' | 'in_progress' | 'completed' | 'failed';
+
+/** 计划侧栏中的一条检查项。 */
+export type PluginPanelPlanItem = {
+  key?: string;
+  label: string;
+  /** 检查项下方的验证方式或证据摘要。 */
+  detail?: string;
+  status: PluginPanelPlanItemStatus;
+};
+
+/**
+ * 右侧面板里的计划清单。
+ *
+ * 适合「一条长期目标 + 若干验收条件」这类跨轮状态：宿主呈现进度、证据和底部操作。
+ * 插件提供标题、状态文字、条目与动作。动作仍走面板动作通道。
+ */
+export type PluginPanelPlan = {
+  title: string;
+  /** 标题后的状态文字（如「已暂停」「执行中」）。 */
+  status?: string;
+  tone?: PluginPanelTone;
+  defaultOpen?: boolean;
+  /** 清单小节的标题；缺省是「验收进度」。 */
+  itemsTitle?: string;
+  /** 是否显示「已完成 / 总数」计数与进度条；缺省 true。纯清单（如记录列表、可选项）可关掉。 */
+  showProgress?: boolean;
+  items: PluginPanelPlanItem[];
+  actions?: PluginPanelAction[];
+};
+
+/** 「+」菜单里那一行展开的二级菜单条目（清单 `desktop.panel.submenu: true`）。 */
+export type PluginPanelSubmenuItem = {
+  /** 点了调用面板 `action` 的 id。 */
+  action: string;
+  /** 随动作原样回传（最多 200 字）：一排条目共用一个动作时靠它分辨目标。 */
+  key?: string;
+  label: string;
+  /** 行尾的一句说明（任务首句、当前状态之类，最多 60 字）。 */
+  hint?: string;
+  /** 打勾：当前选中的那一项（例如当前绑定的 Thread）。 */
+  selected?: boolean;
+  /** 只显示、不可点（空态说明之类）。 */
+  disabled?: boolean;
+  tone?: PluginPanelButtonTone;
+};
+
+/**
+ * 「+」菜单里一行展开的二级菜单。
+ *
+ * 条目是运行期的（哪些 Thread、哪些工作区），清单只能声明「这一行有二级菜单」，内容由视图给。
+ */
+export type PluginPanelSubmenu = {
+  items?: PluginPanelSubmenuItem[];
+  /** 没有可选项时的说明。 */
+  note?: string;
+};
+
 /**
  * 按钮上能用的图标（单一事实来源，页面与清单校验共用）。
  *
@@ -68,6 +126,9 @@ export const PLUGIN_PANEL_ICONS = [
   'external',
   'close',
   'check',
+  'play',
+  'pause',
+  'stop',
 ] as const;
 
 export type PluginPanelIcon = (typeof PLUGIN_PANEL_ICONS)[number];
@@ -99,6 +160,8 @@ export type PluginPanelRow = {
 /** 条目上的按钮：`key` 由宿主带上，插件据此知道点的是哪一条。 */
 export type PluginPanelItemAction = {
   id: string;
+  /** 原样回传（最多 200 字）；计划侧栏底部按钮等没有所在条目时用它带上目标（如条目 key）。 */
+  key?: string;
   /**
    * 按钮的文案，同时是它的无障碍名。
    *
@@ -334,6 +397,10 @@ export type PluginPanelView = {
    * 快捷按钮那一行，所以插件停用或功能关闭时应当不返回它，而不是返回一条空字符串。
    */
   statusBar?: PluginPanelStatusBar;
+  /** 右侧计划面板的进度和操作。 */
+  plan?: PluginPanelPlan;
+  /** 「+」菜单那一行展开的二级菜单（清单 `desktop.panel.submenu: true` 时使用）。 */
+  submenu?: PluginPanelSubmenu;
   /** 常驻在快捷按钮上方的摘要卡片，无需额外清单开关。 */
   cards?: PluginPanelCard[];
   sections?: PluginPanelSection[];
@@ -789,6 +856,8 @@ const MAX_VIEW_SHORTCUTS = 8;
 const MAX_VIEW_SHORTCUT_LABEL = 24;
 const MAX_CARDS = 3;
 const MAX_CARD_ACTIONS = 3;
+const MAX_PLAN_ITEMS = 30;
+const MAX_SUBMENU_ITEMS = 12;
 /** 弹窗里的一格：链接地址可以很长（带查询串的分享链接），但仍然有上限。 */
 const MAX_CELL_LINK = 2000;
 /** 提示词整段回传的上限：它是一段给模型看的正文，不是一行状态。 */
@@ -798,6 +867,7 @@ const MAX_PATH = 4096;
 
 const TONES: readonly PluginPanelTone[] = ['muted', 'ok', 'warn', 'error', 'accent'];
 const BUTTON_TONES: readonly PluginPanelButtonTone[] = ['primary', 'default', 'ghost', 'danger'];
+const PLAN_ITEM_STATUSES: readonly PluginPanelPlanItemStatus[] = ['pending', 'in_progress', 'completed', 'failed'];
 
 function text(value: unknown, max = MAX_TEXT): string {
   if (typeof value !== 'string') return '';
@@ -860,9 +930,11 @@ function actionOf(input: unknown): PluginPanelAction | null {
   const label = text(raw.label, 32);
   if (!id || !label) return null;
   const hint = text(raw.hint, 200);
+  const key = text(raw.key, 200);
   return {
     id,
     label,
+    ...(key ? { key } : {}),
     ...(isPluginPanelIcon(raw.icon) ? { icon: raw.icon } : {}),
     ...(buttonTone(raw.tone) ? { tone: buttonTone(raw.tone) } : {}),
     ...(raw.disabled === true ? { disabled: true } : {}),
@@ -1140,6 +1212,8 @@ export function normalizePluginPanelView(input: unknown, fallbackTitle = '插件
   const menus = menusOf(raw.menus);
   const shortcutStates = shortcutStatesOf(raw.shortcutStates);
   const shortcuts = viewShortcutsOf(raw.shortcuts);
+  const plan = planOf(raw.plan);
+  const submenu = submenuOf(raw.submenu);
   const cards = cardsOf(raw.cards);
   const statusBarRaw = record(raw.statusBar);
   const statusBarLabel = text(statusBarRaw.label, 40);
@@ -1166,6 +1240,8 @@ export function normalizePluginPanelView(input: unknown, fallbackTitle = '插件
     ...(menus ? { menus } : {}),
     ...(shortcutStates ? { shortcutStates } : {}),
     ...(shortcuts ? { shortcuts } : {}),
+    ...(plan ? { plan } : {}),
+    ...(submenu ? { submenu } : {}),
     ...(cards ? { cards } : {}),
   };
 }
@@ -1216,6 +1292,80 @@ function cardsOf(value: unknown): PluginPanelCard[] | undefined {
     });
   }
   return cards.length ? cards : undefined;
+}
+
+function planOf(input: unknown): PluginPanelPlan | null {
+  const raw = record(input);
+  const title = text(raw.title, 60);
+  if (!title) return null;
+  const items = list(raw.items)
+    .slice(0, MAX_PLAN_ITEMS)
+    .map((entry, index): PluginPanelPlanItem | null => {
+      const item = record(entry);
+      const label = text(item.label, 160);
+      if (!label) return null;
+      const detail = text(item.detail, 240);
+      const status = PLAN_ITEM_STATUSES.includes(item.status as PluginPanelPlanItemStatus)
+        ? (item.status as PluginPanelPlanItemStatus)
+        : 'pending';
+      return {
+        key: text(item.key, 200) || `${index}:${label}`,
+        label,
+        ...(detail ? { detail } : {}),
+        status,
+      };
+    })
+    .filter((item): item is PluginPanelPlanItem => item !== null);
+  const uniqueItems = uniqueBy(items, (item) => item.key ?? item.label);
+  if (uniqueItems.length === 0) return null;
+  const actions = uniqueBy(
+    list(raw.actions)
+      .slice(0, MAX_ACTIONS)
+      .map((entry) => actionOf(entry))
+      .filter((entry): entry is PluginPanelAction => entry !== null),
+    (action) => action.id,
+  );
+  const status = text(raw.status, 40);
+  const planTone = tone(raw.tone);
+  const itemsTitle = text(raw.itemsTitle, 24);
+  return {
+    title,
+    ...(status ? { status } : {}),
+    ...(planTone ? { tone: planTone } : {}),
+    ...(raw.defaultOpen === false ? { defaultOpen: false } : {}),
+    ...(itemsTitle ? { itemsTitle } : {}),
+    ...(raw.showProgress === false ? { showProgress: false } : {}),
+    items: uniqueItems,
+    ...(actions.length > 0 ? { actions } : {}),
+  };
+}
+
+function submenuOf(input: unknown): PluginPanelSubmenu | null {
+  const raw = record(input);
+  const note = text(raw.note, 100);
+  const items = list(raw.items)
+    .slice(0, MAX_SUBMENU_ITEMS)
+    .map((entry): PluginPanelSubmenuItem | null => {
+      const item = record(entry);
+      const action = text(item.action, 64);
+      const label = text(item.label, 60);
+      if (!action || !label) return null;
+      const key = text(item.key, 200);
+      const hint = text(item.hint, 60);
+      const itemTone = buttonTone(item.tone);
+      return {
+        action,
+        ...(key ? { key } : {}),
+        label,
+        ...(hint ? { hint } : {}),
+        ...(item.selected === true ? { selected: true } : {}),
+        ...(item.disabled === true ? { disabled: true } : {}),
+        ...(itemTone ? { tone: itemTone } : {}),
+      };
+    })
+    .filter((entry): entry is PluginPanelSubmenuItem => entry !== null);
+  if (!items.length && !note) return null;
+  return { ...(items.length ? { items } : {}), ...(note ? { note } : {}) };
 }
 
 /**
