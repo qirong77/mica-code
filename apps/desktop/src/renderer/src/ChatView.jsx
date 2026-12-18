@@ -9464,9 +9464,14 @@ export function ChatView({
                       <button
                         key={`composer-tag:${panel.id}`}
                         type="button"
-                        className="composer-mode-tag mica-arco-row"
-                        title={tag.title || `${panel.label} · 点击查看详情`}
+                        className={`composer-mode-tag mica-arco-row${pluginPanelOpen === panel.id ? ' is-open' : ''}`}
+                        aria-expanded={pluginPanelOpen === panel.id}
+                        title={tag.title || `${panel.label} · 点击开/关侧栏`}
                         onClick={() => {
+                          if (pluginPanelOpen === panel.id) {
+                            setPluginPanelOpen('')
+                            return
+                          }
                           setPluginPanelOpen(panel.id)
                           setPluginPanelSection('')
                         }}

@@ -29,7 +29,8 @@
       "menu": true,
       "plan": true,
       "submenu": true,
-      "tag": true
+      "tag": true,
+      "planTrigger": false
     }
   }
 }

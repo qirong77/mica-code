@@ -219,6 +219,8 @@ export function selectPluginPanels(plugins, role) {
       submenu: plugin.desktopPanel.submenu === true,
       // 视图会给输入框下方动作栏的小标签（`view.tag`），要有它就得持续取视图。
       tag: plugin.desktopPanel.tag === true,
+      // 计划侧栏在输入框上方的侧栏按钮；false 表示由插件自己的入口（如 tag）开关。
+      planTrigger: plugin.desktopPanel.planTrigger !== false,
       // 声明了 `dynamicShortcuts` 的面板，按钮本身在视图里（模型刚建的那一排）。没有这一位
       // 页面就不知道该去问，按钮永远不出现。
       dynamicShortcuts: plugin.desktopPanel.dynamicShortcuts === true,

@@ -250,6 +250,12 @@ export type PluginDesktopPanel = {
    */
   plan: boolean;
   /**
+   * 计划侧栏在输入框上方的那枚侧栏按钮（`plan-side-trigger`）；缺省 true。
+   *
+   * 写 false 表示这个面板有自己的开关（比如 `tag` 的底部标签），输入框上方不再多画一枚按钮。
+   */
+  planTrigger: boolean;
+  /**
    * 视图会给出输入框下方动作栏里的小标签（`view.tag`）：角色选择器旁边的只读 chip。
    *
    * 声明它是因为标签要在没有快捷按钮、状态栏或计划时也被轮询到。

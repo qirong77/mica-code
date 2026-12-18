@@ -255,24 +255,27 @@ describe('thread panel', () => {
     return { handler, binding: () => binding };
   }
 
-  it('unbound: 用计划侧栏列出可选的 Thread，按钮一次绑定', async () => {
+  it('unbound: 只有「+」菜单二级菜单（无侧栏、无 tag），绑定请求由它的动作触发', async () => {
     const dir = home();
     seed(dir);
     const panel = panelFor(dir);
     const view = normalizePluginPanelView(await panel.handler.view({ role: 'default' }))!;
     expect(view.title).toBe('Thread');
-    expect(view.status).toMatchObject({ label: '未选择', tone: 'muted' });
-    expect(view.plan?.title).toBe('选择 Thread');
-    expect(view.plan?.itemsTitle).toBe('可选的 Thread');
-    expect(view.plan?.showProgress).toBe(false);
-    expect(view.plan?.defaultOpen).toBe(false);
-    expect(view.plan?.items?.[0]).toMatchObject({ key: 'cloud-data-perf', label: '云服务端数据性能优化' });
-    expect(view.plan?.actions?.[0]).toMatchObject({ id: 'bind', key: 'cloud-data-perf' });
-    expect(view.submenu?.items?.[0]).toMatchObject({ action: 'bind', key: 'cloud-data-perf', label: '云服务端数据性能优化' });
+    // 未绑定没有计划侧栏与 tag：输入框上方不出现任何 Thread 入口，选择只在「+」菜单二级菜单
+    expect(view.plan).toBeUndefined();
     expect(view.tag).toBeUndefined();
+    expect(view.submenu?.items?.[0]).toMatchObject({ action: 'bind', key: 'cloud-data-perf', label: '云服务端数据性能优化' });
     const result = (await panel.handler.action({ action: 'bind', key: 'cloud-data-perf' })) as PluginPanelActionResult;
     expect(result.message).toContain('已进入 Thread');
     expect(panel.binding()?.threadId).toBe('cloud-data-perf');
+  });
+
+  it('no threads: 二级菜单给一句说明', async () => {
+    const dir = home();
+    const panel = panelFor(dir);
+    const view = normalizePluginPanelView(await panel.handler.view({ role: 'default' }))!;
+    expect(view.plan).toBeUndefined();
+    expect(view.submenu).toEqual({ note: '还没有 Thread。在 $MICA_HOME/threads/ 下放一个 thread 目录。' });
   });
 
   it('bound: 计划侧栏显示记录清单与 thread.md 的小节，不再出摘要卡', async () => {
@@ -307,7 +310,7 @@ describe('thread panel', () => {
       { action: 'bind', key: 'cloud-data-perf', label: '云服务端数据性能优化', hint: '已固定', selected: true, disabled: true },
     ]);
     // 输入框下方动作栏的小标签：角色选择器旁边显示当前 Thread 名
-    expect(view.tag).toEqual({ label: '云服务端数据性能优化', title: 'Thread · 本会话已固定，不能更换' });
+    expect(view.tag).toEqual({ label: '云服务端数据性能优化', title: 'Thread · 本会话已固定，不能更换；点击开/关侧栏' });
   });
 
   it('latest 打开最新一条记录；已绑定的会话不能退出或换 Thread', async () => {

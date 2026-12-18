@@ -777,7 +777,8 @@ html[data-appearance='light'] .chat-composer-input :is(.composer-skill, .compose
   font-size: 12px;
   cursor: pointer;
 }
-.main-chat .composer-mode-tag:hover {
+.main-chat .composer-mode-tag:hover,
+.main-chat .composer-mode-tag.is-open {
   background: var(--color-active);
   color: var(--color-fg-strong);
 }

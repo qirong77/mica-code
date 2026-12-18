@@ -256,6 +256,7 @@ describe('selectPluginPanels', () => {
         plan: false,
         submenu: false,
         tag: false,
+        planTrigger: true,
         dynamicShortcuts: false,
         shortcuts: []
       }

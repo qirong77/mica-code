@@ -1004,7 +1004,7 @@ export function PluginQuickBar({
 
   return (
     <>
-      {plans.map(({ panel, plan, key }) => openPlugin !== panel.id && (
+      {plans.map(({ panel, plan, key }) => openPlugin !== panel.id && panel.planTrigger !== false && (
         <ArcoAction
           key={key}
           type="button"

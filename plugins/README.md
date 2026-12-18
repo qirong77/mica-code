@@ -1,6 +1,6 @@
 # 官方插件
 
-[Thread](thread/README.md) 把一类反复要做的任务收成 `$MICA_HOME/threads/<id>/` 下的文本目录（`thread.md` + `records/` + `meta.json`）：桌面从输入框左下角「+」菜单的 Thread 二级菜单选，CLI 用 `/thread <名字> [要求]` 启动；选中后每轮注入 `thread.md` 快照，收尾用 `thread_record_write`（模型没写时由 `turn:after` 兜底）追加一条记录并刷新「最近做了些什么」索引。桌面用计划侧栏（`desktop.panel.plan` 与 `view.plan`）展示，清单小节是最近记录、底部只有「最新记录」按钮；「+」菜单里 Thread 行展开二级菜单（`desktop.panel.submenu` 与 `view.submenu`）选 Thread，绑定后本会话固定（不能退出或切换），并在输入框下方动作栏显示 Thread 名标签（`desktop.panel.tag` + `view.tag`）。只存文本：本地模式读写 `$MICA_HOME/threads/`，云模式存到 Session Service 的 thread 文档（`/v1/threads`，带 revision CAS）。
+[Thread](thread/README.md) 把一类反复要做的任务收成 `$MICA_HOME/threads/<id>/` 下的文本目录（`thread.md` + `records/` + `meta.json`）：桌面从输入框左下角「+」菜单的 Thread 二级菜单选，CLI 用 `/thread <名字> [要求]` 启动；选中后每轮注入 `thread.md` 快照，收尾用 `thread_record_write`（模型没写时由 `turn:after` 兜底）追加一条记录并刷新「最近做了些什么」索引。桌面用计划侧栏（`desktop.panel.plan` 与 `view.plan`）展示，清单小节是最近记录、底部只有「最新记录」按钮；「+」菜单里 Thread 行展开二级菜单（`desktop.panel.submenu` 与 `view.submenu`）选 Thread，绑定后本会话固定（不能退出或切换），并在输入框下方动作栏显示 Thread 名标签（`desktop.panel.tag` + `view.tag`，点它开/关侧栏）；`planTrigger: false` 所以输入框上方没有侧栏按钮，未绑定时没有侧栏与标签、只在「+」菜单二级菜单里选。只存文本：本地模式读写 `$MICA_HOME/threads/`，云模式存到 Session Service 的 thread 文档（`/v1/threads`，带 revision CAS）。
 
 这里的每个目录都是一个随产品分发的插件。`packages/mica-official-plugins` 把它们静态登记成
 插件目录（清单来自各自的 `plugin.json`，入口来自各自的 `index.ts`），所以编译后的单二进制
@@ -1052,11 +1052,13 @@ ctx.desktop.panel({
   与侧栏子会话，抽屉只是偶尔看一眼）。
   清单写 `"panel": { "tag": true }` 时视图可以给出 `view.tag`（`{ label, icon?, title? }`，`icon` 取
   `PLUGIN_PANEL_ICONS`，缺省用插件清单图标）：输入框下方动作栏里、角色选择器旁边显示一枚只读 chip，
-  点了打开这个插件的面板。插件只要它也得被轮询视图。
+  点了开/关这个插件的侧栏（已打开时再点一下收起）。插件只要它也得被轮询视图。
   清单写 `"panel": { "submenu": true }` 时「+」菜单里这一行是**二级菜单的入口**：右侧展开
   `view.submenu`（`{ items: [{ action, key?, label, hint?, selected?, disabled?, tone? }], note? }`，
   最多 12 条），点一行调用它的 `action`（带 `key`），成功后宿主打开这个插件的侧栏看结果。
   有哪些 Thread / 工作区是运行期的事实，清单只声明「这一行有二级菜单」。
+  清单写 `"panel": { "planTrigger": false }`（缺省 `true`）时输入框上方不画那枚计划侧栏的
+  `plan-side-trigger` 按钮：这个面板由自己的入口开关（例如 `tag`），输入框上方不再多一枚按钮。
 - section 有输入框时用 `commit` 声明「改完自动生效」的动作 id：宿主在输入停顿约 0.5s 后
   带着整块字段值调它，用户不用再点一次按钮。工具栏式的 section 不声明，仍靠底部按钮提交。
 - 抽屉形态下每个 section 是一块独立折叠卡片（`collapsed: true` 表示初始收起），抽屉盖在对话区右侧。

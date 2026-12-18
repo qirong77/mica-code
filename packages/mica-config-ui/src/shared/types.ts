@@ -666,6 +666,8 @@ export type ConfigWebPluginDesktopPanel = {
   submenu?: boolean;
   /** 视图会在输入框下方动作栏给一个小标签（`view.tag`，清单 `desktop.panel.tag`）。 */
   tag?: boolean;
+  /** 计划侧栏在输入框上方的侧栏按钮（`plan-side-trigger`）；`false` 表示由插件自己的入口（如 `tag`）开关。 */
+  planTrigger?: boolean;
   /** 快捷按钮由面板视图在运行期给出（清单 `desktop.panel.dynamicShortcuts`）。 */
   dynamicShortcuts?: boolean;
   /**

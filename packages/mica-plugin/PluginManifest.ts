@@ -864,6 +864,7 @@ function readDesktopPanel(
             plan: false,
             submenu: false,
             tag: false,
+            planTrigger: true,
             dynamicShortcuts: false,
             shortcuts: [],
           },
@@ -908,6 +909,9 @@ function readDesktopPanel(
   if (input.tag !== undefined && typeof input.tag !== 'boolean') {
     return { ok: false, error: 'desktop.panel.tag 必须是布尔值' };
   }
+  if (input.planTrigger !== undefined && typeof input.planTrigger !== 'boolean') {
+    return { ok: false, error: 'desktop.panel.planTrigger 必须是布尔值' };
+  }
   if (input.menu !== undefined && typeof input.menu !== 'boolean') {
     return { ok: false, error: 'desktop.panel.menu 必须是布尔值' };
   }
@@ -927,6 +931,7 @@ function readDesktopPanel(
       plan: input.plan === true,
       submenu: input.submenu === true,
       tag: input.tag === true,
+      planTrigger: input.planTrigger !== false,
       menu: input.menu !== false,
       dynamicShortcuts: input.dynamicShortcuts === true,
       shortcuts: shortcuts.value,

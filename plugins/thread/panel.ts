@@ -132,56 +132,13 @@ async function boundView(
     submenu: menuForThreads(threads, binding),
     // 输入框下方动作栏的小标签（角色选择器旁边）：显示当前 Thread 名，点了打开这个侧栏。
     // 图标用插件清单里的图标（宿主在 tag.icon 缺省时回退到 panel.icon）
-    tag: { label: clip(binding.name, 40), title: 'Thread · 本会话已固定，不能更换' },
+    tag: { label: clip(binding.name, 40), title: 'Thread · 本会话已固定，不能更换；点击开/关侧栏' },
   };
 }
 
 function unboundView(threads: Thread[]): PluginPanelView {
-  if (!threads.length) {
-    return {
-      title: 'Thread',
-      status: { label: '没有 Thread', tone: 'muted' },
-      sections: [
-        {
-          title: '还没有 Thread',
-          text: '在 $MICA_HOME/threads/ 下放一个 thread 目录（参考 plugins/thread/README.md），或在输入框输入 /thread 看用法。',
-        },
-      ],
-    };
-  }
-  return {
-    title: 'Thread',
-    subtitle: `${threads.length} 个可选的 Thread`,
-    status: { label: '未选择', tone: 'muted' },
-    sections: [
-      {
-        title: '怎么用',
-        text: '从输入框左下角「+」菜单 → Thread 选一个，或直接点下面的 Thread。本会话选定后就固定、不能更换；跨运行的记忆来自 thread.md 与 records/。',
-      },
-    ],
-    plan: {
-      title: '选择 Thread',
-      status: '未选择',
-      tone: 'muted',
-      defaultOpen: false,
-      itemsTitle: '可选的 Thread',
-      showProgress: false,
-      items: threads.map((thread) => ({
-        key: thread.id,
-        label: clip(thread.name, 160),
-        detail: taskLine(thread),
-        status: 'pending' as const,
-      })),
-      actions: threads.slice(0, 7).map((thread, index) => ({
-        id: 'bind',
-        key: thread.id,
-        label: clip(thread.name, 24),
-        hint: taskLine(thread),
-        tone: index === 0 ? ('primary' as const) : ('default' as const),
-      })),
-    },
-    submenu: menuForThreads(threads),
-  };
+  // 未绑定时没有侧栏入口（清单 planTrigger: false，没有 tag）：选择只在「+」菜单的二级菜单里。
+  return { title: 'Thread', submenu: menuForThreads(threads) };
 }
 
 function errorView(error: unknown): PluginPanelView {
