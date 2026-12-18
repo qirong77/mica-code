@@ -145,6 +145,10 @@ function editing(overrides = {}) {
     },
     focusTreePath: (path) => calls.push(['focus', path]),
     openFile: (path) => calls.push(['open', path]),
+    // 撤销栈：这里只记下「记了一条什么记录」，栈本身的行为在 file-history.test.js
+    recordFileChange: (entry) => {
+      state.history = [...(state.history || []), entry]
+    },
     readDirectory: async (path, options) => calls.push(['read', path, options.expand]),
     refreshAfterFileChange: async (directories) => calls.push(['refresh', ...directories]),
     window: {
@@ -179,6 +183,21 @@ describe('inline file operation lifecycle', () => {
     ])
     expect(flow.entryEditRef.current).toBeNull()
     expect(flow.state.selected).toBe('/work/src/components/A.jsx')
+    expect(flow.state.history).toEqual([
+      { kind: 'create', path: '/work/src/components/A.jsx', type: 'file' }
+    ])
+  })
+
+  it('records a rename as a reversible pair of paths', async () => {
+    const flow = editing({ action: 'rename', path: '/work/A.jsx', value: 'B.jsx' })
+    await flow.submit()
+    expect(flow.calls).toEqual([
+      ['close', '/work/A.jsx'],
+      ['rename', '/work/A.jsx', 'B.jsx'],
+      ['refresh', '/work'],
+      ['focus', '/work/B.jsx']
+    ])
+    expect(flow.state.history).toEqual([{ kind: 'rename', from: '/work/A.jsx', to: '/work/B.jsx' }])
   })
 
   it('selects and focuses new folders without opening a text editor', async () => {

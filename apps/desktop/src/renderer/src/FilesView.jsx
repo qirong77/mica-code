@@ -20,6 +20,7 @@ import {
 } from 'react'
 import {
   IconArrowBackUp,
+  IconArrowForwardUp,
   IconArrowLeft,
   IconArrowUp,
   IconClipboard,
@@ -42,6 +43,16 @@ import {
 import { FileIcon } from './FileIcon'
 import { FileExplorerTree } from './FileExplorerTree'
 import { creationDirectory, entryNameError } from './files-explorer'
+import { droppedFilePaths } from './composer-drop'
+import {
+  emptyFileHistory,
+  fileHistoryStep,
+  fileHistoryVerb,
+  isUndoableEntry,
+  peekFileHistory,
+  recordFileHistory,
+  stepFileHistory
+} from './file-history'
 import { filePreviewKind, showsFilePreview } from './file-preview'
 import { ImageFilePreview } from './FilePreviewView'
 import { GitPanel, SearchPanel } from './FileSidePanels'
@@ -160,6 +171,15 @@ const isSameOrChildPath = (candidate, parent) => {
   return caseLeft === caseRight || caseLeft.startsWith(`${caseRight}/`)
 }
 
+/**
+ * 这一次拖放是不是从 Finder / 资源管理器拖来的**文件**（而不是树内自己的一行）。
+ * 树内拖动只带 `text/plain`；外部文件带 `Files`，两种都要各自处理：
+ * 外部的交给整块编辑器视图去打开，不能让它落到「移动文件」那条路上。
+ */
+function hasExternalFiles(event) {
+  return Array.from(event.dataTransfer?.types || []).includes('Files')
+}
+
 function findDirChildren(nodes, dirPath) {
   for (const node of nodes) {
     if (node.path === dirPath) return node.children
@@ -188,7 +208,9 @@ function EmptyEditorWatermark() {
     ['在文件中搜索', mac ? '⇧ ⌘ F' : 'Ctrl ⇧ F'],
     ['关闭当前编辑器', mac ? '⌘ W' : 'Ctrl W'],
     // 终端开关两端都只认 Ctrl+`（macOS 的 ⌘` 是系统保留键），不要写成 ⌘。
-    ['显示/隐藏终端', 'Ctrl `']
+    ['显示/隐藏终端', 'Ctrl `'],
+    // 拖放不是按键，但它是这张空页面上唯一能做的事之一，写在这里才有人试
+    ['把文件拖进来打开', '拖放']
   ]
   return (
     <div className="pointer-events-none absolute inset-0 grid place-items-center">
@@ -283,10 +305,26 @@ function FileContextMenu({ menu, onAction, onClose, gitRoot, canOpenWindow = fal
 }
 
 // 资源管理器标题栏的「更多操作」：VS Code 把刷新、折叠、返回上级都收在这里
-function ExplorerMenu({ tree, onAction }) {
+function ExplorerMenu({ tree, onAction, undoLabel, redoLabel }) {
   const [open, setOpen] = useState(false)
   const triggerRef = useRef(null)
+  const mod = window.mica.platform === 'darwin' ? '⌘' : 'Ctrl+'
   const items = [
+    {
+      id: 'undo',
+      label: undoLabel ? `撤销${undoLabel}` : '撤销',
+      icon: IconArrowBackUp,
+      hint: `${mod}Z`,
+      disabled: !undoLabel
+    },
+    {
+      id: 'redo',
+      label: redoLabel ? `重做${redoLabel}` : '重做',
+      icon: IconArrowForwardUp,
+      hint: `${window.mica.platform === 'darwin' ? '⇧⌘' : 'Ctrl+Shift+'}Z`,
+      disabled: !redoLabel
+    },
+    { separator: true },
     { id: 'new-file', label: '新建文件', icon: IconFilePlus, disabled: !tree.root },
     { id: 'new-directory', label: '新建文件夹', icon: IconFolderPlus, disabled: !tree.root },
     { id: 'refresh', label: '刷新', icon: IconRefresh, disabled: !tree.root },
@@ -331,6 +369,7 @@ function ExplorerMenu({ tree, onAction }) {
                 }}
               >
                 <span className="mica-menu-label">{item.label}</span>
+                {item.hint && <span className="shortcut">{item.hint}</span>}
               </ArcoMenuItem>
             )
           )}
@@ -445,8 +484,17 @@ export const FilesView = forwardRef(function FilesView(
   const [dragPath, setDragPath] = useState(null)
   const [dropPath, setDropPath] = useState(null)
   const [siblingDrop, setSiblingDrop] = useState(null) // { path, position: 'before'|'after' }
+  // 从访达拖文件进来时整块视图的「可以放下」提示
+  const [externalDrop, setExternalDrop] = useState(false)
   const [orderMap, setOrderMap] = useState({})
   const orderMapRef = useRef({})
+  // 资源管理器的撤销 / 重做栈（重命名、新建、移动、排序），纯逻辑在 file-history.js
+  const [fileHistory, setFileHistoryState] = useState(emptyFileHistory)
+  const fileHistoryRef = useRef(fileHistory)
+  const setFileHistory = useCallback((next) => {
+    fileHistoryRef.current = next
+    setFileHistoryState(next)
+  }, [])
   const [message, setMessage] = useState(null)
   const [activePanel, setActivePanel] = useState('explorer')
   const [gitSelectedFile, setGitSelectedFile] = useState(null)
@@ -1014,6 +1062,37 @@ export const FilesView = forwardRef(function FilesView(
     [openFile, root]
   )
 
+  /**
+   * 从访达拖进来的东西：文件逐个开成页签（图片走预览页签，文本进 Monaco），文件夹把
+   * 资源管理器的目录切过去——与路径链接里点目录是同一个语义。
+   *
+   * 路径只有外壳的隔离桥拿得到（`File.path` 从 Electron 32 起已删除），拿不到时按
+   * `composer-drop.js` 的规则退到 `text/uri-list`；一条都对不上就不猜，由调用方提示。
+   */
+  const openDroppedPaths = useCallback(
+    async (paths) => {
+      let directory = null
+      let opened = 0
+      for (const path of paths) {
+        let info = null
+        try {
+          info = await window.mica.files.stat(path)
+        } catch {
+          info = null
+        }
+        if (info?.ok && info.kind === 'directory') {
+          if (!directory) directory = info.path || path
+          continue
+        }
+        await openFile(info?.ok ? info.path : path)
+        opened += 1
+      }
+      if (directory) await openPath(directory)
+      if (!opened && !directory) showMessage('拖进来的文件无法打开', true, true)
+    },
+    [openFile, openPath, showMessage]
+  )
+
   const saveActive = useCallback(
     (path = activeRef.current) => {
       // 保存绑定到按键发起时的文档；等待队列时用户可能已经请求切换。
@@ -1291,6 +1370,43 @@ export const FilesView = forwardRef(function FilesView(
     [onRefreshGit, readDirectory]
   )
 
+  /** 记一条可撤销的文件操作（重命名 / 新建 / 移动 / 排序）。 */
+  const recordFileChange = useCallback(
+    (entry) => setFileHistory(recordFileHistory(fileHistoryRef.current, entry)),
+    [setFileHistory]
+  )
+
+  /**
+   * 兄弟排序的落点：先按名字清单重排树、写进页面上的顺序表，再交给宿主持久化。
+   * `names` 为空表示这个目录没有手动顺序（撤销到「没排过」就是这种状态）。
+   */
+  const applyDirectoryOrder = useCallback(
+    async (directory, names) => {
+      const next = names.filter(Boolean)
+      const order = { ...orderMapRef.current }
+      if (next.length) order[directory] = next
+      else delete order[directory]
+      orderMapRef.current = order
+      setOrderMap(order)
+      if (next.length) {
+        const byName = (list) =>
+          next.map((name) => list.find((node) => node.name === name)).filter(Boolean)
+        setTree((value) => ({
+          ...value,
+          children:
+            directory === value.root
+              ? byName(value.children)
+              : updateDirChildren(value.children, directory, byName)
+        }))
+      } else {
+        // 撤销到「没排过」：清单里没有名字可用，重读一次目录取回默认顺序
+        await readDirectory(directory)
+      }
+      await window.mica.files.orderSet(directory, next)
+    },
+    [readDirectory, setTree]
+  )
+
   /**
    * 文件夹级回退。
    *
@@ -1350,6 +1466,79 @@ export const FilesView = forwardRef(function FilesView(
       element?.scrollIntoView({ block: 'nearest' })
     })
   }, [])
+
+  /**
+   * 把一条记录反向 / 正向执行一遍：同一目录内改名走 `files:rename`，跨目录走
+   * `files:move`（它按源文件名落点，必要时再补一次改名）。
+   */
+  const relocateEntry = useCallback(async (from, to) => {
+    if (!from || !to || from === to) return
+    if (dirOf(from) === dirOf(to)) {
+      await window.mica.files.rename(from, fileName(to))
+      return
+    }
+    const moved = await window.mica.files.move(from, dirOf(to))
+    if ((moved?.path || '') !== to) await window.mica.files.rename(moved.path, fileName(to))
+  }, [])
+
+  /**
+   * 资源管理器的一次撤销 / 重做。失败的记录留在栈上（用户可以再试一次），成功的才
+   * 挪到另一侧；打开着的页签按「这个路径下面」处理，与正向操作同一套规则：有未保存
+   * 的改动就先拦下来，不替用户丢掉正文。
+   */
+  const runFileHistoryStep = useCallback(
+    async (direction) => {
+      const entry = peekFileHistory(fileHistoryRef.current, direction)
+      if (!entry) return false
+      const step = fileHistoryStep(entry, direction)
+      if (!step) return false
+      const verb = direction === 'undo' ? '撤销' : '重做'
+      // 移到回收站 / 创建副本没有反操作：停下来说明原因，别让 ⌘Z 越过它去改更早的文件
+      if (step.kind === 'blocked') {
+        const hint =
+          entry.action === 'delete'
+            ? '文件在系统回收站里，需要时可以手动恢复'
+            : '需要时把那份副本删掉即可'
+        showMessage(`无法${verb}“${fileHistoryVerb(entry)}”：${hint}`, true, true)
+        return false
+      }
+      try {
+        if (step.kind === 'order') {
+          await applyDirectoryOrder(step.directory, step.names)
+        } else if (step.kind === 'create') {
+          const directory = dirOf(step.path)
+          if (!(await closeTabsUnder(step.path))) return false
+          if (step.remove) await window.mica.files.delete(step.path)
+          else await window.mica.files.create(directory, fileName(step.path), step.type)
+          await refreshAfterFileChange([directory], directory)
+        } else if (step.kind === 'rename' || step.kind === 'move') {
+          if (!step.from || !step.to) return false
+          const fromDirectory = dirOf(step.from)
+          const toDirectory = dirOf(step.to)
+          if (!(await closeTabsUnder(step.from))) return false
+          await relocateEntry(step.from, step.to)
+          await refreshAfterFileChange([fromDirectory, toDirectory], toDirectory)
+          setSelectedTreePath(step.to)
+          focusTreePath(step.to)
+        } else return false
+      } catch (error) {
+        showMessage(`${verb}失败：${error?.message || error}`, true, true)
+        return false
+      }
+      setFileHistory(stepFileHistory(fileHistoryRef.current, direction))
+      showMessage(`已${verb}${fileHistoryVerb(entry)}`, true)
+      return true
+    },
+    [
+      applyDirectoryOrder,
+      closeTabsUnder,
+      focusTreePath,
+      refreshAfterFileChange,
+      relocateEntry,
+      setFileHistory,
+      showMessage
+    ]
+  )
 
   const cancelEntryEdit = useCallback(
     (restoreFocus = true) => {
@@ -1425,6 +1614,11 @@ export const FilesView = forwardRef(function FilesView(
           ? await window.mica.files.rename(edit.path, name)
           : await window.mica.files.create(edit.directory, name, edit.type)
         if (!current()) return
+        recordFileChange(
+          rename
+            ? { kind: 'rename', from: edit.path, to: result.path }
+            : { kind: 'create', path: result.path, type: edit.type }
+        )
         await refreshAfterFileChange([edit.directory], edit.directory)
         if (!current()) return
         if (!rename) {
@@ -1463,6 +1657,7 @@ export const FilesView = forwardRef(function FilesView(
       focusTreePath,
       openFile,
       readDirectory,
+      recordFileChange,
       refreshAfterFileChange,
       setEntryEdit
     ]
@@ -1515,6 +1710,7 @@ export const FilesView = forwardRef(function FilesView(
         }
         if (action === 'duplicate') {
           await window.mica.files.duplicate(node.path)
+          recordFileChange({ kind: 'blocked', action: 'duplicate' })
           await refreshAfterFileChange([dirOf(node.path)])
           showMessage('副本已创建', true)
           return
@@ -1523,6 +1719,7 @@ export const FilesView = forwardRef(function FilesView(
           if (!(await confirmAction(`确定要将“${node.name}”移到回收站吗？`))) return
           if (!(await closeTabsUnder(node.path))) return
           await window.mica.files.delete(node.path)
+          recordFileChange({ kind: 'blocked', action: 'delete' })
           await refreshAfterFileChange([dirOf(node.path)])
           showMessage('已删除', true)
         }
@@ -1534,6 +1731,7 @@ export const FilesView = forwardRef(function FilesView(
       beginEntryEdit,
       closeTabsUnder,
       onOpenTerminal,
+      recordFileChange,
       refreshAfterFileChange,
       revertGitFolder,
       showMessage,
@@ -1661,6 +1859,7 @@ export const FilesView = forwardRef(function FilesView(
   const runExplorerAction = useCallback(
     (action) => {
       const { root, parent } = treeRef.current
+      if (action === 'undo' || action === 'redo') return runFileHistoryStep(action)
       if (action === 'refresh') return refresh()
       if (action === 'collapse-all') return collapseAll()
       if (action === 'open-parent') return loadRoot(parent)
@@ -1673,7 +1872,7 @@ export const FilesView = forwardRef(function FilesView(
         name: fileName(root)
       })
     },
-    [collapseAll, loadRoot, newEntryInSelection, refresh, runFileAction]
+    [collapseAll, loadRoot, newEntryInSelection, refresh, runFileAction, runFileHistoryStep]
   )
 
   const startFileDrag = useCallback((event, node) => {
@@ -1717,32 +1916,26 @@ export const FilesView = forwardRef(function FilesView(
       names.splice(from, 1)
       const at = names.indexOf(targetName)
       names.splice(position === 'before' ? at : at + 1, 0, dragName)
-      const reorder = (list) =>
-        names.map((name) => list.find((node) => node.name === name)).filter(Boolean)
-      setTree((value) => ({
-        ...value,
-        children:
-          directory === value.root
-            ? reorder(value.children)
-            : updateDirChildren(value.children, directory, reorder)
-      }))
+      // 撤销要回到「上一次存下来的顺序」，没有存过就是空清单 = 目录默认排序
+      const previous = orderMapRef.current[directory] || []
       setDragPath(null)
       setDropPath(null)
       setSiblingDrop(null)
       try {
-        const next = { ...orderMapRef.current, [directory]: names }
-        orderMapRef.current = next
-        setOrderMap(next)
-        await window.mica.files.orderSet(directory, names)
+        await applyDirectoryOrder(directory, names)
+        recordFileChange({ kind: 'order', directory, before: previous, after: [...names] })
       } catch (error) {
         showMessage(`排序保存失败：${error?.message || error}`, true, true)
       }
     },
-    [dragPath, setTree, showMessage, treeRef]
+    [applyDirectoryOrder, dragPath, recordFileChange, showMessage, treeRef]
   )
 
   const handleFileDrop = useCallback(
     async (event, directory, commit) => {
+      // 从 Finder 拖进来的文件不是树内的一行：交给整块视图的拖放口去打开，别在这里
+      // 当成「移动文件」或把事件吃掉。
+      if (hasExternalFiles(event) && !dragPath) return
       event.preventDefault()
       event.stopPropagation()
       if (!dragPath || dragPath === directory.path || isSameOrChildPath(directory.path, dragPath))
@@ -1755,14 +1948,16 @@ export const FilesView = forwardRef(function FilesView(
       setDragPath(null)
       if (!(await closeTabsUnder(dragPath))) return
       try {
-        await window.mica.files.move(dragPath, directory.path)
+        const moved = await window.mica.files.move(dragPath, directory.path)
+        if (moved?.path && moved.path !== dragPath)
+          recordFileChange({ kind: 'move', from: dragPath, to: moved.path })
         await refreshAfterFileChange([dirOf(dragPath), directory.path], directory.path)
         showMessage(`已移动到 ${directory.name}`, true)
       } catch (error) {
         showMessage(`移动失败：${error?.message || error}`, true, true)
       }
     },
-    [closeTabsUnder, dragPath, refreshAfterFileChange, showMessage]
+    [closeTabsUnder, dragPath, recordFileChange, refreshAfterFileChange, showMessage]
   )
 
   const reloadAfterGitChange = useCallback(
@@ -1968,11 +2163,18 @@ export const FilesView = forwardRef(function FilesView(
   }, new Map())
   // 活动栏徽标：有 Git 改动时在图标右下角显示改动条数（与 VS Code 源代码管理一致）
   const badges = changeCount ? { git: changeCount > 99 ? '99+' : String(changeCount) } : {}
+  // 撤销 / 重做的菜单文案跟着栈顶那条记录走（「撤销重命名」「重做移动」）
+  const undoEntry = peekFileHistory(fileHistory, 'undo')
+  const redoEntry = peekFileHistory(fileHistory, 'redo')
+  // `blocked`（删除、创建副本）只能挡路，不写成一个点了没反应的菜单项
+  const undoLabel = isUndoableEntry(undoEntry) ? fileHistoryVerb(undoEntry) : ''
+  const redoLabel = isUndoableEntry(redoEntry) ? fileHistoryVerb(redoEntry) : ''
 
   useImperativeHandle(
     ref,
     () => ({
       openPath,
+      openPaths: openDroppedPaths,
       openFile,
       openDocument,
       getRoot() {
@@ -1999,6 +2201,7 @@ export const FilesView = forwardRef(function FilesView(
     [
       closeFile,
       openPath,
+      openDroppedPaths,
       openFile,
       openDocument,
       root,
@@ -2015,6 +2218,35 @@ export const FilesView = forwardRef(function FilesView(
     <section
       ref={viewRef}
       className={`files-view relative min-h-0 flex-1 bg-canvas no-drag ${visible ? 'flex' : 'hidden'}`}
+      // 从访达 / 资源管理器把文件拖进来就打开。树内拖动不带 `Files`，走各自的行内规则；
+      // 外部文件到这里统一接住——不 preventDefault 的话 Electron 会把整个窗口导航到 file://。
+      onDragOver={(event) => {
+        if (!hasExternalFiles(event)) return
+        event.preventDefault()
+        event.dataTransfer.dropEffect = 'copy'
+        if (!externalDrop) setExternalDrop(true)
+      }}
+      onDragLeave={(event) => {
+        if (event.currentTarget.contains(event.relatedTarget)) return
+        setExternalDrop(false)
+      }}
+      onDrop={(event) => {
+        if (!hasExternalFiles(event)) return
+        event.preventDefault()
+        event.stopPropagation()
+        setExternalDrop(false)
+        const dropped = Array.from(event.dataTransfer.files || [])
+        const paths = droppedFilePaths({
+          files: dropped,
+          uriList: event.dataTransfer.getData('text/uri-list'),
+          resolve: window.micaClient?.filePath
+        }).filter(Boolean)
+        if (!paths.length) {
+          showMessage('拿不到拖进来的文件路径，请改用「打开文件夹」', true, true)
+          return
+        }
+        void openDroppedPaths(paths)
+      }}
     >
       <nav
         className={`w-12 shrink-0 flex-col items-center border-r border-line bg-panel py-1 ${
@@ -2197,7 +2429,14 @@ export const FilesView = forwardRef(function FilesView(
               >
                 <IconSquareMinus size={16} />
               </ArcoAction>
-              {visible && !sidebarHidden && <ExplorerMenu tree={tree} onAction={runExplorerAction} />}
+              {visible && !sidebarHidden && (
+                <ExplorerMenu
+                  tree={tree}
+                  onAction={runExplorerAction}
+                  undoLabel={undoLabel}
+                  redoLabel={redoLabel}
+                />
+              )}
             </header>
             <div className="relative min-h-0 flex-1">
               <FileExplorerTree
@@ -2225,6 +2464,8 @@ export const FilesView = forwardRef(function FilesView(
                 onDrop={handleFileDrop}
                 onSiblingHover={handleSiblingHover}
                 onSiblingDrop={handleSiblingDrop}
+                onUndo={() => void runFileHistoryStep('undo')}
+                onRedo={() => void runFileHistoryStep('redo')}
               />
               {tree.status && !entryEdit && (
                 <div
@@ -2571,6 +2812,16 @@ export const FilesView = forwardRef(function FilesView(
             />
           </Suspense>
         </section>
+      )}
+      {externalDrop && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 z-30 grid place-items-center bg-canvas/70 ring-2 ring-inset ring-accent/60"
+        >
+          <div className="rounded-md border border-accent/40 bg-panel px-4 py-2 text-[12px] text-fg-soft shadow-xl">
+            松开即可在编辑器中打开
+          </div>
+        </div>
       )}
       {message?.transient && (
         <div

@@ -307,6 +307,22 @@ export function FileExplorerTree({ tree, onAction, onBlankContextMenu, ...props 
       onKeyDown={(event) => {
         if (event.target.closest('input') || props.edit || event.nativeEvent.isComposing) return
         const node = entries.find(({ node }) => node.path === selectedPath)?.node
+        // 撤销 / 重做文件与排序（和 VS Code 一致：焦点在资源管理器里才轮到这一套，
+        // 编辑器里同样的键仍然是 Monaco 自己撤销正文）。
+        if ((event.metaKey || event.ctrlKey) && !event.altKey) {
+          const key = event.key.toLowerCase()
+          if (key === 'z') {
+            event.preventDefault()
+            if (event.shiftKey) props.onRedo?.()
+            else props.onUndo?.()
+            return
+          }
+          if (key === 'y' && !event.shiftKey) {
+            event.preventDefault()
+            props.onRedo?.()
+            return
+          }
+        }
         if (event.key === 'F2' && node) {
           event.preventDefault()
           onAction('rename', node)

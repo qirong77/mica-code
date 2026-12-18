@@ -19,6 +19,7 @@ import {
 } from '@tabler/icons-react'
 import { BranchPicker } from './BranchPicker'
 import { ChatView } from './ChatView'
+import { droppedFilePaths } from './composer-drop'
 import { CwdPicker as CwdModal } from './CwdPicker'
 import { useHoverOpen } from './hover-open'
 import {
@@ -721,6 +722,7 @@ export default function App({ takeInitialPreview } = {}) {
     if (!pending) return
     pendingFileOpenRef.current = null
     if (pending.document) void filesRef.current?.openDocument(pending.document)
+    else if (pending.paths) void filesRef.current?.openPaths(pending.paths)
     else filesRef.current?.openPath(pending.path, pending.position, pending.options)
   }, [filesReady, view])
   // 底部终端面板：展开状态跟着会话走——按对话节点 id 记在界面状态里（默认收起），切到
@@ -2949,6 +2951,43 @@ export default function App({ takeInitialPreview } = {}) {
     window.addEventListener('mica:open-file', handler)
     return () => window.removeEventListener('mica:open-file', handler)
   }, [openChatFile])
+  /**
+   * 从访达 / 资源管理器把文件拖进窗口（对话页、预览弹窗上都算）＝用编辑器打开：文件开
+   * 页签、文件夹把文件树切过去。已经在编辑器那一页时由 `FilesView` 自己接（它会
+   * stopPropagation，还带一块「松开即可打开」的提示）；输入框与终端各自也认领了自己
+   * 的拖放并 preventDefault，这里按 `defaultPrevented` 让路，不重复处理。
+   */
+  useEffect(() => {
+    const acceptsFiles = (event) => Array.from(event.dataTransfer?.types || []).includes('Files')
+    const onDragOver = (event) => {
+      if (!acceptsFiles(event)) return
+      // 不 preventDefault 的话 Electron 会拿这个文件导航整个窗口到 file://
+      event.preventDefault()
+      event.dataTransfer.dropEffect = 'copy'
+    }
+    const onDrop = (event) => {
+      if (event.defaultPrevented || !acceptsFiles(event)) return
+      event.preventDefault()
+      const paths = droppedFilePaths({
+        files: Array.from(event.dataTransfer.files || []),
+        uriList: event.dataTransfer.getData('text/uri-list'),
+        resolve: window.micaClient?.filePath
+      }).filter(Boolean)
+      if (!paths.length) return
+      setFilePreview(null)
+      setFilesMounted(true)
+      setView('files')
+      const files = filesRef.current
+      if (files?.openPaths) void files.openPaths(paths)
+      else pendingFileOpenRef.current = { paths }
+    }
+    window.addEventListener('dragover', onDragOver)
+    window.addEventListener('drop', onDrop)
+    return () => {
+      window.removeEventListener('dragover', onDragOver)
+      window.removeEventListener('drop', onDrop)
+    }
+  }, [])
   const openChatTerminal = useCallback(() => {
     openTerminalPanel()
   }, [openTerminalPanel])
