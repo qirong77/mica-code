@@ -44,7 +44,17 @@ describe('插件补全候选', () => {
     const entry = listPluginCompletions('').find((item) => item.name === 'quick-buttons')
     expect(entry).toMatchObject({
       pluginId: 'quick-buttons',
+      kind: 'prompt',
       insert: '请使用 quick_buttons 工具，把这个页面放到输入框上方：'
+    })
+  })
+
+  it('Goal 是 mode 条目，出现在输入框的模式分类里', () => {
+    const entry = listPluginCompletions('').find((item) => item.name === 'goal')
+    expect(entry).toMatchObject({
+      pluginId: 'goal',
+      kind: 'mode',
+      insert: '/goal '
     })
   })
 

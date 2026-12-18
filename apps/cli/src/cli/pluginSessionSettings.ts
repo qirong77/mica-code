@@ -86,11 +86,16 @@ function sessionLlmView(host: HostLike, spec: PluginLlmSpec | null, values: Plug
  */
 function panelEntry(
   host: HostLike,
-  plugin: { id: string; name?: string; manifest?: { desktopPanel?: { label: string; roles: string[] } | null } },
+  plugin: {
+    id: string;
+    name?: string;
+    manifest?: { desktopPanel?: { label: string; roles: string[]; plan?: boolean } | null };
+  },
   role: string,
 ): { label: string } | null {
   const declared = plugin.manifest?.desktopPanel ?? null;
-  if (!declared || !host.panels?.get(plugin.id)) return null;
+  // 计划侧栏依赖当前会话的活动计划，入口由对话工具栏提供。
+  if (!declared || declared.plan === true || !host.panels?.get(plugin.id)) return null;
   if (declared.roles.length > 0 && !declared.roles.includes(role)) return null;
   return { label: declared.label || plugin.name || plugin.id };
 }

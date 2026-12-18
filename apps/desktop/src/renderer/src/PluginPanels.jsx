@@ -2,9 +2,17 @@ import { ArcoAction, ArcoPopover } from '@mica-config-ui/web'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Check,
+  Circle,
+  CircleCheck,
+  CircleDot,
+  CircleStop,
+  CircleX,
   ExternalLink,
   Loader2,
+  PanelRight,
+  Pause,
   Pencil,
+  Play,
   Plus,
   RefreshCw,
   Save,
@@ -33,6 +41,7 @@ import {
 } from '@mica-config-ui/web'
 import { ModalShell } from './chat-modal'
 import '../assets/plugin-cards.css'
+import '../assets/plan-side.css'
 import { FloatingMenu } from './FloatingMenu'
 import { ShortcutButton } from './ShortcutButton'
 import { notify } from './notify'
@@ -57,6 +66,7 @@ import {
   panelCardImpressionKey,
   panelNeedsQuickbarView,
   pluginPanelCards,
+  pluginPanelPlans,
   pluginPanelTabs,
   pluginQuickbarItems,
   quickbarMenuItems,
@@ -307,7 +317,10 @@ const PANEL_ICONS = {
   save: Save,
   external: ExternalLink,
   close: X,
-  check: Check
+  check: Check,
+  play: Play,
+  pause: Pause,
+  stop: CircleStop
 }
 
 const panelIcon = (name) => {
@@ -421,6 +434,7 @@ function PluginSummaryCard({ card, panel, busy, onRun, onImpression }) {
  */
 export function PluginQuickBar({
   summaryHost,
+  onPlansChange,
   running = false,
   nodeId,
   sessionId,
@@ -461,6 +475,7 @@ export function PluginQuickBar({
   // 连着哪台机器）。按插件 id 存，和 shortcutStates 一起随视图刷新。
   const [statusBars, setStatusBars] = useState({})
   const [cardViews, setCardViews] = useState(null)
+  const [planViews, setPlanViews] = useState(null)
   // 去重集合贯穿组件生命周期；切角色、轮询、卡片重新挂载都不会重复记同一版本。
   const impressions = useRef(new Set())
   const context = panelViewContext(nodeId, sessionId, cwd, role)
@@ -565,6 +580,18 @@ export function PluginQuickBar({
               cards: { ...(current?.scope === scope ? current.cards : {}), [panel.id]: cards }
             }
           })
+          setPlanViews((current) => {
+            const plan = view.plan || null
+            if (
+              current?.scope === scope &&
+              JSON.stringify(current.plans[panel.id] || null) === JSON.stringify(plan)
+            )
+              return current
+            return {
+              scope,
+              plans: { ...(current?.scope === scope ? current.plans : {}), [panel.id]: plan }
+            }
+          })
           // 没有按钮时清成空数组：视图不再给那几个按钮，这一排就该收起来。内容没变就不换
           // 引用——这一份直接决定 `items` 要不要重算，30 秒一次的轮询不该让整排重渲染。
           setRuntimeShortcuts((current) => {
@@ -623,6 +650,7 @@ export function PluginQuickBar({
     setStatusBars({})
     setRuntimeShortcuts({})
     setCardViews(null)
+    setPlanViews(null)
     setPending('')
     setFeedback('')
   }, [context, clearHover])
@@ -685,6 +713,8 @@ export function PluginQuickBar({
   const previousRun = useRef(false)
   const cardsRef = useRef(null)
   cardsRef.current = cardViews
+  const planViewsRef = useRef(null)
+  planViewsRef.current = planViews
   useEffect(() => {
     if (!pageVisible || !nodeId) return undefined
     const wasRunning = previousRun.current
@@ -693,8 +723,13 @@ export function PluginQuickBar({
     let active = true
     const refresh = async (cardsOnly) => {
       for (const panel of panels) {
-        if (!panel.dynamicShortcuts) continue
-        if (cardsOnly && !cardsRef.current?.cards?.[panel.id]?.length) continue
+        if (!panel.dynamicShortcuts && !panel.plan) continue
+        if (
+          cardsOnly &&
+          !cardsRef.current?.cards?.[panel.id]?.length &&
+          !planViewsRef.current?.plans?.[panel.id]
+        )
+          continue
         await scope.inflight.get(`${context}\u0000${panel.id}`)
         if (!active || !canReadPanel(panel)) return
         void loadView(panel)
@@ -755,6 +790,26 @@ export function PluginQuickBar({
   const statusOwner = panels.find((panel) => statusBars[panel.id]?.label) || null
   const statusBar = statusOwner ? statusBars[statusOwner.id] : null
   const cards = pluginPanelCards(panels, cardViews?.scope === scope ? cardViews.cards : {})
+  const plans = useMemo(
+    () => pluginPanelPlans(panels, planViews?.scope === scope ? planViews.plans : {}),
+    [panels, planViews, scope]
+  )
+  useEffect(() => {
+    onPlansChange?.(plans)
+  }, [onPlansChange, plans])
+
+  // 每个会话首次出现计划时打开侧栏。用户主动关闭后，轮询不再抢回焦点。
+  const openedPlan = useRef(null)
+  useEffect(() => {
+    if (!visible || !plans.length || openedPlan.current === scope) return
+    const requested = new URLSearchParams(globalThis.location?.search).get('panel')
+    const selected = plans.find(({ panel }) => panel.id === requested) || plans[0]
+    openedPlan.current = scope
+    if (!openPlugin && (requested === selected.panel.id ||
+        (selected.plan.defaultOpen !== false && window.innerWidth >= 1000))) {
+      onTogglePanel(selected.panel.id, '')
+    }
+  }, [visible, scope, plans, openPlugin, onTogglePanel])
 
   const openSection = (panel, section) => {
     const active = openPlugin === panel.id && focusSection === section
@@ -918,10 +973,25 @@ export function PluginQuickBar({
   // 提前返回必须排在所有 hook 之后：视图回来之前这一排是空的，先返回一次再渲染出按钮
   // 会让这次的 hook 数比上一次多（React #310）。只有状态栏没有按钮时也要画——那正是
   // 「功能开着、但不需要一个动作按钮」的形态。
-  if (items.length === 0 && !statusBar && cards.length === 0 && !feedback) return null
+  if (items.length === 0 && !statusBar && cards.length === 0 && plans.length === 0 && !feedback)
+    return null
 
   return (
     <>
+      {plans.map(({ panel, plan, key }) => openPlugin !== panel.id && (
+        <ArcoAction
+          key={key}
+          type="button"
+          iconOnly
+          className="chat-context-action plan-side-trigger"
+          aria-label={`展开 ${plan.title} 侧栏`}
+          title={`${plan.title} · ${plan.status || '查看详情'}`}
+          aria-expanded={false}
+          onClick={() => openSection(panel, '')}
+        >
+          <PanelRight size={15} aria-hidden="true" />
+        </ArcoAction>
+      ))}
       {summaryHost &&
         cards.length > 0 &&
         createPortal(
@@ -1240,6 +1310,78 @@ function DynamicSelectField({
       {error && <span className="chat-plugin-field-error">{error}</span>}
       {prompt && <TextPrompt prompt={prompt} onClose={(name) => void create(name)} />}
     </>
+  )
+}
+
+const PLAN_STATUS_ICONS = {
+  completed: { Icon: CircleCheck, label: '已完成' },
+  in_progress: { Icon: CircleDot, label: '进行中' },
+  failed: { Icon: CircleX, label: '未通过' },
+  pending: { Icon: Circle, label: '待完成' }
+}
+
+export function PlanSidebarActions({ plan, busy, onRun }) {
+  if (!plan.actions?.length) return null
+  return (
+    <footer className="plan-side-actions mica-config-ui is-embed" aria-label={`${plan.title} 操作`}>
+      {plan.actions.map((action) => (
+        <Button
+          key={action.id}
+          variant={action.tone === 'primary' ? 'accent' : buttonVariant(action.tone)}
+          icon={action.icon ? panelIcon(action.icon) : undefined}
+          disabled={Boolean(busy) || action.disabled === true}
+          loading={busy === (action.key ? `${action.id}:${action.key}` : action.id)}
+          title={action.hint || action.label}
+          onClick={() => onRun(action.id, action.key)}
+        >
+          {action.label}
+        </Button>
+      ))}
+    </footer>
+  )
+}
+
+export function PlanDetails({ plan, sections, subtitle }) {
+  const done = plan.items.filter((item) => item.status === 'completed').length
+  const info = (section, index) => (
+    <section className="plan-side-info" key={index}>
+      <h3>{section.title}</h3>
+      <p>{section.text}</p>
+    </section>
+  )
+  return (
+    <div className="plan-side-content mica-config-ui is-embed">
+      {sections.slice(0, 1).map(info)}
+      <section className="plan-side-checks">
+        <h3>
+          验收进度
+          <span>{done} / {plan.items.length}</span>
+        </h3>
+        <progress value={done} max={plan.items.length} aria-label="验收进度" />
+        {subtitle && <p className="plan-side-stats">{subtitle}</p>}
+        <ol>
+          {plan.items.map((item, index) => {
+            const { Icon, label } = PLAN_STATUS_ICONS[item.status] || PLAN_STATUS_ICONS.pending
+            return (
+              <li key={item.key || index} data-status={item.status}>
+                <Icon size={15} role="img" aria-label={label} />
+                <div>
+                  <strong>{item.label}</strong>
+                  {item.detail && (
+                    <p>
+                      {item.detail.split(/(\d+(?:\.\d+)?[ \t]+(?:毫秒|秒|分钟|小时|次|条|项|天|%|ms|s\b))/).map((part, i) =>
+                        i % 2 ? <span className="plan-side-quantity" key={i}>{part}</span> : part
+                      )}
+                    </p>
+                  )}
+                </div>
+              </li>
+            )
+          })}
+        </ol>
+      </section>
+      {sections.slice(1).map(info)}
+    </div>
   )
 }
 
@@ -1643,15 +1785,17 @@ function PluginPanelDock({
     )
   }
 
+  const planDetails = view?.plan && sections.every((section) => section.text && !section.actions && !section.editor && !section.rows && !section.items && !section.fields && !section.markdown)
   const body = (
     <>
       {placeholder}
-      {sections.map((section, index) => renderSection(section, index, sectionKeys[index]))}
+      {planDetails ? <PlanDetails plan={view.plan} sections={sections} subtitle={view.subtitle} /> :
+        sections.map((section, index) => renderSection(section, index, sectionKeys[index]))}
     </>
   )
 
   return (
-    <aside className="chat-plugin-dock" aria-label={`${view?.title || label} 插件面板`}>
+    <aside className={`chat-plugin-dock${planDetails ? ' plan-side' : ''}`} aria-label={`${view?.title || label} 插件面板`}>
       <header className="chat-plugin-dock-head">
         {/* 标题旁的状态徽标来自共享控件库：套上作用域才拿到 Tag 自己的底色与圆角 */}
         <div className="chat-plugin-dock-title mica-config-ui is-embed">
@@ -1669,13 +1813,14 @@ function PluginPanelDock({
           <X size={13} />
         </ArcoAction>
       </header>
-      {view?.subtitle && <p className="chat-plugin-dock-subtitle">{view.subtitle}</p>}
+      {!planDetails && view?.subtitle && <p className="chat-plugin-dock-subtitle">{view.subtitle}</p>}
       {feedback && (
         <p className="chat-plugin-feedback" role="status">
           {feedback}
         </p>
       )}
-      <div className="mica-config-ui is-embed chat-plugin-dock-body">{body}</div>
+      <div className={planDetails ? 'plan-side-scroll' : 'mica-config-ui is-embed chat-plugin-dock-body'}>{body}</div>
+      {planDetails && <PlanSidebarActions plan={view.plan} busy={busy} onRun={runAction} />}
     </aside>
   )
 }

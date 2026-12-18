@@ -1,0 +1,81 @@
+import { expect, test } from 'bun:test'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { withoutPlanReceipts } from './plugin-panels'
+import { MessageRowView } from './ChatView'
+import { PlanSidebarActions, PlanDetails } from './PluginPanels'
+
+const plan = {
+  title: '巡检',
+  status: '执行中',
+  items: [
+    { label: '连接', status: 'completed', detail: '响应正常' },
+    { label: '同步', status: 'failed' }
+  ],
+  actions: [{ id: 'retry', label: '重试' }]
+}
+
+test('侧栏显示进度、证据、统计和操作，忙碌时禁用操作', () => {
+  const html = renderToStaticMarkup(
+    <>
+      <PlanDetails plan={plan} sections={[{ title: '目标', text: '检查同步' }]} subtitle="验收 2 次" />
+      <PlanSidebarActions plan={plan} busy />
+    </>
+  )
+  expect(html).toContain('检查同步')
+  expect(html).toContain('1 / 2')
+  expect(html).toContain('响应正常')
+  expect(html).toContain('验收 2 次')
+  expect(html).toContain('aria-label="未通过"')
+  expect(html).toMatch(/<button[^>]*disabled[^>]*>[^<]*(?:<span>)?重试/)
+  expect(renderToStaticMarkup(<PlanSidebarActions plan={{ ...plan, actions: [] }} />)).toBe('')
+})
+
+test('侧栏使用共享 small 按钮，图标和操作名同时可见', () => {
+  const actions = [
+    { id: 'start', label: '开始', tone: 'primary', icon: 'play' },
+    { id: 'edit', label: '修改', tone: 'ghost', icon: 'edit' },
+    { id: 'end', label: '结束', tone: 'danger', icon: 'stop' }
+  ]
+  const html = renderToStaticMarkup(<PlanSidebarActions plan={{ ...plan, actions }} />)
+  expect(html.match(/arco-btn-size-small/g)).toHaveLength(3)
+  expect(html.match(/class="ui-button-icon"/g)).toHaveLength(3)
+  expect(html).toContain('arco-btn-primary')
+  expect(html.match(/arco-btn-secondary/g)).toHaveLength(2)
+  expect(html).not.toContain('arco-btn-text')
+  expect(html).toContain('arco-btn-status-danger')
+  for (const action of actions) expect(html).toContain(`>${action.label}<`)
+})
+
+test('去掉重复的当前自动回执，保留历史、主动查询和错误', () => {
+  const automatic = {
+    kind: 'notice', variant: 'compact', command: '/scan', status: 'warning', text: '巡检 · 执行中\n同步'
+  }
+  const earlier = { ...automatic, text: '巡检 · 执行中\n连接' }
+  const keep = [earlier, { ...automatic, status: 'info' }, { ...automatic, status: 'error' },
+    { ...automatic, command: '/other' }, { ...automatic, text: '发生错误' }]
+  const all = [...keep, automatic]
+  expect(withoutPlanReceipts(all, [{ panel: { id: 'scan' }, plan }])).toEqual(keep)
+  expect(withoutPlanReceipts(all, [])).toBe(all)
+  expect(all).toHaveLength(6)
+})
+
+const receipt = (text) => renderToStaticMarkup(
+  <MessageRowView message={{ kind: 'notice', variant: 'compact', command: '/scan', text }} />
+)
+
+test('多行命令简报优先显示结论，折叠证据，不重复显示标题中的状态', () => {
+  const html = receipt('Scan · 已结束\n已结束 · 用时 3 秒\n\n范围：文档\n\n结论：检查正常\n\n证据\n- 日志')
+  expect(html).toContain('Scan · 已结束')
+  expect(html.match(/已结束/g)).toHaveLength(1)
+  expect(html).toContain('用时 3 秒')
+  expect(html).toContain('结论：检查正常')
+  expect(html).toContain('aria-expanded="false"')
+  expect(html).not.toContain('日志')
+})
+
+test('短回执保持可读且没有空的展开按钮', () => {
+  expect(receipt('检查开始')).not.toContain('chat-command-brief')
+  const html = receipt('检查结束\n未发现问题')
+  expect(html).toContain('未发现问题')
+  expect(html).not.toContain('chat-brief-toggle')
+})

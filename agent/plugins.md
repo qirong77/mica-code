@@ -88,6 +88,7 @@ Capabilities 可按插件查看实际工具、技能和提示词贡献。工具�
 - 运行归因使用 `ctx.pluginStatus?.()`（当前 manager 内存里的装配快照、动态启停后即时变化），不要用其它进程可覆盖的 `plugin-status.json` 代替。
 - setup 异常只走装配报告 / 日志，不写运行健康；hook 错误写入当前插件版本。成功装配不清除 runtime 故障。运行时不接受旧启动错误与真实运行故障混写。
 
+- `desktop.panel.plan: true` 让桌面读取活动计划。`view.plan` 的条目和操作显示在右侧栏，`view.subtitle` 提供进度说明，`sections` 提供各段正文。侧栏入口跟随计划生命周期。底部 `plan.actions` 使用共享 `Button`，同时展示动作图标与文字，图标从 `PLUGIN_PANEL_ICONS` 选择。
 - 输入框上方的会话摘要用 `PluginPanelView.cards`（每插件最多 3 张，`id/title/summary/detail/tone/revision/actions/impressionAction`），由宿主复用主题和共享控件；清单 `dynamicShortcuts: true` 使快捷区获取视图。动作带版本 key，插件拒绝旧内容点击。`impressionAction` 只记录实际可见展示，不能在 `view()` 中记录曝光或执行副作用。
 - 插件行为埋点用 `createPluginExperience(ctx)`（`PluginExperience.ts`），事件 `plugin:experience`、schemaVersion 1；仅固定动作与结果等元数据，禁放正文、路径、命令与服务地址。声明了 `telemetry` 的插件可即时停记；不声称所有插件都有这个设置项。桌面共享 `PluginSurface` 为随包 card/page/launcher 记录实际可见曝光和控件点击，不把预热/轮询/Suspense 占位当曝光；不支持 visibility-v2 时只保留点击，不猜曝光。导出：`bun scripts/plugin-experience-report.ts`，口径见 `docs/plugin-experience.md`。
 - 全插件操作观察由 manager 统一包裹工具、命令、面板视图/动作、配置动作、会话菜单、常驻 tick、非观察类 hook、自有数据和装配/释放；独立 MCP、launcher、页面数据由应用宿主包裹。 业务可返回固定 `outcome/code`（命令、面板、菜单、配置动作及后台任务的公共结果类型均支持）；显式终态优先于传输 `ok`，`failure/failed` 归错误、无法识别的显式终态归 unknown，不扫描自然语言推断。后台重复 success/skipped/waiting按分钟合并为 `plugin-heartbeat/background.heartbeat` 的计数与耗时分布，首次结果、失败/取消和状态转换即时记录，flush/dispose 补尾；两种记录不重复计数。`mica-diagnostics/operation.ts` 的 `operation.start/finish` 仅含插件/版本、操作、关联 ID、终态/固定码与耗时，无会话操作不伪造 Agent run。同步处理器保持同步，观察类 hook 不递归埋点；插件内部可用 `ctx.operations?.run('固定操作名', task, { signal })`。成功表示处理器正常完成，不冒充用户验收；取消、拒绝、等待、冲突、忙、部分结果、未知与真正失败分开。
@@ -132,7 +133,7 @@ Capabilities 可按插件查看实际工具、技能和提示词贡献。工具�
 
 ### completions（`/` 里的条目）
 
-输入框 `/` 里的条目用清单 `completions` 声明（`[{ name, description?, insert, roles? }]`，`name` 不能带空白——`/` 后面的查询按空白截断）：选中只往输入框插 `insert` 那段文本，不执行动作，`/` 是补全而不是命令面板。写清单而不是运行期注册，是为了**没有会话宿主时也能列出来**（刚打开应用、还没跑过任何一轮）：宿主只读官方清单（编译进产物）与 `$MICA_HOME/plugins/*/plugin.json`，不导入插件入口（`host/plugin-completions-core.js`，渲染层并入 `/` 的同一套评分）。停用插件、角色不匹配都跳过；重名只留先出现的那条（用户插件排在官方前面）。
+输入框 `/` 里的条目用清单 `completions` 声明（`[{ name, description?, insert, kind?, roles? }]`，`name` 不能带空白——`/` 后面的查询按空白截断）：选中只往输入框插 `insert` 那段文本，不执行动作，`/` 是补全而不是命令面板。`kind` 缺省为 `prompt`（普通插件条目）；`kind: "mode"` 标出模式类入口（如 Goal），在桌面端 `/` 浮层里有独立的 **Mode** 筛选与 `Mode` 节，不并入收起的「插件」组。写清单而不是运行期注册，是为了**没有会话宿主时也能列出来**（刚打开应用、还没跑过任何一轮）：宿主只读官方清单（编译进产物）与 `$MICA_HOME/plugins/*/plugin.json`，不导入插件入口（`host/plugin-completions-core.js`，渲染层并入 `/` 的同一套评分）。停用插件、角色不匹配都跳过；重名只留先出现的那条（用户插件排在官方前面）。
 
 ### desktop（入口、整页、面板）与会话菜单（sessionMenu）
 

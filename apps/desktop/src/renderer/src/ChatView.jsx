@@ -193,7 +193,7 @@ const INPUT_ACTIVITY_INTERVAL_MS = 2000
 function completionEmptyText(kind, loading, failed) {
   if (kind === 'skill') {
     if (loading) return '正在加载…'
-    if (failed) return '加载 skill / MCP 失败'
+    if (failed) return '加载扩展能力失败'
     return '没有匹配的结果'
   }
   if (loading) return '正在搜索文件…'
@@ -213,7 +213,7 @@ import {
 } from './chat-completions'
 import ComposerCompletionPalette from './ComposerCompletionPalette'
 import { PluginPanels, PluginQuickBar } from './PluginPanels'
-import { applyPanelResult, prefixPanelDraft, usePluginPanels } from './plugin-panels'
+import { applyPanelResult, prefixPanelDraft, usePluginPanels, withoutPlanReceipts } from './plugin-panels'
 import { queuePluginLaunch, subscribePluginLaunch, takePluginLaunch } from './plugin-launch'
 import { usePopoverDismiss } from './Popover'
 import {
@@ -3183,6 +3183,63 @@ const noticeStates = {
   error: { label: '出错了', tone: 'error', icon: IconAlertCircle }
 }
 
+// 回执只有纯文本。优先展示显式结论，普通命令取标题后的第一行，其余段落按原顺序保留。
+function CompactCommandBrief({ lines, command, state }) {
+  const [open, setOpen] = useState(false)
+  const Marker = state.icon
+  const [heading, ...body] = lines
+  const title = heading.trim() || command
+  const titleParts = title.split(' · ')
+  const resultLabel = /^(结论|结果|摘要|总结)[:：]/
+  const hasMetrics = body[0]?.length < 100 && body[0].includes(' · ') && !resultLabel.test(body[0])
+  const metrics = hasMetrics ? body.shift().split(' · ').filter((part) => !titleParts.includes(part)) : []
+  const result = body.findIndex((line) => resultLabel.test(line))
+  const lead = result >= 0 ? result : body.findIndex((line) => line.trim())
+  const summary = lead >= 0 ? body.splice(lead, 1)[0] : ''
+  const details = body.join('\n').trim()
+  const hasMore = Boolean(details) || summary.length > 160
+  const showCommand = titleParts[0].replace(/^\//, '').toLowerCase() !== command.replace(/^\//, '').toLowerCase()
+  return (
+    <div className="chat-notice chat-notice-compact chat-command-brief" data-tone={state.tone}>
+      <Marker className="chat-notice-icon" size={16} aria-label={state.label} />
+      <div className="chat-notice-body">
+        <div className="chat-brief-heading" title={command}>
+          <strong>{title}</strong>
+          {showCommand && <span>{command}</span>}
+          {metrics.map((metric, index) => (
+            <span key={index}>{metric}</span>
+          ))}
+        </div>
+        {summary && (
+          <div className="chat-brief-summary">
+            <PathText text={!open && summary.length > 160 ? compactLine(summary, 160) : summary} />
+          </div>
+        )}
+        {hasMore && (
+          <ArcoAction
+            type="button"
+            className="chat-brief-toggle mica-arco-row"
+            aria-expanded={open}
+            onClick={() => setOpen(!open)}
+          >
+            <IconChevronRight size={13} className="transition-transform" aria-hidden="true" />
+            <span>{open ? '收起详情' : '查看详情'}</span>
+          </ArcoAction>
+        )}
+        <Collapse open={open && Boolean(details)}>
+          <div className="chat-brief-details">
+            {details.split(/\n\s*\n/).map((paragraph, index) => (
+              <div key={index} className="chat-notice-text">
+                <PathText text={paragraph} />
+              </div>
+            ))}
+          </div>
+        </Collapse>
+      </div>
+    </div>
+  )
+}
+
 export function MessageRowView({
   message,
   onOpenFile,
@@ -3247,6 +3304,9 @@ export function MessageRowView({
           </div>
         </details>
       )
+    }
+    if (command && message.variant === 'compact' && noticeLines.length > 1) {
+      return <CompactCommandBrief lines={noticeLines} command={command} state={state} />
     }
     const Marker = state.icon
     return (
@@ -4464,6 +4524,7 @@ export function ChatView({
   // `@` 文件补全没有自己的按钮了，退回输入框所在的 dock 定位。
   const bottomScrollRef = useRef(null)
   const [pluginSummaryHost, setPluginSummaryHost] = useState(null)
+  const [sidebarPlans, setSidebarPlans] = useState([])
   const composerRef = useRef(null)
   // 「扩展能力」按钮：补全浮层从它向上展开（与「项目」「Git 分支」同一套锚点规则）。
   const capabilitiesButtonRef = useRef(null)
@@ -7761,10 +7822,11 @@ export function ChatView({
     [liveActivityTurnKey, displayMessages]
   )
   const transcriptMessages = useMemo(() => {
-    const next = transcriptMessagesForDisplay(displayMessages, transcriptMessagesRef.current)
+    const rows = withoutPlanReceipts(displayMessages, sidebarPlans)
+    const next = transcriptMessagesForDisplay(rows, transcriptMessagesRef.current)
     transcriptMessagesRef.current = next
     return next
-  }, [displayMessages])
+  }, [displayMessages, sidebarPlans])
   const promptMessagesRef = useRef([])
   const promptMessages = useMemo(() => {
     promptMessagesRef.current = timelineUserMessages(transcriptMessages, promptMessagesRef.current)
@@ -8780,7 +8842,7 @@ export function ChatView({
                   onOpenPluginSettings={onOpenPluginSettings}
                 />
                 {(workspaceActions || showEmpty) && <>{workspaceActions}</>}
-                {/* 「扩展能力」：等同输入框里打 `/`，把 skill / MCP / 插件条目的浮层叫出来。
+                {/* 「扩展能力」：等同输入框里打 `/`，把 Skill / MCP / Mode / 插件条目的浮层叫出来。
                     外部点击判定放行这枚按钮：它自己负责开合，被先关掉再打开就等于关不上。 */}
                 <ArcoAction
                   ref={capabilitiesButtonRef}
@@ -8798,6 +8860,7 @@ export function ChatView({
                 </ArcoAction>
                 <PluginQuickBar
                   summaryHost={pluginSummaryHost}
+                  onPlansChange={setSidebarPlans}
                   running={running}
                   nodeId={nodeId}
                   sessionId={node?.sessionId || sessionIdRef.current || null}

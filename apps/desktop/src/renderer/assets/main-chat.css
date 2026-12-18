@@ -1234,6 +1234,71 @@ html[data-appearance='light'] .chat-composer-input :is(.composer-skill, .compose
   font-weight: 400;
 }
 
+.main-chat .chat-transcript > .chat-command-brief {
+  gap: 4px;
+  padding-block: 10px 6px;
+  border-top: 1px solid var(--color-line-soft);
+}
+
+.chat-command-brief .chat-brief-heading {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 3px 12px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  line-height: 20px;
+}
+
+.chat-brief-heading strong {
+  color: var(--color-fg-strong);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.chat-brief-heading span + span {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.chat-brief-heading span + span::before {
+  content: '';
+  height: 10px;
+  border-left: 1px solid var(--color-line);
+}
+
+.chat-brief-summary {
+  margin-top: 5px;
+  color: var(--color-fg);
+  line-height: 1.65;
+}
+
+.chat-brief-toggle.arco-btn {
+  height: 24px;
+  margin: 4px 0 0 -4px;
+  padding: 0 4px;
+  gap: 4px;
+  border: 0;
+  color: var(--color-fg-muted);
+  font: 12px/20px var(--reading-font);
+}
+
+.chat-brief-toggle[aria-expanded='true'] > svg {
+  rotate: 90deg;
+}
+
+.chat-brief-details {
+  display: grid;
+  gap: 10px;
+  margin-top: 5px;
+  padding: 10px 14px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--color-panel) 72%, var(--color-canvas));
+  font-size: max(13px, var(--chat-text-size) - 1px);
+  line-height: 1.75;
+}
+
 .main-chat .chat-transcript > .chat-digest-notice {
   --color-bg-2: transparent;
   --color-fill-1: transparent;

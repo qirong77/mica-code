@@ -1,6 +1,6 @@
 # 官方插件
 
-[Goal](goal/README.md) 在常驻会话中提供 `/goal` 和目标面板，按实际证据独立验收，自动修复目标内遗漏。插件通过 `turn:before` 的 `control` 绑定本轮 `TurnPolicy`，使用会话插件状态保存目标。面板动作返回 `compose` 和 `composePrefix: true` 可以给现有输入加命令前缀，保留未发送的内容。
+[Goal](goal/README.md) 在常驻会话中提供 `/goal` 和右侧目标面板（`desktop.panel.plan` 与 `view.plan`），按实际证据独立验收，自动修复目标内遗漏。插件通过 `turn:before` 的 `control` 绑定本轮 `TurnPolicy`，使用会话插件状态保存目标。面板动作返回 `compose` 和 `composePrefix: true` 可以给现有输入加命令前缀，保留未发送的内容。
 
 这里的每个目录都是一个随产品分发的插件。`packages/mica-official-plugins` 把它们静态登记成
 插件目录（清单来自各自的 `plugin.json`，入口来自各自的 `index.ts`），所以编译后的单二进制
@@ -559,6 +559,7 @@ export default function createWeb(ctx: PluginWebContext): PluginWebHandler {
       "name": "role",
       "description": "把这次确认的经验写回角色文件",
       "insert": "用 demand_role 把这条经验写回角色文件（先 action=list 看小节，再 append）：",
+      "kind": "prompt",
       "roles": ["需求开发"]
     }
   ]
@@ -569,6 +570,8 @@ export default function createWeb(ctx: PluginWebContext): PluginWebHandler {
   清单解析失败。
 - `insert` 必填：选中就是把它插进输入框。它是给人看的提示词，不是命令——不要写「点了会执行
   什么」。
+- `kind` 缺省是 `prompt`（普通插件条目）；声明为 `mode` 的条目属于 Mode 分类（桌面端 `/`
+  浮层有独立的 Skill / MCP / Mode 筛选，Goal 就是一条 mode）。
 - `roles` 缺省表示所有角色都可见；声明了就只有那些角色的会话看得到（与面板、随包 skill 同一条
   门控）。停用的插件一律跳过。
 
@@ -1042,8 +1045,8 @@ ctx.desktop.panel({
   按钮的 `tone` 取 `primary`（这一块的主动作）/ `default`（普通描边按钮）/ `ghost`（行内的
   次要动作，常态无边框）/ `danger`；**不声明等于 `default`**（有描边和底色，一眼看得出是
   按钮），一个 section 里最多一个 `primary`。按钮还能带 `icon`（`add` / `trash` / `edit` /
-  `refresh` / `save` / `external` / `close` / `check`，取值见 `PLUGIN_PANEL_ICONS`）：
-  **带图标的按钮只画图标**，`label` 退成 `title` 与无障碍名——清单每行挂一个带字的「删除」，
+  `refresh` / `save` / `external` / `close` / `check` / `play` / `pause` / `stop`，取值见 `PLUGIN_PANEL_ICONS`）。
+  计划侧栏底部的 `plan.actions` 同时显示图标与文字。**分区行内带图标的按钮只画图标**，`label` 退成 `title` 与无障碍名——清单每行挂一个带字的「删除」，
   整张表就成了一列按钮墙。认不出的名字当没写，退回文字按钮。
   不想要「+」菜单里那一行就写 `"panel": { "menu": false }`（默认 `true`）：**只关这一行**，
   抽屉、快捷按钮、状态行与设置页里的「打开面板」都不受影响（Subagent 就是这样：派活走工具

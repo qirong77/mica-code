@@ -3,7 +3,7 @@ import { createElement } from 'react';
 import { Text } from '@anthropic/ink';
 import { atom } from 'nanostores';
 import { micaUi } from '@packages/mica-ui/index.js';
-import type { AgentObservationEvent, PluginContext } from '@packages/mica-plugin/index.js';
+import type { PluginContext } from '@packages/mica-plugin/index.js';
 import type { RuntimeTurnAfterHookEvent, RuntimeTurnBeforeHookEvent } from '@packages/mica-runtime/index.js';
 import { command, describe, HELP, labels, limits, live, progress, restore, transition, type Goal } from './state.js';
 import { AUDIT } from './evaluation.js';
@@ -22,6 +22,16 @@ export default function setup(ctx: PluginContext): void {
     return { goal: restore(ctx.sessionState!.get(owner)) };
   };
   const keep = (subscription: { dispose(): void }) => ctx.onDispose(() => subscription.dispose());
+  const notify = (text: string, owner: object, status: 'info' | 'success' | 'warning' | 'error' = 'info') => {
+    if (!text || !ctx.ui?.notice) return text;
+    try {
+      ctx.ui.notice(text, { variant: 'compact', command: '/goal', status, owner });
+      return '';
+    } catch (error) {
+      ctx.logger?.warn('goal:notice-failed', { error: error instanceof Error ? error.message : String(error) });
+      return text;
+    }
+  };
   keep(
     ctx.subagents!.registerType({
       name: 'GoalReviewer',
@@ -48,13 +58,15 @@ export default function setup(ctx: PluginContext): void {
           previous = read(owner).goal;
         } catch (error) {
           if (cmd.action !== 'start') {
-            control({ prepare: async () => ({ reply: String(error) }) });
+            const reply = notify(String(error), owner, 'error');
+            control({ prepare: async () => ({ reply }) });
             return;
           }
         }
         const result = transition(cmd, previous, limits(ctx.sessionSettings!.get(owner)));
         if ('reply' in result) {
-          control({ prepare: async () => ({ reply: result.reply }) });
+          const reply = notify(result.reply, owner, result.save ? 'success' : 'info');
+          control({ prepare: async () => ({ reply }) });
           if (result.save) ctx.sessionState!.set(result.save, owner);
           refresh();
           return;
@@ -65,17 +77,6 @@ export default function setup(ctx: PluginContext): void {
         run.attach(interrupt);
       },
       { pluginId: ctx.pluginId, failPolicy: 'stop' },
-    ),
-  );
-  keep(
-    ctx.hooks.on<AgentObservationEvent>(
-      'agent:observe',
-      (event) => {
-        if (event.type !== 'usage') return;
-        const { totalTokens, inputTokens, outputTokens } = event.usage;
-        active.get(event.owner)?.run.usage(totalTokens || inputTokens + outputTokens);
-      },
-      { pluginId: ctx.pluginId },
     ),
   );
   // Abort/error hooks run before their checkpoint. Never start work in turn:after.
@@ -158,7 +159,10 @@ export default function setup(ctx: PluginContext): void {
       pluginId: ctx.pluginId,
       async handler(_command, args) {
         const message = await execute(args.trim());
-        if (message) ctx.ui?.showMessage(message, 10000);
+        if (message) {
+          const fallback = notify(message, current());
+          if (fallback) ctx.ui?.showMessage(fallback, 10000);
+        }
         return { ok: true };
       },
     }),

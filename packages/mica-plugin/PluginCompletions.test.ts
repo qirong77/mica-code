@@ -24,9 +24,20 @@ describe('readPluginCompletions', () => {
         name: 'role',
         description: '记一条经验',
         insert: '用 demand_role 把这条经验写回角色文件：',
+        kind: 'prompt',
         roles: ['需求开发'],
       },
     ]);
+  });
+
+  it('支持把条目声明成 mode（Goal 这类模式入口），其余值直接拒绝', () => {
+    const mode = readPluginCompletions([entry({ kind: 'mode' })]);
+    expect(mode.ok).toBe(true);
+    if (mode.ok) expect(mode.value[0].kind).toBe('mode');
+
+    const broken = readPluginCompletions([entry({ kind: 'tool' })]);
+    expect(broken.ok).toBe(false);
+    if (!broken.ok) expect(broken.error).toContain('kind 只能是 prompt 或 mode');
   });
 
   it('缺 insert 直接拒绝：选中会插一段空文本，比没这条更糟', () => {
@@ -57,7 +68,7 @@ describe('readPluginCompletions', () => {
 });
 
 describe('completionVisibleToRole', () => {
-  const completion = { name: 'role', description: '', insert: 'x', roles: [] };
+  const completion = { name: 'role', description: '', insert: 'x', kind: 'prompt' as const, roles: [] };
 
   it('没声明角色时所有角色可见', () => {
     expect(completionVisibleToRole(completion, '')).toBe(true);
