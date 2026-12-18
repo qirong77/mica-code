@@ -246,9 +246,42 @@ export async function copyText(text) {
   }
 }
 
+// EventSource 的三个状态值：规范固定，这里不用 `EventSource.OPEN` 之类的静态成员，
+// 好让纯判断函数在没有浏览器的测试环境里也能直接调用。
+const SOURCE_CONNECTING = 0
+const SOURCE_OPEN = 1
+const SOURCE_CLOSED = 2
+/** 可见页面上多久检查一次连接是否已经不可能自己恢复。 */
+const CONNECTION_WATCHDOG_MS = 10_000
+/** 停在 CONNECTING 超过这么久就当它已经死了（服务端心跳 15 秒一帧）。 */
+const CONNECTION_STALL_MS = 30_000
+
+/**
+ * 页面可见时，这条 SSE 连接是不是已经不可能自己恢复。
+ *
+ * 只认两件事：浏览器明确放弃了（`CLOSED`），或者长期停在 `CONNECTING`。
+ * 后者是手机上的常态：页面在后台被掐断连接后，浏览器既不把状态推进到
+ * `CLOSED`（自有重连因此永不触发），也不会再 `open`，只靠 `onopen` / 可见性
+ * 事件都救不回来，必须由调用方主动重建。
+ */
+export function needsReconnect({
+  readyState,
+  connectingSince = 0,
+  now = Date.now(),
+  stallMs = CONNECTION_STALL_MS,
+  hidden = false
+} = {}) {
+  if (hidden) return false
+  if (readyState === SOURCE_CLOSED) return true
+  if (readyState !== SOURCE_CONNECTING) return false
+  return Number.isFinite(connectingSince) && connectingSince > 0 && now - connectingSince >= stallMs
+}
+
 function connectEvents() {
   let source = null
   let reconnectTimer = null
+  let connectingSince = 0
+  let watchdogTimer = null
   let wasHidden = document.hidden
   let resyncDeferred = false
 
@@ -261,18 +294,14 @@ function connectEvents() {
     window.dispatchEvent(new CustomEvent('mica:transport-resync'))
   }
 
-  document.addEventListener('visibilitychange', () => {
-    const hidden = document.hidden
-    if (!hidden && (wasHidden || resyncDeferred)) resync()
-    wasHidden = hidden
-  })
-
-  const open = () => {
+  function open() {
     reconnectTimer = null
+    connectingSince = Date.now()
     const current = new EventSource(runtimeUrl('/api/events'))
     source = current
     current.onopen = () => {
       if (source !== current) return
+      connectingSince = 0
       // 初次建立连接也可能晚于页面快照，必须补齐订阅前的变化。
       resync()
     }
@@ -288,13 +317,68 @@ function connectEvents() {
     }
     current.onerror = () => {
       // EventSource 自带重连，但连接彻底关闭（服务端重启）时需要重建
-      if (source === current && current.readyState === EventSource.CLOSED && !reconnectTimer) {
-        reconnectTimer = setTimeout(open, 1500)
-      }
+      if (source === current && current.readyState === SOURCE_CLOSED) scheduleReconnect(1500)
     }
   }
 
+  /** 丢掉这条连接再建一条。重复调用只会多一次握手，不会留下两条并存的订阅。 */
+  function rebuild() {
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer)
+      reconnectTimer = null
+    }
+    const previous = source
+    source = null
+    try {
+      previous?.close()
+    } catch {
+      // 已经断开
+    }
+    open()
+  }
+
+  function scheduleReconnect(delay) {
+    if (reconnectTimer) return
+    reconnectTimer = setTimeout(rebuild, delay)
+  }
+
+  /**
+   * 回到前台的统一入口：先补一次同步，再确认连接还活着。
+   * 只补同步不够——连接可能停在 `CONNECTING` 半死状态，那时补同步能追上内容，
+   * 之后的推送却再也不会到达。
+   */
+  function resume() {
+    resync()
+    if (source && source.readyState !== SOURCE_OPEN) rebuild()
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    const hidden = document.hidden
+    if (!hidden && (wasHidden || resyncDeferred)) resume()
+    wasHidden = hidden
+  })
+
+  // bfcache 恢复只保证 `pageshow(persisted)`，不保证重新发一次 visibilitychange。
+  window.addEventListener('pageshow', (event) => {
+    if (event?.persisted) resume()
+  })
+  window.addEventListener('online', () => resume())
+
   open()
+
+  // 页面一直可见、连接却已经断在中间时（隧道中途断流、服务端进程换了），
+  // 上面三个事件都不会再来，只有看门狗能发现。
+  watchdogTimer = setInterval(() => {
+    if (!source) return
+    const stalled = needsReconnect({
+      readyState: source.readyState,
+      connectingSince,
+      hidden: document.hidden
+    })
+    if (!stalled) return
+    rebuild()
+  }, CONNECTION_WATCHDOG_MS)
+  watchdogTimer.unref?.()
 }
 
 function createWebApi(env) {

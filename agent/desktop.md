@@ -80,7 +80,8 @@
 - Settings 的 Capabilities 使用 `SettingsView.capabilityTarget` 绑定当前 nodeId / sessionId / cwd，由可选 `capabilitiesRuntime` 适配器读取会话宿主；工具开关写会话，提示词控制（含段落顺序）经配置 API 写全局文件。页面本身只有一份默认配置、不切换作用范围，独立 config-web 没有当前会话适配器时读不到动态正文。
 
 - 运行时只有一份 workspace / drafts / recentCwds / layout / rightTerms / terminalOpenByChat / cwd / Git 偏好，落盘 `userData/ui-state.json`；语义在 `mica-web-shared/ui-state.ts`。
-- Web 事件流没有断线补放：页面从隐藏恢复、SSE 重连或桥报告事件缺口时，`transport.js` 发 `mica:transport-resync`，聊天视图重读历史和运行态并合并读取期间的事件，`ui-state.js` 重读共享状态并保护本地待写与并发广播。恢复请求可合并，不能用旧快照覆盖恢复期间的新事件。
+- Web 事件流没有断线补放：页面从隐藏恢复、`pageshow(persisted)`（bfcache）、网络恢复、SSE 重连或桥报告事件缺口时，`transport.js` 发 `mica:transport-resync`，聊天视图重读历史和运行态并合并读取期间的事件，`ui-state.js` 重读共享状态并保护本地待写与并发广播。恢复请求可合并，不能用旧快照覆盖恢复期间的新事件。
+- 只补同步不够：连接可能停在 `EventSource.CONNECTING`（手机后台掐断、隧道中途断流），浏览器既不推进到 `CLOSED` 也不再 `open`，自有重连永不触发。回到前台的统一入口 `resume()` 在连接不是 `OPEN` 时直接重建；页面持续可见但没有任何事件时，由 10 秒一次的看门狗在「`CLOSED` 或停在 `CONNECTING` 超过 30 秒」时重建（判定唯一实现在 `transport.js` 的 `needsReconnect`，页面隐藏时不动作）。
 - `renderer-boot.mjs` 在生产入口内联 `runtime-boot-v5.js` 和 `theme-boot.js`，用 CSP 哈希限定脚本。首页只预加载 App 的静态依赖，独立插件页、分享页、启动器与编辑器窗口不预加载对话包。文件搜索随文件视图加载。
 - `runtime-boot-v5.js` 并发请求 `/api/env` 和只读 `ui-state:get`。主模块认领在途请求，订阅共享状态后连接 SSE，两次读取均成功才挂载工作区。单次读取含正文限时 12 秒，网络中断、超时或 HTTP 502/503/504 时对失败项再读一次。启动失败可重新加载当前地址。`?session=` 在首个 ChatView 挂载前选定目标页签，目录可随会话快照返回。手机版在对话首次有内容、打开抽屉或等待达到 2.5 秒时启动索引读取，抽屉关闭后仍同步当前对话需要的租约与归属。
 - `ui-state:get` 带 `versioned: true` 时返回 `{ version, keys }`，带 `since` 命中同一版时只回 `{ version, unchanged: true }`。运行时重启或写入实际变化时版本失效。只有完整应用过、没有本地写入和并发广播的快照才能用于下次校验。普通 `get()` 和 `remoteMachine` 跨机器中继仍读取键值表。`ui-state:patch` 成功只回确认，变更内容由 `ui-state:changed` 广播。
