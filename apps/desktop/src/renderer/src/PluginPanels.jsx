@@ -1346,7 +1346,7 @@ const PLAN_STATUS_ICONS = {
   pending: { Icon: Circle, label: '待完成' }
 }
 
-export function PlanSidebarActions({ plan, busy, onRun }) {
+export function PlanSidebarActions({ plan, busy, onRun, draftScope }) {
   if (!plan.actions?.length) return null
   return (
     <footer className="plan-side-actions mica-config-ui is-embed" aria-label={`${plan.title} 操作`}>
@@ -1358,7 +1358,9 @@ export function PlanSidebarActions({ plan, busy, onRun }) {
           disabled={Boolean(busy) || action.disabled === true}
           loading={busy === (action.key ? `${action.id}:${action.key}` : action.id)}
           title={action.hint || action.label}
-          onClick={() => onRun(action.id, action.key)}
+          onClick={() =>
+            onRun(action.id, action.key, undefined, draftScope === undefined ? {} : { draftScope })
+          }
         >
           {action.label}
         </Button>
@@ -1367,47 +1369,79 @@ export function PlanSidebarActions({ plan, busy, onRun }) {
   )
 }
 
-export function PlanDetails({ plan, sections, subtitle }) {
-  const done = plan.items.filter((item) => item.status === 'completed').length
+export function PlanDetails({ plan, sections, subtitle, drafts = {}, onChangeDraft }) {
+  const items = Array.isArray(plan.items) ? plan.items : []
+  const done = items.filter((item) => item.status === 'completed').length
   const showProgress = plan.showProgress !== false
   const info = (section, index) => (
     <section className="plan-side-info" key={index}>
-      <h3>{section.title}</h3>
-      <p>{section.text}</p>
+      {section.title ? <h3>{section.title}</h3> : null}
+      {section.text ? <p>{section.text}</p> : null}
+      {section.fields?.length ? (
+        <div className="plan-side-fields">
+          {section.fields.map((field) => (
+            <label
+              className="plan-side-field"
+              key={field.key}
+              htmlFor={`plan-side-field-${index}-${field.key}`}
+            >
+              <span className="plan-side-field-label">{field.label}</span>
+              <Input
+                id={`plan-side-field-${index}-${field.key}`}
+                className="text-input"
+                type={field.type === 'number' ? 'text' : 'text'}
+                inputMode={field.type === 'number' ? 'numeric' : undefined}
+                value={drafts[panelDraftKey(index, field.key)] ?? ''}
+                placeholder={field.placeholder || ''}
+                onChange={(value) => onChangeDraft?.(index, field.key, value)}
+              />
+            </label>
+          ))}
+        </div>
+      ) : null}
+    </section>
+  )
+  const checks = (
+    <section className="plan-side-checks">
+      <h3>
+        {plan.itemsTitle || '验收进度'}
+        {showProgress && <span>{done} / {items.length}</span>}
+      </h3>
+      {showProgress && <progress value={done} max={items.length} aria-label="验收进度" />}
+      {subtitle && <p className="plan-side-stats">{subtitle}</p>}
+      <ol>
+        {items.map((item, index) => {
+          const { Icon, label } = PLAN_STATUS_ICONS[item.status] || PLAN_STATUS_ICONS.pending
+          return (
+            <li key={item.key || index} data-status={item.status}>
+              <Icon size={15} role="img" aria-label={label} />
+              <div>
+                <strong>{item.label}</strong>
+                {item.detail && (
+                  <p>
+                    {item.detail.split(/(\d+(?:\.\d+)?[ \t]+(?:毫秒|秒|分钟|小时|次|条|项|天|%|ms|s\b))/).map((part, i) =>
+                      i % 2 ? <span className="plan-side-quantity" key={i}>{part}</span> : part
+                    )}
+                  </p>
+                )}
+              </div>
+            </li>
+          )
+        })}
+      </ol>
     </section>
   )
   return (
     <div className="plan-side-content mica-config-ui is-embed">
-      {sections.slice(0, 1).map(info)}
-      <section className="plan-side-checks">
-        <h3>
-          {plan.itemsTitle || '验收进度'}
-          {showProgress && <span>{done} / {plan.items.length}</span>}
-        </h3>
-        {showProgress && <progress value={done} max={plan.items.length} aria-label="验收进度" />}
-        {subtitle && <p className="plan-side-stats">{subtitle}</p>}
-        <ol>
-          {plan.items.map((item, index) => {
-            const { Icon, label } = PLAN_STATUS_ICONS[item.status] || PLAN_STATUS_ICONS.pending
-            return (
-              <li key={item.key || index} data-status={item.status}>
-                <Icon size={15} role="img" aria-label={label} />
-                <div>
-                  <strong>{item.label}</strong>
-                  {item.detail && (
-                    <p>
-                      {item.detail.split(/(\d+(?:\.\d+)?[ \t]+(?:毫秒|秒|分钟|小时|次|条|项|天|%|ms|s\b))/).map((part, i) =>
-                        i % 2 ? <span className="plan-side-quantity" key={i}>{part}</span> : part
-                      )}
-                    </p>
-                  )}
-                </div>
-              </li>
-            )
-          })}
-        </ol>
-      </section>
-      {sections.slice(1).map(info)}
+      {items.length === 0 ? (
+        sections.map(info)
+      ) : (
+        <>
+          {sections.slice(0, 1).map(info)}
+          {checks}
+          {sections.slice(1).map(info)}
+        </>
+      )}
     </div>
   )
 }
@@ -1812,12 +1846,26 @@ function PluginPanelDock({
     )
   }
 
-  const planDetails = view?.plan && sections.every((section) => section.text && !section.actions && !section.editor && !section.rows && !section.items && !section.fields && !section.markdown)
+  // 计划侧栏的每一节要么是正文，要么是表单字段（`fields`）或两者都有；动作/编辑器/表格这类
+  // 归抽屉形态。字段有东西时按表单布局画，字段值随底部计划按钮一起提交（`draftScope`）。
+  const planDetails = view?.plan && sections.every((section) => (section.text || section.fields?.length) && !section.actions && !section.editor && !section.rows && !section.items && !section.markdown)
+  const formScope = sections.findIndex((section) => section.fields?.length)
   const body = (
     <>
       {placeholder}
-      {planDetails ? <PlanDetails plan={view.plan} sections={sections} subtitle={view.subtitle} /> :
-        sections.map((section, index) => renderSection(section, index, sectionKeys[index]))}
+      {planDetails ? (
+        <PlanDetails
+          plan={view.plan}
+          sections={sections}
+          subtitle={view.subtitle}
+          drafts={drafts}
+          onChangeDraft={(scope, key, value) =>
+            updateDrafts((previous) => ({ ...previous, [panelDraftKey(scope, key)]: value }))
+          }
+        />
+      ) : (
+        sections.map((section, index) => renderSection(section, index, sectionKeys[index]))
+      )}
     </>
   )
 
@@ -1847,7 +1895,14 @@ function PluginPanelDock({
         </p>
       )}
       <div className={planDetails ? 'plan-side-scroll' : 'mica-config-ui is-embed chat-plugin-dock-body'}>{body}</div>
-      {planDetails && <PlanSidebarActions plan={view.plan} busy={busy} onRun={runAction} />}
+      {planDetails && (
+        <PlanSidebarActions
+          plan={view.plan}
+          busy={busy}
+          onRun={runAction}
+          draftScope={formScope >= 0 ? formScope : undefined}
+        />
+      )}
     </aside>
   )
 }

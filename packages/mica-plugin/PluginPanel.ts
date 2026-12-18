@@ -80,6 +80,7 @@ export type PluginPanelPlan = {
   itemsTitle?: string;
   /** 是否显示「已完成 / 总数」计数与进度条；缺省 true。纯清单（如记录列表、可选项）可关掉。 */
   showProgress?: boolean;
+  /** 清单条目；可以为空——空时计划侧栏只画 `sections`（信息卡或 `fields` 表单），不画清单块。 */
   items: PluginPanelPlanItem[];
   actions?: PluginPanelAction[];
 };
@@ -1333,8 +1334,9 @@ function planOf(input: unknown): PluginPanelPlan | null {
       };
     })
     .filter((item): item is PluginPanelPlanItem => item !== null);
+  // `items` 可以是空的：计划侧栏也能只放表单/信息卡片（例如「新建 Thread」的输入表单，
+  // 没有验收清单这一节，`PlanDetails` 会跳过清单块）。
   const uniqueItems = uniqueBy(items, (item) => item.key ?? item.label);
-  if (uniqueItems.length === 0) return null;
   const actions = uniqueBy(
     list(raw.actions)
       .slice(0, MAX_ACTIONS)

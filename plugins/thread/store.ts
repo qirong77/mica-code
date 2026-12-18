@@ -376,24 +376,6 @@ export function readThreadPath(home: string, threadId: string, relPath: string):
 
 export const MAX_THREAD_NAME_CHARS = 60;
 
-/** 新建 Thread 的模板：第一行 `# 名字`，下面是 thread.md 的固定小节。 */
-export const NEW_THREAD_TEMPLATE = `# 新 Thread
-
-## 要干什么
-写清这个 Thread 要反复做什么、怎样算做完。
-
-## 最近做了些什么
-
-## 关键路径
--
-
-## 约束与验证
--
-
-## 资源
-本机资源路径（不上传）；没有可删掉这一节。
-`;
-
 /** 校验新建表单里的 thread.md：第一行必须是 `# 名字`；返回规范化的名字与正文。 */
 export function parseNewThreadMd(threadMd: string): { name: string; threadMd: string } {
   const text = String(threadMd ?? '')

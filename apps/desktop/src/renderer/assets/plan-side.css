@@ -71,6 +71,31 @@
   white-space: pre-wrap;
 }
 
+.plan-side-fields {
+  display: grid;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.plan-side-field {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.plan-side-field-label {
+  color: var(--plan-muted);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.plan-side-field .text-input {
+  width: 100%;
+  min-width: 0;
+  height: 32px;
+  font-size: 13px;
+}
+
 .plan-side-checks h3 span,
 .plan-side-checks p {
   color: var(--plan-muted);

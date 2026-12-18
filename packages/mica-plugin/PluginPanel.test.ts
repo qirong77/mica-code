@@ -124,7 +124,7 @@ describe('normalizePluginPanelView', () => {
       ],
       actions: [{ id: 'pause.run1', label: '暂停', tone: 'primary' }],
     });
-    expect(normalizePluginPanelView({ plan: { title: 'Thread', items: [] } }).plan).toBeUndefined();
+    expect(normalizePluginPanelView({ plan: { title: 'Thread', items: [] } }).plan).toEqual({ title: 'Thread', items: [] });
     expect(normalizePluginPanelView({ plan: { title: '', items: [{ label: 'x' }] } }).plan).toBeUndefined();
   });
 

@@ -13,7 +13,6 @@ import type { ThreadRepository } from './repository.js';
 import type { ThreadBinding } from './state.js';
 import {
   clip,
-  NEW_THREAD_TEMPLATE,
   oneLine,
   parseRecentRecords,
   parseThreadSections,
@@ -139,23 +138,62 @@ async function boundView(
   };
 }
 
+/** 新建表单（名字 / 要干什么 / 关键路径 / 约束）→ 一份 thread.md。 */
+function threadMdFromFields(values: Record<string, string>): string {
+  const name = String(values.name ?? '').trim();
+  if (!name) throw new Error('先写名字：这个 Thread 叫什么');
+  const goal = String(values.goal ?? '').trim();
+  const paths = String(values.paths ?? '').trim();
+  const constraints = String(values.constraints ?? '').trim();
+  return [
+    `# ${name}`,
+    '',
+    '## 要干什么',
+    goal || '（还没写：这个 Thread 要反复做什么、怎样算做完）',
+    '',
+    '## 最近做了些什么',
+    '',
+    '## 关键路径',
+    paths || '-',
+    '',
+    '## 约束与验证',
+    constraints || '-',
+    '',
+    '## 资源',
+    '本机资源路径（不上传）；没有可删掉这一节。',
+    '',
+  ].join('\n');
+}
+
 function unboundView(threads: Thread[]): PluginPanelView {
-  // 未绑定时没有侧栏入口（清单 planTrigger: false，没有 tag）：面板只在「+」菜单点了「新建 Thread…」后被宿主打开，
-  // 里面是一份可直接编辑的 thread.md 模板；保存后新建并绑定（同时本会话固定）。submenu 供「+」菜单取条目。
+  // 未绑定没有侧栏入口（清单 planTrigger: false，没有 tag）：面板只在「+」菜单点了「新建 Thread…」后被宿主打开。
+  // 视图走计划侧栏的表单样式（没有验收清单：`plan.items` 为空，`PlanDetails` 跳过清单块），字段值随底部按钮提交。
   return {
     title: 'Thread',
-    subtitle: '新建 Thread',
-    status: { label: '未选择', tone: 'muted' },
+    status: { label: '新建', tone: 'accent' },
     sections: [
       {
         title: '新建 Thread',
-        text: '下面是一份 thread.md 模板：第一行 `# 名字` 是 Thread 名（必填），下面写清要干什么、关键路径与约束。点「编辑」改好后保存，会新建这个 Thread 并让本会话进入它（选定后本会话固定，不能更换）。',
+        text: '写清要干什么。创建后本会话固定在这个 Thread 上，不能更换。',
       },
       {
-        title: 'thread.md',
-        editor: { value: NEW_THREAD_TEMPLATE, action: 'create', editLabel: '编辑', saveLabel: '创建并进入' },
+        title: '基本信息',
+        fields: [
+          { key: 'name', label: '名字', placeholder: '比如：桌面端性能优化', value: '' },
+          { key: 'goal', label: '要干什么', placeholder: '这个 Thread 要反复做什么、怎样算做完', value: '' },
+          { key: 'paths', label: '关键路径', placeholder: '可以改的仓库或路径（可留空）', value: '' },
+          { key: 'constraints', label: '约束与验证', placeholder: '不能碰的东西、验证命令（可留空）', value: '' },
+        ],
       },
     ],
+    plan: {
+      title: 'Thread',
+      status: '新建',
+      tone: 'accent',
+      showProgress: false,
+      items: [],
+      actions: [{ id: 'create', label: '创建并进入', icon: 'check', tone: 'primary' }],
+    },
     submenu: menuForThreads(threads),
   };
 }
@@ -198,7 +236,7 @@ export function createThreadPanel(deps: ThreadPanelDeps): PluginPanelHandler {
       }
       let thread: Thread;
       try {
-        thread = await deps.repo.create(input.text ?? '');
+        thread = await deps.repo.create(threadMdFromFields(input.values ?? {}));
       } catch (error) {
         return { message: `新建 Thread 失败：${error instanceof Error ? error.message : String(error)}` };
       }
