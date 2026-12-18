@@ -7,7 +7,7 @@ import { createThreadPanel } from './panel.js';
 import { LocalThreadRepository } from './repository.js';
 import setup from './index.js';
 import { renderThreadPrompt } from './prompt.js';
-import { makeBinding, parseThreadArgs, restoreBinding } from './state.js';
+import { makeBinding, parseThreadArgs, restoreBinding, SNAPSHOT_REFRESH_MS } from './state.js';
 import {
   appendRecord,
   insertRecentLine,
@@ -481,9 +481,10 @@ describe('thread plugin setup', () => {
     } as never;
     setup(ctx);
 
-    // 桌面端不再在 turn:before 拦截 `/thread ...` 文本：模式只从「+」菜单选，CLI 走 /thread 命令
-    expect(hooks.has('turn:before')).toBe(false);
+    // turn:before 只做快照保鲜，不再拦截 `/thread ...` 文本（模式只从「+」菜单选，CLI 走 /thread 命令）
+    expect(hooks.has('turn:before')).toBe(true);
     const handler = commands.get('thread')!.handler;
+    const before = hooks.get('turn:before')!;
     const after = hooks.get('turn:after')!;
 
     // 1) /thread list 回一句列表
@@ -530,6 +531,27 @@ describe('thread plugin setup', () => {
     const thread = loadThread(dir, 'cloud-data-perf')!;
     expect(thread.recent).toHaveLength(count + 1);
     expect(thread.recent[0]!.summary).toBe('模型写的记录');
+
+    // 5) 快照保鲜：thread.md 最近更新不到 1 小时 → 不动快照（绑定那一刻那份，不含刚写的记录）
+    const bound = restoreBinding(saved.get(owner))!;
+    expect(bound.snapshot).not.toContain('模型写的记录');
+    expect(Date.now() - Date.parse(loadThread(dir, 'cloud-data-perf')!.meta.updatedAt)).toBeLessThan(
+      SNAPSHOT_REFRESH_MS,
+    );
+    await before({ owner });
+    expect(restoreBinding(saved.get(owner))!.snapshot).toBe(bound.snapshot);
+
+    // 6) 超过 1 小时没更新 → 用最新 thread.md 替换快照（boundAt 不变），下一轮提示词带新内容
+    const metaPath = join(dir, 'threads', 'cloud-data-perf', 'meta.json');
+    const meta = JSON.parse(readFileSync(metaPath, 'utf8'));
+    meta.updatedAt = new Date(Date.now() - SNAPSHOT_REFRESH_MS - 60_000).toISOString();
+    writeFileSync(metaPath, JSON.stringify(meta));
+    await before({ owner });
+    const refreshed = restoreBinding(saved.get(owner))!;
+    expect(refreshed.snapshot).toContain('模型写的记录');
+    expect(refreshed.snapshotHash).not.toBe(bound.snapshotHash);
+    expect(refreshed.boundAt).toBe(bound.boundAt);
+    expect(renderThreadPrompt(refreshed)).toContain('模型写的记录');
 
     if (envBefore.MICA_HOME === undefined) delete process.env.MICA_HOME;
     else process.env.MICA_HOME = envBefore.MICA_HOME;

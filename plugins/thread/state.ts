@@ -4,8 +4,10 @@ import { clip, type Thread } from './store.js';
 /**
  * 会话里保存的 Thread 绑定（`pluginState.thread`）。
  *
- * `snapshot` 是进入本次运行那一刻的 thread.md 快照：一次运行内注入内容不变（prompt 前缀
- * 稳定，也不受其它会话改文件的影响）；`snapshotHash` 用来给摘要卡做 revision。
+ * `snapshot` 是注入提示词的 thread.md 快照：默认在绑定那一刻拍下、之后保持不变（prompt
+ * 前缀稳定，也不受其它会话改文件的影响）；thread.md 闲置超过 1 小时（`SNAPSHOT_REFRESH_MS`）
+ * 后，下一轮开始前会用最新的 thread.md 替换它，让手动改过的内容也能进提示词。
+ * `snapshotHash` 用来比较两份快照是否不同。
  */
 export type ThreadBinding = {
   version: 1;
@@ -17,6 +19,8 @@ export type ThreadBinding = {
 };
 
 export const MAX_SNAPSHOT_CHARS = 6000;
+/** thread.md 最近更新时间超过这个时长（1 小时），下一轮就用最新的 thread.md 替换注入快照。 */
+export const SNAPSHOT_REFRESH_MS = 60 * 60 * 1000;
 
 export function makeBinding(thread: Thread, now = new Date()): ThreadBinding {
   const snapshot = clip(thread.threadMd, MAX_SNAPSHOT_CHARS);
@@ -29,6 +33,12 @@ export function makeBinding(thread: Thread, now = new Date()): ThreadBinding {
     snapshot,
     snapshotHash,
   };
+}
+
+/** 用最新的 thread.md 重建绑定里的快照（`boundAt` 保留第一次绑定的时间）。 */
+export function refreshBinding(binding: ThreadBinding, thread: Thread): ThreadBinding {
+  const bound = Date.parse(binding.boundAt);
+  return makeBinding(thread, Number.isFinite(bound) ? new Date(bound) : new Date());
 }
 
 export function restoreBinding(raw: unknown): ThreadBinding | undefined {

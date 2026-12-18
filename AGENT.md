@@ -36,7 +36,7 @@
 - 产品能力优先做成插件：内核里不出现具体插件名词，插件也不靠改别人的数据伪造界面。
 - 插件系统本身仍在迭代：现有 `PluginContext` 承载不了时先重构能力面，再在新机制上实现；不为单个插件在宿主里写死分支（见 `agent/plugins.md`）。
 - 不为旧形态保留兼容分支：改了数据形态、目录布局、协议字段或插件格式，就删掉旧的解析、回退与迁移代码；旧形态直接报「这个形态不再支持」，让用户重来。
-- prompt、skills 索引与工具描述参与 prompt cache 前缀，改时保持前缀稳定。
+- prompt、skills 索引与工具描述参与 prompt cache 前缀，改时保持前缀稳定。但**不必为缓存牺牲一切**：该更新的信息照常更新，只要求不做「每轮都动前缀」的频繁失效——会变的内容按低频阈值刷新（例如 Thread 快照在 `thread.md` 闲置超过 1 小时后才替换），并放在插件段末尾（order 大的一端）。
 - 文档与代码同次更新：改到 `agent/**` 的架构 / 路径 / 命令 / 配置 / 协议 / 流程 → 改对应文件；用户可见命令 → 根 `README.md`、`packages/mica-builtin-commands/README.md`、`apps/website/src/pages/docs/commands.astro`；公共 API → `packages/README.md` 与包 README；插件系统 → `plugins/README.md`。
 
 ## 2. 模块路由

@@ -13,7 +13,7 @@ export function renderThreadPrompt(binding: ThreadBinding | undefined): string {
   return [
     `# Thread · ${binding.name}`,
     '',
-    '你正在一个 Thread 运行中。下面是这个 thread 的 thread.md 全文（进入本次运行那一刻的快照）：',
+    '你正在一个 Thread 运行中。下面是这个 thread 的 thread.md 快照（最新内容可用 `thread_read` 读取）：',
     '',
     '<thread-md>',
     binding.snapshot,

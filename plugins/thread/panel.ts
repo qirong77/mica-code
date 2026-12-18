@@ -157,11 +157,11 @@ async function boundView(
       readError
         ? {
             title: '读取失败',
-            text: `读取 thread「${binding.threadId}」失败：${readError}。上面显示的是进入本次运行时的快照。`,
+            text: `读取 thread「${binding.threadId}」失败：${readError}。上面显示的是注入提示词的快照。`,
           }
         : {
             title: '文件缺失',
-            text: `找不到 thread「${binding.threadId}」的文件（thread.md 或 meta.json 缺失、损坏，或云端没有这份 thread）。上面显示的是进入本次运行时的快照；把文件补回来即可恢复。`,
+            text: `找不到 thread「${binding.threadId}」的文件（thread.md 或 meta.json 缺失、损坏，或云端没有这份 thread）。上面显示的是注入提示词的快照；把文件补回来即可恢复。`,
           },
     );
   }

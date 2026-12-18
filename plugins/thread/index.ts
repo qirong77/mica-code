@@ -1,9 +1,16 @@
 import type { PluginContext } from '@packages/mica-plugin/index.js';
-import type { RuntimeTurnAfterHookEvent } from '@packages/mica-runtime/index.js';
+import type { RuntimeTurnAfterHookEvent, RuntimeTurnBeforeHookEvent } from '@packages/mica-runtime/index.js';
 import { createThreadPanel } from './panel.js';
 import { renderThreadPrompt, THREAD_PROMPT_ORDER } from './prompt.js';
 import { createThreadRepository } from './repository.js';
-import { describeThreadList, makeBinding, parseThreadArgs, restoreBinding } from './state.js';
+import {
+  describeThreadList,
+  makeBinding,
+  parseThreadArgs,
+  refreshBinding,
+  restoreBinding,
+  SNAPSHOT_REFRESH_MS,
+} from './state.js';
 import { clip, oneLine, sectionBody } from './store.js';
 import { ThreadReadTool, ThreadRecordWriteTool } from './tools.js';
 
@@ -28,7 +35,8 @@ function messageText(content: unknown): string {
  * Thread：可复用的任务上下文。
  *
  * - 存储：`$MICA_HOME/threads/<id>/`（thread.md + records/ + meta.json），只存文本；
- * - 绑定：会话的 `pluginState.thread` 保存 thread.md 快照，一次运行内不变；
+ * - 绑定：会话的 `pluginState.thread` 保存 thread.md 快照；thread.md 闲置超过 1 小时后
+ *   每轮 `turn:before` 会用最新的 thread.md 替换它（1 小时内不动）；
  * - 读：绑定后把快照 + 操作约定注入提示词，工具 `thread_read` 按需读子文档与记录；
  * - 写：`thread_record_write` 写一条 record 并刷新 thread.md 的「最近记录」；
  *   模型未写时 `turn:after` 自动补记一条；
@@ -187,7 +195,39 @@ export default function setup(ctx: PluginContext): void {
     }),
   );
 
-  // 4) 收尾兜底：本轮模型没调用 thread_record_write 时，自动写一条最小记录。
+  // 4) 快照保鲜：thread.md 最近更新（meta.updatedAt）距今不到 1 小时就不动快照（前缀稳定）；
+  //    超过 1 小时（这个 thread 已经闲置）才用最新的 thread.md 替换，下一轮提示词直接带上新内容。
+  keep(
+    ctx.hooks.on<RuntimeTurnBeforeHookEvent>(
+      'turn:before',
+      async (event) => {
+        try {
+          const owner = event.owner;
+          const binding = bindingAt(owner);
+          if (!binding) return;
+          let thread;
+          try {
+            thread = await repo.load(binding.threadId);
+          } catch {
+            return;
+          }
+          if (!thread) return;
+          const updatedAt = Date.parse(thread.meta.updatedAt);
+          if (!Number.isFinite(updatedAt) || Date.now() - updatedAt < SNAPSHOT_REFRESH_MS) return;
+          const next = refreshBinding(binding, thread);
+          if (next.snapshot === binding.snapshot && next.name === binding.name) return;
+          state.set(next, owner);
+        } catch (error) {
+          ctx.logger?.warn('thread-snapshot-refresh', {
+            message: error instanceof Error ? error.message : String(error),
+          });
+        }
+      },
+      { pluginId: ctx.pluginId, priority: -100 },
+    ),
+  );
+
+  // 5) 收尾兜底：本轮模型没调用 thread_record_write 时，自动写一条最小记录。
   keep(
     ctx.hooks.on<RuntimeTurnAfterHookEvent>(
       'turn:after',
@@ -230,7 +270,7 @@ export default function setup(ctx: PluginContext): void {
     ),
   );
 
-  // 5) 桌面面板：输入框「+」菜单的 Thread 行打开它；绑定后输入框上方显示摘要卡。
+  // 6) 桌面面板：输入框「+」菜单的 Thread 行打开它；绑定后输入框上方显示摘要卡。
   const panelHandler = createThreadPanel({
     repo,
     currentBinding: () => bindingAt(),
