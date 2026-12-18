@@ -11,9 +11,9 @@
 
 ## 运行路径
 - 主仓库：/Users/qironglin/Desktop/mica-code
-  - 主要改动位：apps/desktop/src/host/cloud-session-client.js（云端客户端、轮询、租约）
-  - 相关：apps/desktop/src/host/stats-running*.js、packages/mica-config/settingsClient.ts
-  - 不要动：apps/session-service 的线上数据目录（只读巡检）
+- 主要改动位：apps/desktop/src/host/cloud-session-client.js（云端客户端、轮询、租约）
+- 相关：apps/desktop/src/host/stats-running*.js、packages/mica-config/settingsClient.ts
+- 不要动：apps/session-service 的线上数据目录（只读巡检）
 - 本机日志：~/Library/Logs/mica（JSONL，按日期分文件）
 - 云端服务：阿里云北京的 Session Service，运维方式见仓库 AGENT.md §3.3
 

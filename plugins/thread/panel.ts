@@ -127,11 +127,14 @@ async function boundView(
     },
     ...TEMPLATE_FIELDS.map((field) => {
       const body = bodyOf(field.section);
-      const value = field.type === 'list' ? pathItems(body).join('\n') : clip(body, 4000);
+      // 正文是 bullet 列表的小节（示例里的「约束与验证」就是这样）也按列表项铺开；
+      // 运行路径始终是列表。
+      const list = field.type === 'list' || /^\s*[-*]\s+/.test(body.trim());
+      const value = list ? pathItems(body).join('\n') : clip(body, 4000);
       return {
         key: field.key,
         label: field.label,
-        type: field.type,
+        type: list ? ('list' as const) : ('text' as const),
         value: clip(value, 4000),
         placeholder: field.placeholder,
         disabled: true,
@@ -142,10 +145,12 @@ async function boundView(
   for (const section of parsed) {
     if (section.title === RECENT_TITLE || !section.body) continue;
     if (TEMPLATE_FIELDS.some((field) => field.section === section.title)) continue;
-    sections.push({
-      title: clip(section.title, 60),
-      fields: [{ key: 'body', label: '', value: clip(section.body, 4000), disabled: true }],
-    });
+    // bullet 小节（遗留事项、资源…）也按列表项展示；其余照旧是一块禁用正文。
+    const list = /^\s*[-*]\s+/.test(section.body);
+    const field: PluginPanelField = list
+      ? { key: 'body', label: '', type: 'list', value: clip(pathItems(section.body).join('\n'), 4000), disabled: true }
+      : { key: 'body', label: '', value: clip(section.body, 4000), disabled: true };
+    sections.push({ title: clip(section.title, 60), fields: [field] });
   }
   if (!thread) {
     sections.push(

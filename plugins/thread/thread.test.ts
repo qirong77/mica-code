@@ -366,7 +366,10 @@ describe('thread panel', () => {
     // 其余小节（遗留事项、资源）也按模板铺开：分区标题 + 一只无标签的禁用字段
     expect(rest.map((section) => section.title)).toEqual(['遗留事项', '资源']);
     expect(rest.every((section) => section.fields?.length === 1 && section.fields[0]?.disabled === true)).toBe(true);
+    // bullet 小节按列表项展示（type: 'list'），值是一行一项
+    expect(rest.every((section) => section.fields?.[0]?.type === 'list')).toBe(true);
     expect(rest[0]?.fields?.[0]?.value).toContain('轮询间隔 2s → 3s');
+    expect(basic?.fields?.[2]?.value?.split('\n').length).toBeGreaterThan(1);
     expect(view.sections?.every((section) => !section.markdown && !section.items)).toBe(true);
     // 已绑定后会话固定：底部只有「最新记录」，没有退出或切换
     expect(view.plan?.actions?.map((action) => action.id)).toEqual(['latest']);

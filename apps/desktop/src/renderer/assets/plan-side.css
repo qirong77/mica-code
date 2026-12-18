@@ -11,14 +11,14 @@
 }
 
 /* 侧栏左边缘的拖拽手柄：贴着边框、指针可拖（`usePaneWidth` 的 separatorProps 给它
-   指针捕获与方向键微调、双击复位）。窄屏跟随抽屉形态，不参与拖拽。 */
+   指针捕获与方向键微调、双击复位）。只改宽度，不占内容区的留白。窄屏不参与拖拽。 */
 .plan-side-resizer {
   position: absolute;
   z-index: 2;
   top: 0;
   bottom: 0;
   left: 0;
-  width: 8px;
+  width: 6px;
   cursor: col-resize;
   touch-action: none;
 }
@@ -53,8 +53,8 @@
 .chat-plugin-dock.plan-side {
   --plan-border: color-mix(in srgb, var(--color-fg) 11%, transparent);
   --plan-muted: var(--color-fg-muted);
-  --plan-gutter: 12px;
-  --plan-card-radius: 10px;
+  /* 每个区块的左右内边距：标题、正文、底部按钮共用它，文字落在同一条竖线上。 */
+  --plan-inset: 16px;
   font: 13px/20px var(--font-sans, system-ui, sans-serif);
   background: var(--color-canvas);
   border-color: var(--plan-border);
@@ -62,7 +62,7 @@
 
 .plan-side .chat-plugin-dock-head {
   min-height: 48px;
-  padding: 10px var(--plan-gutter) 10px 16px;
+  padding: 10px var(--plan-inset);
   border-color: var(--plan-border);
 }
 
@@ -73,29 +73,43 @@
   color: var(--color-fg-max);
 }
 
+.plan-side .chat-plugin-feedback {
+  flex: none;
+  padding: 8px var(--plan-inset) 0;
+  font-size: 12px;
+  line-height: 18px;
+  white-space: normal;
+}
+
 .plan-side-scroll {
   min-height: 0;
   flex: 1;
   overflow-y: auto;
   overscroll-behavior: contain;
-  background: var(--color-panel);
+  background: var(--color-canvas);
 }
 
+/* 区块整幅铺满侧栏：没有外边距、没有圆角卡片，区块之间只用一条细线分隔。
+   侧栏宽度可以拖，留白跟着宽度变只会让内容更挤/更松，这里固定成同一条竖线。 */
 .plan-side-content.mica-config-ui {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 10px;
-  padding: var(--plan-gutter);
+  gap: 0;
+  padding: 0;
   font-size: 13px;
   line-height: 20px;
   overflow-wrap: anywhere;
 }
 
 .plan-side-content section {
-  padding: 12px 14px;
-  border: 1px solid var(--plan-border);
-  border-radius: var(--plan-card-radius);
-  background: var(--color-canvas);
+  padding: 14px var(--plan-inset);
+  border-top: 1px solid var(--plan-border);
+  background: transparent;
+}
+
+.plan-side-content section:first-child {
+  padding-top: 12px;
+  border-top: 0;
 }
 
 .plan-side-content h3 {
@@ -117,7 +131,7 @@
 
 .plan-side-fields {
   display: grid;
-  gap: 12px;
+  gap: 10px;
 }
 
 .plan-side-field {
@@ -146,7 +160,7 @@
   min-height: 32px;
   width: 100%;
   min-width: 0;
-  padding: 5px 12px;
+  padding: 6px 10px;
   border: 1px solid transparent;
   border-radius: 6px;
   background: var(--color-fill-2);
@@ -172,7 +186,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
 }
 
 .plan-side-list-row .text-input {
@@ -186,11 +200,12 @@
 .plan-side-list-actions {
   display: flex;
   align-items: center;
+  margin-inline-start: -8px;
 }
 
 .plan-side-field-value.plan-side-list-items {
   margin: 0;
-  padding-inline-start: 28px;
+  padding-inline-start: 26px;
   list-style: disc;
 }
 
@@ -232,7 +247,7 @@
 .plan-side-checks ol {
   display: grid;
   gap: 12px;
-  margin: 12px 0 0;
+  margin: 10px 0 0;
   padding: 0;
   list-style: none;
 }
@@ -281,7 +296,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  padding: var(--plan-gutter);
+  padding: 10px var(--plan-inset);
   border-top: 1px solid var(--plan-border);
 }
 
