@@ -2,7 +2,7 @@
 
 [Goal](goal/README.md) 在常驻会话中提供 `/goal` 和右侧目标面板（`desktop.panel.plan` 与 `view.plan`），按实际证据独立验收，自动修复目标内遗漏。插件通过 `turn:before` 的 `control` 绑定本轮 `TurnPolicy`，使用会话插件状态保存目标。面板动作返回 `compose` 和 `composePrefix: true` 可以给现有输入加命令前缀，保留未发送的内容。
 
-[Thread](thread/README.md) 把一类反复要做的任务收成 `$MICA_HOME/threads/<id>/` 下的文本目录（`thread.md` + `records/` + `meta.json`）：`/thread <名字> [要求]`（Mode 补全）或「+」菜单选中后，每轮注入 `thread.md` 快照，收尾用 `thread_record_write`（模型没写时由 `turn:after` 兜底）追加一条记录并刷新「最近做了些什么」索引。桌面用计划侧栏（`desktop.panel.plan` 与 `view.plan`）展示，清单小节是最近记录、底部是「最新记录」与「退出模式」按钮；「+」菜单里 Thread 行展开二级菜单（`desktop.panel.submenu` 与 `view.submenu`），直接选 Thread 或退出模式。只存文本：本地模式读写 `$MICA_HOME/threads/`，云模式存到 Session Service 的 thread 文档（`/v1/threads`，带 revision CAS）。
+[Thread](thread/README.md) 把一类反复要做的任务收成 `$MICA_HOME/threads/<id>/` 下的文本目录（`thread.md` + `records/` + `meta.json`）：`/thread <名字> [要求]`（Mode 补全）或「+」菜单选中后，每轮注入 `thread.md` 快照，收尾用 `thread_record_write`（模型没写时由 `turn:after` 兜底）追加一条记录并刷新「最近做了些什么」索引。桌面用计划侧栏（`desktop.panel.plan` 与 `view.plan`）展示，清单小节是最近记录、底部只有「最新记录」按钮；「+」菜单里 Thread 行展开二级菜单（`desktop.panel.submenu` 与 `view.submenu`）选 Thread，绑定后本会话固定（不能退出或切换），并在输入框下方动作栏显示 Thread 名标签（`desktop.panel.tag` + `view.tag`）。只存文本：本地模式读写 `$MICA_HOME/threads/`，云模式存到 Session Service 的 thread 文档（`/v1/threads`，带 revision CAS）。
 
 这里的每个目录都是一个随产品分发的插件。`packages/mica-official-plugins` 把它们静态登记成
 插件目录（清单来自各自的 `plugin.json`，入口来自各自的 `index.ts`），所以编译后的单二进制
@@ -1053,6 +1053,9 @@ ctx.desktop.panel({
   不想要「+」菜单里那一行就写 `"panel": { "menu": false }`（默认 `true`）：**只关这一行**，
   抽屉、快捷按钮、状态行与设置页里的「打开面板」都不受影响（Subagent 就是这样：派活走工具
   与侧栏子会话，抽屉只是偶尔看一眼）。
+  清单写 `"panel": { "tag": true }` 时视图可以给出 `view.tag`（`{ label, icon?, title? }`，`icon` 取
+  `PLUGIN_PANEL_ICONS`，缺省用插件清单图标）：输入框下方动作栏里、角色选择器旁边显示一枚只读 chip，
+  点了打开这个插件的面板。插件只要它也得被轮询视图。
   清单写 `"panel": { "submenu": true }` 时「+」菜单里这一行是**二级菜单的入口**：右侧展开
   `view.submenu`（`{ items: [{ action, key?, label, hint?, selected?, disabled?, tone? }], note? }`，
   最多 12 条），点一行调用它的 `action`（带 `key`），成功后宿主打开这个插件的侧栏看结果。

@@ -681,8 +681,11 @@ describe('AgentRuntime tool status', () => {
         `<system>\n${applyBrandTemplate(DEFAULT_SYSTEM_PROMPT).trim()}\n</system>\n\n<role>\nReview carefully.\n</role>`,
       ),
     ).toBe(true);
-    agent.setRole('default');
-    const defaultPrompt = agent.buildSystemPrompt();
+    // 角色一旦确定（不是默认角色）就在本会话内固定：切回默认角色也会被拒绝。
+    expect(() => agent.setRole('default')).toThrow(/locked/i);
+    expect(agent.role).toBe('reviewer');
+    const fresh = new AgentRuntime();
+    const defaultPrompt = fresh.buildSystemPrompt();
     expect(defaultPrompt.startsWith(`<system>\n${applyBrandTemplate(DEFAULT_SYSTEM_PROMPT).trim()}\n</system>`)).toBe(
       true,
     );

@@ -760,6 +760,35 @@ html[data-appearance='light'] .chat-composer-input :is(.composer-skill, .compose
 .main-chat .composer-role-picker { max-width: min(100%, 180px); }
 .main-chat .composer-model-picker { max-width: min(100%, 320px); }
 .main-chat .composer-role-picker .arco-select-prefix { margin-right: 4px; color: inherit; }
+/* 输入框下方动作栏里的插件小标签（view.tag）：和角色选择器并排的只读 chip，点了打开该插件的面板。 */
+.main-chat .composer-mode-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: min(100%, 220px);
+  height: var(--chat-control-height);
+  padding: 0 8px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--color-panel-hi);
+  color: var(--color-fg-soft);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.main-chat .composer-mode-tag:hover {
+  background: var(--color-active);
+  color: var(--color-fg-strong);
+}
+.main-chat .composer-mode-tag svg { flex: none; }
+.main-chat .composer-mode-tag-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .main-chat .composer-role-option { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
 .main-chat .composer-role-option small { overflow: hidden; color: var(--color-fg-muted); text-overflow: ellipsis; white-space: nowrap; }
 

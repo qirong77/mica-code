@@ -58,10 +58,18 @@ export default function setup(ctx: PluginContext): void {
   /** 本轮是 `/thread` 的本地回复（没有调用模型），`turn:after` 不写记录。 */
   const localReplies = new WeakSet<object>();
 
+  // 会话一旦绑定 Thread 就固定下来：本会话内不能换成别的，也不能退出（要换就新开会话）。
   const bind = async (
     threadId: string,
     owner?: unknown,
   ): Promise<{ ok: true; name: string } | { ok: false; message: string }> => {
+    const existing = bindingAt(owner);
+    if (existing) {
+      if (existing.threadId !== threadId) {
+        return { ok: false, message: `当前会话的 Thread 已固定为「${existing.name}」，本会话内不能更换。` };
+      }
+      return { ok: true, name: existing.name };
+    }
     let thread;
     try {
       thread = await repo.load(threadId);
@@ -71,9 +79,6 @@ export default function setup(ctx: PluginContext): void {
     if (!thread) return { ok: false, message: `找不到 Thread：${threadId}。用 /thread list 查看可选项。` };
     state.set(makeBinding(thread), owner);
     return { ok: true, name: thread.name };
-  };
-  const unbind = (owner?: unknown) => {
-    state.clear(owner);
   };
 
   type ParsedOutcome = { reply: string } | { bound: { name: string; threadId: string; request: string } };
@@ -101,14 +106,23 @@ export default function setup(ctx: PluginContext): void {
     }
     if (parsed.action === 'list') return { reply: describeThreadList(threads, bindingAt(owner)?.threadId) };
     if (parsed.action === 'off') {
-      unbind(owner);
-      return { reply: '已退出 Thread 模式。' };
+      const binding = bindingAt(owner);
+      if (!binding) return { reply: '当前会话没有绑定 Thread，不需要退出。' };
+      return { reply: `当前会话的 Thread 已固定为「${binding.name}」，本会话内不能退出或更换。` };
     }
     if (parsed.action === 'unknown') {
       const names = threads.map((thread) => thread.name).join('、');
       return {
         reply: `找不到 Thread：${clip(parsed.text, 40)}。${names ? `可选项：${names}` : '还没有 Thread。'}`,
       };
+    }
+    const existing = bindingAt(owner);
+    if (existing) {
+      if (existing.threadId !== parsed.threadId) {
+        return { reply: `当前会话的 Thread 已固定为「${existing.name}」，本会话内不能更换。` };
+      }
+      if (!parsed.request) return { reply: `当前会话的 Thread 已固定为「${existing.name}」。` };
+      return { bound: { name: existing.name, threadId: existing.threadId, request: parsed.request } };
     }
     const bound = await bind(parsed.threadId, owner);
     if (!bound.ok) return { reply: bound.message };
@@ -258,7 +272,6 @@ export default function setup(ctx: PluginContext): void {
     repo,
     currentBinding: () => bindingAt(),
     bind: (threadId) => bind(threadId),
-    unbind: () => unbind(),
   });
   const panelRegistration = ctx.desktop?.panel?.(panelHandler);
   if (panelRegistration) keep(panelRegistration);

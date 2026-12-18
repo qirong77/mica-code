@@ -112,6 +112,19 @@ export type PluginPanelSubmenu = {
 };
 
 /**
+ * 输入框下方动作栏里的插件小标签（角色选择器旁边）。
+ *
+ * 用来告诉用户「这个会话当前生效着哪个插件的模式」（例如 Thread 的名字）。标签只读，
+ * 点了打开这个插件自己的面板；内容由视图给，清单只声明 `desktop.panel.tag: true`。
+ */
+export type PluginPanelComposerTag = {
+  label: string;
+  icon?: PluginPanelIcon;
+  /** 悬停说明（如「本会话的角色/模式已固定」）。 */
+  title?: string;
+};
+
+/**
  * 按钮上能用的图标（单一事实来源，页面与清单校验共用）。
  *
  * 插件写不了样式，也不该自己引一套图标库：清单里只写名字，画哪一个由宿主决定。这一组
@@ -401,6 +414,8 @@ export type PluginPanelView = {
   plan?: PluginPanelPlan;
   /** 「+」菜单那一行展开的二级菜单（清单 `desktop.panel.submenu: true` 时使用）。 */
   submenu?: PluginPanelSubmenu;
+  /** 输入框下方动作栏里的小标签（清单 `desktop.panel.tag: true` 时使用）。 */
+  tag?: PluginPanelComposerTag;
   /** 常驻在快捷按钮上方的摘要卡片，无需额外清单开关。 */
   cards?: PluginPanelCard[];
   sections?: PluginPanelSection[];
@@ -1214,6 +1229,7 @@ export function normalizePluginPanelView(input: unknown, fallbackTitle = '插件
   const shortcuts = viewShortcutsOf(raw.shortcuts);
   const plan = planOf(raw.plan);
   const submenu = submenuOf(raw.submenu);
+  const tag = tagOf(raw.tag);
   const cards = cardsOf(raw.cards);
   const statusBarRaw = record(raw.statusBar);
   const statusBarLabel = text(statusBarRaw.label, 40);
@@ -1242,6 +1258,7 @@ export function normalizePluginPanelView(input: unknown, fallbackTitle = '插件
     ...(shortcuts ? { shortcuts } : {}),
     ...(plan ? { plan } : {}),
     ...(submenu ? { submenu } : {}),
+    ...(tag ? { tag } : {}),
     ...(cards ? { cards } : {}),
   };
 }
@@ -1338,6 +1355,15 @@ function planOf(input: unknown): PluginPanelPlan | null {
     items: uniqueItems,
     ...(actions.length > 0 ? { actions } : {}),
   };
+}
+
+function tagOf(input: unknown): PluginPanelComposerTag | null {
+  const raw = record(input);
+  const label = text(raw.label, 40);
+  if (!label) return null;
+  const tagIcon = isPluginPanelIcon(raw.icon) ? raw.icon : undefined;
+  const title = text(raw.title, 120);
+  return { label, ...(tagIcon ? { icon: tagIcon } : {}), ...(title ? { title } : {}) };
 }
 
 function submenuOf(input: unknown): PluginPanelSubmenu | null {

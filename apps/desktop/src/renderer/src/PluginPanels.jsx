@@ -67,6 +67,7 @@ import {
   panelNeedsQuickbarView,
   pluginPanelCards,
   pluginPanelPlans,
+  pluginPanelComposerTags,
   pluginPanelTabs,
   pluginQuickbarItems,
   quickbarMenuItems,
@@ -435,6 +436,7 @@ function PluginSummaryCard({ card, panel, busy, onRun, onImpression }) {
 export function PluginQuickBar({
   summaryHost,
   onPlansChange,
+  onComposerTagsChange,
   running = false,
   nodeId,
   sessionId,
@@ -476,6 +478,7 @@ export function PluginQuickBar({
   const [statusBars, setStatusBars] = useState({})
   const [cardViews, setCardViews] = useState(null)
   const [planViews, setPlanViews] = useState(null)
+  const [tagViews, setTagViews] = useState(null)
   // 去重集合贯穿组件生命周期；切角色、轮询、卡片重新挂载都不会重复记同一版本。
   const impressions = useRef(new Set())
   const context = panelViewContext(nodeId, sessionId, cwd, role)
@@ -592,6 +595,18 @@ export function PluginQuickBar({
               plans: { ...(current?.scope === scope ? current.plans : {}), [panel.id]: plan }
             }
           })
+          setTagViews((current) => {
+            const tag = view.tag || null
+            if (
+              current?.scope === scope &&
+              JSON.stringify(current.tags[panel.id] || null) === JSON.stringify(tag)
+            )
+              return current
+            return {
+              scope,
+              tags: { ...(current?.scope === scope ? current.tags : {}), [panel.id]: tag }
+            }
+          })
           // 没有按钮时清成空数组：视图不再给那几个按钮，这一排就该收起来。内容没变就不换
           // 引用——这一份直接决定 `items` 要不要重算，30 秒一次的轮询不该让整排重渲染。
           setRuntimeShortcuts((current) => {
@@ -651,6 +666,7 @@ export function PluginQuickBar({
     setRuntimeShortcuts({})
     setCardViews(null)
     setPlanViews(null)
+    setTagViews(null)
     setPending('')
     setFeedback('')
   }, [context, clearHover])
@@ -715,6 +731,8 @@ export function PluginQuickBar({
   cardsRef.current = cardViews
   const planViewsRef = useRef(null)
   planViewsRef.current = planViews
+  const tagViewsRef = useRef(null)
+  tagViewsRef.current = tagViews
   useEffect(() => {
     if (!pageVisible || !nodeId) return undefined
     const wasRunning = previousRun.current
@@ -723,11 +741,12 @@ export function PluginQuickBar({
     let active = true
     const refresh = async (cardsOnly) => {
       for (const panel of panels) {
-        if (!panel.dynamicShortcuts && !panel.plan) continue
+        if (!panel.dynamicShortcuts && !panel.plan && !panel.tag) continue
         if (
           cardsOnly &&
           !cardsRef.current?.cards?.[panel.id]?.length &&
-          !planViewsRef.current?.plans?.[panel.id]
+          !planViewsRef.current?.plans?.[panel.id] &&
+          !tagViewsRef.current?.tags?.[panel.id]
         )
           continue
         await scope.inflight.get(`${context}\u0000${panel.id}`)
@@ -797,6 +816,13 @@ export function PluginQuickBar({
   useEffect(() => {
     onPlansChange?.(plans)
   }, [onPlansChange, plans])
+  const composerTags = useMemo(
+    () => pluginPanelComposerTags(panels, tagViews?.scope === scope ? tagViews.tags : {}),
+    [panels, tagViews, scope]
+  )
+  useEffect(() => {
+    onComposerTagsChange?.(composerTags)
+  }, [onComposerTagsChange, composerTags])
 
   // 每个会话首次出现计划时打开侧栏。用户主动关闭后，轮询不再抢回焦点。
   const openedPlan = useRef(null)

@@ -28,7 +28,8 @@ import {
   sectionDrafts,
   writePanelView,
   writeMenuCache,
-  selectPluginPanels
+  selectPluginPanels,
+  pluginPanelComposerTags
 } from './plugin-panels'
 
 test('action refresh updates untouched fields in other sections while preserving real edits', () => {
@@ -254,6 +255,7 @@ describe('selectPluginPanels', () => {
         status: false,
         plan: false,
         submenu: false,
+        tag: false,
         dynamicShortcuts: false,
         shortcuts: []
       }
@@ -267,6 +269,27 @@ describe('selectPluginPanels', () => {
     )
     expect(panels[0].submenu).toBe(true)
     expect(panels[0].plan).toBe(true)
+  })
+
+  test('carries tag through and aggregates composer tags by plugin', () => {
+    const panels = selectPluginPanels(
+      [plugin({ desktopPanel: { label: 'Thread', roles: [], tag: true, plan: true } })],
+      'default'
+    )
+    expect(panels[0].tag).toBe(true)
+    expect(
+      pluginPanelComposerTags(panels, {
+        'user.demand-dev': { label: '云服务端数据性能优化', title: 'Thread · 本会话已固定' }
+      })
+    ).toEqual([
+      {
+        panel: panels[0],
+        key: 'user.demand-dev',
+        tag: { label: '云服务端数据性能优化', title: 'Thread · 本会话已固定' }
+      }
+    ])
+    expect(pluginPanelComposerTags(panels, {})).toEqual([])
+    expect(pluginPanelComposerTags(panels, { 'user.demand-dev': { label: '' } })).toEqual([])
   })
 
   test('carries dynamicShortcuts through so the bar knows it has to ask the view', () => {

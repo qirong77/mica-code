@@ -875,6 +875,10 @@ export class AgentRuntime {
     const role = micaAgent.roles.get(roleName);
     if (!role) throw new Error(`Role not found: ${roleName || '(empty)'}`);
     if (role.name === this.currentRole) return;
+    // 会话一旦确定了角色（不是默认角色）就固定下来，本会话内不能再改；要换角色请新开会话。
+    if (this.currentRole !== DEFAULT_ROLE_NAME) {
+      throw new Error(`Session role is locked to "${this.currentRole}"; open a new session to use another role`);
+    }
 
     const previousSnapshot = this.client?.getSnapshot();
     this.currentRole = role.name;
@@ -888,6 +892,9 @@ export class AgentRuntime {
     if (this.isRunning) throw new Error('Cannot switch role while agent is running');
     const role = configuredDefaultRole();
     if (role === this.currentRole) return;
+    if (this.currentRole !== DEFAULT_ROLE_NAME) {
+      throw new Error(`Session role is locked to "${this.currentRole}"; open a new session to use another role`);
+    }
     this.currentRole = role;
     this.recreateClient();
   }

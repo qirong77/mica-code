@@ -25,8 +25,8 @@ export type ThreadPanelDeps = {
   repo: ThreadRepository;
   /** 当前会话绑定的 Thread（面板视图与动作都作用在它上面）。 */
   currentBinding(): ThreadBinding | undefined;
+  /** 绑定并锁定；已有绑定时同一个 Thread 返回成功、别的 Thread 返回拒绝原因（本会话不能更换）。 */
   bind(threadId: string): Promise<{ ok: true; name: string } | { ok: false; message: string }>;
-  unbind(): void;
 };
 
 function taskLine(thread: Thread): string {
@@ -51,16 +51,31 @@ function recordItems(entries: ThreadRecentEntry[], fallbackText: string): Plugin
   }));
 }
 
-/** 「+」菜单里 Thread 的二级菜单：直接列出 Thread 选一个，已绑定时标出当前项并可退出。 */
-function menuForThreads(threads: Thread[], boundId?: string): PluginPanelSubmenu {
+/**
+ * 「+」菜单里 Thread 的二级菜单：未绑定时列出全部 Thread 选一个；已绑定时会话固定在这个
+ * Thread 上，只回显当前项（不可点、没有退出或切换）。
+ */
+function menuForThreads(threads: Thread[], binding?: ThreadBinding): PluginPanelSubmenu {
+  if (binding) {
+    return {
+      items: [
+        {
+          action: 'bind',
+          key: binding.threadId,
+          label: clip(binding.name, 60),
+          hint: '已固定',
+          selected: true,
+          disabled: true,
+        },
+      ],
+    };
+  }
   const items: PluginPanelSubmenuItem[] = threads.map((thread) => ({
     action: 'bind',
     key: thread.id,
     label: clip(thread.name, 60),
     hint: clip(taskLine(thread), 48),
-    ...(thread.id === boundId ? { selected: true } : {}),
   }));
-  if (boundId) items.push({ action: 'off', label: '退出 Thread 模式', tone: 'danger' });
   return items.length ? { items } : { note: '还没有 Thread。在 $MICA_HOME/threads/ 下放一个 thread 目录。' };
 }
 
@@ -96,9 +111,9 @@ async function boundView(
   }
   if (!sections.length) sections.push({ title: 'thread.md', text: clip(threadMd, 6000) });
 
+  // 会话的 Thread 已固定：底部只有「最新记录」，没有退出或切换（要换 Thread 请新开会话）。
   const actions: PluginPanelAction[] = [];
   if (entries.length) actions.push({ id: 'latest', label: '最新记录', icon: 'external' });
-  actions.push({ id: 'off', label: '退出模式', icon: 'close', tone: 'danger' });
 
   return {
     title: 'Thread',
@@ -114,7 +129,10 @@ async function boundView(
       items: recordItems(entries, '还没有记录：本轮收尾时写入第一条'),
       actions,
     },
-    submenu: menuForThreads(threads, binding.threadId),
+    submenu: menuForThreads(threads, binding),
+    // 输入框下方动作栏的小标签（角色选择器旁边）：显示当前 Thread 名，点了打开这个侧栏。
+    // 图标用插件清单里的图标（宿主在 tag.icon 缺省时回退到 panel.icon）
+    tag: { label: clip(binding.name, 40), title: 'Thread · 本会话已固定，不能更换' },
   };
 }
 
@@ -198,11 +216,11 @@ export function createThreadPanel(deps: ThreadPanelDeps): PluginPanelHandler {
         message: result.ok ? `已进入 Thread：${result.name}` : result.message,
       };
     }
-    if (id === 'off') {
-      deps.unbind();
-      return { message: '已退出 Thread 模式。' };
-    }
     const binding = deps.currentBinding();
+    if (id === 'off') {
+      if (!binding) return { message: '当前会话没有绑定 Thread。' };
+      return { message: `当前会话的 Thread 已固定为「${binding.name}」，本会话内不能退出或更换。` };
+    }
     if (!binding) return { message: '当前会话没有绑定 Thread。' };
     if (id === 'latest') {
       let thread: Thread | undefined;

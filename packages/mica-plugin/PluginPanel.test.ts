@@ -170,6 +170,20 @@ describe('normalizePluginPanelView', () => {
     expect(normalizePluginPanelView({ submenu: { items: [], note: '' } }).submenu).toBeUndefined();
   });
 
+  it('normalizes a composer tag (label/title/icon) for the action bar', () => {
+    expect(
+      normalizePluginPanelView({
+        tag: { label: ' 云服务端数据性能优化 ', icon: 'layers', title: ' 已固定 ' },
+      }).tag,
+    ).toEqual({ label: '云服务端数据性能优化', title: '已固定' });
+    expect(normalizePluginPanelView({ tag: { label: 'x', icon: 'play' } }).tag).toEqual({
+      label: 'x',
+      icon: 'play',
+    });
+    expect(normalizePluginPanelView({ tag: { label: '   ' } }).tag).toBeUndefined();
+    expect(normalizePluginPanelView({ tag: { label: { bad: true } } }).tag).toBeUndefined();
+  });
+
   it('keeps rows, items, fields and actions', () => {
     const view = normalizePluginPanelView({
       title: '需求开发',

@@ -23,7 +23,8 @@
       "label": "Thread",
       "menu": true,
       "plan": true,
-      "submenu": true
+      "submenu": true,
+      "tag": true
     }
   }
 }

@@ -39,6 +39,15 @@ function seed(dir: string, id = 'cloud-data-perf'): void {
   }
 }
 
+/** 用示例内容在另一个 id 下建一份 thread（可改显示名）。 */
+function seedThread(dir: string, id: string, name: string): void {
+  seed(dir, id);
+  const metaPath = join(dir, 'threads', id, 'meta.json');
+  const meta = JSON.parse(readFileSync(metaPath, 'utf8'));
+  meta.name = name;
+  writeFileSync(metaPath, `${JSON.stringify(meta, null, 2)}\n`);
+}
+
 afterEach(() => {
   for (const dir of homes.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
@@ -231,13 +240,16 @@ describe('thread panel', () => {
       repo: new LocalThreadRepository(dir),
       currentBinding: () => binding,
       bind: async (threadId) => {
+        if (binding) {
+          if (binding.threadId !== threadId) {
+            return { ok: false as const, message: `当前会话的 Thread 已固定为「${binding.name}」，本会话内不能更换。` };
+          }
+          return { ok: true as const, name: binding.name };
+        }
         const thread = loadThread(dir, threadId);
         if (!thread) return { ok: false as const, message: '找不到' };
         binding = makeBinding(thread);
         return { ok: true as const, name: thread.name };
-      },
-      unbind: () => {
-        binding = undefined;
       },
     });
     return { handler, binding: () => binding };
@@ -257,6 +269,7 @@ describe('thread panel', () => {
     expect(view.plan?.items?.[0]).toMatchObject({ key: 'cloud-data-perf', label: '云服务端数据性能优化' });
     expect(view.plan?.actions?.[0]).toMatchObject({ id: 'bind', key: 'cloud-data-perf' });
     expect(view.submenu?.items?.[0]).toMatchObject({ action: 'bind', key: 'cloud-data-perf', label: '云服务端数据性能优化' });
+    expect(view.tag).toBeUndefined();
     const result = (await panel.handler.action({ action: 'bind', key: 'cloud-data-perf' })) as PluginPanelActionResult;
     expect(result.message).toContain('已进入 Thread');
     expect(panel.binding()?.threadId).toBe('cloud-data-perf');
@@ -287,23 +300,33 @@ describe('thread panel', () => {
       '资源',
     ]);
     expect(view.sections?.every((section) => Boolean(section.text) && !section.markdown && !section.items)).toBe(true);
-    expect(view.plan?.actions?.map((action) => action.id)).toEqual(['latest', 'off']);
-    expect(view.plan?.actions?.find((action) => action.id === 'off')).toMatchObject({ icon: 'close', tone: 'danger' });
-    // 「+」菜单二级菜单：列出全部 Thread，当前项打勾，末尾是退出模式
-    expect(view.submenu?.items?.[0]).toMatchObject({ action: 'bind', key: 'cloud-data-perf', selected: true });
-    expect(view.submenu?.items?.at(-1)).toMatchObject({ action: 'off', label: '退出 Thread 模式', tone: 'danger' });
+    // 已绑定后会话固定：底部只有「最新记录」，没有退出或切换
+    expect(view.plan?.actions?.map((action) => action.id)).toEqual(['latest']);
+    // 「+」菜单二级菜单只回显固定的那一项（不可点），没有退出或切换到别的 Thread
+    expect(view.submenu?.items).toEqual([
+      { action: 'bind', key: 'cloud-data-perf', label: '云服务端数据性能优化', hint: '已固定', selected: true, disabled: true },
+    ]);
+    // 输入框下方动作栏的小标签：角色选择器旁边显示当前 Thread 名
+    expect(view.tag).toEqual({ label: '云服务端数据性能优化', title: 'Thread · 本会话已固定，不能更换' });
   });
 
-  it('latest 打开最新一条记录，off 退出模式', async () => {
+  it('latest 打开最新一条记录；已绑定的会话不能退出或换 Thread', async () => {
     const dir = home();
     seed(dir);
+    seedThread(dir, 'other-thread', '另一个线程');
     const panel = panelFor(dir, makeBinding(loadThread(dir, 'cloud-data-perf')!));
     const dialog = (await panel.handler.action({ action: 'latest' })) as PluginPanelActionResult;
     expect(dialog.dialog?.title).toBe('2026-12-18-1756-eqjqrh.md');
     expect(dialog.dialog?.markdown).toContain('断连时租约轮询');
     const off = (await panel.handler.action({ action: 'off' })) as PluginPanelActionResult;
-    expect(off.message).toContain('已退出');
-    expect(panel.binding()).toBeUndefined();
+    expect(off.message).toContain('固定');
+    expect(panel.binding()?.threadId).toBe('cloud-data-perf');
+    const other = (await panel.handler.action({ action: 'bind', key: 'other-thread' })) as PluginPanelActionResult;
+    expect(other.message).toContain('不能更换');
+    expect(panel.binding()?.threadId).toBe('cloud-data-perf');
+    const again = (await panel.handler.action({ action: 'bind', key: 'cloud-data-perf' })) as PluginPanelActionResult;
+    expect(again.message).toContain('已进入 Thread');
+    expect(panel.binding()?.threadId).toBe('cloud-data-perf');
   });
 
   it('surfaces a missing thread directory instead of throwing', async () => {
@@ -391,6 +414,20 @@ describe('thread plugin setup', () => {
     expect(restoreBinding(saved.get(owner))?.threadId).toBe('cloud-data-perf');
     await after({ owner, outcome: 'completed', input: { text: '/thread 云服务端数据性能优化' } });
     expect(loadThread(dir, 'cloud-data-perf')!.recent).toHaveLength(3);
+
+    // 2b) 绑定后本会话固定：/thread off 与换成别的 Thread 都只回拒绝，绑定不变
+    seedThread(dir, 'other-thread', '另一个线程');
+    policy = undefined;
+    await before({ owner, control, input: { source: 'ui', text: '/thread off' } });
+    expect((await policy!.prepare(signal)).reply).toContain('不能退出或更换');
+    expect(restoreBinding(saved.get(owner))?.threadId).toBe('cloud-data-perf');
+    await after({ owner, outcome: 'completed', input: { text: '/thread off' } });
+
+    policy = undefined;
+    await before({ owner, control, input: { source: 'ui', text: '/thread 另一个线程' } });
+    expect((await policy!.prepare(signal)).reply).toContain('不能更换');
+    expect(restoreBinding(saved.get(owner))?.threadId).toBe('cloud-data-perf');
+    await after({ owner, outcome: 'completed', input: { text: '/thread 另一个线程' } });
 
     // 3) 绑定后的普通一轮：模型没写记录 → 兜底写一条
     policy = undefined;

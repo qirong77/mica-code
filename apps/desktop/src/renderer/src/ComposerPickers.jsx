@@ -321,13 +321,14 @@ export function ComposerModelPicker({
   )
 }
 
-export function ComposerRolePicker({ catalog, value, open, disabled, onVisibleChange, onSelect, onEscape }) {
+export function ComposerRolePicker({ catalog, value, open, disabled, locked = false, onVisibleChange, onSelect, onEscape }) {
   const labelRef = useCallback((handle) => labelPicker(handle, '角色'), [])
   const hovering = useRef(false)
   const options = catalog?.options ?? []
   const label = value === 'default' ? '默认角色' : value
   return (
     <div className="composer-picker composer-role-picker" data-no-chat-focus
+      title={locked ? `角色已确定为「${label}」，本会话内不能更改` : undefined}
       onPointerEnter={(event) => {
         if (event.pointerType !== 'touch') hovering.current = true
       }}
@@ -344,7 +345,7 @@ export function ComposerRolePicker({ catalog, value, open, disabled, onVisibleCh
         ref={labelRef}
         size="mini"
         value={value}
-        disabled={disabled}
+        disabled={disabled || locked}
         popupVisible={open}
         trigger={['click', 'hover']}
         onVisibleChange={(visible) => {

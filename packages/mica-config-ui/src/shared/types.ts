@@ -664,6 +664,8 @@ export type ConfigWebPluginDesktopPanel = {
   plan?: boolean;
   /** 「+」菜单里这一行展开二级菜单，条目来自视图 `view.submenu`（清单 `desktop.panel.submenu`）。 */
   submenu?: boolean;
+  /** 视图会在输入框下方动作栏给一个小标签（`view.tag`，清单 `desktop.panel.tag`）。 */
+  tag?: boolean;
   /** 快捷按钮由面板视图在运行期给出（清单 `desktop.panel.dynamicShortcuts`）。 */
   dynamicShortcuts?: boolean;
   /**

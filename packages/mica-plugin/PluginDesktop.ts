@@ -250,6 +250,12 @@ export type PluginDesktopPanel = {
    */
   plan: boolean;
   /**
+   * 视图会给出输入框下方动作栏里的小标签（`view.tag`）：角色选择器旁边的只读 chip。
+   *
+   * 声明它是因为标签要在没有快捷按钮、状态栏或计划时也被轮询到。
+   */
+  tag: boolean;
+  /**
    * 「+」菜单里这一行是二级菜单：条目来自视图的 `view.submenu`（清单 `desktop.panel.submenu`）。
    *
    * 入口本身是选一个目标（哪个 Thread / 哪个工作区）时，点开抽屉再让用户找一遍不如直接在

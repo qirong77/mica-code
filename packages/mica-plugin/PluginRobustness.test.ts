@@ -232,6 +232,7 @@ describe('PluginManager robustness', () => {
           status: false,
           plan: false,
           submenu: false,
+          tag: false,
           menu: true,
           dynamicShortcuts: false,
           shortcuts: [],

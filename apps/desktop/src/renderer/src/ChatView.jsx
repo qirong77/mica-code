@@ -4457,6 +4457,8 @@ export function ChatView({
   // 插件面板）跟着更新，所以这里每次渲染现算。
   const activeOverrides = overridesRef.current.get(nodeId) || {}
   const activeRole = activeOverrides.role || meta?.role || 'default'
+  // 会话的角色一旦确定（不是默认角色）就固定下来，本会话内不能再改。
+  const roleLocked = activeRole !== 'default'
   // 「+」菜单里也要能打开插件面板（配置类入口不一定要一个常驻胶囊按钮）。
   const pluginPanels = usePluginPanels(activeRole)
   const [picker, setPicker] = useState(null) // { kind, title, options, loading, error }
@@ -4526,6 +4528,8 @@ export function ChatView({
   const bottomScrollRef = useRef(null)
   const [pluginSummaryHost, setPluginSummaryHost] = useState(null)
   const [sidebarPlans, setSidebarPlans] = useState([])
+  // 输入框下方动作栏里的插件小标签（`view.tag`，如当前会话的 Thread 名）。
+  const [composerTags, setComposerTags] = useState([])
   const composerRef = useRef(null)
   // 「扩展能力」按钮：补全浮层从它向上展开（与「项目」「Git 分支」同一套锚点规则）。
   const capabilitiesButtonRef = useRef(null)
@@ -6875,6 +6879,15 @@ export function ChatView({
         appendNotice('当前 turn 仍在运行，请完成或停止后再切换')
         return
       }
+      if (kind === 'role' && roleLocked) {
+        notify({
+          key: `chat-role-locked:${nodeId}`,
+          level: 'warning',
+          text: `角色已确定为「${activeRole}」，本会话内不能更改`,
+          timeout: 3200
+        })
+        return
+      }
       if (picker?.kind === kind) return
       // 选择面板与输入框补全不会同时用
       setCompletion(null)
@@ -6940,7 +6953,7 @@ export function ChatView({
           )
         })
     },
-    [appendNotice, modelCatalogRef, picker?.kind, rememberModelCatalog, running]
+    [appendNotice, modelCatalogRef, picker?.kind, rememberModelCatalog, running, roleLocked, activeRole, nodeId]
   )
 
   /** 换模型时收起不再适用的档位 override，返回被丢掉的档位（用于提示）。 */
@@ -6992,6 +7005,16 @@ export function ChatView({
         if (!isMobile) requestAnimationFrame(() => composerRef.current?.focus())
         return
       }
+      if (roleLocked && value !== activeRole) {
+        setPicker(null)
+        notify({
+          key: `chat-role-locked:${nodeId}`,
+          level: 'warning',
+          text: `角色已确定为「${activeRole}」，本会话内不能更改`,
+          timeout: 3200
+        })
+        return
+      }
       applyOverride('role', value)
       setPicker(null)
       notify({
@@ -7011,7 +7034,9 @@ export function ChatView({
       isMobile,
       messages.length,
       nodeId,
-      picker
+      picker,
+      roleLocked,
+      activeRole
     ]
   )
 
@@ -7156,6 +7181,15 @@ export function ChatView({
           appendCommandResult(parsed.raw, '当前 turn 仍在运行，请完成或停止后再切换', '', {
             variant: 'error'
           })
+          return
+        }
+        if (roleLocked) {
+          appendCommandResult(
+            parsed.raw,
+            `角色已确定为「${activeRole}」，本会话内不能更改`,
+            '需要另一个角色时，请新开一个会话。',
+            { variant: 'error' }
+          )
           return
         }
         const value = parsed.args
@@ -8950,6 +8984,7 @@ export function ChatView({
                 <PluginQuickBar
                   summaryHost={pluginSummaryHost}
                   onPlansChange={setSidebarPlans}
+                  onComposerTagsChange={setComposerTags}
                   running={running}
                   nodeId={nodeId}
                   sessionId={node?.sessionId || sessionIdRef.current || null}
@@ -9273,6 +9308,8 @@ export function ChatView({
                           <MenuItem
                             icon={<IconRobot size={15} />}
                             className="mica-picker-row"
+                            disabled={roleLocked}
+                            title={roleLocked ? `角色已确定为「${activeRole}」，本会话内不能更改` : undefined}
                             onClick={() => {
                               closeMore()
                               openPicker('role')
@@ -9309,10 +9346,8 @@ export function ChatView({
                                     aria-expanded={moreSubmenu?.panelId === panel.id}
                                     onClick={(event) => {
                                       event.stopPropagation()
-                                      if (moreSubmenu?.panelId === panel.id) {
-                                        closeMoreSubmenu()
-                                        return
-                                      }
+                                      // 悬停已经把它展开了：点击只保持展开，不再切换关闭（移开指针自己会收）。
+                                      if (moreSubmenu?.panelId === panel.id) return
                                       openMoreSubmenu(panel, event.currentTarget)
                                     }}
                                   >
@@ -9417,6 +9452,7 @@ export function ChatView({
                         open={picker?.kind === 'role'}
                         catalog={picker?.kind === 'role' ? picker : null}
                         disabled={running}
+                        locked={roleLocked}
                         onVisibleChange={(visible) =>
                           visible ? openPicker('role') : closePicker()
                         }
@@ -9424,6 +9460,21 @@ export function ChatView({
                         onEscape={() => closePicker({ key: 'Escape' })}
                       />
                     )}
+                    {composerTags.map(({ panel, tag }) => (
+                      <button
+                        key={`composer-tag:${panel.id}`}
+                        type="button"
+                        className="composer-mode-tag mica-arco-row"
+                        title={tag.title || `${panel.label} · 点击查看详情`}
+                        onClick={() => {
+                          setPluginPanelOpen(panel.id)
+                          setPluginPanelSection('')
+                        }}
+                      >
+                        <PluginIcon name={tag.icon || panel.icon} size={14} />
+                        <span className="composer-mode-tag-label">{tag.label}</span>
+                      </button>
+                    ))}
                   </div>
                   <div className="composer-execute-tools">
                     {/* 模型与推理强度是两个独立选项，各自一枚选择器，用量是它右边那行 `79.5K (cached 99%, ctx 8%)`。 */}

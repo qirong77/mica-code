@@ -217,6 +217,8 @@ export function selectPluginPanels(plugins, role) {
       plan: plugin.desktopPanel.plan === true,
       // 「+」菜单里这一行展开二级菜单：条目来自视图的 `view.submenu`（清单只声明有它）。
       submenu: plugin.desktopPanel.submenu === true,
+      // 视图会给输入框下方动作栏的小标签（`view.tag`），要有它就得持续取视图。
+      tag: plugin.desktopPanel.tag === true,
       // 声明了 `dynamicShortcuts` 的面板，按钮本身在视图里（模型刚建的那一排）。没有这一位
       // 页面就不知道该去问，按钮永远不出现。
       dynamicShortcuts: plugin.desktopPanel.dynamicShortcuts === true,
@@ -235,6 +237,15 @@ export function pluginPanelCards(panels, cardsByPlugin) {
       seen.add(card.id)
       return [{ panel, card, key: JSON.stringify([panel.id, card.id, card.revision]) }]
     })
+  })
+}
+
+/** 只聚合输入框下方动作栏的插件小标签（`view.tag`）；同一插件一份。 */
+export function pluginPanelComposerTags(panels, tagsByPlugin) {
+  return (Array.isArray(panels) ? panels : []).flatMap((panel) => {
+    const tag = tagsByPlugin?.[panel.id]
+    if (!tag?.label) return []
+    return [{ panel, tag, key: panel.id }]
   })
 }
 
@@ -329,6 +340,7 @@ export function panelNeedsQuickbarView(panel) {
   return Boolean(
     panel?.status ||
     panel?.plan ||
+    panel?.tag ||
     panel?.dynamicShortcuts ||
     panel?.shortcuts?.some((shortcut) => shortcut.id || shortcut.menu)
   )

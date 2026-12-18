@@ -498,6 +498,7 @@ export type {
   PluginPanelRow,
   PluginPanelSection,
   PluginPanelShortcutPreview,
+  PluginPanelComposerTag,
   PluginPanelStatusBar,
   PluginPanelSubmenu,
   PluginPanelSubmenuItem,
