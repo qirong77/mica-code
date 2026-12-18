@@ -207,6 +207,21 @@ describe('PluginSubagentHost run', () => {
     subscription();
   });
 
+  it('interrupts a foreground reviewer at its token limit and never stores images in the task prompt', async () => {
+    const pending = createPendingQuery();
+    const harness = createHarness({query:pending.query});
+    harness.api.registerType(exploreType());
+    const running = harness.api.run({description:'verify', prompt:'inspect', maxTokens:100,
+      images:[{type:'image',source:{type:'base64',media_type:'image/png',data:'cGl4ZWxz'}}]});
+    await flushAsyncWork();
+    expect(JSON.stringify(pending.prompts)).toContain('cGl4ZWxz');
+    expect(JSON.stringify(harness.api.tasks.list())).not.toContain('cGl4ZWxz');
+    const child = harness.createSubAgent.mock.results[0].value as {onUsage: (usage: {totalTokens:number}) => void};
+    child.onUsage({totalTokens:100});
+    expect((await running).status).toBe('killed');
+    expect(harness.recordSubagentUsage).toHaveBeenCalledOnce();
+  });
+
   it('runs a subagent and records its usage once', async () => {
     const pending = createPendingQuery();
     const harness = createHarness({

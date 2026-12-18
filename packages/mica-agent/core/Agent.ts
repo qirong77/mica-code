@@ -1,4 +1,5 @@
 import type { AgentConversationMessage, AgentQueryContent } from './Content.js';
+import type { TurnPolicy } from '@packages/mica-common/index.js';
 
 export type AgentUsageRecord = {
   /** Stable identity for one model response. Preserved when snapshots are copied or forked. */
@@ -90,6 +91,7 @@ export type AgentCallbacks = {
 };
 
 export type AgentQueryOptions = {
+  policy?: TurnPolicy;
   /** Observe accepted user input without consuming it before the iteration boundary. */
   onAfterIterationInputQueued?: (handler: () => void) => () => void;
   signal?: AbortSignal;

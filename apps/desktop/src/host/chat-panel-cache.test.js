@@ -2,6 +2,16 @@ import { describe, expect, it } from 'vitest'
 import { createPanelViewCache } from './chat-panel-cache.js'
 
 describe('panel view cache', () => {
+  it('invalidates only the finished node even if its previous view is still in flight', async () => {
+    const cache = createPanelViewCache()
+    const pending = cache.read('one\u0000panel', () => 'busy')
+    const other = cache.read('one-more\u0000panel', () => 'other')
+    cache.invalidateNode('one')
+    expect(await cache.read('one\u0000panel', () => 'done')).toBe('done')
+    expect(await pending).toBe('busy')
+    expect(cache.read('one-more\u0000panel', () => 'wrong')).toBe(other)
+  })
+
   it('coalesces a slow request for its entire lifetime and starts TTL on completion', async () => {
     let at = 0
     let calls = 0

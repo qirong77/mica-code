@@ -80,6 +80,7 @@ function createMockProvider() {
     /** Override reply text; compact tests use a long reply so the checkpoint
      * exceeds the recent-token budget and actually summarizes. */
     longText: '',
+    replies: [] as Array<string | { tool: string; args: Record<string, unknown> }>,
     includeReasoning: false,
     /** `input_tokens` reported on every completed response. Auto-compaction
      * thresholds are compared against it, so tests raise it past a threshold. */
@@ -131,7 +132,8 @@ function createMockProvider() {
           return;
         }
         res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
-        const text = state.longText || '你好，我是 mock 模型的回复';
+        const reply = state.replies.shift();
+        const text = typeof reply === 'string' ? reply : state.longText || '你好，我是 mock 模型的回复';
         const emit = (event: Record<string, unknown>) => res.write(`data: ${JSON.stringify(event)}\n\n`);
         const emitTextEvents = () => {
           emit({ type: 'response.created', response: { id: 'resp_1', object: 'response' } });
@@ -202,7 +204,8 @@ function createMockProvider() {
           const callId = `call_${requestIndex}`;
           const filePath = requestIndex === 1 ? state.toolFilePath : `${state.toolFilePath}.2`;
           const content = requestIndex === 1 ? state.toolFileContent : state.toolFileContent2;
-          const argumentsText = JSON.stringify({
+          const toolName = typeof reply === 'object' ? reply.tool : 'write_file';
+          const argumentsText = JSON.stringify(typeof reply === 'object' ? reply.args : {
             file_path: filePath,
             content,
           });
@@ -216,7 +219,7 @@ function createMockProvider() {
               type: 'function_call',
               status: 'in_progress',
               call_id: callId,
-              name: 'write_file',
+              name: toolName,
               arguments: '',
             },
           });
@@ -246,7 +249,7 @@ function createMockProvider() {
               type: 'function_call',
               status: 'completed',
               call_id: callId,
-              name: 'write_file',
+              name: toolName,
               arguments: argumentsText,
             },
           });
@@ -376,7 +379,7 @@ function createMockProvider() {
         };
         const finish = () => {
           const requestIndex = state.requests.length;
-          if (state.mode === 'tool' && requestIndex <= state.toolRounds) {
+          if (typeof reply === 'object' || (state.mode === 'tool' && requestIndex <= state.toolRounds)) {
             emitToolCallEvents(requestIndex);
             // emitToolCallEvents already schedules its own completion via
             // delayBeforeTextMs; res.end happens inside emitCompleted.
@@ -859,6 +862,101 @@ async function stopMockContext(context: MockContext): Promise<void> {
 const hostReady = (m: HostMessage) => m.method === 'mica/backgroundTasks/updated' || m.method === 'error';
 
 suite('mica app-server real-user flows (mock provider)', () => {
+  itE2E('Goal repairs a rejected draft, verifies real file output and publishes just one answer', async () => {
+    const host = spawnHost('goal-repair');
+    hosts.push(host);
+    await waitFor(host, hostReady, 'ready', 30000);
+    const path = join(host.cwd, 'answer.txt');
+    const verdict = (pass: boolean) => JSON.stringify({
+      decision: pass ? 'pass' : 'repair', summary: pass ? '读回内容正确' : '需要创建文件再读回',
+      checks: [{ id: 1, pass, refs: pass ? [2] : [], evidence: pass ? '读到 hello' : '文件未写入' }],
+      issues: [], suggestions: [],
+    });
+    mock.state.replies = [
+      JSON.stringify({ criteria: [{ title: '创建 answer.txt', method: '读取文件', kind: 'tool' }] }),
+      '未验收的草稿', verdict(false),
+      { tool: 'write_file', args: { file_path: path, content: 'hello' } },
+      { tool: 'read_file', args: { file_path: path } },
+      '已经读回 hello', '审查无阻塞', verdict(true),
+    ];
+    await send(host, 1, 'turn/start', { threadId: '', input: [{ type: 'text', text: '/goal 创建 answer.txt 并写入 hello' }] });
+    await waitFor(host, (m) => m.method === 'turn/completed', 'goal completion');
+    const session = readStoredSession(host.home);
+    expect(session.snapshot.pluginState?.goal, JSON.stringify(session.snapshot.conversationMessages)).toMatchObject({
+      phase: 'achieved', rounds: 2, requests: 4, checks: [{ status: 'verified' }],
+    });
+    expect(readFileSync(path, 'utf8')).toBe('hello');
+    expect(mock.state.requests).toHaveLength(8);
+    expect(JSON.stringify(mock.state.requests[3].input)).toContain('需要创建文件再读回');
+    expect(JSON.stringify(mock.state.requests[6].input)).not.toContain('未验收的草稿');
+    expect(JSON.stringify(mock.state.requests[7].input)).toContain('审查无阻塞');
+    expect(host.lines.filter((m) => m.method === 'turn/started')).toHaveLength(1);
+    expect(host.lines.filter((m) => m.method === 'turn/completed')).toHaveLength(1);
+    expect(JSON.stringify(host.lines)).not.toContain('未验收的草稿');
+    expect(JSON.stringify(session.snapshot.messages)).not.toContain('未验收的草稿');
+    expect(JSON.stringify(session.snapshot.messages)).not.toContain('本轮正在执行用户开启的 Goal');
+    expect(JSON.stringify(session.snapshot.conversationMessages)).toContain('已经读回 hello');
+  });
+
+  itE2E('Goal ignores approval of a superseded draft and replans after a user correction', async () => {
+    const host = spawnHost('goal-steer');
+    hosts.push(host);
+    await waitFor(host, hostReady, 'ready', 30000);
+    const plan = JSON.stringify({ criteria: [{ title: '一行诗', method: '读一遍', kind: 'answer' }] });
+    const pass = JSON.stringify({ decision: 'pass', summary: '符合要求', issues: [], suggestions: [],
+      checks: [{ id: 1, pass: true, refs: [], evidence: '一行' }] });
+    mock.state.replies = [plan, '不可发布的初稿', pass, plan, '窗前听雨', pass];
+    mock.state.delayBeforeTextMs = 220;
+    await send(host, 1, 'turn/start', { threadId: '', input: [{ type: 'text', text: '/goal 写一行诗' }] });
+    const start = await waitFor(host, (m) => m.method === 'turn/started', 'start');
+    const turnId = (start.params?.turn as { id: string }).id;
+    const deadline = Date.now() + 10000;
+    while (mock.state.requests.length < 3 && Date.now() < deadline) await sleep(10);
+    await send(host, 2, 'turn/steer', { threadId: '', expectedTurnId: turnId, input: [{ type: 'text', text: '写雨' }] });
+    await waitFor(host, turnCompleted(turnId), 'steered goal');
+    const saved = readStoredSession(host.home);
+    expect(saved.snapshot.pluginState?.goal).toMatchObject({ phase: 'achieved', objective: '写一行诗\n写雨' });
+    expect(JSON.stringify(saved.snapshot.messages)).not.toContain('不可发布的初稿');
+    expect(JSON.stringify(saved.snapshot.messages)).toContain('窗前听雨');
+    expect(JSON.stringify(saved.snapshot.messages).match(/写雨/g)).toHaveLength(1);
+    expect(mock.state.requests).toHaveLength(6);
+    expect(host.lines.filter((m) => m.method === 'turn/started')).toHaveLength(1);
+  });
+
+  itE2E('Goal interrupt persists a paused checkpoint and resumes only on request after host restart', async () => {
+    const host = spawnHost('goal-interrupt');
+    hosts.push(host);
+    await waitFor(host, hostReady, 'ready', 30000);
+    mock.state.replies = [JSON.stringify({ criteria: [{ title: '写一行', method: '查行数', kind: 'answer' }] })];
+    mock.state.delayBeforeTextMs = 300;
+    await send(host, 1, 'turn/start', { threadId: '', input: [{ type: 'text', text: '/goal 写一行诗' }] });
+    const started = await waitFor(host, (m) => m.method === 'turn/started', 'turn start');
+    const turnId = (started.params?.turn as { id: string }).id;
+    const deadline = Date.now() + 10000;
+    while (mock.state.requests.length < 2 && Date.now() < deadline) await sleep(10);
+    await send(host, 2, 'turn/interrupt', { threadId: '', turnId });
+    await waitFor(host, turnCompleted(turnId), 'interrupted');
+    const saved = readStoredSession(host.home);
+    expect(saved.snapshot.pluginState?.goal).toMatchObject({ phase: 'paused', checks: [{ title: '写一行' }] });
+    killHost(host);
+    await host.closePromise;
+    mock.state.delayBeforeTextMs = 0;
+    const second = spawnHost('goal-resume', ['--session', saved.id], host.home);
+    hosts.push(second);
+    await waitFor(second, hostReady, 'second ready', 30000);
+    await send(second, 3, 'turn/start', { threadId: saved.id, input: [{ type: 'text', text: '/goal status' }] });
+    await waitFor(second, (m) => m.method === 'turn/completed', 'status');
+    expect(mock.state.requests).toHaveLength(2);
+    expect(JSON.stringify(second.lines)).toContain('已暂停');
+    mock.state.replies = ['春风过小桥', JSON.stringify({ decision: 'pass', summary: '一行',
+      checks: [{ id: 1, pass: true, refs: [], evidence: '共一行' }], issues: [], suggestions: [] })];
+    second.lines.length = 0;
+    await send(second, 4, 'turn/start', { threadId: saved.id, input: [{ type: 'text', text: '/goal resume' }] });
+    await waitFor(second, (m) => m.method === 'turn/completed', 'resume');
+    expect(readStoredSession(host.home).snapshot.pluginState?.goal).toMatchObject({ phase: 'achieved', rounds: 1 });
+    expect(mock.state.requests).toHaveLength(4);
+  });
+
   itE2E('refreshes providers added after the host started and uses their updated endpoint', async () => {
     const host = spawnHost('refresh-providers');
     hosts.push(host);

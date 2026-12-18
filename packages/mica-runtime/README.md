@@ -4,6 +4,8 @@
 
 ## 主要能力
 
+- 常驻宿主的 `RuntimeTurnBeforeHookEvent.control(policy)` 绑定当前运行的 `TurnPolicy`，返回仅能中断本轮的回调。每轮只允许一个控制者，后续提交继续使用原队列和会话租约。
+
 - `mica/sessionContext/updated` 携带已保存的会话版本、当前上下文占用与最近请求回执。
 
 `mica/capabilities/get` 在原能力目录之外提供 `MicaRuntimeCapabilityInspection`：当前插件装配及贡献、MCP 工具的完整 schema、按来源分段的下一轮提示词预览和最近发送存档。提示词控制通过全局配置 API 持久化，不改写历史存档或轮中请求。

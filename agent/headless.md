@@ -2,6 +2,8 @@
 
 ## Turn 执行
 
+- `turn:before` 提供与 TUI 共用的 `turnControl`。控制策略内的重新验收与补验沿用本次 `turn/start` 和租约，只有本轮最终结束才发 `turn/completed`。`steer` 只在队列确实取出输入后生效。
+
 - `HeadlessTurnExecutor` 不触碰 Ink/UI；每轮顺序：取 lease → `refreshFromStore()` → 应用输入配置 → await `turn:prepare` → `reserveRunId()` → 保存用户输入；取锁失败返回 `busy-remote`。`turn:prepare` 只供插件在保存输入前观察配置，不执行压缩。排队输入只在上一轮**完成**后才接着跑，中止/失败把它留在队列里可撤回（与 `message-queue` 插件的 `turn:after` 同一条规则）——否则点了停止会先停、再把排队的话发出去、再停一次。桌面宿主的 abort 强杀兜底只针对发起中止的那一轮（`run.aborting` + turn id），不能杀中止之后新起的轮次。
 - 轮次之外的压缩（`runIdleMaintenance` 取 lease → 对齐磁盘 → 一个维护窗口 → `compactIdleSessionHistory`）**只执行一种方式、只写一次盘**：`mode: 'quick'` 在本地清理工具结果或聚合工具参数与结构，不调用模型；只有 `mode: 'model'` 调用摘要模型。完成后 `loadSnapshot` + `saveCurrent` 各一次。失败、被取消、`shouldApply` 在两道核对（对齐磁盘之后、最终提交之前）里回 false（`skipped: 'changed'`）、估算没变小（`skipped: 'no-gain'`）都整体放弃：磁盘与内存都还是压缩前那份，`afterApply` 里写下的插件状态随回滚一起退掉；展示记录的组装与写盘被拒同样是失败并退回原历史。摘要那笔真实开销**不**跟着回滚（`subagentUsageHistory` 是同一个活数组），Stats 与插件归属照旧看得见。`scope: 'input'` 的外层窗口仅推迟客户端发送，停止与撤回仍可到达；内层压缩提交继续串行处理写请求。`turn:after` 可通过 `signal` 取消收尾期间的确认。插件从队列取回交接请求时同步推送最新队列。 同一时刻只允许一个空闲任务，正在跑、别的进程持锁、或刚有人按下发送都回 `busy`。
 - 压缩窗口里插件的 `ctx.ui.notice` 也是这次提交的一部分：`createTurnNoticePublisher.transaction` 让它只进 notice 日志（不落盘、不推 `mica/notice/updated`），由那一次 `saveCurrent` 一起写下去；压缩失败就把这几条从日志里撤回。成功后客户端不靠单条推送，而是在 `active: false` 之前收到 `historyReplaced` 重载当前落盘记录——顺序不能反，否则排队的那条会先到。

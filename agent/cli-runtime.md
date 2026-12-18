@@ -17,6 +17,8 @@
 
 ## Turn 与队列
 
+- TUI 与 headless 在 `turn:before` 通过 `turnControl` 暴露本轮唯一的 `control(policy)`。回调绑定 owner 和运行标识，禁止旧回调中断下一轮。`AgentRuntime.run` 透传 `policy`。只有绑定的轮次缓存候选正文，收到 `continue` 走同一 lease 下的迭代检查点，已执行的工具不重放，答复和临时指引不入历史。真实出队后立即保留用户输入，只有 UI 与命令输入会触发 `steer`。中止验收时保留已结算的候选请求用量。
+
 - `LocalRuntimeController.submit()` 先 trim 并解析命令，再经 `input:received` guard hook 处理普通输入；未被处理的输入进入 turn。
 - 每个写 session 的 turn 必须通过 `SessionController.acquireTurnLease()` 取得并登记 turn lease，在 `refreshFromStore()` 之前获取；拿不到就拒绝。lease 必须在 `turn:after` 前释放，finally 保留幂等兜底。空闲辅助用量写回的租约与增量规则见 `storage.md`。
 - 保存顺序：`running` → 每次工具迭代 checkpoint → 成功 assistant + `completed`；失败/中止存 `error` / `aborted`。非 completed 会话在 `/resume` 标 `（uncompleted）`。

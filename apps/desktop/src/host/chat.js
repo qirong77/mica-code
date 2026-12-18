@@ -1515,6 +1515,9 @@ function handleHostNotification(id, run, notification) {
     // clientMessageId / 末尾同文本幂等，重复推送不会多出一行。
     const text = typeof params.text === 'string' ? params.text.trim() : ''
     if (text) {
+      // A plugin submission has no optimistic row. Reusing the previous turn's id
+      // would update its timestamp instead of inserting this new command.
+      run.clientMessageId = null
       run.prompt = text
       // This turn has no `turn/started` yet (it is emitted right after this
       // notification), so `run.startedAt` may still hold the previous drained
@@ -1799,6 +1802,7 @@ function pushChatEvent(run, event) {
  * `prompt` 补上同一信息（见 `restore()`），塞进缓冲只会让重放顺序变复杂。
  */
 function pushRunStarted(id, run) {
+  panelViewCache.invalidateNode(id)
   const prompt = String(run?.prompt || '').trim()
   if (!prompt || !run?.sender || run.sender.isDestroyed()) return
   run.sender.send('chat:run-started', {
@@ -1862,6 +1866,7 @@ function replayMaintenanceQueue(id, run) {
 
 function sendChatExit(id, run, payload) {
   if (run.exitSent) return
+  panelViewCache.invalidateNode(id)
   run.eventPacer.flush()
   run.exitSent = true
   completedRuns.delete(id)

@@ -1,5 +1,6 @@
 import type { RuntimeInput } from './RuntimeInput.js';
 import type { SubmitGate } from './SubmitResult.js';
+import type { TurnPolicy } from '@packages/mica-common/index.js';
 
 /** Opaque identity used to keep plugin operations scoped to the agent that produced an event. */
 export type RuntimeOwner = object;
@@ -34,6 +35,8 @@ export type RuntimeTurnBeforeHookEvent = {
   input: RuntimeInput;
   /** 已解析的多模态内容；未解析时为 undefined。 */
   content?: unknown;
+  /** Claim this run's response checks. The returned interrupt only applies to this run. */
+  control?: (policy: TurnPolicy) => () => void;
 };
 
 export type RuntimeTurnAfterHookEvent = {

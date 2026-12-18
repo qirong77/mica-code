@@ -4,6 +4,8 @@
 
 ## 主要能力
 
+- `AgentQueryOptions.policy` 可选。启用后按请求缓存候选文字，`prepare` 可提供临时指引、检查点或本地回答，`limit` 在用量回报后、工具执行前检查预算，`tools` 接收真实结果，`review` 决定接受、继续或替换。被退回的最终答复不写历史，已执行工具仍走原检查点。未启用时保留流式输出。
+
 - 提供 `IAgent`、conversation message 等公共 agent 类型。
 - `IAgent.getSnapshot({ includeConversation: false })` 只取 provider 状态，省去展示消息投影；默认仍包含 `conversationMessages`。保存和回滚热路径可按需关闭投影。
 - `toConversationMessages()` 的每行按 provider 记录带上时刻：用户行 `sentAt`（pi 用户消息 `timestamp`），助手行 `finishedAt`（`timestamp` + pi 的 `durationMs`）。`durationMs` 只由 pi 为它看到起止的响应填写，所以旧记录、中止后补的正文与合成文本都不带该字段——读端按「不知道」处理，不补时钟。

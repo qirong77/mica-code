@@ -485,6 +485,8 @@ export type PluginPanelActionInput = {
 export type PluginPanelActionResult = Partial<OperationOutcome> & {
   message?: string;
   compose?: string;
+  /** Insert a command before the current draft, preserving the text already typed. */
+  composePrefix?: boolean;
   /**
    * 这次动作没有消费掉表单里正在填的内容：刷新视图时保留用户已经敲进去的字段值。
    *
@@ -1423,6 +1425,7 @@ export function normalizePluginPanelActionResult(input: unknown): PluginPanelAct
   return {
     ...(message ? { message } : {}),
     ...(compose ? { compose } : {}),
+    ...(compose && raw.composePrefix === true ? { composePrefix: true } : {}),
     ...(raw.keepDrafts === true ? { keepDrafts: true } : {}),
     ...(newSession ? { newSession } : {}),
     ...(dialog ? { dialog } : {}),

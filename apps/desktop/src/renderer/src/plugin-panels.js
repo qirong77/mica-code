@@ -368,12 +368,21 @@ export function quickbarButtonLook(
  * `openPage` 是「打开这个插件自己的整页」：一个按钮进整页干正事，插件不必自己拼地址，
  * 也不必知道此刻在哪个窗口。
  */
+export function prefixPanelDraft(command, draft) {
+  const prefix = command.trim()
+  if (draft === prefix) return `${prefix} `
+  if (draft.startsWith(prefix) && /^\s/.test(draft.slice(prefix.length))) return draft
+  return `${prefix} ${draft}`
+}
+
 export function applyPanelResult(
   result,
   { pluginId, onCompose, onLaunchSession, onDialog, onOpenPath, onOpenReview, onOpenPage } = {}
 ) {
   if (!result || result.ok === false) return
-  if (typeof result.compose === 'string' && result.compose.trim()) onCompose?.(result.compose)
+  if (typeof result.compose === 'string' && result.compose.trim()) {
+    onCompose?.(result.compose, result.composePrefix === true)
+  }
   if (result.newSession && typeof result.newSession.prompt === 'string') {
     onLaunchSession?.(result.newSession)
   }

@@ -211,7 +211,7 @@ import {
 } from './chat-completions'
 import ComposerCompletionPalette from './ComposerCompletionPalette'
 import { PluginPanels, PluginQuickBar } from './PluginPanels'
-import { applyPanelResult, usePluginPanels } from './plugin-panels'
+import { applyPanelResult, prefixPanelDraft, usePluginPanels } from './plugin-panels'
 import { queuePluginLaunch, subscribePluginLaunch, takePluginLaunch } from './plugin-launch'
 import { usePopoverDismiss } from './Popover'
 import {
@@ -7444,10 +7444,11 @@ export function ChatView({
    * 用户可能想改几个字、换个时间窗再发，所以这条路径不经过 send，也不发生任何请求；
    * 按回车才算数。草稿同样写进共享草稿表，切走再回来文本还在。
    */
-  const composeFromPlugin = useCallback((text) => {
+  const composeFromPlugin = useCallback((text, prefix = false) => {
     const target = nodeIdRef.current
-    const value = String(text ?? '')
-    if (!target || !value.trim()) return
+    if (!target || !String(text ?? '').trim()) return
+    const draft = textareaRef.current?.value ?? draftsRef.current.get(target) ?? ''
+    const value = prefix ? prefixPanelDraft(text, draft) : String(text)
     draftsRef.current.set(target, value)
     setInput(value)
     textareaRef.current?.focus({ preventScroll: true })
@@ -8775,6 +8776,7 @@ export function ChatView({
                 </ArcoAction>
                 <PluginQuickBar
                   summaryHost={pluginSummaryHost}
+                  running={running}
                   nodeId={nodeId}
                   sessionId={node?.sessionId || sessionIdRef.current || null}
                   cwd={cwd}

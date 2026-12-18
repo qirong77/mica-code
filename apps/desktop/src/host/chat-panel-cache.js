@@ -5,6 +5,10 @@ export function createPanelViewCache({ reuseMs = 3000, maxEntries = 128, now = D
     clear() {
       entries.clear()
     },
+    invalidateNode(id) {
+      const prefix = `${id}\u0000`
+      for (const key of entries.keys()) if (key.startsWith(prefix)) entries.delete(key)
+    },
     read(key, load) {
       const at = now()
       for (const [entryKey, entry] of entries) {

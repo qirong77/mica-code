@@ -330,6 +330,9 @@ export function createPluginSubagentHost(
       },
 
       async run(request) {
+        if (request.maxTokens !== undefined && (!Number.isSafeInteger(request.maxTokens) || request.maxTokens <= 0)) {
+          throw new Error('maxTokens 必须为正整数');
+        }
         const prepared = prepareSpawn(request);
         const tracked = taskManager.track(taskOptionsOf(prepared));
         const taskId = tracked.task.id;
@@ -346,7 +349,18 @@ export function createPluginSubagentHost(
             throw error;
           }
         }
-        const signal = request.signal ? AbortSignal.any([request.signal, tracked.signal]) : tracked.signal;
+        const budget = new AbortController();
+        const signals = request.signal ? [request.signal, tracked.signal] : [tracked.signal];
+        const signal = AbortSignal.any([...signals, budget.signal]);
+        const previousUsage = prepared.child.onUsage;
+        if (request.maxTokens !== undefined) {
+          let remaining = request.maxTokens;
+          prepared.child.onUsage = (usage) => {
+            remaining -= usage.totalTokens || usage.inputTokens + usage.outputTokens;
+            if (remaining <= 0) budget.abort();
+            previousUsage?.(usage);
+          };
+        }
         prepared.toolContext.taskId = taskId;
         const activityTracking = attachSubagentActivityTracking({
           child: prepared.child,
@@ -357,11 +371,14 @@ export function createPluginSubagentHost(
         });
         const execution = (async (): Promise<PluginSubagentRunResult> => {
           try {
-            const result = await prepared.child.query(prepared.delegatedPrompt, {
+            const result = await prepared.child.query(request.images?.length
+              ? [{ type: 'text', text: prepared.delegatedPrompt }, ...request.images]
+              : prepared.delegatedPrompt, {
               signal,
               maxTurns: prepared.maxTurns,
               onIterationComplete: activityTracking.onIterationComplete,
             });
+            signal.throwIfAborted();
             tracked.complete(result, summarizeSubagentUsage(prepared.child.usageHistory));
             recordUsage(prepared, taskId, 'completed');
             return { taskId, status: 'completed', output: result };
@@ -377,6 +394,7 @@ export function createPluginSubagentHost(
               error: formatErrorMessage(error),
             };
           } finally {
+            prepared.child.onUsage = previousUsage;
             activityTracking.dispose();
             taskManager.clearActivities(taskId, prepared.owner);
             pathLeases.release(taskId);

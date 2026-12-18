@@ -10,6 +10,8 @@ lease 并应用配置后、保存用户输入前执行，供插件观察轮前�
 
 ## 主要能力
 
+- `turn:before` 可经 `control(policy)` 接管本轮检查。`PluginSubagentType.strictTools` 使白名单同样作用于 skill 与 MCP。`ctx.subagents.run` 允许传入本次 `images` 和 `maxTokens`，图片只用于推理，预算在服务商报告用量时检查。面板动作的 `composePrefix: true` 让 `compose` 作为命令前缀插入已有草稿。
+
 - 清单 `documentationUrl` 指向 HTTPS 配置指南，宿主在插件设置页直接显示该链接。
 
 - 随包插件整页可使用宿主提供的 `api.ui.Conversation`，按稳定业务 `scope` 嵌入完整 Mica 对话；模型/角色/推理、工具过程、Ask、队列与会话设置复用同一个 ChatView。宿主保存范围到会话的指针并解析共享 node，正文仍在普通会话中。`reference: { label, getText }` 只在明确点击时读取并追加草稿，不自动发送；业务保存及写回保护由插件负责。完整前端契约见根 [插件文档](../../plugins/README.md#嵌入-mica-对话)，不是 app-server `PluginContext` 的新模型请求能力。

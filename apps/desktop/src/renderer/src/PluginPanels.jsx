@@ -421,6 +421,7 @@ function PluginSummaryCard({ card, panel, busy, onRun, onImpression }) {
  */
 export function PluginQuickBar({
   summaryHost,
+  running = false,
   nodeId,
   sessionId,
   cwd,
@@ -678,6 +679,37 @@ export function PluginQuickBar({
       document.removeEventListener('visibilitychange', refresh)
     }
   }, [panels, loadView, pageVisible])
+
+  // A run can start, change phases and finish without calling a tool. Only poll visible cards
+  // while running. On exit wait for any pre-exit read before fetching the final state.
+  const previousRun = useRef(false)
+  const cardsRef = useRef(null)
+  cardsRef.current = cardViews
+  useEffect(() => {
+    if (!pageVisible || !nodeId) return undefined
+    const wasRunning = previousRun.current
+    previousRun.current = running
+    if (!running && !wasRunning) return undefined
+    let active = true
+    const refresh = async (cardsOnly) => {
+      for (const panel of panels) {
+        if (!panel.dynamicShortcuts) continue
+        if (cardsOnly && !cardsRef.current?.cards?.[panel.id]?.length) continue
+        await scope.inflight.get(`${context}\u0000${panel.id}`)
+        if (!active || !canReadPanel(panel)) return
+        void loadView(panel)
+      }
+    }
+    const initial = setTimeout(() => void refresh(false), running ? 350 : 100)
+    const follow = running ? setTimeout(() => void refresh(false), 4000) : null
+    const timer = running ? setInterval(() => void refresh(true), 5000) : null
+    return () => {
+      active = false
+      clearTimeout(initial)
+      clearTimeout(follow)
+      clearInterval(timer)
+    }
+  }, [running, pageVisible, nodeId, panels, scope, context, canReadPanel, loadView])
 
   useEffect(() => {
     if (!pageVisible) return undefined

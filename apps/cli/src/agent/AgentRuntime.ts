@@ -177,6 +177,7 @@ export type InterruptedThinking = {
 };
 
 type AgentRunOptions = {
+  policy?: AgentQueryOptions['policy'];
   onAfterIterationInputQueued?: AgentQueryOptions['onAfterIterationInputQueued'];
   onIterationComplete?: () => AgentQueryContent | null | undefined | Promise<AgentQueryContent | null | undefined>;
   /** provider 层重试（零输出安全重发）每次触发前回调，供调用方展示重试状态。 */
@@ -1317,6 +1318,7 @@ export class AgentRuntime {
       const text = await this.observationScope.run(observed, () =>
         client.query(question, {
           signal,
+          policy: options.policy,
           onAfterIterationInputQueued: options.onAfterIterationInputQueued,
           shouldContinue: () => this.isCurrent(runId),
           maxTurns: options.maxTurns,
@@ -1400,7 +1402,11 @@ export class AgentRuntime {
         outcome = 'aborted';
         if (abortController) {
           this.abortedRunUsageStartIndex = this.activeRunUsageStartIndex;
-          this.abortedRunCompleteUsageLength = this.activeRunCompleteUsageLength;
+          // Review may be interrupted after the provider has already billed a complete
+          // candidate. Dropping the draft must not drop that request from the ledger.
+          this.abortedRunCompleteUsageLength = options.policy
+            ? this.client?.usageHistory.length ?? this.activeRunCompleteUsageLength
+            : this.activeRunCompleteUsageLength;
         }
         throw new AgentAbortError(runId);
       }

@@ -136,3 +136,4 @@ export type {
 
 export { escapePromptXml, wrapPromptXml } from './promptXml.js';
 export { isRecord } from './guards.js';
+export type { TurnImage, TurnPolicy } from './turnPolicy.js';

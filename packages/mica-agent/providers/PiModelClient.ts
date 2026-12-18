@@ -183,20 +183,52 @@ export class PiModelClient extends BaseAgent<ModelClientOptions, Message, AgentU
     let totalContent = '';
     let endsWithBlankLine = false;
     let hasThinkingOutput = false;
+    const policy = options?.policy;
+    const policySignal = policy ? (options?.signal ?? new AbortController().signal) : undefined;
 
     const commit = async (takeInput: boolean): Promise<void> => {
       this.messages = takeInput ? messages.slice() : prepareHistory(messages, settings.onHistoryReduced);
       this.turnCommitted = true;
       if (!takeInput) return;
       const input = await options?.onIterationComplete?.();
+      if (policy && input != null) {
+        // The queue already handed this input to us. Preserve it even if planning is
+        // interrupted, including the race where cancellation happened during image parsing.
+        messages.push(userMessage(input));
+        this.messages = messages.slice();
+        throwIfQueryStopped(options);
+        return;
+      }
       throwIfQueryStopped(options);
       if (input !== null && input !== undefined) messages.push(userMessage(input));
     };
 
+    const finishLocally = async (text: string): Promise<string> => {
+      throwIfQueryStopped(options);
+      messages.push(this.textMessage(text));
+      const delta = (totalContent && !endsWithBlankLine ? '\n\n' : '') + text;
+      this.onText?.(delta);
+      await commit(false);
+      this.turnUser = undefined;
+      return totalContent + delta;
+    };
+
     const prepareRequestImages = createRequestImagePreparer();
+    if (policy?.checkpointOnStart) await commit(true);
     while (true) {
       throwIfQueryStopped(options);
       throwIfAgentMaxTurnsReached(options, requestIndex, totalContent);
+      let instruction: string | undefined;
+      if (policy && policySignal) {
+        const prepared = await policy.prepare(policySignal);
+        throwIfQueryStopped(options);
+        if ('reply' in prepared) return finishLocally(prepared.reply);
+        if (prepared.checkpoint) {
+          await commit(true);
+          continue;
+        }
+        instruction = prepared.instruction;
+      }
       if (options?.rewriteIterationMessages) {
         const rewritten = await options.rewriteIterationMessages(messages);
         throwIfQueryStopped(options);
@@ -224,7 +256,12 @@ export class PiModelClient extends BaseAgent<ModelClientOptions, Message, AgentU
       throwIfQueryStopped(options);
       const requestMessages =
         preparedImages === budgeted.value ? preparedImages : applyImageBudget(preparedImages).value;
-      const context = { systemPrompt: prompt, messages: requestMessages, tools: requestTools };
+      // Request-only guidance preserves the cached prefix and never becomes a synthetic chat turn.
+      const context = {
+        systemPrompt: prompt,
+        messages: instruction ? [...requestMessages, userMessage(instruction)] : requestMessages,
+        tools: requestTools,
+      };
       const startedAt = Date.now();
       let attemptStartedAt = startedAt;
       let firstDeltaAt = 0;
@@ -237,7 +274,7 @@ export class PiModelClient extends BaseAgent<ModelClientOptions, Message, AgentU
       let timing: GenerationTiming = { textDeltaCount: 0, hasOtherOutput: false };
       let generationReasoningTokens: number | undefined;
       const totalCheckpoint = totalContent;
-      const blankCheckpoint = endsWithBlankLine;
+      const blankCheckpoint: boolean = endsWithBlankLine;
       const thinkingCheckpoint = hasThinkingOutput;
       const rollback = !!this.onTextAttemptStart && !!this.onTextRollback;
       let response: AssistantMessage;
@@ -300,7 +337,7 @@ export class PiModelClient extends BaseAgent<ModelClientOptions, Message, AgentU
                   textStarted = true;
                   totalContent += separator + delta;
                   endsWithBlankLine = totalContent.endsWith('\n\n');
-                  this.onText?.(separator + delta);
+                  if (!policy) this.onText?.(separator + delta);
                 };
                 const thinking = new PiThinkingDisplay(
                   (delta) => {
@@ -446,11 +483,35 @@ export class PiModelClient extends BaseAgent<ModelClientOptions, Message, AgentU
         responseWaitMs: firstDeltaAt ? firstDeltaAt - startedAt : undefined,
         ...sampleGenerationTiming(timing, response.usage.output, generationReasoningTokens),
       });
+      throwIfQueryStopped(options);
       if (response.stopReason === 'length' && calls.length) {
         throw new Error('Model output limit reached with incomplete tool calls; tools were not executed.');
       }
       if (settings.tools === false && calls.length) {
         throw new Error('Model returned tool calls while tools are disabled; tools were not executed.');
+      }
+      if (policy && policySignal) {
+        // A candidate answer must not be streamed, checkpointed or announced as final before review.
+        const answer = response.content.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('');
+        const buffered = !calls.length && answer
+          ? (totalCheckpoint && !blankCheckpoint ? '\n\n' : '') + answer
+          : totalContent.slice(totalCheckpoint.length);
+        totalContent = totalCheckpoint;
+        endsWithBlankLine = blankCheckpoint;
+        const limited = policy.limit?.();
+        if (limited) return finishLocally(limited);
+        if (!calls.length && policy.review) {
+          const decision = await policy.review(buffered.trim(), policySignal, response.stopReason === 'length');
+          throwIfQueryStopped(options);
+          if (decision.action === 'replace') return finishLocally(decision.reply);
+          if (decision.action === 'continue') {
+            await commit(true);
+            continue;
+          }
+        }
+        totalContent += buffered;
+        endsWithBlankLine = totalContent.endsWith('\n\n');
+        if (buffered) this.onText?.(buffered);
       }
       if (response.content.length) messages.push(response);
       if (!calls.length) {
@@ -496,6 +557,10 @@ export class PiModelClient extends BaseAgent<ModelClientOptions, Message, AgentU
         throw error;
       }
       this.interruptedToolTurn = undefined;
+      policy?.tools?.(outcomes.map((outcome, index) => ({
+        name: outcome.name, input: JSON.stringify(calls[index].arguments), result: outcome.result,
+        isError: outcome.isError, images: outcome.images,
+      })));
       for (const outcome of outcomes) messages.push(toolResultMessage(outcome));
       await commit(true);
     }

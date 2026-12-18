@@ -1,5 +1,7 @@
 # 官方插件
 
+[Goal](goal/README.md) 在常驻会话中提供 `/goal` 和目标面板，按实际证据独立验收，自动修复目标内遗漏。插件通过 `turn:before` 的 `control` 绑定本轮 `TurnPolicy`，使用会话插件状态保存目标。面板动作返回 `compose` 和 `composePrefix: true` 可以给现有输入加命令前缀，保留未发送的内容。
+
 这里的每个目录都是一个随产品分发的插件。`packages/mica-official-plugins` 把它们静态登记成
 插件目录（清单来自各自的 `plugin.json`，入口来自各自的 `index.ts`），所以编译后的单二进制
 里也能用——不需要在运行时去磁盘上找这个文件夹。

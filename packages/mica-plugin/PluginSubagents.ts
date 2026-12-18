@@ -1,4 +1,4 @@
-import type { Disposable } from '@packages/mica-common/index.js';
+import type { Disposable, TurnImage } from '@packages/mica-common/index.js';
 
 /**
  * 插件与「委派一个子代理」之间的能力面。
@@ -34,6 +34,8 @@ export type PluginSubagentType = {
   systemPrompt: string;
   /** Maintenance stays out of the delegated-task dock; its usage remains recorded. */
   activity?: 'delegation' | 'maintenance';
+  /** Apply the allowlist to skill and MCP tools too. */
+  strictTools?: boolean;
   allowedTools?: string[];
   disallowedTools?: string[];
   model?: string;
@@ -191,7 +193,12 @@ export type PluginSubagentApi = {
   listTypes(): PluginSubagentType[];
   getType(name: string | undefined): PluginSubagentType | null;
   /** 前台跑：等子代理结束再返回。父代理被中止时以 `killed` 结算。 */
-  run(request: PluginSubagentSpawnRequest): Promise<PluginSubagentRunResult>;
+  run(request: PluginSubagentSpawnRequest & {
+    /** Stop at a provider response boundary. The query ending still reports its actual usage. */
+    maxTokens?: number;
+    /** In-memory context only. Never add image bytes to the task description or restart prompt. */
+    images?: readonly TurnImage[];
+  }): Promise<PluginSubagentRunResult>;
   /**
    * 后台跑：立刻返回 taskId，完成后宿主把结果回注给父会话。
    *

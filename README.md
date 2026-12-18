@@ -90,6 +90,8 @@ mica
 
 执行时可以输入 `@` 引用文件、继续发送补充要求；输入框为空时按 `Shift+←` 撤回待发消息，按 `Ctrl+C` 停止当前任务。完成后查看 diff 和测试输出，再决定下一步。用 `/resume` 可以恢复已有会话；更多操作见[命令与快捷键](https://qirong77.github.io/mica-code/docs/commands/)。
 
+要让 Mica 自主检查和修复遗漏，可以在交互终端或桌面输入 `/goal 修复快速切换会话时草稿丢失的问题，并验证重新打开后的内容`。用 `/goal status` 看验收记录，`/goal pause` 暂停，`/goal resume` 继续。预算和使用边界见 [Goal](./plugins/goal/README.md)。
+
 ## 选择你的工作入口
 
 ### 桌面与浏览器

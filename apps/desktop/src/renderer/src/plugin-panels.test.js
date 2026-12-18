@@ -11,6 +11,7 @@ import {
   observePanelCardImpression,
   panelCardImpressionKey,
   panelNeedsQuickbarView,
+  prefixPanelDraft,
   panelDrafts,
   panelViewContext,
   pluginPanelCards,
@@ -352,6 +353,18 @@ describe('applyPanelResult', () => {
     applyPanelResult({ ok: true, compose: '看一眼群' }, handlers)
     expect(seen.composed).toBe('看一眼群')
     expect(seen.launched).toBeNull()
+  })
+
+  test('prefixes a draft once and leaves a separator in an empty composer', () => {
+    let draft = ''
+    const handlers = { onCompose: (text, prefix) => { draft = prefix ? prefixPanelDraft(text, draft) : text } }
+    const result = { compose: '/task', composePrefix: true }
+    applyPanelResult(result, handlers)
+    expect(draft).toBe('/task ')
+    draft = 'first\nsecond'
+    applyPanelResult(result, handlers)
+    applyPanelResult(result, handlers)
+    expect(draft).toBe('/task first\nsecond')
   })
 
   test('hands a new-session task to the host page', () => {

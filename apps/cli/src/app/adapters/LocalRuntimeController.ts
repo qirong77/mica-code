@@ -1,4 +1,5 @@
 import { LiveTurnProjection } from '../../runtime/LiveTurnProjection.js';
+import { turnControl } from '../../runtime/turnControl.js';
 import type { AgentQueryContent } from '@packages/mica-agent/index.js';
 import { describeRequestError, REQUEST_MAX_RETRIES } from '@packages/mica-agent/core/retry.js';
 import { runtimeEnv } from '@packages/mica-config/runtimeEnv.js';
@@ -593,7 +594,10 @@ export class LocalRuntimeController implements RuntimeController {
         turnState: 'running',
       });
       live?.checkpoint(initialSaved);
-      await this.hooks.emit('turn:before', { runtime: this, owner: agent, input, content });
+      const turn = turnControl(() => {
+        if (agent.isCurrent(reservedRunId) && this.runningAgents.has(agent)) agent.abort();
+      });
+      await this.hooks.emit('turn:before', { runtime: this, owner: agent, input, content, control: turn.control });
       const promptBuildEvent = await this.hooks.pipeline('prompt:build', { runtime: this, input, content });
       const runContent = promptBuildEvent.content ?? content;
 
@@ -602,6 +606,7 @@ export class LocalRuntimeController implements RuntimeController {
       const promptControls = readPromptControls();
       const result = await agent.run(runContent, {
         reservedRunId,
+        policy: turn.policy,
         promptControls,
         onAfterIterationInputQueued: (handler) => this.queueFor(agent).onAfterIterationUserInputQueued(() => {
           if (!this.systemQueues.get(agent)?.length) handler();
@@ -609,7 +614,7 @@ export class LocalRuntimeController implements RuntimeController {
         onIterationComplete: async () => {
           const saved = await this.saveIterationCheckpoint(agent, sessionController);
           live?.checkpoint(saved);
-          return this.takeQueuedIterationInput(agent);
+          return this.takeQueuedIterationInput(agent, turn.steer);
         },
         onRetry: (info) => {
           live?.rollback();
@@ -817,7 +822,7 @@ export class LocalRuntimeController implements RuntimeController {
     }
   }
 
-  private async takeQueuedIterationInput(agent: AgentRuntime): Promise<AgentQueryContent | null> {
+  private async takeQueuedIterationInput(agent: AgentRuntime, steer: (input: RuntimeInput) => void): Promise<AgentQueryContent | null> {
     const queue = this.queueFor(agent);
     this.committedResponseBuffers.set(agent, this.responseBuffers.get(agent) ?? '');
     const systemQueue = this.systemQueues.get(agent);
@@ -854,6 +859,7 @@ export class LocalRuntimeController implements RuntimeController {
     const content =
       next.source === 'system' ? next.text : ((await micaUi.parseImageRefs(next.text)) as AgentQueryContent);
     const displayContent = await parseDisplayContent(next, content);
+    steer(next);
     const session = getActiveContext<RuntimeActiveContext>()?.agentSessions.findByAgent(agent);
     if (session && next.source !== 'system') {
       session.uiState = normalizeUiState({

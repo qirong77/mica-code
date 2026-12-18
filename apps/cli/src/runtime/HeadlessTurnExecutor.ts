@@ -26,6 +26,7 @@ import {
 import type { PluginTurnPrepareEvent } from '@packages/mica-plugin/index.js';
 import { readPromptControls } from '@packages/mica-config/promptControls.js';
 import { LiveTurnProjection } from './LiveTurnProjection.js';
+import { turnControl } from './turnControl.js';
 
 export type HeadlessTurnStatus = 'completed' | 'aborted' | 'error';
 
@@ -635,8 +636,13 @@ export class HeadlessTurnExecutor {
       );
       live?.checkpoint(initialSaved);
       let runContent = content;
+      const turn = turnControl(() => {
+        if (this.activeTurnCancellation?.signal === signal && agent.isCurrent(reservedRunId)) this.abort();
+      });
       if (this.options.hooks) {
-        await this.options.hooks.emit('turn:before', { runtime: this.options.host, owner: agent, input, content });
+        await this.options.hooks.emit('turn:before', {
+          runtime: this.options.host, owner: agent, input, content, control: turn.control,
+        });
         this.throwIfTurnStopped(signal, reservedRunId);
         const promptBuildEvent = await this.options.hooks.pipeline('prompt:build', {
           runtime: this.options.host,
@@ -673,6 +679,7 @@ export class HeadlessTurnExecutor {
         this.pendingRetry = null;
         const runResult = await agent.run(runContent, {
           reservedRunId,
+          policy: turn.policy,
           promptControls,
           maxTurns: this.options.maxTurns,
           onAfterIterationInputQueued: (handler) => this.queue.onAfterIterationUserInputQueued(handler),
@@ -689,6 +696,7 @@ export class HeadlessTurnExecutor {
             if (signal.aborted || !agent.isCurrent(reservedRunId)) return null;
             const queued = await this.takeQueuedIterationInput();
             if (!queued) return null;
+            turn.steer(queued.input);
             // 队列里的输入可以带一句短展示（插件排队的提示词往往有几百字）：换成它，否则
             // 会话记录里会突然插进一整段提示词，与插件作为新一轮发出去时看到的不一样。
             if (queued.input.source !== 'system' && queued.input.displayText?.trim()) {

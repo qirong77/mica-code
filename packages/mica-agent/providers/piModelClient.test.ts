@@ -38,6 +38,76 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe('per-turn response checks', () => {
+  it('reviews the actual terminal content if a provider emits no text deltas', async () => {
+    const client = new PiModelClient(options());
+    scripts.push(() => completed([{type:'text',text:'cut off'}], {stopReason:'length'}), () => completed([{type:'text',text:'finished'}]));
+    const review = vi.fn(async (_draft: string, _signal: AbortSignal, truncated: boolean) =>
+      truncated ? {action:'continue' as const} : {action:'accept' as const});
+    await expect(client.query('task',{policy:{prepare:async()=>({}), review}})).resolves.toBe('finished');
+    expect(review.mock.calls.map(([draft, , truncated]) => [draft,truncated])).toEqual([['cut off',true],['finished',false]]);
+  });
+  it('keeps drafts and guidance out of checkpoints and the transcript, without replaying writes', async () => {
+    const write = vi.fn(async () => 'created');
+    tool('write_probe', false, write);
+    scripts.push(() => completed([call('1', 'write_probe')]), () => text('draft'), () => text('accepted'));
+    const client = new PiModelClient(options());
+    const emitted: string[] = [];
+    const seen = vi.fn();
+    const checkpoints: string[] = [];
+    client.onText = (chunk) => emitted.push(chunk);
+    const result = await client.query('task', {
+      policy: {
+        prepare: async () => ({ instruction: 'private feedback' }), tools: seen,
+        review: async (draft) => draft === 'draft' ? { action: 'continue' } : { action: 'accept' },
+      },
+      onIterationComplete() { checkpoints.push(JSON.stringify(client.messages)); return null; },
+    });
+    expect(result).toBe('accepted');
+    expect(emitted.join('')).toBe('accepted');
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(seen).toHaveBeenCalledWith([expect.objectContaining({ name: 'write_probe', result: 'created', isError: false })]);
+    expect(checkpoints).toHaveLength(2);
+    expect(JSON.stringify([checkpoints, client.messages])).not.toMatch(/draft|private feedback/);
+    expect(requests.every((r) => JSON.stringify(r.context.messages).includes('private feedback'))).toBe(true);
+  });
+  it('does not run a tool past the limit or persist an unpaired call', async () => {
+    const write = vi.fn(async () => 'unreachable');
+    tool('write_probe', false, write);
+    scripts.push(() => completed([call('1', 'write_probe')]));
+    const client = new PiModelClient(options());
+    await expect(client.query('x', { policy: { prepare: async () => ({}), limit: () => 'paused' } })).resolves.toBe('paused');
+    expect(write).not.toHaveBeenCalled();
+    expect(client.messages.map((m) => m.role)).toEqual(['user', 'assistant']);
+    expect(JSON.stringify(client.messages)).not.toContain('write_probe');
+  });
+  it('keeps a dequeued user message exactly once if replanning is interrupted', async () => {
+    const client = new PiModelClient(options());
+    const controller = new AbortController();
+    let count = 0;
+    await expect(client.query('task', {signal: controller.signal, onIterationComplete: () => 'also verify B', policy: {
+      prepare: async () => {
+        if (count++ === 0) return {checkpoint:true};
+        controller.abort();
+        return {};
+      },
+    }})).rejects.toMatchObject({name:'AbortError'});
+    client.preserveAbortedTurn('task');
+    expect(client.toConversationMessages().map((m) => m.content)).toEqual(['task', 'also verify B']);
+  });
+  it('discards a late verdict when interrupted during review', async () => {
+    scripts.push(() => text('draft'));
+    const client = new PiModelClient(options());
+    const controller = new AbortController();
+    client.onText = vi.fn();
+    await expect(client.query('x', { signal: controller.signal, policy: {
+      prepare: async () => ({}), review: async () => { controller.abort(); return { action: 'accept' }; },
+    } })).rejects.toMatchObject({ name: 'AbortError' });
+    expect(client.onText).not.toHaveBeenCalled();
+    expect(requests).toHaveLength(1);
+  });
+});
+
 describe('pi tool iterations', () => {
   it('runs reads concurrently, keeps a write barrier and returns results in call order', async () => {
     const events: string[] = [];
