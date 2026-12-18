@@ -3,7 +3,7 @@
   "name": "Thread",
   "icon": "layers",
   "version": "1.0.0",
-  "description": "可复用的任务上下文：把主任务、关键路径、约束和每次运行的记录收在一个 thread 文件夹里，选上它就知道要做什么。",
+  "description": "可复用的任务上下文：把主任务、运行路径、约束和每次运行的记录收在一个 thread 文件夹里，选中即知要做什么。",
   "author": "Mica Code",
   "main": "index.ts",
   "assets": [

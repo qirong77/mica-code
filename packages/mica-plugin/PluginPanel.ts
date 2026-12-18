@@ -272,6 +272,10 @@ export type PluginPanelField = {
    *
    * `switch` 是一个开关，取值只能是字符串 `'true'` / `'false'`（与插件设置里 switch
    * 的约定一致，宿主只翻转这两个值）。
+   *
+   * `list` 是一列同类条目（仓库路径、可改目录…）：`value` 用换行分隔每一项，宿主渲染成
+   * 可增删的列表行（模板字段 `disabled` 时按列表项展示）；提交回 `values` 的仍是同一个
+   * 换行分隔字符串。
    */
   type?: PluginPanelFieldType;
   /**
@@ -319,6 +323,7 @@ export const PLUGIN_PANEL_FIELD_TYPES = [
   'password',
   'select',
   'switch',
+  'list',
 ] as const;
 
 export type PluginPanelFieldType = (typeof PLUGIN_PANEL_FIELD_TYPES)[number];
@@ -993,7 +998,7 @@ function fieldOf(input: unknown): PluginPanelField | null {
   const key = text(raw.key, 64);
   const disabled = raw.disabled === true;
   const label = text(raw.label, 40);
-  // 只读模板字段可以没有标签：这块内容已经由分区标题说明（`## 关键路径` 这类）。
+  // 只读模板字段可以没有标签：这块内容已经由分区标题说明（`## 运行路径` 这类）。
   if (!key || (!label && !disabled)) return null;
   const hint = text(raw.hint, 200);
   const placeholder = text(raw.placeholder, 120);
@@ -1034,7 +1039,7 @@ function fieldOf(input: unknown): PluginPanelField | null {
     ...(disabled ? { disabled: true } : {}),
     ...(raw.value === undefined || raw.value === null
       ? {}
-      : { value: text(String(raw.value), disabled ? MAX_FIELD_VALUE : 200) }),
+      : { value: text(String(raw.value), disabled || type === 'list' ? MAX_FIELD_VALUE : 200) }),
     ...(placeholder ? { placeholder } : {}),
     ...(hint ? { hint } : {}),
     ...(options.length > 0 ? { options } : {}),

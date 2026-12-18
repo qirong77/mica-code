@@ -9,7 +9,7 @@
 - 2026-12-18 17:49 · [records/2026-12-18-1749-piwdlh.md](records/2026-12-18-1749-piwdlh.md) — 建日志基线（54 万行）：running 占 invoke 68%、轮询与目录成对 5,102 次、断连等 24.8s
 - 2026-12-18 17:25 · [records/2026-12-18-1725-piwdlh.md](records/2026-12-18-1725-piwdlh.md) — 确认日志窗口 12-16→12-18 与面板慢事件构成：185 条冷启动、97 条往返慢
 
-## 关键路径
+## 运行路径
 - 主仓库：/Users/qironglin/Desktop/mica-code
   - 主要改动位：apps/desktop/src/host/cloud-session-client.js（云端客户端、轮询、租约）
   - 相关：apps/desktop/src/host/stats-running*.js、packages/mica-config/settingsClient.ts

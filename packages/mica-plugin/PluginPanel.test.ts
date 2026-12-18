@@ -230,6 +230,11 @@ describe('normalizePluginPanelView', () => {
     });
     expect(editable.sections?.[0].fields?.[0]?.value).toHaveLength(200);
     expect(editable.sections?.[0].fields?.[0]?.disabled).toBeUndefined();
+    // 多值列表字段（`type: 'list'`）保留类型与整串换行分隔值
+    const listView = normalizePluginPanelView({
+      sections: [{ title: 't', fields: [{ key: 'paths', label: '运行路径', type: 'list', value: 'a\nb' }] }],
+    });
+    expect(listView.sections?.[0].fields?.[0]).toMatchObject({ type: 'list', label: '运行路径', value: 'a\nb' });
   });
 
   it('keeps a table: columns, text cells, check cells and row actions', () => {

@@ -44,6 +44,7 @@ import '../assets/plugin-cards.css'
 import '../assets/plan-side.css'
 import { FloatingMenu } from './FloatingMenu'
 import { ShortcutButton } from './ShortcutButton'
+import { usePaneWidth } from './hooks'
 import { notify } from './notify'
 import { createReadQueue } from './read-queue'
 import { pageIsActive, usePageVisible } from './use-page-visible'
@@ -1369,6 +1370,65 @@ export function PlanSidebarActions({ plan, busy, onRun, draftScope }) {
   )
 }
 
+/**
+ * 列表字段（`type: 'list'`）：一行一项，可增删；草稿里存的是换行分隔的整串值。
+ * 交回 `values` 的也是同一串（插件自己按行拆）。
+ */
+function PlanListEditor({ label, value, placeholder, onChange }) {
+  const lines = value ? value.split('\n') : ['']
+  const commit = (next) => onChange(next.join('\n'))
+  return (
+    <div className="plan-side-list">
+      {lines.map((line, index) => (
+        <div className="plan-side-list-row" key={index}>
+          <Input
+            className="text-input"
+            value={line}
+            placeholder={placeholder || ''}
+            aria-label={`${label} 第 ${index + 1} 项`}
+            onChange={(next) => commit(lines.map((item, at) => (at === index ? next : item)))}
+          />
+          <Button
+            size="compact"
+            variant="ghost"
+            title="移除这一项"
+            ariaLabel={`移除${label}第 ${index + 1} 项`}
+            onClick={() => {
+              const rest = lines.filter((_, at) => at !== index)
+              commit(rest.length ? rest : [''])
+            }}
+          >
+            ×
+          </Button>
+        </div>
+      ))}
+      <div className="plan-side-list-actions">
+        <Button size="compact" variant="ghost" onClick={() => commit([...lines, ''])}>
+          ＋ 添加一项
+        </Button>
+      </div>
+    </div>
+  )
+}
+
+/** 模板里的列表字段：每一项是一行列表项；空时退回一只占位盒。 */
+function PlanListValue({ value, placeholder }) {
+  const items = String(value || '')
+    .split('\n')
+    .map((item) => item.trim())
+    .filter(Boolean)
+  if (!items.length) {
+    return <div className="plan-side-field-value is-empty">{placeholder || ''}</div>
+  }
+  return (
+    <ul className="plan-side-field-value plan-side-list-items">
+      {items.map((item, index) => (
+        <li key={index}>{item}</li>
+      ))}
+    </ul>
+  )
+}
+
 export function PlanDetails({ plan, sections, subtitle, drafts = {}, onChangeDraft }) {
   const items = Array.isArray(plan.items) ? plan.items : []
   const done = items.filter((item) => item.status === 'completed').length
@@ -1384,12 +1444,26 @@ export function PlanDetails({ plan, sections, subtitle, drafts = {}, onChangeDra
               // 模板字段：内容已经定下来，只按输入框的样子铺开给人读（不能改、不进草稿）。
               <div className="plan-side-field" key={field.key}>
                 {field.label ? <span className="plan-side-field-label">{field.label}</span> : null}
-                <div
-                  className={`plan-side-field-value${field.value ? '' : ' is-empty'}`}
-                  aria-label={field.label || undefined}
-                >
-                  {field.value || field.placeholder || ''}
-                </div>
+                {field.type === 'list' ? (
+                  <PlanListValue value={field.value} placeholder={field.placeholder} />
+                ) : (
+                  <div
+                    className={`plan-side-field-value${field.value ? '' : ' is-empty'}`}
+                    aria-label={field.label || undefined}
+                  >
+                    {field.value || field.placeholder || ''}
+                  </div>
+                )}
+              </div>
+            ) : field.type === 'list' ? (
+              <div className="plan-side-field" key={field.key}>
+                <span className="plan-side-field-label">{field.label}</span>
+                <PlanListEditor
+                  label={field.label}
+                  value={drafts[panelDraftKey(index, field.key)] ?? ''}
+                  placeholder={field.placeholder}
+                  onChange={(value) => onChangeDraft?.(index, field.key, value)}
+                />
               </div>
             ) : (
               <label
@@ -1729,6 +1803,36 @@ function PluginPanelDock({
   const sections = useMemo(() => view?.sections || [], [view])
   const statusTone = view?.status?.tone || 'muted'
 
+  // 计划侧栏的每一节要么是正文，要么是表单字段（`fields`）或两者都有；动作/编辑器/表格这类
+  // 归抽屉形态。字段有东西时按表单布局画，字段值随底部计划按钮一起提交（`draftScope`）。
+  const planDetails = view?.plan && sections.every((section) => (section.text || section.fields?.length) && !section.actions && !section.editor && !section.rows && !section.items && !section.markdown)
+
+  // 计划侧栏贴着对话区右侧停靠：左边缘的分隔条拖动改宽度（存 `localStorage`）。
+  // 侧栏宽度与对话区让出的边距共用 `.chat-view` 上的同一个 CSS 变量（见 plan-side.css）。
+  const dockRef = useRef(null)
+  const dockHostRef = useMemo(
+    () => ({
+      get current() {
+        return dockRef.current?.parentElement || null
+      }
+    }),
+    []
+  )
+  const { width: planWidth, separatorProps: planResizeProps } = usePaneWidth({
+    storageKey: 'mica.planSideWidth',
+    initial: 320,
+    min: 260,
+    minRight: 420,
+    containerRef: dockHostRef,
+    side: 'right'
+  })
+  useEffect(() => {
+    const host = dockHostRef.current
+    if (!planDetails || !host) return undefined
+    host.style.setProperty('--plan-side-width', `${planWidth}px`)
+    return () => host.style.removeProperty('--plan-side-width')
+  }, [dockHostRef, planDetails, planWidth])
+
   const { tabs, activeIndex: initialTabIndex } = useMemo(
     () => pluginPanelTabs(sections, focusSection),
     [sections, focusSection]
@@ -1859,9 +1963,6 @@ function PluginPanelDock({
     )
   }
 
-  // 计划侧栏的每一节要么是正文，要么是表单字段（`fields`）或两者都有；动作/编辑器/表格这类
-  // 归抽屉形态。字段有东西时按表单布局画，字段值随底部计划按钮一起提交（`draftScope`）。
-  const planDetails = view?.plan && sections.every((section) => (section.text || section.fields?.length) && !section.actions && !section.editor && !section.rows && !section.items && !section.markdown)
   const formScope = sections.findIndex((section) => section.fields?.length)
   const body = (
     <>
@@ -1883,7 +1984,24 @@ function PluginPanelDock({
   )
 
   return (
-    <aside className={`chat-plugin-dock${planDetails ? ' plan-side' : ''}`} aria-label={`${view?.title || label} 插件面板`}>
+    <aside
+      ref={dockRef}
+      className={`chat-plugin-dock${planDetails ? ' plan-side' : ''}`}
+      aria-label={`${view?.title || label} 插件面板`}
+    >
+      {planDetails && (
+        <div
+          {...planResizeProps}
+          className="plan-side-resizer"
+          role="separator"
+          aria-label="调整侧栏宽度"
+          aria-orientation="vertical"
+          aria-valuemin={260}
+          aria-valuenow={planWidth}
+          tabIndex={0}
+          title="拖动调整侧栏宽度（双击复位）"
+        />
+      )}
       <header className="chat-plugin-dock-head">
         {/* 标题旁的状态徽标来自共享控件库：套上作用域才拿到 Tag 自己的底色与圆角 */}
         <div className="chat-plugin-dock-title mica-config-ui is-embed">
@@ -2134,7 +2252,14 @@ function PluginPanelRows({
             hint={field.hint}
             htmlFor={`chat-plugin-field-${field.key}`}
           >
-            {field.type === 'switch' ? (
+            {field.type === 'list' ? (
+              <PlanListEditor
+                label={field.label}
+                value={draftOf(field.key) ?? ''}
+                placeholder={field.placeholder}
+                onChange={(next) => changeField(field.key, next)}
+              />
+            ) : field.type === 'switch' ? (
               <ConfigSwitch
                 id={`chat-plugin-field-${field.key}`}
                 label={field.label}

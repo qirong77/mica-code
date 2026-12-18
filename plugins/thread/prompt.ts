@@ -20,7 +20,7 @@ export function renderThreadPrompt(binding: ThreadBinding | undefined): string {
     '</thread-md>',
     '',
     '## 操作约定',
-    '- 动手前按上面的「目标」「关键路径」「约束与验证」执行；不要改动「目标」，除非用户明确要求。',
+    '- 动手前按上面的「目标」「运行路径」「约束与验证」执行；不要改动「目标」，除非用户明确要求。',
     '- 需要更细的子文档或过去的记录时，用 `thread_read` 读取（不传 path 读 thread.md，传 `records/` 列记录）。',
     '- 本轮结束前调用 `thread_record_write` 写一条记录：`summary`（一句话概括）、`done`（做了什么）、`evidence`（结果与依据，能列数字就列数字）、`leftovers`（遗留与没确认的部分）、`artifacts`（可选，产物路径）。宿主会写进 records/ 并刷新 thread.md 的「最近记录」。',
     '- 只写有证据的结论；没做完或没验证的事写进 `leftovers`。',

@@ -55,10 +55,18 @@ function recordItems(entries: ThreadRecentEntry[], fallbackText: string): Plugin
 const RECENT_TITLE = '最近记录';
 /** 新建表单里那三只输入框对应的 thread.md 小节（第一只「名称」在 meta.json 里）。 */
 const TEMPLATE_FIELDS = [
-  { key: 'goal', label: '目标', section: '目标', placeholder: '未填写' },
-  { key: 'paths', label: '关键路径', section: '关键路径', placeholder: '未填写' },
-  { key: 'constraints', label: '约束与验证', section: '约束与验证', placeholder: '未填写' },
+  { key: 'goal', label: '目标', section: '目标', placeholder: '未填写', type: 'text' },
+  { key: 'paths', label: '运行路径', section: '运行路径', placeholder: '未填写', type: 'list' },
+  { key: 'constraints', label: '约束与验证', section: '约束与验证', placeholder: '未填写', type: 'text' },
 ] as const;
+
+/** 「运行路径」小节是 bullet 列表（也接受没有 `- ` 前缀的纯行）：拆成一项一项。 */
+function pathItems(body: string): string[] {
+  return body
+    .split(/\r?\n/)
+    .map((line) => line.replace(/^\s*[-*]\s+/, '').trim())
+    .filter(Boolean);
+}
 
 /**
  * 「+」菜单里 Thread 的二级菜单：未绑定时列出全部 Thread 选一个；已绑定时会话固定在这个
@@ -117,13 +125,18 @@ async function boundView(
       placeholder: '未填写',
       disabled: true,
     },
-    ...TEMPLATE_FIELDS.map((field) => ({
-      key: field.key,
-      label: field.label,
-      value: clip(bodyOf(field.section), 4000),
-      placeholder: field.placeholder,
-      disabled: true,
-    })),
+    ...TEMPLATE_FIELDS.map((field) => {
+      const body = bodyOf(field.section);
+      const value = field.type === 'list' ? pathItems(body).join('\n') : clip(body, 4000);
+      return {
+        key: field.key,
+        label: field.label,
+        type: field.type,
+        value: clip(value, 4000),
+        placeholder: field.placeholder,
+        disabled: true,
+      };
+    }),
   ];
   const sections: PluginPanelSection[] = [{ title: '基本信息', fields: basicFields }];
   for (const section of parsed) {
@@ -173,12 +186,12 @@ async function boundView(
   };
 }
 
-/** 新建表单（名称 / 目标 / 关键路径 / 约束与验证）→ 一份 thread.md。 */
+/** 新建表单（名称 / 目标 / 运行路径 / 约束与验证）→ 一份 thread.md。 */
 function threadMdFromFields(values: Record<string, string>): string {
   const name = String(values.name ?? '').trim();
   if (!name) throw new Error('请填写名称');
   const goal = String(values.goal ?? '').trim();
-  const paths = String(values.paths ?? '').trim();
+  const paths = pathItems(String(values.paths ?? ''));
   const constraints = String(values.constraints ?? '').trim();
   return [
     `# ${name}`,
@@ -188,8 +201,8 @@ function threadMdFromFields(values: Record<string, string>): string {
     '',
     '## 最近记录',
     '',
-    '## 关键路径',
-    paths || '-',
+    '## 运行路径',
+    paths.length ? paths.map((item) => `- ${item}`).join('\n') : '-',
     '',
     '## 约束与验证',
     constraints || '-',
@@ -213,7 +226,7 @@ function unboundView(threads: Thread[]): PluginPanelView {
         fields: [
           { key: 'name', label: '名称', placeholder: '示例：桌面端性能优化', value: '' },
           { key: 'goal', label: '目标', placeholder: '该 Thread 的目标与完成标准', value: '' },
-          { key: 'paths', label: '关键路径', placeholder: '可修改的仓库或路径（选填）', value: '' },
+          { key: 'paths', label: '运行路径', type: 'list', placeholder: '仓库或目录路径', value: '' },
           { key: 'constraints', label: '约束与验证', placeholder: '禁止改动项、验证命令（选填）', value: '' },
         ],
       },

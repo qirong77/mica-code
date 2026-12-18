@@ -1,10 +1,52 @@
+/* 计划侧栏的宽度：拖左边缘的分隔条改 `.chat-view` 上的 `--plan-side-width`（缺省 320px），
+   侧栏自己与对话区让出的边距共用这一个变量，拖动时两边一起走。 */
 @media (min-width: 1000px) {
   .chat-view:has(> .plan-side) > .chat-conversation-layout {
-    margin-inline-end: 320px;
+    margin-inline-end: var(--plan-side-width, 320px);
   }
 
   .chat-plugin-dock.plan-side {
-    width: 320px;
+    width: var(--plan-side-width, 320px);
+  }
+}
+
+/* 侧栏左边缘的拖拽手柄：贴着边框、指针可拖（`usePaneWidth` 的 separatorProps 给它
+   指针捕获与方向键微调、双击复位）。窄屏跟随抽屉形态，不参与拖拽。 */
+.plan-side-resizer {
+  position: absolute;
+  z-index: 2;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 8px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.plan-side-resizer::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 2px;
+  background: transparent;
+  transition: background 120ms ease-out;
+}
+
+.plan-side-resizer:hover::after,
+.plan-side-resizer:focus-visible::after,
+.plan-side-resizer[data-resizing='true']::after {
+  background: var(--color-info);
+}
+
+.plan-side-resizer:focus-visible {
+  outline: none;
+}
+
+@media (max-width: 999px) {
+  .plan-side-resizer {
+    display: none;
   }
 }
 
@@ -118,6 +160,46 @@
 
 .plan-side-field-value.is-empty {
   color: var(--color-fg-faint);
+}
+
+/* 列表字段（`type: 'list'`）：编辑时一行一项、右侧移除；模板里按列表项铺开在一个盒子里。 */
+.plan-side-list {
+  display: grid;
+  gap: 6px;
+}
+
+.plan-side-list-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px;
+}
+
+.plan-side-list-row .text-input {
+  width: 100%;
+  min-width: 0;
+  height: 32px;
+  border-radius: 6px;
+  font-size: 13px;
+}
+
+.plan-side-list-actions {
+  display: flex;
+  align-items: center;
+}
+
+.plan-side-field-value.plan-side-list-items {
+  margin: 0;
+  padding-inline-start: 28px;
+  list-style: disc;
+}
+
+.plan-side-field-value.plan-side-list-items li + li {
+  margin-top: 4px;
+}
+
+.plan-side-field-value.plan-side-list-items li::marker {
+  color: var(--plan-muted);
 }
 
 .plan-side-checks h3 span,

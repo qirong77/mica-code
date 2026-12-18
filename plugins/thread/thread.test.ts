@@ -71,11 +71,11 @@ describe('thread store', () => {
   it('keeps only the five newest index lines when inserting', () => {
     let md = '# t\n\n## 最近记录\n\n';
     for (let i = 1; i <= 5; i += 1) md += `- 2026-12-1${i} 10:00 · [records/r${i}.md](records/r${i}.md) — 第 ${i} 条\n`;
-    md += '\n## 关键路径\n- 某处\n';
+    md += '\n## 运行路径\n- 某处\n';
     const next = insertRecentLine(md, '- 2026-12-20 10:00 · [records/r6.md](records/r6.md) — 第 6 条');
     const entries = parseRecentRecords(next);
     expect(entries.map((entry) => entry.summary)).toEqual(['第 6 条', '第 1 条', '第 2 条', '第 3 条', '第 4 条']);
-    expect(next).toContain('## 关键路径\n- 某处');
+    expect(next).toContain('## 运行路径\n- 某处');
   });
 
   it('appends a record file, refreshes thread.md and meta.json', () => {
@@ -271,6 +271,9 @@ describe('thread panel', () => {
     expect(view.plan?.actions).toMatchObject([{ id: 'create', label: '创建并进入', tone: 'primary' }]);
     const fieldsSection = view.sections?.find((section) => section.fields?.length);
     expect(fieldsSection?.fields?.map((field) => field.key)).toEqual(['name', 'goal', 'paths', 'constraints']);
+    // 运行路径是多值列表字段（每行一项），其余是单行输入框
+    expect(fieldsSection?.fields?.find((field) => field.key === 'paths')).toMatchObject({ label: '运行路径', type: 'list' });
+    expect(fieldsSection?.fields?.find((field) => field.key === 'goal')?.type ?? 'text').toBe('text');
     expect(view.sections?.some((section) => section.editor)).toBe(false);
     // 点「新建」本身只让宿主打开面板
     expect(await panel.handler.action({ action: 'new' })).toBeUndefined();
@@ -295,7 +298,7 @@ describe('thread panel', () => {
       values: {
         name: '桌面端启动优化',
         goal: '把冷启动压到 2s 内。',
-        paths: 'apps/desktop/src/',
+        paths: 'apps/desktop/src/\npackages/mica-runtime/',
         constraints: 'bun run typecheck',
       },
     });
@@ -305,7 +308,7 @@ describe('thread panel', () => {
     const createdThread = loadThread(dir, created.threadId)!;
     expect(createdThread.name).toBe('桌面端启动优化');
     expect(createdThread.threadMd).toContain('## 目标\n把冷启动压到 2s 内。');
-    expect(createdThread.threadMd).toContain('## 关键路径\napps/desktop/src/');
+    expect(createdThread.threadMd).toContain('## 运行路径\n- apps/desktop/src/\n- packages/mica-runtime/');
     expect(createdThread.threadMd).toContain('## 约束与验证\nbun run typecheck');
     const meta = JSON.parse(readFileSync(join(dir, 'threads', created.threadId, 'meta.json'), 'utf8'));
     expect(meta).toMatchObject({ version: 1, id: created.threadId, recordCount: 0 });
@@ -353,7 +356,7 @@ describe('thread panel', () => {
     expect(basic?.fields?.map((field) => [field.key, field.label, field.disabled])).toEqual([
       ['name', '名称', true],
       ['goal', '目标', true],
-      ['paths', '关键路径', true],
+      ['paths', '运行路径', true],
       ['constraints', '约束与验证', true],
     ]);
     expect(basic?.fields?.[0]?.value).toBe('云服务端数据性能优化');

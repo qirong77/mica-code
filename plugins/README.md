@@ -1,6 +1,6 @@
 # 官方插件
 
-[Thread](thread/README.md) 把一类反复要做的任务收成 `$MICA_HOME/threads/<id>/` 下的文本目录（`thread.md` + `records/` + `meta.json`）：桌面从输入框左下角「+」菜单的 Thread 二级菜单选（末尾「＋ 新建 Thread…」打开计划侧栏样式的新建表单：名称 / 目标 / 关键路径 / 约束与验证四个输入框 + 底部「创建并进入」，创建即绑定），CLI 用 `/thread <名字> [要求]` 启动；选中后每轮注入 `thread.md` 快照，收尾用 `thread_record_write`（模型没写时由 `turn:after` 兜底）追加一条记录并刷新「最近记录」索引。桌面用计划侧栏（`desktop.panel.plan` 与 `view.plan`）展示：已绑定的侧栏是填好的模板——`基本信息` 里是禁用的模板字段（名称 / 目标 / 关键路径 / 约束与验证），其余小节也各是一只无标签的禁用字段，清单小节是最近记录、底部只有「最新记录」按钮；「+」菜单里 Thread 行展开二级菜单（`desktop.panel.submenu` 与 `view.submenu`）选 Thread，绑定后本会话固定（不能退出或切换，末尾「＋ 新建 Thread…」仍在、只是禁用），并在输入框下方动作栏显示 Thread 名标签（`desktop.panel.tag` + `view.tag`，点它开/关侧栏）；`planTrigger: false` 所以输入框上方没有侧栏按钮，未绑定时没有侧栏与标签、只在「+」菜单二级菜单里选。只存文本：本地模式读写 `$MICA_HOME/threads/`，云模式存到 Session Service 的 thread 文档（`/v1/threads`，带 revision CAS）。
+[Thread](thread/README.md) 把一类反复要做的任务收成 `$MICA_HOME/threads/<id>/` 下的文本目录（`thread.md` + `records/` + `meta.json`）：桌面从输入框左下角「+」菜单的 Thread 二级菜单选（末尾「＋ 新建 Thread…」打开计划侧栏样式的新建表单：名称 / 目标 / 运行路径 / 约束与验证四个输入框，其中运行路径是列表字段 `type: 'list'` + 底部「创建并进入」，创建即绑定），CLI 用 `/thread <名字> [要求]` 启动；选中后每轮注入 `thread.md` 快照，收尾用 `thread_record_write`（模型没写时由 `turn:after` 兜底）追加一条记录并刷新「最近记录」索引。桌面用计划侧栏（`desktop.panel.plan` 与 `view.plan`）展示：已绑定的侧栏是填好的模板——`基本信息` 里是禁用的模板字段（名称 / 目标 / 运行路径 / 约束与验证，运行路径按列表项展示），其余小节也各是一只无标签的禁用字段，清单小节是最近记录、底部只有「最新记录」按钮；「+」菜单里 Thread 行展开二级菜单（`desktop.panel.submenu` 与 `view.submenu`）选 Thread，绑定后本会话固定（不能退出或切换，末尾「＋ 新建 Thread…」仍在、只是禁用），并在输入框下方动作栏显示 Thread 名标签（`desktop.panel.tag` + `view.tag`，点它开/关侧栏）；`planTrigger: false` 所以输入框上方没有侧栏按钮，未绑定时没有侧栏与标签、只在「+」菜单二级菜单里选。只存文本：本地模式读写 `$MICA_HOME/threads/`，云模式存到 Session Service 的 thread 文档（`/v1/threads`，带 revision CAS）。
 
 这里的每个目录都是一个随产品分发的插件。`packages/mica-official-plugins` 把它们静态登记成
 插件目录（清单来自各自的 `plugin.json`，入口来自各自的 `index.ts`），所以编译后的单二进制
@@ -1028,7 +1028,8 @@ ctx.desktop.panel({
   状态」的通道）。
   输入框是 `fields: [{ key, label, type?, value?, placeholder?, hint? }]`，`type` 取
   `text`（默认）/ `number` / `password` / `select`（配 `options: [{ value, label }]`，值由
-  `commit` 动作回传，宿主渲染成共享的分段选择器——两种互斥形态二选一用它，别塞两个开关）。
+  `commit` 动作回传，宿主渲染成共享的分段选择器——两种互斥形态二选一用它，别塞两个开关）/
+  `list`（多值列表：`value` 用换行分隔每一项，宿主渲染成可增删的列表行，提交回 `values` 的仍是换行分隔字符串；模板字段 `disabled` 时按列表项展示）。
   字段可带行尾的提交按钮 `action: { id, label, icon?, tone? }`：「填一个，加一条」这类表单
   用它（输入框与按钮同一行，回车也能提交），标签退成 placeholder 与无障碍名。只有
   `text` / `number` 认这个字段——选项条与开关自己就是「改完即生效」。

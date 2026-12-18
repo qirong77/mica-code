@@ -108,7 +108,13 @@ export function useLatest(value) {
   return ref
 }
 
-export function usePaneWidth({ storageKey, initial, min, minRight, containerRef, onLayout }) {
+/**
+ * 可拖拽的侧栏宽度（鼠标拖动、方向键微调、双击复位），宽度存 `localStorage`。
+ *
+ * `side` 是侧栏停在容器的哪一边：`left`（默认）宽 = 指针 x − 容器左边，`right` 是右侧停靠
+ * （对话右侧的计划侧栏）宽 = 容器右边 − 指针 x；方向键的含义同样跟着翻过来。
+ */
+export function usePaneWidth({ storageKey, initial, min, minRight, containerRef, onLayout, side = 'left' }) {
   const saved = Number(localStorage.getItem(storageKey))
   const [width, setWidth] = useState(Number.isFinite(saved) && saved > 0 ? saved : initial)
   const [resizing, setResizing] = useState(false)
@@ -123,13 +129,13 @@ export function usePaneWidth({ storageKey, initial, min, minRight, containerRef,
 
   const resize = useCallback(
     (clientX, persist = false) => {
-      const left = containerRef.current?.getBoundingClientRect().left || 0
-      const next = clamp(clientX - left)
+      const rect = containerRef.current?.getBoundingClientRect()
+      const next = clamp(side === 'right' ? (rect?.right || 0) - clientX : clientX - (rect?.left || 0))
       setWidth(next)
       if (persist) localStorage.setItem(storageKey, String(next))
       requestAnimationFrame(() => onLayout?.())
     },
-    [clamp, containerRef, onLayout, storageKey]
+    [clamp, containerRef, onLayout, side, storageKey]
   )
 
   useEffect(() => {
@@ -177,7 +183,8 @@ export function usePaneWidth({ storageKey, initial, min, minRight, containerRef,
     onKeyDown(event) {
       if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return
       event.preventDefault()
-      const next = clamp(width + (event.key === 'ArrowLeft' ? -16 : 16))
+      const delta = event.key === 'ArrowLeft' ? -16 : 16
+      const next = clamp(width + (side === 'right' ? -delta : delta))
       setWidth(next)
       localStorage.setItem(storageKey, String(next))
       requestAnimationFrame(() => onLayout?.())

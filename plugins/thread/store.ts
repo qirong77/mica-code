@@ -4,7 +4,7 @@ import { join, resolve, sep } from 'node:path';
 /**
  * Thread 的落盘形态：`$MICA_HOME/threads/<id>/`。
  *
- *   thread.md          主任务、最近记录索引、关键路径、约束、资源（自足，注入模型）
+ *   thread.md          主任务、最近记录索引、运行路径、约束、资源（自足，注入模型）
  *   records/<时间>-<会话>.md  每次运行一条记录
  *   meta.json          名称、id、时间、记录数（程序读）
  *

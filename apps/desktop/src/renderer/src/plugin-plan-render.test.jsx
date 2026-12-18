@@ -78,6 +78,54 @@ test('模板字段（disabled）按禁用的输入框铺开：显示值、不出
   expect(html).not.toContain('plan-side-field-label"></span>')
 })
 
+test('列表字段（type: list）：模板按列表项铺开，编辑态一行一项、可增删', () => {
+  const templateHtml = renderToStaticMarkup(
+    <PlanDetails
+      plan={{ title: 'Thread', items: [], actions: [] }}
+      sections={[
+        {
+          title: '基本信息',
+          fields: [{ key: 'paths', label: '运行路径', type: 'list', value: 'a\nb', disabled: true }]
+        }
+      ]}
+    />
+  )
+  expect(templateHtml).toContain('plan-side-list-items')
+  expect(templateHtml).toContain('<li>a</li>')
+  expect(templateHtml).toContain('<li>b</li>')
+  expect(templateHtml).not.toContain('<input')
+  // 空列表退回普通占位盒
+  const emptyHtml = renderToStaticMarkup(
+    <PlanDetails
+      plan={{ title: 'Thread', items: [], actions: [] }}
+      sections={[
+        {
+          title: '基本信息',
+          fields: [{ key: 'paths', label: '运行路径', type: 'list', value: '', disabled: true, placeholder: '未填写' }]
+        }
+      ]}
+    />
+  )
+  expect(emptyHtml).toContain('未填写')
+  expect(emptyHtml).not.toContain('plan-side-list-items')
+  // 编辑态：一个值一行输入框 + 移除 + 添加
+  const editHtml = renderToStaticMarkup(
+    <PlanDetails
+      plan={{ title: 'Thread', items: [], actions: [] }}
+      drafts={{ '0:paths': 'x\ny' }}
+      onChangeDraft={() => {}}
+      sections={[
+        {
+          title: '基本信息',
+          fields: [{ key: 'paths', label: '运行路径', type: 'list', value: '' }]
+        }
+      ]}
+    />
+  )
+  expect(editHtml.match(/<input/g)).toHaveLength(2)
+  expect(editHtml).toContain('添加一项')
+})
+
 test('去掉重复的当前自动回执，保留历史、主动查询和错误', () => {
   const automatic = {
     kind: 'notice', variant: 'compact', command: '/scan', status: 'warning', text: '巡检 · 执行中\n同步'
