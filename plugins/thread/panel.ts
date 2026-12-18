@@ -179,6 +179,9 @@ async function boundView(
       title: 'Thread',
       status: clip(binding.name, 40),
       tone: thread ? 'accent' : 'warn',
+      // 已绑定的侧栏由输入框下方的 Thread 标签开关，不在视图首次出现时自动弹开
+      // （选已有 Thread 只绑定，新建时才由宿主打开新建表单）。
+      defaultOpen: false,
       itemsTitle: RECENT_TITLE,
       showProgress: false,
       items: recordItems(entries, '暂无记录，本轮结束时写入'),
@@ -300,9 +303,9 @@ export function createThreadPanel(deps: ThreadPanelDeps): PluginPanelHandler {
     if (id === 'bind') {
       if (!key) return { message: '缺少要选择的 Thread。' };
       const result = await deps.bind(key);
-      return {
-        message: result.ok ? `已进入 Thread：${result.name}` : result.message,
-      };
+      if (!result.ok) return { message: result.message };
+      // 选已有 Thread 只绑定、不自动弹出右侧侧栏；新建表单（new）仍由宿主打开面板。
+      return { message: `已进入 Thread：${result.name}`, openPanel: false };
     }
     const binding = deps.currentBinding();
     if (id === 'off') {

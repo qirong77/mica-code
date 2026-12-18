@@ -42,7 +42,7 @@ import {
   resolveMaintenanceDispatch
 } from './chat-queue'
 import { resolveWarmAction } from './chat-warm'
-import { resolveHostRole } from './chat-host-role'
+import { resolveHostRole, shouldReplaceHostForRole } from './chat-host-role'
 import {
   createHostSpawnSingleFlight,
   hostFailureBackoffMs,
@@ -1280,6 +1280,7 @@ function spawnChatHost(id, sender, payload) {
   child.stdin.on('error', () => {}) // close/error handlers settle pending requests
   if (cloudMode()) {
     const failureKey = hostFailureKey(id, sessionId)
+    run.handshaking = true
     run.cloudHandshake = verifyCloudChatHost(
       (method, params) =>
         requestHostTask(run, method, params, {
@@ -1290,13 +1291,22 @@ function spawnChatHost(id, sender, payload) {
     ).then(() => {
       clearHostFailure(failureKey)
     }).catch((error) => {
-      rememberHostFailure(failureKey, error)
+      // 主动换宿主（例如角色切换）不是启动失败：不要记退避，否则下一次重试
+      // 会被「会话宿主连续启动失败」挡在门外。
+      if (!run.terminated) rememberHostFailure(failureKey, error)
       // Kill this exact process even if a later run has replaced its map entry.
       if (runs.get(id) === run) disposeHost(id)
       else terminateHostRun(run)
       throw error
     })
-    void run.cloudHandshake.catch(() => {})
+    void run.cloudHandshake.then(
+      () => {
+        run.handshaking = false
+      },
+      () => {
+        run.handshaking = false
+      }
+    )
   }
 
   child.on('error', (error) => {
@@ -2217,24 +2227,33 @@ export function registerChatIpc() {
   }
 
   async function ensureResidentRun(id, event, { sessionId, cwd, role, sessionRole } = {}) {
-    const roleWasSpecified =
-      (typeof role === 'string' && Boolean(role.trim())) ||
-      (typeof sessionRole === 'string' && Boolean(sessionRole.trim()))
-    const explicitRole = resolveHostRole({ explicitRole: role, sessionRole })
+    // 只有请求自己带的 role 才是显式意图；sessionRole 是工作区里读出来的
+    // （草稿会话恒为占位 'default'，会话刚被改过角色时也还是旧值），
+    // 不能拿来判断「活着的宿主角色不对，要拆掉重起」。
+    const explicitRole = typeof role === 'string' && role.trim() ? role.trim() : ''
     const run = runs.get(id)
     if (run?.child?.stdin?.writable) {
       const rejection = rejectWrongChatSession(run, sessionId)
       if (rejection) return { error: rejection.error }
       run.sender = event.sender
       // 没有显式角色时，活着的宿主就是当前事实，不要为了一次面板读取再查 meta、
-      // 更不能因此重启一个已经握手的宿主。
-      if (!roleWasSpecified || run.running || run.role === explicitRole) return { run }
+      // 更不能因此重启一个已经握手或正在握手的宿主。
+      if (
+        !shouldReplaceHostForRole({
+          explicitRole,
+          hostRole: run.role,
+          running: run.running,
+          starting: run.handshaking
+        })
+      )
+        return { run }
       disposeHost(id)
     }
     const requestedRole = resolveHostRole({
       explicitRole: role,
       sessionRole,
-      storedRole: sessionId && !roleWasSpecified ? await storedSessionRole(sessionId) : undefined
+      storedRole:
+        sessionId && !explicitRole && !sessionRole ? await storedSessionRole(sessionId) : undefined
     })
     return startResidentHost(id, event, { sessionId, cwd, role: requestedRole })
   }
@@ -2307,7 +2326,8 @@ export function registerChatIpc() {
     const existing = !!runs.get(targetId)?.child?.stdin?.writable
     const ensured = await ensureCapabilityRun(targetId, event, {
       sessionId: payload?.sessionId,
-      cwd: payload?.cwd
+      cwd: payload?.cwd,
+      role: payload?.role
     })
     if (!ensured.run) {
       timing?.dispatched(null, existing)(false)

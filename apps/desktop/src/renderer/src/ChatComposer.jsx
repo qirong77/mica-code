@@ -1,42 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import {
-  IconFlag3,
-  IconFileText,
-  IconLink,
-  IconPhoto,
-  IconPlug,
-  IconSparkles
-} from '@tabler/icons-react'
-import { Tag } from '@mica-config-ui/arco'
-import { ChatTooltip } from './chat-hover-tooltip'
 import { useLatest } from './hooks'
 import { createComposerEditor } from './composer-editor'
 import { subscribePluginsDetails } from './plugins-details'
-
-const icons = {
-  command: IconFlag3,
-  skill: IconSparkles,
-  mcp: IconPlug,
-  link: IconLink,
-  file: IconFileText,
-  image: IconPhoto
-}
-
-function ReferenceTag({ span: { label, target, kind } }) {
-  const Icon = icons[kind]
-  return (
-    <ChatTooltip text={target} label={`${label} · 点击编辑`}>
-      <Tag
-        size="small"
-        icon={<Icon size={14} stroke={1.7} aria-hidden="true" />}
-        color={kind === 'command' || kind === 'link' ? 'blue' : undefined}
-      >
-        {label}
-      </Tag>
-    </ChatTooltip>
-  )
-}
+import { ReferenceTag } from './reference-tag'
 
 // Pasted drafts and the plugin panel bypass the slash picker. Look up its role-filtered
 // source only when a complete prefix appears, and refresh on plugin changes.

@@ -113,7 +113,6 @@ import { splitMarkdownChunks } from './chat-markdown-chunks'
 import {
   parsePathHref,
   remarkPathLinks,
-  splitTextByCapabilityRefs,
   splitTextByImages,
   splitUserMessageImages
 } from './chat-paths'
@@ -214,7 +213,14 @@ import {
 } from './chat-completions'
 import ComposerCompletionPalette from './ComposerCompletionPalette'
 import { PluginPanels, PluginQuickBar } from './PluginPanels'
-import { applyPanelResult, prefixPanelDraft, usePluginPanels, withoutPlanReceipts } from './plugin-panels'
+import {
+  applyPanelResult,
+  notifyPluginPanelStatusChanged,
+  prefixPanelDraft,
+  submenuActionOpensPanel,
+  usePluginPanels,
+  withoutPlanReceipts
+} from './plugin-panels'
 import { queuePluginLaunch, subscribePluginLaunch, takePluginLaunch } from './plugin-launch'
 import { usePopoverDismiss } from './Popover'
 import {
@@ -256,6 +262,9 @@ import {
 } from './quote-message'
 import ChatComposer from './ChatComposer'
 import { composerReadonlyReason } from './composer-readonly'
+import { EditorState } from '@codemirror/state'
+import { composerMarkdown, composerSpans } from './composer-markdown'
+import { ReferenceTag } from './reference-tag'
 import '../assets/main-chat.css'
 import '../assets/chat-mobile.css'
 import { PluginComposerControls } from './PluginComposerControls'
@@ -447,36 +456,60 @@ export function MessageText({ text }) {
 }
 
 /**
- * 能力引用（`/` 补全插进来的 `[skill:cooper](…)`）与路径、链接混排的纯文本。
+ * 已发送消息里的富文本引用与输入框走同一份解析和同一枚标签。
  *
- * 原文不能改——编辑重发按文本定位，改了就落到别的消息上。所以这里只换渲染：
- * 方括号里那段长长的链接收成 `skill:cooper` / `mcp:mica-browser` 一枚短标签，
- * 点开仍是完整目标（skill 是 `SKILL.md`，MCP 是它的接口地址）。
+ * 原文不能改——编辑重发按文本定位，改了就落到别的消息上。这里只换渲染：
+ * `composerMarkdown`/`composerSpans` 认出来的引用（`[skill:cooper](…)`、
+ * `[mcp:…](…)`、`@file`、`[说明](url)`…）用输入框那枚 `ReferenceTag` 标签画出来，
+ * 发送前后长得一样；其余文字照旧交给 `PathText`，路径与裸链接仍然可点。
  */
-function CapabilityAwareText({ text }) {
-  const segments = useMemo(() => splitTextByCapabilityRefs(text), [text])
-  if (!segments.some((segment) => segment.type === 'capability')) return <PathText text={text} />
-  return segments.map((segment, index) =>
-    segment.type === 'capability' ? (
-      <CapabilityRef
-        key={`capability:${index}:${segment.name}`}
-        kind={segment.kind}
-        name={segment.name}
-        target={segment.target}
-      />
-    ) : (
-      <PathText key={`text:${index}`} text={segment.text} />
+function referenceSpans(text) {
+  try {
+    const state = EditorState.create({ doc: text, extensions: [composerMarkdown] })
+    return composerSpans(state).filter((span) => span.target)
+  } catch {
+    return []
+  }
+}
+
+function RichReference({ span }) {
+  const { kind, label, target } = span
+  if (kind === 'image') return <ImageLink source={target} alt={label} />
+  const tag = (
+    <span className={`composer-ref composer-${kind}`}>
+      <ReferenceTag span={span} hint="点击打开" />
+    </span>
+  )
+  // HTTP 的 MCP server / 普通链接点开交给系统浏览器；skill、文件与本地 MCP
+  // 指向本机文件（例如 `SKILL.md`），走路径那套打开/预览方式。
+  if (/^https?:/i.test(target))
+    return (
+      <ChatLink url={target} text={label}>
+        {tag}
+      </ChatLink>
     )
+  return (
+    <PathToken path={target} text={label} className="chat-message-ref">
+      {tag}
+    </PathToken>
   )
 }
 
-function CapabilityRef({ kind, name, target }) {
-  const label = `${kind}:${name}`
-  // HTTP 的 MCP server 目标是一个地址，点开交给系统浏览器；skill 与 stdio 的 server
-  // 指向本地文件（例如 `SKILL.md`），走路径那套打开方式。
-  if (/^https?:/i.test(target)) return <ChatLink url={target} text={label} />
-  if (!target) return <span className="chat-capability-ref">{label}</span>
-  return <PathToken path={target} text={label} />
+function CapabilityAwareText({ text }) {
+  const spans = useMemo(() => referenceSpans(text), [text])
+  if (!spans.length) return <PathText text={text} />
+  const parts = []
+  let cursor = 0
+  spans.forEach((span, index) => {
+    if (span.from < cursor) return
+    if (span.from > cursor)
+      parts.push(<PathText key={`text:${index}:${cursor}`} text={text.slice(cursor, span.from)} />)
+    parts.push(<RichReference key={`ref:${index}:${span.from}`} span={span} />)
+    cursor = span.to
+  })
+  if (cursor < text.length)
+    parts.push(<PathText key={`text:end:${cursor}`} text={text.slice(cursor)} />)
+  return parts
 }
 
 /**
@@ -7784,6 +7817,9 @@ export function ChatView({
         onOpenReview: (review) => onOpenReviewRef.current?.(review),
         onOpenPage: (pluginId, search) => onOpenPageRef.current?.(pluginId, search)
       })
+      // 入口动作也会改插件状态（如 Thread 绑定）：让输入框上方的快捷栏与标签立即重取视图，
+      // 不能等 30 秒轮询。抽屉里的动作走 PluginPanels 自己那条通知，这里补的是入口动作。
+      notifyPluginPanelStatusChanged()
       if (result?.ok === false) {
         appendNotice(`${panel.label}：${result.error || '插件没有响应'}`, 'error')
       }
@@ -7792,13 +7828,13 @@ export function ChatView({
     [appendNotice, composeFromPlugin, requestPluginSession, activeRole]
   )
 
-  /** 「+」菜单二级菜单的一行：执行它的动作，成功后把这个插件的侧栏打开看结果（选中的 Thread 等）。 */
+  /** 「+」菜单二级菜单的一行：执行它的动作；默认成功后把这个插件的侧栏打开看结果，动作回 `openPanel: false` 时只执行不弹侧栏。 */
   const runMoreSubmenuItem = async (panel, item) => {
     if (!panel || !item || item.disabled === true) return
     closeMoreSubmenu()
     closeMore()
     const result = await runPanelEntryAction(panel, item.action, item.key)
-    if (result?.ok === false) return
+    if (!submenuActionOpensPanel(result)) return
     setPluginPanelOpen(panel.id)
     setPluginPanelSection('')
   }

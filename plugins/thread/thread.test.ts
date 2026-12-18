@@ -279,6 +279,8 @@ describe('thread panel', () => {
     expect(await panel.handler.action({ action: 'new' })).toBeUndefined();
     const result = (await panel.handler.action({ action: 'bind', key: 'cloud-data-perf' })) as PluginPanelActionResult;
     expect(result.message).toContain('已进入 Thread');
+    // 选已有 Thread 只绑定、不自动弹出右侧侧栏（新建才由宿主打开面板）
+    expect(result.openPanel).toBe(false);
     expect(panel.binding()?.threadId).toBe('cloud-data-perf');
   });
 
@@ -343,6 +345,8 @@ describe('thread panel', () => {
     expect(view.status).toMatchObject({ label: '云服务端数据性能优化', tone: 'accent' });
     expect(view.cards).toBeUndefined();
     expect(view.plan?.itemsTitle).toBe('最近记录');
+    // 已绑定的侧栏不自动展开：选已有 Thread 后由标签开关，不弹抽屉
+    expect(view.plan?.defaultOpen).toBe(false);
     expect(view.plan?.showProgress).toBe(false);
     expect(view.plan?.items).toHaveLength(3);
     expect(view.plan?.items?.[0]).toMatchObject({

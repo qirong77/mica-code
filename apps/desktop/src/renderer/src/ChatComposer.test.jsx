@@ -73,6 +73,15 @@ describe('ChatComposer', () => {
     expect(css).toMatch(/\.chat-composer-input > textarea:focus-visible \{[^}]*outline: none;/)
   })
 
+  it('uses the renderer fg-faint for the desktop placeholder, not Arco text-3', () => {
+    const css = readFileSync(new URL('../assets/main-chat.css', import.meta.url), 'utf8')
+    // 亮色外观把 Arco 的 --color-text-3 抬到 fg-soft，借过来占位提示几乎和正文一样黑。
+    expect(css).toMatch(
+      /\.main-chat \.chat-composer-input \.cm-placeholder \{[^}]*color: var\(--color-fg-faint\);/
+    )
+    expect(css).not.toMatch(/\.cm-placeholder \{[^}]*--color-text-3/)
+  })
+
   it('keeps editable code backgrounds in the native caret paint order', () => {
     const css = readFileSync(new URL('../assets/main-chat.css', import.meta.url), 'utf8')
     const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)]

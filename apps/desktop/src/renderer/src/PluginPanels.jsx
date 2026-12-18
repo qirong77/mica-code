@@ -712,7 +712,18 @@ export function PluginQuickBar({
     const dynamicPanels = panels.filter(panelNeedsQuickbarView)
     if (!dynamicPanels.length) return undefined
     const refresh = () => {
-      if (pageIsActive()) for (const panel of dynamicPanels) void loadView(panel)
+      if (!pageIsActive()) return
+      for (const panel of dynamicPanels) {
+        const pending = scope.inflight.get(`${context}\u0000${panel.id}`)
+        if (pending) {
+          // 动作前的在途读取可能带回旧视图：等它结束再重新取一次，别把它当新状态。
+          void pending.then(() => {
+            if (pageIsActive()) void loadView(panel)
+          })
+          continue
+        }
+        void loadView(panel)
+      }
     }
     // 抽屉里的动作改的是同一份插件状态：开关一拨，这条状态行要立刻变，不能等下一轮轮询。
     const unsubscribe = subscribePluginPanelStatus(refresh)
@@ -723,7 +734,7 @@ export function PluginQuickBar({
       clearInterval(timer)
       document.removeEventListener('visibilitychange', refresh)
     }
-  }, [panels, loadView, pageVisible])
+  }, [panels, loadView, pageVisible, context, scope])
 
   // A run can start, change phases and finish without calling a tool. Only poll visible cards
   // while running. On exit wait for any pre-exit read before fetching the final state.
@@ -1667,7 +1678,7 @@ function PluginPanelDock({
     const reads = createReadQueue(
       async (isCurrent) => {
         const result = await window.mica.chat.pluginPanels
-          .view(nodeId, { pluginId, sessionId, cwd, hidden: !visibleRef.current })
+          .view(nodeId, { pluginId, sessionId, cwd, role, hidden: !visibleRef.current })
           .catch((cause) => ({ ok: false, error: String(cause?.message || cause) }))
         if (!isCurrent()) return
         applyView(result)
@@ -1682,7 +1693,7 @@ function PluginPanelDock({
       reads.dispose()
       readsRef.current = null
     }
-  }, [applyView, cwd, nodeId, pluginId, sessionId])
+  }, [applyView, cwd, nodeId, pluginId, role, sessionId])
 
   const load = useCallback(() => readsRef.current?.refresh(), [])
 
@@ -1719,7 +1730,8 @@ function PluginPanelDock({
           // 「一行状态」，每个值 2000 字上限，装不下一份文件。
           ...(typeof options.text === 'string' ? { text: options.text } : {}),
           sessionId,
-          cwd
+          cwd,
+          role
         })
         .catch((cause) => ({ ok: false, error: String(cause?.message || cause) }))
       actionsRef.current -= 1
@@ -1771,6 +1783,7 @@ function PluginPanelDock({
       onOpenReview,
       onOpenPage,
       pluginId,
+      role,
       sessionId
     ]
   )

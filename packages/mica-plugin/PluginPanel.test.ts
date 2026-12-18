@@ -918,6 +918,13 @@ describe('plugin panel openPath', () => {
     expect(normalizePluginPanelActionResult({ message: 'ok' }).keepDrafts).toBeUndefined();
   });
 
+  it('lets an action opt out of the auto-opened panel', () => {
+    expect(normalizePluginPanelActionResult({ openPanel: false }).openPanel).toBe(false);
+    // 只有明确 false 才生效：true 不改变宿主默认，省略更是照旧。
+    expect(normalizePluginPanelActionResult({ openPanel: true }).openPanel).toBeUndefined();
+    expect(normalizePluginPanelActionResult({ message: 'ok' }).openPanel).toBeUndefined();
+  });
+
   it('carries focus only when the plugin explicitly asks for it', () => {
     expect(normalizePluginPanelActionResult({ openPath: { path: '/tmp/a.md', focus: true } }).openPath).toEqual({
       path: '/tmp/a.md',

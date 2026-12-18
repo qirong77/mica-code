@@ -593,6 +593,14 @@ export type PluginPanelActionResult = Partial<OperationOutcome> & {
    */
   keepDrafts?: boolean;
   /**
+   * 动作成功后不要自动打开这个插件的面板。
+   *
+   * 「+」菜单里二级菜单的一行（`desktop.panel.submenu`）执行成功后，宿主默认会打开面板看
+   * 结果（例如新建表单）；只是切换选中项这类动作（如绑定一个已有的 Thread）回
+   * `openPanel: false`，只执行动作、不弹侧栏。
+   */
+  openPanel?: boolean;
+  /**
    * 在**另一个会话**里跑这段提示词（形状与配置页动作共用，见 `PluginNewSession`）。
    *
    * 面板里点一个按钮就开一个会话（例如「复盘」不该污染当前这轮对话）有两种做法：插件自己
@@ -1625,6 +1633,7 @@ export function normalizePluginPanelActionResult(input: unknown): PluginPanelAct
     ...(compose ? { compose } : {}),
     ...(compose && raw.composePrefix === true ? { composePrefix: true } : {}),
     ...(raw.keepDrafts === true ? { keepDrafts: true } : {}),
+    ...(raw.openPanel === false ? { openPanel: false } : {}),
     ...(newSession ? { newSession } : {}),
     ...(dialog ? { dialog } : {}),
     ...(openPath ? { openPath } : {}),
