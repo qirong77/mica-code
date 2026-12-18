@@ -206,6 +206,32 @@ describe('normalizePluginPanelView', () => {
     expect(view.sections?.[0].actions?.[0].tone).toBe('primary');
   });
 
+  it('keeps disabled template fields with long values and drops unlabeled editable ones', () => {
+    const view = normalizePluginPanelView({
+      sections: [
+        {
+          title: '基本信息',
+          fields: [
+            { key: 'name', label: '名字', value: '云服务端数据性能优化', disabled: true },
+            { key: 'body', value: 'x'.repeat(3000), disabled: true },
+            { key: 'unlabeled', value: 'x' },
+          ],
+        },
+      ],
+    });
+    const fields = view.sections?.[0].fields ?? [];
+    expect(fields.map((field) => field.key)).toEqual(['name', 'body']);
+    expect(fields[0]).toMatchObject({ disabled: true, label: '名字', value: '云服务端数据性能优化' });
+    // 无标签的只读字段（分区标题已经说明内容）保留，值按模板字段的上限放宽到 4000 字
+    expect(fields[1]).toMatchObject({ disabled: true, label: '', value: 'x'.repeat(3000) });
+    // 可编辑字段仍然是 200 字上限
+    const editable = normalizePluginPanelView({
+      sections: [{ title: 't', fields: [{ key: 'k', label: 'l', value: 'y'.repeat(300) }] }],
+    });
+    expect(editable.sections?.[0].fields?.[0]?.value).toHaveLength(200);
+    expect(editable.sections?.[0].fields?.[0]?.disabled).toBeUndefined();
+  });
+
   it('keeps a table: columns, text cells, check cells and row actions', () => {
     const view = normalizePluginPanelView({
       title: 'ssh',

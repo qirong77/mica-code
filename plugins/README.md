@@ -1,6 +1,6 @@
 # 官方插件
 
-[Thread](thread/README.md) 把一类反复要做的任务收成 `$MICA_HOME/threads/<id>/` 下的文本目录（`thread.md` + `records/` + `meta.json`）：桌面从输入框左下角「+」菜单的 Thread 二级菜单选（末尾「＋ 新建 Thread…」打开计划侧栏样式的新建表单：名字 / 要干什么 / 关键路径 / 约束四个输入框 + 底部「创建并进入」，创建即绑定），CLI 用 `/thread <名字> [要求]` 启动；选中后每轮注入 `thread.md` 快照，收尾用 `thread_record_write`（模型没写时由 `turn:after` 兜底）追加一条记录并刷新「最近做了些什么」索引。桌面用计划侧栏（`desktop.panel.plan` 与 `view.plan`）展示，清单小节是最近记录、底部只有「最新记录」按钮；「+」菜单里 Thread 行展开二级菜单（`desktop.panel.submenu` 与 `view.submenu`）选 Thread，绑定后本会话固定（不能退出或切换），并在输入框下方动作栏显示 Thread 名标签（`desktop.panel.tag` + `view.tag`，点它开/关侧栏）；`planTrigger: false` 所以输入框上方没有侧栏按钮，未绑定时没有侧栏与标签、只在「+」菜单二级菜单里选。只存文本：本地模式读写 `$MICA_HOME/threads/`，云模式存到 Session Service 的 thread 文档（`/v1/threads`，带 revision CAS）。
+[Thread](thread/README.md) 把一类反复要做的任务收成 `$MICA_HOME/threads/<id>/` 下的文本目录（`thread.md` + `records/` + `meta.json`）：桌面从输入框左下角「+」菜单的 Thread 二级菜单选（末尾「＋ 新建 Thread…」打开计划侧栏样式的新建表单：名字 / 要干什么 / 关键路径 / 约束四个输入框 + 底部「创建并进入」，创建即绑定），CLI 用 `/thread <名字> [要求]` 启动；选中后每轮注入 `thread.md` 快照，收尾用 `thread_record_write`（模型没写时由 `turn:after` 兜底）追加一条记录并刷新「最近做了些什么」索引。桌面用计划侧栏（`desktop.panel.plan` 与 `view.plan`）展示：已绑定的侧栏是填好的模板——`基本信息` 里是禁用的模板字段（名字 / 要干什么 / 关键路径 / 约束与验证），其余小节也各是一只无标签的禁用字段，清单小节是最近记录、底部只有「最新记录」按钮；「+」菜单里 Thread 行展开二级菜单（`desktop.panel.submenu` 与 `view.submenu`）选 Thread，绑定后本会话固定（不能退出或切换，末尾「＋ 新建 Thread…」仍在、只是禁用），并在输入框下方动作栏显示 Thread 名标签（`desktop.panel.tag` + `view.tag`，点它开/关侧栏）；`planTrigger: false` 所以输入框上方没有侧栏按钮，未绑定时没有侧栏与标签、只在「+」菜单二级菜单里选。只存文本：本地模式读写 `$MICA_HOME/threads/`，云模式存到 Session Service 的 thread 文档（`/v1/threads`，带 revision CAS）。
 
 这里的每个目录都是一个随产品分发的插件。`packages/mica-official-plugins` 把它们静态登记成
 插件目录（清单来自各自的 `plugin.json`，入口来自各自的 `index.ts`），所以编译后的单二进制
@@ -1035,6 +1035,9 @@ ctx.desktop.panel({
   口令、Token 这类值只能用 `password`（密文，带眼睛
   切明文，宿主渲染成共享的 `SecretInput`），而且**视图不要把存下来的值回填**——留空表示
   「不改」，否则它会被截图、也会留在页面状态里。
+  字段写 `disabled: true` 就是**模板字段**：宿主把 `value` 画成禁用的输入框（多行原样铺开），
+  不进草稿、也不随动作提交；`label` 可以省略（内容由分区标题说明）。用来把已经定下来的内容
+  按表单的样子摆出来，而不是另写一段正文。
 - 清单里 `desktop.panel.status: true` 表示这个插件的视图带一行**常驻状态**：视图返回
   `statusBar: { label, detail?, tone?: ok|warn|error|muted }`，宿主把它画在输入框正上方
   （面板关着也看得见），`null` 表示此刻不该有状态行。它只该说「这个能力现在生效没有」
@@ -1063,7 +1066,8 @@ ctx.desktop.panel({
   不是抽屉折叠块）：`sections` 是各段正文，`plan.items` 是清单（`itemsTitle` 可换标题、
   `showProgress: false` 去掉计数与进度条），`plan.actions` 是底部共享按钮。`plan.items` 允许为空：
   没有清单时只画 `sections`；这些节除了 `text` 还可以带 `fields`（画成卡片里的单行输入框），
-  字段草稿按 `draftScope`（带字段那一节的序号）随底部 `plan.actions` 提交进 `values`。
+  字段草稿按 `draftScope`（带字段那一节的序号）随底部 `plan.actions` 提交进 `values`；
+  `fields[].disabled: true` 的模板字段只读展示值、不参与草稿与提交。
 - section 有输入框时用 `commit` 声明「改完自动生效」的动作 id：宿主在输入停顿约 0.5s 后
   带着整块字段值调它，用户不用再点一次按钮。工具栏式的 section 不声明，仍靠底部按钮提交。
 - 抽屉形态下每个 section 是一块独立折叠卡片（`collapsed: true` 表示初始收起），抽屉盖在对话区右侧。

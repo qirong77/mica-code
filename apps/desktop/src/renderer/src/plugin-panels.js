@@ -588,8 +588,11 @@ export function panelDrafts(view) {
   const drafts = {}
   const sections = Array.isArray(view?.sections) ? view.sections : []
   for (const [index, section] of sections.entries()) {
-    for (const field of section?.fields || [])
+    for (const field of section?.fields || []) {
+      // 模板字段（`disabled`）只展示已经定下来的内容：没有草稿，也不随动作提交。
+      if (field?.disabled === true) continue
       drafts[panelDraftKey(index, field.key)] = field.value ?? ''
+    }
   }
   return drafts
 }

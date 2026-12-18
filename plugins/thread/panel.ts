@@ -2,6 +2,7 @@ import type {
   PluginPanelAction,
   PluginPanelActionInput,
   PluginPanelActionResult,
+  PluginPanelField,
   PluginPanelHandler,
   PluginPanelPlanItem,
   PluginPanelSection,
@@ -51,9 +52,17 @@ function recordItems(entries: ThreadRecentEntry[], fallbackText: string): Plugin
   }));
 }
 
+const RECENT_TITLE = '最近做了些什么';
+/** 新建表单里那三只输入框对应的 thread.md 小节（第一只「名字」在 meta.json 里）。 */
+const TEMPLATE_FIELDS = [
+  { key: 'goal', label: '要干什么', section: '要干什么', placeholder: '还没有写：这个 Thread 要反复做什么、怎样算做完' },
+  { key: 'paths', label: '关键路径', section: '关键路径', placeholder: '还没有写：可以改的仓库或路径' },
+  { key: 'constraints', label: '约束与验证', section: '约束与验证', placeholder: '还没有写：不能碰的东西、验证命令' },
+] as const;
+
 /**
  * 「+」菜单里 Thread 的二级菜单：未绑定时列出全部 Thread 选一个；已绑定时会话固定在这个
- * Thread 上，只回显当前项（不可点、没有退出或切换）。
+ * Thread 上，回显当前项（不可点、没有切换），末尾的「新建」入口仍在、只是禁用。
  */
 function menuForThreads(threads: Thread[], binding?: ThreadBinding): PluginPanelSubmenu {
   if (binding) {
@@ -67,6 +76,7 @@ function menuForThreads(threads: Thread[], binding?: ThreadBinding): PluginPanel
           selected: true,
           disabled: true,
         },
+        { action: 'new', label: '＋ 新建 Thread…', hint: '本会话已固定', disabled: true },
       ],
     };
   }
@@ -95,23 +105,48 @@ async function boundView(
   }
   const threadMd = thread?.threadMd ?? binding.snapshot;
   const entries = thread ? thread.recent : parseRecentRecords(threadMd);
-  const sections: PluginPanelSection[] = parseThreadSections(threadMd)
-    .filter((section) => section.title !== '最近做了些什么' && section.body)
-    .map((section) => ({ title: section.title, text: clip(section.body, 6000) }));
+  const parsed = parseThreadSections(threadMd);
+  const bodyOf = (title: string) => parsed.find((section) => section.title === title)?.body ?? '';
+  // 保存之后的侧栏是一张「填好的模板」：新建表单那几只输入框原样保留、只是禁用，
+  // 值来自 thread.md 与 meta.json；其余小节（延伸与遗留、资源…）也按模板字段铺开。
+  const basicFields: PluginPanelField[] = [
+    {
+      key: 'name',
+      label: '名字',
+      value: clip(thread?.name ?? binding.name, 60),
+      placeholder: '还没有名字',
+      disabled: true,
+    },
+    ...TEMPLATE_FIELDS.map((field) => ({
+      key: field.key,
+      label: field.label,
+      value: clip(bodyOf(field.section), 4000),
+      placeholder: field.placeholder,
+      disabled: true,
+    })),
+  ];
+  const sections: PluginPanelSection[] = [{ title: '基本信息', fields: basicFields }];
+  for (const section of parsed) {
+    if (section.title === RECENT_TITLE || !section.body) continue;
+    if (TEMPLATE_FIELDS.some((field) => field.section === section.title)) continue;
+    sections.push({
+      title: clip(section.title, 60),
+      fields: [{ key: 'body', label: '', value: clip(section.body, 4000), disabled: true }],
+    });
+  }
   if (!thread) {
     sections.push(
       readError
         ? {
             title: '读取失败',
-            text: `读取 thread「${binding.threadId}」失败：${readError}。下面显示的是进入本次运行时的快照。`,
+            text: `读取 thread「${binding.threadId}」失败：${readError}。上面显示的是进入本次运行时的快照。`,
           }
         : {
             title: '文件缺失',
-            text: `找不到 thread「${binding.threadId}」的文件（thread.md 或 meta.json 缺失、损坏，或云端没有这份 thread）。上面显示的是进入本次运行时的快照；可以退出模式，或把文件补回来。`,
+            text: `找不到 thread「${binding.threadId}」的文件（thread.md 或 meta.json 缺失、损坏，或云端没有这份 thread）。上面显示的是进入本次运行时的快照；把文件补回来即可恢复。`,
           },
     );
   }
-  if (!sections.length) sections.push({ title: 'thread.md', text: clip(threadMd, 6000) });
 
   // 会话的 Thread 已固定：底部只有「最新记录」，没有退出或切换（要换 Thread 请新开会话）。
   const actions: PluginPanelAction[] = [];
@@ -119,14 +154,14 @@ async function boundView(
 
   return {
     title: 'Thread',
-    subtitle: entries.length ? `${entries.length} 条运行记录` : '还没有运行记录',
+    subtitle: entries.length ? `${entries.length} 条运行记录` : '',
     status: { label: clip(binding.name, 40), tone: thread ? 'accent' : 'warn' },
     sections,
     plan: {
       title: 'Thread',
       status: clip(binding.name, 40),
       tone: thread ? 'accent' : 'warn',
-      itemsTitle: '最近做了些什么',
+      itemsTitle: RECENT_TITLE,
       showProgress: false,
       items: recordItems(entries, '还没有记录：本轮收尾时写入第一条'),
       actions,

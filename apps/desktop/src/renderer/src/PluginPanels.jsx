@@ -1379,24 +1379,37 @@ export function PlanDetails({ plan, sections, subtitle, drafts = {}, onChangeDra
       {section.text ? <p>{section.text}</p> : null}
       {section.fields?.length ? (
         <div className="plan-side-fields">
-          {section.fields.map((field) => (
-            <label
-              className="plan-side-field"
-              key={field.key}
-              htmlFor={`plan-side-field-${index}-${field.key}`}
-            >
-              <span className="plan-side-field-label">{field.label}</span>
-              <Input
-                id={`plan-side-field-${index}-${field.key}`}
-                className="text-input"
-                type={field.type === 'number' ? 'text' : 'text'}
-                inputMode={field.type === 'number' ? 'numeric' : undefined}
-                value={drafts[panelDraftKey(index, field.key)] ?? ''}
-                placeholder={field.placeholder || ''}
-                onChange={(value) => onChangeDraft?.(index, field.key, value)}
-              />
-            </label>
-          ))}
+          {section.fields.map((field) =>
+            field.disabled ? (
+              // 模板字段：内容已经定下来，只按输入框的样子铺开给人读（不能改、不进草稿）。
+              <div className="plan-side-field" key={field.key}>
+                {field.label ? <span className="plan-side-field-label">{field.label}</span> : null}
+                <div
+                  className={`plan-side-field-value${field.value ? '' : ' is-empty'}`}
+                  aria-label={field.label || undefined}
+                >
+                  {field.value || field.placeholder || ''}
+                </div>
+              </div>
+            ) : (
+              <label
+                className="plan-side-field"
+                key={field.key}
+                htmlFor={`plan-side-field-${index}-${field.key}`}
+              >
+                <span className="plan-side-field-label">{field.label}</span>
+                <Input
+                  id={`plan-side-field-${index}-${field.key}`}
+                  className="text-input"
+                  type={field.type === 'number' ? 'text' : 'text'}
+                  inputMode={field.type === 'number' ? 'numeric' : undefined}
+                  value={drafts[panelDraftKey(index, field.key)] ?? ''}
+                  placeholder={field.placeholder || ''}
+                  onChange={(value) => onChangeDraft?.(index, field.key, value)}
+                />
+              </label>
+            )
+          )}
         </div>
       ) : null}
     </section>
@@ -2072,7 +2085,22 @@ function PluginPanelRows({
         <PluginPanelTable table={section.table} busy={busy} runAction={runAction} />
       )}
       {section.fields?.map((field) =>
-        field.action ? (
+        field.disabled ? (
+          field.label ? (
+            <SettingRow key={field.key} label={field.label}>
+              <span className={`chat-plugin-value is-wrap${field.value ? '' : ' tone-muted'}`}>
+                {field.value || field.placeholder || '—'}
+              </span>
+            </SettingRow>
+          ) : (
+            <span
+              key={field.key}
+              className={`chat-plugin-value is-wrap${field.value ? '' : ' tone-muted'}`}
+            >
+              {field.value || field.placeholder || '—'}
+            </span>
+          )
+        ) : field.action ? (
           // 「填一项，加一条」：输入与提交是同一个动作，所以同一行。写成「上面一个带标签的
           // 输入行 + 下面一个按钮」，读起来像两件事，中间还隔着一列标签的空白。
           <div className="chat-plugin-add-row" key={field.key}>

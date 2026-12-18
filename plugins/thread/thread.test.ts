@@ -331,7 +331,7 @@ describe('thread panel', () => {
     expect(lockedNew.message).toContain('已固定');
   });
 
-  it('bound: 计划侧栏显示记录清单与 thread.md 的小节，不再出摘要卡', async () => {
+  it('bound: 侧栏是填好的模板（禁用输入框带值）+ 记录清单，不再出摘要卡', async () => {
     const dir = home();
     seed(dir);
     const panel = panelFor(dir, makeBinding(loadThread(dir, 'cloud-data-perf')!));
@@ -347,20 +347,30 @@ describe('thread panel', () => {
       detail: '2026-12-18 17:56',
       status: 'completed',
     });
-    // 计划侧栏要求所有小节都是纯文本：thread.md 的各节铺成卡片
-    expect(view.sections?.map((section) => section.title)).toEqual([
-      '要干什么',
-      '关键路径',
-      '约束与验证',
-      '延伸与遗留',
-      '资源',
+    // 保存后的侧栏是一张「填好的模板」：新建表单的四只输入框原样保留、只是禁用并带上值
+    const [basic, ...rest] = view.sections || [];
+    expect(basic?.title).toBe('基本信息');
+    expect(basic?.fields?.map((field) => [field.key, field.label, field.disabled])).toEqual([
+      ['name', '名字', true],
+      ['goal', '要干什么', true],
+      ['paths', '关键路径', true],
+      ['constraints', '约束与验证', true],
     ]);
-    expect(view.sections?.every((section) => Boolean(section.text) && !section.markdown && !section.items)).toBe(true);
+    expect(basic?.fields?.[0]?.value).toBe('云服务端数据性能优化');
+    expect(basic?.fields?.[1]?.value).toContain('优化 mica-code 桌面端与云端会话服务');
+    expect(basic?.fields?.[2]?.value).toContain('主仓库：/Users/qironglin/Desktop/mica-code');
+    expect(basic?.fields?.[3]?.value).toContain('只改有日志证据的问题');
+    // 其余小节（延伸与遗留、资源）也按模板铺开：分区标题 + 一只无标签的禁用字段
+    expect(rest.map((section) => section.title)).toEqual(['延伸与遗留', '资源']);
+    expect(rest.every((section) => section.fields?.length === 1 && section.fields[0]?.disabled === true)).toBe(true);
+    expect(rest[0]?.fields?.[0]?.value).toContain('轮询间隔 2s → 3s');
+    expect(view.sections?.every((section) => !section.markdown && !section.items)).toBe(true);
     // 已绑定后会话固定：底部只有「最新记录」，没有退出或切换
     expect(view.plan?.actions?.map((action) => action.id)).toEqual(['latest']);
-    // 「+」菜单二级菜单只回显固定的那一项（不可点），没有退出或切换到别的 Thread
+    // 「+」菜单二级菜单：回显固定的那一项（不可点），「新建」仍在、只是禁用；没有退出或切换到别的 Thread
     expect(view.submenu?.items).toEqual([
       { action: 'bind', key: 'cloud-data-perf', label: '云服务端数据性能优化', hint: '已固定', selected: true, disabled: true },
+      { action: 'new', label: '＋ 新建 Thread…', hint: '本会话已固定', disabled: true },
     ]);
     // 输入框下方动作栏的小标签：角色选择器旁边显示当前 Thread 名
     expect(view.tag).toEqual({ label: '云服务端数据性能优化', title: 'Thread · 本会话已固定，不能更换；点击开/关侧栏' });

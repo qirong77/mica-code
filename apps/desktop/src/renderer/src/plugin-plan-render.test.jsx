@@ -46,6 +46,37 @@ test('侧栏使用共享 small 按钮，图标和操作名同时可见', () => {
   for (const action of actions) expect(html).toContain(`>${action.label}<`)
 })
 
+test('模板字段（disabled）按禁用的输入框铺开：显示值、不出输入框、无标签也不崩', () => {
+  const html = renderToStaticMarkup(
+    <PlanDetails
+      plan={{ title: 'Thread', items: [], actions: [] }}
+      sections={[
+        {
+          title: '基本信息',
+          fields: [
+            { key: 'name', label: '名字', value: '云服务端数据性能优化', disabled: true },
+            { key: 'goal', label: '要干什么', value: '第一行\n第二行', disabled: true }
+          ]
+        },
+        {
+          title: '延伸与遗留',
+          fields: [{ key: 'body', label: '', value: '- 待定：轮询间隔 2s → 3s', disabled: true }]
+        }
+      ]}
+    />
+  )
+  expect(html).toContain('基本信息')
+  expect(html).toContain('云服务端数据性能优化')
+  expect(html).toContain('第一行\n第二行')
+  expect(html).toContain('plan-side-field-value')
+  expect(html).not.toContain('<input')
+  expect(html).not.toContain('<textarea')
+  expect(html).toContain('延伸与遗留')
+  expect(html).toContain('- 待定：轮询间隔 2s → 3s')
+  // 无标签的模板字段不留一只空标签
+  expect(html).not.toContain('plan-side-field-label"></span>')
+})
+
 test('去掉重复的当前自动回执，保留历史、主动查询和错误', () => {
   const automatic = {
     kind: 'notice', variant: 'compact', command: '/scan', status: 'warning', text: '巡检 · 执行中\n同步'

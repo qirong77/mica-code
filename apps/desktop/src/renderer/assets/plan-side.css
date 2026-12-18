@@ -9,9 +9,10 @@
 }
 
 .chat-plugin-dock.plan-side {
-  --plan-border: color-mix(in srgb, var(--color-fg) 12%, transparent);
+  --plan-border: color-mix(in srgb, var(--color-fg) 11%, transparent);
   --plan-muted: var(--color-fg-muted);
   --plan-gutter: 12px;
+  --plan-card-radius: 10px;
   font: 13px/20px var(--font-sans, system-ui, sans-serif);
   background: var(--color-canvas);
   border-color: var(--plan-border);
@@ -40,18 +41,18 @@
 
 .plan-side-content.mica-config-ui {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  padding: var(--plan-gutter);
   font-size: 13px;
   line-height: 20px;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 8px;
-  padding: var(--plan-gutter);
   overflow-wrap: anywhere;
 }
 
 .plan-side-content section {
-  padding: 10px 14px;
+  padding: 12px 14px;
   border: 1px solid var(--plan-border);
-  border-radius: var(--radius-md);
+  border-radius: var(--plan-card-radius);
   background: var(--color-canvas);
 }
 
@@ -59,7 +60,8 @@
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  margin: 0 0 6px;
+  gap: 8px;
+  margin: 0 0 10px;
   color: var(--color-fg-max);
   font-size: 13px;
   font-weight: 600;
@@ -73,13 +75,12 @@
 
 .plan-side-fields {
   display: grid;
-  gap: 10px;
-  margin-top: 8px;
+  gap: 12px;
 }
 
 .plan-side-field {
   display: grid;
-  gap: 4px;
+  gap: 6px;
   min-width: 0;
 }
 
@@ -93,7 +94,30 @@
   width: 100%;
   min-width: 0;
   height: 32px;
+  border-radius: 6px;
   font-size: 13px;
+}
+
+/* 模板字段（禁用态）：和上面那只输入框同一个盒子、同一个底色，只是不可编辑。
+   内容可能是好几段，所以按多行铺开——单行输入框会把半句话截在外面。 */
+.plan-side-field-value {
+  min-height: 32px;
+  width: 100%;
+  min-width: 0;
+  padding: 5px 12px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: var(--color-fill-2);
+  color: var(--color-fg-soft);
+  font-size: 13px;
+  line-height: 20px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.plan-side-field-value.is-empty {
+  color: var(--color-fg-faint);
 }
 
 .plan-side-checks h3 span,
@@ -125,7 +149,7 @@
 
 .plan-side-checks ol {
   display: grid;
-  gap: 10px;
+  gap: 12px;
   margin: 12px 0 0;
   padding: 0;
   list-style: none;
@@ -135,6 +159,7 @@
   display: grid;
   grid-template-columns: 16px minmax(0, 1fr);
   gap: 8px;
+  align-items: start;
 }
 
 .plan-side-checks svg {

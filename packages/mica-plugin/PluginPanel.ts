@@ -274,6 +274,14 @@ export type PluginPanelField = {
    * 的约定一致，宿主只翻转这两个值）。
    */
   type?: PluginPanelFieldType;
+  /**
+   * 模板字段：只读展示，不给编辑。
+   *
+   * 宿主把 `value` 画成一只禁用的输入框（多行原样铺开，不改写、不进草稿，也不随动作
+   * 提交）；插件用它把「已经定下来的内容」按表单的样子摆出来，而不是另写一段正文。
+   * `label` 可以省略（正文类字段靠分区标题说明）。
+   */
+  disabled?: boolean;
   value?: string;
   placeholder?: string;
   hint?: string;
@@ -850,6 +858,8 @@ const MAX_TABLE_ROWS = 40;
 const MAX_TABLE_CELL = 120;
 const MAX_ROW_ACTIONS = 4;
 const MAX_FIELDS = 12;
+/** 模板字段（`disabled`）的 `value` 上限：一份已经写好的正文，比一行状态宽。 */
+const MAX_FIELD_VALUE = 4000;
 const MAX_FIELD_OPTIONS = 8;
 const MAX_ACTIONS = 8;
 const MAX_SECTIONS = 12;
@@ -981,8 +991,10 @@ function itemOf(input: unknown): PluginPanelItem | null {
 function fieldOf(input: unknown): PluginPanelField | null {
   const raw = record(input);
   const key = text(raw.key, 64);
+  const disabled = raw.disabled === true;
   const label = text(raw.label, 40);
-  if (!key || !label) return null;
+  // 只读模板字段可以没有标签：这块内容已经由分区标题说明（`## 关键路径` 这类）。
+  if (!key || (!label && !disabled)) return null;
   const hint = text(raw.hint, 200);
   const placeholder = text(raw.placeholder, 120);
   const declared = isPluginPanelFieldType(raw.type) ? raw.type : 'text';
@@ -1019,7 +1031,10 @@ function fieldOf(input: unknown): PluginPanelField | null {
     key,
     label,
     type,
-    ...(raw.value === undefined || raw.value === null ? {} : { value: text(String(raw.value), 200) }),
+    ...(disabled ? { disabled: true } : {}),
+    ...(raw.value === undefined || raw.value === null
+      ? {}
+      : { value: text(String(raw.value), disabled ? MAX_FIELD_VALUE : 200) }),
     ...(placeholder ? { placeholder } : {}),
     ...(hint ? { hint } : {}),
     ...(options.length > 0 ? { options } : {}),
