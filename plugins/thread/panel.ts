@@ -31,7 +31,7 @@ export type ThreadPanelDeps = {
 };
 
 function taskLine(thread: Thread): string {
-  const task = oneLine(sectionBody(thread.threadMd, '要干什么'));
+  const task = oneLine(sectionBody(thread.threadMd, '目标'));
   if (task) return clip(task, 120);
   const first = thread.threadMd
     .split(/\r?\n/)
@@ -52,12 +52,12 @@ function recordItems(entries: ThreadRecentEntry[], fallbackText: string): Plugin
   }));
 }
 
-const RECENT_TITLE = '最近做了些什么';
-/** 新建表单里那三只输入框对应的 thread.md 小节（第一只「名字」在 meta.json 里）。 */
+const RECENT_TITLE = '最近记录';
+/** 新建表单里那三只输入框对应的 thread.md 小节（第一只「名称」在 meta.json 里）。 */
 const TEMPLATE_FIELDS = [
-  { key: 'goal', label: '要干什么', section: '要干什么', placeholder: '还没有写：这个 Thread 要反复做什么、怎样算做完' },
-  { key: 'paths', label: '关键路径', section: '关键路径', placeholder: '还没有写：可以改的仓库或路径' },
-  { key: 'constraints', label: '约束与验证', section: '约束与验证', placeholder: '还没有写：不能碰的东西、验证命令' },
+  { key: 'goal', label: '目标', section: '目标', placeholder: '未填写' },
+  { key: 'paths', label: '关键路径', section: '关键路径', placeholder: '未填写' },
+  { key: 'constraints', label: '约束与验证', section: '约束与验证', placeholder: '未填写' },
 ] as const;
 
 /**
@@ -108,13 +108,13 @@ async function boundView(
   const parsed = parseThreadSections(threadMd);
   const bodyOf = (title: string) => parsed.find((section) => section.title === title)?.body ?? '';
   // 保存之后的侧栏是一张「填好的模板」：新建表单那几只输入框原样保留、只是禁用，
-  // 值来自 thread.md 与 meta.json；其余小节（延伸与遗留、资源…）也按模板字段铺开。
+  // 值来自 thread.md 与 meta.json；其余小节（遗留事项、资源…）也按模板字段铺开。
   const basicFields: PluginPanelField[] = [
     {
       key: 'name',
-      label: '名字',
+      label: '名称',
       value: clip(thread?.name ?? binding.name, 60),
-      placeholder: '还没有名字',
+      placeholder: '未填写',
       disabled: true,
     },
     ...TEMPLATE_FIELDS.map((field) => ({
@@ -163,7 +163,7 @@ async function boundView(
       tone: thread ? 'accent' : 'warn',
       itemsTitle: RECENT_TITLE,
       showProgress: false,
-      items: recordItems(entries, '还没有记录：本轮收尾时写入第一条'),
+      items: recordItems(entries, '暂无记录，本轮结束时写入'),
       actions,
     },
     submenu: menuForThreads(threads, binding),
@@ -173,29 +173,26 @@ async function boundView(
   };
 }
 
-/** 新建表单（名字 / 要干什么 / 关键路径 / 约束）→ 一份 thread.md。 */
+/** 新建表单（名称 / 目标 / 关键路径 / 约束与验证）→ 一份 thread.md。 */
 function threadMdFromFields(values: Record<string, string>): string {
   const name = String(values.name ?? '').trim();
-  if (!name) throw new Error('先写名字：这个 Thread 叫什么');
+  if (!name) throw new Error('请填写名称');
   const goal = String(values.goal ?? '').trim();
   const paths = String(values.paths ?? '').trim();
   const constraints = String(values.constraints ?? '').trim();
   return [
     `# ${name}`,
     '',
-    '## 要干什么',
-    goal || '（还没写：这个 Thread 要反复做什么、怎样算做完）',
+    '## 目标',
+    goal || '（未填写）',
     '',
-    '## 最近做了些什么',
+    '## 最近记录',
     '',
     '## 关键路径',
     paths || '-',
     '',
     '## 约束与验证',
     constraints || '-',
-    '',
-    '## 资源',
-    '本机资源路径（不上传）；没有可删掉这一节。',
     '',
   ].join('\n');
 }
@@ -209,15 +206,15 @@ function unboundView(threads: Thread[]): PluginPanelView {
     sections: [
       {
         title: '新建 Thread',
-        text: '写清要干什么。创建后本会话固定在这个 Thread 上，不能更换。',
+        text: '填写目标与约束。创建后本会话固定使用该 Thread，不可更换。',
       },
       {
         title: '基本信息',
         fields: [
-          { key: 'name', label: '名字', placeholder: '比如：桌面端性能优化', value: '' },
-          { key: 'goal', label: '要干什么', placeholder: '这个 Thread 要反复做什么、怎样算做完', value: '' },
-          { key: 'paths', label: '关键路径', placeholder: '可以改的仓库或路径（可留空）', value: '' },
-          { key: 'constraints', label: '约束与验证', placeholder: '不能碰的东西、验证命令（可留空）', value: '' },
+          { key: 'name', label: '名称', placeholder: '示例：桌面端性能优化', value: '' },
+          { key: 'goal', label: '目标', placeholder: '该 Thread 的目标与完成标准', value: '' },
+          { key: 'paths', label: '关键路径', placeholder: '可修改的仓库或路径（选填）', value: '' },
+          { key: 'constraints', label: '约束与验证', placeholder: '禁止改动项、验证命令（选填）', value: '' },
         ],
       },
     ],
@@ -306,7 +303,7 @@ export function createThreadPanel(deps: ThreadPanelDeps): PluginPanelHandler {
       if (readError) return { message: `读取 Thread 失败：${readError}` };
       const entries = thread ? thread.recent : parseRecentRecords(binding.snapshot);
       const file = entries[0]?.file;
-      if (!file) return { message: '还没有运行记录。' };
+      if (!file) return { message: '暂无运行记录。' };
       const content = await deps.repo.readPath(binding.threadId, file);
       const title = file.split('/').pop() || file;
       return { dialog: { title, subtitle: `${binding.name} · ${file}`, markdown: content } };

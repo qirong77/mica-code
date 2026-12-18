@@ -69,7 +69,7 @@ describe('thread store', () => {
   });
 
   it('keeps only the five newest index lines when inserting', () => {
-    let md = '# t\n\n## 最近做了些什么\n\n';
+    let md = '# t\n\n## 最近记录\n\n';
     for (let i = 1; i <= 5; i += 1) md += `- 2026-12-1${i} 10:00 · [records/r${i}.md](records/r${i}.md) — 第 ${i} 条\n`;
     md += '\n## 关键路径\n- 某处\n';
     const next = insertRecentLine(md, '- 2026-12-20 10:00 · [records/r6.md](records/r6.md) — 第 6 条');
@@ -115,7 +115,7 @@ describe('thread store', () => {
     const dir = home();
     seed(dir);
     expect(() => saveThreadMd(dir, 'cloud-data-perf', '   ')).toThrow();
-    saveThreadMd(dir, 'cloud-data-perf', '# 改过的标题\n\n## 要干什么\n新的目标\n');
+    saveThreadMd(dir, 'cloud-data-perf', '# 改过的标题\n\n## 目标\n新的目标\n');
     expect(loadThread(dir, 'cloud-data-perf')!.threadMd).toContain('新的目标');
   });
 
@@ -135,7 +135,7 @@ describe('thread binding and /thread arguments', () => {
     const thread = loadThread(dir, 'cloud-data-perf')!;
     const binding = makeBinding(thread, new Date('2026-12-19T01:00:00Z'));
     expect(binding.threadId).toBe('cloud-data-perf');
-    expect(binding.snapshot).toContain('## 要干什么');
+    expect(binding.snapshot).toContain('## 目标');
     expect(restoreBinding(binding)).toEqual(binding);
     expect(restoreBinding({ version: 1 })).toBeUndefined();
     expect(restoreBinding(null)).toBeUndefined();
@@ -179,7 +179,7 @@ describe('thread prompt', () => {
     const prompt = renderThreadPrompt(binding);
     expect(prompt).toContain('# Thread · 云服务端数据性能优化');
     expect(prompt).toContain('<thread-md>');
-    expect(prompt).toContain('## 要干什么');
+    expect(prompt).toContain('## 目标');
     expect(prompt).toContain('thread_record_write');
   });
 });
@@ -209,7 +209,7 @@ describe('thread tools', () => {
     const owner = {};
     const helper = deps(dir, owner);
     const tool = new ThreadReadTool(helper.deps);
-    expect(await tool.execute({}, { context: owner })).toContain('没有绑定 Thread');
+    expect(await tool.execute({}, { context: owner })).toContain('未绑定 Thread');
     helper.setBinding(makeBinding(loadThread(dir, 'cloud-data-perf')!));
     expect(await tool.execute({}, { context: owner })).toContain('# 云服务端数据性能优化');
     expect(await tool.execute({ path: 'records' }, { context: owner })).toContain('2026-12-18-1756-eqjqrh.md');
@@ -304,7 +304,7 @@ describe('thread panel', () => {
     expect(created.threadId).toMatch(/^thread-\d{4}-\d{2}-\d{2}-\d{4}$/);
     const createdThread = loadThread(dir, created.threadId)!;
     expect(createdThread.name).toBe('桌面端启动优化');
-    expect(createdThread.threadMd).toContain('## 要干什么\n把冷启动压到 2s 内。');
+    expect(createdThread.threadMd).toContain('## 目标\n把冷启动压到 2s 内。');
     expect(createdThread.threadMd).toContain('## 关键路径\napps/desktop/src/');
     expect(createdThread.threadMd).toContain('## 约束与验证\nbun run typecheck');
     const meta = JSON.parse(readFileSync(join(dir, 'threads', created.threadId, 'meta.json'), 'utf8'));
@@ -321,7 +321,7 @@ describe('thread panel', () => {
     const broken = panelFor(dir);
     const failed = (await broken.handler.action({ action: 'create', values: { goal: '没有名字' } })) as PluginPanelActionResult;
     expect(failed.message).toContain('新建 Thread 失败');
-    expect(failed.message).toContain('先写名字');
+    expect(failed.message).toContain('请填写名称');
     expect(broken.binding()).toBeUndefined();
 
     // 已绑定的会话不能再新建
@@ -339,7 +339,7 @@ describe('thread panel', () => {
     expect(view.subtitle).toBe('3 条运行记录');
     expect(view.status).toMatchObject({ label: '云服务端数据性能优化', tone: 'accent' });
     expect(view.cards).toBeUndefined();
-    expect(view.plan?.itemsTitle).toBe('最近做了些什么');
+    expect(view.plan?.itemsTitle).toBe('最近记录');
     expect(view.plan?.showProgress).toBe(false);
     expect(view.plan?.items).toHaveLength(3);
     expect(view.plan?.items?.[0]).toMatchObject({
@@ -351,8 +351,8 @@ describe('thread panel', () => {
     const [basic, ...rest] = view.sections || [];
     expect(basic?.title).toBe('基本信息');
     expect(basic?.fields?.map((field) => [field.key, field.label, field.disabled])).toEqual([
-      ['name', '名字', true],
-      ['goal', '要干什么', true],
+      ['name', '名称', true],
+      ['goal', '目标', true],
       ['paths', '关键路径', true],
       ['constraints', '约束与验证', true],
     ]);
@@ -360,8 +360,8 @@ describe('thread panel', () => {
     expect(basic?.fields?.[1]?.value).toContain('优化 mica-code 桌面端与云端会话服务');
     expect(basic?.fields?.[2]?.value).toContain('主仓库：/Users/qironglin/Desktop/mica-code');
     expect(basic?.fields?.[3]?.value).toContain('只改有日志证据的问题');
-    // 其余小节（延伸与遗留、资源）也按模板铺开：分区标题 + 一只无标签的禁用字段
-    expect(rest.map((section) => section.title)).toEqual(['延伸与遗留', '资源']);
+    // 其余小节（遗留事项、资源）也按模板铺开：分区标题 + 一只无标签的禁用字段
+    expect(rest.map((section) => section.title)).toEqual(['遗留事项', '资源']);
     expect(rest.every((section) => section.fields?.length === 1 && section.fields[0]?.disabled === true)).toBe(true);
     expect(rest[0]?.fields?.[0]?.value).toContain('轮询间隔 2s → 3s');
     expect(view.sections?.every((section) => !section.markdown && !section.items)).toBe(true);
@@ -511,7 +511,7 @@ describe('thread plugin setup', () => {
     // 3) 绑定后的普通一轮：模型没写记录 → 兜底写一条
     await after({ owner, outcome: 'completed', input: { text: '修一下列表滚动' } });
     const fallback = loadThread(dir, 'cloud-data-perf')!.recent[0]!;
-    expect(fallback.summary).toContain('自动兜底：修一下列表滚动');
+    expect(fallback.summary).toContain('自动记录：修一下列表滚动');
     expect(readThreadPath(dir, 'cloud-data-perf', fallback.file)).toContain('这一轮的最后答复');
 
     // 4) 模型调用 thread_record_write 后，本轮不再兜底

@@ -149,7 +149,7 @@ export function parseThreadSections(markdown: string): { title: string; body: st
 }
 
 export function parseRecentRecords(markdown: string): ThreadRecentEntry[] {
-  const body = sectionBody(markdown, '最近做了些什么');
+  const body = sectionBody(markdown, '最近记录');
   const entries: ThreadRecentEntry[] = [];
   for (const line of body.split(/\r?\n/)) {
     const match = RECENT_LINE.exec(line.trim());
@@ -159,13 +159,13 @@ export function parseRecentRecords(markdown: string): ThreadRecentEntry[] {
   return entries;
 }
 
-/** 在「最近做了些什么」顶部插入一行索引，只保留最近 5 条；没有该节就追加到文末。 */
+/** 在「最近记录」顶部插入一行索引，只保留最近 5 条；没有该节就追加到文末。 */
 export function insertRecentLine(markdown: string, line: string): string {
   const lines = markdown.split(/\r?\n/);
-  const heading = lines.findIndex((item) => item.trim() === '## 最近做了些什么');
+  const heading = lines.findIndex((item) => item.trim() === '## 最近记录');
   if (heading < 0) {
     const trimmed = markdown.replace(/\s+$/, '');
-    return `${trimmed ? `${trimmed}\n\n` : ''}## 最近做了些什么\n\n${line}\n`;
+    return `${trimmed ? `${trimmed}\n\n` : ''}## 最近记录\n\n${line}\n`;
   }
   let next = lines.findIndex((item, index) => index > heading && /^##\s/.test(item.trim()));
   if (next < 0) next = lines.length;
@@ -381,12 +381,12 @@ export function parseNewThreadMd(threadMd: string): { name: string; threadMd: st
   const text = String(threadMd ?? '')
     .replace(/\r\n/g, '\n')
     .trim();
-  if (!text) throw new Error('thread.md 不能为空：第一行写 `# 名字`，下面写「要干什么」等小节。');
+  if (!text) throw new Error('thread.md 不能为空：第一行须为 `# 名称`，其后是「目标」等小节。');
   const lines = text.split('\n');
   const match = /^#\s+(.+)$/.exec(lines[0]!.trim());
   const name = match?.[1]?.trim() ?? '';
-  if (!name) throw new Error('第一行要是 `# 名字`（比如 `# 桌面端性能优化`），用来说明这个 Thread 叫什么。');
-  if (name.length > MAX_THREAD_NAME_CHARS) throw new Error(`Thread 名字最多 ${MAX_THREAD_NAME_CHARS} 个字。`);
+  if (!name) throw new Error('第一行须为 `# 名称`（如 `# 桌面端性能优化`），用于说明该 Thread 的名称。');
+  if (name.length > MAX_THREAD_NAME_CHARS) throw new Error(`Thread 名称最多 ${MAX_THREAD_NAME_CHARS} 个字符。`);
   lines[0] = `# ${name}`;
   return { name, threadMd: `${lines.join('\n').trimEnd()}\n` };
 }
@@ -429,5 +429,5 @@ export function createThread(home: string, threadMd: string, now = new Date()): 
 }
 
 export function threadTask(thread: Thread): string {
-  return sectionBody(thread.threadMd, '要干什么');
+  return sectionBody(thread.threadMd, '目标');
 }

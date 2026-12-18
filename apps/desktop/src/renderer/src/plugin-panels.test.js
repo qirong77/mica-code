@@ -716,14 +716,14 @@ describe('面板视图缓存', () => {
       sections: [
         {
           fields: [
-            { key: 'name', label: '名字', value: '云服务端数据性能优化', disabled: true },
-            { key: 'goal', label: '要干什么', value: '还没写' }
+            { key: 'name', label: '名称', value: '云服务端数据性能优化', disabled: true },
+            { key: 'goal', label: '目标', value: '未填写' }
           ]
         }
       ]
     })
-    expect(drafts).toEqual({ '0:goal': '还没写' })
-    expect(sectionDrafts(drafts, 0)).toEqual({ goal: '还没写' })
+    expect(drafts).toEqual({ '0:goal': '未填写' })
+    expect(sectionDrafts(drafts, 0)).toEqual({ goal: '未填写' })
   })
 
   test('两块分区都叫「地址」时各存各的，动作只带自己那块的字段', () => {

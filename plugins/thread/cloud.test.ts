@@ -75,7 +75,7 @@ const THREAD_NAME = '云服务端数据性能优化';
 
 function filesFor(id = THREAD_ID, name = THREAD_NAME, updatedAt = '2026-12-18T09:56:00.000Z') {
   return {
-    'thread.md': `# ${name}\n\n## 要干什么\n优化性能\n\n## 最近做了些什么\n`,
+    'thread.md': `# ${name}\n\n## 目标\n优化性能\n\n## 最近记录\n`,
     'meta.json': `${JSON.stringify(
       { version: 1, id, name, createdAt: '2026-12-18T09:25:00.000Z', updatedAt, recordCount: 0 },
       null,
@@ -204,7 +204,7 @@ describe('cloud thread repository', () => {
   it('creates a new thread document at revision 1 and suffixes duplicate ids', async () => {
     const svc = service();
     const repo = useCloudEnv();
-    const created = await repo.create('# desk-perf\n\n## 要干什么\n让列表更顺\n');
+    const created = await repo.create('# desk-perf\n\n## 目标\n让列表更顺\n');
     expect(created.id).toBe('desk-perf');
     expect(created.name).toBe('desk-perf');
     const row = svc.rows.get('desk-perf')!;
@@ -213,7 +213,7 @@ describe('cloud thread repository', () => {
     expect(JSON.parse(row.document.files['meta.json']!)).toMatchObject({ version: 1, id: 'desk-perf', recordCount: 0 });
     const second = await repo.create('# desk-perf\n');
     expect(second.id).toBe('desk-perf-2');
-    await expect(repo.create('没有标题')).rejects.toThrow('第一行要是 `# 名字`');
+    await expect(repo.create('没有标题')).rejects.toThrow('第一行须为 `# 名称`');
   });
 
   it('readFilesPath matches local path semantics for a files map', () => {

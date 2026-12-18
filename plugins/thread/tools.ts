@@ -9,12 +9,12 @@ export type ThreadToolDeps = {
   currentBinding(owner: unknown): ThreadBinding | undefined;
   /** 从工具回调上下文解析 owner（与 turn:after 的 owner 是同一个身份）。 */
   captureOwner(context: unknown): unknown;
-  /** 标记本轮已经写过记录，`turn:after` 的自动兜底据此跳过。 */
+  /** 标记本轮已经写过记录，`turn:after` 的自动补记据此跳过。 */
   markRecorded(owner: unknown): void;
   sessionIdOf(owner: unknown): string | undefined;
 };
 
-const UNBOUND = '当前会话没有绑定 Thread。用 /thread <名字>，或在输入框「+」菜单的 Thread 面板里选择一个。';
+const UNBOUND = '当前会话未绑定 Thread。使用 /thread <名称>，或在输入框「+」菜单的 Thread 列表中选择。';
 
 function text(value: unknown): string {
   if (typeof value === 'string') return value;
@@ -64,7 +64,7 @@ export class ThreadRecordWriteTool extends MicaTool {
       'thread_record_write',
       [
         '给当前会话绑定的 Thread 写一条运行记录。每轮结束前调用一次，把这次运行写下来供下一次运行接上。',
-        '宿主会生成 `records/<时间>-<会话>.md`，并在 thread.md 的「最近做了些什么」顶部插一行索引（只保留最近 5 条）。',
+        '宿主会生成 `records/<时间>-<会话>.md`，并在 thread.md 的「最近记录」顶部插一行索引（只保留最近 5 条）。',
         '`summary` 是索引里的一句话概括；`done` 写做了什么；`evidence` 写结果与依据（能列数字就列数字）；`leftovers` 写遗留与没确认的部分；`artifacts` 可选，列产物路径。只写有证据的结论。',
       ].join(''),
       {
@@ -102,7 +102,7 @@ export class ThreadRecordWriteTool extends MicaTool {
         sessionId: this.deps.sessionIdOf(owner),
       });
       this.deps.markRecorded(owner);
-      return `已写入 ${result.file}，并更新 thread.md 的「最近做了些什么」。\n摘要：${result.summary}`;
+      return `已写入 ${result.file}，并更新 thread.md 的「最近记录」。\n摘要：${result.summary}`;
     } catch (error) {
       return `写入记录失败：${error instanceof Error ? error.message : String(error)}`;
     }

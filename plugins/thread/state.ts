@@ -87,7 +87,7 @@ export function parseThreadArgs(args: string, threads: Pick<Thread, 'id' | 'name
 
 /** `/thread list` 与 `unknown` 时给用户看的清单。 */
 export function describeThreadList(threads: Thread[], boundId?: string): string {
-  if (!threads.length) return '还没有 Thread。在 $MICA_HOME/threads/ 下放一个 thread 目录（或参考 plugins/thread/README.md）。';
+  if (!threads.length) return '暂无 Thread。可在 $MICA_HOME/threads/ 下放置一个 thread 目录（格式见 plugins/thread/README.md）。';
   return threads
     .map((thread) => `- ${thread.id === boundId ? '● ' : ''}${thread.name}（${thread.id}）`)
     .join('\n');

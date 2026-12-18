@@ -54,24 +54,25 @@ test('模板字段（disabled）按禁用的输入框铺开：显示值、不出
         {
           title: '基本信息',
           fields: [
-            { key: 'name', label: '名字', value: '云服务端数据性能优化', disabled: true },
-            { key: 'goal', label: '要干什么', value: '第一行\n第二行', disabled: true }
+            { key: 'name', label: '名称', value: '云服务端数据性能优化', disabled: true },
+            { key: 'goal', label: '目标', value: '第一行\n第二行', disabled: true }
           ]
         },
         {
-          title: '延伸与遗留',
+          title: '遗留事项',
           fields: [{ key: 'body', label: '', value: '- 待定：轮询间隔 2s → 3s', disabled: true }]
         }
       ]}
     />
   )
   expect(html).toContain('基本信息')
+  expect(html).toContain('名称')
   expect(html).toContain('云服务端数据性能优化')
   expect(html).toContain('第一行\n第二行')
   expect(html).toContain('plan-side-field-value')
   expect(html).not.toContain('<input')
   expect(html).not.toContain('<textarea')
-  expect(html).toContain('延伸与遗留')
+  expect(html).toContain('遗留事项')
   expect(html).toContain('- 待定：轮询间隔 2s → 3s')
   // 无标签的模板字段不留一只空标签
   expect(html).not.toContain('plan-side-field-label"></span>')

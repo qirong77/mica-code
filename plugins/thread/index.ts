@@ -30,8 +30,8 @@ function messageText(content: unknown): string {
  * - 存储：`$MICA_HOME/threads/<id>/`（thread.md + records/ + meta.json），只存文本；
  * - 绑定：会话的 `pluginState.thread` 保存 thread.md 快照，一次运行内不变；
  * - 读：绑定后把快照 + 操作约定注入提示词，工具 `thread_read` 按需读子文档与记录；
- * - 写：`thread_record_write` 写一条 record 并刷新 thread.md 的「最近做了些什么」；
- *   模型没写时 `turn:after` 自动兜底记一条；
+ * - 写：`thread_record_write` 写一条 record 并刷新 thread.md 的「最近记录」；
+ *   模型未写时 `turn:after` 自动补记一条；
  * - 界面：输入框「+」菜单的 Thread 面板（选择 / 查看 / 编辑 / 退出）与输入框上方摘要卡；
  * - 入口：桌面从输入框左下角「+」菜单 → Thread（二级菜单/侧栏）选择，选后本会话固定；
  *   CLI 用 `/thread <名字> [要求]` 命令启动，`/thread` 看状态、`/thread list` 列出全部。
@@ -92,14 +92,14 @@ export default function setup(ctx: PluginContext): void {
     const parsed = parseThreadArgs(trimmed, threads);
     if (parsed.action === 'status') {
       const binding = bindingAt(owner);
-      if (!binding) return { reply: '还没有选择 Thread。用 /thread <名字> [要求] 或输入框「+」菜单里的 Thread 选择。' };
+      if (!binding) return { reply: '当前会话未绑定 Thread。使用 /thread <名称> [要求]，或在输入框「+」菜单的 Thread 列表中选择。' };
       let thread;
       try {
         thread = await repo.load(binding.threadId);
       } catch {
         thread = undefined;
       }
-      const task = thread ? clip(oneLine(sectionBody(thread.threadMd, '要干什么')), 160) : '（thread 文件已不存在）';
+      const task = thread ? clip(oneLine(sectionBody(thread.threadMd, '目标')), 160) : '（thread 文件已不存在）';
       return { reply: `Thread · ${binding.name}\n${task}` };
     }
     if (parsed.action === 'list') return { reply: describeThreadList(threads, bindingAt(owner)?.threadId) };
@@ -111,7 +111,7 @@ export default function setup(ctx: PluginContext): void {
     if (parsed.action === 'unknown') {
       const names = threads.map((thread) => thread.name).join('、');
       return {
-        reply: `找不到 Thread：${clip(parsed.text, 40)}。${names ? `可选项：${names}` : '还没有 Thread。'}`,
+        reply: `找不到 Thread：${clip(parsed.text, 40)}。${names ? `可选项：${names}` : '暂无 Thread。'}`,
       };
     }
     const existing = bindingAt(owner);
@@ -152,14 +152,11 @@ export default function setup(ctx: PluginContext): void {
   keep(
     ctx.commands.register({
       name: 'thread',
-      description: '选择 Thread 模式并记录本轮运行，或查看、退出',
+      description: '绑定 Thread（本会话固定）：/thread <名称> [本轮要求]；/thread 查看当前，/thread list 列出全部',
       scope: 'local-only',
       allowDuringTurn: true,
       pluginId: ctx.pluginId,
-      completionItems: [
-        { arg: 'list', description: '列出全部 Thread' },
-        { arg: 'off', description: '退出 Thread 模式' },
-      ],
+      completionItems: [{ arg: 'list', description: '列出全部 Thread' }],
       async handler(_command, args) {
         const owner = ownerOf();
         const trimmed = String(args ?? '').trim();
@@ -208,18 +205,18 @@ export default function setup(ctx: PluginContext): void {
           const reply = messageText(lastAssistant?.content).trim();
           const outcomeLabel =
             event.outcome === 'completed' ? '正常完成' : event.outcome === 'aborted' ? '被中断' : '出错';
-          const summary = clip(`自动兜底：${userText || '本轮未总结'}`, 200);
+          const summary = clip(`自动记录：${userText || '本轮未总结'}`, 200);
           await repo.appendRecord(
             binding.threadId,
             {
               summary,
               done: [
-                `本轮（${outcomeLabel}）模型没有调用 thread_record_write，以下由宿主自动兜底记录。`,
+                `本轮（${outcomeLabel}）模型未调用 thread_record_write，以下由宿主自动记录。`,
                 '',
                 `用户输入：${clip(userText, 600) || '（无）'}`,
               ].join('\n'),
               evidence: reply ? `本轮最后答复（节选）：\n${clip(reply, 1500)}` : '',
-              leftovers: '自动兜底未总结；下一次运行可补充或更正。',
+              leftovers: '自动记录未总结；下一次运行可补充或更正。',
             },
             { sessionId },
           );
