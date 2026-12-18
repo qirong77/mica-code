@@ -255,7 +255,7 @@ describe('thread panel', () => {
     return { handler, binding: () => binding };
   }
 
-  it('unbound: 只有「+」菜单二级菜单（无侧栏、无 tag），绑定请求由它的动作触发', async () => {
+  it('unbound: 无侧栏、无 tag；二级菜单列出 Thread 并在末尾给「新建 Thread…」，面板是新建表单', async () => {
     const dir = home();
     seed(dir);
     const panel = panelFor(dir);
@@ -265,17 +265,56 @@ describe('thread panel', () => {
     expect(view.plan).toBeUndefined();
     expect(view.tag).toBeUndefined();
     expect(view.submenu?.items?.[0]).toMatchObject({ action: 'bind', key: 'cloud-data-perf', label: '云服务端数据性能优化' });
+    expect(view.submenu?.items?.at(-1)).toMatchObject({ action: 'new', label: '＋ 新建 Thread…' });
+    // 面板被「新建」动作打开时是新建表单：一份可编辑的 thread.md 模板
+    expect(view.sections?.find((section) => section.editor)?.editor).toMatchObject({ action: 'create' });
+    expect(view.sections?.find((section) => section.editor)?.editor?.value).toContain('## 要干什么');
+    // 点「新建」本身只让宿主打开面板
+    expect(await panel.handler.action({ action: 'new' })).toBeUndefined();
     const result = (await panel.handler.action({ action: 'bind', key: 'cloud-data-perf' })) as PluginPanelActionResult;
     expect(result.message).toContain('已进入 Thread');
     expect(panel.binding()?.threadId).toBe('cloud-data-perf');
   });
 
-  it('no threads: 二级菜单给一句说明', async () => {
+  it('no threads: 二级菜单只有「新建」一项', async () => {
     const dir = home();
     const panel = panelFor(dir);
     const view = normalizePluginPanelView(await panel.handler.view({ role: 'default' }))!;
     expect(view.plan).toBeUndefined();
-    expect(view.submenu).toEqual({ note: '还没有 Thread。在 $MICA_HOME/threads/ 下放一个 thread 目录。' });
+    expect(view.submenu?.items).toEqual([{ action: 'new', label: '＋ 新建 Thread…' }]);
+  });
+
+  it('create: 保存新建表单会新建 Thread 并绑定；重名自动加后缀；名字无效给提示', async () => {
+    const dir = home();
+    seed(dir);
+    const panel = panelFor(dir);
+    const dialog = await panel.handler.action({ action: 'create', text: '# 桌面端启动优化\n\n## 要干什么\n把冷启动压到 2s 内。\n' });
+    expect((dialog as PluginPanelActionResult).message).toContain('已创建并进入 Thread：桌面端启动优化');
+    const created = panel.binding()!;
+    expect(created.threadId).toMatch(/^thread-\d{4}-\d{2}-\d{2}-\d{4}$/);
+    expect(loadThread(dir, created.threadId)?.name).toBe('桌面端启动优化');
+    expect(loadThread(dir, created.threadId)?.threadMd).toContain('把冷启动压到 2s 内。');
+    const meta = JSON.parse(readFileSync(join(dir, 'threads', created.threadId, 'meta.json'), 'utf8'));
+    expect(meta).toMatchObject({ version: 1, id: created.threadId, recordCount: 0 });
+
+    // 换一个未绑定会话再创建同名：id 加 -2
+    const second = panelFor(dir);
+    const again = (await second.handler.action({ action: 'create', text: '# 桌面端启动优化\n' })) as PluginPanelActionResult;
+    expect(again.message).toContain('已创建并进入 Thread');
+    expect(second.binding()!.threadId).toBe(`${created.threadId}-2`);
+
+    // 名字无效：提示失败且不绑定
+    const broken = panelFor(dir);
+    const failed = (await broken.handler.action({ action: 'create', text: '没有标题行' })) as PluginPanelActionResult;
+    expect(failed.message).toContain('新建 Thread 失败');
+    expect(failed.message).toContain('第一行要是 `# 名字`');
+    expect(broken.binding()).toBeUndefined();
+
+    // 已绑定的会话不能再新建
+    const locked = (await panel.handler.action({ action: 'create', text: '# 另一个\n' })) as PluginPanelActionResult;
+    expect(locked.message).toContain('已固定');
+    const lockedNew = (await panel.handler.action({ action: 'new' })) as PluginPanelActionResult;
+    expect(lockedNew.message).toContain('已固定');
   });
 
   it('bound: 计划侧栏显示记录清单与 thread.md 的小节，不再出摘要卡', async () => {

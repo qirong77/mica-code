@@ -374,6 +374,78 @@ export function readThreadPath(home: string, threadId: string, relPath: string):
   }
 }
 
+export const MAX_THREAD_NAME_CHARS = 60;
+
+/** 新建 Thread 的模板：第一行 `# 名字`，下面是 thread.md 的固定小节。 */
+export const NEW_THREAD_TEMPLATE = `# 新 Thread
+
+## 要干什么
+写清这个 Thread 要反复做什么、怎样算做完。
+
+## 最近做了些什么
+
+## 关键路径
+-
+
+## 约束与验证
+-
+
+## 资源
+本机资源路径（不上传）；没有可删掉这一节。
+`;
+
+/** 校验新建表单里的 thread.md：第一行必须是 `# 名字`；返回规范化的名字与正文。 */
+export function parseNewThreadMd(threadMd: string): { name: string; threadMd: string } {
+  const text = String(threadMd ?? '')
+    .replace(/\r\n/g, '\n')
+    .trim();
+  if (!text) throw new Error('thread.md 不能为空：第一行写 `# 名字`，下面写「要干什么」等小节。');
+  const lines = text.split('\n');
+  const match = /^#\s+(.+)$/.exec(lines[0]!.trim());
+  const name = match?.[1]?.trim() ?? '';
+  if (!name) throw new Error('第一行要是 `# 名字`（比如 `# 桌面端性能优化`），用来说明这个 Thread 叫什么。');
+  if (name.length > MAX_THREAD_NAME_CHARS) throw new Error(`Thread 名字最多 ${MAX_THREAD_NAME_CHARS} 个字。`);
+  lines[0] = `# ${name}`;
+  return { name, threadMd: `${lines.join('\n').trimEnd()}\n` };
+}
+
+/** 由名字生成 id：名字里的 ascii 字母数字（小写连字符）；纯中文等没有 ascii 时回落到 thread-<时间>。 */
+export function threadIdBase(name: string, now = new Date()): string {
+  const ascii = name
+    .normalize('NFKD')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 40);
+  return ascii.length >= 2 ? ascii : `thread-${formatFileStamp(now).toLowerCase()}`;
+}
+
+export function buildNewThreadMeta(id: string, name: string, now = new Date()): ThreadMeta {
+  return {
+    version: 1,
+    id,
+    name,
+    createdAt: now.toISOString(),
+    updatedAt: now.toISOString(),
+    recordCount: 0,
+  };
+}
+
+/** 本地新建：建 records/ 与 thread.md、meta.json；id 重名时加 -2、-3… */
+export function createThread(home: string, threadMd: string, now = new Date()): Thread {
+  const parsed = parseNewThreadMd(threadMd);
+  const base = threadIdBase(parsed.name, now);
+  const root = threadsRoot(home);
+  let id = base;
+  for (let suffix = 2; existsSync(join(root, id)); suffix += 1) id = `${base}-${suffix}`;
+  const dir = join(root, id);
+  const meta = buildNewThreadMeta(id, parsed.name, now);
+  mkdirSync(join(dir, 'records'), { recursive: true });
+  writeAtomic(join(dir, 'thread.md'), parsed.threadMd);
+  writeMeta(dir, meta);
+  return { id, name: parsed.name, dir, threadMd: parsed.threadMd, meta, recent: [] };
+}
+
 export function threadTask(thread: Thread): string {
   return sectionBody(thread.threadMd, '要干什么');
 }

@@ -13,6 +13,7 @@ import type { ThreadRepository } from './repository.js';
 import type { ThreadBinding } from './state.js';
 import {
   clip,
+  NEW_THREAD_TEMPLATE,
   oneLine,
   parseRecentRecords,
   parseThreadSections,
@@ -76,7 +77,9 @@ function menuForThreads(threads: Thread[], binding?: ThreadBinding): PluginPanel
     label: clip(thread.name, 60),
     hint: clip(taskLine(thread), 48),
   }));
-  return items.length ? { items } : { note: '还没有 Thread。在 $MICA_HOME/threads/ 下放一个 thread 目录。' };
+  // 二级菜单末尾的「新建」入口：宿主执行 `new` 动作成功后打开这个插件的面板，里面是新建表单。
+  items.push({ action: 'new', label: '＋ 新建 Thread…' });
+  return { items };
 }
 
 async function boundView(
@@ -137,8 +140,24 @@ async function boundView(
 }
 
 function unboundView(threads: Thread[]): PluginPanelView {
-  // 未绑定时没有侧栏入口（清单 planTrigger: false，没有 tag）：选择只在「+」菜单的二级菜单里。
-  return { title: 'Thread', submenu: menuForThreads(threads) };
+  // 未绑定时没有侧栏入口（清单 planTrigger: false，没有 tag）：面板只在「+」菜单点了「新建 Thread…」后被宿主打开，
+  // 里面是一份可直接编辑的 thread.md 模板；保存后新建并绑定（同时本会话固定）。submenu 供「+」菜单取条目。
+  return {
+    title: 'Thread',
+    subtitle: '新建 Thread',
+    status: { label: '未选择', tone: 'muted' },
+    sections: [
+      {
+        title: '新建 Thread',
+        text: '下面是一份 thread.md 模板：第一行 `# 名字` 是 Thread 名（必填），下面写清要干什么、关键路径与约束。点「编辑」改好后保存，会新建这个 Thread 并让本会话进入它（选定后本会话固定，不能更换）。',
+      },
+      {
+        title: 'thread.md',
+        editor: { value: NEW_THREAD_TEMPLATE, action: 'create', editLabel: '编辑', saveLabel: '创建并进入' },
+      },
+    ],
+    submenu: menuForThreads(threads),
+  };
 }
 
 function errorView(error: unknown): PluginPanelView {
@@ -166,6 +185,30 @@ export function createThreadPanel(deps: ThreadPanelDeps): PluginPanelHandler {
 
   const action = async (input: PluginPanelActionInput): Promise<PluginPanelActionResult | void> => {
     const { action: id, key } = input;
+    if (id === 'new') {
+      if (deps.currentBinding()) {
+        return { message: '当前会话的 Thread 已固定，本会话内不能新建或更换。' };
+      }
+      // 宿主在动作成功后打开本插件面板：未绑定的视图就是新建表单（sections + editor）。
+      return;
+    }
+    if (id === 'create') {
+      if (deps.currentBinding()) {
+        return { message: '当前会话的 Thread 已固定，本会话内不能新建或更换。' };
+      }
+      let thread: Thread;
+      try {
+        thread = await deps.repo.create(input.text ?? '');
+      } catch (error) {
+        return { message: `新建 Thread 失败：${error instanceof Error ? error.message : String(error)}` };
+      }
+      const bound = await deps.bind(thread.id);
+      return {
+        message: bound.ok
+          ? `已创建并进入 Thread：${thread.name}`
+          : `已创建 Thread「${thread.name}」，但${bound.message}`,
+      };
+    }
     if (id === 'bind') {
       if (!key) return { message: '缺少要选择的 Thread。' };
       const result = await deps.bind(key);

@@ -201,6 +201,21 @@ describe('cloud thread repository', () => {
     await expect(repo.appendRecord(THREAD_ID, { summary: 'x', done: 'y' })).rejects.toThrow(ThreadServiceError);
   });
 
+  it('creates a new thread document at revision 1 and suffixes duplicate ids', async () => {
+    const svc = service();
+    const repo = useCloudEnv();
+    const created = await repo.create('# desk-perf\n\n## 要干什么\n让列表更顺\n');
+    expect(created.id).toBe('desk-perf');
+    expect(created.name).toBe('desk-perf');
+    const row = svc.rows.get('desk-perf')!;
+    expect(row.revision).toBe(1);
+    expect(row.document.files['thread.md']).toContain('让列表更顺');
+    expect(JSON.parse(row.document.files['meta.json']!)).toMatchObject({ version: 1, id: 'desk-perf', recordCount: 0 });
+    const second = await repo.create('# desk-perf\n');
+    expect(second.id).toBe('desk-perf-2');
+    await expect(repo.create('没有标题')).rejects.toThrow('第一行要是 `# 名字`');
+  });
+
   it('readFilesPath matches local path semantics for a files map', () => {
     const files = { 'thread.md': '# t', 'docs/notes.md': 'n', 'records/a.md': 'a', 'records/b.md': 'b' };
     expect(readFilesPath('id', files, '')).toBe('# t');

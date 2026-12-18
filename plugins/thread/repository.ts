@@ -2,14 +2,18 @@ import { sessionServiceEnabled } from '@packages/mica-config/sessionServiceConfi
 import { getCloudThread, listCloudThreads, putCloudThread, ThreadServiceError } from './cloudClient.js';
 import {
   appendRecord,
+  buildNewThreadMeta,
   clip,
+  createThread,
   isValidThreadId,
   listThreads,
   loadThread,
   MAX_READ_CHARS,
+  parseNewThreadMd,
   planRecord,
   readThreadPath,
   threadFromFiles,
+  threadIdBase,
   type AppendRecordResult,
   type Thread,
   type ThreadRecordInput,
@@ -30,6 +34,8 @@ export interface ThreadRepository {
     options?: { now?: Date; sessionId?: string },
   ): Promise<AppendRecordResult>;
   readPath(id: string, relPath: string): Promise<string>;
+  /** 由一份 thread.md 新建 Thread（第一行 `# 名字`）；不覆盖已有同 id 的 Thread。 */
+  create(threadMd: string): Promise<Thread>;
 }
 
 function sortByUpdatedAt(threads: Thread[]): Thread[] {
@@ -60,6 +66,10 @@ export class LocalThreadRepository implements ThreadRepository {
 
   async readPath(id: string, relPath: string): Promise<string> {
     return readThreadPath(this.home, id, relPath);
+  }
+
+  async create(threadMd: string): Promise<Thread> {
+    return createThread(this.home, threadMd);
   }
 }
 
@@ -143,6 +153,31 @@ export class CloudThreadRepository implements ThreadRepository {
     }
     if (!record) return `Thread 不存在或文件损坏：${id}`;
     return readFilesPath(id, record.document?.files ?? {}, relPath);
+  }
+
+  async create(threadMd: string): Promise<Thread> {
+    const parsed = parseNewThreadMd(threadMd);
+    const now = new Date();
+    const base = threadIdBase(parsed.name, now);
+    const existing = new Set((await listCloudThreads()).map((record) => record.id));
+    let id = base;
+    for (let suffix = 2; existing.has(id); suffix += 1) id = `${base}-${suffix}`;
+    const meta = buildNewThreadMeta(id, parsed.name, now);
+    const files: Record<string, string> = {
+      'thread.md': parsed.threadMd,
+      'meta.json': `${JSON.stringify(meta, null, 2)}\n`,
+    };
+    try {
+      await putCloudThread(id, files, 0);
+    } catch (error) {
+      if (error instanceof ThreadServiceError && error.status === 409) {
+        throw new Error('新建 Thread 时重名了，请再试一次。');
+      }
+      throw error;
+    }
+    const thread = threadFromFiles(id, files);
+    if (!thread) throw new Error('新建 Thread 失败：文档校验未通过。');
+    return thread;
   }
 }
 
