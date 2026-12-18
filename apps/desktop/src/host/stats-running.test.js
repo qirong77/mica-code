@@ -54,6 +54,53 @@ it('keeps fresh cloud leases in the warm list but out of the next startup cache'
   }
 })
 
+it('answers a cloud lease poll from the directory read of the same sidebar tick', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'mica-list-'))
+  const before = { ...process.env }
+  const originalFetch = globalThis.fetch
+  try {
+    process.env.MICA_HOME = home
+    process.env.MICA_DESKTOP_USER_DATA = home
+    process.env.MICA_SESSION_SERVICE_URL = 'https://stats-lease.example.test'
+    let runningReads = 0
+    const response = (data) => new Response(obfuscateMicaWire(Buffer.from(JSON.stringify({ ok: true, data }))), {
+      headers: { [MICA_WIRE_HEADER]: MICA_WIRE_VERSION }
+    })
+    globalThis.fetch = async (url) => {
+      if (url.pathname === '/v1/machines') return response({ machines: [] })
+      if (url.pathname === '/v1/sessions/running') {
+        runningReads++
+        return response({ sessionIds: [] })
+      }
+      if (url.pathname !== '/v1/sessions') throw new Error('unexpected request')
+      return response({
+        version: 'v1',
+        sessions: [{ id: 'lease-row', title: 'lease-row', updatedAt: 2, running: true }]
+      })
+    }
+    const refreshed = Promise.withResolvers()
+    setStatsBroadcaster((event, payload) => {
+      if (event === 'stats:changed' && payload.reason === 'built') refreshed.resolve()
+    })
+    const listing = await electron.invokeChannel('stats:list-sessions', {})
+    expect(listing.sessions).toBeDefined()
+    await refreshed.promise
+    expect(await electron.invokeChannel('stats:running-sessions')).toEqual({
+      supported: true,
+      sessionIds: ['lease-row']
+    })
+    expect(runningReads).toBe(0)
+  } finally {
+    setStatsBroadcaster(null)
+    globalThis.fetch = originalFetch
+    for (const key of ['MICA_HOME', 'MICA_DESKTOP_USER_DATA', 'MICA_SESSION_SERVICE_URL']) {
+      if (before[key] === undefined) delete process.env[key]
+      else process.env[key] = before[key]
+    }
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
 it('detects the first local child and drops a released lease even with a running checkpoint', async () => {
   const home = mkdtempSync(join(tmpdir(), 'mica-list-'))
   const previousHome = process.env.MICA_HOME

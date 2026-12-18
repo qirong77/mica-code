@@ -14,6 +14,16 @@ const READ_RETRY_DELAYS_MS = [200, 600]
 // Running leases only drive a sidebar hint. A dead proxy must not occupy the
 // client for the generic 30s request budget, especially while the renderer polls.
 const RUNNING_TIMEOUT_MS = 8_000
+// The renderer abandons a background read after 12s. Cap the whole retry chain
+// (not just one attempt) below that: a disconnected proxy used to hold this
+// promise for 8s + 200ms + 8s + 600ms + 8s ≈ 24.8s, long after the page gave up,
+// and every poll in between joined the same doomed request.
+const RUNNING_TOTAL_BUDGET_MS = 10_000
+// A directory page already carries the same version's lease set (`running` on
+// each row). The renderer polls leases every 2s and refreshes the directory
+// every 10–15s, so the first poll after a directory read can be answered from
+// it instead of paying a second round trip. A hint may lag by one poll at most.
+const DIRECTORY_LEASE_FRESH_MS = 2_500
 /** Idempotent writes (lease/release) get the same treatment as reads. */
 const WRITE_RETRY_DELAYS_MS = [250, 750, 2000]
 const HISTORY_CACHE_ENTRIES = 4
@@ -65,6 +75,9 @@ export function createCloudSessionClient({
   // a response body. A large session transferring steadily over the public
   // HTTPS endpoint must not be cut off just because its total time exceeds 30s.
   timeoutMs = 30_000,
+  runningTimeoutMs = RUNNING_TIMEOUT_MS,
+  runningBudgetMs = RUNNING_TOTAL_BUDGET_MS,
+  directoryLeaseFreshMs = DIRECTORY_LEASE_FRESH_MS,
   fetchImpl = globalThis.fetch
 } = {}) {
   const selected = sessionServiceConnection(url, token)
@@ -73,6 +86,7 @@ export function createCloudSessionClient({
   const historyInflight = new Map()
   let historyCacheBytes = 0
   let runningInflight
+  let directoryLeases
 
   async function requestOnce(path, {
     method = 'GET',
@@ -188,10 +202,23 @@ export function createCloudSessionClient({
     const retries = read || options.idempotent === true
       ? (options.retryDelaysMs ?? (read ? READ_RETRY_DELAYS_MS : WRITE_RETRY_DELAYS_MS))
       : []
+    const deadlineAt = options.deadlineAt
+    let lastError
     for (let attempt = 0; ; attempt += 1) {
+      const remainingMs = deadlineAt === undefined ? undefined : deadlineAt - Date.now()
+      if (remainingMs !== undefined && remainingMs <= 0)
+        throw lastError ?? new CloudSessionServiceError(
+          '云会话后台请求已用尽等待预算',
+          0,
+          'timeout'
+        )
       try {
-        return await requestOnce(path, options)
+        return await requestOnce(path, remainingMs === undefined ? options : {
+          ...options,
+          timeoutMs: Math.max(1, Math.min(options.timeoutMs ?? timeoutMs, remainingMs))
+        })
       } catch (error) {
+        lastError = error
         const transient =
           error instanceof CloudSessionServiceError &&
           (error.code === 'network_error' || error.code === 'timeout' || [502, 503, 504].includes(error.status))
@@ -201,6 +228,8 @@ export function createCloudSessionClient({
           options.signal?.aborted
         )
           throw error
+        // Only start another attempt when its wait fits inside the budget.
+        if (deadlineAt !== undefined && Date.now() + retries[attempt] >= deadlineAt) throw error
         await retryDelay(retries[attempt])
       }
     }
@@ -219,6 +248,24 @@ export function createCloudSessionClient({
   }
   const sessionUsage = (id) => request(`${sessionPath(id)}/usage`)
   const directory = createCloudDirectory((since) => request(`v1/sessions${query({ limit: 5000, sync: 1, since })}`))
+  /**
+   * 完整目录的每一行都带着同一版本的租约状态（增量响应里的 `runningIds` 已被
+   * `createCloudDirectory` 合进各行）。分页未取完时只是一部分，不能当作全集。
+   */
+  function rememberDirectoryLeases(page) {
+    if (!page || page.nextCursor != null) return
+    if (!Array.isArray(page.sessions) || page.sessions.length >= 5000) return
+    directoryLeases = {
+      at: Date.now(),
+      ids: page.sessions.filter((row) => row?.running === true).map((row) => row.id)
+    }
+  }
+  function listDirectory() {
+    return directory().then((page) => {
+      rememberDirectoryLeases(page)
+      return page
+    })
+  }
   const metaInflight = new Map()
   function meta(id) {
     const current = metaInflight.get(id)
@@ -315,13 +362,16 @@ export function createCloudSessionClient({
   return {
     health: () => request('health'),
     list: ({ cursor, limit } = {}) => limit === 5000 && cursor === undefined
-      ? directory()
+      ? listDirectory()
       : request(`v1/sessions${query({ cursor, limit })}`),
     running: () => {
       if (runningInflight) return runningInflight
+      if (directoryLeases && Date.now() - directoryLeases.at < directoryLeaseFreshMs)
+        return Promise.resolve({ sessionIds: [...directoryLeases.ids] })
       const pending = request('v1/sessions/running', {
-        timeoutMs: RUNNING_TIMEOUT_MS,
-        retryDelaysMs: READ_RETRY_DELAYS_MS
+        timeoutMs: runningTimeoutMs,
+        retryDelaysMs: READ_RETRY_DELAYS_MS,
+        deadlineAt: Date.now() + runningBudgetMs
       }).finally(() => {
         if (runningInflight === pending) runningInflight = undefined
       })

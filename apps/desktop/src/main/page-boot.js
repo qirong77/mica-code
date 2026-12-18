@@ -1,3 +1,5 @@
+import { constants } from 'node:os'
+
 /**
  * 窗口里「页面到底起来没有」的判定与自救节奏。
  *
@@ -26,6 +28,17 @@ export const PAGE_STATE_PROBE = `(() => {
   return document.body && String(document.body.innerText || '').trim() ? 'page' : 'blank'
 })()`
 
+// macOS 退出时，运行时和 renderer 可能先收到 SIGTERM，主进程稍后才收到 before-quit。
+// 此时重载会访问已经关闭的端口。只跳过这次终止，不能据此把整个应用标成正在退出。
+export function shouldReloadRenderer(details, platform = process.platform) {
+  if (details?.reason === 'clean-exit') return false
+  return !(
+    platform !== 'win32' &&
+    details?.reason === 'killed' &&
+    details.exitCode === constants.signals.SIGTERM
+  )
+}
+
 /**
  * 一个窗口的自救额度。`next(target)` 每次加载失败时问一句该做什么：
  * - `reload`：这个地址还没重载过，就地重载一次
@@ -34,7 +47,7 @@ export const PAGE_STATE_PROBE = `(() => {
  *
  * 页面真的起来时调 `recovered()` 把额度还回去，之后再出问题还能重载、还能再报一次。
  */
-export function createBootGuard() {
+export function createBootGuard({ isActive = () => true } = {}) {
   // 记的是集合而不是「上一个地址」：窗口会在页面内换路径，来回切时会交替着失败，
   // 只记最后一条的话 A→B→A 就能无限重载。
   const reloaded = new Set()
@@ -46,7 +59,8 @@ export function createBootGuard() {
   }
   return {
     next(target) {
-      if (!target) return 'ignore'
+      // 加载失败事件和异步探测结果都可能晚于退出请求，决定重载或弹框时再检查一次。
+      if (!target || !isActive()) return 'ignore'
       if (!reloaded.has(target)) {
         remember(reloaded, target)
         return 'reload'

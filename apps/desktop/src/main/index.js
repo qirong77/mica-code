@@ -56,7 +56,7 @@ import {
 import { resolveMicaHome } from '@packages/mica-config/index.js'
 import { readPluginData, writePluginData } from '../host/plugin-data-store.js'
 import { retainHiddenWindow } from './window-retention.js'
-import { PAGE_STATE_PROBE, createBootGuard } from './page-boot.js'
+import { PAGE_STATE_PROBE, createBootGuard, shouldReloadRenderer } from './page-boot.js'
 
 /**
  * Electron 外壳。
@@ -346,6 +346,7 @@ async function recoverRuntime(pageFromDevServer) {
   try {
     for (let attempt = 0; attempt < 3 && !quitting; attempt += 1) {
       await new Promise((resolvePromise) => setTimeout(resolvePromise, 250 * 2 ** attempt))
+      if (quitting) return
       try {
         const next = await resolveRuntime({ pageFromDevServer })
         if (quitting) {
@@ -367,7 +368,7 @@ async function recoverRuntime(pageFromDevServer) {
         })
       }
     }
-    if (primaryWindow && !primaryWindow.win.isDestroyed())
+    if (!quitting && primaryWindow && !primaryWindow.win.isDestroyed())
       dialog.showErrorBox('Mica Code 运行时已退出', '自动恢复失败，请重新启动应用。')
   } finally {
     runtimeRecoveryInFlight = false
@@ -398,7 +399,7 @@ function applyWindowTitle(state) {
 }
 
 async function loadPage(state, url) {
-  if (!state || state.win.isDestroyed()) return
+  if (quitting || !state || state.win.isDestroyed()) return
   const origin = originOf(url)
   try {
     await state.win.loadURL(url)
@@ -449,11 +450,15 @@ const BOOT_PROBE_INTERVAL_MS = 500
  * 「页面加载失败」。
  */
 function watchPageBoot(state, initialUrl) {
-  const guard = createBootGuard()
+  const contents = state.win.webContents
+  // renderer 已退出时由 render-process-gone 决定是否恢复，旧页面的探测不能再触发一次重载。
+  const isActive = () =>
+    !quitting && !state.win.isDestroyed() && !contents.isDestroyed() && !contents.isCrashed()
+  const guard = createBootGuard({ isActive })
   let probing = false
   const currentUrl = () => {
     try {
-      return state.win.webContents.getURL() || initialUrl
+      return contents.getURL() || initialUrl
     } catch {
       return initialUrl
     }
@@ -473,14 +478,14 @@ function watchPageBoot(state, initialUrl) {
   }
 
   const probe = async () => {
-    if (probing || state.win.isDestroyed()) return
+    if (probing || !isActive()) return
     probing = true
     try {
       const deadline = Date.now() + BOOT_PROBE_TIMEOUT_MS
       while (Date.now() < deadline) {
         await new Promise((resolvePromise) => setTimeout(resolvePromise, BOOT_PROBE_INTERVAL_MS))
         // 已经开了新一轮加载（比如上面刚重载过），交给它自己那一次探测
-        if (state.win.isDestroyed() || state.win.webContents.isLoading()) return
+        if (!isActive() || contents.isLoading()) return
         if ((await pageState(state)) !== 'blank') {
           // 页面起来了：这个地址的自救额度还回去，之后再出问题还能重载、还能再报一次
           guard.recovered()
@@ -493,18 +498,15 @@ function watchPageBoot(state, initialUrl) {
     }
   }
 
-  state.win.webContents.on('did-finish-load', () => void probe())
+  contents.on('did-finish-load', () => void probe())
 
   // 主框架真的加载失败（连不上 / DNS 出错）时走不到上面的探测，这里补一次
-  state.win.webContents.on(
-    'did-fail-load',
-    (_event, code, description, validatedURL, isMainFrame) => {
-      // -3 是 ERR_ABORTED：正常重定向/取消会带上它，不是失败
-      if (!isMainFrame || code === -3) return
-      console.warn(`[mica-code-app] 页面加载失败（${code} ${description}）`, validatedURL)
-      reload(`${code} ${description}`, validatedURL || currentUrl())
-    }
-  )
+  contents.on('did-fail-load', (_event, code, description, validatedURL, isMainFrame) => {
+    // -3 是 ERR_ABORTED：正常重定向/取消会带上它，不是失败
+    if (!isMainFrame || code === -3 || !isActive()) return
+    console.warn(`[mica-code-app] 页面加载失败（${code} ${description}）`, validatedURL)
+    reload(`${code} ${description}`, validatedURL || currentUrl())
+  })
 }
 
 /**
@@ -512,14 +514,14 @@ function watchPageBoot(state, initialUrl) {
  * 端出来用户看到的还是那块黑屏，所以顺手按它自己的地址重载一次。
  */
 async function enterWindow(state) {
-  if (!state || state.win.isDestroyed()) return
+  if (quitting || !state || state.win.isDestroyed()) return
   showWindow(state)
   if (state.win.webContents.isLoading()) return
   if ((await pageState(state)) !== 'blank') return
   // `pageState` 最多等 1 秒：这段时间里用户可能已经把窗口关掉了，之后碰 webContents
   // 会抛 "Object has been destroyed"——调用方是 `void enterWindow(...)`，那就是一条
   // 没人捕获的 rejection。
-  if (state.win.isDestroyed() || state.win.webContents.isDestroyed()) return
+  if (quitting || state.win.isDestroyed() || state.win.webContents.isDestroyed()) return
   // 优先用页面自己的地址；退回 state.server 会丢掉入口路径。
   const target = state.win.webContents.getURL() || state.server
   if (!target) return
@@ -1029,6 +1031,7 @@ function startMainDiagnostics() {
       exitCode: details && details.exitCode
     })
     flushLogs()
+    if (quitting || !shouldReloadRenderer(details)) return
     const shellPage =
       [...windows].some(
         (state) => !state.win.isDestroyed() && state.win.webContents === contents
@@ -1080,6 +1083,10 @@ app.whenReady().then(async () => {
 
   app.on('browser-window-created', (_, window) => {
     optimizer.watchWindowShortcuts(window)
+    // 未保存的文件可通过 beforeunload 取消退出。只监听顶层窗口，内嵌网页不决定应用生命周期。
+    window.webContents.on('will-prevent-unload', (event) => {
+      if (quitting && !event.defaultPrevented) quitting = false
+    })
   })
 
   // dev 下页面走 Vite dev server（HMR），它把 /api 代理到运行时
@@ -1211,6 +1218,7 @@ app.whenReady().then(async () => {
   })
 
   app.on('activate', () => {
+    if (quitting) return
     // 回到用户最后用的那个窗口（关掉的窗口还在 windows 里时就轮到本机窗口）
     const state =
       (lastFocusedWindow && !lastFocusedWindow.win.isDestroyed() && lastFocusedWindow) ||
@@ -1231,9 +1239,6 @@ app.on('window-all-closed', (event) => {
 
 app.on('before-quit', () => {
   quitting = true
-  app.setBadgeCount(0)
-  if (process.platform === 'darwin' && app.dock) app.dock.setBadge('')
-  for (const state of windows) stopUnreadWatcher(state)
   logger('main').info('quit')
   flushLogs()
 })
@@ -1242,6 +1247,9 @@ app.on('before-quit', () => {
 // （系统打断、别处 preventDefault），socket 已经被 unlink，进程却还活着——运行时之后
 // 每条 `/remote/*` 都只能 503，只有重启应用能恢复。
 app.on('will-quit', () => {
+  app.setBadgeCount(0)
+  if (process.platform === 'darwin' && app.dock) app.dock.setBadge('')
+  for (const state of windows) stopUnreadWatcher(state)
   pluginLaunchers?.close()
   pluginLaunchers = null
   // 编辑器窗口是独立窗口（不是「关闭即隐藏」），退出时一并收掉

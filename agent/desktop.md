@@ -71,6 +71,7 @@
 - 页面根节点必须套 `renderer/src/ErrorBoundary.jsx`。按需视图统一用 `renderer/src/lazy-view.jsx` 的 `lazyView(loader, name)`：校验导出、局部捕获失败，重试时重建 lazy 实例；外层仍由 `Suspense` 提供加载占位，单个视图失败不能卸掉整个对话页面。
 - 文件视图首次打开才挂载、之后隐藏保留；统计页是设置页里的一页，点开才挂载、切走即卸载。只有动态 import 但首屏无条件渲染 lazy 组件仍会下载其依赖，不算按需加载。整页插件入口先按清单显示，`plugin-entries.js` 只在页面实际渲染时加载其模块；卡片所需的 summary/width 仍读插件模块，但逐个到位即发布，不等所有入口一起完成。
 - 运行时启动即 `stripContainerEnv()`；受控浏览器与终端 socket 只在 `will-quit` 关闭。
+- macOS 退出时，本机运行时和渲染进程可能先于 `before-quit` 收到 `SIGTERM`。`render-process-gone` 仍记录诊断，正常退出和 POSIX 下的 `killed` + `SIGTERM` 跳过自动重载，崩溃和内存不足仍会恢复。`before-quit` 后，页面探测和加载失败回调停止重试和弹窗。顶层窗口因未保存文件等原因取消退出时，`will-prevent-unload` 解除退出标记。徽标在 `will-quit` 清空。
 - 同一时刻只起一个 Electron 实例；验证时串行。
 
 ## 共享状态与路由
@@ -182,7 +183,7 @@
 - 工具抛出的选择题（`ctx.ask`，官方插件 `ask`）统一画在输入框上方的 dock 里（`AskDock`，与排队行同一位置）：卡片与输入框同宽。标题行有折叠、倒计时和插件允许的取消动作。正文纵向排列编号选项，末行是自定义回答。折叠保留已选项和输入内容。至多两个无说明、单击提交的选项可作为底部动作。多选或显式确认通过「提交」送回宿主。成功后卡片靠宿主推来的 `mica/ask/updated`（`ask: null`）关掉，本地不抢先关——宿主没收到时界面会显示「已选」而工具一直卡着。`chat:is-running` 一并回带 `ask`，中途附着上来的页签据此补上未答的卡片；`chat:exit` 一到就清掉（宿主崩掉时来不及推 null）。等待期间会话元数据带 `awaitingInput`，侧栏那一行显示强调色圆点（`session-state.js` 的 `awaiting` 排在 running 之前）——判定要同时满足「元数据有标记 + 这一轮还在跑 + 真有进程持租约」，崩溃残留的 running 不会一直喊「等你选」。
 
 - 桌面宿主对云端完整目录用 `limit=5000&sync=1` 建立连接内基线，携版本取变化行、删除 ID 与当前租约，未取得完整目录时仍按游标翻页。历史首屏用 `history?meta=1` 同时读取同版本元信息，缺失时补读 `meta`。不把活跃租约写入跨启动缓存。
-- 侧栏呼吸绿点由 `session-state.js` 的 `liveSessionRowState` 判定。宿主通知或有效租约都能点亮它，存档中残留的 `turnState` 不能单独点亮。前台聚焦页面每 2s 通过 `stats:running-sessions` 读取本地活跃进程的轮次租约或云端 `GET /v1/sessions/running`。发现新 ID 立即补读目录，其余目录刷新间隔在运行中约 10s、空闲时约 15s。运行标记只在内存中保留，写入跨启动缓存时剔除。渲染层把租约叠加到展示行上，保留目录增量基线。
+- 侧栏呼吸绿点由 `session-state.js` 的 `liveSessionRowState` 判定。宿主通知或有效租约都能点亮它，存档中残留的 `turnState` 不能单独点亮。前台聚焦页面每 2s 通过 `stats:running-sessions` 读取本地活跃进程的轮次租约或云端 `GET /v1/sessions/running`。刚取回的完整目录本身带着同一版本的租约（增量里的 `runningIds` 已合进各行），2 秒轮询直接复用这份 ≤2.5s 的快照，最多晚一个轮询周期，不再重复请求。云端租约轮询的整条重试链限 10s（页面 12s 就放弃这次后台读取，重试只在预算内进行）；断连时不能既让页面超时、又让宿主继续等下去。发现新 ID 立即补读目录，其余目录刷新间隔在运行中约 10s、空闲时约 15s。运行标记只在内存中保留，写入跨启动缓存时剔除。渲染层把租约叠加到展示行上，保留目录增量基线。
 
 - 派生会话（会话快照 `parentSessionId` 非空，侧栏行尾标 `subagent`）在对话视图里**只读**：输入框禁用、发送按钮禁用、连拖进来的文本也不写进草稿（`composer-readonly.js` 的一句话说明 + `ChatView` 的 `nestedSession`）。它的正文由派发它的那一轮写、结果回给父会话，界面上发出去的消息没有人读；要继续就在父会话里说。用户手动拖出来的普通嵌套只存在侧栏布局里（见下方「父子关系」），不写 `parentSessionId`，不是派生会话，也不是只读。
 - 派生会话的 `externalRunning` 与侧栏用同一份租约信息。`ChatView` 用普通会话的 `ThinkingBlock` 展示进度，首帧前和仅有工具时也留一个运行块。状态行展示实际阶段与只读提示，收尾时重读列表和历史。

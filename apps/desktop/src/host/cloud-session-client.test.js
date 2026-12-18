@@ -246,6 +246,76 @@ describe('cloud session client', () => {
     expect(calls).toHaveLength(1)
   })
 
+  it('answers a lease poll from the directory page fetched moments ago', async () => {
+    const paths = []
+    globalThis.fetch = vi.fn(async (url) => {
+      const parsed = new URL(String(url))
+      paths.push(parsed.pathname)
+      if (parsed.pathname === '/v1/sessions/running')
+        return wireJson({ ok: true, data: { sessionIds: ['from-running'] } })
+      expect(parsed.pathname).toBe('/v1/sessions')
+      const since = parsed.searchParams.get('since')
+      return wireJson({
+        ok: true,
+        data: since
+          ? { version: 'v2', delta: true, baseVersion: since, sessions: [], removed: [], runningIds: ['a'] }
+          : { version: 'v1', sessions: [{ id: 'a', updatedAt: 1, running: true }] }
+      })
+    })
+    const client = createCloudSessionClient({ url: 'http://127.0.0.1:8787' })
+    await client.list({ limit: 5000 })
+    await expect(client.running()).resolves.toEqual({ sessionIds: ['a'] })
+    await client.list({ limit: 5000 })
+    await expect(client.running()).resolves.toEqual({ sessionIds: ['a'] })
+    // 目录页已经给出同一版本的租约，2 秒轮询之间不再多打一次 /running。
+    expect(paths.filter((path) => path === '/v1/sessions/running')).toHaveLength(0)
+  })
+
+  it('asks the running endpoint again once the directory snapshot is stale', async () => {
+    const paths = []
+    globalThis.fetch = vi.fn(async (url) => {
+      const parsed = new URL(String(url))
+      paths.push(parsed.pathname)
+      if (parsed.pathname === '/v1/sessions/running')
+        return wireJson({ ok: true, data: { sessionIds: ['fresh'] } })
+      expect(parsed.pathname).toBe('/v1/sessions')
+      return wireJson({
+        ok: true,
+        data: { version: 'v1', sessions: [{ id: 'a', updatedAt: 1, running: true }] }
+      })
+    })
+    const client = createCloudSessionClient({
+      url: 'http://127.0.0.1:8787',
+      directoryLeaseFreshMs: 20
+    })
+    await client.list({ limit: 5000 })
+    await new Promise((resolve) => setTimeout(resolve, 40))
+    await expect(client.running()).resolves.toEqual({ sessionIds: ['fresh'] })
+    expect(paths.filter((path) => path === '/v1/sessions/running')).toHaveLength(1)
+  })
+
+  it('never lets a dead proxy hold the running poll past its budget', async () => {
+    let calls = 0
+    globalThis.fetch = vi.fn((url, init) => {
+      calls += 1
+      expect(new URL(String(url)).pathname).toBe('/v1/sessions/running')
+      return new Promise((_, reject) => {
+        init.signal.addEventListener('abort', () => reject(init.signal.reason), { once: true })
+      })
+    })
+    // 40ms 首次超时 + 200ms 重试 + 40ms 第二次超时；600ms 的下一次重试已超出 300ms 预算。
+    const client = createCloudSessionClient({
+      url: 'http://127.0.0.1:8787',
+      token: 'x',
+      runningTimeoutMs: 40,
+      runningBudgetMs: 300
+    })
+    const startedAt = Date.now()
+    await expect(client.running()).rejects.toMatchObject({ code: 'timeout' })
+    expect(calls).toBe(2)
+    expect(Date.now() - startedAt).toBeLessThan(1_000)
+  })
+
   it('supports metadata, search, stats, fork, delete, changes and object bytes', async () => {
     const calls = []
     const paths = []
