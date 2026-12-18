@@ -4,6 +4,7 @@ import { SqliteRepository } from './repository.js'
 import { SqlitePluginDataRepository } from './plugin-data.js'
 import { SqliteSettingsRepository } from './settings.js'
 import { SqliteMachineRepository } from './machines.js'
+import { SqliteThreadsRepository } from './threads.js'
 
 type WorkerInput =
   | { type: 'open'; dbPath: string; userId: string }
@@ -27,6 +28,8 @@ type WorkerInput =
         | 'settings.get'
         | 'machines.list'
         | 'pluginData.get'
+        | 'threads.list'
+        | 'threads.get'
       args: unknown[]
     }
 
@@ -35,6 +38,7 @@ let repo: SqliteRepository | undefined
 let pluginData: SqlitePluginDataRepository | undefined
 let settings: SqliteSettingsRepository | undefined
 let machines: SqliteMachineRepository | undefined
+let threads: SqliteThreadsRepository | undefined
 
 async function handle(input: WorkerInput): Promise<void> {
   if (input.type === 'open') {
@@ -46,6 +50,7 @@ async function handle(input: WorkerInput): Promise<void> {
     pluginData = new SqlitePluginDataRepository(db, input.userId)
     settings = new SqliteSettingsRepository(db, input.userId)
     machines = new SqliteMachineRepository(db)
+    threads = new SqliteThreadsRepository(db, input.userId)
     write({ ready: true })
     return
   }
@@ -113,6 +118,12 @@ async function read(
     case 'pluginData.get':
       if (!pluginData) throw new Error('Session read worker has no plugin-data repository')
       return pluginData.get(String(args[0]), String(args[1]), args[2] as 'state' | 'overrides')
+    case 'threads.list':
+      if (!threads) throw new Error('Session read worker has no threads repository')
+      return threads.listThreads()
+    case 'threads.get':
+      if (!threads) throw new Error('Session read worker has no threads repository')
+      return threads.getThread(String(args[0]))
   }
 }
 

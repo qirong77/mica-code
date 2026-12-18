@@ -4,7 +4,13 @@
 
 ## 存储形态
 
-Thread 在 `$MICA_HOME/threads/<id>/` 下，只存文本：
+Thread 只存文本。**本地模式**落在 `$MICA_HOME/threads/<id>/` 目录；**云模式**（配置了 Session Service，
+`mica-server` 有 `serverUrl`）时同一份文件形状作为账号级文档存在 Session Service 的 `threads` 表里
+（`GET /v1/threads`、`GET|PUT|DELETE /v1/threads/:id`，写记录带 `expectedRevision` 做 CAS，409 时重读重算），
+和当前会话存到哪里是同一条规则：
+
+```
+$MICA_HOME/threads/<id>/   （本地模式磁盘布局；云端是同一组相对路径 → 文本）
 
 ```
 $MICA_HOME/threads/cloud-data-perf/
@@ -45,7 +51,7 @@ $MICA_HOME/threads/cloud-data-perf/
 
 ## 边界
 
-- 只存文本、只在本机 `$MICA_HOME/threads/`：暂不随云端会话服务同步；换了机器要自己带过去。
+- 只存文本：本地模式在 `$MICA_HOME/threads/`，云模式在 Session Service 的 thread 文档里；图片等附属文件仍只记本机路径，不上传。
 - 一条会话绑定一个 Thread；换 Thread 只影响之后的运行。
 - 选中后不能在会话中途撤销已经写下的记录；退出模式只是不再注入上下文和写记录。
 - 侧栏底部「最新记录」弹出最近一条 record 的全文；更早的记录在 `records/` 目录里手动查看。

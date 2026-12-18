@@ -1,6 +1,6 @@
 import type { SessionRepository as Store } from '../storage/repository.js';
 import type { UsagePageInput } from '../storage/usage.js';
-import type { MachineRegistration, SettingRecord } from './ports.js';
+import type { MachineRegistration, SettingRecord, ThreadRecord } from './ports.js';
 import type { PluginDataRecord } from '../storage/plugin-data.js';
 
 /**
@@ -27,6 +27,8 @@ export interface SessionReadRepository {
   objectState(hash: string): Promise<'live' | 'retired' | 'unlinked'>;
   getSetting?(key: string): Promise<SettingRecord>;
   listMachines?(): Promise<MachineRegistration[]>;
+  listThreads?(): Promise<ThreadRecord[]>;
+  getThread?(id: string): Promise<ThreadRecord | null>;
   getPluginData?(
     sessionId: string,
     pluginId: string,

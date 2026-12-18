@@ -9,25 +9,23 @@ import type {
   PluginPanelSubmenuItem,
   PluginPanelView,
 } from '@packages/mica-plugin/index.js';
+import type { ThreadRepository } from './repository.js';
 import type { ThreadBinding } from './state.js';
 import {
   clip,
-  listThreads,
-  loadThread,
   oneLine,
   parseRecentRecords,
   parseThreadSections,
-  readThreadPath,
   sectionBody,
   type Thread,
   type ThreadRecentEntry,
 } from './store.js';
 
 export type ThreadPanelDeps = {
-  home: string;
+  repo: ThreadRepository;
   /** 当前会话绑定的 Thread（面板视图与动作都作用在它上面）。 */
   currentBinding(): ThreadBinding | undefined;
-  bind(threadId: string): { ok: true; name: string } | { ok: false; message: string };
+  bind(threadId: string): Promise<{ ok: true; name: string } | { ok: false; message: string }>;
   unbind(): void;
 };
 
@@ -66,18 +64,35 @@ function menuForThreads(threads: Thread[], boundId?: string): PluginPanelSubmenu
   return items.length ? { items } : { note: '还没有 Thread。在 $MICA_HOME/threads/ 下放一个 thread 目录。' };
 }
 
-function boundView(home: string, binding: ThreadBinding, threads: Thread[]): PluginPanelView {
-  const thread = loadThread(home, binding.threadId);
+async function boundView(
+  repo: ThreadRepository,
+  binding: ThreadBinding,
+  threads: Thread[],
+): Promise<PluginPanelView> {
+  let thread: Thread | undefined;
+  let readError = '';
+  try {
+    thread = await repo.load(binding.threadId);
+  } catch (error) {
+    readError = error instanceof Error ? error.message : String(error);
+  }
   const threadMd = thread?.threadMd ?? binding.snapshot;
   const entries = thread ? thread.recent : parseRecentRecords(threadMd);
   const sections: PluginPanelSection[] = parseThreadSections(threadMd)
     .filter((section) => section.title !== '最近做了些什么' && section.body)
     .map((section) => ({ title: section.title, text: clip(section.body, 6000) }));
   if (!thread) {
-    sections.push({
-      title: '文件缺失',
-      text: `找不到 $MICA_HOME/threads/${binding.threadId}/（thread.md 或 meta.json 缺失、损坏）。上面显示的是进入本次运行时的快照；可以退出模式，或把文件补回来。`,
-    });
+    sections.push(
+      readError
+        ? {
+            title: '读取失败',
+            text: `读取 thread「${binding.threadId}」失败：${readError}。下面显示的是进入本次运行时的快照。`,
+          }
+        : {
+            title: '文件缺失',
+            text: `找不到 thread「${binding.threadId}」的文件（thread.md 或 meta.json 缺失、损坏，或云端没有这份 thread）。上面显示的是进入本次运行时的快照；可以退出模式，或把文件补回来。`,
+          },
+    );
   }
   if (!sections.length) sections.push({ title: 'thread.md', text: clip(threadMd, 6000) });
 
@@ -151,19 +166,34 @@ function unboundView(threads: Thread[]): PluginPanelView {
   };
 }
 
+function errorView(error: unknown): PluginPanelView {
+  const message = error instanceof Error ? error.message : String(error);
+  return {
+    title: 'Thread',
+    status: { label: '读取失败', tone: 'error' },
+    sections: [{ title: '读取失败', text: `读取 Thread 失败：${message}` }],
+  };
+}
+
 export function createThreadPanel(deps: ThreadPanelDeps): PluginPanelHandler {
-  const view = (): PluginPanelView => {
-    const threads = listThreads(deps.home);
+  const view = async (): Promise<PluginPanelView> => {
     const binding = deps.currentBinding();
+    let threads: Thread[];
+    try {
+      threads = await deps.repo.list();
+    } catch (error) {
+      if (!binding) return errorView(error);
+      threads = [];
+    }
     if (!binding) return unboundView(threads);
-    return boundView(deps.home, binding, threads);
+    return boundView(deps.repo, binding, threads);
   };
 
-  const action = (input: PluginPanelActionInput): PluginPanelActionResult | void => {
+  const action = async (input: PluginPanelActionInput): Promise<PluginPanelActionResult | void> => {
     const { action: id, key } = input;
     if (id === 'bind') {
       if (!key) return { message: '缺少要选择的 Thread。' };
-      const result = deps.bind(key);
+      const result = await deps.bind(key);
       return {
         message: result.ok ? `已进入 Thread：${result.name}` : result.message,
       };
@@ -175,11 +205,18 @@ export function createThreadPanel(deps: ThreadPanelDeps): PluginPanelHandler {
     const binding = deps.currentBinding();
     if (!binding) return { message: '当前会话没有绑定 Thread。' };
     if (id === 'latest') {
-      const thread = loadThread(deps.home, binding.threadId);
+      let thread: Thread | undefined;
+      let readError = '';
+      try {
+        thread = await deps.repo.load(binding.threadId);
+      } catch (error) {
+        readError = error instanceof Error ? error.message : String(error);
+      }
+      if (readError) return { message: `读取 Thread 失败：${readError}` };
       const entries = thread ? thread.recent : parseRecentRecords(binding.snapshot);
       const file = entries[0]?.file;
       if (!file) return { message: '还没有运行记录。' };
-      const content = readThreadPath(deps.home, binding.threadId, file);
+      const content = await deps.repo.readPath(binding.threadId, file);
       const title = file.split('/').pop() || file;
       return { dialog: { title, subtitle: `${binding.name} · ${file}`, markdown: content } };
     }

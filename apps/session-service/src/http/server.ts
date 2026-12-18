@@ -2,9 +2,10 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { newTiming, timingFields, timings } from '../request-timing.js';
 import { encodeMicaWire, gunzipMicaWire, MICA_WIRE_HEADER, MICA_WIRE_JSON_TYPE, MICA_WIRE_VERSION, obfuscateMicaWire } from './wireObfuscation.js';
 import { createApplicationService, translateStorageError, type ApplicationService } from '../application/service.js';
-import { JSON_LIMIT, ServiceError, invalid, type MachineRepository, type ObjectStore, type SessionRepository, type SettingsRepository } from '../application/ports.js';
+import { JSON_LIMIT, ServiceError, invalid, type MachineRepository, type ObjectStore, type SessionRepository, type SettingsRepository, type ThreadsRepository } from '../application/ports.js';
 import { registerMachine } from '../application/machines.js';
 import { putSetting, settingKey } from '../application/settings.js';
+import { expectedRevisionOf, getThread, MAX_THREAD_DOCUMENT_BYTES, putThread, threadId } from '../application/threads.js';
 import { lifecycleRoute } from './lifecycle-routes.js';
 import { pluginDataRoute, putPluginData, type PluginDataRepository } from './plugin-data.js';
 import { handleMachineRelayRoute, type MachineRelayHub } from './machine-relay.js';
@@ -22,6 +23,7 @@ export interface HttpServerOptions {
   pluginData?: PluginDataRepository;
   settings?: SettingsRepository;
   machines?: MachineRepository;
+  threads?: ThreadsRepository;
   relay?: MachineRelayHub;
 }
 
@@ -357,6 +359,31 @@ export function createSessionServer(
         if (method === 'PUT') {
           const body = await readJson(request, maxBodyBytes);
           await sendJson(200, { ok: true, data: await putPluginData(options.pluginData, body, pluginRoute) });
+          return;
+        }
+      }
+      if (path === '/v1/threads' && options.threads && method === 'GET') {
+        await sendJson(200, { ok: true, data: { threads: await options.threads.listThreads() } });
+        return;
+      }
+      const threadRoute = /^\/v1\/threads\/([^/]+)$/.exec(path);
+      if (threadRoute && options.threads) {
+        const id = threadId(threadRoute[1]!);
+        if (method === 'GET') {
+          await sendJson(200, { ok: true, data: { thread: await getThread(options.threads, id) } });
+          return;
+        }
+        if (method === 'PUT') {
+          const body = await readJson(request, Math.min(maxBodyBytes, MAX_THREAD_DOCUMENT_BYTES + 4096));
+          await sendJson(200, { ok: true, data: await putThread(options.threads, id, body) });
+          return;
+        }
+        if (method === 'DELETE') {
+          const query_ = query(request);
+          const raw = query_.get('expectedRevision');
+          const expected = raw === null ? undefined : expectedRevisionOf(Number(raw));
+          if (raw !== null && raw !== '' && !/^\d+$/.test(raw)) throw invalid('expectedRevision must be a non-negative integer');
+          await sendJson(200, { ok: true, data: await options.threads.deleteThread(id, expected) });
           return;
         }
       }

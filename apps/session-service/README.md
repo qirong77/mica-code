@@ -105,6 +105,32 @@ key 形如 `^[a-z][a-z0-9-]{0,63}$`；单份文档序列化后上限 2 MB；每�
 `change_log`（`entity_type='settings'`），其他设备据此刷新。服务端只负责存与版本控制，
 不解释配置内容——字段语义在 `packages/mica-config`。
 
+## Thread 文档（threads）
+
+Thread 是账号级的可复用任务上下文（Thread 插件用）：每份文档存在 `threads(id, document_json, revision, updated_at)`，
+`document` 形如 `{ "version": 1, "files": { "thread.md": "...", "meta.json": "...", "records/....md": "..." } }`——
+与本地 `$MICA_HOME/threads/<id>/` 目录同形的一组文本文件，服务端只存与版本控制，不解释内容。
+
+```bash
+# 列出全部 thread（新的在前；每份带 document）
+curl "$base/v1/threads"
+
+# 读一份（不存在 404）
+curl "$base/v1/threads/cloud-data-perf"
+
+# 新建或整体替换（CAS：expectedRevision 不匹配返回 409 revision_conflict，details.revision 是当前版本）
+curl -X PUT "$base/v1/threads/cloud-data-perf" \
+  -H 'content-type: application/json' \
+  -d '{"expectedRevision":0,"document":{"version":1,"files":{"thread.md":"# 示例\n","meta.json":"{}"}}}'
+
+# 删除（可带 ?expectedRevision=N）
+curl -X DELETE "$base/v1/threads/cloud-data-perf?expectedRevision=1"
+```
+
+id 形如 `^[a-z0-9][a-z0-9._-]{0,63}$`（不含 `..`）；`files` 的键是相对路径（不能以 `/` 开头或含 `..` 段）；
+单份文档序列化后上限 2 MB；每次成功写入追加 `change_log`（`entity_type='thread'`）。schema v16 只新增
+这张表，回滚保留空表并恢复 v15 迁移标记。
+
 成功响应使用 `{ "ok": true, "data": ... }`；错误响应使用 `{ "ok": false, "error": { "code", "message", "details" } }`。常见状态码是 404（不存在）、409（revision / lease 冲突）、422（请求无效或超限）和 500（服务内部错误）。`/health` 不需要 token，便于负载均衡器探活。
 
 `operationId` 由 HTTP 传给 application port。checkpoint 使用可选的 `idempotencyKey` 记录一次性回执；重复请求必须带有效 lease，并返回原 revision，不新增 change log。usage 按自身 `idempotencyKey` 去重，即使其 `turnId` 尚未创建也会保留为账本关联。checkpoint 的 `keepMessages` 是保留的消息前缀数量，`messages` 是完整替换/追加 suffix；旧前缀不可删除，替换的 suffix 会在同一事务内回收 object refs。插件 PUT 使用独立版本 CAS，同时推进 session revision，避免 checkpoint 的裸插件快照覆盖外部并发更新。对象按内容 hash 去重。不要假定所有写操作都支持跨重启重放：内容写入请带上 `expectedRevision`，冲突后先 GET 最新状态。

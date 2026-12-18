@@ -5,6 +5,9 @@ import type {
   SettingRecord,
   SettingsRepository,
   StoredObject,
+  ThreadDocument,
+  ThreadRecord,
+  ThreadsRepository,
 } from './ports.js'
 import type { PluginDataRecord, PluginDataRepository } from '../storage/plugin-data.js'
 import type { ObjectStore as FileObjectStore } from '../storage/object-store.js'
@@ -23,6 +26,29 @@ export class WorkerSettingsRepository implements SettingsRepository {
 
   putSetting(key: string, value: unknown, expectedRevision?: number): Promise<SettingRecord> {
     return this.writer.request('settings.put', key, value, expectedRevision) as Promise<SettingRecord>
+  }
+}
+
+export class WorkerThreadsRepository implements ThreadsRepository {
+  constructor(
+    private readonly writer: SessionWriteWorker,
+    private readonly reads: SessionReadRepository,
+  ) {}
+
+  listThreads(): Promise<ThreadRecord[]> {
+    return this.reads.listThreads?.() ?? (this.writer.request('threads.list') as Promise<ThreadRecord[]>)
+  }
+
+  getThread(id: string): Promise<ThreadRecord | null> {
+    return this.reads.getThread?.(id) ?? (this.writer.request('threads.get', id) as Promise<ThreadRecord | null>)
+  }
+
+  putThread(id: string, document: ThreadDocument, expectedRevision?: number): Promise<ThreadRecord> {
+    return this.writer.request('threads.put', id, document, expectedRevision) as Promise<ThreadRecord>
+  }
+
+  deleteThread(id: string, expectedRevision?: number): Promise<{ id: string; deleted: true }> {
+    return this.writer.request('threads.delete', id, expectedRevision) as Promise<{ id: string; deleted: true }>
   }
 }
 

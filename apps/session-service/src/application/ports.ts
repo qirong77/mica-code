@@ -109,6 +109,26 @@ export interface SettingsRepository {
   putSetting(key: string, value: unknown, expectedRevision?: number): MaybePromise<SettingRecord>;
 }
 
+/** App-level thread document: a named set of text files (`thread.md`, `meta.json`, `records/*.md`, ...). */
+export type ThreadDocument = {
+  version: 1;
+  files: Record<string, string>;
+};
+
+export interface ThreadRecord {
+  id: string;
+  revision: number;
+  document: ThreadDocument;
+  updatedAt: number;
+}
+
+export interface ThreadsRepository {
+  listThreads(): MaybePromise<ThreadRecord[]>;
+  getThread(id: string): MaybePromise<ThreadRecord | null>;
+  putThread(id: string, document: ThreadDocument, expectedRevision?: number): MaybePromise<ThreadRecord>;
+  deleteThread(id: string, expectedRevision?: number): MaybePromise<{ id: string; deleted: true }>;
+}
+
 export type MachineRegistration = {
   machineId: string;
   machineName: string;

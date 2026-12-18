@@ -12,6 +12,7 @@ import {
   WorkerObjectStore,
   WorkerPluginDataRepository,
   WorkerSettingsRepository,
+  WorkerThreadsRepository,
 } from './application/write-worker-adapters.js';
 
 export interface RunningSessionService {
@@ -43,6 +44,7 @@ export async function startFromEnvironment(): Promise<RunningSessionService> {
       pluginData: new WorkerPluginDataRepository(writer, reads),
       settings: new WorkerSettingsRepository(writer, reads),
       machines: new WorkerMachineRepository(writer, reads),
+      threads: new WorkerThreadsRepository(writer, reads),
       relay,
     },
   );

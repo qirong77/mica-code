@@ -1,9 +1,10 @@
 import { MicaTool, type ToolExecuteCallbacks, type ToolInput } from '@packages/mica-tools/index.js';
-import { appendRecord, clip, readThreadPath, type ThreadRecordInput } from './store.js';
+import type { ThreadRepository } from './repository.js';
+import { clip, type ThreadRecordInput } from './store.js';
 import type { ThreadBinding } from './state.js';
 
 export type ThreadToolDeps = {
-  home: string;
+  repo: ThreadRepository;
   /** 当前会话（或这次工具调用所属会话）绑定的 Thread。 */
   currentBinding(owner: unknown): ThreadBinding | undefined;
   /** 从工具回调上下文解析 owner（与 turn:after 的 owner 是同一个身份）。 */
@@ -47,7 +48,7 @@ export class ThreadReadTool extends MicaTool {
     const binding = this.deps.currentBinding(owner);
     if (!binding) return UNBOUND;
     const path = typeof input.path === 'string' ? input.path.trim() : '';
-    return readThreadPath(this.deps.home, binding.threadId, path || 'thread.md');
+    return await this.deps.repo.readPath(binding.threadId, path || 'thread.md');
   }
 
   onToolUseDisplayText(input: ToolInput): string {
@@ -97,7 +98,7 @@ export class ThreadRecordWriteTool extends MicaTool {
       ...(Array.isArray(input.artifacts) ? { artifacts: input.artifacts.map((item) => String(item)) } : {}),
     };
     try {
-      const result = appendRecord(this.deps.home, binding.threadId, record, {
+      const result = await this.deps.repo.appendRecord(binding.threadId, record, {
         sessionId: this.deps.sessionIdOf(owner),
       });
       this.deps.markRecorded(owner);

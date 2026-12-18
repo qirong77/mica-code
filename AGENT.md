@@ -68,7 +68,7 @@ HOST=127.0.0.1 PORT=9877 USER_ID=default-user \
 数据落在 `$DATA_ROOT/users/<USER_ID>/`：
 
 ```text
-session.sqlite3        会话、轮次、消息/分片、用量、压缩记录、租约、对象引用、变更日志、插件状态、app_settings
+session.sqlite3        会话、轮次、消息/分片、用量、压缩记录、租约、对象引用、变更日志、插件状态、app_settings、threads
 objects/<前两位>/<sha256>   明文对象文件（超长工具结果/历史对象；新图片与附件只在本机）
 ```
 

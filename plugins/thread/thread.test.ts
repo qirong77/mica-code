@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { normalizePluginPanelView, type PluginPanelActionResult } from '@packages/mica-plugin/index.js';
 import { createThreadPanel } from './panel.js';
+import { LocalThreadRepository } from './repository.js';
 import setup from './index.js';
 import { renderThreadPrompt } from './prompt.js';
 import { makeBinding, parseThreadArgs, restoreBinding } from './state.js';
@@ -180,7 +181,7 @@ describe('thread tools', () => {
     let current: ReturnType<typeof makeBinding> | undefined = binding;
     return {
       deps: {
-        home: dir,
+        repo: new LocalThreadRepository(dir),
         currentBinding: (value: unknown) => (value === owner ? current : undefined),
         captureOwner: (context: unknown) => context,
         markRecorded: (value: unknown) => recorded.push(value),
@@ -227,13 +228,13 @@ describe('thread panel', () => {
   function panelFor(dir: string, initial?: ReturnType<typeof makeBinding>) {
     let binding = initial;
     const handler = createThreadPanel({
-      home: dir,
+      repo: new LocalThreadRepository(dir),
       currentBinding: () => binding,
-      bind: (threadId) => {
+      bind: async (threadId) => {
         const thread = loadThread(dir, threadId);
-        if (!thread) return { ok: false, message: '找不到' };
+        if (!thread) return { ok: false as const, message: '找不到' };
         binding = makeBinding(thread);
-        return { ok: true, name: thread.name };
+        return { ok: true as const, name: thread.name };
       },
       unbind: () => {
         binding = undefined;
@@ -324,6 +325,13 @@ describe('thread plugin setup', () => {
   it('answers /thread locally, binds on selection, and falls back to an auto record after a real turn', async () => {
     const dir = home();
     seed(dir);
+    // 本地仓库：把 MICA_HOME 指到临时目录并清掉 Session Service 环境变量，避免读到真实配置。
+    const envBefore = {
+      MICA_HOME: process.env.MICA_HOME,
+      MICA_SESSION_SERVICE_URL: process.env.MICA_SESSION_SERVICE_URL,
+    };
+    process.env.MICA_HOME = dir;
+    delete process.env.MICA_SESSION_SERVICE_URL;
     const owner = {};
     const saved = new Map<object, unknown>();
     const hooks = new Map<string, (event: Record<string, unknown>) => unknown>();
@@ -371,24 +379,24 @@ describe('thread plugin setup', () => {
     const signal = new AbortController().signal;
 
     // 1) /thread list 在本地回一句，不进入模型
-    before({ owner, control, input: { source: 'ui', text: '/thread list' } });
+    await before({ owner, control, input: { source: 'ui', text: '/thread list' } });
     expect((await policy!.prepare(signal)).reply).toContain('云服务端数据性能优化（cloud-data-perf）');
-    after({ owner, outcome: 'completed', input: { text: '/thread list' } });
+    await after({ owner, outcome: 'completed', input: { text: '/thread list' } });
     expect(loadThread(dir, 'cloud-data-perf')!.recent).toHaveLength(3);
 
     // 2) /thread <名字> 只绑定并回一句本地回复
     policy = undefined;
-    before({ owner, control, input: { source: 'ui', text: '/thread 云服务端数据性能优化' } });
+    await before({ owner, control, input: { source: 'ui', text: '/thread 云服务端数据性能优化' } });
     expect((await policy!.prepare(signal)).reply).toContain('已进入 Thread：云服务端数据性能优化');
     expect(restoreBinding(saved.get(owner))?.threadId).toBe('cloud-data-perf');
-    after({ owner, outcome: 'completed', input: { text: '/thread 云服务端数据性能优化' } });
+    await after({ owner, outcome: 'completed', input: { text: '/thread 云服务端数据性能优化' } });
     expect(loadThread(dir, 'cloud-data-perf')!.recent).toHaveLength(3);
 
     // 3) 绑定后的普通一轮：模型没写记录 → 兜底写一条
     policy = undefined;
-    before({ owner, control, input: { source: 'ui', text: '修一下列表滚动' } });
+    await before({ owner, control, input: { source: 'ui', text: '修一下列表滚动' } });
     expect(policy).toBeUndefined();
-    after({ owner, outcome: 'completed', input: { text: '修一下列表滚动' } });
+    await after({ owner, outcome: 'completed', input: { text: '修一下列表滚动' } });
     const fallback = loadThread(dir, 'cloud-data-perf')!.recent[0]!;
     expect(fallback.summary).toContain('自动兜底：修一下列表滚动');
     expect(readThreadPath(dir, 'cloud-data-perf', fallback.file)).toContain('这一轮的最后答复');
@@ -399,10 +407,14 @@ describe('thread plugin setup', () => {
       { summary: '模型写的记录', done: '做了事', evidence: '有证据' },
       { context: owner },
     );
-    after({ owner, outcome: 'completed', input: { text: '修一下列表滚动' } });
+    await after({ owner, outcome: 'completed', input: { text: '修一下列表滚动' } });
     const thread = loadThread(dir, 'cloud-data-perf')!;
     expect(thread.recent).toHaveLength(count + 1);
     expect(thread.recent[0]!.summary).toBe('模型写的记录');
     expect(shown).toEqual([]);
+    if (envBefore.MICA_HOME === undefined) delete process.env.MICA_HOME;
+    else process.env.MICA_HOME = envBefore.MICA_HOME;
+    if (envBefore.MICA_SESSION_SERVICE_URL !== undefined)
+      process.env.MICA_SESSION_SERVICE_URL = envBefore.MICA_SESSION_SERVICE_URL;
   });
 });

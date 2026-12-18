@@ -6,9 +6,10 @@ import { assertUserId, directory } from './paths.js';
 import { SqlitePluginDataRepository, type PluginDataRepository } from './plugin-data.js';
 import { SqliteSettingsRepository } from './settings.js';
 import { SqliteMachineRepository } from './machines.js';
+import { SqliteThreadsRepository } from './threads.js';
 import { drainPartsFtsQueue, type FtsDrainLimits, type FtsDrainResult } from './parts-fts.js';
 import { reconcileStaleTurns } from './session-repair.js';
-import type { MachineRepository, SettingsRepository } from '../application/ports.js';
+import type { MachineRepository, SettingsRepository, ThreadsRepository } from '../application/ports.js';
 
 export interface SessionDatabase {
   readonly userId: string;
@@ -18,6 +19,7 @@ export interface SessionDatabase {
   readonly pluginData: PluginDataRepository;
   readonly settings: SettingsRepository;
   readonly machines: MachineRepository;
+  readonly threads: ThreadsRepository;
   /** Apply queued trigram-FTS updates in a bounded batch. */
   drainSearchIndex(limits?: FtsDrainLimits): FtsDrainResult;
   reconcileStaleTurns(): number;
@@ -65,6 +67,7 @@ export async function openUserDatabase(dataRoot: string, userId: string): Promis
       pluginData: new SqlitePluginDataRepository(sqlite, userId),
       settings: new SqliteSettingsRepository(sqlite, userId),
       machines: new SqliteMachineRepository(sqlite),
+      threads: new SqliteThreadsRepository(sqlite, userId),
       drainSearchIndex: (limits) => drainPartsFtsQueue(sqlite, limits),
       reconcileStaleTurns: () => reconcileStaleTurns(sqlite, userId),
       checkpointWal: (mode = 'PASSIVE', options) => {

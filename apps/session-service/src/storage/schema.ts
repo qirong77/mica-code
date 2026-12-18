@@ -3,7 +3,7 @@ import { PLUGIN_DATA_SCHEMA } from './plugin-data.js';
 import { LIFECYCLE_MIGRATION, lifecycleMigrationSql } from './lifecycle-migration.js';
 import { drainPartsFtsQueue } from './parts-fts.js';
 
-export const SCHEMA_VERSION = 15;
+export const SCHEMA_VERSION = 16;
 
 const SYNC_FTS_TRIGGERS_SQL = `
   DROP TRIGGER IF EXISTS parts_fts_insert;
@@ -480,6 +480,17 @@ const MIGRATIONS: readonly { version: number; sql: string }[] = [
     version: 15,
     sql: '',
   },
+  {
+    // 应用级 thread 文档：用户的可复用任务上下文（thread.md 与 records 的文本文件快照），
+    // 不做会话正文的引用计数，独立于会话生命周期。
+    version: 16,
+    sql: `CREATE TABLE IF NOT EXISTS threads (
+      id TEXT PRIMARY KEY NOT NULL,
+      document_json TEXT NOT NULL,
+      revision INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );`,
+  },
 ];
 
 export function applyMigrations(db: Database): void {
@@ -523,6 +534,10 @@ export function rollbackFtsSchema(
     .query<{ version: number }, []>('SELECT version FROM schema_migrations ORDER BY version DESC LIMIT 1')
     .get();
   let current = latest?.version ?? 0;
+  if (current === 16) {
+    rollbackThreadsSchema(db, 15);
+    current = 15;
+  }
   if (current === 15) {
     rollbackSessionOriginSchema(db, 14);
     current = 14;
@@ -627,4 +642,20 @@ export function rollbackSessionOriginSchema(db: Database, targetVersion: 14): vo
     throw new Error(`Cannot roll back session origin cache from v${latest?.version ?? 'none'} to v14`);
   }
   db.query('DELETE FROM schema_migrations WHERE version = 15').run();
+}
+
+/**
+ * Schema v16 only adds the app-level `threads` table. Keeping the empty table on
+ * rollback is safe: v15 code never reads it and a later v16 upgrade creates it
+ * only when absent.
+ */
+export function rollbackThreadsSchema(db: Database, targetVersion: 15): void {
+  const latest = db
+    .query<{ version: number }, []>('SELECT version FROM schema_migrations ORDER BY version DESC LIMIT 1')
+    .get();
+  if (latest?.version === targetVersion) return;
+  if (latest?.version !== 16) {
+    throw new Error(`Cannot roll back thread documents from v${latest?.version ?? 'none'} to v15`);
+  }
+  db.query('DELETE FROM schema_migrations WHERE version = 16').run();
 }

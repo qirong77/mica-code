@@ -172,6 +172,21 @@ async function handle(request: Request): Promise<unknown> {
       return database.machines.register(first as never, String(second))
     case 'machines.list':
       return database.machines.list()
+    case 'threads.list':
+      return database.threads.listThreads()
+    case 'threads.get':
+      return database.threads.getThread(String(first))
+    case 'threads.put':
+      return database.threads.putThread(
+        String(first),
+        second as never,
+        request.args[2] == null ? undefined : Number(request.args[2]),
+      )
+    case 'threads.delete':
+      return database.threads.deleteThread(
+        String(first),
+        request.args[1] == null ? undefined : Number(request.args[1]),
+      )
     case 'object.forgetRetired':
       database.sessions.forgetRetired(String(first))
       return { forgotten: true }

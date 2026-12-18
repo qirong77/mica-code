@@ -65,13 +65,8 @@ export function oneLine(value: string): string {
     .trim();
 }
 
-function readMeta(dir: string): ThreadMeta | undefined {
-  let raw: unknown;
-  try {
-    raw = JSON.parse(readFileSync(join(dir, 'meta.json'), 'utf8'));
-  } catch {
-    return undefined;
-  }
+/** 校验 meta.json 的解析结果（本地文件与云端文档共用同一份形状）。 */
+export function parseMetaValue(raw: unknown): ThreadMeta | undefined {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
   const meta = raw as Record<string, unknown>;
   if (
@@ -95,6 +90,16 @@ function readMeta(dir: string): ThreadMeta | undefined {
     updatedAt: meta.updatedAt,
     recordCount: meta.recordCount,
   };
+}
+
+function readMeta(dir: string): ThreadMeta | undefined {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(readFileSync(join(dir, 'meta.json'), 'utf8'));
+  } catch {
+    return undefined;
+  }
+  return parseMetaValue(raw);
 }
 
 function readThreadMd(dir: string): string | undefined {
@@ -184,6 +189,26 @@ export function loadThread(home: string, id: string): Thread | undefined {
   return { id, name: meta.name, dir, threadMd, meta, recent: parseRecentRecords(threadMd) };
 }
 
+/**
+ * 从「相对路径 → 文本文件」的文档快照还原一个 Thread（云端文档走这条路）。
+ * 与本地目录同一份语义：`thread.md` 必须有，`meta.json` 要能通过校验且 id 对得上。
+ */
+export function threadFromFiles(id: string, files: Record<string, string>): Thread | undefined {
+  if (!isValidThreadId(id) || !files || typeof files !== 'object') return undefined;
+  const threadMd = files['thread.md'];
+  const metaText = files['meta.json'];
+  if (typeof threadMd !== 'string' || typeof metaText !== 'string') return undefined;
+  let raw: unknown;
+  try {
+    raw = JSON.parse(metaText);
+  } catch {
+    return undefined;
+  }
+  const meta = parseMetaValue(raw);
+  if (!meta || meta.id !== id) return undefined;
+  return { id, name: meta.name, dir: '', threadMd, meta, recent: parseRecentRecords(threadMd) };
+}
+
 export function listThreads(home: string): Thread[] {
   let names: string[];
   try {
@@ -252,6 +277,41 @@ export type AppendRecordResult = {
   threadMd: string;
 };
 
+export type RecordPlan = AppendRecordResult & { content: string; meta: ThreadMeta };
+
+/**
+ * 纯计算一条记录会写成什么：record 文件名与正文、新的 thread.md 索引、新的 meta。
+ * 本地目录与云端文档共用它；`taken(file)` 判断文件名是否已被占用（本地看文件是否存在，
+ * 云端看文档的 files 里有没有）。
+ */
+export function planRecord(
+  thread: Thread,
+  input: ThreadRecordInput,
+  options: { now?: Date; sessionId?: string; taken?: (file: string) => boolean } = {},
+): RecordPlan {
+  const summary = clip(oneLine(input.summary), MAX_SUMMARY_CHARS);
+  if (!summary) throw new Error('记录缺少 summary（一句话概括这次运行做了什么）。');
+  const done = String(input.done ?? '').trim();
+  if (!done) throw new Error('记录缺少 done（这次运行具体做了什么）。');
+  const now = options.now ?? new Date();
+  const time = formatLocalTime(now);
+  const base = `${formatFileStamp(now)}-${sessionShort(options.sessionId)}`;
+  const taken = options.taken ?? (() => false);
+  let file = `records/${base}.md`;
+  for (let suffix = 2; taken(file); suffix += 1) {
+    file = `records/${base}-${suffix}.md`;
+  }
+  const content = renderRecord({ ...input, summary, done }, { time, sessionId: options.sessionId });
+  const indexLine = `- ${time} · [${file}](${file}) — ${summary}`;
+  const threadMd = insertRecentLine(thread.threadMd, indexLine);
+  const meta: ThreadMeta = {
+    ...thread.meta,
+    updatedAt: now.toISOString(),
+    recordCount: thread.meta.recordCount + 1,
+  };
+  return { file, time, summary, threadMd, content, meta };
+}
+
 /** 写一条记录：生成 records/<时间>-<会话>.md，并在 thread.md 索引里插一行、保留最近 5 条。 */
 export function appendRecord(
   home: string,
@@ -261,33 +321,15 @@ export function appendRecord(
 ): AppendRecordResult {
   const thread = loadThread(home, threadId);
   if (!thread) throw new Error(`Thread 不存在或文件损坏：${threadId}`);
-  const summary = clip(oneLine(input.summary), MAX_SUMMARY_CHARS);
-  if (!summary) throw new Error('记录缺少 summary（一句话概括这次运行做了什么）。');
-  const done = String(input.done ?? '').trim();
-  if (!done) throw new Error('记录缺少 done（这次运行具体做了什么）。');
-  const now = options.now ?? new Date();
-  const time = formatLocalTime(now);
-  const recordsDir = join(thread.dir, 'records');
-  mkdirSync(recordsDir, { recursive: true });
-  const base = `${formatFileStamp(now)}-${sessionShort(options.sessionId)}`;
-  let file = `records/${base}.md`;
-  for (let suffix = 2; existsSync(join(thread.dir, file)); suffix += 1) {
-    file = `records/${base}-${suffix}.md`;
-  }
-  const content = renderRecord(
-    { ...input, summary, done },
-    { time, sessionId: options.sessionId },
-  );
-  writeAtomic(join(thread.dir, file), content);
-  const indexLine = `- ${time} · [${file}](${file}) — ${summary}`;
-  const threadMd = insertRecentLine(thread.threadMd, indexLine);
-  writeAtomic(join(thread.dir, 'thread.md'), threadMd);
-  writeMeta(thread.dir, {
-    ...thread.meta,
-    updatedAt: now.toISOString(),
-    recordCount: thread.meta.recordCount + 1,
+  const plan = planRecord(thread, input, {
+    ...options,
+    taken: (file) => existsSync(join(thread.dir, file)),
   });
-  return { file, time, summary, threadMd };
+  mkdirSync(join(thread.dir, 'records'), { recursive: true });
+  writeAtomic(join(thread.dir, plan.file), plan.content);
+  writeAtomic(join(thread.dir, 'thread.md'), plan.threadMd);
+  writeMeta(thread.dir, plan.meta);
+  return { file: plan.file, time: plan.time, summary: plan.summary, threadMd: plan.threadMd };
 }
 
 /** 保存编辑器提交的整篇 thread.md（保留名称与 meta，只刷新 updatedAt）。 */

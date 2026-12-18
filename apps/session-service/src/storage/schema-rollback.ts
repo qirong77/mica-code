@@ -5,6 +5,7 @@ import {
   rollbackFtsSchema,
   rollbackMachineAliasesSchema,
   rollbackSessionOriginSchema,
+  rollbackThreadsSchema,
 } from './schema.js';
 
 function argument(name: string): string | undefined {
@@ -15,19 +16,21 @@ function argument(name: string): string | undefined {
 const dataRoot = resolve(argument('data-root') ?? process.env.DATA_ROOT ?? './data');
 const userId = argument('user-id') ?? process.env.USER_ID ?? 'default-user';
 const target = Number(argument('target') ?? 11);
-if (target !== 11 && target !== 12 && target !== 13 && target !== 14)
-  throw new Error('Schema rollback target must be 11, 12, 13 or 14');
+if (target !== 11 && target !== 12 && target !== 13 && target !== 14 && target !== 15)
+  throw new Error('Schema rollback target must be 11, 12, 13, 14 or 15');
 const databasePath = userDatabasePath(dataRoot, userId);
 const database = new Database(databasePath, { strict: true });
 
 try {
-  if (target === 14) {
+  if (target === 15) {
+    rollbackThreadsSchema(database, 15);
+  } else if (target === 14) {
     rollbackSessionOriginSchema(database, 14);
   } else if (target === 13) {
     rollbackMachineAliasesSchema(database, 13);
   }
   const result =
-    target === 13 || target === 14
+    target === 13 || target === 14 || target === 15
       ? { drained: 0 }
       : rollbackFtsSchema(database, target);
   process.stdout.write(

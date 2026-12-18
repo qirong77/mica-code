@@ -63,6 +63,7 @@ Desktop 云模式要求 `MICA_CLI_PATH` 指向支持 `sessionStorage: cloud-sql-
 - `change_log`：多设备刷新所需的变化记录。
 - `object_refs`：对象 hash、大小、类型、引用状态。
 - `app_settings`：账号级配置文档（`config`、`prompt-controls`），每行一个 key + revision。
+- `threads`：账号级 Thread 文档（`thread.md` + `meta.json` + `records/*.md` 的文本文件快照，`document_json` + revision），不随会话删除或压缩。
 
 本地与云端配置使用同一个 revision/CAS 协议。
 
@@ -162,6 +163,8 @@ SQLite 删除后的空闲页可复用，不承诺数据库文件即时缩小或�
 - `GET /v1/objects/:hash`
 - `GET /v1/settings/:key`
 - `PUT /v1/settings/:key`
+- `GET /v1/threads`
+- `GET|PUT|DELETE /v1/threads/:id`
 
 正文与压缩写入要求有效 `leaseId` 和 `expectedRevision`。`usage` 以收据唯一键去重，对象以内容去重；普通 append 不保证盲重试成功，响应丢失时重读 revision 和实体 ID。不缓存已删除的正文来应答重试。checkpoint 以 `idempotencyKey` 留收据：同一请求重放时返回已提交的 revision，不会二次写入。
 

@@ -137,6 +137,16 @@ export class SessionReadWorkerPool implements SessionReadRepository {
       Awaited<ReturnType<NonNullable<SessionReadRepository['getPluginData']>>>
     >
   }
+  listThreads() {
+    return this.request('threads.list', []) as Promise<
+      Awaited<ReturnType<NonNullable<SessionReadRepository['listThreads']>>>
+    >
+  }
+  getThread(id: string) {
+    return this.request('threads.get', [id]) as Promise<
+      Awaited<ReturnType<NonNullable<SessionReadRepository['getThread']>>>
+    >
+  }
 
   invalidateReadCaches(): void {
     for (const slot of this.slots) {
