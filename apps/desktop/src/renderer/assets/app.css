@@ -3605,6 +3605,174 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
   color: var(--color-success);
 }
 
+/* 透明宿主让插件进度行直接参与停靠区的网格布局。 */
+.chat-plugin-plan-host {
+  display: contents;
+}
+
+.chat-plugin-plan {
+  container: plugin-plan / inline-size;
+  font-size: var(--chat-text-size);
+}
+
+.chat-plugin-plan-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 32px;
+}
+
+.chat-plugin-plan-toggle.arco-btn {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 28px;
+  gap: var(--chat-rail-gap);
+  border: 0;
+  padding: 0;
+  color: var(--color-fg-muted);
+  background: transparent;
+  font: inherit;
+}
+
+.chat-plugin-plan-toggle.arco-btn:hover {
+  color: var(--color-fg-strong);
+}
+
+.chat-plugin-plan-title,
+.chat-plan-status {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chat-plugin-plan-title {
+  color: var(--color-fg-strong);
+  font-weight: 600;
+}
+
+.chat-plugin-plan .chat-plan-count {
+  flex: none;
+  font-size: inherit;
+}
+
+.chat-plugin-plan-meter {
+  display: flex;
+  flex: 0 1 clamp(54px, 16cqi, 120px);
+  gap: 2px;
+  min-width: 0;
+  height: 4px;
+  overflow: hidden;
+}
+
+.chat-plugin-plan-meter > span {
+  flex: 1;
+  border-radius: 2px;
+  background: var(--color-line-strong);
+}
+
+.chat-plugin-plan-meter > [data-status='completed'] {
+  background: var(--color-success);
+}
+
+.chat-plugin-plan-meter > [data-status='in_progress'] {
+  background: var(--color-accent);
+}
+
+.chat-plugin-plan-meter > [data-status='failed'] {
+  background: var(--color-danger);
+}
+
+.chat-plugin-plan-meter:has(:nth-child(13)) {
+  gap: 1px;
+}
+
+.chat-plan-status.tone-accent {
+  color: var(--color-accent);
+}
+
+.chat-plan-status.tone-warn {
+  color: var(--color-warn);
+}
+
+.chat-plan-status.tone-ok {
+  color: var(--color-success);
+}
+
+.chat-plan-status.tone-error {
+  color: var(--color-danger);
+}
+
+.chat-plugin-plan .chat-plan-items {
+  max-height: min(16rem, 30dvh);
+  padding-block: 2px 6px;
+  overscroll-behavior: contain;
+}
+
+.chat-plugin-plan .chat-plan-items li {
+  gap: var(--chat-rail-gap);
+  padding-block: 5px;
+  white-space: pre-wrap;
+  font-weight: 500;
+}
+
+.chat-plugin-plan .chat-plan-items [data-status='failed'] svg {
+  color: var(--color-danger);
+}
+
+.chat-plugin-plan-detail {
+  margin-top: 2px;
+  color: var(--color-fg-muted);
+  font-weight: 400;
+}
+
+.chat-plan-actions {
+  display: flex;
+  flex: none;
+  max-width: 58%;
+  overflow-x: auto;
+  align-items: center;
+  gap: 2px;
+}
+
+.chat-plan-actions .chat-plan-action.arco-btn {
+  height: 28px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--color-fg-muted);
+  font: inherit;
+}
+
+.chat-plan-actions .chat-plan-action.arco-btn:not(:disabled):hover {
+  background: color-mix(in srgb, var(--color-fg-max) 6%, transparent);
+  color: var(--color-fg-strong);
+}
+
+.chat-plan-actions .chat-plan-action.tone-primary {
+  color: var(--color-accent);
+}
+
+.chat-plan-actions .chat-plan-action.tone-danger {
+  color: var(--color-danger);
+}
+
+@container plugin-plan (max-width: 400px) {
+  .chat-plugin-plan-head,
+  .chat-plugin-plan-toggle.arco-btn {
+    gap: 4px;
+  }
+
+  .chat-plan-actions .chat-plan-action.arco-btn {
+    padding-inline: 3px;
+  }
+}
+
+@container plugin-plan (max-width: 335px) {
+  .chat-plugin-plan-meter {
+    display: none;
+  }
+}
+
 /* 任务行：整行可点开详情弹窗，行尾单独一个终止按钮（终止不触发打开）。 */
 /* 行 + 行尾按钮（终止 / 打开）：行本身是一张表的续行，按钮浮在行尾——
    它不属于任何一列，占一格会把描述挤到下一列去。 */

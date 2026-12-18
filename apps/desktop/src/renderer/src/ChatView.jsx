@@ -23,6 +23,7 @@ import {
   IconCircle,
   IconCircleCheck,
   IconCircleDot,
+  IconCircleX,
   IconLayersSubtract,
   IconArrowUp,
   IconCheck,
@@ -193,7 +194,7 @@ const INPUT_ACTIVITY_INTERVAL_MS = 2000
 function completionEmptyText(kind, loading, failed) {
   if (kind === 'skill') {
     if (loading) return '正在加载…'
-    if (failed) return '加载 skill / MCP 失败'
+    if (failed) return '加载扩展能力失败'
     return '没有匹配的结果'
   }
   if (loading) return '正在搜索文件…'
@@ -3183,6 +3184,102 @@ const noticeStates = {
   error: { label: '出错了', tone: 'error', icon: IconAlertCircle }
 }
 
+const receiptMarks = {
+  '✓': { Icon: IconCircleCheck, tone: 'success', label: '通过' },
+  '✗': { Icon: IconCircleX, tone: 'error', label: '未通过' },
+  '○': { Icon: IconCircle, tone: 'pending', label: '待确认' }
+}
+
+// 命令回执只有纯文本。按显式标记提取清单，不从描述或命令名猜测结果。
+function receiptSteps(body) {
+  const rows = []
+  for (const line of body) {
+    const match = line.trim().match(/^(?:[-*]\s+)?([✓✗○])\s+(.+)$/)
+    if (!match) continue
+    const [title, ...detail] = match[2].split('：')
+    rows.push({ ...receiptMarks[match[1]], title, detail: detail.join('：') })
+  }
+  // 超过五项时优先保留失败项，再按原顺序排版。
+  const failures = rows.filter((row) => row.tone === 'error')
+  let remaining = Math.max(0, 5 - failures.length)
+  const visible = rows.filter((row) => row.tone === 'error' || remaining-- > 0).slice(0, 5)
+  return { visible, hidden: rows.length - visible.length }
+}
+
+function CompactReceipt({ command, state, lines }) {
+  const [open, setOpen] = useState(false)
+  const [headline, ...body] = lines
+  const { visible, hidden } = receiptSteps(body)
+  const showCommand = command && headline.split(' · ')[0].trim().toLowerCase() !== command.replace(/^\//, '').toLowerCase()
+  const raw = lines.join('\n')
+  const hasDetails = visible.length > 0 || lines.length > 6 || raw.length > 360
+  const conclusion = hasDetails && body.find((line) => /^(?:结论|结果)[:：]/.test(line.trim()))
+  const summary = body.find((line) => line.trim())
+  const preview = hasDetails
+    ? summary !== conclusion && !/^[-*✓✗○]/.test(summary?.trim()) && summary
+    : body.join('\n')
+  const Marker = state.icon
+  return (
+    <div className="chat-notice chat-notice-compact chat-receipt" data-tone={state.tone}>
+      <Marker className="chat-notice-icon" size={16} role="img" aria-label={state.label} />
+      <div className="chat-notice-body">
+        <div className="chat-notice-title">
+          <span>{headline}</span>
+          {showCommand && <span className="chat-notice-status">{command}</span>}
+        </div>
+        {preview && (
+          <div className={`chat-notice-text${hasDetails ? ' chat-receipt-preview' : ''}`}>
+            <PathText text={preview} />
+          </div>
+        )}
+        {conclusion && (
+          <div className="chat-receipt-conclusion">
+            <PathText text={conclusion} />
+          </div>
+        )}
+        {visible.length > 0 && (
+          <ol className="chat-receipt-steps">
+            {visible.map(({ Icon, tone, label, title, detail }, index) => (
+              <li key={index} data-tone={tone}>
+                <Icon size={15} role="img" aria-label={label} />
+                <div>
+                  <span className="chat-receipt-step-title">
+                    <PathText text={title} />
+                  </span>
+                  {detail && (
+                    <span className="chat-receipt-evidence">
+                      <PathText text={detail} />
+                    </span>
+                  )}
+                </div>
+              </li>
+            ))}
+          </ol>
+        )}
+        {hasDetails && (
+          <ArcoAction
+            className="chat-receipt-toggle mica-arco-row"
+            aria-expanded={open}
+            onClick={() => setOpen(!open)}
+          >
+            <IconChevronRight
+              size={14}
+              className={`transition-transform${open ? ' rotate-90' : ''}`}
+              aria-hidden="true"
+            />
+            <span>{open ? '收起原文' : hidden ? `查看原文（另有 ${hidden} 项）` : '查看原文'}</span>
+          </ArcoAction>
+        )}
+        <Collapse open={open}>
+          <div className="chat-notice-text chat-receipt-raw">
+            <PathText text={raw} />
+          </div>
+        </Collapse>
+      </div>
+    </div>
+  )
+}
+
 export function MessageRowView({
   message,
   onOpenFile,
@@ -3247,6 +3344,9 @@ export function MessageRowView({
           </div>
         </details>
       )
+    }
+    if (command && message.variant === 'compact' && noticeLines.length > 1) {
+      return <CompactReceipt command={command} state={state} lines={noticeLines} />
     }
     const Marker = state.icon
     return (
@@ -4464,6 +4564,7 @@ export function ChatView({
   // `@` 文件补全没有自己的按钮了，退回输入框所在的 dock 定位。
   const bottomScrollRef = useRef(null)
   const [pluginSummaryHost, setPluginSummaryHost] = useState(null)
+  const [pluginPlanHost, setPluginPlanHost] = useState(null)
   const composerRef = useRef(null)
   // 「扩展能力」按钮：补全浮层从它向上展开（与「项目」「Git 分支」同一套锚点规则）。
   const capabilitiesButtonRef = useRef(null)
@@ -8733,6 +8834,7 @@ export function ChatView({
             <div className="chat-status-dock">
               <div className="chat-task-grid" inert={Boolean(previewActivity)}>
                 <TodoDock key={`${nodeId}:${activityTurnId}`} panel={todoPanel} />
+                <div ref={setPluginPlanHost} className="chat-plugin-plan-host" />
                 <SubagentStatusDock
                   tasks={activity.subagentTasks.filter((task) => keepsSubagentTaskRow(task))}
                   now={taskNow}
@@ -8780,7 +8882,7 @@ export function ChatView({
                   onOpenPluginSettings={onOpenPluginSettings}
                 />
                 {(workspaceActions || showEmpty) && <>{workspaceActions}</>}
-                {/* 「扩展能力」：等同输入框里打 `/`，把 skill / MCP / 插件条目的浮层叫出来。
+                {/* 「扩展能力」：等同输入框里打 `/`，把 Skill / MCP / Mode / 插件条目的浮层叫出来。
                     外部点击判定放行这枚按钮：它自己负责开合，被先关掉再打开就等于关不上。 */}
                 <ArcoAction
                   ref={capabilitiesButtonRef}
@@ -8798,6 +8900,7 @@ export function ChatView({
                 </ArcoAction>
                 <PluginQuickBar
                   summaryHost={pluginSummaryHost}
+                  planHost={pluginPlanHost}
                   running={running}
                   nodeId={nodeId}
                   sessionId={node?.sessionId || sessionIdRef.current || null}

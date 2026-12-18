@@ -73,6 +73,14 @@ describe('composer presentation', () => {
     expect(mobileRule('.composer-execute-tools > :not(.composer-model-picker)')).toContain('flex: none')
   })
 
+  test('names the capability filters Skill, MCP and Mode', () => {
+    const palette = read('./ComposerCompletionPalette.jsx')
+    expect(palette).toContain("['skill', 'Skill']")
+    expect(palette).toContain("['mcp', 'MCP']")
+    expect(palette).toContain("['mode', 'Mode']")
+    expect(palette).toContain("mode: 'Mode'")
+  })
+
   test('routes the single compact action through the storage-independent plugin protocol', () => {
     expect(chat).not.toContain('云端快速压缩')
     expect(chat).not.toContain('window.mica.chat.compact')

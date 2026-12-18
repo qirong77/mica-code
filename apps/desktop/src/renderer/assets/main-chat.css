@@ -1234,6 +1234,108 @@ html[data-appearance='light'] .chat-composer-input :is(.composer-skill, .compose
   font-weight: 400;
 }
 
+.main-chat .chat-receipt .chat-notice-title {
+  gap: 10px;
+  margin-bottom: 4px;
+}
+
+.chat-receipt .chat-notice-text {
+  font-variant-numeric: tabular-nums;
+  line-height: 1.7;
+}
+
+.chat-receipt-conclusion {
+  margin-top: 6px;
+  color: var(--color-fg);
+}
+
+.chat-receipt-steps {
+  container-type: inline-size;
+  margin: 12px 0 4px;
+  padding: 0;
+  list-style: none;
+}
+
+.chat-receipt-steps li {
+  position: relative;
+  display: grid;
+  grid-template-columns: 15px minmax(0, 1fr);
+  gap: 8px;
+  align-items: start;
+  line-height: 1.6;
+}
+
+.chat-receipt-steps li:not(:last-child) {
+  padding-bottom: 9px;
+}
+
+.chat-receipt-steps li:not(:last-child)::before {
+  content: '';
+  position: absolute;
+  inset: calc(0.5lh + 9px) auto calc(9px - 0.5lh) 7px;
+  width: 1px;
+  background: var(--color-line-strong);
+}
+
+.chat-receipt-steps li > svg {
+  margin-top: calc((1lh - 15px) / 2);
+}
+
+.chat-receipt-steps [data-tone='success'] > svg {
+  color: var(--color-success);
+}
+
+.chat-receipt-steps [data-tone='error'] > svg {
+  color: var(--color-danger);
+}
+
+.chat-receipt-step-title {
+  color: var(--color-fg);
+  font-weight: 500;
+}
+
+.chat-receipt-steps li > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px 16px;
+  overflow-wrap: anywhere;
+}
+
+@container (min-width: 520px) {
+  .chat-receipt-steps li > div:has(.chat-receipt-evidence) {
+    grid-template-columns: minmax(0, min(40%, 18em)) minmax(0, 1fr);
+  }
+}
+
+.chat-receipt-evidence,
+.chat-receipt .chat-receipt-preview {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.chat-receipt .chat-receipt-toggle.arco-btn {
+  gap: 4px;
+  height: 24px;
+  margin-top: 4px;
+  padding: 0;
+  border: 0;
+  color: var(--color-fg-muted);
+  background: transparent;
+  font: inherit;
+}
+
+.chat-receipt .chat-receipt-toggle.arco-btn:hover {
+  color: var(--color-fg-strong);
+}
+
+.chat-receipt-raw {
+  margin-top: 6px;
+  padding-block: 10px;
+  border-top: 1px solid var(--color-line);
+}
+
 .main-chat .chat-transcript > .chat-digest-notice {
   --color-bg-2: transparent;
   --color-fill-1: transparent;

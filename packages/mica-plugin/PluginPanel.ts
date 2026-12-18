@@ -53,6 +53,33 @@ export type PluginPanelCardAction = {
   tone?: PluginPanelButtonTone;
 };
 
+export type PluginPanelPlanItemStatus = 'pending' | 'in_progress' | 'completed' | 'failed';
+
+/** 输入框上方清单里的一条：沿用 Todo 计划行的图标与文字，不给按钮。 */
+export type PluginPanelPlanItem = {
+  key?: string;
+  label: string;
+  /** 悬停时看的补充（验证方式、证据摘要）。 */
+  detail?: string;
+  status: PluginPanelPlanItemStatus;
+};
+
+/**
+ * 输入框上方、与 Todo 计划同一排的可折叠进度清单。
+ *
+ * 适合「一条长期目标 + 若干验收条件」这类跨轮状态：宿主复用计划行的排版、折叠交互与
+ * 状态图标，插件只给标题、状态文字、条目与少量文字动作。动作仍走面板动作通道。
+ */
+export type PluginPanelPlan = {
+  title: string;
+  /** 标题后的状态文字（如「已暂停」「执行中」）。 */
+  status?: string;
+  tone?: PluginPanelTone;
+  defaultOpen?: boolean;
+  items: PluginPanelPlanItem[];
+  actions?: PluginPanelAction[];
+};
+
 /**
  * 按钮上能用的图标（单一事实来源，页面与清单校验共用）。
  *
@@ -334,6 +361,8 @@ export type PluginPanelView = {
    * 快捷按钮那一行，所以插件停用或功能关闭时应当不返回它，而不是返回一条空字符串。
    */
   statusBar?: PluginPanelStatusBar;
+  /** 输入框上方那条可折叠清单（与 Todo 计划同一套排版）。 */
+  plan?: PluginPanelPlan;
   /** 常驻在快捷按钮上方的摘要卡片，无需额外清单开关。 */
   cards?: PluginPanelCard[];
   sections?: PluginPanelSection[];
@@ -789,6 +818,7 @@ const MAX_VIEW_SHORTCUTS = 8;
 const MAX_VIEW_SHORTCUT_LABEL = 24;
 const MAX_CARDS = 3;
 const MAX_CARD_ACTIONS = 3;
+const MAX_PLAN_ITEMS = 30;
 /** 弹窗里的一格：链接地址可以很长（带查询串的分享链接），但仍然有上限。 */
 const MAX_CELL_LINK = 2000;
 /** 提示词整段回传的上限：它是一段给模型看的正文，不是一行状态。 */
@@ -798,6 +828,7 @@ const MAX_PATH = 4096;
 
 const TONES: readonly PluginPanelTone[] = ['muted', 'ok', 'warn', 'error', 'accent'];
 const BUTTON_TONES: readonly PluginPanelButtonTone[] = ['primary', 'default', 'ghost', 'danger'];
+const PLAN_ITEM_STATUSES: readonly PluginPanelPlanItemStatus[] = ['pending', 'in_progress', 'completed', 'failed'];
 
 function text(value: unknown, max = MAX_TEXT): string {
   if (typeof value !== 'string') return '';
@@ -1140,6 +1171,7 @@ export function normalizePluginPanelView(input: unknown, fallbackTitle = '插件
   const menus = menusOf(raw.menus);
   const shortcutStates = shortcutStatesOf(raw.shortcutStates);
   const shortcuts = viewShortcutsOf(raw.shortcuts);
+  const plan = planOf(raw.plan);
   const cards = cardsOf(raw.cards);
   const statusBarRaw = record(raw.statusBar);
   const statusBarLabel = text(statusBarRaw.label, 40);
@@ -1166,6 +1198,7 @@ export function normalizePluginPanelView(input: unknown, fallbackTitle = '插件
     ...(menus ? { menus } : {}),
     ...(shortcutStates ? { shortcutStates } : {}),
     ...(shortcuts ? { shortcuts } : {}),
+    ...(plan ? { plan } : {}),
     ...(cards ? { cards } : {}),
   };
 }
@@ -1216,6 +1249,49 @@ function cardsOf(value: unknown): PluginPanelCard[] | undefined {
     });
   }
   return cards.length ? cards : undefined;
+}
+
+function planOf(input: unknown): PluginPanelPlan | null {
+  const raw = record(input);
+  const title = text(raw.title, 60);
+  if (!title) return null;
+  const items = list(raw.items)
+    .slice(0, MAX_PLAN_ITEMS)
+    .map((entry, index): PluginPanelPlanItem | null => {
+      const item = record(entry);
+      const label = text(item.label, 160);
+      if (!label) return null;
+      const detail = text(item.detail, 240);
+      const status = PLAN_ITEM_STATUSES.includes(item.status as PluginPanelPlanItemStatus)
+        ? (item.status as PluginPanelPlanItemStatus)
+        : 'pending';
+      return {
+        key: text(item.key, 200) || `${index}:${label}`,
+        label,
+        ...(detail ? { detail } : {}),
+        status,
+      };
+    })
+    .filter((item): item is PluginPanelPlanItem => item !== null);
+  const uniqueItems = uniqueBy(items, (item) => item.key ?? item.label);
+  if (uniqueItems.length === 0) return null;
+  const actions = uniqueBy(
+    list(raw.actions)
+      .slice(0, MAX_ACTIONS)
+      .map((entry) => actionOf(entry))
+      .filter((entry): entry is PluginPanelAction => entry !== null),
+    (action) => action.id,
+  );
+  const status = text(raw.status, 40);
+  const planTone = tone(raw.tone);
+  return {
+    title,
+    ...(status ? { status } : {}),
+    ...(planTone ? { tone: planTone } : {}),
+    ...(raw.defaultOpen === false ? { defaultOpen: false } : {}),
+    items: uniqueItems,
+    ...(actions.length > 0 ? { actions } : {}),
+  };
 }
 
 /**
