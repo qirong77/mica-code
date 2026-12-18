@@ -1,5 +1,5 @@
 import type { PluginContext } from '@packages/mica-plugin/index.js';
-import type { RuntimeTurnAfterHookEvent, RuntimeTurnBeforeHookEvent } from '@packages/mica-runtime/index.js';
+import type { RuntimeTurnAfterHookEvent } from '@packages/mica-runtime/index.js';
 import { createThreadPanel } from './panel.js';
 import { renderThreadPrompt, THREAD_PROMPT_ORDER } from './prompt.js';
 import { createThreadRepository } from './repository.js';
@@ -23,7 +23,6 @@ function messageText(content: unknown): string {
     .join('\n');
 }
 
-const THREAD_COMMAND = /^\/thread(?:\s+([\s\S]*))?$/i;
 
 /**
  * Thread：可复用的任务上下文。
@@ -34,7 +33,8 @@ const THREAD_COMMAND = /^\/thread(?:\s+([\s\S]*))?$/i;
  * - 写：`thread_record_write` 写一条 record 并刷新 thread.md 的「最近做了些什么」；
  *   模型没写时 `turn:after` 自动兜底记一条；
  * - 界面：输入框「+」菜单的 Thread 面板（选择 / 查看 / 编辑 / 退出）与输入框上方摘要卡；
- * - 入口：加号面板、`/thread <名字> [要求]`、`/thread off`、`/thread list`。
+ * - 入口：桌面从输入框左下角「+」菜单 → Thread（二级菜单/侧栏）选择，选后本会话固定；
+ *   CLI 用 `/thread <名字> [要求]` 命令启动，`/thread` 看状态、`/thread list` 列出全部。
  */
 export default function setup(ctx: PluginContext): void {
   // `paths.config` 是 MICA_HOME（`paths.home` 是系统 HOME）；threads 目录挂在 MICA_HOME 下。
@@ -55,8 +55,6 @@ export default function setup(ctx: PluginContext): void {
   const bindingAt = (owner?: unknown) => restoreBinding(state.get(owner));
   /** 本轮已经写过 record（模型调用过 thread_record_write），`turn:after` 不再兜底。 */
   const recorded = new WeakSet<object>();
-  /** 本轮是 `/thread` 的本地回复（没有调用模型），`turn:after` 不写记录。 */
-  const localReplies = new WeakSet<object>();
 
   // 会话一旦绑定 Thread 就固定下来：本会话内不能换成别的，也不能退出（要换就新开会话）。
   const bind = async (
@@ -192,46 +190,14 @@ export default function setup(ctx: PluginContext): void {
     }),
   );
 
-  // 4) 桌面等常驻宿主里输入 `/thread ...`：命令面板不在这些宿主里执行，所以在 turn:before
-  //    接住：只改绑定 / 回一句的（status、list、off、只选名字）用 reply 本地结束，不调模型；
-  //    带着本轮要求的继续正常跑这一轮，新绑定在这轮的提示词里生效。
-  keep(
-    ctx.hooks.on<RuntimeTurnBeforeHookEvent>(
-      'turn:before',
-      async (event) => {
-        const { input, owner, control } = event;
-        if (!owner || input.source !== 'ui') return;
-        const raw = String(input.text ?? '').trim();
-        const match = THREAD_COMMAND.exec(raw);
-        if (!match) return;
-        const outcome = await applyArgs(match[1] ?? '', owner);
-        if ('reply' in outcome) {
-          localReplies.add(owner);
-          if (!control) throw new Error('当前宿主没有提供本轮控制。');
-          control({ prepare: async () => ({ reply: outcome.reply }) });
-          return;
-        }
-        if (outcome.bound.request) return;
-        localReplies.add(owner);
-        if (!control) throw new Error('当前宿主没有提供本轮控制。');
-        const reply = `已进入 Thread：${outcome.bound.name}。下一轮起会带上 thread.md，直接输入本轮要求即可。`;
-        control({ prepare: async () => ({ reply }) });
-      },
-      { pluginId: ctx.pluginId },
-    ),
-  );
-
-  // 5) 收尾兜底：本轮模型没调用 thread_record_write 时，自动写一条最小记录。
+  // 4) 收尾兜底：本轮模型没调用 thread_record_write 时，自动写一条最小记录。
   keep(
     ctx.hooks.on<RuntimeTurnAfterHookEvent>(
       'turn:after',
       async (event) => {
         try {
           const owner = event.owner;
-          if (owner && typeof owner === 'object') {
-            const skip = localReplies.delete(owner) || recorded.delete(owner);
-            if (skip) return;
-          }
+          if (owner && typeof owner === 'object' && recorded.delete(owner)) return;
           const binding = bindingAt(owner);
           if (!binding) return;
           if (!(await repo.load(binding.threadId))) return;
@@ -267,7 +233,7 @@ export default function setup(ctx: PluginContext): void {
     ),
   );
 
-  // 6) 桌面面板：输入框「+」菜单的 Thread 行打开它；绑定后输入框上方显示摘要卡。
+  // 5) 桌面面板：输入框「+」菜单的 Thread 行打开它；绑定后输入框上方显示摘要卡。
   const panelHandler = createThreadPanel({
     repo,
     currentBinding: () => bindingAt(),

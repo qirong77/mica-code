@@ -345,7 +345,7 @@ describe('thread panel', () => {
 
 
 describe('thread plugin setup', () => {
-  it('answers /thread locally, binds on selection, and falls back to an auto record after a real turn', async () => {
+  it('CLI 命令 /thread 绑定并锁定；收尾时模型没写就自动兜底记一条', async () => {
     const dir = home();
     seed(dir);
     // 本地仓库：把 MICA_HOME 指到临时目录并清掉 Session Service 环境变量，避免读到真实配置。
@@ -359,6 +359,11 @@ describe('thread plugin setup', () => {
     const saved = new Map<object, unknown>();
     const hooks = new Map<string, (event: Record<string, unknown>) => unknown>();
     const tools = new Map<string, { execute: (input: Record<string, unknown>, callbacks?: unknown) => Promise<string> }>();
+    const commands = new Map<
+      string,
+      { handler: (command: unknown, args: string) => Promise<unknown> }
+    >();
+    const submitted: { text: string; options: Record<string, unknown> }[] = [];
     const shown: string[] = [];
     const ctx = {
       pluginId: 'thread',
@@ -379,7 +384,18 @@ describe('thread plugin setup', () => {
           return { dispose: () => {} };
         },
       },
-      commands: { register: () => ({ dispose: () => {} }) },
+      commands: {
+        register: (definition: { name: string; handler: (command: unknown, args: string) => Promise<unknown> }) => {
+          commands.set(definition.name, definition);
+          return { dispose: () => {} };
+        },
+      },
+      runtime: {
+        submit: async (text: string, options: Record<string, unknown>) => {
+          submitted.push({ text, options });
+          return { ok: true };
+        },
+      },
       hooks: {
         on: (name: string, handler: (event: Record<string, unknown>) => unknown) => {
           hooks.set(name, handler);
@@ -393,46 +409,40 @@ describe('thread plugin setup', () => {
     } as never;
     setup(ctx);
 
-    const before = hooks.get('turn:before')!;
+    // 桌面端不再在 turn:before 拦截 `/thread ...` 文本：模式只从「+」菜单选，CLI 走 /thread 命令
+    expect(hooks.has('turn:before')).toBe(false);
+    const handler = commands.get('thread')!.handler;
     const after = hooks.get('turn:after')!;
-    let policy: { prepare: (signal: AbortSignal) => Promise<{ reply?: string }> } | undefined;
-    const control = (next: typeof policy) => {
-      policy = next;
-    };
-    const signal = new AbortController().signal;
 
-    // 1) /thread list 在本地回一句，不进入模型
-    await before({ owner, control, input: { source: 'ui', text: '/thread list' } });
-    expect((await policy!.prepare(signal)).reply).toContain('云服务端数据性能优化（cloud-data-perf）');
-    await after({ owner, outcome: 'completed', input: { text: '/thread list' } });
-    expect(loadThread(dir, 'cloud-data-perf')!.recent).toHaveLength(3);
+    // 1) /thread list 回一句列表
+    await handler({}, 'list');
+    expect(shown.at(-1)).toContain('云服务端数据性能优化（cloud-data-perf）');
 
-    // 2) /thread <名字> 只绑定并回一句本地回复
-    policy = undefined;
-    await before({ owner, control, input: { source: 'ui', text: '/thread 云服务端数据性能优化' } });
-    expect((await policy!.prepare(signal)).reply).toContain('已进入 Thread：云服务端数据性能优化');
+    // 2) /thread <名字> 绑定并锁定（不提交模型）
+    await handler({}, '云服务端数据性能优化');
+    expect(shown.at(-1)).toContain('已进入 Thread：云服务端数据性能优化');
     expect(restoreBinding(saved.get(owner))?.threadId).toBe('cloud-data-perf');
-    await after({ owner, outcome: 'completed', input: { text: '/thread 云服务端数据性能优化' } });
-    expect(loadThread(dir, 'cloud-data-perf')!.recent).toHaveLength(3);
+    expect(submitted).toHaveLength(0);
 
     // 2b) 绑定后本会话固定：/thread off 与换成别的 Thread 都只回拒绝，绑定不变
     seedThread(dir, 'other-thread', '另一个线程');
-    policy = undefined;
-    await before({ owner, control, input: { source: 'ui', text: '/thread off' } });
-    expect((await policy!.prepare(signal)).reply).toContain('不能退出或更换');
+    await handler({}, 'off');
+    expect(shown.at(-1)).toContain('不能退出或更换');
     expect(restoreBinding(saved.get(owner))?.threadId).toBe('cloud-data-perf');
-    await after({ owner, outcome: 'completed', input: { text: '/thread off' } });
+    await handler({}, '另一个线程');
+    expect(shown.at(-1)).toContain('不能更换');
+    expect(restoreBinding(saved.get(owner))?.threadId).toBe('cloud-data-perf');
+    expect(submitted).toHaveLength(0);
 
-    policy = undefined;
-    await before({ owner, control, input: { source: 'ui', text: '/thread 另一个线程' } });
-    expect((await policy!.prepare(signal)).reply).toContain('不能更换');
-    expect(restoreBinding(saved.get(owner))?.threadId).toBe('cloud-data-perf');
-    await after({ owner, outcome: 'completed', input: { text: '/thread 另一个线程' } });
+    // 2c) 同一个 Thread 带要求：作为普通一轮提交（displayText 保留命令原文）
+    await handler({}, '云服务端数据性能优化 修一下列表滚动');
+    expect(submitted).toHaveLength(1);
+    expect(submitted[0]).toMatchObject({
+      text: '修一下列表滚动',
+      options: { source: 'command', displayText: '/thread 云服务端数据性能优化 修一下列表滚动' },
+    });
 
     // 3) 绑定后的普通一轮：模型没写记录 → 兜底写一条
-    policy = undefined;
-    await before({ owner, control, input: { source: 'ui', text: '修一下列表滚动' } });
-    expect(policy).toBeUndefined();
     await after({ owner, outcome: 'completed', input: { text: '修一下列表滚动' } });
     const fallback = loadThread(dir, 'cloud-data-perf')!.recent[0]!;
     expect(fallback.summary).toContain('自动兜底：修一下列表滚动');
@@ -448,7 +458,7 @@ describe('thread plugin setup', () => {
     const thread = loadThread(dir, 'cloud-data-perf')!;
     expect(thread.recent).toHaveLength(count + 1);
     expect(thread.recent[0]!.summary).toBe('模型写的记录');
-    expect(shown).toEqual([]);
+
     if (envBefore.MICA_HOME === undefined) delete process.env.MICA_HOME;
     else process.env.MICA_HOME = envBefore.MICA_HOME;
     if (envBefore.MICA_SESSION_SERVICE_URL !== undefined)

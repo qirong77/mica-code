@@ -6,17 +6,22 @@
   "description": "可复用的任务上下文：把主任务、关键路径、约束和每次运行的记录收在一个 thread 文件夹里，选上它就知道要做什么。",
   "author": "Mica Code",
   "main": "index.ts",
-  "assets": ["README.md"],
+  "assets": [
+    "README.md"
+  ],
   "priority": 24,
-  "mica": { "apiVersion": 1 },
-  "requires": ["commands", "desktop", "hooks", "prompt", "session", "sessionState", "tools", "ui"],
-  "completions": [
-    {
-      "name": "thread",
-      "kind": "mode",
-      "description": "选择 Thread 并开始本轮要求，或输入 /thread list / off",
-      "insert": "/thread "
-    }
+  "mica": {
+    "apiVersion": 1
+  },
+  "requires": [
+    "commands",
+    "desktop",
+    "hooks",
+    "prompt",
+    "session",
+    "sessionState",
+    "tools",
+    "ui"
   ],
   "desktop": {
     "panel": {

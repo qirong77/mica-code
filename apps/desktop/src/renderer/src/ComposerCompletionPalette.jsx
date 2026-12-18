@@ -105,8 +105,7 @@ export default function ComposerCompletionPalette({
           <div className="chat-completion-filters" aria-label="补全类型筛选">
             {[
               ['skill', 'Skill'],
-              ['mcp', 'MCP'],
-              ['mode', 'Mode']
+              ['mcp', 'MCP']
             ].map(([kind, label]) => (
               <button
                 key={kind}
@@ -179,13 +178,13 @@ export default function ComposerCompletionPalette({
 /**
  * 候选的类型标记。
  *
- * 只认 `/` 浮层里的这几类：skill、MCP server、模式（`mode`，如 Thread）与插件声明的条目（`prompt`）。`@` 文件补全的
+ * 只认 `/` 浮层里的这几类：skill、MCP server 与插件声明的条目（`prompt`）。`@` 文件补全的
  * `file` 不画标记——那里一整屏都是文件，标一排「file」只是噪声。
  */
 // 标签只管「这一条是什么」：来源（`mica · plugin ·`）在悬停提示里说清归属，所以不另设一枚
 // `plugin` 筛选——插件声明的提示词与按需文档本来就分属两个类型。
 // `plugin` 只有收起来的「插件」那一项在用：它本身不是能力类型，标出「这一行是插件带来的」。
-const COMPLETION_KIND_LABELS = { skill: 'Skill', mcp: 'MCP', mode: 'Mode', prompt: 'prompt', plugin: '插件' }
+const COMPLETION_KIND_LABELS = { skill: 'Skill', mcp: 'MCP', prompt: 'prompt', plugin: '插件' }
 
 function CompletionKindTag({ kind }) {
   const label = COMPLETION_KIND_LABELS[kind]

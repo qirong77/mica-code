@@ -8965,7 +8965,7 @@ export function ChatView({
                   onOpenPluginSettings={onOpenPluginSettings}
                 />
                 {(workspaceActions || showEmpty) && <>{workspaceActions}</>}
-                {/* 「扩展能力」：等同输入框里打 `/`，把 Skill / MCP / Mode / 插件条目的浮层叫出来。
+                {/* 「扩展能力」：等同输入框里打 `/`，把 Skill / MCP / 插件条目的浮层叫出来。
                     外部点击判定放行这枚按钮：它自己负责开合，被先关掉再打开就等于关不上。 */}
                 <ArcoAction
                   ref={capabilitiesButtonRef}

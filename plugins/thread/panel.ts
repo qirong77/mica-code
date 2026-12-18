@@ -156,7 +156,7 @@ function unboundView(threads: Thread[]): PluginPanelView {
     sections: [
       {
         title: '怎么用',
-        text: '输入 /thread <名字> [本轮要求] 一步选中并开始，或在下面点一个 Thread。选中后每次运行独立，跨运行的记忆来自 thread.md 与 records/。',
+        text: '从输入框左下角「+」菜单 → Thread 选一个，或直接点下面的 Thread。本会话选定后就固定、不能更换；跨运行的记忆来自 thread.md 与 records/。',
       },
     ],
     plan: {

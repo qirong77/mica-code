@@ -90,7 +90,7 @@ mica
 
 执行时可以输入 `@` 引用文件、继续发送补充要求；输入框为空时按 `Shift+←` 撤回待发消息，按 `Ctrl+C` 停止当前任务。完成后查看 diff 和测试输出，再决定下一步。用 `/resume` 可以恢复已有会话；更多操作见[命令与快捷键](https://qirong77.github.io/mica-code/docs/commands/)。
 
-经常重复做的一类任务可以收成一个 Thread：输入 `/` 在 Mode 里选 `/thread <名字> [本轮要求]`，桌面右侧的 Thread 侧栏会带上主任务、关键路径和约束，收尾自动写一条记录供下一次运行接上。见 [Thread](./plugins/thread/README.md)。
+经常重复做的一类任务可以收成一个 Thread：从输入框左下角「+」菜单 → Thread 选一个（命令行里用 `/thread <名字> [本轮要求]`），桌面右侧的 Thread 侧栏会带上主任务、关键路径和约束，收尾自动写一条记录供下一次运行接上；选定后本会话固定，不能更换。见 [Thread](./plugins/thread/README.md)。
 
 ## 选择你的工作入口
 

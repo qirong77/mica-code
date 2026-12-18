@@ -22,8 +22,6 @@ export type PluginCompletion = {
   description: string;
   /** 选中后插进输入框的正文。 */
   insert: string;
-  /** 条目类型：`prompt` 是普通插件条目，`mode` 是 `/` 浮层里的模式（如 Thread）。 */
-  kind: 'prompt' | 'mode';
   /** 只在这些角色下出现；空数组表示所有角色。 */
   roles: string[];
 };
@@ -92,12 +90,8 @@ export function readPluginCompletions(input: unknown): PluginCompletionParseResu
     const roles = readRoles(source.roles);
     if (!roles.ok) return { ok: false, error: `${where}.${roles.error}` };
 
-    const kind = source.kind === undefined ? 'prompt' : readText(source.kind);
-    if (kind !== 'prompt' && kind !== 'mode') {
-      return { ok: false, error: `${where}.kind 只能是 prompt 或 mode` };
-    }
-
-    completions.push({ name, description, insert, kind, roles: roles.value });
+    // `kind` 已移除：所有模式选择都从输入框左下角的「+」菜单走，`/` 浮层只插普通插件条目。
+    completions.push({ name, description, insert, roles: roles.value });
   }
 
   return { ok: true, value: completions };

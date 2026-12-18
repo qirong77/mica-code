@@ -24,20 +24,15 @@ describe('readPluginCompletions', () => {
         name: 'role',
         description: '记一条经验',
         insert: '用 demand_role 把这条经验写回角色文件：',
-        kind: 'prompt',
         roles: ['需求开发'],
       },
     ]);
   });
 
-  it('支持把条目声明成 mode（Thread 这类模式入口），其余值直接拒绝', () => {
-    const mode = readPluginCompletions([entry({ kind: 'mode' })]);
-    expect(mode.ok).toBe(true);
-    if (mode.ok) expect(mode.value[0].kind).toBe('mode');
-
-    const broken = readPluginCompletions([entry({ kind: 'tool' })]);
-    expect(broken.ok).toBe(false);
-    if (!broken.ok) expect(broken.error).toContain('kind 只能是 prompt 或 mode');
+  it('不再解析 kind：模式选择只走「+」菜单，多余字段被忽略', () => {
+    const parsed = readPluginCompletions([entry({ kind: 'mode' })]);
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) expect(parsed.value[0]).not.toHaveProperty('kind');
   });
 
   it('缺 insert 直接拒绝：选中会插一段空文本，比没这条更糟', () => {

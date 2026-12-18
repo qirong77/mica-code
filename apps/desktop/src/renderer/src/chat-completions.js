@@ -90,7 +90,7 @@ export function activeCompletion(value, caret) {
 export function completionInsertText(item) {
   if (!item) return ''
   // 插件声明的条目自带插入正文（一段提示词），不是链接
-  if (item.kind === 'prompt' || item.kind === 'mode') return String(item.insert ?? '')
+  if (item.kind === 'prompt') return String(item.insert ?? '')
   if (item.kind === 'skill' || item.kind === 'mcp') {
     // `path` 是浮层选项上的统一字段；host 的原始候选里 MCP 叫 `url`。
     return completionLink(item.kind, item.name, item.path || item.url)
@@ -220,7 +220,7 @@ export function slashCompletionOptions(
       searchLabel: sourceSearchLabel(server)
     })),
     ...(Array.isArray(completions) ? completions : []).map((completion) => ({
-      kind: completion?.kind === 'mode' ? 'mode' : 'prompt',
+      kind: 'prompt',
       item: completion,
       name: String(completion?.name ?? ''),
       description: String(completion?.description ?? ''),
@@ -230,8 +230,7 @@ export function slashCompletionOptions(
   const ranked = rankCompletions(entries, query, limit)
   return ranked.map((entry) => {
     if (entry.kind === 'mcp') return mcpOption(entry.item, query)
-    if (entry.kind === 'prompt' || entry.kind === 'mode')
-      return promptOption(entry.item, query, entry.kind)
+    if (entry.kind === 'prompt') return promptOption(entry.item, query)
     return skillOption(entry.item, query)
   })
 }
@@ -287,9 +286,6 @@ export function completionGroup(item) {
       order
     }
   }
-  if (item?.kind === 'mode') {
-    return { key: 'mode', label: 'Mode', order: 30 }
-  }
   return null
 }
 
@@ -306,7 +302,7 @@ export function filterSlashCompletionOptions(items, kind, limit = SKILL_COMPLETI
 
 /** 这一条是不是插件带来的（插件 skill / 插件 MCP / 插件声明条目）。 */
 export function isPluginCompletion(item) {
-  return sourceOf(item)?.kind === 'plugin' && item?.kind !== 'mode'
+  return sourceOf(item)?.kind === 'plugin'
 }
 
 /**
@@ -444,12 +440,12 @@ function mcpOption(server, query) {
  *
  * `path` 留空——它没有可点开的位置，插入的就是提示词本身，悬停只显示来源（插件 id）。
  */
-function promptOption(completion, query, kind = 'prompt') {
+function promptOption(completion, query) {
   const name = String(completion?.name ?? '')
   const description = String(completion?.description ?? '')
   return {
-    key: `${kind}:${completion?.pluginId ?? ''}:${name}`,
-    kind,
+    key: `prompt:${completion?.pluginId ?? ''}:${name}`,
+    kind: 'prompt',
     name,
     insert: String(completion?.insert ?? ''),
     label: `/${name}`,

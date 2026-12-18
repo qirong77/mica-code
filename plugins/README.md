@@ -1,6 +1,6 @@
 # 官方插件
 
-[Thread](thread/README.md) 把一类反复要做的任务收成 `$MICA_HOME/threads/<id>/` 下的文本目录（`thread.md` + `records/` + `meta.json`）：`/thread <名字> [要求]`（Mode 补全）或「+」菜单选中后，每轮注入 `thread.md` 快照，收尾用 `thread_record_write`（模型没写时由 `turn:after` 兜底）追加一条记录并刷新「最近做了些什么」索引。桌面用计划侧栏（`desktop.panel.plan` 与 `view.plan`）展示，清单小节是最近记录、底部只有「最新记录」按钮；「+」菜单里 Thread 行展开二级菜单（`desktop.panel.submenu` 与 `view.submenu`）选 Thread，绑定后本会话固定（不能退出或切换），并在输入框下方动作栏显示 Thread 名标签（`desktop.panel.tag` + `view.tag`）。只存文本：本地模式读写 `$MICA_HOME/threads/`，云模式存到 Session Service 的 thread 文档（`/v1/threads`，带 revision CAS）。
+[Thread](thread/README.md) 把一类反复要做的任务收成 `$MICA_HOME/threads/<id>/` 下的文本目录（`thread.md` + `records/` + `meta.json`）：桌面从输入框左下角「+」菜单的 Thread 二级菜单选，CLI 用 `/thread <名字> [要求]` 启动；选中后每轮注入 `thread.md` 快照，收尾用 `thread_record_write`（模型没写时由 `turn:after` 兜底）追加一条记录并刷新「最近做了些什么」索引。桌面用计划侧栏（`desktop.panel.plan` 与 `view.plan`）展示，清单小节是最近记录、底部只有「最新记录」按钮；「+」菜单里 Thread 行展开二级菜单（`desktop.panel.submenu` 与 `view.submenu`）选 Thread，绑定后本会话固定（不能退出或切换），并在输入框下方动作栏显示 Thread 名标签（`desktop.panel.tag` + `view.tag`）。只存文本：本地模式读写 `$MICA_HOME/threads/`，云模式存到 Session Service 的 thread 文档（`/v1/threads`，带 revision CAS）。
 
 这里的每个目录都是一个随产品分发的插件。`packages/mica-official-plugins` 把它们静态登记成
 插件目录（清单来自各自的 `plugin.json`，入口来自各自的 `index.ts`），所以编译后的单二进制
@@ -559,7 +559,6 @@ export default function createWeb(ctx: PluginWebContext): PluginWebHandler {
       "name": "role",
       "description": "把这次确认的经验写回角色文件",
       "insert": "用 demand_role 把这条经验写回角色文件（先 action=list 看小节，再 append）：",
-      "kind": "prompt",
       "roles": ["需求开发"]
     }
   ]
@@ -570,8 +569,8 @@ export default function createWeb(ctx: PluginWebContext): PluginWebHandler {
   清单解析失败。
 - `insert` 必填：选中就是把它插进输入框。它是给人看的提示词，不是命令——不要写「点了会执行
   什么」。
-- `kind` 缺省是 `prompt`（普通插件条目）；声明为 `mode` 的条目属于 Mode 分类（桌面端 `/`
-  浮层有独立的 Skill / MCP / Mode 筛选，Thread 就是一条 mode）。
+- 所有条目都是普通插件条目，并入收起的「插件」组；模式类入口（如 Thread）不走 `/` 补全，
+  只从输入框左下角「+」菜单选择。
 - `roles` 缺省表示所有角色都可见；声明了就只有那些角色的会话看得到（与面板、随包 skill 同一条
   门控）。停用的插件一律跳过。
 

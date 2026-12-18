@@ -29,9 +29,11 @@ $MICA_HOME/threads/cloud-data-perf/
 - **「+」菜单 → Thread**：二级菜单（`desktop.panel.submenu` + `view.submenu`）。未绑定时直接列出全部 Thread（名字 + 任务摘要），点一行即绑定；**一旦绑定，本会话就固定在这一个 Thread 上**：二级菜单只回显当前项（`已固定`、不可点），没有退出或切换到别的 Thread。
 - **已绑定**：侧栏自动展开（收起后工具栏留一个重新打开的按钮）。顶部是 `Thread` 与 thread 名的状态标；正文按 `thread.md` 的小节铺成卡片（`要干什么` 在最前）；「最近做了些什么」把最近 5 条记录列成带状态图标的清单（摘要 + 时间）；底部共享按钮只有**最新记录**（弹出最新一条 record 全文）——没有退出或切换。
 - **输入框下方动作栏的标签**：绑定时在角色选择器旁边出现一个只读 chip（`desktop.panel.tag` + `view.tag`），显示当前 Thread 名，悬停提示「本会话已固定，不能更换」，点了打开这个侧栏。
-- 输入框 `/` 的 **Mode** 组里有 `/thread`（`completions` 里声明 `kind: "mode"`）。
+- **桌面端不从输入框 `/` 选模式**：没有 Mode 补全，输入 `/thread ...` 也不会触发（当普通消息发给模型）；模式选择只在输入框左下角「+」菜单 → Thread。
 
-| 入口 | 作用 |
+命令行（CLI）里用 `/thread` 命令启动（`ctx.commands.register`，名单见下表）；桌面端没有这些命令入口。
+
+| CLI 命令 | 作用 |
 | --- | --- |
 | `/thread` | 查看当前绑定的 Thread |
 | `/thread list` | 列出全部 Thread |
