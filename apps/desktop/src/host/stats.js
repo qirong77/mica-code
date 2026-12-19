@@ -401,7 +401,10 @@ async function cloudSessionRows(client = cloudSessionClient()) {
     // `scanMeta` 探到的那件事（另一条会话正在被某个进程写），侧栏据此点亮呼吸灯。
     // 子会话跑在派发它的宿主之外的独立进程里，桌面端从来收不到它的 turn 事件，
     // 缺了这一项侧栏就没有任何依据把它画成「正在跑」。
-    ...(row.running === true ? { remoteRunning: true } : {})
+    ...(row.running === true ? { remoteRunning: true } : {}),
+    // 服务端同一次活租约投影里给出的「这一轮在等用户选」：侧栏据此把那一行换成
+    // 强调色圆点 / 「在等你选」，与本地模式 scanMeta 的 awaiting 同义。
+    ...(row.running === true && row.awaiting === true ? { awaiting: true } : {})
   }))
 }
 
@@ -435,9 +438,11 @@ function writeSessionListCache(rows) {
   // 「正在跑」是这一刻的探测结果，不是列表内容：写进磁盘缓存后，下次启动会先拿它画一屏，
   // 而那时这一轮早就结束了（离线时甚至永远等不到刷新来纠正）——缓存里只留列表字段。
   const cacheable = rows.map((row) => {
-    if (!Object.hasOwn(row, 'remoteRunning')) return row
+    if (!Object.hasOwn(row, 'remoteRunning') && !Object.hasOwn(row, 'awaiting')) return row
     const saved = { ...row }
     delete saved.remoteRunning
+    // 「在等你选」同样只在那一轮跑着时成立；下次启动先拿缓存画一屏时不能带着旧提醒。
+    delete saved.awaiting
     return saved
   })
   // 本进程的后续读取仍需看到活租约。只有跨启动的磁盘副本需要剔除它。
@@ -489,7 +494,12 @@ async function liveSessionIds() {
   const result = await cloudSessionClient().running()
   return {
     supported: true,
-    sessionIds: Array.isArray(result?.sessionIds) ? result.sessionIds : []
+    sessionIds: Array.isArray(result?.sessionIds) ? result.sessionIds : [],
+    awaitingSessionIds: Array.isArray(result?.awaitingSessionIds)
+      ? result.awaitingSessionIds
+      : Array.isArray(result?.sessions)
+        ? result.sessions.filter((session) => session?.awaiting === true).map((session) => session.id)
+        : []
   }
 }
 

@@ -1,6 +1,7 @@
 import type { SessionRepository, SessionListQuery } from './ports.js'
 import {
   projectHistoryMetadata,
+  projectDirectorySession,
   projectSessionDetail,
   projectSessionSummary,
   projectSessionUsage,
@@ -98,11 +99,8 @@ export class SessionRepositoryRouter implements SessionRepository {
       this.reads.listSessions({ offset, limit }),
     ])
     const live = new Set(liveSessions.map((session) => session.id))
-    const sessions = listed.map((session) =>
-      live.has(session.id)
-        ? { ...projectSessionSummary(session), running: true }
-        : projectSessionSummary(session),
-    )
+    const awaiting = new Set(liveSessions.filter((session) => session.awaiting === true).map((session) => session.id))
+    const sessions = listed.map((session) => projectDirectorySession(session, live, awaiting))
     return { sessions, nextCursor: sessions.length === limit ? String(offset + limit) : null }
   }
 

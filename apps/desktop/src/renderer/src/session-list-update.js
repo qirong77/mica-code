@@ -1,17 +1,24 @@
 // 租约轮询和目录增量共用同一份展示结果，增量基线本身保持不变。
-export function withSessionLeases(rows, live) {
+// `awaiting` 是云端活租约索引里的「正在等你选」集合（本地模式没有这一路，传 null）：
+// 给了它就以它为准更新/撤掉 awaiting，没给就沿用行上已有的值、不主动清正在跑的行。
+export function withSessionLeases(rows, live, awaiting = null) {
   if (!live) return rows
   let next = rows
   for (const [index, row] of rows.entries()) {
     const active = live.has(row.id)
-    if (active === (row.remoteRunning === true)) continue
+    const waiting =
+      awaiting && active
+        ? awaiting.has(row.id)
+        : active && !awaiting
+          ? row.awaiting === true
+          : false
+    if (active === (row.remoteRunning === true) && waiting === (row.awaiting === true)) continue
     if (next === rows) next = rows.slice()
     const updated = { ...row }
     if (active) updated.remoteRunning = true
-    else {
-      delete updated.remoteRunning
-      delete updated.awaiting
-    }
+    else delete updated.remoteRunning
+    if (waiting) updated.awaiting = true
+    else delete updated.awaiting
     next[index] = updated
   }
   return next

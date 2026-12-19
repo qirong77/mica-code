@@ -257,7 +257,10 @@ export function createCloudSessionClient({
     if (!Array.isArray(page.sessions) || page.sessions.length >= 5000) return
     directoryLeases = {
       at: Date.now(),
-      ids: page.sessions.filter((row) => row?.running === true).map((row) => row.id)
+      ids: page.sessions.filter((row) => row?.running === true).map((row) => row.id),
+      awaitingIds: page.sessions
+        .filter((row) => row?.running === true && row?.awaiting === true)
+        .map((row) => row.id)
     }
   }
   function listDirectory() {
@@ -367,7 +370,10 @@ export function createCloudSessionClient({
     running: () => {
       if (runningInflight) return runningInflight
       if (directoryLeases && Date.now() - directoryLeases.at < directoryLeaseFreshMs)
-        return Promise.resolve({ sessionIds: [...directoryLeases.ids] })
+        return Promise.resolve({
+          sessionIds: [...directoryLeases.ids],
+          awaitingSessionIds: [...(directoryLeases.awaitingIds || [])]
+        })
       const pending = request('v1/sessions/running', {
         timeoutMs: runningTimeoutMs,
         retryDelaysMs: READ_RETRY_DELAYS_MS,

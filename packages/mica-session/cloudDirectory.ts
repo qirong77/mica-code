@@ -1,6 +1,6 @@
 /** A complete first page can be kept in memory on a single cloud connection.
  * A paged listing has no stable base, so continue normal pagination in that case. */
-type Row = { id: string; updatedAt: number; running?: boolean };
+type Row = { id: string; updatedAt: number; running?: boolean; awaiting?: boolean };
 type Page = {
   sessions: Row[];
   nextCursor?: string | null;
@@ -9,6 +9,8 @@ type Page = {
   baseVersion?: string;
   removed?: string[];
   runningIds?: string[];
+  /** 正在等用户选择一个的会话 id（只可能是 `runningIds` 的子集）。 */
+  awaitingIds?: string[];
 };
 
 export function createCloudDirectory(fetchPage: (since?: string) => Promise<Page>) {
@@ -30,8 +32,13 @@ export function createCloudDirectory(fetchPage: (since?: string) => Promise<Page
       throw new Error('Invalid cloud session list delta');
     }
     const running = new Set(page.runningIds);
+    const awaiting = new Set(Array.isArray(page.awaitingIds) ? page.awaitingIds : []);
     if (!page.sessions.length && !page.removed.length &&
-        previous.sessions.every((row) => (row.running === true) === running.has(row.id))) {
+        previous.sessions.every(
+          (row) =>
+            (row.running === true) === running.has(row.id) &&
+            (row.awaiting === true) === (running.has(row.id) && awaiting.has(row.id)),
+        )) {
       baseline = { ...previous, version: page.version };
       return baseline;
     }
@@ -43,10 +50,22 @@ export function createCloudDirectory(fetchPage: (since?: string) => Promise<Page
       return fetchPage();
     }
     const sessions = [...index.values()].map((row) => {
-      if (running.has(row.id)) return row.running ? row : { ...row, running: true };
-      if (!row.running) return row;
-      const { running: _running, ...rest } = row;
-      return rest;
+      const live = running.has(row.id);
+      const waiting = live && awaiting.has(row.id);
+      let next = row;
+      if (live) {
+        if (!next.running) next = { ...next, running: true };
+      } else if (next.running) {
+        const { running: _running, ...rest } = next;
+        next = rest;
+      }
+      if (waiting) {
+        if (!next.awaiting) next = { ...next, awaiting: true };
+      } else if (next.awaiting) {
+        const { awaiting: _awaiting, ...rest } = next;
+        next = rest;
+      }
+      return next;
     });
     sessions.sort((a, b) => b.updatedAt - a.updatedAt || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
     baseline = { sessions, version: page.version, nextCursor: null };

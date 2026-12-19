@@ -75,14 +75,29 @@ export const projectSessionSummary = (session: Session) => {
     revision: session.contentRevision
   };
 };
+/**
+ * 目录行：`running` 与 `awaiting` 都来自同一份活租约投影（休眠预热租约不算）。
+ * `awaiting` 只在「有人持着正式租约、这一轮还在跑、元数据里标着在等用户选」时给出，
+ * 侧栏据此把那一行换成「在等你选」的形态。
+ */
+export function projectDirectorySession(
+  session: Session,
+  live: ReadonlySet<string>,
+  awaiting: ReadonlySet<string>,
+) {
+  const summary = projectSessionSummary(session);
+  if (!live.has(session.id)) return summary;
+  return { ...summary, running: true, ...(awaiting.has(session.id) ? { awaiting: true } : {}) };
+}
 export async function syncSessionList(reads: SessionReadRepository, since?: string) {
-  const { sessions, runningIds, removed, version, delta } = await reads.syncSessionList(since);
+  const { sessions, runningIds, awaitingIds, removed, version, delta } = await reads.syncSessionList(since);
   const live = new Set(runningIds);
+  const awaiting = new Set(awaitingIds);
   return {
-    sessions: sessions.map((row) => live.has(row.id) ? { ...projectSessionSummary(row), running: true } : projectSessionSummary(row)),
+    sessions: sessions.map((row) => projectDirectorySession(row, live, awaiting)),
     nextCursor: sessions.length === 5000 ? '5000' : null,
     version,
-    ...(delta ? { delta, baseVersion: since, removed, runningIds } : {}),
+    ...(delta ? { delta, baseVersion: since, removed, runningIds, awaitingIds: [...awaiting] } : {}),
   };
 }
 const summary = projectSessionSummary;
@@ -362,8 +377,8 @@ export class StorageRepositoryAdapter implements SessionRepository {
       this.reads.listSessions({ offset, limit })
     ]);
     const live = new Set(liveSessions.map((session) => session.id));
-    const sessions = listed
-      .map((session) => (live.has(session.id) ? { ...summary(session), running: true } : summary(session)));
+    const awaiting = new Set(liveSessions.filter((session) => session.awaiting === true).map((session) => session.id));
+    const sessions = listed.map((session) => projectDirectorySession(session, live, awaiting));
     return { sessions, nextCursor: sessions.length === limit ? String(offset + limit) : null };
   }
   async statsOverview(

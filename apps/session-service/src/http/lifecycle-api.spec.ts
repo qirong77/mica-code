@@ -409,9 +409,55 @@ describe('session lifecycle and account usage API', () => {
       // turnState 说 running 但没人持租约的那一条不算在跑。
       expect(leased.get('idle').running).toBeUndefined();
 
+      // 预热（休眠）租约不是一轮在跑：聚焦输入框会签下它，但模型没在动，
+      // 侧栏不能因此点亮呼吸灯，增量同步的 runningIds 也不能带上它。
+      const warm = (await f.request('/v1/sessions/idle/lease', { ownerId: 'prewarm', ttlMs: 20000, warm: true })).json.data.id;
+      expect(warm).toBeTruthy();
+      expect((await listIds()).get('idle').running).toBeUndefined();
+      expect((await f.request('/v1/sessions/running')).json.data.sessionIds).toEqual(['busy']);
+      const baseVersion = (await f.request('/v1/sessions?limit=5000&sync=1&since=')).json.data.version;
+      expect((await f.request(`/v1/sessions?limit=5000&sync=1&since=${baseVersion}`)).json.data.runningIds).toEqual(['busy']);
+
       await f.request('/v1/sessions/busy/lease', { leaseId: lease, action: 'release' });
       expect((await listIds()).get('busy').running).toBeUndefined();
       expect((await f.request('/v1/sessions/running')).json.data.sessionIds).toEqual([]);
+    } finally { await new Promise<void>((r) => f.server.close(() => r())); f.db.close(); await rm(f.root, { recursive: true, force: true }); }
+  });
+
+  /**
+   * 侧栏那一行的「在等你选」形态由 awaitingInput 元数据 + 这一轮还在跑（正式租约）共同
+   * 决定：只有预热租约、或者已经不在跑的残留标记，都不能把那一行点成 awaiting。
+   */
+  it('projects awaiting only for a live turn holding a real lease', async () => {
+    const f = await fixture();
+    try {
+      await f.request('/v1/sessions', {
+        id: 'asked',
+        metadata: { turnState: 'running', awaitingInput: '先做哪个入口？' },
+      });
+      const listRow = async () =>
+        ((await f.request('/v1/sessions')).json.data.sessions as any[]).find((row) => row.id === 'asked');
+      expect((await listRow()).awaiting).toBeUndefined();
+      expect((await listRow()).running).toBeUndefined();
+
+      const lease = (await f.request('/v1/sessions/asked/lease', { ownerId: 'writer' })).json.data.id;
+      expect(await listRow()).toMatchObject({ running: true, awaiting: true });
+      const running = (await f.request('/v1/sessions/running')).json.data;
+      expect(running).toMatchObject({
+        sessionIds: ['asked'],
+        sessions: [expect.objectContaining({ id: 'asked', awaiting: true })],
+      });
+      const baseVersion = (await f.request('/v1/sessions?limit=5000&sync=1&since=')).json.data.version;
+      const delta = (await f.request(`/v1/sessions?limit=5000&sync=1&since=${baseVersion}`)).json.data;
+      expect(delta).toMatchObject({ delta: true, runningIds: ['asked'], awaitingIds: ['asked'] });
+
+      await f.request('/v1/sessions/asked/lease', { leaseId: lease, action: 'release' });
+      expect((await listRow()).awaiting).toBeUndefined();
+      expect((await listRow()).running).toBeUndefined();
+      const after = (await f.request('/v1/sessions/running')).json.data;
+      expect(after).toMatchObject({ sessionIds: [], sessions: [] });
+      expect((await f.request(`/v1/sessions?limit=5000&sync=1&since=${delta.version}`)).json.data)
+        .toMatchObject({ runningIds: [], awaitingIds: [] });
     } finally { await new Promise<void>((r) => f.server.close(() => r())); f.db.close(); await rm(f.root, { recursive: true, force: true }); }
   });
 });

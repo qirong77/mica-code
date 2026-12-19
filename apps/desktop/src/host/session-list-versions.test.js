@@ -55,6 +55,17 @@ describe('session index versions', () => {
     expect(base[1].remoteRunning).toBe(true)
   })
 
+  it('shows awaiting from the cloud lease index and drops it when the turn releases', () => {
+    const rows = [row('a'), row('b')]
+    const asked = withSessionLeases(rows, new Set(['a', 'b']), new Set(['a']))
+    expect(liveSessionRowState(asked[0])).toBe('awaiting')
+    expect(liveSessionRowState(asked[1])).toBe('running')
+    const answered = withSessionLeases(asked, new Set(['a', 'b']), new Set())
+    expect(liveSessionRowState(answered[0])).toBe('running')
+    const done = withSessionLeases(answered, new Set(), new Set())
+    expect(liveSessionRowState(done[0])).toBeNull()
+  })
+
   it('sends a full initial index and no data for an unchanged version', () => {
     const list = createSessionListVersions()
     const rows = [row('a'), row('b')]

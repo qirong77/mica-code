@@ -981,6 +981,8 @@ export default function App({ takeInitialPreview } = {}) {
   const sessionsEtag = useRef('')
   const sessionIndexRef = useRef([])
   const liveSessionIdsRef = useRef(null)
+  // 云端活租约索引给出的「正在等你选」（本地模式没有这一路，保持 null）。
+  const liveAwaitingIdsRef = useRef(null)
   useEffect(() => {
     const reads = createReadQueue(async (isCurrent) => {
       const cachedOnly = !needsSessionScan.current
@@ -1005,7 +1007,9 @@ export default function App({ takeInitialPreview } = {}) {
             }
             if (!next) throw new Error('会话索引响应无效')
             sessionIndexRef.current = next
-            applySessions(withSessionLeases(next, liveSessionIdsRef.current))
+            applySessions(
+              withSessionLeases(next, liveSessionIdsRef.current, liveAwaitingIdsRef.current)
+            )
             if (typeof result?.etag === 'string') sessionsEtag.current = result.etag
           })
           .catch((error) => console.error('load sessions failed', error)),
@@ -1555,10 +1559,14 @@ export default function App({ takeInitialPreview } = {}) {
         const result = await window.mica.stats.runningSessions()
         if (!isCurrent() || !result?.supported || !Array.isArray(result.sessionIds)) return
         const live = new Set(result.sessionIds.filter((id) => typeof id === 'string' && id))
+        const awaiting = Array.isArray(result.awaitingSessionIds)
+          ? new Set(result.awaitingSessionIds.filter((id) => typeof id === 'string' && id))
+          : null
         const previous = liveSessionIdsRef.current
         liveSessionIdsRef.current = live
+        liveAwaitingIdsRef.current = awaiting
         if (!live.size && previous?.size === 0) return
-        const next = withSessionLeases(sessionIndexRef.current, live)
+        const next = withSessionLeases(sessionIndexRef.current, live, awaiting)
         applySessions(next)
         // 派出的会话还没出现在目录里，立即补齐标题和父子关系。
         if (live.size && next.filter((row) => row.remoteRunning).length < live.size) {
@@ -1570,6 +1578,7 @@ export default function App({ takeInitialPreview } = {}) {
         canRead: foreground,
         onError(error) {
           liveSessionIdsRef.current = null
+          liveAwaitingIdsRef.current = null
           console.error('load running sessions failed', error)
         }
       }

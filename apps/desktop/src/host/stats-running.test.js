@@ -75,7 +75,7 @@ it('answers a cloud lease poll from the directory read of the same sidebar tick'
       if (url.pathname !== '/v1/sessions') throw new Error('unexpected request')
       return response({
         version: 'v1',
-        sessions: [{ id: 'lease-row', title: 'lease-row', updatedAt: 2, running: true }]
+        sessions: [{ id: 'lease-row', title: 'lease-row', updatedAt: 2, running: true, awaiting: true }]
       })
     }
     const refreshed = Promise.withResolvers()
@@ -87,7 +87,8 @@ it('answers a cloud lease poll from the directory read of the same sidebar tick'
     await refreshed.promise
     expect(await electron.invokeChannel('stats:running-sessions')).toEqual({
       supported: true,
-      sessionIds: ['lease-row']
+      sessionIds: ['lease-row'],
+      awaitingSessionIds: ['lease-row']
     })
     expect(runningReads).toBe(0)
   } finally {

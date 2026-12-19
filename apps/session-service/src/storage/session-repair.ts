@@ -1,4 +1,5 @@
 import type { Database } from 'bun:sqlite';
+import { WARM_LEASE_PREFIX } from './repository.js';
 
 /**
  * Process crashes can leave metadata.turnState=running even though no writer
@@ -25,6 +26,7 @@ export function reconcileStaleTurns(db: Database, userId: string): number {
             AND NOT EXISTS (
               SELECT 1 FROM session_leases l
                WHERE l.session_id=sessions.id AND l.expires_at > ?
+                 AND l.owner_id NOT LIKE '${WARM_LEASE_PREFIX}%'
             )
         RETURNING id, content_revision AS revision`,
       )

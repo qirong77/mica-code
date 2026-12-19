@@ -101,7 +101,7 @@ const SESSION_LIST_CACHE_ENTRIES = 8;
 /** Limit checkpoint prefix comparison so an early rewrite mismatch does not load the whole history. */
 const CHECKPOINT_COMPARE_BATCH = 128;
 /** 休眠预热租约在 owner_id 里的前缀：可被真正的 writer 直接接管，第一次 checkpoint 后摘掉。 */
-const WARM_LEASE_PREFIX = 'warm:';
+export const WARM_LEASE_PREFIX = 'warm:';
 
 /**
  * 压缩写下的 `displayUsage` 是否还作数：它描述的是「压缩之后」的占用，比压缩前那条
@@ -416,7 +416,7 @@ export interface SessionRepository {
   createSession(input?: CreateSessionInput): Session;
   listSessions(options?: { limit?: number; offset?: number }): Session[];
   syncSessionList(since?: string): {
-    sessions: Session[]; runningIds: string[]; removed: string[]; delta: boolean; version?: string;
+    sessions: Session[]; runningIds: string[]; awaitingIds: string[]; removed: string[]; delta: boolean; version?: string;
   };
   liveLeaseSessions(at?: number): Array<{
     id: string;
@@ -424,6 +424,8 @@ export interface SessionRepository {
     cwd: string | null;
     updatedAt: number;
     originMachineId?: string;
+    /** 这一轮正在等用户做一个选择（侧栏换成「在等你选」形态）。 */
+    awaiting?: boolean;
   }>;
   accountStats(range?: Parameters<typeof readAccountStats>[2]): ReturnType<typeof readAccountStats>;
   getSessionMeta(sessionId: string, includeTurnTimings?: boolean, includeSystemPrompt?: boolean): Record<string, unknown>;
@@ -645,8 +647,17 @@ export class SqliteRepository implements SessionRepository {
         'SELECT machine_id, machine_name, previous_ids_json FROM machines ORDER BY machine_id');
       const registry = createHash('sha256').update(JSON.stringify(machines)).digest('hex').slice(0, 24);
       const version = `${sequence}.${latest?.id ?? 'empty'}.${registry}`;
-      const runningIds = all<{ id: string }>(this.db,
-        'SELECT session_id AS id FROM session_leases WHERE expires_at > ? ORDER BY session_id', [now()]).map((r) => r.id);
+      const liveLeases = all<{ id: string; awaiting: number }>(this.db,
+        `SELECT l.session_id AS id,
+                CASE WHEN json_extract(s.metadata_json, '$.turnState') = 'running'
+                      AND COALESCE(TRIM(json_extract(s.metadata_json, '$.awaitingInput')), '') <> ''
+                     THEN 1 ELSE 0 END AS awaiting
+           FROM session_leases l
+           JOIN sessions s ON s.id = l.session_id
+          WHERE l.expires_at > ? AND l.owner_id NOT LIKE '${WARM_LEASE_PREFIX}%'
+          ORDER BY l.session_id`, [now()]);
+      const runningIds = liveLeases.map((r) => r.id);
+      const awaitingIds = liveLeases.filter((r) => Number(r.awaiting) === 1).map((r) => r.id);
       const [offset, anchor, names] = (since ?? '').split('.');
       const after = Number(offset);
       if (registry === names && Number.isSafeInteger(after) && after >= 0 && after <= sequence && sequence - after <= 512) {
@@ -665,12 +676,12 @@ export class SqliteRepository implements SessionRepository {
           if (complete) {
             const sessions = this.readListRows(512, 0, [...ids]);
             for (const row of sessions) ids.delete(row.id);
-            return { sessions, runningIds, removed: [...ids], delta: true, version };
+            return { sessions, runningIds, awaitingIds, removed: [...ids], delta: true, version };
           }
         }
       }
       const sessions = this.readListRows(5000, 0);
-      return { sessions, runningIds, removed: [], delta: false, version: sessions.length < 5000 ? version : undefined };
+      return { sessions, runningIds, awaitingIds, removed: [], delta: false, version: sessions.length < 5000 ? version : undefined };
     }).deferred();
   }
 
@@ -680,6 +691,9 @@ export class SqliteRepository implements SessionRepository {
    * 租约是唯一能说明「这个会话此刻真的有人在写」的事实——快照里的 turnState 在宿主崩溃后
    * 会一直停在 running，按它画呼吸灯就等于让一条已死的会话永远闪下去。过期的租约行我们
    * 不清扫也不参与判断，只按 expires_at 过滤，所以客户端重连晚到一点也不会让灯闪断。
+   *
+   * 休眠预热租约（owner 带 `warm:` 前缀）不算：它只是「用户刚点进输入框/刚敲了字，下一轮
+   * 想省一次取锁往返」，没有轮次在跑，不能点亮呼吸灯（否则一聚焦会话灯就一直闪）。
    */
   liveLeaseSessions(at = Date.now()) {
     return all<{
@@ -688,12 +702,16 @@ export class SqliteRepository implements SessionRepository {
       cwd: string | null;
       updated_at: number;
       origin_machine_id: string | null;
+      awaiting: number;
     }>(
       this.db,
-      `SELECT s.id, s.title, s.cwd, s.updated_at, s.origin_machine_id
+      `SELECT s.id, s.title, s.cwd, s.updated_at, s.origin_machine_id,
+              CASE WHEN json_extract(s.metadata_json, '$.turnState') = 'running'
+                    AND COALESCE(TRIM(json_extract(s.metadata_json, '$.awaitingInput')), '') <> ''
+                   THEN 1 ELSE 0 END AS awaiting
          FROM session_leases l
          JOIN sessions s ON s.id = l.session_id
-        WHERE l.expires_at > ?
+        WHERE l.expires_at > ? AND l.owner_id NOT LIKE '${WARM_LEASE_PREFIX}%'
         ORDER BY l.updated_at DESC, s.id`,
       [at],
     ).map((row) => {
@@ -705,6 +723,7 @@ export class SqliteRepository implements SessionRepository {
         ...(typeof row.origin_machine_id === 'string'
           ? { originMachineId: row.origin_machine_id }
           : {}),
+        ...(Number(row.awaiting) === 1 ? { awaiting: true } : {}),
       };
     });
   }

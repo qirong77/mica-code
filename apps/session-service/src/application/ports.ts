@@ -80,6 +80,7 @@ export interface SessionRepository extends LifecycleRepository {
       cwd: string | null;
       updatedAt: number;
       originMachineId?: string;
+      awaiting?: boolean;
     }>;
   }>;
   getSession(sessionId: string): Promise<SessionRecord | null>;

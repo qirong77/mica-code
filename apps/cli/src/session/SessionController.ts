@@ -855,14 +855,24 @@ export class SessionController {
     // 直接改盘上那一份的这一个字段，不走完整保存：完整保存要先过「还没有对话内容就
     // 别落盘」的保护，而提问恰好发生在第一个答案之前，标记会被那条保护一起挡掉。
     // 文件被改动之后，之前记下的签名不再描述它，下一次保存据此重新写一份完整快照。
+    let staged = false;
     this.withCurrentWriteLease(() => {
       this.currentAwaitingInput = next;
       if (this.store.patchAwaitingInput?.(this.currentSessionId, next)) {
         this.currentSessionHasBeenPersisted = true;
         this.currentPersistedSignature = null;
         this.currentFileSignature = null;
+        staged = true;
       }
     });
+    // 云端：patchAwaitingInput 只是把新状态 stage 到 pending，不主动推的话要等下一次
+    // 迭代的节流窗口（最多 4s）才会到服务端；这期间其他窗口与侧栏完全看不到「在等你选」。
+    // 提问出现/结束的这一刻立刻补一次 checkpoint，别等下一轮。
+    if (staged && this.cloud && this.snapshotPersistenceEnabled) {
+      void this.flushCloud().catch((error) => {
+        this.backgroundCheckpointError ??= error;
+      });
+    }
   }
 
   /**
