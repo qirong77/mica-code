@@ -59,6 +59,8 @@ export type PluginPanelPlanItemStatus = 'pending' | 'in_progress' | 'completed' 
 export type PluginPanelPlanItem = {
   key?: string;
   label: string;
+  /** 普通列表（showProgress: false）可用整行打开详情，触发面板动作并回传本行 key。 */
+  action?: string;
   /** 检查项下方的验证方式或证据摘要。 */
   detail?: string;
   status: PluginPanelPlanItemStatus;
@@ -1351,12 +1353,14 @@ function planOf(input: unknown): PluginPanelPlan | null {
       const label = text(item.label, 160);
       if (!label) return null;
       const detail = text(item.detail, 240);
+      const action = raw.showProgress === false ? text(item.action, 64) : '';
       const status = PLAN_ITEM_STATUSES.includes(item.status as PluginPanelPlanItemStatus)
         ? (item.status as PluginPanelPlanItemStatus)
         : 'pending';
       return {
         key: text(item.key, 200) || `${index}:${label}`,
         label,
+        ...(action ? { action } : {}),
         ...(detail ? { detail } : {}),
         status,
       };

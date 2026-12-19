@@ -2,6 +2,7 @@ import { ArcoAction, ArcoPopover } from '@mica-config-ui/web'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Check,
+  ChevronRight,
   Circle,
   CircleCheck,
   CircleDot,
@@ -40,6 +41,7 @@ import {
   Tag
 } from '@mica-config-ui/web'
 import { ModalShell } from './chat-modal'
+import Collapse from './Collapse'
 import '../assets/plugin-cards.css'
 import '../assets/plan-side.css'
 import { FloatingMenu } from './FloatingMenu'
@@ -1440,14 +1442,49 @@ function PlanListValue({ value, placeholder }) {
   )
 }
 
-export function PlanDetails({ plan, sections, subtitle, drafts = {}, onChangeDraft }) {
+function PlanInfo({ section, children }) {
+  const [open, setOpen] = useState(false)
+  const { title, subtitle, collapsed } = section
+  const heading = (
+    <>
+      <span className="plan-side-section-title">{title}</span>
+      {subtitle && <span className="plan-side-meta">{subtitle}</span>}
+    </>
+  )
+  if (collapsed && title) {
+    return (
+      <section className="plan-side-info plan-side-fold">
+        <h3>
+          <ArcoAction
+            className="mica-arco-row plan-side-toggle"
+            aria-expanded={open}
+            onClick={() => setOpen((value) => !value)}
+          >
+            <ChevronRight size={14} aria-hidden className={`transition-transform${open ? ' rotate-90' : ''}`} />
+            {heading}
+          </ArcoAction>
+        </h3>
+        <Collapse open={open}><div className="plan-side-fold-body">{children}</div></Collapse>
+      </section>
+    )
+  }
+  return (
+    <section className="plan-side-info">
+      {title ? <h3>{heading}</h3> : null}
+      {children}
+    </section>
+  )
+}
+
+export function PlanDetails({ plan, sections, subtitle, drafts = {}, onChangeDraft, onRun, busy }) {
   const items = Array.isArray(plan.items) ? plan.items : []
   const done = items.filter((item) => item.status === 'completed').length
   const showProgress = plan.showProgress !== false
   const info = (section, index) => (
-    <section className="plan-side-info" key={index}>
-      {section.title ? <h3>{section.title}</h3> : null}
-      {section.text ? <p>{section.text}</p> : null}
+    <PlanInfo section={section} key={`${section.title || ''}:${index}`}>
+      {section.markdown ? (
+        <div className="chat-plugin-markdown"><Markdown text={section.markdown} /></div>
+      ) : section.text ? <p>{section.text}</p> : null}
       {section.fields?.length ? (
         <div className="plan-side-fields">
           {section.fields.map((field) =>
@@ -1497,10 +1534,41 @@ export function PlanDetails({ plan, sections, subtitle, drafts = {}, onChangeDra
           )}
         </div>
       ) : null}
-    </section>
+    </PlanInfo>
   )
-  const checks = (
-    <section className="plan-side-checks">
+  const checks = !showProgress && items.some((item) => item.action) ? (
+    <section className="plan-side-entries" key="entries">
+      <h3>{plan.itemsTitle || '列表'}{subtitle && <span className="plan-side-meta">{subtitle}</span>}</h3>
+      <ol>
+        {items.map((item) => {
+          const loading = busy === `${item.action}:${item.key}`
+          const content = (
+            <span className="plan-side-entry-copy">
+              {item.detail && <span className="plan-side-meta">{item.detail}</span>}
+              <span className="plan-side-entry-label">{item.label}</span>
+            </span>
+          )
+          return (
+            <li key={item.key}>
+              {item.action ? (
+                <ArcoAction
+                  className="mica-arco-row plan-side-entry"
+                  title={item.label}
+                  disabled={Boolean(busy)}
+                  aria-busy={loading}
+                  onClick={() => onRun(item.action, item.key)}
+                >
+                  {content}
+                  {loading ? <Loader2 size={14} className="chat-plugin-spin" /> : <ChevronRight size={14} aria-hidden />}
+                </ArcoAction>
+              ) : content}
+            </li>
+          )
+        })}
+      </ol>
+    </section>
+  ) : (
+    <section className="plan-side-checks" key="checks">
       <h3>
         {plan.itemsTitle || '验收进度'}
         {showProgress && <span>{done} / {items.length}</span>}
@@ -1529,17 +1597,12 @@ export function PlanDetails({ plan, sections, subtitle, drafts = {}, onChangeDra
       </ol>
     </section>
   )
+  // 插入清单时保留各节原来的草稿索引。
+  const blocks = sections.map(info)
+  if (items.length) blocks.splice(sections[0]?.collapsed ? 0 : 1, 0, checks)
   return (
     <div className="plan-side-content mica-config-ui is-embed">
-      {items.length === 0 ? (
-        sections.map(info)
-      ) : (
-        <>
-          {sections.slice(0, 1).map(info)}
-          {checks}
-          {sections.slice(1).map(info)}
-        </>
-      )}
+      {blocks}
     </div>
   )
 }
@@ -1816,9 +1879,10 @@ function PluginPanelDock({
   const sections = useMemo(() => view?.sections || [], [view])
   const statusTone = view?.status?.tone || 'muted'
 
-  // 计划侧栏的每一节要么是正文，要么是表单字段（`fields`）或两者都有；动作/编辑器/表格这类
-  // 归抽屉形态。字段有东西时按表单布局画，字段值随底部计划按钮一起提交（`draftScope`）。
-  const planDetails = view?.plan && sections.every((section) => (section.text || section.fields?.length) && !section.actions && !section.editor && !section.rows && !section.items && !section.markdown)
+  const planDetails = view?.plan && sections.every((section) =>
+    (section.text || section.markdown || section.fields?.length) &&
+    !section.actions && !section.editor && !section.rows && !section.items && !section.table
+  )
 
   // 计划侧栏贴着对话区右侧停靠：左边缘的分隔条拖动改宽度（存 `localStorage`）。
   // 侧栏宽度与对话区让出的边距共用 `.chat-view` 上的同一个 CSS 变量（见 plan-side.css）。
@@ -1985,6 +2049,8 @@ function PluginPanelDock({
           plan={view.plan}
           sections={sections}
           subtitle={view.subtitle}
+          onRun={runAction}
+          busy={busy}
           drafts={drafts}
           onChangeDraft={(scope, key, value) =>
             updateDrafts((previous) => ({ ...previous, [panelDraftKey(scope, key)]: value }))
@@ -2018,7 +2084,7 @@ function PluginPanelDock({
       <header className="chat-plugin-dock-head">
         {/* 标题旁的状态徽标来自共享控件库：套上作用域才拿到 Tag 自己的底色与圆角 */}
         <div className="chat-plugin-dock-title mica-config-ui is-embed">
-          <span>{view?.title || label}</span>
+          <span title={view?.title || label}>{view?.title || label}</span>
           {view?.status && <Tag tone={tagTone(statusTone)}>{view.status.label}</Tag>}
         </div>
         <ArcoAction

@@ -134,18 +134,20 @@ describe('normalizePluginPanelView', () => {
         title: 'Thread',
         itemsTitle: ' 最近做了些什么 ',
         showProgress: false,
-        items: [{ key: 'records/a.md', label: '一次运行', detail: '2026-12-18 17:56', status: 'completed' }],
+        items: [{ key: 'records/a.md', label: '一次运行', detail: '2026-12-18 17:56', status: 'completed', action: ' open ' }],
         actions: [{ id: 'bind', key: 'cloud-data-perf', label: '使用', tone: 'primary' }],
       },
     }).plan!;
     expect(plan.itemsTitle).toBe('最近做了些什么');
+    expect(plan.items[0]).toMatchObject({ key: 'records/a.md', action: 'open' });
     expect(plan.showProgress).toBe(false);
     expect(plan.actions?.[0]).toEqual({ id: 'bind', key: 'cloud-data-perf', label: '使用', tone: 'primary' });
     // 缺省仍是「验收进度」+ 进度条（计划清单的缺省形态）
     const defaultPlan = normalizePluginPanelView({
-      plan: { title: 'Thread', items: [{ label: '一项', status: 'completed' }] },
+      plan: { title: 'Thread', items: [{ label: '一项', status: 'completed', action: 'open' }] },
     }).plan!;
     expect(defaultPlan.itemsTitle).toBeUndefined();
+    expect(defaultPlan.items[0]?.action).toBeUndefined();
     expect(defaultPlan.showProgress).toBeUndefined();
   });
 

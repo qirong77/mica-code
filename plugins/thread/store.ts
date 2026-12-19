@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
 
 /**
@@ -36,7 +36,42 @@ export type Thread = {
   threadMd: string;
   meta: ThreadMeta;
   recent: ThreadRecentEntry[];
+  /** 只在需要交接或翻阅记录时取正文。云端复用同一份文档，绑定不持久化这个读取器。 */
+  records: {
+    read(file: string): string | undefined;
+    list(): string[];
+  };
 };
+
+export function isRecordPath(file: string): boolean {
+  return /^records\/[\w-]+\.md$/.test(file);
+}
+
+function localRecords(dir: string): Thread['records'] {
+  const root = join(dir, 'records');
+  return {
+    read(file) {
+      if (!isRecordPath(file)) return;
+      try {
+        const path = join(dir, file);
+        if (lstatSync(root).isDirectory() && lstatSync(path).isFile()) return readFileSync(path, 'utf8');
+      } catch {
+        // 单条缺失不影响其余记录和 Thread 本身。
+      }
+    },
+    list() {
+      try {
+        if (!lstatSync(root).isDirectory()) return [];
+        return readdirSync(root, { withFileTypes: true })
+          .filter((entry) => entry.isFile())
+          .map((entry) => `records/${entry.name}`)
+          .filter(isRecordPath);
+      } catch {
+        return [];
+      }
+    },
+  };
+}
 
 export type ThreadRecordInput = {
   summary: string;
@@ -126,7 +161,7 @@ export function sectionBody(markdown: string, title: string): string {
 const RECENT_LINE =
   /^-\s+(\d{4}-\d{2}-\d{2} \d{2}:\d{2})\s+·\s+\[([^\]]+)\]\(([^)]+)\)\s+—\s+(.+)$/;
 
-/** `thread.md` 的全部 `## ` 小节（保持原文顺序）。计划侧栏按它铺成一张张小卡片。 */
+/** `thread.md` 的全部 `## ` 小节（保持原文顺序）。 */
 export function parseThreadSections(markdown: string): { title: string; body: string }[] {
   const lines = markdown.split(/\r?\n/);
   const sections: { title: string; body: string }[] = [];
@@ -186,7 +221,7 @@ export function loadThread(home: string, id: string): Thread | undefined {
   if (!meta || meta.id !== id) return undefined;
   const threadMd = readThreadMd(dir);
   if (threadMd === undefined) return undefined;
-  return { id, name: meta.name, dir, threadMd, meta, recent: parseRecentRecords(threadMd) };
+  return { id, name: meta.name, dir, threadMd, meta, recent: parseRecentRecords(threadMd), records: localRecords(dir) };
 }
 
 /**
@@ -206,7 +241,11 @@ export function threadFromFiles(id: string, files: Record<string, string>): Thre
   }
   const meta = parseMetaValue(raw);
   if (!meta || meta.id !== id) return undefined;
-  return { id, name: meta.name, dir: '', threadMd, meta, recent: parseRecentRecords(threadMd) };
+  const records: Thread['records'] = {
+    read: (file) => isRecordPath(file) && Object.hasOwn(files, file) ? files[file] : undefined,
+    list: () => Object.keys(files).filter(isRecordPath),
+  };
+  return { id, name: meta.name, dir: '', threadMd, meta, recent: parseRecentRecords(threadMd), records };
 }
 
 export function listThreads(home: string): Thread[] {
@@ -425,7 +464,7 @@ export function createThread(home: string, threadMd: string, now = new Date()): 
   mkdirSync(join(dir, 'records'), { recursive: true });
   writeAtomic(join(dir, 'thread.md'), parsed.threadMd);
   writeMeta(dir, meta);
-  return { id, name: parsed.name, dir, threadMd: parsed.threadMd, meta, recent: [] };
+  return { id, name: parsed.name, dir, threadMd: parsed.threadMd, meta, recent: [], records: localRecords(dir) };
 }
 
 export function threadTask(thread: Thread): string {

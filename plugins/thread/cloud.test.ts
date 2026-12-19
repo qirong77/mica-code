@@ -5,6 +5,7 @@ import {
 } from '../../apps/session-service/src/http/wireObfuscation.test-helper.js';
 import { resetThreadsTransport, setThreadsTransport, ThreadServiceError } from './cloudClient.js';
 import { CloudThreadRepository, readFilesPath } from './repository.js';
+import { recentHandoff, searchRecords } from './handoff.js';
 import { threadFromFiles } from './store.js';
 
 type Doc = { version: 1; files: Record<string, string> };
@@ -139,6 +140,9 @@ describe('cloud thread repository', () => {
     expect(meta.updatedAt).toBe(new Date(2026, 11, 19, 9, 15).toISOString());
     const thread = await repo.load(THREAD_ID);
     expect(thread?.recent[0]).toMatchObject({ file: result.file, summary: '验证云端写记录' });
+    expect(recentHandoff(thread!)).toMatchObject({ evidence: '24ms → 11ms', leftovers: 'resize 失效' });
+    expect(searchRecords(thread!, 'RESIZE')).toContain(result.file);
+    expect(thread!.records.read('thread.md')).toBeUndefined();
   });
 
   it('retries on 409 revision_conflict and keeps the concurrent writer’s change', async () => {

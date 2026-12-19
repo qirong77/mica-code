@@ -1,4 +1,5 @@
 import { MicaTool, type ToolExecuteCallbacks, type ToolInput } from '@packages/mica-tools/index.js';
+import { searchRecords } from './handoff.js';
 import type { ThreadRepository } from './repository.js';
 import { clip, type ThreadRecordInput } from './store.js';
 import type { ThreadBinding } from './state.js';
@@ -30,12 +31,13 @@ export class ThreadReadTool extends MicaTool {
       [
         '读取当前会话绑定的 Thread 里的一份文本文件（只读）。',
         '不传 path 读 thread.md；传 `records` / `records/` 列记录，传 `records/<文件名>.md` 读某条记录全文；子文档同理。',
-        'thread.md 的快照已经在本轮提示词里；只有需要更细的子文档或过去的记录时才调用。',
+        '接续任务可用 query 从最近 100 条记录中查关键词，按返回的路径读取相关证据和遗留。',
       ].join(''),
       {
         type: 'object',
         properties: {
           path: { type: 'string', description: 'Thread 目录内的相对路径；省略即 thread.md。目录会列出条目。' },
+          query: { type: 'string', description: '按关键词检索历史正文，最多返回 5 条摘要和路径。与 path 二选一。' },
         },
         required: [],
       },
@@ -48,10 +50,17 @@ export class ThreadReadTool extends MicaTool {
     const binding = this.deps.currentBinding(owner);
     if (!binding) return UNBOUND;
     const path = typeof input.path === 'string' ? input.path.trim() : '';
+    const query = typeof input.query === 'string' ? input.query.trim() : '';
+    if (query && path) return '请单独提供 query 或 path。';
+    if (query) {
+      const thread = await this.deps.repo.load(binding.threadId);
+      return thread ? searchRecords(thread, query) : '当前 Thread 不存在或已损坏。';
+    }
     return await this.deps.repo.readPath(binding.threadId, path || 'thread.md');
   }
 
   onToolUseDisplayText(input: ToolInput): string {
+    if (typeof input.query === 'string' && input.query.trim()) return `thread search ${clip(input.query.trim(), 32)}`;
     const path = typeof input.path === 'string' && input.path.trim() ? input.path.trim() : 'thread.md';
     return `thread read ${clip(path, 32)}`;
   }

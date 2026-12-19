@@ -46,7 +46,7 @@ lease 并应用配置后、保存用户输入前执行，供插件观察轮前�
 - 插件日志：`ctx.logger` 自带文件输出，落在 `resolveLogDir()`（与运行时日志同目录），按天分片、按大小轮转。 `pluginLogPath()` 返回该插件实际存在的最新日志；没有记录时返回日志目录，不创建空日志。
 - 本地使用统计：`createPluginExperience(ctx)` 输出版本化的 `plugin:experience` 元数据事件，白名单限制字段、哈希化会话键，不记录正文、路径和地址；插件设置 `telemetry: "false"` 可立即停记。`summarizePluginExperience(lines, { since?, plugin? })` 只读聚合 JSONL，按插件版本分组、按 eventId 去重。导出脚本和口径见 [会话体验卡与埋点](../../docs/plugin-experience.md)。
 - 桌面共享容器额外覆盖随包 card/page/launcher 的实际可见曝光、通用控件点击与页面关闭；视图预取/轮询不算曝光，未能确认 visibility-v2 时不补造曝光。前端只发固定 event/surface/action，host 从清单绑定插件版本并过滤字段。
-- 计划侧栏的 `PluginPanelPlan.actions` 使用宿主共享按钮，可用 `play`、`pause`、`stop` 等图标搭配 `label` 显示动作。
+- 计划侧栏的 `PluginPanelPlan.actions` 使用宿主共享按钮，可用 `play`、`pause`、`stop` 等图标搭配 `label` 显示动作。`PluginPanelPlan.showProgress` 为 `false` 时，`PluginPanelPlanItem.action` 指定点击整行触发的动作，宿主同时回传行 `key`。计划分区支持 `markdown` 和 `collapsed`。
 - 面板摘要卡：`PluginPanelView.cards` 在输入框上方展示紧凑摘要（每插件最多 3 张），动作走既有面板通道；`revision` 和动作 `key` 由插件配合校验。可选 `impressionAction` 由宿主在可见展示时触发，轮询视图不算曝光。卡片样式和控件由宿主统一提供。
 - 插件健康：`ctx.health.report()` 通过固定 issueKey 隔离后台任务、hook、skill、配置、依赖与业务任务；成功兄弟处理器、setup 或其他健康宿主不清除已报告故障。 原子写入 `$MICA_HOME/plugin-health/<id>.json`，配置页据此显示「正常 / 待配置 / 运行出错」。只有插件运行状态写这里；缺宿主能力与装配失败分别由 manager 记入 `setupReport()` / `plugin-status.json` 的 `skipped` 与 `failed`，不进健康文件。成功装配不清除已有运行故障，恢复由插件自己上报。记录（含钩子失败）带当前插件版本，读的一方传 `version` 就只认这一版写的（升级后旧结论自动失效）。
 - `PluginHealthInput.issueKey?` 为固定问题标识，缺省 `runtime`；文件使用 `schemaVersion: 2` 的 `issues` 映射。`read()` 聚合最高严重度、`read(key)` 查一项；`report({level:'ok',...})` 和 `clear(key?)` 只恢复指定项，不隐式清全部。LLM 自动降级独立记在 `llm:degraded`，只有原目标/有效新配置请求成功才恢复，缓存降级请求成功不算恢复。旧单条健康形态不解析。

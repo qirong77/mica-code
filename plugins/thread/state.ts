@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { handoffSnapshot } from './handoff.js';
 import { clip, type Thread } from './store.js';
 
 /**
@@ -28,7 +29,7 @@ export const MAX_SNAPSHOT_CHARS = 6000;
 export const SNAPSHOT_REFRESH_MS = 60 * 60 * 1000;
 
 export function makeBinding(thread: Thread, now = new Date()): ThreadBinding {
-  const snapshot = clip(thread.threadMd, MAX_SNAPSHOT_CHARS);
+  const snapshot = clip(handoffSnapshot(thread), MAX_SNAPSHOT_CHARS);
   const snapshotHash = createHash('sha256').update(snapshot).digest('hex').slice(0, 12);
   return {
     version: 1,

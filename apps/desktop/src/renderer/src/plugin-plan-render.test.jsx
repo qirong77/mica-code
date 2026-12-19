@@ -30,6 +30,28 @@ test('侧栏显示进度、证据、统计和操作，忙碌时禁用操作', ()
   expect(renderToStaticMarkup(<PlanSidebarActions plan={{ ...plan, actions: [] }} />)).toBe('')
 })
 
+test('普通列表按行打开详情，折叠资料不抢首屏，动作进行中不重复触发', () => {
+  const html = renderToStaticMarkup(
+    <PlanDetails
+      plan={{ title: '历史', itemsTitle: '最近记录', showProgress: false, items: [
+        { key: 'a', label: '已查明原因', detail: '10:32', action: 'open' }
+      ] }}
+      sections={[{ title: '参考资料', subtitle: '3 项', collapsed: true, markdown: '资料正文' }]}
+      subtitle="共 12 条"
+      busy="open:a"
+    />
+  )
+  expect(html.indexOf('最近记录')).toBeLessThan(html.indexOf('参考资料'))
+  expect(html).toContain('共 12 条')
+  expect(html).toContain('已查明原因')
+  expect(html).toContain('aria-busy="true"')
+  expect(html).toMatch(/<button[^>]*disabled/)
+  expect(html).toContain('aria-expanded="false"')
+  expect(html).not.toContain('资料正文')
+  expect(html).not.toContain('待完成')
+  expect(html).not.toContain('<progress')
+})
+
 test('侧栏使用共享 small 按钮，图标和操作名同时可见', () => {
   const actions = [
     { id: 'start', label: '开始', tone: 'primary', icon: 'play' },

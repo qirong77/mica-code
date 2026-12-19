@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { normalizePluginPanelView, type PluginPanelActionResult } from '@packages/mica-plugin/index.js';
+import { automaticSummary, recentHandoff, searchRecords } from './handoff.js';
 import { createThreadPanel } from './panel.js';
 import { LocalThreadRepository } from './repository.js';
 import setup from './index.js';
@@ -171,6 +172,36 @@ describe('thread binding and /thread arguments', () => {
 });
 
 describe('thread prompt', () => {
+  it('自动补记摘录结论，留出明确的中断和无答复状态', () => {
+    expect(automaticSummary('## 进度\n- **42** 项通过\n```sh\nprivate\n```', 'completed')).toBe('自动记录：42 项通过');
+    expect(automaticSummary('', 'aborted')).toContain('本轮中断。未取得本轮答复');
+    expect(automaticSummary('一'.repeat(500), 'error')).toHaveLength(200);
+  });
+
+  it('只增强快照，保留手写遗留与索引，不把已完成的上一条遗留搬到后续轮次', () => {
+    const dir = home();
+    seed(dir);
+    const id = 'cloud-data-perf';
+    const original = loadThread(dir, id)!;
+    const binding = makeBinding(original);
+    expect(binding.snapshot).toContain('上次依据（节选） 断连场景');
+    expect(binding.snapshot).toContain('上次遗留（节选） 面板冷启动');
+    expect(parseRecentRecords(binding.snapshot)).toEqual(original.recent);
+    expect(loadThread(dir, id)!.threadMd).toEqual(original.threadMd);
+    appendRecord(dir, id, {
+      summary: '自动记录：继续吧', done: '本轮（被中断）模型未调用 thread_record_write',
+      evidence: '本轮最后答复（节选）：\n## 进展\n已验证 **19** 项。\n## 后续\n检查日志。',
+      leftovers: '自动记录未总结；下一次运行可补充或更正。',
+    });
+    const thread = loadThread(dir, id)!;
+    expect(recentHandoff(thread).leftovers).toBe('');
+    const next = makeBinding(thread);
+    expect(next.snapshot).toContain('自动记录：本轮中断。已验证 19 项。');
+    expect(next.snapshot).not.toContain('上次遗留（节选）');
+    expect(next.snapshot).toContain('## 遗留事项');
+    expect(thread.threadMd).toContain('自动记录：继续吧');
+  });
+
   it('renders nothing when unbound and injects snapshot + rules when bound', () => {
     expect(renderThreadPrompt(undefined)).toBe('');
     const dir = home();
@@ -213,6 +244,9 @@ describe('thread tools', () => {
     helper.setBinding(makeBinding(loadThread(dir, 'cloud-data-perf')!));
     expect(await tool.execute({}, { context: owner })).toContain('# 云服务端数据性能优化');
     expect(await tool.execute({ path: 'records' }, { context: owner })).toContain('2026-12-18-1756-eqjqrh.md');
+    expect(await tool.execute({ query: '断连时租约' }, { context: owner })).toContain('records/2026-12-18-1756-eqjqrh.md');
+    expect(await tool.execute({ query: '未匹配的词' }, { context: owner })).toContain('未找到匹配');
+    expect(await tool.execute({ query: '查询', path: 'records' }, { context: owner })).toContain('单独');
     expect(await tool.execute({ path: '../x' }, { context: owner })).toContain('路径越界');
   });
 
@@ -336,13 +370,13 @@ describe('thread panel', () => {
     expect(lockedNew.message).toContain('已固定');
   });
 
-  it('bound: 侧栏是填好的模板（禁用输入框带值）+ 记录清单，不再出摘要卡', async () => {
+  it('bound: 交接与可点记录优先，任务资料默认收起', async () => {
     const dir = home();
     seed(dir);
     const panel = panelFor(dir, makeBinding(loadThread(dir, 'cloud-data-perf')!));
     const view = normalizePluginPanelView(await panel.handler.view({ role: 'default' }))!;
-    expect(view.subtitle).toBe('3 条运行记录');
-    expect(view.status).toMatchObject({ label: '云服务端数据性能优化', tone: 'accent' });
+    expect(view.subtitle).toBe('共 3 条');
+    expect(view.title).toBe('云服务端数据性能优化');
     expect(view.cards).toBeUndefined();
     expect(view.plan?.itemsTitle).toBe('最近记录');
     // 已绑定的侧栏不自动展开：选已有 Thread 后由标签开关，不弹抽屉
@@ -354,29 +388,16 @@ describe('thread panel', () => {
       detail: '2026-12-18 17:56',
       status: 'completed',
     });
-    // 保存后的侧栏是一张「填好的模板」：新建表单的四只输入框原样保留、只是禁用并带上值
-    const [basic, ...rest] = view.sections || [];
-    expect(basic?.title).toBe('基本信息');
-    expect(basic?.fields?.map((field) => [field.key, field.label, field.disabled])).toEqual([
-      ['name', '名称', true],
-      ['goal', '目标', true],
-      ['paths', '运行路径', true],
-      ['constraints', '约束与验证', true],
-    ]);
-    expect(basic?.fields?.[0]?.value).toBe('云服务端数据性能优化');
-    expect(basic?.fields?.[1]?.value).toContain('优化 mica-code 桌面端与云端会话服务');
-    expect(basic?.fields?.[2]?.value).toContain('主仓库：/Users/qironglin/Desktop/mica-code');
-    expect(basic?.fields?.[3]?.value).toContain('只改有日志证据的问题');
-    // 其余小节（遗留事项、资源）也按模板铺开：分区标题 + 一只无标签的禁用字段
-    expect(rest.map((section) => section.title)).toEqual(['遗留事项', '资源']);
-    expect(rest.every((section) => section.fields?.length === 1 && section.fields[0]?.disabled === true)).toBe(true);
-    // bullet 小节按列表项展示（type: 'list'），值是一行一项
-    expect(rest.every((section) => section.fields?.[0]?.type === 'list')).toBe(true);
-    expect(rest[0]?.fields?.[0]?.value).toContain('轮询间隔 2s → 3s');
-    expect(basic?.fields?.[2]?.value?.split('\n').length).toBeGreaterThan(1);
-    expect(view.sections?.every((section) => !section.markdown && !section.items)).toBe(true);
-    // 已绑定后会话固定：底部只有「最新记录」，没有退出或切换
-    expect(view.plan?.actions?.map((action) => action.id)).toEqual(['latest']);
+    expect(view.plan?.items.every((item) => item.action === 'record')).toBe(true);
+    const [handoff, ...rest] = view.sections || [];
+    expect(handoff?.title).toBe('上次遗留');
+    expect(handoff?.text).toContain('面板冷启动');
+    expect(rest.map((section) => section.title)).toEqual(['目标', '运行路径', '约束与验证', '遗留事项', '资源']);
+    expect(rest.every((section) => section.collapsed && !section.fields && section.markdown)).toBe(true);
+    expect(rest[1]?.subtitle).toBe('6 项');
+    expect(rest[1]?.markdown).toContain('主仓库：/Users/qironglin/Desktop/mica-code');
+    expect(rest[3]?.subtitle).toBe('手动维护');
+    expect(view.plan?.actions).toBeUndefined();
     // 「+」菜单二级菜单：回显固定的那一项（不可点），「新建」仍在、只是禁用；没有退出或切换到别的 Thread
     expect(view.submenu?.items).toEqual([
       { action: 'bind', key: 'cloud-data-perf', label: '云服务端数据性能优化', hint: '已固定', selected: true, disabled: true },
@@ -386,13 +407,14 @@ describe('thread panel', () => {
     expect(view.tag).toEqual({ label: '云服务端数据性能优化', title: 'Thread · 本会话已固定，不能更换；点击开/关侧栏' });
   });
 
-  it('latest 打开最新一条记录；已绑定的会话不能退出或换 Thread', async () => {
+  it('record 按原路径打开选中的一条记录；已绑定的会话不能退出或换 Thread', async () => {
     const dir = home();
     seed(dir);
     seedThread(dir, 'other-thread', '另一个线程');
     const panel = panelFor(dir, makeBinding(loadThread(dir, 'cloud-data-perf')!));
-    const dialog = (await panel.handler.action({ action: 'latest' })) as PluginPanelActionResult;
-    expect(dialog.dialog?.title).toBe('2026-12-18-1756-eqjqrh.md');
+    const dialog = (await panel.handler.action({ action: 'record', key: 'records/2026-12-18-1756-eqjqrh.md' })) as PluginPanelActionResult;
+    expect(dialog.dialog?.title).toBe('2026-12-18 17:56');
+    expect(dialog.dialog?.subtitle).toContain('20261218T095030Z-eqjqrh');
     expect(dialog.dialog?.markdown).toContain('断连时租约轮询');
     const off = (await panel.handler.action({ action: 'off' })) as PluginPanelActionResult;
     expect(off.message).toContain('固定');
@@ -403,6 +425,39 @@ describe('thread panel', () => {
     const again = (await panel.handler.action({ action: 'bind', key: 'cloud-data-perf' })) as PluginPanelActionResult;
     expect(again.message).toContain('已进入 Thread');
     expect(panel.binding()?.threadId).toBe('cloud-data-perf');
+  });
+
+  it('总数与最近五条分开，按文件名翻到更早记录，禁止打开无关路径', async () => {
+    const dir = home();
+    seed(dir);
+    const id = 'cloud-data-perf';
+    const panel = panelFor(dir, makeBinding(loadThread(dir, id)!));
+    for (let i = 0; i < 6; i++) {
+      appendRecord(dir, id, { summary: `进展 ${i}`, done: '完成测试', leftovers: '无' }, { now: new Date(2026, 11, 20) });
+    }
+    const view = normalizePluginPanelView(await panel.handler.view({ role: 'default' }));
+    expect(view.subtitle).toBe('共 9 条');
+    expect(view.plan?.items).toHaveLength(5);
+    expect(view.sections?.[0]).toMatchObject({ title: '目标', collapsed: true });
+    const open = (key?: string) => panel.handler.action({ action: 'record', key }) as Promise<PluginPanelActionResult>;
+    const fifth = await open(view.plan!.items[4]!.key);
+    const sixth = await open(fifth.dialog?.actions?.[0]?.key);
+    expect(sixth.dialog?.markdown).toContain('完成测试');
+    expect(sixth.dialog?.actions?.[1]?.key).toBe(view.plan!.items[4]!.key);
+    expect(sixth.dialog?.actions?.[0]?.key).toBe('records/2026-12-18-1756-eqjqrh.md');
+    expect((await open('records/missing.md')).message).toContain('缺失');
+    for (const key of ['thread.md', 'records/../thread.md', 'records/meta.json', '/records/test.md']) {
+      expect((await open(key)).message).toContain('无效');
+    }
+    expect(searchRecords(loadThread(dir, id)!, '完成测试').match(/records\//g)).toHaveLength(5);
+  });
+
+  it('空记录不伪造待办，隐藏未填写的字段', async () => {
+    const panel = panelFor(home());
+    await panel.handler.action({ action: 'create', values: { name: '空白任务' } });
+    const view = normalizePluginPanelView(await panel.handler.view({ role: 'default' }));
+    expect(view.plan?.items).toEqual([]);
+    expect(view.sections).toEqual([{ title: '最近记录', text: '暂无记录。第一轮结束后会显示在这里。' }]);
   });
 
   it('surfaces a missing thread directory instead of throwing', async () => {
@@ -439,7 +494,7 @@ describe('thread panel', () => {
     const view = normalizePluginPanelView(await handler.view({ role: 'default' }))!;
     expect(repo.list).toHaveBeenCalledTimes(1);
     expect(repo.load).not.toHaveBeenCalled();
-    expect(view.status).toMatchObject({ label: '云服务端数据性能优化', tone: 'accent' });
+    expect(view.title).toBe('云服务端数据性能优化');
     expect(view.sections?.some((section) => section.title === '文件缺失')).toBe(false);
   });
 
@@ -511,6 +566,7 @@ describe('thread plugin setup', () => {
     >();
     const submitted: { text: string; options: Record<string, unknown> }[] = [];
     const shown: string[] = [];
+    const messages = [{ role: 'assistant', content: '这一轮的最后答复' }];
     const ctx = {
       pluginId: 'thread',
       paths: { home: dir, config: dir, plugins: join(dir, 'plugins') },
@@ -522,7 +578,7 @@ describe('thread plugin setup', () => {
       session: {
         captureOwner: () => owner,
         describe: () => ({ id: '20261219T011500Z-abc123' }),
-        messages: () => [{ role: 'assistant', content: '这一轮的最后答复' }],
+        messages: () => messages,
       },
       tools: {
         register: (tool: { name: string }) => {
@@ -592,7 +648,7 @@ describe('thread plugin setup', () => {
     // 3) 绑定后的普通一轮：模型没写记录 → 兜底写一条
     await after({ owner, outcome: 'completed', input: { text: '修一下列表滚动' } });
     const fallback = loadThread(dir, 'cloud-data-perf')!.recent[0]!;
-    expect(fallback.summary).toContain('自动记录：修一下列表滚动');
+    expect(fallback.summary).toContain('自动记录：这一轮的最后答复');
     expect(readThreadPath(dir, 'cloud-data-perf', fallback.file)).toContain('这一轮的最后答复');
 
     // 4) 模型调用 thread_record_write 后，本轮不再兜底
@@ -634,6 +690,12 @@ describe('thread plugin setup', () => {
     expect(refreshed.snapshotHash).not.toBe(bound.snapshotHash);
     expect(refreshed.boundAt).toBe(bound.boundAt);
     expect(renderThreadPrompt(refreshed)).toContain('模型写的记录');
+
+    messages.push({ role: 'user', content: '新的请求' });
+    await after({ owner, outcome: 'aborted', input: { text: '新的请求' } });
+    const interrupted = loadThread(dir, 'cloud-data-perf')!.recent[0]!;
+    expect(interrupted.summary).toContain('本轮中断');
+    expect(readThreadPath(dir, 'cloud-data-perf', interrupted.file)).not.toContain('这一轮的最后答复');
 
     if (envBefore.MICA_HOME === undefined) delete process.env.MICA_HOME;
     else process.env.MICA_HOME = envBefore.MICA_HOME;

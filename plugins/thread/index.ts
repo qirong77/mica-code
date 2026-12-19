@@ -1,5 +1,6 @@
 import type { PluginContext } from '@packages/mica-plugin/index.js';
 import type { RuntimeTurnAfterHookEvent, RuntimeTurnBeforeHookEvent } from '@packages/mica-runtime/index.js';
+import { automaticSummary } from './handoff.js';
 import { createThreadPanel } from './panel.js';
 import { renderThreadPrompt, THREAD_PROMPT_ORDER } from './prompt.js';
 import { createThreadRepository } from './repository.js';
@@ -40,7 +41,7 @@ function messageText(content: unknown): string {
  * - 读：绑定后把快照 + 操作约定注入提示词，工具 `thread_read` 按需读子文档与记录；
  * - 写：`thread_record_write` 写一条 record 并刷新 thread.md 的「最近记录」；
  *   模型未写时 `turn:after` 自动补记一条；
- * - 界面：输入框「+」菜单的 Thread 面板（选择 / 查看 / 编辑 / 退出）与输入框上方摘要卡；
+ * - 界面：输入框下方的标签开关侧栏，可查看交接信息、记录和任务资料；
  * - 入口：桌面从输入框左下角「+」菜单 → Thread（二级菜单/侧栏）选择，选后本会话固定；
  *   CLI 用 `/thread <名字> [要求]` 命令启动，`/thread` 看状态、`/thread list` 列出全部。
  */
@@ -255,11 +256,12 @@ export default function setup(ctx: PluginContext): void {
           const userText = oneLine(event.input.text || event.input.displayText || '');
           const sessionId = ctx.session?.describe(owner)?.id;
           const messages = ctx.session?.messages(owner) ?? [];
-          const lastAssistant = [...messages].reverse().find((message) => message.role === 'assistant');
-          const reply = messageText(lastAssistant?.content).trim();
+          // 中断时可能还没有答复，不能把上一轮的结论补记到本轮。
+          const last = messages.findLast((message) => message.role !== 'notice');
+          const reply = last?.role === 'assistant' ? messageText(last.content).trim() : '';
           const outcomeLabel =
             event.outcome === 'completed' ? '正常完成' : event.outcome === 'aborted' ? '被中断' : '出错';
-          const summary = clip(`自动记录：${userText || '本轮未总结'}`, 200);
+          const summary = automaticSummary(reply, event.outcome);
           try {
             await repo.appendRecord(
               binding.threadId,
@@ -298,7 +300,7 @@ export default function setup(ctx: PluginContext): void {
     ),
   );
 
-  // 6) 桌面面板：输入框「+」菜单的 Thread 行打开它；绑定后输入框上方显示摘要卡。
+  // 6) 桌面面板：从「+」菜单绑定，由输入框下方标签打开。
   const panelHandler = createThreadPanel({
     repo,
     currentBinding: () => bindingAt(),

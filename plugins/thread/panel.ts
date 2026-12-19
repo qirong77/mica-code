@@ -1,8 +1,7 @@
 import type {
-  PluginPanelAction,
+  PluginPanelDialogAction,
   PluginPanelActionInput,
   PluginPanelActionResult,
-  PluginPanelField,
   PluginPanelHandler,
   PluginPanelPlanItem,
   PluginPanelSection,
@@ -10,10 +9,13 @@ import type {
   PluginPanelSubmenuItem,
   PluginPanelView,
 } from '@packages/mica-plugin/index.js';
+import { orderedRecords, recentHandoff } from './handoff.js';
 import type { ThreadRepository } from './repository.js';
 import type { ThreadBinding } from './state.js';
 import {
   clip,
+  isRecordPath,
+  MAX_READ_CHARS,
   oneLine,
   parseRecentRecords,
   parseThreadSections,
@@ -40,25 +42,39 @@ function taskLine(thread: Thread): string {
   return clip(first || `${thread.recent.length} 条运行记录`, 120);
 }
 
-function recordItems(entries: ThreadRecentEntry[], fallbackText: string): PluginPanelPlanItem[] {
-  if (!entries.length) {
-    return [{ key: 'empty', label: fallbackText, status: 'pending' }];
-  }
-  return entries.map((entry) => ({
-    key: entry.file,
-    label: clip(entry.summary, 160),
-    detail: entry.time,
-    status: 'completed' as const,
-  }));
+function recordItems(entries: ThreadRecentEntry[], available: boolean): PluginPanelPlanItem[] {
+  return entries.map((entry) => {
+    const auto = entry.summary.startsWith('自动记录：');
+    return {
+      key: entry.file,
+      label: clip(entry.summary.replace(/^自动记录：/, '') || '未总结', 160),
+      detail: `${entry.time}${auto ? ' · 自动补记' : ''}`,
+      status: 'completed',
+      ...(available && isRecordPath(entry.file) ? { action: 'record' } : {}),
+    };
+  });
 }
 
 const RECENT_TITLE = '最近记录';
-/** 新建表单里那三只输入框对应的 thread.md 小节（第一只「名称」在 meta.json 里）。 */
-const TEMPLATE_FIELDS = [
-  { key: 'goal', label: '目标', section: '目标', placeholder: '未填写', type: 'text' },
-  { key: 'paths', label: '运行路径', section: '运行路径', placeholder: '未填写', type: 'list' },
-  { key: 'constraints', label: '约束与验证', section: '约束与验证', placeholder: '未填写', type: 'text' },
-] as const;
+
+function recordDialog(thread: Thread, file: string): PluginPanelActionResult {
+  const content = thread.records.read(file);
+  if (!content) return { message: '这条记录已缺失或无法读取。' };
+  const files = orderedRecords(thread);
+  const index = files.indexOf(file);
+  const actions: PluginPanelDialogAction[] = [];
+  if (index >= 0 && index + 1 < files.length) actions.push({ id: 'record', key: files[index + 1]!, label: '更早一条' });
+  if (index > 0) actions.push({ id: 'record', key: files[index - 1]!, label: '更新一条' });
+  const heading = /^# (\d{4}-\d{2}-\d{2} \d{2}:\d{2})(?: · (.+))?\r?\n/.exec(content);
+  return {
+    dialog: {
+      title: heading?.[1] ?? '运行记录',
+      subtitle: [thread.name, heading?.[2]].filter(Boolean).join(' · '),
+      markdown: clip(content.slice(heading?.[0].length ?? 0).trim() || content, MAX_READ_CHARS),
+      actions,
+    },
+  };
+}
 
 /** 「运行路径」小节是 bullet 列表（也接受没有 `- ` 前缀的纯行）：拆成一项一项。 */
 function pathItems(body: string): string[] {
@@ -118,85 +134,46 @@ async function boundView(
     }
   }
   const threadMd = thread?.threadMd ?? binding.snapshot;
-  const entries = thread ? thread.recent : parseRecentRecords(threadMd);
-  const parsed = parseThreadSections(threadMd);
-  const bodyOf = (title: string) => parsed.find((section) => section.title === title)?.body ?? '';
-  // 保存之后的侧栏是一张「填好的模板」：新建表单那几只输入框原样保留、只是禁用，
-  // 值来自 thread.md 与 meta.json；其余小节（遗留事项、资源…）也按模板字段铺开。
-  const basicFields: PluginPanelField[] = [
-    {
-      key: 'name',
-      label: '名称',
-      value: clip(thread?.name ?? binding.name, 60),
-      placeholder: '未填写',
-      disabled: true,
-    },
-    ...TEMPLATE_FIELDS.map((field) => {
-      const body = bodyOf(field.section);
-      // 正文是 bullet 列表的小节（示例里的「约束与验证」就是这样）也按列表项铺开；
-      // 运行路径始终是列表。
-      const list = field.type === 'list' || /^\s*[-*]\s+/.test(body.trim());
-      const value = list ? pathItems(body).join('\n') : clip(body, 4000);
-      return {
-        key: field.key,
-        label: field.label,
-        type: list ? ('list' as const) : ('text' as const),
-        value: clip(value, 4000),
-        placeholder: field.placeholder,
-        disabled: true,
-      };
-    }),
-  ];
-  const sections: PluginPanelSection[] = [{ title: '基本信息', fields: basicFields }];
-  for (const section of parsed) {
-    if (section.title === RECENT_TITLE || !section.body) continue;
-    if (TEMPLATE_FIELDS.some((field) => field.section === section.title)) continue;
-    // bullet 小节（遗留事项、资源…）也按列表项展示；其余照旧是一块禁用正文。
-    const list = /^\s*[-*]\s+/.test(section.body);
-    const field: PluginPanelField = list
-      ? { key: 'body', label: '', type: 'list', value: clip(pathItems(section.body).join('\n'), 4000), disabled: true }
-      : { key: 'body', label: '', value: clip(section.body, 4000), disabled: true };
-    sections.push({ title: clip(section.title, 60), fields: [field] });
-  }
+  const { entries, leftovers } = thread ? recentHandoff(thread) : { entries: parseRecentRecords(threadMd), leftovers: '' };
+  const name = thread?.name ?? binding.name;
+  const sections: PluginPanelSection[] = [];
   if (!thread) {
-    sections.push(
-      readError
-        ? {
-            title: '读取失败',
-            text: `读取 thread「${binding.threadId}」失败：${readError}。上面显示的是注入提示词的快照。`,
-          }
-        : {
-            title: '文件缺失',
-            text: `找不到 thread「${binding.threadId}」的文件（thread.md 或 meta.json 缺失、损坏，或云端没有这份 thread）。上面显示的是注入提示词的快照；把文件补回来即可恢复。`,
-          },
-    );
+    sections.push({
+      title: readError ? '读取失败' : '文件缺失',
+      text: `${readError || '找不到这份 Thread。'} 当前显示绑定时的快照。`,
+    });
+  } else if (leftovers) {
+    sections.push({ title: '上次遗留', text: clip(leftovers, 100) });
+  } else if (!entries.length) {
+    sections.push({ title: RECENT_TITLE, text: '暂无记录。第一轮结束后会显示在这里。' });
   }
-
-  // 会话的 Thread 已固定：底部只有「最新记录」，没有退出或切换（要换 Thread 请新开会话）。
-  const actions: PluginPanelAction[] = [];
-  if (entries.length) actions.push({ id: 'latest', label: '最新记录', icon: 'external' });
-
+  for (const { title, body } of parseThreadSections(threadMd)) {
+    if (title === RECENT_TITLE || !body || body === '-' || body === '（未填写）') continue;
+    const count = body.match(/^[-*]\s+/gm)?.length;
+    sections.push({
+      title: clip(title, 60),
+      ...(title === '遗留事项' ? { subtitle: '手动维护' } : count ? { subtitle: `${count} 项` } : {}),
+      markdown: body,
+      collapsed: entries.length > 0 || title !== '目标',
+    });
+  }
   return {
-    title: 'Thread',
-    subtitle: entries.length ? `${entries.length} 条运行记录` : '',
-    status: { label: clip(binding.name, 40), tone: thread ? 'accent' : 'warn' },
+    title: name,
+    subtitle: thread ? `共 ${thread.meta.recordCount} 条` : '快照',
+    ...(!thread ? { status: { label: '快照', tone: 'warn' as const } } : {}),
     sections,
     plan: {
       title: 'Thread',
-      status: clip(binding.name, 40),
-      tone: thread ? 'accent' : 'warn',
-      // 已绑定的侧栏由输入框下方的 Thread 标签开关，不在视图首次出现时自动弹开
-      // （选已有 Thread 只绑定，新建时才由宿主打开新建表单）。
+      status: clip(name, 40),
       defaultOpen: false,
       itemsTitle: RECENT_TITLE,
       showProgress: false,
-      items: recordItems(entries, '暂无记录，本轮结束时写入'),
-      actions,
+      items: recordItems(entries, Boolean(thread)),
     },
     submenu: menuForThreads(threads, binding),
     // 输入框下方动作栏的小标签（角色选择器旁边）：显示当前 Thread 名，点了打开这个侧栏。
     // 图标用插件清单里的图标（宿主在 tag.icon 缺省时回退到 panel.icon）
-    tag: { label: clip(binding.name, 40), title: 'Thread · 本会话已固定，不能更换；点击开/关侧栏' },
+    tag: { label: clip(name, 40), title: 'Thread · 本会话已固定，不能更换；点击开/关侧栏' },
   };
 }
 
@@ -325,21 +302,15 @@ export function createThreadPanel(deps: ThreadPanelDeps): PluginPanelHandler {
       return { message: `当前会话的 Thread 已固定为「${binding.name}」，本会话内不能退出或更换。` };
     }
     if (!binding) return { message: '当前会话没有绑定 Thread。' };
-    if (id === 'latest') {
-      let thread: Thread | undefined;
-      let readError = '';
+    if (id === 'record') {
+      if (!key || !isRecordPath(key)) return { message: '记录路径无效。' };
       try {
-        thread = await deps.repo.load(binding.threadId);
+        const thread = await deps.repo.load(binding.threadId);
+        if (!thread) return { message: '找不到当前 Thread。' };
+        return recordDialog(thread, key);
       } catch (error) {
-        readError = error instanceof Error ? error.message : String(error);
+        return { message: `读取记录失败，${error instanceof Error ? error.message : String(error)}` };
       }
-      if (readError) return { message: `读取 Thread 失败：${readError}` };
-      const entries = thread ? thread.recent : parseRecentRecords(binding.snapshot);
-      const file = entries[0]?.file;
-      if (!file) return { message: '暂无运行记录。' };
-      const content = await deps.repo.readPath(binding.threadId, file);
-      const title = file.split('/').pop() || file;
-      return { dialog: { title, subtitle: `${binding.name} · ${file}`, markdown: content } };
     }
     return { message: `未知操作：${id}` };
   };
