@@ -407,8 +407,19 @@ describe('app.css 颜色 token 主题契约', () => {
     expect(surface).toContain('border-radius: 6px')
     expect(surface).toContain('var(--popup-shadow)')
     expect(shared).toContain("html[data-appearance='light'] .mica-picker-surface")
-    for (const file of ['ChatView.jsx', 'QuickPickDialog.jsx', 'ChatPromptTimeline.jsx', 'SessionQuickOpen.jsx']) {
-      expect(readFileSync(resolve(RENDERER_DIR, file), 'utf8')).toContain('mica-picker-surface')
+    for (const file of [
+      'ChatView.jsx',
+      'QuickPickDialog.jsx',
+      'ChatPromptTimeline.jsx',
+      'SessionQuickOpen.jsx',
+      'FloatingMenu.jsx',
+      'ConversationMenu.jsx'
+    ]) {
+      const source = readFileSync(resolve(RENDERER_DIR, file), 'utf8')
+      expect(source, `${file} 取共享浮层皮肤`).toContain('mica-picker-surface')
+      // 旧的两份浮层皮肤（面板底 + blur + 大投影）不再保留：所有菜单同底色、同描边。
+      expect(source, `${file} 不再手写旧菜单皮肤`).not.toContain('bg-panel/98')
+      expect(source, `${file} 不再手写大投影`).not.toContain('shadow-2xl')
     }
   })
 

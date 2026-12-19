@@ -194,3 +194,41 @@
     opacity: 1;
   }
 }
+
+/* 标记二级菜单的选项行：悬浮 / 键盘聚焦时整行（含行尾删除按钮）一起高亮，
+   选项按钮本身保持透明，不再只亮到删除按钮左边为止。 */
+.annotation-menu-row {
+  border-radius: 4px;
+  transition: background-color var(--motion-fast) var(--ease-soft);
+}
+
+.annotation-menu-row:hover,
+.annotation-menu-row:focus-within {
+  background: var(--mica-arco-raised, var(--color-panel-hi));
+}
+
+.annotation-menu-option .arco-btn.mica-arco-row:hover,
+.annotation-menu-option .arco-btn.mica-arco-row:focus-visible {
+  background: transparent;
+}
+
+/* 行尾删除：固定 28px 点击区、与菜单右缘留一点距离；图标放大并提高默认对比度，
+   悬浮时给独立底色与危险色，避免和整行高亮糊在一起。 */
+.annotation-menu-row .annotation-menu-remove {
+  width: 28px;
+  height: 28px;
+  flex: none;
+  margin-right: 2px;
+  padding: 0;
+  border-radius: 4px;
+  color: var(--color-fg-muted);
+  transition:
+    background-color var(--motion-fast) var(--ease-soft),
+    color var(--motion-fast) var(--ease-soft);
+}
+
+.annotation-menu-row .annotation-menu-remove:hover,
+.annotation-menu-row .annotation-menu-remove:focus-visible {
+  background: var(--color-overlay-strong);
+  color: var(--color-danger);
+}

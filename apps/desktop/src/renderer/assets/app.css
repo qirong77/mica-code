@@ -2628,48 +2628,52 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
   color: var(--color-fg-faint);
 }
 
-/* 排队消息唯一的显现位置（对话里不再重复画一条）：每条一张卡，卡片竖排、内部滚动。 */
+/* 排队消息唯一的显现位置（对话里不再重复画一条）：靠右的「待发送气泡」，沿用用户消息
+   靠右的气泡语法；暖色只用来标出「还没发出去」，不再画横贯对话区的警示带，也不在
+   底带里再套一层边框卡片。 */
 .chat-queue-dock {
   display: flex;
-  max-height: 148px;
+  max-height: 168px;
   flex-direction: column;
-  gap: 5px;
+  align-items: flex-end;
+  gap: 6px;
   overflow-y: auto;
-  border-top: 1px solid color-mix(in srgb, var(--color-warn) 18%, transparent);
-  border-bottom: 1px solid color-mix(in srgb, var(--color-warn) 12%, transparent);
-  background: color-mix(in srgb, var(--color-warn) 10%, var(--color-canvas));
-  padding: 6px 9px;
+  padding: 2px 0;
   font-family: var(--chat-font);
   font-size: var(--chat-text-size);
   line-height: 1.35;
 }
 
 .chat-queue-dock-item {
+  display: flex;
+  max-width: 88%;
   min-width: 0;
-  border: 1px solid color-mix(in srgb, var(--color-warn) 24%, transparent);
-  border-radius: 6px;
-  background: color-mix(in srgb, var(--color-warn) 6%, transparent);
-  padding: 5px 8px 6px;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
   color: var(--color-fg);
 }
 
-/* 头部一行到底、动作组钉在右侧：窄窗口里先压芯片（省略号），正文另起一行换行。 */
+/* 气泡上方的一行状态 / 时机 / 撤回动作，全部靠右与气泡右缘对齐。 */
 .chat-queue-dock-head {
   display: flex;
   min-width: 0;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 7px;
+  justify-content: flex-end;
+  gap: 6px;
 }
 
 .chat-queue-dock-index {
   flex: none;
-  border-radius: 3px;
-  background: color-mix(in srgb, var(--color-warn) 16%, transparent);
-  padding: 0 4px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--color-warn) 14%, transparent);
+  padding: 0 5px;
   color: var(--color-warn);
-  font-size: 11px;
+  font-size: 10.5px;
+  line-height: 16px;
   font-variant-numeric: tabular-nums;
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .chat-queue-dock-state {
@@ -2684,49 +2688,68 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
   min-width: 0;
   flex: 0 1 auto;
   overflow: hidden;
-  border: 1px solid color-mix(in srgb, var(--color-warn) 22%, transparent);
-  border-radius: 3px;
-  padding: 0 5px;
-  color: var(--color-fg-soft);
-  font-size: 10.5px;
-  line-height: 15px;
+  color: var(--color-fg-muted);
+  font-size: 11px;
+  line-height: 16px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.chat-queue-dock-spacer {
-  min-width: 4px;
-  flex: 1 1 auto;
+.chat-queue-dock-when::before {
+  content: '·';
+  margin-right: 4px;
+  color: var(--color-fg-faint);
 }
 
-.chat-queue-dock-recall {
+.chat-queue-dock-actions {
   display: flex;
   flex: none;
   align-items: center;
-  gap: 3px;
-  padding: 1px 4px;
-  font-size: 11px;
+  margin-left: 2px;
+}
+
+.chat-queue-dock-actions .chat-queue-dock-recall {
+  gap: 4px;
+  align-self: center;
   white-space: nowrap;
 }
 
 .chat-queue-dock-keys {
-  border: 1px solid var(--color-line-strong);
-  border-radius: 3px;
+  display: inline-grid;
+  min-width: 16px;
+  height: 16px;
+  place-items: center;
   padding: 0 3px;
-  color: var(--color-fg-dim);
+  border: 1px solid var(--color-line);
+  border-radius: 3px;
+  background: var(--color-overlay-subtle);
+  color: var(--color-fg-muted);
   font-family: inherit;
   font-size: 10px;
-  line-height: 13px;
+  font-weight: 500;
+  line-height: 1;
 }
 
 .chat-queue-dock-body {
+  box-sizing: border-box;
   display: -webkit-box;
+  max-width: 100%;
   overflow: hidden;
-  margin-top: 3px;
+  padding: 7px 11px;
+  border: 1px solid color-mix(in srgb, var(--color-warn) 26%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--color-warn) 7%, var(--color-canvas));
+  color: var(--color-fg-strong);
+  line-height: 1.5;
   white-space: pre-wrap;
   word-break: break-word;
+  overflow-wrap: anywhere;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
+}
+
+.chat-queue-dock-item:hover .chat-queue-dock-body {
+  border-color: color-mix(in srgb, var(--color-warn) 42%, transparent);
 }
 
 /* 插件（工具）抛出的一道选择题。
@@ -4462,7 +4485,6 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
    `TurnTimingView` 渲染，与会话详情的「耗时」页签共用一份样式；这里只管弹窗尺寸。 */
 .chat-modal-timing {
   max-width: 620px;
-  height: min(70dvh, 560px);
 }
 
 .chat-timing-error {
@@ -5052,19 +5074,11 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
   place-items: center;
 }
 
-/* 危险色只给「停止生成」；上传按钮与运行态无关，排队按钮走下面的 warn 配色 */
+/* 危险色只给「停止生成」；排队发送按钮与普通发送共用 composer-submit 样式
+   （同一个箭头与圆底），「正在排队」靠输入框的 warn 边框和上沿标签说明。 */
 .chat-composer-running .chat-composer-stop {
   background: color-mix(in srgb, var(--color-danger) 12%, transparent);
   color: var(--color-danger);
-}
-
-.chat-composer-queue .chat-composer-queue-send {
-  background: color-mix(in srgb, var(--color-warn) 14%, transparent);
-}
-
-.chat-composer-queue .chat-composer-queue-send:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--color-warn) 24%, transparent);
-  color: var(--color-warn-soft);
 }
 
 .chat-composer-hint {
@@ -7001,6 +7015,80 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
   width: min(var(--modal-w-wide), calc(100vw - 48px));
 }
 
+/* 耗时分析按内容高低自适应，内容多时封顶在 70dvh / 560px 里由 body 滚动：
+   固定高度在只有几段明细的轮次下会在底部留一大块空白。 */
+.chat-modal-arco-wrap .arco-modal.chat-modal-timing {
+  height: auto;
+  max-height: min(70dvh, 560px);
+}
+
+/* ------------------------------------------------------- Arco 全局提示（顶部通知）
+
+   `NotificationHost` 把通知队列同步给 Arco `Message`：卡片外观（圆形状态图标、
+   表面、阴影、进出场动画）全部来自组件库，这里只补宿主需要的几处：
+   层级抬到弹窗之上、长文案限宽折行、正文 + 说明 + 动作按钮的排布。 */
+
+.arco-message-wrapper {
+  z-index: 12000;
+}
+
+.arco-message-wrapper .arco-message {
+  display: inline-flex;
+  align-items: center;
+  max-width: min(560px, 100%);
+  text-align: left;
+}
+
+.arco-message-wrapper .arco-message-icon {
+  flex: none;
+}
+
+.arco-message-wrapper .arco-message-content {
+  min-width: 0;
+  flex: 0 1 auto;
+}
+
+/* Arco 默认把 info 图标染成主题强调色（暗色主题里是橙色）；提示的语义色仍按
+   `--color-info` 走，与对话里的 info 状态色保持同一支蓝。 */
+.arco-message-info .arco-message-icon {
+  color: var(--color-info);
+}
+
+.notice-message {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+}
+
+.notice-message-body {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.notice-message-text {
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+
+.notice-message-detail {
+  color: var(--color-fg-muted);
+  font-size: 12px;
+  line-height: 16px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.notice-message-actions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+
 /* ------------------------------------------------------------------ 动效
 
    目标是「按下有回应、切页有交代」，不是让界面自己跳舞。三条约束：
@@ -7039,19 +7127,6 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
   from {
     opacity: 0;
     transform: translateY(5px);
-  }
-
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-/* 通知从窗口顶边落下来。 */
-@keyframes motion-toast-in {
-  from {
-    opacity: 0;
-    transform: translateY(-7px) scale(0.98);
   }
 
   to {
@@ -7115,11 +7190,6 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
 /* 补全浮层是从工具栏按钮往上长的，锚点在左下角 */
 .chat-completion-palette {
   transform-origin: bottom left;
-}
-
-/* 顶部通知 */
-.notice-card {
-  animation: motion-toast-in var(--motion-base) var(--ease-soft) backwards;
 }
 
 /* 底部终端面板：xterm 在显示时会重算行列，所以只淡入，不做位移 */

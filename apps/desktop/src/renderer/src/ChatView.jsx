@@ -29,7 +29,6 @@ import {
   IconChevronDown,
   IconChevronRight,
   IconCopy,
-  IconCornerUpLeft,
   IconDots,
   IconExternalLink,
   IconGitCommit,
@@ -43,7 +42,6 @@ import {
   IconPuzzle,
   IconQuote,
   IconRefresh,
-  IconListDetails,
   IconShare,
   IconSquareFilled,
   IconStopwatch,
@@ -136,7 +134,7 @@ import {
   thinkingDragMax
 } from './chat-thinking-height'
 import { ModalMeta, ModalSection, ModalShell } from './chat-modal'
-import { ToolDetailDialog } from './chat-tool-detail'
+import { SectionActions, ToolDetailDialog } from './chat-tool-detail'
 import { lazyView } from './lazy-view'
 
 const TurnTimingDialog = lazyView(() => import('./TurnTimingDialog'), 'TurnTimingDialog', {
@@ -707,12 +705,13 @@ export function queueSendTiming(items, running) {
   return '本轮结束后发送'
 }
 
-// 排队消息只在这里出现（不进对话历史，见 transcriptMessages 的过滤）：每条一张卡，
-// 头部是编号 / 状态 / 时机芯片 / 撤回动作，正文两行截断、悬停看全文。整卡双击与
-// 按钮同为一次撤回（shift + ←）。
+// 排队消息只在这里出现（不进对话历史，见 transcriptMessages 的过滤）：靠右的待发送气泡，
+// 沿用用户消息的右侧气泡语法；气泡上方一行小字写「排队中 · 时机」与撤回动作，只有多条时
+// 才显示序号。正文两行截断、悬停看全文；整条双击与按钮同为一次撤回（shift + ←）。
 function QueueDock({ items, onRecall, recallingId, running, preview }) {
   if (!items.length) return null
   const timing = queueSendTiming(items, running)
+  const numbered = items.length > 1
   return (
     <section className="chat-queue-dock" aria-label="等待发送的消息" inert={preview}>
       {items.map((item, index) => (
@@ -722,28 +721,32 @@ function QueueDock({ items, onRecall, recallingId, running, preview }) {
           onDoubleClick={() => onRecall(item.id)}
         >
           <div className="chat-queue-dock-head">
-            <span className="chat-queue-dock-index">{index + 1}</span>
+            {numbered ? <span className="chat-queue-dock-index">{index + 1}</span> : null}
             <span className="chat-queue-dock-state">排队中</span>
             <span className="chat-queue-dock-when">{timing}</span>
-            <span className="chat-queue-dock-spacer" aria-hidden="true" />
-            <ArcoAction
-              type="button"
-              className="chat-queue-dock-recall"
-              // pending 只是「确认通知还没回来」的乐观行，同样要能撤回：否则
-              // 确认一旦丢失，这一行就永远停在排队态（既发不出去也撤不回）。
-              title="撤回到输入框（shift + ←）"
-              aria-label={`撤回排队消息 ${index + 1}`}
-              disabled={Boolean(recallingId)}
-              onClick={() => onRecall(item.id)}
-            >
-              {recallingId === item.id ? (
-                <IconLoader2 size={11} className="animate-spin" />
-              ) : (
-                <IconCornerUpLeft size={11} />
-              )}
-              <span>撤回并编辑</span>
-              <kbd className="chat-queue-dock-keys">⇧←</kbd>
-            </ArcoAction>
+            <span className="mica-config-ui is-embed chat-queue-dock-actions">
+              <Button
+                size="compact"
+                className="chat-queue-dock-recall"
+                // pending 只是「确认通知还没回来」的乐观行，同样要能撤回：否则
+                // 确认一旦丢失，这一行就永远停在排队态（既发不出去也撤不回）。
+                title="撤回到输入框（Shift + ←），也可以双击气泡"
+                ariaLabel={`撤回排队消息 ${index + 1}`}
+                disabled={Boolean(recallingId)}
+                icon={
+                  recallingId === item.id ? <IconLoader2 size={11} className="animate-spin" /> : undefined
+                }
+                onClick={() => onRecall(item.id)}
+              >
+                <span>撤回并编辑</span>
+                {recallingId === item.id ? null : (
+                  <>
+                    <kbd className="chat-queue-dock-keys">⇧</kbd>
+                    <kbd className="chat-queue-dock-keys">←</kbd>
+                  </>
+                )}
+              </Button>
+            </span>
           </div>
           <div className="chat-queue-dock-body" title={item.text}>
             {item.text}
@@ -1556,11 +1559,13 @@ function TaskDetailModal({
   onClose,
   bodyRef,
   onBodyScroll,
+  /** 阅读版（耗时分析、子代理、等待）：大标题 + 大留白；命令与日志类详情走默认外壳。 */
+  reading = true,
   children
 }) {
   return (
     <ModalShell
-      reading
+      reading={reading}
       title={title}
       icon={icon}
       subtitle={subtitle}
@@ -1827,6 +1832,13 @@ function subagentStatusClass(status) {
   return 'is-done'
 }
 
+function backgroundTaskStatusClass(status) {
+  if (status === 'starting' || status === 'running') return 'is-running'
+  if (status === 'failed' || status === 'unknown_exited') return 'is-error'
+  if (status === 'killed') return 'is-unknown'
+  return 'is-done'
+}
+
 function SubagentDetailTabs({ active, onChange, steps, hasPrompt, hasResult, hasError, idPrefix }) {
   const tabs = [
     { id: 'activity', label: '活动', detail: steps ? `${steps} 步` : '' },
@@ -2076,7 +2088,7 @@ function SubagentDetailModalView({
 
 const SubagentDetailModal = memo(SubagentDetailModalView)
 
-function BackgroundTaskModalView({ runKey, task: initialTask, onClose, onKill }) {
+function BackgroundTaskModalView({ runKey, task: initialTask, onClose, onKill, onOpenInEditor }) {
   const load = useCallback(
     () => window.mica.chat.backgroundTaskOutput(runKey, initialTask.id, 32000),
     [runKey, initialTask.id]
@@ -2089,21 +2101,34 @@ function BackgroundTaskModalView({ runKey, task: initialTask, onClose, onKill })
   })
   const task = detail?.task || initialTask
   const content = detail?.content || ''
+  const command = String(task.command || '').trim()
   const { bodyRef, onBodyScroll } = useStickToBottom(detail)
 
   return (
     <TaskDetailModal
-      icon="$"
-      title={task.id}
-      subtitle={shellBaseName(task.shell)}
+      // 命令与输出都是日志面：与 `ToolDetailDialog` 同一套默认外壳与小标题分段，
+      // 不用阅读版的大标题和大留白（浅色下代码块会跟着糊在背景上）。
+      reading={false}
+      icon={<IconTerminal size={14} aria-hidden="true" />}
+      title="后台任务"
+      subtitle={command ? compactLine(command, 90) : compactLine(task.cwd, 60)}
       meta={
         <ModalMeta
           items={[
-            backgroundTaskStatusLabel(task.status),
+            <span
+              className={`chat-modal-status ${backgroundTaskStatusClass(task.status)}`}
+              key="status"
+            >
+              {backgroundTaskStatusLabel(task.status)}
+            </span>,
             <ElapsedText task={task} running={running} key="elapsed" />,
             task.exitCode != null ? `exit ${task.exitCode}` : null,
             task.signal,
             detail ? <span className="tabular-nums">{taskOutputWindowLabel(detail)}</span> : null,
+            shellBaseName(task.shell),
+            <span className="chat-modal-id" title={task.id} key="id">
+              {compactLine(task.id, 28)}
+            </span>,
             <span title={task.cwd}>{compactLine(task.cwd, 60)}</span>
           ]}
         />
@@ -2125,18 +2150,46 @@ function BackgroundTaskModalView({ runKey, task: initialTask, onClose, onKill })
       }
     >
       {error && <div className="chat-modal-note is-warn">{error}</div>}
-      {task.command ? (
-        <pre className="chat-modal-pre">
-          <PathText text={task.command} />
-        </pre>
+      {command ? (
+        <ModalSection
+          title="命令"
+          extra={
+            <SectionActions
+              text={command}
+              language="shell"
+              title={`后台任务 ${task.id} 命令`}
+              documentId={`${task.id}:command`}
+              copyTitle="复制命令"
+              onOpenInEditor={onOpenInEditor}
+              onClose={onClose}
+            />
+          }
+        >
+          <CodeView className="chat-modal-pre" text={command} language="shell" wrap />
+        </ModalSection>
       ) : null}
-      {content ? (
-        <pre className="chat-modal-pre">
-          <PathText text={content} />
-        </pre>
-      ) : (
-        <div className="chat-modal-note">（暂无输出）</div>
-      )}
+      <ModalSection
+        title="输出"
+        extra={
+          content ? (
+            <SectionActions
+              text={content}
+              language="log"
+              title={`后台任务 ${task.id} 输出`}
+              documentId={`${task.id}:output`}
+              copyTitle="复制输出"
+              onOpenInEditor={onOpenInEditor}
+              onClose={onClose}
+            />
+          ) : null
+        }
+      >
+        {content ? (
+          <CodeView className="chat-modal-pre" text={content} language="log" wrap />
+        ) : (
+          <div className="chat-modal-note">{running ? '还在运行，暂无输出…' : '（暂无输出）'}</div>
+        )}
+      </ModalSection>
     </TaskDetailModal>
   )
 }
@@ -9776,12 +9829,12 @@ export function ChatView({
                           <ArcoAction
                             type="button"
                             iconOnly
-                            className="chat-composer-queue-send"
-                            title="加入发送队列"
+                            className="composer-submit chat-composer-queue-send"
+                            title="加入发送队列（Enter）"
                             aria-label="加入发送队列"
                             onClick={() => send(null, { queueMode: 'after_iteration' })}
                           >
-                            <IconListDetails size={16} />
+                            <IconArrowUp size={isMobile ? 21 : 17} stroke={2} />
                           </ArcoAction>
                         )}
                         <ArcoAction
@@ -9919,6 +9972,7 @@ export function ChatView({
             task={taskDetail.task}
             onClose={closeTaskDetail}
             onKill={killBackgroundTask}
+            onOpenInEditor={openToolDocument}
           />
         )}
         {taskDetail?.kind === 'wait' && (

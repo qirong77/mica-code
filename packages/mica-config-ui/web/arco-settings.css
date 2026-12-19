@@ -19,6 +19,7 @@
 @import '@arco-design/web-react/es/Collapse/style/index.css' layer(mica-arco);
 @import '@arco-design/web-react/es/DatePicker/style/index.css' layer(mica-arco);
 @import '@arco-design/web-react/es/Modal/style/index.css' layer(mica-arco);
+@import '@arco-design/web-react/es/Message/style/index.css' layer(mica-arco);
 @import '@arco-design/web-react/es/Table/style/index.css' layer(mica-arco);
 @import '@arco-design/web-react/es/Pagination/style/index.css' layer(mica-arco);
 @import '@arco-design/web-react/es/Spin/style/index.css' layer(mica-arco);

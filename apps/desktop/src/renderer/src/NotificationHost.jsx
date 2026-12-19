@@ -1,72 +1,36 @@
 /**
- * 顶部通知宿主：把 `notify()` 推进来的每一条画成窗口顶部居中的一张小卡片。
+ * 顶部通知宿主：把 `notify()` 推进来的每条通知同步到 Arco `Message`。
  *
- * 为什么浮在上面而不是挤进布局：通知是临时的，插进文档流会让整页高度重算一遍，
- * 移动端的高度补偿（`--vvh`）与聊天区的滚动位置都会跟着跳。
- *
- * 为什么居中而不是占满整行：占满整行的那条读起来像「页面状态变了」（例如顶栏提示），
- * 居中的一条读起来才是「刚刚发生了一件事」。要用满整行语义的地方不要用这里。
+ * 提示的外观（圆形状态图标、顶部居中堆叠、进出场动画）全部交给组件库的全局提示，
+ * 与配置页、弹窗里的控件同源；这里只负责把通知队列的语义映射过去：
+ * - 同 id（同 key）原地更新内容；
+ * - 计时到点、被队列淘汰或用户点了动作时调用 Arco 返回的关闭函数；
+ * - `actions` 放在正文右侧，仍套 `.mica-config-ui.is-embed` 才拿得到共享 Button 的样式。
  */
-import { useEffect, useState } from 'react'
+import { useEffect, useRef } from 'react'
+import Message from '@arco-design/web-react/es/Message'
 import { Button } from '@mica-config-ui/web'
 import { dismissNotification, getNotifications, subscribeNotifications } from './notify'
 
-const LEVEL_DOTS = {
-  info: 'bg-accent',
-  success: 'bg-[var(--color-git-added)]',
-  warning: 'bg-[var(--color-git-modified)]',
-  error: 'bg-[var(--color-git-deleted)]'
+const LEVEL_TYPES = {
+  info: 'info',
+  success: 'success',
+  warning: 'warning',
+  // 旧调用里写成 `warn` 的也按警告提示处理，不再静默落回 info。
+  warn: 'warning',
+  error: 'error'
 }
 
-export function NotificationHost() {
-  const [items, setItems] = useState(getNotifications)
-
-  useEffect(() => subscribeNotifications(setItems), [])
-
-  if (items.length === 0) return null
-
-  return (
-    <div
-      className="pointer-events-none fixed inset-x-0 top-0 z-[12000] flex flex-col items-center gap-1.5 px-3 pt-2"
-      role="status"
-      aria-live="polite"
-    >
-      {items.map((item) => (
-        <NotificationCard key={item.id} item={item} />
-      ))}
-    </div>
-  )
-}
-
-function NotificationCard({ item }) {
-  // `createdAt` 也进依赖：同一条通知被更新（倒计时刷新）时重新计时，而不是沿用旧的那个。
-  useEffect(() => {
-    if (!item.timeout) return undefined
-    const timer = setTimeout(() => dismissNotification(item.id), item.timeout)
-    return () => clearTimeout(timer)
-  }, [item.id, item.timeout, item.createdAt])
-
+function NoticeMessage({ item }) {
   const actions = item.actions || []
-
   return (
-    // 整条垂直居中：圆点、文字与右侧按钮同一条中轴。两行文字（正文 + 说明）时
-    // 按钮跟着居中，不要贴在第一行上——那样看起来像是掉上去的。
-    <div className="notice-card no-drag pointer-events-auto flex w-fit max-w-[min(560px,100%)] items-center gap-2.5 border-b border-line bg-panel px-3 py-2 text-xs text-fg-strong">
-      <span
-        className={`h-1.5 w-1.5 shrink-0 rounded-full ${LEVEL_DOTS[item.level] || LEVEL_DOTS.info}`}
-        aria-hidden="true"
-      />
-      <div className="min-w-0">
-        {item.text ? <div className="leading-5">{item.text}</div> : null}
-        {item.detail ? (
-          <div className="mt-0.5 text-[11px] leading-4 text-fg-dim">{item.detail}</div>
-        ) : null}
-      </div>
+    <span className="notice-message">
+      <span className="notice-message-body">
+        {item.text ? <span className="notice-message-text">{item.text}</span> : null}
+        {item.detail ? <span className="notice-message-detail">{item.detail}</span> : null}
+      </span>
       {actions.length > 0 ? (
-        // 共享 `Button` 的样式全部限定在 `.mica-config-ui` 里，放进应用自己的容器时
-        // 必须带上 `is-embed` 这一层，否则渲染出来是浏览器原生按钮（高度、内边距、字体
-        // 全不对，看起来就是「歪了」）。
-        <div className="mica-config-ui is-embed flex shrink-0 items-center gap-1">
+        <span className="mica-config-ui is-embed notice-message-actions">
           {actions.map((action) => (
             <Button
               key={action.label}
@@ -82,8 +46,84 @@ function NotificationCard({ item }) {
               {action.label}
             </Button>
           ))}
-        </div>
+        </span>
       ) : null}
-    </div>
+    </span>
   )
+}
+
+export function NotificationHost() {
+  // React 19 下 Arco 的静态 `Message.info()` 会回落到已经移除的 `ReactDOM.render`，
+  // 因此用组件库的 `useMessage`：提示挂在本树的 holder 里，随应用一起渲染。
+  const [message, contextHolder] = Message.useMessage()
+  // `useMessage` 每次渲染都返回新闭包，提示实例只认第一次渲染那份；这里把它固定住，
+  // 同步 effect 才能一直操作同一组实例。
+  const messageRef = useRef(null)
+  if (!messageRef.current) messageRef.current = message
+
+  useEffect(() => {
+    const shown = new Map()
+    const timers = new Map()
+
+    const clearTimer = (id) => {
+      const entry = timers.get(id)
+      if (!entry) return
+      window.clearTimeout(entry.timer)
+      timers.delete(id)
+    }
+
+    const show = (item) => {
+      const type = LEVEL_TYPES[item.level] || 'info'
+      const close = messageRef.current[type]({
+        id: item.id,
+        content: <NoticeMessage item={item} />,
+        // 自动消失由下面的定时器调 `dismissNotification` 触发；Arco 自己的计时器
+        // 不会回调队列清理，两边各算一份会让队列里留下已经看不到的旧通知。
+        duration: 0,
+        closable: false
+      })
+      shown.set(item.id, { close, item })
+      // 与旧卡片一致的计时口径：同一 id 只在 `timeout` / `createdAt` 变化时重新计时
+      // （同 key 更新时 `notify()` 会保留 createdAt）。
+      const timerKey = `${item.timeout}:${item.createdAt}`
+      const current = timers.get(item.id)
+      if (item.timeout > 0 && (!current || current.key !== timerKey)) {
+        clearTimer(item.id)
+        timers.set(item.id, {
+          key: timerKey,
+          timer: window.setTimeout(() => dismissNotification(item.id), item.timeout)
+        })
+      } else if (!item.timeout) {
+        clearTimer(item.id)
+      }
+    }
+
+    const sync = (items) => {
+      const present = new Set(items.map((item) => item.id))
+      for (const [id, entry] of shown) {
+        if (present.has(id)) continue
+        entry.close?.()
+        shown.delete(id)
+        clearTimer(id)
+      }
+      for (const item of items) {
+        // `notify()` 只在新增或同 key 更新时换对象，其余条目的引用保持不变：
+        // 用引用判断是否需要同步到 Arco，避免每次队列变化都把已显示的提示整批重建。
+        if (shown.get(item.id)?.item === item) continue
+        show(item)
+      }
+    }
+
+    const unsubscribe = subscribeNotifications(sync)
+    sync(getNotifications())
+    return () => {
+      unsubscribe()
+      for (const entry of timers.values()) window.clearTimeout(entry.timer)
+      for (const entry of shown.values()) entry.close?.()
+      shown.clear()
+      timers.clear()
+    }
+  }, [])
+
+  return contextHolder
 }

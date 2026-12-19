@@ -6083,7 +6083,7 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
   display: flex;
   min-width: 0;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
 }
 
 .timing-pane {
@@ -6153,8 +6153,8 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
 .timing-overview {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 12px 14px;
+  gap: 8px;
+  padding: 10px 12px;
   border: 0;
   border-radius: var(--card-radius);
   background: var(--card-bg);
@@ -6209,15 +6209,16 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
 
 .timing-legend {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 6px 14px;
 }
 
+/* 图例只占一行：色点 + 类别 + 占比 + 次数/耗时，不再给每类套一块卡片底色。 */
 .timing-legend-item {
+  display: flex;
   min-width: 0;
-  padding: 6px 8px;
-  border-radius: var(--radius-md);
-  background: var(--overlay-subtle);
+  align-items: baseline;
+  gap: 6px;
 }
 
 .timing-legend-item.is-empty {
@@ -6225,14 +6226,16 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
 }
 
 .timing-legend-head {
-  display: flex;
+  display: inline-flex;
+  min-width: 0;
+  flex: 0 1 auto;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
 }
 
 .timing-legend-name {
   min-width: 0;
-  flex: 1;
+  flex: 0 1 auto;
   overflow: hidden;
   color: var(--text);
   font-size: var(--text-label);
@@ -6241,6 +6244,7 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
 }
 
 .timing-legend-pct {
+  flex: none;
   color: var(--text);
   font-size: var(--text-label);
   font-variant-numeric: tabular-nums;
@@ -6248,10 +6252,18 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
 }
 
 .timing-legend-meta {
-  margin-top: 2px;
+  min-width: 0;
+  flex: none;
   color: var(--text-faint);
   font-size: var(--text-micro);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.timing-legend-meta::before {
+  content: '·';
+  margin-right: 4px;
+  opacity: 0.7;
 }
 
 .timing-tools {
@@ -6270,7 +6282,7 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
 .timing-columns {
   display: grid;
   grid-template-columns: 76px 1fr 68px;
-  padding: 0 8px 4px;
+  padding: 0 8px 2px;
   color: var(--text-faint);
   font-size: var(--text-micro);
   letter-spacing: 0.04em;

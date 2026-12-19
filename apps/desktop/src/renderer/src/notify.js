@@ -35,7 +35,7 @@ function publish(next) {
 /**
  * 弹一条通知，返回它的 id。带 `key` 时同 key 的那条会被原地更新（位置不变）。
  *
- * - `level`：`info` / `success` / `warning` / `error`，只影响圆点颜色。
+ * - `level`：`info` / `success` / `warning` / `error`，决定 Arco `Message` 的类型图标。
  * - `text`：一行主文案；`detail`：次要说明（产物列表、错误详情）。
  * - `timeout`：毫秒，`0` 表示不自动消失（倒计时、需要用户点的那种）。
  * - `actions`：`[{ label, variant, onClick, disabled }]`，渲染在右侧。

@@ -27,6 +27,12 @@ describe('chat composer icon actions', () => {
     expect(stop).toContain('<IconSquareFilled size={12} />')
   })
 
+  it('renders the queue action as the same send button as the idle submit', () => {
+    const queue = actionByLabel('加入发送队列')
+    expect(queue).toContain('composer-submit')
+    expect(queue).toContain('<IconArrowUp')
+  })
+
   it('uses the shared keyboard menu for attachments and plugin panels', () => {
     const menu = [...composer.matchAll(/<MenuItem\b[\s\S]*?<\/MenuItem>/g)].map(([item]) => item)
     // Three fixed actions, two panel entry variants and the nested action.

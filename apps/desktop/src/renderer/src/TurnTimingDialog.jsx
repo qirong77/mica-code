@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { IconStopwatch } from '@tabler/icons-react'
 import { readSessionDetails, TurnTimingView } from '@mica-config-ui/web'
 import { turnTimingStateFromRecord } from '@packages/mica-common/turnTiming.js'
-import { ModalMeta, ModalShell } from './chat-modal'
+import { ModalShell } from './chat-modal'
 
 /**
  * 时间去哪了：这条会话最近几轮 + 正在跑的这一轮。
@@ -49,22 +49,18 @@ export function TurnTimingDialog({ sessionId, liveRound, now, onClose }) {
   }, [liveRound, records])
 
   const loading = records === null
+  const summary = loading
+    ? '正在读取…'
+    : rounds.length
+      ? `最近 ${rounds.length} 轮 · 保留最近 50 轮`
+      : '还没有记录'
   return (
     <ModalShell
-      reading
       title="耗时分析"
       icon={<IconStopwatch size={14} />}
-      subtitle="每一轮的时间都切成了等待模型 / 模型输出 / 工具执行"
+      subtitle={summary}
       className="chat-modal-timing"
       onClose={onClose}
-      meta={
-        <ModalMeta
-          items={[
-            loading ? '正在读取…' : rounds.length ? `最近 ${rounds.length} 轮` : '还没有记录',
-            '会话里保留最近 50 轮'
-          ]}
-        />
-      }
     >
       {error ? <div className="chat-timing-error">{error}</div> : null}
       <div className="mica-config-ui is-embed">

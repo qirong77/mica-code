@@ -24,11 +24,11 @@ export function submenuPosition(anchor, w, h, viewportWidth, viewportHeight) {
 }
 
 /**
- * 菜单表面的统一样式：根菜单与二级菜单共用同一份皮肤（白底、描边、圆角、投影、行内边距）。
+ * 菜单表面的统一样式：根菜单与二级菜单共用浮层那一套皮肤（`.mica-picker-surface`：
+ * 画布底、1px 描边、6px 圆角与浅投影），与 `FloatingMenu` / Arco 菜单同色同形。
  * 位置、层级与最小宽度由调用处补。
  */
-export const conversationMenuSurface =
-  'fixed flex flex-col rounded-md border border-line bg-panel/98 p-1 shadow-2xl backdrop-blur'
+export const conversationMenuSurface = 'fixed flex flex-col mica-picker-surface p-1'
 
 /**
  * 右键动作菜单的表面 —— 主会话正文的右键菜单就是它，会话侧栏 / 列表只能复用它，

@@ -157,7 +157,7 @@ describe('composer presentation', () => {
   test('model and effort share one control, context usage stays its own', () => {
     const line = chat.slice(
       chat.indexOf('className="composer-execute-tools"'),
-      chat.indexOf('className="chat-composer-queue-send"')
+      chat.indexOf('chat-composer-queue-send')
     )
     // 模型与推理强度合并成一枚选择器（触发器写作 `模型_档位`），用量是它右边那行读数。
     expect(line).toContain('<ComposerModelPicker')

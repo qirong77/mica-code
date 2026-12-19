@@ -496,9 +496,9 @@ function ContextMenuRow({ entry, trailing, onHover, onClick }) {
 /**
  * 二级菜单面板：与根菜单同一份皮肤，贴着触发它的那一行展开。
  *
- * 必须挂在 document.body 上（见 ContextMenu 的 createPortal）：根菜单表面带 backdrop-blur，
- * 它会给内部的 position: fixed 建一个新的包含块，二级菜单的视口坐标会被再叠加一次根菜单
- * 的偏移、飞到窗口右下角。挂到 body 才真正以视口为参照。
+ * 必须挂在 document.body 上（见 ContextMenu 的 createPortal）：留在根菜单里会继承它的
+ * 层叠上下文、滚动与可能的临时样式（例如 blur / transform 会新建包含块），二级菜单的
+ * 视口坐标会被再叠加一次根菜单偏移、飞到窗口右下角。挂到 body 才真正以视口为参照。
  */
 function SubmenuSurface({ anchor, onMouseEnter, onMouseLeave, children }) {
   const ref = useRef(null)
@@ -724,8 +724,8 @@ function ContextMenu({ menu, items, onClose, onAction, onAddAnnotation, onRemove
                 )
               }
               return (
-                <div key={row.action} className="flex items-center">
-                  <div className="min-w-0 flex-1">
+                <div key={row.action} className="annotation-menu-row flex items-center">
+                  <div className="annotation-menu-option min-w-0 flex-1">
                     <ContextMenuRow
                       entry={row}
                       onClick={() => {
@@ -738,8 +738,8 @@ function ContextMenu({ menu, items, onClose, onAction, onAddAnnotation, onRemove
                     iconOnly
                     aria-label={row.removeLabel}
                     title={row.removeLabel}
-                    className="opacity-55 hover:opacity-100"
-                    leading={<IconTrash size={13} className="shrink-0" />}
+                    className="annotation-menu-remove"
+                    leading={<IconTrash size={15} className="shrink-0" />}
                     onClick={() => {
                       onClose()
                       onRemoveAnnotation?.(row.pluginId, row.optionId)

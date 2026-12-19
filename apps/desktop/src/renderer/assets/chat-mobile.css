@@ -292,12 +292,6 @@
   background: var(--color-panel-hi);
 }
 
-.main-chat.is-mobile .composer-execute-tools .chat-composer-queue-send.arco-btn {
-  color: var(--color-canvas);
-  background: var(--color-fg-strong);
-  border-radius: 50%;
-}
-
 .main-chat.is-mobile .chat-composer-actions :is(button, .arco-select-view),
 .main-chat.is-mobile .chat-workspace-toolbar button {
   touch-action: manipulation;

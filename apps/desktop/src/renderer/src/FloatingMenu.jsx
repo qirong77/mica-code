@@ -3,7 +3,8 @@ import { ArcoAction } from '@mica-config-ui/web'
 
 /**
  * 悬浮菜单的壳与行。资源管理器、源代码管理、Git 变更树都用它，样式因此天然一致
- * （VS Code 的菜单：圆角 6px、1px 边框、面板底色、行高 28px）。
+ * （浮层只有一套皮肤：与 `.mica-menu` / `.mica-picker-surface` 同一份底色、1px 描边、
+ * 6px 圆角与投影；行高 28px）。
  */
 export function FloatingMenu({
   x,
@@ -48,7 +49,7 @@ export function FloatingMenu({
   return (
     <div
       ref={ref}
-      className="floating-menu fixed z-[10000] rounded-md border border-line bg-panel/98 p-1 shadow-2xl backdrop-blur"
+      className="floating-menu mica-picker-surface fixed z-[10000] p-1"
       style={{ left: pos.x, top: pos.y, minWidth }}
       role="menu"
       onPointerDown={(event) => event.stopPropagation()}

@@ -82,12 +82,18 @@ describe('动效规则', () => {
 })
 
 describe('JSX 钩子', () => {
-  it('文件页、终端面板、设置页、通知、浮动菜单都带上了动效类名', () => {
+  it('文件页、终端面板、设置页、浮动菜单都带上了动效类名', () => {
     expect(source('FilesView.jsx')).toContain('files-view ')
     expect(source('App.jsx')).toContain('terminal-panel ')
     expect(source('App.jsx')).toContain('config-page-overlay ')
-    expect(source('NotificationHost.jsx')).toContain('notice-card ')
     expect(source('FloatingMenu.jsx')).toContain('floating-menu ')
+  })
+
+  it('顶部通知走 Arco Message，不再自绘卡片与入场动画', () => {
+    const notifications = source('NotificationHost.jsx')
+    expect(notifications).toContain("from '@arco-design/web-react/es/Message'")
+    expect(notifications).toContain('Message.useMessage()')
+    expect(notifications).not.toContain('notice-card')
   })
 
   it('统计页卡片入场取同一套 token', () => {

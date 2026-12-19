@@ -63,7 +63,7 @@ function editorLanguage(language) {
  * 段落右上角的两个动作：复制（复制显示中的文本）与在编辑器中打开。
  * 打开后关掉弹窗——编辑器会顶掉主区，弹窗再压在它前面就没意义了。
  */
-function SectionActions({ text, language, onOpenInEditor, onClose, documentId, title, copyTitle }) {
+export function SectionActions({ text, language, onOpenInEditor, onClose, documentId, title, copyTitle }) {
   return (
     <>
       {onOpenInEditor && text ? (
