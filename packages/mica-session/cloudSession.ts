@@ -941,6 +941,13 @@ export class CloudSessionStore implements SessionStoreLike {
   private readonly leases = new Map<string, CloudTurnLease>();
   private readonly acquiring = new Set<string>();
   private readonly discarded = new Set<string>();
+  /**
+   * `flush(id, { release: true })` 的释放请求可能在另一个 flush 还在飞的时候到达：
+   * 记下来，让正在跑的那次 flush 在下一笔 checkpoint 里直接带上 `release`（同一个事务
+   * 删租约），而不是等它结束后才发现「没有待写内容」而把释放丢掉（结果又多发一次
+   * release 往返）。
+   */
+  private readonly releaseRequested = new Set<string>();
   /** 在飞的 prewarm 请求（按 sessionId）：发送时先等它落定再拿租约，退出时等它落定再清理。 */
   private readonly prewarming = new Map<string, Promise<CloudTurnLease | null>>();
   constructor(
@@ -1103,6 +1110,7 @@ export class CloudSessionStore implements SessionStoreLike {
           id, token, this.client, owner, this.ttlMs, created, revision, usageCount,
           typeof leased !== 'string' && leased.sparseCheckpoint === true,
         );
+        this.releaseRequested.delete(id);
         this.leases.set(id, lease);
         return lease;
       } catch (error) {
@@ -1223,6 +1231,7 @@ export class CloudSessionStore implements SessionStoreLike {
         await lease.release();
       } finally {
         this.pending.delete(id);
+        this.releaseRequested.delete(id);
         // Keep the tombstone request pending in memory if DELETE failed, so the next
         // lease for this id retries instead of silently leaving an empty cloud draft.
         if (discardCompleted) this.discarded.delete(id);
@@ -1283,6 +1292,9 @@ export class CloudSessionStore implements SessionStoreLike {
     return true;
   }
   async flush(id: string, options: { release?: boolean } = {}): Promise<void> {
+    // 必须在第一个 await 之前置位：并发的另一次 flush 可能正拿着 checkpoint 在飞，
+    // 它下一轮循环要能看到这次释放请求。
+    if (options.release) this.releaseRequested.add(id);
     const earlier = this.flushing.get(id);
     if (earlier) await earlier;
     if (!this.pending.has(id)) return;
@@ -1345,10 +1357,13 @@ export class CloudSessionStore implements SessionStoreLike {
   private async flushPending(id: string, options: { release?: boolean } = {}): Promise<void> {
     const lease = this.leases.get(id);
     if (!lease) throw new Error('Cloud checkpoint requires an awaited lease');
+    // 服务端已在某笔 checkpoint 的事务里删掉了租约：本地这次 flush 到此为止，
+    // 之后才 stage 进来的写入属于下一个租约（不能再拿这把已经删掉的锁去写）。
+    let released = false;
     try {
       // A synchronous callback (e.g. a retry notice) can stage while a checkpoint is in flight.
       // Drain it here, never start another HTTP write from the synchronous callback.
-      while (this.pending.has(id)) {
+      while (this.pending.has(id) && !released) {
         lease.assertHeld();
         const staged = this.pending.get(id)!;
         const { session, notify } = staged;
@@ -1375,6 +1390,7 @@ export class CloudSessionStore implements SessionStoreLike {
         }
         let usage = encoded.usage.filter((record) => !baseline.usageKeys.has(record.idempotencyKey));
         const turn = lease.turnId ? { id: lease.turnId, status: session.turnState } : undefined;
+        const release = options.release === true || this.releaseRequested.has(id);
         let revision: number;
         let revisionRebases = 0;
         let recoveredLease = false;
@@ -1389,7 +1405,7 @@ export class CloudSessionStore implements SessionStoreLike {
               // metadata 没变就不带：服务端收到 undefined 只 bump revision，保留原 metadata_json。
               ...(checkpointMetadata ? { metadata: checkpointMetadata } : {}),
               ...(keepTurnTimings ? { keepTurnTimings: true } : {}),
-              ...(options.release ? { release: true } : {}),
+              ...(release ? { release: true } : {}),
               usage,
               plugins: encoded.plugins,
               turn,
@@ -1444,7 +1460,11 @@ export class CloudSessionStore implements SessionStoreLike {
         if (revision !== baseline.revision + 1)
           throw new Error('Cloud checkpoint did not acknowledge the next revision');
         // 服务端在同一个事务里已经把租约删了：本地标记一下，收尾时不再发 release 请求。
-        if (options.release) lease.markReleasedOnServer();
+        if (release) {
+          this.releaseRequested.delete(id);
+          lease.markReleasedOnServer();
+          released = true;
+        }
         const saved = { ...session, revision };
         const currentKeys = usageKeys(encoded.usage);
         const keys = new Set([...baseline.usageKeys, ...currentKeys]);

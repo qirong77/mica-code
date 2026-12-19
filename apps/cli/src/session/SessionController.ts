@@ -618,7 +618,9 @@ export class SessionController {
     let acquired: RuntimeTurnLease | null = null;
     if (!lease) {
       const allowDraft = id === this.currentSessionId && !this.currentSessionHasBeenPersisted;
-      if (!allowDraft && !(await cloud.read(id))) return false;
+      // 本地已有这份会话的投影（通常是刚跑完的一轮）时不必先整份 GET 只为确认它还在：
+      // 接下来 acquire 回来的 revision / usageCount 会让 refresh 自己判断要不要重读。
+      if (!allowDraft && !cloud.load(id) && !(await cloud.read(id))) return false;
       acquired = await this.acquireRuntimeLease(id, allowDraft);
       if (!acquired) throw new Error('Cloud session is being written by another client; usage was not recorded');
       lease = acquired as CloudTurnLease;

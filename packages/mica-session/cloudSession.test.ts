@@ -1012,6 +1012,97 @@ describe('CloudSessionClient', () => {
     await store.release(lease);
     expect(client.release).not.toHaveBeenCalled();
   });
+
+  it('applies a release requested while another flush is in flight to its next checkpoint', async () => {
+    const calls: Array<Record<string, unknown>> = [];
+    let releaseFirstCheckpoint!: () => void;
+    const client = {
+      create: vi.fn(async () => 0),
+      lease: vi.fn(async () => ({ id: 'lease-inflight', revision: 0, usageCount: 0 })),
+      release: vi.fn(async () => {}),
+      checkpoint: vi.fn(async (_id: string, body: Record<string, unknown>) => {
+        calls.push(body);
+        if (calls.length === 1) await new Promise<void>((resolve) => (releaseFirstCheckpoint = resolve));
+        return Number(body.expectedRevision) + 1;
+      }),
+    };
+    const store = new CloudSessionStore(client as unknown as CloudSessionClient);
+    const draft = (text: string, at: string) => ({
+      version: 1 as const,
+      id: 's-release',
+      title: 't',
+      cwd: '/',
+      turnState: 'completed' as const,
+      createdAt: '2026-12-19T00:00:00.000Z',
+      updatedAt: at,
+      snapshot: {
+        messageFormat: PI_MESSAGE_FORMAT,
+        usageHistory: [],
+        conversationMessages: [],
+        messages: [{ role: 'user' as const, timestamp: 1, content: text }],
+      } as never,
+    });
+    const lease = (await store.acquire('s-release', draft('first', '2026-12-19T00:00:01.000Z') as never))!;
+    // 第一次 flush（背景 checkpoint）还在飞
+    store.stage(draft('first', '2026-12-19T00:00:01.000Z') as never);
+    const inflight = store.flush('s-release');
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    // 收尾时又 stage 了最终快照，并请求「这一笔顺手释放租约」：它排在在飞的 flush 后面
+    store.stage(draft('final', '2026-12-19T00:00:02.000Z') as never);
+    const finalFlush = store.flush('s-release', { release: true });
+    releaseFirstCheckpoint();
+    await Promise.all([inflight, finalFlush]);
+    // 在飞的那次 flush 自己把最终快照带上 release:true 写了出去，没有等到「已无待写」而丢掉释放
+    expect(calls).toHaveLength(2);
+    expect(calls[0]).not.toHaveProperty('release');
+    expect(calls[1]).toMatchObject({ release: true });
+    await store.release(lease);
+    expect(client.release).not.toHaveBeenCalled();
+  });
+
+  it('ends the flush cleanly when a write is staged during the releasing checkpoint', async () => {
+    const calls: Array<Record<string, unknown>> = [];
+    const client = {
+      create: vi.fn(async () => 0),
+      lease: vi.fn(async () => ({ id: 'lease-late-write', revision: 0, usageCount: 0 })),
+      release: vi.fn(async () => {}),
+      checkpoint: vi.fn(async (_id: string, body: Record<string, unknown>) => {
+        calls.push(body);
+        if (calls.length === 1) {
+          // 模拟插件在终态 checkpoint 在飞时又 stage 了一笔写入（例如自动起标题 / 记账）
+          store.stage({
+            ...(store.load('s-late') as never as Record<string, unknown>),
+            updatedAt: '2026-12-19T00:00:03.000Z',
+          } as never);
+        }
+        return Number(body.expectedRevision) + 1;
+      }),
+    };
+    const store = new CloudSessionStore(client as unknown as CloudSessionClient);
+    const draft = {
+      version: 1 as const,
+      id: 's-late',
+      title: 't',
+      cwd: '/',
+      turnState: 'completed' as const,
+      createdAt: '2026-12-19T00:00:00.000Z',
+      updatedAt: '2026-12-19T00:00:01.000Z',
+      snapshot: {
+        messageFormat: PI_MESSAGE_FORMAT,
+        usageHistory: [],
+        conversationMessages: [],
+        messages: [{ role: 'user' as const, timestamp: 1, content: 'final' }],
+      } as never,
+    };
+    const lease = (await store.acquire('s-late', draft as never))!;
+    store.stage(draft as never);
+    // 不抛出：租约已在 checkpoint 里释放，之后 stage 的写入不该让整轮变成保存失败
+    await store.flush('s-late', { release: true });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({ release: true });
+    await store.release(lease);
+    expect(client.release).not.toHaveBeenCalled();
+  });
   it('waits for an in-flight prewarm instead of reporting the session busy', async () => {
     let resolveLease!: (value: { id: string; revision: number; usageCount: number }) => void;
     const leaseCall = new Promise<{ id: string; revision: number; usageCount: number }>((resolve) => {
