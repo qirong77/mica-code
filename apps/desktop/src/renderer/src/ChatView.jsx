@@ -214,7 +214,15 @@ import {
 } from './chat-completions'
 import ComposerCompletionPalette from './ComposerCompletionPalette'
 import { PluginPanels, PluginQuickBar } from './PluginPanels'
-import { applyPanelResult, prefixPanelDraft, usePluginPanels, withoutPlanReceipts } from './plugin-panels'
+import {
+  applyPanelResult,
+  panelViewContext,
+  prefixPanelDraft,
+  readPanelSubmenu,
+  usePluginPanels,
+  withoutPlanReceipts,
+  writePanelView
+} from './plugin-panels'
 import { queuePluginLaunch, subscribePluginLaunch, takePluginLaunch } from './plugin-launch'
 import { usePopoverDismiss } from './Popover'
 import {
@@ -3473,14 +3481,18 @@ export function statusLinePhase(phase, toolNames = []) {
   return phase === 'working' && toolNames.length === 0 ? 'connecting' : phase
 }
 
-function statusLabel(phase, toolNames = []) {
+export function statusLabel(phase, toolNames = []) {
   switch (phase) {
+    case 'syncing':
+      return '同步会话'
     case 'connecting':
       return '等待模型'
     case 'thinking':
       return '思考中'
     case 'streaming':
       return '正在回复'
+    case 'saving':
+      return '保存结果'
     case 'working':
       return toolNames.length ? toolNames.join(', ') : '正在调用工具'
     case 'stopping':
@@ -4581,11 +4593,36 @@ export function ChatView({
     }
   }, [visible, closeMoreSubmenu])
 
-  // 二级菜单：先占位再取视图；慢请求回来时若已经换了别的入口（seq 变了）就丢掉。
+  // 二级菜单：缓存里已有这份视图（状态行 / 抽屉问过的那份）就直接画出来，只有冷缓存
+  // 才占位显示「正在读取…」；缓存过期先画旧的再后台刷新。慢请求回来时若已经换了
+  // 别的入口（seq 变了）就丢掉。
   const fetchMoreSubmenu = useCallback(
     async (panel, x, y) => {
       const seq = (moreSubmenuSeq.current += 1)
-      setMoreSubmenu({ panelId: panel.id, x, y, loading: true, items: [], note: '', failed: false })
+      const context = panelViewContext(nodeId, sessionIdRef.current || null, cwdRef.current || null, activeRole || null)
+      const cached = readPanelSubmenu(context, panel.id)
+      const show = (submenu) => {
+        if (seq !== moreSubmenuSeq.current) return
+        if (!submenu) {
+          setMoreSubmenu({ panelId: panel.id, x, y, loading: false, items: [], note: '暂时没有可选项', failed: true })
+          return
+        }
+        setMoreSubmenu({
+          panelId: panel.id,
+          x,
+          y,
+          loading: false,
+          items: Array.isArray(submenu.items) ? submenu.items : [],
+          note: submenu.note || '',
+          failed: false
+        })
+      }
+      if (cached) {
+        show(cached.submenu)
+        if (!cached.stale) return
+      } else {
+        setMoreSubmenu({ panelId: panel.id, x, y, loading: true, items: [], note: '', failed: false })
+      }
       let result = null
       try {
         result = await window.mica.chat.pluginPanels.view(nodeId, {
@@ -4599,20 +4636,13 @@ export function ChatView({
       }
       if (seq !== moreSubmenuSeq.current) return
       const view = result && result.ok !== false ? result.view || result : null
-      const submenu = view?.submenu
-      if (!submenu) {
-        setMoreSubmenu({ panelId: panel.id, x, y, loading: false, items: [], note: '暂时没有可选项', failed: true })
+      // 刷新失败就保留已经画出来的那份缓存，不把菜单清成「暂时没有可选项」。
+      if (!view) {
+        if (!cached) show(null)
         return
       }
-      setMoreSubmenu({
-        panelId: panel.id,
-        x,
-        y,
-        loading: false,
-        items: Array.isArray(submenu.items) ? submenu.items : [],
-        note: submenu.note || '',
-        failed: false
-      })
+      writePanelView(context, panel.id, view)
+      show(view.submenu)
     },
     [nodeId, activeRole]
   )
@@ -5674,6 +5704,11 @@ export function ChatView({
           upsertNotice(retryNoticeText(retry), 'error', '/retry')
           break
         }
+        case 'finalizing':
+          // 模型输出已结束、宿主在收尾（终态 checkpoint / 释放租约 / turn:after）：
+          // 仍在 running，只把状态词换成「保存结果」，别再显示「正在回复」。
+          if (runningRef.current) setPhase('saving')
+          break
         case 'notice':
           // 插件进度与非致命提示都不改变正文流或 turn 状态。
           if (event.text) {
@@ -7467,7 +7502,9 @@ export function ChatView({
         setRemoteRunning(false)
         setRunning(true)
         setStopping(false)
-        setPhase('connecting')
+        // 按下发送到 turn:started 之间是宿主在同步会话（领取/预热租约、刷新快照）；
+        // 收到 step_start 才进入「等待模型」。
+        setPhase('syncing')
         setRunStartedAt(Date.now())
       }
       const targetNodeId = nodeId
@@ -7773,6 +7810,15 @@ export function ChatView({
       } catch (cause) {
         appendNotice(`${panel.label}：${String(cause?.message || cause)}`, 'error')
         return
+      }
+      // 动作回包里带着动作后的最新视图：写进同一份缓存，紧接着打开「+」菜单或抽屉
+      // 不必再取一遍，也不会先看到动作前的旧菜单。
+      if (result?.ok !== false && result?.view) {
+        writePanelView(
+          panelViewContext(nodeIdRef.current, sessionIdRef.current || null, cwdRef.current || null, activeRole || null),
+          panel.id,
+          result.view
+        )
       }
       applyPanelResult(result, {
         pluginId: panel.id,

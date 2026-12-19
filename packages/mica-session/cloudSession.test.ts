@@ -4,7 +4,14 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PI_MESSAGE_FORMAT } from '@packages/mica-common/messageFormat.js';
 import { CloudSessionClient, CloudSessionError, CloudSessionStore, CloudTurnLease } from './cloudSession.js';
-import { obfuscateMicaWire, MICA_WIRE_HEADER, MICA_WIRE_VERSION } from '@packages/mica-common/wireObfuscation.js';
+import { brotliDecompressSync } from 'node:zlib';
+import {
+  obfuscateMicaWire,
+  MICA_WIRE_ENCODING_BR,
+  MICA_WIRE_ENCODING_HEADER,
+  MICA_WIRE_HEADER,
+  MICA_WIRE_VERSION,
+} from '@packages/mica-common/wireObfuscation.js';
 
 function wireResponse(value: unknown, status = 200): Response {
   return new Response(obfuscateMicaWire(new TextEncoder().encode(JSON.stringify(value))), {
@@ -28,8 +35,11 @@ function slowWireResponse(value: unknown, chunkSize: number, chunkDelayMs: numbe
   });
 }
 function wireRequestBody(init: RequestInit): Record<string, unknown> {
+  const headers = new Headers(init.headers);
   const bytes = init.body instanceof Uint8Array ? init.body : new TextEncoder().encode(String(init.body));
-  return JSON.parse(new TextDecoder().decode(obfuscateMicaWire(bytes))) as { machineId: string; machineName: string };
+  const xored = obfuscateMicaWire(bytes);
+  const plain = headers.get(MICA_WIRE_ENCODING_HEADER) === MICA_WIRE_ENCODING_BR ? brotliDecompressSync(xored) : xored;
+  return JSON.parse(new TextDecoder().decode(plain)) as { machineId: string; machineName: string };
 }
 
 const homes: string[] = [];
@@ -692,6 +702,56 @@ describe('CloudSessionClient', () => {
     await store.release(lease!);
   });
 
+  it('reuses an image (localOnly) session on the next lease unless usage moved out of band', async () => {
+    let revision = 0;
+    let usageCount = 0;
+    const client = {
+      create: vi.fn(async () => 0),
+      lease: vi.fn(async () => ({ id: 'lease', revision, usageCount })),
+      release: vi.fn(async () => {}),
+      checkpoint: vi.fn(async (_id: string, body: { expectedRevision: number }) => {
+        revision = body.expectedRevision + 1;
+        return revision;
+      }),
+      detail: vi.fn(async () => ({ session: { id: 's', revision }, messages: [], usageEvents: [] })),
+    };
+    const store = new CloudSessionStore(client as unknown as CloudSessionClient);
+    const draft = (at: string) => ({
+      version: 1 as const,
+      id: 's',
+      title: 'img',
+      cwd: '/',
+      turnState: 'completed' as const,
+      createdAt: '2026-12-19T00:00:00.000Z',
+      updatedAt: at,
+      snapshot: {
+        messageFormat: PI_MESSAGE_FORMAT,
+        messages: [{ role: 'user' as const, timestamp: 1, content: [{ type: 'image', mimeType: 'image/png', data: 'AP8BgA==' }] }],
+        conversationMessages: [],
+        usageHistory: [],
+      } as never,
+    });
+    const lease1 = (await store.acquire('s', draft('2026-12-19T00:00:01.000Z') as never))!;
+    store.stage(draft('2026-12-19T00:00:01.000Z') as never);
+    await store.flush('s');
+    await store.release(lease1);
+
+    // 下一轮 lease：revision 与 usage 都没变 → 直接用本地投影（含本机图片），不再整会话回读
+    const lease2 = (await store.acquire('s'))!;
+    const reused = await store.refresh('s', lease2);
+    expect(client.detail).not.toHaveBeenCalled();
+    expect(reused?.snapshot.messages).toHaveLength(1);
+    expect(JSON.stringify(reused?.snapshot.messages)).toContain('"type":"image"');
+    await store.release(lease2);
+
+    // 同一内容 revision 但服务端 usage 多了一条（out-of-band）：仍须回读对账
+    usageCount = 1;
+    const lease3 = (await store.acquire('s'))!;
+    await store.refresh('s', lease3);
+    expect(client.detail).toHaveBeenCalledTimes(1);
+    await store.release(lease3);
+  });
+
   it('retains the exact compacted suffix when the lease has no sparse checkpoint capability', async () => {
     const client = {
       create: vi.fn(async () => 0),
@@ -791,6 +851,225 @@ describe('CloudSessionClient', () => {
     expect(store.load('s')?.revision).toBe(3);
     await store.release(lease);
   });
+
+  it('keeps unchanged turnTimings out of follow-up checkpoints via keepTurnTimings', async () => {
+    const client = {
+      create: vi.fn(async () => 0),
+      lease: vi.fn(async () => ({ id: 'lease', revision: 0, usageCount: 0 })),
+      release: vi.fn(async () => {}),
+      checkpoint: vi.fn(async (_id: string, body: Record<string, unknown>) => Number(body.expectedRevision) + 1),
+    };
+    const store = new CloudSessionStore(client as unknown as CloudSessionClient);
+    const timings = (endedAt: number) => [{ rounds: [], startedAt: 1, endedAt, outcome: 'completed' as const }];
+    const draft = (
+      text: string,
+      at: string,
+      turnTimings: ReturnType<typeof timings>,
+    ) => ({
+      version: 1 as const,
+      id: 's',
+      title: 't',
+      cwd: '/',
+      turnState: 'completed' as const,
+      createdAt: '2026-12-19T00:00:00.000Z',
+      updatedAt: at,
+      snapshot: {
+        messageFormat: PI_MESSAGE_FORMAT,
+        usageHistory: [],
+        conversationMessages: [],
+        messages: [{ role: 'user' as const, timestamp: 1, content: text }],
+        turnTimings,
+      } as never,
+    });
+    const lease = (await store.acquire('s', draft('one', '2026-12-19T00:00:01.000Z', timings(2))))!;
+    try {
+      // 第一次：metadata 未知 → 完整发送（带 turnTimings）
+      store.stage(draft('one', '2026-12-19T00:00:01.000Z', timings(2)));
+      await store.flush('s');
+      const first = client.checkpoint.mock.calls[0]![1] as Record<string, unknown>;
+      expect(first.metadata).toMatchObject({ turnTimings: timings(2) });
+      expect(first).not.toHaveProperty('keepTurnTimings');
+
+      // 第二次：只有 updatedAt / 消息变了，turnTimings 没变 → 不带 turnTimings + keepTurnTimings
+      store.stage(draft('two', '2026-12-19T00:00:02.000Z', timings(2)));
+      await store.flush('s');
+      const second = client.checkpoint.mock.calls[1]![1] as Record<string, unknown>;
+      expect(second.keepTurnTimings).toBe(true);
+      expect(second.metadata).not.toHaveProperty('turnTimings');
+      expect(second.metadata).toMatchObject({ updatedAt: '2026-12-19T00:00:02.000Z' });
+
+      // 第三次：metadata 与 turnTimings 都没变 → metadata 整个不带
+      store.stage(draft('two', '2026-12-19T00:00:02.000Z', timings(2)));
+      await store.flush('s');
+      const third = client.checkpoint.mock.calls[2]![1] as Record<string, unknown>;
+      expect(third).not.toHaveProperty('metadata');
+      expect(third).not.toHaveProperty('keepTurnTimings');
+
+      // 第四次：turnTimings 变了 → 重新发完整 metadata（含新 turnTimings）
+      store.stage(draft('three', '2026-12-19T00:00:03.000Z', timings(9)));
+      await store.flush('s');
+      const fourth = client.checkpoint.mock.calls[3]![1] as Record<string, unknown>;
+      expect(fourth.metadata).toMatchObject({ turnTimings: timings(9) });
+      expect(fourth).not.toHaveProperty('keepTurnTimings');
+    } finally {
+      await store.release(lease);
+    }
+  });
+
+  it('prewarms a dormant lease and claims it on send without another lease request', async () => {
+    let leases = 0;
+    const client = {
+      create: vi.fn(async () => 0),
+      lease: vi.fn(async () => ({ id: `lease-${++leases}`, revision: 0, usageCount: 0 })),
+      release: vi.fn(async () => {}),
+      checkpoint: vi.fn(async (_id: string, body: Record<string, unknown>) => Number(body.expectedRevision) + 1),
+    };
+    const store = new CloudSessionStore(client as unknown as CloudSessionClient);
+    const draft = (text: string, at: string) => ({
+      version: 1 as const,
+      id: 's',
+      title: 't',
+      cwd: '/',
+      turnState: 'completed' as const,
+      createdAt: '2026-12-19T00:00:00.000Z',
+      updatedAt: at,
+      snapshot: {
+        messageFormat: PI_MESSAGE_FORMAT,
+        usageHistory: [],
+        conversationMessages: [],
+        messages: [{ role: 'user' as const, timestamp: 1, content: text }],
+      } as never,
+    });
+    // 先把会话落一次盘（模拟已有会话）
+    const first = (await store.acquire('s', draft('one', '2026-12-19T00:00:01.000Z') as never))!;
+    store.stage(draft('one', '2026-12-19T00:00:01.000Z') as never);
+    await store.flush('s');
+    await store.release(first);
+    client.release.mockClear();
+    // 预热：异步拿一份休眠租约
+    const warm = await store.prewarm('s');
+    expect(warm).toBeTruthy();
+    expect(client.lease).toHaveBeenCalledTimes(2);
+    // 重复预热直接复用，不再请求
+    expect(await store.prewarm('s')).toBe(warm);
+    expect(client.lease).toHaveBeenCalledTimes(2);
+    // 发送：claim 同一份租约，不再多一次 lease 往返；随后照常 checkpoint
+    const claimed = await store.acquire('s');
+    expect(claimed).toBe(warm);
+    expect(client.lease).toHaveBeenCalledTimes(2);
+    store.stage(draft('two', '2026-12-19T00:00:02.000Z') as never);
+    await store.flush('s');
+    expect(claimed!.isDormant()).toBe(false);
+    await store.release(claimed!);
+    expect(client.release).toHaveBeenCalledTimes(1);
+  });
+
+  it('drops an expired prewarm lease without a release request and re-prewarms a fresh one', async () => {
+    let n = 0;
+    const client = {
+      lease: vi.fn(async () => ({ id: `warm-${++n}`, revision: 0, usageCount: 0 })),
+      release: vi.fn(async () => {}),
+    };
+    const store = new CloudSessionStore(client as unknown as CloudSessionClient);
+    const warm = await store.prewarm('s', 20);
+    expect(warm?.isHeld()).toBe(true);
+    await sleep(35);
+    expect(warm?.isHeld()).toBe(false);
+    const fresh = await store.prewarm('s', 20);
+    expect(client.lease).toHaveBeenCalledTimes(2);
+    expect(fresh).not.toBe(warm);
+    expect(fresh?.isHeld()).toBe(true);
+    expect(client.release).not.toHaveBeenCalled();
+  });
+
+  it('releases the lease inside the final checkpoint and skips the separate release request', async () => {
+    const client = {
+      create: vi.fn(async () => 0),
+      lease: vi.fn(async () => ({ id: 'lease-rel', revision: 0, usageCount: 0 })),
+      release: vi.fn(async () => {}),
+      checkpoint: vi.fn(async (_id: string, body: Record<string, unknown>) => Number(body.expectedRevision) + 1),
+    };
+    const store = new CloudSessionStore(client as unknown as CloudSessionClient);
+    const draft = {
+      version: 1 as const,
+      id: 's2',
+      title: 't',
+      cwd: '/',
+      turnState: 'completed' as const,
+      createdAt: '2026-12-19T00:00:00.000Z',
+      updatedAt: '2026-12-19T00:00:01.000Z',
+      snapshot: {
+        messageFormat: PI_MESSAGE_FORMAT,
+        usageHistory: [],
+        conversationMessages: [],
+        messages: [{ role: 'user' as const, timestamp: 1, content: 'final' }],
+      } as never,
+    };
+    const lease = (await store.acquire('s2', draft as never))!;
+    store.stage(draft as never);
+    await store.flush('s2', { release: true });
+    expect(client.checkpoint.mock.calls[0]![1]).toMatchObject({ release: true });
+    await store.release(lease);
+    expect(client.release).not.toHaveBeenCalled();
+  });
+  it('waits for an in-flight prewarm instead of reporting the session busy', async () => {
+    let resolveLease!: (value: { id: string; revision: number; usageCount: number }) => void;
+    const leaseCall = new Promise<{ id: string; revision: number; usageCount: number }>((resolve) => {
+      resolveLease = resolve;
+    });
+    const client = {
+      lease: vi.fn(async () => await leaseCall),
+      release: vi.fn(async () => {}),
+    };
+    const store = new CloudSessionStore(client as unknown as CloudSessionClient);
+    const prewarmPromise = store.prewarm('s');
+    // 预热请求还在路上时用户就按了发送：acquire 应该等它落定并 claim，而不是返回 null（误报 busy）
+    const acquirePromise = store.acquire('s');
+    resolveLease({ id: 'warm-inflight', revision: 0, usageCount: 0 });
+    const [warm, claimed] = await Promise.all([prewarmPromise, acquirePromise]);
+    expect(warm).toBeTruthy();
+    expect(claimed).toBe(warm);
+    expect(client.lease).toHaveBeenCalledTimes(1);
+    expect(claimed!.isDormant()).toBe(false);
+    await store.release(claimed!);
+  });
+
+  it('keeps a dormant warm lease passive until claimed, then renews with the normal TTL', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-19T00:00:00Z'));
+    const client = {
+      lease: vi.fn(async () => ({ id: 'lease-renewed', revision: 2, usageCount: 1 })),
+      release: vi.fn(async () => {}),
+    };
+    const lease = new CloudTurnLease(
+      's', 'lease-warm', client as unknown as CloudSessionClient, 'owner', 20_000, false, 1, 0, false, true,
+    );
+    // 休眠期间完全不续租
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(client.lease).not.toHaveBeenCalled();
+    expect(lease.claim(60_000)).toBe(true);
+    // 剩余 15s：续租排在过半（7.5s 后），到点用正式 TTL 60s 续约
+    await vi.advanceTimersByTimeAsync(7_499);
+    expect(client.lease).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(client.lease).toHaveBeenCalledTimes(1);
+    expect(client.lease.mock.calls[0]!.slice(0, 3)).toEqual(['s', 'owner', 60_000]);
+    expect(lease.leaseId).toBe('lease-renewed');
+    expect(lease.isHeld()).toBe(true);
+    await lease.release();
+  });
+
+  it('expires a dormant warm lease silently without network requests', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-19T00:00:00Z'));
+    const client = { lease: vi.fn(async () => ({ id: 'x' })), release: vi.fn(async () => {}) };
+    const lease = new CloudTurnLease('s', 'lease-warm', client as unknown as CloudSessionClient, 'owner', 20_000, false, 1, 0, false, true);
+    await vi.advanceTimersByTimeAsync(20_001);
+    expect(lease.isHeld()).toBe(false);
+    expect(lease.claim(60_000)).toBe(false);
+    expect(client.lease).not.toHaveBeenCalled();
+  });
+
 });
 
 describe('CloudTurnLease renewal', () => {

@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { brotliDecompressSync } from 'node:zlib'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   cloudSessionsEnabled,
@@ -8,7 +9,20 @@ import {
   mergeServiceMeta,
   sessionExistsAsync
 } from './chat-session-read.js'
-import { obfuscateMicaWire, MICA_WIRE_HEADER, MICA_WIRE_VERSION } from '@packages/mica-common/wireObfuscation.js'
+import {
+  obfuscateMicaWire,
+  MICA_WIRE_ENCODING_BR,
+  MICA_WIRE_ENCODING_HEADER,
+  MICA_WIRE_HEADER,
+  MICA_WIRE_VERSION
+} from '@packages/mica-common/wireObfuscation.js'
+
+function decodeRequestBody(init) {
+  const headers = new Headers(init.headers)
+  const bytes = init.body instanceof Uint8Array ? init.body : new TextEncoder().encode(String(init.body))
+  const xored = obfuscateMicaWire(bytes)
+  return headers.get(MICA_WIRE_ENCODING_HEADER) === MICA_WIRE_ENCODING_BR ? brotliDecompressSync(xored) : xored
+}
 
 function wireJson(value, init = {}) {
   const headers = new Headers(init.headers)
@@ -279,8 +293,7 @@ describe('cloud chat session reader', () => {
         expect(url.origin).toBe('https://configured.example.test')
         calls.push(url.pathname)
         if (url.pathname === '/v1/machines/register') {
-          const bytes = init.body instanceof Uint8Array ? init.body : new TextEncoder().encode(String(init.body))
-          return wireJson({ ok: true, data: JSON.parse(new TextDecoder().decode(obfuscateMicaWire(bytes))) })
+          return wireJson({ ok: true, data: JSON.parse(new TextDecoder().decode(decodeRequestBody(init))) })
         }
         if (url.pathname === '/v1/sessions/configured-1/history') {
           return wireJson({ ok: true, data: { id: 'configured-1', messages: [] } })

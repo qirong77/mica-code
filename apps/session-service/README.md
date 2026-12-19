@@ -2,7 +2,7 @@
 
 独立的云 session HTTP 服务。它只依赖 `src/application/ports.ts` 定义的持久化接口，SQLite 和明文对象目录由 `src/storage/` 提供；不会调用 provider，也不依赖客户端的本地会话实现。
 
-Mica 客户端的请求默认使用 `X-Mica-Wire: 1`：正文用固定字符串 `MICA` 做 XOR 遮掩，较大的正文再使用 HTTP gzip；服务端按「gzip 解压 → 还原」处理，写入 SQLite 和对象目录前恢复为明文。这个机制只用于避免传输内容被直接读懂，不是密码学加密，也不替代 HTTPS。未带该头的请求仍保留明文 HTTP 接口，便于健康检查和独立运维客户端使用。
+Mica 客户端使用 `X-Mica-Wire: 2`：明文先用 brotli（q5，文本模式）压缩，再用固定字符串 `MICA` 做 XOR 遮掩，结果整体作为 HTTP body（用 `x-mica-wire-encoding: br` 标记是否压缩，不走 HTTP Content-Encoding）；服务端先还原 XOR 再解压，写入 SQLite 和对象目录前恢复为明文。顺序是「先压后遮」：旧版的「先 XOR 再压缩」会让 4 字节循环的 XOR 把重复文本错位，同一份 2.07MB 会话详情：brotli 直压 367KB，gzip 直压 485KB，旧顺序 807KB。这个机制只用于避免传输内容被直接读懂，不是密码学加密，也不替代 HTTPS。**只支持 v2**：带其他 `X-Mica-Wire` 头的请求一律 422 `unsupported_wire_version`，不保留旧版兼容；未带该头的请求仍按明文 HTTP 处理，只保留给健康检查和独立运维客户端使用。
 
 ## 本地启动
 
@@ -133,13 +133,15 @@ id 形如 `^[a-z0-9][a-z0-9._-]{0,63}$`（不含 `..`）；`files` 的键是相�
 
 成功响应使用 `{ "ok": true, "data": ... }`；错误响应使用 `{ "ok": false, "error": { "code", "message", "details" } }`。常见状态码是 404（不存在）、409（revision / lease 冲突）、422（请求无效或超限）和 500（服务内部错误）。`/health` 不需要 token，便于负载均衡器探活。
 
-`operationId` 由 HTTP 传给 application port。checkpoint 使用可选的 `idempotencyKey` 记录一次性回执；重复请求必须带有效 lease，并返回原 revision，不新增 change log。usage 按自身 `idempotencyKey` 去重，即使其 `turnId` 尚未创建也会保留为账本关联。checkpoint 的 `keepMessages` 是保留的消息前缀数量，`messages` 是完整替换/追加 suffix；旧前缀不可删除，替换的 suffix 会在同一事务内回收 object refs。插件 PUT 使用独立版本 CAS，同时推进 session revision，避免 checkpoint 的裸插件快照覆盖外部并发更新。对象按内容 hash 去重。不要假定所有写操作都支持跨重启重放：内容写入请带上 `expectedRevision`，冲突后先 GET 最新状态。
+`operationId` 由 HTTP 传给 application port。checkpoint 使用可选的 `idempotencyKey` 记录一次性回执；重复请求必须带有效 lease（`release: true` 的那次例外：租约已随提交删掉，重放只核对收据哈希并返回原 revision），不新增 change log。usage 按自身 `idempotencyKey` 去重，即使其 `turnId` 尚未创建也会保留为账本关联。checkpoint 的 `keepMessages` 是保留的消息前缀数量，`messages` 是完整替换/追加 suffix；旧前缀不可删除，替换的 suffix 会在同一事务内回收 object refs。插件 PUT 使用独立版本 CAS，同时推进 session revision，避免 checkpoint 的裸插件快照覆盖外部并发更新。对象按内容 hash 去重。不要假定所有写操作都支持跨重启重放：内容写入请带上 `expectedRevision`，冲突后先 GET 最新状态。
 
 ## 增量保存与请求计时（本地已实现，未部署）
 
 `POST /v1/sessions/:id/lease` 成功取租时的 `sparseCheckpoint: true` 表示服务端支持以下 checkpoint 扩展。未声明能力时，客户端继续按前缀与后缀提交准确的快照。
 
 - `toolResultUpdates` 是按零基消息位置递增的数组，每项包含 `index`、`toolCallId`、`parts`。位置按含 notice 和辅助行的存档顺序计算，必须落在 `keepMessages` 内。服务端在同一事务内验证角色与工具调用 ID、替换分片、回收引用，并保留原消息和轮次。普通历史截短也可使用这条路径。
+- `keepTurnTimings: true`：`metadata` 里刻意没带 `turnTimings` 时保留库里原值（同一条 `UPDATE` 里用 `json_set`/`json_extract` 合并，不把整行 metadata 读进 JS）。`release: true`：在同一个 checkpoint 事务里删掉 `leaseId`，客户端无需再发一次 release；它的幂等重放只核对收据、不要求租约。
+- `POST /v1/sessions/:id/lease` 支持 `warm: true`：owner 以 `warm:` 前缀落库的休眠预热租约（客户端预热用），真正的 writer 可直接接管（换新 token）；租约持有人第一次 checkpoint 成功或续租时自动去掉前缀升级为普通租约。
 - `compaction` 取 `clear`、`strong` 或 `model`。手动压缩把精确结果、通知、显示用量和插件状态随 checkpoint 一次提交，按实际移除的行和分片写 `compaction_runs`。重复回执不会重复计数，压缩遇到版本冲突直接拒绝。独立 `/compact` 接口仍支持原地清理工具结果，占位分片为 `tool_result`。
 - 一次 HTTP 尝试使用一个随机 `X-Mica-Trace` UUID。客户端的 `session-cloud/request-timing` 记录超过一秒、传输失败或 HTTP 错误的尝试，包含准备、等待响应头与读取响应阶段。服务端慢请求日志记录收包、解码、编码、回包和字节数。`[write]` 的 `queueMs` 含 IPC 传输和排队，checkpoint 日志另列校验与哈希、预检、对象暂存、数据库阶段及变更条数。缺阶段不补算。正常 GET 长轮询在 30 秒内不报慢。
 

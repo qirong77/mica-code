@@ -48,6 +48,7 @@ export type HeadlessTurnStartResult = 'started' | 'queued' | 'rejected' | 'busy-
 
 export type HeadlessTurnEvent =
   | { type: 'turn:start'; input: RuntimeInput }
+  | { type: 'turn:finalizing'; input: RuntimeInput }
   | { type: 'turn:finish'; input: RuntimeInput; status: HeadlessTurnStatus; elapsedMs: number; error?: string }
   | {
       type: 'turn:retrying';
@@ -518,12 +519,15 @@ export class HeadlessTurnExecutor {
         if (completion) return completion;
         status = outcome;
         completion = (async () => {
+          // 模型输出已经结束，接下来是终态保存/释放租约/turn:after：先告诉客户端进「保存结果」。
+          this.options.onEvent({ type: 'turn:finalizing', input });
           let terminalStatus = outcome;
           let terminalError = error;
           try {
             const controller = this.options.sessionController;
             if (controller.canCommitRuntimeTurn(this.lease)) {
-              await this.saveCurrentAsync({ turnState: outcome }, inFlightUser);
+              // 最后一次 checkpoint 在服务端同一个事务里顺手释放租约（少一次 release 往返）。
+              await this.saveCurrentAsync({ turnState: outcome }, inFlightUser, { releaseLease: true });
             }
           } catch (saveError) {
             // Do not announce a successful turn when its terminal save failed.
@@ -539,6 +543,13 @@ export class HeadlessTurnExecutor {
             } catch (releaseError) {
               terminalStatus = status = 'error';
               terminalError ??= releaseError;
+            }
+            // 收尾窗口里先把下一轮的写锁预热好（休眠租约，不续租、到期自灭）；
+            // 不 await、不挡 turn:finish，用户马上再发消息时省掉发送瞬间那轮 lease RTT。
+            try {
+              this.options.sessionController.prewarmRuntimeLease?.();
+            } catch {
+              /* 预热只是锦上添花，失败不影响轮次收尾 */
             }
             await this.emitTurnAfter(input, terminalStatus, Date.now() - startedAt, terminalStatus === 'error');
           } finally {
@@ -935,6 +946,7 @@ export class HeadlessTurnExecutor {
       turnState: 'running' | 'completed' | 'aborted' | 'error';
     },
     inFlightUser?: InFlightUserMessage,
+    flushOptions: { releaseLease?: boolean } = {},
   ): Promise<boolean> {
     if (this.options.save === false) return Promise.resolve(false);
     const hostMessages = this.options.getConversationMessages?.(inFlightUser ? [inFlightUser.message] : undefined);
@@ -946,6 +958,7 @@ export class HeadlessTurnExecutor {
       : hostMessages;
     return this.options.sessionController.saveCurrentAsync(
       conversationMessages ? { ...options, conversationMessages } : options,
+      flushOptions,
     );
   }
 

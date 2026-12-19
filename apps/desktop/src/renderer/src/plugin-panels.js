@@ -576,6 +576,18 @@ export function writePanelView(context, pluginId, view, now = Date.now()) {
 }
 
 /**
+ * 「+」菜单的二级菜单先看同一份视图缓存：状态行 / 抽屉刚问过的视图里已经带着
+ * `submenu`，再悬停一次不必重新排一轮宿主往返、中间还闪一句「正在读取」。
+ * 没有可用二级菜单（冷缓存或视图里没有这一块）时返回 null，调用方照旧占位去取。
+ */
+export function readPanelSubmenu(context, pluginId, now = Date.now(), ttl = VIEW_CACHE_MS) {
+  const hit = readPanelView(context, pluginId, now, ttl)
+  const submenu = hit?.view?.submenu
+  if (!submenu || typeof submenu !== 'object' || Array.isArray(submenu)) return null
+  return { submenu, stale: hit.stale }
+}
+
+/**
  * 草稿的键带上分区位置：插件可以有两块分区都叫「地址」「端口」（一个连生产、一个连测试），
  * 扁平按 `field.key` 存会让两处的字互相串。位置是这块分区在视图里的下标——与页签 key 用的是
  * 同一个序号，视图结构不变时不会跳。

@@ -21,7 +21,9 @@ import {
 } from '@packages/mica-common/wireObfuscation.js';
 import { logger } from '@packages/mica-diagnostics/index.js';
 
-const LEASE_MS = 30_000;
+const LEASE_MS = 60_000;
+/** 预热租约的 TTL：只用来盖住「用户已经在输入框里、马上要发」的窗口，不续租、到期自灭。 */
+const PREWARM_LEASE_MS = 20_000;
 /**
  * Lease renewal policy. Renewing early with a short per-attempt timeout leaves
  * room for several attempts inside one TTL. When the renewal budget runs out,
@@ -557,11 +559,12 @@ export class CloudSessionClient {
     id: string,
     ownerId: string,
     ttlMs: number,
-    options: { timeoutMs?: number; deadlineMs?: number } = {},
+    options: { timeoutMs?: number; deadlineMs?: number; warm?: boolean } = {},
   ): Promise<{ id: string; revision?: number; usageCount?: number; sparseCheckpoint?: boolean }> {
     const result = await this.request<{ id?: string; leaseId?: string; revision?: number; usageCount?: number; sparseCheckpoint?: boolean }>(`${this.session(id)}/lease`, {
       ownerId,
       ttlMs,
+      ...(options.warm ? { warm: true } : {}),
     }, false, 'POST', {
       // The request is idempotent for one owner: replaying it either renews the
       // same lease or returns the new lease created after an expiry. A single
@@ -660,6 +663,17 @@ function retryDelay(ms: number): Promise<void> {
 function digest(bytes: Uint8Array): string {
   return createHash('sha256').update(bytes).digest('hex');
 }
+
+function metadataDigests(metadata: unknown): { rest: string; turnTimings: string } {
+  const value = metadata && typeof metadata === 'object' && !Array.isArray(metadata)
+    ? (metadata as Record<string, unknown>)
+    : {};
+  const { turnTimings, ...rest } = value;
+  return {
+    rest: digest(Buffer.from(JSON.stringify(rest) ?? 'null')),
+    turnTimings: digest(Buffer.from(JSON.stringify(turnTimings ?? null) ?? 'null')),
+  };
+}
 function checkedRevision(value: unknown): number {
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0)
     throw new Error('Cloud session service returned an invalid revision');
@@ -684,6 +698,15 @@ type Entry = {
   wireDigests: WireDigest[];
   // Null means the local write projection is not equivalent to a cloud read.
   usageCount: number | null;
+  /**
+   * 最近一次（发送或从服务端读回）的 metadata 摘要，拆成两部分：
+   * - metadataDigest：除 turnTimings 外的全部字段。相同就不再重传 metadata（服务端会保留旧值）。
+   * - turnTimingsDigest：只盯 turnTimings（单独就 118KB JSON / 25KB brotli，是每次 checkpoint
+   *   最大的一笔浪费；一轮里通常只在结束时变一次）。没变时 metadata 里不带它 + keepTurnTimings。
+   * null 表示未知，必须完整发送一次。
+   */
+  metadataDigest: string | null;
+  turnTimingsDigest: string | null;
 };
 type Staged = {
   compaction?: 'clear' | 'strong' | 'model';
@@ -708,6 +731,7 @@ export class CloudTurnLease {
   private releasing: Promise<void> | undefined;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private closed = false;
+  private releasedLeaseId: string | undefined;
   private leaseExpiresAt: number;
   private graceUntil: number | undefined;
   failure: unknown;
@@ -718,20 +742,49 @@ export class CloudTurnLease {
     leaseId: string,
     private readonly client: CloudSessionClient,
     private readonly owner: string,
-    private readonly ttlMs: number,
+    private ttlMs: number,
     readonly created: boolean,
     revision?: number,
     usageCount?: number,
     readonly sparseCheckpoint = false,
+    private dormant = false,
   ) {
     this.leaseId = leaseId;
     this.leaseExpiresAt = Date.now() + ttlMs;
     this.revision = revision;
     this.usageCount = usageCount;
-    this.schedule();
+    if (!dormant) this.schedule();
   }
   isHeld(): boolean {
-    return !this.closed && !this.failure;
+    return !this.closed && !this.failure && (!this.dormant || Date.now() < this.leaseExpiresAt);
+  }
+  isDormant(): boolean {
+    return this.dormant && !this.closed;
+  }
+  /**
+   * 把预热来的休眠租约转正：开始续租，并把之后续约用的 TTL 换回正式值
+   * （预热 TTL 很短，直接沿用它会让整轮都按 20s 频繁续租）。过期/已关闭则返回 false。
+   */
+  claim(ttlMs = this.ttlMs): boolean {
+    if (this.closed || this.failure) return false;
+    if (!this.dormant) return Date.now() < this.leaseExpiresAt;
+    const remaining = this.leaseExpiresAt - Date.now();
+    if (remaining <= 0) return false;
+    this.dormant = false;
+    this.ttlMs = ttlMs;
+    // 预热租约的剩余寿命可能只有几秒：最早也要在过半时就续租，给 5s 超时/重试留出余量。
+    this.schedule(Math.max(250, Math.min(this.renewDelayMs(), remaining / 2)));
+    return true;
+  }
+  /** 服务端已经在 checkpoint 事务里把这个租约删了：本地收尾但不再发 release 请求。 */
+  markReleasedOnServer(): void {
+    if (this.closed) return;
+    this.closed = true;
+    this.live?.close();
+    this.live = undefined;
+    clearTimeout(this.timer);
+    this.timer = undefined;
+    this.releasedLeaseId = this.leaseId;
   }
   assertHeld(): void {
     if (this.failure) throw this.failure;
@@ -857,6 +910,7 @@ export class CloudTurnLease {
   }
   async release(): Promise<void> {
     if (this.releasing) return this.releasing;
+    const expiredDormant = this.dormant && Date.now() >= this.leaseExpiresAt;
     this.closed = true;
     this.live?.close();
     this.live = undefined;
@@ -866,7 +920,11 @@ export class CloudTurnLease {
       // release. Wait for it, but do not let its rejection prevent revoking the
       // final token or leave an unhandled rejection behind.
       await Promise.allSettled([this.renewing, this.recovering]);
-      await this.client.release(this.sessionId, this.leaseId);
+      // 过期自灭的休眠租约服务端早已放开：不用再补一发 release 往返。
+      if (expiredDormant) return;
+      // 服务端已随 checkpoint 释放过（且中途没有 renewal 换出新 token）时，不再多发一次 release 往返。
+      if (this.releasedLeaseId === undefined || this.releasedLeaseId !== this.leaseId)
+        await this.client.release(this.sessionId, this.leaseId);
     })();
     return this.releasing;
   }
@@ -883,6 +941,8 @@ export class CloudSessionStore implements SessionStoreLike {
   private readonly leases = new Map<string, CloudTurnLease>();
   private readonly acquiring = new Set<string>();
   private readonly discarded = new Set<string>();
+  /** 在飞的 prewarm 请求（按 sessionId）：发送时先等它落定再拿租约，退出时等它落定再清理。 */
+  private readonly prewarming = new Map<string, Promise<CloudTurnLease | null>>();
   constructor(
     readonly client = new CloudSessionClient(),
     private readonly ttlMs = LEASE_MS,
@@ -914,12 +974,14 @@ export class CloudSessionStore implements SessionStoreLike {
       session?: { id: string; revision?: number; contentRevision?: number };
       messages?: unknown[];
       usageEvents?: unknown[];
+      metadata?: unknown;
     };
     if (record.session?.id !== id || !Array.isArray(record.messages)) throw new Error('Invalid cloud session detail');
     const revision = checkedRevision(record.session.revision ?? record.session.contentRevision);
     const session = await decodeCloudSession(detail, (hash) => this.client.get(hash));
     if (session.id !== id) throw new Error('Cloud session codec returned the wrong id');
     session.revision = revision;
+    const digests = record.metadata === undefined ? null : metadataDigests(record.metadata);
     this.entries.set(id, {
       session,
       revision,
@@ -927,6 +989,8 @@ export class CloudSessionStore implements SessionStoreLike {
       usageKeys: usageKeys(record.usageEvents ?? []),
       wireDigests: wireDigests(record.messages),
       usageCount: Array.isArray(record.usageEvents) ? record.usageEvents.length : 0,
+      metadataDigest: digests ? digests.rest : null,
+      turnTimingsDigest: digests ? digests.turnTimings : null,
     });
     this.summaries.set(id, summary(session));
     return session;
@@ -995,7 +1059,23 @@ export class CloudSessionStore implements SessionStoreLike {
   }
 
   async acquire(id: string, draft?: PersistedSession): Promise<CloudTurnLease | null> {
-    if (this.leases.has(id) || this.acquiring.has(id)) return null;
+    // 输入框聚焦/上一轮收尾触发的预热可能还在路上：等它回来再判断，别把「马上要发」误报成被占用。
+    const pendingPrewarm = this.prewarming.get(id);
+    if (pendingPrewarm) await pendingPrewarm.catch(() => null);
+    const existing = this.leases.get(id);
+    if (existing) {
+      if (existing.isDormant()) {
+        // 预热好的休眠租约：直接转正，省掉一次 lease 往返（典型场景：输入框聚焦 / 上一轮刚结束）。
+        if ((!draft || this.entries.has(id)) && existing.claim(LEASE_MS)) return existing;
+        this.leases.delete(id);
+        void existing.release().catch(() => undefined);
+      } else if (existing.isHeld()) {
+        return null;
+      } else {
+        this.leases.delete(id);
+      }
+    }
+    if (this.acquiring.has(id)) return null;
     this.acquiring.add(id);
     try {
       let created = false;
@@ -1008,6 +1088,8 @@ export class CloudSessionStore implements SessionStoreLike {
           usageKeys: new Set(),
           wireDigests: [],
           usageCount: 0,
+          metadataDigest: null,
+          turnTimingsDigest: null,
         });
         created = true;
       }
@@ -1051,6 +1133,76 @@ export class CloudSessionStore implements SessionStoreLike {
     lease.revision = session.revision;
     lease.usageCount = this.entries.get(id)?.usageCount ?? undefined;
     return session;
+  }
+
+  /**
+   * 预热一份休眠租约：先把写锁拿到手（用户下一次发送省一轮 lease 往返），但**不续租**、
+   * 到期后不做任何网络请求、本地自动摘掉（服务端租约自然过期）。
+   * 已有正式租约/正在获取/拿不到（被别人占着、会话不存在）都静默返回 null，不影响主流程。
+   */
+  async prewarm(id: string, ttlMs = PREWARM_LEASE_MS): Promise<CloudTurnLease | null> {
+    const inflight = this.prewarming.get(id);
+    if (inflight) return inflight;
+    const task = this.prewarmLease(id, ttlMs).finally(() => {
+      if (this.prewarming.get(id) === task) this.prewarming.delete(id);
+    });
+    this.prewarming.set(id, task);
+    return task;
+  }
+
+  private async prewarmLease(id: string, ttlMs: number): Promise<CloudTurnLease | null> {
+    if (this.acquiring.has(id)) return null;
+    const existing = this.leases.get(id);
+    if (existing) {
+      if (existing.isDormant() && existing.isHeld()) return existing;
+      if (existing.isHeld()) return null;
+      this.leases.delete(id);
+    }
+    this.acquiring.add(id);
+    try {
+      const owner = randomUUID();
+      const leased = await this.client.lease(id, owner, ttlMs, { warm: true });
+      const token = typeof leased === 'string' ? leased : leased.id;
+      const lease = new CloudTurnLease(
+        id,
+        token,
+        this.client,
+        owner,
+        ttlMs,
+        false,
+        typeof leased === 'string' ? undefined : leased.revision,
+        typeof leased === 'string' ? undefined : leased.usageCount,
+        typeof leased !== 'string' && leased.sparseCheckpoint === true,
+        true,
+      );
+      this.leases.set(id, lease);
+      const timer = setTimeout(() => {
+        if (this.leases.get(id) === lease && lease.isDormant()) this.leases.delete(id);
+      }, ttlMs + 50);
+      timer.unref?.();
+      return lease;
+    } catch {
+      // 预热是锦上添花：被别人持有（409）、会话不存在、网络抖动都不影响正常发送。
+      return null;
+    } finally {
+      this.acquiring.delete(id);
+    }
+  }
+
+  /** 宿主退出时把还挂着的休眠预热租约交还（正式租约由 SessionController 自己释放）。 */
+  async releaseDormantLeases(): Promise<void> {
+    await Promise.allSettled([...this.prewarming.values()]);
+    const dormant = [...this.leases.values()].filter((lease) => lease.isDormant());
+    await Promise.all(
+      dormant.map(async (lease) => {
+        try {
+          await lease.release();
+        } catch {
+          /* best effort */
+        }
+        if (this.leases.get(lease.sessionId) === lease) this.leases.delete(lease.sessionId);
+      }),
+    );
   }
 
   async release(lease: CloudTurnLease): Promise<void> {
@@ -1130,13 +1282,13 @@ export class CloudSessionStore implements SessionStoreLike {
     this.stage({ ...session, awaitingInput: text ?? undefined });
     return true;
   }
-  async flush(id: string): Promise<void> {
+  async flush(id: string, options: { release?: boolean } = {}): Promise<void> {
     const earlier = this.flushing.get(id);
     if (earlier) await earlier;
     if (!this.pending.has(id)) return;
     const active = this.flushing.get(id);
-    if (active) return this.flushAfter(active, id);
-    const next = this.flushPending(id);
+    if (active) return this.flushAfter(active, id, options);
+    const next = this.flushPending(id, options);
     this.flushing.set(id, next);
     try {
       await next;
@@ -1156,9 +1308,9 @@ export class CloudSessionStore implements SessionStoreLike {
     await this.flush(id);
   }
 
-  private async flushAfter(previous: Promise<void>, id: string): Promise<void> {
+  private async flushAfter(previous: Promise<void>, id: string, options: { release?: boolean }): Promise<void> {
     await previous;
-    await this.flush(id);
+    await this.flush(id, options);
   }
   private async encodeForCheckpoint(session: PersistedSession, baseline: Entry, lease: CloudTurnLease) {
     // Hashing gives the codec a deterministic reference immediately. Keep only
@@ -1190,7 +1342,7 @@ export class CloudSessionStore implements SessionStoreLike {
     }
   }
 
-  private async flushPending(id: string): Promise<void> {
+  private async flushPending(id: string, options: { release?: boolean } = {}): Promise<void> {
     const lease = this.leases.get(id);
     if (!lease) throw new Error('Cloud checkpoint requires an awaited lease');
     try {
@@ -1206,6 +1358,21 @@ export class CloudSessionStore implements SessionStoreLike {
         const encoded = await this.encodeForCheckpoint(session, baseline, lease);
         lease.assertHeld();
         const nextDigests = wireDigests(encoded.messages);
+        const nextMetadata = metadataDigests(encoded.metadata);
+        const metadataChanged = baseline.metadataDigest !== nextMetadata.rest;
+        const turnTimingsChanged = baseline.turnTimingsDigest !== nextMetadata.turnTimings;
+        let checkpointMetadata: Record<string, unknown> | undefined;
+        let keepTurnTimings = false;
+        if (metadataChanged || turnTimingsChanged) {
+          if (turnTimingsChanged) {
+            checkpointMetadata = encoded.metadata as Record<string, unknown>;
+          } else {
+            // 大头的 turnTimings 没变：只发其余字段，服务端在 SQL 里把旧 turnTimings 并回去。
+            const { turnTimings: _turnTimings, ...rest } = encoded.metadata as Record<string, unknown>;
+            checkpointMetadata = rest;
+            keepTurnTimings = true;
+          }
+        }
         let usage = encoded.usage.filter((record) => !baseline.usageKeys.has(record.idempotencyKey));
         const turn = lease.turnId ? { id: lease.turnId, status: session.turnState } : undefined;
         let revision: number;
@@ -1219,7 +1386,10 @@ export class CloudSessionStore implements SessionStoreLike {
               expectedRevision: baseline.revision,
               ...checkpointDelta(baseline.wireDigests, nextDigests, encoded.messages, lease.sparseCheckpoint),
               ...(lease.sparseCheckpoint && staged.compaction ? { compaction: staged.compaction } : {}),
-              metadata: encoded.metadata,
+              // metadata 没变就不带：服务端收到 undefined 只 bump revision，保留原 metadata_json。
+              ...(checkpointMetadata ? { metadata: checkpointMetadata } : {}),
+              ...(keepTurnTimings ? { keepTurnTimings: true } : {}),
+              ...(options.release ? { release: true } : {}),
               usage,
               plugins: encoded.plugins,
               turn,
@@ -1273,13 +1443,18 @@ export class CloudSessionStore implements SessionStoreLike {
         }
         if (revision !== baseline.revision + 1)
           throw new Error('Cloud checkpoint did not acknowledge the next revision');
+        // 服务端在同一个事务里已经把租约删了：本地标记一下，收尾时不再发 release 请求。
+        if (options.release) lease.markReleasedOnServer();
         const saved = { ...session, revision };
         const currentKeys = usageKeys(encoded.usage);
         const keys = new Set([...baseline.usageKeys, ...currentKeys]);
-        // Only reuse a complete, acknowledged projection. Media placeholders, a
-        // partial ledger or a rebase require a fresh read on the next lease.
-        const reusable = revisionRebases === 0 && !recoveredLease && keys.size === currentKeys.size && currentKeys.size === encoded.usage.length &&
-          !encoded.messages.some((row) => row.parts.some((part) => part.metadata?.localOnly));
+        // 只复用完整且已确认的投影：账本不完整（重复 usage key）或经历过 rebase 才需要
+        // 下一次 lease 时重读整份会话。带本机图片占位（localOnly）的会话照常复用：
+        // wireDigests 本来就是按占位形态算的，复用不会改写服务端的占位；下一轮 lease
+        // 也就不会为了一张图片整会话 GET + 解码（还要顺带拉对象）。本机图片留在当前
+        // 宿主的上下文里，直到进程重启/重新 resume 时才按服务端占位形态回读。
+        const reusable = revisionRebases === 0 && !recoveredLease && keys.size === currentKeys.size &&
+          currentKeys.size === encoded.usage.length;
         this.entries.set(id, {
           session: saved,
           revision,
@@ -1287,6 +1462,8 @@ export class CloudSessionStore implements SessionStoreLike {
           usageKeys: keys,
           wireDigests: nextDigests,
           usageCount: reusable ? keys.size : null,
+          metadataDigest: nextMetadata.rest,
+          turnTimingsDigest: nextMetadata.turnTimings,
         });
         if (this.pending.get(id) === staged) this.pending.delete(id);
         this.summaries.set(id, summary(saved));

@@ -205,6 +205,10 @@ export default function setup(ctx: PluginContext): void {
           const owner = event.owner;
           const binding = bindingAt(owner);
           if (!binding) return;
+          // 最近 1 小时内更新过的 Thread 本来就不会换快照（见 SNAPSHOT_REFRESH_MS 的规则）：
+          // binding 里记着上次看到的 meta.updatedAt 时，直接跳过这一轮读云端文档的往返。
+          const knownUpdatedAt = Date.parse(binding.threadUpdatedAt ?? '');
+          if (Number.isFinite(knownUpdatedAt) && Date.now() - knownUpdatedAt < SNAPSHOT_REFRESH_MS) return;
           let thread;
           try {
             thread = await repo.load(binding.threadId);
@@ -213,9 +217,20 @@ export default function setup(ctx: PluginContext): void {
           }
           if (!thread) return;
           const updatedAt = Date.parse(thread.meta.updatedAt);
-          if (!Number.isFinite(updatedAt) || Date.now() - updatedAt < SNAPSHOT_REFRESH_MS) return;
+          if (!Number.isFinite(updatedAt) || Date.now() - updatedAt < SNAPSHOT_REFRESH_MS) {
+            // 刚被别处更新过：记下新的 updatedAt，接下来这一小时内的轮次都不必再读。
+            if (thread.meta.updatedAt !== binding.threadUpdatedAt) {
+              state.set({ ...binding, threadUpdatedAt: thread.meta.updatedAt }, owner);
+            }
+            return;
+          }
           const next = refreshBinding(binding, thread);
-          if (next.snapshot === binding.snapshot && next.name === binding.name) return;
+          if (next.snapshot === binding.snapshot && next.name === binding.name) {
+            if (next.threadUpdatedAt !== binding.threadUpdatedAt) {
+              state.set({ ...binding, threadUpdatedAt: next.threadUpdatedAt }, owner);
+            }
+            return;
+          }
           state.set(next, owner);
         } catch (error) {
           ctx.logger?.warn('thread-snapshot-refresh', {
@@ -237,7 +252,6 @@ export default function setup(ctx: PluginContext): void {
           if (owner && typeof owner === 'object' && recorded.delete(owner)) return;
           const binding = bindingAt(owner);
           if (!binding) return;
-          if (!(await repo.load(binding.threadId))) return;
           const userText = oneLine(event.input.text || event.input.displayText || '');
           const sessionId = ctx.session?.describe(owner)?.id;
           const messages = ctx.session?.messages(owner) ?? [];
@@ -246,20 +260,34 @@ export default function setup(ctx: PluginContext): void {
           const outcomeLabel =
             event.outcome === 'completed' ? '正常完成' : event.outcome === 'aborted' ? '被中断' : '出错';
           const summary = clip(`自动记录：${userText || '本轮未总结'}`, 200);
-          await repo.appendRecord(
-            binding.threadId,
-            {
-              summary,
-              done: [
-                `本轮（${outcomeLabel}）模型未调用 thread_record_write，以下由宿主自动记录。`,
-                '',
-                `用户输入：${clip(userText, 600) || '（无）'}`,
-              ].join('\n'),
-              evidence: reply ? `本轮最后答复（节选）：\n${clip(reply, 1500)}` : '',
-              leftovers: '自动记录未总结；下一次运行可补充或更正。',
-            },
-            { sessionId },
-          );
+          try {
+            await repo.appendRecord(
+              binding.threadId,
+              {
+                summary,
+                done: [
+                  `本轮（${outcomeLabel}）模型未调用 thread_record_write，以下由宿主自动记录。`,
+                  '',
+                  `用户输入：${clip(userText, 600) || '（无）'}`,
+                ].join('\n'),
+                evidence: reply ? `本轮最后答复（节选）：\n${clip(reply, 1500)}` : '',
+                leftovers: '自动记录未总结；下一次运行可补充或更正。',
+              },
+              { sessionId },
+            );
+          } catch (error) {
+            // 先写再判缺失：Thread 真的不在了（读得到但为 undefined）就静默跳过，别为
+            // 「确认它还在」在成功路径上多花一次云端往返；读失败时保留原错误照常上报。
+            const exists = await repo.load(binding.threadId).catch(() => true);
+            if (!exists) return;
+            throw error;
+          }
+          // 记录刚写完，thread.md 的 updatedAt 就是现在：记进 binding，下一轮 turn:before
+          // 不用为了确认「是否还新鲜」再读一次云端文档。
+          const latest = bindingAt(owner);
+          if (latest?.threadId === binding.threadId) {
+            state.set({ ...latest, threadUpdatedAt: new Date().toISOString() }, owner);
+          }
         } catch (error) {
           ctx.logger?.warn('thread-fallback-record', {
             message: error instanceof Error ? error.message : String(error),

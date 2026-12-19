@@ -394,9 +394,11 @@ describe('HeadlessTurnExecutor', () => {
     expect(runCount).toBe(2);
     expect(events.map((event) => event.type)).toEqual([
       'turn:start',
+      'turn:finalizing',
       'turn:finish',
       'queue:changed',
       'turn:start',
+      'turn:finalizing',
       'turn:finish',
       'queue:changed',
     ]);
@@ -1172,7 +1174,7 @@ describe('HeadlessTurnExecutor', () => {
     await vi.waitFor(() => expect(harness.getIdleCount()).toBe(1));
 
     const turnEvents = harness.events.filter((event) => event.type.startsWith('turn:'));
-    expect(turnEvents.map((event) => event.type)).toEqual(['turn:start', 'turn:finish']);
+    expect(turnEvents.map((event) => event.type)).toEqual(['turn:start', 'turn:finalizing', 'turn:finish']);
     expect(turnEvents.at(-1)).toMatchObject({ status: 'error', error: 'session store read failed' });
     // 终态仍然是 error（之前那次保存是错误 notice 的落盘，它是展示记录，不是这一轮的状态）。
     expect(harness.savedStates.at(-1)).toBe('error');

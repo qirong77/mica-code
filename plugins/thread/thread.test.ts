@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { normalizePluginPanelView, type PluginPanelActionResult } from '@packages/mica-plugin/index.js';
 import { createThreadPanel } from './panel.js';
 import { LocalThreadRepository } from './repository.js';
@@ -413,7 +413,77 @@ describe('thread panel', () => {
     // 快照里仍有最近记录索引，侧栏照常显示
     expect(view.plan?.items).toHaveLength(3);
   });
+
+  it('bound view 复用列表里的文档，不再为同一条 Thread 单独 load 一次', async () => {
+    const dir = home();
+    seed(dir);
+    const threads = listThreads(dir);
+    const binding = makeBinding(threads[0]!);
+    const repo = {
+      kind: 'cloud' as const,
+      list: vi.fn(async () => threads),
+      load: vi.fn(async () => undefined),
+      appendRecord: vi.fn(),
+      readPath: vi.fn(),
+      create: vi.fn(),
+    };
+    const handler = createThreadPanel({
+      repo: repo as never,
+      currentBinding: () => binding,
+      bind: async () => ({ ok: true as const, name: binding.name }),
+    });
+    const view = normalizePluginPanelView(await handler.view({ role: 'default' }))!;
+    expect(repo.list).toHaveBeenCalledTimes(1);
+    expect(repo.load).not.toHaveBeenCalled();
+    expect(view.status).toMatchObject({ label: '云服务端数据性能优化', tone: 'accent' });
+    expect(view.sections?.some((section) => section.title === '文件缺失')).toBe(false);
+  });
+
+  it('列表成功但没有这条 Thread 时按缺失显示，不额外 load；列表失败才回退按 id 读一次', async () => {
+    const dir = home();
+    seed(dir);
+    const binding = makeBinding(loadThread(dir, 'cloud-data-perf')!);
+    const missing = {
+      kind: 'cloud' as const,
+      list: vi.fn(async () => []),
+      load: vi.fn(async () => loadThread(dir, 'cloud-data-perf')),
+      appendRecord: vi.fn(),
+      readPath: vi.fn(),
+      create: vi.fn(),
+    };
+    const missingHandler = createThreadPanel({
+      repo: missing as never,
+      currentBinding: () => binding,
+      bind: async () => ({ ok: true as const, name: binding.name }),
+    });
+    const missingView = normalizePluginPanelView(await missingHandler.view({ role: 'default' }))!;
+    expect(missing.load).not.toHaveBeenCalled();
+    expect(missingView.sections?.map((section) => section.title)).toContain('文件缺失');
+
+    const failing = {
+      kind: 'cloud' as const,
+      list: vi.fn(async () => {
+        throw new Error('list failed');
+      }),
+      load: vi.fn(async () => threadsFixture(dir)),
+      appendRecord: vi.fn(),
+      readPath: vi.fn(),
+      create: vi.fn(),
+    };
+    const failingHandler = createThreadPanel({
+      repo: failing as never,
+      currentBinding: () => binding,
+      bind: async () => ({ ok: true as const, name: binding.name }),
+    });
+    const failingView = normalizePluginPanelView(await failingHandler.view({ role: 'default' }))!;
+    expect(failing.load).toHaveBeenCalledTimes(1);
+    expect(failingView.sections?.some((section) => section.title === '文件缺失')).toBe(false);
+  });
 });
+
+function threadsFixture(dir: string) {
+  return listThreads(dir)[0];
+}
 
 
 describe('thread plugin setup', () => {
@@ -538,7 +608,11 @@ describe('thread plugin setup', () => {
     expect(Date.now() - Date.parse(loadThread(dir, 'cloud-data-perf')!.meta.updatedAt)).toBeLessThan(
       SNAPSHOT_REFRESH_MS,
     );
+    // binding 里记着刚刚见过的 updatedAt：这一轮不必再去读一次 Thread 文档。
+    const loadSpy = vi.spyOn(LocalThreadRepository.prototype, 'load');
     await before({ owner });
+    expect(loadSpy).not.toHaveBeenCalled();
+    loadSpy.mockRestore();
     expect(restoreBinding(saved.get(owner))!.snapshot).toBe(bound.snapshot);
 
     // 6) 超过 1 小时没更新 → 用最新 thread.md 替换快照（boundAt 不变），下一轮提示词带新内容
@@ -546,6 +620,10 @@ describe('thread plugin setup', () => {
     const meta = JSON.parse(readFileSync(metaPath, 'utf8'));
     meta.updatedAt = new Date(Date.now() - SNAPSHOT_REFRESH_MS - 60_000).toISOString();
     writeFileSync(metaPath, JSON.stringify(meta));
+    // 真实时间里是 binding 记着的更新时间一起过期；这里把 updatedAt 拨回一小时前，同步把
+    // binding 里那份「上次看到的 updatedAt」也拨旧，模拟时间流逝。
+    const beforeStale = restoreBinding(saved.get(owner))!;
+    saved.set(owner, { ...beforeStale, threadUpdatedAt: meta.updatedAt });
     await before({ owner });
     const refreshed = restoreBinding(saved.get(owner))!;
     expect(refreshed.snapshot).toContain('模型写的记录');

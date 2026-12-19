@@ -131,7 +131,7 @@ SQLite 删除后的空闲页可复用，不承诺数据库文件即时缩小或�
 
 ## 当前 API
 
-客户端到 Session Service 的一方请求默认使用 `X-Mica-Wire: 1`：固定 `MICA` XOR 只做内容遮掩，较大 body 额外使用 HTTP gzip；服务端恢复明文后再进入 SQLite 与对象存储。该机制不是密码学加密，不替代 HTTPS；未带 wire 头的明文接口保留给健康检查和独立运维客户端。
+客户端到 Session Service 的一方请求使用 `X-Mica-Wire: 2`：明文先 brotli 再用固定 `MICA` XOR 遮掩（`x-mica-wire-encoding: br`，不走 HTTP Content-Encoding），避免旧顺序「先 XOR 再压缩」把压缩率打掉一半以上（同一份 2.07MB 会话详情：367KB vs 807KB）。只支持 v2（其他版本 422），不做旧版兼容。该机制不是密码学加密，不替代 HTTPS；未带 wire 头的明文接口保留给健康检查和独立运维客户端。
 
 - `GET /health`
 - `GET /v1/sessions`，完整首屏可用 `limit=5000&sync=1` 获取版本，随后按 `since` 复验并合并新增、修改、删除和当前租约
@@ -139,9 +139,9 @@ SQLite 删除后的空闲页可复用，不承诺数据库文件即时缩小或�
 - `POST /v1/sessions`
 - `GET /v1/sessions/:id`
 - `GET /v1/sessions/:id/history`，`meta=1` 随历史返回同版本的元信息
-- `POST /v1/sessions/:id/checkpoint`，`toolResultUpdates` 只改保留前缀中的工具结果分片
+- `POST /v1/sessions/:id/checkpoint`，`toolResultUpdates` 只改保留前缀中的工具结果分片；`keepTurnTimings` 保留库中已有的 turnTimings；`release: true` 在同一事务里释放租约；metadata 不带时保留原 metadata_json
 - `GET /v1/sessions/:id/meta`
-- `POST /v1/sessions/:id/lease`
+- `POST /v1/sessions/:id/lease`（`warm: true` 申请可被真正 writer 直接接管的休眠预热租约；默认租期 60s）
 - `POST /v1/sessions/:id/turns`
 - `POST /v1/sessions/:id/append`
 - `POST /v1/sessions/:id/usage`
@@ -166,7 +166,7 @@ SQLite 删除后的空闲页可复用，不承诺数据库文件即时缩小或�
 - `GET /v1/threads`
 - `GET|PUT|DELETE /v1/threads/:id`
 
-正文与压缩写入要求有效 `leaseId` 和 `expectedRevision`。`usage` 以收据唯一键去重，对象以内容去重；普通 append 不保证盲重试成功，响应丢失时重读 revision 和实体 ID。不缓存已删除的正文来应答重试。checkpoint 以 `idempotencyKey` 留收据：同一请求重放时返回已提交的 revision，不会二次写入。
+正文与压缩写入要求有效 `leaseId` 和 `expectedRevision`。`usage` 以收据唯一键去重，对象以内容去重；普通 append 不保证盲重试成功，响应丢失时重读 revision 和实体 ID。不缓存已删除的正文来应答重试。checkpoint 以 `idempotencyKey` 留收据：同一请求重放时返回已提交的 revision，不会二次写入（带 `release: true` 的那次重放只核对收据哈希，不再要求租约——租约已随提交删掉）。
 
 机器中继由运行中的每台 Mica 主动向 Session Service 长轮询。桌面端正常每 4 秒发送一次心跳，同一时间只允许一个在途心跳。网络失败后约 1 秒重试，服务端仍按 12 秒判断离线。远程窗口从当前电脑加载 UI；
 `/api/*`、`/plugins/*` 与 SSE 事件经 `/remote-runtime/:machineId/*` 转成中继请求，由目标电脑的

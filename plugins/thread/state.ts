@@ -16,6 +16,11 @@ export type ThreadBinding = {
   boundAt: string;
   snapshot: string;
   snapshotHash: string;
+  /**
+   * 最近一次看到的 thread.md 更新时间（meta.updatedAt）。快照 1 小时内本来就不会被替换，
+   * 记着它，`turn:before` 就不用每一轮都为确认「是否还新鲜」去读一次云端文档。
+   */
+  threadUpdatedAt?: string;
 };
 
 export const MAX_SNAPSHOT_CHARS = 6000;
@@ -32,6 +37,7 @@ export function makeBinding(thread: Thread, now = new Date()): ThreadBinding {
     boundAt: now.toISOString(),
     snapshot,
     snapshotHash,
+    ...(thread.meta?.updatedAt ? { threadUpdatedAt: thread.meta.updatedAt } : {}),
   };
 }
 
@@ -62,6 +68,9 @@ export function restoreBinding(raw: unknown): ThreadBinding | undefined {
     boundAt: value.boundAt,
     snapshot: value.snapshot,
     snapshotHash: value.snapshotHash,
+    ...(typeof value.threadUpdatedAt === 'string' && value.threadUpdatedAt
+      ? { threadUpdatedAt: value.threadUpdatedAt }
+      : {}),
   };
 }
 

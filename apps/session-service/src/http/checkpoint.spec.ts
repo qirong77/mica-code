@@ -116,3 +116,54 @@ describe('HTTP checkpoint contract', () => {
     expect(usage.data.usageEvents).toEqual(result.usageEvents);
   });
 });
+  it('keeps stored metadata when metadata is omitted or turnTimings are kept, even with a machine header', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'mica-checkpoint-http-'));
+    const database = await openUserDatabase(root, 'u');
+    const objects = new AccountObjects(database.sessions, new ObjectStore(root, 'u'));
+    const server = createSessionServer({ repository: new StorageRepositoryAdapter(database.sessions, objects), objects }, { pluginData: database.pluginData });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('server did not bind');
+    const base = `http://127.0.0.1:${address.port}`;
+    cleanup.push(async () => {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      database.close();
+      await rm(root, { recursive: true, force: true });
+    });
+    const machine = { 'x-mica-machine-id': '22222222-2222-4222-8222-222222222222' };
+    const post = async (path: string, value: unknown) => {
+      const response = await fetch(base + path, { method: 'POST', headers: { 'content-type': 'application/json', ...machine }, body: JSON.stringify(value) });
+      const json = await response.json() as { data?: any; error?: any };
+      if (!response.ok) throw new Error(JSON.stringify(json));
+      return json.data;
+    };
+    const meta = {
+      codecVersion: 1, messageFormat: 'pi-ai-v1', title: 'T', providerId: 'p', model: 'm',
+      protocol: 'openai_responses', effort: 'high', role: 'default', extra: 'kept',
+      turnTimings: [{ startedAt: 1, endedAt: 2, outcome: 'completed', segments: [] }],
+    };
+    await post('/v1/sessions', { id: 's', metadata: meta });
+    const lease = await post('/v1/sessions/s/lease', { ownerId: 'client' });
+    const first = await post('/v1/sessions/s/checkpoint', {
+      leaseId: lease.id, expectedRevision: 0, keepMessages: 0,
+      messages: [{ role: 'user', parts: [{ partType: 'text', inlinePayload: 'hi' }] }],
+      metadata: meta,
+    });
+    expect(first.metadata.extra).toBe('kept');
+    // 1) metadata 整个缺席（按摘要省略）——机器头不能让服务端凭空写 {originMachineId}
+    const omitted = await post('/v1/sessions/s/checkpoint', {
+      leaseId: lease.id, expectedRevision: 1, keepMessages: 1, messages: [],
+    });
+    expect(omitted.metadata.extra).toBe('kept');
+    expect(omitted.metadata.messageFormat).toBe('pi-ai-v1');
+    expect(omitted.metadata.turnTimings).toHaveLength(1);
+    // 2) metadata 不带 turnTimings + keepTurnTimings（机器头同时存在）
+    const { turnTimings: _drop, ...rest } = meta;
+    const kept = await post('/v1/sessions/s/checkpoint', {
+      leaseId: lease.id, expectedRevision: 2, keepMessages: 1, messages: [],
+      metadata: { ...rest, title: 'T2' }, keepTurnTimings: true,
+    });
+    expect(kept.metadata.title).toBe('T2');
+    expect(kept.metadata.messageFormat).toBe('pi-ai-v1');
+    expect(kept.metadata.turnTimings).toHaveLength(1);
+  });

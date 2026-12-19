@@ -4,7 +4,13 @@ import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createHttpConfigWebClient } from '../../web/src/http-client.js';
 import { httpRoutes, matchHttpAction } from '../httpRoutes.js';
-import { obfuscateMicaWire, MICA_WIRE_HEADER, MICA_WIRE_JSON_TYPE, MICA_WIRE_VERSION } from '@packages/mica-common/wireObfuscation.js';
+import {
+  decodeMicaWireRequestBody,
+  obfuscateMicaWire,
+  MICA_WIRE_HEADER,
+  MICA_WIRE_JSON_TYPE,
+  MICA_WIRE_VERSION,
+} from '@packages/mica-common/wireObfuscation.js';
 
 const id = '20260801-http';
 const home = mkdtempSync(join(tmpdir(), 'mica-config-http-'));
@@ -100,13 +106,11 @@ describe('config HTTP actions', () => {
       urls.push(url.pathname + url.search);
       if (url.pathname === '/v1/machines/register') {
         expect(init.method).toBe('POST');
+        const bytes = init.body instanceof Uint8Array ? init.body : Buffer.from(String(init.body));
+        const decoded = await decodeMicaWireRequestBody(bytes, new Headers(init.headers));
         return wireJson({
           ok: true,
-          data: JSON.parse(
-            Buffer.from(obfuscateMicaWire(new Uint8Array(await new Response(init.body).arrayBuffer()))).toString(
-              'utf8',
-            ),
-          ),
+          data: JSON.parse(decoded.toString('utf8')),
         });
       }
       if (url.pathname === '/v1/sessions') {

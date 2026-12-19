@@ -1610,6 +1610,8 @@ async function handleCodexRequest(
       // 由插件自己判断「这次回来的间隔够不够长、要不要先把历史压小」——宿主不认识
       // 任何具体策略。轮次运行中同样转发：插件自己会看到会话正忙。
       ctx.events?.publish({ type: 'input:activity', owner: ctx.agent });
+      // 用户在敲字 = 马上就要发送：提前把云端写租约预热好（休眠租约，不续租、到期自灭）。
+      ctx.sessionController.prewarmRuntimeLease?.();
       ctx.writeResponse({});
       return;
     }
@@ -1618,6 +1620,7 @@ async function handleCodexRequest(
       // 事件：客户端只在没在跑的时候发，轮次运行中到达的（状态晚了一拍）由插件与
       // 宿主的 lease 判定挡掉。
       ctx.events?.publish({ type: 'input:focus', owner: ctx.agent });
+      ctx.sessionController.prewarmRuntimeLease?.();
       ctx.writeResponse({});
       return;
     }
@@ -2287,6 +2290,14 @@ function handleTurnEvent(
         delayMs: event.delayMs,
         error: event.error ?? '',
       } satisfies MicaTurnRetrying);
+      break;
+    case 'turn:finalizing':
+      // 模型输出结束、宿主开始收尾（终态 checkpoint / 释放租约 / turn:after）。
+      // 这不是终态：客户端只把状态词换成「保存结果」，run 仍然是 running。
+      writeNotification(MICA_TURN_NOTIFICATIONS.finalizing, {
+        threadId: sessionId,
+        turnId: lifecycle.getTurnId(),
+      });
       break;
     case 'turn:finish': {
       const turnId = lifecycle.getTurnId();

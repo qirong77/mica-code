@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import {
   CheckpointConflictError,
   InvalidCheckpointError,
+  LeaseConflictError,
   LeaseRequiredError,
   RevisionConflictError,
   openUserDatabase,
@@ -110,6 +111,67 @@ describe('atomic session checkpoints', () => {
       first.messages.map((message) => message.parts[0]?.id),
     );
     expect(second.session.metadata.title).toBe('metadata-only change');
+  });
+
+  it('merges metadata while keeping stored turnTimings when keepTurnTimings is set', async () => {
+    const { db, lease } = await fixture();
+    const timings = [{ rate: 'w', round: 1 }];
+    const first = db.sessions.checkpointSession('s', {
+      leaseId: lease.id, expectedRevision: 0, keepMessages: 0, messages: [],
+      metadata: { title: 'first', turnTimings: timings },
+    }, '');
+    expect(first.session.metadata.turnTimings).toEqual(timings);
+    const second = db.sessions.checkpointSession('s', {
+      leaseId: lease.id, expectedRevision: 1, keepMessages: 0, messages: [],
+      metadata: { title: 'second' },
+      keepTurnTimings: true,
+    }, '');
+    expect(second.session.metadata.title).toBe('second');
+    expect(second.session.metadata.turnTimings).toEqual(timings);
+  });
+
+  it('releases the lease in the same transaction when checkpoint carries release, and replays without a lease', async () => {
+    const { db, lease } = await fixture();
+    const input: CheckpointInput = {
+      leaseId: lease.id,
+      expectedRevision: 0,
+      keepMessages: 0,
+      messages: [],
+      idempotencyKey: 'final-checkpoint',
+      release: true,
+    };
+    expect(db.sessions.checkpointSession('s', input, 'final-hash').session.contentRevision).toBe(1);
+    // 租约已随事务释放：不带 release 的后续写入拿不到租约
+    expect(() =>
+      db.sessions.checkpointSession('s', { ...input, idempotencyKey: 'afterwards' }, 'afterwards-hash'),
+    ).toThrow(LeaseRequiredError);
+    // 带 release 的幂等重放（丢了 ACK）不要求租约，直接回同一个 revision
+    expect(db.sessions.checkpointPreflight('s', input, 'final-hash', true)).toBe(1);
+    expect(db.sessions.checkpointSession('s', input, 'final-hash', true)).toBe(1);
+    // 别的 writer 可以马上拿到新租约
+    expect(db.sessions.acquireLease('s', 'next-writer').id).not.toBe(lease.id);
+  });
+
+  it('lets a real writer take over a warm lease, and upgrades the warm owner after its first checkpoint', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'mica-checkpoint-'));
+    roots.push(root);
+    const db = await openUserDatabase(root, 'user-1');
+    databases.push(db);
+    db.sessions.createSession({ id: 'warm-s' });
+    const warm = db.sessions.acquireLease('warm-s', 'warm-client', 20_000, undefined, true);
+    // 别的 writer 可以直接接管休眠预热租约，且 token 换新（旧 token 作废）
+    const takeover = db.sessions.acquireLease('warm-s', 'other-writer');
+    expect(takeover.id).not.toBe(warm.id);
+    expect(() => db.sessions.requireLease('warm-s', warm.id)).toThrow(LeaseRequiredError);
+    db.sessions.releaseLease('warm-s', takeover.id);
+    // 预热租约自己开始写（第一笔 checkpoint）后摘掉 warm 标记，别的 writer 抢不走
+    const warm2 = db.sessions.acquireLease('warm-s', 'warm-client-2', 20_000, undefined, true);
+    db.sessions.checkpointSession(
+      'warm-s',
+      { leaseId: warm2.id, expectedRevision: 0, keepMessages: 0, messages: [] },
+      'warm-hash',
+    );
+    expect(() => db.sessions.acquireLease('warm-s', 'another-writer')).toThrow(LeaseConflictError);
   });
 
   it('rewrites only the changed middle and leaves an identical tail in place', async () => {

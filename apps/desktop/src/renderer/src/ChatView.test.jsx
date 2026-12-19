@@ -1,7 +1,7 @@
 import { describe, expect, it, mock } from 'bun:test'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { ChatView, mergeReplayEvents, readChatRestore } from './ChatView'
+import { ChatView, mergeReplayEvents, readChatRestore, statusLabel } from './ChatView'
 import { resetTranscriptCache, writeCachedTranscript } from './chat-cache'
 
 const payload = { id: 'node', sessionId: 'session', from: 'cursor' }
@@ -198,4 +198,17 @@ it('rechecks a draft binding learned during the combined read without rereading 
   await expect(readChatRestore({ chat }, draft, options)).resolves.toEqual({ page: null, meta: null, state })
   expect(chat.restore.mock.calls).toEqual([[draft, request]])
   expect(chat.isRunning.mock.calls).toEqual([['node', 'session', request]])
+})
+
+
+describe('状态行文案', () => {
+  it('云端同步与终态保存各有独立文案，不再都叫等待模型/正在回复', () => {
+    expect(statusLabel('syncing')).toBe('同步会话')
+    expect(statusLabel('connecting')).toBe('等待模型')
+    expect(statusLabel('thinking')).toBe('思考中')
+    expect(statusLabel('streaming')).toBe('正在回复')
+    expect(statusLabel('saving')).toBe('保存结果')
+    expect(statusLabel('working')).toBe('正在调用工具')
+    expect(statusLabel('working', ['run_shell'])).toBe('run_shell')
+  })
 })

@@ -162,6 +162,12 @@ export const MICA_SESSION_NOTIFICATIONS = {
 export const MICA_TURN_NOTIFICATIONS = {
   retrying: 'mica/turn/retrying',
   /**
+   * 模型输出已经结束、宿主已经开始收尾（终态 checkpoint、释放/预热租约、turn:after
+   * 插件钩子）。Codex 协议在 `turn/completed` 之前没有别的状态，桌面端靠这条把状态行
+   * 从「正在回复」换成「保存结果」——不是终态，收到它时 run 仍然 running。
+   */
+  finalizing: 'mica/turn/finalizing',
+  /**
    * 这一轮是**宿主内部**发起的（插件 `ctx.runtime.submit`），客户端没有为它插过乐观
    * 气泡。带上启动文本，桌面端才能把用户消息补进对话——否则运行中只看到回答，用户消息
    * 要等重新加载会话才出现。

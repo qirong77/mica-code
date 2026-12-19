@@ -51,7 +51,7 @@ Key behaviors that mirror the interactive `LocalRuntimeController`:
   lands between `reserveRunId()` and the first `agent.run()` is surfaced as an
   `AgentAbortError` and never retried; it is mapped to an `interrupted` turn
   completion.
-- **Events** are reported through `onEvent` (`turn:start`, `turn:retrying`,
+- **Events** are reported through `onEvent` (`turn:start`, `turn:retrying`, `turn:finalizing`,
   `turn:finish`, `queued`, `dequeue`, `queue:changed`). `turn:finish` is always
   emitted with one of `completed` / `aborted` / `error`.
 - **Session persistence** saves a `running` checkpoint before the turn, a
@@ -187,6 +187,7 @@ or a replaced session history. Mica adds these as **incremental extensions**
 - `mica/sessionHistory/replaced` (`MICA_SESSION_NOTIFICATIONS`): the host
   replaced the persisted history (edit-and-rerun, compaction); the client
   reloads the session instead of showing a stale transcript.
+- `mica/turn/finalizing` (`MICA_TURN_NOTIFICATIONS.finalizing`): non-terminal progress emitted when the model output is done and the host starts terminal finalization (terminal checkpoint, lease release/prewarm, `turn:after` hooks); the desktop status line switches from 「正在回复」 to 「保存结果」 until `turn/completed`.
 - `mica/turn/retrying` (`MICA_TURN_NOTIFICATIONS`): the host is waiting out its
   retry delay after a transient provider error and will re-run the same turn
   (`attempt`, `maxAttempts`, `delayMs`, `error`). It is a turn-level delta, not

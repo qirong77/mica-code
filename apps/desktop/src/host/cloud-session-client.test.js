@@ -1,9 +1,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
+import { brotliDecompressSync } from 'node:zlib'
 import { join } from 'node:path'
 import { createCloudSessionClient } from './cloud-session-client.js'
-import { obfuscateMicaWire, MICA_WIRE_HEADER, MICA_WIRE_VERSION } from '@packages/mica-common/wireObfuscation.js'
+import {
+  obfuscateMicaWire,
+  MICA_WIRE_ENCODING_BR,
+  MICA_WIRE_ENCODING_HEADER,
+  MICA_WIRE_HEADER,
+  MICA_WIRE_VERSION
+} from '@packages/mica-common/wireObfuscation.js'
 
 function wireJson(value, init = {}) {
   const headers = new Headers(init.headers)
@@ -15,9 +22,15 @@ function wireJson(value, init = {}) {
   })
 }
 
-function wireBody(init) {
+function decodeRequestBody(init) {
+  const headers = new Headers(init.headers)
   const bytes = init.body instanceof Uint8Array ? init.body : new TextEncoder().encode(String(init.body))
-  return JSON.parse(new TextDecoder().decode(obfuscateMicaWire(bytes)))
+  const xored = obfuscateMicaWire(bytes)
+  return headers.get(MICA_WIRE_ENCODING_HEADER) === MICA_WIRE_ENCODING_BR ? brotliDecompressSync(xored) : xored
+}
+
+function wireBody(init) {
+  return JSON.parse(new TextDecoder().decode(decodeRequestBody(init)))
 }
 
 const originalFetch = globalThis.fetch
@@ -391,8 +404,7 @@ describe('cloud session client', () => {
       calls.push({ url: String(url), init })
       const parsed = new URL(String(url))
       if (parsed.pathname.endsWith('/machines/register')) {
-        const bytes = init.body instanceof Uint8Array ? init.body : new TextEncoder().encode(String(init.body))
-        const request = JSON.parse(new TextDecoder().decode(obfuscateMicaWire(bytes)))
+        const request = wireBody(init)
         return wireJson({ ok: true, data: { machineId: request.machineId, machineName: request.machineName } })
       }
       return wireJson({ ok: true, data: { revision: 0, id: 's' } })

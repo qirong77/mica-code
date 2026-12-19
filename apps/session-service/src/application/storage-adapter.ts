@@ -212,8 +212,13 @@ function assertLocalMedia(partType: string, inlinePayload?: string, objectHash?:
     throw invalid('Image and attachment bytes must stay local; use an empty localOnly part');
 }
 function checkpointInput(body: Mutation): CheckpointInput {
-  keys(body, ['sessionId','leaseId','expectedRevision','idempotencyKey','keepMessages','toolResultUpdates','compaction','messages','metadata','usage','plugins','turn']);
+  keys(body, ['sessionId','leaseId','expectedRevision','idempotencyKey','keepMessages','toolResultUpdates','compaction','messages','metadata','keepTurnTimings','release','usage','plugins','turn']);
   if (body.expectedRevision === undefined || body.keepMessages === undefined || !Array.isArray(body.messages)) throw invalid('checkpoint requires expectedRevision, keepMessages and messages');
+  if (body.keepTurnTimings !== undefined && typeof body.keepTurnTimings !== 'boolean')
+    throw invalid('keepTurnTimings must be a boolean');
+  if (body.keepTurnTimings === true && body.metadata === undefined)
+    throw invalid('keepTurnTimings requires metadata');
+  if (body.release !== undefined && typeof body.release !== 'boolean') throw invalid('release must be a boolean');
   const keepMessages = revision(body.keepMessages);
   if (body.toolResultUpdates !== undefined && !Array.isArray(body.toolResultUpdates))
     throw invalid('toolResultUpdates must be an array');
@@ -243,6 +248,8 @@ function checkpointInput(body: Mutation): CheckpointInput {
     compaction: choice(body.compaction, ['clear', 'strong', 'model'] as const),
     messages,
     metadata: body.metadata === undefined ? undefined : object(body.metadata, 'metadata'),
+    keepTurnTimings: body.keepTurnTimings === true ? true : undefined,
+    release: body.release === true ? true : undefined,
     usage: body.usage?.map((event) => usageInput(object(event, 'usage event'), body.sessionId)),
     plugins: plugins ? {
       state: plugins.state === undefined ? undefined : object(plugins.state, 'plugins.state'),
@@ -454,9 +461,13 @@ export class StorageRepositoryAdapter implements SessionRepository {
     if (body.action === 'release')
       return { released: this.repo.releaseLease(body.sessionId, text(body.leaseId, 'leaseId')) };
     if (body.action !== undefined && body.action !== 'acquire') throw invalid('Invalid lease action');
+    if (body.warm !== undefined && typeof body.warm !== 'boolean') throw invalid('warm must be a boolean');
     const ttl = integer(body, 'ttlMs') ?? 30_000;
     if (ttl < 1 || ttl > 86_400_000) throw invalid('ttlMs must be between 1 and 86400000');
-    return { ...this.repo.acquireLease(body.sessionId, text(body.ownerId, 'ownerId'), ttl), sparseCheckpoint: true };
+    return {
+      ...this.repo.acquireLease(body.sessionId, text(body.ownerId, 'ownerId'), ttl, undefined, body.warm === true),
+      sparseCheckpoint: true,
+    };
   }
   private requireWriter(body: Mutation) {
     if (body.expectedRevision === undefined) throw invalid('Content writes require expectedRevision');

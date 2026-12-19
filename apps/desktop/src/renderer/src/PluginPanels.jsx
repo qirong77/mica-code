@@ -757,7 +757,7 @@ export function PluginQuickBar({
     }
     const initial = setTimeout(() => void refresh(false), running ? 350 : 100)
     const follow = running ? setTimeout(() => void refresh(false), 4000) : null
-    const timer = running ? setInterval(() => void refresh(true), 5000) : null
+    const timer = running ? setInterval(() => void refresh(true), 10_000) : null
     return () => {
       active = false
       clearTimeout(initial)

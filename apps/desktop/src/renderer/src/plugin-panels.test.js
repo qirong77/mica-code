@@ -23,6 +23,7 @@ import {
   quickbarMenuTable,
   readMenuCache,
   readPanelView,
+  readPanelSubmenu,
   reconcilePanelActionDrafts,
   reconcilePanelDrafts,
   sectionDrafts,
@@ -698,6 +699,20 @@ describe('面板视图缓存', () => {
       stale: false
     })
     expect(readPanelView(context, 'user.demand-dev', 1000 + 60_000)?.stale).toBe(true)
+  })
+
+  test('二级菜单直接命中同一份视图缓存里的 submenu；冷缓存或没有 submenu 时返回 null', () => {
+    const context = panelViewContext('node-sub', 'session-sub', '/repo', 'default')
+    expect(readPanelSubmenu(context, 'thread')).toBeNull()
+    writePanelView(context, 'thread', { title: 'Thread', sections: [] }, 1000)
+    expect(readPanelSubmenu(context, 'thread', 2000)).toBeNull()
+    const submenu = { items: [{ action: 'bind', key: 't1', label: '性能' }] }
+    writePanelView(context, 'thread', { title: 'Thread', submenu }, 1000)
+    expect(readPanelSubmenu(context, 'thread', 2000)).toEqual({ submenu, stale: false })
+    // 过期照旧给旧的（先画出来再后台刷新），不退回「正在读取」。
+    expect(readPanelSubmenu(context, 'thread', 1000 + 30_000)).toEqual({ submenu, stale: true })
+    // 别的会话 / 角色不串
+    expect(readPanelSubmenu(panelViewContext('node-sub', 'other', '/repo', 'default'), 'thread', 2000)).toBeNull()
   })
 
   test('草稿取每个输入框的初值，按分区隔离，缺省为空串', () => {

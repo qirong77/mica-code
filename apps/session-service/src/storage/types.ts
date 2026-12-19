@@ -212,6 +212,13 @@ export interface CheckpointInput {
   compaction?: 'clear' | 'strong' | 'model';
   messages: CheckpointMessageInput[];
   metadata?: Record<string, unknown>;
+  /**
+   * `metadata` 里刻意没带 `turnTimings` 时，保留库里原来的 `turnTimings` 再合并：
+   * 客户端只在它真的变化（通常是一轮结束时）才愿意重传这 100KB+ 的时序记录。
+   */
+  keepTurnTimings?: boolean;
+  /** 同一个事务里顺手释放 `leaseId`（回合最后一次 checkpoint 用，省一次 release 往返）。 */
+  release?: boolean;
   usage?: UsageInput[];
   plugins?: Partial<PluginSnapshot>;
   turn?: { id: string; status: TurnStatus };

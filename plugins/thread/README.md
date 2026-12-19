@@ -29,7 +29,7 @@ $MICA_HOME/threads/cloud-data-perf/
 - **「+」菜单 → Thread**：二级菜单（`desktop.panel.submenu` + `view.submenu`）。未绑定时列出全部 Thread（名字 + 任务摘要），末尾是 **「＋ 新建 Thread…」**：
   - 点已有的一行即绑定；**一旦绑定，本会话就固定在这一个 Thread 上**：二级菜单只回显当前项（`已固定`、不可点），「＋ 新建 Thread…」仍在、只是禁用（`本会话已固定`），没有退出或切换到别的 Thread。选中后宿主打开右侧 Thread 侧栏。
   - 点「＋ 新建 Thread…」后宿主打开右侧计划侧栏样式的**新建表单**：`新建 Thread` 说明卡 + `基本信息` 四个输入框（名称、目标、运行路径、约束与验证；只有名称必填；运行路径是**列表字段** `type: 'list'`，一行一项、可增删），底部共享按钮**创建并进入**。新建会写进 thread 文档（本地/云端同一条路），并立刻绑定本会话（同样固定）；id 由名字里的 ascii 生成，中文名回落为 `thread-<日期>-<时间>`，重名自动加 `-2`、`-3`…
-- **注入与保鲜**：绑定那一刻把 `thread.md` 拍成快照存进 `pluginState.thread`，每轮随 system prompt 末尾注入。快照**不是永远不变**：每轮开始前（`turn:before`）看 `meta.updatedAt` —— 距今不到 1 小时就不动（前缀稳定）；超过 1 小时说明这个 thread 已闲置，用最新的 `thread.md` 替换快照，下一轮提示词直接带上（手动改的 `thread.md` 也能进来）。
+- **注入与保鲜**：绑定那一刻把 `thread.md` 拍成快照存进 `pluginState.thread`，每轮随 system prompt 末尾注入。快照**不是永远不变**：`turn:before` 看 `meta.updatedAt` —— 距今不到 1 小时就不动（前缀稳定）；超过 1 小时说明这个 thread 已闲置，用最新的 `thread.md` 替换快照，下一轮提示词直接带上（手动改的 `thread.md` 也能进来）。binding 里记着最近一次看到的 `threadUpdatedAt`（`meta.updatedAt`），1 小时内的轮次因此不必每一轮都去云端读一次 thread 文档（`turn:after` 写完记录会把它更新为当下）。
 - **已绑定**：右侧是计划侧栏（`desktop.panel.plan` + `view.plan`），是一张**填好的模板**：顶部是 `Thread` 与 thread 名的状态标；`基本信息` 卡片保留新建表单那四只输入框，只是以**禁用态**（`fields[].disabled: true`，值来自 `meta.json` 与 `thread.md`）原样铺开，其中运行路径按列表项展示；「最近记录」把最近 5 条记录列成带状态图标的清单（摘要 + 时间）；`thread.md` 的其余小节（`遗留事项`、`资源`…）也各成一张卡片、里面是一只无标签的禁用字段；底部共享按钮只有**最新记录**（弹出最新一条 record 全文）——没有退出或切换。
 - **输入框下方动作栏的标签**：绑定时在角色选择器旁边出现一个只读 chip（`desktop.panel.tag` + `view.tag`），显示当前 Thread 名；**点它开/关这个侧栏**（打开时高亮，再点收起），悬停提示「本会话已固定，不能更换；点击开/关侧栏」。它就是侧栏的开关——输入框上方不再有额外的侧栏按钮（清单 `planTrigger: false`）。
 - **桌面端不从输入框 `/` 选模式**：没有 Mode 补全，输入 `/thread ...` 也不会触发（当普通消息发给模型）；模式选择只在输入框左下角「+」菜单 → Thread。

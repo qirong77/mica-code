@@ -367,6 +367,14 @@ export function codexNotificationToEvent(notification) {
         maxAttempts: Number(params.maxAttempts) || 0,
         error: typeof params.error === 'string' ? params.error : ''
       }
+    case 'mica/turn/finalizing':
+      // 模型输出已结束、宿主正在做终态保存/释放租约/turn:after。进度事件，不是终态：
+      // run.running 保持不变，渲染层只把状态行从「正在回复」换成「保存结果」。
+      return {
+        type: 'finalizing',
+        timestamp,
+        sessionID
+      }
     case 'error':
       return {
         type: 'error',

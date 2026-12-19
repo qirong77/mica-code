@@ -395,6 +395,16 @@ describe('chat CLI arguments', () => {
     })
   })
 
+  it('maps finalizing progress to a non-terminal finalizing event', () => {
+    expect(
+      codexNotificationToEvent({
+        method: 'mica/turn/finalizing',
+        emittedAtMs: 5000,
+        params: { threadId: 's1', turnId: 'turn-1' }
+      })
+    ).toEqual({ type: 'finalizing', timestamp: 5000, sessionID: 's1' })
+  })
+
   it('maps codex agentMessage/reasoning deltas to text/reasoning events', () => {
     expect(
       codexNotificationToEvent({

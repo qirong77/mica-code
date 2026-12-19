@@ -1,6 +1,15 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { newTiming, timingFields, timings } from '../request-timing.js';
-import { encodeMicaWire, gunzipMicaWire, MICA_WIRE_HEADER, MICA_WIRE_JSON_TYPE, MICA_WIRE_VERSION, obfuscateMicaWire } from './wireObfuscation.js';
+import {
+  decodeMicaWire,
+  encodeMicaWire,
+  gunzipMicaWire,
+  MICA_WIRE_ENCODING_BR,
+  MICA_WIRE_ENCODING_HEADER,
+  MICA_WIRE_HEADER,
+  MICA_WIRE_JSON_TYPE,
+  MICA_WIRE_VERSION,
+} from './wireObfuscation.js';
 import { createApplicationService, translateStorageError, type ApplicationService } from '../application/service.js';
 import { JSON_LIMIT, ServiceError, invalid, type MachineRepository, type ObjectStore, type SessionRepository, type SettingsRepository, type ThreadsRepository } from '../application/ports.js';
 import { registerMachine } from '../application/machines.js';
@@ -32,16 +41,6 @@ const OBJECT_LIMIT = 64 * 1024 * 1024;
 const SLOW_REQUEST_MS = 300;
 
 type SendJson = (status: number, value: unknown) => Promise<void>;
-
-function acceptsGzip(header: string | undefined): boolean {
-  if (header === undefined) return false;
-  const codings = new Map(header.toLowerCase().split(',').map((entry) => {
-    const [coding, ...params] = entry.trim().split(';');
-    const q = params.map((param) => param.trim()).find((param) => param.startsWith('q='));
-    return [coding?.trim(), q === undefined ? 1 : Number(q.slice(2))];
-  }));
-  return (codings.get('gzip') ?? codings.get('*') ?? 0) > 0;
-}
 
 function payloadTooLarge(maxBytes: number): ServiceError {
   return new ServiceError(422, 'payload_too_large', `Request body exceeds ${maxBytes} bytes`);
@@ -86,6 +85,18 @@ async function readBody(request: IncomingMessage, maxBytes: number): Promise<Uin
   }
   const wire = request.headers[MICA_WIRE_HEADER] === MICA_WIRE_VERSION;
   let body = Buffer.concat(chunks, size);
+  if (wire) {
+    // wire body：XOR(gzip(明文))，是否压缩由 x-mica-wire-encoding 标记；不走 HTTP Content-Encoding。
+    const compressed = request.headers[MICA_WIRE_ENCODING_HEADER] === MICA_WIRE_ENCODING_BR;
+    try {
+      body = await decodeMicaWire(body, compressed, maxBytes);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ERR_BUFFER_TOO_LARGE') throw payloadTooLarge(maxBytes);
+      throw invalid('Invalid compressed request body');
+    }
+    if (timing) timing.decodeMs = performance.now() - receivedAt;
+    return body;
+  }
   const encoding = request.headers['content-encoding']?.trim().toLowerCase();
   if (encoding === 'gzip') {
     try {
@@ -97,9 +108,8 @@ async function readBody(request: IncomingMessage, maxBytes: number): Promise<Uin
   } else if (encoding !== undefined && encoding !== 'identity') {
     throw new ServiceError(422, 'unsupported_content_encoding', 'Unsupported request Content-Encoding');
   }
-  const result = wire ? obfuscateMicaWire(body) : body;
   if (timing) timing.decodeMs = performance.now() - receivedAt;
-  return result;
+  return body;
 }
 
 async function readJson(request: IncomingMessage, maxBytes: number): Promise<Record<string, unknown>> {
@@ -278,15 +288,16 @@ export function createSessionServer(
     const wire = request.headers[MICA_WIRE_HEADER] === MICA_WIRE_VERSION;
     const serverVersion = sessionServiceVersion();
     response.setHeader(MICA_SERVER_VERSION_HEADER, serverVersion);
-    const gzip = wire && acceptsGzip(request.headers['accept-encoding']);
     const send = async (status: number, data: Uint8Array, contentType: string, encodeAt = performance.now()) => {
-      const encoded = wire ? await encodeMicaWire(data, gzip) : { body: data, gzip: false };
+      const encoded = wire ? await encodeMicaWire(data) : { body: data, compressed: false };
       response.statusCode = status;
       if (!response.hasHeader('cache-control')) response.setHeader('cache-control', 'no-store');
       response.setHeader('vary', 'X-Mica-Wire, Accept-Encoding');
       response.setHeader('content-type', contentType);
-      if (wire) response.setHeader(MICA_WIRE_HEADER, MICA_WIRE_VERSION);
-      if (encoded.gzip) response.setHeader('content-encoding', 'gzip');
+      if (wire) {
+        response.setHeader(MICA_WIRE_HEADER, MICA_WIRE_VERSION);
+        if (encoded.compressed) response.setHeader(MICA_WIRE_ENCODING_HEADER, MICA_WIRE_ENCODING_BR);
+      }
       response.setHeader('content-length', encoded.body.byteLength);
       timing.outputBytes = encoded.body.byteLength;
       timing.replyAt = performance.now();
@@ -494,9 +505,12 @@ export function createSessionServer(
         const body = headerContext(request, await readJson(request, maxBodyBytes));
         if (method === 'POST' && action === 'checkpoint') {
           const ack = query(request).get('ack') === 'revision' ? 'revision' : undefined;
+          // metadata 缺席 = 「保留服务端原 metadata」（客户端按摘要省略没变的块）。
+          // 这时不能因为带了机器头就凭空造一个 {originMachineId} 把原 metadata 顶掉。
+          const checkpointBody = body.metadata === undefined ? body : withOriginMachine(request, body);
           await sendJson(200, {
             ok: true,
-            data: await service.checkpoint(sessionId, withOriginMachine(request, body), ack),
+            data: await service.checkpoint(sessionId, checkpointBody, ack),
           });
           return;
         }

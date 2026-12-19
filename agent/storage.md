@@ -23,12 +23,14 @@ mica-server 只有 `serverUrl` 与 `machineName`，不配置 token。设备登�
 
 - 会话读写经 `mica-session` 的 store，不绕过 adapter 操作数据库。云端正文写入要求租约和 `expectedRevision`；冲突返回 409，不覆盖、不合并。
 - 会话一旦存在真实 conversation message，`cwd` 视为执行目录绑定，不允许再修改；云端在 Session Service 事务边界拒绝，CLI/app-server 的本地与 `chdirOnly` 快路径也拒绝。需要换机器或目录时新建 session。
-- 云端客户端的 Session Service 请求默认带 `X-Mica-Wire: 1`：用固定 `MICA` XOR 做传输遮掩，大正文按收益使用 gzip；服务端还原后才写入明文 SQLite/对象目录。它只防止传输内容被直接读懂，不是密码学加密。checkpoint 在客户端已有完整快照时使用 `?ack=revision` 只回版本号，避免压缩/普通保存后把整份详情再传回；无该参数的接口继续返回完整详情。
+- 云端客户端的 Session Service 请求带 `X-Mica-Wire: 2`：明文先 brotli 再用固定 `MICA` XOR 做传输遮掩（`x-mica-wire-encoding: br`，不走 HTTP Content-Encoding）；服务端只认 v2（其他版本 422），没有旧版兼容分支。它只防止传输内容被直接读懂，不是密码学加密。顺序必须是先压后遮：旧顺序（XOR 在压缩之前）会把同一份 2.07MB 会话详情从 367KB 撑到 807KB。checkpoint 在客户端已有完整快照时使用 `?ack=revision` 只回版本号，避免压缩/普通保存后把整份详情再传回；无该参数的接口继续返回完整详情。
+- 下一次 lease 的 `refresh()` 只在「本地投影 revision === 租约 revision，且本地账本计数 === 租约 usageCount」时直接复用（0 网络）。带本机图片占位（`localOnly`）的会话同样复用：wireDigests 按占位形态计算，复用不会改写服务端占位，也不再为一张图片整会话 GET detail + 解码/拉对象；本机图片留在当前宿主的上下文里，进程重启/resume 回读时按服务端占位形态还原。账本不完整（usage key 重复）或经历过 rebase 时仍在下次 lease 重读对账。
+- checkpoint 的 metadata 按摘要拆发：`metadataDigest`（除 turnTimings 外）与 `turnTimingsDigest` 都没变时整个 `metadata` 不带（服务端保留原 `metadata_json`）；只有小字段变时不带 `turnTimings` 并标 `keepTurnTimings: true`，服务端在同一 UPDATE 里用 `json_set(..., json_extract(metadata_json, ...))` 把旧 turnTimings 并回去；turnTimings 变了才重发完整 metadata。
 - 同一进程对同一会话的并发完整读取做 single-flight：冷启动时多个消费者同时恢复同一条大会话只发一次详情请求、共用同一份解码结果，避免几 MB 的重复下载。
 - 列表读元数据投影，不扫描会话快照。垃圾占位须同时满足：默认占位标题、无对话、无 usage；`turnState === 'running'` 永不隐藏或删除。
 - 本地 SQLite 的 turn lease 记录写者；同 PID 的另一句柄也不能冒充写者。本地删除时若已有写者，返回 false，不删除他人的租约或会话。运行中展示是有界的派生投影，只展示回复尾部、思考与工具状态；读端核对租约与存档 revision，释放时清除。
 - 云存储下，保存型 headless 轮次通过 `mica-session/cloudLiveTurn.ts` 提供同机只读进度。`$MICA_HOME/live` 必须为当前用户私有目录，Unix socket 按存储目标与会话 ID 隔离，只提供内存中的有界 `LiveTurnDisplay`。租约失效后停止提供内容，释放时关闭 socket。此通道不写会话副本、不传租约凭据，不参与运行状态判定。跨机器、Windows 或 socket 不可用时按服务端 checkpoint 查看进度。
-- 「有人正在写这条会话」在两种模式下各有一次探测，结论必须一致：本地是 `turn_leases` 表 + 进程存活，云端是 `session_leases.expires_at`。云端的这个结论随 `GET /v1/sessions` 一起给（行的 `running: true`，桌面端投影成侧栏的 `remoteRunning`），不让客户端逐条探租约。判「正在跑」只认租约，不认快照里的 `turnState`——宿主崩溃后那个字段会一直停在 `running`，按它画呼吸灯等于让死掉的会话永远闪；过期租约不清扫，只按 `expires_at` 过滤。宿主退出（SIGTERM / stdin 关闭 / `shutdown`）由 `SessionController.releaseHeldTurnLeases()` 主动交还仍握着的租约、不等轮次 finalizer——否则正常收尾没跑到 release 时，云端租约要等 TTL（30s）过期，期间新的发送都会拿到 `lease_conflict`。
+- 「有人正在写这条会话」在两种模式下各有一次探测，结论必须一致：本地是 `turn_leases` 表 + 进程存活，云端是 `session_leases.expires_at`。云端的这个结论随 `GET /v1/sessions` 一起给（行的 `running: true`，桌面端投影成侧栏的 `remoteRunning`），不让客户端逐条探租约。判「正在跑」只认租约，不认快照里的 `turnState`——宿主崩溃后那个字段会一直停在 `running`，按它画呼吸灯等于让死掉的会话永远闪；过期租约不清扫，只按 `expires_at` 过滤。宿主退出（SIGTERM / stdin 关闭 / `shutdown`）由 `SessionController.releaseHeldTurnLeases()` 主动交还仍握着的租约、不等轮次 finalizer——否则正常收尾没跑到 release 时，云端租约要等 TTL（60s）过期，期间新的发送都会拿到 `lease_conflict`。
 - `session_peers` 与 `mica peers` 读同一份**本机在场记录**（`mica-session/localPresence.ts`，每条一个文件 `$MICA_HOME/live/peers/<hash>.json`）：会话宿主拿到运行租约时由持有进程自己登记（sessionId / pid / cwd / title / role / model / startedAt），释放租约时按 token 删除；进程崩溃留下的残留文件按 pid 存活判定丢弃。本地与云模式都登记（云模式下本地 session 库不可用，这份记录仍写本机），不查询云端，别的机器上的会话不会出现在这里。`session_peers` 另外从本地 `turn_leases` 报失效租约（云模式为空）；本轮写过的文件来自 `sessionWrites.ts` 的本地台账（本地模式可用，云模式本地 session 库关闭，没有这份数据），按对方开始时间过滤。写入方只能观察工具的 `write_file` / `apply_patch`，不记录 shell 重定向；它只是判断未提交改动归属的证据之一。
 - `session_peers` 的 `hours` 窗口列出「最近结束的会话」：本地模式读本地 SQLite（`listRecentSessions`）；云模式没有本地 session 库，改读会话服务的会话列表（`GET /v1/sessions` 按 `updated_at` 倒序分页，翻到窗口外为止），只留 `originMachineId` 命中本机身份（`machine.json` 的当前 id + `previousIds`）的会话，跳过 `running: true`（还在持有租约）的；查不到时如实报错，不能报「窗口内没有会话」。别的电脑上的会话改不到这台机器的工作区，路径字符串却可能撞上，不能混进这份清单。
 - `awaitingInput` 是顶层可选字符串（≤120 字符），表示会话在等待用户选择（`ctx.ask` 的 `summary`）；轮次结束时清除。单独更新标记可以绕开「尚无对话内容」的保护，写入仍受 turn lease 保护。
@@ -50,7 +52,9 @@ mica-server 只有 `serverUrl` 与 `machineName`，不配置 token。设备登�
 
 - 云端正文与用量账本、turn 元数据、压缩记录分开；硬压缩不删账单，服务端大对象使用对象引用。
 - 云 Session Service 的 checkpoint 使用稳定 `idempotencyKey`。客户端对超时/瞬时网络失败用同一请求重试；服务端已提交但 ACK 丢失时返回原 revision，任务不能因一次超时被终止。
-- 云端轮次中的迭代 checkpoint 只把快照 stage 到内存并启动后台 flush，下一轮模型/工具迭代不再等待公网 ACK；轮次最终保存仍等待全部在途写入，后台失败会在最终持久化边界显式抛回，不允许“界面完成但服务端没有”。
+- 云端轮次中的迭代 checkpoint 只把快照 stage 到内存并启动后台 flush（**最小间隔 4s** 节流并合并，连跑工具时不会每个 iteration 都占一次公网往返），下一轮模型/工具迭代不再等待公网 ACK；轮次最终保存不受节流限制、立刻落盘并等待全部在途写入，后台失败会在最终持久化边界显式抛回，不允许“界面完成但服务端没有”。
+- 回合最后一次 checkpoint 带 `release: true`：服务端在同一个提交事务里删掉租约（幂等重放带 release 时只校验收据哈希、不要求租约），客户端 `lease.release()` 不再发 release 请求（`CloudTurnLease.markReleasedOnServer`）；该 flag 未生效（例如最终保存没有待写 stage）时照常回退一次 `POST lease {action:release}`。
+- 云端写租约默认申请 **60s TTL**（续租每 15s 一次，仍为 TTL 的 1/4）。客户端还会申请**休眠预热租约**：`POST /lease {ownerId, ttlMs, warm:true}`，服务端把 owner 存成 `warm:<ownerId>`（20s、不续租、到期自灭、不发 release）；别人真正要写时可以直接接管它（换新 token），它自己第一次 checkpoint 成功或续租时摘掉 `warm:` 前缀升级为普通租约。预热入口：输入框 `mica/input/focus`、`mica/input/activity`，以及轮次收尾（release 之后）。`acquireRuntimeLease` 命中休眠租约时直接 `claim`，不再多发一次 lease 请求。
 - 网络失败默认重试，但只限幂等请求：GET；`POST lease`（同一 owner 重放只会续租或接管过期租约）；`POST release`（重放时已无租约也算成功）；带 `idempotencyKey` 的 `/v1/usage`；内容寻址的 `PUT /v1/objects`；带 `idempotencyKey` 的 checkpoint。`create` 是普通 INSERT，绝不重放：连接在 COMMIT 后断开时先按 id 读回并沿用其 revision，否则进程会留下一个「服务端有、本地以为没有」的会话，后续 lease 直接 404。`release` 未确认只记日志，租约会按 TTL 自行回收，不能因为一次断连把已完成的轮次报成失败。
 - 无会话的一次性插件请求走账号级用量：本地写 `session.sqlite3.account_usage`，云端写 `/v1/usage`；统计层统一聚成 `ledger: true`、`id: null` 的按 cwd 行，不创建伪会话，也不再写 JSONL。
 - `subagentUsageHistory` 独立于主 `usageHistory`；fork 清空两类历史，只保留描述继承上下文的 `lastUsage`。

@@ -2138,6 +2138,97 @@ describe('SessionController', () => {
 
     expect(controller.getConversationMessages()).toEqual([{ role: 'user', content: '刚打的字' }]);
   });
+  it('throttles background iteration checkpoints and flushes immediately on an awaited save', async () => {
+    vi.useFakeTimers();
+    try {
+      const { CloudSessionStore } = await import('@packages/mica-session/index.js');
+      const { SessionController } = await import('./SessionController.js');
+      const client = {
+        create: vi.fn(async () => 0),
+        lease: vi.fn(async () => ({ id: 'lease', revision: 0, usageCount: 0 })),
+        release: vi.fn(async () => {}),
+        checkpoint: vi.fn(async () => 1),
+      };
+      const store = new CloudSessionStore(client as never);
+      let flushes = 0;
+      store.flush = (async () => {
+        flushes += 1;
+      }) as never;
+      const agent: SessionAgentAdapter = {
+        getSnapshot: () => baseSnapshot,
+        loadSnapshot: vi.fn(),
+        reloadConfig: vi.fn(),
+        toConversationMessages: () => [{ role: 'user', content: 'work' }],
+      };
+      const controller = new SessionController({
+        agent,
+        store,
+        config: { apply: () => undefined },
+        ui: { restore: vi.fn() },
+      });
+      await controller.acquireRuntimeLease();
+      // 每次 iteration 都当作有新内容要落盘（跳过真实 snapshot 计算）
+      (controller as unknown as { saveCurrent: (options?: unknown) => boolean }).saveCurrent = () => true;
+
+      controller.saveCurrentAfterIteration({ turnState: 'running' });
+      expect(flushes).toBe(1); // 第一次立即 flush
+      for (let i = 0; i < 5; i += 1) controller.saveCurrentAfterIteration({ turnState: 'running' });
+      expect(flushes).toBe(1); // 4s 窗口内被合并，不每个 iteration 都打一次公网
+      await vi.advanceTimersByTimeAsync(3_999);
+      expect(flushes).toBe(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(flushes).toBe(2); // 到点只补一次
+
+      controller.saveCurrentAfterIteration({ turnState: 'running' });
+      expect(flushes).toBe(2);
+      // 显式 awaited save 不受节流限制：立刻落盘并清掉挂起定时器
+      await controller.saveCurrentAsync({ turnState: 'completed' });
+      expect(flushes).toBe(3);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(flushes).toBe(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('prewarms only when idle, not while a turn lease is held or for an unsaved draft', async () => {
+    const { CloudSessionStore } = await import('@packages/mica-session/index.js');
+    const { SessionController } = await import('./SessionController.js');
+    const client = {
+      create: vi.fn(async () => 0),
+      lease: vi.fn(async () => ({ id: 'lease', revision: 0, usageCount: 0 })),
+      release: vi.fn(async () => {}),
+      checkpoint: vi.fn(async () => 1),
+    };
+    const store = new CloudSessionStore(client as never);
+    const prewarmSpy = vi.spyOn(store, 'prewarm');
+    const agent: SessionAgentAdapter = {
+      getSnapshot: () => baseSnapshot,
+      loadSnapshot: vi.fn(),
+      reloadConfig: vi.fn(),
+      toConversationMessages: () => [{ role: 'user', content: 'work' }],
+    };
+    const controller = new SessionController({
+      agent,
+      store,
+      config: { apply: () => undefined },
+      ui: { restore: vi.fn() },
+    });
+    // 新会话还没落云端：不预热（不能凭空建草稿）
+    controller.prewarmRuntimeLease();
+    expect(prewarmSpy).not.toHaveBeenCalled();
+    // 已持有正式租约（运行中/写入中）：不重复预热
+    const lease = (await controller.acquireRuntimeLease())!;
+    expect(lease).toBeTruthy();
+    await controller.saveCurrentAsync({ allowEmpty: true });
+    controller.prewarmRuntimeLease();
+    expect(prewarmSpy).not.toHaveBeenCalled();
+    // 租约释放且会话已落云端：预热一次
+    await controller.releaseRuntimeLease(lease);
+    controller.prewarmRuntimeLease();
+    expect(prewarmSpy).toHaveBeenCalledTimes(1);
+  });
+
 });
 
 describe('会话的机器来源', () => {

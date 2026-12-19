@@ -42,6 +42,13 @@ export type ResumeSessionResult =
   | { ok: true; session: PersistedSession; roleFallback?: { missing: string; fallback: string } }
   | { ok: false; message: string };
 
+/**
+ * 后台 iteration checkpoint 的最小间隔：模型+工具连续跑时，没必要每个 iteration 都占一次
+ * 公网往返（而且前一个还在飞时，后一个排在 flush 链上拖住回合末尾的 awaited flush）。
+ * 回合结束/显式 saveCurrentAsync 不受这个间隔限制，立刻落盘。
+ */
+const BACKGROUND_CHECKPOINT_INTERVAL_MS = 4_000;
+
 export type SessionAgentAdapter = {
   getSnapshot(): AgentRuntimeSnapshot;
   setDisplayUsage?(usage: PersistedSnapshotDisplayUsage): void;
@@ -111,6 +118,8 @@ export class SessionController {
   /** 本机在场记录的清除函数，按运行租约对象对号（释放时清掉这一轮的登记）。 */
   private readonly presenceCleanups = new Map<RuntimeTurnLease, () => void>();
   private backgroundCheckpointError: unknown = null;
+  private backgroundFlushTimer: ReturnType<typeof setTimeout> | undefined;
+  private lastBackgroundFlushAt = 0;
   private todoPersistenceEnabled = true;
   private snapshotPersistenceEnabled = true;
   private readonly agent: SessionAgentAdapter;
@@ -222,6 +231,19 @@ export class SessionController {
   }
 
   /**
+   * 预热下一轮的写租约：把一份不续租、到期自灭的休眠租约先拿在手里（1 次 lease 往返，
+   * 落在用户输入/上一轮收尾的空闲窗口里，不挡任何东西），真正发送时 `acquireRuntimeLease`
+   * 直接转正，省掉发送瞬间那 ~0.6–1.5s 的 RTT。
+   */
+  prewarmRuntimeLease(id = this.currentSessionId): void {
+    if (!this.cloud) return;
+    // 正在跑/正在写（持有正式租约）时不重复预热；残留的已关闭租约不挡预热。
+    if (this.cloudLeases.get(id)?.isHeld()) return;
+    if (!this.cloud.load(id) && !this.currentSessionHasBeenPersisted) return; // 还没有云端草稿，首轮发送再建
+    void this.cloud.prewarm(id).catch(() => undefined);
+  }
+
+  /**
    * 宿主要退出时（SIGTERM / stdin 关闭 / shutdown 通知）把本控制器还握着的租约交回去。
    *
    * 正常收尾由轮次 finalizer 释放租约；但进程被终止时那一轮可能还没跑到 release
@@ -231,6 +253,10 @@ export class SessionController {
    * 并在服务端删除）。
    */
   async releaseHeldTurnLeases(): Promise<void> {
+    if (this.backgroundFlushTimer) {
+      clearTimeout(this.backgroundFlushTimer);
+      this.backgroundFlushTimer = undefined;
+    }
     const cloud = [...this.cloudLeases.values()];
     const local = [...this.turnLeases.values()];
     this.cloudLeases.clear();
@@ -252,6 +278,7 @@ export class SessionController {
         }
       }),
     ]);
+    await this.cloud?.releaseDormantLeases().catch(() => undefined);
   }
 
   async refreshFromStoreAsync(): Promise<ResumeSessionResult | null> {
@@ -299,15 +326,19 @@ export class SessionController {
     if (this.cloud) await this.cloud.client.recordAccountReceipt(receipt);
   }
 
-  private async flushCloud(): Promise<void> {
+  private async flushCloud(options: { releaseLease?: boolean } = {}): Promise<void> {
     if (!this.cloud) return;
+    if (this.backgroundFlushTimer) {
+      clearTimeout(this.backgroundFlushTimer);
+      this.backgroundFlushTimer = undefined;
+    }
     if (this.backgroundCheckpointError) {
       const error = this.backgroundCheckpointError;
       this.backgroundCheckpointError = null;
       throw error;
     }
     try {
-      await this.cloud.flush(this.currentSessionId);
+      await this.cloud.flush(this.currentSessionId, options.releaseLease ? { release: true } : {});
     } catch (error) {
       // The next leased refresh must replace any optimistic runtime state.
       this.currentPersistedSignature = null;
@@ -320,12 +351,15 @@ export class SessionController {
     return !this.cloud || Boolean(lease && 'turnId' in lease && lease.turnId);
   }
 
-  async saveCurrentAsync(options: Parameters<SessionController['saveCurrent']>[0] = {}): Promise<boolean> {
+  async saveCurrentAsync(
+    options: Parameters<SessionController['saveCurrent']>[0] = {},
+    flushOptions: { releaseLease?: boolean } = {},
+  ): Promise<boolean> {
     if (!this.cloud) return this.saveCurrent(options);
     if (!this.snapshotPersistenceEnabled) return false;
     if (this.cloudLeases.has(this.currentSessionId)) {
       const saved = this.saveCurrent(options);
-      await this.flushCloud();
+      await this.flushCloud(flushOptions);
       return saved;
     }
     return this.writeCurrentAsync(() => this.saveCurrent(options));
@@ -345,11 +379,31 @@ export class SessionController {
     if (!lease?.isHeld()) throw new Error('Cloud iteration checkpoint requires an active lease');
     const saved = this.saveCurrent(options);
     if (saved) {
+      this.scheduleBackgroundFlush();
+    }
+    return saved;
+  }
+
+  private scheduleBackgroundFlush(): void {
+    if (!this.cloud) return;
+    const now = Date.now();
+    const wait = this.lastBackgroundFlushAt + BACKGROUND_CHECKPOINT_INTERVAL_MS - now;
+    if (wait <= 0) {
+      this.lastBackgroundFlushAt = now;
       void this.flushCloud().catch((error) => {
         this.backgroundCheckpointError ??= error;
       });
+      return;
     }
-    return saved;
+    if (this.backgroundFlushTimer) return;
+    this.backgroundFlushTimer = setTimeout(() => {
+      this.backgroundFlushTimer = undefined;
+      this.lastBackgroundFlushAt = Date.now();
+      void this.flushCloud().catch((error) => {
+        this.backgroundCheckpointError ??= error;
+      });
+    }, wait);
+    this.backgroundFlushTimer.unref?.();
   }
 
   /** Persist the actual compacted snapshot, including its notice, display usage and plugin state. */

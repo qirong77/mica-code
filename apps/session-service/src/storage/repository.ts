@@ -100,6 +100,8 @@ const SHORT_QUERY_REUSE_ENTRIES = 8;
 const SESSION_LIST_CACHE_ENTRIES = 8;
 /** Limit checkpoint prefix comparison so an early rewrite mismatch does not load the whole history. */
 const CHECKPOINT_COMPARE_BATCH = 128;
+/** 休眠预热租约在 owner_id 里的前缀：可被真正的 writer 直接接管，第一次 checkpoint 后摘掉。 */
+const WARM_LEASE_PREFIX = 'warm:';
 
 /**
  * 压缩写下的 `displayUsage` 是否还作数：它描述的是「压缩之后」的占用，比压缩前那条
@@ -444,7 +446,7 @@ export interface SessionRepository {
   patchSession(sessionId: string, input: PatchSessionInput): Session;
   deleteSession(sessionId: string, input: WriterMutation): { id: string; deleted: true; revision: number };
   compactSession(sessionId: string, input: CompactInput): CompactionRun;
-  acquireLease(sessionId: string, ownerId: string, ttlMs?: number, at?: number): Lease & { revision: number; usageCount: number };
+  acquireLease(sessionId: string, ownerId: string, ttlMs?: number, at?: number, warm?: boolean): Lease & { revision: number; usageCount: number };
   requireLease(sessionId: string, leaseId: string, at?: number): void;
   releaseLease(sessionId: string, leaseId: string): boolean;
   listChanges(options?: ChangeListOptions): Change[];
@@ -1118,7 +1120,6 @@ export class SqliteRepository implements SessionRepository {
   }
 
   private checkCheckpoint(sessionId: string, input: CheckpointInput, requestHash: string): number | undefined {
-    this.requireLease(sessionId, input.leaseId);
     // Only the revision is needed here. `requireSession` would read and parse the
     // whole metadata_json row (hundreds of KB) again for every preflight/commit.
     const session = get<{ content_revision: number }>(
@@ -1130,6 +1131,10 @@ export class SqliteRepository implements SessionRepository {
     const receipt = input.idempotencyKey === undefined ? null : get<{ revision: number; request_hash: string }>(this.db,
       'SELECT revision, request_hash FROM checkpoint_receipts WHERE session_id=? AND idempotency_key=?', [sessionId, input.idempotencyKey]);
     if (receipt && receipt.request_hash !== requestHash) throw new CheckpointConflictError('Checkpoint idempotency key was already used for a different request');
+    // 带 release 的 checkpoint 已在同一事务里删掉租约：丢了 ACK 的客户端重发同一个
+    // idempotencyKey 时应拿回同一个 revision，而不是 lease_required。普通重放仍要求租约。
+    if (receipt && input.release === true) return receipt.revision;
+    this.requireLease(sessionId, input.leaseId);
     const expected = receipt?.revision ?? input.expectedRevision;
     if (session.content_revision !== expected) throw new RevisionConflictError(sessionId, expected, session.content_revision);
     return receipt?.revision;
@@ -1358,11 +1363,24 @@ export class SqliteRepository implements SessionRepository {
         // （连同几百 KB 的 metadata_json）在一个事务里被反复重写 2-3 遍。
         const declaredUpdatedAt = typeof metadata.updatedAt === 'string' ? Date.parse(metadata.updatedAt) : NaN;
         const updatedAt = Number.isFinite(declaredUpdatedAt) && declaredUpdatedAt > 0 ? declaredUpdatedAt : timestamp;
+        const metadataJson = json(nextMetadata);
+        // keepTurnTimings：metadata 里没带 turnTimings（客户端没变就不重传这 100KB+），
+        // 在 SQL 里把旧值并回去，避免把整行 metadata_json 读进 JS 再解析。
+        const keepTurnTimings = input.keepTurnTimings === true;
         const row = get<{ content_revision: number }>(this.db, `UPDATE sessions
-          SET metadata_json=?, title=?, cwd=?, parent_session_id=?, origin_machine_id=?,
+          SET metadata_json=${
+            keepTurnTimings
+              ? `CASE WHEN json_type(metadata_json, '$.turnTimings') IS NOT NULL
+                    THEN json_set(?, '$.turnTimings', json(json_extract(metadata_json, '$.turnTimings')))
+                    ELSE ? END`
+              : '?'
+          }, title=?, cwd=?, parent_session_id=?, origin_machine_id=?,
               content_revision = content_revision + 1, updated_at=?
           WHERE id=? AND user_id=? RETURNING content_revision`,
-        [json(nextMetadata), title, cwd, parentSessionId, originMachineId, updatedAt, sessionId, this.userId]);
+        [
+          ...(keepTurnTimings ? [metadataJson, metadataJson] : [metadataJson]),
+          title, cwd, parentSessionId, originMachineId, updatedAt, sessionId, this.userId,
+        ]);
         if (!row) throw new NotFoundError('session', sessionId);
         revision = row.content_revision;
       } else {
@@ -1388,6 +1406,16 @@ export class SqliteRepository implements SessionRepository {
       }, timestamp);
       if (input.idempotencyKey !== undefined) run(this.db, `INSERT INTO checkpoint_receipts
         (session_id, idempotency_key, request_hash, revision, created_at) VALUES (?, ?, ?, ?, ?)`, [sessionId, input.idempotencyKey, requestHash, revision, timestamp]);
+      // 回合最后一次 checkpoint：保存和释放租约塞进同一个事务，客户端不必再发一次 release。
+      if (input.release) run(this.db, 'DELETE FROM session_leases WHERE session_id=? AND id=?', [sessionId, input.leaseId]);
+      // 预热租约（owner 带 warm: 前缀）一旦真正开始写（第一笔 checkpoint）就摘掉标记，
+      // 之后它像普通租约一样不能被别的 writer 抢走。
+      else run(
+        this.db,
+        `UPDATE session_leases SET owner_id = substr(owner_id, ${WARM_LEASE_PREFIX.length + 1})
+         WHERE session_id=? AND id=? AND owner_id LIKE 'warm:%'`,
+        [sessionId, input.leaseId],
+      );
       return revision;
     });
     if (revisionOnly) return result;
@@ -1800,27 +1828,40 @@ export class SqliteRepository implements SessionRepository {
     });
   }
 
-  acquireLease(sessionId: string, ownerId: string, ttlMs = 30_000, at = now()): Lease & { revision: number; usageCount: number } {
+  acquireLease(sessionId: string, ownerId: string, ttlMs = 30_000, at = now(), warm = false): Lease & { revision: number; usageCount: number } {
     return this.transaction(() => {
       const session = this.requireSession(sessionId);
       const existing = get<LeaseRow>(this.db, 'SELECT * FROM session_leases WHERE session_id = ?', [sessionId]);
-      if (existing && existing.expires_at > at && existing.owner_id !== ownerId)
+      const sameOwner =
+        existing != null &&
+        (existing.owner_id === ownerId || existing.owner_id === `${WARM_LEASE_PREFIX}${ownerId}`);
+      if (
+        existing &&
+        existing.expires_at > at &&
+        !sameOwner &&
+        !existing.owner_id.startsWith(WARM_LEASE_PREFIX)
+      )
         throw new LeaseConflictError(sessionId, mapLease(existing));
       if (!ownerId || !Number.isSafeInteger(ttlMs) || ttlMs <= 0 || !Number.isSafeInteger(at + ttlMs))
         throw new TypeError('Invalid lease parameters');
-      const leaseId = existing && existing.expires_at > at ? existing.id : id();
+      // 休眠预热租约（owner 带 warm: 前缀）不是真正的写锁：别人真要用时直接换新 token 接管，
+      // 正在跑的轮次在第一次 checkpoint 成功时就把 owner 升回正式值（见 checkpointSession），
+      // 那之后它才像普通租约一样挡住别的 writer。
+      const reusable = existing && existing.expires_at > at && sameOwner;
+      const leaseId = reusable ? existing.id : id();
+      const storedOwner = warm ? `${WARM_LEASE_PREFIX}${ownerId}` : ownerId;
       if (existing) {
         run(
           this.db,
           'UPDATE session_leases SET id=?, owner_id=?, expires_at=?, updated_at=?, created_at=? WHERE id=?',
-          [leaseId, ownerId, at + ttlMs, at, leaseId === existing.id ? existing.created_at : at, existing.id],
+          [leaseId, storedOwner, at + ttlMs, at, reusable ? existing.created_at : at, existing.id],
         );
       } else {
         run(
           this.db,
           `INSERT INTO session_leases (id, session_id, owner_id, expires_at, created_at, updated_at)
           VALUES (?, ?, ?, ?, ?, ?)`,
-          [leaseId, sessionId, ownerId, at + ttlMs, at, at],
+          [leaseId, sessionId, storedOwner, at + ttlMs, at, at],
         );
       }
       const row = get<LeaseRow>(this.db, 'SELECT * FROM session_leases WHERE id = ?', [leaseId]);

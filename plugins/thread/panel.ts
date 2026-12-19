@@ -103,13 +103,19 @@ async function boundView(
   repo: ThreadRepository,
   binding: ThreadBinding,
   threads: Thread[],
+  preloaded?: Thread,
+  allowLoad = false,
 ): Promise<PluginPanelView> {
-  let thread: Thread | undefined;
+  // 列表里的 Thread 已经带着完整文档（云端 /v1/threads 一次返回全部文件），命中就不必
+  // 再按 id 单独 load 一遍——那一趟在公网会话服务上就是一次完整的往返。
+  let thread: Thread | undefined = preloaded;
   let readError = '';
-  try {
-    thread = await repo.load(binding.threadId);
-  } catch (error) {
-    readError = error instanceof Error ? error.message : String(error);
+  if (!thread && allowLoad) {
+    try {
+      thread = await repo.load(binding.threadId);
+    } catch (error) {
+      readError = error instanceof Error ? error.message : String(error);
+    }
   }
   const threadMd = thread?.threadMd ?? binding.snapshot;
   const entries = thread ? thread.recent : parseRecentRecords(threadMd);
@@ -261,14 +267,20 @@ export function createThreadPanel(deps: ThreadPanelDeps): PluginPanelHandler {
   const view = async (): Promise<PluginPanelView> => {
     const binding = deps.currentBinding();
     let threads: Thread[];
+    let listFailed = false;
     try {
       threads = await deps.repo.list();
     } catch (error) {
       if (!binding) return errorView(error);
       threads = [];
+      listFailed = true;
     }
     if (!binding) return unboundView(threads);
-    return boundView(deps.repo, binding, threads);
+    const listed = threads.find((thread) => thread.id === binding.threadId);
+    if (listed) return boundView(deps.repo, binding, threads, listed);
+    // 列表成功却没有这一条：Thread 确实已缺失，不用再单独 load；只有列表请求失败时
+    // 才退回按 id 读一次，别把一次列表故障显示成「文件缺失」。
+    return boundView(deps.repo, binding, threads, undefined, listFailed);
   };
 
   const action = async (input: PluginPanelActionInput): Promise<PluginPanelActionResult | void> => {
