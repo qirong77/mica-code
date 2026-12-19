@@ -102,6 +102,13 @@ const SESSION_LIST_CACHE_ENTRIES = 8;
 const CHECKPOINT_COMPARE_BATCH = 128;
 /** 休眠预热租约在 owner_id 里的前缀：可被真正的 writer 直接接管，第一次 checkpoint 后摘掉。 */
 export const WARM_LEASE_PREFIX = 'warm:';
+/**
+ * 安静租约在 owner_id 里的前缀：轮次之外仍要独占写入的一次性维护（迟到的 notice 落盘、
+ * 记账、UI 动作后的保存、改名……）。它和正式租约一样是排他的写锁（不能被别人抢），但
+ * 不代表「这一轮正在跑」：所有 running 投影都不算它，checkpoint 也不摘这个前缀，直到
+ * 持有者显式 release 或过期。
+ */
+export const IDLE_LEASE_PREFIX = 'idle:';
 
 /**
  * 压缩写下的 `displayUsage` 是否还作数：它描述的是「压缩之后」的占用，比压缩前那条
@@ -164,6 +171,7 @@ interface SessionListRow extends Row {
   content_revision: number;
   origin_machine_id: string | null;
   origin_machine_name: string | null;
+  forked_from_session_id: string | null;
 }
 
 interface SessionRow extends Row {
@@ -291,12 +299,15 @@ function mapSessionListRow(row: SessionListRow): Session {
     updatedAt: row.updated_at,
     contentRevision: row.content_revision,
     // 列表投影只带这一个元数据字段，别在这里指望拿到完整 metadata。
-    metadata: row.origin_machine_id === null
-      ? {}
-      : {
-          originMachineId: row.origin_machine_id,
-          ...(row.origin_machine_name ? { originMachineName: row.origin_machine_name } : {}),
-        },
+    metadata: {
+      ...(row.origin_machine_id === null
+        ? {}
+        : {
+            originMachineId: row.origin_machine_id,
+            ...(row.origin_machine_name ? { originMachineName: row.origin_machine_name } : {}),
+          }),
+      ...(row.forked_from_session_id ? { forkedFromSessionId: row.forked_from_session_id } : {}),
+    },
   };
 }
 
@@ -448,7 +459,7 @@ export interface SessionRepository {
   patchSession(sessionId: string, input: PatchSessionInput): Session;
   deleteSession(sessionId: string, input: WriterMutation): { id: string; deleted: true; revision: number };
   compactSession(sessionId: string, input: CompactInput): CompactionRun;
-  acquireLease(sessionId: string, ownerId: string, ttlMs?: number, at?: number, warm?: boolean): Lease & { revision: number; usageCount: number };
+  acquireLease(sessionId: string, ownerId: string, ttlMs?: number, at?: number, warm?: boolean, idle?: boolean): Lease & { revision: number; usageCount: number };
   requireLease(sessionId: string, leaseId: string, at?: number): void;
   releaseLease(sessionId: string, leaseId: string): boolean;
   listChanges(options?: ChangeListOptions): Change[];
@@ -601,7 +612,8 @@ export class SqliteRepository implements SessionRepository {
       this.db,
       `SELECT s.id, s.user_id, s.title, s.cwd, s.parent_session_id, s.status,
               s.created_at, s.updated_at, s.content_revision,
-              s.origin_machine_id
+              s.origin_machine_id,
+              json_extract(s.metadata_json, '$.forkedFromSessionId') AS forked_from_session_id
          FROM sessions s
         WHERE s.user_id = ? AND s.status <> 'deleted'
           ${ids ? 'AND s.id IN (SELECT value FROM json_each(?))' : ''}
@@ -655,6 +667,7 @@ export class SqliteRepository implements SessionRepository {
            FROM session_leases l
            JOIN sessions s ON s.id = l.session_id
           WHERE l.expires_at > ? AND l.owner_id NOT LIKE '${WARM_LEASE_PREFIX}%'
+            AND l.owner_id NOT LIKE '${IDLE_LEASE_PREFIX}%'
           ORDER BY l.session_id`, [now()]);
       const runningIds = liveLeases.map((r) => r.id);
       const awaitingIds = liveLeases.filter((r) => Number(r.awaiting) === 1).map((r) => r.id);
@@ -694,6 +707,9 @@ export class SqliteRepository implements SessionRepository {
    *
    * 休眠预热租约（owner 带 `warm:` 前缀）不算：它只是「用户刚点进输入框/刚敲了字，下一轮
    * 想省一次取锁往返」，没有轮次在跑，不能点亮呼吸灯（否则一聚焦会话灯就一直闪）。
+   *
+   * 安静租约（owner 带 `idle:` 前缀）同样不算：那是轮次结束之后的维护写入（迟到 notice、
+   * 记账、UI 动作落盘、自动改名），灯不该在回答结束之后又亮起来。
    */
   liveLeaseSessions(at = Date.now()) {
     return all<{
@@ -712,6 +728,7 @@ export class SqliteRepository implements SessionRepository {
          FROM session_leases l
          JOIN sessions s ON s.id = l.session_id
         WHERE l.expires_at > ? AND l.owner_id NOT LIKE '${WARM_LEASE_PREFIX}%'
+          AND l.owner_id NOT LIKE '${IDLE_LEASE_PREFIX}%'
         ORDER BY l.updated_at DESC, s.id`,
       [at],
     ).map((row) => {
@@ -1847,13 +1864,15 @@ export class SqliteRepository implements SessionRepository {
     });
   }
 
-  acquireLease(sessionId: string, ownerId: string, ttlMs = 30_000, at = now(), warm = false): Lease & { revision: number; usageCount: number } {
+  acquireLease(sessionId: string, ownerId: string, ttlMs = 30_000, at = now(), warm = false, idle = false): Lease & { revision: number; usageCount: number } {
     return this.transaction(() => {
       const session = this.requireSession(sessionId);
       const existing = get<LeaseRow>(this.db, 'SELECT * FROM session_leases WHERE session_id = ?', [sessionId]);
       const sameOwner =
         existing != null &&
-        (existing.owner_id === ownerId || existing.owner_id === `${WARM_LEASE_PREFIX}${ownerId}`);
+        (existing.owner_id === ownerId ||
+          existing.owner_id === `${WARM_LEASE_PREFIX}${ownerId}` ||
+          existing.owner_id === `${IDLE_LEASE_PREFIX}${ownerId}`);
       if (
         existing &&
         existing.expires_at > at &&
@@ -1861,6 +1880,7 @@ export class SqliteRepository implements SessionRepository {
         !existing.owner_id.startsWith(WARM_LEASE_PREFIX)
       )
         throw new LeaseConflictError(sessionId, mapLease(existing));
+      if (warm && idle) throw new TypeError('Invalid lease kind');
       if (!ownerId || !Number.isSafeInteger(ttlMs) || ttlMs <= 0 || !Number.isSafeInteger(at + ttlMs))
         throw new TypeError('Invalid lease parameters');
       // 休眠预热租约（owner 带 warm: 前缀）不是真正的写锁：别人真要用时直接换新 token 接管，
@@ -1868,7 +1888,11 @@ export class SqliteRepository implements SessionRepository {
       // 那之后它才像普通租约一样挡住别的 writer。
       const reusable = existing && existing.expires_at > at && sameOwner;
       const leaseId = reusable ? existing.id : id();
-      const storedOwner = warm ? `${WARM_LEASE_PREFIX}${ownerId}` : ownerId;
+      const storedOwner = warm
+        ? `${WARM_LEASE_PREFIX}${ownerId}`
+        : idle
+          ? `${IDLE_LEASE_PREFIX}${ownerId}`
+          : ownerId;
       if (existing) {
         run(
           this.db,

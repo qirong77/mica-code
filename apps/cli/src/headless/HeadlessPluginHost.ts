@@ -549,6 +549,8 @@ export function createHeadlessPluginHost(options: HeadlessPluginHostOptions): He
           icon: toolOptions.icon,
           // 门控工具：会话里加载过这条 skill 之后才进工具列表（见 AgentRuntime 的工具过滤）。
           skill: toolOptions.skill,
+          // 会话条件：按当前会话状态决定工具进不进本轮工具列表。
+          available: toolOptions.available,
         });
         return {
           dispose: () => {

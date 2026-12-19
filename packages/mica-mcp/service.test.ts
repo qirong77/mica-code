@@ -1,7 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { MicaTool } from '@packages/mica-tools/index.js';
 import { micaTools } from '@packages/mica-tools/index.js';
 import * as mcpClient from './client.js';
+import * as mcpConfig from './config.js';
 import * as mcpTools from './tools.js';
 import {
   createMcpInitScope,
@@ -19,6 +23,51 @@ describe('initMcp', () => {
     const controller = new AbortController();
     controller.abort(new Error('cancelled'));
     await expect(initMcp({ signal: controller.signal })).rejects.toThrow('cancelled');
+  });
+
+  it('loads --mcp-config servers over local config, and only those in strict mode', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mica-mcp-config-'));
+    const configPath = join(dir, 'session-mcp.json');
+    writeFileSync(
+      configPath,
+      JSON.stringify({
+        mcpServers: {
+          session: { type: 'http', url: 'http://127.0.0.1:${MCP_TEST_PORT:-1}/plugin/demo/mcp' },
+        },
+      }),
+    );
+    process.env.MCP_TEST_PORT = '4567';
+    const loadLocal = vi.spyOn(mcpConfig, 'loadMcpConfig').mockResolvedValue({
+      local: { command: 'local-server' },
+      session: { command: 'local-session' },
+    });
+    const connect = vi.fn(async (name: string, config: unknown) => ({ name, config }));
+    const dependencies = {
+      connect,
+      fetchTools: vi.fn(async () => []),
+      markConnected: vi.fn(),
+      markFailed: vi.fn(),
+      registerTools: vi.fn(),
+      cleanup: vi.fn(),
+    } as unknown as McpInitDependencies;
+    try {
+      await initMcp({ configPath }, dependencies);
+      expect(connect.mock.calls.map(([name]) => name)).toEqual(['local', 'session']);
+      expect(connect.mock.calls.find(([name]) => name === 'session')?.[1]).toEqual({
+        type: 'http',
+        url: 'http://127.0.0.1:4567/plugin/demo/mcp',
+      });
+
+      connect.mockClear();
+      await initMcp({ configPath, strict: true }, dependencies);
+      expect(connect.mock.calls.map(([name]) => name)).toEqual(['session']);
+      expect(loadLocal).toHaveBeenCalledTimes(1);
+    } finally {
+      await shutdownMcp();
+      vi.restoreAllMocks();
+      delete process.env.MCP_TEST_PORT;
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('bounds a server connect and tools/list with one timeout signal', async () => {

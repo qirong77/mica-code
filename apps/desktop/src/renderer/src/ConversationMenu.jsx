@@ -89,6 +89,7 @@ export function ConversationMenuRow({
   icon: Icon,
   leading,
   label,
+  hint,
   danger,
   children,
   className = '',
@@ -108,6 +109,11 @@ export function ConversationMenuRow({
         {leading ?? (Icon ? <Icon size={14} className="shrink-0 opacity-75" /> : null)}
       </span>
       {iconOnly ? null : (children ?? <span className="flex-1">{label}</span>)}
+      {!iconOnly && hint ? (
+        <span className="ml-2 shrink-0 text-[11px] font-normal tracking-wide text-fg-muted">
+          {hint}
+        </span>
+      ) : null}
     </ArcoAction>
   )
 }

@@ -71,6 +71,15 @@ describe('composer presentation', () => {
     expect(mobileRule('.chat-workspace-toolbar')).toContain('overflow: auto hidden')
     expect(mobileRule('.composer-execute-tools')).toContain('flex-wrap: nowrap')
     expect(mobileRule('.composer-execute-tools > :not(.composer-model-picker)')).toContain('flex: none')
+    // 手机一行装不下胶囊 + 模型 + 用量 + 发送：插件小标签（Thread 等）自己占一行，
+    // 模型名和用量不再被挤成省略号。
+    expect(mobileRule('.chat-composer-actions')).toContain('flex-wrap: wrap')
+    expect(mobileCss).toContain('.main-chat.is-mobile .composer-input-tools:has(.composer-mode-tag)')
+    expect(mobileCss).toContain(
+      '.main-chat.is-mobile .composer-input-tools .composer-mode-tag'
+    )
+    // 移动端控件高度收一档：44px 配 13px 字号时胶囊显得又高又空。
+    expect(mobileRule('.chat-composer-actions')).toContain('--chat-control-height: 36px')
   })
 
   test('names the capability filters Skill and MCP only (no Mode filter)', () => {
@@ -106,6 +115,12 @@ describe('composer presentation', () => {
     expect(chat).not.toContain('is-modal')
     expect(css).not.toContain('.chat-ask-overlay')
     expect(css).not.toContain('.chat-ask-card.is-modal')
+    // 矮屏上 ask 展开时整块收起输入区（工具条 / 模型 / 用量 / 输入框）；折叠或答完
+    // `.chat-ask-body` 重新带 hidden，输入区自动回来。桌面独有，移动端有自己的收缩规则。
+    expect(chatCss).toContain('container: chat-pane / size')
+    expect(chatCss).toMatch(
+      /@container chat-pane \(max-height: 600px\) \{\s*\.main-chat:not\(\.is-mobile\)\s+\.chat-bottom-dock:has\(\.chat-ask-card \.chat-ask-body:not\(\[hidden\]\)\)\s+\.chat-composer-dock \{\s*display: none;/
+    )
   })
 
   test('hides fork, share, detail, timing, plugin and clear actions from the share-view chat menu', () => {

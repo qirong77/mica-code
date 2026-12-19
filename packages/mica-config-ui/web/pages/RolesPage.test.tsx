@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReactElement, ReactNode } from 'react';
 import type { ConfigWebRolesDetails } from '../../src/shared/types.js';
+import { writeDefaultRole } from '../api.js';
 import { ROLE_LABELS } from '../labels.js';
 import { RolesPage } from './RolesPage.js';
 
@@ -18,6 +19,13 @@ vi.mock('../useAutoSave.js', () => ({
   useAutoSave: () => ({ schedule: state.schedule, flush: vi.fn(), clearError: vi.fn() }),
 }));
 vi.mock('../components/DialogHost.js', () => ({ confirmDialog: vi.fn(), promptDialog: vi.fn() }));
+vi.mock('../api.js', () => ({
+  createRole: vi.fn(),
+  deleteRole: vi.fn(),
+  readRolesDetails: vi.fn(),
+  writeDefaultRole: vi.fn(),
+  writeRole: vi.fn(),
+}));
 vi.mock('../components/PageFrame.js', () => ({
   PageFrame: ({ description, actions, children }: { description: string; actions: ReactNode; children: ReactNode }) => (
     <main>
@@ -47,15 +55,10 @@ vi.mock('../components/Ui.js', () => ({
   Empty: () => null,
   SaveStatus: () => null,
   Tag: ({ children }: { children: ReactNode }) => <span>{children}</span>,
-  SettingRow: ({ children }: { children: ReactNode }) => <div>{children}</div>,
-  SettingsGroup: ({ children }: { children: ReactNode }) => <section>{children}</section>,
-}));
-vi.mock('../components/SelectMenu.js', () => ({
-  SelectMenu: ({ value }: { value: string }) => <select value={value} onChange={() => undefined} disabled />,
 }));
 vi.mock('../components/TextEditor.js', () => ({
-  TextEditor: ({ value, readOnly }: { value: string; readOnly: boolean }) => (
-    <textarea value={value} readOnly={readOnly} onChange={() => undefined} />
+  TextEditor: ({ value, readOnly, ariaLabel }: { value: string; readOnly: boolean; ariaLabel: string }) => (
+    <textarea value={value} readOnly={readOnly} aria-label={ariaLabel} onChange={() => undefined} />
   ),
 }));
 
@@ -69,7 +72,7 @@ const details: ConfigWebRolesDetails = {
 };
 
 function page(name: string) {
-  state.values = [details, name, details.roles.find((role) => role.name === name)!.content, false, false, null, null];
+  state.values = [details, name, details.roles.find((role) => role.name === name)!.content, false, false, null];
   return RolesPage();
 }
 
@@ -83,6 +86,8 @@ function elements(node: ReactNode, matches: (element: ReactElement) => boolean):
 beforeEach(() => {
   state.schedule.mockReset();
   state.setState.mockReset();
+  vi.mocked(writeDefaultRole).mockReset();
+  vi.mocked(writeDefaultRole).mockResolvedValue(details);
 });
 
 afterEach(() => vi.unstubAllGlobals());
@@ -98,41 +103,37 @@ function editorIn(root: ReactNode) {
 }
 
 describe('Roles page prompt layers', () => {
-  it('keeps default visible and read-only, with an explicit copy action and no delete action', () => {
+  it('keeps default visible and read-only, with a default marker and no copy action', () => {
     const root = page('default');
     const html = renderToStaticMarkup(root);
-    expect(html).toContain('默认系统提示词');
     expect(html).toContain('default');
-    expect(html).toContain(ROLE_LABELS.defaultDescription);
-    expect(html).toContain(ROLE_LABELS.copy);
+    expect(html).toContain(ROLE_LABELS.defaultTag);
+    expect(html).toContain(ROLE_LABELS.readOnly);
+    expect(html).not.toContain('复制正文');
     expect(html).not.toContain('删除');
     const editor = editorIn(root);
-    expect((editor.props as { readOnly: boolean }).readOnly).toBe(true);
+    expect((editor.props as { readOnly: boolean; ariaLabel: string }).readOnly).toBe(true);
+    expect((editor.props as { readOnly: boolean; ariaLabel: string }).ariaLabel).toBe(ROLE_LABELS.defaultPrompt);
     (editor.props as { onChange: (value: string) => void }).onChange('Override');
     expect(state.schedule).not.toHaveBeenCalled();
     expect(state.setState).not.toHaveBeenCalled();
   });
 
-  it('edits only the custom append body and explains its system-prompt position', () => {
+  it('edits only the custom role body and offers making it the default', async () => {
     const root = page('reviewer');
     const html = renderToStaticMarkup(root);
-    expect(html).toContain(ROLE_LABELS.appendedPrompt);
+    expect(html).toContain(ROLE_LABELS.setDefault);
     expect(html).toContain('Review carefully.');
     expect(html).not.toContain('Common rules.');
     expect(html).toContain('删除');
     const editor = editorIn(root);
-    expect((editor.props as { readOnly: boolean }).readOnly).toBe(false);
+    expect((editor.props as { readOnly: boolean; ariaLabel: string }).readOnly).toBe(false);
+    expect((editor.props as { readOnly: boolean; ariaLabel: string }).ariaLabel).toBe('Role reviewer');
     (editor.props as { onChange: (value: string) => void }).onChange('New role body.');
     expect(state.schedule).toHaveBeenCalledWith({ name: 'reviewer', content: 'New role body.' });
-  });
-
-  it('copies the default body without altering it or scheduling a save', async () => {
-    const copy = vi.fn().mockResolvedValue(undefined);
-    vi.stubGlobal('navigator', { clipboard: { writeText: copy } });
-    const root = page('default');
-    const button = elements(root, (node) => (node.props as { children?: unknown }).children === ROLE_LABELS.copy)[0]!;
+    const button = elements(root, (node) => (node.props as { children?: unknown }).children === ROLE_LABELS.setDefault)[0]!;
     await (button.props as { onClick: () => void }).onClick();
-    expect(copy).toHaveBeenCalledWith('Common rules.');
-    expect(state.schedule).not.toHaveBeenCalled();
+    await Promise.resolve();
+    expect(writeDefaultRole).toHaveBeenCalledWith('reviewer');
   });
 });

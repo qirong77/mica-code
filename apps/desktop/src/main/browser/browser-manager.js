@@ -13,9 +13,11 @@ import {
   DEFAULT_BROWSER_SIZE,
   activeTab,
   browserSummary,
+  compactCdpResult,
   createTabSwitcher,
   formatCookieHeader,
   keyDescriptors,
+  normalizeCdpCommand,
   normalizeCookieDomain,
   normalizeCookiePayload,
   normalizeLabel,
@@ -72,6 +74,7 @@ const MAX_CONSOLE_ENTRIES = 500
 const MAX_NETWORK_ENTRIES = 400
 const MAX_NETWORK_BODY = 4000
 const SCREENSHOT_TIMEOUT_MS = 20000
+const CDP_TIMEOUT_MS = 15000
 /** 顶栏页面加载：运行时可能比窗口晚起来（首次启动），没拿到地址就等一会儿再试 */
 const CHROME_LOAD_RETRY_MS = 500
 const CHROME_LOAD_RETRIES = 30
@@ -1213,6 +1216,35 @@ export function createBrowserManager({
       const code = String(expression ?? '').trim()
       if (!code) throw new BrowserRequestError('evaluate 需要 expression')
       return serializeEvaluation(await evaluateInPage(tab, code, timeoutMs || 15000))
+    },
+
+    /**
+     * 原生 CDP 逃生口：在这个标签页自己的 webContents 上发一条页级 CDP 命令。
+     *
+     * 与具名动作走同一条受控路径——同一个窗口 / 标签页、同一把串行锁（withTargetTab）、
+     * 同样的超时与错误包装；区别只是命令由模型给，用来补清单里还没有的页级能力
+     * （视口模拟 `Emulation.setDeviceMetricsOverride`、DOM / CSS / 无障碍树等）。
+     * 命令合法性（非页面生命周期、不关掉管理器依赖的域）由 normalizeCdpCommand 把关。
+     */
+    async cdp(tabId, { method, params, timeoutMs } = {}) {
+      const { record, tab } = requireTab(tabId)
+      const command = normalizeCdpCommand({ method, params })
+      const budget = Number(timeoutMs) > 0 ? Number(timeoutMs) : CDP_TIMEOUT_MS
+      return withTargetTab(record, tab, async () => {
+        let result
+        try {
+          result = await withTimeout(
+            sendCommand(tab, command.method, command.params),
+            budget,
+            `CDP ${command.method} 超过 ${budget}ms 未返回（页面忙时会挂住：重试，或改用 evaluate / screenshot 具名动作）`
+          )
+        } catch (error) {
+          if (error instanceof BrowserRequestError) throw error
+          const message = error instanceof Error ? error.message : String(error)
+          throw new BrowserRequestError(`CDP ${command.method} 失败：${message}`)
+        }
+        return compactCdpResult(result)
+      })
     },
 
     async content(tabId, { format = 'text', maxChars = 200000 } = {}) {

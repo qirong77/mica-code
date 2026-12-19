@@ -560,6 +560,7 @@ describe('thread plugin setup', () => {
     const saved = new Map<object, unknown>();
     const hooks = new Map<string, (event: Record<string, unknown>) => unknown>();
     const tools = new Map<string, { execute: (input: Record<string, unknown>, callbacks?: unknown) => Promise<string> }>();
+    const toolOptions = new Map<string, { available?: (owner?: unknown) => boolean }>();
     const commands = new Map<
       string,
       { handler: (command: unknown, args: string) => Promise<unknown> }
@@ -581,8 +582,12 @@ describe('thread plugin setup', () => {
         messages: () => messages,
       },
       tools: {
-        register: (tool: { name: string }) => {
+        register: (
+          tool: { name: string },
+          options: { available?: (owner?: unknown) => boolean } = {},
+        ) => {
           tools.set(tool.name, tool as never);
+          toolOptions.set(tool.name, options);
           return { dispose: () => {} };
         },
       },
@@ -611,6 +616,10 @@ describe('thread plugin setup', () => {
     } as never;
     setup(ctx);
 
+    // 未绑定 Thread 时两个工具都不该注入（会话条件为 false）。
+    expect(toolOptions.get('thread_read')?.available?.(owner)).toBe(false);
+    expect(toolOptions.get('thread_record_write')?.available?.(owner)).toBe(false);
+
     // turn:before 只做快照保鲜，不再拦截 `/thread ...` 文本（模式只从「+」菜单选，CLI 走 /thread 命令）
     expect(hooks.has('turn:before')).toBe(true);
     const handler = commands.get('thread')!.handler;
@@ -626,6 +635,9 @@ describe('thread plugin setup', () => {
     expect(shown.at(-1)).toContain('已进入 Thread：云服务端数据性能优化');
     expect(restoreBinding(saved.get(owner))?.threadId).toBe('cloud-data-perf');
     expect(submitted).toHaveLength(0);
+    // 绑定之后才注入这两个工具（只对本会话生效）。
+    expect(toolOptions.get('thread_read')?.available?.(owner)).toBe(true);
+    expect(toolOptions.get('thread_record_write')?.available?.(owner)).toBe(true);
 
     // 2b) 绑定后本会话固定：/thread off 与换成别的 Thread 都只回拒绝，绑定不变
     seedThread(dir, 'other-thread', '另一个线程');

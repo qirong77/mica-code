@@ -116,6 +116,15 @@ export function startLogProbe(win) {
     version: 'log-1',
     report: () => pending.slice(),
     flush,
+    /**
+     * 诊断性 info 日志（低频关键状态，例如队列状态切换）：与 console 捕获共用
+     * `log:report` 通道，但不经过 console、也不做消息去重，便于按时间线核对。
+     */
+    info: (event, fields = {}) => {
+      if (stopped) return
+      pending.push({ ...fields, level: 'info', event: String(event || 'log').slice(0, 120) })
+      if (pending.length > MAX_PENDING) pending.splice(0, pending.length - MAX_PENDING)
+    },
     stop: () => {
       stopped = true
       if (timer) win.clearInterval(timer)

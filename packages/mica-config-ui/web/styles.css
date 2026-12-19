@@ -330,7 +330,9 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
 
   .app-shell {
     display: grid;
-    grid-template-columns: 208px minmax(0, 1fr);
+    /* 侧栏默认取桌面主侧栏的默认宽度（260px）；桌面宿主打开设置页时会把主侧栏当前宽度
+       写进 --mica-config-nav-width，让设置菜单和主页面的菜单一样宽。 */
+    grid-template-columns: var(--mica-config-nav-width, 260px) minmax(0, 1fr);
     width: 100%;
     height: 100%;
     min-height: 0;
@@ -344,7 +346,8 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
     flex-direction: column;
     gap: 8px;
     overflow: hidden;
-    padding: 12px 10px 10px;
+    /* 与主侧栏导航的 px-2 一致：菜单行贴边的距离跟主页面相同。 */
+    padding: 12px 8px 10px;
     border-right: 1px solid var(--line);
     background: var(--sidebar-bg);
   }
@@ -711,8 +714,12 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
     font-weight: 600;
   }
 
-  .editor-pane-subtitle {
-    margin: 4px 0 0;
+  /* 副标题比标题小一档：两行一样大时读不出哪个是条目名、哪个是解释。 */
+  .editor-pane-header .editor-pane-subtitle {
+    margin: 3px 0 0;
+    color: var(--text-soft);
+    font-size: var(--text-aux);
+    line-height: 1.5;
     overflow-wrap: anywhere;
   }
 
@@ -1280,15 +1287,6 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
       min-height: 420px;
     }
 
-    /* 标签列在窄容器里会把控件压成一条缝，改成上下排。 */
-    .setting-row {
-      grid-template-columns: minmax(0, 1fr);
-      gap: 6px;
-    }
-
-    .setting-row-label {
-      padding-top: 0;
-    }
   }
 
   .table-panel-title strong,
@@ -1511,6 +1509,49 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
     gap: 16px;
   }
 
+  /* Roles 页的列表行沿用 Skills 的 .role-list / .role-list-item 两块卡片布局；
+     行内左边是选中按钮，右边是「默认 / 只读」标记或「设为默认」动作。 */
+  .role-row {
+    gap: 4px;
+    padding: 0;
+    cursor: default;
+  }
+
+  .role-row-select {
+    display: flex;
+    flex: 1 1 auto;
+    align-self: stretch;
+    align-items: center;
+    min-width: 0;
+    padding: 7px 4px 7px 9px;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+    text-align: left;
+  }
+
+  .role-row-select:disabled {
+    cursor: default;
+  }
+
+  .role-row-select:focus-visible {
+    outline: none;
+  }
+
+  .role-row:has(.role-row-select:focus-visible) {
+    outline: 1px solid var(--text-faint);
+    outline-offset: -1px;
+  }
+
+  .role-row-trailing {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 4px;
+    padding-right: 9px;
+  }
+
   .role-list,
   .role-editor-pane {
     min-width: 0;
@@ -1621,15 +1662,6 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
     min-height: 48px;
     padding: 10px 16px;
     border-bottom: 1px solid var(--line);
-  }
-
-  .role-prompt-header {
-    flex-wrap: wrap;
-  }
-
-  .role-prompt-header > div {
-    flex: 1 1 240px;
-    min-width: 0;
   }
 
   .role-editor-host {

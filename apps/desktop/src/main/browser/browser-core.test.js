@@ -5,12 +5,14 @@ import {
   applyBrowserRenderSwitch,
   browserUnthrottleEnabled,
   browserSummary,
+  compactCdpResult,
   compileRoutes,
   createTabSwitcher,
   cookieScopeUrl,
   formatCookieHeader,
   keyDescriptors,
   matchPath,
+  normalizeCdpCommand,
   normalizeCookieDomain,
   normalizeCookiePayload,
   normalizeOwner,
@@ -249,6 +251,61 @@ describe('serializeEvaluation / normalizeWaitCondition', () => {
       ready: false
     })
     expect(normalizeWaitCondition({})).toEqual({ selector: '', text: '', url: '', ready: true })
+  })
+})
+
+describe('normalizeCdpCommand', () => {
+  it('accepts page-level CDP commands and defaults params to an object', () => {
+    expect(
+      normalizeCdpCommand({
+        method: 'Emulation.setDeviceMetricsOverride',
+        params: { width: 390, height: 844, mobile: true }
+      })
+    ).toEqual({
+      method: 'Emulation.setDeviceMetricsOverride',
+      params: { width: 390, height: 844, mobile: true }
+    })
+    expect(normalizeCdpCommand({ method: ' DOM.getDocument ' })).toEqual({
+      method: 'DOM.getDocument',
+      params: {}
+    })
+  })
+
+  it('rejects malformed methods, lifecycle commands and manager-owned domain toggles', () => {
+    expect(() => normalizeCdpCommand({})).toThrow(/method/)
+    expect(() => normalizeCdpCommand({ method: 'Page' })).toThrow(/Domain\.command/)
+    expect(() => normalizeCdpCommand({ method: 'Page.navigate' })).not.toThrow()
+    expect(() => normalizeCdpCommand({ method: 'Browser.close' })).toThrow(/不支持 Browser 域/)
+    expect(() => normalizeCdpCommand({ method: 'Target.closeTarget' })).toThrow(/不支持 Target 域/)
+    expect(() => normalizeCdpCommand({ method: 'Page.close' })).toThrow(/closeTab/)
+    expect(() => normalizeCdpCommand({ method: 'Network.disable' })).toThrow(/Network\.disable/)
+    expect(() => normalizeCdpCommand({ method: 'Page.disable' })).toThrow(/Page\.disable/)
+    expect(() =>
+      normalizeCdpCommand({
+        method: 'Emulation.setFocusEmulationEnabled',
+        params: { enabled: false }
+      })
+    ).toThrow(/焦点模拟/)
+    expect(() =>
+      normalizeCdpCommand({ method: 'Emulation.setFocusEmulationEnabled', params: { enabled: true } })
+    ).not.toThrow()
+  })
+
+  it('requires params to be a plain object rather than a JSON string', () => {
+    expect(() =>
+      normalizeCdpCommand({ method: 'DOM.getDocument', params: '{"depth":1}' })
+    ).toThrow(/params/)
+    expect(() => normalizeCdpCommand({ method: 'DOM.getDocument', params: [] })).toThrow(/params/)
+  })
+})
+
+describe('compactCdpResult', () => {
+  it('keeps small results as-is and previews oversized ones', () => {
+    expect(compactCdpResult({ data: 'ok' })).toEqual({ result: { data: 'ok' } })
+    expect(compactCdpResult(undefined)).toEqual({ result: null })
+    const big = compactCdpResult({ data: 'x'.repeat(50) }, 10)
+    expect(big).toMatchObject({ result: null, truncated: true, chars: expect.any(Number) })
+    expect(big.preview).toContain('xxxx')
   })
 })
 

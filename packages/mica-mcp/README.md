@@ -11,7 +11,7 @@
   失败会清理该次连接与该 server 的工具，不影响其他已连 server。
 - 关闭连接并清理工具注册：`micaMcp.shutdown()`。
 - 读取 MCP 配置：`micaMcp.loadConfig()`。
-- 从显式路径严格读取 MCP 配置：`micaMcp.readConfig(path)`。
+- 读取会话自己的 MCP 配置文件（`--mcp-config`）：`micaMcp.readSessionConfig(path)`；`micaMcp.init({ configPath })` 把其中的 server 与本地配置合并（`strict: true` 时只读该文件），同名 server 以显式配置为准、`servers` 内存覆盖又优先于它。
 - 展开配置里的环境变量占位符：`micaMcp.expandEnv(value)`。
 - 暴露 MCP server 状态 store：`micaMcp.servers`。
 - stdio stderr 只累计有界字节计数，不记录命令、env、口令或 stderr 原文；transport error/close 更新失败状态并撤下活连接，使旧工具不能继续执行。主动 cleanup 不记为故障。初始化失败仍通过原有连接错误响应给调用方，不冒充已经完成真实连接验证。

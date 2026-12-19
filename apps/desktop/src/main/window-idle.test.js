@@ -105,11 +105,11 @@ describe('resolveMs', () => {
     expect(resolveMs('0', 7)).toBe(0)
   })
 
-  it('默认时长：终端与浏览器都是 30 分钟', () => {
+  it('默认时长：终端 30 分钟、浏览器 2 小时', () => {
     expect(TERMINAL_IDLE_REAP_MS).toBe(30 * MINUTE)
-    expect(BROWSER_IDLE_REAP_MS).toBe(30 * MINUTE)
+    expect(BROWSER_IDLE_REAP_MS).toBe(120 * MINUTE)
     expect(WINDOW_IDLE_SWEEP_MS).toBe(MINUTE)
-    expect(BROWSER_IDLE_REAP_MS).toBe(TERMINAL_IDLE_REAP_MS)
+    expect(BROWSER_IDLE_REAP_MS).toBeGreaterThan(TERMINAL_IDLE_REAP_MS)
   })
 })
 

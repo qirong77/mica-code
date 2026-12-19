@@ -7,7 +7,7 @@ import {
   markServerFailed,
   type ConnectedMcpServer,
 } from './client.js';
-import { loadMcpConfig, normalizeMcpServers, type McpServerConfig } from './config.js';
+import { loadMcpConfig, normalizeMcpServers, readSessionMcpConfig, type McpServerConfig } from './config.js';
 import { fetchToolsForServer } from './tools.js';
 
 function configLabel(config: McpServerConfig): string {
@@ -24,6 +24,8 @@ function extractToolInfo(tools: MicaTool[], serverName: string) {
 }
 
 export type InitMcpOptions = {
+  /** 会话级 / 显式 MCP 配置文件的路径（`--mcp-config`）；其中的 server 覆盖本地配置。 */
+  configPath?: string;
   /** Explicit in-memory session overlay (takes precedence over user settings). */
   servers?: Record<string, McpServerConfig>;
   strict?: boolean;
@@ -63,11 +65,15 @@ const defaultInitDependencies: McpInitDependencies = {
 // Proxies resolve their live connection by server name at execution time.
 const registeredToolsByServer = new Map<string, MicaTool[]>();
 
-export async function initMcp(options: InitMcpOptions = {}): Promise<void> {
+export async function initMcp(
+  options: InitMcpOptions = {},
+  dependencies: McpInitDependencies = defaultInitDependencies,
+): Promise<void> {
   throwIfAborted(options.signal);
   const localConfigs = options.strict ? {} : await loadMcpConfig();
+  const sessionConfigs = options.configPath ? await readSessionMcpConfig(options.configPath) : {};
   const externalConfigs = normalizeMcpServers(options.servers);
-  const configs = { ...localConfigs, ...externalConfigs };
+  const configs = { ...localConfigs, ...sessionConfigs, ...externalConfigs };
   const entries = Object.entries(configs);
   if (entries.length === 0) {
     registeredToolsByServer.clear();
@@ -75,7 +81,7 @@ export async function initMcp(options: InitMcpOptions = {}): Promise<void> {
     return;
   }
 
-  await initializeMcpEntries(entries, options);
+  await initializeMcpEntries(entries, options, dependencies);
 }
 
 export async function initializeMcpEntries(

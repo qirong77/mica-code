@@ -277,9 +277,10 @@ describe('cloud session client', () => {
     })
     const client = createCloudSessionClient({ url: 'http://127.0.0.1:8787' })
     await client.list({ limit: 5000 })
-    await expect(client.running()).resolves.toEqual({ sessionIds: ['a'] })
+    // 目录页缓存的租约快照与 /running 同形：「在等你选」的子集也一起给出。
+    await expect(client.running()).resolves.toEqual({ sessionIds: ['a'], awaitingSessionIds: [] })
     await client.list({ limit: 5000 })
-    await expect(client.running()).resolves.toEqual({ sessionIds: ['a'] })
+    await expect(client.running()).resolves.toEqual({ sessionIds: ['a'], awaitingSessionIds: [] })
     // 目录页已经给出同一版本的租约，2 秒轮询之间不再多打一次 /running。
     expect(paths.filter((path) => path === '/v1/sessions/running')).toHaveLength(0)
   })

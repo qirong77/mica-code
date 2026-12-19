@@ -295,6 +295,57 @@ describe('session lifecycle and account usage API', () => {
     } finally { await new Promise<void>((r) => f.server.close(() => r())); f.db.close(); await rm(f.root, { recursive: true, force: true }); }
   });
 
+  it('forks only the tree path through fromMessageId and binds the fork under its source', async () => {
+    const f = await fixture();
+    try {
+      await f.request('/v1/sessions', { id: 'tree-source', title: 'Tree source', cwd: '/work' });
+      const lease = (await f.request('/v1/sessions/tree-source/lease', { ownerId: 'writer' })).json.data.id;
+      await f.request('/v1/sessions/tree-source/append', {
+        leaseId: lease, expectedRevision: 0, message: { id: 'u1', role: 'user' }
+      });
+      await f.request('/v1/sessions/tree-source/append', {
+        leaseId: lease, expectedRevision: 1, messageId: 'u1', part: { partType: 'text', inlinePayload: 'first question' }
+      });
+      await f.request('/v1/sessions/tree-source/append', {
+        leaseId: lease, expectedRevision: 2, message: { id: 'a1', role: 'assistant' }
+      });
+      await f.request('/v1/sessions/tree-source/append', {
+        leaseId: lease, expectedRevision: 3, messageId: 'a1', part: { partType: 'text', inlinePayload: 'first answer' }
+      });
+      await f.request('/v1/sessions/tree-source/append', {
+        leaseId: lease, expectedRevision: 4, message: { id: 'u2', role: 'user' }
+      });
+      await f.request('/v1/sessions/tree-source/append', {
+        leaseId: lease, expectedRevision: 5, messageId: 'u2', part: { partType: 'text', inlinePayload: 'later question' }
+      });
+      const fork = await f.request('/v1/sessions/tree-source/fork', {
+        id: 'tree-fork', fromMessageId: 'a1'
+      }, 'POST');
+      expect(fork.response.status).toBe(201);
+      expect(fork.json.data).toMatchObject({
+        id: 'tree-fork',
+        title: 'Tree source (fork)',
+        parentSessionId: 'tree-source',
+        forkedFromSessionId: 'tree-source',
+      });
+      const detail = (await f.request('/v1/sessions/tree-fork')).json.data;
+      expect(detail.messages.map((message: any) => message.role)).toEqual(['user', 'assistant']);
+      expect(detail.messages[1].parts[0].inlinePayload).toBe('first answer');
+      expect(detail.parentSessionId).toBe('tree-source');
+      // 列表投影同样带 fork 标记，侧栏据此画 fork 徽标而不是 subagent。
+      const listed = (await f.request('/v1/sessions')).json.data.sessions
+        .find((row: any) => row.id === 'tree-fork');
+      expect(listed).toMatchObject({ parentSessionId: 'tree-source', forkedFromSessionId: 'tree-source' });
+      // 源会话不被改动。
+      const source = (await f.request('/v1/sessions/tree-source')).json.data;
+      expect(source.messages).toHaveLength(3);
+      const missing = await f.request('/v1/sessions/tree-source/fork', {
+        id: 'missing-fork', fromMessageId: 'nope'
+      }, 'POST');
+      expect(missing.response.status).toBe(404);
+    } finally { await new Promise<void>((r) => f.server.close(() => r())); f.db.close(); await rm(f.root, { recursive: true, force: true }); }
+  });
+
   it('requires lease/revision for metadata changes, enforces acyclic parents and tombstones deletes', async () => {
     const f = await fixture();
     try {
@@ -458,6 +509,47 @@ describe('session lifecycle and account usage API', () => {
       expect(after).toMatchObject({ sessionIds: [], sessions: [] });
       expect((await f.request(`/v1/sessions?limit=5000&sync=1&since=${delta.version}`)).json.data)
         .toMatchObject({ runningIds: [], awaitingIds: [] });
+    } finally { await new Promise<void>((r) => f.server.close(() => r())); f.db.close(); await rm(f.root, { recursive: true, force: true }); }
+  });
+
+  /**
+   * 轮次结束之后的维护写入（迟到的 notice 落盘、记账、UI 动作后的保存、改名）拿的是
+   * 安静租约（owner 带 `idle:` 前缀）：它仍是排他的写锁，但说话的不是「这一轮在跑」，
+   * 列表的 running / awaiting、/v1/sessions/running 与增量 runningIds 都不算它；
+   * checkpoint 也不会像预热租约那样把它升成正式租约。
+   */
+  it('keeps idle (non-turn) leases exclusive but out of the running projection', async () => {
+    const f = await fixture();
+    try {
+      await f.request('/v1/sessions', {
+        id: 'settled',
+        metadata: { turnState: 'running', awaitingInput: '选一个' },
+      });
+      const listRow = async () =>
+        ((await f.request('/v1/sessions')).json.data.sessions as any[]).find((row) => row.id === 'settled');
+      const idle = (await f.request('/v1/sessions/settled/lease', { ownerId: 'maint', idle: true })).json.data.id;
+      expect(idle).toBeTruthy();
+      // 安静租约是真正的写锁：别人拿不到。
+      const conflict = await f.request('/v1/sessions/settled/lease', { ownerId: 'other' });
+      expect(conflict.response.status).toBe(409);
+      // 但不算「在跑」，也不算「在等你选」。
+      expect((await listRow()).running).toBeUndefined();
+      expect((await listRow()).awaiting).toBeUndefined();
+      expect((await f.request('/v1/sessions/running')).json.data).toMatchObject({ sessionIds: [], sessions: [] });
+      const baseVersion = (await f.request('/v1/sessions?limit=5000&sync=1&since=')).json.data.version;
+      expect((await f.request(`/v1/sessions?limit=5000&sync=1&since=${baseVersion}`)).json.data)
+        .toMatchObject({ delta: true, runningIds: [], awaitingIds: [] });
+      // 维护写入的 checkpoint 不会把 `idle:` 前缀摘掉。
+      const checkpoint = await f.request('/v1/sessions/settled/checkpoint', {
+        leaseId: idle, expectedRevision: 0, keepMessages: 0, messages: [],
+      });
+      expect(checkpoint.response.status).toBe(200);
+      expect((await listRow()).running).toBeUndefined();
+      expect((await f.request('/v1/sessions/running')).json.data.sessionIds).toEqual([]);
+      await f.request('/v1/sessions/settled/lease', { leaseId: idle, action: 'release' });
+      const next = await f.request('/v1/sessions/settled/lease', { ownerId: 'other' });
+      expect(next.response.status).toBe(200);
+      expect(await listRow()).toMatchObject({ running: true, awaiting: true });
     } finally { await new Promise<void>((r) => f.server.close(() => r())); f.db.close(); await rm(f.root, { recursive: true, force: true }); }
   });
 });

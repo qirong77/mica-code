@@ -78,6 +78,19 @@ describe('startLogProbe', () => {
     probe.stop()
   })
 
+  it('info 直接入队（不及去重、不写 console），走同一条 log:report 通道', async () => {
+    const harness = createHarness()
+    const probe = startLogProbe(harness.win)
+    probe.info('chat.queue-state', { id: 'node-a', count: 0 })
+    probe.info('chat.queue-state', { id: 'node-a', count: 0 })
+    expect(harness.consoleCalls.length).toBe(0)
+    expect(probe.report().length).toBe(2)
+    expect(probe.report()[0]).toMatchObject({ level: 'info', event: 'chat.queue-state', count: 0 })
+    await probe.flush()
+    expect(harness.posted[0].body.payload.entries.length).toBe(2)
+    probe.stop()
+  })
+
   it('同样消息在去重窗口内只记一次', () => {
     const harness = createHarness()
     const probe = startLogProbe(harness.win)

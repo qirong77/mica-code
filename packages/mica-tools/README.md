@@ -17,6 +17,7 @@
 - 调度按 `micaTools.isOverlappable(name, input)` 判断调用能否与同消息其他工具重叠；纯等待工具设置 `overlappable: true`，混合操作工具重写 `MicaTool.canOverlap(input)`（例如 `agent` 仅 await/join）。这与决定安全重试的 `readOnly` 独立。
 - 运行期工具注册支持 `primaryAgentOnly` 元数据，subagent 工具过滤通过 registry 查询，不硬编码产品工具名。
 - 运行期工具注册支持 `skill` 门控：声明后工具照常注册（可执行、进目录与图标投影），但只有本会话加载过那条 skill 才进请求的工具列表。`micaTools.getGateSkill(name)` 只回答「归哪条 skill」，加载记录由会话侧（`AgentRuntime`，`skill` 工具执行时回调 `markSkillLoaded`）持有；被挡住的工具仍被调用时，`execute` 会回「先加载这条 skill」而不是一句「不在允许范围内」。
+- 运行期工具注册支持会话条件：`{ available: (owner) => boolean }` 声明后工具照常注册，但由会话侧在每次拼工具列表时按当前会话的 owner 求值，返回 false 就不进请求（`AgentRuntime.isToolEnabledByCapabilities` 调 `micaTools.getAvailability(name)`）。注册表只原样交出这个条件，不替会话求值。
 
 ## 内置工具
 

@@ -563,6 +563,10 @@ export class AgentRuntime {
     // 注册表是进程级的，一个进程里可能同时跑着几条会话。
     const gateSkill = micaTools.getGateSkill(name);
     if (gateSkill && !this.loadedSkills.has(gateSkill)) return false;
+    // 会话条件（例如 Thread 工具只在绑定 Thread 的会话里注入）：由工具自己按 owner 读
+    // 会话状态，owner 传本会话的 agent（与 `ctx.sessionState` 同一口径）。
+    const available = micaTools.getAvailability(name);
+    if (available && !available(this)) return false;
     return true;
   };
 

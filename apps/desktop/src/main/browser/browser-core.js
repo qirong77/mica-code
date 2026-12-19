@@ -442,3 +442,67 @@ export function truncateOutput(value, max = 200000) {
   if (content.length <= max) return { content, truncated: false }
   return { content: content.slice(0, max), truncated: true }
 }
+
+/**
+ * 原生 CDP 逃生口的命令校验：只收页级 `Domain.command`，并挡住两类命令——
+ * - 窗口/标签页生命周期（`Browser.*` / `Target.*` / `Page.close` / `Page.crash`）：
+ *   关窗关标签页有具名动作，绕过它们会让管理器的窗口 / 标签页记录悬空；
+ * - 管理器自己依赖的域开关（Network / Page 不能 disable，隐藏页的焦点模拟不能关）。
+ * 其余一律放行——`Emulation` / `DOM` / `Input` / `CSS` 等页级 CDP 正是这条动作的意义。
+ */
+const CDP_METHOD_PATTERN = /^[A-Za-z][A-Za-z0-9]*\.[A-Za-z][A-Za-z0-9]*$/
+const CDP_BLOCKED_DOMAINS = new Set(['Browser', 'Target'])
+const CDP_BLOCKED_METHODS = new Map([
+  ['Page.close', '关标签页请用 closeTab'],
+  ['Page.crash', '会让受控页面崩掉；重载请用 navigate(action: "reload")'],
+  ['Network.disable', 'network 记录依赖这个域，不能关掉'],
+  ['Page.disable', '页面事件依赖这个域，不能关掉']
+])
+
+export function normalizeCdpCommand(input = {}) {
+  const method = String(input?.method ?? '').trim()
+  if (!method) {
+    throw new BrowserRequestError(
+      'cdp 需要 method，形如 "Domain.command"（如 Emulation.setDeviceMetricsOverride、DOM.getBoxModel）'
+    )
+  }
+  if (!CDP_METHOD_PATTERN.test(method)) {
+    throw new BrowserRequestError(
+      `cdp method 形如 "Domain.command"（如 Page.getLayoutMetrics），收到：${method}`
+    )
+  }
+  const domain = method.slice(0, method.indexOf('.'))
+  if (CDP_BLOCKED_DOMAINS.has(domain)) {
+    throw new BrowserRequestError(
+      `cdp 不支持 ${domain} 域：窗口/标签页的创建与关闭走具名动作（createBrowser / createTab / closeTab / closeBrowser）`
+    )
+  }
+  const blocked = CDP_BLOCKED_METHODS.get(method)
+  if (blocked) throw new BrowserRequestError(`cdp 不允许 ${method}：${blocked}`)
+  if (method === 'Emulation.setFocusEmulationEnabled' && input?.params?.enabled === false) {
+    throw new BrowserRequestError(
+      'cdp 不允许关掉焦点模拟：隐藏窗口依赖它（否则部分站点会关掉自动聚焦与快捷键）'
+    )
+  }
+  const params = input?.params
+  if (params !== undefined && params !== null && (typeof params !== 'object' || Array.isArray(params))) {
+    throw new BrowserRequestError('cdp 的 params 必须是一个对象（CDP 命令参数，可省略），不要传 JSON 字符串')
+  }
+  return { method, params: params && typeof params === 'object' ? params : {} }
+}
+
+/** cdp 结果的大小上限：超过就只回预览，避免 `Page.captureScreenshot` 这类大 base64 撑爆上下文。 */
+export const MAX_CDP_RESULT_CHARS = 200000
+
+export function compactCdpResult(result, max = MAX_CDP_RESULT_CHARS) {
+  if (result === undefined) return { result: null }
+  let json
+  try {
+    json = JSON.stringify(result)
+  } catch {
+    return { result: String(result) }
+  }
+  if (json === undefined) return { result: null }
+  if (json.length <= max) return { result }
+  return { result: null, truncated: true, chars: json.length, preview: json.slice(0, 4000) }
+}

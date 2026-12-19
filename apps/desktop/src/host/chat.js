@@ -26,7 +26,7 @@ import {
 } from './chat-events'
 import { savePastedImage } from './chat-images'
 import { stripControlSockets } from './control-env'
-import { forkSessionSnapshot } from './chat-session-actions'
+import { forkSessionSnapshot, forkSessionSnapshotAtMessage } from './chat-session-actions'
 import {
   IDLE_MAX_KEEP,
   IDLE_REAP_MS,
@@ -434,6 +434,30 @@ function forkSession(sessionId) {
   localSessionStore().save(fork)
   notifySessionListChanged()
   return { id: fork.id, title: fork.title, cwd: fork.cwd }
+}
+
+/** 从某一条助手消息节点分叉：只复制到该节点为止的历史，并挂成源会话的 fork 子会话。 */
+function forkSessionAtMessage(sessionId, target) {
+  if (!isValidSessionId(sessionId)) throw new Error('Invalid session id')
+  if (isChatSessionRunning(sessionId) || localSessionOwner(sessionId))
+    throw new Error('Cannot fork a session while its turn is running')
+  const source = localSessionStore().load(sessionId)
+  if (!source) throw new Error('Session not found')
+  if (source?.id !== sessionId) throw new Error('Invalid session')
+
+  const id = randomUUID()
+  const fork = forkSessionSnapshotAtMessage(source, id, target)
+  const machineId = currentMachineId()
+  if (machineId) fork.originMachineId = machineId
+  localSessionStore().save(fork)
+  notifySessionListChanged()
+  return {
+    id: fork.id,
+    title: fork.title,
+    cwd: fork.cwd,
+    parentSessionId: fork.parentSessionId,
+    forkedFromSessionId: fork.forkedFromSessionId
+  }
 }
 
 function postNotify(terminalId, type, extra = {}) {
@@ -2857,14 +2881,29 @@ export function registerChatIpc() {
     }
   })
 
-  ipcMain.handle('chat:fork', async (_event, { sessionId } = {}) => {
+  ipcMain.handle('chat:fork', async (_event, { sessionId, fromMessage } = {}) => {
     if (!sessionId || typeof sessionId !== 'string') throw new Error('session id is required')
     if (cloudMode()) {
+      if (fromMessage !== undefined) {
+        const messageId = typeof fromMessage?.messageId === 'string' ? fromMessage.messageId.trim() : ''
+        if (!messageId) throw new Error('这条消息还没有同步到会话服务，请稍后再试')
+        const result = await cloudSessionClient().fork(sessionId, { fromMessageId: messageId })
+        notifySessionListChanged()
+        if (!result?.id) throw new Error('云会话服务未返回分叉会话 ID')
+        return {
+          id: result.id,
+          title: result.title,
+          cwd: result.cwd,
+          parentSessionId: result.parentSessionId ?? sessionId,
+          forkedFromSessionId: result.forkedFromSessionId ?? sessionId
+        }
+      }
       const result = await cloudSessionClient().fork(sessionId)
       notifySessionListChanged()
       if (!result?.id) throw new Error('云会话服务未返回分叉会话 ID')
       return { id: result.id, title: result.title, cwd: result.cwd }
     }
+    if (fromMessage !== undefined) return forkSessionAtMessage(sessionId, fromMessage)
     return forkSession(sessionId)
   })
 

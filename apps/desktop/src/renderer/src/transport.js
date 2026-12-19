@@ -603,7 +603,8 @@ function createWebApi(env) {
       // 换工作目录：有宿主的会话由宿主 chdir + 落盘（下一轮就生效），没宿主的
       // 直接改会话快照。结果必须看——失败时界面不能先装作切过去了。
       setCwd: (payload) => invoke('chat:set-cwd', payload),
-      fork: (sessionId) => invoke('chat:fork', { sessionId }),
+      fork: (sessionId, options = {}) =>
+        invoke('chat:fork', { sessionId, ...(options?.fromMessage ? { fromMessage: options.fromMessage } : {}) }),
       // 浏览器里图片来自粘贴事件（服务端读不到用户的剪贴板），bytes 由页面自己读
       savePastedImage: async ({ file, onProgress, signal } = {}) => {
         if (!file) return { ok: false, error: '缺少图片数据' }

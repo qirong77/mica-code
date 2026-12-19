@@ -26,6 +26,7 @@ export function createLocalStatsSource(getStore) {
         createdAtMs: Date.parse(row.createdAt) || 0,
         turnState: row.turnState ?? 'completed',
         ...(row.parentSessionId ? { parentSessionId: row.parentSessionId } : {}),
+        ...(row.forkedFromSessionId ? { forkedFromSessionId: row.forkedFromSessionId } : {}),
         ...(row.originMachineId ? { originMachineId: row.originMachineId } : {}),
         ...(row.awaitingInput ? { awaitingInput: row.awaitingInput } : {})
       }))

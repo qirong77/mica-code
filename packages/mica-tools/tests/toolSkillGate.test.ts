@@ -4,6 +4,7 @@ import { micaSkills } from '@packages/mica-skills/index.js';
 import { ToolSkill } from '../ToolSkill.js';
 import {
   executeTool,
+  getToolAvailability,
   getToolDefinitions,
   getToolGateSkill,
   registerRuntimeTool,
@@ -45,6 +46,19 @@ describe('skill-gated plugin tools', () => {
     expect(getToolGateSkill('gated_tool')).toBe('gated-skill');
     expect(getToolGateSkill('open_tool')).toBeUndefined();
     expect(getToolGateSkill('missing_tool')).toBeUndefined();
+  });
+
+  it('reports the session condition a runtime tool declares', () => {
+    const available = (owner?: unknown) => owner === 'bound';
+    registerRuntimeTool(new GatedTool(), { available });
+    registerRuntimeTool(new GatedTool('open_tool'));
+
+    // 条件只由注册表原样交出去，求值留在会话侧（这里不替会话做判断）。
+    expect(getToolAvailability('gated_tool')).toBe(available);
+    expect(getToolAvailability('gated_tool')?.('bound')).toBe(true);
+    expect(getToolAvailability('gated_tool')?.('plain')).toBe(false);
+    expect(getToolAvailability('open_tool')).toBeUndefined();
+    expect(getToolAvailability('missing_tool')).toBeUndefined();
   });
 
   it('keeps the tool registered so the capability catalog still lists it', () => {

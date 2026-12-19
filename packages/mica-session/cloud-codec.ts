@@ -112,6 +112,7 @@ export async function encodeCloudSession(
     updatedAt: session.updatedAt,
     titleSource: session.titleSource,
     parentSessionId: session.parentSessionId,
+    forkedFromSessionId: session.forkedFromSessionId,
     // 会话快照里的机器来源走的是短键 `n`（见 SessionController.originMachineFieldFor），
     // 这里只读 `originMachineId` 会让新会话的机器归属整段落空——侧栏就再没有
     // 「不同机器不同颜色」的依据。两个键都认，写入端才不会再漏。
@@ -408,6 +409,7 @@ export async function decodeCloudSession(
           role: raw.role,
           content,
           ...noticeFields(fields),
+          ...(string(raw.id) ? { messageId: string(raw.id)! } : {}),
           ...(time === undefined || time <= 0 ? {} : { [timeField]: time }),
           ...(display === undefined ? {} : { displayContent: display }),
         });
@@ -427,6 +429,7 @@ export async function decodeCloudSession(
           role: 'notice',
           content,
           ...noticeFields(fields),
+          ...(string(raw.id) ? { messageId: string(raw.id)! } : {}),
           ...(display === undefined ? {} : { displayContent: display }),
         });
       continue;
@@ -443,6 +446,7 @@ export async function decodeCloudSession(
         role: uiRole,
         content,
         ...noticeFields(fields),
+        ...(string(raw.id) ? { messageId: string(raw.id)! } : {}),
         ...(time === undefined || time <= 0 ? {} : { [timeField]: time }),
         ...(display === undefined ? {} : { displayContent: display }),
       });
@@ -463,6 +467,7 @@ export async function decodeCloudSession(
       if (time !== undefined && time > 0) projection[timeField] = time;
       snapshot.conversationMessages.push({
         ...projection,
+        ...(string(raw.id) ? { messageId: string(raw.id)! } : {}),
         ...(display === undefined ? {} : { displayContent: display }),
       });
     }
@@ -492,6 +497,7 @@ export async function decodeCloudSession(
     revision: finite(row.contentRevision ?? row.revision),
     titleSource: (['derived', 'auto', 'manual'] as const).find((value) => value === meta.titleSource),
     parentSessionId: string(row.parentSessionId ?? meta.parentSessionId),
+    forkedFromSessionId: string(row.forkedFromSessionId ?? meta.forkedFromSessionId),
     originMachineId: string(meta.originMachineId),
     turnState,
     awaitingInput: turnState === 'running' ? string(meta.awaitingInput) : undefined,

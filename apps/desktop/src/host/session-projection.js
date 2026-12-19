@@ -32,6 +32,8 @@ export function projectSession(raw) {
       variant: message.variant ?? null, command: message.command ?? null,
       status: message.status ?? null, usage: message.usage ?? null,
       stop_reason: message.stop_reason ?? null,
+      ...(typeof message.messageId === 'string' && message.messageId
+        ? { messageId: message.messageId } : {}),
       ...(sentAt !== undefined ? { sentAt } : {}),
       ...(finishedAt !== undefined ? { finishedAt } : {})
     }

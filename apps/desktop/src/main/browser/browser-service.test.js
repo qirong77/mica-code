@@ -111,6 +111,9 @@ function createFakeManager() {
       if (expression === 'boom') throw new Error('页面里炸了')
       return { result: expression }
     },
+    cdp: async (_id, input) => ({
+      result: { echo: input.method, params: input.params ?? {} }
+    }),
     content: () => ({
       url: 'https://example.com',
       title: '示例',
@@ -496,6 +499,33 @@ describe('browser and tab operations', () => {
 
     const cleared = await call(`/browser/tabs/${tabId}/console?clear=1`)
     expect(cleared.body.entries[0].message).toBe('cleared')
+  })
+
+  it('routes raw cdp commands to the tab’s own page and keeps the owner guard', async () => {
+    const created = await call('/browser/browsers', {
+      method: 'POST',
+      body: { owner: 'sess-cdp' }
+    })
+    const tabId = created.body.browser.tabs[0].id
+    const metrics = { width: 390, height: 844, deviceScaleFactor: 1, mobile: true }
+    const response = await call(`/browser/tabs/${tabId}/cdp`, {
+      method: 'POST',
+      body: { method: 'Emulation.setDeviceMetricsOverride', params: metrics },
+      headers: { 'x-mica-owner': 'sess-cdp' }
+    })
+    expect(response.status).toBe(200)
+    expect(response.body).toMatchObject({
+      ok: true,
+      result: { echo: 'Emulation.setDeviceMetricsOverride', params: metrics }
+    })
+
+    const foreign = await call(`/browser/tabs/${tabId}/cdp`, {
+      method: 'POST',
+      body: { method: 'Runtime.evaluate' },
+      headers: { 'x-mica-owner': 'sess-other' }
+    })
+    expect(foreign.status).toBe(403)
+    expect(foreign.body.error).toContain('另一个会话')
   })
 
   it('reads cookies by url scope and caches them to a fixed file', async () => {

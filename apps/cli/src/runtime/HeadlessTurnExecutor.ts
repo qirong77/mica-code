@@ -347,7 +347,10 @@ export class HeadlessTurnExecutor {
     // 同一时刻只做一次：第二次触发直接当成「这次没做」，不排队也不合并两个任务。
     if (this.idleTask) return busy;
     const run = (async (): Promise<T> => {
-      const lease = this.persistsSession ? await this.options.sessionController.acquireRuntimeLease() : null;
+      // 轮次之外的维护写入（压缩、迟到的 notice 落盘）：安静租约，不算「这一轮在跑」。
+      const lease = this.persistsSession
+        ? await this.options.sessionController.acquireRuntimeLease(undefined, true, { quiet: true })
+        : null;
       if (this.persistsSession && !lease) return busy;
       try {
         // 另一个宿主可能在我们上次保存之后写过这条会话：先对齐磁盘，否则这次压缩

@@ -47,6 +47,14 @@ export type PluginToolRegistrationOptions = {
    * 一直在 system prompt 里），读完它才出现在接下来的请求里。
    */
   skill?: string;
+  /**
+   * 这条工具的会话条件：返回 false 时它不进本轮工具列表（工具照常注册、照常出现在能力目录里）。
+   *
+   * 判定在会话侧按当前会话求值，`owner` 与 `ctx.sessionState` 的 owner 同一口径（TUI 里就是
+   * 当前 agent，app-server 里是唯一条会话）。给「选了某个模式 / 开了某项会话设置后才该让
+   * 模型看到的工具」用——例如 Thread 的两个工具只在会话绑定了 Thread 后才注入。
+   */
+  available?: (owner?: unknown) => boolean;
   /** 宿主由 PluginManager 注入，插件无需声明。 */
   group?: { key: string; label: string };
 };

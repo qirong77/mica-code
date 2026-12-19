@@ -13,6 +13,11 @@ export function parentId(value: unknown) {
   return value === null || value === undefined ? value : sessionId(value, 'parentSessionId');
 }
 
+export function forkMessageId(value: unknown) {
+  if (value === undefined || value === null) return undefined;
+  return text(value, 'fromMessageId', 200);
+}
+
 function text(value: unknown, field: string, max = 200): string {
   if (typeof value !== 'string' || !value.trim() || value.length > max)
     throw invalid(`${field} must be a non-empty string of at most ${max} characters`);

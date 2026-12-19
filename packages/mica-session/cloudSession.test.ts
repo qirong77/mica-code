@@ -964,6 +964,40 @@ describe('CloudSessionClient', () => {
     expect(client.release).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps maintenance (quiet) leases off the dormant prewarm lease and tags lease + renewal idle', async () => {
+    let leases = 0;
+    const client = {
+      lease: vi.fn(async (_id: string, _owner: string, _ttl: number, _options?: Record<string, unknown>) => ({
+        id: `lease-${++leases}`,
+        revision: 0,
+        usageCount: 0,
+      })),
+      release: vi.fn(async () => {}),
+    };
+    const store = new CloudSessionStore(client as unknown as CloudSessionClient);
+    const warm = await store.prewarm('s');
+    expect(warm).toBeTruthy();
+    expect(client.lease).toHaveBeenLastCalledWith('s', expect.any(String), expect.any(Number), { warm: true });
+
+    // 维护写入不借休眠的预热租约（借它做 checkpoint 会把它升成正式租约、点亮呼吸灯），
+    // 而是另签一条带 idle: true 的安静租约。
+    const quiet = (await store.acquire('s', undefined, { quiet: true }))!;
+    expect(quiet).toBeTruthy();
+    expect(quiet).not.toBe(warm);
+    expect(client.lease).toHaveBeenCalledTimes(2);
+    expect(client.lease.mock.calls[1]![3]).toEqual({ idle: true });
+    expect(warm!.isDormant()).toBe(true);
+    expect(client.release).not.toHaveBeenCalled(); // 丢弃休眠租约不发 release
+
+    // 续租同样带 idle：服务端按同 owner 复用行时不能把 `idle:` 前缀摘成正式租约。
+    await quiet.recover();
+    expect(client.lease).toHaveBeenCalledTimes(3);
+    expect(client.lease.mock.calls[2]![3]).toMatchObject({ idle: true });
+    expect((quiet as unknown as { quiet: boolean }).quiet).toBe(true);
+    await store.release(quiet);
+    expect(client.release).toHaveBeenCalledTimes(1);
+  });
+
   it('drops an expired prewarm lease without a release request and re-prewarms a fresh one', async () => {
     let n = 0;
     const client = {

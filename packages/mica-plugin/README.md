@@ -405,3 +405,5 @@ context.onDispose(() => registration.dispose());
 插件工具通过 `ctx.tools.register()` 注册时，由 PluginManager 自动注入 `group: { key, label }`（插件 id 与清单名称），宿主传给工具 registry。会话能力与默认能力列表按插件归组，只提供整组开关；工具详情的开关同样作用于整组。
 
 注册选项里的 `skill` 是**工具门控**（不是分类）：声明后工具照常注册、照常出现在能力目录与图标投影里，但不进本轮请求的工具列表，直到这个会话加载过那条 skill。`PluginManager` 原样把它转给 `micaTools.registerRuntime()`，由 `getToolGateSkill()` 回答归属、`AgentRuntime.isToolEnabledByCapabilities()` 结合本会话的加载记录判定——注册表是进程级的，不能拿它冒充会话状态。
+
+注册选项里的 `available` 是**会话条件**：`available(owner)` 返回 false 时工具不进本轮请求的工具列表（照常注册、照常出现在能力目录与图标投影里），`owner` 与 `ctx.sessionState` 的 owner 同一口径，由 `AgentRuntime.isToolEnabledByCapabilities()` 按当前会话求值（`micaTools.getAvailability()` 只原样交出声明）。给「用户在会话里选了某个模式才该注入」的工具用——Thread 的两个工具只在会话绑定了 Thread 之后进工具列表。

@@ -145,6 +145,7 @@ export default function setup(ctx: PluginContext): void {
   });
 
   // 2) 工具：thread_read（只读）与 thread_record_write（写记录并更新索引）。
+  //    只有本会话绑定了 Thread 才注入工具列表；未绑定时模型看不到它们，也不能调用。
   const toolDeps = {
     repo,
     currentBinding: (owner: unknown) => bindingAt(owner),
@@ -154,8 +155,9 @@ export default function setup(ctx: PluginContext): void {
     },
     sessionIdOf: (owner: unknown) => ctx.session?.describe(owner)?.id,
   };
-  keep(tools.register(new ThreadReadTool(toolDeps), { icon: '📖' }));
-  keep(tools.register(new ThreadRecordWriteTool(toolDeps), { icon: '📝' }));
+  const threadToolsAvailable = (owner?: unknown) => Boolean(bindingAt(owner));
+  keep(tools.register(new ThreadReadTool(toolDeps), { icon: '📖', available: threadToolsAvailable }));
+  keep(tools.register(new ThreadRecordWriteTool(toolDeps), { icon: '📝', available: threadToolsAvailable }));
 
   // 3) 命令（TUI 的 /thread 走这里）：/thread [名字 [本轮要求]] / list / off。
   keep(

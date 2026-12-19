@@ -298,7 +298,7 @@ function RenameInput({ value, onCommit, onCancel }) {
 // 工作目录放在行尾（而不是标题前）是为了让 Recent 的标题都在同一列——标签宽度随目录名变化
 // 会把标题推得参差不齐。会话标记放在行尾、和 subagent 徽标同一枚小圆角底色（而不是塞在
 // 标题后面或行首）：行首 w-4 的状态位是「运行中/未读」一类的即时状态，标题行只留标题。
-function RowTail({ label, labelTitle, relativeTime, subagent, badges = [] }) {
+function RowTail({ label, labelTitle, relativeTime, badge, badges = [] }) {
   const hidden = hiddenBadgeCount(badges)
   const badgesTitle = badges.map((badge) => badge.label).join(' / ')
   return (
@@ -322,8 +322,8 @@ function RowTail({ label, labelTitle, relativeTime, subagent, badges = [] }) {
           )}
         </span>
       )}
-      {subagent ? (
-        <span className="rounded bg-overlay px-1.5 text-[10px] text-fg-muted">subagent</span>
+      {badge ? (
+        <span className="rounded bg-overlay px-1.5 text-[10px] text-fg-muted">{badge}</span>
       ) : (
         label && (
           <span className="max-w-[88px] truncate text-[11px] text-fg-dim" title={labelTitle}>
@@ -331,7 +331,7 @@ function RowTail({ label, labelTitle, relativeTime, subagent, badges = [] }) {
           </span>
         )
       )}
-      {!subagent && (
+      {!badge && (
         <span className="block shrink-0 text-[11px] tabular-nums text-fg-dim">{relativeTime}</span>
       )}
     </span>
@@ -1853,21 +1853,23 @@ function SessionTreeContent({
     const draggingThis = drag?.id === session.id && drag?.kind === 'session'
     // 行尾是「最近结束时间」。Recent 里每行都给（时间就是这一列的语义）；Pinned / Projects
     // 是长期归档，只给 24 小时内活跃过的行，否则整列都是 15d / 4d 的噪声。
-    // subagent = 会话快照里带固定 parentSessionId 的派生会话（只读、关系不可改）；
-    // 普通嵌套只存在于侧栏布局的 `nestedParentSessionId` 上，不是 subagent。
-    const isSubagent = Boolean(session.parentSessionId)
-    const relativeTime = isSubagent
+    // 会话快照里带固定 parentSessionId 的是派生子会话：subagent 只读，fork 可以继续对话；
+    // 普通嵌套只存在于侧栏布局的 `nestedParentSessionId` 上。
+    const isDerived = Boolean(session.parentSessionId)
+    const derivedBadge = isDerived ? (session.forkedFromSessionId ? 'fork' : 'subagent') : null
+    const relativeTime = isDerived
       ? ''
       : section === 'recent'
         ? relativeTimeShort(session.updatedAtMs)
         : activeTimeLabel(session.updatedAtMs)
     // Recent 行尾显示工作目录名，方便区分同名会话。筛选结果的平铺行不给：那一列已经是
     // 时间，再挤一个目录名就把标题截得只剩两三个字。
-    const cwdLabel = isSubagent
-      ? 'subagent'
-      : !filtered && section === 'recent'
-        ? baseName(session.cwd)
-        : ''
+    const cwdLabel =
+      derivedBadge
+        ? derivedBadge
+        : !filtered && section === 'recent'
+          ? baseName(session.cwd)
+          : ''
     const flashing = reveal?.key === `s:${session.id}`
     const source = sessionSourceAppearance(session.remoteSource)
     const longPress = longPressHandlers((event) =>
@@ -1993,7 +1995,7 @@ function SessionTreeContent({
             </span>
           )}
           <RowTail
-            subagent={isSubagent}
+            badge={derivedBadge}
             label={cwdLabel}
             labelTitle={session.cwd}
             relativeTime={relativeTime}

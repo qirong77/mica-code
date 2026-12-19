@@ -10,7 +10,7 @@ import type {
   SessionContents,
   SessionUsageContents,
 } from '../storage/types.js';
-import { metadataInput, parentId, revision, sessionId, usageInput, writerInput } from './lifecycle-input.js';
+import { forkMessageId, metadataInput, parentId, revision, sessionId, usageInput, writerInput } from './lifecycle-input.js';
 import type { UsagePageInput } from '../storage/usage.js';
 import { invalid, notFound, type SessionRepository, type SessionListQuery, type MutationContext } from './ports.js';
 import { localSessionReads, type SessionReadRepository } from './read-repository.js';
@@ -72,6 +72,9 @@ export const projectSessionSummary = (session: Session) => {
     ...(typeof session.metadata.originMachineName === 'string'
       ? { originMachineName: session.metadata.originMachineName }
       : {}),
+    ...(typeof session.metadata.forkedFromSessionId === 'string'
+      ? { forkedFromSessionId: session.metadata.forkedFromSessionId }
+      : {}),
     revision: session.contentRevision
   };
 };
@@ -121,6 +124,7 @@ const historyMetadataKeys = [
   'updatedAt',
   'titleSource',
   'parentSessionId',
+  'forkedFromSessionId',
   'originMachineId',
   'awaitingInput',
 ] as const;
@@ -477,10 +481,11 @@ export class StorageRepositoryAdapter implements SessionRepository {
       return { released: this.repo.releaseLease(body.sessionId, text(body.leaseId, 'leaseId')) };
     if (body.action !== undefined && body.action !== 'acquire') throw invalid('Invalid lease action');
     if (body.warm !== undefined && typeof body.warm !== 'boolean') throw invalid('warm must be a boolean');
+    if (body.idle !== undefined && typeof body.idle !== 'boolean') throw invalid('idle must be a boolean');
     const ttl = integer(body, 'ttlMs') ?? 30_000;
     if (ttl < 1 || ttl > 86_400_000) throw invalid('ttlMs must be between 1 and 86400000');
     return {
-      ...this.repo.acquireLease(body.sessionId, text(body.ownerId, 'ownerId'), ttl, undefined, body.warm === true),
+      ...this.repo.acquireLease(body.sessionId, text(body.ownerId, 'ownerId'), ttl, undefined, body.warm === true, body.idle === true),
       sparseCheckpoint: true,
     };
   }
@@ -586,6 +591,7 @@ export class StorageRepositoryAdapter implements SessionRepository {
       id: body.id === undefined ? undefined : sessionId(body.id, 'id'),
       ...metadataInput(body),
       expectedRevision: body.expectedRevision === undefined ? undefined : revision(body.expectedRevision),
+      ...(body.fromMessageId === undefined ? {} : { fromMessageId: forkMessageId(body.fromMessageId) }),
     };
     return this.files.exclusive(async () => {
       const value = summary(this.repo.forkSession(id, input));

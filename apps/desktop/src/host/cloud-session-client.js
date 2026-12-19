@@ -335,9 +335,12 @@ export function createCloudSessionClient({
     const path = sessionPath(id)
     // Acquiring a lease is idempotent for one owner, and a dropped socket here
     // used to fail the whole save. Retry it like a read.
+    // 改名 / 删除 / fork / 压缩这类元数据操作不是一轮对话：租约带 `idle: true`（服务端
+    // owner 记成 `idle:` 前缀），仍是排他的写锁，但不进 running 投影，不会在回答结束
+    // 之后把侧栏的呼吸灯点亮。
     const lease = await request(`${path}/lease`, {
       method: 'POST',
-      body: { ownerId: `desktop-${randomUUID()}` },
+      body: { ownerId: `desktop-${randomUUID()}`, idle: true },
       idempotent: true
     })
     const leaseId = lease?.id
@@ -400,8 +403,13 @@ export function createCloudSessionClient({
     },
     update: (id, body) => mutate(id, 'PATCH', '', body),
     delete: (id) => mutate(id, 'DELETE', ''),
-    fork: async (id) => request(`${sessionPath(id)}/fork`, {
-      method: 'POST', body: { expectedRevision: checkedRevision((await meta(id))?.revision) }
+    fork: async (id, options = {}) => request(`${sessionPath(id)}/fork`, {
+      method: 'POST', body: {
+        expectedRevision: checkedRevision((await meta(id))?.revision),
+        ...(typeof options.fromMessageId === 'string' && options.fromMessageId.trim()
+          ? { fromMessageId: options.fromMessageId.trim() }
+          : {})
+      }
     }),
     compact: (id) => mutate(id, 'POST', '/compact')
   }

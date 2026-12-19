@@ -134,6 +134,11 @@ export type PersistedSession = {
    */
   parentSessionId?: string;
   /**
+   * 从哪条会话的某条消息节点分叉而来；存在时这条会话是「fork」子会话：
+   * 与 subagent 一样固定在父会话下，但可以继续对话（不是只读派生会话）。
+   */
+  forkedFromSessionId?: string;
+  /**
    * 这条会话是在哪台机器上创建的（`$MICA_HOME/machine.json` 的 id）。
    *
    * 云同步据此区分「本机写的」和「别的电脑同步来的」：同步读回时保留原值，绝不
@@ -160,6 +165,8 @@ export type SessionSummary = {
   cwd: string;
   /** 派生自哪条会话，见 {@link PersistedSession.parentSessionId}。 */
   parentSessionId?: string;
+  /** 从哪条会话分叉而来；见 {@link PersistedSession.forkedFromSessionId}。 */
+  forkedFromSessionId?: string;
   /** 这条会话的创建机器，见 {@link PersistedSession.originMachineId}。 */
   originMachineId?: string;
   /** Server-resolved display name for the creating machine. */
@@ -483,6 +490,7 @@ function toSessionSummary(session: PersistedSession): SessionSummary {
     updatedAt: session.updatedAt,
     cwd: session.cwd,
     parentSessionId: normalizeParentSessionId(session.parentSessionId, session.id),
+    forkedFromSessionId: normalizeParentSessionId(session.forkedFromSessionId, session.id),
     originMachineId: normalizeOriginMachineId(session.originMachineId),
     providerId: snapshot.providerId,
     model: snapshot.model,
@@ -669,6 +677,7 @@ export function parsePersistedSession(value: unknown): PersistedSession | null {
     // 父会话只是展示线索：坏值（不存在的形状、自指）丢掉就行，不为了一个
     // 可选的展示字段拒绝整条会话。
     parentSessionId: normalizeParentSessionId(session.parentSessionId, session.id),
+    forkedFromSessionId: normalizeParentSessionId(session.forkedFromSessionId, session.id),
     // 机器归属同理：缺失表示「本字段出现之前写的会话」，由保存路径补当前机器；
     // 形状不对也当缺失，不能让一个脏字符串把会话永久判成别的机器的。
     originMachineId: normalizeOriginMachineId(session.originMachineId),

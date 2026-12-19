@@ -1418,6 +1418,12 @@ ctx.tools.register(tool, { icon: '🌐', skill: 'browser-control' });
 会话，不能拿进程级状态冒充会话状态。被挡住的工具如果仍被调用，回包里会直接说「它由某条 skill
 打开，先加载它」，模型一次调用就能自己恢复。
 
+用户选了某个模式 / 开了某项会话设置后才该让模型看到的工具，用注册选项的**会话条件**：
+`ctx.tools.register(tool, { available: (owner) => … })`。返回 false 时工具不进本轮工具列表
+（照常注册、进能力目录与图标投影），`owner` 与 `ctx.sessionState` 的 owner 同一口径，由会话侧
+（`AgentRuntime.isToolEnabledByCapabilities` 读 `micaTools.getAvailability()`）每次拼工具列表时
+求值；Thread 的 `thread_read` / `thread_record_write` 就只在绑定了 Thread 的会话里注入。
+
 三条配套约定：
 
 - skill 名字要与注册时用的门控名一致（`registerBundledSkill` 返回的 `skill.name` 就是它），

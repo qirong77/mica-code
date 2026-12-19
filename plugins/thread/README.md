@@ -47,6 +47,8 @@ $MICA_HOME/threads/cloud-data-perf/
 
 **本会话内固定**：一旦绑定，提示词里每轮带上 `thread.md` 快照（`meta.updatedAt` 超过 1 小时才会换成最新的，见上「注入与保鲜」），工具 `thread_read` 可按需读 `records/` 与子文档与最新内容；同一个 Thread 再发要求照常继续，但**不能退出、不能换成别的 Thread**（需要别的 Thread 就新开一个会话）。宿主侧对角色也是同一条规矩：一个会话的角色一旦确定（不是默认角色），本会话内同样不能再改。
 
+两个工具（`thread_read` / `thread_record_write`）都以会话条件 `available` 注册（`ctx.tools.register(tool, { available: (owner) => Boolean(bindingAt(owner)) })`）：**只有绑定了 Thread 的会话**才把它们注入本轮工具列表；未绑定时它们照常注册（能力目录里能看到），但不发给模型。
+
 ## 自动记录
 
 - 提示词约定模型在本轮结束前调用 `thread_record_write`：`summary`（一句话）、`done`、`evidence`、`leftovers`、可选 `artifacts`。宿主生成 `records/<时间>-<会话短id>.md`，在 `thread.md` 的「最近记录」顶部插一行索引（只保留最近 5 条），并刷新 `meta.json`。

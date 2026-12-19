@@ -114,7 +114,7 @@ open "http://127.0.0.1:$MICA_DESKTOP_PORT/"
 - desktop 用 `apps/desktop/scripts/run-parallel.mjs` 并行跑三份构建；Vite 8 需搭配 electron-vite 6。
 - `npm run build:app` = 三份构建 + 强制跳过 electron-builder 签名的 `--dir` 打包 + 本机快速签名，只产出可运行的 `.app`；没有本机证书时签名步骤安全跳过。DMG + zip 走 `npm run build:mac`：`hdiutil` 单压 277MB 的 app 就要 9s，zip 与 blockmap 再加 6s，两者串行约 20s，占整个 `build:mac` 的四分之三。
 - 构建产物是唯一的共享点（`~/.local/lib/mica/mica` 与运行中的 `.app` 会被覆盖）：同一台机器上多个会话可能同时构建，动手前先争 `$HOME/.mica/.build-lock`（`mkdir` 自旋，结束 `rmdir`），并在动手前说明会覆盖哪些产物。
-- 品牌 SVG 唯一源 `apps/desktop/resources/icon.svg`，位图由 `npm run icons:generate` 生成。
+- 品牌 SVG 唯一源 `apps/desktop/resources/icon.svg`，位图由 `npm run icons:generate` 生成；只重做网页图标用 `python3 apps/desktop/scripts/generate-icons.py --web-only`（iOS/PWA 图标是满幅不透明方底，maskable 图标按 80% 安全区缩放云朵）。
 - 官网架构图只改 `apps/website/architecture/*.architecture.json`，再由 Archify 生成。
 
 ### Session Service 数据迁移与部署

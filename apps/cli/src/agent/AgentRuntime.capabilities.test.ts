@@ -171,6 +171,42 @@ describe('AgentRuntime capability selection', () => {
     }
   });
 
+  it('keeps session-conditional tools out of the request until this session meets the condition', async () => {
+    const { AgentRuntime } = await import('./AgentRuntime.js');
+    const { micaTools } = await import('@packages/mica-tools/index.js');
+    class ConditionalTool extends micaTools.MicaTool {
+      constructor() {
+        super('conditional_tool', 'conditional', { type: 'object', properties: {} });
+      }
+      async execute() {
+        return 'ok';
+      }
+      onToolUseDisplayText() {
+        return 'conditional';
+      }
+    }
+    // 条件按会话求值：owner 是发起过滤的那条会话（AgentRuntime）。
+    const activeSessions = new WeakSet<object>();
+    micaTools.registerRuntime(new ConditionalTool(), {
+      available: (owner) => Boolean(owner) && activeSessions.has(owner as object),
+    });
+    try {
+      const bound = new AgentRuntime();
+      const plain = new AgentRuntime();
+      // 未满足条件的会话拿不到工具定义，另一条会话满足条件也不会带进来。
+      expect(bound.createClientOptions().toolFilter?.('conditional_tool')).toBe(false);
+      expect(plain.createClientOptions().toolFilter?.('conditional_tool')).toBe(false);
+      activeSessions.add(bound);
+      expect(bound.createClientOptions().toolFilter?.('conditional_tool')).toBe(true);
+      expect(plain.createClientOptions().toolFilter?.('conditional_tool')).toBe(false);
+      // 条件撤掉后下一次请求就不再带上它。
+      activeSessions.delete(bound);
+      expect(bound.createClientOptions().toolFilter?.('conditional_tool')).toBe(false);
+    } finally {
+      micaTools.unregisterAllRuntime();
+    }
+  });
+
   it('hides disabled skills from the prompt but keeps the rest', async () => {
     const { AgentRuntime } = await import('./AgentRuntime.js');
     const getLoaded = vi.spyOn(micaSkills, 'getLoaded').mockReturnValue([

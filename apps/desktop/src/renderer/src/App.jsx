@@ -855,7 +855,9 @@ export default function App({ takeInitialPreview } = {}) {
   const derivedRunningSessionIds = useMemo(
     () =>
       new Set(
-        sessions.filter((row) => row.parentSessionId && row.remoteRunning).map((row) => row.id)
+        sessions
+          .filter((row) => row.parentSessionId && !row.forkedFromSessionId && row.remoteRunning)
+          .map((row) => row.id)
       ),
     [sessions]
   )
@@ -3889,6 +3891,9 @@ export default function App({ takeInitialPreview } = {}) {
                 // 派生会话（挂在父会话下面、侧栏标 subagent 的那些）在对话视图里只读：
                 // 它的消息由派发它的子进程写，界面这边发出去也没有人读。
                 parentSessionId={sessionRowsById.get(node.sessionId)?.parentSessionId ?? null}
+                forkedFromSessionId={
+                  sessionRowsById.get(node.sessionId)?.forkedFromSessionId ?? null
+                }
                 // 派发进程此刻正在写这条派生会话：界面据此把它画成「别的写入者在跑」，
                 // 走与另一个进程持有租约时同一套只读跟随（见 chat-follow）。
                 externalRunning={derivedRunningSessionIds.has(node.sessionId)}
@@ -4207,6 +4212,7 @@ export default function App({ takeInitialPreview } = {}) {
               <SettingsView
                 section={configPage.section}
                 pluginId={configPage.pluginId}
+                navWidth={isMobile ? undefined : sidebarWidth}
                 {...configTargetForSession({
                   activeNode,
                   activeSessionRow,

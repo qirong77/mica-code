@@ -391,6 +391,7 @@ async function cloudSessionRows(client = cloudSessionClient()) {
     title: row.title ?? null,
     cwd: row.cwd ?? null,
     ...(row.parentSessionId ? { parentSessionId: row.parentSessionId } : {}),
+    ...(row.forkedFromSessionId ? { forkedFromSessionId: row.forkedFromSessionId } : {}),
     ...(row.originMachineId ? { originMachineId: row.originMachineId } : {}),
     ...(row.originMachineName ? { originMachineName: row.originMachineName } : {}),
     updatedAtMs: timestampMs(row.updatedAt),

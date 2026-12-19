@@ -6957,6 +6957,28 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
   max-height: calc(100dvh - 64px);
 }
 
+/* 手机上插件面板弹窗改成整屏 + 上下叠：左右各留 24px 时弹窗只有 272px 宽，
+   左栏 176px 的列表会把右侧详情挤成一条缝（文字一两个字就换行）。 */
+@media (max-width: 600px), (pointer: coarse) and (max-height: 500px) {
+  .chat-modal-arco-wrap .arco-modal.chat-plugin-modal {
+    width: calc(100% - 16px - env(safe-area-inset-left) - env(safe-area-inset-right));
+    max-width: none;
+    height: calc(100dvh - 16px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    max-height: none;
+  }
+
+  .chat-plugin-panel .split-view {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  .chat-plugin-panel .split-rail {
+    max-height: 220px;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+}
+
 .chat-modal-arco-wrap .chat-modal > [data-focus-lock-disabled] {
   display: flex;
   flex: 1 1 auto;

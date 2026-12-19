@@ -3,8 +3,7 @@ import { TextEditor } from '../components/TextEditor.js';
 import { createRole, deleteRole, readRolesDetails, writeDefaultRole, writeRole } from '../api.js';
 import { confirmDialog, promptDialog } from '../components/DialogHost.js';
 import { PageFrame } from '../components/PageFrame.js';
-import { Alert, Button, Empty, SaveStatus, SettingRow, SettingsGroup, Tag } from '../components/Ui.js';
-import { SelectMenu } from '../components/SelectMenu.js';
+import { Alert, Button, Empty, SaveStatus, Tag } from '../components/Ui.js';
 import { appIcons } from '../icons.js';
 import { ROLE_LABELS } from '../labels.js';
 import { useAutoSave } from '../useAutoSave.js';
@@ -23,7 +22,6 @@ export function RolesPage() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [copiedName, setCopiedName] = useState<string | null>(null);
   const actionPending = useRef(false);
   const detailsRef = useRef(details);
   const saveError = useRef<string | null>(null);
@@ -65,7 +63,6 @@ export function RolesPage() {
   function editContent(next: string) {
     if (!editable) return;
     setContent(next);
-    setCopiedName(null);
     if (!selectedName) return;
     schedule({ name: selectedName, content: next });
   }
@@ -100,7 +97,6 @@ export function RolesPage() {
     setDetails(next);
     setSelectedName(selected?.name ?? '');
     setContent(selected?.content ?? '');
-    setCopiedName(null);
   }
 
   async function load() {
@@ -160,22 +156,7 @@ export function RolesPage() {
       if (!role) return;
       setSelectedName(name);
       setContent(role.content);
-      setCopiedName(null);
     });
-  }
-
-  async function copyContent() {
-    if (!navigator.clipboard?.writeText) {
-      setError(ROLE_LABELS.copyUnsupported);
-      return;
-    }
-    try {
-      const value = content;
-      await navigator.clipboard.writeText(value);
-      setCopiedName(selectedName);
-    } catch (cause) {
-      setError(`${ROLE_LABELS.copyFailed} ${formatError(cause)}`);
-    }
   }
 
   useEffect(() => {
@@ -219,44 +200,58 @@ export function RolesPage() {
           <Empty description="暂无 Role" />
         ) : (
           <>
-          <SettingsGroup title="新会话默认 Role" description="只影响之后新建的会话；已有会话继续使用各自保存的 Role。">
-            <SettingRow label="默认 Role" hint="新建会话时自动使用">
-              <SelectMenu value={details.defaultRole} options={details.roles.map((role) => ({ value: role.name, label: role.name }))} ariaLabel="新会话默认 Role" onChange={(value) => void selectDefaultRole(value)} disabled={busy} />
-            </SettingRow>
-          </SettingsGroup>
           <div className="role-layout">
-            <div className="role-list">
-              {details.roles.map((role) => (
-                <button
-                  key={role.name}
-                  type="button"
-                  disabled={busy}
-                  className={`role-list-item ${selectedName === role.name ? 'role-list-item-active' : ''}`}
-                  onClick={() => void selectRole(role.name)}
-                >
-                  <span className="role-list-item-copy">
-                    <span className="role-list-item-name" title={role.name}>
-                      {role.name}
+            <div className="role-list" role="listbox" aria-label={ROLE_LABELS.listLabel}>
+              {details.roles.map((role) => {
+                const active = selectedName === role.name;
+                const readOnly = role.builtIn || role.name === 'default';
+                const isDefaultRole = role.name === details.defaultRole;
+                return (
+                  <div
+                    key={role.name}
+                    className={`role-list-item role-row${active ? ' role-list-item-active' : ''}`}
+                  >
+                    <button
+                      type="button"
+                      role="option"
+                      aria-selected={active}
+                      disabled={busy}
+                      className="role-row-select"
+                      title={role.name}
+                      onClick={() => void selectRole(role.name)}
+                    >
+                      <span className="role-list-item-name">{role.name}</span>
+                    </button>
+                    <span className="role-row-trailing">
+                      {isDefaultRole ? <Tag>{ROLE_LABELS.defaultTag}</Tag> : null}
+                      {readOnly ? <Tag>{ROLE_LABELS.readOnly}</Tag> : null}
+                      {isDefaultRole ? null : (
+                        <Button
+                          variant="ghost"
+                          size="compact"
+                          disabled={busy}
+                          title={`将「${role.name}」设为新会话默认 Role`}
+                          onClick={() => void selectDefaultRole(role.name)}
+                        >
+                          {ROLE_LABELS.setDefault}
+                        </Button>
+                      )}
                     </span>
-                    {role.name === 'default' ? (
-                      <span className="role-list-item-sub">{ROLE_LABELS.defaultPrompt}</span>
-                    ) : null}
-                  </span>
-                  {role.builtIn || role.name === 'default' ? <Tag>{ROLE_LABELS.readOnly}</Tag> : null}
-                </button>
-              ))}
+                  </div>
+                );
+              })}
             </div>
             <div className="role-editor-pane">
-              <div className="editor-pane-header role-prompt-header">
+              <div className="editor-pane-header">
                 <div>
-                  <h3>{isDefault ? ROLE_LABELS.defaultPrompt : selectedRole?.name}</h3>
-                  <p className="muted-text editor-pane-subtitle">
-                    {isDefault ? ROLE_LABELS.defaultDescription : ROLE_LABELS.appendedPrompt}
-                  </p>
+                  <h3>{selectedRole?.name}</h3>
+                  {isDefault ? (
+                    <p className="muted-text editor-pane-subtitle">{ROLE_LABELS.defaultPrompt}</p>
+                  ) : selectedRole?.path ? (
+                    <p className="muted-text editor-pane-subtitle">{selectedRole.path}</p>
+                  ) : null}
                 </div>
-                <Button variant="ghost" disabled={!selectedRole} onClick={() => void copyContent()}>
-                  {copiedName === selectedName ? ROLE_LABELS.copied : ROLE_LABELS.copy}
-                </Button>
+                {selectedRole && !editable ? <span className="muted-text">{ROLE_LABELS.readOnly}</span> : null}
               </div>
               <div className="editor-host role-editor-host">
                 <TextEditor

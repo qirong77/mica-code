@@ -60,3 +60,34 @@ export function pruneSentQueueItems(items, messages) {
   })
   return kept.length === items.length ? items : kept
 }
+
+/**
+ * 界面上还认为「在排队」的 id：host 队列快照里的条目 + 消息行带 queued 标记的乐观行。
+ *
+ * 两处都可能单独残留：恢复/重挂时缓存 transcript 里带着 queued 行但 queuedItems 已是空的，
+ * 或反过来。对账时两边都要算上，只看 queuedItems 会漏掉前者。
+ */
+export function queuedStateIds(items, messages) {
+  const ids = new Set()
+  for (const item of Array.isArray(items) ? items : []) {
+    if (item?.id) ids.add(item.id)
+  }
+  for (const message of Array.isArray(messages) ? messages : []) {
+    if (message?.kind === 'message' && message.role === 'user' && message.queued === true && message.id) {
+      ids.add(message.id)
+    }
+  }
+  return [...ids]
+}
+
+/** host 的权威队列快照里已经没有、界面上却还挂着的 id。 */
+export function staleQueueStateIds(trackedIds, authoritativeItems) {
+  const authoritative = new Set(
+    (Array.isArray(authoritativeItems) ? authoritativeItems : [])
+      .map((item) => item?.id)
+      .filter(Boolean)
+  )
+  return new Set(
+    (Array.isArray(trackedIds) ? trackedIds : []).filter((id) => id && !authoritative.has(id))
+  )
+}

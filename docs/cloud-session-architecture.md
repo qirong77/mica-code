@@ -146,7 +146,7 @@ SQLite 删除后的空闲页可复用，不承诺数据库文件即时缩小或�
 - `POST /v1/sessions/:id/append`
 - `POST /v1/sessions/:id/usage`
 - `POST /v1/sessions/:id/compact`
-- `POST /v1/sessions/:id/fork`
+- `POST /v1/sessions/:id/fork`（可带 `fromMessageId`：只复制到该消息节点为止的前缀并挂成源会话的 fork 子会话；不带时整份复制）
 - `PATCH/DELETE /v1/sessions/:id`
 - `GET/POST /v1/usage`
 - `GET /v1/machines`

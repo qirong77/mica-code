@@ -29,6 +29,7 @@ export function SettingsView({
   pluginId = null,
   actionCwd,
   capabilityTarget,
+  navWidth,
   onClose,
   onNewSession,
   onOpenPluginPage
@@ -61,7 +62,11 @@ export function SettingsView({
     [actionCwd, targetId, targetSessionId]
   )
   return (
-    <section className="mica-config-shell" aria-label="Mica 设置">
+    <section
+      className="mica-config-shell"
+      aria-label="Mica 设置"
+      style={navWidth ? { '--mica-config-nav-width': `${navWidth}px` } : undefined}
+    >
       <ConfigWebApp
         key={`${section}:${pluginId ?? ''}`}
         initialSection={section}

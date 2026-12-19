@@ -12,6 +12,7 @@
 - `mica-config-ui` 是唯一实现：config-web 用 HTTP 托管，desktop SettingsView 直接嵌组件，不起 iframe 或子进程。
 - 两个宿主都整页打开：桌面端点左下角设置按钮、左上角插件菜单，都以覆盖整窗的一层渲染 `<App>`（`section` 定位到 Config 或 Plugins、`pluginId` 定位到插件详情，`onClose` 渲染左上角返回）。页面内导航由侧栏切换，不做弹窗内嵌。
 - 桌面端设置侧栏的 Sessions 组里有一项 `Stats`，点开后在右侧内容区显示用量全景，与别的页签同一套形态。统计页仍由桌面宿主渲染（`SettingsView` 以 `statsPage` 注入），不复制进 `mica-config-ui`；宿主不传就没有这一项（浏览器 config-web 里没有）。它只是一项导航，不另开一层、也不占用主区视图。
+- 设置侧栏默认与桌面主侧栏同宽（260px）；桌面宿主把主侧栏当前宽度写进 `--mica-config-nav-width`，设置菜单跟着一样宽。导航行与主页面入口同一套尺寸：28px 高、13px 字、14px 图标、左右各 10px 内边距。
 - 新页面只用既有积木：`PageFrame`、`Button`、`Tag`、`Switch`、`CollapsiblePanel`、`SettingsGroup`、`SettingRow`、`SplitView`、`ControlEndpointList`；文案走 `labels.ts`。
 - 三块骨架：`PageFrame`（窄页头 + 内容区）、`SettingsGroup` + `SettingRow`（一页一块面，行间分隔线）、`SplitView`（左列表 + 右详情）。
 - Web 基础控件以 Arco Design React 为实现：`Ui.tsx` 保留共享语义接口，`SelectMenu` / `DateField` / `Modal` / `DataTable` 适配原有业务契约，普通输入从共享入口引入 `Input` / `InputNumber`，动作菜单复用 `MenuList` / `MenuItem` / `MenuSeparator`（定位与开合交给调用方，共享表面、行样式及键盘导航）。`ArcoProvider` 供完整 App 统一配置语言、尺寸与弹层容器；`ArcoAction` 透传原生按钮事件与 ref。标准表单使用 Arco `small`（28px / 14px），密集工具栏使用 `mini`（24px / 12px）；不按设置页容器重写基础控件高度，20/22px 纯图标动作保留业务特例。设置骨架圆角采用 2 / 4 / 8 / 12px 阶梯。`arco-settings.css` 按需载入控件样式，在 `body.mica-arco-theme` 与 `.mica-config-ui` 映射主题；页面旧控件皮肤不得覆盖 Arco。保留页面骨架、导航、布局与专用编辑器，不另写第二套基础控件。
@@ -25,6 +26,7 @@
 - 配置页的公共客户端方法在 `mica-config-ui/web/actionClient.ts`。浏览器客户端和 Bun 服务端按 `apps/config-web/src/httpRoutes.ts` 中相同的方法、路径和视图收发请求。普通模式由 Bun 接受 `/api/events` 心跳，开发模式由 Vite 的 HTTP 监听器直接完成握手，普通 API 经代理到相同的动作处理器。
 - Sessions 左栏两端都经 `packages/mica-config-ui/src/server/sessions.ts` 的数据协议读取：本地 SQLite 使用元数据投影与 revision 缓存，云端使用 Session Service 列表；详情、对话分页与 Context 共用 `sessionView.ts`。
 - Roles 保持左列表 + 右编辑器：`default` 保留选择，明确标为「默认系统提示词」，正文只读且可复制；选择它不重复追加。自定义 Role 只编辑追加正文，页面说明它位于默认正文之后、同属系统提示词，不替换默认正文。两个宿主都拒绝创建、写入、删除 `default` 及其大小写 / `.md` 后缀 / 首尾空白别名。
+- Roles 页与 Skills 页共用 `.role-layout` 左右两卡布局：左卡每行是选中按钮 + 右侧「默认 / 只读」标记或「设为默认」紧凑按钮（不再单独放默认 Role 设置组）；右卡沿用 `.editor-pane-header`（角色名 + 路径或默认提示词副标题，只读时右侧写「只读」，不放复制正文按钮）与编辑器。
 - 会话提示词有 `snapshot.systemPrompt` 时以存档为准；没有记录时，对话与 Context 分析只以「当前默认正文 + Role 追加正文」作展示参考，不写回快照。系统提示词页仍明确显示「没有记录」，参考内容不冒充当时发出的完整提示词。
 - Context 分析的工具定义只读 `snapshot.lastToolSchemas` 的最近一次请求记录，Tool Schema 总数计入占用来源并提供独立明细，MCP server / 工具是其子项，不重复计总量；旧会话显示「未记录」，compact 后说明这组数据与当前快照不完全对应，不拿当前工具集冒充历史。
 - 浏览器侧（`web/`）只能 import 纯子模块：`mica-plugin` / `mica-common` 的包入口会顺带导出读写文件的模块，dev 下整页白屏且 tsc 与单测都看不出来（`web/browserImports.test.ts` 静态挡住）。

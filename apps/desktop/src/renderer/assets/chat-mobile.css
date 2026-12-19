@@ -203,9 +203,13 @@
 }
 
 .main-chat.is-mobile .chat-composer-actions {
-  --chat-control-height: 44px;
+  /* 44px 配 13px 字号时胶囊显得又高又空；36px + 14px 字读起来才比例合适。 */
+  --chat-control-height: 36px;
   gap: 4px;
-  font-size: 13px;
+  font-size: 14px;
+  /* 插件小标签（胶囊）出现时自己占一行，见下方 input-tools 的规则。 */
+  flex-wrap: wrap;
+  row-gap: 6px;
 }
 
 .main-chat.is-mobile .composer-input-tools {
@@ -214,8 +218,29 @@
   flex-wrap: nowrap;
 }
 
+.main-chat.is-mobile .chat-composer-more {
+  flex: none;
+}
+
+/* 手机一行装不下「胶囊 + 模型 + 用量 + 发送」：绑定了 Thread 等插件小标签时让
+   「+」和胶囊独占一行，模型 / 用量 / 发送留在下一行走满宽度。否则 220px 的胶囊
+   会把模型名和用量挤成「d…」「37…」这种看不见的省略号。 */
+.main-chat.is-mobile .composer-input-tools:has(.composer-mode-tag) {
+  flex: 1 0 100%;
+  min-width: 0;
+  gap: 6px;
+}
+
+.main-chat.is-mobile .composer-input-tools .composer-mode-tag {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: none;
+  padding-inline: 12px;
+  font-size: inherit;
+}
+
 .main-chat.is-mobile .composer-input-tools > .composer-role-picker {
-  width: 40px;
+  width: var(--chat-control-height);
   max-width: none;
 }
 
@@ -257,7 +282,7 @@
 
 .main-chat.is-mobile .composer-execute-tools .chat-context-usage {
   justify-content: center;
-  min-width: 40px;
+  min-width: var(--chat-control-height);
   max-width: 22%;
   padding-inline: 4px;
 }

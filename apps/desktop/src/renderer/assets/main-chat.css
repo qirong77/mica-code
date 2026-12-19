@@ -30,7 +30,8 @@
  */
 
 .main-chat .chat-conversation-layout {
-  container: chat-pane / inline-size;
+  /* 宽度与高度都要查：窄屏排版按宽度，矮屏上 ask 展开时收起输入区按高度（见下方）。 */
+  container: chat-pane / size;
   --session-column: 950px;
   --session-gutter: 24px;
   --chat-control-height: 22px;
@@ -1457,6 +1458,21 @@ html[data-appearance='light']
   box-shadow: none;
   font: 13px/1.5 var(--reading-font);
 }
+
+/* 矮屏上 ask 展开时把整个输入区让出来：ask 是这一轮唯一的阻塞输入（模型选择器此时
+   本来就是 disabled），卡片已经占掉大半高度，下面再压着一排工具条和 30–180px 的输入框
+   就只剩几行对话。折叠（`aria-expanded=false`）或回答完之后 `.chat-ask-body` 重新带上
+   `hidden`，输入区自动回来，不需要额外状态；桌面独有的规则，移动端有自己的收缩档
+   （chat-mobile.css），不去动它。按对话区实际高度判断而不是窗口高度：终端面板拉高时
+   也能正确让位。 */
+@container chat-pane (max-height: 600px) {
+  .main-chat:not(.is-mobile)
+    .chat-bottom-dock:has(.chat-ask-card .chat-ask-body:not([hidden]))
+    .chat-composer-dock {
+    display: none;
+  }
+}
+
 .main-chat .chat-ask-head {
   flex: none; min-height: 34px;
   padding: 4px 8px 4px 16px; gap: 6px;

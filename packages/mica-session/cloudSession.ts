@@ -559,12 +559,13 @@ export class CloudSessionClient {
     id: string,
     ownerId: string,
     ttlMs: number,
-    options: { timeoutMs?: number; deadlineMs?: number; warm?: boolean } = {},
+    options: { timeoutMs?: number; deadlineMs?: number; warm?: boolean; idle?: boolean } = {},
   ): Promise<{ id: string; revision?: number; usageCount?: number; sparseCheckpoint?: boolean }> {
     const result = await this.request<{ id?: string; leaseId?: string; revision?: number; usageCount?: number; sparseCheckpoint?: boolean }>(`${this.session(id)}/lease`, {
       ownerId,
       ttlMs,
       ...(options.warm ? { warm: true } : {}),
+      ...(options.idle ? { idle: true } : {}),
     }, false, 'POST', {
       // The request is idempotent for one owner: replaying it either renews the
       // same lease or returns the new lease created after an expiry. A single
@@ -748,6 +749,8 @@ export class CloudTurnLease {
     usageCount?: number,
     readonly sparseCheckpoint = false,
     private dormant = false,
+    /** 安静租约（非轮次维护写入）：续租时继续带 `idle: true`，不能把服务端 owner 的前缀摘掉。 */
+    readonly quiet = false,
   ) {
     this.leaseId = leaseId;
     this.leaseExpiresAt = Date.now() + ttlMs;
@@ -837,6 +840,7 @@ export class CloudTurnLease {
     return this.client.lease(this.sessionId, this.owner, this.ttlMs, {
       timeoutMs: Math.min(this.renewAttemptTimeoutMs(), budgetMs),
       deadlineMs: budgetMs,
+      ...(this.quiet ? { idle: true } : {}),
     });
   }
   private adoptRenewedLease(renewed: { id: string; revision?: number; usageCount?: number }): void {
@@ -1034,6 +1038,7 @@ export class CloudSessionStore implements SessionStoreLike {
         title?: string;
         cwd?: string;
         parentSessionId?: string;
+        forkedFromSessionId?: string;
         originMachineId?: string;
         originMachineName?: string;
         turnState?: SessionSummary['turnState'];
@@ -1050,6 +1055,9 @@ export class CloudSessionStore implements SessionStoreLike {
               title: value.title ?? 'Untitled session',
               cwd: value.cwd ?? '',
               ...(value.parentSessionId ? { parentSessionId: value.parentSessionId } : {}),
+              ...(value.forkedFromSessionId
+                ? { forkedFromSessionId: value.forkedFromSessionId }
+                : {}),
               ...(value.originMachineId ? { originMachineId: value.originMachineId } : {}),
               ...(value.originMachineName ? { originMachineName: value.originMachineName } : {}),
               updatedAt: new Date(value.updatedAt).toISOString(),
@@ -1065,17 +1073,34 @@ export class CloudSessionStore implements SessionStoreLike {
     }
   }
 
-  async acquire(id: string, draft?: PersistedSession): Promise<CloudTurnLease | null> {
+  /**
+   * 拿一条写入租约。`quiet` 用于轮次之外的维护写入（迟到的 notice 落盘、记账、UI 动作
+   * 之后的保存、改名……）：它仍是排他的写锁，但请求带 `idle: true`，服务端把 owner 记成
+   * `idle:` 前缀并把它排除在 running 投影之外——回答结束之后这些写入不能重新点亮侧栏的
+   * 呼吸灯。
+   *
+   * 预热好的休眠租约（`warm:`）只给真正的轮次转正：它一旦开始写（checkpoint 或续租）就会
+   * 变成正式租约、被投影成 running。维护写入借它会在回答结束后的几秒里把灯点回来，所以
+   * `quiet` 时不要 claim 它，另签一条安静租约（服务端会把休眠的预热行直接接管掉）。
+   */
+  async acquire(id: string, draft?: PersistedSession, options: { quiet?: boolean } = {}): Promise<CloudTurnLease | null> {
+    const quiet = options.quiet === true;
     // 输入框聚焦/上一轮收尾触发的预热可能还在路上：等它回来再判断，别把「马上要发」误报成被占用。
     const pendingPrewarm = this.prewarming.get(id);
     if (pendingPrewarm) await pendingPrewarm.catch(() => null);
     const existing = this.leases.get(id);
     if (existing) {
       if (existing.isDormant()) {
-        // 预热好的休眠租约：直接转正，省掉一次 lease 往返（典型场景：输入框聚焦 / 上一轮刚结束）。
-        if ((!draft || this.entries.has(id)) && existing.claim(LEASE_MS)) return existing;
-        this.leases.delete(id);
-        void existing.release().catch(() => undefined);
+        if (quiet) {
+          // 维护写入不借休眠的预热租约（见上）；本地摘掉即可，服务端那行会被下面的新租约
+          // 接管，不必为它多发一次 release 往返，它的到期定时器也不会再动这张表。
+          this.leases.delete(id);
+        } else {
+          // 预热好的休眠租约：直接转正，省掉一次 lease 往返（典型场景：输入框聚焦 / 上一轮刚结束）。
+          if ((!draft || this.entries.has(id)) && existing.claim(LEASE_MS)) return existing;
+          this.leases.delete(id);
+          void existing.release().catch(() => undefined);
+        }
       } else if (existing.isHeld()) {
         return null;
       } else {
@@ -1102,13 +1127,13 @@ export class CloudSessionStore implements SessionStoreLike {
       }
       const owner = randomUUID();
       try {
-        const leased = await this.client.lease(id, owner, this.ttlMs);
+        const leased = await this.client.lease(id, owner, this.ttlMs, quiet ? { idle: true } : {});
         const token = typeof leased === 'string' ? leased : leased.id;
         const revision = typeof leased === 'string' ? undefined : leased.revision;
         const usageCount = typeof leased === 'string' ? undefined : leased.usageCount;
         const lease = new CloudTurnLease(
           id, token, this.client, owner, this.ttlMs, created, revision, usageCount,
-          typeof leased !== 'string' && leased.sparseCheckpoint === true,
+          typeof leased !== 'string' && leased.sparseCheckpoint === true, false, quiet,
         );
         this.releaseRequested.delete(id);
         this.leases.set(id, lease);
@@ -1580,7 +1605,17 @@ function usageKeys(records: unknown[]): Set<string> {
   return new Set(records.flatMap((record) => usageKey(record) ?? []));
 }
 function summary(session: PersistedSession): SessionSummary {
-  const { id, title, cwd, createdAt, updatedAt, parentSessionId, originMachineId, turnState } = session;
+  const {
+    id,
+    title,
+    cwd,
+    createdAt,
+    updatedAt,
+    parentSessionId,
+    forkedFromSessionId,
+    originMachineId,
+    turnState
+  } = session;
   const { providerId, model, effort, role, conversationMessages, messages, usageHistory, subagentUsageHistory } =
     session.snapshot;
   return {
@@ -1590,6 +1625,7 @@ function summary(session: PersistedSession): SessionSummary {
     createdAt,
     updatedAt,
     parentSessionId,
+    forkedFromSessionId,
     originMachineId,
     turnState,
     providerId,

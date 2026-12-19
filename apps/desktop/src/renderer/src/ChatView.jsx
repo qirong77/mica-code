@@ -200,6 +200,13 @@ function completionEmptyText(kind, loading, failed) {
 }
 import { CHAT_COMMANDS, findChatCommand } from './chat-commands'
 import {
+  CHAT_ACTION_COMMIT,
+  CHAT_ACTION_QUICK_COMPACT,
+  chatActionShortcut,
+  chatShortcutBlockedTarget,
+  chatShortcutLabel
+} from './chat-shortcuts'
+import {
   FILE_COMPLETION_DEBOUNCE_MS,
   activeCompletion,
   applyCompletion,
@@ -253,7 +260,12 @@ import {
   writeScrollEntry
 } from './chat-scroll'
 import { mergeRecalledDraft, resolveQueueRecall } from './chat-recall'
-import { pruneSentQueueItems, staleQueueItemIds } from './chat-queue-view'
+import {
+  pruneSentQueueItems,
+  queuedStateIds,
+  staleQueueItemIds,
+  staleQueueStateIds
+} from './chat-queue-view'
 import { uid } from './workspace'
 import { setUiStateEntries, subscribeUiState, uiStateKeys } from './ui-state'
 import {
@@ -276,6 +288,10 @@ const MAX_INPUT_ROWS = 10
 const SCROLL_BOTTOM_THRESHOLD = 72
 // 模型目录只在配置变化时才变：渲染层留一份，浮层展开时先画它、过一阵才后台刷新。
 const MODEL_CATALOG_TTL_MS = 60_000
+/** 队列状态的低频诊断日志：renderer-*.jsonl（level=info），留给「界面挂着排队行」复盘用。 */
+function queueTrace(event, fields) {
+  globalThis.window?.__micaLog?.info?.(event, fields)
+}
 // 回复流里的思考块：高度跟着内容长，上限按对话区实际的可用高度算（见
 // `chat-thinking-height.js`）。拖动只作用于当前这一轮，双击手柄恢复自动高度。
 const SUPPORTS_FIELD_SIZING =
@@ -2310,7 +2326,15 @@ export function finishedStreamMessage(message, finishedAt, recorded = true) {
   return { ...message, done: true, ...(recorded && !archived ? { finishedAt } : {}) }
 }
 
-function MessageFooter({ text, at, kind = 'user', turnDurationMs, thinking }) {
+function MessageFooter({
+  text,
+  at,
+  kind = 'user',
+  turnDurationMs,
+  thinking,
+  onFork,
+  forkDisabled = false
+}) {
   const [copied, copy] = useCopied()
   const time = messageTimeLabel(at, kind)
   const elapsed = turnElapsedLabel(turnDurationMs)
@@ -2318,6 +2342,7 @@ function MessageFooter({ text, at, kind = 'user', turnDurationMs, thinking }) {
   // 复制按钮自己的 title / aria-label 也带上时间：悬停或聚焦在图标上就知道什么时候发/答的，
   // 不必先看见脚注那行字。
   const title = time ? `${label} · ${time.full}` : label
+  const forkTitle = forkDisabled ? '会话运行中，结束后可 Fork' : '从这条消息分叉出新会话'
   return (
     <div className="chat-message-footer">
       <ArcoAction
@@ -2329,6 +2354,18 @@ function MessageFooter({ text, at, kind = 'user', turnDurationMs, thinking }) {
       >
         {copied ? <IconCheck size={15} /> : <IconCopy size={15} />}
       </ArcoAction>
+      {onFork ? (
+        <ArcoAction
+          iconOnly
+          type="button"
+          aria-label={forkTitle}
+          title={forkTitle}
+          disabled={forkDisabled}
+          onClick={onFork}
+        >
+          <IconGitFork size={15} />
+        </ArcoAction>
+      ) : null}
       {/* 这一轮的思考入口：跑完的轮次不再在回复流里挂一行「已思考」，而是和复制 / 耗时
           并排放在脚注里，点开才把原文铺回这条回复下面。 */}
       {thinking ? (
@@ -2365,6 +2402,21 @@ export function canSubmitMessageEdit({ running, text }) {
  *  归一化就是 app-server 侧那份（`@packages/mica-common/promptText`）：把图片
  *  占位符整体剥掉再折叠空白——界面侧的「[图片]」、provider 侧的「[Image]」与
  *  输入原文的「[Image](路径)」写法各不相同，只做替换仍然对不上。 */
+/** 助手消息定位：同文本的多条回答里，从末尾数被点的是第几条（1 起）。 */
+export function assistantOccurrenceFromEnd(messages = [], messageId) {
+  const index = messages.findIndex((message) => message.id === messageId)
+  if (index < 0) return 1
+  const key = comparableText(messages[index]?.text)
+  if (!key) return 1
+  let occurrence = 1
+  for (let cursor = index + 1; cursor < messages.length; cursor++) {
+    const message = messages[cursor]
+    if (message?.role !== 'assistant' || message.kind === 'reasoning') continue
+    if (comparableText(message.text) === key) occurrence += 1
+  }
+  return occurrence
+}
+
 export function promptOccurrenceFromEnd(messages = [], messageId) {
   const index = messages.findIndex((message) => message.id === messageId)
   if (index < 0) return 1
@@ -2955,14 +3007,18 @@ function ChatSelectionBar({ bar, onQuote, onCopy, copied }) {
 function ChatContextMenu({ menu, onAction, onClose, commitRunning = false, pluginItems = [] }) {
   // 插件贡献的项（清单 `desktop.sessionMenu`）：和侧栏会话行是同一份清单，宿主不认识
   // 任何具体插件。动作要读会话内容，没有会话时给不出东西，所以跟着「分享链接」的门槛走。
-  const pluginAction = (item) => ({
-    id: item.action,
-    label: item.label,
-    // 图标是插件按行声明的（清单里的名字），页面只负责按名字取组件；没声明任何图标时
-    // 才回落到插件系统的占位图标。
-    icon: item.icon ? resolvePluginIcon(item.icon) : IconPuzzle,
-    disabled: !menu.hasSession
-  })
+  const pluginAction = (item) => {
+    const hint = chatShortcutLabel(item.action)
+    return {
+      id: item.action,
+      label: item.label,
+      // 图标是插件按行声明的（清单里的名字），页面只负责按名字取组件；没声明任何图标时
+      // 才回落到插件系统的占位图标。
+      icon: item.icon ? resolvePluginIcon(item.icon) : IconPuzzle,
+      disabled: !menu.hasSession,
+      ...(hint ? { hint } : {})
+    }
+  }
   const declaredPlugins = Array.isArray(pluginItems) ? pluginItems : []
   // 清单声明 `position: top` 的插件项（会话压缩）摆在菜单最上面，其余仍跟在宿主项之后。
   const topPluginActions = declaredPlugins
@@ -2983,9 +3039,10 @@ function ChatContextMenu({ menu, onAction, onClose, commitRunning = false, plugi
       disabled: menu.running || !menu.canRetry
     },
     {
-      id: 'commit',
+      id: CHAT_ACTION_COMMIT,
       label: 'Commit',
       icon: IconGitCommit,
+      hint: chatShortcutLabel(CHAT_ACTION_COMMIT),
       // commit 是独立的 `mica commit` 一次性进程（只看 cwd 的 git 变化），不碰会话、不拿
       // turn lease，所以一轮跑着也能用；只有上一次 commit 还没结束才拦。
       disabled: commitRunning,
@@ -3043,6 +3100,7 @@ function ChatContextMenu({ menu, onAction, onClose, commitRunning = false, plugi
             icon={item.icon}
             label={item.label}
             title={item.title}
+            hint={item.hint}
             danger={item.danger}
             disabled={item.disabled}
             onClick={() => onAction(item.id)}
@@ -3288,7 +3346,9 @@ export function MessageRowView({
   onEditSubmit,
   thinkingLabel,
   thinkingOpen = false,
-  onToggleThinking
+  onToggleThinking,
+  onForkMessage,
+  forkDisabled = false
 }) {
   if (message.kind === 'command') {
     return <CommandRow message={message} onCommandAction={onCommandAction} />
@@ -3463,6 +3523,12 @@ export function MessageRowView({
           at={message.finishedAt}
           kind="assistant"
           turnDurationMs={message.turnDurationMs}
+          onFork={
+            onForkMessage && String(message.text || '').trim()
+              ? () => onForkMessage(message)
+              : undefined
+          }
+          forkDisabled={forkDisabled}
           thinking={
             thinkingLabel
               ? {
@@ -3496,7 +3562,9 @@ const MessageRow = memo(MessageRowView, (previous, next) => {
     previous.onEditStart === next.onEditStart &&
     previous.onEditChange === next.onEditChange &&
     previous.onEditCancel === next.onEditCancel &&
-    previous.onEditSubmit === next.onEditSubmit
+    previous.onEditSubmit === next.onEditSubmit &&
+    previous.onForkMessage === next.onForkMessage &&
+    previous.forkDisabled === next.forkDisabled
   )
 })
 
@@ -3705,6 +3773,7 @@ export function historyMessages(rows, key, noticeOffset = 0, rowOffset = 0) {
       command: row.command ?? undefined,
       status: row.status ?? undefined,
       ...(row.role === 'notice' ? { noticeIndex: noticeIndex++ } : {}),
+      ...(typeof row.messageId === 'string' && row.messageId ? { messageId: row.messageId } : {}),
       usage: row.usage ?? null,
       // 宿主按行给出时刻（Unix ms）：用户行 `sentAt`、助手行 `finishedAt`。分页缓存与
       // resync 都会重读同一份 rows，值来自同一条历史，所以位置不会跳。缺就整条字段都不带。
@@ -4195,6 +4264,7 @@ export function ChatView({
   node,
   remoteSource = null,
   parentSessionId = null,
+  forkedFromSessionId = null,
   externalRunning = false,
   localRunAt,
   takeInitialPreview,
@@ -4235,7 +4305,8 @@ export function ChatView({
   // 派生会话（侧栏里挂在父会话下面、带 subagent 标记的那些）：它属于派发它的那一轮，
   // 内容由子进程写、结果回给父会话，这里发出去的消息没有任何人读。所以只读查看，
   // 不在这里继续——继续的入口在父会话里。
-  const nestedSession = Boolean(parentSessionId)
+  // fork 子会话同样挂在父会话下，但它可以继续对话；只有 subagent 派生会话是只读的。
+  const nestedSession = Boolean(parentSessionId) && !forkedFromSessionId
   const nestedSessionRef = useLatest(nestedSession)
   // 只读的原因只有一处判定（含文案），占位提示、发送按钮与拖进来的文本都读它。
   const readonlyReason = composerReadonlyReason({
@@ -5549,7 +5620,11 @@ export function ChatView({
   const reconcileQueue = useCallback(async () => {
     // 隐藏的缓存页不参与：它会顺手把 host 的 sender 换到自己身上，正在看的页面
     // 反而收不到后续事件。只让可见页补读。
-    if (!visibleRef.current || queueReadRef.current || queuedItemsRef.current.length === 0) return
+    if (!visibleRef.current || queueReadRef.current) return
+    // 对账集合不只看 host 队列快照（queuedItems），也看消息行上的 queued 标记：
+    // 恢复/重挂后可能只剩缓存 transcript 里带 queued 的乐观行，快照已是空的。
+    const before = queuedStateIds(queuedItemsRef.current, messagesRef.current)
+    if (before.length === 0) return
     const id = nodeIdRef.current
     const sessionId = sessionIdRef.current || null
     if (!id) return
@@ -5557,16 +5632,15 @@ export function ChatView({
     try {
       const state = await chat.isRunning(id, sessionId)
       if (nodeIdRef.current !== id || !state || typeof state !== 'object') return
-      const authoritative = new Set(
-        (Array.isArray(state.queuedItems) ? state.queuedItems : []).map((item) => item?.id)
+      // 只处理「补读出发前就挂着、现在还在、而 host 明确说已经不在队列里」的那几条：
+      // 补读可能比一次新的发送更早出发，不能拿它去清掉还没被 host 确认的新乐观行。
+      const tracked = new Set(queuedStateIds(queuedItemsRef.current, messagesRef.current))
+      const stale = staleQueueStateIds(
+        before.filter((itemId) => tracked.has(itemId)),
+        state.queuedItems
       )
-      const stale = new Set(
-        queuedItemsRef.current
-          .map((item) => item?.id)
-          .filter((itemId) => itemId && !authoritative.has(itemId))
-      )
-      // 只处理「host 明确说已经不在了」的那几条：补读可能比一次新的发送更早出发，
-      // 不能拿它去清掉还没被 host 确认的乐观行。
+      if (stale.size === 0) return
+      queueTrace('chat.queue-reconcile', { id, stale: stale.size })
       dropQueuedItems(stale)
     } catch {
       // 读不到就保持现状，等下一次 usage 或页面恢复。
@@ -6019,6 +6093,10 @@ export function ChatView({
       // 扩展通知）也会把对应乐观消息标记为排队，dequeue 后恢复，与本地
       // after_turn 排队展示一致。补读走同一个入口（见 reconcileQueue）。
       applyQueueState(payload.queuedItems)
+      queueTrace('chat.queue-state', {
+        id: payload.id,
+        count: Array.isArray(payload.queuedItems) ? payload.queuedItems.length : 0
+      })
     })
     const offQueueError = chat.onQueueError((payload) => {
       if (payload.id !== nodeIdRef.current) return
@@ -6473,6 +6551,14 @@ export function ChatView({
         restoreReplayedTranscript(messagesRef.current, restored, replayEvents),
         restored
       )
+      // 重建出来的 messages（尤其复用缓存 transcript 时）可能还带着「排队中」的乐观行：
+      // 队列快照以 host 为准，恢复完成后再和 live 推送走同一个落地口清一次标记。
+      if (liveStateVersion.queue === liveStateVersionRef.current.queue) {
+        applyQueueState(Array.isArray(state?.queuedItems) ? state.queuedItems : [])
+        queueTrace('chat.queue-restore', {
+          count: Array.isArray(state?.queuedItems) ? state.queuedItems.length : 0
+        })
+      }
       pendingEventsRef.current = []
       restoringRef.current = false
       if (pendingExitRef.current) {
@@ -6533,6 +6619,7 @@ export function ChatView({
   }, [
     appendNotice,
     applyEventRef,
+    applyQueueState,
     externalRunningRef,
     finishPendingTools,
     inputRef,
@@ -7931,6 +8018,39 @@ export function ChatView({
       })
   }, [appendNotice, cwdRef, messageEdit, nodeId, nodeIdRef, running, remoteRunning])
 
+  /** 从一条助手消息分叉：新会话只继承到该消息节点为止的历史，挂在当前会话下面。 */
+  const forkFromMessage = useCallback(
+    async (message) => {
+      if (!message || message.role !== 'assistant') return
+      if (running || remoteRunning) {
+        appendNotice('会话正在运行，等这一轮结束后再 Fork', 'error')
+        return
+      }
+      const sessionId = sessionIdRef.current
+      if (!sessionId) {
+        appendNotice('发送第一条消息后才能分叉会话', 'error')
+        return
+      }
+      const target = {
+        text: String(message.text ?? ''),
+        occurrenceFromEnd: assistantOccurrenceFromEnd(messagesRef.current, message.id),
+        ...(Number.isFinite(message.finishedAt) ? { finishedAt: message.finishedAt } : {}),
+        ...(message.messageId ? { messageId: message.messageId } : {})
+      }
+      try {
+        const forked = await window.mica.chat.fork(sessionId, { fromMessage: target })
+        onSessionRenamedRef.current?.()
+        onResumeSessionRef.current?.(forked)
+      } catch (error) {
+        appendNotice(
+          `分叉会话失败：${error instanceof Error ? error.message : String(error)}`,
+          'error'
+        )
+      }
+    },
+    [appendNotice, remoteRunning, running]
+  )
+
   // 编辑中的消息从历史里消失（clear / compact / 恢复快照）时收起编辑框；
   // 切换会话（nodeId 变化）同样收起。
   useEffect(() => {
@@ -8126,12 +8246,20 @@ export function ChatView({
         const result = await window.mica.chat.recallQueued(runKey, item.id)
         if (nodeIdRef.current !== targetNodeId) return
         const queuedItems = Array.isArray(result?.queuedItems) ? result.queuedItems : []
+        const runActive = !finishedRef.current
         const outcome = resolveQueueRecall({
           id: item.id,
           pending: item.pending === true,
           ok: Boolean(result?.ok),
           queuedItems: Array.isArray(result?.queuedItems) ? result.queuedItems : null,
-          runActive: !finishedRef.current
+          runActive
+        })
+        queueTrace('chat.recall-queued', {
+          id: item.id,
+          pending: item.pending === true,
+          outcome,
+          queued: queuedItems.length,
+          runActive
         })
         // 撤回没成功（消息已经在跑）时必须解冻，否则它会在队列里一直等着。
         if (outcome !== 'restore') {
@@ -8559,6 +8687,52 @@ export function ChatView({
     ]
   )
 
+  /** 对话页快捷键派发：与右键菜单同一套动作，不在这里写具体插件的执行细节。 */
+  const runChatActionShortcut = useCallback(
+    (action) => {
+      setContextMenu(null)
+      if (action === CHAT_ACTION_COMMIT) {
+        startCommitTask()
+        return
+      }
+      if (action === CHAT_ACTION_QUICK_COMPACT) {
+        // 走与 /compact 同一条流程：会话正忙 / 没有会话时的提示、压缩中保护与成功后的
+        // 历史、meta 刷新都和命令入口一致。
+        void runSlashCommand({
+          name: 'compact',
+          args: '',
+          raw: '/compact',
+          preserveDraft: true
+        }).catch((error) => {
+          appendNotice(
+            `快速压缩失败：${error instanceof Error ? error.message : String(error)}`,
+            'error'
+          )
+        })
+      }
+    },
+    [appendNotice, runSlashCommand, startCommitTask]
+  )
+  const runChatActionShortcutRef = useLatest(runChatActionShortcut)
+
+  // 对话页的窗口级快捷键（Commit ⇧⌘G / 快速压缩 ⇧⌘E）：只在可见的对话页响应，且
+  // 终端、Monaco、弹窗与设置页、对话区之外的输入框、输入法组合输入时都不抢。
+  useEffect(() => {
+    if (!visible) return undefined
+    const onKeyDown = (event) => {
+      const action = chatActionShortcut(event)
+      if (!action) return
+      if (chatShortcutBlockedTarget(event.target)) return
+      // 设置页盖住窗口时对话页仍是 visible（只是被盖住），别在背后执行提交 / 压缩。
+      if (document.querySelector('.config-page-overlay')) return
+      event.preventDefault()
+      event.stopPropagation()
+      runChatActionShortcutRef.current(action)
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, [visible, runChatActionShortcutRef])
+
   const focusComposerFromShell = useCallback((event) => {
     if (event.button != null && event.button !== 0) return
     const target = event.target
@@ -8763,6 +8937,8 @@ export function ChatView({
         onEditChange={changeMessageEdit}
         onEditCancel={cancelMessageEdit}
         onEditSubmit={submitMessageEdit}
+        onForkMessage={window.mica?.shareView ? undefined : forkFromMessage}
+        forkDisabled={running || remoteRunning}
         latestReply={message === lastReply}
       />
     )
@@ -8820,6 +8996,7 @@ export function ChatView({
     changeMessageEdit,
     cancelMessageEdit,
     submitMessageEdit,
+    forkFromMessage,
     remoteRunning,
     visible
   ])
@@ -9349,7 +9526,7 @@ export function ChatView({
                           setMoreOpen((mode) => (mode && mode !== 'hover' ? null : next))
                         }}
                       >
-                        <IconPlus size={isMobile ? 21 : 13} />
+                        <IconPlus size={isMobile ? 18 : 13} />
                       </ArcoAction>
                       {moreOpen ? (
                         <MenuList
@@ -9633,7 +9810,7 @@ export function ChatView({
                         disabled={!input.trim() || remoteRunning || Boolean(readonlyReason)}
                         onClick={send}
                       >
-                        <IconArrowUp size={isMobile ? 21 : 17} stroke={2} />
+                        <IconArrowUp size={isMobile ? 18 : 17} stroke={2} />
                       </ArcoAction>
                     )}
                   </div>

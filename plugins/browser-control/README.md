@@ -24,6 +24,10 @@ skill 打开（`ctx.tools.register(tool, { skill: 'browser-control' })`）：
 - 不带 `action`：返回服务端端点目录压成的动作清单（动作名、参数、必填项、返回形状）；
 - 带 `action` + `params`：按文档执行一次操作，返回服务端结果；
 - 截图默认返回模型可见的图片块，不需要模型读 base64。
+- 动作清单里没有的页级能力走 `cdp` 动作（`POST /browser/tabs/:id/cdp`）：在同一个受控
+  标签页上发原生 CDP 命令（如 `Emulation.setDeviceMetricsOverride` 设视口），与具名动作
+  共用同一把串行锁与超时；`Browser.*` / `Target.*`、关页面、禁用 Network / Page 域的命令
+  会被拒绝。
 
 服务地址与会话归属来自桌面运行时注入的 `MICA_BROWSER_URL` / `MICA_BROWSER_OWNER`；
 纯 CLI / TUI / `mica exec` 没有这两个变量，插件在这些宿主里不会注册工具（连带也不注册 skill）。

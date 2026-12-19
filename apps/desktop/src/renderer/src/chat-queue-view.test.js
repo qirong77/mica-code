@@ -1,5 +1,10 @@
 import { describe, expect, test } from 'bun:test'
-import { pruneSentQueueItems, staleQueueItemIds } from './chat-queue-view'
+import {
+  pruneSentQueueItems,
+  queuedStateIds,
+  staleQueueItemIds,
+  staleQueueStateIds
+} from './chat-queue-view'
 
 const user = (id, queued) => ({
   id,
@@ -75,5 +80,30 @@ describe('pruneSentQueueItems', () => {
     const pending = [{ id: 'pending-id', text: '先回我', queueMode: 'after_iteration', pending: true }]
     expect(pruneSentQueueItems(local, messages)).toBe(local)
     expect(pruneSentQueueItems(pending, messages)).toBe(pending)
+  })
+})
+
+describe('queuedStateIds / staleQueueStateIds', () => {
+  test('includes a queued:true message row even when queuedItems is empty', () => {
+    const messages = [user('msg-1', true), user('history-1')]
+    const tracked = queuedStateIds([], messages)
+    // 恢复/重挂后会只剩消息行上的 queued 标记：对账集合必须包含它。
+    expect(tracked).toEqual(['msg-1'])
+    expect(staleQueueStateIds(tracked, [])).toEqual(new Set(['msg-1']))
+  })
+
+  test('keeps tracked ids that the authoritative queue still holds', () => {
+    const messages = [user('msg-1', true)]
+    const tracked = queuedStateIds([{ id: 'msg-2' }], messages)
+    expect(new Set(tracked)).toEqual(new Set(['msg-1', 'msg-2']))
+    expect(staleQueueStateIds(tracked, [{ id: 'msg-2' }])).toEqual(new Set(['msg-1']))
+  })
+
+  test('ignores assistant rows and non-user messages', () => {
+    const messages = [
+      { id: 'a', kind: 'message', role: 'assistant', text: '回答', queued: true },
+      { id: 'b', kind: 'tool', role: 'tool', queued: true }
+    ]
+    expect(queuedStateIds([], messages)).toEqual([])
   })
 })

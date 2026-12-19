@@ -367,7 +367,7 @@ function buildHandlers({ getManager, address, cacheDir = '' }) {
 
     createBrowser: (ctx) => {
       // 同一个会话不限制窗口数：并行任务各用各的窗口。没有归属的窗口拒掉，没人用的
-      // 窗口由闲置回收（MICA_BROWSER_IDLE_REAP_MS，默认 30 分钟）收掉。
+      // 窗口由闲置回收（MICA_BROWSER_IDLE_REAP_MS，默认 2 小时）收掉。
       requireOwner(ctx)
       return {
         browser: manager().getBrowser(
@@ -451,6 +451,13 @@ function buildHandlers({ getManager, address, cacheDir = '' }) {
         timeoutMs: Number(ctx.body.timeoutMs) || undefined
       })
     }),
+
+    cdp: (ctx) =>
+      manager().cdp(ctx.params.id, {
+        method: ctx.body.method,
+        params: ctx.body.params,
+        timeoutMs: Number(ctx.body.timeoutMs) || undefined
+      }),
 
     content: (ctx) =>
       manager().content(ctx.params.id, {

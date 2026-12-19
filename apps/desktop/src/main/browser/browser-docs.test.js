@@ -51,6 +51,16 @@ describe('BROWSER_ENDPOINTS', () => {
     expect(screenshot.returns).toContain('browser_control 默认返回图片')
     expect(screenshot.returns).toContain('dataUrl')
   })
+
+  it('exposes the raw CDP escape hatch with method/params and a viewport example', () => {
+    const cdp = BROWSER_ENDPOINTS.find((endpoint) => endpoint.id === 'cdp')
+    expect(cdp.method).toBe('POST')
+    expect(cdp.path).toBe('/browser/tabs/:id/cdp')
+    expect(cdp.params.find((param) => param.name === 'method')).toMatchObject({ required: true })
+    expect(cdp.params.find((param) => param.name === 'params')).toMatchObject({ required: false })
+    expect(cdp.example).toContain('Emulation.setDeviceMetricsOverride')
+    expect(cdp.returns).toContain('result')
+  })
 })
 
 describe('buildDocsMarkdown', () => {
@@ -109,6 +119,12 @@ describe('BROWSER_GUIDE', () => {
     expect(BROWSER_GUIDE).toContain('不要把 base64 当文本读')
     expect(BROWSER_GUIDE).toContain('raw=false')
     expect(BROWSER_GUIDE).toContain('直接 HTTP 调用仍默认返回 JSON')
+  })
+
+  it('points missing capabilities at the cdp action instead of a headless Chrome script', () => {
+    expect(BROWSER_GUIDE).toContain('cdp 动作')
+    expect(BROWSER_GUIDE).toContain('Emulation.setDeviceMetricsOverride')
+    expect(BROWSER_GUIDE).toContain('不要为此自己起无头 Chrome')
   })
 })
 

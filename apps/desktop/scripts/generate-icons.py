@@ -11,11 +11,14 @@ config-web、README 直接引用同一份文件。这里只负责桌面端需要
     带透明圆角和外边距的旧式 ICNS 会被当成前景图案放进灰色底板；
   - .ico 与 resources/build 下的 icon.png 仍按经典网格补上 824/1024 的透明外边距，
     渲染时外扩 viewBox，不动物件本身；
-  - 网页图标（tab favicon、iOS 主屏图标、PWA manifest 图标）直接满幅渲染后写进
-    src/renderer/public，由 Vite 复制进 renderer 产物。
+  - 网页图标写进 src/renderer/public，由 Vite 复制进 renderer 产物：
+    tab favicon 保留圆角瓦片；iOS 主屏（apple-touch-icon）与 PWA manifest 图标用
+    不透明满幅方底（透明圆角会被系统垫底、在主屏上留出一圈缝）；
+    maskable 图标再按 80% 安全区把云朵缩到 0.84，避免圆形/超椭圆裁掉耳朵与云边。
 
 Usage:
-    python3 scripts/generate-icons.py
+    python3 scripts/generate-icons.py             # 全部图标
+    python3 scripts/generate-icons.py --web-only  # 只重做网页图标（不需要 iconutil）
 """
 
 import os
@@ -37,15 +40,19 @@ ICNS_SIZES = (16, 32, 128, 256, 512)
 # macOS 经典网格：圆角方块占画布 824/1024，四周留白。icon.svg 本身是满幅的，渲染
 # 原生图标时把 viewBox 按这个比例外扩，等价于原来的透明外边距。
 NATIVE_TILE_RATIO = 0.8046875
+# Android maskable 安全区是直径 80% 的圆：云朵最远点约在半径 54/64 处，
+# 缩到 0.84 后落进 51.2 的安全圆内。
+MASKABLE_CONTENT_SCALE = 0.84
 WEB_ICONS = (
-    ("favicon-32.png", 32),
-    ("apple-touch-icon.png", 180),
-    ("icon-192.png", 192),
-    ("icon-512.png", 512),
+    ("favicon-32.png", 32, "rounded"),
+    ("apple-touch-icon.png", 180, "square"),
+    ("icon-192.png", 192, "square"),
+    ("icon-512.png", 512, "square"),
+    ("icon-maskable-512.png", 512, "maskable"),
 )
 
 
-def render(size, out, svg=SVG):
+def render(size, out, svg=SVG, opaque=False):
     big = size * SS
     tmp = os.path.join(tempfile.gettempdir(), "mica-icon-%d.png" % big)
     subprocess.run(
@@ -55,6 +62,9 @@ def render(size, out, svg=SVG):
         stderr=subprocess.DEVNULL,
     )
     image = Image.open(tmp).convert("RGBA").resize((size, size), Image.LANCZOS)
+    if opaque:
+        # 主屏图标不能带 alpha 通道：iOS 会把透明圆角垫成底色，看起来像图标缩了一圈。
+        image = image.convert("RGB")
     os.remove(tmp)
     image.save(out, "PNG", optimize=True, compress_level=9)
 
@@ -76,8 +86,8 @@ def native_svg():
     return path
 
 
-def mac_svg():
-    """给 .icns 一份满幅不透明的方形底，让系统自己套圆角而不是加灰色底板。"""
+def square_svg(maskable=False):
+    """满幅不透明方底：给 .icns、iOS/PWA 图标用，圆角交给系统去裁。"""
     with open(SVG, encoding="utf-8") as handle:
         markup = handle.read()
     tile = re.search(r'<path\s+id="tile"[^>]*?/>', markup)
@@ -87,9 +97,23 @@ def mac_svg():
     if not fill:
         sys.exit("missing tile fill in %s" % SVG)
     square = '<rect width="128" height="128" fill="%s"/>' % fill.group(1)
-    path = os.path.join(tempfile.gettempdir(), "mica-icon-mac.svg")
+    markup = markup[: tile.start()] + square + markup[tile.end() :]
+    if maskable:
+        cloud = '<g id="mica-cloud">'
+        if cloud not in markup:
+            sys.exit("missing mica-cloud group in %s" % SVG)
+        markup = markup.replace(
+            cloud,
+            '<g id="mica-cloud" transform="translate(64 64) scale(%s) translate(-64 -64)">'
+            % MASKABLE_CONTENT_SCALE,
+            1,
+        )
+    path = os.path.join(
+        tempfile.gettempdir(),
+        "mica-icon-maskable.svg" if maskable else "mica-icon-square.svg",
+    )
     with open(path, "w", encoding="utf-8") as handle:
-        handle.write(markup[: tile.start()] + square + markup[tile.end() :])
+        handle.write(markup)
     return path
 
 
@@ -120,26 +144,37 @@ def main():
     if not os.path.exists(SVG):
         sys.exit("missing %s" % SVG)
 
-    native = native_svg()
-    mac = mac_svg()
+    web_only = "--web-only" in sys.argv[1:]
+    square = square_svg()
+    maskable = square_svg(True)
 
-    for target in ("resources/icon.png", "build/icon.png"):
-        path = os.path.join(ROOT, target)
-        render(1024, path, native)
-        report(path)
+    if not web_only:
+        native = native_svg()
+        for target in ("resources/icon.png", "build/icon.png"):
+            path = os.path.join(ROOT, target)
+            render(1024, path, native)
+            report(path)
 
     os.makedirs(WEB_DIR, exist_ok=True)
-    for name, size in WEB_ICONS:
+    for name, size, variant in WEB_ICONS:
         path = os.path.join(WEB_DIR, name)
-        render(size, path)
+        if variant == "rounded":
+            render(size, path)
+        elif variant == "maskable":
+            render(size, path, maskable, opaque=True)
+        else:
+            render(size, path, square, opaque=True)
         report(path)
+
+    if web_only:
+        return
 
     with tempfile.TemporaryDirectory() as tmp:
         iconset = os.path.join(tmp, "icon.iconset")
         os.makedirs(iconset)
         for size in ICNS_SIZES:
-            render(size, os.path.join(iconset, "icon_%dx%d.png" % (size, size)), mac)
-            render(size * 2, os.path.join(iconset, "icon_%dx%d@2x.png" % (size, size)), mac)
+            render(size, os.path.join(iconset, "icon_%dx%d.png" % (size, size)), square)
+            render(size * 2, os.path.join(iconset, "icon_%dx%d@2x.png" % (size, size)), square)
         icns = os.path.join(ROOT, "build", "icon.icns")
         subprocess.run(
             ["iconutil", "-c", "icns", iconset, "-o", icns],

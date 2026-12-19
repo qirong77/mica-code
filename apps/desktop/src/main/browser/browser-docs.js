@@ -250,6 +250,34 @@ const RAW_ENDPOINTS = [
     returns: '{ ok, value }'
   },
   {
+    id: 'cdp',
+    method: 'POST',
+    path: '/browser/tabs/:id/cdp',
+    summary:
+      '在该标签页的受控页面上发一条原生 CDP 命令（逃生口：动作清单里没有的能力从这里取，如视口/触摸模拟、DOM 细节）',
+    params: [
+      {
+        name: 'method',
+        in: 'body',
+        required: true,
+        description:
+          'CDP 命令名，形如 "Domain.command"；如 "Emulation.setDeviceMetricsOverride"（设视口）、"DOM.getBoxModel"、"Accessibility.getFullAXTree"'
+      },
+      {
+        name: 'params',
+        in: 'body',
+        required: false,
+        description:
+          'CDP 命令的参数对象（对象，不是 JSON 字符串），按协议原文传，如 {"width":390,"height":844,"deviceScaleFactor":1,"mobile":true}；省略等于 {}'
+      },
+      { name: 'timeoutMs', in: 'body', required: false, description: '默认 15000' }
+    ],
+    returns:
+      '{ ok, result }（CDP 的 result 原样返回；超过 200000 字符时 { ok, truncated, chars, preview }。截图请用 screenshot）',
+    example:
+      'curl -s -X POST "$MICA_BROWSER_URL/browser/tabs/$TAB/cdp" -H \'content-type: application/json\' \\\n  -d \'{"method":"Emulation.setDeviceMetricsOverride","params":{"width":390,"height":844,"deviceScaleFactor":1,"mobile":true}}\''
+  },
+  {
     id: 'content',
     method: 'GET',
     path: '/browser/tabs/:id/content',
@@ -552,7 +580,7 @@ function paramLabel(param) {
  */
 export const BROWSER_GUIDE = [
   '第一次用某个动作前，先不带 action 调用 browser_control：返回的 actions[] 里每个动作都带 params（name / 类型 / 是否必填 / 示例值），一次就能看全，比猜参数名快。',
-  '先 listBrowsers 看本会话有没有对应模式的窗口；没有就 createBrowser（默认隐藏创建，不打断用户）。**窗口彼此独立**：同一个会话可以开多个（普通、无痕都行，不限个数），顶栏只有一枚浏览器按钮，窗口多于一个时右下角写数量、悬停展开窗口列表，label 用来说明每一扇是做什么的；同一个站点里的多个页面仍优先在同一个窗口里用 createTab，省一次窗口开销。不活跃的窗口（没被操作、也没焦点）闲置超过 30 分钟会被自动回收，需要时重新创建即可。',
+  '先 listBrowsers 看本会话有没有对应模式的窗口；没有就 createBrowser（默认隐藏创建，不打断用户）。**窗口彼此独立**：同一个会话可以开多个（普通、无痕都行，不限个数），顶栏只有一枚浏览器按钮，窗口多于一个时右下角写数量、悬停展开窗口列表，label 用来说明每一扇是做什么的；同一个站点里的多个页面仍优先在同一个窗口里用 createTab，省一次窗口开销。不活跃的窗口（没被操作、也没焦点）闲置超过 2 小时会被自动回收（`MICA_BROWSER_IDLE_REAP_MS` 可调），需要时重新创建即可。',
   '无痕模式默认关闭，createBrowser 或不带 browserId 的 createTab 传 incognito: true 才开启。无痕窗口有独立内存分区，不继承普通窗口登录态，也不影响其他标签页的数据；同窗口标签页共享临时数据。新标签页继承目标窗口模式，不能原地切换。隐藏仍保留临时数据，closeBrowser 或关闭最后一个标签页才清理。cookies 按目标标签页分区读取；无标签页的 Cookie 读写、缓存文件与变化推送仅作用于普通分区。',
   '窗口全程保持隐藏：截图、点击、输入、按键、滚动、读页面/cookie/console/network 都在隐藏状态下完成，**不需要先 showBrowser**。显示窗口会让用户眼前弹一个窗，只在用户明确要求「演示给我看」时才调它。',
   '用户会自己点顶栏那枚浏览器按钮唤出窗口查看（也能再点一次收起；多扇窗口时在那枚按钮的下拉里选），这件事不要替用户做；你只需要保证页面状态是对的。',
@@ -564,6 +592,7 @@ export const BROWSER_GUIDE = [
   'screenshot 的 browser_control 调用默认 raw=true（推荐），图片直接交给模型查看，不要把 base64 当文本读。只有需要 JSON dataUrl 时才显式传 raw=false；直接 HTTP 调用仍默认返回 JSON。',
   '截图超时（页面忙、长任务）先重试；仍失败就改用 evaluate 读 DOM / content 校验收敛。',
   'evaluate 里的复杂逻辑写成 (async () => { … })()，它会等待 Promise。',
+  '具名动作里没有的能力走 cdp 动作：在同一个受控标签页上发原生 CDP 命令（method + params，如 Emulation.setDeviceMetricsOverride 设视口、Emulation.setTouchEmulationEnabled 模拟触摸），不要为此自己起无头 Chrome 或写 CDP 脚本。Browser.* / Target.* 域、关页面、禁用 Network / Page 域的命令会被拒绝，关窗关标签页仍用 closeTab / closeBrowser；隐藏窗口下不要用 Input.dispatchMouseWheel（会挂住，滚动用 scroll）。视口模拟留在该标签页上，用完调 Emulation.clearDeviceMetricsOverride；mobile:true 按手机规则算布局宽度（页面没有 viewport meta 时 innerWidth 是 980 而不是 390），只量窄视口可传 mobile:false 配 Emulation.setTouchEmulationEnabled 模拟 coarse pointer。',
   '用户关窗口只是隐藏（页面状态保留）；hideBrowser 同理，closeBrowser 才真正销毁。'
 ].join('\n')
 
@@ -638,7 +667,7 @@ export function buildDocsMarkdown({ serviceUrl = '$MICA_BROWSER_URL' } = {}) {
     `服务地址：\`${serviceUrl}\``,
     '',
     '新建窗口**必须**带 `x-mica-owner: $MICA_BROWSER_OWNER`：顶栏只显示本会话自己的窗口，没有归属的窗口会被直接关闭（缺这个头时新建返回 400）。',
-    '窗口彼此独立：同一个会话可以开任意多个窗口，顶栏只占一枚按钮——没有窗口时点它就是新建一个，多扇时点它作用于固定顺序里的第一扇、悬停出下拉逐扇挑选（标签页仍按会话归属）。窗口顺序不会因最近访问而改变。普通窗口、无痕窗口都用同一套规则；不活跃的窗口闲置超过 30 分钟（`MICA_BROWSER_IDLE_REAP_MS`）会被自动回收，回收后窗口与标签页的现场消失，需要时重新创建。普通窗口共享持久化分区，无痕窗口各自使用独立内存分区，返回的 Browser.incognito 标识窗口模式。',
+    '窗口彼此独立：同一个会话可以开任意多个窗口，顶栏只占一枚按钮——没有窗口时点它就是新建一个，多扇时点它作用于固定顺序里的第一扇、悬停出下拉逐扇挑选（标签页仍按会话归属）。窗口顺序不会因最近访问而改变。普通窗口、无痕窗口都用同一套规则；不活跃的窗口闲置超过 2 小时（`MICA_BROWSER_IDLE_REAP_MS`）会被自动回收，回收后窗口与标签页的现场消失，需要时重新创建。普通窗口共享持久化分区，无痕窗口各自使用独立内存分区，返回的 Browser.incognito 标识窗口模式。',
     '',
     '## 通过 browser_control 工具调用',
     '',

@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test'
-import { conversationMenuPosition, submenuPosition } from './ConversationMenu'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { ConversationMenuRow, conversationMenuPosition, submenuPosition } from './ConversationMenu'
 
 describe('conversationMenuPosition', () => {
   const vw = 1000
@@ -39,5 +41,16 @@ describe('submenuPosition', () => {
   test('pulls back upward near the bottom edge and clamps to the top inset', () => {
     expect(submenuPosition(anchor, 190, 160, 1280, 300)).toEqual({ x: 324, y: 136 })
     expect(submenuPosition(anchor, 190, 900, 1280, 800)).toEqual({ x: 324, y: 4 })
+  })
+})
+
+describe('ConversationMenuRow', () => {
+  test('renders an optional shortcut hint on the trailing edge', () => {
+    const html = renderToStaticMarkup(
+      createElement(ConversationMenuRow, { label: 'Commit', hint: '⇧⌘G' })
+    )
+    expect(html).toContain('Commit')
+    expect(html).toContain('⇧⌘G')
+    expect(html).not.toContain('hint=')
   })
 })

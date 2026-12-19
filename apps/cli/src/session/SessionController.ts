@@ -165,7 +165,15 @@ export class SessionController {
     return this.restoreLoaded(session, false);
   }
 
-  async acquireRuntimeLease(id = this.currentSessionId, allowDraft = true): Promise<RuntimeTurnLease | null> {
+  /**
+   * `quiet` 用于轮次之外的维护写入（迟到 notice 落盘、记账、UI 动作后的保存……）：仍是
+   * 排他的写锁，但云端把 owner 记成 `idle:` 前缀，running 投影不算它，不会点亮侧栏呼吸灯。
+   */
+  async acquireRuntimeLease(
+    id = this.currentSessionId,
+    allowDraft = true,
+    options: { quiet?: boolean } = {},
+  ): Promise<RuntimeTurnLease | null> {
     if (!this.cloud) {
       const lease = this.acquireTurnLease(id);
       if (lease) this.markLocalPresence(lease, id);
@@ -188,7 +196,7 @@ export class SessionController {
             snapshot: toPersistedSnapshot(this.agent.getSnapshot(), []),
           }
         : undefined;
-    const lease = await this.cloud.acquire(id, draft);
+    const lease = await this.cloud.acquire(id, draft, options);
     if (lease) {
       this.cloudLeases.set(id, lease);
       this.markLocalPresence(lease, id);
@@ -431,7 +439,7 @@ export class SessionController {
       await this.flushCloud();
       return result;
     }
-    const lease = await this.acquireRuntimeLease(id);
+    const lease = await this.acquireRuntimeLease(id, true, { quiet: true });
     if (!lease) throw new Error('Cloud session is being written by another client');
     try {
       await this.refreshFromStoreAsync();
@@ -621,7 +629,7 @@ export class SessionController {
       // 本地已有这份会话的投影（通常是刚跑完的一轮）时不必先整份 GET 只为确认它还在：
       // 接下来 acquire 回来的 revision / usageCount 会让 refresh 自己判断要不要重读。
       if (!allowDraft && !cloud.load(id) && !(await cloud.read(id))) return false;
-      acquired = await this.acquireRuntimeLease(id, allowDraft);
+      acquired = await this.acquireRuntimeLease(id, allowDraft, { quiet: true });
       if (!acquired) throw new Error('Cloud session is being written by another client; usage was not recorded');
       lease = acquired as CloudTurnLease;
     }

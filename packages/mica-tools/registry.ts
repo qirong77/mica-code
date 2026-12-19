@@ -47,6 +47,16 @@ export type RuntimeToolRegistrationOptions = {
    * 这条 skill 之后，它才出现在接下来的请求里。见 `getToolGateSkill()`。
    */
   skill?: string;
+  /**
+   * 会话条件（`ctx.tools.register(tool, { available })`）：返回 false 时它不进本轮的工具
+   * 列表。工具照常注册、照常出现在能力目录里，只有会话状态满足条件（例如插件绑定到某个
+   * 模式、打开了某项设置）时才随请求发给模型。
+   *
+   * 注册表是进程级的，一个进程里可能同时跑着几条会话，所以判定留在会话侧：调用方把
+   * 所属会话的 owner（与 `ctx.sessionState` 的 owner 同一口径）传进来，见
+   * `getToolAvailability()` 与 `AgentRuntime.isToolEnabledByCapabilities`。
+   */
+  available?: (owner?: unknown) => boolean;
 };
 
 export type ToolCatalogEntry = {
@@ -575,4 +585,16 @@ export function getToolGateSkill(name: string): string | undefined {
   const skill = tool ? runtimeToolOptions.get(tool)?.skill : undefined;
   const trimmed = typeof skill === 'string' ? skill.trim() : '';
   return trimmed || undefined;
+}
+
+/**
+ * 工具声明的会话条件（注册时的 `available`）。
+ *
+ * 只在调用方的工具过滤里按当前会话求值（注册表是进程级的，不能拿它冒充会话状态）；
+ * 注册表只回答这个工具带没带条件。
+ */
+export function getToolAvailability(name: string): ((owner?: unknown) => boolean) | undefined {
+  const tool = findTool(name);
+  const available = tool ? runtimeToolOptions.get(tool)?.available : undefined;
+  return typeof available === 'function' ? available : undefined;
 }

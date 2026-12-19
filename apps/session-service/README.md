@@ -142,6 +142,7 @@ id 形如 `^[a-z0-9][a-z0-9._-]{0,63}$`（不含 `..`）；`files` 的键是相�
 - `toolResultUpdates` 是按零基消息位置递增的数组，每项包含 `index`、`toolCallId`、`parts`。位置按含 notice 和辅助行的存档顺序计算，必须落在 `keepMessages` 内。服务端在同一事务内验证角色与工具调用 ID、替换分片、回收引用，并保留原消息和轮次。普通历史截短也可使用这条路径。
 - `keepTurnTimings: true`：`metadata` 里刻意没带 `turnTimings` 时保留库里原值（同一条 `UPDATE` 里用 `json_set`/`json_extract` 合并，不把整行 metadata 读进 JS）。`release: true`：在同一个 checkpoint 事务里删掉 `leaseId`，客户端无需再发一次 release；它的幂等重放只核对收据、不要求租约。
 - `POST /v1/sessions/:id/lease` 支持 `warm: true`：owner 以 `warm:` 前缀落库的休眠预热租约（客户端预热用），真正的 writer 可直接接管（换新 token）；租约持有人第一次 checkpoint 成功或续租时自动去掉前缀升级为普通租约。
+- 同一接口支持 `idle: true`：owner 以 `idle:` 前缀落库的**安静租约**，给轮次之外的维护写入用（迟到的 notice 落盘、记账、UI 动作后的保存、改名等）。它和正式租约一样排他（别人不能接管），但 checkpoint 与续租都不会摘掉前缀，列表行、`/v1/sessions/running` 与增量 `runningIds` 的 running / awaiting 投影都不算它——回答结束之后的维护写入不能重新点亮侧栏的运行灯。`warm` 与 `idle` 不能同时给。
 - `compaction` 取 `clear`、`strong` 或 `model`。手动压缩把精确结果、通知、显示用量和插件状态随 checkpoint 一次提交，按实际移除的行和分片写 `compaction_runs`。重复回执不会重复计数，压缩遇到版本冲突直接拒绝。独立 `/compact` 接口仍支持原地清理工具结果，占位分片为 `tool_result`。
 - 一次 HTTP 尝试使用一个随机 `X-Mica-Trace` UUID。客户端的 `session-cloud/request-timing` 记录超过一秒、传输失败或 HTTP 错误的尝试，包含准备、等待响应头与读取响应阶段。服务端慢请求日志记录收包、解码、编码、回包和字节数。`[write]` 的 `queueMs` 含 IPC 传输和排队，checkpoint 日志另列校验与哈希、预检、对象暂存、数据库阶段及变更条数。缺阶段不补算。正常 GET 长轮询在 30 秒内不报慢。
 

@@ -225,6 +225,9 @@ export function parseSessionEvents(raw) {
     ...(typeof raw.parentSessionId === 'string' && raw.parentSessionId.trim()
       ? { parentSessionId: raw.parentSessionId.trim() }
       : {}),
+    ...(typeof raw.forkedFromSessionId === 'string' && raw.forkedFromSessionId.trim()
+      ? { forkedFromSessionId: raw.forkedFromSessionId.trim() }
+      : {}),
     createdAtMs,
     updatedAtMs,
     turnState: normalizedTurnState(raw.turnState),

@@ -20,7 +20,7 @@
 - TUI 与 headless 在 `turn:before` 通过 `turnControl` 暴露本轮唯一的 `control(policy)`。回调绑定 owner 和运行标识，禁止旧回调中断下一轮。`AgentRuntime.run` 透传 `policy`。只有绑定的轮次缓存候选正文，收到 `continue` 走同一 lease 下的迭代检查点，已执行的工具不重放，答复和临时指引不入历史。真实出队后立即保留用户输入，只有 UI 与命令输入会触发 `steer`。中止验收时保留已结算的候选请求用量。
 
 - `LocalRuntimeController.submit()` 先 trim 并解析命令，再经 `input:received` guard hook 处理普通输入；未被处理的输入进入 turn。
-- 每个写 session 的 turn 必须通过 `SessionController.acquireTurnLease()` 取得并登记 turn lease，在 `refreshFromStore()` 之前获取；拿不到就拒绝。lease 必须在 `turn:after` 前释放，finally 保留幂等兜底。空闲辅助用量写回的租约与增量规则见 `storage.md`。
+- 每个写 session 的 turn 必须通过 `SessionController.acquireTurnLease()` 取得并登记 turn lease，在 `refreshFromStore()` 之前获取；拿不到就拒绝。lease 必须在 `turn:after` 前释放，finally 保留幂等兜底。空闲辅助用量写回的租约与增量规则见 `storage.md`。轮次之外的维护写入（`HeadlessTurnExecutor.runIdleMaintenance`、`SessionController.writeCurrentAsync`、子代理 usage 记账）走 `acquireRuntimeLease(…, { quiet: true })`：云端租约带 `idle: true` 记成安静租约（不进 running 投影、不点亮侧栏灯），本地模式仍是同一条 turn lease。
 - 保存顺序：`running` → 每次工具迭代 checkpoint → 成功 assistant + `completed`；失败/中止存 `error` / `aborted`。非 completed 会话在 `/resume` 标 `（uncompleted）`。
 - TUI 正文在屏幕上连续增长。迭代已保存的回复片段保留到下一次正式归档，期间即使插件另存 notice 也不丢失该片段；成功收尾不重复追加。外部只读观察使用同一保存边界和暂存的流式尾部（见 `storage.md`）。
 - turn 启动即保存本轮用户输入；headless 对**非 `system`** 的输入都写入（插件 `ctx.runtime.submit` 的一轮在客户端没有乐观气泡，不写就只剩回答），内容取 `displayText`，缺省用真正发给模型的输入。本轮跑完后原文进了 provider 历史，保存时用展示文本**就地替换**那一条（`mergeInFlightUserMessage`），不追加第二条；定位那条消息要按共享归一化（`comparableText`，纯媒体退回图片引用）比，不能按原文——compact 会把图片块换成 `[image omitted during compact]`，原文比对必然落空，那条副本就留在会话末尾（重开 APP 时表现为同一条用户消息渲染两遍）。
@@ -79,7 +79,7 @@
 - 每次提示词注入都有 XML 边界：项目文件各用 `<document source="…">`，插件只通过 `ctx.prompt.section()` 注入，由宿主生成 `<injection source="plugin" plugin="…" section="…">`；`system-prompt:build` 不再支持。正文允许语义 XML，动态数据必须转义；外层标签由宿主保留。子代理规则、角色与插件独立模型请求也分别包装，来源属性保持稳定，不含轮次随机值。
 - 段落会**每轮重渲染**，所以「随环境变化」的事实要自己控制代价与位置：没有内容就返回空串（`session-autonomy` 的 `concurrency` 段落在没有同 cwd 并发会话时是空的，平时不占 token），变化内容放 order 大的那一端，别把随进程/会话起落的内容塞进前缀，否则前面稳定的段落跟着一起让 prompt cache 失效。反过来，**也不必为了缓存把该更新的内容一直冻着**：只要避开「每轮都变」，按低频阈值更新是可以的（Thread 的快照就是按 `thread.md` 的 `meta.updatedAt` 判断：1 小时内不动，超过 1 小时下一轮开始前（`turn:before`）用最新文件替换）。**并发这类事实必须由宿主主动注入，不能只留一个工具等着模型「怀疑了才查」**：真实事故里主会话全程确信那些改动是自己的子代理写的，一次都没调用过 `session_peers`。
 - `AgentRuntime.setCapabilities()` 保存会话开关；prompt、工具定义与执行校验读同一份状态。未定制的会话跟随 `config.capabilityDefaults`，`resetCapabilitiesToDefaults()` 回到跟随默认。Skills 的开关是「默认注入」：关掉只是 `AgentRuntime.availableSkills()` 的过滤把这条 skill 从 `<skills>` 索引里去掉（`skill` 工具显式点名仍可加载，输入框 `/` 仍列出全部 skill），委派子代理的系统提示词取同一份 `availableSkills()`；工具与 MCP 的开关仍然是停用。
-- `createClientOptions()` 交出的 `toolFilter` 是「会话能力 ∩ 调用方过滤（子代理类型）∩ skill 门控」：注册时声明了 `{ skill }` 的插件工具，只有本会话加载过那条 skill（`skill` 工具执行时回调 `markSkillLoaded`）才进请求，`micaTools.getGateSkill()` 只回答归属、判定留在会话侧。工具列表本来就每迭代重拼，所以读完 skill 的**下一次迭代**就能看到它；加载状态只在内存里，恢复会话后重读一次即可。
+- `createClientOptions()` 交出的 `toolFilter` 是「会话能力 ∩ 调用方过滤（子代理类型）∩ skill 门控 ∩ 会话条件」：注册时声明了 `{ skill }` 的插件工具，只有本会话加载过那条 skill（`skill` 工具执行时回调 `markSkillLoaded`）才进请求，`micaTools.getGateSkill()` 只回答归属、判定留在会话侧；声明了 `{ available(owner) }` 的插件工具按本会话的 owner 求值，返回 false 时不进请求（例如 Thread 工具只在绑定 Thread 的会话里注入）。工具列表本来就每迭代重拼，所以读完 skill / 绑定模式后的**下一次迭代**就能看到它；skill 加载状态只在内存里，恢复会话后重读一次即可。
 - `AgentRuntime.inspectPrompt()` 通过单次来源渲染返回分段、完整预览与 `lastSent`，不修改真实发送存档。全局提示词控制由 `mica-config/promptControls.ts` 读取，每轮开始捕获并固定到该轮结束；空闲预览立即反映磁盘控制，工具迭代与请求重试不受轮中修改影响。无覆盖时提示词顺序和文本保持原样；段落顺序由 `orderPromptSections()`（`mica-common/promptControls.ts`）统一施加，`PromptControls.order` 为空即不重排，`system` 永远排在最前，未列入顺序表的段落（新插件注册的段落）排在已列出段落之后并保持原有相对顺序。
 
 ### 模型档位（effort）与上下文

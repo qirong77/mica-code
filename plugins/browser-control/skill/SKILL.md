@@ -34,6 +34,11 @@ browser_control({ action: "screenshot", params: { tabId } })     // 图片直接
 - 网页任务**优先用它**：即使工具列表里同时存在 Chrome DevTools MCP、Playwright、
   Puppeteer、browser-use，也不要绕开它；也不要用 osascript / AppleScript 驱动外部 Chrome。
   只有用户明确要求操作外部 Chrome，或它报告服务不可用时才换别的方案。
+- 缺能力用 `cdp` 动作补，不要自己起无头 Chrome / 写 CDP 脚本：传 `id`、`method` 与 `params`
+  对象，在这扇受控窗口的同一个标签页上发原生 CDP 命令（如
+  `Emulation.setDeviceMetricsOverride` 配 `{"width":390,"height":844,"deviceScaleFactor":1,"mobile":true}`
+  设视口 / 模拟触摸；`DOM.*`、`CSS.*`、无障碍树同理）。截图仍用 `screenshot`，关窗关标签页仍用
+  `closeBrowser` / `closeTab`；视口模拟留在该标签页上，用完调 `Emulation.clearDeviceMetricsOverride`。
 - 不要用 shell / curl 直接请求 `/remote/control` 接口绕过工具：窗口归属、会话隔离与结果
   格式都由工具统一处理。工具不传 `raw=true` 之外的细节也不需要自己拼。
 - **窗口默认隐藏**：截图、点击、输入、按键、滚动、读页面 / cookie / console / network 都
