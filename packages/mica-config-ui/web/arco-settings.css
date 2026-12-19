@@ -269,6 +269,14 @@ html[data-appearance='light'] :is(body.mica-arco-theme, .mica-config-ui) {
     --primary-7: from color-mix(in srgb, var(--mica-arco-accent-solid) 85%, #000) r g b;
   }
 
+  /* 次按钮（编辑 JSON / 重新加载 / 取消）字色用正文色：Arco 默认取 text-2，
+     浅色主题下灰底配灰字，整排动作看起来像被禁用了。 */
+  .arco-btn.arco-btn-secondary:not(.arco-btn-disabled):not(
+      :is(.arco-btn-status-danger, .arco-btn-status-success, .arco-btn-status-warning)
+    ) {
+    color: var(--mica-arco-text);
+  }
+
   .mica-arco-action:not(.mica-arco-action-accent):is(.arco-btn-text, .arco-btn-outline),
   .ui-button.arco-btn-text {
     --primary-5: from var(--color-text-1) r g b;
@@ -378,29 +386,30 @@ html[data-appearance='light'] :is(body.mica-arco-theme, .mica-config-ui) {
 
 /* The model list, history picker and usage report share a surface. Their host owns
    placement, scrolling and semantics: a read-only metric does not act like an option. */
-/* 浮层只有一套皮肤（Arco 的扁平风）：白底、1px 细边、6px 圆角、一层很淡的投影。
+/* 浮层只有一套皮肤（Arco 的扁平风）：白底、1px 细边、6px 圆角、一层贴着边缘的浅投影
+   （宁可靠细边撑轮廓，也不靠大扩散投影撑立体感）。
    动作菜单（`.mica-menu`）、选择器 / 用量卡（`.mica-picker-surface`）、模型面板都取这一份，
    不要在调用处再各写一套边框、圆角与阴影。 */
 .mica-menu,
 :is(body.mica-arco-theme, .mica-config-ui) .mica-picker-surface {
-  --popup-shadow: 18%;
+  --popup-shadow: 12%;
   box-sizing: border-box;
   border: 1px solid var(--mica-arco-line);
   border-radius: 6px;
   background: var(--mica-arco-bg);
   color: var(--mica-arco-text);
-  box-shadow: 0 6px 18px -6px color-mix(in srgb, var(--color-black) var(--popup-shadow), transparent);
+  box-shadow: 0 2px 6px -2px color-mix(in srgb, var(--color-black) var(--popup-shadow), transparent);
   font-size: 13px;
   line-height: 20px;
 }
 
-/* 亮色下白底面板本来就「跳」，阴影再收一档；暗色留 18%，否则浮层和底色糊在一起。 */
+/* 亮色下白底面板本来就「跳」，阴影再收一档；暗色留 12%，否则浮层和底色糊在一起。 */
 html[data-appearance='light'] .mica-picker-surface {
-  --popup-shadow: 12%;
+  --popup-shadow: 6%;
 }
 
 html[data-appearance='light'] .mica-menu {
-  --popup-shadow: 12%;
+  --popup-shadow: 6%;
 }
 
 .mica-picker-row {
@@ -455,6 +464,108 @@ html[data-appearance='light'] .mica-menu {
 
 @media (pointer: coarse) {
   .mica-picker-row:where(button, [role='option']) { min-height: 36px; }
+}
+
+/* Arco Select 的弹层统一到同一套浮层皮肤（.mica-picker-surface / .mica-menu）：
+   画布底、细描边、8px 圆角、轻投影；选项 28px 高、13px 字，悬浮只换底，
+   选中行用 active 色 + 右侧强调色勾，不再用 14px/36px 的整行灰块。 */
+:where(body.mica-arco-theme, .mica-config-ui) .arco-select-popup {
+  --popup-shadow: 12%;
+  box-sizing: border-box;
+  padding: 4px;
+  border: 1px solid var(--mica-arco-line-soft);
+  border-radius: 8px;
+  background: var(--mica-arco-bg);
+  color: var(--mica-arco-text);
+  box-shadow: 0 2px 6px -2px color-mix(in srgb, var(--color-black) var(--popup-shadow), transparent);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+html[data-appearance='light'] :where(body.mica-arco-theme, .mica-config-ui) .arco-select-popup {
+  --popup-shadow: 6%;
+}
+
+:where(body.mica-arco-theme, .mica-config-ui) .arco-select-popup .arco-select-popup-inner {
+  max-height: 240px;
+}
+
+:where(body.mica-arco-theme, .mica-config-ui) .arco-select-popup .arco-select-option {
+  position: relative;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--mica-arco-text);
+  font-size: 13px;
+  line-height: 28px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  transition: background 80ms ease;
+}
+
+:where(body.mica-arco-theme, .mica-config-ui)
+  .arco-select-popup
+  .arco-select-option-hover:not(.arco-select-option-selected) {
+  background: var(--mica-arco-raised);
+  color: var(--mica-arco-text);
+}
+
+:where(body.mica-arco-theme, .mica-config-ui) .arco-select-popup .arco-select-option-selected {
+  padding-right: 28px;
+  background: var(--mica-arco-active);
+  color: var(--mica-arco-text);
+  font-weight: 500;
+}
+
+:where(body.mica-arco-theme, .mica-config-ui) .arco-select-popup .arco-select-option-selected::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  right: 8px;
+  width: 12px;
+  height: 12px;
+  transform: translateY(-50%);
+  background-color: var(--mica-arco-accent);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.4 6.3 4.9 8.7 9.6 3.5' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.4 6.3 4.9 8.7 9.6 3.5' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+}
+
+:where(body.mica-arco-theme, .mica-config-ui)
+  .arco-select-popup
+  .arco-select-option-disabled:not(.arco-select-option-selected) {
+  background: transparent;
+  color: var(--mica-arco-text-disabled);
+}
+
+:where(body.mica-arco-theme, .mica-config-ui)
+  .arco-select-popup
+  .arco-select-option-disabled.arco-select-option-selected::after {
+  display: none;
+}
+
+:where(body.mica-arco-theme, .mica-config-ui) .arco-select-popup .arco-select-group-title {
+  padding: 8px 8px 2px;
+  color: var(--mica-arco-text-faint);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+:where(body.mica-arco-theme, .mica-config-ui) .arco-select-popup .arco-select-group-title:first-child {
+  padding-top: 4px;
+}
+
+:where(body.mica-arco-theme, .mica-config-ui) .ui-select-empty {
+  padding: 6px 8px;
+  color: var(--mica-arco-text-soft);
+  font-size: 13px;
+  line-height: 1.5;
 }
 
 /* Shared action menus are also used by iframe portals outside the settings scope. */
@@ -725,7 +836,76 @@ html[data-appearance='light'] .mica-menu {
   }
 
   .arco-alert.ui-alert {
-    font-size: var(--text-body);
+    /* 设置页的提示条与卡片共用一套表面：细描边、8px 圆角、按语义色混出的淡底；
+       图标收小，文字落到辅助正文尺寸，不让一条报错压过页面标题。 */
+    align-items: flex-start;
+    padding: 10px 12px;
+    border: 1px solid color-mix(in srgb, var(--mica-arco-danger) 28%, var(--mica-arco-line));
+    border-radius: var(--radius-lg, 8px);
+    background: color-mix(in srgb, var(--mica-arco-danger) 7%, var(--mica-arco-panel));
+    font-size: 13px;
+    line-height: 1.55;
+  }
+
+  .arco-alert.ui-alert .arco-alert-icon-wrapper {
+    height: 20px;
+    margin-right: 8px;
+  }
+
+  .arco-alert.ui-alert .arco-alert-icon-wrapper svg {
+    font-size: 14px;
+  }
+
+  /* 设置页里的表单控件要有边界：Arco 默认给的是「填充色 + 透明边框」，而分组卡片
+     本身就是灰底，亮色主题里两者只差几个色阶，输入框和下拉框几乎看不出边。
+     改成画布底 + 1px 描边，悬浮加深，聚焦走主题强调色；禁用态保留 Arco 原样。 */
+  :is(
+    .arco-input:not(.arco-input-disabled):not(.arco-input-inner-wrapper .arco-input),
+    .arco-textarea:not(.arco-textarea-disabled),
+    .arco-select:not(.arco-select-disabled) .arco-select-view
+  ) {
+    border: 1px solid var(--mica-arco-line);
+    background: var(--mica-arco-bg);
+  }
+
+  :is(
+    .arco-input:not(.arco-input-disabled):not(.arco-input-inner-wrapper .arco-input),
+    .arco-textarea:not(.arco-textarea-disabled),
+    .arco-select:not(.arco-select-disabled) .arco-select-view
+  ):hover {
+    border-color: var(--mica-arco-line-strong);
+  }
+
+  :is(
+    .arco-input:not(.arco-input-disabled):not(.arco-input-inner-wrapper .arco-input),
+    .arco-textarea:not(.arco-textarea-disabled),
+    .arco-select:not(.arco-select-disabled) .arco-select-view
+  ):focus,
+  :is(
+      .arco-input:not(.arco-input-disabled):not(.arco-input-inner-wrapper .arco-input),
+      .arco-textarea:not(.arco-textarea-disabled)
+    ):focus-within,
+  .arco-select.arco-select-focused:not(.arco-select-disabled) .arco-select-view,
+  .arco-select.arco-select-focused:not(.arco-select-disabled) .arco-select-view:hover {
+    border-color: var(--mica-arco-accent);
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--mica-arco-accent) 26%, transparent);
+  }
+
+  /* Input.Password 这类带前后缀的控件把边框画在外层 inner-wrapper 上；
+     内层 input 已经排除了描边，这里给 wrapper 同样的表面与聚焦态，
+     避免聚焦时内外各画一圈蓝框。 */
+  .arco-input-inner-wrapper:not(.arco-input-inner-wrapper-disabled):not(.arco-input-inner-wrapper-error) {
+    border: 1px solid var(--mica-arco-line);
+    background: var(--mica-arco-bg);
+  }
+
+  .arco-input-inner-wrapper:not(.arco-input-inner-wrapper-disabled):not(.arco-input-inner-wrapper-error):hover {
+    border-color: var(--mica-arco-line-strong);
+  }
+
+  .arco-input-inner-wrapper-focus:not(.arco-input-inner-wrapper-disabled):not(.arco-input-inner-wrapper-error) {
+    border-color: var(--mica-arco-accent);
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--mica-arco-accent) 26%, transparent);
   }
 
   .arco-empty.ui-empty {

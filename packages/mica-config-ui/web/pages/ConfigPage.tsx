@@ -218,7 +218,7 @@ export function ConfigPage() {
                   : '至少需要一个服务商才能发送消息'
               }
               actions={
-                <Button icon={<AddIcon size={15} />} onClick={addProvider}>
+                <Button type="primary" icon={<AddIcon size={15} />} onClick={addProvider}>
                   添加服务商
                 </Button>
               }

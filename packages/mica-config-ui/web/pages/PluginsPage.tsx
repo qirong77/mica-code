@@ -341,11 +341,13 @@ function PluginCatalog({
               </button>
             ))}
           </div>
+          {/* 「全部」页签已经写着「全部 N」，下面再放一条同名小节标题只是重复。 */}
           <PluginSection
             title={selected.label}
             description={
               category === 'user' ? `装在 ${details?.root ?? '$MICA_HOME/plugins'} 下的插件目录` : selected.description
             }
+            showHead={category !== 'all'}
             plugins={visible}
             total={categoryPlugins.length}
             emptyText={filter ? '此分类没有匹配的插件' : category === 'user' ? '还没有安装用户插件' : '此分类暂无插件'}
@@ -364,6 +366,7 @@ function PluginCatalog({
 function PluginSection({
   title,
   description,
+  showHead = true,
   plugins,
   total,
   emptyText,
@@ -375,6 +378,7 @@ function PluginSection({
 }: {
   title: string;
   description: string;
+  showHead?: boolean;
   plugins: ConfigWebPlugin[];
   total: number;
   emptyText: string;
@@ -386,15 +390,17 @@ function PluginSection({
 }) {
   return (
     <section className="plugin-section">
-      <header className="plugin-section-head">
-        <div className="plugin-section-copy">
-          <h2>
-            {title}
-            <span className="plugin-section-count">{plugins.length}</span>
-          </h2>
-          <p>{description}</p>
-        </div>
-      </header>
+      {showHead ? (
+        <header className="plugin-section-head">
+          <div className="plugin-section-copy">
+            <h2>
+              {title}
+              <span className="plugin-section-count">{plugins.length}</span>
+            </h2>
+            <p>{description}</p>
+          </div>
+        </header>
+      ) : null}
       {plugins.length === 0 ? (
         <div className="plugin-section-empty">
           {emptyText}
@@ -839,7 +845,7 @@ export function PluginActionsGroup({
               {note}
             </span>
             <Button
-              variant={action.tone === 'primary' ? 'primary' : action.tone === 'danger' ? 'danger' : 'default'}
+              variant={action.tone === 'primary' ? 'accent' : action.tone === 'danger' ? 'danger' : 'default'}
               loading={running === action.key}
               disabled={plugin.state !== 'enabled' || running !== null}
               title={note || undefined}
@@ -945,7 +951,7 @@ function PluginAttentionBar({
         ) : null}
       </span>
       {action ? (
-        <Button variant="primary" loading={running} onClick={() => void run()}>
+        <Button variant="accent" loading={running} onClick={() => void run()}>
           {action.label}
         </Button>
       ) : null}

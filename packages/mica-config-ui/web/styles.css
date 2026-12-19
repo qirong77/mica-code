@@ -67,6 +67,12 @@
   /* 单行控件（输入框 / 分段按钮 / 行内小按钮）共用这一个高度。
      一处改动就同步整页：同桌摆放的控件高度不一致，读起来就是没对齐。 */
   --control-h: 28px;
+
+  /* 共享卡片表面：分组卡片、左右分栏面板、插件卡、主题卡、统计/时间线卡都取这一份，
+     与普通次按钮（--panel-muted + --radius-sm）对齐——灰底、2px 圆角、不画外框；
+     不要再在单个组件里各写一套底色与圆角。 */
+  --card-bg: var(--panel-muted);
+  --card-radius: var(--radius-sm);
   width: 100%;
   height: 100%;
   min-height: 0;
@@ -336,9 +342,9 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
     min-width: 0;
     min-height: 0;
     flex-direction: column;
-    gap: 12px;
+    gap: 8px;
     overflow: hidden;
-    padding: 14px 10px 12px;
+    padding: 12px 10px 10px;
     border-right: 1px solid var(--line);
     background: var(--sidebar-bg);
   }
@@ -347,19 +353,18 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 4px 0;
+    padding: 2px 0;
   }
 
   /* 回到应用：设置页在桌面端是整页打开的一层，顶上必须有一个出口。 */
   .sidebar-back {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: 6px;
     align-self: flex-start;
-    height: 26px;
-    margin-bottom: 2px;
-    padding: 0 8px 0 5px;
-    border: 1px solid transparent;
+    height: 28px;
+    padding: 0 10px;
+    border: 0;
     border-radius: var(--radius-md);
     background: transparent;
     color: var(--text-soft);
@@ -369,19 +374,19 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
   }
 
   .sidebar-back:hover {
-    background: var(--panel);
+    background: var(--panel-muted);
     color: var(--text);
   }
 
   .brand-mark {
     display: block;
-    width: 26px;
-    height: 26px;
+    width: 24px;
+    height: 24px;
     flex: 0 0 auto;
   }
 
   .brand {
-    font-size: 15px;
+    font-size: 14px;
     font-weight: 650;
     line-height: 1.1;
     letter-spacing: -0.01em;
@@ -389,7 +394,7 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
 
   .nav-menu {
     display: grid;
-    gap: 3px;
+    gap: 2px;
     /* 导航自己滚：底部提示条要一直贴在左下角，不能跟着列表滚走。 */
     min-height: 0;
     overflow-y: auto;
@@ -398,68 +403,85 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
 
   .nav-group {
     display: grid;
-    gap: 3px;
+    gap: 2px;
   }
 
-  /* 组间靠留白区分，不加分隔线：11 个入口分成 5 组后再画线就和每个入口的
-     选中边框撞在一起，整列看起来全是框。 */
+  /* 组间靠留白区分，不加分隔线：入口多了以后再画线，整列看起来全是框。 */
   .nav-group + .nav-group {
-    margin-top: 8px;
+    margin-top: 10px;
   }
 
   .nav-group-label {
-    padding: 0 9px 1px;
+    padding: 0 10px 2px;
     color: var(--text-faint);
-    font-size: 11px;
+    font-size: 10.5px;
     font-weight: 600;
-    letter-spacing: 0.05em;
-    line-height: 1.6;
+    letter-spacing: 0.06em;
+    line-height: 1.5;
     text-transform: uppercase;
   }
 
+  /* 与主界面左上角的入口同一套行语言：28px 高、13px 字、14px 图标位，
+     选中只换底色与字重，不画描边方框（描边框会和卡片边框撞在一起）。 */
   .nav-item {
     width: 100%;
-    min-height: 32px;
+    min-height: 28px;
     display: grid;
-    grid-template-columns: 16px minmax(0, 1fr);
+    grid-template-columns: 14px minmax(0, 1fr);
     align-items: center;
     gap: 8px;
-    padding: 0 9px;
-    border: 1px solid transparent;
+    padding: 0 10px;
+    border: 0;
     border-radius: var(--radius-md);
     background: transparent;
-    color: var(--text-soft);
+    color: var(--text);
     text-align: left;
     cursor: pointer;
-    font-size: var(--text-body);
+    font-size: 13px;
     font-weight: 500;
     transition:
       background 100ms ease,
-      border-color 100ms ease,
       color 100ms ease;
   }
 
   .nav-item:hover {
-    background: var(--panel);
-    color: var(--text);
+    background: var(--panel-muted);
   }
 
   .nav-item-active {
-    border-color: var(--line);
-    background: var(--panel);
+    background: var(--panel-hover);
     color: var(--text);
+    font-weight: 600;
+  }
+
+  /* 键盘焦点（:focus-visible）沿用全局 1px 描边时，选中行会被看成一个方框，
+     和刚去掉的旧选中样式撞在一起；导航行的焦点改用强调色文字 + 图标表示。 */
+  .nav-item:focus-visible {
+    outline: none;
+    background: var(--panel-muted);
+  }
+
+  .nav-item-active:focus-visible {
+    background: var(--panel-hover);
+  }
+
+  .nav-item:focus-visible .nav-label,
+  .nav-item:focus-visible .nav-icon {
+    color: var(--accent);
+    opacity: 1;
   }
 
   .nav-icon {
-    width: 16px;
-    height: 16px;
+    width: 14px;
+    height: 14px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     color: currentColor;
-    opacity: 0.86;
+    opacity: 0.7;
   }
 
+  .nav-item:hover .nav-icon,
   .nav-item-active .nav-icon {
     color: var(--text);
     opacity: 1;
@@ -467,7 +489,14 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
 
   .nav-label {
     min-width: 0;
-    font-size: var(--text-body);
+    font-size: 13px;
+    /* 按钮本体上的 `font: inherit` 通用规则（特异性更高）会盖掉 .nav-item 的字重，
+       所以字重直接写在标签这一层。 */
+    font-weight: 500;
+    line-height: 1.4;
+  }
+
+  .nav-item-active .nav-label {
     font-weight: 600;
   }
 
@@ -477,7 +506,7 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
     align-items: center;
     gap: 6px;
     margin-top: auto;
-    padding: 9px 9px 0;
+    padding: 10px 10px 0;
     border-top: 1px solid var(--line-soft);
     color: var(--text-faint);
     font-size: 11px;
@@ -499,7 +528,7 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
     min-width: 0;
     min-height: 0;
     overflow: hidden;
-    padding: 18px 28px 22px;
+    padding: 16px 26px 20px;
     background: var(--bg);
   }
 
@@ -690,8 +719,9 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
   .editor-host {
     overflow: hidden;
     border: 1px solid var(--line);
-    border-radius: var(--radius-lg);
-    background: var(--panel);
+    /* 编辑器是「大号输入框」：跟输入框、下拉共用画布底 + 1px 细边 + 2px 圆角。 */
+    border-radius: var(--radius-sm);
+    background: var(--bg);
   }
 
   .detail-body {
@@ -700,9 +730,9 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
 
   .simple-card,
   .ui-empty-wrap {
-    border: 1px solid var(--line);
-    border-radius: var(--radius-lg);
-    background: var(--panel);
+    border: 0;
+    border-radius: var(--card-radius);
+    background: var(--card-bg);
   }
 
   .collapsible-card {
@@ -749,9 +779,9 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
   .settings-group {
     min-width: 0;
     overflow: hidden;
-    border: 1px solid var(--line);
-    border-radius: var(--radius-lg);
-    background: var(--panel);
+    border: 0;
+    border-radius: var(--card-radius);
+    background: var(--card-bg);
   }
 
   .settings-group-head {
@@ -891,9 +921,10 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
     gap: 9px;
     min-width: 0;
     padding: 9px;
-    border: 1px solid var(--line);
-    border-radius: var(--radius-lg);
-    background: var(--panel-muted);
+    /* 基础态与其它卡片同表面；透明边框只给选中态的 accent 描边留位置。 */
+    border: 1px solid transparent;
+    border-radius: var(--card-radius);
+    background: var(--card-bg);
     color: var(--text);
     cursor: pointer;
     text-align: left;
@@ -911,7 +942,7 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
   .theme-card-active,
   .theme-card-active:hover {
     border-color: var(--accent);
-    background: color-mix(in srgb, var(--accent) 7%, var(--panel));
+    background: color-mix(in srgb, var(--accent) 7%, var(--card-bg));
   }
 
   .theme-card-preview,
@@ -1082,9 +1113,9 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
     height: 100%;
     min-height: 0;
     overflow: hidden;
-    border: 1px solid var(--line);
-    border-radius: var(--radius-lg);
-    background: var(--panel);
+    border: 0;
+    border-radius: var(--card-radius);
+    background: var(--card-bg);
   }
 
   /* 列表栏压暗一档（复用画布色），详情面才显得是「被选中的那一块」，不用再加一层边框。 */
@@ -1484,9 +1515,9 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
   .role-editor-pane {
     min-width: 0;
     min-height: 0;
-    border: 1px solid var(--line);
-    border-radius: var(--radius-lg);
-    background: var(--panel);
+    border: 0;
+    border-radius: var(--card-radius);
+    background: var(--card-bg);
   }
 
   .role-list {
@@ -1658,9 +1689,9 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
   .ui-empty-wrap {
     display: grid;
     place-items: center;
-    min-height: 240px;
-    padding: 24px;
-    border-radius: var(--radius-lg);
+    min-height: 176px;
+    padding: 20px;
+    border-radius: var(--card-radius);
   }
 
   .ui-empty {
@@ -2326,9 +2357,9 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
     min-height: 0;
     gap: 6px;
     padding: 7px;
-    border: 1px solid var(--line);
-    border-radius: var(--radius-md);
-    background: var(--panel);
+    border: 0;
+    border-radius: var(--card-radius);
+    background: var(--card-bg);
   }
 
   .prompt-rail-head {
@@ -4102,7 +4133,7 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
   .plugin-catalog {
     display: grid;
     align-content: start;
-    gap: 22px;
+    gap: 18px;
   }
 
   /* 目录的工具条：左边一句规模说明，右边搜索框。与页头分开一层，滚动时不跟着重复。 */
@@ -4200,7 +4231,7 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
     gap: 4px;
     padding: 18px 14px;
     border: 1px dashed var(--line);
-    border-radius: var(--radius-lg);
+    border-radius: var(--card-radius);
     color: var(--text-faint);
     font-size: var(--text-aux);
     line-height: 1.6;
@@ -4218,9 +4249,10 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
   .plugin-card {
     position: relative;
     width: 100%;
-    border: 1px solid var(--line);
-    border-radius: var(--radius-lg);
-    background: var(--panel);
+    /* 基础态与其它卡片同表面；透明边框留给 hover / focus-within 的描边。 */
+    border: 1px solid transparent;
+    border-radius: var(--card-radius);
+    background: var(--card-bg);
     transition:
       border-color 110ms ease,
       background 110ms ease,
@@ -4233,7 +4265,7 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
     background: var(--panel-hover);
     /* 抬起 1px：整片网格里鼠标停在哪张卡上一眼就能看出，又不会让相邻卡片跟着位移。 */
     transform: translateY(-1px);
-    box-shadow: 0 6px 16px rgb(0 0 0 / 16%);
+    box-shadow: 0 2px 6px -2px rgb(0 0 0 / 12%);
   }
 
   .plugin-card:focus-within {
@@ -4554,9 +4586,9 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
     place-items: center;
     width: 44px;
     height: 44px;
-    border: 1px solid var(--line);
-    border-radius: var(--radius-lg);
-    background: var(--panel);
+    border: 0;
+    border-radius: var(--card-radius);
+    background: var(--card-bg);
     color: var(--text);
   }
 
@@ -5041,9 +5073,9 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
     display: grid;
     gap: 2px;
     padding: 10px 12px;
-    border: 1px solid var(--line);
-    border-radius: 6px;
-    background: var(--panel-muted);
+    border: 0;
+    border-radius: var(--card-radius);
+    background: var(--card-bg);
   }
 
   .perf-stat-value {
@@ -5142,8 +5174,8 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
     gap: 1px;
     height: 96px;
     padding: 6px 8px;
-    border: 1px solid var(--line);
-    border-radius: 6px;
+    border: 0;
+    border-radius: var(--card-radius);
     background: var(--panel-inset);
   }
 
@@ -5481,6 +5513,15 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
 .capability-card > .settings-group {
   border: 0;
   border-radius: 0;
+}
+
+/* 能力页本身就是一张 simple-card：页签下的空态（提示词控制等）只做留白，
+   不再套一层描边卡片，否则看起来像卡片里嵌了一张卡片。 */
+.capability-card .ui-empty-wrap {
+  min-height: 200px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
 }
 
 .prompt-control-list {
@@ -6082,9 +6123,9 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
   flex-direction: column;
   gap: 10px;
   padding: 12px 14px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
-  background: var(--panel);
+  border: 0;
+  border-radius: var(--card-radius);
+  background: var(--card-bg);
 }
 
 /* 结论先行：一句话说清时间花在哪，下面的条与列表都是它的细节。 */

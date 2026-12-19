@@ -162,7 +162,7 @@ export function SkillsPage() {
         <div className="toolbar">
           <SaveStatus saving={autoSave.saving} saved={autoSave.status === 'saved'} />
           <Button icon={<RefreshIcon size={15} />} title="重新加载" onClick={() => void load()} loading={loading} disabled={busy} />
-          <Button icon={<AddIcon size={15} />} disabled={busy} onClick={() => void addSkill()}>
+          <Button variant="accent" icon={<AddIcon size={15} />} disabled={busy} onClick={() => void addSkill()}>
             新建
           </Button>
           {selectedSkill?.editable ? (

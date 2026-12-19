@@ -193,7 +193,7 @@ export function RolesPage() {
         <div className="toolbar">
           <SaveStatus saving={autoSave.saving} saved={autoSave.status === 'saved'} />
           <Button icon={<RefreshIcon size={15} />} title="重新加载" onClick={() => void load()} loading={loading} disabled={busy} />
-          <Button icon={<AddIcon size={15} />} disabled={busy} onClick={() => void addRole()}>
+          <Button variant="accent" icon={<AddIcon size={15} />} disabled={busy} onClick={() => void addRole()}>
             新建
           </Button>
           {editable ? (

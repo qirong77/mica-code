@@ -13,21 +13,26 @@ html[data-appearance='light'] {
 }
 .chat-detail-reading .chat-modal-header {
   align-items: flex-start;
-  padding: 16px var(--detail-inset) 14px;
+  padding: 14px var(--detail-inset) 14px;
   background: transparent;
 }
 .chat-detail-reading .chat-modal-header:has(+ .chat-modal-meta) {
   border-bottom: 0;
-  padding-bottom: 8px;
+  padding-bottom: 4px;
 }
 .chat-detail-reading .chat-modal-mark {
+  width: 22px;
   height: 26px;
   background: transparent;
   color: var(--color-fg-muted);
 }
+.chat-detail-reading .chat-modal-mark svg {
+  width: 16px;
+  height: 16px;
+}
 .chat-detail-reading .chat-modal-heading {
   display: grid;
-  gap: 4px;
+  gap: 2px;
 }
 .chat-detail-reading .chat-modal-title {
   min-width: 0;
@@ -47,12 +52,19 @@ html[data-appearance='light'] {
 .chat-detail-reading .chat-modal-actions .chat-modal-close {
   width: 28px;
   height: 28px;
+  /* 与标题行（26px）垂直居中对齐 */
+  margin-top: -1px;
 }
 .chat-detail-reading .chat-modal-meta {
   padding: 0 var(--detail-inset) 12px;
   background: transparent;
   color: var(--color-fg-muted);
   font-size: 12px;
+}
+/* 标题前有图标时，meta 行让出图标列（22px + 10px gap），与标题、副标题同一左边缘；
+   否则 meta 贴在图标下面，三段文字的左边缘呈锯齿。 */
+.chat-detail-reading .chat-modal-header:has(> .chat-modal-mark) + .chat-modal-meta {
+  padding-left: calc(var(--detail-inset) + 32px);
 }
 .chat-detail-reading .chat-modal-body {
   padding: 16px var(--detail-inset) 20px;

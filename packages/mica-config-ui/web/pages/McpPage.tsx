@@ -218,7 +218,7 @@ export function McpPage() {
                   : '还没有 MCP server：本地进程填命令，HTTP 填端点地址'
               }
               actions={
-                <Button icon={<AddIcon size={15} />} onClick={addServer}>
+                <Button variant="accent" icon={<AddIcon size={15} />} onClick={addServer}>
                   添加 server
                 </Button>
               }
