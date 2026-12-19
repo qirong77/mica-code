@@ -3491,8 +3491,8 @@ export default function App({ takeInitialPreview } = {}) {
             inert={isMobile && !sessionsOpen}
             className={
               isMobile
-                ? `safe-top safe-bottom absolute inset-y-0 left-0 z-[9100] flex w-[86vw] max-w-[330px] min-w-0 flex-col overflow-hidden border-r border-line bg-panel shadow-2xl transition-transform duration-200 ${
-                    sessionsOpen ? 'translate-x-0' : '-translate-x-full'
+                ? `safe-top safe-bottom absolute inset-y-0 left-0 z-[9100] flex w-[86vw] max-w-[330px] min-w-0 flex-col overflow-hidden border-r border-line bg-panel transition-transform duration-200 ${
+                    sessionsOpen ? 'translate-x-0 shadow-2xl' : '-translate-x-full'
                   }`
                 : `safe-top safe-bottom relative flex min-w-0 flex-col overflow-hidden border-r border-line bg-panel ${sidebarCollapsed ? 'invisible pointer-events-none border-r-0' : ''}`
             }

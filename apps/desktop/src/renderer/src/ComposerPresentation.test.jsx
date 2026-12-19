@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { parse } from '@babel/parser'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { ComposerTags, MobileComposerChoices } from './ComposerPickers'
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8')
 const chat = read('./ChatView.jsx')
@@ -71,15 +73,44 @@ describe('composer presentation', () => {
     expect(mobileRule('.chat-workspace-toolbar')).toContain('overflow: auto hidden')
     expect(mobileRule('.composer-execute-tools')).toContain('flex-wrap: nowrap')
     expect(mobileRule('.composer-execute-tools > :not(.composer-model-picker)')).toContain('flex: none')
-    // 手机一行装不下胶囊 + 模型 + 用量 + 发送：插件小标签（Thread 等）自己占一行，
-    // 模型名和用量不再被挤成省略号。
-    expect(mobileRule('.chat-composer-actions')).toContain('flex-wrap: wrap')
-    expect(mobileCss).toContain('.main-chat.is-mobile .composer-input-tools:has(.composer-mode-tag)')
-    expect(mobileCss).toContain(
-      '.main-chat.is-mobile .composer-input-tools .composer-mode-tag'
-    )
-    // 移动端控件高度收一档：44px 配 13px 字号时胶囊显得又高又空。
+    expect(mobileRule('.chat-composer-actions')).toContain('flex-wrap: nowrap')
     expect(mobileRule('.chat-composer-actions')).toContain('--chat-control-height: 36px')
+    expect(mobileRule('.composer-context')).toContain('overflow: auto hidden')
+    const input = chat.slice(chat.indexOf('className={`chat-composer '), chat.indexOf('<ChatComposer\n'))
+    expect(input).toContain('{isMobile && contextTags}')
+    expect(chat).toContain('{!isMobile && contextTags}')
+  })
+
+  test('only renders selected mobile context, with a read-only role and actionable plugin labels', () => {
+    const tags = [{ panel: { id: 'project', label: '项目' }, tag: { label: '移动版' } }]
+    const render = (props) => renderToStaticMarkup(<ComposerTags isMobile role="default" tags={[]} {...props} />)
+    expect(render({})).toBe('')
+    expect(render({ role: '设计师' })).not.toContain('<button')
+    expect(render({ tags })).not.toContain('composer-role-tag')
+    const both = render({ role: '设计师', tags, openPanel: 'project' })
+    expect(both).toContain('设计师')
+    expect(both).toContain('aria-label="项目 · 移动版"')
+    expect(both).toContain('aria-expanded="true"')
+    expect(both.match(/<button/g)).toHaveLength(1)
+    const desktop = render({ isMobile: false, role: '设计师', tags })
+    expect(desktop).not.toContain('composer-context')
+    expect(desktop).not.toContain('设计师')
+    expect(desktop).toContain('移动版')
+  })
+
+  test('mobile choices expose back, selected and disabled states, search and empty states', () => {
+    const render = (props) => renderToStaticMarkup(<MobileComposerChoices title="选择角色" items={[]} {...props} />)
+    const fixed = render({ items: [{ key: 'a', label: '设计师', hint: '已固定', selected: true, disabled: true }] })
+    expect(fixed).toContain('aria-label="返回更多操作"')
+    expect(fixed).toContain('aria-label="关闭选择"')
+    expect(fixed).toMatch(/<button(?=[^>]*aria-checked="true")(?=[^>]*disabled)/)
+    expect(fixed).toContain('已固定')
+    expect(fixed).not.toContain('搜索选项')
+    const items = Array.from({ length: 8 }, (_, index) => ({ label: `角色 ${index}` }))
+    expect(render({ items })).toContain('搜索选项')
+    expect(render({ loading: true })).toContain('正在加载')
+    expect(render({ error: '读取失败' })).toContain('读取失败')
+    expect(render({})).toContain('暂时没有可选项')
   })
 
   test('names the capability filters Skill and MCP only (no Mode filter)', () => {

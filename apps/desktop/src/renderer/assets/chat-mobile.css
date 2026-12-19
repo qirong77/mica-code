@@ -168,25 +168,77 @@
   min-width: 40px;
   border-radius: 10px;
   padding-inline: 8px;
-  color: var(--color-fg-soft);
+  color: var(--color-fg-muted);
 }
 
 .main-chat.is-mobile .chat-workspace-toolbar .chat-context-action {
   width: 40px;
+  margin-inline-start: auto;
   justify-content: center;
   padding: 0;
 }
 
 .main-chat.is-mobile .chat-composer {
   border-radius: 20px;
-  padding: 3px 6px 6px;
+  padding: 4px 8px 8px;
+}
+
+/* 已选上下文紧贴输入文字。长名称在各自的标签内省略，更多插件仍可横向滑动。 */
+.main-chat.is-mobile .composer-context {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 2px 0;
+  overflow: auto hidden;
+  scrollbar-width: none;
+  overscroll-behavior-inline: contain;
+}
+
+.main-chat.is-mobile .composer-context .composer-mode-tag {
+  flex: 0 1 auto;
+  max-width: 100%;
+  height: 32px;
+  gap: 5px;
+  padding-inline: 9px 7px;
+  border-radius: 9px;
+  color: var(--color-fg-soft);
+  font: 500 13px/18px var(--reading-font);
+  touch-action: manipulation;
+}
+
+.main-chat.is-mobile .composer-context .composer-role-tag {
+  padding-inline-end: 10px;
+  background: var(--color-accent-subtle);
+  color: var(--color-fg-strong);
+  cursor: default;
+}
+
+.main-chat.is-mobile .composer-context .composer-role-tag:not(:only-child) {
+  flex-shrink: 0;
+  max-width: 44%;
+}
+
+.main-chat.is-mobile .composer-context:has(> :nth-child(3)) button {
+  flex-shrink: 0;
+  max-width: 70%;
+}
+
+.main-chat.is-mobile .composer-role-tag svg {
+  color: var(--color-accent);
+}
+
+.main-chat.is-mobile .composer-context button > svg:last-child {
+  color: var(--color-fg-muted);
+  margin-inline-start: -2px;
 }
 
 .main-chat.is-mobile .chat-composer-input > textarea {
   min-height: 46px;
   max-height: clamp(44px, 25cqb, 174px);
-  padding: 9px 9px 6px;
+  padding: 10px 7px 7px;
   font-size: max(16px, var(--chat-text-size));
+  font-weight: 400;
   line-height: 1.45;
   overscroll-behavior: contain;
   scroll-padding-block: 6px;
@@ -203,13 +255,11 @@
 }
 
 .main-chat.is-mobile .chat-composer-actions {
-  /* 44px 配 13px 字号时胶囊显得又高又空；36px + 14px 字读起来才比例合适。 */
   --chat-control-height: 36px;
-  gap: 4px;
+  position: relative;
+  gap: 6px;
   font-size: 14px;
-  /* 插件小标签（胶囊）出现时自己占一行，见下方 input-tools 的规则。 */
-  flex-wrap: wrap;
-  row-gap: 6px;
+  flex-wrap: nowrap;
 }
 
 .main-chat.is-mobile .composer-input-tools {
@@ -219,33 +269,8 @@
 }
 
 .main-chat.is-mobile .chat-composer-more {
+  position: static;
   flex: none;
-}
-
-/* 手机一行装不下「胶囊 + 模型 + 用量 + 发送」：绑定了 Thread 等插件小标签时让
-   「+」和胶囊独占一行，模型 / 用量 / 发送留在下一行走满宽度。否则 220px 的胶囊
-   会把模型名和用量挤成「d…」「37…」这种看不见的省略号。 */
-.main-chat.is-mobile .composer-input-tools:has(.composer-mode-tag) {
-  flex: 1 0 100%;
-  min-width: 0;
-  gap: 6px;
-}
-
-.main-chat.is-mobile .composer-input-tools .composer-mode-tag {
-  flex: 1 1 auto;
-  min-width: 0;
-  max-width: none;
-  padding-inline: 12px;
-  font-size: inherit;
-}
-
-.main-chat.is-mobile .composer-input-tools > .composer-role-picker {
-  width: var(--chat-control-height);
-  max-width: none;
-}
-
-.main-chat.is-mobile .composer-role-picker .arco-select-view-value {
-  display: none;
 }
 
 .main-chat.is-mobile .composer-execute-tools {
@@ -270,21 +295,36 @@
 }
 
 .main-chat.is-mobile .composer-model-picker .composer-picker-trigger {
-  color: var(--color-fg-soft);
-  padding-inline: 10px 8px;
+  gap: 5px;
+  padding-inline: 6px;
+  color: var(--color-fg);
+  font-weight: 500;
+  border-radius: 10px;
+  background: transparent;
 }
 
-.main-chat.is-mobile .composer-model-picker .composer-picker-trigger,
+.main-chat.is-mobile .composer-model-picker .composer-picker-trigger svg {
+  color: var(--color-fg-muted);
+}
+
 .main-chat.is-mobile .chat-composer-more-trigger.arco-btn {
+  color: var(--color-fg-soft);
   background: var(--color-panel-hi);
   border-radius: 999px;
+}
+
+.main-chat.is-mobile :is(.composer-picker-trigger, .chat-composer-more-trigger.arco-btn)[aria-expanded='true'] {
+  background: var(--color-active);
+  color: var(--color-fg-strong);
 }
 
 .main-chat.is-mobile .composer-execute-tools .chat-context-usage {
   justify-content: center;
   min-width: var(--chat-control-height);
-  max-width: 22%;
+  max-width: 80px;
+  gap: 3px;
   padding-inline: 4px;
+  font-size: 13px;
 }
 
 .main-chat.is-mobile .composer-execute-tools .composer-submit.arco-btn:disabled {
@@ -302,18 +342,74 @@
 }
 
 .main-chat.is-mobile .chat-composer-more-menu.mica-picker-surface {
-  width: min(272px, calc(100cqi - 48px));
+  width: min(360px, 100%);
   min-width: 0;
-  max-height: min(384px, calc(100cqb - 84px));
+  max-height: min(440px, calc(100cqb - 84px));
   padding: 6px;
   border-radius: 14px;
   overscroll-behavior: contain;
 }
 
-.main-chat.is-mobile .chat-composer-more-menu .mica-menu-item.arco-btn,
 .main-chat.is-mobile .chat-completion-palette .quick-pick-option {
   min-height: 44px;
   font-size: 14px;
+}
+
+.main-chat.is-mobile .chat-composer-more-menu .mica-menu-item.arco-btn {
+  min-height: 44px;
+  padding: 9px 10px;
+  gap: 10px;
+  border-radius: 8px;
+  font-size: 15px;
+}
+
+.main-chat.is-mobile .chat-composer-more-menu .mica-menu-item > .mica-picker-label {
+  flex: 1;
+}
+
+.main-chat.is-mobile .chat-composer-more-menu .composer-choices {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+  overscroll-behavior: contain;
+}
+
+.main-chat.is-mobile .composer-choice-head {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  align-items: center;
+  flex: none;
+  margin: -6px -6px 4px;
+  border-bottom: 1px solid var(--mica-arco-line);
+  text-align: center;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.main-chat.is-mobile .composer-choice-head .arco-btn {
+  width: 44px;
+  height: 44px;
+}
+
+.main-chat.is-mobile .composer-choice-search {
+  flex: none;
+  padding: 4px 4px 8px;
+}
+
+.main-chat.is-mobile .composer-choice-search input {
+  font-size: 16px;
+}
+
+.main-chat.is-mobile .composer-choice-copy {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  gap: 2px;
+}
+
+.main-chat.is-mobile .composer-choice-copy .mica-picker-meta {
+  line-height: 17px;
 }
 
 .main-chat.is-mobile .chat-status-line {

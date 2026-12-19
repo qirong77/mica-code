@@ -1,7 +1,15 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { IconCheck, IconChevronDown, IconSearch, IconX } from '@tabler/icons-react'
-import { ArcoAction, PluginIcon, Select } from '@mica-config-ui/web'
+import {
+  IconCheck,
+  IconChevronDown,
+  IconChevronLeft,
+  IconChevronRight,
+  IconSearch,
+  IconUserCircle,
+  IconX
+} from '@tabler/icons-react'
+import { ArcoAction, Input, MenuItem, MenuList, PluginIcon, Select } from '@mica-config-ui/web'
 import { modelTriggerLabel } from './chat-model-identity'
 
 const EFFORT_LABELS = {
@@ -22,6 +30,105 @@ function PickerEmpty({ catalog, empty }) {
   return <span className="composer-picker-empty" role="status">
     {catalog?.error || (catalog?.loading ? '正在加载…' : empty)}
   </span>
+}
+
+// 手机把已选上下文放在输入文字上方。固定的角色只读，插件标签仍然可以打开面板。
+export function ComposerTags({ isMobile, role, tags, openPanel, onToggle }) {
+  const buttons = tags.map(({ panel, tag }) => (
+    <button
+      key={`composer-tag:${panel.id}`}
+      type="button"
+      className={`composer-mode-tag mica-arco-row${openPanel === panel.id ? ' is-open' : ''}`}
+      aria-expanded={openPanel === panel.id}
+      aria-label={isMobile ? `${panel.label} · ${tag.label}` : undefined}
+      title={tag.title || `${panel.label} · 点击开/关侧栏`}
+      onClick={() => onToggle(panel.id)}
+    >
+      <PluginIcon name={tag.icon || panel.icon} size={14} />
+      <span className="composer-mode-tag-label">{tag.label}</span>
+      {isMobile && <IconChevronRight size={13} aria-hidden="true" />}
+    </button>
+  ))
+  if (!isMobile) return buttons
+  const showRole = role && role !== 'default'
+  if (!showRole && !buttons.length) return null
+  return (
+    <div className="composer-context" role="group" aria-label="当前会话上下文">
+      {showRole && (
+        <span className="composer-mode-tag composer-role-tag" title={`本会话角色已固定为「${role}」`}>
+          <IconUserCircle size={16} aria-hidden="true" />
+          <span className="sr-only">已固定角色</span>
+          <span className="composer-mode-tag-label">{role}</span>
+        </span>
+      )}
+      {buttons}
+    </div>
+  )
+}
+
+// 窄屏二级菜单沿用「+」的锚点和键盘导航，不在侧面另开一层。
+export function MobileComposerChoices({ title, items, loading, error, onBack, onClose, onSelect }) {
+  const [query, setQuery] = useState('')
+  const menuRef = useRef(null)
+  const needle = query.trim().toLocaleLowerCase()
+  const matches = needle
+    ? items.filter((item) =>
+        [item.label, item.hint].some((text) => text?.toLocaleLowerCase().includes(needle))
+      )
+    : items
+  return (
+    <div className="chat-composer-more-menu mica-picker-surface">
+      <div className="composer-choice-head">
+        <ArcoAction iconOnly aria-label="返回更多操作" onClick={onBack}>
+          <IconChevronLeft size={19} />
+        </ArcoAction>
+        <span className="mica-picker-label" title={title}>{title}</span>
+        <ArcoAction iconOnly aria-label="关闭选择" onClick={onClose}>
+          <IconX size={18} />
+        </ArcoAction>
+      </div>
+      {(items.length > 6 || query) && (
+        <div className="composer-choice-search">
+          <Input
+            allowClear
+            height={38}
+            value={query}
+            aria-label="搜索选项"
+            placeholder="搜索名称或说明"
+            onChange={(value) => {
+              setQuery(value)
+              menuRef.current.scrollTop = 0
+            }}
+            onKeyDown={(event) => {
+              if (event.key !== 'ArrowDown' || event.nativeEvent.isComposing) return
+              event.preventDefault()
+              menuRef.current?.querySelector('button:enabled')?.focus()
+            }}
+          />
+        </div>
+      )}
+      <MenuList ref={menuRef} autoFocus className="composer-choices" aria-label={title} onClose={onClose}>
+        {matches.length ? matches.map((item, index) => (
+          <MenuItem
+            key={`${item.action}:${item.key || ''}:${index}`}
+            className="mica-picker-row"
+            selected={item.selected}
+            disabled={item.disabled}
+            danger={item.tone === 'danger'}
+            onClick={() => onSelect(item)}
+          >
+            <span className="composer-choice-copy">
+              <span className="mica-picker-label" title={item.label}>{item.label}</span>
+              {item.hint && <span className="mica-picker-meta" title={item.hint}>{item.hint}</span>}
+            </span>
+            {item.selected && <IconCheck size={17} aria-hidden="true" />}
+          </MenuItem>
+        )) : (
+          <PickerEmpty catalog={{ loading, error }} empty={needle ? '没有匹配的选项' : '暂时没有可选项'} />
+        )}
+      </MenuList>
+    </div>
+  )
 }
 
 function labelPicker(handle, label) {

@@ -396,6 +396,21 @@ describe('触发件', () => {
     expect(html).not.toContain('chat-context-usage-panel')
   })
 
+  test('手机用同一个用量图标标识空态与有读数的入口', () => {
+    const render = (usedTokens) => renderToStaticMarkup(
+      createElement(ChatContextUsage, { isMobile: true, usedTokens })
+    )
+    const empty = render(0)
+    expect(empty).toContain('<svg')
+    expect(empty).not.toContain('>—<')
+    const used = render(123_500)
+    expect(used).toContain('<svg')
+    expect(used).toContain('123.5K')
+    const desktop = renderToStaticMarkup(createElement(ChatContextUsage, { usedTokens: 123_500 }))
+    expect(desktop).not.toContain('<svg')
+    expect(desktop).toContain('123.5K')
+  })
+
   test('窗口未知时照样只写 token 数', () => {
     const noWindow = renderToStaticMarkup(
       createElement(ChatContextUsage, { usedTokens: 13_800, windowSize: 0 })

@@ -280,7 +280,12 @@ import { ReferenceTag } from './reference-tag'
 import '../assets/main-chat.css'
 import '../assets/chat-mobile.css'
 import { PluginComposerControls } from './PluginComposerControls'
-import { ComposerModelPicker, ComposerRolePicker } from './ComposerPickers'
+import {
+  ComposerModelPicker,
+  ComposerRolePicker,
+  ComposerTags,
+  MobileComposerChoices
+} from './ComposerPickers'
 
 const MAX_INPUT_ROWS = 10
 const SCROLL_BOTTOM_THRESHOLD = 72
@@ -4705,6 +4710,8 @@ export function ChatView({
   // 「+」菜单里带二级菜单的面板（清单 `desktop.panel.submenu`）：条目来自视图的 `view.submenu`，
   // 每次展开现取——有哪些 Thread / 工作区是运行期的事实，静态清单写不出来。
   const [moreSubmenu, setMoreSubmenu] = useState(null)
+  const mobileRolePicker = isMobile && picker?.kind === 'role'
+  const moreVisible = Boolean(moreOpen || mobileRolePicker)
   const moreSubmenuRef = useRef(null)
   const moreSubmenuSeq = useRef(0)
   const moreSubmenuOpenTimer = useRef(null)
@@ -4719,9 +4726,10 @@ export function ChatView({
     clearTimeout(moreHoverTimer.current)
     closeMoreSubmenu()
     setMoreOpen(null)
+    if (mobileRolePicker) setPicker(null)
   }
   usePopoverDismiss({
-    active: visible && Boolean(moreOpen),
+    active: visible && moreVisible,
     name: 'composer-more',
     ref: moreRoot,
     ignoreRef: moreSubmenuRef,
@@ -7223,8 +7231,8 @@ export function ChatView({
         key: `chat-picker-role:${nodeId}`,
         level: 'success',
         text: value === 'default' ? '已恢复默认角色' : `角色已切换为 ${value}`,
-        detail: '下次对话开始生效。提示词缓存可能失效，如上下文较大可在 Chat 区域右键选择 Compact',
-        timeout: 4200
+        detail: isMobile ? undefined : '下次对话开始生效。提示词缓存可能失效，如上下文较大可在 Chat 区域右键选择 Compact',
+        timeout: isMobile ? 2000 : 4200
       })
       if (!isMobile) requestAnimationFrame(() => composerRef.current?.focus())
     },
@@ -9054,6 +9062,47 @@ export function ChatView({
     visible
   ])
 
+  const mobilePanel =
+    isMobile && moreOpen && moreSubmenu
+      ? pluginPanels.find((panel) => panel.id === moreSubmenu.panelId)
+      : null
+  const mobileChoices = mobileRolePicker
+    ? {
+        title: picker.title,
+        items: picker.options.map(({ value, label, detail }) => ({
+          key: value,
+          label,
+          hint: detail,
+          selected: value === activeRole
+        })),
+        loading: picker.loading,
+        error: picker.error,
+        onSelect: (item) => selectPickerOption({ value: item.key })
+      }
+    : mobilePanel && {
+        title: mobilePanel.label,
+        items: moreSubmenu.items,
+        loading: moreSubmenu.loading,
+        error: moreSubmenu.note,
+        onSelect: (item) => void runMoreSubmenuItem(mobilePanel, item)
+      }
+  const contextTags = (
+    <ComposerTags
+      isMobile={isMobile}
+      role={activeRole}
+      tags={composerTags}
+      openPanel={pluginPanelOpen}
+      onToggle={(id) => {
+        if (pluginPanelOpen === id) {
+          setPluginPanelOpen('')
+          return
+        }
+        setPluginPanelOpen(id)
+        setPluginPanelSection('')
+      }}
+    />
+  )
+
   return (
     <ChatPathContext.Provider value={pathActions}>
       <div
@@ -9284,7 +9333,7 @@ export function ChatView({
                   aria-expanded={completion?.kind === 'skill'}
                   onClick={startCapabilityCompletion}
                 >
-                  <IconPuzzle size={15} />
+                  <IconPuzzle size={isMobile ? 18 : 15} />
                   {!isMobile && <span>扩展能力</span>}
                 </ArcoAction>
                 <PluginQuickBar
@@ -9359,6 +9408,7 @@ export function ChatView({
                     void attachFiles(files)
                   }}
                 />
+                {isMobile && contextTags}
                 <div className="chat-composer-attachments">
                   <ComposerImageStrip
                     text={input}
@@ -9541,7 +9591,7 @@ export function ChatView({
                       ref={moreRoot}
                       className="chat-composer-more"
                       onPointerEnter={(event) => {
-                        if (event.pointerType === 'touch' || picker || completion) return
+                        if (isMobile || event.pointerType === 'touch' || picker || completion) return
                         clearTimeout(moreHoverTimer.current)
                         moreHoverTimer.current = setTimeout(
                           () => setMoreOpen((mode) => mode || 'hover'),
@@ -9561,11 +9611,11 @@ export function ChatView({
                         ref={moreTrigger}
                         type="button"
                         iconOnly
-                        className={`chat-composer-more-trigger${moreOpen ? ' is-active' : ''}`}
+                        className={`chat-composer-more-trigger${moreVisible ? ' is-active' : ''}`}
                         title="添加附件或使用插件"
                         aria-label="更多"
                         aria-haspopup="menu"
-                        aria-expanded={Boolean(moreOpen)}
+                        aria-expanded={moreVisible}
                         data-popover-trigger="composer-more"
                         onKeyDown={(event) => {
                           if (event.key !== 'ArrowDown') return
@@ -9575,13 +9625,24 @@ export function ChatView({
                         }}
                         onClick={(event) => {
                           clearTimeout(moreHoverTimer.current)
+                          if (isMobile && moreVisible) return closeMore()
                           const next = event.detail === 0 ? 'keyboard' : 'pinned'
                           setMoreOpen((mode) => (mode && mode !== 'hover' ? null : next))
                         }}
                       >
                         <IconPlus size={isMobile ? 18 : 13} />
                       </ArcoAction>
-                      {moreOpen ? (
+                      {mobileChoices ? (
+                        <MobileComposerChoices
+                          key={mobilePanel ? `panel:${mobilePanel.id}` : 'role'}
+                          {...mobileChoices}
+                          onBack={() => {
+                            closeMore()
+                            setMoreOpen('pinned')
+                          }}
+                          onClose={closeMore}
+                        />
+                      ) : moreOpen ? (
                         <MenuList
                           className="chat-composer-more-menu mica-picker-surface"
                           aria-label="添加附件或使用插件"
@@ -9621,7 +9682,12 @@ export function ChatView({
                               openPicker('role')
                             }}
                           >
-                            <span className="mica-picker-label">切换角色</span>
+                            <span className="mica-picker-label">
+                              {isMobile && roleLocked ? `已固定 · ${activeRole}` : '切换角色'}
+                            </span>
+                            {isMobile && !roleLocked && (
+                              <IconChevronRight className="chat-composer-submenu-caret" size={14} aria-hidden="true" />
+                            )}
                           </MenuItem>
                           {/* 插件面板的入口在这里也要有：工具栏只在插件给了快捷按钮
                           时才出现，而「配置」这类常见用途不一定需要一个常驻按钮。入口来自清单
@@ -9634,14 +9700,14 @@ export function ChatView({
                                   key={`panel-${panel.id}`}
                                   className="chat-composer-submenu-anchor"
                                   onPointerEnter={(event) => {
-                                    if (event.pointerType === 'touch') return
+                                    if (isMobile || event.pointerType === 'touch') return
                                     scheduleMoreSubmenu(
                                       panel,
                                       event.currentTarget.firstElementChild || event.currentTarget
                                     )
                                   }}
                                   onPointerLeave={(event) => {
-                                    if (event.pointerType === 'touch') return
+                                    if (isMobile || event.pointerType === 'touch') return
                                     scheduleCloseMoreSubmenu()
                                   }}
                                 >
@@ -9689,7 +9755,7 @@ export function ChatView({
                             )}
                         </MenuList>
                       ) : null}
-                      {moreOpen && moreSubmenu
+                      {!isMobile && moreOpen && moreSubmenu
                         ? createPortal(
                             <div
                               ref={moreSubmenuRef}
@@ -9752,7 +9818,7 @@ export function ChatView({
                           )
                         : null}
                     </div>
-                    {(activeRole !== 'default' || picker?.kind === 'role') && (
+                    {!isMobile && (activeRole !== 'default' || picker?.kind === 'role') && (
                       <ComposerRolePicker
                         value={activeRole}
                         open={picker?.kind === 'role'}
@@ -9766,26 +9832,7 @@ export function ChatView({
                         onEscape={() => closePicker({ key: 'Escape' })}
                       />
                     )}
-                    {composerTags.map(({ panel, tag }) => (
-                      <button
-                        key={`composer-tag:${panel.id}`}
-                        type="button"
-                        className={`composer-mode-tag mica-arco-row${pluginPanelOpen === panel.id ? ' is-open' : ''}`}
-                        aria-expanded={pluginPanelOpen === panel.id}
-                        title={tag.title || `${panel.label} · 点击开/关侧栏`}
-                        onClick={() => {
-                          if (pluginPanelOpen === panel.id) {
-                            setPluginPanelOpen('')
-                            return
-                          }
-                          setPluginPanelOpen(panel.id)
-                          setPluginPanelSection('')
-                        }}
-                      >
-                        <PluginIcon name={tag.icon || panel.icon} size={14} />
-                        <span className="composer-mode-tag-label">{tag.label}</span>
-                      </button>
-                    ))}
+                    {!isMobile && contextTags}
                   </div>
                   <div className="composer-execute-tools">
                     {/* 模型与推理强度是两个独立选项，各自一枚选择器，用量是它右边那行 `79.5K (cached 99%, ctx 8%)`。 */}

@@ -464,6 +464,7 @@ export const ChatContextUsage = memo(function ChatContextUsage({
       >
         {/* 只报已用 token 数：缓存命中率与窗口占比在卡片里看，输入条上多这两截只会更吵。
             高亮走宿主的 `tokenClass`，与卡片首屏的「已用」同一个阈值。 */}
+        {isMobile && ring.hasUsed && <IconChartPie size={16} aria-hidden="true" />}
         <span className={`chat-context-usage-tokens ${tokenClass}`.trim()}>
           {ring.hasUsed ? formatTokens(ring.used) : isMobile ? <IconChartPie size={16} /> : '—'}
         </span>
