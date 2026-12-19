@@ -115,18 +115,21 @@ export function writeProviderDraft(draft: ConfigDraft, index: number, fields: Pr
   return { ...draft, providers };
 }
 
-export function addProviderDraft(draft: ConfigDraft): ConfigDraft {
+/** 新服务商的空白草稿（id 取一个未占用的默认名），供「添加服务商」弹窗先编辑再写入。 */
+export function newProviderDraft(draft: ConfigDraft): ProviderDraft {
+  return {
+    id: uniqueProviderId(providerEntries(draft)),
+    disabled: false,
+    apiBase: '',
+    apiKey: '',
+    protocol: DEFAULT_PROVIDER_PROTOCOL,
+    models: [],
+  };
+}
+
+export function addProviderDraft(draft: ConfigDraft, fields: ProviderDraft = newProviderDraft(draft)): ConfigDraft {
   const providers = [...providerEntries(draft)];
-  providers.push(
-    buildProviderRecord(undefined, {
-      id: uniqueProviderId(providerEntries(draft)),
-      disabled: false,
-      apiBase: '',
-      apiKey: '',
-      protocol: DEFAULT_PROVIDER_PROTOCOL,
-      models: [],
-    }),
-  );
+  providers.push(buildProviderRecord(undefined, fields));
   return { ...draft, providers };
 }
 

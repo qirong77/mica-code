@@ -63,8 +63,12 @@ export const micaConfig = {
   getModelEffortOptions,
   /** 将不受模型支持的 effort 校正为模型默认值。 */
   normalizeModelEffort,
-  /** 当前主配置的接口地址 / Key / 协议 / 模型（插件「跟随主配置」与配置页试连用它）。 */
+  /** 当前主配置的接口地址 / Key / 协议 / 模型（插件模型解析与配置页试连用它）。 */
   readActiveProviderConfig,
+  /** 已启用服务商与模型列表：插件模型设置的下拉候选。 */
+  readEnabledProviderModels,
+  /** 默认模型（新会话默认模型）的摘要与可用性。 */
+  readDefaultModelInfo,
   /** 这个模型实际由哪个 provider 服务（模型元数据要按它查）。 */
   providerForModel: (model: string | undefined) => providerForModel(getConfig(), model),
   /** 判断 provider 是否允许参与模型选择和请求。 */
@@ -121,8 +125,16 @@ export {
   readCapabilityDefaults,
   updateCapabilityDefaults,
 } from './config.js';
-import { readActiveProviderConfig } from './activeProvider.js';
-export { readActiveProviderConfig } from './activeProvider.js';
+import {
+  readActiveProviderConfig,
+  readDefaultModelInfo,
+  readEnabledProviderModels,
+} from './activeProvider.js';
+export {
+  readActiveProviderConfig,
+  readDefaultModelInfo,
+  readEnabledProviderModels,
+} from './activeProvider.js';
 export type { ActiveProviderConfig } from './activeProvider.js';
 export { readRuntimeEnvConfig, runtimeEnv } from './runtimeEnv.js';
 export type { RuntimeEnvConfig, RuntimeEnvSource } from './runtimeEnv.js';

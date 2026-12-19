@@ -1,116 +1,98 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import {
   createPluginLlmApi,
   describePluginLlm,
   describePluginLlmView,
-  expandEnvPlaceholders,
   isPluginLlmConfigured,
   pluginLlmSettingFields,
   resolvePluginLlmConfig,
+  type PluginLlmProviderOption,
   type PluginModelRequest,
 } from './index.js';
 import { validatePluginSettingValues } from './PluginSettings.js';
 import { createPluginHealthStore } from './PluginHealth.js';
 
+const PROVIDERS: PluginLlmProviderOption[] = [
+  { id: 'deepseek', models: ['deepseek-chat', 'deepseek-mini'] },
+  { id: 'openai', models: ['gpt-5', 'gpt-5-mini'] },
+];
+
 afterEach(() => {
-  vi.unstubAllEnvs();
+  // 单测之间不共享环境变量：有的用例会临时 stub 掉。
+  delete process.env.MICA_TEST_LLM_KEY;
 });
 
 describe('pluginLlmSettingFields', () => {
-  it('exposes the reuse switch and the four interface fields under the llm group', () => {
+  it('exposes the default-model switch plus provider and model under the llm group', () => {
     const fields = pluginLlmSettingFields({});
-    expect(fields.map((field) => field.key)).toEqual(['useMainProvider', 'baseUrl', 'apiKey', 'protocol', 'model']);
+    expect(fields.map((field) => field.key)).toEqual(['useDefaultModel', 'provider', 'model']);
     expect(fields.every((field) => field.group === 'llm')).toBe(true);
     // 每一项都能按会话覆盖：同一条会话换个便宜模型是常见需求。
     expect(fields.every((field) => field.perSession)).toBe(true);
   });
 
-  it('gives every llm plugin the reuse switch, on by default', () => {
-    // 每个用模型的插件都有这条选项，默认就用会话模型：会话里那一个已经付过钱、也认得
-    // 上下文，没必要让每个插件各填一套地址。
+  it('gives every llm plugin the follow-default switch, on by default', () => {
+    // 默认跟随配置页的默认模型（新会话默认模型）；自定义服务商与模型才需要用户去选。
     expect(pluginLlmSettingFields({})[0]).toMatchObject({
-      key: 'useMainProvider',
+      key: 'useDefaultModel',
       type: 'switch',
       default: 'true',
     });
   });
 
-  it('lets a plugin opt out when it only works well on its own endpoint', () => {
-    expect(pluginLlmSettingFields({ reuseByDefault: false })[0]).toMatchObject({
-      key: 'useMainProvider',
-      default: 'false',
+  it('requires provider and model only when not following the default model', () => {
+    const fields = pluginLlmSettingFields({});
+    expect(fields.find((field) => field.key === 'provider')?.requiredWhen).toEqual({
+      key: 'useDefaultModel',
+      equals: 'false',
     });
-  });
+    expect(fields.find((field) => field.key === 'model')?.requiredWhen).toEqual({
+      key: 'useDefaultModel',
+      equals: 'false',
+    });
 
-  it('requires address and model only when not reusing the session model', () => {
-    const fields = pluginLlmSettingFields({ required: true });
-    const baseUrl = fields.find((field) => field.key === 'baseUrl')!;
-    expect(baseUrl.requiredWhen).toEqual({ key: 'useMainProvider', equals: 'false' });
-
-    // 复用会话模型时不填不报错，关掉之后才报「不能为空」。
-    expect(validatePluginSettingValues(fields, { useMainProvider: 'true' })).toEqual([]);
-    expect(validatePluginSettingValues(fields, { useMainProvider: 'false' }).map((issue) => issue.key)).toEqual([
-      'baseUrl',
+    // 跟随默认模型时留空是正常状态；关掉之后才要求两项都选。
+    expect(validatePluginSettingValues(fields, { useDefaultModel: 'true' })).toEqual([]);
+    expect(validatePluginSettingValues(fields, { useDefaultModel: 'false' }).map((issue) => issue.key)).toEqual([
+      'provider',
       'model',
     ]);
-  });
-
-  it('uses the placeholder declared by the plugin', () => {
-    const fields = pluginLlmSettingFields({ modelPlaceholder: 'gpt-4o-mini' });
-    expect(fields.find((field) => field.key === 'model')?.placeholder).toBe('gpt-4o-mini');
+    expect(
+      validatePluginSettingValues(fields, { useDefaultModel: 'false', provider: 'openai', model: 'gpt-5-mini' }),
+    ).toEqual([]);
   });
 });
 
 describe('resolvePluginLlmConfig', () => {
-  it('reads the four fields and normalizes the protocol', () => {
+  it('reads the selected provider and model', () => {
     expect(
       resolvePluginLlmConfig({
-        useMainProvider: 'false',
-        baseUrl: ' https://x.test/v1 ',
-        model: ' mini ',
-        protocol: 'nonsense',
+        useDefaultModel: 'false',
+        provider: ' openai ',
+        model: ' gpt-5-mini ',
       }),
-    ).toMatchObject({
-      useMainProvider: false,
-      baseUrl: 'https://x.test/v1',
-      model: 'mini',
-      protocol: 'openai_chat_completions',
-    });
+    ).toEqual({ useDefaultModel: false, provider: 'openai', model: 'gpt-5-mini' });
   });
 
-  it('reuses the session model unless the switch is off', () => {
-    expect(resolvePluginLlmConfig({}).useMainProvider).toBe(true);
-    // 填了自己的地址也不改变默认：要不要用自己那份，只看开关。
-    expect(resolvePluginLlmConfig({ baseUrl: 'https://x.test' }).useMainProvider).toBe(true);
-    expect(resolvePluginLlmConfig({ useMainProvider: 'true' }).useMainProvider).toBe(true);
-    expect(resolvePluginLlmConfig({ useMainProvider: 'false' }).useMainProvider).toBe(false);
-  });
-
-  it('expands ${VAR} in the api key so the secret can live in the environment', () => {
-    vi.stubEnv('MY_KEY', 'sk-from-env');
-    expect(resolvePluginLlmConfig({ apiKey: '${MY_KEY}' }).apiKey).toBe('sk-from-env');
-    expect(expandEnvPlaceholders('${NOT_SET}')).toBe('');
+  it('follows the default model unless the switch is off', () => {
+    expect(resolvePluginLlmConfig({}).useDefaultModel).toBe(true);
+    // 选过服务商也不改变默认：要不要用它，只看开关。
+    expect(resolvePluginLlmConfig({ provider: 'openai', model: 'gpt-5' }).useDefaultModel).toBe(true);
+    expect(resolvePluginLlmConfig({ useDefaultModel: 'true' }).useDefaultModel).toBe(true);
+    expect(resolvePluginLlmConfig({ useDefaultModel: 'false' }).useDefaultModel).toBe(false);
   });
 });
 
 describe('isPluginLlmConfigured', () => {
-  it('treats following the main config as configured', () => {
-    expect(
-      isPluginLlmConfigured({
-        useMainProvider: true,
-        baseUrl: '',
-        apiKey: '',
-        model: '',
-        protocol: 'openai_chat_completions',
-      }),
-    ).toBe(true);
+  it('treats following the default model as configured', () => {
+    expect(isPluginLlmConfigured({ useDefaultModel: true, provider: '', model: '' })).toBe(true);
   });
 
-  it('needs both address and model otherwise', () => {
-    const base = { useMainProvider: false, apiKey: '', protocol: 'openai_chat_completions' as const };
-    expect(isPluginLlmConfigured({ ...base, baseUrl: 'https://x.test', model: 'm' })).toBe(true);
-    expect(isPluginLlmConfigured({ ...base, baseUrl: '', model: 'm' })).toBe(false);
-    expect(isPluginLlmConfigured({ ...base, baseUrl: 'https://x.test', model: '' })).toBe(false);
+  it('needs both provider and model otherwise', () => {
+    const base = { useDefaultModel: false };
+    expect(isPluginLlmConfigured({ ...base, provider: 'openai', model: 'gpt-5' })).toBe(true);
+    expect(isPluginLlmConfigured({ ...base, provider: '', model: 'gpt-5' })).toBe(false);
+    expect(isPluginLlmConfigured({ ...base, provider: 'openai', model: '' })).toBe(false);
   });
 });
 
@@ -126,134 +108,140 @@ describe('createPluginLlmApi', () => {
     });
   }
 
-  it('fills the request from the configuration so plugins never repeat it', async () => {
+  it('sends the selected provider and model so plugins never repeat the configuration', async () => {
     const requests: PluginModelRequest[] = [];
-    const api = makeApi(
-      { useMainProvider: 'false', baseUrl: 'https://x.test/v1', apiKey: 'k', model: 'mini' },
-      requests,
-    );
+    const api = makeApi({ useDefaultModel: 'false', provider: 'openai', model: 'gpt-5-mini' }, requests);
 
     await api.request({ purpose: '自动起标题', system: 's', user: 'u' });
 
     expect(requests).toHaveLength(1);
     expect(requests[0]).toMatchObject({
       purpose: '自动起标题',
-      baseUrl: 'https://x.test/v1',
-      apiKey: 'k',
-      model: 'mini',
-      protocol: 'openai_chat_completions',
-      useMainProvider: false,
+      providerId: 'openai',
+      model: 'gpt-5-mini',
     });
+    expect(requests[0].baseUrl).toBeUndefined();
+    expect(requests[0].apiKey).toBeUndefined();
   });
 
   it('lets the caller override the model for one request', async () => {
     const requests: PluginModelRequest[] = [];
-    const api = makeApi({ useMainProvider: 'false', baseUrl: 'https://x.test/v1', model: 'mini' }, requests);
+    const api = makeApi({ useDefaultModel: 'false', provider: 'openai', model: 'gpt-5' }, requests);
 
     await api.request({ purpose: 'p', system: 's', user: 'u', model: 'cheaper' });
 
-    expect(requests[0]?.model).toBe('cheaper');
+    expect(requests[0]).toMatchObject({ providerId: 'openai', model: 'cheaper' });
   });
 
-  it('passes follow-main through instead of resolving it itself', async () => {
+  it('passes follow-default through instead of resolving it itself', async () => {
     const requests: PluginModelRequest[] = [];
-    const api = makeApi({ useMainProvider: 'true' }, requests);
+    const api = makeApi({ useDefaultModel: 'true' }, requests);
 
     await api.request({ purpose: 'p', system: 's', user: 'u' });
 
-    expect(requests[0]).toMatchObject({ useMainProvider: true, model: '' });
+    expect(requests[0]).toMatchObject({ model: '' });
+    expect(requests[0].providerId).toBeUndefined();
   });
 
-  it('ignores the inactive endpoint and model after switching back to the session model', async () => {
+  it('ignores the inactive provider and model while following the default model', async () => {
     const requests: PluginModelRequest[] = [];
     const api = makeApi(
-      {
-        useMainProvider: 'true',
-        baseUrl: 'https://old.test/v1',
-        apiKey: 'old-key',
-        model: 'old-provider/old-model',
-        protocol: 'openai_responses',
-      },
+      { useDefaultModel: 'true', provider: 'old', model: 'old-model' },
       requests,
     );
 
     await api.request({ purpose: 'p', system: 's', user: 'u' });
 
-    expect(requests[0]).toMatchObject({
-      useMainProvider: true,
-      model: '',
-      baseUrl: '',
-      apiKey: '',
-      protocol: undefined,
-    });
+    expect(requests[0]).toMatchObject({ model: '' });
+    expect(requests[0].providerId).toBeUndefined();
   });
 
-  it('allows an explicit request model while reusing the session provider', async () => {
+  it('allows an explicit request model while following the default model', async () => {
     const requests: PluginModelRequest[] = [];
-    const api = makeApi({ useMainProvider: 'true', model: 'inactive-model' }, requests);
+    const api = makeApi({ useDefaultModel: 'true', model: 'inactive-model' }, requests);
 
     await api.request({ purpose: 'p', system: 's', user: 'u', model: 'explicit-model' });
 
-    expect(requests[0]).toMatchObject({ useMainProvider: true, model: 'explicit-model' });
+    expect(requests[0]).toMatchObject({ model: 'explicit-model' });
+    expect(requests[0].providerId).toBeUndefined();
   });
 
-  it('refuses to send a request when the interface is not configured', async () => {
+  it('refuses to send a request when the custom provider and model are incomplete', async () => {
     const requests: PluginModelRequest[] = [];
-    const api = makeApi({ useMainProvider: 'false', baseUrl: '', model: '' }, requests);
+    const api = makeApi({ useDefaultModel: 'false', provider: '', model: '' }, requests);
 
-    await expect(api.request({ purpose: 'p', system: 's', user: 'u' })).rejects.toThrow(/未配置/);
+    await expect(api.request({ purpose: 'p', system: 's', user: 'u' })).rejects.toThrow(/模型配置未完成/);
     expect(requests).toHaveLength(0);
   });
 
-  it('reports a readable description without leaking the key', () => {
-    expect(
-      describePluginLlm(resolvePluginLlmConfig({ useMainProvider: 'true', apiKey: 'sk-secret', model: 'mini' })),
-    ).toBe('复用当前会话模型');
-    const own = resolvePluginLlmConfig({
-      useMainProvider: 'false',
-      baseUrl: 'https://x.test',
-      apiKey: 'sk-secret',
-      model: 'mini',
-    });
-    expect(describePluginLlm(own)).toBe('Chat Completions · mini');
-    expect(describePluginLlm(own)).not.toContain('sk-secret');
+  it('reports a readable description', () => {
+    expect(describePluginLlm({ useDefaultModel: true, provider: 'openai', model: 'gpt-5' })).toBe('跟随默认模型');
+    expect(describePluginLlm({ useDefaultModel: false, provider: 'openai', model: 'gpt-5' })).toBe('openai · gpt-5');
+    expect(describePluginLlm({ useDefaultModel: false, provider: '', model: '' })).toBe('未配置');
   });
 });
 
 describe('describePluginLlmView', () => {
-  it('shows the session model while reusing it', () => {
+  it('shows the configured default model while following it', () => {
     expect(
-      describePluginLlmView({}, { useMainProvider: 'true' }, { summary: '复用当前会话 · gpt-5', available: true }),
+      describePluginLlmView(
+        {},
+        { useDefaultModel: 'true' },
+        { defaultModel: { summary: '默认模型 · Chat Completions · gpt-5', available: true }, providers: PROVIDERS },
+      ),
     ).toMatchObject({
       configured: true,
-      summary: '复用当前会话 · gpt-5',
+      summary: '默认模型 · Chat Completions · gpt-5',
+      providers: PROVIDERS,
     });
   });
 
-  it('keeps the error reason when the session has no usable model', () => {
+  it('keeps the reason when the config has no usable default model', () => {
     expect(
-      describePluginLlmView({}, { useMainProvider: 'true' }, { summary: '当前会话没有可用的模型', available: false }),
+      describePluginLlmView(
+        {},
+        { useDefaultModel: 'true' },
+        { defaultModel: { summary: '配置页里还没有可用的默认模型', available: false }, providers: [] },
+      ),
     ).toMatchObject({
       configured: false,
-      summary: '当前会话没有可用的模型',
+      summary: '配置页里还没有可用的默认模型',
     });
   });
 
-  it('describes its own endpoint when the plugin does not reuse the session model', () => {
+  it('describes the selected provider and model when not following the default model', () => {
     const view = describePluginLlmView(
       {},
-      { useMainProvider: 'false', baseUrl: 'https://x.test', model: 'mini' },
-      { summary: '复用当前会话 · gpt-5', available: true },
+      { useDefaultModel: 'false', provider: 'openai', model: 'gpt-5-mini' },
+      { defaultModel: { summary: '默认模型 · Chat Completions · gpt-5', available: true }, providers: PROVIDERS },
     );
-    expect(view).toMatchObject({ configured: true, summary: 'Chat Completions · mini' });
-    // 关掉复用又没填地址：待配置，摘要不冒充会话模型。
-    expect(describePluginLlmView({}, { useMainProvider: 'false' })).toMatchObject({ configured: false });
+    expect(view).toMatchObject({ configured: true, summary: 'openai · gpt-5-mini' });
+  });
+
+  it('marks a missing provider or an unlisted model as not configured', () => {
+    expect(
+      describePluginLlmView(
+        {},
+        { useDefaultModel: 'false', provider: 'gone', model: 'mini' },
+        { providers: PROVIDERS },
+      ),
+    ).toMatchObject({ configured: false, summary: 'gone · mini（服务商不可用）' });
+    expect(
+      describePluginLlmView(
+        {},
+        { useDefaultModel: 'false', provider: 'openai', model: 'not-in-list' },
+        { providers: PROVIDERS },
+      ),
+    ).toMatchObject({ configured: false, summary: 'openai · not-in-list（模型不在该服务商列表）' });
+    expect(describePluginLlmView({}, { useDefaultModel: 'false' }, { providers: PROVIDERS })).toMatchObject({
+      configured: false,
+    });
   });
 });
 
 describe('createPluginLlmApi fallback', () => {
   it.each(['read', 'report'] as const)('does not resend a successful request when health %s fails', async (failing) => {
-    const values = { useMainProvider: 'false', baseUrl: 'https://first.test', model: 'mini' };
+    const values = { useDefaultModel: 'false', provider: 'first', model: 'mini' };
     let calls = 0;
     const api = createPluginLlmApi({ spec: {}, readValues: () => values,
       health: {
@@ -262,23 +250,24 @@ describe('createPluginLlmApi fallback', () => {
       },
       models: async (request) => {
         calls++;
-        if (request.baseUrl === 'https://first.test') throw new Error('primary unavailable');
-        return { text: request.useMainProvider ? 'fallback' : 'primary', usage: null };
+        if (request.providerId === 'first') throw new Error('primary unavailable');
+        return { text: request.providerId === 'second' ? 'primary' : 'fallback', usage: null };
       },
     });
     const request = { purpose: 'p', system: 's', user: 'u' };
     await expect(api.request(request)).resolves.toMatchObject({ text: 'fallback' });
-    values.baseUrl = 'https://second.test';
+    values.provider = 'second';
     await expect(api.request(request)).resolves.toMatchObject({ text: 'primary' });
     expect(calls).toBe(3);
     await expect(api.request(request)).resolves.toMatchObject({ text: 'primary' });
     expect(calls).toBe(4);
   });
+
   it('does not clear dependency degradation on business success or cached fallback success', async () => {
-    const values = { useMainProvider: 'false', baseUrl: 'https://broken.test/v1', apiKey: 'test', model: 'mini' };
+    const values = { useDefaultModel: 'false', provider: 'broken', model: 'mini' };
     const health = createPluginHealthStore('llm-issues', { configDir: process.env.MICA_HOME });
     const api = createPluginLlmApi({ spec: {}, readValues: () => values, health, models: async (request) => {
-      if (request.baseUrl === 'https://broken.test/v1') throw new Error('unavailable');
+      if (request.providerId === 'broken') throw new Error('unavailable');
       return { text: 'ok', usage: null };
     } });
     const request = { purpose: 'p', system: 's', user: 'u' };
@@ -287,10 +276,11 @@ describe('createPluginLlmApi fallback', () => {
     await api.request(request);
     expect(health.read()?.issueKey).toBe('llm:degraded');
     expect(health.read()?.level).toBe('warn');
-    values.baseUrl = 'https://recovered.test/v1';
+    values.provider = 'recovered';
     await api.request(request);
     expect(health.read('llm:degraded')?.level).toBe('ok');
   });
+
   function setup(initial: Record<string, string>, handler: (request: PluginModelRequest) => Promise<string>) {
     const values = { ...initial };
     const requests: PluginModelRequest[] = [];
@@ -311,68 +301,71 @@ describe('createPluginLlmApi fallback', () => {
     return { api, requests, reported, values };
   }
 
-  const ownConfig = { useMainProvider: 'false', baseUrl: 'https://x.test/v1', apiKey: 'k', model: 'mini' };
+  const customConfig = { useDefaultModel: 'false', provider: 'openai', model: 'mini' };
 
-  it('falls back to the main config when the configured endpoint fails', async () => {
-    const { api, requests, reported } = setup(ownConfig, async (request) => {
-      if (!request.useMainProvider) throw new Error('404 model not found');
+  it('falls back to the default model when the selected provider/model fails', async () => {
+    const { api, requests, reported } = setup(customConfig, async (request) => {
+      if (request.providerId) throw new Error('404 model not found');
       return 'ok';
     });
 
     await expect(api.request({ purpose: 'p', system: 's', user: 'u' })).resolves.toMatchObject({ text: 'ok' });
 
     expect(requests).toHaveLength(2);
-    // 降级时连模型名一起交给主配置：那个名字在自己的接口里有、在主配置里未必有。
-    expect(requests[1]).toMatchObject({ useMainProvider: true, model: '', baseUrl: '', apiKey: '' });
+    // 降级时连服务商与模型一起交给默认模型：那个名字在自己的服务商里有、在默认模型下未必有。
+    expect(requests[1]).toMatchObject({ model: '' });
+    expect(requests[1].providerId).toBeUndefined();
     expect(reported).toHaveLength(1);
     expect(reported[0]).toContain('404 model not found');
+    expect(reported[0]).toContain('已降级为默认模型');
     expect(api.describe()).toContain('已降级');
   });
 
-  it('remembers the failure so later requests go straight to the main config', async () => {
-    const { api, requests, reported } = setup(ownConfig, async (request) => {
-      if (!request.useMainProvider) throw new Error('401 unauthorized');
+  it('remembers the failure so later requests go straight to the default model', async () => {
+    const { api, requests, reported } = setup(customConfig, async (request) => {
+      if (request.providerId) throw new Error('401 unauthorized');
       return 'ok';
     });
 
     await api.request({ purpose: 'p', system: 's', user: 'u' });
     await api.request({ purpose: 'p', system: 's', user: 'u' });
 
-    // 第二次不再先打一遍注定失败的地址，健康状态也只报一次。
+    // 第二次不再先打一遍注定失败的模型，健康状态也只报一次。
     expect(requests).toHaveLength(3);
-    expect(requests[2]).toMatchObject({ useMainProvider: true, model: '' });
+    expect(requests[2].providerId).toBeUndefined();
     expect(reported).toHaveLength(1);
   });
 
-  it('tries its own endpoint again after the configuration changes', async () => {
-    const { api, requests, values } = setup(ownConfig, async (request) => {
-      if (request.baseUrl === 'https://x.test/v1') throw new Error('503 unavailable');
+  it('tries its own provider again after the configuration changes', async () => {
+    const { api, requests, values } = setup(customConfig, async (request) => {
+      if (request.providerId === 'openai') throw new Error('503 unavailable');
       return 'ok';
     });
 
     await api.request({ purpose: 'p', system: 's', user: 'u' });
     expect(api.describe()).toContain('已降级');
 
-    values.baseUrl = 'https://y.test/v1';
+    values.provider = 'deepseek';
     await api.request({ purpose: 'p', system: 's', user: 'u' });
 
-    expect(requests.at(-1)).toMatchObject({ useMainProvider: false, baseUrl: 'https://y.test/v1' });
+    expect(requests.at(-1)).toMatchObject({ providerId: 'deepseek', model: 'mini' });
     expect(api.describe()).not.toContain('已降级');
   });
 
-  it('drops a named model the main config cannot serve', async () => {
-    const { api, requests } = setup({ useMainProvider: 'true' }, async (request) => {
+  it('drops a named model the default model cannot serve', async () => {
+    const { api, requests } = setup({ useDefaultModel: 'true' }, async (request) => {
       if (request.model) throw new Error('404 no such model');
       return 'ok';
     });
 
     await api.request({ purpose: 'p', system: 's', user: 'u', model: 'gone-model' });
 
-    expect(requests[1]).toMatchObject({ useMainProvider: true, model: '' });
+    expect(requests[1]).toMatchObject({ model: '' });
+    expect(requests[1].providerId).toBeUndefined();
   });
 
-  it('does not retry when it already follows the main config without a named model', async () => {
-    const { api, requests, reported } = setup({ useMainProvider: 'true', model: '' }, async () => {
+  it('does not retry when it already follows the default model without a named model', async () => {
+    const { api, requests, reported } = setup({ useDefaultModel: 'true', model: '' }, async () => {
       throw new Error('network down');
     });
 
@@ -382,7 +375,7 @@ describe('createPluginLlmApi fallback', () => {
   });
 
   it('does not resend after the caller aborted', async () => {
-    const { api, requests } = setup(ownConfig, async () => {
+    const { api, requests } = setup(customConfig, async () => {
       throw Object.assign(new Error('aborted'), { name: 'AbortError' });
     });
     const controller = new AbortController();
@@ -395,18 +388,16 @@ describe('createPluginLlmApi fallback', () => {
   });
 
   it('keeps the original error and stays put when the fallback fails too', async () => {
-    const { api, requests, reported } = setup(ownConfig, async (request) => {
-      throw new Error(request.useMainProvider ? 'main provider down' : '404 model not found');
+    const { api, requests, reported } = setup(customConfig, async (request) => {
+      throw new Error(request.providerId ? '404 model not found' : 'default model down');
     });
 
     await expect(api.request({ purpose: 'p', system: 's', user: 'u' })).rejects.toThrow(
-      /404 model not found；降级为主配置也失败：main provider down/,
+      /404 model not found；降级为默认模型也失败：default model down/,
     );
-    // 两边都失败时不记住这次降级：下一次仍先试用户自己的配置。
+    expect(requests).toHaveLength(2);
+    // 两边都失败多半是网络问题：不能记住「已降级」，下次仍先试用户选的配置。
     expect(api.describe()).not.toContain('已降级');
     expect(reported).toHaveLength(0);
-
-    await expect(api.request({ purpose: 'p', system: 's', user: 'u' })).rejects.toThrow(/404 model not found/);
-    expect(requests[2]).toMatchObject({ useMainProvider: false });
   });
 });

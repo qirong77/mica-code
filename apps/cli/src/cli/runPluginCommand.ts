@@ -59,7 +59,7 @@ export async function runPluginCommand(options: PluginCommandRunOptions): Promis
       // 这个进程没有会话可写，用量仍通过统一的数据协议记成账号级用量。
       // `mica commit` 也有「跟随主配置」这条路：没有会话，就用配置里的当前 provider。
       pluginModels: createPluginModels({
-        resolveMainProvider: (model) => readActiveProviderConfig(model ? { model } : {}),
+        resolveProvider: (selection) => readActiveProviderConfig(selection),
         record: (entry) =>
           appendPluginUsage({
             pluginId: entry.pluginId,

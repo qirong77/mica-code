@@ -4,9 +4,8 @@ import { micaConfig } from '@packages/mica-config/index.js';
 import { probeModelConnection } from '@packages/mica-agent/index.js';
 import { micaPlugin } from '@packages/mica-plugin/index.js';
 import type {
-  PluginLlmMainInfo,
+  PluginLlmProviderOption,
   PluginLlmSpec,
-  PluginModelRequest,
   PluginSettingField,
   PluginStatusField,
 } from '@packages/mica-plugin/index.js';
@@ -212,19 +211,17 @@ export async function testPluginLlm(id: string, values?: Record<string, unknown>
   }
 
   const config = micaPlugin.resolvePluginLlmConfig(merged);
-  let target: { baseUrl: string; apiKey: string; protocol: PluginModelRequest['protocol']; model: string };
-  if (config.useMainProvider) {
-    const main = micaConfig.readActiveProviderConfig();
-    target = {
-      baseUrl: main.baseUrl,
-      apiKey: main.apiKey,
-      protocol: main.protocol,
-      model: main.model,
-    };
-  } else {
-    target = { baseUrl: config.baseUrl, apiKey: config.apiKey, protocol: config.protocol, model: config.model };
-  }
-  return probeModelConnection(target);
+  // 跟随默认模型时测配置页的默认模型，自定义时测选定的服务商与模型——与运行时
+  // 解析走同一份规则（readActiveProviderConfig）。
+  const target = config.useDefaultModel
+    ? micaConfig.readActiveProviderConfig()
+    : micaConfig.readActiveProviderConfig({ providerId: config.provider, model: config.model });
+  return probeModelConnection({
+    baseUrl: target.baseUrl,
+    apiKey: target.apiKey,
+    protocol: target.protocol,
+    model: target.model,
+  });
 }
 
 function readSettings(id: string, fields: PluginSettingField[], configRoot: string): ConfigWebPluginSettings {
@@ -329,9 +326,9 @@ function isToneValue(value: unknown): value is { text: string; tone?: 'ok' | 'wa
 }
 
 /**
- * 模型接口面板的数据：声明 + 生效值摘要 + 现在能不能用。
+ * 模型接口面板的数据：声明 + 生效值摘要 + 现在能不能用 + 可选的服务商与模型。
  *
- * 「能不能用」对「跟随主配置」还要看主配置里有没有可用 provider——那种情况页面若只
+ * 「能不能用」对「跟随默认模型」还要看配置里有没有可用 provider——那种情况页面若只
  * 显示「已配置」，用户会在插件静默失败时才回头排查。
  */
 function readLlm(
@@ -342,29 +339,19 @@ function readLlm(
 ): ConfigWebPluginLlm | null {
   if (!spec) return null;
   const values = micaPlugin.readPluginSettings(id, fields, { configDir: configRoot });
-  const config = micaPlugin.resolvePluginLlmConfig(values);
-  // 复用当前会话模型时，「会话」在配置页是全局 provider：没有会话上下文，用它算
-  // 摘要与可用性；会话设置那边由 app-server 按当前会话的模型另算一份。
-  let main: PluginLlmMainInfo | undefined;
-  if (config.useMainProvider) {
-    try {
-      const active = micaConfig.readActiveProviderConfig();
-      const model = active.model;
-      const protocol = {
-        openai_chat_completions: 'Chat Completions',
-        openai_responses: 'Responses',
-        anthropic_messages: 'Anthropic Messages',
-        google_generative_ai: 'Google Generative AI',
-      }[active.protocol];
-      main = {
-        summary: model ? `复用当前会话 · ${protocol} · ${model}` : '当前会话没有可用的模型',
-        available: Boolean(active.baseUrl && model),
-      };
-    } catch (error) {
-      main = { summary: error instanceof Error ? error.message : '当前会话模型不可用', available: false };
-    }
+  return micaPlugin.describePluginLlmView(spec, values, {
+    defaultModel: micaConfig.readDefaultModelInfo(),
+    providers: readProviderOptions(),
+  });
+}
+
+/** 已启用的服务商与模型列表：自定义时的下拉候选。配置没装载时如实给空列表。 */
+function readProviderOptions(): PluginLlmProviderOption[] {
+  try {
+    return micaConfig.readEnabledProviderModels();
+  } catch {
+    return [];
   }
-  return micaPlugin.describePluginLlmView(spec, values, main);
 }
 
 /**

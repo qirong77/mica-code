@@ -61,7 +61,7 @@ export type PluginModelTrace = {
   finish(outcome: 'completed' | 'error' | 'aborted', error?: unknown, usage?: readonly AgentUsageRecord[]): void;
 };
 
-/** 主配置的接口信息：插件声明「跟随主配置」时由宿主解析出来。 */
+/** 解析后的接口信息：插件的服务商 / 默认模型由宿主按当前配置解析出来。 */
 export type MainProviderConfig = {
   providerId?: string;
   baseUrl: string;
@@ -70,17 +70,22 @@ export type MainProviderConfig = {
   model: string;
 };
 
+/** 一次按配置解析模型目标的请求：`providerId` 为空走默认模型，`model` 为空用该目标的模型。 */
+export type PluginModelSelection = {
+  providerId?: string;
+  model?: string;
+};
+
 export type CreatePluginModelsOptions = {
   /** 每次请求结束调用一次（成功/失败都调）：宿主据此把开销记进会话。 */
   record?: PluginModelRecorder;
   /** 在发起请求时绑定记账目标，防止后台请求结束前切换会话导致串账。 */
   captureRecorder?: (owner?: unknown) => PluginModelRecorder | undefined;
   /**
-   * 「跟随主配置」的解析入口。缺省时这种请求直接报错，而不是悄悄发到一个猜出来的地址。
-   * 传函数而不是快照：会话可能在运行中被切到别的 provider。参数是插件点名的模型
-   * （`cheap/xxx` 这类前缀决定该由哪个 provider 服务），没有就用会话当前的。
+   * 按配置解析模型目标的入口（选定服务商或跟随默认模型）。缺省时这类请求直接报错，
+   * 而不是悄悄发到一个猜出来的地址。传函数而不是快照：配置页里改完服务商立刻生效。
    */
-  resolveMainProvider?: (model?: string, owner?: unknown) => MainProviderConfig;
+  resolveProvider?: (selection: PluginModelSelection) => MainProviderConfig;
   /** 测试注入点。 */
   createClient?: (options: ModelClientOptions) => ModelTextClient;
   /**
@@ -100,7 +105,7 @@ export type CreatePluginModelsOptions = {
 
 export function createPluginModels(options: CreatePluginModelsOptions = {}): PluginModelsHandler {
   return async (pluginId, request) => {
-    const resolved = applyMainProvider(request, options.resolveMainProvider);
+    const resolved = resolveRequestTarget(request, options.resolveProvider);
     const model = resolved.model.trim();
     const startedAt = new Date().toISOString();
     const record = options.captureRecorder?.(request.owner) ?? options.record;
@@ -224,30 +229,38 @@ function isPluginAbort(error: unknown, signal?: AbortSignal): boolean {
 }
 
 /**
- * 「跟随主配置」时把地址 / Key / 协议 / 模型补齐。
+ * 把请求补齐成一次可发送的调用。
  *
- * 插件不掌握 provider 配置（这是边界），所以这一步只能在宿主做：会话切到别的 provider
- * 之后，同一个插件请求跟着走，插件自己不需要知道。
+ * - 直接给了 `baseUrl`：调用方自带接口，原样使用（底层入口的逃生舱）；
+ * - 否则按配置解析：`providerId` 指定服务商，留空走配置页的默认模型；`model` 是可选覆盖，
+ *   留空用该目标自己的模型。
+ *
+ * 插件不掌握 provider 配置（这是边界），所以解析只能在宿主做。
  */
-function applyMainProvider(
+function resolveRequestTarget(
   request: PluginModelRequest,
-  resolve: CreatePluginModelsOptions['resolveMainProvider'],
+  resolve: CreatePluginModelsOptions['resolveProvider'],
 ): { baseUrl: string; apiKey: string; protocol: PluginModelRequest['protocol']; model: string; providerId?: string } {
-  if (!request.useMainProvider) {
-    return { baseUrl: request.baseUrl, apiKey: request.apiKey ?? '', protocol: request.protocol, model: request.model };
+  const baseUrl = (request.baseUrl ?? '').trim();
+  const requested = (request.model ?? '').trim();
+  if (baseUrl) {
+    return { baseUrl, apiKey: request.apiKey ?? '', protocol: request.protocol, model: requested };
   }
-  const requested = request.model.trim();
-  const main = resolve?.(requested || undefined, request.owner);
-  if (!main) throw new Error('插件请求要求跟随主配置，但宿主没有提供主配置');
+  const providerId = (request.providerId ?? '').trim();
+  const target = resolve?.({
+    ...(providerId ? { providerId } : {}),
+    ...(requested ? { model: requested } : {}),
+  });
+  if (!target) throw new Error('插件请求需要按配置解析模型目标，但宿主没有提供解析能力');
   return {
-    baseUrl: main.baseUrl,
-    apiKey: main.apiKey,
-    providerId: main.providerId,
-    // 协议也归主配置：插件自己那四项在「跟随」时整体不生效，混用会出现
+    baseUrl: target.baseUrl,
+    apiKey: target.apiKey,
+    providerId: target.providerId,
+    // 协议跟着目标走：地址与协议必须来自同一个服务商，混用会出现
     // 「地址是 Responses 的、协议按 Chat Completions 拼端点」这种 404。
-    protocol: main.protocol,
-    // 插件点名了模型就用它的，否则用主配置当前的模型。
-    model: requested || main.model,
+    protocol: target.protocol,
+    // 插件点名了模型就用它的，否则用目标自己的模型。
+    model: requested || target.model,
   };
 }
 

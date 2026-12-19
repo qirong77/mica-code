@@ -442,13 +442,10 @@ export type {
   PluginModelsHandler,
 } from './PluginModels.js';
 export {
-  PLUGIN_LLM_PROTOCOLS,
   PLUGIN_LLM_SETTING_KEYS,
-  DEFAULT_PLUGIN_LLM_PROTOCOL,
   createPluginLlmApi,
   describePluginLlm,
   describePluginLlmView,
-  expandEnvPlaceholders,
   isPluginLlmConfigured,
   isPluginLlmSettingKey,
   pluginLlmSettingFields,
@@ -458,10 +455,12 @@ export type {
   CreatePluginLlmApiOptions,
   PluginLlmApi,
   PluginLlmConfig,
-  PluginLlmMainInfo,
+  PluginLlmDefaultModelInfo,
+  PluginLlmProviderOption,
   PluginLlmRequest,
   PluginLlmSpec,
   PluginLlmView,
+  PluginLlmViewContext,
 } from './PluginLlm.js';
 export {
   PLUGIN_HEALTH_DIR,

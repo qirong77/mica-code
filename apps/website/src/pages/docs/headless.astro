@@ -349,8 +349,8 @@ const steerRequest = `{"id":4,"method":"turn/steer","params":{"expectedTurnId":"
   <p>
     <code>mica commit</code> 以一次性插件命令执行官方插件 <code>commit</code> 的 <code>/commit</code>：收集 Git
     变化，调用模型生成提交说明，然后执行 <code>git add -A</code>、提交并尝试推送。它会包含工作区中的全部
-    可暂存变化，运行前应完成审阅。写提交说明的模型默认跟随主配置，也可以在
-    <code>$MICA_HOME/plugin-settings/commit.json</code>（或配置页 Plugins → Git Commit）单独指定接口、模型与是否推送。
+    可暂存变化，运行前应完成审阅。写提交说明的模型默认跟随默认模型，也可以在
+    <code>$MICA_HOME/plugin-settings/commit.json</code>（或配置页 Plugins → Git Commit）单独指定服务商、模型与是否推送。
   </p>
   <p>
     成功结果包含 <code>ok</code>、<code>commitHash</code>、<code>subject</code>、<code>commitMessage</code> 与{' '}

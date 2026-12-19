@@ -914,41 +914,45 @@ describe('parsePluginManifest icon', () => {
 
 describe('parsePluginManifest llm', () => {
   it('expands the llm declaration into ordinary settings fields', () => {
-    const result = parsePluginManifest(base({ llm: { label: '起标题模型', modelPlaceholder: 'gpt-4o-mini' } }));
+    const result = parsePluginManifest(base({ llm: { label: '起标题模型' } }));
 
     expect(result.ok).toBe(true);
     if (!result.ok) return;
-    // 没声明就是「跟内核默认」：不能归一成 false，否则默认复用会话模型会失效。
-    expect(result.manifest.llm).toMatchObject({ label: '起标题模型', reuseByDefault: undefined });
+    expect(result.manifest.llm).toMatchObject({ label: '起标题模型' });
     // 字段进同一个 settings 列表：存储、校验、按会话覆盖因此只有一条路径。
     expect(result.manifest.settings.map((field) => field.key)).toEqual([
-      'useMainProvider',
-      'baseUrl',
-      'apiKey',
-      'protocol',
+      'useDefaultModel',
+      'provider',
       'model',
     ]);
-    expect(result.manifest.settings.find((field) => field.key === 'model')?.placeholder).toBe('gpt-4o-mini');
   });
 
   it('refuses a second declaration of the same keys', () => {
     const result = parsePluginManifest(
       base({
         llm: {},
-        settings: [{ key: 'baseUrl', label: '地址', type: 'text' }],
+        settings: [{ key: 'provider', label: '服务商', type: 'text' }],
       }),
     );
 
     expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error).toContain('baseUrl');
+    if (!result.ok) expect(result.error).toContain('provider');
   });
 
   it('rejects wrong types instead of rendering an unusable form', () => {
-    const wrongBool = parsePluginManifest(base({ llm: { required: 'yes' } }));
-    expect(wrongBool.ok).toBe(false);
-
     const wrongString = parsePluginManifest(base({ llm: { label: 42 } }));
     expect(wrongString.ok).toBe(false);
+
+    const wrongDescription = parsePluginManifest(base({ llm: { description: 42 } }));
+    expect(wrongDescription.ok).toBe(false);
+  });
+
+  it('rejects the removed self-hosted endpoint fields instead of ignoring them', () => {
+    const legacy = parsePluginManifest(
+      base({ llm: { label: '起标题模型', baseUrlPlaceholder: 'https://api.openai.com/v1' } }),
+    );
+    expect(legacy.ok).toBe(false);
+    if (!legacy.ok) expect(legacy.error).toContain('baseUrlPlaceholder');
   });
 
   it('is null when the plugin does not call a model', () => {

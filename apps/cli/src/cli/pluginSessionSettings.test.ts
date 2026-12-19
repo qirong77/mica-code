@@ -1,7 +1,8 @@
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { micaConfig } from '@packages/mica-config/index.js';
 import { pluginLlmSettingFields, type PluginLlmSpec, type PluginSettingField } from '@packages/mica-plugin/index.js';
 import { applyPluginSessionSettings, listPluginSessionSettings } from './pluginSessionSettings.js';
 
@@ -35,6 +36,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   rmSync(configDir, { recursive: true, force: true });
 });
 
@@ -99,7 +101,7 @@ describe('listPluginSessionSettings', () => {
     expect(listPluginSessionSettings({ agent: {} as never })).toEqual([]);
   });
 
-  it('模型接口带上当前会话模型，配置页与会话设置因此能共用同一块面板', () => {
+  it('模型接口默认跟随默认模型，并带上可选服务商，配置页与会话设置因此能共用同一块面板', () => {
     const plugins: StubPlugin[] = [
       {
         id: 'session-rename',
@@ -110,16 +112,24 @@ describe('listPluginSessionSettings', () => {
         },
       },
     ];
-    // 每个声明 llm 的插件都有这个开关：打开就跟着当前会话的模型走。
-    const list = listPluginSessionSettings(createHost({ 'session-rename': { useMainProvider: 'true' } }, { plugins }));
+    vi.spyOn(micaConfig, 'readDefaultModelInfo').mockReturnValue({
+      summary: '默认模型 · Chat Completions · gpt-5',
+      available: true,
+    });
+    vi.spyOn(micaConfig, 'readEnabledProviderModels').mockReturnValue([
+      { id: 'openai', models: ['gpt-5', 'gpt-5-mini'] },
+    ]);
+    // 每个声明 llm 的插件都有这个开关：打开就跟着配置页的默认模型走。
+    const list = listPluginSessionSettings(createHost({}, { plugins }));
     expect(list[0].llm).toMatchObject({
       label: '起标题模型',
       configured: true,
-      summary: '复用当前会话 · gpt-5',
+      summary: '默认模型 · Chat Completions · gpt-5',
+      providers: [{ id: 'openai', models: ['gpt-5', 'gpt-5-mini'] }],
     });
   });
 
-  it('关掉复用后摘要改成插件自己的接口', () => {
+  it('关掉跟随默认模型后摘要改成选定的服务商与模型', () => {
     const plugins: StubPlugin[] = [
       {
         id: 'session-rename',
@@ -127,13 +137,14 @@ describe('listPluginSessionSettings', () => {
         manifest: { settings: pluginLlmSettingFields({}), llm: {} },
       },
     ];
+    vi.spyOn(micaConfig, 'readEnabledProviderModels').mockReturnValue([{ id: 'openai', models: ['mini'] }]);
     const list = listPluginSessionSettings(
       createHost(
-        { 'session-rename': { useMainProvider: 'false', baseUrl: 'https://x.test', model: 'mini' } },
+        { 'session-rename': { useDefaultModel: 'false', provider: 'openai', model: 'mini' } },
         { plugins },
       ),
     );
-    expect(list[0].llm).toMatchObject({ configured: true, summary: 'Chat Completions · mini' });
+    expect(list[0].llm).toMatchObject({ configured: true, summary: 'openai · mini' });
   });
 
   it('没有声明 llm 的插件不带模型配置', () => {
@@ -242,21 +253,21 @@ describe('applyPluginSessionSettings', () => {
     expect(applyPluginSessionSettings(createHost(), { pluginId: 'nope', values: {} }).ok).toBe(false);
   });
 
-  it('允许先关掉「复用当前会话模型」再填接口：未填只算待配置，不算非法值', () => {
+  it('允许先关掉「跟随默认模型」再选服务商与模型：未填只算待配置，不算非法值', () => {
     const plugins: StubPlugin[] = [
       {
         id: 'llm-plugin',
         name: 'LLM Plugin',
-        manifest: { settings: pluginLlmSettingFields({ required: true }), llm: {} },
+        manifest: { settings: pluginLlmSettingFields({}), llm: {} },
       },
     ];
     const host = createHost({}, { plugins });
     const result = applyPluginSessionSettings(host, {
       pluginId: 'llm-plugin',
-      values: { useMainProvider: 'false' },
+      values: { useDefaultModel: 'false' },
     });
     expect(result).toEqual({ ok: true });
-    expect(host.store['llm-plugin']).toEqual({ useMainProvider: 'false' });
+    expect(host.store['llm-plugin']).toEqual({ useDefaultModel: 'false' });
   });
 
   it('values 不是对象时明确报错', () => {

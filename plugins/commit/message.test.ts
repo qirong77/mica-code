@@ -10,9 +10,8 @@ function fakeLlm(reply: string | Error, values: Record<string, string> = {}) {
   const llm = createPluginLlmApi({
     spec: {},
     readValues: () => ({
-      useMainProvider: 'false',
-      baseUrl: 'https://api.example.test/v1',
-      apiKey: 'test-key',
+      useDefaultModel: 'false',
+      provider: 'deepseek',
       model: 'mini',
       ...values,
     }),
@@ -36,10 +35,8 @@ describe('commit message request', () => {
     expect(calls[0]).toMatchObject({
       purpose: '写提交说明',
       system: DEFAULT_PROMPT,
+      providerId: 'deepseek',
       model: 'mini',
-      baseUrl: 'https://api.example.test/v1',
-      apiKey: 'test-key',
-      protocol: 'openai_chat_completions',
     });
     expect(calls[0]!.user).toContain('README.md');
   });

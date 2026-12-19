@@ -19,10 +19,10 @@ type ButtonProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'onClick' | 'on
   pressed?: boolean;
   autoFocus?: boolean;
   /**
-   * `accent` 是实心强调（对话框的主操作：确定 / 开始 / 保存）；`primary` 是抬起的灰底，
-   * 用于「当前项」而不是「就这么办」。两者不可互换。
-   * `danger-ghost` 是行内的破坏性动作（列表里的「删除」）：保留红色文字，但常态不画边框，
-   * 别让每一行都挂一个红框按钮。
+   * 按钮统一两种形态：`accent` 是主按钮（主题强调色实心底，浅色主题即蓝底白字），用于
+   * 对话框与页面的主操作；其余（`default` / `ghost` / `primary`）都是次按钮——淡色底 +
+   * 1px 边框，`danger` / `danger-ghost` 是红色语义的次按钮（淡红底 + 红字）。
+   * `ghost` / `danger-ghost` 不再是无框纯文字：所有按钮都有边框和背景色。
    */
   variant?: 'primary' | 'accent' | 'danger' | 'default' | 'ghost' | 'danger-ghost';
   /** `compact` 使用 Arco mini（24px 高、12px 字）；默认 small（28px 高、14px 字）。 */
@@ -61,7 +61,7 @@ export function Button({
         loading ? ' ui-button-loading' : ''
       }${size === 'compact' ? ' ui-button-compact' : ''}${fullWidth ? ' ui-button-full' : ''}${className ? ` ${className}` : ''}`}
       htmlType={type}
-      type={variant === 'accent' ? 'primary' : variant === 'ghost' || variant === 'danger-ghost' ? 'text' : 'secondary'}
+      type={variant === 'accent' ? 'primary' : 'secondary'}
       status={variant === 'danger' || variant === 'danger-ghost' ? 'danger' : 'default'}
       size={size === 'compact' ? 'mini' : 'small'}
       long={fullWidth}

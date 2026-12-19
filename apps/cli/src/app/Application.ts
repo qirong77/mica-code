@@ -272,16 +272,9 @@ export class Application {
             const session = resolvePluginSession(agentSessions, owner);
             return session ? capturePluginModelUsageRecorder(session.sessionController) : undefined;
           },
-          // 「跟随主配置」跟的是这条会话正在用的 provider：会话切到别的服务商之后，
-          // 插件请求跟着走，而不是打回配置页里的全局默认。
-          resolveMainProvider: (model, owner) => {
-            // 插件点名了模型：让 provider 跟着模型前缀走；否则跟会话正在用的那一个。
-            if (model) return readActiveProviderConfig({ model });
-            const target = resolvePluginSession(agentSessions, owner);
-            if (owner !== undefined && !target) throw new Error('发起插件请求的会话已关闭');
-            const snapshot = target?.agent.getSnapshot();
-            return readActiveProviderConfig(snapshot ? { providerId: snapshot.providerId, model: snapshot.model } : {});
-          },
+          // 插件选的服务商或「跟随默认模型」都由宿主按配置解析：默认模型取配置页的
+          // defaultModel（未配置时第一个启用服务商），选定服务商时按 id 取它自己的配置。
+          resolveProvider: (selection) => readActiveProviderConfig(selection),
           // 插件自己问模型也是一次真实的请求：进运行轨迹，复盘时才看得到
           // 「起标题/写提交说明等了多久、失败在哪一步」，而不只是 Stats 里的一笔 token。
           trace: ({ pluginId, purpose, model, providerId, protocol, input, owner }) => {

@@ -37,9 +37,8 @@ vi.mock('@packages/mica-config/index.js', () => ({
 const { default: setup } = await import('./index.js');
 
 const standaloneSettings: PluginSettingValues = {
-  baseUrl: 'https://api.example.test/v1',
-  apiKey: 'test-key',
-  protocol: 'openai_chat_completions',
+  useDefaultModel: 'false',
+  provider: 'deepseek',
   model: 'mini',
   prompt: '',
   push: 'false',
@@ -74,7 +73,7 @@ function createHarness(options: { settings?: PluginSettingValues; text?: string 
   // 真组件 + 假底层：插件走的就是 `ctx.llm` 这条路。
   const llm = createPluginLlmApi({
     spec: {},
-    readValues: () => ({ useMainProvider: 'false', ...settingsValues }),
+    readValues: () => settingsValues,
     models: vi.fn(async (request: PluginModelRequest) => {
       requests.push(request);
       return { text: options.text ?? 'feat: 插件提交 ✨', usage: null };
@@ -150,9 +149,8 @@ describe('commit plugin command', () => {
     expect(git(['log', '-1', '--pretty=%s']).trim()).toBe('feat: 插件提交 ✨');
     expect(harness.requests[0]).toMatchObject({
       purpose: '写提交说明',
+      providerId: 'deepseek',
       model: 'mini',
-      baseUrl: 'https://api.example.test/v1',
-      protocol: 'openai_chat_completions',
     });
     expect(harness.notifications.some((item) => item.message.includes('正在分析'))).toBe(true);
     expect(harness.notifications.at(-1)?.message).toContain('已提交');

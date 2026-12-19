@@ -1,21 +1,24 @@
 import { useState } from 'react';
 // 深路径而不是包入口：mica-common 的 index 会一起导出读写文件的模块，
 // 浏览器侧只认这个纯函数的子模块。
-import { resolveUseMainProvider } from '@packages/mica-common/pluginLlm.js';
+import { resolveUseDefaultModel } from '@packages/mica-common/pluginLlm.js';
 import type { ConfigWebPluginLlm, ConfigWebPluginLlmTest, ConfigWebPluginSetting } from '../../src/shared/types.js';
 import { Button, SettingRow, SettingsGroup, Tag } from './Ui.js';
+import { Select } from './ArcoSettings.js';
 import { PluginSettingInput } from './PluginSettingInput.js';
+import { filterSelectOptions } from './selectMenuModel.js';
 
 /**
- * 「这个插件要一个模型接口」的唯一样子。
+ * 「这个插件要一个模型」的唯一样子。
  *
  * 配置页的插件详情与桌面端的会话设置都用这一份：插件作者只声明清单里的 `llm`，
- * 不需要自己写模型表单，两个宿主也不会各长出一个「接口地址在哪填」的界面。
+ * 不需要自己写模型表单，两个宿主也不会各长出一个「模型在哪填」的界面。
  *
- * - 拨到「复用当前会话模型」时，那几项独立配置直接隐藏，避免出现「填了但不生效」；
- * - 默认不用它：插件先按自己填的地址 / Key / 协议 / 模型发，失败才降级回会话模型；
+ * - 默认跟随配置页的默认模型（`defaultModel`，未配置时取第一个启用服务商）；
+ * - 关掉后从配置里**已启用的服务商**与它们的模型列表里选，不需要再手填接口地址与 Key；
+ * - 自定义的服务商 / 模型调用失败时，`ctx.llm` 会自动降级为默认模型；
  * - 右侧的状态只回答「配置齐没齐」，能不能通由「测试连接」回答（会话设置里不提供，
- *   它测的是全局配置，测出问题也会让人误以为是会话里的值）。
+ *   它测的是配置页的配置，测出问题也会让人误以为是会话里的值）。
  */
 export function LlmSettingsSection({
   llm,
@@ -27,7 +30,6 @@ export function LlmSettingsSection({
   onTest,
   overrides,
   onReset,
-  followLabel = '当前使用的模型',
 }: {
   /** 清单没有 `llm` 声明时为 null：组件什么也不画，宿主不必自己判断。 */
   llm: ConfigWebPluginLlm | null;
@@ -42,17 +44,24 @@ export function LlmSettingsSection({
   /** 会话设置才传：本会话覆盖过的字段。 */
   overrides?: Record<string, string>;
   onReset?: (key: string) => void;
-  followLabel?: string;
 }) {
   const [testing, setTesting] = useState(false);
   const [result, setResult] = useState<ConfigWebPluginLlmTest | null>(null);
   if (!llm) return null;
 
   const llmFields = fields.filter((field) => field.group === 'llm');
-  const switchField = llmFields.find((field) => field.key === 'useMainProvider');
-  const ownFields = llmFields.filter((field) => field.key !== 'useMainProvider');
-  // 开关是「复用会话模型 / 自己填」的二选一，与内核用同一个判定。
-  const followsMain = resolveUseMainProvider(values);
+  const switchField = llmFields.find((field) => field.key === 'useDefaultModel');
+  const providerField = llmFields.find((field) => field.key === 'provider');
+  const modelField = llmFields.find((field) => field.key === 'model');
+  // 开关是「跟随默认模型 / 自定义服务商与模型」的二选一，与内核用同一个判定。
+  const followsDefault = resolveUseDefaultModel(values);
+
+  const providers = llm.providers ?? [];
+  const providerValue = (values.provider ?? '').trim();
+  const modelValue = (values.model ?? '').trim();
+  const selectedProvider = providers.find((provider) => provider.id === providerValue);
+  const providerOptions = providers.map((provider) => ({ value: provider.id, label: provider.id }));
+  const modelOptions = (selectedProvider?.models ?? []).map((model) => ({ value: model, label: model }));
 
   const runTest = async () => {
     if (!onTest) return;
@@ -72,6 +81,19 @@ export function LlmSettingsSection({
       setTesting(false);
     }
   };
+
+  const resetButton = (key: string) =>
+    overridden(overrides, key) ? (
+      <Button
+        variant="ghost"
+        size="compact"
+        className="session-plugin-reset"
+        disabled={disabled}
+        onClick={() => onReset?.(key)}
+      >
+        跟随默认
+      </Button>
+    ) : null;
 
   return (
     <SettingsGroup
@@ -106,87 +128,129 @@ export function LlmSettingsSection({
               field={switchField}
               disabled={disabled ?? false}
               invalid={false}
-              value={followsMain ? 'true' : 'false'}
+              value={followsDefault ? 'true' : 'false'}
               onChange={(next) => {
                 onChange(switchField.key, next);
                 setResult(null);
               }}
             />
-            {overridden(overrides, switchField.key) ? (
-              <button
-                type="button"
-                className="session-plugin-reset"
-                disabled={disabled}
-                onClick={() => onReset?.(switchField.key)}
-              >
-                跟随默认
-              </button>
-            ) : null}
+            {resetButton(switchField.key)}
           </div>
         </SettingRow>
       ) : null}
 
-      {followsMain ? (
+      {followsDefault ? (
         <SettingRow
-          label={followLabel}
+          label="默认模型"
           hint={
             llm.configured
-              ? '失败时会自动降级到这里；换会话或切模型后，插件跟着走。'
-              : '当前会话还没有可用的模型，请求会直接给出原因。'
+              ? '请求失败时会自动降级到这里；在「配置」页修改默认模型后，插件跟着走。'
+              : '配置页里还没有可用的默认模型，请先在「配置」页添加服务商与模型。'
           }
         >
           <span className="plugin-llm-summary">{llm.summary}</span>
         </SettingRow>
-      ) : null}
+      ) : (
+        <>
+          <SettingRow
+            label={
+              <>
+                服务商
+                <span className="plugin-setting-required">必填</span>
+                {overridden(overrides, 'provider') ? <span className="session-plugin-tag">仅本会话</span> : null}
+              </>
+            }
+            hint={providerField?.description}
+            error={errors.find((issue) => issue.key === 'provider')?.message}
+            htmlFor="plugin-setting-provider"
+          >
+            <div className="plugin-llm-control">
+              <Select
+                id="plugin-setting-provider"
+                value={providerValue || undefined}
+                options={providerOptions}
+                placeholder={providers.length === 0 ? '配置页里还没有可用的服务商' : '选择服务商'}
+                disabled={disabled || providers.length === 0}
+                showSearch
+                filterOption={(query, option) =>
+                  filterSelectOptions(
+                    [{ value: String((option.props as { value: unknown }).value) }],
+                    query,
+                  ).length > 0
+                }
+                renderFormat={() =>
+                  providerOptions.find((option) => option.value === providerValue)?.label ??
+                  (providerValue ? `${providerValue}（不可用）` : '')
+                }
+                error={errors.some((issue) => issue.key === 'provider')}
+                aria-label="插件模型服务商"
+                onChange={(next: string) => {
+                  onChange('provider', next);
+                  // 换服务商后旧模型多半不在新列表里：一并清掉，让用户在新列表里重选。
+                  const nextModels = providers.find((provider) => provider.id === next)?.models ?? [];
+                  if (next && !nextModels.includes(modelValue)) onChange('model', '');
+                  setResult(null);
+                }}
+              />
+              {resetButton('provider')}
+            </div>
+          </SettingRow>
 
-      {followsMain
-        ? null
-        : ownFields.map((field) => (
-            <SettingRow
-              key={field.key}
-              label={
-                <>
-                  {field.label}
-                  {field.required ? <span className="plugin-setting-required">必填</span> : null}
-                  {overridden(overrides, field.key) ? <span className="session-plugin-tag">仅本会话</span> : null}
-                </>
-              }
-              hint={field.description}
-              error={errors.find((issue) => issue.key === field.key)?.message}
-              htmlFor={`plugin-setting-${field.key}`}
-            >
-              <div className="plugin-llm-control">
-                <PluginSettingInput
-                  field={field}
-                  disabled={disabled ?? false}
-                  invalid={errors.some((issue) => issue.key === field.key)}
-                  value={values[field.key] ?? field.default ?? ''}
-                  onChange={(next) => {
-                    onChange(field.key, next);
-                    // 改完配置，上一次的测试结论就过期了。
-                    setResult(null);
-                  }}
-                />
-                {overridden(overrides, field.key) ? (
-                  <button
-                    type="button"
-                    className="session-plugin-reset"
-                    disabled={disabled}
-                    onClick={() => onReset?.(field.key)}
-                  >
-                    跟随默认
-                  </button>
-                ) : null}
-              </div>
-            </SettingRow>
-          ))}
+          <SettingRow
+            label={
+              <>
+                模型
+                <span className="plugin-setting-required">必填</span>
+                {overridden(overrides, 'model') ? <span className="session-plugin-tag">仅本会话</span> : null}
+              </>
+            }
+            hint={modelField?.description}
+            error={errors.find((issue) => issue.key === 'model')?.message}
+            htmlFor="plugin-setting-model"
+          >
+            <div className="plugin-llm-control">
+              <Select
+                id="plugin-setting-model"
+                value={modelOptions.some((option) => option.value === modelValue) ? modelValue : undefined}
+                options={modelOptions}
+                placeholder={
+                  !providerValue
+                    ? '请先选择服务商'
+                    : modelOptions.length === 0
+                      ? '该服务商还没有配置模型'
+                      : '选择模型'
+                }
+                disabled={disabled || !providerValue || modelOptions.length === 0}
+                showSearch
+                filterOption={(query, option) =>
+                  filterSelectOptions(
+                    [{ value: String((option.props as { value: unknown }).value) }],
+                    query,
+                  ).length > 0
+                }
+                renderFormat={() =>
+                  modelOptions.find((option) => option.value === modelValue)?.label ??
+                  (modelValue ? `${modelValue}（不可用）` : '')
+                }
+                error={errors.some((issue) => issue.key === 'model')}
+                aria-label="插件模型"
+                onChange={(next: string) => {
+                  onChange('model', next);
+                  setResult(null);
+                }}
+              />
+              {resetButton('model')}
+            </div>
+          </SettingRow>
+        </>
+      )}
 
       {result ? <TestResult result={result} /> : null}
       {!result && !llm.configured ? (
         <p className="plugin-llm-hint">
-          {followsMain
-            ? '主配置里还没有可用的服务商，测试会直接给出原因。'
-            : '填好接口地址与模型后可以点「测试连接」先确认一次。'}
+          {followsDefault
+            ? '配置页里还没有可用的默认模型，测试会直接给出原因。'
+            : '选好服务商与模型后可以点「测试连接」先确认一次。'}
         </p>
       ) : null}
     </SettingsGroup>
@@ -198,24 +262,11 @@ function overridden(overrides: Record<string, string> | undefined, key: string):
 }
 
 function TestResult({ result }: { result: ConfigWebPluginLlmTest }) {
-  if (result.ok) {
-    return (
-      <p className="plugin-llm-result is-ok">
-        <span className="plugin-llm-result-dot" aria-hidden="true" />
-        连接成功 · {formatLatency(result.latencyMs)} · {result.model}
-        {result.reply ? ` · 回复「${result.reply}」` : ''}
-      </p>
-    );
-  }
   return (
-    <p className="plugin-llm-result is-error">
-      <span className="plugin-llm-result-dot" aria-hidden="true" />
-      {result.message || '连接失败'}
+    <p className={`plugin-llm-result${result.ok ? ' is-ok' : ' is-error'}`}>
+      {result.ok
+        ? `连接成功 · ${result.latencyMs < 1000 ? `${result.latencyMs}ms` : `${(result.latencyMs / 1000).toFixed(1)}s`} · ${result.model}${result.reply ? ` · 回复「${result.reply}」` : ''}`
+        : result.message || '连接失败'}
     </p>
   );
-}
-
-function formatLatency(ms: number): string {
-  if (!ms) return '未发出请求';
-  return ms < 1000 ? `${ms}ms` : `${(ms / 1000).toFixed(1)}s`;
 }

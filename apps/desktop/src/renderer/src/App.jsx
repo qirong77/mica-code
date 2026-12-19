@@ -4212,7 +4212,6 @@ export default function App({ takeInitialPreview } = {}) {
               <SettingsView
                 section={configPage.section}
                 pluginId={configPage.pluginId}
-                navWidth={isMobile ? undefined : sidebarWidth}
                 {...configTargetForSession({
                   activeNode,
                   activeSessionRow,

@@ -162,6 +162,24 @@ describe('config draft providers', () => {
     expect(providerEntries(removed)).toHaveLength(2);
     expect(providerEntries(removed)[1]).toMatchObject({ id: 'provider-2' });
   });
+
+  it('adds a provider from the dialog draft instead of an empty placeholder row', () => {
+    const added = addProviderDraft(draftOf(SOURCE), {
+      id: 'custom',
+      disabled: false,
+      apiBase: 'https://api.example.test/v1',
+      apiKey: 'sk-test',
+      protocol: 'openai_responses',
+      models: ['model-a', 'model-b'],
+    });
+    expect(providerEntries(added)[1]).toMatchObject({
+      id: 'custom',
+      api_base: 'https://api.example.test/v1',
+      api_key: 'sk-test',
+      protocol: 'openai_responses',
+      models: ['model-a', 'model-b'],
+    });
+  });
 });
 
 describe('config draft serialization', () => {

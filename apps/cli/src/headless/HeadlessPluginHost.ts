@@ -514,12 +514,8 @@ export function createHeadlessPluginHost(options: HeadlessPluginHostOptions): He
     // 插件自己的模型请求同样要记账：app-server 就是常驻会话，漏了这一笔 Stats 会少算。
     pluginModels: createPluginModels({
       captureRecorder: () => capturePluginModelUsageRecorder(sessionController),
-      // 「跟随主配置」= 这条会话正在用的 provider；会话没起来时退回全局默认。
-      resolveMainProvider: (model) => {
-        if (model) return readActiveProviderConfig({ model });
-        const snapshot = agent?.getSnapshot?.();
-        return readActiveProviderConfig(snapshot ? { providerId: snapshot.providerId, model: snapshot.model } : {});
-      },
+      // 插件选的服务商或「跟随默认模型」都由宿主按配置解析。
+      resolveProvider: (selection) => readActiveProviderConfig(selection),
       // 插件自己的模型请求同样要进轨迹：app-server 是常驻会话，漏了这一笔，
       // 「起标题为什么慢」「哪个插件在反复失败」在复盘里就永远没有出处。
       trace: ({ pluginId, purpose, model, providerId, protocol, input }) => {

@@ -278,6 +278,58 @@ html[data-appearance='light'] :is(body.mica-arco-theme, .mica-config-ui) {
     color: var(--mica-arco-text);
   }
 
+  /* 按钮统一两种形态：
+     - 主按钮（accent / Arco primary）：主题强调色实心底（浅色主题是蓝底白字），配同色系描边；
+     - 次按钮（default / ghost / 危险 / Arco secondary）：淡色底 + 1px 边框。
+     每个按钮都有边框和背景色：不再有无框纯文字的标准动作按钮，ghost 与 danger-ghost 也走
+     次按钮形态（危险动作用淡红底、红字与淡红边框）。状态色按钮的底色由 Arco 给，
+     这里只补描边，避免它们退回 transparent。 */
+  .arco-btn.arco-btn-primary:not(.arco-btn-disabled):not(
+      :is(.arco-btn-status-danger, .arco-btn-status-success, .arco-btn-status-warning)
+    ) {
+    border-color: rgb(var(--primary-7));
+  }
+
+  .arco-btn.arco-btn-primary.arco-btn-disabled:not(
+      :is(.arco-btn-status-danger, .arco-btn-status-success, .arco-btn-status-warning)
+    ) {
+    border-color: var(--color-primary-light-3);
+  }
+
+  .arco-btn.arco-btn-secondary:not(.arco-btn-disabled):not(
+      :is(.arco-btn-status-danger, .arco-btn-status-success, .arco-btn-status-warning)
+    ) {
+    border-color: var(--mica-arco-line);
+  }
+
+  .arco-btn.arco-btn-secondary:not(.arco-btn-disabled):not(.arco-btn-loading):hover:not(
+      :is(.arco-btn-status-danger, .arco-btn-status-success, .arco-btn-status-warning)
+    ) {
+    border-color: var(--mica-arco-line-strong);
+  }
+
+  .arco-btn.arco-btn-secondary:not(.arco-btn-disabled):not(.arco-btn-loading):active:not(
+      :is(.arco-btn-status-danger, .arco-btn-status-success, .arco-btn-status-warning)
+    ) {
+    border-color: var(--mica-arco-line-strong);
+  }
+
+  .arco-btn.arco-btn-secondary.arco-btn-disabled {
+    border-color: var(--mica-arco-line-soft);
+  }
+
+  .arco-btn.arco-btn-secondary.arco-btn-status-danger:not(.arco-btn-disabled) {
+    border-color: var(--color-danger-light-4);
+  }
+
+  .arco-btn.arco-btn-secondary.arco-btn-status-success:not(.arco-btn-disabled) {
+    border-color: var(--color-success-light-4);
+  }
+
+  .arco-btn.arco-btn-secondary.arco-btn-status-warning:not(.arco-btn-disabled) {
+    border-color: var(--color-warning-light-4);
+  }
+
   .mica-arco-action:not(.mica-arco-action-accent):is(.arco-btn-text, .arco-btn-outline),
   .ui-button.arco-btn-text {
     --primary-5: from var(--color-text-1) r g b;

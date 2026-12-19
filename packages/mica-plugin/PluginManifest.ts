@@ -107,8 +107,9 @@ export type PluginManifest = {
   /**
    * 插件要自己调模型时的声明（起标题、写提交说明）。
    *
-   * 四个配置字段已经展开进 `settings`（`group: 'llm'`），这里只留声明本身：页面用它
-   * 生成面板标题、说明、是否允许「跟随主配置」，插件用 `ctx.llm` 拿到解析好的配置。
+   * `useDefaultModel` / `provider` / `model` 三个配置字段已经展开进 `settings`
+   * （`group: 'llm'`），这里只留声明本身：页面用它生成面板标题与说明，插件用
+   * `ctx.llm` 拿到解析好的配置。
    */
   llm: PluginLlmSpec | null;
   /**
@@ -480,15 +481,17 @@ function readLlm(input: unknown): { ok: true; value: PluginLlmSpec | null } | { 
   if (input === undefined) return { ok: true, value: null };
   if (!isRecord(input)) return { ok: false, error: 'llm 必须是对象' };
 
-  for (const key of ['label', 'description', 'modelPlaceholder', 'baseUrlPlaceholder'] as const) {
+  // 旧形态（自己的接口地址 / Key / 协议 / 模型）由「跟随默认模型或选服务商与模型」取代，直接报错，
+  // 不静默忽略：留着旧字段的清单不会按作者以为的方式工作。
+  for (const key of Object.keys(input)) {
+    if (key !== 'label' && key !== 'description') {
+      return { ok: false, error: `llm.${key} 不再支持：模型配置改为跟随默认模型，或从已配置的服务商与模型里选` };
+    }
+  }
+  for (const key of ['label', 'description'] as const) {
     const value = input[key];
     if (value !== undefined && typeof value !== 'string') {
       return { ok: false, error: `llm.${key} 必须是字符串` };
-    }
-  }
-  for (const key of ['required', 'reuseByDefault'] as const) {
-    if (input[key] !== undefined && typeof input[key] !== 'boolean') {
-      return { ok: false, error: `llm.${key} 必须是布尔值` };
     }
   }
 
@@ -498,18 +501,6 @@ function readLlm(input: unknown): { ok: true; value: PluginLlmSpec | null } | { 
       label: typeof input.label === 'string' && input.label.trim() ? input.label.trim() : undefined,
       description:
         typeof input.description === 'string' && input.description.trim() ? input.description.trim() : undefined,
-      // 三态：没写 = 跟随内核默认（复用会话模型），写 false 才是「先用自己的接口」。
-      // 归一成布尔会把「没表态」变成「明确关」，默认值就此失效。
-      reuseByDefault: typeof input.reuseByDefault === 'boolean' ? input.reuseByDefault : undefined,
-      modelPlaceholder:
-        typeof input.modelPlaceholder === 'string' && input.modelPlaceholder.trim()
-          ? input.modelPlaceholder.trim()
-          : undefined,
-      baseUrlPlaceholder:
-        typeof input.baseUrlPlaceholder === 'string' && input.baseUrlPlaceholder.trim()
-          ? input.baseUrlPlaceholder.trim()
-          : undefined,
-      required: input.required === true,
     },
   };
 }

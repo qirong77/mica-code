@@ -3,7 +3,7 @@
   "name": "Git Commit",
   "icon": "mascot-commit",
   "version": "1.0.0",
-  "description": "分析当前工作区的改动，让模型写一条 commit message，然后 add / commit / push。模型可以跟随主配置，也可以单独指定接口、协议与模型。",
+  "description": "分析当前工作区的改动，让模型写一条 commit message，然后 add / commit / push。模型可以跟随默认模型，也可以单独选服务商与模型。",
   "author": "Mica Code",
   "main": "index.ts",
   "assets": ["README.md"],
@@ -27,7 +27,6 @@
   ],
   "llm": {
     "label": "提交说明模型",
-    "description": "执行 /commit 时用它根据改动生成提交说明。",
-    "modelPlaceholder": "gpt-4.1-mini"
+    "description": "执行 /commit 时用它根据改动生成提交说明。"
   }
 }

@@ -81,7 +81,8 @@ describe('Button', () => {
     expect(html).toContain('ui-button-compact');
     expect(html).toContain('ui-button-full');
     expect(html).toContain('arco-btn-long');
-    expect(html).toContain('arco-btn-text');
+    // ghost / danger-ghost 也走次按钮形态：所有按钮都有边框和背景色，不再渲染无框纯文字。
+    expect(html).toContain('arco-btn-secondary');
     expect(html).toContain('arco-btn-status-danger');
     expect(html).toContain('aria-pressed="true"');
     expect(html).toContain('aria-label="Remove entry"');
@@ -94,6 +95,25 @@ describe('Button', () => {
     expect(accent).toContain('arco-btn-primary');
     expect(current).toContain('arco-btn-secondary');
     expect(current).not.toContain('arco-btn-primary');
+  });
+
+  it('主按钮是强调色实心，次按钮（含 ghost）都是带边框的淡色底', () => {
+    const ghost = renderToStaticMarkup(createElement(Button, { onClick: noop, variant: 'ghost' }, '设为默认'));
+    expect(ghost).toContain('arco-btn-secondary');
+    expect(ghost).not.toContain('arco-btn-text');
+
+    const css = readFileSync(new URL('./arco-settings.css', import.meta.url), 'utf8');
+    // 主按钮：强调色实心底 + 同色系描边（浅色主题的强调色就是蓝色）。
+    expect(css).toMatch(
+      /\.arco-btn\.arco-btn-primary:not\(\.arco-btn-disabled\):not\([\s\S]*?\)\s*\{\s*border-color: rgb\(var\(--primary-7\)\);/,
+    );
+    // 次按钮：淡色底 + 1px 边框，悬浮加深描边。
+    expect(css).toMatch(
+      /\.arco-btn\.arco-btn-secondary:not\(\.arco-btn-disabled\):not\([\s\S]*?\)\s*\{\s*border-color: var\(--mica-arco-line\);/,
+    );
+    expect(css).toMatch(
+      /\.arco-btn\.arco-btn-secondary:not\(\.arco-btn-disabled\):not\(\.arco-btn-loading\):hover:not\([\s\S]*?\)\s*\{\s*border-color: var\(--mica-arco-line-strong\);/,
+    );
   });
 
   it('透传布局类名、表单与无障碍属性，不再附带旧 variant 皮肤类', () => {

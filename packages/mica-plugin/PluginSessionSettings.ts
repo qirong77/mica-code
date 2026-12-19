@@ -111,8 +111,8 @@ export function validateSessionSettingValues(
   fields: readonly PluginSettingField[],
   values: Record<string, string | null>,
   /**
-   * 逐键自动保存的宿主（会话设置）会先写「复用当前会话模型 = 关」，此时地址与模型
-   * 还没填：这不是非法值，只是配置不完整，界面已用「待配置」标出来。允许它先落盘，
+   * 逐键自动保存的宿主（会话设置）会先写「跟随默认模型 = 关」，此时服务商与模型
+   * 还没选：这不是非法值，只是配置不完整，界面已用「待配置」标出来。允许它先落盘，
    * 否则用户拨一下开关就会被拒，连填的机会都没有。配置页的整组保存仍然拦。
    */
   options: { allowEmptyRequired?: boolean } = {},

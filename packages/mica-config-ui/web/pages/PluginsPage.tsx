@@ -1255,7 +1255,9 @@ function usePluginSettingsDraft(
   });
 
   function update(key: string, value: string) {
-    const next = { ...values, [key]: value };
+    // 以最近一次编辑为基准：同一拍里连改两项（切换服务商时顺带清空模型）
+    // 不能拿这次渲染前的旧值互相覆盖。
+    const next = { ...(lastEdit.current ?? values), [key]: value };
     lastEdit.current = next;
     setValues(next);
     autosave.schedule(next);

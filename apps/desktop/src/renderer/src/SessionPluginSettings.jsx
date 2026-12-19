@@ -1,6 +1,6 @@
-import { ArcoAction } from '@mica-config-ui/web'
 import { useCallback, useEffect, useState } from 'react'
 import {
+  Button,
   LlmSettingsSection,
   PluginSettingInput,
   SettingRow,
@@ -102,13 +102,13 @@ export function PluginSettingsPanel({ plugin, running, savingKey, error, onSave,
             字段时也有地方可点（有面板的插件即使 fields 为空也会出现在这一节）。 */}
         {plugin.panel ? (
           <SettingRow label={plugin.panel.label} hint="在对话右侧打开面板，可随时收起">
-            <ArcoAction
-              type="button"
+            <Button
+              variant="ghost"
               className="session-plugin-open-panel"
               onClick={() => onOpenPanel?.(plugin.id)}
             >
               打开
-            </ArcoAction>
+            </Button>
           </SettingRow>
         ) : null}
         {plainFields.map((field) => renderField({ plugin, field, running, savingKey, onSave }))}
@@ -123,7 +123,6 @@ export function PluginSettingsPanel({ plugin, running, savingKey, error, onSave,
           overrides={plugin.overrides ?? {}}
           onReset={(key) => void onSave(plugin.id, key, null)}
           disabled={running}
-          followLabel="当前会话模型"
         />
       ) : null}
       {error ? <p className="session-settings-error">{error}</p> : null}
@@ -159,14 +158,14 @@ function renderField({ plugin, field, running, savingKey, onSave }) {
           onChange={(next) => void onSave(plugin.id, field.key, next)}
         />
         {overridden ? (
-          <ArcoAction
-            type="button"
+          <Button
+            variant="ghost"
             className="session-plugin-reset"
             disabled={running || saving}
             onClick={() => void onSave(plugin.id, field.key, null)}
           >
             跟随默认
-          </ArcoAction>
+          </Button>
         ) : null}
       </div>
     </SettingRow>

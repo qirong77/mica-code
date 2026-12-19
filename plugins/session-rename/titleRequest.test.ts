@@ -65,11 +65,12 @@ describe('llm readiness', () => {
     createPluginLlmApi({ spec: {}, readValues: () => values, models: async () => ({ text: '', usage: null }) });
 
   it('needs both base url and model', () => {
-    // 默认复用会话模型；这条测的是「用自己的接口」时的完整性判定。
-    const base = { useMainProvider: 'false', baseUrl: 'https://api.openai.com/v1', apiKey: 'k' };
+    // 默认跟随默认模型；这条测的是「自定义服务商与模型」时的完整性判定。
+    const base = { useDefaultModel: 'false', provider: 'openai' };
     expect(build({ ...base, model: 'gpt-4o-mini' }).configured()).toBe(true);
     expect(build({ ...base, model: '  ' }).configured()).toBe(false);
-    expect(build({ ...base, baseUrl: ' ', model: 'm' }).configured()).toBe(false);
+    expect(build({ ...base, provider: ' ', model: 'm' }).configured()).toBe(false);
+    expect(build({}).configured()).toBe(true);
   });
 });
 
@@ -79,10 +80,8 @@ describe('requestSessionTitle', () => {
     const llm = createPluginLlmApi({
       spec: {},
       readValues: () => ({
-        useMainProvider: 'false',
-        baseUrl: 'https://example.test/v1',
-        apiKey: 'secret',
-        protocol: 'openai_responses',
+        useDefaultModel: 'false',
+        provider: 'deepseek',
         model: 'mini',
       }),
       models: async (request) => {
@@ -97,9 +96,7 @@ describe('requestSessionTitle', () => {
       purpose: '自动起标题',
       system: '只输出标题',
       user: 'user: 修一下登录超时',
-      baseUrl: 'https://example.test/v1',
-      apiKey: 'secret',
-      protocol: 'openai_responses',
+      providerId: 'deepseek',
       model: 'mini',
     });
     expect(result).toEqual({ title: '修复登录超时', usage: null });
@@ -115,7 +112,7 @@ describe('plugin manifest', () => {
   it('declares the fields the plugin actually reads', () => {
     const keys = manifest.settings.map((entry) => entry.key);
     expect(keys).toEqual(expect.arrayContaining(['prompt', 'maxMessages', 'minIntervalSeconds']));
-    // 模型接口由清单的 `llm` 声明生成，不再手写四个字段。
-    expect(manifest.llm).toMatchObject({ modelPlaceholder: 'gpt-4o-mini' });
+    // 模型接口由清单的 `llm` 声明展开成设置字段（跟随默认模型 / 服务商 / 模型），不再手写接口字段。
+    expect(manifest.llm).toMatchObject({ label: '起标题模型' });
   });
 });

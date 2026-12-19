@@ -2465,7 +2465,7 @@ function PluginPanelEditor({ editor, busy, runAction }) {
             取消
           </Button>
           <Button
-            variant="primary"
+            variant="accent"
             disabled={Boolean(busy)}
             loading={busy === editor.action}
             onClick={() => void save()}

@@ -19,9 +19,8 @@ const messages: MicaUiConversationMessage[] = [
 ];
 
 const configuredSettings: PluginSettingValues = {
-  baseUrl: 'https://example.test/v1',
-  apiKey: 'secret',
-  protocol: 'openai_chat_completions',
+  useDefaultModel: 'false',
+  provider: 'example',
   model: 'mini',
   prompt: '',
   maxMessages: '12',
@@ -111,9 +110,9 @@ describe('session-rename plugin', () => {
   });
 
   it('stays silent when the endpoint is not configured yet', async () => {
-    // 默认是复用会话模型；「没配好」指的是关掉复用之后又没填完。
+    // 默认跟随默认模型；「没配好」指的是关掉跟随之后又没选完服务商与模型。
     const harness = createHarness({
-      settings: { ...configuredSettings, useMainProvider: 'false', baseUrl: '', model: '' },
+      settings: { ...configuredSettings, useDefaultModel: 'false', provider: '', model: '' },
     });
 
     await harness.emitTurnBefore();
@@ -124,7 +123,7 @@ describe('session-rename plugin', () => {
 
   it('swallows request failures instead of breaking the turn', async () => {
     const harness = createHarness();
-    // 持续失败：`ctx.llm` 会用主配置再试一次，两次都失败才走插件的失败分支。
+    // 持续失败：`ctx.llm` 会用默认模型再试一次，两次都失败才走插件的失败分支。
     query.mockRejectedValue(new Error('401 invalid key'));
 
     await expect(harness.emitTurnBefore()).resolves.toBeUndefined();

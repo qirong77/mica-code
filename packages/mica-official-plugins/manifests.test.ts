@@ -59,7 +59,10 @@ describe('official plugin manifests', () => {
       { label: '快速强力压缩', action: 'compact-strong', icon: 'archive' },
       { label: '模型压缩', action: 'compact-model', icon: 'brain' },
     ]);
-    expect(plugin?.llm).toMatchObject({ required: false });
+    expect(plugin?.llm).toMatchObject({ label: '压缩摘要模型' });
+    expect(plugin?.settings.map((field) => field.key)).toEqual(
+      expect.arrayContaining(['useDefaultModel', 'provider', 'model']),
+    );
     expect(plugin?.settings).not.toEqual(
       expect.arrayContaining([expect.objectContaining({ key: 'modelCompactThreshold' })]),
     );

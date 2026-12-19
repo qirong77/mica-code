@@ -369,8 +369,10 @@ export type ConfigWebPluginSettings = {
 /**
  * 插件声明的模型接口（清单 `llm`）。
  *
- * 四项配置字段本身仍在 `settings.fields` 里（`group: 'llm'`），这里只放面板需要的
- * 展示与状态：标题、说明，以及「现在到底能不能用」。
+ * 配置字段本身仍在 `settings.fields` 里（`group: 'llm'`：`useDefaultModel` / `provider` /
+ * `model`），这里放面板需要的展示与状态：标题、说明、「现在到底能不能用」，以及自定义时
+ * 服务商与模型下拉的候选（来自配置里已启用的服务商）。默认跟随配置页的默认模型，调用
+ * 失败自动降级为默认模型。
  */
 export type ConfigWebPluginLlm = {
   label: string;
@@ -378,8 +380,8 @@ export type ConfigWebPluginLlm = {
   /** 生效配置的人读摘要（不含 Key）。 */
   summary: string;
   configured: boolean;
-  /** 不复用当前会话模型时这几项必填，页面据此加标记。 */
-  required: boolean;
+  /** 可选服务商及其模型列表；跟随默认模型时用不到。 */
+  providers: { id: string; models: string[] }[];
 };
 
 /** 「测试连接」的结果：成功给出耗时，失败给出可直接照做的原因。 */

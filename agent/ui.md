@@ -12,17 +12,18 @@
 - `mica-config-ui` 是唯一实现：config-web 用 HTTP 托管，desktop SettingsView 直接嵌组件，不起 iframe 或子进程。
 - 两个宿主都整页打开：桌面端点左下角设置按钮、左上角插件菜单，都以覆盖整窗的一层渲染 `<App>`（`section` 定位到 Config 或 Plugins、`pluginId` 定位到插件详情，`onClose` 渲染左上角返回）。页面内导航由侧栏切换，不做弹窗内嵌。
 - 桌面端设置侧栏的 Sessions 组里有一项 `Stats`，点开后在右侧内容区显示用量全景，与别的页签同一套形态。统计页仍由桌面宿主渲染（`SettingsView` 以 `statsPage` 注入），不复制进 `mica-config-ui`；宿主不传就没有这一项（浏览器 config-web 里没有）。它只是一项导航，不另开一层、也不占用主区视图。
-- 设置侧栏默认与桌面主侧栏同宽（260px）；桌面宿主把主侧栏当前宽度写进 `--mica-config-nav-width`，设置菜单跟着一样宽。导航行与主页面入口同一套尺寸：28px 高、13px 字、14px 图标、左右各 10px 内边距。
+- 设置侧栏固定 260px（与桌面主侧栏的默认宽度一致，但不跟随主侧栏被拖宽后的宽度）：设置页没有独立拖拽条，跟随主侧栏会让拉宽后的主侧栏把设置导航撑掉半屏，而这里的菜单项都很短。导航行与主页面入口同一套尺寸：28px 高、13px 字、14px 图标、左右各 10px 内边距。
 - 新页面只用既有积木：`PageFrame`、`Button`、`Tag`、`Switch`、`CollapsiblePanel`、`SettingsGroup`、`SettingRow`、`SplitView`、`ControlEndpointList`；文案走 `labels.ts`。
 - 三块骨架：`PageFrame`（窄页头 + 内容区）、`SettingsGroup` + `SettingRow`（一页一块面，行间分隔线）、`SplitView`（左列表 + 右详情）。
 - Web 基础控件以 Arco Design React 为实现：`Ui.tsx` 保留共享语义接口，`SelectMenu` / `DateField` / `Modal` / `DataTable` 适配原有业务契约，普通输入从共享入口引入 `Input` / `InputNumber`，动作菜单复用 `MenuList` / `MenuItem` / `MenuSeparator`（定位与开合交给调用方，共享表面、行样式及键盘导航）。`ArcoProvider` 供完整 App 统一配置语言、尺寸与弹层容器；`ArcoAction` 透传原生按钮事件与 ref。标准表单使用 Arco `small`（28px / 14px），密集工具栏使用 `mini`（24px / 12px）；不按设置页容器重写基础控件高度，20/22px 纯图标动作保留业务特例。设置骨架圆角采用 2 / 4 / 8 / 12px 阶梯。`arco-settings.css` 按需载入控件样式，在 `body.mica-arco-theme` 与 `.mica-config-ui` 映射主题；页面旧控件皮肤不得覆盖 Arco。保留页面骨架、导航、布局与专用编辑器，不另写第二套基础控件。
 - 浮层只有一套皮肤：`.mica-menu` 与 `.mica-picker-surface` 写在同一条声明里（白底 `--mica-arco-bg`、1px `--mica-arco-line` 描边、6px 圆角、`--popup-shadow` 亮暗两档的淡投影），模型面板（`.composer-model-panel`）也取这一份，不要在调用处另写边框 / 圆角 / 阴影。`FloatingMenu` 与 `conversationMenuSurface`（右键菜单、二级菜单、输入框「+」的级联子菜单）同样套 `mica-picker-surface`，根菜单与子菜单必须同底色，不再保留 `bg-panel/98` + `backdrop-blur` + `shadow-2xl` 那套旧皮肤。行是 28px 高、13px 字、14px 图标（图标位 16px）、4px 圆角；悬浮与聚焦用 `--mica-arco-raised`，`--mica-arco-active` 只留给选中态，悬浮不换字色（Arco 的 `.arco-btn-text:hover` 会把文字染成主色，已被压掉）。改行高要同步 `browser-recents.js` 的 `RECENT_ROW_HEIGHT`（它按行高算「最近访问」浮层窗口的高度），否则浮层会多出一条空白。
 - 纯图标动作显式传 `iconOnly`，共享适配层用双轴居中，禁止沿用文字内边距；文字动作继承所在工具栏字号与字色，状态色仍交给 Arco。普通导航、工具栏与文字动作使用当前主题的中性色，不套 Arco 默认蓝色；主操作与选中态才使用主题强调色，危险/成功/警告保留语义色。主题沿用现有六套与 `auto`，组件及 body Portal 通过同一份 token 映射即时更新。
+- 按钮统一两种形态，所有标准按钮都有边框与背景色：**主按钮**（共享 `Button variant="accent"` / Arco `type="primary"`）是主题强调色实心底（浅色主题即蓝底白字）+ 同色系描边；**次按钮**（`default` / `ghost` / `danger` / `danger-ghost` / Arco `secondary`）是淡色底（`--mica-arco-raised`）+ 1px 边框（`--mica-arco-line`），悬浮加深描边（`--mica-arco-line-strong`），危险动作用淡红底 + 红字 + 淡红边框。`ghost` / `danger-ghost` 不再渲染无框纯文字；整行按钮（`mica-arco-row`）、菜单行（`mica-menu-item`）与 `ArcoAction` 的纯图标工具动作不吃这层边框，不要给它们补外框。映射在 `Ui.tsx` 的 `Button`，描边规则在 `mica-config-ui/web/arco-settings.css` 的 `@layer mica-arco`。
 - 折叠按容器宽度（`@container page (max-width: 860px)`），不按视口。
 - Config 页只按字段编辑 providers；`mcpServers` 与 `capabilityDefaults` 不在这页编辑——前者在 MCP 页按字段填，后者跳到 Capabilities 页。
 - MCP 页没有左列表：`mcpServers` 的协议与字段是固定的，一页就一个 `SettingsGroup`，一个 server 一张可折叠的 `entry-row`（与服务商同一套行），折叠行显示名称 / 连接方式 / 命令或地址 / 连接状态，展开接字段行。类型用 `Segmented`，本地进程填命令 / 参数 / 环境变量 / 工作目录 / 标准错误，HTTP 填地址 / 请求头；切类型会删掉另一侧的已知键（配置文档里同时留着 `command` 与 `url` 的条目说不清是哪种）。连接状态与工具列表只属于当前 `settings://config`，类型换掉后不再显示。右上角「编辑 JSON」是**整份** `mcpServers`（也接受文档里抄来的 `{ "mcpServers": { … } }`），与表单是同一份内容的两种形态；转换唯一实现是 `web/mcpDraft.ts`。
 - MCP 的读写都走整份：`readMcpDetails` 返回文档里的 `mcpServers` 原文（`content`，不展开 `${VAR}`——按展开后的值写回去会把占位符换成这一台机器的端口），保存是 `writeMcpServers(content)` 一次写整份。逐条写会把改名 / 删除拆成两次请求。
-- 服务商在分组里是一行：折叠显示 id（唯一的名称，不再另设显示名称）/协议/地址/模型数，展开接字段行；有错误强制展开并标「待修正」。模型列表全靠手填（没有「模型列表地址」），展开体最后一行是「测试连接」：它用页面上当前的地址 / Key / 协议 / 第一个模型发一次最小请求，结论就写在按钮右边。
+- 服务商在分组里是一行：折叠显示 id（唯一的名称，不再另设显示名称）/协议/地址/模型数，展开接字段行；有错误强制展开并标「待修正」。「添加服务商」是弹窗（`web/components/AddProviderDialog.tsx`，共享 `Modal`）：同一套字段先在弹窗里填好并做名称必填 / 不重名 / API Base 必填校验，确认后才追加进配置文档并展开那一行；取消不会在列表里留下空壳。模型列表全靠手填（没有「模型列表地址」），展开体最后一行是「测试连接」：它用页面上当前的地址 / Key / 协议 / 第一个模型发一次最小请求，结论就写在按钮右边。
 - 配置页的公共客户端方法在 `mica-config-ui/web/actionClient.ts`。浏览器客户端和 Bun 服务端按 `apps/config-web/src/httpRoutes.ts` 中相同的方法、路径和视图收发请求。普通模式由 Bun 接受 `/api/events` 心跳，开发模式由 Vite 的 HTTP 监听器直接完成握手，普通 API 经代理到相同的动作处理器。
 - Sessions 左栏两端都经 `packages/mica-config-ui/src/server/sessions.ts` 的数据协议读取：本地 SQLite 使用元数据投影与 revision 缓存，云端使用 Session Service 列表；详情、对话分页与 Context 共用 `sessionView.ts`。
 - Roles 保持左列表 + 右编辑器：`default` 保留选择，明确标为「默认系统提示词」，正文只读且可复制；选择它不重复追加。自定义 Role 只编辑追加正文，页面说明它位于默认正文之后、同属系统提示词，不替换默认正文。两个宿主都拒绝创建、写入、删除 `default` 及其大小写 / `.md` 后缀 / 首尾空白别名。
@@ -102,7 +103,7 @@
 - 长文本单行省略并带 `title`（`min-width: 0` + `text-overflow: ellipsis`）。
 - 说明文字只留一处；状态放到操作行或状态列。
 - 页头路径由 `PageFrame` 收拢成「…/末三级目录/文件名」，完整路径留在 `title`。
-- 行内动作按钮用 `variant="ghost"`，破坏性的用 `variant="danger-ghost"`（红字、不画常态边框）；列表行按钮写 `width: 100%`。
+- 行内动作按钮用 `variant="ghost"`，破坏性的用 `variant="danger-ghost"`（红字、淡红底与边框）；两者与次按钮同一形态，只是语义与色调不同；列表行按钮写 `width: 100%`。
 - 不要把字段逐个包成卡片；设置项用 `SettingsGroup` + `SettingRow`，列表/详情用 `SplitView`。
 
 ## 移动端

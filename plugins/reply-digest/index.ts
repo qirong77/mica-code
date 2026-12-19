@@ -97,7 +97,7 @@ export default function setup(ctx: PluginContext): void {
         ctx.health.report({ issueKey: 'configuration',
           level: 'warn',
           message: '检测到长回复，但摘要模型未配置，未生成摘要',
-          hint: '请在插件设置里复用当前会话模型，或填写独立模型配置',
+          hint: '请在插件设置里选择服务商与模型，或改为跟随默认模型',
         });
         return;
       }

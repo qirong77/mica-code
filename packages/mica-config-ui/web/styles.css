@@ -330,9 +330,10 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
 
   .app-shell {
     display: grid;
-    /* 侧栏默认取桌面主侧栏的默认宽度（260px）；桌面宿主打开设置页时会把主侧栏当前宽度
-       写进 --mica-config-nav-width，让设置菜单和主页面的菜单一样宽。 */
-    grid-template-columns: var(--mica-config-nav-width, 260px) minmax(0, 1fr);
+    /* 设置导航固定 260px：不跟随桌面主侧栏被拖宽后的宽度——设置页没有独立拖拽条，
+       主侧栏拉宽后会让设置导航占掉半屏，而这里的菜单项都很短。桌面端默认值同样是
+       260px，所以默认打开时两列菜单仍然一样宽。 */
+    grid-template-columns: 260px minmax(0, 1fr);
     width: 100%;
     height: 100%;
     min-height: 0;
@@ -4791,7 +4792,7 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
     font-size: 12px;
   }
 
-  /* 「复用当前会话模型」时那一行只显示会用的模型：控件位置与独立配置对齐，
+  /* 「跟随默认模型」时那一行只显示会用的模型：控件位置与自定义配置对齐，
      用户一眼看出这一项现在由谁决定。 */
   .plugin-llm-summary {
     color: var(--text-muted);
@@ -4863,44 +4864,12 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
 
   .session-plugin-reset {
     flex: none;
-    height: var(--control-h);
-    padding: 0 10px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
-    background: transparent;
-    color: var(--text-muted);
-    font: inherit;
-    font-size: 12px;
-    cursor: pointer;
   }
 
-  .session-plugin-reset:hover:not(:disabled) {
-    border-color: var(--border-strong);
-    color: var(--text);
-  }
-
-  .session-plugin-reset:disabled {
-    opacity: 0.55;
-    cursor: default;
-  }
-
-  /* 打开插件面板：与「跟随默认」同一个形状，但它是这一行的主动作，所以提亮一档。 */
+  /* 打开插件面板与「跟随默认」都是共享 Button 的次按钮形态（淡色底 + 边框），
+     这里只保留一行的布局约束，不再另写一套按钮皮肤。 */
   .session-plugin-open-panel {
     flex: none;
-    height: var(--control-h);
-    padding: 0 12px;
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius-md);
-    background: var(--panel-hover);
-    color: var(--text);
-    font: inherit;
-    font-size: 12px;
-    font-weight: 500;
-    cursor: pointer;
-  }
-
-  .session-plugin-open-panel:hover:not(:disabled) {
-    background: var(--panel-muted);
   }
 
   /*

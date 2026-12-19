@@ -35,7 +35,7 @@ export type PluginCompactOptions = {
    * 生成 checkpoint 摘要的那一次模型请求。
    *
    * 只有 `mode: 'model'` 会用到。插件传它 = 用自己配的模型写摘要（通常经 `ctx.llm`，
-   * 于是「复用当前会话模型 / 独立接口 / 失败降级」那些规则由组件统一负责）；不传则
+   * 于是「跟随默认模型 / 服务商与模型 / 失败降级」那些规则由组件统一负责）；不传则
    * 走宿主默认的摘要子代理。
    */
   summarize?: (transcript: string, prompt: string) => Promise<string>;

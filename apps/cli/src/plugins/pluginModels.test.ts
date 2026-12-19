@@ -344,12 +344,14 @@ describe('capturePluginModelUsageRecorder', () => {
   });
 });
 
-describe('createPluginModels follow-main', () => {
+const hostedRequest = { purpose: '自动起标题', system: 'system', user: 'user', model: '' };
+
+describe('createPluginModels provider resolution', () => {
   it('uses the resolved provider identity in both the client and trace', async () => {
     const clients: ModelClientOptions[] = [];
     const traces: unknown[] = [];
     const models = createPluginModels({
-      resolveMainProvider: () => ({ providerId: 'gateway', baseUrl: 'https://main.test/v1', apiKey: 'k', protocol: 'openai_responses', model: 'm' }),
+      resolveProvider: () => ({ providerId: 'gateway', baseUrl: 'https://main.test/v1', apiKey: 'k', protocol: 'openai_responses', model: 'm' }),
       createClient: (options) => {
         clients.push(options);
         return fakeClient(options, { text: 'ok' });
@@ -359,7 +361,7 @@ describe('createPluginModels follow-main', () => {
         return undefined;
       },
     });
-    await models('commit', { ...baseRequest, useMainProvider: true, model: '' });
+    await models('commit', hostedRequest);
     expect(clients[0]?.provider).toMatchObject({ id: 'gateway', protocol: 'openai_responses' });
     expect(traces).toMatchObject([{ providerId: 'gateway', protocol: 'openai_responses' }]);
   });
@@ -367,7 +369,7 @@ describe('createPluginModels follow-main', () => {
   it('resolves the endpoint from the host instead of the plugin', async () => {
     const built: { baseURL?: string; apiKey?: string; model?: string } = {};
     const models = createPluginModels({
-      resolveMainProvider: () => ({
+      resolveProvider: () => ({
         baseUrl: 'https://main.test/v1',
         apiKey: 'main-key',
         protocol: 'openai_responses',
@@ -381,9 +383,9 @@ describe('createPluginModels follow-main', () => {
       }) as never,
     });
 
-    await models('commit', { ...baseRequest, useMainProvider: true, baseUrl: '', model: '' });
+    await models('commit', hostedRequest);
 
-    // 插件给的是空地址，实际打到宿主解析出的主配置接口上。
+    // 插件没给地址，实际打到宿主按配置解析出的接口上。
     expect(built).toEqual({
       baseURL: 'https://main.test/v1',
       apiKey: 'main-key',
@@ -391,34 +393,34 @@ describe('createPluginModels follow-main', () => {
     });
   });
 
-  it('uses the model the plugin names while following the main endpoint', async () => {
-    const seen: { model?: string } = {};
+  it('passes the selection to the host and uses the model the plugin names', async () => {
+    let selection: { providerId?: string; model?: string } | undefined;
+    let resolvedModel: string | undefined;
     const models = createPluginModels({
-      resolveMainProvider: (model) => {
-        seen.model = model;
+      resolveProvider: (requested) => {
+        selection = requested;
         return { baseUrl: 'https://main.test/v1', apiKey: 'k', protocol: 'openai_chat_completions', model: 'picked' };
       },
       record: () => {},
       createClient: ((options: { model: string }) => ({
         query: async () => {
-          seen.model = options.model;
+          resolvedModel = options.model;
           return 'ok';
         },
         usageHistory: [],
       })) as never,
     });
 
-    await models('commit', { ...baseRequest, useMainProvider: true, baseUrl: '', model: 'cheap/cheap-model' });
+    await models('commit', { ...hostedRequest, providerId: 'gateway', model: 'cheap/cheap-model' });
 
-    // 解析器拿到插件点名的模型（决定 provider），实际请求也用它。
-    expect(seen.model).toBe('cheap/cheap-model');
+    // 解析器拿到选定的服务商与插件点名的模型，实际请求也用它。
+    expect(selection).toEqual({ providerId: 'gateway', model: 'cheap/cheap-model' });
+    expect(resolvedModel).toBe('cheap/cheap-model');
   });
 
-  it('fails loudly when the host cannot resolve the main provider', async () => {
+  it('fails loudly when the host cannot resolve the model target', async () => {
     const models = createPluginModels();
-    await expect(models('commit', { ...baseRequest, useMainProvider: true, baseUrl: '', model: '' })).rejects.toThrow(
-      /没有提供主配置/,
-    );
+    await expect(models('commit', hostedRequest)).rejects.toThrow(/没有提供解析能力/);
   });
 });
 
@@ -427,12 +429,12 @@ describe('ctx.llm fallback through the host', () => {
     const createClient = vi.fn((options: ModelClientOptions) => fakeClient(options, { text: 'paid result', usage }));
     const models = createPluginModels({
       record: async () => { throw new Error('local accounting failed'); },
-      resolveMainProvider: () => ({ baseUrl: 'https://main.test/v1', apiKey: 'main-key', model: 'main' }),
+      resolveProvider: () => ({ baseUrl: 'https://main.test/v1', apiKey: 'main-key', model: 'main' }),
       createClient,
     });
     const llm = createPluginLlmApi({
       spec: {},
-      readValues: () => ({ useMainProvider: 'false', baseUrl: 'https://own.test/v1', apiKey: 'k', model: 'mini' }),
+      readValues: () => ({ useDefaultModel: 'false', provider: 'own', model: 'mini' }),
       models: (request) => models('test', request),
     });
     await expect(llm.request({ purpose: 'p', system: 's', user: 'u' })).resolves.toMatchObject({ text: 'paid result' });
@@ -442,12 +444,22 @@ describe('ctx.llm fallback through the host', () => {
   it('retries on the main endpoint and model after the plugin endpoint fails', async () => {
     const built: Array<{ baseURL?: string; apiKey?: string; model?: string }> = [];
     const models = createPluginModels({
-      resolveMainProvider: () => ({
-        baseUrl: 'https://main.test/v1',
-        apiKey: 'main-key',
-        protocol: 'openai_chat_completions',
-        model: 'main-model',
-      }),
+      resolveProvider: (selection) =>
+        selection.providerId === 'own'
+          ? {
+              providerId: 'own',
+              baseUrl: 'https://own.test/v1',
+              apiKey: 'k',
+              protocol: 'openai_chat_completions',
+              model: selection.model || 'gone',
+            }
+          : {
+              providerId: 'default',
+              baseUrl: 'https://main.test/v1',
+              apiKey: 'main-key',
+              protocol: 'openai_chat_completions',
+              model: 'main-model',
+            },
       createClient: ((options: { baseURL?: string; apiKey?: string; model?: string }) => {
         built.push({ baseURL: options.baseURL, apiKey: options.apiKey, model: options.model });
         return {
@@ -461,13 +473,13 @@ describe('ctx.llm fallback through the host', () => {
     });
     const llm = createPluginLlmApi({
       spec: {},
-      readValues: () => ({ useMainProvider: 'false', baseUrl: 'https://own.test/v1', apiKey: 'k', model: 'gone' }),
+      readValues: () => ({ useDefaultModel: 'false', provider: 'own', model: 'gone' }),
       models: (request) => models('commit', request),
     });
 
     await expect(llm.request({ purpose: 'p', system: 's', user: 'u' })).resolves.toMatchObject({ text: 'ok' });
 
-    // 第二次真的换了地址、Key 与模型：降级不是「同一个请求再发一遍」。
+    // 第二次真的换了服务商、地址、Key 与模型：降级为默认模型不是「同一个请求再发一遍」。
     expect(built).toEqual([
       { baseURL: 'https://own.test/v1', apiKey: 'k', model: 'gone' },
       { baseURL: 'https://main.test/v1', apiKey: 'main-key', model: 'main-model' },

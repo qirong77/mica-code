@@ -20,8 +20,8 @@ function harness() {
   const owner = {};
   const hooks = new HookRegistry();
   const originSettings = {
-    useMainProvider: 'false',
-    baseUrl: 'https://example.test/v1',
+    useDefaultModel: 'false',
+    provider: 'example',
     model: 'origin-model',
     prompt: '发起会话的提示词',
     minIntervalSeconds: '0',
@@ -30,9 +30,9 @@ function harness() {
     value === owner
       ? originSettings
       : {
-          useMainProvider: 'false',
+          useDefaultModel: 'false',
+          provider: 'example',
           model: '',
-          baseUrl: '',
         };
   const requests: PluginModelRequest[] = [];
   const rename = vi.fn(() => true);
@@ -102,6 +102,7 @@ describe('background plugin session ownership', () => {
     await vi.waitFor(() => expect(fixture.rename).toHaveBeenCalledTimes(1));
     expect(fixture.requests[0]).toMatchObject({
       owner: fixture.owner,
+      providerId: 'example',
       model: 'origin-model',
       system: '发起会话的提示词',
     });

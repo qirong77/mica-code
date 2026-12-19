@@ -107,7 +107,7 @@ export async function runPluginAction(options: PluginActionRunOptions): Promise<
         // 动作里可能要问一次模型（试连插件自己的模型接口），请求由宿主代发；没有会话，
         // 因此只发请求、不入账。
         pluginModels: createPluginModels({
-          resolveMainProvider: (model) => readActiveProviderConfig(model ? { model } : {}),
+          resolveProvider: (selection) => readActiveProviderConfig(selection),
           // 动作里真的问了一次模型时（不是「测试连接」——那个走 probe，不记账）同样不能漏：
           // 这个进程没有会话，用量仍通过统一的数据协议记成账号级用量。
           record: (entry) =>

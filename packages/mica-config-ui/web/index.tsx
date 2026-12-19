@@ -108,8 +108,8 @@ export type { TurnTimingRound } from './components/TurnTimingView.js';
 /**
  * 插件模型接口的配置面板：配置页与会话设置共用。
  *
- * 插件只声明清单里的 `llm`，两个宿主都渲染这一份——「复用当前会话模型」开关、
- * 隐藏独立配置、测试连接因此没有第二套实现。
+ * 插件只声明清单里的 `llm`，两个宿主都渲染这一份——「跟随默认模型」开关、
+ * 服务商与模型下拉、测试连接因此没有第二套实现。
  */
 export { LlmSettingsSection } from './components/LlmSettingsSection.js';
 

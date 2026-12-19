@@ -413,7 +413,7 @@ describe('setPluginEnabled', () => {
   });
 });
 
-describe('reusing the session model', () => {
+describe('plugin llm model settings', () => {
   const main = {
     providerId: 'main',
     baseUrl: 'https://main.test/v1',
@@ -421,25 +421,29 @@ describe('reusing the session model', () => {
     protocol: 'openai_chat_completions' as const,
     model: 'session-model',
   };
+  const providers = [{ id: 'main', models: ['session-model', 'mini'] }];
+  const defaultModel = { summary: '默认模型 · Chat Completions · session-model', available: true };
   const values = {
-    useMainProvider: 'true',
-    baseUrl: 'https://old.test/v1',
+    useDefaultModel: 'true',
+    provider: 'old',
     model: 'inactive-model',
   };
 
-  it('describes the active model even when an independent model is still stored', () => {
-    vi.spyOn(micaConfig, 'readActiveProviderConfig').mockReturnValue(main);
+  it('describes the default model even when a custom selection is still stored', () => {
+    vi.spyOn(micaConfig, 'readDefaultModelInfo').mockReturnValue(defaultModel);
+    vi.spyOn(micaConfig, 'readEnabledProviderModels').mockReturnValue(providers);
 
     const details = setPluginSettings('session-rename', values);
 
     expect(details.plugins.find((plugin) => plugin.id === 'session-rename')?.llm).toMatchObject({
-      summary: '复用当前会话 · Chat Completions · session-model',
+      summary: '默认模型 · Chat Completions · session-model',
       configured: true,
+      providers,
     });
   });
 
-  it('probes the active model rather than the hidden independent model', async () => {
-    vi.spyOn(micaConfig, 'readActiveProviderConfig').mockReturnValue(main);
+  it('probes the default model rather than the hidden custom selection', async () => {
+    const active = vi.spyOn(micaConfig, 'readActiveProviderConfig').mockReturnValue(main);
     const probe = vi.spyOn(micaAgent, 'probeModelConnection').mockResolvedValue({
       ok: true,
       message: 'ok',
@@ -449,11 +453,52 @@ describe('reusing the session model', () => {
 
     await testPluginLlm('session-rename', values);
 
+    expect(active).toHaveBeenCalledWith();
     expect(probe).toHaveBeenCalledWith({
       baseUrl: main.baseUrl,
       apiKey: main.apiKey,
       protocol: main.protocol,
       model: main.model,
+    });
+  });
+
+  it('probes the selected provider and model when not following the default model', async () => {
+    const active = vi.spyOn(micaConfig, 'readActiveProviderConfig').mockReturnValue({
+      ...main,
+      providerId: 'main',
+      model: 'mini',
+    });
+    const probe = vi.spyOn(micaAgent, 'probeModelConnection').mockResolvedValue({
+      ok: true,
+      message: 'ok',
+      model: 'mini',
+      latencyMs: 1,
+    });
+
+    await testPluginLlm('session-rename', { useDefaultModel: 'false', provider: 'main', model: 'mini' });
+
+    expect(active).toHaveBeenCalledWith({ providerId: 'main', model: 'mini' });
+    expect(probe).toHaveBeenCalledWith({
+      baseUrl: main.baseUrl,
+      apiKey: main.apiKey,
+      protocol: main.protocol,
+      model: 'mini',
+    });
+  });
+
+  it('describes the selected provider and model when not following the default model', () => {
+    vi.spyOn(micaConfig, 'readEnabledProviderModels').mockReturnValue(providers);
+
+    const details = setPluginSettings('session-rename', {
+      useDefaultModel: 'false',
+      provider: 'main',
+      model: 'mini',
+    });
+
+    expect(details.plugins.find((plugin) => plugin.id === 'session-rename')?.llm).toMatchObject({
+      summary: 'main · mini',
+      configured: true,
+      providers,
     });
   });
 });

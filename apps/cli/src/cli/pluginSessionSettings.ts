@@ -11,6 +11,7 @@ import {
   resolveEffectiveSettingValues,
   sessionScopedSettingFields,
   validateSessionSettingValues,
+  type PluginLlmProviderOption,
   type PluginLlmSpec,
   type PluginLlmView,
   type PluginSettingIssue,
@@ -18,6 +19,7 @@ import {
   type PluginSettingValues,
   type PluginSessionSettingsView,
 } from '@packages/mica-plugin/index.js';
+import { micaConfig } from '@packages/mica-config/index.js';
 import type { AgentRuntime } from '../agent/AgentRuntime.js';
 import type { PluginManager, PluginPanelRegistry } from '@packages/mica-plugin/index.js';
 
@@ -57,7 +59,7 @@ export function listPluginSessionSettings(host: HostLike): PluginSessionSettings
         fields,
         values,
         overrides,
-        llm: sessionLlmView(host, plugin.manifest?.llm ?? null, values),
+        llm: sessionLlmView(plugin.manifest?.llm ?? null, values),
         panel,
       },
     ];
@@ -65,19 +67,26 @@ export function listPluginSessionSettings(host: HostLike): PluginSessionSettings
 }
 
 /**
- * 模型接口在**这条会话**里的展示状态。
+ * 模型接口的展示状态。
  *
- * 摘要用会话当前的模型，而不是配置页那份全局 provider：会话里切过模型之后，「复用
- * 当前会话模型」指的就是它。读不到会话模型（还没起 turn）时如实标成不可用，
- * 不拿全局值冒充。
+ * 「跟随默认模型」跟的是配置页的默认模型（`defaultModel`，未配置时第一个启用服务商），
+ * 与配置页同一份摘要；自定义时的服务商 / 模型候选也来自同一份配置。
  */
-function sessionLlmView(host: HostLike, spec: PluginLlmSpec | null, values: PluginSettingValues): PluginLlmView | null {
+function sessionLlmView(spec: PluginLlmSpec | null, values: PluginSettingValues): PluginLlmView | null {
   if (!spec) return null;
-  const model = host.agent.getSnapshot?.().model ?? '';
   return describePluginLlmView(spec, values, {
-    summary: model ? `复用当前会话 · ${model}` : '当前会话没有可用的模型',
-    available: Boolean(model),
+    defaultModel: micaConfig.readDefaultModelInfo(),
+    providers: enabledProviderOptions(),
   });
+}
+
+/** 配置还没装载（单测、尚未初始化）时没有候选：页面如实显示未配置，不拿猜测值冒充。 */
+function enabledProviderOptions(): PluginLlmProviderOption[] {
+  try {
+    return micaConfig.readEnabledProviderModels();
+  } catch {
+    return [];
+  }
 }
 
 /**

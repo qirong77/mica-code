@@ -68,7 +68,7 @@ export { comparableContentText, comparableMessageText, comparableText, stripMedi
 export { findAutolinks, splitAutolinkPunctuation } from './autolink.js';
 export type { AutolinkMatch, AutolinkPunctuationSplit } from './autolink.js';
 export { isValidSubagentSessionId, readStoredSubagentTasks, storedSubagentTasksStamp, writeStoredSubagentTasks } from './subagentState.js';
-export { resolveUseMainProvider } from './pluginLlm.js';
+export { resolveUseDefaultModel } from './pluginLlm.js';
 export {
   MAX_TODOS,
   MAX_TODO_TEXT_LENGTH,

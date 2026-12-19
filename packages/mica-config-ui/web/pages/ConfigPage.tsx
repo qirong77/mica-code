@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { TextEditor } from '../components/TextEditor.js';
 import { PageFrame } from '../components/PageFrame.js';
 import { ProviderEditor } from '../components/ProviderEditor.js';
+import { AddProviderDialog } from '../components/AddProviderDialog.js';
 import { Button, Input, Select } from '../components/ArcoSettings.js';
 import { Alert, SaveStatus, SettingRow, SettingsGroup } from '../components/Ui.js';
 import { readConfigFile, testProvider, writeConfigFile } from '../api.js';
@@ -19,6 +20,7 @@ import {
   writeDefaultModelDraft,
   writeProviderDraft,
   type ConfigDraft,
+  type ProviderDraft,
 } from '../configDraft.js';
 import type { ConfigWebFilePayload } from '../../src/shared/types.js';
 import { useAutoSave } from '../useAutoSave.js';
@@ -45,6 +47,8 @@ export function ConfigPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<ReadonlySet<number>>(() => new Set());
+  /** 「添加服务商」弹窗：草稿在弹窗里编辑，确认后才写进配置文档。 */
+  const [addingProvider, setAddingProvider] = useState(false);
   const RefreshIcon = appIcons.refresh;
   const AddIcon = appIcons.add;
   const JsonIcon = appIcons.config;
@@ -84,12 +88,13 @@ export function ConfigPage() {
     scheduleIfSavable(next);
   }
 
-  /** 新增服务商后直接展开它，否则用户只看到多了一行折起来的摘要。 */
-  function addProvider() {
-    const next = addProviderDraft(draft ?? {});
-    applyDraft(next);
+  /** 弹窗确认后把新服务商写进草稿并展开它，否则用户只看到多了一行折起来的摘要。 */
+  function submitNewProvider(provider: ProviderDraft) {
+    const index = providerEntries(draft ?? {}).length;
+    applyDraft(addProviderDraft(draft ?? {}, provider));
+    setAddingProvider(false);
     // 保留用户已经展开的卡片，只把新的一项加进来
-    setExpanded((prev) => new Set(prev).add(providerEntries(next).length - 1));
+    setExpanded((prev) => new Set(prev).add(index));
   }
 
   /** 删除后索引会整体前移，展开这种按序号记录的本地状态要跟着挪。 */
@@ -186,7 +191,13 @@ export function ConfigPage() {
       actions={
         <div className="toolbar">
           <SaveStatus saving={autoSave.saving} saved={autoSave.status === 'saved'} />
-          <Button icon={<JsonIcon size={15} />} onClick={() => setJsonMode((prev) => !prev)}>
+          <Button
+            icon={<JsonIcon size={15} />}
+            onClick={() => {
+              setAddingProvider(false);
+              setJsonMode((prev) => !prev);
+            }}
+          >
             {jsonMode ? '返回表单' : '编辑 JSON'}
           </Button>
           <Button icon={<RefreshIcon size={15} />} onClick={() => void load()} loading={loading}>
@@ -218,7 +229,7 @@ export function ConfigPage() {
                   : '至少需要一个服务商才能发送消息'
               }
               actions={
-                <Button type="primary" icon={<AddIcon size={15} />} onClick={addProvider}>
+                <Button type="primary" icon={<AddIcon size={15} />} onClick={() => setAddingProvider(true)}>
                   添加服务商
                 </Button>
               }
@@ -329,6 +340,13 @@ export function ConfigPage() {
             </SettingsGroup>
           </div>
         )}
+        {!jsonMode && addingProvider && draft ? (
+          <AddProviderDialog
+            draft={draft}
+            onCancel={() => setAddingProvider(false)}
+            onSubmit={submitNewProvider}
+          />
+        ) : null}
       </div>
     </PageFrame>
   );

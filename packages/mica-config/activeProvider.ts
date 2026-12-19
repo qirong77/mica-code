@@ -1,14 +1,14 @@
 import { getConfig } from './config.js';
 import { isProviderEnabled, providerForModel } from './types.js';
 import type { ProviderProtocol } from './types.js';
+import { PROVIDER_PROTOCOL_LABELS } from './providerProtocol.js';
 
 /**
  * 「当前主配置的接口是什么」的唯一解析。
  *
- * 两个地方需要它：插件勾上「复用当前会话模型」时宿主替它填地址 / Key / 协议 / 模型
- * （没有会话上下文的一次性宿主，例如 `mica commit`）；配置页的「测试连接」也用它。
- * 两处读同一份规则，避免
- * 「页面测的是 A、会话里实际打到 B」。
+ * 三个地方需要它：插件「跟随默认模型」或选定服务商时宿主替它填地址 / Key / 协议 / 模型
+ * （没有会话上下文的一次性宿主，例如 `mica commit`）；配置页的「测试连接」与插件模型摘要
+ * 也用它。几处读同一份规则，避免「页面测的是 A、实际打到 B」。
  */
 
 export type ActiveProviderConfig = {
@@ -46,4 +46,39 @@ export function readActiveProviderConfig(override: { providerId?: string; model?
     protocol: provider.protocol,
     model,
   };
+}
+
+/** 已启用的服务商与它们的模型列表：插件模型设置里「服务商 + 模型」下拉的候选来源。 */
+export function readEnabledProviderModels(): { id: string; models: string[] }[] {
+  return getConfig().providers
+    .filter((provider) => isProviderEnabled(provider))
+    .map((provider) => ({
+      id: provider.id,
+      models: Array.isArray(provider.models)
+        ? provider.models.filter((model): model is string => typeof model === 'string' && model.trim().length > 0)
+        : [],
+    }));
+}
+
+/**
+ * 配置页的默认模型（`defaultModel`，未配置时取第一个启用服务商的第一个模型）。
+ *
+ * 插件「跟随默认模型」时显示的摘要与是否可用都取这一份：配置页与桌面会话设置口径一致。
+ */
+export function readDefaultModelInfo(): { summary: string; available: boolean } {
+  try {
+    const active = readActiveProviderConfig();
+    const available = Boolean(active.baseUrl && active.model);
+    return {
+      available,
+      summary: available
+        ? `默认模型 · ${PROVIDER_PROTOCOL_LABELS[active.protocol]} · ${active.model}`
+        : '配置页里还没有可用的默认模型',
+    };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : '';
+    // 配置尚未装载（单测、还没初始化的进程）不是用户配置问题，不把内部报错当摘要显示。
+    const loaded = message && !/not been loaded/i.test(message);
+    return { available: false, summary: loaded ? message : '配置页里还没有可用的默认模型' };
+  }
 }
