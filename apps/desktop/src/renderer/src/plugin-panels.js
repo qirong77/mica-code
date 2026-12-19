@@ -463,6 +463,16 @@ export function applyPanelResult(
 }
 
 /**
+ * 「+」菜单二级菜单的一行执行完后，是否自动打开这个插件的面板。
+ *
+ * 默认打开（例如 Thread 的「新建」要直接把新建表单摆出来）；动作成功但回包带
+ * `openPanel: false` 时只执行、不弹侧栏（例如绑定一个已有的 Thread）。
+ */
+export function submenuActionOpensPanel(result) {
+  return result?.ok !== false && result?.openPanel !== false
+}
+
+/**
  * 快捷按钮的静态子项（清单里的 `items`）：一组动作，点了就执行或打开分区。
  *
  * 没有动作的条目点了什么也不会发生，一律丢掉。

@@ -27,11 +27,18 @@ import {
   reconcilePanelActionDrafts,
   reconcilePanelDrafts,
   sectionDrafts,
+  submenuActionOpensPanel,
   writePanelView,
   writeMenuCache,
   selectPluginPanels,
   pluginPanelComposerTags
 } from './plugin-panels'
+
+test('submenu actions only skip the auto-opened panel when the plugin opts out', () => {
+  expect(submenuActionOpensPanel({ ok: true })).toBe(true)
+  expect(submenuActionOpensPanel({ openPanel: false })).toBe(false)
+  expect(submenuActionOpensPanel({ ok: false })).toBe(false)
+})
 
 test('action refresh updates untouched fields in other sections while preserving real edits', () => {
   const baseline = { '0:search': '', '1:host': 'old', '1:user': 'root' }

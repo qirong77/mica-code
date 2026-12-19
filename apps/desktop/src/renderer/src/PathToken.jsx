@@ -24,7 +24,14 @@ export const ChatPathContext = createContext(null)
  * 渲染成 inline 元素、样式只有下划线，所以不改变文本排版：同一段文字不管有没有被
  * 识别成路径，位置和换行都一样。
  */
-export function PathToken({ path, text, line = null, column = null }) {
+export function PathToken({
+  path,
+  text,
+  line = null,
+  column = null,
+  className = 'chat-path',
+  children
+}) {
   const actions = useContext(ChatPathContext)
   const [menu, setMenu] = useState(null)
   const [pending, setPending] = useState(false)
@@ -106,7 +113,7 @@ export function PathToken({ path, text, line = null, column = null }) {
   return (
     <>
       <span
-        className={`chat-path${image ? ' chat-path-image' : ''}${pending ? ' chat-path-pending' : ''}`}
+        className={`${className}${image && !children ? ' chat-path-image' : ''}${pending ? ' chat-path-pending' : ''}`}
         role="link"
         tabIndex={0}
         title={title}
@@ -123,7 +130,7 @@ export function PathToken({ path, text, line = null, column = null }) {
           if (event.key === 'Enter' || event.key === ' ') activate(event)
         }}
       >
-        {text}
+        {children ?? text}
       </span>
       {menuNode}
     </>

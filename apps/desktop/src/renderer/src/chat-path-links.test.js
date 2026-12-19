@@ -171,14 +171,16 @@ describe('chat plain text links', () => {
   })
 })
 
-// `/` 补全插进输入框的是一枚 `[skill:cooper](…/SKILL.md)` 链接：输入框里保持原样
-// （那是要发给模型的文本），消息体里收成一枚短标签，点开仍是完整目标。
+// `/` 补全插进输入框的是一枚 `[skill:cooper](…/SKILL.md)` 链接：输入框里画成同一枚
+// 富文本标签，消息体复用那份解析与同一个标签组件，发送前后长得一样。
 describe('composer capability references', () => {
-  it('collapses a skill reference to a short clickable label', () => {
+  it('renders a skill reference with the same rich tag as the composer', () => {
     const html = renderUser('用 [skill:cooper](/Users/q/.mica/skills/cooper/SKILL.md) 看下')
-    expect(html).toContain('chat-path')
+    expect(html).toContain('chat-message-ref')
+    expect(html).toContain('composer-ref composer-skill')
+    expect(html).toContain('arco-tag-icon')
     expect(html).toContain('>skill:cooper<')
-    // 目标仍在 title 里，点开打开的是 SKILL.md 本身
+    // 目标仍在 title 与 hover 浮层里，点开打开的是 SKILL.md 本身
     expect(html).toContain('/abs/Users/q/.mica/skills/cooper/SKILL.md')
     expect(html).not.toContain('[skill:cooper](')
   })
@@ -194,6 +196,20 @@ describe('composer capability references', () => {
     const html = renderUser('[skill:ask](</home/a b/skills/ask/SKILL.md>)')
     expect(html).toContain('>skill:ask<')
     expect(html).toContain('/abs/home/a b/skills/ask/SKILL.md')
+  })
+
+  it('renders file mentions and markdown links with the same rich tags', () => {
+    const file = renderUser('看 @src/index.ts')
+    expect(file).toContain('composer-ref composer-file')
+    expect(file).toContain('>@index.ts<')
+    expect(file).toContain('/abs/src/index.ts')
+
+    const link = renderUser('[说明](https://example.com/a)')
+    expect(link).toContain('composer-ref composer-link')
+    expect(link).toContain('class="chat-link"')
+    expect(link).toContain('href="https://example.com/a"')
+    expect(link).toContain('>说明<')
+    expect(link).not.toContain('[说明](')
   })
 })
 
