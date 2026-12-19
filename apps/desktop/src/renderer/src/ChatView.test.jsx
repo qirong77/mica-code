@@ -76,6 +76,7 @@ describe('切回已卸载会话的首帧', () => {
     expect(html).toContain('选择主题')
     expect(html).toContain('补充问题')
     expect(html).toContain('工具调用结束后发送')
+    expect(html).toMatch(/class="chat-queue-dock-state"[^>]*>[\s\S]*?animate-spin/)
     expect(html).toMatch(/class="chat-ask-card"[^>]*inert/)
     expect(html).toMatch(/class="chat-queue-dock"[^>]*inert/)
   })

@@ -727,7 +727,10 @@ function QueueDock({ items, onRecall, recallingId, running, preview }) {
         >
           <div className="chat-queue-dock-head">
             {numbered ? <span className="chat-queue-dock-index">{index + 1}</span> : null}
-            <span className="chat-queue-dock-state">排队中</span>
+            <span className="chat-queue-dock-state">
+              <IconLoader2 size={11} className="animate-spin" aria-hidden="true" />
+              排队中
+            </span>
             <span className="chat-queue-dock-when">{timing}</span>
             <span className="mica-config-ui is-embed chat-queue-dock-actions">
               <Button

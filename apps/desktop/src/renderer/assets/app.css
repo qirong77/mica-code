@@ -2677,11 +2677,20 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
 }
 
 .chat-queue-dock-state {
+  display: inline-flex;
   flex: none;
+  align-items: center;
+  gap: 4px;
   color: var(--color-warn);
   font-size: 11.5px;
   font-weight: 600;
   white-space: nowrap;
+}
+
+/* 前面那枚转圈的小图标（`IconLoader2` + `animate-spin`，与撤回按钮的加载图标同一个）：
+   别被 flex 压扁，跟在文字中线对齐。 */
+.chat-queue-dock-state > svg {
+  flex: none;
 }
 
 .chat-queue-dock-when {
