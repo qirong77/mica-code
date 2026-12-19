@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <defs>
+    <linearGradient id="bg-voice-input" x1="24" y1="0" x2="94" y2="128" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#4A2B58"/>
+      <stop offset="100%" stop-color="#22112B"/>
+    </linearGradient>
+    <clipPath id="clip-voice-input"><rect width="128" height="128" rx="29"/></clipPath>
+  </defs>
+  <rect width="128" height="128" rx="29" fill="url(#bg-voice-input)"/>
+  <g clip-path="url(#clip-voice-input)">  <g transform="translate(46 78) rotate(-4) scale(0.720 0.720) translate(-57.5 -56)"><g transform="translate(39 43) rotate(-27)"><path d="M-6 0C-8 -5 -10 -12 -10 -17.4C-10 -23 -6 -27 0 -27C6 -27 10 -23 10 -17.4C10 -12 8 -5 6 0Q0 -1 -6 0Z" fill="#FFFFFF" stroke="#132B5E" stroke-width="7.2" stroke-linejoin="round" stroke-linecap="round" /></g>
+    <g transform="translate(79 43) rotate(27) scale(-1 1)"><path d="M-6 0C-8 -5 -10 -12 -10 -17.4C-10 -23 -6 -27 0 -27C6 -27 10 -23 10 -17.4C10 -12 8 -5 6 0Q0 -1 -6 0Z" fill="#FFFFFF" stroke="#132B5E" stroke-width="7.2" stroke-linejoin="round" stroke-linecap="round" /></g><path d="M59.2 46.1C72.6 46.1 84.4 53.2 89 64.2C96.4 62.9 100.65 70.3 100.65 79.4C100.65 91.4 93.1 99.5 81.3 99.8L35.8 99.8C22.8 99.8 14.25 92 14.25 81.7C14.25 70.2 22.9 61.8 34 61.8C39.2 51.5 48.3 46.1 59.2 46.1Z" fill="#6FD8F0" transform="translate(3.6 2.4)" stroke="#132B5E" stroke-width="4.8" stroke-linejoin="round" stroke-linecap="round" /><path d="M59.2 46.1C72.6 46.1 84.4 53.2 89 64.2C96.4 62.9 100.65 70.3 100.65 79.4C100.65 91.4 93.1 99.5 81.3 99.8L35.8 99.8C22.8 99.8 14.25 92 14.25 81.7C14.25 70.2 22.9 61.8 34 61.8C39.2 51.5 48.3 46.1 59.2 46.1Z" fill="#FFFFFF" stroke="#132B5E" stroke-width="7.2" stroke-linejoin="round" stroke-linecap="round" /><circle cx="34.5" cy="86.5" r="4.2" fill="#FF9FB2" opacity=".6" /><circle cx="80.5" cy="86.5" r="4.2" fill="#FF9FB2" opacity=".6" /><path d="M40.6 79 Q45 70.5 49.4 79 M62.8 79 Q67.2 70.5 71.6 79" fill="none" stroke="#132B5E" stroke-width="4.8" stroke-linecap="round" stroke-linejoin="round" /><ellipse cx="57.5" cy="90.5" rx="5" ry="4.2" fill="#132B5E" /></g>
+    <g transform="translate(98 30) rotate(-8)"><ellipse cx="0" cy="0" rx="5.5" ry="4.3" fill="#E26BC0" /><path d="M4.6 -1V-15c3 .6 6 2 6.5 5" fill="none" stroke="#E26BC0" stroke-width="3" stroke-linecap="round" /></g> <g transform="translate(113 46) rotate(-8)"><ellipse cx="0" cy="0" rx="5.5" ry="4.3" fill="#2EB8D0" /><path d="M4.6 -1V-15c3 .6 6 2 6.5 5" fill="none" stroke="#2EB8D0" stroke-width="3" stroke-linecap="round" /></g>
+    <g transform="rotate(-12 94 82)">
+      <rect x="82" y="54" width="24" height="40" rx="12" fill="#F8FBFF" stroke="#132B5E" stroke-width="4.8" stroke-linejoin="round" />
+      <path d="M87 70 H101 M87 78 H101" stroke="#173A56" stroke-width="2.4" stroke-linecap="round" opacity=".5" />
+      <path d="M75 80 v5 a19 19 0 0 0 38 0 v-5" fill="none" stroke="#E26BC0" stroke-width="5" stroke-linecap="round" />
+      <path d="M94 104 v10 M83 114 H105" fill="none" stroke="#E26BC0" stroke-width="5" stroke-linecap="round" />
+    </g>
+    <path d="M72 84 Q78 84 82 82" fill="none" stroke="#132B5E" stroke-width="11.8" stroke-linecap="round" stroke-linejoin="round" /><path d="M72 84 Q78 84 82 82" fill="none" stroke="#FFFFFF" stroke-width="7" stroke-linecap="round" /></g>
+</svg>

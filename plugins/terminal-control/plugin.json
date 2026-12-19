@@ -1,7 +1,7 @@
 {
   "id": "terminal-control",
   "name": "Terminal Control",
-  "icon": "terminal",
+  "icon": "mascot-terminal-control",
   "version": "1.0.0",
   "description": "给模型一条 terminal-control skill 与它背后的 terminal_control 工具：读写 Mica 桌面端内置的真实 PTY，交互式终端、TUI 与 REPL 走它。",
   "author": "Mica Code",

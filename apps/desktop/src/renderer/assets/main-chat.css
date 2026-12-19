@@ -796,7 +796,7 @@ html[data-appearance='light']
 
 .main-chat .composer-role-picker { max-width: min(100%, 180px); }
 .main-chat .composer-model-picker { max-width: min(100%, 320px); }
-.main-chat .composer-role-picker .arco-select-prefix { margin-right: 4px; color: inherit; }
+.main-chat .composer-role-picker .arco-select-prefix { flex: none; margin-right: 4px; color: inherit; }
 /* 输入框下方动作栏里的插件小标签（view.tag）：和角色选择器并排的只读 chip，点了打开该插件的面板。 */
 .main-chat .composer-mode-tag {
   display: inline-flex;

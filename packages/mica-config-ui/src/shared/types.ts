@@ -412,8 +412,8 @@ export type ConfigWebPlugin = {
   version: string;
   description: string;
   /**
-   * 清单声明的图标名（kebab-case，取值见 `web/pluginIcons.tsx`）。空字符串表示清单没写，
-   * 界面用默认图标兜底。
+   * 清单声明的图标名（kebab-case：`mascot-*` 整彩 SVG 资源，或 `web/pluginIcons.tsx` 的
+   * lucide 表键）。空字符串表示清单没写，界面用默认图标兜底。
    */
   icon: string;
   author?: string;

@@ -29,17 +29,25 @@ describe('chat composer icon actions', () => {
 
   it('uses the shared keyboard menu for attachments and plugin panels', () => {
     const menu = [...composer.matchAll(/<MenuItem\b[\s\S]*?<\/MenuItem>/g)].map(([item]) => item)
-    expect(menu).toHaveLength(4) // attachment, session settings, role switch and manifest-provided actions
+    // Three fixed actions, two panel entry variants and the nested action.
+    expect(menu).toHaveLength(6)
     expect(menu[0]).toContain('添加附件')
     expect(menu[0]).toContain('attachInputRef.current?.click()')
     expect(menu[1]).toContain('会话设置')
     expect(menu[1]).toContain("setSettingsSection('capabilities')")
     expect(menu[2]).toContain('切换角色')
     expect(menu[2]).toContain("openPicker('role')")
+    expect(menu[2]).toContain('<PluginIcon name="mascot-role-switch" variant="brand"')
+    for (const panel of menu.slice(3, 5)) {
+      expect(panel).toContain('<PluginIcon name={panel.icon} variant="brand"')
+    }
+    expect(menu[3]).toContain('aria-haspopup="menu"')
+    expect(menu[4]).toContain('setPluginPanelOpen(panel.id)')
+    expect(menu[5]).toContain('runMoreSubmenuItem(panel, item)')
     expect(source.match(/ref=\{attachInputRef\}/g)).toHaveLength(1)
     for (const action of menu) {
       expect(action).not.toMatch(/^\s+iconOnly\s*$/m)
-      expect(action).toContain('className="mica-picker-label"')
+      expect(action).toMatch(/className="mica-picker-label(?: |")/)
       expect(action).toContain('className="mica-picker-row"')
     }
     expect(composer).toContain('<MenuList')

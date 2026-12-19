@@ -31,7 +31,7 @@ export type PluginSessionMenuItem = {
    */
   action: string;
   /**
-   * 这一行的图标名（kebab-case，取值见 `mica-config-ui/web/pluginIcons.tsx`）。
+   * 这一行的线性图标名（kebab-case，取值见 `mica-config-ui/web/pluginIcons.tsx` 的 lucide 表）。
    *
    * 一个插件常常有好几项（快速压缩 / 模型压缩），共用一个插件图标时看不出区别，
    * 所以按行声明；省略时页面回落到插件自己的 `icon`。

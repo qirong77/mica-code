@@ -1,7 +1,7 @@
 {
   "id": "browser-control",
   "name": "Browser Control",
-  "icon": "globe",
+  "icon": "mascot-browser-control",
   "version": "1.0.0",
   "description": "给模型一条 browser-control skill 与它背后的 browser_control 工具，驱动 Mica 桌面端里的真实受控浏览器；随插件附带 Chrome cookie 双向同步。",
   "author": "Mica Code",

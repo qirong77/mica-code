@@ -1,7 +1,7 @@
 {
   "id": "schedule",
   "name": "Schedule",
-  "icon": "calendar",
+  "icon": "mascot-schedule",
   "version": "3.1.0",
   "description": "本地排期：任务平铺在甘特图上，同色一行。点空白新建、拖条改期、点条编辑；也可以跟模型说一句，让它读接口文档后照做。",
   "author": "Mica Code",

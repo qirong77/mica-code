@@ -3,7 +3,7 @@
   "name": "Mica Maccy",
   "version": "1.0.0",
   "description": "参考 Maccy 的本地剪贴板管理：搜索文字、富文本、图片与文件历史，固定常用内容，一键复制或回贴。⇧⌘C 随时唤出。",
-  "icon": "clipboard-list",
+  "icon": "mascot-mica-maccy",
   "author": "Mica Code",
   "main": "index.ts",
   "assets": ["README.md", "native-source.js"],

@@ -3,7 +3,7 @@
   "name": "mica-server",
   "version": "1.1.0",
   "description": "配置会话服务与本机名称，并通过服务端中继在其它电脑上运行。",
-  "icon": "server",
+  "icon": "mascot-mica-server",
   "author": "Mica Code",
   "main": "index.ts",
   "web": true,

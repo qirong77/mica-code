@@ -3,7 +3,7 @@
   "name": "Global Search",
   "version": "1.2.0",
   "description": "通过系统全局快捷键搜索配置目录中的文件和文件夹，在 Mica 编辑器窗口里打开。",
-  "icon": "search",
+  "icon": "mascot-global-search",
   "author": "Mica Code",
   "main": "index.ts",
   "assets": ["README.md"],

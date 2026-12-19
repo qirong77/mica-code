@@ -104,7 +104,7 @@ lease 并应用配置后、保存用户输入前执行，供插件观察轮前�
   动作还可回 `openPanel: false`：从「+」菜单二级菜单执行的动作（如绑定一个已有的 Thread）只执行、
   不自动弹出该插件的侧栏；省略时按宿主场景默认（二级菜单动作成功后打开面板）。
 - 会话菜单：清单的 `desktop.sessionMenu` 声明菜单项（`label` + `action`，可选
-  `icon` 按行指定图标名（取值见 `mica-config-ui/web/pluginIcons.tsx`，省略回落到插件图标）、
+  `icon` 按行指定线性图标名（取值见 `mica-config-ui/web/pluginIcons.tsx` 的 lucide 表，省略回落到插件图标）、
   `position: "top"` 摆到菜单最上面，省略则排在宿主自己的项之后、删除之前），插件用
   `ctx.sessionMenu.register({ run })` 交出按 `action` 分派的处理器（`requires: ["sessionMenu"]`）。
   菜单项走清单是因为右键要立刻画出菜单（不能为它冷启动一个 app-server），处理器留在插件所在

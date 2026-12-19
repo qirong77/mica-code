@@ -117,8 +117,14 @@ export { LlmSettingsSection } from './components/LlmSettingsSection.js';
  * 插件图标表：桌面端的插件菜单与配置页的插件卡片读同一份，插件清单里的 `icon`
  * 因此在两个宿主里落到同一个图形上。
  */
-export { PluginIcon, PLUGIN_ICONS, resolvePluginIcon } from './pluginIcons.js';
-export type { PluginIconName } from './pluginIcons.js';
+export {
+  PluginIcon,
+  PLUGIN_ICONS,
+  PLUGIN_ICON_ASSETS,
+  PLUGIN_ICON_TILE_DEFAULT,
+  resolvePluginIcon,
+} from './pluginIcons.js';
+export type { PluginIconComponent, PluginIconName } from './pluginIcons.js';
 
 /**
  * 会话详情：桌面端的会话详情弹窗 / 上下文弹窗与配置页的 Sessions 页共用这一份，

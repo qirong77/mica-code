@@ -1,7 +1,7 @@
 {
   "id": "voice-input",
   "name": "Voice Input",
-  "icon": "mic",
+  "icon": "mascot-voice-input",
   "version": "1.0.0",
   "defaultDisabled": true,
   "description": "本地离线语音输入：输入框里的麦克风录下的话，由本机 Fun-ASR-Nano 模型转写成文字写进草稿；音频不出本机，不需要 API Key。",

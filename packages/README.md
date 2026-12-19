@@ -76,6 +76,8 @@ lease、一个维护窗口、一次落盘。`{ mode: 'quick', clearToolResultsOn
 
   `Segmented` 复用 Arco Radio.Group，`variant` 提供 `segmented` / `radio` / `cards` 三种单选布局，选项标签接受 ReactNode；图文卡片与紧凑设置项也使用这一份控件，默认外观保持原样。
 
+`@mica-config-ui/web` 的 `PluginIcon` 在 16px 及以下默认使用单色线稿，`variant="brand"` 在小尺寸下保留已注册的彩色图标，`variant="catalog"` 用于插件页的细描边彩稿。
+
 `@mica-config-ui/web` 导出的 `Modal` 供插件与宿主复用同一份 Arco 弹窗、焦点锁和嵌套 Esc / 焦点恢复。
 `ArcoTooltip` 是共享的 Arco 文本提示控件，随同一套主题；带操作的富内容浮层使用 `ArcoPopover`。
 

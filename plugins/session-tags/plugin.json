@@ -1,7 +1,7 @@
 {
   "id": "session-tags",
   "name": "会话标签",
-  "icon": "tags",
+  "icon": "mascot-session-tags",
   "version": "1.0.0",
   "description": "侧栏会话行右键「标签」二级菜单：默认带 待办 / 稍后 / 参考，勾选即打标，也可以添加或删除标签。",
   "author": "Mica Code",

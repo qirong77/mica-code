@@ -1,7 +1,7 @@
 {
   "id": "reply-digest",
   "name": "Long Reply Digest",
-  "icon": "message-square",
+  "icon": "mascot-reply-digest",
   "version": "1.0.0",
   "description": "回合结束后识别过长的 Agent 回复，自动生成并展示简短摘要。",
   "author": "Mica Code",

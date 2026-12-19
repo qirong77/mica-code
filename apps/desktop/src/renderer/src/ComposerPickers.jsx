@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { IconCheck, IconChevronDown, IconRobot, IconSearch, IconX } from '@tabler/icons-react'
-import { ArcoAction, Select } from '@mica-config-ui/web'
+import { IconCheck, IconChevronDown, IconSearch, IconX } from '@tabler/icons-react'
+import { ArcoAction, PluginIcon, Select } from '@mica-config-ui/web'
 import { modelTriggerLabel } from './chat-model-identity'
 
 const EFFORT_LABELS = {
@@ -352,7 +352,7 @@ export function ComposerRolePicker({ catalog, value, open, disabled, locked = fa
           if (visible) onVisibleChange(true)
           else if (!hovering.current) onVisibleChange(false)
         }}
-        prefix={<IconRobot size={14} />}
+        prefix={<PluginIcon name="mascot-role-switch" variant="brand" size={16} />}
         showSearch
         renderFormat={() => label}
         filterOption={(query, option) => options.some((item) => item.value === option.props.value &&

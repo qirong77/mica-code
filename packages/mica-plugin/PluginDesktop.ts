@@ -301,8 +301,9 @@ export type PluginPanelDisplay = (typeof PLUGIN_PANEL_DISPLAYS)[number];
  */
 export type PluginPanelShortcutStyle = {
   /**
-   * 图标名，取自 `@mica-config-ui/web` 的 `PLUGIN_ICONS`（与插件清单 `icon` 同一张表，
-   * lucide 的 kebab-case 名：`globe` / `external` / `search` / `sparkles` / `zap` …）。
+   * 线性图标名，取自 `@mica-config-ui/web` 的 `PLUGIN_ICONS`（lucide 的 kebab-case 名：
+   * `globe` / `external` / `search` / `sparkles` / `zap` …；插件清单顶层 `icon` 现在是
+   * `mascot-*` 整彩资源，这一处按钮样式仍写线性名）。
    *
    * 认不出的名字当没写：宿主宁可画一颗纯文字按钮，也不去猜一个差不多的符号。
    */

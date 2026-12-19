@@ -3,7 +3,7 @@
   "name": "Floating Window",
   "version": "1.0.0",
   "description": "通过全局快捷键打开浏览器浮窗，在窗口内开多个标签页输入地址并浏览网页。",
-  "icon": "globe",
+  "icon": "mascot-floatingwindow",
   "author": "Mica Code",
   "main": "index.ts",
   "assets": ["README.md"],

@@ -1,7 +1,7 @@
 {
   "id": "commit",
   "name": "Git Commit",
-  "icon": "git-commit",
+  "icon": "mascot-commit",
   "version": "1.0.0",
   "description": "分析当前工作区的改动，让模型写一条 commit message，然后 add / commit / push。模型可以跟随主配置，也可以单独指定接口、协议与模型。",
   "author": "Mica Code",

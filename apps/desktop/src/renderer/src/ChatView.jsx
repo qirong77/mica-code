@@ -43,7 +43,6 @@ import {
   IconPuzzle,
   IconQuote,
   IconRefresh,
-  IconRobot,
   IconListDetails,
   IconShare,
   IconSquareFilled,
@@ -9383,7 +9382,7 @@ export function ChatView({
                             <span className="mica-picker-label">会话设置</span>
                           </MenuItem>
                           <MenuItem
-                            icon={<IconRobot size={15} />}
+                            icon={<PluginIcon name="mascot-role-switch" variant="brand" size={16} />}
                             className="mica-picker-row"
                             disabled={roleLocked}
                             title={roleLocked ? `角色已确定为「${activeRole}」，本会话内不能更改` : undefined}
@@ -9417,7 +9416,7 @@ export function ChatView({
                                   }}
                                 >
                                   <MenuItem
-                                    icon={<PluginIcon name={panel.icon} size={15} />}
+                                    icon={<PluginIcon name={panel.icon} variant="brand" size={16} />}
                                     className="mica-picker-row"
                                     aria-haspopup="menu"
                                     aria-expanded={moreSubmenu?.panelId === panel.id}
@@ -9439,7 +9438,7 @@ export function ChatView({
                               ) : (
                                 <MenuItem
                                   key={`panel-${panel.id}`}
-                                  icon={<PluginIcon name={panel.icon} size={15} />}
+                                  icon={<PluginIcon name={panel.icon} variant="brand" size={16} />}
                                   className="mica-picker-row"
                                   onClick={() => {
                                     closeMore()
@@ -9482,7 +9481,7 @@ export function ChatView({
                                 onClose={closeMoreSubmenu}
                               >
                                 <MenuList
-                                  className="chat-composer-submenu mica-picker-surface"
+                                  className="chat-composer-submenu"
                                   aria-label="二级菜单"
                                   onClose={closeMoreSubmenu}
                                 >

@@ -1,7 +1,7 @@
 {
   "id": "quick-buttons",
   "name": "Quick Buttons",
-  "icon": "zap",
+  "icon": "mascot-quick-buttons",
   "version": "2.1.0",
   "description": "让模型在输入框上方放一排链接按钮：点一下就打开那个页面，悬停能看到一句话说明；也可读项目目录的 .mica/quick-buttons.json，把「当前需求」这类选项做成可切换的胶囊。",
   "author": "Mica Code",

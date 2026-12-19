@@ -51,7 +51,7 @@ plugins/<id>/
 | `version`          | 是   | `1.0.0` 形式                                                                                                                                                                                                                                                                               |
 | `documentationUrl` | 否   | HTTPS 配置文档地址。插件详情页将它显示为可直接打开的链接。                                                                                                                                                                                                                                 |
 | `description`      | 否   | 配置页与详情里显示的一句话说明                                                                                                                                                                                                                                                             |
-| `icon`             | 否   | 插件图标名（kebab-case），取值见 `packages/mica-config-ui/web/pluginIcons.tsx`；缺省用默认方块图标                                                                                                                                                                                         |
+| `icon`             | 否   | 插件图标名（kebab-case）：`mascot-<插件 id>` 取 `packages/mica-config-ui/web/icon-assets/` 的小云整彩 SVG（无底色贴纸，矢量描边；带底板的原稿是 `mascot-tile-<插件 id>`（暗色主题备选），彩稿默认形态由 `pluginIconAssets.ts` 的 `PLUGIN_ICON_TILE_DEFAULT` 切换，16px 及以下默认用单色线稿，输入框「+」菜单中的插件入口使用彩稿；`scheduled-tasks` / `connections` 等个别插件仍用 lucide 线性图标），或 `web/pluginIcons.tsx` 里 lucide 线性图标表的键；缺省用默认方块图标                                                                                                                                                                                         |
 | `author`           | 否   | 作者                                                                                                                                                                                                                                                                                       |
 | `main`             | 否   | 入口文件，默认 `index.js`；必须在插件目录内                                                                                                                                                                                                                                                |
 | `mcp`              | 否   | `true` 声明随包 `mcp.ts` 独立模块，挂到应用现有端口 `/plugin/<id>/mcp`，默认关闭；见「独立 MCP」                                                                                                                                                                                           |
@@ -1149,8 +1149,8 @@ ctx.desktop.panel({
 （会话压缩的唯一「压缩」入口就是这么放的——它是对这条会话本身的操作，比置顶、改名更常点）。
 只认 `top` 与 `bottom`，别的值算清单错误。
 
-每一项还可以写 `"icon"`：取值与顶层 `icon` 同一份图标表（`packages/mica-config-ui/web/pluginIcons.tsx`
-里的 kebab-case 名称），省略则回落到插件图标。一个插件有多项时应当分别声明，同图标会让
+每一项还可以写 `"icon"`：写 `packages/mica-config-ui/web/pluginIcons.tsx` 里 lucide 线性表的
+kebab-case 名称（菜单行是小尺寸单色图标，不写顶层那种 `mascot-*` 整彩资源），省略则回落到插件图标。一个插件有多项时应当分别声明，同图标会让
 菜单上分不出哪一行是哪件事。不认识的名称不算清单错误，
 页面回落到插件图标（图标表会演进，写死校验会让旧插件突然加载失败）。
 

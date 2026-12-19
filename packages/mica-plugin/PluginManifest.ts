@@ -64,8 +64,10 @@ export type PluginManifest = {
   /**
    * 界面代表插件的图标名。
    *
-   * 取值是界面图标库里的 kebab-case 名称（见 `mica-config-ui/web/pluginIcons.tsx` 的
-   * `PLUGIN_ICONS`），空字符串表示由界面用默认图标兜底：插件页与桌面端的插件菜单都读这一份。
+   * 取值是界面图标名字（kebab-case）：`mascot-<名字>` 取 `mica-config-ui/web/pluginIconAssets.ts`
+   * 里的整彩 SVG 资源（官方插件都用这一形态，源文件在 `web/icon-assets/`），其余按
+   * `web/pluginIcons.tsx` 的 lucide 线性表解析。空字符串表示由界面用默认图标兜底：
+   * 插件页与桌面端的插件菜单都读这一份。
    */
   icon: string;
   author?: string;

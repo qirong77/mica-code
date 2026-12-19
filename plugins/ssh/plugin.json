@@ -3,7 +3,7 @@
   "name": "SSH",
   "description": "管理远端服务器清单，并把用户手动添加到会话的机器告知模型",
   "version": "0.1.0",
-  "icon": "server",
+  "icon": "mascot-ssh",
   "main": "index.ts",
   "priority": 40,
   "requires": ["prompt", "sessionState", "desktop"],

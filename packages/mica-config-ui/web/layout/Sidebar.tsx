@@ -97,7 +97,6 @@ export function Sidebar({
       <div className="brand-block">
         <MicaMark />
         <div className="brand">Mica</div>
-        <span className="brand-tag">设置</span>
       </div>
       <nav className="nav-menu">
         {visibleGroups.map((group) => (

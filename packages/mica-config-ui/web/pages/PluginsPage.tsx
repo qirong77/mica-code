@@ -461,7 +461,7 @@ export function PluginCard({
         onClick={onOpen}
       >
         <span className="plugin-card-icon">
-          <PluginIcon name={plugin.icon} size={18} />
+          <PluginIcon name={plugin.icon} variant="catalog" size={18} />
           {attention ? <span className={`plugin-attention-dot is-${attention.tone}`} aria-hidden="true" /> : null}
         </span>
         <span className="plugin-card-body">
@@ -608,7 +608,7 @@ export function PluginDetail({
       <div className="plugin-detail-scroll">
         <header className="plugin-hero">
           <span className="plugin-hero-icon">
-            <PluginIcon name={plugin.icon} size={22} strokeWidth={1.6} />
+            <PluginIcon name={plugin.icon} variant="catalog" size={22} strokeWidth={1.6} />
           </span>
           <div className="plugin-hero-copy">
             <h1>{plugin.name}</h1>

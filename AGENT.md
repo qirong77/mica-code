@@ -26,8 +26,8 @@
 - 只改任务相关文件，不顺手格式化、重命名或重构；只格式化自己改过的文件。
 - 在工作区里直接改，不建分支、不提交、不推送、不做合并提交，除非用户明确要求。
 - 改完不构建、不重启——什么时候构建、要不要重启由用户自己决定（命令见 `agent/build.md`）。
-- UI 改动需要查看效果时，使用 `agent/build.md` 的独立 Web 预览方案：必须同时隔离 `MICA_HOME`、`MICA_DESKTOP_USER_DATA`、`MICA_DESKTOP_PORT`、`MICA_LOG_DIR` 与 renderer 来源，预览端口不得使用当前实例端口；只在用户要求预览或验证确实需要时启动，结束后停止服务。不要把临时预览进程、个人会话或默认 `~/.mica` 当作验证证据。
-- 用户要求查看 UI 时，必须打开真实项目入口和真实页面装配；禁止另写 mock / 静态 HTML / 临时 React「预览页」冒充项目效果。真实页面无法启动时如实说明，不得用自制页面替代（细则见 `agent/build.md`）。
+- **UI 改动默认在交付前起好独立 Web 预览**：按 `agent/build.md` 的方案同时隔离 `MICA_HOME`、`MICA_DESKTOP_USER_DATA`、`MICA_DESKTOP_PORT`、`MICA_LOG_DIR` 与 renderer 来源，预览端口不得使用当前实例端口，并把真实页面地址直接交给用户检查——不必等用户先开口要求；用户要求预览时当然同样照做。环境确实起不来（构建失败、端口不可用）就如实说明原因。结束后停止服务。不要把临时预览进程、个人会话或默认 `~/.mica` 当作验证证据。
+- 预览必须打开真实项目入口和真实页面装配；禁止另写 mock / 静态 HTML / 临时 React「预览页」冒充项目效果。真实页面无法启动时如实说明，不得用自制页面替代（细则见 `agent/build.md`）。
 - 搜索用 `rg`，默认排除 `temp/`、`.backups/`、`node_modules/`、`dist/`、`out/`。
 - 验证只跑到「与改动最接近」为止：针对性单测 + `bun run typecheck`。不跑全量测试、全量 lint 与真实子进程 E2E，除非用户要发布或明确要求（尺度见 `agent/build.md`）。
 - 临时复现用隔离的 `MICA_HOME`；起桌面实例还要独立 `MICA_DESKTOP_USER_DATA`、`MICA_DESKTOP_PORT` 与 `--user-data-dir`。
