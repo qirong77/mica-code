@@ -27,6 +27,7 @@ export type PublishedPluginSkill = {
   pluginId: string;
   name: string;
   description: string;
+  defaultInject?: boolean;
   /** `SKILL.md` 的绝对路径：补全插入的就是它，模型据此读全文。 */
   path: string;
   /** 只对这些会话角色可见；空数组 = 所有角色。 */
@@ -94,10 +95,7 @@ export function publishPluginSkills(
   const dir = resolvePluginSkillsDir(options);
   const path = join(dir, fileName);
 
-  const byName = new Map<
-    string,
-    { name: string; description: string; path: string; roles: string[] }
-  >();
+  const byName = new Map<string, Omit<PublishedPluginSkill, 'pluginId'>>();
   for (const entry of entries) {
     const skill = entry?.skill;
     const name = String(skill?.name ?? '').trim();
@@ -109,6 +107,7 @@ export function publishPluginSkills(
     byName.set(name, {
       name,
       description: String(skill.description ?? '').trim(),
+      ...(skill.defaultInject === false ? { defaultInject: false } : {}),
       path: skillPath,
       // 角色是**这条 skill 属于谁**的事实，写进索引才能让读索引的宿主（桌面端输入框
       // `/` 补全）按自己那个会话的角色过滤——skill 只活在注册它的进程里，索引却是全局的。
@@ -198,6 +197,7 @@ export function readPublishedPluginSkills(options: PluginSkillsOptions = {}): Pu
         pluginId,
         name,
         description: typeof entry.description === 'string' ? entry.description : '',
+        ...(entry.defaultInject === false ? { defaultInject: false } : {}),
         path,
         roles,
       });

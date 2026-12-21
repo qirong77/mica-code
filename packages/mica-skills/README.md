@@ -7,6 +7,7 @@
 ## 主要能力
 
 - 获取当前已加载 skills：`micaSkills.getLoaded()`。
+- `micaSkills.disabledForPrompt(skills, selection)` 返回从提示词索引隐藏的名字。`micaSkills.injectionOverrides(skills, disabledSkills, previous)` 将能力页选择还原为 `disabledSkills` 和 `enabledSkills` 覆盖项。
 - 获取带插件归属的生效目录：`micaSkills.getCatalog()`，在原 Skill 字段上增加可选 `pluginId`。归属来自实际 runtime 注册对象，磁盘同名覆盖与插件卸载后不会保留过期归属。
 - 重新扫描并加载 skills：`micaSkills.reload()`。
 - 解析 `SKILL.md` frontmatter。
@@ -27,6 +28,8 @@ argument-hint: [name]
 Skill instructions...
 ```
 
+可选的 `default-inject: false` 解析为 `Skill.defaultInject = false`。这类 skill 默认从提示词索引隐藏，仍可通过 `/` 补全、按名加载或在能力设置中开启注入。未声明时默认注入。
+
 ## 使用入口
 
 ```ts
@@ -44,6 +47,7 @@ const skills = micaSkills.getLoaded();
 ## 目录说明
 
 - `loadSkills.ts`：扫描目录、解析 frontmatter、缓存和刷新 skills。
+- `injection.ts` 负责合并技能默认值与用户的注入选择。
 - `types.ts`：Skill 类型定义。
 - `loadSkills.test.ts`：skills 加载行为测试。
 - `index.ts`：公共 API 聚合导出。

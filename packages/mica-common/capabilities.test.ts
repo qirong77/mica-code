@@ -31,6 +31,16 @@ describe('capability selection', () => {
     });
   });
 
+  it('normalizes explicit skill opt-ins and lets a disable win conflicts', () => {
+    const selection = normalizeCapabilitySelection({
+      disabledSkills: ['other'],
+      enabledSkills: [' manual ', 'manual', 'other', null, 10],
+    });
+    expect(selection.enabledSkills).toEqual(['manual']);
+    expect(capabilitySelectionEquals(selection, { ...selection, enabledSkills: [] })).toBe(false);
+    expect(isCapabilitySelectionEmpty({ ...selection, disabledSkills: [] })).toBe(false);
+  });
+
   it('toggles one capability without touching the others', () => {
     const base = setCapabilityEnabled(emptyCapabilitySelection(), 'skills', 'pdf', false);
     expect(isCapabilityEnabled(base, 'skills', 'pdf')).toBe(false);

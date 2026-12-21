@@ -7,7 +7,8 @@
   "author": "Mica Code",
   "main": "index.ts",
   "assets": [
-    "README.md"
+    "README.md",
+    "skill/SKILL.md"
   ],
   "priority": 24,
   "mica": {
@@ -15,11 +16,12 @@
   },
   "requires": [
     "commands",
-    "desktop",
     "hooks",
     "prompt",
+    "runtime",
     "session",
     "sessionState",
+    "skills",
     "tools",
     "ui"
   ],

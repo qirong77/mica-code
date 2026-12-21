@@ -1,4 +1,4 @@
-import type { PluginContext } from '@packages/mica-plugin/index.js';
+import { registerBundledSkill, type PluginContext } from '@packages/mica-plugin/index.js';
 import type { RuntimeTurnAfterHookEvent, RuntimeTurnBeforeHookEvent } from '@packages/mica-runtime/index.js';
 import { automaticSummary } from './handoff.js';
 import { createThreadPanel } from './panel.js';
@@ -13,7 +13,8 @@ import {
   SNAPSHOT_REFRESH_MS,
 } from './state.js';
 import { clip, oneLine, sectionBody } from './store.js';
-import { ThreadReadTool, ThreadRecordWriteTool } from './tools.js';
+import { ThreadCreateTool, ThreadReadTool, ThreadRecordWriteTool } from './tools.js';
+import SKILL_MD from './skill/SKILL.md' with { type: 'text' };
 
 /** 从消息内容里取纯文本（字符串或内容块数组）。 */
 function messageText(content: unknown): string {
@@ -144,8 +145,7 @@ export default function setup(ctx: PluginContext): void {
     render: () => renderThreadPrompt(restoreBinding(state.get())),
   });
 
-  // 2) 工具：thread_read（只读）与 thread_record_write（写记录并更新索引）。
-  //    只有本会话绑定了 Thread 才注入工具列表；未绑定时模型看不到它们，也不能调用。
+  // 2) 读写记录仅在绑定后可用。创建工具需要先加载 skill，且只在未绑定的会话里可用。
   const toolDeps = {
     repo,
     currentBinding: (owner: unknown) => bindingAt(owner),
@@ -158,6 +158,17 @@ export default function setup(ctx: PluginContext): void {
   const threadToolsAvailable = (owner?: unknown) => Boolean(bindingAt(owner));
   keep(tools.register(new ThreadReadTool(toolDeps), { icon: '📖', available: threadToolsAvailable }));
   keep(tools.register(new ThreadRecordWriteTool(toolDeps), { icon: '📝', available: threadToolsAvailable }));
+  const { skill, registration } = registerBundledSkill(ctx, { dirName: 'create-thread', markdown: SKILL_MD });
+  if (!registration.skipped.length) {
+    keep(
+      tools.register(new ThreadCreateTool(toolDeps, bind), {
+        icon: '🧵',
+        skill: skill.name,
+        primaryAgentOnly: true,
+        available: (owner) => !bindingAt(owner),
+      }),
+    );
+  }
 
   // 3) 命令（TUI 的 /thread 走这里）：/thread [名字 [本轮要求]] / list / off。
   keep(
@@ -302,12 +313,12 @@ export default function setup(ctx: PluginContext): void {
     ),
   );
 
-  // 6) 桌面面板：从「+」菜单绑定，由输入框下方标签打开。
+  // 6) 面板由桌面宿主提供，命令行会话仍可通过 skill 创建并用 /thread 选择。
+  if (!ctx.desktop?.panel) return;
   const panelHandler = createThreadPanel({
     repo,
     currentBinding: () => bindingAt(),
     bind: (threadId) => bind(threadId),
   });
-  const panelRegistration = ctx.desktop?.panel?.(panelHandler);
-  if (panelRegistration) keep(panelRegistration);
+  keep(ctx.desktop.panel(panelHandler));
 }

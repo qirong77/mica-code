@@ -77,7 +77,7 @@ export async function prepareSessionModelDefaults(): Promise<IMicaConfig> {
   return prepared;
 }
 
-/** 新会话默认能力：配置文档 的 `capabilityDefaults`，缺失即全部启用。 */
+/** 新会话的能力设置。skill 的注入默认值由持有实际技能目录的宿主合并。 */
 export function readCapabilityDefaults(): CapabilitySelection {
   return normalizeCapabilitySelection(configDocument().capabilityDefaults);
 }
@@ -92,6 +92,7 @@ export function updateCapabilityDefaults(selection: CapabilitySelection): Capabi
     ...config,
     capabilityDefaults: {
       disabledSkills: next.disabledSkills,
+      ...(next.enabledSkills ? { enabledSkills: next.enabledSkills } : {}),
       disabledTools: next.disabledTools,
       disabledMcpServers: next.disabledMcpServers,
     },

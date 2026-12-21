@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdtempSync } from 'node:fs'
+import { mkdirSync, mkdtempSync } from 'node:fs'
 import { open, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -85,6 +85,25 @@ export function createAttachmentUploads({
   const operations = new Set()
   const shutdown = new AbortController()
   let disposal
+
+  // macOS and some managed environments may remove old contents of the system
+  // temp directory while the runtime itself keeps running. Re-create our
+  // private staging directory before each upload instead of assuming the
+  // directory made at process startup still exists.
+  function ensureRoot() {
+    mkdirSync(root, { recursive: true, mode: 0o700 })
+  }
+
+  async function openSessionFile(path) {
+    try {
+      return await open(path, 'wx+', 0o600)
+    } catch (error) {
+      // A cleanup race can remove the directory between ensureRoot() and open().
+      if (error?.code !== 'ENOENT') throw error
+      ensureRoot()
+      return open(path, 'wx+', 0o600)
+    }
+  }
 
   function cancel(session) {
     session.cancelled = true
@@ -188,7 +207,8 @@ export function createAttachmentUploads({
     sessions.set(id, session)
     acquire(session)
     try {
-      session.file = await open(session.path, 'wx+', 0o600)
+      ensureRoot()
+      session.file = await openSessionFile(session.path)
       if (shutdown.signal.aborted || req.aborted)
         fail(400, 'request_aborted', '上传请求已中断，请重新上传')
       return { ok: true, id, chunkSize: UPLOAD_CHUNK_SIZE }

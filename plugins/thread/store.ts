@@ -415,6 +415,34 @@ export function readThreadPath(home: string, threadId: string, relPath: string):
 
 export const MAX_THREAD_NAME_CHARS = 60;
 
+/** 面板和创建工具共用 thread.md 模板。运行路径接受逐行文本或 Markdown 列表。 */
+export function threadMdFromFields(values: Record<string, string>): string {
+  const name = String(values.name ?? '').trim();
+  if (!name) throw new Error('请填写名称');
+  if (/[\r\n]/.test(name)) throw new Error('Thread 名称只能有一行。');
+  const goal = String(values.goal ?? '').trim();
+  const paths = String(values.paths ?? '')
+    .split(/\r?\n/)
+    .map((line) => line.replace(/^\s*[-*]\s+/, '').trim())
+    .filter(Boolean);
+  const constraints = String(values.constraints ?? '').trim();
+  return [
+    `# ${name}`,
+    '',
+    '## 目标',
+    goal || '（未填写）',
+    '',
+    '## 最近记录',
+    '',
+    '## 运行路径',
+    paths.length ? paths.map((item) => `- ${item}`).join('\n') : '-',
+    '',
+    '## 约束与验证',
+    constraints || '-',
+    '',
+  ].join('\n');
+}
+
 /** 校验新建表单里的 thread.md：第一行必须是 `# 名字`；返回规范化的名字与正文。 */
 export function parseNewThreadMd(threadMd: string): { name: string; threadMd: string } {
   const text = String(threadMd ?? '')

@@ -6,7 +6,8 @@
   "description": "在指定的工作目录定时运行 Mica，查看下一次执行时间、运行记录与结果会话。",
   "author": "Mica Code",
   "main": "index.ts",
-  "assets": ["README.md"],
+  "assets": ["README.md", "skill/SKILL.md"],
+  "requires": ["data", "skills", "tools"],
   "mica": { "apiVersion": 1 },
   "desktop": {
     "entry": { "label": "Scheduled Tasks" },

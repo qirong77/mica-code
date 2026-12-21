@@ -20,6 +20,7 @@ import {
   parseRecentRecords,
   parseThreadSections,
   sectionBody,
+  threadMdFromFields,
   type Thread,
   type ThreadRecentEntry,
 } from './store.js';
@@ -74,14 +75,6 @@ function recordDialog(thread: Thread, file: string): PluginPanelActionResult {
       actions,
     },
   };
-}
-
-/** 「运行路径」小节是 bullet 列表（也接受没有 `- ` 前缀的纯行）：拆成一项一项。 */
-function pathItems(body: string): string[] {
-  return body
-    .split(/\r?\n/)
-    .map((line) => line.replace(/^\s*[-*]\s+/, '').trim())
-    .filter(Boolean);
 }
 
 /**
@@ -175,30 +168,6 @@ async function boundView(
     // 图标用插件清单里的图标（宿主在 tag.icon 缺省时回退到 panel.icon）
     tag: { label: clip(name, 40), title: 'Thread · 本会话已固定，不能更换；点击开/关侧栏' },
   };
-}
-
-/** 新建表单（名称 / 目标 / 运行路径 / 约束与验证）→ 一份 thread.md。 */
-function threadMdFromFields(values: Record<string, string>): string {
-  const name = String(values.name ?? '').trim();
-  if (!name) throw new Error('请填写名称');
-  const goal = String(values.goal ?? '').trim();
-  const paths = pathItems(String(values.paths ?? ''));
-  const constraints = String(values.constraints ?? '').trim();
-  return [
-    `# ${name}`,
-    '',
-    '## 目标',
-    goal || '（未填写）',
-    '',
-    '## 最近记录',
-    '',
-    '## 运行路径',
-    paths.length ? paths.map((item) => `- ${item}`).join('\n') : '-',
-    '',
-    '## 约束与验证',
-    constraints || '-',
-    '',
-  ].join('\n');
 }
 
 function unboundView(threads: Thread[]): PluginPanelView {

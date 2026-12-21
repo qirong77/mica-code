@@ -43,8 +43,8 @@ export type PluginToolRegistrationOptions = {
    * 这条工具由哪条 skill 打开：会话里还没加载过那条 skill 时，工具不进工具列表。
    *
    * 给「不常用、但一用就要一串约定」的能力（受控浏览器、桌面操作、真实终端）用：每轮都
-   * 带着一整份工具定义是纯开销。工具照常注册、照常出现在能力目录里，模型先读 skill（索引
-   * 一直在 system prompt 里），读完它才出现在接下来的请求里。
+   * 带着一整份工具定义是纯开销。工具照常注册并出现在能力目录里。即使 skill 默认不进索引，
+   * 按名加载后工具也会出现在接下来的请求里。
    */
   skill?: string;
   /**
@@ -301,9 +301,9 @@ export type PluginContext = {
   /**
    * 注册 skill：插件自带的内置能力（正文随包分发，不在用户的 skills 目录里）。
    *
-   * 注册进来的 skill 与磁盘扫描出来的完全同权：进 system prompt 索引、`skill` 工具
-   * 能加载、`/skills` 面板与配置页能看到、会话能力开关能关掉它。磁盘上的同名 skill
-   * 优先，被遮蔽的条目从 `skipped` 读出来，插件应当把它报成一条用户可见的状态。
+   * 注册的 skill 与磁盘 skill 共用提示词索引和注入开关。`defaultInject: false` 仅默认隐藏
+   * 索引条目，`skill` 工具仍能加载，`/skills` 与配置页仍能看到。磁盘同名 skill 优先，
+   * manager 将被遮蔽的条目记入健康状态并通过 `skipped` 返回。
    */
   skills: PluginSkillsApi;
   /**

@@ -37,6 +37,7 @@ mica-server 只有 `serverUrl` 与 `machineName`，不配置 token。设备登�
 
 ## 会话字段
 
+- 版本 1 的 `capabilitySelection` 和配置文档的 `capabilityDefaults` 都可用 `enabledSkills` 记录默认不注入、用户显式开启的 skill 名称。省略表示没有额外开启项。与 `disabledSkills` 一样只保留去重后的非空字符串，冲突时关闭优先。界面读取的是结合技能目录计算的 `disabledSkills`，保存时还原为覆盖项。加载过哪些 skill 只在会话内存中记录。
 - 模型历史固定为 `messageFormat: 'pi-ai-v1'` 与 pi-ai `Message[]`，不按 wire 协议存两份结构。格式标记与拒绝提示由 `packages/mica-common/messageFormat.ts` 提供；旧 OpenAI 原生历史不读取或转换。云端的 `revision: 0` 草稿在首次 checkpoint 前没有 codec 元数据且没有任何消息，解码器只对这种零消息形态合成空快照；只要存在消息，缺少当前格式仍拒绝。新增字段要定义版本、默认值与校验规则。
 - `parentSessionId` 是派生会话的固定父标识：subagent 由 `--parent` / `thread/start` 设置，写入后不可由侧栏改动；从消息节点 Fork 出来的子会话同样固定挂在源会话下，并额外写顶层 `forkedFromSessionId`（侧栏据此标 `fork` 而非 `subagent`，对话可继续输入）。用户手动拖出来的普通嵌套不属于会话字段，存在桌面侧栏布局文档的 `projects.nesting`（`userData/session-projects.json`，随云端 `projects` 文档同步），见 `agent/desktop.md`。会话菜单的完整 Fork 创建顶层会话，不复制此字段；非法值或自指不作为有效父标识。
 - `originMachineId` 表示创建会话的机器。宿主按该字段核对外机会话的编辑权限，不用云端最近写入者推测它。`$MICA_HOME/machine.json` 是本机数据目录的身份（`{ version: 1, id: uuid, name, createdAt, previousIds? }`）；`readMachineSelfIds()` 把 `previousIds` 算作本机。设备登记同时把 `previousIds` 写入 Session Service 的机器表，会话列表由服务端解析 `originMachineName`，另一台电脑不依赖本地 `desktop-machines.json` 的旧副本。`machineIdentityPath()` 每次调用都解析 `MICA_HOME`，不要在模块顶层缓存路径。

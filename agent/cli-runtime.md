@@ -74,7 +74,7 @@
 - `buildSystemPrompt()` 始终以 `mica-agent/prompt/system.md` 构建固定的 `<system>` 默认正文，不接受 `baseSystemPrompt` 覆盖；内置 `default` 只读，Role 页面展示其正文。磁盘与插件的非默认 role 统一通过 `rolePrompt` 追加为紧接 `<system>` 的 `<role>` 段，两段同属 system prompt，默认角色不重复追加；cwd 的 `AGENT.md` / `AGENTS.md` 合并注入，路径按 live cwd 解析。会话角色名是**配置**：`loadSnapshot` 与 `resolveCurrentRole` 解析不到它时只保留默认正文、不追加 Role，但绝不把名字改写成 `default`（插件 role 由插件 setup 之后才发布，那一刻查不到很正常；改写会让下一次保存真的把角色丢掉）。`agent.role` 因此报配置里的名字。
 - base prompt 只放通用协作底座：通用助手身份、指令与事实边界、工具与权限、任务推进与成果保护、验证与沟通；专业职责与工作风格由 Role 补充，不替换通用约束。工具用法与计划纪律由对应工具描述提供；额外策略或动态事实由对应插件注册 `ctx.prompt.section()` 注入，随插件停用一起消失——不要为了「提示词完整」把工具用法抄回 base。
 - 工具用法（参数、超时、并发、等待语义）只写在工具 schema 描述里，base prompt 不重复：两处都写必然漂移，且每次改工具都在改 prompt cache 前缀。
-- skills 只以索引进入 system prompt。
+- skills 只以索引进入 system prompt。`default-inject: false` 的 skill 在未显式开启注入时从索引中隐藏，仍可通过 `skill` 加载。无会话的提示词构造遵循同一默认值。`loadedSkills` 只控制工具可见性，清空或切换会话时清除，同一会话刷新时保留。
 - 提示词段落可声明只用于展示的 `label`，归属名称由 manager 传入快照的 `pluginName`；不改变控制键、XML 或稳定前缀。
 - 每次提示词注入都有 XML 边界：项目文件各用 `<document source="…">`，插件只通过 `ctx.prompt.section()` 注入，由宿主生成 `<injection source="plugin" plugin="…" section="…">`；`system-prompt:build` 不再支持。正文允许语义 XML，动态数据必须转义；外层标签由宿主保留。子代理规则、角色与插件独立模型请求也分别包装，来源属性保持稳定，不含轮次随机值。
 - 段落会**每轮重渲染**，所以「随环境变化」的事实要自己控制代价与位置：没有内容就返回空串（`session-autonomy` 的 `concurrency` 段落在没有同 cwd 并发会话时是空的，平时不占 token），变化内容放 order 大的那一端，别把随进程/会话起落的内容塞进前缀，否则前面稳定的段落跟着一起让 prompt cache 失效。反过来，**也不必为了缓存把该更新的内容一直冻着**：只要避开「每轮都变」，按低频阈值更新是可以的（Thread 的快照就是按 `thread.md` 的 `meta.updatedAt` 判断：1 小时内不动，超过 1 小时下一轮开始前（`turn:before`）用最新文件替换）。**并发这类事实必须由宿主主动注入，不能只留一个工具等着模型「怀疑了才查」**：真实事故里主会话全程确信那些改动是自己的子代理写的，一次都没调用过 `session_peers`。

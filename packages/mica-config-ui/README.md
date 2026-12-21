@@ -57,6 +57,8 @@ render(<ConfigWebApp />)
 
 ## Capabilities 与提示词控制
 
+默认能力目录合并磁盘技能与插件索引中的 `defaultInject`。声明 `default-inject: false` 的技能初始关闭，用户打开后用 `enabledSkills` 保存选择。界面仍按生效的 `disabledSkills` 展示和提交开关。
+
 `ConfigWebApp.capabilitiesRuntime` 是可选的会话适配器（`read()` / `setSelection()`）：桌面宿主绑定当前会话的 `mica/capabilities/get|set`，页面显示真实工具、完整入参 schema、技能归属、插件贡献及完整系统提示词。默认配置目录还会合并静态插件清单、清单技能与已发布索引；未运行的任意动态插件工具需要在当前会话加载后查看。
 
 Tools / Skills / MCP 的开关写 `settings://config#capabilityDefaults`（有会话宿主时写该会话）。Skills 的开关是「默认注入」：关掉只是不进 system prompt 的 skills 索引，输入框 `/` 仍列出全部 skill，显式点名时 `skill` 工具仍能加载；工具与 MCP 的开关才是停用。Plugins 与提示词控制页签的开关、正文覆盖与段落顺序写全局 `settings://prompt-controls`，下一轮生效；默认 system 只读，其他基础段落与插件段落可按来源关闭、编辑、查看原文或恢复原文。正文与顺序自动保存，失败草稿在当前页面内存中跨设置导航保留并可重试；会话草稿绑定编辑时的目标，跨组件写入按目标串行。

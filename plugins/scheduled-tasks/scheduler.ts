@@ -1,14 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { statSync } from 'node:fs';
-import { isAbsolute } from 'node:path';
 import type { PluginLauncherContext } from '@packages/mica-plugin/index.js';
 import { dateInZone, nextScheduledAt, parseSchedule, runtimeTimeZone, validTimeZone } from './calendar.js';
+import { prepareTaskSave, readSnapshot, type Snapshot } from './store.js';
 import {
   MAX_RUNS,
-  MAX_TASKS,
-  buildTask,
   claimRun,
-  parseData,
   replaceTask,
   taskAtRevision,
   toggleTask,
@@ -36,7 +32,6 @@ import {
 const POLL_MS = 15_000;
 /** 超过这么久才被发现的计划视为「错过」，不补跑。 */
 const MISFIRE_GRACE_MS = 60_000;
-const EMPTY: ScheduleData = { version: 1, tasks: [], runs: [] };
 
 type SessionRunResult =
   | { status: 'completed'; sessionId: string }
@@ -51,8 +46,6 @@ type ActiveRun = {
   promise: Promise<void> | null;
 };
 
-type Snapshot = { data: ScheduleData; version: string | null };
-
 type TaskView = Task & { runningRunId: string | null };
 
 class ConflictError extends Error {}
@@ -61,20 +54,6 @@ const errorText = (error: unknown) => (error instanceof Error ? error.message : 
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function validateCwd(value: unknown): string {
-  const cwd = typeof value === 'string' ? value.trim() : '';
-  if (!cwd) throw new Error('请选择工作目录');
-  if (!isAbsolute(cwd)) throw new Error('工作目录必须是绝对路径');
-  let stats;
-  try {
-    stats = statSync(cwd);
-  } catch {
-    throw new Error('工作目录不存在，或当前用户无权访问');
-  }
-  if (!stats.isDirectory()) throw new Error('工作目录不是一个文件夹');
-  return cwd;
 }
 
 function successfulRun(sessionId: string | null | undefined): sessionId is string {
@@ -94,16 +73,7 @@ export function createScheduledTasks(ctx: PluginLauncherContext) {
   }
 
   async function load(): Promise<Snapshot> {
-    const result = await ctx.readData();
-    // data.json 不存在时 version 为 null；文件存在却解析不出值说明 JSON 损坏，
-    // 不能当成空库继续写，否则下一次保存会把用户的任务静默清掉。
-    if (result?.version != null && result.value == null) {
-      throw new Error('定时任务数据文件已损坏；请修复或备份后删除 plugin-data/scheduled-tasks/data.json');
-    }
-    return {
-      data: result?.value == null ? EMPTY : parseData(result.value),
-      version: result?.version ?? null,
-    };
+    return readSnapshot(await ctx.readData());
   }
 
   async function save(data: ScheduleData, version: string | null): Promise<void> {
@@ -389,21 +359,8 @@ export function createScheduledTasks(ctx: PluginLauncherContext) {
     return enqueue(async () => {
       const now = Date.now();
       if (action === 'save') {
-        const zone = validTimeZone(values.timeZone) ? values.timeZone : runtimeTimeZone();
-        const cwd = validateCwd(values.cwd);
         const snapshot = await load();
-        let task: Task;
-        if (typeof values.id === 'string' && values.id) {
-          const previous = taskAtRevision(snapshot.data, values);
-          task = buildTask(values, { id: previous.id, cwd, timeZone: zone, now, previous });
-        } else {
-          if (snapshot.data.tasks.length >= MAX_TASKS) throw new Error(`最多保存 ${MAX_TASKS} 条定时任务`);
-          task = buildTask(values, { id: `task_${randomUUID()}`, cwd, timeZone: zone, now });
-        }
-        const next =
-          typeof values.id === 'string' && values.id
-            ? replaceTask(snapshot.data, task)
-            : { ...snapshot.data, tasks: [...snapshot.data.tasks, task] };
+        const { next } = prepareTaskSave(snapshot.data, values, now);
         await save(next, snapshot.version);
         return snapshotValue(next);
       }

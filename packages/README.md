@@ -114,6 +114,8 @@ lease、一个维护窗口、一次落盘。`{ mode: 'quick', clearToolResultsOn
 
 如果新增代码会导致底层包依赖上层包，应优先通过类型、回调、service 或 adapter 注入能力。
 
+`mica-skills` 解析 `default-inject: false` 并保留 `Skill.defaultInject`。`micaSkills.disabledForPrompt()` 合并目录与能力设置，`micaSkills.injectionOverrides()` 把界面选择还原为保存项。默认不注入的 skill 仍保留在完整目录中，显式开启时由配置或会话的 `enabledSkills` 记录。
+
 ## 验证
 
 修改 packages 后至少运行：

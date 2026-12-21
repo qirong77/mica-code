@@ -71,6 +71,7 @@ lease 并应用配置后、保存用户输入前执行，供插件观察轮前�
   `registerBundledSkill(ctx, { dirName, markdown })`（`PluginBundledSkill.ts`）：正文内嵌
   （`import … with { type: 'text' }`），装配时写到 `$MICA_HOME/<dirName>/SKILL.md`（内容没变不动文件）
   再注册，返回 `{ dir, skill, registration }`。落盘不是可选项：`/` 补全插入的就是 `baseDir/SKILL.md`。
+- `default-inject: false` 让 skill 默认不进入提示词索引。`registerBundledSkill` 与 `readPublishedPluginSkills` 保留可选的 `defaultInject`，补全和按名加载仍然可用。
 - 工具门控：`ctx.tools.register(tool, { skill: 'name' })` 注册的工具**不进工具列表**，本会话加载过那条
   skill 之后才出现（判定在 `AgentRuntime`，注册表只回答归属）。给「不常用但一用就要一串约定」的能力用。
 - 内置角色：普通目录插件从 `MicaPlugin.root` 读取清单 `roles`；编译进产物、没有目录的官方插件可以用

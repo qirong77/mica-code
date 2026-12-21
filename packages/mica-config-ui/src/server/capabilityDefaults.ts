@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { normalizeCapabilitySelection } from '@packages/mica-common/capabilities.js';
 import { micaConfig } from '@packages/mica-config/index.js';
 import { micaMcp } from '@packages/mica-mcp/index.js';
 import { parsePluginManifest } from '@packages/mica-plugin/PluginManifest.js';
@@ -7,33 +8,23 @@ import { loadManifestSkills, readPublishedPluginSkills } from '@packages/mica-pl
 import { officialDefaultDisabledPluginIds } from '@packages/mica-official-plugins/manifests.js';
 import { micaSkills } from '@packages/mica-skills/index.js';
 import { micaTools, readToolCatalogProjection } from '@packages/mica-tools/index.js';
-import type { ConfigWebCapabilityDefaults } from '../shared/types.js';
+import type { ConfigWebCapabilityDefaults, ConfigWebPluginsDetails } from '../shared/types.js';
 import { getConfigRootPath } from './paths.js';
 import { getPluginsDetails } from './plugins.js';
 import { rethrowConfigWriteError } from './configFiles.js';
 
-/**
- * 新会话默认能力的唯一实现，CLI 配置页与桌面运行时共用。
- *
- * 静态目录合并配置进程的 skills / 工具目录、插件技能索引与清单、MCP 配置；
- * 不 setup 插件，也不冒充会话的实际运行时。开关来自配置文档的 `capabilityDefaults`，
- * 已有会话的开关在各自的 snapshot 里，这里不会改写它们。
- *
- * 插件自己 `ctx.tools.register()` 的工具（`subagent_*`、`ask_user` 这类）只在装配了插件的
- * 宿主里存在，这个进程拿不到注册表，于是读常驻宿主写下的 `plugin-tools.json` 投影补目录行；
- * 停用的插件在读的时候按 `plugins-state.json` 过滤（见 `readToolCatalogProjection`）。
- */
-export async function getCapabilityDefaultsDetails(): Promise<ConfigWebCapabilityDefaults> {
-  const defaults = micaConfig.readCapabilityDefaults();
-  const mcpConfig = await micaMcp.loadConfig().catch(() => ({}));
-  const { plugins } = getPluginsDetails();
+type CatalogSkill = ConfigWebCapabilityDefaults['skills'][number] & { defaultInject?: boolean };
+
+/** 读写默认注入开关共用同一份磁盘与插件目录，无需启动会话。 */
+function readSkillCatalog(plugins: ConfigWebPluginsDetails['plugins']): CatalogSkill[] {
   const pluginById = new Map(plugins.map((plugin) => [plugin.id, plugin]));
-  const skills: ConfigWebCapabilityDefaults['skills'] = micaSkills.getLoaded().map((skill) => ({
+  const skills: CatalogSkill[] = micaSkills.getLoaded().map((skill) => ({
     name: skill.name,
     description: skill.description,
+    defaultInject: skill.defaultInject,
     path: join(skill.baseDir, 'SKILL.md'),
   }));
-  const pluginSkills: ConfigWebCapabilityDefaults['skills'] = readPublishedPluginSkills({
+  const pluginSkills: CatalogSkill[] = readPublishedPluginSkills({
     configDir: getConfigRootPath(),
     defaultDisabled: officialDefaultDisabledPluginIds,
   })
@@ -44,6 +35,7 @@ export async function getCapabilityDefaultsDetails(): Promise<ConfigWebCapabilit
     .map((skill) => ({
       name: skill.name,
       description: skill.description,
+      defaultInject: skill.defaultInject,
       pluginId: skill.pluginId,
       path: skill.path,
     }));
@@ -58,6 +50,7 @@ export async function getCapabilityDefaultsDetails(): Promise<ConfigWebCapabilit
         pluginSkills.push({
           name: skill.name,
           description: skill.description,
+          defaultInject: skill.defaultInject,
           pluginId: plugin.id,
           path: join(skill.baseDir, 'SKILL.md'),
         });
@@ -70,10 +63,20 @@ export async function getCapabilityDefaultsDetails(): Promise<ConfigWebCapabilit
   // 同名磁盘技能优先；同路径则补上插件归属，避免已加载的插件技能被标为用户技能。
   const pluginByPath = new Map(pluginSkills.map((skill) => [skill.path, skill.pluginId]));
   for (const skill of skills) skill.pluginId = pluginByPath.get(skill.path);
-  const byName = new Map<string, ConfigWebCapabilityDefaults['skills'][number]>();
+  const byName = new Map<string, CatalogSkill>();
   for (const skill of [...skills, ...pluginSkills]) {
     if (!byName.has(skill.name)) byName.set(skill.name, skill);
   }
+  return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** CLI 配置页与桌面运行时共用的默认能力目录。插件工具由常驻宿主发布到 plugin-tools.json。 */
+export async function getCapabilityDefaultsDetails(): Promise<ConfigWebCapabilityDefaults> {
+  const defaults = micaConfig.readCapabilityDefaults();
+  const mcpConfig = await micaMcp.loadConfig().catch(() => ({}));
+  const { plugins } = getPluginsDetails();
+  const pluginById = new Map(plugins.map((plugin) => [plugin.id, plugin]));
+  const skills = readSkillCatalog(plugins);
   const tools: ConfigWebCapabilityDefaults['tools'] = micaTools
     .getCatalog()
     .filter((tool) => tool.source !== 'mcp')
@@ -107,7 +110,7 @@ export async function getCapabilityDefaultsDetails(): Promise<ConfigWebCapabilit
     });
   }
   return {
-    skills: [...byName.values()].sort((a, b) => a.name.localeCompare(b.name)),
+    skills,
     tools: tools.sort((a, b) => a.name.localeCompare(b.name)),
     mcpServers: Object.keys(mcpConfig).sort((a, b) => a.localeCompare(b)),
     plugins: plugins.map(({ id, name, description, state, source, loadStatus, error }) => ({
@@ -119,7 +122,7 @@ export async function getCapabilityDefaultsDetails(): Promise<ConfigWebCapabilit
       loadStatus,
       error,
     })),
-    disabledSkills: defaults.disabledSkills,
+    disabledSkills: micaSkills.disabledForPrompt(skills, defaults),
     disabledTools: defaults.disabledTools,
     disabledMcpServers: defaults.disabledMcpServers,
   };
@@ -130,17 +133,13 @@ export async function writeCapabilityDefaults(input: {
   disabledTools?: unknown;
   disabledMcpServers?: unknown;
 }): Promise<ConfigWebCapabilityDefaults> {
+  const selection = normalizeCapabilitySelection(input);
+  const disabledSkills = Array.isArray(input.disabledSkills) ? selection.disabledSkills : undefined;
+  const skills = readSkillCatalog(getPluginsDetails().plugins);
   micaConfig.updateCapabilityDefaults({
-    version: 1,
-    disabledSkills: normalizeNameList(input.disabledSkills),
-    disabledTools: normalizeNameList(input.disabledTools),
-    disabledMcpServers: normalizeNameList(input.disabledMcpServers),
+    ...selection,
+    ...micaSkills.injectionOverrides(skills, disabledSkills, micaConfig.readCapabilityDefaults()),
   });
   await micaConfig.flushWrites().catch(rethrowConfigWriteError);
   return getCapabilityDefaultsDetails();
-}
-
-function normalizeNameList(value: unknown): string[] {
-  if (!Array.isArray(value)) return [];
-  return [...new Set(value.filter((item): item is string => typeof item === 'string' && item.trim().length > 0))];
 }

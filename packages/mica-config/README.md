@@ -25,6 +25,7 @@
 - effort 档位与 wire 参数的唯一入口：`getModelEffortOptions` / `normalizeModelEffort` / `resolveEffortParams`。
 - 档位与上下文跟着「谁在服务这个模型」走：`getModelRule` / `ensureModelRule` 接受 provider 作用域（`{ id, api_base }`），缓存键带上 provider。同一模型名在网关与厂商原生条目下的档位可以不同（OpenRouter 的 `moonshotai/kimi-k3` 多一个 `none`），只按模型名查会用错那一份；服务商在 models.dev 收录了该模型就以它为准（先认 `id`，再认 `api_base` 主机名），否则按模型厂商的条目。`micaConfig.providerForModel(model)` 解出归属。
 - 读写新会话默认能力：`readCapabilityDefaults` / `updateCapabilityDefaults`，对应配置文档的 `capabilityDefaults`，配置页 Capabilities 页签用它。
+  其中可选的 `enabledSkills` 记录用户显式开启的按需技能。宿主用实际技能目录合并注入默认值。
 - 机器身份：`ensureMachineIdentity()` 首次生成 `$MICA_HOME/machine.json`（`{ version: 1, id, name, createdAt, previousIds? }`）。`previousIds` 是同一个数据目录用过的旧 id（重装/换目录后重新生成的），`readMachineSelfIds()` / `machineSelfIds()` 把它们和当前 id 一起交出来，供会话归属与侧栏展示判定「是不是本机写的」；`writeMachineIdentity()` 换 id 时自动把旧的记进历史。身份文件永不参与同步。
 - `promptControls.ts` 提供 `readPromptControls()` / `writePromptControls(value)` / `normalizePromptControls(value)`：全局提示词开关、正文覆盖与段落顺序（`order`，只允许可编辑段落，写 `system` 报错）存配置文档的 `prompt-controls`（version 1，独立 revision）。缺省为无覆盖，损坏或非法写入报错；固定 system 只读，单段上限 200000 字符、整份上限 1 MiB。会话在每轮开始捕获控制，轮中修改下一轮生效。
 

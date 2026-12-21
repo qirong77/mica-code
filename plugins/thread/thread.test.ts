@@ -18,7 +18,7 @@ import {
   readThreadPath,
   saveThreadMd,
 } from './store.js';
-import { ThreadReadTool, ThreadRecordWriteTool } from './tools.js';
+import { ThreadCreateTool, ThreadReadTool, ThreadRecordWriteTool } from './tools.js';
 
 const EXAMPLE = join(__dirname, 'examples', 'cloud-data-perf');
 const homes: string[] = [];
@@ -233,6 +233,28 @@ describe('thread tools', () => {
       },
     };
   }
+
+  it('creates a reusable Thread, binds only on request and respects the fixed binding', async () => {
+    const dir = home();
+    const owner = {};
+    const helper = deps(dir, owner);
+    const bind = vi.fn(async (id: string) => {
+      helper.setBinding(makeBinding(loadThread(dir, id)!));
+      return { ok: true as const };
+    });
+    const tool = new ThreadCreateTool(helper.deps, bind);
+    const input = { name: 'Desktop perf', goal: '测量启动耗时', paths: ['apps/desktop', 'packages'], constraints: '记录基线' };
+    expect(await tool.execute(input, { context: owner })).toContain('未绑定当前会话');
+    expect(bind).not.toHaveBeenCalled();
+    const thread = loadThread(dir, 'desktop-perf')!;
+    expect(thread.threadMd).toContain('## 目标\n测量启动耗时');
+    expect(thread.threadMd).toContain('## 运行路径\n- apps/desktop\n- packages');
+    expect(thread.threadMd).toContain('## 约束与验证\n记录基线');
+    expect(await tool.execute({ name: 'Other', bind: true }, { context: owner })).toContain('已绑定当前会话');
+    expect(bind).toHaveBeenCalledWith('other', owner);
+    expect(await tool.execute({ name: 'Blocked' }, { context: owner })).toContain('已固定');
+    expect(listThreads(dir)).toHaveLength(2);
+  });
 
   it('reads thread files only when bound', async () => {
     const dir = home();
@@ -571,6 +593,7 @@ describe('thread plugin setup', () => {
     const ctx = {
       pluginId: 'thread',
       paths: { home: dir, config: dir, plugins: join(dir, 'plugins') },
+      skills: { register: () => ({ skipped: [], dispose: vi.fn() }) },
       sessionState: {
         get: (who?: unknown) => saved.get((who as object) ?? owner),
         set: (value: unknown, who?: unknown) => saved.set((who as object) ?? owner, value),
@@ -619,6 +642,7 @@ describe('thread plugin setup', () => {
     // 未绑定 Thread 时两个工具都不该注入（会话条件为 false）。
     expect(toolOptions.get('thread_read')?.available?.(owner)).toBe(false);
     expect(toolOptions.get('thread_record_write')?.available?.(owner)).toBe(false);
+    expect(toolOptions.get('thread_create')?.available?.(owner)).toBe(true);
 
     // turn:before 只做快照保鲜，不再拦截 `/thread ...` 文本（模式只从「+」菜单选，CLI 走 /thread 命令）
     expect(hooks.has('turn:before')).toBe(true);
@@ -638,6 +662,7 @@ describe('thread plugin setup', () => {
     // 绑定之后才注入这两个工具（只对本会话生效）。
     expect(toolOptions.get('thread_read')?.available?.(owner)).toBe(true);
     expect(toolOptions.get('thread_record_write')?.available?.(owner)).toBe(true);
+    expect(toolOptions.get('thread_create')?.available?.(owner)).toBe(false);
 
     // 2b) 绑定后本会话固定：/thread off 与换成别的 Thread 都只回拒绝，绑定不变
     seedThread(dir, 'other-thread', '另一个线程');

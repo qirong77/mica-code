@@ -600,8 +600,9 @@ ctx.tools.register(tool, { icon: '🌐', skill: bundled.skill.name });
 是 `undefined`），那串相对路径读不到正文。清单 `skills` 适合用户插件与确实能读到磁盘目录的
 场景；随包插件走 `registerBundledSkill()`。
 
-注册进来的 skill 与磁盘扫描出来的完全同权：进 system prompt 索引、`skill` 工具能加载、会话能力
-页签能关掉它。差别只有两点：
+注册进来的 skill 和磁盘 skill 共用提示词索引、按名加载与能力开关。在 `SKILL.md` 的 frontmatter
+里写 `default-inject: false` 可让它默认不进索引，仍支持 `/` 补全、用 `skill` 工具按名加载和手动开启注入。
+`create-timer` 与 `create-thread` 都使用这个设置。注册时还要注意以下规则。
 
 - **磁盘优先**：用户在自己的 skills 目录里放了同名 skill 就覆盖内置的；被遮蔽的条目从
   `register()` 返回的 `skipped` 读出来，插件应当把它报成一条健康状态。
@@ -1401,9 +1402,8 @@ CDN 版本与 CSP，宿主不写具体插件分支。UI 仍复用宿主共享主
 
 ### 工具跟着 skill 打开（门控）
 
-「不常用、但一用就要一串约定」的能力（受控浏览器、真实终端、桌面操作）不该把一整份工具定义
-和配套纪律挂在每一轮请求里。这类能力做成 **skill + 门控工具**：正文进 skills 索引（便宜、
-一直在），工具则声明由哪条 skill 打开——
+受控浏览器、真实终端和桌面操作等能力可以在加载 skill 后再提供工具定义。索引只列出开启默认注入的
+skill。工具注册时用 `skill` 声明由哪条 skill 打开。
 
 ```ts
 ctx.tools.register(tool, { icon: '🌐', skill: 'browser-control' });

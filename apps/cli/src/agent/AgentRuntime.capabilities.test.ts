@@ -166,6 +166,8 @@ describe('AgentRuntime capability selection', () => {
       agent.markSkillLoaded('gated-skill');
       expect(agent.createClientOptions().toolFilter?.('gated_tool')).toBe(true);
       expect(new AgentRuntime().createClientOptions().toolFilter?.('gated_tool')).toBe(false);
+      agent.clearSession();
+      expect(agent.createClientOptions().toolFilter?.('gated_tool')).toBe(false);
     } finally {
       micaTools.unregisterAllRuntime();
     }
@@ -222,6 +224,33 @@ describe('AgentRuntime capability selection', () => {
       expect(prompt).not.toContain('review code');
     } finally {
       getLoaded.mockRestore();
+    }
+  });
+
+  it('keeps newly registered on-demand skills out of existing sessions until explicitly enabled', async () => {
+    const { AgentRuntime } = await import('./AgentRuntime.js');
+    const agent = new AgentRuntime();
+    agent.setCapabilities({ ...agent.capabilitySelection, disabledTools: ['run_shell'] });
+    const registration = micaSkills.registerRuntime('test.on-demand', [
+      { name: 'manual-skill', description: 'Manual skill', content: 'Use it', baseDir: home, defaultInject: false },
+    ]);
+    try {
+      expect(agent.capabilitySelection.disabledSkills).toContain('manual-skill');
+      expect(agent.buildSystemPrompt()).not.toContain('manual-skill');
+      const callbacks = { context: { agent } };
+      const { micaTools } = await import('@packages/mica-tools/index.js');
+      expect(await micaTools.execute('skill', { skill: 'manual-skill' }, callbacks)).toContain('Use it');
+      expect(agent.buildSystemPrompt()).not.toContain('manual-skill');
+
+      agent.setCapabilities({ ...agent.capabilitySelection, disabledSkills: [] });
+      const restored = new AgentRuntime();
+      restored.loadSnapshot(agent.getSnapshot());
+      expect(restored.buildSystemPrompt()).toContain('manual-skill');
+      expect(restored.capabilitySelection.disabledTools).toEqual(['run_shell']);
+      restored.resetCapabilitiesToDefaults();
+      expect(restored.buildSystemPrompt()).not.toContain('manual-skill');
+    } finally {
+      registration.dispose();
     }
   });
 

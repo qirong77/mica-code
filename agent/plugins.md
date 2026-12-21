@@ -49,6 +49,8 @@ setup 必须先登记独立动作再按能力装配会话工具；动作宿主�
 
 ### skills
 
+`SKILL.md` 的 `default-inject: false` 只关闭默认提示词索引。`registerBundledSkill` 和磁盘解析都保留 `defaultInject`，发布的插件索引也携带该选项，`/` 补全与 `skill` 工具仍可按名使用。`scheduled-tasks` 的 `create-timer` 加载后提供 `scheduled_task_create`，通过 `ctx.data` 和桌面端共用 `store.ts` 的保存规则，不另起调度器。`thread` 的 `create-thread` 加载后只在未绑定会话提供 `thread_create`，默认仅创建，明确指定 `bind: true` 才绑定。命令行和桌面宿主都装配这两个 skill，Thread 的桌面面板按 `ctx.desktop?.panel` 是否存在单独装配。
+
 Capabilities 可按插件查看实际工具、技能和提示词贡献。工具归属来自注册时的 `group`，技能归属由 `micaSkills.getCatalog()` 保留当前生效条目的 owner，提示词归属来自 `PluginPromptSections.inspect()`，段落 `label` 与 manager 传入的 `pluginName` 只用于展示，不改变标识和 XML；不使用其它进程写下的状态来冒充当前会话。用户可以在不卸载插件的情况下关掉整插件或单段注入、覆盖或恢复正文，全局控制格式见 `storage.md`。
 
 - 内置 skill 用 `ctx.skills.register()`：正文随包用 `import … with { type: 'text' }` 内嵌，元数据由 `micaSkills.parseMarkdown(SKILL.md)` 解析（frontmatter 是唯一来源），注册后与磁盘 skill 同权（prompt 索引 / `skill` 工具 / 会话能力开关）。磁盘上的同名 skill 优先，被遮蔽的条目从返回值 `skipped` 读出来并 `ctx.health.report()`。`baseDir` 必须是真能读到的目录——单二进制没有插件目录，所以随包资源要先落盘到 `$MICA_HOME/<插件目录>` 再注册（`plugins/computer-use` 是完整示例，源码内嵌由 `scripts/generate-computer-use-sources.mjs` 生成，改 `runtime/**` 必须重跑）；**正文不落盘（`baseDir/SKILL.md` 不存在）的 skill 不会进补全列表**，因为补全插入的就是这条路径。

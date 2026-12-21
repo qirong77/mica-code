@@ -166,6 +166,7 @@ mica app-server
 ## 扩展你的工作方式
 
 - **Skills 与项目指令**：将可复用的流程写入 `.mica/skills/<name>/SKILL.md`，将项目约定放在 `AGENT.md` 或 `AGENTS.md`。
+- 在对话里点名 [`create-timer`](./plugins/scheduled-tasks/README.md) 创建定时任务，或点名 [`create-thread`](./plugins/thread/README.md) 保存可复用的任务上下文。两项都能从桌面输入框的 `/` 补全选择，默认不进入 agent 提示词索引。
 - **MCP 与角色**：连接外部服务与工具，为规划、实现或审查选择合适的工作方式。
 - **插件与会话能力**：管理官方和用户插件，在会话设置中选择工具、Skills 和 MCP；Capabilities 可查看当前会话实际携带的能力与完整提示词，按插件或段落控制注入并编辑正文。部分插件设置可以按会话覆盖。
 

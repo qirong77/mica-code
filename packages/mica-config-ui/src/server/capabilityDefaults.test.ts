@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PromptControls } from '@packages/mica-common/promptControls.js';
 import { micaConfig } from '@packages/mica-config/index.js';
 import { micaMcp } from '@packages/mica-mcp/index.js';
+import { publishPluginSkills } from '@packages/mica-plugin/PluginSkills.js';
 import { micaSkills } from '@packages/mica-skills/index.js';
 import { micaTools, writeToolCatalogProjection } from '@packages/mica-tools/index.js';
 import type { Skill } from '@packages/mica-skills/types.js';
@@ -52,6 +53,24 @@ describe('default capability catalog', () => {
     await micaConfig.reload();
     expect(await getCapabilityDefaultsDetails()).toMatchObject(selection);
   });
+  it('keeps on-demand skills listed and persists an explicit opt-in independently of other settings', async () => {
+    vi.mocked(micaConfig.readCapabilityDefaults).mockRestore();
+    const skill = writeSkill(join(testHome, 'manual'), 'manual', 'On demand');
+    publishPluginSkills('todo', [{ skill: { ...skill, defaultInject: false } }], { configDir: testHome });
+    const details = await getCapabilityDefaultsDetails();
+    expect(details.skills.map((item) => item.name)).toEqual(['manual']);
+    expect(details.disabledSkills).toEqual(['manual']);
+    expect((await writeCapabilityDefaults({ disabledTools: ['run_shell'] })).disabledSkills).toEqual(['manual']);
+    await writeCapabilityDefaults({ disabledSkills: details.disabledSkills, disabledTools: ['run_shell'] });
+    expect(micaConfig.readCapabilityDefaults().enabledSkills).toBeUndefined();
+    await writeCapabilityDefaults({ disabledSkills: [], disabledTools: ['run_shell'] });
+    await micaConfig.reload();
+    expect(micaConfig.readCapabilityDefaults().enabledSkills).toEqual(['manual']);
+    expect(await getCapabilityDefaultsDetails()).toMatchObject({ disabledSkills: [], disabledTools: ['run_shell'] });
+    expect((await writeCapabilityDefaults({ disabledSkills: ['manual'] })).disabledSkills).toEqual(['manual']);
+    expect(micaConfig.readCapabilityDefaults().enabledSkills).toBeUndefined();
+  });
+
   it('lists manifest skills before a plugin has ever run, without importing its entry', async () => {
     const root = writePlugin('fresh', ['skills', 'single']);
     const grouped = writeSkill(join(root, 'skills', 'grouped'), 'grouped-skill', 'A grouped skill');

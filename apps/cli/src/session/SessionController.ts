@@ -59,6 +59,7 @@ export type SessionAgentAdapter = {
   setCapabilities?(selection: NonNullable<AgentRuntimeSnapshot['capabilitySelection']>): unknown;
   /** 可选：`/clear`、`/new` 之后回到「跟随 config 默认值」的新会话状态。 */
   resetCapabilitiesToDefaults?(): unknown;
+  clearLoadedSkills?(): void;
   resetRoleToDefault?(): unknown;
   /** 可选：`/clear`、`/new` 之后清空插件在会话里的状态（含插件会话状态）。 */
   clearSession?(): void;
@@ -1086,6 +1087,8 @@ export class SessionController {
     const runtimeSnapshot = fromPersistedSnapshot(resolvedSnapshot, restoredRole);
     if (recoverActiveThinking) this.agent.loadSnapshot(runtimeSnapshot, { recoverActiveThinking: true });
     else this.agent.loadSnapshot(runtimeSnapshot);
+    // 复用 agent 切换会话时，不把上一条会话加载的 skill 工具带进来。同会话刷新保留。
+    if (session.id !== this.currentSessionId) this.agent.clearLoadedSkills?.();
     this.currentSessionId = session.id;
     this.currentSessionHasBeenPersisted = true;
     this.currentTurnState = session.turnState ?? 'completed';

@@ -102,6 +102,7 @@ export type ParsedSkillMarkdown = {
   description?: string;
   whenToUse?: string;
   argumentHint?: string;
+  defaultInject?: boolean;
   content: string;
 };
 
@@ -120,6 +121,7 @@ export function parseSkillMarkdown(raw: string): ParsedSkillMarkdown {
     description: description || undefined,
     whenToUse: formatFrontmatterValue(frontmatter.when_to_use),
     argumentHint: formatFrontmatterValue(frontmatter['argument-hint']),
+    ...(frontmatter['default-inject'] === false ? { defaultInject: false } : {}),
     content,
   };
 }
@@ -138,11 +140,9 @@ export function loadSkillFromDir(skillDir: string, name?: string): Skill | null 
   try {
     const parsed = parseSkillMarkdown(readFileSync(skillFilePath, 'utf-8'));
     return {
+      ...parsed,
       name: parsed.name || fallback,
       description: parsed.description || fallback,
-      whenToUse: parsed.whenToUse,
-      argumentHint: parsed.argumentHint,
-      content: parsed.content,
       baseDir: skillDir,
     };
   } catch {

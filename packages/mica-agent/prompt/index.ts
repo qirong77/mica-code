@@ -44,7 +44,7 @@ class SystemPromptBuilder {
         : (options.projectInstructions ?? undefined);
     this.append('project-instructions', projectInstructions ?? '', options.promptControls);
 
-    const skills = options.skills ?? micaSkills.getLoaded();
+    const skills = options.skills ?? defaultPromptSkills();
     this.append(
       'skills',
       skills.length > 0
@@ -93,13 +93,18 @@ export function inspectSystemPrompt(options: BuildSystemPromptOptions = {}): {
   return { prompt: builder.value, sections: orderPromptSections(builder.sections, options.promptControls?.order) };
 }
 
+/** 显式传入的 skills 已由会话按能力开关筛选。无会话时遵循 skill 自己的默认值。 */
+function defaultPromptSkills(): Skill[] {
+  return micaSkills.getLoaded().filter((skill) => skill.defaultInject !== false);
+}
+
 /**
  * skills 索引正文（不含 `<skills>` 包裹）。
  *
  * 替换了系统提示词的隔离子代理也要拿到与主流程一致的 skills 索引（否则模型不知道
  * 有哪些 skill 可用），所以这段必须只有一份实现。
  */
-export function formatSkillsIndex(skills: Skill[] = micaSkills.getLoaded()): string {
+export function formatSkillsIndex(skills: Skill[] = defaultPromptSkills()): string {
   return [...skills]
     .sort((a, b) => a.name.localeCompare(b.name))
     .map((skill) =>

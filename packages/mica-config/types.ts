@@ -53,6 +53,7 @@ export interface PersistedMicaConfig {
    */
   capabilityDefaults?: {
     disabledSkills?: string[];
+    enabledSkills?: string[];
     disabledTools?: string[];
     disabledMcpServers?: string[];
   };

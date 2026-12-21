@@ -455,7 +455,10 @@ export class AgentRuntime {
   }
 
   get capabilitySelection(): CapabilitySelection {
-    return cloneCapabilitySelection(this.resolvedCapabilities());
+    const selection = cloneCapabilitySelection(this.resolvedCapabilities());
+    selection.disabledSkills = micaSkills.disabledForPrompt(micaSkills.getLoaded(), selection);
+    delete selection.enabledSkills;
+    return selection;
   }
 
   /**
@@ -469,7 +472,12 @@ export class AgentRuntime {
     if (this.isRunning) {
       throw new Error('Cannot change capabilities while agent is running');
     }
-    this.capabilities = normalizeCapabilitySelection(selection);
+    const next = normalizeCapabilitySelection(selection);
+    const disabledSkills = Array.isArray(selection?.disabledSkills) ? next.disabledSkills : undefined;
+    this.capabilities = normalizeCapabilitySelection({
+      ...next,
+      ...micaSkills.injectionOverrides(micaSkills.getLoaded(), disabledSkills, this.resolvedCapabilities()),
+    });
     this.capabilitiesCustomized = options.customized ?? true;
     return this.capabilitySelection;
   }
@@ -533,17 +541,16 @@ export class AgentRuntime {
 
   /** 当前会话可用的 skills（已应用本会话开关）。 */
   availableSkills(): Skill[] {
-    const disabled = new Set(this.resolvedCapabilities().disabledSkills);
-    return micaSkills.getLoaded().filter((skill) => !disabled.has(skill.name));
+    const skills = micaSkills.getLoaded();
+    const disabled = new Set(micaSkills.disabledForPrompt(skills, this.resolvedCapabilities()));
+    return skills.filter((skill) => !disabled.has(skill.name));
   }
 
   /**
    * 本会话加载过的 skill：门控工具（`ctx.tools.register(tool, { skill })`）据此出现在
    * 接下来的请求里。
    *
-   * 只存在会话内存里，不落盘：恢复会话之后模型要重新读一次 skill——它本来就在 skills
-   * 索引里，一次调用就能补上，比为一个「模型已经读过哪份说明书」的派生状态扩会话快照
-   * 划算。工具列表本来就每迭代重拼一次，所以读完 skill 的**下一次迭代**就能看到工具。
+   * 加载状态只存在当前会话内存里。即使 skill 默认不进索引，按名加载后下一次迭代仍可看到工具。
    */
   private readonly loadedSkills = new Set<string>();
 
@@ -551,6 +558,10 @@ export class AgentRuntime {
   markSkillLoaded(name: string): void {
     const key = name.trim();
     if (key) this.loadedSkills.add(key);
+  }
+
+  clearLoadedSkills(): void {
+    this.loadedSkills.clear();
   }
 
   private isToolEnabledByCapabilities = (name: string): boolean => {
@@ -910,6 +921,7 @@ export class AgentRuntime {
     const previousSnapshot = !resetSession ? this.client?.getSnapshot() : null;
     if (resetSession) {
       this.runId++;
+      this.clearLoadedSkills();
       this.displayUsage = undefined;
       this.lastSystemPrompt = undefined;
       this.lastToolSchemas = undefined;
@@ -1004,6 +1016,7 @@ export class AgentRuntime {
     // 否则新会话会莫名其妙继承上一轮的结论。
     this.pluginState = {};
     this.pluginSessionSettings = {};
+    this.clearLoadedSkills();
     // 耗时记录属于这条会话发生过的轮次，新会话从空开始。
     this.turnTimings = [];
     this.activeTurnTiming = null;
@@ -1054,7 +1067,7 @@ export class AgentRuntime {
       model: this.currentConfig.model,
       effort: this.currentConfig.provider.supportsEffort !== false ? this.currentConfig.effort : 'none',
       role: this.role,
-      capabilitySelection: this.capabilitySelection,
+      capabilitySelection: cloneCapabilitySelection(this.resolvedCapabilities()),
       capabilitiesCustomized: this.capabilitiesCustomized,
       pluginState: this.pluginState,
       pluginSessionSettings: this.pluginSessionSettings,

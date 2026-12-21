@@ -310,6 +310,16 @@ describe('binary attachment upload HTTP protocol', () => {
     expect((await f.create()).status).toBe(200)
   })
 
+  it('recreates a staging directory removed while the runtime stays alive', async () => {
+    const f = await fixture()
+    rmSync(f.root, { recursive: true, force: true })
+
+    const created = await f.create()
+    expect(created.status).toBe(200)
+    await f.call(pathFor(created.json.id), { method: 'DELETE' })
+    expect(readdirSync(f.root)).toEqual([])
+  })
+
   it('validates offset, exact block sizes, bounded complete bodies, and missing chunks before saving', async () => {
     const f = await fixture()
     const { id } = (await f.create({ size: UPLOAD_CHUNK_SIZE + 2 })).json

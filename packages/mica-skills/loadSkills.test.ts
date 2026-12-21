@@ -62,6 +62,14 @@ describe('loadSkills', () => {
     });
   });
 
+  it('preserves the prompt opt-out when loading a skill from a directory', async () => {
+    const { loadSkillFromDir } = await import('./loadSkills.js');
+    const dir = join(tempHome, 'manual');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'SKILL.md'), '---\nname: manual\ndefault-inject: false\n---\n\nUse on demand');
+    expect(loadSkillFromDir(dir)).toMatchObject({ name: 'manual', defaultInject: false, content: 'Use on demand' });
+  });
+
   it('loads Multica-injected project skills from .deveco/skills', async () => {
     const previousCwd = process.cwd();
     const projectDir = mkdtempSync(join(tmpdir(), 'mica-project-skills-'));

@@ -22,6 +22,7 @@
 - 提供按 `provider.protocol` 分流的模型 client 创建入口：`createModelClient`。
 - 构建运行时系统提示词：`buildSystemPrompt`。固定使用内置默认正文，非默认 Role 通过 `rolePrompt` 追加；`BuildSystemPromptOptions.baseSystemPrompt` 覆盖入口已移除，这个形态不再支持。
 - 单独取 skills 索引正文：`formatSkillsIndex`（替换了系统提示词的隔离子代理也要拿到同一份索引）。
+  `buildSystemPrompt` 和 `formatSkillsIndex` 未传技能列表时会排除 `defaultInject: false` 的条目。显式列表由调用方按会话选择筛好。
 - 同一条消息内的工具调用按并行安全分组执行：只读工具与 `Agent` 调用并发，写/执行类工具串行，结果按原始顺序回填。
 - `tools: false` 同时关闭工具声明与执行；模型意外返回工具调用时拒绝该响应，并保留已经报告的用量。
 - 从 `~/.mica/role`（或 `$MICA_HOME/role`）加载 `.md` 用户 role，以文件名（不含扩展名）作为 role 名，并与插件角色统一追加到默认正文后。内置 `default` 正文只读、不可覆盖，Role 页面展示其正文。

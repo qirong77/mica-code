@@ -1,8 +1,11 @@
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { PluginLauncherContext } from '@packages/mica-plugin/index.js';
+import { createPluginDataApi, type PluginLauncherContext } from '@packages/mica-plugin/index.js';
 import type { ScheduleData } from './model.js';
 import { createScheduledTasks } from './scheduler.js';
+import { ScheduledTaskCreateTool } from './tools.js';
 
 const ZONE = 'Asia/Shanghai';
 const NOW = Date.UTC(2026, 0, 1, 0, 0);
@@ -132,6 +135,47 @@ afterEach(async () => {
 });
 
 describe('scheduled task requests', () => {
+  it('accepts a skill-created task in the live scheduler without disturbing other tasks or run history', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'mica-task-create-'));
+    try {
+      const data = createPluginDataApi(home, 'scheduled-tasks');
+      const h = harness();
+      scheduler = createScheduledTasks({
+        ...h.ctx,
+        readData: async () => data.read(),
+        writeData: async (value, options) => data.write(value, options),
+      });
+      await scheduler.request('save', saveInput());
+      const original = data.read<ScheduleData>().value!;
+      data.write({ ...original, runs: [runRecord('run_old', 'completed')] });
+      const tool = new ScheduledTaskCreateTool(data);
+      const result = await tool.execute(saveInput({ name: '检查构建', schedule: { kind: 'weekly', time: '09:30', weekdays: [4] } }));
+      expect(result).toContain('已创建并启用');
+      expect(result).toContain(ZONE);
+      const current = await view(scheduler);
+      expect(current.tasks).toHaveLength(2);
+      expect(current.tasks[0]).toMatchObject(original.tasks[0]!);
+      expect(current.tasks[1]).toMatchObject({ name: '检查构建', state: 'active', nextRunAt: Date.UTC(2026, 0, 1, 1, 30) });
+      expect(current.runs[0]?.id).toBe('run_old');
+      expect(h.calls).toHaveLength(0);
+      await scheduler.dispose();
+      scheduler = null;
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects edits, bad time zones, past times and conflicting writes in the creation tool', async () => {
+    const write = vi.fn(() => ({ ok: false as const, conflict: true as const, error: '版本冲突' }));
+    const tool = new ScheduledTaskCreateTool({ read: () => ({ version: null, value: null }), write });
+    expect(await tool.execute(saveInput({ id: 'task_old' }))).toContain('不能修改');
+    expect(await tool.execute(saveInput({ timeZone: 'Invalid/Place' }))).toContain('时区');
+    expect(await tool.execute(saveInput({ schedule: { kind: 'once', date: '2025-01-01', time: '12:00' } }))).toContain('将来');
+    expect(write).not.toHaveBeenCalled();
+    expect(await tool.execute(saveInput())).toContain('版本冲突');
+    expect(write).toHaveBeenCalledExactlyOnceWith(expect.any(Object), { expectedVersion: null });
+  });
+
   it('saves a task with a concrete next run and previews edits', async () => {
     const h = harness();
     scheduler = createScheduledTasks(h.ctx);

@@ -23,6 +23,14 @@ $MICA_HOME/threads/cloud-data-perf/
 
 ## 界面与入口
 
+### 用 skill 创建
+
+在未绑定的会话里点名 `create-thread`，或从桌面输入框的 `/` 补全选中它。例如「使用 create-thread，为当前项目创建启动耗时排查任务，保留运行目录和验证方式」。它和新建表单使用同一份模板和本地或云端存储。
+
+默认只创建，返回名称和 ID。明确要求「创建并进入」时才会绑定当前会话，绑定后无法更换。`create-thread` 默认不进入 agent 提示词索引。加载后，未绑定的会话才会获得 `thread_create` 工具。
+
+### 选择和绑定
+
 桌面端用宿主共享的**计划侧栏**（清单 `desktop.panel.plan: true`，视图 `view.plan`）显示 Thread：
 
 - **未绑定**：没有侧栏入口、也没有标签（`view.plan` / `view.tag` 都缺省，清单 `planTrigger: false` 不画输入框上方的侧栏按钮）；选择和新建都在「+」菜单的 Thread 二级菜单里。
@@ -47,7 +55,7 @@ $MICA_HOME/threads/cloud-data-perf/
 
 **本会话内固定**：一旦绑定，提示词里每轮带上 `thread.md` 快照（`meta.updatedAt` 超过 1 小时才会换成最新的，见上「注入与保鲜」），工具 `thread_read` 可按需读 `records/` 与子文档与最新内容；同一个 Thread 再发要求照常继续，但**不能退出、不能换成别的 Thread**（需要别的 Thread 就新开一个会话）。宿主侧对角色也是同一条规矩：一个会话的角色一旦确定（不是默认角色），本会话内同样不能再改。
 
-两个工具（`thread_read` / `thread_record_write`）都以会话条件 `available` 注册（`ctx.tools.register(tool, { available: (owner) => Boolean(bindingAt(owner)) })`）：**只有绑定了 Thread 的会话**才把它们注入本轮工具列表；未绑定时它们照常注册（能力目录里能看到），但不发给模型。
+绑定后 `thread_create` 从工具列表中消失，`thread_read` 和 `thread_record_write` 才会出现。它们都通过 `available` 按会话判断。
 
 ## 自动记录
 

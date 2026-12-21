@@ -1,13 +1,13 @@
 /**
  * 会话级能力选择（skills / tools / MCP servers）。
  *
- * 只保存「被关掉的名字」，其余一律视为启用：新增的 skill、工具或 MCP server
- * 默认可用，不需要旧会话跟着迁移。CLI 与 desktop 共用这份模型与解析规则，
- * 具体的可用集合仍由各自的注册表 / 扫描结果提供。
+ * 默认记录被关掉的名字。默认不注入的 skill 额外记录显式开启项，避免已保存的
+ * 选择把后来安装的按需 skill 也打开。界面使用结合当前目录解析后的 disabledSkills。
  */
 export type CapabilitySelection = {
   version: 1;
   disabledSkills: string[];
+  enabledSkills?: string[];
   disabledTools: string[];
   disabledMcpServers: string[];
 };
@@ -32,13 +32,16 @@ function normalizeNameList(value: unknown): string[] {
   return names;
 }
 
-/** 解析任意持久化值；缺失或损坏时退回「全部启用」。 */
+/** 解析任意持久化值，缺失或损坏时沿用各能力的默认值。 */
 export function normalizeCapabilitySelection(value: unknown): CapabilitySelection {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return emptyCapabilitySelection();
   const record = value as Partial<CapabilitySelection>;
+  const disabledSkills = normalizeNameList(record.disabledSkills);
+  const enabledSkills = normalizeNameList(record.enabledSkills).filter((name) => !disabledSkills.includes(name));
   return {
     version: CAPABILITY_SELECTION_VERSION,
-    disabledSkills: normalizeNameList(record.disabledSkills),
+    disabledSkills,
+    ...(enabledSkills.length ? { enabledSkills } : {}),
     disabledTools: normalizeNameList(record.disabledTools),
     disabledMcpServers: normalizeNameList(record.disabledMcpServers),
   };
@@ -48,6 +51,7 @@ export function cloneCapabilitySelection(selection: CapabilitySelection): Capabi
   return {
     version: CAPABILITY_SELECTION_VERSION,
     disabledSkills: [...selection.disabledSkills],
+    ...(selection.enabledSkills?.length ? { enabledSkills: [...selection.enabledSkills] } : {}),
     disabledTools: [...selection.disabledTools],
     disabledMcpServers: [...selection.disabledMcpServers],
   };
@@ -107,6 +111,7 @@ export function capabilityCounts(
 export function isCapabilitySelectionEmpty(selection: CapabilitySelection): boolean {
   return (
     selection.disabledSkills.length === 0 &&
+    !selection.enabledSkills?.length &&
     selection.disabledTools.length === 0 &&
     selection.disabledMcpServers.length === 0
   );
@@ -121,6 +126,7 @@ export function capabilitySelectionEquals(a: CapabilitySelection, b: CapabilityS
   };
   return (
     same(a.disabledSkills, b.disabledSkills) &&
+    same(a.enabledSkills ?? [], b.enabledSkills ?? []) &&
     same(a.disabledTools, b.disabledTools) &&
     same(a.disabledMcpServers, b.disabledMcpServers)
   );

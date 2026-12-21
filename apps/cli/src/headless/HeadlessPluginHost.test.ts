@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import mitt from 'mitt';
+import { buildSystemPrompt, formatSkillsIndex } from '@packages/mica-agent/prompt/index.js';
 import { micaPlugin } from '@packages/mica-plugin/index.js';
 import { writePluginState } from '@packages/mica-plugin/PluginState.js';
 import { micaSkills } from '@packages/mica-skills/index.js';
@@ -132,6 +133,42 @@ function toolNames(): string[] {
 }
 
 describe('HeadlessPluginHost (headless === TUI plugin surface)', () => {
+  it.each([true, false])('publishes the on-demand creation skills without injecting them (desktopHost=%s)', async (desktopHost) => {
+    const home = mkdtempSync(join(tmpdir(), 'mica-creation-skills-'));
+    vi.stubEnv('MICA_HOME', home);
+    vi.stubEnv('MICA_SESSION_SERVICE_URL', '');
+    const markSkillLoaded = vi.fn();
+    try {
+      const { agent, host } = await mount(vi.fn(), { markSkillLoaded }, { desktopHost });
+      try {
+        const published = micaPlugin.readPublishedPluginSkills({ configDir: home });
+        const prompt = buildSystemPrompt({ projectInstructions: null });
+        for (const [pluginId, name, tool] of [
+          ['scheduled-tasks', 'create-timer', 'scheduled_task_create'],
+          ['thread', 'create-thread', 'thread_create'],
+        ] as const) {
+          expect(published.find((skill) => skill.name === name)).toMatchObject({
+            pluginId, defaultInject: false, path: join(home, name, 'SKILL.md'),
+          });
+          expect(prompt).not.toContain(name);
+          expect(formatSkillsIndex()).not.toContain(name);
+          expect(micaTools.getGateSkill(tool)).toBe(name);
+          expect(micaTools.isReadOnly(tool)).toBe(false);
+          expect(await micaTools.execute('skill', { skill: name }, { context: { agent } })).toContain(tool);
+          expect(markSkillLoaded).toHaveBeenCalledWith(name);
+        }
+        expect(buildSystemPrompt({ projectInstructions: null })).toBe(prompt);
+      } finally {
+        await host.dispose();
+      }
+      expect(micaSkills.getLoaded().map((skill) => skill.name)).not.toContain('create-timer');
+      expect(micaSkills.getLoaded().map((skill) => skill.name)).not.toContain('create-thread');
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   it.skipIf(process.platform !== 'darwin')(
     'only the desktop host gets the computer-use skill (requires: ["desktop"])',
     async () => {

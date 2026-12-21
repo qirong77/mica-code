@@ -98,6 +98,27 @@ async function sessionController(store: Pick<SessionStoreLike, 'load' | 'save'> 
 }
 
 describe('SessionController', () => {
+  it('clears skill gates only when resuming a different session on the same agent', async () => {
+    const { SessionController } = await import('./SessionController.js');
+    const clearLoadedSkills = vi.fn();
+    const controller = new SessionController({
+      agent: {
+        getSnapshot: () => baseSnapshot,
+        loadSnapshot: vi.fn(),
+        reloadConfig: vi.fn(),
+        clearLoadedSkills,
+        toConversationMessages: () => [],
+      },
+      store: { list: () => [], listRecent: () => [], delete: () => false, load: () => null, save: vi.fn() },
+      config: { apply: () => undefined },
+      ui: { restore: vi.fn() },
+    });
+    expect(controller.resumeLoaded(persistedSession(controller.getCurrentSessionId())).ok).toBe(true);
+    expect(clearLoadedSkills).not.toHaveBeenCalled();
+    expect(controller.resumeLoaded(persistedSession('another-session')).ok).toBe(true);
+    expect(clearLoadedSkills).toHaveBeenCalledOnce();
+  });
+
   it('protects idle confirmation metadata with the turn lease and leaves it retryable on contention', async () => {
     const { micaSession } = await import('@packages/mica-session/index.js');
     const patchAwaitingInput = vi.fn(() => true);

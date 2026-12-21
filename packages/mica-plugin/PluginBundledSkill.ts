@@ -43,11 +43,9 @@ export function registerBundledSkill(
 
   const parsed = micaSkills.parseMarkdown(options.markdown);
   const skill: Skill = {
+    ...parsed,
     name: parsed.name || options.dirName,
     description: parsed.description || parsed.name || options.dirName,
-    whenToUse: parsed.whenToUse,
-    argumentHint: parsed.argumentHint,
-    content: parsed.content,
     baseDir: dir,
   };
   return { dir, skill, registration: ctx.skills.register(skill) };

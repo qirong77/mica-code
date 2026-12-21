@@ -1,7 +1,7 @@
 import { MicaTool, type ToolExecuteCallbacks, type ToolInput } from '@packages/mica-tools/index.js';
 import { searchRecords } from './handoff.js';
 import type { ThreadRepository } from './repository.js';
-import { clip, type ThreadRecordInput } from './store.js';
+import { clip, threadMdFromFields, type Thread, type ThreadRecordInput } from './store.js';
 import type { ThreadBinding } from './state.js';
 
 export type ThreadToolDeps = {
@@ -21,6 +21,60 @@ function text(value: unknown): string {
   if (typeof value === 'string') return value;
   if (Array.isArray(value)) return value.map((item) => (typeof item === 'string' ? item : '')).join('\n');
   return '';
+}
+
+export class ThreadCreateTool extends MicaTool {
+  constructor(
+    private readonly deps: ThreadToolDeps,
+    private readonly bind: (id: string, owner: object) => Promise<{ ok: true } | { ok: false; message: string }>,
+  ) {
+    super(
+      'thread_create',
+      '创建可跨会话复用的 Thread。默认只创建。用户明确要求进入时才传 bind=true，本会话绑定后无法更换。',
+      {
+        type: 'object',
+        properties: {
+          name: { type: 'string', description: '单行名称，最多 60 个字符。' },
+          goal: { type: 'string', description: '目标与完成标准。' },
+          paths: { type: 'array', items: { type: 'string' }, description: '相关的项目或目录路径。' },
+          constraints: { type: 'string', description: '约束、注意事项和验证方式。' },
+          bind: { type: 'boolean', description: '创建后立即绑定当前会话，默认 false。' },
+        },
+        required: ['name'],
+      },
+      { readOnly: false },
+    );
+  }
+
+  async execute(input: ToolInput, callbacks?: ToolExecuteCallbacks): Promise<string> {
+    const owner = this.deps.captureOwner(callbacks?.context);
+    if (!owner || typeof owner !== 'object') return '无法确认当前会话，未创建 Thread。';
+    if (this.deps.currentBinding(owner)) return '当前会话的 Thread 已固定，请在新会话里创建。';
+    let thread: Thread;
+    try {
+      const md = threadMdFromFields({
+        name: text(input.name),
+        goal: text(input.goal),
+        paths: text(input.paths),
+        constraints: text(input.constraints),
+      });
+      thread = await this.deps.repo.create(md);
+    } catch (error) {
+      return `新建 Thread 失败。${error instanceof Error ? error.message : String(error)}`;
+    }
+    const created = `已创建 Thread「${thread.name}」(${thread.id})`;
+    if (input.bind !== true) return `${created}，未绑定当前会话。`;
+    try {
+      const bound = await this.bind(thread.id, owner);
+      return bound.ok ? `${created}，已绑定当前会话。` : `${created}，未绑定。${bound.message}`;
+    } catch (error) {
+      return `${created}，绑定失败。${error instanceof Error ? error.message : String(error)}`;
+    }
+  }
+
+  onToolUseDisplayText(input: ToolInput): string {
+    return `创建 Thread ${clip(text(input.name), 60)}`;
+  }
 }
 
 /** `thread_read`：按需读当前 Thread 里的文件（thread.md 默认、records/、docs/ 等），只读。 */
