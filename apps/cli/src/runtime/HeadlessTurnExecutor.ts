@@ -530,7 +530,7 @@ export class HeadlessTurnExecutor {
             const controller = this.options.sessionController;
             if (controller.canCommitRuntimeTurn(this.lease)) {
               // 最后一次 checkpoint 在服务端同一个事务里顺手释放租约（少一次 release 往返）。
-              await this.saveCurrentAsync({ turnState: outcome }, inFlightUser, { releaseLease: true });
+              await this.saveCurrentAsync({ turnState: outcome }, inFlightUser, { releaseLease: true }, input);
             }
           } catch (saveError) {
             // Do not announce a successful turn when its terminal save failed.
@@ -647,6 +647,7 @@ export class HeadlessTurnExecutor {
       const initialSaved = this.saveCurrentAfterIteration(
         { allowEmpty: true, turnState: 'running' },
         inFlightUser,
+        input,
       );
       live?.checkpoint(initialSaved);
       let runContent = content;
@@ -701,6 +702,7 @@ export class HeadlessTurnExecutor {
             const saved = this.saveCurrentAfterIteration(
               { allowEmpty: true, turnState: 'running' },
               inFlightUser,
+              input,
             );
             // The iteration that just completed pushed its text (and tool
             // results) into the provider history: everything streamed so far
@@ -734,7 +736,7 @@ export class HeadlessTurnExecutor {
                 {},
                 inFlightUser,
               );
-              this.saveCurrent({ allowEmpty: true, turnState: 'running' }, inFlightUser);
+              this.saveCurrent({ allowEmpty: true, turnState: 'running' }, inFlightUser, input);
             } catch {
               // 诊断性质的 notice 不能把一次还能重试的请求变成失败。
             }
@@ -927,6 +929,7 @@ export class HeadlessTurnExecutor {
       turnState: 'running' | 'completed' | 'aborted' | 'error';
     },
     inFlightUser?: InFlightUserMessage,
+    input?: RuntimeInput,
   ): boolean {
     if (this.options.save === false) return false;
     // The in-flight prompt goes through the host's composer: notices created
@@ -937,7 +940,7 @@ export class HeadlessTurnExecutor {
           hostMessages ?? [...this.options.agent.toConversationMessages(), inFlightUser.message],
           inFlightUser,
         )
-      : hostMessages;
+      : removeSystemInputMessage(hostMessages, input, this.options.agent.toConversationMessages());
     return this.options.sessionController.saveCurrent(
       conversationMessages ? { ...options, conversationMessages } : options,
     );
@@ -950,6 +953,7 @@ export class HeadlessTurnExecutor {
     },
     inFlightUser?: InFlightUserMessage,
     flushOptions: { releaseLease?: boolean } = {},
+    input?: RuntimeInput,
   ): Promise<boolean> {
     if (this.options.save === false) return Promise.resolve(false);
     const hostMessages = this.options.getConversationMessages?.(inFlightUser ? [inFlightUser.message] : undefined);
@@ -958,7 +962,7 @@ export class HeadlessTurnExecutor {
           hostMessages ?? [...this.options.agent.toConversationMessages(), inFlightUser.message],
           inFlightUser,
         )
-      : hostMessages;
+      : removeSystemInputMessage(hostMessages, input, this.options.agent.toConversationMessages());
     return this.options.sessionController.saveCurrentAsync(
       conversationMessages ? { ...options, conversationMessages } : options,
       flushOptions,
@@ -971,6 +975,7 @@ export class HeadlessTurnExecutor {
       turnState: 'running' | 'completed' | 'aborted' | 'error';
     },
     inFlightUser?: InFlightUserMessage,
+    input?: RuntimeInput,
   ): boolean {
     if (this.options.save === false) return false;
     const hostMessages = this.options.getConversationMessages?.(inFlightUser ? [inFlightUser.message] : undefined);
@@ -979,7 +984,7 @@ export class HeadlessTurnExecutor {
           hostMessages ?? [...this.options.agent.toConversationMessages(), inFlightUser.message],
           inFlightUser,
         )
-      : hostMessages;
+      : removeSystemInputMessage(hostMessages, input, this.options.agent.toConversationMessages());
     const resolved = conversationMessages ? { ...options, conversationMessages } : options;
     const checkpoint = this.options.sessionController.saveCurrentAfterIteration;
     return typeof checkpoint === 'function'
@@ -999,6 +1004,26 @@ export class HeadlessTurnExecutor {
 
 function runContentOr(input: RuntimeInput): AgentQueryContent {
   return (input.content as AgentQueryContent | undefined) ?? input.text;
+}
+
+/**
+ * System inputs are model-visible control messages, not user transcript rows.
+ * Agent providers still expose them through `toConversationMessages()`, so
+ * remove only the current system input before saving the UI projection. The
+ * provider tail check prevents an old, identical user prompt from being
+ * removed when a system turn did not reach the provider.
+ */
+export function removeSystemInputMessage(
+  messages: MicaUiConversationMessage[] | undefined,
+  input: RuntimeInput | undefined,
+  providerMessages: MicaUiConversationMessage[],
+): MicaUiConversationMessage[] | undefined {
+  if (input?.source !== 'system' || !messages?.length) return messages;
+  const providerUser = [...providerMessages].reverse().find((message) => message.role === 'user');
+  if (!providerUser || typeof providerUser.content !== 'string' || providerUser.content !== input.text) return messages;
+  const index = [...messages].map((message) => message.role).lastIndexOf('user');
+  if (index < 0 || messages[index]?.role !== 'user' || messages[index]?.content !== input.text) return messages;
+  return messages.filter((_message, messageIndex) => messageIndex !== index);
 }
 
 /** 本轮的用户消息：`message` 是会话记录里展示的版本，`rawContent` 是真正发给模型的内容。 */

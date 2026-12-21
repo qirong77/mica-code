@@ -39,6 +39,14 @@ import { applyImageBudget, createRequestImagePreparer, describeImageBudget } fro
 import { observeGenerationText, sampleGenerationTiming, type GenerationTiming } from './generationTiming.js';
 import { piModel, streamPiRequest } from './piTransport.js';
 import { PiThinkingDisplay } from './PiThinkingDisplay.js';
+import {
+  logProviderRequestFailed,
+  logProviderRequestRetry,
+  logProviderRetryRecovered,
+  providerRequestHost,
+  type ProviderRequestLogContext,
+  type RequestAttemptSnapshot,
+} from './providerRequestDiagnostics.js';
 import type { ModelClientOptions } from './types.js';
 
 export { PI_MESSAGE_FORMAT };
@@ -247,6 +255,12 @@ export class PiModelClient extends BaseAgent<ModelClientOptions, Message, AgentU
       }
       requestIndex++;
       const model = piModel(settings);
+      const requestLogContext: ProviderRequestLogContext = {
+        providerId: settings.provider.id,
+        protocol: settings.provider.protocol,
+        model: settings.model,
+        host: providerRequestHost(model.baseUrl),
+      };
       const budgeted = applyImageBudget(messages);
       const note = describeImageBudget(budgeted.report);
       if (note) console.error(note);
@@ -286,6 +300,16 @@ export class PiModelClient extends BaseAgent<ModelClientOptions, Message, AgentU
       const rollback = !!this.onTextAttemptStart && !!this.onTextRollback;
       let response: AssistantMessage;
       let thinkingComplete = false;
+      let attemptHeadersReceived = false;
+      let attemptTransportError: unknown;
+      const attemptSnapshot = (): RequestAttemptSnapshot => ({
+        attemptStartedAt,
+        requestStartedAt: startedAt,
+        headersReceived: attemptHeadersReceived,
+        streamedOutput: firstDeltaAt > 0 || hadOutput || hadThinking,
+        transportError: attemptTransportError,
+        transportHooked: model.api !== 'google-generative-ai',
+      });
 
       const finish = (outcome: 'completed' | 'error' | 'aborted', error?: unknown, toolCalls?: number): void => {
         if (!startSent || endSent) return;
@@ -312,6 +336,8 @@ export class PiModelClient extends BaseAgent<ModelClientOptions, Message, AgentU
             hadThinking = false;
             timing = { textDeltaCount: 0, hasOtherOutput: false };
             generationReasoningTokens = undefined;
+            attemptHeadersReceived = false;
+            attemptTransportError = undefined;
             if (rollback) this.onTextAttemptStart?.();
             return sendWithEffortFallback({
               provider: settings.provider,
@@ -325,11 +351,13 @@ export class PiModelClient extends BaseAgent<ModelClientOptions, Message, AgentU
               }),
               shouldFallback: () => !hadOutput && !hadThinking,
               send: async (reasoning) => {
+                // Effort fallback can send twice inside one retry attempt: diagnostics follow the last send.
+                attemptHeadersReceived = false;
+                attemptTransportError = undefined;
                 const controller = new AbortController();
                 const signal = options?.signal
                   ? AbortSignal.any([options.signal, controller.signal])
                   : controller.signal;
-                let transportError: unknown;
                 let terminal: AssistantMessage | undefined;
                 let textStarted = false;
                 let thinkingStarted = false;
@@ -365,7 +393,10 @@ export class PiModelClient extends BaseAgent<ModelClientOptions, Message, AgentU
                   reasoning,
                   signal,
                   onTransportError(error) {
-                    transportError = error;
+                    attemptTransportError = error;
+                  },
+                  onResponseHeaders() {
+                    attemptHeadersReceived = true;
                   },
                   onGenerationMetadata(info) {
                     generationReasoningTokens = info.reasoningTokens ?? generationReasoningTokens;
@@ -425,7 +456,8 @@ export class PiModelClient extends BaseAgent<ModelClientOptions, Message, AgentU
                       });
                     } else if (event.type === 'error') {
                       if (signal.aborted || event.reason === 'aborted') throw abortError();
-                      const error = transportError ?? piError(event.error.errorMessage ?? 'Model request failed');
+                      const error =
+                        attemptTransportError ?? piError(event.error.errorMessage ?? 'Model request failed');
                       if (
                         /without finish_reason/i.test(errorText(error)) &&
                         ++missingFinishReasons > 1 &&
@@ -460,6 +492,13 @@ export class PiModelClient extends BaseAgent<ModelClientOptions, Message, AgentU
             maxRetries: REQUEST_MAX_RETRIES,
             delayMs: requestRetryDelayMs,
             onRetry: (info) => {
+              logProviderRequestRetry(requestLogContext, {
+                attempt: info.attempt,
+                maxRetries: REQUEST_MAX_RETRIES,
+                delayMs: info.delayMs,
+                error: info.error,
+                snapshot: attemptSnapshot(),
+              });
               attempts++;
               // 已经吐给展示层的正文/思考属于失败的那一次：能撤就撤掉再重发，
               // 撤不掉（消费者没有回滚钩子）就让它留着，重发的正文接在后面。
@@ -472,10 +511,25 @@ export class PiModelClient extends BaseAgent<ModelClientOptions, Message, AgentU
           },
         );
       } catch (error) {
-        finish(options?.signal?.aborted || (error as Error)?.name === 'AbortError' ? 'aborted' : 'error', error);
+        const aborted = options?.signal?.aborted || (error as Error)?.name === 'AbortError';
+        if (!aborted) {
+          logProviderRequestFailed(requestLogContext, {
+            error,
+            retries: attempts - 1,
+            durationMs: Date.now() - startedAt,
+            snapshot: attemptSnapshot(),
+          });
+        }
+        finish(aborted ? 'aborted' : 'error', error);
         throw error;
       } finally {
         options?.signal?.removeEventListener('abort', onAbort);
+      }
+      if (attempts > 1) {
+        logProviderRetryRecovered(requestLogContext, {
+          retries: attempts - 1,
+          durationMs: Date.now() - startedAt,
+        });
       }
       throwIfQueryStopped(options);
       const calls = response.content.filter((part): part is ToolCall => part.type === 'toolCall');

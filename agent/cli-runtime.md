@@ -42,6 +42,7 @@
 ## 重试与中止
 
 - 只有一层重试：provider 的 `withRetry`。一次请求没有正常结束就重发，共 10 次，间隔 2/4/8/16s 之后封顶 30s（`core/retry.ts` 的 `REQUEST_MAX_RETRIES` / `requestRetryDelayMs`）；唯一不重发的是用户中止（`AbortError` / `AgentAbortError`）。不再按错误类型挑：400、429、5xx、连接被掐、流中途断、180s 没有数据全部走同一条路。宿主不再做整轮重试——跑过写工具的一轮同样安全，因为只重发当前请求，已执行的工具不重放。
+- 模型请求的重试与终态写本地诊断日志（`@packages/mica-diagnostics` 的 `agent` scope → `agent-*.jsonl`）：每次重试记一条 `warn request-retry`（`providerId / protocol / model / host / attempt / maxRetries / delayMs / attemptMs / requestMs / phase / status / code / name / error`），重试后成功记 `info request-retry-recovered`（`retries / durationMs`），最终失败记 `warn request-failed`。`phase` 由 `PiModelClient` 结合 `piTransport` 的响应头回调和本地的首字/增量状态判定：`before-headers`（未收到响应头）/ `before-first-byte`（流已建立、未出内容）/ `mid-stream`（已有增量）/ `idle-timeout`（180s 看门狗）/ `http-error`（有 HTTP 状态）/ `unknown`（协议未走注入 fetch，如 Google）。错误正文截断 300 字，不记录请求体、提示词或密钥。
 - 每次重发都转成持久化的 `/retry` notice 和 `turn:retrying` 事件：正文写「第 n/10 次 · 将在 Ns 后重试」，附上 `describeRequestError` 的结果（正文 + HTTP 状态 / 错误码）。重试后的那次请求跑通（`AgentRuntime` 的 `onRequestEnd` 报 `completed`）就把**同一条** notice 就地改写成 `variant: 'success'` 的「重试成功（第 n/m 次）」；10 次用完仍失败则改写成「请求失败（已重试 n/10 次）」，不再另起一条 `/error` —— 一条红条加一条绿条会让同一段请求读成两件事。pi SDK 自动重试关闭，避免双层重试和不可见尝试。
 - 展示端提供文本和思考回滚能力时（`registerTextRollbackConsumer`），失败那次已经吐出的正文与思考会先撤回再重发；没有回滚能力的消费者（助手子代理、压缩这类内部调用）保留已显示的部分，重发的正文接在后面。
 - 流空闲超过 180s 视为超时（`core/streamIdleTimeout.ts`）：SDK 的超时只覆盖到响应头，网关握手成功却不再吐事件时由看门狗关流并抛 `TimeoutError`，交给上面的重试判定。

@@ -53,6 +53,7 @@ import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { formatTokens as formatSharedTokens } from '@packages/mica-web-shared'
 import { comparableText } from '@packages/mica-common/promptText.js'
+import { isSystemEventText } from '@packages/mica-common/systemEvent.js'
 import { keepsBackgroundTaskRow } from '@packages/mica-common/backgroundTaskVisibility.js'
 import { keepsSubagentTaskRow } from '@packages/mica-common/subagentVisibility.js'
 import {
@@ -101,6 +102,14 @@ import {
 } from './chat-history-pages'
 import { usePageVisible } from './use-page-visible'
 import { transcriptMessagesForDisplay, updateStreamMessage } from './chat-stream'
+import {
+  bindTranscriptTurn,
+  clearReplayAnchors,
+  insertTranscriptRow,
+  markReplayAnchor,
+  maxEventSequence,
+  removePersistedSystemInput
+} from './chat-transcript-order'
 export { resetTranscriptCache } from './chat-cache'
 import { rollbackAttemptReasoning, rollbackAttemptText } from './chat/text-rollback'
 import { collapseCompactToolNotes, compactToolDetailLines } from './chat/compact-notes'
@@ -765,7 +774,13 @@ function QueueDock({ items, onRecall, recallingId, running, preview }) {
   )
 }
 
-function AskCountdown({ ask }) {
+/**
+ * 提问卡片的倒计时节拍。
+ *
+ * 头部徽章与「提交」按钮上的时间共用这一份：谁需要就自己挂一个（各自重渲染，
+ * 不把整张卡片跟着 250ms 抖一次），暂停/继续都跟着 `ask` 上那三个字段走。
+ */
+function useAskRemaining(ask) {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
     setNow(Date.now())
@@ -773,7 +788,12 @@ function AskCountdown({ ask }) {
     return () => window.clearInterval(timer)
   }, [ask?.id, ask?.timeoutPaused, ask?.timeoutRemainingMs, ask?.timeoutUpdatedAt])
   if (!ask || !Number.isFinite(Number(ask.timeoutRemainingMs ?? ask.timeoutMs))) return null
-  const remaining = askRemainingMs(ask, now)
+  return askRemainingMs(ask, now)
+}
+
+function AskCountdown({ ask }) {
+  const remaining = useAskRemaining(ask)
+  if (remaining === null) return null
   return (
     <span
       className={`chat-ask-countdown${ask.timeoutPaused ? ' is-paused' : ''}`}
@@ -782,6 +802,30 @@ function AskCountdown({ ask }) {
     >
       {ask.timeoutPaused ? '已暂停 · ' : '剩余 '}
       {formatAskCountdown(remaining)}
+    </span>
+  )
+}
+
+/**
+ * 「提交」按钮里那个时间：不写「剩余」两个字，只留数字，意思交给 title 说。
+ *
+ * 用户点下去之前该知道这道题多久之后会被当成没回复收掉。超时**不会**替他选，
+ * 所以按钮上只写还剩多久，靠 title 说明「超时 = 没等到」，别让人以为它会自己提交。
+ */
+function AskSubmitTimer({ ask }) {
+  const remaining = useAskRemaining(ask)
+  if (remaining === null) return null
+  return (
+    <span
+      className={`chat-ask-submit-timer${ask.timeoutPaused ? ' is-paused' : ''}`}
+      aria-hidden="true"
+      title={
+        ask.timeoutPaused
+          ? '你正在输入，倒计时已暂停'
+          : '多久之后算没有回复：超时不会替你选，只会把「没等到」交回给模型'
+      }
+    >
+      {ask.timeoutPaused ? '已暂停' : formatAskCountdown(remaining)}
     </span>
   )
 }
@@ -822,7 +866,13 @@ function AskQuestion({ ask, visible = true, submitting, onSubmit, onCancel, onAc
     .map((option) => option.label)
   const hint =
     display.hint &&
-    (picked.length ? `已选 ${picked.join('、')}` : immediate && numbered ? '点选后立即提交' : '')
+    (picked.length
+      ? `已选 ${picked.join('、')}`
+      : custom.trim()
+        ? '将提交你的补充'
+        : immediate && numbered
+          ? '点选后立即提交'
+          : '')
 
   useEffect(
     () => () => {
@@ -848,8 +898,18 @@ function AskQuestion({ ask, visible = true, submitting, onSubmit, onCancel, onAc
   const submit = (optionIds = selected, text = custom) => {
     if (!submitting) onSubmit({ optionIds, custom: text.trim() })
   }
+  // 补充与选项互斥，一次只交一个答案：点选项就把输入框收回，动键盘就把已选的取消。
+  // 两边一起提交的话，模型只能自己猜「选了 A 又写了一句」到底是替代 A 还是追加在 A 后面。
+  const stopTyping = () => {
+    if (typingTimer.current === null) return
+    window.clearTimeout(typingTimer.current)
+    typingTimer.current = null
+    onActivity?.({ askId: ask.id, active: false })
+  }
   const choose = (id) => {
     if (immediate) return submit([id], '')
+    if (custom) setCustom('')
+    stopTyping()
     setSelected((previous) => {
       if (!ask.multiple) return [id]
       return previous.includes(id) ? previous.filter((value) => value !== id) : [...previous, id]
@@ -857,6 +917,7 @@ function AskQuestion({ ask, visible = true, submitting, onSubmit, onCancel, onAc
   }
   const edit = (value) => {
     setCustom(value)
+    if (value.trim() && selected.length) setSelected([])
     if (!onActivity) return
     onActivity({ askId: ask.id, active: true })
     window.clearTimeout(typingTimer.current)
@@ -1031,6 +1092,7 @@ function AskQuestion({ ask, visible = true, submitting, onSubmit, onCancel, onAc
             >
               {submitting && <IconLoader2 size={12} className="animate-spin" />}
               {submitting ? '提交中' : '提交'}
+              {!submitting && <AskSubmitTimer ask={ask} />}
             </ArcoAction>
           )}
         </div>
@@ -3806,7 +3868,10 @@ export function historyMessages(rows, key, noticeOffset = 0, rowOffset = 0) {
   // 压缩留下的 boundary（内部 JSON）与 checkpoint（摘要长文）先合成一块，压缩折叠
   // 出来的那串工具调用说明再并成一行「已清理 N 轮工具调用」。
   return collapseCompactToolNotes(
-    mergeCompactCheckpoints(Array.isArray(rows) ? rows : []).map((row, index) => ({
+    mergeCompactCheckpoints(Array.isArray(rows) ? rows : []).map((row, index) => {
+      const systemEvent = row.role === 'user' && isSystemEventText(row.text)
+      const role = systemEvent ? 'notice' : row.role
+      return {
       // Use the absolute row position, not the page's start cursor, so a
       // resync/older-page prepend keeps React identities stable for rows that
       // were already on screen.
@@ -3816,10 +3881,10 @@ export function historyMessages(rows, key, noticeOffset = 0, rowOffset = 0) {
           ? 'reasoning'
           : row.kind === 'compact'
             ? 'compact'
-            : row.role === 'notice'
+            : role === 'notice'
               ? 'notice'
               : 'message',
-      role: row.role,
+      role,
       text: row.text || '',
       ...(typeof row.fullText === 'string' ? { fullText: row.fullText } : {}),
       ...(row.kind === 'compact' ? { compact: row.compact ?? {} } : {}),
@@ -3830,20 +3895,23 @@ export function historyMessages(rows, key, noticeOffset = 0, rowOffset = 0) {
             ...(row.activeCheckpoint ? { activeCheckpoint: true } : {})
           }
         : {}),
-      variant: row.variant ?? (row.role === 'notice' ? 'info' : undefined),
+      variant: row.variant ?? (role === 'notice' ? (systemEvent ? 'info' : 'info') : undefined),
       command: row.command ?? undefined,
       status: row.status ?? undefined,
-      ...(row.role === 'notice' ? { noticeIndex: noticeIndex++ } : {}),
+      ...(role === 'notice' ? { noticeIndex: noticeIndex++ } : {}),
       ...(typeof row.messageId === 'string' && row.messageId ? { messageId: row.messageId } : {}),
+      ...(Number.isFinite(row.historySeq) ? { historySeq: Math.round(row.historySeq) } : {}),
+      ...(typeof row.turnId === 'string' && row.turnId ? { turnId: row.turnId } : {}),
       usage: row.usage ?? null,
       // 宿主按行给出时刻（Unix ms）：用户行 `sentAt`、助手行 `finishedAt`。分页缓存与
       // resync 都会重读同一份 rows，值来自同一条历史，所以位置不会跳。缺就整条字段都不带。
-      ...(row.role === 'user' ? timeField(row.sentAt, 'sentAt') : {}),
-      ...(row.role === 'assistant' ? timeField(row.finishedAt, 'finishedAt') : {}),
+      ...(role === 'user' ? timeField(row.sentAt, 'sentAt') : {}),
+      ...(role === 'assistant' ? timeField(row.finishedAt, 'finishedAt') : {}),
       // 一轮耗时只由宿主投影在「那轮最后一条回答」上；缺就不带，脚注也就不显示
       ...(row.role === 'assistant' ? durationField(row.turnDurationMs) : {}),
       done: true
-    })),
+    }
+    }),
     key
   )
 }
@@ -3884,8 +3952,9 @@ export function historyBeforeRunReplay(messages, prompt) {
   if (userIndex < 0) return messages
   // 只丢掉会被事件重放重建的 assistant 输出；本轮内持久化的用户消息
   // （shift+tab 注入的排队输入夹在回答之间）必须保留，否则重开后消失。
+  const prefix = markReplayAnchor(messages.slice(0, userIndex + 1), userIndex)
   return [
-    ...messages.slice(0, userIndex + 1),
+    ...prefix,
     ...messages
       .slice(userIndex + 1)
       .filter((message) => message.role === 'user' || message.resumableThinking)
@@ -4215,7 +4284,9 @@ export function mergeArchivedMessageTimes(visual, persisted) {
 
 // 重放会重建助手行。等最后一个事件处理完，再用存档校准脚注，并恢复插件通知。
 export function restoreReplayedTranscript(messages, archived, events) {
-  return restoreChatNotices(mergeArchivedMessageTimes(messages, archived), archived, events)
+  return clearReplayAnchors(
+    restoreChatNotices(mergeArchivedMessageTimes(messages, archived), archived, events)
+  )
 }
 
 /**
@@ -4249,13 +4320,12 @@ export function activateQueuedMessage(messages, queuedMessageId, sentAt) {
   const index = messages.findIndex((message) => message.id === queuedMessageId)
   if (index < 0) return messages
   const queuedMessage = messages[index]
-  return [
-    ...messages.slice(0, index),
-    ...messages.slice(index + 1),
-    // 排队的那一条此刻才真正被送进模型（迭代边界）：脚注时间跟着改成这一刻，
-    // 与「用户按下回车」区分开。
-    { ...queuedMessage, queued: false, ...timeField(sentAt, 'sentAt') }
-  ]
+  // 激活只改变状态，不改变它在 transcript 中的槽位。原来这里先删除再放到
+  // 数组尾部，迟到的当前 turn assistant/tool 行就会被排到这条用户消息之前，
+  // 直接制造「旧回答落在新用户消息后面」的视觉乱序。
+  const next = { ...queuedMessage, queued: false, ...timeField(sentAt, 'sentAt') }
+  if (next.queued === queuedMessage.queued && next.sentAt === queuedMessage.sentAt) return messages
+  return messages.map((message, messageIndex) => (messageIndex === index ? next : message))
 }
 
 // 会话顶部「最后一条用户消息」栏：取最后一条已发送的用户消息。排队中的消息不算
@@ -4396,6 +4466,8 @@ export function ChatView({
   const sessionIdRef = useRef(node?.sessionId || null)
   const streamRef = useRef({ id: null, kind: null, turnId: null })
   const turnRef = useRef(null)
+  const activePromptRef = useRef({ prompt: '', clientMessageId: null })
+  const lastEventSequenceRef = useRef(0)
   const finishedRef = useRef(true)
   // 当前 turn 的开始时间戳（ref 形式，applyEvent 闭包里可读），
   // 用于 step_finish 时计算整轮耗时并在状态行展示（对齐 CLI completed <elapsed>）。
@@ -5066,8 +5138,8 @@ export function ChatView({
           : previous
         const id = uid(kind === 'reasoning' ? 'thought' : 'msg')
         streamRef.current = { id, kind, turnId: turnRef.current, attemptId }
-        return [
-          ...finalized,
+        return insertTranscriptRow(
+          finalized,
           {
             id,
             kind: kind === 'reasoning' ? 'reasoning' : 'message',
@@ -5078,8 +5150,9 @@ export function ChatView({
             turnId: turnRef.current,
             startedAt: timestamp,
             updatedAt: timestamp
-          }
-        ]
+          },
+          { turnId: turnRef.current }
+        )
       })
     },
     [updateMessages]
@@ -5089,19 +5162,22 @@ export function ChatView({
     (text, variant = 'info', status = '', fullText, command) => {
       if (!text) return null
       const id = uid('notice')
-      updateMessages((previous) => [
-        ...previous,
-        {
-          id,
-          kind: 'notice',
-          role: 'notice',
-          text,
-          variant,
-          status,
-          ...(command ? { command } : {}),
-          ...(typeof fullText === 'string' ? { fullText } : {})
-        }
-      ])
+      updateMessages((previous) =>
+        insertTranscriptRow(
+          previous,
+          {
+            id,
+            kind: 'notice',
+            role: 'notice',
+            text,
+            variant,
+            status,
+            ...(command ? { command } : {}),
+            ...(typeof fullText === 'string' ? { fullText } : {})
+          },
+          { turnId: turnRef.current }
+        )
+      )
       return id
     },
     [updateMessages]
@@ -5114,10 +5190,11 @@ export function ChatView({
       const id = uid('notice')
       updateMessages((previous) => {
         if (turnFailureExplained(previous, line)) return previous
-        return [
-          ...previous,
-          { id, kind: 'notice', role: 'notice', text: line, variant: 'error', status: '' }
-        ]
+        return insertTranscriptRow(
+          previous,
+          { id, kind: 'notice', role: 'notice', text: line, variant: 'error', status: '' },
+          { turnId: turnRef.current }
+        )
       })
       return id
     },
@@ -5129,8 +5206,8 @@ export function ChatView({
   const upsertNotice = useCallback(
     (text, variant = 'info', command = '', status = '', replace = false, noticeIndex, fullText) => {
       if (!text) return null
-      updateMessages((previous) =>
-        upsertChatNotice(
+      updateMessages((previous) => {
+        const next = upsertChatNotice(
           previous,
           {
             id: uid('notice'),
@@ -5145,7 +5222,9 @@ export function ChatView({
           },
           { replace }
         )
-      )
+        if (next.length === previous.length) return next
+        return insertTranscriptRow(previous, next.at(-1), { turnId: turnRef.current })
+      })
     },
     [updateMessages]
   )
@@ -5752,13 +5831,20 @@ export function ChatView({
             sessionIdRef.current = event.sessionID
             onSessionBoundRef.current?.(nodeIdRef.current, event.sessionID)
           }
-          turnRef.current = `${event.sessionID || nodeIdRef.current}:${timestamp}`
+          turnRef.current = event.turnId || `${event.sessionID || nodeIdRef.current}:${timestamp}`
           const nextTurnId = turnRef.current
           updateMessages((previous) =>
-            previous.map((message) =>
-              message.kind === 'reasoning' && message.resumableThinking && !message.turnId
-                ? { ...message, turnId: nextTurnId }
-                : message
+            bindTranscriptTurn(
+              previous.map((message) =>
+                message.kind === 'reasoning' && message.resumableThinking && !message.turnId
+                  ? { ...message, turnId: nextTurnId }
+                  : message
+              ),
+              {
+                turnId: nextTurnId,
+                prompt: activePromptRef.current.prompt,
+                clientMessageId: activePromptRef.current.clientMessageId
+              }
             )
           )
           streamRef.current = { id: null, kind: null, turnId: turnRef.current }
@@ -5828,10 +5914,11 @@ export function ChatView({
           updateMessages((previous) => {
             const existing = findTurnToolIndex(previous, turnRef.current, callID)
             if (existing < 0) {
-              return [
-                ...previous,
-                { id: uid('tool'), kind: 'tool', role: 'tool', tool, turnId: turnRef.current }
-              ]
+              return insertTranscriptRow(
+                previous,
+                { id: uid('tool'), kind: 'tool', role: 'tool', tool, turnId: turnRef.current },
+                { turnId: turnRef.current }
+              )
             }
             return previous.map((message, index) => {
               if (index !== existing) return message
@@ -6113,6 +6200,15 @@ export function ChatView({
       // the host's history/meta replacement notification is silently dropped.
       if (id !== currentRunKey() && !ownsSessionProjectionUpdate(event, sessionIdRef.current))
         return
+      const eventSequence = Number(sequence) || 0
+      // The sequence is monotonic for one host. A freshly spawned host starts
+      // at 1 again; treat that boundary as a new stream instead of dropping its
+      // first turn behind the previous host's watermark.
+      if (eventSequence === 1 && event?.type === 'step_start' && lastEventSequenceRef.current > 1) {
+        lastEventSequenceRef.current = 0
+      }
+      if (eventSequence && eventSequence <= lastEventSequenceRef.current) return
+      if (eventSequence) lastEventSequenceRef.current = eventSequence
       if (event?.type === 'session_context_updated') {
         if (sessionIdRef.current && event.sessionID !== sessionIdRef.current) return
         setMeta((previous) => mergeSavedContext(previous, event.meta))
@@ -6190,6 +6286,10 @@ export function ChatView({
       if (restoringRef.current) {
         chatResyncRef.current?.request()
         return
+      }
+      activePromptRef.current = {
+        prompt: String(payload.prompt || '').trim(),
+        clientMessageId: payload.clientMessageId || null
       }
       updateMessages((previous) => appendRunStartedMessage(previous, payload))
     })
@@ -6289,6 +6389,7 @@ export function ChatView({
     olderReadRef.current = null
     prependScrollRef.current = null
     const generation = ++restoreGenerationRef.current
+    lastEventSequenceRef.current = 0
     const controller = new AbortController()
     const request = { signal: controller.signal }
     restoringRef.current = false
@@ -6411,6 +6512,10 @@ export function ChatView({
       const { page, meta: sessionMeta, state } = result
       const restored = historyPageMessages(page, sessionId || nodeId)
       const stateSessionId = state.sessionId || sessionIdRef.current
+      activePromptRef.current = {
+        prompt: String(state?.prompt || '').trim(),
+        clientMessageId: null
+      }
       // 已保存部分回复时还要核对轮次是否刚结束。在这次等待之前提交存档会让
       // 页面先画一遍没有实时活动的历史，再把思考和计划插回来。
       let persistedRunComplete = false
@@ -6465,10 +6570,16 @@ export function ChatView({
       // host 的任务快照（后台 shell 任务 / 运行中 subagent）刻意不进事件缓冲，而是随
       // 运行态单独回传：重放前先补上，中途附着上来的窗口才不会漏掉这一轮已经推过
       // 的那次快照（dock 一直空着）。
-      const replayEventsOf = (events, pending) => [
-        ...(Array.isArray(state?.snapshots) ? state.snapshots : []),
-        ...mergeReplayEvents(events, pending)
-      ]
+      const replayEventsOf = (events, pending) => {
+        lastEventSequenceRef.current = Math.max(
+          lastEventSequenceRef.current,
+          maxEventSequence([...(Array.isArray(events) ? events : []), ...(Array.isArray(pending) ? pending : [])])
+        )
+        return [
+          ...(Array.isArray(state?.snapshots) ? state.snapshots : []),
+          ...mergeReplayEvents(events, pending)
+        ]
+      }
       if (persistedRunComplete) {
         replaceHistoryMessages(historyBeforeRunReplay(restored, state.prompt), restored)
         for (const event of replayEventsOf(state.events, pendingEventsRef.current)) {
@@ -6663,6 +6774,7 @@ export function ChatView({
         const pending = pendingEventsRef.current
         pendingEventsRef.current = []
         restoringRef.current = false
+        lastEventSequenceRef.current = Math.max(lastEventSequenceRef.current, maxEventSequence(pending))
         for (const record of pending) applyEventRef.current(record.event || record)
         if (pendingExitRef.current) processExitRef.current(pendingExitRef.current)
         pendingExitRef.current = null
@@ -7646,6 +7758,7 @@ export function ChatView({
       }
       const optimisticId = uid('msg')
       const queueing = running || !finishedRef.current
+      activePromptRef.current = { prompt: text, clientMessageId: optimisticId }
       // 队列快照可能比消息行晚到（甚至丢失）：那条消息已经解除 queued 时，它就不再
       // 占单槽。先把这些 id 从本地记录里剔掉，否则下一次 Enter 会换来一句根本不存在
       // 的「已有一条排队消息」。
@@ -7679,7 +7792,8 @@ export function ChatView({
           text,
           done: true,
           queued: queueing,
-          sentAt
+          sentAt,
+          ...(queueing && previousTurnId ? { turnId: previousTurnId } : {})
         }
       ])
       if (queueing) queuedMessageIdsRef.current.push(optimisticId)

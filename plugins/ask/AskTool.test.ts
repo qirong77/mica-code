@@ -71,7 +71,7 @@ describe('AskUserTool', () => {
     expect(text).toContain('「方案 B」');
   });
 
-  it('passes the free-text answer through', async () => {
+  it('passes the free-text answer through as the answer itself', async () => {
     const { api } = stubAsk({
       optionIds: [],
       custom: '都不做，先补文档',
@@ -79,7 +79,7 @@ describe('AskUserTool', () => {
       reason: 'answered',
     });
     const text = await new AskUserTool(api).execute(question);
-    expect(text).toContain('用户的补充：都不做，先补文档');
+    expect(text).toContain('用户没有选方案，自己写了答案：都不做，先补文档');
   });
 
   it('never forwards a switch for the free-text field', async () => {

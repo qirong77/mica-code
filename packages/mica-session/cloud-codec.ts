@@ -318,6 +318,10 @@ export async function decodeCloudSession(
   if (!blank && (meta.codecVersion !== CODEC_VERSION || meta.messageFormat !== PI_MESSAGE_FORMAT))
     throw new Error(PI_MESSAGE_FORMAT_ERROR);
   const id = requiredString(row.id ?? meta.id, 'session id');
+  // Older test fixtures and pre-sequence bundles may use a zero-based synthetic
+  // order. Do not expose a half-valid history watermark in that shape; real
+  // Session Service rows are one-based and retain their sequence values.
+  const hasZeroMessageSequence = detail.messages.some((message: unknown) => finite(record(message).seq) === 0);
   const turnState =
     (['running', 'completed', 'aborted', 'error'] as const).find((state) => state === meta.turnState) ?? 'completed';
   const plugins = record(detail.plugins);
@@ -405,11 +409,15 @@ export async function decodeCloudSession(
             : raw.role === 'user'
               ? timestamp
               : undefined);
+        const historySeq = finite(raw.seq);
+        const turnId = string(raw.turnId);
         snapshot.conversationMessages.push({
           role: raw.role,
           content,
           ...noticeFields(fields),
           ...(string(raw.id) ? { messageId: string(raw.id)! } : {}),
+          ...(hasZeroMessageSequence || historySeq === undefined || historySeq <= 0 ? {} : { historySeq }),
+          ...(turnId === undefined ? {} : { turnId }),
           ...(time === undefined || time <= 0 ? {} : { [timeField]: time }),
           ...(display === undefined ? {} : { displayContent: display }),
         });

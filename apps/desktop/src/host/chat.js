@@ -2942,6 +2942,20 @@ function normalizeAsk(raw) {
         }))
     : []
   if (!id || !title || !options.length) return null
+  // 倒计时那四个字段由 broker 维护（自由输入框里打字时暂停、停手后继续），这里只做形状兜底：
+  // 数字不合法就整组不带，卡片宁可不画倒计时，也不要画一个假的。
+  const remaining = Number(raw.timeoutRemainingMs ?? raw.timeoutMs)
+  const asked = Number(raw.timeoutMs)
+  const timeout =
+    Number.isFinite(remaining) && remaining > 0
+      ? {
+          timeoutMs: Number.isFinite(asked) && asked > 0 ? asked : remaining,
+          timeoutRemainingMs: remaining,
+          timeoutPaused: raw.timeoutPaused === true,
+          ...(typeof raw.timeoutUpdatedAt === 'string' ? { timeoutUpdatedAt: raw.timeoutUpdatedAt } : {}),
+          ...(typeof raw.askedAt === 'string' ? { askedAt: raw.askedAt } : {})
+        }
+      : {}
   // 该画哪几个元素由宿主侧推导好，这里只做形状兜底：缺字段时按「该显示」处理，
   // 免得旧宿主/新页面组合下整张卡片变空白。
   const rawDisplay = raw.display && typeof raw.display === 'object' ? raw.display : {}
@@ -2965,7 +2979,8 @@ function normalizeAsk(raw) {
     multiple: raw.multiple === true,
     presentation: 'dock',
     display,
-    passive: raw.passive === true
+    passive: raw.passive === true,
+    ...timeout
   }
 }
 

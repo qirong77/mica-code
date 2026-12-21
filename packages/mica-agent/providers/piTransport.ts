@@ -56,6 +56,8 @@ export type PiRequest = {
   onPayload(payload: Record<string, unknown>): void;
   /** A captured HTTP/transport error retains status and cause that pi's event does not carry. */
   onTransportError(error: unknown): void;
+  /** Response headers arrived for the current attempt (before status or SSE parsing). */
+  onResponseHeaders(): void;
   onGenerationMetadata(info: { reasoningTokens?: number; hasOtherOutput: boolean }): void;
 };
 
@@ -83,6 +85,7 @@ export function streamPiRequest(request: PiRequest): AsyncIterable<AssistantMess
     fetch: (async (input, init) => {
       try {
         const response = await fetchImpl(input, init);
+        request.onResponseHeaders();
         if (!response.ok) {
           const body = await response.clone().text().catch(() => '');
           request.onTransportError(Object.assign(new Error(`${response.status} ${body.slice(0, 1600)}`), {

@@ -1,5 +1,6 @@
 import { contextUsageMeta } from '../../../../packages/mica-context/contextUsage.js'
 import { applyTurnDurations } from './chat-turn-durations.js'
+import { isSystemEventText } from '@packages/mica-common/systemEvent.js'
 
 export function unavailableSession(error) {
   const missing = error?.code === 'ENOENT'
@@ -25,8 +26,10 @@ export function projectSession(raw) {
   try { history = Array.isArray(messages) ? messages.map((message) => {
     const sentAt = message.role === 'user' ? recordedMs(message.sentAt) : undefined
     const finishedAt = message.role === 'assistant' ? recordedMs(message.finishedAt) : undefined
+    const messageText = text(message.displayContent ?? message.content)
+    const systemEvent = message.role === 'user' && isSystemEventText(messageText)
     return {
-      role: message.role, text: text(message.displayContent ?? message.content),
+      role: systemEvent ? 'notice' : message.role, text: messageText,
       ...(message.role === 'notice' && message.displayContent != null && text(message.displayContent) !== text(message.content)
         ? { fullText: text(message.content) } : {}),
       variant: message.variant ?? null, command: message.command ?? null,
@@ -34,6 +37,9 @@ export function projectSession(raw) {
       stop_reason: message.stop_reason ?? null,
       ...(typeof message.messageId === 'string' && message.messageId
         ? { messageId: message.messageId } : {}),
+      ...(Number.isFinite(message.historySeq) && message.historySeq > 0
+        ? { historySeq: Math.round(message.historySeq) } : {}),
+      ...(typeof message.turnId === 'string' && message.turnId ? { turnId: message.turnId } : {}),
       ...(sentAt !== undefined ? { sentAt } : {}),
       ...(finishedAt !== undefined ? { finishedAt } : {})
     }

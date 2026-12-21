@@ -1,5 +1,6 @@
 import type { SubagentEvent } from './events.js';
 import { renderSubagentEvents } from './events.js';
+import { SYSTEM_EVENT_PREFIX } from '@packages/mica-common/systemEvent.js';
 
 /**
  * 子会话事件 → 父会话的一轮。
@@ -44,7 +45,7 @@ export type SubagentWakeHost = {
 
 export function renderWakePrompt(events: readonly SubagentEvent[]): string {
   return [
-    '这是一条系统事件，不是用户发言。你派出去的子会话在后台有了新动态：',
+    `${SYSTEM_EVENT_PREFIX}你派出去的子会话在后台有了新动态：`,
     '',
     renderSubagentEvents(events),
     '',

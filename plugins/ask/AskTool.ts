@@ -253,7 +253,9 @@ async function answeredText(
     }
   }
 
-  if (custom) lines.push('', `用户的补充：${custom}`);
+  // 客户端把「选选项」和「自己写一句」做成互斥的两种答案，所以没有选项时的自定义
+  // 文本是用户给的答案本身，不是某个选项的补充——这两种说法对模型的含义差很远。
+  if (custom) lines.push('', picked.length ? `用户的补充：${custom}` : `用户没有选方案，自己写了答案：${custom}`);
   const text = lines.join('\n').trim();
   return commands.length ? reply('success', 'ok', text, { commands }) : text;
 }

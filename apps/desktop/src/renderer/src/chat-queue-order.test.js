@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test'
 import { activateQueuedMessage, queueSendTiming } from './ChatView'
 
 describe('queued chat message ordering', () => {
-  it('moves an activated queued message after the completed previous turn', () => {
+  it('activates a queued message without moving its transcript slot', () => {
     const messages = [
       { id: 'prompt-1', kind: 'message', role: 'user', text: 'first prompt' },
       { id: 'answer-1a', kind: 'message', role: 'assistant', text: 'working' },
@@ -13,8 +13,8 @@ describe('queued chat message ordering', () => {
     expect(activateQueuedMessage(messages, 'prompt-2')).toEqual([
       messages[0],
       messages[1],
-      messages[3],
-      { ...messages[2], queued: false }
+      { ...messages[2], queued: false },
+      messages[3]
     ])
     expect(messages[2].queued).toBe(true)
   })

@@ -8,6 +8,26 @@ import { PiModelClient } from './PiModelClient.js';
 import { streamPiRequest, type PiRequest } from './piTransport.js';
 import type { ModelClientOptions } from './types.js';
 
+const diagnosticsLog = vi.hoisted(() => {
+  const scope = {
+    debug: vi.fn(),
+    info: vi.fn(),
+    warn: vi.fn(),
+    error: vi.fn(),
+    timed: vi.fn(),
+    timedResult: vi.fn(),
+  };
+  return {
+    scope,
+    logger: vi.fn(() => scope),
+    processIdentity: () => ({ pid: 4242, generation: 'test-generation' }),
+  };
+});
+vi.mock('@packages/mica-diagnostics/index.js', () => ({
+  logger: diagnosticsLog.logger,
+  processIdentity: diagnosticsLog.processIdentity,
+}));
+
 vi.mock('./piTransport.js', async (original) => ({
   ...(await original<typeof import('./piTransport.js')>()),
   streamPiRequest: vi.fn(),
@@ -18,6 +38,8 @@ const requests: Array<{ context: PiRequest['context']; reasoning: PiRequest['rea
 const registered: MicaTool[] = [];
 const disposers: Array<() => void> = [];
 beforeEach(() => {
+  diagnosticsLog.scope.warn.mockClear();
+  diagnosticsLog.scope.info.mockClear();
   scripts.length = 0;
   requests.length = 0;
   vi.mocked(streamPiRequest)
@@ -704,6 +726,93 @@ describe('pi retries and display rollback', () => {
     expect(retry).toHaveBeenCalledExactlyOnceWith({ attempt: 1, delayMs: 2_000, error });
     expect(execute).toHaveBeenCalledTimes(1);
     expect(requests[2]!.context.messages).toEqual(requests[1]!.context.messages);
+    expect(diagnosticsLog.scope.warn).toHaveBeenCalledWith(
+      'request-retry',
+      expect.objectContaining({
+        providerId: 'pi-loop',
+        protocol: 'openai_responses',
+        model: 'pi-loop-model',
+        host: '127.0.0.1:1',
+        attempt: 1,
+        maxRetries: 10,
+        delayMs: 2_000,
+        phase: 'before-headers',
+        error: error.message,
+      }),
+    );
+    expect(diagnosticsLog.scope.info).toHaveBeenCalledWith(
+      'request-retry-recovered',
+      expect.objectContaining({ providerId: 'pi-loop', retries: 1 }),
+    );
+  });
+  it('logs a mid-stream reset separately from a pre-header transport reset', async () => {
+    vi.useFakeTimers();
+    const socketError = Object.assign(new Error('The socket connection was closed unexpectedly'), {
+      code: 'ECONNRESET',
+    });
+    scripts.push(
+      async function* (request) {
+        request.onResponseHeaders();
+        yield textDelta('partial answer');
+        throw socketError;
+      },
+      () => text('done'),
+    );
+    const query = new PiModelClient(options()).query('secret question');
+    await vi.advanceTimersByTimeAsync(2_000);
+    await expect(query).resolves.toBe('done');
+    const retryFields = diagnosticsLog.scope.warn.mock.calls.find(([event]) => event === 'request-retry')?.[1];
+    expect(retryFields).toMatchObject({
+      phase: 'mid-stream',
+      attempt: 1,
+      model: 'pi-loop-model',
+      code: 'ECONNRESET',
+    });
+    expect(JSON.stringify(diagnosticsLog.scope.warn.mock.calls)).not.toContain('secret question');
+    expect(JSON.stringify(diagnosticsLog.scope.warn.mock.calls)).not.toContain('partial answer');
+  });
+  it('keeps the captured transport error code and name on a pre-header reset', async () => {
+    vi.useFakeTimers();
+    const socketError = Object.assign(new Error('The socket connection was closed unexpectedly'), {
+      code: 'ECONNRESET',
+    });
+    scripts.push(
+      async function* (request) {
+        request.onTransportError(socketError);
+        throw socketError;
+      },
+      () => text('done'),
+    );
+    const query = new PiModelClient(options()).query('question');
+    await vi.advanceTimersByTimeAsync(2_000);
+    await expect(query).resolves.toBe('done');
+    expect(diagnosticsLog.scope.warn).toHaveBeenCalledWith(
+      'request-retry',
+      expect.objectContaining({
+        phase: 'before-headers',
+        name: 'Error',
+        code: 'ECONNRESET',
+        attempt: 1,
+      }),
+    );
+  });
+  it('logs a non-retryable final failure once with its status', async () => {
+    const failure = Object.assign(new Error('400 bad request'), { status: 400 });
+    scripts.push(async function* () {
+      throw failure;
+    });
+    await expect(new PiModelClient(options()).query('question')).rejects.toBe(failure);
+    expect(diagnosticsLog.scope.warn).toHaveBeenCalledWith(
+      'request-failed',
+      expect.objectContaining({
+        providerId: 'pi-loop',
+        retries: 0,
+        phase: 'http-error',
+        status: 400,
+        error: '400 bad request',
+      }),
+    );
+    expect(diagnosticsLog.scope.info).not.toHaveBeenCalled();
   });
   it('retries thinking output too, rolling the failed attempt back when it can', async () => {
     vi.useFakeTimers();

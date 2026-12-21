@@ -1537,7 +1537,8 @@ html[data-appearance='light']
 .main-chat .chat-ask-input:focus { border-color: var(--color-ask); }
 .main-chat .chat-ask-bar { flex: none; flex-wrap: wrap; gap: 5px; padding: 5px 8px; border-color: var(--color-line); background: transparent; }
 .main-chat .chat-ask-hint { flex: 1; color: var(--color-fg-muted); }
-.main-chat .chat-ask-submit { margin-left: auto; }
+/* 「提交」后面还挂着超时时间，按钮本身不该在窄窗口里折成两行 */
+.main-chat .chat-ask-submit { margin-left: auto; white-space: nowrap; }
 .main-chat .chat-ask-bar .arco-btn { height: 24px; max-width: 100%; white-space: normal; }
 @container chat-pane (max-width: 480px) {
   .main-chat .chat-ask-head { padding-left: 8px; gap: 3px; }

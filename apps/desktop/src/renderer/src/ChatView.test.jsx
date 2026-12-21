@@ -91,6 +91,27 @@ describe('切回已卸载会话的首帧', () => {
     expect(body).not.toMatch(/-webkit-line-clamp\s*:/)
   })
 
+  it('提交按钮上带着超时倒计时，让人看得见多久之后算没回复', () => {
+    const html = firstFrame({
+      activity: {
+        pendingAsk: {
+          id: 'ask-b',
+          title: '选一个方案',
+          multiple: true,
+          options: [
+            { id: 'a', label: '方案 A' },
+            { id: 'b', label: '方案 B' }
+          ],
+          timeoutMs: 300_000,
+          timeoutRemainingMs: 300_000,
+          timeoutUpdatedAt: new Date().toISOString()
+        }
+      }
+    })
+    // 服务端渲染只跑首次 render，倒计时基线取 `timeoutRemainingMs`，不会因为没跑 effect 就空着。
+    expect(html).toMatch(/chat-ask-submit-timer[^>]*>\s*5:00\s*</)
+  })
+
   it('恢复中断时直接显示暂停的计划，保留手动隐藏选择', () => {
     const paused = {
       rows: [{ ...reasoning, resumableThinking: true }],
