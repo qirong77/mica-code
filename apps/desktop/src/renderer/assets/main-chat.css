@@ -2123,14 +2123,13 @@ html[data-appearance='light']
  * ------------------------------------------------------------------------- */
 .main-chat .chat-transcript > .chat-thinking {
   position: relative;
-  padding-block: 5px 2px;
-  /* 正文列必须和回复正文落在同一条线上：外层只留出标记列，扣掉轨道的线宽(1)与
-     内缩(12)之后还剩 5px，轨道与那枚节点因此正好落在 `.chat-message-marker` 的
-     那一列里。写死 20px 时思考块比回复多缩进一格，绿色节点顶到正文列上，左侧
-     就成了三层参差的缩进。 */
-  padding-inline-start: calc(var(--chat-row-marker-width) - 13px);
+  padding: 4px 10px 4px calc(var(--chat-row-marker-width) - 13px);
+  /* 扁平底带：和计划行同一层浅色（`--color-fg-max` 4%），没有圆角、描边与投影。 */
+  background: color-mix(in srgb, var(--color-fg-max) 4%, transparent);
 }
 
+/* 外层缩进 5px + 轨道线 1px + 内缩 12px = 标记列宽 18px：正文与回复正文落在同一条
+   竖线上，标题行的节点仍压在轨道线上。 */
 .main-chat .chat-thinking-main {
   position: relative;
   min-width: 0;
@@ -2169,10 +2168,17 @@ html[data-appearance='light']
 
 .main-chat .chat-thinking-meta {
   flex: 0 0 auto;
-  margin-left: auto;
   color: var(--color-fg-faint);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
+}
+
+.main-chat .chat-thinking-actions {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
 }
 
 .main-chat .chat-thinking-chevron {
@@ -2209,41 +2215,21 @@ html[data-appearance='light']
   padding-top: 2px;
 }
 
-.main-chat .chat-thinking-resize {
-  position: relative;
-  height: 7px;
-  min-width: 0;
-  flex: 1 1 auto;
-  border-radius: 3px;
+/* 展开态整行标题栏都是高度拖拽区（右侧只留「收起」按钮，不占第二枚小按钮）。 */
+.main-chat .chat-thinking-head[data-resizable] {
   cursor: ns-resize;
   touch-action: none;
   user-select: none;
 }
 
-.main-chat .chat-thinking-resize::after {
-  content: '';
-  position: absolute;
-  top: 3px;
-  left: 50%;
-  width: 26px;
-  height: 2px;
-  border-radius: 2px;
-  background: var(--color-line-strong);
-  opacity: 0.55;
-  transform: translateX(-50%);
-}
-
-.main-chat .chat-thinking-resize:hover::after {
-  opacity: 1;
-}
-
 .main-chat .chat-thinking-collapse {
   display: inline-flex;
+  height: 20px;
   align-items: center;
-  gap: 3px;
+  gap: 2px;
   border: 0;
   background: none;
-  padding: 0;
+  padding: 0 2px;
   flex: 0 0 auto;
   color: var(--color-fg-faint);
   font: inherit;
@@ -2253,16 +2239,6 @@ html[data-appearance='light']
 
 .main-chat .chat-thinking-collapse:hover {
   color: var(--color-fg);
-}
-
-.main-chat .chat-thinking-footer {
-  display: flex;
-  min-height: 16px;
-  align-items: center;
-  gap: 8px;
-  margin-top: 2px;
-  padding-top: 2px;
-  border-top: 1px solid var(--color-line-soft);
 }
 
 .main-chat .chat-thinking-body .chat-turn-log-thinking {
@@ -2345,22 +2321,30 @@ html[data-appearance='light']
   animation: chat-thinking-breathe 1.9s ease-in-out infinite;
 }
 
-/* 收起态：整块压成一行可点的摘要——不画贯穿到底的竖轨，标题 / 最近一条活动 / 耗时 /
-   箭头并排，悬停整行提亮。点这一行展开，展开后才出现正文与底部的「收起」。 */
+/* 收起态：整块压成一行可点的摘要——标题 / 最近一条活动 / 耗时 / 箭头并排，
+   底带和展开态是同一层浅色，但多一圈圆角和一层浅阴影把它从正文里托起来，
+   提示这是一行可点的入口；悬停整行再提亮一档。展开后回到扁平底带。 */
 .main-chat .chat-thinking[data-collapsed] {
-  padding-block: 2px;
+  padding-block: 3px;
+  border-radius: 6px;
+  box-shadow:
+    0 1px 2px rgb(0 0 0 / 6%),
+    0 4px 10px -6px rgb(0 0 0 / 8%);
+}
+
+html[data-appearance='light'] .main-chat .chat-thinking[data-collapsed] {
+  box-shadow:
+    0 1px 2px rgb(0 0 0 / 4%),
+    0 4px 10px -6px rgb(0 0 0 / 5%);
 }
 
 .main-chat .chat-thinking[data-collapsed] .chat-thinking-main {
-  margin-inline: -8px;
-  padding: 3px 8px 3px 21px;
+  padding: 0 6px 0 12px;
   border-left-color: transparent;
-  border-radius: 6px;
-  transition: background-color 90ms ease;
 }
 
-.main-chat .chat-thinking[data-collapsed] .chat-thinking-main:hover {
-  background: color-mix(in srgb, var(--color-fg-max) 4%, transparent);
+.main-chat .chat-thinking[data-collapsed]:hover {
+  background: color-mix(in srgb, var(--color-fg-max) 6%, transparent);
 }
 
 .main-chat .chat-thinking[data-collapsed] .chat-thinking-head {
@@ -2379,17 +2363,14 @@ html[data-appearance='light']
   outline: none;
 }
 
-.main-chat .chat-thinking[data-collapsed] .chat-thinking-main:has(.chat-thinking-head:focus-visible) {
-  background: var(--color-active);
+.main-chat .chat-thinking[data-collapsed]:has(.chat-thinking-head:focus-visible) {
+  background: color-mix(in srgb, var(--color-fg-max) 7%, transparent);
   outline: 1px solid var(--color-accent);
   outline-offset: -1px;
 }
 
-.main-chat .chat-thinking[data-collapsed] .chat-thinking-main:hover .chat-thinking-label,
-.main-chat
-  .chat-thinking[data-collapsed]
-  .chat-thinking-main:has(.chat-thinking-head:focus-visible)
-  .chat-thinking-label {
+.main-chat .chat-thinking[data-collapsed]:hover .chat-thinking-label,
+.main-chat .chat-thinking[data-collapsed]:has(.chat-thinking-head:focus-visible) .chat-thinking-label {
   color: var(--color-fg-strong);
 }
 

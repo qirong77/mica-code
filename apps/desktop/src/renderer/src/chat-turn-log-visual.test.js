@@ -89,13 +89,19 @@ describe('thinking block visual', () => {
     // 思考块的正文列必须和回复正文重合：外层缩进 + 轨道线 + 内层缩进 = 标记列宽。
     expect(appCss).toMatch(/--chat-row-marker-width: 18px/)
     expect(css).toMatch(
-      /\.main-chat \.chat-transcript > \.chat-thinking \{[^}]*padding-inline-start: calc\(\s*var\(--chat-row-marker-width\) - 13px\s*\)/
+      /\.main-chat \.chat-transcript > \.chat-thinking \{[^}]*padding: 4px 10px 4px calc\(\s*var\(--chat-row-marker-width\) - 13px\s*\)/
     )
     expect(css).toMatch(/\.main-chat \.chat-thinking-main \{[^}]*padding-left: 12px/)
+    expect(css).toMatch(/\.main-chat \.chat-thinking-main \{[^}]*border-left: 1px solid var\(--color-line\)/)
+    // 扁平底带：和计划行同一层 4% 浅色，不用圆角、描边与投影。
+    expect(css).toMatch(
+      /\.main-chat \.chat-transcript > \.chat-thinking \{[^}]*background: color-mix\(in srgb, var\(--color-fg-max\) 4%, transparent\)/
+    )
+    expect(css).not.toMatch(/\.main-chat \.chat-thinking-main \{[^}]*box-shadow:/)
+    expect(css).not.toMatch(/\.main-chat \.chat-thinking-main \{[^}]*border-radius:/)
     expect(css).toMatch(
       /\.main-chat \.chat-thinking-body \.chat-turn-log-thinking \{[^}]*font-size: 13px[^}]*line-height: 1\.65/
     )
-    expect(css).toMatch(/\.main-chat \.chat-thinking-main \{[^}]*border-left: 1px solid/)
   })
 
   it('keeps the original plan and background rows', () => {
@@ -115,12 +121,25 @@ describe('thinking block visual', () => {
     expect(view).toContain('thinkingAutoMax')
     expect(view).toContain('viewportHeight={transcriptViewportHeight}')
     expect(view).toContain('startResize')
-    expect(view).toContain('chat-thinking-resize')
+    expect(view).not.toContain('chat-thinking-resize')
     expect(view).toContain('收起')
-    expect(view).toContain('chat-thinking-footer')
+    // 展开态整行标题栏都是高度拖拽区，右侧只留「收起」；正文下面不再留操作脚注。
+    expect(view).toContain('chat-thinking-actions')
+    expect(view).not.toContain('chat-thinking-footer')
+    const thinkingBlock = view.slice(
+      view.indexOf('function ThinkingBlock('),
+      view.indexOf('function readTranscriptSelection(')
+    )
+    const head = thinkingBlock.indexOf('data-resizable="true"')
+    const collapse = thinkingBlock.indexOf('chat-thinking-collapse')
+    expect(head).toBeGreaterThan(-1)
+    expect(collapse).toBeGreaterThan(head)
+    expect(thinkingBlock).toContain("if (event.target.closest?.('button')) return")
     expect(css).toMatch(/\.main-chat \.chat-thinking-scroll \{[^}]*max-height: min\(38dvh, 420px\)/)
     expect(css).toMatch(/\.main-chat \.chat-thinking-scroll \{[^}]*min-height: 64px/)
-    expect(css).toMatch(/\.main-chat \.chat-thinking-resize \{[^}]*cursor: ns-resize/)
+    expect(css).toMatch(
+      /\.main-chat \.chat-thinking-head\[data-resizable\] \{[^}]*cursor: ns-resize/
+    )
   })
 
   it('keeps the thinking block at the very bottom, never in front of the reply', () => {
@@ -175,7 +194,11 @@ describe('thinking block visual', () => {
       /\.main-chat \.chat-thinking\[data-collapsed\] \.chat-thinking-main \{[^}]*border-left-color: transparent/
     )
     expect(css).toMatch(
-      /\.main-chat \.chat-thinking\[data-collapsed\] \.chat-thinking-main:hover \{[^}]*background:/
+      /\.main-chat \.chat-thinking\[data-collapsed\]:hover \{[^}]*background:/
+    )
+    // 折叠态额外托一层浅阴影，展开态保持扁平底带。
+    expect(css).toMatch(
+      /\.main-chat \.chat-thinking\[data-collapsed\] \{[^}]*box-shadow:/
     )
   })
 
