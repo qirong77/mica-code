@@ -526,14 +526,17 @@ html[data-appearance='light'] .main-chat .chat-composer {
   caret-color: transparent;
 }
 
-/* Keep the native caret, wrapping and selection. Only the scroller is height-limited. */
+/* Keep the native caret, wrapping and selection. Only the scroller is height-limited.
+   Chromium 的原生光标高度等于行盒高度：line-height 拉到 1.8，空输入框里的光标就比
+   占位字高出一大截。这里把 line-height 收到 1.4 让光标贴近文字，行距改由 .cm-line
+   的上下 padding 撑开（1.4em + 2 × 0.2em = 原来的 1.8em），整块排版高度不变。 */
 .main-chat .chat-composer-input .cm-editor {
   --composer-font-size: max(14px, var(--chat-text-size));
   --composer-inline-height: calc(var(--composer-font-size) + 6px);
   --composer-inline-gap: 2px;
   outline: none;
   color: var(--color-fg);
-  font: var(--composer-font-size)/1.8 var(--reading-font);
+  font: var(--composer-font-size)/1.4 var(--reading-font);
 }
 
 .main-chat .chat-composer-input .cm-scroller {
@@ -551,7 +554,7 @@ html[data-appearance='light'] .main-chat .chat-composer {
 }
 
 .main-chat .chat-composer-input .cm-line {
-  padding: 0;
+  padding: 0.2em 0;
 }
 
 .main-chat .chat-composer-input .cm-content[aria-disabled='true'] {

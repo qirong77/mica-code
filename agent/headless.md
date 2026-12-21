@@ -49,4 +49,5 @@
 - 新对话（还没有会话）改名 = 这条会话此刻就要存在：桌面端按需起常驻 host 让它把空会话连同手动标题落盘，回包里的 `sessionId` 立刻绑到页签上。手动标题（`titleSource === 'manual'`）的空会话不按草稿删——`saveCurrent` 与 `discardCurrentIfEmpty` 都跳过它，否则侧栏里刚命名的会话会在换会话/落盘时凭空消失。
 - `mica/turn/editMessage` 把 provider history 截断到目标用户消息之前，再用新文本重跑；定位共用 `mica-common/promptText.ts`。启动失败恢复原快照。
 - `mica exec` 默认人读文本，`--json` 为 Codex ThreadEvent JSONL；保留 codex-family 参数兼容（`--cd`、`-c`、`--` 与裸 prompt）。
+- `mica exec --json` 的 `command_execution` 工具项：`item.started` 与 `item.completed` 携带同一条 `command`（`run_shell` 是实际 shell 命令原文，其他工具是 `<工具名> <参数 JSON>`）；completed 带从 `run_shell` 结果 `[command]` 头解析出的 `exit_code`（没有时为 `null`），非 0 / 超时 / 中止以及失败的工具结果为 `status: "failed"`。只改 exec 投影，不动 `CodexProjector`（app-server 的 `command` 仍是工具名 + 参数 JSON）与会话存储里的 `toolCall`/`toolResult`。
 - resume / chdir / MCP 初始化失败降级继续；只有 resume 失败发 Codex error。unhandledRejection 记 warning，uncaughtException 发 error 后退出。JSON-RPC 的明确拒绝和 dispatch 异常另记 `request.failed`，仅固定 method、阶段、随机关联 ID、错误码和分类，不复制 params、客户端 ID、错误正文或堆栈。

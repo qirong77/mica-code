@@ -77,10 +77,14 @@ handling. Its `stream-json` schema is nevertheless a different wire protocol.
 - `thread.started` announces the thread id.
 - `turn.started` opens a turn.
 - `item.started` announces a running item (`command_execution` with
-  `status: "in_progress"`).
+  `status: "in_progress"` and `exit_code: null`); its `command` is the actual
+  shell command text for `run_shell`, and `<tool> <args JSON>` for other tools.
 - `item.updated` streams `agent_message` text and (with `--thinking`) `reasoning`.
-- `item.completed` closes an item; a tool call carries `exit_code` and aggregated
-  output, the final assistant message carries the full text.
+- `item.completed` closes an item; a tool call carries the same `command` as its
+  `item.started`, the parsed `exit_code` (from `run_shell`'s `[command]` header;
+  `null` when no exit code exists) and aggregated output; non-zero, timed-out or
+  aborted shell runs and failed tool results are `status: "failed"`. The final
+  assistant message carries the full text.
 - `turn.completed` carries aggregate input, output, cache, and reasoning tokens.
 - `error` carries a message; a missing resume target fails before
   `thread.started` with a single `error` line.

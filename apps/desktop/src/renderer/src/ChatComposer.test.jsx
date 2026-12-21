@@ -82,6 +82,16 @@ describe('ChatComposer', () => {
     expect(css).not.toMatch(/\.cm-placeholder \{[^}]*--color-text-3/)
   })
 
+  it('sizes the native caret to the text, padding the line for the old spacing', () => {
+    const css = readFileSync(new URL('../assets/main-chat.css', import.meta.url), 'utf8')
+    // Chromium 的原生光标高度就是行盒高度：line-height 1.8 时空输入框里的光标
+    // 比占位字高一大截。行距改由 .cm-line 的上下 padding 撑开。
+    expect(css).toMatch(
+      /\.main-chat \.chat-composer-input \.cm-editor \{[^}]*font: var\(--composer-font-size\)\/1\.4 /
+    )
+    expect(css).toMatch(/\.main-chat \.chat-composer-input \.cm-line \{[^}]*padding: 0\.2em 0;/)
+  })
+
   it('keeps editable code backgrounds in the native caret paint order', () => {
     const css = readFileSync(new URL('../assets/main-chat.css', import.meta.url), 'utf8')
     const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)]

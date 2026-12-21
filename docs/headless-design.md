@@ -90,8 +90,13 @@ it unchanged.
 Event shapes live in `packages/mica-runtime/codexExecEvents.ts`; the writer is
 `createStdoutCodexExecWriter`. `CodexExecProjector`
 (`apps/cli/src/runtime/CodexExecProjector.ts`) maps agent events to those
-shapes. `--thinking` adds `reasoning` items; private reasoning is never mixed
-into final text.
+shapes. `command_execution` tool items keep the same `command` on
+`item.started` and `item.completed`: for `run_shell` it is the actual shell
+command text, for other tools `<tool> <args JSON>`. The completed item carries
+the parsed `exit_code` (from `run_shell`'s `[command]` header; `null` when
+absent) and `status: "failed"` for non-zero / timed-out / aborted shell runs and
+failed tool results. `--thinking` adds `reasoning` items; private reasoning is
+never mixed into final text.
 
 `runExec` resolves the model before the runtime loads and degrades cleanly:
 a missing resume target fails before any turn event with a single `error` line
