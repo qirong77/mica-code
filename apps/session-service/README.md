@@ -27,7 +27,7 @@ bun run apps/session-service/src/main.ts
 | `MICA_SESSION_SERVICE_TOKEN` | 空          | 非空时要求 `Authorization: Bearer ...` 或 `x-session-service-token` |
 | `MAX_BODY_BYTES`             | 2097152     | JSON 请求上限                                                       |
 | `OBJECT_MAX_BODY_BYTES`      | 67108864    | 对象上传上限                                                        |
-| `MICA_SESSION_READ_WORKERS`  | min(CPU,2)  | 只读 SQLite 查询使用的独立 Bun 进程数；HTTP 主进程不执行列表/统计/搜索/历史查询 |
+| `MICA_SESSION_READ_WORKERS`  | min(CPU,2)  | 通用只读 SQLite 查询使用的独立 Bun 进程数（全量 sync 列表、统计、搜索、整份历史）；另固定多一个轻量读进程跑 `/v1/sessions/running`、meta、设置等毫秒级查询，避免被重查询堵在后面。HTTP 主进程不执行列表/统计/搜索/历史查询 |
 | `MICA_SESSION_READ_TIMEOUT_MS` | 20000 | 单个读查询超时；超时会杀掉并重建该读进程 |
 | `MICA_SESSION_WRITE_TIMEOUT_MS` | 60000 | 单次写操作超时；writer 卡死时让 systemd 重启整个服务 |
 

@@ -37,6 +37,13 @@ import { createHash, randomUUID } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import type { ApplicationContext } from '../app/ApplicationContext.js';
+import { logger } from '@packages/mica-diagnostics/index.js';
+
+const sessionLog = logger('session-controller');
+/** 退出清理时单个租约交还的等待上限：超了也要记一条，不能静默吞掉。 */
+const RELEASE_ON_SHUTDOWN_TIMEOUT_MS = 3_000;
+/** 发送前等待本进程在飞的安静写入（UI 动作落盘）收尾的上限。 */
+const QUIET_WRITE_DRAIN_TIMEOUT_MS = 3_000;
 
 export type ResumeSessionResult =
   | { ok: true; session: PersistedSession; roleFallback?: { missing: string; fallback: string } }
@@ -116,6 +123,12 @@ export class SessionController {
   /** Only handles acquired by this controller confer ownership, even within one process. */
   private readonly turnLeases = new Map<string, SessionTurnLease>();
   private readonly cloudLeases = new Map<string, CloudTurnLease>();
+  /**
+   * 本进程在飞的「安静写入」（writeCurrentAsync：UI 动作/插件状态落盘，持 `idle:` 租约）。
+   * 发送前要先等它们收尾，否则自己的 idle 租约会把同一进程的 turn 获取挡成
+   * 「该会话正在另一个窗口或终端运行」。
+   */
+  private readonly quietWrites = new Set<Promise<unknown>>();
   /** 本机在场记录的清除函数，按运行租约对象对号（释放时清掉这一轮的登记）。 */
   private readonly presenceCleanups = new Map<RuntimeTurnLease, () => void>();
   private backgroundCheckpointError: unknown = null;
@@ -179,6 +192,17 @@ export class SessionController {
       const lease = this.acquireTurnLease(id);
       if (lease) this.markLocalPresence(lease, id);
       return lease;
+    }
+    if (!options.quiet && this.quietWrites.size > 0) {
+      // 自己刚做的 UI 动作落盘还在飞（quiet 租约）：先等它收尾再取 turn 租约。
+      // 有上限：安静写入真卡住时也不能让发送无限等，拿不到就走正常的冲突处理。
+      await Promise.race([
+        Promise.allSettled([...this.quietWrites]),
+        new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, QUIET_WRITE_DRAIN_TIMEOUT_MS);
+          timer.unref?.();
+        }),
+      ]);
     }
     const now = new Date().toISOString();
     const draft =
@@ -271,13 +295,35 @@ export class SessionController {
     this.cloudLeases.clear();
     this.turnLeases.clear();
     await Promise.all([
-      ...cloud.map((lease) => {
+      ...cloud.map(async (lease) => {
         const clearPresence = this.presenceCleanups.get(lease);
         if (clearPresence) {
           this.presenceCleanups.delete(lease);
           clearPresence();
         }
-        return lease.release().catch(() => undefined);
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          await Promise.race([
+            lease.release(),
+            new Promise<never>((_resolve, reject) => {
+              timer = setTimeout(
+                () => reject(new Error(`lease release did not settle within ${RELEASE_ON_SHUTDOWN_TIMEOUT_MS}ms`)),
+                RELEASE_ON_SHUTDOWN_TIMEOUT_MS,
+              );
+            }),
+          ]);
+        } catch (error) {
+          // 以前这里把失败直接吞掉：被杀进程没交还的租约会让下一个实例续聊时一直
+          // 撞「该会话正在另一个窗口或终端运行」（409 lease_conflict）。记下来，至少
+          // 事后能从日志分辨是超时、网络错还是服务端拒绝。
+          sessionLog.warn('lease-release-failed', {
+            sessionId: lease.sessionId,
+            timeoutMs: RELEASE_ON_SHUTDOWN_TIMEOUT_MS,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        } finally {
+          if (timer) clearTimeout(timer);
+        }
       }),
       ...local.map((lease) => {
         try {
@@ -440,15 +486,23 @@ export class SessionController {
       await this.flushCloud();
       return result;
     }
-    const lease = await this.acquireRuntimeLease(id, true, { quiet: true });
-    if (!lease) throw new Error('Cloud session is being written by another client');
+    const task = (async () => {
+      const lease = await this.acquireRuntimeLease(id, true, { quiet: true });
+      if (!lease) throw new Error('Cloud session is being written by another client');
+      try {
+        await this.refreshFromStoreAsync();
+        const result = await write();
+        await this.flushCloud();
+        return result;
+      } finally {
+        await this.releaseRuntimeLease(lease);
+      }
+    })();
+    this.quietWrites.add(task);
     try {
-      await this.refreshFromStoreAsync();
-      const result = await write();
-      await this.flushCloud();
-      return result;
+      return await task;
     } finally {
-      await this.releaseRuntimeLease(lease);
+      this.quietWrites.delete(task);
     }
   }
 

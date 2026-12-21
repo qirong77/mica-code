@@ -7,7 +7,7 @@ import { SqliteMachineRepository } from './machines.js'
 import { SqliteThreadsRepository } from './threads.js'
 
 type WorkerInput =
-  | { type: 'open'; dbPath: string; userId: string }
+  | { type: 'open'; dbPath: string; userId: string; cacheSizeKb?: number }
   | { type: 'invalidate' }
   | {
       type: 'request'
@@ -43,9 +43,13 @@ let threads: SqliteThreadsRepository | undefined
 async function handle(input: WorkerInput): Promise<void> {
   if (input.type === 'open') {
     db = new Database(input.dbPath, { readonly: true, strict: true })
-    // 32MB per reader keeps the hot session/FTS pages in process instead of
-    // re-reading them from a multi-gigabyte file on every search/list.
-    db.exec('PRAGMA busy_timeout=5000; PRAGMA query_only=ON; PRAGMA cache_size=-32768;')
+    // 通用读进程 32MB 页缓存，能把热的会话/FTS 页留在进程里，不必每次 search/list
+    // 都回几 GB 的库文件里重读；轻量读专用进程只需要小缓存（见 read-worker-pool）。
+    const cacheSizeKb =
+      typeof input.cacheSizeKb === 'number' && Number.isSafeInteger(input.cacheSizeKb) && input.cacheSizeKb > 0
+        ? input.cacheSizeKb
+        : 32_768
+    db.exec(`PRAGMA busy_timeout=5000; PRAGMA query_only=ON; PRAGMA cache_size=-${cacheSizeKb};`)
     repo = new SqliteRepository(db, input.userId)
     pluginData = new SqlitePluginDataRepository(db, input.userId)
     settings = new SqliteSettingsRepository(db, input.userId)

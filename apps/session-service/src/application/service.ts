@@ -158,9 +158,11 @@ export function translateStorageError(error: unknown): ServiceError {
       });
     }
     if (candidate.code === 'LEASE_CONFLICT') {
-      return new ServiceError(409, 'lease_conflict', candidate.message, {
-        ...(candidate.sessionId === undefined ? {} : { sessionId: candidate.sessionId }),
-      });
+      const details =
+        candidate.details && typeof candidate.details === 'object'
+          ? candidate.details
+          : { ...(candidate.sessionId === undefined ? {} : { sessionId: candidate.sessionId }) };
+      return new ServiceError(409, 'lease_conflict', candidate.message, details);
     }
     if (
       candidate.status === 409 ||

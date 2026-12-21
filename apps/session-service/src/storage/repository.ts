@@ -45,7 +45,11 @@ import {
   type CheckpointInput,
   CheckpointConflictError,
   InvalidCheckpointError,
+  WARM_LEASE_PREFIX,
+  IDLE_LEASE_PREFIX,
 } from './types.js';
+
+export { WARM_LEASE_PREFIX, IDLE_LEASE_PREFIX } from './types.js';
 
 const SQLITE_VALUES = [] as const;
 type SqlValue = string | number | null;
@@ -100,16 +104,6 @@ const SHORT_QUERY_REUSE_ENTRIES = 8;
 const SESSION_LIST_CACHE_ENTRIES = 8;
 /** Limit checkpoint prefix comparison so an early rewrite mismatch does not load the whole history. */
 const CHECKPOINT_COMPARE_BATCH = 128;
-/** 休眠预热租约在 owner_id 里的前缀：可被真正的 writer 直接接管，第一次 checkpoint 后摘掉。 */
-export const WARM_LEASE_PREFIX = 'warm:';
-/**
- * 安静租约在 owner_id 里的前缀：轮次之外仍要独占写入的一次性维护（迟到的 notice 落盘、
- * 记账、UI 动作后的保存、改名……）。它和正式租约一样是排他的写锁（不能被别人抢），但
- * 不代表「这一轮正在跑」：所有 running 投影都不算它，checkpoint 也不摘这个前缀，直到
- * 持有者显式 release 或过期。
- */
-export const IDLE_LEASE_PREFIX = 'idle:';
-
 /**
  * 压缩写下的 `displayUsage` 是否还作数：它描述的是「压缩之后」的占用，比压缩前那条
  * 用量回执新。压缩之后又来了新回执，就以回执为准（回执才是真实请求量出来的）。
@@ -1883,6 +1877,18 @@ export class SqliteRepository implements SessionRepository {
       if (warm && idle) throw new TypeError('Invalid lease kind');
       if (!ownerId || !Number.isSafeInteger(ttlMs) || ttlMs <= 0 || !Number.isSafeInteger(at + ttlMs))
         throw new TypeError('Invalid lease parameters');
+      // 换手（首次领取，或从别的 owner / 过期租约手里接过来）说明上一位 writer 已经不在
+      // 或已经被判定为死租约：它还挂着的 running turn 行不可能再有收尾的 checkpoint，
+      // 在这里顺手收敛，避免新的一轮开始时 turns 表里叠着一条永远 running 的旧行。
+      // 同一 owner 续租 / 过期后恢复（recover）不动它，那是自己还在跑的那一轮。
+      if (!existing || !sameOwner) {
+        run(
+          this.db,
+          `UPDATE turns SET status='aborted', finished_at=?, error_code=COALESCE(error_code, 'lease_reclaimed')
+            WHERE session_id=? AND status='running'`,
+          [at, sessionId],
+        );
+      }
       // 休眠预热租约（owner 带 warm: 前缀）不是真正的写锁：别人真要用时直接换新 token 接管，
       // 正在跑的轮次在第一次 checkpoint 成功时就把 owner 升回正式值（见 checkpointSession），
       // 那之后它才像普通租约一样挡住别的 writer。

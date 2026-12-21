@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openUserDatabase } from './connection.js'
-import { SessionReadWorkerPool } from './read-worker-pool.js'
+import { SessionReadWorkerPool, isLightRequest } from './read-worker-pool.js'
 import { NotFoundError } from './types.js'
 
 const roots: string[] = []
@@ -13,12 +13,40 @@ afterEach(async () => {
 })
 
 describe('session read worker pool', () => {
+  it('classifies millisecond reads into the dedicated light lane and keeps heavy scans out of it', () => {
+    // 侧栏/启动时每秒都会问的小读数：必须能绕过正在跑全量 sync / stats / 大正文的 worker。
+    for (const method of [
+      'liveLeaseSessions',
+      'getSessionMeta',
+      'settings.get',
+      'machines.list',
+      'objectState',
+      'threads.list',
+      'listChanges',
+      'pluginData.get',
+    ]) expect(isLightRequest(method, [])).toBe(true)
+    expect(isLightRequest('listSessions', [{ limit: 100 }])).toBe(true)
+    expect(isLightRequest('listSessions', [{ limit: 5000 }])).toBe(false)
+    for (const method of [
+      'syncSessionList',
+      'accountStats',
+      'getSessionContents',
+      'getSessionHistoryContents',
+      'searchContents',
+      'listAccountUsage',
+    ]) expect(isLightRequest(method, [])).toBe(false)
+  })
+
   it('reads in worker processes and sees primary writes after cache invalidation', async () => {
     const root = await mkdtemp(join(tmpdir(), 'session-read-workers-'))
     roots.push(root)
     const db = await openUserDatabase(root, 'user')
     const pool = await SessionReadWorkerPool.open(db.path, 'user', 2)
     try {
+      // 2 个通用 worker + 1 个轻量读专用 worker。
+      const lanes = (pool as unknown as { slots: Array<{ lane: string }> }).slots.map((slot) => slot.lane)
+      expect(lanes.filter((lane) => lane === 'heavy')).toHaveLength(2)
+      expect(lanes.filter((lane) => lane === 'light')).toHaveLength(1)
       db.sessions.createSession({ id: 'one', title: 'One' })
       db.sessions.acquireLease('one', 'writer', 60_000)
       pool.invalidateReadCaches()

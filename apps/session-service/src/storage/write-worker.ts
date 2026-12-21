@@ -265,6 +265,11 @@ lines.on('line', (line) => {
       process.exitCode = 1
     })
     .finally(() => { outstanding-- })
+    // 请求之间让出一次事件循环：stdin 里排着的一串写请求原本靠微任务链一口气跑完，
+    // 期间 WAL 维护 / FTS 维护的定时器一次都轮不到（autocheckpoint 已关，折回只能
+    // 靠这里的定时器），WAL 就会在这些突发里越长越大。每次请求后过一轮 macrotask，
+    // 让定时器按 500ms/150ms 的节奏插进请求之间做小步折回。
+    .then(() => new Promise<void>((resolve) => setImmediate(resolve)))
 })
 lines.on('close', () => {
   void chain.finally(() => {

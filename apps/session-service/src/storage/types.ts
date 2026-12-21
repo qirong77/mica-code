@@ -255,6 +255,25 @@ export interface Lease {
   updatedAt: number;
 }
 
+/** 休眠预热租约在 owner_id 里的前缀：可被真正的 writer 直接接管，第一次 checkpoint 后摘掉。 */
+export const WARM_LEASE_PREFIX = 'warm:';
+/**
+ * 安静租约在 owner_id 里的前缀：轮次之外仍要独占写入的一次性维护（迟到的 notice 落盘、
+ * 记账、UI 动作后的保存、改名……）。它和正式租约一样是排他的写锁（不能被别人抢），但
+ * 不代表「这一轮正在跑」：所有 running 投影都不算它，checkpoint 也不摘这个前缀，直到
+ * 持有者显式 release 或过期。
+ */
+export const IDLE_LEASE_PREFIX = 'idle:';
+
+/** 冲突里对外暴露的持有者类型：不暴露完整 ownerId，只给类型与到期时刻。 */
+export type LeaseHolderKind = 'warm' | 'idle' | 'turn';
+
+export function leaseHolderKind(ownerId: string): LeaseHolderKind {
+  if (ownerId.startsWith(WARM_LEASE_PREFIX)) return 'warm';
+  if (ownerId.startsWith(IDLE_LEASE_PREFIX)) return 'idle';
+  return 'turn';
+}
+
 export interface Change {
   cursor: number;
   userId: string;
@@ -314,12 +333,23 @@ export class RevisionConflictError extends Error {
 
 export class LeaseConflictError extends Error {
   readonly code = 'LEASE_CONFLICT';
+  readonly details: {
+    sessionId: string;
+    lease: { kind: LeaseHolderKind; expiresAt: number };
+  };
   constructor(
     readonly sessionId: string,
     readonly lease: Lease,
   ) {
     super(`session ${sessionId} is leased by ${lease.ownerId}`);
     this.name = 'LeaseConflictError';
+    // 409 的 details 只给「谁占着（类型）」和「什么时候过期」：客户端据此决定是短暂
+    // 等待旧租约过期后重试，还是直接提示另一个窗口在跑；排障时也够分辨死进程留下的
+    // 租约和活着的窗口。
+    this.details = {
+      sessionId,
+      lease: { kind: leaseHolderKind(lease.ownerId), expiresAt: lease.expiresAt },
+    };
   }
 }
 

@@ -102,6 +102,50 @@ describe('session SQLite storage', () => {
     db.close();
   });
 
+  it('exposes the conflicting lease kind and expiry, and settles stale running turns on handover', async () => {
+    const db = await database();
+    const session = db.sessions.createSession({ id: 'lease-details' });
+    db.sessions.acquireLease(session.id, 'writer-a', 60_000, 1000);
+    const running = db.sessions.appendTurn(session.id, { status: 'running', startedAt: 1000 });
+    let conflict: LeaseConflictError | undefined;
+    try {
+      db.sessions.acquireLease(session.id, 'writer-b', 60_000, 1001);
+    } catch (error) {
+      conflict = error as LeaseConflictError;
+    }
+    expect(conflict).toBeInstanceOf(LeaseConflictError);
+    expect(conflict?.details).toEqual({
+      sessionId: session.id,
+      lease: { kind: 'turn', expiresAt: 61_000 },
+    });
+    // 冲突不能动还活着的那一轮。
+    expect(db.sessions.getSessionContents(session.id).turns.find((turn) => turn.id === running.id)?.status).toBe('running');
+
+    // 租约过期后换手成功：上一位 writer 留下的 running 行不可能再有收尾，就地收敛。
+    db.sessions.acquireLease(session.id, 'writer-b', 60_000, 61_001);
+    const handedOver = db.sessions.getSessionContents(session.id).turns.find((turn) => turn.id === running.id);
+    expect(handedOver).toMatchObject({ status: 'aborted', errorCode: 'lease_reclaimed' });
+    expect(handedOver?.finishedAt).toBe(61_001);
+
+    // 同一 owner 续租是这一轮自己在跑，不能把它的 running 行关掉。
+    const nextTurn = db.sessions.appendTurn(session.id, { status: 'running', startedAt: 62_000 });
+    const leaseB = db.sessions.acquireLease(session.id, 'writer-b', 60_000, 62_000);
+    expect(db.sessions.getSessionContents(session.id).turns.find((turn) => turn.id === nextTurn.id)?.status).toBe('running');
+
+    // 安静租约（改名/移动这类一次性维护写）挡住别人时，类型报 idle：排障时能和
+    // 「有一轮正在跑」区分开。
+    db.sessions.releaseLease(session.id, leaseB.id);
+    db.sessions.acquireLease(session.id, 'host-op', 30_000, 80_000, false, true);
+    let idleConflict: LeaseConflictError | undefined;
+    try {
+      db.sessions.acquireLease(session.id, 'writer-d', 60_000, 80_001);
+    } catch (error) {
+      idleConflict = error as LeaseConflictError;
+    }
+    expect(idleConflict?.details.lease).toEqual({ kind: 'idle', expiresAt: 110_000 });
+    db.close();
+  });
+
   it('deletes FTS rows by the indexed part mapping instead of scanning part_id', async () => {
     const db = await database();
     const session = db.sessions.createSession({ id: 'fts-session' });

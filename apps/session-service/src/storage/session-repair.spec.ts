@@ -22,15 +22,24 @@ it('reconciles crashed running turns without touching leased or completed sessio
     ] as const) {
       db.sessions.createSession({ id, metadata: { turnState: state } });
     }
+    // turns 表里的 running 行由客户端在收尾 checkpoint 里更新；宿主被杀时这行也会
+    // 留下来（见 2026-12-22 bki0yl 事故）。有活租约的会话那一行不能被当成死行。
     db.sessions.acquireLease('leased', 'live-client');
     // 预热租约只是休眠的占位，不算还有人在写。
     db.sessions.acquireLease('warmed', 'prewarm', 20_000, undefined, true);
+    const staleTurn = db.sessions.appendTurn('stale', { status: 'running', startedAt: 1000 });
+    const leasedTurn = db.sessions.appendTurn('leased', { status: 'running', startedAt: 1000 });
 
     expect(db.reconcileStaleTurns()).toBe(2);
     expect(db.sessions.getSession('stale').metadata.turnState).toBe('aborted');
     expect(db.sessions.getSession('warmed').metadata.turnState).toBe('aborted');
     expect(db.sessions.getSession('leased').metadata.turnState).toBe('running');
     expect(db.sessions.getSession('done').metadata.turnState).toBe('completed');
+    const staleRow = db.sessions.getSessionContents('stale').turns.find((turn) => turn.id === staleTurn.id);
+    expect(staleRow).toMatchObject({ status: 'aborted', errorCode: 'stale_turn_reconciled' });
+    expect(staleRow?.finishedAt).not.toBeNull();
+    const leasedRow = db.sessions.getSessionContents('leased').turns.find((turn) => turn.id === leasedTurn.id);
+    expect(leasedRow?.status).toBe('running');
     expect(db.reconcileStaleTurns()).toBe(0);
   } finally {
     db.close();

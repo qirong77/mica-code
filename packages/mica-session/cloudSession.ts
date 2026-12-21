@@ -21,7 +21,14 @@ import {
 } from '@packages/mica-common/wireObfuscation.js';
 import { logger } from '@packages/mica-diagnostics/index.js';
 
-const LEASE_MS = 60_000;
+/**
+ * 租约 TTL。它同时是「进程被杀/强退后，下一实例要被挡多久」的上限：被杀进程
+ * 没法释放租约，只能等它自然过期。60s 意味着一次强退最多能卡住下一轮一分钟
+ * （线上实测 2026-12-22 01:23 重启后续聊，连点几次都在 409）。30s + 7.5s 续租
+ * 在正常网络下留了 4 次续租余量，丢租约后同一 owner 还有 60s 的恢复宽限期
+ * （见 LEASE_RECOVERY_GRACE_MS），所以把 TTL 砍半不会更容易掉锁。
+ */
+const LEASE_MS = 30_000;
 /** 预热租约的 TTL：只用来盖住「用户已经在输入框里、马上要发」的窗口，不续租、到期自灭。 */
 const PREWARM_LEASE_MS = 20_000;
 /**
@@ -99,6 +106,38 @@ function isLeaseConflict(error: unknown): boolean {
   return error instanceof CloudSessionError &&
     error.status === 409 &&
     (error.code === 'lease_conflict' || error.code === 'conflict');
+}
+
+/**
+ * 死进程（被杀/崩溃的 app-server、上一次运行、强退的桌面端）留下的租约要等 TTL 过期
+ * 才消失。服务端 409 的 details 带上当前持有者的类型与 expiresAt，客户端据此分辨：
+ *
+ * - 租约在等一会儿就会过期：先等它，过期后立刻重取，别把用户的发送直接打回
+ *   「该会话正在另一个窗口或终端运行」（2026-12-22 强退重开后续聊的报错就是它）。
+ * - 持有者还活着：它会续租，expiresAt 会在我们下一次探测时往后移 → 立刻放弃等待，
+ *   按「另一个窗口在跑」返回，不把用户晾在「同步会话」上。
+ *
+ * 每 2s 重试一次 acquire（幂等、几十字节）：既能在过期瞬间拿到锁，也能在持有者续租
+ * 后的一步内发现对方还活着。总等待有上限（一份 TTL + 余量）。
+ */
+const LEASE_CONFLICT_POLL_MS = 2_000;
+const LEASE_CONFLICT_WAIT_CEILING_MS = 35_000;
+/** 被别处挡住时，预热的退避上限：避免用户每敲一下字就换来一次 409。 */
+const PREWARM_CONFLICT_BACKOFF_MS = 15_000;
+
+type LeaseHolder = { expiresAt: number; kind?: string };
+
+function leaseConflictHolder(error: unknown): LeaseHolder | undefined {
+  if (!isLeaseConflict(error)) return undefined;
+  const details = (error as CloudSessionError).details;
+  const lease = details && typeof details === 'object'
+    ? (details as { lease?: { kind?: unknown; expiresAt?: unknown } }).lease
+    : undefined;
+  if (!lease || typeof lease.expiresAt !== 'number' || !Number.isFinite(lease.expiresAt)) return undefined;
+  return {
+    expiresAt: lease.expiresAt,
+    ...(typeof lease.kind === 'string' ? { kind: lease.kind } : {}),
+  };
 }
 
 export { sessionServiceEnabled as cloudSessionEnabled };
@@ -954,6 +993,11 @@ export class CloudSessionStore implements SessionStoreLike {
   private readonly releaseRequested = new Set<string>();
   /** 在飞的 prewarm 请求（按 sessionId）：发送时先等它落定再拿租约，退出时等它落定再清理。 */
   private readonly prewarming = new Map<string, Promise<CloudTurnLease | null>>();
+  /**
+   * 被别处租约挡住时的预热退避截止时刻（按 sessionId）：输入框每次 focus/敲字都会
+   * 触发一次 prewarm，不记下来的话被挡住的那几十秒里每次输入事件都会换来一次 409。
+   */
+  private readonly prewarmBlockedUntil = new Map<string, number>();
   constructor(
     readonly client = new CloudSessionClient(),
     private readonly ttlMs = LEASE_MS,
@@ -1126,8 +1170,55 @@ export class CloudSessionStore implements SessionStoreLike {
         created = true;
       }
       const owner = randomUUID();
-      try {
-        const leased = await this.client.lease(id, owner, this.ttlMs, quiet ? { idle: true } : {});
+      let leased: Awaited<ReturnType<CloudSessionClient['lease']>> | undefined;
+      let expectedExpiresAt: number | undefined;
+      let waitStartedAt: number | undefined;
+      let loggedWait = false;
+      while (leased === undefined) {
+        try {
+          leased = await this.client.lease(id, owner, this.ttlMs, quiet ? { idle: true } : {});
+        } catch (error) {
+          if (!isLeaseConflict(error)) throw error;
+          const holder = leaseConflictHolder(error);
+          // 旧服务端 409 不带租约详情：没法判断能不能等，按被占用返回。
+          if (!holder) return null;
+          const now = Date.now();
+          // 持有者续租了（expiresAt 比上一次探测到的晚）：对面是活着的窗口，等不到。
+          if (expectedExpiresAt !== undefined && holder.expiresAt > expectedExpiresAt) {
+            cloudLog.warn('lease-conflict-live', {
+              sessionId: id,
+              ...(holder.kind === undefined ? {} : { holderKind: holder.kind }),
+              expiresAt: holder.expiresAt,
+            });
+            this.noteLeaseBlocked(id, holder.expiresAt);
+            return null;
+          }
+          expectedExpiresAt = holder.expiresAt;
+          waitStartedAt ??= now;
+          const waited = now - waitStartedAt;
+          const remaining = holder.expiresAt - now;
+          if (waited > LEASE_CONFLICT_WAIT_CEILING_MS || remaining > LEASE_CONFLICT_WAIT_CEILING_MS - waited) {
+            this.noteLeaseBlocked(id, holder.expiresAt);
+            return null;
+          }
+          if (!loggedWait) {
+            loggedWait = true;
+            cloudLog.warn('lease-conflict-wait', {
+              sessionId: id,
+              ...(holder.kind === undefined ? {} : { holderKind: holder.kind }),
+              remainingMs: Math.max(0, Math.round(remaining)),
+              expiresAt: holder.expiresAt,
+            });
+          }
+          const delayMs = Math.min(LEASE_CONFLICT_POLL_MS, Math.max(60, remaining + 80));
+          await new Promise<void>((resolve) => {
+            const timer = setTimeout(resolve, delayMs);
+            timer.unref?.();
+          });
+        }
+      }
+      this.prewarmBlockedUntil.delete(id);
+      {
         const token = typeof leased === 'string' ? leased : leased.id;
         const revision = typeof leased === 'string' ? undefined : leased.revision;
         const usageCount = typeof leased === 'string' ? undefined : leased.usageCount;
@@ -1138,14 +1229,6 @@ export class CloudSessionStore implements SessionStoreLike {
         this.releaseRequested.delete(id);
         this.leases.set(id, lease);
         return lease;
-      } catch (error) {
-        if (
-          error instanceof CloudSessionError &&
-          error.status === 409 &&
-          (error.code === 'lease_conflict' || error.code === 'conflict')
-        )
-          return null;
-        throw error;
       }
     } finally {
       this.acquiring.delete(id);
@@ -1174,6 +1257,11 @@ export class CloudSessionStore implements SessionStoreLike {
    * 已有正式租约/正在获取/拿不到（被别人占着、会话不存在）都静默返回 null，不影响主流程。
    */
   async prewarm(id: string, ttlMs = PREWARM_LEASE_MS): Promise<CloudTurnLease | null> {
+    const blockedUntil = this.prewarmBlockedUntil.get(id);
+    if (blockedUntil !== undefined) {
+      if (blockedUntil > Date.now()) return null;
+      this.prewarmBlockedUntil.delete(id);
+    }
     const inflight = this.prewarming.get(id);
     if (inflight) return inflight;
     const task = this.prewarmLease(id, ttlMs).finally(() => {
@@ -1181,6 +1269,12 @@ export class CloudSessionStore implements SessionStoreLike {
     });
     this.prewarming.set(id, task);
     return task;
+  }
+
+  /** 被别人的租约挡住：退避到它过期（或一个上限窗口）之前，不再重复预热。 */
+  private noteLeaseBlocked(id: string, expiresAt: number): void {
+    const until = Math.min(expiresAt, Date.now() + PREWARM_CONFLICT_BACKOFF_MS);
+    if (until > Date.now()) this.prewarmBlockedUntil.set(id, until);
   }
 
   private async prewarmLease(id: string, ttlMs: number): Promise<CloudTurnLease | null> {
@@ -1214,8 +1308,10 @@ export class CloudSessionStore implements SessionStoreLike {
       }, ttlMs + 50);
       timer.unref?.();
       return lease;
-    } catch {
+    } catch (error) {
       // 预热是锦上添花：被别人持有（409）、会话不存在、网络抖动都不影响正常发送。
+      const holder = leaseConflictHolder(error);
+      if (holder) this.noteLeaseBlocked(id, holder.expiresAt);
       return null;
     } finally {
       this.acquiring.delete(id);

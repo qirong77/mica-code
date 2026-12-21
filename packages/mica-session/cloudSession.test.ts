@@ -1298,3 +1298,100 @@ describe('CloudTurnLease renewal', () => {
     await lease.release();
   });
 });
+
+describe('CloudSessionStore lease conflict recovery', () => {
+  const conflict = (expiresAt: number, kind = 'turn') =>
+    new CloudSessionError('session s is leased by someone', 409, 'lease_conflict', {
+      sessionId: 's',
+      lease: { kind, expiresAt },
+    }, 't');
+
+  it('waits out a lease whose holder is gone (killed process) and acquires it once it expires', async () => {
+    // 模拟「桌面端强退/进程被杀后重开」：旧租约还在，但持有者不会再续租。
+    const expiresAt = Date.now() + 120;
+    let leases = 0;
+    const client = {
+      lease: vi.fn(async () => {
+        leases += 1;
+        if (Date.now() < expiresAt) throw conflict(expiresAt);
+        return { id: 'lease-after-expiry', revision: 0, usageCount: 0 };
+      }),
+      release: vi.fn(async () => {}),
+    };
+    const store = new CloudSessionStore(client as unknown as CloudSessionClient, 30_000);
+    const lease = await store.acquire('s');
+    expect(lease).not.toBeNull();
+    expect(lease?.leaseId).toBe('lease-after-expiry');
+    expect(leases).toBeGreaterThanOrEqual(2);
+    await store.release(lease!);
+    expect(client.release).toHaveBeenCalledWith('s', 'lease-after-expiry');
+  });
+
+  it('gives up quickly when the holder keeps renewing (another live window)', async () => {
+    vi.useFakeTimers();
+    try {
+      let expiresAt = Date.now() + 20_000;
+      let leases = 0;
+      const client = {
+        lease: vi.fn(async () => {
+          leases += 1;
+          if (leases === 1) throw conflict(expiresAt);
+          // 第二次探测：持有者已经续租，expiresAt 往后走了。
+          expiresAt += 15_000;
+          throw conflict(expiresAt);
+        }),
+        release: vi.fn(async () => {}),
+      };
+      const store = new CloudSessionStore(client as unknown as CloudSessionClient, 30_000);
+      const pending = store.acquire('s');
+      await vi.advanceTimersByTimeAsync(2_000);
+      await expect(pending).resolves.toBeNull();
+      expect(leases).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not wait when the conflict carries no lease expiry (older service)', async () => {
+    const client = {
+      lease: vi.fn(async () => {
+        throw new CloudSessionError('active writer lease', 409, 'lease_conflict', undefined, 't');
+      }),
+      release: vi.fn(async () => {}),
+    };
+    const store = new CloudSessionStore(client as unknown as CloudSessionClient, 30_000);
+    const started = Date.now();
+    await expect(store.acquire('s')).resolves.toBeNull();
+    expect(client.lease).toHaveBeenCalledTimes(1);
+    expect(Date.now() - started).toBeLessThan(500);
+  });
+
+  it('backs off prewarm after a conflict instead of sending a 409 per keystroke', async () => {
+    vi.useFakeTimers();
+    try {
+      let leases = 0;
+      const client = {
+        lease: vi.fn(async () => {
+          leases += 1;
+          if (leases === 1) throw conflict(Date.now() + 10_000);
+          return { id: 'warm-lease', revision: 0, usageCount: 0 };
+        }),
+        release: vi.fn(async () => {}),
+      };
+      const store = new CloudSessionStore(client as unknown as CloudSessionClient, 30_000);
+      await expect(store.prewarm('s')).resolves.toBeNull();
+      expect(client.lease).toHaveBeenCalledTimes(1);
+      // 输入框每敲一下都会触发的预热：退避窗口内直接跳过，不发请求。
+      await expect(store.prewarm('s')).resolves.toBeNull();
+      await expect(store.prewarm('s')).resolves.toBeNull();
+      expect(client.lease).toHaveBeenCalledTimes(1);
+      // 过了退避窗口（被挡住的那把锁本来也已经过期）才重新尝试。
+      await vi.advanceTimersByTimeAsync(15_001);
+      const warmed = await store.prewarm('s');
+      expect(warmed).not.toBeNull();
+      expect(client.lease).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

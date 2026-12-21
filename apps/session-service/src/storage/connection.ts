@@ -54,7 +54,12 @@ export async function openUserDatabase(dataRoot: string, userId: string): Promis
       // reads they replace, and this process is the only writer.
       `PRAGMA busy_timeout=${DEFAULT_BUSY_TIMEOUT_MS}; PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL;` +
         ' PRAGMA synchronous=NORMAL;' +
-        ' PRAGMA wal_autocheckpoint=2000; PRAGMA journal_size_limit=33554432;' +
+        // 自动折回（autocheckpoint）发生在触发它的那次 COMMIT 里：WAL 攒到 2000 页时，
+        // 某一个用户的 checkpoint 请求就替全表折回 8MB 并 fsync，线上 db 段因此有
+        // 0.3–6.5s 的尖峰，排在它后面的 lease 续约一起被拖住。这里关掉提交内折回，
+        // 统一交给 write-worker 的定时维护（见那里：在请求之间做小步 PASSIVE），
+        // 让折回永远不进用户事务。
+        ' PRAGMA wal_autocheckpoint=0; PRAGMA journal_size_limit=33554432;' +
         ' PRAGMA cache_size=-65536;',
     );
     applyMigrations(sqlite);

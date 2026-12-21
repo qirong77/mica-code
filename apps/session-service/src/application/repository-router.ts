@@ -11,8 +11,23 @@ import type { SessionReadRepository } from './read-repository.js'
 import type { SessionWriteWorker } from '../storage/write-worker-pool.js'
 
 type HistoryValue = Awaited<ReturnType<NonNullable<SessionRepository['sessionHistory']>>>
+type SyncListValue = Awaited<ReturnType<typeof syncSessionList>>
+type SessionDetailValue = ReturnType<typeof projectSessionDetail>
 const HISTORY_CACHE_ENTRIES = 4
 const HISTORY_CACHE_BYTES = 64 * 1024 * 1024
+/**
+ * 全量 sync 列表（没有 since）在两次写入之间是同一份快照：多个客户端同时启动时，
+ * 后到的直接复用前一个的结果，不必让第二个读 worker 再扫一遍 3000 行 / 1.2MB。
+ * 只缓存 1s：`runningIds` 来自按当前时刻过滤的租约，过期变化不能滞后太久。
+ */
+const SYNC_FULL_CACHE_TTL_MS = 1_000
+/** stats 新鲜期：此前 10s 内同 range 直接复用。 */
+const STATS_FRESH_MS = 10_000
+/**
+ * stats 的 stale-while-revalidate 上限：写入会让 stats 立刻变「旧」，但它是 5MB 的
+ * 大投影、一次要占住读 worker 0.7–1.2s。旧值在 5 分钟内先回给调用方，后台再刷新。
+ */
+const STATS_STALE_MS = 5 * 60_000
 
 function estimatedBytes(value: unknown, limit = HISTORY_CACHE_BYTES): number {
   let total = 0
@@ -34,12 +49,17 @@ function estimatedBytes(value: unknown, limit = HISTORY_CACHE_BYTES): number {
  * writable SQLite connection.
  */
 export class SessionRepositoryRouter implements SessionRepository {
-  private readonly statsCache = new Map<string, { at: number; value: unknown }>()
+  private readonly statsCache = new Map<string, { at: number; generation: number; value: unknown }>()
   private readonly statsInflight = new Map<string, Promise<unknown>>()
   private readonly listInflight = new Map<
     string,
     Promise<Awaited<ReturnType<SessionRepository['listSessions']>>>
   >()
+  private readonly syncInflight = new Map<string, Promise<SyncListValue>>()
+  private syncFullCache:
+    | { generation: number; at: number; value: SyncListValue }
+    | undefined
+  private readonly detailInflight = new Map<string, { generation: number; promise: Promise<SessionDetailValue> }>()
   private readonly searchInflight = new Map<string, Promise<unknown>>()
   private readonly historyCache = new Map<
     string,
@@ -59,9 +79,12 @@ export class SessionRepositoryRouter implements SessionRepository {
 
   private changed(): void {
     this.readGeneration++
-    this.statsCache.clear()
-    this.statsInflight.clear()
+    // stats 不清缓存：下一次读取先拿到旧值再后台刷新（见 statsOverview）。在飞的
+    // stats 请求也不取消 —— 它带着发起时的 generation 落库，下一次读取会看到它已过期。
     this.listInflight.clear()
+    this.syncInflight.clear()
+    this.syncFullCache = undefined
+    this.detailInflight.clear()
     this.searchInflight.clear()
     this.reads.invalidateReadCaches?.()
   }
@@ -77,7 +100,7 @@ export class SessionRepositoryRouter implements SessionRepository {
   }
 
   async listSessions({ cursor, limit = 100, sync, since }: SessionListQuery) {
-    if (sync && !cursor && limit === 5000) return syncSessionList(this.reads, since)
+    if (sync && !cursor && limit === 5000) return this.syncList(since)
     const offset = Number(cursor ?? 0)
     const key = `${offset}:${limit}`
     const existing = this.listInflight.get(key)
@@ -90,6 +113,34 @@ export class SessionRepositoryRouter implements SessionRepository {
       if (!oldest.done) this.listInflight.delete(oldest.value)
     }
     this.listInflight.set(key, request)
+    return request
+  }
+
+  /**
+   * 全量/增量列表同步。全量快照很贵（读完全部会话、1.2MB 响应），同一个没有写入的
+   * 世代里重复请求直接复用；并发到达的同键请求（多个客户端一起启动）只发一次读。
+   */
+  private syncList(since?: string): Promise<SyncListValue> {
+    const full = since === undefined || since === ''
+    if (full && this.syncFullCache && this.syncFullCache.generation === this.readGeneration) {
+      const age = Date.now() - this.syncFullCache.at
+      if (age < SYNC_FULL_CACHE_TTL_MS) return Promise.resolve(this.syncFullCache.value)
+    }
+    const key = full ? '\u0000full' : since!
+    const existing = this.syncInflight.get(key)
+    if (existing) return existing
+    const generation = this.readGeneration
+    const request = syncSessionList(this.reads, since)
+      .then((value) => {
+        if (full && generation === this.readGeneration) {
+          this.syncFullCache = { generation, at: Date.now(), value }
+        }
+        return value
+      })
+      .finally(() => {
+        if (this.syncInflight.get(key) === request) this.syncInflight.delete(key)
+      })
+    this.syncInflight.set(key, request)
     return request
   }
 
@@ -107,15 +158,29 @@ export class SessionRepositoryRouter implements SessionRepository {
   async statsOverview(range?: { from?: string; to?: string }) {
     const key = JSON.stringify([range?.from ?? '', range?.to ?? ''])
     const cached = this.statsCache.get(key)
-    if (cached && Date.now() - cached.at < 10_000) return cached.value
+    const now = Date.now()
+    if (cached) {
+      if (cached.generation === this.readGeneration && now - cached.at < STATS_FRESH_MS) return cached.value
+      if (now - cached.at < STATS_STALE_MS) {
+        // 过期（或写入之后变旧）的 stats：旧值先回给调用方，后台刷新一份新的。
+        // 读 worker 只在真的需要新值时被打扰一次，不会被每次轮询占住。
+        void this.fetchStats(key, range).catch(() => undefined)
+        return cached.value
+      }
+    }
+    return this.fetchStats(key, range)
+  }
+
+  private fetchStats(key: string, range?: { from?: string; to?: string }): Promise<unknown> {
     const existing = this.statsInflight.get(key)
     if (existing) return existing
     const generation = this.readGeneration
     const request = this.reads.accountStats(range).then((value) => {
-      if (generation === this.readGeneration) {
-        this.statsCache.set(key, { at: Date.now(), value })
-        while (this.statsCache.size > 12) this.statsCache.delete(this.statsCache.keys().next().value!)
-      }
+      // 无论请求期间有没有新写入都存下来：generation 对不上时它只是「旧值」，下一次
+      // 读取会立刻拿到它并在后台补一份新的，而不是让调用方干等。
+      this.statsCache.delete(key)
+      this.statsCache.set(key, { at: Date.now(), generation, value })
+      while (this.statsCache.size > 12) this.statsCache.delete(this.statsCache.keys().next().value!)
       return value
     }).finally(() => {
       if (this.statsInflight.get(key) === request) this.statsInflight.delete(key)
@@ -177,7 +242,14 @@ export class SessionRepositoryRouter implements SessionRepository {
   }
 
   async getSession(id: string) {
-    return projectSessionDetail(await this.reads.getSessionContents(id))
+    const existing = this.detailInflight.get(id)
+    if (existing && existing.generation === this.readGeneration) return existing.promise
+    const generation = this.readGeneration
+    const promise = this.reads.getSessionContents(id).then(projectSessionDetail).finally(() => {
+      if (this.detailInflight.get(id)?.promise === promise) this.detailInflight.delete(id)
+    })
+    this.detailInflight.set(id, { generation, promise })
+    return promise
   }
   async sessionUsage(id: string) {
     return projectSessionUsage(await this.reads.getSessionUsageContents(id))

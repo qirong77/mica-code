@@ -558,17 +558,27 @@ export function createSessionServer(
       if (translated.status >= 400) {
         const route = sessionRoute(requestPath, '/v1/sessions');
         const details = translated.details && typeof translated.details === 'object'
-          ? translated.details as { sessionId?: unknown }
+          ? translated.details as {
+              sessionId?: unknown;
+              lease?: { kind?: unknown; expiresAt?: unknown };
+            }
           : null;
         const sessionId = typeof details?.sessionId === 'string'
           ? details.sessionId
           : route?.id;
+        // lease_conflict 只打 code 时查不出「被谁挡了、还要挡多久」：把持有者类型与
+        // 过期时刻一并落日志（不含 ownerId 本身），下一次复现不用再靠猜。
+        const lease = details?.lease;
+        const leaseFields =
+          typeof lease?.kind === 'string' && typeof lease.expiresAt === 'number'
+            ? ` leaseKind=${lease.kind} leaseExpiresAt=${lease.expiresAt}`
+            : '';
         const operationId = request.headers['x-operation-id'];
         const expectedRevision = request.headers['x-expected-revision'];
         console.error(
           `[request-error] ${requestMethod} ${requestPath} ${translated.status} ` +
           `code=${translated.code} session=${sessionId ?? '-'} trace=${timing.trace} ` +
-          `expectedRevision=${expectedRevision ?? '-'} operationId=${operationId ?? '-'}`,
+          `expectedRevision=${expectedRevision ?? '-'} operationId=${operationId ?? '-'}${leaseFields}`,
         );
       }
       try {

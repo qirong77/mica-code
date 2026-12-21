@@ -11,6 +11,22 @@ import { WARM_LEASE_PREFIX } from './repository.js';
 export function reconcileStaleTurns(db: Database, userId: string): number {
   return db.transaction(() => {
     const now = Date.now();
+    // turns 表里的 running 行也会在宿主崩溃/被杀后留下来（客户端只在收尾的 checkpoint
+    // 里更新 turn.status）。和 metadata 的 turnState 用同一条判据：没有活着的非预热租约
+    // 就没有人还能在写这条会话，这些 running 行不可能再迎来收尾，统一收敛成 aborted。
+    db.query(
+      `UPDATE turns
+          SET status='aborted',
+              finished_at=?,
+              error_code=COALESCE(error_code, 'stale_turn_reconciled')
+        WHERE status='running'
+          AND session_id IN (SELECT id FROM sessions WHERE user_id=?)
+          AND NOT EXISTS (
+            SELECT 1 FROM session_leases l
+             WHERE l.session_id=turns.session_id AND l.expires_at > ?
+               AND l.owner_id NOT LIKE '${WARM_LEASE_PREFIX}%'
+          )`,
+    ).run(now, userId, now);
     const rows = db
       .query<{ id: string; revision: number }, [string, number]>(
         `UPDATE sessions

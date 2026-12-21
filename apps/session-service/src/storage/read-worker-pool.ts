@@ -37,7 +37,35 @@ type Slot = {
   restarting: Promise<void> | null
   dbPath: string
   userId: string
+  lane: 'heavy' | 'light'
+  cacheSizeKb: number
   notify?: () => void
+}
+
+/**
+ * 轻查询（几十字节到几 KB、毫秒级）走单独的读进程：它们和大查询（全量 sync 列表、
+ * stats、整份会话正文，单个 0.4–2.6s）抢同一个同步执行的 worker 时，会被队头阻塞成
+ * 3–12s。重活仍然排进通用 worker 池；轻量读有一个随时空着的专用进程。
+ */
+const LIGHT_METHODS = new Set([
+  'liveLeaseSessions',
+  'getSessionMeta',
+  'settings.get',
+  'machines.list',
+  'pluginData.get',
+  'threads.list',
+  'threads.get',
+  'objectState',
+  'listChanges',
+])
+
+export function isLightRequest(method: string, args: unknown[]): boolean {
+  if (LIGHT_METHODS.has(method)) return true
+  if (method === 'listSessions') {
+    const options = args[0] as { limit?: number } | undefined
+    return (options?.limit ?? 100) <= 200
+  }
+  return false
 }
 
 /**
@@ -59,10 +87,14 @@ export class SessionReadWorkerPool implements SessionReadRepository {
     const slots: Slot[] = []
     try {
       for (let index = 0; index < workers; index += 1) {
-        const slot = createSlot(dbPath, userId)
+        const slot = createSlot(dbPath, userId, 'heavy', 32_768)
         slots.push(slot)
         await attach(slot)
       }
+      // 轻量读专用进程：小缓存（轻查询只碰少数索引页），不占太多内存。
+      const light = createSlot(dbPath, userId, 'light', 8_192)
+      slots.push(light)
+      await attach(light)
       const pool = new SessionReadWorkerPool(slots)
       for (const slot of slots) slot.notify = () => pool.notifyAvailability()
       return pool
@@ -162,6 +194,7 @@ export class SessionReadWorkerPool implements SessionReadRepository {
 
   private async request(method: string, args: unknown[]): Promise<unknown> {
     let slot: Slot
+    const light = isLightRequest(method, args)
     for (;;) {
       if (this.closing) throw new Error('Session read worker pool is closed')
       let live = this.slots.filter((candidate) => !candidate.exited)
@@ -171,8 +204,18 @@ export class SessionReadWorkerPool implements SessionReadRepository {
         live = this.slots.filter((candidate) => !candidate.exited)
       }
       if (!live.length) throw new Error('Session read workers are unavailable')
-      live.sort((left, right) => left.pending.size - right.pending.size)
-      const candidate = live[0]!
+      let candidates: Slot[]
+      if (light) {
+        const lightSlot = live.find(
+          (candidate) => candidate.lane === 'light' && candidate.pending.size < MAX_PENDING_PER_WORKER,
+        )
+        candidates = lightSlot ? [lightSlot] : live
+      } else {
+        const heavy = live.filter((candidate) => candidate.lane === 'heavy')
+        candidates = heavy.length ? heavy : live
+      }
+      candidates.sort((left, right) => left.pending.size - right.pending.size)
+      const candidate = candidates[0]!
       if (candidate.pending.size < MAX_PENDING_PER_WORKER) {
         slot = candidate
         break
@@ -217,7 +260,12 @@ function defaultWorkerCount(): number {
   return Math.max(1, Math.min(2, availableParallelism()))
 }
 
-function createSlot(dbPath: string, userId: string): Slot {
+function createSlot(
+  dbPath: string,
+  userId: string,
+  lane: Slot['lane'],
+  cacheSizeKb: number,
+): Slot {
   return {
     child: undefined as unknown as ChildProcessWithoutNullStreams,
     pending: new Map(),
@@ -226,7 +274,9 @@ function createSlot(dbPath: string, userId: string): Slot {
     stderr: '',
     restarting: null,
     dbPath,
-    userId
+    userId,
+    lane,
+    cacheSizeKb
   }
 }
 
@@ -292,7 +342,7 @@ function attach(slot: Slot): Promise<void> {
       finish(error)
       scheduleRestart(slot)
     })
-    send(slot, { type: 'open', dbPath: slot.dbPath, userId: slot.userId })
+    send(slot, { type: 'open', dbPath: slot.dbPath, userId: slot.userId, cacheSizeKb: slot.cacheSizeKb })
   })
 }
 

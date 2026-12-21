@@ -141,7 +141,7 @@ SQLite 删除后的空闲页可复用，不承诺数据库文件即时缩小或�
 - `GET /v1/sessions/:id/history`，`meta=1` 随历史返回同版本的元信息
 - `POST /v1/sessions/:id/checkpoint`，`toolResultUpdates` 只改保留前缀中的工具结果分片；`keepTurnTimings` 保留库中已有的 turnTimings；`release: true` 在同一事务里释放租约；metadata 不带时保留原 metadata_json
 - `GET /v1/sessions/:id/meta`
-- `POST /v1/sessions/:id/lease`（`warm: true` 申请可被真正 writer 直接接管的休眠预热租约；默认租期 60s）
+- `POST /v1/sessions/:id/lease`（`warm: true` 申请可被真正 writer 直接接管的休眠预热租约；默认租期 30s，`409 lease_conflict` 的 `details.lease` 带当前持有者类型与 `expiresAt`）
 - `POST /v1/sessions/:id/turns`
 - `POST /v1/sessions/:id/append`
 - `POST /v1/sessions/:id/usage`

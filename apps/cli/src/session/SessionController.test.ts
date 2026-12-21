@@ -159,6 +159,67 @@ describe('SessionController', () => {
     next?.release();
   });
 
+  it('releases cloud turn leases at shutdown so a restarted app can continue the conversation', async () => {
+    const { CloudSessionStore } = await import('@packages/mica-session/cloudSession.js');
+    const { SessionController } = await import('./SessionController.js');
+    const leaseMock = vi.fn(async () => ({ id: 'cloud-lease-1', revision: 4, usageCount: 0 }));
+    const releaseMock = vi.fn(async () => undefined);
+    const store = new CloudSessionStore({ lease: leaseMock, release: releaseMock } as never, 30_000);
+    const controller = new SessionController({
+      agent: {
+        getSnapshot: () => baseSnapshot,
+        loadSnapshot: vi.fn(),
+        reloadConfig: vi.fn(),
+        toConversationMessages: () => [],
+      },
+      store,
+      config: { apply: () => undefined },
+      ui: { restore: vi.fn() },
+    });
+    const lease = await controller.acquireRuntimeLease('cloud-session', false);
+    expect(lease).toBeTruthy();
+    expect(leaseMock).toHaveBeenCalledTimes(1);
+    await controller.releaseHeldTurnLeases();
+    // 强退/被杀时这一步不做，租约要等 TTL 才能过期，下一实例续聊就会撞 409。
+    expect(releaseMock).toHaveBeenCalledWith('cloud-session', 'cloud-lease-1');
+    // 收尾路径会再调一次（shutdown 处理与 exit 各一次），已交还的不重复发。
+    await controller.releaseHeldTurnLeases();
+    expect(releaseMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits for its own in-flight quiet write before taking the turn lease', async () => {
+    const { CloudSessionStore } = await import('@packages/mica-session/cloudSession.js');
+    const { SessionController } = await import('./SessionController.js');
+    let releaseQuiet!: () => void;
+    const quietGate = new Promise<void>((resolve) => { releaseQuiet = resolve; });
+    const leaseMock = vi.fn(async () => ({ id: 'turn-lease', revision: 1, usageCount: 0 }));
+    const store = new CloudSessionStore({ lease: leaseMock, release: vi.fn(async () => undefined) } as never, 30_000);
+    const controller = new SessionController({
+      agent: {
+        getSnapshot: () => baseSnapshot,
+        loadSnapshot: vi.fn(),
+        reloadConfig: vi.fn(),
+        toConversationMessages: () => [],
+      },
+      store,
+      config: { apply: () => undefined },
+      ui: { restore: vi.fn() },
+    });
+    // 模拟该进程自己的一笔 UI 动作落盘（writeCurrentAsync 持有的 idle 租约写入）还没收尾。
+    (controller as unknown as { quietWrites: Set<Promise<unknown>> }).quietWrites.add(quietGate);
+    const pending = controller.acquireRuntimeLease('cloud-session', false);
+    await Promise.resolve();
+    await Promise.resolve();
+    // 不在自己还持着 idle 租约的时候去发 turn acquire：那条路只会拿到 busy-remote
+    // （「该会话正在另一个窗口或终端运行」）。
+    expect(leaseMock).not.toHaveBeenCalled();
+    releaseQuiet();
+    const lease = await pending;
+    expect(lease).toBeTruthy();
+    expect(leaseMock).toHaveBeenCalledTimes(1);
+    await controller.releaseHeldTurnLeases();
+  });
+
   it('keeps a bound remote host from following changes of directory or ownership, or recreating a deleted conversation', async () => {
     const { SessionController } = await import('./SessionController.js');
     const machineId = '11111111-1111-4111-8111-111111111111';

@@ -532,6 +532,13 @@ describe('session lifecycle and account usage API', () => {
       // 安静租约是真正的写锁：别人拿不到。
       const conflict = await f.request('/v1/sessions/settled/lease', { ownerId: 'other' });
       expect(conflict.response.status).toBe(409);
+      // 409 的 details 带上持有者类型和到期时刻：客户端据此判断是等旧租约过期后重试
+      // （死进程留下的锁）还是直接提示另一个窗口在运行；日志也靠它排障。
+      expect(conflict.json.error.code).toBe('lease_conflict');
+      expect(conflict.json.error.details).toEqual({
+        sessionId: 'settled',
+        lease: { kind: 'idle', expiresAt: expect.any(Number) },
+      });
       // 但不算「在跑」，也不算「在等你选」。
       expect((await listRow()).running).toBeUndefined();
       expect((await listRow()).awaiting).toBeUndefined();
@@ -550,6 +557,13 @@ describe('session lifecycle and account usage API', () => {
       const next = await f.request('/v1/sessions/settled/lease', { ownerId: 'other' });
       expect(next.response.status).toBe(200);
       expect(await listRow()).toMatchObject({ running: true, awaiting: true });
+      const turnConflict = await f.request('/v1/sessions/settled/lease', { ownerId: 'third' });
+      expect(turnConflict.response.status).toBe(409);
+      expect(turnConflict.json.error.details).toMatchObject({
+        sessionId: 'settled',
+        lease: { kind: 'turn' },
+      });
+      expect(turnConflict.json.error.details.lease.expiresAt).toBeGreaterThan(Date.now());
     } finally { await new Promise<void>((r) => f.server.close(() => r())); f.db.close(); await rm(f.root, { recursive: true, force: true }); }
   });
 });
