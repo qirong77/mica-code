@@ -102,6 +102,31 @@ describe('MCP server 列表模型', () => {
     expect(JSON.parse(serializeMcpServersDraft([entry]))).toEqual({ b: { type: 'http', url: 'http://x' } });
   });
 
+  it('HTTP 卡片支持 SSE 与 OAuth，并把认证配置保留在原始 JSON', () => {
+    const entry = httpEntry('figma', { url: 'https://mcp.figma.com/mcp' });
+    const next = writeMcpServerFields(entry, {
+      ...readMcpServerFields(entry.raw, entry.type),
+      transport: 'sse',
+      oauth: true,
+      oauthScope: 'mcp:connect',
+      oauthClientMetadataUrl: 'https://example.test/mica-client.json',
+    });
+    expect(next.raw).toEqual({
+      url: 'https://mcp.figma.com/mcp',
+      transport: 'sse',
+      auth: {
+        type: 'oauth',
+        scope: 'mcp:connect',
+        clientMetadataUrl: 'https://example.test/mica-client.json',
+      },
+    });
+    expect(readMcpServerFields(next.raw, 'http')).toMatchObject({
+      transport: 'sse',
+      oauth: true,
+      oauthScope: 'mcp:connect',
+    });
+  });
+
   it('校验按字段定位：名称、命令、地址与重名', () => {
     const issues = validateMcpServersDraft([
       stdioEntry('', {}),

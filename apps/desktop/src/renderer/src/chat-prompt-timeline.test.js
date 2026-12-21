@@ -37,6 +37,10 @@ describe('promptTimeLabel', () => {
 
 describe('prompt timeline rows', () => {
   const source = readFileSync(new URL('./ChatPromptTimeline.jsx', import.meta.url), 'utf8')
+  const css = readFileSync(new URL('../assets/main-chat.css', import.meta.url), 'utf8').replace(
+    /\/\*[\s\S]*?\*\//g,
+    ''
+  )
 
   it('puts the prompt time in the last column, with 当前 to its left', () => {
     const row = source.slice(source.indexOf('chat-prompt-row'), source.indexOf('</button>)'))
@@ -44,5 +48,14 @@ describe('prompt timeline rows', () => {
     expect(row).toContain('times[index].label')
     // 时刻固定在最右一列：`当前` 在它左边，扫描时是一条竖着的时刻栏
     expect(row.indexOf('当前')).toBeLessThan(row.indexOf('chat-prompt-time'))
+  })
+
+  it('keeps the tick column beside the centered transcript, not the pane edge', () => {
+    // 刻痕要贴着正文列：窗口拉宽后正文列居中、两侧留白变大，刻度轨若钉在窗格左缘
+    // 就会漂到空白里，和左侧标记列断开。位置按居中列算，窄窗用 max() 兜回左缘。
+    expect(css).toMatch(/\.chat-prompt-rail \{[^}]*--rail-gap: 20px/)
+    expect(css).toMatch(
+      /\.chat-prompt-rail \{[^}]*left: max\(\s*0px,\s*calc\(\s*50% - \(min\(100cqi, var\(--session-column\)\) \/ 2 - var\(--session-gutter\)\)/
+    )
   })
 })

@@ -2,10 +2,13 @@ import type { IOType } from 'node:child_process';
 import { atom } from 'nanostores';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
+import { UnauthorizedError } from '@modelcontextprotocol/sdk/client/auth.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { logger } from '@packages/mica-diagnostics/index.js';
 import { micaFetch } from '@packages/mica-common/networkProxy.js';
-import type { McpServerConfig } from './config.js';
+import { mcpHttpTransport, type McpServerConfig } from './config.js';
+import { createMcpOAuthProvider, type McpOAuthProvider } from './oauth.js';
 
 export interface McpToolInfo {
   name: string;
@@ -82,40 +85,58 @@ async function createConnection(
     tools: [],
   });
 
-  const transport = createTransport(config);
+  const authProvider = 'url' in config && config.auth?.type === 'oauth'
+    ? await createMcpOAuthProvider({ serverName: name, serverUrl: config.url, config: config.auth })
+    : undefined;
 
-  const client = new Client({ name: 'mica-code', version: '0.1.0' }, { capabilities: {} });
-  let closing = false;
-  let connected = false;
-  attachTransportDiagnostics(name, transport, () => closing, () => {
-    if (connected) {
-      connections.delete(name);
+  let lastError: unknown;
+  for (let attempt = 0; attempt < (authProvider ? 2 : 1); attempt += 1) {
+    const transport = createTransport(config, authProvider);
+    const client = new Client({ name: 'mica-code', version: '0.1.0' }, { capabilities: {} });
+    let closing = false;
+    let connected = false;
+    attachTransportDiagnostics(name, transport, () => closing, () => {
+      if (connected) connections.delete(name);
+    });
+    try {
+      await client.connect(transport, { timeout: 15_000, signal });
+      const server: ConnectedMcpServer = {
+        name,
+        client,
+        config,
+        cleanup: async () => {
+          closing = true;
+          if (connections.get(name) === server) connections.delete(name);
+          await client.close();
+          await authProvider?.close();
+        },
+      };
+      connections.set(name, server);
+      connected = true;
+      return server;
+    } catch (error) {
+      lastError = error;
+      await transport.close().catch(() => undefined);
+      if (authProvider && error instanceof UnauthorizedError && attempt === 0) {
+        const code = await authProvider.waitForAuthorization(signal);
+        if ('finishAuth' in transport) await transport.finishAuth(code);
+        continue;
+      }
+      await authProvider?.close();
+      throw error;
     }
-  });
-  await client.connect(transport, { timeout: 15_000, signal });
-
-  const server: ConnectedMcpServer = {
-    name,
-    client,
-    config,
-    cleanup: async () => {
-      closing = true;
-      if (connections.get(name) === server) connections.delete(name);
-      await client.close();
-    },
-  };
-
-  connections.set(name, server);
-  connected = true;
-  return server;
+  }
+  await authProvider?.close();
+  throw lastError instanceof Error ? lastError : new Error(String(lastError));
 }
 
-function createTransport(config: McpServerConfig): StreamableHTTPClientTransport | StdioClientTransport {
+export function createTransport(config: McpServerConfig, authProvider?: McpOAuthProvider): StreamableHTTPClientTransport | SSEClientTransport | StdioClientTransport {
   if ('url' in config) {
-    return new StreamableHTTPClientTransport(new URL(config.url), {
-      requestInit: config.headers ? { headers: config.headers as Record<string, string> } : undefined,
-      fetch: micaFetch,
-    });
+    const requestInit = config.headers ? { headers: config.headers as Record<string, string> } : undefined;
+    const common = { requestInit, fetch: micaFetch, authProvider };
+    return mcpHttpTransport(config) === 'sse'
+      ? new SSEClientTransport(new URL(config.url), { ...common, eventSourceInit: { fetch: micaFetch } })
+      : new StreamableHTTPClientTransport(new URL(config.url), common);
   }
   const transport = new StdioClientTransport({
     command: config.command,
@@ -129,7 +150,7 @@ function createTransport(config: McpServerConfig): StreamableHTTPClientTransport
 
 function attachTransportDiagnostics(
   name: string,
-  transport: StreamableHTTPClientTransport | StdioClientTransport,
+  transport: StreamableHTTPClientTransport | SSEClientTransport | StdioClientTransport,
   isClosing: () => boolean,
   onUnexpectedClose: () => void,
 ): void {

@@ -9,10 +9,26 @@ export interface McpStdioServerConfig {
   cwd?: string;
 }
 
+export type McpHttpTransport = 'streamable-http' | 'sse';
+
+export interface McpOAuthServerConfig {
+  /** OAuth 2.1 authorization-code + PKCE authentication. */
+  type: 'oauth';
+  /** Optional client metadata URL for servers that require URL-based registration. */
+  clientMetadataUrl?: string;
+  /** Space-separated scopes. The MCP server's WWW-Authenticate scope wins when present. */
+  scope?: string;
+}
+
 export interface McpHttpServerConfig {
   url: string;
-  type?: 'http';
+  /** Kept for compatibility with existing MCP JSON. `sse` is accepted as a legacy alias. */
+  type?: 'http' | 'sse';
+  /** MCP wire transport. Defaults to Streamable HTTP. */
+  transport?: McpHttpTransport;
   headers?: Record<string, string>;
+  /** Optional browser-based OAuth authorization. Tokens live outside the user config document. */
+  auth?: McpOAuthServerConfig;
 }
 
 export type McpServerConfig = McpHttpServerConfig | McpStdioServerConfig;
@@ -75,4 +91,11 @@ export function normalizeMcpServers(
 ): Record<string, McpServerConfig> {
   if (!servers || typeof servers !== 'object' || Array.isArray(servers)) return {};
   return Object.fromEntries(Object.entries(servers).map(([name, config]) => [name, expandServerEnv(config, env)]));
+}
+
+/** Resolve both the current `transport` field and the old `type: "sse"` spelling. */
+export function mcpHttpTransport(config: McpHttpServerConfig): McpHttpTransport {
+  if (config.transport === 'sse') return 'sse';
+  if (config.type === 'sse') return 'sse';
+  return 'streamable-http';
 }

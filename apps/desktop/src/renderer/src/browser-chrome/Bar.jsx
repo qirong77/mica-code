@@ -83,9 +83,22 @@ export function Bar({ store }) {
       setOpen(false)
       setHighlight(-1)
     }
+    // 主进程看出用户已经在动网页了（点 / 滚）：网页是另一个 webContents，点它不会让
+    // 输入框失焦，所以收起这件事只能由主进程发话。编辑状态要一起收掉——只把浮层藏起来
+    // 的话，列表或高亮再变一次（比如这次点击引起的导航刷新了最近访问）就会把它推回来。
+    api.dismiss = () => {
+      window.clearTimeout(blurTimer.current)
+      setOpen(false)
+      setHighlight(-1)
+      setDirty(false)
+      setAddress(urlRef.current)
+      const dom = inputRef.current?.dom
+      if (dom && document.activeElement === dom && typeof dom.blur === 'function') dom.blur()
+    }
     return () => {
       delete api.highlight
       delete api.picked
+      delete api.dismiss
     }
   }, [])
 

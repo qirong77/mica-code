@@ -20,12 +20,18 @@ import type {
 let mcpInitialized = false;
 
 export async function getMcpDetails(): Promise<ConfigWebMcpDetails> {
+  const configured = await micaMcp.loadConfig();
   if (!mcpInitialized) {
     mcpInitialized = true;
-    await micaMcp.init().catch(() => undefined);
+    // Opening the settings page must not unexpectedly launch a browser OAuth flow.
+    // Interactive authorization belongs to the app-server/session runtime; the
+    // settings page can still show OAuth servers as configured.
+    const nonInteractiveServers = Object.fromEntries(
+      Object.entries(configured).filter(([, config]) => !('url' in config && config.auth?.type === 'oauth')),
+    );
+    await micaMcp.init({ servers: nonInteractiveServers, strict: true }).catch(() => undefined);
   }
 
-  const configured = await micaMcp.loadConfig();
   const statuses = micaMcp.servers.get();
   const statusByName = new Map(statuses.map((status) => [status.name, status]));
 
@@ -226,11 +232,25 @@ function validateMcpServer(server: unknown, name: string): McpServerConfig {
     if (typeof server.url !== 'string' || !server.url.trim()) {
       throw new Error(`MCP server "${name}" url must be a non-empty string`);
     }
-    if (server.type !== undefined && server.type !== 'http') {
-      throw new Error(`MCP server "${name}" type must be http`);
+    if (server.type !== undefined && server.type !== 'http' && server.type !== 'sse') {
+      throw new Error(`MCP server "${name}" type must be http or sse`);
+    }
+    if (server.transport !== undefined && server.transport !== 'streamable-http' && server.transport !== 'sse') {
+      throw new Error(`MCP server "${name}" transport must be streamable-http or sse`);
     }
     if (server.headers !== undefined && !isStringRecord(server.headers)) {
       throw new Error(`MCP server "${name}" headers must be a string record`);
+    }
+    if (server.auth !== undefined && !isRecord(server.auth)) {
+      throw new Error(`MCP server "${name}" auth must be an object`);
+    }
+    if (isRecord(server.auth)) {
+      if (server.auth.type !== 'oauth') throw new Error(`MCP server "${name}" auth.type must be oauth`);
+      for (const field of ['clientMetadataUrl', 'scope'] as const) {
+        if (server.auth[field] !== undefined && typeof server.auth[field] !== 'string') {
+          throw new Error(`MCP server "${name}" auth.${field} must be a string`);
+        }
+      }
     }
     return server as unknown as McpServerConfig;
   }

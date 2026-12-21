@@ -6,6 +6,10 @@
  * 页面里没落盘的那部分现场（正在编辑的内容、滚动位置、跑着的页面逻辑）都还在。cookie 与
  * localStorage 本身写在 app 的默认 profile 里，窗口销毁也不丢；保活留下的是「活着的那份」。
  *
+ * 保活有个前提：窗口里装的还是它自己的站点。页面里的链接与跳转（尤其在没有客户端桥的
+ * 页面里）会把整扇窗带去别处，这时「再点这条记录」不能只是端到前面 —— 端出来的是另一
+ * 个站点的窗，用户看到的就像是点错了窗口。
+ *
  * 用户点关闭不销毁窗口，只是隐藏；默认四小时没人再打开它才真正销毁（`window-retention.js`
  * 的 `URL_WINDOW_RETENTION_MS`）。应用退出时全部收掉。
  */
@@ -89,15 +93,26 @@ export function createUrlWindows({
    * 已经有这个站点的窗口：端到前面。
    *
    * 同一个入口再点一次**不重载**（页面自己走到哪儿就留在哪儿）；换了一个地址才导航 ——
-   * 用户点的是那条具体的链接，不是「把这台机器端出来」。
+   * 用户点的是那条具体的链接，不是「把这台机器端出来」。窗口已经离开这个站点时同样要
+   * 导航回来：那时页面里留下的是别处的现场，留着它等于把「这条记录」指向另一扇窗。
    */
   function reuse(state, url) {
     const win = state.win
-    if (state.entry !== url) {
+    if (state.entry !== url || !sameSite(currentUrl(win), url)) {
       state.entry = url
       load(win, url)
     }
     showWindow(win)
+  }
+
+  /** 窗口当下装着的地址；还没开始导航或已经销毁时是空串。 */
+  function currentUrl(win) {
+    try {
+      if (win.isDestroyed() || win.webContents.isDestroyed?.()) return ''
+      return win.webContents.getURL()
+    } catch {
+      return ''
+    }
   }
 
   function load(win, url) {
@@ -141,4 +156,18 @@ function httpUrl(value) {
     throw new Error('Only HTTP and HTTPS URLs are supported')
   }
   return url.href
+}
+
+/**
+ * 窗口现在装的还是不是这个站点。
+ *
+ * 空地址（还没导航上 / 窗口刚建）算「还在」：那时重载一次只是白跑一趟。
+ */
+function sameSite(current, target) {
+  if (!current) return true
+  try {
+    return new URL(current).origin === new URL(target).origin
+  } catch {
+    return false
+  }
 }

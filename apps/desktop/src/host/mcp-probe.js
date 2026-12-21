@@ -1,6 +1,8 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
+import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js'
 import { expandMcpEnv } from '@packages/mica-mcp/config.js'
+import { mcpHttpTransport } from '@packages/mica-mcp/config.js'
 import { DESKTOP_ORIGIN_ENV } from './session-mcp-config.js'
 
 /**
@@ -85,9 +87,10 @@ async function connectHttpTools(config, { timeoutMs, env }) {
       )
     : undefined
   const signal = AbortSignal.timeout(timeoutMs)
-  const transport = new StreamableHTTPClientTransport(new URL(url), {
-    requestInit: headers ? { headers } : undefined
-  })
+  const requestInit = headers ? { headers } : undefined
+  const transport = mcpHttpTransport(config) === 'sse'
+    ? new SSEClientTransport(new URL(url), { requestInit })
+    : new StreamableHTTPClientTransport(new URL(url), { requestInit })
   const client = new Client({ name: 'mica-config-probe', version: '0.1.0' }, { capabilities: {} })
   try {
     await client.connect(transport, { timeout: timeoutMs, signal })

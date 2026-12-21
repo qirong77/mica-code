@@ -88,6 +88,22 @@ export function isFaviconDataUrl(value) {
   return typeof value === 'string' && /^data:image\//i.test(value)
 }
 
+/**
+ * 这一条输入事件说明用户已经在动网页了（点了一下 / 滚了一下），地址栏的下拉该收掉。
+ *
+ * 为什么需要它：网页是盖在顶栏上面的另一个 webContents，点它既不会让顶栏输入框失焦
+ * （Chromium 不跨视图发 blur），WebContents 上也没有 `mouse-down` 这种事件（那个名字
+ * 只有 Tray 有），所以「点到网页就收起」只能在主进程听标签页真正收到的输入事件——
+ * `input-event` 来自 RenderWidgetHost 的 InputEventObserver，真鼠标与 `sendInputEvent`
+ * 走的是同一条路。
+ *
+ * 只认「按下去」与「滚动」：鼠标划过网页不算，用户常常是从列表上滑过去再点回来。
+ */
+export function isPageInteraction(input) {
+  const type = input && typeof input === 'object' ? input.type : ''
+  return type === 'mouseDown' || type === 'pointerDown' || type === 'mouseWheel'
+}
+
 /** 这一次带来的图标优先；没有就沿用同一个地址上一次记下的那个。 */
 function keepFavicon(next, previous) {
   if (isFaviconDataUrl(next)) return next

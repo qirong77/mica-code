@@ -160,6 +160,33 @@ test('a different site gets its own window', () => {
   assert.equal(controller.size, 2)
 })
 
+test('navigates back to the entry when the window left the site', () => {
+  const { controller } = fixture()
+  const win = controller.open('https://example.com/')
+  win.emitReady()
+  // 页面里的跳转把整扇窗带去了别的站点（没有客户端桥的页面点「本机」就是这样）
+  win.webContents.url = 'http://127.0.0.1:8787/'
+  win.close()
+
+  const again = controller.open('https://example.com/')
+
+  // 端到前面的必须还是这条记录指向的站点，而不是页面漂到的那一扇
+  assert.equal(again, win)
+  assert.equal(win.visible, true)
+  assert.deepEqual(win.urls, ['https://example.com/', 'https://example.com/'])
+})
+
+test('does not reload a window that has not loaded a page yet', () => {
+  const { controller } = fixture()
+  const win = controller.open('https://example.com/')
+  // 还没导航上：`getURL()` 是空的，这时不该再补一次重载
+  win.webContents.url = ''
+
+  controller.open('https://example.com/')
+
+  assert.deepEqual(win.urls, ['https://example.com/'])
+})
+
 test('closing hides the window and keeps it until the idle period runs out', () => {
   const { controller, timers, advance } = fixture()
   const win = controller.open('https://example.com/')

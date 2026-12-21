@@ -86,9 +86,12 @@ describe('thinking block visual', () => {
   })
 
   it('styles the thinking body for the main chat only', () => {
+    // 思考块的正文列必须和回复正文重合：外层缩进 + 轨道线 + 内层缩进 = 标记列宽。
+    expect(appCss).toMatch(/--chat-row-marker-width: 18px/)
     expect(css).toMatch(
-      /\.main-chat \.chat-transcript > \.chat-thinking \{[^}]*padding-inline-start: 20px/
+      /\.main-chat \.chat-transcript > \.chat-thinking \{[^}]*padding-inline-start: calc\(\s*var\(--chat-row-marker-width\) - 13px\s*\)/
     )
+    expect(css).toMatch(/\.main-chat \.chat-thinking-main \{[^}]*padding-left: 12px/)
     expect(css).toMatch(
       /\.main-chat \.chat-thinking-body \.chat-turn-log-thinking \{[^}]*font-size: 13px[^}]*line-height: 1\.65/
     )

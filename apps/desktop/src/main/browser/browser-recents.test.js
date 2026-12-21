@@ -5,6 +5,7 @@ import {
   RECENT_MIN_WIDTH,
   RECENT_PAD,
   RECENT_ROW_HEIGHT,
+  isPageInteraction,
   pickFaviconSource,
   pushRecent,
   recentBounds,
@@ -12,6 +13,23 @@ import {
 } from './browser-recents.js'
 
 const at = (n) => 1700000000000 + n
+
+describe('isPageInteraction', () => {
+  it('treats a press or a scroll on the page as "the address bar is done"', () => {
+    expect(isPageInteraction({ type: 'mouseDown' })).toBe(true)
+    expect(isPageInteraction({ type: 'pointerDown' })).toBe(true)
+    expect(isPageInteraction({ type: 'mouseWheel' })).toBe(true)
+  })
+
+  it('ignores motion, key events and empty input', () => {
+    // 鼠标只是从网页上划过（常见于从列表上滑过去再点回来）不该把下拉收掉
+    expect(isPageInteraction({ type: 'mouseMove' })).toBe(false)
+    expect(isPageInteraction({ type: 'mouseUp' })).toBe(false)
+    expect(isPageInteraction({ type: 'keyDown' })).toBe(false)
+    expect(isPageInteraction(undefined)).toBe(false)
+    expect(isPageInteraction({})).toBe(false)
+  })
+})
 
 describe('pushRecent', () => {
   it('keeps the newest first and records the title', () => {

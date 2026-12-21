@@ -144,6 +144,11 @@ export function createRecentWindow({
     if (win.isVisible()) win.hide()
   }
 
+  /** 浮层此刻是不是正摆在用户眼前（顶栏据此判断要不要把编辑状态一起收掉）。 */
+  function isOpen() {
+    return Boolean(win && !win.isDestroyed() && win.isVisible())
+  }
+
   function destroy() {
     pending = null
     ready = false
@@ -156,5 +161,5 @@ export function createRecentWindow({
     target.destroy()
   }
 
-  return { show, hide, destroy, get window() { return win } }
+  return { show, hide, isOpen, destroy, get window() { return win } }
 }

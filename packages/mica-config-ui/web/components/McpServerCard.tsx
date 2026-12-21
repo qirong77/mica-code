@@ -10,12 +10,17 @@ import {
   type McpServerType,
 } from '../mcpDraft.js';
 import type { ConfigWebMcpServer } from '../../src/shared/types.js';
-import { Alert, Button, Segmented, SettingRow, Tag } from './Ui.js';
+import { Alert, Button, Segmented, SettingRow, Switch, Tag } from './Ui.js';
 import { Input, Tag as ArcoTag } from './ArcoSettings.js';
 
 const TYPE_OPTIONS = [
   { value: 'stdio', label: '本地进程' },
   { value: 'http', label: 'HTTP' },
+];
+
+const HTTP_TRANSPORT_OPTIONS = [
+  { value: 'streamable-http', label: 'Streamable HTTP' },
+  { value: 'sse', label: 'SSE' },
 ];
 
 type McpServerCardProps = {
@@ -219,6 +224,18 @@ export function McpServerCard({
           ) : (
             <>
               <SettingRow
+                label="传输方式"
+                hint="优先使用 Streamable HTTP；只有旧版 MCP server 才需要选择 SSE。"
+              >
+                <Segmented
+                  value={fields.transport}
+                  options={HTTP_TRANSPORT_OPTIONS}
+                  ariaLabel={`${entry.name || `第 ${index + 1} 个 server`}的传输方式`}
+                  onChange={(transport) => patch({ transport: transport as typeof fields.transport })}
+                />
+              </SettingRow>
+
+              <SettingRow
                 label="地址"
                 htmlFor={`mcp-url-${index}`}
                 hint="MCP 端点，例如 http://127.0.0.1:8787/plugin/<id>/mcp。"
@@ -249,6 +266,47 @@ export function McpServerCard({
                   onChange={(headers) => patch({ headers })}
                 />
               </SettingRow>
+
+              <SettingRow label="OAuth 登录" hint="需要登录的远程 MCP 会在首次连接时打开浏览器完成 PKCE 授权。">
+                <Switch
+                  checked={fields.oauth}
+                  label="启用 OAuth 2.1"
+                  onChange={(oauth) => patch({ oauth })}
+                />
+              </SettingRow>
+
+              {fields.oauth ? (
+                <>
+                  <SettingRow
+                    label="Scope"
+                    htmlFor={`mcp-oauth-scope-${index}`}
+                    hint="留空时默认请求 mcp:connect；服务端 WWW-Authenticate 返回的 scope 优先。"
+                  >
+                    <Input
+                      id={`mcp-oauth-scope-${index}`}
+                      className="mcp-field-input"
+                      value={fields.oauthScope}
+                      spellCheck={false}
+                      placeholder="mcp:connect"
+                      onChange={(oauthScope) => patch({ oauthScope })}
+                    />
+                  </SettingRow>
+                  <SettingRow
+                    label="客户端元数据 URL"
+                    htmlFor={`mcp-oauth-client-metadata-${index}`}
+                    hint="只有服务端要求 URL-based client ID 时填写。"
+                  >
+                    <Input
+                      id={`mcp-oauth-client-metadata-${index}`}
+                      className="mcp-field-input"
+                      value={fields.oauthClientMetadataUrl}
+                      spellCheck={false}
+                      placeholder="可选"
+                      onChange={(oauthClientMetadataUrl) => patch({ oauthClientMetadataUrl })}
+                    />
+                  </SettingRow>
+                </>
+              ) : null}
             </>
           )}
 

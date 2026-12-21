@@ -35,7 +35,7 @@ import {
 } from './browser-core.js'
 import { chromePageUrl } from './browser-chrome.js'
 import { createRecentWindow } from './browser-recents-window.js'
-import { pickFaviconSource, pushRecent } from './browser-recents.js'
+import { isPageInteraction, pickFaviconSource, pushRecent } from './browser-recents.js'
 import { createLauncherFavicons } from '../launcher-favicon.js'
 import { createIconFetch } from '../icon-fetch.js'
 import {
@@ -449,6 +449,22 @@ export function createBrowserManager({
     record?.recentWindow?.hide()
   }
 
+  /**
+   * 用户已经动手在网页上了（按了一下 / 滚了一下）：收起浮层，并让顶栏把编辑状态
+   * 一起收掉。
+   *
+   * 只 `hide` 不够：顶栏仍认为下拉是开着的，下一次列表或高亮变化会把浮层重新推出来
+   * （比如随后的一次导航刷新了「最近访问」）。而网页点击不会让顶栏输入框失焦，所以
+   * 「失焦即收起」这条规则在网页这一侧根本用不上，只能由主进程发话。
+   */
+  function dismissRecent(record) {
+    const panel = record?.recentWindow
+    if (!panel?.isOpen()) return
+    panel.hide()
+    if (!record.chrome || record.chrome.isDestroyed()) return
+    record.chrome.executeJavaScript('window.__micaChrome.dismiss()').catch(() => {})
+  }
+
   function createBrowser({
     owner = null,
     url = '',
@@ -669,8 +685,12 @@ export function createBrowserManager({
       emit('tab')
     }
 
-    // 用户点到网页上：浮层要收起来（面板不抢焦点，收不到这次点击）
-    contents.on('mouse-down', () => hideRecentWindow(record))
+    // 用户点到网页 / 在网页上滚动：地址栏的下拉必须收起来。网页是盖在顶栏上的另一个
+    // webContents，点它既不会让顶栏输入框失焦，也没有 WebContents 级的 `mouse-down`
+    // 事件——只能听标签页真正收到的输入事件（`input-event`），判断交给 isPageInteraction。
+    contents.on('input-event', (_event, input) => {
+      if (isPageInteraction(input)) dismissRecent(record)
+    })
     contents.on('did-start-loading', () => {
       tab.loading = true
       refresh()

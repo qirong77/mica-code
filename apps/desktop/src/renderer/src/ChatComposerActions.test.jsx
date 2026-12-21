@@ -68,4 +68,14 @@ describe('chat composer icon actions', () => {
     }
     expect(source).toContain('if (shareView || !panel || !item || item.disabled === true) return')
   })
+
+  it('desaturates plugin icon art on disabled menu rows', () => {
+    // 插件图标是整彩 `<img>`，`color: inherit` 传不进去，只能靠滤镜跟着禁用态一起变灰。
+    const css = readFileSync(
+      new URL('../../../../../packages/mica-config-ui/web/arco-settings.css', import.meta.url),
+      'utf8',
+    )
+    expect(css).toContain(".mica-menu-item:is(:disabled, [aria-disabled='true']) .mica-menu-icon img {")
+    expect(css).toMatch(/\.mica-menu-icon img \{\s*filter: grayscale\(1\);\s*opacity:/)
+  })
 })

@@ -77,6 +77,29 @@ await micaMcp.init({ parallel: true, initTimeoutMs: 3000 });
 静默连到别的实例。`command` / `args` / `env` 不展开：那几个值属于子进程自己的语义，
 提前吃掉 `${...}` 会破坏用户想原样传下去的变量。
 
+## 远程 MCP 与 OAuth
+
+HTTP server 默认使用 MCP Streamable HTTP；老的 SSE server 可以显式写 `transport: "sse"`：
+
+```json
+{
+  "mcpServers": {
+    "figma": {
+      "url": "https://mcp.figma.com/mcp",
+      "transport": "streamable-http",
+      "auth": {
+        "type": "oauth",
+        "scope": "mcp:connect"
+      }
+    }
+  }
+}
+```
+
+带 `auth.type: "oauth"` 的 server 使用 authorization-code + PKCE：首次连接时 Mica 打开系统浏览器，接收本机回调并自动重连。OAuth client registration、access token、refresh token 和 PKCE verifier 不写入 `settings://config`，而是保存在 `MICA_HOME/mcp/oauth.json`，文件权限为 `0600`，不会随云端配置同步到别的机器。配置页不会因为被打开而主动拉起 OAuth，真正的授权发生在 app-server 初始化 MCP 时。
+
+旧配置仍兼容：`type: "http"` 默认 Streamable HTTP，`type: "sse"` 可作为 SSE 的旧写法；新配置推荐使用 `transport` 字段。
+
 ## 设计约束
 
 - MCP server 的生命周期由本包统一管理。

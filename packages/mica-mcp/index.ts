@@ -26,4 +26,4 @@ export { buildMcpCatalog } from './catalog.js';
 export type { McpCatalogEntry, McpCatalogInput } from './catalog.js';
 export type { InitMcpOptions } from './service.js';
 export { normalizeMcpServers };
-export type { McpServerConfig, McpHttpServerConfig, McpStdioServerConfig } from './config.js';
+export type { McpServerConfig, McpHttpServerConfig, McpHttpTransport, McpOAuthServerConfig, McpStdioServerConfig } from './config.js';

@@ -742,6 +742,13 @@ html[data-appearance='light'] :where(body.mica-arco-theme, .mica-config-ui) .arc
   color: inherit;
 }
 
+/* 插件图标是整彩 SVG 图片（`<img>`），`color: inherit` 传不进图片里：禁用行只靠文字变淡的话，
+   图标照样鲜艳，整行读起来还是「能点」。禁用时统一去彩压淡，让图标和标签落在同一档灰上。 */
+.mica-menu-item:is(:disabled, [aria-disabled='true']) .mica-menu-icon img {
+  filter: grayscale(1);
+  opacity: 0.5;
+}
+
 .mica-menu .mica-menu-separator {
   height: 1px;
   margin: 4px 0;

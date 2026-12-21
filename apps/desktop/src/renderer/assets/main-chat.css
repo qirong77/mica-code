@@ -62,8 +62,18 @@
 .chat-prompt-rail {
   --rail-left: 4px;
   --rail-handle: 16px;
+  /* 刻痕中心到正文列左缘的距离：轨道跟着居中的正文列走，窗口再宽也不会飘到空白里
+     变成一条孤立的小横线。窄窗放不下时由 `max()` 兜住，仍贴住窗格左缘。 */
+  --rail-gap: 20px;
   position: absolute;
   inset: 0 auto 0 0;
+  left: max(
+    0px,
+    calc(
+      50% - (min(100cqi, var(--session-column)) / 2 - var(--session-gutter)) - var(--rail-gap) -
+        var(--rail-left) - var(--rail-handle) / 2
+    )
+  );
   z-index: 5;
   width: min(440px, 100%);
   pointer-events: none;
@@ -2105,7 +2115,11 @@ html[data-appearance='light']
 .main-chat .chat-transcript > .chat-thinking {
   position: relative;
   padding-block: 5px 2px;
-  padding-inline-start: 20px;
+  /* 正文列必须和回复正文落在同一条线上：外层只留出标记列，扣掉轨道的线宽(1)与
+     内缩(12)之后还剩 5px，轨道与那枚节点因此正好落在 `.chat-message-marker` 的
+     那一列里。写死 20px 时思考块比回复多缩进一格，绿色节点顶到正文列上，左侧
+     就成了三层参差的缩进。 */
+  padding-inline-start: calc(var(--chat-row-marker-width) - 13px);
 }
 
 .main-chat .chat-thinking-main {

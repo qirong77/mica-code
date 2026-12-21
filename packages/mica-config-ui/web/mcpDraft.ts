@@ -20,12 +20,13 @@
  * - **空值即删键**：可选字段留空时不写 `""`，直接删掉键。
  */
 import { isRecord } from '@packages/mica-common/guards.js';
+import type { McpHttpTransport } from '@packages/mica-mcp/index.js';
 
 export const MCP_SERVER_TYPE_VALUES = ['stdio', 'http'] as const;
 export type McpServerType = (typeof MCP_SERVER_TYPE_VALUES)[number];
 
 const STDIO_KEY_ORDER = ['command', 'args', 'env', 'cwd', 'stderr'] as const;
-const HTTP_KEY_ORDER = ['type', 'url', 'headers'] as const;
+const HTTP_KEY_ORDER = ['type', 'transport', 'url', 'headers', 'auth'] as const;
 
 /** 与服务端 `normalizeMcpName` 同一条规则：写进去之前先在页面上拦住。 */
 export const MCP_SERVER_NAME_PATTERN = /^[\p{L}\p{N}][\p{L}\p{N}_.-]*$/u;
@@ -44,6 +45,7 @@ export type McpKeyValue = { key: string; value: string };
 
 export type McpServerFields = {
   type: McpServerType;
+  transport: McpHttpTransport;
   command: string;
   args: string[];
   env: McpKeyValue[];
@@ -51,6 +53,9 @@ export type McpServerFields = {
   stderr: string;
   url: string;
   headers: McpKeyValue[];
+  oauth: boolean;
+  oauthClientMetadataUrl: string;
+  oauthScope: string;
 };
 
 /** `key` 是 `servers.<序号>.<字段>`，页面按它定位到具体输入框。 */
@@ -157,8 +162,10 @@ export function changeMcpServerType(entry: McpServerEntry, type: McpServerType):
 }
 
 export function readMcpServerFields(raw: McpServerDraft, type: McpServerType): McpServerFields {
+  const auth = isRecord(raw.auth) && raw.auth.type === 'oauth' ? raw.auth : undefined;
   return {
     type,
+    transport: raw.transport === 'sse' || raw.type === 'sse' ? 'sse' : 'streamable-http',
     command: text(raw.command),
     args: Array.isArray(raw.args) ? raw.args.filter(isString) : [],
     env: recordPairs(raw.env),
@@ -166,6 +173,9 @@ export function readMcpServerFields(raw: McpServerDraft, type: McpServerType): M
     stderr: text(raw.stderr),
     url: text(raw.url),
     headers: recordPairs(raw.headers),
+    oauth: Boolean(auth),
+    oauthClientMetadataUrl: text(auth?.clientMetadataUrl),
+    oauthScope: text(auth?.scope),
   };
 }
 
@@ -176,7 +186,17 @@ export function writeMcpServerFields(entry: McpServerEntry, fields: McpServerFie
 
   if (fields.type === 'http') {
     setText(raw, 'url', fields.url);
+    if (fields.transport === 'sse') raw.transport = 'sse';
+    else delete raw.transport;
     setRecord(raw, 'headers', fields.headers);
+    if (fields.oauth) {
+      const auth: Record<string, string> = { type: 'oauth' };
+      if (fields.oauthClientMetadataUrl.trim()) auth.clientMetadataUrl = fields.oauthClientMetadataUrl.trim();
+      if (fields.oauthScope.trim()) auth.scope = fields.oauthScope.trim();
+      raw.auth = auth;
+    } else {
+      delete raw.auth;
+    }
     return { ...base, raw };
   }
 
@@ -194,11 +214,19 @@ function validateConfig(raw: McpServerDraft, type: McpServerType, key: string): 
   const issues: McpDraftIssue[] = [];
   if (type === 'http') {
     if (!isNonEmptyText(raw.url)) issues.push({ key: `${key}.url`, message: 'HTTP 地址不能为空' });
-    if (raw.type !== undefined && raw.type !== 'http') {
-      issues.push({ key: `${key}.type`, message: 'HTTP 条目的 type 只能是 http' });
+    if (raw.type !== undefined && raw.type !== 'http' && raw.type !== 'sse') {
+      issues.push({ key: `${key}.type`, message: 'HTTP 条目的 type 只能是 http 或 sse' });
+    }
+    if (raw.transport !== undefined && raw.transport !== 'streamable-http' && raw.transport !== 'sse') {
+      issues.push({ key: `${key}.transport`, message: 'transport 只能是 streamable-http 或 sse' });
     }
     if (raw.headers !== undefined && !isStringRecord(raw.headers)) {
       issues.push({ key: `${key}.headers`, message: '请求头必须是「名称 → 值」的字符串对' });
+    }
+    if (raw.auth !== undefined && !isRecord(raw.auth)) {
+      issues.push({ key: `${key}.auth`, message: '认证配置必须是 JSON 对象' });
+    } else if (isRecord(raw.auth) && raw.auth.type !== 'oauth') {
+      issues.push({ key: `${key}.auth`, message: '认证类型目前只能是 oauth' });
     }
     return issues;
   }
