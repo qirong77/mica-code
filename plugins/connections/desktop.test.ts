@@ -307,7 +307,7 @@ describe('client connections across runtime windows', () => {
     ).toBe(false);
   });
 
-  it('opens an ordinary webpage in a disposable desktop window without probing it', async () => {
+  it('opens an ordinary webpage in its own desktop window without probing it', async () => {
     const client = clientFixture([b]);
     const { render } = await fixture({ current: a, client });
     const input = elements(render()).find((element) => element.props.placeholder?.includes('网页地址'))!;
@@ -326,7 +326,7 @@ describe('client connections across runtime windows', () => {
     expect(client.open).not.toHaveBeenCalled();
   });
 
-  it('opens a probed webpage in a disposable desktop window', async () => {
+  it('opens a probed webpage in its own desktop window', async () => {
     const client = clientFixture([b]);
     client.probe.mockResolvedValueOnce({
       ok: true,
@@ -341,6 +341,24 @@ describe('client connections across runtime windows', () => {
     expect(client.openWindow).toHaveBeenCalledWith('https://127.0.0.1:8788/docs');
     expect(client.open).not.toHaveBeenCalled();
     expect(client.writeData.mock.calls.at(-1)?.[0].peers[0]?.url).toBe('https://127.0.0.1:8788/docs');
+  });
+
+  it('remembers the entry behind a login page instead of the login page itself', async () => {
+    const client = clientFixture([b]);
+    const { render } = await fixture({ current: a, client });
+    const input = elements(render()).find((element) => element.props.placeholder?.includes('网页地址'))!;
+    input.props.onChange('https://mica.example.com/__mica_login?next=%2F%3Fsession%3Done');
+    const button = elements(render()).find(
+      (element) =>
+        typeof element.type !== 'string' && element.type?.name === 'Button' && element.props.children === '连接',
+    )!;
+    button.props.onClick();
+
+    await vi.waitFor(() => expect(client.openWindow).toHaveBeenCalledWith('https://mica.example.com/?session=one'));
+    await vi.waitFor(() =>
+      expect(client.writeData.mock.calls.at(-1)?.[0].peers[0]?.url).toBe('https://mica.example.com/?session=one'),
+    );
+    expect(client.probe).not.toHaveBeenCalled();
   });
 
   it('shows a desktop window opening failure instead of silently closing', async () => {

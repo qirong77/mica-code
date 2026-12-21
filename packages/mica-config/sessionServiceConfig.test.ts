@@ -223,4 +223,36 @@ describe('Session Service selector', () => {
     expect(() => child.initializeSessionServiceConfig()).toThrow(/settings changed/);
   });
 
+  it('detects a mica-server target edit without hot-switching the pinned backend', async () => {
+    const home = configuredHome({ serverUrl: 'https://one.example', machineName: 'Mac' });
+    vi.stubEnv('MICA_HOME', home);
+    vi.stubEnv('MICA_SESSION_SERVICE_URL', undefined);
+    vi.stubEnv('MICA_SESSION_SERVICE_EXPECTED_TARGET', JSON.stringify(['https://one.example', 'Mac']));
+    vi.resetModules();
+    const config = await import('./sessionServiceConfig.js');
+    config.initializeSessionServiceConfig();
+    expect(config.sessionServiceSettingsChanged()).toBe(false);
+
+    writeFileSync(
+      join(home, 'plugin-settings', 'mica-server.json'),
+      JSON.stringify({ serverUrl: 'https://two.example', machineName: 'Mac' }),
+    );
+    expect(config.sessionServiceConfig().url).toBe('https://one.example');
+    expect(config.sessionServiceSettingsChanged()).toBe(true);
+  });
+
+  it('does not treat a startup local fallback as a settings edit', async () => {
+    const home = configuredHome({ serverUrl: 'https://unavailable.example', machineName: 'Mac' });
+    vi.stubEnv('MICA_HOME', home);
+    vi.stubEnv('MICA_SESSION_SERVICE_URL', undefined);
+    vi.stubEnv('MICA_SESSION_SERVICE_EXPECTED_TARGET', undefined);
+    vi.resetModules();
+    const config = await import('./sessionServiceConfig.js');
+    config.initializeSessionServiceConfig();
+    config.fallbackSessionServiceToLocalForThisRun(new Error('offline'));
+
+    expect(config.sessionServiceEnabled()).toBe(false);
+    expect(config.sessionServiceSettingsChanged()).toBe(false);
+  });
+
 });

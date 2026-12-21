@@ -196,10 +196,11 @@ const editorWindows = createEditorWindows({
     logger('main').warn('editor-window', { message: error?.message || String(error) })
 })
 
-/** 普通 URL 窗口独立于主窗口集合，不注入客户端桥，关闭即销毁。 */
+/** 普通 URL 窗口独立于主窗口集合，不注入客户端桥；同一 origin 复用一扇，关闭只是隐藏。 */
 const urlWindows = createUrlWindows({
   BrowserWindow,
   backgroundColor: windowBackgroundColor,
+  isQuitting: () => quitting,
   openExternal: (url) => shell.openExternal(url),
   onError: (error) =>
     logger('main').warn('url-window', {
@@ -1254,7 +1255,7 @@ app.on('will-quit', () => {
   pluginLaunchers = null
   // 编辑器窗口是独立窗口（不是「关闭即隐藏」），退出时一并收掉
   editorWindows.close()
-  // 普通 URL 窗口关闭即销毁，应用退出时也一并收掉。
+  // 普通 URL 窗口是「关闭即隐藏」的，退出时必须显式销毁，否则 app 退不掉。
   urlWindows.close()
   // 受控浏览器窗口是「关闭即隐藏」的，退出时必须显式销毁，否则 app 退不掉
   if (browserHost) void browserHost.close().catch(() => {})

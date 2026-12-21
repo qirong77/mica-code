@@ -124,9 +124,30 @@ export type ConfigWebPerformanceDetails = {
   events: ConfigWebPerfEvent[];
 };
 
+/**
+ * 这份配置的真实落点。
+ *
+ * 页头过去显示 `micaConfig.location`，那个值恒为 `settings://config`——是 Electron 的路由名，
+ * 不是存储位置，回答不了「我改的东西落到哪」。云端模式下配置在账号的 app_settings
+ * （Session Service），本地模式下在本机 SQLite，两者同步语义不同（能否跨机、离线改会不会丢），
+ * 必须让改配置的人看得见。
+ */
+export type ConfigWebSource =
+  | { kind: 'cloud'; url: string; revision: number }
+  | { kind: 'local'; path: string; revision: number };
+
 export type ConfigWebFilePayload = {
   path: string;
   content: string;
+  /** 当前生效的存储位置；配置尚未装载时省略，页头回退到路由名。 */
+  source?: ConfigWebSource;
+  /**
+   * 留在 `~/.mica/config.json` 的旧版配置文件提示。
+   *
+   * 这份 JSON 早已不在读取路径上（配置改存 Session Service / settings.sqlite3），
+   * 但它和真配置同名同格式，人和 agent 都会误以为改它就是改配置。存在就明说它没用了。
+   */
+  legacyNotice?: string;
 };
 
 /**

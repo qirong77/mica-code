@@ -8,6 +8,7 @@ import {
   normalizePeerStore,
   peerRows,
   rememberPeer,
+  resolveGateTarget,
   setPeerNote,
 } from './peers.js';
 
@@ -175,4 +176,35 @@ describe('peerRows', () => {
     expect(rows[0]).toEqual({ url: 'http://10.0.0.2:9102', note: '办公室的 Mac' });
   });
 
+});
+
+describe('resolveGateTarget', () => {
+  it('把门禁页换成它 next 指向的入口', () => {
+    expect(resolveGateTarget('https://mica.example.com/__mica_login?next=/')).toBe('https://mica.example.com/');
+    expect(resolveGateTarget('https://mica.example.com/login?p=1&next=%2F%3Fsession%3Done')).toBe(
+      'https://mica.example.com/?session=one',
+    );
+    expect(resolveGateTarget('https://mica.example.com/auth/return?redirect_uri=/files')).toBe(
+      'https://mica.example.com/files',
+    );
+  });
+
+  it('不像门禁页、或没带可用的站内路径时原样返回', () => {
+    expect(resolveGateTarget('https://www.zhihu.com/question/123?source=home#answer')).toBe(
+      'https://www.zhihu.com/question/123?source=home#answer',
+    );
+    // 登录页但没有 next：目的地就是它自己
+    expect(resolveGateTarget('https://mica.example.com/login')).toBe('https://mica.example.com/login');
+    for (const risky of ['//evil.example/x', 'https://evil.example/', '/../etc', '/a\\b']) {
+      const url = `https://mica.example.com/login?next=${encodeURIComponent(risky)}`;
+      expect(resolveGateTarget(url)).toBe(url);
+    }
+  });
+
+  it('清单里的门禁页地址在读取时收敛成入口，写回后不再出现', () => {
+    const current = store([{ url: 'https://mica.example.com/__mica_login?next=/?session=one', kind: 'web' }]);
+    expect(current.peers).toEqual([{ url: 'https://mica.example.com/?session=one', note: '', kind: 'web' }]);
+    // 同一个站点再记一次不会留下两条（旧的门禁页那条已经被收敛过）
+    expect(rememberPeer(current, 'https://mica.example.com/?session=one', undefined, 'web').peers).toHaveLength(1);
+  });
 });

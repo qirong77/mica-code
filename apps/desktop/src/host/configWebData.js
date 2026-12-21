@@ -9,6 +9,11 @@ import {
   takeHeapSnapshot
 } from './system-checks.js'
 import { clearLogs, readPerformanceSummaryAsync } from './log.js'
+import {
+  SESSION_SERVICE_PLUGIN_ID,
+  sessionServiceSettingsChanged
+} from '@packages/mica-config/sessionServiceConfig.js'
+import { requestRuntimeRestart } from './runtime-restart.js'
 
 /**
  * Desktop adds native capabilities around the same configuration/session
@@ -18,6 +23,26 @@ import { clearLogs, readPerformanceSummaryAsync } from './log.js'
  */
 export const configWebActions = {
   ...sharedActions,
+
+  // Session Service selection is pinned for the lifetime of the runtime so a
+  // live session can never mix local and cloud storage. Desktop can still make
+  // the setting feel live: after the write succeeds, the runtime restarts at a
+  // safe boundary and the Electron shell reloads the page automatically.
+  writePluginSettings: (input) => {
+    const result = sharedActions.writePluginSettings(input)
+    if (input?.id === SESSION_SERVICE_PLUGIN_ID && sessionServiceSettingsChanged()) {
+      requestRuntimeRestart('mica-server 设置已更新')
+    }
+    return result
+  },
+
+  setPluginEnabled: (input) => {
+    const result = sharedActions.setPluginEnabled(input)
+    if (input?.id === SESSION_SERVICE_PLUGIN_ID && sessionServiceSettingsChanged()) {
+      requestRuntimeRestart('mica-server 插件状态已更新')
+    }
+    return result
+  },
 
   runPluginAction: (input) =>
     runPluginActionProcess(

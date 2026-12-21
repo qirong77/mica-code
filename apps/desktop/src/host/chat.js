@@ -2023,8 +2023,20 @@ export function describeChatHosts() {
  */
 export function countBusyChatHosts() {
   let busy = 0
-  for (const run of runs.values()) {
-    if (run.running || run.maintenance || run.aborting) busy += 1
+  for (const [id, run] of runs) {
+    // A cloud host that is still negotiating capabilities is also unsafe to
+    // tear down during a storage-target restart: the client would otherwise
+    // see the same opaque "chat host exited" error as a failed turn.
+    // Queued input is included too; disposeAllChatRuns clears the in-memory
+    // queue, so restarting while it exists would silently lose a user message.
+    if (
+      run.running ||
+      run.maintenance ||
+      run.aborting ||
+      run.handshaking ||
+      allQueuedItems(id, run).length > 0
+    )
+      busy += 1
   }
   return busy
 }

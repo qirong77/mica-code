@@ -63,7 +63,7 @@
 
 - 外壳不注册通用业务 IPC；页面始终通过 HTTP + SSE 访问运行时。主进程只保留三项业务例外：受控浏览器、终端控制、系统检查（TCC 权限状态只属于有 app 身份的那个进程，运行时进程拿不到）。
 - 与当前运行时无关的**客户端能力**由 `src/preload/index.js` 的隔离桥 `window.micaClient` 提供：本机插件数据、客户端探活、窗口切换与 Local 返回。只在主应用运行时窗口装载 preload，只暴露固定方法；`main/client-context.js` 的 `mica:client-context` 处理器每次核对 sender 是已登记窗口的 webContents、senderFrame 精确等于该窗口 mainFrame，且外壳认可的入口、frame 和窗口当前 URL 的 HTTP(S) origin 一致（重定向不扩大授权）。受控浏览器、iframe、未登记窗口没有权限。数据只开放本机随包清单显式声明 `desktop.clientData: true` 且未停用的插件，复用 `host/plugin-data-store.js` 的版本比较和原子写；不接受路径、任意 channel 或运行时地址。页面通过实际 bridge 检测能力，不根据 Electron UA 猜测；旧 `mica-client:` fetch 协议不再支持，客户端操作不依赖 CSP、CORS 或 referrer。
-- 插件可以通过 `client.openWindow(url)` 创建普通 URL 窗口（`main/url-window.js`）：每次新建，不隐藏原窗口、不复用，不加入主窗口集合，不注入 preload，关闭即销毁；只接受 HTTP(S)，页面自行发起的弹窗交给系统浏览器。Connections 的打开动作使用它，Web 宿主继续开新标签页。
+- 插件可以通过 `client.openWindow(url)` 创建普通 URL 窗口（`main/url-window.js`）：同一 origin 只留一扇窗，再次打开只是端到前面（同一入口不重载，换地址才导航），不加入主窗口集合，不注入 preload；点关闭只是隐藏（`close` 被拦下改 `hide`），默认 4 小时没人再打开才真正销毁（`window-retention.js` 的 `URL_WINDOW_RETENTION_MS`），应用退出时统一收掉。cookie 与 localStorage 在 app 默认 profile 里，保活留下来的是没落盘的那部分页面现场。只接受 HTTP(S)，页面自行发起的弹窗交给系统浏览器。Connections 的打开动作使用它，Web 宿主继续开新标签页。
 - 运行时构建保持 `ssr.noExternal: true`，只 external Node 内置模块与 node-pty。新增依赖后跑 `npm run build:server && npm test`。
 - `package.json` 的 `dependencies` 只放主进程/运行时真正 require 的包；renderer 依赖全部归 `devDependencies`。
 - `electron.vite.config.mjs` 的 `resolve.dedupe: ['react', 'react-dom']` 不能删。
@@ -108,7 +108,7 @@
 
 - 插件面板动作可用 `composePrefix: true` 在草稿前插入一次 `compose` 命令及空格。`mica/turn/input` 不复用上一轮的 `clientMessageId`。宿主在轮次开始和结束时失效该节点的视图缓存，快捷栏随运行态重新读取动态面板，运行中可见摘要卡每 5 秒刷新。隐藏页仍不轮询。
 
-- Desktop 运行时在装载配置前固定共享 Session Service 选择；侧栏、Stats、会话动作和渲染层的 `cloudSessions` 能力都用这一份。未配置服务时使用本机 SQLite；装载配置阶段插件里的远程登记或请求失败时，本次进程改选本地 SQLite 并在 `runtime-*.jsonl` 记一条 `session-service-fallback`（页面上看不出差别，云端会话不出现先看这一条），派生的 Mica CLI 收到显式空 `MICA_SESSION_SERVICE_URL` 与同一条本地目标，否则子进程会从插件设置重新读回远程地址、目标校验失败连 agent 都起不来。装载完成后的云请求失败仍不读本地副本；更改后需重启。
+- Desktop 运行时在装载配置前固定共享 Session Service 选择；侧栏、Stats、会话动作和渲染层的 `cloudSessions` 能力都用这一份。未配置服务时使用本机 SQLite；装载配置阶段插件里的远程登记或请求失败时，本次进程改选本地 SQLite 并在 `runtime-*.jsonl` 记一条 `session-service-fallback`（页面上看不出差别，云端会话不出现先看这一条），派生的 Mica CLI 收到显式空 `MICA_SESSION_SERVICE_URL` 与同一条本地目标，否则子进程会从插件设置重新读回远程地址、目标校验失败连 agent 都起不来。装载完成后的云请求失败仍不读本地副本；保存 `mica-server` 地址或机器名后，Desktop 会在当前轮结束且宿主空闲时自动重启运行时并重载页面，其他进程仍按启动时固定目标运行。
 - chat run 按 nodeId 存于 `host/chat.js`，由它管理宿主选择、turn 与队列。`chat-host-ipc.js` 将输入信号、后台任务、子代理与会话能力/插件设置转发给常驻宿主。会话统一经 `chat-session-read.js` 的数据协议读取，本地 SQLite 与云端 Session Service 由 `packages/mica-session` 选择；模型目录与角色命令在 `chat-commands.js`。压缩由会话宿主里的 `session-compact` 插件调用统一数据协议，不在 Electron host 另开本地/云端分支。请求级发送错误走 `chat:queue-error`，回滚乐观消息并恢复草稿。host 进程在应答 `turn/start` 之前就退出时走同一条路径（`chat-host-requests.js` 结算未应答请求）：那一轮从未跑过，气泡必须撤回，否则消息看起来已发送、会话里却不存在，双击编辑只会得到「找不到要编辑的消息」。角色只由 `chat:start` 的 composer `role` 决定何时替换空闲宿主：面板/能力读取不带显式角色时直接复用活着的宿主，`withCloudWorkspace` 补的 `sessionRole`（草稿会话恒为占位 `default`）只用于首次起宿主的角色选择，不能拿来拆掉正在握手的角色宿主（否则正在等 `initialize` 的 `chat:start` 会收到「chat host 已关闭」）；主动换宿主不记启动失败退避。
 - 常驻宿主预热：渲染层每换到一个节点调一次 `chat:warm`，宿主侧只保证「App 开着就至少有一个宿主」（`chat-warm.js` 的 `resolveWarmAction`，已有活着的宿主就跳过，切页签不会各自养一个进程）。插件只载在会话宿主里，而宿主是按需 spawn 的——没有预热时重启桌面端后不发消息就没有宿主，手机桥停摆，手机端显示「暂时不可用」。
 - 宿主启动按 session id 做 single-flight（草稿按 node id）：并发插件面板、能力查询和预热只能共用一个、一直持有到云端 `initialize` 完成的 spawn Promise；同会话换了页签也复用活宿主。云端冷启动给 `initialize` 120 秒，避免大会话恢复在旧的 30 秒边界被误杀；失败会精确杀掉该子进程并按 5/10/20/40/60 秒退避。全部存活宿主有硬上限（默认 20，`MICA_CHAT_MAX_HOSTS` 可调），它只挡进程泄漏、不是并发会话的产品限制；超过时拒绝继续启动，不允许用进程泄漏换重试。

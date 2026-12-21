@@ -58,4 +58,14 @@ describe('chat composer icon actions', () => {
     }
     expect(composer).toContain('<MenuList')
   })
+
+  it('disables session settings, roles, and plugin panels in share view', () => {
+    const menu = [...composer.matchAll(/<MenuItem\b[\s\S]*?<\/MenuItem>/g)].map(([item]) => item)
+    expect(menu[1]).toContain('disabled={shareView}')
+    expect(menu[2]).toContain('disabled={shareView || roleLocked}')
+    for (const panel of menu.slice(3, 5)) {
+      expect(panel).toContain('disabled={shareView}')
+    }
+    expect(source).toContain('if (shareView || !panel || !item || item.disabled === true) return')
+  })
 })

@@ -227,8 +227,9 @@ macOS 浮窗只取键盘焦点、不连带唤起主应用；原生窗口策略�
 
 原生桌面另提供 `api.currentTarget()`（完整页面入口）与 `api.client`：
 `context()` 返回 `{ localHost }`（客户端实际本机页面地址），`readData/writeData` 访问本机插件数据，
-`probe/open/local` 分别从客户端探活、复用或打开目标窗口、聚焦原本机窗口；`openWindow(url)` 每次新建
-一个只加载 HTTP(S) URL 的普通窗口，关闭即销毁，不注入客户端桥。清单 `desktop.clientData: true`
+`probe/open/local` 分别从客户端探活、复用或打开目标窗口、聚焦原本机窗口；`openWindow(url)` 打开
+一个只加载 HTTP(S) URL 的普通窗口（同一 origin 复用一扇、关闭只是隐藏、4 小时不用才销毁），
+不注入客户端桥。清单 `desktop.clientData: true`
 显式开放插件的本机数据；宿主按本机随包清单及启停状态授权，不信任远端页面声明。
 这组能力由外壳隔离的 `window.micaClient` 原生桥提供，以实际桥是否存在检测能力，浏览器里 `client` 为 null；原有 `readData/writeData/access`
 仍属于页面所在运行时。Connections 在有桥的主应用窗口用客户端清单，普通 URL 窗口没有桥、使用页面所在运行时的清单；远程访问策略始终用当前运行时，不能整体替换 transport。

@@ -758,7 +758,7 @@ export function summary(api) { return api.currentHost() } // 可选：入口行�
 - 客户端能力：`currentTarget()` 返回完整页面入口，`currentHost()` 返回 origin，`client` 在普通浏览器为 null；
   原生桌面提供 `client.context()` → `{ localHost }`、`client.probe(address)`、`client.open(url)`
   （切到那台运行时的窗口：已开着的直接换显示、页面不重载，没开过的才新开）、
-  `client.openWindow(url)`（每次创建普通独立窗口，加载 HTTP(S) URL；关闭即销毁，不注入客户端桥）、
+  `client.openWindow(url)`（普通独立窗口，加载 HTTP(S) URL；同一 origin 复用一扇，关闭只是隐藏、4 小时不用才销毁，不注入客户端桥）、
   `client.local()`（切回本机窗口），
   以及 `client.readData/writeData`（本机同一份插件数据，
   读取版本及写入 `expectedVersion` 与下述数据 API 相同）。数据访问要求本机随包清单声明

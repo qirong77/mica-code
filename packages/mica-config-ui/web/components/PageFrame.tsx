@@ -4,7 +4,12 @@ type PageFrameProps = {
   title: string;
   /** 一页一句话的说明：放在标题下面，回答「这一页管什么」。 */
   description?: string;
-  path?: string;
+  /**
+   * 位置行。给字符串时它就是位置本身；给对象时 `title` 用作悬浮提示——
+   * 页头只放得下一行，完整说明（例如这份配置存在云端还是本机、第几个 revision）
+   * 应该留在悬浮里，而不是挤掉标题。
+   */
+  path?: string | { value: string; title?: string };
   actions?: ReactNode;
   children: ReactNode;
   immersive?: boolean;
@@ -26,7 +31,13 @@ export function PageFrame({ title, description, path, actions, children, immersi
           {/* 标题与位置行同排：位置是标题的注脚，不是独立一行。 */}
           <div className="page-head-title">
             <h1>{title}</h1>
-            {path ? <PagePath value={path} /> : null}
+            {path ? (
+              typeof path === 'string' ? (
+                <PagePath value={path} />
+              ) : (
+                <PagePath value={path.value} title={path.title} />
+              )
+            ) : null}
           </div>
           {description ? <p className="page-description">{description}</p> : null}
         </div>
@@ -45,11 +56,12 @@ export function PageFrame({ title, description, path, actions, children, immersi
  * 而且真正有用的只有末尾那段。这里按「…/末三级/文件名」收拢，完整路径留在 title 里。
  * 文档定位串和服务地址原样显示，只继承淡色。
  */
-function PagePath({ value }: { value: string }) {
+function PagePath({ value, title }: { value: string; title?: string }) {
+  const hover = title ?? value;
   const separator = Math.max(value.lastIndexOf('/'), value.lastIndexOf('\\'));
   if (value.includes('://') || separator < 0 || separator === value.length - 1) {
     return (
-      <p className="page-path" title={value}>
+      <p className="page-path" title={hover}>
         <span className="page-path-text">{value}</span>
       </p>
     );
@@ -58,7 +70,7 @@ function PagePath({ value }: { value: string }) {
   const dir = value.slice(0, separator + 1);
   const base = value.slice(separator + 1);
   return (
-    <p className="page-path" title={value}>
+    <p className="page-path" title={hover}>
       <span className="page-path-dir">{compactDir(dir)}</span>
       <span className="page-path-file">{base}</span>
     </p>

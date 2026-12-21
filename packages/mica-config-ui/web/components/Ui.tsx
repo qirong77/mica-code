@@ -137,8 +137,9 @@ export function Segmented({
   );
 }
 
-export function Alert({ message }: { message: string }) {
-  return <ArcoAlert className="ui-alert" type="error" content={message} role="alert" />;
+/** 页面级提示。默认按错误处理；「能继续用但要知道」的情况用 warning。 */
+export function Alert({ message, type = 'error' }: { message: string; type?: 'error' | 'warning' | 'info' }) {
+  return <ArcoAlert className="ui-alert" type={type} content={message} role="alert" />;
 }
 
 /** 自动保存的状态角标：只在写盘中和刚写完这两个瞬间出现，平时不占位。 */

@@ -28,6 +28,45 @@ export const MAX_PEER_NOTE_LENGTH = 40;
 export type PeerEntry = { url: string; note: string; kind?: 'web' };
 export type PeerStore = { version: number; peers: PeerEntry[] };
 
+/**
+ * 门禁页（登录 / 口令页）通常不是目的地：它 `next` 指向的那条路径才是。
+ *
+ * 连一台开了访问门禁的机器时，第一屏往往是它自己的登录页。把那张页面记进清单，之后每次
+ * 点它都只会再要一次口令——明明 cookie 还在，静态登录页也不会替你跳走。所以清单里的网页
+ * 地址一律先过这里：认得出来就把地址换成它背后的入口，认不出来原样返回。
+ *
+ * 只认「路径像登录页 + 带一个站内绝对路径的参数」这一种形状，不做通用跳转：猜错的代价是
+ * 把用户送到他没要求的页面。
+ */
+const GATE_PATH = /(?:^|[/_.-])(?:login|log-in|signin|sign-in|auth|sso|access|passport)(?:[/_.-]|$)/i;
+const GATE_TARGET_PARAM =
+  /^(?:next|redirect|redirect_uri|redirect_url|return|return_to|returnto|returnurl|continue|goto)$/i;
+
+export function resolveGateTarget(value: unknown): string | null {
+  const entry = normalizeEntryAddress(value);
+  if (!entry) return null;
+  let url: URL;
+  try {
+    url = new URL(entry);
+  } catch {
+    return null;
+  }
+  if (!GATE_PATH.test(url.pathname)) return entry;
+  for (const [name, raw] of url.searchParams) {
+    if (!GATE_TARGET_PARAM.test(name)) continue;
+    const target = raw.trim();
+    // 只接站内绝对路径：`//evil.example` 是协议相对地址，`..` 能跳出站点。
+    if (!target.startsWith('/') || target.startsWith('//')) continue;
+    if (target.includes('\\') || target.includes('..')) continue;
+    try {
+      return new URL(target, url.origin).href;
+    } catch {
+      continue;
+    }
+  }
+  return entry;
+}
+
 export function emptyPeerStore(): PeerStore {
   return { version: PEER_STORE_VERSION, peers: [] };
 }
@@ -135,9 +174,9 @@ export function peerRows(current: unknown, store: PeerStore, localHost?: string)
 
 function asPeerEntry(value: unknown): PeerEntry | null {
   if (!isRecord(value)) return null;
-  // 普通网页保留完整入口；直连运行时补 8787 并丢掉路径。
+  // 普通网页保留完整入口（门禁页换成它背后的入口）；直连运行时补 8787 并丢掉路径。
   const web = value.kind === 'web';
-  const url = web ? normalizeEntryAddress(value.url) : normalizeRuntimeAddress(value.url);
+  const url = web ? resolveGateTarget(value.url) : normalizeRuntimeAddress(value.url);
   if (!url) return null;
   const kind = web ? 'web' : undefined;
   return { url, note: normalizePeerNote(value.note), ...(kind ? { kind } : {}) };

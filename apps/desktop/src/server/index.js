@@ -40,13 +40,17 @@ import { loadConfigWithSessionServiceFallback } from '@packages/mica-config/conf
 import {
   initializeSessionServiceConfig,
   SESSION_SERVICE_RECOVERY,
+  SESSION_SERVICE_PLUGIN_ID,
+  sessionServiceSettingsChanged,
   sessionServiceFallbackMessage
 } from '@packages/mica-config/sessionServiceConfig.js'
+import { resolvePluginSettingsPath } from '@packages/mica-plugin/PluginSettings.js'
 import { createNotifyServer } from '../host/notifyServer.js'
 import { disposeAllTerminals, registerTerminalIpc, setNotifyServer } from '../host/terminals.js'
 import {
   describeChatHosts,
   disposeAllChatRuns,
+  countBusyChatHosts,
   registerChatIpc,
   runPluginSession,
   setChatNotifyServer
@@ -143,6 +147,7 @@ import { sendJson } from './json-response.js'
 import { MIME_TYPES, serveStatic } from './static-response.js'
 import { installNodeNetworkProxyFetch } from '../host/node-network-proxy.js'
 import { readNetworkProxySettings } from '@packages/mica-config/networkProxyStore.js'
+import { requestRuntimeRestart, setRuntimeRestartHandler } from '../host/runtime-restart.js'
 
 // Node 22 的内置 fetch 不认系统代理也不支持 per-request 代理参数：注册 undici 的 ProxyAgent
 // 实现；本机代理设置同步读，赶在启动后的第一份配置/会话请求之前生效（关闭代理时等同原生 fetch）。
@@ -779,6 +784,19 @@ export async function startDesktopServer(options = {}) {
   }
   const home = resolveMicaHome()
   const pluginStatePath = join(home, 'plugins-state.json')
+  const sessionServiceSettingsPaths = [
+    resolvePluginSettingsPath(SESSION_SERVICE_PLUGIN_ID, home),
+    pluginStatePath
+  ]
+  const onSessionServiceSettingsFileChange = () => {
+    if (!sessionServiceSettingsChanged()) return
+    requestRuntimeRestart('mica-server 设置文件已变化')
+  }
+  for (const path of sessionServiceSettingsPaths) {
+    // The settings page normally requests the restart directly. This watcher
+    // also covers the standalone config-web worker and edits made by scripts.
+    watchFile(path, { interval: 400, persistent: false }, onSessionServiceSettingsFileChange)
+  }
   let disabledPlugins = readDisabledPluginIds({
     path: pluginStatePath,
     defaultDisabled: officialDefaultDisabledPluginIds
@@ -991,6 +1009,8 @@ export async function startDesktopServer(options = {}) {
     stopTerminalControl()
     stopNotifyBridge()
     unwatchFile(pluginStatePath, syncPluginRuntimes)
+    for (const path of sessionServiceSettingsPaths)
+      unwatchFile(path, onSessionServiceSettingsFileChange)
     setPluginMcpCatalog()
     await Promise.all([
       pluginMcpRuntime.close(),
@@ -1223,6 +1243,48 @@ async function main() {
     )
   }
   const options = parseArgs(process.argv.slice(2))
+  let closing = false
+  let requestShutdown = null
+  let pendingRestartReason = ''
+  let restartTimer = null
+  let restartScheduled = false
+
+  const tryRestartRuntime = () => {
+    restartTimer = null
+    if (closing || !restartScheduled) return
+    // If the user changed the value back before the runtime became idle, the
+    // pinned target is already the desired one and no restart is needed.
+    if (!sessionServiceSettingsChanged()) {
+      restartScheduled = false
+      pendingRestartReason = ''
+      return
+    }
+    if (!requestShutdown || countBusyChatHosts() > 0) {
+      restartTimer = setTimeout(tryRestartRuntime, 500)
+      restartTimer.unref?.()
+      return
+    }
+    const reason = pendingRestartReason || 'Session Service 设置已更新'
+    pendingRestartReason = ''
+    runtimeLog.info('session-service-restart', { reason })
+    requestShutdown(reason)
+  }
+
+  const stopRuntimeRestartHandler = setRuntimeRestartHandler((reason) => {
+    if (process.env.MICA_DESKTOP_EXIT_ON_STDIN_CLOSE !== '1') return false
+    if (closing) return true
+    restartScheduled = true
+    pendingRestartReason =
+      typeof reason === 'string' && reason.trim() ? reason.trim() : 'Session Service 设置已更新'
+    // Let the current config request finish its HTTP response before closing
+    // the runtime. The Electron shell will then reload the same page after the
+    // replacement runtime reports ready.
+    if (!restartTimer) {
+      restartTimer = setTimeout(tryRestartRuntime, 100)
+      restartTimer.unref?.()
+    }
+    return true
+  })
   const running = await startDesktopServer(options)
   runtimeLog.info('ready', {
     port: running.port,
@@ -1255,16 +1317,21 @@ async function main() {
     console.log(`[mica-desktop] 公网地址: ${process.env.MICA_DESKTOP_PUBLIC_URL}`)
   console.log(`[mica-desktop] renderer 目录: ${running.rendererRoot}`)
 
-  let closing = false
   const shutdown = async (signal) => {
     if (closing) return
     closing = true
+    if (restartTimer) clearTimeout(restartTimer)
+    stopRuntimeRestartHandler()
     console.log(`\n[mica-desktop] 收到 ${signal}，正在关闭…`)
     runtimeLog.info('shutdown', { signal })
     flushLogs()
     await running.close()
     process.exit(0)
   }
+  requestShutdown = (reason) => {
+    void shutdown(`Session Service 配置变化：${reason}`)
+  }
+  if (restartScheduled) tryRestartRuntime()
 
   // 运行时的内存采样。占用大头在每个 app-server 自己的进程里（它们各自上报一条），
   // 这一条补的是「父进程 + 一共挂了几个宿主」，用来判断增长是宿主变多还是单个宿主在涨。

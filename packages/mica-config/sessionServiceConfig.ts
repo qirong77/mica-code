@@ -32,6 +32,11 @@ type SessionServiceConfig = Readonly<
 >;
 const LOCAL: SessionServiceConfig = Object.freeze({ url: '', token: '' });
 let startupConfig: SessionServiceConfig | undefined;
+// Keep the target selected at process startup separate from `startupConfig`.
+// A failed remote startup may intentionally replace the effective config with
+// LOCAL for this process, but an unchanged mica-server file must not look like
+// a settings edit just because of that fallback.
+let startupRequestedTarget: string | undefined;
 let localFallback: SessionServiceLocalFallback | undefined;
 
 /** Resolve bootstrap settings without loading the plugin or the settings database. */
@@ -72,7 +77,7 @@ export function resolveSessionServiceConfig(): SessionServiceConfig {
   }
 }
 
-/** Pin the backend before a host loads settings or opens sessions. Changes take effect on restart. */
+/** Pin the backend before a host loads settings or opens sessions. Changes take effect after restart. */
 export function initializeSessionServiceConfig(): void {
   if (startupConfig) return;
   const config = resolveSessionServiceConfig();
@@ -80,10 +85,31 @@ export function initializeSessionServiceConfig(): void {
   if (expected !== undefined && expected !== serviceTarget(config))
     throw new Error('Session Service settings changed; restart the parent Mica process before opening sessions');
   startupConfig = Object.freeze(config);
+  startupRequestedTarget = serviceTarget(config);
 }
 
 export function sessionServiceConfig(): SessionServiceConfig {
   return startupConfig ?? resolveSessionServiceConfig();
+}
+
+/**
+ * Whether the persisted mica-server target drifted after this process pinned
+ * its storage backend. The desktop runtime uses this as a restart signal; it
+ * never hot-switches a live process between local and cloud storage.
+ */
+export function sessionServiceSettingsChanged(): boolean {
+  // An explicit URL is owned by the caller (CI / scripts / operations) and is
+  // deliberately not controlled by the mica-server plugin file.
+  if (process.env.MICA_SESSION_SERVICE_URL !== undefined) return false;
+  const pinned = startupRequestedTarget ?? serviceTarget(sessionServiceConfig());
+  try {
+    return serviceTarget(resolveSessionServiceConfig()) !== pinned;
+  } catch {
+    // A manually edited or partially-written settings file is also a change.
+    // Restarting lets the normal startup validation expose the actionable
+    // error instead of leaving an old chat host around with an opaque exit.
+    return true;
+  }
 }
 
 export function sessionServiceEnabled(): boolean {

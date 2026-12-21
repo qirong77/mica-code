@@ -4354,6 +4354,7 @@ export function ChatView({
   onShareSession
 }) {
   const chat = window.mica.chat
+  const shareView = window.mica?.shareView === true
   const pageVisible = usePageVisible(visible)
 
   // 别的机器创建的会话：这里只显示归属并禁用输入，不提供切换（切换还没做）。
@@ -7088,6 +7089,7 @@ export function ChatView({
 
   const openPicker = useCallback(
     (kind) => {
+      if (shareView && kind === 'role') return
       if (running) {
         appendNotice('当前 turn 仍在运行，请完成或停止后再切换')
         return
@@ -7166,7 +7168,17 @@ export function ChatView({
           )
         })
     },
-    [appendNotice, modelCatalogRef, picker?.kind, rememberModelCatalog, running, roleLocked, activeRole, nodeId]
+    [
+      appendNotice,
+      modelCatalogRef,
+      picker?.kind,
+      rememberModelCatalog,
+      running,
+      roleLocked,
+      activeRole,
+      nodeId,
+      shareView
+    ]
   )
 
   /** 换模型时收起不再适用的档位 override，返回被丢掉的档位（用于提示）。 */
@@ -8021,7 +8033,7 @@ export function ChatView({
 
   /** 「+」菜单二级菜单的一行：执行它的动作；默认成功后把这个插件的侧栏打开看结果，动作回 `openPanel: false` 时只执行不弹侧栏。 */
   const runMoreSubmenuItem = async (panel, item) => {
-    if (!panel || !item || item.disabled === true) return
+    if (shareView || !panel || !item || item.disabled === true) return
     closeMoreSubmenu()
     closeMore()
     const result = await runPanelEntryAction(panel, item.action, item.key)
@@ -9076,7 +9088,8 @@ export function ChatView({
           key: value,
           label,
           hint: detail,
-          selected: value === activeRole
+          selected: value === activeRole,
+          disabled: shareView
         })),
         loading: picker.loading,
         error: picker.error,
@@ -9668,7 +9681,10 @@ export function ChatView({
                           <MenuItem
                             icon={<IconAdjustments size={15} />}
                             className="mica-picker-row"
+                            disabled={shareView}
+                            title={shareView ? '分享链接中不能调整会话设置' : undefined}
                             onClick={() => {
+                              if (shareView) return
                               closeMore()
                               setSettingsSection('capabilities')
                             }}
@@ -9678,9 +9694,16 @@ export function ChatView({
                           <MenuItem
                             icon={<PluginIcon name="mascot-role-switch" variant="brand" size={16} />}
                             className="mica-picker-row"
-                            disabled={roleLocked}
-                            title={roleLocked ? `角色已确定为「${activeRole}」，本会话内不能更改` : undefined}
+                            disabled={shareView || roleLocked}
+                            title={
+                              shareView
+                                ? '分享链接中不能切换角色'
+                                : roleLocked
+                                  ? `角色已确定为「${activeRole}」，本会话内不能更改`
+                                  : undefined
+                            }
                             onClick={() => {
+                              if (shareView) return
                               closeMore()
                               openPicker('role')
                             }}
@@ -9703,7 +9726,7 @@ export function ChatView({
                                   key={`panel-${panel.id}`}
                                   className="chat-composer-submenu-anchor"
                                   onPointerEnter={(event) => {
-                                    if (isMobile || event.pointerType === 'touch') return
+                                    if (shareView || isMobile || event.pointerType === 'touch') return
                                     scheduleMoreSubmenu(
                                       panel,
                                       event.currentTarget.firstElementChild || event.currentTarget
@@ -9717,9 +9740,12 @@ export function ChatView({
                                   <MenuItem
                                     icon={<PluginIcon name={panel.icon} variant="brand" size={16} />}
                                     className="mica-picker-row"
+                                    disabled={shareView}
+                                    title={shareView ? '分享链接中不能打开插件面板' : undefined}
                                     aria-haspopup="menu"
                                     aria-expanded={moreSubmenu?.panelId === panel.id}
                                     onClick={(event) => {
+                                      if (shareView) return
                                       event.stopPropagation()
                                       // 悬停已经把它展开了：点击只保持展开，不再切换关闭（移开指针自己会收）。
                                       if (moreSubmenu?.panelId === panel.id) return
@@ -9739,7 +9765,10 @@ export function ChatView({
                                   key={`panel-${panel.id}`}
                                   icon={<PluginIcon name={panel.icon} variant="brand" size={16} />}
                                   className="mica-picker-row"
+                                  disabled={shareView}
+                                  title={shareView ? '分享链接中不能打开插件面板' : undefined}
                                   onClick={() => {
+                                    if (shareView) return
                                     closeMore()
                                     // 入口自己就是一个动作时不打开抽屉（「手机访问」只弹二维码）。
                                     if (panel.openAction) {

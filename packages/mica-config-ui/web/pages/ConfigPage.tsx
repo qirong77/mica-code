@@ -22,7 +22,7 @@ import {
   type ConfigDraft,
   type ProviderDraft,
 } from '../configDraft.js';
-import type { ConfigWebFilePayload } from '../../src/shared/types.js';
+import type { ConfigWebFilePayload, ConfigWebSource } from '../../src/shared/types.js';
 import { useAutoSave } from '../useAutoSave.js';
 import { filterSelectOptions } from '../components/selectMenuModel.js';
 
@@ -44,6 +44,10 @@ export function ConfigPage() {
   /** 整份 JSON 编辑：表单与编辑器是同一页的两种形态，切换不丢内容。 */
   const [jsonMode, setJsonMode] = useState(false);
   const [path, setPath] = useState('');
+  /** 这份配置实际存在哪：云端账号或本机 SQLite。 */
+  const [source, setSource] = useState<ConfigWebSource | null>(null);
+  /** `~/.mica/config.json` 这类旧文件还在时给出的提示。 */
+  const [legacyNotice, setLegacyNotice] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<ReadonlySet<number>>(() => new Set());
@@ -153,6 +157,8 @@ export function ConfigPage() {
     try {
       const payload = await readConfigFile();
       setPath(payload.path ?? '');
+      setSource(payload.source ?? null);
+      setLegacyNotice(payload.legacyNotice ?? '');
       applyContent(payload.content);
     } catch (loadError) {
       setError(formatError(loadError));
@@ -183,11 +189,23 @@ export function ConfigPage() {
       : []),
   ];
 
+  /**
+   * 页头位置行显示真实落点，而不是 `settings://config` 那个路由名。
+   *
+   * 云端给 URL、本机给 SQLite 路径，`PagePath` 会分别按「服务地址」和「长路径」两种方式
+   * 收拢；完整说明（含 revision）放在悬浮提示里，页头只留一行。
+   */
+  const sourcePath = source
+    ? source.kind === 'cloud'
+      ? { value: source.url, title: `云端账号配置（Session Service）· revision ${source.revision}` }
+      : { value: source.path, title: `本机 SQLite · revision ${source.revision}` }
+    : undefined;
+
   return (
     <PageFrame
       title="配置"
       description="服务商、模型列表与新会话的默认模型"
-      path={path || undefined}
+      path={sourcePath ?? (path || undefined)}
       actions={
         <div className="toolbar">
           <SaveStatus saving={autoSave.saving} saved={autoSave.status === 'saved'} />
@@ -208,6 +226,7 @@ export function ConfigPage() {
     >
       <div className={`config-page${jsonMode ? ' is-json' : ''}`}>
         {error ? <Alert message={error} /> : null}
+        {legacyNotice ? <Alert message={legacyNotice} type="warning" /> : null}
         {autoSave.error ? <Alert message={autoSave.error} /> : null}
         {jsonError ? <Alert message={`JSON 无法解析，改好之前不会写盘：${jsonError}`} /> : null}
         {issues.length > 0 ? <Alert message={`还有 ${issues.length} 处需要修正：${issues[0].message}`} /> : null}

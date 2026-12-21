@@ -7,7 +7,16 @@ import {
   normalizeEntryAddress,
   runtimeLabel,
 } from '@packages/mica-web-shared/index.js';
-import { MAX_PEER_NOTE_LENGTH, emptyPeerStore, findPeer, peerRows, rememberPeer, samePeer, setPeerNote } from './peers';
+import {
+  MAX_PEER_NOTE_LENGTH,
+  emptyPeerStore,
+  findPeer,
+  peerRows,
+  rememberPeer,
+  resolveGateTarget,
+  samePeer,
+  setPeerNote,
+} from './peers';
 import { createPeerPersistence } from './persistence';
 import { openConnection, probeConnection } from './runtime';
 
@@ -28,9 +37,9 @@ function isOrdinaryWebAddress(value) {
 /**
  * Connections 的卡片：连接到另一台机器上的 Mica 运行时。
  *
- * 页面由哪台运行时托管就代表在用哪台。桌面端连接在普通独立窗口中打开，关闭窗口就销毁；
- * 浏览器通常打开新标签页，弹窗被拦截时才在当前标签页打开。有客户端桥的页面从启动客户端的
- * 本机读取清单，没有桥的页面从当前运行时读插件数据。
+ * 页面由哪台运行时托管就代表在用哪台。桌面端连接在普通独立窗口中打开，同一个站点只留一扇，
+ * 关闭只是隐藏（4 小时不用才销毁）；浏览器通常打开新标签页，弹窗被拦截时才在当前标签页打开。
+ * 有客户端桥的页面从启动客户端的本机读取清单，没有桥的页面从当前运行时读插件数据。
  *
  * 宿主只提供三样东西（见 `api`）：探活、打开地址、读写这份数据。探活必须由运行时代劳
  * ——页面跨源 `fetch` 读不到结果。
@@ -169,7 +178,9 @@ export default function ConnectionsCard({ api, onClose }) {
     setNoteTarget('');
     try {
       if (isOrdinaryWebAddress(target)) {
-        const url = normalizeEntryAddress(target);
+        // 门禁页（登录页）不是目的地：记住并打开的是它 `next` 指向的入口，
+        // 否则 cookie 明明还在，每次点这条记录都只会再要一次口令。
+        const url = resolveGateTarget(target) || normalizeEntryAddress(target);
         await openConnection(api, url);
         await update((previous) => rememberPeer(previous, url, undefined, 'web'));
         onClose?.();
@@ -178,8 +189,9 @@ export default function ConnectionsCard({ api, onClose }) {
       const result = await probeConnection(api, target, { allowWeb: true });
       // 探活认出普通网页时，连同完整路径一起记入清单。
       if (result?.kind === 'web' && result.url) {
-        await openConnection(api, result.url);
-        await update((previous) => rememberPeer(previous, result.url, undefined, 'web'));
+        const url = resolveGateTarget(result.url) || result.url;
+        await openConnection(api, url);
+        await update((previous) => rememberPeer(previous, url, undefined, 'web'));
         onClose?.();
         return;
       }
@@ -236,7 +248,8 @@ export default function ConnectionsCard({ api, onClose }) {
     <div className="mica-config-ui is-embed">
       <h2 className="mb-1 text-sm font-semibold text-fg-max">Connections</h2>
       <p className="mb-2.5 text-[11px] leading-4 text-fg-muted">
-        连接到另一台机器上的 Mica 运行时，文件、终端、会话都来自那台机器（桌面端打开独立窗口，关闭后窗口即销毁）。
+        连接到另一台机器上的 Mica 运行时，文件、终端、会话都来自那台机器（桌面端每台一个独立窗口，关闭只是隐藏，4
+        小时不用才释放）。
       </p>
 
       <div className="mb-2.5 rounded-sm border border-line bg-overlay-subtle">
