@@ -1,6 +1,6 @@
 # Mica UI 设计 Brief
 
-> 状态：首张正式稿已完成，已通过 Figma 导出图自检；等待后续评审后再扩展其他页面。
+> 当前桌面会话评审稿为 [11 Quiet Console · 会话精修](https://www.figma.com/design/dW9LhH78QZQZYTdmUUIBz4/Mica-Code-UI?node-id=1024-2)。尺寸、配色、状态与窄窗规则见 [主会话设计标准](mica-session-standard.md)。本文其余部分保留首轮审计和状态清单。
 > 跟踪 Thread：`mica-ui`（Mica UI 设计重做跟踪）
 
 ## 1. 审计结论
@@ -73,7 +73,7 @@ Mica 不是一个需要换皮的通用 Agent IDE。现有 UI 已经形成稳定�
 - 移动端全套响应式：先完成桌面主窗口，再根据现有 `app-mobile.png` 补移动适配。
 - 新增产品模块：不在首稿中引入新的右侧上下文栏或新的工作台信息架构。
 
-## 6. 本轮 Figma 交付
+## 6. 首轮 Figma 交付
 
 - `07 Session · Populated · Current Mica`：1440×900 主状态，保留当前 Mica 的左侧导航、会话标题/消息流、composer、展开终端 dock 和分支/path 状态栏。
 - `08 Session · State matrix`：10 个状态的状态板，主布局不变，只记录每个状态需要改变的内容、反馈和出口动作。
