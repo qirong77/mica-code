@@ -444,23 +444,29 @@ export function createBrowserManager({
     return record.recentWindow
   }
 
-  /** 关掉浮层（窗口移动、换标签页、开始导航、隐藏窗口时都要走一遍） */
+  /** 只把浮层窗口藏起来（顶栏说「收起来了」时走这条：它自己的状态已经是对的了）。 */
   function hideRecentWindow(record) {
     record?.recentWindow?.hide()
   }
 
   /**
-   * 用户已经动手在网页上了（按了一下 / 滚了一下）：收起浮层，并让顶栏把编辑状态
-   * 一起收掉。
+   * 收起浮层，并让顶栏把编辑状态一起收掉。
    *
-   * 只 `hide` 不够：顶栏仍认为下拉是开着的，下一次列表或高亮变化会把浮层重新推出来
-   * （比如随后的一次导航刷新了「最近访问」）。而网页点击不会让顶栏输入框失焦，所以
-   * 「失焦即收起」这条规则在网页这一侧根本用不上，只能由主进程发话。
+   * 用户动手在网页上（按了一下 / 滚了一下）、窗口移动 / 缩放 / 隐藏、换标签页、开始导航
+   * 时都要走这条：网页是另一个 webContents，点它不会让顶栏输入框失焦（Chromium 不跨视图
+   * 发 blur），「失焦即收起」在网页这一侧根本用不上，只能由主进程发话。
+   *
+   * 只 `hide` 浮层不够：顶栏仍认为下拉是开着的，下一次状态推送（一次导航、一次截图
+   * 都会换掉整份 recents）就把浮层重新推出来。而浮层是浏览器窗口的子窗，macOS 上把子窗
+   * `showInactive()` 会把已隐藏的父窗一起端回屏幕 —— 表现为「明明隐藏了浏览器窗口，又
+   * 自己弹出来抢焦点」。所以编辑态必须在主进程这一侧也同步收掉。
    */
   function dismissRecent(record) {
-    const panel = record?.recentWindow
-    if (!panel?.isOpen()) return
-    panel.hide()
+    const editing = Boolean(record?.recentEditing) || Boolean(record?.recentWindow?.isOpen())
+    hideRecentWindow(record)
+    if (!record) return
+    record.recentEditing = false
+    if (!editing) return
     if (!record.chrome || record.chrome.isDestroyed()) return
     record.chrome.executeJavaScript('window.__micaChrome.dismiss()').catch(() => {})
   }
@@ -520,6 +526,9 @@ export function createBrowserManager({
       chrome: win.webContents,
       chromeReady: false,
       recentWindow: null,
+      // 顶栏的「最近访问」下拉是不是开着（主进程看到的最后一次说法）：窗口收起 / 换页时
+      // 据此决定要不要通知顶栏把编辑态一起清掉，见 dismissRecent
+      recentEditing: false,
       tabs: [],
       activeTabId: null,
       destroyRequested: false
@@ -551,13 +560,13 @@ export function createBrowserManager({
     })
 
     win.on('resize', () => {
-      hideRecentWindow(record)
+      dismissRecent(record)
       layout(record)
     })
     // 窗口一挪，浮层的屏幕坐标就不对了：直接收起来（再点一下地址栏会按新位置重开）
-    win.on('move', () => hideRecentWindow(record))
-    win.on('minimize', () => hideRecentWindow(record))
-    win.on('hide', () => hideRecentWindow(record))
+    win.on('move', () => dismissRecent(record))
+    win.on('minimize', () => dismissRecent(record))
+    win.on('hide', () => dismissRecent(record))
     // 聚焦中的窗口一律不回收：用户正看着它，哪怕一小时没动接口也不能在眼前消失。
     // 失焦那一刻把闲置起点推到现在，于是「放着不管」的计时从离开它开始算。
     win.on('focus', () => {
@@ -569,7 +578,7 @@ export function createBrowserManager({
       record.lastUsedAt = Date.now()
       // 点浮层里的条目时，窗口也可能先失焦一秒：延后一点再收，让 mousedown 的选取先落地
       setTimeout(() => {
-        if (!record.win.isDestroyed() && !record.win.isFocused()) hideRecentWindow(record)
+        if (!record.win.isDestroyed() && !record.win.isFocused()) dismissRecent(record)
       }, 150)
     })
     // 显示之前再推一次：窗口可能是在别的主题下建的，用户切主题时它正藏着
@@ -617,9 +626,21 @@ export function createBrowserManager({
       const items = Array.isArray(message.items) ? message.items : []
       const anchor = message.anchor && typeof message.anchor === 'object' ? message.anchor : null
       if (!anchor || !items.length) {
+        // 顶栏还在编辑态里（只是筛不出内容 / 还没有最近访问）：不显示浮层，但别把它的
+        // 编辑态当成「已经收起」——后续页面点击等仍由 dismissRecent 负责收尾。
+        record.recentEditing = Boolean(anchor)
         hideRecentWindow(record)
         return
       }
+      // 浏览器窗口藏着时浮层一个都不显示（见 browser-recents-window.js 的 show）：
+      // 顶栏那侧多半还没收到窗口已被收起，得由这里把它的编辑态清掉，不然每次状态推送
+      // 都会再来一条 recent:show。
+      if (!record.win.isDestroyed() && !record.win.isVisible()) {
+        record.recentEditing = true
+        dismissRecent(record)
+        return
+      }
+      record.recentEditing = true
       recentWindowFor(record).show(record.win, {
         anchor,
         items,
@@ -631,6 +652,7 @@ export function createBrowserManager({
       return
     }
     if (message.action === 'recent:close') {
+      record.recentEditing = false
       hideRecentWindow(record)
       return
     }
@@ -689,7 +711,10 @@ export function createBrowserManager({
     // webContents，点它既不会让顶栏输入框失焦，也没有 WebContents 级的 `mouse-down`
     // 事件——只能听标签页真正收到的输入事件（`input-event`），判断交给 isPageInteraction。
     contents.on('input-event', (_event, input) => {
-      if (isPageInteraction(input)) dismissRecent(record)
+      if (!isPageInteraction(input)) return
+      // 滚轮 / 点击很密：顶栏没在下拉时（或已经收过一遍了）不必每次都往页面里跑脚本
+      if (!record.recentEditing && !record.recentWindow?.isOpen()) return
+      dismissRecent(record)
     })
     contents.on('did-start-loading', () => {
       tab.loading = true
@@ -789,7 +814,7 @@ export function createBrowserManager({
     const tab = record.tabs.find((item) => item.id === String(tabId || ''))
     if (!tab) throw notFoundError(`标签页不存在：${tabId}`)
     const previous = activeTab(record)
-    hideRecentWindow(record)
+    dismissRecent(record)
     if (previous && previous.id !== tab.id) {
       try {
         record.win.contentView.removeChildView(previous.view)
@@ -1005,7 +1030,7 @@ export function createBrowserManager({
 
   function hideBrowser(id) {
     const record = requireBrowser(id)
-    hideRecentWindow(record)
+    dismissRecent(record)
     if (!record.win.isDestroyed() && record.win.isVisible()) record.win.hide()
     applyVisibility(record, false)
     return record
@@ -1146,7 +1171,7 @@ export function createBrowserManager({
 
   async function navigate(tabId, { url = '', action = '' } = {}) {
     const { record, tab } = requireTab(tabId)
-    hideRecentWindow(record)
+    dismissRecent(record)
     const verb = String(action || '')
       .trim()
       .toLowerCase()

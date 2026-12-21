@@ -17,7 +17,7 @@
 
 import { BrowserWindow } from 'electron'
 import { chromeUpdateScript, parseChromeMessage } from '@packages/mica-web-shared'
-import { recentBounds, recentWindowOptions } from './browser-recents.js'
+import { recentBounds, recentParentVisible, recentWindowOptions } from './browser-recents.js'
 import { recentPageUrl } from './browser-chrome.js'
 
 /** 页面还没就绪时最多等多久（运行时可能比窗口晚起来）。 */
@@ -121,6 +121,14 @@ export function createRecentWindow({
   function show(parent, { anchor, items, highlight = -1, zoom = 1 } = {}) {
     const list = Array.isArray(items) ? items.filter((item) => item && typeof item.url === 'string') : []
     if (!list.length) {
+      hide()
+      return
+    }
+    // 浏览器窗口藏着的时候绝不能显示浮层：浮层是 `parent` 的子窗，macOS 上把子窗
+    // `showInactive()` 会把已经隐藏的父窗一起端回屏幕（子窗按父窗排序），用户看到的就是
+    // 「明明隐藏了浏览器窗口，它又自己弹出来、还顺带把焦点带走了」。顶栏那侧没收到收起
+    // 消息时（比如状态推送把旧的编辑态又推了一次）由这里兜底。
+    if (!recentParentVisible(parent)) {
       hide()
       return
     }

@@ -137,6 +137,8 @@
 }
 
 .main-chat.is-mobile .chat-task-grid {
+  --chat-task-pad-left: 0px;
+  --chat-task-pad-right: 0px;
   grid-template-columns: 16px 8ch 7ch max-content minmax(0, 6ch) minmax(0, 1fr);
   padding-inline: 0;
   column-gap: 6px;

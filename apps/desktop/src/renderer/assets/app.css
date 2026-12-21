@@ -3402,6 +3402,8 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
 
 .chat-task-grid,
 .chat-task-dock {
+  --chat-task-pad-left: var(--chat-rail-inset);
+  --chat-task-pad-right: 12px;
   display: grid;
   min-width: 0;
   /* 这几块（todo / subagent / 后台 / 等待）是回合日志的续行，不是卡片：上下内边距
@@ -3412,7 +3414,7 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
      继承），否则每行的标识与描述各按自己那行的内容长短排，竖着看就是一排错开的字。 */
   grid-template-columns: var(--chat-rail-width) 12ch 8ch max-content max-content minmax(0, 1fr);
   column-gap: var(--chat-rail-gap);
-  padding: 0 12px 0 var(--chat-rail-inset);
+  padding: 0 var(--chat-task-pad-right) 0 var(--chat-task-pad-left);
   background: var(--color-canvas);
   color: var(--color-fg-soft);
   font-family: var(--chat-font);
@@ -3593,17 +3595,18 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
 }
 
 /* 计划行是回合日志的续行：按钮自带的 pill 底色只铺在内容框里，看起来比上面的
-   思考区窄一圈。去掉底色，把这一行的盒子撑到停靠区左右边缘（文字位置不变），
-   两块底色就一样宽了。悬停时仍给整行一层浅色。 */
+   思考区窄一圈。把底色常驻并把这一行的盒子撑到停靠区左右边缘（文字位置不变），
+   与输入框同宽。宽度要自己加上两侧的外扩量，只写 100% 时负右外边距不会把盒子撑宽。 */
 .main-chat .chat-plan .chat-todo-toggle.arco-btn {
-  margin-inline: calc(-1 * var(--chat-rail-inset)) -12px;
-  padding-inline: var(--chat-rail-inset) 12px;
+  width: calc(100% + var(--chat-task-pad-left) + var(--chat-task-pad-right));
+  margin-inline: calc(-1 * var(--chat-task-pad-left)) calc(-1 * var(--chat-task-pad-right));
+  padding-inline: var(--chat-task-pad-left) var(--chat-task-pad-right);
   border-radius: 0;
-  background: transparent;
+  background: color-mix(in srgb, var(--color-fg-max) 4%, transparent);
 }
 
 .main-chat .chat-plan .chat-todo-toggle.arco-btn:not(:disabled):hover {
-  background: color-mix(in srgb, var(--color-fg-max) 4%, transparent);
+  background: color-mix(in srgb, var(--color-fg-max) 7%, transparent);
 }
 
 .chat-plan .chat-todo-toggle:focus-visible {

@@ -104,6 +104,23 @@ export function isPageInteraction(input) {
   return type === 'mouseDown' || type === 'pointerDown' || type === 'mouseWheel'
 }
 
+/**
+ * 父窗此刻能不能显示浮层：**父窗藏着的时候绝对不能显示**。
+ *
+ * 浮层是浏览器窗口的子窗（`parent` + macOS `type: 'panel'`）；macOS 上把子窗
+ * `showInactive()` 会把已经隐藏的父窗一起端回屏幕，还把别的窗口的焦点带走 —— 用户看到
+ * 的就是「明明隐藏了浏览器窗口，它又自己弹出来抢焦点」。顶栏的编辑态正常会随窗口收起
+ * 收掉，但这条兜底不能省：任何一条迟到的 `recent:show` 都不该把窗口重新带出来。
+ *
+ * 没实现 `isVisible` / `isDestroyed` 的替身（测试里的假 parent）按「可见」处理。
+ */
+export function recentParentVisible(parent) {
+  if (!parent) return false
+  if (typeof parent.isDestroyed === 'function' && parent.isDestroyed()) return false
+  if (typeof parent.isVisible === 'function' && !parent.isVisible()) return false
+  return true
+}
+
 /** 这一次带来的图标优先；没有就沿用同一个地址上一次记下的那个。 */
 function keepFavicon(next, previous) {
   if (isFaviconDataUrl(next)) return next

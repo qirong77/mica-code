@@ -9,6 +9,7 @@ import {
   pickFaviconSource,
   pushRecent,
   recentBounds,
+  recentParentVisible,
   recentWindowOptions
 } from './browser-recents.js'
 
@@ -28,6 +29,22 @@ describe('isPageInteraction', () => {
     expect(isPageInteraction({ type: 'keyDown' })).toBe(false)
     expect(isPageInteraction(undefined)).toBe(false)
     expect(isPageInteraction({})).toBe(false)
+  })
+})
+
+describe('recentParentVisible', () => {
+  it('refuses to show the recent panel for a hidden or destroyed browser window', () => {
+    // 浮层是父窗的子窗：父窗藏起来时把它 showInactive 出来，macOS 会把隐藏的父窗
+    // 一起端回屏幕，看起来就是「隐藏的浏览器窗口又自己弹出来抢焦点」
+    expect(recentParentVisible({ isVisible: () => false, isDestroyed: () => false })).toBe(false)
+    expect(recentParentVisible({ isVisible: () => true, isDestroyed: () => true })).toBe(false)
+    expect(recentParentVisible(null)).toBe(false)
+  })
+
+  it('allows the panel when the parent window is visible', () => {
+    expect(recentParentVisible({ isVisible: () => true, isDestroyed: () => false })).toBe(true)
+    // 没有 isVisible 的替身（测试里的假 parent）按可见处理
+    expect(recentParentVisible({})).toBe(true)
   })
 })
 
