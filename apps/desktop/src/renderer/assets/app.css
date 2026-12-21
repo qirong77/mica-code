@@ -7152,6 +7152,19 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
   }
 }
 
+/* 移动端底部面板：从键盘/视口下沿抬起来（保留水平居中那半条位移）。 */
+@keyframes motion-sheet-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, calc(-100% + 14px));
+  }
+
+  to {
+    opacity: 1;
+    transform: translate(-50%, -100%);
+  }
+}
+
 /* 切页与卡片入场：只抬 5px，再高就会在长列表里看出"整块在动"。 */
 @keyframes motion-rise-in {
   from {

@@ -85,6 +85,7 @@ export default function ComposerCompletionPalette({
       anchorRef={anchorRef} fallbackRef={fallbackRef}
       className={`chat-completion-palette${isCapabilities ? ' is-capabilities' : ''}`}
       style={isCapabilities && pinnedHeight ? { height: pinnedHeight } : undefined}
+      onMobileClose={onDismiss || undefined}
       headerExtra={<>
         {onBack && (
           <button

@@ -62,7 +62,7 @@ Desktop 云模式要求 `MICA_CLI_PATH` 指向支持 `sessionStorage: cloud-sql-
 - `session_leases`：session 写入租约。
 - `change_log`：多设备刷新所需的变化记录。
 - `object_refs`：对象 hash、大小、类型、引用状态。
-- `app_settings`：账号级配置文档（`config`、`prompt-controls`），每行一个 key + revision。
+- `app_settings`：账号级配置文档（`config`、`prompt-controls`，以及客户端自有的侧栏文档 `projects`、`session-tags`），每行一个 key + revision。
 - `threads`：账号级 Thread 文档（`thread.md` + `meta.json` + `records/*.md` 的文本文件快照，`document_json` + revision），不随会话删除或压缩。
 
 本地与云端配置使用同一个 revision/CAS 协议。

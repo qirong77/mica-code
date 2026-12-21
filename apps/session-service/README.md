@@ -89,7 +89,7 @@ curl "$base/v1/changes?limit=100"
 ## 配置文档（app_settings）
 
 配置不是客户端本机的一个文件，而是账号库里的一份文档：`app_settings(key, value_json, revision, updated_at)`。
-`config` 与 `prompt-controls` 各占一行，各自带 revision。
+`config` 与 `prompt-controls` 各占一行，各自带 revision；客户端自己的账号级文档（项目分组 `projects`、内置会话标签 `session-tags`）也走同一张表、同一套接口，服务端同样不解释其内容。
 
 ```bash
 # 还没有写过时返回 revision 0 / value null

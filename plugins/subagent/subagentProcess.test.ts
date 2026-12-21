@@ -167,7 +167,7 @@ describe('SubagentProcess.start', () => {
           'parent-1',
         ],
         cwd: realpathSync(dir),
-        desktopHost: null,
+        desktopHost: 'test-desktop-host',
       });
       expect(resolve(parentCwd, configPath)).not.toBe(resolve(dir, configPath));
     } finally {

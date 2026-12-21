@@ -23,8 +23,6 @@
 
 [Scheduled Tasks](scheduled-tasks/README.md) 在侧栏 **Settings** 之后增加「定时任务」整页：每条任务有名称、指令、工作目录与一次 / 每天 / 每周的频率，编辑时实时预览下一次执行时间；到点由桌面启动器通过 `desktop.backgroundSessions` 的 `ctx.sessions.run` 开一条普通新会话执行（标记为无人值守，不向当前对话插消息，也不开放 `ask`），任务与运行记录分开保存（`plugin-data/scheduled-tasks/data.json`，CAS 写入）。支持暂停 / 恢复、立即运行、停止、按任务与状态筛选历史、回到结果会话；超过计划 60 秒的检查记为 skipped 不补跑，同任务不并发，进程退出遗留的 running 在下次启动收尾为 aborted。
 
-[Session Tags](session-tags/README.md) 给会话加一组自定义标签：在左侧会话行右键悬停「标签」展开二级菜单，勾选即打标（会话行显示颜色圆点），最后一项「添加标签…」就地输入名字，每个已有标签行右侧的垃圾桶可删除（先确认，说明会从几个会话移除）。首次运行预置 **待办 / 稍后 / 参考**；数据就是通用的 `plugin-data/session-tags/session-annotations.json`，宿主不认识「标签」，只按 `options` 画点与二级菜单，增删走 `stats:replace-annotations`。没有工具、命令与提示词段落。
-
 所有插件（含用户插件和一次性动作）自动接入宿主的 `operation.start/finish` 元数据日志， 新信封绑定装载版本及 pid/generation，后台重复 success/skipped/waiting合并为每分钟心跳计数；首次终态、失败、取消与状态转换不采样。覆盖工具/命令、面板/动作、菜单、后台 tick、数据、hook 与装配/释放；独立 MCP/launcher 不依赖主对话轨迹。内部步骤可调用 `ctx.operations?.run('固定操作名', task, { signal })`。禁止传正文、命令、路径、地址或异常原文；处理器完成不代表业务验收。随包页面/卡片/启动器的实际曝光与点击由共享容器记录，预取和轮询不算曝光。
 
 [Subagent](subagent/README.md) 派一个独立的 mica 会话去干活并观测它：子会话是常驻的 `mica app-server` 进程，四个动词一个主语（`drive` / `inspect` / `wait` / `stop`），读内容按成本分三档（`inspect` 的 `turns` → `grep` → `transcript`），`inspect({ full: true })` 一次收齐全部结论。它还**反向汇报**：轮次结束、进程退出、停滞都记成一条动态，父会话下一轮开工时由 prompt 段落注入一次、读后即清；`subagent_wait` 超时会把条件登记成后台提醒，所以长任务不必把父会话钉在阻塞等待上。桌面端右侧面板与输入框上方的状态行让用户能直接看住、打断、收掉这些进程；空闲回收与 `subagent_drive`（`thread/resume` 接管任意已持久化会话——用户自己的会话、别处收掉的子会话都行）负责让它们既不常驻烧内存，也不至于丢了线索。

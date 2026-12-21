@@ -14,6 +14,8 @@ import { filterCurrentThinking } from './chat-thinking'
 import { historyPage } from './chat-history-page'
 import { createCloudTurnReader, createExternalTurnReader } from './chat-follow.js'
 import { readCloudLiveTurn } from '@packages/mica-session/cloudLiveTurn.js'
+import { connectLocalHostControl } from '@packages/mica-session/localHostControl.js'
+import { MICA_METHODS } from '@packages/mica-runtime/codexProtocol.js'
 import { isDirectory } from './cwd-utils'
 import {
   appendBufferedEvent,
@@ -787,7 +789,7 @@ function parseCommitResult(buffer) {
 
 async function startRun(sender, id, payload, restartCount = 0) {
   // 外机会话不能在这台电脑起一轮：本机没有那段历史的运行上下文。
-  const existing = runs.get(id)
+  let existing = runs.get(id)
   const foreign = rejectWrongChatSession(existing, payload?.sessionId)
   if (foreign) return foreign
   const prompt = String(payload.prompt || '').trim()
@@ -796,6 +798,18 @@ async function startRun(sender, id, payload, restartCount = 0) {
   if (!existing && payload.sessionId) {
     const liveId = liveRunIdForSession(payload.sessionId)
     if (liveId && liveId !== id) return startRun(sender, liveId, payload)
+  }
+  // 附着的外部宿主在轮次结束后 socket 会收起（连接随之关闭）；在它还没被回收的
+  // 间隙里发送，不要往一条正在断开的连接上写——直接换回桌面自己的宿主。
+  if (existing?.external && !existing.running) {
+    disposeHost(id)
+    existing = undefined
+  }
+  // 会话正跑在本机另一条进程里（subagent 的子宿主 / 终端里的 app-server）：先附着，
+  // 接下来这一条发送就走普通 run 的排队 / steer / turn/start 路径。
+  if (!existing && payload.sessionId) {
+    const attached = await maybeAttachLocalHost(id, sender, payload.sessionId).catch(() => null)
+    if (attached) existing = attached
   }
 
   if (existing?.child) {
@@ -1336,83 +1350,389 @@ function spawnChatHost(id, sender, payload) {
     )
   }
 
-  child.on('error', (error) => {
-    residentRuns.delete(run)
-    const message = error instanceof Error ? error.message : String(error)
-    logger('host').error('host.spawn-failed', {
-      nodeId: id,
-      sessionId: run.sessionId || run.requestedSessionId || undefined,
-      error
-    })
-    if (!run.exitSent) {
-      rejectUnansweredTurns(id, run, message)
-      postNotify(`${id}:mica`, 'turn.error', {
-        ...(run.sessionId || run.requestedSessionId
-          ? { sessionId: run.sessionId || run.requestedSessionId }
-          : {}),
-        summary: message.slice(0, 200)
-      })
-      sendChatExit(id, run, { exitCode: null, signal: null, error: message })
-    }
-  })
-
-  child.on('close', (exitCode, signal) => {
-    residentRuns.delete(run)
-    if (runs.get(id) !== run) {
-      settlePendingHostRequests(run, 'chat host 已退出，请重试')
-      return
-    }
-    runs.delete(id)
-    queuedRuns.clear(id)
-    // 主动中止（用户点停 / 回收进程）不是异常，日志与通知共用这一个口径。
-    const aborted = run.aborting || run.disposed === true
-    const active = Boolean(run.running || run.currentTurnId)
-    // 异常退出的现场只留在内存里的 run.stderr 上，进程一走（崩溃、被 OOM 杀、宿主
-    // 自己 exit）就彻底没了。这里补一条落盘记录，事后能回答「它为什么死的」。
-    //
-    // 这条不能跟着下面的 `exitSent` 走：一轮跑完后 `exitSent` 就置 true 了，而宿主
-    // 空闲时 RSS 正处在峰值，被 OOM 杀掉恰恰发生在这一段。
-    if (!aborted && (active || signal || exitCode !== 0 || run.stderr.trim())) {
-      logger('host').warn('host.exit', {
-        nodeId: id,
-        pid: child.pid,
-        turnId: run.currentTurnId || undefined,
-        sessionId: run.sessionId || run.requestedSessionId || undefined,
-        exitCode,
-        signal,
-        running: run.running === true,
-        stderr: run.stderr.trim().slice(-2000) || undefined
-      })
-    }
-    if (!run.exitSent && (active || aborted)) {
-      const extra =
-        run.sessionId || run.requestedSessionId
-          ? { sessionId: run.sessionId || run.requestedSessionId }
-          : {}
-      // stderr 常常在 close 之后才到，退而求其次用退出码，别让错误只剩一句「已退出」。
-      const cause = signal || `code ${exitCode ?? 'unknown'}`
-      const failure = `会话进程在本轮完成前退出（${cause}）。请检查已执行的操作，再决定是否重试。${run.stderr.trim() ? `\n${run.stderr.trim().slice(-1000)}` : ''}`
-      // host 在应答 turn/start 之前就退出（启动参数被拒绝、进程崩了）：这一轮从未跑过，
-      // 撤回乐观气泡，别让用户以为消息已发送、历史里却查不到。
-      if (!aborted) {
-        // Queue error restores the draft; the exit itself explains the failure.
-        rejectUnansweredTurns(id, run, failure, { silent: true })
-      }
-      if (aborted) {
-        postNotify(`${id}:mica`, 'turn.aborted', extra)
-      } else {
-        postNotify(`${id}:mica`, 'turn.error', { ...extra, summary: failure.slice(0, 200) })
-      }
-      sendChatExit(id, run, {
-        exitCode,
-        signal,
-        ...(!aborted ? { error: failure } : {})
-      })
-    }
-    settlePendingHostRequests(run, 'chat host 已退出，请重试')
-  })
+  child.on('error', (error) => handleChatHostError(id, run, child, error))
+  child.on('close', (exitCode, signal) => handleChatHostClose(id, run, child, exitCode, signal))
 
   return { ok: true }
+}
+
+/**
+ * 常驻宿主进程（或附着的本机宿主连接）出错 / 退出时的收尾。
+ *
+ * 桌面自己 spawn 的子进程与「附着的」外部宿主（`run.external`）共用这一份：它们的
+ * 退出表现对界面应该完全一样——这一轮没跑完就报错退出，跑完的正常结束。
+ */
+function handleChatHostError(id, run, child, error) {
+  residentRuns.delete(run)
+  const message = error instanceof Error ? error.message : String(error)
+  if (run.external) {
+    // 附着连接的读写错误不算宿主进程崩溃：随后的 close 收尾会按同一轮状态处理。
+    run.stderr = `${run.stderr || ''}\n${message}`.slice(-MAX_STDERR_CHARS)
+    return
+  }
+  logger('host').error('host.spawn-failed', {
+    nodeId: id,
+    sessionId: run.sessionId || run.requestedSessionId || undefined,
+    error
+  })
+  if (!run.exitSent) {
+    rejectUnansweredTurns(id, run, message)
+    postNotify(`${id}:mica`, 'turn.error', {
+      ...(run.sessionId || run.requestedSessionId
+        ? { sessionId: run.sessionId || run.requestedSessionId }
+        : {}),
+      summary: message.slice(0, 200)
+    })
+    sendChatExit(id, run, { exitCode: null, signal: null, error: message })
+  }
+}
+
+function handleChatHostClose(id, run, child, exitCode, signal) {
+  residentRuns.delete(run)
+  if (runs.get(id) !== run) {
+    settlePendingHostRequests(run, 'chat host 已退出，请重试')
+    return
+  }
+  runs.delete(id)
+  queuedRuns.clear(id)
+  // 主动中止（用户点停 / 回收进程）不是异常，日志与通知共用这一个口径。
+  const aborted = run.aborting || run.disposed === true
+  const active = Boolean(run.running || run.currentTurnId)
+  // 异常退出的现场只留在内存里的 run.stderr 上，进程一走（崩溃、被 OOM 杀、宿主
+  // 自己 exit）就彻底没了。这里补一条落盘记录，事后能回答「它为什么死的」。
+  //
+  // 这条不能跟着下面的 `exitSent` 走：一轮跑完后 `exitSent` 就置 true 了，而宿主
+  // 空闲时 RSS 正处在峰值，被 OOM 杀掉恰恰发生在这一段。
+  if (!aborted && (active || signal || exitCode !== 0 || run.stderr.trim())) {
+    logger('host').warn('host.exit', {
+      nodeId: id,
+      pid: child.pid ?? undefined,
+      external: run.external === true,
+      turnId: run.currentTurnId || undefined,
+      sessionId: run.sessionId || run.requestedSessionId || undefined,
+      exitCode,
+      signal,
+      running: run.running === true,
+      stderr: run.stderr.trim().slice(-2000) || undefined
+    })
+  }
+  if (!run.exitSent && (active || aborted)) {
+    const extra =
+      run.sessionId || run.requestedSessionId
+        ? { sessionId: run.sessionId || run.requestedSessionId }
+        : {}
+    // stderr 常常在 close 之后才到，退而求其次用退出码，别让错误只剩一句「已退出」。
+    const cause = signal || `code ${exitCode ?? 'unknown'}`
+    const failure = run.external
+      ? `本机会话宿主的连接中断了（${cause}）。这一轮可能仍在原进程里跑，稍后回到会话即可看到最新结果。${run.stderr.trim() ? `\n${run.stderr.trim().slice(-1000)}` : ''}`
+      : `会话进程在本轮完成前退出（${cause}）。请检查已执行的操作，再决定是否重试。${run.stderr.trim() ? `\n${run.stderr.trim().slice(-1000)}` : ''}`
+    // host 在应答 turn/start 之前就退出（启动参数被拒绝、进程崩了）：这一轮从未跑过，
+    // 撤回乐观气泡，别让用户以为消息已发送、历史里却查不到。
+    if (!aborted) {
+      // Queue error restores the draft; the exit itself explains the failure.
+      rejectUnansweredTurns(id, run, failure, { silent: true })
+    }
+    if (aborted) {
+      postNotify(`${id}:mica`, 'turn.aborted', extra)
+    } else {
+      postNotify(`${id}:mica`, 'turn.error', { ...extra, summary: failure.slice(0, 200) })
+    }
+    sendChatExit(id, run, {
+      exitCode,
+      signal,
+      ...(!aborted ? { error: failure } : {})
+    })
+  }
+  settlePendingHostRequests(run, 'chat host 已退出，请重试')
+}
+
+// ---------------------------------------------------------------------------
+// 本机会话宿主控制通道的附着（`mica/host/attach`）
+//
+// 另一条进程里的 `mica app-server`（subagent 的子会话、终端里起的 app-server）在跑一轮
+// 时会在 `$MICA_HOME/live/hosts/` 下发布一条私有 Unix socket。桌面运行时连上去，把它
+// 当作自己的一条 run 来对待——用的还是同一套 Codex v2 协议：桌面这边的 `turn/start`、
+// `turn/steer`、`turn/interrupt`、`mica/ask/answer`、插件面板、会话菜单……全部照旧，
+// 只是写入落在 socket 而不是子进程的 stdin。用户看到的界面、状态、可操作项与输入框
+// 发起的会话一致。
+// ---------------------------------------------------------------------------
+
+const LOCAL_ATTACH_RETRY_MS = 800
+const LOCAL_ATTACH_TIMEOUT_MS = 5000
+const localAttachInFlight = new Map()
+const localAttachAttemptAt = new Map()
+
+/**
+ * 给附着连接包一个「像子进程」的传输对象：run 的既有逻辑（写 stdin、监听 close、
+ * 读 stderr、等待退出）不需要知道对面是一个 socket。
+ */
+function createAttachedChild(connection) {
+  const listeners = new Map()
+  let closed = false
+  const emit = (event, ...args) => {
+    for (const listener of [...(listeners.get(event) || [])]) {
+      try {
+        listener(...args)
+      } catch (error) {
+        logger('host').error('host.external-listener-failed', {
+          event,
+          error: error instanceof Error ? error.message : String(error)
+        })
+      }
+    }
+  }
+  const stdin = {
+    writable: true,
+    write(data) {
+      return connection.send(String(data))
+    },
+    on() {
+      return stdin
+    },
+    once() {
+      return stdin
+    },
+    removeListener() {
+      return stdin
+    }
+  }
+  const child = {
+    pid: null,
+    exitCode: null,
+    external: true,
+    stdin,
+    stderr: { on() {} },
+    on(event, listener) {
+      if (!listeners.has(event)) listeners.set(event, new Set())
+      listeners.get(event).add(listener)
+      return child
+    },
+    once(event, listener) {
+      if (!listeners.has(event)) listeners.set(event, new Set())
+      const wrapper = (...args) => {
+        listeners.get(event)?.delete(wrapper)
+        listener(...args)
+      }
+      listeners.get(event).add(wrapper)
+      return child
+    },
+    removeListener(event, listener) {
+      listeners.get(event)?.delete(listener)
+      return child
+    },
+    // 外部宿主的生命周期归它自己的主人（subagent 插件 / 那台终端）：桌面只断开自己
+    // 这条连接，绝不替对方 kill 进程。
+    kill() {},
+    /** 桌面这一侧主动断开（关页签、换宿主）；不是外部宿主退出。 */
+    close() {
+      try {
+        connection.close()
+      } catch {
+        /* already closed */
+      }
+      finish(0, null)
+    },
+    finish
+  }
+  function finish(exitCode, signal) {
+    if (closed) return
+    closed = true
+    stdin.writable = false
+    child.exitCode = exitCode
+    emit('close', exitCode, signal)
+  }
+  child.finish = finish
+  return child
+}
+
+function createAttachedRun(id, sender, sessionId, child) {
+  const run = {
+    child,
+    external: true,
+    sender,
+    buffer: '',
+    stderr: '',
+    cwd: null,
+    sessionId,
+    requestedSessionId: sessionId,
+    role: 'default',
+    events: [],
+    prompt: '',
+    clientMessageId: null,
+    startedAt: Date.now(),
+    lastActivityAt: Date.now(),
+    running: false,
+    maintenance: null,
+    aborting: false,
+    exitSent: false,
+    sequence: 0,
+    currentTurnId: null,
+    requestSeq: 0,
+    pendingRequests: new Map(),
+    toolOutputs: new Map(),
+    lastTokenUsage: null,
+    hostPending: [],
+    steerMessageId: null,
+    ownerId: id,
+    ownerTransferredAt: 0,
+    viewers: new Map(),
+    lastSnapshots: {},
+    subagentDisplay: createSubagentDisplay()
+  }
+  run.eventPacer = createChatEventPacer(({ sequence, event }) => {
+    if (runs.get(id) === run && run.sender && !run.sender.isDestroyed()) {
+      run.sender.send('chat:event', { id, sessionId: runSessionId(run), sequence, event })
+    }
+  })
+  child.on('error', (error) => handleChatHostError(id, run, child, error))
+  child.on('close', (exitCode, signal) => handleChatHostClose(id, run, child, exitCode, signal))
+  return run
+}
+
+/** 静默拆掉一次还没成形的附着（握手失败 / 宿主其实没在跑）：不发退出帧也不报错。 */
+function detachAttachedRun(id, run) {
+  if (runs.get(id) === run) runs.delete(id)
+  run.terminated = true
+  run.disposed = true
+  try {
+    run.child.finish?.(0, null)
+  } catch {
+    /* ignore */
+  }
+  settlePendingHostRequests(run, 'chat host 已关闭，请重试')
+}
+
+/** 用 `mica/host/attach` 的快照把 run 填成「从这一轮开始就在看」的样子。 */
+function seedAttachedRun(id, run, snapshot) {
+  if (typeof snapshot.sessionId === 'string' && snapshot.sessionId) run.sessionId = snapshot.sessionId
+  run.requestedSessionId = run.requestedSessionId || run.sessionId
+  run.role =
+    typeof snapshot.role === 'string' && snapshot.role.trim() ? snapshot.role.trim() : 'default'
+  if (typeof snapshot.cwd === 'string' && snapshot.cwd.trim()) run.cwd = snapshot.cwd.trim()
+  run.prompt = typeof snapshot.prompt === 'string' ? snapshot.prompt : ''
+  run.clientMessageId = null
+  run.startedAt = Number.isFinite(snapshot.startedAt) ? snapshot.startedAt : Date.now()
+  run.currentTurnId =
+    typeof snapshot.turnId === 'string' && snapshot.turnId ? snapshot.turnId : null
+  run.running = true
+  run.exitSent = false
+  run.aborting = false
+  run.lastActivityAt = Date.now()
+  for (const entry of Array.isArray(snapshot.replay) ? snapshot.replay : []) {
+    if (!entry || typeof entry.method !== 'string') continue
+    handleHostNotification(
+      id,
+      run,
+      {
+        method: entry.method,
+        params: entry.params && typeof entry.params === 'object' ? entry.params : {},
+        emittedAtMs: Number.isFinite(entry.emittedAtMs) ? entry.emittedAtMs : Date.now()
+      },
+      { replay: true }
+    )
+  }
+  // 没有 turn/started 的重放（极旧的宿主 / 测试替身）时，用快照兜底。
+  if (run.running) {
+    if (!run.prompt && typeof snapshot.prompt === 'string') run.prompt = snapshot.prompt
+    if (Number.isFinite(snapshot.startedAt)) run.startedAt = snapshot.startedAt
+    if (!run.currentTurnId && typeof snapshot.turnId === 'string' && snapshot.turnId) {
+      run.currentTurnId = snapshot.turnId
+    }
+  }
+}
+
+/**
+ * 试着附着到这条会话的本机控制通道。
+ *
+ * 没有通道（会话空闲、外部宿主不是 app-server、权限不对、超时）返回 null，调用方照原路
+ * 走（自己起宿主 / 只读跟随）。附着成功时返回挂在 `id` 下的 run。
+ */
+async function attachLocalHostRun(id, sender, sessionId, { force = false } = {}) {
+  const session = typeof sessionId === 'string' ? sessionId.trim() : ''
+  if (!session || !isValidSessionId(session)) return null
+  const existing = runs.get(id)
+  if (existing?.external) {
+    if (existing.child?.stdin?.writable) return existing
+    // 连接已断但还没被回收：让位给下面重新连一次。
+    if (runs.get(id) === existing) runs.delete(id)
+  } else if (existing?.running) {
+    // 这个页签自己的宿主正在跑，不需要附着。
+    return null
+  }
+  const key = `${id}\u0000${session}`
+  const pending = localAttachInFlight.get(key)
+  if (pending) return pending
+  if (!force) {
+    const attemptedAt = localAttachAttemptAt.get(key) || 0
+    if (Date.now() - attemptedAt < LOCAL_ATTACH_RETRY_MS) return null
+  }
+  localAttachAttemptAt.set(key, Date.now())
+  let task
+  task = (async () => {
+    let bufferedLines = []
+    let run = null
+    const connection = await connectLocalHostControl(session, {
+      onLine: (line) => {
+        if (run) handleHostOutput(id, run, `${line}\n`)
+        else bufferedLines.push(line)
+      },
+      onClose: () => {
+        if (run) run.child.finish(0, null)
+      }
+    })
+    if (!connection) return null
+    const current = runs.get(id)
+    if (current) {
+      if (current.external && current.child?.stdin?.writable) {
+        connection.close()
+        return current
+      }
+      if (current.running) {
+        connection.close()
+        return null
+      }
+      // 页签里那条空闲的桌面宿主：外部写者既然在跑，让它退位，换成附着连接。
+      disposeHost(id)
+    }
+    const child = createAttachedChild(connection)
+    run = createAttachedRun(id, sender, session, child)
+    runs.set(id, run)
+    for (const line of bufferedLines) handleHostOutput(id, run, `${line}\n`)
+    bufferedLines = []
+    const response = await hostTaskRequest(run, MICA_METHODS.attachHost, {}, {
+      timeoutMs: LOCAL_ATTACH_TIMEOUT_MS
+    })
+    const snapshot = response?.ok && response.result && typeof response.result === 'object'
+      ? response.result
+      : null
+    if (
+      !snapshot ||
+      snapshot.running !== true ||
+      (typeof snapshot.sessionId === 'string' && snapshot.sessionId && snapshot.sessionId !== session)
+    ) {
+      detachAttachedRun(id, run)
+      // 宿主在这中间已经结束（或回的会话对不上）：这一拍当作没有控制通道，原路走。
+      return null
+    }
+    seedAttachedRun(id, run, snapshot)
+    return run
+  })().finally(() => {
+    if (localAttachInFlight.get(key) === task) localAttachInFlight.delete(key)
+  })
+  localAttachInFlight.set(key, task)
+  return task
+}
+
+/**
+ * 打开 / 恢复一条会话时先看有没有可附着的本机宿主：有就接过来当成普通 run；
+ * 没有就返回 null（照旧由桌面自己起宿主或只读跟随）。
+ */
+async function maybeAttachLocalHost(id, sender, sessionId, options = {}) {
+  if (!id || !sessionId) return null
+  const existing = runs.get(id)
+  if (existing?.external) return existing.child?.stdin?.writable ? existing : null
+  if (existing?.running) return null
+  return attachLocalHostRun(id, sender, sessionId, options)
 }
 
 /**
@@ -1524,17 +1844,21 @@ function handleHostResponse(id, run, message) {
   run.eventPacer.push(record)
 }
 
-function handleHostNotification(id, run, notification) {
+function handleHostNotification(id, run, notification, options = {}) {
   const method = notification.method
   const params = notification.params || {}
   const event = codexNotificationToEvent(notification, run.steerMessageId)
+  // 重放（`mica/host/attach` 附着时把当前这一轮从开始到现在的通知补进来）：
+  // 只把状态与事件缓冲填成「如果桌面从一开始就在」的样子，不推实时帧、不通知侧栏、
+  // 不发退出事件——随后的 `chat:restore` / `chat:is-running` 会把这份状态整块交给页面。
+  const replay = options.replay === true
 
   if (method === 'turn/started') {
     // 常驻 host 跨 turn 复用同一 run，恢复会话也带 requestedSessionId：
     // 必须每轮都发 turn.started，notifyServer 据此点亮侧栏运行灯
     // （agentRunning=true）；节点绑定幂等，重复发送无害。
     const sessionID = params.threadId
-    if (sessionID) postNotify(`${id}:mica`, 'turn.started', { sessionId: sessionID })
+    if (!replay && sessionID) postNotify(`${id}:mica`, 'turn.started', { sessionId: sessionID })
     if (sessionID) run.sessionId = sessionID
     run.currentTurnId = params.turn?.id || null
     run.lastTokenUsage = null
@@ -1545,7 +1869,7 @@ function handleHostNotification(id, run, notification) {
     run.toolOutputs.clear()
     // 与 turn/started 同步发出：渲染层只有在这一轮不是自己发起的时候（插件提交、
     // after_turn 排队重放、另一个窗口发起的发送）才需要它，见 pushRunStarted。
-    pushRunStarted(id, run)
+    if (!replay) pushRunStarted(id, run)
   } else if (method === 'mica/turn/input') {
     // 插件提交的一轮（`ctx.runtime.submit`）：客户端没有为它插过乐观气泡，启动文本只在
     // 这条通知里。补进对话的用户行由渲染层的 appendRunStartedMessage 负责，它按
@@ -1561,7 +1885,7 @@ function handleHostNotification(id, run, notification) {
       // turn's time. Take the host's clock now: the renderer uses this value as
       // the user row's send time.
       run.startedAt = notification.emittedAtMs || Date.now()
-      pushRunStarted(id, run)
+      if (!replay) pushRunStarted(id, run)
     }
   } else if (method === 'turn/completed') {
     if (run.currentTurnId && params.turn?.id && run.currentTurnId !== params.turn.id) return
@@ -1575,7 +1899,7 @@ function handleHostNotification(id, run, notification) {
         tasks: clearedTasks
       }
       run.lastSnapshots = { ...run.lastSnapshots, subagent_tasks: snapshot }
-      if (run.sender && !run.sender.isDestroyed()) {
+      if (!replay && run.sender && !run.sender.isDestroyed()) {
         run.sender.send('chat:event', {
           id,
           sessionId: runSessionId(run),
@@ -1591,12 +1915,14 @@ function handleHostNotification(id, run, notification) {
     // 而 executor 每轮收尾都会推一次 queue:changed，那里才是队列的真实状态。
     const currentSessionId = run.sessionId || run.requestedSessionId
     const extra = currentSessionId ? { sessionId: currentSessionId } : {}
-    if (reason === 'completed') {
-      postNotify(`${id}:mica`, 'turn.completed', extra)
-    } else if (reason === 'aborted') {
-      postNotify(`${id}:mica`, 'turn.aborted', extra)
-    } else {
-      postNotify(`${id}:mica`, 'turn.error', extra)
+    if (!replay) {
+      if (reason === 'completed') {
+        postNotify(`${id}:mica`, 'turn.completed', extra)
+      } else if (reason === 'aborted') {
+        postNotify(`${id}:mica`, 'turn.aborted', extra)
+      } else {
+        postNotify(`${id}:mica`, 'turn.error', extra)
+      }
     }
     if (event && run.lastTokenUsage) {
       event.part.tokens = tokensFromCodexUsage(run.lastTokenUsage)
@@ -1604,7 +1930,8 @@ function handleHostNotification(id, run, notification) {
     // step_finish 必须在事件流里送达渲染层：reason/usage 驱动 turn log 收尾、
     // assistant 消息 usage 行与状态栏刷新。丢失会导致 phase 被 processExit 覆盖成 idle，
     // error/aborted 的日志被隐藏，并误报 "mica 进程已退出（code 1）"。
-    if (event) pushChatEvent(run, event)
+    if (event) pushChatEvent(run, event, replay)
+    if (replay) return
     sendChatExit(id, run, { exitCode: reason === 'error' ? 1 : 0 })
     // 排队输入只在**真正完成**的一轮之后接着发；中止/失败时留在队列里等用户
     // 撤回或下一次完成（与 message-queue 插件的 turn:after 同一条规则）。
@@ -1638,20 +1965,20 @@ function handleHostNotification(id, run, notification) {
     if (event && params.tokenUsage) {
       event.tokens = tokensFromCodexUsage(params.tokenUsage)
       event.revision = run.contextRevision
-      pushChatEvent(run, event)
+      pushChatEvent(run, event, replay)
     }
     return
   } else if (method === 'mica/queue/queued') {
     // Host accepted an after_iteration steer input; show it as a waiting
     // queue row until the iteration boundary fires (mica/queue/dequeue).
     run.hostPending = hostPendingItems(run, params)
-    pushQueueState(id, run)
+    if (!replay) pushQueueState(id, run)
     return
   } else if (method === 'mica/queue/dequeue') {
     run.steerMessageId = null
     if (event && run.currentTurnId) {
       // Flush preceding deltas and retain the exact input boundary for replay.
-      pushChatEvent(run, event)
+      pushChatEvent(run, event, replay)
     } else if (event) {
       // The executor finished before it could steer. It drains this input as
       // a new turn, with its own turn/started but no second turn/start request.
@@ -1660,11 +1987,11 @@ function handleHostNotification(id, run, notification) {
       run.events = []
     }
     run.hostPending = []
-    pushQueueState(id, run)
+    if (!replay) pushQueueState(id, run)
     return
   } else if (method === 'mica/queue/changed') {
     run.hostPending = hostPendingItems(run, params)
-    pushQueueState(id, run)
+    if (!replay) pushQueueState(id, run)
     return
   } else if (method === 'mica/host/maintenance') {
     // 宿主占着会话做一段耗时工作（自动压缩：轮次之外的空闲压缩，或轮内的模型摘要）。
@@ -1678,6 +2005,7 @@ function handleHostNotification(id, run, notification) {
             label: typeof params.label === 'string' ? params.label : ''
           }
         : null
+    if (replay) return
     if (run.maintenance) {
       pushQueueState(id, run)
       return
@@ -1704,7 +2032,7 @@ function handleHostNotification(id, run, notification) {
     if (snapshotEvent) {
       run.lastSnapshots = { ...(run.lastSnapshots || {}), [snapshotEvent.type]: snapshotEvent }
     }
-    if (snapshotEvent && run.sender && !run.sender.isDestroyed()) {
+    if (!replay && snapshotEvent && run.sender && !run.sender.isDestroyed()) {
       run.sender.send('chat:event', {
         id,
         sessionId: runSessionId(run),
@@ -1718,6 +2046,7 @@ function handleHostNotification(id, run, notification) {
     // 背景任务一样活得比一轮长、只在当下有意义，所以不进事件缓冲；但要在 run 上留一份，
     // 页面切走再切回来时能从运行态快照把卡片补回来。
     run.ask = normalizeAsk(params.ask)
+    if (replay) return
     // 侧栏那一行的提醒也靠它立刻亮：等待期间会话快照头部带着 awaitingInput，但页面
     // 只按 10 秒轮询读列表，不叫醒它就会晚十秒才看见。
     notifySessionListChanged()
@@ -1728,7 +2057,7 @@ function handleHostNotification(id, run, notification) {
   } else if (method === 'mica/sessionState/updated') {
     // 插件的会话级状态被改写（面板保存、插件自己写）：同一会话的其他窗口据此刷新。
     // 与能力开关同理，不占 turn。
-    if (run.sender && !run.sender.isDestroyed()) {
+    if (!replay && run.sender && !run.sender.isDestroyed()) {
       run.sender.send('chat:session-state-updated', {
         id,
         sessionId: runSessionId(run),
@@ -1740,7 +2069,7 @@ function handleHostNotification(id, run, notification) {
   } else if (method === 'mica/capabilities/updated') {
     // 会话级能力开关变了：同一会话的其他窗口/标签页用这条快照刷新面板。
     // 它与 turn 生命周期无关，不进事件缓冲，也不改 running / hostPending。
-    if (run.sender && !run.sender.isDestroyed()) {
+    if (!replay && run.sender && !run.sender.isDestroyed()) {
       run.sender.send('chat:capabilities-updated', {
         id,
         sessionId: runSessionId(run),
@@ -1760,6 +2089,12 @@ function handleHostNotification(id, run, notification) {
       run.contextRevision = params.revision
       const sessionId = run.sessionId || params.threadId
       if (sessionId) cloudMetaCache.delete(sessionId)
+    }
+    if (replay) {
+      if (event && method === 'mica/notice/updated') {
+        appendBufferedEvent(run.events, { sequence: ++run.sequence, event })
+      }
+      return
     }
     // notice 已持久化；只推当前更新，不进 turn 重放，否则恢复时会与磁盘记录重复。
     // 也不能重载整份历史：后台结果可能在下一轮正文流式输出期间到达。
@@ -1786,6 +2121,7 @@ function handleHostNotification(id, run, notification) {
     // CloudSessionStore acknowledges checkpoints asynchronously. Never read a
     // local store here: the notification is emitted after the service
     // commit, and the service detail is the only authoritative replacement.
+    if (replay) return
     void readSessionById(sessionID)
       .then((snapshot) => {
         const { history, meta } = snapshot
@@ -1819,24 +2155,27 @@ function handleHostNotification(id, run, notification) {
     run.running = false
     run.hostPending = []
     const errorMessage = params.error?.message || 'chat host 出错'
-    postNotify(`${id}:mica`, 'turn.error', {
-      ...(run.sessionId ? { sessionId: run.sessionId } : {}),
-      ...(errorMessage ? { summary: errorMessage.slice(0, 200) } : {})
-    })
-    if (event) pushChatEvent(run, event)
+    if (!replay) {
+      postNotify(`${id}:mica`, 'turn.error', {
+        ...(run.sessionId ? { sessionId: run.sessionId } : {}),
+        ...(errorMessage ? { summary: errorMessage.slice(0, 200) } : {})
+      })
+    }
+    if (event) pushChatEvent(run, event, replay)
+    if (replay) return
     sendChatExit(id, run, { exitCode: 1, error: errorMessage })
     return
   }
 
   if (!event) return
-  pushChatEvent(run, event)
+  pushChatEvent(run, event, replay)
 }
 
-function pushChatEvent(run, event) {
+function pushChatEvent(run, event, replay = false) {
   const sequence = ++run.sequence
   const record = { sequence, event }
   appendBufferedEvent(run.events, record)
-  run.eventPacer.push(record)
+  if (!replay) run.eventPacer.push(record)
 }
 
 /**
@@ -1945,6 +2284,15 @@ function terminateHostRun(run) {
   run.terminated = true
   run.disposed = true
   settlePendingHostRequests(run, 'chat host 已关闭，请重试')
+  if (run.external) {
+    // 附着的外部宿主：只断开桌面这条连接，不发送 shutdown，也不动对方的进程。
+    try {
+      run.child?.close?.()
+    } catch {
+      // ignore
+    }
+    return
+  }
   try {
     writeHostRequest(run, { method: 'shutdown' })
   } catch {
@@ -2282,6 +2630,14 @@ export function registerChatIpc() {
     // 不能拿来判断「活着的宿主角色不对，要拆掉重起」。
     const explicitRole = typeof role === 'string' && role.trim() ? role.trim() : ''
     const run = runs.get(id)
+    // 会话正跑在本机另一条进程里：面板 / 能力 / 会话菜单 / 改名这些按需读取也通过
+    // 附着走同一套协议，而不是被「该会话正在另一个终端运行」挡回去。
+    if (sessionId && !run?.running && run?.external !== true) {
+      const attached = await attachLocalHostRun(id, event.sender, sessionId, { force: true }).catch(
+        () => null
+      )
+      if (attached) return { run: attached }
+    }
     if (run?.child?.stdin?.writable) {
       const rejection = rejectWrongChatSession(run, sessionId)
       if (rejection) return { error: rejection.error }
@@ -2505,7 +2861,7 @@ export function registerChatIpc() {
     const foreign = cloudMode() ? null : rejectForeignSession(target)
     if (foreign) return foreign
     const liveRun = liveRunForSession(target)
-    if (liveRun && !cloudMode()) {
+    if (liveRun) {
       liveRun.sender = event.sender
       const result = unwrapHostResult(
         await hostTaskRequest(liveRun, 'mica/session/rename', { title: nextTitle })
@@ -2530,8 +2886,27 @@ export function registerChatIpc() {
     }
     // 另一个进程（终端里的 TUI / 另一个运行时实例）持着 turn lease：它随后会用
     // 自己的快照落盘，标题必然被覆盖，所以如实拒绝而不是写一个马上消失的标题。
-    if (hasLiveTurnLease(target))
+    if (hasLiveTurnLease(target)) {
+      // 如果是本机 app-server 在跑，控制通道可以替我们把改名交给那个宿主（快照的写者）；
+      // 连不上（TUI 等没有控制通道的宿主）才如实拒绝。
+      const attachId = `rename:${target}`
+      const attached = await attachLocalHostRun(attachId, event.sender, target, {
+        force: true
+      }).catch(() => null)
+      if (attached) {
+        try {
+          const result = unwrapHostResult(
+            await hostTaskRequest(attached, MICA_METHODS.renameSession, { title: nextTitle })
+          )
+          if (result?.ok === false) return { ok: false, error: result.error || '重命名失败' }
+          notifySessionListChanged()
+          return { ok: true, title: typeof result?.title === 'string' ? result.title : nextTitle }
+        } finally {
+          disposeHost(attachId)
+        }
+      }
       return { ok: false, error: '该会话正在另一个终端或窗口里运行，请等待这一轮结束后再重命名' }
+    }
     try {
       const updated = changeLocalSession(target, (session) => ({
         ...session,
@@ -2772,6 +3147,12 @@ export function registerChatIpc() {
       sessionId ? read('page', () => readChatHistoryPage({ id, sessionId, from, limit }, snapshot)) : null,
       read('meta', () => readChatMeta({ sessionId }, snapshot))
     ])
+    // 这条会话正被本机另一条进程（subagent 的子宿主 / 终端的 app-server）跑着时，
+    // 先把它接过来：状态与事件都按一条普通 run 返回，页面拿到的就是与输入框发起的
+    // 会话同一套运行态，而不是只读跟随。
+    if (id && sessionId && !following) {
+      await read('attach', () => maybeAttachLocalHost(id, event.sender, sessionId)).catch(() => null)
+    }
     // Sample after both reads: a run can start or finish while history is loading.
     const state = await read('state', () => readChatState(event, { id, sessionId }))
     return { page, meta, state, ...(Object.keys(errors).length ? { errors } : {}) }
@@ -3001,6 +3382,15 @@ function normalizeAsk(raw) {
 export function disposeAllChatRuns() {
   for (const run of residentRuns) terminateHostRun(run)
   residentRuns.clear()
+  for (const run of runs.values()) {
+    if (run.external) {
+      try {
+        run.child?.close?.()
+      } catch {
+        // ignore
+      }
+    }
+  }
   runs.clear()
   for (const [commitId, run] of [...commitRuns.entries()]) {
     try {

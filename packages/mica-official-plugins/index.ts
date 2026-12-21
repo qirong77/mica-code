@@ -15,7 +15,6 @@ import scheduledTasksSetup from '../../plugins/scheduled-tasks/index.js';
 import sessionCompactSetup from '../../plugins/session-compact/index.js';
 import sessionInspectSetup from '../../plugins/session-inspect/index.js';
 import sessionRenameSetup from '../../plugins/session-rename/index.js';
-import sessionTagsSetup from '../../plugins/session-tags/index.js';
 import sshSetup from '../../plugins/ssh/index.js';
 import subagentSetup from '../../plugins/subagent/index.js';
 import terminalControlSetup from '../../plugins/terminal-control/index.js';
@@ -50,7 +49,6 @@ const officialSetups: Record<string, MicaPlugin['setup']> = {
   'web-search': webSearchSetup,
   todo: todoSetup,
   'session-rename': sessionRenameSetup,
-  'session-tags': sessionTagsSetup,
   ssh: sshSetup,
   subagent: subagentSetup,
   'computer-use': computerUseSetup,

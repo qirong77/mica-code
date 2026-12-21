@@ -884,8 +884,8 @@ export default function App({ takeInitialPreview } = {}) {
   )
   const [pins, setPins] = useState({})
   const [sortOrder, setSortOrder] = useState({ pinned: [], sessions: [], recent: [] })
-  // 插件给会话挂的标记（侧栏圆点 + 右键菜单项）。宿主只认「选项 = id + 名字 + 颜色」，
-  // 具体是什么含义由插件自己定义，见 renderer/src/session-annotations.js。
+  // 会话行标记（侧栏徽标 + 右键菜单项）：内置标签是第一个来源，插件也能挂自己的。
+  // 页面只认「选项 = id + 名字 + 颜色」，见 renderer/src/session-annotations.js。
   const [annotations, setAnnotations] = useState([])
   // 轮询每 10s 重发一份同样内容的对象数组；不比较就 setState，整棵会话树跟着重渲染。
   const applyAnnotations = useCallback((providers) => {
@@ -1037,8 +1037,8 @@ export default function App({ takeInitialPreview } = {}) {
     refreshMachines()
   }, [foregroundReady, isMobile, refreshMachines, refreshSessions])
 
-  // 点菜单里的标记项：写盘的是插件目录下的数据文件（host 代写，见 host/session-annotations.js），
-  // 返回的整份标记表直接替换本地状态，省一次重读。
+  // 点菜单里的标记项：写盘由 host 代做（内置标签写 $MICA_HOME/session-tags.json，插件写
+  // 自己的 plugin-data），返回的整份标记表直接替换本地状态，省一次重读。
   const toggleAnnotation = useCallback(
     (sessionId, { pluginId, optionId, on }) => {
       window.mica.stats
@@ -1052,7 +1052,7 @@ export default function App({ takeInitialPreview } = {}) {
     [applyAnnotations]
   )
 
-  // 侧栏标记二级菜单里新增 / 删除选项：整份写回该插件的色板（options），宿主会把删掉
+  // 侧栏标记二级菜单里新增 / 删除选项：整份写回该来源的色板（options），宿主会把删掉
   // 的项从会话归属里一起摘掉，并把最新的整份标记表带回来，省一次重读。
   const replaceAnnotationOptions = useCallback(
     async (pluginId, options) => {
@@ -3893,14 +3893,9 @@ export default function App({ takeInitialPreview } = {}) {
                 // 会话归属：宿主已经把「别的机器创建的会话」投影成 remoteSource。
                 // 输入区据此显示「本机 / 其他机器」，并在他机会话里只读。
                 remoteSource={sessionRowsById.get(node.sessionId)?.remoteSource ?? null}
-                // 派生会话（挂在父会话下面、侧栏标 subagent 的那些）在对话视图里只读：
-                // 它的消息由派发它的子进程写，界面这边发出去也没有人读。
-                parentSessionId={sessionRowsById.get(node.sessionId)?.parentSessionId ?? null}
-                forkedFromSessionId={
-                  sessionRowsById.get(node.sessionId)?.forkedFromSessionId ?? null
-                }
-                // 派发进程此刻正在写这条派生会话：界面据此把它画成「别的写入者在跑」，
-                // 走与另一个进程持有租约时同一套只读跟随（见 chat-follow）。
+                // 派生会话（挂在父会话下面、侧栏标 subagent 的那些）与普通会话一样可操作：
+                // 运行中宿主经本机控制通道接入（mica/host/attach）；这条只是列表给出的
+                // 备用信号——没有控制通道的宿主（例如 TUI）仍按只读跟随显示。
                 externalRunning={derivedRunningSessionIds.has(node.sessionId)}
                 localRunAt={
                   notifications.states[node.id]?.running

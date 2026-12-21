@@ -182,7 +182,10 @@ mica app-server
 | `session-compact`                                  | 会话压缩：快速、强力或模型摘要，手动触发             |
 | `scheduled-tasks`                                  | 在指定工作目录定时运行 Mica，查看执行记录            |
 | `voice-input`                                      | 本机离线的语音输入，转写到草稿                       |
-| `session-tags` · `session-rename` · `reply-digest` | 会话标签、自动起标题、长回复摘要                     |
+| `session-rename` · `reply-digest`                  | 自动起标题、长回复摘要                               |
+
+会话标签不是插件，是内置能力：在侧栏会话行右键「标签」里勾选 待办 / 稍后 / 参考 或自己新增，
+数据在 `$MICA_HOME/session-tags.json`，云端模式下随账号同步。
 
 从[插件与能力管理](https://qirong77.github.io/mica-code/docs/plugins/)或 [Skills、MCP 与角色](https://qirong77.github.io/mica-code/docs/extensions/)开始。
 

@@ -203,8 +203,10 @@ export class SubagentProcess {
     if (options.parentSessionId && !options.resumeSessionId) args.push('--parent', options.parentSessionId);
 
     const env: NodeJS.ProcessEnv = { ...process.env };
-    // 子会话是纯 headless 宿主：它没有界面，「桌面端才有的能力面」不该被假装提供。
-    delete env.MICA_PLUGIN_DESKTOP_HOST;
+    // 子会话继承父会话的宿主身份：父会话跑在桌面宿主里时（`MICA_PLUGIN_DESKTOP_HOST=1`），
+    // 子会话同样带桌面能力面（插件提问、面板、会话菜单），本机控制通道也让桌面运行时
+    // 能把它当成自己的 run 来显示与操作；父会话在 TUI / exec 里时没有这个标记，子会话
+    // 保持纯 headless 宿主，不假装提供没人能兑现的能力。
 
     const child = spawn(cli.command, args, {
       cwd,

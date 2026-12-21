@@ -38,9 +38,9 @@ import { observePluginOperation } from '@packages/mica-diagnostics/operation.js'
  *   卡片能读能写数据，但「去干一件事」只能由插件自己的进程做，所以这里转给
  *   `mica plugin-action`——一次性的插件宿主，与配置页点按钮走的是同一条路。
  * - `plugin-host:read-annotations` / `plugin-host:write-annotations`：插件自己在会话行上
- *   画标记时用的那套色板（`session-annotations.json` 的 `options`）。标签这类「颜色和名字
- *   都由用户定义」的东西必须在页面里维护，而页面碰不到文件系统，所以整份替换由运行时做。
- *   宿主仍然不认识「标签」：它只搬运并归一化这份通用结构。
+ *   画标记时用的那套色板（`session-annotations.json` 的 `options`）。这类「颜色和名字都由
+ *   用户定义」的东西必须在页面里维护，而页面碰不到文件系统，所以整份替换由运行时做。
+ *   宿主仍然不认识具体含义：它只搬运并归一化这份通用结构（内置标签走同一份，只是不经过页面）。
  *
  * 判断逻辑分别在 runtime-probe-core.js 与 plugin-data-core.js（纯函数，便于单测）。
  */

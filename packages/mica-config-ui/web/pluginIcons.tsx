@@ -131,7 +131,6 @@ const compactIcons: Record<string, LucideIcon> = {
   'mascot-session-compact': Archive,
   'mascot-session-inspect': FileSearch,
   'mascot-session-rename': TextCursorInput,
-  'mascot-session-tags': Tags,
   'mascot-ssh': KeyRound,
   'mascot-subagent': UsersRound,
   'mascot-terminal-control': Terminal,

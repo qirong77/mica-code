@@ -70,3 +70,14 @@ export type {
   LocalSessionPresence,
   RegisterLocalSessionPresenceInput,
 } from './localPresence.js';
+export {
+  connectLocalHostControl,
+  localHostControlPath,
+  serveLocalHostControl,
+} from './localHostControl.js';
+export type {
+  LocalHostControlConnection,
+  LocalHostControlHandlers,
+  LocalHostControlPeer,
+  LocalHostControlServer,
+} from './localHostControl.js';

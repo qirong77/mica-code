@@ -400,7 +400,7 @@ context.onDispose(() => registration.dispose());
 - `PluginSessionState.ts`：插件存进会话快照的状态的大小上限与校验。
 - `PluginLlm.ts`：`ctx.llm` 的声明类型、设置字段生成（`useDefaultModel` / `provider` / `model`）、生效值解析与请求封装。每个声明 `llm` 的插件都获得「跟随默认模型」开关（插件无需声明；缺省跟随配置页的默认模型），关掉后从已启用的服务商与它们的模型列表里选；选定的服务商 / 模型不可用时自动降级为默认模型一次，成功后记住这份配置并上报健康状态，改配置即重新尝试。`describePluginLlmView()` 是配置页与会话设置共用的展示状态（摘要、是否可用、可选服务商），界面组件不自行判断能不能用。
 - `PluginLog.ts`：插件文件日志（`resolveLogDir()/plugin-<id>-<day>[-n].jsonl`），带分片与过期清理。
-- `sessionAnnotations.ts`：`$MICA_HOME/plugin-data/<pluginId>/session-annotations.json` 的归一化读写。
+- `sessionAnnotations.ts`：会话行标记（`options` + `assignments`）的归一化、归属操作与读写；`readSessionAnnotationsFile()` / `writeSessionAnnotationsFile()` 读写任意一份文件（内置标签在 `$MICA_HOME/session-tags.json`，插件在 `plugin-data/<pluginId>/session-annotations.json`，结构相同）。
 - `index.ts`：公共 API 聚合导出。
 
 插件工具通过 `ctx.tools.register()` 注册时，由 PluginManager 自动注入 `group: { key, label }`（插件 id 与清单名称），宿主传给工具 registry。会话能力与默认能力列表按插件归组，只提供整组开关；工具详情的开关同样作用于整组。

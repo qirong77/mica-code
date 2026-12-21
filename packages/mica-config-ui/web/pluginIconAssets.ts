@@ -26,7 +26,6 @@ import mascotSchedule from './icon-assets/mascot-schedule.svg?raw';
 import mascotSessionCompact from './icon-assets/mascot-session-compact.svg?raw';
 import mascotSessionInspect from './icon-assets/mascot-session-inspect.svg?raw';
 import mascotSessionRename from './icon-assets/mascot-session-rename.svg?raw';
-import mascotSessionTags from './icon-assets/mascot-session-tags.svg?raw';
 import mascotSsh from './icon-assets/mascot-ssh.svg?raw';
 import mascotSubagent from './icon-assets/mascot-subagent.svg?raw';
 import mascotTerminalControl from './icon-assets/mascot-terminal-control.svg?raw';
@@ -49,7 +48,6 @@ import mascotTileSchedule from './icon-assets/mascot-tile-schedule.svg?raw';
 import mascotTileSessionCompact from './icon-assets/mascot-tile-session-compact.svg?raw';
 import mascotTileSessionInspect from './icon-assets/mascot-tile-session-inspect.svg?raw';
 import mascotTileSessionRename from './icon-assets/mascot-tile-session-rename.svg?raw';
-import mascotTileSessionTags from './icon-assets/mascot-tile-session-tags.svg?raw';
 import mascotTileSsh from './icon-assets/mascot-tile-ssh.svg?raw';
 import mascotTileSubagent from './icon-assets/mascot-tile-subagent.svg?raw';
 import mascotTileTerminalControl from './icon-assets/mascot-tile-terminal-control.svg?raw';
@@ -77,7 +75,6 @@ export const PLUGIN_ICON_ASSETS: Record<string, string> = {
   'mascot-session-compact': mascotSessionCompact,
   'mascot-session-inspect': mascotSessionInspect,
   'mascot-session-rename': mascotSessionRename,
-  'mascot-session-tags': mascotSessionTags,
   'mascot-ssh': mascotSsh,
   'mascot-subagent': mascotSubagent,
   'mascot-terminal-control': mascotTerminalControl,
@@ -100,7 +97,6 @@ export const PLUGIN_ICON_ASSETS: Record<string, string> = {
   'mascot-tile-session-compact': mascotTileSessionCompact,
   'mascot-tile-session-inspect': mascotTileSessionInspect,
   'mascot-tile-session-rename': mascotTileSessionRename,
-  'mascot-tile-session-tags': mascotTileSessionTags,
   'mascot-tile-ssh': mascotTileSsh,
   'mascot-tile-subagent': mascotTileSubagent,
   'mascot-tile-terminal-control': mascotTileTerminalControl,

@@ -177,7 +177,7 @@ export function Composer({ api, isMobile = false, QuickPickDialog, useHoverOpen 
           onBackdrop={() => !busy && closePicker()}
           className="w-80"
         >
-          <div className="p-2">
+          <div className="quick-pick-machine-search p-2">
             <Input
               // 悬停预览展开时别把焦点从草稿里抢到搜索框：鼠标扫过按钮不该改变输入位置。
               autoFocus={!hover.byHover}
@@ -189,7 +189,11 @@ export function Composer({ api, isMobile = false, QuickPickDialog, useHoverOpen 
               }}
             />
           </div>
-          <div className="max-h-60 overflow-auto px-1 pb-1" role="listbox" aria-label="会话服务里的运行电脑">
+          <div
+            className="quick-pick-machine-list max-h-60 overflow-auto px-1 pb-1"
+            role="listbox"
+            aria-label="会话服务里的运行电脑"
+          >
             {filtered.length ? (
               filtered.map((machine) => {
                 const label = peerTitle(machine);
@@ -231,9 +235,13 @@ export function Composer({ api, isMobile = false, QuickPickDialog, useHoverOpen 
             )}
           </div>
           {error && <div className="px-3 pb-2 text-xs text-danger">{error}</div>}
-          <div className="flex items-center justify-between border-t border-line px-3 py-2 text-[11px] text-fg-muted">
+          <div className="quick-pick-machine-foot flex items-center justify-between border-t border-line px-3 py-2 text-[11px] text-fg-muted">
             <span>通过会话服务中继运行；无需配置地址</span>
-            <button type="button" className="text-fg-soft hover:text-fg-max" onClick={closePicker}>
+            <button
+              type="button"
+              className="quick-pick-machine-close text-fg-soft hover:text-fg-max"
+              onClick={closePicker}
+            >
               关闭
             </button>
           </div>

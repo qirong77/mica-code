@@ -668,6 +668,18 @@ export class SubagentRegistry {
     this.watchEntry(entry);
     this.emit('attach', entry, `已接管这条会话（历史 ${history.totalTurns} 轮，工具调用只保留名字）`);
     this.ctx.logger.info('subagent:attached', { sessionId: entry.id, turns: history.totalTurns });
+    // 接管时给了名字就改名（落盘标题归会话自己的宿主写）。失败只是显示层的事，
+    // 不该让接管失败。
+    if (input.title?.trim()) {
+      try {
+        await process_.rename(entry.title);
+      } catch (error) {
+        this.ctx.logger.warn('subagent:rename-failed', {
+          sessionId: entry.id,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
     return { ok: true, entry };
   }
 

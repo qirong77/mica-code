@@ -96,7 +96,7 @@ Run `mica exec "..."` / `mica exec --json "..."` for one-shot automation, or `mi
 - **MCP & roles** — connect external tools and pick a way of working for planning, implementation or review.
 - **Plugins** — official (23) and user plugins; toggle tools, Skills and MCP per session; inspect what a session actually carries in Capabilities. See [plugins/README.md](./plugins/README.md).
 
-Highlights: `subagent` (independent Mica sessions you can keep questioning), `browser-control` (drive a real browser inside Mica, with Chrome login sync), `terminal-control` (real PTY), `computer-use` (macOS desktop), `web-search` (SearXNG), `session-compact` (manual quick/strong/model compaction), `scheduled-tasks`, `voice-input`, `session-tags`, `session-rename`, `reply-digest`.
+Highlights: `subagent` (independent Mica sessions you can keep questioning), `browser-control` (drive a real browser inside Mica, with Chrome login sync), `terminal-control` (real PTY), `computer-use` (macOS desktop), `web-search` (SearXNG), `session-compact` (manual quick/strong/model compaction), `scheduled-tasks`, `voice-input`, `session-rename`, `reply-digest`. Session tags are built in: right-click a session row, then pick 待办 / 稍后 / 参考 or add your own (`$MICA_HOME/session-tags.json`; synced to the account in cloud mode).
 
 ## Project layout
 

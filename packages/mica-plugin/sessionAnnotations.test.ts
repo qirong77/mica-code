@@ -8,11 +8,13 @@ import {
   pluginDataDir,
   readAllSessionAnnotations,
   readSessionAnnotations,
+  readSessionAnnotationsFile,
   resolveAnnotationOptions,
   sessionAnnotationsPath,
   setSessionAnnotations,
   toggleSessionAnnotation,
   writeSessionAnnotations,
+  writeSessionAnnotationsFile,
 } from './sessionAnnotations.js';
 
 describe('normalizeSessionAnnotations', () => {
@@ -156,5 +158,27 @@ describe('磁盘读写', () => {
 
   it('plugin-data 目录还不存在时返回空数组', () => {
     expect(readAllSessionAnnotations(home)).toEqual([]);
+  });
+
+  it('按文件读写：内置标签放在 home 根上，与插件那份结构一致', () => {
+    const file = join(home, 'session-tags.json');
+    writeSessionAnnotationsFile(file, {
+      version: 1,
+      name: '标签',
+      options: [{ id: 'todo', label: '待办', color: '#FF9500' }],
+      assignments: { s1: ['todo'] },
+    });
+    expect(readSessionAnnotationsFile(file)).toEqual({
+      version: 1,
+      name: '标签',
+      options: [{ id: 'todo', label: '待办', color: '#FF9500' }],
+      assignments: { s1: ['todo'] },
+    });
+    expect(readSessionAnnotationsFile(join(home, 'missing.json'))).toEqual({
+      version: 1,
+      name: 'Annotations',
+      options: [],
+      assignments: {},
+    });
   });
 });

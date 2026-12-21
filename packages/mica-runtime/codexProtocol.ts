@@ -565,7 +565,39 @@ export const MICA_METHODS = {
    * 也不该为三个平台各调一次系统命令。动作不在清单里时回 `{ ok: false, error }`。
    */
   pluginSessionMenuRun: 'mica/sessionMenu/run',
+  /**
+   * 本机控制通道上的「附着」：另一条进程（桌面运行时）连到这个宿主，接管它的显示与
+   * 操作。只在本地 socket 上使用（stdio 客户端不需要）。
+   *
+   * 它不开始新会话、不重读会话、也不改变宿主的任何状态：只回当前线程快照、这一轮是否
+   * 在跑、起始信息，以及当前这一轮的**通知重放**——后来的客户端因此能重建从本轮开始
+   * 到现在的完整事件流，而不是从半截文字开始。
+   */
+  attachHost: 'mica/host/attach',
 } as const;
+
+/** `mica/host/attach` 响应里的一条通知（与宿主发出的同形，补上发出时刻）。 */
+export type MicaHostAttachReplayEntry = {
+  method: string;
+  params: unknown;
+  emittedAtMs: number;
+};
+
+/** `mica/host/attach` 的响应载荷（除 thread 快照外的字段见 `HostContext` 的说明）。 */
+export type MicaHostAttachSnapshot = {
+  sessionId: string | null;
+  running: boolean;
+  turnId: string | null;
+  /** 这一轮展示给用户的输入文本（与 `mica/turn/input` / 会话里的用户行同源）。 */
+  prompt: string | null;
+  /** 这一轮的开始时刻（Unix ms，与 `turn/started` 的 emittedAtMs 一致）。 */
+  startedAt: number | null;
+  role?: string;
+  cwd?: string;
+  parentSessionId?: string;
+  /** 本轮开始以来的通知重放；按顺序喂给同一套通知处理即可还原当前界面。 */
+  replay: MicaHostAttachReplayEntry[];
+};
 
 export type MicaEditMessageParams = {
   /** Original text of the message being edited (matched against user messages). */

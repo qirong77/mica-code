@@ -116,7 +116,9 @@ export class SubagentDriveTool extends MicaTool {
           session_id: { type: 'string', description: '目标会话的 id（可只给唯一前缀）。省略则新建一条；接管不到当前会话自己。' },
           title: {
             type: 'string',
-            description: '便于在 subagent_inspect 里辨认的标签；新建时缺省取 prompt 第一行，接管时缺省取会话标题。',
+            description:
+              '子会话的名称：会作为这条会话在侧栏 / 会话列表里的标题，也在 subagent_inspect 与面板里显示。' +
+              '用户要给子代理起名字时用它。新建时缺省取 prompt 第一行；接管时给了就改名。',
           },
           cwd: { type: 'string', description: '工作目录，新建时默认与当前会话相同，接管时默认用它自己的。' },
           role: {
@@ -178,7 +180,7 @@ export class SubagentDriveTool extends MicaTool {
       '· 跑完用 `subagent_stop({ action: "close" })` 收掉进程（不收也会一直待着，像正常会话一样）',
       '',
       '它每一轮结束、卡住、进程退出都会记成一条动态，你下一轮开工时自动看到——不必反复轮询。',
-      '注意：会话要等它这一轮结束才会持久化，在那之前侧栏还看不到它。',
+      '它已经出现在会话列表里（挂在当前会话下面）；用 `title` 可以给它起个好认的名字。',
     ].join('\n');
   }
 

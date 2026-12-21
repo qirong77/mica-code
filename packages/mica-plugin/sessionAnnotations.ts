@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 /**
  * 会话行标记（session annotations）。
@@ -187,7 +187,16 @@ export function annotationCounts(data: SessionAnnotations | null | undefined): R
  * ------------------------------------------------------------------ */
 
 export function readSessionAnnotations(home: string, pluginId: string): SessionAnnotations {
-  const file = sessionAnnotationsPath(home, pluginId);
+  return readSessionAnnotationsFile(sessionAnnotationsPath(home, pluginId));
+}
+
+/**
+ * 读任意一份标记文件。
+ *
+ * 内置的来源（会话标签）把同一份结构放在 `$MICA_HOME/session-tags.json`，插件放在自己的
+ * `plugin-data/<id>/` 下——结构一致，所以解析与容错只写这一份。
+ */
+export function readSessionAnnotationsFile(file: string): SessionAnnotations {
   try {
     return normalizeSessionAnnotations(JSON.parse(readFileSync(file, 'utf8')));
   } catch {
@@ -197,8 +206,12 @@ export function readSessionAnnotations(home: string, pluginId: string): SessionA
 }
 
 export function writeSessionAnnotations(home: string, pluginId: string, data: SessionAnnotations): void {
-  const file = sessionAnnotationsPath(home, pluginId);
-  mkdirSync(pluginDataDir(home, pluginId), { recursive: true });
+  writeSessionAnnotationsFile(sessionAnnotationsPath(home, pluginId), data);
+}
+
+/** 整份写回一份标记文件（内置标签与插件数据同一条路径）。 */
+export function writeSessionAnnotationsFile(file: string, data: SessionAnnotations): void {
+  mkdirSync(dirname(file), { recursive: true });
   // 先写临时文件再 rename：宿主与插件可能同时读，不能让它读到半份 JSON。
   const temp = `${file}.${process.pid}.tmp`;
   writeFileSync(temp, `${JSON.stringify({ ...data, version: SESSION_ANNOTATIONS_VERSION }, null, 2)}\n`, 'utf8');

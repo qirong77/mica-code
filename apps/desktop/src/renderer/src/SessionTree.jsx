@@ -1502,8 +1502,8 @@ function SessionTreeContent({
   const openMenu = (event, payload) => {
     event.preventDefault()
     event.stopPropagation()
-    // 会话菜单里的标记（标签）来自插件写出的文件：第一次装上时是会话宿主跑起来才落盘，
-    // 打开菜单时顺手重读一次，不必等到下一轮轮询（菜单条目是现算的，读回来就会补上）。
+    // 会话菜单里的标记（内置标签 / 插件来源）来自宿主写出的文件：打开菜单时顺手重读一次，
+    // 不必等到下一轮轮询（菜单条目是现算的，读回来就会补上）。
     if (payload.session) onRefreshAnnotations?.()
     setMenu({
       ...payload,
@@ -1588,7 +1588,7 @@ function SessionTreeContent({
   ]
 
   /**
-   * 标记二级菜单里的「添加…」：把新选项整份写回该插件的色板，再把它挂到当前会话上。
+   * 标记二级菜单里的「添加…」：把新选项整份写回该来源的色板，再把它挂到当前会话上。
    * 校验在 session-annotations 的纯函数里做（空名、重名、上限），宿主还会再归一化一遍。
    */
   const addAnnotationOption = useCallback(

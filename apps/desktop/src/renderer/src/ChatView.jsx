@@ -4432,8 +4432,6 @@ export function navigateChatHistory(drafts, history, cursorRef, direction, curre
 export function ChatView({
   node,
   remoteSource = null,
-  parentSessionId = null,
-  forkedFromSessionId = null,
   externalRunning = false,
   localRunAt,
   takeInitialPreview,
@@ -4472,16 +4470,11 @@ export function ChatView({
   const foreignLabel =
     remoteSource?.machineName ||
     (remoteSource?.machineId ? `${remoteSource.machineId.slice(0, 8)}…` : '')
-  // 派生会话（侧栏里挂在父会话下面、带 subagent 标记的那些）：它属于派发它的那一轮，
-  // 内容由子进程写、结果回给父会话，这里发出去的消息没有任何人读。所以只读查看，
-  // 不在这里继续——继续的入口在父会话里。
-  // fork 子会话同样挂在父会话下，但它可以继续对话；只有 subagent 派生会话是只读的。
-  const nestedSession = Boolean(parentSessionId) && !forkedFromSessionId
-  const nestedSessionRef = useLatest(nestedSession)
   // 只读的原因只有一处判定（含文案），占位提示、发送按钮与拖进来的文本都读它。
+  // 本机启动的会话（含 subagent 派生的子会话）不再只读：运行中经由本机控制通道接入，
+  // 空闲时由桌面宿主续跑，与输入框发起的会话一样可操作。
   const readonlyReason = composerReadonlyReason({
-    foreignLabel: foreignSession ? foreignLabel : '',
-    nestedSession
+    foreignLabel: foreignSession ? foreignLabel : ''
   })
   const visibleRef = useLatest(visible)
   const mobileRef = useLatest(isMobile)
@@ -5383,9 +5376,7 @@ export function ChatView({
   // `focus` 给异步回填用，别在手机上把输入法弹到刚识别出的那段话上面。
   const insertComposerText = useCallback(
     (text, at, focus = true) => {
-      // 派生会话的输入框是只读的：拖进来的文本、插件追加的文本同样不该写进草稿，
-      // 否则输入框里会出现一段既不能编辑、也发不出去的字。
-      if (!text || nestedSessionRef.current) return
+      if (!text) return
       const element = composerRef.current
       const current = element?.value ?? inputRef.current ?? ''
       const start = at ?? element?.selectionStart ?? current.length
@@ -5393,7 +5384,7 @@ export function ChatView({
       const next = current.slice(0, start) + text + current.slice(end)
       applyComposerEdit(next, focus ? start + text.length : null, focus)
     },
-    [applyComposerEdit, inputRef, nestedSessionRef]
+    [applyComposerEdit, inputRef]
   )
 
   // 图片粘贴会先经过剪贴板路径解析或写入磁盘；这段时间保留一个稳定的占位项，
@@ -9045,13 +9036,7 @@ export function ChatView({
         ) : activity.remoteRunning ? (
           <>
             <IconLoader2 size={11} className="animate-spin" />
-            <span
-              title={
-                nestedSession
-                  ? '子代理正在运行，要继续请在父会话里说。'
-                  : '本页只读。发送、停止或回答提问请在执行这轮的窗口操作。'
-              }
-            >
+            <span title="本页只读。发送、停止或回答提问请在执行这轮的窗口操作。">
               {followDisconnected
                 ? '进度连接中断，正在重试'
                 : observed?.waiting
@@ -9060,9 +9045,7 @@ export function ChatView({
                     ? statusLabel(externalTurnPhase(observed.preview, runningToolNames), runningToolNames)
                     : window.mica.shareView
                       ? '正在其他进程运行'
-                      : nestedSession
-                        ? '子代理正在运行'
-                        : '正在跟随其他进程的已保存进度'}{' '}
+                      : '正在跟随其他进程的已保存进度'}{' '}
               · 只读
             </span>
           </>

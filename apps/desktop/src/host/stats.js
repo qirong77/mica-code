@@ -25,7 +25,13 @@ import {
 import { resolveMicaHome } from '@packages/mica-config/brand.js'
 import { listSessionTurnLeases } from '@packages/mica-session/liveSessions.js'
 import { createLocalStatsSource } from './stats-local.js'
-import { listSessionAnnotations, replaceAnnotationOptions, setSessionAnnotation } from './session-annotations'
+import {
+  listSessionAnnotations,
+  replaceAnnotationOptions,
+  setBuiltinTagsSyncScheduler,
+  setSessionAnnotation
+} from './session-annotations'
+import { createCloudSessionTagsSync } from './cloud-session-tags-sync.js'
 import { createSessionMover, parentSessionIdFromRows, readParentSessionId } from './session-move'
 import { createSessionListVersions } from './session-list-versions.js'
 import { rejectForeignSession } from './session-origin'
@@ -163,6 +169,16 @@ if (cloudSessionsEnabled()) {
   })
   cloudProjectsRef.current.start()
 }
+
+// 内置标签（待办 / 稍后 / 参考，或用户自建）跟项目分组一样是账号级的：云端模式下
+// 整份放进 app_settings 的 `session-tags`，换台机器看到同一套标签。
+const cloudSessionTagsRef = { current: null }
+if (cloudSessionsEnabled()) {
+  cloudSessionTagsRef.current = createCloudSessionTagsSync()
+  cloudSessionTagsRef.current.start()
+}
+// 本地改完（右键打标 / 增删标签）攒一下再推上去；本机模式没有实例，这里是 no-op。
+setBuiltinTagsSyncScheduler(() => cloudSessionTagsRef.current?.schedule())
 
 const moveSession = createSessionMover({
   async readParent(sessionId) {

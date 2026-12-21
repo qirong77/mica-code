@@ -7,6 +7,11 @@ import setupModelEffortContext from '@packages/mica-builtin-commands/startup/mod
 import { ensureMachineIdentity, micaConfig } from '@packages/mica-config/index.js';
 import { micaFetch } from '@packages/mica-common/networkProxy.js';
 import { cloudSessionEnabled } from '@packages/mica-session/index.js';
+import {
+  serveLocalHostControl,
+  type LocalHostControlPeer,
+  type LocalHostControlServer,
+} from '@packages/mica-session/localHostControl.js';
 import { contextUsageMeta } from '@packages/mica-context/contextUsage.js';
 import { VERSION_LABEL, resolveMicaHome } from '@packages/mica-config/brand.js';
 import { SLOW_MS } from '@packages/mica-diagnostics/index.js';
@@ -46,6 +51,7 @@ import {
   type CodexThread,
   type CodexTurn,
   type CodexUserInput,
+  type MicaHostAttachReplayEntry,
   type MicaHostMaintenance,
   type MicaQueueItem,
   type MicaTurnRetrying,
@@ -191,8 +197,183 @@ export async function runAppServer(options: AppServerOptions): Promise<void> {
   process.stdout.on('error', (error) => {
     if ((error as NodeJS.ErrnoException)?.code === 'EPIPE') stdoutClosed = true;
   });
+  /**
+   * 本机控制通道（桌面运行时连进来的 `mica/host/attach` 连接）。
+   *
+   * stdio 依然是主客户端（父进程 / subagent 插件）：只有它会 `shutdown` 进程。控制通道
+   * 是**同一条会话的另一个客户端**——通知广播给所有连接，请求响应只回给发起的那一条；
+   * 它断开只是少了一个观察者，不影响这一轮继续跑。
+   */
+  const controlPeers = new Set<LocalHostControlPeer>();
+  type LineClient = { send(line: string): void | boolean; primary?: boolean };
+  const primaryClient: LineClient = { send: (line) => writeOutput(line), primary: true };
+  /**
+   * 当前这一轮的通知日志：给中途附着上来的客户端重放用。
+   *
+   * 只记「这一轮从开始到现在的输出」，不落盘；相邻的正文 / 思考 / 工具输出增量合并成
+   * 一条（否则一次长回复要留几千条记录）。整值快照类通知（任务快照、提问、维护窗口、
+   * 队列、上下文占用）只保留最新一条，附在重放末尾。
+   */
+  type TurnJournalEntry = { method: string; params: unknown; emittedAtMs: number };
+  const SNAPSHOT_NOTIFICATION_METHODS = new Set<string>([
+    MICA_TASK_NOTIFICATIONS.backgroundTasksUpdated,
+    MICA_TASK_NOTIFICATIONS.subagentTasksUpdated,
+    MICA_TASK_NOTIFICATIONS.waitTasksUpdated,
+    MICA_ASK_NOTIFICATIONS.updated,
+    MICA_HOST_NOTIFICATIONS.maintenance,
+    MICA_QUEUE_NOTIFICATIONS.changed,
+    MICA_SESSION_NOTIFICATIONS.contextUpdated,
+    MICA_CAPABILITY_NOTIFICATIONS.updated,
+    'mica/sessionState/updated',
+    'mica/pluginSettings/updated',
+  ]);
+  const DELTA_NOTIFICATION_METHODS: Record<string, string> = {
+    'item/agentMessage/delta': 'delta',
+    'item/reasoning/textDelta': 'delta',
+    'item/commandExecution/outputDelta': 'delta',
+  };
+  const MAX_JOURNAL_ENTRIES = 4000;
+  const MAX_JOURNAL_BYTES = 16 * 1024 * 1024;
+  let turnJournal: TurnJournalEntry[] = [];
+  let journalBytes = 0;
+  let journalTruncated = false;
+  let journalActive = false;
+  let activeTurnPrompt = '';
+  let activeTurnStartedAt: number | null = null;
+  const stateNotifications = new Map<string, TurnJournalEntry>();
+
+  const sameDeltaTarget = (
+    method: string,
+    left: Record<string, unknown>,
+    right: Record<string, unknown>,
+  ): boolean => {
+    if (left.threadId !== right.threadId) return false;
+    if (method === 'item/commandExecution/outputDelta') return left.itemId === right.itemId;
+    return (left.micaAttemptId ?? null) === (right.micaAttemptId ?? null);
+  };
+
+  const recordTurnJournal = (method: string, params: unknown, emittedAtMs: number): void => {
+    if (SNAPSHOT_NOTIFICATION_METHODS.has(method)) {
+      stateNotifications.set(method, { method, params, emittedAtMs });
+      return;
+    }
+    if (method === MICA_TURN_NOTIFICATIONS.input) {
+      const value = (params ?? {}) as Record<string, unknown>;
+      if (!journalActive) {
+        turnJournal = [];
+        journalBytes = 0;
+        journalTruncated = false;
+        journalActive = true;
+        activeTurnPrompt = typeof value.text === 'string' ? value.text : '';
+      }
+      activeTurnStartedAt = emittedAtMs;
+    } else if (method === CODEX_NOTIFICATIONS.turnStarted) {
+      if (!journalActive) {
+        turnJournal = [];
+        journalBytes = 0;
+        journalTruncated = false;
+        journalActive = true;
+      }
+      activeTurnStartedAt = emittedAtMs;
+    } else if (method === CODEX_NOTIFICATIONS.turnCompleted) {
+      // 终态保留在这一轮的重放里，之后不再累积；下一条 turn/started 重新开一份。
+    }
+    if (!journalActive) return;
+    const deltaField = DELTA_NOTIFICATION_METHODS[method];
+    if (deltaField) {
+      const previous = turnJournal.at(-1);
+      const previousParams = previous?.params as Record<string, unknown> | undefined;
+      if (
+        previous &&
+        previous.method === method &&
+        previousParams &&
+        sameDeltaTarget(method, previousParams, (params ?? {}) as Record<string, unknown>)
+      ) {
+        turnJournal[turnJournal.length - 1] = {
+          method,
+          params: {
+            ...previousParams,
+            [deltaField]: `${String(previousParams[deltaField] ?? '')}${String(
+              ((params ?? {}) as Record<string, unknown>)[deltaField] ?? '',
+            )}`,
+          },
+          emittedAtMs,
+        };
+        return;
+      }
+    }
+    if (turnJournal.length >= MAX_JOURNAL_ENTRIES || journalBytes >= MAX_JOURNAL_BYTES) {
+      journalTruncated = true;
+      return;
+    }
+    turnJournal.push({ method, params, emittedAtMs });
+    try {
+      journalBytes += JSON.stringify(params).length;
+    } catch {
+      /* 不可序列化的载荷不该拖住通知 */
+    }
+    if (method === CODEX_NOTIFICATIONS.turnCompleted) journalActive = false;
+  };
+
+  const currentTurnReplay = (): MicaHostAttachReplayEntry[] => {
+    const replay: MicaHostAttachReplayEntry[] = turnJournal.map((entry) => ({ ...entry }));
+    // 整值快照：最新一条就是此刻的真相，放在重放末尾覆盖旧值。
+    for (const [method, entry] of stateNotifications) {
+      replay.push({ method, params: entry.params, emittedAtMs: entry.emittedAtMs });
+    }
+    const pending = executor?.pendingInputs ?? [];
+    replay.push({
+      method: MICA_QUEUE_NOTIFICATIONS.changed,
+      params: { threadId: sessionId, pending: pending.map(inputToQueueItem) },
+      emittedAtMs: Date.now(),
+    });
+    return replay;
+  };
+
   const writeNotification = (method: string, params: unknown) => {
-    writeOutput(encodeCodexNotification(method, params));
+    const emittedAtMs = Date.now();
+    const line = encodeCodexNotification(method, params, emittedAtMs);
+    recordTurnJournal(method, params, emittedAtMs);
+    writeOutput(line);
+    for (const peer of controlPeers) {
+      try {
+        peer.send(line);
+      } catch {
+        /* 单个观察者出错不影响其余客户端 */
+      }
+    }
+  };
+  // 主循环（stdio 解析 → 请求队列）在初始化之后才接好；控制连接在此之前不会进来。
+  let handleIncomingLine: (client: LineClient, line: string) => void = () => undefined;
+  let controlHost: LocalHostControlServer | null = null;
+  let controlHostSession = '';
+  const closeControlHost = () => {
+    if (!controlHost) return;
+    const current = controlHost;
+    controlHost = null;
+    controlHostSession = '';
+    controlPeers.clear();
+    current.close();
+  };
+  /** 一轮开始时把自己的控制通道挂出去；轮次结束（executor idle）时收起。 */
+  const ensureControlHost = () => {
+    const target = sessionId || sessionController?.getCurrentSessionId() || '';
+    if (!target) return;
+    if (controlHost && controlHostSession === target) return;
+    closeControlHost();
+    const server = serveLocalHostControl(target, {
+      onPeer: (peer) => {
+        controlPeers.add(peer);
+      },
+      onLine: (peer, line) => {
+        handleIncomingLine(peer, line);
+      },
+      onClose: (peer) => {
+        controlPeers.delete(peer);
+      },
+    });
+    controlHost = server;
+    controlHostSession = target;
   };
   /**
    * 宿主占着会话（空闲压缩、轮内模型压缩）的开始 / 收尾，客户端据此排队这几秒里的发送。
@@ -292,6 +473,7 @@ export async function runAppServer(options: AppServerOptions): Promise<void> {
       clearInterval(taskSnapshotTimer);
       taskSnapshotTimer = null;
     }
+    closeControlHost();
     executor?.abort();
     projector?.dispose();
     await Promise.all([
@@ -572,6 +754,10 @@ export async function runAppServer(options: AppServerOptions): Promise<void> {
         // turn/start reports queued inputs as an error. Discard the association
         // as soon as queueing is observed, before an active turn can drain it.
         if (event.type === 'queued') turnOverrides.delete(event.input);
+        if (event.type === 'turn:start') {
+          activeTurnPrompt = displayInputText(event.input);
+          ensureControlHost();
+        }
         if (event.type === 'turn:finish') projector?.completeAgentMessage();
         handleTurnEvent(writeNotification, event, sessionId, {
           beginTurn,
@@ -579,6 +765,9 @@ export async function runAppServer(options: AppServerOptions): Promise<void> {
           endTurn,
         });
       },
+      // 轮次全部跑完（含排队输入）：收起控制通道。桌面那条连接随之关闭，会话回到
+      // 普通空闲状态——下一次发送由桌面自己起宿主接管。
+      onIdle: () => closeControlHost(),
     });
     // 插件的「问用户一个问题」：只有这个宿主能把问题推给页面、并从页面收回答案。
     // 等待期间在会话快照上标一句「在等你选」，侧栏据此提醒——即使会话没被打开。
@@ -754,33 +943,48 @@ export async function runAppServer(options: AppServerOptions): Promise<void> {
   });
 
   const slowRequestAt = new Map<string, number>();
-  const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
-  for await (const line of rl) {
-    if (!line.trim()) continue;
+  let primaryShutdownRequested = false;
+  handleIncomingLine = (client: LineClient, line: string) => {
+    if (!line.trim()) return;
     let message: CodexJsonRpcMessage | undefined;
     try {
       message = parseCodexLine(line);
     } catch {
-      writeOutput(encodeCodexError(-32700, CODEX_ERROR_INVALID_REQUEST, 'Parse error'));
-      continue;
+      client.send(encodeCodexError(-32700, CODEX_ERROR_INVALID_REQUEST, 'Parse error'));
+      return;
     }
     if (!message) {
-      writeOutput(encodeCodexError(-32700, CODEX_ERROR_INVALID_REQUEST, 'Parse error'));
-      continue;
+      client.send(encodeCodexError(-32700, CODEX_ERROR_INVALID_REQUEST, 'Parse error'));
+      return;
     }
-    if ('id' in message && 'result' in message) continue; // client response
-    if ('id' in message && 'error' in message) continue; // client error
-    if (!('method' in message)) continue;
+    if ('id' in message && 'result' in message) return; // client response
+    if ('id' in message && 'error' in message) return; // client error
+    if (!('method' in message)) return;
     if (!('id' in message)) {
       // Client notification (`initialized`); no handshake gate is enforced, so
-      // only `shutdown` matters here.
-      if (message.method === 'shutdown') break;
-      continue;
+      // only the primary (stdio) client's `shutdown` matters here. A control
+      // channel observer disconnecting never ends the host.
+      if (message.method === 'shutdown' && client.primary) primaryShutdownRequested = true;
+      return;
     }
     const id = message.id as CodexRequestId;
     const method = message.method;
     const params = (message.params ?? {}) as Record<string, unknown>;
     const receivedAt = performance.now();
+    const respond = (result: unknown) => {
+      try {
+        client.send(encodeCodexResponse(id, result));
+      } catch {
+        /* client went away */
+      }
+    };
+    const respondError = (code: number, errorMessage: string, data?: unknown) => {
+      try {
+        client.send(encodeCodexError(id, code, errorMessage, data));
+      } catch {
+        /* client went away */
+      }
+    };
     // Parsing must keep going while a maintenance operation awaits external work.
     // The queue preserves mutation order; only this read-only method can bypass it.
     void requests
@@ -810,13 +1014,19 @@ export async function runAppServer(options: AppServerOptions): Promise<void> {
                 sessionId = nextSessionId;
               },
               getCurrentTurnId: () => currentTurnId,
+              attachSnapshot: () => ({
+                prompt: activeTurnPrompt || null,
+                startedAt: activeTurnStartedAt,
+                replay: currentTurnReplay(),
+                ...(journalTruncated ? { truncated: true } : {}),
+              }),
               clientRollbackCapabilities,
               turnOverrides,
               writeNotification,
-              writeResponse: (result) => writeOutput(encodeCodexResponse(id, result)),
+              writeResponse: respond,
               writeError: (code, errorMessage, data) => {
                 diagnostics?.log.warn('request.failed', appServerFailureFields(method, randomUUID(), code));
-                writeOutput(encodeCodexError(id, code, errorMessage, data));
+                respondError(code, errorMessage, data);
               },
               warn: (warningMessage) => writeWarning(sessionId, warningMessage),
             });
@@ -826,7 +1036,7 @@ export async function runAppServer(options: AppServerOptions): Promise<void> {
               'request.failed',
               appServerFailureFields(method, randomUUID(), CODEX_ERROR_INTERNAL, error),
             );
-            writeOutput(encodeCodexError(id, CODEX_ERROR_INTERNAL, errorMessage));
+            respondError(CODEX_ERROR_INTERNAL, errorMessage);
           } finally {
             const finishedAt = performance.now();
             if (
@@ -852,10 +1062,16 @@ export async function runAppServer(options: AppServerOptions): Promise<void> {
         // stdout may already be closed. Do not turn a response write failure into
         // an unhandled rejection while accepted requests are being drained.
       });
+  };
+  const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
+  for await (const line of rl) {
+    handleIncomingLine(primaryClient, line);
+    if (primaryShutdownRequested) break;
   }
 
   // `shutdown` 通知或 stdin 关闭（桌面端关了页签 / 退了应用）：先中止在跑的一轮并交还
   // 租约，再 drain 在途请求——drain 可能等很久（例如卡住的维护任务），租约不能排在它后面。
+  closeControlHost();
   executor?.abort();
   await cleanupTask(
     'release session leases',
@@ -918,6 +1134,18 @@ type HostContext = {
   sessionId: string;
   setSessionId: (sessionId: string) => void;
   getCurrentTurnId: () => string | null;
+  /**
+   * 当前这一轮的起始信息与通知重放（`mica/host/attach` 用）。
+   *
+   * 常驻宿主在开轮时开始累积、轮次结束时收尾；没有提供时（测试里的轻量 host）附着
+   * 只回线程快照、不带重放。
+   */
+  attachSnapshot?: () => {
+    prompt: string | null;
+    startedAt: number | null;
+    replay: MicaHostAttachReplayEntry[];
+    truncated?: boolean;
+  };
   clientRollbackCapabilities: ClientRollbackNegotiation;
   turnOverrides: WeakMap<RuntimeInput, AgentRuntimeConfigOverride>;
   writeNotification: (method: string, params: unknown) => void;
@@ -1183,6 +1411,23 @@ async function handleCodexRequest(
   ctx: HostContext,
 ): Promise<void> {
   switch (method) {
+    case MICA_METHODS.attachHost: {
+      // 本机控制通道上的附着：只回当前线程与这一轮的快照，不切会话、不重读、不改状态。
+      const snapshot = ctx.attachSnapshot?.();
+      const parentSessionId = ctx.sessionController.getParentSessionId();
+      ctx.writeResponse({
+        ...threadResponse(ctx),
+        sessionId: ctx.sessionId || null,
+        running: ctx.executor.isBusy,
+        turnId: ctx.getCurrentTurnId(),
+        prompt: snapshot?.prompt ?? null,
+        startedAt: snapshot?.startedAt ?? null,
+        ...(parentSessionId ? { parentSessionId } : {}),
+        replay: snapshot?.replay ?? [],
+        ...(snapshot?.truncated ? { replayTruncated: true } : {}),
+      });
+      return;
+    }
     case CODEX_METHODS.initialize: {
       ctx.writeResponse({
         capabilities: { protocolVersion: 2, ...(cloudSessionEnabled() ? { sessionStorage: 'cloud-sql-v1' } : {}) },

@@ -111,6 +111,7 @@
 
 - <768px 单栏 + 会话抽屉，Files 树/编辑器切换。`?layout=mobile|desktop` 可预览。手机首次打开抽屉才挂载会话树，关闭时保留滚动位置、暂停正文搜索和列表属性更新。`SessionBlocks` 对 Recent 和时间筛选长列表按可见范围分组渲染，保留定位、拖动和编辑中的行。单行与分桶标题（含外边距）均高 1.5rem，行间距为 1px，调整行高时同步更新占位计算。
 - safe-area 处理；表单字号至少 16px（Monaco 除外）。
+- 输入框上方按钮的选择弹层（`QuickPickDialog`：运行电脑 / 项目目录 / Git 分支 / 补全）在移动端收成底部面板：不用锚点定位，portal 到 body，按 `--vvh` / `--vvh-top` 贴在键盘上沿，按 `data-mobile` 放大输入框与触控行高到 44px、标题栏带关闭按钮，桌面端的 `quick-pick-anchor` 仍只服务鼠标/桌面布局。
 - 根高度取 visual viewport / innerHeight / clientHeight 中明显更小的信号，保持 `--vvh-top` 补偿。
 - `TerminalKeyBar` 经 `term.input()`；xterm 使用 DOM 渲染器，字号/颜色走 options。
 - xterm 软键盘补发仅覆盖空格与 A–Z，须 preventDefault；上游 #5614 仍处于 closed（未合并）状态，`@xterm/xterm` 6.0.0 仍会丢这些 input，删除前必须在真机复验。
