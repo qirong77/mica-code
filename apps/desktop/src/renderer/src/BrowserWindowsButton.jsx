@@ -7,8 +7,8 @@ import { browserButtonTitle, browserCountBadge, browserMenuRows } from './browse
  * 顶栏的浏览器入口：**一枚常驻按钮**，当前会话开了几扇受控浏览器窗口都只占这一格。
  *
  * 以前是一个窗口一枚图标：窗口一多就在顶栏排成一排、把别的入口挤走，还没法一眼看出
- * 一共有几个。现在窗口数量写在按钮右下角（有一扇就写 1），点一下展开窗口列表——一行一扇
- * 窗口，点哪行就显示 / 收起哪个，在行上右键仍是关闭那扇窗口（宿主会先确认）。
+ * 一共有几个。现在窗口数量写在按钮里、图标右边（有一扇就写 1），点一下展开窗口列表——
+ * 一行一扇窗口，点哪行就显示 / 收起哪个，在行上右键仍是关闭那扇窗口（宿主会先确认）。
  *
  * 点击**只展开列表**，不顺手新建、也不直接开某一扇：「新建」与「切到哪一扇」都必须是用户
  * 在列表里自己选的那一下（以前的点是「有窗口就开第一扇、没窗口就新建」，同一个动作两种结果，
@@ -30,7 +30,8 @@ export function BrowserWindowsButton({ browsers = [], flashes = {}, onToggle, on
 
   const button = (
     <ArcoAction
-      iconOnly
+      // 有窗口时按钮里多一个数字，`iconOnly` 就不成立（纯图标才会让适配层按图标居中）。
+      iconOnly={!badge}
       type="button"
       title={title}
       aria-label={title}
@@ -38,7 +39,14 @@ export function BrowserWindowsButton({ browsers = [], flashes = {}, onToggle, on
       aria-expanded={open}
       aria-haspopup="menu"
       disabled={disabled}
-      className="relative grid size-6 shrink-0 place-items-center transition-colors"
+      // 计数写在按钮**里面**、图标右侧：与同一行右侧的 git 变更量同一套写法。挂在盒子
+      // 右下角外面（`-bottom-0.5 -right-0.5`）会被 32px 高的顶栏连同边框切掉一半。
+      // 没有窗口时仍然是原来那格 24px 见方的纯图标位，顶栏不为空状态变宽。
+      className={
+        badge
+          ? 'flex h-6 shrink-0 items-center justify-center gap-1 px-1 transition-colors'
+          : 'grid size-6 shrink-0 place-items-center transition-colors'
+      }
     >
       <IconWorld
         key={flashSeq}
@@ -50,9 +58,7 @@ export function BrowserWindowsButton({ browsers = [], flashes = {}, onToggle, on
         }
       />
       {badge ? (
-        <span className="pointer-events-none absolute -bottom-0.5 -right-0.5 text-[8px] leading-none text-fg-muted">
-          {badge}
-        </span>
+        <span className="text-[10px] font-medium leading-none tabular-nums text-fg-muted">{badge}</span>
       ) : null}
     </ArcoAction>
   )

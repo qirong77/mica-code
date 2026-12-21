@@ -15,6 +15,17 @@ const actionsOf = (text) =>
 
 const cases = [
   {
+    name: 'terminal panel toggle',
+    action: () =>
+      actionsOf(source).find((value) => value.includes('onClick={toggleActiveTerminal}'))
+  }
+]
+
+// 带计数的两枚动作（终端窗口、浏览器）跟着同一行右侧的 git 变更量走：数字写在按钮里、
+// 图标右边，`iconOnly` 因此不成立。挂在盒子右下角外面会被 32px 高的顶栏切掉底边
+// （下面的内容区是定位元素，画在顶栏之上）。
+const counted = [
+  {
     name: 'controlled terminal',
     action: () =>
       actionsOf(source).find((value) =>
@@ -23,12 +34,7 @@ const cases = [
   },
   {
     name: 'browser windows',
-    action: () => actionsOf(browserSource).find((value) => value.includes('place-items-center'))
-  },
-  {
-    name: 'terminal panel toggle',
-    action: () =>
-      actionsOf(source).find((value) => value.includes('onClick={toggleActiveTerminal}'))
+    action: () => actionsOf(browserSource).find((value) => value.includes('aria-haspopup="menu"'))
   }
 ]
 
@@ -81,6 +87,20 @@ describe('App header icon actions', () => {
     })
   }
 
+  for (const { name, action: find } of counted) {
+    test(`${name} keeps the count inside a 24px row instead of overflowing it`, () => {
+      const action = find()
+      expect(action).toBeDefined()
+      expect(action).toContain('iconOnly={!badge}')
+      // 有计数：图标与数字同一行、按钮自己长高到 24px；没有计数：退回 24px 见方的图标位。
+      expect(action).toContain('flex h-6 shrink-0 items-center justify-center gap-1 px-1')
+      expect(action).toContain('grid size-6 shrink-0 place-items-center')
+      // 角标不再挂在盒子外面：那正是被顶栏底边切掉一半的那个写法。
+      expect(action).not.toContain('absolute -bottom-0.5')
+      expect(action).not.toContain('text-[8px]')
+    })
+  }
+
   test('empty control badges do not create a second grid item through Arco string children', () => {
     for (const [action, badgeOf] of [
       [
@@ -90,7 +110,7 @@ describe('App header icon actions', () => {
         terminalIconBadge
       ],
       [
-        actionsOf(browserSource).find((value) => value.includes('place-items-center')),
+        actionsOf(browserSource).find((value) => value.includes('aria-haspopup="menu"')),
         browserCountBadge
       ]
     ]) {

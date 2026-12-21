@@ -1422,6 +1422,14 @@ html[data-appearance='light']
   font-family: var(--reading-font);
 }
 
+/* 「展开全文 / 收起」整行居中：摘要正文是块级 Markdown，按钮只能另起一行，靠左挂着
+   右边会拖出一整条空白（看起来像漏画了什么）。展开与收起同一个位置，按钮不挪地方。 */
+.main-chat .chat-digest-notice .chat-digest-more {
+  display: flex;
+  justify-content: center;
+  margin: 4px 0 0;
+}
+
 .main-chat .chat-queue-dock {
   font-family: var(--reading-font);
 }

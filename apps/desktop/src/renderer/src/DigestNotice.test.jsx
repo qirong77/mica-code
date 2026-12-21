@@ -80,12 +80,15 @@ describe('DigestNotice', () => {
     expect(initial).toContain('展开全文')
     expect(initial).not.toContain('Full **summary**')
     let view = DigestNoticeContentView({ ...props, expanded })
-    expect(view.props.children[1].type).toBe(Button)
-    view.props.children[1].props.onClick()
+    // 按钮独占一行且居中：它不可能接在块级 Markdown 后面，靠左挂在最后一行下面会在右边
+    // 拖出一整条空白。
+    expect(view.props.children[1].props.className).toBe('chat-digest-more')
+    expect(view.props.children[1].props.children.type).toBe(Button)
+    view.props.children[1].props.children.props.onClick()
     view = DigestNoticeContentView({ ...props, expanded })
     expect(renderToStaticMarkup(view)).toContain('Full **summary**')
     expect(renderToStaticMarkup(view)).toContain('收起')
-    view.props.children[1].props.onClick()
+    view.props.children[1].props.children.props.onClick()
     expect(renderToStaticMarkup(DigestNoticeContentView({ ...props, expanded }))).toContain('Short…')
   })
 
@@ -97,6 +100,14 @@ describe('DigestNotice', () => {
       expect(html).toContain('Same')
       expect(html).not.toContain('展开全文')
     }
+  })
+
+  test('centers the expand row instead of leaving it hanging on the left', () => {
+    const css = source('../assets/main-chat.css')
+    const start = css.indexOf('.main-chat .chat-digest-notice .chat-digest-more {')
+    expect(start).toBeGreaterThan(-1)
+    const rule = css.slice(start, css.indexOf('}', start))
+    expect(rule).toContain('justify-content: center')
   })
 
   test('shows a busy card immediately without rendering a placeholder as summary Markdown', () => {

@@ -2741,7 +2741,6 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
 
 .chat-queue-dock-body {
   box-sizing: border-box;
-  display: -webkit-box;
   max-width: 100%;
   overflow: hidden;
   padding: 7px 11px;
@@ -2753,8 +2752,11 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
   white-space: pre-wrap;
   word-break: break-word;
   overflow-wrap: anywhere;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  /* 两行封顶**不用** `-webkit-line-clamp`：`white-space: pre-wrap` 把硬换行也当行边界，
+     第二行正好停在一个换行上时，Chromium 会把省略号画到第三行、并让它溢出自己的钳位
+     盒（贴着下边框露出半行字，像被裁坏了）。行高 1.5，两行正文 = 3em，再加 7px 上下
+     内边距与上下各 1px 描边。全文仍在 `title` 里，悬停可看。 */
+  max-height: calc(3em + 16px);
 }
 
 .chat-queue-dock-item:hover .chat-queue-dock-body {

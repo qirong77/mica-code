@@ -1,4 +1,5 @@
 import { describe, expect, it, mock } from 'bun:test'
+import { readFileSync } from 'node:fs'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { ChatView, mergeReplayEvents, readChatRestore, statusLabel } from './ChatView'
@@ -79,6 +80,15 @@ describe('切回已卸载会话的首帧', () => {
     expect(html).toMatch(/class="chat-queue-dock-state"[^>]*>[\s\S]*?animate-spin/)
     expect(html).toMatch(/class="chat-ask-card"[^>]*inert/)
     expect(html).toMatch(/class="chat-queue-dock"[^>]*inert/)
+    // 待发送气泡两行封顶靠 max-height：`-webkit-line-clamp` 在 `white-space: pre-wrap` 下
+    // 遇到第二行正好是硬换行时，会把省略号画到第三行并溢出钳位盒（贴着下边框露半行字）。
+    const css = readFileSync(new URL('../assets/app.css', import.meta.url), 'utf8')
+    const body = css.slice(
+      css.indexOf('.chat-queue-dock-body {'),
+      css.indexOf('.chat-queue-dock-item:hover')
+    )
+    expect(body).toContain('max-height: calc(3em + 16px)')
+    expect(body).not.toMatch(/-webkit-line-clamp\s*:/)
   })
 
   it('恢复中断时直接显示暂停的计划，保留手动隐藏选择', () => {

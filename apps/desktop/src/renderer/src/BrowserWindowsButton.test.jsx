@@ -23,11 +23,13 @@ describe('BrowserWindowsButton', () => {
     expect(source).toContain('browser-window-url')
   })
 
-  test('a single window still writes the count in the corner', () => {
+  test('a single window still writes the count inside the button', () => {
     const html = render({
       browsers: [{ id: 'brw-1', label: '订单页', url: 'https://e.example/a', visible: true }]
     })
-    expect(html).toContain('text-[8px]')
+    // 计数与图标同行：挂在按钮外面会被 32px 高的顶栏切掉底边。
+    expect(html).toContain('text-[10px]')
+    expect(html).not.toContain('absolute -bottom-0.5 -right-0.5')
     expect(html).toContain('>1</span>')
     expect(html).toContain('aria-haspopup="menu"')
     expect(html).toContain('aria-expanded="false"')
@@ -40,11 +42,11 @@ describe('BrowserWindowsButton', () => {
     const html = render({ browsers: [] })
     expect(html).toContain('arco-btn')
     expect(html).not.toContain('disabled')
-    expect(html).not.toContain('text-[8px]')
+    expect(html).not.toContain('text-[10px]')
     expect(html).toContain('点击展开窗口列表')
   })
 
-  test('several windows collapse into one button with the count in its corner', () => {
+  test('several windows collapse into one button with the count inside it', () => {
     const html = render({
       browsers: [
         { id: 'brw-1', label: '订单页', visible: true },
@@ -53,7 +55,7 @@ describe('BrowserWindowsButton', () => {
       ]
     })
     expect(html).toContain('浏览器 · 3 个窗口（1 个已显示）')
-    expect(html).toContain('text-[8px]')
+    expect(html).toContain('text-[10px]')
     expect(html).toContain('>3</span>')
     expect(html).toContain('aria-expanded="false"')
   })

@@ -101,6 +101,7 @@
 - 页签只有一种形态：统一复用 `.session-tabs` / `.session-tab` 的下划线样式。
 - 开关用共享 `Switch`；枚举值经 `labels.ts` 映射成中文再上屏。
 - 长文本单行省略并带 `title`（`min-width: 0` + `text-overflow: ellipsis`）。
+- 多行截断不要用 `-webkit-line-clamp` 配 `white-space: pre-wrap`：第二行正好落在硬换行上时 Chromium 会把省略号画到第三行并溢出自己的钳位盒（排队气泡的待发送正文就因此露出半行字、贴着下边框）。改用 `max-height: calc(行数 × 行高 + 上下内边距与描边)` + `overflow: hidden`，让行盒边界与钳位边界对齐；全文仍留在 `title` 里。
 - 说明文字只留一处；状态放到操作行或状态列。
 - 页头路径由 `PageFrame` 收拢成「…/末三级目录/文件名」，完整路径留在 `title`。
 - 行内动作按钮用 `variant="ghost"`，破坏性的用 `variant="danger-ghost"`（红字、淡红底与边框）；两者与次按钮同一形态，只是语义与色调不同；列表行按钮写 `width: 100%`。

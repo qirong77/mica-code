@@ -3763,7 +3763,8 @@ export default function App({ takeInitialPreview } = {}) {
                   return (
                     <ArcoAction
                       key={terminal.id}
-                      iconOnly
+                      // 有编号时按钮里多一个数字，`iconOnly` 不成立（见 BrowserWindowsButton）。
+                      iconOnly={!badge}
                       type="button"
                       disabled={shareView}
                       title={title}
@@ -3776,7 +3777,13 @@ export default function App({ takeInitialPreview } = {}) {
                         closeTerminalControl(terminal)
                       }}
                       onClick={() => toggleTerminalControl(terminal)}
-                      className="relative grid size-6 shrink-0 place-items-center transition-colors"
+                      // 编号写在按钮里、图标右侧：挂在盒子外面会被 32px 高的顶栏切掉底边。
+                      // 没有编号时仍是原来那格 24px 见方的纯图标位。
+                      className={
+                        badge
+                          ? 'flex h-6 shrink-0 items-center justify-center gap-1 px-1 transition-colors'
+                          : 'grid size-6 shrink-0 place-items-center transition-colors'
+                      }
                     >
                       <IconTerminal
                         key={flashSeq}
@@ -3784,14 +3791,12 @@ export default function App({ takeInitialPreview } = {}) {
                         className={flashSeq ? 'control-icon-flash' : undefined}
                       />
                       {badge ? (
-                        <span className="pointer-events-none absolute -bottom-0.5 -right-0.5 text-[8px] leading-none text-fg-muted">
-                          {badge}
-                        </span>
+                        <span className="text-[10px] font-medium leading-none tabular-nums text-fg-muted">{badge}</span>
                       ) : null}
                     </ArcoAction>
                   )
                 })}
-                {/* 浏览器常驻一枚按钮：右下角标窗口数量（有一扇就写 1），点一下展开窗口
+                {/* 浏览器常驻一枚按钮：图标右边标窗口数量（有一扇就写 1），点一下展开窗口
                   列表，新建与切到哪一扇都在列表里选（见 BrowserWindowsButton）。
                   终端仍按窗口/会话一枚图标。 */}
                 <BrowserWindowsButton
