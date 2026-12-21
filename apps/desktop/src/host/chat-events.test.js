@@ -39,6 +39,29 @@ function record(sequence, type, text, sessionID = 's1') {
 }
 
 describe('chat event buffering', () => {
+  it('keeps a delivered steer between text deltas in both live and replay streams', () => {
+    const notification = {
+      method: 'mica/queue/dequeue', emittedAtMs: 123,
+      params: { threadId: 's1', input: { id: 'q1', text: '进度如何', queueMode: 'after_iteration' } }
+    }
+    const event = codexNotificationToEvent(notification, 'q1')
+    expect(event).toEqual({
+      type: 'steer_input', timestamp: 123, sessionID: 's1', clientMessageId: 'q1', text: '进度如何'
+    })
+    expect(codexNotificationToEvent(notification)).toBeNull()
+    expect(codexNotificationToEvent(notification, 'another-id')).toBeNull()
+    const events = []
+    const emitted = []
+    const pacer = createChatEventPacer((value) => emitted.push(value), timerHarness())
+    for (const value of [record(1, 'text', '正在验证'), { sequence: 2, event }, record(3, 'text', '已经改好')]) {
+      appendBufferedEvent(events, value)
+      pacer.push(value)
+    }
+    pacer.flush()
+    expect(events.map(({ event }) => event.type)).toEqual(['text', 'steer_input', 'text'])
+    expect(emitted).toEqual(events)
+  })
+
   it('projects a notice preview and full text together', () => {
     expect(codexNotificationToEvent({
       method: 'mica/notice/updated',

@@ -10,21 +10,43 @@ export function bindTranscriptTurn(messages, { turnId, prompt = '', clientMessag
   let index = clientMessageId
     ? messages.findIndex((message) => message?.id === clientMessageId)
     : -1
+  if (index < 0) index = messages.findIndex((message) => message?.replayAnchor === true)
   if (index < 0 && prompt) {
     const key = comparableText(prompt)
     index = messages.findLastIndex(
-      (message) => message?.role === 'user' && comparableText(message.text) === key
+      (message) => message?.role === 'user' && !message.queued && comparableText(message.text) === key
     )
   }
-  if (index < 0) index = messages.findLastIndex((message) => message?.replayAnchor === true)
   if (index < 0) return messages
   const target = messages[index]
   if (target.turnId === turnId && target.replayAnchor !== true) return messages
   return messages.map((message, messageIndex) => {
+    // Cached follow-ups may already carry this live id. Each one becomes an
+    // anchor only when replay reaches its delivery event.
+    if (
+      target.replayAnchor && messageIndex > index &&
+      message.role === 'user' && message.turnId === turnId
+    ) {
+      return { ...message, turnId: null }
+    }
     if (messageIndex !== index) return message
     const { replayAnchor: _replayAnchor, ...rest } = message
     return { ...rest, turnId }
   })
+}
+
+function transcriptAnchor(messages, turnId) {
+  if (turnId) {
+    const index = messages.findLastIndex((row) => row?.turnId === turnId && !row.queued)
+    if (index >= 0) return index
+  }
+  const start = messages.findIndex((row) => row?.replayAnchor === true)
+  if (start < 0) return -1
+  // A long turn can evict step_start. Append within the gap up to the next
+  // unclaimed user row, so successive deltas don't reverse their order.
+  let end = start
+  while (end + 1 < messages.length && messages[end + 1].role !== 'user') end++
+  return end
 }
 
 /**
@@ -36,18 +58,67 @@ export function bindTranscriptTurn(messages, { turnId, prompt = '', clientMessag
 export function insertTranscriptRow(messages, row, { turnId = null } = {}) {
   if (!Array.isArray(messages) || !row) return messages
   const effectiveTurnId = turnId || row.turnId || null
-  let anchor = effectiveTurnId
-    ? messages.findLastIndex((message) => message?.turnId === effectiveTurnId)
-    : -1
-  if (anchor < 0) anchor = messages.findIndex((message) => message?.replayAnchor === true)
+  const anchor = transcriptAnchor(messages, effectiveTurnId)
   if (anchor < 0) return [...messages, row]
 
-  // Rows from a later turn do not carry this turnId yet. Stop before them; a
-  // queued steer does carry the current turnId and therefore becomes the new
-  // anchor naturally.
   const next = messages.slice()
   next.splice(anchor + 1, 0, effectiveTurnId ? { ...row, turnId: effectiveTurnId } : row)
   return next
+}
+
+/** A delivered steer splits two replies even though both share one turn id. */
+export function deliverTranscriptInput(messages, { clientMessageId, text, timestamp }, turnId) {
+  if (!clientMessageId || !text) return messages
+  const local = messages.find(
+    (row) => row.role === 'user' && (row.id === clientMessageId || row.clientMessageId === clientMessageId)
+  )
+  if (local && !local.queued && local.turnId === turnId && local.clientMessageId === clientMessageId) {
+    return messages
+  }
+  const base = local ? messages.filter((row) => row !== local) : messages
+  const anchor = transcriptAnchor(base, turnId)
+  // A checkpoint can already contain this input under a history id. Only
+  // claim the next row, never an earlier occurrence of the same prompt.
+  const candidate = anchor >= 0 && !local?.clientMessageId ? base[anchor + 1] : null
+  const saved =
+    candidate?.role === 'user' && !candidate.queued && comparableText(candidate.text) === comparableText(text)
+      ? candidate
+      : null
+  const row = {
+    ...(saved || local || { id: clientMessageId, kind: 'message', role: 'user', text, done: true }),
+    clientMessageId,
+    queued: false,
+    turnId,
+    ...(!saved?.sentAt && timestamp ? { sentAt: timestamp } : {})
+  }
+  const next = base.slice()
+  const index = anchor < 0 ? next.length : anchor + 1
+  next.splice(index, saved ? 1 : 0, row)
+  return !turnId && anchor >= 0 ? markReplayAnchor(next, index) : next
+}
+
+/** A partial replay must not reorder a fully matched saved conversation. */
+export function restoreArchivedOrder(messages, archived) {
+  const dialog = (row) => row.kind === 'message' && !row.queued
+  const saved = archived.filter(dialog)
+  const visual = messages.filter(dialog)
+  if (visual.length !== saved.length || visual.every((row, i) => row.role === saved[i].role)) {
+    return messages
+  }
+  // Only a permutation of the same rows is safe to repair. Keep live row
+  // identities, tool/think records and any newer, unsaved output intact.
+  const users = visual.filter((row) => row.role === 'user')
+  const answers = visual.filter((row) => row.role === 'assistant')
+  let user = 0
+  let answer = 0
+  const ordered = []
+  for (const row of saved) {
+    const match = row.role === 'user' ? users[user++] : answers[answer++]
+    if (!match || match.role !== row.role || match.text !== row.text) return messages
+    ordered.push(match)
+  }
+  let index = 0
+  return messages.map((row) => (dialog(row) ? ordered[index++] : row))
 }
 
 /** Keep the replay anchor private to the restore pass, never to a final row. */

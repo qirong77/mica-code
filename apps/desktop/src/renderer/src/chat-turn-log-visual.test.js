@@ -123,16 +123,18 @@ describe('thinking block visual', () => {
     expect(css).toMatch(/\.main-chat \.chat-thinking-resize \{[^}]*cursor: ns-resize/)
   })
 
-  it('keeps the thinking block after the turn reply, not in front of it', () => {
+  it('keeps the thinking block at the very bottom, never in front of the reply', () => {
     // 落点规则在 planThinkingFlow 里，排布顺序由它的单测守着。
     expect(view).toContain('planThinkingFlow(transcriptMessages')
     expect(flow).toContain('thinkingBlockAnchors(rows)')
     expect(flow).toContain('anchors.get(turnKey) === message')
-    // 先放消息、再放思考块：模型有正文时回复在上，过程在下。
+    // 先放完所有对话行、再放流里的那一块：模型有正文时回复在上，过程在下。
+    // 块不跟着 anchor 落位（那一轮的 turnId 只落在用户行上时会插到回复前面）。
     const pushMessage = flow.indexOf("out.push({ type: 'message', message")
-    const pushThinking = flow.indexOf('out.push(block(round))')
+    const flowBlock = flow.indexOf('const flowRound = ')
     expect(pushMessage).toBeGreaterThan(-1)
-    expect(pushThinking).toBeGreaterThan(pushMessage)
+    expect(flowBlock).toBeGreaterThan(pushMessage)
+    expect(flow).toContain('out.push(block(flowRound, { collapsed: flowKey !== liveKey }))')
   })
 
   it('moves a settled round into the reply footer instead of hanging in the flow', () => {

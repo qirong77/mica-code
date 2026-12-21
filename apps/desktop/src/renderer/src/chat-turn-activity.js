@@ -91,16 +91,20 @@ export function groupActivityRounds(messages, { limit = MAX_TURN_LOG_ROUNDS } = 
 }
 
 /**
- * 思考块在回复流里的落点：每一轮**最后一条**可见消息之后。
+ * 思考块收进脚注的落点：每一轮**最后一条助手回复**。
  *
- * 模型出了正文就先读回复，过程收在回复下面。返回的是消息对象本身而不是 id：
- * 重放 / 恢复后的 id 不保证与内存里那份一致。还没有可见消息的轮次不在表里，
- * 由调用方把它放到回复流末尾。
+ * 模型出了正文就先读回复，过程收在回复下面。这里只认助手回复（`kind === 'message'`
+ * 且 `role === 'assistant'`）：用户消息和通知只是这一轮的起点或插曲，不是回复——一轮的
+ * turnId 只落在用户行上时（重连接管时存档行带的是持久化轮次键，实时回复带的是宿主事件
+ * 里的轮次键，两者并不相等），把它当落点就是把收起的 `Thought` 插到用户消息与回复之间。
+ * 没有助手回复的轮次不进表，由调用方把它的块放到回复流最底部。
+ *
+ * 返回的是消息对象本身而不是 id：重放 / 恢复后的 id 不保证与内存里那份一致。
  */
 export function thinkingBlockAnchors(messages) {
   const anchors = new Map()
   for (const message of Array.isArray(messages) ? messages : []) {
-    if (!message || isActivityMessage(message)) continue
+    if (!message || message.kind !== 'message' || message.role !== 'assistant') continue
     anchors.set(message.turnId ?? '', message)
   }
   return anchors
@@ -109,8 +113,10 @@ export function thinkingBlockAnchors(messages) {
 /**
  * 回复流里思考块的排布。
  *
- * 一轮的思考落在该轮**最后一条可见消息之后**（`thinkingBlockAnchors`），跑完的轮次把
- * 入口收进那段回复的脚注，只有从脚注点开时才铺出 `panel` 形态。
+ * 跑完的轮次把入口收进那段回复的脚注（`thinkingBlockAnchors`），只有从脚注点开时才在
+ * 那段回复下面铺出 `panel` 形态。除此之外，回复流里的思考块**一律挂在最底部**（所有
+ * 对话行之后）：它属于这一轮的过程，永远排在回复后面，位置不跟着 turnId 走——一轮的
+ * turnId 可能只落在用户行上，按它落位会把块插到回复前面。
  *
  * 这里唯一需要守的约束是**这一行只挂一个块**。除了正在跑的那一轮，历史里恢复的中断
  * 思考、中断在半路还没有回复可挂的轮次同样要入口，它们各自成块之后就会并排成两段原文：
@@ -187,44 +193,21 @@ export function planThinkingFlow(
     latest: round.key === latestThinkingRound?.key
   })
   const out = []
-  const inserted = new Set()
   for (const message of rows) {
     const footnote = footnoteOf(message)
     if (!isActivityMessage(message))
       out.push({ type: 'message', message, footnote: footnote != null })
     const turnKey = message.turnId ?? ''
     const round = thinkingRounds.get(turnKey)
-    if (!round || anchors.get(turnKey) !== message || inserted.has(turnKey)) continue
-    inserted.add(turnKey)
-    if (round.key === liveKey) {
-      out.push(block(round))
-      continue
-    }
-    if (openKey === round.key) {
-      out.push(block(round, { panel: true }))
-      continue
-    }
-    // 落点不是一段回复（notice / 用户消息）时没有脚注可挂：这一轮的思考只能由块自己
-    // 承担，收成一行等读者点开。但流里已经有一个块时不再并排挂第二个。
-    if (footnote == null && round.key === flowKey) out.push(block(round, { collapsed: true }))
+    if (!round || anchors.get(turnKey) !== message) continue
+    // 从脚注点开的那一轮：原文就铺在这段回复下面，那是它在回复流里唯一属于回复的位置。
+    if (round.key !== liveKey && openKey === round.key) out.push(block(round, { panel: true }))
   }
-  // 没有回复落点的轮次（中断在半路、只有工具没有正文）连落点都没有：它的入口只能是
-  // 块自己，否则这段思考在界面上完全消失。
-  for (const round of activityRounds) {
-    if (inserted.has(round.key) || round.key !== flowKey) continue
-    if (
-      !round.messages.some((message) => message?.kind === 'reasoning' && message.resumableThinking)
-    )
-      continue
-    inserted.add(round.key)
-    // 正在跑的那一轮由这个块承担：它得是摊开的，收着的「Thinking」看起来像没在跑。
-    out.push(block(round, { collapsed: round.key !== liveKey }))
-  }
-  const latestBlock = latestThinkingRound ? thinkingRounds.get(latestThinkingRound.key) : null
-  if (latestBlock && latestBlock.key === flowKey && !inserted.has(flowKey)) {
-    inserted.add(flowKey)
-    out.push(block(latestBlock, { collapsed: flowKey !== liveKey }))
-  }
+  // 流里的那一块（正在跑的一轮，或还没开跑时由最新那条没有脚注可挂的轮次兜底）始终排在
+  // 最后：过程收在回复下面，不插到某一轮的用户消息与它的回复之间。
+  const flowRound = flowKey == null ? null : (thinkingRounds.get(flowKey) ?? null)
+  // 正在跑的那一轮由这个块承担：它得是摊开的，收着的「Thinking」看起来像没在跑。
+  if (flowRound) out.push(block(flowRound, { collapsed: flowKey !== liveKey }))
   return out
 }
 

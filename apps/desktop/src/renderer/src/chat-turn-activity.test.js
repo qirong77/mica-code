@@ -34,7 +34,7 @@ describe('turn log rounds', () => {
     expect(findTurnToolIndex(rows, null, '1')).toBe(2)
   })
 
-  it('anchors the thinking block after the last visible message of its turn', () => {
+  it('anchors the thinking footnote on the last assistant reply of its turn', () => {
     const rows = [
       user('u1', 't1'),
       answer('a1', 't1'),
@@ -45,9 +45,12 @@ describe('turn log rounds', () => {
     const anchors = thinkingBlockAnchors(rows)
     expect(anchors.get('t1')).toBe(rows[1])
     expect(anchors.get('t2')).toBe(rows[4])
-    // 还没有回复的轮次：用户消息就是最后一条，思考块落在它后面（本轮末尾）。
+    // 用户消息与通知都不是回复：轮次的 turnId 只落在它们身上时不能当落点，否则
+    // 思考块会被插在用户消息与回复之间。这种轮次由回复流最底部承担。
     const onlyUser = user('u3', 't3')
-    expect(thinkingBlockAnchors([onlyUser]).get('t3')).toBe(onlyUser)
+    expect(thinkingBlockAnchors([onlyUser]).get('t3')).toBeUndefined()
+    const notice = { id: 'n1', kind: 'notice', role: 'notice', text: 'x', turnId: 't4' }
+    expect(thinkingBlockAnchors([notice]).get('t4')).toBeUndefined()
   })
 
   it('groups activity rows by turn and keeps dialogue rows out', () => {
@@ -245,5 +248,25 @@ describe('thinking flow', () => {
     const rows = flow(messages, { thinkingRunning: true, liveTurnKey: 's:1' })
     expect(blocks(rows)).toHaveLength(1)
     expect(blocks(rows)[0]).toMatchObject({ running: true, collapsed: false })
+  })
+
+  it('keeps the flow block at the very bottom when the round key only sits on the user row', () => {
+    // 重连接管时存档行带的是持久化轮次键、实时回复带的是宿主事件里的另一个轮次键：
+    // 「这一轮的思考」只对得上用户消息那一行，回复行对不上。块也不能插到那两行之间。
+    const messages = [
+      user('u1', 'archived:1'),
+      { ...thinking('r0', 'archived:1', '存档的 checkpoint'), resumableThinking: true },
+      thinking('r1', 'live:1', '实时思考'),
+      answer('a1', 'live:1'),
+      answer('a2', 'live:1')
+    ]
+    const rows = flow(messages, { thinkingRunning: false })
+    expect(
+      rows.map((row) => (row.type === 'thinking' ? `block:${row.round.key}` : row.message.id))
+    ).toEqual(['u1', 'a1', 'a2', 'block:archived:1'])
+    // 实时那一轮照旧把入口收进回复脚注。
+    expect(
+      rows.filter((row) => row.type === 'message' && row.footnote).map((row) => row.message.id)
+    ).toEqual(['a2'])
   })
 })

@@ -1041,13 +1041,15 @@ function sendTurnStart(run, payload) {
 }
 
 function sendSteer(run, payload) {
-  return sendCodexRequest(run, 'turn/steer', {
+  const sent = sendCodexRequest(run, 'turn/steer', {
     threadId: run.sessionId || run.requestedSessionId || '',
     expectedTurnId: run.currentTurnId || '',
     input: [{ type: 'text', text: String(payload.prompt || '') }],
     // Mica extension: correlate queue events with the optimistic message id.
     clientMessageId: payload.clientMessageId || undefined
   })
+  if (sent) run.steerMessageId = payload.clientMessageId || null
+  return sent
 }
 
 function sendInterrupt(run) {
@@ -1277,6 +1279,7 @@ function spawnChatHost(id, sender, payload) {
     // Host-side after_iteration queue (single slot, mirror of the local one):
     // driven by `mica/queue/*` extension notifications from app-server.
     hostPending: [],
+    steerMessageId: null,
     // 会话级附着（chat-viewers.js）：ownerId 默认是创建者，观察者关页签时可能转让；
     // viewers 是「按 session 找过来的另一个页面」的心跳表，用来决定能不能回收。
     ownerId: id,
@@ -1524,7 +1527,7 @@ function handleHostResponse(id, run, message) {
 function handleHostNotification(id, run, notification) {
   const method = notification.method
   const params = notification.params || {}
-  const event = codexNotificationToEvent(notification)
+  const event = codexNotificationToEvent(notification, run.steerMessageId)
 
   if (method === 'turn/started') {
     // 常驻 host 跨 turn 复用同一 run，恢复会话也带 requestedSessionId：
@@ -1645,6 +1648,17 @@ function handleHostNotification(id, run, notification) {
     pushQueueState(id, run)
     return
   } else if (method === 'mica/queue/dequeue') {
+    run.steerMessageId = null
+    if (event && run.currentTurnId) {
+      // Flush preceding deltas and retain the exact input boundary for replay.
+      pushChatEvent(run, event)
+    } else if (event) {
+      // The executor finished before it could steer. It drains this input as
+      // a new turn, with its own turn/started but no second turn/start request.
+      run.prompt = event.text
+      run.clientMessageId = event.clientMessageId
+      run.events = []
+    }
     run.hostPending = []
     pushQueueState(id, run)
     return

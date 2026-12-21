@@ -105,10 +105,12 @@ import { transcriptMessagesForDisplay, updateStreamMessage } from './chat-stream
 import {
   bindTranscriptTurn,
   clearReplayAnchors,
+  deliverTranscriptInput,
   insertTranscriptRow,
   markReplayAnchor,
   maxEventSequence,
-  removePersistedSystemInput
+  removePersistedSystemInput,
+  restoreArchivedOrder
 } from './chat-transcript-order'
 export { resetTranscriptCache } from './chat-cache'
 import { rollbackAttemptReasoning, rollbackAttemptText } from './chat/text-rollback'
@@ -3943,21 +3945,55 @@ export function hasPersistedTurn(messages, prompt) {
   )
 }
 
-export function historyBeforeRunReplay(messages, prompt) {
+export function historyBeforeRunReplay(messages, prompt, events = []) {
   if (!prompt) return messages
   const key = promptKey(prompt)
-  const userIndex = messages.findLastIndex(
-    (message) => message.role === 'user' && promptKey(message.text) === key
-  )
+  // A follow-up can repeat the opening prompt verbatim. The first delivery
+  // bounds the search, including local history where turnId may be absent.
+  const firstInput = events.find((event) => event.type === 'steer_input')
+  const matchesPrompt = (row) => row.role === 'user' && !row.queued && promptKey(row.text) === key
+  let userIndex = messages.findLastIndex((row) => {
+    if (!matchesPrompt(row)) return false
+    if (!firstInput) return true
+    if (firstInput.clientMessageId && row.id === firstInput.clientMessageId) return false
+    return !(row.sentAt >= firstInput.timestamp)
+  })
   if (userIndex < 0) return messages
-  // 只丢掉会被事件重放重建的 assistant 输出；本轮内持久化的用户消息
-  // （shift+tab 注入的排队输入夹在回答之间）必须保留，否则重开后消失。
-  const prefix = markReplayAnchor(messages.slice(0, userIndex + 1), userIndex)
+  // Retain follow-ups for matching at delivery and leave any newer saved
+  // turns intact, including their answers.
+  const savedTurnId = messages[userIndex].turnId
+  let end = messages.length
+  if (savedTurnId) {
+    userIndex = messages.findIndex((row) => row.turnId === savedTurnId && matchesPrompt(row))
+    const nextTurn = messages.findIndex(
+      (row, index) => index > userIndex && row.role === 'user' && row.turnId && row.turnId !== savedTurnId
+    )
+    if (nextTurn >= 0) end = nextTurn
+  }
+  // With only a suffix of the 500 buffered events, replay cannot reconstruct
+  // the earlier exchanges. Keep their saved order up to the first event.
+  let boundary = userIndex
+  if (events.length && !events.some((event) => event.type === 'step_start')) {
+    const first = events.find((event) => ACCUMULATING_EVENT_TYPES.has(event.type))
+    if (!first) return messages
+    const firstAt = messageTimeMs(first.timestamp)
+    if (firstAt != null) {
+      for (let i = userIndex + 1; i < end; i++) {
+        const row = messages[i]
+        if (row.queued || row.kind !== 'message') continue
+        const at = messageTimeMs(row.role === 'user' ? row.sentAt : row.finishedAt)
+        if (at != null && at >= firstAt) break
+        if (at != null) boundary = i
+      }
+    }
+  }
+  const prefix = markReplayAnchor(messages.slice(0, boundary + 1), boundary)
   return [
     ...prefix,
     ...messages
-      .slice(userIndex + 1)
-      .filter((message) => message.role === 'user' || message.resumableThinking)
+      .slice(boundary + 1, end)
+      .filter((message) => message.role === 'user' || message.resumableThinking),
+    ...messages.slice(end)
   ]
 }
 
@@ -4284,8 +4320,9 @@ export function mergeArchivedMessageTimes(visual, persisted) {
 
 // 重放会重建助手行。等最后一个事件处理完，再用存档校准脚注，并恢复插件通知。
 export function restoreReplayedTranscript(messages, archived, events) {
+  const ordered = restoreArchivedOrder(messages, archived)
   return clearReplayAnchors(
-    restoreChatNotices(mergeArchivedMessageTimes(messages, archived), archived, events)
+    restoreChatNotices(mergeArchivedMessageTimes(ordered, archived), archived, events)
   )
 }
 
@@ -4303,6 +4340,7 @@ const scrollCache = new Map()
  */
 const ACCUMULATING_EVENT_TYPES = new Set([
   'step_start',
+  'steer_input',
   'reasoning',
   'text',
   'text_rollback',
@@ -5821,8 +5859,11 @@ export function ChatView({
           remoteRunningRef.current = false
           setRemoteRunning(false)
           setExternalFrame(null)
-          const queuedMessageId = queuedMessageIdsRef.current.shift()
-          if (queuedMessageId) {
+          // A replayed start belongs to the original prompt, never to an
+          // arbitrary follow-up still waiting at the next iteration boundary.
+          const queuedMessageId = activePromptRef.current.clientMessageId
+          if (queuedMessageId && queuedMessageIdsRef.current.includes(queuedMessageId)) {
+            queuedMessageIdsRef.current = queuedMessageIdsRef.current.filter((id) => id !== queuedMessageId)
             updateMessages((previous) =>
               activateQueuedMessage(previous, queuedMessageId, timestamp)
             )
@@ -5856,6 +5897,12 @@ export function ChatView({
           setPhase('connecting')
           setRetryInfo(null)
           setRunStartedAt((current) => current || timestamp)
+          break
+        }
+        case 'steer_input': {
+          finishStream(timestamp, eventTime != null)
+          queuedMessageIdsRef.current = queuedMessageIdsRef.current.filter((id) => id !== event.clientMessageId)
+          updateMessages((previous) => deliverTranscriptInput(previous, event, turnRef.current))
           break
         }
         case 'reasoning':
@@ -6581,10 +6628,9 @@ export function ChatView({
         ]
       }
       if (persistedRunComplete) {
-        replaceHistoryMessages(historyBeforeRunReplay(restored, state.prompt), restored)
-        for (const event of replayEventsOf(state.events, pendingEventsRef.current)) {
-          applyEventRef.current(event)
-        }
+        const replay = replayEventsOf(state.events, pendingEventsRef.current)
+        replaceHistoryMessages(historyBeforeRunReplay(restored, state.prompt, replay), restored)
+        for (const event of replay) applyEventRef.current(event)
         pendingEventsRef.current = []
         setRunning(false)
         await restoreFinalSession(stateSessionId)
@@ -6599,7 +6645,7 @@ export function ChatView({
       if (state?.finished && Array.isArray(state.events) && state.events.length > 0) {
         const replay = replayEventsOf(state.events, pendingEventsRef.current)
         const replayFinished = replay.some((event) => event?.type === 'step_finish')
-        replaceHistoryMessages(historyBeforeRunReplay(restored, state.prompt), restored)
+        replaceHistoryMessages(historyBeforeRunReplay(restored, state.prompt, replay), restored)
         for (const event of replay) applyEventRef.current(event)
         if (!replayFinished) {
           finishPendingTools(state.exit?.aborted ? 'aborted' : 'error')
@@ -6644,7 +6690,7 @@ export function ChatView({
       // 内容：重放前必须先裁掉本轮已持久化的 assistant 输出，否则切换节点
       // 回来会看到同一条消息渲染两遍。
       const trimActiveTurn = (messages) =>
-        replayEvents.length > 0 ? historyBeforeRunReplay(messages, state?.prompt) : messages
+        replayEvents.length > 0 ? historyBeforeRunReplay(messages, state?.prompt, replayEvents) : messages
 
       if (state?.running) {
         if (state.sessionId && !sessionIdRef.current) {
@@ -7758,7 +7804,6 @@ export function ChatView({
       }
       const optimisticId = uid('msg')
       const queueing = running || !finishedRef.current
-      activePromptRef.current = { prompt: text, clientMessageId: optimisticId }
       // 队列快照可能比消息行晚到（甚至丢失）：那条消息已经解除 queued 时，它就不再
       // 占单槽。先把这些 id 从本地记录里剔掉，否则下一次 Enter 会换来一句根本不存在
       // 的「已有一条排队消息」。
@@ -7792,13 +7837,13 @@ export function ChatView({
           text,
           done: true,
           queued: queueing,
-          sentAt,
-          ...(queueing && previousTurnId ? { turnId: previousTurnId } : {})
+          sentAt
         }
       ])
       if (queueing) queuedMessageIdsRef.current.push(optimisticId)
       if (!options.preserveDraft) rememberInput(text)
       if (!queueing) {
+        activePromptRef.current = { prompt: text, clientMessageId: optimisticId }
         turnRef.current = `pending:${optimisticId}`
         streamRef.current = { id: null, kind: null, turnId: turnRef.current }
         finishedRef.current = false
@@ -7853,6 +7898,8 @@ export function ChatView({
           if (!result) return
           if (result.queued) {
             acceptedIntoQueue = true
+            // A fast delivery on SSE may have overtaken the start response.
+            if (queueing && !queuedMessageIdsRef.current.includes(optimisticId)) return
             if (!queuedMessageIdsRef.current.includes(optimisticId)) {
               queuedMessageIdsRef.current.push(optimisticId)
             }
@@ -9132,8 +9179,8 @@ export function ChatView({
         latestReply={message === lastReply}
       />
     )
-    // 思考块的位置与归属见 `planThinkingFlow`：位置在该轮**最后一条**可见消息之后
-    // （模型出了正文时先读回复，过程收在回复下面），只有**还在跑**的那一轮占这一行；
+    // 思考块的位置与归属见 `planThinkingFlow`：回复流里的那一块**始终在最底部**（所有
+    // 对话行之后：模型出了正文时先读回复，过程收在回复下面），位置不按 turnId 找落点；
     // 跑完的轮次把入口收进该轮回复的脚注（复制 / 耗时那一行），点开才把原文铺回来。
     // 同一时刻流里只有一个块：并排挂两个时读者分不清哪个是这一轮的思考。
     const renderThinking = ({

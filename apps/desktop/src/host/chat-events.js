@@ -181,11 +181,18 @@ export function buildTurnStartParams({
 // internal event shape consumed by the renderer. Returns null for notifications
 // that need state accumulation (commandExecution outputDelta, token usage) or
 // that have no UI projection.
-export function codexNotificationToEvent(notification) {
+export function codexNotificationToEvent(notification, steerMessageId = null) {
   const { method, params = {}, emittedAtMs } = notification
   const timestamp = emittedAtMs || Date.now()
   const sessionID = params.threadId || null
   switch (method) {
+    case 'mica/queue/dequeue': {
+      // Only a turn/steer we sent has a corresponding user bubble. The same
+      // queue also drains internal system inputs, which must stay invisible.
+      const input = params.input
+      if (!steerMessageId || input?.id !== steerMessageId || !input.text) return null
+      return { type: 'steer_input', timestamp, sessionID, clientMessageId: input.id, text: input.text }
+    }
     case 'turn/started':
       return {
         type: 'step_start',
