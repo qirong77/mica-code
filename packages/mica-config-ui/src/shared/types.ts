@@ -141,13 +141,6 @@ export type ConfigWebFilePayload = {
   content: string;
   /** 当前生效的存储位置；配置尚未装载时省略，页头回退到路由名。 */
   source?: ConfigWebSource;
-  /**
-   * 留在 `~/.mica/config.json` 的旧版配置文件提示。
-   *
-   * 这份 JSON 早已不在读取路径上（配置改存 Session Service / settings.sqlite3），
-   * 但它和真配置同名同格式，人和 agent 都会误以为改它就是改配置。存在就明说它没用了。
-   */
-  legacyNotice?: string;
 };
 
 /**

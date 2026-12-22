@@ -46,8 +46,6 @@ export function ConfigPage() {
   const [path, setPath] = useState('');
   /** 这份配置实际存在哪：云端账号或本机 SQLite。 */
   const [source, setSource] = useState<ConfigWebSource | null>(null);
-  /** `~/.mica/config.json` 这类旧文件还在时给出的提示。 */
-  const [legacyNotice, setLegacyNotice] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<ReadonlySet<number>>(() => new Set());
@@ -158,7 +156,6 @@ export function ConfigPage() {
       const payload = await readConfigFile();
       setPath(payload.path ?? '');
       setSource(payload.source ?? null);
-      setLegacyNotice(payload.legacyNotice ?? '');
       applyContent(payload.content);
     } catch (loadError) {
       setError(formatError(loadError));
@@ -226,7 +223,6 @@ export function ConfigPage() {
     >
       <div className={`config-page${jsonMode ? ' is-json' : ''}`}>
         {error ? <Alert message={error} /> : null}
-        {legacyNotice ? <Alert message={legacyNotice} type="warning" /> : null}
         {autoSave.error ? <Alert message={autoSave.error} /> : null}
         {jsonError ? <Alert message={`JSON 无法解析，改好之前不会写盘：${jsonError}`} /> : null}
         {issues.length > 0 ? <Alert message={`还有 ${issues.length} 处需要修正：${issues[0].message}`} /> : null}
