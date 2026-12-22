@@ -1,6 +1,3 @@
-import { existsSync } from 'node:fs';
-import { resolve } from 'node:path';
-import { resolveMicaHome } from '@packages/mica-config/brand.js';
 import { micaConfig } from '@packages/mica-config/index.js';
 import {
   ConfigConflictError,
@@ -30,24 +27,7 @@ function configPayload(): ConfigWebFilePayload {
     path: micaConfig.location,
     content: `${JSON.stringify(configDocument(), null, 2)}\n`,
     source: configSource(),
-    legacyNotice: legacyConfigJsonNotice(),
   };
-}
-
-/**
- * `~/.mica/config.json` 是旧版的配置存放点，早已不在读取路径上。
- *
- * 留着的坏处是它会持续误导：文件名、格式都和真配置一样，改完之后毫无反应，
- * 还容易被当成「配置没保存成功」。检测到就明确告诉用户它可以删。
- */
-function legacyConfigJsonNotice(): string | undefined {
-  try {
-    const path = resolve(resolveMicaHome(), 'config.json');
-    if (!existsSync(path)) return undefined;
-    return `${path} 是旧版配置文件，Mica 已不再读取它——改它不会生效。当前配置存在上面显示的位置，这份文件可以直接删除。`;
-  } catch {
-    return undefined;
-  }
 }
 
 /**
