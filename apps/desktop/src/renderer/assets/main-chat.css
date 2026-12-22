@@ -2118,30 +2118,42 @@ html[data-appearance='light']
 /* ---------------------------------------------------------------------------
  * 思考块：回复流里的一个可收起段落。
  *
- * 它和回复共用「左侧标记 + 正文列」的骨架（`.chat-transcript > .chat-message-assistant`
- * 的缩进），但正文更暗、更小，标题行承担状态与耗时。最新一轮展开，旧轮次默认收起。
+ * 淡轨版：不铺底色，过程只靠左侧一条 2px 的浅色实轨和标题行的节点表达。轨道
+ * 与停靠区的计划轨对齐在同一条纵向基线上，正文也因此和计划文本同一列起点。
+ * 最新一轮展开，旧轮次默认收起。
  * ------------------------------------------------------------------------- */
 .main-chat .chat-transcript > .chat-thinking {
   position: relative;
-  padding: 4px 10px 4px calc(var(--chat-row-marker-width) - 13px);
-  /* 扁平底带：和计划行同一层浅色（`--color-fg-max` 4%），没有圆角、描边与投影。 */
-  background: color-mix(in srgb, var(--color-fg-max) 4%, transparent);
+  margin: 5px 12px 0;
+  padding: 4px 10px 4px 0;
+  background: transparent;
 }
 
-/* 外层缩进 5px + 轨道线 1px + 内缩 12px = 标记列宽 18px：正文与回复正文落在同一条
-   竖线上，标题行的节点仍压在轨道线上。 */
+/* 外层缩进 12px（margin）+ 轨 2px + 内缩 17px：正文和停靠区里的计划文本落在
+   同一列；节点压在轨道线上。 */
 .main-chat .chat-thinking-main {
   position: relative;
   min-width: 0;
-  padding-left: 12px;
-  border-left: 1px solid var(--color-line);
+  padding-left: 17px;
+}
+
+/* 思考轨：2px 实色浅线，无渐变、无发光。 */
+.main-chat .chat-thinking-main::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 2px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--color-info) 26%, var(--color-line-soft));
 }
 
 .main-chat .chat-thinking-head {
   display: flex;
   width: 100%;
   min-width: 0;
-  min-height: 19px;
+  min-height: 22px;
   align-items: center;
   gap: 6px;
   padding: 0;
@@ -2208,11 +2220,11 @@ html[data-appearance='light']
    （首帧、页签隐藏）时的兜底；`min-height` 让只有一行时也不至于缩成一条缝。 */
 .main-chat .chat-thinking-scroll {
   max-height: min(38dvh, 420px);
-  min-height: 64px;
+  min-height: 52px;
   overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior: contain;
-  padding-top: 2px;
+  padding-top: 5px;
 }
 
 /* 展开态整行标题栏都是高度拖拽区（右侧只留「收起」按钮，不占第二枚小按钮）。 */
@@ -2242,12 +2254,12 @@ html[data-appearance='light']
 }
 
 .main-chat .chat-thinking-body .chat-turn-log-thinking {
-  padding: 0;
-  border-radius: 0;
-  background: transparent;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--color-info) 3%, transparent);
   color: var(--color-fg-muted);
   font-size: 13px;
-  line-height: 1.65;
+  line-height: 1.55;
 }
 
 .main-chat .chat-thinking-body .chat-turn-log-thinking + .chat-turn-log-thinking {
@@ -2309,15 +2321,16 @@ html[data-appearance='light']
   content: '';
   position: absolute;
   top: 6px;
-  left: -16px;
-  width: 7px;
-  height: 7px;
+  left: -20px;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
   background: color-mix(in srgb, var(--color-info) 55%, var(--color-line-strong));
+  box-shadow: 0 0 0 3px var(--color-canvas);
 }
 
 .main-chat .chat-thinking[data-state='running'] .chat-thinking-head::before {
-  background: var(--color-teal);
+  background: color-mix(in srgb, var(--color-teal) 55%, var(--color-line-strong));
   animation: chat-thinking-breathe 1.9s ease-in-out infinite;
 }
 
@@ -2340,7 +2353,11 @@ html[data-appearance='light'] .main-chat .chat-thinking[data-collapsed] {
 
 .main-chat .chat-thinking[data-collapsed] .chat-thinking-main {
   padding: 0 6px 0 12px;
-  border-left-color: transparent;
+}
+
+/* 收起态只剩一行摘要：轨道不画，免得在正文里留一条孤立的竖线。 */
+.main-chat .chat-thinking[data-collapsed] .chat-thinking-main::before {
+  display: none;
 }
 
 .main-chat .chat-thinking[data-collapsed]:hover {
@@ -2381,6 +2398,26 @@ html[data-appearance='light'] .main-chat .chat-thinking[data-collapsed] {
   position: relative;
   flex: 0 0 auto;
   min-width: 0;
+  margin: 2px 12px 7px;
+  padding-left: 17px;
+}
+
+/* 计划轨：和思考轨同一条纵向基线的 2px 淡绿实线，无渐变、无发光。 */
+.main-chat .chat-status-dock::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 2px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--color-success) 26%, var(--color-line-soft));
+}
+
+/* 停靠区的行不再自带底色和列内边距：计划行的文字位置由轨道 + 内缩决定。 */
+.main-chat .chat-task-grid {
+  background: transparent;
+  padding: 0;
 }
 
 .main-chat .chat-status-dock[data-dock-variant='b'] {
@@ -2916,6 +2953,21 @@ html[data-appearance='light'] .main-chat .chat-thinking[data-collapsed] {
 
   .main-chat .chat-thinking-chevron {
     transition: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .main-chat .chat-plan-current {
+    display: none;
+  }
+
+  .main-chat .chat-plan-progress {
+    width: 48px;
+  }
+
+  .main-chat .chat-transcript > .chat-thinking,
+  .main-chat .chat-status-dock {
+    margin-inline: 6px;
   }
 }
 

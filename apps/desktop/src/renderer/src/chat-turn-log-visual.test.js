@@ -86,21 +86,22 @@ describe('thinking block visual', () => {
   })
 
   it('styles the thinking body for the main chat only', () => {
-    // 思考块的正文列必须和回复正文重合：外层缩进 + 轨道线 + 内层缩进 = 标记列宽。
+    // 淡轨版：思考块不铺底色。左侧是一条 2px 的淡蓝实轨，正文缩进到与计划文本
+    // 同一列的起点；没有渐变、没有发光。
     expect(appCss).toMatch(/--chat-row-marker-width: 18px/)
     expect(css).toMatch(
-      /\.main-chat \.chat-transcript > \.chat-thinking \{[^}]*padding: 4px 10px 4px calc\(\s*var\(--chat-row-marker-width\) - 13px\s*\)/
+      /\.main-chat \.chat-transcript > \.chat-thinking \{[^}]*padding: 4px 10px 4px 0/
     )
-    expect(css).toMatch(/\.main-chat \.chat-thinking-main \{[^}]*padding-left: 12px/)
-    expect(css).toMatch(/\.main-chat \.chat-thinking-main \{[^}]*border-left: 1px solid var\(--color-line\)/)
-    // 扁平底带：和计划行同一层 4% 浅色，不用圆角、描边与投影。
+    expect(css).toMatch(/\.main-chat \.chat-thinking-main \{[^}]*padding-left: 17px/)
     expect(css).toMatch(
-      /\.main-chat \.chat-transcript > \.chat-thinking \{[^}]*background: color-mix\(in srgb, var\(--color-fg-max\) 4%, transparent\)/
+      /\.main-chat \.chat-thinking-main::before \{[^}]*background: color-mix\(in srgb, var\(--color-info\) 26%, var\(--color-line-soft\)\)/
     )
+    expect(css).toMatch(/\.main-chat \.chat-transcript > \.chat-thinking \{[^}]*background: transparent/)
+    expect(css).not.toMatch(/\.main-chat \.chat-thinking-main::before \{[^}]*box-shadow:/)
     expect(css).not.toMatch(/\.main-chat \.chat-thinking-main \{[^}]*box-shadow:/)
     expect(css).not.toMatch(/\.main-chat \.chat-thinking-main \{[^}]*border-radius:/)
     expect(css).toMatch(
-      /\.main-chat \.chat-thinking-body \.chat-turn-log-thinking \{[^}]*font-size: 13px[^}]*line-height: 1\.65/
+      /\.main-chat \.chat-thinking-body \.chat-turn-log-thinking \{[^}]*font-size: 13px[^}]*line-height: 1\.55/
     )
   })
 
@@ -109,6 +110,11 @@ describe('thinking block visual', () => {
     expect(view).toContain('className="chat-plan"')
     expect(view).toContain('chat-todo-toggle')
     expect(view).toContain('chat-plan-items')
+    // 标题行多了：细进度条 + 当前任务；列表项带图标 / 文案 / 状态三列。
+    expect(view).toContain('chat-plan-progress')
+    expect(view).toContain('chat-plan-current')
+    expect(view).toContain('chat-plan-item-marker')
+    expect(view).toContain('chat-plan-item-state')
     // 后台任务：保留原来的六列（$ shell / 状态 / 耗时 / 任务 id / 命令 / 终止），
     // 任务 id 回到行里（`chat-task-type`），不再被隐藏。
     expect(view).toContain('className="chat-task-row"')
@@ -136,7 +142,7 @@ describe('thinking block visual', () => {
     expect(collapse).toBeGreaterThan(head)
     expect(thinkingBlock).toContain("if (event.target.closest?.('button')) return")
     expect(css).toMatch(/\.main-chat \.chat-thinking-scroll \{[^}]*max-height: min\(38dvh, 420px\)/)
-    expect(css).toMatch(/\.main-chat \.chat-thinking-scroll \{[^}]*min-height: 64px/)
+    expect(css).toMatch(/\.main-chat \.chat-thinking-scroll \{[^}]*min-height: 52px/)
     expect(css).toMatch(
       /\.main-chat \.chat-thinking-head\[data-resizable\] \{[^}]*cursor: ns-resize/
     )
@@ -191,7 +197,7 @@ describe('thinking block visual', () => {
     expect(view).not.toContain('is-collapsed')
     expect(css).not.toContain('chat-thinking-footer.is-collapsed')
     expect(css).toMatch(
-      /\.main-chat \.chat-thinking\[data-collapsed\] \.chat-thinking-main \{[^}]*border-left-color: transparent/
+      /\.main-chat \.chat-thinking\[data-collapsed\] \.chat-thinking-main::before \{[^}]*display: none/
     )
     expect(css).toMatch(
       /\.main-chat \.chat-thinking\[data-collapsed\]:hover \{[^}]*background:/

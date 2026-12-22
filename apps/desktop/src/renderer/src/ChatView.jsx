@@ -2712,6 +2712,9 @@ export function TodoDock({ panel }) {
   const { items } = panel
   const progress = summarizeTodoProgress(items)
   const open = expanded ?? progress.remaining > 0
+  const current = items.find((item) => item.status === 'in_progress')
+  const progressPercent = progress.total > 0 ? (progress.completed / progress.total) * 100 : 0
+  const currentLabel = current ? todoItemLabel(current) : progress.remaining ? '等待开始' : '全部完成'
 
   return (
     <section className="chat-plan" aria-label="计划">
@@ -2729,19 +2732,30 @@ export function TodoDock({ panel }) {
         <span className="chat-plan-count">
           {progress.completed}/{progress.total}
         </span>
+        <span className="chat-plan-progress" aria-hidden="true">
+          <span style={{ width: `${progressPercent}%` }} />
+        </span>
+        <span className="chat-plan-current" title={currentLabel}>
+          {currentLabel}
+        </span>
       </ArcoAction>
       <Collapse open={open}>
         <ul className="chat-plan-items">
           {items.map((item) => (
             <li key={item.id} data-status={item.status}>
-              {item.status === 'completed' ? (
-                <IconCircleCheck size={14} role="img" aria-label="已完成" />
-              ) : item.status === 'in_progress' ? (
-                <IconCircleDot size={14} role="img" aria-label="进行中" />
-              ) : (
-                <IconCircle size={14} role="img" aria-label="待办" />
+              <span className="chat-plan-item-marker">
+                {item.status === 'completed' ? (
+                  <IconCircleCheck size={14} role="img" aria-label="已完成" />
+                ) : item.status === 'in_progress' ? (
+                  <IconCircleDot size={14} role="img" aria-label="进行中" />
+                ) : (
+                  <IconCircle size={14} role="img" aria-label="待办" />
+                )}
+              </span>
+              <span className="chat-plan-item-label">{todoItemLabel(item)}</span>
+              {item.status === 'in_progress' && (
+                <span className="chat-plan-item-state">进行中</span>
               )}
-              <span>{todoItemLabel(item)}</span>
             </li>
           ))}
         </ul>
