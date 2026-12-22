@@ -1,5 +1,9 @@
 import { registerBundledSkill, type PluginContext } from '@packages/mica-plugin/index.js';
-import type { RuntimeTurnAfterHookEvent, RuntimeTurnBeforeHookEvent } from '@packages/mica-runtime/index.js';
+import type {
+  RuntimeSessionLaunchHookEvent,
+  RuntimeTurnAfterHookEvent,
+  RuntimeTurnBeforeHookEvent,
+} from '@packages/mica-runtime/index.js';
 import { automaticSummary } from './handoff.js';
 import { createThreadPanel } from './panel.js';
 import { renderThreadPrompt, THREAD_PROMPT_ORDER } from './prompt.js';
@@ -136,6 +140,44 @@ export default function setup(ctx: PluginContext): void {
     if (!bound.ok) return { reply: bound.message };
     return { bound: { name: bound.name, threadId: parsed.threadId, request: parsed.request } };
   };
+
+  // 0) 启动参数（`mica exec/app-server --thread <名字或 id>`）：由这个插件认领并绑定。
+  //    名字先按 id / 显示名精确匹配，避免 `parseThreadArgs` 把名字里的空格当成「本轮要求」。
+  keep(
+    ctx.hooks.on<RuntimeSessionLaunchHookEvent>(
+      'session:launch',
+      async (event) => {
+        const spec = String(event.thread ?? '').trim();
+        if (!spec) return;
+        let threads;
+        try {
+          threads = await repo.list();
+        } catch (error) {
+          throw new Error(
+            `读取 Thread 列表失败：${error instanceof Error ? error.message : String(error)}`,
+          );
+        }
+        const idMatch = threads.find((thread) => thread.id === spec);
+        const nameMatches = threads.filter((thread) => thread.name === spec);
+        const target = idMatch ?? (nameMatches.length === 1 ? nameMatches[0] : undefined);
+        if (!target) {
+          if (nameMatches.length > 1) {
+            throw new Error(`有多个同名 Thread「${spec}」，请改用 thread id 指定。`);
+          }
+          throw new Error(`找不到 Thread：${spec}`);
+        }
+        const existing = bindingAt(event.owner);
+        if (existing) {
+          if (existing.threadId === target.id) return { action: 'handled' as const };
+          throw new Error(`当前会话的 Thread 已固定为「${existing.name}」，本会话内不能更换。`);
+        }
+        const bound = await bind(target.id, event.owner);
+        if (!bound.ok) throw new Error(bound.message);
+        return { action: 'handled' as const };
+      },
+      { pluginId: ctx.pluginId, failPolicy: 'stop' },
+    ),
+  );
 
   // 1) 提示词段：绑定后注入 thread.md 快照与操作约定；未绑定为空串。
   ctx.prompt?.section({

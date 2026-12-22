@@ -302,6 +302,24 @@ const MAX_INPUT_ROWS = 10
 const SCROLL_BOTTOM_THRESHOLD = 72
 // 模型目录只在配置变化时才变：渲染层留一份，浮层展开时先画它、过一阵才后台刷新。
 const MODEL_CATALOG_TTL_MS = 60_000
+// 角色选择器与「+」菜单的角色二级菜单共用同一份选项：`label` 是人看的标题，`detail`
+// 只是行尾那截灰色副标题（角色名字在两侧都写一遍没有意义，所以只说来源）。
+function rolePickerOptions(roles) {
+  return [
+    { value: 'default', label: '默认角色', detail: '内置默认系统提示' },
+    ...(roles || []).map((role) => {
+      const name = typeof role === 'string' ? role : role?.name
+      const pluginId = typeof role?.pluginId === 'string' ? role.pluginId.trim() : ''
+      return {
+        value: name,
+        label: name,
+        ...(role?.tag === 'plugin'
+          ? { detail: pluginId && pluginId !== name ? `插件 · ${pluginId}` : '插件' }
+          : {})
+      }
+    })
+  ]
+}
 /** 队列状态的低频诊断日志：renderer-*.jsonl（level=info），留给「界面挂着排队行」复盘用。 */
 function queueTrace(event, fields) {
   globalThis.window?.__micaLog?.info?.(event, fields)
@@ -4872,10 +4890,20 @@ export function ChatView({
       const show = (submenu) => {
         if (seq !== moreSubmenuSeq.current) return
         if (!submenu) {
-          setMoreSubmenu({ panelId: panel.id, x, y, loading: false, items: [], note: '暂时没有可选项', failed: true })
+          setMoreSubmenu({
+            kind: 'panel',
+            panelId: panel.id,
+            x,
+            y,
+            loading: false,
+            items: [],
+            note: '暂时没有可选项',
+            failed: true
+          })
           return
         }
         setMoreSubmenu({
+          kind: 'panel',
           panelId: panel.id,
           x,
           y,
@@ -4889,7 +4917,16 @@ export function ChatView({
         show(cached.submenu)
         if (!cached.stale) return
       } else {
-        setMoreSubmenu({ panelId: panel.id, x, y, loading: true, items: [], note: '', failed: false })
+        setMoreSubmenu({
+          kind: 'panel',
+          panelId: panel.id,
+          x,
+          y,
+          loading: true,
+          items: [],
+          note: '',
+          failed: false
+        })
       }
       let result = null
       try {
@@ -4932,6 +4969,75 @@ export function ChatView({
     clearTimeout(moreSubmenuCloseTimer.current)
     moreSubmenuCloseTimer.current = setTimeout(() => closeMoreSubmenu(), 200)
   }
+  // 「+」菜单里的「切换角色」走同一套二级菜单（与 Thread 等插件面板一致的级联展开）：
+  // 条目来自 `window.mica.chat.roles()`，当前角色打勾。角色列表在本地、很便宜，仍在
+  // 内存里留一份：划开菜单先画上次那份，再后台刷新。
+  const roleMenuCacheRef = useRef(null)
+  const fetchRoleSubmenu = useCallback(
+    async (x, y) => {
+      const seq = (moreSubmenuSeq.current += 1)
+      const cached = roleMenuCacheRef.current
+      const show = (options) => {
+        if (seq !== moreSubmenuSeq.current) return
+        setMoreSubmenu({
+          kind: 'role',
+          panelId: null,
+          x,
+          y,
+          loading: false,
+          items: options.map((option) => ({
+            action: 'role',
+            key: option.value,
+            label: option.label,
+            hint: option.detail || '',
+            selected: option.value === activeRole
+          })),
+          note: '',
+          failed: false
+        })
+      }
+      if (cached) show(cached)
+      else {
+        setMoreSubmenu({
+          kind: 'role',
+          panelId: null,
+          x,
+          y,
+          loading: true,
+          items: [],
+          note: '',
+          failed: false
+        })
+      }
+      let result = null
+      try {
+        result = await window.mica.chat.roles()
+      } catch {
+        result = null
+      }
+      if (seq !== moreSubmenuSeq.current) return
+      if (!result?.ok) {
+        // 有缓存就继续用旧的；冷缓存才把失败摆出来。
+        if (!cached) {
+          setMoreSubmenu({
+            kind: 'role',
+            panelId: null,
+            x,
+            y,
+            loading: false,
+            items: [],
+            note: result?.error || '加载失败',
+            failed: true
+          })
+        }
+        return
+      }
+      const options = rolePickerOptions(result.roles)
+      roleMenuCacheRef.current = options
+      show(options)
+    },
+    [activeRole]
+  )
 
   // 主对话区的查找条（Cmd/Ctrl+F）。`findFocusSignal` 只为「已经开着时再按一次」服务：
   // 变化一次就重新聚焦并全选查询，和 VS Code 的 find widget 一样。
@@ -5215,6 +5321,26 @@ export function ChatView({
     },
     [updateMessages]
   )
+
+  /** 打开「切换角色」的二级菜单（锚点是菜单行本身，和插件面板同一套定位）。 */
+  const openRoleSubmenu = useCallback(
+    (anchor, { notifyBlocked = false } = {}) => {
+      if (shareView || roleLocked) return
+      if (running) {
+        if (notifyBlocked) appendNotice('当前 turn 仍在运行，请完成或停止后再切换')
+        return
+      }
+      const rect = anchor?.getBoundingClientRect?.()
+      if (!rect) return
+      void fetchRoleSubmenu(Math.round(rect.right + 4), Math.round(rect.top))
+    },
+    [appendNotice, fetchRoleSubmenu, roleLocked, running, shareView]
+  )
+  const scheduleRoleSubmenu = (anchor) => {
+    clearTimeout(moreSubmenuOpenTimer.current)
+    clearTimeout(moreSubmenuCloseTimer.current)
+    moreSubmenuOpenTimer.current = setTimeout(() => openRoleSubmenu(anchor), 120)
+  }
 
   const appendTurnFailureNotice = useCallback(
     (text) => {
@@ -7286,22 +7412,7 @@ export function ChatView({
                 : { ...current, loading: false, error: result?.error || '加载失败' }
             // 模型那两列由 `modelCatalog` 提供（见渲染处），这里只落 loading / error。
             if (kind === 'model') return { ...current, loading: false, error: '' }
-            const options = [
-              { value: 'default', label: '默认角色', detail: '内置默认系统提示' },
-              ...(result.roles || []).map((role) => {
-                const name = typeof role === 'string' ? role : role?.name
-                // `label` 是人看的标题，`detail` 只是行尾那截灰色副标题。角色名字在两侧
-                // 都写一遍没有意义，所以副标题只说来源；插件 id 和名字不同时才带上 id。
-                const pluginId = typeof role?.pluginId === 'string' ? role.pluginId.trim() : ''
-                return {
-                  value: name,
-                  label: name,
-                  ...(role?.tag === 'plugin'
-                    ? { detail: pluginId && pluginId !== name ? `插件 · ${pluginId}` : '插件' }
-                    : {})
-                }
-              })
-            ]
+            const options = rolePickerOptions(result.roles)
             return { ...current, loading: false, options }
           })
         })
@@ -7346,6 +7457,33 @@ export function ChatView({
     [applyOverride, nodeId]
   )
 
+  /** 选一个角色：角色选择器与「+」菜单的角色二级菜单共用这一条。 */
+  const chooseRole = useCallback(
+    (value) => {
+      if (roleLocked && value !== activeRole) {
+        setPicker(null)
+        notify({
+          key: `chat-role-locked:${nodeId}`,
+          level: 'warning',
+          text: `角色已确定为「${activeRole}」，本会话内不能更改`,
+          timeout: 3200
+        })
+        return
+      }
+      applyOverride('role', value)
+      setPicker(null)
+      notify({
+        key: `chat-picker-role:${nodeId}`,
+        level: 'success',
+        text: value === 'default' ? '已恢复默认角色' : `角色已切换为 ${value}`,
+        detail: isMobile ? undefined : '下次对话开始生效。提示词缓存可能失效，如上下文较大可在 Chat 区域右键选择 Compact',
+        timeout: isMobile ? 2000 : 4200
+      })
+      if (!isMobile) requestAnimationFrame(() => composerRef.current?.focus())
+    },
+    [applyOverride, activeRole, isMobile, nodeId, roleLocked]
+  )
+
   const selectPickerOption = useCallback(
     (option) => {
       const kind = picker?.kind
@@ -7381,38 +7519,18 @@ export function ChatView({
         if (!isMobile) requestAnimationFrame(() => composerRef.current?.focus())
         return
       }
-      if (roleLocked && value !== activeRole) {
-        setPicker(null)
-        notify({
-          key: `chat-role-locked:${nodeId}`,
-          level: 'warning',
-          text: `角色已确定为「${activeRole}」，本会话内不能更改`,
-          timeout: 3200
-        })
-        return
-      }
-      applyOverride('role', value)
-      setPicker(null)
-      notify({
-        key: `chat-picker-role:${nodeId}`,
-        level: 'success',
-        text: value === 'default' ? '已恢复默认角色' : `角色已切换为 ${value}`,
-        detail: isMobile ? undefined : '下次对话开始生效。提示词缓存可能失效，如上下文较大可在 Chat 区域右键选择 Compact',
-        timeout: isMobile ? 2000 : 4200
-      })
-      if (!isMobile) requestAnimationFrame(() => composerRef.current?.focus())
+      chooseRole(value)
     },
     [
       appendNotice,
       applyOverride,
       canSwitchModelProtocol,
+      chooseRole,
       dropUnsupportedVariant,
       isMobile,
       messages.length,
       nodeId,
-      picker,
-      roleLocked,
-      activeRole
+      picker
     ]
   )
 
@@ -9224,7 +9342,7 @@ export function ChatView({
   ])
 
   const mobilePanel =
-    isMobile && moreOpen && moreSubmenu
+    isMobile && moreOpen && moreSubmenu?.kind === 'panel'
       ? pluginPanels.find((panel) => panel.id === moreSubmenu.panelId)
       : null
   const mobileChoices = mobileRolePicker
@@ -9837,30 +9955,55 @@ export function ChatView({
                           >
                             <span className="mica-picker-label">会话设置</span>
                           </MenuItem>
-                          <MenuItem
-                            icon={<PluginIcon name="mascot-role-switch" variant="brand" size={16} />}
-                            className="mica-picker-row"
-                            disabled={shareView || roleLocked}
-                            title={
-                              shareView
-                                ? '分享链接中不能切换角色'
-                                : roleLocked
-                                  ? `角色已确定为「${activeRole}」，本会话内不能更改`
-                                  : undefined
-                            }
-                            onClick={() => {
-                              if (shareView) return
-                              closeMore()
-                              openPicker('role')
+                          <div
+                            className="chat-composer-submenu-anchor"
+                            onPointerEnter={(event) => {
+                              if (isMobile || shareView || roleLocked || event.pointerType === 'touch') return
+                              scheduleRoleSubmenu(
+                                event.currentTarget.firstElementChild || event.currentTarget
+                              )
+                            }}
+                            onPointerLeave={(event) => {
+                              if (isMobile || event.pointerType === 'touch') return
+                              scheduleCloseMoreSubmenu()
                             }}
                           >
-                            <span className="mica-picker-label">
-                              {isMobile && roleLocked ? `已固定 · ${activeRole}` : '切换角色'}
-                            </span>
-                            {isMobile && !roleLocked && (
-                              <IconChevronRight className="chat-composer-submenu-caret" size={14} aria-hidden="true" />
-                            )}
-                          </MenuItem>
+                            <MenuItem
+                              icon={<PluginIcon name="mascot-role-switch" variant="brand" size={16} />}
+                              className="mica-picker-row"
+                              disabled={shareView || roleLocked}
+                              title={
+                                shareView
+                                  ? '分享链接中不能切换角色'
+                                  : roleLocked
+                                    ? `角色已确定为「${activeRole}」，本会话内不能更改`
+                                    : undefined
+                              }
+                              aria-haspopup="menu"
+                              aria-expanded={moreSubmenu?.kind === 'role'}
+                              onClick={(event) => {
+                                if (shareView) return
+                                if (isMobile) {
+                                  closeMore()
+                                  openPicker('role')
+                                  return
+                                }
+                                event.stopPropagation()
+                                // 悬停已经把它展开了：点击只保持展开，不再切换关闭（移开指针自己会收）。
+                                if (moreSubmenu?.kind === 'role') return
+                                openRoleSubmenu(event.currentTarget, { notifyBlocked: true })
+                              }}
+                            >
+                              <span className="mica-picker-label">
+                                {isMobile && roleLocked ? `已固定 · ${activeRole}` : '切换角色'}
+                              </span>
+                              <IconChevronRight
+                                size={14}
+                                className="chat-composer-submenu-caret"
+                                aria-hidden="true"
+                              />
+                            </MenuItem>
+                          </div>
                           {/* 插件面板的入口在这里也要有：工具栏只在插件给了快捷按钮
                           时才出现，而「配置」这类常见用途不一定需要一个常驻按钮。入口来自清单
                           （`desktop.panel`），宿主不认识任何具体插件。 */}
@@ -9956,7 +10099,7 @@ export function ChatView({
                               >
                                 <MenuList
                                   className="chat-composer-submenu"
-                                  aria-label="二级菜单"
+                                  aria-label={moreSubmenu.kind === 'role' ? '切换角色' : '二级菜单'}
                                   onClose={closeMoreSubmenu}
                                 >
                                   {moreSubmenu.loading ? (
@@ -9974,6 +10117,13 @@ export function ChatView({
                                         danger={item.tone === 'danger'}
                                         icon={item.selected ? <IconCheck size={14} /> : undefined}
                                         onClick={() => {
+                                          if (moreSubmenu.kind === 'role') {
+                                            if (shareView || item.disabled === true) return
+                                            closeMoreSubmenu()
+                                            closeMore()
+                                            chooseRole(item.key)
+                                            return
+                                          }
                                           const panel = pluginPanels.find(
                                             (entry) => entry.id === moreSubmenu.panelId
                                           )

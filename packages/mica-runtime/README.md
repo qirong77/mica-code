@@ -18,7 +18,7 @@
 - `MICA_SESSION_NOTIFICATIONS.noticeUpdated`（`mica/notice/updated`）实时推送已保存的会话 notice（`threadId` / `notice` / `noticeIndex` / `replace`）；`noticeIndex` 是当前持久化对话内 notice 的零基槽位索引，不写回存储。客户端据此幂等更新同一行，并按 `command` 原位收尾运行中记录，不替换正文历史，也不重放已落盘 notice。
 - 定义可用于 UI 同步或会话保存的 view snapshot。
 - 提供 `MessageQueueService` 管理运行中输入排队状态。
-- 定义插件可用的 owner-aware queue capability，以及 `input:received`、`turn:after` hook event 类型。
+- 定义插件可用的 owner-aware queue capability，以及 `input:received`、`turn:after`、`session:launch` hook event 类型（`session:launch` 把 CLI 启动参数中的 Thread 交给插件 guard 认领）。
 
 ## 使用入口
 

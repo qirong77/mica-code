@@ -58,7 +58,7 @@ lease 并应用配置后、保存用户输入前执行，供插件观察轮前�
 - 插件自有数据：`ctx.data` 绑定当前 pluginId，页面、系统启动器与 headless 共用同一份 JSON、
   CAS 版本、跨进程锁与原子写；与会话无关，不随新会话清空或随 fork 复制。
   清单声明 `requires: ["data"]`，缺少 `paths.config` 的宿主整插件跳过；宿主不能直接注入 data 句柄。
-- 会话标注：`sessionAnnotations.ts` 按 session 存插件自己的标注（色点、优先级等），插件写自己的数据文件，桌面端会话列表通用地画出来。
+- 会话标注：`sessionAnnotations.ts` 按 session 存插件自己的标注（色点、优先级等），插件写自己的数据文件，桌面端会话列表通用地画出来；`sessionTags.ts` 是内置会话标签与 CLI `--tag` 共用的归一化、规范字节、三方合并与打标逻辑。
 - 模型请求重写：`ctx.agent.onIterationRewrite()` 在两次模型请求之间改写要发送的历史；`ctx.agent.mode` 回答宿主形态（`session` / `one-shot`），一次性运行里不该跑会额外花钱的后台策略。
 - 插件模型请求与主会话共用 pi-ai 适配器；`PluginModelProtocol` 使用主配置的 `ProviderProtocol`，支持 OpenAI Chat/Responses、Anthropic Messages 和 Google Generative AI。历史重写接收 pi 消息，厂商专属思考签名仅由模型适配层解释。
 - 委派子代理：`ctx.subagents` 注册子代理类型、前台/后台跑一个、管后台任务。`tasks.restart(taskId)` 在原 owner 下创建带原任务与最近活动的替代任务，返回新任务 ID，不是断点续跑；与 `tasks.get` 一样限于本插件可访问的任务，不存在或不能重启时抛错。机制（建子代理、用量记账、路径租约、完成回注）由宿主提供，插件只决定有哪些类型与工具形状。
@@ -401,6 +401,7 @@ context.onDispose(() => registration.dispose());
 - `PluginLlm.ts`：`ctx.llm` 的声明类型、设置字段生成（`useDefaultModel` / `provider` / `model`）、生效值解析与请求封装。每个声明 `llm` 的插件都获得「跟随默认模型」开关（插件无需声明；缺省跟随配置页的默认模型），关掉后从已启用的服务商与它们的模型列表里选；选定的服务商 / 模型不可用时自动降级为默认模型一次，成功后记住这份配置并上报健康状态，改配置即重新尝试。`describePluginLlmView()` 是配置页与会话设置共用的展示状态（摘要、是否可用、可选服务商），界面组件不自行判断能不能用。
 - `PluginLog.ts`：插件文件日志（`resolveLogDir()/plugin-<id>-<day>[-n].jsonl`），带分片与过期清理。
 - `sessionAnnotations.ts`：会话行标记（`options` + `assignments`）的归一化、归属操作与读写；`readSessionAnnotationsFile()` / `writeSessionAnnotationsFile()` 读写任意一份文件（内置标签在 `$MICA_HOME/session-tags.json`，插件在 `plugin-data/<pluginId>/session-annotations.json`，结构相同）。
+- `sessionTags.ts`：内置会话标签的常量、规范编码/解码、`applySessionTags()`（按 id 或显示名匹配、缺失自动新建）与 `mergeSessionTags()` 三方合并；桌面云端同步与 CLI 启动参数共用这一份实现。
 - `index.ts`：公共 API 聚合导出。
 
 插件工具通过 `ctx.tools.register()` 注册时，由 PluginManager 自动注入 `group: { key, label }`（插件 id 与清单名称），宿主传给工具 registry。会话能力与默认能力列表按插件归组，只提供整组开关；工具详情的开关同样作用于整组。

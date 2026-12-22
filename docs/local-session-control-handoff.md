@@ -115,3 +115,13 @@
 - `apps/desktop/src/host/chat.js`
 - `apps/desktop/src/renderer/src/composer-readonly.js`、`composer-readonly.test.js`、`ChatView.jsx`、`App.jsx`
 - `plugins/subagent/subagentProcess.ts`、`subagentProcess.test.ts`、`tools.ts`、`registry.ts`、`index.ts`
+
+## 2026-12-22 续作更新
+
+- **本机附着流程测试**（`apps/cli/src/cli/localHostControl.flows.test.ts`，3 项通过）：
+  - attach 重放当前轮 + steer 排队 + 排队的输入自动进入下一轮 + 轮次结束 socket 收起；
+  - 控制连接 `turn/steer` 校验 `threadId`（不匹配拒绝），`turn/interrupt` 校验 `turnId` 后真正中止，`turn/completed(interrupted)` 广播到 stdio 与控制连接；
+  - `mica app-server --title/--thread/--tag` 在 `thread/start`（含 `parentSessionId` 换会话 id 的路径）落盘并注入首轮提示词。
+  - 测试隔离要点：控制 socket 的 key 依赖 `MICA_HOME` 与存储目标，父测试进程需临时切换到同一隔离 home；Unix socket 路径上限 104 字节，macOS 的 `os.tmpdir()` 太长，测试 home 用 `/tmp/mlc-*`；停用 `session-rename` 避免首轮前多一次模型请求干扰 mock provider。
+- **控制通道补齐**：`turn/steer` 增加 `threadId` 校验（空值兼容旧客户端，与 `turn/interrupt` 同口径）；修复 `HostContext.sessionId` 是请求开始时快照的问题（改 getter，`thread/start` 切换会话后响应与后续校验使用新 id）。
+- **CLI 启动元数据**：`mica exec` / `mica app-server` 支持 `--title`、`--thread`、`--tag`（可重复，缺失标签自动新建）；标题与 Thread 绑定经 `writeCurrentAsync` 落盘（云端先租约+刷新再写，避免被 turn 的 refresh 覆盖）；Thread 由插件 `session:launch` guard 认领；`--tag` 写内置标签文档（云端 `app_settings.session-tags` CAS + 合并），`--no-save` 与它们互斥。标签编解码/合并提取到 `packages/mica-plugin/sessionTags.ts`，桌面同步与 CLI 共用。`mica exec` 两段新增流程测试通过。

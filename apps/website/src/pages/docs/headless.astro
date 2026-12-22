@@ -133,6 +133,24 @@ const steerRequest = `{"id":4,"method":"turn/steer","params":{"expectedTurnId":"
         </tr>
         <tr>
           <td>
+            <code>--title &lt;标题&gt;</code>
+          </td>
+          <td>指定会话标题（手动标题，自动起标题不会覆盖）。</td>
+        </tr>
+        <tr>
+          <td>
+            <code>--thread &lt;名字|id&gt;</code>
+          </td>
+          <td>启动时绑定 Thread；按 id 优先、显示名精确匹配，找不到会报错。</td>
+        </tr>
+        <tr>
+          <td>
+            <code>--tag &lt;名称|id&gt;</code>
+          </td>
+          <td>给会话打内置标签，可重复；标签不存在时自动新建。</td>
+        </tr>
+        <tr>
+          <td>
             <code>--max-turns &lt;count&gt;</code>
           </td>
           <td>限制模型往返与工具循环次数。</td>
@@ -147,7 +165,7 @@ const steerRequest = `{"id":4,"method":"turn/steer","params":{"expectedTurnId":"
           <td>
             <code>--no-save</code>
           </td>
-          <td>不保存本次会话；工具仍可读写工作区。</td>
+          <td>不保存本次会话；工具仍可读写工作区。不能与 <code>--title</code> / <code>--thread</code> / <code>--tag</code> 同用。</td>
         </tr>
         <tr>
           <td>
@@ -200,6 +218,11 @@ const steerRequest = `{"id":4,"method":"turn/steer","params":{"expectedTurnId":"
   <CodeBlock code={'mica exec --json "检查项目依赖和测试入口" > events.jsonl 2> diagnostics.log'} lang="bash" />
   <h2>持续会话：app-server</h2>
   <CodeBlock code={'mica app-server --dir ./your-project --thinking'} lang="bash" />
+  <p>
+    <code>app-server</code> 也接受 <code>--title</code>、<code>--thread</code> 与可重复的 <code>--tag</code>
+    ：新建会话在首个 <code>thread/start</code> 或 <code>turn/start</code> 时落盘这些启动元数据，<code>--session</code>
+    恢复的会话在启动时应用；与 <code>--no-save</code> 互斥。
+  </p>
   <p>
     客户端支持交互式提问时，可以在启动 app-server 时传入 <code>--ask-host</code>。 收到 <code>mica/ask/updated</code>{' '}
     后展示问题，将选择或自由输入连同原 <code>askId</code>

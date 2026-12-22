@@ -16,6 +16,12 @@ export type ExecCliInvocation = {
   mcpConfigPath?: string;
   strictMcpConfig: boolean;
   mcpInitTimeoutMs?: number;
+  /** 手动会话标题（新建或恢复时覆盖）。 */
+  title?: string;
+  /** 新会话绑定的 Thread 名称或 id。 */
+  thread?: string;
+  /** 给会话打的内置标签（名称或 id），可多个。 */
+  tags: string[];
 };
 
 export type CompactCliInvocation = {
@@ -62,6 +68,12 @@ export type AppServerCliInvocation = {
   strictMcpConfig: boolean;
   mcpInitTimeoutMs?: number;
   thinking: boolean;
+  /** 手动会话标题（新建或恢复时覆盖）。 */
+  title?: string;
+  /** 新会话绑定的 Thread 名称或 id。 */
+  thread?: string;
+  /** 给会话打的内置标签（名称或 id），可多个。 */
+  tags: string[];
   /** This client can display and answer a pending plugin question. */
   askHost: boolean;
   /**
@@ -96,10 +108,12 @@ export const CLI_USAGE = [
   `  ${RUNTIME_NAME} peers`,
   `  ${RUNTIME_NAME} peers --json`,
   `  ${RUNTIME_NAME} exec [--json] [options] "<prompt>"`,
+  `    [--title <title>] [--thread <name|id>] [--tag <name>]...`,
   `  ${RUNTIME_NAME} compact --session <id> [--dir <path>] [--force] [--prune-only] [--tool-results-only]`,
   `  ${RUNTIME_NAME} commit [--dir <path>]`,
   `  ${RUNTIME_NAME} app-server [--session <id>] [--dir <path>] [--model <id>] [--variant <effort>] [--role <name>]`,
   '                                    [--parent <session-id>] [--ask-host] [--session-menu-host]',
+  '                                    [--title <title>] [--thread <name|id>] [--tag <name>]...',
   '',
   'Run options:',
   '  --session <id>                    Resume a Mica session',
@@ -108,6 +122,9 @@ export const CLI_USAGE = [
   '  --model <provider/model>          Override provider and model',
   '  --variant <effort>                Model-declared level (see `models --json` efforts)',
   '  --role <name>                     Override the agent role',
+  '  --title <text>                    Set the session title explicitly (manual title)',
+  '  --thread <name|id>                Bind a Thread to the session (new sessions; fixed once bound)',
+  '  --tag <name>                      Add a built-in session tag (repeatable; creates it if missing)',
   '  --max-turns <count>               Limit model round trips',
   '  --thinking                        Include reasoning events in JSON output',
   '  --ask-host                        Enable interactive plugin questions for an app-server client',
@@ -274,6 +291,9 @@ export function parseCliArgs(argv: string[]): CliInvocation {
     let thinking = false;
     let askHost = false;
     let sessionMenuHost = false;
+    let title: string | undefined;
+    let thread: string | undefined;
+    const tags: string[] = [];
     for (let index = 1; index < argv.length; index++) {
       const arg = argv[index]!;
       const valueOption = parseValueOption(arg, argv, index, [
@@ -283,6 +303,9 @@ export function parseCliArgs(argv: string[]): CliInvocation {
         '--model',
         '--variant',
         '--role',
+        '--title',
+        '--thread',
+        '--tag',
         '--max-turns',
         '--mcp-config',
         '--mcp-init-timeout-ms',
@@ -296,6 +319,21 @@ export function parseCliArgs(argv: string[]): CliInvocation {
         if (valueOption.name === '--model') model = valueOption.value;
         if (valueOption.name === '--variant') variant = valueOption.value;
         if (valueOption.name === '--role') role = valueOption.value;
+        if (valueOption.name === '--title') {
+          const value = valueOption.value.trim();
+          if (!value) return cliError('--title must not be empty.');
+          title = value;
+        }
+        if (valueOption.name === '--thread') {
+          const value = valueOption.value.trim();
+          if (!value) return cliError('--thread must not be empty.');
+          thread = value;
+        }
+        if (valueOption.name === '--tag') {
+          const value = valueOption.value.trim();
+          if (!value) return cliError('--tag must not be empty.');
+          tags.push(value);
+        }
         if (valueOption.name === '--max-turns') maxTurns = Number(valueOption.value);
         if (valueOption.name === '--mcp-config') mcpConfigPath = valueOption.value;
         if (valueOption.name === '--mcp-init-timeout-ms') mcpInitTimeoutMs = Number(valueOption.value);
@@ -346,6 +384,9 @@ export function parseCliArgs(argv: string[]): CliInvocation {
       thinking,
       askHost,
       sessionMenuHost,
+      title,
+      thread,
+      tags,
     };
   }
   if (argv[0] !== 'exec') return { mode: 'interactive' };
@@ -363,6 +404,9 @@ export function parseCliArgs(argv: string[]): CliInvocation {
   let mcpConfigPath: string | undefined;
   let strictMcpConfig = false;
   let mcpInitTimeoutMs: number | undefined;
+  let title: string | undefined;
+  let thread: string | undefined;
+  const tags: string[] = [];
   const positionals: string[] = [];
   let positionalOnly = false;
 
@@ -383,6 +427,9 @@ export function parseCliArgs(argv: string[]): CliInvocation {
       '--model',
       '--variant',
       '--role',
+      '--title',
+      '--thread',
+      '--tag',
       '--max-turns',
       '--mcp-config',
       '--mcp-init-timeout-ms',
@@ -409,6 +456,24 @@ export function parseCliArgs(argv: string[]): CliInvocation {
         case '--role':
           role = valueOption.value;
           break;
+        case '--title': {
+          const value = valueOption.value.trim();
+          if (!value) return cliError('--title must not be empty.');
+          title = value;
+          break;
+        }
+        case '--thread': {
+          const value = valueOption.value.trim();
+          if (!value) return cliError('--thread must not be empty.');
+          thread = value;
+          break;
+        }
+        case '--tag': {
+          const value = valueOption.value.trim();
+          if (!value) return cliError('--tag must not be empty.');
+          tags.push(value);
+          break;
+        }
         case '--mcp-config':
           mcpConfigPath = valueOption.value;
           break;
@@ -505,6 +570,9 @@ export function parseCliArgs(argv: string[]): CliInvocation {
     maxTurns,
     thinking,
     noSave,
+    title,
+    thread,
+    tags,
     dangerouslySkipPermissions,
     mcpConfigPath,
     strictMcpConfig,

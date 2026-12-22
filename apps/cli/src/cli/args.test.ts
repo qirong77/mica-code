@@ -46,6 +46,9 @@ describe('parseCliArgs', () => {
       mcpConfigPath: undefined,
       strictMcpConfig: false,
       mcpInitTimeoutMs: undefined,
+      title: undefined,
+      thread: undefined,
+      tags: [],
     });
   });
 
@@ -237,6 +240,46 @@ describe('parseCliArgs', () => {
     });
   });
 
+  it('parses launch metadata for exec and app-server', () => {
+    expect(
+      parseCliArgs([
+        'exec',
+        '--title',
+        'D-Chat 消息处理',
+        '--thread',
+        '消息处理',
+        '--tag',
+        '消息',
+        '--tag=自动化',
+        '处理这条消息',
+      ]),
+    ).toMatchObject({
+      mode: 'exec',
+      prompt: '处理这条消息',
+      title: 'D-Chat 消息处理',
+      thread: '消息处理',
+      tags: ['消息', '自动化'],
+    });
+    expect(
+      parseCliArgs([
+        'app-server',
+        '--title=D-Chat',
+        '--thread=thread-1',
+        '--tag',
+        '待办',
+        '--tag',
+        '消息',
+      ]),
+    ).toMatchObject({
+      mode: 'app-server',
+      title: 'D-Chat',
+      thread: 'thread-1',
+      tags: ['待办', '消息'],
+    });
+    expect(parseCliArgs(['exec', '--title', '   ', 'hi'])).toMatchObject({ mode: 'error' });
+    expect(parseCliArgs(['exec', '--tag', '', 'hi'])).toMatchObject({ mode: 'error' });
+  });
+
   it('enables the ask-only host capability for remote hosts', () => {
     expect(parseCliArgs(['app-server', '--dir', '/work'])).toMatchObject({ mode: 'app-server', askHost: false });
     expect(parseCliArgs(['app-server', '--ask-host', '--dir', '/work'])).toMatchObject({
@@ -294,6 +337,9 @@ describe('parseCliArgs', () => {
       mcpConfigPath: undefined,
       strictMcpConfig: false,
       mcpInitTimeoutMs: undefined,
+      title: undefined,
+      thread: undefined,
+      tags: [],
     });
   });
 

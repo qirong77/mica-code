@@ -49,4 +49,18 @@ export type RuntimeTurnAfterHookEvent = {
   owner: RuntimeOwner;
 };
 
+/**
+ * `session:launch`：CLI / 宿主带着启动元数据开启一条会话时，交给插件认领。
+ *
+ * 内核只把用户指定的 Thread（名称或 id）放进事件，不解析 Thread 的存储形态：
+ * Thread 插件用 guard 认领并绑定，返回 `{ action: 'handled' }`；没有插件认领时
+ * 宿主报出可执行的错误，而不是静默忽略 `--thread`。
+ */
+export type RuntimeSessionLaunchHookEvent = {
+  runtime: unknown;
+  owner: RuntimeOwner;
+  sessionId: string;
+  thread?: string;
+};
+
 export type TurnOutcome = 'completed' | 'aborted' | 'error';

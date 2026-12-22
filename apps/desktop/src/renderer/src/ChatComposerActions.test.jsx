@@ -42,14 +42,20 @@ describe('chat composer icon actions', () => {
     expect(menu[1]).toContain('会话设置')
     expect(menu[1]).toContain("setSettingsSection('capabilities')")
     expect(menu[2]).toContain('切换角色')
+    // 桌面端「切换角色」与 Thread 等插件面板一样是级联二级菜单（悬停/点击展开）；
+    // 手机端仍是点开后的下钻列表。
     expect(menu[2]).toContain("openPicker('role')")
+    expect(menu[2]).toContain('openRoleSubmenu')
     expect(menu[2]).toContain('<PluginIcon name="mascot-role-switch" variant="brand"')
     for (const panel of menu.slice(3, 5)) {
       expect(panel).toContain('<PluginIcon name={panel.icon} variant="brand"')
     }
     expect(menu[3]).toContain('aria-haspopup="menu"')
+    expect(menu[2]).toContain('aria-haspopup="menu"')
     expect(menu[4]).toContain('setPluginPanelOpen(panel.id)')
     expect(menu[5]).toContain('runMoreSubmenuItem(panel, item)')
+    expect(menu[5]).toContain('chooseRole(item.key)')
+    expect(source).toContain('scheduleRoleSubmenu(')
     expect(source.match(/ref=\{attachInputRef\}/g)).toHaveLength(1)
     for (const action of menu) {
       expect(action).not.toMatch(/^\s+iconOnly\s*$/m)

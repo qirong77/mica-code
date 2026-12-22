@@ -14,6 +14,7 @@
 - provider/model/effort/role 切换先 busy guard，完成后 `reloadConfig(false)`、保存 session、同步 UI。
 - 所有协议共享 pi-ai 消息历史；跨协议切换保留历史，由 pi 按目标模型转换工具 ID、图片与思考签名。运行时不保留旧原生历史格式分支。
 - `/resume` 与 `--resume` 切到会话自己的 `cwd`（目录缺失时保留当前目录并提示）；app-server 的 resume 以客户端传入的 cwd 为准。
+- `mica exec` 支持 `--title <标题>`、`--thread <名字或 id>`、`--tag <名称或 id>`（`--tag` 可重复，缺失的标签自动新建）。插件宿主 `runtime:start` 之后应用启动元数据：Thread 经 `session:launch` guard 由插件认领并绑定，标题用 `renameCurrent(..., { source: 'manual' })`，两者经 `writeCurrentAsync` 落盘后再写标签，最后才启动首个 turn；`--no-save` 与这些参数互斥。手动标题不会被 `session-rename` 插件覆盖。
 
 ## Turn 与队列
 

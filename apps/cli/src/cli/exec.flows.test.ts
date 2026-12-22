@@ -909,4 +909,85 @@ suite('mica exec real-user flows (mock provider)', () => {
       events.some((e) => e.type === 'item.updated' && (e.item as { type?: string } | undefined)?.type === 'reasoning'),
     ).toBe(true);
   });
+
+  itE2E('exec --title/--thread/--tag persists launch metadata and injects the thread snapshot', async () => {
+    mock!.state.mode = 'ok';
+    mock!.state.requests = [];
+    const home = makeHome('exec-launch-metadata');
+    const threadDir = join(home, 'threads', 'msg-handling');
+    mkdirSync(join(threadDir, 'records'), { recursive: true });
+    writeFileSync(
+      join(threadDir, 'thread.md'),
+      '# 消息处理\n\n## 目标\n处理 @我的消息，必要时派发后续任务。\n\n## 约束与验证\n- 记录处理结果\n',
+    );
+    writeFileSync(
+      join(threadDir, 'meta.json'),
+      JSON.stringify(
+        {
+          version: 1,
+          id: 'msg-handling',
+          name: '消息处理',
+          createdAt: '2026-12-18T09:25:00.000Z',
+          updatedAt: new Date().toISOString(),
+          recordCount: 0,
+        },
+        null,
+        2,
+      ),
+    );
+
+    const result = await runCli(
+      [
+        'exec',
+        '--json',
+        '--title',
+        'D-Chat 消息处理',
+        '--thread',
+        '消息处理',
+        '--tag',
+        '待办',
+        '--tag',
+        '消息处理',
+        '处理这条 @我的消息',
+      ],
+      { MICA_HOME: home },
+    );
+
+    expect(result.code).toBe(0);
+    const session = latestStoredSession(home)!;
+    expect(session).toMatchObject({ title: 'D-Chat 消息处理', titleSource: 'manual' });
+    const binding = (session.snapshot.pluginState as Record<string, unknown> | undefined)?.thread as
+      | { version?: number; threadId?: string; name?: string; snapshot?: string }
+      | undefined;
+    expect(binding).toMatchObject({ version: 1, threadId: 'msg-handling', name: '消息处理' });
+    expect(binding?.snapshot).toContain('处理 @我的消息');
+    // 绑定的 Thread 快照在首轮就注入了模型请求。
+    expect(JSON.stringify(mock!.state.requests[0]?.input ?? '')).toContain('处理 @我的消息');
+
+    const tags = JSON.parse(readFileSync(join(home, 'session-tags.json'), 'utf8')) as {
+      options: Array<{ id: string; label: string }>;
+      assignments: Record<string, string[]>;
+    };
+    expect(tags.options.find((option) => option.id === 'todo')?.label).toBe('待办');
+    const created = tags.options.find((option) => option.label === '消息处理');
+    expect(created).toBeTruthy();
+    expect(created?.id).toMatch(/^opt-\d+$/);
+    expect(tags.assignments[session.id]).toEqual(['todo', created!.id]);
+  });
+
+  itE2E('exec rejects unknown --thread before contacting the provider', async () => {
+    mock!.state.mode = 'ok';
+    mock!.state.requests = [];
+    const home = makeHome('exec-launch-thread-missing');
+
+    const result = await runCli(
+      ['exec', '--json', '--thread', '不存在的 Thread', '处理消息'],
+      { MICA_HOME: home },
+    );
+
+    expect(result.code).toBe(1);
+    expect(mock!.state.requests).toHaveLength(0);
+    expect(JSON.stringify(parseJsonl(result.stdout))).toContain('找不到 Thread');
+    expect(storedSessions(home)).toHaveLength(0);
+  });
 });

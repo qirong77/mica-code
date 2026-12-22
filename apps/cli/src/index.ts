@@ -144,6 +144,9 @@ if (invocation.mode === 'exec') {
       thinking: invocation.thinking,
       json: invocation.json,
       noSave: invocation.noSave,
+      title: invocation.title,
+      thread: invocation.thread,
+      tags: invocation.tags,
       mcpConfigPath: invocation.mcpConfigPath,
       strictMcpConfig: invocation.strictMcpConfig,
       mcpInitTimeoutMs: invocation.mcpInitTimeoutMs ?? positiveIntegerEnv('MICA_MCP_INIT_TIMEOUT_MS'),
@@ -250,6 +253,9 @@ if (invocation.mode === 'app-server') {
       thinking: invocation.thinking,
       askHost: invocation.askHost,
       sessionMenuHost: invocation.sessionMenuHost,
+      title: invocation.title,
+      thread: invocation.thread,
+      tags: invocation.tags,
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

@@ -15,6 +15,7 @@ import { SessionController } from '../session/SessionController.js';
 import { createHeadlessPluginHost, startAsSubmit } from '../headless/HeadlessPluginHost.js';
 import { resolveRuntimeConfigOverride } from './modelCatalog.js';
 import { startDiagnostics } from '../diagnostics/index.js';
+import { applySessionLaunchTags } from '../session/sessionLaunchMetadata.js';
 
 export type HeadlessExecOptions = {
   prompt: string;
@@ -27,6 +28,12 @@ export type HeadlessExecOptions = {
   thinking?: boolean;
   json?: boolean;
   noSave?: boolean;
+  /** 手动会话标题；与 `--no-save` 互斥。 */
+  title?: string;
+  /** 启动时绑定的 Thread 名称或 id。 */
+  thread?: string;
+  /** 启动时给会话打的内置标签（名称或 id）。 */
+  tags?: string[];
   mcpConfigPath?: string;
   strictMcpConfig?: boolean;
   mcpInitTimeoutMs?: number;
@@ -68,6 +75,9 @@ export async function runExec(options: HeadlessExecOptions): Promise<HeadlessExe
   try {
     throwIfAborted(options.signal);
     if (!prompt) throw new Error('Headless exec requires a non-empty prompt');
+    if (options.noSave && (options.title || options.thread || options.tags?.length)) {
+      throw new Error('--no-save 不能与 --title / --thread / --tag 同时使用：会话元数据需要持久化');
+    }
     if (options.cwd) process.chdir(resolve(options.cwd));
 
     // --variant 是命令行里显式写的参数，打错要报错（strict）；但校验前必须先加载模型
@@ -176,6 +186,19 @@ export async function runExec(options: HeadlessExecOptions): Promise<HeadlessExe
     });
     await host.emitRuntimeStart();
     throwIfAborted(options.signal);
+    // 启动元数据：标题是会话核心字段，Thread 由插件在 session:launch 钩子里认领，
+    // 标签写到内置标签文档。标题/绑定经 writeCurrentAsync 落盘：云端先取租约并对齐
+    // 最新快照，否则后面的 refresh 会把刚改的内存状态盖回去。
+    if (options.title || options.thread) {
+      await sessionController.writeCurrentAsync(async () => {
+        if (options.thread) await host!.applySessionLaunch({ thread: options.thread });
+        if (options.title) sessionController!.renameCurrent(options.title, { source: 'manual' });
+        sessionController!.saveCurrent({ allowEmpty: true });
+      });
+    }
+    if (options.tags?.length) {
+      await applySessionLaunchTags({ sessionId, tags: options.tags });
+    }
 
     mcpStarted = true;
     await micaMcp.init({

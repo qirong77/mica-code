@@ -46,6 +46,8 @@ $MICA_HOME/threads/cloud-data-perf/
 
 命令行（CLI）里用 `/thread` 命令启动（`ctx.commands.register`，名单见下表）；桌面端没有这些命令入口。
 
+`mica exec` / `mica app-server` 启动会话时也可以直接传 `--thread <名字|id>`，由本插件在 `session:launch` 钩子里认领并绑定（规则同上：id 优先、名字精确匹配，同名多个请用 id；找不到或绑定失败会让启动报错）。同样是新建会话时应用，绑定后不可更换。
+
 | CLI 命令 | 作用 |
 | --- | --- |
 | `/thread` | 查看当前绑定的 Thread |

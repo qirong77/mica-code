@@ -161,6 +161,8 @@ mica app-server
 
 `exec` 默认输出文本，`--json` 输出 ThreadEvent JSONL。`app-server` 通过 stdin/stdout 为持续会话提供 Codex v2 风格协议，工具使用宿主的文件与命令环境。支持展示和回答插件提问的客户端可以传入 `--ask-host`。[自动化与协议](https://qirong77.github.io/mica-code/docs/headless/)
 
+两个入口都支持启动元数据：`--title <标题>`（手动标题，自动起标题不会覆盖）、`--thread <名字或 id>`（绑定 Thread）、`--tag <名称或 id>`（可重复，缺少的标签会自动新建）；`--no-save` 不能与它们同用。例如 `mica exec --title "D-Chat 消息处理" --thread 消息处理 --tag 待办 --tag 消息处理 "处理这条消息"`。
+
 想先看看本机有哪些会话正在跑，用 `mica peers`（`--json` 给脚本）：会话宿主拿到运行租约时会自己登记本机记录，所以云模式或离线时同样能用。
 
 ## 扩展你的工作方式

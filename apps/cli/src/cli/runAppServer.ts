@@ -106,6 +106,7 @@ import { resolveRuntimeConfigOverride, type EffortAdjustment, type ResolvedRunti
 import { applyPluginSessionSettings, listPluginSessionSettings } from './pluginSessionSettings.js';
 import { AppServerRequestQueue } from './appServerRequestQueue.js';
 import { appServerFailureFields } from './appServerDiagnostics.js';
+import { applySessionLaunchTags, hasLaunchMetadata } from '../session/sessionLaunchMetadata.js';
 
 const CLOUD_TASK_STATE = 'builtin.subagent-tasks';
 const CLOUD_TASK_STATE_VERSION = 1;
@@ -141,6 +142,9 @@ export type AppServerOptions = {
   variant?: string;
   role?: string;
   maxTurns?: number;
+  title?: string;
+  thread?: string;
+  tags?: string[];
   mcpConfigPath?: string;
   strictMcpConfig?: boolean;
   mcpInitTimeoutMs?: number;
@@ -454,6 +458,8 @@ export async function runAppServer(options: AppServerOptions): Promise<void> {
   let mcpInitPromise: Promise<unknown> | null = null;
   let sessionId = '';
   let currentTurnId: string | null = null;
+  /** 启动参数里的标题 / Thread / 标签：在会话身份稳定后应用，按 session id 幂等。 */
+  let applyLaunchMetadata: () => Promise<void> = async () => {};
   /**
    * 客户端能在别处画会话菜单并转发动作（`--session-menu-host`，远程会话宿主用）。
    *
@@ -849,6 +855,41 @@ export async function runAppServer(options: AppServerOptions): Promise<void> {
       notices: pluginHost.notices,
     });
     await pluginHost.emitRuntimeStart();
+    const launchMetadata = {
+      title: options.title?.trim() || undefined,
+      thread: options.thread?.trim() || undefined,
+      tags: options.tags?.map((tag) => tag.trim()).filter(Boolean) ?? [],
+    };
+    let launchAppliedSessionId: string | null = null;
+    applyLaunchMetadata = async () => {
+      const currentSessionId = sessionController!.getCurrentSessionId();
+      if (launchAppliedSessionId === currentSessionId) return;
+      if (!hasLaunchMetadata(launchMetadata)) {
+        launchAppliedSessionId = currentSessionId;
+        return;
+      }
+      // 标题 / Thread 绑定通过 writeCurrentAsync 写入：云端会先取租约、对齐最新快照，
+      // 否则刚改的内存状态会被随后的 refresh 覆盖；本地则直接落盘。
+      // 新建的空会话也要立刻有标题/Thread 绑定（侧栏和下一次附着才看得到）。
+      if (launchMetadata.title || launchMetadata.thread) {
+        await sessionController!.writeCurrentAsync(async () => {
+          if (launchMetadata.thread) {
+            await pluginHost!.applySessionLaunch({ thread: launchMetadata.thread });
+          }
+          if (launchMetadata.title) {
+            sessionController!.renameCurrent(launchMetadata.title, { source: 'manual' });
+          }
+          sessionController!.saveCurrent({ allowEmpty: true });
+        });
+      }
+      if (launchMetadata.tags.length > 0) {
+        await applySessionLaunchTags({ sessionId: currentSessionId, tags: launchMetadata.tags });
+      }
+      launchAppliedSessionId = currentSessionId;
+    };
+    // 恢复的会话身份一开始就固定了，启动时即可应用；新建会话要等 thread/start 或
+    // turn/start，避免在客户端仍可能用 parentSessionId 改会话 id 之前就占住草稿。
+    if (options.sessionId) await applyLaunchMetadata();
 
     // Long-lived host state that outlives a single turn: background shell tasks
     // and running subagents (including `run_in_background` ones still active
@@ -1008,12 +1049,18 @@ export async function runAppServer(options: AppServerOptions): Promise<void> {
               executor: executor!,
               mcpReady: mcpInitPromise ?? Promise.resolve(),
               ...(options.mcpConfigPath ? { mcpConfigPath: resolve(options.mcpConfigPath) } : {}),
-              sessionId,
+              // 用 getter 读外层变量：thread/start 或 thread/resume 会切换会话 id，
+              // 同一请求上下文里后续的 threadSnapshot / 校验必须看到新 id，而不是请求开始时
+              // 那一份快照（否则带 parentSessionId 的 thread/start 返回旧草稿 id）。
+              get sessionId() {
+                return sessionId;
+              },
               setSessionId: (nextSessionId) => {
                 if (sessionId !== nextSessionId) clientRollbackCapabilities.reset();
                 sessionId = nextSessionId;
               },
               getCurrentTurnId: () => currentTurnId,
+              applyLaunchMetadata,
               attachSnapshot: () => ({
                 prompt: activeTurnPrompt || null,
                 startedAt: activeTurnStartedAt,
@@ -1134,6 +1181,8 @@ type HostContext = {
   sessionId: string;
   setSessionId: (sessionId: string) => void;
   getCurrentTurnId: () => string | null;
+  /** 应用启动参数里的标题 / Thread / 标签（幂等；新建会话由首个 thread/start 或 turn/start 触发）。 */
+  applyLaunchMetadata?: () => Promise<void>;
   /**
    * 当前这一轮的起始信息与通知重放（`mica/host/attach` 用）。
    *
@@ -1217,7 +1266,7 @@ function threadSnapshot(ctx: HostContext, model: string): CodexThread {
     source: 'cli',
     modelProvider: ctx.agent.config.provider.id,
     model,
-    name: undefined,
+    name: ctx.sessionController.getCurrentTitle(),
   };
 }
 
@@ -1487,6 +1536,14 @@ async function handleCodexRequest(
           return;
         }
       }
+      try {
+        // 启动参数里的 title / thread / tags 在客户端确认要这条 thread 后再落盘：
+        // 新建会话仍可能在这之前因 parentSessionId 换掉会话 id。
+        await ctx.applyLaunchMetadata?.();
+      } catch (error) {
+        ctx.writeError(CODEX_ERROR_INVALID_PARAMS, error instanceof Error ? error.message : String(error));
+        return;
+      }
       const thread = threadSnapshot(ctx, ctx.agent.config.model);
       ctx.writeNotification(CODEX_NOTIFICATIONS.threadStarted, { thread });
       ctx.writeResponse(threadResponse(ctx));
@@ -1553,6 +1610,12 @@ async function handleCodexRequest(
       const cwdParam = paramString(params, 'cwd');
       if (cwdParam) process.chdir(resolve(cwdParam));
       warnIfCodexPolicyCannotBeEnforced(ctx, params);
+      try {
+        await ctx.applyLaunchMetadata?.();
+      } catch (error) {
+        ctx.writeError(CODEX_ERROR_INVALID_PARAMS, error instanceof Error ? error.message : String(error));
+        return;
+      }
       const thread = threadSnapshot(ctx, ctx.agent.config.model);
       ctx.writeNotification(CODEX_NOTIFICATIONS.threadStarted, { thread });
       ctx.writeResponse(threadResponse(ctx));
@@ -1598,6 +1661,12 @@ async function handleCodexRequest(
       }
       const cwdParam = paramString(params, 'cwd');
       if (cwdParam) process.chdir(resolve(cwdParam));
+      try {
+        await ctx.applyLaunchMetadata?.();
+      } catch (error) {
+        ctx.writeError(CODEX_ERROR_INTERNAL, error instanceof Error ? error.message : String(error));
+        return;
+      }
       // MCP init 与 host ready 解耦：首个 turn 在这里等后台 MCP 连接完成，
       // 用户打字间隔通常已覆盖初始化，首轮感知延迟接近零。
       await ctx.mcpReady;
@@ -1639,6 +1708,14 @@ async function handleCodexRequest(
     case CODEX_METHODS.turnSteer: {
       if (!ctx.executor.isBusy) {
         ctx.writeError(CODEX_ERROR_INVALID_PARAMS, 'no active turn to steer');
+        return;
+      }
+      const threadId = paramString(params, 'threadId');
+      if (threadId && threadId !== ctx.sessionId) {
+        ctx.writeError(
+          CODEX_ERROR_INVALID_PARAMS,
+          `expected active thread id \`${threadId}\` but found \`${ctx.sessionId}\``,
+        );
         return;
       }
       const expectedTurnId = paramString(params, 'expectedTurnId');

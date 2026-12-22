@@ -24,6 +24,7 @@ export type {
   RuntimeInputReceivedHookEvent,
   RuntimeOwner,
   RuntimePluginQueue,
+  RuntimeSessionLaunchHookEvent,
   RuntimeTurnAfterHookEvent,
   RuntimeTurnBeforeHookEvent,
   TurnOutcome,

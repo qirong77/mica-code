@@ -15,6 +15,7 @@ import type {
   PluginSessionMenuRegistry,
   ServiceContainer,
 } from '@packages/mica-plugin/index.js';
+import type { RuntimeSessionLaunchHookEvent } from '@packages/mica-runtime/index.js';
 import { micaPlugin } from '@packages/mica-plugin/index.js';
 import type {
   MessageQueueService,
@@ -153,6 +154,8 @@ export type HeadlessPluginHost = {
   /** Single-slot queue shared with the HeadlessTurnExecutor. */
   queue: MessageQueueService;
   getCurrentSessionId(): string;
+  /** 把启动参数里需要插件认领的部分（目前是 `--thread`）交给插件处理。 */
+  applySessionLaunch(options: { thread?: string }): Promise<void>;
   /** Persisted conversation messages: provider history + plugin notices. */
   getConversationMessages(extra?: MicaUiConversationMessage[]): MicaUiConversationMessage[] | undefined;
   /** Session notices (retry hints, failures, command results), never in the provider history. */
@@ -637,6 +640,23 @@ export function createHeadlessPluginHost(options: HeadlessPluginHostOptions): He
     asks: options.asks ?? null,
     queue,
     getCurrentSessionId: () => sessionController.getCurrentSessionId(),
+    async applySessionLaunch(launch) {
+      const thread = typeof launch.thread === 'string' ? launch.thread.trim() : '';
+      if (!thread) return;
+      await setupPromise;
+      const event: RuntimeSessionLaunchHookEvent = {
+        runtime: host,
+        owner: agent,
+        sessionId: sessionController.getCurrentSessionId(),
+        thread,
+      };
+      const result = await hooks.guard('session:launch', event);
+      if (!result.handled) {
+        throw new Error(
+          `无法绑定 Thread「${thread}」：没有插件认领 session:launch（Thread 插件可能未启用）`,
+        );
+      }
+    },
     getConversationMessages,
     notices,
     async emitRuntimeStart() {

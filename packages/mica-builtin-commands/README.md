@@ -1,6 +1,6 @@
 # mica-builtin-commands
 
-官方 [Thread 插件](../../plugins/thread/README.md) 在 CLI 提供 `/thread <名字> [本轮要求]`（选中可复用的任务上下文并开始这一轮，选定后本会话固定不能更换）、`/thread` 与 `/thread list`；桌面端不用命令，从输入框左下角「+」菜单 → Thread 选择。Thread 只存文本（本地 `$MICA_HOME/threads/`，云模式存 Session Service 的 thread 文档），命令随插件启停。
+官方 [Thread 插件](../../plugins/thread/README.md) 在 CLI 提供 `/thread <名字> [本轮要求]`（选中可复用的任务上下文并开始这一轮，选定后本会话固定不能更换）、`/thread` 与 `/thread list`；`mica exec` / `mica app-server` 启动会话时也可用 `--thread <名字|id>` 直接绑定（`session:launch` guard）。桌面端不用命令，从输入框左下角「+」菜单 → Thread 选择。Thread 只存文本（本地 `$MICA_HOME/threads/`，云模式存 Session Service 的 thread 文档），命令随插件启停。
 
 `mica-builtin-commands` 是 Mica Code 的内置命令与宿主扩展包。它定义全部产品命令实现（`commands/`）、运行期插件装配（`plugins/`，含 `command-*.ts`、MCP、message queue、文件 mention、`mica-code-app-notify.ts`、session-autonomy）、启动扩展（`startup/`，validate-config、process-diagnostics、file-plugins、model-effort-context）以及 command host 契约与运行时服务类型。运行期插件与启动扩展统一从本包 `index.ts` 导出。
 
