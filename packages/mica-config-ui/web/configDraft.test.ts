@@ -67,6 +67,7 @@ describe('config draft providers', () => {
       apiKey: 'sk-test',
       protocol: 'openai_chat_completions',
       models: ['deepseek-chat'],
+      headers: {},
     });
   });
 
@@ -87,6 +88,45 @@ describe('config draft providers', () => {
         (issue) => issue.key,
       ),
     ).toEqual(['providers.0.disabled']);
+  });
+
+  it('writes request headers as a record and drops the rows that have no name', () => {
+    const draft = draftOf(SOURCE);
+    const fields = readProviderDraft(providerEntries(draft)[0]);
+    expect(fields.headers).toEqual({});
+    expect('headers' in (providerEntries(writeProviderDraft(draft, 0, fields))[0] as object)).toBe(false);
+
+    const withHeaders = writeProviderDraft(draft, 0, {
+      ...fields,
+      headers: { 'x-opencode-session': 'abc', '   ': 'ignored' },
+    });
+    // 没有名字的行不写：配置里会出现一个空键，线上就是一个畸形的头。
+    expect((providerEntries(withHeaders)[0] as Record<string, unknown>).headers).toEqual({
+      'x-opencode-session': 'abc',
+    });
+    expect(readProviderDraft(providerEntries(withHeaders)[0]).headers).toEqual({ 'x-opencode-session': 'abc' });
+    expect(validateConfigDraft(withHeaders)).toEqual([]);
+  });
+
+  it('keeps a legitimately empty header value instead of dropping the row on save', () => {
+    const draft = draftOf(SOURCE);
+    const fields = readProviderDraft(providerEntries(draft)[0]);
+    const next = writeProviderDraft(draft, 0, { ...fields, headers: { 'x-flag': '' } });
+    // 值可以为空（头本身合法），界面上那一行就得能原样存回去。
+    expect((providerEntries(next)[0] as Record<string, unknown>).headers).toEqual({ 'x-flag': '' });
+    expect(validateConfigDraft(next)).toEqual([]);
+  });
+
+  it('reports invalid headers instead of dropping them at save time', () => {
+    expect(validateConfigDraft(draftOf({ providers: [{ ...SOURCE.providers[0], headers: { 'bad name': '1' } }] }))).toEqual([
+      { key: 'providers.0.headers', message: '请求头名字不合法：bad name' },
+    ]);
+    expect(
+      validateConfigDraft(draftOf({ providers: [{ ...SOURCE.providers[0], headers: { 'x-a': 'a\nb' } }] })),
+    ).toEqual([{ key: 'providers.0.headers', message: '请求头的值里不能有换行' }]);
+    expect(validateConfigDraft(draftOf({ providers: [{ ...SOURCE.providers[0], headers: 'x-a: 1' }] }))).toEqual([
+      { key: 'providers.0.headers', message: '请求头必须是「名字: 值」的字符串键值' },
+    ]);
   });
 
   it('keeps unknown provider fields and unknown top-level keys on write', () => {
@@ -171,6 +211,7 @@ describe('config draft providers', () => {
       apiKey: 'sk-test',
       protocol: 'openai_responses',
       models: ['model-a', 'model-b'],
+      headers: {},
     });
     expect(providerEntries(added)[1]).toMatchObject({
       id: 'custom',

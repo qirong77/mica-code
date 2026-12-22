@@ -420,6 +420,7 @@ describe('plugin llm model settings', () => {
     apiKey: 'main-key',
     protocol: 'openai_chat_completions' as const,
     model: 'session-model',
+    headers: {},
   };
   const providers = [{ id: 'main', models: ['session-model', 'mini'] }];
   const defaultModel = { summary: '默认模型 · Chat Completions · session-model', available: true };
@@ -458,6 +459,7 @@ describe('plugin llm model settings', () => {
       baseUrl: main.baseUrl,
       apiKey: main.apiKey,
       protocol: main.protocol,
+      headers: main.headers,
       model: main.model,
     });
   });
@@ -482,6 +484,7 @@ describe('plugin llm model settings', () => {
       baseUrl: main.baseUrl,
       apiKey: main.apiKey,
       protocol: main.protocol,
+      headers: main.headers,
       model: 'mini',
     });
   });

@@ -25,6 +25,7 @@ export async function testProviderConnection(input: ConfigWebProviderTestInput):
     baseUrl,
     apiKey: input.apiKey || undefined,
     protocol: input.protocol,
+    headers: input.headers,
     model,
   });
 }

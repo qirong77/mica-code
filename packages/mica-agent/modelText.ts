@@ -25,6 +25,8 @@ export type ModelTextRequest = {
   apiKey?: string;
   protocol?: ProviderProtocol;
   providerId?: string;
+  /** 服务商要求的额外请求头（与主对话走同一份 `ProviderDefinition.headers`）。 */
+  headers?: Record<string, string>;
   model: string;
   system: string;
   user: string;
@@ -96,7 +98,7 @@ export async function runModelTextRequest(request: ModelTextRequest): Promise<Mo
 function buildProvider(
   baseUrl: string,
   model: string,
-  request: Pick<ModelTextRequest, 'apiKey' | 'protocol' | 'providerId'>,
+  request: Pick<ModelTextRequest, 'apiKey' | 'protocol' | 'providerId' | 'headers'>,
 ): {
   id: string;
   name: string;
@@ -105,6 +107,7 @@ function buildProvider(
   protocol: ProviderProtocol;
   models: string[];
   supportsEffort: boolean;
+  headers?: Record<string, string>;
 } {
   return {
     id: request.providerId ?? 'plugin-helper',
@@ -114,6 +117,7 @@ function buildProvider(
     protocol: request.protocol ?? 'openai_chat_completions',
     models: [model],
     supportsEffort: false,
+    ...(request.headers ? { headers: request.headers } : {}),
   };
 }
 

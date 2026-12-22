@@ -58,12 +58,13 @@ export const configWebActions = {
   writeConfigFile: (input: ConfigWebActionInput) => writeConfigWebFile(text(input, 'content')),
   readNetworkProxy: (_input: ConfigWebActionInput) => readNetworkProxySettings(),
   writeNetworkProxy: (input: ConfigWebActionInput) => writeNetworkProxySettings(input),
-  // 服务商试连会真的发一次模型请求，所以参数只认表单上那四项，不带别的东西。
+  // 服务商试连会真的发一次模型请求，所以参数只认表单上那几项，不带别的东西。
   testProvider: (input: ConfigWebActionInput) =>
     testProviderConnection({
       apiBase: text(input, 'apiBase'),
       apiKey: optionalText(input, 'apiKey'),
       protocol: optionalText(input, 'protocol'),
+      headers: headerRecord(input, 'headers'),
       model: text(input, 'model'),
     }),
 
@@ -171,6 +172,23 @@ function optionalText(input: ConfigWebActionInput, field: string): string {
   if (value === undefined) return '';
   if (typeof value !== 'string') throw new Error(`${field} must be string`);
   return value;
+}
+
+/**
+ * 试连用的请求头：只收「非空名字 → 字符串值」，缺省返回 undefined。
+ *
+ * 缺了这个头，网关侧会以「路由信息缺失」拒绝——页面就会显示「测不通」，而真正发消息时
+ * 用同一份配置却带着头，于是出现「测不通却能发」。所以这几项必须与落盘的那份一致。
+ */
+function headerRecord(input: ConfigWebActionInput, field: string): Record<string, string> | undefined {
+  const value = input?.[field];
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== 'object' || Array.isArray(value)) throw new Error(`${field} must be object`);
+  const entries = Object.entries(value as Record<string, unknown>).flatMap(([name, header]) => {
+    const key = name.trim();
+    return key && typeof header === 'string' ? [[key, header] as [string, string]] : [];
+  });
+  return entries.length > 0 ? Object.fromEntries(entries) : undefined;
 }
 
 /** 插件设置是一张表的键值对；不是对象就当空表，避免把半截数据写进设置文件。 */

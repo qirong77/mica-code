@@ -34,6 +34,7 @@ const PROVIDER_KEY_ORDER = [
   'api_key',
   'protocol',
   'models',
+  'headers',
   // 表单不再编辑这一项（effort 是否发送由模型规则按模型名判定），但保留排序位置，
   // 免得旧配置里已有的值被挪到文件末尾。
   'supportsEffort',
@@ -54,6 +55,8 @@ export type ProviderDraft = {
   apiKey: string;
   protocol: ProviderProtocolValue;
   models: string[];
+  /** 每次请求都要带的额外头；表单按「名字 → 值」编辑，空对象表示不带。 */
+  headers: Record<string, string>;
 };
 
 /** `key` 是点分路径（`providers.0.id`），页面按它定位到具体输入框。 */
@@ -106,6 +109,7 @@ export function readProviderDraft(raw: unknown): ProviderDraft {
     apiKey: text(record.api_key),
     protocol: isProviderProtocol(record.protocol) ? record.protocol : DEFAULT_PROVIDER_PROTOCOL,
     models: Array.isArray(record.models) ? record.models.filter(isNonEmptyText) : [],
+    headers: readHeaderRecord(record.headers),
   };
 }
 
@@ -124,6 +128,7 @@ export function newProviderDraft(draft: ConfigDraft): ProviderDraft {
     apiKey: '',
     protocol: DEFAULT_PROVIDER_PROTOCOL,
     models: [],
+    headers: {},
   };
 }
 
@@ -176,6 +181,19 @@ export function validateConfigDraft(draft: ConfigDraft): ConfigDraftIssue[] {
       }
       if (raw.supportsEffort !== undefined && typeof raw.supportsEffort !== 'boolean') {
         issues.push({ key: `${base}.supportsEffort`, message: '只能是开或关' });
+      }
+      if (raw.headers !== undefined) {
+        const headers = raw.headers;
+        if (!isRecord(headers) || Object.values(headers).some((value) => typeof value !== 'string')) {
+          issues.push({ key: `${base}.headers`, message: '请求头必须是「名字: 值」的字符串键值' });
+        } else {
+          const badName = Object.keys(headers).find((name) => !HTTP_HEADER_NAME.test(name.trim()));
+          if (badName !== undefined) {
+            issues.push({ key: `${base}.headers`, message: `请求头名字不合法：${badName}` });
+          } else if (Object.values(headers).some((value) => /[\r\n]/.test(value as string))) {
+            issues.push({ key: `${base}.headers`, message: '请求头的值里不能有换行' });
+          }
+        }
       }
       if (raw.disabled !== undefined && typeof raw.disabled !== 'boolean') {
         issues.push({ key: `${base}.disabled`, message: '禁用只能是开或关' });
@@ -240,8 +258,43 @@ function buildProviderRecord(raw: unknown, fields: ProviderDraft): ConfigDraft {
   // 空数组在 validate-config 里是错误，所以留空就删键。
   if (fields.models.length > 0) next.models = [...fields.models];
   else delete next.models;
+  const headers = normalizeHeaders(fields.headers);
+  if (headers) next.headers = headers;
+  else delete next.headers;
 
   return orderKeys(next, PROVIDER_KEY_ORDER);
+}
+
+/** RFC 9110 的 token：与 `validate-config` 里的同一条规则，页面先用它按住输入。 */
+const HTTP_HEADER_NAME = /^[A-Za-z0-9!#$%&'*+\-.^_`|~]+$/;
+
+/** 头名是否合法：表单逐行检查与整体校验用同一条规则。 */
+export function isHeaderName(name: string): boolean {
+  return HTTP_HEADER_NAME.test(name.trim());
+}
+
+function readHeaderRecord(raw: unknown): Record<string, string> {
+  if (!isRecord(raw)) return {};
+  const headers: Record<string, string> = {};
+  for (const [name, value] of Object.entries(raw)) {
+    const key = name.trim();
+    if (key && typeof value === 'string') headers[key] = value;
+  }
+  return headers;
+}
+
+/**
+ * 逐行编辑结果 → 配置文档里的对象：名称留空的行丢弃（写不出没有名字的键），值原样保留。
+ *
+ * 空值不丢：`x-empty:` 是合法的头，界面上也还显示着这一行，写盘时删掉就等于「看得见、
+ * 存不下」，下次刷新它又回来。
+ */
+function normalizeHeaders(headers: Record<string, string>): Record<string, string> | undefined {
+  const entries = Object.entries(headers).flatMap(([name, value]) => {
+    const key = name.trim();
+    return key ? [[key, value] as [string, string]] : [];
+  });
+  return entries.length > 0 ? Object.fromEntries(entries) : undefined;
 }
 
 function uniqueProviderId(providers: unknown[]): string {

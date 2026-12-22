@@ -1683,19 +1683,19 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
     padding: 10px 14px 0;
   }
 
-  /* 键值行（env / headers）：名称、值、删除三列，新增行是同一套网格。 */
-  .mcp-kv {
+  /* 键值行（MCP env / headers、服务商请求头共用）：名称、值、删除三列，新增行是同一套网格。 */
+  .kv {
     display: grid;
     gap: 6px;
     max-width: 620px;
   }
 
-  .mcp-kv-rows {
+  .kv-rows {
     display: grid;
     gap: 6px;
   }
 
-  .mcp-kv-row {
+  .kv-row {
     display: grid;
     grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.4fr) auto;
     align-items: center;
@@ -1703,18 +1703,25 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
   }
 
   /* 设置行默认把单行输入收在 420px，键值行的两列得铺满自己的网格。 */
-  .setting-row-control .mcp-kv-row .arco-input {
+  .setting-row-control .kv-row .arco-input {
     min-width: 0;
     max-width: none;
   }
 
-  .mcp-kv-row > .ui-button {
+  .kv-row > .ui-button {
     height: var(--control-h);
+  }
+
+  /* 重名/格式提示：挂在新增行下面，不撑开设置行的错误位。 */
+  .kv-hint {
+    color: var(--text-soft);
+    font-size: var(--text-aux);
+    line-height: 1.5;
   }
 
   /* 窄容器：三个控件竖排，名称与值各占一整行。 */
   @container page (max-width: 460px) {
-    .mcp-kv-row {
+    .kv-row {
       grid-template-columns: minmax(0, 1fr);
     }
   }

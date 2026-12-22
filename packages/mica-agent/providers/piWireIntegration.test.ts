@@ -102,6 +102,32 @@ describe('real pi SDK over HTTP SSE', () => {
     },
   );
 
+  it.each(['openai_responses', 'openai_chat_completions', 'anthropic_messages'] as const)(
+    '%s sends the provider\'s own headers with every request',
+    async (protocol) => {
+      const wire = await server((response) => {
+        if (protocol === 'openai_responses') responses(response, false);
+        else if (protocol === 'anthropic_messages') anthropic(response, false);
+        else chat(response, false);
+      });
+      const client = new PiModelClient({
+        model: protocol === 'anthropic_messages' ? 'claude-sonnet-4-5' : 'gpt-4.1',
+        provider: {
+          id: `wire-headers-${protocol}`,
+          protocol,
+          api_base: protocol === 'anthropic_messages' ? wire.url.replace(/\/v1$/, '') : wire.url,
+          // 网关把头里的路由信息当成请求的一部分（OpenCode Go 的 x-opencode-session 就是这样）：
+          // 服务商配置里写了什么，就必须原样出现在线上请求里。
+          headers: { 'x-opencode-session': 'session-probe' },
+        },
+        apiKey: 'local-test-key',
+        tools: false,
+      });
+      await expect(client.query('hello')).resolves.toBe('after');
+      expect(wire.requests[0]!.headers['x-opencode-session']).toBe('session-probe');
+    },
+  );
+
   it('keeps the real response timing on the message and its projection', async () => {
     const wire = await server((response) => chat(response, false));
     const client = new PiModelClient({
@@ -124,13 +150,13 @@ describe('real pi SDK over HTTP SSE', () => {
   });
 });
 
-type Captured = { path: string; body: Record<string, unknown> };
+type Captured = { path: string; body: Record<string, unknown>; headers: Record<string, string | string[] | undefined> };
 async function server(reply: (response: ServerResponse, index: number) => void) {
   const requests: Captured[] = [];
   const instance = createServer(async (request, response) => {
     let data = '';
     for await (const chunk of request) data += chunk;
-    requests.push({ path: request.url ?? '', body: JSON.parse(data) });
+    requests.push({ path: request.url ?? '', body: JSON.parse(data), headers: request.headers });
     response.setHeader('content-type', 'text/event-stream');
     response.setHeader('cache-control', 'no-cache');
     reply(response, requests.length - 1);

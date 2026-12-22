@@ -10,6 +10,7 @@ export {
   KNOWN_EFFORT_LEVELS,
   PROVIDER_PROTOCOLS,
   isProviderEnabled,
+  providerHeaders,
   providerForModel,
   providerSupportsModel,
 } from './types.js';

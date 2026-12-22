@@ -70,6 +70,21 @@ describe('readActiveProviderConfig', () => {
     }
   });
 
+  it('carries the provider request headers into the one-shot config', () => {
+    const main = config.providers[0] as (typeof config.providers)[number] & {
+      headers?: Record<string, unknown>;
+    };
+    const original = main.headers;
+    main.headers = { 'x-opencode-session': 'abc', 'x-junk': 1, '  ': 'ignored' };
+    try {
+      // 插件与配置页的试连都读这一份：少了头，Go 网关那边会以 MissingSessionID 拒绝。
+      expect(readActiveProviderConfig().headers).toEqual({ 'x-opencode-session': 'abc' });
+      expect(readActiveProviderConfig({ providerId: 'cheap' }).headers).toEqual({});
+    } finally {
+      main.headers = original;
+    }
+  });
+
   it('never returns a disabled provider', () => {
     const cheap = config.providers[1] as (typeof config.providers)[number] & { disabled?: boolean };
     const original = cheap.disabled;

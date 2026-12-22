@@ -13,6 +13,8 @@ export type ModelProbeConfig = {
   baseUrl: string;
   apiKey?: string;
   protocol?: ProviderProtocol;
+  /** 该服务商要求的额外请求头：配置页测通就等于这条路径真能用。 */
+  headers?: Record<string, string>;
   model: string;
   timeoutMs?: number;
 };
@@ -44,6 +46,7 @@ export async function probeModelConnection(
       baseUrl: config.baseUrl,
       apiKey: config.apiKey,
       protocol: config.protocol,
+      headers: config.headers,
       model,
       system: 'You are a connection check. Answer with a single word.',
       user: 'Reply with exactly: OK',

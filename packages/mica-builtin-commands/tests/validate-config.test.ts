@@ -38,6 +38,23 @@ describe('default model validation', () => {
     expect(result.issues).toContainEqual(expect.objectContaining({ severity: 'error', path }));
   });
 
+  it.each([
+    [{ 'x-opencode-session': 'abc' }, undefined],
+    [{ 'X-Trace-Id': '' }, undefined],
+    [undefined, undefined],
+    ['x-a: 1', 'providers[0].headers'],
+    [{ 'bad name': '1' }, 'providers[0].headers.bad name'],
+    [{ 'x-a': 'line1\nline2' }, 'providers[0].headers.x-a'],
+    [{ 'x-a': 1 }, 'providers[0].headers'],
+  ])('validates provider request headers %j', (headers, path) => {
+    const result = validateConfig({ providers: [{ ...provider, headers }] });
+    if (path === undefined) {
+      expect(result.issues.filter((issue) => issue.path.includes('headers'))).toEqual([]);
+    } else {
+      expect(result.issues).toContainEqual(expect.objectContaining({ severity: 'error', path }));
+    }
+  });
+
   it('requires a model declared by a static provider', () => {
     const { models: _models, ...withoutModels } = provider;
     expect(

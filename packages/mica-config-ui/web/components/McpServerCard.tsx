@@ -5,13 +5,13 @@ import {
   changeMcpServerType,
   readMcpServerFields,
   writeMcpServerFields,
-  type McpKeyValue,
   type McpServerEntry,
   type McpServerType,
 } from '../mcpDraft.js';
 import type { ConfigWebMcpServer } from '../../src/shared/types.js';
 import { Alert, Button, Segmented, SettingRow, Switch, Tag } from './Ui.js';
 import { Input, Tag as ArcoTag } from './ArcoSettings.js';
+import { KeyValueRows } from './KeyValueRows.js';
 
 const TYPE_OPTIONS = [
   { value: 'stdio', label: '本地进程' },
@@ -396,109 +396,6 @@ function ArgumentList({ args, onChange }: { args: readonly string[]; onChange(ne
           添加
         </Button>
       </form>
-    </div>
-  );
-}
-
-/**
- * 「名称 → 值」列表：已有行直接改，底部一行是新增。
- *
- * 新增走一个独立的输入对，而不是在列表里留一行空的：空名称的行没法落盘（会写成一个空键），
- * 中途离开还会把它留在文件里。
- */
-function KeyValueRows({
-  entries,
-  namePlaceholder,
-  valuePlaceholder,
-  addLabel,
-  onChange,
-}: {
-  entries: readonly McpKeyValue[];
-  namePlaceholder: string;
-  valuePlaceholder: string;
-  addLabel: string;
-  onChange(next: McpKeyValue[]): void;
-}) {
-  const [name, setName] = useState('');
-  const [value, setValue] = useState('');
-  const CloseIcon = appIcons.close;
-  const trimmed = name.trim();
-  const duplicated = trimmed.length > 0 && entries.some((entry) => entry.key === trimmed);
-
-  function patchEntry(index: number, next: Partial<McpKeyValue>) {
-    onChange(entries.map((entry, current) => (current === index ? { ...entry, ...next } : entry)));
-  }
-
-  function addEntry() {
-    if (!trimmed || duplicated) return;
-    onChange([...entries, { key: trimmed, value }]);
-    setName('');
-    setValue('');
-  }
-
-  return (
-    <div className="mcp-kv">
-      {entries.length > 0 ? (
-        <div className="mcp-kv-rows">
-          {entries.map((entry, index) => (
-            // 按下标做 key：名称输入框里改字时，用名称拼接会让这一行重建、光标跳出输入框。
-            <div className="mcp-kv-row" key={index}>
-              <Input
-                className="mcp-key-value-input"
-                value={entry.key}
-                spellCheck={false}
-                placeholder="名称"
-                aria-label={`第 ${index + 1} 行名称`}
-                onChange={(key) => patchEntry(index, { key })}
-              />
-              <Input
-                className="mcp-key-value-input"
-                value={entry.value}
-                spellCheck={false}
-                placeholder="值"
-                aria-label={`${entry.key || `第 ${index + 1} 行`} 的值`}
-                onChange={(value) => patchEntry(index, { value })}
-              />
-              <Button
-                variant="ghost"
-                icon={<CloseIcon size={13} />}
-                title={`移除 ${entry.key}`}
-                ariaLabel={`移除 ${entry.key}`}
-                onClick={() => onChange(entries.filter((_, current) => current !== index))}
-              />
-            </div>
-          ))}
-        </div>
-      ) : null}
-
-      <form
-        className="mcp-kv-row"
-        onSubmit={(event) => {
-          event.preventDefault();
-          addEntry();
-        }}
-      >
-        <Input
-          className="mcp-key-value-input"
-          value={name}
-          spellCheck={false}
-          placeholder={namePlaceholder}
-          aria-label={`${addLabel}：名称`}
-          onChange={setName}
-        />
-        <Input
-          className="mcp-key-value-input"
-          value={value}
-          spellCheck={false}
-          placeholder={valuePlaceholder}
-          aria-label={`${addLabel}：值`}
-          onChange={setValue}
-        />
-        <Button disabled={!trimmed || duplicated} title={addLabel} onClick={addEntry}>
-          添加
-        </Button>
-      </form>
-      {duplicated ? <span className="config-field-hint">已有同名的一行，改那一行即可。</span> : null}
     </div>
   );
 }

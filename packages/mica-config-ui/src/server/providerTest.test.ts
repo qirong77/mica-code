@@ -29,6 +29,26 @@ describe('testProviderConnection', () => {
     expect(result).toMatchObject({ ok: true, model: 'deepseek-chat' });
   });
 
+  it('forwards the form\'s request headers so the test hits the same route as the session', async () => {
+    const probe = vi.spyOn(micaAgent, 'probeModelConnection').mockResolvedValue({
+      ok: true,
+      message: '',
+      model: 'muse-ember-1.1',
+      latencyMs: 8,
+    });
+
+    await testProviderConnection({
+      apiBase: 'https://opencode.ai/inference/go/openai/v1',
+      apiKey: 'oc_sk_test',
+      protocol: 'openai_responses',
+      headers: { 'x-opencode-session': 'abc' },
+      model: 'muse-ember-1.1',
+    });
+
+    // Go 端点缺这个头直接 400 MissingSessionID：试连不带它就会「测通了、发消息又失败」。
+    expect(probe).toHaveBeenCalledWith(expect.objectContaining({ headers: { 'x-opencode-session': 'abc' } }));
+  });
+
   it('treats an empty key as no authentication', async () => {
     const probe = vi.spyOn(micaAgent, 'probeModelConnection').mockResolvedValue({
       ok: true,

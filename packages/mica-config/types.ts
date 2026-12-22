@@ -26,6 +26,17 @@ export interface ProviderDefinition {
   api_key?: string;
   protocol: ProviderProtocol;
   models?: string[];
+  /**
+   * 每次请求都要带的额外 HTTP 头，原样合并进传输层（同名时以这里为准）。
+   *
+   * 有些网关把路由信息放在头里而不是路径或字段上（例如 OpenCode Go 的
+   * `x-opencode-session`），只靠 api_base 表达不出来；这类头的值由服务商规定，
+   * 所以按「键 → 值」原样透传，我们不解释语义。
+   */
+  headers?: Record<string, string>;
+  /**
+   * 该服务商下所有模型是否发送 effort / thinking 参数；缺省按开启处理。
+   */
   supportsEffort?: boolean;
   /**
    * 该服务端真实接受的档位名，按从弱到强排列。
@@ -100,6 +111,23 @@ export function isEffortLevelName(value: unknown): value is EffortOption {
 export function providerSupportsModel(provider: ProviderDefinition, model: string): boolean {
   if (!Array.isArray(provider.models) || provider.models.length === 0) return true;
   return provider.models.includes(model);
+}
+
+/**
+ * 该服务商要额外带的请求头，已去掉不是「非空名字 → 字符串值」的条目。
+ *
+ * 配置在写盘前已经校验过一次，但会话快照、环境变量合成的服务商、手改过的库都可能带进
+ * 别的东西：传输层只认字符串，宁可少带一个头，也不要把 `[object Object]` 发给对方。
+ */
+export function providerHeaders(provider: Pick<ProviderDefinition, 'headers'>): Record<string, string> | undefined {
+  const source = provider.headers;
+  if (!source || typeof source !== 'object' || Array.isArray(source)) return undefined;
+  const entries = Object.entries(source).flatMap(([name, value]) => {
+    const key = name.trim();
+    if (!key || typeof value !== 'string') return [];
+    return [[key, value] as [string, string]];
+  });
+  return entries.length > 0 ? Object.fromEntries(entries) : undefined;
 }
 
 /** A provider is usable unless it is explicitly disabled in the config document. */

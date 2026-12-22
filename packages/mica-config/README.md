@@ -73,6 +73,7 @@ micaConfig.update((current) => ({
 }
 ```
 
+- `providers[].headers` 是该服务商每次请求都带上的额外 HTTP 头（`{ "名字": "值" }`）。默认不需要；网关把路由信息放在头而不是路径或字段上时才用，例如 OpenCode Go 要求 `x-opencode-session`，缺了会被直接 400 拒绝。这些头由 `piModel()` 写进模型的 `headers`，主对话、子代理、插件 helper、配置页「测试连接」走同一份，因此「测通了」等于「真能发」。
 - 配置了 `defaultModel` 就使用对应 provider/model；model 必须在该 provider 的 `models` 列表里。
 - `providers[].disabled` 为 `true` 时该 provider 会保留在配置文件中，但不会出现在模型选择中，也不会被用于发送请求；未配置 `defaultModel` 时取第一个启用 provider 的第一个 model。
 - 如果 `defaultModel` 指向已禁用 provider，运行时会跳过它并使用第一个启用 provider；所有 provider 都禁用时无法发送消息。

@@ -153,6 +153,7 @@ export function validateConfig(input: unknown): ConfigValidationResult {
         '可以启动 UI，但发送消息前需要配置 api_key。',
       );
     }
+    validateProviderHeaders(provider.headers, `${providerPath}.headers`, providerName, add);
   });
 
   if (config.defaultModel !== undefined) {
@@ -242,6 +243,52 @@ function applyConfigDefaults(input: unknown): { config: unknown; changed: boolea
     changes,
   };
 }
+
+/**
+ * 服务商的额外请求头：名字必须是合法的 HTTP 头名，值不能换行。
+ *
+ * 这里挡的是「拼错的名字」和「把整段配置粘进值里」：头名不合法时多数 SDK 会直接抛错，
+ * 而带换行的值等于让调用方把一个头拆成两个——两者都该在写盘前说清楚。
+ */
+function validateProviderHeaders(
+  headers: unknown,
+  path: string,
+  providerName: string,
+  add: (severity: ConfigIssue['severity'], code: string, path: string, message: string, suggestion?: string) => void,
+): void {
+  if (headers === undefined) return;
+  if (!isStringRecord(headers)) {
+    add(
+      'error',
+      'provider_headers_invalid',
+      path,
+      `provider "${providerName}" 的 headers 必须是字符串键值 object。`,
+    );
+    return;
+  }
+  for (const [name, value] of Object.entries(headers)) {
+    if (!HTTP_HEADER_NAME.test(name.trim())) {
+      add(
+        'error',
+        'provider_header_name_invalid',
+        `${path}.${name}`,
+        `provider "${providerName}" 的请求头名字不合法："${name}"。`,
+        '头名只能由字母、数字与 !#$%&\'*+-.^_`|~ 组成，例如 x-opencode-session。',
+      );
+    }
+    if (/[\r\n]/.test(value)) {
+      add(
+        'error',
+        'provider_header_value_invalid',
+        `${path}.${name}`,
+        `provider "${providerName}" 的请求头 "${name}" 的值里不能有换行。`,
+      );
+    }
+  }
+}
+
+/** RFC 9110 的 token：头名只允许这些字符。 */
+const HTTP_HEADER_NAME = /^[A-Za-z0-9!#$%&'*+\-.^_`|~]+$/;
 
 function validateMcpServers(
   mcpServers: unknown,

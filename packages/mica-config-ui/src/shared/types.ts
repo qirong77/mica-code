@@ -414,6 +414,8 @@ export type ConfigWebProviderTestInput = {
   apiBase: string;
   apiKey?: string;
   protocol?: string;
+  /** 该服务商要求的额外请求头，原样带进这次试连。 */
+  headers?: Record<string, string>;
   /** 这次要试的模型名（页面取服务商列表里的第一个）。 */
   model: string;
 };

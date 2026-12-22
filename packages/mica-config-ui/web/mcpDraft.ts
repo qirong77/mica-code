@@ -21,6 +21,7 @@
  */
 import { isRecord } from '@packages/mica-common/guards.js';
 import type { McpHttpTransport } from '@packages/mica-mcp/index.js';
+import { pairsToRecord, recordPairs, type KeyValue } from './keyValueDraft.js';
 
 export const MCP_SERVER_TYPE_VALUES = ['stdio', 'http'] as const;
 export type McpServerType = (typeof MCP_SERVER_TYPE_VALUES)[number];
@@ -40,8 +41,13 @@ export type McpServerEntry = {
   raw: McpServerDraft;
 };
 
-/** 一条「名称 → 值」，用于 env / headers；数组形式才能在表单里逐行编辑。 */
-export type McpKeyValue = { key: string; value: string };
+/**
+ * 一条「名称 → 值」，用于 env / headers；数组形式才能在表单里逐行编辑。
+ *
+ * 转换函数在 `keyValueDraft.ts`：服务商的请求头用同一份列表，不能两边各写一套
+ * 「空名称 / 重名怎么办」。
+ */
+export type McpKeyValue = KeyValue;
 
 export type McpServerFields = {
   type: McpServerType;
@@ -277,26 +283,6 @@ function setRecord(target: McpServerDraft, key: string, pairs: readonly McpKeyVa
   const record = pairsToRecord(pairs);
   if (record) target[key] = record;
   else delete target[key];
-}
-
-/** 逐行编辑的列表 → 对象。名称留空的行丢弃，重名的以后一行为准。 */
-function pairsToRecord(pairs: readonly McpKeyValue[]): Record<string, string> | null {
-  const entries = new Map<string, string>();
-  for (const pair of pairs) {
-    const key = pair.key.trim();
-    if (!key) continue;
-    entries.delete(key);
-    entries.set(key, pair.value);
-  }
-  return entries.size > 0 ? Object.fromEntries(entries) : null;
-}
-
-function recordPairs(value: unknown): McpKeyValue[] {
-  if (!isRecord(value)) return [];
-  return Object.entries(value).map(([key, entry]) => ({
-    key,
-    value: typeof entry === 'string' ? entry : String(entry ?? ''),
-  }));
 }
 
 function isString(value: unknown): value is string {

@@ -113,6 +113,7 @@ export {
   providerSupportsModel,
   providerForModel,
   isProviderEnabled,
+  providerHeaders,
   registerModelRuleResolver,
   registerModelRules,
   resetRejectedEffortLevels,

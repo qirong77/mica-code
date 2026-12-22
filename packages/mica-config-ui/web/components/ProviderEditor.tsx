@@ -1,7 +1,14 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { appIcons } from '../icons.js';
 import { providerProtocolLabel } from '../labels.js';
-import { PROVIDER_PROTOCOL_VALUES, readProviderDraft, type ProviderDraft } from '../configDraft.js';
+import {
+  PROVIDER_PROTOCOL_VALUES,
+  isHeaderName,
+  readProviderDraft,
+  type ProviderDraft,
+} from '../configDraft.js';
+import { pairsToRecord, recordKey, recordPairs, rowIssue, type KeyValue } from '../keyValueDraft.js';
+import { KeyValueRows } from './KeyValueRows.js';
 import type { ConfigWebProviderTest, ConfigWebProviderTestInput } from '../../src/shared/types.js';
 import { SettingRow, Switch } from './Ui.js';
 import { Button, Input, Select, Tag } from './ArcoSettings.js';
@@ -53,10 +60,37 @@ export function ProviderEditor({
   const EyeIcon = keyRevealed ? appIcons.hide : appIcons.show;
   const open = expanded || hasError;
 
+  /**
+   * 请求头按「一行一对」编辑，但落盘的永远是逐行结果折成的对象。
+   *
+   * 行状态留在本地是因为「改成一半」的那一行（名字敲了一半、两行暂时同名）不能立刻写盘，
+   * 而写盘又会把它抹平；检查通过才同步进 draft。外部改掉了（切到别的服务商、重新加载、
+   * 撤销）时以外部为准，否则换一个服务商会看到上一个服务商的请求头。
+   */
+  const identity = `${index}:${fields.id}`;
+  const committedHeaders = recordKey(fields.headers);
+  const [headerRows, setHeaderRows] = useState<KeyValue[]>(() => recordPairs(fields.headers));
+  const headerSync = useRef({ identity, committed: committedHeaders });
+  if (headerSync.current.identity !== identity || headerSync.current.committed !== committedHeaders) {
+    headerSync.current = { identity, committed: committedHeaders };
+    setHeaderRows(recordPairs(fields.headers));
+  }
+  // 错误从当前这几行直接算出来：不用额外的 state，也就不会出现「提示还在、行已经改好了」。
+  const headerIssue = rowIssue(headerRows, isHeaderName);
+
   function patch(next: Partial<ProviderDraft>) {
     // 改了配置，上一次的试连结论就过期了。
     setTestResult(null);
     onChange({ ...fields, ...next });
+  }
+
+  function applyHeaderRows(next: KeyValue[]) {
+    setHeaderRows(next);
+    // 名字不合法或两行同名：只标出那一行，不写盘——否则保存的那份与眼前这几行对不上。
+    if (rowIssue(next, isHeaderName)) return;
+    const record = pairsToRecord(next) ?? {};
+    headerSync.current = { identity, committed: recordKey(record) };
+    patch({ headers: record });
   }
 
   /**
@@ -71,7 +105,13 @@ export function ProviderEditor({
     setTestResult(null);
     try {
       setTestResult(
-        await onTest({ apiBase: fields.apiBase, apiKey: fields.apiKey, protocol: fields.protocol, model: testModel }),
+        await onTest({
+          apiBase: fields.apiBase,
+          apiKey: fields.apiKey,
+          protocol: fields.protocol,
+          headers: fields.headers,
+          model: testModel,
+        }),
       );
     } catch (error) {
       setTestResult({
@@ -204,6 +244,22 @@ export function ProviderEditor({
               error={Boolean(errorFor('protocol'))}
               renderFormat={() => providerProtocolLabel(fields.protocol)}
               onChange={(protocol) => patch({ protocol })}
+            />
+          </SettingRow>
+
+          <SettingRow
+            label="请求头"
+            hint="多数服务商留空即可。网关把路由信息放在头里时才需要，例如 OpenCode Go 的 x-opencode-session。"
+            error={headerIssue?.message ?? errorFor('headers')}
+          >
+            <KeyValueRows
+              entries={headerRows}
+              namePlaceholder="名称，如 x-opencode-session"
+              valuePlaceholder="值"
+              addLabel="添加请求头"
+              disabled={disabled}
+              errorFor={(row) => (headerIssue?.index === row ? headerIssue.message : undefined)}
+              onChange={applyHeaderRows}
             />
           </SettingRow>
 

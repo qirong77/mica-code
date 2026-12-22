@@ -220,6 +220,7 @@ export async function testPluginLlm(id: string, values?: Record<string, unknown>
     baseUrl: target.baseUrl,
     apiKey: target.apiKey,
     protocol: target.protocol,
+    headers: target.headers,
     model: target.model,
   });
 }

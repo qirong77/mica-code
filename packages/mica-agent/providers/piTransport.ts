@@ -8,7 +8,7 @@ import { stream as anthropicStream } from '@earendil-works/pi-ai/api/anthropic-m
 import { stream as googleStream } from '@earendil-works/pi-ai/api/google-generative-ai';
 import { anthropicProvider } from '@earendil-works/pi-ai/providers/anthropic';
 import { googleProvider } from '@earendil-works/pi-ai/providers/google';
-import { getModelRule, type ProviderProtocol } from '@packages/mica-config/index.js';
+import { getModelRule, providerHeaders, type ProviderProtocol } from '@packages/mica-config/index.js';
 import { fetchWithReadableErrors } from './providerErrorBody.js';
 import { providerOmitsFinishReason } from './finishReasonSupport.js';
 import type { ModelClientOptions } from './types.js';
@@ -32,11 +32,15 @@ export function piModel(options: ModelClientOptions): Model<Api> {
     ? nativeCatalogs['anthropic-messages'].find((model) => model.id === options.model)
     : api === 'google-generative-ai'
       ? nativeCatalogs['google-generative-ai'].find((model) => model.id === options.model) : undefined;
+  // 服务商自带的请求头随 Model 一起进 pi 的传输层：四个协议都会把 model.headers 合并进
+  // 各自的默认头，所以「网关要求在头里带路由信息」这类配置不必再走一遍特例分支。
+  const headers = providerHeaders(options.provider);
   return {
     ...native,
     id: options.model, name: options.model, api, provider: options.provider.id,
     baseUrl: options.baseURL ?? options.provider.api_base,
     reasoning: options.provider.supportsEffort !== false,
+    ...(headers ? { headers } : {}),
     input: (options.supportsVision ?? rule.supportsVision) === false ? ['text'] : ['text', 'image'],
     contextWindow: rule.contextSize,
     maxTokens: native?.maxTokens ?? Math.min(rule.contextSize, 128_000),

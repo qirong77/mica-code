@@ -61,6 +61,7 @@
 ## Provider 与 Prompt
 
 - `createModelClient` 为内置四协议创建 `PiModelClient`：`openai_chat_completions` / `openai_responses` / `anthropic_messages` / `google_generative_ai`。配置协议仍显式声明，不按 `api_base` 猜。
+- provider 的 `headers` 由 `piModel()` 写进 `Model.headers`，pi 的四个协议都会把它合并进默认头：网关要求的头（OpenCode Go 的 `x-opencode-session`）因此在主对话、子代理、插件 helper 与配置页「测试连接」上是同一份，不在传输层为某个厂商写特例。
 - `piTransport` 调用 pi-ai 的 API 实现，pi 负责 wire 编码、SSE、工具参数增量 JSON、签名重放、多模态结果转换与缺失工具结果修复。`PiModelClient` 只保留共享业务循环、权限/调度、重试回滚、图片字节预算和用量归属；`PiHistoryNormalizer` 提供唯一展示投影。runtime 不拼厂商请求。
 - `executeProviderToolCalls` 把连续只读工具与 `Agent` 调用并发，写/执行工具作为串行屏障；结果按调用顺序回填，每组前后检查 abort。
 - `readOnly: true` 同时允许并发与安全重试，工具必须无共享可变状态。

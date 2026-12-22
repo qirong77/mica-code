@@ -1,5 +1,5 @@
 import { getConfig } from './config.js';
-import { isProviderEnabled, providerForModel } from './types.js';
+import { isProviderEnabled, providerForModel, providerHeaders } from './types.js';
 import type { ProviderProtocol } from './types.js';
 import { PROVIDER_PROTOCOL_LABELS } from './providerProtocol.js';
 
@@ -17,6 +17,8 @@ export type ActiveProviderConfig = {
   apiKey: string;
   protocol: ProviderProtocol;
   model: string;
+  /** 该服务商要求的额外请求头；没有配置时为空对象，调用方可以直接展开。 */
+  headers: Record<string, string>;
 };
 
 /**
@@ -45,6 +47,7 @@ export function readActiveProviderConfig(override: { providerId?: string; model?
     apiKey: provider.api_key ?? '',
     protocol: provider.protocol,
     model,
+    headers: providerHeaders(provider) ?? {},
   };
 }
 
