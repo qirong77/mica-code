@@ -53,10 +53,11 @@
       "key": "searchMode",
       "type": "select",
       "label": "搜索方式",
-      "default": "fuzzy",
+      "description": "默认按关键词包含匹配。模糊匹配只要求字符按顺序散落在标题、预览、来源应用与全文里出现，命中多但很多只是碰巧，且不区分命中位置。",
+      "default": "simple",
       "options": [
-        { "value": "fuzzy", "label": "模糊匹配" },
         { "value": "simple", "label": "包含关键词" },
+        { "value": "fuzzy", "label": "模糊匹配" },
         { "value": "regexp", "label": "正则表达式" }
       ]
     },

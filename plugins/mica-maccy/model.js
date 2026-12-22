@@ -105,7 +105,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   maxItemBytes: 5 * 1024 * 1024,
   // 默认只留最近 31 天：历史自己会过期，不需要用户记得来清。
   retentionDays: 31,
-  searchMode: 'fuzzy',
+  searchMode: 'simple',
   sortBy: 'lastCopiedAt',
   pasteAutomatically: false,
   removeFormatting: false,

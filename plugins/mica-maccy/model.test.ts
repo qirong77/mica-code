@@ -80,7 +80,7 @@ test('normalizeSettings 在没有任何值时给出契约里的默认值', () =>
     assert.equal(settings.historySize, 500);
     assert.equal(settings.maxItemBytes, 5 * 1024 * 1024);
     assert.equal(settings.retentionDays, 31);
-    assert.equal(settings.searchMode, 'fuzzy');
+    assert.equal(settings.searchMode, 'simple');
     assert.equal(settings.sortBy, 'lastCopiedAt');
     assert.equal(settings.pasteAutomatically, false);
     assert.equal(settings.removeFormatting, false);
@@ -121,7 +121,7 @@ test('normalizeSettings 把 maxItemSizeMiB 换算成字节并夹在 0.1–20 MiB
 test('normalizeSettings 只认枚举里的值，大小写不敏感', () => {
   assert.equal(normalizeSettings({ searchMode: 'SIMPLE' }).searchMode, 'simple');
   assert.equal(normalizeSettings({ searchMode: 'regexp' }).searchMode, 'regexp');
-  assert.equal(normalizeSettings({ searchMode: 'regex' }).searchMode, 'fuzzy');
+  assert.equal(normalizeSettings({ searchMode: 'regex' }).searchMode, 'simple');
   assert.equal(normalizeSettings({ sortBy: 'copycount' }).sortBy, 'copyCount');
   assert.equal(normalizeSettings({ sortBy: 'firstCopiedAt' }).sortBy, 'firstCopiedAt');
   assert.equal(normalizeSettings({ sortBy: 'random' }).sortBy, 'lastCopiedAt');
@@ -898,8 +898,9 @@ test('searchHistory 的 fuzzy 模式按子序列匹配', () => {
   const state = historyFixture();
   assert.equal(searchHistory(state, { query: 'hlo' }, { searchMode: 'fuzzy' }).total, 2);
   assert.equal(searchHistory(state, { query: 'htl' }, { searchMode: 'fuzzy' }).total, 0);
-  // 默认模式就是 fuzzy
-  assert.equal(searchHistory(state, { query: 'hlo' }, {}).total, 2);
+  // 默认是「包含关键词」：散落出现的字样不算命中
+  assert.equal(searchHistory(state, { query: 'hlo' }, {}).total, 0);
+  assert.equal(searchHistory(state, { query: 'hell' }, {}).total, 2);
 });
 
 test('searchHistory 的 regexp 模式失败时回 error，不抛错', () => {
