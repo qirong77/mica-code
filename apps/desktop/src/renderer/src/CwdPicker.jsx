@@ -69,7 +69,9 @@ export function CwdPicker({
       const ok = await onApply(path)
       // onApply 的 true 只表示选择已经接住，不代表远端校验已经结束。
       // 后台失败由调用方回滚并提示，不能让用户再等一次网络往返才看到切换。
-      if (ok !== false) onClose()
+      // 选完收起时告诉调用方「不是取消」：别把焦点送回触发按钮，否则键盘那次提交
+      // 会让路径按钮亮起一圈焦点描边，看着像还停在选择器里。
+      if (ok !== false) onClose({ applied: true })
     } finally {
       setPending(false)
     }

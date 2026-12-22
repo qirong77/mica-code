@@ -29,6 +29,7 @@ export function GitComparePicker({ cwd, current, mode = 'base', onPick, onClose 
   const dialogRef = useRef(null)
   const inputRef = useRef(null)
   const requestRef = useRef(0)
+  const pickedRef = useRef(false)
   const onCloseRef = useRef(onClose)
   onCloseRef.current = onClose
   const id = useId()
@@ -45,7 +46,9 @@ export function GitComparePicker({ cwd, current, mode = 'base', onPick, onClose 
     inputRef.current?.focus()
     return () => {
       requestRef.current += 1
-      if (previous?.isConnected) previous.focus()
+      // 选完收起时不再把焦点还给打开它的按钮：那次选择若是键盘提交（回车解析引用），
+      // 脚本聚焦会被 :focus-visible 判成键盘焦点，按钮上挂一圈蓝框；取消才还回去。
+      if (!pickedRef.current && previous?.isConnected) previous.focus()
     }
   }, [])
 
@@ -93,6 +96,7 @@ export function GitComparePicker({ cwd, current, mode = 'base', onPick, onClose 
     if (resolving) return
     if (items[index]) {
       const { kind, ref, name } = items[index]
+      pickedRef.current = true
       onPick({ kind, ref, name })
       return
     }
@@ -105,6 +109,7 @@ export function GitComparePicker({ cwd, current, mode = 'base', onPick, onClose 
       if (request !== requestRef.current) return
       if (result?.error || !result?.ref?.hash)
         throw new Error(result?.error || '无法解析这个 Git 引用')
+      pickedRef.current = true
       onPick({
         kind: 'commit',
         ref: result.ref.hash,

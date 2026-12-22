@@ -3175,12 +3175,19 @@ export default function App({ takeInitialPreview } = {}) {
         : '',
     []
   )
-  const closeBranchPicker = useCallback(() => {
+  const closeBranchPicker = useCallback((options) => {
     setBranchPickerOpen(false)
+    // 与目录选择器同一条规则：选完分支收起时不把焦点送回触发按钮，否则提交那一次
+    // 的脚本聚焦会被 :focus-visible 判成键盘焦点，按钮上挂着一圈蓝框；取消才还回去。
+    if (options?.applied) return
     requestAnimationFrame(() => branchButtonRef.current?.focus())
   }, [])
-  const closeCwdPicker = useCallback(() => {
+  const closeCwdPicker = useCallback((options) => {
     setCwdModalOpen(false)
+    // 选完路径就收起：不把焦点送回触发按钮。提交（点选 / 回车 / 原生面板确认）
+    // 之后的这次脚本聚焦会被 :focus-visible 判成键盘焦点，按钮上挂着一圈蓝框
+    // 直到点别处才消失；取消（Esc / 点遮罩）才把焦点还回按钮。
+    if (options?.applied) return
     requestAnimationFrame(() => cwdButtonRef.current?.focus())
   }, [])
   // 悬停预览收起时不要把焦点拉回按钮：鼠标只是路过工具栏，焦点该留在原来的输入框里。

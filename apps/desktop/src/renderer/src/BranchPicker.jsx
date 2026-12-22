@@ -123,16 +123,20 @@ export function BranchPicker({
       }
       setBusy(true)
       setError('')
+      let applied = false
       try {
         const response = await operation()
         if (response?.error) throw new Error(response.error)
         await onChanged(response?.status)
-        onClose()
+        applied = true
+        // 选完收起时告诉调用方「不是取消」：别把焦点送回触发按钮，否则键盘那次提交
+        // 会让分支按钮亮起一圈焦点描边（与项目目录选择器同一条规则）。
+        onClose({ applied: true })
       } catch (operationError) {
         setError(operationError?.message || String(operationError))
       } finally {
         setBusy(false)
-        restoreFocus()
+        if (!applied) restoreFocus()
       }
     },
     [canOperate, onChanged, onClose]
@@ -159,7 +163,7 @@ export function BranchPicker({
         await create()
         return
       }
-      if (item.current) onClose()
+      if (item.current) onClose({ applied: true })
       else await operate(() => window.mica.git.checkout(cwd, item.ref))
     },
     [busy, create, cwd, loading, onClose, operate]

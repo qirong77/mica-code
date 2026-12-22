@@ -166,6 +166,18 @@ describe('thinking block visual', () => {
     expect(view).toContain('chat-plan-current')
     expect(view).toContain('chat-plan-item-marker')
     expect(view).toContain('chat-plan-item-state')
+    // 计划 / 后台任务那条竖轨与思考轨落在同一条竖线上：底栏不再另缩左外边距，
+    // 轨道圆心沿用思考块同一个 `--chat-thinking-node-x`，行内容也缩进同一个标记列。
+    expect(css).toMatch(
+      /\.main-chat \.chat-status-dock \{[^}]*--chat-thinking-node-x: 4\.5px/
+    )
+    expect(css).toMatch(/\.main-chat \.chat-status-dock \{[^}]*margin: 2px 12px 7px 0/)
+    expect(css).toMatch(
+      /\.main-chat \.chat-status-dock \{[^}]*padding-left: var\(--chat-row-marker-width\)/
+    )
+    expect(css).toMatch(
+      /\.main-chat \.chat-status-dock::before \{[^}]*left: calc\(var\(--chat-thinking-node-x\) - 1px\)/
+    )
     // 后台任务：保留原来的六列（$ shell / 状态 / 耗时 / 任务 id / 命令 / 终止），
     // 任务 id 回到行里（`chat-task-type`），不再被隐藏。
     expect(view).toContain('className="chat-task-row"')

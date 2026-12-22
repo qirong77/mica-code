@@ -2409,11 +2409,16 @@ html[data-appearance='light'] .main-chat .chat-thinking[data-collapsed] {
  * 底栏：只有计划 / 后台任务 / 等待，贴着输入框固定。
  * ------------------------------------------------------------------------- */
 .main-chat .chat-status-dock {
+  /* 轨道基线与思考块同一条竖线：思考块（`.chat-transcript > .chat-thinking`）的
+     `--chat-thinking-node-x: 4.5px` 是节点圆心到正文列左缘的距离，这里沿用同一个数。 */
+  --chat-thinking-node-x: 4.5px;
   position: relative;
   flex: 0 0 auto;
   min-width: 0;
-  margin: 2px 12px 7px;
-  padding-left: 17px;
+  /* 左缘不再另缩 12px——那会把轨道和内容一起推右，和思考轨错开。底栏与正文列同宽同起点，
+     行内容缩进一个标记列（`--chat-row-marker-width`），与思考块正文同一条竖线。 */
+  margin: 2px 12px 7px 0;
+  padding-left: var(--chat-row-marker-width);
 }
 
 /* 计划轨：和思考轨同一条纵向基线的 2px 淡绿实线，无渐变、无发光。 */
@@ -2422,7 +2427,9 @@ html[data-appearance='light'] .main-chat .chat-thinking[data-collapsed] {
   position: absolute;
   top: 0;
   bottom: 0;
-  left: 0;
+  /* 与思考轨同一个公式：圆心 - 1px（2px 轨的一半）。行首没有标记列要减，
+     因为这条轨挂在未缩进的停靠区本身。 */
+  left: calc(var(--chat-thinking-node-x) - 1px);
   width: 2px;
   border-radius: 2px;
   background: color-mix(in srgb, var(--color-success) 26%, var(--color-line-soft));
