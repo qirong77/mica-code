@@ -14,7 +14,7 @@ describe('composer Tab / Shift+Tab action', () => {
     expect(resolveComposerTabAction({ shiftKey: true, queueReady: false })).toBe('cycle-role')
   })
 
-  it('lets a plain idle Tab fall through to the browser default', () => {
+  it('leaves idle Tab to the global guard instead of acting on it', () => {
     expect(resolveComposerTabAction({ shiftKey: false, queueReady: false })).toBeNull()
   })
 })

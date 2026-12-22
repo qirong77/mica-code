@@ -23,6 +23,7 @@ import {
 import { readAppUrl } from './app-url'
 import { createDesktopConfigWebClient } from './config-web'
 import { createStartupTiming } from './startup-timing'
+import { installTabKeyGuard } from './tab-key-guard'
 
 const startup = createStartupTiming(window)
 startup.mark('main')
@@ -53,6 +54,10 @@ function DesktopDialogSlot() {
 }
 
 document.body.classList.add('mica-arco-theme')
+
+// APP 里 Tab 不做焦点遍历（细则见 tab-key-guard.js）：终端、代码编辑器这类「Tab 真有
+// 功能」的输入区照旧，其余地方的 Tab 既不跳焦点也不落到下一个控件上。
+installTabKeyGuard(window)
 
 // 编辑器在这里注册一次：设置页、会话详情和插件卡片（笔记）都读这一份。跟着设置页懒加载
 // 会让「还没打开过设置就点开插件页面」拿到朴素文本域，再也不会切回 monaco。
