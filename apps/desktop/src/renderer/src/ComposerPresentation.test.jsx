@@ -98,6 +98,40 @@ describe('composer presentation', () => {
     expect(desktop).toContain('移动版')
   })
 
+  test('shows a corner × only on choices that can still be cancelled', () => {
+    const clearable = [{ panel: { id: 'thread', label: 'Thread' }, tag: { label: '数据性能优化', clear: { action: 'off', label: '取消绑定「数据性能优化」' } } }]
+    const noop = () => {}
+    const renderTags = (props) => renderToStaticMarkup(<ComposerTags tags={[]} openPanel="" onToggle={noop} {...props} />)
+    // 插件在视图里给了 `tag.clear`（这次选择还能取消）、宿主也接了取消动作时才有 ×；
+    // 只给动作没接线不画点不动的 ×，视图没给 clear 时也没有。
+    const desktop = renderTags({ isMobile: false, role: 'default', tags: clearable, onClearTag: noop })
+    expect(desktop).toContain('composer-tag-clear')
+    expect(desktop).toContain('aria-label="取消绑定「数据性能优化」"')
+    expect(renderTags({ isMobile: false, role: 'default', tags: clearable })).not.toContain('composer-tag-clear')
+    const fixed = renderTags({
+      isMobile: false,
+      role: 'default',
+      tags: [{ panel: { id: 'thread', label: 'Thread' }, tag: { label: '数据性能优化' } }],
+      onClearTag: noop
+    })
+    expect(fixed).not.toContain('composer-tag-clear')
+    // 手机上待生效角色（还没跑过一轮）有 ×，已固定的没有（仍是只读标签）。
+    const pending = renderTags({ isMobile: true, role: '设计师', roleClearable: true, onClearRole: noop })
+    expect(pending).toContain('aria-label="取消角色「设计师」"')
+    expect(pending).toContain('has-clear')
+    expect(renderTags({ isMobile: true, role: '设计师' })).not.toContain('composer-tag-clear')
+    // × 平时藏着，悬停/聚焦标签才露出；触屏没有 hover 时常驻。
+    expect(chatCss).toContain('.composer-tag-wrap:hover .composer-tag-clear')
+    expect(chatCss).toContain('.composer-tag-wrap:focus-within .composer-tag-clear')
+    expect(chatCss).toContain('@media (hover: none)')
+    // 宿主侧：角色锁定只看已落盘角色，待生效覆盖（×）与插件标签取消都接上了。
+    expect(chat).toContain("const roleLocked = metaRole !== 'default'")
+    expect(chat).toContain('onClear={roleClearable ? clearRole : undefined}')
+    expect(chat).toContain('onClearTag={shareView ? undefined : clearComposerTag}')
+    // clearComposerTag 的依赖里读 pluginPanelOpen，定义必须在该状态之后（早了整页 TDZ 崩）。
+    expect(chat.indexOf('const [pluginPanelOpen')).toBeLessThan(chat.indexOf('const clearComposerTag'))
+  })
+
   test('mobile choices expose back, selected and disabled states, search and empty states', () => {
     const render = (props) => renderToStaticMarkup(<MobileComposerChoices title="选择角色" items={[]} {...props} />)
     const fixed = render({ items: [{ key: 'a', label: '设计师', hint: '已固定', selected: true, disabled: true }] })

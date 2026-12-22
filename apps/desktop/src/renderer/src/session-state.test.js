@@ -4,6 +4,7 @@ import {
   dismissSessionInterruptions,
   draftMarkers,
   draftTitles,
+  isSubagentSession,
   liveSessionRowState,
   mergeRowStates,
   runningTerminalSessions,
@@ -146,6 +147,37 @@ describe('liveSessionRowState', () => {
       'running'
     )
     expect(liveSessionRowState({ remoteRunning: false })).toBe(null)
+  })
+
+  it('子代理行跑完不亮未读，只留运行中与报错', () => {
+    // 模型派出去的活跟用户无关：完成后的未读蓝点 / 短闪一律不显示。
+    expect(
+      liveSessionRowState({
+        subagent: true,
+        notificationState: { unread: true, running: false, lastType: 'turn.completed' }
+      })
+    ).toBeNull()
+    expect(liveSessionRowState({ subagent: true })).toBeNull()
+    // 在跑是绿的，报错是红的。
+    expect(liveSessionRowState({ subagent: true, remoteRunning: true })).toBe('running')
+    expect(liveSessionRowState({ subagent: true, interrupted: true })).toBe('error')
+    expect(
+      liveSessionRowState({
+        subagent: true,
+        notificationState: { unread: true, running: false, lastType: 'turn.error' }
+      })
+    ).toBe('error')
+    // 子代理卡在问用户要答案时仍然照常亮 ask 点。
+    expect(liveSessionRowState({ subagent: true, awaiting: true })).toBe('awaiting')
+  })
+
+  it('只把没有 forkedFromSessionId 的 parentSessionId 行认作子代理', () => {
+    expect(isSubagentSession({ parentSessionId: 'parent' })).toBe(true)
+    expect(isSubagentSession({ parentSessionId: 'parent', forkedFromSessionId: 'source' })).toBe(
+      false
+    )
+    expect(isSubagentSession({})).toBe(false)
+    expect(isSubagentSession(null)).toBe(false)
   })
 })
 

@@ -184,6 +184,16 @@ describe('normalizePluginPanelView', () => {
     });
     expect(normalizePluginPanelView({ tag: { label: '   ' } }).tag).toBeUndefined();
     expect(normalizePluginPanelView({ tag: { label: { bad: true } } }).tag).toBeUndefined();
+    // `clear` 是标签右上角 × 的动作：结构完整的留下来，缺 action 的整枚丢掉（没有 ×）。
+    expect(
+      normalizePluginPanelView({
+        tag: { label: '某 Thread', clear: { action: ' off ', key: ' k ', label: ' 取消绑定 ' } },
+      }).tag,
+    ).toEqual({ label: '某 Thread', clear: { action: 'off', key: 'k', label: '取消绑定' } });
+    expect(normalizePluginPanelView({ tag: { label: 'x', clear: { label: '取消' } } }).tag).toEqual({
+      label: 'x',
+    });
+    expect(normalizePluginPanelView({ tag: { label: 'x', clear: 'off' } }).tag).toEqual({ label: 'x' });
   });
 
   it('keeps rows, items, fields and actions', () => {

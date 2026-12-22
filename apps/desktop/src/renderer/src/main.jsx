@@ -169,8 +169,11 @@ void import('./log-probe')
       return runtime
     })
     const [, api] = await Promise.all([uiStateReady, apiReady])
-    syncThemeFromUiState(uiStateKeys()[THEME_UI_STATE_KEY])
-    subscribeUiState(() => syncThemeFromUiState(uiStateKeys()[THEME_UI_STATE_KEY]))
+    // 分享视图不读写运行时的共享界面状态，主题沿用本页缓存（首次访问即 auto）。
+    if (!isSharePath(window.location.pathname)) {
+      syncThemeFromUiState(uiStateKeys()[THEME_UI_STATE_KEY])
+      subscribeUiState(() => syncThemeFromUiState(uiStateKeys()[THEME_UI_STATE_KEY]))
+    }
 
     const launcherId = params.get('pluginLauncher')
     const view = editorTarget

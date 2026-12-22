@@ -40,7 +40,12 @@ import {
 } from './ConversationMenu'
 import { activeTimeLabel, relativeTimeShort } from './relative-time'
 import Collapse from './Collapse'
-import { collectGroupStates, liveSessionRowState, mergeRowStates } from './session-state'
+import {
+  collectGroupStates,
+  isSubagentSession,
+  liveSessionRowState,
+  mergeRowStates
+} from './session-state'
 import { sessionSourceAppearance } from './session-source'
 import '../assets/session-tree.css'
 import {
@@ -341,6 +346,7 @@ function RowTail({ label, labelTitle, relativeTime, badge, badges = [] }) {
 // 行首状态位固定 w-4：终端前台进程在跑（如 npm run dev）时显示终端图标，输入框里还
 // 有没发出去的文本时显示呼吸的铅笔（切走之后输入框看不见了，只能靠这里提示），Mica
 // 对话运行中显示呼吸绿点，上一轮没跑完（中断/崩溃）显示常亮红点，否则显示未读圆点。
+// 「等你做选择」（ask）用常驻脉冲的青点（chat-dot-ask），比未读那一下短闪更显眼。
 // 主图标（终端 / 未发送文本）占状态位、turn 状态缩成右上角小圆点叠在它上面，绝不额外
 // 占位——否则这一行整体右推，与相邻行的缩进对不齐。
 function RowLeading({ state, unreadKey, terminal, draft }) {
@@ -354,7 +360,7 @@ function RowLeading({ state, unreadKey, terminal, draft }) {
     : unread
       ? 'bg-info chat-dot-unread'
       : awaiting
-        ? 'bg-ask chat-dot-unread'
+        ? 'bg-ask chat-dot-ask'
         : running
           ? 'bg-success chat-dot-running'
           : null
@@ -377,7 +383,7 @@ function RowLeading({ state, unreadKey, terminal, draft }) {
         </span>
       ) : awaiting ? (
         <span
-          className="size-2 shrink-0 rounded-full bg-ask chat-dot-unread"
+          className="size-2.5 shrink-0 rounded-full bg-ask chat-dot-ask"
           title="正在等你做一个选择"
         />
       ) : running ? (
@@ -414,7 +420,7 @@ function RowBadge({ state, scope }) {
   if (!state) return null
   const className =
     state === 'awaiting'
-      ? 'bg-ask chat-dot-unread'
+      ? 'bg-ask chat-dot-ask'
       : state === 'running'
         ? 'bg-success chat-dot-running'
         : 'bg-info chat-dot-unread'
@@ -1216,7 +1222,9 @@ function SessionTreeContent({
         notificationState: unread[openBySession[session.id]],
         interrupted: session.interrupted,
         remoteRunning: session.remoteRunning,
-        awaiting: session.awaiting
+        awaiting: session.awaiting,
+        // 子代理派生子会话跑完不亮未读，只保留运行中与报错（见 session-state.js）。
+        subagent: isSubagentSession(session)
       }),
     [openBySession, unread]
   )

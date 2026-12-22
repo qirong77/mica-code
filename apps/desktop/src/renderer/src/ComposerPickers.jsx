@@ -32,33 +32,81 @@ function PickerEmpty({ catalog, empty }) {
   </span>
 }
 
-// 手机把已选上下文放在输入文字上方。固定的角色只读，插件标签仍然可以打开面板。
-export function ComposerTags({ isMobile, role, tags, openPanel, onToggle }) {
-  const buttons = tags.map(({ panel, tag }) => (
+// 标签右上角的 ×：悬停标签时才露出来（触屏常驻），点它取消这次选择而不是打开面板。
+// 只有「还没生效」的选择才有这枚 ×——插件标签看视图给的 `tag.clear`（点了执行哪个
+// 动作），角色标签看宿主的待生效覆盖；已经生效（跑过一轮）的选择不画 ×，保持原语义。
+function TagClearButton({ label, onClear }) {
+  return (
     <button
-      key={`composer-tag:${panel.id}`}
       type="button"
-      className={`composer-mode-tag mica-arco-row${openPanel === panel.id ? ' is-open' : ''}`}
-      aria-expanded={openPanel === panel.id}
-      aria-label={isMobile ? `${panel.label} · ${tag.label}` : undefined}
-      title={tag.title || `${panel.label} · 点击开/关侧栏`}
-      onClick={() => onToggle(panel.id)}
+      className="composer-tag-clear"
+      aria-label={label}
+      title={label}
+      onPointerDown={(event) => event.stopPropagation()}
+      onClick={(event) => {
+        event.stopPropagation()
+        onClear()
+      }}
     >
-      <PluginIcon name={tag.icon || panel.icon} size={14} />
-      <span className="composer-mode-tag-label">{tag.label}</span>
-      {isMobile && <IconChevronRight size={13} aria-hidden="true" />}
+      <IconX size={10} aria-hidden="true" />
     </button>
-  ))
+  )
+}
+
+// 手机把已选上下文放在输入文字上方。已生效的角色只读、插件标签仍然可以打开面板；
+// 还没生效的角色（只选了还没跑一轮）多一枚 × 可以取消，插件标签同理看 `tag.clear`。
+export function ComposerTags({
+  isMobile,
+  role,
+  roleClearable = false,
+  onClearRole,
+  tags,
+  openPanel,
+  onToggle,
+  onClearTag
+}) {
+  const buttons = tags.map(({ panel, tag }) => {
+    const button = (
+      <button
+        key={`composer-tag:${panel.id}`}
+        type="button"
+        className={`composer-mode-tag mica-arco-row${openPanel === panel.id ? ' is-open' : ''}`}
+        aria-expanded={openPanel === panel.id}
+        aria-label={isMobile ? `${panel.label} · ${tag.label}` : undefined}
+        title={tag.title || `${panel.label} · 点击开/关侧栏`}
+        onClick={() => onToggle(panel.id)}
+      >
+        <PluginIcon name={tag.icon || panel.icon} size={14} />
+        <span className="composer-mode-tag-label">{tag.label}</span>
+        {isMobile && <IconChevronRight size={13} aria-hidden="true" />}
+      </button>
+    )
+    if (!tag.clear?.action || !onClearTag) return button
+    return (
+      <span key={`composer-tag:${panel.id}`} className="composer-tag-wrap">
+        {button}
+        <TagClearButton
+          label={tag.clear.label || `取消${panel.label}「${tag.label}」`}
+          onClear={() => onClearTag(panel, tag)}
+        />
+      </span>
+    )
+  })
   if (!isMobile) return buttons
   const showRole = role && role !== 'default'
   if (!showRole && !buttons.length) return null
+  const clearRole = roleClearable && onClearRole
   return (
     <div className="composer-context" role="group" aria-label="当前会话上下文">
       {showRole && (
-        <span className="composer-mode-tag composer-role-tag" title={`本会话角色已固定为「${role}」`}>
+        <span
+          className={`composer-mode-tag composer-role-tag composer-tag-wrap${clearRole ? ' has-clear' : ''}`}
+          title={clearRole ? `待生效角色「${role}」（尚未开始运行）` : `本会话角色已固定为「${role}」`}
+        >
           <IconUserCircle size={16} aria-hidden="true" />
           <span className="sr-only">已固定角色</span>
           <span className="composer-mode-tag-label">{role}</span>
+          {clearRole && <TagClearButton label={`取消角色「${role}」`} onClear={onClearRole} />}
         </span>
       )}
       {buttons}
@@ -428,13 +476,13 @@ export function ComposerModelPicker({
   )
 }
 
-export function ComposerRolePicker({ catalog, value, open, disabled, locked = false, onVisibleChange, onSelect, onEscape }) {
+export function ComposerRolePicker({ catalog, value, open, disabled, locked = false, onClear, onVisibleChange, onSelect, onEscape }) {
   const labelRef = useCallback((handle) => labelPicker(handle, '角色'), [])
   const hovering = useRef(false)
   const options = catalog?.options ?? []
   const label = value === 'default' ? '默认角色' : value
   return (
-    <div className="composer-picker composer-role-picker" data-no-chat-focus
+    <div className={`composer-picker composer-role-picker${onClear ? ' composer-tag-wrap' : ''}`} data-no-chat-focus
       title={locked ? `角色已确定为「${label}」，本会话内不能更改` : undefined}
       onPointerEnter={(event) => {
         if (event.pointerType !== 'touch') hovering.current = true
@@ -479,6 +527,7 @@ export function ComposerRolePicker({ catalog, value, open, disabled, locked = fa
           </Select.Option>
         ))}
       </Select>
+      {onClear && <TagClearButton label={`取消角色「${label}」（尚未开始运行）`} onClear={onClear} />}
     </div>
   )
 }

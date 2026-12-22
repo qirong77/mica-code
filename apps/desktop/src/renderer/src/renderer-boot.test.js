@@ -115,8 +115,10 @@ it('移动首页在主模块之前显示纯文本预览，页面样式失败也�
   expect(cached.calls).toEqual(['ui-state:get'])
   expect(cached.rows[0].textContent).toBe(text)
   expect((await load('/', '?session=other')).rows).toHaveLength(0)
+  // 分享页不提前读取运行时的共享界面状态（它属于分享者自己的窗口）。
+  expect((await load('/share', '')).calls).toEqual([])
+  expect((await load('/share', '?session=one')).calls).toEqual([])
   for (const [path, search] of [
-    ['/share', ''],
     ['/', '?remoteMachine=other'],
     ['/', '?layout=desktop'],
     ['/', '?editor=x'],

@@ -3,19 +3,22 @@ import { ArcoAction, Input } from '@mica-config-ui/web'
 import { IconSearch, IconX } from '@tabler/icons-react'
 import { Highlighted } from './SessionTree'
 import { relativeTimeShort } from './relative-time'
-import { liveSessionRowState } from './session-state'
+import { isSubagentSession, liveSessionRowState } from './session-state'
 import { groupById } from './session-projects'
 import { buildSessionQuickOpenItems } from './session-quick-open-rows'
 
 /**
- * 会话运行状态位：与侧栏同一套颜色（绿=运行中、红=上一轮失败、蓝=有未读）。
- * 没有状态时也占位，否则各行的标题列会随状态多少左右跳。
+ * 会话运行状态位：与侧栏同一套颜色（绿=运行中、红=上一轮失败、蓝=有未读、
+ * 青=等你做选择，常驻脉冲）。没有状态时也占位，否则各行的标题列会随状态多少左右跳。
  */
 const stateDots = {
   running: { label: '对话正在运行', look: 'rounded-full bg-success chat-dot-running' },
   error: { label: '上一轮没有正常运行完成', look: 'rounded-sm bg-danger' },
   unread: { label: '有未读结果', look: 'rounded-full bg-info' },
-  awaiting: { label: '正在等你做一个选择', look: 'scale-90 rotate-45 rounded-xs bg-ask' }
+  awaiting: {
+    label: '正在等你做一个选择',
+    look: 'rounded-full bg-ask chat-dot-ask'
+  }
 }
 
 function StateDot({ state }) {
@@ -201,7 +204,8 @@ export function SessionQuickOpen({
               notificationState: unread?.[openBySession?.[item.session.id]],
               interrupted: item.session.interrupted,
               remoteRunning: item.session.remoteRunning,
-              awaiting: item.session.awaiting
+              awaiting: item.session.awaiting,
+              subagent: isSubagentSession(item.session)
             })
             // 目录命中时右列直接展示完整路径（能看到命中的那一段），否则只给「分组 · 目录名」。
             const pathLine = item.cwdRanges.length

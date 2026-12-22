@@ -31,6 +31,14 @@ export type ThreadPanelDeps = {
   currentBinding(): ThreadBinding | undefined;
   /** 绑定并锁定；已有绑定时同一个 Thread 返回成功、别的 Thread 返回拒绝原因（本会话不能更换）。 */
   bind(threadId: string): Promise<{ ok: true; name: string } | { ok: false; message: string }>;
+  /**
+   * 这次绑定能不能取消：本会话还没有跑过一轮（没有已提交的用户/助手消息）时绑定只是
+   * 「选好了还没用」，可以反悔；跑过一轮之后提示词已经带过 thread.md 快照、收尾也可能
+   * 已经写下记录，就不能再退。缺省（没实现的宿主）一律视为不可取消。
+   */
+  canClearBinding?(): boolean;
+  /** 取消当前绑定并清掉会话状态；不可取消时回拒绝原因，事实判定与 `canClearBinding` 同源。 */
+  unbind?(): { ok: true; name: string } | { ok: false; message: string };
 };
 
 function taskLine(thread: Thread): string {
@@ -78,10 +86,15 @@ function recordDialog(thread: Thread, file: string): PluginPanelActionResult {
 }
 
 /**
- * 「+」菜单里 Thread 的二级菜单：未绑定时列出全部 Thread 选一个；已绑定时会话固定在这个
- * Thread 上，回显当前项（不可点、没有切换），末尾的「新建」入口仍在、只是禁用。
+ * 「+」菜单里 Thread 的二级菜单：未绑定时列出全部 Thread 选一个；已绑定时回显当前项
+ * （不可点）。还没跑过一轮时多给一项「取消绑定」——这次绑定还没生效，可以反悔；跑过
+ * 一轮之后固定，只回显、没有退出或切换。末尾的「新建」入口在已绑定时仍在、只是禁用。
  */
-function menuForThreads(threads: Thread[], binding?: ThreadBinding): PluginPanelSubmenu {
+function menuForThreads(
+  threads: Thread[],
+  binding?: ThreadBinding,
+  clearable = false,
+): PluginPanelSubmenu {
   if (binding) {
     return {
       items: [
@@ -89,11 +102,19 @@ function menuForThreads(threads: Thread[], binding?: ThreadBinding): PluginPanel
           action: 'bind',
           key: binding.threadId,
           label: clip(binding.name, 60),
-          hint: '已固定',
+          hint: clearable ? '已绑定' : '已固定',
           selected: true,
           disabled: true,
         },
-        { action: 'new', label: '＋ 新建 Thread…', hint: '本会话已固定', disabled: true },
+        ...(clearable
+          ? [{ action: 'off', label: `取消绑定「${clip(binding.name, 30)}」` }]
+          : []),
+        {
+          action: 'new',
+          label: '＋ 新建 Thread…',
+          hint: clearable ? '先取消当前绑定' : '本会话已固定',
+          disabled: true,
+        },
       ],
     };
   }
@@ -114,6 +135,7 @@ async function boundView(
   threads: Thread[],
   preloaded?: Thread,
   allowLoad = false,
+  clearable = false,
 ): Promise<PluginPanelView> {
   // 列表里的 Thread 已经带着完整文档（云端 /v1/threads 一次返回全部文件），命中就不必
   // 再按 id 单独 load 一遍——那一趟在公网会话服务上就是一次完整的往返。
@@ -163,10 +185,18 @@ async function boundView(
       showProgress: false,
       items: recordItems(entries, Boolean(thread)),
     },
-    submenu: menuForThreads(threads, binding),
+    submenu: menuForThreads(threads, binding, clearable),
     // 输入框下方动作栏的小标签（角色选择器旁边）：显示当前 Thread 名，点了打开这个侧栏。
+    // 还没跑过一轮时标签多一枚 ×（`tag.clear`）：点它取消绑定，不打开侧栏。跑过一轮后
+    // 绑定生效，标签只剩开/关侧栏，悬停说明也回到「已固定」。
     // 图标用插件清单里的图标（宿主在 tag.icon 缺省时回退到 panel.icon）
-    tag: { label: clip(name, 40), title: 'Thread · 本会话已固定，不能更换；点击开/关侧栏' },
+    tag: clearable
+      ? {
+          label: clip(name, 40),
+          title: 'Thread · 点击开/关侧栏；右上角 × 取消绑定（尚未开始运行）',
+          clear: { action: 'off', label: `取消绑定「${clip(name, 40)}」` },
+        }
+      : { label: clip(name, 40), title: 'Thread · 本会话已固定，不能更换；点击开/关侧栏' },
   };
 }
 
@@ -225,11 +255,12 @@ export function createThreadPanel(deps: ThreadPanelDeps): PluginPanelHandler {
       listFailed = true;
     }
     if (!binding) return unboundView(threads);
+    const clearable = Boolean(deps.canClearBinding?.());
     const listed = threads.find((thread) => thread.id === binding.threadId);
-    if (listed) return boundView(deps.repo, binding, threads, listed);
+    if (listed) return boundView(deps.repo, binding, threads, listed, false, clearable);
     // 列表成功却没有这一条：Thread 确实已缺失，不用再单独 load；只有列表请求失败时
     // 才退回按 id 读一次，别把一次列表故障显示成「文件缺失」。
-    return boundView(deps.repo, binding, threads, undefined, listFailed);
+    return boundView(deps.repo, binding, threads, undefined, listFailed, clearable);
   };
 
   const action = async (input: PluginPanelActionInput): Promise<PluginPanelActionResult | void> => {
@@ -268,7 +299,15 @@ export function createThreadPanel(deps: ThreadPanelDeps): PluginPanelHandler {
     const binding = deps.currentBinding();
     if (id === 'off') {
       if (!binding) return { message: '当前会话没有绑定 Thread。' };
-      return { message: `当前会话的 Thread 已固定为「${binding.name}」，本会话内不能退出或更换。` };
+      const result = deps.unbind
+        ? deps.unbind()
+        : {
+            ok: false as const,
+            message: `当前会话的 Thread 已固定为「${binding.name}」，本会话内不能退出或更换。`,
+          };
+      if (!result.ok) return { message: result.message };
+      // 取消绑定只改状态、不弹侧栏：标签随状态变化消息消失，面板若开着也由宿主收起。
+      return { message: `已取消绑定 Thread「${result.name}」。`, openPanel: false };
     }
     if (!binding) return { message: '当前会话没有绑定 Thread。' };
     if (id === 'record') {

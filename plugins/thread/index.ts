@@ -46,7 +46,8 @@ function messageText(content: unknown): string {
  * - 读：绑定后把快照 + 操作约定注入提示词，工具 `thread_read` 按需读子文档与记录；
  * - 写：`thread_record_write` 写一条 record 并刷新 thread.md 的「最近记录」；
  *   模型未写时 `turn:after` 自动补记一条；
- * - 界面：输入框下方的标签开关侧栏，可查看交接信息、记录和任务资料；
+ * - 界面：输入框下方的标签开关侧栏，可查看交接信息、记录和任务资料；还没跑过一轮时
+ *   标签右上角还有一枚 ×（`tag.clear`）可以取消绑定，跑过之后固定、只剩开关侧栏；
  * - 入口：桌面从输入框左下角「+」菜单 → Thread（二级菜单/侧栏）选择，选后本会话固定；
  *   CLI 用 `/thread <名字> [要求]` 命令启动，`/thread` 看状态、`/thread list` 列出全部。
  */
@@ -93,6 +94,29 @@ export default function setup(ctx: PluginContext): void {
     return { ok: true, name: thread.name };
   };
 
+  /**
+   * 这次绑定能不能取消：本会话还没有跑过一轮（没有已提交的用户/助手消息）时，绑定只是
+   * 在桌面端「+」菜单里选了一下，提示词还没带过快照、也没有记录写下，可以反悔；跑过
+   * 一轮之后绑定即生效，不能退出或更换。拿不到会话消息时按「已生效」从严（返回 false），
+   * 免得宿主没给全能力时把已生效的绑定误退掉。
+   */
+  const canClearBinding = (owner?: unknown): boolean => {
+    const messages = ctx.session?.messages(owner);
+    if (!Array.isArray(messages)) return false;
+    return !messages.some((message) => message.role === 'user' || message.role === 'assistant');
+  };
+
+  /** 取消绑定并清掉会话状态；已经跑过一轮时拒绝，绑定不变。 */
+  const unbind = (owner?: unknown): { ok: true; name: string } | { ok: false; message: string } => {
+    const binding = bindingAt(owner);
+    if (!binding) return { ok: false, message: '当前会话没有绑定 Thread，不需要退出。' };
+    if (!canClearBinding(owner)) {
+      return { ok: false, message: `当前会话的 Thread 已固定为「${binding.name}」，本会话内不能退出或更换。` };
+    }
+    state.clear(owner);
+    return { ok: true, name: binding.name };
+  };
+
   type ParsedOutcome = { reply: string } | { bound: { name: string; threadId: string; request: string } };
   /** `/thread` 参数的统一处理：要么直接回一句，要么已绑定（可能还带着本轮要求）。 */
   const applyArgs = async (args: string, owner: object | undefined): Promise<ParsedOutcome> => {
@@ -118,9 +142,9 @@ export default function setup(ctx: PluginContext): void {
     }
     if (parsed.action === 'list') return { reply: describeThreadList(threads, bindingAt(owner)?.threadId) };
     if (parsed.action === 'off') {
-      const binding = bindingAt(owner);
-      if (!binding) return { reply: '当前会话没有绑定 Thread，不需要退出。' };
-      return { reply: `当前会话的 Thread 已固定为「${binding.name}」，本会话内不能退出或更换。` };
+      const result = unbind(owner);
+      if (!result.ok) return { reply: result.message };
+      return { reply: `已取消绑定 Thread「${result.name}」。` };
     }
     if (parsed.action === 'unknown') {
       const names = threads.map((thread) => thread.name).join('、');
@@ -361,6 +385,8 @@ export default function setup(ctx: PluginContext): void {
     repo,
     currentBinding: () => bindingAt(),
     bind: (threadId) => bind(threadId),
+    canClearBinding: () => canClearBinding(),
+    unbind: () => unbind(),
   });
   keep(ctx.desktop.panel(panelHandler));
 }

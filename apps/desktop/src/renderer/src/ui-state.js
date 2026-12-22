@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { applyUiStatePatch, uiStateValuesEqual } from '@packages/mica-web-shared'
+import { applyUiStatePatch, isSharePath, uiStateValuesEqual } from '@packages/mica-web-shared'
 
 /**
  * 页面侧的界面状态：与运行时同源（见 host/ui-state.js）。
@@ -31,6 +31,18 @@ const outboundAt = new Map()
 const OUTBOUND_TTL_MS = 60_000
 
 const FLUSH_DEBOUNCE_MS = 80
+
+/**
+ * 分享视图（`/share...`）是访客页面，不属于这台运行时的「单实例工作区」。
+ *
+ * 运行时的 ui-state 只属于本机分享者自己的窗口（workspace / layout / drafts…）；
+ * 分享页若读写同一份状态，打开链接、点击或会话标题更新都会把分享者窗口的
+ * `activeId` 换成被分享的会话，表现就是分享者被自动跳到这条会话。分享页只在
+ * 页面内存里保留自己的一份界面状态：既不拉取运行时快照，也不写回运行时。
+ */
+function isolatedFromRuntime() {
+  return typeof window !== 'undefined' && isSharePath(window.location?.pathname)
+}
 
 function serialized(value) {
   try {
@@ -146,6 +158,7 @@ function sendPending() {
   const patch = pending
   pending = {}
   if (Object.keys(patch).length === 0) return Promise.resolve()
+  if (isolatedFromRuntime()) return Promise.resolve()
   for (const [key, value] of Object.entries(patch)) {
     rememberOutbound(key, value)
     inFlight.set(key, (inFlight.get(key) || 0) + 1)
@@ -170,6 +183,7 @@ export function setUiState(key, value) {
   if (uiStateValuesEqual(keys[key], value)) return
   markChanged(key)
   applyLocal({ [key]: value })
+  if (isolatedFromRuntime()) return
   pending = { ...pending, [key]: value }
   if (flushTimer) return
   flushTimer = setTimeout(() => {
@@ -230,6 +244,10 @@ async function refreshUiState(api) {
 /** 挂载前先把运行时的界面状态取回来，页面第一帧就是正确的值（避免闪一下再对齐）。 */
 export async function ensureUiState(api = window.mica.uiState) {
   if (booted) return booted
+  if (isolatedFromRuntime()) {
+    booted = Promise.resolve()
+    return booted
+  }
   const unsubscribe = api.onChanged((payload) => applyRemote(payload?.keys || {}))
   const resync = () => {
     void booted.then(() => refreshUiState(api)).catch((error) => console.error('[mica] 同步界面状态失败', error))

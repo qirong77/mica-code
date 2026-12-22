@@ -45,38 +45,47 @@ afterEach(() => {
 })
 
 describe('并行请求运行时环境与共享界面状态', () => {
-  for (const [pathname, search] of [
-    ['/', ''],
-    ['/share', ''],
-    ['/share', '?session=1'],
-    ['/', '?pluginLauncher=x']
+  for (const [pathname, search, prefetchesUiState] of [
+    ['/', '', true],
+    ['/share', '', false],
+    ['/share', '?session=1', false],
+    ['/', '?pluginLauncher=x', true]
   ]) {
-    it(`复用 ${pathname}${search} 的两条提前请求`, async () => {
-      const boot = setup({ pathname, search })
-      boot()
-      expect(fetch).toHaveBeenCalledTimes(2)
-      expect(fetch).toHaveBeenCalledWith('/api/env', expect.objectContaining({ cache: 'no-store' }))
-      expect(fetch).toHaveBeenCalledWith(
-        '/api/invoke',
-        expect.objectContaining({
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: '{"channel":"ui-state:get","payload":{"versioned":true}}'
-        })
-      )
-      expect(await startupUiStateApi().get()).toEqual(sharedSnapshot)
-      const api = await ensureMicaApi()
-      expect(api.platform).toBe('test')
-      expect(api.shareView).toBe(pathname === '/share')
-      expect(fetch).toHaveBeenCalledTimes(2)
-    })
+    it(
+      prefetchesUiState
+        ? `复用 ${pathname}${search} 的两条提前请求`
+        : `分享页 ${pathname}${search} 不提前请求共享界面状态`,
+      async () => {
+        const boot = setup({ pathname, search })
+        boot()
+        expect(fetch).toHaveBeenCalledTimes(prefetchesUiState ? 2 : 1)
+        expect(fetch).toHaveBeenCalledWith(
+          '/api/env',
+          expect.objectContaining({ cache: 'no-store' })
+        )
+        if (prefetchesUiState) {
+          expect(fetch).toHaveBeenCalledWith(
+            '/api/invoke',
+            expect.objectContaining({
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: '{"channel":"ui-state:get","payload":{"versioned":true}}'
+            })
+          )
+          expect(await startupUiStateApi().get()).toEqual(sharedSnapshot)
+        }
+        const api = await ensureMicaApi()
+        expect(api.platform).toBe('test')
+        expect(api.shareView).toBe(pathname === '/share')
+        expect(fetch).toHaveBeenCalledTimes(prefetchesUiState ? 2 : 1)
+      }
+    )
   }
 
   it('手机只发送标签页中的缓存版本，禁用存储时仍读取完整工作区', () => {
     const id = 'a'.repeat(36)
     for (const [pathname, search, allowed] of [
       ['/', '?layout=mobile', true],
-      ['/share', '?layout=mobile', false],
       ['/', '?layout=desktop', false],
       ['/', '?layout=mobile&editor=file', false]
     ]) {
@@ -87,6 +96,13 @@ describe('并行请求运行时环境与共享界面状态', () => {
       const { payload } = JSON.parse(fetch.mock.calls[1][1].body)
       expect(payload.workspaceCache).toBe(allowed ? id : undefined)
     }
+    // 分享视图不提前请求界面状态，也就不会带缓存版本。
+    const shareBoot = setup({ pathname: '/share', search: '?layout=mobile' })
+    window.crypto = globalThis.crypto
+    window.sessionStorage = { getItem: (key) => (key === 'mica.workspace.id' ? id : 'private') }
+    shareBoot()
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(fetch).toHaveBeenCalledWith('/api/env', expect.objectContaining({ cache: 'no-store' }))
     const boot = setup({ search: '?layout=mobile' })
     window.crypto = globalThis.crypto
     Object.defineProperty(window, 'sessionStorage', {

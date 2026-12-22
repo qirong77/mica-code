@@ -3167,7 +3167,6 @@ function ThinkingBlock({
               ) : (
                 <div className="chat-thinking-empty">正在整理思路…</div>
               )}
-              {running && <span className="chat-thinking-caret" aria-hidden="true" />}
             </div>
           </div>
         </Collapse>
@@ -4847,8 +4846,11 @@ export function ChatView({
   // 插件面板）跟着更新，所以这里每次渲染现算。
   const activeOverrides = overridesRef.current.get(nodeId) || {}
   const activeRole = activeOverrides.role || meta?.role || 'default'
-  // 会话的角色一旦确定（不是默认角色）就固定下来，本会话内不能再改。
-  const roleLocked = activeRole !== 'default'
+  const metaRole = meta?.role || 'default'
+  // 会话的角色一旦落盘（meta 里是非默认角色，已经随某一轮生效过）就固定下来，本会话内
+  // 不能再改。但只在输入条里选了、还没跑过一轮的角色只是待生效覆盖（override）：它还没
+  // 进过任何一轮的提示词，不算锁定，随时可以取消或改选（标签上的 × 就是干这个的）。
+  const roleLocked = metaRole !== 'default'
   // 「+」菜单里也要能打开插件面板（配置类入口不一定要一个常驻胶囊按钮）。
   const pluginPanels = usePluginPanels(activeRole)
   const [picker, setPicker] = useState(null) // { kind, title, options, loading, error }
@@ -7592,6 +7594,12 @@ export function ChatView({
     [applyOverride, activeRole, isMobile, nodeId, roleLocked]
   )
 
+  /** 标签右上角的 ×：撤掉还没生效的角色覆盖，回到已落盘的角色（通常是默认）。 */
+  const clearRole = useCallback(() => {
+    if (running || shareView || roleLocked) return
+    chooseRole(metaRole)
+  }, [chooseRole, metaRole, roleLocked, running, shareView])
+
   const selectPickerOption = useCallback(
     (option) => {
       const kind = picker?.kind
@@ -9449,6 +9457,23 @@ export function ChatView({
     visible
   ])
 
+  /**
+   * 输入框标签右上角的 ×：执行视图给的取消动作（如 Thread 取消绑定），不打开面板。
+   * 插件在视图里决定这次选择能不能取消（`tag.clear` 只在允许时才给），动作回包的
+   * `message` 就是给用户看的结果（已取消 / 已不能取消），标签随状态变化消息刷新消失；
+   * 这个面板正开着时一并收起，免得留着一张已经解绑的侧栏。定义在 pluginPanelOpen
+   * 状态之后：deps 里要读它，早了会踩 TDZ 整页渲染失败。
+   */
+  const clearComposerTag = useCallback(
+    async (panel, tag) => {
+      if (shareView || !panel || !tag?.clear?.action) return
+      const result = await runPanelEntryAction(panel, tag.clear.action, tag.clear.key)
+      if (typeof result?.message === 'string' && result.message) appendNotice(result.message)
+      if (pluginPanelOpen === panel.id) setPluginPanelOpen('')
+    },
+    [appendNotice, pluginPanelOpen, runPanelEntryAction, shareView]
+  )
+
   const mobilePanel =
     isMobile && moreOpen && moreSubmenu?.kind === 'panel'
       ? pluginPanels.find((panel) => panel.id === moreSubmenu.panelId)
@@ -9474,10 +9499,17 @@ export function ChatView({
         error: moreSubmenu.note,
         onSelect: (item) => void runMoreSubmenuItem(mobilePanel, item)
       }
+  // 待生效角色能不能在标签上用 × 取消：覆盖层选了个跟已落盘角色不一样的、且这一轮
+  // 没在跑（跑起来之后这次选择就要进提示词了，不能半路撤）。
+  const roleClearable = Boolean(
+    activeOverrides.role && activeOverrides.role !== metaRole && !running && !shareView
+  )
   const contextTags = (
     <ComposerTags
       isMobile={isMobile}
       role={activeRole}
+      roleClearable={roleClearable}
+      onClearRole={clearRole}
       tags={composerTags}
       openPanel={pluginPanelOpen}
       onToggle={(id) => {
@@ -9488,6 +9520,7 @@ export function ChatView({
         setPluginPanelOpen(id)
         setPluginPanelSection('')
       }}
+      onClearTag={shareView ? undefined : clearComposerTag}
     />
   )
 
@@ -10261,6 +10294,7 @@ export function ChatView({
                         catalog={picker?.kind === 'role' ? picker : null}
                         disabled={running}
                         locked={roleLocked}
+                        onClear={roleClearable ? clearRole : undefined}
                         onVisibleChange={(visible) =>
                           visible ? openPicker('role') : closePicker()
                         }

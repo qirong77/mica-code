@@ -235,6 +235,19 @@
   margin-inline-start: -2px;
 }
 
+/* 可取消的标签在右上角探出一枚 ×：上下文行自己滚动，给它留出探出头的位置不被裁掉。 */
+.main-chat.is-mobile .composer-context:has(> .composer-tag-wrap .composer-tag-clear) {
+  padding-top: 9px;
+  padding-inline-end: 9px;
+}
+.main-chat.is-mobile .composer-context .composer-tag-wrap {
+  min-width: 0;
+  max-width: 100%;
+}
+.main-chat.is-mobile .composer-role-tag.has-clear {
+  padding-inline-end: 20px;
+}
+
 .main-chat.is-mobile .chat-composer-input > textarea {
   min-height: 46px;
   max-height: clamp(44px, 25cqb, 174px);

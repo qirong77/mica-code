@@ -235,11 +235,14 @@ describe('thinking block visual', () => {
     expect(css).toMatch(/\.main-chat \.chat-thinking\[data-panel\] \{/)
   })
 
-  it('breathes and shimmers only while the user allows motion', () => {
+  it('breathes only while the user allows motion and leaves no stray caret line', () => {
+    // 正文末尾不再单独掉一条渐变横线：运行中只靠标题行节点的呼吸表示进行中，
+    // 孤立的 caret 与上方的竖轨断开，看起来像残留划线。
+    expect(view).not.toContain('chat-thinking-caret')
+    expect(css).not.toMatch(/chat-thinking-caret|chat-thinking-sheen/)
     expect(css).toMatch(
       /\.main-chat \.chat-thinking\[data-state='running'\] \.chat-thinking-head::before \{[^}]*animation: chat-thinking-breathe/
     )
-    expect(css).toMatch(/\.main-chat \.chat-thinking-caret \{[^}]*animation: chat-thinking-sheen/)
     expect(css).toMatch(
       /@media \(prefers-reduced-motion: reduce\)[\s\S]*?\.main-chat \.chat-thinking\[data-state='running'\] \.chat-thinking-head::before[\s\S]*?animation: none/
     )

@@ -117,14 +117,26 @@ export type PluginPanelSubmenu = {
 /**
  * 输入框下方动作栏里的插件小标签（角色选择器旁边）。
  *
- * 用来告诉用户「这个会话当前生效着哪个插件的模式」（例如 Thread 的名字）。标签只读，
- * 点了打开这个插件自己的面板；内容由视图给，清单只声明 `desktop.panel.tag: true`。
+ * 用来告诉用户「这个会话当前生效着哪个插件的模式」（例如 Thread 的名字）。点了打开这个
+ * 插件自己的面板；内容由视图给，清单只声明 `desktop.panel.tag: true`。只有插件允许取消
+ * 这次选择时才给 `clear`（例如会话还没跑过一轮、绑定还不算生效）——宿主在标签右上角
+ * 画一枚悬停才出现的 ×，点它执行 `clear` 的动作，而不是打开面板；不给就没有 ×，
+ * 标签保持原来的「点开面板」语义。
  */
 export type PluginPanelComposerTag = {
   label: string;
   icon?: PluginPanelIcon;
   /** 悬停说明（如「本会话的角色/模式已固定」）。 */
   title?: string;
+  /** 标签右上角的 × 点了执行的动作；缺省表示这次选择不能取消。 */
+  clear?: {
+    /** 点了执行哪个动作（`PluginPanelActionInput.action`）。 */
+    action: string;
+    /** 随动作回传的 `key`（与二级菜单条目同一个意思）。 */
+    key?: string;
+    /** × 的悬停说明与无障碍名称；缺省由宿主按面板与标签拼。 */
+    label?: string;
+  };
 };
 
 /**
@@ -1397,7 +1409,23 @@ function tagOf(input: unknown): PluginPanelComposerTag | null {
   if (!label) return null;
   const tagIcon = isPluginPanelIcon(raw.icon) ? raw.icon : undefined;
   const title = text(raw.title, 120);
-  return { label, ...(tagIcon ? { icon: tagIcon } : {}), ...(title ? { title } : {}) };
+  const clearRaw = record(raw.clear);
+  const clearAction = text(clearRaw.action, 64);
+  const clearKey = text(clearRaw.key, 200);
+  const clearLabel = text(clearRaw.label, 120);
+  const clear = clearAction
+    ? {
+        action: clearAction,
+        ...(clearKey ? { key: clearKey } : {}),
+        ...(clearLabel ? { label: clearLabel } : {})
+      }
+    : undefined;
+  return {
+    label,
+    ...(tagIcon ? { icon: tagIcon } : {}),
+    ...(title ? { title } : {}),
+    ...(clear ? { clear } : {})
+  };
 }
 
 function submenuOf(input: unknown): PluginPanelSubmenu | null {

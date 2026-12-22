@@ -1,6 +1,6 @@
 # 官方插件
 
-[Thread](thread/README.md) 把一类反复要做的任务收成 `$MICA_HOME/threads/<id>/` 下的文本目录（`thread.md` + `records/` + `meta.json`）：桌面从输入框左下角「+」菜单的 Thread 二级菜单选（末尾「＋ 新建 Thread…」打开计划侧栏样式的新建表单：名称 / 目标 / 运行路径 / 约束与验证四个输入框，其中运行路径是列表字段 `type: 'list'` + 底部「创建并进入」，创建即绑定），CLI 用 `/thread <名字> [要求]` 启动；选中后每轮注入 `thread.md` 快照，收尾用 `thread_record_write`（模型没写时由 `turn:after` 兜底）追加一条记录并刷新「最近记录」索引。侧栏上方是上次遗留和最近记录，点击一条可看详情、前后翻阅。任务资料按小节收起。绑定或刷新快照时摘录最新依据与遗留，模型可用 `thread_read` 的 `query` 检索历史。「+」菜单里 Thread 行展开二级菜单（`desktop.panel.submenu` 与 `view.submenu`）选 Thread，绑定后本会话固定（不能退出或切换，末尾「＋ 新建 Thread…」仍在、只是禁用），并在输入框下方动作栏显示 Thread 名标签（`desktop.panel.tag` + `view.tag`，点它开/关侧栏）；`planTrigger: false` 所以输入框上方没有侧栏按钮，未绑定时没有侧栏与标签、只在「+」菜单二级菜单里选。只存文本：本地模式读写 `$MICA_HOME/threads/`，云模式存到 Session Service 的 thread 文档（`/v1/threads`，带 revision CAS）。
+[Thread](thread/README.md) 把一类反复要做的任务收成 `$MICA_HOME/threads/<id>/` 下的文本目录（`thread.md` + `records/` + `meta.json`）：桌面从输入框左下角「+」菜单的 Thread 二级菜单选（末尾「＋ 新建 Thread…」打开计划侧栏样式的新建表单：名称 / 目标 / 运行路径 / 约束与验证四个输入框，其中运行路径是列表字段 `type: 'list'` + 底部「创建并进入」，创建即绑定），CLI 用 `/thread <名字> [要求]` 启动；选中后每轮注入 `thread.md` 快照，收尾用 `thread_record_write`（模型没写时由 `turn:after` 兜底）追加一条记录并刷新「最近记录」索引。侧栏上方是上次遗留和最近记录，点击一条可看详情、前后翻阅。任务资料按小节收起。绑定或刷新快照时摘录最新依据与遗留，模型可用 `thread_read` 的 `query` 检索历史。「+」菜单里 Thread 行展开二级菜单（`desktop.panel.submenu` 与 `view.submenu`）选 Thread，绑定后本会话固定（会话真正跑过一轮后不能退出或切换，末尾「＋ 新建 Thread…」仍在、只是禁用；还没运行前可用标签右上角的 × 或二级菜单的「取消绑定」取消这次绑定），并在输入框下方动作栏显示 Thread 名标签（`desktop.panel.tag` + `view.tag`，点它开/关侧栏）；`planTrigger: false` 所以输入框上方没有侧栏按钮，未绑定时没有侧栏与标签、只在「+」菜单二级菜单里选。只存文本：本地模式读写 `$MICA_HOME/threads/`，云模式存到 Session Service 的 thread 文档（`/v1/threads`，带 revision CAS）。
 
 这里的每个目录都是一个随产品分发的插件。`packages/mica-official-plugins` 把它们静态登记成
 插件目录（清单来自各自的 `plugin.json`，入口来自各自的 `index.ts`），所以编译后的单二进制
@@ -1052,7 +1052,7 @@ ctx.desktop.panel({
   与侧栏子会话，抽屉只是偶尔看一眼）。
   清单写 `"panel": { "tag": true }` 时视图可以给出 `view.tag`（`{ label, icon?, title? }`，`icon` 取
   `PLUGIN_PANEL_ICONS`，缺省用插件清单图标）：输入框下方动作栏里、角色选择器旁边显示一枚只读 chip，
-  点了开/关这个插件的侧栏（已打开时再点一下收起）。插件只要它也得被轮询视图。
+  点了开/关这个插件的侧栏（已打开时再点一下收起）。这次选择还能取消时视图再给 `clear: { action, key?, label? }`：标签右上角悬停时出现一枚 ×，点它执行该动作取消（不打开侧栏），不给就没有 ×。插件只要它也得被轮询视图。
   清单写 `"panel": { "submenu": true }` 时「+」菜单里这一行是**二级菜单的入口**：右侧展开
   `view.submenu`（`{ items: [{ action, key?, label, hint?, selected?, disabled?, tone? }], note? }`，
   最多 12 条），点一行调用它的 `action`（带 `key`），成功后宿主打开这个插件的侧栏看结果。

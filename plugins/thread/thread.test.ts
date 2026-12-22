@@ -290,7 +290,11 @@ describe('thread tools', () => {
 });
 
 describe('thread panel', () => {
-  function panelFor(dir: string, initial?: ReturnType<typeof makeBinding>) {
+  function panelFor(
+    dir: string,
+    initial?: ReturnType<typeof makeBinding>,
+    options: { clearable?: boolean } = {},
+  ) {
     let binding = initial;
     const handler = createThreadPanel({
       repo: new LocalThreadRepository(dir),
@@ -306,6 +310,19 @@ describe('thread panel', () => {
         if (!thread) return { ok: false as const, message: '找不到' };
         binding = makeBinding(thread);
         return { ok: true as const, name: thread.name };
+      },
+      canClearBinding: () => Boolean(options.clearable && binding),
+      unbind: () => {
+        if (!binding) return { ok: false as const, message: '当前会话没有绑定 Thread。' };
+        if (!options.clearable) {
+          return {
+            ok: false as const,
+            message: `当前会话的 Thread 已固定为「${binding.name}」，本会话内不能退出或更换。`,
+          };
+        }
+        const { name } = binding;
+        binding = undefined;
+        return { ok: true as const, name };
       },
     });
     return { handler, binding: () => binding };
@@ -427,6 +444,32 @@ describe('thread panel', () => {
     ]);
     // 输入框下方动作栏的小标签：角色选择器旁边显示当前 Thread 名
     expect(view.tag).toEqual({ label: '云服务端数据性能优化', title: 'Thread · 本会话已固定，不能更换；点击开/关侧栏' });
+  });
+
+  it('尚未跑过一轮时可以取消绑定：标签带 ×（tag.clear）、二级菜单给取消项，点了真解绑', async () => {
+    const dir = home();
+    seed(dir);
+    const panel = panelFor(dir, makeBinding(loadThread(dir, 'cloud-data-perf')!), { clearable: true });
+    const view = normalizePluginPanelView(await panel.handler.view({ role: 'default' }))!;
+    // 标签多一枚 ×：宿主点它执行 `clear` 的 `off` 动作取消绑定，而不是打开侧栏
+    expect(view.tag).toEqual({
+      label: '云服务端数据性能优化',
+      title: 'Thread · 点击开/关侧栏；右上角 × 取消绑定（尚未开始运行）',
+      clear: { action: 'off', label: '取消绑定「云服务端数据性能优化」' },
+    });
+    expect(view.submenu?.items).toEqual([
+      { action: 'bind', key: 'cloud-data-perf', label: '云服务端数据性能优化', hint: '已绑定', selected: true, disabled: true },
+      { action: 'off', label: '取消绑定「云服务端数据性能优化」' },
+      { action: 'new', label: '＋ 新建 Thread…', hint: '先取消当前绑定', disabled: true },
+    ]);
+    const off = (await panel.handler.action({ action: 'off' })) as PluginPanelActionResult;
+    expect(off.message).toContain('已取消绑定 Thread「云服务端数据性能优化」');
+    expect(off.openPanel).toBe(false);
+    expect(panel.binding()).toBeUndefined();
+    // 解绑后标签消失、二级菜单回到可选列表，可以重新选别的 Thread
+    const after = normalizePluginPanelView(await panel.handler.view({ role: 'default' }))!;
+    expect(after.tag).toBeUndefined();
+    expect(after.submenu?.items?.[0]).toMatchObject({ action: 'bind', key: 'cloud-data-perf' });
   });
 
   it('record 按原路径打开选中的一条记录；已绑定的会话不能退出或换 Thread', async () => {
@@ -738,5 +781,68 @@ describe('thread plugin setup', () => {
     else process.env.MICA_HOME = envBefore.MICA_HOME;
     if (envBefore.MICA_SESSION_SERVICE_URL !== undefined)
       process.env.MICA_SESSION_SERVICE_URL = envBefore.MICA_SESSION_SERVICE_URL;
+  });
+
+  it('尚未跑过一轮时 /thread off 可以取消绑定（会话里还没有任何消息）', async () => {
+    const dir = home();
+    seed(dir);
+    const envBefore = {
+      MICA_HOME: process.env.MICA_HOME,
+      MICA_SESSION_SERVICE_URL: process.env.MICA_SESSION_SERVICE_URL,
+    };
+    process.env.MICA_HOME = dir;
+    delete process.env.MICA_SESSION_SERVICE_URL;
+    try {
+      const owner = {};
+      const saved = new Map<object, unknown>();
+      const commands = new Map<
+        string,
+        { handler: (command: unknown, args: string) => Promise<unknown> }
+      >();
+      const shown: string[] = [];
+      const ctx = {
+        pluginId: 'thread',
+        paths: { home: dir, config: dir, plugins: join(dir, 'plugins') },
+        skills: { register: () => ({ skipped: [], dispose: vi.fn() }) },
+        sessionState: {
+          get: (who?: unknown) => saved.get((who as object) ?? owner),
+          set: (value: unknown, who?: unknown) => saved.set((who as object) ?? owner, value),
+          clear: (who?: unknown) => saved.delete((who as object) ?? owner),
+        },
+        session: {
+          captureOwner: () => owner,
+          describe: () => ({ id: '20261219T011500Z-abc123' }),
+          // 这条会话还没跑过一轮：没有任何已提交的消息。
+          messages: () => [],
+        },
+        tools: { register: () => ({ dispose: () => {} }) },
+        commands: {
+          register: (definition: { name: string; handler: (command: unknown, args: string) => Promise<unknown> }) => {
+            commands.set(definition.name, definition);
+            return { dispose: () => {} };
+          },
+        },
+        hooks: { on: () => ({ dispose: () => {} }) },
+        prompt: { section: () => ({ dispose: () => {} }) },
+        ui: { showMessage: (message: string) => shown.push(message) },
+        logger: { info: () => {}, warn: () => {}, error: () => {} },
+        onDispose: () => {},
+      } as never;
+      setup(ctx);
+      const handler = commands.get('thread')!.handler;
+
+      await handler({}, '云服务端数据性能优化');
+      expect(shown.at(-1)).toContain('已进入 Thread：云服务端数据性能优化');
+      expect(restoreBinding(saved.get(owner))?.threadId).toBe('cloud-data-perf');
+
+      await handler({}, 'off');
+      expect(shown.at(-1)).toContain('已取消绑定 Thread「云服务端数据性能优化」');
+      expect(restoreBinding(saved.get(owner))).toBeUndefined();
+    } finally {
+      if (envBefore.MICA_HOME === undefined) delete process.env.MICA_HOME;
+      else process.env.MICA_HOME = envBefore.MICA_HOME;
+      if (envBefore.MICA_SESSION_SERVICE_URL === undefined) delete process.env.MICA_SESSION_SERVICE_URL;
+      else process.env.MICA_SESSION_SERVICE_URL = envBefore.MICA_SESSION_SERVICE_URL;
+    }
   });
 });

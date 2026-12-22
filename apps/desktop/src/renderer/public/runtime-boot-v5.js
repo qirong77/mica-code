@@ -5,6 +5,9 @@
   var params = new URLSearchParams(location.search)
   var machineId = (params.get('remoteMachine') || '').trim()
   var runtimeBase = machineId ? '/remote-runtime/' + encodeURIComponent(machineId) : ''
+  // 分享视图是访客页面：运行时的界面状态（workspace / drafts…）只属于分享者自己的窗口，
+  // 不提前取回，也不在页面里使用（见 renderer 的 ui-state.js）。
+  var sharePage = location.pathname === '/share' || location.pathname.indexOf('/share/') === 0
   // 即使主模块还没加载，失败也立即被接住；由 transport 原样处理状态和异常。
   function fetchEarly(url, options) {
     const controller = new AbortController()
@@ -56,8 +59,10 @@
     }
   }
   window.__micaRuntimeBootV5 = {
-    env: fetchEarly(runtimeBase + '/api/env', { cache: 'no-store' }),
-    uiState: fetchEarly(runtimeBase + '/api/invoke', {
+    env: fetchEarly(runtimeBase + '/api/env', { cache: 'no-store' })
+  }
+  if (!sharePage) {
+    window.__micaRuntimeBootV5.uiState = fetchEarly(runtimeBase + '/api/invoke', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({

@@ -845,6 +845,49 @@ html[data-appearance='light']
   white-space: nowrap;
 }
 
+/* 标签右上角的 ×：平时藏着，悬停/聚焦标签时才露出（触屏没有 hover，常驻显示）。
+   只出现在「还没生效、可以取消」的选择上（插件标签的 `tag.clear`、待生效的角色覆盖）；
+   已经生效的选择不画这枚 ×，标签保持原来的「点开面板/选择器」语义。 */
+.main-chat .composer-tag-wrap {
+  position: relative;
+  flex: none;
+}
+.main-chat .composer-tag-clear {
+  position: absolute;
+  top: -7px;
+  right: -7px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 1px solid var(--color-line);
+  border-radius: 999px;
+  background: var(--color-panel-hi);
+  color: var(--color-fg-muted);
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--motion-fast) ease;
+}
+.main-chat .composer-tag-wrap:hover .composer-tag-clear,
+.main-chat .composer-tag-wrap:focus-within .composer-tag-clear {
+  opacity: 1;
+  pointer-events: auto;
+}
+.main-chat .composer-tag-clear:hover {
+  color: var(--color-danger);
+  border-color: var(--color-danger);
+}
+@media (hover: none) {
+  .main-chat .composer-tag-clear {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
 .main-chat .composer-role-option { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
 .main-chat .composer-role-option small { overflow: hidden; color: var(--color-fg-muted); text-overflow: ellipsis; white-space: nowrap; }
 
@@ -2282,17 +2325,6 @@ html[data-appearance='light']
   font-size: 12.5px;
 }
 
-.main-chat .chat-thinking-caret {
-  display: block;
-  width: 26px;
-  height: 2px;
-  margin-top: 6px;
-  border-radius: 2px;
-  background: linear-gradient(90deg, transparent, var(--color-teal), transparent);
-  background-size: 200% 100%;
-  animation: chat-thinking-sheen 1.5s linear infinite;
-}
-
 .main-chat .chat-thinking-tools {
   margin-top: 6px;
   color: var(--color-fg-faint);
@@ -2937,15 +2969,6 @@ html[data-appearance='light'] .main-chat .chat-thinking[data-collapsed] {
   }
 }
 
-@keyframes chat-thinking-sheen {
-  0% {
-    background-position: 200% 0;
-  }
-  100% {
-    background-position: -200% 0;
-  }
-}
-
 @keyframes chat-plan-flow {
   0% {
     background-position: 200% 0;
@@ -2967,7 +2990,6 @@ html[data-appearance='light'] .main-chat .chat-thinking[data-collapsed] {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .main-chat .chat-thinking-caret,
   .main-chat .chat-thinking[data-state='running'] .chat-thinking-head::before {
     animation: none;
   }

@@ -402,27 +402,36 @@ async function cloudSessionRows(client = cloudSessionClient()) {
   const rows = await readCloudPages(client.list, 'sessions')
   if (lastDirectoryRows === rows) return cloudList.rows
   lastDirectoryRows = rows
-  return [...new Map(rows.map((row) => [row.id, row])).values()].map((row) => ({
-    id: row.id,
-    title: row.title ?? null,
-    cwd: row.cwd ?? null,
-    ...(row.parentSessionId ? { parentSessionId: row.parentSessionId } : {}),
-    ...(row.forkedFromSessionId ? { forkedFromSessionId: row.forkedFromSessionId } : {}),
-    ...(row.originMachineId ? { originMachineId: row.originMachineId } : {}),
-    ...(row.originMachineName ? { originMachineName: row.originMachineName } : {}),
-    updatedAtMs: timestampMs(row.updatedAt),
-    createdAtMs: timestampMs(row.createdAt),
-    turnState: normalizedTurnState(row.turnState),
-    model: row.model ?? null,
-    // 服务端按「有人持着未过期的租约」给出的 running：这就是本地模式下
-    // `scanMeta` 探到的那件事（另一条会话正在被某个进程写），侧栏据此点亮呼吸灯。
-    // 子会话跑在派发它的宿主之外的独立进程里，桌面端从来收不到它的 turn 事件，
-    // 缺了这一项侧栏就没有任何依据把它画成「正在跑」。
-    ...(row.running === true ? { remoteRunning: true } : {}),
-    // 服务端同一次活租约投影里给出的「这一轮在等用户选」：侧栏据此把那一行换成
-    // 强调色圆点 / 「在等你选」，与本地模式 scanMeta 的 awaiting 同义。
-    ...(row.running === true && row.awaiting === true ? { awaiting: true } : {})
-  }))
+  return [...new Map(rows.map((row) => [row.id, row])).values()].map((row) => {
+    // 子代理派生出来的子会话（没有 forkedFromSessionId 的 parentSessionId 行）：
+    // 它由模型派发、不是用户自己发起的，侧栏只保留「正在跑」和「报错了」两盏灯。
+    const subagent = Boolean(row.parentSessionId) && !row.forkedFromSessionId
+    return {
+      id: row.id,
+      title: row.title ?? null,
+      cwd: row.cwd ?? null,
+      ...(row.parentSessionId ? { parentSessionId: row.parentSessionId } : {}),
+      ...(row.forkedFromSessionId ? { forkedFromSessionId: row.forkedFromSessionId } : {}),
+      ...(row.originMachineId ? { originMachineId: row.originMachineId } : {}),
+      ...(row.originMachineName ? { originMachineName: row.originMachineName } : {}),
+      updatedAtMs: timestampMs(row.updatedAt),
+      createdAtMs: timestampMs(row.createdAt),
+      turnState: normalizedTurnState(row.turnState),
+      model: row.model ?? null,
+      // 服务端按「有人持着未过期的租约」给出的 running：这就是本地模式下
+      // `scanMeta` 探到的那件事（另一条会话正在被某个进程写），侧栏据此点亮呼吸灯。
+      // 子会话跑在派发它的宿主之外的独立进程里，桌面端从来收不到它的 turn 事件，
+      // 缺了这一项侧栏就没有任何依据把它画成「正在跑」。
+      ...(row.running === true ? { remoteRunning: true } : {}),
+      // 服务端同一次活租约投影里给出的「这一轮在等用户选」：侧栏据此把那一行换成
+      // 强调色圆点 / 「在等你选」，与本地模式 scanMeta 的 awaiting 同义。
+      ...(row.running === true && row.awaiting === true ? { awaiting: true } : {}),
+      // 子代理这一轮以报错收尾：和本地模式 `scanMeta` 的 interrupted 同一个含义——侧栏
+      // 亮红点，点开会话确认后消失（dismissSessionInterruptions）。普通会话仍按原样：
+      // 云端不给它们补 interrupted，错误只经桌面宿主那条通知亮到被读掉。
+      ...(subagent && normalizedTurnState(row.turnState) === 'error' ? { interrupted: true } : {})
+    }
+  })
 }
 
 /**

@@ -16,7 +16,21 @@ import { childGroups } from './session-projects'
  * 见 `GET /v1/sessions`），桌面端投影成这个字段——派生会话（子代理）跑在别的进程里，
  * 界面永远收不到它的轮次事件，少了这一条那一行就没有任何依据画成「正在跑」。
  */
-export function liveSessionRowState({ notificationState, interrupted, remoteRunning, awaiting }) {
+/**
+ * 是不是子代理派生出来的子会话：会话快照里 `parentSessionId` 非空、又不是消息节点
+ * Fork 出来的（Fork 是用户自己点的，按普通会话对待）。
+ */
+export function isSubagentSession(session) {
+  return Boolean(session?.parentSessionId) && !session?.forkedFromSessionId
+}
+
+export function liveSessionRowState({
+  notificationState,
+  interrupted,
+  remoteRunning,
+  awaiting,
+  subagent = false
+}) {
   // 「在等你做选择」排在最前：它是唯一一个「卡住了、只有你动手才会继续」的状态，比
   // 「正在跑」更该让用户点进去。它由宿主按「有标记 + 还在跑 + 有人持租约」判定，
   // 所以不会是一个已经没有人等的问题（见 host/stats.js 的 scanMeta）。
@@ -25,6 +39,9 @@ export function liveSessionRowState({ notificationState, interrupted, remoteRunn
   if (remoteRunning) return 'running'
   if (notificationState?.unread && notificationState?.lastType === 'turn.error') return 'error'
   if (interrupted) return 'error'
+  // 子代理是模型派出去的，不是用户自己发起的：跑完之后亮未读 / 短闪对用户没有意义。
+  // 那一行只回答两件事——还在跑（上面的绿点）和报了错（上面的红点）。
+  if (subagent) return null
   if (notificationState?.unread) return 'unread'
   return null
 }

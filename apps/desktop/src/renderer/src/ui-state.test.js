@@ -16,6 +16,7 @@ const windowListeners = new Map()
 let getSnapshot = async () => ({})
 
 globalThis.window = {
+  location: { pathname: '/' },
   addEventListener: (name, handler) => windowListeners.set(name, handler),
   removeEventListener: (name, handler) => {
     if (windowListeners.get(name) === handler) windowListeners.delete(name)
@@ -89,6 +90,25 @@ describe('ui-state 回声认领', () => {
     // 计数已被消耗：再一次同样的广播就是真的外部改动了
     broadcast({ drafts: { a: 'b' } })
     expect(uiStateKeys().drafts).toEqual({ a: 'b' })
+  })
+
+  it('分享视图的界面状态只留在本页内存里，不写回运行时', async () => {
+    const calls = []
+    const original = window.mica.uiState.patch
+    window.mica.uiState.patch = async (patch) => {
+      calls.push(patch)
+      return original(patch)
+    }
+    window.location.pathname = '/share'
+    try {
+      setUiState('share-view-only', { activeId: 'shared-node' })
+      await flushUiState()
+      expect(calls).toEqual([])
+      expect(uiStateKeys()['share-view-only']).toEqual({ activeId: 'shared-node' })
+    } finally {
+      window.location.pathname = '/'
+      window.mica.uiState.patch = original
+    }
   })
 })
 
