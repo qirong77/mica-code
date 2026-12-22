@@ -13,7 +13,7 @@ import {
 } from './subagentProcess.js';
 import { buildSubagentIssuePrompt } from './issue.js';
 import type { SubagentTranscript, SubagentTurn } from './transcript.js';
-import { clip } from './views.js';
+import { clip, taskHeadline } from './views.js';
 
 /**
  * 进程已经退出的条目最多留几条。
@@ -560,9 +560,10 @@ export class SubagentRegistry {
     } finally {
       input.signal?.removeEventListener('abort', cancelSend);
     }
-    // 子会话的落盘标题由它自己的宿主维护：不主动改，侧栏就按第一条消息派生，
-    // 而 issue 包装的第一行是 `<context>`。放在第一句话投出去之后：改名会让宿主
-    // 立刻建一条空会话，万一这句话没投出去，盘上就多一条没人认领的空壳。
+    // 子会话的落盘标题由它自己的宿主维护：不主动改，侧栏就按第一条消息整段派生
+    // （信封虽然以任务正文开头，派生的标题仍会把后面几行一起截进来）。放在第一句话
+    // 投出去之后：改名会让宿主立刻建一条空会话，万一这句话没投出去，盘上就多一条
+    // 没人认领的空壳。
     // 改名只是显示层的事，失败不该让派活失败。
     try {
       await process_.rename(entry.title);
@@ -814,13 +815,7 @@ export function waitSatisfied(
 }
 
 export function firstLine(text: string): string {
-  return clip(
-    text
-      .split('\n')
-      .map((line) => line.trim())
-      .find(Boolean) || '子会话',
-    60,
-  );
+  return clip(taskHeadline(text) || '子会话', 60);
 }
 
 export type { SubagentTurn };

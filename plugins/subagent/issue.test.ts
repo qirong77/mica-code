@@ -19,19 +19,42 @@ function processFor(id: string) {
 }
 
 describe('subagent issue prompt', () => {
-  it('wraps the first task with readable parent context', () => {
+  it('tags the whole envelope and ends with the receipt tags', () => {
     expect(
       buildSubagentIssuePrompt({ parentId: 'parent-a', parentTitle: '需求开发', task: '  做 X  ' }),
     ).toBe([
-      '<context>',
-      '父会话：需求开发',
-      '父会话 ID：parent-a',
-      '</context>',
       '<task>',
       '做 X',
       '</task>',
       '',
-      '这是父会话派发给你的一个 issue。请围绕 <task> 执行，完成后汇报结果、改动和实际验证情况。',
+      '<context>',
+      '<parent-title>需求开发</parent-title>',
+      '<parent-id>parent-a</parent-id>',
+      '</context>',
+      '',
+      '<instructions>',
+      '这是父会话派发给你的一个 issue。请围绕 <task> 执行；信息不足或被阻塞时不要猜，把缺什么写进 <remaining>。',
+      '完成后最后一条消息用下面四个标签收尾（父会话按它们取回执）：',
+      '<conclusion>…</conclusion>',
+      '<changes>…</changes>',
+      '<verification>…</verification>',
+      '<remaining>…（没有就写「无」）</remaining>',
+      '</instructions>',
+    ].join('\n'));
+  });
+
+  it('drops the parent id line when the parent session is not persisted', () => {
+    const prompt = buildSubagentIssuePrompt({ parentId: null, parentTitle: '临时会话', task: '做 Y' });
+    expect(prompt.startsWith('<task>\n做 Y\n</task>\n')).toBe(true);
+    expect(prompt).not.toContain('未落盘');
+    expect(prompt).not.toContain('<parent-id>');
+    expect(prompt).toContain('<parent-title>临时会话</parent-title>');
+    // 回执模板是四个标签：`renderCollect` 按这些标签取字段。
+    expect(prompt).toContain([
+      '<conclusion>…</conclusion>',
+      '<changes>…</changes>',
+      '<verification>…</verification>',
+      '<remaining>…（没有就写「无」）</remaining>',
     ].join('\n'));
   });
 
@@ -52,9 +75,9 @@ describe('subagent issue prompt', () => {
     const b = await parent.spawn({ prompt: '任务 X', title: 'B' });
     expect(b.ok).toBe(true);
     expect(start.mock.calls[0]?.[0]).toMatchObject({ parentSessionId: 'session-a' });
-    expect(child.send).toHaveBeenCalledWith(expect.stringContaining('父会话 ID：session-a'));
+    expect(child.send).toHaveBeenCalledWith(expect.stringContaining('<parent-id>session-a</parent-id>'));
     // 侧栏读的是子会话自己的落盘标题：派活时给的名字要写进它，而不是留给
-    // `derive` 把 `<context>` 那一行当标题。
+    // `derive` 按第一条消息整段截出来的标题。
     expect(child.rename).toHaveBeenCalledWith('B');
 
     current = { id: 'session-b', cwd: '/tmp', title: 'B', role: 'default' };
@@ -67,7 +90,7 @@ describe('subagent issue prompt', () => {
     const c = await childRegistry.spawn({ prompt: '任务 Y', title: 'C' });
     expect(c.ok).toBe(true);
     expect(start.mock.calls[1]?.[0]).toMatchObject({ parentSessionId: 'session-b' });
-    expect(grandchild.send).toHaveBeenCalledWith(expect.stringContaining('父会话 ID：session-b'));
+    expect(grandchild.send).toHaveBeenCalledWith(expect.stringContaining('<parent-id>session-b</parent-id>'));
     await parent.closeAll();
     await childRegistry.closeAll();
   });

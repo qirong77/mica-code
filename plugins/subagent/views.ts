@@ -37,11 +37,58 @@ export function clip(text: string, limit: number): string {
   return value.length <= limit ? value : `${value.slice(0, limit)}…`;
 }
 
-/** 单行化：索引与命中行都只占一行，换行会把它们撑成一段。 */
-function oneLine(text: string): string {
+/** 单行化：索引、命中行与工具标签都只占一行，换行会把它们撑成一段。 */
+export function oneLine(text: string): string {
   return String(text ?? '')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+/**
+ * 从任务文本里抽一个可读的短标题：有 `<goal>` 取它的内容，否则取第一行并剥掉
+ * Markdown 标题符与「目标：」前缀。
+ *
+ * 派活模板是一组标签，直接截第一行会把 `<goal>` 带进侧栏标题和界面标签；
+ * 缺省 `title` 的兜底标题与工具显示文本都走它。没按标签写的（旧写法、用户手写）
+ * 仍按第一行兜底。
+ */
+export function taskHeadline(text: string): string {
+  const raw = String(text ?? '');
+  const goal = raw.match(/<goal>([\s\S]*?)<\/goal>/i)?.[1];
+  const line = (goal?.trim() ? goal : raw)
+    .split('\n')
+    .map((part) => part.trim())
+    .find(Boolean);
+  if (!line) return '';
+  const flat = oneLine(line);
+  const stripped = flat
+    .replace(/^#{1,6}\s*/, '')
+    .replace(/^(?:目标|goal)\s*[:：]\s*/i, '')
+    .trim();
+  return stripped || flat;
+}
+
+/**
+ * 子会话按信封的回执格式写的四个标签 `<conclusion>` / `<changes>` / `<verification>` /
+ * `<remaining>` → 收尾视图的一行「结论：… · 改动：… · 验证：… · 遗留：…」。
+ *
+ * 只认最后一次出现的标签，字段顺序固定；一个都没写返回空串（走旧的「最后 4 行」兜底）。
+ */
+function receiptSummary(text: string): string {
+  const pick = (tag: string): string => {
+    const matches = [...text.matchAll(new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`, 'gi'))];
+    return oneLine(matches.at(-1)?.[1] ?? '');
+  };
+  const fields: [string, string][] = [
+    ['结论', pick('conclusion')],
+    ['改动', pick('changes')],
+    ['验证', pick('verification')],
+    ['遗留', pick('remaining')],
+  ];
+  return fields
+    .filter(([, value]) => value)
+    .map(([label, value]) => `${label}：${value}`)
+    .join(' · ');
 }
 
 function clampInt(value: number, min: number, max: number): number {
@@ -388,13 +435,19 @@ export function renderCollect(entries: readonly SubagentEntry[], options: { now?
     lines.push(
       `最后一轮：${latest.status} · ${duration(latest)} · 结束于 ${sinceLabel(latest.finishedAt ?? 0, now)}`,
     );
-    const conclusion = latest.text
-      .split('\n')
-      .map((line) => line.trim())
-      .filter(Boolean)
-      .slice(-4)
-      .join(' ');
-    if (conclusion) lines.push(`结论：${clip(conclusion, 400)}`);
+    const receipt = receiptSummary(latest.text);
+    if (receipt) {
+      lines.push(clip(receipt, 400));
+    } else {
+      // 没按回执标签写的：退回「最后 4 个非空行」，已经带「结论：」前缀的不再叠一层。
+      const tail = latest.text
+        .split('\n')
+        .map((line) => line.trim())
+        .filter(Boolean)
+        .slice(-4)
+        .join(' ');
+      if (tail) lines.push(clip(/^结论\s*[:：]/.test(tail) ? tail : `结论：${tail}`, 400));
+    }
     if (latest.error) lines.push(`错误：${clip(latest.error, 300)}`);
     const failed = latest.tools.filter((tool) => tool.status === 'error');
     if (failed.length) {

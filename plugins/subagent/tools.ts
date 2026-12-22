@@ -14,6 +14,7 @@ import {
   renderTranscript,
   renderTurnIndex,
   sinceLabel,
+  taskHeadline,
   viewSource,
   type TranscriptSource,
 } from './views.js';
@@ -111,7 +112,7 @@ export class SubagentDriveTool extends MicaTool {
           prompt: {
             type: 'string',
             description:
-              '交给它的话：目标、边界、验证方式都要写清楚。新建时必填（就是第一件事）；给 session_id 时可省（只接管不派活）。',
+              '交给它的话：按 `<goal>` / `<boundary>` / `<clues>` / `<acceptance>` 四个标签写清楚。新建时必填（就是第一件事）；给 session_id 时可省（只接管不派活）。',
           },
           session_id: { type: 'string', description: '目标会话的 id（可只给唯一前缀）。省略则新建一条；接管不到当前会话自己。' },
           title: {
@@ -174,13 +175,8 @@ export class SubagentDriveTool extends MicaTool {
       `目录：${entry.cwd}`,
       ...(entry.model ? [`模型：${entry.model}`] : []),
       '',
-      '第一句话已经投出去了，它正在跑。接下来：',
-      '· `subagent_wait` 等它这一轮结束（推荐，别用 sleep 忙等）',
-      '· `subagent_inspect` 看它现在说到哪了、调了哪些工具',
-      '· 跑完用 `subagent_stop({ action: "close" })` 收掉进程（不收也会一直待着，像正常会话一样）',
-      '',
-      '它每一轮结束、卡住、进程退出都会记成一条动态，你下一轮开工时自动看到——不必反复轮询。',
-      '它已经出现在会话列表里（挂在当前会话下面）；用 `title` 可以给它起个好认的名字。',
+      '第一句话已经投出去了，它正在跑。用 `subagent_wait` 等它这一轮结束（别用 sleep 忙等），`subagent_inspect` 看进度，跑完用 `subagent_stop({ action: "close" })` 收掉进程（不收也会一直待着，像正常会话一样）。',
+      '它已经出现在会话列表里（挂在当前会话下面）；每一轮结束、卡住、进程退出都会记成一条动态，下一轮自动看到，不必反复轮询。',
     ].join('\n');
   }
 
@@ -214,7 +210,8 @@ export class SubagentDriveTool extends MicaTool {
 
   onToolUseDisplayText(input: Record<string, unknown>): string {
     if (input.session_id) return `subagent drive ${clip(String(input.session_id), 10)}`;
-    return `subagent drive ${clip(String(input.title ?? input.prompt ?? ''), 40)}`;
+    const label = taskHeadline(input.title ? String(input.title) : String(input.prompt ?? ''));
+    return `subagent drive ${clip(label || '新会话', 40)}`;
   }
 }
 

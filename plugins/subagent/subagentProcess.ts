@@ -362,7 +362,7 @@ export class SubagentProcess {
    *
    * 持久化会话归它自己的宿主写：父进程这边记的 `entry.title` 只影响 `subagent_inspect`，
    * 侧栏与列表读的是子会话的落盘标题。不改的话，它按第一条消息派生，而 issue 包装
-   * 的第一行是 `<context>`——侧栏上就是「<context> 父会话：…」。
+   * 的第一行是 `<task>`，接着是整段任务——侧栏上就是「<task> <goal>…」这样的截断。
    */
   async rename(title: string): Promise<void> {
     if (this.closed) throw new Error('子会话已关闭');

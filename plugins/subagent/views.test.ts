@@ -8,6 +8,7 @@ import {
   renderTranscript,
   renderTurnIndex,
   sinceLabel,
+  taskHeadline,
 } from './views.js';
 
 const turnStarted = (id = 't1') => ({ method: 'turn/started', params: { turn: { id } } });
@@ -280,6 +281,26 @@ describe('sinceLabel', () => {
 });
 
 describe('renderCollect', () => {
+  it('renders the tagged receipt as one labelled conclusion line', () => {
+    const transcript = new SubagentTranscript();
+    completeTurn(
+      transcript,
+      '做 X',
+      '过程说明。\n<conclusion>做完了</conclusion>\n<changes>a.ts</changes>\n<verification>bun test 通过</verification>\n<remaining>无</remaining>',
+    );
+    const text = renderCollect([entryFor(transcript)]);
+    expect(text).toContain('结论：做完了 · 改动：a.ts · 验证：bun test 通过 · 遗留：无');
+    expect(text).not.toContain('<conclusion>');
+  });
+
+  it('falls back to the last four lines without doubling an explicit 结论 label', () => {
+    const transcript = new SubagentTranscript();
+    completeTurn(transcript, '做 X', '正文很长的一段过程说明。\n结论：做完了\n改动：a.ts\n验证：bun test 通过\n遗留：无');
+    const text = renderCollect([entryFor(transcript)]);
+    expect(text).toContain('结论：做完了 改动：a.ts 验证：bun test 通过 遗留：无');
+    expect(text).not.toContain('结论：结论：');
+  });
+
   it('gives one block per child with its conclusion and failed tools', () => {
     const first = new SubagentTranscript();
     first.recordUserInput('跑测试');
@@ -301,5 +322,15 @@ describe('renderCollect', () => {
 
   it('says how to get started when nothing is running', () => {
     expect(renderCollect([])).toContain('subagent_drive');
+  });
+});
+
+describe('taskHeadline', () => {
+  it('reads the goal tag, or falls back to a cleaned first line', () => {
+    expect(taskHeadline('<goal>修复登录超时</goal>\n<boundary>只改 desktop</boundary>')).toBe('修复登录超时');
+    expect(taskHeadline('目标：修复登录超时\n边界：只改 desktop')).toBe('修复登录超时');
+    expect(taskHeadline('# Review 改动')).toBe('Review 改动');
+    expect(taskHeadline('\n\n  第一行  \n第二行')).toBe('第一行');
+    expect(taskHeadline('')).toBe('');
   });
 });

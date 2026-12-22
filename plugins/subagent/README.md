@@ -18,8 +18,12 @@
 
 并发、迭代轮数、token 与嵌套层数都不设上限（每个子会话都是完整进程，资源开销自己判断）。
 
-派发的第一句话会自动变成一个 issue 信封，带上父会话标题 / ID 与 `<task>` 内容；B 再派 C
-时会重新生成 B → C 的上下文。接管与追加也走同一个 `drive`：传 `session_id` 就认**会话 ID**
+派发的第一句话会自动变成一个全标签的 issue 信封：`<task>`（父会话按 `<goal>` / `<boundary>` /
+`<clues>` / `<acceptance>` 写）、`<context>`（`<parent-title>` / `<parent-id>`）与
+`<instructions>`（回执格式：`<conclusion>` / `<changes>` / `<verification>` / `<remaining>`）。
+`subagent_inspect({ full: true })` 的「结论」按这四个回执标签渲染成一行（没按标签写的退回
+最后 4 个非空行），按模板收尾的子会话能被一屏收拢；B 再派 C 时会重新生成 B → C 的上下文。
+接管与追加也走同一个 `drive`：传 `session_id` 就认**会话 ID**
 （不限于本进程派生的），之后 inspect / wait / stop 与派生出来的那条完全一样用——同一个会话
 只有一种操作方式，没有「派生一套工具 + 通用控制另一套工具」。
 
@@ -87,8 +91,8 @@
 - 多个子会话同时改同一个仓库等于没人在管：写代码的活一次只派一个，`cwd` 写到具体目录。
 - 角色和模型默认继承父会话当前值。模型按「`subagent_drive` 的 `model` 参数 → 插件设置里的
   「子会话默认模型」→ 父会话当前 provider/model」取值；结果已是完整 `provider/model` 时不再重复加前缀。迭代与 token 不设参数，也不设上限。
-- 子会话的落盘标题就是 `subagent_drive` 传的 `title`（缺省取任务第一行）：派活时顺手改名，
-  侧栏才不会显示成 `<context>` 那一行。
+- 子会话的落盘标题就是 `subagent_drive` 传的 `title`（缺省取 `<goal>`，没有再取任务第一行并
+  剥掉 `#` 与「目标：」前缀）：派活时顺手改名；改名失败时侧栏显示的是任务开头，而不是标签名。
 - 会话级 MCP 配置随委派继承，子进程是纯 headless 宿主，不继承桌面插件宿主能力。
 
 架构与实现细节见 `registry.ts`（登记表、事件、看门狗）、`subagentProcess.ts`（进程与协议）、
