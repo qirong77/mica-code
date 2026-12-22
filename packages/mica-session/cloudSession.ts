@@ -650,19 +650,51 @@ export class CloudSessionClient {
   async checkpoint(id: string, body: Json): Promise<number> {
     const path = `${this.session(id)}/checkpoint?ack=revision`;
     const idempotent = typeof body.idempotencyKey === 'string' && !!body.idempotencyKey.trim();
-    const { revision } = await this.request<{ revision: number }>(
-      path,
-      body,
+    try {
+      const { revision } = await this.request<{ revision: number }>(
+        path,
+        body,
+        false,
+        'POST',
+        {
+          retryWrites: idempotent,
+          replayAck: idempotent,
+          retryDelaysMs: [CHECKPOINT_REPLAY_DELAY_MS],
+          timeoutMs: CHECKPOINT_TIMEOUT_MS,
+        },
+      );
+      return checkedRevision(revision);
+    } catch (error) {
+      // The request path already performs one idempotent replay. If both ACKs
+      // are lost, ask the service for the durable receipt before declaring the
+      // checkpoint unknown. This is read-only and cannot duplicate the write.
+      const key = typeof body.idempotencyKey === 'string' ? body.idempotencyKey.trim() : '';
+      if (idempotent && key && isNetworkFailure(error)) {
+        const receipt = await this.checkpointReceipt(id, key).catch(() => null);
+        if (receipt) {
+          cloudLog.warn('checkpoint-ack-reconciled', {
+            sessionId: id,
+            idempotencyKey: shortLeaseId(key),
+            revision: receipt.revision,
+            trace: error instanceof CloudSessionError ? error.trace : undefined,
+          });
+          return checkedRevision(receipt.revision);
+        }
+      }
+      throw error;
+    }
+  }
+  async checkpointReceipt(id: string, idempotencyKey: string): Promise<{ revision: number; createdAt: number } | null> {
+    return this.request<{ revision: number; createdAt: number } | null>(
+      `${this.session(id)}/checkpoint-receipt?idempotencyKey=${encodeURIComponent(idempotencyKey)}`,
+      undefined,
       false,
-      'POST',
-      {
-        retryWrites: idempotent,
-        replayAck: idempotent,
-        retryDelaysMs: [CHECKPOINT_REPLAY_DELAY_MS],
-        timeoutMs: CHECKPOINT_TIMEOUT_MS,
-      },
+      'GET',
+      { retryDelaysMs: [], timeoutMs: 5_000 },
     );
-    return checkedRevision(revision);
+  }
+  async diagnostics(id: string): Promise<Record<string, unknown>> {
+    return this.request<Record<string, unknown>>(`${this.session(id)}/diagnostics`);
   }
   async compactToolResults(
     id: string,
@@ -981,6 +1013,14 @@ export class CloudSessionStore implements SessionStoreLike {
   private readonly pending = new Map<string, Staged>();
   private readonly flushing = new Map<string, Promise<void>>();
   private readonly reads = new Map<string, Promise<PersistedSession | null>>();
+  /**
+   * A detail read is a snapshot taken at an earlier point in time.  A
+   * checkpoint can advance `entries` while that read is still decoding a large
+   * response.  Keep a per-session generation so a late response can never
+   * move the in-memory baseline backwards (the old code only had single-flight
+   * dedupe, which does not protect against a read that started before a write).
+   */
+  private readonly readGenerations = new Map<string, number>();
   private readonly leases = new Map<string, CloudTurnLease>();
   private readonly acquiring = new Set<string>();
   private readonly discarded = new Set<string>();
@@ -1016,13 +1056,20 @@ export class CloudSessionStore implements SessionStoreLike {
   }
 
   private async readUncached(id: string): Promise<PersistedSession | null> {
+    const readGeneration = (this.readGenerations.get(id) ?? 0) + 1;
+    this.readGenerations.set(id, readGeneration);
     let detail: unknown;
     try {
       detail = await this.client.detail(id);
     } catch (error) {
       if (!(error instanceof CloudSessionError) || error.status !== 404 || error.code !== 'not_found') throw error;
-      this.entries.delete(id);
-      this.summaries.delete(id);
+      // A 404 can also be a stale response from a request that started before
+      // a create/fork became visible.  Never erase a newer local baseline or a
+      // staged write just because an older read lost the race.
+      if (this.readGenerations.get(id) === readGeneration && !this.pending.has(id) && !this.leases.has(id)) {
+        this.entries.delete(id);
+        this.summaries.delete(id);
+      }
       return null;
     }
     const record = detail as {
@@ -1037,6 +1084,23 @@ export class CloudSessionStore implements SessionStoreLike {
     if (session.id !== id) throw new Error('Cloud session codec returned the wrong id');
     session.revision = revision;
     const digests = record.metadata === undefined ? null : metadataDigests(record.metadata);
+    const current = this.entries.get(id);
+    if (current && current.revision > revision) {
+      cloudLog.warn('stale-read-discarded', {
+        sessionId: id,
+        fetchedRevision: revision,
+        currentRevision: current.revision,
+        readGeneration,
+        currentGeneration: this.readGenerations.get(id),
+      });
+      // The caller must observe the same monotonic baseline as the store, not
+      // the stale decoded response it happened to await.
+      return current.session;
+    }
+    if (this.readGenerations.get(id) !== readGeneration) {
+      const latest = this.entries.get(id);
+      if (latest && latest.revision >= revision) return latest.session;
+    }
     this.entries.set(id, {
       session,
       revision,
@@ -1244,9 +1308,21 @@ export class CloudSessionStore implements SessionStoreLike {
     if (entry?.session && entry.revision === lease.revision && entry.usageCount === lease.usageCount)
       return entry.session;
     const session = await this.read(id);
+    if (this.leases.get(id) !== lease) throw new Error('Cloud refresh lease was replaced while reading');
     lease.assertHeld();
     if (!session) throw new Error(`Cloud session no longer exists: ${id}`);
-    lease.revision = session.revision;
+    const sessionRevision = checkedRevision(session.revision);
+    if (sessionRevision < (lease.revision ?? 0)) {
+      cloudLog.warn('stale-refresh-discarded', {
+        sessionId: id,
+        leaseRevision: lease.revision,
+        sessionRevision,
+      });
+      const current = this.entries.get(id)?.session;
+      if (current) return current;
+      throw new Error(`Cloud session read moved backwards: ${session.revision} < ${lease.revision}`);
+    }
+    lease.revision = sessionRevision;
     lease.usageCount = this.entries.get(id)?.usageCount ?? undefined;
     return session;
   }

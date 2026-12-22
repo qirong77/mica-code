@@ -4519,6 +4519,7 @@ export function ChatView({
   const turnRef = useRef(null)
   const activePromptRef = useRef({ prompt: '', clientMessageId: null })
   const lastEventSequenceRef = useRef(0)
+  const eventStreamStateRef = useRef({ current: null, retired: new Set() })
   const finishedRef = useRef(true)
   // 当前 turn 的开始时间戳（ref 形式，applyEvent 闭包里可读），
   // 用于 step_finish 时计算整轮耗时并在状态行展示（对齐 CLI completed <elapsed>）。
@@ -6359,7 +6360,7 @@ export function ChatView({
     // 事件流是广播给所有页面的，帧里带的是持有 run 的那个节点的 id：工作区只有一份，
     // 所以「本会话的 run」在所有页面里都是同一个 node id，认领它就是认领本节点。
     const currentRunKey = () => nodeIdRef.current
-    const offEvent = chat.onEvent(({ id, sequence, event }) => {
+    const offEvent = chat.onEvent(({ id, streamId, sequence, event }) => {
       // A maintenance action such as idle compaction can run in a temporary
       // host whose id differs from this tab's resident host.  Persisted session
       // projections are owned by sessionId, not by that transport id; otherwise
@@ -6367,14 +6368,26 @@ export function ChatView({
       if (id !== currentRunKey() && !ownsSessionProjectionUpdate(event, sessionIdRef.current))
         return
       const eventSequence = Number(sequence) || 0
-      // The sequence is monotonic for one host. A freshly spawned host starts
-      // at 1 again; treat that boundary as a new stream instead of dropping its
-      // first turn behind the previous host's watermark.
-      if (eventSequence === 1 && event?.type === 'step_start' && lastEventSequenceRef.current > 1) {
-        lastEventSequenceRef.current = 0
+      const currentRun = id === currentRunKey()
+      if (currentRun) {
+        // Host generations are authoritative for sequence resets. Older
+        // clients had to infer a restart from `step_start`; keep that fallback
+        // for old hosts but prefer the explicit stream id whenever present.
+        const streamState = eventStreamStateRef.current
+        if (streamId && streamState.retired.has(streamId)) return
+        if (streamId && streamState.current !== streamId) {
+          if (streamState.current) streamState.retired.add(streamState.current)
+          streamState.current = streamId
+          lastEventSequenceRef.current = 0
+        }
+        // The sequence is monotonic for one host. A freshly spawned host starts
+        // at 1 again; treat that boundary as a new stream for legacy hosts.
+        if (!streamId && eventSequence === 1 && event?.type === 'step_start' && lastEventSequenceRef.current > 1) {
+          lastEventSequenceRef.current = 0
+        }
+        if (eventSequence && eventSequence <= lastEventSequenceRef.current) return
+        if (eventSequence) lastEventSequenceRef.current = eventSequence
       }
-      if (eventSequence && eventSequence <= lastEventSequenceRef.current) return
-      if (eventSequence) lastEventSequenceRef.current = eventSequence
       if (event?.type === 'session_context_updated') {
         if (sessionIdRef.current && event.sessionID !== sessionIdRef.current) return
         setMeta((previous) => mergeSavedContext(previous, event.meta))
@@ -6556,6 +6569,7 @@ export function ChatView({
     prependScrollRef.current = null
     const generation = ++restoreGenerationRef.current
     lastEventSequenceRef.current = 0
+    eventStreamStateRef.current = { current: null, retired: new Set() }
     const controller = new AbortController()
     const request = { signal: controller.signal }
     restoringRef.current = false

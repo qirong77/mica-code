@@ -9,6 +9,8 @@ export interface ApplicationService {
     includeTurnTimings?: boolean,
     includeSystemPrompt?: boolean,
   ): Promise<Record<string, unknown>>;
+  checkpointReceipt(id: string, idempotencyKey: string): Promise<{ revision: number; createdAt: number } | null>;
+  sessionDiagnostics(id: string): Promise<Record<string, unknown>>;
   sessionHistory(id: string, revisionHint?: number): Promise<Record<string, unknown>>;
   sessionUsage(id: string): Promise<Record<string, unknown>>;
   searchSessions(query: { q?: string; limit?: number }): Promise<unknown>;
@@ -75,6 +77,15 @@ export function createApplicationService(repository: SessionRepository, objects:
     async sessionMeta(id, includeTurnTimings = false, includeSystemPrompt = false) {
       if (typeof repository.sessionMeta !== 'function') throw invalid('Session metadata is unavailable');
       return repository.sessionMeta(requireId(id), includeTurnTimings, includeSystemPrompt);
+    },
+    async checkpointReceipt(id, idempotencyKey) {
+      if (typeof repository.getCheckpointReceipt !== 'function') throw invalid('Checkpoint receipts are unavailable');
+      if (!idempotencyKey || idempotencyKey.length > 200) throw invalid('Invalid idempotency key');
+      return repository.getCheckpointReceipt(requireId(id), idempotencyKey);
+    },
+    async sessionDiagnostics(id) {
+      if (typeof repository.getSessionDiagnostics !== 'function') throw invalid('Session diagnostics are unavailable');
+      return repository.getSessionDiagnostics(requireId(id));
     },
     async sessionHistory(id, revisionHint) {
       if (typeof repository.sessionHistory !== 'function') throw invalid('Session history is unavailable');

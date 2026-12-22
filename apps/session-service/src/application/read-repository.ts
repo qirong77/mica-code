@@ -18,6 +18,8 @@ export interface SessionReadRepository {
     includeTurnTimings?: boolean,
     includeSystemPrompt?: boolean,
   ): Promise<ReturnType<Store['getSessionMeta']>>;
+  getCheckpointReceipt?(sessionId: string, idempotencyKey: string): Promise<ReturnType<Store['getCheckpointReceipt']>>;
+  getSessionDiagnostics?(sessionId: string): Promise<ReturnType<Store['getSessionDiagnostics']>>;
   getSessionContents(sessionId: string): Promise<ReturnType<Store['getSessionContents']>>;
   getSessionUsageContents(sessionId: string): Promise<ReturnType<Store['getSessionUsageContents']>>;
   getSessionHistoryContents(sessionId: string): Promise<ReturnType<Store['getSessionHistoryContents']>>;
@@ -54,6 +56,12 @@ export function localSessionReads(repo: Store): SessionReadRepository {
     },
     async getSessionMeta(sessionId, includeTurnTimings, includeSystemPrompt) {
       return repo.getSessionMeta(sessionId, includeTurnTimings, includeSystemPrompt);
+    },
+    async getCheckpointReceipt(sessionId, idempotencyKey) {
+      return repo.getCheckpointReceipt(sessionId, idempotencyKey);
+    },
+    async getSessionDiagnostics(sessionId) {
+      return repo.getSessionDiagnostics(sessionId);
     },
     async getSessionContents(sessionId) {
       return repo.getSessionContents(sessionId);

@@ -18,18 +18,18 @@ bun run apps/session-service/src/main.ts
 
 可配置环境变量：
 
-| 变量                         | 默认值      | 说明                                                                |
-| ---------------------------- | ----------- | ------------------------------------------------------------------- |
-| `DATA_ROOT`                  | `./data`    | 服务数据根目录                                                      |
-| `HOST`                       | `127.0.0.1` | 监听地址                                                            |
-| `PORT`                       | `8787`      | 监听端口                                                            |
-| `USER_ID`                    | `demo-user` | 当前进程服务的用户                                                  |
-| `MICA_SESSION_SERVICE_TOKEN` | 空          | 非空时要求 `Authorization: Bearer ...` 或 `x-session-service-token` |
-| `MAX_BODY_BYTES`             | 2097152     | JSON 请求上限                                                       |
-| `OBJECT_MAX_BODY_BYTES`      | 67108864    | 对象上传上限                                                        |
-| `MICA_SESSION_READ_WORKERS`  | min(CPU,2)  | 通用只读 SQLite 查询使用的独立 Bun 进程数（全量 sync 列表、统计、搜索、整份历史）；另固定多一个轻量读进程跑 `/v1/sessions/running`、meta、设置等毫秒级查询，避免被重查询堵在后面。HTTP 主进程不执行列表/统计/搜索/历史查询 |
-| `MICA_SESSION_READ_TIMEOUT_MS` | 20000 | 单个读查询超时；超时会杀掉并重建该读进程 |
-| `MICA_SESSION_WRITE_TIMEOUT_MS` | 60000 | 单次写操作超时；writer 卡死时让 systemd 重启整个服务 |
+| 变量                            | 默认值      | 说明                                                                                                                                                                                                                       |
+| ------------------------------- | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DATA_ROOT`                     | `./data`    | 服务数据根目录                                                                                                                                                                                                             |
+| `HOST`                          | `127.0.0.1` | 监听地址                                                                                                                                                                                                                   |
+| `PORT`                          | `8787`      | 监听端口                                                                                                                                                                                                                   |
+| `USER_ID`                       | `demo-user` | 当前进程服务的用户                                                                                                                                                                                                         |
+| `MICA_SESSION_SERVICE_TOKEN`    | 空          | 非空时要求 `Authorization: Bearer ...` 或 `x-session-service-token`                                                                                                                                                        |
+| `MAX_BODY_BYTES`                | 2097152     | JSON 请求上限                                                                                                                                                                                                              |
+| `OBJECT_MAX_BODY_BYTES`         | 67108864    | 对象上传上限                                                                                                                                                                                                               |
+| `MICA_SESSION_READ_WORKERS`     | min(CPU,2)  | 通用只读 SQLite 查询使用的独立 Bun 进程数（全量 sync 列表、统计、搜索、整份历史）；另固定多一个轻量读进程跑 `/v1/sessions/running`、meta、设置等毫秒级查询，避免被重查询堵在后面。HTTP 主进程不执行列表/统计/搜索/历史查询 |
+| `MICA_SESSION_READ_TIMEOUT_MS`  | 20000       | 单个读查询超时；超时会杀掉并重建该读进程                                                                                                                                                                                   |
+| `MICA_SESSION_WRITE_TIMEOUT_MS` | 60000       | 单次写操作超时；writer 卡死时让 systemd 重启整个服务                                                                                                                                                                       |
 
 服务 token 是最小访问控制，不是复杂认证方案；不会写入日志。生产部署应由反向代理、TLS 和正式身份系统提供额外保护。
 
@@ -133,7 +133,7 @@ id 形如 `^[a-z0-9][a-z0-9._-]{0,63}$`（不含 `..`）；`files` 的键是相�
 
 成功响应使用 `{ "ok": true, "data": ... }`；错误响应使用 `{ "ok": false, "error": { "code", "message", "details" } }`。常见状态码是 404（不存在）、409（revision / lease 冲突）、422（请求无效或超限）和 500（服务内部错误）。`/health` 不需要 token，便于负载均衡器探活。
 
-`operationId` 由 HTTP 传给 application port。checkpoint 使用可选的 `idempotencyKey` 记录一次性回执；重复请求必须带有效 lease（`release: true` 的那次例外：租约已随提交删掉，重放只核对收据哈希并返回原 revision），不新增 change log。usage 按自身 `idempotencyKey` 去重，即使其 `turnId` 尚未创建也会保留为账本关联。checkpoint 的 `keepMessages` 是保留的消息前缀数量，`messages` 是完整替换/追加 suffix；旧前缀不可删除，替换的 suffix 会在同一事务内回收 object refs。插件 PUT 使用独立版本 CAS，同时推进 session revision，避免 checkpoint 的裸插件快照覆盖外部并发更新。对象按内容 hash 去重。不要假定所有写操作都支持跨重启重放：内容写入请带上 `expectedRevision`，冲突后先 GET 最新状态。
+`operationId` 由 HTTP 传给 application port。checkpoint 使用可选的 `idempotencyKey` 记录一次性回执；重复请求必须带有效 lease（`release: true` 的那次例外：租约已随提交删掉，重放只核对收据哈希并返回原 revision），不新增 change log。客户端两次 checkpoint ACK 都丢失时，会调用 `GET /v1/sessions/:id/checkpoint-receipt?idempotencyKey=...` 复核收据，不会把已 COMMIT 的写误判为失败。`GET /v1/sessions/:id/diagnostics` 只读返回 revision、lease 类型/过期时间、最近 10 条 turn、change cursor 和最近 checkpoint receipt，不返回会话正文，供客户端/运维区分 lease orphan、旧读、ACK 丢失和真实写失败。usage 按自身 `idempotencyKey` 去重，即使其 `turnId` 尚未创建也会保留为账本关联。checkpoint 的 `keepMessages` 是保留的消息前缀数量，`messages` 是完整替换/追加 suffix；旧前缀不可删除，替换的 suffix 会在同一事务内回收 object refs。插件 PUT 使用独立版本 CAS，同时推进 session revision，避免 checkpoint 的裸插件快照覆盖外部并发更新。对象按内容 hash 去重。不要假定所有写操作都支持跨重启重放：内容写入请带上 `expectedRevision`，冲突后先 GET 最新状态。
 
 ## 增量保存与请求计时（本地已实现，未部署）
 
@@ -164,11 +164,11 @@ id 形如 `^[a-z0-9][a-z0-9._-]{0,63}$`（不含 `..`）；`files` 的键是相�
 
 `GET /v1/sessions?limit=5000&sync=1` 在同一读事务中返回目录及其 `version`。下次带 `since=<version>`，`delta: true` 时 `sessions` 只含变化行，`removed` 为删除 ID，`runningIds` 为当前租约全集，客户端须验证 `baseVersion`。变更超过 512 条、机器清单改变、游标断档或无效时自动回完整页。达到 5000 条仍走原分页，不对不完整目录建立增量基线。
 
-`GET /v1/sessions/:id/history?meta=1` 在历史版本一致时附带 `serviceMeta`，该视图的 ETag 还包括用量条数。并发写入导致版本错位时不附带元信息或 ETag，客户端另读元信息。
+`GET /v1/sessions/:id/history?meta=1` 在历史版本一致时附带 `serviceMeta`，该视图的 ETag 还包括用量条数。命中 `If-None-Match` 时服务端仍会做一次同一 SQLite 读事务的 revision 校验，不会只凭先前的 meta 读直接返回 304；并发写入导致版本错位时不附带元信息或 ETag，客户端另读元信息。
 
 列表、模型统计、会话 meta/history/detail、搜索和 usage 分页由独立只读进程执行；checkpoint、租约、插件数据、设置和机器登记由唯一的 writer 进程执行。HTTP 主进程本身不打开 SQLite，因此一个大 checkpoint 不会阻塞健康检查、历史读取或列表响应。主进程在 writer 成功后向所有读进程发送缓存失效，不会让不同连接复用旧列表或旧短词搜索结果。读进程意外退出时会自动重启；writer 异常由 systemd 重启服务。
 
-每个读进程最多保留 4 个在途请求，超出后由主进程排队，避免高并发 history/list 响应同时堆在内存里。主进程按 session revision 复用最多 4 份、总计最多 64 MiB 的 history 投影；相同历史的并发读取合并成一次存储读取。`GET /v1/sessions/:id/history` 返回基于 revision 和 `updatedAt` 的 ETag，客户端用 `If-None-Match` 复验时直接返回 `304`，不会再读取或传输整份正文。writer 进程每 500ms 尝试一次 `wal_checkpoint(PASSIVE)`；持续读流量让 WAL 超过 32 MiB 时再执行 `wal_checkpoint(TRUNCATE)`，但这次强制截断只在临时压到 25ms 的 `busy_timeout` 下尝试（调用方可通过 `checkpointWal(mode, { busyTimeoutMs })` 指定），有读快照挡着就立刻返回 busy，按 1s 起、上限 10s 的指数退避重试，不再把唯一 writer 压在读锁上等满 15 秒。读快照释放后的下一次维护就会把 WAL 压回 `journal_size_limit` 的 32 MiB 上限；等待期间 WAL 可能暂时超过 32 MiB，这是读快照本身需要保留的帧，不会因为强制截断而丢失。
+每个读进程最多保留 4 个在途请求，超出后由主进程排队，避免高并发 history/list 响应同时堆在内存里。worker 超时或 stdin 关闭时会先同步隔离 slot，再杀进程/重启；读缓存失效是 best-effort，不会把已经 COMMIT 的 writer 操作反向变成 HTTP 失败。主进程按 session revision 复用最多 4 份、总计最多 64 MiB 的 history 投影；相同历史的并发读取合并成一次存储读取。`GET /v1/sessions/:id/history` 返回基于 revision 和 `updatedAt` 的 ETag，客户端用 `If-None-Match` 复验时先做同一 revision 校验后才返回 `304`，不会再读取或传输整份正文。writer 进程每 500ms 尝试一次 `wal_checkpoint(PASSIVE)`；持续读流量让 WAL 超过 32 MiB 时再执行 `wal_checkpoint(TRUNCATE)`，但这次强制截断只在临时压到 25ms 的 `busy_timeout` 下尝试（调用方可通过 `checkpointWal(mode, { busyTimeoutMs })` 指定），有读快照挡着就立刻返回 busy，按 1s 起、上限 10s 的指数退避重试，不再把唯一 writer 压在读锁上等满 15 秒。读快照释放后的下一次维护就会把 WAL 压回 `journal_size_limit` 的 32 MiB 上限；等待期间 WAL 可能暂时超过 32 MiB，这是读快照本身需要保留的帧，不会因为强制截断而丢失。
 
 `GET /v1/sessions/search?q=` 按正文搜会话：3 个字符以上走 `parts_fts` 的 trigram 索引，1–2 个字符没有索引可用，改成从最近更新的会话往回分片扫（每片读 120 行正文、跑满 40ms 就让出事件循环、总预算 2 秒）。短词扫到预算用完就返回已找到的部分，响应里 `partial: true` 表示**更早的会话没扫到、结果可能不全**；`truncated: true` 仍然只表示「命中比返回的多」。这条路径的存在意义是绝不让一次短词搜索把单进程的事件循环占满 40 秒——线上那次的客户端超时就是这么来的。
 
@@ -202,7 +202,31 @@ bun run test:session-compaction
 # 可配置并发/时长的 soak；结束前还会校验 revision、messageCount 和正文尾部
 STRESS_DURATION_MS=600000 STRESS_CONCURRENCY=64 STRESS_IDLE_MS=60000 \
   bun run test:session-soak
+
+# 统一 loadlab：同一份 seeded workload 先跑内存 mock，再跑真实临时 SQLite + read/write workers
+bun run test:session-loadlab -- --profile=smoke --backend=both
+
+# 深度矩阵：大历史、混合读写、租约/CAS 竞争、幂等风暴、ACK 丢失后 receipt 对账、SIGKILL 恢复
+bun run test:session-loadlab -- --profile=deep --backend=real --seed=42 \
+  --report-dir=/tmp/mica-loadlab-reports
 ```
+
+`loadlab.ts` 不使用生产 `DATA_ROOT`：real backend 每次启动都会创建临时测试数据库，启动真实 Session Service
+及其 SQLite read/write worker；mock backend 在相同 HTTP 契约上运行一个确定性的内存服务，用来快速验证协议和故障注入。
+每个 profile 都会输出每个 operation 的 count、状态码、success rate、p50/p90/p95/p99/max，以及以下 invariant：
+
+- 同一 session 的 lease 只能有一个胜者；同一 `expectedRevision` 的不同 checkpoint 只能有一个 CAS 胜者；相同
+  `idempotencyKey` 的并发重放必须得到同一个 revision；
+- meta、history projection、diagnostics 的 revision 必须一致；history 只与 user/assistant 可见投影比较，完整
+  `messageCount` 另与测试 oracle 比较，避免把 toolResult 过滤误报为丢数据；
+- checkpoint 两次响应都被模拟丢弃时，`CloudSessionClient` 必须通过 durable checkpoint receipt 收敛；
+- real backend 的 extended surface 还会压测 machine register/list、turn、append、usage/账单分页、plugin
+  CAS、对象上传/引用/读取、FTS search、session sync full/delta、PATCH/fork 和 thread PUT/GET/DELETE，避免只
+  对 checkpoint 主路径做“深度”而漏掉同一 writer/read worker 体系里的其他入口；
+- real backend 在 `SIGKILL` 后重启，必须读回相同 revision/历史，并在短 lease 到期后重新 acquire；服务退出后还会
+  重新打开临时 SQLite，检查数据库内 session 数、revision 和消息数；
+- 失败报告落在 `--report-dir`，包含 seed、配置、场景、延迟分位数、状态码、故障和 invariant violation，便于
+  用同一 seed 重放。默认测试库在报告完成后删除；调试时加 `--keep-data=1` 保留它。
 
 ## 发布与回滚
 

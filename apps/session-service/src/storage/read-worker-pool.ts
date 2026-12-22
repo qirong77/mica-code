@@ -50,6 +50,8 @@ type Slot = {
 const LIGHT_METHODS = new Set([
   'liveLeaseSessions',
   'getSessionMeta',
+  'getCheckpointReceipt',
+  'getSessionDiagnostics',
   'settings.get',
   'machines.list',
   'pluginData.get',
@@ -123,6 +125,16 @@ export class SessionReadWorkerPool implements SessionReadRepository {
       Awaited<ReturnType<SessionReadRepository['getSessionMeta']>>
     >
   }
+  getCheckpointReceipt(sessionId: string, idempotencyKey: string) {
+    return this.request('getCheckpointReceipt', [sessionId, idempotencyKey]) as Promise<
+      Awaited<ReturnType<NonNullable<SessionReadRepository['getCheckpointReceipt']>>>
+    >
+  }
+  getSessionDiagnostics(sessionId: string) {
+    return this.request('getSessionDiagnostics', [sessionId]) as Promise<
+      Awaited<ReturnType<NonNullable<SessionReadRepository['getSessionDiagnostics']>>>
+    >
+  }
   getSessionContents(sessionId: string) {
     return this.request('getSessionContents', [sessionId]) as Promise<Awaited<ReturnType<SessionReadRepository['getSessionContents']>>>
   }
@@ -182,7 +194,16 @@ export class SessionReadWorkerPool implements SessionReadRepository {
 
   invalidateReadCaches(): void {
     for (const slot of this.slots) {
-      if (!slot.exited) send(slot, { type: 'invalidate' })
+      if (slot.exited) continue
+      try {
+        send(slot, { type: 'invalidate' })
+      } catch {
+        // Cache invalidation is a best-effort hint. A worker that disappeared
+        // between the guard and the write must not make the committed mutation
+        // look like it failed; its normal restart path will restore freshness.
+        markSlotExited(slot)
+        scheduleRestart(slot)
+      }
     }
   }
 
@@ -229,10 +250,15 @@ export class SessionReadWorkerPool implements SessionReadRepository {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         if (!slot.pending.delete(id)) return
-        this.notifyAvailability()
         const error = new Error(
           `Session read worker ${method} exceeded ${readTimeoutMs()}ms; restarting the worker`,
         )
+        // Fence the slot synchronously, before SIGKILL/exit is delivered. The
+        // old code waited for the child `exit` callback, leaving a small window
+        // in which the dead worker could be selected again.
+        markSlotExited(slot)
+        failPending(slot, error)
+        this.notifyAvailability()
         slot.child.kill('SIGKILL')
         reject(error)
       }, readTimeoutMs())
@@ -243,6 +269,8 @@ export class SessionReadWorkerPool implements SessionReadRepository {
       } catch (error) {
         clearTimeout(timer)
         slot.pending.delete(id)
+        markSlotExited(slot)
+        scheduleRestart(slot)
         this.notifyAvailability()
         reject(error)
       }
@@ -330,6 +358,7 @@ function attach(slot: Slot): Promise<void> {
       process.stderr.write(chunk)
     })
     child.on('error', (error) => {
+      markSlotExited(slot)
       failPending(slot, error)
       finish(error)
       scheduleRestart(slot)
@@ -338,6 +367,7 @@ function attach(slot: Slot): Promise<void> {
       const error = new Error(
         `Session read worker exited with code ${code}: ${slot.stderr.slice(-1000)}`
       )
+      markSlotExited(slot)
       failPending(slot, error)
       finish(error)
       scheduleRestart(slot)
@@ -366,13 +396,20 @@ function failPending(slot: Slot, error: unknown): void {
   slot.notify?.()
 }
 
+/** Mark a worker unavailable before any asynchronous child-process event. */
+function markSlotExited(slot: Slot): void {
+  slot.exited = true
+}
+
 function readTimeoutMs(): number {
   const configured = Number(process.env.MICA_SESSION_READ_TIMEOUT_MS)
   return Number.isSafeInteger(configured) && configured > 0 ? configured : 20_000
 }
 
 function send(slot: Slot, value: unknown): void {
-  if (!slot.exited) slot.child.stdin.write(`${JSON.stringify(value)}\n`)
+  if (slot.exited || slot.child.exitCode !== null || slot.child.stdin.destroyed || !slot.child.stdin.writable)
+    throw new Error('Session read worker is unavailable')
+  slot.child.stdin.write(`${JSON.stringify(value)}\n`)
 }
 
 async function terminate(slot: Slot): Promise<void> {

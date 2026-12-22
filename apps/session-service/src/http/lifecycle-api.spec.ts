@@ -233,6 +233,39 @@ describe('session lifecycle and account usage API', () => {
     }
   });
 
+  it('exposes a lightweight session diagnostic snapshot and checkpoint receipt', async () => {
+    const f = await fixture();
+    try {
+      await f.request('/v1/sessions', { id: 'diagnostic' });
+      const lease = (await f.request('/v1/sessions/diagnostic/lease', { ownerId: 'writer' })).json.data.id;
+      const checkpoint = await f.request('/v1/sessions/diagnostic/checkpoint?ack=revision', {
+        leaseId: lease,
+        expectedRevision: 0,
+        idempotencyKey: 'diagnostic-receipt',
+        keepMessages: 0,
+        messages: [],
+        usage: [],
+        plugins: {},
+        release: true,
+        turn: { id: 'diagnostic-turn', status: 'completed' },
+      });
+      expect(checkpoint.response.status).toBe(200);
+      const receipt = await f.request('/v1/sessions/diagnostic/checkpoint-receipt?idempotencyKey=diagnostic-receipt');
+      expect(receipt.json.data).toMatchObject({ revision: 1, createdAt: expect.any(Number) });
+      const diagnostics = await f.request('/v1/sessions/diagnostic/diagnostics');
+      expect(diagnostics.json.data).toMatchObject({
+        session: { id: 'diagnostic', revision: 1 },
+        lease: null,
+        turns: [{ id: 'diagnostic-turn', status: 'completed' }],
+        latestCheckpointReceipt: { idempotencyKey: 'diagnostic-receipt', revision: 1 },
+      });
+    } finally {
+      await new Promise<void>((resolve) => f.server.close(() => resolve()));
+      f.db.close();
+      await rm(f.root, { recursive: true, force: true });
+    }
+  });
+
   it('serves usage statistics without transcript messages', async () => {
     const f = await fixture();
     try {

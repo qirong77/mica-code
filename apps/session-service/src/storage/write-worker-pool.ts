@@ -119,6 +119,8 @@ export class SessionWriteWorker {
         process.stderr.write(chunk)
       })
       child.once('error', (error) => {
+        worker.exited = true
+        worker.failPending(error)
         if (!settled) {
           settled = true
           clearTimeout(timeout)
@@ -130,11 +132,7 @@ export class SessionWriteWorker {
         const error = new Error(
           `Session write worker exited (code=${code ?? '-'} signal=${signal ?? '-'}): ${worker.stderr.slice(-1000)}`,
         )
-        for (const pending of worker.pending.values()) {
-          clearTimeout(pending.timer)
-          pending.reject(error)
-        }
-        worker.pending.clear()
+        worker.failPending(error)
         if (!settled) {
           settled = true
           clearTimeout(timeout)
@@ -159,7 +157,13 @@ export class SessionWriteWorker {
         const error = new Error(
           `Session write worker ${method} exceeded ${writeTimeoutMs()}ms; restarting the service`,
         )
+        // Fence the worker before SIGKILL is delivered. Otherwise the event
+        // loop can enqueue another request into a process already known to be
+        // unusable and turn one failure into a cascade of timeouts.
+        this.exited = true
         if (this.activeId === id) this.activeId = undefined
+        this.failPending(error)
+        this.queued.length = 0
         this.child.kill('SIGKILL')
         reject(error)
       }, writeTimeoutMs())
@@ -219,10 +223,22 @@ export class SessionWriteWorker {
     } catch (error) {
       clearTimeout(pending.timer)
       this.pending.delete(selectedId)
+      this.exited = true
       this.activeId = undefined
       pending.reject(error)
+      this.failPending(error)
       this.drain()
     }
+  }
+
+  private failPending(error: unknown): void {
+    for (const pending of this.pending.values()) {
+      clearTimeout(pending.timer)
+      pending.reject(error)
+    }
+    this.pending.clear()
+    this.activeId = undefined
+    this.queued.length = 0
   }
 
   async close(): Promise<void> {

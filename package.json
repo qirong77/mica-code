@@ -19,6 +19,7 @@
     "test:process": "vitest run --project process",
     "test:session-service": "bun test apps/session-service",
     "test:session-stress": "bun apps/session-service/scripts/stress.ts",
+    "test:session-loadlab": "bun apps/session-service/scripts/loadlab.ts",
     "test:session-bigdata": "bun apps/session-service/scripts/bigdata.ts",
     "test:session-soak": "bun apps/session-service/scripts/soak.ts",
     "test:session-recovery": "bun apps/session-service/scripts/recovery.ts",

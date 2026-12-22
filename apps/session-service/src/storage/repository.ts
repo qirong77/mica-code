@@ -434,6 +434,8 @@ export interface SessionRepository {
   }>;
   accountStats(range?: Parameters<typeof readAccountStats>[2]): ReturnType<typeof readAccountStats>;
   getSessionMeta(sessionId: string, includeTurnTimings?: boolean, includeSystemPrompt?: boolean): Record<string, unknown>;
+  getCheckpointReceipt(sessionId: string, idempotencyKey: string): { revision: number; createdAt: number } | null;
+  getSessionDiagnostics(sessionId: string): Record<string, unknown>;
   searchContents(query: string, limit: number): Promise<ContentSearchResult>;
   getSession(sessionId: string): Session;
   getSessionContents(sessionId: string): SessionContents;
@@ -863,6 +865,98 @@ export class SqliteRepository implements SessionRepository {
             ...(systemPrompt?.object_hash ? { systemPromptObjectHash: systemPrompt.object_hash } : {}),
           }
         : {}),
+    };
+  }
+
+  getCheckpointReceipt(sessionId: string, idempotencyKey: string): { revision: number; createdAt: number } | null {
+    this.requireSession(sessionId);
+    const row = get<{ revision: number; created_at: number }>(
+      this.db,
+      `SELECT revision, created_at FROM checkpoint_receipts
+        WHERE session_id = ? AND idempotency_key = ?`,
+      [sessionId, idempotencyKey],
+    );
+    return row ? { revision: row.revision, createdAt: row.created_at } : null;
+  }
+
+  /** Small incident snapshot; deliberately excludes transcript bodies. */
+  getSessionDiagnostics(sessionId: string): Record<string, unknown> {
+    const session = this.requireSession(sessionId);
+    const lease = get<LeaseRow>(
+      this.db,
+      `SELECT id, owner_id, expires_at, created_at, updated_at
+         FROM session_leases WHERE session_id = ?`,
+      [sessionId],
+    );
+    const metadata = parseJson(session.metadata_json);
+    const turns = all<TurnRow>(
+      this.db,
+      `SELECT id, seq, kind, status, client_request_id, started_at, finished_at,
+              provider, model, error_code, created_at
+         FROM turns WHERE session_id = ? ORDER BY seq DESC LIMIT 10`,
+      [sessionId],
+    ).map((turn) => ({
+      id: turn.id,
+      seq: turn.seq,
+      kind: turn.kind,
+      status: turn.status,
+      ...(turn.client_request_id ? { clientRequestId: turn.client_request_id } : {}),
+      startedAt: turn.started_at,
+      finishedAt: turn.finished_at,
+      ...(turn.provider ? { provider: turn.provider } : {}),
+      ...(turn.model ? { model: turn.model } : {}),
+      ...(turn.error_code ? { errorCode: turn.error_code } : {}),
+      createdAt: turn.created_at,
+    }));
+    const latestChange = get<{ sequence: number; revision: number | null; created_at: number }>(
+      this.db,
+      `SELECT sequence, revision, created_at FROM change_log
+        WHERE user_id = ? AND entity_id = ? ORDER BY sequence DESC LIMIT 1`,
+      [this.userId, sessionId],
+    );
+    const latestReceipt = get<{ idempotency_key: string; revision: number; created_at: number }>(
+      this.db,
+      `SELECT idempotency_key, revision, created_at FROM checkpoint_receipts
+        WHERE session_id = ? ORDER BY created_at DESC LIMIT 1`,
+      [sessionId],
+    );
+    const owner = lease?.owner_id ?? '';
+    const kind = owner.startsWith(WARM_LEASE_PREFIX)
+      ? 'warm'
+      : owner.startsWith(IDLE_LEASE_PREFIX)
+        ? 'idle'
+        : owner
+          ? 'turn'
+          : undefined;
+    return {
+      session: {
+        id: session.id,
+        revision: session.content_revision,
+        status: session.status,
+        turnState: metadata.turnState ?? 'completed',
+        updatedAt: session.updated_at,
+      },
+      lease: lease
+        ? {
+            id: lease.id,
+            ...(kind ? { kind } : {}),
+            expiresAt: lease.expires_at,
+            createdAt: lease.created_at,
+            updatedAt: lease.updated_at,
+            expired: lease.expires_at <= Date.now(),
+          }
+        : null,
+      turns,
+      latestChange: latestChange
+        ? { cursor: latestChange.sequence, revision: latestChange.revision, createdAt: latestChange.created_at }
+        : null,
+      latestCheckpointReceipt: latestReceipt
+        ? {
+            idempotencyKey: latestReceipt.idempotency_key,
+            revision: latestReceipt.revision,
+            createdAt: latestReceipt.created_at,
+          }
+        : null,
     };
   }
 

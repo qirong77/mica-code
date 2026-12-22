@@ -412,6 +412,14 @@ export class StorageRepositoryAdapter implements SessionRepository {
   async sessionMeta(id: string, includeTurnTimings = false, includeSystemPrompt = false) {
     return this.reads.getSessionMeta(id, includeTurnTimings, includeSystemPrompt);
   }
+  async getCheckpointReceipt(id: string, idempotencyKey: string) {
+    if (this.reads.getCheckpointReceipt) return this.reads.getCheckpointReceipt(id, idempotencyKey);
+    return this.repo.getCheckpointReceipt(id, idempotencyKey);
+  }
+  async getSessionDiagnostics(id: string) {
+    if (this.reads.getSessionDiagnostics) return this.reads.getSessionDiagnostics(id);
+    return this.repo.getSessionDiagnostics(id);
+  }
   async sessionHistory(id: string) {
     const contents = await this.reads.getSessionHistoryContents(id);
     const record = summary(contents.session);

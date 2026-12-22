@@ -53,6 +53,11 @@ mica-server 只有 `serverUrl` 与 `machineName`，不配置 token。设备登�
 
 - 云端正文与用量账本、turn 元数据、压缩记录分开；硬压缩不删账单，服务端大对象使用对象引用。
 - 云 Session Service 的 checkpoint 使用稳定 `idempotencyKey`。客户端对超时/瞬时网络失败用同一请求重试；服务端已提交但 ACK 丢失时返回原 revision，任务不能因一次超时被终止。
+- checkpoint 的两次写请求都没有 ACK 时，客户端用同一个 `idempotencyKey` 读取
+  `GET /v1/sessions/:id/checkpoint-receipt` 复核服务端收据；查到 revision 就按已持久化继续，
+  不再把「已 COMMIT、只丢了回包」误报成保存失败。`GET /v1/sessions/:id/diagnostics` 是不含正文的
+  只读事故快照，返回 content revision、lease 类型/过期时间、最近 turns、change cursor 和最近收据，
+  用来区分 stale host、lease conflict、ACK 丢失和普通网络失败。
 - 云端轮次中的迭代 checkpoint 只把快照 stage 到内存并启动后台 flush（**最小间隔 4s** 节流并合并，连跑工具时不会每个 iteration 都占一次公网往返），下一轮模型/工具迭代不再等待公网 ACK；轮次最终保存不受节流限制、立刻落盘并等待全部在途写入，后台失败会在最终持久化边界显式抛回，不允许“界面完成但服务端没有”。
 - 回合最后一次 checkpoint 带 `release: true`：服务端在同一个提交事务里删掉租约（幂等重放带 release 时只校验收据哈希、不要求租约），客户端 `lease.release()` 不再发 release 请求（`CloudTurnLease.markReleasedOnServer`）；该 flag 未生效（例如最终保存没有待写 stage）时照常回退一次 `POST lease {action:release}`。
 - 云端写租约默认申请 **60s TTL**（续租每 15s 一次，仍为 TTL 的 1/4）。客户端还会申请**休眠预热租约**：`POST /lease {ownerId, ttlMs, warm:true}`，服务端把 owner 存成 `warm:<ownerId>`（20s、不续租、到期自灭、不发 release）；别人真正要写时可以直接接管它（换新 token），它自己第一次 checkpoint 成功或续租时摘掉 `warm:` 前缀升级为普通租约。预热入口：输入框 `mica/input/focus`、`mica/input/activity`，以及轮次收尾（release 之后）。`acquireRuntimeLease` 命中休眠租约时直接 `claim`，不再多发一次 lease 请求。

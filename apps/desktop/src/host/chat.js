@@ -1282,6 +1282,7 @@ function spawnChatHost(id, sender, payload) {
     // 宿主占着会话做耗时工作的窗口（自动压缩）：`{ reason, label }` 或 null。
     // 窗口打开期间的发送先本地排队，见 `mica/host/maintenance` 分支。
     maintenance: null,
+    streamId: randomUUID(),
     aborting: false,
     exitSent: false,
     sequence: 0,
@@ -1307,7 +1308,7 @@ function spawnChatHost(id, sender, payload) {
   run.eventPacer = createChatEventPacer(({ sequence, event }) => {
     if (runs.get(id) === run && run.sender && !run.sender.isDestroyed()) {
       // sessionId 让「另一个页签打开同一会话」也能认领这一帧（它自己的 node id 不同）。
-      run.sender.send('chat:event', { id, sessionId: runSessionId(run), sequence, event })
+      run.sender.send('chat:event', { id, sessionId: runSessionId(run), streamId: run.streamId, sequence, event })
     }
   })
   residentRuns.add(run)
@@ -1549,6 +1550,7 @@ function createAttachedRun(id, sender, sessionId, child) {
   const run = {
     child,
     external: true,
+    streamId: randomUUID(),
     sender,
     buffer: '',
     stderr: '',
@@ -1581,7 +1583,7 @@ function createAttachedRun(id, sender, sessionId, child) {
   }
   run.eventPacer = createChatEventPacer(({ sequence, event }) => {
     if (runs.get(id) === run && run.sender && !run.sender.isDestroyed()) {
-      run.sender.send('chat:event', { id, sessionId: runSessionId(run), sequence, event })
+      run.sender.send('chat:event', { id, sessionId: runSessionId(run), streamId: run.streamId, sequence, event })
     }
   })
   child.on('error', (error) => handleChatHostError(id, run, child, error))
@@ -1903,6 +1905,7 @@ function handleHostNotification(id, run, notification, options = {}) {
         run.sender.send('chat:event', {
           id,
           sessionId: runSessionId(run),
+          streamId: run.streamId,
           sequence: ++run.sequence,
           event: snapshot
         })
@@ -2036,6 +2039,7 @@ function handleHostNotification(id, run, notification, options = {}) {
       run.sender.send('chat:event', {
         id,
         sessionId: runSessionId(run),
+        streamId: run.streamId,
         sequence: ++run.sequence,
         event: snapshotEvent
       })
@@ -2103,6 +2107,7 @@ function handleHostNotification(id, run, notification, options = {}) {
       run.sender.send('chat:event', {
         id,
         sessionId: runSessionId(run),
+        streamId: run.streamId,
         sequence: ++run.sequence,
         event
       })
@@ -2130,6 +2135,7 @@ function handleHostNotification(id, run, notification, options = {}) {
           run.sender.send('chat:event', {
             id,
             sessionId: runSessionId(run),
+            streamId: run.streamId,
             sequence: ++run.sequence,
             event: {
               ...replacedEvent,

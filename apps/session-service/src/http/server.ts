@@ -468,6 +468,16 @@ export function createSessionServer(
           });
           return;
         }
+        if (method === 'GET' && action === 'diagnostics') {
+          await sendJson(200, { ok: true, data: await service.sessionDiagnostics(sessionId) });
+          return;
+        }
+        if (method === 'GET' && action === 'checkpoint-receipt') {
+          const key = query(request).get('idempotencyKey');
+          if (!key) throw invalid('idempotencyKey is required');
+          await sendJson(200, { ok: true, data: await service.checkpointReceipt(sessionId, key) });
+          return;
+        }
         if (method === 'GET' && action === 'history') {
           const meta = await service.sessionMeta(sessionId);
           const revision = Number.isSafeInteger(meta.revision) && Number(meta.revision) >= 0
@@ -480,10 +490,20 @@ export function createSessionServer(
           response.setHeader('etag', etag);
           response.setHeader('cache-control', 'private, no-cache');
           if (etagMatches(request.headers['if-none-match'], etag)) {
-            response.statusCode = 304;
-            response.removeHeader('content-type');
-            response.removeHeader('content-length');
-            response.end();
+            // Do not return 304 from the metadata read alone. A checkpoint can
+            // commit between that read and this branch, making the client keep
+            // an old history forever. The history read is a single SQLite read
+            // transaction, so it is the final conditional-validation point.
+            const current = await service.sessionHistory(sessionId, revision);
+            if (current.revision === revision) {
+              response.statusCode = 304;
+              response.removeHeader('content-type');
+              response.removeHeader('content-length');
+              response.end();
+              return;
+            }
+            response.removeHeader('etag');
+            await sendJson(200, { ok: true, data: current });
             return;
           }
           const history = await service.sessionHistory(sessionId, revision);

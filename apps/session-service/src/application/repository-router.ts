@@ -192,6 +192,14 @@ export class SessionRepositoryRouter implements SessionRepository {
   async sessionMeta(id: string, includeTurnTimings = false, includeSystemPrompt = false) {
     return this.reads.getSessionMeta(id, includeTurnTimings, includeSystemPrompt)
   }
+  async getCheckpointReceipt(id: string, idempotencyKey: string) {
+    if (!this.reads.getCheckpointReceipt) throw new Error('Checkpoint receipts are unavailable')
+    return this.reads.getCheckpointReceipt(id, idempotencyKey)
+  }
+  async getSessionDiagnostics(id: string) {
+    if (!this.reads.getSessionDiagnostics) throw new Error('Session diagnostics are unavailable')
+    return this.reads.getSessionDiagnostics(id)
+  }
 
   async sessionHistory(id: string, revisionHint?: number) {
     const revision = Number.isSafeInteger(revisionHint) && revisionHint! >= 0

@@ -78,6 +78,45 @@ describe('CloudSessionClient', () => {
     expect(client.detail).toHaveBeenCalledTimes(1);
   });
 
+  it('does not let a detail read that started before a checkpoint move the baseline backwards', async () => {
+    const metadata = {
+      codecVersion: 1,
+      messageFormat: PI_MESSAGE_FORMAT,
+      providerId: 'test',
+      protocol: 'openai',
+      model: 'test',
+      effort: 'medium',
+      role: 'default',
+    };
+    let detailCalls = 0;
+    let releaseStale!: () => void;
+    const stale = new Promise<void>((resolve) => { releaseStale = resolve; });
+    const client = {
+      detail: vi.fn(async () => {
+        detailCalls += 1;
+        if (detailCalls === 1) return { session: { id: 's', revision: 2 }, metadata, messages: [], usageEvents: [] };
+        await stale;
+        return { session: { id: 's', revision: 1 }, metadata, messages: [], usageEvents: [] };
+      }),
+      lease: vi.fn(async () => ({ id: 'lease', revision: 2, usageCount: 0 })),
+      checkpoint: vi.fn(async (_id: string, body: { expectedRevision: number }) => body.expectedRevision + 1),
+      release: vi.fn(async () => {}),
+      get: vi.fn(),
+    };
+    const store = new CloudSessionStore(client as unknown as CloudSessionClient);
+    const initial = await store.read('s');
+    expect(initial?.revision).toBe(2);
+    const lease = (await store.acquire('s'))!;
+    const staleRead = store.read('s');
+    store.stage({ ...initial!, updatedAt: new Date().toISOString() });
+    await store.flush('s');
+    expect(store.load('s')?.revision).toBe(3);
+    releaseStale();
+    await expect(staleRead).resolves.toMatchObject({ revision: 3 });
+    expect(store.load('s')?.revision).toBe(3);
+    await store.release(lease);
+  });
+
   it('reads the light history projection for listings without touching detail', async () => {
     const metadata = {
       codecVersion: 1,
@@ -271,7 +310,20 @@ describe('CloudSessionClient', () => {
     await expect(
       client.checkpoint('s', { idempotencyKey: 'stable', expectedRevision: 1 }),
     ).rejects.toThrow(/attempt 2\/2/);
-    expect(transport).toHaveBeenCalledTimes(2);
+    // Two checkpoint attempts plus one bounded, read-only receipt probe.
+    expect(transport).toHaveBeenCalledTimes(3);
+  });
+
+  it('reconciles a lost checkpoint ACK from the durable receipt without replaying a third write', async () => {
+    const transport = vi.fn(async (url: URL) => {
+      if (url.pathname.endsWith('/checkpoint')) throw new Error('socket reset after commit');
+      if (url.pathname.endsWith('/checkpoint-receipt')) return wireResponse({ ok: true, data: { revision: 7, createdAt: 123 } });
+      throw new Error(`unexpected ${url.pathname}`);
+    });
+    const client = new CloudSessionClient('http://127.0.0.1:9877', '', transport as unknown as typeof fetch);
+    await expect(client.checkpoint('s', { idempotencyKey: 'stable', expectedRevision: 6 })).resolves.toBe(7);
+    expect(transport.mock.calls.filter(([url]) => (url as URL).pathname.endsWith('/checkpoint')).length).toBe(2);
+    expect(transport.mock.calls.at(-1)?.[0]).toMatchObject({ pathname: '/v1/sessions/s/checkpoint-receipt' });
   });
 
   it('sends tool-result compaction as a small revisioned command', async () => {

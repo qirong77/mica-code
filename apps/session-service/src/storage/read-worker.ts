@@ -18,6 +18,8 @@ type WorkerInput =
         | 'liveLeaseSessions'
         | 'accountStats'
         | 'getSessionMeta'
+        | 'getCheckpointReceipt'
+        | 'getSessionDiagnostics'
         | 'getSessionContents'
         | 'getSessionUsageContents'
         | 'getSessionHistoryContents'
@@ -99,6 +101,10 @@ async function read(
       return repo.accountStats(args[0] as Parameters<SqliteRepository['accountStats']>[0])
     case 'getSessionMeta':
       return repo.getSessionMeta(String(args[0]), args[1] === true, args[2] === true)
+    case 'getCheckpointReceipt':
+      return repo.getCheckpointReceipt(String(args[0]), String(args[1]))
+    case 'getSessionDiagnostics':
+      return repo.getSessionDiagnostics(String(args[0]))
     case 'getSessionContents':
       return repo.getSessionContents(String(args[0]))
     case 'getSessionUsageContents':

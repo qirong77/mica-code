@@ -65,6 +65,8 @@ export interface SessionRepository extends LifecycleRepository {
     includeTurnTimings?: boolean,
     includeSystemPrompt?: boolean,
   ): Promise<Record<string, unknown>>;
+  getCheckpointReceipt?(sessionId: string, idempotencyKey: string): Promise<{ revision: number; createdAt: number } | null>;
+  getSessionDiagnostics?(sessionId: string): Promise<Record<string, unknown>>;
   /** First-paint conversation rows; excludes provider context and usage ledgers. */
   sessionHistory?(sessionId: string, revisionHint?: number): Promise<Record<string, unknown>>;
   /** Usage and cost projection without transcript rows. */
