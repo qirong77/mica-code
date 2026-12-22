@@ -607,7 +607,8 @@ export default function App({ takeInitialPreview } = {}) {
   /**
    * 发给侧栏的一次意图（`{ kind: 'search' | 'reveal', sessionId?, nonce }`）：
    * - `search`：⌘K，把焦点放进侧栏搜索框（侧栏收着时先展开）；
-   * - `reveal`：⌘P 打开一条会话后，把它在树里展开、滚进视野并闪一下。
+   * - `reveal`：从侧栏之外打开一条会话（⌘P、插件页 / `api.sessions.open`、分叉等）后，
+   *   把它在树里展开、滚进视野并闪一下。
    * 用「一次请求 + nonce」而不是布尔值：同一个目标可以反复触发，侧栏才能每次都响应。
    */
   const [sidebarIntent, setSidebarIntent] = useState(null)
@@ -2389,6 +2390,20 @@ export default function App({ takeInitialPreview } = {}) {
     [view]
   )
 
+  /**
+   * 把一条刚打开的会话在左侧树里露出来：侧栏收着就先展开，再给 SessionTree 发一次
+   * `reveal` 意图（展开挡住它的分区 / 分组 / 父会话 / Recent 分页，滚进视野并闪一下）。
+   * 手机上的侧栏是覆盖式抽屉，自动弹开会盖住对话，所以不在这里展开。
+   */
+  const revealSessionInSidebar = useCallback(
+    (sessionId) => {
+      if (!sessionId || isMobile) return
+      if (sidebarCollapsed) setSidebarCollapsed(false)
+      sendSidebarIntent({ kind: 'reveal', sessionId })
+    },
+    [isMobile, sendSidebarIntent, sidebarCollapsed]
+  )
+
   const openSession = useCallback(
     (session, options) => {
       if (!session?.id) return null
@@ -2412,6 +2427,9 @@ export default function App({ takeInitialPreview } = {}) {
           text: session.title || session.id,
           cwd: session.cwd || null
         })
+      // 从侧栏之外打开的会话（插件页的「查看会话」、⌘P、分叉、嵌入式对话……）都走
+      // 这里：统一把它在左侧展开并滚进视野，不能只在某一个入口里补。
+      if (options?.reveal !== false) revealSessionInSidebar(session.id)
       const tokens = Array.isArray(options?.find) ? options.find.filter(Boolean) : []
       if (nodeId && tokens.length) {
         findRequestSeqRef.current += 1
@@ -2419,7 +2437,7 @@ export default function App({ takeInitialPreview } = {}) {
       }
       return nodeId || null
     },
-    [createTerminal, nodesRef, selectNode]
+    [createTerminal, nodesRef, revealSessionInSidebar, selectNode]
   )
 
   const forkSession = useCallback(
@@ -2857,7 +2875,8 @@ export default function App({ takeInitialPreview } = {}) {
         void openPluginPageById(intent.pluginId, { search: intent.search, pageOnly: true })
         return true
       }
-      // 插件页里的「查看会话」：关掉整页，回到主窗口打开那条普通对话。
+      // 插件页里的「查看会话」：关掉整页，回到主窗口打开那条普通对话——openSession
+      // 会统一把它在左侧树里展开、滚进视野并高亮。
       if (intent?.type === 'openSession' && typeof intent.sessionId === 'string') {
         closeConfigPage()
         setPluginPage(null)
@@ -3880,13 +3899,6 @@ export default function App({ takeInitialPreview } = {}) {
                 onOpenSession={(session) => {
                   setSessionQuickOpen(false)
                   closeMobileDrawer()
-                  // 打开之后把这条会话在左侧露出来：它多半躺在折叠分组或 Recent 的
-                  // 第二页里，光切过去用户还是找不到它在哪儿。手机上侧栏是抽屉、
-                  // 点开就盖住对话，定位没有落点，跳过。
-                  if (!isMobile) {
-                    if (sidebarCollapsed) setSidebarCollapsed(false)
-                    sendSidebarIntent({ kind: 'reveal', sessionId: session.id })
-                  }
                   openSession(session)
                 }}
               />

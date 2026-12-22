@@ -42,7 +42,7 @@ async function waitFor(predicate, timeoutMs = 3000) {
  * `loaders` maps plugin id → the `createLauncher` factory; the fixture wraps each one
  * in the module shape the runtime imports.
  */
-function fixture(loaders, { launcher = {}, manifests, control, bindSessionList } = {}) {
+function fixture(loaders, { launcher = {}, manifests, control, bindSessionList, runSession } = {}) {
   const home = mkdtempSync(join(tmpdir(), 'mica-plugin-launcher-runtime-'))
   const disabled = new Set()
   const runtime = createPluginLauncherRuntime({
@@ -50,6 +50,7 @@ function fixture(loaders, { launcher = {}, manifests, control, bindSessionList }
     readDisabled: () => disabled,
     logger: silentLogger,
     bindSessionList,
+    ...(runSession ? { runSession } : {}),
     ...(control ? { control } : {}),
     manifests: manifests ?? [
       {
@@ -143,6 +144,40 @@ test('disposes disabled backends and rejects further requests until reenabled', 
   expect(await runtime.request('sample', 'read')).toBe('ok')
   expect(created).toBe(2)
   await expect(runtime.request('../other', 'read')).rejects.toThrow()
+})
+
+test('background sessions.run forwards the requested tags to the host', async () => {
+  const calls = []
+  const { runtime } = fixture(
+    {
+      sample: (context) => ({
+        request: () =>
+          context.sessions.run({ cwd: '/tmp', prompt: '汇总今天的提交。', tags: ['Scheduled'] })
+      })
+    },
+    {
+      manifests: [
+        {
+          id: 'sample',
+          version: '1.0.0',
+          desktopBackground: true,
+          desktopBackgroundSessions: true
+        }
+      ],
+      runSession: (input, options) => {
+        calls.push({ input, hasSignal: options?.signal instanceof AbortSignal })
+        return Promise.resolve({ status: 'completed', sessionId: 'session-1' })
+      }
+    }
+  )
+  const result = await runtime.request('sample', 'run')
+  expect(result).toEqual({ status: 'completed', sessionId: 'session-1' })
+  expect(calls).toEqual([
+    {
+      input: { cwd: '/tmp', prompt: '汇总今天的提交。', tags: ['Scheduled'] },
+      hasSignal: true
+    }
+  ])
 })
 
 test('initializes background launchers on sync while plain launchers stay lazy', async () => {

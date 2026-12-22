@@ -26,7 +26,7 @@ import {
  * Schedule 的机读接口：应用现有端口上的 `/plugin/schedule/api`。
  *
  * 排期不常用，不该以工具的形式每轮随请求发 schema。这份 api.ts 提供的是同一件事的
- * 按需版本：模型从 `/` 浮层挑中接口文档后，先 GET /overview 拿 today 与 task_id，
+ * 按需版本：根路径直接返回接口文档，调用方先 GET /overview 拿 today 与 task_id，
  * 再按端点加 / 改 / 删一条。
  *
  * 写盘走 `context.data`（即 `plugin-data/schedule/data.json`），和页面同一个文件、同一把

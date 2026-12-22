@@ -80,6 +80,7 @@ import {
 } from './session-mcp-config'
 import { buildPluginMcpServers } from './plugin-mcp-config.js'
 import { localSessionStore, localSessionOwner, changeLocalSession } from './local-session.js'
+import { applyBuiltinSessionTags } from './session-annotations.js'
 
 /**
  * Mica chat service: one resident `mica app-server` process per chat node
@@ -198,6 +199,36 @@ function clearHostFailure(key) {
 /** 这个 run 属于哪个 session（还没绑定会话时是请求里带的那一个）。 */
 function runSessionId(run) {
   return run?.sessionId || run?.requestedSessionId || null
+}
+
+/** 后台插件会话可带的内置标签：去空、去重；空列表等于不自动打标。 */
+function sessionTagsOf(value) {
+  return Array.isArray(value)
+    ? [...new Set(value.map((tag) => String(tag ?? '').trim()).filter(Boolean))]
+    : []
+}
+
+/**
+ * 第一轮 `turn/started` 带上真实 sessionId 后给这条会话打上插件要求的标签。
+ * 只做一次；写入失败记日志，不打断正在运行的一轮。
+ */
+function applyRunSessionTags(run, sessionId) {
+  if (!sessionId || !run?.autoSessionTags?.length || run.autoSessionTagsApplied) return
+  run.autoSessionTagsApplied = true
+  try {
+    const result = applyBuiltinSessionTags({ sessionId, tags: run.autoSessionTags })
+    if (result?.ok === false) {
+      logger('chat').warn('session-tags-apply-failed', {
+        sessionId,
+        error: result.error || '未知错误'
+      })
+    }
+  } catch (error) {
+    logger('chat').warn('session-tags-apply-failed', {
+      sessionId,
+      error: error instanceof Error ? error.message : String(error)
+    })
+  }
 }
 
 function settlePluginRun(id, run, payload) {
@@ -1281,6 +1312,8 @@ function spawnChatHost(id, sender, payload) {
     cwd: cwd || null,
     sessionId: null,
     requestedSessionId: sessionId || null,
+    autoSessionTags: sessionTagsOf(payload.tags),
+    autoSessionTagsApplied: false,
     role: role || 'default',
     events: [],
     prompt: '',
@@ -1871,6 +1904,7 @@ function handleHostNotification(id, run, notification, options = {}) {
     const sessionID = params.threadId
     if (!replay && sessionID) postNotify(`${id}:mica`, 'turn.started', { sessionId: sessionID })
     if (sessionID) run.sessionId = sessionID
+    if (!replay && sessionID) applyRunSessionTags(run, sessionID)
     run.currentTurnId = params.turn?.id || null
     run.lastTokenUsage = null
     run.running = true
@@ -2500,7 +2534,7 @@ async function abortRun(id) {
  * Run one background-plugin prompt without attaching a renderer sender. It still
  * goes through the normal chat host, lease, model and session persistence path.
  */
-export async function runPluginSession({ cwd, prompt } = {}, { signal } = {}) {
+export async function runPluginSession({ cwd, prompt, tags } = {}, { signal } = {}) {
   const text = typeof prompt === 'string' ? prompt.trim() : ''
   if (!text) return { status: 'failed', sessionId: null, message: '消息内容为空' }
   const nodeId = `plugin-run:${randomUUID()}`
@@ -2517,7 +2551,7 @@ export async function runPluginSession({ cwd, prompt } = {}, { signal } = {}) {
   try {
     const accepted = await withCloudWorkspace(
       nodeId,
-      { cwd, prompt: text, pluginTurn: true },
+      { cwd, prompt: text, pluginTurn: true, tags },
       (checked) => startRun(null, nodeId, checked)
     )
     if (!accepted?.ok) {

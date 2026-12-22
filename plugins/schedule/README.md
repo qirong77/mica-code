@@ -6,10 +6,10 @@
 
 数据就在 `$MICA_HOME/plugin-data/schedule/data.json`，两个入口改同一份：
 
-| 入口           | 谁在用 | 干什么                                                                             |
-| -------------- | ------ | ---------------------------------------------------------------------------------- |
-| 整页甘特图     | 人     | 点空白新建、拖条改期、点条编辑名称 / 颜色 / 备注，导入导出 JSON                    |
-| 机读 HTTP 接口 | 模型   | 输入框敲 `/` 挑中后插入 `/plugin/schedule/api`，用到时读文档、照它建 / 改 / 删一条 |
+| 入口           | 谁在用        | 干什么                                                                      |
+| -------------- | ------------- | --------------------------------------------------------------------------- |
+| 整页甘特图     | 人            | 点空白新建、拖条改期、点条编辑名称 / 颜色 / 备注，导入导出 JSON             |
+| 机读 HTTP 接口 | 模型 / 客户端 | 调 `/plugin/schedule/api`，根路径回接口文档，照它建 / 改 / 删一条           |
 
 ## 数据长什么样
 
@@ -50,10 +50,8 @@ http://<mica-host>:<mica-port>/plugin/schedule/api
 ```
 
 宿主把 `/plugin/schedule/api` 挂在应用现有端口上（任意方法、JSON 请求体、单次 30 秒），不再有
-`schedule` 工具，排期也不在每轮请求里带 schema。接口用法写在随包 skill（`skill/SKILL.md`，
-装配时落盘到 `$MICA_HOME/schedule/SKILL.md`）里：输入框敲 `/` 选 `schedule` 插入的是一枚
-`[skill:schedule](…/SKILL.md)` 链接，模型按需用 `skill` 工具加载它，再照里面的端点调 HTTP 接口。
-TUI、`mica exec`
+`schedule` 工具，也不随包发 skill，排期不在每轮请求里带 schema。根路径 `GET /` 直接返回接口文档
+（`description` / `guide` / 端点表），调用方先读它，再按端点调 HTTP 接口。TUI、`mica exec`
 与其它外部客户端同样用 HTTP 调，应用需要在运行。
 
 | 方法   | 路径         | 说明                                                     |
@@ -64,7 +62,7 @@ TUI、`mica exec`
 | PATCH  | `/tasks/:id` | 只改传入的字段，其余保持原样                             |
 | DELETE | `/tasks/:id` | 删除一条任务                                             |
 
-调用顺序写在接口文档的 `guide` 与 skill 正文里，模型每次先读文档：
+调用顺序写在接口文档的 `guide` 里，调用方每次先读文档：
 
 1. `GET /overview` 拿 `today` 与 `tasks[].id`；「下周三」这类相对日期从这个 `today` 推。
 2. 在 `tasks` 里按名字找：找到才 `PATCH`，找不到才 `POST`；同名多条先问用户指哪一条。
@@ -124,15 +122,13 @@ TUI、`mica exec`
 - 只有 `ENOENT`（文件不存在）视为首次使用；JSON / 结构错误、`EACCES`、IO 故障都在写之前报错，
   保留原文件字节并释放锁。原子替换失败也保留旧文件并清理临时文件。
 
-## 模型那一侧：随包 skill 与接口文档
+## 模型那一侧：接口文档
 
-模型没有常驻的 `schedule` 工具，入口是一条随包 skill（`skill/SKILL.md`）：
+模型没有常驻的 `schedule` 工具，也没有随包 skill，能力只剩 `/plugin/schedule/api`：
 
-1. 用户在输入框敲 `/`，在能力浮层里挑中 `schedule`，插进去的是 `SKILL.md` 的链接；skill 索引
-   在 system prompt 里默认列出它（「默认注入」开关关掉时只剩输入框可选）。
-2. 模型需要时加载这条 skill：正文就是接口用法（端点、调用顺序与纪律），与 `/plugin/schedule/api`
-   根路径回的 `description` / `guide` / 端点表是同一份内容；再按 `$MICA_DESKTOP_ORIGIN` 调端点。
-3. 按顺序调：先 `/overview` 拿 `today` 与 `task_id`，再 `POST` / `PATCH` / `DELETE`
+1. 先读 `GET /plugin/schedule/api` 根路径：返回 `description` / `guide` / 端点表，是接口用法的
+   唯一文档；再按 `$MICA_DESKTOP_ORIGIN` 调端点。
+2. 按顺序调：先 `/overview` 拿 `today` 与 `task_id`，再 `POST` / `PATCH` / `DELETE`
    一条；返回的仍是 `{ ok, data }`，失败带 400 / 404 / 409 与一句能照做的话。
 
 日期乱写（`2 月 30 日`、结束早于开始）返回 400 并说明原因；id 过期返回 404 并提示重读
@@ -142,8 +138,8 @@ TUI、`mica exec`
 接口没有工具那层 `primaryAgentOnly` 隔离：它只认 HTTP 请求，不区分主代理与子代理。子代理通常
 不会主动去读这份文档，但这不是权限边界——真要限制谁不能改，得在宿主那边做。
 
-Schedule 保存有日期的任务与长期里程碑，Todo 保存当前任务的执行计划。插件不再注册工具，清单
-声明 `api: true`、`requires: ["skills"]`，随包带一条 skill（`assets` 含 `skill/SKILL.md`），
+Schedule 保存有日期的任务与长期里程碑，Todo 保存当前任务的执行计划。插件不再注册工具或 skill，
+清单只声明 `api: true`（`assets` 只有 `README.md`），接口文档由 `api.ts` 根路径提供，
 不再有单独的 `uriApis` 文档条目。
 
 ## 不是这些

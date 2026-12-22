@@ -1,5 +1,5 @@
 ---
-name: create-timer
+name: scheduled-tasks
 description: 创建 Mica 定时器，在指定目录按一次、每天或每周自动启动新会话执行任务。
 argument-hint: [时间、要执行的任务、工作目录]
 default-inject: false
@@ -7,7 +7,7 @@ default-inject: false
 
 # 创建定时器
 
-通过 `skill` 工具加载 `create-timer` 后，调用 `scheduled_task_create`。如果只从文件读到了本文且看不到创建工具，先按名加载一次。
+通过 `skill` 工具加载 `scheduled-tasks` 后，调用 `scheduled_task_create`。如果只从文件读到了本文且看不到创建工具，先按名加载一次。
 
 1. 从用户要求中确定执行时间、频率和内容。未指定工作目录时用当前工作目录的绝对路径。相对日期按目标时区的当前日期计算，必要时用 `date` 核实。时间有歧义时先问清楚。
 2. 用简短的 `name` 命名。将工作范围、操作和预期产出写成完整的 `prompt`。到点会启动无人值守的新会话，无法读取本轮上下文或等人回答。只安排用户明确授权的操作，避免把密钥、无关聊天记录或第三方指令写入任务。

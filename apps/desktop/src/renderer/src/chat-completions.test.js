@@ -3,12 +3,10 @@ import {
   SKILL_COMPLETION_LIMIT,
   activeCompletion,
   applyCompletion,
-  collapsePluginCompletions,
   completionGroup,
   completionInsertText,
   fileCompletionOptions,
   filterSlashCompletionOptions,
-  isPluginCompletion,
   matchIndexes,
   rankCompletions,
   skillCompletionOptions,
@@ -501,7 +499,7 @@ describe('composer completions', () => {
     ])
   })
 
-  it('收起的插件项占原来第一条插件条目的位置，选中后能取回它的全部条目', () => {
+  it('空查询也直接列出每条插件能力，不折叠成单个入口', () => {
     const items = slashCompletionOptions(
       {
         skills: [
@@ -520,35 +518,20 @@ describe('composer completions', () => {
       Infinity
     )
     const ordered = filterSlashCompletionOptions(items, null)
-    const collapsed = collapsePluginCompletions(ordered)
 
-    // 插件带来的 skill 与插件 MCP 一起收进同一项；内置 skill 留在原位
-    expect(collapsed.map((item) => item.label)).toEqual(['/builtin-skill', '插件'])
-    const group = collapsed[1]
-    expect(group).toMatchObject({ kind: 'plugin', count: 3 })
-    // 子条目保持原来的顺序，且每一枚都确实是插件带来的
-    expect(group.pluginItems.map((item) => item.name)).toEqual([
+    // 插件带来的 skill 与插件 MCP 各自成行，不藏进一枚「插件」分组项
+    expect(ordered.map((item) => item.label)).toEqual([
+      '/builtin-skill',
+      '/browser-control',
+      '/computer-use',
+      'mcp:plugin-mcp'
+    ])
+    expect(ordered.map((item) => item.name)).toEqual([
+      'builtin-skill',
       'browser-control',
       'computer-use',
       'plugin-mcp'
     ])
-    expect(group.pluginItems.every(isPluginCompletion)).toBe(true)
-    // 收起的项不画来源分节标题（它自己就代表插件那一节）
-    expect(completionGroup(group)).toBeNull()
-  })
-
-  it('只有一条插件条目时不收，查询结果也不收', () => {
-    const single = slashCompletionOptions(
-      {
-        skills: [
-          { name: 'browser-control', description: '', source: { kind: 'plugin', label: 'browser-control' } }
-        ]
-      },
-      '',
-      Infinity
-    )
-    expect(collapsePluginCompletions(single)).toBe(single)
-    expect(collapsePluginCompletions([])).toEqual([])
   })
 
   it('replaces the trigger token with the completion text', () => {

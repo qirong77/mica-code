@@ -11,7 +11,7 @@ const ZONE = 'Asia/Shanghai';
 const NOW = Date.UTC(2026, 0, 1, 0, 0);
 const CWD = tmpdir();
 
-type RunCall = { cwd: string; prompt: string; signal?: AbortSignal };
+type RunCall = { cwd: string; prompt: string; tags?: string[]; signal?: AbortSignal };
 type RecordedCall = RunCall & { signal: AbortSignal };
 
 function runRecord(id: string, status: 'running' | 'completed' = 'running'): Record<string, unknown> {
@@ -220,7 +220,9 @@ describe('scheduled task requests', () => {
       dueAt: Date.UTC(2026, 0, 1, 2, 0) - 1000,
     });
     expect(current.tasks[0]?.nextRunAt).toBe(Date.UTC(2026, 0, 2, 1, 0));
-    expect(h.calls).toEqual([{ cwd: CWD, prompt: '总结今天的提交。', signal: expect.any(AbortSignal) }]);
+    expect(h.calls).toEqual([
+      { cwd: CWD, prompt: '总结今天的提交。', tags: ['Scheduled'], signal: expect.any(AbortSignal) },
+    ]);
   });
 
   it('records a missed schedule as skipped instead of catching up', async () => {

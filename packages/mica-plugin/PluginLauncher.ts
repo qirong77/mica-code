@@ -26,6 +26,8 @@ export type PluginLauncherSettings = {
 export type PluginLauncherSessionRun = {
   cwd: string;
   prompt: string;
+  /** 可选的内置会话标签（按显示名或 id 匹配，缺失时自动新建）；会话绑定真实 id 后打上。 */
+  tags?: string[];
 };
 
 export type PluginLauncherSessions = {

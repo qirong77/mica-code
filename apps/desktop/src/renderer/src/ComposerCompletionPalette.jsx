@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { IconAt, IconChevronLeft, IconPuzzle } from '@tabler/icons-react'
+import { IconAt, IconPuzzle } from '@tabler/icons-react'
 import { QuickPickDialog } from './QuickPickDialog'
 import { usePopoverDismiss } from './Popover'
 import { completionGroup } from './chat-completions'
@@ -34,8 +34,7 @@ export default function ComposerCompletionPalette({
   anchorRef = null,
   fallbackRef = null,
   onDismiss = null,
-  ignoreRef = null,
-  onBack = null
+  ignoreRef = null
 }) {
   const bodyRef = useRef(null)
   const panelRef = useRef(null)
@@ -87,18 +86,6 @@ export default function ComposerCompletionPalette({
       style={isCapabilities && pinnedHeight ? { height: pinnedHeight } : undefined}
       onMobileClose={onDismiss || undefined}
       headerExtra={<>
-        {onBack && (
-          <button
-            type="button"
-            className="chat-completion-back"
-            title="返回上一级"
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={onBack}
-          >
-            <IconChevronLeft size={13} />
-            返回
-          </button>
-        )}
         {items.length > 0 && (
           <span className="chat-completion-count mica-picker-meta">{items.length} 项</span>
         )}
@@ -170,7 +157,7 @@ export default function ComposerCompletionPalette({
         })}
       </div>
       <footer className="quick-pick-status">
-        <span>{onBack ? '↑↓ 选择 · Enter/Tab 插入 · Esc 返回' : '↑↓ 选择 · Enter/Tab 插入 · Esc 关闭'}</span>
+        <span>↑↓ 选择 · Enter/Tab 插入 · Esc 关闭</span>
       </footer>
     </QuickPickDialog>
   )
@@ -184,8 +171,7 @@ export default function ComposerCompletionPalette({
  */
 // 标签只管「这一条是什么」：来源（`mica · plugin ·`）在悬停提示里说清归属，所以不另设一枚
 // `plugin` 筛选——插件声明的提示词与按需文档本来就分属两个类型。
-// `plugin` 只有收起来的「插件」那一项在用：它本身不是能力类型，标出「这一行是插件带来的」。
-const COMPLETION_KIND_LABELS = { skill: 'Skill', mcp: 'MCP', prompt: 'prompt', plugin: '插件' }
+const COMPLETION_KIND_LABELS = { skill: 'Skill', mcp: 'MCP', prompt: 'prompt' }
 
 function CompletionKindTag({ kind }) {
   const label = COMPLETION_KIND_LABELS[kind]
@@ -200,9 +186,6 @@ function CompletionKindTag({ kind }) {
  * 挪到了这里。后两行与出处各自的 `detail` 相同，所以重复的那一段不再写第二遍。
  */
 function completionTitle(item) {
-  if (Array.isArray(item.pluginItems)) {
-    return [`插件（${item.pluginItems.length} 项）`, 'Enter 展开'].join('\n')
-  }
   const lines = [item.label, item.description, item.source?.detail, item.path].filter(Boolean)
   return [...new Set(lines)].join('\n') || undefined
 }

@@ -465,11 +465,11 @@ export default function createApi(ctx: PluginApiContext): PluginApiHandler {
   加 `package.json` 的 `"type": "module"`），运行时从磁盘 import，安装 / 停用立刻生效。
   这类模块拿不到宿主的 `PluginApiError` 类，所以**按形状抛错**：`error.status` 是 4xx/5xx、
   `error.code` 是小写标识、`message` 是给人看的一句话；宿主认这三样，其余异常照旧归一成 500。
-  Schedule 是随包那一侧的样板：它不再提供工具，能力只剩接口，接口用法随包落成一条 skill
-  （`registerBundledSkill`，正文 `plugins/schedule/skill/SKILL.md`，进 system prompt 的 skill
-  索引），模型用到时加载它、再按 `$MICA_DESKTOP_ORIGIN/plugin/schedule/api` 调端点。
-  不再有单独一份「按需文档」入口（清单 `uriApis` 已删除）：不常用的能力同样是一份 skill，
-  由能力的默认注入开关决定要不要列进提示词索引。
+  Schedule 是随包那一侧的样板：它不再提供工具，也不随包分发 skill，能力只剩接口；接口文档
+  由 `GET /plugin/schedule/api` 根路径的 `description` / `guide` / `endpoints` 提供，调用方
+  读完再按 `$MICA_DESKTOP_ORIGIN/plugin/schedule/api` 调端点。
+  不再有单独一份「按需文档」入口（清单 `uriApis` 已删除）：需要模型按需加载的用法说明
+  仍可随包做成 skill（如 `computer-use`），由能力的默认注入开关决定要不要列进提示词索引。
 
 ## 只读 Web 查询
 
@@ -564,8 +564,8 @@ export default function createWeb(ctx: PluginWebContext): PluginWebHandler {
   清单解析失败。
 - `insert` 必填：选中就是把它插进输入框。它是给人看的提示词，不是命令——不要写「点了会执行
   什么」。
-- 所有条目都是普通插件条目，并入收起的「插件」组；模式类入口（如 Thread）不走 `/` 补全，
-  只从输入框左下角「+」菜单选择。
+- 所有条目都是普通插件条目，与其它能力一起直接列在 `/` 浮层里，不折叠成单个入口；模式类
+  入口（如 Thread）不走 `/` 补全，只从输入框左下角「+」菜单选择。
 - `roles` 缺省表示所有角色都可见；声明了就只有那些角色的会话看得到（与面板、随包 skill 同一条
   门控）。停用的插件一律跳过。
 
@@ -600,7 +600,7 @@ ctx.tools.register(tool, { icon: '🌐', skill: bundled.skill.name });
 
 注册进来的 skill 和磁盘 skill 共用提示词索引、按名加载与能力开关。在 `SKILL.md` 的 frontmatter
 里写 `default-inject: false` 可让它默认不进索引，仍支持 `/` 补全、用 `skill` 工具按名加载和手动开启注入。
-`create-timer` 与 `create-thread` 都使用这个设置。注册时还要注意以下规则。
+`scheduled-tasks` 与 `create-thread` 都使用这个设置。注册时还要注意以下规则。
 
 - **磁盘优先**：用户在自己的 skills 目录里放了同名 skill 就覆盖内置的；被遮蔽的条目从
   `register()` 返回的 `skipped` 读出来，插件应当把它报成一条健康状态。
@@ -674,10 +674,12 @@ macOS 使用非激活式浮窗，唤出搜索时只接收键盘输入，不连�
 后端可用 `background.register()` 声明周期任务（最小间隔 100ms，单任务不重叠，停用时中止），
 用 `health.report()/clear()` 按问题上报运行状态，用 `control(action, input?)` 调用原生窗口动作；
 原生控制的插件身份由宿主绑定，没有桌面外壳时仅该调用失败。无窗口插件声明 `desktop.background: true`，启用时加载 `launcher.js`。带窗口的启动器可以声明 `desktop.launcher.background: true` 在启用时初始化，
-声明 `desktop.backgroundSessions: true` 的后台额外获得 `sessions.run({ cwd, prompt }, { signal })`：
+声明 `desktop.backgroundSessions: true` 的后台额外获得 `sessions.run({ cwd, prompt, tags? }, { signal })`：
 宿主用普通 chat 宿主开一条新会话跑一轮，走同一套 app-server、turn lease、模型与会话持久化，
 不借用当前对话，也不会另起模型客户端。没有这条链路的宿主不提供 `sessions`，插件应禁用执行并说明，
-不要用子进程或第二套模型调用兜底。`Scheduled Tasks` 到点执行就走这里。
+不要用子进程或第二套模型调用兜底。`tags` 是可选的内置会话标签（按显示名或 id 匹配，缺失时
+自动新建），会话绑定真实 sessionId 后由宿主统一打上。`Scheduled Tasks` 到点执行就走这里，
+每次都带 `tags: ["Scheduled"]`，侧栏里能一眼认出定时任务跑出来的会话。
 普通启动器仍按需加载；`shortcutSetting: "设置键"` 让全局快捷键跟随本插件设置，修改即时撤旧注册新，
 空值或冲突显示为错误。插件前端通过 `api.launcher.request(action, input)` 调后端；
 `status()` 读取快捷键注册状态，`retry()` 重试注册，`openPath(path)` 让外壳新开一扇**编辑器窗口**
@@ -1368,7 +1370,7 @@ const Conversation = api.ui.Conversation;
 - 引用是显式动作。`getText()` 不是渲染期 getter，只在点击时执行；结果追加当前草稿，不覆盖或发送。插件负责保存并校验业务目标；宿主负责丢弃切范围、换会话、隐藏/卸载后的迟到结果。不要从渲染函数偷偷发送正文。
 - 历史入口包含本范围会话，以及最近最多 60 条 Mica 会话，可按标题/目录/id 过滤；这不是全量正文搜索。旧版没有业务关联的会话保留在普通历史里，不猜测归属。
 - 会话绑定与共享 node 解析由宿主处理。打开文件、设置、评审等主页面操作先等待 `api.page.beforeClose`，失败留在原页；独立插件页不能提供的主页面操作明确提示，仍能新建和恢复普通 Mica 会话。
-- 这是随包前端模块能力，与其它 `desktop.jsx` UI 一样不支持用户插件运行时加载。低层 `api.sessions` 继续用于需要自定义只读视图的插件，提供 create/list/history/send/status/abort、事件订阅及 resolve/bind/attach；`api.sessions.open(sessionId)` 让宿主关掉插件页、在主窗口打开那条普通会话（独立插件页没有主窗口时返回 `false`，插件要如实提示），不必用它重造聊天界面。
+- 这是随包前端模块能力，与其它 `desktop.jsx` UI 一样不支持用户插件运行时加载。低层 `api.sessions` 继续用于需要自定义只读视图的插件，提供 create/list/history/send/status/abort、事件订阅及 resolve/bind/attach；`api.sessions.open(sessionId)` 让宿主关掉插件页、在主窗口打开那条普通会话，并把它在左侧会话树里展开、滚进视野并高亮（独立插件页没有主窗口时返回 `false`，插件要如实提示），不必用它重造聊天界面。
 
 ### 插件独立文档与隔离 Web 页面
 

@@ -660,8 +660,7 @@
   gap: 6px;
 }
 
-.quick-pick-dialog[data-mobile] .chat-completion-filters button:not(.arco-btn),
-.quick-pick-dialog[data-mobile] .chat-completion-back {
+.quick-pick-dialog[data-mobile] .chat-completion-filters button:not(.arco-btn) {
   display: inline-flex;
   min-height: 38px;
   align-items: center;

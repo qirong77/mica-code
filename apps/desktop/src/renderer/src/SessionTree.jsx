@@ -1499,7 +1499,8 @@ function SessionTreeContent({
       // 的会话正文里没有这串文字，两种情况带过去都只会得到一个 0 命中的查找条。
       const find = tokens.length && item.snippet ? { find: tokens } : undefined
       if (item.session) {
-        onOpenSession?.(item.session, find)
+        // 侧栏搜索自己在本组件里 queueReveal，不再让 openSession 重复发一次定位。
+        onOpenSession?.(item.session, { ...(find || {}), reveal: false })
         // 搜索把列表换成了结果行，定位要等查询清掉（那时树才画出来），见 queueReveal。
         queueReveal({ sessionId: item.session.id })
       }
@@ -1923,7 +1924,8 @@ function SessionTreeContent({
           onDragEnd={filtered ? undefined : clearDrag}
           onDragOver={filtered ? undefined : hoverRow(section, session.id, groupId)}
           onDrop={filtered ? undefined : dropRow(section, session.id, groupId)}
-          onClick={() => onOpenSession(session)}
+          // 用户已经点中这一行，不需要再触发一次「露出来」的滚动 / 闪烁。
+          onClick={() => onOpenSession(session, { reveal: false })}
           onDoubleClick={() => setEditing({ kind: 'session', id: session.id })}
           onContextMenu={(event) =>
             openMenu(event, {

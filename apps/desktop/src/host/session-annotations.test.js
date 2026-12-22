@@ -11,6 +11,7 @@ import {
 import {
   BUILTIN_TAGS_FILE,
   DEFAULT_BUILTIN_TAGS,
+  applyBuiltinSessionTags,
   createBuiltinTagsDocument,
   listSessionAnnotations,
   readAnnotationOptions,
@@ -139,6 +140,37 @@ describe('built-in session tags', () => {
     const result = readAnnotationOptions({ pluginId: 'session-tags' })
     expect(result.ok).toBe(true)
     expect(result.options.map((option) => option.id)).toEqual(['todo', 'later', 'reference'])
+  })
+
+  it('给定时任务会话自动打上缺失的标签，广播并排队同步', () => {
+    const seen = []
+    let scheduled = 0
+    try {
+      setAnnotationBroadcaster((channel, payload) => seen.push({ channel, payload }))
+      setBuiltinTagsSyncScheduler(() => {
+        scheduled += 1
+      })
+      const result = applyBuiltinSessionTags({ sessionId: 'session-auto', tags: ['Scheduled'] })
+      expect(result.ok).toBe(true)
+      expect(result.created.map((option) => option.label)).toEqual(['Scheduled'])
+      const tags = providerOf(listSessionAnnotations().providers, 'session-tags')
+      const assigned = tags.assignments['session-auto']
+      expect(assigned).toHaveLength(1)
+      expect(tags.options.find((option) => option.id === assigned[0])?.label).toBe('Scheduled')
+      expect(seen).toEqual([
+        { channel: 'annotations:changed', payload: { pluginId: 'session-tags' } }
+      ])
+      expect(scheduled).toBe(1)
+
+      // 同名标签复用同一个 option，不重复创建
+      const again = applyBuiltinSessionTags({ sessionId: 'session-other', tags: ['Scheduled'] })
+      expect(again.ok).toBe(true)
+      expect(again.created).toEqual([])
+      const options = providerOf(listSessionAnnotations().providers, 'session-tags').options
+      expect(options.filter((option) => option.label === 'Scheduled')).toHaveLength(1)
+    } finally {
+      setAnnotationBroadcaster(null)
+    }
   })
 })
 

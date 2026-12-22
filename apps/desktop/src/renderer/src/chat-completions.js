@@ -300,38 +300,6 @@ export function filterSlashCompletionOptions(items, kind, limit = SKILL_COMPLETI
   return ordered.slice(0, limit)
 }
 
-/** 这一条是不是插件带来的（插件 skill / 插件 MCP / 插件声明条目）。 */
-export function isPluginCompletion(item) {
-  return sourceOf(item)?.kind === 'plugin'
-}
-
-/**
- * 把插件带来的条目收成一枚「插件」项：`/` 一打开，每个插件各占一行小标题 + 一行候选，
- * 四五个插件就把浮层撑满。收成一项后选中才展开里面的插件条目（见 `pluginItems`）。
- *
- * 只有一条时不收——收起来只是多一次点击，省不下空间。收起的项落在原来第一条插件条目的
- * 位置，其余条目顺序不变。查询非空时不调用：按名字搜到的那一条要能一按回车就插进去。
- */
-export function collapsePluginCompletions(items) {
-  const list = Array.isArray(items) ? items : []
-  const pluginItems = list.filter(isPluginCompletion)
-  if (pluginItems.length < 2) return list
-  const firstIndex = list.findIndex(isPluginCompletion)
-  const names = pluginItems.map((item) => item.label).filter(Boolean)
-  const group = {
-    key: 'plugin-group',
-    kind: 'plugin',
-    label: '插件',
-    description: `${pluginItems.length} 项：${names.join('、')}`,
-    count: pluginItems.length,
-    pluginItems
-  }
-  const rest = list.filter((item) => !isPluginCompletion(item))
-  const before = list.slice(0, firstIndex).filter((item) => !isPluginCompletion(item))
-  const after = rest.slice(before.length)
-  return [...before, group, ...after]
-}
-
 /**
  * 一条候选的来源标记。
  *

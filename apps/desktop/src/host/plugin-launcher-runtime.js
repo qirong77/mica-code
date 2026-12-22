@@ -174,12 +174,15 @@ export function createPluginLauncherRuntime({
       ...(entry.manifest.desktopBackgroundSessions && typeof runSession === 'function'
         ? {
             sessions: {
-              run: ({ cwd, prompt }, { signal } = {}) => {
+              run: ({ cwd, prompt, tags }, { signal } = {}) => {
                 if (entry.disposed || entry.lifetime.signal.aborted || readDisabled().has(pluginId)) {
                   return Promise.resolve({ status: 'aborted', sessionId: null, message: ENTRY_GONE })
                 }
                 const lifetime = entry.lifetime.signal
-                return runSession({ cwd, prompt }, { signal: signal ? AbortSignal.any([signal, lifetime]) : lifetime })
+                return runSession(
+                  { cwd, prompt, tags },
+                  { signal: signal ? AbortSignal.any([signal, lifetime]) : lifetime }
+                )
               }
             }
           }

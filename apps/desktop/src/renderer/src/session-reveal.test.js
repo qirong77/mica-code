@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test'
+import { readFileSync } from 'node:fs'
 import { groupChain, planSessionReveal, sessionParentChain } from './session-reveal'
 
 const session = (id, extra = {}) => ({ id, updatedAtMs: 0, ...extra })
@@ -142,5 +143,17 @@ describe('planSessionReveal', () => {
 
   it('returns null without a target', () => {
     expect(planSessionReveal({})).toBeNull()
+  })
+})
+
+describe('generic openSession reveal', () => {
+  it('reveals any programmatically opened session in the sidebar', () => {
+    const app = readFileSync(new URL('./App.jsx', import.meta.url), 'utf8')
+    expect(app).toContain('const revealSessionInSidebar = useCallback')
+    expect(app).toContain('if (options?.reveal !== false) revealSessionInSidebar(session.id)')
+    // 侧栏自己的点击 / 搜索定位显式关闭通用定位，不重复闪
+    const tree = readFileSync(new URL('./SessionTree.jsx', import.meta.url), 'utf8')
+    expect(tree).toContain('onOpenSession(session, { reveal: false })')
+    expect(tree).toContain('{ ...(find || {}), reveal: false }')
   })
 })

@@ -21,6 +21,7 @@ import {
   BUILTIN_TAGS_NAME,
   BUILTIN_TAGS_PROVIDER_ID,
   DEFAULT_BUILTIN_TAGS,
+  applySessionTags,
   decodeSessionTags,
   encodeSessionTags
 } from './session-tags-codec.js'
@@ -297,6 +298,36 @@ export function setSessionAnnotation({ pluginId, sessionId, optionId, on } = {})
     writeProvider(home, id, applyAnnotation(data, session, option, on))
     scheduleSyncIfBuiltin(id)
     return { ok: true, providers: listSessionAnnotations().providers }
+  } finally {
+    release()
+  }
+}
+
+/**
+ * 给会话挂上内置标签（按 id 或显示名匹配，找不到的自动新建）。
+ *
+ * 定时任务派发的会话在第一轮带出真实 sessionId 后由宿主自动打上默认标签；和右键打标、
+ * CLI `--tag` 共用 `applySessionTags` 与同一把文件锁。写入后广播 `annotations:changed`
+ * 让侧栏立即重读，云端模式下再排一次推送（同步层负责合并与 CAS）。
+ */
+export function applyBuiltinSessionTags({ sessionId, tags } = {}) {
+  const session = typeof sessionId === 'string' ? sessionId.trim() : ''
+  const requested = Array.isArray(tags)
+    ? tags.map((tag) => String(tag ?? '').trim()).filter(Boolean)
+    : []
+  if (!session) return { ok: false, error: '缺少 sessionId' }
+  if (requested.length === 0) return { ok: true, resolved: [] }
+  const home = micaHome()
+  const release = acquireProcessLock(`${providerFile(home, BUILTIN_TAGS_PROVIDER_ID)}.lock`)
+  if (!release) return { ok: false, error: '其他进程正在更新会话标签，稍后重试' }
+  try {
+    const data = readBuiltinTagsLocked(home)
+    const applied = applySessionTags(data, session, requested)
+    if (!applied.ok) return applied
+    writeProvider(home, BUILTIN_TAGS_PROVIDER_ID, applied.data)
+    notifyAnnotationsChanged(BUILTIN_TAGS_PROVIDER_ID)
+    scheduleSyncIfBuiltin(BUILTIN_TAGS_PROVIDER_ID)
+    return { ok: true, resolved: applied.resolved, created: applied.created }
   } finally {
     release()
   }

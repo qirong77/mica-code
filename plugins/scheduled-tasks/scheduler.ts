@@ -32,6 +32,8 @@ import {
 const POLL_MS = 15_000;
 /** 超过这么久才被发现的计划视为「错过」，不补跑。 */
 const MISFIRE_GRACE_MS = 60_000;
+/** 定时任务派发的会话统一带上的内置标签（英文名，和用户自建标签区分）。 */
+const SCHEDULED_SESSION_TAG = 'Scheduled';
 
 type SessionRunResult =
   | { status: 'completed'; sessionId: string }
@@ -200,7 +202,7 @@ export function createScheduledTasks(ctx: PluginLauncherContext) {
           result = { status: 'aborted', sessionId: null, message: '任务已停止' };
         } else {
           result = await ctx.sessions.run(
-            { cwd: entry.cwd, prompt: entry.prompt },
+            { cwd: entry.cwd, prompt: entry.prompt, tags: [SCHEDULED_SESSION_TAG] },
             { signal: entry.controller.signal },
           );
         }

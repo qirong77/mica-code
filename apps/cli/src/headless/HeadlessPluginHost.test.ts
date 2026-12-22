@@ -144,7 +144,7 @@ describe('HeadlessPluginHost (headless === TUI plugin surface)', () => {
         const published = micaPlugin.readPublishedPluginSkills({ configDir: home });
         const prompt = buildSystemPrompt({ projectInstructions: null });
         for (const [pluginId, name, tool] of [
-          ['scheduled-tasks', 'create-timer', 'scheduled_task_create'],
+          ['scheduled-tasks', 'scheduled-tasks', 'scheduled_task_create'],
           ['thread', 'create-thread', 'thread_create'],
         ] as const) {
           expect(published.find((skill) => skill.name === name)).toMatchObject({
@@ -161,7 +161,7 @@ describe('HeadlessPluginHost (headless === TUI plugin surface)', () => {
       } finally {
         await host.dispose();
       }
-      expect(micaSkills.getLoaded().map((skill) => skill.name)).not.toContain('create-timer');
+      expect(micaSkills.getLoaded().map((skill) => skill.name)).not.toContain('scheduled-tasks');
       expect(micaSkills.getLoaded().map((skill) => skill.name)).not.toContain('create-thread');
     } finally {
       vi.unstubAllEnvs();

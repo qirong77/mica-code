@@ -6,10 +6,9 @@
   "description": "本地排期：任务平铺在甘特图上，同色一行。点空白新建、拖条改期、点条编辑；也可以跟模型说一句，让它读接口文档后照做。",
   "author": "Mica Code",
   "main": "index.ts",
-  "assets": ["README.md", "skill/SKILL.md"],
+  "assets": ["README.md"],
   "priority": 35,
   "mica": { "apiVersion": 1 },
-  "requires": ["skills"],
   "api": true,
   "desktop": {
     "entry": { "label": "Schedule", "placement": "header" },
