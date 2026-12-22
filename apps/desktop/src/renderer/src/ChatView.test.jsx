@@ -112,7 +112,7 @@ describe('切回已卸载会话的首帧', () => {
     expect(html).toMatch(/chat-ask-submit-timer[^>]*>\s*5:00\s*</)
   })
 
-  it('恢复中断时直接显示暂停的计划，保留手动隐藏选择', () => {
+  it('恢复中断时把计划收成一行摘要，保留手动隐藏选择', () => {
     const paused = {
       rows: [{ ...reasoning, resumableThinking: true }],
       meta: { turnState: 'aborted', todoInput },
@@ -121,11 +121,15 @@ describe('切回已卸载会话的首帧', () => {
     }
     const html = firstFrame(paused)
     expect(html).toContain('Thinking stopped')
-    expect(html).toContain('验证布局')
-    expect(html).toContain('data-status="pending"')
+    // 计划默认折叠：清单不铺开，摘要行报出进度（悬停出浮层、点一下才钉在停靠区里）。
+    expect(html).toContain('class="chat-plan"')
+    expect(html).toContain('aria-expanded="false"')
+    expect(html).toContain('等待开始')
+    expect(html).not.toContain('chat-plan-items')
+    expect(html).not.toContain('验证布局')
     expect(
       firstFrame({ ...paused, activity: { ...paused.activity, todoHidden: true } })
-    ).not.toContain('验证布局')
+    ).not.toContain('class="chat-plan"')
   })
 
   it.each([null, 200])('后台已结束或换轮时不显示过期活动 (%s)', (localRunAt) => {

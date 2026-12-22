@@ -25,7 +25,9 @@ import {
 } from './ChatView'
 
 describe('TODO dock', () => {
-  it('未完成时展开完整清单，标题保留进度', () => {
+  it('默认折叠，摘要行保留进度与当前项', () => {
+    // 停靠区只常驻这一行：清单要么悬停铺成浮层、要么点一下钉在这里（浮层与开关的
+    // 断言在 `chat-turn-log-visual.test.js`），静止渲染里不该出现 `<ul>`。
     const html = renderToStaticMarkup(
       createElement(TodoDock, {
         panel: {
@@ -50,12 +52,11 @@ describe('TODO dock', () => {
     )
     expect(html).toContain('<button')
     expect(html).toContain('aria-label="计划，已完成 1 项，共 3 项"')
-    expect(html).toContain('aria-expanded="true"')
-    expect(html).toContain('<ul class="chat-plan-items">')
-    expect(html).toContain('已确认边界')
-    expect(html).toContain('添加折叠交互')
-    expect(html).toContain('验证键盘操作')
+    expect(html).toContain('aria-expanded="false"')
+    expect(html).not.toContain('<ul')
     expect(html).not.toContain('⎿')
+    // 摘要行 = 计划 + 进度 + 当前项（进行中取 activeForm，与面板里的名称一致）
+    expect(html.replace(/<[^>]+>/g, '')).toBe('计划1/3正在添加折叠交互')
   })
 
   it('全部完成时收成一行入口与进度', () => {
@@ -69,7 +70,7 @@ describe('TODO dock', () => {
     )
     expect(html).toContain('aria-label="计划，已完成 1 项，共 1 项"')
     expect(html).toContain('aria-expanded="false"')
-    expect(html.replace(/<[^>]+>/g, '')).toBe('计划1/1')
+    expect(html.replace(/<[^>]+>/g, '')).toBe('计划1/1全部完成')
     expect(html).not.toContain('<ul')
   })
 

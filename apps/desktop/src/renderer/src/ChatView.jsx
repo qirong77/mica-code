@@ -64,6 +64,7 @@ import {
 } from '@packages/mica-common/todoState.js'
 import {
   ArcoAction,
+  ArcoPopover,
   Button,
   Checkbox,
   Input,
@@ -2707,59 +2708,137 @@ export function restoredTodoInterrupted(meta, state) {
 
 export function TodoDock({ panel }) {
   const [expanded, setExpanded] = useState(null)
+  // 折叠态悬停时给一份完整清单：停靠区常驻的只有一行摘要，清单要看的时候才铺开。
+  const [previewOpen, setPreviewOpen] = useState(false)
   if (!panel.visible) return null
 
   const { items } = panel
   const progress = summarizeTodoProgress(items)
-  const open = expanded ?? progress.remaining > 0
+  // 默认折叠：跑一轮时清单会跟着变长，常驻展开会把输入区一路顶上去；摘要行已经报了
+  // 进度与当前项，清单靠悬停预览（浮层）或点一下（钉在停靠区里）看。
+  const open = expanded ?? false
   const current = items.find((item) => item.status === 'in_progress')
   const progressPercent = progress.total > 0 ? (progress.completed / progress.total) * 100 : 0
   const currentLabel = current ? todoItemLabel(current) : progress.remaining ? '等待开始' : '全部完成'
+  // 已经点开了清单，浮层再盖一层只会挡住它。
+  const preview = previewOpen && !open
+
+  // 两个形态共用一份数据与行结构，只换密度：
+  // - 浮层（picker）用共享选择器的行语言（`.mica-picker-row`：15px 图标位、13px 主文、
+  //   行尾 meta），和目录 / 提问历史 / 模型选择那些弹窗同一套；
+  // - 钉在停靠区里的那份跟着停靠区的 20px 行高，状态压成一枚 6px 圆点。
+  const planItems = (picker = false) => (
+    <ul className={`chat-plan-items${picker ? ' is-picker' : ''}`}>
+      {items.map((item) => (
+        <li
+          key={item.id}
+          className={`chat-plan-row${picker ? ' mica-picker-row' : ''}`}
+          data-status={item.status}
+        >
+          {picker ? (
+            item.status === 'completed' ? (
+              <IconCircleCheck size={15} role="img" aria-label="已完成" />
+            ) : item.status === 'in_progress' ? (
+              <IconCircleDot size={15} role="img" aria-label="进行中" />
+            ) : (
+              <IconCircle size={15} role="img" aria-label="待办" />
+            )
+          ) : (
+            // 停靠区里只有 20px 一行：图标换成一枚 6px 圆点，三态的圆心固定在同一列。
+            <span
+              className="chat-plan-item-marker"
+              role="img"
+              aria-label={
+                item.status === 'completed'
+                  ? '已完成'
+                  : item.status === 'in_progress'
+                    ? '进行中'
+                    : '待办'
+              }
+            />
+          )}
+          {/* 一条 todo 只占一行：超出省略，全文在 `title` 里。折成两行会让行高忽高忽低。 */}
+          <span
+            className={picker ? 'mica-picker-label' : 'chat-plan-item-label'}
+            title={todoItemLabel(item)}
+          >
+            {todoItemLabel(item)}
+          </span>
+          {item.status === 'in_progress' && (
+            <span className={picker ? 'chat-plan-item-state mica-picker-meta' : 'chat-plan-item-state'}>
+              进行中
+            </span>
+          )}
+        </li>
+      ))}
+    </ul>
+  )
 
   return (
     <section className="chat-plan" aria-label="计划">
-      <ArcoAction
-        type="button"
-        className="chat-todo-toggle mica-arco-row"
-        aria-label={`计划，已完成 ${progress.completed} 项，共 ${progress.total} 项`}
-        aria-expanded={open}
-        onClick={() => setExpanded(!open)}
-      >
-        <span className="chat-task-lead" aria-hidden="true">
-          {open ? <IconChevronDown size={12} /> : <IconChevronRight size={12} />}
-        </span>
-        <span>计划</span>
-        <span className="chat-plan-count">
-          {progress.completed}/{progress.total}
-        </span>
-        <span className="chat-plan-progress" aria-hidden="true">
-          <span style={{ width: `${progressPercent}%` }} />
-        </span>
-        <span className="chat-plan-current" title={currentLabel}>
-          {currentLabel}
-        </span>
-      </ArcoAction>
-      <Collapse open={open}>
-        <ul className="chat-plan-items">
-          {items.map((item) => (
-            <li key={item.id} data-status={item.status}>
-              <span className="chat-plan-item-marker">
-                {item.status === 'completed' ? (
-                  <IconCircleCheck size={14} role="img" aria-label="已完成" />
-                ) : item.status === 'in_progress' ? (
-                  <IconCircleDot size={14} role="img" aria-label="进行中" />
-                ) : (
-                  <IconCircle size={14} role="img" aria-label="待办" />
-                )}
+      {/* 摘要行既是开关也是预览的锚点：悬停铺出完整清单，点一下才把它钉在停靠区里。 */}
+      <ArcoPopover
+        className="chat-plan-preview mica-picker-surface"
+        content={
+          preview ? (
+            <div className="chat-plan-preview-body">
+              <div className="chat-plan-preview-head">
+                <span className="chat-plan-preview-title">计划</span>
+                <span className="chat-plan-preview-count">
+                  {progress.completed}/{progress.total}
+                </span>
+              </div>
+              {/* 表头下面一条 2px 的进度线：横贯整张卡片，比在标题行中间塞一根短条
+                  干净，也不占一行高度。 */}
+              <span className="chat-plan-preview-track" aria-hidden="true">
+                <span style={{ width: `${progressPercent}%` }} />
               </span>
-              <span className="chat-plan-item-label">{todoItemLabel(item)}</span>
-              {item.status === 'in_progress' && (
-                <span className="chat-plan-item-state">进行中</span>
-              )}
-            </li>
-          ))}
-        </ul>
-      </Collapse>
+              {planItems(true)}
+            </div>
+          ) : null
+        }
+        popupVisible={preview}
+        onVisibleChange={(next) => setPreviewOpen(next && !open)}
+        // 只认悬停：点击留给「钉住」这条路径，否则点一下会先弹浮层再关掉。
+        trigger={['hover']}
+        position="tl"
+        triggerProps={{
+          showArrow: false,
+          mouseEnterDelay: 160,
+          mouseLeaveDelay: 120,
+          popupHoverStay: true,
+          mouseLeaveToClose: true,
+          popupAlign: { bottom: 6 }
+        }}
+        getPopupContainer={() => document.body}
+      >
+        <ArcoAction
+          type="button"
+          className="chat-todo-toggle mica-arco-row"
+          aria-label={`计划，已完成 ${progress.completed} 项，共 ${progress.total} 项`}
+          aria-expanded={open}
+          onClick={() => {
+            setPreviewOpen(false)
+            setExpanded(!open)
+          }}
+        >
+          {/* 与子代理 / 后台任务行同一张列宽表：「计划」占 1~2 列（和它们的 `$ (sh)`
+              同一起点）、已完成数占状态列、进度条占数值列、当前项吃掉最后两列。
+              行首不再挂收放箭头——那一格会让「计划」比任务行右移一列，整块停靠区
+              最左边就有一截参差；展开 / 收起是点这一行，悬停本来就会铺出清单。 */}
+          <span className="chat-plan-kind">计划</span>
+          <span className="chat-plan-count">
+            {progress.completed}/{progress.total}
+          </span>
+          <span className="chat-plan-progress" aria-hidden="true">
+            <span style={{ width: `${progressPercent}%` }} />
+          </span>
+          <span className="chat-plan-current" title={currentLabel}>
+            {currentLabel}
+          </span>
+        </ArcoAction>
+      </ArcoPopover>
+      <Collapse open={open}>{planItems()}</Collapse>
     </section>
   )
 }
@@ -4416,7 +4495,8 @@ export function lastUserPromptText(messages = []) {
 // - agent 运行中（queueReady）：Tab 与 Shift+Tab 都把当前输入排队发送（after_iteration，
 //   在下一个工具调用迭代边界注入当前 turn；与忙时 Enter 同一条路径）；
 // - 空闲时 Shift+Tab：打开角色选择器，与 CLI 的 Shift+Tab 角色循环对齐；
-// - 空闲 Tab：不拦截，交给浏览器默认行为。
+// - 空闲 Tab：这里不处理。浏览器默认的焦点遍历由 `tab-key-guard.js` 在 window 捕获
+//   阶段统一吃掉，所以它不会把焦点跳到下一个控件，也不做别的事。
 export function resolveComposerTabAction({ shiftKey, queueReady }) {
   if (queueReady) return 'queue'
   if (shiftKey) return 'cycle-role'

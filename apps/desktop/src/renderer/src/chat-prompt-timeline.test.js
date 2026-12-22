@@ -53,9 +53,15 @@ describe('prompt timeline rows', () => {
   it('keeps the tick column beside the centered transcript, not the pane edge', () => {
     // 刻痕要贴着正文列：窗口拉宽后正文列居中、两侧留白变大，刻度轨若钉在窗格左缘
     // 就会漂到空白里，和左侧标记列断开。位置按居中列算，窄窗用 max() 兜回左缘。
-    expect(css).toMatch(/\.chat-prompt-rail \{[^}]*--rail-gap: 20px/)
+    // 间距 14px + 手柄内 2px 留白 = 刻痕右缘正好贴住正文列左缘（也就是 `●` 标记列），
+    // 不再像原先 20px 那样往外探出近一格；再往里刻痕会盖住浮层下的圆点。
+    expect(css).toMatch(/\.chat-prompt-rail \{[^}]*--rail-gap: 14px/)
     expect(css).toMatch(
       /\.chat-prompt-rail \{[^}]*left: max\(\s*0px,\s*calc\(\s*50% - \(min\(100cqi, var\(--session-column\)\) \/ 2 - var\(--session-gutter\)\)/
     )
+    // 手柄的居中量只该在 `--rail-left` 里算一次：`left` 再减一次 handle/2 会让间距
+    // 和实际位置对不上，调 `--rail-gap` 时越调越偏。
+    expect(css).toMatch(/\.chat-prompt-rail \{[^}]*-\s*var\(--rail-gap\)\s*-\s*var\(--rail-left\)/)
+    expect(css).not.toMatch(/\.chat-prompt-rail \{[^}]*var\(--rail-handle\) \/ 2/)
   })
 })

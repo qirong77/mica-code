@@ -43,7 +43,7 @@
 - 插件声明 live `status` 时，详情页把第一行作为右上角状态标签并每秒刷新；单行状态不再重复画底部「运行状态」组。自动连接动作用 `onSave`，不再占设置页底部操作区。
 - 所有页面不设保存按钮：`useAutoSave`（400ms 防抖、串行写盘、卸载补发）；校验不过不写盘。
 - 新建/删除/放弃用 `DialogHost` 的 confirmDialog / promptDialog。
-- 共享 Modal 的 inline / body Portal 都保留 Arco 的 focusLock 与 autoFocus，不叠加 DOM-only Tab 陷阱、不延迟强抢关闭按钮；最上层弹窗卸载后待焦点锁注销再恢复 opener，输入框 autofocus 不被覆盖。
+- 共享 Modal 的 inline / body Portal 都保留 Arco 的 focusLock 与 autoFocus，不叠加 DOM-only Tab 陷阱、不延迟强抢关闭按钮；最上层弹窗卸载后待焦点锁注销再恢复 opener，输入框 autofocus 不被覆盖。桌面端整个渲染层的 Tab 焦点遍历被 `tab-key-guard.js` 关掉（见 `agent/desktop.md`），所以弹窗里按 Tab 不切控件、focusLock 的环绕也不再是用户路径；配置页 Web 端不受影响，仍照 Arco 的行为。
 - 配置页产物由用户决定何时生成：明确要求构建时跑 `bun run build:config-web` 并更新 `generatedStaticAssets.ts`；日常源码改动不自动构建或重启。
 - 样式限定 `.mica-config-ui`；桌面 app.css 与配置页共用 Darcula 暗色 token；页面级 html/body 高度链归宿主。
 
@@ -90,6 +90,7 @@
 - `app.css` 认识的状态色是 `--color-success` / `--color-warn` / `--color-danger` / `--color-accent`（明暗各一套）；`--green` / `--amber` / `--red` / `--blue` 只在组件库 `web/styles.css` 的 `.mica-config-ui` 作用域内定义，在 `app.css` 里引用它们等于没写，`color` 会静默落回继承——写状态色时先确认变量属于哪份表。
 - 选中态不要用 `border-left` 或 `inset ... 0 0` 造竖直亮条，用背景、圆角边框与字重区分。
 - 一行里的控件必须等高：原生 select / checkbox 要么 `appearance: none` 自绘，要么用共享组件。
+- 一圈框只由一个元素画：已经自带外框的容器（查找条、插件浮窗的搜索行、设置页卡片里的控件行）里面的 `Input` 必须把 Arco 的描边与聚焦描边一起关掉，焦点态交给外层容器（`:focus-within`）。设置页那套通用输入框皮肤（`arco-settings.css` 里 `:is(.arco-input:not(...)):focus`）在桌面端也生效，权重比「三个类名」高一档，局部覆盖要额外加一档（例如 `#root`）才压得住，否则聚焦时会多出「框里套框」，输入的文字也会被那圈内框挤得和同一行的图标 / 按钮对不齐。
 - 禁用态只掉颜色，尺寸、边框与位置不变。
 - 共享 `Button` 只在 `icon` / `loading` 存在时才输出图标格。
 - 图标与文字横排规则覆盖作用域内所有 `.arco-btn`（配置页也直接使用 Arco Button），不能只覆盖 `.ui-button`；桌面 Tailwind 会把 SVG 设为块元素，按钮必须使用单行 flex 布局。

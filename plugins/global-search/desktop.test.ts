@@ -7,12 +7,21 @@ import { Launcher } from './desktop.jsx';
 
 const css = readFileSync(new URL('./desktop.css', import.meta.url), 'utf8');
 const inputSelector = '.global-search .global-search-input.arco-input';
+// 输入框的规则都挂在 `#root` 下：设置页那套通用输入框皮肤在桌面端也生效，聚焦时
+// 会比「三个类名」多出一圈强调色边 + 1px 外发光，浮窗里就多出一个独立的框。
+const rootedInputSelector = `#root ${inputSelector}`;
 
 // These assertions pin the plugin's local CSS contract alongside the real shared controls.
+// 选择器可能被 Prettier 折成多行（`(` / `)` 内侧也会被折出空白），比对前先压平。
+const flatten = (value: string) =>
+  value.replace(/\s+/g, ' ').replace(/\(\s+/g, '(').replace(/\s+\)/g, ')').trim();
+
 function declarations(selector: string): Record<string, string> {
-  const start = css.indexOf(`${selector} {`);
+  const haystack = flatten(css);
+  const needle = `${flatten(selector)} {`;
+  const start = haystack.indexOf(needle);
   expect(start, `missing local rule: ${selector}`).toBeGreaterThanOrEqual(0);
-  const body = css.slice(start + selector.length + 2).split('}')[0]!;
+  const body = haystack.slice(start + needle.length).split('}')[0]!;
   return Object.fromEntries(
     body
       .split(';')
@@ -53,30 +62,33 @@ describe('global search input styling', () => {
       'line-height': '1.5',
     });
     expect(declarations('.global-search-head')).toMatchObject({ height: '42px' });
-    expect(declarations(inputSelector)).toEqual({
+    expect(declarations(rootedInputSelector)).toEqual({
       width: 'auto',
       'min-width': '0',
       flex: '1 1 auto',
       height: '100%',
       padding: '0',
-      background: 'transparent',
       border: 'none',
+      'border-radius': '0',
+      background: 'transparent',
       outline: 'none',
       'box-shadow': 'none',
       color: 'inherit',
       font: 'inherit',
     });
-    // app.css also has an unlayered #root input rule below 768px, so the
-    // launcher's 720px native window needs a plugin-scoped ID override too.
-    expect(declarations(`#root ${inputSelector}`)).toEqual({ font: 'inherit' });
+    // app.css 在窄屏还有一条无层级的 `#root input` 规则；浮窗宽度正好命中它，
+    // 所以字号也由上面这条带 `#root` 的规则一起钉住（不再单独写第二条）。
     expect(css).not.toContain('!important');
     expect(css).not.toMatch(/(?:^|})\s*\.arco-input(?:[\s:.,{])/);
   });
 
   it('keeps hover, keyboard focus and disabled states borderless without resizing', () => {
+    // 聚焦态也必须无框：否则设置页皮肤会在这里画一圈框，看起来像行里套了个输入框。
     expect(
-      declarations(`${inputSelector}:is(:hover, :focus, :focus-visible, :disabled, .arco-input-disabled)`),
-    ).toEqual({ background: 'transparent', border: 'none', outline: 'none', 'box-shadow': 'none' });
+      declarations(
+        `${rootedInputSelector}:is(:hover, :focus, :focus-visible, .arco-input-focus, :disabled, .arco-input-disabled)`,
+      ),
+    ).toEqual({ border: 'none', outline: 'none', background: 'transparent', 'box-shadow': 'none' });
     expect(declarations(`${inputSelector}:disabled`)).toEqual({
       color: 'var(--color-fg-muted, var(--text-soft))',
     });

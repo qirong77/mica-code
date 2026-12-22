@@ -101,4 +101,4 @@ bunx vitest run --project unit plugins/global-search/desktop.test.ts
 
 测试使用临时文件系统，覆盖中文与空格路径、文件夹和递归深度、隐藏及产物目录、符号链接、重叠根目录、权限异常 mock、扫描条目/目录/时间预算、查询排序及 80 条上限、缓存与并发去重、配置变更，以及全局最近记录的版本冲突重放、并发写入、30 条限制和范围校验。`launcher.test.ts` 覆盖 `search` 的透传（不再有 `editor` 字段，`openEditor` 已移除）、非字符串查询拒绝，以及 `remember` 最新优先、去重与范围校验。无需构建或重启应用。
 
-`desktop.test.ts` 渲染真实共享 Arco 输入框并检查插件局部 CSS 合约：填满搜索行、继承字体、透明无边框、主题 placeholder，以及 hover / focus / disabled 不改变外观或尺寸。
+`desktop.test.ts` 渲染真实共享 Arco 输入框并检查插件局部 CSS 合约：填满搜索行、继承字体、透明无边框、主题 placeholder，以及 hover / focus / disabled 不改变外观或尺寸。输入框的规则都挂在 `#root` 下：设置页那套通用输入框皮肤在桌面端也生效，聚焦时会比「三个类名」多画一圈强调色边，浮窗里于是多出一个独立的框、和搜索图标、右侧按钮对不齐。

@@ -92,9 +92,22 @@ describe('thinking block visual', () => {
     expect(css).toMatch(
       /\.main-chat \.chat-transcript > \.chat-thinking \{[^}]*padding: 4px 10px 4px 0/
     )
-    expect(css).toMatch(/\.main-chat \.chat-thinking-main \{[^}]*padding-left: 17px/)
+    // 思考正文与助手回复正文缩进同一个标记列，轨道节点压在那枚 `●` 的圆心上。
+    expect(css).toMatch(
+      /\.main-chat \.chat-thinking-main \{[^}]*padding-left: var\(--chat-row-marker-width\)/
+    )
+    expect(css).toMatch(
+      /\.main-chat \.chat-transcript > \.chat-thinking \{[^}]*--chat-thinking-node-x: 4\.5px/
+    )
+    expect(css).toMatch(/\.main-chat \.chat-transcript > \.chat-thinking \{[^}]*margin: 5px 0 0/)
     expect(css).toMatch(
       /\.main-chat \.chat-thinking-main::before \{[^}]*background: color-mix\(in srgb, var\(--color-info\) 26%, var\(--color-line-soft\)\)/
+    )
+    expect(css).toMatch(
+      /\.main-chat \.chat-thinking-main::before \{[^}]*left: calc\(var\(--chat-thinking-node-x\) - 1px\)/
+    )
+    expect(css).toMatch(
+      /\.main-chat \.chat-thinking \.chat-thinking-head::before \{[^}]*left: calc\(var\(--chat-thinking-node-x\) - var\(--chat-thinking-node\) \/ 2 - var\(--chat-row-marker-width\)\)/
     )
     expect(css).toMatch(/\.main-chat \.chat-transcript > \.chat-thinking \{[^}]*background: transparent/)
     expect(css).not.toMatch(/\.main-chat \.chat-thinking-main::before \{[^}]*box-shadow:/)
@@ -106,10 +119,48 @@ describe('thinking block visual', () => {
   })
 
   it('keeps the original plan and background rows', () => {
-    // 计划：可折叠的「计划 x/y」+ 完整清单，不是悬浮的一行摘要。
+    // 计划：一行「计划 x/y」摘要常驻，清单默认折叠——悬停看浮层预览，点一下钉在停靠区里。
     expect(view).toContain('className="chat-plan"')
     expect(view).toContain('chat-todo-toggle')
     expect(view).toContain('chat-plan-items')
+    expect(view).toContain('<ArcoPopover')
+    expect(view).toContain('className="chat-plan-preview mica-picker-surface"')
+    expect(view).toContain('const preview = previewOpen && !open')
+    // 默认折叠：不再是「还有没做完的就自动展开」。
+    expect(view).toContain('const open = expanded ?? false')
+    expect(view).not.toContain('expanded ?? progress.remaining > 0')
+    expect(appCss).toMatch(
+      /\.chat-plan-preview \.chat-plan-items\.is-picker \{[^}]*max-height: min\(15rem, 42dvh\)/
+    )
+    // 浮层用共享选择器的行语言（`.mica-picker-row`），把 Arco 弹层自带的那层
+    // 内边距 / 描边 / 底色 / 投影剥掉，只留 `mica-picker-surface` 一份皮肤。
+    expect(view).toContain("picker ? ' mica-picker-row' : ''")
+    expect(appCss).toMatch(/\.chat-plan-preview \.arco-popover-content \{[^}]*box-shadow: none/)
+    // 摘要行接进停靠区那张列宽表（`.chat-task-grid` 的 subgrid）：轨道 / 种类 / 状态 /
+    // 数值 / 描述各列与子代理、后台任务行对齐，而不是自己排一行。
+    expect(view).toContain('className="chat-plan-kind"')
+    // 行首不挂收放箭头：那一格会把「计划」顶到任务行的右边一格。
+    expect(view).not.toContain('className="chat-task-lead"')
+    expect(appCss).toMatch(/\.chat-plan-kind \{[^}]*grid-column: 1 \/ 3/)
+    expect(appCss).toMatch(/\.chat-plan \{[^}]*grid-template-columns: subgrid/)
+    expect(appCss).toMatch(
+      /\.chat-plan \.chat-todo-toggle\.arco-btn \{[^}]*grid-template-columns: subgrid/
+    )
+    // 计划行是日志行高，不是 Arco small 按钮的 28px。
+    expect(appCss).toMatch(
+      /\.chat-plan \.chat-todo-toggle\.arco-btn \{[^}]*height: var\(--chat-log-row-height\)/
+    )
+    // 停靠区里那份清单用 6px 状态点（浮层里用共享选择器的 15px 图标位）；
+    // 「进行中」取低饱和的 --chat-plan-active（强调色混中性灰），不是纯强调色。
+    expect(appCss).toMatch(
+      /\.chat-plan-items:not\(\.is-picker\) li\[data-status='in_progress'\] \.chat-plan-item-marker \{[^}]*background: var\(--chat-plan-active\)/
+    )
+    expect(appCss).toMatch(
+      /\.chat-plan \{[^}]*--chat-plan-active: color-mix\(in srgb, var\(--color-accent\) 40%, var\(--color-fg-muted\)\)/
+    )
+    expect(appCss).not.toMatch(/\.chat-plan-items svg/)
+    // 浮层表头下面是一条横贯卡片的进度线。
+    expect(view).toContain('chat-plan-preview-track')
     // 标题行多了：细进度条 + 当前任务；列表项带图标 / 文案 / 状态三列。
     expect(view).toContain('chat-plan-progress')
     expect(view).toContain('chat-plan-current')

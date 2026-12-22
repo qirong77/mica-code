@@ -62,16 +62,20 @@
 .chat-prompt-rail {
   --rail-left: 4px;
   --rail-handle: 16px;
-  /* 刻痕中心到正文列左缘的距离：轨道跟着居中的正文列走，窗口再宽也不会飘到空白里
-     变成一条孤立的小横线。窄窗放不下时由 `max()` 兜住，仍贴住窗格左缘。 */
-  --rail-gap: 20px;
+  /* 手柄左缘到正文列左缘的距离（手柄里的刻痕再多 2px 留白）。取 14px 时刻痕的右缘
+     正好贴住正文列左缘：这一列与正文里的 `●` 标记列、思考块那条轨道连成一条左侧
+     沟槽，不再像原先那样往外探出近 20px；也不能再往里收——刻痕会和 `●` 叠在一起
+     （轨道是浮层，会盖住圆点）。
+     轨道仍跟着居中的正文列走，窗口再宽也不会飘到空白里变成一条孤立的小横线；
+     窄窗放不下时由 `max()` 兜住，仍贴住窗格左缘。 */
+  --rail-gap: 14px;
   position: absolute;
   inset: 0 auto 0 0;
   left: max(
     0px,
     calc(
       50% - (min(100cqi, var(--session-column)) / 2 - var(--session-gutter)) - var(--rail-gap) -
-        var(--rail-left) - var(--rail-handle) / 2
+        var(--rail-left)
     )
   );
   z-index: 5;
@@ -481,7 +485,7 @@ html .main-chat .chat-selection-bar {
   align-items: stretch;
   padding: 5px 10px 7px;
   border: 1px solid var(--composer-edge);
-  border-radius: 19px;
+  border-radius: 12px;
   background: color-mix(in srgb, var(--color-canvas) 65%, var(--color-panel));
   /* 接触层、近景层、扩散层。 */
   box-shadow:
@@ -2119,22 +2123,29 @@ html[data-appearance='light']
  * 思考块：回复流里的一个可收起段落。
  *
  * 淡轨版：不铺底色，过程只靠左侧一条 2px 的浅色实轨和标题行的节点表达。轨道
- * 与停靠区的计划轨对齐在同一条纵向基线上，正文也因此和计划文本同一列起点。
+ * 与节点压在**助手回复行那条标记列**上：`.chat-message-assistant` 用
+ * `--chat-row-marker-width` 缩进正文、`●` 写在列首，思考块的标题行与正文缩进同一个
+ * 列宽，节点的圆心与那枚 `●` 的圆心同一条竖线——上一段回复的圆点、下面这块思考的
+ * 节点、两边的正文，左右都能对齐。
  * 最新一轮展开，旧轮次默认收起。
  * ------------------------------------------------------------------------- */
 .main-chat .chat-transcript > .chat-thinking {
+  /* 节点（也就是轨道）圆心到块左缘的距离：助手行那枚 9px 的 `●` 写在 18px 标记列
+     的首端，字形圆心落在 4.5px 处，这里照抄同一个数。 */
+  --chat-thinking-node: 8px;
+  --chat-thinking-node-x: 4.5px;
   position: relative;
-  margin: 5px 12px 0;
+  /* 左右都不再额外缩进：块左缘就是正文列左缘，标记列留给轨道与节点。 */
+  margin: 5px 0 0;
   padding: 4px 10px 4px 0;
   background: transparent;
 }
 
-/* 外层缩进 12px（margin）+ 轨 2px + 内缩 17px：正文和停靠区里的计划文本落在
-   同一列；节点压在轨道线上。 */
+/* 正文缩进一个标记列：与助手回复行的正文同一条竖线；轨道与节点落在这段留白里。 */
 .main-chat .chat-thinking-main {
   position: relative;
   min-width: 0;
-  padding-left: 17px;
+  padding-left: var(--chat-row-marker-width);
 }
 
 /* 思考轨：2px 实色浅线，无渐变、无发光。 */
@@ -2143,7 +2154,7 @@ html[data-appearance='light']
   position: absolute;
   top: 0;
   bottom: 0;
-  left: 0;
+  left: calc(var(--chat-thinking-node-x) - 1px);
   width: 2px;
   border-radius: 2px;
   background: color-mix(in srgb, var(--color-info) 26%, var(--color-line-soft));
@@ -2317,13 +2328,15 @@ html[data-appearance='light']
   position: relative;
 }
 
+/* 节点压在轨道上、圆心落在标记列的 4.5px 处（与助手行的 `●` 同一条竖线）：
+   标题行本身已经缩进了整段标记列，所以这里要再减掉它。 */
 .main-chat .chat-thinking .chat-thinking-head::before {
   content: '';
   position: absolute;
   top: 6px;
-  left: -20px;
-  width: 8px;
-  height: 8px;
+  left: calc(var(--chat-thinking-node-x) - var(--chat-thinking-node) / 2 - var(--chat-row-marker-width));
+  width: var(--chat-thinking-node);
+  height: var(--chat-thinking-node);
   border-radius: 50%;
   background: color-mix(in srgb, var(--color-info) 55%, var(--color-line-strong));
   box-shadow: 0 0 0 3px var(--color-canvas);
@@ -2352,7 +2365,8 @@ html[data-appearance='light'] .main-chat .chat-thinking[data-collapsed] {
 }
 
 .main-chat .chat-thinking[data-collapsed] .chat-thinking-main {
-  padding: 0 6px 0 12px;
+  /* 收起态只剩一行摘要：仍按标记列缩进，圆点与标题和展开态落在同一条竖线上。 */
+  padding: 0 6px 0 var(--chat-row-marker-width);
 }
 
 /* 收起态只剩一行摘要：轨道不画，免得在正文里留一条孤立的竖线。 */

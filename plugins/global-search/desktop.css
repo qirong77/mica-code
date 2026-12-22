@@ -41,30 +41,41 @@
 }
 
 /* 继续使用共享 Arco Input，只在搜索行内恢复 quick pick 的无框外观与继承字号。
-   三个类名压过设置页 scoped 控件的高度与字号，不依赖 chunk 加载顺序。 */
-.global-search .global-search-input.arco-input {
+
+   设置页那套通用输入框皮肤（`arco-settings.css` 里的
+   `:is(.arco-input:not(...)):focus`）在桌面端也生效，权重比「三个类名」还高一档：
+   聚焦时它会给搜索框画上一圈强调色边 + 1px 外发光，看着像在搜索图标与右侧两枚按钮
+   之间硬套了一个独立的框，整行因此对不齐。所以这两条都补一档 `#root`（与窄屏字号
+   那条同源），把无框外观钉死，不依赖两份样式表的加载顺序。 */
+#root .global-search .global-search-input.arco-input {
   width: auto;
   min-width: 0;
   flex: 1 1 auto;
   height: 100%;
   padding: 0;
-  background: transparent;
   border: none;
+  border-radius: 0;
+  background: transparent;
   outline: none;
   box-shadow: none;
   color: inherit;
   font: inherit;
 }
 
-/* 桌面 app.css 的窄屏规则是 #root input；浮窗宽度也会命中它，字号仍跟随搜索行。 */
-#root .global-search .global-search-input.arco-input {
-  font: inherit;
-}
-
-.global-search .global-search-input.arco-input:is(:hover, :focus, :focus-visible, :disabled, .arco-input-disabled) {
-  background: transparent;
+/* 悬浮 / 聚焦 / 禁用都不再画任何一圈框：这个输入框属于整行，不属于它自己。 */
+#root
+  .global-search
+  .global-search-input.arco-input:is(
+    :hover,
+    :focus,
+    :focus-visible,
+    .arco-input-focus,
+    :disabled,
+    .arco-input-disabled
+  ) {
   border: none;
   outline: none;
+  background: transparent;
   box-shadow: none;
 }
 
