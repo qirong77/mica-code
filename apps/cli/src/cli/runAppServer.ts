@@ -2682,11 +2682,13 @@ export function turnEventToQueueNotification(
 function inputToQueueItem(input: {
   id: string;
   text: string;
+  source: RuntimeInput['source'];
   queueMode?: 'after_iteration' | 'after_turn';
 }): MicaQueueItem {
   return {
     id: input.id,
     text: input.text,
+    source: input.source,
     queueMode: input.queueMode ?? null,
   };
 }

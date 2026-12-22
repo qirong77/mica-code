@@ -123,9 +123,9 @@ describe('turnEventToQueueNotification (mica/queue extension)', () => {
       method: MICA_QUEUE_NOTIFICATIONS.queued,
       params: {
         threadId: 's1',
-        input: { id: 'msg-abc-123', text: 'second message injected', queueMode: 'after_iteration' },
+        input: { id: 'msg-abc-123', text: 'second message injected', source: 'ui', queueMode: 'after_iteration' },
         position: 1,
-        pending: [{ id: 'msg-abc-123', text: 'second message injected', queueMode: 'after_iteration' }],
+        pending: [{ id: 'msg-abc-123', text: 'second message injected', source: 'ui', queueMode: 'after_iteration' }],
       },
     });
   });
@@ -137,7 +137,7 @@ describe('turnEventToQueueNotification (mica/queue extension)', () => {
       method: MICA_QUEUE_NOTIFICATIONS.dequeue,
       params: {
         threadId: 's1',
-        input: { id: 'msg-abc-123', text: 'second message injected', queueMode: 'after_iteration' },
+        input: { id: 'msg-abc-123', text: 'second message injected', source: 'ui', queueMode: 'after_iteration' },
         pending: [],
       },
     });

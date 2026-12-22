@@ -95,6 +95,16 @@ function isNetworkFailure(error: unknown): boolean {
     (error.code === 'network_error' || error.code === 'timeout');
 }
 
+/** A keyed checkpoint may have committed before its successful HTTP body was lost. */
+function isCheckpointAckUnknown(error: unknown): boolean {
+  return isNetworkFailure(error) || (
+    error instanceof CloudSessionError &&
+    error.code === 'response_body' &&
+    error.status >= 200 &&
+    error.status < 300
+  );
+}
+
 function isRevisionConflict(error: unknown): boolean {
   return error instanceof CloudSessionError &&
     error.status === 409 &&
@@ -669,7 +679,7 @@ export class CloudSessionClient {
       // are lost, ask the service for the durable receipt before declaring the
       // checkpoint unknown. This is read-only and cannot duplicate the write.
       const key = typeof body.idempotencyKey === 'string' ? body.idempotencyKey.trim() : '';
-      if (idempotent && key && isNetworkFailure(error)) {
+      if (idempotent && key && isCheckpointAckUnknown(error)) {
         const receipt = await this.checkpointReceipt(id, key).catch(() => null);
         if (receipt) {
           cloudLog.warn('checkpoint-ack-reconciled', {
@@ -690,7 +700,7 @@ export class CloudSessionClient {
       undefined,
       false,
       'GET',
-      { retryDelaysMs: [], timeoutMs: 5_000 },
+      { retryDelaysMs: READ_RETRY_DELAYS_MS, timeoutMs: 5_000 },
     );
   }
   async diagnostics(id: string): Promise<Record<string, unknown>> {

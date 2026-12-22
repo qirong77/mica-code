@@ -310,6 +310,15 @@ function hostPendingItems(run, params, now = Date.now()) {
   })
 }
 
+function rememberUiSteer(run, params) {
+  const candidates = [
+    params?.input,
+    ...(Array.isArray(params?.pending) ? params.pending : [])
+  ]
+  const input = candidates.find((item) => item?.source === 'ui' && typeof item.id === 'string')
+  if (input) run.steerMessageId = input.id
+}
+
 /**
  * 最近一次的任务快照（后台 shell 任务 / 运行中 subagent）。它们刻意不进事件缓冲
  * （频繁快照会把 text/step_finish 挤掉），但要随 `chat:is-running` 一起回给客户端：
@@ -1974,6 +1983,9 @@ function handleHostNotification(id, run, notification, options = {}) {
   } else if (method === 'mica/queue/queued') {
     // Host accepted an after_iteration steer input; show it as a waiting
     // queue row until the iteration boundary fires (mica/queue/dequeue).
+    // An attach replay has no local sendSteer() call; recover only UI inputs so
+    // plugin/system queue items do not become fake user transcript rows.
+    rememberUiSteer(run, params)
     run.hostPending = hostPendingItems(run, params)
     if (!replay) pushQueueState(id, run)
     return
@@ -1993,6 +2005,7 @@ function handleHostNotification(id, run, notification, options = {}) {
     if (!replay) pushQueueState(id, run)
     return
   } else if (method === 'mica/queue/changed') {
+    rememberUiSteer(run, params)
     run.hostPending = hostPendingItems(run, params)
     if (!replay) pushQueueState(id, run)
     return

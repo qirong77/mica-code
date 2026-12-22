@@ -62,6 +62,14 @@ describe('chat event buffering', () => {
     expect(emitted).toEqual(events)
   })
 
+  it('does not turn a plugin or system queue item into a user steer row', () => {
+    const notification = {
+      method: 'mica/queue/dequeue',
+      params: { threadId: 's1', input: { id: 'internal-1', text: 'internal wake', source: 'system' } }
+    }
+    expect(codexNotificationToEvent(notification, 'internal-1')).toBeNull()
+  })
+
   it('projects a notice preview and full text together', () => {
     expect(codexNotificationToEvent({
       method: 'mica/notice/updated',

@@ -220,6 +220,64 @@ describe('SessionController', () => {
     await controller.releaseHeldTurnLeases();
   });
 
+  it('serializes concurrent quiet writes from the same controller', async () => {
+    const { CloudSessionStore } = await import('@packages/mica-session/cloudSession.js');
+    const { SessionController } = await import('./SessionController.js');
+    const metadata = {
+      codecVersion: 1,
+      messageFormat: 'pi-ai-v1',
+      providerId: 'test',
+      protocol: 'openai_responses',
+      model: 'm',
+      effort: 'none',
+      role: 'default'
+    };
+    let releaseFirstLease!: () => void;
+    const firstLeaseGate = new Promise<void>((resolve) => { releaseFirstLease = resolve; });
+    let leaseCalls = 0;
+    const client = {
+      detail: vi.fn(async () => ({ session: { id: 'cloud-session', revision: 1 }, metadata, messages: [], usageEvents: [] })),
+      lease: vi.fn(async () => {
+        leaseCalls += 1;
+        if (leaseCalls === 1) await firstLeaseGate;
+        return { id: `lease-${leaseCalls}`, revision: 1, usageCount: 0 };
+      }),
+      checkpoint: vi.fn(async (_id: string, body: { expectedRevision: number }) => body.expectedRevision + 1),
+      release: vi.fn(async () => undefined),
+      get: vi.fn()
+    };
+    const store = new CloudSessionStore(client as never, 30_000);
+    const controller = new SessionController({
+      agent: {
+        getSnapshot: () => baseSnapshot,
+        loadSnapshot: vi.fn(),
+        reloadConfig: vi.fn(),
+        toConversationMessages: () => []
+      },
+      store,
+      config: { apply: () => undefined },
+      ui: { restore: vi.fn() }
+    });
+    expect((await controller.resumeAsync('cloud-session')).ok).toBe(true);
+
+    const firstWrite = vi.fn(() => 'first');
+    const secondWrite = vi.fn(() => 'second');
+    const first = controller.writeCurrentAsync(firstWrite);
+    await Promise.resolve();
+    const second = controller.writeCurrentAsync(secondWrite);
+    await Promise.resolve();
+    expect(client.lease).toHaveBeenCalledTimes(1);
+    expect(secondWrite).not.toHaveBeenCalled();
+
+    releaseFirstLease();
+    await expect(first).resolves.toBe('first');
+    await expect(second).resolves.toBe('second');
+    expect(firstWrite).toHaveBeenCalledOnce();
+    expect(secondWrite).toHaveBeenCalledOnce();
+    expect(client.lease).toHaveBeenCalledTimes(2);
+    await controller.releaseHeldTurnLeases();
+  });
+
   it('keeps a bound remote host from following changes of directory or ownership, or recreating a deleted conversation', async () => {
     const { SessionController } = await import('./SessionController.js');
     const machineId = '11111111-1111-4111-8111-111111111111';

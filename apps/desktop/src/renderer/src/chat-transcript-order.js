@@ -102,21 +102,24 @@ export function restoreArchivedOrder(messages, archived) {
   const dialog = (row) => row.kind === 'message' && !row.queued
   const saved = archived.filter(dialog)
   const visual = messages.filter(dialog)
-  if (visual.length !== saved.length || visual.every((row, i) => row.role === saved[i].role)) {
+  if (visual.length !== saved.length) {
     return messages
   }
-  // Only a permutation of the same rows is safe to repair. Keep live row
-  // identities, tool/think records and any newer, unsaved output intact.
-  const users = visual.filter((row) => row.role === 'user')
-  const answers = visual.filter((row) => row.role === 'assistant')
-  let user = 0
-  let answer = 0
+  // Only a permutation of the same rows is safe to repair. Match by role and
+  // comparable text rather than role sequence alone: two complete user→answer
+  // turns can be swapped while retaining the exact same role pattern.
+  const unused = new Set(visual.keys())
   const ordered = []
-  for (const row of saved) {
-    const match = row.role === 'user' ? users[user++] : answers[answer++]
-    if (!match || match.role !== row.role || match.text !== row.text) return messages
-    ordered.push(match)
+  for (const savedRow of saved) {
+    const match = [...unused].find((index) => {
+      const row = visual[index]
+      return row?.role === savedRow.role && comparableText(row.text) === comparableText(savedRow.text)
+    })
+    if (match === undefined) return messages
+    unused.delete(match)
+    ordered.push(visual[match])
   }
+  if (ordered.every((row, index) => row === visual[index])) return messages
   let index = 0
   return messages.map((row) => (dialog(row) ? ordered[index++] : row))
 }

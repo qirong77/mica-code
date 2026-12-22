@@ -4,7 +4,8 @@ import {
   bindTranscriptTurn,
   deliverTranscriptInput,
   insertTranscriptRow,
-  removePersistedSystemInput
+  removePersistedSystemInput,
+  restoreArchivedOrder
 } from './chat-transcript-order'
 
 const user = (id, text) => ({ id, kind: 'message', role: 'user', text, done: true })
@@ -150,6 +151,26 @@ describe('transcript causal ordering', () => {
     const rows = [user('p', 'q'), assistant('a1', 'one'), assistant('a2', 'live'), user('u', 'new')]
     const prior = [rows[0], rows[1], user('old', 'previous'), assistant('saved', 'old')]
     expect(restoreReplayedTranscript(rows, prior, [])).toBe(rows)
+  })
+
+  it('repairs swapped complete turns even when the role sequence is unchanged', () => {
+    const firstUser = user('live-user-1', 'first question')
+    const firstAnswer = assistant('live-answer-1', 'first answer')
+    const secondUser = user('live-user-2', 'second question')
+    const secondAnswer = assistant('live-answer-2', 'second answer')
+    const visual = [secondUser, secondAnswer, firstUser, firstAnswer]
+    const archived = [
+      user('saved-user-1', 'first question'),
+      assistant('saved-answer-1', 'first answer'),
+      user('saved-user-2', 'second question'),
+      assistant('saved-answer-2', 'second answer')
+    ]
+    expect(restoreArchivedOrder(visual, archived)).toEqual([
+      firstUser,
+      firstAnswer,
+      secondUser,
+      secondAnswer
+    ])
   })
 
   it('removes only the current provider system input from the saved display projection', () => {

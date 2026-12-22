@@ -115,6 +115,8 @@ export const MICA_QUEUE_NOTIFICATIONS = {
 export type MicaQueueItem = {
   id: string;
   text: string;
+  /** Runtime origin; only UI inputs have an optimistic desktop message row. */
+  source?: 'ui' | 'plugin' | 'command' | 'system';
   queueMode?: 'after_iteration' | 'after_turn' | null;
   /**
    * 这条输入在等什么。缺省是「等当前这一轮的迭代边界」/「等本轮结束」；

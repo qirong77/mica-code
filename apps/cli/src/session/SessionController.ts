@@ -129,6 +129,8 @@ export class SessionController {
    * 「该会话正在另一个窗口或终端运行」。
    */
   private readonly quietWrites = new Set<Promise<unknown>>();
+  /** Serialize idle writes from this controller before they contend for a lease. */
+  private readonly quietWriteTails = new Map<string, Promise<void>>();
   /** 本机在场记录的清除函数，按运行租约对象对号（释放时清掉这一轮的登记）。 */
   private readonly presenceCleanups = new Map<RuntimeTurnLease, () => void>();
   private backgroundCheckpointError: unknown = null;
@@ -304,7 +306,7 @@ export class SessionController {
         let timer: ReturnType<typeof setTimeout> | undefined;
         try {
           await Promise.race([
-            lease.release(),
+            this.cloud?.release(lease),
             new Promise<never>((_resolve, reject) => {
               timer = setTimeout(
                 () => reject(new Error(`lease release did not settle within ${RELEASE_ON_SHUTDOWN_TIMEOUT_MS}ms`)),
@@ -486,7 +488,8 @@ export class SessionController {
       await this.flushCloud();
       return result;
     }
-    const task = (async () => {
+    const previous = this.quietWriteTails.get(id) ?? Promise.resolve();
+    const task = previous.catch(() => undefined).then(async () => {
       const lease = await this.acquireRuntimeLease(id, true, { quiet: true });
       if (!lease) throw new Error('Cloud session is being written by another client');
       try {
@@ -497,12 +500,15 @@ export class SessionController {
       } finally {
         await this.releaseRuntimeLease(lease);
       }
-    })();
+    });
+    const tail = task.then(() => undefined, () => undefined);
+    this.quietWriteTails.set(id, tail);
     this.quietWrites.add(task);
     try {
       return await task;
     } finally {
       this.quietWrites.delete(task);
+      if (this.quietWriteTails.get(id) === tail) this.quietWriteTails.delete(id);
     }
   }
 

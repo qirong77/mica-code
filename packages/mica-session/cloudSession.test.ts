@@ -310,8 +310,8 @@ describe('CloudSessionClient', () => {
     await expect(
       client.checkpoint('s', { idempotencyKey: 'stable', expectedRevision: 1 }),
     ).rejects.toThrow(/attempt 2\/2/);
-    // Two checkpoint attempts plus one bounded, read-only receipt probe.
-    expect(transport).toHaveBeenCalledTimes(3);
+    // Two checkpoint attempts plus a bounded, retried read-only receipt probe.
+    expect(transport).toHaveBeenCalledTimes(5);
   });
 
   it('reconciles a lost checkpoint ACK from the durable receipt without replaying a third write', async () => {
@@ -322,6 +322,24 @@ describe('CloudSessionClient', () => {
     });
     const client = new CloudSessionClient('http://127.0.0.1:9877', '', transport as unknown as typeof fetch);
     await expect(client.checkpoint('s', { idempotencyKey: 'stable', expectedRevision: 6 })).resolves.toBe(7);
+    expect(transport.mock.calls.filter(([url]) => (url as URL).pathname.endsWith('/checkpoint')).length).toBe(2);
+    expect(transport.mock.calls.at(-1)?.[0]).toMatchObject({ pathname: '/v1/sessions/s/checkpoint-receipt' });
+  });
+
+  it('reconciles a keyed checkpoint when both successful HTTP bodies are lost', async () => {
+    const transport = vi.fn(async (url: URL) => {
+      if (url.pathname.endsWith('/checkpoint')) {
+        return new Response(new ReadableStream({
+          start(controller) { controller.error(new Error('response body disconnected')); }
+        }), { status: 200, headers: { [MICA_WIRE_HEADER]: MICA_WIRE_VERSION } });
+      }
+      if (url.pathname.endsWith('/checkpoint-receipt')) {
+        return wireResponse({ ok: true, data: { revision: 8, createdAt: 456 } });
+      }
+      throw new Error(`unexpected ${url.pathname}`);
+    });
+    const client = new CloudSessionClient('http://127.0.0.1:9877', '', transport as unknown as typeof fetch);
+    await expect(client.checkpoint('s', { idempotencyKey: 'stable', expectedRevision: 7 })).resolves.toBe(8);
     expect(transport.mock.calls.filter(([url]) => (url as URL).pathname.endsWith('/checkpoint')).length).toBe(2);
     expect(transport.mock.calls.at(-1)?.[0]).toMatchObject({ pathname: '/v1/sessions/s/checkpoint-receipt' });
   });

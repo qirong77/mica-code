@@ -190,7 +190,12 @@ export function codexNotificationToEvent(notification, steerMessageId = null) {
       // Only a turn/steer we sent has a corresponding user bubble. The same
       // queue also drains internal system inputs, which must stay invisible.
       const input = params.input
-      if (!steerMessageId || input?.id !== steerMessageId || !input.text) return null
+      if (
+        !steerMessageId ||
+        input?.id !== steerMessageId ||
+        !input.text ||
+        (input.source && input.source !== 'ui')
+      ) return null
       return { type: 'steer_input', timestamp, sessionID, clientMessageId: input.id, text: input.text }
     }
     case 'turn/started':
