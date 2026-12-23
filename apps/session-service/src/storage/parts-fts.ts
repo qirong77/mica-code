@@ -37,8 +37,13 @@ interface QueueRow {
 export const indexedText = searchIndexText;
 
 function deleteFtsRow(db: Database, partId: string): void {
-  db.query('DELETE FROM parts_fts WHERE rowid = (SELECT fts_rowid FROM parts_fts_map WHERE part_id = ?)').run(partId);
-  db.query('DELETE FROM parts_fts_map WHERE part_id = ?').run(partId);
+  // New parts and parts removed before their first drain have no posting.
+  // Don't touch the trigram virtual table for these jobs. Both deletes are
+  // in the same transaction, so a failure restores the mapping as well.
+  const mapped = db.query<{ fts_rowid: number }, [string]>(
+    'DELETE FROM parts_fts_map WHERE part_id = ? RETURNING fts_rowid',
+  ).get(partId);
+  if (mapped) db.query('DELETE FROM parts_fts WHERE rowid = ?').run(mapped.fts_rowid);
 }
 
 /**

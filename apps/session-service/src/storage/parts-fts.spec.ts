@@ -30,10 +30,18 @@ function count(path: string, table: string): number {
 }
 
 describe('parts FTS queue', () => {
+  it('leaves a foreground window after a slow batch and recovers after a cheap probe', () => {
+    expect(indexBatch(0, 800, 150, 416)).toBeUndefined();
+    expect(indexBatch(0, 800, 420, 416)?.maxJobs).toBe(1);
+    expect(indexBatch(0, 800, 150, 9)?.maxJobs).toBe(16);
+    expect(indexBatch(0, 800, 1000, 3000)?.maxJobs).toBe(1);
+  });
+
   it('yields to foreground work and bounds progress under continuous load', async () => {
     expect(indexBatch(2, 500, 1999)).toBeUndefined();
     expect(indexBatch(0, 99, 500)).toBeUndefined();
     expect(indexBatch(1, 0, 2000)?.maxJobs).toBe(1);
+    expect(indexBatch(0, 0, 2000)?.maxJobs).toBe(1);
     expect(indexBatch(0, 150, 500)?.maxJobs).toBe(4);
     expect(indexBatch(0, 800, 500)?.maxJobs).toBe(16);
     const db = await database();

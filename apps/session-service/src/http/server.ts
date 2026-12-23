@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { newTiming, timingFields, timings } from '../request-timing.js';
 import {
@@ -288,11 +289,12 @@ export function createSessionServer(
     const wire = request.headers[MICA_WIRE_HEADER] === MICA_WIRE_VERSION;
     const serverVersion = sessionServiceVersion();
     response.setHeader(MICA_SERVER_VERSION_HEADER, serverVersion);
+    const jsonType = wire ? MICA_WIRE_JSON_TYPE : 'application/json; charset=utf-8';
     const send = async (status: number, data: Uint8Array, contentType: string, encodeAt = performance.now()) => {
       const encoded = wire ? await encodeMicaWire(data) : { body: data, compressed: false };
       response.statusCode = status;
       if (!response.hasHeader('cache-control')) response.setHeader('cache-control', 'no-store');
-      response.setHeader('vary', 'X-Mica-Wire, Accept-Encoding');
+      if (!response.hasHeader('vary')) response.setHeader('vary', 'X-Mica-Wire, Accept-Encoding');
       response.setHeader('content-type', contentType);
       if (wire) {
         response.setHeader(MICA_WIRE_HEADER, MICA_WIRE_VERSION);
@@ -306,7 +308,7 @@ export function createSessionServer(
     };
     const sendJson: SendJson = (status, value) => {
       const encodeAt = performance.now();
-      return send(status, Buffer.from(JSON.stringify(value)), wire ? MICA_WIRE_JSON_TYPE : 'application/json; charset=utf-8', encodeAt);
+      return send(status, Buffer.from(JSON.stringify(value)), jsonType, encodeAt);
     };
     try {
       if (request.headers[MICA_WIRE_HEADER] !== undefined && !wire) {
@@ -374,7 +376,24 @@ export function createSessionServer(
         }
       }
       if (path === '/v1/threads' && options.threads && method === 'GET') {
-        await sendJson(200, { ok: true, data: { threads: await options.threads.listThreads() } });
+        const threads = await options.threads.listThreads();
+        const encodeAt = performance.now();
+        // 删除再创建可能复用 revision 和时间戳。复验与 200 用同一份完整快照，命中时不做 wire 压缩。
+        const body = Buffer.from(JSON.stringify({ ok: true, data: { threads } }));
+        const digest = createHash('sha256').update(body).digest('hex');
+        const etag = `"threads-${wire ? MICA_WIRE_VERSION : 'json'}-${digest}"`;
+        response.setHeader('etag', etag);
+        response.setHeader('cache-control', 'private, no-cache');
+        response.setHeader('vary', 'X-Mica-Wire, Accept-Encoding, Authorization');
+        if (etagMatches(request.headers['if-none-match'], etag)) {
+          response.statusCode = 304;
+          timing.outputBytes = 0;
+          timing.replyAt = performance.now();
+          timing.encodeMs = timing.replyAt - encodeAt;
+          response.end();
+          return;
+        }
+        await send(200, body, jsonType, encodeAt);
         return;
       }
       const threadRoute = /^\/v1\/threads\/([^/]+)$/.exec(path);

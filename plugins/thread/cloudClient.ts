@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   ensureSessionServiceRegistered,
   sessionServiceAuthHeaders,
@@ -42,12 +43,19 @@ export class ThreadServiceError extends Error {
 }
 
 type ThreadsTransport = (url: URL, init: RequestInit) => Promise<Response>;
+type ListState = {
+  snapshot?: { etag: string; threads: CloudThreadRecord[] };
+  pending?: Promise<CloudThreadRecord[]>;
+};
+const lists = new Map<string, ListState>();
 let transport: ThreadsTransport | undefined;
 /** 测试注入 fetch 替身用；生产交给真实 fetch。 */
 export function setThreadsTransport(next: ThreadsTransport): void {
+  lists.clear();
   transport = next;
 }
 export function resetThreadsTransport(): void {
+  lists.clear();
   transport = undefined;
 }
 
@@ -57,18 +65,31 @@ type Envelope<T> = {
   error?: { code?: string; message?: string; details?: { revision?: number } };
 };
 
-async function request<T>(method: 'GET' | 'PUT' | 'DELETE', path: string, data?: object): Promise<T> {
+function threadTarget() {
   const config = sessionServiceConfig();
   if (!config.url) throw new ThreadServiceError('没有配置 Session Service', 0, 'not_configured');
   const base = sessionServiceBaseUrl(config);
-  const fetchImpl = transport ?? fetch;
+  // 请求与缓存使用同一份配置；键只保留服务地址和身份的摘要，不保存令牌。
+  const key = createHash('sha256').update(JSON.stringify([base.href, config.machineName, config.token])).digest('hex');
+  return { config, base, key, fetchImpl: transport ?? fetch };
+}
+
+type ThreadTarget = ReturnType<typeof threadTarget>;
+
+async function request(
+  { config, base, fetchImpl }: ThreadTarget,
+  method: 'GET' | 'PUT',
+  path: string,
+  options: { data?: object; ifNoneMatch?: string } = {},
+): Promise<Response> {
   await ensureSessionServiceRegistered(config, fetchImpl);
   const url = new URL(`v1/threads${path}`, base);
   const headers = new Headers(sessionServiceAuthHeaders(config));
+  const { data, ifNoneMatch } = options;
+  if (ifNoneMatch) headers.set('if-none-match', ifNoneMatch);
   if (data !== undefined) headers.set('content-type', 'application/json');
-  let response: Response;
   try {
-    response = await fetchSessionService(fetchImpl, url, {
+    return await fetchSessionService(fetchImpl, url, {
       method,
       headers,
       redirect: 'error',
@@ -87,6 +108,9 @@ async function request<T>(method: 'GET' | 'PUT' | 'DELETE', path: string, data?:
           : 'network_error',
     );
   }
+}
+
+async function readData<T>(response: Response): Promise<T> {
   const body = await readSessionServiceJson<Envelope<T>>(response).catch(() => null);
   if (!response.ok || body?.ok !== true) {
     const detail = body?.error?.message ? `：${body.error.message}` : '';
@@ -100,15 +124,42 @@ async function request<T>(method: 'GET' | 'PUT' | 'DELETE', path: string, data?:
   return body.data as T;
 }
 
+async function readList(target: ThreadTarget, state: ListState): Promise<CloudThreadRecord[]> {
+  const previous = state.snapshot;
+  const response = await request(target, 'GET', '', { ifNoneMatch: previous?.etag });
+  const etag = response.headers.get('etag');
+  if (response.status === 304) {
+    if (!previous || (etag && etag !== previous.etag)) {
+      state.snapshot = undefined;
+      throw new ThreadServiceError('Thread 服务返回的 304 与列表快照不匹配', 304, 'invalid_response');
+    }
+    return previous.threads;
+  }
+  const data = await readData<{ threads: CloudThreadRecord[] }>(response);
+  if (!Array.isArray(data?.threads) || data.threads.some((record) => typeof record?.id !== 'string')) {
+    throw new ThreadServiceError('Thread 服务返回的列表无效', response.status, 'invalid_response');
+  }
+  state.snapshot = etag ? { etag, threads: data.threads } : undefined;
+  return data.threads;
+}
+
 export async function listCloudThreads(): Promise<CloudThreadRecord[]> {
-  const data = await request<{ threads?: CloudThreadRecord[] }>('GET', '');
-  return Array.isArray(data?.threads) ? data.threads : [];
+  const target = threadTarget();
+  const state: ListState = lists.get(target.key) ?? {};
+  if (!state.pending) {
+    lists.set(target.key, state);
+    state.pending = readList(target, state).finally(() => {
+      state.pending = undefined;
+    });
+  }
+  return state.pending;
 }
 
 /** 404 视为「这份 thread 在云端不存在」（未创建或被删）；其它失败照常抛出。 */
 export async function getCloudThread(id: string): Promise<CloudThreadRecord | undefined> {
   try {
-    const data = await request<{ thread?: CloudThreadRecord }>('GET', `/${encodeURIComponent(id)}`);
+    const response = await request(threadTarget(), 'GET', `/${encodeURIComponent(id)}`);
+    const data = await readData<{ thread?: CloudThreadRecord }>(response);
     return data?.thread;
   } catch (error) {
     if (error instanceof ThreadServiceError && error.status === 404) return undefined;
@@ -121,8 +172,12 @@ export async function putCloudThread(
   files: Record<string, string>,
   expectedRevision?: number,
 ): Promise<CloudThreadRecord> {
-  return await request<CloudThreadRecord>('PUT', `/${encodeURIComponent(id)}`, {
-    document: { version: 1, files },
-    ...(expectedRevision === undefined ? {} : { expectedRevision }),
+  const target = threadTarget();
+  const response = await request(target, 'PUT', `/${encodeURIComponent(id)}`, {
+    data: { document: { version: 1, files }, expectedRevision },
   });
+  const record = await readData<CloudThreadRecord>(response);
+  // 整体失效：写入前发出的 GET 只能更新旧对象，不能覆盖或清掉写后的新读取。
+  lists.delete(target.key);
+  return record;
 }

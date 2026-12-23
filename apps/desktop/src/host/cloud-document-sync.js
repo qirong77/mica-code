@@ -12,6 +12,7 @@
  * 与会话标签（`cloud-session-tags-sync.js`）各用一份。
  */
 import { createHash } from 'node:crypto';
+import { logger } from './log.js';
 import {
   readSessionServiceSetting,
   sessionServiceConfig,
@@ -55,10 +56,18 @@ export function createCloudDocumentSync({
   let applyingRemote = false;
   // 上一次拉取确认服务端没有这份文档（读失败不算，不能据此把本地推上去覆盖别人）。
   let remoteAbsent = false;
+  let incompatibleUrl = null;
 
   const MAX_CONFLICT_RETRIES = 3;
 
-  const url = () => resolveUrl();
+  function pauseIfIncompatible(base, error) {
+    if (error?.code !== 'unsupported_wire_version' || incompatibleUrl === base || resolveUrl() !== base) return;
+    // Keep the local edits. Polling the same endpoint every 15s cannot repair
+    // a protocol mismatch; a new runtime/target can negotiate afresh.
+    incompatibleUrl = base;
+    remoteAbsent = false;
+    logger('runtime').warn('document-sync.paused', { key, code: error.code });
+  }
 
   function remoteBytesOf(stored) {
     const encoded = stored?.value?.bytes;
@@ -88,15 +97,17 @@ export function createCloudDocumentSync({
   }
 
   async function pull({ allowDuringPush = false } = {}) {
-    const base = url();
-    if (!base) return false;
+    const base = resolveUrl();
+    if (!base || base === incompatibleUrl) return false;
     const generation = localGeneration;
     let stored;
     try {
       stored = await readSetting(base, key);
-    } catch {
+    } catch (error) {
+      pauseIfIncompatible(base, error);
       return false;
     }
+    if (base === incompatibleUrl || base !== resolveUrl()) return false;
     if (!stored) {
       remoteAbsent = true;
       return false;
@@ -149,8 +160,8 @@ export function createCloudDocumentSync({
   }
 
   async function push() {
-    const base = url();
-    if (!base || pushing) return false;
+    const base = resolveUrl();
+    if (!base || base === incompatibleUrl || pushing) return false;
     const generation = localGeneration;
     const initialLocal = bytesOf(document.read());
     pushing = true;
@@ -172,6 +183,7 @@ export function createCloudDocumentSync({
       }
       let firstAttempt = true;
       for (let attempt = 0; attempt <= MAX_CONFLICT_RETRIES; attempt += 1) {
+        if (base === incompatibleUrl || base !== resolveUrl()) return false;
         // Keep the first snapshot from before the asynchronous baseline read.
         // A newer local edit is scheduled independently and must not make the
         // already-started push silently change payload underneath its caller.
@@ -192,7 +204,7 @@ export function createCloudDocumentSync({
           dirty = localGeneration !== generation || hashOf(document.read()) !== hashOf(local);
           return true;
         } catch (error) {
-          if (!(error instanceof Error) || error.message !== 'conflict') return false;
+          if (!(error instanceof Error) || error.message !== 'conflict') throw error;
           if (attempt === MAX_CONFLICT_RETRIES) {
             // Keep the optimistic local document and try again later instead
             // of silently replacing it with the remote value.
@@ -243,7 +255,8 @@ export function createCloudDocumentSync({
         }
       }
       return false;
-    } catch {
+    } catch (error) {
+      pauseIfIncompatible(base, error);
       return false;
     } finally {
       pushing = false;

@@ -267,6 +267,41 @@ describe('atomic session checkpoints', () => {
     expect(db.sessions.objectState(hash)).toBe('retired');
   });
 
+  it('keeps protected history across a new compact notice, including auxiliary rows and replay', async () => {
+    const { db, lease } = await fixture();
+    const text = (role: string, inlinePayload: string) => ({ role, parts: [{ partType: 'text', inlinePayload }] });
+    const tail = Array.from({ length: 90 }, (_, i) => text('assistant', `keep-${i}`));
+    const aux = [text('session', 'prompt'), text('session', 'thinking')];
+    const first = db.sessions.checkpointSession('s', {
+      leaseId: lease.id, expectedRevision: 0, keepMessages: 0,
+      messages: [text('tool', 'drop'), ...tail, ...aux],
+    }, '');
+    const notice = { ...text('notice', 'done'), kind: 'ui', metadata: { variant: 'compact' } };
+    const input: CheckpointInput = {
+      leaseId: lease.id, expectedRevision: 1, keepMessages: 0, compaction: 'strong', idempotencyKey: 'notice',
+      messages: [text('assistant', 'summary'), ...tail, notice, ...aux],
+    };
+    const result = db.sessions.checkpointSession('s', input, 'one');
+    expect(result.messages.map(row => row.parts[0]?.inlinePayload)).toEqual(input.messages.map(row => row.parts[0]?.inlinePayload ?? null));
+    expect(result.messages.slice(1).filter(row => row.role !== 'notice').map(row => row.parts[0]?.id))
+      .toEqual(first.messages.slice(1).map(row => row.parts[0]?.id));
+    expect(result.compactionRuns[0]).toMatchObject({ deletedMessages: 1, deletedParts: 1, deletedBytes: 4 });
+    expect(db.sessions.checkpointSession('s', input, 'one')).toEqual(result);
+  });
+
+  it('does not lose or duplicate the compact notice if the rewritten middle outgrows its gap', async () => {
+    const { db, lease } = await fixture();
+    const text = (s: string) => ({ role: 'assistant', parts: [{ partType: 'text', inlinePayload: s }] });
+    db.sessions.checkpointSession('s', {
+      leaseId: lease.id, expectedRevision: 0, keepMessages: 0, messages: [text('old'), text('tail')],
+    }, '');
+    const updated = db.sessions.checkpointSession('s', {
+      leaseId: lease.id, expectedRevision: 1, keepMessages: 0, compaction: 'model',
+      messages: [text('one'), text('two'), text('tail'), { ...text('done'), role: 'notice', kind: 'ui', metadata: { variant: 'compact' } }],
+    }, '');
+    expect(updated.messages.map(row => row.parts[0]?.inlinePayload)).toEqual(['one', 'two', 'tail', 'done']);
+  });
+
   it('replays a compacted result once and rolls back a failed sibling update and usage', async () => {
     const { db, lease } = await fixture();
     const first = db.sessions.checkpointSession('s', {

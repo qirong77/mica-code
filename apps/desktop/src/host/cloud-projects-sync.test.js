@@ -50,6 +50,49 @@ function harness({ local = 'local-v1' } = {}) {
 }
 
 describe('cloud projects sync', () => {
+  it('retries temporary errors but stops requests to an incompatible endpoint', async () => {
+    const h = harness()
+    let reads = 0
+    let base = 'https://one.test/'
+    const sync = createCloudProjectsSync({
+      document: h.document,
+      resolveUrl: () => base,
+      readSetting: async () => {
+        if (++reads === 1) throw new Error('unavailable')
+        if (reads === 2) throw Object.assign(new Error(), { code: 'unsupported_wire_version' })
+        return settingOf('new', 1)
+      }
+    })
+    expect(await sync.pull()).toBe(false)
+    expect(await sync.pull()).toBe(false)
+    expect(await sync.pull()).toBe(false)
+    expect(await sync.push()).toBe(false)
+    expect(reads).toBe(2)
+    expect(h.replaceCalls()).toBe(0)
+    base = 'https://two.test/'
+    expect(await sync.pull()).toBe(true)
+    expect(h.local()).toBe('new')
+  })
+
+  it('halts both directions after an incompatible PUT and preserves local changes', async () => {
+    const h = harness()
+    let calls = 0
+    const sync = createCloudProjectsSync({
+      document: h.document,
+      resolveUrl: () => 'https://one.test/',
+      readSetting: async () => { calls++; return null },
+      writeSetting: async () => {
+        calls++
+        throw Object.assign(new Error(), { code: 'unsupported_wire_version' })
+      }
+    })
+    expect(await sync.push()).toBe(false)
+    expect(await sync.pull()).toBe(false)
+    expect(await sync.push()).toBe(false)
+    expect(calls).toBe(2)
+    expect(h.local()).toBe('local-v1')
+  })
+
   it('does not let an older in-flight pull overwrite a newer local edit', async () => {
     const h = harness()
     const pulled = deferred()

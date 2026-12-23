@@ -28,6 +28,7 @@ let closing = false
 let outstanding = 0
 let lastForeground = 0
 let lastDrain = performance.now()
+let lastDrainCost = 0
 let walMaintenance: ReturnType<typeof setInterval> | undefined
 let ftsMaintenance: ReturnType<typeof setInterval> | undefined
 const walSoftLimitPages = Math.max(1, Math.floor(32 * 1024 * 1024 / database.pageSize))
@@ -52,7 +53,10 @@ let truncateBusyLogged = false
 walMaintenance = setInterval(() => {
   if (closing) return
   try {
+    const passiveAt = performance.now()
     const passive = database.checkpointWal()
+    const passiveMs = performance.now() - passiveAt
+    if (passiveMs >= 200) console.error(`[wal] passive ${passiveMs.toFixed(0)}ms pages=${passive.log} checkpointed=${passive.checkpointed}`)
     if (passive.log < walSoftLimitPages) return
     if (performance.now() < truncateRetryAt) return
     const started = performance.now()
@@ -90,18 +94,20 @@ walMaintenance.unref()
 ftsMaintenance = setInterval(() => {
   if (closing) return
   const started = performance.now()
-  const limits = indexBatch(outstanding, started - lastForeground, started - lastDrain)
+  const limits = indexBatch(outstanding, started - lastForeground, started - lastDrain, lastDrainCost)
   if (!limits) return
-  lastDrain = started
   try {
     const result = database.drainSearchIndex(limits)
     const elapsed = performance.now() - started
     if (result.applied > 0 && elapsed >= 200)
-      console.error(`[fts] applied ${result.applied} (${result.bytes}B) ${elapsed.toFixed(0)}ms`)
+      console.error(`[fts] applied ${result.applied} (${result.bytes}B) ${elapsed.toFixed(0)}ms more=${result.hasMore}`)
   } catch (error) {
     console.error(
       `session-service: FTS maintenance failed: ${error instanceof Error ? error.message : String(error)}`,
     )
+  } finally {
+    lastDrain = performance.now()
+    lastDrainCost = lastDrain - started
   }
 }, 150)
 ftsMaintenance.unref()

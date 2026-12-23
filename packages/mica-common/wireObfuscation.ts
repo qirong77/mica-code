@@ -120,7 +120,7 @@ export async function fetchSessionServiceWithNode(
       agent: false,
     }, (response) => {
       const status = response.statusCode ?? 502;
-      if (init.redirect === 'error' && status >= 300 && status < 400) {
+      if (init.redirect === 'error' && status >= 300 && status < 400 && status !== 304) {
         response.resume();
         reject(new TypeError(`Unexpected redirect (HTTP ${status})`));
         return;
@@ -129,6 +129,13 @@ export async function fetchSessionServiceWithNode(
       for (const [key, value] of Object.entries(response.headers)) {
         if (Array.isArray(value)) for (const item of value) responseHeaders.append(key, item);
         else if (value !== undefined) responseHeaders.set(key, String(value));
+      }
+      // A conditional GET can return 304. Like native fetch, expose the ETag
+      // and a null body (a stream, even an empty one, is invalid for 304).
+      if (status === 304) {
+        response.resume();
+        resolve(new Response(null, { status, headers: responseHeaders }));
+        return;
       }
       let stream: Readable = response;
       if (/\bgzip\b/i.test(String(response.headers['content-encoding'] ?? ''))) {

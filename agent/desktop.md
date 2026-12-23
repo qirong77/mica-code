@@ -208,6 +208,8 @@ Session Service 中继到 B 执行，不需要运行地址、端口直连或 Con
 局域网地址簿、探活和远程访问策略，两者不共享数据模型。留空 `serverUrl` 表示本地 SQLite；地址或
 名称出错时在设置页修正后重新连接。
 
+`host/cloud-document-sync.js` 对项目分组和会话标签的后台同步遇到明确的 HTTP 422 `unsupported_wire_version` 时，暂停该文档对同一地址的读写并记录一次 `runtime/document-sync.paused`。保留本地修改，不把错误当成云端空文档；临时网络故障和其他校验错误不触发协议暂停。更新到协议一致的版本后重启运行时重新协商。
+
 ## 统计页
 
 - 统计页就是设置页导航里的普通一项（Sessions 组的 Stats），内容渲染在设置页右侧内容区，不再是一套盖住整个窗口的独立视图：`SettingsView` 把 `<StatsView />` 作为 `statsPage` 注入 `ConfigWebApp`，配置页包只负责这一项导航与内容区，不认识统计的数据与图表；浏览器宿主不传 `statsPage`，那列里就没有 Stats。视图状态因此只有 chat / files 两个值，`App.jsx` 里没有 `viewOwnsWindow` 这套让位逻辑，返回走设置页自己的「返回对话」。

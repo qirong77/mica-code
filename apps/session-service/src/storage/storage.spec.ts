@@ -213,6 +213,32 @@ describe('session SQLite storage', () => {
     db.close();
   });
 
+  it('revalidates large directory links by revision and resolves aliases from the current snapshot', async () => {
+    const db = await database();
+    try {
+      const r = db.sessions;
+      const machineId = '11111111-1111-4111-8111-111111111111';
+      r.createSession({ id: 'root', metadata: { originMachineId: machineId } });
+      r.createSession({ id: 'child', parentSessionId: 'root', metadata: { forkedFromSessionId: 'root' } });
+      const first = r.syncSessionList();
+      expect(first.sessions.find(row => row.id === 'child')?.metadata.forkedFromSessionId).toBe('root');
+      db.machines.register({ machineId, machineName: 'Laptop', previousIds: [] }, 'laptop');
+      const lease = r.acquireLease('child', 'owner');
+      r.checkpointSession('child', {
+        leaseId: lease.id, expectedRevision: 0, keepMessages: 0, messages: [], metadata: { parentSessionId: null },
+      }, '');
+      r.createSession({ id: 'new', parentSessionId: 'root', metadata: { forkedFromSessionId: 'root' } });
+      const page = r.listSessions({ limit: 500 });
+      expect(page.find(row => row.id === 'child')).toMatchObject({ parentSessionId: null, contentRevision: 1 });
+      expect(page.find(row => row.id === 'child')?.metadata.forkedFromSessionId).toBeUndefined();
+      expect(page.find(row => row.id === 'new')?.metadata.forkedFromSessionId).toBe('root');
+      expect(page.find(row => row.id === 'root')?.metadata.originMachineName).toBe('Laptop');
+      expect(r.syncSessionList().sessions).toEqual(page);
+    } finally {
+      db.close();
+    }
+  });
+
   it('resolves current and retired machine ids to the registered display name', async () => {
     const db = await database();
     const current = '11111111-1111-4111-8111-111111111111';

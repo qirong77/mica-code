@@ -7,14 +7,17 @@ import { getSetting, resetSettingsTransport, setSettingsTransport } from './sett
 import { seedLocalSettings } from './localSettings.js';
 import {
   ensureSessionServiceRegistered,
+  readSessionServiceSetting,
   resolveSessionServiceConfig,
   sessionServiceAuthHeaders,
   sessionServiceBaseUrl,
   sessionServiceChildEnv,
+  writeSessionServiceSetting,
 } from './sessionServiceConfig.js';
 import { ensureMachineIdentity } from './machineIdentity.js';
 
 const homes: string[] = [];
+
 afterEach(() => {
   resetSettingsTransport();
   vi.unstubAllEnvs();
@@ -255,4 +258,17 @@ describe('Session Service selector', () => {
     expect(config.sessionServiceSettingsChanged()).toBe(false);
   });
 
+});
+
+it('recognizes only the protocol rejection, including before wire negotiation', async () => {
+  const url = 'https://example.test/';
+  const error = { ok: false, error: { code: 'unsupported_wire_version' } };
+  await expect(readSessionServiceSetting(url, 'projects', async () => Response.json(error, { status: 422 })))
+    .rejects.toMatchObject(error.error);
+  await expect(writeSessionServiceSetting(url, 'projects', {}, 1, async () => micaWireJsonResponse(error, { status: 422 })))
+    .rejects.toMatchObject(error.error);
+  await expect(readSessionServiceSetting(url, 'projects', async () => Response.json({ error: { code: 'invalid' } }, { status: 422 })))
+    .rejects.toThrow('读取设置失败');
+  await expect(readSessionServiceSetting(url, 'projects', async () => Response.json({ ok: true, data: { value: {} } })))
+    .rejects.toThrow('连不上会话服务');
 });

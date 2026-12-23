@@ -21,6 +21,8 @@ $MICA_HOME/threads/cloud-data-perf/
 - 图片、日志、录屏这类附属文件**不进** thread 目录也不上传：只在 `## 资源` 里记本机路径。
 - 示例见 [`examples/cloud-data-perf/`](examples/cloud-data-perf/)：把目录复制到 `$MICA_HOME/threads/` 即可试用。
 
+云端列表按服务器和认证身份隔离，只在内存保留快照。同一目标并发读取合并；之后每次用 `If-None-Match` 向服务端复验，304 复用已解析的列表，成功写入后失效。网络错误不返回过期数据。这与会话内用于提示词的 `thread.md` 快照是两件事。
+
 ## 界面与入口
 
 ### 用 skill 创建

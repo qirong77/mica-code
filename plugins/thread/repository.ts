@@ -1,5 +1,5 @@
 import { sessionServiceEnabled } from '@packages/mica-config/sessionServiceConfig.js';
-import { getCloudThread, listCloudThreads, putCloudThread, ThreadServiceError } from './cloudClient.js';
+import { getCloudThread, listCloudThreads, putCloudThread, ThreadServiceError, type CloudThreadRecord } from './cloudClient.js';
 import {
   appendRecord,
   buildNewThreadMeta,
@@ -91,17 +91,29 @@ export function readFilesPath(id: string, files: Record<string, string>, relPath
   return `找不到文件：${cleaned}（云端 thread ${id}）。`;
 }
 
+// 并发读取和 304 复用同一份 records；快照淘汰时，其解析结果也能一起释放。
+const parsedLists = new WeakMap<CloudThreadRecord[], Thread[]>();
+
 export class CloudThreadRepository implements ThreadRepository {
   readonly kind = 'cloud' as const;
 
   async list(): Promise<Thread[]> {
     const records = await listCloudThreads();
-    const threads: Thread[] = [];
-    for (const record of records) {
-      const thread = threadFromFiles(record.id, record.document?.files ?? {});
-      if (thread) threads.push(thread);
+    let threads = parsedLists.get(records);
+    if (!threads) {
+      threads = [];
+      for (const record of records) {
+        const thread = threadFromFiles(record.id, record.document?.files ?? {});
+        if (thread) threads.push(thread);
+      }
+      parsedLists.set(records, sortByUpdatedAt(threads));
     }
-    return sortByUpdatedAt(threads);
+    return threads.map((thread) => ({
+      ...thread,
+      meta: { ...thread.meta },
+      recent: thread.recent.map((entry) => ({ ...entry })),
+      records: { ...thread.records },
+    }));
   }
 
   async load(id: string): Promise<Thread | undefined> {

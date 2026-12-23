@@ -2,7 +2,7 @@ import { readDisabledPluginIds } from '@packages/mica-plugin/PluginState.js';
 import { resolvePluginSettingsPath } from '@packages/mica-plugin/PluginSettings.js';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fetchSessionService, readSessionServiceJson } from '@packages/mica-common/wireObfuscation.js';
+import { fetchSessionService, MICA_WIRE_HEADER, readSessionServiceJson } from '@packages/mica-common/wireObfuscation.js';
 import { resolveMicaHome } from './brand.js';
 import {
   micaClientVersion,
@@ -297,6 +297,18 @@ export async function registerSessionServiceMachine(
   if (!response.ok) throw new Error('登记机器失败');
 }
 
+async function readSettingResponse(response: Response) {
+  type Reply = { ok?: boolean; error?: { code?: string }; data?: { value?: unknown; valueJson?: unknown; revision?: unknown } };
+  // Unknown wire versions are rejected *before* negotiation, so that particular
+  // error can be plain JSON. Never accept a successful setting without wire.
+  const plainError = response.status === 422 && !response.headers.has(MICA_WIRE_HEADER);
+  const body: Reply | null = await (plainError ? response.json() : readSessionServiceJson<Reply>(response)).catch(() => null);
+  if (response.status === 422 && body?.error?.code === 'unsupported_wire_version') {
+    throw Object.assign(new Error('会话服务协议版本不匹配，请更新客户端和服务端'), { code: body.error.code });
+  }
+  return body;
+}
+
 /**
  * 读写会话服务上的设置文档（`app_settings` 表）：配置、项目分组这类「账号级、跨机器」的东西。
  * 写入带 `expectedRevision`，冲突时服务端回 409，由调用方决定重拉还是覆盖。
@@ -320,9 +332,7 @@ export async function readSessionServiceSetting(
     throw new Error('连不上会话服务，读不到设置');
   }
   if (response.status === 404) return null;
-  const body = (await readSessionServiceJson(response).catch(() => null)) as
-    | { ok?: boolean; data?: { value?: unknown; valueJson?: unknown; revision?: unknown } }
-    | null;
+  const body = await readSettingResponse(response);
   if (!response.ok || body?.ok !== true) throw new Error('读取设置失败');
   const data = body.data ?? {};
   const revision = typeof data.revision === 'number' ? data.revision : 0;
@@ -354,7 +364,7 @@ export async function writeSessionServiceSetting(
   } catch {
     throw new Error('连不上会话服务，写不进设置');
   }
-  const body = (await readSessionServiceJson(response).catch(() => null)) as { ok?: boolean; data?: { revision?: unknown } } | null;
+  const body = await readSettingResponse(response);
   if (response.status === 409) throw new Error('conflict');
   if (!response.ok || body?.ok !== true) throw new Error('写入设置失败');
   const revision = body.data?.revision;

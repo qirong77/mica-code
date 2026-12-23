@@ -3,6 +3,7 @@ import { availableParallelism } from 'node:os'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
 import { NotFoundError } from './types.js'
+import { timings } from '../request-timing.js'
 import type { SessionReadRepository } from '../application/read-repository.js'
 import type { UsagePageInput } from './usage.js'
 
@@ -11,6 +12,8 @@ const MAX_PENDING_PER_WORKER = 4
 type Reply = {
   id: number
   ok: boolean
+  queueMs: number
+  executionMs: number
   result?: unknown
   error?: {
     name?: string
@@ -23,6 +26,10 @@ type Reply = {
 }
 
 type Pending = {
+  started: number
+  poolMs: number
+  method: string
+  trace?: string
   resolve(value: unknown): void
   reject(error: unknown): void
   timer: ReturnType<typeof setTimeout>
@@ -214,6 +221,8 @@ export class SessionReadWorkerPool implements SessionReadRepository {
   }
 
   private async request(method: string, args: unknown[]): Promise<unknown> {
+    const started = performance.now()
+    const trace = timings.getStore()?.trace
     let slot: Slot
     const light = isLightRequest(method, args)
     for (;;) {
@@ -263,9 +272,9 @@ export class SessionReadWorkerPool implements SessionReadRepository {
         reject(error)
       }, readTimeoutMs())
       timer.unref?.()
-      slot.pending.set(id, { resolve, reject, timer })
+      slot.pending.set(id, { resolve, reject, timer, method, trace, started, poolMs: performance.now() - started })
       try {
-        send(slot, { type: 'request', id, method, args })
+        send(slot, { type: 'request', id, method, args, sentAt: Date.now() })
       } catch (error) {
         clearTimeout(timer)
         slot.pending.delete(id)
@@ -350,6 +359,11 @@ function attach(slot: Slot): Promise<void> {
       slot.pending.delete(reply.id)
       slot.notify?.()
       clearTimeout(pending.timer)
+      const elapsed = performance.now() - pending.started
+      if (elapsed >= 200) {
+        console.error(`[read] ${pending.method} ${elapsed.toFixed(0)}ms lane=${slot.lane} ` +
+          `poolMs=${pending.poolMs.toFixed(0)} queueMs=${reply.queueMs} executionMs=${reply.executionMs} trace=${pending.trace ?? '-'}`)
+      }
       if (reply.ok) pending.resolve(reply.result)
       else pending.reject(workerError(reply.error))
     })

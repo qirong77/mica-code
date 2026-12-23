@@ -12,6 +12,7 @@ type WorkerInput =
   | {
       type: 'request'
       id: number
+      sentAt: number
       method:
         | 'listSessions'
         | 'syncSessionList'
@@ -65,14 +66,18 @@ async function handle(input: WorkerInput): Promise<void> {
     repo.invalidateReadCaches()
     return
   }
+  const queueMs = Math.max(0, Date.now() - input.sentAt)
+  const started = performance.now()
   try {
     const result = await read(input.method, input.args)
-    write({ id: input.id, ok: true, result })
+    write({ id: input.id, ok: true, result, queueMs, executionMs: Math.round(performance.now() - started) })
   } catch (error) {
     const value = error as Error & { code?: string; entity?: string; id?: string; status?: number }
     write({
       id: input.id,
       ok: false,
+      queueMs,
+      executionMs: Math.round(performance.now() - started),
       error: {
         name: value?.name || 'Error',
         message: value instanceof Error ? value.message : String(value),

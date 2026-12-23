@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { objectKeyFor } from './paths.js';
 import type { Database } from 'bun:sqlite';
 import { isDeepStrictEqual } from 'node:util';
+import { timings } from '../request-timing.js';
 import { readAccountStats } from './account-stats.js';
 import {
   checkParent,
@@ -167,6 +168,13 @@ interface SessionListRow extends Row {
   origin_machine_name: string | null;
   forked_from_session_id: string | null;
 }
+
+// These fields follow metadata_json on disk or are extracted from it. Reading
+// them can require overflow pages even for a tiny directory response.
+type DirectoryLinks = Pick<SessionListRow, 'id' | 'content_revision' | 'parent_session_id' | 'origin_machine_id' | 'forked_from_session_id'>;
+const DIRECTORY_LINKS = `s.parent_session_id, s.origin_machine_id,
+  json_extract(s.metadata_json, '$.forkedFromSessionId') AS forked_from_session_id`;
+const DIRECTORY_LINK_LIMIT = 5000;
 
 interface SessionRow extends Row {
   id: string;
@@ -476,6 +484,8 @@ export class SqliteRepository implements SessionRepository {
   private readonly shortQueryCache = new Map<string, { at: number; result: Promise<ContentSearchResult> }>();
   /** 会话列表的复用表：键是 `limit:offset`，写入后整表作废（见 listSessions）。 */
   private readonly sessionListCache = new Map<string, Session[]>();
+  // Unlike page snapshots, these are revalidated by revision on every use.
+  private readonly directoryLinks = new Map<string, DirectoryLinks>();
 
   constructor(
     private readonly db: Database,
@@ -593,7 +603,7 @@ export class SqliteRepository implements SessionRepository {
     // 列表只要很少几个元数据字段（`summary()` 里就一个 originMachineId），绝不能把
     // metadata_json 整份搬进 JS：线上这张表 metadata_json 合计 63MB、单行最大 1MB，
     // `SELECT *` + JSON.parse 让一次 limit=5000 的列表要 0.6 秒，而侧栏每秒都在问。
-    const value = this.readListRows(limit, offset);
+    const value = this.db.transaction(() => this.readListRows(limit, offset)).deferred();
     if (this.sessionListCache.size >= SESSION_LIST_CACHE_ENTRIES) {
       const oldest = this.sessionListCache.keys().next();
       if (!oldest.done) this.sessionListCache.delete(oldest.value);
@@ -602,20 +612,47 @@ export class SqliteRepository implements SessionRepository {
     return value;
   }
 
+  private rememberLinks({ id, content_revision, parent_session_id, origin_machine_id, forked_from_session_id }: DirectoryLinks) {
+    this.directoryLinks.set(id, { id, content_revision, parent_session_id, origin_machine_id, forked_from_session_id });
+    if (this.directoryLinks.size > DIRECTORY_LINK_LIMIT) this.directoryLinks.delete(this.directoryLinks.keys().next().value!);
+  }
+
   private readListRows(limit: number, offset: number, ids?: string[]): Session[] {
     if (ids?.length === 0) return [];
+    // First read and small/delta queries stay single-pass. On later large
+    // pages read order/status/revisions, not every JSON blob. Both queries
+    // run in one snapshot, including when called from syncSessionList.
+    const reuse = !ids && limit > 200 && this.directoryLinks.size > 0;
     const rows = all<SessionListRow>(
       this.db,
-      `SELECT s.id, s.user_id, s.title, s.cwd, s.parent_session_id, s.status,
-              s.created_at, s.updated_at, s.content_revision,
-              s.origin_machine_id,
-              json_extract(s.metadata_json, '$.forkedFromSessionId') AS forked_from_session_id
+      `SELECT s.id, s.user_id, s.title, s.cwd, s.status,
+              s.created_at, s.updated_at, s.content_revision${reuse ? '' : `, ${DIRECTORY_LINKS}`}
          FROM sessions s
         WHERE s.user_id = ? AND s.status <> 'deleted'
           ${ids ? 'AND s.id IN (SELECT value FROM json_each(?))' : ''}
         ORDER BY s.updated_at DESC, s.id DESC LIMIT ? OFFSET ?`,
       [this.userId, ...(ids ? [JSON.stringify(ids)] : []), limit, offset],
     );
+    if (reuse) {
+      const missing = new Map<string, SessionListRow>();
+      for (const row of rows) {
+        const links = this.directoryLinks.get(row.id);
+        if (links?.content_revision === row.content_revision) Object.assign(row, links);
+        else missing.set(row.id, row);
+      }
+      if (missing.size) {
+        const fresh = all<DirectoryLinks>(this.db,
+          `SELECT s.id, s.content_revision, ${DIRECTORY_LINKS} FROM sessions s
+           WHERE s.user_id=? AND s.id IN (SELECT value FROM json_each(?))`,
+          [this.userId, JSON.stringify([...missing.keys()])]);
+        for (const links of fresh) {
+          Object.assign(missing.get(links.id)!, links);
+          this.rememberLinks(links);
+        }
+      }
+    } else {
+      for (const row of rows) this.rememberLinks(row);
+    }
     const machineNames = new Map<string, string>();
     for (const machine of all<{
       machine_id: string;
@@ -1302,6 +1339,9 @@ export class SqliteRepository implements SessionRepository {
     // Detail responses can contain a large message/part and usage history; doing
     // that read before COMMIT unnecessarily extends the single writer lock and
     // makes unrelated lease/settings writes wait behind response assembly.
+    const started = performance.now();
+    let checked = 0, compared = 0, replaced = 0, retired = 0, deleted = 0, inserted = 0, beforeCommit = 0;
+    let deletedRows = 0, retainedTail = 0;
     const result = this.transaction(() => {
       const replay = this.checkCheckpoint(sessionId, input, requestHash);
       if (replay !== undefined) return replay;
@@ -1314,6 +1354,7 @@ export class SqliteRepository implements SessionRepository {
           ?.count ?? 0;
       if (input.keepMessages > existingCount)
         throw new InvalidCheckpointError('keepMessages exceeds the existing message count');
+      checked = performance.now();
       // A compaction or a stale client baseline can send keepMessages=0 with
       // the entire history unchanged. Deleting and reinserting those rows
       // fires every FTS/object trigger and can hold the only SQLite writer for
@@ -1378,6 +1419,11 @@ export class SqliteRepository implements SessionRepository {
       const pending = messages.slice(keepMessages - input.keepMessages);
       let keepTail = 0;
       let suffixFirstSeq: number | null = null;
+      // A compact notice is appended after the last visible row, before any
+      // session diagnostics. It is an insertion, not a change to the entire
+      // protected transcript preceding it. Only skip it if the old row really
+      // matches the row just before the notice, including every part.
+      let notice: { message: CheckpointMessageInput; seq: number } | undefined;
       if (pending.length > 0 && existingCount > keepMessages) {
         const limit = Math.min(pending.length, existingCount - keepMessages);
         let upperSeq: number | null = null;
@@ -1410,8 +1456,17 @@ export class SqliteRepository implements SessionRepository {
           }
           let mismatch = false;
           for (const existing of existingRows) {
-            const message = pending[pending.length - 1 - keepTail]!;
-            if (!checkpointMessageMatches(existing, existingParts.get(existing.id) ?? [], message)) {
+            const index = pending.length - 1 - keepTail - (notice ? 1 : 0);
+            const message = pending[index];
+            const parts = existingParts.get(existing.id) ?? [];
+            if (message && checkpointMessageMatches(existing, parts, message)) {
+              // Exact suffix match.
+            } else if (input.compaction && !notice && index > 0 && message?.role === 'notice' &&
+                message.kind === 'ui' && message.metadata?.variant === 'compact' &&
+                pending.slice(index + 1).every(row => row.role === 'session') &&
+                checkpointMessageMatches(existing, parts, pending[index - 1]!)) {
+              notice = { message, seq: existing.seq + 1 };
+            } else {
               mismatch = true;
               break;
             }
@@ -1423,16 +1478,22 @@ export class SqliteRepository implements SessionRepository {
         }
         // 新中段要落在 boundary 与后缀第一条之间：seq 空位不够（新中段比老中段
         // 长）就退回整段重写，不在事务里搬后缀的 seq。
-        if (keepTail > 0 && pending.length - keepTail > suffixFirstSeq! - boundarySeq - 1) {
+        if (keepTail > 0 && pending.length - keepTail - (notice ? 1 : 0) > suffixFirstSeq! - boundarySeq - 1) {
           keepTail = 0;
           suffixFirstSeq = null;
+          notice = undefined;
         }
       }
+      compared = performance.now();
       const tail = ['session_id=?', ...(boundary ? ['seq > ?'] : []), ...(keepTail > 0 ? ['seq < ?'] : [])].join(' AND ');
       const args = [sessionId, ...(boundary ? [boundarySeq] : []), ...(keepTail > 0 ? [suffixFirstSeq!] : [])];
       const tailParts = `SELECT p.id FROM parts p JOIN messages m ON m.id=p.message_id WHERE m.${tail}`;
       const removed = this.replaceToolResults(sessionId, input, timestamp);
+      replaced = performance.now();
       const deletedCount = existingCount - keepMessages - keepTail;
+      deletedRows = deletedCount;
+      retainedTail = keepTail;
+      retired = replaced;
       if (deletedCount > 0) {
         if (input.compaction) {
           const suffix = get<{ parts: number; bytes: number }>(this.db,
@@ -1441,15 +1502,27 @@ export class SqliteRepository implements SessionRepository {
           removed.bytes += suffix.bytes;
         }
         run(this.db, `UPDATE object_refs SET deleted_at=? WHERE user_id=? AND part_id IN (${tailParts}) AND deleted_at IS NULL`, [timestamp, this.userId, ...args]);
+        retired = performance.now();
         run(this.db, `DELETE FROM messages WHERE ${tail}`, args);
       }
+      deleted = performance.now();
       if (turn) this.checkpointTurn(sessionId, turn, timestamp);
-      let seq = boundarySeq;
-      for (const message of pending.slice(0, pending.length - keepTail)) {
+      const insert = (message: CheckpointMessageInput, seq: number) => {
         const messageId = id();
-        this.insertMessage(sessionId, { ...message, turnId: turn?.id }, messageId, ++seq, timestamp);
+        this.insertMessage(sessionId, { ...message, turnId: turn?.id }, messageId, seq, timestamp);
         for (const [ordinal, part] of message.parts.entries()) this.insertPart(sessionId, messageId, part, id(), ordinal, timestamp);
+      };
+      const middle = pending.length - keepTail - (notice ? 1 : 0);
+      for (let i = 0; i < middle; i++) insert(pending[i]!, boundarySeq + i + 1);
+      if (notice) {
+        // Only the matched auxiliary rows move. Descending order respects the
+        // unique (session_id, seq) constraint and preserves their part IDs.
+        const diagnostics = all<{ id: string }>(this.db,
+          'SELECT id FROM messages WHERE session_id=? AND seq>=? ORDER BY seq DESC', [sessionId, notice.seq]);
+        for (const row of diagnostics) run(this.db, 'UPDATE messages SET seq=seq+1 WHERE id=?', [row.id]);
+        insert(notice.message, notice.seq);
       }
+      inserted = performance.now();
       let revision: number;
       if (metadata !== undefined) {
         // 只读轻列：metadata_json 整行（线上单行可达 1MB）不该为了取 origin/title/cwd
@@ -1540,8 +1613,18 @@ export class SqliteRepository implements SessionRepository {
          WHERE session_id=? AND id=? AND owner_id LIKE 'warm:%'`,
         [sessionId, input.leaseId],
       );
+      beforeCommit = performance.now();
       return revision;
     });
+    const finished = performance.now();
+    if (beforeCommit && finished - started >= 200) {
+      console.warn(`[checkpoint-db] ${Math.round(finished - started)}ms trace=${timings.getStore()?.trace ?? '-'} ` +
+        `checkMs=${Math.round(checked - started)} compareMs=${Math.round(compared - checked)} ` +
+        `toolsMs=${Math.round(replaced - compared)} refsMs=${Math.round(retired - replaced)} ` +
+        `deleteMs=${Math.round(deleted - retired)} insertMs=${Math.round(inserted - deleted)} ` +
+        `finalizeMs=${Math.round(beforeCommit - inserted)} commitMs=${Math.round(finished - beforeCommit)} ` +
+        `deleted=${deletedRows} keptTail=${retainedTail}`);
+    }
     if (revisionOnly) return result;
     return this.getSessionContents(sessionId);
   }

@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { createHash } from 'node:crypto';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   micaWireJsonResponse,
   readMicaWireRequestJson,
@@ -6,18 +7,23 @@ import {
 import { resetThreadsTransport, setThreadsTransport, ThreadServiceError } from './cloudClient.js';
 import { CloudThreadRepository, readFilesPath } from './repository.js';
 import { recentHandoff, searchRecords } from './handoff.js';
-import { threadFromFiles } from './store.js';
+import * as store from './store.js';
 
 type Doc = { version: 1; files: Record<string, string> };
 type Row = { document: Doc; revision: number; updatedAt: number };
 
 function service() {
   const rows = new Map<string, Row>();
+  const validators: (string | null)[] = [];
+  let delayList: Promise<void> | undefined;
   let failNext: { status: number; code?: string } | null = null;
   let beforePut: (() => void) | undefined;
   const transport = async (url: URL, init: RequestInit): Promise<Response> => {
     const method = init.method ?? 'GET';
     const path = url.pathname.slice(url.pathname.indexOf('/v1/threads') + '/v1/threads'.length);
+    const isList = method === 'GET' && (path === '' || path === '/');
+    const validator = new Headers(init.headers).get('if-none-match');
+    if (isList) validators.push(validator);
     if (failNext) {
       const failure = failNext;
       failNext = null;
@@ -26,11 +32,16 @@ function service() {
         { status: failure.status },
       );
     }
-    if (method === 'GET' && (path === '' || path === '/')) {
-      return micaWireJsonResponse({
-        ok: true,
-        data: { threads: [...rows.entries()].map(([id, row]) => ({ id, ...row })) },
-      });
+    if (isList) {
+      const threads = [...rows.entries()].map(([id, row]) => ({ id, ...row }));
+      const etag = `"${createHash('sha256').update(JSON.stringify(threads)).digest('hex')}"`;
+      const response = validator === etag
+        ? new Response(null, { status: 304, headers: { etag } })
+        : micaWireJsonResponse({ ok: true, data: { threads } }, { headers: { etag } });
+      const delay = delayList;
+      delayList = undefined;
+      if (delay) await delay;
+      return response;
     }
     const id = decodeURIComponent(path.replace(/^\//, ''));
     if (method === 'GET') {
@@ -62,6 +73,10 @@ function service() {
   setThreadsTransport(transport);
   return {
     rows,
+    validators,
+    delayNextList(until: Promise<void>) {
+      delayList = until;
+    },
     failNextResponse(status: number, code?: string) {
       failNext = { status, code };
     },
@@ -98,6 +113,7 @@ function useCloudEnv() {
 }
 
 afterEach(() => {
+  vi.restoreAllMocks();
   resetThreadsTransport();
   const token = envs.pop();
   const url = envs.pop();
@@ -108,6 +124,117 @@ afterEach(() => {
 });
 
 describe('cloud thread repository', () => {
+  it('coalesces list reads and parses once per snapshot, revalidating on every later read', async () => {
+    const svc = service();
+    seed(svc.rows);
+    const parse = vi.spyOn(store, 'threadFromFiles');
+    const repo = useCloudEnv();
+    const [first, concurrent] = await Promise.all([repo.list(), new CloudThreadRepository().list()]);
+    expect(svc.validators).toEqual([null]);
+    expect(first[0]!.name).toBe(THREAD_NAME);
+    first[0]!.meta.name = 'caller edit';
+    expect(concurrent[0]!.meta.name).toBe(THREAD_NAME);
+    expect((await repo.list())[0]!.meta.name).toBe(THREAD_NAME);
+    expect(svc.validators).toEqual([null, expect.any(String)]);
+    expect(parse).toHaveBeenCalledTimes(1);
+
+    seed(svc.rows, THREAD_ID, '外部更新');
+    expect((await repo.list())[0]!.name).toBe('外部更新');
+    expect(svc.validators[2]).toBe(svc.validators[1]);
+    expect(parse).toHaveBeenCalledTimes(2);
+    svc.rows.clear();
+    expect(await repo.list()).toEqual([]);
+    expect(svc.validators[3]).not.toBe(svc.validators[2]);
+    expect(await repo.list()).toEqual([]);
+    expect(svc.validators[4]).toBeTruthy();
+  });
+
+  it('invalidates on CAS writes and a late pre-write response cannot replace the new snapshot', async () => {
+    const svc = service();
+    const repo = useCloudEnv();
+    const created = await repo.create('# demo\n');
+    expect((await repo.list())[0]!.id).toBe(created.id);
+    expect(svc.validators).toEqual([null, null]);
+
+    const gate = Promise.withResolvers<void>();
+    seed(svc.rows, 'demo', '另一台机器');
+    svc.delayNextList(gate.promise);
+    const late = repo.list();
+    await repo.appendRecord('demo', { summary: '本地写入', done: 'done' });
+    const fresh = await new CloudThreadRepository().list();
+    expect(fresh[0]!.meta.recordCount).toBe(1);
+    expect(svc.validators).toEqual([null, null, expect.any(String), null]);
+    await repo.list();
+    gate.resolve();
+    expect((await late)[0]!.meta.recordCount).toBe(0);
+    expect((await repo.list())[0]!.meta.recordCount).toBe(1);
+    expect(svc.validators[5]).toBe(svc.validators[4]);
+  });
+
+  it('shares failures without serving stale data or caching errors, then retries', async () => {
+    const svc = service();
+    seed(svc.rows);
+    const repo = useCloudEnv();
+    await repo.list();
+    svc.failNextResponse(503);
+    const attempts = await Promise.allSettled([repo.list(), repo.list()]);
+    for (const attempt of attempts) expect(attempt).toMatchObject({ status: 'rejected', reason: { status: 503 } });
+    expect(svc.validators).toHaveLength(2);
+    expect((await repo.list())[0]!.id).toBe(THREAD_ID);
+    expect(svc.validators).toHaveLength(3);
+  });
+
+  it('rejects unverified 304 and malformed lists; untagged responses stay unconditional', async () => {
+    const repo = useCloudEnv();
+    const validators: (string | null)[] = [];
+    const empty = { ok: true, data: { threads: [] } };
+    const replies = [
+      new Response(null, { status: 304 }),
+      micaWireJsonResponse({ ok: true, data: { threads: [null] } }, { headers: { etag: '"bad"' } }),
+      micaWireJsonResponse(empty, { headers: { etag: '"valid"' } }),
+      new Response(null, { status: 304, headers: { etag: '"different"' } }),
+      micaWireJsonResponse(empty),
+      micaWireJsonResponse(empty),
+    ];
+    setThreadsTransport(async (_, init) => {
+      validators.push(new Headers(init.headers).get('if-none-match'));
+      return replies.shift()!;
+    });
+    await expect(repo.list()).rejects.toMatchObject({ status: 304 });
+    await expect(repo.list()).rejects.toThrow(ThreadServiceError);
+    await repo.list();
+    await expect(repo.list()).rejects.toMatchObject({ status: 304 });
+    await repo.list();
+    await repo.list();
+    expect(validators).toEqual([null, null, null, '"valid"', null, null]);
+  });
+
+  it('isolates both in-flight requests and validators by service URL and bearer identity', async () => {
+    const repo = useCloudEnv();
+    const validators: (string | null)[] = [];
+    setThreadsTransport(async (url, init) => {
+      const headers = new Headers(init.headers);
+      validators.push(headers.get('if-none-match'));
+      if (headers.has('if-none-match')) return new Response(null, { status: 304 });
+      const name = `${url.port}:${headers.get('authorization')}`;
+      const document = { version: 1, files: filesFor(THREAD_ID, name) };
+      const threads = [{ id: THREAD_ID, revision: 1, updatedAt: 1, document }];
+      return micaWireJsonResponse({ ok: true, data: { threads } }, { headers: { etag: '"same"' } });
+    });
+    process.env.MICA_SESSION_SERVICE_TOKEN = 'a';
+    const first = repo.list();
+    process.env.MICA_SESSION_SERVICE_TOKEN = 'b';
+    const second = repo.list();
+    process.env.MICA_SESSION_SERVICE_URL = 'http://127.0.0.1:2';
+    const third = repo.list();
+    expect((await Promise.all([first, second, third])).map((list) => list[0]!.name)).toEqual([
+      '1:Bearer a', '1:Bearer b', '2:Bearer b',
+    ]);
+    process.env.MICA_SESSION_SERVICE_URL = 'http://127.0.0.1:1';
+    expect((await repo.list())[0]!.name).toBe('1:Bearer b');
+    expect(validators).toEqual([null, null, null, '"same"']);
+  });
+
   it('lists and loads thread documents from the service, newest first', async () => {
     const svc = service();
     seed(svc.rows, 'a', '旧一点', '2026-12-17T00:00:00.000Z');
@@ -176,7 +303,7 @@ describe('cloud thread repository', () => {
     expect(row.revision).toBe(3);
     expect(Object.keys(row.document.files)).toContain('records/2026-12-18-1756-eqjqrh.md');
     expect(Object.keys(row.document.files)).toContain(result.file);
-    const thread = threadFromFiles(THREAD_ID, row.document.files)!;
+    const thread = store.threadFromFiles(THREAD_ID, row.document.files)!;
     expect(thread.recent.map((entry) => entry.summary)).toEqual(['冲突后重试', '别的会话写的']);
     expect(JSON.parse(row.document.files['meta.json']!).recordCount).toBe(2);
   });
