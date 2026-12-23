@@ -3353,7 +3353,7 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
 
    外壳与其他选择器是同一个（`.quick-pick-dialog mica-picker-surface`，见 CwdPicker /
    BranchPicker）：同一套 head / 列表 / footer、同一条投影。位置由 `quick-pick-anchor.js`
-   算，贴着被点的工具栏按钮向上展开——横跨输入框那版会盖住工具栏那一排按钮。
+   算，补全浮层贴着输入框里的当前光标展开（靠近边缘时翻转 / 左移）。
    高度上限由锚点算出来的可用空间给；窗口很不巧时也有上面这条兜底。 */
 .chat-completion-palette {
   position: fixed;

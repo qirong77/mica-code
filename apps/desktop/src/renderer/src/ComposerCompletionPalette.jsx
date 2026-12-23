@@ -8,8 +8,8 @@ import { completionGroup } from './chat-completions'
  * 输入框补全的候选浮层（`@` 文件 / `/` skill）。
  *
  * 与「项目目录」「Git 分支」两个选择器是同一个外壳（`quick-pick-dialog` + `mica-picker-surface`）：
- * 贴着被点的工具栏按钮向上展开，宽度、圆角、投影，以及 head / 列表 / footer 三段结构都跟它们
- * 一致。横跨输入框那一版会盖住工具栏那一排按钮——弹出来反而看不清还能点什么。
+ * 宽度、圆角、投影，以及 head / 列表 / footer 三段结构都跟它们一致。位置贴着输入框里的
+ * 当前光标展开（`anchoredCaretQuickPickStyle`），靠近右边缘时整体左移，贴底时优先向上。
  *
  * 只负责展示与选中回调，选中后怎么改写输入框由 ChatView 决定——这里不执行任何动作。
  * 两种补全都是紧凑的单行：一行放得下「叫什么、干什么、是哪一类」，一屏能扫十几条；说明被
@@ -33,6 +33,8 @@ export default function ComposerCompletionPalette({
   onFilter,
   anchorRef = null,
   fallbackRef = null,
+  caretRect = null,
+  caretFollow = null,
   onDismiss = null,
   ignoreRef = null
 }) {
@@ -82,6 +84,7 @@ export default function ComposerCompletionPalette({
       panelRef={panelRef}
       title={title} icon={isCapabilities ? <IconPuzzle size={15} /> : <IconAt size={15} />}
       anchorRef={anchorRef} fallbackRef={fallbackRef}
+      caretRect={caretRect} caretFollow={caretFollow}
       className={`chat-completion-palette${isCapabilities ? ' is-capabilities' : ''}`}
       style={isCapabilities && pinnedHeight ? { height: pinnedHeight } : undefined}
       onMobileClose={onDismiss || undefined}
@@ -118,7 +121,8 @@ export default function ComposerCompletionPalette({
       >
         {items.length === 0 && <p className="quick-pick-empty">{emptyText}</p>}
         {/* 能力浮层按来源分节（插件 / 项目目录 / 用户目录 / 内置…）：skill 一多，
-            先分清「这是哪来的」比逐条读名字快。分组结果由 `filterSlashCompletionOptions`
+            先分清「这是哪来的」比逐条读名字快；插件带来的条目全部合在同一个「插件」节，
+            不按插件 id 每个都起一行小标题。分组结果由 `filterSlashCompletionOptions`
             稳定排序，同一分类的条目一定相邻，这里只负责在换类时插一行小标题。 */}
         {items.map((item, index) => {
           const group = completionGroup(item)

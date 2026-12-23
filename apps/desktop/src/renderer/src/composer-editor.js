@@ -72,6 +72,10 @@ export function createComposerEditor(parent, initial, onChange, renderTag) {
     focus() {
       if (!config.disabled) view.focus()
     },
+    caretRect() {
+      const rect = view.coordsAtPos(view.state.selection.main.head)
+      return rect ? { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom } : null
+    },
     setSelectionRange(start, end) {
       view.dispatch({ selection: { anchor: clamp(start), head: clamp(end) }, scrollIntoView: true })
     },

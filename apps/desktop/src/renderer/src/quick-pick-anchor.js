@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 
 /** 面板与窗口边缘之间至少留出的距离（px）。 */
 export const QUICK_PICK_MARGIN = 8
@@ -38,6 +38,105 @@ export function anchoredQuickPickStyle({ rect, viewportWidth, viewportHeight, al
     style.top = QUICK_PICK_MARGIN
     style.maxHeight = Math.max(0, height - 2 * QUICK_PICK_MARGIN)
   }
+  return style
+}
+
+/**
+ * 光标补全浮层：贴着输入框里的当前光标展开（类似编辑器补全），而不是挂在整块底栏上。
+ *
+ * - 横向：默认左边缘对齐光标，靠近右边缘时整体往左挪，保证 640 的浮层能完整放下；
+ * - 纵向：优先在光标上方（不挡正在打的字），上方放不下就翻到下方；两边都矮时选更宽的一侧，
+ *   始终贴着光标，不会跳到屏幕顶部。
+ */
+export function anchoredCaretQuickPickStyle({
+  rect,
+  viewportWidth,
+  viewportHeight,
+  align = 'start'
+}) {
+  const width = Number(viewportWidth) || 0
+  const height = Number(viewportHeight) || 0
+  if (!rect || width <= 0 || height <= 0) return null
+  const preferredWidth = Math.min(640, Math.max(MIN_WIDTH, width - 2 * QUICK_PICK_MARGIN))
+  const desiredLeft = align === 'end' ? rect.right : rect.left
+  const left = Math.round(
+    Math.max(
+      QUICK_PICK_MARGIN,
+      Math.min(desiredLeft, width - QUICK_PICK_MARGIN - preferredWidth)
+    )
+  )
+  const style = { left, maxWidth: Math.max(0, width - left - QUICK_PICK_MARGIN) }
+  const above = rect.top - QUICK_PICK_GAP - QUICK_PICK_MARGIN
+  const below = height - rect.bottom - QUICK_PICK_GAP - QUICK_PICK_MARGIN
+  if (above >= MIN_HEIGHT || above >= below) {
+    style.bottom = Math.round(height - rect.top + QUICK_PICK_GAP)
+    style.maxHeight = Math.min(MAX_HEIGHT, Math.max(0, Math.floor(above)))
+  } else {
+    style.top = Math.round(rect.bottom + QUICK_PICK_GAP)
+    style.maxHeight = Math.min(MAX_HEIGHT, Math.max(0, Math.floor(below)))
+  }
+  return style
+}
+
+function sameAnchorStyle(left, right) {
+  if (!left || !right) return left === right
+  return (
+    left.left === right.left &&
+    left.top === right.top &&
+    left.bottom === right.bottom &&
+    left.maxWidth === right.maxWidth &&
+    left.maxHeight === right.maxHeight
+  )
+}
+
+/**
+ * 光标锚点：打开时量一次，输入 / 光标移动 / 滚动 / 窗口尺寸变化时重新量。
+ * `follow` 由调用方传入任一「内容或位置变了」的值（例如当前查询），用来触发补量一次。
+ */
+export function useQuickPickCaretAnchor(getRect, { align = 'start', enabled = true, follow = null } = {}) {
+  const [style, setStyle] = useState(null)
+  const measureRef = useRef(() => {})
+  useLayoutEffect(() => {
+    if (!enabled || typeof getRect !== 'function') {
+      setStyle(null)
+      return undefined
+    }
+    let frame = 0
+    const measure = () => {
+      frame = 0
+      let rect = null
+      try {
+        rect = getRect()
+      } catch {
+        rect = null
+      }
+      const next = anchoredCaretQuickPickStyle({
+        rect,
+        viewportWidth: window.innerWidth,
+        viewportHeight: window.innerHeight,
+        align
+      })
+      setStyle((current) => (sameAnchorStyle(current, next) ? current : next))
+    }
+    const schedule = () => {
+      if (!frame) frame = requestAnimationFrame(measure)
+    }
+    measureRef.current = measure
+    measure()
+    window.addEventListener('resize', schedule)
+    window.addEventListener('scroll', schedule, true)
+    document.addEventListener('selectionchange', schedule)
+    return () => {
+      if (frame) cancelAnimationFrame(frame)
+      measureRef.current = () => {}
+      window.removeEventListener('resize', schedule)
+      window.removeEventListener('scroll', schedule, true)
+      document.removeEventListener('selectionchange', schedule)
+    }
+  }, [align, enabled, getRect])
+  useLayoutEffect(() => {
+    if (enabled) measureRef.current()
+  }, [enabled, follow])
   return style
 }
 

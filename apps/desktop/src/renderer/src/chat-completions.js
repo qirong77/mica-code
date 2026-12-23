@@ -263,6 +263,11 @@ export function completionGroup(item) {
   const label = String(source?.label ?? '').trim()
   if (item?.kind === 'skill') {
     if (!category) return { key: 'skill:other', label: '其他 skill', order: 5 }
+    // 插件带来的 skill 全部合在同一个「插件」节，每个条目只占一行：
+    // 一个插件起一行小标题 + 一行候选会把列表撑成两倍长。
+    if (source.kind === 'plugin') {
+      return { key: 'skill:plugin', label: category.name, order: category.order }
+    }
     return {
       key: `skill:${source.kind}:${label}`,
       label: label && source.kind !== 'builtin' ? `${category.name} · ${label}` : category.name,
@@ -271,18 +276,19 @@ export function completionGroup(item) {
   }
   if (item?.kind === 'mcp') {
     const order = 10 + (category?.order ?? 9)
-    const name = source?.kind === 'plugin' ? '插件 MCP' : 'MCP'
+    const plugin = source?.kind === 'plugin'
+    const name = plugin ? '插件 MCP' : 'MCP'
     return {
-      key: `mcp:${source?.kind ?? 'none'}:${label}`,
-      label: label ? `${name} · ${label}` : name,
+      key: plugin ? 'mcp:plugin' : `mcp:${source?.kind ?? 'none'}:${label}`,
+      label: plugin || !label ? name : `${name} · ${label}`,
       order
     }
   }
   if (item?.kind === 'prompt') {
     const order = 20 + (category?.order ?? 9)
     return {
-      key: `prompt:${source?.kind ?? 'none'}:${label}`,
-      label: label ? `插件条目 · ${label}` : '插件条目',
+      key: 'prompt:plugin',
+      label: '插件条目',
       order
     }
   }

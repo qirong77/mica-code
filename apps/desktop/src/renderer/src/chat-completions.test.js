@@ -490,12 +490,12 @@ describe('composer completions', () => {
     ])
     expect(ordered.map((item) => completionGroup(item)?.label)).toEqual([
       '内置',
-      '插件 · computer-use',
+      '插件',
       '项目目录 · .mica/skills',
       '用户目录 · ~/.agents/skills',
       '其他 skill',
       'MCP · settings://config',
-      '插件条目 · demand-dev'
+      '插件条目'
     ])
   })
 
@@ -532,6 +532,10 @@ describe('composer completions', () => {
       'computer-use',
       'plugin-mcp'
     ])
+    // 插件条目全部归到同一个「插件」节：不同插件共用同一个分组键，不各起一行小标题。
+    const groups = ordered.filter((item) => item.kind === 'skill').map((item) => completionGroup(item))
+    expect(groups.map((group) => group?.key)).toEqual(['skill:builtin:mica', 'skill:plugin', 'skill:plugin'])
+    expect(groups.map((group) => group?.label)).toEqual(['内置', '插件', '插件'])
   })
 
   it('replaces the trigger token with the completion text', () => {

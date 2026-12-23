@@ -4912,14 +4912,15 @@ export function ChatView({
     observer.observe(element)
     return () => observer.disconnect()
   }, [visible])
-  // 补全浮层贴着自己那个工具栏按钮展开（与「项目」「Git 分支」同一个定位规则）；
-  // `@` 文件补全没有自己的按钮了，退回输入框所在的 dock 定位。
+  // 补全浮层贴着输入框里的当前光标展开；拿不到光标时才退回按钮 / 底栏定位。
   const bottomScrollRef = useRef(null)
   const [pluginSummaryHost, setPluginSummaryHost] = useState(null)
   const [sidebarPlans, setSidebarPlans] = useState([])
   // 输入框下方动作栏里的插件小标签（`view.tag`，如当前会话的 Thread 名）。
   const [composerTags, setComposerTags] = useState([])
   const composerRef = useRef(null)
+  // 补全浮层贴着输入框里的当前光标展开；拿不到光标时组件会退回按钮 / 底栏锚点。
+  const completionCaretRect = useCallback(() => composerRef.current?.caretRect?.() ?? null, [])
   // 「扩展能力」按钮：补全浮层从它向上展开（与「项目」「Git 分支」同一套锚点规则）。
   const capabilitiesButtonRef = useRef(null)
   const attachInputRef = useRef(null)
@@ -10376,8 +10377,9 @@ export function ChatView({
           </div>
         </div>
         {/* 补全浮层放在 `.chat-conversation-layout` 之外：那层是容器查询的容器（布局
-            containment），`position: fixed` 的孩子会以它为坐标系，量出来的按钮位置就不对了。
-            它贴着工具栏上被点的那个按钮向上展开，和「项目」「Git 分支」同一个选择器外壳。 */}
+            containment），`position: fixed` 的孩子会以它为坐标系，量出来的光标位置就不对了。
+            它按输入框里的当前光标定位（靠近边缘时自动翻转 / 平移），和「项目」「Git 分支」
+            共用同一个选择器外壳。 */}
         {completion && !picker && (
           <ComposerCompletionPalette
             title={completion.kind === 'skill' ? '扩展能力' : '引用文件'}
@@ -10399,6 +10401,8 @@ export function ChatView({
               completion.kind === 'skill' && completion.fromButton ? capabilitiesButtonRef : null
             }
             fallbackRef={composerDockRef}
+            caretRect={completionCaretRect}
+            caretFollow={`${completion.kind}:${completion.start}:${completion.query}`}
             // 点浮层与输入条之外的地方收起；输入条要留着，因为补全时还得继续打字。
             onDismiss={() => setCompletion(null)}
             ignoreRef={composerDockRef}

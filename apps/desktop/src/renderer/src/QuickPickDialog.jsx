@@ -1,20 +1,29 @@
 import { createPortal } from 'react-dom'
 import { IconX } from '@tabler/icons-react'
 import { CHAT_MOBILE_QUERY, useIsMobile } from './hooks'
-import { useQuickPickAnchor } from './quick-pick-anchor'
+import { useQuickPickAnchor, useQuickPickCaretAnchor } from './quick-pick-anchor'
 
 /** Completion stays non-modal so typing continues in the composer. */
 export function QuickPickDialog({
   title, icon, headerExtra, anchorRef, fallbackRef, align = 'start', onBackdrop,
   zIndex = 10000, portal = false, className = '', style, children, panelRef,
-  onMobileClose, ...props
+  onMobileClose, caretRect = null, caretFollow = null, ...props
 }) {
   // 移动端不用锚点定位：这些从输入框上方按钮长出来的选择器统一收成底部面板，
   // 跟着可见视口（软键盘上沿）走，和模型选择面板保持同一套位置规则。
   const sheet = useIsMobile(CHAT_MOBILE_QUERY)
-  const anchor = useQuickPickAnchor(anchorRef, { align, enabled: !sheet })
-  const fallback = useQuickPickAnchor(fallbackRef, { align, enabled: !sheet && !!fallbackRef && !anchor })
-  const position = sheet ? null : anchor || fallback
+  // 光标位置优先（输入框里的 `/`、`@` 补全贴着光标）；拿不到光标时才退回按钮 / 底栏锚点。
+  const caret = useQuickPickCaretAnchor(caretRect, {
+    align,
+    enabled: !sheet && typeof caretRect === 'function',
+    follow: caretFollow
+  })
+  const anchor = useQuickPickAnchor(anchorRef, { align, enabled: !sheet && !caret && !!anchorRef })
+  const fallback = useQuickPickAnchor(fallbackRef, {
+    align,
+    enabled: !sheet && !caret && !anchor && !!fallbackRef
+  })
+  const position = sheet ? null : caret || anchor || fallback
   const panel = (
     <section
       ref={panelRef}
