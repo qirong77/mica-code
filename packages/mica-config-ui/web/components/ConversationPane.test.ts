@@ -1,9 +1,15 @@
 import { readFileSync } from 'node:fs';
-import { createElement, type ReactNode } from 'react';
+import { createElement, useState, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it, vi } from 'vitest';
-import { ConversationDetailModal, RecordRow, RunRow, TurnHead } from './ConversationPane.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ConversationDetailModal, ConversationPane, RecordRow, RunRow, TurnHead } from './ConversationPane.js';
+import * as Ui from './Ui.js';
 import type { ConfigWebConversationItem, ConfigWebConversationItemType } from '../../src/shared/types.js';
+
+vi.mock('react', async (original) => {
+  const react = await original<typeof import('react')>();
+  return { ...react, useState: vi.fn(react.useState) };
+});
 
 // 只替换 createPortal：Arco 的 `_util/is.js` 在模块加载时读 `ReactDOM.version`，
 // 整个模块被替成 `{ createPortal }` 会让它拿到没有 `default` 导出的模块而崩在 collect 阶段。
@@ -31,6 +37,47 @@ function renderDetail(records: ConfigWebConversationItem[]) {
     body: renderToStaticMarkup(createElement('div', null, element.props.children)),
   };
 }
+
+describe('对话筛选与读取失败', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  // SSR 不执行读取请求，只预置首屏数据；下游控件和筛选计算仍使用真实实现。
+  function renderPane(error: string | null) {
+    const items = error ? [] : [item(1, 'user')];
+    const setFilter = vi.fn();
+    const setQuery = vi.fn();
+    vi.mocked(useState)
+      .mockReturnValueOnce([items, vi.fn()])
+      .mockReturnValueOnce([items.length, vi.fn()])
+      .mockReturnValueOnce([false, vi.fn()])
+      .mockReturnValueOnce([false, vi.fn()])
+      .mockReturnValueOnce([error, vi.fn()])
+      .mockReturnValueOnce(['tools', setFilter])
+      .mockReturnValueOnce(['missing', setQuery]);
+    const html = renderToStaticMarkup(createElement(ConversationPane, { sessionId: 's', refreshToken: 1 }));
+    return { html, setFilter, setQuery };
+  }
+
+  it('筛选无结果时可用共享空态按钮同时清除类型和关键词', () => {
+    const buttons = vi.spyOn(Ui, 'Button');
+    const { html, setFilter, setQuery } = renderPane(null);
+    expect(html).toContain('arco-empty');
+    expect(html).toContain('没有匹配的记录');
+    const clear = buttons.mock.calls.find(([props]) => props.children === '清除筛选')?.[0];
+    expect(clear?.size).toBe('compact');
+    clear!.onClick();
+    expect(setFilter).toHaveBeenCalledWith('all');
+    expect(setQuery).toHaveBeenCalledWith('');
+  });
+
+  it('首屏读取失败时保留多行错误，不误报筛选为空', () => {
+    const { html } = renderPane('读取失败\n请重试');
+    expect(html).toContain('arco-alert-error');
+    expect(html).toContain('role="alert"');
+    expect(html).toContain('读取失败\n请重试');
+    expect(html).not.toContain('清除筛选');
+  });
+});
 
 describe('conversation record rows', () => {
   it.each(['assistant', 'reasoning', 'tool_call', 'tool_result', 'system'] as const)(

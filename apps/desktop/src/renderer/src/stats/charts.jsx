@@ -28,9 +28,10 @@ export function CalendarHeatmap({
   const [hovered, setHovered] = useState(null)
   const [viewportWidth, setViewportWidth] = useState(0)
   const columnCount = Math.max(weeks.length, 1)
-  const fittedStep = viewportWidth / columnCount
+  // 年初只有几周，格子仍然按全年宽度排，避免一周撑满整张卡。
+  const fittedStep = viewportWidth / Math.max(columnCount, 53)
   const gap = Math.min(CAL_MAX_GAP, Math.max(CAL_MIN_GAP, fittedStep * 0.2))
-  const fittedCell = (viewportWidth - gap * (columnCount - 1)) / columnCount
+  const fittedCell = fittedStep - gap + gap / Math.max(columnCount, 53)
   const cellSize = Math.max(CAL_MIN_CELL, fittedCell)
   const step = cellSize + gap
   const width = columnCount * cellSize + (columnCount - 1) * gap
@@ -131,22 +132,14 @@ export function CalendarHeatmap({
       {hovered && (
         <div
           className="pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-full whitespace-nowrap rounded-md border border-line bg-panel px-2 py-1.5 text-xs shadow-xl"
-          style={{ left: hovered.x, top: CAL_MONTH_ROW_H + hovered.y - 4 }}
+          style={{
+            left: `clamp(120px, ${hovered.x}px, 100% - 120px)`,
+            top: CAL_MONTH_ROW_H + hovered.y - 4
+          }}
         >
           {renderTooltip(hovered.day)}
         </div>
       )}
-      <div className="mt-3 flex items-center gap-1.5 text-[11px] text-fg-dim">
-        <span>Less</span>
-        {colors.map((c, i) => (
-          <span
-            key={i}
-            className="inline-block h-2.5 w-2.5 rounded-[2px]"
-            style={{ background: c }}
-          />
-        ))}
-        <span>More</span>
-      </div>
     </div>
   )
 }

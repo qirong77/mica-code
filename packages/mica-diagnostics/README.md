@@ -45,13 +45,17 @@ Manager 的 `background.tick` 使用固定 `taskId` 和 `heartbeat:true`。首�
 
 | 进程                                    | `host`       | 额外现场                                                      |
 | --------------------------------------- | ------------ | ------------------------------------------------------------- |
-| 桌面运行时（`apps/desktop/src/server`） | `runtime`    | `hosts` / `busy`（挂了几个 app-server）                       |
-| Electron 主进程                         | `main`       | `windows` + `byType`（`app.getAppMetrics()` 按进程类型的 MB） |
+| 桌面运行时（`apps/desktop/src/server`） | `runtime`    | `hosts` / `busy`、父进程 `ppid`、事件流数 `sseClients` |
+| Electron 主进程                         | `main`       | `windows` / `visibleWindows`、按类型汇总的 `byType`、`tabCount` / `topTabs` |
 | 每个会话宿主（`mica app-server`）       | `app-server` | `session` / `turn`                                            |
 | TUI（`mica`）                           | `tui`        | `session` / `model`                                           |
 | `mica exec`                             | `exec`       | 只留 warn+，不采样内存（一次性命令）                          |
 
 同一个目录、同一套文件，带世代身份的生产者靠 `pid/generation` 区分，`host` 说明宿主类别；历史缺身份时如实保留未知。
+
+`mem/sample` 同时记录相邻两次采样的单调时钟间隔 `sampleMs` 和进程 CPU 平均值 `cpuPct`（一颗逻辑核满载为 100%，可超过 100%）。Node 另记 `loopBusyPct`（事件循环非空闲时间占比，不是阻塞时长）。首次采样或计数不可用时留空；睡眠、调度延迟会拉长采样窗口。沿用原定时器，不为 CPU 新加轮询。这些字段保留在原始 JSONL，不代表性能页已展示。
+
+`topTabs` 取 Electron 工作集最大的三个 Tab 进程，另保留 CPU 最高的活跃 Tab（去重）。`workingSetMB` 和 `electronCpuPct` 来自 Electron，和本进程 CPU 采样口径不同。每个 PID 至多附四个匹配的顶层窗口 `{id, visible}`，不读取标题或地址。没有匹配的窗口可能是嵌入视图，不能推断它隐藏或泄漏。`topTabs` 是 `byType.Tab` 的一部分，不能再次加总。
 
 **Bun 进程不报 heap**：`collectMemory()` 在 Bun/JSC 下只写 `rss` 并标 `heapReliable: false`。那套 `heapUsed` / `heapTotal` / `external` 与实际占用对不上（实测 `heapUsed 524MB > heapTotal 374MB`，日志里出现过 `heap 5014MB / heapT 161MB`、`rss 95MB / ext 430MB`），写进去会让「谁在涨」的判断整体失真。判断进程内存一律看 RSS；要看 JS 堆得拍快照（Desktop 的 Performance 页有入口）。
 

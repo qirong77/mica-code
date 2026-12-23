@@ -37,8 +37,8 @@ function PickerEmpty({ catalog, empty }) {
 // 动作），角色标签看宿主的待生效覆盖；已经生效（跑过一轮）的选择不画 ×，保持原语义。
 function TagClearButton({ label, onClear }) {
   return (
-    <button
-      type="button"
+    <ArcoAction
+      iconOnly
       className="composer-tag-clear"
       aria-label={label}
       title={label}
@@ -49,7 +49,7 @@ function TagClearButton({ label, onClear }) {
       }}
     >
       <IconX size={10} aria-hidden="true" />
-    </button>
+    </ArcoAction>
   )
 }
 
@@ -67,7 +67,7 @@ export function ComposerTags({
 }) {
   const buttons = tags.map(({ panel, tag }) => {
     const button = (
-      <button
+      <ArcoAction
         key={`composer-tag:${panel.id}`}
         type="button"
         className={`composer-mode-tag mica-arco-row${openPanel === panel.id ? ' is-open' : ''}`}
@@ -79,7 +79,7 @@ export function ComposerTags({
         <PluginIcon name={tag.icon || panel.icon} size={14} />
         <span className="composer-mode-tag-label">{tag.label}</span>
         {isMobile && <IconChevronRight size={13} aria-hidden="true" />}
-      </button>
+      </ArcoAction>
     )
     if (!tag.clear?.action || !onClearTag) return button
     return (
@@ -241,8 +241,7 @@ export function ComposerModelPicker({
   const [activeId, setActiveId] = useState(value || '')
   const [position, setPosition] = useState(null)
 
-  const options = catalog?.options ?? []
-  const groups = useMemo(() => filterModelGroups(options, query), [options, query])
+  const groups = useMemo(() => filterModelGroups(catalog?.options ?? [], query), [catalog?.options, query])
   const models = useMemo(() => groups.flatMap((group) => group.children || []), [groups])
   // 左列高亮的那一行：被搜索过滤掉时落到第一行（见 `highlightedModelId`）。
   const highlighted = useMemo(() => highlightedModelId(models, activeId), [models, activeId])
@@ -357,7 +356,7 @@ export function ComposerModelPicker({
   const compactLabel = [modelShortName(modelLabel), effortLabel].filter(Boolean).join(' · ')
   return (
     <div className="composer-picker composer-model-picker" data-no-chat-focus>
-      <button
+      <ArcoAction
         ref={triggerRef}
         type="button"
         className="composer-picker-trigger"
@@ -377,13 +376,13 @@ export function ComposerModelPicker({
       >
         <span className="composer-picker-trigger-label">{isMobile ? compactLabel || '选择模型' : label}</span>
         {isMobile && <IconChevronDown size={14} aria-hidden="true" />}
-      </button>
+      </ArcoAction>
       {open &&
         (isMobile || position) &&
         createPortal(
           <div
             ref={panelRef}
-            className="composer-model-panel"
+            className="composer-model-panel mica-picker-surface"
             data-mobile={isMobile || undefined}
             data-no-chat-focus
             role="dialog"
@@ -405,17 +404,18 @@ export function ComposerModelPicker({
             )}
             <div className="composer-model-panel-body">
               <div className="composer-model-panel-main">
-                <label className="composer-model-panel-search">
-                  <IconSearch size={13} />
-                  <input
+                <div className="composer-model-panel-search">
+                  <Input
                     ref={searchRef}
+                    height={isMobile ? 40 : 28}
+                    prefix={<IconSearch size={13} aria-hidden="true" />}
                     value={query}
                     placeholder="搜索模型…"
                     aria-label="搜索模型"
-                    onChange={(event) => setQuery(event.target.value)}
+                    onChange={setQuery}
                     onKeyDown={onSearchKeyDown}
                   />
-                </label>
+                </div>
                 <div className="composer-model-panel-list" role="listbox" aria-label="模型">
                   {models.length ? (
                     groups.map((group) => (
@@ -427,20 +427,21 @@ export function ComposerModelPicker({
                           const selected = model.value === value
                           const active = model.value === highlighted
                           return (
-                            <button
+                            <ArcoAction
                               key={model.value}
                               type="button"
                               role="option"
                               aria-selected={selected}
                               data-model-id={model.value}
-                              className={`composer-model-panel-row${active ? ' is-active' : ''}${selected ? ' is-selected' : ''}`}
+                              className="composer-model-panel-row mica-picker-row mica-arco-row"
+                              data-active={active}
                               title={model.value}
                               onPointerEnter={() => setActiveId(model.value)}
                               onClick={() => choose(model.value)}
                             >
                               <span className="composer-model-panel-row-label">{model.label}</span>
                               {selected && <IconCheck size={13} />}
-                            </button>
+                            </ArcoAction>
                           )
                         })}
                       </div>
@@ -458,21 +459,21 @@ export function ComposerModelPicker({
                 {sideLevels.length ? (
                   <div role="radiogroup" aria-label="推理强度">
                     {sideLevels.map((level) => (
-                      <button
+                      <ArcoAction
                         key={level}
                         type="button"
                         role="radio"
                         aria-checked={level === sideEffort}
-                        className={`composer-model-panel-effort${level === sideEffort ? ' is-active' : ''}`}
+                        className="composer-model-panel-effort mica-picker-row mica-arco-row"
                         // 行上写模型自己声明的档位名（`high` / `xhigh` 这类就是发给模型的
                         // 那个值），中文说明只放悬停提示——两处都写会让人对不上请求里的参数。
                         title={EFFORT_LABELS[level] || level}
                         // 高亮的就是当前模型时只改档位；悬停在别的模型上就把那一行一起定下来。
                         onClick={() => onSelectEffort?.(level, sideModel === value ? undefined : sideModel)}
                       >
-                        <span>{level}</span>
+                        <span className="composer-model-panel-row-label">{level}</span>
                         {level === sideEffort && <IconCheck size={13} />}
-                      </button>
+                      </ArcoAction>
                     ))}
                   </div>
                 ) : (

@@ -15,6 +15,7 @@
 // `process.memoryUsage()`，配置页 Performance 据此画「谁在涨」。
 import { appendFileSync, existsSync, mkdirSync, readdirSync, statSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
+import { performance as nodePerformance } from 'node:perf_hooks';
 import { resolveLogDir } from '@packages/mica-config/brand.js';
 import { clearPerformanceCache, readSummary, readSummaryAsync } from './performance-summary.js';
 import { flushPluginHeartbeats } from './heartbeat.js';
@@ -587,6 +588,39 @@ export interface MemorySamplerOptions {
   spikeRssMB?: number;
 }
 
+// 复用内存采样时钟。CPU 以一颗逻辑核为 100%；事件循环利用率只描述当前 Node 线程。
+// 没有有效的上一个点时不填 0，不能把「未知」画成「空闲」。
+function createLoadSampler() {
+  let last: { at: number; micros: number; active?: number; idle?: number } | undefined;
+  return (): Record<string, number> => {
+    try {
+      const at = performance.now();
+      const cpu = process.cpuUsage();
+      const micros = cpu.user + cpu.system;
+      const loop = process.versions.bun ? undefined : nodePerformance.eventLoopUtilization?.();
+      const previous = last;
+      last = { at, micros, active: loop?.active, idle: loop?.idle };
+      if (!previous || at <= previous.at || micros < previous.micros) return {};
+      const elapsed = at - previous.at;
+      const fields: Record<string, number> = {
+        sampleMs: Math.round(elapsed),
+        cpuPct: Math.round((micros - previous.micros) / elapsed) / 10,
+      };
+      if (loop && previous.active != null && previous.idle != null) {
+        const active = loop.active - previous.active;
+        const idle = loop.idle - previous.idle;
+        if (active >= 0 && idle >= 0 && active + idle > 0) {
+          fields.loopBusyPct = Math.round((1000 * active) / (active + idle)) / 10;
+        }
+      }
+      return fields;
+    } catch {
+      last = undefined;
+      return {};
+    }
+  };
+}
+
 /**
  * 周期性把本进程内存写进诊断日志。返回停止函数：进程退出、长任务结束时要调用，
  * 否则测试或一次性宿主会被这个定时器拖着（已 unref，但仍会多写几行）。
@@ -595,6 +629,7 @@ export function startMemorySampler(options: MemorySamplerOptions): () => void {
   const intervalMs = Math.max(5_000, Math.floor(Number(options.intervalMs) || MEM_INTERVAL_MS));
   const log = logger('mem');
   const spikeLimit = spikeRssMb(options.spikeRssMB);
+  const sampleLoad = createLoadSampler();
   let spiking = false;
   let lastSpikeAt = 0;
   const tick = (): void => {
@@ -607,7 +642,7 @@ export function startMemorySampler(options: MemorySamplerOptions): () => void {
       }
     }
     try {
-      const memory = collectMemory(extra);
+      const memory = collectMemory({ ...extra, ...sampleLoad() });
       log.info('sample', { host: options.host, ...memory });
       // 尖峰只在「刚越过阈值、且过了冷却」时报一次：持续处于高位不该每 30 秒刷一条。
       const rss = Number(memory.rss) || 0;

@@ -1,11 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Button, DataTable, Empty, PageFrame, Segmented, SelectMenu, Tag } from '@mica-config-ui/web'
-import Alert from '@arco-design/web-react/es/Alert'
-import { IconX } from '@tabler/icons-react'
+import {
+  Alert,
+  ArcoAction,
+  Button,
+  DataTable,
+  Empty,
+  PageFrame,
+  Segmented,
+  SelectMenu
+} from '@mica-config-ui/web'
+import { IconArrowUpRight, IconCornerDownRight, IconListDetails, IconX } from '@tabler/icons-react'
 import { CalendarHeatmap } from './charts'
 import { SpeedBars } from './SpeedBars'
 import { OverviewVisuals } from './OverviewVisuals'
-import { StatsPanel } from './StatsPanel'
+import { StatsPanel, StatsSection } from './StatsPanel'
 import { buildOverview } from './overview'
 import { SessionDetailModal } from './SessionDetailModal'
 import {
@@ -16,7 +24,9 @@ import {
   statsRangeKey,
   statsRequestRange
 } from './scope'
-import { ProjectChart, preloadUsageCharts } from './lazy-usage-charts'
+import { DistributionPanel } from './DistributionPanel'
+import { percentage, tokensShort } from './format'
+import { preloadUsageCharts } from './lazy-usage-charts'
 import {
   USAGE_KIND_COLORS as SOURCE_COLORS,
   USAGE_KIND_ORDER as SOURCE_ORDER
@@ -53,55 +63,18 @@ const SESSION_PAGE_SIZE = 10
 // 载荷只含当前区间的「会话 × 本地日」明细，另带每日一行完整活跃汇总给日历。
 // 面板半分钟刷新一次；写入后运行时另推 stats:changed，不靠这个间隔。
 const STATS_REFRESH_MS = 30_000
-const MONTH_SHORT = [
-  'Jan',
-  'Feb',
-  'Mar',
-  'Apr',
-  'May',
-  'Jun',
-  'Jul',
-  'Aug',
-  'Sep',
-  'Oct',
-  'Nov',
-  'Dec'
-]
 const CALENDAR_RAMP = [
   'var(--color-heat-empty)',
-  'var(--color-fg-ghost)',
-  'var(--color-fg-faint)',
-  'var(--color-fg-muted)',
-  'var(--color-fg-strong)'
-]
-
-// 项目堆叠条的分段顺序与配色沿用来源口径（主对话 → 子代理 → 插件 → 内核），
-// 与「来源明细」表、会话详情里的图例是同一份定义。
-const PROJECT_PARTS = SOURCE_ORDER.map((kind) => ({
-  key: kind,
-  label: SOURCE_KIND_LABELS[kind],
-  color: SOURCE_COLORS[kind]
-}))
-
-const OVERLINE_CLASS = 'text-[13px] font-medium text-fg-strong'
-// 明细区只留「按会话 / 按模型」：来源、项目、模型速度与活跃日历都已是独立模块，
-// 不再和它们挤在同一排页签里（曾经的「点一下才看得见」正是这页最别扭的地方）。
-const REPORT_OPTIONS = [
-  { value: 'sessions', label: '会话明细' },
-  { value: 'models', label: '模型明细' }
+  'color-mix(in srgb, var(--color-accent) 24%, var(--color-heat-empty))',
+  'color-mix(in srgb, var(--color-accent) 47%, var(--color-heat-empty))',
+  'color-mix(in srgb, var(--color-accent) 72%, var(--color-heat-empty))',
+  'var(--color-accent)'
 ]
 
 function basename(cwd) {
   if (!cwd) return '~'
   const parts = String(cwd).split('/').filter(Boolean)
   return parts.length ? parts[parts.length - 1] : cwd
-}
-
-function tokensShort(n) {
-  if (!Number.isFinite(n) || n <= 0) return '0'
-  if (n >= 1e6) return `${(n / 1e6).toFixed(1).replace(/\.0$/, '')}M`
-  if (n >= 1e3) return `${(n / 1e3).toFixed(1).replace(/\.0$/, '')}K`
-  return String(Math.round(n))
 }
 
 function agoShort(ms, now) {
@@ -119,16 +92,17 @@ function dayShort(day) {
   return `${Number(d[1])}/${Number(d[2])}`
 }
 
-function ActivityModule({ sessions, activity, range, onSelectDay, calendar }) {
-  const busiest = useMemo(
-    () =>
-      [
-        ...bucketByDay(
-          sessions.map((session) => scopeSession(session, range)).filter(Boolean)
-        ).values()
-      ].sort((a, b) => b.sessions - a.sessions || b.tokens - a.tokens)[0],
-    [sessions, range]
-  )
+function ActivityModule({ days, activity, range, onSelectDay, calendar }) {
+  const busiest = days.reduce((best, row) => {
+    if (!row.sessions) return best
+    if (
+      !best ||
+      row.sessions > best.sessions ||
+      (row.sessions === best.sessions && row.tokens > best.tokens)
+    )
+      return row
+    return best
+  }, null)
   const allDays = useMemo(() => activity.map((row) => row.day).sort(), [activity])
   const streaks = useMemo(
     () => ({
@@ -155,14 +129,14 @@ function ActivityModule({ sessions, activity, range, onSelectDay, calendar }) {
     () =>
       monthLabelCols(calendarWeeks).map((m) => ({
         col: m.col,
-        label: MONTH_SHORT[Number(m.firstDay.slice(5, 7)) - 1]
+        label: `${Number(m.firstDay.slice(5, 7))}月`
       })),
     [calendarWeeks]
   )
 
   const describeDay = (day) => {
     const row = byDayMap.get(day)
-    return `${day}: ${row ? `${row.sessions} sessions, ${row.tokens.toLocaleString()} tokens` : 'No activity'}`
+    return `${day}: ${row ? `${row.sessions} 个会话，${row.tokens.toLocaleString()} Tokens` : '无活动'}`
   }
 
   return (
@@ -176,53 +150,59 @@ function ActivityModule({ sessions, activity, range, onSelectDay, calendar }) {
             { value: 'trailing', label: '近 12 个月' },
             ...calendar.years.map((y) => ({ value: String(y), label: String(y) }))
           ]}
-          ariaLabel="Contributions year"
+          ariaLabel="日历年份"
           onChange={(next) => calendar.onYear(next === 'trailing' ? null : Number(next))}
         />
       }
       className="stats-activity-module"
     >
-      <div>
-        <CalendarHeatmap
-          weeks={calendarWeeks}
-          levelOf={levelOf}
-          colors={CALENDAR_RAMP}
-          selectedDay={isDayRange(range) ? range.day : null}
-          onSelectDay={onSelectDay}
-          renderTooltip={(day) => {
-            const row = byDayMap.get(day)
-            return (
-              <div className="flex flex-col gap-0.5">
-                <div className="font-medium text-fg-strong">{day}</div>
-                <div className="text-fg-muted">
-                  {row
-                    ? `${row.sessions} sessions · ${row.requests} requests · ${tokensShort(row.tokens)} tokens`
-                    : 'No activity'}
-                </div>
+      <CalendarHeatmap
+        weeks={calendarWeeks}
+        levelOf={levelOf}
+        colors={CALENDAR_RAMP}
+        selectedDay={isDayRange(range) ? range.day : null}
+        onSelectDay={onSelectDay}
+        renderTooltip={(day) => {
+          const row = byDayMap.get(day)
+          return (
+            <div className="flex flex-col gap-0.5">
+              <div className="font-medium text-fg-strong">{day}</div>
+              <div className="text-fg-muted">
+                {row
+                  ? `${row.sessions} 个会话 · ${row.requests} 次请求 · ${tokensShort(row.tokens)} Tokens`
+                  : '无活动'}
               </div>
-            )
-          }}
-          ariaLabelOf={describeDay}
-          monthLabels={monthLabels}
-        />
-        <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-line pt-3 text-[11px] text-fg-faint">
-          <span>
-            当前区间最忙日{' '}
-            <strong className="font-medium text-fg-muted">
-              {busiest ? `${busiest.day} · ${busiest.sessions} 个会话` : '—'}
+            </div>
+          )
+        }}
+        ariaLabelOf={describeDay}
+        monthLabels={monthLabels}
+      />
+      <div className="stats-activity-summary">
+        <span>
+          累计活跃 <strong>{allDays.length} 天</strong>
+        </span>
+        <span>
+          当前连续 <strong>{streaks.current} 天</strong>
+        </span>
+        <span>
+          最长连续 <strong>{streaks.longest} 天</strong>
+        </span>
+        {busiest && (
+          <span title={`${busiest.day} · ${busiest.sessions} 个会话`}>
+            区间最忙日{' '}
+            <strong>
+              {dayShort(busiest.day)} · {busiest.sessions} 个会话
             </strong>
           </span>
-          <span>
-            累计活跃{' '}
-            <strong className="font-medium text-fg-muted">{allDays.length} 个活跃日</strong>
-          </span>
-          <span>
-            最长连续 <strong className="font-medium text-fg-muted">{streaks.longest} 天</strong>
-          </span>
-          <span>
-            当前连续 <strong className="font-medium text-fg-muted">{streaks.current} 天</strong>
-          </span>
-        </div>
+        )}
+        <span className="stats-heat-legend">
+          少
+          {CALENDAR_RAMP.map((color) => (
+            <i key={color} style={{ background: color }} />
+          ))}
+          多
+        </span>
       </div>
     </StatsPanel>
   )
@@ -235,9 +215,9 @@ function ModelSpeedModule({ scoped }) {
     metric === 'responseWait' ? `${(value / 1000).toFixed(2)} s` : `${value.toFixed(1)} tokens/s`
   const unitText = metric === 'responseWait' ? '秒 · 越低越快' : 'tokens/s · 估算 · 越高越快'
   return (
-    <StatsPanel
+    <StatsSection
       title="模型速度"
-      extra={
+      actions={
         <Segmented
           size="compact"
           value={metric}
@@ -263,7 +243,7 @@ function ModelSpeedModule({ scoped }) {
       ) : (
         <SpeedBars rows={rows} metric={metric} formatValue={formatValue} unit={unitText} />
       )}
-    </StatsPanel>
+    </StatsSection>
   )
 }
 
@@ -276,9 +256,9 @@ function ModelSpeedModule({ scoped }) {
  * 名称与数字就又要靠副标题去猜。
  */
 const SOURCE_COLUMNS = [
-  { key: 'source', label: '来源', width: '38%' },
-  { key: 'kind', label: '类型', width: '11%' },
-  { key: 'requests', label: '请求', width: '11%', align: 'right', sortable: true },
+  { key: 'source', label: '来源', width: '32%' },
+  { key: 'kind', label: '类型', width: '13%' },
+  { key: 'requests', label: '请求', width: '13%', align: 'right', sortable: true },
   {
     key: 'input',
     label: '输入',
@@ -297,7 +277,7 @@ const SOURCE_COLUMNS = [
     // 请求数一直留着——「这个来源被调了多少次」是判断它值不值的第一眼。
     narrow: 'secondary'
   },
-  { key: 'share', label: '占比', width: '15%', align: 'right', sortable: true }
+  { key: 'share', label: '占比', width: '17%', align: 'right', sortable: true }
 ]
 
 function SourceModule({ scoped }) {
@@ -358,27 +338,16 @@ function SourceModule({ scoped }) {
     [rows, pluginNames, pluginDescriptions, sort]
   )
 
-  const maxShare =
-    flattened.rows.length > 0 ? flattened.rows.reduce((m, r) => Math.max(m, r.share), 0) : 0
-
   return (
-    <StatsPanel
+    <StatsSection
       title="来源明细"
-      extra={
-        rows.length > 0 ? (
-          <span className="tabular-nums">
-            {flattened.groups} 个来源 · {tokensShort(flattened.total)} tokens
-          </span>
-        ) : (
-          '按来源归组'
-        )
-      }
+      summary={`${flattened.groups} 个来源 · ${tokensShort(flattened.total)} Tokens`}
     >
       {rows.length === 0 ? (
         <Empty description="当前区间没有来源用量" />
       ) : (
         <>
-          <div className="mica-config-ui is-embed">
+          <div className="mica-config-ui is-embed stats-table">
             <DataTable
               ariaLabel="按来源用量"
               columns={SOURCE_COLUMNS}
@@ -392,62 +361,50 @@ function SourceModule({ scoped }) {
                 )
               }
               renderCells={(row) => [
-                <div
-                  key="source"
-                  className={`min-w-0 ${row.depth > 0 ? 'ml-2 border-l border-line-soft pl-2.5' : ''}`}
-                >
-                  <div className="flex min-w-0 items-center gap-1.5">
+                <div key="source" className="stats-source-name">
+                  {row.depth > 0 && <IconCornerDownRight size={14} aria-hidden="true" />}
+                  <div className="min-w-0">
                     <span
-                      aria-hidden
-                      className="size-2 shrink-0 rounded-full"
-                      style={{ background: row.color }}
-                    />
-                    <span
-                      className={`min-w-0 truncate text-xs ${
-                        row.isGroup ? 'font-medium text-fg-strong' : 'text-fg-muted'
-                      }`}
+                      className={`block truncate ${row.isGroup ? 'stats-emphasis' : ''}`}
                       title={row.title}
                     >
                       {row.title}
                     </span>
+                    {row.detail && (
+                      <span className="stats-secondary" title={row.detail}>
+                        {row.detail}
+                      </span>
+                    )}
                   </div>
-                  <span
-                    className="mt-0.5 block truncate pl-3.5 text-[11px] text-fg-faint"
-                    title={row.detail}
-                  >
-                    {row.detail}
-                  </span>
                 </div>,
-                <span key="kind" className="min-w-0" title={row.kindHint}>
-                  <Tag>{row.kindLabel}</Tag>
+                <span key="kind" className="stats-source-type" title={row.kindHint}>
+                  <i className="stats-swatch" style={{ background: row.color }} />
+                  {row.kindLabel}
                 </span>,
-                <span key="requests" className="font-mono text-[11px] text-fg-muted tabular-nums">
-                  {row.requests.toLocaleString()}
-                </span>,
-                <span key="input" className="font-mono text-[11px] text-fg-muted tabular-nums">
+                <span key="requests">{row.requests.toLocaleString()}</span>,
+                <span key="input" title={row.inputTokens.toLocaleString()}>
                   {tokensShort(row.inputTokens)}
                 </span>,
-                <span key="output" className="font-mono text-[11px] text-fg-muted tabular-nums">
+                <span key="output" title={row.outputTokens.toLocaleString()}>
                   {tokensShort(row.outputTokens)}
                 </span>,
-                <div key="share" className="flex items-center justify-end gap-2">
-                  <div className="h-[5px] min-w-0 flex-1 overflow-hidden rounded-full bg-panel-hi">
-                    <div
-                      className="motion-bar h-full rounded-full"
-                      style={{
-                        width: `${maxShare > 0 ? (row.share / maxShare) * 100 : 0}%`,
-                        background: row.color
-                      }}
+                <div
+                  key="share"
+                  className="stats-share"
+                  title={`${row.totalTokens.toLocaleString()} Tokens`}
+                >
+                  <span aria-hidden="true">
+                    <span
+                      className="motion-bar"
+                      style={{ width: `${row.share * 100}%`, background: row.color }}
                     />
-                  </div>
-                  <span className="w-10 shrink-0 text-right font-mono text-[11px] text-fg-faint tabular-nums">
-                    {(row.share * 100).toFixed(1)}%
                   </span>
+                  {percentage(row.totalTokens, flattened.total)}
                 </div>
               ]}
             />
           </div>
-          <ul className="mt-3 flex flex-col gap-1 border-t border-line-soft pt-2.5 text-[11px] leading-relaxed text-fg-faint">
+          <ul className="stats-source-notes">
             {SOURCE_ORDER.map((kind) => (
               <li key={kind} className="flex gap-1.5">
                 <span
@@ -464,163 +421,43 @@ function SourceModule({ scoped }) {
           </ul>
         </>
       )}
-    </StatsPanel>
-  )
-}
-
-/** 项目明细里画多少条堆叠条：再多就靠下面的表看，图只负责「一眼看出谁最贵、钱花在谁身上」。 */
-const PROJECT_CHART_ROWS = 12
-
-/**
- * 项目明细：上图下表。
- *
- * 图回答「哪个项目最贵、贵在谁身上」——横条按来源四段堆叠，横向比长度比读两列数字快；
- * 表回答「到底多少」——会话、请求、Tokens、占比可排序，点项目名即可把下面的会话明细
- * 收到那一个项目上。只用表就得逐个读数字找最大，只用图又拿不到精确值与会话数。
- */
-function ProjectModule({ rows, total, selected, onSelect }) {
-  const chartRows = rows.slice(0, PROJECT_CHART_ROWS)
-  return (
-    <StatsPanel
-      title="项目明细"
-      extra={`按来源堆叠 · Tokens${rows.length > chartRows.length ? ` · 图中前 ${chartRows.length} / ${rows.length}` : ''}`}
-      className="stats-project-module"
-    >
-      {rows.length === 0 ? (
-        <Empty description="当前区间没有项目用量" />
-      ) : (
-        <>
-          <ProjectChart
-            rows={chartRows}
-            parts={PROJECT_PARTS}
-            formatValue={tokensShort}
-            onSelect={onSelect}
-          />
-          <div className="stats-inline-legend" aria-label="项目用量来源">
-            {PROJECT_PARTS.map((part) => (
-              <span key={part.key}>
-                <i aria-hidden="true" style={{ background: part.color }} />
-                {part.label}
-              </span>
-            ))}
-          </div>
-          <p className="stats-note">
-            点项目切到它的会话明细；长尾项目在下面的表里，排序与占比按全区间算。
-          </p>
-          <div className="stats-project-table">
-            <BreakdownReport
-              rows={rows}
-              type="projects"
-              total={total}
-              selected={selected}
-              onSelect={onSelect}
-            />
-          </div>
-        </>
-      )}
-    </StatsPanel>
-  )
-}
-
-const BREAKDOWN_COLUMNS = [
-  { key: 'name', label: '名称', width: '40%' },
-  {
-    key: 'sessions',
-    label: '会话',
-    width: '15%',
-    align: 'right',
-    sortable: true,
-    narrow: 'secondary'
-  },
-  { key: 'requests', label: '请求', width: '15%', align: 'right', sortable: true },
-  { key: 'tokens', label: 'Tokens', width: '15%', align: 'right', sortable: true },
-  { key: 'share', label: '占比', width: '15%', align: 'right' }
-]
-
-function BreakdownReport({ rows, type, total, selected, onSelect }) {
-  const [sort, setSort] = useState({ key: 'tokens', desc: true })
-  const sorted = useMemo(
-    () =>
-      [...rows].sort(
-        (a, b) =>
-          (sort.desc ? b[sort.key] - a[sort.key] : a[sort.key] - b[sort.key]) ||
-          a.id.localeCompare(b.id)
-      ),
-    [rows, sort]
-  )
-  return (
-    <div className="motion-swap-in">
-      <div className="mica-config-ui is-embed">
-        <DataTable
-          ariaLabel={type === 'models' ? '按模型用量' : '按项目用量'}
-          columns={BREAKDOWN_COLUMNS}
-          rows={sorted}
-          rowKey={(row) => row.id}
-          pageSize={10}
-          sort={sort}
-          onSortChange={(key) =>
-            setSort((current) => ({ key, desc: current.key === key ? !current.desc : true }))
-          }
-          renderCells={(row) => [
-            <Button
-              key="name"
-              variant="ghost"
-              size="compact"
-              pressed={selected === row.id}
-              title={row.cwd || row.label}
-              onClick={() => onSelect(row.id)}
-            >
-              <span className="block truncate">{row.label}</span>
-            </Button>,
-            <span key="sessions">{row.sessions.toLocaleString()}</span>,
-            <span key="requests">{row.requests.toLocaleString()}</span>,
-            <span key="tokens" title={row.tokens.toLocaleString()}>
-              {tokensShort(row.tokens)}
-            </span>,
-            <span key="share">
-              {total > 0 ? `${((row.tokens / total) * 100).toFixed(1)}%` : '—'}
-            </span>
-          ]}
-        />
-      </div>
-    </div>
+    </StatsSection>
   )
 }
 
 /**
- * 明细表的列。和其他表同一套：不横向滚动，卡片变窄时先让次要列退场（模型、缓存命中率、
- * 请求数），剩下的列按比例摊开——判断的是卡片自己的宽度，不看视口。
+ * 明细表按容器宽度隐藏次要列（模型、缓存命中率、请求数），剩下的列按比例摊开。
  */
 const SESSION_COLUMNS = [
-  { key: 'session', label: '会话', width: '30%' },
-  { key: 'model', label: '模型', width: '15%', narrow: 'secondary' },
+  { key: 'session', label: '会话', width: '32%' },
+  { key: 'model', label: '模型', width: '19%', narrow: 'secondary' },
   {
     key: 'lastActivity',
     label: '最近活跃',
-    // 窄卡片里模型列先退场，这一列只剩一窄溜：表头 nowrap 会压到 Requests 上，
+    // 窄表里模型列先退场，这一列只剩一窄溜：表头 nowrap 会压到 Requests 上，
     // 所以窄容器换一个短标签。
     narrowLabel: '活跃',
-    width: '13%',
+    width: '14%',
     sortable: true
   },
   {
     key: 'requests',
     label: '请求',
-    width: '9%',
-    align: 'right',
-    sortable: true,
-    narrow: 'tertiary'
-  },
-  { key: 'tokens', label: 'Tokens', width: '12%', align: 'right', sortable: true },
-  {
-    key: 'cacheRate',
-    label: '缓存命中',
     width: '10%',
     align: 'right',
     sortable: true,
     narrow: 'tertiary'
   },
-  { key: 'detail', label: '', width: '11%', align: 'right' }
+  { key: 'tokens', label: 'Tokens', width: '13%', align: 'right', sortable: true },
+  {
+    key: 'cacheRate',
+    label: '缓存命中',
+    narrowLabel: '命中',
+    width: '12%',
+    align: 'right',
+    sortable: true,
+    narrow: 'tertiary'
+  }
 ]
 
 const SESSION_SORT_VALUE = {
@@ -631,7 +468,7 @@ const SESSION_SORT_VALUE = {
 }
 
 /** 按会话明细表（可排序、翻页），每行可打开详情弹窗 */
-function BySessionCard({ scoped, onDetail }) {
+function SessionTable({ scoped, onDetail }) {
   const [sort, setSort] = useState({ key: 'lastActivity', desc: true })
 
   const sorted = useMemo(() => {
@@ -643,17 +480,9 @@ function BySessionCard({ scoped, onDetail }) {
 
   if (sorted.length === 0) return null
   const now = Date.now()
-  // Token 列的数字后面压一条等比例底纹，宽度相对排在最前的那条会话：扫一眼就知道
-  // 贵的是哪几条，不必逐个读数字比较。
-  const maxTokens = Math.max(...sorted.map((s) => s.totalTokens), 0)
-
   return (
     <div className="motion-swap-in">
-      <header className="mb-2 flex items-baseline justify-between gap-2">
-        <h2 className={OVERLINE_CLASS}>会话用量</h2>
-        <span className="shrink-0 text-[11px] text-fg-faint">{sorted.length} 个会话</span>
-      </header>
-      <div className="mica-config-ui is-embed">
+      <div className="mica-config-ui is-embed stats-table">
         <DataTable
           ariaLabel="按会话用量"
           columns={SESSION_COLUMNS}
@@ -667,62 +496,37 @@ function BySessionCard({ scoped, onDetail }) {
             )
           }
           renderCells={(s) => [
-            <div key="session" className="min-w-0">
-              <span className="block truncate text-xs text-fg-strong" title={s.cwd}>
-                {s.title || basename(s.cwd)}
-              </span>
-              <span className="mt-0.5 block truncate text-[11px] text-fg-faint">
-                {basename(s.cwd)} · {s.id ? s.id.slice(0, 8) : ''}
-                {Number(s.delegationTasks) > 0 && (
-                  <span className="text-warn-soft"> · {s.delegationTasks} delegated</span>
-                )}
-                {Number(s.pluginRequests) > 0 && (
-                  <span className="text-fg-faint"> · {s.pluginRequests} plugin</span>
-                )}
-              </span>
-            </div>,
-            <span
-              key="model"
-              className="block truncate font-mono text-[11px] text-fg-muted"
-              title={s.model}
+            <ArcoAction
+              key="session"
+              className="mica-arco-row stats-name"
+              title={`查看会话详情：${s.title || basename(s.cwd)} · ${s.cwd || ''} · ${s.id}`}
+              onClick={() => onDetail(s.id)}
             >
+              <span className="min-w-0">
+                <span className="block truncate">{s.title || basename(s.cwd)}</span>
+                <span className="stats-secondary">
+                  {basename(s.cwd)}
+                  {Number(s.delegationTasks) > 0 && ` · ${s.delegationTasks} 个委派任务`}
+                  {Number(s.pluginRequests) > 0 && ` · ${s.pluginRequests} 次插件请求`}
+                </span>
+              </span>
+              <IconArrowUpRight size={14} aria-hidden="true" />
+            </ArcoAction>,
+            <span key="model" className="block truncate" title={s.model}>
               {s.model || '—'}
             </span>,
             <span
               key="activity"
-              className="whitespace-nowrap text-[11px] text-fg-muted tabular-nums"
+              className="whitespace-nowrap"
+              title={new Date(s.updatedAtMs).toLocaleString()}
             >
               {agoShort(s.updatedAtMs, now)}
             </span>,
-            <span key="requests" className="font-mono text-[11px] text-fg-muted tabular-nums">
-              {s.requests.toLocaleString()}
+            <span key="requests">{s.requests.toLocaleString()}</span>,
+            <span key="tokens" className="stats-emphasis" title={s.totalTokens.toLocaleString()}>
+              {tokensShort(s.totalTokens)}
             </span>,
-            <span
-              key="tokens"
-              className="relative inline-block min-w-[3.5rem] text-right font-mono text-[11px] text-fg-muted tabular-nums"
-            >
-              <span
-                aria-hidden
-                className="motion-bar-right absolute inset-y-0 right-0 rounded-[2px] bg-overlay"
-                style={{ width: `${maxTokens > 0 ? (s.totalTokens / maxTokens) * 100 : 0}%` }}
-              />
-              <span className="relative">{tokensShort(s.totalTokens)}</span>
-            </span>,
-            <span key="cacheRate" className="font-mono text-[11px] text-fg-muted tabular-nums">
-              {s.inputTokens > 0
-                ? `${((s.cachedInputTokens / s.inputTokens) * 100).toFixed(0)}%`
-                : '—'}
-            </span>,
-            <span key="detail" className="inline-flex justify-end">
-              <Button
-                size="compact"
-                variant="ghost"
-                title="查看会话详情"
-                onClick={() => onDetail(s.id)}
-              >
-                详情
-              </Button>
-            </span>
+            <span key="cacheRate">{percentage(s.cachedInputTokens, s.inputTokens)}</span>
           ]}
         />
       </div>
@@ -739,7 +543,7 @@ export function StatsView() {
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
   const [metric, setMetric] = useState('tokens')
-  const [report, setReport] = useState('sessions')
+  const detailsRef = useRef(null)
   const [selectedModel, setSelectedModel] = useState(null)
   const [selectedProject, setSelectedProject] = useState(null)
   const [calendarYear, setCalendarYear] = useState(null)
@@ -864,28 +668,24 @@ export function StatsView() {
     [sessionScoped, modelFilter, projectFilter]
   )
   const progress = snap?.progress
-  const showReport = (next) => {
-    setReport(next)
-    document.getElementById('stats-details')?.scrollIntoView({ block: 'start' })
-  }
+  const showSessions = () => detailsRef.current?.scrollIntoView({ block: 'start' })
   const selectModel = (id) => {
-    setSelectedModel(id)
+    setSelectedModel(id === modelFilter ? null : id)
     setSelectedProject(null)
-    showReport('models')
+    showSessions()
   }
-  // 项目现在只有「筛会话」一种去向：点一个项目就把它下面的会话明细拉出来。再点一次
-  // 同一个项目＝取消筛选，否则点了同一行没有任何反馈。
   const selectProject = (id) => {
     setSelectedProject(id === projectFilter ? null : id)
     setSelectedModel(null)
-    showReport('sessions')
+    showSessions()
   }
   const rangeText = isDayRange(range)
     ? range.day
     : RANGE_OPTIONS.find(([value]) => value === range)?.[1]
-  const periodText = overview.days.length
-    ? `${overview.days[0].day} — ${overview.days.at(-1).day}`
-    : rangeText
+  const periodText =
+    overview.days.length > 1
+      ? `${overview.days[0].day} — ${overview.days.at(-1).day}`
+      : (overview.days[0]?.day ?? rangeText)
 
   // 页头用设置页公共的 PageFrame：这一页现在的身份是导航里的普通一项，与 Performance、
   // Sessions 共用同一条标题栏与同一种滚动区，不再自带一套整页外壳。
@@ -913,13 +713,21 @@ export function StatsView() {
             ariaLabel="统计区间"
             onChange={setRange}
           />
+          <Button
+            size="compact"
+            variant="ghost"
+            icon={<IconListDetails size={14} />}
+            onClick={showSessions}
+          >
+            会话明细
+          </Button>
         </>
       }
     >
       {loadError ? (
         <Alert
           type="error"
-          content={`用量数据读取失败：${loadError}`}
+          message={`用量数据读取失败：${loadError}`}
           action={
             <Button size="compact" onClick={() => void readQueueRef.current?.refresh()}>
               重试
@@ -933,17 +741,16 @@ export function StatsView() {
       {progress?.building && (
         <Alert
           type="info"
-          content={`正在统计会话用量 ${progress.done} / ${progress.total}，先展示已统计的部分…`}
+          message={`正在统计会话用量 ${progress.done} / ${progress.total}，先展示已统计的部分…`}
         />
       )}
       <OverviewVisuals
         overview={overview}
         metric={metric}
         onMetricChange={setMetric}
-        onSelectModel={selectModel}
         afterMetrics={
           <ActivityModule
-            sessions={sessions}
+            days={overview.days}
             activity={activity}
             range={range}
             onSelectDay={(day) => setRange({ day })}
@@ -951,76 +758,62 @@ export function StatsView() {
           />
         }
       />
-      {/* banner 之后依次是三个各自独立的模块：模型速度 → 项目 → 来源。它们原先挤在
-          「精确明细」的页签里，点一下才看得见一个；现在一屏铺开，只是把需要横向比较
-          的表格留在最下面的明细区。活跃日历不在这里——它在 KPI 条下面（见上面的
-          `afterMetrics`），和四项 KPI 同属「区间总量」那一层。 */}
       <div className="stats-modules">
-        <ModelSpeedModule scoped={activeScoped} />
-        <ProjectModule
+        <DistributionPanel
+          key={metric}
+          kind="models"
+          rows={overview.models}
+          metric={metric}
+          onMetricChange={setMetric}
+          selected={modelFilter}
+          onSelect={selectModel}
+        />
+        <DistributionPanel
+          kind="projects"
           rows={overview.projects}
-          total={overview.totals.totalTokens}
           selected={projectFilter}
           onSelect={selectProject}
         />
+        <ModelSpeedModule scoped={activeScoped} />
         <SourceModule scoped={activeScoped} />
-      </div>
-      <StatsPanel title="精确明细" extra="与上方图表使用同一统计区间" className="stats-details">
-        <div id="stats-details" className="stats-detail-tabs">
-          <Segmented
-            size="compact"
-            value={report}
-            options={REPORT_OPTIONS}
-            ariaLabel="用量明细"
-            onChange={setReport}
-          />
-        </div>
-        {(modelFilter !== null || projectFilter !== null) && (
-          <div className="stats-detail-toolbar">
-            <>
-              <span className="stats-meta">
-                会话筛选：
-                {modelFilter ??
-                  overview.projects.find((row) => row.id === projectFilter)?.label}
-                ，上方指标仍为全区间
-              </span>
-              <Button
-                size="compact"
-                variant="ghost"
-                onClick={() => {
-                  setSelectedModel(null)
-                  setSelectedProject(null)
-                }}
-              >
-                清除筛选
-              </Button>
-            </>
-          </div>
-        )}
-        {report === 'sessions' &&
-          (filteredSessions.length ? (
-            <BySessionCard
-              key={`${JSON.stringify(range)}:${modelFilter}:${projectFilter}`}
+        <StatsSection
+          ref={detailsRef}
+          className="stats-details"
+          title="会话明细"
+          summary={`${filteredSessions.length} 个会话`}
+          actions={
+            (modelFilter !== null || projectFilter !== null) && (
+              <>
+                <span className="truncate" title={modelFilter ?? projectFilter}>
+                  {modelFilter !== null
+                    ? `模型：${modelFilter}`
+                    : `项目：${overview.projects.find((row) => row.id === projectFilter)?.label}`}
+                </span>
+                <Button
+                  size="compact"
+                  variant="ghost"
+                  onClick={() => {
+                    setSelectedModel(null)
+                    setSelectedProject(null)
+                  }}
+                >
+                  清除筛选
+                </Button>
+              </>
+            )
+          }
+        >
+          {filteredSessions.length ? (
+            <SessionTable
+              key={`${currentRangeKey}:${modelFilter}:${projectFilter}`}
               scoped={filteredSessions}
               onDetail={setDetailSessionId}
             />
           ) : (
             <Empty description="当前筛选下没有会话用量" />
-          ))}
-        {report === 'models' && (
-          <BreakdownReport
-            rows={overview.models}
-            type="models"
-            total={overview.totals.totalTokens}
-            selected={modelFilter}
-            onSelect={(id) => {
-              setSelectedModel(id)
-              setSelectedProject(null)
-              showReport('sessions')
-            }}
-          />
-        )}
-      </StatsPanel>
+          )}
+        </StatsSection>
+      </div>
       {detailSessionId && (
         <SessionDetailModal sessionId={detailSessionId} onClose={() => setDetailSessionId(null)} />
       )}

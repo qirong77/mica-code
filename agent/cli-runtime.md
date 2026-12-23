@@ -42,7 +42,7 @@
 
 ## 重试与中止
 
-- 只有一层重试：provider 的 `withRetry`。一次请求没有正常结束就重发，共 10 次，间隔 2/4/8/16s 之后封顶 30s（`core/retry.ts` 的 `REQUEST_MAX_RETRIES` / `requestRetryDelayMs`）；唯一不重发的是用户中止（`AbortError` / `AgentAbortError`）。不再按错误类型挑：400、429、5xx、连接被掐、流中途断、180s 没有数据全部走同一条路。宿主不再做整轮重试——跑过写工具的一轮同样安全，因为只重发当前请求，已执行的工具不重放。
+- 原样重发只在 provider 的 `withRetry`：最多重试 10 次，间隔 2/4/8/16s 之后封顶 30s（`core/retry.ts` 的 `REQUEST_MAX_RETRIES` / `requestRetryDelayMs`）。`isRetryableRequestError` 对断流等无状态码错误、408/425/429、5xx 和少数明确的网关读取类 400 重试；缺少必需请求头等确定性 400 直接失败，用户中止（`AbortError` / `AgentAbortError`）也不重发。插件降级到默认模型和下一轮重新调用 helper 是独立请求，不是 provider 重试。宿主不做整轮重试，已执行的工具不重放。
 - 模型请求的重试与终态写本地诊断日志（`@packages/mica-diagnostics` 的 `agent` scope → `agent-*.jsonl`）：每次重试记一条 `warn request-retry`（`providerId / protocol / model / host / attempt / maxRetries / delayMs / attemptMs / requestMs / phase / status / code / name / error`），重试后成功记 `info request-retry-recovered`（`retries / durationMs`），最终失败记 `warn request-failed`。`phase` 由 `PiModelClient` 结合 `piTransport` 的响应头回调和本地的首字/增量状态判定：`before-headers`（未收到响应头）/ `before-first-byte`（流已建立、未出内容）/ `mid-stream`（已有增量）/ `idle-timeout`（180s 看门狗）/ `http-error`（有 HTTP 状态）/ `unknown`（协议未走注入 fetch，如 Google）。错误正文截断 300 字，不记录请求体、提示词或密钥。
 - 每次重发都转成持久化的 `/retry` notice 和 `turn:retrying` 事件：正文写「第 n/10 次 · 将在 Ns 后重试」，附上 `describeRequestError` 的结果（正文 + HTTP 状态 / 错误码）。重试后的那次请求跑通（`AgentRuntime` 的 `onRequestEnd` 报 `completed`）就把**同一条** notice 就地改写成 `variant: 'success'` 的「重试成功（第 n/m 次）」；10 次用完仍失败则改写成「请求失败（已重试 n/10 次）」，不再另起一条 `/error` —— 一条红条加一条绿条会让同一段请求读成两件事。pi SDK 自动重试关闭，避免双层重试和不可见尝试。
 - 展示端提供文本和思考回滚能力时（`registerTextRollbackConsumer`），失败那次已经吐出的正文与思考会先撤回再重发；没有回滚能力的消费者（助手子代理、压缩这类内部调用）保留已显示的部分，重发的正文接在后面。
@@ -61,7 +61,7 @@
 ## Provider 与 Prompt
 
 - `createModelClient` 为内置四协议创建 `PiModelClient`：`openai_chat_completions` / `openai_responses` / `anthropic_messages` / `google_generative_ai`。配置协议仍显式声明，不按 `api_base` 猜。
-- provider 的 `headers` 由 `piModel()` 写进 `Model.headers`，pi 的四个协议都会把它合并进默认头：网关要求的头（OpenCode Go 的 `x-opencode-session`）因此在主对话、子代理、插件 helper 与配置页「测试连接」上是同一份，不在传输层为某个厂商写特例。
+- provider 的 `headers` 由 `piModel()` 写进 `Model.headers`，pi 的四个协议都会把它合并进默认头。插件 helper（`apps/cli/src/plugins/pluginModels.ts`）把 `readActiveProviderConfig` 解析出的目标连同请求头一起传给 `runModelTextRequest`，与配置页「测试连接」一致。降级时按默认目标重新解析，不混用两家的头；插件直传 `baseUrl` 时不读服务商配置。不要把请求头放进 helper 轨迹或为某个厂商补造标识。
 - OpenAI Responses 请求按当前 Mica 会话带 `session-id` 请求头：值是该会话 id 的稳定 SHA-256 摘要（不暴露原始 id、不随机），由 `SessionController` 绑定给 `AgentRuntime` 的解析函数在每次实际 HTTP 请求时读取，所以 TUI 切会话、resume、新会话与子会话/独立宿主各自发送自己的值，同一会话的工具迭代、重试和恢复保持不变。不要改传 pi 的 `options.sessionId`：那会同时改写 `prompt_cache_key` 并添加 pi 自己的 `x-client-request-id`。不修改请求正文；provider `headers` 已有显式的线程或会话标识头（`session-id`、`session_id`、`x-session-id`、`x-opencode-session`、`x-thread-id` 等）时保留用户配置、不再注入；其他协议和无会话的调用不带这个头。
 - `piTransport` 调用 pi-ai 的 API 实现，pi 负责 wire 编码、SSE、工具参数增量 JSON、签名重放、多模态结果转换与缺失工具结果修复。`PiModelClient` 只保留共享业务循环、权限/调度、重试回滚、图片字节预算和用量归属；`PiHistoryNormalizer` 提供唯一展示投影。runtime 不拼厂商请求。
 - `executeProviderToolCalls` 把连续只读工具与 `Agent` 调用并发，写/执行工具作为串行屏障；结果按调用顺序回填，每组前后检查 abort。

@@ -138,8 +138,30 @@ export function Segmented({
 }
 
 /** 页面级提示。默认按错误处理；「能继续用但要知道」的情况用 warning。 */
-export function Alert({ message, type = 'error' }: { message: string; type?: 'error' | 'warning' | 'info' }) {
-  return <ArcoAlert className="ui-alert" type={type} content={message} role="alert" />;
+export function Alert({
+  message,
+  type = 'error',
+  action,
+  className,
+  compact = false,
+}: {
+  message: string;
+  type?: 'error' | 'warning' | 'info';
+  action?: ReactNode;
+  className?: string;
+  /** 浮窗内与列表相邻的提示条，不留页面段落的下边距。 */
+  compact?: boolean;
+}) {
+  return (
+    <ArcoAlert
+      className={className ? `ui-alert ${className}` : 'ui-alert'}
+      type={type}
+      content={message}
+      action={action}
+      role="alert"
+      style={compact ? { flex: 'none', marginBottom: 0, overflowWrap: 'anywhere' } : undefined}
+    />
+  );
 }
 
 /** 自动保存的状态角标：只在写盘中和刚写完这两个瞬间出现，平时不占位。 */

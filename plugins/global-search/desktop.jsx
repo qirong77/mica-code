@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { AlertCircle, File, Folder, Loader2, Search, Settings2, X } from 'lucide-react';
-import { ArcoAction, Input } from '@mica-config-ui/web';
+import { Alert, ArcoAction, Input } from '@mica-config-ui/web';
 import './desktop.css';
 
 export const card = { width: 640 };
@@ -295,11 +295,7 @@ export function Launcher({ api, onClose }) {
         </div>
       ) : null}
 
-      {error ? (
-        <div role="alert" className="global-search-notice is-error">
-          <span>{error}</span>
-        </div>
-      ) : null}
+      {error ? <Alert compact message={error} /> : null}
 
       <div className="global-search-body">
         <ul

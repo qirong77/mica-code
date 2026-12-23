@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { PluginPanelSection } from './PluginPanels'
+import { PluginPanelSection, PluginValueTable, QuickbarPreviewContent } from './PluginPanels'
 import {
   MAX_EDITOR_TEXT,
   normalizePluginPanelView
@@ -82,8 +82,39 @@ describe('插件面板分区渲染', () => {
         ]
       }
     })
+    expect(html).toContain('arco-table-border')
     expect(html).toContain('PRD')
     expect(html).toContain('删除')
+  })
+
+  test('链接预览只展示说明和一次地址，不套标题和页脚', () => {
+    const url = 'https://example.org:8080/report?section=stats#today'
+    const content = (text) =>
+      renderToStaticMarkup(
+        <QuickbarPreviewContent preview={{ title: '看报告', text, note: url }} />
+      )
+    expect(content('构建状态')).toContain('构建状态')
+    expect(content('构建状态')).toContain('>example.org:8080</bdi>')
+    expect(content('构建状态')).toContain(`>${url}</bdi>`)
+    expect(content(url).split(url)).toHaveLength(2)
+    expect(content(url)).not.toMatch(/看报告|<header|<footer|role="dialog"|arco-tooltip|title=/)
+    const other = renderToStaticMarkup(
+      <QuickbarPreviewContent preview={{ text: '说明', note: '地址待确认' }} />
+    )
+    expect(other).toContain('地址待确认')
+    expect(other).not.toContain('quickbar-preview-site')
+  })
+
+  test('弹窗与预览共用紧凑表格，只有弹窗能打开链接', () => {
+    const rows = [[{ text: '报告', link: 'https://example.org', tone: 'ok' }]]
+    const table = (onLink) =>
+      renderToStaticMarkup(
+        <PluginValueTable columns={['名称']} rows={rows} title="汇总" onLink={onLink} />
+      )
+    expect(table()).toContain('arco-table-size-mini')
+    expect(table()).toContain('tone-ok')
+    expect(table()).not.toContain('href=')
+    expect(table(() => {})).toContain('href="https://example.org"')
   })
 
   test('输入框行尾的提交动作', () => {

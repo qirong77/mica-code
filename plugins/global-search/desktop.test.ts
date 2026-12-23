@@ -5,6 +5,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ArcoProvider, Input } from '@mica-config-ui/web';
 import { Launcher } from './desktop.jsx';
 
+vi.mock('react', async (original) => {
+  const react = await original<typeof import('react')>();
+  return { ...react, useState: vi.fn(react.useState) };
+});
+
 const css = readFileSync(new URL('./desktop.css', import.meta.url), 'utf8');
 const inputSelector = '.global-search .global-search-input.arco-input';
 // 输入框的规则都挂在 `#root` 下：设置页那套通用输入框皮肤在桌面端也生效，聚焦时
@@ -35,7 +40,23 @@ function declarations(selector: string): Record<string, string> {
 }
 
 beforeEach(() => vi.stubGlobal('React', React));
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.mocked(React.useState).mockReset();
+  vi.unstubAllGlobals();
+});
+
+it('读取失败显示紧凑错误条，而不是无结果提示', () => {
+  // query、revision、result、active、loading、opening、error
+  for (const value of ['', 0, null, 0, false, false, '搜索失败']) {
+    vi.mocked(React.useState).mockReturnValueOnce([value, vi.fn()]);
+  }
+  const html = renderToStaticMarkup(React.createElement(Launcher, { api: { launcher: {} }, onClose: undefined }));
+  expect(html).toContain('role="alert"');
+  expect(html).toContain('arco-alert-error');
+  expect(html).toContain('margin-bottom:0');
+  expect(html).toContain('搜索失败');
+  expect(html).not.toContain('global-search-empty');
+});
 
 describe('global search input styling', () => {
   it('attaches the local styling class to the real shared Arco combobox', () => {

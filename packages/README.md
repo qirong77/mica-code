@@ -64,6 +64,7 @@ lease、一个维护窗口、一次落盘。`{ mode: 'quick', clearToolResultsOn
 - `mica-plugin` 的 `PluginOperations` / `ctx.operations?.run()` 观察固定业务 `outcome/code`，插件命令/动作/菜单/后台结果均支持；常驻重复 success/skipped/waiting采用按分钟计数，不再每 tick 两条日志，并与 `mica-diagnostics/operation.ts` 共用元数据操作观察：宿主自动覆盖插件工具、命令、面板/动作、菜单、后台、数据和生命周期，无会话操作也记录而不伪造运行。`PluginLauncherHandler.request` 第三个可选 context 透传 `signal`；MCP 重连只刷新目标服务的工具快照，不因另一服务临时 tools/list 失败撤掉其工具。
 - `PluginHealthInput.issueKey?` 指定独立恢复边界，默认 `runtime`；健康存储使用 schemaVersion 2 issues，`read()` 聚合最高严重度，业务 ok/clear 不影响独立的 `llm:degraded`。旧形态不解析。
 - `mica-plugin` 的 `PluginPanelIcon` 支持 `play`、`pause` 和 `stop`。计划侧栏底部的动作同时显示图标和文字。`PluginPanelPlan.showProgress` 为 `false` 时，`PluginPanelPlanItem.action` 指定点击整行触发的动作，宿主同时回传行 `key`。计划分区支持 `markdown` 和 `collapsed`。
+- 插件快捷按钮的 `preview.note` 为 HTTP(S) 地址时按链接长度上限处理（2000 字符），其他说明保持 400 字符。
 - 插件面板编辑器的正文上限为 200000 字符：超限读取只读告知、超限提交拒绝且不调用处理器，空字符串正文可正常提交；不静默截断可写内容。
 - `mica-official-plugins`：官方插件目录。清单来自仓库根 `plugins/<id>/plugin.json`，入口静态登记；只想列清单的宿主用 `manifests.js`，避免把插件实现拖进进程。
 - 会话体验扩展使用 `mica-plugin` 的 `PluginPanelView.cards` 摘要卡与 `createPluginExperience()` 本地元数据记录；`summarizePluginExperience()` 提供可自动化分析的版本化聚合。面板操作统一走这份事件记录，格式见 [埋点与导出](../docs/plugin-experience.md)。
@@ -79,6 +80,7 @@ lease、一个维护窗口、一次落盘。`{ mode: 'quick', clearToolResultsOn
 `@mica-config-ui/web` 的 `PluginIcon` 在 16px 及以下默认使用单色线稿，`variant="brand"` 在小尺寸下保留已注册的彩色图标，`variant="catalog"` 用于插件页的细描边彩稿。
 
 `@mica-config-ui/web` 导出的 `Modal` 供插件与宿主复用同一份 Arco 弹窗、焦点锁和嵌套 Esc / 焦点恢复。
+`DataTable` 统一使用 Arco Table 的 `mini` 密度、排序和分页。插件表格通过 `autoWidth`、`onRow` 使用动态列和可交互行；`Alert` 可用 `action` 添加重试、关闭等操作，浮窗用 `compact`。
 `ArcoTooltip` 是共享的 Arco 文本提示控件，随同一套主题；带操作的富内容浮层使用 `ArcoPopover`。
 
 ## 应用目录

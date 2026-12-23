@@ -64,21 +64,23 @@ describe('sourceDetail', () => {
   test('插件行给出 id、会话数与清单描述', () => {
     expect(
       sourceDetail(row({ kind: 'plugin', id: 'session-rename', sessions: 3, purposes: [] }))
-    ).toBe('3 sessions')
+    ).toBe('3 个会话')
   })
 
   test('主对话只报会话数；子代理说明是 agent 工具派的', () => {
-    expect(sourceDetail(row({ sessions: 2 }))).toBe('2 sessions')
+    expect(sourceDetail(row({ sessions: 2 }))).toBe('2 个会话')
     expect(
       sourceDetail(row({ kind: 'delegation', id: 'Implementer', sessions: 1, tasks: 4 }))
-    ).toBe('经 agent 工具派出 · 4 tasks')
+    ).toBe('经 agent 工具派出 · 4 个任务')
   })
 
   test('后台行给出会话数与用途，多个用途收尾成 +n', () => {
-    expect(sourceDetail(row({ kind: 'helper', id: 'compact', sessions: 2, purposes: ['压缩摘要'] }))).toBe(
-      '2 sessions · 压缩摘要'
+    expect(
+      sourceDetail(row({ kind: 'helper', id: 'compact', sessions: 2, purposes: ['压缩摘要'] }))
+    ).toBe('2 个会话 · 压缩摘要')
+    expect(sourceDetail(row({ kind: 'helper', id: 'demo', purposes: ['a', 'b', 'c'] }))).toBe(
+      'a +2'
     )
-    expect(sourceDetail(row({ kind: 'helper', id: 'demo', purposes: ['a', 'b', 'c'] }))).toBe('a +2')
   })
 })
 
@@ -108,7 +110,9 @@ describe('sourceGroupOf', () => {
   })
 
   test('插件的后台功能挂到自己名下（demo → Demo）', () => {
-    expect(sourceGroupOf(row({ kind: 'helper', id: 'demo', pluginId: 'demo' }), pluginNames)).toEqual({
+    expect(
+      sourceGroupOf(row({ kind: 'helper', id: 'demo', pluginId: 'demo' }), pluginNames)
+    ).toEqual({
       key: 'plugin:demo',
       title: 'Demo',
       pluginId: 'demo',
@@ -166,7 +170,11 @@ describe('flattenSourceRows', () => {
   })
 
   test('父行数字是整组合计，总量不重复计数', () => {
-    const { total, rows: flat, groups } = flattenSourceRows(rows, {
+    const {
+      total,
+      rows: flat,
+      groups
+    } = flattenSourceRows(rows, {
       pluginNames,
       pluginDescriptions
     })

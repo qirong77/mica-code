@@ -1,4 +1,5 @@
 import { Switch, Tag } from './Ui.js';
+import { SessionTabs } from './SessionTabs.js';
 import { buildCapabilitySections } from '../capabilityGroups.js';
 import type { CapabilityGroupRef } from '../capabilityGroups.js';
 
@@ -116,21 +117,7 @@ export function CapabilityList({
   return (
     <div className="capability-list-block">
       {showTabs ? (
-        <div className="session-tabs" role="tablist" aria-label="能力分类">
-          {groups.map((entry) => (
-            <button
-              key={entry.key}
-              type="button"
-              role="tab"
-              aria-selected={group === entry.key}
-              className={`session-tab${group === entry.key ? ' session-tab-active' : ''}`}
-              onClick={() => onGroupChange(entry.key)}
-            >
-              {entry.label}
-              <span className="capability-tab-count">{counts[entry.key]}</span>
-            </button>
-          ))}
-        </div>
+        <SessionTabs ariaLabel="能力分类" tabs={groups} value={group} counts={counts} onChange={onGroupChange} />
       ) : null}
 
       <div className="capability-toolbar">

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { readSessionSystemPrompt } from '../api.js';
 import { TextEditor } from './TextEditor.js';
-import { Button, Tag } from './Ui.js';
+import { Alert, Button, Tag } from './Ui.js';
 import { Input } from './ArcoSettings.js';
 import { formatCharCount } from '../format.js';
 import {
@@ -148,7 +148,7 @@ export function SystemPromptPane({
   }
 
   if (loading && !data) return <div className="session-loading">正在读取系统提示词…</div>;
-  if (error && !data) return <div className="ui-alert">{error}</div>;
+  if (error && !data) return <Alert message={error} />;
   if (!data) return null;
   if (!prompt) return <PromptMissing rolePrompt={data.rolePrompt} error={error} />;
 
@@ -212,7 +212,7 @@ export function SystemPromptPane({
 
   return (
     <div className="prompt-pane">
-      {error ? <div className="ui-alert">{error}</div> : null}
+      {error ? <Alert message={error} /> : null}
 
       <div className="session-pane-toolbar">
         <div className="session-pane-facts">
@@ -401,7 +401,7 @@ function PromptShareBar({
 function PromptMissing({ rolePrompt, error }: { rolePrompt: string; error: string | null }) {
   return (
     <div className="prompt-empty">
-      {error ? <div className="ui-alert">{error}</div> : null}
+      {error ? <Alert message={error} /> : null}
       <h3>这条会话没有记录系统提示词</h3>
       <p>
         提示词在每次请求时现场拼装：默认正文、追加 Role、项目说明（AGENT.md）、skills 索引、环境信息，

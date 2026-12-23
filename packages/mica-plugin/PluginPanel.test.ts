@@ -392,6 +392,16 @@ describe('normalizePluginPanelView', () => {
     ]);
   });
 
+  it('keeps long shortcut addresses intact without raising the limit for plain notes', () => {
+    const note = (value: string) => normalizePluginPanelView({
+      shortcuts: [{ id: 'link', label: '预览', action: 'open', preview: { title: '预览', note: value } }],
+    }).shortcuts?.[0]?.preview?.note;
+    const url = `https://example.org/report?filter=${'x'.repeat(650)}`;
+    expect(note(url)).toBe(url);
+    expect(note('x'.repeat(650))).toHaveLength(400);
+    expect(note(url.repeat(4))).toHaveLength(2000);
+  });
+
   it('accepts a password field and drops unknown field types', () => {
     const view = normalizePluginPanelView({
       title: 'ssh',

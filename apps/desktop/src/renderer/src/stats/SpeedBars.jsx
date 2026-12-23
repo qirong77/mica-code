@@ -13,14 +13,14 @@ export function SpeedBars({ rows, metric, formatValue, unit }) {
   const samples = rows.reduce((total, row) => total + row.samples, 0)
   const bestLabel = metric === 'responseWait' ? '最快' : '最高'
   return (
-    <div className="mt-3 rounded-[4px] border border-line bg-canvas/40 p-2">
-      <div className="mb-1.5 flex items-center justify-between gap-2 px-1 text-[10px] text-fg-dim">
+    <div className="mt-2">
+      <div className="mb-1.5 flex items-center justify-between gap-2 px-1 text-xs text-fg-soft">
         <span>{unit}</span>
         <span className="tabular-nums">
           {rows.length} 个模型 · {samples.toLocaleString()} 个样本
         </span>
       </div>
-      <div className="space-y-1.5" aria-label="模型速度对比">
+      <div className="stats-speed-list" aria-label="模型速度对比">
         {rows.map((row, index) => {
           const label = `${row.provider || '未记录供应商'} / ${row.model}`
           const ratio = barRatio(row.value, max)
@@ -30,19 +30,19 @@ export function SpeedBars({ rows, metric, formatValue, unit }) {
               className="min-w-0 rounded-sm px-1 py-0.5"
             >
               <div className="flex items-baseline gap-2">
-                <span className="min-w-0 flex-1 truncate text-[11px] text-fg-muted" title={label}>
+                <span className="min-w-0 flex-1 truncate text-xs text-fg-muted" title={label}>
                   {label}
                 </span>
                 {index === 0 && rows.length > 1 && (
-                  <span className="shrink-0 text-[10px] text-fg-faint">{bestLabel}</span>
+                  <span className="shrink-0 text-[11px] text-fg-soft">{bestLabel}</span>
                 )}
-                <span className="shrink-0 font-mono text-[11px] tabular-nums text-fg-strong">
+                <span className="shrink-0 text-xs font-medium tabular-nums text-fg-strong">
                   {formatValue(row.value)}
                 </span>
               </div>
               <div className="mt-1 flex items-center gap-2">
                 <div
-                  className="h-[6px] min-w-0 flex-1 overflow-hidden rounded-full bg-panel-hi"
+                  className="h-[5px] min-w-0 flex-1 overflow-hidden rounded-full bg-panel-hi"
                   aria-hidden="true"
                 >
                   <div
@@ -50,7 +50,7 @@ export function SpeedBars({ rows, metric, formatValue, unit }) {
                     style={{ width: `${ratio * 100}%` }}
                   />
                 </div>
-                <span className="w-14 shrink-0 text-right font-mono text-[10px] tabular-nums text-fg-faint">
+                <span className="w-14 shrink-0 text-right text-[11px] tabular-nums text-fg-soft">
                   {row.samples.toLocaleString()} 次
                 </span>
               </div>

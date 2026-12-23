@@ -212,10 +212,6 @@
   overflow-wrap: anywhere;
 }
 
-.maccy-notice.is-error {
-  color: var(--color-danger, var(--red));
-}
-
 .maccy-notice[data-tone='warn'] {
   color: var(--color-warn, var(--amber));
 }

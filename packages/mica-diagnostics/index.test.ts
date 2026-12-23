@@ -229,4 +229,28 @@ describe('collectMemory', () => {
       vi.useRealTimers();
     }
   });
+
+  it('measures CPU over the sample window and recovers after an unavailable counter', () => {
+    vi.useFakeTimers();
+    const cpu = vi.spyOn(process, 'cpuUsage')
+      .mockReturnValueOnce({ user: 100, system: 200 })
+      .mockReturnValueOnce({ user: 5_000_100, system: 2_500_200 })
+      .mockImplementationOnce(() => { throw new Error('unavailable'); })
+      .mockReturnValue({ user: 6_000_100, system: 2_500_200 });
+    const stop = startMemorySampler({ host: 'runtime', intervalMs: 5_000 });
+    try {
+      vi.advanceTimersByTime(20_000);
+      flushLogs();
+      const samples = readdirSync(dir).filter((name) => name.startsWith('mem-'))
+        .flatMap((name) => readFileSync(join(dir, name), 'utf8').trim().split('\n').map((line) => JSON.parse(line)))
+        .filter((entry) => entry.event === 'sample');
+      expect(samples.map((entry) => entry.cpuPct)).toEqual([undefined, 150, undefined, undefined, 0]);
+      expect(samples[1].sampleMs).toBe(5000);
+      expect(samples[2].rss).toBeGreaterThan(0);
+    } finally {
+      stop();
+      cpu.mockRestore();
+      vi.useRealTimers();
+    }
+  });
 });

@@ -1362,6 +1362,8 @@ Capabilities 会显示当前会话各插件的工具、技能与提示词来源�
 
 ### Web 基础控件
 
+面板、弹窗和快捷按钮菜单复用 `DataTable`（Arco Table 紧凑样式），插件只提供列、行与动作。错误提示用共享 `Alert`，关闭或重试放在 `action` 槽；富内容悬停交给 `ArcoPopover`，不重复设置打开定时器或定位。链接提示用 `preview.note` 传原始 HTTP(S) 地址，宿主只展示站点并支持原位展开。
+
 插件界面从 `@mica-config-ui/web` 复用 Arco Design React 基础控件：`Button`、`Switch`、`Checkbox`、`SelectMenu`、`DateField`、`Tag`、`Input`、`InputNumber` 等。普通输入的 `onChange` 接收值，不是 DOM event；完整 App 的 `ArcoProvider` 与 `body.mica-arco-theme` 为基础控件及 Portal 提供统一主题；内嵌设置布局才套 `.mica-config-ui is-embed`。普通工具栏动作可用 `ArcoAction`（原生事件与 ref 透传，纯图标传 `iconOnly`），富内容悬浮卡片使用共享 `ArcoPopover`，不要用旧皮肤覆盖 Arco。不要在插件中自绘第二份基础控件；业务布局、专用编辑器与拖拽交互保持原有实现。quick-buttons 建立的链接按钮与其它插件的静态入口共用同一套中性外观（不再声明图标 / 颜色 / 形状）。
 
 ### 嵌入 Mica 对话

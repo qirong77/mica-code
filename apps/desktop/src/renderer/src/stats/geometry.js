@@ -18,9 +18,9 @@ export function daysBetween(startDay, endDay) {
 
 /** 一周七天的星期标签，用于日历左侧（仅 1/3/5 行显示，GitHub 惯例） */
 export const CAL_WEEKDAYS = [
-  { row: 1, label: 'Mon' },
-  { row: 3, label: 'Wed' },
-  { row: 5, label: 'Fri' }
+  { row: 1, label: '周一' },
+  { row: 3, label: '周三' },
+  { row: 5, label: '周五' }
 ]
 
 /**

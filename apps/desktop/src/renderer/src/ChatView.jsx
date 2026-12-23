@@ -109,7 +109,6 @@ import {
   insertTranscriptRow,
   markReplayAnchor,
   maxEventSequence,
-  removePersistedSystemInput,
   restoreArchivedOrder
 } from './chat-transcript-order'
 export { resetTranscriptCache } from './chat-cache'
@@ -232,7 +231,7 @@ import {
   slashCompletionOptions
 } from './chat-completions'
 import ComposerCompletionPalette from './ComposerCompletionPalette'
-import { PluginPanels, PluginQuickBar } from './PluginPanels'
+import { PluginPanels, PluginQuickBar, PluginValueTable } from './PluginPanels'
 import {
   applyPanelResult,
   notifyPluginPanelStatusChanged,
@@ -1795,42 +1794,14 @@ function PluginTableDialog({ dialog, onClose, onOpenPluginSettings, onOpenPlugin
       ) : null}
       {hasTable ? (
         <div className="chat-plugin-table-wrap">
-          <table className="chat-plugin-table">
-            <thead>
-              <tr>
-                {dialog.columns.map((column) => (
-                  <th key={column}>{column}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {(dialog.rows || []).map((row, rowIndex) => (
-                <tr key={rowIndex}>
-                  {row.map((cell, cellIndex) => (
-                    <td key={cellIndex} className={cell.tone ? `tone-${cell.tone}` : undefined}>
-                      {cell.link ? (
-                        <a
-                          href={cell.link}
-                          title={cell.text}
-                          className="chat-plugin-table-link"
-                          onClick={(event) => {
-                            event.preventDefault()
-                            if (isExternalHref(cell.link)) {
-                              window.mica.terminal.openExternal(cell.link).catch(() => {})
-                            }
-                          }}
-                        >
-                          {cell.text}
-                        </a>
-                      ) : (
-                        <span title={cell.text}>{cell.text}</span>
-                      )}
-                    </td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <PluginValueTable
+            columns={dialog.columns}
+            rows={dialog.rows || []}
+            title={dialog.title}
+            onLink={(href) => {
+              if (isExternalHref(href)) window.mica.terminal.openExternal(href).catch(() => {})
+            }}
+          />
         </div>
       ) : null}
       {dialog.note && <p className="chat-plugin-table-note">{dialog.note}</p>}
@@ -2808,10 +2779,6 @@ export function TodoDock({ panel }) {
         position="tl"
         triggerProps={{
           showArrow: false,
-          mouseEnterDelay: 160,
-          mouseLeaveDelay: 120,
-          popupHoverStay: true,
-          mouseLeaveToClose: true,
           popupAlign: { bottom: 6 }
         }}
         getPopupContainer={() => document.body}
@@ -3931,6 +3898,26 @@ export function hasPersistedTurn(messages, prompt) {
   )
 }
 
+/**
+ * 重放时会往消息列表上「追加」的事件类型：重放它们必须从磁盘历史重建，否则会与本轮
+ * 已渲染的内容重复。其余事件（用量、后台任务/subagent/等待 快照）是整体替换语义，
+ * 可以安全地叠加在已有的 transcript 之上。
+ */
+const ACCUMULATING_EVENT_TYPES = new Set([
+  'step_start',
+  'steer_input',
+  'reasoning',
+  'text',
+  'text_rollback',
+  'reasoning_rollback',
+  'reasoning_reset',
+  'tool_use',
+  'error',
+  'notice',
+  'step_finish',
+  'session_history_replaced'
+])
+
 export function historyBeforeRunReplay(messages, prompt, events = []) {
   if (!prompt) return messages
   const key = promptKey(prompt)
@@ -4318,26 +4305,6 @@ export function restoreReplayedTranscript(messages, archived, events) {
  * 这段 DOM。所以位置只能自己记、自己放回去。判定见 chat-scroll.js。
  */
 const scrollCache = new Map()
-
-/**
- * 重放时会往消息列表上「追加」的事件类型：重放它们必须从磁盘历史重建，否则会与本轮
- * 已渲染的内容重复。其余事件（用量、后台任务/subagent/等待 快照）是整体替换语义，
- * 可以安全地叠加在已有的 transcript 之上。
- */
-const ACCUMULATING_EVENT_TYPES = new Set([
-  'step_start',
-  'steer_input',
-  'reasoning',
-  'text',
-  'text_rollback',
-  'reasoning_rollback',
-  'reasoning_reset',
-  'tool_use',
-  'error',
-  'notice',
-  'step_finish',
-  'session_history_replaced'
-])
 
 export function activateQueuedMessage(messages, queuedMessageId, sentAt) {
   if (!queuedMessageId) return messages
@@ -8257,17 +8224,6 @@ export function ChatView({
     [appendNotice, composeFromPlugin, requestPluginSession, activeRole]
   )
 
-  /** 「+」菜单二级菜单的一行：执行它的动作；默认成功后把这个插件的侧栏打开看结果，动作回 `openPanel: false` 时只执行不弹侧栏。 */
-  const runMoreSubmenuItem = async (panel, item) => {
-    if (shareView || !panel || !item || item.disabled === true) return
-    closeMoreSubmenu()
-    closeMore()
-    const result = await runPanelEntryAction(panel, item.action, item.key)
-    if (!submenuActionOpensPanel(result)) return
-    setPluginPanelOpen(panel.id)
-    setPluginPanelSection('')
-  }
-
   const startMessageEdit = useCallback((message) => {
     if (!message?.id || message.queued) return
     // prompt 留作定位依据：会话历史里没有逐条消息 id，host 只能按原文匹配。
@@ -8712,6 +8668,18 @@ export function ChatView({
     setPluginPanelOpen('')
     setPluginPanelSection('')
   }, [])
+
+  /** 「+」菜单二级菜单的一行：执行它的动作；默认成功后把这个插件的侧栏打开看结果，动作回 `openPanel: false` 时只执行不弹侧栏。 */
+  const runMoreSubmenuItem = async (panel, item) => {
+    if (shareView || !panel || !item || item.disabled === true) return
+    closeMoreSubmenu()
+    closeMore()
+    const result = await runPanelEntryAction(panel, item.action, item.key)
+    if (!submenuActionOpensPanel(result)) return
+    setPluginPanelOpen(panel.id)
+    setPluginPanelSection('')
+  }
+
   const contextUsage = usageValues(meta?.lastUsage)
   const contextTokens = meta?.contextUsage?.totalTokens ?? null
   const windowSize = meta?.contextWindowSize ?? 0

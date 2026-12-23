@@ -10,7 +10,7 @@ const render = (props = {}) =>
 
 describe('ShortcutButton', () => {
   test('uses the shared Arco action and keeps ordinary buttons neutral', () => {
-    const tree = ShortcutButton({ shortcut, panelLabel: 'Tools' })
+    const tree = ShortcutButton.render({ shortcut, panelLabel: 'Tools' })
     expect(tree.type).toBe(ArcoAction)
     expect(tree.props.tone).toBeUndefined()
     expect(tree.props.title).toBe('Tools · Run')
@@ -31,7 +31,7 @@ describe('ShortcutButton', () => {
     ]) {
       for (const shape of [undefined, 'pill', 'soft', 'plain']) {
         const value = { ...shortcut, style: { color, shape } }
-        const tree = ShortcutButton({ shortcut: value })
+        const tree = ShortcutButton.render({ shortcut: value })
         expect(tree.props.tone).toBe(tone)
         const html = render({ shortcut: value })
         expect(html).toContain('arco-btn-text')
@@ -96,17 +96,19 @@ describe('ShortcutButton', () => {
     )
     const style = { width: 26, height: 26 }
     const ref = { current: null }
-    const tree = ShortcutButton({
-      shortcut,
-      ...handlers,
-      ref,
-      style,
-      className: 'custom-anchor',
-      title: 'Disabled reason',
-      'aria-label': 'Custom label',
-      'aria-describedby': 'details',
-      'data-anchor': 'shortcut'
-    })
+    const tree = ShortcutButton.render(
+      {
+        shortcut,
+        ...handlers,
+        style,
+        className: 'custom-anchor',
+        title: 'Disabled reason',
+        'aria-label': 'Custom label',
+        'aria-describedby': 'details',
+        'data-anchor': 'shortcut'
+      },
+      ref
+    )
     const event = { currentTarget: { id: 'button' } }
     for (const [name, handler] of Object.entries(handlers)) {
       expect(tree.props[name]).toBe(handler)

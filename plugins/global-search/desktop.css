@@ -100,10 +100,6 @@
   font-size: 11px;
 }
 
-.global-search-notice.is-error {
-  color: var(--color-danger, var(--red));
-}
-
 .global-search-notice > span {
   min-width: 0;
   flex: 1 1 auto;

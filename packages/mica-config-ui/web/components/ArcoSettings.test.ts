@@ -211,6 +211,15 @@ describe('Arco 配置页试验', () => {
     expect(css).toContain('--primary-6: from var(--mica-arco-accent-solid) r g b');
   });
 
+  it('悬停层共享触发延迟，内容一出现就允许鼠标移入，不等待默认动画', () => {
+    const source = readFileSync(new URL('./ArcoSettings.tsx', import.meta.url), 'utf8');
+    expect(source).toContain('duration: 0');
+    expect(source).toContain('mouseEnterDelay: 80');
+    expect(source).toContain('mouseLeaveDelay: 160');
+    expect(source).toContain('popupHoverStay: true');
+    expect(source).toContain("document.removeEventListener('keydown', onEscape, true)");
+  });
+
   it('文字提示使用 Arco Tooltip 样式，并为浅色主题的白字提供深色背景', () => {
     const css = readFileSync(new URL('../arco-settings.css', import.meta.url), 'utf8');
     expect(css).toContain("@import '@arco-design/web-react/es/Tooltip/style/index.css' layer(mica-arco)");

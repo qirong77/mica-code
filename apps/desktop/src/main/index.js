@@ -17,6 +17,7 @@ import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
 import { resolveBrowserSocketPath, startBrowserHost } from './browser/browser-host.js'
 import { applyBrowserRenderSwitch } from './browser/browser-core.js'
+import { describeDesktopProcesses } from './process-metrics.js'
 import { resolveTerminalSocketPath, startTerminalHost } from './terminal/terminal-host.js'
 import { resolveSystemSocketPath, startSystemHost } from './system/system-host.js'
 import { TERMINAL_PAGE_PATH } from '@mica-app-paths'
@@ -1000,16 +1001,13 @@ function startMainDiagnostics() {
     describe: () => {
       // app-server 不在这份表里（它是我们自己的子进程，各自上报 mem），
       // 所以这里是「外壳 + 页面 + GPU + utility」的分布。
-      const byType = {}
+      const windows = BrowserWindow.getAllWindows()
       try {
-        for (const metric of app.getAppMetrics()) {
-          const mb = Math.round((metric.memory?.workingSetSize || 0) / 1024)
-          byType[metric.type] = (byType[metric.type] || 0) + mb
-        }
+        return describeDesktopProcesses(app.getAppMetrics(), windows)
       } catch {
         // 指标读不到就只留主进程自己的 memoryUsage
+        return { windows: windows.length, byType: {} }
       }
-      return { windows: BrowserWindow.getAllWindows().length, byType }
     }
   })
 

@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { init, use as registerEchartsModules } from 'echarts/core'
-import { BarChart, LineChart, PieChart } from 'echarts/charts'
+import { LineChart, PieChart as EChartsPie } from 'echarts/charts'
 import { AriaComponent, GridComponent, TooltipComponent } from 'echarts/components'
 import { SVGRenderer } from 'echarts/renderers'
 import { subscribeTheme } from '../theme.js'
@@ -8,18 +8,15 @@ import {
   chartRowId,
   describeValues,
   formatAmount,
-  makeDonutOption,
-  makeProjectOption,
+  makePieOption,
   makeTrendOption,
-  projectRows,
   sanitizeRows,
   trendRows
 } from './chart-model.js'
 
 registerEchartsModules([
-  PieChart,
+  EChartsPie,
   LineChart,
-  BarChart,
   AriaComponent,
   GridComponent,
   TooltipComponent,
@@ -63,6 +60,7 @@ function readTheme(element) {
       muted: token('--color-fg-muted'),
       line: token('--color-line'),
       surface: token('--color-panel'),
+      canvas: token('--color-canvas'),
       empty: token('--color-overlay-strong'),
       trend: token('--color-accent'),
       fontFamily: style.fontFamily,
@@ -93,7 +91,7 @@ function readTheme(element) {
   }
 }
 
-function ChartSurface({ kind, description, makeOption, onChartClick, height = 260 }) {
+function ChartSurface({ kind, description, makeOption, onChartClick }) {
   const elementRef = useRef(null)
   const updateRef = useRef(null)
   const optionRef = useRef(makeOption)
@@ -174,7 +172,12 @@ function ChartSurface({ kind, description, makeOption, onChartClick, height = 26
       className={`stats-chart stats-chart-${kind}`}
       style={{ position: 'relative', margin: 0, width: '100%', minWidth: 0 }}
     >
-      <div ref={elementRef} role="img" aria-label={description} style={{ width: '100%', height }} />
+      <div
+        ref={elementRef}
+        role="img"
+        aria-label={description}
+        style={{ width: '100%', height: '100%' }}
+      />
       <figcaption style={hiddenSummary}>{description}</figcaption>
     </figure>
   )
@@ -184,26 +187,27 @@ function coloredRows(rows, theme) {
   return rows.map((row, index) => ({ ...row, color: theme.colorOf(row.color, index) }))
 }
 
-export function DonutChart({
+export function PieChart({
+  kind,
   rows,
   valueLabel = 'Tokens',
   formatValue,
   selectedKey,
   onSelect,
-  empty = false
+  parts
 }) {
-  const data = empty ? [] : sanitizeRows(rows)
+  const data = sanitizeRows(rows)
   return (
     <ChartSurface
-      kind="donut"
-      height={216}
+      kind={kind}
       description={describeValues(data, valueLabel, formatValue, true)}
       makeOption={(theme, reducedMotion) =>
-        makeDonutOption(coloredRows(data, theme), {
+        makePieOption(coloredRows(data, theme), {
           valueLabel,
           formatValue,
           selectedKey,
-          empty,
+          ring: kind === 'donut',
+          parts,
           theme,
           reducedMotion
         })
@@ -233,34 +237,6 @@ export function TrendChart({ rows, metric = 'tokens', formatValue, onSelectDay }
       onChartClick={(event) => {
         const day = event.componentType === 'xAxis' ? event.value : event.data?.day
         if (day) onSelectDay?.(day)
-      }}
-    />
-  )
-}
-
-export function ProjectChart({ rows, parts = [], formatValue, onSelect }) {
-  const data = projectRows(rows, parts)
-  return (
-    <ChartSurface
-      kind="projects"
-      // 高度跟着条数走：项目少时固定高度会把三条数据摊在一大片空白里，
-      // 条数多时又挤不下，所以给一个能让「条与条之间」看起来一致的每行步长。
-      height={Math.max(112, data.length * 34 + 24)}
-      description={describeValues(
-        data.map((row) => ({ label: row.label, value: row.total })),
-        'Tokens',
-        formatValue
-      )}
-      makeOption={(theme, reducedMotion) =>
-        makeProjectOption(
-          data,
-          parts.map((part, index) => ({ ...part, color: theme.colorOf(part.color, index) })),
-          { formatValue, theme, reducedMotion }
-        )
-      }
-      onChartClick={(event) => {
-        const id = chartRowId(event)
-        if (id != null) onSelect?.(id)
       }}
     />
   )

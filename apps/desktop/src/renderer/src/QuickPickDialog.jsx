@@ -1,4 +1,5 @@
 import { createPortal } from 'react-dom'
+import { ArcoAction } from '@mica-config-ui/web'
 import { IconX } from '@tabler/icons-react'
 import { CHAT_MOBILE_QUERY, useIsMobile } from './hooks'
 import { useQuickPickAnchor, useQuickPickCaretAnchor } from './quick-pick-anchor'
@@ -37,15 +38,15 @@ export function QuickPickDialog({
         <span className="quick-pick-title">{icon}{title}</span>
         {headerExtra}
         {sheet && (onBackdrop || onMobileClose) ? (
-          <button
-            type="button"
+          <ArcoAction
+            iconOnly
             className="quick-pick-close"
             aria-label="关闭"
             title="关闭"
             onClick={onMobileClose || onBackdrop}
           >
             <IconX size={18} aria-hidden="true" />
-          </button>
+          </ArcoAction>
         ) : null}
       </header>
       {children}

@@ -3,6 +3,7 @@ import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ArcoProvider } from '@mica-config-ui/web';
+import * as Ui from '@mica-config-ui/web';
 import {
   ClipboardEmpty,
   ClipboardThumbnail,
@@ -18,6 +19,11 @@ import {
   systemNotice,
 } from './desktop.jsx';
 import DefaultLauncher from './desktop.jsx';
+
+vi.mock('react', async (original) => {
+  const react = await original<typeof import('react')>();
+  return { ...react, useState: vi.fn(react.useState) };
+});
 
 const css = readFileSync(new URL('./desktop.css', import.meta.url), 'utf8');
 
@@ -69,7 +75,52 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
+  vi.mocked(React.useState).mockReset();
   vi.unstubAllGlobals();
+});
+
+describe('浮窗错误条', () => {
+  function renderErrors(error: string, notice: string, data: { error: string } | null = null) {
+    const setRevision = vi.fn();
+    const setNotice = vi.fn();
+    vi.mocked(React.useState)
+      .mockReturnValueOnce(['', vi.fn()])
+      .mockReturnValueOnce(['all', vi.fn()])
+      .mockReturnValueOnce([0, setRevision])
+      .mockReturnValueOnce([data, vi.fn()])
+      .mockReturnValueOnce([false, vi.fn()])
+      .mockReturnValueOnce([false, vi.fn()])
+      .mockReturnValueOnce([error, vi.fn()])
+      .mockReturnValueOnce([notice, setNotice]);
+    const html = render(React.createElement(Launcher, { api: { launcher: {} } }));
+    return { html, setRevision, setNotice };
+  }
+
+  it('操作提示可以关闭，读取失败可以独立重试', () => {
+    const alerts = vi.spyOn(Ui, 'Alert');
+    const { html, setRevision, setNotice } = renderErrors('读取失败', '复制失败');
+    expect(html.match(/role="alert"/g)).toHaveLength(2);
+    expect(buttonFor(html, '关闭提示')).toBeDefined();
+    expect(buttonFor(html, '重试')).toBeDefined();
+    const click = (message: string) => {
+      const action = alerts.mock.calls.find(([props]) => props.message === message)?.[0].action;
+      expect(React.isValidElement(action)).toBe(true);
+      (action as React.ReactElement<{ onClick(): void }>).props.onClick();
+    };
+    click('复制失败');
+    expect(setNotice).toHaveBeenCalledWith('');
+    expect(setRevision).not.toHaveBeenCalled();
+    click('读取失败');
+    expect(setRevision.mock.calls[0]?.[0](0)).toBe(1);
+  });
+
+  it('数据附带的错误不提供无效重试', () => {
+    const { html } = renderErrors('', '', { error: '数据异常' });
+    expect(html).toContain('arco-alert-error');
+    expect(html).toContain('数据异常');
+    expect(buttonFor(html, '重试')).toBeUndefined();
+  });
 });
 
 describe('模块出口', () => {

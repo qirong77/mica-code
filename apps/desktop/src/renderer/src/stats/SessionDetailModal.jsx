@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Button, Segmented, SelectMenu, SessionDetailView } from '@mica-config-ui/web'
+import { DataTable, Segmented, SessionDetailView } from '@mica-config-ui/web'
 import { usageSourceOf } from '@packages/mica-web-shared/usage-source.js'
 import { BarSeries, StackedShareBar } from './charts'
 import {
@@ -222,19 +222,8 @@ function SourceShareCard({ series }) {
   )
 }
 
-function UsageTable({
-  rows,
-  title,
-  showSource = false,
-  pageSizeOptions = [5, 10, 20, 50, 100],
-  defaultPageSize = 10
-}) {
-  const [page, setPage] = useState(0)
-  const [pageSize, setPageSize] = useState(defaultPageSize)
-  if (!rows || rows.length === 0) return null
-  const totalPages = Math.max(1, Math.ceil(rows.length / pageSize))
-  const current = Math.min(page, totalPages - 1)
-  const shown = rows.slice(current * pageSize, (current + 1) * pageSize)
+function UsageTable({ rows, title, showSource = false }) {
+  if (!rows?.length) return null
   const total = rows.reduce(
     (acc, u) => {
       acc.input += u.input || 0
@@ -256,125 +245,39 @@ function UsageTable({
           缓存率 {total.input > 0 ? `${((total.cached / total.input) * 100).toFixed(1)}%` : '—'}
         </span>
       </div>
-      <div className="mt-1.5 overflow-x-auto">
-        <table className="w-full min-w-[640px] table-fixed text-[11px]">
-          <colgroup>
-            <col className="w-[17%]" />
-            {showSource && <col className="w-[9%]" />}
-            <col className="w-[22%]" />
-            <col className="w-[13%]" />
-            <col className="w-[13%]" />
-            <col className="w-[13%]" />
-            <col className="w-[13%]" />
-            <col className="w-[9%]" />
-          </colgroup>
-          <thead>
-            <tr className="text-[10px] uppercase tracking-wide text-fg-faint">
-              <th scope="col" className="whitespace-nowrap pb-1 text-left font-normal">
-                时间
-              </th>
-              {showSource && (
-                <th scope="col" className="whitespace-nowrap pb-1 text-left font-normal">
-                  来源
-                </th>
-              )}
-              <th scope="col" className="whitespace-nowrap pb-1 text-left font-normal">
-                模型
-              </th>
-              <th scope="col" className="whitespace-nowrap pb-1 text-right font-normal">
-                输入
-              </th>
-              <th scope="col" className="whitespace-nowrap pb-1 text-right font-normal">
-                缓存
-              </th>
-              <th scope="col" className="whitespace-nowrap pb-1 text-right font-normal">
-                未缓存
-              </th>
-              <th scope="col" className="whitespace-nowrap pb-1 text-right font-normal">
-                输出
-              </th>
-              <th scope="col" className="whitespace-nowrap pb-1 text-right font-normal">
-                缓存率
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {shown.map((u, i) => (
-              <tr key={u.key || `${title}-${i}`} className="border-t border-line">
-                <td className="py-1 pr-2 whitespace-nowrap font-mono text-[10px] text-fg-dim tabular-nums">
-                  {fmtTime(u.at)}
-                </td>
-                {showSource && (
-                  <td className="truncate py-1 pr-2 text-[10px] text-fg-dim">
-                    {u.sourceLabel || '—'}
-                  </td>
-                )}
-                <td
-                  className="truncate py-1 pr-2 font-mono text-[10px] text-fg-muted"
-                  title={u.model}
-                >
-                  {u.model || '—'}
-                </td>
-                <td className="py-1 pr-2 text-right font-mono text-[10px] text-fg-muted tabular-nums">
-                  {(u.input || 0).toLocaleString()}
-                </td>
-                <td className="py-1 pr-2 text-right font-mono text-[10px] text-fg-dim tabular-nums">
-                  {(u.cached || 0).toLocaleString()}
-                </td>
-                <td className="py-1 pr-2 text-right font-mono text-[10px] text-fg-muted tabular-nums">
-                  {((u.input || 0) - (u.cached || 0)).toLocaleString()}
-                </td>
-                <td className="py-1 pr-2 text-right font-mono text-[10px] text-fg-muted tabular-nums">
-                  {(u.output || 0).toLocaleString()}
-                </td>
-                <td className="py-1 pr-2 text-right font-mono text-[10px] text-fg-dim tabular-nums">
-                  {u.input > 0 ? pct(u.cached / u.input, 0) : '—'}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      <div className="mt-1.5 flex items-center justify-between gap-1.5">
-        <div className="flex items-center gap-1 text-[10px] text-fg-faint">
-          每页
-          <SelectMenu
-            size="compact"
-            value={String(pageSize)}
-            options={pageSizeOptions.map((size) => ({
-              value: String(size),
-              label: String(size)
-            }))}
-            ariaLabel="每页条数"
-            onChange={(next) => {
-              setPageSize(Number(next))
-              setPage(0)
-            }}
-          />
-          条
-        </div>
-        {totalPages > 1 && (
-          <div className="flex items-center gap-1.5">
-            <Button
-              size="compact"
-              disabled={current === 0}
-              onClick={() => setPage((p) => Math.max(0, p - 1))}
-            >
-              上一页
-            </Button>
-            <span className="font-mono text-[10px] text-fg-faint tabular-nums">
-              {current + 1} / {totalPages}
-            </span>
-            <Button
-              size="compact"
-              disabled={current >= totalPages - 1}
-              onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
-            >
-              下一页
-            </Button>
-          </div>
-        )}
-      </div>
+      <DataTable
+        ariaLabel={title}
+        rows={rows}
+        rowKey={(row, index) => row.key || `${title}-${index}`}
+        pageSize={10}
+        pageSizeOptions={[5, 10, 20, 50, 100]}
+        columns={[
+          { key: 'time', label: '时间', width: '15%' },
+          ...(showSource
+            ? [{ key: 'source', label: '来源', width: '10%', narrow: 'secondary' }]
+            : []),
+          { key: 'model', label: '模型', width: showSource ? '17%' : '27%' },
+          { key: 'input', label: '输入', align: 'right', width: '12%' },
+          { key: 'cached', label: '缓存', align: 'right', width: '12%', narrow: 'tertiary' },
+          { key: 'uncached', label: '未缓存', align: 'right', width: '12%', narrow: 'secondary' },
+          { key: 'output', label: '输出', align: 'right', width: '11%' },
+          { key: 'rate', label: '缓存率', align: 'right', width: '11%', narrow: 'tertiary' }
+        ]}
+        renderCells={(row) => [
+          <span key="time" title={fmtTime(row.at)}>
+            {fmtTime(row.at)}
+          </span>,
+          ...(showSource ? [row.sourceLabel || '—'] : []),
+          <span key="model" className="block truncate" title={row.model}>
+            {row.model || '—'}
+          </span>,
+          row.input.toLocaleString(),
+          row.cached.toLocaleString(),
+          (row.input - row.cached).toLocaleString(),
+          row.output.toLocaleString(),
+          row.input > 0 ? pct(row.cached / row.input, 0) : '—'
+        ]}
+      />
     </div>
   )
 }
@@ -388,7 +291,7 @@ function UsageRecordCard({ record, source }) {
   const title =
     source.kind === 'plugin' ? source.pluginId || record.subagentType : record.subagentType
   return (
-    <div className="rounded-[4px] border border-line bg-panel-hi px-2.5 py-2">
+    <div className="border-t border-line-soft py-2">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
         <span className="rounded-[3px] bg-warn/12 px-1.5 py-0.5 text-[10px] font-semibold text-warn">
           {title || 'request'}

@@ -11,7 +11,7 @@ export const USAGE_KIND_ORDER = ['main', 'delegation', 'plugin', 'helper']
  */
 export const USAGE_KIND_COLORS = {
   main: 'var(--color-fg-strong)',
-  delegation: 'var(--color-info)',
+  delegation: 'var(--color-teal)',
   plugin: 'var(--color-accent)',
   helper: 'var(--color-fg-ghost)'
 }
@@ -22,11 +22,21 @@ import { USAGE_SOURCE_LABELS } from '@packages/mica-web-shared/usage-source.js'
 
 export const USAGE_KIND_LABELS = USAGE_SOURCE_LABELS
 
+// 项目和模型按用量排名着色。info 与 accent 在浅色和 Tokyo Night 下同色，不能同时使用。
+export const DISTRIBUTION_COLORS = [
+  'var(--color-info)',
+  'var(--color-teal)',
+  'var(--color-purple)',
+  'var(--color-warn)',
+  'var(--color-success)',
+  'var(--color-danger)'
+]
+
 /** token 构成的三种去向：缓存输入、未缓存输入、输出。图形与图例共用这一份配色。 */
 export const USAGE_TOKEN_PARTS = [
-  { key: 'cached', label: '缓存输入', color: 'var(--color-fg-faint)' },
-  { key: 'uncached', label: '未缓存输入', color: 'var(--color-info)' },
-  { key: 'output', label: '输出', color: 'var(--color-accent)' }
+  { key: 'cached', label: '缓存输入', color: 'var(--color-accent)' },
+  { key: 'uncached', label: '未缓存输入', color: 'var(--color-teal)' },
+  { key: 'output', label: '输出', color: 'var(--color-warn)' }
 ]
 
 function num(value) {

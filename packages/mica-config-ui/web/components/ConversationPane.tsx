@@ -15,7 +15,7 @@ import {
   matchesConversationQuery,
   splitConversationRuns,
 } from '../conversationView.js';
-import { Button, Segmented } from './Ui.js';
+import { Alert, Button, Empty, Segmented } from './Ui.js';
 import { Input } from './ArcoSettings.js';
 import { Modal } from './Modal.js';
 import { appIcons } from '../icons.js';
@@ -201,7 +201,7 @@ export function ConversationPane({ sessionId, refreshToken }: { sessionId: strin
     );
   }
   if (error && items.length === 0) {
-    return <div className="ui-alert">{error}</div>;
+    return <Alert message={error} />;
   }
 
   return (
@@ -256,19 +256,18 @@ export function ConversationPane({ sessionId, refreshToken }: { sessionId: strin
           ) : null}
 
           {visible.length === 0 ? (
-            <div className="conversation-empty">
-              <p>没有匹配的记录</p>
-              <button
-                type="button"
-                className="ui-link-button"
+            <Empty description="没有匹配的记录">
+              <Button
+                variant="ghost"
+                size="compact"
                 onClick={() => {
                   setFilter('all');
                   setQuery('');
                 }}
               >
                 清除筛选
-              </button>
-            </div>
+              </Button>
+            </Empty>
           ) : null}
 
           {visible.map((block) => (

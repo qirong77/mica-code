@@ -44,6 +44,7 @@ export function ChatTooltip({ children, text, label, enabled = true }) {
       getPopupContainer={() => document.body}
       style={{ maxWidth: 'min(560px, calc(100vw - 24px))', zIndex: 4000 }}
       triggerProps={{
+        duration: 0,
         mouseEnterDelay: TOOLTIP_OPEN_DELAY_MS,
         mouseLeaveDelay: TOOLTIP_CLOSE_DELAY_MS,
         containerScrollToClose: true,

@@ -1,71 +1,66 @@
 import { forwardRef, useEffect, useMemo, useState } from 'react';
-import type { ReactNode, TableHTMLAttributes } from 'react';
+import type { HTMLAttributes, KeyboardEvent, ReactNode, TableHTMLAttributes } from 'react';
 import Table from '@arco-design/web-react/es/Table';
 import '../arco-settings.css';
 import { pageRangeLabel, pageWindow } from './dataTableModel.js';
-import { Button } from './Ui.js';
 
 export type DataTableSort = { key: string; desc: boolean };
 
 export type DataTableColumn = {
   key: string;
   label: string;
-  /** 窄容器里换的短标签：长表头会压到邻列表头上。 */
   narrowLabel?: string;
-  /** 百分比宽度（`'32%'`）。七列以上才需要给，给不全时浏览器按内容摊开。 */
   width?: string;
-  align?: 'left' | 'right';
+  align?: 'left' | 'center' | 'right';
   sortable?: boolean;
-  /** 容器变窄时先退场：`secondary` 在 ≤720px 退，`tertiary` 在 ≤540px 再退。 */
   narrow?: 'secondary' | 'tertiary';
+  className?: string;
 };
 
 export type DataTableProps<T> = {
   ariaLabel?: string;
   columns: DataTableColumn[];
-  /** 已排好序的全部行；分页在这里面切。 */
+  /** 已排好序的全部行；只为可见行生成单元格。 */
   rows: T[];
-  rowKey(row: T): string;
-  /** 与 `columns` 一一对应的单元格内容。 */
+  rowKey(row: T, index: number): string;
   renderCells(row: T): ReactNode[];
-  /** 受控排序：箭头由 `sort.key` 决定，点击表头只回调，排哪一项由调用方决定。 */
+  onRow?(row: T): HTMLAttributes<HTMLTableRowElement>;
   sort?: DataTableSort | null;
   onSortChange?(key: string): void;
-  /** 每页行数，0 / 未给表示不分页。 */
+  /** 0 / 未给表示不分页。 */
   pageSize?: number;
+  pageSizeOptions?: number[];
   emptyText?: string;
+  /** 插件动态列由内容决定宽度；常规表格按容器退列。 */
+  autoWidth?: boolean;
 };
 
-/**
- * 数据表：统计页与会话详情共用的那一份。
- *
- * 只用一种形态——表头（可排序）、按列宽摊开的固定布局、底部区间与翻页。窄容器里
- * **不横向滚动**，先让次要列退场（`.is-narrow-secondary` / `-tertiary`），这与配置页其他
- * 表格的行为一致：同一个页面里有的表能滑、有的不能，读起来像坏了。
- */
+/** 外观、排序入口与分页均由 Arco Table 提供；业务只决定排序后的行序（如来源树的组内排序）。 */
 export function DataTable<T>({
   ariaLabel,
   columns,
   rows,
   rowKey,
   renderCells,
-  sort = null,
+  onRow,
+  sort,
   onSortChange,
   pageSize = 0,
+  pageSizeOptions,
   emptyText = '没有数据',
+  autoWidth = false,
 }: DataTableProps<T>) {
   const [page, setPage] = useState(0);
-  const sortKey = sort?.key ?? '';
-  const sortDesc = sort?.desc ?? false;
+  const [selectedSize, setSelectedSize] = useState<number>();
+  const range = pageWindow(rows.length, page, selectedSize ?? pageSize);
+  useEffect(() => setPage(0), [sort?.key, sort?.desc]);
 
-  // 换排序就回到第一页：停在第 4 页看一份重新排过的表，看到的是中间一段。
-  useEffect(() => {
-    setPage(0);
-  }, [sortKey, sortDesc]);
-
-  const range = pageWindow(rows.length, page, pageSize);
-  const visible = rows.slice(range.start, range.end);
-  const data = visible.map((row) => ({ key: rowKey(row), cells: renderCells(row) }));
+  const data = rows.slice(range.start, range.end).map((row, i) => ({
+    key: rowKey(row, range.start + i),
+    row,
+    cells: renderCells(row),
+  }));
+  // Arco 2.x 没有把 aria-label 传给内部 table，保留原生标签和 ref，其余结构交给 Arco。
   const components = useMemo(
     () => ({
       table: forwardRef<HTMLTableElement, TableHTMLAttributes<HTMLTableElement>>((props, ref) => (
@@ -74,81 +69,77 @@ export function DataTable<T>({
     }),
     [ariaLabel],
   );
-
   return (
-    <div className="data-table-scope">
-      <Table<{ key: string; cells: ReactNode[] }>
-        className="data-table data-table-arco"
+    <div className={autoWidth ? 'data-table-auto' : 'data-table-scope'}>
+      <Table<(typeof data)[number]>
+        className="data-table"
         components={components}
         data={data}
         rowKey="key"
-        tableLayoutFixed
-        border={false}
-        hover={false}
+        tableLayoutFixed={!autoWidth}
+        border
+        hover
         size="mini"
-        pagination={false}
-        noDataElement={<div className="data-table-empty">{emptyText}</div>}
+        noDataElement={emptyText}
+        onRow={onRow ? (record) => onRow(record.row) : undefined}
+        pagination={
+          range.pageCount > 1 || pageSizeOptions?.length
+            ? {
+                total: range.total,
+                current: range.page + 1,
+                pageSize: range.pageSize,
+                sizeOptions: pageSizeOptions,
+                sizeCanChange: Boolean(pageSizeOptions?.length),
+                simple: true,
+                showJumper: false,
+                size: 'mini',
+                showTotal: () => pageRangeLabel(range),
+                onChange: (current, nextSize) => {
+                  if (nextSize !== range.pageSize) {
+                    setSelectedSize(nextSize);
+                    setPage(0);
+                  } else setPage(current - 1);
+                },
+              }
+            : false
+        }
+        onChange={(_, sorter, _filters, { action }) => {
+          if (action === 'sort' && !Array.isArray(sorter) && sorter.field != null) {
+            onSortChange?.(String(sorter.field));
+          }
+        }}
         columns={columns.map((column, index) => ({
           key: column.key,
           className: cellClass(column),
           align: column.align,
           headerCellStyle: column.width ? { width: column.width } : undefined,
-          onHeaderCell: () => ({ scope: 'col' }),
-          render: (_cell, row) => row.cells[index],
-          title: column.sortable ? (
-            <button
-              type="button"
-              className={`data-table-sort${sort?.key === column.key ? ' is-active' : ''}`}
-              aria-pressed={sort?.key === column.key}
-              onClick={() => onSortChange?.(column.key)}
-            >
-              {column.narrowLabel ? (
-                <>
-                  <span className="data-table-label-wide">{column.label}</span>
-                  <span className="data-table-label-narrow">{column.narrowLabel}</span>
-                </>
-              ) : (
-                column.label
-              )}
-              {sort?.key === column.key ? (
-                <span className="data-table-arrow" aria-hidden="true">
-                  {sort.desc ? '▼' : '▲'}
-                </span>
-              ) : null}
-            </button>
+          sorter: column.sortable,
+          sortOrder: sort?.key === column.key ? (sort.desc ? 'descend' : 'ascend') : undefined,
+          sortDirections: ['descend', 'ascend', 'descend'],
+          onHeaderCell: () => ({
+            scope: 'col',
+            'aria-sort': sort?.key === column.key ? (sort.desc ? 'descending' : 'ascending') : undefined,
+            // Arco 的排序触发区是 div，补足键盘操作。
+            ...(column.sortable && {
+              tabIndex: 0,
+              onKeyDown: (event: KeyboardEvent) => {
+                if (event.key !== 'Enter' && event.key !== ' ') return;
+                event.preventDefault();
+                onSortChange?.(column.key);
+              },
+            }),
+          }),
+          render: (_cell, record) => record.cells[index],
+          title: column.narrowLabel ? (
+            <>
+              <span className="data-table-label-wide">{column.label}</span>
+              <span className="data-table-label-narrow">{column.narrowLabel}</span>
+            </>
           ) : (
             column.label
           ),
         }))}
       />
-      {range.pageCount > 1 ? (
-        <div className="data-table-footer">
-          <span className="data-table-range">{pageRangeLabel(range)}</span>
-          <div className="data-table-pager">
-            <Button
-              size="compact"
-              variant="ghost"
-              title="上一页"
-              disabled={range.page === 0}
-              onClick={() => setPage(range.page - 1)}
-            >
-              上一页
-            </Button>
-            <span className="data-table-page">
-              {range.page + 1} / {range.pageCount}
-            </span>
-            <Button
-              size="compact"
-              variant="ghost"
-              title="下一页"
-              disabled={range.page >= range.pageCount - 1}
-              onClick={() => setPage(range.page + 1)}
-            >
-              下一页
-            </Button>
-          </div>
-        </div>
-      ) : null}
     </div>
   );
 }
@@ -157,5 +148,6 @@ function cellClass(column: DataTableColumn): string {
   const classes = ['data-table-cell'];
   if (column.align === 'right') classes.push('is-num');
   if (column.narrow) classes.push(`is-narrow-${column.narrow}`);
+  if (column.className) classes.push(column.className);
   return classes.join(' ');
 }

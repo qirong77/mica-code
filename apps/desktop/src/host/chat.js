@@ -52,7 +52,7 @@ import {
   residentHostLimit
 } from './chat-host-lifecycle'
 import { requestHostTask, settlePendingHostRequests } from './chat-host-requests'
-import { createPanelViewCache } from './chat-panel-cache'
+import { createPanelReads, createPanelViewCache } from './chat-panel-cache'
 import { resolvePanelRunId, resolveSessionMenuRunId } from './chat-panel-routing'
 import { createCompletedRunCache } from './chat-replay-cache'
 import { createSubagentDisplay } from './chat-subagent-display'
@@ -1284,6 +1284,7 @@ function spawnChatHost(id, sender, payload) {
     }
   }
 
+  const hostSpawnAt = performance.now()
   let child
   try {
     child = spawn(mica, args, {
@@ -1305,6 +1306,7 @@ function spawnChatHost(id, sender, payload) {
 
   const run = {
     child,
+    hostSpawnAt,
     sender: null,
     buffer: '',
     stderr: '',
@@ -1372,17 +1374,20 @@ function spawnChatHost(id, sender, payload) {
           send: sendCodexRequest
         }),
       (message) => writeHostRequest(run, message)
-    ).then(() => {
-      clearHostFailure(failureKey)
-    }).catch((error) => {
-      // 主动换宿主（例如角色切换）不是启动失败：不要记退避，否则下一次重试
-      // 会被「会话宿主连续启动失败」挡在门外。
-      if (!run.terminated) rememberHostFailure(failureKey, error)
-      // Kill this exact process even if a later run has replaced its map entry.
-      if (runs.get(id) === run) disposeHost(id)
-      else terminateHostRun(run)
-      throw error
-    })
+    )
+      .then(() => {
+        run.hostReadyAt = performance.now()
+        clearHostFailure(failureKey)
+      })
+      .catch((error) => {
+        // 主动换宿主（例如角色切换）不是启动失败：不要记退避，否则下一次重试
+        // 会被「会话宿主连续启动失败」挡在门外。
+        if (!run.terminated) rememberHostFailure(failureKey, error)
+        // Kill this exact process even if a later run has replaced its map entry.
+        if (runs.get(id) === run) disposeHost(id)
+        else terminateHostRun(run)
+        throw error
+      })
     void run.cloudHandshake.then(
       () => {
         run.handshaking = false
@@ -1436,6 +1441,7 @@ function handleChatHostClose(id, run, child, exitCode, signal) {
     settlePendingHostRequests(run, 'chat host 已退出，请重试')
     return
   }
+  panelViewCache.invalidateNode(id)
   runs.delete(id)
   queuedRuns.clear(id)
   // 主动中止（用户点停 / 回收进程）不是异常，日志与通知共用这一个口径。
@@ -2379,6 +2385,7 @@ function terminateHostRun(run) {
 function disposeHost(id) {
   const run = runs.get(id)
   if (!run) return
+  panelViewCache.invalidateNode(id)
   runs.delete(id)
   failPluginRuns(id, 'chat host 已关闭，请重试')
   queuedRuns.clear(id)
@@ -2756,6 +2763,7 @@ export function registerChatIpc() {
    * 场景，要求先发一条消息才能点等于把最该成立的用法挡在门外。宿主不认识任何具体插件：
    * 它只转 `pluginId + action`，视图长什么样由插件决定。
    */
+  const readPanel = createPanelReads(panelViewCache, ensureCapabilityRun)
   const pluginPanelRequest = (event, payload, method) => {
     const { id } = payload || {}
     const pluginId = typeof payload?.pluginId === 'string' ? payload.pluginId.trim() : ''
@@ -2764,13 +2772,19 @@ export function registerChatIpc() {
     // 读视图可以被合并：输入框上方那条状态行（30s）与打开着的抽屉（4s）问的是同一份
     // 视图，页面里也可能同时有快捷条与抽屉两个消费者。短时间内共用一次请求，宿主不用
     // 为「同一个问题」排几次队（host 忙时一次就要几秒）。动作会清掉它，不返回旧状态。
+    const targetId = resolvePanelRunId(runs, id, payload.sessionId)
+    const context = { sessionId: payload.sessionId, cwd: payload.cwd, role: payload.role }
     if (method === 'mica/pluginPanel/view') {
-      // 键里带 sessionId：同一个页签换会话时面板数据跟着换，不能把上一个会话的视图复用过来。
-      const key = `${id}\u0000${payload?.sessionId || ''}\u0000${pluginId}\u0000${payload?.cwd || ''}`
-      return panelViewCache.read(key, () => requestPanelView(event, payload, id, pluginId))
+      // 同一活宿主的多个窗口按实际 owner 合并，轮次开始、结束和回收也按这个 id 失效。
+      return readPanel(targetId, event, context, pluginId, (prepare, joined) => {
+        const existing = !!runs.get(targetId)?.child?.stdin?.writable
+        const timing = panelTiming.start({ pluginId, joined, existing })
+        return requestPanelView(event, pluginId, prepare, timing)
+      })
     }
     panelViewCache.clear()
-    return requestPanelView(event, payload, id, pluginId, {
+    const prepare = () => ensureCapabilityRun(targetId, event, context)
+    return requestPanelView(event, pluginId, prepare, null, {
       action: typeof payload?.action === 'string' ? payload.action : '',
       key: typeof payload?.key === 'string' ? payload.key : '',
       values: payload?.values && typeof payload.values === 'object' ? payload.values : {},
@@ -2779,24 +2793,17 @@ export function registerChatIpc() {
     })
   }
 
-  const requestPanelView = async (event, payload, id, pluginId, actionFields = null) => {
-    const timing = actionFields ? null : panelTiming.start()
-    const targetId = resolvePanelRunId(runs, id, payload?.sessionId)
-    const existing = !!runs.get(targetId)?.child?.stdin?.writable
-    const ensured = await ensureCapabilityRun(targetId, event, {
-      sessionId: payload?.sessionId,
-      cwd: payload?.cwd,
-      role: payload?.role
-    })
+  const requestPanelView = async (event, pluginId, prepare, timing, actionFields = null) => {
+    const ensured = await prepare()
     if (!ensured.run) {
-      timing?.dispatched(null, existing)(false)
+      timing?.dispatched(null)(false)
       return { ok: false, error: ensured.error }
     }
     // The panel may have been opened from a different page than the one that
     // owns this session's host. Its replies must go to the page that requested
     // the current view/action, not the page that spawned the host.
     ensured.run.sender = event.sender
-    const finishTiming = timing?.dispatched(ensured.run, existing)
+    const finishTiming = timing?.dispatched(ensured.run)
     const request = hostTaskRequest(
       ensured.run,
       actionFields ? 'mica/pluginPanel/action' : 'mica/pluginPanel/view',

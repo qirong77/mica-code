@@ -19,6 +19,7 @@ import { fileURLToPath } from 'node:url'
  */
 const RENDERER_DIR = resolve(dirname(fileURLToPath(import.meta.url)))
 const appCss = readFileSync(resolve(RENDERER_DIR, '../assets/app.css'), 'utf8')
+const mobileCss = readFileSync(resolve(RENDERER_DIR, '../assets/chat-mobile.css'), 'utf8')
 const statsCss = readFileSync(resolve(RENDERER_DIR, 'stats/stats.css'), 'utf8')
 
 const MOTION_HEADER = '------------------------------------------------------------------ 动效'
@@ -59,7 +60,8 @@ describe('动效规则', () => {
     const names = [...appCss.matchAll(/@keyframes (motion-[a-z-]+)/g)].map((m) => m[1])
     expect(names.length).toBeGreaterThan(0)
     for (const name of names) {
-      expect(beforeGuard).toContain(`animation: ${name} `)
+      // 窄屏弹层在独立的移动端样式里使用 app.css 的关键帧。
+      expect(beforeGuard + mobileCss + statsCss).toContain(`animation: ${name} `)
     }
   })
 

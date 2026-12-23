@@ -17,9 +17,10 @@ import {
   staleReferenceNote,
   toolSchemaReferenceNote,
 } from '../contextView.js';
+import { DataTable } from './DataTable.js';
 import { ContextSourceList } from './ContextSourceList.js';
 import { Modal } from './Modal.js';
-import { Button, Tag } from './Ui.js';
+import { Alert, Button, Tag } from './Ui.js';
 import type {
   ConfigWebContextAnalysis,
   ConfigWebContextItem,
@@ -69,7 +70,7 @@ export function ContextPane({ sessionId, refreshToken }: { sessionId: string; re
     return { total, rows: contextSourceRows(analysis, total) };
   }, [analysis]);
   if (loading && !analysis) return <div className="session-loading">正在分析上下文…</div>;
-  if (error && !analysis) return <div className="ui-alert">{error}</div>;
+  if (error && !analysis) return <Alert message={error} />;
   if (!analysis || !sources) return <div className="session-loading">没有存档分析数据。</div>;
   const { total, rows } = sources;
 
@@ -115,7 +116,7 @@ function ContextToolSchemaSection({ analysis }: { analysis: ConfigWebContextAnal
   const summary = contextToolSchemaSummary(analysis);
   const mcpToolCount = summary?.mcpServers.reduce((count, server) => count + server.tools.length, 0) ?? 0;
   return (
-    <section className="context-tool-schemas simple-card">
+    <section className="context-tool-schemas">
       <div className="context-section-head">
         <h3>工具定义</h3>
         {summary ? (
@@ -126,27 +127,20 @@ function ContextToolSchemaSection({ analysis }: { analysis: ConfigWebContextAnal
       </div>
       {summary ? (
         <>
-          <table className="context-table context-tool-schema-table">
-            <thead>
-              <tr>
-                <th scope="col">分组</th>
-                <th scope="col" className="is-num">工具数</th>
-                <th scope="col" className="is-num">估算 tokens</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td>其他工具</td>
-                <td className="is-num muted-text">{summary.otherTools.length}</td>
-                <td className="is-num">{summary.otherTokens.toLocaleString()}</td>
-              </tr>
-              <tr>
-                <td>MCP 工具</td>
-                <td className="is-num muted-text">{mcpToolCount}</td>
-                <td className="is-num">{summary.mcpTokens.toLocaleString()}</td>
-              </tr>
-            </tbody>
-          </table>
+          <DataTable
+            ariaLabel="工具定义分组"
+            columns={[
+              { key: 'label', label: '分组', width: '36%' },
+              { key: 'count', label: '工具数', width: '26%', align: 'right' },
+              { key: 'tokens', label: '估算 tokens', narrowLabel: 'Tokens', width: '38%', align: 'right' },
+            ]}
+            rows={[
+              { label: '其他工具', count: summary.otherTools.length, tokens: summary.otherTokens },
+              { label: 'MCP 工具', count: mcpToolCount, tokens: summary.mcpTokens },
+            ]}
+            rowKey={(row) => row.label}
+            renderCells={(row) => [row.label, row.count, row.tokens.toLocaleString()]}
+          />
           {summary.mcpServers.length > 0 ? (
             <div className="context-tool-schema-servers">
               <div className="context-tool-schema-subhead">MCP 工具明细</div>

@@ -1,3 +1,5 @@
+import { DISTRIBUTION_COLORS } from './usage-series'
+
 const DAY_MS = 86_400_000
 const exactNumber = new Intl.NumberFormat('en-US', { maximumFractionDigits: 20 })
 
@@ -54,11 +56,26 @@ export function trendRows(rows, start, end) {
   return result
 }
 
-export function projectRows(rows, parts = []) {
-  return (Array.isArray(rows) ? rows : []).map((row) => {
-    const values = parts.map((_, index) => positive(row.values?.[index]))
-    return { ...row, values, total: values.reduce((sum, value) => sum + value, 0) }
-  })
+// 先在完整区间上分配颜色和占比，表格再自行排序和翻页。尾部只在饼图合并，
+// 不能给合并项虚构一个 cwd（空字符串本身就是「未指定项目」的有效 id）。
+export function distribution(rows, metric) {
+  const sorted = [...rows].sort((a, b) => b[metric] - a[metric] || a.id.localeCompare(b.id))
+  const items = sorted.map((row, index) => ({
+    ...row,
+    value: row[metric],
+    color: DISTRIBUTION_COLORS[index] ?? 'var(--color-fg-faint)'
+  }))
+  const visible = items.filter((row) => row.value > 0)
+  const limit = DISTRIBUTION_COLORS.length
+  if (visible.length <= limit + 1) return { items, slices: visible }
+  const tail = visible.slice(limit)
+  const other = {
+    id: null,
+    label: `其他（${tail.length}）`,
+    value: tail.reduce((sum, row) => sum + row.value, 0),
+    color: tail[0].color
+  }
+  return { items, slices: [...visible.slice(0, limit), other] }
 }
 
 export function chartRowId(event) {
@@ -99,18 +116,19 @@ function baseOption(theme, reducedMotion, description) {
   }
 }
 
-export function makeDonutOption(
+export function makePieOption(
   rows,
   {
     theme = {},
     valueLabel = 'Tokens',
     formatValue,
     selectedKey,
-    empty = false,
+    ring = false,
+    parts = [],
     reducedMotion = false
   } = {}
 ) {
-  const data = empty ? [] : shares(rows)
+  const data = shares(rows)
   const option = baseOption(
     theme,
     reducedMotion,
@@ -122,30 +140,51 @@ export function makeDonutOption(
       ...option.tooltip,
       show: data.length > 0,
       trigger: 'item',
-      formatter: ({ data: row }) =>
-        `${plain(row.name)}\n${formatAmount(row.value, formatValue)} ${plain(valueLabel)}\n${(row.share * 100).toFixed(2)}%`
+      formatter: ({ data: row }) => {
+        if (!row) return ''
+        const lines = [
+          plain(row.name),
+          `${formatAmount(row.value, formatValue)} ${plain(valueLabel)} · ${(row.share * 100).toFixed(2)}%`
+        ]
+        if (row.values) {
+          parts.forEach((part, index) => {
+            lines.push(`${plain(part)}: ${formatAmount(row.values[index], formatValue)}`)
+          })
+        }
+        return lines.join('\n')
+      }
     },
     series: [
       {
         id: 'composition',
         type: 'pie',
-        radius: ['68%', '90%'],
+        radius: ring ? ['68%', '91%'] : '92%',
         center: ['50%', '50%'],
         selectedMode: false,
         silent: data.length === 0,
         stillShowZeroSum: false,
         showEmptyCircle: true,
         emptyCircleStyle: { color: theme.empty },
-        padAngle: data.length > 1 ? 2 : 0,
-        label: { show: false },
+        padAngle: ring && data.length > 1 ? 2 : 0,
+        label: {
+          show: !ring,
+          position: 'inside',
+          color: theme.canvas,
+          fontSize: 12,
+          fontWeight: 600,
+          formatter: ({ data }) => (data.share >= 0.1 ? `${Math.round(data.share * 100)}%` : '')
+        },
         labelLine: { show: false },
-        emphasis: { scale: true, scaleSize: 3, label: { show: false }, itemStyle: { opacity: 1 } },
+        emphasis: { scale: true, scaleSize: 3, itemStyle: { opacity: 1 } },
         data: data.map((row, index) => ({
           ...row,
           name: row.label,
+          cursor: row.id == null ? 'default' : 'pointer',
           itemStyle: {
             color: row.color || theme.palette?.[index % theme.palette.length],
-            borderRadius: data.length > 1 ? 3 : 0,
+            borderColor: theme.surface,
+            borderWidth: !ring && data.length > 1 ? 1.5 : 0,
+            borderRadius: ring && data.length > 1 ? 3 : 0,
             opacity: selectedKey != null && selectedKey !== row.id ? 0.35 : 1
           }
         }))
@@ -223,66 +262,5 @@ export function makeTrendOption(
         data: data.map((row) => ({ day: row.day, value: row[key] }))
       }
     ]
-  }
-}
-
-export function makeProjectOption(
-  rows,
-  parts = [],
-  { formatValue, theme = {}, reducedMotion = false } = {}
-) {
-  const data = projectRows(rows, parts)
-  const description = describeValues(
-    data.map((row) => ({ label: row.label, value: row.total })),
-    'Tokens',
-    formatValue
-  )
-  const option = baseOption(theme, reducedMotion, description)
-  return {
-    ...option,
-    grid: { left: 8, right: 16, top: 4, bottom: 8, containLabel: true },
-    tooltip: {
-      ...option.tooltip,
-      show: data.length > 0,
-      trigger: 'axis',
-      axisPointer: { type: 'shadow', shadowStyle: { color: theme.empty } },
-      formatter: (items) => {
-        const row = data[items[0]?.dataIndex]
-        if (!row) return ''
-        return `${plain(row.label)}${row.cwd ? `\n${plain(row.cwd)}` : ''}\n${formatAmount(row.total, formatValue)} Tokens\n${parts
-          .map(
-            (part, index) => `${plain(part.label)}: ${formatAmount(row.values[index], formatValue)}`
-          )
-          .join('\n')}`
-      }
-    },
-    xAxis: {
-      type: 'value',
-      min: 0,
-      splitNumber: 3,
-      axisLabel: {
-        color: theme.muted,
-        formatter: formatValue || ((value) => exactNumber.format(value))
-      },
-      splitLine: { lineStyle: { color: theme.line, type: 'dashed' } }
-    },
-    yAxis: {
-      type: 'category',
-      inverse: true,
-      data: data.map((row) => row.label),
-      axisTick: { show: false },
-      axisLine: { show: false },
-      axisLabel: { color: theme.foreground, width: 110, overflow: 'truncate', margin: 12 }
-    },
-    series: parts.map((part, index) => ({
-      id: part.key,
-      name: part.label,
-      type: 'bar',
-      stack: 'absolute-tokens',
-      barMaxWidth: 18,
-      itemStyle: { color: part.color || theme.palette?.[index % theme.palette.length] },
-      emphasis: { focus: 'series' },
-      data: data.map((row) => ({ id: row.id, value: row.values[index] }))
-    }))
   }
 }

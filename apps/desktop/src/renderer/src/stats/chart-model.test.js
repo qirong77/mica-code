@@ -2,10 +2,9 @@ import { describe, expect, test } from 'bun:test'
 import {
   chartRowId,
   describeValues,
-  makeDonutOption,
-  makeProjectOption,
+  distribution,
+  makePieOption,
   makeTrendOption,
-  projectRows,
   sanitizeRows,
   shares,
   trendRows
@@ -83,34 +82,31 @@ describe('stats chart data', () => {
   })
 
   test('draws a single category as a full ring and empty charts without invented values', () => {
-    const single = makeDonutOption([{ id: 'one', label: 'Only category', value: 12 }])
+    const single = makePieOption([{ id: 'one', label: 'Only category', value: 12 }], { ring: true })
     expect(single.series[0].data).toHaveLength(1)
     expect(single.series[0].data[0].share).toBe(1)
     expect(single.series[0].padAngle).toBe(0)
-    const empty = makeDonutOption([{ value: 12 }], {
-      empty: true,
+    expect(single.series[0].radius).toEqual(['68%', '91%'])
+    const empty = makePieOption([], {
+      ring: true,
       theme: { empty: 'neutral-token' }
     })
     expect(empty.series[0].data).toEqual([])
     expect(empty.series[0].showEmptyCircle).toBe(true)
     expect(empty.series[0].emptyCircleStyle.color).toBe('neutral-token')
     expect(empty.tooltip.show).toBe(false)
-    expect(makeDonutOption([]).series[0].data).toEqual([])
+    expect(makePieOption([]).series[0].data).toEqual([])
     const trend = makeTrendOption([])
     expect(trend.xAxis.data).toEqual([])
     expect(trend.series[0].data).toEqual([])
     expect(trend.tooltip.show).toBe(false)
     expect(trend.tooltip.formatter([])).toBe('')
-    const projects = makeProjectOption([], [{ key: 'main', label: 'Main' }])
-    expect(projects.series[0].data).toEqual([])
-    expect(projects.tooltip.show).toBe(false)
-    expect(projects.tooltip.formatter([])).toBe('')
     expect(describeValues([], 'Tokens')).toBe('No Tokens data.')
   })
 
   test('confines rich-text tooltips with exact values, correct percentages and escaped markup', () => {
     const label = '<img src=x onerror=alert(1)> {value|label}'
-    const option = makeDonutOption(
+    const option = makePieOption(
       [
         { id: 'a', label, value: 3_000_000 },
         { id: 'b', label: 'B', value: 1_000_000 }
@@ -166,65 +162,47 @@ describe('stats chart data', () => {
     )
   })
 
-  test('project stacks preserve absolute totals and exact segment tooltips without input mutation', () => {
-    const parts = Object.freeze([
-      Object.freeze({ key: 'main', label: 'Main' }),
-      Object.freeze({ key: 'helper', label: 'Helper' }),
-      Object.freeze({ key: 'other', label: 'Other' })
-    ])
+  test('project pies preserve exact totals, source tooltips and full cwd identity', () => {
     const rows = Object.freeze([
-      Object.freeze({
-        id: 'big',
-        label: 'Large',
-        cwd: '/work/large',
-        values: Object.freeze([80_000, 20_001, 0])
-      }),
-      Object.freeze({ id: 'small', label: 'Small', values: Object.freeze([30, 5, NaN]) }),
-      Object.freeze({ id: 'bad', label: 'Invalid', values: Object.freeze([-8, Infinity]) })
+      Object.freeze({ id: '/work/a', label: 'Same', tokens: 100001, values: [80000, 20001] }),
+      Object.freeze({ id: '/work/b', label: 'Same', tokens: 35, values: [30, 5] }),
+      Object.freeze({ id: '', label: 'Unassigned', tokens: 4, values: [4, 0] })
     ])
-    const projected = projectRows(rows, parts)
-    const option = makeProjectOption(rows, parts, {
-      formatValue: (value) => (value >= 1_000 ? `${Math.round(value / 1_000)}K` : String(value)),
-      reducedMotion: true
-    })
-    const totals = [0, 1, 2].map((index) =>
-      option.series.reduce((sum, series) => sum + series.data[index].value, 0)
-    )
-    expect(totals).toEqual([100_001, 35, 0])
-    expect(option.xAxis.type).toBe('value')
-    expect(option.xAxis.max).toBeUndefined()
-    expect(option.series.every((series) => series.stack === 'absolute-tokens')).toBe(true)
-    expect(option.tooltip.formatter([{ dataIndex: 0 }])).toBe(
-      'Large\n/work/large\n100K (100,001) Tokens\nMain: 80K (80,000)\nHelper: 20K (20,001)\nOther: 0'
-    )
-    expect(option.tooltip.renderMode).toBe('richText')
-    expect(option.animation).toBe(false)
-    expect(projected[0]).not.toBe(rows[0])
-    expect(projected[0].values).not.toBe(rows[0].values)
-    expect(rows[2].values).toEqual([-8, Infinity])
-    expect(rows[1].values[2]).toBeNaN()
-    expect(rows[0].total).toBeUndefined()
+    const { slices } = distribution(rows, 'tokens')
+    const option = makePieOption(slices, { parts: ['Main', 'Helper'], reducedMotion: true })
+    expect(option.series).toHaveLength(1)
+    const [series] = option.series
+    expect(series.type).toBe('pie')
+    expect(series.radius).toBe('92%')
+    expect(series.data.map((row) => row.value)).toEqual([100001, 35, 4])
+    expect(option.tooltip.formatter({ data: series.data[0] })).toContain('100,001 Tokens · 99.96%')
+    expect(option.tooltip.formatter({ data: series.data[0] })).toContain('Main: 80,000')
+    expect(chartRowId({ componentType: 'series', data: series.data[1] })).toBe('/work/b')
+    expect(chartRowId({ componentType: 'series', data: series.data[2] })).toBe('')
+    expect(chartRowId({ componentType: 'xAxis', value: 'Same' })).toBeNull()
+    expect(rows[0].value).toBeUndefined()
   })
 
-  test('project selection uses the clicked data id, not its label, series or row index', () => {
-    const option = makeProjectOption(
-      [
-        { id: 'project:/work/one', label: 'Same name', values: [8, 2] },
-        { id: 'project:/work/two', label: 'Same name', values: [3, 5] }
-      ],
-      [
-        { key: 'main', label: 'Main' },
-        { key: 'helper', label: 'Helper' }
-      ]
-    )
-    for (const series of option.series) {
-      expect(chartRowId({ componentType: 'series', data: series.data[1], dataIndex: 1 })).toBe(
-        'project:/work/two'
-      )
+  test('only combines the pie tail; zero rows and every original id stay in the table', () => {
+    const rows = Array.from({ length: 11 }, (_, i) => ({
+      id: String(i),
+      tokens: i,
+      requests: 10 - i
+    }))
+    for (const metric of ['tokens', 'requests']) {
+      const { slices, items } = distribution(rows, metric)
+      expect(items).toHaveLength(11)
+      expect(items[0].id).toBe(metric === 'tokens' ? '10' : '0')
+      expect(slices).toHaveLength(7)
+      expect(slices.at(-1)).toMatchObject({ label: '其他（4）', value: 10, id: null })
+      expect(slices[0].color).toBe(items[0].color)
+      expect(slices.at(-1).color).toBe(items[6].color)
+      const data = makePieOption(slices).series[0].data
+      expect(data[0].share).toBeCloseTo(10 / 55)
+      expect(data.reduce((sum, row) => sum + row.share, 0)).toBeCloseTo(1)
+      expect(chartRowId({ componentType: 'series', data: data.at(-1) })).toBeNull()
     }
-    expect(chartRowId({ componentType: 'series', data: { id: 0 } })).toBe(0)
-    expect(chartRowId({ componentType: 'yAxis', value: 'Same name' })).toBeNull()
-    expect(chartRowId({ componentType: 'series', data: { value: 1 } })).toBeNull()
-    expect(chartRowId(undefined)).toBeNull()
+    expect(distribution([{ id: 'empty', tokens: 0 }], 'tokens').slices).toEqual([])
+    expect(distribution(rows.slice(1, 8), 'tokens').slices.at(-1).id).toBe('1')
   })
 })

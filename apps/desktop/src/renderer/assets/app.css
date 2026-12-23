@@ -4149,10 +4149,6 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
   max-width: var(--modal-w-narrow);
 }
 
-.chat-plugin-table-wrap {
-  overflow-x: auto;
-}
-
 .chat-plugin-dialog-text {
   margin: 0;
   color: var(--color-fg-max);
@@ -4193,58 +4189,7 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
   text-align: center;
 }
 
-.chat-plugin-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 12.5px;
-}
-
-.chat-plugin-table th {
-  padding: 6px 10px;
-  border-bottom: 1px solid var(--color-line-strong);
-  color: var(--color-fg-muted);
-  font-weight: 500;
-  text-align: left;
-  white-space: nowrap;
-}
-
-.chat-plugin-table td {
-  max-width: 420px;
-  padding: 7px 10px;
-  border-bottom: 1px solid var(--color-line);
-  color: var(--color-fg-max);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.chat-plugin-table tr:last-child td {
-  border-bottom: none;
-}
-
-.chat-plugin-table td.tone-muted {
-  color: var(--color-fg-dim);
-}
-
-/* 表格里的状态色：插件只能声明「这格是合计 / 这格失败」，色值由主题令牌决定，明暗各一套。
-   少了这几条，模型写了 `tone:"error"` 的格子会和普通格长得一样。 */
-.chat-plugin-table td.tone-ok {
-  color: var(--color-success);
-}
-
-.chat-plugin-table td.tone-warn {
-  color: var(--color-warn);
-}
-
-.chat-plugin-table td.tone-error {
-  color: var(--color-danger);
-}
-
-.chat-plugin-table td.tone-accent {
-  color: var(--color-accent);
-}
-
-.chat-plugin-table-link {
+.chat-plugin-cell.chat-plugin-table-link {
   color: var(--color-accent);
   text-decoration: none;
 }
@@ -5961,14 +5906,21 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
 .chat-workspace-toolbar svg {
   flex: none;
 }
+/* 选择器关闭后焦点会回到触发按钮。沿用工具栏的中性高亮，不画输入框式蓝圈。 */
 .chat-workspace-toolbar
-  .arco-btn:not(:disabled):is(:hover, [aria-expanded='true'], [aria-pressed='true']) {
+  .arco-btn:not(:disabled):is(:hover, :focus-visible, [aria-expanded='true'], [aria-pressed='true']) {
   background: var(--color-active);
   color: var(--color-fg-strong);
 }
 .chat-workspace-toolbar .arco-btn:focus-visible {
-  outline: 1px solid var(--color-accent);
-  outline-offset: -1px;
+  outline: none;
+  box-shadow: none;
+}
+@media (forced-colors: active) {
+  .chat-workspace-toolbar .arco-btn:focus-visible {
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
+  }
 }
 .chat-workspace-toolbar .arco-btn-status-danger {
   color: var(--color-danger);
@@ -6092,48 +6044,60 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
   overflow-wrap: anywhere;
 }
 
-/* 浮层皮肤与定位由 Arco Popover 提供，这里只约束内容布局。 */
+/* 轻量预览不套第二层卡片。标题、箭头、间距、边框和阴影均由 Arco Popover 提供。 */
+.chat-plugin-quickbar-preview-text {
+  display: grid;
+  gap: 4px;
+  max-height: min(240px, 50dvh);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--color-text-1);
+}
+
+.chat-plugin-quickbar-preview-site {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  color: var(--color-info-soft);
+  font-size: 12px;
+  cursor: text;
+  user-select: text;
+}
+
+.chat-plugin-quickbar-preview-site svg {
+  flex: none;
+}
+
+/* 地址行占满可用宽度，展开时指针仍在同一行内，无需第二个浮层。 */
+.chat-plugin-quickbar-preview-site:is(:hover, :focus) .chat-plugin-quickbar-host {
+  display: none;
+}
+
+.chat-plugin-quickbar-preview-site:not(:hover, :focus) .chat-plugin-quickbar-url {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
 .chat-plugin-quickbar-preview-content {
   display: flex;
-  box-sizing: border-box;
-  min-width: min(208px, calc(100vw - 50px));
-  max-height: min(456px, calc(100vh - 48px));
-  flex-direction: column;
-  overflow: hidden;
-  overflow-wrap: anywhere;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
-  /* 预览比对话正文小一档，对话字号改了这里跟着改。 */
-  font-size: calc(var(--chat-text-size) - 1px);
-  line-height: 1.55;
-  overscroll-behavior: contain;
-  scrollbar-width: thin;
-}
-
-.chat-plugin-quickbar-preview-head {
-  /* 标题与副标题排成一句话（标题 + 一小段事实），而不是上下两行：两行时副标题独占
-     一行，卡片头部凭空高出半行，短标题的卡片看上去像少画了点什么。副标题太长会
-     自然折到下一行，折行处仍与标题左对齐。 */
-  display: block;
   min-width: 0;
-  flex: none;
-  padding-bottom: 6px;
-  line-height: 1.45;
-}
-
-.chat-plugin-quickbar-preview-title {
-  /* 与弹窗、面板标题同一档（12.5/600）：预览卡片是同一层浮层，标题不该比它们大一圈。 */
-  color: var(--color-fg-strong);
-  font-size: 12.5px;
-  font-weight: 600;
-}
-
-.chat-plugin-quickbar-preview-subtitle {
-  margin-left: 8px;
+  max-height: min(456px, calc(100dvh - 96px));
+  flex-direction: column;
+  gap: 6px;
   overflow-wrap: anywhere;
-  color: var(--color-fg-faint);
-  /* 副标题多是路径、地址、行数这类要逐字读的东西，保持等宽。 */
-  font-family: var(--font-mono);
-  font-size: calc(var(--chat-text-size) - 2px);
+}
+
+.chat-plugin-quickbar-preview-note {
+  display: block;
+  color: var(--color-text-2);
+  font-size: 12px;
 }
 
 .chat-plugin-quickbar-preview-body {
@@ -6197,42 +6161,16 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
   scrollbar-width: thin;
 }
 
-.chat-plugin-quickbar-preview-table {
-  min-width: 100%;
-  font-size: 12px;
+/* 预览正文可滚动，表头固定在滚动区内。 */
+.chat-plugin-quickbar-preview-table-wrap .data-table-auto {
+  max-height: 200px;
+  overflow: auto;
 }
 
-.chat-plugin-quickbar-preview-table th,
-.chat-plugin-quickbar-preview-table td {
-  padding-top: 6px;
-  padding-bottom: 6px;
-}
-
-/* 行多的时候表头得跟着滚：卡片的表格区只有 200px 高。 */
-.chat-plugin-quickbar-preview-table thead th {
+.chat-plugin-quickbar-preview-table-wrap th {
   position: sticky;
   top: 0;
   z-index: 1;
-  background: var(--color-bg-popup);
-}
-
-/* 说明与动作是一件事（「这些按钮是干什么的」），收进同一块页脚，中间不再夹一条
-   飘在正文下面的灰字。 */
-.chat-plugin-quickbar-preview-foot {
-  display: flex;
-  flex: none;
-  flex-direction: column;
-  gap: 8px;
-  margin-top: 10px;
-  padding-top: 10px;
-  border-top: 1px solid var(--color-line);
-}
-
-.chat-plugin-quickbar-preview-note {
-  margin: 0;
-  color: var(--color-fg-faint);
-  font-size: calc(var(--chat-text-size) - 2px);
-  line-height: 1.5;
 }
 
 .chat-plugin-quickbar-preview-actions {
@@ -6241,97 +6179,24 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
   gap: 6px;
 }
 
-/* 卡片里的主操作压低一档：实心强调块在一张 300px 宽的浮层里是整卡最亮的东西，
-   压过标题与正文，看着像弹了个对话框出来。这里给它一层淡强调底 + 强调色文字，
-   悬停留一点加深，主次仍分得清。选择器带上卡片与动作区两层：共享按钮库里
-   `.arco-btn.arco-btn-primary` 那条规则同权重，写成三层才不会靠源码顺序决胜。 */
-.chat-plugin-quickbar-preview-content
-  .chat-plugin-quickbar-preview-actions
-  .mica-arco-action-accent {
-  border-color: transparent;
-  background: var(--color-accent-subtle);
-  color: var(--color-accent);
-}
-
-.chat-plugin-quickbar-preview-content
-  .chat-plugin-quickbar-preview-actions
-  .mica-arco-action-accent:hover:not(:disabled) {
-  background: var(--color-accent-region);
-  color: var(--color-accent-hover);
-}
-
-/* 菜单：这一排紧贴输入框，往下开会压住输入框，所以整组向上开（FloatingMenu 的
-   placement=above）。子项之间留 1px，选中态用一层亮底而不是描边。 */
 .chat-plugin-quickbar-menu {
-  display: flex;
   min-width: 176px;
-  flex-direction: column;
-  gap: 1px;
+  max-height: min(420px, 60dvh);
+  overflow-y: auto;
 }
 
-.chat-plugin-quickbar-menu .plugin-menu-item {
-  display: flex;
-  height: 28px;
-  align-items: center;
-  gap: 8px;
-  padding: 0 8px;
-  font: inherit;
-  font-size: 12.5px;
-  text-align: left;
-}
-
-/* 动态菜单是一张表（项目 / 端 / 分支这类几列并列的事实）：直接用面板那份 chat-plugin-table，
-   这里只收敛浮层里放不下的尺寸。左右内边距与下面的 .plugin-menu-item 对齐到同一根竖线——
-   一个菜单里出现两种缩进，看起来就像两张不同的组件拼起来的。 */
 .chat-plugin-quickbar-table {
-  /* 内容不多就一行，但两列并排时给足宽度：列挤在一起时项目名与分支会互相推挤换行，
-     比整块浮层宽一点更难看。 */
-  min-width: 340px;
-  max-width: 620px;
-  /* 浮层里不滚：横向滚动条在三行高的菜单里比截断更难用 */
-  overflow: hidden;
+  width: max-content;
+  min-width: min(340px, calc(100vw - 32px));
+  max-width: min(620px, calc(100vw - 32px));
 }
 
-.chat-plugin-table.is-compact th,
-.chat-plugin-table.is-compact td {
-  padding-right: 12px;
-  padding-left: 12px;
-}
-
-.chat-plugin-table.is-compact th {
-  padding-top: 6px;
-  padding-bottom: 7px;
-  color: var(--color-fg-dim);
-  font-size: 11.5px;
-  letter-spacing: 0.04em;
-}
-
-.chat-plugin-table.is-compact td {
-  max-width: 300px;
-  padding-top: 8px;
-  padding-bottom: 8px;
-  font-size: 13px;
-  line-height: 1.4;
-  vertical-align: middle;
-}
-
-/* 第一列是名字（mis / sass），给它一个上限，剩下的宽度让给分支这类长文本 */
-.chat-plugin-table.is-compact td:first-child {
-  max-width: 170px;
-}
-
-.chat-plugin-table tbody tr[role='menuitem'] {
+.chat-plugin-quickbar-table [role='menuitem'] {
   cursor: pointer;
 }
 
-.chat-plugin-table tbody tr[role='menuitem']:hover td,
-.chat-plugin-table tbody tr[role='menuitem']:focus-visible td {
-  background: var(--color-overlay-strong);
-  color: var(--color-fg-max);
-}
-
-.chat-plugin-table tbody tr[role='menuitem']:focus-visible {
-  outline: none;
+.chat-plugin-quickbar-table .chat-plugin-cell {
+  max-width: 240px;
 }
 
 .plugin-menu-hint {
@@ -6719,94 +6584,20 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
   margin-right: auto;
 }
 
-/* 一张清单表：列由插件声明，宿主只负责对齐与边界。
-   - 表头是「列名」，不是另一行数据：字号小一档、颜色退一档，不参与行悬停；
-   - 只有声明 `grow` 的那一列吃剩余宽度，其余按内容宽，地址/名称才不会把状态列挤成两字换行；
-   - 操作列贴右：按钮的字数不一样（编辑 / 确认删除），右对齐时它们的右边缘才是齐的。 */
 .chat-plugin-table-wrap {
   min-width: 0;
   padding: 4px 16px 12px;
-  overflow-x: auto;
 }
 
-.chat-plugin-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 12px;
-  text-align: left;
-  table-layout: auto;
-}
-
-.chat-plugin-table th {
-  padding: 6px 8px;
-  color: var(--color-fg-faint);
-  font-weight: 500;
-  font-size: 11px;
-  /* 与共享的 .data-table 表头同一套排印：小一号、微字距，读起来是「列名」而不是一行数据。 */
-  letter-spacing: 0.04em;
-  white-space: nowrap;
-}
-
-.chat-plugin-table td {
-  padding: 7px 8px;
-  border-top: 1px solid var(--line-soft);
-  vertical-align: middle;
-  white-space: nowrap;
-}
-
-.chat-plugin-table th:first-child,
-.chat-plugin-table td:first-child {
-  padding-left: 0;
-}
-
-.chat-plugin-table th:last-child,
-.chat-plugin-table td:last-child {
-  padding-right: 0;
-}
-
-.chat-plugin-table .is-grow {
+.chat-plugin-table-wrap .is-grow {
   width: 100%;
   max-width: 0;
 }
 
-/* 勾选列是「是/否」的一格状态：表头与勾选框同一条中轴、居中摆放；`width` 只是下限，
-   表头文字更长时列会跟着变宽，但两边仍然对齐。76px 是「添加到会话」这类五字表头的
-   一行宽，再窄它就得折成两行、把表头撑高。 */
-.chat-plugin-table .is-check {
-  width: 76px;
-  text-align: center;
-}
-
-/* 一格勾选框没有文字垫着，只有 Arco 默认那圈 `--color-fill-3` 的描边：在面板底色上
-   淡到看不出勾没勾（分隔线那档 10%~16% 的黑也一样淡）。用次要文字的灰，勾选态仍是
-   模板的强调色。 */
-.chat-plugin-table .is-check .arco-checkbox-mask {
-  border-color: var(--color-fg-faint);
-}
-
-.chat-plugin-table .is-check .arco-checkbox:hover .arco-checkbox-mask {
-  border-color: var(--color-fg-dim);
-}
-
-.chat-plugin-table td.is-grow .chat-plugin-cell,
-.chat-plugin-table td.is-grow .chat-plugin-link {
+.chat-plugin-table-wrap .is-grow :is(.chat-plugin-cell, .chat-plugin-link) {
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.chat-plugin-table .is-actions {
-  padding-left: 12px;
-  text-align: right;
-  white-space: nowrap;
-}
-
-.chat-plugin-table td.is-actions > .ui-button + .ui-button {
-  margin-left: 4px;
-}
-
-.chat-plugin-table tbody tr:hover td {
-  background: var(--color-overlay-subtle);
 }
 
 /* 一格两行：主行是名称/状态，副行是地址/时间。副行永远不抢主行的语气色。 */
@@ -6830,7 +6621,8 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
 /* 格子里的一行字：与「标签 — 值」用同一套语气色，不再发明第三种。 */
 .chat-plugin-cell {
   display: inline-block;
-  max-width: 100%;
+  max-width: min(420px, 100%);
+  white-space: nowrap;
   overflow: hidden;
   color: var(--color-fg);
   text-overflow: ellipsis;
@@ -6854,7 +6646,7 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
 }
 
 .chat-plugin-cell.tone-accent {
-  color: var(--accent);
+  color: var(--color-accent);
 }
 
 /* 空态放在已经在「一块面」里的地方：外框由分区块提供，这里不再套第二层描边。 */

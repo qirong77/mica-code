@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PageFrame } from '../components/PageFrame.js';
-import { Alert, Button, Empty, Tag } from '../components/Ui.js';
+import { DataTable } from '../components/DataTable.js';
+import { Alert, Button, Empty, Segmented, Tag } from '../components/Ui.js';
 import { appIcons } from '../icons.js';
 import {
   clearPerformanceLogs,
@@ -231,49 +232,41 @@ export function PerformancePage() {
       <section className="perf-section">
         <header className="perf-section-head">
           <h2>按功能聚合</h2>
-          <div className="perf-toolbar">
-            {(['cost', 'avg', 'max', 'count'] as SortKey[]).map((key) => (
-              <button
-                key={key}
-                type="button"
-                className={`perf-chip ${sortKey === key ? 'perf-chip-active' : ''}`}
-                onClick={() => setSortKey(key)}
-              >
-                {SORT_LABEL[key]}
-              </button>
-            ))}
-          </div>
+          <Segmented
+            size="compact"
+            ariaLabel="按功能排序"
+            value={sortKey}
+            options={Object.entries(SORT_LABEL).map(([value, label]) => ({ value, label }))}
+            onChange={(value) => setSortKey(value as SortKey)}
+          />
         </header>
         {buckets.length === 0 ? (
           <Empty description="还没有通道耗时数据。" />
         ) : (
-          <table className="perf-table">
-            <thead>
-              <tr>
-                <th>功能</th>
-                <th>调用</th>
-                <th>平均</th>
-                <th>最慢</th>
-                <th>慢调用</th>
-                <th>失败</th>
-              </tr>
-            </thead>
-            <tbody>
-              {buckets.map((bucket) => (
-                <tr key={`${bucket.scope}:${bucket.event}`}>
-                  <td className="perf-cell-name">
-                    <span className="perf-scope">{bucket.scope}</span>
-                    <span className="perf-event">{bucket.event}</span>
-                  </td>
-                  <td>{bucket.count}</td>
-                  <td className={bucket.avgMs >= 300 ? 'perf-slow' : undefined}>{bucket.avgMs}ms</td>
-                  <td className={bucket.maxMs >= 1000 ? 'perf-slow' : undefined}>{bucket.maxMs}ms</td>
-                  <td>{bucket.slow || ''}</td>
-                  <td className={bucket.fails ? 'perf-slow' : undefined}>{bucket.fails || ''}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <DataTable
+            ariaLabel="按功能聚合"
+            rows={buckets}
+            rowKey={(bucket) => `${bucket.scope}:${bucket.event}`}
+            columns={[
+              { key: 'name', label: '功能', width: '34%' },
+              { key: 'count', label: '调用', align: 'right', width: '12%' },
+              { key: 'avg', label: '平均', align: 'right', width: '15%' },
+              { key: 'max', label: '最慢', align: 'right', width: '15%' },
+              { key: 'slow', label: '慢调用', align: 'right', width: '13%', narrow: 'secondary' },
+              { key: 'fails', label: '失败', align: 'right', width: '11%', narrow: 'tertiary' },
+            ]}
+            renderCells={(bucket) => [
+              <span key="name" className="perf-cell-name">
+                <span className="perf-scope">{bucket.scope}</span>
+                <span className="perf-event">{bucket.event}</span>
+              </span>,
+              bucket.count,
+              <span key="avg" className={bucket.avgMs >= 300 ? 'perf-slow' : undefined}>{bucket.avgMs}ms</span>,
+              <span key="max" className={bucket.maxMs >= 1000 ? 'perf-slow' : undefined}>{bucket.maxMs}ms</span>,
+              bucket.slow || '—',
+              <span key="fails" className={bucket.fails ? 'perf-slow' : undefined}>{bucket.fails || '—'}</span>,
+            ]}
+          />
         )}
       </section>
 
@@ -282,18 +275,17 @@ export function PerformancePage() {
       <section className="perf-section">
         <header className="perf-section-head">
           <h2>最近事件</h2>
-          <div className="perf-toolbar">
-            {(['all', 'error', 'warn'] as const).map((key) => (
-              <button
-                key={key}
-                type="button"
-                className={`perf-chip ${levelFilter === key ? 'perf-chip-active' : ''}`}
-                onClick={() => setLevelFilter(key)}
-              >
-                {key === 'all' ? '全部' : key === 'error' ? '错误' : '警告'}
-              </button>
-            ))}
-          </div>
+          <Segmented
+            size="compact"
+            ariaLabel="事件级别"
+            value={levelFilter}
+            options={[
+              { value: 'all', label: '全部' },
+              { value: 'error', label: '错误' },
+              { value: 'warn', label: '警告' },
+            ]}
+            onChange={(value) => setLevelFilter(value as typeof levelFilter)}
+          />
         </header>
         {events.length === 0 ? (
           <Empty description="没有匹配的事件。" />

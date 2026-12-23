@@ -2065,19 +2065,6 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
     font-size: var(--text-body);
   }
 
-  .conversation-empty {
-    display: grid;
-    justify-items: center;
-    gap: 4px;
-    padding: 56px 0;
-    color: var(--text-faint);
-    font-size: 12.5px;
-  }
-
-  .conversation-empty p {
-    margin: 0;
-  }
-
   /* 窄容器（桌面弹窗 / 分屏）：撤掉体积列，把宽度还给正文。 */
   @container session-detail (max-width: 720px) {
     .conversation-row-head {
@@ -2820,6 +2807,7 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
 
   .session-tab {
     position: relative;
+    height: auto;
     flex: 0 0 auto;
     padding: 11px 0;
     border: 0;
@@ -3007,19 +2995,6 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
     .conversation-turn-stats {
       max-width: 36%;
     }
-  }
-
-  .ui-link-button {
-    border: 0;
-    background: transparent;
-    color: var(--blue);
-    font-size: 12.5px;
-    cursor: pointer;
-    padding: 2px 4px;
-  }
-
-  .ui-link-button:hover {
-    text-decoration: underline;
   }
 
   .conversation-page-more {
@@ -3228,50 +3203,6 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
     color: var(--text-faint);
     font-family: var(--font-mono);
     font-size: 11px;
-  }
-
-  .context-table {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: var(--text-label);
-  }
-
-  .context-table th {
-    padding: 0 0 6px;
-    color: var(--text-faint);
-    font-weight: 500;
-    text-align: left;
-  }
-
-  .context-table th.is-num,
-  .context-table td.is-num {
-    text-align: right;
-  }
-
-  .context-table td {
-    padding: 7px 0;
-    border-top: 1px solid var(--line-soft);
-    color: var(--text);
-    vertical-align: middle;
-  }
-
-  .context-table td.is-num {
-    padding-right: 12px;
-    font-family: var(--font-mono);
-    font-size: 11.5px;
-    font-variant-numeric: tabular-nums;
-  }
-
-  .context-table td.is-num.muted-text {
-    color: var(--text-faint);
-  }
-
-  .context-table th:first-child {
-    width: 46%;
-  }
-
-  .context-table th:nth-child(3) {
-    width: 18%;
   }
 
   .context-estimate > summary {
@@ -4186,12 +4117,6 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
 
   .plugin-catalog-tabs {
     padding: 0;
-  }
-
-  .plugin-tab-count {
-    margin-left: 3px;
-    color: var(--text-faint);
-    font-size: var(--text-aux);
   }
 
   .plugin-catalog-summary {
@@ -5133,32 +5058,6 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
     font-size: var(--text-micro);
   }
 
-  .perf-toolbar {
-    display: flex;
-    gap: 6px;
-  }
-
-  .perf-chip {
-    padding: 2px 8px;
-    border: 1px solid var(--line);
-    border-radius: 999px;
-    background: transparent;
-    color: var(--text-soft);
-    font-size: var(--text-micro);
-    cursor: pointer;
-  }
-
-  .perf-chip:hover {
-    border-color: var(--line-strong);
-    color: var(--text);
-  }
-
-  .perf-chip-active {
-    border-color: var(--accent);
-    background: var(--accent);
-    color: var(--accent-contrast);
-  }
-
   /* 自动刷新是个开关：圆点表示当前是否在自动拉数据，标签保持稳定（不写「开/关」） */
   .perf-auto-dot {
     display: block;
@@ -5215,32 +5114,9 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
     font-size: var(--text-micro);
   }
 
-  .perf-table {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: var(--text-aux);
-  }
-
-  .perf-table th {
-    padding: 6px 8px;
-    border-bottom: 1px solid var(--line);
-    color: var(--text-faint);
-    font-size: var(--text-micro);
-    font-weight: 500;
-    letter-spacing: 0.04em;
-    text-align: left;
-    text-transform: uppercase;
-  }
-
-  .perf-table td {
-    padding: 5px 8px;
-    border-bottom: 1px solid var(--line-soft);
-    color: var(--text-soft);
-    font-family: var(--font-mono);
-  }
-
   .perf-cell-name {
     display: flex;
+    flex-wrap: wrap;
     gap: 6px;
     align-items: baseline;
   }
@@ -5743,7 +5619,7 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
   }
 }
 
-.capability-tab-count {
+.session-tab-count {
   margin-left: 6px;
   color: var(--text-faint);
   font-family: var(--font-mono);
@@ -6395,100 +6271,5 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
   color: var(--text-faint);
   font-size: var(--text-micro);
   line-height: 1.5;
-}
-
-/* 数据表：统计页（By source / By session）与会话详情共用的那一份形态。
-     只提供骨架——表头、列宽、行分隔、翻页；单元格内容由调用方渲染，所以同一个组件
-     能画进度条、按钮或纯文本，而边框与行高在整页保持一致。
-     窄容器里不横向滚动：先把次要列退场（见下面的 @container），而不是让整张表左右滑。 */
-.data-table-scope {
-  container-type: inline-size;
-}
-
-/* 排序入口就是表头本身：只有声明显式 `sortable` 的列才可点，其余列不假装能点。 */
-.data-table-sort {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-  letter-spacing: inherit;
-  text-transform: inherit;
-  cursor: pointer;
-  transition: color 120ms ease;
-}
-
-.data-table-sort:hover {
-  color: var(--text-soft);
-}
-
-.data-table-sort.is-active {
-  color: var(--text);
-}
-
-.data-table-arrow {
-  font-size: 8px;
-  line-height: 1;
-}
-
-.data-table-label-narrow {
-  display: none;
-}
-
-.data-table-empty {
-  padding: 14px 0 2px;
-  color: var(--text-faint);
-  font-size: var(--text-micro);
-}
-
-.data-table-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-top: 8px;
-  padding-top: 8px;
-  border-top: 1px solid var(--line-soft);
-  color: var(--text-faint);
-  font-size: var(--text-micro);
-  font-variant-numeric: tabular-nums;
-}
-
-.data-table-pager {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.data-table-page {
-  min-width: 44px;
-  text-align: center;
-  color: var(--text-soft);
-  font-variant-numeric: tabular-nums;
-}
-
-/* 列退场按**卡片自己的宽度**判断，不看视口：同一张表在弹窗里和整页里都成立。 */
-@container (max-width: 720px) {
-  .data-table-cell.is-narrow-secondary {
-    display: none;
-  }
-
-  .data-table-label-wide {
-    display: none;
-  }
-
-  .data-table-label-narrow {
-    display: inline;
-  }
-}
-
-@container (max-width: 540px) {
-  .data-table-cell.is-narrow-tertiary {
-    display: none;
-  }
 }
 }

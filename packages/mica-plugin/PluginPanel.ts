@@ -1517,7 +1517,9 @@ function shortcutPreviewOf(value: unknown): PluginPanelShortcutPreview | undefin
       return columns.map((_, index) => cells[index] ?? { text: '' });
     })
     .filter((row): row is PluginPanelDialogCell[] => row !== null);
-  const note = text(raw.note, 400);
+  // 纯链接预览的完整地址供二次悬停查看，与表格链接使用相同长度上限。
+  const linkNote = typeof raw.note === 'string' && /^https?:\/\/\S+$/i.test(raw.note.trim());
+  const note = text(raw.note, linkNote ? MAX_CELL_LINK : 400);
   if (!body && !markdown && rows.length === 0 && !note && !actions) return undefined;
   return {
     title,

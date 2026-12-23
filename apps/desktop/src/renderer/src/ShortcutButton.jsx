@@ -1,21 +1,27 @@
+import { forwardRef } from 'react'
 import { ArcoAction, PluginIcon } from '@mica-config-ui/web'
 import { quickbarButtonLook } from './plugin-panels'
 
-export function ShortcutButton({
-  shortcut,
-  panelLabel = '',
-  active = false,
-  loading = false,
-  hasMenu = Boolean(shortcut?.items || shortcut?.menu),
-  badge,
-  title,
-  className = '',
-  ...props
-}) {
+// Arco Trigger 通过 forwardRef 识别真正的定位节点；只有 React 19 的 ref prop 不够。
+export const ShortcutButton = forwardRef(function ShortcutButton(
+  {
+    shortcut,
+    panelLabel = '',
+    active = false,
+    loading = false,
+    hasMenu = Boolean(shortcut?.items || shortcut?.menu),
+    badge,
+    title,
+    className = '',
+    ...props
+  },
+  ref
+) {
   const look = quickbarButtonLook(shortcut, { active, busy: loading, panelLabel })
 
   return (
     <ArcoAction
+      ref={ref}
       type="button"
       tone={look.tone}
       iconOnly={look.iconOnly}
@@ -38,4 +44,4 @@ export function ShortcutButton({
       )}
     </ArcoAction>
   )
-}
+})

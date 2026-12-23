@@ -16,7 +16,14 @@ import { browserButtonTitle, browserCountBadge, browserMenuRows } from './browse
  *
  * 窗口的开关仍然走 `browser-control` 的同一套接口；这里只决定「点的是哪一扇」。
  */
-export function BrowserWindowsButton({ browsers = [], flashes = {}, onToggle, onClose, onCreate, disabled = false }) {
+export function BrowserWindowsButton({
+  browsers = [],
+  flashes = {},
+  onToggle,
+  onClose,
+  onCreate,
+  disabled = false
+}) {
   const [open, setOpen] = useState(false)
   const rows = browserMenuRows(browsers)
   const badge = browserCountBadge(browsers)
@@ -33,7 +40,6 @@ export function BrowserWindowsButton({ browsers = [], flashes = {}, onToggle, on
       // 有窗口时按钮里多一个数字，`iconOnly` 就不成立（纯图标才会让适配层按图标居中）。
       iconOnly={!badge}
       type="button"
-      title={title}
       aria-label={title}
       aria-pressed={visible}
       aria-expanded={open}
@@ -58,7 +64,9 @@ export function BrowserWindowsButton({ browsers = [], flashes = {}, onToggle, on
         }
       />
       {badge ? (
-        <span className="text-[10px] font-medium leading-none tabular-nums text-fg-muted">{badge}</span>
+        <span className="text-[10px] font-medium leading-none tabular-nums text-fg-muted">
+          {badge}
+        </span>
       ) : null}
     </ArcoAction>
   )
@@ -116,11 +124,7 @@ export function BrowserWindowsButton({ browsers = [], flashes = {}, onToggle, on
       // 窗口列表是菜单而不是 tooltip：不要那个指回按钮的小箭头，离按钮也留近一点。
       triggerProps={{
         showArrow: false,
-        mouseEnterDelay: 140,
-        mouseLeaveDelay: 160,
-        popupHoverStay: true,
-        mouseLeaveToClose: true,
-        escToClose: true,
+        onClickOutside: () => setOpen(false),
         popupAlign: { bottom: 6 }
       }}
       getPopupContainer={() => document.body}

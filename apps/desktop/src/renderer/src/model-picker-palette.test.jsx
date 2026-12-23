@@ -53,6 +53,10 @@ describe('model picker', () => {
 
   test('搜索在面板里，键盘可以直接选', () => {
     expect(source).toContain('搜索模型…')
+    expect(source).toMatch(/<Input\s+ref=\{searchRef\}/)
+    expect(source).toContain('onChange={setQuery}')
+    expect(source).toContain('composer-model-panel mica-picker-surface')
+    expect(source).not.toMatch(/<(?:input|button)\b/)
     expect(source).toContain('ArrowDown')
     expect(source).toContain("event.key === 'Enter'")
     expect(source).toContain("event.key === 'Escape'")

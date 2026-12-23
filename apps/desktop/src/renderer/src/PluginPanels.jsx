@@ -9,6 +9,7 @@ import {
   CircleStop,
   CircleX,
   ExternalLink,
+  Link2,
   Loader2,
   PanelRight,
   Pause,
@@ -31,8 +32,11 @@ import {
   Checkbox,
   CollapsiblePanel,
   ConfigSwitch,
+  DataTable,
   Empty,
   Input,
+  MenuItem,
+  MenuList,
   SecretInput,
   Segmented,
   SelectMenu,
@@ -44,7 +48,6 @@ import { ModalShell } from './chat-modal'
 import Collapse from './Collapse'
 import '../assets/plugin-cards.css'
 import '../assets/plan-side.css'
-import { FloatingMenu } from './FloatingMenu'
 import { ShortcutButton } from './ShortcutButton'
 import { usePaneWidth } from './hooks'
 import { notify } from './notify'
@@ -86,8 +89,6 @@ import {
   usePluginPanels
 } from './plugin-panels'
 
-/** 鼠标从按钮上滑过不算「要看这一组」：停一下才展开，划过整排不会连开好几个菜单。 */
-const HOVER_DELAY_MS = 140
 /**
  * 挂载后台预热一次视图。
  *
@@ -135,24 +136,23 @@ const CARD_BUTTON_VARIANTS = {
   danger: 'danger-ghost'
 }
 
-export const PREVIEW_HOVER_DELAY_MS = 180
-/** 指针离开按钮后多久收起悬停卡片：够从按钮挪进卡片，又不至于让卡片一直挂着。 */
-const PREVIEW_LEAVE_GRACE_MS = 160
-
 function previewActionId(action) {
   if (typeof action?.action === 'string' && action.action.trim()) return action.action.trim()
   if (typeof action?.id === 'string' && action.id.trim()) return action.id.trim()
   return ''
 }
 
-export function QuickbarPreview({
-  preview,
-  anchor,
-  onClose,
-  onRun,
-  onPointerEnter,
-  onPointerLeave
-}) {
+// 只收起整行 HTTP(S) 地址。普通说明（包括内含链接的句子）原样保留。
+function previewHost(value) {
+  if (!/^https?:\/\/\S+$/i.test(value)) return null
+  try {
+    return new URL(value).host
+  } catch {
+    return null
+  }
+}
+
+export function QuickbarPreviewContent({ preview, onClose, onRun }) {
   const markdown = typeof preview?.markdown === 'string' ? preview.markdown : ''
   const text = typeof preview?.text === 'string' ? preview.text : ''
   const columns = Array.isArray(preview?.columns) ? preview.columns : []
@@ -161,56 +161,42 @@ export function QuickbarPreview({
     ? preview.actions.filter((action) => previewActionId(action) && action?.label)
     : []
 
-  useEffect(() => {
-    const close = (event) => {
-      if (event.target?.closest?.('.chat-plugin-quickbar-group, .chat-plugin-quickbar-preview'))
-        return
-      onClose()
+  // 纯文字交给 Popover 原生内容区。没有说明时，正文和备注可能是同一个地址。
+  const note = preview.note !== text ? preview.note : null
+  if (!markdown && !rows.length && !actions.length && !preview.subtitle) {
+    const url = preview.note || text
+    const host = previewHost(url)
+    if (host) {
+      return (
+        <div className="chat-plugin-quickbar-preview-text">
+          {text && text !== url && <span>{text}</span>}
+          <span className="chat-plugin-quickbar-preview-site" tabIndex={0}>
+            <Link2 size={14} aria-hidden="true" />
+            <bdi className="chat-plugin-quickbar-host" aria-hidden="true">
+              {host}
+            </bdi>
+            <bdi className="chat-plugin-quickbar-url" dir="ltr">
+              {url}
+            </bdi>
+          </span>
+        </div>
+      )
     }
-    const keydown = (event) => {
-      if (event.key === 'Escape') onClose()
-    }
-    const focus = (event) => {
-      if (event.target?.closest?.('.chat-plugin-quickbar-group, .chat-plugin-quickbar-preview'))
-        return
-      onClose()
-    }
-    const viewport = (event) => {
-      if (event.target?.closest?.('.chat-plugin-quickbar-preview')) return
-      onClose()
-    }
-    window.addEventListener('pointerdown', close)
-    window.addEventListener('keydown', keydown)
-    window.addEventListener('focusin', focus)
-    window.addEventListener('resize', viewport)
-    window.addEventListener('scroll', viewport, true)
-    return () => {
-      window.removeEventListener('pointerdown', close)
-      window.removeEventListener('keydown', keydown)
-      window.removeEventListener('focusin', focus)
-      window.removeEventListener('resize', viewport)
-      window.removeEventListener('scroll', viewport, true)
-    }
-  }, [onClose])
+    return (
+      <div className="chat-plugin-quickbar-preview-text">
+        {text}
+        {note && <span className="chat-plugin-quickbar-preview-note">{note}</span>}
+      </div>
+    )
+  }
 
-  const content = (
+  return (
     <div
       className="chat-plugin-quickbar-preview-content"
-      role="dialog"
-      aria-label={preview?.title || '快捷按钮预览'}
       onPointerDown={(event) => event.stopPropagation()}
-      onPointerEnter={onPointerEnter}
-      onPointerLeave={onPointerLeave}
     >
-      {(preview?.title || preview?.subtitle) && (
-        <header className="chat-plugin-quickbar-preview-head">
-          {preview.title && (
-            <strong className="chat-plugin-quickbar-preview-title">{preview.title}</strong>
-          )}
-          {preview.subtitle && (
-            <span className="chat-plugin-quickbar-preview-subtitle">{preview.subtitle}</span>
-          )}
-        </header>
+      {preview.subtitle && (
+        <span className="chat-plugin-quickbar-preview-note">{preview.subtitle}</span>
       )}
       {(markdown || text) && (
         <div className="chat-plugin-quickbar-preview-body">
@@ -219,91 +205,63 @@ export function QuickbarPreview({
       )}
       {columns.length > 0 && rows.length > 0 && (
         <div className="chat-plugin-quickbar-preview-table-wrap">
-          <table className="chat-plugin-table is-compact chat-plugin-quickbar-preview-table">
-            <thead>
-              <tr>
-                {columns.map((column) => (
-                  <th key={column}>{column}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((row, rowIndex) => (
-                <tr key={rowIndex}>
-                  {row.map((cell, cellIndex) => (
-                    <td key={cellIndex} className={cell?.tone ? `tone-${cell.tone}` : undefined}>
-                      <span title={cell?.text || ''}>{cell?.text || ''}</span>
-                    </td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <PluginValueTable columns={columns} rows={rows} title={preview.title || '快捷按钮预览'} />
         </div>
       )}
-      {(preview?.note || actions.length > 0) && (
-        /* 说明和动作是同一件事（「这几个按钮是干什么的」），收在一块页脚里：中间不再夹
-           一条飘在正文下面的灰字，页脚也只有一条分隔线。 */
-        <footer className="chat-plugin-quickbar-preview-foot">
-          {preview?.note && <p className="chat-plugin-quickbar-preview-note">{preview.note}</p>}
-          {actions.length > 0 && (
-            <div
-              className="chat-plugin-quickbar-preview-actions"
-              role="group"
-              aria-label="预览操作"
+      {note && <span className="chat-plugin-quickbar-preview-note">{note}</span>}
+      {actions.length > 0 && (
+        <div className="chat-plugin-quickbar-preview-actions" role="group" aria-label="预览操作">
+          {actions.map((action) => (
+            <ArcoAction
+              key={`${previewActionId(action)}:${action.key || ''}`}
+              appearance={action.tone === 'primary' ? 'primary' : 'text'}
+              tone={
+                action.tone === 'danger'
+                  ? 'danger'
+                  : action.tone === 'primary'
+                    ? 'accent'
+                    : undefined
+              }
+              onClick={() => {
+                onClose()
+                onRun(action)
+              }}
             >
-              {actions.map((action) => (
-                <ArcoAction
-                  key={`${previewActionId(action)}:${action.key || ''}`}
-                  /* 次要动作是文字按钮：整卡只有一颗带底色的主操作，其余按钮各带一层
-                     灰底时，页脚会变成一排一样重的方块，谁是真的下一步看不出来。 */
-                  appearance={action.tone === 'primary' ? 'primary' : 'text'}
-                  tone={
-                    action.tone === 'danger'
-                      ? 'danger'
-                      : action.tone === 'primary'
-                        ? 'accent'
-                        : undefined
-                  }
-                  onClick={() => {
-                    onClose()
-                    onRun(action)
-                  }}
-                >
-                  {action.label}
-                </ArcoAction>
-              ))}
-            </div>
-          )}
-        </footer>
+              {action.label}
+            </ArcoAction>
+          ))}
+        </div>
       )}
     </div>
   )
+}
 
-  return createPortal(
-    <ArcoPopover
-      className="chat-plugin-quickbar-preview"
-      content={content}
-      popupVisible
-      trigger={[]}
-      position="tl"
-      getPopupContainer={() => document.body}
-      style={{ maxWidth: 'min(400px, calc(100vw - 16px))', zIndex: 10000 }}
-      triggerProps={{ showArrow: false, popupAlign: { top: 8, bottom: 8 } }}
-    >
-      <span
-        aria-hidden="true"
-        style={{
-          position: 'fixed',
-          pointerEvents: 'none',
-          left: anchor.left,
-          top: anchor.top,
-          width: anchor.right - anchor.left,
-          height: anchor.bottom - anchor.top
-        }}
-      />
-    </ArcoPopover>,
-    document.body
+function QuickbarMenu({ shortcut, menu, onRun, onRetry, onClose }) {
+  const items = shortcut.items ? quickbarMenuItems(shortcut) : []
+  const table = menu?.table
+  const empty = !items.length && !table?.rows?.length
+  return (
+    <MenuList className="chat-plugin-quickbar-menu" aria-label={shortcut.label} onClose={onClose}>
+      {empty &&
+        (shortcut.menu && !menu?.ready ? (
+          <span className="plugin-menu-skeleton" aria-hidden="true">
+            <span className="plugin-menu-skeleton-row" />
+            <span className="plugin-menu-skeleton-row is-short" />
+          </span>
+        ) : (
+          <span className="plugin-menu-loading">
+            {menu?.note || '暂时没有可选项'}
+            {menu?.failed && <ArcoAction onClick={onRetry}>重试</ArcoAction>}
+          </span>
+        ))}
+      {table?.rows?.length > 0 && <QuickbarMenuTable table={table} onRun={onRun} />}
+      {items.map((item) => (
+        <MenuItem key={`${item.label}:${item.action || item.section}`} onClick={() => onRun(item)}>
+          <span className="mica-menu-label">{item.label}</span>
+          {item.detail && <span className="plugin-menu-hint">{item.detail}</span>}
+        </MenuItem>
+      ))}
+    </MenuList>
   )
 }
 
@@ -463,11 +421,8 @@ export function PluginQuickBar({
   const [pending, setPending] = useState('')
   // 动作可以回一句话（「先添加频道」这类）：显示在按钮旁边，几秒后自己消失。
   const [feedback, setFeedback] = useState('')
-  const [openMenu, setOpenMenu] = useState('')
-  const [previewState, setPreviewState] = useState(null)
-  const previewCloseTimer = useRef(0)
-  // 子项菜单的落点按触发按钮的矩形现算（菜单本体是共享的 FloatingMenu，自己会收敛视口）。
-  const [menuPos, setMenuPos] = useState(null)
+  // 同时只开一层。旧按钮延迟发出的关闭事件不能关掉隔壁刚打开的预览。
+  const [popup, setPopup] = useState(null)
   // 动态菜单要问插件要条目（分支是会话事实，清单里写不出来）。条目在页面层按会话缓存
   // （`plugin-panels.js` 的 menuCache），换页签、重挂载都直接命中。
   const [menuViews, setMenuViews] = useState({})
@@ -486,7 +441,10 @@ export function PluginQuickBar({
   const impressions = useRef(new Set())
   const context = panelViewContext(nodeId, sessionId, cwd, role)
   // 身份对象还区分 A → B → A：第一次 A 的请求不能回填第二次 A。
-  const scope = useMemo(() => ({ active: true, pending: '', inflight: new Map() }), [context])
+  const scope = useMemo(
+    () => ({ context, active: true, pending: '', inflight: new Map() }),
+    [context]
+  )
   const contextRef = useRef(scope)
   contextRef.current = scope
   inflight.current = scope.inflight
@@ -509,43 +467,41 @@ export function PluginQuickBar({
       scope.active = false
     }
   }, [scope])
-  const hoverTimer = useRef(0)
   useEffect(() => {
     if (!feedback) return undefined
     const timer = setTimeout(() => setFeedback(''), 4000)
     return () => clearTimeout(timer)
   }, [feedback])
   useEffect(() => {
-    if (!openMenu) return undefined
-    // FloatingMenu 自己处理点外部与 Esc；这里只补「滚动/缩放时落点就失效了」。
-    const onViewport = (event) => {
-      if (!event.target?.closest?.('.chat-plugin-quickbar-menu')) setOpenMenu('')
+    if (!popup) return undefined
+    const dismiss = () => setPopup(null)
+    // 对话滚动区不是快捷栏的祖先，Arco 的 containerScrollToClose 监听不到它。
+    const onOutside = (event) => {
+      if (
+        !event.target?.closest?.(
+          '.chat-plugin-quickbar-group, .chat-plugin-quickbar-preview, .chat-plugin-quickbar-menu'
+        )
+      )
+        dismiss()
     }
-    window.addEventListener('resize', onViewport)
-    window.addEventListener('scroll', onViewport, true)
+    window.addEventListener('resize', dismiss)
+    window.addEventListener('scroll', onOutside, true)
+    window.addEventListener('focusin', onOutside)
     return () => {
-      window.removeEventListener('resize', onViewport)
-      window.removeEventListener('scroll', onViewport, true)
+      window.removeEventListener('resize', dismiss)
+      window.removeEventListener('scroll', onOutside, true)
+      window.removeEventListener('focusin', onOutside)
     }
-  }, [openMenu])
+  }, [popup])
   const items = useMemo(
     () => pluginQuickbarItems(panels, runtimeShortcuts),
     [panels, runtimeShortcuts]
   )
 
-  const clearHover = useCallback(() => {
-    if (!hoverTimer.current) return
-    clearTimeout(hoverTimer.current)
-    hoverTimer.current = 0
-  }, [])
-  useEffect(() => clearHover, [clearHover])
-  // 收起卡片的定时器同样不能活过卸载：会话一关，它还会对着已卸掉的组件 setState。
-  useEffect(() => () => clearTimeout(previewCloseTimer.current), [])
-
   // 同一插件的菜单和状态共用一次视图请求。上下文包含会话与目录，旧请求不能回填新会话。
   const loadView = useCallback(
     async (panel) => {
-      const requestKey = `${context}\u0000${panel.id}`
+      const requestKey = `${scope.context}\u0000${panel.id}`
       if (!canReadPanel(panel)) return null
       if (scope.inflight.has(requestKey)) return scope.inflight.get(requestKey)
       const request = (async () => {
@@ -628,7 +584,7 @@ export function PluginQuickBar({
         scope.inflight.delete(requestKey)
       }
     },
-    [context, cwd, nodeId, sessionId, scope, isCurrent, canReadPanel]
+    [context, cwd, nodeId, role, sessionId, scope, isCurrent, canReadPanel]
   )
 
   const loadMenu = useCallback(
@@ -660,10 +616,8 @@ export function PluginQuickBar({
   )
 
   useEffect(() => {
-    clearHover()
     setMenuViews({})
-    setOpenMenu('')
-    setPreviewState(null)
+    setPopup(null)
     setShortcutViews({})
     setStatusBars({})
     setRuntimeShortcuts({})
@@ -672,7 +626,7 @@ export function PluginQuickBar({
     setTagViews(null)
     setPending('')
     setFeedback('')
-  }, [context, clearHover])
+  }, [context])
 
   useEffect(() => {
     // 每个会话的 ChatView 都挂着这一排按钮（`chat-cache` 保留最近几个实例），
@@ -845,8 +799,11 @@ export function PluginQuickBar({
     const requested = new URLSearchParams(globalThis.location?.search).get('panel')
     const selected = plans.find(({ panel }) => panel.id === requested) || plans[0]
     openedPlan.current = scope
-    if (!openPlugin && (requested === selected.panel.id ||
-        (selected.plan.defaultOpen !== false && window.innerWidth >= 1000))) {
+    if (
+      !openPlugin &&
+      (requested === selected.panel.id ||
+        (selected.plan.defaultOpen !== false && window.innerWidth >= 1000))
+    ) {
       onTogglePanel(selected.panel.id, '')
     }
   }, [visible, scope, plans, openPlugin, onTogglePanel])
@@ -909,106 +866,17 @@ export function PluginQuickBar({
     else void runAction(panel, target.action, target.key)
   }
 
-  const showMenu = (rect, panel, shortcut, key) => {
-    // 菜单开在按钮正上方：这一排紧贴输入框，往下开就出屏了。FloatingMenu 会再按视口
-    // 收敛一次，所以这里给一个「大致在按钮上面」的落点就够。
-    if (rect)
-      setMenuPos({
-        x: Math.round(rect.left),
-        y: Math.round(rect.top),
-        width: Math.round(rect.width)
-      })
-    setOpenMenu(key)
-    void loadMenu(panel, shortcut, key)
-  }
-
-  const hoverMenu = (event, panel, shortcut, key) => {
-    const rect = event?.currentTarget?.getBoundingClientRect?.() || null
-    clearHover()
-    hoverTimer.current = window.setTimeout(() => {
-      hoverTimer.current = 0
-      showMenu(rect, panel, shortcut, key)
-    }, HOVER_DELAY_MS)
-  }
-
-  const runShortcut = async (event, panel, shortcut, key) => {
-    clearHover()
-    setPreviewState(null)
-    // `openPage` 不等服务端：它只是打开这个插件自己的整页，页面自己去 `/plugin/<id>/api`
-    // 取数据。走一次动作往返（常驻宿主、云端会话还有租约与落盘）要让用户干等几秒，
-    // 而这条路上服务端根本没有要回答的问题。
-    if (shortcut.openPage) {
-      setOpenMenu('')
-      onOpenPage?.(panel.id)
-      return
+  const runShortcut = (panel, shortcut, key) => {
+    setPopup(null)
+    // 菜单可以与点击动作共存：悬停看菜单，单击仍直接执行插件声明的动作。
+    if (shortcut.openPage) onOpenPage?.(panel.id)
+    else if (shortcut.section) openSection(panel, shortcut.section)
+    else if (shortcut.action) void runAction(panel, shortcut.action, shortcut.key, key)
+    else if (popup?.key !== key || popup.kind !== 'menu') {
+      setPopup({ key, kind: 'menu' })
+      void loadMenu(panel, shortcut, key)
     }
-    // `menu` 说的是悬停看到什么，`section` / `action` 说的是点击做什么：两者共存时点击
-    // 应该真的进面板改配置，而不是停在预览上。
-    if (shortcut.section) {
-      setOpenMenu('')
-      openSection(panel, shortcut.section)
-      return
-    }
-    if (shortcut.action) {
-      // `key` 是「点的是哪一个」：一排运行期按钮共用同一个动作 id，靠它分辨。
-      await runAction(panel, shortcut.action, shortcut.key, key)
-      return
-    }
-    if (openMenu === key) setOpenMenu('')
-    else showMenu(event?.currentTarget?.getBoundingClientRect?.() || null, panel, shortcut, key)
   }
-
-  const showPreview = useCallback(
-    (eventOrRect, panel, shortcut, key, source = 'focus') => {
-      if (!shortcut?.preview) return
-      const rect = eventOrRect?.currentTarget?.getBoundingClientRect?.() || eventOrRect
-      if (!rect) return
-      clearHover()
-      clearTimeout(previewCloseTimer.current)
-      setOpenMenu('')
-      setPreviewState({
-        key,
-        panel,
-        shortcut,
-        source,
-        anchor: {
-          left: Math.round(rect.left),
-          top: Math.round(rect.top),
-          bottom: Math.round(rect.bottom),
-          right: Math.round(rect.right)
-        }
-      })
-    },
-    [clearHover]
-  )
-
-  const hoverPreview = useCallback(
-    (event, panel, shortcut, key) => {
-      if (!shortcut?.preview) return
-      clearHover()
-      const rect = event?.currentTarget?.getBoundingClientRect?.()
-      if (!rect) return
-      hoverTimer.current = window.setTimeout(() => {
-        hoverTimer.current = 0
-        showPreview(rect, panel, shortcut, key, 'hover')
-      }, PREVIEW_HOVER_DELAY_MS)
-    },
-    [clearHover, showPreview]
-  )
-
-  // 悬停打开的卡片跟着鼠标走：离开按钮一小会儿就收起，但这点时间足够把指针移到卡片
-  // 上——移上去就取消收起，于是「瞄一眼」和「认真读并点里面按钮」都不会被打断。
-  // 点击/键盘打开的不受这条规则管，那种卡片本来就该等用户处理完。
-  const schedulePreviewClose = useCallback(() => {
-    if (previewState?.source !== 'hover') return
-    clearTimeout(previewCloseTimer.current)
-    previewCloseTimer.current = window.setTimeout(() => {
-      previewCloseTimer.current = 0
-      setPreviewState(null)
-    }, PREVIEW_LEAVE_GRACE_MS)
-  }, [previewState])
-
-  const cancelPreviewClose = useCallback(() => clearTimeout(previewCloseTimer.current), [])
 
   // 提前返回必须排在所有 hook 之后：视图回来之前这一排是空的，先返回一次再渲染出按钮
   // 会让这次的 hook 数比上一次多（React #310）。只有状态栏没有按钮时也要画——那正是
@@ -1018,20 +886,24 @@ export function PluginQuickBar({
 
   return (
     <>
-      {plans.map(({ panel, plan, key }) => openPlugin !== panel.id && panel.planTrigger !== false && (
-        <ArcoAction
-          key={key}
-          type="button"
-          iconOnly
-          className="chat-context-action plan-side-trigger"
-          aria-label={`展开 ${plan.title} 侧栏`}
-          title={`${plan.title} · ${plan.status || '查看详情'}`}
-          aria-expanded={false}
-          onClick={() => openSection(panel, '')}
-        >
-          <PanelRight size={15} aria-hidden="true" />
-        </ArcoAction>
-      ))}
+      {plans.map(
+        ({ panel, plan, key }) =>
+          openPlugin !== panel.id &&
+          panel.planTrigger !== false && (
+            <ArcoAction
+              key={key}
+              type="button"
+              iconOnly
+              className="chat-context-action plan-side-trigger"
+              aria-label={`展开 ${plan.title} 侧栏`}
+              title={`${plan.title} · ${plan.status || '查看详情'}`}
+              aria-expanded={false}
+              onClick={() => openSection(panel, '')}
+            >
+              <PanelRight size={15} aria-hidden="true" />
+            </ArcoAction>
+          )
+      )}
       {summaryHost &&
         cards.length > 0 &&
         createPortal(
@@ -1107,134 +979,96 @@ export function PluginQuickBar({
         const active =
           Boolean(shortcut.section) && openPlugin === panel.id && focusSection === shortcut.section
         const group = Boolean(shortcut.items || shortcut.menu)
-        // 静态分组（清单直接给 items）不需要等面板视图；动态分组才读插件返回的那一块。
-        const menuItems = shortcut.items ? quickbarMenuItems(shortcut) : []
-        const menuTable = shortcut.menu
-          ? (menuViews[key]?.table ?? { columns: [], rows: [] })
-          : { columns: [], rows: [] }
-        const menuEmpty = menuItems.length === 0 && menuTable.rows.length === 0
+        const { preview } = shortcut
+        const hasPopup = Boolean(preview || group)
+        const opened = popup?.key === key && !disabled && !pending && visible
+        const menu = group && (!preview || (opened && popup.kind === 'menu'))
+        const title =
+          !menu && (shortcut.style?.iconOnly || preview?.title !== shortcut.label)
+            ? preview?.title
+            : undefined
+        const close = () => setPopup((current) => (current?.key === key ? null : current))
+        const button = (
+          <ShortcutButton
+            shortcut={shortcut}
+            panelLabel={panel.label}
+            active={active}
+            loading={pending === key}
+            hasMenu={group}
+            badge={state?.badge}
+            title={state?.disabledReason || (hasPopup ? '' : undefined)}
+            aria-haspopup={menu ? 'menu' : preview?.actions?.length ? 'dialog' : undefined}
+            aria-expanded={hasPopup ? opened : undefined}
+            disabled={Boolean(pending) || disabled}
+            onClick={() => runShortcut(panel, shortcut, key)}
+          />
+        )
         return (
-          <div
-            key={key}
-            className="chat-plugin-quickbar-group"
-            onMouseEnter={
-              !disabled
-                ? (event) => {
-                    // 从隔壁按钮直接挪过来时，别让上一颗按钮的收起定时器把卡片闪掉。
-                    cancelPreviewClose()
-                    if (shortcut.preview) hoverPreview(event, panel, shortcut, key)
-                    else if (group) hoverMenu(event, panel, shortcut, key)
-                  }
-                : undefined
-            }
-            onMouseLeave={() => {
-              clearHover()
-              schedulePreviewClose()
-            }}
-          >
-            <ShortcutButton
-              shortcut={shortcut}
-              panelLabel={panel.label}
-              active={active}
-              loading={pending === key}
-              hasMenu={group}
-              badge={state?.badge}
-              title={state?.disabledReason || undefined}
-              aria-expanded={group ? openMenu === key : undefined}
-              disabled={Boolean(pending) || disabled}
-              onFocus={(event) => showPreview(event, panel, shortcut, key)}
-              onClick={(event) => void runShortcut(event, panel, shortcut, key)}
-            />
-            {group &&
-              !disabled &&
-              openMenu === key &&
-              menuPos &&
-              createPortal(
-                <FloatingMenu
-                  key={`${key}:${menuItems.length}:${menuTable.rows.length}:${menuViews[key]?.ready || false}`}
-                  x={menuPos.x}
-                  y={menuPos.y}
-                  minWidth={Math.max(menuPos.width, menuTable.rows.length > 0 ? 320 : 176)}
-                  /* 这一排紧贴输入框，往下开会压住输入框：整组向上开。 */
-                  placement="above"
-                  /* 菜单本身也要豁免：否则 pointerdown 先关菜单，click 永远到不了菜单项。 */
-                  ignoreSelector=".chat-plugin-quickbar-group, .chat-plugin-quickbar-menu"
-                  onClose={() => setOpenMenu('')}
-                >
-                  <div className="chat-plugin-quickbar-menu">
-                    {menuEmpty ? (
-                      shortcut.menu && !menuViews[key]?.ready ? (
-                        <span className="plugin-menu-skeleton" aria-hidden="true">
-                          <span className="plugin-menu-skeleton-row" />
-                          <span className="plugin-menu-skeleton-row is-short" />
-                        </span>
-                      ) : (
-                        <span className="plugin-menu-loading">
-                          {menuViews[key]?.note || '暂时没有可选项'}
-                          {menuViews[key]?.failed && (
-                            <ArcoAction
-                              type="button"
-                              onClick={() => void loadMenu(panel, shortcut, key, { force: true })}
-                            >
-                              重试
-                            </ArcoAction>
-                          )}
-                        </span>
-                      )
-                    ) : (
-                      <>
-                        {menuTable.rows.length > 0 && (
-                          <QuickbarMenuTable
-                            table={menuTable}
-                            onRun={(row) => {
-                              setOpenMenu('')
-                              runTarget(panel, row)
-                            }}
-                          />
-                        )}
-                        {menuItems.map((item) => (
-                          <ArcoAction
-                            key={`${item.label}:${item.action || item.section}`}
-                            type="button"
-                            role="menuitem"
-                            className="plugin-menu-item"
-                            onClick={() => {
-                              setOpenMenu('')
-                              runTarget(panel, item)
-                            }}
-                          >
-                            <span className="truncate">{item.label}</span>
-                            {item.detail && <span className="plugin-menu-hint">{item.detail}</span>}
-                          </ArcoAction>
-                        ))}
-                      </>
-                    )}
-                  </div>
-                </FloatingMenu>,
-                document.body
-              )}
+          <div key={key} className="chat-plugin-quickbar-group">
+            {!hasPopup ? (
+              button
+            ) : (
+              <ArcoPopover
+                className={menu ? 'mica-menu-popover' : 'chat-plugin-quickbar-preview'}
+                title={title}
+                position={menu ? 'tl' : 'top'}
+                trigger={preview ? ['hover', 'focus'] : 'hover'}
+                disabled={disabled || Boolean(pending) || !visible}
+                popupVisible={opened}
+                onVisibleChange={(next) => {
+                  if (!next) return close()
+                  if (!visible || disabled || pending) return
+                  setPopup({ key, kind: menu ? 'menu' : 'preview' })
+                  if (menu) void loadMenu(panel, shortcut, key)
+                }}
+                getPopupContainer={() => document.body}
+                style={{
+                  maxWidth: menu
+                    ? 'min(640px, calc(100vw - 16px))'
+                    : 'min(400px, calc(100vw - 16px))',
+                  zIndex: 10000
+                }}
+                triggerProps={{
+                  ...(menu ? { showArrow: false, popupAlign: { top: 6, bottom: 6 } } : {}),
+                  onClickOutside: close,
+                  blurToHide: false
+                }}
+                content={
+                  menu ? (
+                    <QuickbarMenu
+                      shortcut={shortcut}
+                      menu={menuViews[key]}
+                      onClose={close}
+                      onRetry={() => void loadMenu(panel, shortcut, key, { force: true })}
+                      onRun={(row) => {
+                        close()
+                        runTarget(panel, row)
+                      }}
+                    />
+                  ) : (
+                    <QuickbarPreviewContent
+                      preview={preview}
+                      onClose={close}
+                      onRun={(action) => {
+                        const id = previewActionId(action)
+                        if (id)
+                          void runAction(
+                            panel,
+                            id,
+                            typeof action.key === 'string' ? action.key : undefined,
+                            `${key}:preview:${id}`
+                          )
+                      }}
+                    />
+                  )
+                }
+              >
+                {button}
+              </ArcoPopover>
+            )}
           </div>
         )
       })}
-      {previewState?.shortcut?.preview && (
-        <QuickbarPreview
-          preview={previewState.shortcut.preview}
-          anchor={previewState.anchor}
-          onClose={() => setPreviewState(null)}
-          onPointerEnter={cancelPreviewClose}
-          onPointerLeave={schedulePreviewClose}
-          onRun={(action) => {
-            const id = previewActionId(action)
-            if (id)
-              void runAction(
-                previewState.panel,
-                id,
-                typeof action.key === 'string' ? action.key : undefined,
-                `${previewState.key}:preview:${id}`
-              )
-          }}
-        />
-      )}
     </>
   )
 }
@@ -1460,11 +1294,17 @@ function PlanInfo({ section, children }) {
             aria-expanded={open}
             onClick={() => setOpen((value) => !value)}
           >
-            <ChevronRight size={14} aria-hidden className={`transition-transform${open ? ' rotate-90' : ''}`} />
+            <ChevronRight
+              size={14}
+              aria-hidden
+              className={`transition-transform${open ? ' rotate-90' : ''}`}
+            />
             {heading}
           </ArcoAction>
         </h3>
-        <Collapse open={open}><div className="plan-side-fold-body">{children}</div></Collapse>
+        <Collapse open={open}>
+          <div className="plan-side-fold-body">{children}</div>
+        </Collapse>
       </section>
     )
   }
@@ -1483,8 +1323,12 @@ export function PlanDetails({ plan, sections, subtitle, drafts = {}, onChangeDra
   const info = (section, index) => (
     <PlanInfo section={section} key={`${section.title || ''}:${index}`}>
       {section.markdown ? (
-        <div className="chat-plugin-markdown"><Markdown text={section.markdown} /></div>
-      ) : section.text ? <p>{section.text}</p> : null}
+        <div className="chat-plugin-markdown">
+          <Markdown text={section.markdown} />
+        </div>
+      ) : section.text ? (
+        <p>{section.text}</p>
+      ) : null}
       {section.fields?.length ? (
         <div className="plan-side-fields">
           {section.fields.map((field) =>
@@ -1536,75 +1380,93 @@ export function PlanDetails({ plan, sections, subtitle, drafts = {}, onChangeDra
       ) : null}
     </PlanInfo>
   )
-  const checks = !showProgress && items.some((item) => item.action) ? (
-    <section className="plan-side-entries" key="entries">
-      <h3>{plan.itemsTitle || '列表'}{subtitle && <span className="plan-side-meta">{subtitle}</span>}</h3>
-      <ol>
-        {items.map((item) => {
-          const loading = busy === `${item.action}:${item.key}`
-          const content = (
-            <span className="plan-side-entry-copy">
-              {item.detail && <span className="plan-side-meta">{item.detail}</span>}
-              <span className="plan-side-entry-label">{item.label}</span>
-            </span>
-          )
-          return (
-            <li key={item.key}>
-              {item.action ? (
-                <ArcoAction
-                  className="mica-arco-row plan-side-entry"
-                  title={item.label}
-                  disabled={Boolean(busy)}
-                  aria-busy={loading}
-                  onClick={() => onRun(item.action, item.key)}
-                >
-                  {content}
-                  {loading ? <Loader2 size={14} className="chat-plugin-spin" /> : <ChevronRight size={14} aria-hidden />}
-                </ArcoAction>
-              ) : content}
-            </li>
-          )
-        })}
-      </ol>
-    </section>
-  ) : (
-    <section className="plan-side-checks" key="checks">
-      <h3>
-        {plan.itemsTitle || '验收进度'}
-        {showProgress && <span>{done} / {items.length}</span>}
-      </h3>
-      {showProgress && <progress value={done} max={items.length} aria-label="验收进度" />}
-      {subtitle && <p className="plan-side-stats">{subtitle}</p>}
-      <ol>
-        {items.map((item, index) => {
-          const { Icon, label } = PLAN_STATUS_ICONS[item.status] || PLAN_STATUS_ICONS.pending
-          return (
-            <li key={item.key || index} data-status={item.status}>
-              <Icon size={15} role="img" aria-label={label} />
-              <div>
-                <strong>{item.label}</strong>
-                {item.detail && (
-                  <p>
-                    {item.detail.split(/(\d+(?:\.\d+)?[ \t]+(?:毫秒|秒|分钟|小时|次|条|项|天|%|ms|s\b))/).map((part, i) =>
-                      i % 2 ? <span className="plan-side-quantity" key={i}>{part}</span> : part
+  const checks =
+    !showProgress && items.some((item) => item.action) ? (
+      <section className="plan-side-entries" key="entries">
+        <h3>
+          {plan.itemsTitle || '列表'}
+          {subtitle && <span className="plan-side-meta">{subtitle}</span>}
+        </h3>
+        <ol>
+          {items.map((item) => {
+            const loading = busy === `${item.action}:${item.key}`
+            const content = (
+              <span className="plan-side-entry-copy">
+                {item.detail && <span className="plan-side-meta">{item.detail}</span>}
+                <span className="plan-side-entry-label">{item.label}</span>
+              </span>
+            )
+            return (
+              <li key={item.key}>
+                {item.action ? (
+                  <ArcoAction
+                    className="mica-arco-row plan-side-entry"
+                    title={item.label}
+                    disabled={Boolean(busy)}
+                    aria-busy={loading}
+                    onClick={() => onRun(item.action, item.key)}
+                  >
+                    {content}
+                    {loading ? (
+                      <Loader2 size={14} className="chat-plugin-spin" />
+                    ) : (
+                      <ChevronRight size={14} aria-hidden />
                     )}
-                  </p>
+                  </ArcoAction>
+                ) : (
+                  content
                 )}
-              </div>
-            </li>
-          )
-        })}
-      </ol>
-    </section>
-  )
+              </li>
+            )
+          })}
+        </ol>
+      </section>
+    ) : (
+      <section className="plan-side-checks" key="checks">
+        <h3>
+          {plan.itemsTitle || '验收进度'}
+          {showProgress && (
+            <span>
+              {done} / {items.length}
+            </span>
+          )}
+        </h3>
+        {showProgress && <progress value={done} max={items.length} aria-label="验收进度" />}
+        {subtitle && <p className="plan-side-stats">{subtitle}</p>}
+        <ol>
+          {items.map((item, index) => {
+            const { Icon, label } = PLAN_STATUS_ICONS[item.status] || PLAN_STATUS_ICONS.pending
+            return (
+              <li key={item.key || index} data-status={item.status}>
+                <Icon size={15} role="img" aria-label={label} />
+                <div>
+                  <strong>{item.label}</strong>
+                  {item.detail && (
+                    <p>
+                      {item.detail
+                        .split(/(\d+(?:\.\d+)?[ \t]+(?:毫秒|秒|分钟|小时|次|条|项|天|%|ms|s\b))/)
+                        .map((part, i) =>
+                          i % 2 ? (
+                            <span className="plan-side-quantity" key={i}>
+                              {part}
+                            </span>
+                          ) : (
+                            part
+                          )
+                        )}
+                    </p>
+                  )}
+                </div>
+              </li>
+            )
+          })}
+        </ol>
+      </section>
+    )
   // 插入清单时保留各节原来的草稿索引。
   const blocks = sections.map(info)
   if (items.length) blocks.splice(sections[0]?.collapsed ? 0 : 1, 0, checks)
-  return (
-    <div className="plan-side-content mica-config-ui is-embed">
-      {blocks}
-    </div>
-  )
+  return <div className="plan-side-content mica-config-ui is-embed">{blocks}</div>
 }
 
 export function PluginPanels({
@@ -1879,10 +1741,17 @@ function PluginPanelDock({
   const sections = useMemo(() => view?.sections || [], [view])
   const statusTone = view?.status?.tone || 'muted'
 
-  const planDetails = view?.plan && sections.every((section) =>
-    (section.text || section.markdown || section.fields?.length) &&
-    !section.actions && !section.editor && !section.rows && !section.items && !section.table
-  )
+  const planDetails =
+    view?.plan &&
+    sections.every(
+      (section) =>
+        (section.text || section.markdown || section.fields?.length) &&
+        !section.actions &&
+        !section.editor &&
+        !section.rows &&
+        !section.items &&
+        !section.table
+    )
 
   // 计划侧栏贴着对话区右侧停靠：左边缘的分隔条拖动改宽度（存 `localStorage`）。
   // 侧栏宽度与对话区让出的边距共用 `.chat-view` 上的同一个 CSS 变量（见 plan-side.css）。
@@ -2098,13 +1967,21 @@ function PluginPanelDock({
           <X size={13} />
         </ArcoAction>
       </header>
-      {!planDetails && view?.subtitle && <p className="chat-plugin-dock-subtitle">{view.subtitle}</p>}
+      {!planDetails && view?.subtitle && (
+        <p className="chat-plugin-dock-subtitle">{view.subtitle}</p>
+      )}
       {feedback && (
         <p className="chat-plugin-feedback" role="status">
           {feedback}
         </p>
       )}
-      <div className={planDetails ? 'plan-side-scroll' : 'mica-config-ui is-embed chat-plugin-dock-body'}>{body}</div>
+      <div
+        className={
+          planDetails ? 'plan-side-scroll' : 'mica-config-ui is-embed chat-plugin-dock-body'
+        }
+      >
+        {body}
+      </div>
       {planDetails && (
         <PlanSidebarActions
           plan={view.plan}
@@ -2503,71 +2380,82 @@ function PluginPanelEditor({ editor, busy, runAction }) {
   )
 }
 
-/**
- * 一张表格：列由插件声明，行是纯数据。
- *
- * 动作与条目共用一条路径 —— 行按钮发 `action + key`（`key` 是行 key），勾选框发
- * `action + key + values.check/column`。插件因此不需要知道「这次点的是第几列」。
- */
-/**
- * 快捷按钮悬停时展开的那张表。
- *
- * 行本身是一个按钮（`role="menuitem"`）：悬停出来的一层里再放「评审」小按钮，既点不准，
- * 也让键盘走位变成两层。整行可点，列只负责排版。
- */
+/** 插件弹窗与快捷预览共用文本表。只有弹窗传入链接处理器时才渲染可点击链接。 */
+export function PluginValueTable({ columns, rows = [], title, onLink }) {
+  return (
+    <DataTable
+      autoWidth
+      ariaLabel={title}
+      columns={columns.map((label, index) => ({ key: String(index), label }))}
+      rows={rows}
+      rowKey={(_, index) => String(index)}
+      renderCells={(row) =>
+        row.map((cell, index) => {
+          const text = cell?.text || ''
+          const className = `chat-plugin-cell${cell?.tone ? ` tone-${cell.tone}` : ''}`
+          return cell?.link && onLink ? (
+            <a
+              key={index}
+              href={cell.link}
+              title={text}
+              className={`${className} chat-plugin-table-link`}
+              onClick={(event) => {
+                event.preventDefault()
+                onLink(cell.link)
+              }}
+            >
+              {text}
+            </a>
+          ) : (
+            <span key={index} className={className} title={text}>
+              {text}
+            </span>
+          )
+        })
+      }
+    />
+  )
+}
+
+/** 快捷菜单整行是一个操作，表格只负责排列插件的各列。 */
 function QuickbarMenuTable({ table, onRun }) {
   const cellText = (row) =>
     table.columns
       .map((column) => row.cells?.[column.key]?.text || row.cells?.[column.key]?.link || '')
       .filter(Boolean)
       .join(' · ')
-  // 复用插件面板那份表格（chat-plugin-table）：真正的 <table> 才会让每一行的列互相对齐，
-  // 每行各算一套栅格时列宽只能各看各的内容。
   return (
-    <div className="chat-plugin-table-wrap chat-plugin-quickbar-table">
-      <table className="chat-plugin-table is-compact">
-        <thead>
-          <tr>
-            {table.columns.map((column) => (
-              <th key={column.key} scope="col">
-                {column.label}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {table.rows.map((row) => (
-            <tr
-              key={row.key}
-              role="menuitem"
-              tabIndex={0}
-              title={cellText(row)}
-              onClick={() => onRun(row)}
-              onKeyDown={(event) => {
-                if (event.key !== 'Enter' && event.key !== ' ') return
-                event.preventDefault()
-                onRun(row)
-              }}
-            >
-              {table.columns.map((column) => {
-                const cell = row.cells?.[column.key]
-                return (
-                  <td
-                    key={column.key}
-                    className={
-                      [column.grow ? 'is-grow' : '', cell?.tone ? `tone-${cell.tone}` : '']
-                        .filter(Boolean)
-                        .join(' ') || undefined
-                    }
-                  >
-                    {cell?.text || cell?.link || '—'}
-                  </td>
-                )
-              })}
-            </tr>
-          ))}
-        </tbody>
-      </table>
+    <div className="chat-plugin-quickbar-table">
+      <DataTable
+        autoWidth
+        columns={table.columns}
+        rows={table.rows}
+        rowKey={(row) => row.key}
+        onRow={(row) => ({
+          role: 'menuitem',
+          tabIndex: 0,
+          title: cellText(row),
+          onClick: () => onRun(row),
+          onKeyDown: (event) => {
+            if (event.key !== 'Enter' && event.key !== ' ') return
+            event.preventDefault()
+            onRun(row)
+          }
+        })}
+        renderCells={(row) =>
+          table.columns.map((column) => {
+            const cell = row.cells?.[column.key]
+            return (
+              <span
+                key={column.key}
+                className={`chat-plugin-cell${cell?.tone ? ` tone-${cell.tone}` : ''}`}
+              >
+                {cell?.text || cell?.link || '—'}
+              </span>
+            )
+          })
+        }
+      />
     </div>
   )
 }
@@ -2586,61 +2474,41 @@ function PluginPanelTable({ table, busy, runAction }) {
       if (cell?.check) checkColumns.add(key)
     }
   }
-  const columnClass = (column) =>
-    [
-      column.grow ? 'is-grow' : '',
-      column.actions ? 'is-actions' : '',
-      checkColumns.has(column.key) ? 'is-check' : ''
-    ]
-      .filter(Boolean)
-      .join(' ')
+  const fields = trailingActions
+    ? [...columns, { key: '__actions', label: '操作', actions: true }]
+    : columns
   return (
     <div className="chat-plugin-table-wrap">
-      <table className="chat-plugin-table">
-        <thead>
-          <tr>
-            {columns.map((column) => (
-              <th key={column.key} className={columnClass(column)} scope="col">
-                {column.label}
-              </th>
-            ))}
-            {trailingActions && <th className="is-actions" scope="col" aria-label="操作" />}
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((row) => (
-            <tr key={row.key}>
-              {columns.map((column) => {
-                if (column.actions) {
-                  return (
-                    <td key={column.key} className="is-actions">
-                      <PluginPanelRowActions row={row} busy={busy} runAction={runAction} />
-                    </td>
-                  )
-                }
-                const cell = row.cells?.[column.key]
-                return (
-                  <td key={column.key} className={columnClass(column)}>
-                    <PluginPanelTableCell
-                      cell={cell}
-                      rowKey={row.key}
-                      columnKey={column.key}
-                      label={column.label}
-                      busy={busy}
-                      runAction={runAction}
-                    />
-                  </td>
-                )
-              })}
-              {trailingActions && (
-                <td className="is-actions">
-                  <PluginPanelRowActions row={row} busy={busy} runAction={runAction} />
-                </td>
-              )}
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <DataTable
+        autoWidth
+        columns={fields.map((column) => ({
+          key: column.key,
+          label: column.label,
+          className: column.grow ? 'is-grow' : undefined,
+          align: column.actions ? 'right' : checkColumns.has(column.key) ? 'center' : 'left'
+        }))}
+        rows={rows}
+        rowKey={(row) => row.key}
+        renderCells={(row) =>
+          fields.map((column) =>
+            column.actions ? (
+              <span className="inline-flex items-center gap-1" key={column.key}>
+                <PluginPanelRowActions row={row} busy={busy} runAction={runAction} />
+              </span>
+            ) : (
+              <PluginPanelTableCell
+                key={column.key}
+                cell={row.cells?.[column.key]}
+                rowKey={row.key}
+                columnKey={column.key}
+                label={column.label}
+                busy={busy}
+                runAction={runAction}
+              />
+            )
+          )
+        }
+      />
     </div>
   )
 }

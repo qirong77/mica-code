@@ -173,7 +173,12 @@ describe('Arco composite controls', () => {
     expect(html.indexOf('detail-second')).toBeLessThan(html.indexOf('detail-first'));
     expect(html).not.toContain('detail-third');
     expect(html).toContain('1–2 / 3');
-    expect(html).toContain('▼');
+    expect(html).toContain('arco-table-size-mini');
+    expect(html).toContain('arco-table-border');
+    expect(html).toContain('arco-table-hover');
+    expect(html).toContain('arco-table-sorter-icon-active');
+    expect(html).toContain('aria-sort="descending"');
+    expect(html).toContain('arco-pagination');
   });
 
   it('only requests external sorting and retains shared pagination', () => {
@@ -188,13 +193,15 @@ describe('Arco composite controls', () => {
       sort: { key: 'id', desc: false },
       onSortChange: sorted,
     });
-    const [table, footer] = root.props.children;
-    table.props.columns[0].title.props.onClick();
+    const table = root.props.children;
+    expect(table.props.columns[0].sorter).toBe(true);
+    expect(table.props.columns[0].sortOrder).toBe('ascend');
+    table.props.onChange({}, { field: 'id' }, {}, { action: 'paginate' });
+    expect(sorted).not.toHaveBeenCalled();
+    table.props.onChange({}, { field: 'id' }, {}, { action: 'sort' });
     expect(sorted).toHaveBeenCalledExactlyOnceWith('id');
     expect(table.props.data.map((row: { key: string }) => row.key)).toEqual(['b', 'a']);
-    expect(table.props.columns[0].sorter).toBeUndefined();
-    const pager = footer.props.children[1];
-    pager.props.children[2].props.onClick();
+    table.props.pagination.onChange(2, 2);
     expect(state.setPage).toHaveBeenCalledWith(1);
   });
 

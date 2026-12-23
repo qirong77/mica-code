@@ -74,13 +74,13 @@
 - 入场靠 `animation` 而不是 `transition`：元素挂载即播，`display: none → flex` 切回可见时也会重播，所以 `App.jsx` 里那些常驻实例（对话 / 统计 / 文件靠 `visible` 切 display）不需要 JS 配合。除了折叠（见下一条），退场一律不做——退场要留 DOM 等动画跑完，每处卸载都得改成延迟卸载，代价大于收益。
 - **折叠 / 展开只用 `renderer/src/Collapse.jsx`**，不要各写一套 `max-height` 或量高度：它用 `grid-template-rows: 0fr ↔ 1fr` 让浏览器自己解算内容高度（`app.css` 的 `.motion-collapse`），收起时延迟 160ms 再卸载内容，展开时先以 0fr 挂上一帧再放开。树（文件树目录、会话分组、Git 面板根）、侧栏分区、回合日志都走它；给新面板加折叠时包一层 `<Collapse open={...}>` 即可。收起过程中内容带 `aria-hidden` 且不接收点击。文件树的懒加载依赖「收起时内容不挂载」，别把 `Collapse` 换成常驻 DOM。
 - 可旋转的箭头（`rotate-90` 切换）要带 `transition-transform`：Tailwind v4 把 `rotate-90` 编译成独立的 `rotate` 属性，而 `transition-transform` 的 `transition-property` 含 `rotate`，两者才配得上；只写 `rotate-90` 是瞬间翻转。
-- 页签 / 筛选切换后的内容用 `.motion-swap-in`（淡入 + 抬 3px，140ms）：统计页的会话明细、模型明细各带一份。它只在元素**新挂载**时播——同类型元素复用同一个 DOM 节点时不会重播，所以换内容的分支要真正换组件或加 `key`。
+- 页签 / 筛选切换后的内容用 `.motion-swap-in`（淡入 + 抬 3px，140ms）：例如统计页切换会话筛选后的会话明细。它只在元素**新挂载**时播——同类型元素复用同一个 DOM 节点时不会重播，所以换内容的分支要真正换组件或加 `key`。
 - 图表里的数据条用 `.motion-bar`（从 `scaleX(0)` 长到目标宽度，200ms；右对齐的底纹条用 `.motion-bar-right`）。目标宽度仍然由行内 `style` 给出，动画只负责「从没有到有」；不要改成过渡 `width`，一屏几十条会逐帧重排。
 - 列表行、树行、菜单项、页签的悬浮 / 选中 / 拖拽变淡由 `app.css` 里 `[role='treeitem']` / `option` / `menuitem` / `tab` 的统过渡覆盖（90ms），新树行只要写对 `role` 就自动有；不要给每行再加一遍 `transition-colors`。
 - 只动 `opacity` / `transform` / 颜色。宽高、位置、间距不参与过渡：终端面板高度、侧栏宽度、对话滚动位置都由 JS 量出来写进样式，过渡它们会在量到的瞬间打架（xterm 只淡入、不做位移）。
 - 浮层的 `transform-origin` 跟着锚点：`.chat-popover` 是 bottom right，`.chat-completion-palette` 是 bottom left，`.quick-pick-panel` 是 top center。统一成 center 会让它们像从中间弹出来。
 - 按压反馈只给 `.arco-btn:not(.mica-arco-row)`：整行按钮缩一下会让整行文字跟着抖，那种场景本来就是背景色在反馈。
-- 统计页的卡片入场（`.stats-panel` + `.stats-modules` / `.stats-overview` 的 `:nth-child` 28ms 步进）写在 `stats/stats.css`，keyframes 仍取 `app.css` 的 `motion-rise-in`。
+- 统计页的概览卡片和明细分区入场（`.stats-panel` / `.stats-section`，按 `.stats-overview` / `.stats-modules` 的 `:nth-child` 28ms 步进）写在 `stats/stats.css`，keyframes 仍取 `app.css` 的 `motion-rise-in`。
 - 弹窗动效收在 `arco-settings.css` 末尾：Arco 默认 400ms、从 0.5 倍带 1.3 过冲，改成 200ms 软曲线、从 0.96 起。Arco 的规则在 `layer(mica-arco)` 里，覆盖它的规则写在分层之外，不需要 `!important`。
 - 配置页（`packages/mica-config-ui/web/styles.css`）不加载 `app.css`，拿不到 `--motion-*`：那里的时长与曲线写同一条曲线的字面量 `cubic-bezier(0.22, 1, 0.36, 1)`。
 - `prefers-reduced-motion: reduce` 有一条全局兜底（`app.css` 动效段末尾），把动画与过渡压到 1ms 并清掉延迟；新增动效不用各自再写一次。
@@ -92,7 +92,7 @@
 - 控件只用 `@mica-config-ui/web` 那一套（`Button` / `Tag` / `Alert` / `Empty` / `Switch` / `Checkbox` / `SelectMenu` / `DateField` / `Segmented` / `Input` / `InputNumber`），原生 `<select>`、`type="date"`、`type="checkbox"` 一律不用——`web/noNativeControls.test.ts` 按源码挡住，插件页面同样在范围内。
 - Arco 基础样式通过 `body.mica-arco-theme` 覆盖完整应用及 Portal；设置页布局样式仍限定在 `@scope (.mica-config-ui)`。不要把整个 App 包进 `.mica-config-ui`（它带整页尺寸与配色）；内嵌设置布局才套 `mica-config-ui is-embed`。
 - 模型、提问历史、会话快开、目录、分支、输入补全及上下文摘要采用 `arco-settings.css` 的 `.mica-picker-surface` 和 `.mica-picker-row`。主文字优先保留宽度，元信息按列对齐。可选择行支持键盘高亮和触控尺寸，只读占用行用条宽表示同一分母下的比例。
-- 快捷按钮预览和设置页路径菜单使用共享 `ArcoPopover`，对话里的文本悬停提示使用共享 `ArcoTooltip`。Arco 负责定位与浮层表面；Arco 浮层（设置页、预览、选择器）里的动作行复用 `MenuList` / `MenuItem`，对话与列表的右键动作菜单走 `ConversationMenu`（见下一条），两边都不要再另写菜单皮肤。其它 Portal 到 `body` 的专用浮层要声明自己的 `font-size` / `line-height` 并遵守减少动态效果偏好；纯文本保留换行，预览里的 Markdown 与纯文本使用同一字号行高。
+- 快捷按钮预览、动态菜单、浏览器窗口列表和设置页路径菜单使用共享 `ArcoPopover`（默认悬停 80ms 打开、离开 160ms 关闭；按需样式不载入全局缩放动画，所以 `duration: 0` 避免 Trigger 额外锁住指针），对话里的文本悬停提示使用共享 `ArcoTooltip`。Arco 负责定位与浮层表面；Arco 浮层（设置页、预览、选择器）里的动作行复用 `MenuList` / `MenuItem`，对话与列表的右键动作菜单走 `ConversationMenu`（见下一条），两边都不要再另写菜单皮肤。其它 Portal 到 `body` 的专用浮层要声明自己的 `font-size` / `line-height` 并遵守减少动态效果偏好；纯文本保留换行，预览里的 Markdown 与纯文本使用同一字号行高。
 - 右键动作菜单只有一套皮肤：`renderer/src/ConversationMenu.jsx`，主会话正文的右键菜单就是它，会话侧栏 / 会话列表必须复用同一组组件（`ConversationMenu` / `ConversationMenuRow` / `ConversationMenuSeparator`），插件项用 `leading` 放色点、勾选放在行尾。表面是纵向 flex、宽度由内容决定；`w-full` 的行只负责铺满，别在调用处补 width / min-width / padding——补了就会把菜单撑到跨区。表面取共享浮层皮肤 `mica-picker-surface`（与 `.mica-menu` / `FloatingMenu` 同底色、同描边、同投影）；二级菜单（如会话行的标记/标签）复用同一份 `conversationMenuSurface` 皮肤，挂到 `document.body`（以视口为参照，避免继承根菜单的层叠 / 滚动上下文、被根菜单偏移叠加），贴父行右侧展开、越界翻到左侧（`submenuPosition`）；行尾的纯图标动作（每行右侧的删除）用 `ConversationMenuRow iconOnly`，不另写行样式。带行尾删除的标记选项行是 `session-tree.css` 的 `.annotation-menu-row`：悬浮 / 键盘聚焦时整行（含删除按钮）一起高亮，选项按钮自身不再只亮到删除按钮左边；删除按钮 28px 点击区、15px 图标、默认 `--color-fg-muted`，悬浮给 `--color-overlay-strong` 底 + `--color-danger` 字色。编辑器的 VS Code 菜单、Maccy 和其它菜单不随之改样式。
 - 子代理 / 等待任务详情显式使用 `ModalShell reading`，标题与说明分行，状态与正文只隔一条线。耗时分析弹窗（`TurnTimingDialog`）走默认外壳并且不排独立 meta 行：标题行只留「耗时分析」+「最近 N 轮 · 保留最近 50 轮」副标题，不重复解释句（三类含义在明细底部说明里）；`TurnTimingView` 的概览卡收紧留白、图例收成单行（色点 + 类别 + 占比 + 次数/耗时，不再每类套一块底色），弹窗高度随内容自适应、封顶 `min(70dvh, 560px)` 由 body 滚动。工具详情（`chat-tool-detail.jsx`）与后台 shell 任务（`BackgroundTaskModal`）走默认外壳：它们要显示命令与日志，浅色大边距的阅读版会让人和代码块一起糊在背景上；后台任务按「命令 / 输出」两段用 `ModalSection` + `CodeView`，标题、子标题与 meta 的排布与工具详情一致（任务 id 退到 meta 里）。其余宿主（特别是编辑器的输入和确认弹窗）同样走默认外壳、遮罩与字号。
 - 快捷操作预览的正文使用对话阅读字体，代码与路径副标题使用等宽字体。预览标题与副标题排成一行，长文本自然换行，字号分别取 12.5/600 与 `calc(var(--chat-text-size) - 2px)`。主操作使用 `--color-accent-subtle` 与强调色文字，其余动作使用文字按钮。
@@ -108,7 +108,7 @@
 - 标签在控件上方，不要把说明词塞进控件行；复合控件放在同一条边框里。
 - 条目列表不要靠 `padding-left` 造缩进，符号用 `li::before` 画在符号列里。
 - 同一列的单位给固定宽度，避免每行步进按钮错位。
-- 页签只有一种形态：统一复用 `.session-tabs` / `.session-tab` 的下划线样式。
+- 设置页的能力分类、插件分类和会话详情共用 `SessionTabs`，由 `ArcoAction` 提供按钮；左右方向键、Home / End 可切换，保留 `.session-tabs` / `.session-tab` 下划线样式。
 - 开关用共享 `Switch`；枚举值经 `labels.ts` 映射成中文再上屏。
 - 长文本单行省略并带 `title`（`min-width: 0` + `text-overflow: ellipsis`）。
 - 多行截断不要用 `-webkit-line-clamp` 配 `white-space: pre-wrap`：第二行正好落在硬换行上时 Chromium 会把省略号画到第三行并溢出自己的钳位盒（排队气泡的待发送正文就因此露出半行字、贴着下边框）。改用 `max-height: calc(行数 × 行高 + 上下内边距与描边)` + `overflow: hidden`，让行盒边界与钳位边界对齐；全文仍留在 `title` 里。
@@ -116,6 +116,8 @@
 - 页头路径由 `PageFrame` 收拢成「…/末三级目录/文件名」，完整路径留在 `title`。
 - 行内动作按钮用 `variant="ghost"`，破坏性的用 `variant="danger-ghost"`（红字、淡红底与边框）；两者与次按钮同一形态，只是语义与色调不同；列表行按钮写 `width: 100%`。
 - 不要把字段逐个包成卡片；设置项用 `SettingsGroup` + `SettingRow`，列表/详情用 `SplitView`。
+
+- 业务表格统一用共享 `DataTable`（Arco `Table` 的 `mini` 档，原生边框、排序、分页和悬停），仅把业务排序交给调用方。Markdown 表格保留原文结构，文件选择保留原生 file 输入；`web/noNativeControls.test.ts` 检查普通输入、表格和错误提示是否绕过共享组件。
 
 ## 移动端
 

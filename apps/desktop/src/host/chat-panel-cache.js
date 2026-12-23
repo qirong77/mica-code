@@ -1,3 +1,19 @@
+import { createHostSpawnSingleFlight } from './chat-host-lifecycle.js'
+
+// 同一快捷栏的插件只共享在途的工作区检查、附着与宿主准备，不共享视图。
+// 不持有已完成的 run，角色切换或切换会话时也不能借用旧的准备结果。
+export function createPanelReads(views, ensureHost) {
+  const preparations = createHostSpawnSingleFlight()
+  return (targetId, event, context, pluginId, dispatch) => {
+    const { sessionId, cwd, role } = context
+    const scope = `${targetId}\u0000${JSON.stringify([sessionId, cwd, role])}`
+    return views.read(`${scope}\u0000${pluginId}`, () => {
+      const prepare = () => preparations.run(scope, () => ensureHost(targetId, event, context))
+      return dispatch(prepare, preparations.has(scope))
+    })
+  }
+}
+
 /** 面板视图的短缓存。请求进行中始终合并，成功后的复用窗口从完成时开始。 */
 export function createPanelViewCache({ reuseMs = 3000, maxEntries = 128, now = Date.now } = {}) {
   const entries = new Map()

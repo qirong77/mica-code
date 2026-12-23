@@ -4,6 +4,8 @@ mock.module(import.meta.dir + '/../../../../node_modules/react/index.js', () => 
 import { createElement } from '../../../../../../node_modules/react/index.js'
 import { renderToStaticMarkup } from '../../../../../../node_modules/react-dom/server.node.js'
 const { OverviewVisuals } = await import('./OverviewVisuals.jsx')
+const { DistributionPanel } = await import('./DistributionPanel.jsx')
+const { StatsView } = await import('./StatsView.jsx')
 const { StatsPanel } = await import('./StatsPanel.jsx')
 
 const overview = {
@@ -41,7 +43,6 @@ const render = (data = overview, metric = 'tokens', extra = {}) =>
       overview: data,
       metric,
       onMetricChange: noop,
-      onSelectModel: noop,
       ...extra
     })
   )
@@ -68,8 +69,8 @@ describe('OverviewVisuals', () => {
     expect(html).toContain('未缓存输入 · 200,000 Tokens · 占全部 18.2%')
     expect(html).toContain('输出 · 100,000 Tokens · 占全部 9.1%')
     expect(html).toContain('缓存占总量 72.7%；缓存命中率 80.0% 仅以输入为分母。')
-    expect(html).toContain('background:var(--color-fg-faint)')
-    expect(html).toContain('background:var(--color-info)')
+    expect(html).toContain('background:var(--color-teal)')
+    expect(html).toContain('background:var(--color-warn)')
     expect(html).toContain('background:var(--color-accent)')
   })
 
@@ -77,55 +78,53 @@ describe('OverviewVisuals', () => {
     const html = render()
     expect(html).toContain('stats-chart-trend')
     expect(html).toContain('2026-11-05 · 3,456 请求 · 1,100,000 Tokens')
-    expect(html).toContain('单日汇总，不推测小时变化')
+    expect(html).not.toContain('峰值')
     expect(html).not.toContain('清除选日')
   })
 
-  it('uses the parent metric for both trend and model order without mutating its data', () => {
-    const tokens = render()
-    const requests = render(overview, 'requests')
-    const rankTitles = (html) =>
-      [...html.matchAll(/class="stats-rank-line"><strong title="([^"]+)"/g)].map(
-        (match) => match[1]
+  it('pairs the model pie with a complete table ordered by the active metric', () => {
+    const renderModels = (metric) =>
+      renderToStaticMarkup(
+        createElement(DistributionPanel, {
+          kind: 'models',
+          rows: overview.models,
+          metric,
+          onMetricChange: noop,
+          onSelect: noop
+        })
       )
-    expect(rankTitles(tokens)).toEqual(['Large model', 'Fast model'])
-    expect(rankTitles(requests)).toEqual(['Fast model', 'Large model'])
-    expect(requests).toContain('Daily requests')
-    expect(requests).toContain('按请求')
+    const tokens = renderModels('tokens')
+    const requests = renderModels('requests')
+    expect(tokens).toContain('stats-chart-models')
+    expect(tokens).toContain('按模型用量')
+    expect(tokens).not.toContain('arco-card')
+    expect(tokens.indexOf('Large model')).toBeLessThan(tokens.indexOf('Fast model'))
+    expect(tokens).toContain('72.7%')
+    expect(requests.indexOf('Fast model')).toBeLessThan(requests.indexOf('Large model'))
+    expect(requests).toContain('71.1%')
+    expect(render(overview, 'requests')).toContain('Daily requests')
     expect(overview.models.map((row) => row.id)).toEqual(['large', 'fast'])
   })
 
-  it('limits the model ranking to six rows and leaves projects to the detail module', () => {
-    const data = {
-      ...overview,
-      models: Array.from({ length: 8 }, (_, index) => ({
-        id: `model-${index}`,
-        label: `Model ${index}`,
-        tokens: 8 - index,
-        requests: 1,
-        sessions: 1
-      })),
-      projects: Array.from({ length: 9 }, (_, index) => ({
-        id: `project-${index}`,
-        label: `Project ${index}`,
-        cwd: `/work/${index}`,
-        tokens: 9 - index,
-        requests: 1,
-        sessions: 1,
-        values: [9 - index, 0, 0, 0]
-      }))
-    }
-    const html = render(data)
-    expect(html.match(/stats-rank-action/g)).toHaveLength(6)
-    expect(html).toContain('展示 6 / 8 个模型')
-    expect(html).toContain('查看全部模型')
-    expect(html).not.toContain('Model 6')
-    expect(data.models).toHaveLength(8)
-    expect(data.projects).toHaveLength(9)
-    // banner 里只有 KPI、趋势、Token 构成与模型排行；项目堆叠图下沉成独立的「项目明细」
-    // 模块，这里再画一遍就等于同一份数据在页面上出现两次。
-    expect(html).not.toContain('项目贡献')
-    expect(html).not.toContain('Project 0')
+  it('keeps every project in the table and shows a non-interactive tail summary', () => {
+    const rows = Array.from({ length: 9 }, (_, i) => ({
+      ...overview.projects[0],
+      id: String(i),
+      label: `Project ${i}`,
+      tokens: 9 - i
+    }))
+    const html = renderToStaticMarkup(
+      createElement(DistributionPanel, { kind: 'projects', rows, selected: '8', onSelect: noop })
+    )
+    expect(html).toContain('stats-chart-projects')
+    expect(html).toContain('按项目用量')
+    expect(html).not.toContain('arco-card')
+    expect(html).toContain('其他（3）')
+    expect(html).toContain('13.3%')
+    expect(html).toContain('Project 8')
+    expect(html).toContain('aria-pressed="true"')
+    expect(html.match(/stats-name/g)).toHaveLength(9)
+    expect(html).not.toContain('模型分布指标')
   })
 
   it('keeps date selection local and describes the multi-day range', () => {
@@ -158,12 +157,16 @@ describe('OverviewVisuals', () => {
       models: [],
       projects: []
     })
-    // banner 里剩三块会空的地方：每日用量、Token 构成、模型分布。
-    expect(html.match(/class="arco-empty ui-empty"/g)).toHaveLength(3)
+    expect(html.match(/class="arco-empty ui-empty"/g)).toHaveLength(2)
+    for (const kind of ['models', 'projects']) {
+      const empty = renderToStaticMarkup(
+        createElement(DistributionPanel, { kind, rows: [], onSelect: noop })
+      )
+      expect(empty).toContain(kind === 'models' ? '所选区间没有模型用量' : '所选区间没有项目用量')
+      expect(empty).not.toContain('stats-chart-slot')
+    }
     expect(html).toContain('所选区间没有每日用量')
     expect(html).toContain('所选区间没有 Token 用量')
-    expect(html).toContain('所选区间没有模型用量')
-    expect(html).toContain('缓存占总量 —；缓存命中率 —')
     expect(html).toContain('缓存占总量 —；缓存命中率 —')
     expect(html).not.toContain('%')
     expect(html).not.toContain('stats-chart-donut')
@@ -197,19 +200,27 @@ describe('OverviewVisuals', () => {
     expect(trend).toBeGreaterThan(slot)
   })
 
-  it('exports the reusable Arco panel with title, extra, content and stats scope', () => {
+  it('keeps the overview cards out of the detail sections, including sources and sessions', () => {
+    const html = renderToStaticMarkup(createElement(StatsView))
+    const modules = html.split('class="stats-modules"')[1]
+    expect(modules).toContain('>来源明细</h2>')
+    expect(modules).toContain('>会话明细</h2>')
+    expect(modules).not.toContain('arco-card')
+  })
+
+  it('exports the reusable Arco panel for the overview charts', () => {
     const html = renderToStaticMarkup(
       createElement(
         StatsPanel,
-        { title: '精确明细', extra: '全部记录', className: 'stats-details' },
-        '记录内容'
+        { title: '用量趋势', extra: '近 7 天', className: 'stats-trend-panel' },
+        '趋势内容'
       )
     )
     expect(html).toContain(
-      'arco-card arco-card-size-small arco-card-bordered stats-panel stats-details'
+      'arco-card arco-card-size-small arco-card-bordered stats-panel stats-trend-panel'
     )
-    expect(html).toContain('arco-card-header-title">精确明细')
-    expect(html).toContain('class="stats-meta">全部记录')
-    expect(html).toContain('arco-card-body">记录内容')
+    expect(html).toContain('arco-card-header-title">用量趋势')
+    expect(html).toContain('class="stats-meta">近 7 天')
+    expect(html).toContain('arco-card-body">趋势内容')
   })
 })

@@ -13,6 +13,8 @@ import { describe, expect, it } from 'vitest';
  * 允许的原生控件只有共享控件自己的实现（外观仍走它们）——见 ALLOWED。
  */
 const NATIVE = [
+  { pattern: /<input\b(?![^>]*\btype=["']file["'])/, hint: '用共享 Input / InputNumber（原生只留文件选择）' },
+  { pattern: /className=["']ui-alert\b/, hint: '用共享 Alert' },
   { pattern: /<select\b/, hint: '用 SelectMenu（可 filterable / 分组）' },
   { pattern: /type="date"/, hint: '用 DateField' },
   { pattern: /type="checkbox"/, hint: '用 Checkbox / Switch' },
@@ -58,7 +60,20 @@ function codeText(text: string): string {
 }
 
 describe('界面控件统一', () => {
-  it('生产代码里不出现原生下拉 / 日期 / 勾选框', () => {
+  it('业务表格通过 DataTable 使用 Arco，Markdown 只承载内容节点', () => {
+    const offenders = SCANNED.flatMap((dir) => sources(dir)).filter((file) => {
+      if (file === join(ROOT, 'packages/mica-config-ui/web/components/DataTable.tsx')) return false;
+      const text = codeText(readFileSync(file, 'utf8'));
+      const business =
+        file === join(ROOT, 'apps/desktop/src/renderer/src/ChatView.jsx')
+          ? text.replace('<table>{children}</table>', '')
+          : text;
+      return /<(?:table|thead|tbody|tr|th|td)\b|@arco-design\/web-react\/es\/Table\b/.test(business);
+    });
+    expect(offenders).toEqual([]);
+  });
+
+  it('普通输入、选择和错误提示使用共享组件', () => {
     const offenders = SCANNED.flatMap((dir) =>
       sources(dir).flatMap((file) => {
         const relative = file.slice(ROOT.length + 1);

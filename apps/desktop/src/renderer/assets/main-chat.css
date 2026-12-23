@@ -943,14 +943,6 @@ html[data-appearance='light']
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  /* 与 `.mica-menu` / `.mica-picker-surface` 同一套浮层皮肤（白底 / 1px 细边 / 6px 圆角 /
-     一层淡投影），别在这里另写一份。 */
-  border: 1px solid var(--color-line);
-  border-radius: 6px;
-  background: var(--color-canvas);
-  box-shadow: 0 6px 18px -6px rgb(0 0 0 / 12%);
-  color: var(--color-fg-soft);
-  font-size: 13px;
 }
 
 .composer-model-panel-body {
@@ -968,25 +960,8 @@ html[data-appearance='light']
 }
 
 .composer-model-panel-search {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  height: 28px;
+  flex: none;
   margin: 8px 8px 4px;
-  padding: 0 8px;
-  border-radius: 4px;
-  background: var(--color-panel-hi);
-  color: var(--color-fg-dim);
-}
-
-.composer-model-panel-search input {
-  flex: 1;
-  min-width: 0;
-  border: 0;
-  background: transparent;
-  color: var(--color-fg-strong);
-  font-size: 13px;
-  outline: none;
 }
 
 .composer-model-panel-list {
@@ -1006,26 +981,6 @@ html[data-appearance='light']
   white-space: nowrap;
 }
 
-.composer-model-panel-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  height: 28px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--color-fg-strong);
-  font-size: 13px;
-  text-align: left;
-  cursor: pointer;
-}
-
-.composer-model-panel-row:hover {
-  background: var(--color-panel-hi);
-}
-
 .composer-model-panel-row-label {
   flex: 1;
   min-width: 0;
@@ -1034,12 +989,8 @@ html[data-appearance='light']
   white-space: nowrap;
 }
 
-.composer-model-panel-row.is-active {
-  background: var(--color-panel-hi);
-  color: var(--color-fg-strong);
-}
-
-.composer-model-panel-row.is-selected .composer-model-panel-row-label {
+.composer-model-panel-row[aria-selected='true'] .composer-model-panel-row-label,
+.composer-model-panel-effort[aria-checked='true'] .composer-model-panel-row-label {
   font-weight: 600;
 }
 
@@ -1070,40 +1021,6 @@ html[data-appearance='light']
   white-space: nowrap;
 }
 
-.composer-model-panel-effort {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  height: 28px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--color-fg-strong);
-  font-size: 13px;
-  text-align: left;
-  cursor: pointer;
-}
-
-.composer-model-panel-effort span {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.composer-model-panel-effort:hover {
-  background: var(--color-panel-hi);
-  color: var(--color-fg-strong);
-}
-
-.composer-model-panel-effort.is-active {
-  color: var(--color-fg-strong);
-  font-weight: 600;
-}
-
 .composer-model-panel-foot {
   display: flex;
   align-items: center;
@@ -1122,7 +1039,7 @@ html[data-appearance='light']
 }
 
 .main-chat .chat-composer-more-trigger,
-.main-chat .composer-execute-tools .arco-btn:not(.composer-picker) {
+.main-chat .composer-execute-tools > .arco-btn-icon-only {
   width: var(--chat-control-height);
   height: var(--chat-control-height);
   display: inline-grid;

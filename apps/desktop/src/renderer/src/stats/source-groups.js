@@ -65,18 +65,13 @@ export function sourceDetail(row) {
   const parts = []
   if (row.kind === 'delegation') {
     parts.push('经 agent 工具派出')
-    if (row.tasks > 0) parts.push(countLabel(row.tasks, 'task'))
+    if (row.tasks > 0) parts.push(`${row.tasks} 个任务`)
     return parts.join(' · ')
   }
-  if (row.sessions > 0) parts.push(countLabel(row.sessions, 'session'))
+  if (row.sessions > 0) parts.push(`${row.sessions} 个会话`)
   const purpose = purposeText(row.purposes)
   if (purpose) parts.push(purpose)
   return parts.join(' · ')
-}
-
-/** `1 session` / `2 sessions`：副标题是给人读的一句话，不该出现「1 sessions」。 */
-function countLabel(count, noun) {
-  return count === 1 ? `1 ${noun}` : `${count} ${noun}s`
 }
 
 /**
@@ -200,14 +195,14 @@ function groupDetail({ group, members, children, pluginDescriptions }) {
   const childrenText = children.length > 0 ? `${children.length} 个子项` : ''
   if (group.kind === 'main') {
     const sessions = sumField(members, 'sessions')
-    if (sessions > 0) parts.push(countLabel(sessions, 'session'))
+    if (sessions > 0) parts.push(`${sessions} 个会话`)
     return parts.join(' · ')
   }
   if (group.kind === 'plugin') {
     // 插件身份（原始 id）比描述更稳：描述会改，id 是记账与清单共用的那个键。
     if (group.pluginId !== group.title) parts.push(group.pluginId)
     const sessions = sumField(members, 'sessions')
-    if (sessions > 0) parts.push(countLabel(sessions, 'session'))
+    if (sessions > 0) parts.push(`${sessions} 个会话`)
     if (childrenText) parts.push(childrenText)
     const description = pluginDescriptions?.get?.(group.pluginId)
     if (description) parts.push(purposeText([description]))

@@ -413,22 +413,6 @@
   border-top: 1px solid var(--plan-border);
 }
 
-.plan-side-actions .ui-button.arco-btn-secondary {
-  border: 1px solid var(--mica-arco-line-strong);
-  background: var(--color-canvas);
-}
-
-.plan-side-actions .ui-button.arco-btn-secondary:not(:disabled):hover {
-  background: var(--mica-arco-raised);
-  border-color: var(--color-fg-muted);
-}
-
 .plan-side-actions .ui-button.arco-btn-status-danger {
   margin-inline-start: auto;
-  border-color: color-mix(in srgb, var(--color-danger) 40%, var(--color-canvas));
-}
-
-.plan-side-actions .ui-button.arco-btn-status-danger:not(:disabled):hover {
-  background: color-mix(in srgb, var(--color-danger) 7%, var(--color-canvas));
-  border-color: var(--color-danger);
 }

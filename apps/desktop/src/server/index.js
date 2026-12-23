@@ -7,6 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { networkInterfaces, release as osRelease } from 'node:os'
 import { processIdentity } from '@packages/mica-diagnostics/index.js'
 import { setBroadcast, invokeChannel, ipcMain } from './electron-shim.js'
+import { createRuntimeEvents, drainRuntimeHttp } from './runtime-events.js'
 import {
   registerAccessIpc,
   setRuntimeAddress,
@@ -189,7 +190,6 @@ const MODULE_DIR = resolve(fileURLToPath(new URL('.', import.meta.url)))
 const PACKAGE_ROOT = resolve(MODULE_DIR, '..', '..')
 const MAX_BODY_BYTES = 64 * 1024 * 1024
 const gunzipBody = promisify(gunzip)
-const HEARTBEAT_MS = 15000
 
 /** 分享视图开关：`0`/`off`/`false` 关掉 `/share` 路由，其余值表示开启。 */
 function parseSharing(value) {
@@ -499,15 +499,6 @@ function readBody(req, binary = false) {
   })
 }
 
-/* ------------------------------------------------------------------ 推送层 */
-
-const sseClients = new Set()
-
-function broadcast(channel, payload) {
-  if (sseClients.size === 0) return
-  for (const client of sseClients) client.writeFrame(channel, payload)
-}
-
 /* ------------------------------------------------------------------ 静态资源 */
 
 function pipeFile(res, file) {
@@ -634,43 +625,6 @@ async function handleImage(res, url) {
   pipeFile(res, absolute)
 }
 
-function handleEvents(req, res) {
-  const writeFrame = (channel, payload) => {
-    try {
-      res.write(`data: ${JSON.stringify({ channel, payload })}\n\n`)
-    } catch {
-      // 连接已断开，由 close 事件清理
-    }
-  }
-
-  res.writeHead(200, {
-    'content-type': 'text/event-stream; charset=utf-8',
-    'cache-control': 'no-cache, no-transform',
-    connection: 'keep-alive',
-    'x-accel-buffering': 'no'
-  })
-  res.write(': connected\n\n')
-  // 所有客户端看到同一份推送：运行时状态只有一份，页面只是它的不同视口
-  const client = { res, writeFrame }
-  sseClients.add(client)
-
-  const heartbeat = setInterval(() => {
-    try {
-      res.write(': ping\n\n')
-    } catch {
-      // 连接已断开，由 close 事件清理
-    }
-  }, HEARTBEAT_MS)
-  heartbeat.unref?.()
-
-  const cleanup = () => {
-    clearInterval(heartbeat)
-    sseClients.delete(client)
-  }
-  req.on('close', cleanup)
-  res.on('error', cleanup)
-}
-
 /* -------------------------------------------------------------------- 启动 */
 
 /**
@@ -723,6 +677,8 @@ export async function startDesktopServer(options = {}) {
   const notifyServer = await createNotifyServer()
   setNotifyServer(notifyServer)
   setChatNotifyServer(notifyServer)
+  const events = createRuntimeEvents()
+  const { broadcast } = events
   setBroadcast(broadcast)
   // 页面 UI 状态（草稿/工作区/面板布局）由 host 持有并广播，第二个窗口看到的是同一份
   setUiStateSender(broadcast)
@@ -938,6 +894,7 @@ export async function startDesktopServer(options = {}) {
   const attachmentUploads = createAttachmentUploads({ sendJson })
   const server = createServer(
     createRequestHandler({
+      events,
       rendererRoot,
       sharing,
       browserProxy,
@@ -986,20 +943,11 @@ export async function startDesktopServer(options = {}) {
   }
   void startTerminalControl()
 
-  let closing = false
-  const close = async () => {
-    if (closing) return
-    closing = true
+  const dispose = async () => {
+    const started = performance.now()
+    const draining = drainRuntimeHttp(server, events)
     relayAbort.abort()
     stopMachineRelay()
-    for (const res of sseClients) {
-      try {
-        res.end()
-      } catch {
-        // ignore
-      }
-    }
-    sseClients.clear()
     await attachmentUploads.dispose()
     disposeAllTerminals()
     disposeAllChatRuns()
@@ -1021,8 +969,17 @@ export async function startDesktopServer(options = {}) {
     // 攒在防抖里的界面状态是用户最后那次输入/拖动，必须在退出前落盘
     flushUiState()
     await notifyServer.close()
-    await new Promise((resolvePromise) => server.close(() => resolvePromise()))
+    const http = await draining
+    const fields = {
+      ...processIdentity(),
+      ...http,
+      elapsedMs: Math.round(performance.now() - started)
+    }
+    if (http.forced) runtimeLog.warn('shutdown.http-timeout', fields)
+    else runtimeLog.info('shutdown.complete', fields)
   }
+  let closePromise
+  const close = () => (closePromise ??= dispose())
 
   return {
     server,
@@ -1032,6 +989,7 @@ export async function startDesktopServer(options = {}) {
     sharing,
     shareUrl: sharing ? `http://127.0.0.1:${port}${SHARE_BASE_PATH}` : null,
     rendererRoot,
+    countEventStreams: () => events.size,
     close
   }
 }
@@ -1042,6 +1000,7 @@ export async function startDesktopServer(options = {}) {
  * 判断「是不是分享视图」——判断只有一份，在 @packages/mica-web-shared 的 app-paths 里。
  */
 function createRequestHandler({
+  events,
   rendererRoot,
   sharing = true,
   browserProxy = null,
@@ -1150,7 +1109,7 @@ function createRequestHandler({
           if (req.method === 'POST' && url.pathname === '/api/invoke')
             return await handleInvoke(req, res)
           if (attachmentUploads && (await attachmentUploads.handle(req, res, url))) return
-          if (req.method === 'GET' && url.pathname === '/api/events') return handleEvents(req, res)
+          if (req.method === 'GET' && url.pathname === '/api/events') return events.subscribe(res)
           if (req.method === 'GET' && url.pathname === '/api/image')
             return await handleImage(res, url)
           if (req.method === 'GET' && url.pathname === '/api/env') {
@@ -1323,9 +1282,20 @@ async function main() {
     if (restartTimer) clearTimeout(restartTimer)
     stopRuntimeRestartHandler()
     console.log(`\n[mica-desktop] 收到 ${signal}，正在关闭…`)
-    runtimeLog.info('shutdown', { signal })
+    runtimeLog.info('shutdown', {
+      ...processIdentity(),
+      signal,
+      sseClients: running.countEventStreams()
+    })
     flushLogs()
-    await running.close()
+    try {
+      await running.close()
+    } catch (error) {
+      runtimeLog.error('shutdown.failed', { ...processIdentity(), error })
+      flushLogs()
+      process.exit(1)
+    }
+    flushLogs()
     process.exit(0)
   }
   requestShutdown = (reason) => {
@@ -1336,7 +1306,14 @@ async function main() {
   // 运行时的内存采样。占用大头在每个 app-server 自己的进程里（它们各自上报一条），
   // 这一条补的是「父进程 + 一共挂了几个宿主」，用来判断增长是宿主变多还是单个宿主在涨。
   runtimeLog.info('boot', { pid: process.pid, port: running.port, node: process.version })
-  startMemorySampler({ host: 'runtime', describe: describeChatHosts })
+  startMemorySampler({
+    host: 'runtime',
+    describe: () => ({
+      ...describeChatHosts(),
+      sseClients: running.countEventStreams(),
+      ppid: process.ppid
+    })
+  })
   process.on('exit', () => flushLogs())
 
   process.on('SIGINT', () => void shutdown('SIGINT'))

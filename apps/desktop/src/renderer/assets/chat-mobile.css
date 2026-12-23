@@ -492,7 +492,7 @@
 }
 
 /* The picker is a body portal. Follow the visible viewport as the search keyboard moves. */
-.composer-model-panel[data-mobile] {
+.composer-model-panel.mica-picker-surface[data-mobile] {
   inset-inline: max(8px, env(safe-area-inset-left)) max(8px, env(safe-area-inset-right));
   top: calc(var(--vvh-top, 0px) + var(--vvh, 100dvh) - max(8px, env(safe-area-inset-bottom)));
   transform: translateY(-100%);
@@ -531,12 +531,6 @@
 
 .composer-model-panel[data-mobile] .composer-model-panel-side-title span {
   display: none;
-}
-
-.composer-model-panel[data-mobile] .composer-model-panel-search {
-  flex: none;
-  height: 40px;
-  border-radius: 10px;
 }
 
 .composer-model-panel[data-mobile] .composer-model-panel-search input {
@@ -591,23 +585,9 @@
 }
 
 .quick-pick-dialog[data-mobile] .quick-pick-close {
-  display: grid;
   width: 40px;
   height: 40px;
-  flex: 0 0 auto;
   margin-left: auto;
-  place-items: center;
-  border: 0;
-  border-radius: 10px;
-  background: transparent;
-  padding: 0;
-  color: var(--color-fg-muted);
-  cursor: pointer;
-}
-
-.quick-pick-dialog[data-mobile] .quick-pick-close:active {
-  background: var(--color-overlay);
-  color: var(--color-fg-strong);
 }
 
 .quick-pick-dialog[data-mobile] .arco-input-inner-wrapper {

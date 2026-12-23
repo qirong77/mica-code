@@ -87,6 +87,7 @@ lease 并应用配置后、保存用户输入前执行，供插件观察轮前�
   `ctx.desktop.panel({ view, action })` 交出纯数据的视图与动作分派。宿主负责归一化与渲染，
   所以用户插件（没有前端模块）也有界面；`PluginPanel.ts` 里是类型、进程内登记表
   （`PluginPanelRegistry`）与视图/动作的归一化函数。只在清单声明了面板时才提供这个入口。
+  快捷按钮的 `preview.note` 若为完整 HTTP(S) 地址，最长 2000 字符；其他说明最长 400 字符。地址只用于预览，不改变点击动作。
   section 的 `editor` 用 `action` 声明保存动作、`value` 提供原样正文，保存时通过
   `PluginPanelActionInput.text` 回传。空字符串是有效正文，可用于新建或清空内容；读取的正文
   超过 200000 字符时，宿主只返回明确的只读提示，不返回裁剪后的正文供编辑。提交的 `text`

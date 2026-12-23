@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PageFrame } from '../components/PageFrame.js';
+import { SessionTabs } from '../components/SessionTabs.js';
 import { PluginSettingInput } from '../components/PluginSettingInput.js';
 import { Alert, Button, SaveStatus, SettingRow, SettingsGroup, Switch, Tag } from '../components/Ui.js';
 import { Input } from '../components/ArcoSettings.js';
@@ -323,24 +324,16 @@ function PluginCatalog({
               />
             </label>
           </div>
-          <div className="session-tabs plugin-catalog-tabs" aria-label="插件分类">
-            {PLUGIN_CATEGORIES.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                className={`session-tab${category === item.id ? ' session-tab-active' : ''}`}
-                aria-pressed={category === item.id}
-                onClick={() => onCategoryChange(item.id)}
-              >
-                {item.label}{' '}
-                <span className="plugin-tab-count">
-                  {item.id === 'all'
-                    ? matching.length
-                    : matching.filter((plugin) => pluginCategory(plugin) === item.id).length}
-                </span>
-              </button>
-            ))}
-          </div>
+          <SessionTabs
+            ariaLabel="插件分类"
+            className="plugin-catalog-tabs"
+            tabs={PLUGIN_CATEGORIES.map(({ id, label }) => ({ key: id, label }))}
+            value={category}
+            counts={Object.fromEntries(PLUGIN_CATEGORIES.map(({ id }) => [
+              id, id === 'all' ? matching.length : matching.filter((plugin) => pluginCategory(plugin) === id).length,
+            ]))}
+            onChange={onCategoryChange}
+          />
           {/* 「全部」页签已经写着「全部 N」，下面再放一条同名小节标题只是重复。 */}
           <PluginSection
             title={selected.label}

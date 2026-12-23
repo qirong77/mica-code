@@ -12,11 +12,11 @@ const machinePicker = readFileSync(
 describe('mobile quick pick sheets', () => {
   it('drops anchor positioning and portals a sheet on mobile', () => {
     expect(dialog).toContain('useIsMobile(CHAT_MOBILE_QUERY)')
-    expect(dialog).toContain('useQuickPickAnchor(anchorRef, { align, enabled: !sheet })')
+    expect(dialog).toContain('useQuickPickAnchor(anchorRef, { align, enabled: !sheet && !caret && !!anchorRef })')
     expect(dialog).toContain('data-mobile={sheet || undefined}')
     expect(dialog).toContain("is-mobile-sheet")
     expect(dialog).toContain('portal || sheet ? createPortal(content, document.body) : content')
-    expect(dialog).toContain('quick-pick-close')
+    expect(dialog).toMatch(/<ArcoAction\s+iconOnly\s+className="quick-pick-close"/)
   })
 
   it('pins the sheet above the keyboard and enlarges touch targets', () => {

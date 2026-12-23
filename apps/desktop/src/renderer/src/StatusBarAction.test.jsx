@@ -58,4 +58,17 @@ describe('StatusBarAction', () => {
     expect(css).toMatch(/\.arco-btn\.statusbar-text-action \{[^}]*user-select: text;/)
     expect(css).toMatch(/\.arco-btn\.statusbar-text-action \{[^}]*cursor: text;/)
   })
+
+  test('选择器归还焦点时沿用工具栏悬停底色，高对比度模式保留系统焦点提示', () => {
+    const css = readFileSync(new URL('../assets/app.css', import.meta.url), 'utf8')
+    expect(css).toMatch(
+      /\.chat-workspace-toolbar\s+\.arco-btn[^{}]*:hover, :focus-visible[^{}]*\{\s*background: var\(--color-active\)/
+    )
+    expect(css).toMatch(
+      /\.chat-workspace-toolbar \.arco-btn:focus-visible \{\s*outline: none;\s*box-shadow: none;/
+    )
+    expect(css).toMatch(
+      /@media \(forced-colors: active\) \{\s*\.chat-workspace-toolbar \.arco-btn:focus-visible/
+    )
+  })
 })

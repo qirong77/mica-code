@@ -8,31 +8,23 @@
 .stats-overview {
   container: stats-overview / inline-size;
   display: grid;
-  gap: 20px;
+  gap: 14px;
   min-width: 0;
   width: 100%;
 }
 
-.stats-main-grid,
-.stats-two-columns {
+.stats-main-grid {
   display: grid;
-  gap: 20px;
+  gap: 14px;
   align-items: stretch;
   min-width: 0;
-}
-
-.stats-main-grid {
-  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
-}
-
-.stats-two-columns {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1.55fr) minmax(258px, 1fr);
 }
 
 .stats-panel.arco-card {
   min-width: 0;
   border-color: var(--color-line);
-  border-radius: 6px;
+  border-radius: 8px;
   background: var(--color-panel);
   /* 进页面时卡片按阅读顺序依次落位（延迟见下面的 `:nth-child`）。
      曲线与时长取 app.css 的动效 token；整页的入场由设置页那一层负责。 */
@@ -57,9 +49,9 @@
 
 .stats-panel > .arco-card-header {
   min-width: 0;
-  min-height: 44px;
+  min-height: 40px;
   height: auto;
-  padding-block: 10px;
+  padding-block: 8px;
   gap: 12px;
   border-color: var(--color-line-soft);
 }
@@ -89,25 +81,21 @@
   font-weight: 400;
 }
 
-.stats-note {
-  margin: 14px 0 0;
-  color: var(--color-fg-soft);
-  font-size: 12px;
-  line-height: 1.65;
-  overflow-wrap: anywhere;
-}
-
 .stats-metrics {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 24px;
-  padding-block: 6px;
+  grid-template-columns: 1.45fr 1fr 1fr 1fr;
+  gap: 0;
 }
 
 .stats-metric {
+  container-type: inline-size;
   min-width: 0;
-  padding-inline: 12px;
+  padding-inline: clamp(12px, 2.2cqi, 24px);
   font-variant-numeric: tabular-nums;
+}
+
+.stats-metric:first-child {
+  padding-inline-start: 2px;
 }
 
 .stats-metric + .stats-metric {
@@ -115,77 +103,74 @@
 }
 
 .stats-metric .arco-statistic-title {
+  margin-bottom: 4px;
   color: var(--color-fg-soft);
   font-size: 12px;
 }
 
-.stats-metric .arco-statistic {
-  max-width: 100%;
-}
-
-.stats-metric :is(.arco-statistic-value, .arco-statistic-value-int) {
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-
+/* 给首列多留一份空间；超长总量按所在列宽和分组后的位数缩字，不拆数字。 */
 .stats-metric .arco-statistic-value {
   color: var(--color-fg-strong);
-  font-size: 28px;
+  font-size: min(25px, calc(150cqi / var(--value-length)));
   font-weight: 600;
-  line-height: 1.3;
-  letter-spacing: -0.03em;
+  line-height: 1.25;
+  letter-spacing: -0.025em;
+  white-space: nowrap;
 }
 
-.stats-metric .arco-statistic-value-decimal {
-  font-size: 0.7em;
+.stats-metric .arco-statistic-value-decimal,
+.stats-metric .arco-statistic-value-suffix {
+  font-size: 0.8em;
 }
 
-.stats-metric > .stats-meta {
-  display: block;
-  margin-top: 5px;
-}
-
-.stats-chart-subtitle,
 .stats-chart-caption,
-.stats-panel-footer {
+.stats-activity-summary,
+.stats-heat-legend {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   flex-wrap: wrap;
-  gap: 8px;
-  min-width: 0;
+  gap: 4px 18px;
   color: var(--color-fg-soft);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
 
-.stats-chart-subtitle {
-  margin-bottom: 8px;
+.stats-activity-summary {
+  margin-top: 10px;
+}
+
+.stats-activity-summary strong {
+  color: var(--color-fg-muted);
+  font-weight: 500;
+}
+
+.stats-heat-legend {
+  margin-left: auto;
+  gap: 4px;
+}
+
+.stats-heat-legend i {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
 }
 
 .stats-chart-caption {
-  min-height: 32px;
+  justify-content: space-between;
+  min-height: 24px;
+  margin-top: 4px;
   overflow-wrap: anywhere;
-}
-
-.stats-panel-footer {
-  margin-top: 12px;
-}
-
-.stats-chart {
-  width: 100%;
-  min-width: 0;
-  height: auto;
 }
 
 .stats-chart-empty {
   display: grid;
   place-items: center;
-  min-height: 260px;
+  min-height: 142px;
 }
 
 .stats-ring-layout {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   min-width: 0;
 }
@@ -193,9 +178,9 @@
 .stats-ring {
   position: relative;
   isolation: isolate;
+  min-width: 0;
   width: 100%;
-  max-width: 260px;
-  height: 216px;
+  height: 142px;
   margin: 0 auto;
 }
 
@@ -228,7 +213,7 @@
 
 .stats-ring-center > strong {
   color: var(--color-fg-strong);
-  font-size: 26px;
+  font-size: 17px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.03em;
@@ -236,18 +221,20 @@
 
 .stats-chart-legend {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
   min-width: 0;
 }
 
 .stats-legend-action.arco-btn {
-  min-height: 32px;
-  height: auto;
-  padding: 6px 8px;
+  min-width: 0;
+  width: 100%;
+  height: 24px;
+  padding: 0 4px;
   border-radius: 4px;
 }
 
-.stats-legend-action.is-selected {
+.stats-legend-action[aria-pressed='true'] {
   background: var(--color-active);
 }
 
@@ -288,228 +275,238 @@
 }
 
 .stats-legend-name i,
-.stats-inline-legend i {
+.stats-swatch {
   display: inline-block;
-  width: 7px;
-  height: 7px;
+  width: 8px;
+  height: 8px;
   flex: none;
-  border-radius: 2px;
+  border-radius: 50%;
 }
 
-.stats-inline-legend {
+.stats-modules {
+  container: stats-overview / inline-size;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 32px;
+  min-width: 0;
+  margin-top: 28px;
+}
+
+.stats-section {
+  min-width: 0;
+  scroll-margin-block-start: 16px;
+  animation: motion-rise-in var(--motion-slow) var(--ease-soft) backwards;
+}
+
+.stats-section-header,
+.stats-section-actions {
   display: flex;
+  align-items: center;
+  gap: 8px 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.stats-section-header {
   flex-wrap: wrap;
-  gap: 8px 18px;
-  margin-top: 12px;
+  min-height: 24px;
+  margin-bottom: 8px;
+}
+
+.stats-section-header h2 {
+  margin: 0;
+  color: var(--color-fg-strong);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.stats-section-actions {
+  min-width: 0;
+  max-width: 100%;
+  margin-inline-start: auto;
+  color: var(--color-fg-muted);
+  font-size: 13px;
+}
+
+.stats-chart-slot,
+.stats-chart-slot .stats-chart {
+  min-width: 0;
+  height: 100%;
+}
+
+.stats-slot-trend {
+  height: 202px;
+}
+
+.stats-distribution-layout {
+  display: grid;
+  grid-template-columns: clamp(194px, 24%, 254px) minmax(0, 1fr);
+  align-items: center;
+  gap: clamp(16px, 3cqi, 36px);
+}
+
+.stats-distribution-chart {
+  min-width: 0;
+  text-align: center;
+}
+
+.stats-distribution-chart .stats-chart-slot {
+  height: clamp(190px, 24cqi, 246px);
+}
+
+.stats-other {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.stats-speed-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr));
+  gap: 8px 32px;
+}
+
+/* 仅保留业务单元格内容，表格本身使用共享 Arco DataTable。 */
+.stats-table.mica-config-ui {
+  min-width: 0;
+  height: auto;
+  background: transparent;
+}
+
+.stats-table .stats-emphasis,
+.stats-table .stats-name.arco-btn {
+  color: var(--color-fg-strong);
+  font-weight: 500;
+}
+
+.stats-table .stats-name.arco-btn {
+  width: 100%;
+  height: auto;
+  gap: 9px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  font-size: inherit;
+  line-height: inherit;
+}
+
+.stats-table .stats-name:is(:hover, :focus-visible, [aria-pressed='true']) {
+  color: var(--color-info-soft);
+}
+
+.stats-table .stats-secondary {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  margin-top: 2px;
   color: var(--color-fg-soft);
   font-size: 12px;
+  font-weight: 400;
 }
 
-.stats-inline-legend > span {
-  display: inline-flex;
+.stats-table .stats-name svg,
+.stats-source-name svg {
+  flex: none;
+  color: var(--color-fg-faint);
+}
+
+.stats-table .stats-name svg {
+  align-self: flex-start;
+  margin: 2px 0 0 auto;
+}
+
+.stats-source-name,
+.stats-source-type {
+  display: flex;
   align-items: center;
   gap: 7px;
 }
 
-.stats-ranking {
+.stats-source-name svg {
+  margin-left: 6px;
+}
+
+.stats-source-type {
+  font-size: 12px;
+}
+
+.stats-share {
   display: grid;
-  gap: 4px;
-  min-width: 0;
-}
-
-.stats-rank-action.arco-btn {
-  height: auto;
-  padding: 6px 8px;
-  text-align: left;
-  white-space: normal;
-}
-
-.stats-rank-wrap {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  width: 100%;
-  min-width: 0;
-}
-
-.stats-rank-number {
-  padding-top: 2px;
-  color: var(--color-fg-faint);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-}
-
-.stats-rank-content {
-  display: grid;
-  flex: 1;
-  min-width: 0;
-  gap: 5px;
-}
-
-.stats-rank-line {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-  min-width: 0;
-}
-
-.stats-rank-line strong {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 13px;
-  font-weight: 500;
-}
-
-.stats-rank-line > :last-child {
-  flex: none;
-  font-variant-numeric: tabular-nums;
-}
-
-.stats-rank-track {
-  display: block;
-  height: 4px;
-  overflow: hidden;
-  border-radius: 2px;
-  background: var(--color-fill-2);
-}
-
-.stats-rank-track > span {
-  display: block;
-  height: 100%;
-  border-radius: inherit;
-  background: var(--color-fg-faint);
-}
-
-.stats-modules {
-  /* 与 `.stats-overview` 同名的容器：卡片内的窄屏规则（表头换行、内边距）
-     在这些模块里也要生效，所以它们自己也得是一条容器。 */
-  container: stats-overview / inline-size;
-  display: grid;
-  gap: 20px;
-  min-width: 0;
-  margin-top: 20px;
-}
-
-.stats-modules > .arco-card {
-  margin: 0;
-}
-
-/* 项目明细是「上图下表」：图和表之间要能看出是两块内容，但同属一张卡，
-   所以只在中间加一条浅线，不再另起一张卡把两者劈开。 */
-.stats-project-module .stats-project-table {
-  min-width: 0;
-  margin-top: 12px;
-  padding-top: 12px;
-  border-top: 1px solid var(--color-line-soft);
-}
-
-/* 图、来源图例、说明、表四层挤在一张卡里，默认的 12–14px 叠加起来会把卡片
-   拉得很空，这里给项目模块自己的节奏收一点。 */
-.stats-project-module .stats-inline-legend {
-  margin-top: 4px;
-}
-
-.stats-project-module .stats-note {
-  margin-top: 8px;
-}
-
-.stats-details {
-  min-width: 0;
-  margin-top: 20px;
-}
-
-.stats-detail-tabs {
-  min-width: 0;
-  margin-bottom: 20px;
-  overflow-x: auto;
-}
-
-.stats-detail-tabs .arco-radio-group {
-  white-space: nowrap;
-}
-
-.stats-detail-toolbar {
-  display: flex;
-  flex-wrap: wrap;
+  grid-template-columns: minmax(0, 1fr) 52px;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  min-width: 0;
-  margin-bottom: 16px;
+  gap: 6px;
 }
 
-.stats-detail-view {
-  min-width: 0;
-  min-height: 330px;
+.stats-share > span {
+  background: var(--color-overlay);
+  border-radius: 3px;
 }
 
-.stats-table-host.mica-config-ui {
-  --text-body: 13px;
-  --text-label: 12px;
-  --text-micro: 12px;
-  height: auto;
-  min-height: 0;
-  overflow: visible;
-  background: transparent;
-}
-
-.stats-table-host .arco-table-th,
-.stats-table-host .arco-table-td {
-  padding-block: 12px;
-}
-
-.stats-cell-title {
+.stats-share > span > span {
   display: block;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  height: 5px;
+  border-radius: inherit;
 }
 
-.stats-table-number {
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
+.stats-source-notes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr));
+  gap: 5px 18px;
+  margin: 12px 0 0;
+  color: var(--color-fg-soft);
+  font-size: 12px;
 }
 
-/* 模型排行在宽卡片里排两列：单列时模型名贴着卡片左边、数值贴着右边，
-   中间空出一千多像素，六个模型就占满一屏。窄卡片退回单列。 */
-@container stats-overview (min-width: 880px) {
-  .stats-ranking {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 4px 16px;
+@container stats-overview (max-width: 660px) {
+  .stats-distribution-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  .stats-distribution-chart .stats-chart-slot {
+    height: 172px;
   }
 }
 
-@container stats-overview (max-width: 860px) {
-  .stats-main-grid,
-  .stats-two-columns {
+@container data-table (max-width: 540px) {
+  .stats-share {
+    display: block;
+  }
+
+  .stats-share > span,
+  .stats-source-type .stats-swatch {
+    display: none;
+  }
+}
+
+@container stats-overview (max-width: 680px) {
+  .stats-main-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 
   .stats-metrics {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 24px 12px;
+    row-gap: 16px;
   }
 
   .stats-metric:nth-child(3) {
     border-inline-start: 0;
+    padding-inline-start: 2px;
+  }
+
+  .stats-ring-layout {
+    grid-template-columns: 38% minmax(0, 1fr);
+    align-items: center;
   }
 }
 
 @container stats-overview (max-width: 480px) {
-  .stats-metric {
-    padding-inline: 0;
-  }
-
-  .stats-metric + .stats-metric {
-    border-inline-start: 0;
-  }
-
   .stats-metric .arco-statistic-value {
-    font-size: 22px;
+    font-size: min(21px, calc(150cqi / var(--value-length)));
   }
 
   .stats-panel > .arco-card-header {
@@ -522,11 +519,11 @@
     padding-inline: 12px;
   }
 
-  .stats-legend-content {
-    gap: 8px;
+  .stats-ring-layout {
+    grid-template-columns: minmax(0, 1fr);
   }
 
-  .stats-rank-wrap {
+  .stats-legend-content {
     gap: 8px;
   }
 }

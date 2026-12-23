@@ -300,7 +300,9 @@ describe('app.css 颜色 token 主题契约', () => {
     )
     // 主操作按钮改由共享控件库提供（`Button variant="accent"`）：实心底上的字色跟着
     // `--accent-contrast` 翻转，暗色橙底深字、亮色蓝底白字，同样不写死白色。
-    expect(CONFIG_UI_CSS).toContain('color: var(--accent-contrast)')
+    const arco = readFileSync(resolve(RENDERER_DIR, '../../../../../packages/mica-config-ui/web/arco-settings.css'), 'utf8')
+    expect(arco).toContain('--mica-arco-accent-contrast: var(--accent-contrast)')
+    expect(arco).toContain('color: var(--mica-arco-accent-contrast)')
     expect(CONFIG_UI_CSS).toContain('--accent-contrast: #1e1f22')
     expect(CONFIG_UI_CSS).toContain('--accent-contrast: #ffffff')
   })

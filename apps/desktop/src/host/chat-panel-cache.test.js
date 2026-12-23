@@ -1,7 +1,38 @@
 import { describe, expect, it } from 'vitest'
-import { createPanelViewCache } from './chat-panel-cache.js'
+import { createPanelReads, createPanelViewCache } from './chat-panel-cache.js'
 
 describe('panel view cache', () => {
+  it('prepares one host across plugins, not across roles, sessions, directories or owners', async () => {
+    let prepares = 0
+    const views = createPanelViewCache()
+    const read = createPanelReads(views, async () => ++prepares)
+    const load = (plugin, changes, owner = 'owner') =>
+      read(
+        owner,
+        {},
+        { sessionId: 's', cwd: '/a', role: 'r', ...changes },
+        plugin,
+        async (prepare, joined) => ({ plugin, host: await prepare(), joined })
+      )
+    const first = load('a')
+    expect(load('a')).toBe(first)
+    const other = load('b')
+    expect(await Promise.all([first, other])).toEqual([
+      { plugin: 'a', host: 1, joined: false },
+      { plugin: 'b', host: 1, joined: true }
+    ])
+    await Promise.all([
+      load('a', { sessionId: 't' }),
+      load('a', { role: 'new' }),
+      load('a', { cwd: '/b' }),
+      load('a', {}, 'other')
+    ])
+    expect(prepares).toBe(5)
+    views.invalidateNode('owner')
+    expect((await load('a')).host).toBe(6)
+    expect((await load('a', {}, 'other')).host).toBe(5)
+  })
+
   it('invalidates only the finished node even if its previous view is still in flight', async () => {
     const cache = createPanelViewCache()
     const pending = cache.read('one\u0000panel', () => 'busy')

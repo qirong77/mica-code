@@ -3,7 +3,7 @@ import { lazyView } from '../lazy-view'
 
 let chartsPromise
 
-// Share the import between the visible-entry preload and all three chart slots.
+// Share the import between the visible-entry preload and all chart slots.
 export function preloadUsageCharts() {
   return (chartsPromise ??= import('./usage-charts').catch((error) => {
     // Let lazyView's local retry request the module again after a failed preload.
@@ -12,14 +12,13 @@ export function preloadUsageCharts() {
   }))
 }
 
-const LazyDonutChart = lazyView(preloadUsageCharts, 'DonutChart')
+const LazyPieChart = lazyView(preloadUsageCharts, 'PieChart')
 const LazyTrendChart = lazyView(preloadUsageCharts, 'TrendChart')
-const LazyProjectChart = lazyView(preloadUsageCharts, 'ProjectChart')
 
-function ChartSlot({ kind, height, label, children }) {
+function ChartSlot({ kind, label, children }) {
   // Keep the same footprint during loading and on the local error UI.
   return (
-    <div style={{ minHeight: height }}>
+    <div className={`stats-chart-slot stats-slot-${kind}`}>
       <Suspense
         fallback={
           <div className={`stats-chart stats-chart-${kind}`}>
@@ -35,10 +34,10 @@ function ChartSlot({ kind, height, label, children }) {
   )
 }
 
-export function DonutChart(props) {
+export function PieChart({ kind, label, ...props }) {
   return (
-    <ChartSlot kind="donut" height={216} label="正在加载 Token 构成图…">
-      <LazyDonutChart {...props} />
+    <ChartSlot kind={kind} label={`正在加载${label}…`}>
+      <LazyPieChart kind={kind} {...props} />
     </ChartSlot>
   )
 }
@@ -47,19 +46,9 @@ export function TrendChart(props) {
   return (
     <ChartSlot
       kind="trend"
-      height={260}
       label={`Daily ${props.metric === 'requests' ? 'requests' : 'tokens'} chart loading…`}
     >
       <LazyTrendChart {...props} />
-    </ChartSlot>
-  )
-}
-
-export function ProjectChart({ rows, ...props }) {
-  const height = Math.max(112, rows.length * 34 + 24)
-  return (
-    <ChartSlot kind="projects" height={height} label="正在加载项目用量图…">
-      <LazyProjectChart rows={rows} {...props} />
     </ChartSlot>
   )
 }

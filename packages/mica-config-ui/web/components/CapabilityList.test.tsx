@@ -1,6 +1,37 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
+import { CapabilitiesPage } from '../pages/CapabilitiesPage.js';
 import { CapabilityList } from './CapabilityList.js';
+import { SessionTabs } from './SessionTabs.js';
+
+describe('能力分类页签', () => {
+  it('默认配置保留四个页签的顺序，默认选中提示词控制', () => {
+    const html = renderToStaticMarkup(<CapabilitiesPage />);
+    expect(html.match(/role="tablist"/g)).toHaveLength(1);
+    expect(html.match(/role="tab"/g)).toHaveLength(4);
+    expect(html).toMatch(/aria-selected="true"[^>]*>.*提示词控制.*Tools.*Skills.*MCP servers/s);
+  });
+
+  it('点击把对应 key 交给宿主，计数和高亮只随传入值变化', () => {
+    const onChange = vi.fn();
+    const props = {
+      ariaLabel: '能力分类',
+      tabs: [
+        { key: 'tools', label: 'Tools' },
+        { key: 'skills', label: 'Skills' },
+      ],
+      counts: { tools: '2/4', skills: '0/1' },
+      onChange,
+    };
+    const row = SessionTabs({ ...props, value: 'tools' });
+    row.props.children[1].props.onClick();
+    expect(onChange).toHaveBeenCalledExactlyOnceWith('skills');
+    expect(renderToStaticMarkup(row)).toMatch(/aria-selected="true"[^>]*>.*?Tools.*?session-tab-count[^>]*>2\/4</);
+    const next = renderToStaticMarkup(<SessionTabs {...props} value="skills" />);
+    expect(next).toMatch(/aria-selected="true"[^>]*>.*?Skills.*?session-tab-count[^>]*>0\/1</);
+    expect(next.match(/session-tab-active/g)).toHaveLength(1);
+  });
+});
 
 describe('CapabilityList', () => {
   it('renders single-item groups as normal rows while preserving multi-item groups', () => {
@@ -27,6 +58,9 @@ describe('CapabilityList', () => {
       />,
     );
 
+    expect(html.match(/role="tab"/g)).toHaveLength(1);
+    expect(html).toContain('aria-label="能力分类"');
+    expect(html).toContain('class="session-tab-count">2/4');
     expect(html).toContain('id="capability-tools-agent"');
     expect(html).toContain('Agent description');
     expect(html).toContain('插件 Subagent');

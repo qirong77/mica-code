@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   readSessionContent,
   readSessionContextAnalysis,
@@ -10,9 +10,10 @@ import { useAutoSave } from '../useAutoSave.js';
 import { ConversationPane } from './ConversationPane.js';
 import { ContextPane } from './ContextPane.js';
 import { TextEditor } from './TextEditor.js';
+import { SessionTabs } from './SessionTabs.js';
 import { SystemPromptPane } from './SystemPromptPane.js';
 import { TurnTimingPane } from './TurnTimingPane.js';
-import { Button, Empty, SaveStatus, Tag } from './Ui.js';
+import { Alert, Button, Empty, SaveStatus, Tag } from './Ui.js';
 import type { ConfigWebSessionDetails } from '../../src/shared/types.js';
 
 export type SessionDetailTab = 'conversation' | 'context' | 'timing' | 'prompt' | 'raw';
@@ -71,7 +72,6 @@ export function SessionDetailView({
   const headerRef = useRef<ConfigWebSessionDetails | null>(null);
   headerRef.current = header;
   const panelId = useId();
-  const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const rawRef = useRef({ rawContent, rawSavedContent, rawLoaded });
   rawRef.current = { rawContent, rawSavedContent, rawLoaded };
 
@@ -293,20 +293,6 @@ export function SessionDetailView({
   // 自带滚动）都自己就是滚动容器，外面这层不滚；Context 分析整块跟页签一起滚。
   const fillBody = tab === 'raw' || tab === 'prompt' || tab === 'conversation' || tab === 'timing';
 
-  /** 标签条按 WAI-ARIA 的 tablist 走：方向键在页签之间移动，焦点跟着选中的那一个。 */
-  function onTabKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number) {
-    let next = index;
-    if (event.key === 'ArrowRight') next = (index + 1) % tabs.length;
-    else if (event.key === 'ArrowLeft') next = (index - 1 + tabs.length) % tabs.length;
-    else if (event.key === 'Home') next = 0;
-    else if (event.key === 'End') next = tabs.length - 1;
-    else return;
-    event.preventDefault();
-    const target = tabs[next]!;
-    setTab(target.id);
-    tabRefs.current[target.id]?.focus();
-  }
-
   if (loading && !header) return <div className="page-loading">正在加载 Session…</div>;
   if (!header) {
     return <Empty description={error ?? '读不到这个会话：文件可能已被删除'} />;
@@ -316,27 +302,14 @@ export function SessionDetailView({
     <div className="session-detail">
       {showHead ? <SessionHead session={header} /> : null}
       <div className="session-detail-nav">
-        <div className="session-tabs" role="tablist" aria-label="Session 视图">
-          {tabs.map((item, index) => (
-            <button
-              key={item.id}
-              ref={(element) => {
-                tabRefs.current[item.id] = element;
-              }}
-              type="button"
-              role="tab"
-              id={`${panelId}-${item.id}`}
-              aria-controls={panelId}
-              aria-selected={tab === item.id}
-              tabIndex={(tab === 'raw' ? lastViewRef.current : tab) === item.id ? 0 : -1}
-              className={`session-tab${tab === item.id ? ' session-tab-active' : ''}`}
-              onClick={() => setTab(item.id)}
-              onKeyDown={(event) => onTabKeyDown(event, index)}
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
+        <SessionTabs
+          ariaLabel="Session 视图"
+          panelId={panelId}
+          tabs={tabs.map(({ id, label }) => ({ key: id, label }))}
+          value={tab}
+          focusKey={tab === 'raw' ? lastViewRef.current : tab}
+          onChange={setTab}
+        />
         <Button
           variant="ghost"
           size="compact"
@@ -350,7 +323,7 @@ export function SessionDetailView({
         </Button>
       </div>
 
-      {error ? <div className="ui-alert session-detail-alert">{error}</div> : null}
+      {error ? <Alert className="session-detail-alert" message={error} /> : null}
 
       <div
         className={`session-tab-body${fillBody ? ' session-tab-body-fill' : ''}`}

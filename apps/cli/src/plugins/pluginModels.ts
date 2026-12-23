@@ -67,6 +67,8 @@ export type MainProviderConfig = {
   baseUrl: string;
   apiKey: string;
   protocol?: PluginModelRequest['protocol'];
+  /** 仅属于解析出的服务商，不交给插件或写入 helper 轨迹。 */
+  headers?: Record<string, string>;
   model: string;
 };
 
@@ -120,10 +122,7 @@ export function createPluginModels(options: CreatePluginModelsOptions = {}): Plu
     });
     try {
       const result = await runModelTextRequest({
-        baseUrl: resolved.baseUrl,
-        apiKey: resolved.apiKey,
-        protocol: resolved.protocol,
-        providerId: resolved.providerId,
+        ...resolved,
         model,
         system: wrapPromptXml('injection', request.system, {
           source: 'plugin',
@@ -240,7 +239,7 @@ function isPluginAbort(error: unknown, signal?: AbortSignal): boolean {
 function resolveRequestTarget(
   request: PluginModelRequest,
   resolve: CreatePluginModelsOptions['resolveProvider'],
-): { baseUrl: string; apiKey: string; protocol: PluginModelRequest['protocol']; model: string; providerId?: string } {
+): MainProviderConfig {
   const baseUrl = (request.baseUrl ?? '').trim();
   const requested = (request.model ?? '').trim();
   if (baseUrl) {
@@ -252,16 +251,8 @@ function resolveRequestTarget(
     ...(requested ? { model: requested } : {}),
   });
   if (!target) throw new Error('插件请求需要按配置解析模型目标，但宿主没有提供解析能力');
-  return {
-    baseUrl: target.baseUrl,
-    apiKey: target.apiKey,
-    providerId: target.providerId,
-    // 协议跟着目标走：地址与协议必须来自同一个服务商，混用会出现
-    // 「地址是 Responses 的、协议按 Chat Completions 拼端点」这种 404。
-    protocol: target.protocol,
-    // 插件点名了模型就用它的，否则用目标自己的模型。
-    model: requested || target.model,
-  };
+  // 地址、协议、Key 和请求头必须来自同一个目标，降级时也重新解析；插件只能覆盖模型名。
+  return { ...target, model: requested || target.model };
 }
 
 async function safelyRecord(record: PluginModelRecorder | undefined, entry: PluginModelUsageEntry): Promise<void> {

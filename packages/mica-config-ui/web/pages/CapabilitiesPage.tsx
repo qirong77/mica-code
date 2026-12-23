@@ -4,6 +4,7 @@ import { PageFrame } from '../components/PageFrame.js';
 import { Alert, Button, Empty, SaveStatus } from '../components/Ui.js';
 import { CapabilityList, CapabilityParameters, type CapabilityItem } from '../components/CapabilityList.js';
 import { PromptControlsPanel } from '../components/PromptControlsPanel.js';
+import { SessionTabs } from '../components/SessionTabs.js';
 import { TextEditor } from '../components/TextEditor.js';
 import { applyGroupEnabled, capabilityToggleNames } from '../capabilityGroups.js';
 import { Modal } from '../components/Modal.js';
@@ -33,7 +34,7 @@ type Group = 'skills' | 'tools' | 'mcpServers';
 type Tab = Group | 'prompts';
 type Draft = { disabledSkills: string[]; disabledTools: string[]; disabledMcpServers: string[] };
 type Item = CapabilityItem & { mcpTools?: ConfigWebCapabilityTool[] };
-const TABS: Tab[] = ['prompts', 'tools', 'skills', 'mcpServers'];
+const TABS = (['prompts', 'tools', 'skills', 'mcpServers'] as const).map((key) => ({ key, label: L[key] }));
 const EMPTY: Draft = { disabledSkills: [], disabledTools: [], disabledMcpServers: [] };
 
 /** 默认配置与当前会话共用页面，真实目录始终由会话宿主提供。 */
@@ -319,24 +320,16 @@ export function CapabilitiesPage({ runtime }: { runtime?: ConfigWebCapabilitiesR
           </div>
         ) : null}
         <section className="simple-card capability-card">
-          <div className="session-tabs" role="tablist" aria-label="能力分类">
-            {TABS.map((key) => (
-              <button
-                key={key}
-                type="button"
-                role="tab"
-                aria-selected={tab === key}
-                className={`session-tab${tab === key ? ' session-tab-active' : ''}`}
-                onClick={() => {
-                  setTab(key);
-                  setDetail(null);
-                }}
-              >
-                {L[key]}
-                <span className="capability-tab-count">{counts[key]}</span>
-              </button>
-            ))}
-          </div>
+          <SessionTabs
+            ariaLabel="能力分类"
+            tabs={TABS}
+            value={tab}
+            counts={counts}
+            onChange={(key) => {
+              setTab(key);
+              setDetail(null);
+            }}
+          />
           {loading && !details && !live ? (
             <div className="page-loading">正在读取能力…</div>
           ) : tab === 'prompts' ? (

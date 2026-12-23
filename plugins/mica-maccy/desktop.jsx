@@ -15,7 +15,7 @@ import {
   Type,
   X,
 } from 'lucide-react';
-import { ArcoAction, Button, Input, MenuItem, MenuList, MenuSeparator, Modal, Segmented } from '@mica-config-ui/web';
+import { Alert, ArcoAction, Button, Input, MenuItem, MenuList, MenuSeparator, Modal, Segmented } from '@mica-config-ui/web';
 import './desktop.css';
 
 /**
@@ -1123,31 +1123,33 @@ export function Launcher({ api }) {
       </div>
 
       {notice ? (
-        <div className="maccy-notice is-error" role="alert">
-          <AlertCircle size={13} aria-hidden="true" />
-          <span>{notice}</span>
-          <ArcoAction
-            iconOnly
-            className="maccy-action"
-            title="关闭提示"
-            aria-label="关闭提示"
-            onClick={() => setNotice('')}
-          >
-            <X size={12} aria-hidden="true" />
-          </ArcoAction>
-        </div>
+        <Alert
+          compact
+          message={notice}
+          action={
+            <ArcoAction
+              iconOnly
+              className="maccy-action"
+              title="关闭提示"
+              aria-label="关闭提示"
+              onClick={() => setNotice('')}
+            >
+              <X size={12} aria-hidden="true" />
+            </ArcoAction>
+          }
+        />
       ) : null}
 
       {failure ? (
-        <div className="maccy-notice is-error" role="alert">
-          <AlertCircle size={13} aria-hidden="true" />
-          <span>{failure}</span>
-          {error ? (
+        <Alert
+          compact
+          message={failure}
+          action={error ? (
             <ArcoAction className="maccy-text-action" onClick={refreshNow}>
               重试
             </ArcoAction>
           ) : null}
-        </div>
+        />
       ) : null}
 
       {system ? (

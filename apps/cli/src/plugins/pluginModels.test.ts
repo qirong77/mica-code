@@ -4,6 +4,7 @@ import { createPluginLlmApi } from '@packages/mica-plugin/index.js';
 import {
   capturePluginModelUsageRecorder,
   createPluginModels,
+  type MainProviderConfig,
   type PluginModelClient,
 } from './pluginModels.js';
 
@@ -347,11 +348,19 @@ describe('capturePluginModelUsageRecorder', () => {
 const hostedRequest = { purpose: '自动起标题', system: 'system', user: 'user', model: '' };
 
 describe('createPluginModels provider resolution', () => {
-  it('uses the resolved provider identity in both the client and trace', async () => {
+  it('uses the resolved provider identity in the client and trace but keeps headers in the client only', async () => {
     const clients: ModelClientOptions[] = [];
     const traces: unknown[] = [];
+    const headers = { 'X-Route': 'configured-route', 'x-tenant': 'private-tenant' };
     const models = createPluginModels({
-      resolveProvider: () => ({ providerId: 'gateway', baseUrl: 'https://main.test/v1', apiKey: 'k', protocol: 'openai_responses', model: 'm' }),
+      resolveProvider: () => ({
+        providerId: 'gateway',
+        baseUrl: 'https://main.test/v1',
+        apiKey: 'k',
+        protocol: 'openai_responses',
+        model: 'm',
+        headers,
+      }),
       createClient: (options) => {
         clients.push(options);
         return fakeClient(options, { text: 'ok' });
@@ -361,9 +370,28 @@ describe('createPluginModels provider resolution', () => {
         return undefined;
       },
     });
-    await models('commit', hostedRequest);
-    expect(clients[0]?.provider).toMatchObject({ id: 'gateway', protocol: 'openai_responses' });
+    await models('session-rename', hostedRequest);
+    expect(clients[0]?.provider).toMatchObject({ id: 'gateway', protocol: 'openai_responses', headers });
+    expect(clients[0]?.sessionId).toBeUndefined();
     expect(traces).toMatchObject([{ providerId: 'gateway', protocol: 'openai_responses' }]);
+    expect(traces[0]).not.toHaveProperty('headers');
+  });
+
+  it('never sends configured headers to an endpoint supplied by the plugin', async () => {
+    const resolveProvider = vi.fn(() => ({
+      baseUrl: 'https://main.test/v1',
+      apiKey: 'k',
+      model: 'm',
+      headers: { 'x-tenant': 'private-tenant' },
+    }));
+    const createClient = vi.fn((options: ModelClientOptions) => fakeClient(options, { text: 'ok' }));
+    const models = createPluginModels({ resolveProvider, createClient });
+
+    await models('demo', { ...baseRequest, providerId: 'main' });
+
+    expect(resolveProvider).not.toHaveBeenCalled();
+    expect(createClient).toHaveBeenCalledOnce();
+    expect(createClient.mock.calls[0]![0].provider.headers).toBeUndefined();
   });
 
   it('resolves the endpoint from the host instead of the plugin', async () => {
@@ -442,15 +470,16 @@ describe('ctx.llm fallback through the host', () => {
   });
 
   it('retries on the main endpoint and model after the plugin endpoint fails', async () => {
-    const built: Array<{ baseURL?: string; apiKey?: string; model?: string }> = [];
+    const built: ModelClientOptions[] = [];
     const models = createPluginModels({
-      resolveProvider: (selection) =>
+      resolveProvider: (selection): MainProviderConfig =>
         selection.providerId === 'own'
           ? {
               providerId: 'own',
               baseUrl: 'https://own.test/v1',
               apiKey: 'k',
               protocol: 'openai_chat_completions',
+              headers: { 'x-route': 'own', 'x-private': 'own-only' },
               model: selection.model || 'gone',
             }
           : {
@@ -458,18 +487,14 @@ describe('ctx.llm fallback through the host', () => {
               baseUrl: 'https://main.test/v1',
               apiKey: 'main-key',
               protocol: 'openai_chat_completions',
+              headers: { 'x-route': 'main' },
               model: 'main-model',
             },
-      createClient: ((options: { baseURL?: string; apiKey?: string; model?: string }) => {
-        built.push({ baseURL: options.baseURL, apiKey: options.apiKey, model: options.model });
-        return {
-          query: async () => {
-            if (options.baseURL === 'https://own.test/v1') throw new Error('404 model not found');
-            return 'ok';
-          },
-          usageHistory: [],
-        };
-      }) as never,
+      createClient: (options) => {
+        built.push(options);
+        const broken = options.provider.id === 'own';
+        return fakeClient(options, broken ? { error: new Error('404 model not found') } : { text: 'ok' });
+      },
     });
     const llm = createPluginLlmApi({
       spec: {},
@@ -480,9 +505,13 @@ describe('ctx.llm fallback through the host', () => {
     await expect(llm.request({ purpose: 'p', system: 's', user: 'u' })).resolves.toMatchObject({ text: 'ok' });
 
     // 第二次真的换了服务商、地址、Key 与模型：降级为默认模型不是「同一个请求再发一遍」。
-    expect(built).toEqual([
+    expect(built).toMatchObject([
       { baseURL: 'https://own.test/v1', apiKey: 'k', model: 'gone' },
       { baseURL: 'https://main.test/v1', apiKey: 'main-key', model: 'main-model' },
+    ]);
+    expect(built.map(({ provider }) => provider.headers)).toEqual([
+      { 'x-route': 'own', 'x-private': 'own-only' },
+      { 'x-route': 'main' },
     ]);
   });
 });
