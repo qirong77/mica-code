@@ -8,7 +8,7 @@
 bun install
 bun run dev
 bun run typecheck
-bun run test -- <测试文件>   # Vitest；根项目不要用 bun test
+bun run test -- <测试文件>   # 按文件选择测试；Session Service 走 Bun，其余走 Vitest
 bun run test:unit          # 只跑 unit project（进程内单测，并行）
 bun run test:process       # 只跑 process project（真实子进程 E2E，文件串行）
 bun run test:session-service # Bun 运行时下的 Session Service SQLite / HTTP 测试
@@ -59,8 +59,9 @@ export MICA_LOG_DIR="$PWD/temp/ui-preview-logs"
 export MICA_DESKTOP_RENDERER="$PWD/apps/desktop/out/renderer"
 mkdir -p "$MICA_HOME" "$MICA_DESKTOP_USER_DATA" "$MICA_LOG_DIR"
 unset MICA_BROWSER_URL MICA_BROWSER_SOCKET MICA_TERMINAL_URL MICA_TERMINAL_SOCKET
+unset MICA_DESKTOP_EXIT_ON_STDIN_CLOSE
 npm --prefix apps/desktop run build:server
-node apps/desktop/out/server/index.mjs --host "$MICA_DESKTOP_HOST" --port "$MICA_DESKTOP_PORT"
+node apps/desktop/out/server/index.mjs --host "$MICA_DESKTOP_HOST" --port "$MICA_DESKTOP_PORT" --no-share
 ```
 
 另开终端验证，不要只看进程是否存在：
@@ -83,7 +84,7 @@ open "http://127.0.0.1:$MICA_DESKTOP_PORT/"
 
 ### 调试约定
 
-1. **先判定范围**：纯逻辑改动不启动 UI 服务；renderer、CSS、页面布局、交互或桌面 Web 路由改动，用户要求预览或验证时才启动独立服务。
+1. **先判定范围**：纯逻辑改动不启动 UI 服务；renderer、CSS、页面布局、交互或影响页面的桌面 Web 路由改动，默认启动独立预览，不必等用户要求。
 2. **先确认身份**：检查 `git status --short` 和 `session_peers`；确认预览使用的 renderer 路径、端口、`MICA_HOME` 和 user-data 都是本轮隔离值。
 3. **先健康后页面**：依次核对 `curl /api/health`、启动日志的实际 `host/port`、页面 HTTP 响应，再检查浏览器控制台 / 页面异常。端口连通不等于页面渲染成功。
 4. **固定复现条件**：记录视口尺寸、主题、会话 cwd、入口 URL、改动前后现象；临时复现脚本只放 `temp/`，结束即清理。
@@ -97,7 +98,7 @@ open "http://127.0.0.1:$MICA_DESKTOP_PORT/"
 - 预览默认使用 `127.0.0.1:8899`，当前实例若已占用则改用临时端口；禁止自动杀掉占用端口的进程。
 - 预览只监听回环地址，除非用户明确要求局域网访问；不打开分享、远程控制或 MCP 入口作为 UI 验证手段。
 - 预览必须使用独立 `MICA_HOME` 与 `MICA_DESKTOP_USER_DATA`；禁止让预览进程直接读写用户的默认 `~/.mica`、默认应用 user-data 或当前会话快照。需要真实内容时按上节只读复制到隔离目录。
-- runtime 监听 stdin 的 `end` / `close`，一旦触发就 `shutdown('容器已退出')`（`apps/desktop/src/server/index.js`）。后台启动必须让 stdin 保持常开（如 `tail -f /dev/null | node ...`），否则会打印 `ready` 后立刻退出、端口随即消失。
+- 只有设置了 `MICA_DESKTOP_EXIT_ON_STDIN_CLOSE=1`（Electron 托管时）运行时才随 stdin 关闭退出。独立 Web 预览不设置该变量，不需要额外管道保活。
 - 长进程使用后台任务启动，使用 `wait_for` 的 `port` / `http` 条件等待就绪；禁止用大数字 `sleep` 代替健康检查。
 
 ### macOS 签名
@@ -121,20 +122,11 @@ open "http://127.0.0.1:$MICA_DESKTOP_PORT/"
 
 ### Session Service 数据迁移与部署
 
-生产库可能接近 4 GB。先判断迁移会碰哪些表，不要把所有数据库改动都升级成整库复制：
+发布、自动回滚和例行备份以 [Session Service 手册](../apps/session-service/README.md#发布与回滚)为准。本节只讲变更上线前的核对：
 
-- `machines`、`app_settings`、`plugin_data` 这类小表的结构变更，迁移前只复制受影响表到同库的
-  `*_backup_v<schema>` 表，并保留当前 `schema_migrations`；回滚时恢复这些表即可。不要再对一个
-  只执行 `ALTER TABLE machines ...` 的版本做十几分钟的整库在线备份。
-- 会重写 `parts`、`messages`、`sessions` 等大表，或需要跨表搬数据时，才做整库一致性快照。快照
-  与部署分开执行，不在部署路径里跑第二次全库完整性检查；启动后的 `health`、目标接口和行数/
-  版本检查才是部署门禁。
-- 每次部署先打包应用目录，再把新 `src` 解到 `src.next`。切换时停服务、原子重命名目录、启动并
-  在 60 秒内检查 `health`；失败保留旧目录和表快照，不做原地覆盖。
-- 迁移后在服务本机用只读 SQLite 连接检查 `schema_migrations`、目标表列和关键行数，再从公网检查
-  `health` 与一个真实只读接口。两步都通过才清理 `src.previous-*` 和临时 tar。
-- Schema 迁移与性能回归要分开测：迁移只看结构/数据完整性，缓存、写队列和接口延迟用生产形状的
-  数据跑基准，避免为了验证一个删列而阻塞大库上的普通读写。
+- 先列出迁移影响的表和数据。只动少量数据也要有匹配的恢复方案；重写 `parts`、`messages`、`sessions` 或跨表搬运时需要一致性整库快照。备份与发布分开，不把切换 release 当作恢复数据。
+- 在隔离 `DATA_ROOT` 用旧 schema 夹具验证升级；有回滚路径时再验证降级，检查迁移版本、预期表结构和业务数据。迁移正确性与缓存、写队列等性能回归分开测。
+- 已获准发布后，用协调器的状态、版本健康检查和目标只读接口核对结果；校验失败以发布记录和回滚日志为准。不要执行手工覆盖或用生产库跑写入冒烟测试。
 
 ## 验证
 

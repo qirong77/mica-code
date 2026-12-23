@@ -1,5 +1,7 @@
 # Mica UI 设计交接文档
 
+> **历史记录 · 2026-12-21。** 本文保留设计决策及当时的工具链；本机路径、配置和验证结果不是当前运行手册。维护规则见 [UI 手册](../agent/ui.md)。
+>
 > 桌面会话以 [11 Quiet Console · 会话精修](https://www.figma.com/design/dW9LhH78QZQZYTdmUUIBz4/Mica-Code-UI?node-id=1024-2) 和 [主会话设计标准](mica-session-standard.md) 为最新评审依据。10 号稿保留供对照。
 >
 > 本轮更新了 Figma 主会话稿和设计文档，Mica 产品代码保持不变。

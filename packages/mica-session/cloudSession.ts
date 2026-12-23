@@ -1127,8 +1127,7 @@ export class CloudSessionStore implements SessionStoreLike {
 
   /**
    * Read a session for listings: only the UI history projection (tens of KB) is needed,
-   * not the full model detail (megabytes). Falls back to `read` when an older service
-   * has no history route.
+   * not the full model detail (megabytes). Do not expand a missing projection into a detail read.
    */
   async readForList(id: string): Promise<PersistedSession | null> {
     let row: unknown;
@@ -1136,7 +1135,6 @@ export class CloudSessionStore implements SessionStoreLike {
       row = await this.client.history(id);
     } catch (error) {
       if (!(error instanceof CloudSessionError) || error.status !== 404) throw error;
-      if (error.code === 'not_found' && error.message === '云会话服务未实现该接口') return this.read(id);
       return null;
     }
     const session = await decodeCloudSession(row, (hash) => this.client.get(hash), {

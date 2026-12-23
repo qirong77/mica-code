@@ -494,7 +494,3 @@ export function createThread(home: string, threadMd: string, now = new Date()): 
   writeMeta(dir, meta);
   return { id, name: parsed.name, dir, threadMd: parsed.threadMd, meta, recent: [], records: localRecords(dir) };
 }
-
-export function threadTask(thread: Thread): string {
-  return sectionBody(thread.threadMd, '目标');
-}

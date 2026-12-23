@@ -149,7 +149,7 @@ export const CLI_USAGE = [
   '  --dir <path>                      Set the working directory',
   '  --force                           Force a summary even when history is short',
   '  --prune-only                      Only perform local cleanup; never call a model',
-  '  --tool-results-only               Replace tool results with placeholders in place; never call a model or drop rounds',
+  '  --tool-results-only               In older history, aggregate tool activity, drop thinking, and replace media; no model call',
   '',
   'Commit options:',
   '  --dir <path>                      Set the working directory',

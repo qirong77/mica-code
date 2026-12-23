@@ -89,10 +89,6 @@ export function readQuickButtons(input: unknown): QuickButton[] {
   return normalizeQuickButtonsState(input).buttons;
 }
 
-export function readQuickButtonsState(input: unknown): QuickButtonsState {
-  return normalizeQuickButtonsState(input);
-}
-
 /** 选择器的选中值：键必须像选择器 id（slug），值只留非空字符串，条目数有上限。 */
 export function normalizeSelections(input: unknown): Record<string, string> {
   const raw = isRecord(input) ? input : {};

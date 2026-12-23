@@ -32,10 +32,11 @@
 | 桌面 `/compact`、会话菜单「快速压缩」 | 只清工具结果正文，保留工具调用、参数和对话，不调用模型 |
 | 会话菜单「快速强力压缩」 | 聚合工具调用与结果、清空工具参数、丢掉思考并替换媒体；不调用模型 |
 | 会话菜单「模型压缩」 | 显式调用配置的摘要模型，把旧对话折成 checkpoint 摘要 |
-| `mica compact --session` | 同一套压缩内核；本地/云端选择只发生在 SessionController / 数据协议层 |
-| `--tool-results-only`、`--prune-only` | CLI 的窄化子命令，分别只清工具结果或只做 prune；不产生另一套 UI 语义 |
+| TUI `/compact`、CLI `mica compact --session <id> --tool-results-only` | 走 `toolResultsOnly`：在压缩区聚合调用与结果、丢弃思考并替换媒体，保留对话文本，不调用模型 |
+| TUI `/compact llm`、CLI `mica compact --session <id>` | 使用压缩内核，可调用模型生成摘要；TUI `llm` 显式请求摘要 |
+| CLI `mica compact --session <id> --prune-only` | 只做本地裁剪，不调用模型 |
 
-- 快速压缩（`toolResultsOnly`）只动「压缩区」（受保护区之前的历史）：工具调用与结果聚合成一对 `call_id: mica_compact` 的占位消息，参数为 `{}`，说明文本形如 `[Mica compact] Placeholder for 42 collapsed tool calls (not a real result): read_file × 18, bash × 12, …; re-run or re-read if needed.`；压缩区的思考（Responses `reasoning` 条目、Chat `reasoning_content`）一律丢弃——call_id 全变了，留着就是无效引用。
+- 只有强力档（`toolResultsOnly`）聚合受保护区之前的过程：旧工具调用与结果合为 `mica_compact` 占位对。桌面快速档（`clearToolResultsOnly`）保留调用和匹配的结果位置，仅清空结果负载。CLI 本地与云端共用 `runCompact`；云端在取得租约后按 revision 提交压缩快照，不调用独立的 `/v1/sessions/:id/compact` 路由。
 - 会话压缩是官方插件 `plugins/session-compact/`：会话菜单有「快速压缩」「快速强力压缩」「模型压缩」三个入口，桌面 `/compact` 默认走快速压缩；所有压缩都必须由用户手动触发。快速与强力两档完全在本地完成，只有模型压缩调用 LLM。插件调用 `agent.compactIdleHistory({ mode: 'quick'|'model', clearToolResultsOnly?, summarize? })`；插件和 UI 都不知道本地 SQLite 或云端 Session Service 的存在，存储选择只在数据协议层完成。
 - 轮次之外的压缩会改写已落盘的会话历史（`compactIdleSessionHistory`：拿到 turn lease → 压内存里的快照 → 根据当前压缩结果生成 `conversationMessages`，连同 notice 落盘）。界面完整展示当前持久化记录，模型压缩后旧历史会随之变为摘要加最近几轮，不另外保留永不变化的原始展示历史。会话正忙（这一轮在跑、另一个进程持有 lease）时宿主回 `busy`，插件只提示「等这一轮结束再压」，不排队、不插进正在跑的请求。
 - 手动压缩的结果（`快速压缩完成：180K → 约 60K（清掉 120K）`）由插件在 `afterApply` 里写成一条 `variant: 'compact'` 的 notice，和压缩结果同一次落盘：菜单回包只是页面里的临时行，压缩自己触发的 `historyReplaced` 一到就会被冲掉，重开会话也读不到。桌面收到重载历史后让本地那条同文的进度行让位（`retainPendingMenuNotices` / `updateNotice`），不留两条一样的提示。动作回包与这次重载没有先后保证：已经回包的本地结果行先由 `settleRetainedMenuNotices` 记着，直到某次重载的历史里真的出现同文 notice 才放手——回包先到、重载后到时不能把结果整行冲掉（那会表现为提示闪一下就没）。普通 restore、finished replay、external follow 与 lease resync 也必须走同一条 `mergeMenuNotices`：只按页面保留的本地 notice id / queued 行合并，不按 `command` 认领上次压缩的旧 notice，也不能覆盖排队或新轮次。

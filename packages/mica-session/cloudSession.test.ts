@@ -141,27 +141,29 @@ describe('CloudSessionClient', () => {
     expect(client.detail).not.toHaveBeenCalled();
   });
 
-  it('falls back to the full detail when the service has no history route', async () => {
-    const metadata = {
-      codecVersion: 1,
-      messageFormat: PI_MESSAGE_FORMAT,
-      providerId: 'test',
-      protocol: 'openai',
-      model: 'test',
-      effort: 'medium',
-      role: 'default',
-    };
-    const client = {
-      history: vi.fn(async () => {
-        throw new CloudSessionError('云会话服务未实现该接口', 404, 'not_found');
-      }),
-      detail: vi.fn(async () => ({ session: { id: 's', revision: 1 }, metadata, messages: [] })),
-      get: vi.fn(),
-    };
-    const store = new CloudSessionStore(client as unknown as CloudSessionClient);
-    const session = await store.readForList('s');
-    expect(session?.id).toBe('s');
-    expect(client.detail).toHaveBeenCalledTimes(1);
+  it.each(['Session not found', 'Route not found'])(
+    'does not fetch full detail when the history endpoint returns 404 (%s)',
+    async (message) => {
+      const transport = vi.fn(async (_url: URL) =>
+        wireResponse({ ok: false, error: { code: 'not_found', message } }, 404),
+      );
+      const client = new CloudSessionClient('http://127.0.0.1:9877', '', transport as unknown as typeof fetch);
+      const store = new CloudSessionStore(client);
+
+      await expect(store.readForList('s')).resolves.toBeNull();
+      expect(transport.mock.calls.map(([url]) => url.pathname + url.search)).toEqual([
+        '/v1/sessions/s/history?meta=1',
+      ]);
+    },
+  );
+
+  it('propagates non-404 history errors to the listing caller', async () => {
+    const transport = vi.fn(async () => wireResponse({ ok: false, error: { code: 'unauthorized' } }, 401));
+    const client = new CloudSessionClient('http://127.0.0.1:9877', '', transport as unknown as typeof fetch);
+    const store = new CloudSessionStore(client);
+
+    await expect(store.readForList('s')).rejects.toMatchObject({ status: 401, code: 'unauthorized' });
+    expect(transport).toHaveBeenCalledTimes(1);
   });
 
   it('retries a transient read failure without replaying writes', async () => {

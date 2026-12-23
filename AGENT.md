@@ -6,8 +6,7 @@
 
 ## 0. 这个仓库是什么、在哪里开发
 
-- 路径：`/Users/qironglin/Desktop/mica-code`；远端 `github.com/qirong77/mica-code`，开发分支就是 `main`。
-- 重构期间的一次性克隆 `~/Desktop/mica-code-sqlite`（分支 `refactor/sqlite-cloud-architecture`）已经并进 `main`，只留作历史副本，不要在那里继续开发。
+- 仓库：`github.com/qirong77/mica-code`；在当前工作区开发，主分支是 `main`。
 - 旧形态（本地 JSON 会话 + 文件同步）已删除：未配置服务器时会话落本地 SQLite，配置 mica-server 时走云端 Session Service，两条路径都读同一套 `packages/mica-session` 抽象。没有兼容层，也不要为旧形态补回退分支。
 - 默认值回到和上游一致：运行时端口 `8787`、Config Web `13987`、Session Service 本地默认 `8787`、配置与会话目录 `~/.mica`、桌面 userData `mica-code-app`。改端口只改 `packages/mica-web-shared/runtime-port.js`，改目录只改 `packages/mica-config/brand.ts` 与 `mica.build.env`，别在别处另抄字面量。
 
@@ -79,45 +78,15 @@ objects/<前两位>/<sha256>   明文对象文件（超长工具结果/历史对
 
 - 在「设置 → 插件 → mica-server」填写 `serverUrl` 与 `machineName`，无需 token。设备使用 `POST /v1/machines/register` 注册，名称由服务端保证唯一；名称不是身份凭据，仅适用于可信网络，不要将无鉴权端点暴露到公网。
 - 图片与上传附件固定只保存在本机；云端编码器不再上传这些文件的字节，只写一条 `localOnly` 占位 part。超过 64 KiB 的文本与工具结果属于对话正文，照旧上传。模型请求仍按原样读取本机图片。
-- 没有服务器地址时使用本地 SQLite；配置服务器后，运行期会话与配置只走服务，请求失败不回落本地；启动选择阶段连不上云时按 §4 降级本地并明确告警。显式 `MICA_SESSION_SERVICE_URL` 不参与这层降级，失败即报错。更改后重启宿主，使各入口使用同一存储后端。
+- 没有服务器地址时使用本地 SQLite；云模式的设置读缓存与启动降级是两件事，见 [存储手册](agent/storage.md)。更改地址后须重启宿主，使各入口使用同一存储后端。
 - 桌面端还要 `MICA_CLI_PATH` 指向本仓库的 CLI 入口；宿主会核对 app-server 声明的 `sessionStorage: cloud-sql-v1` capability。
 - 插件的 `serverUrl` 支持 HTTP 或 HTTPS 直连，不发送认证头。独立的 `MICA_SESSION_SERVICE_URL` 覆盖仍只允许 HTTPS 或回环 HTTP，可配 `MICA_SESSION_SERVICE_TOKEN`。
 
 ### 3.3 远程服务器
 
-| 项目         | 值                                                                                                                                                                       |
-| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 主机         | `123.56.109.230`                                                                                                                                                         |
-| 运维脚本接口 | `POST http://123.56.109.230:9100/shell/script`，body `{"script":"...","cwd":"/opt/...","timeout":20000,"shell":"/bin/bash"}`，返回 `{ok, data:{stdout,stderr,exitCode}}` |
-| 部署目录     | `/opt/mica-session-service/app`（`apps/session-service` 与 `docs` 的副本，不是 git 仓库）                                                                                |
-| 运行时       | `/opt/mica-session-service/bin/bun`                                                                                                                                      |
-| 服务单元     | `mica-session-service.service`（`User=mica-session`，`Restart=on-failure`，`UMask=0077`）                                                                                |
-| 监听         | `127.0.0.1:9877`；公网经 Nginx 的 `/sessions/` 反向代理，不直接暴露内部端口                                                                                              |
-| 数据         | `DATA_ROOT=/var/lib/mica-session-service/data`，`USER_ID=default-user`                                                                                                   |
-| 鉴权         | 单元里没有设置 `MICA_SESSION_SERVICE_TOKEN`；公网 `/sessions/` 目前没有应用层认证，必须依赖外部访问控制，不能把该路由视为安全边界                                        |
+部署、回滚与定时备份只按 [Session Service 手册](apps/session-service/README.md#发布与回滚)执行，不手工覆盖正在运行的源码。需要变更 schema 时先按 [构建手册](agent/build.md#session-service-数据迁移与部署)准备备份与恢复方案。
 
-运维脚本接口本身没有鉴权，只当运维通道用：不要在里面贴 API key、会话正文或 token。
-
-**部署一次改动**：
-
-1. 备份按**这次改动碰什么**决定，不无脑整包搬运：
-
-   - 只改代码（尤其只读查询、不动 schema / 落盘形态 / 表结构）→ **不需要数据快照**：要覆盖的文件在线上那份就等于 `git show HEAD:<path>`，部署前 `md5sum` 记下来，回滚就是把旧文件打回去。
-   - 真要动 schema 或改写正文 → 快照只针对 SQLite：`systemctl stop` → `cp` 出 `users/<USER_ID>/session.sqlite3*`（干净退出时 WAL 已折回主文件，这是唯一能拿到一致副本的时刻）→ `systemctl start` → 再压缩离线副本。停机窗口只有一次 `cp`，压缩在后台做。
-   - 压缩用 `zstd -3`，不要 `tar czf`：数据目录里 ~3.5G 是 `session.sqlite3`，gzip -6 光过一遍就要 5 分钟以上（实测 2.2G/3 分钟后被叫停），zstd 同样的库几十秒。
-   - `data/objects/` 永远不必整包备份：内容寻址、不可变的明文块，重复打包只买到几百 MB 的冗余。
-
-2. 本地把 `apps/session-service/src`（必要时连 `README.md`、`docs/cloud-session-architecture.md`）传到 `/opt/mica-session-service/app/apps/session-service/` 对应位置，属主保持 `mica-session:mica-session`。运维通道只有 `POST /shell/script`、没有文件上传接口：把文件按 16 KB base64 分块 append 到 `/tmp`，`base64 -d` 解出来、比对字节数与 md5，再 `install -o mica-session -g mica-session -m 644` 就位；覆盖前先把旧文件 `cp` 到 `/var/backups/mica-code-<name>-<ts>` 当回滚点。
-3. `systemctl restart mica-session-service`，然后确认：
-
-   ```sh
-   systemctl is-active mica-session-service
-   curl -s http://127.0.0.1:9877/health
-   ```
-
-4. 用合成数据跑一次 create → append → usage → compact → delete，再收尾。
-
-**禁止**：删除或重建 `/var/lib/mica-session-service/data`（里面是真实用户数据）；在没有备份的情况下改 schema；把测试数据写进生产数据目录。要试新 schema 就换 `DATA_ROOT` 起临时实例。
+**禁止**：删除或重建真实数据目录、无备份改 schema、向生产库写测试数据。验证用独立 `DATA_ROOT` 和合成数据；常规代码维护不部署、不连接生产验证。
 
 ## 4. 云架构要点
 
@@ -130,6 +99,6 @@ objects/<前两位>/<sha256>   明文对象文件（超长工具结果/历史对
 - **不为旧形态留兼容**：改了表结构、字段或目录布局就直接改，旧数据报"不再支持"，不写迁移分支。
 - **数据库边界明确**：服务端唯一支持的数据库是每用户一个 SQLite；显式 ID、毫秒时间戳、事务与 CAS 封装在 Repository，HTTP/API/domain 不直接依赖 `bun:sqlite`。
 - **SQLite 读写在 HTTP 线程之外**：列表、统计、meta/history/detail、搜索和 usage 分页走独立只读 Bun 进程池；checkpoint、租约、插件数据、设置和机器登记都走唯一的 writer 进程。HTTP 主进程不打开数据库，写入成功后统一失效读缓存。读写进程都有超时看门狗，writer 异常由 systemd 整体重启。
-- **云不可用必须本地降级**：启动装载配置时云端注册、连接或协议失败，一律改选本地 SQLite 继续启动——「云端坏了就连应用都打不开」是不可接受的形态。降级只发生在启动选择阶段（不中途漂移、不迁移数据），保留插件配置供下次重试，并在运行日志与 stderr 明确警告；派生进程必须一起落在本地（`sessionServiceChildEnv()` 传显式空 URL + 本地目标），否则父进程降级、子进程仍按插件设置选云端。显式 `MICA_SESSION_SERVICE_URL` 是脚本/CI/运维指定的目标，不参与这层降级。
+- **云后端只在启动选择**：插件路径装载失败并决定启用本地时，显式告警，派生进程跟随父进程；不迁移数据，不在运行中切换。显式 `MICA_SESSION_SERVICE_URL` 不参与后端降级。设置缓存与登记失败的处理见 [存储手册](agent/storage.md#配置)。
 
 同一件事的约束只写在一个模块里，本文件不复制正文——两处都写必然漂移。独立端口、UI 调试步骤与验证证据统一维护在 `agent/build.md`，桌面运行时的架构事实仍维护在 `agent/desktop.md`。

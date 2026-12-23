@@ -1,13 +1,13 @@
 # mica-builtin-commands
 
-官方 [Thread 插件](../../plugins/thread/README.md) 在 CLI 提供 `/thread <名字> [本轮要求]`（选中可复用的任务上下文并开始这一轮，选定后本会话固定不能更换）、`/thread` 与 `/thread list`；`mica exec` / `mica app-server` 启动会话时也可用 `--thread <名字|id>` 直接绑定（`session:launch` guard）。桌面端不用命令，从输入框左下角「+」菜单 → Thread 选择。Thread 只存文本（本地 `$MICA_HOME/threads/`，云模式存 Session Service 的 thread 文档），命令随插件启停。
+官方 [Thread 插件](../../plugins/thread/README.md) 在 CLI 提供 `/thread <名字> [本轮要求]`、`/thread` 与 `/thread list`；尚无用户或助手消息时可用 `/thread off` 取消，已有对话后固定。`mica exec` / `mica app-server` 启动会话时也可用 `--thread <名字|id>` 直接绑定（`session:launch` guard）。桌面端从输入框左下角「+」菜单 → Thread 选择。Thread 只存文本（本地 `$MICA_HOME/threads/`，云模式存 Session Service 的 thread 文档），命令随插件启停。
 
 `mica-builtin-commands` 是 Mica Code 的内置命令与宿主扩展包。它定义全部产品命令实现（`commands/`）、运行期插件装配（`plugins/`，含 `command-*.ts`、MCP、message queue、文件 mention、`mica-code-app-notify.ts`、session-autonomy）、启动扩展（`startup/`，validate-config、process-diagnostics、file-plugins、model-effort-context）以及 command host 契约与运行时服务类型。运行期插件与启动扩展统一从本包 `index.ts` 导出。
 
 ## 主要能力
 
 - `/context` 显示最近请求覆盖的上下文与后续消息增量。压缩保存后即显示新估算，`/context detail` 可查看来源。空对话的 `preview` 展示首次请求的预估开销。
-- 设置 `MICA_SESSION_SERVICE_URL` 后，CLI 的 `mica compact --tool-results-only` 走云端 lease/compact；token 为 `MICA_SESSION_SERVICE_TOKEN`，云端失败不会回落到本地存储。
+- TUI `/compact` 和 CLI `mica compact --session <id> --tool-results-only` 会聚合旧工具调用与结果、丢弃压缩区的思考并替换媒体，不调用模型。这比桌面「快速压缩」只清工具结果更强。云模式用租约和 revision 检查点保存；详见[压缩](../../agent/agents.md#压缩)。
 - 提供全部产品内置命令实现：`/cd`、`/clear`、`/compact`、`/config`、`/exit`、`/fork`、`/model`、`/effort`、`/role`、`/capabilities`、`/mcp`、`/skills`、`/status`、`/task`、`/context`、`/new`、`/rename`、`/resume`。`/commit` 由官方插件 `plugins/commit` 提供，不在本包。
 - `/todo [show|hide|clear]` 由官方插件 `plugins/todo` 提供，运行中可用；不在本包实现，停用插件后命令消失。
 - 通过 `CommandHostService` 支持 `plugins/command-*.ts` 装配层注册全部命令（TUI 与 headless 共用）。

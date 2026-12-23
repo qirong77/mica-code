@@ -1,7 +1,8 @@
 # Multica runtime compatibility
 
-Mica exposes its execution surface with the OpenAI Codex protocol family, so any
-client that already drives `codex exec` or `codex app-server` can drive Mica:
+Mica implements a subset of the OpenAI Codex execution protocol family. A
+Codex-family driver can use the following entry points if it only needs the
+supported flags, methods and events:
 
 ```text
 <agent> --version

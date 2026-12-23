@@ -251,8 +251,9 @@ systemd 一次性任务协调发布，因此 SSH 短暂断开不会把发布做�
 关键路径只有精确停止 `mica-session-service.service`、原子切换 `current`
 symlink、启动和健康检查；不会使用 `pkill -f`，也不会按命令行模糊匹配进程。
 
-新版本启动或健康检查失败时，协调器会自动把搜索 schema 反向迁移到上一个版本、
-恢复上一个 release 并再次检查健康。每个发布的结果写入
+新版本启动、版本健康检查或只读机器列表检查失败时，协调器尝试恢复上一份 release 并复查健康。
+如果 schema 已变化，只在[协调器](../../scripts/session-service-deploy-remote.sh)支持的回滚路径上先执行反向迁移；
+回滚不是数据库备份恢复，失败时必须检查状态与日志。每个发布的结果写入
 `/opt/mica-session-service/deployments/<release-id>.json`，服务日志位于同目录的
 `logs/`。`--skip-tests` 只用于已验证过的重新发布，不应作为日常默认路径。
 

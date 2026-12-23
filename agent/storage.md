@@ -5,13 +5,14 @@
 - **本地模式（默认）**：没有配置 mica-server，或 `serverUrl` 为空时，session、usage、插件会话状态和租约保存在 `$MICA_HOME/session.sqlite3`（默认 `~/.mica/session.sqlite3`）。
 - **云模式**：在 mica-server 插件中填写非空 `serverUrl` 后，CLI、TUI、app-server 和 Desktop 使用 Session Service。客户端只保留内存镜像，服务端 SQLite 是唯一事实来源。
 
-mica-server 只有 `serverUrl` 与 `machineName`，不配置 token。设备登记使用 `POST /v1/machines/register`，名称唯一性由服务端保证；这是适用于可信网络的设备登记，不改变服务端既有认证边界。显式 `MICA_SESSION_SERVICE_URL` 可作为开发时的地址覆盖，但没有地址时必须选择本地 SQLite。启动装载配置时若远程登记或请求失败，本次进程改选本地 SQLite 并输出警告，保留远程插件配置供下次重试；后端只在启动选择阶段回退，不在会话中途切换或迁移云端数据。显式 `MICA_SESSION_SERVICE_URL` 覆盖不享受这层回退：显式目标失败必须报错。
+mica-server 只有 `serverUrl` 与 `machineName`，不配置 token。设备登记使用 `POST /v1/machines/register`，名称唯一性由服务端保证；这是适用于可信网络的设备登记，不改变服务端既有认证边界。显式 `MICA_SESSION_SERVICE_URL` 可作为开发时的地址覆盖，但没有地址时必须选择本地 SQLite。
 
 图片与上传附件固定只在本机。云模式编码器给图片写一条 `inlinePayload: ''` + `metadata.localOnly` 的占位 part，从不调用 `POST /v1/objects`；本地路径留在同一用户消息的文本 part 中。历史旧形态已迁移到 `~/.mica/images/cloud-<sha256>.<ext>` 并写 `metadata.localPath`，解码器只允许读 `$MICA_HOME/images` 内的白名单图片类型；路径失效时还原成「图片仅保留在本机」标记，保证只有一张图的用户消息不会整条消失。服务端不再接受图片/附件的 `objectHash`。超过 `INLINE_MAX_BYTES`（64 KiB）的文本与工具结果属于对话正文，仍上传成对象；它们不是用户文件。
 
 ## 配置
 
 - **没有应用配置 JSON 文件**：配置与提示词控制是 `config` / `prompt-controls` 两个文档，各有 revision。云模式通过 `GET/PUT /v1/settings/:key` 读写 `app_settings`；本地落在 `$MICA_HOME/settings.sqlite3` 的 `settings` 表。客户端启动时 `loadConfig()` 装载一次，之后读内存快照，写回串行排队、CAS 冲突显式报错。配置页展示的位置是 `settings://config`。Roles 页选择的新会话默认 Role 单独落在本机 `settings.sqlite3` 的 `default-role`，不写入云端 `config` 文档；Role / Skills 正文也始终是本机文件。
+- **读设置缓存不等于切换会话后端**：云端设置 GET 瞬时失败在重试耗尽后读本机最后一次成功值，没缓存则返回缺省；写入不走缓存。设备登记请求断连或超时本身也不切换后端，登记的明确业务拒绝仍报错。只有 `loadConfigWithSessionServiceFallback()` 的启动装载最终抛错且使用插件地址时，才改选本地 SQLite 并告警，保留远程插件配置供下次重试。派生进程经 `sessionServiceChildEnv()` 继承选择；显式 `MICA_SESSION_SERVICE_URL` 不改选本地。任何模式都不在会话中途切换后端或迁移数据。
 - `MICA_HOME` 覆盖全部用户路径，默认 `~/.mica`；品牌目录经 `brand.ts` 解析。
 - **网络代理**是另一份本机设置（`$MICA_HOME/settings.sqlite3` 的 `network-proxy` 行，`{ mode: 'off' | 'system' | 'manual', url? }`，默认 `off` 与没有这项时一样直连）；不进账号配置文档、不随云端同步。`packages/mica-common/networkProxy.ts` 的 `micaFetch` 是所有出网请求（模型、会话服务、网页抓取、MCP/插件）的统一入口：每次解析前按 `settings.sqlite3`（含 `-wal`）的 mtime/size 刷新，别的进程（设置页）改了设置下一个请求即生效；已建立的连接不会自己换出口，设置页因此在一次真实变更写盘成功后弹窗询问是否重新加载当前页面。`system` 在 macOS 读 `scutil --proxy`（只认 HTTP/HTTPS 代理，`manual` 只接受 http(s) 代理地址）；desktop 8787 运行时（Electron-as-Node）用 `host/node-network-proxy.js` 的 CONNECT 实现注册同一个入口。设置页在「配置」页的「网络代理」区块（`readNetworkProxy` / `writeNetworkProxy`）。
 - 提示词控制文档（version 1）：`disabledPlugins` 关闭整插件注入，`sections[id]` 保存可选 `enabled` / `content`，插件段键为 `plugin:<pluginId>/<sectionId>`，基础段键为 role / project-instructions / skills / context；可选的 `order` 是用户拖拽出来的段落顺序，只装可编辑段落（写 `system` 直接报错）。缺省即无覆盖，损坏内容显式报错，写入先整份校验；每段最多 200000 字符、整份最多 1 MiB。固定 system 不接受覆盖。它不进入会话快照，不随 resume/fork 复制。
@@ -28,6 +29,7 @@ mica-server 只有 `serverUrl` 与 `machineName`，不配置 token。设备登�
 - checkpoint 的 metadata 按摘要拆发：`metadataDigest`（除 turnTimings 外）与 `turnTimingsDigest` 都没变时整个 `metadata` 不带（服务端保留原 `metadata_json`）；只有小字段变时不带 `turnTimings` 并标 `keepTurnTimings: true`，服务端在同一 UPDATE 里用 `json_set(..., json_extract(metadata_json, ...))` 把旧 turnTimings 并回去；turnTimings 变了才重发完整 metadata。
 - 同一进程对同一会话的并发完整读取做 single-flight：冷启动时多个消费者同时恢复同一条大会话只发一次详情请求、共用同一份解码结果，避免几 MB 的重复下载。
 - 列表读元数据投影，不扫描会话快照。垃圾占位须同时满足：默认占位标题、无对话、无 usage；`turnState === 'running'` 永不隐藏或删除。
+- CLI 插件的近期历史列表在云端只读轻量 history 投影；404 跳过该条，不为列表改拉完整 provider 历史。其他错误仍交给调用方处理。
 - 本地 SQLite 的 turn lease 记录写者；同 PID 的另一句柄也不能冒充写者。本地删除时若已有写者，返回 false，不删除他人的租约或会话。运行中展示是有界的派生投影，只展示回复尾部、思考与工具状态；读端核对租约与存档 revision，释放时清除。
 - 云存储下，保存型 headless 轮次通过 `mica-session/cloudLiveTurn.ts` 提供同机只读进度。`$MICA_HOME/live` 必须为当前用户私有目录，Unix socket 按存储目标与会话 ID 隔离，只提供内存中的有界 `LiveTurnDisplay`。租约失效后停止提供内容，释放时关闭 socket。此通道不写会话副本、不传租约凭据，不参与运行状态判定。跨机器、Windows 或 socket 不可用时按服务端 checkpoint 查看进度。
 - 「有人正在写这条会话」在两种模式下各有一次探测，结论必须一致：本地是 `turn_leases` 表 + 进程存活，云端是 `session_leases.expires_at`。云端的这个结论随 `GET /v1/sessions` 一起给（行的 `running: true`，桌面端投影成侧栏的 `remoteRunning`），不让客户端逐条探租约。判「正在跑」只认租约，不认快照里的 `turnState`——宿主崩溃后那个字段会一直停在 `running`，按它画呼吸灯等于让死掉的会话永远闪；过期租约不清扫，只按 `expires_at` 过滤。宿主退出（SIGTERM / stdin 关闭 / `shutdown`）由 `SessionController.releaseHeldTurnLeases()` 主动交还仍握着的租约、不等轮次 finalizer——否则正常收尾没跑到 release 时，云端租约要等 TTL（60s）过期，期间新的发送都会拿到 `lease_conflict`。**两类伪租约不算「正在跑」**：`warm:` 前缀的休眠预热租约（input focus/activity 与轮次收尾签发，可被真正的 writer 接管，首次 checkpoint 或续租升级为正式租约）与 `idle:` 前缀的安静租约（轮次之外的维护写入：`runIdleMaintenance` 的压缩/迟到 notice 落盘、`writeCurrentAsync` 的 UI 动作保存、子代理 usage 记账、桌面端改名/删除/fork 的 `mutate`；仍是排他写锁，但 checkpoint 和续租都不摘前缀）。两者的租约行都不进列表行、`/v1/sessions/running` 与增量 `runningIds` 的 running / awaiting 投影——否则回答结束后的维护写入会把侧栏呼吸灯重新点亮。

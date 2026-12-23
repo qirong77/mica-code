@@ -18,7 +18,6 @@ import { localSettingsPath, readLocalSetting, writeLocalSetting } from './localS
  */
 export const NETWORK_PROXY_SETTING_KEY = 'network-proxy';
 
-let loaded = false;
 let cached: { stamp: string | undefined; settings: NetworkProxySettings } | undefined;
 
 /**
@@ -50,12 +49,7 @@ function readFromDisk(): NetworkProxySettings {
 export function readNetworkProxySettings(): NetworkProxySettings {
   const settings = readFromDisk();
   setNetworkProxySettings(settings);
-  loaded = true;
   return settings;
-}
-
-export function isNetworkProxyLoaded(): boolean {
-  return loaded;
 }
 
 /** 校验、写回本机并立即生效。 */
@@ -63,7 +57,6 @@ export function writeNetworkProxySettings(input: unknown): NetworkProxySettings 
   const settings = normalizeNetworkProxySettings(input);
   writeLocalSetting(NETWORK_PROXY_SETTING_KEY, settings);
   setNetworkProxySettings(settings);
-  loaded = true;
   cached = { stamp: settingsStamp(), settings };
   return settings;
 }

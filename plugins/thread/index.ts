@@ -71,7 +71,7 @@ export default function setup(ctx: PluginContext): void {
   /** 本轮已经写过 record（模型调用过 thread_record_write），`turn:after` 不再兜底。 */
   const recorded = new WeakSet<object>();
 
-  // 会话一旦绑定 Thread 就固定下来：本会话内不能换成别的，也不能退出（要换就新开会话）。
+  // 不直接替换已绑定的 Thread。尚无对话时可经 unbind 取消后重选。
   const bind = async (
     threadId: string,
     owner?: unknown,

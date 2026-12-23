@@ -35,7 +35,7 @@ UI、插件和 CLI 只使用协议层，不判断当前是本地还是云端。�
 
 - **未配置服务器**：CLI、app-server、TUI 与 Desktop 使用 `$MICA_HOME/session.sqlite3`。列表、恢复和租约以本地数据库为准，不扫描旧会话快照或索引。
 - **配置 mica-server**：设置 `serverUrl` 与 `machineName`，不填 token。非空服务器地址选择云模式；设备通过 `POST /v1/machines/register` 登记，名称由服务端保证唯一。这个接口是设备登记，不是认证，只用于可信网络。独立 Session Service 的既有鉴权不因这个插件而改变。
-- 选择在启动时固定。启动装载配置时云端注册、连接或协议失败，改选本地 SQLite 继续启动（保留插件配置供下次重试，并明确告警）；运行期请求失败只报错，不切换到本地，也不双写。显式 `MICA_SESSION_SERVICE_URL` 不参与这层降级，失败即报错。
+- 选择在启动时固定，运行中不切换、不双写。插件地址在启动装载失败时可降级，显式 `MICA_SESSION_SERVICE_URL` 不改选本地。读设置缓存不会切换会话后端；判定顺序见 [存储手册](../agent/storage.md#配置)。
 
 Desktop 云模式要求 `MICA_CLI_PATH` 指向支持 `sessionStorage: cloud-sql-v1` 的 app-server。
 

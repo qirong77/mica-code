@@ -1,5 +1,5 @@
 import { execFileSync, execSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 if (process.env.MICA_PREBUILD_DONE === '1') {
@@ -38,10 +38,7 @@ const outName = process.env.MICA_BUILD_NAME ?? 'mica';
 const outFile = process.env.MICA_BUILD_OUTFILE ?? join(outDir, outName);
 const target = process.env.MICA_BUILD_TARGET;
 
-const targetDir = dirname(outFile);
-if (!existsSync(targetDir)) mkdirSync(targetDir, { recursive: true });
-const legacySharpRuntimeDir = join(targetDir, 'sharp-runtime');
-if (existsSync(legacySharpRuntimeDir)) rmSync(legacySharpRuntimeDir, { recursive: true, force: true });
+mkdirSync(dirname(outFile), { recursive: true });
 
 console.log('Building config web assets...\n');
 execSync('bun run build:config-web', { stdio: 'inherit' });

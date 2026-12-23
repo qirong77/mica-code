@@ -25,7 +25,7 @@ import {
 } from '@packages/mica-plugin/sessionTags.js';
 
 /** `mica exec` / `mica app-server` 启动新会话时可带的元数据。 */
-export type SessionLaunchMetadata = {
+type SessionLaunchMetadata = {
   title?: string;
   /** Thread 名称或 id（由 Thread 插件在 `session:launch` 钩子里解析并绑定）。 */
   thread?: string;
@@ -35,10 +35,6 @@ export type SessionLaunchMetadata = {
 
 export function hasLaunchMetadata(metadata: Partial<SessionLaunchMetadata> | undefined): boolean {
   return Boolean(metadata?.title || metadata?.thread || metadata?.tags?.length);
-}
-
-export function resolveLaunchHome(home = resolveMicaHome()): string {
-  return home;
 }
 
 /** 与桌面 session-annotations 同一份内置标签文件（含首次预置和旧插件数据接管）。 */
