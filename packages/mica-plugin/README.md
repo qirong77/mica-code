@@ -349,7 +349,7 @@ context.onDispose(() => registration.dispose());
 `ctx.ui.notice(content, { command, replace: true })`——同一个 command 只保留最新一条（见
 `plugins/README.md` 的「notice 槽」）。
 
-`ctx.ui.notice(content, { displayContent })` 可为 notice 指定短展示文本，完整正文仍保存在 `content`；摘要卡可让用户展开完整内容。
+`ctx.ui.notice(content, { title, status, command, displayContent })` 只接收内容与语义。可选 `title` 是纯文本标题，`command` 是独立的进度更新键，`displayContent` 是短结论。完整正文仍保存在 `content`，桌面端按需展开。用法见[主会话里的插件回执](../../plugins/README.md#主会话里的插件回执)。
 
 要在压缩结果旁边一并落盘的写入（`context.ui.notice`）放在 `compactIdleHistory({ afterApply })`
 里：宿主在**落盘之前**调它，期间发出的 notice 只进通知日志（宿主不开第二次写、也不单条推送），

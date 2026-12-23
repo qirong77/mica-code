@@ -11,6 +11,7 @@
 - 基础组件：`Dialog`、`KeyHints`、`SelectList`、`Spin`。
 - 状态入口：`conversation`、`terminalInput`、`dropdown`、`bottom`、`panels`。
 - 会话消息支持 `displayContent`，可在不改变实际上下文内容的情况下展示更易读的输入摘要。
+- `notice` 和命令进度面板优先用可选的纯文本 `title` 作标题，`command` 仍用于识别同一条进度记录。
 - 文本和图片输入处理：异步 `parseImageRefs` 会校验图片格式，并以原始字节生成多模态 content block。
 - 输入文件引用：输入 `@` 后展示由插件 provider 提供的文件列表，支持继续筛选、方向键选择和 Enter/Tab 插入。
 - 工具日志图标直接读工具 registry（`micaTools.getIcon()`）：内置工具在自己类里声明 `icon`，插件注册时给 `{ icon }`，本包不留静态表。

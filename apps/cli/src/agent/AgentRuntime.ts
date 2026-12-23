@@ -395,6 +395,11 @@ export class AgentRuntime {
   private thinkingNeedsSeparator = false;
   private thinkingAttemptNeedsSeparator = false;
   private activeTurn: { runId: number; input: AgentQueryContent; committed: boolean } | undefined;
+  /**
+   * SessionController owns the current session id (one runtime can switch sessions on
+   * resume / new); model clients read it through this resolver for each request.
+   */
+  private sessionIdResolver: (() => string | undefined) | undefined;
 
   constructor(
     configOverride: AgentRuntimeConfigOverride = {},
@@ -405,6 +410,11 @@ export class AgentRuntime {
     this.currentConfig = readAgentRuntimeConfig(configOverride);
     this.currentRole = configuredDefaultRole();
     this.recreateClient();
+  }
+
+  /** Provide the current Mica session id for provider session-binding headers. */
+  bindSessionId(resolve: () => string | undefined): void {
+    this.sessionIdResolver = resolve;
   }
 
   /** Register the three listeners belonging to one rollback-capable text consumer. */
@@ -831,6 +841,9 @@ export class AgentRuntime {
     const merged = mergeDefined(
       {
         ...createAgentClientOptions(this.currentConfig),
+        // Keep the resolver even before SessionController binds one: the main client is
+        // created in the constructor, before the controller can supply its current id.
+        sessionId: () => this.sessionIdResolver?.(),
         systemPrompt: () => this.buildSystemPrompt(),
         toolContext: {
           agent: this,

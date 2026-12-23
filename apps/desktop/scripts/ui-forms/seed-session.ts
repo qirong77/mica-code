@@ -23,7 +23,7 @@ const piAssistant = (text: string, ts: number) => ({
 })
 
 const boundary = `[Mica compact boundary]\n${JSON.stringify({ createdAt: new Date(t0 + 2 * H).toISOString(), beforeTokenEstimate: 1190000, keptTokenEstimate: 131700, summarizedCount: 42, keptCount: 9 })}`
-const checkpoint = `[Mica compact checkpoint]\nThis session is being continued from a previous conversation that ran out of context. The following is a summary of the conversation so far.\n\n## Goal\n排查登录 token 刷新失败后界面状态不一致。\n\n## Progress\n- 已定位入口\n- 已确认重试上限 3 次\n\n## Next steps\n把重试做成可配置，并补回归用例。`
+const checkpoint = `[Mica compact checkpoint]\n\nThis session is being continued from a previous conversation. The summary below covers the earlier portion of the conversation.\n\n## 目标\n排查登录 token 刷新失败后界面状态不一致。\n\n## 进展\n- 已定位入口\n- 已确认重试上限 3 次\n\n## 下一步\n把重试做成可配置，并补回归用例。`
 
 const rows: Row[] = [
   // 基础对话：多段、脚注、markdown、引用
@@ -43,6 +43,11 @@ const rows: Row[] = [
   }),
   notice('正在提炼回复要点…', { variant: 'digest', command: 'digest:2', status: 'running' }),
   notice('摘要生成失败：模型返回为空。', { variant: 'digest', command: 'digest:3', status: 'warning' }),
+  // A plugin's explicit, user-facing receipt. Internal subagent wake prompts are not notices.
+  notice('检查了刷新入口、并发请求和失败重试。\n三个场景均通过，未修改工作区文件。', {
+    title: '子代理核对', command: 'review:auth:1', status: 'success',
+    displayContent: '登录链路的 3 个场景均已通过。',
+  }),
   // 压缩：检查点 + 折叠说明 + 命令回执
   user('继续排查登录问题。', t0 + 2 * H),
   user(boundary, t0 + 2 * H + M),

@@ -122,11 +122,11 @@ export async function runSessionMenuPluginActionWithNotice({
   onPendingChange,
   ...options
 }) {
-  const noticeId = appendNotice(`正在${item?.label || '执行插件动作'}…`, 'info')
+  const noticeId = appendNotice(`正在${item?.label || '执行插件动作'}…`, 'info', 'running')
   onPendingChange?.(noticeId, true)
   try {
     const result = await runSessionMenuPluginAction({ item, ...options })
-    updateNotice(noticeId, result.message, result.ok ? 'info' : 'error')
+    updateNotice(noticeId, result.message, result.ok ? 'info' : 'error', result.ok ? 'success' : 'error')
     return result
   } finally {
     onPendingChange?.(noticeId, false)

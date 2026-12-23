@@ -128,9 +128,9 @@ export class ToolSessionPeers extends MicaTool {
     running.forEach((peer, index) => {
       const isSelf = peer === snapshot.self;
       const marker = isSelf ? '（本会话）' : sameCwd(peer) ? '（与本会话同一工作目录）' : '';
-      lines.push('', `${index + 1}. ${peer.sessionId}${marker}`);
+      // 标题放首行：只报 id 的话，判断「谁在改」时还得再查一次会话正文。
+      lines.push('', `${index + 1}. ${peer.title?.trim() || '(标题未读到)'}${marker} · ${peer.sessionId}`);
       lines.push(`   pid: ${peer.pid}`);
-      if (peer.title) lines.push(`   标题: ${peer.title}`);
       lines.push(`   cwd: ${peer.cwd ?? '(未读到)'}`);
       const meta = [
         peer.model ? `model ${peer.model}` : '',
@@ -159,7 +159,7 @@ export class ToolSessionPeers extends MicaTool {
       lines.push(
         '',
         `另有 ${stale.length} 个失效 turn lease（持有进程已退出，当前无人写入）: ${stale
-          .map((lease) => `${lease.sessionId}(pid ${lease.pid})`)
+          .map((lease) => (lease.title?.trim() ? `${lease.title.trim()}(${lease.sessionId}, pid ${lease.pid})` : `${lease.sessionId}(pid ${lease.pid})`))
           .join(', ')}`,
       );
     }
@@ -194,8 +194,7 @@ export class ToolSessionPeers extends MicaTool {
             : `最近 ${hours} 小时内已结束或最近更新且当前空闲的会话：${ended.length} 个（${source}）`,
         );
         ended.forEach((session, index) => {
-          lines.push('', `${index + 1}. ${session.sessionId}`);
-          lines.push(`   标题: ${session.title ?? '(未读到)'}`);
+          lines.push('', `${index + 1}. ${session.title?.trim() || '(未读到)'} · ${session.sessionId}`);
           lines.push(`   cwd: ${session.cwd ?? '(未读到)'}`);
           const meta = [
             session.turnState ? `turnState ${session.turnState}` : '',

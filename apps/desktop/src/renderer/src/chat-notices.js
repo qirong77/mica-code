@@ -1,3 +1,20 @@
+// Materialize the same fields for live pushes and replay. Explicitly clear a previous
+// title or full text when a running slot is replaced by a plain final message.
+export function noticeFromEvent(event, id) {
+  return {
+    id,
+    kind: 'notice',
+    role: 'notice',
+    text: event.text,
+    title: typeof event.title === 'string' ? event.title : undefined,
+    fullText: typeof event.fullText === 'string' ? event.fullText : undefined,
+    variant: event.variant,
+    command: event.command,
+    status: event.status,
+    noticeIndex: event.noticeIndex
+  }
+}
+
 /** Progress updates retain their row (and collapse state); completed results remain history. */
 export function upsertChatNotice(messages, notice, { replace = false } = {}) {
   const command = notice.command
@@ -70,21 +87,9 @@ export function restoreChatNotices(messages, restored, updates = []) {
   }
   for (const event of updates) {
     if (event.type !== 'notice' || !Number.isInteger(event.noticeIndex)) continue
-    next = upsertChatNotice(
-      next,
-      {
-        id: `notice-${event.noticeIndex}`,
-        kind: 'notice',
-        role: 'notice',
-        text: event.text,
-        fullText: typeof event.fullText === 'string' ? event.fullText : undefined,
-        variant: event.variant,
-        command: event.command,
-        status: event.status,
-        noticeIndex: event.noticeIndex
-      },
-      { replace: event.replace }
-    )
+    next = upsertChatNotice(next, noticeFromEvent(event, `notice-${event.noticeIndex}`), {
+      replace: event.replace
+    })
   }
   return next
 }

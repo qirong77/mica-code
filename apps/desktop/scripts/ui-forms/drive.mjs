@@ -11,7 +11,11 @@ const USER_DATA = process.env.MICA_DESKTOP_USER_DATA
 if (!HOME || !USER_DATA) throw new Error('MICA_HOME and MICA_DESKTOP_USER_DATA are required (isolated dirs, see README)')
 const SESSION_ID = '20261223T130000Z-uiall1'
 const workspace = `${HOME}/workspace`
-const NODE = 'one'
+const statePath = `${USER_DATA}/ui-state.json`
+const readState = () => existsSync(statePath) ? JSON.parse(readFileSync(statePath, 'utf8')) : { version: 1, keys: {} }
+// Opening the preview before drive creates a renderer node for the seed. Snapshot
+// reads are keyed by that node, not the session id, so use it for the whole turn.
+const NODE = readState().keys?.workspace?.nodes?.find((node) => node.sessionId === SESSION_ID)?.id || 'one'
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const log = (...a) => console.log(`[drive ${new Date().toISOString().slice(11, 19)}]`, ...a)
 
@@ -83,8 +87,7 @@ for (const t of ['background_tasks', 'wait_tasks', 'subagent_tasks']) {
 }
 
 // Point the workspace at this single node.
-const statePath = `${USER_DATA}/ui-state.json`
-const stored = existsSync(statePath) ? JSON.parse(readFileSync(statePath, 'utf8')) : { version: 1, keys: {} }
+const stored = readState()
 const ws = {
   version: 2, activeId: NODE, selectedId: NODE,
   nodes: [{ id: NODE, parent: '#', text: '[单页演示] 主对话区全部 UI 形态', type: 'terminal', cwd: workspace, sessionId: SESSION_ID, lastActiveAt: Date.now(), state: { opened: true, selected: true } }],

@@ -230,7 +230,15 @@ describe('cloud session codec', () => {
       ],
       conversationMessages: [
         { role: 'user', content: 'question[Image]', displayContent: 'visible question', sentAt: 990 },
-        { role: 'notice', content: 'compact note', variant: 'compact', status: 'success', displayContent: 'note' },
+        {
+          role: 'notice',
+          content: 'compact note',
+          title: '压缩完成',
+          variant: 'compact',
+          status: 'success',
+          displayContent: 'note',
+        },
+        { role: 'notice', content: 'plain note' },
         { role: 'assistant', content: 'answer', finishedAt: 1112 },
         { role: 'user', content: 'failed before provider history was committed', sentAt: 1113 },
         { role: 'assistant', content: 'request failed', status: 'error', finishedAt: 1114 },
@@ -242,6 +250,9 @@ describe('cloud session codec', () => {
     expect(bundle.metadata).not.toHaveProperty('conversationMessages');
     expect(bundle.metadata).not.toHaveProperty('usageHistory');
     expect(bundle.metadata).not.toHaveProperty('systemPrompt');
+    const noticeRows = bundle.messages.filter((message) => message.role === 'notice');
+    expect(noticeRows[0]?.metadata).toMatchObject({ title: '压缩完成' });
+    expect(noticeRows[1]?.metadata).not.toHaveProperty('title');
     const systemPromptRow = bundle.messages.find((message) => message.kind === 'system_prompt');
     expect(systemPromptRow).toMatchObject({ role: 'session', kind: 'system_prompt' });
     expect(systemPromptRow?.parts).toContainEqual(

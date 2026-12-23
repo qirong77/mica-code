@@ -62,6 +62,7 @@
 
 - `createModelClient` 为内置四协议创建 `PiModelClient`：`openai_chat_completions` / `openai_responses` / `anthropic_messages` / `google_generative_ai`。配置协议仍显式声明，不按 `api_base` 猜。
 - provider 的 `headers` 由 `piModel()` 写进 `Model.headers`，pi 的四个协议都会把它合并进默认头：网关要求的头（OpenCode Go 的 `x-opencode-session`）因此在主对话、子代理、插件 helper 与配置页「测试连接」上是同一份，不在传输层为某个厂商写特例。
+- OpenAI Responses 请求按当前 Mica 会话带 `session-id` 请求头：值是该会话 id 的稳定 SHA-256 摘要（不暴露原始 id、不随机），由 `SessionController` 绑定给 `AgentRuntime` 的解析函数在每次实际 HTTP 请求时读取，所以 TUI 切会话、resume、新会话与子会话/独立宿主各自发送自己的值，同一会话的工具迭代、重试和恢复保持不变。不要改传 pi 的 `options.sessionId`：那会同时改写 `prompt_cache_key` 并添加 pi 自己的 `x-client-request-id`。不修改请求正文；provider `headers` 已有显式的线程或会话标识头（`session-id`、`session_id`、`x-session-id`、`x-opencode-session`、`x-thread-id` 等）时保留用户配置、不再注入；其他协议和无会话的调用不带这个头。
 - `piTransport` 调用 pi-ai 的 API 实现，pi 负责 wire 编码、SSE、工具参数增量 JSON、签名重放、多模态结果转换与缺失工具结果修复。`PiModelClient` 只保留共享业务循环、权限/调度、重试回滚、图片字节预算和用量归属；`PiHistoryNormalizer` 提供唯一展示投影。runtime 不拼厂商请求。
 - `executeProviderToolCalls` 把连续只读工具与 `Agent` 调用并发，写/执行工具作为串行屏障；结果按调用顺序回填，每组前后检查 abort。
 - `readOnly: true` 同时允许并发与安全重试，工具必须无共享可变状态。

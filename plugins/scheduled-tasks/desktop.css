@@ -182,8 +182,15 @@
 .scheduled-history-filters {
   margin-bottom: 12px;
 }
-.scheduled-history-filters > * {
+/* 只有筛选下拉框需要占宽；计数与「清空历史」按内容宽度靠右排，
+   否则 min-width 会把按钮撑成一整块（原 > * 把三者一起拉宽了）。 */
+.scheduled-history-filters > .ui-select {
   min-width: 150px;
+  flex: 1 1 180px;
+}
+.scheduled-history-filters > .arco-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 .scheduled-history-count {
   margin-left: auto;
@@ -374,8 +381,12 @@
     align-items: stretch;
     flex-direction: column;
   }
-  .scheduled-history-filters > * {
+  .scheduled-history-filters > .ui-select {
     width: 100%;
+    flex: none;
+  }
+  .scheduled-history-filters > .arco-btn {
+    align-self: flex-start;
   }
   .scheduled-history-count {
     margin-left: 0;

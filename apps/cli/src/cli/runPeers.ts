@@ -17,8 +17,7 @@ export function formatLocalPeers(sessions: LocalSessionPresence[], now = Date.no
   if (sessions.length === 0) return '本机没有正在运行的 Mica 会话。';
   const lines = [`本机正在运行的 Mica 会话：${sessions.length} 个`];
   sessions.forEach((session, index) => {
-    lines.push('', `${index + 1}. ${session.sessionId}`);
-    if (session.title) lines.push(`   标题: ${session.title}`);
+    lines.push('', `${index + 1}. ${session.title?.trim() || '(标题未读到)'} · ${session.sessionId}`);
     lines.push(`   pid: ${session.pid} · cwd: ${session.cwd ?? '(未读到)'}`);
     const meta = [
       session.model ? `model ${session.model}` : '',

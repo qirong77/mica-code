@@ -179,6 +179,8 @@ export type ExclusiveTaskOptions = PluginStatusOptions & {
 
 export type CommandNoticeOptions = {
   displayContent?: string;
+  /** 可选的纯文本显示标题；命令面板与对话都优先显示它，不参与 command 同槽更新。 */
+  title?: string;
   variant?: 'commit' | 'config' | 'compact' | 'digest' | 'error';
   command?: string;
   surface?: 'conversation' | 'command_panel';

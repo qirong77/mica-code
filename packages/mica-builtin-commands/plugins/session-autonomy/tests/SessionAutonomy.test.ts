@@ -95,12 +95,38 @@ describe('session_peers tool', () => {
     }).execute({}, withAgent(deps));
 
     expect(output).toContain('本机正在运行的 Mica 会话：2 个');
-    expect(output).toContain('sess-1（本会话）');
+    expect(output).toContain('当前会话（本会话） · sess-1');
     expect(output).toContain('另一个会话');
     expect(output).toContain('role default');
     expect(output).toContain('失效 turn lease');
-    expect(output).toContain('sess-dead(pid 333)');
+    expect(output).toContain('某个会话(sess-dead, pid 333)');
     expect(output).not.toContain('/sessions/');
+  });
+
+  it('fills a missing presence title from the turn lease saved title', async () => {
+    const deps = makeDeps();
+    const untitled: LocalSessionPresence = { ...presence({ sessionId: 'sess-2', pid: 222, cwd: '/repo' }), title: undefined };
+    const output = await new ToolSessionPeers({
+      ...deps,
+      listLocalPresence: () => [presence({ sessionId: 'sess-1', pid: 111, cwd: '/repo' }), untitled],
+      listTurnLeases: () => [lease({ sessionId: 'sess-2', pid: 222, title: '租约里保存的标题' })],
+      selfPid: 111,
+    }).execute({}, withAgent(deps));
+
+    expect(output).toContain('租约里保存的标题（与本会话同一工作目录） · sess-2');
+    expect(output).not.toContain('(标题未读到)');
+  });
+
+  it('says the title is unread instead of silently omitting it', async () => {
+    const deps = makeDeps();
+    const untitled: LocalSessionPresence = { ...presence({ sessionId: 'sess-1', pid: 111 }), title: undefined };
+    const output = await new ToolSessionPeers({
+      ...deps,
+      listLocalPresence: () => [untitled],
+      selfPid: 111,
+    }).execute({}, withAgent(deps));
+
+    expect(output).toContain('(标题未读到)（本会话） · sess-1');
   });
 
   it('identifies the calling session by session id when its pid differs', async () => {
@@ -113,8 +139,8 @@ describe('session_peers tool', () => {
       ],
     }).execute({}, withAgent(deps));
 
-    expect(output).toContain('sess-1（本会话）');
-    expect(output).toContain('sess-2（与本会话同一工作目录）');
+    expect(output).toContain('某个会话（本会话） · sess-1');
+    expect(output).toContain('某个会话（与本会话同一工作目录） · sess-2');
     expect(output).not.toContain('除本会话外，没有其他 Mica 会话在运行');
   });
 
@@ -149,8 +175,9 @@ describe('session_peers tool', () => {
       selfPid: 111,
     }).execute({}, withAgent(deps));
 
-    expect(output).toContain('sess-same（与本会话同一工作目录）');
-    expect(output).not.toContain('sess-other（与本会话同一工作目录）');
+    expect(output).toContain('某个会话（与本会话同一工作目录） · sess-same');
+    expect(output).not.toContain('（与本会话同一工作目录） · sess-other');
+    expect(output).toContain('sess-other');
   });
 
   it('names the files a same-cwd peer wrote this turn, so ownership is never guessed from git status', async () => {

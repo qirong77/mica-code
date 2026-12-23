@@ -113,8 +113,10 @@ export type PluginSessionInfo = {
  * 不要用 `ui.showMessage`（那是一条几秒后消失的提示条）代替。
  */
 export type PluginNoticeOptions = {
-  /** 桌面摘要卡的可选短展示文本；content 保存完整正文，TUI 直接显示正文。 */
+  /** 桌面回执的可选短结论；content 保存完整正文，TUI 直接显示正文。 */
   displayContent?: string;
+  /** 普通回执的纯文本展示标题。不影响 command 的同槽更新。 */
+  title?: string;
   /** 归到哪条命令下；同一个 `command` 的 running notice 会被下一条替换。 */
   command?: string;
   status?: 'running' | 'success' | 'warning' | 'error' | 'info';

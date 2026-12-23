@@ -15,6 +15,7 @@
 - `AgentQueryOptions.onRequestStart` 在实际发起每轮请求前提供消息数量与本轮工具定义；包括首个失败请求，transport 重试另走 `onRetry`，观察回调抛错不影响请求。
 - 宿主可把 `onRequestStart.tools`（provider 实际 payload 的工具定义）压缩为 `AgentToolSchemas`：只保存工具名、`mcp` / `other` 来源、registry 可信的 MCP server 原名与本地近似 token 数，不保存完整 schema；缺失记录不能用当前 registry 冒充历史。
 - 请求用量的 `messageCount` 与 `responseTimestamp` 可定位这次回复。`ModelClientOptions.onHistoryReduced` 在恢复或提交历史时报告清理后的消息，供宿主更新占用估算。
+- `ModelClientOptions.sessionId` 可传字符串或解析函数（每次发请求时求值）：仅 `openai_responses` 的实际 HTTP 请求会带 `session-id` 头，值为会话 id 的 SHA-256 摘要（`providers/sessionIdentity.ts`），不暴露原始 id、不改请求正文与 `prompt_cache_key`；provider 已配置会话或线程标识头时原样保留，其他协议与无会话调用不添加。
 - 模型请求的每次重试与请求终态写入 `@packages/mica-diagnostics` 的 `agent` scope（`agent-*.jsonl`）：`request-retry` 带 provider/model/host、尝试次数、退避、失败尝试耗时与 `phase`（`before-headers` / `before-first-byte` / `mid-stream` / `idle-timeout` / `http-error` / `unknown`）、status/code 与截断 300 字的错误正文；重试后成功写 `request-retry-recovered`，最终失败写 `request-failed`。不记录请求体、提示词或密钥；失败阶段由 `piTransport` 的响应头回调与首个增量的到达时刻区分。
 - 提供子 agent 创建入口：`createSubAgent`。
 - 提供 usage 汇总与 subagent usage 记录类型：`summarizeUsageHistory`、`SubagentUsageRecord`。

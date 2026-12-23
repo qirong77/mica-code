@@ -34,8 +34,17 @@ describe('headless notice updates', () => {
   it('saves and emits both the full notice and its display preview', () => {
     const onNotice = vi.fn();
     const { services, log, saveCurrent } = mount(onNotice);
-    services.showNotice('完整摘要', undefined, { variant: 'digest', displayContent: '短摘要…', status: 'info' });
-    const notice = expect.objectContaining({ content: '完整摘要', displayContent: '短摘要…' });
+    services.showNotice('完整摘要', undefined, {
+      variant: 'digest',
+      displayContent: '短摘要…',
+      title: '会话摘要',
+      status: 'info',
+    });
+    const notice = expect.objectContaining({
+      content: '完整摘要',
+      displayContent: '短摘要…',
+      title: '会话摘要',
+    });
     expect(log.compose()).toEqual([notice]);
     expect(saveCurrent.mock.lastCall?.[0].conversationMessages).toEqual([notice]);
     expect(onNotice).toHaveBeenCalledWith(notice, expect.anything());

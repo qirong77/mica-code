@@ -50,6 +50,7 @@ interface LogItem {
   role: 'user' | 'assistant' | 'notice';
   text: string;
   variant?: MicaUiMessageParam['variant'];
+  title?: string;
   command?: string;
   status?: MicaUiMessageParam['status'];
 }
@@ -112,7 +113,7 @@ const NOTICE_PRESENTATION_BY_VARIANT: Record<NoticeVariant, NoticePresentation> 
 
 function noticePresentationFor(item: LogItem): NoticePresentation {
   const base = item.variant ? NOTICE_PRESENTATION_BY_VARIANT[item.variant] : DEFAULT_NOTICE_PRESENTATION;
-  const title = item.command ?? base.title;
+  const title = item.title || item.command || base.title;
   if (item.status === 'error') {
     const error = NOTICE_PRESENTATION_BY_VARIANT.error;
     return { ...error, title };
@@ -139,7 +140,17 @@ export const Conversation = (): React.ReactNode => {
         const text = getTextContent(msg.displayContent ?? msg.content);
         if (!text) return [];
         if (msg.role === 'user' || msg.role === 'assistant' || msg.role === 'notice') {
-          return [{ id: i, role: msg.role, text, variant: msg.variant, command: msg.command, status: msg.status }];
+          return [
+            {
+              id: i,
+              role: msg.role,
+              text,
+              variant: msg.variant,
+              ...(msg.role === 'notice' && msg.title ? { title: msg.title } : {}),
+              command: msg.command,
+              status: msg.status,
+            },
+          ];
         }
         return [];
       }),

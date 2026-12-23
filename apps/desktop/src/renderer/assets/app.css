@@ -941,11 +941,6 @@ body.is-resizing.is-resizing-terminal {
   --chat-muted: color-mix(in srgb, var(--color-fg-max) 42%, transparent);
   --chat-subtle: color-mix(in srgb, var(--color-fg-max) 25%, transparent);
   --chat-border: var(--color-line);
-  /* The band that marks a user turn. It used to be half a step above the canvas
-     (~9 levels up) — invisible in practice, which left both sides of the
-     conversation as the same plain text at the same left edge. Use the raised
-     surface instead: 27 levels up, clearly a block, and one rung above the
-     --color-panel that .chat-notice-compact already claims for its own band. */
   --chat-user: var(--color-bubble);
   --chat-accent: var(--color-accent);
   --chat-thinking: var(--color-warn);
@@ -1248,129 +1243,60 @@ html[data-appearance='light'] .chat-modal-arco-wrap {
   font-size: 12px;
 }
 
+/* SessionBlock 也可在未加载 ChatView 的插件页和浮窗中使用。这里定义完整的
+   状态行；只有主会话的左轨和标记列缩进交给 main-chat.css。 */
 .chat-notice {
   display: grid;
-  grid-template-columns: var(--chat-row-marker-width) minmax(0, 1fr);
+  grid-template-columns: var(--block-icon-width, 16px) minmax(0, 1fr);
+  align-items: start;
+  gap: var(--block-gap, 7px);
+  min-width: 0;
   margin-top: 10px;
   padding-block: 5px;
-  background: color-mix(in srgb, var(--color-warn) 10%, var(--color-canvas));
-  box-shadow:
-    24px 0 0 color-mix(in srgb, var(--color-warn) 10%, var(--color-canvas)),
-    -24px 0 0 color-mix(in srgb, var(--color-warn) 10%, var(--color-canvas));
-  color: var(--color-warn);
-  font-size: 11.5px;
+  color: var(--color-fg-muted);
+  font: var(--chat-text-size, 13px)/1.55 var(--reading-font, system-ui, sans-serif);
+  overflow-wrap: anywhere;
 }
 
-.chat-notice-error {
-  background: color-mix(in srgb, var(--color-danger) 10%, var(--color-canvas));
-  box-shadow:
-    24px 0 0 color-mix(in srgb, var(--color-danger) 10%, var(--color-canvas)),
-    -24px 0 0 color-mix(in srgb, var(--color-danger) 10%, var(--color-canvas));
-  color: var(--color-danger);
+.chat-notice:has(> .arco-btn) {
+  grid-template-columns: var(--block-icon-width, 16px) minmax(0, 1fr) auto;
 }
 
-/* 同一条提示从失败里恢复（重试成功）：整条转绿，次数与错误原因留在正文里。
-   底色与 error 同一条带子，只是换了语义色——它在会话里的位置与分量不变。 */
-.chat-notice-success {
-  background: color-mix(in srgb, var(--color-success) 10%, var(--color-canvas));
-  box-shadow:
-    24px 0 0 color-mix(in srgb, var(--color-success) 10%, var(--color-canvas)),
-    -24px 0 0 color-mix(in srgb, var(--color-success) 10%, var(--color-canvas));
-  color: var(--color-success);
+.chat-notice-icon {
+  margin-top: 2px;
+  color: var(--notice-accent);
 }
 
-.chat-notice-success .chat-notice-title {
-  color: var(--color-success);
+@media (prefers-reduced-motion: no-preference) {
+  .chat-notice[data-tone='running'] > .chat-notice-icon {
+    animation: chat-composer-image-paste-spin 1.4s linear infinite;
+  }
 }
 
-.chat-notice-compact {
-  background: var(--color-panel);
-  box-shadow:
-    24px 0 0 var(--color-panel),
-    -24px 0 0 var(--color-panel);
-  color: var(--color-fg);
-}
-
-/* 压缩块：会话里只留一行（压了多少、保留了什么），摘要正文按需展开。
-   它按用户消息那一行来排：同一条高亮带（--chat-user）、同样的上下内边距、
-   同样的 4px 左右延伸、同样的 marker 列与右侧留白。行首的 ▸ 占 marker 列，
-   所以「已压缩上下文」与你说的话从同一个 x 起排。 */
-.chat-compact-block {
-  display: grid;
-  grid-template-columns: var(--chat-row-marker-width) minmax(0, 1fr);
-  margin-top: 20px;
-  /* 右侧留白与 .chat-message 的第三列（悬停操作）同宽，两种行的文字右边界
-     因此落在同一处；这块本身没有悬停操作，只借用宽度。 */
-  padding: 5px 48px 5px 0;
-  background: var(--chat-user);
-  box-shadow:
-    4px 0 0 var(--chat-user),
-    -4px 0 0 var(--chat-user);
-  color: var(--color-fg-max);
-  font-size: 11.5px;
-}
-
-.chat-compact-block:first-child {
-  margin-top: 10px;
-}
-
-.chat-compact-head {
-  /* 整行可点，内部仍按 marker 列 + 标题 + 摘要三列排，标题落在正文列起点。 */
-  display: grid;
-  grid-column: 1 / -1;
-  grid-template-columns: var(--chat-row-marker-width) max-content minmax(0, 1fr);
-  align-items: baseline;
-  width: 100%;
-  margin: 0;
-  padding: 3px 0;
-  border: 0;
-  background: transparent;
-  /* 摘要那半句按用户消息的亮度降两档：标题与正文跟用户消息同为 --color-fg-max，
-     元信息弱一档才不会抢标题。 */
-  color: color-mix(in srgb, var(--color-fg-max) 66%, transparent);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.chat-compact-head:hover {
-  color: var(--color-fg-max);
-}
-
-.chat-compact-caret {
-  color: color-mix(in srgb, var(--color-fg-max) 40%, transparent);
-}
-
-.chat-compact-title {
-  color: var(--color-fg-max);
-  font-weight: 600;
-}
-
-.chat-compact-meta {
-  /* 标题与摘要之间 6px 由摘要自己让开，marker 列因此仍是 18px 整。 */
-  padding-left: 6px;
+.chat-notice-body {
   min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.chat-compact-body {
-  grid-column: 2;
-  margin: 2px 0 6px;
-  padding: 4px 8px 4px 10px;
-  /* --color-line 在高亮带上几乎不可见（暗色两者只差 5 级），改用前景混合，
-     明暗主题都能立住这条竖线。 */
-  border-left: 1px solid color-mix(in srgb, var(--color-fg-max) 20%, transparent);
-  max-height: 40vh;
-  overflow: auto;
 }
 
 .chat-notice-title {
-  display: block;
-  margin-bottom: 8px;
-  color: var(--color-warn);
-  font-weight: 600;
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  color: var(--color-fg-strong);
+}
+
+.chat-notice-title:not(:last-child) {
+  margin-bottom: 2px;
+}
+
+.chat-notice-title strong,
+.chat-notice-summary {
+  font-weight: 550;
+}
+
+.chat-notice-status {
+  color: var(--color-fg-muted);
+  font-size: max(12px, var(--chat-text-size, 13px) - 1px);
 }
 
 .chat-notice-summary,
@@ -1378,99 +1304,37 @@ html[data-appearance='light'] .chat-modal-arco-wrap {
   display: block;
 }
 
-.chat-notice-summary {
-  font-weight: 600;
-}
-
 .chat-notice-text {
   white-space: pre-wrap;
 }
 
-.chat-digest-notice {
-  --color-bg-2: var(--color-accent-subtle);
-  --color-fill-1: var(--color-canvas);
-  min-width: 0;
-  margin-top: 12px;
-  font-family: var(--chat-font);
-  font-size: var(--chat-text-size);
+.chat-notice-text code {
+  color: var(--color-fg);
+  font-family: var(--font-mono);
+}
+
+.chat-brief-toggle.arco-btn {
+  height: 24px;
+  margin: 4px 0 0 -4px;
+  padding: 0 4px;
+  gap: 4px;
+  border: 0;
+  color: var(--color-fg-muted);
+  font: 12px/20px var(--reading-font, system-ui, sans-serif);
+}
+
+.chat-brief-toggle[aria-expanded='true'] > svg {
+  rotate: 90deg;
+}
+
+.chat-brief-details {
+  margin-top: 5px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: var(--color-line-soft);
+  color: var(--color-fg);
   line-height: 1.65;
-}
-
-.chat-digest-notice .collapsible-card,
-.chat-digest-notice .arco-collapse-item-header {
-  font-size: inherit;
-  line-height: inherit;
-}
-
-.chat-digest-notice .arco-collapse-item-header,
-.chat-digest-notice .arco-collapse-item-content,
-.chat-digest-notice .arco-collapse-item-content-box {
-  padding: 0;
-}
-
-.chat-digest-notice .arco-collapse-item-header-title {
-  min-width: 0;
-  width: 100%;
-  margin: 0;
-}
-
-.chat-digest-notice .collapsible-summary {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 8px 13px;
-}
-
-.chat-digest-notice .table-panel-title {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.chat-digest-notice .table-panel-title strong {
-  font-weight: 500;
-}
-
-.chat-digest-notice .collapsible-trailing {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 10px;
-}
-
-.chat-digest-notice .collapsible-chevron {
-  flex: none;
-  color: var(--color-fg-dim);
-  transition: transform 140ms ease;
-}
-
-.chat-digest-notice .arco-collapse-item-active .collapsible-chevron {
-  transform: rotate(90deg);
-}
-
-.chat-digest-meta {
-  color: var(--color-fg-dim);
-  font-size: calc(var(--chat-text-size) - 2px);
-  font-weight: 400;
-  white-space: nowrap;
-}
-
-.chat-digest-meta.is-running {
-  color: var(--color-accent);
-}
-
-.chat-digest-pending {
-  margin: 0;
-  color: var(--color-fg-dim);
-}
-
-.chat-digest-notice .collapsible-body {
-  padding: 8px 13px;
-}
-
-.chat-digest-notice .chat-markdown {
-  font-size: var(--chat-text-size);
-  line-height: 1.65;
+  white-space: pre-wrap;
 }
 
 .chat-digest-notice .chat-markdown ul {
@@ -1503,16 +1367,6 @@ html[data-appearance='light'] .chat-modal-arco-wrap {
 .chat-digest-notice .chat-markdown code:not(pre code) {
   overflow-wrap: anywhere;
   white-space: normal;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .chat-digest-notice .collapsible-chevron {
-    transition: none;
-  }
-}
-
-.chat-notice-error .chat-notice-title {
-  color: var(--color-danger);
 }
 
 .chat-markdown {
@@ -2230,69 +2084,6 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
 ::highlight(chat-find-current) {
   background-color: rgb(245 223 128 / 82%);
   color: #241f10;
-}
-
-.chat-command-result {
-  display: grid;
-  grid-template-columns: var(--chat-row-marker-width) minmax(0, 1fr) auto;
-  gap: 0;
-  margin: 10px 0 0;
-  padding: 5px 0;
-  border-left: 0;
-  background: color-mix(in srgb, var(--color-warn) 10%, var(--color-canvas));
-  box-shadow:
-    24px 0 0 color-mix(in srgb, var(--color-warn) 10%, var(--color-canvas)),
-    -24px 0 0 color-mix(in srgb, var(--color-warn) 10%, var(--color-canvas));
-  color: var(--color-warn);
-  font-family: var(--chat-font);
-  font-size: 11.5px;
-}
-
-.chat-command-error {
-  background: color-mix(in srgb, var(--color-danger) 10%, var(--color-canvas));
-  box-shadow:
-    24px 0 0 color-mix(in srgb, var(--color-danger) 10%, var(--color-canvas)),
-    -24px 0 0 color-mix(in srgb, var(--color-danger) 10%, var(--color-canvas));
-  color: var(--color-danger);
-}
-
-.chat-command-marker {
-  color: inherit;
-  user-select: none;
-}
-
-.chat-command-result-body {
-  min-width: 0;
-}
-
-.chat-command-result-title {
-  color: inherit;
-  font-weight: 600;
-}
-
-.chat-command-result pre {
-  margin: 5px 0 0;
-  overflow-x: auto;
-  color: var(--color-fg);
-  font: inherit;
-  line-height: 1.55;
-  white-space: pre-wrap;
-}
-
-.chat-command-result > button:not(.arco-btn) {
-  display: flex;
-  height: 24px;
-  align-items: center;
-  gap: 4px;
-  border-radius: 3px;
-  padding: 0 6px;
-  color: color-mix(in srgb, var(--color-fg-max) 38%, transparent);
-  font-size: 9.5px;
-}
-
-.chat-command-result > button:not(.arco-btn):hover {
-  background: color-mix(in srgb, var(--color-fg-max) 6%, transparent);
-  color: color-mix(in srgb, var(--color-fg-max) 70%, transparent);
 }
 
 .chat-bottom-dock {
@@ -7503,12 +7294,6 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
    淡入 + 抬 4px 比"凭空多出一块"容易跟上。 */
 .chat-digest-notice {
   animation: motion-rise-in var(--motion-base) var(--ease-soft) backwards;
-}
-
-/* 摘要生成中复用轻量呼吸，只改变透明度；折叠后标题仍有运行反馈。 */
-.chat-digest-meta.is-running,
-.chat-digest-pending {
-  animation: chat-dot-breathe var(--motion-breathe) ease-in-out infinite;
 }
 
 /* 按压反馈。只给非整行的 arco 按钮加缩放：整行按钮（`mica-arco-row`）缩一下会让

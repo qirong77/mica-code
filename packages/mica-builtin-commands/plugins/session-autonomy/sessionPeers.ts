@@ -56,8 +56,20 @@ function safeProcessCwd(): string | undefined {
 export function readPeerSnapshot(deps: SessionPeerDeps): PeerSnapshot {
   const currentSessionId = deps.services.getCurrentAgentSessionId?.() ?? '';
   const currentPid = deps.selfPid ?? process.pid;
-  const running = (deps.listLocalPresence ?? listLocalSessionPresence)();
-  const stale = (deps.listTurnLeases ?? listSessionTurnLeases)().filter((lease) => !lease.alive);
+  const leases = (deps.listTurnLeases ?? listSessionTurnLeases)();
+  // 在场记录是登记那一刻的快照：标题在那之后才自动生成（或登记方还是旧版本）时记录里没有标题。
+  // 本地租约行上带着会话库里已保存的标题，读的时候顺手补齐，不为此多查一次库/不查云端。
+  const leaseTitle = new Map<string, string>();
+  for (const lease of leases) {
+    const title = lease.title?.trim();
+    if (title) leaseTitle.set(lease.sessionId, title);
+  }
+  const running = (deps.listLocalPresence ?? listLocalSessionPresence)().map((peer) => {
+    if (peer.title?.trim()) return peer;
+    const title = leaseTitle.get(peer.sessionId);
+    return title ? { ...peer, title } : peer;
+  });
+  const stale = leases.filter((lease) => !lease.alive);
   const isSelf = (peer: LocalPeer): boolean =>
     peer.pid === currentPid || (Boolean(currentSessionId) && peer.sessionId === currentSessionId);
   const self = running.find(isSelf);

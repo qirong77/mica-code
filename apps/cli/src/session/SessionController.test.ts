@@ -5,6 +5,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { flushConfigWrites, reloadConfig } from '@packages/mica-config/index.js';
 import { seedLocalSettings } from '@packages/mica-config/settingsTestFixture.js';
 import type { PersistedSession, SessionStoreLike } from '@packages/mica-session/index.js';
+import { listLocalSessionPresence } from '@packages/mica-session/index.js';
 import type { MicaUiConversationMessage } from '@packages/mica-ui/index.js';
 import type { AgentRuntimeEvents, AgentRuntimeSnapshot } from '../agent/AgentRuntime.js';
 import type { SessionAgentAdapter } from './SessionController.js';
@@ -98,6 +99,26 @@ async function sessionController(store: Pick<SessionStoreLike, 'load' | 'save'> 
 }
 
 describe('SessionController', () => {
+  it('registers the saved session title in local presence without a title override', async () => {
+    // 标题只存在已保存的会话里（没有手动改名覆盖）时，在场记录也要带上标题，
+    // 否则别的会话看 session_peers 只能看到一串 id。
+    const session = persistedSession('sess-presence-title', { title: '保存下来的标题' });
+    const controller = await sessionController({
+      load: (id) => (id === session.id ? session : null),
+      save: vi.fn(),
+    });
+    expect(controller.resumeLoaded(session).ok).toBe(true);
+
+    const lease = await controller.acquireRuntimeLease();
+    expect(lease).not.toBeNull();
+    try {
+      const presence = listLocalSessionPresence({ directory: join(tempHome, 'live', 'peers') });
+      expect(presence.find((entry) => entry.sessionId === session.id)?.title).toBe('保存下来的标题');
+    } finally {
+      await controller.releaseRuntimeLease(lease);
+    }
+  });
+
   it('clears skill gates only when resuming a different session on the same agent', async () => {
     const { SessionController } = await import('./SessionController.js');
     const clearLoadedSkills = vi.fn();
@@ -1927,6 +1948,7 @@ describe('SessionController', () => {
         {
           role: 'notice' as const,
           content: 'saved compact',
+          title: '压缩完成',
           variant: 'compact' as const,
           command: '/compact',
           status: 'info' as const,

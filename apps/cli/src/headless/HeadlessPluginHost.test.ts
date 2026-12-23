@@ -243,11 +243,15 @@ describe('HeadlessPluginHost (headless === TUI plugin surface)', () => {
     commandHost.services.showNotice('session_compact: 完成', 'sess-headless', {
       variant: 'compact',
       command: 'session_compact',
+      title: '会话压缩',
       status: 'success',
     });
     const lastCall = saveSpy.mock.calls.at(-1) as unknown[] | undefined;
-    const saved = lastCall?.[0] as unknown as { conversationMessages?: Array<{ role: string; content: string }> };
+    const saved = lastCall?.[0] as unknown as {
+      conversationMessages?: Array<{ role: string; content: string; title?: string }>;
+    };
     expect(saved.conversationMessages?.some((message) => message.role === 'notice')).toBe(true);
+    expect(saved.conversationMessages?.find((message) => message.role === 'notice')?.title).toBe('会话压缩');
     expect(host.getConversationMessages()?.some((message) => message.role === 'notice')).toBe(true);
     await host.dispose();
   });
@@ -293,7 +297,12 @@ describe('HeadlessPluginHost (headless === TUI plugin surface)', () => {
         join(pluginDir, 'index.mjs'),
         `export default function setup(ctx) {
           ctx.hooks.on('runtime:start', () => {
-            ctx.ui.notice('迟到的摘要', { variant: 'digest', command: 'reply-digest:input-1', status: 'info' });
+            ctx.ui.notice('迟到的摘要', {
+              variant: 'digest',
+              title: '回复摘要',
+              command: 'reply-digest:input-1',
+              status: 'info',
+            });
           }, { pluginId: ctx.pluginId });
         }`,
       );
@@ -322,13 +331,15 @@ describe('HeadlessPluginHost (headless === TUI plugin surface)', () => {
       await waitFor(() => saveSpy.mock.calls.length > 0);
       const lastCall = saveSpy.mock.calls.at(-1) as unknown[] | undefined;
       const saved = lastCall?.[0] as
-        | { conversationMessages?: Array<{ role: string; content?: string }> }
+        | { conversationMessages?: Array<{ role: string; content?: string; title?: string }> }
         | undefined;
       expect(saved?.conversationMessages?.map((message) => message.content)).toEqual(
         expect.arrayContaining(['已有提示', '迟到的摘要']),
       );
       expect(runIdleWrite).toHaveBeenCalled();
-      expect(pushed).toContainEqual(expect.objectContaining({ role: 'notice', content: '迟到的摘要' }));
+      expect(pushed).toContainEqual(
+        expect.objectContaining({ role: 'notice', content: '迟到的摘要', title: '回复摘要' }),
+      );
       await host.dispose();
     } finally {
       vi.unstubAllEnvs();

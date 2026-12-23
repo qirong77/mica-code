@@ -34,6 +34,8 @@
   container: chat-pane / size;
   --session-column: 950px;
   --session-gutter: 24px;
+  /* 与助手消息行首 9px 圆点的中心对齐。 */
+  --chat-marker-x: 4.5px;
   --chat-control-height: 22px;
   --reading-font: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
 }
@@ -1215,8 +1217,15 @@ html[data-appearance='light']
 }
 
 @container chat-pane (max-width: 580px) {
-  .main-chat :is(.chat-transcript, .chat-bottom-dock) {
+  .main-chat :is(.chat-transcript-pane, .chat-bottom-dock) {
     --session-gutter: 12px;
+  }
+  /* 窄窗只给右侧滚动条留位，正文仍从左边距起排。 */
+  .main-chat .chat-scroll {
+    scrollbar-gutter: auto;
+  }
+  .main-chat .chat-transcript {
+    margin-inline-start: var(--session-gutter);
   }
   .main-chat .chat-workspace-toolbar {
     gap: 2px;
@@ -1269,47 +1278,30 @@ html[data-appearance='light']
   }
 }
 
-/* Chat rows use the same reading measure. Plugin panels keep their own typography. */
-.main-chat .chat-transcript > :is(.chat-notice, .chat-command-result) {
-  align-items: start;
-  gap: 8px;
-  padding: 5px 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
-  color: var(--color-fg-muted);
-  font: var(--chat-text-size)/1.55 var(--reading-font);
-  overflow-wrap: anywhere;
+/* 对话流的状态行、思考和任务区只画一条左线。正文与图标起点共用助手消息的标记列。 */
+.main-chat .chat-transcript > .chat-block {
+  --block-icon-width: 16px;
+  --block-gap: 7px;
+  --block-indent: calc(var(--block-icon-width) + var(--block-gap));
+  position: relative;
+  padding-left: var(--chat-row-marker-width);
 }
 
-/* 还没换成 `.chat-block`（SessionBlock）的旧行拿默认语义色；换成块之后颜色由
-   `data-tone` 决定（app.css 的 `.chat-block[data-tone]`），所以这里必须排除它们，
-   否则这条更高特异性的默认值会把「进行中」也压成 info 蓝。 */
-.main-chat .chat-transcript > :is(.chat-notice, .chat-command-result):not(.chat-block) {
-  --notice-accent: var(--color-info);
+.main-chat .chat-transcript > .chat-block::before,
+.main-chat .chat-thinking-main::before,
+.main-chat .chat-status-dock::before {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  left: calc(var(--chat-marker-x) - 1px);
+  width: 2px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--notice-accent) 50%, var(--color-line-soft));
+  pointer-events: none;
 }
 
-.main-chat .chat-notice-text code {
-  color: var(--color-fg);
-  font-family: var(--font-mono);
-}
-
-.main-chat .chat-transcript > :is([data-tone='error'], .chat-command-error) {
-  --notice-accent: var(--color-danger);
-}
-
-.main-chat .chat-transcript > [data-tone='warning'] {
-  --notice-accent: var(--color-warn);
-}
-
-.main-chat .chat-transcript > [data-tone='success'] {
-  --notice-accent: var(--color-success);
-}
-
-.main-chat .chat-notice-icon {
-  margin-top: 2px;
-  color: var(--notice-accent);
+.main-chat .chat-transcript > .chat-block::before {
+  inset-block: 3px;
 }
 
 .main-chat .chat-retry-result {
@@ -1322,8 +1314,11 @@ html[data-appearance='light']
   display: flex;
   width: fit-content;
   align-items: center;
-  gap: 6px;
+  gap: var(--block-gap);
   min-height: 22px;
+}
+
+.main-chat .chat-retry-result summary {
   cursor: pointer;
 }
 
@@ -1350,28 +1345,13 @@ html[data-appearance='light']
 }
 
 .main-chat .chat-retry-result .chat-notice-text {
-  margin: 4px 0 0 21px;
+  margin: 4px 0 0 var(--block-indent);
+  color: var(--color-fg-muted);
   overflow-wrap: anywhere;
 }
 
-.main-chat .chat-notice-title {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-bottom: 2px;
-  color: var(--color-fg-strong);
-}
-
-.main-chat .chat-notice-status {
-  color: var(--color-fg-muted);
-  font-weight: 400;
-}
-
 .main-chat .chat-transcript > .chat-command-brief {
-  gap: 4px;
-  padding-block: 10px 6px;
-  border-top: 1px solid var(--color-line-soft);
+  padding-block: 6px;
 }
 
 .chat-command-brief .chat-brief-heading {
@@ -1408,79 +1388,232 @@ html[data-appearance='light']
   line-height: 1.65;
 }
 
-.chat-brief-toggle.arco-btn {
-  height: 24px;
-  margin: 4px 0 0 -4px;
-  padding: 0 4px;
-  gap: 4px;
-  border: 0;
+/* 摘要和压缩记录共用正文的字族与比较轻的标题字号。 */
+.chat-digest-notice,
+.chat-compact-block {
+  min-width: 0;
+  margin-block: 6px;
+  font: max(12px, var(--chat-text-size) - 1px)/1.55 var(--reading-font);
   color: var(--color-fg-muted);
-  font: 12px/20px var(--reading-font);
 }
 
-.chat-brief-toggle[aria-expanded='true'] > svg {
+.chat-digest-notice .arco-collapse-item-header:focus-visible,
+.chat-compact-head:focus-visible {
+  outline: 1px solid var(--color-accent);
+  outline-offset: -1px;
+}
+
+.chat-digest-notice .chat-markdown,
+.chat-compact-body .chat-markdown {
+  font: var(--chat-text-size)/1.65 var(--reading-font);
+}
+
+/* 摘要只有在有内容时才有折叠控件。标题、状态行与正文共用图标列。 */
+.chat-digest-notice {
+  --color-bg-2: transparent;
+  --color-fill-1: transparent;
+}
+
+.chat-digest-notice .collapsible-card,
+.chat-digest-notice .arco-collapse-item,
+.chat-digest-notice .arco-collapse-item-header {
+  border: 0;
+  background: transparent;
+  font: inherit;
+}
+
+.chat-digest-notice :is(
+    .arco-collapse-item-header,
+    .arco-collapse-item-content,
+    .arco-collapse-item-content-box
+  ) {
+  padding: 0;
+}
+
+.chat-digest-notice .arco-collapse-item-header-title {
+  min-width: 0;
+  width: 100%;
+  margin: 0;
+}
+
+.chat-digest-notice .collapsible-summary,
+.chat-compact-head {
+  align-items: center;
+  min-height: 32px;
+  gap: 10px;
+  padding: 5px 6px 5px 0;
+  border-radius: 5px;
+  transition: background-color var(--motion-fast) var(--ease-soft);
+}
+
+.chat-digest-notice .collapsible-summary {
+  display: flex;
+}
+
+.chat-digest-pending {
+  min-height: 32px;
+  font-size: var(--chat-text-size);
+}
+
+.chat-digest-pending,
+.chat-digest-notice .table-panel-title strong,
+.chat-compact-title {
+  display: flex;
+  align-items: center;
+  gap: var(--block-gap);
+}
+
+.chat-digest-notice .table-panel-title strong,
+.chat-compact-title {
+  color: var(--color-fg-strong);
+  font-size: var(--chat-text-size);
+  font-weight: 500;
+}
+
+.chat-digest-notice .table-panel-title svg,
+.chat-digest-pending svg,
+.chat-compact-title svg,
+.chat-digest-notice[data-tone='warning'] .chat-digest-meta {
+  color: var(--notice-accent);
+  flex: none;
+}
+
+.chat-digest-notice .collapsible-trailing {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  color: var(--color-fg-muted);
+  font-weight: 400;
+}
+
+.chat-digest-notice .collapsible-chevron {
+  transition: transform var(--motion-base) var(--ease-soft);
+}
+
+.chat-digest-notice .arco-collapse-item-active .collapsible-chevron {
+  transform: rotate(90deg);
+}
+
+.chat-digest-notice .collapsible-body {
+  padding: 0 6px 6px var(--block-indent);
+}
+
+.chat-digest-notice[data-tone='warning'] .chat-markdown {
+  font-size: max(12px, var(--chat-text-size) - 1px);
+  color: var(--color-fg-muted);
+}
+
+.main-chat .chat-digest-notice .chat-digest-more {
+  display: flex;
+  margin: 4px 0 -2px -4px;
+}
+
+.chat-digest-more .arco-btn {
+  gap: 3px;
+  height: 24px;
+  padding-inline: 4px;
+  font: 12px/1.5 var(--reading-font);
+  color: var(--color-fg-muted);
+}
+
+.chat-digest-more .arco-btn > svg {
+  margin-left: 0;
+}
+
+.chat-digest-more [aria-expanded='true'] svg {
+  rotate: 180deg;
+}
+
+/* 压缩记录按可用宽度排版，时间和折叠箭头始终留在标题行。 */
+.chat-compact-block {
+  container: checkpoint / inline-size;
+}
+
+.chat-compact-head {
+  display: grid;
+  grid-template-columns: auto 1fr auto auto;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+}
+
+.chat-compact-head time {
+  grid-column: 3;
+}
+
+.chat-compact-caret {
+  grid-column: 4;
+}
+
+.chat-compact-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  overflow-wrap: anywhere;
+}
+
+.chat-compact-range {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.chat-compact-range svg {
+  color: var(--color-fg-dim);
+}
+
+.chat-compact-meta b {
+  color: var(--color-fg);
+  font-weight: 500;
+}
+
+.chat-compact-head[aria-expanded='true'] .chat-compact-caret {
   rotate: 90deg;
 }
 
-.chat-brief-details {
-  display: grid;
-  gap: 10px;
-  margin-top: 5px;
-  padding: 10px 14px;
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--color-panel) 72%, var(--color-canvas));
-  font-size: max(13px, var(--chat-text-size) - 1px);
-  line-height: 1.75;
+.chat-compact-body {
+  margin: 2px 0 6px var(--block-indent);
+  padding-right: 10px;
+  max-height: 40dvh;
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-line) transparent;
 }
 
-.main-chat .chat-transcript > .chat-digest-notice {
-  --color-bg-2: transparent;
-  --color-fill-1: transparent;
-  margin: 12px 0 4px;
-  border-block-start: 1px solid var(--color-line);
-  font-family: var(--reading-font);
+@media (hover: hover) {
+  .chat-digest-notice .collapsible-summary:hover,
+  button.chat-compact-head:hover {
+    background: var(--color-line-soft);
+    cursor: pointer;
+  }
 }
 
-.main-chat .chat-digest-notice :is(.collapsible-card, .arco-collapse-item, .arco-collapse-item-header) {
-  border: 0;
-  background: transparent;
-}
+@container checkpoint (width < 38em) {
+  .chat-compact-head {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: 3px 6px;
+  }
 
-.main-chat .chat-digest-notice .collapsible-summary {
-  position: relative;
-  justify-content: flex-start;
-  gap: 10px;
-  padding: 8px 0 8px 20px;
-}
+  .chat-compact-head time {
+    grid-column: 2;
+  }
 
-.main-chat .chat-digest-notice .collapsible-chevron {
-  position: absolute;
-  left: 0;
-  top: calc(50% - 7.5px);
-}
+  .chat-compact-caret {
+    grid-column: 3;
+  }
 
-.main-chat .chat-digest-notice .table-panel-title strong {
-  font-weight: 600;
-}
-
-.main-chat .chat-digest-notice .collapsible-body {
-  padding: 0 0 8px;
-}
-
-.main-chat .chat-digest-notice:is([data-status='warning'], [data-status='error']) .chat-digest-meta {
-  color: var(--color-warn);
-}
-
-.main-chat .chat-transcript > .chat-digest-notice .chat-markdown {
-  font-family: var(--reading-font);
-}
-
-/* 「展开全文 / 收起」整行居中：摘要正文是块级 Markdown，按钮只能另起一行，靠左挂着
-   右边会拖出一整条空白（看起来像漏画了什么）。展开与收起同一个位置，按钮不挪地方。 */
-.main-chat .chat-digest-notice .chat-digest-more {
-  display: flex;
-  justify-content: center;
-  margin: 4px 0 0;
+  .chat-compact-meta {
+    grid-row: 2;
+    grid-column: 1 / -1;
+    padding-left: var(--block-indent);
+  }
 }
 
 .main-chat .chat-queue-dock {
@@ -1616,20 +1749,8 @@ html[data-appearance='light']
   font: 12px var(--reading-font);
 }
 
-.main-chat .chat-transcript > .chat-compact-block {
-  border-radius: 8px;
-  padding-inline: 10px;
-  box-shadow: none;
-}
-
 .main-chat .composer-input-tools > * {
   max-width: 100%;
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .main-chat [data-tone='running'] > .chat-notice-icon {
-    animation: chat-composer-image-paste-spin 1.4s linear infinite;
-  }
 }
 
 /* --------------------------------------------------------- 回合日志（思考区）
@@ -2179,10 +2300,8 @@ html[data-appearance='light']
  * 最新一轮展开，旧轮次默认收起。
  * ------------------------------------------------------------------------- */
 .main-chat .chat-transcript > .chat-thinking {
-  /* 节点（也就是轨道）圆心到块左缘的距离：助手行那枚 9px 的 `●` 写在 18px 标记列
-     的首端，字形圆心落在 4.5px 处，这里照抄同一个数。 */
   --chat-thinking-node: 8px;
-  --chat-thinking-node-x: 4.5px;
+  --notice-accent: var(--color-info);
   position: relative;
   /* 左右都不再额外缩进：块左缘就是正文列左缘，标记列留给轨道与节点。 */
   margin: 5px 0 0;
@@ -2195,18 +2314,6 @@ html[data-appearance='light']
   position: relative;
   min-width: 0;
   padding-left: var(--chat-row-marker-width);
-}
-
-/* 思考轨：2px 实色浅线，无渐变、无发光。 */
-.main-chat .chat-thinking-main::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: calc(var(--chat-thinking-node-x) - 1px);
-  width: 2px;
-  border-radius: 2px;
-  background: color-mix(in srgb, var(--color-info) 26%, var(--color-line-soft));
 }
 
 .main-chat .chat-thinking-head {
@@ -2372,7 +2479,7 @@ html[data-appearance='light']
   content: '';
   position: absolute;
   top: 6px;
-  left: calc(var(--chat-thinking-node-x) - var(--chat-thinking-node) / 2 - var(--chat-row-marker-width));
+  left: calc(var(--chat-marker-x) - var(--chat-thinking-node) / 2 - var(--chat-row-marker-width));
   width: var(--chat-thinking-node);
   height: var(--chat-thinking-node);
   border-radius: 50%;
@@ -2405,11 +2512,6 @@ html[data-appearance='light'] .main-chat .chat-thinking[data-collapsed] {
 .main-chat .chat-thinking[data-collapsed] .chat-thinking-main {
   /* 收起态只剩一行摘要：仍按标记列缩进，圆点与标题和展开态落在同一条竖线上。 */
   padding: 0 6px 0 var(--chat-row-marker-width);
-}
-
-/* 收起态只剩一行摘要：轨道不画，免得在正文里留一条孤立的竖线。 */
-.main-chat .chat-thinking[data-collapsed] .chat-thinking-main::before {
-  display: none;
 }
 
 .main-chat .chat-thinking[data-collapsed]:hover {
@@ -2447,9 +2549,7 @@ html[data-appearance='light'] .main-chat .chat-thinking[data-collapsed] {
  * 底栏：只有计划 / 后台任务 / 等待，贴着输入框固定。
  * ------------------------------------------------------------------------- */
 .main-chat .chat-status-dock {
-  /* 轨道基线与思考块同一条竖线：思考块（`.chat-transcript > .chat-thinking`）的
-     `--chat-thinking-node-x: 4.5px` 是节点圆心到正文列左缘的距离，这里沿用同一个数。 */
-  --chat-thinking-node-x: 4.5px;
+  --notice-accent: var(--color-success);
   position: relative;
   flex: 0 0 auto;
   min-width: 0;
@@ -2457,20 +2557,6 @@ html[data-appearance='light'] .main-chat .chat-thinking[data-collapsed] {
      行内容缩进一个标记列（`--chat-row-marker-width`），与思考块正文同一条竖线。 */
   margin: 2px 12px 7px 0;
   padding-left: var(--chat-row-marker-width);
-}
-
-/* 计划轨：和思考轨同一条纵向基线的 2px 淡绿实线，无渐变、无发光。 */
-.main-chat .chat-status-dock::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  /* 与思考轨同一个公式：圆心 - 1px（2px 轨的一半）。行首没有标记列要减，
-     因为这条轨挂在未缩进的停靠区本身。 */
-  left: calc(var(--chat-thinking-node-x) - 1px);
-  width: 2px;
-  border-radius: 2px;
-  background: color-mix(in srgb, var(--color-success) 26%, var(--color-line-soft));
 }
 
 /* 停靠区的行不再自带底色和列内边距：计划行的文字位置由轨道 + 内缩决定。 */
@@ -3013,43 +3099,4 @@ html[data-appearance='light'] .main-chat .chat-thinking[data-collapsed] {
   .main-chat .chat-plan-progress {
     width: 48px;
   }
-
-  .main-chat .chat-transcript > .chat-thinking,
-  .main-chat .chat-status-dock {
-    margin-inline: 6px;
-  }
-}
-
-/* ---------------------------------------------------------------------------
- * 状态块的那根线（`.chat-block`，组件见 SessionBlock.jsx）。
- *
- * 和思考轨同一套画法：2px、圆头、贴着块的左缘，颜色是语义色掺进 `--color-line-soft`
- * 的浅调——它要在长对话里读得出「这是一块状态」，又不该比正文更抢眼。不套整块描边、
- * 不用底色、不做渐变。
- *
- * 只给**一行的状态回执**：通知、命令回执、重试结果。不给长回复摘要与压缩检查点
- * （它们是带分隔线/色带的整段，再叠一根线就多出一条边）、Ask 卡（识别色和卡片本身
- * 已经说清楚了）、排队行（它是待发送消息，不是状态回执）。
- * ------------------------------------------------------------------------- */
-.main-chat .chat-transcript > :is(.chat-block:not(.chat-compact-block, .chat-digest-notice)) {
-  position: relative;
-  padding-left: 12px;
-}
-
-.main-chat .chat-transcript > :is(.chat-block:not(.chat-compact-block, .chat-digest-notice))::before {
-  content: '';
-  position: absolute;
-  top: 3px;
-  bottom: 3px;
-  /* 和思考轨落在同一条竖线上（`.chat-thinking-main::before` 的 4.5px 圆心）：
-     否则对话流里会出现第二条轴线，块越多越花。 */
-  left: 3.5px;
-  width: 2px;
-  border-radius: 2px;
-  background: color-mix(in srgb, var(--notice-accent) 34%, var(--color-line-soft));
-}
-
-/* 重试结果是 details/summary，行高比通知紧，线跟着收一点。 */
-.main-chat .chat-transcript > .chat-block.chat-retry-result {
-  padding-left: 12px;
 }

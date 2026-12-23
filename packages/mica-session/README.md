@@ -12,6 +12,7 @@
 - 云端 `CloudSessionStore.flushCompaction(id, mode)` 在现有租约下等待已暂存的压缩结果提交，`mode` 为 `clear`、`strong`、`model`。普通保存和压缩共同维护同一份消息摘要，若会话版本或用量条数改变，下一次取租会重新加载。`CloudSessionClient.list(5000)` 自动使用连接内目录增量，返回给调用者的仍是合并后的列表页。
 
 - 压缩后的 `displayUsage` 记录估算值、覆盖的消息数与最近回执 ID，重读和继续会话时可复用这一边界。
+- 界面通知（`role: 'notice'`）的可选纯文本 `title` 与 `command`、`status` 一同保存在消息元数据中，不进入模型消息。
 
 - 创建会话 store：`micaSession.createStore()`。
 - 创建会话 ID：`micaSession.createId()`。

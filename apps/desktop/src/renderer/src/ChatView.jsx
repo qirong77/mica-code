@@ -18,12 +18,11 @@ import {
 import { createPortal } from 'react-dom'
 import {
   IconAdjustments,
-  IconAlertCircle,
-  IconAlertTriangle,
   IconCircle,
   IconCircleCheck,
   IconCircleDot,
   IconLayersSubtract,
+  IconArrowRight,
   IconArrowUp,
   IconCheck,
   IconChevronDown,
@@ -35,7 +34,6 @@ import {
   IconGitFork,
   IconInfoCircle,
   IconLoader2,
-  IconClock,
   IconPaperclip,
   IconPhotoOff,
   IconPlus,
@@ -44,6 +42,7 @@ import {
   IconRefresh,
   IconShare,
   IconSquareFilled,
+  IconStack2,
   IconStopwatch,
   IconTerminal,
   IconTrash,
@@ -173,8 +172,9 @@ const SessionDetailModal = lazyView(
 import { applyTurnTimingEvent, createTurnTimingState, summarizeTurnTiming } from './turn-timing'
 import { CodeView } from './CodeView'
 import { DigestNotice, DigestNoticeContent } from './DigestNotice'
-import { SessionBlock } from './SessionBlock'
-import { restoreChatNotices, upsertChatNotice } from './chat-notices'
+import { SessionBlock, SessionBlockFrame } from './SessionBlock'
+import { SessionNotice } from './SessionNotice'
+import { noticeFromEvent, restoreChatNotices, upsertChatNotice } from './chat-notices'
 import { canCollapseMessage, measureChatCollapse } from './chat-collapse'
 import { ChatTooltip } from './chat-hover-tooltip'
 import {
@@ -2849,24 +2849,24 @@ export function TodoDock({ panel }) {
 
 function CommandRow({ message, onCommandAction }) {
   return (
-    <div className={`chat-command-result chat-command-${message.variant || 'info'}`}>
-      <IconTerminal className="chat-notice-icon" size={16} aria-hidden="true" />
-      <div className="chat-command-result-body">
-        <div className="chat-command-result-title">{message.title}</div>
-        {message.detail && (
-          <pre>
-            <PathText text={message.detail} />
-          </pre>
-        )}
-      </div>
-      {message.action && (
+    <SessionBlock
+      tone={message.variant}
+      title={message.title}
+      icon={IconTerminal}
+      action={message.action && (
         <ArcoAction type="button" onClick={() => onCommandAction?.(message)}>
           {message.action === 'terminal' && <IconTerminal size={12} />}
           {message.actionLabel || '打开'}
           <IconExternalLink size={10} />
         </ArcoAction>
       )}
-    </div>
+    >
+      {message.detail && (
+        <span className="chat-notice-text">
+          <PathText text={message.detail} />
+        </span>
+      )}
+    </SessionBlock>
   )
 }
 
@@ -3446,132 +3446,78 @@ function CompactNoteRow({ message }) {
   const detail = useMemo(() => compactToolDetailLines(message.detail), [message.detail])
   return (
     <ChatTooltip text={detail} label="压缩掉的工具调用">
-      <div className="chat-notice chat-notice-compact chat-block" data-tone="info">
-        <IconLayersSubtract className="chat-notice-icon" size={16} aria-hidden="true" />
-        <div className="chat-notice-body">
-          <span className="chat-notice-text">{message.text}</span>
-        </div>
-      </div>
+      <SessionBlock icon={IconLayersSubtract} iconLabel="上下文压缩">
+        <span className="chat-notice-text">{message.text}</span>
+      </SessionBlock>
     </ChatTooltip>
   )
 }
 
 /**
- * 压缩块：一次模型压缩在会话里只占一行「压了多少、保留了什么」，摘要按需展开。
+ * 用一条状态行展示压缩前的用量和保留的消息，摘要按需展开。
  *
  * 摘要正文本来是给模型看的 checkpoint（含英文小节），不是用户说的话，所以既不给
  * 用户消息的高亮，也不参与「编辑重发」。
  */
 function CompactCheckpointRow({ message, onOpenFile }) {
   const [open, setOpen] = useState(false)
-  const meta = message.compact || {}
-  const headline = compactHeadline(meta)
-  return (
-    <div className={`chat-compact-block chat-block${open ? ' is-open' : ''}`} data-tone="info">
-      <button
-        type="button"
-        className="chat-compact-head"
-        aria-expanded={open}
-        onClick={() => setOpen((value) => !value)}
-      >
-        <span className="chat-compact-caret">{open ? '▾' : '▸'}</span>
-        <span className="chat-compact-title">已压缩上下文</span>
-        {headline && <span className="chat-compact-meta">{headline}</span>}
-      </button>
-      {open && (
-        <div className="chat-compact-body">
-          <Markdown text={message.text || ''} onOpenFile={onOpenFile} />
-        </div>
+  const hasSummary = Boolean(message.text?.trim())
+  const { beforeTokens, keptTokens, keptCount, createdAt } = message.compact || {}
+  const at = createdAt ? new Date(createdAt) : null
+  const hasTokens = beforeTokens > 0 || keptTokens > 0
+  const headline = (
+    <>
+      <span className="chat-compact-title">
+        <IconStack2 size={16} stroke={1.75} aria-hidden="true" />
+        已压缩上下文
+      </span>
+      {(hasTokens || keptCount > 0) && (
+        <span className="chat-compact-meta">
+          {/* keptTokens 只统计保留的消息，未包含新生成的摘要。 */}
+          {hasTokens && (
+            <span className="chat-compact-range" title="消息的估算 token 数，保留量不含新生成的摘要">
+              {beforeTokens > 0 && <span>压缩前 {formatTokens(beforeTokens)}</span>}
+              {beforeTokens > 0 && keptTokens > 0 && <IconArrowRight size={14} aria-hidden="true" />}
+              {keptTokens > 0 && <span>保留 <b>{formatTokens(keptTokens)}</b></span>}
+            </span>
+          )}
+          {keptCount > 0 && <span>{keptTokens > 0 ? '最近' : '保留最近'} {keptCount} 条</span>}
+        </span>
       )}
-    </div>
+      {at && !Number.isNaN(at.getTime()) && (
+        <time dateTime={at.toISOString()}>
+          {at.toLocaleTimeString('zh-CN', { hour12: false, hour: '2-digit', minute: '2-digit' })}
+        </time>
+      )}
+      {hasSummary && (
+        <IconChevronRight
+          className="chat-compact-caret transition-transform"
+          size={15}
+          aria-hidden="true"
+        />
+      )}
+    </>
   )
-}
-
-/** 「1.19M → 131.7K · 保留最近 9 条 · 14:36」；老记录只有边界元数据缺失时只说压缩过。 */
-function compactHeadline(meta) {
-  const parts = []
-  if (meta.beforeTokens) {
-    parts.push(
-      meta.keptTokens
-        ? `${formatTokens(meta.beforeTokens)} → ${formatTokens(meta.keptTokens)}`
-        : formatTokens(meta.beforeTokens)
-    )
-  }
-  if (meta.keptCount) parts.push(`保留最近 ${meta.keptCount} 条`)
-  const at = meta.createdAt ? new Date(meta.createdAt) : null
-  if (at && !Number.isNaN(at.getTime())) {
-    parts.push(
-      at.toLocaleTimeString('zh-CN', { hour12: false, hour: '2-digit', minute: '2-digit' })
-    )
-  }
-  return parts.join(' · ')
-}
-
-const warningNotice = { label: '提醒', tone: 'warning', icon: IconAlertTriangle }
-const noticeStates = {
-  info: { label: '提示', tone: 'info', icon: IconInfoCircle },
-  compact: { label: '上下文压缩', tone: 'info', icon: IconLayersSubtract },
-  running: { label: '进行中', tone: 'running', icon: IconLoader2 },
-  success: { label: '已完成', tone: 'success', icon: IconCircleCheck },
-  warn: warningNotice,
-  warning: warningNotice,
-  error: { label: '出错了', tone: 'error', icon: IconAlertCircle }
-}
-
-// 回执只有纯文本。优先展示显式结论，普通命令取标题后的第一行，其余段落按原顺序保留。
-function CompactCommandBrief({ lines, command, state }) {
-  const [open, setOpen] = useState(false)
-  const Marker = state.icon
-  const [heading, ...body] = lines
-  const title = heading.trim() || command
-  const titleParts = title.split(' · ')
-  const resultLabel = /^(结论|结果|摘要|总结)[:：]/
-  const hasMetrics = body[0]?.length < 100 && body[0].includes(' · ') && !resultLabel.test(body[0])
-  const metrics = hasMetrics ? body.shift().split(' · ').filter((part) => !titleParts.includes(part)) : []
-  const result = body.findIndex((line) => resultLabel.test(line))
-  const lead = result >= 0 ? result : body.findIndex((line) => line.trim())
-  const summary = lead >= 0 ? body.splice(lead, 1)[0] : ''
-  const details = body.join('\n').trim()
-  const hasMore = Boolean(details) || summary.length > 160
-  const showCommand = titleParts[0].replace(/^\//, '').toLowerCase() !== command.replace(/^\//, '').toLowerCase()
   return (
-    <div className="chat-notice chat-notice-compact chat-command-brief chat-block" data-tone={state.tone}>
-      <Marker className="chat-notice-icon" size={16} aria-label={state.label} />
-      <div className="chat-notice-body">
-        <div className="chat-brief-heading" title={command}>
-          <strong>{title}</strong>
-          {showCommand && <span>{command}</span>}
-          {metrics.map((metric, index) => (
-            <span key={index}>{metric}</span>
-          ))}
+    <SessionBlockFrame className="chat-compact-block">
+      {hasSummary ? (
+        <button
+          type="button"
+          className="chat-compact-head"
+          aria-expanded={open}
+          onClick={() => setOpen((value) => !value)}
+        >
+          {headline}
+        </button>
+      ) : (
+        <div className="chat-compact-head">{headline}</div>
+      )}
+      <Collapse open={open && hasSummary}>
+        <div className="chat-compact-body">
+          <Markdown text={message.text} onOpenFile={onOpenFile} />
         </div>
-        {summary && (
-          <div className="chat-brief-summary">
-            <PathText text={!open && summary.length > 160 ? compactLine(summary, 160) : summary} />
-          </div>
-        )}
-        {hasMore && (
-          <ArcoAction
-            type="button"
-            className="chat-brief-toggle mica-arco-row"
-            aria-expanded={open}
-            onClick={() => setOpen(!open)}
-          >
-            <IconChevronRight size={13} className="transition-transform" aria-hidden="true" />
-            <span>{open ? '收起详情' : '查看详情'}</span>
-          </ArcoAction>
-        )}
-        <Collapse open={open && Boolean(details)}>
-          <div className="chat-brief-details">
-            {details.split(/\n\s*\n/).map((paragraph, index) => (
-              <div key={index} className="chat-notice-text">
-                <PathText text={paragraph} />
-              </div>
-            ))}
-          </div>
-        </Collapse>
-      </div>
-    </div>
+      </Collapse>
+    </SessionBlockFrame>
   )
 }
 
@@ -3606,82 +3552,7 @@ export function MessageRowView({
         </DigestNotice>
       )
     }
-    const state = noticeStates[message.status] || noticeStates[message.variant] || noticeStates.info
-    const command = message.command
-    const title = command && command !== '/error' ? command : state.label
-    const noticeText = message.fullText ?? message.text
-    const noticeLines = String(noticeText || '').split('\n')
-    // The host persists pending and exhausted retries with the same error variant.
-    // The first line states the outcome, the following lines carry the provider's diagnostic.
-    if (command === '/retry') {
-      const recovered = state.tone === 'success'
-      const pending = noticeLines[0].startsWith('请求暂时失败')
-      const tone = recovered ? 'success' : pending ? 'warning' : 'error'
-      const StatusIcon = recovered ? IconCircleCheck : pending ? IconClock : IconAlertCircle
-      const label = (
-        <>
-          <StatusIcon size={15} aria-hidden="true" />
-          <span>{noticeLines[0]}</span>
-        </>
-      )
-      if (noticeLines.length === 1)
-        return (
-          <div className="chat-retry-result chat-block" data-tone={tone}>
-            {label}
-          </div>
-        )
-      return (
-        <details key={tone} className="chat-retry-result chat-block" data-tone={tone} open={tone === 'error'}>
-          <summary>
-            {label}
-            <IconChevronDown size={12} aria-hidden="true" />
-          </summary>
-          <div className="chat-notice-text">
-            <PathText text={noticeLines.slice(1).join('\n')} />
-          </div>
-        </details>
-      )
-    }
-    if (command && message.variant === 'compact' && noticeLines.length > 1) {
-      return <CompactCommandBrief lines={noticeLines} command={command} state={state} />
-    }
-    const Marker = state.icon
-    return (
-      <SessionBlock
-        tone={state.tone}
-        icon={Marker}
-        className={`chat-notice-${message.variant || 'info'}`}
-      >
-        {(command || state !== noticeStates.info) && (
-          <div className="chat-notice-title">
-            {title}
-            {command && title !== state.label && message.status && (
-              <span className="chat-notice-status">{state.label}</span>
-            )}
-          </div>
-        )}
-        {message.variant === 'compact' && noticeLines.length > 1 ? (
-          <>
-            <span className="chat-notice-summary">{noticeLines[0]}</span>
-            <span className="chat-notice-text">
-              <PathText text={noticeLines.slice(1).join('\n')} />
-            </span>
-          </>
-        ) : (
-          <span className="chat-notice-text">
-            {String(noticeText || '')
-              .split(/(`[^`\r\n]+`)/g)
-              .map((part, index) =>
-                index % 2 === 1 ? (
-                  <code key={index}>{part.slice(1, -1)}</code>
-                ) : (
-                  <PathText key={index} text={part} />
-                )
-              )}
-          </span>
-        )}
-      </SessionBlock>
-    )
+    return <SessionNotice message={message} />
   }
   if (message.kind === 'tool') {
     return null
@@ -4002,6 +3873,7 @@ export function historyMessages(rows, key, noticeOffset = 0, rowOffset = 0) {
               : 'message',
       role,
       text: row.text || '',
+      ...(role === 'notice' && typeof row.title === 'string' ? { title: row.title } : {}),
       ...(typeof row.fullText === 'string' ? { fullText: row.fullText } : {}),
       ...(row.kind === 'compact' ? { compact: row.compact ?? {} } : {}),
       ...(row.kind === 'reasoning'
@@ -4011,7 +3883,7 @@ export function historyMessages(rows, key, noticeOffset = 0, rowOffset = 0) {
             ...(row.activeCheckpoint ? { activeCheckpoint: true } : {})
           }
         : {}),
-      variant: row.variant ?? (role === 'notice' ? (systemEvent ? 'info' : 'info') : undefined),
+      variant: row.variant ?? (role === 'notice' ? 'info' : undefined),
       command: row.command ?? undefined,
       status: row.status ?? undefined,
       ...(role === 'notice' ? { noticeIndex: noticeIndex++ } : {}),
@@ -5462,25 +5334,12 @@ export function ChatView({
   // 复用同一条 notice（按 command 认领上一次的位置）：重试每次都刷新同一条，
   // 而不是往会话里堆 5 条。
   const upsertNotice = useCallback(
-    (text, variant = 'info', command = '', status = '', replace = false, noticeIndex, fullText) => {
-      if (!text) return null
+    (event) => {
+      if (!event.text) return
+      const notice = noticeFromEvent(event, uid('notice'))
       updateMessages((previous) => {
-        const next = upsertChatNotice(
-          previous,
-          {
-            id: uid('notice'),
-            kind: 'notice',
-            role: 'notice',
-            text,
-            variant,
-            command,
-            status,
-            noticeIndex,
-            fullText: typeof fullText === 'string' ? fullText : undefined
-          },
-          { replace }
-        )
-        if (next.length === previous.length) return next
+        const next = upsertChatNotice(previous, notice, { replace: event.replace })
+        if (next.length <= previous.length) return next
         return insertTranscriptRow(previous, next.at(-1), { turnId: turnRef.current })
       })
     },
@@ -6196,7 +6055,7 @@ export function ChatView({
           }
           setRetryInfo(retry)
           setPhase('retrying')
-          upsertNotice(retryNoticeText(retry), 'error', '/retry')
+          upsertNotice({ text: retryNoticeText(retry), variant: 'error', command: '/retry' })
           break
         }
         case 'finalizing':
@@ -6206,20 +6065,7 @@ export function ChatView({
           break
         case 'notice':
           // 插件进度与非致命提示都不改变正文流或 turn 状态。
-          if (event.text) {
-            if (event.command || Number.isInteger(event.noticeIndex)) {
-              upsertNotice(
-                event.text,
-                event.variant || 'info',
-                event.command,
-                event.status || '',
-                event.replace,
-                event.noticeIndex,
-                event.fullText
-              )
-            } else
-              appendNotice(event.text, event.variant || 'info', event.status || '', event.fullText)
-          }
+          upsertNotice(event)
           break
         case 'usage':
           // 实时用量（每次模型请求后到达）：只刷新状态栏数字，不改变 turn 状态。
@@ -9548,12 +9394,12 @@ export function ChatView({
             >
               <div ref={transcriptRef} className="chat-transcript">
                 {!historyLoaded && !historyLoadError && !previewRows && !messages.length && (
-                  <div className="chat-loading" role="status">
+                  <SessionBlockFrame className="chat-loading" tone="running" role="status">
                     正在加载会话…
-                  </div>
+                  </SessionBlockFrame>
                 )}
                 {historyLoadError && (
-                  <div className="chat-loading chat-loading-error" role="alert">
+                  <SessionBlockFrame className="chat-loading chat-loading-error" tone="error" role="alert">
                     <span>{historyLoadError}</span>
                     <Button
                       onClick={() => {
@@ -9563,10 +9409,14 @@ export function ChatView({
                     >
                       重试
                     </Button>
-                  </div>
+                  </SessionBlockFrame>
                 )}
                 {historyLoaded && loadedHistoryPage?.nextBefore && (
-                  <div className="chat-loading" role="status">
+                  <SessionBlockFrame
+                    className="chat-loading"
+                    tone={historyPageError ? 'error' : loadingEarlier ? 'running' : 'info'}
+                    role="status"
+                  >
                     <Button
                       disabled={loadingEarlier}
                       onClick={() => void loadEarlierHistory(findOpen)}
@@ -9578,15 +9428,15 @@ export function ChatView({
                         : `加载更早记录（还有 ${loadedHistoryPage.start} 条）`}
                     </Button>
                     {historyPageError && <span>{historyPageError}</span>}
-                  </div>
+                  </SessionBlockFrame>
+                )}
+                {previewRows && !historyLoadError && (
+                  <SessionBlockFrame className="chat-loading" tone="running" role="status">
+                    已显示最近保存的消息，正在同步完整会话…
+                  </SessionBlockFrame>
                 )}
                 {previewRows && (
                   <section aria-label="最近保存的消息预览" className="px-3 py-2">
-                    {!historyLoadError && (
-                      <div className="chat-loading" role="status">
-                        已显示最近保存的消息，正在同步完整会话…
-                      </div>
-                    )}
                     {previewRows.map(({ role, text }, index) => (
                       <p
                         className={`my-2 whitespace-pre-wrap break-words text-sm ${role === 'user' ? 'bg-panel rounded-md px-3 py-2' : 'px-3 py-2'}`}

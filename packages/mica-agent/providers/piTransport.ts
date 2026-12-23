@@ -11,6 +11,7 @@ import { googleProvider } from '@earendil-works/pi-ai/providers/google';
 import { getModelRule, providerHeaders, type ProviderProtocol } from '@packages/mica-config/index.js';
 import { fetchWithReadableErrors } from './providerErrorBody.js';
 import { providerOmitsFinishReason } from './finishReasonSupport.js';
+import { attachProviderSessionHeader, resolveProviderSessionId } from './sessionIdentity.js';
 import type { ModelClientOptions } from './types.js';
 
 const apis: Record<ProviderProtocol, Api> = {
@@ -88,7 +89,14 @@ export function streamPiRequest(request: PiRequest): AsyncIterable<AssistantMess
     },
     fetch: (async (input, init) => {
       try {
-        const response = await fetchImpl(input, init);
+        // Responses requests carry a stable per-session header, resolved on every attempt.
+        // Deliberately not passed as pi's `options.sessionId`: that would also change
+        // `prompt_cache_key` and add pi's own `x-client-request-id` header.
+        const requestInit =
+          request.model.api === 'openai-responses'
+            ? attachProviderSessionHeader(input, init, resolveProviderSessionId(request.options.sessionId))
+            : init;
+        const response = await fetchImpl(input, requestInit);
         request.onResponseHeaders();
         if (!response.ok) {
           const body = await response.clone().text().catch(() => '');

@@ -88,8 +88,14 @@
   --mobile-gutter: max(12px, env(safe-area-inset-left), env(safe-area-inset-right));
 }
 
-.main-chat.is-mobile :is(.chat-transcript, .chat-bottom-dock) {
+/* 让提问导航和正文继承同一份边距，避免刻度伸进左侧状态线。 */
+.main-chat.is-mobile :is(.chat-transcript-pane, .chat-bottom-dock) {
   --session-gutter: var(--mobile-gutter);
+}
+
+.main-chat.is-mobile .chat-prompt-rail {
+  --rail-left: 0px;
+  --rail-handle: 12px;
 }
 
 .main-chat.is-mobile .chat-scroll {
@@ -98,7 +104,19 @@
 }
 
 .main-chat.is-mobile .chat-transcript {
+  margin-inline-start: max(var(--session-gutter), (100cqi - var(--session-column)) / 2 + var(--session-gutter));
   padding-block: 14px 8px;
+}
+
+@media (hover: none) {
+  .main-chat.is-mobile :is(.chat-digest-notice .collapsible-summary, .chat-compact-head) {
+    min-height: 40px;
+  }
+
+  .main-chat.is-mobile .chat-digest-more .arco-btn,
+  .main-chat.is-mobile .chat-brief-toggle.arco-btn {
+    min-height: 32px;
+  }
 }
 
 .main-chat.is-mobile .chat-transcript > .chat-message-user {

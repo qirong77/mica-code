@@ -234,18 +234,18 @@ describe('runSessionMenuPluginActionWithNotice', () => {
       item: { pluginId: 'session-compact', pluginAction: 'compact', label: '压缩' },
       target: { sessionId: 's-1' },
       run,
-      appendNotice: (text, variant) => {
-        notices.push({ text, variant })
+      appendNotice: (text, variant, status) => {
+        notices.push({ text, variant, status })
         return 'notice-1'
       },
-      updateNotice: (id, text, variant) => notices.push({ id, text, variant }),
+      updateNotice: (id, text, variant, status) => notices.push({ id, text, variant, status }),
       onPendingChange: (id, active) => active ? pending.add(id) : pending.delete(id)
     })
-    expect(notices).toEqual([{ text: '正在压缩…', variant: 'info' }])
+    expect(notices).toEqual([{ text: '正在压缩…', variant: 'info', status: 'running' }])
     expect(pending.has('notice-1')).toBe(true)
     finish({ ok: true, message: '压缩完成' })
     expect(await action).toEqual({ ok: true, message: '压缩完成' })
-    expect(notices[1]).toEqual({ id: 'notice-1', text: '压缩完成', variant: 'info' })
+    expect(notices[1]).toEqual({ id: 'notice-1', text: '压缩完成', variant: 'info', status: 'success' })
     expect(pending.size).toBe(0)
   })
 

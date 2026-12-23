@@ -615,7 +615,7 @@ export default function ScheduledTasksPage({ api }) {
             />
             <span className="scheduled-history-count">{runs.length} 条记录</span>
             {hasHistory && (
-              <Button variant="ghost" size="compact" onClick={() => setConfirmation({ kind: 'clear' })}>
+              <Button variant="ghost" onClick={() => setConfirmation({ kind: 'clear' })}>
                 清空历史
               </Button>
             )}

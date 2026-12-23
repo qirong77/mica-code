@@ -1,5 +1,6 @@
 import { Suspense } from 'react'
 import { lazyView } from './lazy-view'
+import { SessionReceipt } from './SessionBlock'
 
 /**
  * 插件界面能用的那几块**宿主自己的**视图。
@@ -23,11 +24,8 @@ export function PluginAskDock(props) {
   )
 }
 
-/**
- * 会话区「状态块」的宿主实现（`api.ui.SessionBlock`）。
- *
- * 和主对话区用的是同一个 `SessionBlock`（同样的左轨、同样的 `tone` 语义色）。
- * 插件页面里要画「一块状态」——进行中、完成、失败、提示——用它，不要自己描边配色：
- * 同一个意思在插件页和对话里要长得一样。它很轻（没有 ChatView 的依赖），直接同步导出。
- */
-export { SessionBlock as PluginSessionBlock } from './SessionBlock'
+// 插件页和浮窗只交给宿主文本与状态，不透传 class、style、组件或 DOM 属性。
+// 这不是向主会话写入的通道；要保存回执用 ctx.ui.notice。
+export function PluginSessionBlock({ tone, title, children, details }) {
+  return <SessionReceipt tone={tone} title={title} text={children} details={details} />
+}

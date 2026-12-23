@@ -349,7 +349,27 @@ checkpoint 摘要（工具过程不进摘要输入）。它只在能取得会话
 命令结果给用户看走 `ctx.ui.notice(content, { command, status, surface })`：`surface: 'command_panel'`
 是输入框上方的运行中面板（被同一个 `command` 的下一条 notice 收尾），默认写进对话的 notice；
 headless 宿主把同一条 notice 落进 turn 的日志。插件不用自己画面板，也不往会话里塞假消息。
-可选的 `displayContent` 为桌面摘要卡指定短展示文本，完整正文仍保存为 `content`，可展开查看；TUI 直接显示正文。
+
+### 主会话里的插件回执
+
+只传**用户要看的内容和状态**，不要传颜色、图标、HTML 或布局。`title` 是可选的纯文本标题；
+`command` 是更新同一条记录的键，建议使用插件 id 和任务 id，别拿它当展示标题。
+`status` 选 `info` / `running` / `success` / `warning` / `error`。普通回执无需 `variant`；
+`digest` 与 `compact` 是摘要和压缩的专用格式，`/retry` 留给宿主。
+
+```ts
+const owner = ctx.session?.captureOwner?.();
+const receipt = { owner, command: `${ctx.pluginId}:${taskId}`, title: '子代理核对' };
+ctx.ui?.notice('正在检查登录链路…', { ...receipt, status: 'running' });
+// 任务结束后用同一 command 更新，不另发一条“完成”消息。
+ctx.ui?.notice('检查了刷新入口、并发请求和失败重试。\n三个场景均通过。', {
+  ...receipt, status: 'success', displayContent: '登录链路的 3 个场景均已通过。',
+});
+```
+
+桌面端先显示 `displayContent`，与完整正文不同时提供「查看详情」；没有短文案的长日志也会自动收起。
+TUI 直接展示完整正文。通知只进入界面记录，不进模型上下文。示例是插件**主动汇报**检查结果，
+子会话的自动唤醒、退出、停滞等内部事件不应再发通知，模型的解释仍是普通助手回复。
 
 notice 分两种，用 `replace` 区分：**事件**（命令输出、提交结果、失败原因）逐条留痕，默认就是
 这个行为；**状态**（「压缩到了多大」「同步到第几页」「当前连的是哪台机器」）加 `replace: true`，
@@ -1348,7 +1368,10 @@ Capabilities 会显示当前会话各插件的工具、技能与提示词来源�
 
 随包的输入框控件可调用 `api.openPage({search})` 打开本插件页面。整页提供 `api.ui.AskDock`，通过 `ask`、`submitting`、`onSubmit`、`onCancel` 和 `onActivity` 接入已有问答。`api.page.pin()` 将当前页面及查询参数保存在窗口地址中，刷新后可以恢复。`api.page.close()` 返回原页面。
 
-整页与浮窗还提供 `api.ui.SessionBlock`：会话区「状态块」的统一外框，和主对话区的通知、命令回执、重试结果、长回复摘要、压缩检查点共用同一根左轨和同一套语义色（`tone`: `info` / `running` / `success` / `warning` / `error`）。插件页面里要表达「一块状态」时用它（`<SessionBlock tone="warning" icon={IconAlertTriangle}>…</SessionBlock>`），不要自己描边配色，免得同一个意思在插件页和对话里长得不一样。
+整页与浮窗可用 `api.ui.SessionBlock` **在当前界面展示**同款回执，并不会往会话写入消息。
+例如 `<SessionBlock title="同步" tone="warning" details="网络超时，等待恢复连接。">还有 2 项待同步</SessionBlock>`。
+只传 `tone`（同 `status`）、`title`、纯文本子内容和可选的 `details`，图标、排版和折叠控件由宿主提供；
+不要传 `icon`、`className`、`style` 或自定义 JSX。主对话里的左线由对话布局绘制。
 
 随包插件的整页可使用宿主绑定好的 `api.ui.Conversation`，无需直接引用 ChatView 或自己维护模型请求、输入框和流式状态：
 

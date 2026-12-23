@@ -4,6 +4,7 @@ import type { AssistantMessage } from '@earendil-works/pi-ai';
 import { micaConfig } from '@packages/mica-config/index.js';
 import { MicaTool, micaTools } from '@packages/mica-tools/index.js';
 import { PiModelClient } from './PiModelClient.js';
+import { deriveProviderSessionId } from './sessionIdentity.js';
 
 const servers: Server[] = [];
 const tools: MicaTool[] = [];
@@ -806,5 +807,187 @@ describe('real SDK reasoning and truncation', () => {
     expect(display).toBe('answer');
     expect(wire.requests).toHaveLength(2);
     expect(client.onTextRollback).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('OpenAI Responses session-id wire header', () => {
+  const responsesClient = (
+    url: string,
+    sessionId: string | (() => string | undefined) | undefined,
+    extra: { headers?: Record<string, string>; tools?: boolean } = {},
+  ) =>
+    new PiModelClient({
+      model: 'gpt-4.1',
+      provider: {
+        id: 'wire-session',
+        protocol: 'openai_responses',
+        api_base: url,
+        ...(extra.headers ? { headers: extra.headers } : {}),
+      },
+      apiKey: 'local-test-key',
+      systemPrompt: 'wire system',
+      tools: extra.tools ?? false,
+      ...(sessionId === undefined ? {} : { sessionId }),
+    });
+
+  it('derives an opaque, stable header per Mica session and separates identical openings', async () => {
+    const wire = await server((response) => responses(response, false));
+    const firstId = '20261223T000001Z-aaaaaa';
+    const secondId = '20261223T000002Z-bbbbbb';
+    const first = responsesClient(wire.url, firstId);
+    const second = responsesClient(wire.url, secondId);
+    await expect(first.query('same opening')).resolves.toBe('after');
+    await expect(second.query('same opening')).resolves.toBe('after');
+    const firstHeader = wire.requests[0]!.headers['session-id'];
+    const secondHeader = wire.requests[1]!.headers['session-id'];
+    expect(firstHeader).toBe(deriveProviderSessionId(firstId));
+    expect(secondHeader).toBe(deriveProviderSessionId(secondId));
+    expect(firstHeader).toMatch(/^[0-9a-f]{64}$/);
+    expect(firstHeader).not.toBe(secondHeader);
+    expect(firstHeader).not.toContain(firstId);
+    expect(secondHeader).not.toContain(secondId);
+    // 恢复同一会话（新 client / 新进程）仍发同一个值。
+    const resumed = responsesClient(wire.url, firstId);
+    await resumed.query('same opening');
+    expect(wire.requests[2]!.headers['session-id']).toBe(firstHeader);
+  });
+
+  it('keeps one header across tool iterations, retries and resolver switches back to a resumed session', async () => {
+    const executed = vi.fn();
+    registerTool(executed);
+    const wire = await server((response, index) => {
+      if (index === 0) {
+        responses(response, true);
+        return;
+      }
+      if (index === 1) {
+        responses(response, false);
+        return;
+      }
+      if (index === 2) {
+        // A stream that ends without a terminal event triggers the provider retry loop.
+        sse(
+          response,
+          {
+            type: 'response.output_item.added',
+            output_index: 0,
+            item: { type: 'message', id: 'msg_partial', role: 'assistant', content: [] },
+          },
+          true,
+        );
+        response.end();
+        return;
+      }
+      responses(response, false);
+    });
+    let current: string | undefined = '20261223T000003Z-cccccc';
+    const client = responsesClient(wire.url, () => current, { tools: true });
+    client.onText = vi.fn();
+    await expect(client.query('inspect')).resolves.toBe('before\n\nafter');
+    const expectedFirst = deriveProviderSessionId(current);
+    expect(wire.requests).toHaveLength(2);
+    expect(wire.requests[0]!.headers['session-id']).toBe(expectedFirst);
+    expect(wire.requests[1]!.headers['session-id']).toBe(expectedFirst);
+    expect(executed).toHaveBeenCalledExactlyOnceWith({ path: 'a.ts' });
+
+    await expect(client.query('retry me')).resolves.toBe('after');
+    const expectedRetry = deriveProviderSessionId(current);
+    expect(wire.requests).toHaveLength(4);
+    expect(wire.requests[2]!.headers['session-id']).toBe(expectedRetry);
+    expect(wire.requests[3]!.headers['session-id']).toBe(expectedRetry);
+    expect(expectedRetry).toBe(expectedFirst);
+
+    // 同一 runtime 切到另一条会话后，下一次请求立即换成本会话的稳定值；切回恢复仍还原。
+    current = '20261223T000004Z-dddddd';
+    await expect(client.query('other session')).resolves.toBe('after');
+    const expectedSecond = deriveProviderSessionId(current);
+    expect(wire.requests[4]!.headers['session-id']).toBe(expectedSecond);
+    expect(expectedSecond).not.toBe(expectedFirst);
+    current = '20261223T000003Z-cccccc';
+    await expect(client.query('resumed')).resolves.toBe('after');
+    expect(wire.requests[5]!.headers['session-id']).toBe(expectedFirst);
+  });
+
+  it('preserves explicit provider session / thread headers instead of overriding or duplicating them', async () => {
+    const wire = await server((response) => responses(response, false));
+    const cases: Array<Record<string, string>> = [
+      { 'Session-Id': 'explicit-session' },
+      { session_id: 'underscore-session' },
+      { 'x-opencode-session': 'opencode-session' },
+      { 'x-thread-id': 'explicit-thread' },
+      { 'x-codex-conversation-id': 'explicit-conversation' },
+      { 'x-session-trace': 'unrelated' },
+    ];
+    for (const headers of cases) {
+      const client = responsesClient(wire.url, '20261223T000005Z-eeeeee', { headers });
+      await expect(client.query('hello')).resolves.toBe('after');
+    }
+    const requestHeaders = wire.requests.map((request) => request.headers);
+    expect(requestHeaders[0]!['session-id']).toBe('explicit-session');
+    expect(requestHeaders[1]!.session_id).toBe('underscore-session');
+    expect(requestHeaders[1]!['session-id']).toBeUndefined();
+    expect(requestHeaders[2]!['x-opencode-session']).toBe('opencode-session');
+    expect(requestHeaders[2]!['session-id']).toBeUndefined();
+    expect(requestHeaders[3]!['x-thread-id']).toBe('explicit-thread');
+    expect(requestHeaders[3]!['session-id']).toBeUndefined();
+    expect(requestHeaders[4]!['x-codex-conversation-id']).toBe('explicit-conversation');
+    expect(requestHeaders[4]!['session-id']).toBeUndefined();
+    expect(requestHeaders[5]!['x-session-trace']).toBe('unrelated');
+    expect(requestHeaders[5]!['session-id']).toMatch(/^[a-f0-9]{64}$/);
+  });
+
+  it('leaves the request body and prompt_cache_key unchanged', async () => {
+    const wire = await server((response) => responses(response, false));
+    const baseline = new PiModelClient({
+      model: 'gpt-4.1',
+      provider: { id: 'wire-session', protocol: 'openai_responses', api_base: wire.url },
+      apiKey: 'local-test-key',
+      systemPrompt: 'wire system',
+      tools: false,
+    });
+    await baseline.query('hello');
+    const withSession = responsesClient(wire.url, '20261223T000006Z-ffffff');
+    await withSession.query('hello');
+    expect(wire.requests[0]!.body).not.toHaveProperty('prompt_cache_key');
+    expect(wire.requests[1]!.body).not.toHaveProperty('prompt_cache_key');
+    expect(wire.requests[1]!.body).toEqual(wire.requests[0]!.body);
+    expect(wire.requests[1]!.headers['x-client-request-id']).toBeUndefined();
+  });
+
+  it('does not add the header to other protocols or to calls without a session', async () => {
+    const wire = await server((response, index) => {
+      if (index <= 1) responses(response, false);
+      else if (index === 2) chat(response, false);
+      else anthropic(response, false);
+    });
+    const responsesWithoutSession = responsesClient(wire.url, undefined);
+    await expect(responsesWithoutSession.query('hello')).resolves.toBe('after');
+    const responsesWithEmptyResolver = responsesClient(wire.url, () => '  ');
+    await expect(responsesWithEmptyResolver.query('hello')).resolves.toBe('after');
+    const chatClient = new PiModelClient({
+      model: 'gpt-4.1',
+      provider: { id: 'wire-session-chat', protocol: 'openai_chat_completions', api_base: wire.url },
+      apiKey: 'local-test-key',
+      systemPrompt: 'wire system',
+      tools: false,
+      sessionId: '20261223T000007Z-gggggg',
+    });
+    const anthropicClient = new PiModelClient({
+      model: 'claude-sonnet-4-5',
+      provider: { id: 'wire-session-anthropic', protocol: 'anthropic_messages', api_base: wire.url.replace(/\/v1$/, '') },
+      apiKey: 'local-test-key',
+      systemPrompt: 'wire system',
+      tools: false,
+      sessionId: '20261223T000007Z-gggggg',
+    });
+    await expect(chatClient.query('hello')).resolves.toBe('after');
+    await expect(anthropicClient.query('hello')).resolves.toBe('after');
+    expect(wire.requests).toHaveLength(4);
+    for (const request of wire.requests) {
+      expect(request.headers['session-id']).toBeUndefined();
+      expect(request.headers.session_id).toBeUndefined();
+      expect(request.headers['x-session-id']).toBeUndefined();
+      expect(request.headers['x-client-request-id']).toBeUndefined();
+    }
   });
 });

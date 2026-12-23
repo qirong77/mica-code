@@ -90,7 +90,7 @@ function CommandPanelRow({
         <Box flexDirection="row" width="100%" minWidth={0}>
           {item.status === 'running' ? <Spin /> : null}
           <Text color={presentation.color} wrap="wrap">
-            {`${item.command} ${RUNNING_STATUS_TEXT}`}
+            {`${item.title || item.command} ${RUNNING_STATUS_TEXT}`}
           </Text>
           {elapsedText ? (
             <Box marginLeft={1} flexShrink={0}>

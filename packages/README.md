@@ -17,7 +17,7 @@
 
 - `mica-config-ui` 的 `readPluginStatusRows(id)` 提供单插件的声明式状态刷新；`mica-plugin` 的 `status[].live` 绑定独立状态文档，`actions[].requiresSavedSettings` 让配置页先确认保存再执行。
 
-`ctx.ui.notice` 可用 `displayContent` 指定正文的短展示版本；完整正文仍随 notice 保存，桌面端可展开查看。
+`ctx.ui.notice` 用 `title` 指定纯文本标题、`status` 表示进度或结果、`displayContent` 提供短结论；完整正文随 notice 保存，桌面端可展开查看。`command` 是更新键，不依赖标题。见 [插件回执](../plugins/README.md#主会话里的插件回执)。
 
 `mica-plugin` 的 `PluginDesktopLauncher` 与 `PluginLauncherContext` 描述随包系统启动器：
 清单声明全局快捷键，桌面运行时按插件承载独立浮窗与 `launcher.js` 后端，不依赖聊天会话。
@@ -42,7 +42,7 @@ lease、一个维护窗口、一次落盘。`{ mode: 'quick', clearToolResultsOn
 用于原生客户端插件数据授权。`api.client` 的本机数据、探活和窗口动作不随当前远程运行时切换；
 本机外壳仅开放显式声明且未停用的随包插件数据，浏览器里该能力为 null。
 
-- `mica-agent`：agent 抽象、pi-ai 模型适配、共享工具循环与 prompt 构建。`PiModelClient` 统一处理 Chat Completions、Responses、Anthropic Messages 和 Google Generative AI；`ModelMessage`、`PiHistoryNormalizer` 提供跨协议历史与展示投影，快照标记 `messageFormat: 'pi-ai-v1'`。请求用量可附服务商 ID、总耗时与首字等待。生成速率使用成对的 `generationOutputTokens` / `generationDurationMs`，只采纳上游明确报告推理用量且足够长的正文流。`IAgent.getSnapshot({ includeConversation: false })` 可省去展示消息投影。
+- `mica-agent`：agent 抽象、pi-ai 模型适配、共享工具循环与 prompt 构建。`PiModelClient` 统一处理 Chat Completions、Responses、Anthropic Messages 和 Google Generative AI；`ModelMessage`、`PiHistoryNormalizer` 提供跨协议历史与展示投影，快照标记 `messageFormat: 'pi-ai-v1'`。请求用量可附服务商 ID、总耗时与首字等待。生成速率使用成对的 `generationOutputTokens` / `generationDurationMs`，只采纳上游明确报告推理用量且足够长的正文流。`IAgent.getSnapshot({ includeConversation: false })` 可省去展示消息投影。OpenAI Responses 请求按当前 Mica 会话发送派生的 `session-id` 头（不覆盖显式 session/thread 头，不改正文与 `prompt_cache_key`）。
   其请求观察还可由宿主把 provider payload 的工具定义压缩为 `AgentToolSchemas`（近似 token、来源与可信 MCP server 元数据），仅用于会话 Context 展示，不把完整 schema 写入快照。
 - `mica-tools`：内置工具、支持文本/图片的工具结果、工具 registry、MCP 工具接入；`MicaTool.canOverlap(input)` 与 `micaTools.isOverlappable(name, input)` 为 provider 提供按调用输入判断的重叠调度能力。子代理文件写入由 `assertWritablePath()` 按精确租约检查；`assertShellPathAccess()` 允许从工作区内包含租约的目录运行命令，外部 checkout 以最近 `.git` 为祖先上界，独立外部路径的祖先只到直接父目录，详见该包 README。
 - `mica-control`：受控浏览器 / 终端共用的单工具门面：把服务端动作目录压成文档、把 `{ action, params }` 映射成 HTTP 请求、校验参数名与路径参数，并把截图转成模型可见的图片块。

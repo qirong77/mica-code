@@ -931,7 +931,10 @@ function uiText(content: unknown): string | undefined {
     .join('');
 }
 function noticeFields(value: RecordValue): RecordValue {
-  return pick(value, ['variant', 'command', 'status']);
+  const fields = pick(value, ['variant', 'command', 'status']);
+  const title = typeof value.title === 'string' ? value.title.trim() : '';
+  if (title) fields.title = title;
+  return fields;
 }
 
 function usageKey(usage: AgentUsageRecord, taskId?: string): string {

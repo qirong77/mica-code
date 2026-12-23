@@ -6,10 +6,10 @@ mock provider 驱动真实 app-server 跑一轮产生。页面本身是桌面 We
 真实 renderer，只隔离了 `MICA_HOME` / user-data / 端口，模型是这个目录里的脚本。
 
 这套东西的用途是**统一视觉语言的回归基线**：改主对话区任何一块的样式或结构，
-在这里一轮跑完就能对照全部形态。状态块的统一组件是 `.chat-block`（`SessionBlock.jsx`），
-主对话里只有一行式回执（通知 / 命令回执 / 重试）带那根 2px 的语义色细线，摘要、压缩、
-Ask 卡、排队行都不带——这一页同时摆着这几种，正是用来核对「该加的地方加了、不该加的
-没加」。改了 `ChatView`、`SessionBlock` 或 CSS，请顺手更新本目录的形态清单。
+在这里一轮跑完就能对照全部形态。向上滚到「把这份很长的排查报告总结一下」，对照摘要三态、
+压缩记录、通知和重试。它们的 2px 左线应与思考、任务区对齐，展开时覆盖整段内容。
+用户气泡、助手正文、Ask 卡和排队行不带状态线。改了 `ChatView`、`SessionBlock` 或 CSS，
+请顺手更新本目录的形态清单。
 
 ## 跑法
 
@@ -24,13 +24,14 @@ MICA_HOME="$PWD/temp/ui-forms-home" bun apps/desktop/scripts/ui-forms/seed-sessi
 # 3) mock provider（后台终端保持运行）
 DEMO_PROVIDER_PORT=8932 node apps/desktop/scripts/ui-forms/provider.mjs
 # 4) 隔离 Web 运行时（端口默认 8907，被占用就换，drive 与浏览器同步换）
-#    注意：不要继承父进程的 MICA_SESSION_SERVICE_EXPECTED_TARGET 等变量（见 agent/build.md）
+#    如果从 Mica 中执行，按 agent/build.md 隔离运行时环境。
+env -i HOME="$HOME" PATH="$PATH" USER="$USER" SHELL="$SHELL" TMPDIR="${TMPDIR:-/tmp}" \
 MICA_HOME="$PWD/temp/ui-forms-home" \
 MICA_DESKTOP_USER_DATA="$PWD/temp/ui-forms-user-data" \
 MICA_DESKTOP_PORT=8907 MICA_DESKTOP_HOST=127.0.0.1 \
 MICA_LOG_DIR="$PWD/temp/ui-forms-logs" \
 MICA_DESKTOP_RENDERER="$PWD/apps/desktop/out/renderer" \
-  tail -f /dev/null | node apps/desktop/out/server/index.mjs --host 127.0.0.1 --port 8907
+  node apps/desktop/out/server/index.mjs --host 127.0.0.1 --port 8907
 # 5) 驱动脚本：发一轮、等 Dock 出现、在第二轮思考期排队、冻在 Ask 卡
 MICA_HOME="$PWD/temp/ui-forms-home" \
 MICA_DESKTOP_USER_DATA="$PWD/temp/ui-forms-user-data" \
@@ -50,8 +51,9 @@ drive 跑完还会把工作区状态指向这一条会话（`ui-state.json` 的 
 - 用户气泡、助手多段（中间段无脚注、末段脚注）、Markdown（标题/列表/表格/代码块）
 - 能力引用标签 `[skill:...]`、行内代码、路径文本
 - 系统事件行（渲染成通知）
-- 长回复摘要 `DigestNotice`：已完成（可展开全文）/ 进行中 / 未生成（warning）
-- 压缩：检查点块（可展开，标题行带 `1.19M → 131.7K · 保留最近 9 条 · 时间`）、
+- 长回复摘要 `DigestNotice`：已完成（蓝线，可折叠及展开全文）/ 进行中（灰线，单行转动图标）/ 未生成（琥珀线，保留原因）
+- 插件主动发出的「子代理核对」示例回执：`title` 和 `status` 同行，`displayContent` 为短结论，展开显示完整正文。刷新后只保留一条，不应显示 `review:auth:1`。
+- 压缩：检查点默认折叠，展示 `压缩前 1.19M → 保留 131.7K`、最近 9 条和时间；窄屏数字移到第二行，
   折叠掉的工具说明行（悬停明细）、`/compact` 命令回执简报（成功 + 进行中）
 - 通知：完成 / 提示 / 警告 / 错误 / 进行中；重试：待恢复 / 已恢复 / 已耗尽
 - 轮次耗时脚注（`turnTimings` 驱动）
@@ -70,14 +72,14 @@ drive 跑完还会把工作区状态指向这一条会话（`ui-state.json` 的 
 续等，所以续等不会被排队顶掉；续等本身是 30 秒观测上限，到期等待行消失，
 Ask/排队/计划/后台继续驻留。
 
-子代理完成后会以 **wake** 形式往父会话投一条新消息（`plugins/subagent/wake.ts`），所以答完
-Ask 之后这一页会多出一轮子代理回注的对话——那本身也是一个形态，别当成脚本出错。
+子代理完成后可用 **wake** 唤醒空闲的父会话（`plugins/subagent/wake.ts`）。内部系统输入不应显示为用户气泡或额外回执；
+父模型给出的解释是普通助手回复。不要把上面的插件回执样例当作每次完成都会自动插入的事件。
 
 ## 已知边界（改脚本前先看这里）
 
 - 插件子会话（`subagent_drive`）不进桌面端 SubagentStatusDock——那个 Dock 只投影
-  `agent` 工具的子任务（`SubagentTaskManager`）。插件子会话在侧栏以子会话出现，
-  对话流里是那条 `subagent …` 工具行，完成后以 wake 形式回注一条新消息。
+  `ctx.subagents` 的进程内任务（`SubagentTaskManager`）。插件子会话在侧栏显示，
+  对话流里的调用在思考区显示为 `subagent …` 工具行。
 - `subagent_drive` **不能和第一批放一起**：子会话完成后的 wake 注入会顶掉第二轮的模型
   请求，Ask 卡就不会出现（第一次做这套脚本时就是这样卡住的）。放在最后一批、由阻塞的
   `ask_user` 拖着这一轮，既能看到子代理在跑，也能冻住。
@@ -85,7 +87,7 @@ Ask 之后这一页会多出一轮子代理回注的对话——那本身也是�
 - `wait_for` 单次观测上限 3 分钟；续等靠从工具结果里解析 `wait_id`
   （provider 已做）。Ask 卡默认等 5 分钟，演示脚本里显式传 `timeoutMs: 3600000`。
 - provider 用请求计数分轮（主请求第 1/2/3 次），子会话请求按
-  `UI_FORMS_SUBAGENT_SLOW` 标记单独分流，两边计数互不干扰。回答 Ask 后主轮收尾，
+  `UI_FORMS_SUBAGENT_` 标记单独分流，两边计数互不干扰。回答 Ask 后主轮收尾，
   排队消息随后成为下一轮，provider 只回兜底收尾文本。
 - 数据目录（home/user-data/logs）都是运行期生成物，放在 `temp/`，不进仓库；
   脚本本身进仓库，改脚本即改基线。清场：停 provider 与运行时，删

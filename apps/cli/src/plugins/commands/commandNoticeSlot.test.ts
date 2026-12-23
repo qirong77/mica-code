@@ -40,4 +40,26 @@ describe('upsertCommandNotice', () => {
 
     expect(next.map((entry) => entry.content)).toEqual(['one', '已压缩']);
   });
+
+  it('keeps title on the notice without using it as the command slot key', () => {
+    const messages: MicaUiConversationMessage[] = [
+      user,
+      { ...notice('正在整理…', '/compact', 'running'), title: '压缩' },
+      { ...notice('同步中', '/sync', 'running'), title: '同步' },
+    ];
+
+    const next = upsertCommandNotice(messages, {
+      ...notice('已压缩', '/compact', 'success'),
+      title: '压缩完成',
+    });
+
+    expect(next).toContainEqual({
+      role: 'notice',
+      content: '已压缩',
+      command: '/compact',
+      status: 'success',
+      title: '压缩完成',
+    });
+    expect(next).toContainEqual({ ...notice('同步中', '/sync', 'running'), title: '同步' });
+  });
 });

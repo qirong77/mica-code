@@ -37,9 +37,23 @@ if (invocation.mode === 'version') {
 
 // 本机在场记录只读本机文件：不装载配置、不连 Session Service，云不可用时也照样能用。
 if (invocation.mode === 'peers') {
-  const { listLocalSessionPresence } = await import('@packages/mica-session/index.js');
+  const { listLocalSessionPresence, listSessionTurnLeases } = await import('@packages/mica-session/index.js');
   const { formatLocalPeers } = await import('./cli/runPeers.js');
   const sessions = listLocalSessionPresence();
+  // 在场记录缺标题时（登记在标题生成之前、或旧版本进程）用本地租约行上已保存的标题补齐；
+  // 读不到本地库（云模式等）就照记录原样输出，不因此失败。
+  try {
+    const leaseTitle = new Map(
+      listSessionTurnLeases()
+        .filter((lease) => lease.title?.trim())
+        .map((lease) => [lease.sessionId, lease.title!.trim()] as const),
+    );
+    for (const session of sessions) {
+      if (!session.title?.trim() && leaseTitle.has(session.sessionId)) session.title = leaseTitle.get(session.sessionId);
+    }
+  } catch {
+    // 本地会话库不可用：标题留在记录里有什么显示什么。
+  }
   process.stdout.write(`${invocation.json ? JSON.stringify(sessions) : formatLocalPeers(sessions)}\n`);
   await exitAfterStdoutFlush(0);
 }

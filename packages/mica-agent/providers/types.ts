@@ -7,6 +7,12 @@ export type ModelClientOptions = {
   apiKey?: string;
   baseURL?: string;
   effort?: EffortOption;
+  /**
+   * Mica session identity for provider-side session binding (OpenAI Responses `session-id`).
+   * A function is resolved when each request is sent so a host that reuses one runtime across
+   * sessions always sends the current session; omitted / returning empty means "no session".
+   */
+  sessionId?: string | (() => string | undefined);
   /** Whether the model accepts image input. Missing defaults to true (vision-capable). */
   supportsVision?: boolean;
   provider: ProviderDefinition;

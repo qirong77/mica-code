@@ -11,6 +11,7 @@
 - 提供全部产品内置命令实现：`/cd`、`/clear`、`/compact`、`/config`、`/exit`、`/fork`、`/model`、`/effort`、`/role`、`/capabilities`、`/mcp`、`/skills`、`/status`、`/task`、`/context`、`/new`、`/rename`、`/resume`。`/commit` 由官方插件 `plugins/commit` 提供，不在本包。
 - `/todo [show|hide|clear]` 由官方插件 `plugins/todo` 提供，运行中可用；不在本包实现，停用插件后命令消失。
 - 通过 `CommandHostService` 支持 `plugins/command-*.ts` 装配层注册全部命令（TUI 与 headless 共用）。
+- `showNotice` 的 `CommandNoticeOptions.title` 是可选展示标题，和原位更新使用的 `command` 键独立。展示规则见[插件回执](../../plugins/README.md#主会话里的插件回执)。
 - 客户端可以用 `mica app-server --ask-host` 声明交互式问答能力。远程会话里选项附带的命令由执行端插件在该会话目录运行。[app-server 协议](../../agent/headless.md)
 - 提供命令所需的服务类型与注入入口。
 - 支持带 UI 面板的命令，例如 `model`、`resume`、`mcp`、`skills`、`task`。
@@ -68,4 +69,4 @@ packages/mica-builtin-commands/
 
 System prompt 指引统一注册到 `ctx.prompt.section()`，对应插件清单需声明 `requires: ["prompt"]`。段落提供可读 `label`，宿主统一生成带插件与 section 来源的 XML injection 边界；显示名不改变标识、顺序或正文。Loop 使用 -100 的 order，只在循环运行时注入。`session_peers` 用法只在工具描述中提供，不再另注入静态「会话自治」说明。
 
-`session-autonomy` 只保留 order 1100 的 `concurrency` 动态段落，界面直接显示「并发会话」：同一工作目录上还有别的本机会话在跑（`mica-session/localPresence.ts` 的在场记录，即持有运行租约的会话自己登记的那份，`mica peers` 命令同源）时才渲染（没有并发就返回空串、不占 token），内容是同 cwd 会话清单 +「`git status` 不记录作者，不要据此推断归属」。它排在最末，因为内容随别的会话起落变化，放进前缀会连累前面稳定的段落一起让 prompt cache 失效。`session_peers` 读同一份在场记录，只做本机检测、不查云端（本地与云模式都可用）。它会列出同 cwd 会话本轮写过的文件——写入路径由 `observeToolExecution`（`mica-tools`）在工具执行后记进本地 SQLite（本地模式；云模式本地 session 库关闭，没有这份台账），`run_shell` 里的重定向不在其中。传 `hours` 时额外列出最近 N 小时内结束的会话：本地模式读本地 SQLite，云模式读会话服务列表并只留本机写的会话（云模式本地 session 库关闭，不读它）；读取失败如实报错，不报「窗口内没有会话」。
+`session-autonomy` 只保留 order 1100 的 `concurrency` 动态段落，界面直接显示「并发会话」：同一工作目录上还有别的本机会话在跑（`mica-session/localPresence.ts` 的在场记录，即持有运行租约的会话自己登记的那份，`mica peers` 命令同源）时才渲染（没有并发就返回空串、不占 token），内容是同 cwd 会话清单 +「`git status` 不记录作者，不要据此推断归属」。它排在最末，因为内容随别的会话起落变化，放进前缀会连累前面稳定的段落一起让 prompt cache 失效。`session_peers` 读同一份在场记录，只做本机检测、不查云端（本地与云模式都可用）；在场记录缺标题时（登记早于标题生成、或旧版本进程登记的），本地模式用 turn lease 行上已保存的标题补齐，输出首行直接显示标题（读不到才报「标题未读到」），`mica peers` 命令同理。它会列出同 cwd 会话本轮写过的文件——写入路径由 `observeToolExecution`（`mica-tools`）在工具执行后记进本地 SQLite（本地模式；云模式本地 session 库关闭，没有这份台账），`run_shell` 里的重定向不在其中。传 `hours` 时额外列出最近 N 小时内结束的会话：本地模式读本地 SQLite，云模式读会话服务列表并只留本机写的会话（云模式本地 session 库关闭，不读它）；读取失败如实报错，不报「窗口内没有会话」。

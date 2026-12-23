@@ -1021,6 +1021,24 @@ describe('AgentRuntime tool status', () => {
 
     expect(sessions.current().agent.buildSystemPrompt()).toContain('Shared session guidance.');
   });
+
+  it('resolves the current Mica session id lazily even when bound after the client is created', async () => {
+    const { AgentRuntime } = await import('./AgentRuntime.js');
+    const { micaAgent } = await import('@packages/mica-agent/index.js');
+    const createModelClient = vi.mocked(micaAgent.createModelClient);
+    createModelClient.mockClear();
+    const agent = new AgentRuntime();
+    const options = createModelClient.mock.calls.at(-1)?.[0];
+    const resolve = options?.sessionId;
+    expect(typeof resolve).toBe('function');
+    const value = () => (typeof resolve === 'function' ? resolve() : resolve);
+    expect(value()).toBeUndefined();
+    let current = '20261223T000001Z-aaaaaa';
+    agent.bindSessionId(() => current);
+    expect(value()).toBe(current);
+    current = '20261223T000002Z-bbbbbb';
+    expect(value()).toBe(current);
+  });
 });
 
 describe('AgentRuntime without a configured model', () => {

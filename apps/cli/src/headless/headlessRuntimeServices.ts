@@ -81,6 +81,9 @@ export function createHeadlessRuntimeServices(options: HeadlessRuntimeServicesOp
           role: 'notice',
           content: text,
           ...(noticeOptions.displayContent !== undefined ? { displayContent: noticeOptions.displayContent } : {}),
+          ...(typeof noticeOptions.title === 'string' && noticeOptions.title.trim()
+            ? { title: noticeOptions.title.trim() }
+            : {}),
           variant: noticeOptions.variant,
           command: noticeOptions.command,
           status: noticeOptions.status,

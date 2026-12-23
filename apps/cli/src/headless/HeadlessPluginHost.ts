@@ -565,6 +565,9 @@ export function createHeadlessPluginHost(options: HeadlessPluginHostOptions): He
         const publish = () =>
           runtimeServices.showNotice(content, undefined, {
             ...(noticeOptions.displayContent !== undefined ? { displayContent: noticeOptions.displayContent } : {}),
+            ...(typeof noticeOptions.title === 'string' && noticeOptions.title.trim()
+              ? { title: noticeOptions.title.trim() }
+              : {}),
             ...(noticeOptions.variant ? { variant: noticeOptions.variant } : {}),
             ...(noticeOptions.command ? { command: noticeOptions.command } : {}),
             ...(noticeOptions.surface ? { surface: noticeOptions.surface } : {}),

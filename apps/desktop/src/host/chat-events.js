@@ -348,6 +348,9 @@ export function codexNotificationToEvent(notification, steerMessageId = null) {
           ? { fullText: params.notice.content }
           : {}),
         variant: params.notice?.variant,
+        ...(typeof params.notice?.title === 'string' && params.notice.title.trim()
+          ? { title: params.notice.title.trim() }
+          : {}),
         command: params.notice?.command,
         status: params.notice?.status,
         replace: params.replace === true,

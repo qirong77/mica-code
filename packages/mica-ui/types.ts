@@ -24,6 +24,8 @@ export interface MicaUiMessageParam {
   role: 'user' | 'assistant' | 'notice';
   content: string | MicaUiContentBlockParam[];
   displayContent?: string | MicaUiContentBlockParam[];
+  /** 纯文本显示标题（notice 行）；界面优先显示它而不是 command。 */
+  title?: string;
   variant?: 'commit' | 'config' | 'compact' | 'digest' | 'error' | 'success';
   command?: string;
   status?: MicaUiCommandStatus;
@@ -86,6 +88,8 @@ export type MicaUiCommandPanelVariant = 'commit' | 'config' | 'compact' | 'error
 export interface MicaUiCommandPanelItem {
   id: string;
   command: string;
+  /** 可选的纯文本显示标题；有值时替代 command 作为面板行标题。 */
+  title?: string;
   variant?: MicaUiCommandPanelVariant;
   status: MicaUiCommandPanelStatus;
   text: string;
@@ -136,6 +140,8 @@ export type MicaUiConversationMessage =
       role: 'notice';
       content: string | MicaUiContentBlockParam[];
       displayContent?: string | MicaUiContentBlockParam[];
+      /** 可选的纯文本显示标题；界面优先显示它而不是 command。 */
+      title?: string;
       variant?: 'commit' | 'config' | 'compact' | 'digest' | 'error' | 'success';
       command?: string;
       status?: MicaUiCommandStatus;

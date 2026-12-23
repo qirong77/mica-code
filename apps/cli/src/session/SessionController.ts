@@ -71,6 +71,8 @@ export type SessionAgentAdapter = {
   /** 可选：`/clear`、`/new` 之后清空插件在会话里的状态（含插件会话状态）。 */
   clearSession?(): void;
   recordSubagentUsage?(record: SubagentUsageRecord): void;
+  /** 可选：把当前会话 id 提供给模型请求（OpenAI Responses 的 session-id 请求头）。 */
+  bindSessionId?(resolve: () => string | undefined): void;
   readonly isRunning?: boolean;
   toConversationMessages(): MicaUiConversationMessage[];
 };
@@ -158,6 +160,7 @@ export class SessionController {
       // the codec envelope, not a local checkpoint file.
       persistent: this.todoPersistenceEnabled,
     }));
+    this.agent.bindSessionId?.(() => this.currentSessionId);
     this.agent.events?.on('thinkingCheckpoint', () => this.saveThinkingProgress());
     this.agent.events?.on('textRollback', () => this.saveThinkingProgress());
   }
@@ -237,12 +240,18 @@ export class SessionController {
    */
   private markLocalPresence(lease: RuntimeTurnLease, sessionId: string): void {
     const snapshot = this.agent.getSnapshot();
+    // 标题取对外展示值（手动/自动覆盖优先，否则用已保存的标题）；只写手动覆盖的话，
+    // 自动命名（session-rename 等）的会话在场记录里永远没有标题，session_peers 只能报 id。
+    const title =
+      sessionId === this.currentSessionId
+        ? this.getCurrentDisplayTitle()
+        : this.store.load(sessionId)?.title;
     this.presenceCleanups.set(
       lease,
       registerLocalSessionPresence({
         sessionId,
         cwd: process.cwd(),
-        ...(this.currentTitleOverride ? { title: this.currentTitleOverride } : {}),
+        ...(title && title !== 'Untitled session' && !isInternalCompactText(title) ? { title } : {}),
         ...(snapshot.role ? { role: snapshot.role } : {}),
         ...(snapshot.model ? { model: snapshot.model } : {}),
       }),
@@ -1581,10 +1590,12 @@ function sanitizeConversationMessage(value: unknown): MicaUiConversationMessage 
     return { role: 'assistant', content, ...display, ...(finishedAt !== undefined ? { finishedAt } : {}) };
   }
   if (record.role === 'notice') {
+    const title = typeof record.title === 'string' ? record.title.trim() : '';
     return {
       role: 'notice',
       content,
       ...display,
+      ...(title ? { title } : {}),
       ...(record.variant === 'commit' ||
       record.variant === 'config' ||
       record.variant === 'compact' ||

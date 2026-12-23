@@ -2,7 +2,7 @@ import { describe, expect, it, mock } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { ChatView, mergeReplayEvents, readChatRestore, statusLabel } from './ChatView'
+import { ChatView, MessageRowView, mergeReplayEvents, readChatRestore, statusLabel } from './ChatView'
 import { resetTranscriptCache, writeCachedTranscript } from './chat-cache'
 
 const payload = { id: 'node', sessionId: 'session', from: 'cursor' }
@@ -10,6 +10,55 @@ const page = { rows: [], startCursor: 'cursor' }
 const state = { sessionId: 'session', running: false, events: [] }
 const request = { signal: new AbortController().signal }
 const options = { ...request, isCurrent: () => true, getSessionId: () => payload.sessionId }
+
+describe('对话流里的状态行', () => {
+  const row = (message) => renderToStaticMarkup(<MessageRowView message={message} />)
+
+  it('摘要、通知、压缩说明、重试和命令回执共用高亮，用户与助手正文不带线', () => {
+    for (const [message, tone] of [
+      [{ kind: 'notice', variant: 'digest', status: 'running' }, 'running'],
+      [{ kind: 'notice', status: 'success', text: '写入完成' }, 'success'],
+      [{ kind: 'notice', command: '/retry', text: '请求暂时失败，正在重试\n502' }, 'warning'],
+      [{ kind: 'command', variant: 'error', title: '未知命令' }, 'error'],
+      [{ compactNote: true, text: '已清理工具调用' }, 'info']
+    ]) {
+      const html = row(message)
+      expect(html).toContain('chat-block')
+      expect(html).toContain(`data-tone="${tone}"`)
+    }
+    for (const role of ['user', 'assistant']) {
+      expect(row({ kind: 'message', role, text: '普通消息' })).not.toContain('chat-block')
+    }
+  })
+
+  it('压缩记录默认折叠，保留量、条数和本地时间独立展示', () => {
+    const compact = {
+      beforeTokens: 1190000,
+      keptTokens: 131700,
+      keptCount: 9,
+      createdAt: '2026-12-23T02:42:00.000Z'
+    }
+    const html = row({ kind: 'compact', text: '摘要正文', compact })
+    expect(html).toContain('chat-compact-block chat-block')
+    expect(html).toContain('aria-expanded="false"')
+    expect(html).toContain('压缩前 1.19M')
+    expect(html).toContain('131.7K')
+    expect(html).toContain('最近 9 条')
+    expect(html).toContain(compact.createdAt)
+    expect(html).not.toContain('摘要正文')
+  })
+
+  it('压缩元数据缺失时仍可读摘要，空摘要不产生可点的空行', () => {
+    const html = row({ kind: 'compact', text: '历史摘要' })
+    expect(html).toContain('已压缩上下文')
+    expect(html).toContain('aria-expanded="false"')
+    expect(html).not.toContain('chat-compact-meta')
+    const empty = row({ kind: 'compact', text: '  ', compact: { createdAt: 'bad', keptCount: 2 } })
+    expect(empty).not.toContain('<button')
+    expect(empty).not.toContain('<time')
+    expect(empty).toContain('保留最近 2 条')
+  })
+})
 
 describe('切回已卸载会话的首帧', () => {
   const node = { id: 'a', sessionId: 'session-a' }

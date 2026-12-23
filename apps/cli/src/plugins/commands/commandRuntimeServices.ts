@@ -139,9 +139,11 @@ function showCommandPanelNoticeForSession(
   const command = options.command ?? 'command';
   const id = commandPanelId(command);
   const now = Date.now();
+  const title = typeof options.title === 'string' ? options.title.trim() : '';
   updateCommandPanelItemForSession(context, ownerSessionId, id, (existing) => ({
     id,
     command,
+    ...(title ? { title } : {}),
     variant: options.variant === 'digest' ? undefined : options.variant,
     status: options.status ?? 'success',
     text,
@@ -209,7 +211,9 @@ export function showPluginNotice(content: string, options: PluginNoticeOptions =
   const ownerSessionId =
     options.owner === undefined ? undefined : context?.agentSessions.findByAgent(options.owner as AgentRuntime)?.id;
   if (options.owner !== undefined && !ownerSessionId) return;
+  const title = typeof options.title === 'string' ? options.title.trim() : '';
   showNoticeForSession(context, ownerSessionId, content, {
+    ...(title ? { title } : {}),
     ...(options.variant ? { variant: options.variant } : {}),
     ...(options.command ? { command: options.command } : {}),
     ...(options.surface ? { surface: options.surface } : {}),
@@ -222,12 +226,19 @@ function upsertNoticeForSession(
   context: ApplicationContext | null,
   ownerSessionId: string | undefined,
   text: string,
-  options: Pick<MicaUiConversationMessage & { role: 'notice' }, 'variant' | 'command' | 'status'>,
+  options: Pick<MicaUiConversationMessage & { role: 'notice' }, 'variant' | 'command' | 'status' | 'title'>,
   save = false,
   extra: { replace?: boolean } = {},
 ): void {
   const session = ownerSessionId ? context?.agentSessions.findById(ownerSessionId) : context?.agentSessions.current();
-  const message = { role: 'notice' as const, content: text, ...options };
+  const { title, ...noticeOptions } = options;
+  const normalizedTitle = typeof title === 'string' ? title.trim() : '';
+  const message = {
+    role: 'notice' as const,
+    content: text,
+    ...noticeOptions,
+    ...(normalizedTitle ? { title: normalizedTitle } : {}),
+  };
   if (!context || !session) {
     micaUi.conversation.setMessages(upsertCommandNotice(micaUi.conversation.messages.get(), message, extra));
     return;

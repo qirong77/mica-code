@@ -34,6 +34,8 @@ export function projectSession(raw) {
         ? { fullText: text(message.content) } : {}),
       variant: message.variant ?? null, command: message.command ?? null,
       status: message.status ?? null, usage: message.usage ?? null,
+      ...(typeof message.title === 'string' && message.title.trim()
+        ? { title: message.title.trim() } : {}),
       stop_reason: message.stop_reason ?? null,
       ...(typeof message.messageId === 'string' && message.messageId
         ? { messageId: message.messageId } : {}),

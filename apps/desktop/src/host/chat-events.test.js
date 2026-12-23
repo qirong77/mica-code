@@ -73,8 +73,8 @@ describe('chat event buffering', () => {
   it('projects a notice preview and full text together', () => {
     expect(codexNotificationToEvent({
       method: 'mica/notice/updated',
-      params: { notice: { role: 'notice', content: '完整摘要', displayContent: '短摘要…', variant: 'digest' } }
-    })).toMatchObject({ text: '短摘要…', fullText: '完整摘要' })
+      params: { notice: { role: 'notice', content: '完整摘要', displayContent: '短摘要…', title: '摘要标题', variant: 'digest' } }
+    })).toMatchObject({ text: '短摘要…', fullText: '完整摘要', title: '摘要标题' })
   })
   it('projects saved notice progress updates without replacing history or losing replay data', () => {
     const events = []
@@ -111,6 +111,7 @@ describe('chat event buffering', () => {
     })
     expect(notice).toMatchObject({ type: 'notice', text: 'Saved', replace: false })
     expect(notice).not.toHaveProperty('noticeIndex')
+    expect(notice).not.toHaveProperty('title')
     expect(codexNotificationToEvent({
       method: 'warning', emittedAtMs: 123,
       params: { threadId: 's1', warning: { message: 'Non-fatal' } }

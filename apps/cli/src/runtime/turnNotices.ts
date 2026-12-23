@@ -375,6 +375,7 @@ function toNotice(value: Record<string, unknown>): TurnNotice | null {
   if (typeof content !== 'string' || content.length === 0) return null;
   const notice: TurnNotice = { role: 'notice', content };
   if (typeof value.displayContent === 'string') notice.displayContent = value.displayContent;
+  if (typeof value.title === 'string' && value.title.trim()) notice.title = value.title.trim();
   if (isNoticeVariant(value.variant)) notice.variant = value.variant;
   if (typeof value.command === 'string') notice.command = value.command;
   if (isNoticeStatus(value.status)) notice.status = value.status;

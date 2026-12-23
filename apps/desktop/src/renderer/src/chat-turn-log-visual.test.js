@@ -96,18 +96,10 @@ describe('thinking block visual', () => {
     expect(css).toMatch(
       /\.main-chat \.chat-thinking-main \{[^}]*padding-left: var\(--chat-row-marker-width\)/
     )
-    expect(css).toMatch(
-      /\.main-chat \.chat-transcript > \.chat-thinking \{[^}]*--chat-thinking-node-x: 4\.5px/
-    )
     expect(css).toMatch(/\.main-chat \.chat-transcript > \.chat-thinking \{[^}]*margin: 5px 0 0/)
+    expect(css).toMatch(/\.chat-thinking \{[^}]*--notice-accent: var\(--color-info\)/)
     expect(css).toMatch(
-      /\.main-chat \.chat-thinking-main::before \{[^}]*background: color-mix\(in srgb, var\(--color-info\) 26%, var\(--color-line-soft\)\)/
-    )
-    expect(css).toMatch(
-      /\.main-chat \.chat-thinking-main::before \{[^}]*left: calc\(var\(--chat-thinking-node-x\) - 1px\)/
-    )
-    expect(css).toMatch(
-      /\.main-chat \.chat-thinking \.chat-thinking-head::before \{[^}]*left: calc\(var\(--chat-thinking-node-x\) - var\(--chat-thinking-node\) \/ 2 - var\(--chat-row-marker-width\)\)/
+      /\.main-chat \.chat-thinking \.chat-thinking-head::before \{[^}]*left: calc\(var\(--chat-marker-x\) - var\(--chat-thinking-node\) \/ 2 - var\(--chat-row-marker-width\)\)/
     )
     expect(css).toMatch(/\.main-chat \.chat-transcript > \.chat-thinking \{[^}]*background: transparent/)
     expect(css).not.toMatch(/\.main-chat \.chat-thinking-main::before \{[^}]*box-shadow:/)
@@ -116,6 +108,19 @@ describe('thinking block visual', () => {
     expect(css).toMatch(
       /\.main-chat \.chat-thinking-body \.chat-turn-log-thinking \{[^}]*font-size: 13px[^}]*line-height: 1\.55/
     )
+  })
+
+  it('aligns every transcript status with thinking and the dock on one shared rail', () => {
+    expect(css).toMatch(/\.chat-conversation-layout \{[^}]*--chat-marker-x: 4\.5px/)
+    const shared = css.match(
+      /\.chat-transcript > \.chat-block::before,\s*\.main-chat \.chat-thinking-main::before,\s*\.main-chat \.chat-status-dock::before \{([^}]*)\}/
+    )?.[1]
+    expect(shared).toContain('left: calc(var(--chat-marker-x) - 1px)')
+    expect(shared).toContain('width: 2px')
+    expect(shared).toContain('var(--notice-accent)')
+    expect(shared).not.toContain('box-shadow')
+    expect(css).not.toMatch(/\.chat-block:not\([^)]*(chat-digest-notice|chat-compact-block)/)
+    expect(css).toMatch(/\.chat-transcript > \.chat-block \{[^}]*padding-left: var\(--chat-row-marker-width\)/)
   })
 
   it('keeps the original plan and background rows', () => {
@@ -167,16 +172,10 @@ describe('thinking block visual', () => {
     expect(view).toContain('chat-plan-item-marker')
     expect(view).toContain('chat-plan-item-state')
     // 计划 / 后台任务那条竖轨与思考轨落在同一条竖线上：底栏不再另缩左外边距，
-    // 轨道圆心沿用思考块同一个 `--chat-thinking-node-x`，行内容也缩进同一个标记列。
-    expect(css).toMatch(
-      /\.main-chat \.chat-status-dock \{[^}]*--chat-thinking-node-x: 4\.5px/
-    )
+    expect(css).toMatch(/\.main-chat \.chat-status-dock \{[^}]*--notice-accent: var\(--color-success\)/)
     expect(css).toMatch(/\.main-chat \.chat-status-dock \{[^}]*margin: 2px 12px 7px 0/)
     expect(css).toMatch(
       /\.main-chat \.chat-status-dock \{[^}]*padding-left: var\(--chat-row-marker-width\)/
-    )
-    expect(css).toMatch(
-      /\.main-chat \.chat-status-dock::before \{[^}]*left: calc\(var\(--chat-thinking-node-x\) - 1px\)/
     )
     // 后台任务：保留原来的六列（$ shell / 状态 / 耗时 / 任务 id / 命令 / 终止），
     // 任务 id 回到行里（`chat-task-type`），不再被隐藏。
@@ -262,7 +261,7 @@ describe('thinking block visual', () => {
     expect(view).toContain('aria-label="展开思考"')
     expect(view).not.toContain('is-collapsed')
     expect(css).not.toContain('chat-thinking-footer.is-collapsed')
-    expect(css).toMatch(
+    expect(css).not.toMatch(
       /\.main-chat \.chat-thinking\[data-collapsed\] \.chat-thinking-main::before \{[^}]*display: none/
     )
     expect(css).toMatch(

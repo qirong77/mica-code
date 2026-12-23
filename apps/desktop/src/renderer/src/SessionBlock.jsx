@@ -1,37 +1,128 @@
-/**
- * 会话区「次级块」的统一外框。
- *
- * 主对话区里除了用户气泡和助手正文之外，还有一堆块：通知、命令回执、重试结果、
- * 长回复摘要、压缩检查点……它们原来各写各的 class 与配色，看起来像不同作者画的。
- * 这一层把共同的部分收拢成一套：
- *
- * - **一条左轨**（`chat-block` + `data-tone`，颜色见 `main-chat.css`），和思考块、
- *   底部停靠区的计划轨是同一条语言；
- * - **一个色调集合** `info | running | success | warning | error`，颜色只表达语义，
- *   块与块之间不再各挑一种高亮方式；
- * - **图标 + 正文** 两个固定槽位，正文宽度与行高沿用对话流的阅读栏。
- *
- * 插件也通过 `api.ui.SessionBlock` 拿到同一个组件（见 `PluginUiViews.jsx`）：
- * 插件页面里要画「一块状态」，用它，不要再自己描边配色。
- */
-export const SESSION_BLOCK_TONES = ['info', 'running', 'success', 'warning', 'error']
+import { useId, useState } from 'react'
+import {
+  IconAlertCircle,
+  IconAlertTriangle,
+  IconChevronRight,
+  IconCircleCheck,
+  IconInfoCircle,
+  IconLoader2
+} from '@tabler/icons-react'
+import { ArcoAction } from '@mica-config-ui/web'
+import Collapse from './Collapse'
 
+// The host owns the vocabulary, glyphs and accessible names. Never use plugin
+// input as a CSS class, an element name or a component constructor.
+const states = {
+  info: { label: '提示', icon: IconInfoCircle },
+  running: { label: '进行中', icon: IconLoader2 },
+  success: { label: '已完成', icon: IconCircleCheck },
+  warning: { label: '提醒', icon: IconAlertTriangle },
+  error: { label: '出错了', icon: IconAlertCircle }
+}
+export const SESSION_BLOCK_TONES = Object.freeze(Object.keys(states))
+
+export function sessionBlockTone(status, variant) {
+  for (const value of [status, variant]) {
+    if (value === 'warn') return 'warning'
+    if (SESSION_BLOCK_TONES.includes(value)) return value
+  }
+  return 'info'
+}
+
+/** Internal frame for transcript rows that own their disclosure (digest, checkpoint, retry). */
+export function SessionBlockFrame({ as: Tag = 'div', className = '', tone, ...props }) {
+  return (
+    <Tag
+      {...props}
+      className={`${className} chat-block`.trim()}
+      data-tone={sessionBlockTone(tone)}
+    />
+  )
+}
+
+function SessionBlockDetails({ children }) {
+  const [open, setOpen] = useState(false)
+  const id = useId()
+  return (
+    <>
+      <ArcoAction
+        className="chat-brief-toggle mica-arco-row"
+        aria-expanded={open}
+        aria-controls={open ? id : undefined}
+        onClick={() => setOpen((value) => !value)}
+      >
+        <IconChevronRight size={13} className="transition-transform" aria-hidden="true" />
+        <span>{open ? '收起详情' : '查看详情'}</span>
+      </ArcoAction>
+      <Collapse open={open}>
+        <div id={id} className="chat-brief-details">
+          {children}
+        </div>
+      </Collapse>
+    </>
+  )
+}
+
+/** Host-only slots: callers with specialized content can keep native controls and path links. */
 export function SessionBlock({
-  tone = 'info',
-  icon: Icon,
+  tone,
+  title,
+  icon,
+  iconLabel,
   className = '',
   children,
-  ...rest
+  details,
+  action,
+  ...props
 }) {
-  const resolved = SESSION_BLOCK_TONES.includes(tone) ? tone : 'info'
+  const resolved = sessionBlockTone(tone)
+  const state = states[resolved]
+  const Icon = resolved === 'running' ? state.icon : icon || state.icon
+  const showStatus = title && resolved !== 'info' && title !== state.label
+  const label = iconLabel ?? (showStatus || title === state.label ? undefined : state.label)
   return (
-    <div
-      className={`chat-notice chat-block${className ? ` ${className}` : ''}`}
-      data-tone={resolved}
-      {...rest}
+    <SessionBlockFrame {...props} className={`chat-notice ${className}`.trim()} tone={resolved}>
+      <Icon
+        className="chat-notice-icon"
+        size={16}
+        aria-label={label}
+        aria-hidden={label ? undefined : true}
+      />
+      <div className="chat-notice-body">
+        {title && (
+          <div className="chat-notice-title">
+            <strong>{title}</strong>
+            {showStatus && <span className="chat-notice-status">{state.label}</span>}
+          </div>
+        )}
+        {children}
+        {details && <SessionBlockDetails>{details}</SessionBlockDetails>}
+      </div>
+      {action}
+    </SessionBlockFrame>
+  )
+}
+
+/** The text-only contract shared by persisted notices and api.ui.SessionBlock. */
+export function SessionReceipt({ title, tone, text, details, renderText }) {
+  const heading = typeof title === 'string' ? title.trim() : ''
+  const preview = typeof text === 'string' ? text.trim() : ''
+  const full = typeof details === 'string' && details.trim() ? details.trim() : preview
+  if (!full && !heading) return null
+  // Keep pasted logs from filling the transcript even when a plugin omits displayContent.
+  const source = preview || full
+  const long = source.length > 240 || source.split('\n', 5).length > 4
+  const summary = long ? `${source.match(/^[^\r\n]{1,160}/u)?.[0] || ''}…` : source
+  const content = (value) => (
+    <span className="chat-notice-text">{renderText ? renderText(value) : value}</span>
+  )
+  return (
+    <SessionBlock
+      title={heading}
+      tone={tone}
+      details={full && full !== summary ? content(full) : null}
     >
-      {Icon ? <Icon className="chat-notice-icon" size={16} aria-hidden="true" /> : null}
-      <div className="chat-notice-body">{children}</div>
-    </div>
+      {summary && content(summary)}
+    </SessionBlock>
   )
 }

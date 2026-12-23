@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { createElement } from '../../../../../node_modules/react/index.js'
 import { renderToStaticMarkup } from '../../../../../node_modules/react-dom/server.node.js'
-import { Button, CollapsiblePanel } from '@mica-config-ui/web'
+import { ArcoAction, CollapsiblePanel } from '@mica-config-ui/web'
 import { DigestNotice, DigestNoticeContentView } from './DigestNotice'
 
 const source = (path) => readFileSync(new URL(path, import.meta.url), 'utf8')
@@ -11,12 +11,12 @@ describe('DigestNotice', () => {
   test('delegates an initially open summary to the shared Arco collapse adapter', () => {
     const children = createElement('div', { className: 'chat-markdown' }, 'Summary')
     const tree = DigestNotice({ children })
-    expect(tree.type).toBe('section')
+    expect(renderToStaticMarkup(tree)).toMatch(/^<section [^>]*class="chat-digest-notice chat-block"/)
     expect(tree.props['aria-label']).toBe('长回复摘要')
     const panel = tree.props.children
     expect(panel.type).toBe(CollapsiblePanel)
     expect(panel.props.defaultOpen).toBe(true)
-    expect(panel.props.title).toBe('长回复摘要')
+    expect(renderToStaticMarkup(panel.props.title)).toContain('长回复摘要')
     expect(panel.props.children).toBe(children)
     expect(panel.props.meta.props.children).toBe('自动整理')
   })
@@ -67,7 +67,7 @@ describe('DigestNotice', () => {
     expect(chat).not.toContain('function DigestNotice(')
   })
 
-  test('shows the short version initially and toggles the shared full-text button', () => {
+  test('shows the short version initially and toggles the full-text action', () => {
     let expanded = false
     const props = {
       text: 'Short…', fullText: 'Full **summary**',
@@ -80,20 +80,18 @@ describe('DigestNotice', () => {
     expect(initial).toContain('展开全文')
     expect(initial).not.toContain('Full **summary**')
     let view = DigestNoticeContentView({ ...props, expanded })
-    // 按钮独占一行且居中：它不可能接在块级 Markdown 后面，靠左挂在最后一行下面会在右边
-    // 拖出一整条空白。
     expect(view.props.children[1].props.className).toBe('chat-digest-more')
-    expect(view.props.children[1].props.children.type).toBe(Button)
+    expect(view.props.children[1].props.children.type).toBe(ArcoAction)
     view.props.children[1].props.children.props.onClick()
     view = DigestNoticeContentView({ ...props, expanded })
     expect(renderToStaticMarkup(view)).toContain('Full **summary**')
-    expect(renderToStaticMarkup(view)).toContain('收起')
+    expect(renderToStaticMarkup(view)).toContain('收起全文')
     view.props.children[1].props.children.props.onClick()
     expect(renderToStaticMarkup(DigestNoticeContentView({ ...props, expanded }))).toContain('Short…')
   })
 
   test('does not offer expansion for a missing or identical full text', () => {
-    for (const fullText of [undefined, 'Same']) {
+    for (const fullText of [undefined, '', '  ', 'Same']) {
       const html = renderToStaticMarkup(DigestNoticeContentView({
         text: 'Same', fullText, expanded: false, renderMarkdown: (text) => createElement('div', null, text)
       }))
@@ -102,62 +100,40 @@ describe('DigestNotice', () => {
     }
   })
 
-  test('centers the expand row instead of leaving it hanging on the left', () => {
-    const css = source('../assets/main-chat.css')
-    const start = css.indexOf('.main-chat .chat-digest-notice .chat-digest-more {')
-    expect(start).toBeGreaterThan(-1)
-    const rule = css.slice(start, css.indexOf('}', start))
-    expect(rule).toContain('justify-content: center')
-  })
-
-  test('shows a busy card immediately without rendering a placeholder as summary Markdown', () => {
-    const tree = DigestNotice({ status: 'running', children: 'Not ready' })
-    expect(tree.props['aria-busy']).toBe(true)
-    const panel = tree.props.children
-    expect(panel.props.defaultOpen).toBe(true)
-    expect(panel.props.meta.props.role).toBe('status')
-    expect(panel.props.meta.props.className).toContain('is-running')
-    expect(panel.props.meta.props.children).toBe('正在整理')
-    const html = renderToStaticMarkup(tree)
-    expect(html).toContain('正在提炼回复要点…')
+  test('keeps one busy status and its rail without a placeholder or disclosure', () => {
+    const html = renderToStaticMarkup(<DigestNotice status="running">Not ready</DigestNotice>)
+    expect(html).toContain('chat-digest-notice chat-block')
+    expect(html).toContain('data-tone="running"')
+    expect(html).toContain('aria-busy="true"')
+    expect(html).toContain('role="status"')
+    expect(html).toContain('正在整理长回复摘要…')
+    expect(html).toContain('animate-spin')
     expect(html).not.toContain('Not ready')
-    expect(html).toContain('aria-expanded="true"')
+    expect(html).not.toContain('aria-expanded')
   })
 
-  test('success and failure stop the running animation and show their content', () => {
-    for (const status of ['success', 'warning', 'error']) {
-      const children = createElement('div', null, 'Result')
-      const tree = DigestNotice({ status, children })
-      expect(tree.props['aria-busy']).toBe(false)
-      expect(tree.props.children.props.children).toBe(children)
-      const html = renderToStaticMarkup(tree)
-      expect(html).not.toContain('is-running')
+  test('keeps the rail and readable content when the summary finishes or fails', () => {
+    for (const status of ['info', 'success', 'warning', 'error']) {
+      const failed = status === 'warning' || status === 'error'
+      const html = renderToStaticMarkup(<DigestNotice status={status}>Result</DigestNotice>)
+      expect(html).toContain('chat-digest-notice chat-block')
+      expect(html).toContain(`data-tone="${failed ? 'warning' : 'info'}"`)
+      expect(html).toContain('aria-busy="false"')
+      expect(html).toContain('aria-expanded="true"')
+      expect(html).not.toContain('animate-spin')
       expect(html).not.toContain('chat-digest-pending')
-      expect(html).toContain(status === 'success' ? '自动整理' : '未生成')
+      expect(html).toContain(failed ? '未生成' : '自动整理')
       expect(html).toContain('Result')
     }
   })
 
-  test('uses theme tokens, chat typography and wrapping without a custom card skin', () => {
+  test('keeps chat typography, long inline code wrapping and motion preferences', () => {
     const css = source('../assets/app.css')
-    const start = css.indexOf('.chat-digest-notice {')
-    const digest = css.slice(start, css.indexOf('.chat-notice-error', start))
-    expect(digest).toContain('--color-bg-2: var(--color-accent-subtle)')
-    expect(digest).toContain('--color-fill-1: var(--color-canvas)')
-    expect(digest).toContain('font-family: var(--chat-font)')
-    expect(digest).toContain('font-size: var(--chat-text-size)')
-    expect(digest).toContain('line-height: 1.65')
-    expect(digest).toContain('font-size: calc(var(--chat-text-size) - 2px)')
-    expect(digest).toContain('min-width: 0')
-    expect(digest).toContain('overflow-wrap: anywhere')
-    expect(digest).toContain('white-space: normal')
-    expect(digest).toContain('prefers-reduced-motion: reduce')
-    expect(digest).not.toMatch(/--color-ask|gradient|box-shadow|border:|border-radius:/)
-    expect(css).not.toMatch(/\.chat-digest-(card|head|mark|title|body)\b/)
-    expect(css).toMatch(
-      /\.chat-digest-meta\.is-running,\s*\.chat-digest-pending \{\s*animation: chat-dot-breathe/
-    )
+    const chat = source('../assets/main-chat.css')
+    expect(chat).toMatch(/\.chat-digest-notice \.chat-markdown,[^{]+\{[^}]*var\(--chat-text-size\)\/1\.65 var\(--reading-font\)/)
+    expect(css).toMatch(/\.chat-digest-notice \.chat-markdown code[^}]*overflow-wrap: anywhere[^}]*white-space: normal/)
+    expect(css).toContain('prefers-reduced-motion: reduce')
     expect(css).toContain('animation-iteration-count: 1 !important')
+    expect(css + chat).not.toMatch(/\.chat-digest-pending[^}]*chat-dot-breathe/)
   })
-
 })
