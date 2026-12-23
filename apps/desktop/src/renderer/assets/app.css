@@ -7662,6 +7662,40 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
   opacity: 0.75;
 }
 
+/* ---------------------------------------------------------------------------
+ * 会话区「状态块」的语义色：`.chat-block`（组件见 `SessionBlock.jsx`）。
+ *
+ * 只定义调色，不定义形状——形状（那根细线、间距、对齐）在主对话的
+ * `main-chat.css` 里，因为同一个组件在插件页面里是普通卡片，不该带对话轨。
+ * `--notice-accent` 是这一块唯一的颜色来源：图标、轨、强调文字都用它。
+ * ------------------------------------------------------------------------- */
+.chat-block {
+  --notice-accent: var(--color-info);
+}
+
+.chat-block[data-tone='info'] {
+  --notice-accent: var(--color-info);
+}
+
+.chat-block[data-tone='running'] {
+  /* 「还没有结论」用中性灰，而不是主色：浅色主题里 `--color-accent` 与
+     `--color-info` 恰好同值，用主色画 running 会和 info 完全一样。在跑这件事
+     由转动的图标表达，颜色只表示「这一块还没有判断」。 */
+  --notice-accent: color-mix(in srgb, var(--color-fg) 62%, transparent);
+}
+
+.chat-block[data-tone='success'] {
+  --notice-accent: var(--color-success);
+}
+
+.chat-block[data-tone='warning'] {
+  --notice-accent: var(--color-warn);
+}
+
+.chat-block[data-tone='error'] {
+  --notice-accent: var(--color-danger);
+}
+
 /* 系统要求减少动态效果时一律关掉：包括上面所有入场与按压反馈。
    `animation-duration` 留 1ms 而不是 none —— 靠动画结束回调推进的逻辑（加载指示器等）
    仍然会走到下一帧。 */

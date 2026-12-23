@@ -173,6 +173,7 @@ const SessionDetailModal = lazyView(
 import { applyTurnTimingEvent, createTurnTimingState, summarizeTurnTiming } from './turn-timing'
 import { CodeView } from './CodeView'
 import { DigestNotice, DigestNoticeContent } from './DigestNotice'
+import { SessionBlock } from './SessionBlock'
 import { restoreChatNotices, upsertChatNotice } from './chat-notices'
 import { canCollapseMessage, measureChatCollapse } from './chat-collapse'
 import { ChatTooltip } from './chat-hover-tooltip'
@@ -3445,7 +3446,7 @@ function CompactNoteRow({ message }) {
   const detail = useMemo(() => compactToolDetailLines(message.detail), [message.detail])
   return (
     <ChatTooltip text={detail} label="压缩掉的工具调用">
-      <div className="chat-notice chat-notice-compact">
+      <div className="chat-notice chat-notice-compact chat-block" data-tone="info">
         <IconLayersSubtract className="chat-notice-icon" size={16} aria-hidden="true" />
         <div className="chat-notice-body">
           <span className="chat-notice-text">{message.text}</span>
@@ -3466,7 +3467,7 @@ function CompactCheckpointRow({ message, onOpenFile }) {
   const meta = message.compact || {}
   const headline = compactHeadline(meta)
   return (
-    <div className={`chat-compact-block${open ? ' is-open' : ''}`}>
+    <div className={`chat-compact-block chat-block${open ? ' is-open' : ''}`} data-tone="info">
       <button
         type="button"
         className="chat-compact-head"
@@ -3534,7 +3535,7 @@ function CompactCommandBrief({ lines, command, state }) {
   const hasMore = Boolean(details) || summary.length > 160
   const showCommand = titleParts[0].replace(/^\//, '').toLowerCase() !== command.replace(/^\//, '').toLowerCase()
   return (
-    <div className="chat-notice chat-notice-compact chat-command-brief" data-tone={state.tone}>
+    <div className="chat-notice chat-notice-compact chat-command-brief chat-block" data-tone={state.tone}>
       <Marker className="chat-notice-icon" size={16} aria-label={state.label} />
       <div className="chat-notice-body">
         <div className="chat-brief-heading" title={command}>
@@ -3625,12 +3626,12 @@ export function MessageRowView({
       )
       if (noticeLines.length === 1)
         return (
-          <div className="chat-retry-result" data-tone={tone}>
+          <div className="chat-retry-result chat-block" data-tone={tone}>
             {label}
           </div>
         )
       return (
-        <details key={tone} className="chat-retry-result" data-tone={tone} open={tone === 'error'}>
+        <details key={tone} className="chat-retry-result chat-block" data-tone={tone} open={tone === 'error'}>
           <summary>
             {label}
             <IconChevronDown size={12} aria-hidden="true" />
@@ -3646,42 +3647,40 @@ export function MessageRowView({
     }
     const Marker = state.icon
     return (
-      <div
-        className={`chat-notice chat-notice-${message.variant || 'info'}`}
-        data-tone={state.tone}
+      <SessionBlock
+        tone={state.tone}
+        icon={Marker}
+        className={`chat-notice-${message.variant || 'info'}`}
       >
-        <Marker className="chat-notice-icon" size={16} aria-hidden="true" />
-        <div className="chat-notice-body">
-          {(command || state !== noticeStates.info) && (
-            <div className="chat-notice-title">
-              {title}
-              {command && title !== state.label && message.status && (
-                <span className="chat-notice-status">{state.label}</span>
-              )}
-            </div>
-          )}
-          {message.variant === 'compact' && noticeLines.length > 1 ? (
-            <>
-              <span className="chat-notice-summary">{noticeLines[0]}</span>
-              <span className="chat-notice-text">
-                <PathText text={noticeLines.slice(1).join('\n')} />
-              </span>
-            </>
-          ) : (
+        {(command || state !== noticeStates.info) && (
+          <div className="chat-notice-title">
+            {title}
+            {command && title !== state.label && message.status && (
+              <span className="chat-notice-status">{state.label}</span>
+            )}
+          </div>
+        )}
+        {message.variant === 'compact' && noticeLines.length > 1 ? (
+          <>
+            <span className="chat-notice-summary">{noticeLines[0]}</span>
             <span className="chat-notice-text">
-              {String(noticeText || '')
-                .split(/(`[^`\r\n]+`)/g)
-                .map((part, index) =>
-                  index % 2 === 1 ? (
-                    <code key={index}>{part.slice(1, -1)}</code>
-                  ) : (
-                    <PathText key={index} text={part} />
-                  )
-                )}
+              <PathText text={noticeLines.slice(1).join('\n')} />
             </span>
-          )}
-        </div>
-      </div>
+          </>
+        ) : (
+          <span className="chat-notice-text">
+            {String(noticeText || '')
+              .split(/(`[^`\r\n]+`)/g)
+              .map((part, index) =>
+                index % 2 === 1 ? (
+                  <code key={index}>{part.slice(1, -1)}</code>
+                ) : (
+                  <PathText key={index} text={part} />
+                )
+              )}
+          </span>
+        )}
+      </SessionBlock>
     )
   }
   if (message.kind === 'tool') {

@@ -35,8 +35,19 @@ export function DigestNoticeContentView({ text, fullText, renderMarkdown, expand
 
 export function DigestNotice({ children, status }) {
   const running = status === 'running'
+  const tone = running
+    ? 'running'
+    : status === 'warning' || status === 'error'
+      ? 'warning'
+      : 'info'
   return (
-    <section className="chat-digest-notice" data-status={status} aria-label="长回复摘要" aria-busy={running}>
+    <section
+      className="chat-digest-notice chat-block"
+      data-status={status}
+      data-tone={tone}
+      aria-label="长回复摘要"
+      aria-busy={running}
+    >
       <CollapsiblePanel
         title="长回复摘要"
         meta={

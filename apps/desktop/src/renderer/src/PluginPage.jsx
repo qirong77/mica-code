@@ -6,7 +6,7 @@ import { createPluginHostApi } from './plugin-host'
 import { useIsMobile } from './hooks'
 import { notify } from './notify'
 import { lazyView } from './lazy-view'
-import { PluginAskDock } from './PluginUiViews'
+import { PluginAskDock, PluginSessionBlock } from './PluginUiViews'
 import { PluginSurface } from './PluginSurface'
 
 // 插件只依赖宿主组件能力，不直接 import ChatView 或另造对话渲染器。
@@ -188,7 +188,12 @@ export function PluginPage({
   const api = useMemo(
     () => ({
       ...hostApi,
-      ui: { Markdown: PluginMarkdown, Conversation, AskDock: PluginAskDock },
+      ui: {
+        Markdown: PluginMarkdown,
+        Conversation,
+        AskDock: PluginAskDock,
+        SessionBlock: PluginSessionBlock
+      },
       page: {
         beforeClose(handler) {
           beforeClose.add(handler)

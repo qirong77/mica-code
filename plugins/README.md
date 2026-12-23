@@ -1348,6 +1348,8 @@ Capabilities 会显示当前会话各插件的工具、技能与提示词来源�
 
 随包的输入框控件可调用 `api.openPage({search})` 打开本插件页面。整页提供 `api.ui.AskDock`，通过 `ask`、`submitting`、`onSubmit`、`onCancel` 和 `onActivity` 接入已有问答。`api.page.pin()` 将当前页面及查询参数保存在窗口地址中，刷新后可以恢复。`api.page.close()` 返回原页面。
 
+整页与浮窗还提供 `api.ui.SessionBlock`：会话区「状态块」的统一外框，和主对话区的通知、命令回执、重试结果、长回复摘要、压缩检查点共用同一根左轨和同一套语义色（`tone`: `info` / `running` / `success` / `warning` / `error`）。插件页面里要表达「一块状态」时用它（`<SessionBlock tone="warning" icon={IconAlertTriangle}>…</SessionBlock>`），不要自己描边配色，免得同一个意思在插件页和对话里长得不一样。
+
 随包插件的整页可使用宿主绑定好的 `api.ui.Conversation`，无需直接引用 ChatView 或自己维护模型请求、输入框和流式状态：
 
 ```jsx

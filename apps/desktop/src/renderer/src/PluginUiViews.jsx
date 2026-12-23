@@ -22,3 +22,12 @@ export function PluginAskDock(props) {
     </Suspense>
   )
 }
+
+/**
+ * 会话区「状态块」的宿主实现（`api.ui.SessionBlock`）。
+ *
+ * 和主对话区用的是同一个 `SessionBlock`（同样的左轨、同样的 `tone` 语义色）。
+ * 插件页面里要画「一块状态」——进行中、完成、失败、提示——用它，不要自己描边配色：
+ * 同一个意思在插件页和对话里要长得一样。它很轻（没有 ChatView 的依赖），直接同步导出。
+ */
+export { SessionBlock as PluginSessionBlock } from './SessionBlock'

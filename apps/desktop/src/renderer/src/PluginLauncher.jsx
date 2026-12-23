@@ -3,7 +3,7 @@ import { Button } from '@mica-config-ui/web'
 import { createPluginHostApi } from './plugin-host'
 import { pluginEntryLoader } from './plugin-entries'
 import { readPluginsDetails } from './plugins-details'
-import { PluginAskDock } from './PluginUiViews'
+import { PluginAskDock, PluginSessionBlock } from './PluginUiViews'
 import { PluginSurface } from './PluginSurface'
 
 /**
@@ -15,7 +15,10 @@ import { PluginSurface } from './PluginSurface'
  */
 export function PluginLauncher({ pluginId }) {
   const api = useMemo(
-    () => ({ ...createPluginHostApi(pluginId), ui: { AskDock: PluginAskDock } }),
+    () => ({
+      ...createPluginHostApi(pluginId),
+      ui: { AskDock: PluginAskDock, SessionBlock: PluginSessionBlock }
+    }),
     [pluginId]
   )
   const [state, setState] = useState({ Component: null, error: '' })

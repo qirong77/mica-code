@@ -1,5 +1,14 @@
 # UI 规范
 
+## 主会话区的块（统一左轨）
+
+- 会话区里除了用户气泡与助手正文，其余「一块状态」都走 `renderer/src/SessionBlock.jsx` 的 `.chat-block`：通知、命令回执、重试结果、长回复摘要（`DigestNotice`）、压缩检查点都套它。它只提供两件事——16px 图标槽与 `data-tone` 语义色；形状（那根线、间距）由各宿主决定，所以同一个组件在插件页里就是普通卡片。
+- 颜色只由 `data-tone` 决定，取值 `info / running / success / warning / error`（`SESSION_BLOCK_TONES`），定义在 `assets/app.css` 的 `.chat-block[data-tone]`，走既有 `--notice-accent`。`running` 用中性灰而不是主色：浅色主题里 `--color-accent` 与 `--color-info` 同值，用主色会让「进行中」和「提示」长得一样；「在跑」由图标自转表达。
+- 主对话里只有**一行的状态回执**带那根线（2px 圆头、`color-mix(语义色 34%, --color-line-soft)`、左缘 3.5px，与思考轨同一条竖线）：通知、命令回执、重试结果。长回复摘要与压缩检查点不带（前者有整段分隔线、后者有用户色带，再叠一根线就多出一条边）；Ask 卡用识别色 `--color-ask` 自成一体，排队行是待发送消息不是回执——这三类都不要加线。
+- 新增对话流里的块时先问「它能不能用 SessionBlock」，答案是否才另起样式，并在 `chat-block` 之外说明理由；加不加那根线按上一条判断，别一律加。
+- 插件要画「一块状态」时用 `api.ui.SessionBlock`（整页与浮窗都有），不要自己描边配色：同一个意思在插件页和对话里必须长得一样。
+- 改动这一片之后用 `apps/desktop/scripts/ui-forms/` 的单页基线过一遍（形态清单见该目录 README），别只看当前这一种状态。
+
 ## Ink
 
 - `mica-ui` 只管组件/store，runtime 经 `MicaUiRuntimeBridge` 映射。

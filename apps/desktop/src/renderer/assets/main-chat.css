@@ -1271,7 +1271,6 @@ html[data-appearance='light']
 
 /* Chat rows use the same reading measure. Plugin panels keep their own typography. */
 .main-chat .chat-transcript > :is(.chat-notice, .chat-command-result) {
-  --notice-accent: var(--color-info);
   align-items: start;
   gap: 8px;
   padding: 5px 0;
@@ -1282,6 +1281,13 @@ html[data-appearance='light']
   color: var(--color-fg-muted);
   font: var(--chat-text-size)/1.55 var(--reading-font);
   overflow-wrap: anywhere;
+}
+
+/* 还没换成 `.chat-block`（SessionBlock）的旧行拿默认语义色；换成块之后颜色由
+   `data-tone` 决定（app.css 的 `.chat-block[data-tone]`），所以这里必须排除它们，
+   否则这条更高特异性的默认值会把「进行中」也压成 info 蓝。 */
+.main-chat .chat-transcript > :is(.chat-notice, .chat-command-result):not(.chat-block) {
+  --notice-accent: var(--color-info);
 }
 
 .main-chat .chat-notice-text code {
@@ -3014,3 +3020,36 @@ html[data-appearance='light'] .main-chat .chat-thinking[data-collapsed] {
   }
 }
 
+/* ---------------------------------------------------------------------------
+ * 状态块的那根线（`.chat-block`，组件见 SessionBlock.jsx）。
+ *
+ * 和思考轨同一套画法：2px、圆头、贴着块的左缘，颜色是语义色掺进 `--color-line-soft`
+ * 的浅调——它要在长对话里读得出「这是一块状态」，又不该比正文更抢眼。不套整块描边、
+ * 不用底色、不做渐变。
+ *
+ * 只给**一行的状态回执**：通知、命令回执、重试结果。不给长回复摘要与压缩检查点
+ * （它们是带分隔线/色带的整段，再叠一根线就多出一条边）、Ask 卡（识别色和卡片本身
+ * 已经说清楚了）、排队行（它是待发送消息，不是状态回执）。
+ * ------------------------------------------------------------------------- */
+.main-chat .chat-transcript > :is(.chat-block:not(.chat-compact-block, .chat-digest-notice)) {
+  position: relative;
+  padding-left: 12px;
+}
+
+.main-chat .chat-transcript > :is(.chat-block:not(.chat-compact-block, .chat-digest-notice))::before {
+  content: '';
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  /* 和思考轨落在同一条竖线上（`.chat-thinking-main::before` 的 4.5px 圆心）：
+     否则对话流里会出现第二条轴线，块越多越花。 */
+  left: 3.5px;
+  width: 2px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--notice-accent) 34%, var(--color-line-soft));
+}
+
+/* 重试结果是 details/summary，行高比通知紧，线跟着收一点。 */
+.main-chat .chat-transcript > .chat-block.chat-retry-result {
+  padding-left: 12px;
+}
