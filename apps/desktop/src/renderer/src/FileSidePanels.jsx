@@ -196,7 +196,10 @@ export function SearchPanel({ root, onOpenFile, activePath }) {
         </ArcoAction>
       </header>
       <div className="shrink-0 space-y-1 px-2 pb-1">
-        <div className="flex h-[26px] items-center gap-1 rounded-[2px] border border-line bg-overlay-subtle px-2 focus-within:border-accent/70">
+        {/* 搜索框（输入 + Aa / ab / .*）共用一条外框，焦点态也只由这条外框表示：
+            `.mica-search-field` 在 app.css 里把行内 Arco 输入框的边框与底色压掉，
+            否则聚焦时会在行里再描一圈主色边，看起来像「框里套框」。 */}
+        <div className="mica-search-field flex h-[26px] items-center gap-1 rounded-[2px] border border-line bg-overlay-subtle px-2 focus-within:border-accent/70">
           <Input
             type="text"
             value={query}

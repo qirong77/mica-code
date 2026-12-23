@@ -72,3 +72,48 @@ export function modelTriggerLabel(modelId) {
   if (!modelId) return ''
   return modelId
 }
+
+/**
+ * 状态行与模型面板右栏显示哪个档位：只显示「这一轮真正会发出去」的那一档。
+ *
+ * - 拿不到模型档位（模型列表还没加载/模型不在列表里）：照原样显示，不猜；
+ * - 模型声明了没有任何档位：发不出推理参数，显示 `—`；
+ * - 当前档位不属于这个模型：host 每轮会收敛到模型自己的默认档位，这里提前显示同一结果。
+ *
+ * 面板右栏的「悬停模型 → 显示它的档位」也走这一份判定，两处不能各写一套。
+ */
+export function resolveDisplayedEffort(effort, levels, defaultEffort) {
+  if (!Array.isArray(levels)) return effort || '—'
+  if (levels.length === 0) return '—'
+  if (levels.includes(effort)) return effort
+  return defaultEffort && levels.includes(defaultEffort) ? defaultEffort : '—'
+}
+
+/**
+ * 模型面板左列该高亮哪一行：`activeId` 可能被搜索过滤掉了（打完搜索词，原来那一行
+ * 已经不在列表里），这时高亮落在第一行——右栏与回车选中的都必须是屏幕上看得见的那一行。
+ */
+export function highlightedModelId(models, activeId) {
+  if (!models?.length) return ''
+  return models.some((model) => model.value === activeId) ? activeId : models[0].value
+}
+
+/**
+ * 面板右栏（推理强度）该显示哪个模型的档位、哪一档被选中。
+ *
+ * 两列是二级关系：左列高亮哪个模型，右栏就是那个模型**自己声明**的档位。高亮的还是
+ * 正在使用的模型时，选中态就是当前档位；悬停到别的模型上时，标的是「换过去之后实际
+ * 会发出去」的那一档（它自己的默认档位，与状态行同一份判定），点它等于只换模型。
+ */
+export function resolveEffortPanel({ modelId, selectedModel, effort, effortsByModel }) {
+  const info = effortsByModel?.[modelId]
+  const levels = info?.efforts ?? []
+  return {
+    levels,
+    effort: resolveDisplayedEffort(
+      modelId === selectedModel ? effort : null,
+      levels,
+      info?.defaultEffort ?? null
+    )
+  }
+}

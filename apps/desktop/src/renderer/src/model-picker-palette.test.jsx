@@ -77,4 +77,15 @@ describe('model picker', () => {
     expect(source).not.toContain('export function ComposerEffortPicker')
     expect(source).toContain('onSelectEffort')
   })
+
+  test('右栏是左列的下一级：档位跟着高亮那一行换，点档位连模型一起定', () => {
+    // 两列共用一份「每个模型自己的档位」目录，右栏不再只认当前模型的档位。
+    expect(source).toContain('effortsByModel')
+    expect(source).toContain('resolveEffortPanel')
+    // 高亮那一行被搜索过滤掉时，右栏与回车跟着屏幕上看得见的第一行走。
+    expect(source).toContain('highlightedModelId')
+    expect(source).toContain('choose(highlighted)')
+    // 悬停在别的模型上点档位：把那个模型 id 一起交给宿主；悬停的就是当前模型时只改档位。
+    expect(source).toContain('onSelectEffort?.(level, sideModel === value ? undefined : sideModel)')
+  })
 })

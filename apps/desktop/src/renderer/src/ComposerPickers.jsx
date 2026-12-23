@@ -10,7 +10,7 @@ import {
   IconX
 } from '@tabler/icons-react'
 import { ArcoAction, Input, MenuItem, MenuList, PluginIcon, Select } from '@mica-config-ui/web'
-import { modelTriggerLabel } from './chat-model-identity'
+import { highlightedModelId, modelTriggerLabel, resolveEffortPanel } from './chat-model-identity'
 
 const EFFORT_LABELS = {
   none: '不请求推理', minimal: '最少推理', low: '轻量推理', medium: '默认推理',
@@ -213,7 +213,10 @@ function modelShortName(modelId) {
 
 /**
  * 模型与推理强度：一个固定宽高的面板（左列模型、右列推理强度），不再用会按目录伸缩的
- * 级联弹层。左列搜索框在面板里，行高固定，指针换行时不会跳；右列直接改当前模型的档位。
+ * 级联弹层。左列搜索框在面板里，行高固定，指针换行时不会跳。
+ *
+ * 两列是**二级**关系：左列高亮哪一行（悬停或方向键都算），右列就换成那个模型自己声明的
+ * 档位；点档位等于「这个模型 + 这一档」一次定下来，不必先点模型再回头点档位。
  *
  * 面板 portal 到 body、按触发器 rect 定位：既不受输入条容器的夹取，也不会把整条输入框
  * 撑开。收起时整块卸载，不留空弹层（空 options 闪「没有可用模型」就是这么来的）。
@@ -227,7 +230,7 @@ export function ComposerModelPicker({
   onVisibleChange,
   onSelect,
   onEscape,
-  efforts,
+  effortsByModel = null,
   effort = null,
   onSelectEffort
 }) {
@@ -241,6 +244,17 @@ export function ComposerModelPicker({
   const options = catalog?.options ?? []
   const groups = useMemo(() => filterModelGroups(options, query), [options, query])
   const models = useMemo(() => groups.flatMap((group) => group.children || []), [groups])
+  // 左列高亮的那一行：被搜索过滤掉时落到第一行（见 `highlightedModelId`）。
+  const highlighted = useMemo(() => highlightedModelId(models, activeId), [models, activeId])
+  // 右栏跟着左列高亮的那一行：那个模型自己声明的档位、它实际会发出去的那一档。
+  // 键盘换行与鼠标悬停改的是同一份 `activeId`，两条路都不用手工同步。
+  const sideModel = highlighted || value
+  const { levels: sideLevels, effort: sideEffort } = resolveEffortPanel({
+    modelId: sideModel,
+    selectedModel: value,
+    effort,
+    effortsByModel
+  })
   const empty = catalog?.error
     ? catalog.error
     : catalog?.loading
@@ -306,7 +320,7 @@ export function ComposerModelPicker({
 
   const move = (delta) => {
     if (!models.length) return
-    const current = models.findIndex((model) => model.value === activeId)
+    const current = models.findIndex((model) => model.value === highlighted)
     const index = Math.max(0, Math.min(models.length - 1, (current < 0 ? 0 : current) + delta))
     const next = models[index]
     if (!next) return
@@ -325,7 +339,7 @@ export function ComposerModelPicker({
     }
     if (event.key === 'Enter') {
       event.preventDefault()
-      choose(activeId)
+      choose(highlighted)
       return
     }
     if (event.key === 'Escape') {
@@ -336,7 +350,7 @@ export function ComposerModelPicker({
   }
 
   // 模型与推理强度合并成一枚触发器：`openai/gpt-6.2-sol_medium`。模型没有档位
-  // （`resolveDisplayedEffort` 给的是「—」）时只写模型 id，别缀一个假档位上去。
+  // （状态行那套判定给的是「—」）时只写模型 id，别缀一个假档位上去。
   const effortLabel = effort && effort !== '—' ? effort : ''
   const modelLabel = modelTriggerLabel(value)
   const label = modelLabel && effortLabel ? `${modelLabel}_${effortLabel}` : modelLabel
@@ -411,7 +425,7 @@ export function ComposerModelPicker({
                         </p>
                         {(group.children || []).map((model) => {
                           const selected = model.value === value
-                          const active = model.value === activeId
+                          const active = model.value === highlighted
                           return (
                             <button
                               key={model.value}
@@ -439,24 +453,25 @@ export function ComposerModelPicker({
               <div className="composer-model-panel-side">
                 <p className="composer-model-panel-side-title">
                   推理强度
-                  <span title={value || ''}>{modelShortName(value)}</span>
+                  <span title={sideModel || ''}>{modelShortName(sideModel)}</span>
                 </p>
-                {efforts?.length ? (
+                {sideLevels.length ? (
                   <div role="radiogroup" aria-label="推理强度">
-                    {efforts.map((level) => (
+                    {sideLevels.map((level) => (
                       <button
                         key={level}
                         type="button"
                         role="radio"
-                        aria-checked={level === effort}
-                        className={`composer-model-panel-effort${level === effort ? ' is-active' : ''}`}
+                        aria-checked={level === sideEffort}
+                        className={`composer-model-panel-effort${level === sideEffort ? ' is-active' : ''}`}
                         // 行上写模型自己声明的档位名（`high` / `xhigh` 这类就是发给模型的
                         // 那个值），中文说明只放悬停提示——两处都写会让人对不上请求里的参数。
                         title={EFFORT_LABELS[level] || level}
-                        onClick={() => onSelectEffort?.(level)}
+                        // 高亮的就是当前模型时只改档位；悬停在别的模型上就把那一行一起定下来。
+                        onClick={() => onSelectEffort?.(level, sideModel === value ? undefined : sideModel)}
                       >
                         <span>{level}</span>
-                        {level === effort && <IconCheck size={13} />}
+                        {level === sideEffort && <IconCheck size={13} />}
                       </button>
                     ))}
                   </div>

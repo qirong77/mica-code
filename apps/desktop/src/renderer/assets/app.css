@@ -7433,6 +7433,21 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
   animation: motion-rise-in var(--motion-base) var(--ease-soft) backwards;
 }
 
+/* 文件面板的搜索框：输入框和 Aa / ab / .* 共用外面那条框，焦点态也只由那条框表示
+   （`focus-within` 转强调色）。Arco 的 input 聚焦时会自己再描一圈主色边、把底色换成
+   画布色，叠在 26px 的行里就成了「框里套框」——和对话区 `.chat-find` 是同一个毛病，
+   同一处做法。边框只改成透明、不删掉；左右内边距改成 4px：行自己已经有 8px，加起来
+   正好和下面「包含的文件 / 排除的文件」两行（1px 边框 + 12px 内边距）的文字左边缘对齐。 */
+.mica-search-field .arco-input,
+.mica-search-field .arco-input:hover,
+.mica-search-field .arco-input:focus,
+.mica-search-field .arco-input.arco-input-focus {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  padding-inline: 4px;
+}
+
 /* 整窗盖住主界面的设置页 */
 .config-page-overlay {
   animation: motion-fade-in var(--motion-base) var(--ease-soft) backwards;

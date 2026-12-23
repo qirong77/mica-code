@@ -176,7 +176,12 @@ import { DigestNotice, DigestNoticeContent } from './DigestNotice'
 import { restoreChatNotices, upsertChatNotice } from './chat-notices'
 import { canCollapseMessage, measureChatCollapse } from './chat-collapse'
 import { ChatTooltip } from './chat-hover-tooltip'
-import { displayedModelId, modelPickerGroups, sameModelCatalogOptions } from './chat-model-identity'
+import {
+  displayedModelId,
+  modelPickerGroups,
+  resolveDisplayedEffort,
+  sameModelCatalogOptions
+} from './chat-model-identity'
 import { notify } from './notify'
 import {
   parseSessionMenuAction,
@@ -7625,23 +7630,36 @@ export function ChatView({
     ]
   )
 
-  /** 独立推理强度选择器的一次选择。 */
-  /** 改推理强度：单独的推理强度选择器与模型面板右栏共用这一份（面板里点档位也走这里）。 */
+  /**
+   * 面板右栏点一档：模型与推理强度一起定。
+   *
+   * 右栏跟着左列高亮的那一行走（悬停或方向键换行都会换模型），所以点档位时手里可能同时
+   * 有「换模型」和「改档位」两件事。`modelId` 由面板给：高亮的就是当前模型时它不传，
+   * 这里只改档位；否则先换模型再落档位——换模型那一步仍要过协议切换的闸口，被拦下时
+   * 一个都不改。
+   */
   const applyEffort = useCallback(
-    (level) => {
+    (level, modelId) => {
       if (!level) return
+      const switching = Boolean(modelId)
+      if (switching && !canSwitchModelProtocol(modelId, messages.length)) return
+      if (switching) applyOverride('model', modelId)
       applyOverride('variant', level)
       setPicker(null)
       notify({
         key: `chat-picker-effort:${nodeId}`,
         level: 'success',
-        text: `推理强度已切换为 ${level}`,
-        detail: '下次对话开始生效',
-        timeout: 3200
+        text: switching
+          ? `模型已设置为 ${modelId}，推理强度 ${level}`
+          : `推理强度已切换为 ${level}`,
+        detail: switching
+          ? '下次对话开始生效。提示词缓存可能失效，如上下文较大可在 Chat 区域右键选择 Compact'
+          : '下次对话开始生效',
+        timeout: switching ? 4200 : 3200
       })
       if (!isMobile) requestAnimationFrame(() => composerRef.current?.focus())
     },
-    [applyOverride, isMobile, nodeId]
+    [applyOverride, canSwitchModelProtocol, isMobile, messages.length, nodeId]
   )
 
   const closePicker = useCallback((event) => {
@@ -10292,9 +10310,9 @@ export function ChatView({
                         loading: picker?.kind === 'model' && Boolean(picker.loading),
                         error: picker?.kind === 'model' ? picker.error : ''
                       }}
-                      // 推理强度并进同一个面板的右栏：一次展开就能把模型和档位都定了，
-                      // 不用再点旁边那枚按钮；旁边的按钮仍然保留为直接改档位的入口。
-                      efforts={activeEffortLevels}
+                      // 推理强度并进同一个面板的右栏：左列高亮哪个模型，右栏就换成它的档位，
+                      // 点档位等于「这个模型 + 这一档」一起定。
+                      effortsByModel={modelEfforts}
                       effort={activeEffortLabel}
                       onSelectEffort={applyEffort}
                       disabled={running}
@@ -10556,16 +10574,6 @@ export function ChatView({
   )
 }
 
-/**
- * 状态行显示哪个档位：只显示「这一轮真正会发出去」的那一档。
- *
- * - 拿不到模型档位（模型列表还没加载/模型不在列表里）：照原样显示，不猜；
- * - 模型声明了没有任何档位：发不出推理参数，显示 `—`；
- * - 当前档位不属于这个模型：host 每轮会收敛到模型自己的默认档位，这里提前显示同一结果。
- */
-export function resolveDisplayedEffort(effort, levels, defaultEffort) {
-  if (!Array.isArray(levels)) return effort || '—'
-  if (levels.length === 0) return '—'
-  if (levels.includes(effort)) return effort
-  return defaultEffort && levels.includes(defaultEffort) ? defaultEffort : '—'
-}
+// 档位判定只有一份（`chat-model-identity` 的 `resolveDisplayedEffort`）：状态行、模型面板
+// 右栏、换模型时的收敛提示都读它。这里转出去，调用方照旧可以从 ChatView 取。
+export { resolveDisplayedEffort }
