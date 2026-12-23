@@ -379,20 +379,24 @@ describe('app.css 颜色 token 主题契约', () => {
   /**
    * 「等你做选择」是唯一卡住等你动手的状态：那枚青点必须常驻脉冲（chat-dot-ask），
    * 不能退回未读那种闪一下就停的短闪（chat-dot-unread），也不随 reduce-motion 之外
-   * 的原因停住。光晕让亮色主题里压深的青也能跳出来。
+   * 的原因停住。它与其他状态点同一尺寸（8px），只做透明度呼吸，不加光晕或缩放。
    */
-  it('等待选择的圆点常驻脉冲并带光晕，不再用一次性短闪', () => {
+  it('等待选择的圆点与其他状态点同尺寸、常驻呼吸，不再用一次性短闪', () => {
     for (const file of ['SessionTree.jsx', 'SessionQuickOpen.jsx']) {
       const source = readFileSync(resolve(RENDERER_DIR, file), 'utf8')
       expect(source, `${file} 的等待点用常驻脉冲`).toContain('bg-ask chat-dot-ask')
       expect(source.match(/bg-ask chat-dot-unread/g), `${file} 不再用一次性短闪`).toBeNull()
+      expect(source, `${file} 的等待点不放大一档`).not.toContain('size-2.5 shrink-0 rounded-full bg-ask')
     }
     const askDot = blockFor(css, /\.chat-dot-ask\s*\{/)
     expect(askDot, '.chat-dot-ask 存在').not.toBeNull()
     expect(askDot).toContain('animation: chat-dot-ask ')
     expect(askDot).toContain('infinite')
-    expect(askDot).toContain('box-shadow')
-    expect(css).toMatch(/@keyframes chat-dot-ask\s*\{/)
+    expect(askDot, '.chat-dot-ask 不加光晕').not.toContain('box-shadow')
+    const keyframes = blockFor(css, /@keyframes chat-dot-ask\s*\{/)
+    expect(keyframes, '@keyframes chat-dot-ask 存在').not.toBeNull()
+    expect(keyframes, '等待点不做缩放动画').not.toContain('scale(')
+    expect(keyframes, '等待点不加光晕').not.toContain('box-shadow')
   })
 
   it('亮色主题给每个重阴影配了同选择器的更轻阴影，暗色原值保持不动', () => {

@@ -815,8 +815,8 @@ body.is-resizing.is-resizing-terminal {
 }
 
 /* 侧栏状态灯：running 绿色呼吸，unread 蓝色短闪后静止，awaiting（ask）青色常驻
-   脉冲 + 光晕，终端进程靠常亮终端图标表达。呼吸只做透明度（不再 scale），否则
-   8px 圆点会看起来在抖。 */
+   呼吸，终端进程靠常亮终端图标表达。所有状态点都是 8px，呼吸只做透明度（不再
+   scale / 光晕），否则 8px 圆点会看起来在抖、或者凭阴影胖成一枚大圆。 */
 @keyframes chat-dot-breathe {
   0%,
   100% {
@@ -846,31 +846,20 @@ body.is-resizing.is-resizing-terminal {
 }
 
 /* 「等你做一个选择」（ask）是唯一一个卡住了、只有你动手才会继续的状态：不能像未读
-   那样闪一下就停，也不能只是一枚压暗的青点缩在行首。青点本身常驻脉冲（明暗 + 缩小），
-   外圈带一圈 --color-ask 光晕——亮底主题里压深的青靠它才能从一列灰点里跳出来。
+   那样闪一下就停。用 --color-ask 的识别色做常驻透明度呼吸——和其他状态点同一尺寸，
+   不再放大、加缩放或外圈光晕（那会让它在侧栏里变成一枚突兀的大圆点）。
    颜色仍是 ask 的识别色（不退回主题强调色，见 agent/ui.md）。 */
 @keyframes chat-dot-ask {
   0%,
   100% {
     opacity: 1;
-    transform: scale(1);
-    box-shadow:
-      0 0 0 1.5px color-mix(in srgb, var(--color-ask) 32%, transparent),
-      0 0 8px color-mix(in srgb, var(--color-ask) 75%, transparent);
   }
   50% {
-    opacity: 0.5;
-    transform: scale(0.78);
-    box-shadow:
-      0 0 0 4px color-mix(in srgb, var(--color-ask) 0%, transparent),
-      0 0 12px color-mix(in srgb, var(--color-ask) 85%, transparent);
+    opacity: 0.45;
   }
 }
 .chat-dot-ask {
-  box-shadow:
-    0 0 0 1.5px color-mix(in srgb, var(--color-ask) 32%, transparent),
-    0 0 8px color-mix(in srgb, var(--color-ask) 75%, transparent);
-  animation: chat-dot-ask 1.1s ease-in-out infinite;
+  animation: chat-dot-ask 1.6s ease-in-out infinite;
 }
 
 /* 会话行行首的终端标记：该会话有终端前台进程在跑，常亮高亮即可（与 running 的

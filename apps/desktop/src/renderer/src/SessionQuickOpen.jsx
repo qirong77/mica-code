@@ -8,8 +8,8 @@ import { groupById } from './session-projects'
 import { buildSessionQuickOpenItems } from './session-quick-open-rows'
 
 /**
- * 会话运行状态位：与侧栏同一套颜色（绿=运行中、红=上一轮失败、蓝=有未读、
- * 青=等你做选择，常驻脉冲）。没有状态时也占位，否则各行的标题列会随状态多少左右跳。
+ * 会话运行状态位：与侧栏同一套颜色、同一个尺寸（绿=运行中、红=上一轮失败、蓝=有未读、
+ * 青=等你做选择，常驻呼吸）。没有状态时也占位，否则各行的标题列会随状态多少左右跳。
  */
 const stateDots = {
   running: { label: '对话正在运行', look: 'rounded-full bg-success chat-dot-running' },
