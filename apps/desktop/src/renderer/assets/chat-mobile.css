@@ -4,19 +4,7 @@
     font-size: max(16px, var(--chat-text-size));
   }
 
-  .main-chat .chat-prompt-rail {
-    --rail-left: 0px;
-    --rail-handle: 12px;
-  }
-
-  .main-chat .chat-prompt-handle {
-    min-height: 44px;
-    justify-content: center;
-  }
-
-  /* 触屏上一列细线太难点：横线加宽一档，仍然是一条刻痕而不是圆点。 */
-  .main-chat .chat-prompt-tick { width: 16px; height: 3px; }
-  .main-chat .chat-prompt-tick[data-active] { width: 20px; }
+  .main-chat .chat-prompt-panel .mica-picker-row { min-height: 44px; }
 
   .main-chat .chat-ask-head .arco-btn {
     width: 32px;
@@ -95,7 +83,7 @@
 
 .main-chat.is-mobile .chat-prompt-rail {
   --rail-left: 0px;
-  --rail-handle: 12px;
+  --rail-gap: 12px;
 }
 
 .main-chat.is-mobile .chat-scroll {

@@ -62,15 +62,10 @@
 }
 
 .chat-prompt-rail {
-  --rail-left: 4px;
-  --rail-handle: 16px;
-  /* 手柄左缘到正文列左缘的距离（手柄里的刻痕再多 2px 留白）。取 14px 时刻痕的右缘
-     正好贴住正文列左缘：这一列与正文里的 `●` 标记列、思考块那条轨道连成一条左侧
-     沟槽，不再像原先那样往外探出近 20px；也不能再往里收——刻痕会和 `●` 叠在一起
-     （轨道是浮层，会盖住圆点）。
-     轨道仍跟着居中的正文列走，窗口再宽也不会飘到空白里变成一条孤立的小横线；
-     窄窗放不下时由 `max()` 兜住，仍贴住窗格左缘。 */
+  /* 向左借出命中区，最宽时右端也不碰正文的圆点和状态线。 */
+  --rail-left: clamp(8px, calc((100cqi - var(--session-column)) / 2 + 8px), 18px);
   --rail-gap: 14px;
+  --rail-width: calc(var(--rail-gap) + var(--rail-left));
   position: absolute;
   inset: 0 auto 0 0;
   left: max(
@@ -85,75 +80,156 @@
   pointer-events: none;
   font: 13px/1.45 var(--reading-font);
 }
-.chat-prompt-handle, .chat-prompt-panel {
+.chat-prompt-gutter, .chat-prompt-panel {
   position: absolute;
   top: 50%;
-  transform: translateY(-50%);
-  box-sizing: border-box;
+  translate: 0 -50%;
   max-height: calc(100% - 24px);
-  pointer-events: auto;
 }
+.chat-prompt-gutter { width: 100%; }
 .chat-prompt-handle {
-  left: var(--rail-left);
   display: flex;
-  width: var(--rail-handle);
+  width: var(--rail-width);
+  min-height: 44px;
   flex-direction: column;
   align-items: center;
+  justify-content: center;
   gap: 5px;
-  overflow: hidden;
   padding: 8px 0;
   border-radius: 4px;
+  color: var(--color-fg-muted);
+  cursor: pointer;
+  pointer-events: auto;
+}
+.chat-prompt-handle:focus-visible { outline: 1px solid var(--color-accent); outline-offset: -1px; }
+.chat-prompt-track, .chat-prompt-anchor { display: none; }
+.chat-prompt-tick {
+  width: 100%;
+  height: 3px;
+  flex: none;
+  border-radius: 2px;
+  background: currentColor;
+  opacity: .45;
+  transform: scaleX(.7);
+  transition: transform var(--motion-base) var(--ease-soft), opacity var(--motion-fast);
+}
+.chat-prompt-tick[data-active] {
+  transform: none;
+  color: var(--color-fg-max);
+  opacity: 1;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .main-chat:not(.is-mobile) :is(.chat-prompt-track, .chat-prompt-anchor) { display: block; }
+  /* 同一列的键盘焦点框；鼠标只命中刻度本身，轨道上下不留隐形按钮。 */
+  .main-chat:not(.is-mobile) .chat-prompt-handle:has(+ .chat-prompt-track) {
+    position: absolute;
+    inset: 0 auto 0 0;
+    padding: 0;
+    height: 100%;
+    min-height: 0;
+    pointer-events: none;
+  }
+  .main-chat:not(.is-mobile) .chat-prompt-handle:has(+ .chat-prompt-track) .chat-prompt-tick { display: none; }
+}
+.chat-prompt-track {
+  width: var(--rail-width);
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  overflow-anchor: none;
+  user-select: none;
+  pointer-events: auto;
+  mask-image: linear-gradient(transparent, black var(--fade-top, 0%), black calc(100% - var(--fade-bottom, 0%)), transparent);
+}
+.chat-prompt-track[data-fade-top] { --fade-top: min(20%, 24px); }
+.chat-prompt-track[data-fade-bottom] { --fade-bottom: min(20%, 24px); }
+.chat-prompt-step {
+  display: flex;
+  width: 100%;
+  height: var(--prompt-step);
+  align-items: center;
+  padding-inline: min(10%, 3px);
   cursor: pointer;
 }
-/* 时间线是一列短横线（照 Codex 那条轮次轨）：平时是浅浅一道，当前这一条更长更实，
-   指针停在哪一条上就把哪一条提亮。整列不带外壳——手柄本身不再有悬停底色，读的时候
-   它只是正文左边的一条刻痕。 */
-.chat-prompt-tick {
-  width: 12px;
+/* 只在固定命中格内缩放横线。以左端为轴，悬停从远到近逐档推开。 */
+.chat-prompt-step::before {
+  width: 100%;
   height: 2px;
-  flex: none;
-  border-radius: 1px;
+  border-radius: 2px;
   background: var(--color-fg-muted);
-  opacity: .45;
-  transition: width .12s ease, opacity .12s ease, background .12s ease;
+  content: '';
+  opacity: .43;
+  transform: scaleX(.39);
+  transform-origin: left;
+  transition: transform var(--motion-base) var(--ease-soft), opacity var(--motion-fast), background-color var(--motion-fast);
 }
-.chat-prompt-tick[data-preview] { opacity: .85; }
-.chat-prompt-tick[data-active] {
-  width: 16px;
+.chat-prompt-step[data-near='3']::before { transform: scaleX(.47); opacity: .5; }
+.chat-prompt-step[data-near='2']::before { transform: scaleX(.58); opacity: .6; }
+.chat-prompt-step[data-near='1']::before { transform: scaleX(.78); opacity: .75; }
+.chat-prompt-step[aria-current]::before {
+  background: var(--color-fg-max);
+  opacity: .9;
+}
+.chat-prompt-step[aria-current]:not([data-near])::before { transform: scaleX(.67); }
+.chat-prompt-step[data-near='0']::before {
+  transform: none;
   background: var(--color-fg-max);
   opacity: 1;
 }
+.chat-prompt-anchor {
+  position: absolute;
+  left: calc(var(--rail-width) + 6px);
+  top: 50%;
+  width: min(330px, calc(100% - var(--rail-width) - 16px));
+  translate: 0 -50%;
+  transition: transform var(--motion-fast) var(--ease-soft);
+}
+.chat-prompt-preview {
+  padding: 9px 11px;
+  overflow: hidden;
+}
+.chat-prompt-caption { display: flex; align-items: baseline; gap: 12px; }
+.chat-prompt-caption strong { flex: 1; font-weight: 550; }
+.chat-prompt-preview p {
+  display: -webkit-box;
+  margin: 4px 0 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  color: var(--color-fg-muted);
+  font-size: 12px;
+  line-height: 19px;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
 .chat-prompt-panel[hidden] { display: none; }
 .chat-prompt-panel:not([hidden]) {
-  left: calc(var(--rail-left) + var(--rail-handle));
+  left: calc(var(--rail-width) + 4px);
   display: flex;
   width: max-content;
-  min-width: min(220px, calc(100% - var(--rail-left) - var(--rail-handle) - 8px));
-  max-width: calc(100% - var(--rail-left) - var(--rail-handle) - 8px);
+  min-width: min(220px, calc(100% - var(--rail-width) - 12px));
+  max-width: calc(100% - var(--rail-width) - 12px);
   flex-direction: column;
   overflow-y: auto;
   overscroll-behavior: contain;
+  pointer-events: auto;
   padding: 4px;
 }
 .chat-prompt-panel .mica-picker-row {
   flex: none;
   cursor: pointer;
+  transition: background-color var(--motion-fast) var(--ease-soft);
 }
 .chat-prompt-row .mica-picker-label { flex: 1; }
-/* 每行最右一列是提问时刻：不跟着正文挤压（正文自己省略号），整列右对齐成一条时刻栏 */
-.chat-prompt-time {
-  flex: none;
-  text-align: end;
-}
-.chat-prompt-panel:has(.is-highlighted, :focus-visible) .chat-prompt-row[aria-current='location']:not(.is-highlighted, :focus-visible) {
+.chat-prompt-time { flex: none; text-align: end; }
+.chat-prompt-panel:has(:focus-visible) .chat-prompt-row[aria-current='location']:not(:focus-visible) {
   background: transparent;
 }
 .chat-prompt-older { justify-content: center; }
 .chat-prompt-panel .chat-prompt-older[aria-disabled='true'] { cursor: default; }
 .chat-prompt-error { padding: 4px 8px; color: var(--color-danger); }
-.chat-prompt-handle:focus-visible { outline: 1px solid var(--color-accent); outline-offset: -1px; }
 @container chat-pane (max-width: 580px) {
-  .chat-prompt-rail { --rail-left: 0px; --rail-handle: 12px; }
+  .chat-prompt-rail { --rail-gap: 12px; --rail-left: 0px; }
 }
 @container chat-pane (width < 320px) {
   .chat-prompt-rail { display: none; }

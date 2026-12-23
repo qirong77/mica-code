@@ -4,12 +4,21 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { ChatPromptTimeline } from './ChatPromptTimeline'
 import { SessionQuickOpen } from './SessionQuickOpen'
 
-test('长会话收起时手柄只呈现五个采样点', () => {
-  const prompts = Array.from({ length: 120 }, (_, index) => ({ id: `p${index}`, text: `提问 ${index}` }))
-  const markup = renderToStaticMarkup(createElement(ChatPromptTimeline, { prompts, listRef: { current: null } }))
+test('触屏手柄只呈现五个采样点，桌面轨道按轮次渲染且顶部不挂图标', () => {
+  const prompts = Array.from({ length: 120 }, (_, index) => ({
+    id: `p${index}`,
+    text: `提问 ${index}`
+  }))
+  const markup = renderToStaticMarkup(
+    createElement(ChatPromptTimeline, { prompts, hasOlder: true, listRef: { current: null } })
+  )
   const handle = markup.match(/<button\b[^>]*aria-expanded="false"[^>]*>(.*?)<\/button>/s)?.[1]
   expect(handle?.match(/<span\b/g)).toHaveLength(5)
   expect(handle?.match(/class="chat-prompt-tick"/g)).toHaveLength(5)
+  expect(markup.slice(0, markup.indexOf('chat-prompt-panel'))).not.toContain('<svg')
+  expect(markup).toContain('class="chat-prompt-step"')
+  expect(markup).not.toContain('role="tooltip"')
+  expect(markup).toContain('加载更早的提问')
 })
 
 test('快速打开保留标题、完整目录提示、状态名称和活动选项', () => {

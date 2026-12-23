@@ -1,6 +1,7 @@
-import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { IconChevronUp } from '@tabler/icons-react'
-import { conversationAnchorIndex, timelineDotIndices } from './chat-conversation-nav'
+import { conversationAnchorIndex, promptJumpPlan, timelineDotIndices } from './chat-conversation-nav'
+import { ChatPromptTrack } from './ChatPromptTrack'
 import { splitUserMessageImages } from './chat-paths'
 import { promptTimeLabel } from './chat-message-time'
 
@@ -12,9 +13,9 @@ function promptTitle(message) {
   return firstLine || (images.length ? imageTitle : '用户消息')
 }
 
-/** The gutter and flyout share a hover surface. Only an explicit jump scrolls the transcript. */
+/** 刻度直接跳转；完整列表留给触屏、键盘和加载更早的历史。 */
 export const ChatPromptTimeline = memo(function ChatPromptTimeline({
-  prompts, listRef, onJump, hasOlder, loadingOlder, historyError, onLoadOlder
+  prompts, transcript, listRef, onJump, hasOlder, loadingOlder, historyError, onLoadOlder
 }) {
   const panelId = useId()
   const root = useRef(null)
@@ -22,18 +23,17 @@ export const ChatPromptTimeline = memo(function ChatPromptTimeline({
   const panel = useRef(null)
   const rows = useRef([])
   const selected = useRef(null)
-  const [mode, setMode] = useState('closed')
+  const jumpFrame = useRef(0)
+  const [open, setOpen] = useState(false)
   const [activeId, setActiveId] = useState('')
-  const [previewId, setPreviewId] = useState('')
   const [focusId, setFocusId] = useState('')
   const [height, setHeight] = useState(0)
   const focusOnOpen = useRef(false)
   const titles = useMemo(() => prompts.map(promptTitle), [prompts])
   // 每条的本地时刻只算一次：列表可能几十条，别在渲染里重复解析。
   const times = useMemo(() => prompts.map((prompt) => promptTimeLabel(prompt.sentAt)), [prompts])
-  const activeIndex = prompts.findIndex((prompt) => prompt.id === activeId)
+  const activeIndex = useMemo(() => prompts.findIndex((prompt) => prompt.id === activeId), [prompts, activeId])
   const dots = useMemo(() => timelineDotIndices(prompts.length, height, activeIndex), [prompts.length, height, activeIndex])
-  const open = mode !== 'closed'
 
   useLayoutEffect(() => {
     const list = listRef.current
@@ -45,7 +45,7 @@ export const ChatPromptTimeline = memo(function ChatPromptTimeline({
       if (!list.clientHeight) return
       setHeight(list.clientHeight)
       const choice = selected.current
-      if (choice && Math.abs(list.scrollTop - choice.top) < 1 && rows.current.some((row) => row.dataset.messageId === choice.id)) {
+      if (choice && Math.abs(list.scrollTop - choice.top) < 1 && list.contains(choice.row)) {
         setActiveId(choice.id)
         return
       }
@@ -66,15 +66,15 @@ export const ChatPromptTimeline = memo(function ChatPromptTimeline({
       observer.disconnect()
       list.removeEventListener('scroll', schedule)
       cancelAnimationFrame(frame)
+      cancelAnimationFrame(jumpFrame.current)
     }
   }, [prompts, listRef])
 
-  const close = (restoreFocus = false) => {
+  const close = useCallback((restoreFocus = false) => {
     focusOnOpen.current = false
-    setMode('closed')
-    setPreviewId('')
+    setOpen(false)
     if (restoreFocus) handle.current?.focus({ preventScroll: true })
-  }
+  }, [])
 
   useEffect(() => {
     if (!open) return
@@ -91,12 +91,12 @@ export const ChatPromptTimeline = memo(function ChatPromptTimeline({
       document.removeEventListener('pointerdown', outside, true)
       document.removeEventListener('keydown', escape, true)
     }
-  }, [open])
+  }, [open, close])
 
   // A null focusId belongs to the paging button. When the last page arrives,
   // move its focus to the first newly available prompt before handling more keys.
   const pinnedFocus = focusId === null ? prompts[0]?.id : focusId || activeId || prompts[0]?.id
-  const leavingPager = mode === 'pinned' && focusId === null && !hasOlder && prompts.length > 0
+  const leavingPager = open && focusId === null && !hasOlder && prompts.length > 0
   useLayoutEffect(() => {
     const list = panel.current
     if (!open || !list) return
@@ -105,8 +105,7 @@ export const ChatPromptTimeline = memo(function ChatPromptTimeline({
       list.scrollTop = 0
       return
     }
-    const id = leavingPager ? pinnedFocus : previewId || (mode === 'pinned' ? pinnedFocus : activeId)
-    const row = id ? list.querySelector(`[data-prompt-id="${CSS.escape(id)}"]`) : list.querySelector('button')
+    const row = pinnedFocus ? list.querySelector(`[data-prompt-id="${CSS.escape(pinnedFocus)}"]`) : list.querySelector('button')
     if (!row) return
     // scrollIntoView would also scroll ancestors when the user is only previewing a prompt.
     const top = row.offsetTop
@@ -116,22 +115,37 @@ export const ChatPromptTimeline = memo(function ChatPromptTimeline({
       focusOnOpen.current = false
       row.focus({ preventScroll: true })
     }
-  }, [open, mode, pinnedFocus, previewId, activeId, leavingPager, hasOlder])
+  }, [open, pinnedFocus, leavingPager, hasOlder])
 
   const pin = () => {
-    if (mode === 'pinned') return close(true)
+    if (open) return close(true)
     focusOnOpen.current = true
-    setFocusId(previewId || activeId || prompts[0]?.id || '')
-    setMode('pinned')
+    setFocusId(activeId || prompts[0]?.id || '')
+    setOpen(true)
   }
-  const jump = (id) => {
+  const jump = useCallback((id, smooth = true) => {
+    const list = listRef.current
     const row = rows.current.find((item) => item.dataset.messageId === id)
-    if (!row) return
-    onJump(row)
-    selected.current = { id, top: listRef.current.scrollTop }
+    if (!row || !list?.contains(row)) return
+    cancelAnimationFrame(jumpFrame.current)
+    const delta = row.getBoundingClientRect().top - list.getBoundingClientRect().top
+    const { start, top } = promptJumpPlan(list, delta, smooth && !window.matchMedia('(prefers-reduced-motion: reduce)').matches)
+    const began = performance.now()
+    // 写完记录真实偏移（缩放时会取整）。用户滚轮、触控、分页等改了位置就立刻让出控制权。
+    const advance = (now) => {
+      const t = Math.min(1, Math.max(0, (now - began) / 200))
+      onJump(top + (start - top) * (1 - t) ** 3)
+      selected.current = { id, row, top: list.scrollTop }
+      if (t < 1 && Math.abs(list.scrollTop - top) >= 1) {
+        jumpFrame.current = requestAnimationFrame((time) => {
+          if (list.scrollTop === selected.current?.top) advance(time)
+        })
+      }
+    }
+    advance(began)
     setActiveId(id)
-    close(true)
-  }
+    if (open) close(true)
+  }, [listRef, onJump, open, close])
   const onListKey = (event) => {
     if (!['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'].includes(event.key) || event.nativeEvent.isComposing) return
     const buttons = Array.from(panel.current.querySelectorAll('button:not(:disabled)'))
@@ -145,26 +159,30 @@ export const ChatPromptTimeline = memo(function ChatPromptTimeline({
     if (event.key === 'End') next = buttons.length - 1
     event.preventDefault()
     event.stopPropagation()
-    setPreviewId('')
     buttons[Math.max(0, Math.min(next, buttons.length - 1))]?.focus({ preventScroll: true })
   }
 
   return (
     <nav ref={root} className="chat-prompt-rail" aria-label="本次对话的提问" data-no-chat-focus
-      onPointerEnter={(event) => { if (event.pointerType !== 'touch') setMode((value) => value === 'closed' ? 'hover' : value) }}
-      onPointerLeave={() => { setPreviewId(''); setMode((value) => value === 'hover' ? 'closed' : value) }}
       onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) close() }}>
-      <button type="button" ref={handle} className="chat-prompt-handle" aria-label="查看本次对话的提问"
-        aria-controls={panelId} aria-expanded={open} onClick={pin}
-        onKeyDown={(event) => { if (event.key === 'ArrowDown') { event.preventDefault(); pin() } }}>
-        {dots.map((index) => <span key={index} aria-hidden="true" className="chat-prompt-tick"
-          data-active={index === activeIndex || undefined} data-preview={prompts[index].id === previewId || undefined}
-          onPointerEnter={(event) => { if (event.pointerType !== 'touch') setPreviewId(prompts[index].id) }} />)}
-        {!prompts.length && <IconChevronUp size={12} aria-hidden="true" />}
-      </button>
+      <div className="chat-prompt-gutter" onContextMenu={(event) => {
+        event.preventDefault()
+        event.stopPropagation()
+        if (!open) pin()
+      }}>
+        <button type="button" ref={handle} className="chat-prompt-handle" aria-label="查看本次对话的提问"
+          aria-controls={panelId} aria-expanded={open} onClick={pin}
+          onKeyDown={(event) => { if (event.key === 'ArrowDown') { event.preventDefault(); pin() } }}>
+          {dots.map((index) => <span key={index} aria-hidden="true" className="chat-prompt-tick"
+            data-active={index === activeIndex || undefined} />)}
+          {!prompts.length && <span aria-hidden="true" className="chat-prompt-tick" />}
+        </button>
+        <ChatPromptTrack prompts={prompts} titles={titles} times={times} transcript={transcript}
+          activeIndex={activeIndex} paneHeight={height} onSelect={jump} listOpen={open} onOpenList={pin} />
+      </div>
       <div ref={panel} id={panelId} className="chat-prompt-panel mica-picker-surface" hidden={!open} onKeyDown={onListKey}>
         {(hasOlder || leavingPager) && <button className="chat-prompt-older mica-picker-row" type="button" aria-disabled={loadingOlder || !hasOlder}
-          onFocus={() => { setFocusId(null); setPreviewId(''); setMode('pinned') }}
+          onFocus={() => setFocusId(null)}
           onClick={(event) => {
             event.currentTarget.focus({ preventScroll: true })
             if (hasOlder && !loadingOlder) void onLoadOlder()
@@ -173,10 +191,9 @@ export const ChatPromptTimeline = memo(function ChatPromptTimeline({
         </button>}
         {historyError && <span className="chat-prompt-error" role="status">{historyError}</span>}
         {open && prompts.map((prompt, index) => <button key={prompt.id} type="button"
-          className={`chat-prompt-row mica-picker-row${previewId === prompt.id ? ' is-highlighted' : ''}`} data-prompt-id={prompt.id}
+          className="chat-prompt-row mica-picker-row" data-prompt-id={prompt.id}
           aria-current={prompt.id === activeId ? 'location' : undefined} tabIndex={prompt.id === pinnedFocus ? 0 : -1}
-          title={titles[index]} onPointerEnter={(event) => { if (event.pointerType !== 'touch') setPreviewId(prompt.id) }}
-          onFocus={() => { setFocusId(prompt.id); setMode('pinned') }} onClick={() => jump(prompt.id)}>
+          title={titles[index]} onFocus={() => setFocusId(prompt.id)} onClick={() => jump(prompt.id)}>
           <span className="mica-picker-label">{titles[index]}</span>
           {/* 提问列表也是时间线：一屏里往往横跨好几天，只靠顺序分不出哪句是刚才问的。
               时刻固定在最右一列（`当前` 让到它左边），扫描时是一条竖着的时刻栏；

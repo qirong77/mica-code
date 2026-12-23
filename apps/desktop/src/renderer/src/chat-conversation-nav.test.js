@@ -3,6 +3,9 @@ import { describe, expect, it } from 'bun:test'
 import {
   CONVERSATION_ANCHOR_TOLERANCE,
   conversationAnchorIndex,
+  promptJumpPlan,
+  promptRailWindow,
+  promptReplyExcerpt,
   timelineDotIndices,
   timelineUserMessages
 } from './chat-conversation-nav.js'
@@ -22,7 +25,70 @@ describe('提问时间线', () => {
     expect(timelineUserMessages([edited, reply], prompts)).toEqual([edited])
   })
 
-  it('短会话逐条显示，长会话最多五点，保留首尾和实际当前提问', () => {
+  it('预览只取该条提问的首段可见回答，不混入工具、思考和后续轮次', () => {
+    const ask = { role: 'user', kind: 'message', text: '请检查' }
+    const next = { ...ask }
+    const answer = {
+      role: 'assistant',
+      kind: 'message',
+      text: '## 结果\n**通过** `check`，见[报告](https://example.org)'
+    }
+    const rows = [
+      ask,
+      { ...answer, kind: 'tool' },
+      { ...answer, kind: 'reasoning' },
+      { ...answer, compactNote: true },
+      { ...answer, text: ' ' },
+      next,
+      answer,
+      { ...answer, text: '第二段' }
+    ]
+    expect(promptReplyExcerpt(rows, ask)).toBe('')
+    expect(promptReplyExcerpt(rows, next)).toBe('结果 通过 check，见报告')
+    expect(promptReplyExcerpt(rows, { ...ask })).toBe('')
+  })
+
+  it('按轮次滚动，只渲染可见刻度和缓冲区，两端按剩余历史渐隐', () => {
+    expect(promptRailWindow(4, 500, 0)).toEqual({
+      height: 40,
+      start: 0,
+      end: 4,
+      fadeTop: false,
+      fadeBottom: false
+    })
+    expect(promptRailWindow(1000, 500, 0)).toEqual({
+      height: 350,
+      start: 0,
+      end: 39,
+      fadeTop: false,
+      fadeBottom: true
+    })
+    expect(promptRailWindow(1000, 500, 1005)).toEqual({
+      height: 350,
+      start: 96,
+      end: 140,
+      fadeTop: true,
+      fadeBottom: true
+    })
+    expect(promptRailWindow(1000, 500, 9999)).toEqual({
+      height: 350,
+      start: 961,
+      end: 1000,
+      fadeTop: true,
+      fadeBottom: false
+    })
+    expect(promptRailWindow(1000, 30, 0).height).toBe(10)
+  })
+
+  it('跳转不越界，远距离只缓动最后半屏，拖动或减少动效时直接定位', () => {
+    const list = { scrollTop: 1600, scrollHeight: 4000, clientHeight: 400 }
+    expect(promptJumpPlan(list, 100, true)).toEqual({ start: 1600, top: 1700 })
+    expect(promptJumpPlan(list, -1700, true)).toEqual({ start: 200, top: 0 })
+    expect(promptJumpPlan(list, 3000, true)).toEqual({ start: 3400, top: 3600 })
+    expect(promptJumpPlan(list, -700, false)).toEqual({ start: 900, top: 900 })
+  })
+
+  it('触屏手柄最多五点，保留首尾和实际当前提问', () => {
     expect(timelineDotIndices(0, 500)).toEqual([])
     expect(timelineDotIndices(4, 500)).toEqual([0, 1, 2, 3])
     expect(timelineDotIndices(100, 72)).toEqual([0, 50, 99])
@@ -64,4 +130,3 @@ describe('conversationAnchorIndex', () => {
     expect(conversationAnchorIndex([], 500)).toBe(-1)
   })
 })
-

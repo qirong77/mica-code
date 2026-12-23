@@ -9160,12 +9160,13 @@ export function ChatView({
     }),
     [revealPathInFinder, transcriptOpenFile]
   )
-  const jumpToPrompt = useCallback((row) => {
+  const jumpToPrompt = useCallback((top) => {
     const list = listRef.current
-    if (!list || !list.contains(row)) return
-    stickToBottomRef.current = false
-    list.scrollTop += row.getBoundingClientRect().top - list.getBoundingClientRect().top
-    scrollStateRef.current = { top: list.scrollTop, stick: false }
+    if (!list) return
+    list.scrollTop = top
+    const stick = list.scrollHeight - list.clientHeight - list.scrollTop <= 1
+    stickToBottomRef.current = stick
+    scrollStateRef.current = { top: list.scrollTop, stick, prompt: true }
   }, [])
 
   // Composer input and task clocks don't change the transcript. Keep the element list as well
@@ -9356,6 +9357,9 @@ export function ChatView({
                 // 隐藏时浏览器会把 scrollTop 清成 0 并派发一次滚动事件（clientHeight 也是 0），
                 // 那不是用户滚的，别拿它覆盖记下来的位置。
                 if (element.clientHeight === 0) return
+                // 从底部跳往旧消息的前几帧仍在贴底阈值内，流式追加不能把它拉回去。
+                const previous = scrollStateRef.current
+                if (previous.prompt && previous.top === element.scrollTop) return
                 stickToBottomRef.current = atBottom
                 scrollStateRef.current = { top: element.scrollTop, stick: atBottom }
               }}
@@ -9427,6 +9431,7 @@ export function ChatView({
                 <ChatPromptTimeline
                   key={nodeId}
                   prompts={promptMessages}
+                  transcript={transcriptMessages}
                   listRef={listRef}
                   onJump={jumpToPrompt}
                   hasOlder={Boolean(loadedHistoryPage?.nextBefore)}
