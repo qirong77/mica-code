@@ -76,7 +76,7 @@ export function TurnFiles({ files }) {
             className="turn-files-head"
             title="Successful write and patch receipts only. Click a file to inspect its current contents on disk."
           >
-            {count} {count === 1 ? 'file' : 'files'} recorded this turn
+            Files changed this turn
           </div>
           {files.map((file) => (
             <FileRow key={file.path} file={file} onClose={() => setOpen(false)} />
@@ -100,14 +100,16 @@ export function TurnFiles({ files }) {
       }}
     >
       <ArcoAction
-        iconOnly
         type="button"
         className={`chat-message-files${open ? ' is-open' : ''}`}
-        aria-label={`${count} ${count === 1 ? 'file' : 'files'} recorded this turn`}
+        aria-label={`${count} ${count === 1 ? 'file' : 'files'} changed this turn`}
         aria-expanded={open}
-        title={`${count} ${count === 1 ? 'file' : 'files'} recorded this turn`}
+        title={`${count} ${count === 1 ? 'file' : 'files'} changed this turn`}
       >
-        <IconFileDiff size={15} aria-hidden="true" />
+        <IconFileDiff size={14} aria-hidden="true" />
+        <span>
+          {count} {count === 1 ? 'file' : 'files'} changed
+        </span>
       </ArcoAction>
     </ArcoPopover>
   )

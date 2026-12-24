@@ -202,6 +202,40 @@ describe('mica-server computer picker', () => {
     expect(api.web.read).toHaveBeenCalledTimes(2);
   });
 
+  it('highlights the composer machine button when the window is another computer', async () => {
+    vi.stubGlobal('location', {
+      search: '?remoteMachine=machine-b&remoteMachineName=Travel%20Mac',
+    });
+    const api = {
+      web: {
+        read: vi.fn(async () => ({
+          configured: true,
+          currentMachineName: 'Studio',
+          machines: [{ machineId: 'machine-b', machineName: 'Travel Mac', online: true }],
+        })),
+      },
+    };
+    const render = () => {
+      hooks.cursor = 0;
+      hooks.effects = [];
+      const tree = Composer({
+        api,
+        QuickPickDialog: ({ children }: { children: unknown }) => children,
+      });
+      for (const effect of hooks.effects) effect();
+      return tree;
+    };
+    render();
+    await vi.waitFor(() => expect(api.web.read).toHaveBeenCalledTimes(1));
+    const trigger = elements(render()).find((element) =>
+      String(element.props['aria-label'] || '').startsWith('运行电脑：'),
+    )!;
+    expect(trigger.props.className).toContain('composer-machine-trigger');
+    expect(trigger.props.className).toContain('is-remote');
+    expect(trigger.props['aria-label']).toContain('Travel Mac');
+    expect(trigger.props['aria-label']).toContain('当前是另一台电脑');
+  });
+
   it('shows this runtime’s LAN access switch and passcode inside the picker', async () => {
     const api = {
       web: {

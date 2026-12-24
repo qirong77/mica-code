@@ -264,6 +264,9 @@ describe('composer presentation', () => {
   test('aligns the model and usage labels with the same typography and control height', () => {
     const usageCss = read('../assets/chat-context-usage.css')
     expect(chatCss).toMatch(/\.chat-composer-actions \{[^}]*font: 12px\/1\.5 var\(--reading-font\)/)
+    expect(chatCss).toMatch(
+      /\.main-chat \.composer-model-picker \.composer-picker-trigger \{[^}]*border-radius: 999px/
+    )
     for (const rule of [
       chatCss.match(/^\.main-chat \.composer-picker-trigger \{([^}]+)\}/m)?.[1],
       usageCss.match(/\.chat-context-usage \{([^}]+)\}/)?.[1]

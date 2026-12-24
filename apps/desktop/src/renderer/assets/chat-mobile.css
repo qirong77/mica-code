@@ -716,24 +716,6 @@
   display: none;
 }
 
-.quick-pick-dialog[data-mobile] .quick-pick-machine-foot {
-  flex: none;
-  min-height: 46px;
-  gap: 10px;
-  padding: 8px 14px;
-  font-size: 12px;
-  line-height: 1.45;
-}
-
-.quick-pick-dialog[data-mobile] .quick-pick-machine-foot > span {
-  min-width: 0;
-  flex: 1 1 auto;
-}
-
-.quick-pick-dialog[data-mobile] .quick-pick-machine-close {
-  display: none;
-}
-
 @media (hover: none) and (max-height: 500px) {
   .main-chat .chat-bottom-dock:has(.chat-ask-card) .chat-composer-input > textarea {
     min-height: 32px;

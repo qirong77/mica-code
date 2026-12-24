@@ -38,10 +38,11 @@ describe('mobile quick pick sheets', () => {
     expect(appCss).toContain('@keyframes motion-sheet-in')
   })
 
-  it('keeps the machine picker footer and close affordance sheet-friendly', () => {
+  it('keeps the machine picker compact without the old footer row', () => {
     expect(machinePicker).toContain('quick-pick-machine-search')
-    expect(machinePicker).toContain('quick-pick-machine-foot')
-    expect(machinePicker).toContain('quick-pick-machine-close')
-    expect(mobileCss).toMatch(/\.quick-pick-dialog\[data-mobile\] \.quick-pick-machine-close \{[^}]*display: none/)
+    expect(machinePicker).not.toContain('quick-pick-machine-foot')
+    expect(machinePicker).not.toContain('quick-pick-machine-close')
+    expect(mobileCss).not.toContain('quick-pick-machine-foot')
+    expect(mobileCss).not.toContain('quick-pick-machine-close')
   })
 })

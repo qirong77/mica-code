@@ -25,6 +25,7 @@ import {
   IconLayersSubtract,
   IconArrowRight,
   IconArrowUp,
+  IconBrain,
   IconCheck,
   IconChevronDown,
   IconChevronRight,
@@ -2535,10 +2536,11 @@ function MessageFooter({
           type="button"
           className={`chat-message-thinking${thinking.open ? ' is-open' : ''}`}
           aria-expanded={thinking.open}
-          title={thinking.title}
+          aria-label={`${thinking.label} · ${thinking.title}`}
+          title={`${thinking.label} · ${thinking.title}`}
           onClick={thinking.onToggle}
         >
-          {thinking.label}
+          <IconBrain size={15} aria-hidden="true" />
         </button>
       ) : null}
       {/* 耗时常显，位置固定在操作按钮与时间之间。 */}

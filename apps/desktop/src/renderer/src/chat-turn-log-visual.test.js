@@ -187,7 +187,12 @@ describe('thinking block visual', () => {
     expect(view).toContain("entry.footnote ? 'Thought' : undefined")
     expect(flow).toContain('out.push(block(round, { panel: true }))')
     expect(view).toContain('className={`chat-message-thinking${thinking.open ? \' is-open\' : \'\'}`}')
-    expect(css).toMatch(/\.main-chat \.chat-message-thinking \{[^}]*font-size: 11px/)
+    expect(view).toContain('<IconBrain size={15}')
+    expect(view).toContain('aria-label={`${thinking.label} · ${thinking.title}`}')
+    expect(css).toMatch(/\.main-chat \.chat-message-thinking \{[^}]*width: 22px/)
+    expect(css).toMatch(
+      /\.main-chat \.chat-message-thinking:is\([^)]*\[aria-expanded='true'\]\) \{[^}]*background: var\(--color-active\)/
+    )
     expect(css).toMatch(/\.main-chat \.chat-thinking\[data-panel\] \{/)
   })
 

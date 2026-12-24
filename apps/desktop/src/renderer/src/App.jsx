@@ -2628,8 +2628,8 @@ export default function App({ takeInitialPreview } = {}) {
     [activeNode?.sessionId, sessions]
   )
   // 「运行电脑」打开的是同一个 origin 上的新窗口，窗口自己的地址带着 `remoteMachine`。
-  // 这里只负责把这扇窗和本机窗口区分开：标题、顶栏底色与机器名。机器名优先用会话
-  // 归属里的那份（改名后仍准确），其次才是打开窗口时带上的显示名。
+  // 这里只负责窗口标题：页面内的身份提示在输入框上方的「运行电脑」按钮上。
+  // 机器名优先用会话归属里的那份（改名后仍准确），其次才是打开窗口时带上的显示名。
   const [remoteWindowId] = useState(() => remoteWindowInfo(window.location.search)?.id || '')
   const remoteWindow = useMemo(() => {
     if (!remoteWindowId) return null
@@ -3544,10 +3544,6 @@ export default function App({ takeInitialPreview } = {}) {
             : shareView ? 'grid size-full grid-cols-1' : 'workspace-grid grid size-full'
         }
         data-sidebar-collapsed={!isMobile && !shareView && sidebarCollapsed || undefined}
-        data-remote-machine={remoteWindow ? remoteWindow.id : undefined}
-        style={
-          remoteWindow ? { '--remote-machine-hue': String(remoteWindow.hue) } : undefined
-        }
       >
         {isMobile && sessionsOpen && !shareView && (
           <div
@@ -3561,10 +3557,10 @@ export default function App({ takeInitialPreview } = {}) {
             inert={isMobile ? !sessionsOpen : sidebarCollapsed}
             className={
               isMobile
-                ? `app-sidebar safe-top safe-bottom absolute inset-y-0 left-0 z-[9100] flex w-[86vw] max-w-[330px] min-w-0 flex-col overflow-hidden border-r border-line bg-panel transition-transform duration-200 ${
+                ? `safe-top safe-bottom absolute inset-y-0 left-0 z-[9100] flex w-[86vw] max-w-[330px] min-w-0 flex-col overflow-hidden border-r border-line bg-panel transition-transform duration-200 ${
                     sessionsOpen ? 'translate-x-0 shadow-2xl' : '-translate-x-full'
                   }`
-                : 'app-sidebar safe-top safe-bottom relative flex min-w-0 flex-col overflow-hidden border-r border-line bg-panel'
+                : 'safe-top safe-bottom relative flex min-w-0 flex-col overflow-hidden border-r border-line bg-panel'
             }
           >
             {!isMobile && !sidebarCollapsed && (
@@ -3773,7 +3769,7 @@ export default function App({ takeInitialPreview } = {}) {
         )}
         <main className="relative flex min-w-0 min-h-0 flex-1 flex-col overflow-hidden bg-canvas">
           <header
-            className={`chat-topbar safe-top drag-region flex shrink-0 items-center gap-1.5 border-b border-line bg-panel px-3 font-medium text-nav-fg transition-[padding] ${isMobile ? 'h-11 text-sm' : 'h-8 text-xs'} ${!isMobile && !shareView && sidebarCollapsed ? 'pl-30' : ''}`}
+            className={`safe-top drag-region flex shrink-0 items-center gap-1.5 border-b border-line bg-panel px-3 font-medium text-nav-fg transition-[padding] ${isMobile ? 'h-11 text-sm' : 'h-8 text-xs'} ${!isMobile && !shareView && sidebarCollapsed ? 'pl-30' : ''}`}
           >
             {isMobile && !shareView && (
               <ArcoAction
@@ -3787,15 +3783,6 @@ export default function App({ takeInitialPreview } = {}) {
               >
                 <IconMenu2 size={19} />
               </ArcoAction>
-            )}
-            {remoteWindow && (
-              <span
-                className="remote-machine-chip shrink-0"
-                title={`这扇窗口连接的是「${remoteWindow.name}」`}
-              >
-                <span className="remote-machine-chip-dot" aria-hidden="true" />
-                <span className="max-w-44 truncate">{remoteWindow.name}</span>
-              </span>
             )}
             {/* 返回对话是主区顶栏最左的入口（与 CLI 的 prompt 前导一致）：非对话视图
                 下始终出现在最前，不要挪回右侧（分享页也留着它：那页只是没有左侧会话

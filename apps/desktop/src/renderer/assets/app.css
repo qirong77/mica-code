@@ -569,6 +569,7 @@ html[data-appearance='light'] .chat-ask-card {
     /* 对话区的字体：定义在根上而不是 `.chat-view`，因为详情弹窗与右键菜单都
        portal 到 body（要躲开对话区的 overflow 裁剪），拿不到 `.chat-view` 上的
        局部变量——放到根上两份都能解析。 */
+    --reading-font: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
     --chat-text-size: 13px;
     /* 停靠区的一行（回合日志的标题 / 思考 / 工具行，以及它下面 todo、subagent、
        后台、等待那几块的行）：终端式排版里一行就是一行字，所以这几处共用同一份
@@ -791,77 +792,31 @@ body.is-resizing-sidebar {
 .workspace-grid > aside { justify-self: end; width: var(--mica-sidebar-width); }
 .workspace-grid > main > header { transition-duration: var(--motion-panel); }
 
-/*
- * 「运行电脑」打开的窗口：同一个 origin、同一套页面，只靠地址里的 `remoteMachine` 区分。
- * 机器自己的色相铺在顶栏最上沿与标题徽标上，窗口标题也带机器名——多开两台电脑时，
- * 一眼看得出这扇窗在操作谁。色相只做标识，不参与任何权限或会话归属判定。
- */
-[data-remote-machine] :is(.chat-topbar, .app-sidebar > .drag-region) {
-  background:
-    linear-gradient(
-      90deg,
-      color-mix(in oklab, var(--color-panel) 88%, oklch(0.72 0.12 var(--remote-machine-hue))) 0%,
-      var(--color-panel) 58%
-    );
-  box-shadow: inset 0 2px 0
-    color-mix(in oklab, oklch(0.68 0.15 var(--remote-machine-hue)) 62%, transparent);
-}
-[data-remote-machine] .app-sidebar {
-  border-right-color: color-mix(
-    in oklab,
-    var(--color-line) 74%,
-    oklch(0.68 0.12 var(--remote-machine-hue))
-  );
-}
-[data-remote-machine] > main {
-  background: color-mix(
-    in oklab,
-    var(--color-canvas) 97%,
-    oklch(0.72 0.1 var(--remote-machine-hue))
-  );
-}
-.remote-machine-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 20px;
-  padding: 0 8px 0 6px;
-  border: 1px solid
-    color-mix(in oklab, oklch(0.68 0.14 var(--remote-machine-hue)) 28%, transparent);
-  border-radius: 999px;
-  background: color-mix(
-    in oklab,
-    oklch(0.68 0.14 var(--remote-machine-hue)) 14%,
-    transparent
-  );
-  color: var(--color-fg-strong);
-  font-size: 11px;
-  font-weight: 500;
-  -webkit-app-region: no-drag;
-  app-region: no-drag;
-}
-.remote-machine-chip-dot {
-  width: 6px;
-  height: 6px;
-  flex: none;
-  border-radius: 50%;
-  background: oklch(0.66 0.17 var(--remote-machine-hue));
-  box-shadow: 0 0 0 2px
-    color-mix(in oklab, oklch(0.68 0.14 var(--remote-machine-hue)) 20%, transparent);
-}
-.remote-machine-chip > span:last-child {
-  max-width: 11rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 /* 运行电脑弹窗底部的局域网开关：只借配置页的 Switch 本体，别把整块内嵌容器的排版带进来。 */
 .quick-pick-access-switch {
   display: inline-flex;
   width: auto;
   flex: none;
   align-items: center;
+}
+
+/* 在另一台电脑的窗口里，输入框上方的「运行电脑」按钮自己说明身份：
+   主题色底 + 字重 600；本机窗口保持原来的灰色幽灵按钮。 */
+.main-chat .composer-machine-trigger.is-remote {
+  background: var(--color-accent-subtle);
+  color: var(--color-accent);
+  font-weight: 600;
+}
+.main-chat .composer-machine-trigger.is-remote svg {
+  color: currentColor;
+}
+.main-chat .composer-machine-trigger.is-remote:hover {
+  background: var(--color-accent-region);
+  color: var(--color-accent);
+}
+/* 手机工具栏把 .arco-btn 的字色统一压成灰色（0,4,0）；远程机器的强调色要再高一档。 */
+.main-chat.is-mobile .chat-workspace-toolbar .composer-machine-trigger.is-remote {
+  color: var(--color-accent);
 }
 
 .workspace-sidebar-toggle.arco-btn:not(.mica-arco-row) {
@@ -7254,20 +7209,22 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
 
 /* 终端面板（对话页底部抽屉、编辑器底部抽屉）：外层高度在 0 与设定高度之间过渡，
    内层保持展开后的固定高度。xterm 的 ResizeObserver 因此看不到尺寸变化——抽屉
-   推拉时只是被裁切，不会一边展开一边重算行列，也不会闪。关闭后先等高度收完再
-   把 visibility 切掉，键盘与读屏也同步退出（`inert` 在 JSX 上）。 */
+   推拉时只是被裁切，不会一边展开一边重算行列，也不会闪。收起比展开快一档：
+   140ms 收完（用户点关闭就是要它立刻让位），展开仍用 200ms 的整块入场；
+   280ms 的 `--motion-panel` 留给侧栏这类整页结构切换。关闭后高度到 0 才把
+   visibility 切掉，键盘与读屏同步退出（`inert` 在 JSX 上）。 */
 .terminal-panel {
   height: 0;
   visibility: hidden;
   transition:
-    height var(--motion-panel) var(--ease-exit),
-    visibility var(--motion-panel) step-end;
+    height var(--motion-base) var(--ease-soft),
+    visibility var(--motion-base) step-end;
 }
 
 .terminal-panel.is-open {
   height: var(--terminal-height);
   visibility: visible;
-  transition: height var(--motion-panel) var(--ease-emphasized);
+  transition: height var(--motion-slow) var(--ease-emphasized);
 }
 
 /* 第一次打开时元素才挂载，普通 transition 没有"上一帧"可插值；用起始样式把
@@ -7293,11 +7250,6 @@ body.is-resizing-terminal .terminal-panel {
 .main-chat .chat-ask-card,
 .main-chat .chat-queue-dock-item {
   animation: motion-rise-in var(--motion-base) var(--ease-soft) backwards;
-}
-
-/* 新会话的欢迎标题：只随空会话一起挂载，不会在每一轮回答里重播。 */
-.main-chat .chat-start-title {
-  animation: motion-rise-in var(--motion-slow) var(--ease-soft) backwards;
 }
 
 /* 右键菜单：锚在指针上，从左上角展开。会话树与对话区的菜单共用这份皮肤。 */

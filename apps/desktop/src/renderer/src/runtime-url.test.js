@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { remoteMachineHue, remoteMachineId, remoteWindowInfo, runtimeUrl } from './runtime-url.js'
+import { remoteMachineId, remoteWindowInfo, runtimeUrl } from './runtime-url.js'
 
 describe('remote runtime URLs', () => {
   test('keeps local requests unchanged', () => {
@@ -31,9 +31,4 @@ describe('remoteWindowInfo', () => {
     expect(remoteWindowInfo('?session=one')).toBeNull()
   })
 
-  test('keeps the same hue for the same machine', () => {
-    expect(remoteMachineHue('machine-b')).toBe(remoteMachineHue('machine-b'))
-    expect(remoteMachineHue('machine-b')).toBeGreaterThanOrEqual(0)
-    expect(remoteMachineHue('machine-b')).toBeLessThan(360)
-  })
 })

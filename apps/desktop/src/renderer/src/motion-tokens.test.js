@@ -102,6 +102,17 @@ describe('JSX 钩子', () => {
     expect(MOTION_CSS).toMatch(/\.terminal-panel \{[\s\S]*height: 0;/)
     expect(MOTION_CSS).toContain('height: var(--terminal-height);')
     expect(MOTION_CSS).toContain('@starting-style')
+    // 收起要比展开快一档：点关闭时抽屉立刻让位，不拖 280ms 的结构动画。
+    expect(MOTION_CSS).toMatch(
+      /\.terminal-panel \{[\s\S]*height var\(--motion-base\) var\(--ease-soft\)/
+    )
+    expect(MOTION_CSS).toMatch(
+      /\.terminal-panel\.is-open \{[\s\S]*height var\(--motion-slow\) var\(--ease-emphasized\)/
+    )
+  })
+
+  it('新会话欢迎标题不挂入场动画，避免空会话状态刷新时反复闪烁', () => {
+    expect(MOTION_CSS).not.toMatch(/\.chat-start-title[\s\S]{0,80}animation:/)
   })
 
   it('顶部通知走 Arco Message，不再自绘卡片与入场动画', () => {

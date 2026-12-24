@@ -22,6 +22,14 @@ function currentRemoteMachineId() {
   }
 }
 
+function currentRemoteMachineName() {
+  try {
+    return new URLSearchParams(globalThis.location?.search || '').get('remoteMachineName')?.trim() || '';
+  } catch {
+    return '';
+  }
+}
+
 export function selectableMachines(catalog, currentMachineId = '') {
   const currentName = typeof catalog?.currentMachineName === 'string'
     ? catalog.currentMachineName.trim().toLocaleLowerCase()
@@ -149,7 +157,11 @@ export function Composer({ api, isMobile = false, QuickPickDialog, useHoverOpen 
   const remoteTarget = remoteMachine
     ? catalog.machines.find((machine) => machine.machineId === remoteMachine)
     : null;
-  const title = remoteTarget ? peerTitle(remoteTarget) : currentMachineName || '当前电脑';
+  const title = remoteTarget
+    ? peerTitle(remoteTarget)
+    : remoteMachine
+      ? currentRemoteMachineName() || `${remoteMachine.slice(0, 8)}…`
+      : currentMachineName || '当前电脑';
 
   const closePicker = () => {
     setQuery('');
@@ -239,9 +251,10 @@ export function Composer({ api, isMobile = false, QuickPickDialog, useHoverOpen 
         ref={anchorRef}
         {...hover.hoverProps}
         variant="ghost"
+        className={`composer-machine-trigger${remoteMachine ? ' is-remote' : ''}`}
         disabled={busy !== ''}
-        title={`运行电脑：${title}`}
-        aria-label={`运行电脑：${title}`}
+        title={`运行电脑：${title}${remoteMachine ? '（当前是另一台电脑）' : ''}`}
+        aria-label={`运行电脑：${title}${remoteMachine ? '（当前是另一台电脑）' : ''}`}
         aria-expanded={open}
         onClick={() => {
           hover.pin();
@@ -383,16 +396,6 @@ export function Composer({ api, isMobile = false, QuickPickDialog, useHoverOpen 
               )}
             </div>
           )}
-          <div className="quick-pick-machine-foot flex items-center justify-between border-t border-line px-3 py-2 text-[11px] text-fg-muted">
-            <span>通过会话服务中继运行；无需配置地址</span>
-            <button
-              type="button"
-              className="quick-pick-machine-close text-fg-soft hover:text-fg-max"
-              onClick={closePicker}
-            >
-              关闭
-            </button>
-          </div>
         </QuickPickDialog>
       )}
     </div>
