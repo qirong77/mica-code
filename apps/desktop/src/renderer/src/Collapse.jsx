@@ -12,12 +12,21 @@ import { useEffect, useState } from 'react'
  */
 export const COLLAPSE_DURATION = 160
 
-export default function Collapse({
-  open,
-  children,
-  className = '',
-  duration = COLLAPSE_DURATION
-}) {
+/** 长正文只折起预览以外的部分。全文保持同一份 DOM，便于量行、选择和搜索。 */
+export function CollapsePreview({ lines, open, children }) {
+  return (
+    <div
+      className={
+        lines ? `motion-collapse motion-collapse-preview${open ? ' is-expanded' : ''}` : undefined
+      }
+      style={lines ? { '--preview-height': `${lines}lh` } : undefined}
+    >
+      <div className={lines ? 'motion-collapse-clip' : undefined}>{children}</div>
+    </div>
+  )
+}
+
+export default function Collapse({ open, children, className = '', duration = COLLAPSE_DURATION }) {
   // `present` 管挂载，`expanded` 管 0fr/1fr：收起动画播放期间两者不同步。
   const [present, setPresent] = useState(open)
   const [expanded, setExpanded] = useState(open)

@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { IconChevronUp } from '@tabler/icons-react'
-import { conversationAnchorIndex, promptJumpPlan, timelineDotIndices } from './chat-conversation-nav'
+import { conversationAnchorIndex, timelineDotIndices } from './chat-conversation-nav'
 import { ChatPromptTrack } from './ChatPromptTrack'
 import { splitUserMessageImages } from './chat-paths'
 import { promptTimeLabel } from './chat-message-time'
@@ -23,7 +23,6 @@ export const ChatPromptTimeline = memo(function ChatPromptTimeline({
   const panel = useRef(null)
   const rows = useRef([])
   const selected = useRef(null)
-  const jumpFrame = useRef(0)
   const [open, setOpen] = useState(false)
   const [activeId, setActiveId] = useState('')
   const [focusId, setFocusId] = useState('')
@@ -66,7 +65,6 @@ export const ChatPromptTimeline = memo(function ChatPromptTimeline({
       observer.disconnect()
       list.removeEventListener('scroll', schedule)
       cancelAnimationFrame(frame)
-      cancelAnimationFrame(jumpFrame.current)
     }
   }, [prompts, listRef])
 
@@ -127,22 +125,8 @@ export const ChatPromptTimeline = memo(function ChatPromptTimeline({
     const list = listRef.current
     const row = rows.current.find((item) => item.dataset.messageId === id)
     if (!row || !list?.contains(row)) return
-    cancelAnimationFrame(jumpFrame.current)
     const delta = row.getBoundingClientRect().top - list.getBoundingClientRect().top
-    const { start, top } = promptJumpPlan(list, delta, smooth && !window.matchMedia('(prefers-reduced-motion: reduce)').matches)
-    const began = performance.now()
-    // 写完记录真实偏移（缩放时会取整）。用户滚轮、触控、分页等改了位置就立刻让出控制权。
-    const advance = (now) => {
-      const t = Math.min(1, Math.max(0, (now - began) / 200))
-      onJump(top + (start - top) * (1 - t) ** 3)
-      selected.current = { id, row, top: list.scrollTop }
-      if (t < 1 && Math.abs(list.scrollTop - top) >= 1) {
-        jumpFrame.current = requestAnimationFrame((time) => {
-          if (list.scrollTop === selected.current?.top) advance(time)
-        })
-      }
-    }
-    advance(began)
+    onJump({ delta, smooth }, (top) => { selected.current = { id, row, top } })
     setActiveId(id)
     if (open) close(true)
   }, [listRef, onJump, open, close])

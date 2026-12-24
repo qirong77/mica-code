@@ -14,6 +14,14 @@
 /** 最多同时挂着的会话数（含当前这个）：控制隐藏 ChatView 的 DOM/订阅开销。 */
 export const CHAT_CACHE_LIMIT = 10
 
+/** 仅直接父子之间表达方向。相邻列表行、兄弟节点、首次载入均原地切换。 */
+export function sessionDirection(previous, current) {
+  if (!previous?.id || !current?.id || previous.id === current.id) return null
+  if (current.parent === previous.id) return 'in'
+  if (previous.parent === current.id) return 'out'
+  return null
+}
+
 /**
  * 把 `activeId` 记成「最近用过」并裁到上限。`previous` 视为按使用时间升序
  * （末尾最新）。返回新数组，或**原引用**（没有任何变化时，避免无谓重渲染）。

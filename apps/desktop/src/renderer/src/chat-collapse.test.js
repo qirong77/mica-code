@@ -35,6 +35,10 @@ describe('measureChatCollapse', () => {
     })
   })
 
+  it('scrollHeight 向上取整半像素不额外多报一行', () => {
+    expect(measureChatCollapse({ scrollHeight: 371, lineHeight: 19.5 }).totalLines).toBe(19)
+  })
+
   it('行高不可用时按不折叠处理，不猜一个阈值', () => {
     expect(measureChatCollapse({ scrollHeight: 400, lineHeight: Number.NaN })).toEqual({
       collapsible: false,

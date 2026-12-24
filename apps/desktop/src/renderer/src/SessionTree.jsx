@@ -1,6 +1,6 @@
 import { lazyView } from './lazy-view'
 import { memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { SessionBlocks } from './SessionBlocks'
+import { observeSessionEdges, SessionBlocks } from './SessionBlocks'
 import { createPortal } from 'react-dom'
 import { ArcoAction, Input, resolvePluginIcon } from '@mica-config-ui/web'
 import {
@@ -137,7 +137,7 @@ const SessionDetailModal = lazyView(
 )
 
 const rowClassBase =
-  'group relative flex min-h-6 cursor-pointer gap-2 rounded-md pr-2 text-sm leading-5 text-nav-fg transition-colors hover:bg-overlay hover:text-fg-max active:bg-overlay-strong focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-line-strong'
+  'session-tree-row relative flex min-h-6 cursor-pointer gap-2 rounded-md pr-2 text-sm leading-5'
 
 const rowClass = `${rowClassBase} items-center`
 
@@ -146,15 +146,13 @@ const rowClass = `${rowClassBase} items-center`
 const rowClassTall = `${rowClassBase} items-start py-1`
 
 const groupRowClass =
-  'group/grow relative flex min-h-6 cursor-pointer items-center gap-2 rounded-md pr-2 text-[12.5px] font-medium leading-5 tracking-wide text-fg-strong transition-colors hover:bg-overlay hover:text-fg-max'
+  'session-tree-row session-group-row relative flex min-h-6 cursor-pointer items-center gap-2 rounded-md pr-2 text-[12.5px] font-medium leading-5 tracking-wide text-fg-strong'
 
 /**
  * 落点提示不用描边：整行浅底表示「进到这里」（换分区 / 嵌套），行间一条圆角细条表示
  * 「插到这一行前后」。边框式的单边高亮会被读成「这一行被选中了」，说的是另一件事。
  *
- * 浅底带 `!`（important）：行自己都带 `hover:bg-*`，而拖动时光标正好停在目标行上，
- * `:hover` 的选择器优先级更高，不加 important 浅底会被整块盖掉——看起来就是
- * 「拖上去毫无反应」。
+ * 浅底带 `!`（important）：命中反馈优先于行本身的选中、悬停与定位闪烁。
  */
 const dropIntoClass = 'bg-info/20! text-fg-max'
 
@@ -163,7 +161,7 @@ function DropBar({ position }) {
   return (
     <span
       aria-hidden="true"
-      className={`pointer-events-none absolute inset-x-1 z-10 h-0.5 rounded-full bg-info ${
+      className={`session-drop-bar pointer-events-none absolute inset-x-1 h-0.5 rounded-full bg-info ${
         position === 'before' ? 'top-0' : 'bottom-0'
       }`}
     />
@@ -307,7 +305,7 @@ function RowTail({ label, labelTitle, relativeTime, badge, badges = [] }) {
   const hidden = hiddenBadgeCount(badges)
   const badgesTitle = badges.map((badge) => badge.label).join(' / ')
   return (
-    <span className="relative flex min-w-4 shrink-0 items-center justify-end gap-1.5">
+    <span className="session-row-tail relative flex min-w-4 shrink-0 items-center justify-end gap-1.5">
       {badges.length > 0 && (
         <span
           className="flex min-w-0 items-center gap-1 overflow-hidden"
@@ -316,7 +314,7 @@ function RowTail({ label, labelTitle, relativeTime, badge, badges = [] }) {
           {visibleBadges(badges).map((badge) => (
             <span
               key={badge.key}
-              className={`flex max-w-[72px] shrink-0 items-center rounded px-1.5 text-[10px] text-fg-muted${badge.color ? '' : ' bg-overlay'}`}
+              className={`flex min-w-0 max-w-[72px] items-center rounded px-1.5 text-[10px] text-fg-muted${badge.color ? '' : ' bg-overlay'}`}
               style={badge.color ? { backgroundColor: `${badge.color}33` } : undefined}
             >
               <span className="min-w-0 truncate">{badge.label}</span>
@@ -328,10 +326,10 @@ function RowTail({ label, labelTitle, relativeTime, badge, badges = [] }) {
         </span>
       )}
       {badge ? (
-        <span className="rounded bg-overlay px-1.5 text-[10px] text-fg-muted">{badge}</span>
+        <span className="shrink-0 rounded bg-overlay px-1.5 text-[10px] text-fg-muted">{badge}</span>
       ) : (
         label && (
-          <span className="max-w-[88px] truncate text-[11px] text-fg-dim" title={labelTitle}>
+          <span className="max-w-[88px] shrink-[3] truncate text-[11px] text-fg-dim" title={labelTitle}>
             {label}
           </span>
         )
@@ -1315,6 +1313,9 @@ function SessionTreeContent({
   // 而筛选问的是「符合条件的都有哪些」。筛选是**设置**而不是「面板开着才生效」——
   // 关掉弹出层不该把列表悄悄换回全量。
   const filtering = filterMode !== 'all' || !!cwdFilter
+  useLayoutEffect(() => {
+    if (!suspended) return observeSessionEdges(treeScrollRef.current)
+  }, [suspended, searching, filtering])
   // 只有真的在筛才挂这个计时器，筛选项清空即停。
   const [filterNow, setFilterNow] = useState(() => Date.now())
   useEffect(() => {
@@ -1487,6 +1488,50 @@ function SessionTreeContent({
     const node = searchListRef.current?.querySelector(`[data-search-index="${searchFocus}"]`)
     node?.scrollIntoView({ block: 'nearest' })
   }, [searchFocus, searchItems])
+
+  // 全局不靠 Tab 遍历。空搜索框按 ↓ 进入列表，↑/↓ 移动焦点而不打开会话；
+  // ←/→ 到同一行的按钮。只看已挂载的行，跳过 Collapse 正在收起的子树。
+  const onTreeKeyDown = (event) => {
+    const { key, target, currentTarget } = event
+    if (
+      event.defaultPrevented ||
+      event.nativeEvent.isComposing ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.altKey ||
+      event.shiftKey ||
+      editing ||
+      drag
+    ) {
+      return
+    }
+    const fromSearch = target === searchInputRef.current && !searching && key === 'ArrowDown'
+    const row = target.closest('.session-tree-row, .session-tree-section')
+    if (!row && !fromSearch) return
+    if (target === row && row.matches('[role="treeitem"]') && (key === 'Enter' || key === ' ')) {
+      event.preventDefault()
+      if (!event.repeat) row.click()
+      return
+    }
+    let next
+    if (key === 'ArrowDown' || key === 'ArrowUp') {
+      const rows = Array.from(
+        currentTarget.querySelectorAll(
+          ':is(.session-tree-row, .session-tree-section):not([aria-hidden="true"] *)'
+        )
+      )
+      const index = rows.indexOf(row) + (key === 'ArrowDown' ? 1 : -1)
+      next = index < 0 ? searchInputRef.current : rows[index]
+      if (next?.matches('.session-tree-section')) next = next.querySelector('.session-section-toggle')
+    } else if (key === 'ArrowLeft' || key === 'ArrowRight') {
+      const controls = Array.from(row.querySelectorAll('button'))
+      if (row.matches('[role="treeitem"]')) controls.unshift(row)
+      next = controls[controls.indexOf(target) + (key === 'ArrowRight' ? 1 : -1)]
+    } else return
+    event.preventDefault()
+    next?.focus({ preventScroll: true })
+    if (next !== searchInputRef.current) next?.scrollIntoView({ block: 'nearest' })
+  }
 
   const openSearchItem = useCallback(
     (item) => {
@@ -1775,6 +1820,14 @@ function SessionTreeContent({
       // Pinned / Recent 里的会话不属于任何分组，分组没地方可去，那里不做反应。
       if (drag.kind === 'group') {
         if (section !== 'project' || !groupId) return
+        const plan = resolveDrop({
+          drag,
+          section,
+          groupId,
+          groups: projects?.groups,
+          position: 'into'
+        })
+        if (!plan) return
         event.preventDefault()
         event.stopPropagation()
         publishDropTarget({ section, groupId, onGroup: true, position: 'into' })
@@ -1797,10 +1850,9 @@ function SessionTreeContent({
         return
       }
       // Recent 按时间排，没有手动顺序；普通嵌套子行的位置由父会话决定，也不参与手动排序：
-      // 都不画「插到这一行前后」的条。但刚才是从中间那条带子移出来的话，得把「拖进来」
-      // 的高亮撤掉——否则光标已经离开中间，底色还亮着，看起来像还会嵌套进去。
-      if (section === 'recent' || drag.nestedParentSessionId) {
-        if (overRef.current?.into && overRef.current?.id === id) publishDropTarget(null)
+      // 同分区的草稿也不在手动顺序里。无效区域要撤掉上一处落点，不限于当前行。
+      if (section === 'recent' || drag.nestedParentSessionId || !canNestInto) {
+        publishDropTarget(null)
         return
       }
       publishDropTarget({ section, id, groupId, position })
@@ -1886,10 +1938,14 @@ function SessionTreeContent({
       openMenu(event, { session, items: menuItemsFor(session) })
     )
     return (
-      <li key={session.id}>
+      <li key={session.id} role="presentation">
         <div
+          role="treeitem"
+          tabIndex={active ? 0 : -1}
+          aria-selected={active}
+          aria-expanded={canCollapse ? !childCollapsed : undefined}
           data-reveal-key={`s:${session.id}`}
-          className={`${rowClass} relative ${
+          className={`${rowClass} ${
             isOver && isIntoDrop(over)
               ? dropIntoClass
               : active
@@ -2028,8 +2084,11 @@ function SessionTreeContent({
     const flashing = reveal?.key === `d:${node.id}`
     const longPress = longPressHandlers((event) => openMenu(event, { draft: node, items }))
     return (
-      <li key={node.id}>
+      <li key={node.id} role="presentation">
         <div
+          role="treeitem"
+          tabIndex={active ? 0 : -1}
+          aria-selected={active}
           data-reveal-key={`d:${node.id}`}
           className={`${rowClass} ${
             isOver && isIntoDrop(over)
@@ -2096,8 +2155,11 @@ function SessionTreeContent({
     const items = documentMenuItems()
     const longPress = longPressHandlers((event) => openMenu(event, { document: doc, items }))
     return (
-      <li key={`document:${doc.id}`}>
+      <li key={`document:${doc.id}`} role="presentation">
         <div
+          role="treeitem"
+          tabIndex={opened ? 0 : -1}
+          aria-selected={opened}
           className={`${rowClass} ${
             isOver && isIntoDrop(over)
               ? dropIntoClass
@@ -2171,9 +2233,13 @@ function SessionTreeContent({
         ? openMenu(event, { session, items: menuItemsFor(session) })
         : openMenu(event, { draft: item.draft, items: draftMenuItems() })
     return (
-      <li key={item.id}>
+      <li key={item.id} role="presentation">
         <div
+          role="treeitem"
+          tabIndex={-1}
+          aria-selected={active}
           data-search-index={index}
+          data-search-focused={searchFocus === index || undefined}
           className={`${snippet || cwdLine ? rowClassTall : rowClass} ${
             active
               ? 'bg-active text-fg-max'
@@ -2184,7 +2250,10 @@ function SessionTreeContent({
           data-session-source={source ? 'origin' : undefined}
           style={{ paddingLeft: rowIndent(0), ...source?.style }}
           title={[item.title, snippet?.text, item.cwd, source?.label].filter(Boolean).join('\n')}
-          onMouseEnter={() => setSearchFocus(index)}
+          onMouseMove={() => {
+            if (searchFocus !== index) setSearchFocus(index)
+          }}
+          onFocus={() => setSearchFocus(index)}
           onClick={() => openSearchItem(item)}
           onDoubleClick={() =>
             setEditing({ kind: session ? 'session' : 'draft', id: session?.id || item.draft.id })
@@ -2265,8 +2334,13 @@ function SessionTreeContent({
       openMenu(event, { group, items: groupMenuItems() })
     )
     return (
-      <li key={groupId}>
+      <li key={groupId} role="presentation">
         <div
+          role="treeitem"
+          tabIndex={-1}
+          aria-expanded={open}
+          aria-label={group.name}
+          data-editing={editingThis || undefined}
           className={`${groupRowClass} ${isOver && isIntoDrop(over) ? dropIntoClass : ''} ${
             drag?.kind === 'group' && drag.id === groupId ? 'opacity-40' : ''
           }`}
@@ -2286,7 +2360,7 @@ function SessionTreeContent({
           onClick={toggleOpen}
           onContextMenu={(event) => openMenu(event, { group, items: groupMenuItems() })}
           onDragOver={(event) => {
-            if (!drag) return
+            if (!drag || drag.kind === 'document') return
             const position = drag.kind === 'group' ? groupDropPosition(event, groupId) : null
             const allowed =
               drag.kind === 'group'
@@ -2364,7 +2438,7 @@ function SessionTreeContent({
           )}
           {/* 分组操作浮在行尾：它要是占位，右侧的时间就会被挤得比下面
               会话行的时间靠左；悬浮时让摘要淡出、按钮出现在同一块地方。 */}
-          <span className="pointer-events-none absolute inset-y-0 right-1 flex items-center gap-0.5 rounded-md px-0.5 opacity-0 transition-opacity group-hover/grow:pointer-events-auto group-hover/grow:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100 max-md:static max-md:pointer-events-auto max-md:opacity-100">
+          <span className="session-group-actions flex shrink-0 items-center gap-0.5 px-0.5">
             <ArcoAction
               type="button"
               iconOnly
@@ -2392,14 +2466,14 @@ function SessionTreeContent({
             </ArcoAction>
           </span>
           {digestTime ? (
-            <span className="shrink-0 text-[11px] tabular-nums text-fg-dim transition-opacity group-hover/grow:opacity-0">
+            <span className="session-group-time shrink-0 text-[11px] tabular-nums text-fg-dim">
               {digestTime}
             </span>
           ) : null}
         </div>
         {childRows.length > 0 && (
           <Collapse open={open}>
-            <ul className="flex flex-col gap-px">{childRows}</ul>
+            <ul role="group" className="flex flex-col gap-px">{childRows}</ul>
           </Collapse>
         )}
       </li>
@@ -2425,15 +2499,17 @@ function SessionTreeContent({
       !!source && (accepts ? accepts(source) : source.kind !== 'group')
     return (
       <div
-        className={`group/header relative mt-1 flex h-6 items-center gap-1 rounded-md pr-1 transition-colors hover:bg-overlay ${
+        className={`session-tree-section relative mt-1 flex h-6 items-center gap-1 rounded-md pr-1 ${
           isOverHeader ? dropIntoClass : ''
         }`}
         style={{ paddingLeft: rowIndent(0) }}
         onDragOver={
           dropSection
             ? (event) => {
-                if (!acceptsDrag(drag)) return
+                if (!acceptsDrag(drag) || drag.kind === 'document') return
+                if (!resolveDrop({ drag, section: dropSection, groups: projects?.groups })) return
                 event.preventDefault()
+                event.stopPropagation()
                 publishDropTarget({ header: dropSection })
               }
             : undefined
@@ -2452,7 +2528,7 @@ function SessionTreeContent({
       >
         <button
           type="button"
-          className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-md text-left text-[13px] font-medium text-fg-dim transition-colors hover:text-fg-strong"
+          className="session-section-toggle flex h-full min-w-0 flex-1 items-center gap-2 rounded-md text-left text-[13px] font-medium text-fg-dim"
           // sectionOpen 返回的是查询串或布尔值，aria 只接受 "true"/"false"
           aria-expanded={!!sectionOpen(name)}
           onClick={() => toggleSection(name)}
@@ -2460,14 +2536,14 @@ function SessionTreeContent({
           <Slot>
             <IconChevronRight
               size={14}
-              className={`text-fg-dim transition-transform ${sectionOpen(name) ? 'rotate-90' : ''}`}
+              className={`transition-transform ${sectionOpen(name) ? 'rotate-90' : ''}`}
             />
           </Slot>
           <Slot>
-            <Icon size={14} className="text-fg-dim" />
+            <Icon size={14} />
             <RowBadge state={hiddenState} scope={label} />
           </Slot>
-          <span className="flex-1 truncate text-fg-dim" title={metaTitle}>
+          <span className="flex-1 truncate" title={metaTitle}>
             {label}
           </span>
         </button>
@@ -2479,7 +2555,7 @@ function SessionTreeContent({
             aria-label={addTitle}
             // 与分区图标、标题同一个灰阶：加号是「这个分区里加一样东西」的入口，
             // 不是一条更重要的动作，默认不该比左边那串文字更黑、更抢眼。
-            className="shrink-0 text-fg-dim opacity-0 transition-opacity hover:text-fg-strong group-hover/header:opacity-100 focus-visible:opacity-100 max-md:opacity-100"
+            className="session-section-action shrink-0 text-fg-dim hover:text-fg-strong"
             // 位置由 flex 给：行高 24px、两侧各 4px 的按钮，图标因此与左侧箭头、文件夹
             // 落在同一条水平中线上（绝对定位时它会贴着行的上沿浮起来）。
             style={{ width: 20, height: 20, padding: 0 }}
@@ -2512,15 +2588,23 @@ function SessionTreeContent({
 
   return (
     <>
-      <div className="relative flex min-h-0 flex-1 flex-col">
+      <div className="session-tree-frame relative flex min-h-0 flex-1 flex-col">
         <div
           ref={treeScrollRef}
-          className="min-h-0 flex-1 overflow-auto px-2 pb-2 no-drag"
+          className="session-tree-scroll min-h-0 flex-1 overflow-auto px-2 pb-2 no-drag"
+          data-mobile={mobile || undefined}
+          data-dragging={drag ? true : undefined}
           aria-busy={busy || undefined}
+          onKeyDown={onTreeKeyDown}
+          // 有效落点会 stopPropagation；行间空白、源行和不可接收的区域都清掉旧提示。
+          onDragOver={drag ? () => publishDropTarget(null) : undefined}
+          onDragLeave={(event) => {
+            if (drag && !event.currentTarget.contains(event.relatedTarget)) publishDropTarget(null)
+          }}
         >
           {/* 搜索框钉在滚动容器顶部：会话一多就要往下滚，搜索框跟着滚出去的话，想搜索
             还得先滚回顶部。`-mx-2 px-2` 让底色铺满整条，滚过去的内容不会从两侧透出来。 */}
-          <div className="sticky top-0 z-10 -mx-2 mb-1.5 bg-panel px-2 pt-0.5 pb-1.5">
+          <div className="session-tree-toolbar sticky top-0 z-10 -mx-2 mb-1.5 bg-panel px-2 pt-0.5 pb-1.5">
             <div className="flex h-7 items-center gap-1.5">
               <Input
                 ref={(instance) => {
@@ -2536,7 +2620,8 @@ function SessionTreeContent({
                 prefix={<IconSearch size={13} />}
                 onChange={(value) => updateTreeState({ query: value })}
                 onKeyDown={(event) => {
-                  if (event.key === 'ArrowDown') {
+                  if (event.nativeEvent.isComposing) return
+                  if (event.key === 'ArrowDown' && searching) {
                     event.preventDefault()
                     setSearchFocus((index) =>
                       Math.min(index + 1, Math.max(0, searchItems.length - 1))
@@ -2635,10 +2720,12 @@ function SessionTreeContent({
             )}
             {/* 提示不能挤动源行或挡住落点，否则短距离起拖会又落回源行。 */}
             {drag && !searching && (
-              <p className="pointer-events-none absolute inset-x-2 top-full z-10 mt-1 rounded-md bg-panel px-2 py-1 text-[11px] leading-4 text-fg-dim shadow-sm">
+              <p className="pointer-events-none absolute inset-x-2 bottom-0 z-10 rounded-md bg-panel px-2 py-1 text-[11px] leading-4 text-fg-dim shadow-sm">
                 {drag.kind === 'group'
                   ? '拖到上下边缘调整顺序；拖到分组中间可成为它的子分组'
-                  : '拖到上下边缘换分区或调整顺序；拖到会话中间可成为它的子会话'}
+                  : drag.kind === 'document'
+                    ? '拖到其他文本文件的上下边缘调整顺序'
+                    : '拖到上下边缘换分区或调整顺序；拖到会话中间可成为它的子会话'}
               </p>
             )}
           </div>
@@ -2735,7 +2822,7 @@ function SessionTreeContent({
                 })}
                 {sectionOpen('pinned') &&
                   (pinned.length ? (
-                    <ul className="flex flex-col gap-px">
+                    <ul role="tree" className="flex flex-col gap-px">
                       {pinnedRows.map((row) =>
                         renderSessionRow(row.session, 0, 'pinned', null, row)
                       )}

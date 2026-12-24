@@ -114,13 +114,23 @@ async function handleRequest(req, res, ctx) {
     const isSessionEvent = type === 'session.active'
     const isRunningEvent = type === 'turn.started'
     const previous = ctx.states.get(terminalId)
+    const eventAt = Number(body?.ts) > 0 ? Number(body.ts) : Date.now()
+    // 事件是 fire-and-forget 发出的（chat host 与 PTY 里的通知插件都不等响应）：
+    // 排队连发时 completed 与紧随其后的 started 在路上可能换序，迟到的旧事件收下只会
+    // 把正在跑的那条压成未读（状态从此对不上）。ts 早于已记状态的按旧闻丢弃，
+    // 只回当前状态让发送方知道而已。
+    if (previous && Number(previous.lastEventAt) > 0 && eventAt < Number(previous.lastEventAt)) {
+      writeJson(res, 200, { ok: true, state: previous, stale: true })
+      return
+    }
     const state = {
       terminalId,
-      unread: isSessionEvent ? !!previous?.unread : !isRunningEvent,
+      // silent：完成但不亮未读（子代理那类「模型派出去的活」，完成一条不该在 dock 上留个找不到对象的 1）
+      unread: isSessionEvent ? !!previous?.unread : !isRunningEvent && body?.silent !== true,
       agentRunning: isSessionEvent ? !!previous?.agentRunning : isRunningEvent,
       processRunning: !!previous?.processRunning,
       lastType: type,
-      lastEventAt: Number(body?.ts) > 0 ? Number(body.ts) : Date.now(),
+      lastEventAt: eventAt,
       summary: typeof body?.summary === 'string' ? body.summary.slice(0, 200) : undefined,
       sessionId: normalizeSessionId(body?.sessionId)
     }

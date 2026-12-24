@@ -1,3 +1,5 @@
+import { promptJumpPlan } from './chat-conversation-nav'
+
 /**
  * 会话切换时保留滚动位置。
  *
@@ -15,6 +17,36 @@
 
 /** 最多记多少个会话的滚动位置（一份只有几个数，跟着会话快照缓存放大一档）。 */
 export const SCROLL_CACHE_LIMIT = 64
+
+/** 离开底部就停跟，回到末行才重新跟随。按钮稍晚出现，避免微小滚动反复闪动。 */
+export function transcriptPosition({ scrollHeight, clientHeight, scrollTop }) {
+  const remaining = scrollHeight - clientHeight - scrollTop
+  return { stick: remaining <= 2, showLatest: clientHeight > 0 && remaining > 48 }
+}
+
+/** 刻度和「回到最新」共用短程缓动；后者的终点随流式正文增长。 */
+export function scrollTranscript(list, { delta, smooth = true }, onPosition) {
+  const latest = delta == null
+  const animate = smooth && !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  const { start, top } = promptJumpPlan(list, delta ?? list.scrollHeight, animate)
+  const began = performance.now()
+  let frame = 0
+  const advance = (time) => {
+    const t = Math.max(0, Math.min(1, (time - began) / 200))
+    const end = latest ? list.scrollHeight - list.clientHeight : top
+    list.scrollTop = end + (start - top) * (1 - t) ** 3
+    const actual = list.scrollTop
+    onPosition(actual)
+    if (animate && t < 1 && Math.abs(actual - end) >= 1) {
+      frame = requestAnimationFrame((now) => {
+        // 用户滚动、历史分页或节点切换已接管位置时，绝不把它拉回去。
+        if (list.clientHeight && list.scrollTop === actual) advance(now)
+      })
+    }
+  }
+  advance(began)
+  return () => cancelAnimationFrame(frame)
+}
 
 /** 回合日志长高挤占对话视口时，保持原视口底部附近的文字可见。 */
 export function turnLogScrollOffset(previous, current) {

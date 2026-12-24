@@ -654,7 +654,9 @@ function startUnreadWatcher(url, onCount) {
       })
       const body = await response.json()
       const states = Array.isArray(body?.result) ? body.result : []
-      const count = states.reduce((sum, item) => sum + (item?.unread ? 1 : 0), 0)
+      // 与侧栏同一判定：运行中盖过未读（liveSessionRowState 里 running 排在 unread 前）。
+      // 还在跑的条目即便挂着旧未读标志也不报数，否则「明明在跑却提示有消息未读」。
+      const count = states.reduce((sum, item) => sum + (item?.unread && !item?.running ? 1 : 0), 0)
       onCount(count)
     } catch {
       // 运行时正忙/已退出，保留上一次的徽标
@@ -667,6 +669,9 @@ function startUnreadWatcher(url, onCount) {
       signal: controller.signal
     })
     if (!response.ok || !response.body) throw new Error(`events HTTP ${response.status}`)
+    // 每次连上（含断线重连）先补一发快照：断线期间发生的已读/新未读不会重播，
+    // 只靠事件帧追赶的话，徽标会在断线窗口后停在进断线前的数字上不回来。
+    void refresh()
     const reader = response.body.getReader()
     const decoder = new TextDecoder()
     let buffer = ''

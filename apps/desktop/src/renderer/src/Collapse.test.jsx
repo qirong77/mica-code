@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { renderToStaticMarkup } from 'react-dom/server'
-import Collapse from './Collapse'
+import Collapse, { CollapsePreview } from './Collapse'
 
 /**
  * 折叠面（文件树目录、会话分组、侧栏分区）共用 `Collapse`。
@@ -16,6 +16,20 @@ const RENDERER_DIR = resolve(dirname(fileURLToPath(import.meta.url)))
 const appCss = readFileSync(resolve(RENDERER_DIR, '../assets/app.css'), 'utf8')
 
 describe('Collapse', () => {
+  it('长文收起保留可读预览，全文只挂一份，展开时不再裁剪', () => {
+    for (const open of [false, true]) {
+      const html = renderToStaticMarkup(
+        <CollapsePreview lines={10} open={open}>
+          整段文字
+        </CollapsePreview>
+      )
+      expect(html.match(/整段文字/g)).toHaveLength(1)
+      expect(html).toContain('--preview-height:10lh')
+      expect(html.includes('is-expanded')).toBe(open)
+      expect(html).not.toContain('aria-hidden')
+    }
+  })
+
   it('展开时内容挂在可过渡的盒子里', () => {
     const html = renderToStaticMarkup(
       <Collapse open>
@@ -51,9 +65,7 @@ describe('折叠的样式契约', () => {
   it('用 grid-template-rows 的两个端点，而不是固定高度', () => {
     expect(appCss).toMatch(/\.motion-collapse \{[^}]*grid-template-rows: 0fr/)
     expect(appCss).toMatch(/\.motion-collapse\.is-expanded \{[^}]*grid-template-rows: 1fr/)
-    expect(appCss).toMatch(
-      /transition: grid-template-rows var\(--motion-base\) var\(--ease-soft\)/
-    )
+    expect(appCss).toMatch(/transition: grid-template-rows var\(--motion-base\) var\(--ease-soft\)/)
   })
 
   it('裁剪层允许内容收缩，收起过程不接收点击', () => {

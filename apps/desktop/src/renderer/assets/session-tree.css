@@ -1,7 +1,156 @@
-/* A translucent layer leaves the row's hover, selection and drop backgrounds visible. */
-[data-session-source] {
-  --session-source-accent: oklch(0.66 0.15 var(--session-source-hue));
-  background: color-mix(in oklab, var(--session-source-accent) 6%, transparent);
+/* 来源色只占普通底色，选中、搜索和拖入仍由行自己的状态决定。 */
+@layer base {
+  [data-session-source] {
+    --session-source-accent: oklch(0.66 0.15 var(--session-source-hue));
+    background: color-mix(in oklab, var(--session-source-accent) 6%, transparent);
+  }
+}
+
+/* 遮罩从吸顶搜索栏下沿开始，不覆盖筛选控件，也不进入滚动内容或拖放命中区。 */
+.session-tree-frame {
+  --session-fade-size: 14px;
+}
+
+.session-tree-frame::before,
+.session-tree-frame::after {
+  content: '';
+  position: absolute;
+  z-index: 2;
+  inset-inline: 0;
+  height: var(--session-fade-size);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--motion-base) var(--ease-soft);
+}
+
+.session-tree-frame::before {
+  top: var(--session-toolbar-height);
+  background: linear-gradient(to bottom, var(--color-panel), transparent);
+}
+
+.session-tree-frame::after {
+  bottom: 0;
+  background: linear-gradient(to top, var(--color-panel), transparent);
+}
+
+.session-tree-frame[data-fade-top]::before,
+.session-tree-frame[data-fade-bottom]::after {
+  opacity: 1;
+}
+
+.session-tree-scroll {
+  --session-row-hover: color-mix(in srgb, var(--color-fg-max) 4%, var(--color-panel));
+  scroll-padding-block: calc(var(--session-toolbar-height) + var(--session-fade-size))
+    var(--session-fade-size);
+}
+
+/* 两个图标列和三个间距占 3.5rem，给长标题再留 3.5rem；派生标记保底 4rem。 */
+.session-row-tail {
+  max-width: max(4rem, calc(100% - 7rem));
+}
+
+/* treeitem 复用全局颜色/透明度过渡。选中时保留 bg-active，不随鼠标移入退回悬停底。 */
+.session-tree-row[aria-selected='true'] {
+  box-shadow: inset 0 0 0 1px var(--color-overlay);
+}
+
+.session-tree-section,
+button.session-tree-row {
+  transition: background-color var(--motion-fast) var(--ease-soft);
+}
+
+.session-section-toggle {
+  transition: color var(--motion-fast) var(--ease-soft);
+}
+
+.session-tree-scroll:not([data-dragging])
+  :is(.session-tree-row:not([aria-selected='true']), .session-tree-section):is(:focus-visible, :has(button:focus-visible)) {
+  background-color: var(--session-row-hover);
+  color: var(--color-fg-max);
+}
+
+.session-tree-scroll :is(.session-tree-row, .session-tree-row button, .session-tree-section button):focus-visible,
+.session-tree-scroll:has(.session-tree-toolbar input:focus-visible) [data-search-focused] {
+  outline: 1px solid var(--color-accent);
+  outline-offset: -1px;
+}
+
+@media (hover: hover) {
+  .session-tree-scroll:not([data-dragging])
+    :is(.session-tree-row:not([aria-selected='true']), .session-tree-section):hover {
+    background-color: var(--session-row-hover);
+    color: var(--color-fg-max);
+  }
+}
+
+.session-tree-section:is(:hover, :focus-within) .session-section-toggle {
+  color: var(--color-fg-strong);
+}
+
+.session-tree-scroll:not([data-dragging]) .session-tree-row:not([aria-selected='true']):active {
+  background-color: var(--color-overlay-strong);
+}
+
+/* 鼠标下操作浮在标题末端，实底的左边缘渐隐；不改标题可用宽度或省略位置。
+   抽屉、窄视口与触控设备仍直接展示操作，不需要先点一下触发 hover。 */
+@media (min-width: 48rem) and (hover: hover) and (pointer: fine) {
+  .session-tree-scroll:not([data-mobile]) {
+    .session-group-actions {
+      position: absolute;
+      inset-block: 1px;
+      right: 4px;
+      padding-left: 12px;
+      background: var(--session-row-hover);
+      mask-image: linear-gradient(to right, transparent, currentColor 12px);
+    }
+
+    .session-group-actions,
+    .session-section-action {
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity var(--motion-fast) var(--ease-soft);
+    }
+
+    .session-group-time {
+      transition: opacity var(--motion-slow) var(--ease-soft);
+    }
+
+    &:not([data-dragging])
+      :is(.session-group-row:not([data-editing]), .session-tree-section):is(:hover, :focus-visible, :has(button:focus-visible)) {
+      .session-group-actions,
+      .session-section-action {
+        opacity: 1;
+        pointer-events: auto;
+        transition-duration: var(--motion-base);
+      }
+
+      .session-group-time {
+        opacity: 0;
+        transition-duration: var(--motion-fast);
+      }
+    }
+  }
+}
+
+/* 拖动时只淡化源行；落点立即跟指针走，避免在上一行留下半透明的命中底色。 */
+.session-tree-scroll[data-dragging] :is(.session-tree-row, .session-tree-section) {
+  transition-property: opacity;
+  box-shadow: none;
+}
+
+.session-drop-bar {
+  z-index: 1;
+}
+
+.session-drop-bar::before {
+  content: '';
+  position: absolute;
+  top: -1px;
+  left: 0;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: inherit;
 }
 
 .session-filter-anchor {

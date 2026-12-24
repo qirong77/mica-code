@@ -237,6 +237,8 @@ export function ComposerModelPicker({
   const triggerRef = useRef(null)
   const panelRef = useRef(null)
   const searchRef = useRef(null)
+  const modelListRef = useRef(null)
+  const hovering = useRef(false)
   const [query, setQuery] = useState('')
   const [activeId, setActiveId] = useState(value || '')
   const [position, setPosition] = useState(null)
@@ -263,7 +265,7 @@ export function ComposerModelPicker({
         : '没有可用模型'
 
   // 每次展开都从当前模型开始：上一次可能停在别的行上，再打开不该接着那份高亮。
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) return
     setQuery('')
     setActiveId(value || '')
@@ -287,7 +289,8 @@ export function ComposerModelPicker({
         rect.top - 8 >= height
           ? rect.top - height - 8
           : Math.max(8, Math.min(rect.bottom + 8, window.innerHeight - height - 8))
-      setPosition({ left, top, width, height })
+      setPosition((prev) => prev?.left === left && prev.top === top && prev.width === width && prev.height === height
+        ? prev : { left, top, width, height })
     }
     place()
     window.addEventListener('resize', place)
@@ -297,6 +300,28 @@ export function ComposerModelPicker({
       window.removeEventListener('scroll', place, true)
     }
   }, [isMobile, open])
+
+  // 高亮底片和行共用滚动坐标系，分组标题、过滤、触屏行高都以真实行盒为准。
+  // 键盘或重新打开时才滚列表，悬停在半露的行上不能让它在鼠标下移动。
+  useLayoutEffect(() => {
+    const list = modelListRef.current
+    if (!list) return
+    const row = highlighted && list.querySelector(`[data-model-id="${CSS.escape(highlighted)}"]`)
+    if (!row) {
+      list.removeAttribute('data-cursor')
+      return
+    }
+    const top = row.offsetTop
+    const height = row.offsetHeight
+    list.style.setProperty('--model-y', `${top}px`)
+    list.style.setProperty('--model-height', `${height}px`)
+    list.setAttribute('data-cursor', '')
+    if (hovering.current) return
+    if (top < list.scrollTop) list.scrollTop = top
+    else if (top + height > list.scrollTop + list.clientHeight) {
+      list.scrollTop = top + height - list.clientHeight
+    }
+  }, [highlighted, groups, position, isMobile, open])
 
   // 点面板外收起：面板 portal 在 body 上，容器的 pointerleave 判断不到它。
   useEffect(() => {
@@ -323,10 +348,8 @@ export function ComposerModelPicker({
     const index = Math.max(0, Math.min(models.length - 1, (current < 0 ? 0 : current) + delta))
     const next = models[index]
     if (!next) return
+    hovering.current = false
     setActiveId(next.value)
-    panelRef.current
-      ?.querySelector(`[data-model-id="${CSS.escape(next.value)}"]`)
-      ?.scrollIntoView({ block: 'nearest' })
   }
 
   const onSearchKeyDown = (event) => {
@@ -370,6 +393,7 @@ export function ComposerModelPicker({
             onVisibleChange(false)
             return
           }
+          hovering.current = false
           onVisibleChange(true)
           if (!isMobile) requestAnimationFrame(() => searchRef.current?.focus())
         }}
@@ -412,11 +436,13 @@ export function ComposerModelPicker({
                     value={query}
                     placeholder="搜索模型…"
                     aria-label="搜索模型"
+                    onFocus={() => { hovering.current = false }}
+                    onInput={() => { hovering.current = false }}
                     onChange={setQuery}
                     onKeyDown={onSearchKeyDown}
                   />
                 </div>
-                <div className="composer-model-panel-list" role="listbox" aria-label="模型">
+                <div ref={modelListRef} className="composer-model-panel-list" role="listbox" aria-label="模型">
                   {models.length ? (
                     groups.map((group) => (
                       <div key={group.value} className="composer-model-panel-group">
@@ -436,7 +462,15 @@ export function ComposerModelPicker({
                               className="composer-model-panel-row mica-picker-row mica-arco-row"
                               data-active={active}
                               title={model.value}
-                              onPointerEnter={() => setActiveId(model.value)}
+                              onPointerMove={(event) => {
+                                if (event.pointerType === 'touch' || active) return
+                                hovering.current = true
+                                setActiveId(model.value)
+                              }}
+                              onFocus={() => {
+                                hovering.current = false
+                                setActiveId(model.value)
+                              }}
                               onClick={() => choose(model.value)}
                             >
                               <span className="composer-model-panel-row-label">{model.label}</span>
@@ -457,7 +491,7 @@ export function ComposerModelPicker({
                   <span title={sideModel || ''}>{modelShortName(sideModel)}</span>
                 </p>
                 {sideLevels.length ? (
-                  <div role="radiogroup" aria-label="推理强度">
+                  <div key={sideLevels.join(':')} className="composer-model-levels" role="radiogroup" aria-label="推理强度">
                     {sideLevels.map((level) => (
                       <ArcoAction
                         key={level}

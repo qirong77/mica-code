@@ -69,6 +69,8 @@
 
 ## 动效
 
+- 主桌面结构切换用 `--motion-panel`（280ms）。`.workspace-grid` 只收放网格首列，侧栏本身始终以用户设置的展开宽度右对齐；顶栏开关用同曲线平移。`body.is-resizing-sidebar` 关闭这两处过渡，拖动仍由 `--mica-sidebar-width` 驱动。手机抽屉和分享页不使用该网格。
+- `CollapsePreview` 与 `Collapse` 共用网格折叠机制，预览按行高保留、正文不卸载，仅折起多出的部分。主对话与会话列表的渐隐只画在有更多内容的那一侧，不盖住吸顶栏、不拦截点击。状态图标在工具行尾固定占位，流式文本与计时刷新不重播入场。
 - 全站一套 token：`assets/app.css` 的 `@theme` 里定义 `--default-transition-duration` / `--default-transition-timing-function`（Tailwind 的 `transition-*` 工具类默认取这两项，JSX 里已有的 `transition-colors` 因此自动跟随）与 `--ease-soft` / `--ease-emphasized` / `--ease-exit`；`:root` 里定义 `--motion-fast`（90ms，按压与悬浮）/ `--motion-base`（140ms，浮层与切页）/ `--motion-slow`（200ms，整块入场）。
 - 入场只写在一个地方：`app.css` 末尾的「动效」段。`@keyframes motion-pop-in`（浮层，4px + 0.98）、`motion-rise-in`（切页与卡片，5px）、`motion-toast-in`（顶部通知）、`motion-fade-in`（设置页、终端面板）。新面板要入场就在那里加它的类名，别在组件文件里另写 keyframes。
 - 入场靠 `animation` 而不是 `transition`：元素挂载即播，`display: none → flex` 切回可见时也会重播，所以 `App.jsx` 里那些常驻实例（对话 / 统计 / 文件靠 `visible` 切 display）不需要 JS 配合。除了折叠（见下一条），退场一律不做——退场要留 DOM 等动画跑完，每处卸载都得改成延迟卸载，代价大于收益。

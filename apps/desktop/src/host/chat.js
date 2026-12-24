@@ -71,7 +71,7 @@ import {
 } from './chat-session-read'
 export { sessionExists } from './chat-session-read'
 import { listModels, listRoles, micaCliEnv } from './chat-commands'
-import { notifySessionListChanged } from './stats'
+import { isSubagentSessionId, notifySessionListChanged } from './stats'
 import { browserOwnerEnv } from './browser-control'
 import { terminalOwnerEnv } from './terminal-control'
 import {
@@ -1425,12 +1425,16 @@ function handleChatHostError(id, run, child, error) {
   })
   if (!run.exitSent) {
     rejectUnansweredTurns(id, run, message)
-    postNotify(`${id}:mica`, 'turn.error', {
-      ...(run.sessionId || run.requestedSessionId
-        ? { sessionId: run.sessionId || run.requestedSessionId }
-        : {}),
-      summary: message.slice(0, 200)
-    })
+    // 页签已关（dispose 过）的 run 不再往通知服务留状态：界面上已经没有对象能点开它，
+    // 留下的只会是一个永远清不掉的 dock 未读数。
+    if (!run.disposed) {
+      postNotify(`${id}:mica`, 'turn.error', {
+        ...(run.sessionId || run.requestedSessionId
+          ? { sessionId: run.sessionId || run.requestedSessionId }
+          : {}),
+        summary: message.slice(0, 200)
+      })
+    }
     sendChatExit(id, run, { exitCode: null, signal: null, error: message })
   }
 }
@@ -1968,6 +1972,16 @@ function handleHostNotification(id, run, notification, options = {}) {
     const currentSessionId = run.sessionId || run.requestedSessionId
     const extra = currentSessionId ? { sessionId: currentSessionId } : {}
     if (!replay) {
+      // 子代理是模型派出去的活，跑完不亮未读（与侧栏同一口径，见 session-state.js）：
+      // 它的完成无人会去点开「看过」，只会给 dock 留一个找不到对象的未读计数。
+      // 报错仍照常亮（红点那条判定排在子代理豁免之前），判定时读不到元数据也按普通会话来。
+      if (reason !== 'error' && currentSessionId) {
+        try {
+          if (isSubagentSessionId(currentSessionId)) extra.silent = true
+        } catch {
+          // 元数据读不到不该影响这一轮的收尾
+        }
+      }
       if (reason === 'completed') {
         postNotify(`${id}:mica`, 'turn.completed', extra)
       } else if (reason === 'aborted') {
@@ -2963,6 +2977,9 @@ export function registerChatIpc() {
           return { ok: true, title: typeof result?.title === 'string' ? result.title : nextTitle }
         } finally {
           disposeHost(attachId)
+          // 合成 id 没有对应的页签：附着期间若恰好收到一轮收尾通知，状态必须当场清掉，
+          // 否则会给 dock 留一条永远找不到对象的未读。
+          notifyServer?.clear(`${attachId}:mica`)
         }
       }
       return { ok: false, error: '该会话正在另一个终端或窗口里运行，请等待这一轮结束后再重命名' }
@@ -3063,10 +3080,17 @@ export function registerChatIpc() {
 
   ipcMain.handle('chat:dispose', (_event, { id } = {}) => {
     if (!id) return false
-    if (!runs.has(id)) return false
-    disposeHost(id)
-    completedRuns.delete(id)
-    return true
+    const hadRun = runs.has(id)
+    if (hadRun) {
+      disposeHost(id)
+      completedRuns.delete(id)
+    }
+    // 页签没了，清掉它那条 notify 状态：后台完成攒下的未读若留着，dock 徽标会一直挂着，
+    // 而侧栏上已经没有任何一行能点开它「看过」。run 已经不在了（闲置回收/宿主先退出）
+    // 也一样要清——那正是孤儿未读最容易留下的情形。闲置回收走的不是这个入口，
+    // 开着的页签的未读提醒不受影响。
+    notifyServer?.clear(`${id}:mica`)
+    return hadRun
   })
 
   function readChatState(event, { id, sessionId } = {}) {

@@ -3,16 +3,17 @@ import { createNotifyServer } from './notifyServer'
 
 const servers = []
 
-async function postEvent(server, terminalId, type) {
+async function postEvent(server, terminalId, type, extra = {}) {
   const response = await fetch(`${server.baseUrl}/v1/terminals/${terminalId}/events`, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${server.token}`,
       'Content-Type': 'application/json'
     },
-    body: JSON.stringify({ type })
+    body: JSON.stringify({ type, ...extra })
   })
   expect(response.ok).toBe(true)
+  return response.json()
 }
 
 afterEach(async () => {
@@ -83,5 +84,45 @@ describe('terminal process activity notifications', () => {
 
     expect(server.markRead(terminalId)).toMatchObject({ terminalId, unread: false })
     expect(server.list()).toMatchObject([{ terminalId, unread: false }])
+  })
+
+  it('ignores a stale completion that arrives after the next turn started', async () => {
+    const server = await createNotifyServer()
+    servers.push(server)
+    const terminalId = 'node:mica'
+
+    await postEvent(server, terminalId, 'turn.started', { ts: 2000 })
+    // 迟到的旧 completed（排队连发时两条请求在路上换序）：不能把运行中的这轮压成未读
+    const stale = await postEvent(server, terminalId, 'turn.completed', { ts: 1000 })
+    expect(stale.stale).toBe(true)
+    expect(server.get(terminalId)).toMatchObject({ running: true, unread: false, lastType: 'turn.started' })
+
+    // 真正的完成 ts 在后，照常生效
+    await postEvent(server, terminalId, 'turn.completed', { ts: 3000 })
+    expect(server.get(terminalId)).toMatchObject({ running: false, unread: true })
+  })
+
+  it('completes silently when the event asks for no unread reminder', async () => {
+    const server = await createNotifyServer()
+    servers.push(server)
+    const terminalId = 'node:mica'
+
+    await postEvent(server, terminalId, 'turn.started')
+    await postEvent(server, terminalId, 'turn.completed', { silent: true })
+    expect(server.get(terminalId)).toMatchObject({ running: false, unread: false })
+  })
+
+  it('drops the whole state when the owner goes away (tab closed)', async () => {
+    const server = await createNotifyServer()
+    servers.push(server)
+    const terminalId = 'node:mica'
+
+    await postEvent(server, terminalId, 'turn.completed')
+    expect(server.list()).toMatchObject([{ terminalId, unread: true }])
+
+    expect(server.clear(terminalId)).toBe(true)
+    expect(server.get(terminalId)).toBeNull()
+    expect(server.list()).toEqual([])
+    expect(server.clear(terminalId)).toBe(false)
   })
 })

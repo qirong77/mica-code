@@ -11,9 +11,23 @@ import {
   readCachedTranscript,
   readRestoreTranscript,
   resetTranscriptCache,
+  sessionDirection,
   takeCachedTranscript,
   writeCachedTranscript
 } from './chat-cache.js'
+
+describe('sessionDirection', () => {
+  it('只在进入子会话及返回时移动，普通切换、同级切换和刷新不动', () => {
+    const parent = { id: 'a' }
+    const child = { id: 'b', parent: 'a' }
+    expect(sessionDirection(parent, child)).toBe('in')
+    expect(sessionDirection(child, parent)).toBe('out')
+    expect(sessionDirection(child, { id: 'c', parent: 'a' })).toBeNull()
+    expect(sessionDirection(null, child)).toBeNull()
+    expect(sessionDirection(parent, { id: 'c' })).toBeNull()
+    expect(sessionDirection(child, { ...child })).toBeNull()
+  })
+})
 
 describe('nextChatCache', () => {
   it('records the active id as most recent', () => {

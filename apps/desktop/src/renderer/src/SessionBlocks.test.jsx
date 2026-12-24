@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { SessionBlocks } from './SessionBlocks'
+import { observeSessionEdges, SessionBlocks } from './SessionBlocks'
 
 function render({ mobile = true, count = 1100, retain = [], supported = true } = {}) {
   const original = globalThis.IntersectionObserver
@@ -44,4 +44,70 @@ describe('手机会话列表', () => {
     expect(render({ mobile: false }).rendered).toHaveLength(1100)
     expect(render({ supported: false }).rendered).toHaveLength(1100)
   })
+})
+
+it('仅有更多内容的边缘渐隐，跟随工具栏、列表和视口变化，不改滚动位置', () => {
+  const original = globalThis.ResizeObserver
+  const observed = new Set()
+  const edges = new Set()
+  let resize
+  let toolbarHeight
+  const scroll = Object.assign(new EventTarget(), {
+    parentElement: {
+      toggleAttribute: (name, show) => (show ? edges.add(name) : edges.delete(name)),
+      style: {
+        setProperty: (name, value) => {
+          if (name === '--session-toolbar-height') toolbarHeight = value
+        }
+      }
+    },
+    firstElementChild: { offsetHeight: 70 },
+    lastElementChild: {},
+    clientHeight: 300,
+    scrollHeight: 600,
+    scrollTop: 0
+  })
+  const move = (top) => {
+    scroll.scrollTop = top
+    scroll.dispatchEvent(new Event('scroll'))
+    expect(scroll.scrollTop).toBe(top)
+  }
+  try {
+    globalThis.ResizeObserver = class {
+      constructor(callback) {
+        resize = callback
+      }
+      observe(node) {
+        observed.add(node)
+      }
+      disconnect() {
+        observed.clear()
+      }
+    }
+    const stop = observeSessionEdges(scroll)
+    expect(observed).toEqual(new Set([scroll, scroll.firstElementChild, scroll.lastElementChild]))
+    expect(toolbarHeight).toBe('70px')
+    expect([...edges]).toEqual(['data-fade-bottom'])
+    move(122)
+    expect(edges).toEqual(new Set(['data-fade-top', 'data-fade-bottom']))
+    move(299.5)
+    expect([...edges]).toEqual(['data-fade-top'])
+    scroll.firstElementChild.offsetHeight = 90
+    scroll.scrollHeight = 300
+    resize()
+    expect(toolbarHeight).toBe('90px')
+    expect(edges.size).toBe(0)
+    move(-5)
+    expect(edges.size).toBe(0)
+    scroll.clientHeight = 200
+    resize()
+    expect([...edges]).toEqual(['data-fade-bottom'])
+    stop()
+    expect(observed.size).toBe(0)
+    move(100)
+    expect([...edges]).toEqual(['data-fade-bottom'])
+  } finally {
+    if (original === undefined) delete globalThis.ResizeObserver
+    else globalThis.ResizeObserver = original
+  }
 })

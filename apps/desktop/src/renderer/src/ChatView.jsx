@@ -1,6 +1,6 @@
 import { copyText } from './transport'
 import { confirmAction } from './desktop-dialog'
-import Collapse from './Collapse'
+import Collapse, { CollapsePreview } from './Collapse'
 import {
   Suspense,
   useCallback,
@@ -18,6 +18,7 @@ import {
 import { createPortal } from 'react-dom'
 import {
   IconAdjustments,
+  IconArrowDown,
   IconCircle,
   IconCircleCheck,
   IconCircleDot,
@@ -34,6 +35,7 @@ import {
   IconGitFork,
   IconInfoCircle,
   IconLoader2,
+  IconMaximize,
   IconPaperclip,
   IconPhotoOff,
   IconPlus,
@@ -174,7 +176,7 @@ import { DigestNotice, DigestNoticeContent } from './DigestNotice'
 import { SessionBlock, SessionBlockFrame } from './SessionBlock'
 import { SessionNotice } from './SessionNotice'
 import { noticeFromEvent, restoreChatNotices, upsertChatNotice } from './chat-notices'
-import { canCollapseMessage, measureChatCollapse } from './chat-collapse'
+import { CHAT_COLLAPSE_LINES, canCollapseMessage, measureChatCollapse } from './chat-collapse'
 import { ChatTooltip } from './chat-hover-tooltip'
 import {
   displayedModelId,
@@ -269,6 +271,8 @@ export { messageTimeLabel, messageTimeMs } from './chat-message-time'
 import {
   readScrollEntry,
   resolveScrollRestore,
+  scrollTranscript,
+  transcriptPosition,
   turnLogScrollOffset,
   writeScrollEntry
 } from './chat-scroll'
@@ -384,20 +388,34 @@ function nodeText(node) {
 
 function CodeBlock({ children }) {
   const [copied, copy] = useCopied()
+  const [expanded, setExpanded] = useState(false)
   const child = Array.isArray(children) ? children[0] : children
   const code = nodeText(child?.props?.children ?? children).replace(/\n$/, '')
   const language = /language-([^\s]+)/.exec(child?.props?.className || '')?.[1] || 'text'
 
+  const copyButton = (
+    <ArcoAction type="button" onClick={() => copy(code)} aria-label="复制代码">
+      {copied ? <IconCheck size={13} /> : <IconCopy size={13} />}
+      <span aria-live="polite">{copied ? '已复制' : '复制'}</span>
+    </ArcoAction>
+  )
   return (
     <div className="chat-code-block">
       <div className="chat-code-header">
-        <span>{language}</span>
-        <ArcoAction type="button" onClick={() => copy(code)} aria-label="复制代码">
-          {copied ? <IconCheck size={11} /> : <IconCopy size={11} />}
-          <span>{copied ? '已复制' : '复制'}</span>
-        </ArcoAction>
+        <span className="chat-code-language" title={language}>{language}</span>
+        <div className="chat-code-actions" data-copied={copied || undefined}>
+          {copyButton}
+          <ArcoAction iconOnly aria-label="展开代码" title="展开代码" onClick={() => setExpanded(true)}>
+            <IconMaximize size={13} />
+          </ArcoAction>
+        </div>
       </div>
       <CodeView text={code} language={language} />
+      {expanded && (
+        <ModalShell reading title="代码" subtitle={language} actions={copyButton} onClose={() => setExpanded(false)}>
+          <CodeView className="chat-modal-pre" text={code} language={language} />
+        </ModalShell>
+      )}
     </div>
   )
 }
@@ -595,7 +613,7 @@ export function UserMessageText({ text }) {
  * computed `lineHeight` 算，换行与窗口宽度都算数。折叠态悬停弹浮层看全文
  * （`chat-hover-tooltip.jsx`，不用原生 title：长文本可换行、滚动查看）。
  */
-function UserMessageBody({ text }) {
+function UserMessageBody({ text, onRead }) {
   const contentRef = useRef(null)
   const [collapsed, setCollapsed] = useState(false)
   const [totalLines, setTotalLines] = useState(0)
@@ -605,6 +623,7 @@ function UserMessageBody({ text }) {
     const element = contentRef.current
     if (!element || !canCollapseMessage(text)) return undefined
     const measure = () => {
+      if (!element.clientWidth) return
       const style = window.getComputedStyle(element)
       const lineHeight =
         Number.parseFloat(style.lineHeight) || Number.parseFloat(style.fontSize) * 1.28
@@ -623,11 +642,10 @@ function UserMessageBody({ text }) {
   return (
     <>
       <ChatTooltip text={text} enabled={clipped}>
-        <div
-          ref={contentRef}
-          className={`chat-message-collapsible ${clipped ? 'chat-message-collapsible-clipped' : ''}`}
-        >
-          <UserMessageText text={text} />
+        <div className={`chat-message-collapsible ${clipped ? 'chat-message-collapsible-clipped' : ''}`}>
+          <CollapsePreview lines={collapsed ? CHAT_COLLAPSE_LINES : 0} open={expanded}>
+            <div ref={contentRef}><UserMessageText text={text} /></div>
+          </CollapsePreview>
         </div>
       </ChatTooltip>
       {collapsed && (
@@ -635,8 +653,12 @@ function UserMessageBody({ text }) {
           type="button"
           className="chat-message-collapse-toggle"
           aria-expanded={expanded}
-          onClick={() => setExpanded((value) => !value)}
+          onClick={(event) => {
+            onRead?.(event.currentTarget, expanded)
+            setExpanded((value) => !value)
+          }}
         >
+          <IconChevronDown size={13} aria-hidden="true" />
           {expanded ? '收起' : `展开全部（共 ${totalLines} 行）`}
         </ArcoAction>
       )}
@@ -3113,7 +3135,7 @@ function ThinkingBlock({
             <IconChevronDown size={11} aria-hidden="true" className="chat-thinking-chevron" />
           </button>
         )}
-        <Collapse open={open}>
+        <Collapse open={open} duration={220} className="chat-thinking-fold">
           <div
             ref={scrollRef}
             className="chat-thinking-scroll"
@@ -3490,6 +3512,7 @@ function CompactCheckpointRow({ message, onOpenFile }) {
 
 export function MessageRowView({
   message,
+  onReadMessage,
   onOpenFile,
   onCommandAction,
   latestReply,
@@ -3570,7 +3593,7 @@ export function MessageRowView({
         {text ? (
           <div className="chat-message-body whitespace-pre-wrap break-words">
             {/* 用户自己贴进来的路径同样可点：会话里读到的路径常常是用户先粘过来的 */}
-            <UserMessageBody text={text} />
+            <UserMessageBody text={text} onRead={onReadMessage} />
           </div>
         ) : null}
         {/* 复制与编辑用的始终是消息原文（含 `[Image](路径)`），不是这里剥过的正文 */}
@@ -3629,6 +3652,7 @@ export function MessageRowView({
 const MessageRow = memo(MessageRowView, (previous, next) => {
   return (
     previous.message === next.message &&
+    previous.onReadMessage === next.onReadMessage &&
     previous.edit === next.edit &&
     previous.thinkingLabel === next.thinkingLabel &&
     previous.thinkingOpen === next.thinkingOpen &&
@@ -4507,6 +4531,12 @@ export function ChatView({
   // 上一节点「最后一次滚动到哪」；切走时用它写进 scrollCache（那时旧节点已被隐藏，
   // 从 DOM 读 scrollTop 只会得到 0）。
   const scrollStateRef = useRef({ top: 0, stick: true })
+  const cancelScrollRef = useRef(null)
+  const [showLatest, setShowLatest] = useState(false)
+  useLayoutEffect(() => {
+    setShowLatest(false)
+    return () => cancelScrollRef.current?.()
+  }, [visible, nodeId])
   // 本节点待恢复的偏移；等 historyLoaded 之后再落到 DOM 上，早落会被夹到当时还很矮的内容里。
   const pendingScrollRestoreRef = useRef(null)
   const previousVisibleRef = useRef(visible)
@@ -4736,6 +4766,15 @@ export function ChatView({
   const listRef = useRef(null)
   const transcriptRef = useRef(null)
   const composerDockRef = useRef(null)
+  const updateReadingEdges = useCallback((list) => {
+    const position = transcriptPosition(list)
+    const pane = list.parentElement
+    pane.toggleAttribute('data-fade-top', list.scrollTop > 2)
+    pane.toggleAttribute('data-fade-bottom', !position.stick)
+    pane.toggleAttribute('data-compact-reading', list.clientHeight < 170)
+    setShowLatest(position.showLatest)
+    return position
+  }, [])
   // 思考块的上限跟着对话区实际的可用高度走：底部的计划 / 后台任务变高、窗口变矮，
   // 它能用的高度就少一些。量不到（还没挂载、页签隐藏）时 `thinkingAutoMax` 退回
   // 默认上限，不按 0 处理。
@@ -7026,8 +7065,9 @@ export function ChatView({
     // 重新显示时内容已经在 DOM 里（缓存实例不重放历史），直接落位置即可
     pendingScrollRestoreRef.current = null
     list.scrollTop = restore.stick ? list.scrollHeight : restore.top
+    updateReadingEdges(list)
     return undefined
-  }, [visible, nodeId])
+  }, [visible, nodeId, updateReadingEdges])
 
   useEffect(() => {
     const transcript = transcriptRef.current
@@ -7049,6 +7089,12 @@ export function ChatView({
       previousLayout = layout
       if (stickToBottomRef.current) target.scrollTop = target.scrollHeight
       else if (offset > 0) target.scrollTop += offset
+      // 展开长消息会改变底部距离，但不一定派发 scroll。
+      const position = updateReadingEdges(target)
+      if (position.stick && !stickToBottomRef.current) {
+        stickToBottomRef.current = true
+        scrollStateRef.current = { top: target.scrollTop, stick: true }
+      }
     })
     if (transcript) observer.observe(transcript)
     if (composerDock) observer.observe(composerDock)
@@ -7056,7 +7102,7 @@ export function ChatView({
     // 把视口底部的文字向上推；收起日志或其它区域改变大小不挪动历史阅读位置。
     if (list) observer.observe(list)
     return () => observer.disconnect()
-  }, [nodeId])
+  }, [nodeId, updateReadingEdges])
 
   // 输入框也可以手动拖高，但窗口变矮时不能让这份用户偏好反过来突破底部停靠区。
   // 只在真的有尺寸时夹紧，隐藏的缓存会话不应因为 clientHeight=0 被改成最小高度。
@@ -9160,13 +9206,39 @@ export function ChatView({
     }),
     [revealPathInFinder, transcriptOpenFile]
   )
-  const jumpToPrompt = useCallback((top) => {
+  const navigateTranscript = useCallback((options, onPosition) => {
+    const list = listRef.current
+    if (!list?.clientHeight) return
+    cancelScrollRef.current?.()
+    cancelScrollRef.current = scrollTranscript(list, options, (top) => {
+      const { stick } = transcriptPosition(list)
+      stickToBottomRef.current = stick
+      scrollStateRef.current = { top, stick }
+      onPosition?.(top)
+    })
+  }, [])
+
+  const readMessage = useCallback((button, closing) => {
     const list = listRef.current
     if (!list) return
-    list.scrollTop = top
-    const stick = list.scrollHeight - list.clientHeight - list.scrollTop <= 1
-    stickToBottomRef.current = stick
-    scrollStateRef.current = { top: list.scrollTop, stick, prompt: true }
+    cancelScrollRef.current?.()
+    stickToBottomRef.current = false
+    scrollStateRef.current = { top: list.scrollTop, stick: false }
+    // 收起时若开头已在屏幕上方，让按钮留在原处，避免下一轮突然占满视口。
+    const message = button.closest('[data-chat-user-message]')
+    if (!closing || !message || message.getBoundingClientRect().top >= list.getBoundingClientRect().top) return
+    const anchor = button.getBoundingClientRect().top
+    const observer = new ResizeObserver(() => {
+      const delta = button.getBoundingClientRect().top - anchor
+      if (delta < -1) list.scrollTop += delta
+    })
+    observer.observe(message)
+    const stop = () => observer.disconnect()
+    cancelScrollRef.current = stop
+    requestAnimationFrame(() => {
+      const transitions = message.getAnimations({ subtree: true }).filter((a) => a.transitionProperty === 'grid-template-rows')
+      Promise.allSettled(transitions.map((a) => a.finished)).then(stop)
+    })
   }, [])
 
   // Composer input and task clocks don't change the transcript. Keep the element list as well
@@ -9179,6 +9251,7 @@ export function ChatView({
       <MessageRow
         key={message.id}
         message={message}
+        onReadMessage={readMessage}
         thinkingLabel={thinkingLabel}
         thinkingOpen={thinkingLabel != null && openThinkingKey === (message.turnId ?? '')}
         onToggleThinking={toggleThinking}
@@ -9252,6 +9325,7 @@ export function ChatView({
     openActivityDetail,
     transcriptOpenFile,
     handleCommandAction,
+    readMessage,
     messageEdit,
     running,
     transcriptViewportHeight,
@@ -9349,19 +9423,16 @@ export function ChatView({
             <div
               ref={listRef}
               className="chat-scroll"
+              onWheel={() => cancelScrollRef.current?.()}
+              onTouchStart={() => cancelScrollRef.current?.()}
               onScroll={(event) => {
                 const element = event.currentTarget
-                const atBottom =
-                  element.scrollHeight - element.scrollTop - element.clientHeight <
-                  SCROLL_BOTTOM_THRESHOLD
                 // 隐藏时浏览器会把 scrollTop 清成 0 并派发一次滚动事件（clientHeight 也是 0），
                 // 那不是用户滚的，别拿它覆盖记下来的位置。
                 if (element.clientHeight === 0) return
-                // 从底部跳往旧消息的前几帧仍在贴底阈值内，流式追加不能把它拉回去。
-                const previous = scrollStateRef.current
-                if (previous.prompt && previous.top === element.scrollTop) return
-                stickToBottomRef.current = atBottom
-                scrollStateRef.current = { top: element.scrollTop, stick: atBottom }
+                const position = updateReadingEdges(element)
+                stickToBottomRef.current = position.stick
+                scrollStateRef.current = { top: element.scrollTop, stick: position.stick }
               }}
             >
               <div ref={transcriptRef} className="chat-transcript">
@@ -9433,13 +9504,27 @@ export function ChatView({
                   prompts={promptMessages}
                   transcript={transcriptMessages}
                   listRef={listRef}
-                  onJump={jumpToPrompt}
+                  onJump={navigateTranscript}
                   hasOlder={Boolean(loadedHistoryPage?.nextBefore)}
                   loadingOlder={loadingEarlier}
                   historyError={historyPageError}
                   onLoadOlder={loadEarlierHistory}
                 />
               )}
+            {visible && showLatest && !showEmpty && (
+              <div className="chat-latest" data-no-chat-focus>
+                <ArcoAction
+                  className="chat-latest-action"
+                  aria-label="回到最新"
+                  title="回到最新"
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => navigateTranscript({})}
+                >
+                  <IconArrowDown size={14} aria-hidden="true" />
+                  <span>回到最新</span>
+                </ArcoAction>
+              </div>
+            )}
           </div>
 
           {findOpen && loadedHistoryPage?.nextBefore && (

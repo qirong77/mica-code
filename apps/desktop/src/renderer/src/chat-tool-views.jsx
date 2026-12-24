@@ -1,4 +1,4 @@
-import { IconLoader2 } from '@tabler/icons-react'
+import { IconAlertCircle, IconCheck, IconLoader2 } from '@tabler/icons-react'
 import { PathText } from './PathToken'
 import { toolIcon, useToolIcons } from './tool-icons'
 import { formatLogElapsed, toolCallText, toolDurationMs } from './chat-tool-display'
@@ -91,15 +91,20 @@ export function ToolActivityRow({ tool, now = Date.now(), onOpen }) {
         title={`${text}\n\n点击查看调用详情`}
         onClick={() => onOpen?.()}
       >
-        {running ? (
-          <span className="chat-turn-log-spinner" aria-hidden="true">
-            <IconLoader2 size={10} className="animate-spin" />
-          </span>
-        ) : null}
         <span className="chat-turn-log-icon" aria-hidden="true">
           {toolIcon(tool.tool, icons)}
         </span>
         <span className="chat-turn-log-display">{text}</span>
+        {/* 状态变化留在行尾，结束时不移走行首的图标与工具名。 */}
+        <span className="chat-turn-log-status">
+          {running ? (
+            <IconLoader2 size={12} className="animate-spin" aria-label="执行中" />
+          ) : tool.status === 'error' ? (
+            <IconAlertCircle size={13} aria-label="执行失败" />
+          ) : tool.status === 'completed' ? (
+            <IconCheck size={13} aria-label="已完成" />
+          ) : null}
+        </span>
         {duration ? (
           <span className="chat-turn-log-duration">{running ? duration : `(${duration})`}</span>
         ) : null}

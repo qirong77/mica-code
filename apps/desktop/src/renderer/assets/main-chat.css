@@ -61,6 +61,61 @@
   min-height: 0;
 }
 
+.chat-transcript-pane::before,
+.chat-transcript-pane::after {
+  position: absolute;
+  inset-inline: 0 8px;
+  height: min(5%, 12px);
+  z-index: 2;
+  content: '';
+  background: linear-gradient(to bottom, var(--color-canvas), transparent);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--motion-base) var(--ease-soft);
+}
+.chat-transcript-pane::before { top: 0; }
+.chat-transcript-pane::after { bottom: 0; transform: rotate(180deg); }
+.chat-transcript-pane[data-fade-top]::before,
+.chat-transcript-pane[data-fade-bottom]::after { opacity: 1; }
+
+/* 只占正文末端的一小块，停靠区、键盘和终端改变高度时也跟着阅读区走。 */
+.chat-latest {
+  position: absolute;
+  z-index: 4;
+  bottom: 12px;
+  left: 50%;
+  translate: -50% 0;
+}
+.chat-latest .chat-latest-action.arco-btn {
+  display: inline-flex;
+  height: 30px;
+  align-items: center;
+  gap: 5px;
+  padding: 0 12px 0 10px;
+  border: 1px solid var(--color-line);
+  border-radius: 999px;
+  background: var(--color-canvas);
+  color: var(--color-fg-strong);
+  font-size: 12px;
+  box-shadow: 0 2px 8px -2px color-mix(in srgb, var(--color-black) 18%, transparent);
+}
+.chat-latest .chat-latest-action.arco-btn:hover { background: var(--color-panel-hi); }
+.chat-latest-action svg { transition: transform var(--motion-fast) var(--ease-soft); }
+.chat-latest-action:hover svg { transform: translateY(1px); }
+@media (pointer: coarse) {
+  .chat-latest .chat-latest-action.arco-btn { height: 40px; padding-inline: 14px; }
+}
+[data-compact-reading] .chat-latest {
+  inset: auto 12px 4px auto;
+  translate: none;
+}
+[data-compact-reading] .chat-latest-action.arco-btn {
+  aspect-ratio: 1;
+  justify-content: center;
+  padding-inline: 0;
+}
+[data-compact-reading] .chat-latest-action span { display: none; }
+
 .chat-prompt-rail {
   /* 向左借出命中区，最宽时右端也不碰正文的圆点和状态线。 */
   --rail-left: clamp(8px, calc((100cqi - var(--session-column)) / 2 + 8px), 18px);
@@ -310,6 +365,15 @@
   background: var(--chat-user);
 }
 
+.chat-message-collapse-toggle.arco-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--color-fg-muted);
+}
+.chat-message-collapse-toggle svg { transition: transform var(--motion-slow) var(--ease-soft); }
+.chat-message-collapse-toggle[aria-expanded='true'] svg { transform: rotate(180deg); }
+
 .main-chat .chat-transcript > .chat-message-editing {
   width: 90%;
   align-items: stretch;
@@ -335,7 +399,7 @@
   border-radius: 8px;
   background: color-mix(in srgb, var(--color-fg-max) 4%, transparent);
   cursor: zoom-in;
-  transition: border-color 90ms ease-in-out;
+  transition: border-color var(--motion-fast) var(--ease-soft);
 }
 
 /* 多图时收小一号：一行放得下两三张，换行也不至于一张图占满一屏 */
@@ -424,7 +488,7 @@
   gap: 6px;
   padding-top: 4px;
   opacity: 0;
-  transition: opacity 120ms ease-out;
+  transition: opacity var(--motion-fast) var(--ease-soft);
 }
 
 .main-chat .chat-message:hover > .chat-message-footer,
@@ -449,7 +513,7 @@
   box-shadow: none;
   transition:
     background-color 100ms ease-in-out,
-    color 100ms ease-in-out;
+    color var(--motion-fast) var(--ease-soft);
 }
 
 .main-chat .chat-message-footer .arco-btn:is(:hover, :focus-visible) {
@@ -505,7 +569,7 @@
   line-height: 22px;
   white-space: nowrap;
   cursor: pointer;
-  transition: color 100ms ease-in-out;
+  transition: color var(--motion-fast) var(--ease-soft);
 }
 
 .main-chat .chat-message-thinking:is(:hover, :focus-visible, [aria-expanded='true']) {
@@ -1041,11 +1105,31 @@ html[data-appearance='light']
 }
 
 .composer-model-panel-list {
+  position: relative;
+  isolation: isolate;
   flex: 1;
   min-height: 0;
   overflow: auto;
+  overscroll-behavior: contain;
   padding: 2px 6px 8px;
 }
+
+.composer-model-panel-list[data-cursor]::before {
+  position: absolute;
+  z-index: -1;
+  inset: 0 6px auto;
+  height: var(--model-height);
+  border-radius: 4px;
+  background: var(--mica-arco-active);
+  transform: translateY(var(--model-y));
+  transition: transform var(--motion-base) var(--ease-soft);
+  pointer-events: none;
+  content: '';
+}
+.composer-model-panel-list[data-cursor] .composer-model-panel-row.arco-btn:not(:active) {
+  background: transparent;
+}
+.composer-model-panel[data-mobile] .composer-model-panel-list::before { border-radius: 8px; }
 
 .composer-model-panel-group-title {
   margin: 8px 8px 2px;
@@ -1940,7 +2024,7 @@ html[data-appearance='light']
 }
 
 .main-chat .chat-focus-tools-chevron {
-  transition: transform 150ms ease;
+  transition: transform var(--motion-base) var(--ease-soft);
 }
 
 .main-chat .chat-focus-tools-chevron.is-open {
@@ -2111,7 +2195,7 @@ html[data-appearance='light']
 .main-chat .chat-plan-focus-chevron {
   flex: 0 0 auto;
   color: var(--chat-log-detail-fg);
-  transition: transform 150ms ease;
+  transition: transform var(--motion-base) var(--ease-soft);
 }
 
 .main-chat .chat-plan-focus-chevron.is-open {
@@ -2253,7 +2337,7 @@ html[data-appearance='light']
   color: var(--color-fg-faint);
   font-size: 9px;
   opacity: 0;
-  transition: opacity 120ms ease, background 120ms ease;
+  transition: opacity var(--motion-base) var(--ease-soft), background-color var(--motion-base) var(--ease-soft);
 }
 
 .main-chat .chat-task-chip:hover .chat-task-chip-stop,
@@ -2356,7 +2440,7 @@ html[data-appearance='light']
 .main-chat .chat-thinking-chevron {
   flex: 0 0 auto;
   color: var(--color-fg-faint);
-  transition: transform 150ms ease;
+  transition: transform var(--motion-base) var(--ease-soft);
 }
 
 .main-chat .chat-thinking-chevron.is-open {
@@ -2372,7 +2456,6 @@ html[data-appearance='light']
    但阅读面完全一样——同一套行、同一个高度上限与块内滚动。 */
 .main-chat .chat-thinking[data-panel] {
   padding-block: 2px 6px;
-  animation: chat-thinking-in 160ms ease-out both;
 }
 
 /* 思考原文不把对话顶走：内容超过对话区可用高度的一小半就在块内滚动。真实上限由
@@ -2993,21 +3076,6 @@ html[data-appearance='light'] .main-chat .chat-thinking[data-collapsed] {
   animation: chat-plan-active-pulse 1.8s ease-in-out infinite;
 }
 
-.main-chat .chat-task-chip {
-  animation: chat-chip-in 180ms ease-out both;
-}
-
-@keyframes chat-thinking-in {
-  from {
-    opacity: 0;
-    transform: translateY(1px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
 @keyframes chat-plan-active-pulse {
   0%,
   100% {
@@ -3060,17 +3128,6 @@ html[data-appearance='light'] .main-chat .chat-thinking[data-collapsed] {
   }
   100% {
     background-position: -200% 0;
-  }
-}
-
-@keyframes chat-chip-in {
-  from {
-    opacity: 0;
-    transform: translateY(2px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
   }
 }
 

@@ -211,6 +211,23 @@ function fixedParentSessionId(sessionId) {
 }
 
 /**
+ * 这个会话是不是子代理派生的子会话：与渲染层 `isSubagentSession` 同一判定
+ * （有固定父级、又不是用户 Fork 出来的），但只读元数据/云端列表行，不下整条快照。
+ * 宿主侧在发完成通知时用它决定要不要亮未读——顺带一提，判定读不到（草稿未落盘）
+ * 就按普通会话对待，不吞提醒。
+ */
+export function isSubagentSessionId(sessionId) {
+  if (typeof sessionId !== 'string' || !sessionId.trim()) return false
+  if (cloudSessionsEnabled()) {
+    const row = cloudList.rows.find((candidate) => candidate?.id === sessionId)
+    return Boolean(row?.parentSessionId) && !row?.forkedFromSessionId
+  }
+  if (!isValidSessionId(sessionId)) return false
+  const meta = getLocalStore().metadata(sessionId)
+  return Boolean(meta?.parentSessionId) && !meta?.forkedFromSessionId
+}
+
+/**
  * 侧栏里的普通嵌套：写布局文档的 `nesting`（与分组/置顶/排序同一份），**不**改会话快照。
  *
  * subagent 派生的会话在快照里带固定的 `parentSessionId`，那是派发关系、不是用户拖出来的

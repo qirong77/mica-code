@@ -4,11 +4,34 @@ import {
   SCROLL_CACHE_LIMIT,
   readScrollEntry,
   resolveScrollRestore,
+  scrollTranscript,
+  transcriptPosition,
   turnLogScrollOffset,
   writeScrollEntry
 } from './chat-scroll.js'
 
 const fresh = () => new Map()
+
+describe('正文跟随与跳转', () => {
+  it('刚离开末尾就停止跟随，但微小滚动不闪出按钮；缩放误差仍算到底', () => {
+    const position = (gap) =>
+      transcriptPosition({ scrollHeight: 900, clientHeight: 400, scrollTop: 500 - gap })
+    expect(position(0.5)).toEqual({ stick: true, showLatest: false })
+    expect(position(14)).toEqual({ stick: false, showLatest: false })
+    expect(position(90)).toEqual({ stick: false, showLatest: true })
+    expect(
+      transcriptPosition({ scrollHeight: 900, clientHeight: 0, scrollTop: 0 }).showLatest
+    ).toBe(false)
+  })
+
+  it('无动画时直接跳到目标；回到最新和逐轮定位用同一容器', () => {
+    const list = { scrollHeight: 1400, clientHeight: 400, scrollTop: 80 }
+    const offsets = []
+    scrollTranscript(list, { smooth: false }, (top) => offsets.push(top))
+    scrollTranscript(list, { smooth: false, delta: -600 }, (top) => offsets.push(top))
+    expect(offsets).toEqual([1000, 400])
+  })
+})
 
 describe('turnLogScrollOffset', () => {
   it('补偿日志展开时实际挤掉的对话高度', () => {

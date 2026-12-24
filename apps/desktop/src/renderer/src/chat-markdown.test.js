@@ -108,6 +108,8 @@ describe('chat Markdown', () => {
     expect(html).toContain('type="checkbox"')
     expect(html).toContain('nested')
     expect(html).toContain('chat-code-block')
+    expect(html).toContain('aria-label="展开代码"')
+    expect(html).toContain('aria-label="复制代码"')
     // 代码块按 token 拆成了 span，文本本身仍要一字不差
     expect(html).toContain('data-language="ts"')
     expect(html).toContain('code-tok-literal')

@@ -101,7 +101,7 @@
 - 分享地址用 `access:info.shareBaseUrl`，不以本机 `location.origin` 兜底；链接形如 `/share?session=<id>`。
 - 主窗口的旧服务器切换路径（不适用于 Connections 创建的普通 URL 窗口）：页面 origin 即当前服务器。外壳让**每台运行时各有一个窗口、同时只显示一个**——切换是把目标窗口端到前面、把当前窗口收起来，页面留在内存里**不重载**（来回切是瞬回），没有「当前窗口换地址」这一步，也不做代理或跨源 API 层。窗口身份是 `origin`；已经有窗口就直接切、**不再探活**（窗口本身就是「它确实是一台运行时」的证据，每次切换多等一趟往返正是卡顿来源）。没开过的才先探活（`probeRuntime`）：探通了新开一个窗口，窗口状态（`server`/`local`、标题后缀、未读订阅）跟着那台走。远程窗口隐藏后保活两小时再释放 renderer（`window-retention.js`），本机窗口隐藏不回收；Local 与 ⇧⌘M 切回本机窗口，关掉远程窗口会回到本机窗口。客户端能力的 open / local 必须按**发起请求的窗口**落地（`client-context` 把 IPC event 交给主进程，`stateOfSender` 找回那份窗口状态），不能替它另挑一个窗口。每个窗口的加载失败自动重载与提示都按地址各记一次（`page-boot.js` 的 `createBootGuard`，页面真起来后额度还回去）：同一个地址只重载一次、只弹一次「页面加载失败」，避免会定时自刷新的外部页面持续弹窗。判空白的`PAGE_STATE_PROBE` 也只认「窗口里真的什么都没有」：不是 Mica 页面但自己渲染了内容的静态页（不可用页 / 口令页 / 选机器页）算页面在显示东西，不去重载也不弹框。
 - 运行时里的用户终端面板与主进程终端控制是两套，不复用会话。
-- 终端里手跑的 `mica` 一轮结束时按**那条 PTY** 记未读（`host/notifyServer.js`，terminalId 是 `<终端条目 id>:<pane>`），main 的 dock 徽标数的是它的总数。标记已读必须用回这个 terminalId：按条目拼一个 `<条目 id>:mica` 会打到不存在的终端上，未读永远清不掉（徽标点不掉的来源）。PTY 级状态归并成条目视图只给界面用（`renderer/src/notify-state.js`），清未读只能对未读的那条 PTY 发；对话底部终端（点标签、在面板里敲字/滚动、焦点回到窗口时它就在屏幕上）与编辑器终端都要发出这条「看过了」的信号，否则那条会话的提醒除了重开终极端口没有别的出路。
+- 终端里手跑的 `mica` 一轮结束时按**那条 PTY** 记未读（`host/notifyServer.js`，terminalId 是 `<终端条目 id>:<pane>`），main 的 dock 徽标数的是其中未读且未运行的条目（与侧栏「running 盖过 unread」同一优先级），且徽标的事件订阅每次重连先补一发 `notify:list` 快照对账（断线期间的变化不会重播）。标记已读必须用回这个 terminalId：按条目拼一个 `<条目 id>:mica` 会打到不存在的终端上，未读永远清不掉（徽标点不掉的来源）。PTY 级状态归并成条目视图只给界面用（`renderer/src/notify-state.js`），清未读只能对未读的那条 PTY 发；对话底部终端（点标签、在面板里敲字/滚动、焦点回到窗口时它就在屏幕上）与编辑器终端都要发出这条「看过了」的信号，否则那条会话的提醒除了重开终极端口没有别的出路。通知事件按 `ts` 丢弃迟到的旧事件（开始/结束都是 fire-and-forget 发出的，排队连发时可能换序，旧的 completed 压上新一轮的 started 会把运行中的条目变成未读）。页签关闭（`chat:dispose`）要清掉 `<页签>:mica` 的整条 notify 状态——留着就是界面上找不到对象、永远清不掉的孤儿未读（run 已不在时也要清）；闲置回收不走这条入口，开着的页签未读提醒保留。子代理会话完成走 `silent` 事件不亮未读（报错除外），宿主用元数据判定（`stats.js` 的 `isSubagentSessionId`），与侧栏 `isSubagentSession` 同口径。
 - 两处**提示音**都在 `renderer/src/notification-sound.js`（WebAudio 现场合成，不带音频文件，`unlockAudio()` 在第一次手势时唤醒）：一轮结束是两声上行（`completed`），插件抛出选择题是下行再重复一遍（`ask`，与前者刻意反着，听一耳朵能区分）。结束音挂在 PTY 的 `turn.completed` 上（`App.jsx` 的 `useNotifications`），问句音挂在 `chat:ask` 上（`useAskChime`，按 `ask.id` 去重，宿主重推同一道题不再响）。两者都不看窗口是否在前台——提醒的意义就在于用户可能正在别处。
 
 ## 对话与输入
@@ -226,6 +226,9 @@ Session Service 中继到 B 执行，不需要运行地址、端口直连或 Con
 
 ## 展示
 
+- 会话导航：`chat-cache.js` 的 `sessionDirection` 只对直接父子关系（派生或手动嵌套）返回方向。`App.jsx` 给正文区域设置 `data-session-step`，子会话标题前可返回父级；普通切换不播整页动画，不挪动缓存实例。会话树空搜索框按 ↓ 可进入列表，↑↓ 移动、←→ 到行内操作，Enter 或空格激活。
+- 主对话上翻即停止跟随（末尾留 2px 误差），离底超过 48px 显示「回到最新」，正文高度不足 170px 时缩成靠右的图标。按钮和提问刻度共用 `chat-scroll.js` 的 `scrollTranscript`，切走、手动滚动或下一次定位会中断缓动。展开长消息先解除贴底；在消息开头已滚出视口时收起，以折叠按钮为锚点。
+- Markdown 代码块的复制和展开放在标题行，鼠标悬停、键盘聚焦时显现，触屏常驻。展开复用 `ModalShell` 和 `CodeView`。模型面板左栏只有一片高亮底色，在列表自身的滚动坐标系内移动；右栏按实际档位列表切换，同档位组合不重复播放动画。
 - 主文本共用 `--chat-text-size`；用户块与回答使用不同底色。
 - 自动链接唯一实现在 `mica-common/autolink.ts`：`splitAutolinkPunctuation` 管 markdown 一侧（desktop 的 remark 插件排在 `remarkGfm` / `remarkPathLinks` 之前，CLI 用 `splitTerminalLink`），`findAutolinks` 管纯文本一侧（用户消息、引用块、notice、思考经 `chat-paths.js` 的 `splitTextByLinksAndPaths` → `PathText` 渲染成 `.chat-link`；代码块不认链接）。尾部裁剪含 `*` / `_`，那两个是强调分隔符而不是地址的一部分。
 - micromark 的 autolink literal 会一路吃到空白，把 URL 后面紧跟的 `**` 与其后的中文一起吞进链接，那对强调分隔符就再也配不上、页面上留下字面量 `**`（`**http://127.0.0.1:8877**（…）`）。解析阶段已经错了，mdast 上救不回来：`chat-autolink.js` 的 `protectEmphasisAutolinks` 在解析前把这种写法换成显式 autolink `<URL>`（`www.` 用 `[text](href)`），代码块与行内代码原样跳过。CLI 的 marked 不受影响。

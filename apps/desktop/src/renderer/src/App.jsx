@@ -5,6 +5,7 @@ import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, use
 import {
   IconBlocks,
   IconBrandVscode,
+  IconChevronLeft,
   IconFolder,
   IconGitBranch,
   IconLayoutSidebarLeftCollapse,
@@ -26,7 +27,8 @@ import {
   cachedChatNodes,
   nextChatCache,
   pruneChatCache,
-  pruneCachedTranscripts
+  pruneCachedTranscripts,
+  sessionDirection
 } from './chat-cache'
 import { createReadQueue } from './read-queue'
 import { applySessionListUpdate, withSessionLeases } from './session-list-update'
@@ -790,10 +792,10 @@ export default function App({ takeInitialPreview } = {}) {
   /** 顶栏终端图标与 Ctrl+` 此刻管的是哪一个：编辑器视图里是编辑器终端。 */
   const activeTerminalOpen =
     view === 'files' ? editorTerminalOpen : view === 'chat' ? terminalVisible : false
-  // 宽度状态变化时同步到根节点的变量（拖动分隔条期间由拖拽处理直接改写同一变量）
+  // 保存的是展开宽度。折叠只收起网格轨道，侧栏内容始终按原宽度排版。
   useLayoutEffect(() => {
-    setLayoutVar(SIDEBAR_WIDTH_VAR, `${sidebarCollapsed ? 0 : sidebarWidth}px`)
-  }, [sidebarCollapsed, sidebarWidth])
+    setLayoutVar(SIDEBAR_WIDTH_VAR, `${sidebarWidth}px`)
+  }, [sidebarWidth])
   const [prompt, setPrompt] = useState(null)
   const [branchPickerOpen, setBranchPickerOpen] = useState(false)
   const [cwdModalOpen, setCwdModalOpen] = useState(false)
@@ -2757,6 +2759,19 @@ export default function App({ takeInitialPreview } = {}) {
     const node = nodes.find((item) => item.id === activeId)
     return node?.sessionId || null
   }, [activeId, nodes])
+  const parentId = activeSessionRow?.parentSessionId || projects.nesting?.[activeSessionId]
+  const parentSession = sessionRowsById.get(parentId)
+  const previousChat = useRef(null)
+  useLayoutEffect(() => {
+    const host = contentRef.current
+    const current = view === 'chat' && !pluginPage && !shareView && activeSessionId
+      ? { id: activeSessionId, parent: parentId } : null
+    const direction = sessionDirection(previousChat.current, current)
+    previousChat.current = current
+    if (!host) return
+    if (direction) host.dataset.sessionStep = direction
+    else delete host.dataset.sessionStep
+  }, [activeSessionId, parentId, view, pluginPage, shareView])
   // 插件卡片看到的「当前会话」：身份 + 是不是在跑。内核不知道插件拿它做什么——
   // 只交出会话级的事实（这一轮什么时候跑完，决定了模型刚写下的状态何时重读）。
   const pluginSession = useMemo(
@@ -3497,13 +3512,11 @@ export default function App({ takeInitialPreview } = {}) {
   return (
     <>
       <div
-        className={isMobile ? 'relative flex size-full flex-col overflow-hidden' : 'grid size-full'}
-        style={
-          isMobile
-            ? undefined
-            : // 分享页没有侧栏那一列（不是把它折叠起来：它整个不渲染）
-              { gridTemplateColumns: shareView ? '1fr' : `var(${SIDEBAR_WIDTH_VAR}) 1fr` }
+        className={
+          isMobile ? 'relative flex size-full flex-col overflow-hidden'
+            : shareView ? 'grid size-full grid-cols-1' : 'workspace-grid grid size-full'
         }
+        data-sidebar-collapsed={!isMobile && !shareView && sidebarCollapsed || undefined}
       >
         {isMobile && sessionsOpen && !shareView && (
           <div
@@ -3514,18 +3527,13 @@ export default function App({ takeInitialPreview } = {}) {
         )}
         {!shareView && (
           <aside
-            inert={isMobile && !sessionsOpen}
+            inert={isMobile ? !sessionsOpen : sidebarCollapsed}
             className={
               isMobile
                 ? `safe-top safe-bottom absolute inset-y-0 left-0 z-[9100] flex w-[86vw] max-w-[330px] min-w-0 flex-col overflow-hidden border-r border-line bg-panel transition-transform duration-200 ${
                     sessionsOpen ? 'translate-x-0 shadow-2xl' : '-translate-x-full'
                   }`
-                : `safe-top safe-bottom relative flex min-w-0 flex-col overflow-hidden border-r border-line bg-panel ${sidebarCollapsed ? 'invisible pointer-events-none border-r-0' : ''}`
-            }
-            style={
-              isMobile
-                ? undefined
-                : { width: sidebarCollapsed ? undefined : `var(${SIDEBAR_WIDTH_VAR})` }
+                : 'safe-top safe-bottom relative flex min-w-0 flex-col overflow-hidden border-r border-line bg-panel'
             }
           >
             {!isMobile && !sidebarCollapsed && (
@@ -3534,7 +3542,8 @@ export default function App({ takeInitialPreview } = {}) {
                 aria-orientation="vertical"
                 aria-label="调整侧栏宽度"
                 title="拖动调整侧栏宽度"
-                className={`absolute inset-y-0 right-[-2px] z-10 w-1 cursor-col-resize touch-none select-none hover:bg-overlay-heavy ${resizingSidebar ? 'bg-overlay-heavy' : ''}`}
+                className="workspace-sidebar-resizer absolute inset-y-0 right-0 z-10 w-1.5 cursor-col-resize touch-none select-none"
+                data-resizing={resizingSidebar || undefined}
                 onPointerDown={startSidebarResize}
               />
             )}
@@ -3763,6 +3772,17 @@ export default function App({ takeInitialPreview } = {}) {
               >
                 <IconMessage size={13} />
                 <span>返回对话</span>
+              </ArcoAction>
+            )}
+            {view === 'chat' && parentSession && !shareView && !pluginPage && (
+              <ArcoAction
+                iconOnly
+                className="no-drag session-parent-back"
+                aria-label="返回父会话"
+                title={`返回父会话 · ${parentSession.title || parentSession.id}`}
+                onClick={() => openSession(parentSession, { reveal: false })}
+              >
+                <IconChevronLeft size={16} aria-hidden="true" />
               </ArcoAction>
             )}
             {view === 'chat' && (
@@ -4150,10 +4170,10 @@ export default function App({ takeInitialPreview } = {}) {
           aria-label={sidebarCollapsed ? '展开侧栏' : '收起侧栏'}
           aria-expanded={!sidebarCollapsed}
           /* top-1 + size-6：中心与顶栏（h-8）里的图标同一水平线，别用 top-2 那种整体偏低的尺寸。 */
-          className="no-drag fixed top-1 z-50 grid size-6 place-items-center"
+          className="workspace-sidebar-toggle no-drag fixed left-0 top-1 z-50 grid size-6 place-items-center"
           style={{
-            left: sidebarCollapsed
-              ? SIDEBAR_TOGGLE_COLLAPSED_LEFT
+            translate: sidebarCollapsed
+              ? `${SIDEBAR_TOGGLE_COLLAPSED_LEFT}px`
               : `calc(var(${SIDEBAR_WIDTH_VAR}) - ${SIDEBAR_TOGGLE_GUTTER}px)`
           }}
           onClick={setCollapsed}

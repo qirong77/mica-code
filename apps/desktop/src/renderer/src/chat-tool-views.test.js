@@ -10,6 +10,22 @@ import { subagentToolOf } from './chat-task-detail'
  * 时间线），所以这里盯住「subagent 的步骤转成工具行之后仍然是一条日志行」这件事。
  */
 describe('ToolActivityRow', () => {
+  test('执行中、结束与出错均保留同一个尾部状态槽，不挤动行首文字', () => {
+    for (const [status, label] of [
+      ['running', '执行中'],
+      ['completed', '已完成'],
+      ['error', '执行失败']
+    ]) {
+      const html = renderToStaticMarkup(
+        createElement(ToolActivityRow, { tool: { tool: 'read_file', status } })
+      )
+      expect(html).toContain(`aria-label="${label}"`)
+      expect(html.indexOf('chat-turn-log-status')).toBeGreaterThan(
+        html.indexOf('chat-turn-log-display')
+      )
+    }
+  })
+
   test('renders a running subagent step as a turn-log tool line', () => {
     const tool = subagentToolOf(
       {

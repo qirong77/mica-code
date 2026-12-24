@@ -126,6 +126,7 @@
   --motion-fast: 90ms;
   --motion-base: 140ms;
   --motion-slow: 200ms;
+  --motion-panel: 280ms;
   --motion-breathe: 1.6s;
 }
 
@@ -774,6 +775,33 @@ body.is-resizing-sidebar {
   cursor: col-resize;
   user-select: none;
 }
+
+/* 侧栏整体随网格边缘推出，不缩放文字，也不对拖动时写入的 width 做过渡。 */
+.workspace-grid {
+  grid-template-columns: var(--mica-sidebar-width) minmax(0, 1fr);
+  overflow: clip;
+  transition: grid-template-columns var(--motion-panel) var(--ease-soft);
+}
+.workspace-grid[data-sidebar-collapsed] { grid-template-columns: 0px minmax(0, 1fr); }
+.workspace-grid > aside { justify-self: end; width: var(--mica-sidebar-width); }
+.workspace-grid > main > header { transition-duration: var(--motion-panel); }
+.workspace-sidebar-toggle.arco-btn:not(.mica-arco-row) {
+  transition: translate var(--motion-panel) var(--ease-soft), background-color var(--motion-fast);
+}
+.workspace-sidebar-toggle svg { transition: transform var(--motion-slow) var(--ease-soft); }
+.workspace-sidebar-toggle[aria-expanded='false'] svg { transform: scaleX(-1); }
+body.is-resizing-sidebar :is(.workspace-grid, .workspace-sidebar-toggle.arco-btn) { transition: none; }
+.workspace-sidebar-resizer::after {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 2px;
+  background: var(--color-fg-faint);
+  opacity: 0;
+  transform: scaleY(.4);
+  transition: transform var(--motion-base) var(--ease-soft), opacity var(--motion-fast);
+  content: '';
+}
+.workspace-sidebar-resizer:is(:hover, [data-resizing])::after { transform: none; opacity: .6; }
 /* 底部终端面板顶边的拖拽手柄：自身就是那条分界线，hover/拖动时变成高亮色。
    它绝对定位覆盖在标签栏顶部而不占布局高度——手柄的底色和面板一样，留在文档流里
    会被看成「工具栏」的一部分，于是标签栏的图标看上去比这一栏的中心低 3px（= 手柄
@@ -1052,12 +1080,8 @@ html[data-appearance='light'] .chat-modal-arco-wrap {
   min-width: 0;
 }
 
-/* 长消息折到 10 行（用户贴的长文本、模型压缩摘要）：折叠高度与行高同源，
-   JS 按 computed line-height 算同一个阈值（chat-collapse.js）。底部渐变
-   提示还有内容，悬停可在 Arco Tooltip 查看全文。 */
+/* 截断高度由 CollapsePreview 管理，这里只淡出末行。 */
 .chat-message-collapsible-clipped {
-  max-height: calc(10 * var(--chat-message-line-height, 1.28) * 1em);
-  overflow: hidden;
   -webkit-mask-image: linear-gradient(to bottom, #000 88%, transparent);
   mask-image: linear-gradient(to bottom, #000 88%, transparent);
 }
@@ -1528,6 +1552,7 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
 }
 
 .chat-code-block {
+  position: relative;
   margin: 8px 0;
   overflow: hidden;
   border: 0;
@@ -1537,15 +1562,41 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
 
 .chat-code-header {
   display: flex;
-  min-height: 27px;
+  min-height: 28px;
   align-items: center;
   justify-content: space-between;
-  padding: 0 8px 0 10px;
-  border-bottom: 1px solid color-mix(in srgb, var(--color-fg-max) 7%, transparent);
-  background: var(--color-panel);
-  color: color-mix(in srgb, var(--color-fg-max) 35%, transparent);
+  padding: 4px 6px 0 12px;
+  color: var(--color-fg-muted);
   font-family: var(--chat-font);
-  font-size: 10px;
+  font-size: 11px;
+}
+.chat-code-language {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-code-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+@media (hover: hover) and (pointer: fine) {
+  .chat-code-actions {
+    opacity: 0;
+    pointer-events: none;
+    transform: translateY(2px);
+    transition: opacity var(--motion-fast) var(--ease-soft), transform var(--motion-base) var(--ease-soft);
+  }
+  .chat-code-block:is(:hover, :focus-within) .chat-code-actions,
+  .chat-code-actions[data-copied] {
+    opacity: 1;
+    pointer-events: auto;
+    transform: none;
+  }
+}
+@media (pointer: coarse) {
+  .chat-code-actions .arco-btn { height: 40px; min-width: 40px; }
 }
 
 .chat-code-header button,
@@ -1559,7 +1610,7 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
 .chat-code-block pre {
   overflow-x: auto;
   margin: 0;
-  padding: 10px 12px;
+  padding: 3px 12px 12px;
   line-height: 1.4;
   tab-size: 2;
 }
@@ -2399,22 +2450,25 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
   color: inherit;
   font: inherit;
   text-align: left;
+  transition: background-color var(--motion-fast) var(--ease-soft);
 }
 
-.chat-turn-log-row:hover {
+.chat-turn-log-row:is(:hover, :focus-visible) {
   background: color-mix(in srgb, var(--color-fg-max) 5%, transparent);
 }
 
-.chat-turn-log-spinner,
+.chat-turn-log-status,
 .chat-turn-log-icon {
   display: grid;
   flex: 0 0 auto;
   place-items: center;
 }
 
-.chat-turn-log-spinner {
-  width: 11px;
-}
+.chat-turn-log-status { width: 14px; color: var(--color-fg-faint); }
+.chat-turn-log-running .chat-turn-log-status { color: var(--color-teal); }
+.chat-turn-log-error .chat-turn-log-status { color: var(--color-danger); }
+.chat-turn-log-complete .chat-turn-log-status { color: var(--color-fg-muted); }
+.chat-turn-log-display, .chat-turn-log-duration { transition: color var(--motion-base) var(--ease-soft); }
 
 .chat-turn-log-icon {
   width: 15px;
@@ -6987,6 +7041,19 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
   }
 }
 
+/* 进入子会话、返回上级，只移动阅读区域；普通会话切换不加动画、不重挂缓存。 */
+@keyframes motion-session-step {
+  from { opacity: .55; transform: translateX(var(--session-step)); }
+  to { opacity: 1; transform: none; }
+}
+[data-session-step='in'] { --session-step: 26px; }
+[data-session-step='out'] { --session-step: -26px; }
+[data-session-step] > .chat-view:not(.hidden) .chat-transcript-pane {
+  animation: motion-session-step var(--motion-panel) var(--ease-emphasized) backwards;
+}
+.session-parent-back svg { transition: transform var(--motion-fast) var(--ease-soft); }
+.session-parent-back:hover svg { transform: translateX(-2px); }
+
 @keyframes motion-fade-in {
   from {
     opacity: 0;
@@ -7012,7 +7079,8 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
 /* 文件页是整页切换，保留一次轻微入场；对话实例是按会话缓存的，
    切 session 只应切换可见性，不要把整段正文重新做一次 rise-in，否则运行中的思考、
    滚动位置与输入区会像被重载一样抖一下。 */
-.files-view:not(.hidden) {
+.files-view:not(.hidden),
+.chat-latest {
   animation: motion-rise-in var(--motion-base) var(--ease-soft) backwards;
 }
 
@@ -7039,15 +7107,24 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
 /* 浮层：输入框上方的模型选择面板、补全面板、快捷菜单、quick pick。
    `transform-origin` 跟着各自的锚点走，统一成 center 会让它们像"从中间弹出来"。 */
 .chat-popover,
+.composer-model-panel:not([data-mobile]),
 .floating-menu,
 .quick-pick-dialog,
 .quick-pick-panel {
   animation: motion-pop-in var(--motion-base) var(--ease-soft) backwards;
 }
 
-.chat-popover {
+.chat-popover,
+.composer-model-panel:not([data-mobile]) {
   transform-origin: bottom right;
 }
+
+/* 换同档位的模型保留整列；确实换组也不从全透明开始，以免连续扫过时闪白。 */
+@keyframes motion-levels-in {
+  from { opacity: .72; transform: translateX(-3px); }
+  to { opacity: 1; transform: none; }
+}
+.composer-model-levels { animation: motion-levels-in var(--motion-base) var(--ease-soft) backwards; }
 
 /* 预览从刻度侧展开。外层只负责跟随指针，切换轮次不重播入场。 */
 @keyframes motion-prompt-in {
@@ -7156,6 +7233,17 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
   pointer-events: none;
 }
 
+/* 预览行占据固定的行高，网格只在 0 和剩余正文的自然高度之间插值。 */
+.motion-collapse-preview {
+  padding-block-start: var(--preview-height);
+  transition-duration: var(--motion-panel);
+}
+.motion-collapse.motion-collapse-preview > .motion-collapse-clip {
+  margin-block-start: calc(-1 * var(--preview-height));
+  overflow: clip;
+  pointer-events: auto;
+}
+
 /* 回合日志里这层是 flex 的一个子项：保住原来可被压低的尺寸行为，窗口很矮时
    仍然是日志区先让位，而不是把对话顶出去。 */
 .chat-turn-log > .motion-collapse {
@@ -7182,6 +7270,19 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
 .motion-swap-in {
   animation: motion-swap-in var(--motion-base) var(--ease-soft) backwards;
 }
+
+/* 只给新增的行和替换后的状态图标反馈，流式文字、计时刷新不重新入场。 */
+.chat-thinking[data-panel],
+.chat-thinking-summary,
+.chat-task-chip,
+.chat-turn-log-tool,
+.chat-turn-log-thinking {
+  animation: motion-swap-in var(--motion-base) var(--ease-soft) backwards;
+}
+.chat-turn-log-status svg:not(.animate-spin) {
+  animation: motion-pop-in var(--motion-slow) var(--ease-emphasized) backwards;
+}
+.chat-thinking-fold.motion-collapse { transition-duration: var(--motion-slow); }
 
 /* ------------------------------------------------------------ 数据条增长
 

@@ -25,6 +25,7 @@ export function measureChatCollapse({ scrollHeight, lineHeight, lines = CHAT_COL
   const height = Number(lineHeight)
   const limit = Number.isFinite(lines) && lines > 0 ? lines : CHAT_COLLAPSE_LINES
   if (!Number.isFinite(height) || height <= 0) return { collapsible: false, totalLines: 0 }
-  const totalLines = Math.ceil(Math.max(0, scrollHeight) / height)
+  // scrollHeight 是取整后的 CSS 像素。例如 19 × 19.5px 会读到 371px，而不是 20 行。
+  const totalLines = Math.ceil(Math.max(0, scrollHeight - 0.5) / height)
   return { collapsible: scrollHeight > height * limit + 1, totalLines }
 }
