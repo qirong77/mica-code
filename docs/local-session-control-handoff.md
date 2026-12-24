@@ -95,7 +95,7 @@
    - cloud 模式：socket key 含 `sessionServiceConnection`，理论可在 cloud 模式附着同机宿主，但 `cloudHandshake` / `withCloudWorkspace` / `readChatState` 的 `remoteRunning` 在 cloud 下恒 false，需实测确认 `chat:restore` 的 `state.running` 能正确走通、且 `startRun` 不会去 `spawnChatHost` 重复起宿主
    - `handleHostNotification` replay 模式下 `run.startedAt` / `run.prompt` 与存档用户消息对齐（`historyBeforeRunReplay` 靠 `state.prompt` 裁掉重复行）；`mica/turn/input` 的 replay 顺序（`mica/turn/input` 先于 `turn/started`）要在测试里覆盖
    - `readChatState` 的 `remoteRunning` 对 attached run：附着 run 运行中 `run.running=true` 时不会是 remoteRunning；但在轮间 `run.running` 瞬间 false 时 `hasLiveTurnLease(sessionId, liveRunForSession(sessionId)?.child?.pid)` 的 `child.pid` 为 null，可能短暂变 true（lease 在 turn:finish 已释放，通常不会）。留意测试
-5. **文档同步**（改了架构/协议/用户可见行为，按 `AGENT.md` 必须与代码同次更新，目前还没改）：
+5. **文档同步**（改了架构/协议/用户可见行为，按 `AGENTS.md` 必须与代码同次更新，目前还没改）：
    - `agent/desktop.md`：193/280/290 行附近「派生会话只读」「subagent 只读」已过时；补本机控制通道 / attach / external run 说明；`chat-follow` 只读跟随现在只是无控制通道时的降级
    - `agent/headless.md`：`mica/host/attach` 方法、`mica app-server` 的控制通道与多客户端语义、turn journal/replay
    - `agent/storage.md`：`live/hosts` 控制通道（与 `cloudLiveTurn` / `localPresence` 并列）

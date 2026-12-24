@@ -3,7 +3,7 @@ import { estimateTextTokens } from '@packages/mica-context/tokenEstimate.js';
 /**
  * 系统提示词的分段展示。
  *
- * 提示词是现场拼出来的：`<system>`（默认正文）、`<role>`（追加角色）、`<project-instructions>`（AGENT.md）、
+ * 提示词是现场拼出来的：`<system>`（默认正文）、`<role>`（追加角色）、`<project-instructions>`（AGENTS.md）、
  * `<skills>`（索引）、`<context>`（环境信息），再由插件追加自己的段落（插件状态、循环说明…）。
  * 界面要回答「发出去的那一份里都有什么、各占多少」，所以按顶层标签切开，标签之间没被包住的
  * 部分（插件段落就是这么进来的）聚成一段「其它注入」，而不是假装它不存在。
@@ -55,7 +55,7 @@ export type PromptOutline = {
 const SECTION_LABELS: Record<string, string> = {
   system: '系统提示词正文',
   role: '追加 Role',
-  'project-instructions': '项目说明（AGENT.md）',
+  'project-instructions': '项目说明（AGENTS.md）',
   skills: 'Skills 索引',
   context: '环境信息',
 };
@@ -368,7 +368,7 @@ function draftBlock(
     stack.push(node);
   });
 
-  // 段名已经说明了这块从哪来（「项目说明（AGENT.md）」），再让唯一的 h1 占一层只会多一次点击。
+  // 段名已经说明了这块从哪来（「项目说明（AGENTS.md）」），再让唯一的 h1 占一层只会多一次点击。
   if (root.children.length === 1 && root.children[0]!.level === 1) {
     root.children = root.children[0]!.children;
   }

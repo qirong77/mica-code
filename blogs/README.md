@@ -102,4 +102,4 @@ mica-code 是一个由 Mica、CLI、桌面端与插件共同组成的 code agent
 
 技术栈选择尽量克制：Bun 原生运行 TypeScript，Ink 处理终端界面，桌面端复用同一套运行时与数据协议。插件系统从一开始就是核心，agent 的能力扩展不需要改主干代码。
 
-项目地址：[qirong77/mica-code](https://github.com/qirong77/mica-code)；架构入口见仓库根目录的 [AGENT.md](../AGENT.md)。
+项目地址：[qirong77/mica-code](https://github.com/qirong77/mica-code)；架构入口见仓库根目录的 [AGENTS.md](../AGENTS.md)。

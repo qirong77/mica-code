@@ -84,7 +84,7 @@ const roleExample = `你是一名代码审查者。
           <td>项目指令</td>
           <td>项目通用的构建方式、目录职责与验证要求。</td>
           <td>
-            当前工作目录中的 <code>AGENT.md</code>、<code>AGENTS.md</code>。
+            当前工作目录中的 <code>AGENTS.md</code>。
           </td>
         </tr>
       </tbody>
@@ -212,7 +212,7 @@ const roleExample = `你是一名代码审查者。
 
   <h2>让项目约定随仓库共享</h2>
   <p>
-    将适用于所有任务的约定写入当前工作目录的 <code>AGENT.md</code> 或 <code>AGENTS.md</code>；两者存在时都会载入。
+    将适用于所有任务的约定写入当前工作目录的 <code>AGENTS.md</code>；Mica 只读这一个文件，不读 <code>AGENT.md</code>。
     记录真实可用的构建与测试命令、模块边界和交付标准，并随代码变化维护。
   </p>
   <p>

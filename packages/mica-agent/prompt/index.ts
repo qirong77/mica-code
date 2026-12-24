@@ -11,13 +11,14 @@ export type { AgentRole } from './roles.js';
 
 type PromptSection = 'system' | 'role' | 'project-instructions' | 'context' | 'skills';
 
-const PROJECT_INSTRUCTION_FILES = ['AGENT.md', 'AGENTS.md'] as const;
+/** 项目指令只认这一个文件名，且只读当前工作目录。 */
+const PROJECT_INSTRUCTION_FILE = 'AGENTS.md';
 
 export type BuildSystemPromptOptions = {
   /** 追加在内置 `<system>` 后面的 `<role>` 正文，同属系统提示词。 */
   rolePrompt?: string;
-  /** 读取 AGENT.md 的目录；给一组时每份文档带上来源目录。 */
-  cwd?: string | string[];
+  /** 读取 AGENTS.md 的目录，默认当前工作目录。 */
+  cwd?: string;
   now?: Date;
   platform?: NodeJS.Platform;
   shell?: string;
@@ -129,22 +130,10 @@ function readOptionalText(path: string): string | undefined {
   return text.length > 0 ? text : undefined;
 }
 
-export function readProjectInstructions(cwd: string | string[] = process.cwd()): string | undefined {
-  const dirs = Array.isArray(cwd) ? cwd : [cwd];
-  // 只有真的读了多个目录时才标出来源目录：单目录的提示词正文与以前逐字一致。
-  const labelDirs = Array.isArray(cwd) && dirs.length > 1;
-  const found = dirs.flatMap((dir) =>
-    PROJECT_INSTRUCTION_FILES.flatMap((name) => {
-      const content = readOptionalText(join(dir, name));
-      return content ? [{ name, dir, content }] : [];
-    }),
-  );
-  if (found.length === 0) return undefined;
-  return found
-    .map(({ name, dir, content }) =>
-      wrapPromptXml('document', escapePromptXml(content), labelDirs ? { source: name, dir } : { source: name }),
-    )
-    .join('\n\n');
+export function readProjectInstructions(cwd: string = process.cwd()): string | undefined {
+  const content = readOptionalText(join(cwd, PROJECT_INSTRUCTION_FILE));
+  if (!content) return undefined;
+  return wrapPromptXml('document', escapePromptXml(content), { source: PROJECT_INSTRUCTION_FILE });
 }
 
 function buildContextBlock(options: BuildSystemPromptOptions = {}): string {

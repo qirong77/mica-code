@@ -19,7 +19,7 @@ const NOTICE_MS = 1800;
 /**
  * 系统提示词：这条会话最近一次请求**真正发出去**的那一份。
  *
- * 它不是角色文件里那一段：`buildSystemPrompt()` 会把 AGENT.md、skills 索引、环境信息与
+ * 它不是角色文件里那一段：`buildSystemPrompt()` 会把 AGENTS.md、skills 索引、环境信息与
  * 插件段落一起拼进去，只有发出去的那份才算数。所以这里读会话快照里记下的全文。
  *
  * 界面分两栏：左边是「段 → markdown 标题」的大纲，每行带着它占全文多少；右边是所选模块的
@@ -242,7 +242,7 @@ export function SystemPromptPane({
 
       {scopeOpen ? (
         <p className="prompt-scope">
-          这里只算 system prompt 本身：默认正文、追加 Role、AGENT.md、skills 索引、环境信息与插件段落。 工具
+          这里只算 system prompt 本身：默认正文、追加 Role、AGENTS.md、skills 索引、环境信息与插件段落。 工具
           schema、消息历史与思考内容不在其中（它们在「Context 分析」页计入未解释的开销）。 tokens 按字符粗估（CJK 按
           1、其余按 1/4），与状态栏的 ctx 同一口径。
         </p>
@@ -404,7 +404,7 @@ function PromptMissing({ rolePrompt, error }: { rolePrompt: string; error: strin
       {error ? <Alert message={error} /> : null}
       <h3>这条会话没有记录系统提示词</h3>
       <p>
-        提示词在每次请求时现场拼装：默认正文、追加 Role、项目说明（AGENT.md）、skills 索引、环境信息，
+        提示词在每次请求时现场拼装：默认正文、追加 Role、项目说明（AGENTS.md）、skills 索引、环境信息，
         再加上插件贡献的段落。Mica 只保留最近一次请求发出去的那一份，这条会话早于这项记录。
       </p>
       <p className="muted-text">在这个会话里发一条消息后再回来，这里就会显示完整内容。</p>

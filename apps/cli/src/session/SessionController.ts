@@ -1486,7 +1486,7 @@ function toPersistedSnapshot(
     pluginSessionSettings: snapshot.pluginSessionSettings,
     contextWindowSize: snapshot.contextWindowSize,
     // 提示词不进对话历史，但属于会话事实：存最近一次请求真实发出去的那一份，界面据此
-    // 展示完整内容（角色 + AGENT.md + skills + 插件段落），不必自己再拼一遍。
+    // 展示完整内容（角色 + AGENTS.md + skills + 插件段落），不必自己再拼一遍。
     ...(snapshot.systemPrompt ? { systemPrompt: snapshot.systemPrompt } : {}),
     ...(snapshot.lastToolSchemas ? { lastToolSchemas: snapshot.lastToolSchemas } : {}),
     messageFormat: snapshot.messageFormat,

@@ -101,8 +101,8 @@ themselves contain `/` remain intact. A daemon-selected model and effort are
 session-local overrides and do not change Mica's configured new-session defaults.
 
 The `--dir` value is applied before model/runtime modules load. This matters
-because task runners write task context into that directory. Mica loads both
-`AGENT.md` and `AGENTS.md` and scans these project skill roots:
+because task runners write task context into that directory. Mica loads
+`AGENTS.md` and scans these project skill roots:
 
 - `.mica/skills`
 - `.agents/skills`

@@ -294,7 +294,7 @@ async function resumeSession(
 }
 
 /**
- * A session owns its working directory: tools, AGENT.md, skills and the cwd
+ * A session owns its working directory: tools, AGENTS.md, skills and the cwd
  * written back on save all read `process.cwd()`, so resuming elsewhere would
  * silently move the session to the launch directory.
  */

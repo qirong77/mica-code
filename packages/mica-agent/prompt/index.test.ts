@@ -8,11 +8,11 @@ import { applyBrandTemplate } from './brandTemplate.js';
 
 const defaultSection = `<system>\n${applyBrandTemplate(DEFAULT_SYSTEM_PROMPT).trim()}\n</system>`;
 
-it('keeps each project document in its own boundary and preserves stable section order', () => {
+it('injects the current directory AGENTS.md and ignores the legacy AGENT.md', () => {
   const cwd = mkdtempSync(join(tmpdir(), 'mica-prompt-'));
   try {
-    writeFileSync(join(cwd, 'AGENT.md'), 'first </document> & text');
-    writeFileSync(join(cwd, 'AGENTS.md'), 'second');
+    writeFileSync(join(cwd, 'AGENTS.md'), 'first </document> & text');
+    writeFileSync(join(cwd, 'AGENT.md'), 'legacy rules');
     const prompt = buildSystemPrompt({
       rolePrompt: '<rules>role</rules>',
       cwd,
@@ -21,8 +21,8 @@ it('keeps each project document in its own boundary and preserves stable section
       shell: 'sh',
     });
     expect(prompt.startsWith(`${defaultSection}\n\n<role>\n<rules>role</rules>\n</role>`)).toBe(true);
-    expect(prompt).toContain('<document source="AGENT.md">\nfirst &lt;/document&gt; &amp; text\n</document>');
-    expect(prompt).toContain('<document source="AGENTS.md">\nsecond\n</document>');
+    expect(prompt).toContain('<document source="AGENTS.md">\nfirst &lt;/document&gt; &amp; text\n</document>');
+    expect(prompt).not.toContain('legacy rules');
     expect(prompt.indexOf('</role>')).toBeLessThan(prompt.indexOf('<project-instructions>'));
     expect(prompt.indexOf('</project-instructions>')).toBeLessThan(prompt.indexOf('<context>'));
     expect(buildSystemPrompt({ cwd, skills: [] })).not.toContain('<skills>');
@@ -81,22 +81,4 @@ it('applies the user order to the assembled prompt and keeps the system section 
   // 不使用自定义顺序时排列不变，避免改功能本身给提示词前缀带来无意义的抖动。
   const plain = buildSystemPrompt(options);
   expect(plain.indexOf('<role>')).toBeLessThan(plain.indexOf('<project-instructions>'));
-});
-
-it('labels the source directory only when reading instructions from several directories', () => {
-  const one = mkdtempSync(join(tmpdir(), 'mica-prompt-one-'));
-  const two = mkdtempSync(join(tmpdir(), 'mica-prompt-two-'));
-  try {
-    writeFileSync(join(one, 'AGENT.md'), 'one rules');
-    writeFileSync(join(two, 'AGENT.md'), 'two rules');
-    const single = buildSystemPrompt({ cwd: [one], skills: [], now: new Date(2026, 0, 1) });
-    expect(single).toContain('<document source="AGENT.md">\none rules\n</document>');
-    expect(single).not.toContain('dir=');
-    const multiple = buildSystemPrompt({ cwd: [one, two], skills: [], now: new Date(2026, 0, 1) });
-    expect(multiple).toContain(`<document source="AGENT.md" dir="${one}">\none rules\n</document>`);
-    expect(multiple).toContain(`<document source="AGENT.md" dir="${two}">\ntwo rules\n</document>`);
-  } finally {
-    rmSync(one, { recursive: true, force: true });
-    rmSync(two, { recursive: true, force: true });
-  }
 });

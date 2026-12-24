@@ -14,7 +14,7 @@ import {
  * 注入进去，而不需要内核为每个插件写一段硬编码的拼接逻辑。渲染结果为空串表示本轮
  * 不贡献内容（例如笔记还没写）。
  *
- * 追加位置固定在 base prompt（system / AGENT.md / skills）之后。宿主统一添加带来源
+ * 追加位置固定在 base prompt（system / AGENTS.md / skills）之后。宿主统一添加带来源
  * 属性的 XML injection 边界，正文可包含其他 XML 标签。这些段落放在末尾，避免稳定的
  * 前缀跟着 prompt cache 一起失效。
  */

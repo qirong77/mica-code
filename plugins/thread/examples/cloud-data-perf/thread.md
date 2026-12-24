@@ -15,7 +15,7 @@
 - 相关：apps/desktop/src/host/stats-running*.js、packages/mica-config/settingsClient.ts
 - 不要动：apps/session-service 的线上数据目录（只读巡检）
 - 本机日志：~/Library/Logs/mica（JSONL，按日期分文件）
-- 云端服务：阿里云北京的 Session Service，运维方式见仓库 AGENT.md §3.3
+- 云端服务：阿里云北京的 Session Service，运维方式见仓库 AGENTS.md §3.3
 
 ## 约束与验证
 - 只改有日志证据的问题；低风险补丁不夹带设计改动。

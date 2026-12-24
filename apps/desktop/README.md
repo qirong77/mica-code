@@ -2,7 +2,7 @@
 
 Desktop 和独立浏览器工作区共用一份 React 页面与 Node HTTP/SSE 运行时。Electron 提供原生窗口、受控浏览器、终端控制与系统权限检查；浏览器入口提供对话、文件、Git、设置和工作区终端。会话与 CLI 共用数据协议层：默认读写 `$MICA_HOME/session.sqlite3`，配置 Session Service 后读写云端。
 
-使用指南见 [桌面与浏览器](https://qirong77.github.io/mica-code/docs/desktop/)；开发前阅读 [维护者手册](../../AGENT.md)。本页保留启动、验证与源码导航，运行时细节以对应模块文档为准。
+使用指南见 [桌面与浏览器](https://qirong77.github.io/mica-code/docs/desktop/)；开发前阅读 [维护者手册](../../AGENTS.md)。本页保留启动、验证与源码导航，运行时细节以对应模块文档为准。
 
 ## 安装与开发
 

@@ -26,7 +26,7 @@
     "test:session-compaction": "bun apps/session-service/scripts/compaction.ts",
     "deploy:session-service": "node scripts/deploy-session-service.mjs",
     "test:watch": "vitest",
-    "format": "prettier --write AGENT.md README.md package.json tsconfig.json tsconfig.base.json .prettierrc \"packages/mica-builtin-commands/**/*.{ts,tsx,js,mjs,md}\" \"apps/**/*.{ts,tsx,js,jsx,mjs,json,md}\" \"packages/**/*.{ts,tsx,js,jsx,mjs,json,md}\" \"scripts/**/*.{ts,tsx,js,jsx,mjs,json,md}\" \"docs/**/*.md\" \"agent/**/*.md\" \"blogs/**/*.md\""
+    "format": "prettier --write AGENTS.md README.md package.json tsconfig.json tsconfig.base.json .prettierrc \"packages/mica-builtin-commands/**/*.{ts,tsx,js,mjs,md}\" \"apps/**/*.{ts,tsx,js,jsx,mjs,json,md}\" \"packages/**/*.{ts,tsx,js,jsx,mjs,json,md}\" \"scripts/**/*.{ts,tsx,js,jsx,mjs,json,md}\" \"docs/**/*.md\" \"agent/**/*.md\" \"blogs/**/*.md\""
   },
   "workspaces": [
     "packages/*",

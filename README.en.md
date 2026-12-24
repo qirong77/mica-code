@@ -43,7 +43,7 @@ Mica Code is a coding agent that actually gets its hands dirty: it reads the pro
 | Models             | Any tool-calling compatible service: Chat Completions, Responses, Anthropic Messages and Google Generative AI protocols; model list configured by hand          |
 | Workflow           | Search and reference files, edit code, run shells or an interactive terminal, inspect real output; delegate exploration, implementation and review to subagents |
 | Context            | Cache-first: keep the request prefix stable, clean long tool output locally, let the model summarize only when asked; `/context` shows current usage            |
-| Rules & extensions | `AGENT.md` project instructions, Skills, roles, MCP, plugins — 23 built-in plugins, plus your own                                                               |
+| Rules & extensions | `AGENTS.md` project instructions, Skills, roles, MCP, plugins — 23 built-in plugins, plus your own                                                              |
 | Sessions           | Local SQLite (`~/.mica`) by default, or your own Session Service; resume, fork, share links and continue across devices                                         |
 | Platforms          | CLI: macOS / Linux (Apple Silicon, Intel, x64 / ARM64 Linux); desktop & web from source; Windows via source                                                     |
 
@@ -92,7 +92,7 @@ Run `mica exec "..."` / `mica exec --json "..."` for one-shot automation, or `mi
 
 ## Extensions
 
-- **Skills & project instructions** — put reusable workflows in `.mica/skills/<name>/SKILL.md` and project conventions in `AGENT.md` / `AGENTS.md`.
+- **Skills & project instructions** — put reusable workflows in `.mica/skills/<name>/SKILL.md` and project conventions in the current directory's `AGENTS.md`.
 - **MCP & roles** — connect external tools and pick a way of working for planning, implementation or review.
 - **Plugins** — official (23) and user plugins; toggle tools, Skills and MCP per session; inspect what a session actually carries in Capabilities. See [plugins/README.md](./plugins/README.md).
 
@@ -124,7 +124,7 @@ bun run typecheck
 bun run test -- packages/mica-agent/prompt/index.test.ts
 ```
 
-`bun run build` builds and installs the local CLI into `~/.local/lib/mica` / `~/.local/bin/mica` and may touch your shell config; use the isolated install paths shown above to keep a released CLI around. See [AGENT.md](./AGENT.md) for the maintainer handbook and [docs/README.md](./docs/README.md#文档维护) for documentation conventions.
+`bun run build` builds and installs the local CLI into `~/.local/lib/mica` / `~/.local/bin/mica` and may touch your shell config; use the isolated install paths shown above to keep a released CLI around. See [AGENTS.md](./AGENTS.md) for the maintainer handbook and [docs/README.md](./docs/README.md#文档维护) for documentation conventions.
 
 ## Contributing
 

@@ -41,7 +41,7 @@ Mica Code 是一个可以实际动手的 coding agent：阅读项目、修改代
 | 模型       | 任何支持工具调用的兼容服务：Chat Completions、Responses、Anthropic Messages、Google Generative AI 四种协议，模型列表手动配置 |
 | 工作方式   | 搜索与引用文件、修改代码、运行 Shell 或交互式终端、查看真实输出；需要时分派子代理并行探索、实现与审查                        |
 | 上下文     | 缓存优先：保持请求前缀稳定，先在本地清理冗长的工具输出，再按需生成模型摘要；`/context` 查看当前占用                          |
-| 规则与扩展 | `AGENT.md` 项目指令、Skills、角色、MCP、插件；官方插件 23 个，也能写自己的                                                   |
+| 规则与扩展 | `AGENTS.md` 项目指令、Skills、角色、MCP、插件；官方插件 23 个，也能写自己的                                                  |
 | 会话       | 默认本地 SQLite（`~/.mica`），或自建 Session Service 云会话；支持恢复、分叉、分享链接与跨设备接续                            |
 | 平台       | CLI：macOS / Linux（Apple Silicon、Intel、x64 / ARM64 Linux）；桌面与 Web 从源码运行；Windows 走源码入口                     |
 
@@ -167,7 +167,7 @@ mica app-server
 
 ## 扩展你的工作方式
 
-- **Skills 与项目指令**：将可复用的流程写入 `.mica/skills/<name>/SKILL.md`，将项目约定放在 `AGENT.md` 或 `AGENTS.md`。
+- **Skills 与项目指令**：将可复用的流程写入 `.mica/skills/<name>/SKILL.md`，将项目约定放在当前目录的 `AGENTS.md`。
 - 在对话里点名 [`scheduled-tasks`](./plugins/scheduled-tasks/README.md) 创建定时任务，或点名 [`create-thread`](./plugins/thread/README.md) 保存可复用的任务上下文。两项都能从桌面输入框的 `/` 补全选择，默认不进入 agent 提示词索引。
 - **MCP 与角色**：连接外部服务与工具，为规划、实现或审查选择合适的工作方式。
 - **插件与会话能力**：管理官方和用户插件，在会话设置中选择工具、Skills 和 MCP；Capabilities 可查看当前会话实际携带的能力与完整提示词，按插件或段落控制注入并编辑正文。部分插件设置可以按会话覆盖。
@@ -226,14 +226,14 @@ bun run test -- packages/mica-agent/prompt/index.test.ts
 
 根项目测试使用 Vitest。`bun run build` 会构建并安装本机 CLI，默认影响 `~/.local/lib/mica` 与 `~/.local/bin/mica`；保留发布版时可使用上面桌面示例中的独立安装目录。Windows 请使用 `bun run dev` 源码入口，发布安装器目前面向 macOS / Linux。
 
-应用位于 `apps/`，共享能力在 `packages/`，官方插件在 `plugins/`。修改前阅读[维护者手册](./AGENT.md)，行为变化与文档一起更新。
+应用位于 `apps/`，共享能力在 `packages/`，官方插件在 `plugins/`。修改前阅读[维护者手册](./AGENTS.md)，行为变化与文档一起更新。
 
 ## 参与贡献
 
 - 提交前先搜索是否已有相同 issue；反馈问题时请附上 Mica 版本、系统、使用入口（CLI / 桌面 / Web）与复现步骤。
 - **不要**粘贴 API key、会话内容、订阅地址或任何个人访问凭据。
 - 代码改动请运行 `bun run typecheck` 与相关测试；网站或文档改动请运行 `apps/website` 的 `bun run check` 与 `bun run format:check`。
-- 文档按「产品介绍放 README 与官网首页、操作步骤放官网文档源码、设计细节放 `docs/` 与包 README」维护，完整约定见 [docs/README.md](./docs/README.md#文档维护) 与 [AGENT.md](./AGENT.md)。
+- 文档按「产品介绍放 README 与官网首页、操作步骤放官网文档源码、设计细节放 `docs/` 与包 README」维护，完整约定见 [docs/README.md](./docs/README.md#文档维护) 与 [AGENTS.md](./AGENTS.md)。
 
 ## 致谢
 

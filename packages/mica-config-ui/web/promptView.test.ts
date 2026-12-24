@@ -16,7 +16,7 @@ const SENT_PROMPT = [
   '</system>',
   '',
   '<project-instructions>',
-  '# AGENT.md',
+  '# AGENTS.md',
   '',
   'Keep it small.',
   '</project-instructions>',
@@ -52,14 +52,14 @@ describe('splitPromptSections', () => {
     expect(parts.map((part) => part.tag)).toEqual(['system', 'project-instructions', 'skills', 'context', '']);
     expect(parts.map((part) => part.label)).toEqual([
       '系统提示词正文',
-      '项目说明（AGENT.md）',
+      '项目说明（AGENTS.md）',
       'Skills 索引',
       '环境信息',
       '插件段落 / 其它注入',
     ]);
     // 段内换行不少一行：`<project-instructions>` 里有一段空行。
     expect(parts[1]!.chars).toBe(
-      '<project-instructions>\n# AGENT.md\n\nKeep it small.\n</project-instructions>'.length,
+      '<project-instructions>\n# AGENTS.md\n\nKeep it small.\n</project-instructions>'.length,
     );
   });
 
@@ -189,7 +189,7 @@ describe('analyzePrompt', () => {
   it('顶层段按标签切，段内再按 markdown 标题切成树', () => {
     const nodes = analyzePrompt(NESTED_PROMPT).nodes;
 
-    expect(nodes.map((node) => node.label)).toEqual(['系统提示词正文', '项目说明（AGENT.md）']);
+    expect(nodes.map((node) => node.label)).toEqual(['系统提示词正文', '项目说明（AGENTS.md）']);
     const book = nodes[1]!;
     expect(book.level).toBe(0);
     // 段里唯一的 h1 被提到段本身：段名已经说了来源，不必再点一层。
@@ -244,7 +244,7 @@ describe('analyzePrompt', () => {
     const target = nodes[1]!.children[0]!.children[0]!;
 
     expect(promptNodePath(nodes, target.id).map((node) => node.label)).toEqual([
-      '项目说明（AGENT.md）',
+      '项目说明（AGENTS.md）',
       '1. 工作约定',
       '1.1 细节',
     ]);
@@ -260,7 +260,7 @@ describe('searchPrompt', () => {
     // 默认正文里没有这个词，整段被过滤掉；「项目说明」因为子节命中而留在树上。
     expect(result.nodes).toHaveLength(1);
     const book = result.nodes[0]!;
-    expect(book.label).toBe('项目说明（AGENT.md）');
+    expect(book.label).toBe('项目说明（AGENTS.md）');
     const section = book.children[0]!;
     expect(section.label).toBe('1. 工作约定');
     expect(result.hits.get(section.id)).toBe(1);

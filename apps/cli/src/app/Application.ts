@@ -85,7 +85,7 @@ export class Application {
         : sessionStore.load(this.options.sessionId)
       : null;
     const missingStartupSessionId = this.options.sessionId && !startupSession ? this.options.sessionId : null;
-    // Switch before plugins/runtime start so AGENT.md, skills and tools resolve
+    // Switch before plugins/runtime start so AGENTS.md, skills and tools resolve
     // against the resumed session's directory instead of the launch cwd.
     const startupCwdError = startupSession ? switchToSessionCwd(startupSession.cwd) : null;
     seedStartupModelDisplay(startupSession);

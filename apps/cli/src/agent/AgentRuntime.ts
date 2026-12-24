@@ -878,7 +878,7 @@ export class AgentRuntime {
       promptControls: controls,
     });
     // 插件段落固定追加在最末：它们才是「每轮可能变」的内容（插件状态、循环说明），
-    // 放在最后才不会让前面稳定的 system / AGENT.md / skills / context 跟着一起失效。
+    // 放在最后才不会让前面稳定的 system / AGENTS.md / skills / context 跟着一起失效。
     const sections = this.promptSections.inspect(controls);
     const pluginPrompt = renderPluginPromptSections(sections);
     return {
@@ -1592,7 +1592,7 @@ export class AgentRuntime {
       systemPrompt: () => {
         const prompt = this.buildSystemPrompt();
         // 会话快照保留这一份：界面上的「系统提示词」看的就是真正发出去的内容，而不是
-        // 角色文件里那一段（skills 索引、AGENT.md 与插件段落都只在这里可见）。
+        // 角色文件里那一段（skills 索引、AGENTS.md 与插件段落都只在这里可见）。
         this.lastSystemPrompt = prompt;
         // Only the main client's resolver observes the returned prompt. Shared
         // createClientOptions() callbacks used by subrequests do not report it.

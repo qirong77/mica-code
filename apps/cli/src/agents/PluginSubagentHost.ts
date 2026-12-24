@@ -772,7 +772,7 @@ function buildSubagentSystemPrompt(definition: PluginSubagentType, owner: AgentR
   ].join('\n');
   return [
     // 子代理在同一个进程、同一个 cwd 里跑：系统提示词与父会话走同一条拼装，
-    // 否则两边对目录规则（AGENT.md）的理解会分叉。skills 索引也取自父会话的可见集合
+    // 否则两边对目录规则（AGENTS.md）的理解会分叉。skills 索引也取自父会话的可见集合
     // （已应用会话的默认注入开关），不把父会话没注入的 skill 又塞回子代理。
     micaAgent.buildSystemPrompt({ skills: owner.availableSkills() }),
     '',
