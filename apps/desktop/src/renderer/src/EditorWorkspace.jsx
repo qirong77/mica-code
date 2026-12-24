@@ -1,12 +1,12 @@
-import { forwardRef, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { forwardRef, useCallback, useEffect, useRef, useState } from 'react'
 import { IconGitBranch } from '@tabler/icons-react'
 import { StatusBarAction } from './StatusBarAction'
 import { FilesView } from './FilesView'
 import { BranchPicker } from './BranchPicker'
-import { CwdPicker } from './CwdPicker'
 import { EditorTerminal } from './EditorTerminal'
-import { normalizeCwd, withRecentCwd } from './cwd-recents'
-import { setUiState, uiStateKeys } from './ui-state'
+import { normalizeCwd } from './cwd-path'
+import { notify } from './notify'
+import { pickDirectory } from './pick-directory'
 import { useIsMobile, useLatest } from './hooks'
 import { useGitWorkspace } from './useGitWorkspace'
 import { useGitComparePins } from './useGitComparePins'
@@ -18,7 +18,6 @@ export const EditorWorkspace = forwardRef(function EditorWorkspace(
     contextKey = null,
     visible = true,
     askText,
-    recentCwds = [],
     // 「提交对提交」：给了 `head` 就只读提交，Git 面板变成 base...head 的对比。
     // 插件点一条 `项目 · 分支` 时由宿主传进来（`App.jsx` 的 `reviewTarget`）。
     compare = null,
@@ -41,11 +40,8 @@ export const EditorWorkspace = forwardRef(function EditorWorkspace(
   const filesRef = useRef(null)
   const terminalRef = useRef(null)
   const branchAnchorRef = useRef(null)
-  const cwdAnchorRef = useRef(null)
   const selectionRequest = useRef(0)
   const [picker, setPicker] = useState(null)
-  const [pathError, setPathError] = useState('')
-  const [pathBusy, setPathBusy] = useState(false)
   const [activePath, setActivePath] = useState(null)
   const mobile = useIsMobile()
   const {
@@ -82,8 +78,6 @@ export const EditorWorkspace = forwardRef(function EditorWorkspace(
       // 评审中的页面目录由那次评审决定：换目录等于离开这份对比，否则选完什么都不会变。
       if (compare?.head) onCompareHeadChange?.(null)
       setSelection({ contextKey: current.current.contextKey, path: next })
-      // 与对话里的目录切换共用同一份「最近路径」：编辑器里刚打开的目录也排到最前面
-      setUiState('recentCwds', withRecentCwd(uiStateKeys().recentCwds, next))
     },
     [compare?.head, current, onCompareHeadChange]
   )
@@ -104,26 +98,10 @@ export const EditorWorkspace = forwardRef(function EditorWorkspace(
   useEffect(() => {
     selectionRequest.current += 1
     setPicker(null)
-    setPathError('')
-    setPathBusy(false)
   }, [contextKey, cwd, visible])
 
-  const recent = useMemo(() => {
-    const paths = new Map()
-    for (const path of [cwd, root]) {
-      if (path) paths.set(path, { path })
-    }
-    for (const entry of recentCwds) {
-      if (!paths.has(entry.path)) paths.set(entry.path, entry)
-    }
-    return [...paths.values()]
-  }, [cwd, root, recentCwds])
-
   const closePicker = useCallback(() => {
-    selectionRequest.current += 1
     setPicker(null)
-    setPathBusy(false)
-    setPathError('')
   }, [])
 
   const applyDirectory = useCallback(
@@ -135,10 +113,7 @@ export const EditorWorkspace = forwardRef(function EditorWorkspace(
       const isCurrent = () =>
         request === selectionRequest.current &&
         current.current.visible &&
-        current.current.contextKey === source.contextKey &&
-        current.current.cwd === source.cwd
-      setPathBusy(true)
-      setPathError('')
+        current.current.contextKey === source.contextKey
       try {
         const info = await window.mica.files.stat(next)
         if (!isCurrent()) return
@@ -146,14 +121,17 @@ export const EditorWorkspace = forwardRef(function EditorWorkspace(
           throw new Error(info?.error || '请选择一个存在的文件夹')
         }
         selectDirectory(info.path || next)
-        closePicker()
       } catch (error) {
-        if (isCurrent()) setPathError(error?.message || String(error))
-      } finally {
-        if (request === selectionRequest.current) setPathBusy(false)
+        if (!isCurrent()) return
+        notify({
+          key: 'editor-cwd',
+          level: 'error',
+          text: error?.message || '切换目录失败',
+          timeout: 4000
+        })
       }
     },
-    [closePicker, current, selectDirectory]
+    [current, selectDirectory]
   )
 
   const afterGitChange = useCallback(async () => {
@@ -179,12 +157,26 @@ export const EditorWorkspace = forwardRef(function EditorWorkspace(
     },
     [onActivePathChange, showFilePath]
   )
-  // 换项目目录：先给「最近路径」快选（一键切回刚用过的项目），要选具体路径时
-  // 在面板里点「选择文件夹…」才开系统原生面板（见 CwdPicker）。
-  const openPathPicker = () => {
-    setPathError('')
-    setPicker('cwd')
-  }
+  // 换项目目录：直接开系统原生面板，选完用 `files:stat` 校验一次再切。
+  const chooseDirectory = useCallback(async () => {
+    const result = await pickDirectory({
+      title: '选择编辑器目录',
+      defaultPath: cwd || undefined
+    })
+    if (result.path) {
+      await applyDirectory(result.path)
+      return
+    }
+    if (result.error) {
+      notify({
+        key: 'editor-cwd',
+        level: 'error',
+        text: '当前宿主没有系统文件夹选择器',
+        detail: result.error,
+        timeout: 4000
+      })
+    }
+  }, [applyDirectory, cwd])
 
   return (
     <div className={`min-h-0 flex-1 flex-col overflow-hidden ${visible ? 'flex' : 'hidden'}`}>
@@ -246,15 +238,13 @@ export const EditorWorkspace = forwardRef(function EditorWorkspace(
           </span>
         ) : (
           <StatusBarAction
-            ref={cwdAnchorRef}
             type="button"
             className="ml-auto min-w-0 truncate text-right"
             style={{ height: 24, paddingInline: 6, fontSize: 12 }}
             title={cwd ? `${cwd}\n切换目录…` : '选择编辑器目录…'}
             aria-label="切换编辑器目录"
             aria-haspopup="dialog"
-            aria-expanded={picker === 'cwd'}
-            onClick={openPathPicker}
+            onClick={chooseDirectory}
           >
             {cwd || '选择目录…'}
           </StatusBarAction>
@@ -269,18 +259,6 @@ export const EditorWorkspace = forwardRef(function EditorWorkspace(
             filesRef.current?.hasDirty() ? '有未保存的文件，先保存或关闭后再切换分支。' : ''
           }
           onChanged={afterGitChange}
-          onClose={closePicker}
-        />
-      )}
-      {visible && !showFilePath && picker === 'cwd' && (
-        <CwdPicker
-          cwd={cwd || ''}
-          recent={recent}
-          anchorRef={mobile ? null : cwdAnchorRef}
-          ariaLabel="切换编辑器目录"
-          error={pathError}
-          busy={pathBusy}
-          onApply={applyDirectory}
           onClose={closePicker}
         />
       )}

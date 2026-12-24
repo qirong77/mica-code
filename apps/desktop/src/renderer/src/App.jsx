@@ -5,6 +5,7 @@ import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, use
 import {
   IconBlocks,
   IconBrandVscode,
+  IconChevronDown,
   IconChevronLeft,
   IconFolder,
   IconGitBranch,
@@ -21,7 +22,6 @@ import {
 import { BranchPicker } from './BranchPicker'
 import { ChatView } from './ChatView'
 import { droppedFilePaths } from './composer-drop'
-import { CwdPicker as CwdModal } from './CwdPicker'
 import { useHoverOpen } from './hover-open'
 import {
   cachedChatNodes,
@@ -76,7 +76,8 @@ import {
   useLatest,
   useVisualViewportHeight
 } from './hooks'
-import { normalizeCwd, recentCwdEntries, splitCwd, withRecentCwd } from './cwd-recents'
+import { normalizeCwd, splitCwd } from './cwd-path'
+import { pickDirectory } from './pick-directory'
 import { gitChangeBadge } from './git-badge'
 import {
   collapseTerminalStates,
@@ -98,7 +99,8 @@ import {
   activeRightTermId,
   reclaimableRightTermIds,
   resolveStoredRightTerms,
-  staleRightTermIds
+  staleRightTermIds,
+  terminalCwdSwitch
 } from './right-terms'
 import {
   createColdStartTerminal,
@@ -406,8 +408,6 @@ const MAX_SIDEBAR_WIDTH = 640
 
 /** useUiStateValue 的 fallback 必须是稳定的引用，避免无意义的订阅更新。 */
 const EMPTY_TERMINAL_OPEN = {}
-/** 最近路径为空时的稳定空表（同上）。 */
-const EMPTY_RECENT_CWDS = []
 // 底部终端面板（VSCode 风格）：高度可拖，默认给对话留出大半屏，最高不超过视高的 3/4。
 const DEFAULT_TERMINAL_HEIGHT = 320
 const MIN_TERMINAL_HEIGHT = 120
@@ -515,7 +515,6 @@ export default function App({ takeInitialPreview } = {}) {
     setFilesReady((prev) => (node ? true : prev))
   }, [])
   const branchButtonRef = useRef(null)
-  const cwdButtonRef = useRef(null)
   const contentRef = useRef(null)
   // 地址栏里的页面级状态只在首次渲染读一次：`sessionId` 是启动时要落到的会话。
   // 之后是单向同步（App → 地址栏）。
@@ -563,6 +562,7 @@ export default function App({ takeInitialPreview } = {}) {
   const allRightTerms = useMemo(() => Object.values(rightTermsByChat).flat(), [rightTermsByChat])
   const allRightTermsRef = useLatest(allRightTerms)
   const rightActiveTerm = activeRightTermId(rightTerms, rightActiveTermByChat[activeId])
+  const rightActiveTermCwd = rightTerms.find((term) => term.id === rightActiveTerm)?.cwd || null
   const [selectedId, setSelectedId] = useState(bootstrap.selectedId)
   const selectedIdRef = useLatest(selectedId)
   // 侧栏搜索点开结果时要带过去的查找请求：{ nodeId, tokens, nonce }。它按 nodeId 存在这一层，
@@ -799,10 +799,7 @@ export default function App({ takeInitialPreview } = {}) {
   }, [sidebarWidth])
   const [prompt, setPrompt] = useState(null)
   const [branchPickerOpen, setBranchPickerOpen] = useState(false)
-  const [cwdModalOpen, setCwdModalOpen] = useState(false)
   const [cwdValid, setCwdValid] = useState(true)
-  // 切目录的失败状态供选择框再次打开时查看；乐观切换失败时同时走全局通知。
-  const [cwdSwitchError, setCwdSwitchError] = useState('')
   // 目录切换先更新当前页签，再让宿主校验并落盘。按 nodeId 记录请求是为了处理用户
   // 连续点选多个目录时的乱序回包：旧请求失败不能把更新的选择回滚掉。
   const cwdMutationRef = useRef(new Map())
@@ -1467,15 +1464,6 @@ export default function App({ takeInitialPreview } = {}) {
     },
     [nodesRef]
   )
-  /**
-   * 「最近路径」：用户自己切过的目录，最近用的在前，最多 10 条。
-   *
-   * 事实在运行时共享的界面状态里（`recentCwds`），谁切谁记一条——不按会话统计：同一目录
-   * 开过多少条会话与「我最近在哪里干活」是两件事。
-   */
-  const storedRecentCwds = useUiStateValue('recentCwds', EMPTY_RECENT_CWDS)
-  const recentCwds = useMemo(() => recentCwdEntries(storedRecentCwds), [storedRecentCwds])
-
   const restoreLinkedDirectory = useCallback(
     (id, sessionId, cwd) => {
       if (id !== bootstrap.activeId || sessionId !== urlState.sessionId || !cwd) return
@@ -1804,7 +1792,6 @@ export default function App({ takeInitialPreview } = {}) {
 
   useEffect(() => {
     setBranchPickerOpen(false)
-    setCwdModalOpen(false)
   }, [activeId, view])
   useEffect(() => {
     refreshGit({ cwd: terminalCwd(activeId) })
@@ -1990,6 +1977,8 @@ export default function App({ takeInitialPreview } = {}) {
       const id = uid('rt')
       rightTermActivityRef.current.set(id, Date.now())
       const cwd = target.cwd || terminalCwd(chatId) || recentChatCwd() || null
+      // 用户自己在目录选择器里指定的路径不再跟着会话 cwd 走（见 staleRightTermIds）。
+      const pinned = target.pinned === true
       // 终端是在当前会话的上下文里开的，记下归属会话，左侧会话树才能标出
       // 「这个会话有终端在跑」（右侧终端本身不在 nodes 里，只能靠这份映射关联）。
       const sessionId =
@@ -2000,7 +1989,15 @@ export default function App({ takeInitialPreview } = {}) {
           ...prev,
           [chatId]: [
             ...list,
-            { id, text: `终端 ${list.length + 1}`, cwd, type: 'terminal', sessionId, command: null }
+            {
+              id,
+              text: `终端 ${list.length + 1}`,
+              cwd,
+              type: 'terminal',
+              sessionId,
+              command: null,
+              ...(pinned ? { pinned: true } : {})
+            }
           ]
         }
       })
@@ -2009,6 +2006,17 @@ export default function App({ takeInitialPreview } = {}) {
     },
     [activeRef, nodesRef, setTerminalOpen, terminalCwd]
   )
+
+  // 面板顶栏的「+」：在当前标签的目录里再开一个。当前标签是用户手动指定过目录的，
+  // 新标签也留在那个目录（不然它会被会话 cwd 的跟随逻辑立刻拉回去）。
+  const createRightTermHere = useCallback(() => {
+    const chatId = activeRef.current
+    if (!chatId) return
+    const list = rightTermsByChatRef.current[chatId] || []
+    const termId = activeRightTermId(list, rightActiveTermByChatRef.current[chatId])
+    const term = list.find((item) => item.id === termId)
+    createRightTerm({ cwd: term?.cwd || null, pinned: term?.pinned === true })
+  }, [activeRef, createRightTerm, rightActiveTermByChatRef, rightTermsByChatRef])
 
   const closeRightTerm = useCallback(
     (id) => {
@@ -2035,21 +2043,100 @@ export default function App({ takeInitialPreview } = {}) {
   )
   // 会话路径变化后把该会话下「空闲」的终端重新加载到新目录：dispose 掉旧 PTY
   // 再按新 cwd 重开，TerminalHost 的 activate 会读更新后的 resolveCwd。
-  const respawnRightTerm = useCallback(async (chatId, termId, cwd) => {
+  const respawnRightTerm = useCallback(async (chatId, termId, cwd, { pinned = false } = {}) => {
     setRightTermsByChat((prev) => {
       const list = prev[chatId]
       if (!list) return prev
       let changed = false
       const next = list.map((term) => {
-        if (term.id !== termId || term.cwd === cwd) return term
+        if (term.id !== termId) return term
+        const nextPinned = pinned || term.pinned === true
+        if (term.cwd === cwd && nextPinned === (term.pinned === true)) return term
         changed = true
-        return { ...term, cwd }
+        return { ...term, cwd, ...(nextPinned ? { pinned: true } : {}) }
       })
       return changed ? { ...prev, [chatId]: next } : prev
     })
     await terminalRef.current?.dispose(termId)
-    await terminalRef.current?.activate(termId)
+    // 目录直接交给这一次 create：不要赌 setState 已经在 IPC 回来前提交，
+    // 否则新 shell 可能还是从旧目录起来。
+    await terminalRef.current?.activate(termId, { cwd })
   }, [])
+
+  /**
+   * 终端面板左上角的目录按钮：换的是这条终端自己的目录，不碰会话 cwd。
+   *
+   * 空闲就地把 shell 换到新目录（标签不动），有前台进程时另开一个标签——
+   * 换个目录不该把用户正在跑的进程杀掉。
+   */
+  const applyRightTermCwd = useCallback(
+    async (dir) => {
+      const chatId = activeRef.current
+      if (!chatId) return false
+      const list = rightTermsByChatRef.current[chatId] || []
+      const termId = activeRightTermId(list, rightActiveTermByChatRef.current[chatId])
+      const term = list.find((item) => item.id === termId)
+      const nextCwd = normalizeCwd(dir)
+      if (!term || !nextCwd) return false
+      try {
+        const check = await window.mica.chat.checkCwd(nextCwd)
+        if (check?.exists === false) {
+          showToast('这个目录不存在或已被移动，请重新选择。', true)
+          return false
+        }
+      } catch {
+        // 浏览器宿主没有目录校验：交给 PTY 自己回退到可用目录。
+      }
+      // 实时查一次前台进程；查不到就沿用通知状态里那份稍慢的标记。
+      let running = !!notificationStatesRef.current?.[termId]?.processRunning
+      try {
+        const foreground = await window.mica.terminal.foreground(termId)
+        // 宿主没有这条能力（Web 运行时）时会回 undefined：这时保留通知状态里的
+        // 判断，别把「已知在跑」覆盖成 false。
+        if (typeof foreground?.running === 'boolean') running = foreground.running
+      } catch {
+        // 保持上面的判断
+      }
+      const action = terminalCwdSwitch(term, nextCwd, running)
+      if (action === 'none') return true
+      if (action === 'new-tab') {
+        createRightTerm({ chatId, cwd: nextCwd, pinned: true })
+        showToast('这个终端里还有程序在跑，已在新终端中打开')
+        return true
+      }
+      try {
+        await respawnRightTerm(chatId, termId, nextCwd, { pinned: true })
+      } catch (error) {
+        showToast(error instanceof Error ? error.message : '切换终端目录失败', true)
+        return false
+      }
+      return true
+    },
+    [
+      activeRef,
+      createRightTerm,
+      notificationStatesRef,
+      respawnRightTerm,
+      rightActiveTermByChatRef,
+      rightTermsByChatRef,
+      showToast
+    ]
+  )
+
+  // 目录按钮只做一件事：开系统原生面板。选完直接交给 applyRightTermCwd，
+  // 没有中间弹层；没有原生通道的宿主（纯浏览器）给一条明确提示。
+  const pickRightTermCwd = useCallback(async () => {
+    const result = await pickDirectory({
+      title: '切换终端目录',
+      defaultPath: rightActiveTermCwd || undefined
+    })
+    if (result.path) {
+      await applyRightTermCwd(result.path)
+      return
+    }
+    if (result.error) showToast('当前宿主没有系统文件夹选择器', true)
+  }, [applyRightTermCwd, rightActiveTermCwd, showToast])
+
   // 移动端键栏：走 xterm 自己的输入通道（term.input → onData），与键盘敲出来的
   // 字符同一条路，不要绕过去直写 PTY。
   const sendTerminalKey = useCallback((data) => {
@@ -3105,9 +3192,9 @@ export default function App({ takeInitialPreview } = {}) {
    * 换当前会话的项目目录。
    *
    * 目录按钮是输入框上方的高频操作，不能让用户等一次 IPC / 云端 PATCH 才看到切换。
-   * 这里先乐观更新页签和输入框上方的目录按钮，选择器随即关闭；宿主在后台做目录校验、
-   * chdir 和落盘。成功回包只补齐最近路径 / 默认目录 / Git 信息，失败则在仍是这次选择
-   * 时回滚并提示。连续切换时用 token 丢弃旧请求的回滚，避免乱序回包把新选择覆盖掉。
+   * 这里先乐观更新页签和输入框上方的目录按钮，原生面板选完就能返回；宿主在后台做目录
+   * 校验、chdir 和落盘。成功回包只补默认目录 / Git 信息，失败则在仍是这次选择时回滚
+   * 并提示。连续切换时用 token 丢弃旧请求的回滚，避免乱序回包把新选择覆盖掉。
    */
   const changeChatCwd = useCallback(
     (cwd) => {
@@ -3118,10 +3205,9 @@ export default function App({ takeInitialPreview } = {}) {
       const session =
         node?.sessionId && sessionsRef.current.find((item) => item.id === node.sessionId)
       if (session?.hasConversation) {
-        setCwdSwitchError('已有对话的执行目录不可修改；请新建会话')
+        showToast('已有对话的执行目录不可修改；请新建会话', true)
         return false
       }
-      setCwdSwitchError('')
       const previousCwd = terminalCwd(id)
       const previousNodeCwd = node?.cwd
       if (previousCwd === dir) return true
@@ -3167,7 +3253,6 @@ export default function App({ takeInitialPreview } = {}) {
             )
           }
           cwdMutationRef.current.delete(id)
-          setCwdSwitchError(message)
           showToast(message, true)
           return
         }
@@ -3189,8 +3274,6 @@ export default function App({ takeInitialPreview } = {}) {
             )
           )
         }
-        // 只有服务端确认成功后才写最近路径；失败的目录不会污染选择器。
-        setUiState('recentCwds', withRecentCwd(uiStateKeys().recentCwds, nextCwd))
         // 默认目录与 Git 徽标晚一拍刷新，不挡住乐观切换后的首帧。
         window.setTimeout(() => {
           setUiState('chatDefaultCwd', nextCwd)
@@ -3215,11 +3298,34 @@ export default function App({ takeInitialPreview } = {}) {
         .then((result) => settle(result, null))
         .catch((error) => settle(null, error))
 
-      // CwdPicker 据此立即关闭；失败时由上面的回滚和全局通知告知用户。
+      // 原生面板已经收起；失败由上面的回滚和全局通知告知用户。
       return true
     },
     [activeRef, nodesRef, refreshGit, sessionsRef, showToast, terminalCwd]
   )
+
+  // 输入框上方 / 底栏的目录按钮：直接开系统原生面板。已有对话的会话不能再改执行目录，
+  // 先拦下来，别让用户选完才被拒。
+  const pickChatCwd = useCallback(async () => {
+    if (shareView) return
+    const id = activeRef.current
+    const node = nodesRef.current.find((item) => item.id === id)
+    const session =
+      node?.sessionId && sessionsRef.current.find((item) => item.id === node.sessionId)
+    if (session?.hasConversation) {
+      showToast('已有对话的执行目录不可修改；请新建会话', true)
+      return
+    }
+    const result = await pickDirectory({
+      title: '选择工作目录',
+      defaultPath: activeCwd || undefined
+    })
+    if (result.path) {
+      void changeChatCwd(result.path)
+      return
+    }
+    if (result.error) showToast('当前宿主没有系统文件夹选择器', true)
+  }, [activeCwd, activeRef, changeChatCwd, nodesRef, sessionsRef, shareView, showToast])
 
   const closeSearchFile = useCallback(
     () => view === 'files' && !!filesRef.current?.closeActive(),
@@ -3234,38 +3340,19 @@ export default function App({ takeInitialPreview } = {}) {
   )
   const closeBranchPicker = useCallback((options) => {
     setBranchPickerOpen(false)
-    // 与目录选择器同一条规则：选完分支收起时不把焦点送回触发按钮，否则提交那一次
-    // 的脚本聚焦会被 :focus-visible 判成键盘焦点，按钮上挂着一圈蓝框；取消才还回去。
+    // 选完分支收起时不把焦点送回触发按钮，否则提交那一次的脚本聚焦会被
+    // :focus-visible 判成键盘焦点，按钮上挂着一圈蓝框；取消才还回去。
     if (options?.applied) return
     requestAnimationFrame(() => branchButtonRef.current?.focus())
   }, [])
-  const closeCwdPicker = useCallback((options) => {
-    setCwdModalOpen(false)
-    // 选完路径就收起：不把焦点送回触发按钮。提交（点选 / 回车 / 原生面板确认）
-    // 之后的这次脚本聚焦会被 :focus-visible 判成键盘焦点，按钮上挂着一圈蓝框
-    // 直到点别处才消失；取消（Esc / 点遮罩）才把焦点还回按钮。
-    if (options?.applied) return
-    requestAnimationFrame(() => cwdButtonRef.current?.focus())
-  }, [])
   // 悬停预览收起时不要把焦点拉回按钮：鼠标只是路过工具栏，焦点该留在原来的输入框里。
   const dismissBranchPicker = useCallback(() => setBranchPickerOpen(false), [])
-  const dismissCwdPicker = useCallback(() => setCwdModalOpen(false), [])
   const branchHover = useHoverOpen({
-    enabled: !isMobile && !cwdModalOpen && !prompt,
+    enabled: !isMobile && !prompt,
     open: branchPickerOpen,
     onOpen: () => setBranchPickerOpen(true),
     onClose: dismissBranchPicker,
     triggerRef: branchButtonRef
-  })
-  const cwdHover = useHoverOpen({
-    enabled: !isMobile && !branchPickerOpen && !prompt,
-    open: cwdModalOpen,
-    onOpen: () => {
-      setCwdSwitchError('')
-      setCwdModalOpen(true)
-    },
-    onClose: dismissCwdPicker,
-    triggerRef: cwdButtonRef
   })
   const setCollapsed = () => {
     setSidebarCollapsed((value) => !value)
@@ -3474,8 +3561,6 @@ export default function App({ takeInitialPreview } = {}) {
   const contextInComposer = view === 'chat' && !!activeId && !pluginPage
   const cwdButton = (contextInComposer || activeCwd) && (
     <StatusBarAction
-      {...cwdHover.hoverProps}
-      ref={cwdButtonRef}
       type="button"
       disabled={shareView}
       title={
@@ -3485,18 +3570,13 @@ export default function App({ takeInitialPreview } = {}) {
       }
       aria-label="选择工作目录"
       aria-haspopup="dialog"
-      aria-expanded={cwdModalOpen}
       tone={cwdValid ? undefined : 'danger'}
       className={
         contextInComposer
           ? undefined
           : `ml-auto min-w-0 truncate px-1.5 py-0.5 text-right ${cwdValid ? 'text-fg-dim' : ''}`
       }
-      onClick={() => {
-        cwdHover.pin()
-        setCwdSwitchError('')
-        setCwdModalOpen(true)
-      }}
+      onClick={pickChatCwd}
     >
       {contextInComposer ? (
         <>
@@ -4039,6 +4119,29 @@ export default function App({ takeInitialPreview } = {}) {
                   `.terminal-panel-resizer`），所以里面的图标和顶栏一样居中在这条 h-8 上；
                   pr-3 与顶栏（px-3）同一条右边线：两个 h-8 栏上下相邻，右侧按钮错开一格很明显。 */}
               <div className="no-drag flex h-8 shrink-0 items-center gap-0.5 border-b border-line pl-1 pr-3">
+                {/* 这条终端现在在哪个目录：点它直接开系统原生目录面板，选完空闲终端
+                    就地换目录、跑着东西的另开一个标签（见 applyRightTermCwd）。 */}
+                {rightActiveTerm && (
+                  <>
+                    <StatusBarAction
+                      type="button"
+                      className="mr-0.5 flex h-6 min-w-0 max-w-36 shrink-0 items-center gap-1 text-xs text-fg-soft hover:text-fg-max"
+                      title={`${rightActiveTermCwd || '未指定目录'}\n切换终端目录（不影响对话的目录）`}
+                      aria-label="切换终端目录"
+                      aria-haspopup="dialog"
+                      onClick={pickRightTermCwd}
+                    >
+                      <IconFolder size={13} className="shrink-0 opacity-75" />
+                      <span className="min-w-0 truncate">
+                        {splitCwd(normalizeCwd(rightActiveTermCwd)).tail ||
+                          rightActiveTermCwd ||
+                          '选择目录'}
+                      </span>
+                      <IconChevronDown size={11} className="shrink-0 opacity-60" />
+                    </StatusBarAction>
+                    <span aria-hidden="true" className="mx-1 h-3.5 w-px shrink-0 bg-line" />
+                  </>
+                )}
                 <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto">
                   {rightTerms.map((node) => {
                     const active = node.id === rightActiveTerm
@@ -4056,7 +4159,7 @@ export default function App({ takeInitialPreview } = {}) {
                       >
                         <button
                           type="button"
-                          title={node.text}
+                          title={node.cwd ? `${node.text}\n${node.cwd}` : node.text}
                           className="flex min-w-0 items-center gap-1.5"
                           onClick={() => {
                             setRightActiveTermByChat((prev) => ({ ...prev, [activeId]: node.id }))
@@ -4091,10 +4194,10 @@ export default function App({ takeInitialPreview } = {}) {
                 <ArcoAction
                   type="button"
                   iconOnly
-                  title="新建终端"
+                  title="新建终端（当前目录）"
                   aria-label="新建终端"
                   className="grid h-6 w-6 shrink-0 place-items-center transition-colors"
-                  onClick={createRightTerm}
+                  onClick={createRightTermHere}
                 >
                   <IconPlus size={14} />
                 </ArcoAction>
@@ -4248,19 +4351,6 @@ export default function App({ takeInitialPreview } = {}) {
             onOpenInEditor={(path, position) => openFileInView(path, position)}
           />
         </Suspense>
-      )}
-      {cwdModalOpen && (
-        <CwdModal
-          cwd={terminalCwd(activeId) || git.cwd || ''}
-          invalid={!cwdValid}
-          error={cwdSwitchError}
-          recent={recentCwds}
-          autoFocus={!cwdHover.byHover}
-          anchorRef={isMobile ? null : cwdButtonRef}
-          anchorAlign={contextInComposer ? 'start' : 'end'}
-          onClose={closeCwdPicker}
-          onApply={changeChatCwd}
-        />
       )}
       {/* 设置 / 插件：盖住整个窗口的一层。留一条顶部拖动条，否则整页打开后窗口没法拖
           （macOS 的交通灯是系统画在页面之上的，不受这层影响）。 */}

@@ -224,8 +224,8 @@ export const dialog = {
     console.error(`[mica-desktop] ${title}: ${message}`)
   },
   async showOpenDialog() {
-    // 纯 Web 运行时没有原生面板：选目录走应用内逐级浏览（renderer 的 DirectoryPicker），
-    // 由 `files:pick-directory` 回 `error` 让调用方退回去。
+    // 纯 Web 运行时没有原生面板：由 `files:pick-directory` 回 `error`，
+    // 调用方明确提示不可用，不再提供自绘目录浏览。
     return { canceled: true, filePaths: [] }
   }
 }

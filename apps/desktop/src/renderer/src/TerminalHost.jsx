@@ -280,7 +280,7 @@ export const TerminalHost = forwardRef(function TerminalHost(
   )
 
   const activate = useCallback(
-    async (sessionId, pane = activePane(), focus = true) => {
+    async (sessionId, pane = activePane(), focus = true, cwdOverride = null) => {
       const ptyId = ptyIdFor(sessionId, pane)
       const entry = entries.current.get(ptyId)
       if (!entry) return
@@ -291,10 +291,15 @@ export const TerminalHost = forwardRef(function TerminalHost(
           dimensions = { cols: entry.term.cols, rows: entry.term.rows }
         }
         const exitVersion = entry.exitVersion || 0
+        // 换目录走的是 dispose → activate 这条路：上一次 dispose 留下的标记要让开，
+        // 否则新 PTY 的数据能进来、断线重连的快照却被当成「正在销毁」拒绝。
+        entry.disposing = false
         entry.creating = window.mica.terminal.create({
           id: ptyId,
           ...(pane === PANE_MICA ? { command: commandForRef.current(sessionId) || 'mica' } : {}),
-          ...(resolveCwdRef.current(sessionId) ? { cwd: resolveCwdRef.current(sessionId) } : {}),
+          ...(cwdOverride || resolveCwdRef.current(sessionId)
+            ? { cwd: cwdOverride || resolveCwdRef.current(sessionId) }
+            : {}),
           // 归属会话：终端里手跑的 mica / curl 开出来的受控浏览器要挂到这条会话的图标上
           ...(sessionId ? { sessionId } : {}),
           ...(dimensions?.cols && dimensions?.rows ? dimensions : {})
@@ -378,8 +383,8 @@ export const TerminalHost = forwardRef(function TerminalHost(
   useImperativeHandle(
     ref,
     () => ({
-      activate(sessionId) {
-        return activate(sessionId, activePane(), true)
+      activate(sessionId, options = {}) {
+        return activate(sessionId, activePane(), true, options?.cwd || null)
       },
       // 移动端键栏与补发按键共用这条通道：term.input 会走 onData，和键盘敲出来的
       // 字符是同一条路（含写入 PTY 与 onRead 记账）。
@@ -400,6 +405,15 @@ export const TerminalHost = forwardRef(function TerminalHost(
         for (const ptyId of ids) {
           const entry = entries.current.get(ptyId)
           if (entry) {
+            // 刚打开就换目录时 create 可能还在路上：等它落地再杀，否则新的 create
+            // 会在 dispose 之后才完成，把「已重开」的终端又留在旧目录。
+            if (entry.creating) {
+              try {
+                await entry.creating
+              } catch {
+                // 建失败的那次由 activate 的失败提示负责，这里只关心顺序
+              }
+            }
             entry.ready = false
             entry.lastPtySize = null
             entry.disposing = true

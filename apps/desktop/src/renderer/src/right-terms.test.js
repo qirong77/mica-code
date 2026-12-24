@@ -3,7 +3,8 @@ import {
   activeRightTermId,
   reclaimableRightTermIds,
   resolveStoredRightTerms,
-  staleRightTermIds
+  staleRightTermIds,
+  terminalCwdSwitch
 } from './right-terms'
 
 describe('resolveStoredRightTerms', () => {
@@ -72,10 +73,37 @@ describe('staleRightTermIds', () => {
     ).toEqual(['rt-1'])
   })
 
+  it('leaves terminals alone once the user picked their directory', () => {
+    // 手动指定过目录的终端不再跟随会话 cwd，否则刚切完就会被拉回去。
+    expect(staleRightTermIds([{ id: 'rt-1', cwd: '/picked', pinned: true }], '/new', {})).toEqual(
+      []
+    )
+  })
+
   it('does nothing without a target directory', () => {
     expect(staleRightTermIds(terms, null, {})).toEqual([])
     expect(staleRightTermIds(terms, '', {})).toEqual([])
     expect(staleRightTermIds([], '/new', {})).toEqual([])
+  })
+})
+
+describe('terminalCwdSwitch', () => {
+  it('does nothing when the terminal is already there', () => {
+    expect(terminalCwdSwitch({ id: 'rt-1', cwd: '/repo' }, '/repo', false)).toBe('none')
+    expect(terminalCwdSwitch({ id: 'rt-1', cwd: '/repo' }, '  /repo  ', false)).toBe('none')
+  })
+
+  it('restarts an idle shell in place', () => {
+    expect(terminalCwdSwitch({ id: 'rt-1', cwd: '/repo' }, '/other', false)).toBe('respawn')
+  })
+
+  it('opens a new tab instead of killing a running process', () => {
+    expect(terminalCwdSwitch({ id: 'rt-1', cwd: '/repo' }, '/other', true)).toBe('new-tab')
+  })
+
+  it('does nothing without a terminal or target', () => {
+    expect(terminalCwdSwitch(null, '/other', false)).toBe('none')
+    expect(terminalCwdSwitch({ id: 'rt-1', cwd: '/repo' }, '', false)).toBe('none')
   })
 })
 

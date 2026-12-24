@@ -16,14 +16,13 @@ describe('hover open', () => {
     expect(shouldHoverOpen({ pointerType: 'mouse', enabled: false, open: false })).toBe(false)
   })
 
-  test('工作目录、分支、运行电脑和扩展能力都接上悬停预览', () => {
+  test('分支、运行电脑和扩展能力接上悬停预览（目录走原生面板，不悬停打开）', () => {
     expect(app).toContain("from './hover-open'")
-    expect(app).toContain('cwdHover.hoverProps')
+    // 目录按钮直接开系统面板：悬停弹原生面板会变成鼠标路过的灾难。
+    expect(app).not.toContain('cwdHover')
     expect(app).toContain('branchHover.hoverProps')
-    expect(app).toContain('cwdHover.pin()')
     expect(app).toContain('branchHover.pin()')
     // 悬停打开的面板不能抢走草稿焦点
-    expect(app).toContain('autoFocus={!cwdHover.byHover}')
     expect(app).toContain('autoFocus={!branchHover.byHover}')
     expect(chat).toContain('capabilitiesHover.hoverProps')
     expect(chat).toContain('capabilitiesHover.pin()')

@@ -401,7 +401,7 @@ export function registerFilesIpc() {
    * 拿不到 Electron；macOS 的面板也只有主进程开得了（还会贴着当前窗口画成 sheet）。
    * 所以这里转给系统 socket 上的主进程（见 `main/system/system-host.js` 的
    * `pickDirectoryDialog`）。纯浏览器运行时没有那条 socket，回 `error`——调用方据此
-   * 退回应用内目录浏览，不是「用户点了取消」。
+   * 明确提示没有原生面板，不是「用户点了取消」。
    */
   ipcMain.handle('files:pick-directory', async (_event, payload = {}) =>
     pickDirectoryNative({ title: payload.title, defaultPath: payload.defaultPath })

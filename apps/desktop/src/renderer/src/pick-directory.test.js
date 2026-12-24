@@ -27,7 +27,7 @@ describe('pickDirectory', () => {
     expect(await pickDirectory({})).toEqual({ canceled: true })
   })
 
-  test('没有原生面板（纯浏览器）：回 error 让调用方退回应用内浏览', async () => {
+  test('没有原生面板（纯浏览器）：回 error 让调用方提示不可用', async () => {
     withApi(async () => ({ canceled: true, error: '需要桌面应用' }))
     expect(await pickDirectory({})).toEqual({ canceled: true, error: '需要桌面应用' })
   })

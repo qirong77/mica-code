@@ -49,9 +49,26 @@ export const TERMINAL_PANEL_SWEEP_MS = 10 * 60 * 1000
  */
 export function staleRightTermIds(terms = [], cwd, states = {}) {
   if (!cwd) return []
-  return terms
-    .filter((term) => term.cwd !== cwd && !states?.[term.id]?.processRunning)
-    .map((term) => term.id)
+  return (
+    terms
+      // `pinned` 是用户自己在目录选择器里指定过位置的终端：它不再跟随会话 cwd，
+      // 否则刚切过去就会被这条跟随逻辑拉回来。
+      .filter((term) => !term.pinned && term.cwd !== cwd && !states?.[term.id]?.processRunning)
+      .map((term) => term.id)
+  )
+}
+
+/**
+ * 给某条终端换目录时该做什么：
+ * - `none`：已经在目标目录（或没有有效目标），收起选择器就行；
+ * - `new-tab`：有前台进程在跑，另开一个标签，绝不为了换目录杀掉它；
+ * - `respawn`：空闲的 shell，就地在新目录重开，标签位置与标题都不变。
+ */
+export function terminalCwdSwitch(term, nextCwd, running) {
+  const target = typeof nextCwd === 'string' ? nextCwd.trim() : ''
+  if (!term || !target) return 'none'
+  if (term.cwd === target) return 'none'
+  return running ? 'new-tab' : 'respawn'
 }
 
 /**

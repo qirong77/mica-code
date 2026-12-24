@@ -13,7 +13,6 @@ const cases = [
   ['./ShareIndex.jsx', 4],
   ['./GitReviewTabs.jsx', 2],
   ['./SessionQuickOpen.jsx', 1],
-  ['./CwdPicker.jsx', 1],
   ['./GitDiffEditor.jsx', 8],
   ['../../../../../plugins/global-search/desktop.jsx', 2]
 ]
