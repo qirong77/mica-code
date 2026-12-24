@@ -44,8 +44,7 @@ export function BranchPicker({
   canOperate,
   onChanged,
   onClose,
-  anchorRef = null,
-  autoFocus = true
+  anchorRef = null
 }) {
   const [refs, setRefs] = useState({ branches: [], tags: [] })
   const [query, setQuery] = useState('')
@@ -88,8 +87,7 @@ export function BranchPicker({
     setQuery('')
     setSelected(0)
     load()
-    // 悬停预览打开时保持草稿焦点：面板还停在按钮旁边，用户点进来才接管键盘。
-    if (autoFocus) inputRef.current?.focus()
+    inputRef.current?.focus()
     return () => {
       requestRef.current += 1
     }

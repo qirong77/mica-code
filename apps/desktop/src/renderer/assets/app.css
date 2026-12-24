@@ -762,7 +762,12 @@ html[data-appearance='light'] .chat-ask-card {
 .arco-btn.statusbar-text-action {
   -webkit-user-select: text;
   user-select: text;
-  cursor: text;
+  /* 文字仍可拖选，但可操作按钮统一用悬停手型；选中逻辑由 StatusBarAction 处理。 */
+  cursor: pointer;
+}
+
+.arco-btn.statusbar-text-action:disabled {
+  cursor: default;
 }
 
 body.is-resizing {
@@ -4889,33 +4894,6 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
   border-color: var(--color-line);
 }
 
-.chat-composer-queue {
-  border-color: var(--color-warn);
-  background: color-mix(in srgb, var(--color-warn) 4%, transparent);
-}
-
-.chat-composer-queue:focus-within {
-  border-color: var(--color-warn);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-warn) 12%, transparent);
-}
-
-.chat-composer-frame-label {
-  position: absolute;
-  right: 10px;
-  top: -8px;
-  max-width: min(420px, calc(100% - 24px));
-  overflow: hidden;
-  background: var(--color-canvas);
-  padding: 0 6px;
-  color: color-mix(in srgb, var(--color-warn) 82%, transparent);
-  font-family: var(--chat-font);
-  font-size: 10px;
-  line-height: 14px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  pointer-events: none;
-}
-
 .chat-prompt-mark {
   display: flex;
   height: 30px;
@@ -5119,11 +5097,10 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
   place-items: center;
 }
 
-/* 危险色只给「停止生成」；排队发送按钮与普通发送共用 composer-submit 样式
-   （同一个箭头与圆底），「正在排队」靠输入框的 warn 边框和上沿标签说明。 */
+/* 停止按钮与发送按钮共用实心圆、尺寸与悬停反馈，只替换图标。 */
 .chat-composer-running .chat-composer-stop {
-  background: color-mix(in srgb, var(--color-danger) 12%, transparent);
-  color: var(--color-danger);
+  background: var(--color-fg-strong);
+  color: var(--color-canvas);
 }
 
 .chat-composer-hint {
@@ -5946,6 +5923,14 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
   background: transparent;
   color: inherit;
   font: 400 13px/16px var(--reading-font, system-ui, sans-serif);
+}
+
+.chat-workspace-toolbar .arco-btn:not(:disabled) {
+  cursor: pointer;
+}
+
+.chat-workspace-toolbar .arco-btn:disabled {
+  cursor: default;
 }
 .chat-workspace-toolbar > .arco-btn[aria-haspopup] {
   max-width: min(40%, 260px);

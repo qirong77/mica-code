@@ -25,6 +25,7 @@ import {
 import type { ConfigWebFilePayload, ConfigWebSource } from '../../src/shared/types.js';
 import { useAutoSave } from '../useAutoSave.js';
 import { filterSelectOptions } from '../components/selectMenuModel.js';
+import type { SettingResult } from '../settingsSearch.js';
 
 /**
  * settings://config 的配置页。
@@ -36,7 +37,7 @@ import { filterSelectOptions } from '../components/selectMenuModel.js';
  * 没有保存按钮：改动停下就自动写盘。本地校验不过（必填项没填、JSON 还没写完）时先不写，
  * 页面上照旧提示哪里要修——自动保存的前提是别把一份会让 CLI 起不来的配置落盘。
  */
-export function ConfigPage() {
+export function ConfigPage({ jump }: { jump?: SettingResult | null } = {}) {
   const [draft, setDraft] = useState<ConfigDraft | null>(null);
   const [savedJson, setSavedJson] = useState('');
   const [jsonText, setJsonText] = useState('');
@@ -55,6 +56,11 @@ export function ConfigPage() {
   const AddIcon = appIcons.add;
   const JsonIcon = appIcons.config;
   const draftRef = useRef<ConfigDraft | null>(null);
+
+  // 只在新的定位请求到来时退出 JSON，保留尚未解析成功的编辑内容。
+  useEffect(() => {
+    if (jump && !jsonError) setJsonMode(false);
+  }, [jump]);
 
   const issues = useMemo(() => (draft ? validateConfigDraft(draft) : []), [draft]);
   const errors = useMemo(() => issueMap(draft ?? {}), [draft]);
@@ -224,7 +230,11 @@ export function ConfigPage() {
       <div className={`config-page${jsonMode ? ' is-json' : ''}`}>
         {error ? <Alert message={error} /> : null}
         {autoSave.error ? <Alert message={autoSave.error} /> : null}
-        {jsonError ? <Alert message={`JSON 无法解析，改好之前不会写盘：${jsonError}`} /> : null}
+        {jsonError ? (
+          <div data-setting-error tabIndex={-1}>
+            <Alert message={`JSON 无法解析，改好之前不会写盘：${jsonError}`} />
+          </div>
+        ) : null}
         {issues.length > 0 ? <Alert message={`还有 ${issues.length} 处需要修正：${issues[0].message}`} /> : null}
         {loading && !draft ? (
           <div className="page-loading">正在加载配置…</div>
@@ -237,6 +247,7 @@ export function ConfigPage() {
         ) : !draft ? null : (
           <div className="config-page-body">
             <SettingsGroup
+              settingId="providers"
               title="服务商"
               description={
                 providers.length > 0

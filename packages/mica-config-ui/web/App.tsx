@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { DialogHost } from './components/DialogHost.js';
 import { ArcoSettings } from './components/ArcoSettings.js';
 import { Sidebar, type ConfigWebAppSection } from './layout/Sidebar.js';
@@ -13,6 +13,8 @@ import { SessionsPage } from './pages/SessionsPage.js';
 import { SkillsPage } from './pages/SkillsPage.js';
 import { PerformancePage } from './pages/PerformancePage.js';
 import { connectHeartbeat } from './api.js';
+import { revealSetting, type SettingResult } from './settingsSearch.js';
+import { hasConfigWebThemeHost } from './theme.js';
 import type { ConfigWebCapabilitiesRuntime, ConfigWebPluginNewSession } from '../src/shared/types.js';
 
 export type ConfigWebAppProps = {
@@ -65,12 +67,19 @@ export function App({
   );
   // 当前打开的插件详情：宿主（插件菜单）或地址栏（浏览器深链）指定，插件页只负责呈现。
   const [pluginId, setPluginId] = useState<string | null>(() => initialPluginId ?? readInitialPluginId());
+  const [jump, setJump] = useState<SettingResult | null>(null);
+  const content = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (jump && content.current) return revealSetting(content.current, jump);
+  }, [jump]);
 
   /**
    * 各页都是自动保存，切页面不用问「要不要放弃修改」；页面卸载时自己的 hook 会把最后
    * 一批改动发出去。
    */
-  function changeSection(nextSection: ConfigWebAppSection) {
+  function changeSection(nextSection: ConfigWebAppSection, result?: SettingResult) {
+    setJump(result ? { ...result } : null);
     setSection(nextSection);
     // 切走再回来不该又落在某个插件的详情上：那里是上一处的选择。
     setPluginId(null);
@@ -79,6 +88,7 @@ export function App({
 
   /** 插件页里选中 / 退出详情。地址栏同步，浏览器宿主刷新后仍停在同一处。 */
   function selectPlugin(nextPluginId: string | null) {
+    setJump(null);
     setPluginId(nextPluginId);
     writeUrl({ section, plugin: nextPluginId });
   }
@@ -89,28 +99,28 @@ export function App({
   }, []);
 
   return (
-    <div className="mica-config-ui">
+    <div className="mica-config-ui" data-tab-default="allow">
       <ArcoSettings>
         <main className="app-shell">
           <Sidebar
             section={section}
-            onChange={(next) => void changeSection(next)}
+            onChange={changeSection}
             onClose={onClose}
             closeLabel={closeLabel}
             statsAvailable={statsPage !== undefined}
           />
-          <div className="content-shell">
-            {section === 'config' ? <ConfigPage /> : null}
+          <div className="content-shell" ref={content}>
+            {section === 'config' ? <ConfigPage jump={jump} /> : null}
             {section === 'appearance' ? <AppearancePage /> : null}
             {section === 'network' ? <NetworkProxyPage /> : null}
             {section === 'stats' ? statsPage : null}
             {section === 'performance' ? <PerformancePage /> : null}
             {section === 'sessions' ? <SessionsPage /> : null}
             {section === 'roles' ? <RolesPage /> : null}
-            {section === 'mcp' ? <McpPage /> : null}
+            {section === 'mcp' ? <McpPage jump={jump} /> : null}
             {section === 'skills' ? <SkillsPage /> : null}
             {section === 'capabilities' ? (
-              <CapabilitiesPage key={capabilitiesRuntime?.key ?? 'defaults'} runtime={capabilitiesRuntime} />
+              <CapabilitiesPage key={capabilitiesRuntime?.key ?? 'defaults'} runtime={capabilitiesRuntime} jump={jump} />
             ) : null}
             {section === 'plugins' ? (
               <PluginsPage
@@ -154,7 +164,7 @@ function isSectionAvailable(candidate: string | null, statsAvailable: boolean): 
   if (!candidate) return false;
   const known: ConfigWebAppSection[] = [
     'config',
-    'appearance',
+    ...(hasConfigWebThemeHost() ? (['appearance'] as const) : []),
     'network',
     ...(statsAvailable ? (['stats'] as const) : []),
     'performance',

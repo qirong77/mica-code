@@ -65,10 +65,11 @@ describe('ChatComposer', () => {
     )
   })
 
-  it('leaves the composer card alone on focus and drops the inner outline', () => {
+  it('highlights only the outer surface while editing, without moving content', () => {
     const css = readFileSync(new URL('../assets/main-chat.css', import.meta.url), 'utf8')
-    // 聚焦时这张卡一点不挪：不换边框、不加阴影、不画 outline。
-    expect(css).not.toMatch(/\.main-chat \.chat-composer:focus-within\s*\{/)
+    const focus = css.match(/\.chat-composer:has\(\.chat-composer-input :focus\)\s*\{([^}]+)\}/)?.[1]
+    expect(focus).toContain('border-color:')
+    expect(focus).not.toMatch(/border-width|padding|margin/)
     // 输入区自己不画 outline：卡里再套一圈线就是框里套框。
     expect(css).toMatch(/\.chat-composer-input > textarea:focus-visible \{[^}]*outline: none;/)
   })

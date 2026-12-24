@@ -22,7 +22,6 @@ import { BranchPicker } from './BranchPicker'
 import { ChatView } from './ChatView'
 import { droppedFilePaths } from './composer-drop'
 import { CwdPicker as CwdModal } from './CwdPicker'
-import { useHoverOpen } from './hover-open'
 import {
   cachedChatNodes,
   nextChatCache,
@@ -3224,26 +3223,6 @@ export default function App({ takeInitialPreview } = {}) {
     if (options?.applied) return
     requestAnimationFrame(() => cwdButtonRef.current?.focus())
   }, [])
-  // 悬停预览收起时不要把焦点拉回按钮：鼠标只是路过工具栏，焦点该留在原来的输入框里。
-  const dismissBranchPicker = useCallback(() => setBranchPickerOpen(false), [])
-  const dismissCwdPicker = useCallback(() => setCwdModalOpen(false), [])
-  const branchHover = useHoverOpen({
-    enabled: !isMobile && !cwdModalOpen && !prompt,
-    open: branchPickerOpen,
-    onOpen: () => setBranchPickerOpen(true),
-    onClose: dismissBranchPicker,
-    triggerRef: branchButtonRef
-  })
-  const cwdHover = useHoverOpen({
-    enabled: !isMobile && !branchPickerOpen && !prompt,
-    open: cwdModalOpen,
-    onOpen: () => {
-      setCwdSwitchError('')
-      setCwdModalOpen(true)
-    },
-    onClose: dismissCwdPicker,
-    triggerRef: cwdButtonRef
-  })
   const setCollapsed = () => {
     setSidebarCollapsed((value) => !value)
   }
@@ -3451,7 +3430,6 @@ export default function App({ takeInitialPreview } = {}) {
   const contextInComposer = view === 'chat' && !!activeId && !pluginPage
   const cwdButton = (contextInComposer || activeCwd) && (
     <StatusBarAction
-      {...cwdHover.hoverProps}
       ref={cwdButtonRef}
       type="button"
       disabled={shareView}
@@ -3471,7 +3449,7 @@ export default function App({ takeInitialPreview } = {}) {
       }
       onClick={() => {
         setCwdSwitchError('')
-        setCwdModalOpen(true)
+        setCwdModalOpen((open) => !open)
       }}
     >
       {contextInComposer ? (
@@ -3487,7 +3465,6 @@ export default function App({ takeInitialPreview } = {}) {
   const branchName = gitIsCurrent && git.status?.root ? git.status.branch || 'detached' : null
   const branchButton = branchName && (
     <StatusBarAction
-      {...branchHover.hoverProps}
       ref={branchButtonRef}
       type="button"
       disabled={shareView}
@@ -3502,7 +3479,7 @@ export default function App({ takeInitialPreview } = {}) {
               activeCwd ? 'max-w-[min(45vw,20rem)] shrink-0' : 'min-w-0'
             }`
       }
-      onClick={() => setBranchPickerOpen(true)}
+      onClick={() => setBranchPickerOpen((open) => !open)}
     >
       <IconGitBranch size={contextInComposer ? 15 : 13} className="shrink-0" />
       <span className="truncate">{branchName}</span>
@@ -4198,8 +4175,6 @@ export default function App({ takeInitialPreview } = {}) {
           canOperate={canChangeBranch}
           onChanged={branchChanged}
           onClose={closeBranchPicker}
-          // 悬停预览打开时别把焦点从草稿里抢到搜索框：鼠标扫过按钮不该改变输入位置。
-          autoFocus={!branchHover.byHover}
           // 移动端软键盘会改变可视高度，贴按钮定位容易算出屏幕外；窄屏仍用居中面板。
           anchorRef={isMobile ? null : branchButtonRef}
         />
@@ -4221,7 +4196,6 @@ export default function App({ takeInitialPreview } = {}) {
           invalid={!cwdValid}
           error={cwdSwitchError}
           recent={recentCwds}
-          autoFocus={!cwdHover.byHover}
           anchorRef={isMobile ? null : cwdButtonRef}
           anchorAlign={contextInComposer ? 'start' : 'end'}
           onClose={closeCwdPicker}

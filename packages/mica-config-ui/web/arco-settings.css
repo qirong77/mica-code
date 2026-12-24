@@ -956,6 +956,11 @@ html[data-appearance='light'] .mica-menu {
     font-size: 14px;
   }
 
+  /* 悬停和聚焦只加强边界，校验错误始终保留语义色。 */
+  :is(.arco-input-error, .arco-textarea-error, .arco-select-error .arco-select-view) {
+    --field-error: var(--mica-arco-danger);
+  }
+
   /* 设置页里的表单控件要有边界：Arco 默认给的是「填充色 + 透明边框」，而分组卡片
      本身就是灰底，亮色主题里两者只差几个色阶，输入框和下拉框几乎看不出边。
      改成画布底 + 1px 描边，悬浮加深，聚焦走主题强调色；禁用态保留 Arco 原样。 */
@@ -964,7 +969,7 @@ html[data-appearance='light'] .mica-menu {
     .arco-textarea:not(.arco-textarea-disabled),
     .arco-select:not(.arco-select-disabled) .arco-select-view
   ) {
-    border: 1px solid var(--mica-arco-line);
+    border: 1px solid var(--field-error, var(--mica-arco-line));
     background: var(--mica-arco-bg);
   }
 
@@ -973,7 +978,7 @@ html[data-appearance='light'] .mica-menu {
     .arco-textarea:not(.arco-textarea-disabled),
     .arco-select:not(.arco-select-disabled) .arco-select-view
   ):hover {
-    border-color: var(--mica-arco-line-strong);
+    border-color: var(--field-error, var(--mica-arco-line-strong));
   }
 
   :is(
@@ -987,25 +992,39 @@ html[data-appearance='light'] .mica-menu {
     ):focus-within,
   .arco-select.arco-select-focused:not(.arco-select-disabled) .arco-select-view,
   .arco-select.arco-select-focused:not(.arco-select-disabled) .arco-select-view:hover {
-    border-color: var(--mica-arco-accent);
-    box-shadow: 0 0 0 1px color-mix(in srgb, var(--mica-arco-accent) 26%, transparent);
+    border-color: var(--field-error, var(--mica-arco-accent));
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--field-error, var(--mica-arco-accent)) 26%, transparent);
   }
 
   /* Input.Password 这类带前后缀的控件把边框画在外层 inner-wrapper 上；
      内层 input 已经排除了描边，这里给 wrapper 同样的表面与聚焦态，
      避免聚焦时内外各画一圈蓝框。 */
   .arco-input-inner-wrapper:not(.arco-input-inner-wrapper-disabled):not(.arco-input-inner-wrapper-error) {
-    border: 1px solid var(--mica-arco-line);
+    border: 1px solid var(--field-error, var(--mica-arco-line));
     background: var(--mica-arco-bg);
   }
 
   .arco-input-inner-wrapper:not(.arco-input-inner-wrapper-disabled):not(.arco-input-inner-wrapper-error):hover {
-    border-color: var(--mica-arco-line-strong);
+    border-color: var(--field-error, var(--mica-arco-line-strong));
   }
 
   .arco-input-inner-wrapper-focus:not(.arco-input-inner-wrapper-disabled):not(.arco-input-inner-wrapper-error) {
-    border-color: var(--mica-arco-accent);
-    box-shadow: 0 0 0 1px color-mix(in srgb, var(--mica-arco-accent) 26%, transparent);
+    border-color: var(--field-error, var(--mica-arco-accent));
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--field-error, var(--mica-arco-accent)) 26%, transparent);
+  }
+
+  :is(.arco-btn, .ui-switch, .arco-input-clear-icon):focus-visible,
+  :is(.ui-checkbox, .config-segmented label):has(> input:focus-visible) {
+    outline: 2px solid var(--mica-arco-accent);
+    outline-offset: 2px;
+  }
+
+  :is(.config-segmented label:has(> input:focus-visible), .arco-btn.session-tab:focus-visible) {
+    outline-offset: -2px;
+  }
+
+  .setting-row:focus-within .setting-row-name {
+    color: var(--mica-arco-text);
   }
 
   .arco-empty.ui-empty {

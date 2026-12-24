@@ -3,8 +3,7 @@ import { readFileSync } from 'node:fs'
 import { shouldHoverOpen } from './hover-open'
 
 const app = readFileSync(new URL('./App.jsx', import.meta.url), 'utf8')
-const cwd = readFileSync(new URL('./CwdPicker.jsx', import.meta.url), 'utf8')
-const branch = readFileSync(new URL('./BranchPicker.jsx', import.meta.url), 'utf8')
+const chat = readFileSync(new URL('./ChatView.jsx', import.meta.url), 'utf8')
 
 describe('hover open', () => {
   test('only a fine pointer opens a closed picker', () => {
@@ -17,14 +16,17 @@ describe('hover open', () => {
     expect(shouldHoverOpen({ pointerType: 'mouse', enabled: false, open: false })).toBe(false)
   })
 
-  test('目录与分支按钮都接上了悬停预览', () => {
-    expect(app).toContain("from './hover-open'")
-    expect(app).toContain('branchHover.hoverProps')
-    expect(app).toContain('cwdHover.hoverProps')
-    // 悬停打开的面板不能抢走草稿焦点
-    expect(app).toContain('autoFocus={!branchHover.byHover}')
-    expect(app).toContain('autoFocus={!cwdHover.byHover}')
-    expect(cwd).toContain('autoFocus = true')
-    expect(branch).toContain('autoFocus = true')
+  test('工作目录、分支和扩展能力只在激活按钮时展开', () => {
+    const triggers = [
+      app.slice(app.indexOf('const cwdButton ='), app.indexOf('const branchName =', app.indexOf('const cwdButton ='))),
+      app.slice(app.indexOf('const branchButton ='), app.indexOf('</StatusBarAction>', app.indexOf('const branchButton ='))),
+      chat.slice(chat.indexOf('ref={capabilitiesButtonRef}'), chat.indexOf('<PluginQuickBar', chat.indexOf('ref={capabilitiesButtonRef}')))
+    ]
+    for (const trigger of triggers) {
+      expect(trigger).toContain('onClick=')
+      expect(trigger).toContain('aria-expanded=')
+      expect(trigger).not.toMatch(/hoverProps|on(?:Pointer|Mouse)(?:Enter|Over)/)
+    }
+    expect(triggers[2]).toContain('onClick={startCapabilityCompletion}')
   })
 })

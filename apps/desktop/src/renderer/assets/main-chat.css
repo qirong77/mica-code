@@ -335,6 +335,45 @@
   letter-spacing: -0.03em;
 }
 
+.chat-start-title img {
+  display: block;
+  margin: 0 auto 14px;
+  border-radius: 24%;
+}
+
+/* 收起建议时保持输入基线，尤其是输入首字和清空草稿的瞬间。 */
+.main-chat:not(.is-mobile) .chat-start-suggestions { min-height: 51px; }
+.chat-start-actions [role='group'] {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-block: 16px 3px;
+}
+
+.main-chat .chat-start-action.arco-btn {
+  display: inline-flex;
+  justify-content: center;
+  gap: 7px;
+  padding: 0 11px;
+  height: 32px;
+  border-radius: 9px;
+  border: 1px solid var(--color-line-soft);
+  color: var(--color-fg-soft);
+  background: var(--color-overlay-subtle);
+  font: 500 12px var(--reading-font);
+}
+
+.main-chat .chat-start-action.arco-btn:is(:hover, :focus-visible) {
+  color: var(--color-fg-strong);
+  border-color: var(--color-line-strong);
+  background: var(--color-overlay);
+}
+
+@container chat-pane (max-height: 435px) {
+  .main-chat .chat-start-title, .chat-start-actions { display: none; }
+}
+
 .main-chat .chat-start :is(.composer-role-menu, .chat-composer-more-menu) {
   max-height: min(36vh, 320px);
 }
@@ -466,6 +505,53 @@
    会整体右移一个标记列，看起来像时间没跟正文对齐。 */
 .main-chat .chat-message-assistant > .chat-message-footer {
   padding-inline-start: 0;
+}
+
+.turn-files {
+  width: min(100%, 530px);
+  margin-block-start: 12px;
+  padding: 4px;
+  border: 1px solid var(--color-line-soft);
+  border-radius: 11px;
+  background: var(--color-overlay-subtle);
+  font: var(--chat-log-font-size)/1.5 var(--reading-font);
+  color: var(--color-fg-muted);
+}
+.turn-files-head { padding: 4px 8px 6px; font-weight: 500; }
+.turn-file { display: flex; align-items: center; gap: 6px; padding-inline-end: 9px; border-radius: 7px; }
+.turn-file:is(:hover, :focus-within) { background: var(--color-overlay); }
+.turn-files .turn-file-open.arco-btn, .turn-files .turn-files-toggle.arco-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: 32px;
+  padding: 0 8px;
+  flex: 1;
+  color: var(--color-fg-soft);
+  font: inherit;
+  background: transparent;
+}
+.turn-file-open :is(strong, span) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.turn-file-open strong { font-weight: 550; color: var(--color-fg-strong); }
+.turn-file-open span { color: var(--color-fg-muted); max-width: 38%; }
+.turn-file-open svg { flex: none; color: var(--color-info); }
+.turn-file[data-action='delete'] strong { text-decoration: line-through; }
+.turn-file[data-action='delete'] :is(svg, .turn-file-action) { color: var(--color-danger); }
+.turn-file[data-action='add'] :is(.turn-file-open svg, .turn-file-action) { color: var(--color-success); }
+.turn-file-actions { display: flex; gap: 2px; opacity: 0; transition: opacity var(--motion-fast); }
+.turn-file:is(:hover, :focus-within) .turn-file-actions { opacity: 1; }
+.turn-files-more { max-height: 32cqh; overflow: auto; overscroll-behavior: contain; }
+.turn-files .turn-files-toggle.arco-btn { width: 100%; color: var(--color-fg-muted); justify-content: space-between; }
+.turn-files-toggle svg { transition: transform var(--motion-base) var(--ease-soft); }
+.turn-files-toggle[aria-expanded='true'] svg { transform: rotate(180deg); }
+@container chat-pane (max-width: 520px) {
+  .turn-file-open span { display: none; }
+}
+@media (hover: none), (pointer: coarse) {
+  .turn-file-actions { opacity: 1; }
+  .turn-files .turn-file-open.arco-btn, .turn-files .turn-files-toggle.arco-btn { height: 44px; }
+  .turn-files .turn-file-actions .arco-btn { width: 40px; height: 44px; }
 }
 
 /* 同一轮里连着说的几段（说完调工具、接着回来说下一段）：中间那几段不占脚注高度，
@@ -634,21 +720,37 @@ html .main-chat .chat-selection-bar {
     0 1px 2px var(--composer-shadow-ink),
     0 4px 9px -5px var(--composer-shadow-ink),
     0 9px 17px -12px var(--composer-shadow-ink);
+  transition: border-color var(--motion-base) var(--ease-soft), box-shadow var(--motion-base) var(--ease-soft);
+}
+
+.chat-composer[data-drop]::after {
+  content: 'Drop to reference files';
+  position: absolute;
+  z-index: 3;
+  inset: 3px;
+  display: grid;
+  place-items: center;
+  color: var(--color-accent);
+  font: 500 14px var(--reading-font);
+  border: 1px dashed currentColor;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--color-canvas) 92%, transparent);
+  pointer-events: none;
 }
 
 html[data-appearance='light'] .main-chat .chat-composer {
   --composer-shadow-ink: rgb(0 0 0 / 5%);
 }
 
-/* 聚焦不改输入条的边框与阴影：它就保持平时那张卡的样子，输入区自己也不画 outline，
-   光标落在哪儿已经够清楚了。 */
+/* 仅编辑文字时提亮外缘，点开模型或菜单不触发。 */
+:where(.main-chat) .chat-composer:has(.chat-composer-input :focus) {
+  border-color: color-mix(in srgb, var(--color-accent) 50%, var(--color-line));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-accent) 7%, transparent),
+    0 5px 16px -6px var(--composer-shadow-ink);
+}
 .main-chat .chat-composer-input > textarea:focus,
 .main-chat .chat-composer-input > textarea:focus-visible {
   outline: none;
-}
-
-.main-chat .chat-composer.chat-composer-queue {
-  border-color: var(--color-warn);
 }
 
 .main-chat .chat-composer-resizer {
@@ -1051,10 +1153,20 @@ html[data-appearance='light']
 }
 
 .main-chat .composer-model-picker .composer-picker-trigger {
-  padding-inline: 8px;
-  border-radius: 999px;
-  background: var(--color-panel-hi);
+  padding-inline: 9px;
+  border-radius: 7px;
+  gap: 7px;
+  background: var(--color-overlay);
   color: var(--color-fg-soft);
+}
+
+.main-chat .composer-model-effort {
+  flex: none;
+  padding-inline-start: 7px;
+  border-inline-start: 1px solid var(--color-line-strong);
+  color: var(--color-fg-muted);
+  line-height: 1.1;
+  text-transform: capitalize;
 }
 
 .main-chat .composer-picker-trigger:hover:not(:disabled),
@@ -1245,7 +1357,35 @@ html[data-appearance='light']
 }
 
 .main-chat .composer-execute-tools .chat-composer-stop {
-  color: var(--color-danger);
+  box-sizing: border-box;
+  color: var(--color-canvas);
+  border-color: transparent;
+  background: var(--color-fg-strong);
+  transition:
+    color var(--motion-fast) var(--ease-soft),
+    border-color var(--motion-fast) var(--ease-soft),
+    background-color var(--motion-fast) var(--ease-soft);
+}
+
+.main-chat .composer-execute-tools .chat-composer-stop.arco-btn:is(:hover, :focus-visible):not(:disabled) {
+  color: var(--color-canvas);
+  background: color-mix(in srgb, var(--color-fg-strong) 85%, var(--color-canvas));
+}
+
+.main-chat .composer-execute-tools .chat-composer-stop.arco-btn:active:not(:disabled) {
+  background: color-mix(in srgb, var(--color-fg-strong) 75%, var(--color-canvas));
+}
+
+.main-chat .composer-execute-tools .chat-composer-stop.arco-btn:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--color-fg-strong) 28%, transparent);
+  outline-offset: 2px;
+}
+
+.main-chat .composer-execute-tools .chat-composer-stop.arco-btn:disabled {
+  color: var(--color-fg-muted);
+  border-color: transparent;
+  background: var(--color-panel-hi);
+  opacity: 1;
 }
 
 .main-chat .chat-status-line {
@@ -1697,6 +1837,31 @@ html[data-appearance='light']
   font-family: var(--reading-font);
 }
 
+/* 有阻塞提问时，给正文保留阅读空间。排队项仍可撤回，选项保留原有提交逻辑。 */
+.main-chat:not(.is-mobile) .chat-bottom-dock:has(.chat-ask-body:not([hidden])) {
+  max-height: calc(100% - clamp(112px, 22cqh, 220px));
+}
+@container chat-pane (min-width: 680px) {
+  .main-chat .chat-ask-answers:has(> .chat-ask-option:nth-child(3)):not(:has(> .chat-ask-option:nth-child(4))) {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+    padding-block: 10px;
+  }
+  .main-chat .chat-ask-answers .chat-ask-input-row { grid-column: 1 / -1; }
+  .main-chat .chat-ask-answers .chat-ask-option {
+    padding: 9px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--color-line);
+    background: var(--color-canvas);
+    transition: background-color var(--motion-fast), border-color var(--motion-fast);
+  }
+  .main-chat .chat-ask-answers .chat-ask-option:is(:hover, :focus-visible, [aria-pressed='true']) {
+    border-color: var(--color-ask);
+    background: color-mix(in srgb, var(--color-ask) 7%, var(--color-canvas));
+  }
+}
+
 /* 空态也是弹层里的一行：左右留白与选项一致，不然「没有匹配的角色」会贴着边框。 */
 .composer-picker-empty {
   display: block;
@@ -1814,6 +1979,9 @@ html[data-appearance='light']
   font-size: 1.18em;
   line-height: 1.4;
 }
+.main-chat .chat-markdown :is(th, td) { font-variant-numeric: tabular-nums; }
+.main-chat .chat-markdown tr:last-child td { border-bottom: 0; }
+.main-chat .chat-markdown tbody tr:hover { background: var(--color-overlay-subtle); }
 
 .main-chat .chat-transcript > .chat-message-assistant .chat-code-block,
 .main-chat .chat-transcript > .chat-message-assistant .chat-table-wrap {
@@ -3150,3 +3318,15 @@ html[data-appearance='light'] .main-chat .chat-thinking[data-collapsed] {
     width: 48px;
   }
 }
+
+.chat-upload-error {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 6px;
+  border-radius: 7px;
+  font: 12px/1.5 var(--reading-font);
+  background: color-mix(in srgb, var(--color-danger) 8%, transparent);
+  color: var(--color-danger);
+}
+.chat-upload-error > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -54,6 +54,9 @@ describe('composer presentation', () => {
     // 旧的「选择能力」「引用文件」按钮不再有。
     expect(toolbar).toContain('扩展能力')
     expect(toolbar).toContain('startCapabilityCompletion')
+    expect(chat).toContain('completion.fromButton ? capabilitiesButtonRef : null')
+    expect(chat).toContain('caretRect={completion.fromButton ? null : completionCaretRect}')
+    expect(chat).toContain('ignoreRef={composerCardRef}')
     expect(toolbar).not.toContain('选择能力')
   expect(toolbar).not.toContain("'本机'")
     // 「引用文件」不再是常驻按钮：引用走输入框里的 @（浮层退回输入框所在的 dock 定位）。
@@ -74,7 +77,7 @@ describe('composer presentation', () => {
     expect(mobileRule('.composer-execute-tools')).toContain('flex-wrap: nowrap')
     expect(mobileRule('.composer-execute-tools > :not(.composer-model-picker)')).toContain('flex: none')
     expect(mobileRule('.chat-composer-actions')).toContain('flex-wrap: nowrap')
-    expect(mobileRule('.chat-composer-actions')).toContain('--chat-control-height: 36px')
+    expect(mobileRule('.chat-composer-actions')).toContain('--chat-control-height: 44px')
     expect(mobileRule('.composer-context')).toContain('overflow: auto hidden')
     const input = chat.slice(chat.indexOf('className={`chat-composer '), chat.indexOf('<ChatComposer\n'))
     expect(input).toContain('{isMobile && contextTags}')
@@ -226,16 +229,36 @@ describe('composer presentation', () => {
       chat.indexOf('className="composer-execute-tools"'),
       chat.indexOf('chat-composer-queue-send')
     )
-    // 模型与推理强度合并成一枚选择器（触发器写作 `模型_档位`），用量是它右边那行读数。
+    // 模型与推理强度合并成一枚选择器（档位单独一列），用量是它右边那行读数。
     expect(line).toContain('<ComposerModelPicker')
     expect(line).not.toContain('<ComposerEffortPicker')
     expect(line.indexOf('<ComposerModelPicker')).toBeLessThan(line.indexOf('<ChatContextUsage'))
-    // 用量不并进模型文案：`_` 只用于分隔模型 id 与档位。
+    // 用量不并进模型文案。
     expect(line).not.toContain('composer-status-sep')
     expect(chatCss).toContain('.composer-execute-tools > .arco-btn-icon-only')
     expect(chatCss).not.toContain('.composer-execute-tools .arco-btn:not(.composer-picker)')
     expect(chatCss).not.toContain('.composer-status-sep')
     expect(chatCss).not.toContain('.chat-context-usage-text')
+  })
+
+  test('keeps the running composer as a normal focused input', () => {
+    // 运行中继续输入只是排队：不换红边、不加上沿提示，也不改占位文案。
+    expect(chat).toContain("className={`chat-composer ${displayRunning ? 'chat-composer-running' : ''}`}")
+    expect(chat).not.toContain("chat-composer-queue`")
+    expect(chat).not.toContain('chat-composer-frame-label')
+    expect(chat).not.toContain('消息会在下一个工具调用迭代后发送')
+    expect(css).not.toContain('.chat-composer-queue {')
+    expect(css).not.toContain('.chat-composer-frame-label')
+    // 图标不能挂入场动画：状态行每秒刷新时会把动画反复重播成闪烁。
+    expect(chatCss).not.toMatch(/chat-composer-stop[^{}]*\{[^}]*animation:/s)
+    expect(chatCss).not.toContain(':is(.composer-submit, .chat-composer-stop) svg')
+    // 停止按钮和发送按钮共用实心圆与悬停反馈，只换图标。
+    const stopRule = [...chatCss.matchAll(/\.main-chat \.composer-execute-tools \.chat-composer-stop \{([^}]+)\}/g)]
+      .map((match) => match[1])
+      .find((rule) => rule.includes('box-sizing'))
+    expect(stopRule).toContain('background: var(--color-fg-strong)')
+    expect(stopRule).toContain('color: var(--color-canvas)')
+    expect(css).not.toContain('background: color-mix(in srgb, var(--color-danger) 12%, transparent)')
   })
 
   test('aligns the model and usage labels with the same typography and control height', () => {

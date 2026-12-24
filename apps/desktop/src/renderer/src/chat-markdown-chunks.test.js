@@ -3,9 +3,42 @@ import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { splitMarkdownChunks } from './chat-markdown-chunks'
+import { splitMarkdownChunks, streamingTail } from './chat-markdown-chunks'
+import { frameText } from './use-stream-text'
 
 const chunksOf = (text) => splitMarkdownChunks(text)
+
+describe('streamingTail', () => {
+  it('预排正在输入的粗体和链接，保持原始前缀和已完成的链接', () => {
+    expect(streamingTail('正文\n**开始')).toBe('正文\n**开始**')
+    expect(streamingTail('**完整**')).toBe('**完整**')
+    expect(streamingTail('正文 [链接](https://ex')).toBe('正文 链接')
+    expect(streamingTail('[链接](https://example.org)')).toBe('[链接](https://example.org)')
+  })
+
+  it('未完成的分隔行不画成管道符，完整表格正常显示', () => {
+    const start = '标题\n\n| A | B |\n| --- |'
+    expect(streamingTail(start)).toBe('标题\n\n')
+    expect(streamingTail(start + ' --- |')).toBe(start + ' --- |')
+  })
+
+  it('跳过行内代码、围栏内的语法、转义和超长日志', () => {
+    for (const text of ['`**abc`', '```md\n**abc', '~~~txt\n[abc](half', '\\**abc', 'a'.repeat(9000) + '**b']) {
+      expect(streamingTail(text)).toBe(text)
+    }
+  })
+
+  it('只对连续中等长度的追加分帧，三帧内追平并保留完整的代理对', () => {
+    const text = 'a'.repeat(240)
+    const first = frameText('', text)
+    expect(first.length).toBeLessThan(text.length)
+    expect(frameText(frameText(first, text), text)).toBe(text)
+    expect(frameText('old', text)).toBe(text)
+    expect(frameText('', text + 'a')).toBe(text + 'a')
+    expect(frameText('', '123456789🎯X')).toBe('123456789🎯X')
+    expect(frameText('1234', '12')).toBe('12')
+  })
+})
 
 describe('splitMarkdownChunks', () => {
   it('切块后拼回去仍是同一份文本', () => {

@@ -6,14 +6,6 @@ function peerTitle(machine) {
   return machine.machineName || machine.label || machine.value || machine.machineId || '未命名电脑';
 }
 
-/**
- * 宿主没给悬停能力时（老入口、单测直接调用）只保留「点开」，不绑任何指针事件。
- * @param {Record<string, unknown>} _options 与宿主 `useHoverOpen` 同一份入参，这里用不上。
- */
-function noHoverOpen(_options) {
-  return { byHover: false, hoverProps: {} };
-}
-
 function currentRemoteMachineId() {
   try {
     return new URLSearchParams(globalThis.location?.search || '').get('remoteMachine')?.trim() || '';
@@ -51,7 +43,7 @@ export function selectableMachines(catalog, currentMachineId = '') {
  * local Connections card is intentionally not involved: it remains a LAN
  * runtime address book, not the account's computer identity model.
  */
-export function Composer({ api, isMobile = false, QuickPickDialog, useHoverOpen = noHoverOpen }) {
+export function Composer({ api, QuickPickDialog }) {
   const anchorRef = useRef(null);
   const [open, setOpen] = useState(false);
   const [catalog, setCatalog] = useState({
@@ -108,19 +100,6 @@ export function Composer({ api, isMobile = false, QuickPickDialog, useHoverOpen 
     setQuery('');
     setOpen(false);
   };
-  // 悬停预览与底栏的项目目录 / 分支选择器同一套规则（见 renderer/src/hover-open.js）：
-  // 160ms 后展开、指针离开 600ms 后收起、焦点落进面板就交给用户。面板与判断都由宿主提供，
-  // 插件只把按钮 ref 交出去。
-  const hover = useHoverOpen({
-    enabled: !isMobile && !busy,
-    open,
-    onOpen: () => {
-      setOpen(true);
-      void refresh();
-    },
-    onClose: closePicker,
-    triggerRef: anchorRef,
-  });
 
   const select = async (machine) => {
     const machineId = typeof machine?.machineId === 'string' ? machine.machineId.trim() : '';
@@ -153,16 +132,15 @@ export function Composer({ api, isMobile = false, QuickPickDialog, useHoverOpen 
     <div className="relative flex min-w-0 items-center">
       <Button
         ref={anchorRef}
-        {...hover.hoverProps}
         variant="ghost"
         disabled={busy !== ''}
         title={`运行电脑：${title}`}
         aria-label={`运行电脑：${title}`}
         aria-expanded={open}
         onClick={() => {
-          const next = !open;
-          setOpen(next);
-          if (next) void refresh();
+          if (open) return closePicker();
+          setOpen(true);
+          void refresh();
         }}
       >
         {busy ? <LoaderCircle size={13} className="animate-spin" /> : <Server size={13} />}
@@ -179,8 +157,7 @@ export function Composer({ api, isMobile = false, QuickPickDialog, useHoverOpen 
         >
           <div className="quick-pick-machine-search p-2">
             <Input
-              // 悬停预览展开时别把焦点从草稿里抢到搜索框：鼠标扫过按钮不该改变输入位置。
-              autoFocus={!hover.byHover}
+              autoFocus
               value={query}
               placeholder="搜索会话服务里的电脑"
               onChange={setQuery}

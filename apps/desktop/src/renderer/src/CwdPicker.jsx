@@ -23,8 +23,7 @@ export function CwdPicker({
   error = '',
   busy = false,
   // 标题不再画在头部（只留搜索图标），名字靠 aria-label 保留给读屏与测试。
-  ariaLabel = '选择项目目录',
-  autoFocus = true
+  ariaLabel = '选择项目目录'
 }) {
   const [value, setValue] = useState(cwd || '')
   const [query, setQuery] = useState('')
@@ -46,8 +45,8 @@ export function CwdPicker({
     return () => window.removeEventListener('keydown', onKey)
   }, [onClose, pickerOpen])
   useEffect(() => {
-    if (autoFocus && !pickerOpen) inputRef.current?.focus()
-  }, [autoFocus, pickerOpen])
+    if (!pickerOpen) inputRef.current?.focus()
+  }, [pickerOpen])
   // 还没有任何记录时至少把当前目录列出来，面板不至于空着
   const entries = useMemo(() => {
     if (recent.length > 0) return recent

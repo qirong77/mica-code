@@ -4,6 +4,7 @@ import { chooseMachineOption, NEW_MACHINE_OPTION } from './SessionFilterPopover'
 import { configTargetForSession } from './config-target'
 import {
   SESSION_FILTER_MODES,
+  sessionActivityGroups,
   cwdLabel,
   filterByCwd,
   filterDrafts,
@@ -19,6 +20,17 @@ const ago = (hours) => NOW - hours * 60 * 60 * 1000
 const session = (id, hours, extra = {}) => ({ id, updatedAtMs: ago(hours), ...extra })
 
 describe('侧栏会话筛选', () => {
+  it('用真实行状态分别统计会话与草稿，空闲项不计数', () => {
+    const rows = ['awaiting', 'running', 'unread', 'error', null].map((state, i) => ({ id: i, state }))
+    const draft = { id: 'a', state: 'running' }
+    const state = (row) => row.state
+    const groups = sessionActivityGroups(rows, [draft], state, state)
+    expect(groups.running).toEqual({ sessions: [rows[1]], drafts: [draft] })
+    expect(groups.awaiting.sessions).toEqual([rows[0]])
+    expect(groups.unread.sessions).toEqual([rows[2]])
+    expect(groups.error.sessions).toEqual([rows[3]])
+    expect(Object.values(groups).flatMap((group) => group.sessions)).toHaveLength(4)
+  })
   const source = readFileSync(new URL('./SessionTree.jsx', import.meta.url), 'utf8')
   const app = readFileSync(new URL('./App.jsx', import.meta.url), 'utf8')
   const picker = readFileSync(new URL('./SessionFilterPopover.jsx', import.meta.url), 'utf8')

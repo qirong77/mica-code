@@ -16,7 +16,7 @@ const gitComparePicker = source('GitComparePicker.jsx')
  */
 describe('picker focus restore', () => {
   it('does not refocus the cwd / branch trigger after a selection', () => {
-    const cwdClose = app.slice(app.indexOf('const closeCwdPicker ='), app.indexOf('// 悬停预览收起时'))
+    const cwdClose = app.slice(app.indexOf('const closeCwdPicker ='), app.indexOf('const setCollapsed =', app.indexOf('const closeCwdPicker =')))
     const branchClose = app.slice(
       app.indexOf('const closeBranchPicker ='),
       app.indexOf('const closeCwdPicker =')

@@ -53,6 +53,15 @@ describe('nested config modal keyboard behavior', () => {
     expect(outer).toHaveBeenCalledOnce();
   });
 
+  it('lets the IME dismiss candidates and enables desktop Tab inside the modal', () => {
+    setup();
+    const close = vi.fn();
+    const element = mount(close, true);
+    expect(element.props['data-tab-default']).toBe('allow');
+    window.dispatchEvent(Object.assign(new Event('keydown'), { key: 'Escape', isComposing: true }));
+    expect(close).not.toHaveBeenCalled();
+  });
+
   it('delegates focus and Tab containment to Arco instead of a second DOM trap', () => {
     const press = setup();
     const close = { focus: vi.fn() };

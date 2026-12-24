@@ -74,7 +74,7 @@ function PromptDialog({ request }: { request: PromptDialogRequest }) {
             autoFocus
             onChange={setValue}
             onKeyDown={(event) => {
-              if (event.key !== 'Enter') return;
+              if (event.key !== 'Enter' || event.nativeEvent.isComposing || event.keyCode === 229) return;
               event.preventDefault();
               submit();
             }}

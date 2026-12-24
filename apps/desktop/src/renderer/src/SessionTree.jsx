@@ -61,6 +61,8 @@ import {
   SESSION_FILTER_MODES,
   cwdLabel,
   filterByCwd,
+  ACTIVITY_LABELS,
+  sessionActivityGroups,
   filterDrafts,
   filterSessionsByMachine,
   filterSessions,
@@ -827,6 +829,7 @@ function SessionTreeContent({
   onRunSessionMenu
 }) {
   const [menu, setMenu] = useState(null)
+  const [activityFilter, setActivityFilter] = useState('')
   const [detailSessionId, setDetailSessionId] = useState(null)
   const [editing, setEditing] = useState(null) // { kind: 'session'|'draft'|'group', id }
   // 搜索框、时间档、筛选、匹配范围、项目和分页都属于用户正在浏览的侧栏状态：与折叠状态一样
@@ -945,6 +948,10 @@ function SessionTreeContent({
   )
   const hiddenByMachineCount =
     machineFilter === 'all' ? 0 : sessions.length - visibleSessions.length
+  const multipleProjects = useMemo(
+    () => visibleSessions.some((row) => row.cwd !== visibleSessions[0]?.cwd),
+    [visibleSessions]
+  )
 
   const roots = useMemo(() => sessionRoots(visibleSessions), [visibleSessions])
   const effectiveSectionOf = useCallback(
@@ -1032,6 +1039,7 @@ function SessionTreeContent({
     const request = pendingRevealRef.current
     if (!request) return
     if (searching) return
+    setActivityFilter('')
     // 目标被机器筛选挡在外面时先放开它：否则展开的是别的分区，要找的那一行根本不在
     // 树里，用户等到的只是一次什么都没有的闪烁。请求留着，下一轮在完整的树上落地。
     if (
@@ -1290,8 +1298,9 @@ function SessionTreeContent({
   const selectedMachine = machines.find((machine) => machine.id === machineFilter)
   // 默认展示整个账号；选择具体机器也算一次筛选。漏斗按钮据此高亮，
   // 摘要写进它的 title：面板收起来之后也得看得出「列表为什么只有这几条」。
-  const filterActive = filterMode !== 'all' || machineFilter !== 'all' || !!cwdFilter
+  const filterActive = filterMode !== 'all' || machineFilter !== 'all' || !!cwdFilter || !!activityFilter
   const filterSummary = [
+    ACTIVITY_LABELS[activityFilter],
     sessionFilterMode(filterMode).hours ? sessionFilterMode(filterMode).label : '',
     cwdFilter ? cwdLabel(cwdFilter) : '',
     selectedMachine
@@ -1302,17 +1311,19 @@ function SessionTreeContent({
   ]
     .filter(Boolean)
     .join(' · ')
-  const clearFilters = () =>
+  const clearFilters = () => {
+    setActivityFilter('')
     updateTreeState({
       filterMode: 'all',
       machineFilter: DEFAULT_SESSION_TREE_UI_STATE.machineFilter,
       cwdFilter: '',
       filterLimit: SESSION_TREE_FILTER_PREVIEW_LIMIT
     })
+  }
   // 时间档或项目任一在筛就把侧栏切到平铺：分区树回答的是「会话各自归在哪」，
   // 而筛选问的是「符合条件的都有哪些」。筛选是**设置**而不是「面板开着才生效」——
   // 关掉弹出层不该把列表悄悄换回全量。
-  const filtering = filterMode !== 'all' || !!cwdFilter
+  const filtering = filterMode !== 'all' || !!cwdFilter || !!activityFilter
   useLayoutEffect(() => {
     if (!suspended) return observeSessionEdges(treeScrollRef.current)
   }, [suspended, searching, filtering])
@@ -1325,21 +1336,27 @@ function SessionTreeContent({
     const timer = setInterval(() => setFilterNow(Date.now()), FILTER_NOW_TICK_MS)
     return () => clearInterval(timer)
   }, [filtering, filterMode])
-  const filterCandidates = useMemo(() => {
-    if (!filtering) return []
-    return filterByCwd(
-      filterSessions(visibleSessions, filterMode, { now: filterNow }),
-      cwdFilter
-    ).sort(byUpdatedDesc)
-  }, [cwdFilter, filtering, filterMode, filterNow, visibleSessions])
+  const candidates = useMemo(
+    () => filterByCwd(filterSessions(visibleSessions, filterMode, { now: filterNow }), cwdFilter),
+    [cwdFilter, filterMode, filterNow, visibleSessions]
+  )
+  const activityGroups = useMemo(
+    () => sessionActivityGroups(candidates, filterByCwd(draftTabs, cwdFilter), rowStateOfSession, rowStateOfDraft),
+    [candidates, draftTabs, cwdFilter, rowStateOfSession, rowStateOfDraft]
+  )
+  const activeGroup = activityGroups[activityFilter]
+  const filterCandidates = useMemo(
+    () => filtering ? [...(activeGroup?.sessions ?? candidates)].sort(byUpdatedDesc) : [],
+    [activeGroup, candidates, filtering]
+  )
   // 新对话（还没落盘的草稿）没有时间戳，进不了 filterSessions，但它们是「刚刚开的」，
   // 和 Recent 一样排在这一屏最前面——否则刚点完「新对话」一切档位就找不到它了。
   const filterDraftRows = useMemo(
     () =>
       filtering
-        ? orderRecentDrafts(filterByCwd(filterDrafts(draftTabs, filterMode), cwdFilter))
+        ? orderRecentDrafts(activeGroup?.drafts ?? filterByCwd(filterDrafts(draftTabs, filterMode), cwdFilter))
         : [],
-    [cwdFilter, filtering, filterMode, draftTabs]
+    [activeGroup, cwdFilter, filtering, filterMode, draftTabs]
   )
   const filterRoots = useMemo(() => sessionRoots(filterCandidates), [filterCandidates])
   const filterPage = useMemo(
@@ -1929,7 +1946,7 @@ function SessionTreeContent({
     const cwdLabel =
       derivedBadge
         ? derivedBadge
-        : !filtered && section === 'recent'
+        : !filtered && section === 'recent' && multipleProjects
           ? baseName(session.cwd)
           : ''
     const flashing = reveal?.key === `s:${session.id}`
@@ -2618,7 +2635,10 @@ function SessionTreeContent({
                 height={28}
                 style={{ fontSize: 13 }}
                 prefix={<IconSearch size={13} />}
-                onChange={(value) => updateTreeState({ query: value })}
+                onChange={(value) => {
+                  if (value.trim()) setActivityFilter('')
+                  updateTreeState({ query: value })
+                }}
                 onKeyDown={(event) => {
                   if (event.nativeEvent.isComposing) return
                   if (event.key === 'ArrowDown' && searching) {
@@ -2690,6 +2710,30 @@ function SessionTreeContent({
                 </button>
               ))}
             </div>
+            {!searching && (
+              <div className="session-activity-filters" role="group" aria-label="Filter sessions by status" data-tab-default="allow">
+                {Object.entries(activityGroups).map(([key, group]) => {
+                  const count = group.sessions.length + group.drafts.length
+                  const selected = key === activityFilter
+                  if (!count && !selected) return null
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      aria-pressed={selected}
+                      data-status={key}
+                      title={selected ? 'Clear status filter' : `Show only ${ACTIVITY_LABELS[key].toLowerCase()} sessions`}
+                      onClick={() => {
+                        setActivityFilter(selected ? '' : key)
+                        treeScrollRef.current?.scrollTo({ top: 0 })
+                      }}
+                    >
+                      {ACTIVITY_LABELS[key]} <span>{count}</span>
+                    </button>
+                  )
+                })}
+              </div>
+            )}
             {searching && (
               <div
                 role="group"
@@ -2782,7 +2826,7 @@ function SessionTreeContent({
                       <button
                         type="button"
                         className="ml-1 text-fg-soft underline-offset-2 hover:text-fg-max hover:underline"
-                        onClick={() => chooseFilter('all')}
+                        onClick={clearFilters}
                       >
                         看全部
                       </button>

@@ -2,6 +2,7 @@ import { useRef, type KeyboardEvent } from 'react';
 import { PageFrame } from '../components/PageFrame.js';
 import { Empty, SettingRow, SettingsGroup, Tag } from '../components/Ui.js';
 import { appIcons } from '../icons.js';
+import { SETTINGS_LABELS as L } from '../labels.js';
 import { THEME_OPTIONS, useThemePreference, type ThemeOption } from '../theme.js';
 
 /**
@@ -24,8 +25,8 @@ export function AppearancePage() {
   // 深链 / 宿主漏接时给空态，不给一张点了没反应的单选卡。
   if (!available) {
     return (
-      <PageFrame title="外观" description="选择 Mica Code 的界面主题">
-        <Empty description="当前宿主没有提供主题设置能力，这一页暂时不可用。" />
+      <PageFrame title="Appearance" description="Choose Mica Code's interface theme">
+        <Empty description="This host does not provide theme settings, so this page is unavailable." />
       </PageFrame>
     );
   }
@@ -43,30 +44,28 @@ export function AppearancePage() {
         : event.key === 'ArrowLeft' || event.key === 'ArrowUp'
           ? -1
           : 0;
-    if (step === 0) return;
+    if (step === 0 && event.key !== 'Home' && event.key !== 'End') return;
     event.preventDefault();
     const index = THEME_OPTIONS.findIndex((option) => option.value === preference);
-    const next = THEME_OPTIONS[(index + step + THEME_OPTIONS.length) % THEME_OPTIONS.length];
+    const next =
+      event.key === 'Home'
+        ? THEME_OPTIONS[0]
+        : event.key === 'End'
+          ? THEME_OPTIONS.at(-1)
+          : THEME_OPTIONS[(index + step + THEME_OPTIONS.length) % THEME_OPTIONS.length];
     if (!next) return;
     setPreference(next.value);
     gridRef.current?.querySelector<HTMLButtonElement>(`[data-theme-value='${next.value}']`)?.focus();
   }
 
   return (
-    <PageFrame
-      title="外观"
-      description="选择 Mica Code 的界面主题；桌面端会同步到所有窗口，浏览器宿主存在这个浏览器里。"
-    >
-      <SettingsGroup
-        title="主题"
-        description="切换立即生效：点一下卡片就换，不需要保存或重启。"
-        actions={current ? <Tag tone="blue">{current.label}</Tag> : null}
-      >
-        <SettingRow wide label="界面主题">
+    <PageFrame title="Appearance" description="Choose Mica Code's interface theme. Changes apply immediately.">
+      <SettingsGroup title="Theme" actions={current ? <Tag tone="blue">{current.label}</Tag> : null}>
+        <SettingRow wide settingId="theme" label={L.theme}>
           <div
             className="theme-card-grid"
             role="radiogroup"
-            aria-label="界面主题"
+            aria-label={L.theme}
             ref={gridRef}
             onKeyDown={moveSelection}
           >
@@ -85,7 +84,15 @@ export function AppearancePage() {
   );
 }
 
-function ThemeCard({ option, selected, onSelect }: { option: ThemeOption; selected: boolean; onSelect(): void }) {
+function ThemeCard({
+  option,
+  selected,
+  onSelect,
+}: {
+  option: ThemeOption;
+  selected: boolean;
+  onSelect(): void;
+}) {
   const CheckIcon = appIcons.check;
   return (
     <button

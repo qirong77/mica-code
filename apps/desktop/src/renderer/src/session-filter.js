@@ -19,6 +19,20 @@ export {
 
 import { sessionTimeSinceMs, sessionTimeRange } from '@packages/mica-web-shared/session-search.js'
 
+export const ACTIVITY_LABELS = {
+  awaiting: 'Awaiting', running: 'Running', unread: 'Unread', error: 'Error'
+}
+
+// 只统计行本身的状态。折叠父节点代显的点不能再算一个任务。
+export function sessionActivityGroups(sessions, drafts, sessionState, draftState) {
+  const groups = Object.fromEntries(
+    Object.keys(ACTIVITY_LABELS).map((key) => [key, { sessions: [], drafts: [] }])
+  )
+  for (const item of sessions) groups[sessionState(item)]?.sessions.push(item)
+  for (const item of drafts) groups[draftState(item)]?.drafts.push(item)
+  return groups
+}
+
 /**
  * 一条会话是否落在这一档里：`hours` 为 0（全部）时谁都在里面，其余只看最近一次
  * 更新时间是否落在那个滚动窗口内。时间戳缺失 / 非法一律不算最近——宁可漏掉一条

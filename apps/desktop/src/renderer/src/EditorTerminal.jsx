@@ -58,6 +58,7 @@ export const EditorTerminal = forwardRef(function EditorTerminal({ cwd, hidden =
   const [resizing, setResizing] = useState(false)
   const [dragHeight, setDragHeight] = useState(null)
   const terminalRef = useRef(null)
+  const activeTabRef = useRef(null)
   const tabsRef = useRef(tabs)
   const cwdRef = useRef(cwd)
   const seqRef = useRef(0)
@@ -73,6 +74,10 @@ export const EditorTerminal = forwardRef(function EditorTerminal({ cwd, hidden =
   // 面板收起时 `hidden` 仍然为真：PTY 不重建、滚动缓冲也留着，只是不显示、快捷键也交回去。
   const shown = open && !hidden
   cwdRef.current = cwd
+
+  useEffect(() => {
+    if (shown) activeTabRef.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [shown, activeId])
 
   const commitTabs = useCallback((next) => {
     tabsRef.current = next
@@ -292,7 +297,8 @@ export const EditorTerminal = forwardRef(function EditorTerminal({ cwd, hidden =
             return (
               <div
                 key={tab.id}
-                className={`group flex h-6 min-w-0 shrink-0 items-center gap-1 rounded-md px-2 text-xs transition-colors ${
+                ref={active ? activeTabRef : null}
+                className={`group flex h-6 min-w-0 shrink-0 items-center gap-1 rounded-md pr-1 text-xs transition-colors pointer-coarse:h-7 ${
                   active
                     ? 'bg-active text-fg-max'
                     : 'text-fg-soft hover:bg-overlay hover:text-fg-max'
@@ -301,18 +307,19 @@ export const EditorTerminal = forwardRef(function EditorTerminal({ cwd, hidden =
                 <button
                   type="button"
                   title={tab.cwd || tab.title}
-                  className="flex min-w-0 items-center gap-1.5"
+                  aria-pressed={active}
+                  className="flex h-full min-w-0 items-center gap-1.5 rounded pl-2 pr-1 focus-visible:outline-accent"
                   onClick={() => setActiveId(tab.id)}
                 >
-                  <IconTerminal2 size={12} className="shrink-0 opacity-75" />
+                  <IconTerminal2 size={13} className={active ? 'text-accent' : 'text-fg-muted'} />
                   <span className="max-w-36 truncate">{tab.title}</span>
                 </button>
                 <ArcoAction
                   iconOnly
                   type="button"
-                  title="关闭终端"
+                  title={`Close terminal ${tab.title}`}
                   aria-label={`关闭 ${tab.title}`}
-                  className="grid h-4 w-4 shrink-0 place-items-center opacity-0 transition-opacity group-hover:opacity-100"
+                  className={`grid size-5 shrink-0 place-items-center transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 pointer-coarse:size-7 pointer-coarse:opacity-100 ${active ? 'opacity-70' : 'opacity-0'}`}
                   onClick={() => void closeTab(tab.id)}
                 >
                   <IconX size={11} />

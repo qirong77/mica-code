@@ -118,7 +118,8 @@ import { rollbackAttemptReasoning, rollbackAttemptText } from './chat/text-rollb
 import { collapseCompactToolNotes, compactToolDetailLines } from './chat/compact-notes'
 import { mergeCompactCheckpoints } from './chat/compact-checkpoint'
 import { findPresetForSearch } from './chat-find-preset'
-import { splitMarkdownChunks } from './chat-markdown-chunks'
+import { splitMarkdownChunks, streamingTail } from './chat-markdown-chunks'
+import { useStreamText } from './use-stream-text'
 import {
   parsePathHref,
   remarkPathLinks,
@@ -292,6 +293,9 @@ import {
   splitQuoteSegments
 } from './quote-message'
 import ChatComposer from './ChatComposer'
+import { ChatStartActions } from './ChatStartActions'
+import { turnFiles } from '../../turn-files'
+import { TurnFiles } from './TurnFiles'
 import { composerReadonlyReason } from './composer-readonly'
 import { EditorState } from '@codemirror/state'
 import { composerMarkdown, composerSpans } from './composer-markdown'
@@ -1010,6 +1014,7 @@ function AskQuestion({ ask, visible = true, submitting, onSubmit, onCancel, onAc
   return (
     <section
       className="chat-ask-card"
+      data-tab-default="allow"
       inert={!visible}
       data-actions={actionRow || undefined}
       role="region"
@@ -1332,7 +1337,8 @@ const MarkdownChunk = memo(function MarkdownChunk({ source, components }) {
 })
 
 function MarkdownView({ text, muted = false, onOpenFile, streaming = false }) {
-  const source = useMemo(() => protectEmphasisAutolinks(text || ''), [text])
+  const frame = useStreamText(text || '', streaming)
+  const source = useMemo(() => protectEmphasisAutolinks(frame), [frame])
   const components = useMemo(
     () => ({
       a: ({ href, children }) => (
@@ -1357,9 +1363,10 @@ function MarkdownView({ text, muted = false, onOpenFile, streaming = false }) {
 
   // 引用式链接 / 脚注的定义可能在文末，切开会让前面的引用失效；这类正文不切块。
   const chunks = useMemo(() => {
-    if (!streaming || source.length < 800) return [source]
-    if (/^ {0,3}\[[^\]]+\]:/m.test(source)) return [source]
-    return splitMarkdownChunks(source)
+    if (!streaming) return [source]
+    const parts = source.length < 800 || /^ {0,3}\[[^\]]+\]:/m.test(source) ? [source] : splitMarkdownChunks(source)
+    parts[parts.length - 1] = streamingTail(parts.at(-1))
+    return parts
   }, [source, streaming])
 
   return (
@@ -2435,6 +2442,17 @@ export function markTurnDuration(messages, { turnId, durationMs } = {}) {
   return messages.map((message, rowIndex) =>
     rowIndex === index ? { ...message, turnDurationMs: total } : message
   )
+}
+
+export function markTurnFiles(messages, turnId) {
+  if (!turnId) return messages
+  const index = turnDurationRowIndex(messages, turnId)
+  if (index < 0) return messages
+  const recordedFiles = turnFiles(messages.filter((row) => row.kind === 'tool' && row.turnId === turnId))
+  if (!recordedFiles.length) return messages
+  const next = messages.slice()
+  next[index] = { ...next[index], recordedFiles }
+  return next
 }
 
 /**
@@ -3616,6 +3634,9 @@ export function MessageRowView({
       <div className="chat-message-body">
         <Markdown text={message.text || ''} onOpenFile={onOpenFile} streaming={!message.done} />
       </div>
+      {message.done && message.recordedFiles?.length > 0 && !globalThis.window?.mica?.shareView && (
+        <TurnFiles files={message.recordedFiles} />
+      )}
       {/* 只有真的完成（done）才有「完成」时间：流式中的那条不能提前报一个不存在的时刻 */}
       {message.done && (
         <MessageFooter
@@ -3886,6 +3907,7 @@ export function historyMessages(rows, key, noticeOffset = 0, rowOffset = 0) {
       // resync 都会重读同一份 rows，值来自同一条历史，所以位置不会跳。缺就整条字段都不带。
       ...(role === 'user' ? timeField(row.sentAt, 'sentAt') : {}),
       ...(role === 'assistant' ? timeField(row.finishedAt, 'finishedAt') : {}),
+      ...(role === 'assistant' && row.recordedFiles?.length ? { recordedFiles: row.recordedFiles } : {}),
       // 一轮耗时只由宿主投影在「那轮最后一条回答」上；缺就不带，脚注也就不显示
       ...(row.role === 'assistant' ? durationField(row.turnDurationMs) : {}),
       done: true
@@ -4300,6 +4322,7 @@ export function mergeArchivedMessageTimes(visual, persisted) {
       if (at != null && row[key] !== at) fields[key] = at
       // 一轮耗时同样以存档为准：实时那一份是本地 step_finish 现算的
       if (role === 'assistant') {
+        if (!row.recordedFiles && diskRow.recordedFiles?.length) fields.recordedFiles = diskRow.recordedFiles
         const total = messageTimeMs(diskRow.turnDurationMs)
         if (total != null && row.turnDurationMs !== Math.floor(total)) {
           fields.turnDurationMs = Math.floor(total)
@@ -4556,10 +4579,12 @@ export function ChatView({
   // 只看到「快速压缩完成…」闪一下。等重载里真的出现同文 notice 才放手。
   const retainedMenuNoticesRef = useRef(new Set())
   const [input, setInput] = useState('')
+  const [draggingFile, setDraggingFile] = useState(false)
   const inputRef = useLatest(input)
   const imagePasteCountRef = useRef(0)
   const [imagePastePending, setImagePastePending] = useState(false)
   const [attachmentUploads, setAttachmentUploads] = useState({})
+  const [failedUploads, setFailedUploads] = useState([])
   const [running, setRunning] = useState(false)
   const runningRef = useLatest(running)
   // 这个会话正被**另一个进程**跑着（终端里的 TUI / mica exec / 另一个运行时实例持着它的
@@ -4765,12 +4790,13 @@ export function ChatView({
   const listRef = useRef(null)
   const transcriptRef = useRef(null)
   const composerDockRef = useRef(null)
+  const composerCardRef = useRef(null)
   const updateReadingEdges = useCallback((list) => {
     const position = transcriptPosition(list)
     const pane = list.parentElement
     pane.toggleAttribute('data-fade-top', list.scrollTop > 2)
     pane.toggleAttribute('data-fade-bottom', !position.stick)
-    pane.toggleAttribute('data-compact-reading', list.clientHeight < 170)
+    pane.toggleAttribute('data-compact-reading', list.clientHeight < 220)
     setShowLatest(position.showLatest)
     return position
   }, [])
@@ -5721,14 +5747,15 @@ export function ChatView({
           if (isImage) {
             const result = await window.mica.chat.savePastedImage({ file, onProgress })
             if (result?.ok && result.ref) parts.push(`[Image](${result.ref})`)
-            else appendNotice(result?.error || `上传 ${file.name || '图片'} 失败`, 'error')
+            else throw new Error(result?.error || 'Image upload failed')
           } else {
             const result = await window.mica.chat.saveAttachment({ file, onProgress })
             if (result?.ok && result.path) parts.push(result.path)
-            else appendNotice(result?.error || `上传 ${file.name || '文件'} 失败`, 'error')
+            else throw new Error(result?.error || 'File upload failed')
           }
         } catch (error) {
-          appendNotice(`上传 ${file.name || '文件'} 失败：${error?.message || error}`, 'error')
+          const failure = { id: uploadId, file, reason: String(error?.message || error) }
+          setFailedUploads((previous) => [...previous, failure])
         } finally {
           setAttachmentUploads((previous) => {
             const next = { ...previous }
@@ -5739,7 +5766,7 @@ export function ChatView({
       }
       if (parts.length) insertComposerText(parts.join(' '))
     },
-    [appendNotice, insertComposerText]
+    [insertComposerText]
   )
 
   const updateNotice = useCallback(
@@ -6147,7 +6174,7 @@ export function ChatView({
             updateMessages((previous) => {
               const next = markTurnDuration(previous, { turnId: completedTurnId, durationMs })
               inTranscript = next !== previous
-              return next
+              return markTurnFiles(next, completedTurnId)
             })
             setLastRun({ state: 'completed', durationMs, inTranscript })
           } else if (reason === 'error') setLastRun({ state: 'error', durationMs })
@@ -9320,6 +9347,7 @@ export function ChatView({
     liveActivityTurnKey,
     openThinkingKey,
     toggleThinking,
+    displayAsk,
     displayInterrupted,
     openActivityDetail,
     transcriptOpenFile,
@@ -9551,7 +9579,12 @@ export function ChatView({
           {/* 输入条本身固定在最底下；日志、任务与 Ask 卡片统一放进上面的可滚动区。
             这些区域再长也只能挤压自己的滚动视口，不能把真正的输入框推出聊天区域。 */}
           <div ref={composerDockRef} className="chat-bottom-dock">
-            {showEmpty && <h2 className="chat-start-title">今天想做点什么？</h2>}
+            {showEmpty && (
+              <h2 className="chat-start-title">
+                <img src="./icon-192.png" width="42" height="42" alt="Mica" />
+                今天想做点什么？
+              </h2>
+            )}
             <div ref={bottomScrollRef} className="chat-bottom-scroll">
               <QueueDock
                 items={activity.remoteRunning ? [] : displayQueue}
@@ -9690,7 +9723,35 @@ export function ChatView({
                 />
               </div>
               <div
-                className={`chat-composer ${displayRunning ? 'chat-composer-running' : ''} ${queueReady ? 'chat-composer-queue' : ''}`}
+                ref={composerCardRef}
+                className={`chat-composer ${displayRunning ? 'chat-composer-running' : ''}`}
+                data-drop={draggingFile || undefined}
+                onDragOverCapture={(event) => {
+                  if (!event.dataTransfer.types.includes('Files')) return
+                  event.preventDefault()
+                  event.dataTransfer.dropEffect = readonlyReason ? 'none' : 'copy'
+                  setDraggingFile(!readonlyReason)
+                }}
+                onDragLeave={(event) => {
+                  if (!event.currentTarget.contains(event.relatedTarget)) setDraggingFile(false)
+                }}
+                onDropCapture={(event) => {
+                  setDraggingFile(false)
+                  const files = Array.from(event.dataTransfer.files || [])
+                  if (!files.length) return
+                  // 整张输入卡都可接收文件。避免编辑器或窗口再打开一次。
+                  event.preventDefault()
+                  event.stopPropagation()
+                  if (readonlyReason) return
+                  const paths = droppedFilePaths({
+                    files,
+                    uriList: event.dataTransfer.getData('text/uri-list'),
+                    resolve: window.micaClient?.filePath
+                  })
+                  const text = composerDropText(files, paths)
+                  if (text) insertComposerText(text)
+                  if (paths.some((path) => !path)) appendNotice('Some file paths were unavailable. Use Add attachment to pick the files instead.', 'error')
+                }}
                 style={
                   !isMobile && composerMinHeight != null
                     ? {
@@ -9711,9 +9772,6 @@ export function ChatView({
                     <IconDots size={14} stroke={1.6} />
                   </button>
                 )}
-                {queueReady ? (
-                  <span className="chat-composer-frame-label">本次工具调用结束后发送</span>
-                ) : null}
                 <input
                   ref={attachInputRef}
                   type="file"
@@ -9736,6 +9794,21 @@ export function ChatView({
                     uploads={Object.values(attachmentUploads)}
                     onPreview={(source, alt) => setImagePreview({ source, alt })}
                   />
+                  {failedUploads.map(({ file, reason, id }) => {
+                    const remove = () => setFailedUploads((rows) => rows.filter((row) => row.id !== id))
+                    return (
+                      <div className="chat-upload-error" role="alert" key={id} data-tab-default="allow">
+                        <span title={reason}>{file.name} failed to upload · {reason}</span>
+                        <ArcoAction type="button" disabled={Boolean(readonlyReason)} onClick={() => {
+                          remove()
+                          void attachFiles([file])
+                        }}>Retry</ArcoAction>
+                        <ArcoAction type="button" iconOnly aria-label={`Remove ${file.name}`} onClick={remove}>
+                          <IconX size={14} />
+                        </ArcoAction>
+                      </div>
+                    )
+                  })}
                   <ComposerQuoteStrip text={input} onRemove={removeQuoteFromComposer} />
                 </div>
                 <ChatComposer
@@ -9746,11 +9819,7 @@ export function ChatView({
                   disabled={Boolean(readonlyReason)}
                   placeholder={
                     readonlyReason ||
-                    (displayRunning
-                      ? '消息会在下一个工具调用迭代后发送'
-                      : showEmpty
-                        ? '描述你想做的事…'
-                        : '继续对话…')
+                    (showEmpty ? '描述你想做的事…' : '继续对话…')
                   }
                   composerRef={composerRef}
                   onFocus={handleComposerFocus}
@@ -9769,34 +9838,12 @@ export function ChatView({
                     })
                   }}
                   onDragOver={(event) => {
-                    // 从访达拖文件进来是「把它的路径填进输入框」，和粘贴同一条规则；
-                    // 不让这一步 preventDefault，Electron 会把整个窗口导航到 file://
-                    if (event.dataTransfer.types.includes('Files')) {
-                      event.preventDefault()
-                      event.dataTransfer.dropEffect = 'copy'
-                      return
-                    }
                     if (event.dataTransfer.types.includes('application/x-mica-session')) {
                       event.preventDefault()
                       event.dataTransfer.dropEffect = 'copy'
                     }
                   }}
                   onDrop={(event) => {
-                    const dropped = Array.from(event.dataTransfer.files || [])
-                    if (dropped.length) {
-                      event.preventDefault()
-                      // 路径只有外壳的隔离桥拿得到（`File.path` 从 Electron 32 起已删除），
-                      // 拿不到时的降级规则见 composer-drop.js；一条都拿不到就如实提示。
-                      const paths = droppedFilePaths({
-                        files: dropped,
-                        uriList: event.dataTransfer.getData('text/uri-list'),
-                        resolve: window.micaClient?.filePath
-                      })
-                      const text = composerDropText(dropped, paths)
-                      if (text) insertComposerText(text)
-                      else appendNotice('拿不到拖进来的文件路径，请手动输入', 'error')
-                      return
-                    }
                     const text = event.dataTransfer.getData('application/x-mica-session')
                     if (!text) return
                     event.preventDefault()
@@ -10265,7 +10312,7 @@ export function ChatView({
                           {stopping ? (
                             <IconLoader2 size={13} className="animate-spin" />
                           ) : (
-                            <IconSquareFilled size={12} />
+                            <IconSquareFilled size={10} />
                           )}
                         </ArcoAction>
                       </>
@@ -10285,6 +10332,11 @@ export function ChatView({
                   </div>
                 </div>
               </div>
+              {showEmpty && !readonlyReason && !shareView && (
+                <div className="chat-start-suggestions">
+                  <ChatStartActions empty={!input.trim() && !imagePastePending} onDraft={insertComposerText} />
+                </div>
+              )}
               {imagePreview && (
                 <ImagePreviewModal
                   source={imagePreview.source}
@@ -10302,8 +10354,7 @@ export function ChatView({
         </div>
         {/* 补全浮层放在 `.chat-conversation-layout` 之外：那层是容器查询的容器（布局
             containment），`position: fixed` 的孩子会以它为坐标系，量出来的光标位置就不对了。
-            它按输入框里的当前光标定位（靠近边缘时自动翻转 / 平移），和「项目」「Git 分支」
-            共用同一个选择器外壳。 */}
+            点「扩展能力」时贴按钮展开，保留再次点击的空间。键入 / 或 @ 时贴光标展开。 */}
         {completion && !picker && (
           <ComposerCompletionPalette
             title={completion.kind === 'skill' ? '扩展能力' : '引用文件'}
@@ -10325,11 +10376,11 @@ export function ChatView({
               completion.kind === 'skill' && completion.fromButton ? capabilitiesButtonRef : null
             }
             fallbackRef={composerDockRef}
-            caretRect={completionCaretRect}
+            caretRect={completion.fromButton ? null : completionCaretRect}
             caretFollow={`${completion.kind}:${completion.start}:${completion.query}`}
             // 点浮层与输入条之外的地方收起；输入条要留着，因为补全时还得继续打字。
             onDismiss={() => setCompletion(null)}
-            ignoreRef={composerDockRef}
+            ignoreRef={composerCardRef}
           />
         )}
         {contextDetail && (

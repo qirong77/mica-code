@@ -13,7 +13,7 @@ import {
   IconX
 } from '@tabler/icons-react'
 import { FileSystemIcon } from './FileIcon'
-import { statusColor, statusLabel } from './git-decorations'
+import { codeColor, codeLabel, stagedCode, statusColor, statusLabel, worktreeCode } from './git-decorations'
 import { createGitDiffSession, gitDiffKey } from './git-diff-session'
 import { blameRequest } from './git-blame'
 import { createLineBlameController } from './git-blame-line'
@@ -43,8 +43,9 @@ export function GitDiffEditor({
   onClose,
   onPreviousFile,
   onNextFile,
-  hasPreviousFile,
-  hasNextFile,
+  previousFile,
+  nextFile,
+  filePosition,
   onOpenFile,
   onToggleReviewed,
   reviewed = false,
@@ -68,6 +69,8 @@ export function GitDiffEditor({
   const phase = !file || !cwd ? 'empty' : current ? result.phase : 'loading'
   const busy = phase === 'loading' || (current && result.refreshing)
   const ready = phase === 'ready'
+  const sectionCode = file?.section &&
+    (file.section === 'staged' ? stagedCode(file.code) : worktreeCode(file.code))
   const base = file?.base
   const options = base && typeof base === 'object' ? base : {}
   const originalLabel =
@@ -203,9 +206,9 @@ export function GitDiffEditor({
             </span>
             <span
               className="shrink-0 font-mono text-[11px]"
-              style={{ color: statusColor(file.status) }}
+              style={{ color: sectionCode ? codeColor(sectionCode) : statusColor(file.status) }}
             >
-              {statusLabel(file.status)}
+              {sectionCode ? codeLabel(sectionCode) : statusLabel(file.status)}
             </span>
             <span className="min-w-0 flex-1 truncate text-[11px] text-fg-muted" title={file.path}>
               {file.path}
@@ -219,13 +222,24 @@ export function GitDiffEditor({
           <div className="flex min-h-8 shrink-0 flex-wrap items-center gap-0.5 border-b border-line px-2 text-[11px]">
             <Action
               iconOnly
-              title="上一个文件"
-              disabled={!hasPreviousFile || !onPreviousFile}
+              title={previousFile ? `Previous file · ${previousFile.path}` : 'Previous file'}
+              disabled={!previousFile || !onPreviousFile}
               onClick={onPreviousFile}
             >
               <IconChevronLeft size={14} />
             </Action>
-            <Action iconOnly title="下一个文件" disabled={!hasNextFile || !onNextFile} onClick={onNextFile}>
+            {filePosition && (
+              <span className="shrink-0 px-1 tabular-nums text-fg-muted" role="status">
+                <span className="sr-only">{comparisonLabel} file position </span>
+                {filePosition}
+              </span>
+            )}
+            <Action
+              iconOnly
+              title={nextFile ? `Next file · ${nextFile.path}` : 'Next file'}
+              disabled={!nextFile || !onNextFile}
+              onClick={onNextFile}
+            >
               <IconChevronRight size={14} />
             </Action>
             <span className="mx-1 h-3.5 border-l border-line" aria-hidden="true" />
